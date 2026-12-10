@@ -8,16 +8,14 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/transport"
 )
 
-// span is a cache entry's guaranteed end, its lifetime and the tier it was written for
+// span represents an active or in-flight cache entry's deadline, TTL, and tier.
 type span struct {
 	until time.Time
 	life  time.Duration
 	tier  string
 }
 
-// inFlightWindow returns the entry a request going out now writes or reads: from its send, for the tier it asks under the route's rule and
-// ceiling, else the window's tier. A request with cache markers declares its tier; an automatic cache must have proven itself on the clock
-// first, with a proven or declared window, expired or not
+// inFlightWindow computes the cache span for an outgoing request, requiring a cache marker or a proven/declared prior window.
 func inFlightWindow(w *Window, sent *provider.Sent, ceiling string, now time.Time) (span, bool) {
 	proven := w != nil && (w.Confidence == Proven || w.Confidence == Declared)
 	if !proven && sent.Attempt.Marker == "" {
@@ -38,9 +36,7 @@ func inFlightWindow(w *Window, sent *provider.Sent, ceiling string, now time.Tim
 	return span{until: at.Add(life), life: life, tier: tier}, true
 }
 
-// Split returns the rough prompt tokens of a sent request that its cache holds once it is sent and the ones billed as plain input on every
-// replay, each picture at the image price: with cache markers, the tools, the system prompt and the messages through the last marked one
-// are cached and the messages after it are not; without markers, an automatic cache holds the whole prompt
+// Split estimates cached and uncached prompt tokens in sent using image as the per-image token weight, splitting at the last cache marker.
 func Split(sent *provider.Sent, image int) (int64, int64) {
 	return split(bodyOf(sent), image)
 }
@@ -59,8 +55,7 @@ func split(body map[string]any, image int) (int64, int64) {
 	return tokens(items[:last+1], head, image), tokens(items[last+1:], nil, image)
 }
 
-// stablePrefix returns the rough tokens of the part of the prompt every request of the session shares, each picture at the image price:
-// the tools, the system prompt, and a system or developer message that leads the messages
+// stablePrefix estimates token count for the shared request prefix (tools, system prompt, and leading system/developer message).
 func stablePrefix(body map[string]any, image int) int64 {
 	items := itemsOf(body)
 	if len(items) > 0 && itemKind(items[0]) == "system" {
@@ -69,7 +64,7 @@ func stablePrefix(body map[string]any, image int) int64 {
 	return tokens(nil, headOf(body), image)
 }
 
-// bodyOf decodes the sent body, the request a Code Assist envelope holds, nil for a body that is no JSON object
+// bodyOf decodes the JSON request body from sent, unwrapping Gemini native envelopes, or returns nil.
 func bodyOf(sent *provider.Sent) map[string]any {
 	if sent == nil {
 		return nil
@@ -84,7 +79,7 @@ func bodyOf(sent *provider.Sent) map[string]any {
 	return body
 }
 
-// itemsOf returns the messages or input items of the body
+// itemsOf extracts the message or input item slice from body.
 func itemsOf(body map[string]any) []any {
 	for _, key := range bodies {
 		if items, ok := body[key].([]any); ok {
@@ -94,7 +89,7 @@ func itemsOf(body map[string]any) []any {
 	return nil
 }
 
-// headOf returns the tools and system prompt of the body, on every wire's spelling
+// headOf extracts tool definitions and system instructions from body across provider field names.
 func headOf(body map[string]any) []any {
 	var head []any
 	for _, part := range heads {
@@ -105,12 +100,12 @@ func headOf(body map[string]any) []any {
 	return head
 }
 
-// tokens returns the rough tokens of the items with the head beside them, each picture at the image price
+// tokens estimates the token count for items and head using image as the per-image token cost.
 func tokens(items, head []any, image int) int64 {
 	return int64(transport.Tokens(map[string]any{"messages": items, "system": head}, image))
 }
 
-// carriesMarker reports a cache marker anywhere in the value: a cache_control field or a Converse cachePoint
+// carriesMarker reports whether value contains a cache_control or cachePoint field.
 func carriesMarker(value any) bool {
 	switch value := value.(type) {
 	case map[string]any:

@@ -12,23 +12,22 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Key of the run a context of its own carries, so a program it runs tells it how it exited
+// runKey stores the active *Run in a context so subprocesses can record their exit code.
 type runKey struct{}
 
-// The run whose context the context is, nil for none
+// runOf returns the *Run attached to ctx, or nil if none is present.
 func runOf(ctx context.Context) *Run {
 	run, _ := ctx.Value(runKey{}).(*Run)
 	return run
 }
 
-// Tokens and cost a session took, as its usage stands
+// spent holds token counts and cost for a session.
 type spent struct {
 	input, output int64
 	cost          float64
 }
 
-// Takes the lock that tells every icebath of this computer this one runs, which what it takes in the ledger names it by, when it does not
-// hold it yet
+// presence acquires the instance lock file that identifies this runner in the ledger.
 func (r *Runner) presence() error {
 	s := &r.services
 	s.mu.Lock()
@@ -36,8 +35,7 @@ func (r *Runner) presence() error {
 	return r.present()
 }
 
-// Takes the lock of this icebath's place among those of the settings folder when it does not hold it. Called under the lock of the
-// services
+// present acquires the instance lock file under the services directory. Caller must hold s.mu.
 func (r *Runner) present() error {
 	s := &r.services
 	if s.held != nil {
@@ -45,18 +43,18 @@ func (r *Runner) present() error {
 	}
 	release, ok, err := fsx.TryLock(r.pagePath(s.id, lockExt))
 	if err == nil && !ok {
-		err = errors.New("another icebath holds its lock")
+		err = errors.New("another icebath process holds the instance lock")
 	}
 	if err != nil {
 		return err
 	}
 	s.held = release
-	// What this icebath keeps of its services is written now that it holds its place
+	// Publish the service state now that this instance holds the lock.
 	s.dirty = true
 	return nil
 }
 
-// Whether the icebath of the id ended: the lock it holds while it runs is free, or gone with it. The lock file of one found ended is removed
+// ownerGone reports whether the runner instance with the given owner ID has exited, removing any stale lock file.
 func (r *Runner) ownerGone(owner string) bool {
 	if owner == "" || owner == r.services.id {
 		return false
@@ -74,7 +72,7 @@ func (r *Runner) ownerGone(owner string) bool {
 	return true
 }
 
-// Writes the run's attempt into the ledger of its profile as taken, before anything of it runs
+// claimedRun records a claimed run attempt in the profile ledger before execution starts.
 func (r *Runner) claimedRun(run *Run) {
 	if err := r.presence(); err != nil {
 		return
@@ -88,7 +86,7 @@ func (r *Runner) claimedRun(run *Run) {
 	})
 }
 
-// Writes that the run's attempt started, once it had its place
+// startedRun marks the claimed run attempt as running in the ledger.
 func (r *Runner) startedRun(run *Run) {
 	now := time.Now()
 	run.mu.Lock()
@@ -101,8 +99,7 @@ func (r *Runner) startedRun(run *Run) {
 	})
 }
 
-// Writes the run's heartbeat into the ledger when it moved since the last one was written: the last time it showed progress, which an
-// icebath that takes it up after a stop reads how long ago it was cut off by
+// beatRun updates progress_at in the ledger when the run has progressed since the last heartbeat.
 func (r *Runner) beatRun(run *Run) {
 	run.mu.Lock()
 	touched, beat := run.touched, run.beat
@@ -118,8 +115,7 @@ func (r *Runner) beatRun(run *Run) {
 	})
 }
 
-// Writes how the run's attempt ended into the ledger: its status, why it failed or was stopped, the code of the program it was, the tokens
-// and cost of the sessions it ran in, and the session it ended in
+// endedRun records the final status, error/halt details, exit code, token usage, and session for a completed attempt.
 func (r *Runner) endedRun(run *Run) {
 	r.mu.Lock()
 	state, reply, ended := run.State, run.Reply, run.Ended
@@ -154,7 +150,7 @@ func (r *Runner) endedRun(run *Run) {
 	})
 }
 
-// Usage of the session as it stands, zero for none or one that can't be read
+// usage returns the current token and cost usage for a session, or zero if missing or unreadable.
 func (r *Runner) usage(ctx context.Context, profile, session string) spent {
 	if session == "" {
 		return spent{}
@@ -175,7 +171,7 @@ func (r *Runner) usage(ctx context.Context, profile, session string) spent {
 	return spent{input: used.GetInput(), output: used.GetOutput(), cost: cost}
 }
 
-// Keeps how far the session the run names had used its tokens before the run, so what the run took is told apart from what came before
+// before snapshots the session's token usage before the run starts so run-specific usage can be computed.
 func (r *Runner) before(run *Run) {
 	if run.Session == "" {
 		return
@@ -186,7 +182,7 @@ func (r *Runner) before(run *Run) {
 	run.mu.Unlock()
 }
 
-// What the run took of tokens and cost: what the sessions it ran in use now, less what each had used before it
+// used computes the token and cost delta consumed across the sessions touched by the run.
 func (r *Runner) used(run *Run, last string) spent {
 	run.mu.Lock()
 	ran := []string{run.Session, run.current, last}
@@ -208,7 +204,7 @@ func (r *Runner) used(run *Run, last string) spent {
 	return total
 }
 
-// Tells the run whose context it is, when there is one, that a program it ran exited with the code
+// exitedIn records the exit code of a subprocess on the run associated with ctx, if any.
 func exitedIn(ctx context.Context, code int) {
 	if run := runOf(ctx); run != nil {
 		run.mu.Lock()

@@ -14,10 +14,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Shell metacharacters, quotes and blanks that end a path word; the blanks are Python's whitespace, which regexp2's \s lacks part of
+// Shell metacharacters, quotes, and Python whitespace characters that delimit a path word.
 const pathStop = strs.SpaceClass + `'"` + "`" + `;|&<>()`
 
-// Path below a folded home, captured so its separators can be rewritten to /
+// Regex capturing the subpath beneath a folded home so its separators can be normalized to /.
 const pathTail = `(?<tail>(?:[/\\][^/\\` + pathStop + `]*)+)`
 
 var (
@@ -26,20 +26,20 @@ var (
 	driveSpelled   = regexp.MustCompile(`\A([A-Za-z]):[/\\](.+)\z`)
 )
 
-// Variables a shell names a home folder through, read for the spellings of the icebath home below them
+// Environment variables that can reference a home directory.
 var homeVariables = []string{"HOME", "LOCALAPPDATA", "APPDATA", "USERPROFILE", "XDG_CONFIG_HOME"}
 
-// Fold of one spelling of a home folder into the form the rules match
+// fold rewrites one home-directory representation into its canonical ~ form.
 type fold struct {
 	re          *regexp2.Regexp
 	replacement string
-	// The home as a word of its own folds whole; otherwise the path below it is kept after the replacement
+	// When true, replace the matched home directory itself without expecting a subpath.
 	bare bool
-	// Spelled through ~ or a variable, tried only on commands that write one of ~, $ or %
+	// When true, only apply if the command contains ~, $, or %.
 	spelled bool
 }
 
-// Components of a path, split on either separator
+// components splits path on forward and backward slashes, discarding empty segments.
 func components(path string) []string {
 	var out []string
 	for _, part := range pathSeparators.Split(path, -1) {
@@ -50,15 +50,13 @@ func components(path string) []string {
 	return out
 }
 
-// Component as a pattern, an escaped space written in front of a space matching too: Git Bash writes /c/Users/John\ Smith for the
-// folder John Smith
+// spellComponent escapes a path component while allowing optional backslash-escaped spaces (e.g., Git Bash).
 func spellComponent(component string) string {
 	return strings.ReplaceAll(regexp2.Escape(component), `\ `, `\\? `)
 }
 
-// Pattern of the path as a folder prefix of a word, the path below captured. A path with no components or a bare drive folds nothing,
-// so a stray HOME of / or C: rewrites no other path. A one component home such as /root folds too, but only after a separator that starts
-// a path, so a relative root/file and /data/root/x stay as written; on POSIX it splits only on / or \/, since /root\* names /root*
+// prefixPattern matches path as a directory prefix with a trailing subpath captured in tail.
+// Empty paths and bare drive roots return nil so / or C: do not rewrite unrelated paths.
 func prefixPattern(path string) *regexp2.Regexp {
 	parts := components(path)
 	if len(parts) == 0 || len(parts) == 1 && driveOnly.MatchString(parts[0]) {
@@ -79,7 +77,7 @@ func prefixPattern(path string) *regexp2.Regexp {
 	return regexp2.MustCompile(lead+strings.Join(spelled, sep+`+`)+tail, regexp2.None)
 }
 
-// Pattern of the path as a whole word, a separator after it allowed; nil for a path of fewer than two components
+// barePattern matches path as a standalone token (at least two components).
 func barePattern(path string) *regexp2.Regexp {
 	parts := components(path)
 	if len(parts) < 2 {
@@ -92,7 +90,7 @@ func barePattern(path string) *regexp2.Regexp {
 	return regexp2.MustCompile(`(?<![^`+strs.SpaceClass+`'"`+"`"+`=;|&<>(])[/\\]*`+strings.Join(spelled, `[/\\]+`)+`[/\\]?(?=[`+pathStop+`*]|$)`, regexp2.None)
 }
 
-// The Git Bash spellings /c/Users/me and /C/Users/me of C:\Users\me; none for a path without a drive
+// msysSpellings returns Git Bash drive variants (/c/... and /C/...) for a Windows drive path.
 func msysSpellings(path string) []string {
 	m := driveSpelled.FindStringSubmatch(path)
 	if m == nil {
@@ -101,7 +99,7 @@ func msysSpellings(path string) []string {
 	return []string{"/" + strings.ToLower(m[1]) + "/" + m[2], "/" + strings.ToUpper(m[1]) + "/" + m[2]}
 }
 
-// Path relative to root when it sits below it, either separator, case folded on Windows; false when it is not below
+// pathBelow returns path relative to root using / separators, or false if path is not under root.
 func pathBelow(root, path string) (string, bool) {
 	rootParts, pathParts := components(root), components(path)
 	if len(rootParts) == 0 || len(pathParts) <= len(rootParts) {
@@ -119,9 +117,7 @@ func pathBelow(root, path string) (string, bool) {
 	return strings.Join(pathParts[len(rootParts):], "/"), true
 }
 
-// The paths as written with their Git Bash drive forms, then the same places written through ~, $HOME, ${HOME}, %HOME% and the other
-// home variables. A home inside the user's folder is reached as ~/AppData/Local/icebath or $LOCALAPPDATA/icebath in Git Bash, so those
-// spellings fold too. ~ is $HOME in Git Bash, so HOME wins over the native reading of the user's folder
+// homeSpellings expands paths into absolute forms (with MSYS variants) and variable-relative forms (~, $HOME, etc.).
 func homeSpellings(paths []string) (absolute, relative []string) {
 	for _, path := range paths {
 		if path == "" {
@@ -164,13 +160,13 @@ func homeSpellings(paths []string) (absolute, relative []string) {
 	return absolute, relative
 }
 
-// Spelling of a home and whether it goes through ~ or a variable
+// spelling records a home path pattern and whether it uses ~ or an environment variable.
 type spelling struct {
 	path    string
 	spelled bool
 }
 
-// The spellings, longest first and each once; spellings of equal length keep their order
+// longestFirst deduplicates spellings and sorts them longest-first while preserving tie order.
 func longestFirst(spellings []spelling) []spelling {
 	var out []spelling
 	for _, s := range spellings {
@@ -182,8 +178,7 @@ func longestFirst(spellings []spelling) []spelling {
 	return out
 }
 
-// Folds of the icebath homes to ~/.icebath: every spelling as the prefix of a path, then every spelling as a word of its own, so moving
-// or deleting the home itself (mv /opt/data /tmp/x) meets the home rules too
+// icebathFolds builds fold rules mapping configured icebath home directories to ~/.icebath.
 func icebathFolds(homes []string) []fold {
 	absolute, relative := homeSpellings(homes)
 	var spellings []spelling
@@ -208,7 +203,7 @@ func icebathFolds(homes []string) []fold {
 	return out
 }
 
-// Folds of the user's home to ~: as the system names it, resolved, as HOME says, and their Git Bash drive forms
+// userFolds builds fold rules mapping the user's home directory variants to ~.
 func userFolds() []fold {
 	home, _ := os.UserHomeDir()
 	paths := []string{home, "", os.Getenv("HOME")}
@@ -233,8 +228,7 @@ func userFolds() []fold {
 	return out
 }
 
-// Command with the fold applied: each path below the home becomes the replacement and the path with / separators, or the bare home the
-// replacement alone
+// apply rewrites matched home prefixes or standalone paths to f.replacement with / separators.
 func (f fold) apply(command string) string {
 	return foldMatches(f.re, command, func(m *regexp2.Match) string {
 		if f.bare {
@@ -248,11 +242,8 @@ func (f fold) apply(command string) string {
 	})
 }
 
-// Every match of the pattern replaced, except where a match ends on the last backslash of an odd run with a blank after it: that backslash
-// escapes the blank, so the last name goes on past the match. Right after the home, the home's own last name goes on (icebath\ data\ backup
-// is a sibling of the home icebath data) and nothing folds; in a name below the home (My\ Documents) the home is a real prefix, so it folds
-// and the rest of the word is kept as written. An escaped space inside the home always folds, quoted or not: telling quoted from unquoted
-// takes a full shell parse, and a quoted one costs a prompt where a misread unquoted one would lose the guard on the policy file
+// foldMatches replaces matches of re in command while respecting odd trailing backslashes before whitespace
+// so sibling directory names like "icebath data backup" are not mis-folded.
 func foldMatches(re *regexp2.Regexp, command string, replace func(m *regexp2.Match) string) string {
 	m, err := re.FindStringMatch(command)
 	if err != nil || m == nil {
@@ -274,7 +265,7 @@ func foldMatches(re *regexp2.Regexp, command string, replace func(m *regexp2.Mat
 	return b.String()
 }
 
-// Replacement of one match of foldMatches
+// foldOne computes the replacement for a single foldMatches match.
 func foldOne(re *regexp2.Regexp, command string, m *regexp2.Match, start, end int, replace func(m *regexp2.Match) string) string {
 	text, rest := command[start:end], command[end:]
 	odd := (len(text)-len(strings.TrimRight(text, `\`)))%2 == 1
@@ -299,8 +290,7 @@ func foldOne(re *regexp2.Regexp, command string, m *regexp2.Match, start, end in
 	return replace(shorter) + command[at+n:end]
 }
 
-// Command with the icebath homes folded to ~/.icebath and the user's home to ~, the forms the rules match. The icebath homes fold first:
-// on Windows they sit below the user's folder, and folding that first would eat the prefix they need
+// fold normalizes icebath home paths to ~/.icebath first, then user home paths to ~.
 func (r *Reader) fold(command string) string {
 	spelled := strings.ContainsAny(command, "~$%")
 	for _, f := range r.icebath {

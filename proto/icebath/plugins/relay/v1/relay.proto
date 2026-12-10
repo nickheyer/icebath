@@ -5,16 +5,15 @@ package icebath.plugins.relay.v1;
 import "google/protobuf/timestamp.proto";
 
 service RelayService {
-  // How the relay of the profile stands: on or off, where it takes requests, whether it does, its clients with what they used, and the
-  // providers it offers
+  // Returns relay status, listen address, clients with usage totals, and available providers.
   rpc Status(StatusRequest) returns (StatusResponse);
-  // Makes a client and answers its key, which is never shown again
+  // Creates a relay client and returns its API key (shown only once).
   rpc AddClient(AddClientRequest) returns (KeyResponse);
-  // Makes a client a new key, the old one refused from then on
+  // Rotates a client's API key, invalidating the previous key immediately.
   rpc RenewClient(ClientRequest) returns (KeyResponse);
-  // Removes a client, whose key is refused from then on
+  // Deletes a client and invalidates its API key.
   rpc RemoveClient(ClientRequest) returns (RemoveClientResponse);
-  // The models the relay offers, as requests name them
+  // Lists model identifiers exposed by the relay.
   rpc Models(ModelsRequest) returns (ModelsResponse);
 }
 
@@ -24,27 +23,27 @@ message StatusRequest {
 
 message StatusResponse {
   bool enabled = 1;
-  // Address as the settings write it, and whether only this computer reaches it
+  // Configured listen address and whether it is restricted to loopback.
   string address = 2;
   bool loopback = 3;
-  // An icebath of this computer takes requests there, and whether it is this one
+  // True if a relay instance is listening at the address, and whether it belongs to this process.
   bool listening = 4;
   bool here = 5;
-  // Why it takes none while it is on, empty when it does
+  // Startup or binding error while enabled; empty when healthy.
   string problem = 6;
   repeated Client clients = 7;
   repeated Provider providers = 8;
-  // What the terms of the providers mean for the relay
+  // Provider terms notice applicable to relay usage.
   string notice = 9;
-  // Where the relay's log is
+  // Path to the relay log file.
   string log = 10;
 }
 
-// A program that holds a key of the relay
+// Registered external client using a relay API key.
 message Client {
   string name = 1;
   google.protobuf.Timestamp made = 2;
-  // Providers it may reach, every one offered when empty, and requests a minute, no limit at 0
+  // Allowed provider IDs (empty allows all) and requests-per-minute limit (0 disables rate limiting).
   repeated string providers = 3;
   int32 limit = 4;
   int64 requests = 5;
@@ -53,13 +52,13 @@ message Client {
   int64 output = 8;
   int64 cache_read = 9;
   int64 reasoning = 10;
-  // Dollars its requests took where the prices of their models are known
+  // Estimated request cost in USD for models with known pricing.
   double cost = 11;
-  // Unset until it sent one
+  // Timestamp of the last request; unset if unused.
   google.protobuf.Timestamp last = 12;
 }
 
-// A provider of the profile, and whether the relay offers it
+// Profile provider and whether the relay exposes it.
 message Provider {
   string name = 1;
   string title = 2;

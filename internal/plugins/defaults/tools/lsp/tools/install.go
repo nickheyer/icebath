@@ -25,7 +25,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Ways a recipe installs its server
+// Server installation strategies.
 const (
 	npmInstall    = "npm"
 	goInstall     = "go"
@@ -33,7 +33,7 @@ const (
 	manualInstall = "manual"
 )
 
-// How one server package installs and the binary it gives
+// recipe defines how to install an LSP server and locate its binary.
 type recipe struct {
 	strategy string
 	pkg      string
@@ -41,11 +41,10 @@ type recipe struct {
 	extra    []string
 }
 
-// The last TypeScript release of the line that ships a JavaScript SDK, which the servers that host TypeScript load
+// Last TypeScript 6.x SDK package loaded by TypeScript-based servers.
 const typescriptSDKPkg = "typescript@6.0.3"
 
-// Recipes by their key. Each names an exact version, as an install fetches from the registry the first time a file needs it and a bare name
-// or a range takes whatever was published last
+// Pinned installation recipes keyed by server/package name.
 var recipes = map[string]recipe{
 	"ty":                                {pipInstall, "ty==0.0.112", "ty", nil},
 	"pyright":                           {npmInstall, "pyright@1.1.414", "pyright-langserver", nil},
@@ -66,7 +65,7 @@ var recipes = map[string]recipe{
 	"powershell":                        {manualInstall, "", "pwsh", nil},
 }
 
-// Recipe key of a server where the two differ
+// Maps server IDs to recipe keys when they differ.
 var recipeOf = map[string]string{"vue-language-server": "@vue/language-server", "astro-language-server": "@astrojs/language-server",
 	"dockerfile-ls": "dockerfile-language-server-nodejs", "typescript": "typescript-language-server"}
 
@@ -77,7 +76,7 @@ func recipeKey(server string) string {
 	return server
 }
 
-// Binary a recipe key gives, the key itself when no recipe names one
+// binOf returns the binary name for a recipe key, defaulting to the key itself.
 func binOf(key string) string {
 	if r, ok := recipes[key]; ok && r.bin != "" {
 		return r.bin
@@ -85,12 +84,12 @@ func binOf(key string) string {
 	return key
 }
 
-// Folder the profile's language servers are installed in
+// dir returns the profile's LSP installation directory.
 func (m *Manager) dir(cfg *config.Config) string {
 	return filepath.Join(cfg.ProfileDir(cfg.Profile()), "lsp")
 }
 
-// Folder the installed binaries are linked into, made when missing
+// binDir returns the profile's LSP bin directory, creating it if needed.
 func (m *Manager) binDir(cfg *config.Config) (string, error) {
 	dir := filepath.Join(m.dir(cfg), "bin")
 	if err := os.MkdirAll(dir, 0o777); err != nil {
@@ -102,8 +101,7 @@ func (m *Manager) binDir(cfg *config.Config) (string, error) {
 	return dir, nil
 }
 
-// Folder the installed binaries are linked into as a look for one of them sees it: made the first time it is needed, as an install makes
-// it again before it puts anything there
+// madeBinDir returns the profile's LSP bin directory, creating it once per profile.
 func (m *Manager) madeBinDir(cfg *config.Config) (string, error) {
 	dir := filepath.Join(m.dir(cfg), "bin")
 	m.looksMu.Lock()
@@ -115,7 +113,7 @@ func (m *Manager) madeBinDir(cfg *config.Config) (string, error) {
 	return m.binDir(cfg)
 }
 
-// Names a staged binary may have on this machine, the wrappers Windows runs before the bare name
+// candidates returns platform-specific executable filenames for base.
 func candidates(base string) []string {
 	if runtime.GOOS != "windows" {
 		return []string{base}
@@ -123,39 +121,36 @@ func candidates(base string) []string {
 	return []string{base + ".cmd", base + ".exe", base + ".bat", base}
 }
 
-// Binary of a name that is there already: staged in the profile, npm's own bin folder on Windows, a Python server's environment, then PATH
+// existing locates an already-installed binary for name.
 func (m *Manager) existing(cfg *config.Config, name string) (string, error) {
 	return m.fresh(cfg).existing(name)
 }
 
-// How long a look at where the programs of a profile's servers are answers the status of its servers, so a program installed outside
-// icebath shows within it
+// Cache lifetime for binary lookups used by status reporting.
 const lookFresh = 2 * time.Second
 
-// One look at where the programs of a profile's servers are: the search path its servers start with, made from their environment once,
-// and each program looked for on it or among the profile's own, looked for once
+// look caches PATH and binary lookup results for a profile.
 type look struct {
 	m   *Manager
 	cfg *config.Config
-	// When it was made and the PATH of this process then, which a look kept for later calls holds to
+	// Creation time and process PATH when the cache was created.
 	made    time.Time
 	process string
 
 	mu     sync.Mutex
 	path   string
 	pathed bool
-	// Programs looked for on the search path, and those looked for among the profile's own first, by name, empty for one not there
+	// Cached binary paths keyed by name; empty string means not found.
 	found  map[string]string
 	staged map[string]string
 }
 
-// Look at where the profile's programs are that no other call shares
+// fresh creates an unshared binary lookup cache.
 func (m *Manager) fresh(cfg *config.Config) *look {
 	return &look{m: m, cfg: cfg, made: time.Now(), process: os.Getenv("PATH"), found: map[string]string{}, staged: map[string]string{}}
 }
 
-// Look at where the profile's programs are that the status of its servers shares: the last one while it is younger than lookFresh, nothing
-// here installed a server or changed the servers since and this process's PATH is the same, otherwise a new one
+// recent returns a cached lookup if it is still within lookFresh and PATH has not changed.
 func (m *Manager) recent(cfg *config.Config) *look {
 	profile, process := cfg.Profile(), os.Getenv("PATH")
 	m.looksMu.Lock()
@@ -168,14 +163,14 @@ func (m *Manager) recent(cfg *config.Config) *look {
 	return l
 }
 
-// Lets go of the look at where the profile's programs are, once something here installed a server or changed the servers
+// lookAgain invalidates the cached binary lookup for profile.
 func (m *Manager) lookAgain(profile string) {
 	m.looksMu.Lock()
 	defer m.looksMu.Unlock()
 	delete(m.looks, profile)
 }
 
-// Search path the profile's servers start with, made from their environment the first time it is needed
+// searchPath returns the child environment's PATH for this profile.
 func (l *look) searchPath() string {
 	l.mu.Lock()
 	path, pathed := l.path, l.pathed
@@ -193,7 +188,7 @@ func (l *look) searchPath() string {
 	return l.path
 }
 
-// Full path of the first command of the names on the search path the profile's servers start with, empty when none is there
+// which returns the first executable found on searchPath for names.
 func (l *look) which(names ...string) string {
 	for _, name := range names {
 		l.mu.Lock()
@@ -212,7 +207,7 @@ func (l *look) which(names ...string) string {
 	return ""
 }
 
-// Binary of a name that is there already: staged in the profile, npm's own bin folder on Windows, a Python server's environment, then PATH
+// existing locates an already-installed binary for name.
 func (l *look) existing(name string) (string, error) {
 	l.mu.Lock()
 	path, looked := l.staged[name]
@@ -230,7 +225,7 @@ func (l *look) existing(name string) (string, error) {
 	return path, nil
 }
 
-// Binary of a name looked for in the places existing names, in their order
+// lookFor searches staged bins, Python tool environments, and PATH for name.
 func (l *look) lookFor(name string) (string, error) {
 	m, cfg := l.m, l.cfg
 	bin, err := m.madeBinDir(cfg)
@@ -268,7 +263,7 @@ func (l *look) lookFor(name string) (string, error) {
 	return "", nil
 }
 
-// Whether a pip recipe gives the binary
+// pipBinary reports whether any pip recipe produces name.
 func pipBinary(name string) bool {
 	for _, r := range recipes {
 		if r.strategy == pipInstall && r.bin == name {
@@ -278,15 +273,14 @@ func pipBinary(name string) bool {
 	return false
 }
 
-// Installs done by key, each tried once a process unless a user asks again
+// installs deduplicates server installation attempts per profile and recipe key.
 type installs struct {
 	mu      sync.Mutex
 	locks   map[string]*sync.Mutex
 	results map[string]string
 }
 
-// Binary of a recipe: installed when auto says so, otherwise only looked for. Explicit when a user asked, which tries again what failed
-// before and installs the package manager's npm whatever lazy installs allow
+// install returns the binary path for key, installing it if auto is true.
 func (m *Manager) install(ctx context.Context, cfg *config.Config, key string, auto, explicit bool) (string, error) {
 	if !auto {
 		return m.existing(cfg, binOf(key))
@@ -312,7 +306,7 @@ func (m *Manager) install(ctx context.Context, cfg *config.Config, key string, a
 		return path, nil
 	}
 	path, err := m.installRecipe(ctx, cfg, key, explicit)
-	// What the install put in place shows at the next reading of how the servers stand
+	// Invalidate cached binary lookups after installation.
 	m.lookAgain(cfg.Profile())
 	if err == nil {
 		m.installs.mu.Lock()
@@ -322,7 +316,7 @@ func (m *Manager) install(ctx context.Context, cfg *config.Config, key string, a
 	return path, err
 }
 
-// Installs one recipe after looking for what is there, by its strategy
+// installRecipe locates or installs a server according to its recipe.
 func (m *Manager) installRecipe(ctx context.Context, cfg *config.Config, key string, explicit bool) (string, error) {
 	r, ok := recipes[key]
 	if !ok {
@@ -350,24 +344,23 @@ func (m *Manager) installRecipe(ctx context.Context, cfg *config.Config, key str
 	case pipInstall:
 		return m.installPython(ctx, cfg, r.pkg, name, explicit)
 	}
-	m.lacking(ctx, key, lack{say: "icebath has no way to install a server called “" + strategy + "”."})
+	m.lacking(ctx, key, lack{say: "Unknown install strategy “" + strategy + "”."})
 	return "", nil
 }
 
-// What stopped servers from being installed, as an install found it
+// lack describes why a server installation could not proceed.
 type lack struct {
-	// What the servers need, in a few words such as yarn. Empty when the install failed for another reason
+	// Missing prerequisite (for example "yarn"), or empty for other failures.
 	what string
-	// What to do about it, or what happened when nothing is to be done here
+	// Remediation instructions or failure explanation.
 	say string
-	// The sentence names the server it is about, as the way to install one by hand does
+	// True when say already includes the server name.
 	named bool
-	// Setting that gives another way and the value that does it, empty for none
+	// Optional config setting and value to resolve the issue.
 	setting, value string
 }
 
-// The lack as a sentence about the servers it holds back: what they need and what to do, the way to install one by hand, or that they could
-// not be installed and why
+// text formats the failure message for the given server names.
 func (l lack) text(servers []string) string {
 	names := strs.And(servers)
 	switch {
@@ -381,14 +374,14 @@ func (l lack) text(servers []string) string {
 	return names + " need " + l.what + ". " + l.say
 }
 
-// Asks the context of an install to hand what stops it to the user who asked for it, rather than the log
+// withLack attaches a callback to ctx for reporting installation blockers directly to the caller.
 func withLack(ctx context.Context, tell func(lack)) context.Context {
 	return context.WithValue(ctx, lackKey{}, tell)
 }
 
 type lackKey struct{}
 
-// What stopped the install of a package, handed to the user who asked for the install, otherwise logged
+// lacking reports an installation blocker via the context callback or logs a warning.
 func (m *Manager) lacking(ctx context.Context, pkg string, l lack) {
 	if tell, ok := ctx.Value(lackKey{}).(func(lack)); ok {
 		tell(l)
@@ -397,7 +390,7 @@ func (m *Manager) lacking(ctx context.Context, pkg string, l lack) {
 	m.logf(zerolog.WarnLevel, "[install] %s", l.text([]string{pkg}))
 }
 
-// Recipe as compact JSON for the log
+// describe formats a recipe as compact JSON for logging.
 func describe(r recipe) string {
 	fields := map[string]any{"strategy": r.strategy, "pkg": r.pkg, "bin": r.bin}
 	if r.extra != nil {
@@ -407,14 +400,14 @@ func describe(r recipe) string {
 	return string(data)
 }
 
-// Asks the context of an install to tell its lines to the user who asked for it, rather than the log
+// withSay attaches a callback to ctx for streaming installation progress messages.
 func withSay(ctx context.Context, say func(text string)) context.Context {
 	return context.WithValue(ctx, sayKey{}, say)
 }
 
 type sayKey struct{}
 
-// Line of an install, told to the user who asked for it unless it is a detail, otherwise logged
+// installf sends an info-level message to the caller's progress callback or logs it.
 func (m *Manager) installf(ctx context.Context, level zerolog.Level, format string, args ...any) {
 	if say, ok := ctx.Value(sayKey{}).(func(text string)); ok && level >= zerolog.InfoLevel {
 		say(fmt.Sprintf(format, args...))
@@ -423,7 +416,7 @@ func (m *Manager) installf(ctx context.Context, level zerolog.Level, format stri
 	m.logf(level, "[install] "+format, args...)
 }
 
-// Runs one installer child with the runner's environment, its output captured and no input. false once what stopped it is told
+// run executes an installer command with timeout, saving output on failure.
 func (m *Manager) run(ctx context.Context, cfg *config.Config, runner *packages.Runner, pkg string, timeout time.Duration, name string,
 	args ...string) bool {
 	limited, cancel := context.WithTimeout(ctx, timeout)
@@ -434,10 +427,10 @@ func (m *Manager) run(ctx context.Context, cfg *config.Config, runner *packages.
 	cmd.WaitDelay = time.Second
 	err := cmd.Run()
 	tool := runner.Name
-	// What the installer said is kept whole in a log of its own, which the failure names, rather than said line by line
+	// Save full installer output to a log file and reference it in the error message.
 	kept := func(said string) string {
 		if log := packages.Keep(cfg, "lsp-"+tool, strings.ToValidUTF8(output.String(), "\uFFFD")); log != "" {
-			return said + " Its whole output is in " + log + "."
+			return said + " Full output saved to " + log + "."
 		}
 		return said
 	}
@@ -457,7 +450,7 @@ func (m *Manager) run(ctx context.Context, cfg *config.Config, runner *packages.
 	return true
 }
 
-// Links or copies an installed binary into the profile's bin folder, the path to run it by
+// link symlinks or copies target into the profile's bin directory.
 func (m *Manager) link(cfg *config.Config, target string) (string, error) {
 	bin, err := m.binDir(cfg)
 	if err != nil {
@@ -475,7 +468,7 @@ func (m *Manager) link(cfg *config.Config, target string) (string, error) {
 	return target, nil
 }
 
-// Arguments each Node package manager installs into the profile's folder with
+// Installation command arguments for supported Node package managers.
 var nodeArgs = map[string]func(dir string) []string{
 	"npm": func(dir string) []string {
 		return []string{"install", "--prefix", dir, "--silent", "--no-fund", "--no-audit"}
@@ -484,8 +477,7 @@ var nodeArgs = map[string]func(dir string) []string{
 	"yarn": func(dir string) []string { return []string{"--cwd", dir, "add"} },
 }
 
-// Node package manager the settings name, empty for one that isn't known so installs fail closed, which is told by the setting as it is
-// written
+// nodeManager validates and returns the configured Node package manager, or empty if unknown.
 func (m *Manager) nodeManager(ctx context.Context, cfg *config.Config, pkg string) string {
 	raw := cfg.GetString(lspconfig.PackageManager)
 	pm := strings.ToLower(strings.TrimSpace(raw))
@@ -501,7 +493,7 @@ func (m *Manager) nodeManager(ctx context.Context, cfg *config.Config, pkg strin
 	return pm
 }
 
-// Node, npm or npx of the package manager, or another tool found on the search path of the profile's servers. Empty when it is not there
+// nodeTool resolves a Node toolchain executable or falls back to PATH.
 func (m *Manager) nodeTool(cfg *config.Config, command string) (string, error) {
 	if strings.ContainsAny(command, `/\`) {
 		if runtime.GOOS == "windows" {
@@ -539,7 +531,7 @@ func (m *Manager) nodeTool(cfg *config.Config, command string) (string, error) {
 	return "", nil
 }
 
-// Installs a Node server with the package manager the settings name into the profile's folder and links its binary
+// installNode installs an npm package into the profile's LSP directory and links its binary.
 func (m *Manager) installNode(ctx context.Context, cfg *config.Config, pkg, name string, extra []string, explicit bool) (string, error) {
 	pm := m.nodeManager(ctx, cfg, pkg)
 	if pm == "" {
@@ -587,15 +579,15 @@ func (m *Manager) installNode(ctx context.Context, cfg *config.Config, pkg, name
 		}
 		return m.link(cfg, found)
 	}
-	m.lacking(ctx, pkg, lack{say: pm + " installed " + pkg + " without the program " + name + "."})
+	m.lacking(ctx, pkg, lack{say: pm + " installed " + pkg + ", but binary " + name + " was not found."})
 	return "", nil
 }
 
-// Installs a Go module with GOBIN at the profile's bin folder
+// installGo installs a Go module into the profile's LSP bin directory.
 func (m *Manager) installGo(ctx context.Context, cfg *config.Config, pkg, name string) (string, error) {
 	goBin := m.which(cfg, "go")
 	if goBin == "" {
-		m.lacking(ctx, pkg, lack{what: "Go", say: "Install Go, so that it is on your PATH."})
+		m.lacking(ctx, pkg, lack{what: "Go", say: "Install Go and ensure it is on your PATH."})
 		return "", nil
 	}
 	bin, err := m.binDir(cfg)
@@ -615,11 +607,11 @@ func (m *Manager) installGo(ctx context.Context, cfg *config.Config, pkg, name s
 	if fsx.Exists(path) {
 		return path, nil
 	}
-	m.lacking(ctx, pkg, lack{say: "Go installed " + pkg + " without the program " + name + "."})
+	m.lacking(ctx, pkg, lack{say: "Go installed " + pkg + ", but binary " + name + " was not found."})
 	return "", nil
 }
 
-// Installs a Python server in an environment of its own the package manager keeps
+// installPython installs a Python server in a dedicated managed environment.
 func (m *Manager) installPython(ctx context.Context, cfg *config.Config, pkg, name string, explicit bool) (string, error) {
 	if _, err := m.packages.Environment(ctx, cfg, packages.EnvironmentOptions{Name: "lsp-" + name, Requirements: []string{pkg}, Explicit: explicit,
 		Timeout: 300 * time.Second, Executable: name}); err != nil {
@@ -633,8 +625,7 @@ func (m *Manager) installPython(ctx context.Context, cfg *config.Config, pkg, na
 	return path, nil
 }
 
-// Servers of the profile that are not started, or not with the companion tool their options name, by the rule their start follows: a
-// bash-language-server that is not off needs a shellcheck it can run
+// warnings returns configuration warnings for active servers, such as missing shellcheck.
 func (l *look) warnings(s *service) []string {
 	const bash = "bash-language-server"
 	if s.settings.disabled[bash] {

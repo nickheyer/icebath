@@ -29,10 +29,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// fits refuses a session that is too long to run again because opening it would show more messages than the resume limit in the settings.
-// The count is what a resume loads: each message the session and its earlier segments show once, not only the rows of the session the
-// last compression left, so a conversation compressed many times is held to the same limit as one never compressed. A limit of 0 turns the
-// check off. A count above the limit fails with *sessions.ResumeTooLarge.
+// fits rejects sessions exceeding MaxResumeMessages across all segments (0 disables the check), returning *sessions.ResumeTooLarge.
 func (a *Agent) fits(session *sessionsv1.Session) error {
 	limit := int64(a.config.GetInt(sessionsconfig.MaxResumeMessages))
 	if limit <= 0 {
@@ -46,59 +43,50 @@ func (a *Agent) fits(session *sessionsv1.Session) error {
 	return err
 }
 
-// How a turn ended, which outcome returns and its settlement in the admission ledger follows
+// Terminal turn outcomes recorded in the admission ledger.
 const (
 	turnComplete = "complete"
 	turnStopped  = "stopped"
 	turnFailed   = "error"
-	// turnRefused is a turn that ended on a safety refusal of the provider, which already took the turn out of what the model reads
+	// Provider safety refusal where the turn was already removed from model history.
 	turnRefused = "refused"
 )
 
-// turnClaim is the row of the admission ledger a turn runs under: the key the run knows its input by, the row, the fence that the turn's
-// settlement presents, the highest message id when the turn was claimed, the row's place in the ledger's order, and what the run that sent
-// the input asks of its turn, nil for nothing. stream is the receipt stream of the execution the claim reserved for the turn, nil for a
-// turn cut short that resume took again, whose execution Reclaim reserved with a secret no process holds, and for a turn whose stream the
-// store could not open.
+// turnClaim stores the admission ledger claim, worker execution stream, and per-turn state until settlement.
 type turnClaim struct {
 	key, admission string
 	fence          authority.Fence
 	mark, seq      int64
 	wants          *wants
 	stream         *workers.Stream
-	// Who wrote the input of a turn cut short that resume took again, as its row keeps them, zero for a person at a window
+	// Original author for a reclaimed turn, or zero value for interactive users.
 	author tools.Author
-	// passing guards transfers, which the steps of the turn write as they deliver steers and the settlement of the claim reads
+	// Guards transfers map between turn steering and claim settlement.
 	passing sync.Mutex
-	// transfers holds the rows of the inputs of users' steers that passSteers passed to the claim, each with whether an agent of the turn
-	// read its text. The settlement of the claim decides each with it: steered once the turn completed, interrupted otherwise, and queued
-	// again at its place when its text was never read
+	// Map of steered admission IDs to whether an agent read them, used at settlement to mark steered, interrupted, or re-queued.
 	transfers map[string]bool
-	// What the turn leaves for its settlement to keep in its result, written while the turn runs and as it ends. r.mu held
+	// Snapshot of turn state captured for admission settlement (requires r.mu).
 	kept turnKept
 }
 
-// What a turn leaves for the settlement of its claim to keep in its result, beside what the run holds
+// turnKept stores turn outcomes and error metadata for admission settlement.
 type turnKept struct {
-	// The hooks' view of the turn, nil for a turn that never began, such as a compaction alone
+	// Hook turn view, or nil if the turn never started.
 	turn *turning
-	// What the session store said went wrong of a turn whose write it failed, unknown for any other turn
+	// Storage fault cause if persistence failed.
 	cause fault.Cause
-	// The transform_llm_output hooks rewrote the reply, and the reply as they were handed it, empty for a held turn, whose reply leaves
-	// only as they made it
+	// Whether transform_llm_output hooks rewrote the reply and its original text.
 	transformed bool
 	original    string
-	// The verdict of the guardrails that stopped the turn, nil when none did
+	// Guardrail verdict that stopped the turn, if any.
 	guardrail map[string]any
-	// Why the turn failed or ended short and whether sending its message again may work, as its watchers and whatever waited for it hear,
-	// and the words a failed turn ended with, masked. Empty for a turn that ended well or was stopped
+	// Failure reason, retryability, and redacted error text for failed turns.
 	reason    string
 	retryable bool
 	failure   string
 }
 
-// guardrailOf returns the verdict of the guardrails that stopped a turn as the turn's result keeps it: what they did, why, their words, the
-// tool and how often it repeated, and the hash of the call's arguments, never the arguments themselves
+// guardrailOf formats a guardrail verdict for the settled turn result without exposing raw call arguments.
 func guardrailOf(v *verdict) map[string]any {
 	if v == nil {
 		return nil
@@ -110,45 +98,37 @@ func guardrailOf(v *verdict) map[string]any {
 	return kept
 }
 
-// claimAnswer is the answer of a claim: the row it started with the scope of the execution reserved for it, or whether the front of the
-// queue moved away from the row it named.
+// claimAnswer stores the result of ClaimTurn and its reserved worker execution scope.
 type claimAnswer struct {
 	claimed *authority.ClaimedAdmission
 	moved   bool
 	scope   workers.Scope
 }
 
-// turnEntry is what the next turn of a run starts with, which work takes from the message the turn runs: the kind of execution the turn
-// runs as, empty for compute, and the member check of the room the message is admitted behind, nil for a message no room sent.
+// turnEntry carries the execution kind and room member guard for the upcoming turn.
 type turnEntry struct {
 	kind   workers.Kind
 	hosted authority.MemberGuard
 }
 
-// claimTries caps the claims one turn makes while it withdraws inputs nothing here holds from the front of the session queue, or while
-// a refusal for work cut short names nothing that /continue or /discard resolves.
+// claimTries bounds retries when dropping orphaned queue entries or re-checking cut-short turns.
 const claimTries = 4
 
-// behindCut is the refusal of a claim whose input waits in the session queue for the turns cut short in the conversation, which /continue
-// or /discard resolves. It carries the refusal in the words the session speaks.
+// behindCut wraps a claim refusal caused by earlier cut-short turns awaiting /continue or /discard.
 type behindCut struct{ error }
 
 func (b *behindCut) Unwrap() error { return b.error }
 
-// enter takes the session for one turn: one turn at a time for the session in this process, a place under the limit on sessions working at
-// once, and the start of the turn as an execution before its first write. A root turn of an admitted input claims its row in the admission
-// ledger and reserves its execution in one write, which moves the turn generation of the session; any other root turn moves the generation
-// and registers its execution in one write. Either way the turn's receipt stream opens on the execution, so a late write of an earlier
-// turn is refused. A subagent's turn runs as the child execution its parent reserved. The function it returns gives everything back with
-// the outcome: it ends the turn's execution and settles the claim with it.
+// enter acquires concurrency limits, session gate, conversation lease, admission claim, and execution stream for one turn, returning a
+// cleanup function that settles the turn with its outcome.
 func (a *Agent) enter(ctx context.Context, r *run, admission string) (func(outcome string), error) {
 	a.mu.Lock()
-	// A subagent's turn runs inside its parent's turn, which already holds a place under the limit
+	// Subagent turns run within their parent's turn concurrency slot.
 	if limit := a.config.GetInt(sessionsconfig.MaxConcurrent); limit > 0 && len(a.life.turns) >= limit && r.child == nil {
 		count := len(a.life.turns)
 		a.mu.Unlock()
 		a.unstarted(r, admission)
-		return nil, fmt.Errorf("icebath is replying in %s, which is its limit.", strs.Count(count, "session"))
+		return nil, fmt.Errorf("icebath is already replying in %s (concurrency limit reached).", strs.Count(count, "session"))
 	}
 	id := r.sessionID()
 	a.life.turns[id] = time.Now()
@@ -159,7 +139,7 @@ func (a *Agent) enter(ctx context.Context, r *run, admission string) (func(outco
 		delete(a.life.turns, r.sessionID())
 		a.mu.Unlock()
 	}
-	// When the session's earlier run was released while its turn ran, that turn ends before this turn begins
+	// Wait for any prior released run's turn to finish before starting.
 	open, err := a.life.gates.enter(ctx, id)
 	if err != nil {
 		leave()
@@ -170,11 +150,11 @@ func (a *Agent) enter(ctx context.Context, r *run, admission string) (func(outco
 	in, root := r.entering, r.child == nil
 	r.entering = turnEntry{}
 	r.mu.Unlock()
-	// The execution of the session's last root turn ends before this turn starts, when its end did not land as that turn ended
+	// Finish any leftover execution from the previous root turn before starting.
 	var lease *turnLease
 	if root {
 		a.endLeft(ctx, r)
-		// One process at a time runs a turn of the conversation: a root turn takes its lease first, and gives its input back without it
+		// This acquires the conversation turn lease so only one process executes turns at a time.
 		if lease, err = a.leaseTurn(ctx, r); err != nil {
 			open()
 			leave()
@@ -182,7 +162,7 @@ func (a *Agent) enter(ctx context.Context, r *run, admission string) (func(outco
 			return nil, err
 		}
 	}
-	// The turn's input is claimed before the turn writes anything, so a turn the ledger refuses never runs
+	// This claims the admission before writing any messages so ledger refusals abort early.
 	c, err := a.claimTurn(ctx, r, admission, in)
 	if err != nil {
 		lease.release()
@@ -195,7 +175,7 @@ func (a *Agent) enter(ctx context.Context, r *run, admission string) (func(outco
 	case c != nil:
 		stream = c.stream
 	case root:
-		// A root turn without a claim runs as an execution of its own
+		// Unclaimed root turns start their own turn execution.
 		if stream, err = a.startTurn(ctx, r, in.kind); err != nil {
 			lease.release()
 			open()
@@ -203,11 +183,10 @@ func (a *Agent) enter(ctx context.Context, r *run, admission string) (func(outco
 			return nil, err
 		}
 	}
-	// A claimed turn's execution runs on the session the conversation of its input routes to now, which a summary another turn made may
-	// have moved past the run's session, so the run moves onto it before the turn writes, and the turn writes through its stream there
+	// If a prior summary moved the conversation to a continuation session, switch to it before writing.
 	if stream != nil && stream.At().Session != r.sessionID() {
 		if err := a.moveOnto(ctx, r, stream.At().Session); err != nil {
-			log.Warn().Str("session", r.sessionID()).Err(err).Msg("Could not move the turn onto the session its conversation goes on in")
+			log.Warn().Str("session", r.sessionID()).Err(err).Msg("Failed to move turn to continuation session")
 		}
 	}
 	lease.keep(r)
@@ -215,10 +194,10 @@ func (a *Agent) enter(ctx context.Context, r *run, admission string) (func(outco
 	r.claimed, r.stream, r.lease = c, stream, lease
 	r.mu.Unlock()
 	if stream != nil {
-		// Background units the turn dispatches write their ledger rows through the turn's execution while it lives
+		// Route background unit ledger writes through the turn's execution stream while active.
 		a.async.executing(r, stream)
 	}
-	// A root turn that makes no progress for as long as the settings allow is stopped by the liveness watchdog, which lets its lease go
+	// This starts the liveness watchdog, which abandons the lease if the turn stalls.
 	unwatch := a.watchTurn(r, lease, root)
 	return func(outcome string) {
 		unwatch()
@@ -234,11 +213,10 @@ func (a *Agent) enter(ctx context.Context, r *run, admission string) (func(outco
 		}
 		r.mu.Unlock()
 		if stream != nil {
-			// Units still running write their rows through the ledger's owner verbs once the turn's execution ends. The hand-over ends
-			// before every end of the stream: its finish, its settlement and the cut of a turn icebath stopped, which leaves it unfinished
+			// Detach background unit writes before ending or settling the execution stream.
 			a.async.executing(r, nil)
 		}
-		// A turn that returned no error but ended on an exit that fails it, such as one stopped on a pending tool result, ended failed
+		// Treat non-error exits with a failing verdict as failed turns.
 		r.mu.Lock()
 		exit := r.turnExit
 		r.mu.Unlock()
@@ -252,19 +230,17 @@ func (a *Agent) enter(ctx context.Context, r *run, admission string) (func(outco
 		if c == nil && stream != nil {
 			a.finishTurn(r, stream)
 		}
-		// A turn that ended well supersedes the turns cut short before it, which nothing picks up any more
+		// Complete turns supersede earlier cut-short turns.
 		if outcome == turnComplete {
 			a.supersede(r, c)
 		}
-		// The gate opens once the settlement and the end of the turn's execution are written, so the session's next turn starts after
-		// them, in this run or in the session's next run, and a released session is given up only after them. The context never ends, so
-		// the wait ends once the writes are made
+		// Wait for settlement and execution finish writes before opening the gate and releasing the session.
 		if c != nil || stream != nil {
 			_ = r.ledger.settled(context.WithoutCancel(a.ctx))
 		}
-		// The conversation goes on in the continuation a publication of the turn made, also one that landed with the end of its execution
+		// Follow any continuation session published during the turn or execution finish.
 		a.followStream(r, stream)
-		// The conversation's lease goes once the turn's writes are made, so a turn of another process starts after them
+		// This releases the conversation lease after all turn writes complete.
 		lease.release()
 		open()
 		leave()
@@ -282,8 +258,7 @@ func (a *Agent) enter(ctx context.Context, r *run, admission string) (func(outco
 	}, nil
 }
 
-// takeReclaimed returns the claim resume made for the turn cut short with the key, and nil for any other input. The claim leaves the run,
-// so one turn settles it.
+// takeReclaimed pops a reclaimed turnClaim matching key, or returns nil.
 func (r *run) takeReclaimed(key string) *turnClaim {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -295,23 +270,8 @@ func (r *run) takeReclaimed(key string) *turnClaim {
 	return c
 }
 
-// claimTurn claims the row of the turn's input in the admission ledger, after every admission write the run asked before the turn: the
-// row moves to started under a new generation of the session and the epoch of this process, and the claim it returns is what the turn
-// settles. A turn cut short that resume took again is claimed already. A turn with no input, or with an input the store could not record,
-// runs without a claim. An input the ledger refused ends its turn with that refusal in the words its session speaks before the turn
-// begins. An input whose claim the ledger refuses because turns cut short in the conversation hold the queue, which /continue or /discard
-// resolves, ends its turn with a *behindCut, and its row stays queued for work to keep it waiting. A refusal for work cut short that names
-// no such turn, from a resolution that landed after the claim or from other work of the conversation, is claimed again and then ends the
-// turn with the refusal, as one because another turn runs does, and work gives the input back. An input the ledger holds behind another
-// input the run keeps waiting, such as a message moved ahead in the queue or a run's message that goes while the user's messages are
-// held, runs out of the ledger's order without a claim, and leaves the queue as it starts, so a restart never sends it twice. A turn
-// stopped before its claim gives its input back and ends with the stop.
-//
-// The claim and the reservation of the turn's execution of the kind in, which runs under the epoch of this process, are one write, and
-// the turn's receipt stream opens on that execution. An input a room member sent behind a member check (in.hosted) is looked at by that
-// check before the claim: a member the room no longer lets answer withdraws the input and ends its turn with the refusal before the turn
-// starts, and a failure of the check gives the input back and ends the turn with the failure. Such an input queued behind a row a process
-// that ended left, the input of a try the room no longer runs, takes the queue's front once dropFront withdraws that row.
+// claimTurn claims the turn's admission row and reserves its worker execution, handling room member checks, cut-short blocks, and
+// out-of-order queue items.
 func (a *Agent) claimTurn(ctx context.Context, r *run, admission string, in turnEntry) (*turnClaim, error) {
 	if admission == "" {
 		return nil, nil
@@ -338,7 +298,7 @@ func (a *Agent) claimTurn(ctx context.Context, r *run, admission string, in turn
 		r.ledger.forget(admission)
 		return nil, a.turnRefusal(ctx, r, failure)
 	case row == "":
-		// The store could not record the input, so its turn runs as one the store keeps no record of
+		// Run without a ledger claim if the store failed to persist the input.
 		r.ledger.forget(admission)
 		return nil, nil
 	}
@@ -352,7 +312,7 @@ func (a *Agent) claimTurn(ctx context.Context, r *run, admission string, in turn
 			return nil, err
 		}
 	}
-	// The execution of the turn proves itself with the claim of its scope, for the sender of the input
+	// This binds the execution claim to the input's principal.
 	principal, _, _ := keyed(admission)
 	pid, birth := a.identity()
 	reserve := workers.Reserve{Admission: row, Principal: principal, Profile: r.profileName(), PID: pid, Birth: birth,
@@ -370,11 +330,10 @@ func (a *Agent) claimTurn(ctx context.Context, r *run, admission string, in turn
 				return nil, ctx.Err()
 			}
 			if !blocking(err) {
-				log.Warn().Str("session", session).Err(err).Msg("Could not claim the turn of a message in the session store")
+				log.Warn().Str("session", session).Err(err).Msg("Failed to claim turn in session store")
 				break
 			}
-			// The input stays queued, behind the turns cut short that the listing of /continue and /discard names. A store that can't list
-			// them keeps it waiting too, for the wait reads the listing again
+			// Stay queued behind listed cut-short turns, or wait if the listing cannot be read.
 			if cutShort(err) {
 				cut, unread := cutOff(ctx, store, session)
 				if unread != nil || len(cut) > 0 {
@@ -395,21 +354,18 @@ func (a *Agent) claimTurn(ctx context.Context, r *run, admission string, in turn
 			}
 			return c, nil
 		}
-		// The front of the queue is another input: one nothing here holds leaves the queue, and the claim is tried again behind it
+		// Drop orphaned front-of-queue entries and retry the claim.
 		if !got.moved || !a.dropFront(ctx, store, r, session) {
 			break
 		}
 	}
-	// The input leaves the queue as its turn starts, also when the turn was stopped meanwhile
+	// Cancel unclaimed queue entries before starting or if cancelled.
 	cancelRow(context.WithoutCancel(ctx), store, session, row)
 	r.ledger.forget(admission)
 	return nil, nil
 }
 
-// lookAtMember runs the member check of the room an input is admitted behind, before the claim of its turn: the rooms store opens, and
-// the check for GuardExecute runs and lets the rooms writer go at once. The writers are never held across the claim, because the session
-// writer comes before the rooms writer (ruling 3.3). A member the room no longer lets answer withdraws the input's row from the session
-// queue and ends its turn with the refusal in the words its session speaks. Any other failure of the check is returned as it is.
+// lookAtMember runs the room GuardExecute check before claiming the turn, cancelling the row on member refusal.
 func (a *Agent) lookAtMember(ctx context.Context, store sessions.Store, r *run, session, row string, hosted authority.MemberGuard) error {
 	if err := hosted.Ready(ctx); err != nil {
 		return err
@@ -426,8 +382,7 @@ func (a *Agent) lookAtMember(ctx context.Context, store sessions.Store, r *run, 
 	return err
 }
 
-// How a root turn keeps the lease on its conversation: refreshed every minute, each refresh waiting for the store twenty seconds at most
-// and never past two seconds before the lease's deadline, and a release the store refused tried again every second
+// Conversation lease refresh interval, RPC timeout, expiry safety margin, and release retry interval.
 const (
 	leaseRefresh         = time.Minute
 	leaseRefreshPatience = 20 * time.Second
@@ -435,22 +390,19 @@ const (
 	leaseReleaseRetry    = time.Second
 )
 
-// What a turn says of the lease on its conversation that another process holds
+// Turn lease status and failure messages.
 const (
-	leaseWaitNote  = "Another icebath is running a turn of this conversation, so this turn waits for it to finish."
+	leaseWaitNote  = "Another icebath is running a turn in this conversation, so this turn waits for it to finish."
 	leaseLostNote  = "Another icebath took over this conversation, so this turn stopped. Send your message again to continue here."
 	leaseStaleNote = "The session store could not renew this conversation's lease in time, so this turn stopped to keep the conversation " +
-		"whole. Send your message again to continue."
+		"intact. Send your message again to continue."
 )
 
-// errLeaseWait ends a turn that waited for the lease on its conversation as long as a turn waits for it.
-var errLeaseWait = errors.New("Another icebath ran a turn of this conversation for longer than this turn could wait, so this turn did not " +
+// errLeaseWait is returned when waiting for an active conversation turn lease times out.
+var errLeaseWait = errors.New("Another icebath ran a turn in this conversation for longer than this turn could wait, so this turn did not " +
 	"start. Send it again once that turn finishes.")
 
-// turnLease is the lease a root turn holds on its conversation in the session store, which no turn of another process takes while it
-// lasts: the session and the holder it was taken for, the deadline of its committed expiry, which only a refresh that held moves, and
-// whether its turn still runs, which its refresher stops only while it does. A nil lease is one the turn runs without, because the
-// store could not be reached; each of its methods does nothing.
+// turnLease tracks an active conversation lease in the session store. A nil turnLease is a no-op when the store is unavailable.
 type turnLease struct {
 	a       *Agent
 	store   sessions.Store
@@ -458,15 +410,13 @@ type turnLease struct {
 	holder  string
 	done    chan struct{}
 	once    sync.Once
-	// deadline and active are read and written with mu held
+	// mu protects deadline and active.
 	mu       sync.Mutex
 	deadline time.Time
 	active   bool
 }
 
-// leaseTurn takes the lease on the conversation of the session for one root turn, waiting while a turn of another process holds it and
-// telling the windows that the turn waits. A turn that waited as long as it may, a store that refused the lease and a turn stopped
-// meanwhile end before the turn starts. A store that can't be reached leaves the turn to run without a lease.
+// leaseTurn acquires a conversation turn lease for a root turn, notifying clients while waiting.
 func (a *Agent) leaseTurn(ctx context.Context, r *run) (*turnLease, error) {
 	store, err := a.store()
 	if err != nil {
@@ -483,11 +433,11 @@ func (a *Agent) leaseTurn(ctx context.Context, r *run) (*turnLease, error) {
 			r.mu.Unlock()
 		}
 		waited, shown = true, true
-		r.waiting(fmt.Sprintf("⏳ Still waiting for the other turn of this conversation to finish, %s so far.", strs.About(so)))
+		r.waiting(fmt.Sprintf("⏳ Still waiting for the other turn in this conversation to finish, %s so far.", strs.About(so)))
 	}
-	// A store busy with another writer is no holder and shows nothing, but that writer may have been the last write of the turn before
+	// Contended writes without a lease holder may still have advanced the conversation.
 	wait.OnContended = func() { waited = true }
-	// The expiry the lease gets is stamped after this time, so a deadline counted from it is never later than the committed one
+	// Record start time before acquiring so the computed deadline is never later than the stored expiry.
 	taken := time.Now()
 	took, err := authority.AcquireTurnLease(ctx, store.Coordination(), l.session, l.holder, wait)
 	if shown {
@@ -499,7 +449,7 @@ func (a *Agent) leaseTurn(ctx context.Context, r *run) (*turnLease, error) {
 	case err != nil && refusedFor(err):
 		return nil, a.turnRefusal(ctx, r, err)
 	case err != nil:
-		log.Warn().Str("session", l.session).Err(err).Msg("Could not take the turn lease of the conversation in the session store")
+		log.Warn().Str("session", l.session).Err(err).Msg("Failed to acquire conversation turn lease")
 		return nil, nil
 	case !took:
 		return nil, errLeaseWait
@@ -511,8 +461,7 @@ func (a *Agent) leaseTurn(ctx context.Context, r *run) (*turnLease, error) {
 	if !waited {
 		return l, nil
 	}
-	// The turn that held the conversation may have summarized it into a continuation while this one waited, so the run moves onto where
-	// the conversation goes on before the turn writes, the way a resume finds it
+	// Follow any continuation created while waiting for the lease.
 	target, err := store.ResumeTarget(ctx, l.session)
 	if err == nil && target != "" && target != l.session {
 		err = a.moveOnto(ctx, r, target)
@@ -524,17 +473,14 @@ func (a *Agent) leaseTurn(ctx context.Context, r *run) (*turnLease, error) {
 	return l, nil
 }
 
-// keep refreshes the lease while its turn runs, in the background where Close waits for it.
+// keep starts the background lease-refresh loop.
 func (l *turnLease) keep(r *run) {
 	if l != nil {
 		l.a.aside(func() { l.refresh(r) })
 	}
 }
 
-// refresh renews the lease every leaseRefresh until it is released or icebath closes. A refresh that held moves the deadline to the lease
-// lifetime from a time taken before it. A refresh that failed keeps the lease until its deadline. A lease another holder took, or one
-// whose deadline came without a refresh that held, stops the turn while it still runs, because another process may run the
-// conversation now.
+// refresh renews the turn lease until released or expired, stopping the turn if the lease is lost or cannot be renewed in time.
 func (l *turnLease) refresh(r *run) {
 	a := l.a
 	tick := time.NewTicker(leaseRefresh)
@@ -550,11 +496,11 @@ func (l *turnLease) refresh(r *run) {
 		l.mu.Lock()
 		deadline, active := l.deadline, l.active
 		l.mu.Unlock()
-		// A turn the liveness watchdog stopped renews its lease no more, so one that can't unwind lets the conversation go once it expires
+		// Stop renewing once the watchdog abandons the turn.
 		if !active {
 			return
 		}
-		// A lease the store could not renew before its deadline stops the turn as a lease another holder took does, with words of its own
+		// Differentiate lease expiration from takeover by another process.
 		note := leaseStaleNote
 		if patience := min(leaseRefreshPatience, time.Until(deadline)-leaseExpiryMargin); patience > 0 {
 			stamp := time.Now()
@@ -568,13 +514,13 @@ func (l *turnLease) refresh(r *run) {
 			case err == nil:
 				note = leaseLostNote
 			case time.Now().Before(deadline):
-				log.Debug().Str("session", l.session).Err(err).Msg("Could not refresh the turn lease of the conversation")
+				log.Debug().Str("session", l.session).Err(err).Msg("Failed to refresh conversation turn lease")
 				continue
 			}
 		}
 		l.mu.Lock()
 		if l.active {
-			log.Error().Str("session", l.session).Msg("The turn lease of the conversation was lost while its turn ran, so the turn stopped")
+			log.Error().Str("session", l.session).Msg("Conversation turn lease lost during active turn, stopping turn")
 			r.mu.Lock()
 			a.notify(r, note)
 			r.halts(hooks.StopLeaseLost)
@@ -585,8 +531,7 @@ func (l *turnLease) refresh(r *run) {
 	}
 }
 
-// abandon stops renewing the lease of a turn the liveness watchdog stopped, without giving it back: a turn that can't unwind keeps the
-// conversation only until the lease expires, and the release at the end of enter still gives it back once the turn does end.
+// abandon stops lease renewal after a watchdog stall so the lease expires naturally before release.
 func (l *turnLease) abandon() {
 	if l == nil {
 		return
@@ -596,9 +541,7 @@ func (l *turnLease) abandon() {
 	l.mu.Unlock()
 }
 
-// release gives the lease back once and ends its refresher. A release the store refused is tried again every leaseReleaseRetry until it
-// lands or the lease's deadline passes, in the background where Close waits for it, because a turn of the conversation in another process
-// waits until then. The takeover of this process deletes a lease its release never reached.
+// release relinquishes the turn lease and retries until completion or deadline if the store rejects it.
 func (l *turnLease) release() {
 	if l == nil {
 		return
@@ -627,13 +570,13 @@ func (l *turnLease) release() {
 				if err == nil {
 					return
 				}
-				log.Debug().Str("session", l.session).Err(err).Msg("Could not release the turn lease of the conversation")
+				log.Debug().Str("session", l.session).Err(err).Msg("Failed to release conversation turn lease")
 			}
 		})
 	})
 }
 
-// identity returns the process id and the start time in seconds of this process, which the claim of an execution it runs binds.
+// identity returns the current process PID and start timestamp in Unix seconds.
 func (a *Agent) identity() (int, float64) {
 	pid, birth := os.Getpid(), 0.0
 	if self := a.sessions.Self(); self != nil {
@@ -648,9 +591,7 @@ func (a *Agent) identity() (int, float64) {
 	return pid, birth
 }
 
-// openStream opens the receipt stream of a turn's execution, which the turn's writes go through, with the claim a subagent of the turn is
-// reserved under: the profile of the session, this process, the principal, and the delegation limits of the session's settings. It
-// returns nil when the store can't open the stream, and the turn then runs without one. The caller holds none of the run's locks.
+// openStream opens the worker receipt stream for a turn, or returns nil if the store fails.
 func (a *Agent) openStream(ctx context.Context, store sessions.Store, r *run, opening workers.Opening,
 	principal authority.Principal) *workers.Stream {
 	settings := a.settings(r)
@@ -660,18 +601,13 @@ func (a *Agent) openStream(ctx context.Context, store sessions.Store, r *run, op
 		Children: max(maxChildren(settings), 1), Depth: maxSpawnDepth(settings)}
 	stream, err := workers.NewStream(ctx, store.Workers(), opening)
 	if err != nil {
-		log.Warn().Str("session", r.sessionID()).Err(err).Msg("Could not open the receipt stream of a turn")
+		log.Warn().Str("session", r.sessionID()).Err(err).Msg("Failed to open turn receipt stream")
 		return nil
 	}
 	return stream
 }
 
-// startTurn starts a root turn that holds no claim as an execution of the kind, compute when empty: one write moves the turn generation
-// of the session and registers the execution turn:<session>:<16 hex> with a secret only this turn holds, and the turn's receipt stream
-// opens on it. Work of the conversation cut short does not hold such a turn back. A refusal of the store, such as another turn of the
-// conversation that runs, ends the turn before it starts in the words its session speaks. A store that can't be reached or can't open
-// the stream leaves the turn to run without an execution, as a turn the store keeps no record of, and an execution registered without a
-// stream ends at once.
+// startTurn registers an execution for an unclaimed root turn and opens its stream, returning nil on store failure.
 func (a *Agent) startTurn(ctx context.Context, r *run, kind workers.Kind) (*workers.Stream, error) {
 	store, err := a.store()
 	if err != nil {
@@ -687,7 +623,7 @@ func (a *Agent) startTurn(ctx context.Context, r *run, kind workers.Kind) (*work
 	case err != nil && refusedFor(err):
 		return nil, a.turnRefusal(ctx, r, err)
 	case err != nil:
-		log.Warn().Str("session", session).Err(err).Msg("Could not start the execution of a turn in the session store")
+		log.Warn().Str("session", session).Err(err).Msg("Failed to start turn execution in session store")
 		return nil, nil
 	}
 	r.mu.Lock()
@@ -699,16 +635,13 @@ func (a *Agent) startTurn(ctx context.Context, r *run, kind workers.Kind) (*work
 		at := workers.Ident{Epoch: record.Epoch, Execution: record.Execution, Session: record.Session, Generation: record.Generation,
 			Sequence: record.Sequence + 1}
 		if _, err := store.Workers().Persist(context.WithoutCancel(ctx), at, workers.OpFinish, json.RawMessage(`{}`)); err != nil {
-			log.Warn().Str("session", session).Err(err).Msg("Could not end the execution of a turn that runs without its stream")
+			log.Warn().Str("session", session).Err(err).Msg("Failed to finish execution for turn without stream")
 		}
 	}
 	return stream, nil
 }
 
-// endExecution ends the execution of a root turn: every write of its stream lands, then execution.finish makes it terminal. A write
-// refused under an epoch this process no longer holds, as after a restore of the store, moves the execution to the live epoch of this
-// process and goes again there. A write the store refused for good ends the execution all the same (endRefused). It returns whether the
-// write left pending is the finish itself, and why the end did not land.
+// endExecution flushes the turn's stream and marks its execution finished, adopting a live epoch on stale-epoch errors.
 func endExecution(ctx context.Context, store sessions.Store, stream *workers.Stream) (bool, error) {
 	finishing := false
 	err := stream.Flush(ctx)
@@ -728,10 +661,7 @@ func endExecution(ctx context.Context, store sessions.Store, stream *workers.Str
 	return finishing, err
 }
 
-// endRefused ends the execution of a stream whose pending write the store refused for good, a refusal or a conflict that left nothing
-// written, with execution.finish at the place that write left free. The refusal stands on the stream, so sending the write again only
-// meets it again, and the execution would hold the session from the next turn, as upstream's owner revokes the worker whose write it
-// refused. It reports whether the finish landed. A refused finish, a stale epoch and a failure whose outcome is unknown end nothing
+// endRefused terminates a stream after a permanently refused or conflicting pending write so the execution does not block future turns.
 func endRefused(ctx context.Context, store sessions.Store, stream *workers.Stream, finishing bool, err error) bool {
 	if finishing || err == nil || errors.Is(err, fault.ErrStaleEpoch) || errors.Is(err, workers.ErrPendingReceipt) {
 		return false
@@ -740,22 +670,20 @@ func endRefused(ctx context.Context, store sessions.Store, stream *workers.Strea
 		return false
 	}
 	if _, ended := store.Workers().Persist(ctx, stream.At(), workers.OpFinish, json.RawMessage(`{}`)); ended != nil {
-		log.Debug().Str("execution", stream.At().Execution).Err(ended).Msg("Could not end an execution whose write the store refused")
+		log.Debug().Str("execution", stream.At().Execution).Err(ended).Msg("Failed to finish execution after permanent write refusal")
 		return false
 	}
 	return true
 }
 
-// finishTurn ends the execution of a root turn that held no claim once the turn is over, after the run's earlier admission writes. An end
-// that does not land is kept, and the session's next root turn makes it before it starts (endLeft), so the execution never holds the
-// session after its turn.
+// finishTurn asynchronously flushes and finishes an unclaimed turn execution, storing retry work if it fails.
 func (a *Agent) finishTurn(r *run, stream *workers.Stream) {
 	a.writeAdmission(r, func(ctx context.Context, store sessions.Store) {
 		finishing, err := endExecution(ctx, store, stream)
 		if err == nil {
 			return
 		}
-		log.Warn().Str("session", r.sessionID()).Err(err).Msg("Could not end the execution of a turn in the session store")
+		log.Warn().Str("session", r.sessionID()).Err(err).Msg("Failed to finish turn execution in session store")
 		r.mu.Lock()
 		r.unfinished = func(ctx context.Context) error {
 			_, err := stream.Retry(ctx)
@@ -769,9 +697,7 @@ func (a *Agent) finishTurn(r *run, stream *workers.Stream) {
 	})
 }
 
-// followStream moves the run onto the session its conversation goes on in once a publication of the stream made a continuation the run
-// is not on: one that landed as the end of the execution sent it again after the turn, or one whose move failed in the turn. A stream
-// that published nothing, and a run already on the session the stream writes, move nothing
+// followStream moves the run to the continuation session if the stream's writes created a continuation.
 func (a *Agent) followStream(r *run, stream *workers.Stream) {
 	if stream == nil || stream.At().Session == stream.Origin() || stream.At().Session == r.sessionID() {
 		return
@@ -786,12 +712,11 @@ func (a *Agent) followStream(r *run, stream *workers.Stream) {
 		err = a.moveOnto(ctx, r, target)
 	}
 	if err != nil {
-		log.Warn().Str("session", id).Err(err).Msg("Could not move the session onto the continuation its summary made")
+		log.Warn().Str("session", id).Err(err).Msg("Failed to move session to continuation")
 	}
 }
 
-// endLeft makes the end of the execution of the session's last root turn that did not land when that turn ended, once, before the next
-// root turn starts. An end that fails again is logged, and the takeover of this process ends that execution.
+// endLeft finishes any pending execution left by the previous root turn before the next one starts.
 func (a *Agent) endLeft(ctx context.Context, r *run) {
 	r.mu.Lock()
 	left := r.unfinished
@@ -801,32 +726,29 @@ func (a *Agent) endLeft(ctx context.Context, r *run) {
 		return
 	}
 	if err := left(context.WithoutCancel(ctx)); err != nil {
-		log.Warn().Str("session", r.sessionID()).Err(err).Msg("Could not end the execution of an earlier turn in the session store")
+		log.Warn().Str("session", r.sessionID()).Err(err).Msg("Failed to finish earlier turn execution in session store")
 	}
 }
 
-// blocking reports whether the ledger refused a claim because another turn of the session runs or work of the conversation was cut short.
+// blocking reports whether err is a ledger refusal due to an active turn or cut-short turn.
 func blocking(err error) bool {
 	refusal, ok := fault.Refused(err)
 	return ok && (refusal.Reason == fault.ReasonUnknownExecution || refusal.Reason == fault.ReasonSessionBusy)
 }
 
-// cutShort reports whether the ledger refused a claim because work of the conversation was cut short and waits to be resolved.
+// cutShort reports whether err is a ledger refusal due to a cut-short turn.
 func cutShort(err error) bool {
 	refusal, ok := fault.Refused(err)
 	return ok && refusal.Reason == fault.ReasonUnknownExecution
 }
 
-// waitsBehindCut reports whether a turn ended before it began because turns cut short in the conversation hold the session's queue, so
-// its input waits in the queue until /continue or /discard resolves them.
+// waitsBehindCut reports whether a turn failed to start because cut-short turns block the queue.
 func waitsBehindCut(err error) bool {
 	_, ok := errors.AsType[*behindCut](err)
 	return ok
 }
 
-// dropFront withdraws the input at the front of the session queue when nothing here holds it: no message the run keeps waiting, no
-// guidance for the running reply, no turn cut short that resumes and no message kept for the session's next run. Such a row was left by a
-// message whose withdrawal the store refused, and nothing would ever run it. It reports whether it withdrew one.
+// dropFront cancels an orphaned queued admission at the front of the queue if no local state tracks it.
 func (a *Agent) dropFront(ctx context.Context, store sessions.Store, r *run, session string) bool {
 	pending, err := store.Ledger().List(ctx, session, true)
 	if err != nil {
@@ -841,15 +763,13 @@ func (a *Agent) dropFront(ctx context.Context, store sessions.Store, r *run, ses
 		return store.Ledger().Cancel(ctx, epoch, front)
 	})
 	if err != nil {
-		log.Debug().Str("session", session).Str("admission", front).Err(err).Msg("Could not withdraw an input nothing runs")
+		log.Debug().Str("session", session).Str("admission", front).Err(err).Msg("Failed to cancel orphaned queued admission")
 		return false
 	}
 	return true
 }
 
-// waitsFor reports whether the run or the session's next run still holds the input with the key: an input the run admitted and did not
-// let go of yet, which covers a message its sender admitted and puts on the queue right after, a message in the queue, guidance for the
-// running reply, the turn cut short that runs next, or a message kept for the session's next run. The caller holds none of the locks.
+// waitsFor reports whether key is tracked by the run's ledger tracking, queue, steering, resumed turn, or parked messages.
 func (a *Agent) waitsFor(r *run, key string) bool {
 	if row, _ := r.ledger.known(key); row != "" {
 		return true
@@ -866,9 +786,7 @@ func (a *Agent) waitsFor(r *run, key string) bool {
 	return slices.ContainsFunc(a.left[r.sessionID()], func(q queued) bool { return q.admission == key })
 }
 
-// unstarted gives back the input of a turn that did not begin: a turn cut short that resume took again is cut short again, so /continue
-// picks it up later, an input whose turn icebath stopped as it closed stays queued in the ledger, so the next icebath sends it, and any
-// other input leaves the queue. An empty key gives back nothing.
+// unstarted returns an unstarted turn's admission: marks reclaimed turns unknown, preserves queued rows on shutdown, and cancels others.
 func (a *Agent) unstarted(r *run, admission string) {
 	if admission == "" {
 		return
@@ -885,22 +803,16 @@ func (a *Agent) unstarted(r *run, admission string) {
 	a.writeAdmission(r, func(ctx context.Context, store sessions.Store) {
 		defer r.ledger.forget(c.key)
 		if _, err := store.Ledger().MarkUnknown(ctx, c.fence, c.admission, nil); err != nil {
-			log.Warn().Str("session", r.sessionID()).Err(err).Msg("Could not mark an interrupted turn cut short again")
+			log.Warn().Str("session", r.sessionID()).Err(err).Msg("Failed to mark interrupted turn unknown")
 		}
 	})
 }
 
-// failedTurnNotice closes a failed turn that ran no tool, so the person reads that nothing of it was carried out.
+// failedTurnNotice is appended when a failed turn did not execute any tools.
 const failedTurnNotice = "Your request was not processed. Send it again if you still want it carried out."
 
-// settleTurn settles the turn's row in the admission ledger once the turn ended, after the run's earlier admission writes: completed with
-// its reply, interrupted when someone stopped it, and failed when it failed, with a failed-turn boundary that closes the transcript the
-// failure left open. A turn that ended on a safety refusal settles failed with no boundary, because the refusal already took the turn out
-// of what the model reads. A turn icebath stopped mid-run while it closed is cut short instead, so the process that runs the session next
-// picks it up the way it picks up a turn a stopped process left. A settlement the store refuses cuts the turn short too, which /continue
-// or /discard then resolves. A turn without a claim settles nothing. The execution the claim reserved ends before the settlement, as the
-// worker of a turn finishes before its owner settles it; a turn icebath stopped mid-run keeps its execution for the cut, and the
-// settlement ends the executions of the turn that did not end.
+// settleTurn finishes the turn's execution and settles its ledger admission as completed, interrupted, failed, or unknown on shutdown or
+// settlement failure.
 func (a *Agent) settleTurn(r *run, c *turnClaim, outcome string) {
 	if c == nil {
 		return
@@ -912,10 +824,10 @@ func (a *Agent) settleTurn(r *run, c *turnClaim, outcome string) {
 	if settled == authority.OutcomeCompleted {
 		reply = r.final
 	}
-	// Every turn icebath started itself carries what started it, notices included
+	// Automated turns record their trigger source.
 	automated, kept := r.started != "", c.kept
 	r.mu.Unlock()
-	// The result is read off the run as the turn ended, before the run goes on, and what the store holds of the turn once its writes landed
+	// Capture turn results before advancing the run.
 	result, session := resultOf(reply, settled, kept.turn, r), r.sessionID()
 	kept.into(result)
 	a.writeAdmission(r, func(ctx context.Context, store sessions.Store) {
@@ -924,13 +836,13 @@ func (a *Agent) settleTurn(r *run, c *turnClaim, outcome string) {
 		transfers := c.passed()
 		if outcome == turnStopped && closing {
 			if _, err := admissions.MarkUnknown(ctx, c.fence, c.admission, transfers); err != nil {
-				log.Warn().Str("session", r.sessionID()).Err(err).Msg("Could not keep the turn icebath stopped for the next icebath")
+				log.Warn().Str("session", r.sessionID()).Err(err).Msg("Failed to mark stopped turn unknown on shutdown")
 			}
 			return
 		}
 		if c.stream != nil {
 			if _, err := endExecution(ctx, store, c.stream); err != nil {
-				log.Debug().Str("session", r.sessionID()).Err(err).Msg("Could not end the execution of a turn before its settlement")
+				log.Debug().Str("session", r.sessionID()).Err(err).Msg("Failed to finish turn execution before settlement")
 			}
 		}
 		landed(ctx, store, session, result, kept.turn)
@@ -939,15 +851,15 @@ func (a *Agent) settleTurn(r *run, c *turnClaim, outcome string) {
 			boundary = boundaryOf(ctx, store, r.sessionID(), c.mark, automated)
 		}
 		if _, err := admissions.Settle(ctx, c.fence, c.admission, settled, result, transfers, boundary); err != nil {
-			log.Warn().Str("session", r.sessionID()).Err(err).Msg("Could not settle the turn in the session store")
+			log.Warn().Str("session", r.sessionID()).Err(err).Msg("Failed to settle turn in session store")
 			if _, err := admissions.MarkUnknown(ctx, c.fence, c.admission, transfers); err != nil {
-				log.Debug().Str("session", r.sessionID()).Err(err).Msg("Could not mark the turn cut short after its settlement failed")
+				log.Debug().Str("session", r.sessionID()).Err(err).Msg("Failed to mark turn unknown after settlement failure")
 			}
 		}
 	})
 }
 
-// outcomeOf returns the outcome of the admission ledger for how a turn ended.
+// outcomeOf maps a turn outcome string to an authority.AdmissionOutcome.
 func outcomeOf(outcome string) authority.AdmissionOutcome {
 	switch outcome {
 	case turnComplete:
@@ -958,15 +870,10 @@ func outcomeOf(outcome string) authority.AdmissionOutcome {
 	return authority.OutcomeFailed
 }
 
-// The error a turn that failed to write the session keeps when it has no reply of its own to keep
+// unsavedError is used when a persistence-failed turn is missing error text.
 const unsavedError = "The session store could not be written. Check its health with /doctor, then send your message again."
 
-// resultOf returns the result a settled turn keeps in the admission ledger, in the shape every reader of a stored result takes: its reply
-// without the recalled memory it repeats, whether it completed, failed or was stopped, why it ended, the model calls it made, the model
-// and provider it ran on last with the address the settings write and the model asked and served, the tokens of the newest prompt, the
-// session, whether the reply repeats text already shown, the tool calls it attempted and refused, and the person's guidance it left
-// unread. Why it failed and its error are kept by turnKept.into. The turn's id with the row of its user message when it stored one: a turn that stored no user message names neither, so a host that addresses the turn by its row
-// refuses to. th is nil for a turn that never began
+// resultOf builds the settled admission result map for a turn.
 func resultOf(reply string, outcome authority.AdmissionOutcome, th *turning, r *run) map[string]any {
 	failed := outcome == authority.OutcomeFailed
 	value := map[string]any{"final_response": memory.Unfenced(reply), "messages": []any{}, "completed": outcome == authority.OutcomeCompleted,
@@ -979,9 +886,9 @@ func resultOf(reply string, outcome authority.AdmissionOutcome, th *turning, r *
 	if r.sent != nil {
 		address = r.sent.route.Shown()
 	}
-	// The person's guidance the turn left unread, which the work loop sends on as the next message once the turn settled (steer.go)
+	// Unread user steering left for the next turn.
 	pending := r.leftover()
-	// The message whose arrival stopped the turn, which waits in the queue as the next one (upstream interrupt_message)
+	// Message that interrupted this turn on arrival.
 	interrupting := ""
 	if outcome == authority.OutcomeInterrupted && r.halt == hooks.StopInterrupted {
 		for _, q := range slices.Backward(r.queue) {
@@ -992,11 +899,11 @@ func resultOf(reply string, outcome authority.AdmissionOutcome, th *turning, r *
 		}
 	}
 	r.mu.Unlock()
-	// A turn at its step limit did not complete, whatever it answered there
+	// Turns hitting their step budget are not marked completed.
 	if exit == agentfailure.ExitBudget || strings.HasPrefix(exit, agentfailure.ExitSteps) {
 		value["completed"] = false
 	}
-	// A reply cut at its output limit that could not be continued leaves the turn unfinished, with what came (upstream partial_result)
+	// Output-truncated or call-dropped turns leave a partial result.
 	if strings.HasPrefix(exit, agentfailure.ExitTruncated) || strings.HasPrefix(exit, agentfailure.ExitCallDropped) {
 		value["completed"], value["partial"] = false, true
 	}
@@ -1031,10 +938,7 @@ func resultOf(reply string, outcome authority.AdmissionOutcome, th *turning, r *
 	return map[string]any{"result": value, "usage": map[string]any{}}
 }
 
-// into puts what the turn left for its settlement into the result resultOf made: whether the hooks rewrote the reply and the reply they
-// were handed, the guardrails' verdict that stopped the turn, why the turn failed or ended short and whether sending again may work as
-// every other reader of its end hears it, the words a failed turn ended with as its error, and for a turn that failed to write the session
-// the reason with what the store said went wrong
+// into merges turnKept fields (hook transforms, guardrails, failure reason, and error) into the settled result.
 func (k turnKept) into(result map[string]any) {
 	value, _ := result["result"].(map[string]any)
 	if value == nil {
@@ -1067,8 +971,7 @@ func (k turnKept) into(result map[string]any) {
 	}
 }
 
-// landed puts into the result what the store holds of the turn once its writes landed: the newest reasoning a reply of the turn carries,
-// and the tokens and cost the session took so far. A store that can't be read leaves them out
+// landed populates latest turn reasoning and session usage metrics in the settled result if the store is readable.
 func landed(ctx context.Context, store sessions.Store, session string, result map[string]any, th *turning) {
 	value, _ := result["result"].(map[string]any)
 	if value == nil {
@@ -1093,8 +996,7 @@ func landed(ctx context.Context, store sessions.Store, session string, result ma
 		"cost_status": cmp.Or(used.GetCostStatus(), "unknown"), "cost_source": cmp.Or(used.GetCostSource(), "none")})
 }
 
-// The newest reasoning a reply of the turn whose user message is the row carries, after that row and before the next message of a person,
-// empty when none carries any. A turn that stored no user message reads from the end of the transcript back to the last person's message
+// turnReasoning returns the latest assistant reasoning text for the turn after user message row, or after the last user message.
 func turnReasoning(messages []*sessionsv1.Message, row int64) string {
 	reasoning := ""
 	for _, m := range messages {
@@ -1113,13 +1015,7 @@ func turnReasoning(messages []*sessionsv1.Message, row int64) string {
 	return reasoning
 }
 
-// boundaryOf returns the boundary that closes a failed turn on the session's transcript, and nil when the transcript ends closed already,
-// with a reply or a boundary, or holds no message of the conversation. The transcript ends where the ledger reads its end: at its last
-// message from the user, the assistant or a tool, past the system rows the model reads. A turn that ran a tool or asked for one, above the
-// mark of its claim, gets the ledger's hedged words, because some of its actions may have run, and any other turn the words that say
-// nothing of it was done. A transcript the store can't read gets the hedged boundary, which is true of every turn. A turn icebath started
-// itself, such as a scheduled run or a background result, says in place of the hedged words that nobody sent it and it is not run again.
-// The boundary replaces one written above the mark rather than adding a second.
+// boundaryOf returns the TurnBoundary closing an open failed turn on the transcript, or nil if already closed or empty.
 func boundaryOf(ctx context.Context, store sessions.Store, session string, mark int64, automated bool) *authority.TurnBoundary {
 	boundary := &authority.TurnBoundary{ReplaceAfter: &mark}
 	if automated {
@@ -1148,7 +1044,7 @@ func boundaryOf(ctx context.Context, store sessions.Store, session string, mark 
 	return boundary
 }
 
-// conversed reports whether the message is part of the conversation the ledger closes: one from the user, the assistant or a tool.
+// conversed reports whether m is a user, assistant, or tool message.
 func conversed(m *sessionsv1.Message) bool {
 	switch m.GetRole() {
 	case sessionsv1.Role_ROLE_USER, sessionsv1.Role_ROLE_ASSISTANT, sessionsv1.Role_ROLE_TOOL:
@@ -1157,9 +1053,7 @@ func conversed(m *sessionsv1.Message) bool {
 	return false
 }
 
-// supersede resolves the session's turns that were cut short before the turn that just ended well, because that turn went past them and
-// nothing picks them up any more. A turn without a claim goes past every turn cut short in the session. A transcript that ends closed gets
-// no boundary for them.
+// supersede resolves earlier cut-short turns superseded by a completed turn.
 func (a *Agent) supersede(r *run, c *turnClaim) {
 	a.writeAdmission(r, func(ctx context.Context, store sessions.Store) {
 		session := r.sessionID()
@@ -1175,18 +1069,18 @@ func (a *Agent) supersede(r *run, c *turnClaim) {
 				return store.Ledger().ResolveUnknown(ctx, epoch, row.ID, row.Generation, "", nil)
 			})
 			if err != nil {
-				log.Debug().Str("session", session).Err(err).Msg("Could not settle a turn a later one went past")
+				log.Debug().Str("session", session).Err(err).Msg("Failed to supersede earlier cut-short turn")
 			}
 		}
 	})
 }
 
-// outcome returns how a turn ended, for settling its admission: stopped, refused for safety, failed or complete.
+// outcome maps a context and error to a turn outcome string.
 func outcome(ctx context.Context, err error) string {
 	return outcomeAs(ctx.Err() != nil, err)
 }
 
-// outcomeAs returns how a turn ended as outcome does, from whether something stopped it as the caller read it once
+// outcomeAs maps a cancellation flag and error to a turn outcome string.
 func outcomeAs(stopped bool, err error) string {
 	switch {
 	case stopped:

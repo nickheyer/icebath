@@ -2,15 +2,15 @@ package tools
 
 import "github.com/nickheyer/icebath/v2/internal/config"
 
-// Guard refuses other plugins' reads and writes of credential stores and system files.
+// Guard blocks other plugins from reading or writing credential stores and system files.
 type Guard interface {
-	// Why a write to the path is refused or must be approved, empty when it may go ahead
+	// Unwritable returns a refusal or approval requirement for writing path, or "" if allowed.
 	Unwritable(cfg *config.Config, path string) string
-	// Why a read of the path is refused, empty when it may go ahead
+	// Unreadable returns a refusal reason for reading path, or "" if allowed.
 	Unreadable(cfg *config.Config, path string) string
 }
 
-// Refusal of a write to the path by the first registrant that refuses it, empty when none does
+// Unwritable returns the first refusal from any registered Guard for writing path, or "" if allowed.
 func (r *Registry) Unwritable(cfg *config.Config, path string) string {
 	for _, registrant := range r.registrants {
 		if guard, ok := registrant.(Guard); ok {
@@ -22,7 +22,7 @@ func (r *Registry) Unwritable(cfg *config.Config, path string) string {
 	return ""
 }
 
-// Refusal of a read of the path by the first registrant that refuses it, empty when none does
+// Unreadable returns the first refusal from any registered Guard for reading path, or "" if allowed.
 func (r *Registry) Unreadable(cfg *config.Config, path string) string {
 	for _, registrant := range r.registrants {
 		if guard, ok := registrant.(Guard); ok {
@@ -34,9 +34,8 @@ func (r *Registry) Unreadable(cfg *config.Config, path string) string {
 	return ""
 }
 
-// Refusal of a write to the path, or of a read of it, by the first registrant other than the one asking that refuses it, empty when none
-// does: what a registrant that guards paths by rules of its own for its own tools, such as the file tools, asks of the rest, so the file of
-// a task board is as safe from write_file as from any other tool
+// Guarded checks all Guards other than asker for a read or write on path and returns the first refusal, or "" if allowed.
+// Used by registrants with their own path rules (such as file tools) to respect guards from other plugins.
 func (r *Registry) Guarded(asker Registrant, cfg *config.Config, path string, write bool) string {
 	for _, registrant := range r.registrants {
 		guard, ok := registrant.(Guard)

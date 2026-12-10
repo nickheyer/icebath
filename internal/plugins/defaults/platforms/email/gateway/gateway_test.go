@@ -50,25 +50,25 @@ func TestParse(t *testing.T) {
 	}
 	if l.from.Address != "Ada@Example.com" || l.from.Name != "Adä L" || l.subject != "Question über lunch" || l.id != "<m1@example.com>" ||
 		l.references != "<m0@example.com>" || l.automated {
-		t.Errorf("the headers were read as %+v", l)
+		t.Errorf("unexpected parsed headers: %+v", l)
 	}
 	if l.text != "Where do we eat? Café or home." {
-		t.Errorf("the text was read as %q", l.text)
+		t.Errorf("unexpected parsed text: %q", l.text)
 	}
 	if len(l.files) != 1 || l.files[0].name != "menu.pdf" || string(l.files[0].data) != "%PDF-1.4" || l.files[0].kind != "application/pdf" {
-		t.Errorf("the file was read as %+v", l.files)
+		t.Errorf("unexpected parsed attachments: %+v", l.files)
 	}
 	page, err := parse([]byte("From: a@b.c\r\nContent-Type: text/html\r\n\r\n<style>p{}</style><p>Hello&nbsp;there</p><div>second<br>third</div>"))
 	if err != nil || page.text != "Hello there\nsecond\nthird" {
-		t.Errorf("a mail of HTML alone was read as %q, %v", page.text, err)
+		t.Errorf("HTML-only email parsed as %q, err=%v", page.text, err)
 	}
 	for _, header := range []string{"Auto-Submitted: auto-generated", "Precedence: bulk", "List-Unsubscribe: <mailto:x@y.z>"} {
 		if robot, err := parse([]byte("From: news@b.c\r\n" + header + "\r\n\r\nhi")); err != nil || !robot.automated {
-			t.Errorf("a mail with %q was taken for a user's: %v", header, err)
+			t.Errorf("header %q was not flagged as automated: %v", header, err)
 		}
 	}
 	if robot, _ := parse([]byte("From: no-reply@b.c\r\n\r\nhi")); !robot.automated {
-		t.Error("a mail from a no-reply address was taken for a user's")
+		t.Error("no-reply address was not flagged as automated")
 	}
 }
 
@@ -82,23 +82,23 @@ func TestCompose(t *testing.T) {
 	}
 	if l.subject != "Re: Question über lunch" || l.from.Address != "bot@example.com" || l.id != "<out@example.com>" ||
 		l.references != "<m0@example.com> <m1@example.com>" {
-		t.Errorf("the answer's headers read back as %+v", l)
+		t.Errorf("unexpected round-tripped headers: %+v", l)
 	}
 	if l.text != "Home, at noon.\n\n• soup" {
-		t.Errorf("the answer's text reads back as %q", l.text)
+		t.Errorf("unexpected round-tripped text: %q", l.text)
 	}
 	if len(l.files) != 1 || l.files[0].name != "plan.txt" || string(l.files[0].data) != "bring bread" {
-		t.Errorf("the answer's file reads back as %+v", l.files)
+		t.Errorf("unexpected round-tripped attachments: %+v", l.files)
 	}
 	if !strings.Contains(string(raw), "<b>Home</b>") || !strings.Contains(string(raw), "In-Reply-To: <m1@example.com>") {
-		t.Errorf("the answer lacks its HTML or what it answers:\n%s", raw)
+		t.Errorf("composed message missing HTML or In-Reply-To:\n%s", raw)
 	}
 	if got := answering("re: twice"); got != "re: twice" {
-		t.Errorf("a subject that answers already became %q", got)
+		t.Errorf("answering(\"re: twice\") = %q", got)
 	}
 }
 
-// A mail server of the test's own: it keeps one mail to read and hands out what is sent through it
+// servers runs mock IMAP and SMTP servers for mailbox tests.
 type servers struct {
 	mu       sync.Mutex
 	mails    map[uint32]string
@@ -157,7 +157,7 @@ func (s *servers) imap(conn net.Conn) {
 			for number := range s.mails {
 				found += " " + strconv.FormatUint(uint64(number), 10)
 			}
-			// A server names its last mail for a range that starts past it
+			// Simulate IMAP servers returning the highest existing UID when searching past UIDNEXT.
 			fmt.Fprintf(conn, "* SEARCH 6%s\r\n", found)
 		case strings.HasPrefix(upper, "UID FETCH"):
 			number, _ := strconv.ParseUint(strings.Fields(command)[2], 10, 32)
@@ -216,10 +216,10 @@ func TestMailbox(t *testing.T) {
 	cfg := gatewaytest.Config(t, emailconfig.Register, values)
 	platform := gatewaytest.Platform(t, Register)
 	if !platform.Ready(cfg) {
-		t.Fatal("a profile with a mailbox and its servers is not ready")
+		t.Fatal("configured email profile should be ready")
 	}
 	link, heard := gatewaytest.Link(t, cfg, platform)
-	// The mailbox was read before up to mail 6, and mail 7 came while nothing ran
+	// Seed state as if UID 6 was already processed and UID 7 arrived offline.
 	os.MkdirAll(link.Folder(), 0o700)
 	os.WriteFile(filepath.Join(link.Folder(), "next"), []byte("7"), 0o600)
 	s.mails[7] = sample
@@ -231,13 +231,13 @@ func TestMailbox(t *testing.T) {
 	got := heard.Next(t)
 	if got.ID != "<m1@example.com>" || got.Chat.ID != "ada@example.com" || got.Chat.Kind != gateway.Direct || got.From.Name != "Adä L" ||
 		got.Text != "Subject: Question über lunch\n\nWhere do we eat? Café or home." {
-		t.Errorf("the mail came as %+v", got)
+		t.Errorf("unexpected incoming email message: %+v", got)
 	}
 	if len(got.Files) != 1 || got.Files[0].Name != "menu.pdf" || got.Files[0].Kind != gateway.Document {
-		t.Fatalf("the mail's file came as %+v", got.Files)
+		t.Fatalf("unexpected incoming email attachments: %+v", got.Files)
 	}
 	if data, _ := os.ReadFile(got.Files[0].Path); string(data) != "%PDF-1.4" {
-		t.Errorf("the mail's file was kept as %q", data)
+		t.Errorf("saved attachment content = %q", data)
 	}
 	deadline := time.Now().Add(5 * time.Second)
 	for {
@@ -246,13 +246,13 @@ func TestMailbox(t *testing.T) {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("the place in the mailbox is %q, want 8", data)
+			t.Fatalf("saved next UID = %q, want 8", data)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
 	s.mu.Lock()
 	if len(s.seen) != 1 || s.seen[0] != "7" {
-		t.Errorf("the mails marked as read are %v", s.seen)
+		t.Errorf("UIDs marked seen = %v, want [7]", s.seen)
 	}
 	s.mu.Unlock()
 
@@ -266,18 +266,18 @@ func TestMailbox(t *testing.T) {
 	}
 	if answer.subject != "Re: Question über lunch" || answer.from.Name != "Ice" || answer.text != "At home." ||
 		answer.references != "<m0@example.com> <m1@example.com>" {
-		t.Errorf("the answer went as %+v", answer)
+		t.Errorf("unexpected outgoing email reply: %+v", answer)
 	}
 	if _, err := conn.Send(context.Background(), gateway.Chat{ID: "gone@example.com"}, gateway.Outgoing{Text: "x"}); err == nil {
-		t.Error("mail for an address the server refuses was sent")
+		t.Error("expected error sending to rejected recipient")
 	} else if _, ok := err.(*gateway.Refusal); !ok {
-		t.Errorf("mail for an address the server refuses gave %v, want a refusal for good", err)
+		t.Errorf("rejected recipient returned %v, want *gateway.Refusal", err)
 	}
 
 	values[emailconfig.Password] = "wrong"
 	cfg = gatewaytest.Config(t, emailconfig.Register, values)
 	link, _ = gatewaytest.Link(t, cfg, platform)
 	if _, err := platform.Connect(context.Background(), link); err == nil || !strings.Contains(err.Error(), "app password") {
-		t.Errorf("a password the server does not take gave %v", err)
+		t.Errorf("unexpected error for invalid password: %v", err)
 	}
 }

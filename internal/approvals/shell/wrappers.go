@@ -11,28 +11,24 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// The hardline floor's rules see a verb only where the shell would run it. Two bounded projections put a verb that does run back where
-// they anchor: the wrapper peel blanks a leading chain of exec wrappers (nice, timeout 5, doas -u x, a busybox applet), reading each
-// wrapper's own options so an option's value is never taken for the program, and the carrier walk reads the literal command strings env
-// -S, su -c, runuser -c and sh -c run as commands of their own. Computed strings (sh -c "$(...)", echo cmd | sh) and argv grammars such as
-// find -exec are out of reach for a reading that runs nothing: this hardens the floor and is no boundary of its own
+// Wrapper-peeling and carrier-walking projections expose wrapped or carried commands at command position for hardline rules.
 
-// Programs that run the command after their own options and operands. The command-word walker keeps a table of its own, as upstream does
+// peelWrappers lists wrapper commands that execute a subsequent command operand.
 var peelWrappers = strs.Set("sudo", "doas", "env", "exec", "nohup", "setsid", "time", "command", "builtin", "nice", "ionice", "stdbuf",
 	"timeout", "xargs", "prlimit", "flock", "unbuffer", "screen")
 
-// Words a wrapper reads before its program: flock /tmp/x.lock reboot locks the file first
+// peelPositionals counts positional arguments consumed before the wrapped command (e.g., flock lockfile).
 var peelPositionals = map[string]int{"flock": 1}
 
-// Programs whose first argument names the applet they run
+// multiCall lists multi-call binaries that select an applet from their first operand.
 var multiCall = strs.Set("busybox", "toybox")
 
-// Wrapper options that take the next word as their value
+// textOperand maps wrapper names to options that take the next word as a string value.
 var textOperand = map[string]map[string]bool{
 	"sudo": strs.Set("-u", "-g", "-h", "-p", "-U", "-D", "-R", "-T", "-a", "-c", "-r", "-t", "--user", "--group", "--host", "--prompt",
 		"--chdir", "--auth-type", "--login-class", "--role", "--type", "--chroot", "--command-timeout", "--other-user"),
 	"doas": strs.Set("-u", "-C"),
-	// -S and --split-string carry the command itself, which the carrier walk reads
+	// -S and --split-string pass the target command string to carrierPayloads.
 	"env":     strs.Set("-u", "-C", "-a", "-S", "--unset", "--chdir", "--argv0", "--split-string"),
 	"exec":    strs.Set("-a"),
 	"flock":   strs.Set("-w", "-E", "--wait", "--timeout", "--conflict-exit-code"),
@@ -46,15 +42,14 @@ var textOperand = map[string]map[string]bool{
 		"--max-chars", "--process-slot-var"),
 }
 
-// Wrapper options that take the next word as a whole number
+// numberOperand maps wrapper names to options that require an integer argument.
 var numberOperand = map[string]map[string]bool{
 	"sudo":   strs.Set("-C", "--close-from"),
 	"nice":   strs.Set("-n", "--adjustment"),
 	"ionice": strs.Set("-n", "--classdata"),
 }
 
-// Wrapper options that look a program up or ask a state and run nothing: command -v reboot, ionice -p 1. screen -r and -x reattach to a
-// session of that name, and sudo -k cmd still runs cmd: only these sudo modes take no command
+// queryOptions lists wrapper modes that inspect or query without executing a trailing command.
 var queryOptions = map[string]map[string]bool{
 	"command": strs.Set("-v", "-V"),
 	"ionice":  strs.Set("-p", "--pid", "--pgid", "--uid"),
@@ -62,11 +57,11 @@ var queryOptions = map[string]map[string]bool{
 	"sudo":    strs.Set("-l", "--list", "-v", "--validate", "-K", "--remove-timestamp"),
 }
 
-// sudo's long options that take no value
+// sudoFlags lists sudo long options without an argument.
 var sudoFlags = strs.Set("--askpass", "--background", "--bell", "--preserve-env", "--edit", "--set-home", "--help", "--login",
 	"--reset-timestamp", "--non-interactive", "--preserve-groups", "--stdin", "--shell", "--version")
 
-// Every long option of sudo the peel knows. getopt_long takes any prefix that names just one of them
+// sudoLong indexes all known sudo long options for unambiguous prefix matching.
 var sudoLong = func() map[string]bool {
 	out := map[string]bool{}
 	for _, set := range []map[string]bool{textOperand["sudo"], numberOperand["sudo"], queryOptions["sudo"], sudoFlags} {
@@ -79,49 +74,47 @@ var sudoLong = func() map[string]bool {
 	return out
 }()
 
-// su and runuser short options that take a value (util-linux su-common.c)
+// Short options for su and runuser that take a value (util-linux su-common.c).
 const suValueShort = "sgGwu"
 
 var (
-	// su and runuser long options that take a value
+	// Long options for su and runuser that take a value.
 	suValueLong = strs.Set("--shell", "--group", "--supp-group", "--whitelist-environment", "--user")
-	// su and runuser long options whose value is the command they run
+	// Long options for su and runuser that pass an executed command string.
 	suCommandLong = strs.Set("--command", "--session-command")
 )
 
-// Programs that only copy the body of a quoted-delimiter heredoc, so the body is text: any other reader may run it (bash, ssh host, cat |
-// sh)
+// literalReaders lists commands that only copy quoted-delimiter heredocs as passive text.
 var literalReaders = strs.Set("cat", "tee")
 
-// A heredoc opener with a quoted delimiter: the delimiter in single or double quotes, then the rest of the opener's line
+// Matches a heredoc opener with a single- or double-quoted delimiter and trailing header text.
 var quotedHeredoc = regexp.MustCompile(`<<-?[ \t]*(?:'([A-Za-z0-9_.-]+)'|"([A-Za-z0-9_.-]+)")([^\n]*)\n`)
 
-// Redirection operators in the order they are tried
+// Redirection operators ordered longest-first.
 var redirectOperators = []string{">>", ">&", ">|", "<>", "<&", "<<<", ">", "<"}
 
 const (
-	// Levels of carried command strings read inside one another
+	// Maximum depth for nested carrier string extraction.
 	maxCarrierDepth = 3
-	// Words read after each rm and its flags
+	// Maximum rm operands unquoted per rm invocation.
 	maxRmOperands = 64
-	// Backslash-continued lines read after a heredoc opener before its body counts as one a shell may run
+	// Maximum continuation lines inspected after a heredoc opener.
 	maxHeaderContinuations = 8
-	// Characters a quoted rm operand keeps its quotes for, as unquoted they would be syntax: "/etc;backup" is one name
+	// Shell metacharacters that prevent unquoting an rm operand.
 	rmOperandSyntax = ";|&()<>`"
 )
 
-// What a carrier walk hands the commands it finds to: the detection reader
+// Rules provides detection rule variants, inline payloads, and rm operand offsets to HardlineVariants.
 type Rules interface {
-	// Spellings of the command the floors read; sources left unread are appended to capped
+	// Variants yields normalized command variants, appending unread sources to capped.
 	Variants(l Lexer, command string, capped *[]string) iter.Seq[string]
-	// Non-empty code the command's interpreter, shell and program flags run
+	// Payloads yields non-empty code strings executed via interpreter, shell, or program flags.
 	Payloads(l Lexer, command string) iter.Seq[string]
-	// Byte offsets just past each rm command and its flags, left to right, none overlapping
+	// RmOperands returns non-overlapping byte offsets immediately past each rm command and its flags.
 	RmOperands(variant string) []int
 }
 
-// Leading flags of a getopt bundle of the wrapper's short options, the first option in it that takes a value, and the rest of the word,
-// which is that option's value: xargs -IfooI sets -I to fooI. owner is empty when no option of the bundle takes a value
+// ShortBundle splits a short option cluster into leading boolean flags, the first valued option, and its attached value.
 func ShortBundle(wrapper, word string) (flags, owner, rest string) {
 	_, size := utf8.DecodeRuneInString(word)
 	body := word[size:]
@@ -135,8 +128,7 @@ func ShortBundle(wrapper, word string) (flags, owner, rest string) {
 	return body, "", ""
 }
 
-// Whole name of an abbreviated sudo long option with its value kept: --chd=x is --chdir=x. Any other word comes back as it is, and so does
-// a prefix that names no option or more than one
+// LongOption expands an unambiguous abbreviated sudo long option while preserving any =value suffix.
 func LongOption(wrapper, word string) string {
 	name, _, _ := strings.Cut(word, "=")
 	if wrapper != "sudo" || !strings.HasPrefix(name, "--") || sudoLong[name] {
@@ -158,8 +150,7 @@ func LongOption(wrapper, word string) string {
 	return hit + word[len(name):]
 }
 
-// Whether the wrapper's option word takes the next word as its value, and whether that value must be a whole number. Options are told
-// apart by case, as sudo -h host and sudo -H are, and a short option whose value is attached to its word takes nothing more
+// OptionOperand reports whether word consumes the next token as its value and whether that value must be numeric.
 func OptionOperand(wrapper, word string) (takes, numeric bool) {
 	option := word
 	if !strings.HasPrefix(word, "--") {
@@ -178,8 +169,7 @@ func OptionOperand(wrapper, word string) (takes, numeric bool) {
 	return false, false
 }
 
-// Offset after the redirections at pos, each operator with its target word: 2>/dev/null reboot runs reboot. A redirection without a
-// target ends the walk before it
+// SkipRedirects advances pos past any leading redirection operators and their target tokens.
 func (l Lexer) SkipRedirects(text string, pos int) int {
 	for {
 		at := redirectEnd(text, pos)
@@ -194,9 +184,7 @@ func (l Lexer) SkipRedirects(text string, pos int) int {
 	}
 }
 
-// Offset after the redirection operator at pos with the blanks before it and its descriptor number or &, -1 when none stands there. A
-// heredoc's << and a process substitution's <( or >( are no such operator: an operator followed by < or ( is refused and the shorter ones
-// are tried, so >>( reads as > before >(. The blanks are Python's whitespace but the line break, the digits Python's decimal digits
+// redirectEnd returns the offset past a redirection operator at pos (excluding heredocs and process substitutions), or -1.
 func redirectEnd(text string, pos int) int {
 	i := pos
 	for i < len(text) {
@@ -221,7 +209,7 @@ func redirectEnd(text string, pos int) int {
 	return -1
 }
 
-// Offset after the run of decimal digits that starts at i
+// decimalEnd returns the offset after consecutive decimal digits starting at i.
 func decimalEnd(text string, i int) int {
 	for i < len(text) {
 		r, size := utf8.DecodeRuneInString(text[i:])
@@ -233,8 +221,7 @@ func decimalEnd(text string, i int) int {
 	return i
 }
 
-// Whether the word is a GNU timeout duration as strtod reads one: an optional +, then a decimal number with an optional exponent, a hex
-// integer, or inf or infinity, then one optional s, m, h or d. A - is refused
+// timeoutDuration reports whether word is a valid GNU timeout duration (strtod syntax with optional s/m/h/d suffix).
 func timeoutDuration(word string) bool {
 	word = strings.TrimPrefix(word, "+")
 	if rest, ok := foldedPrefix(word, "inf"); ok {
@@ -270,8 +257,7 @@ func timeoutDuration(word string) bool {
 	return durationUnit(word[i:])
 }
 
-// Rest of the text after a lowercase ASCII word read as Python's re.IGNORECASE reads it, false when the text does not start with the
-// word. An i also matches the dotted capital I and the dotless small i, which Python folds onto it
+// foldedPrefix strips a case-folded ASCII prefix matching word, including Python's dotted/dotless i folding.
 func foldedPrefix(text, word string) (string, bool) {
 	for k := 0; k < len(word); k++ {
 		r, size := utf8.DecodeRuneInString(text)
@@ -284,19 +270,19 @@ func foldedPrefix(text, word string) (string, bool) {
 	return text, true
 }
 
-// Whether the text is nothing or one duration unit
+// durationUnit reports whether text is empty or a single s/m/h/d suffix.
 func durationUnit(text string) bool {
 	return text == "" || len(text) == 1 && strings.IndexByte("smhd", text[0]) >= 0
 }
 
-// Whether the text is one or more hex digits
+// allHex reports whether text is a non-empty hexadecimal string.
 func allHex(text string) bool {
 	return text != "" && !strings.ContainsFunc(text, func(r rune) bool {
 		return (r < '0' || r > '9') && (r < 'a' || r > 'f') && (r < 'A' || r > 'F')
 	})
 }
 
-// Whether the word is a whole number with an optional sign, the value the numeric wrapper options take
+// wholeNumber reports whether word is a signed or unsigned integer.
 func wholeNumber(word string) bool {
 	if word != "" && (word[0] == '+' || word[0] == '-') {
 		word = word[1:]
@@ -304,8 +290,7 @@ func wholeNumber(word string) bool {
 	return word != "" && decimalEnd(word, 0) == len(word)
 }
 
-// Whether the word is one of screen's list modes, -ls, -list or -wipe, also after flags that take no value as in -dls. screen reads the
-// word itself rather than through getopt, and the next word as a session filter, never a program
+// screenList reports whether word is a screen list/wipe mode (-ls, -list, -wipe, or combined flags like -dls).
 func screenList(word string) bool {
 	if word == "-wipe" {
 		return true
@@ -324,8 +309,7 @@ func screenList(word string) bool {
 	return false
 }
 
-// Whether the wrapper's option word puts it in a mode that runs nothing: a lookup, a query or a listing. command -pv still only looks its
-// program up, while in sudo -ul the l is -u's value and the program runs
+// queryOption reports whether word puts wrapper into a non-executing query or listing mode.
 func queryOption(wrapper, word string) bool {
 	if wrapper == "screen" && screenList(word) {
 		return true
@@ -349,7 +333,7 @@ func queryOption(wrapper, word string) bool {
 	return false
 }
 
-// Whether the option word is env's -S or --split-string, whose string is the program and its leading arguments
+// envSplitOption reports whether word is env's -S or --split-string option.
 func envSplitOption(wrapper, word string) bool {
 	if wrapper != "env" {
 		return false
@@ -362,8 +346,7 @@ func envSplitOption(wrapper, word string) bool {
 	return owner == "-S"
 }
 
-// Where the program starts after a wrapper's --, which ends its options but not the words it still reads first: timeout -- 5 cmd's
-// duration, flock -- lockfile cmd's lock file. A timeout whose next word is no duration errors, so that word is the program
+// afterDoubleDash skips wrapper positional arguments that remain after -- (such as timeout's duration or flock's lockfile).
 func (l Lexer) afterDoubleDash(text, wrapper string, pos, positionals int) int {
 	if wrapper == "timeout" {
 		if _, end, word := l.ReadWord(text, pos); timeoutDuration(word) {
@@ -377,25 +360,23 @@ func (l Lexer) afterDoubleDash(text, wrapper string, pos, positionals int) int {
 	return pos
 }
 
-// Whether the word is one the wrapper reads before its program: timeout's duration, flock's lock file while remaining are still unread
+// leadingPositional reports whether word is a positional argument consumed before the wrapped command.
 func leadingPositional(wrapper, word string, remaining int) bool {
 	return remaining > 0 || wrapper == "timeout" && timeoutDuration(word)
 }
 
-// Word after its last slash or backslash, the name a path runs a program by
+// lastPiece returns the substring after the last slash or backslash.
 func lastPiece(word string) string {
 	return word[strings.LastIndexAny(word, `\/`)+1:]
 }
 
-// Word in lower case as Python's str.lower writes it. The dotted capital I lowers to an i and a combining dot above, so it never spells an
-// ASCII name the way Go's mapping to a bare i would
+// lowerName lowercases word using Python str.lower semantics for dotted capital I (U+0130).
 func lowerName(word string) string {
 	return strings.ToLower(strings.ReplaceAll(word, string(rune(0x130)), "i"+string(rune(0x307))))
 }
 
-// Offset where the program after the leading chain of exec wrappers at start begins, start when no wrapper leads or the chain runs
-// nothing. Assignments and redirections before a wrapper go with it. A quote or escape spelled wrapper (n\ice, 'nice', /usr/bin/nice) is
-// still the wrapper. wrappers gets the offset of each wrapper word of the chain when given, not of its options' values
+// WrapperEnd returns the byte offset of the command after any leading exec wrappers, or start if none apply.
+// When wrappers is non-nil, it appends the offset of each wrapper token encountered.
 func (l Lexer) WrapperEnd(text string, start int, wrappers *[]int) int {
 	pos, seen := start, false
 	for {
@@ -404,7 +385,7 @@ func (l Lexer) WrapperEnd(text string, start int, wrappers *[]int) int {
 		}
 		ws, we, word := l.ReadWord(text, pos)
 		if ws == we {
-			// A prefix with no program runs nothing
+			// Trailing prefixes with no command execute nothing.
 			return start
 		}
 		if Assignment(word) {
@@ -413,8 +394,7 @@ func (l Lexer) WrapperEnd(text string, start int, wrappers *[]int) int {
 		}
 		name := lowerName(lastPiece(l.Deobfuscate(word)))
 		if multiCall[name] {
-			// busybox "reboot" runs its first argument, so the applet is read like a program. An option first, as in busybox --help
-			// reboot, runs no applet
+			// busybox executes its first non-option argument. Leading options select no applet.
 			if nws, nwe, next := l.ReadWord(text, we); nws == nwe || strings.HasPrefix(next, "-") {
 				if seen {
 					return ws
@@ -442,7 +422,7 @@ func (l Lexer) WrapperEnd(text string, start int, wrappers *[]int) int {
 		for {
 			pos = l.SkipRedirects(text, pos)
 			ows, owe, option := l.ReadWord(text, pos)
-			// Raw: a quoted option is no option here
+			// Quoted options are not parsed as wrapper options here.
 			option = LongOption(name, option)
 			if ows == owe || option == "--" {
 				pos = owe
@@ -456,8 +436,7 @@ func (l Lexer) WrapperEnd(text string, start int, wrappers *[]int) int {
 					return start
 				}
 				if envSplitOption(name, option) {
-					// The split string is the program and its leading arguments (env -S 'echo' reboot prints), so env stays the program
-					// and the carrier walk reads the string
+					// Keep env -S in place so carriedVariants parses its split string.
 					return wrapperStart
 				}
 				if strings.Contains(option, "=") {
@@ -475,7 +454,7 @@ func (l Lexer) WrapperEnd(text string, start int, wrappers *[]int) int {
 					continue
 				}
 				if numeric && !wholeNumber(value) {
-					// The wrapper errors on its operand and runs nothing: nice -n echo reboot
+					// Wrapper fails on invalid numeric operand and executes nothing.
 					return start
 				}
 				pos = vwe
@@ -494,10 +473,9 @@ func (l Lexer) WrapperEnd(text string, start int, wrappers *[]int) int {
 	}
 }
 
-// Text with every leading chain of exec wrappers blanked to one space, so the verb a wrapper runs sits where the command-position rules
-// anchor: nice reboot reads as " reboot"
+// StripWrappers replaces each leading exec-wrapper chain with a single space so wrapped verbs land at command position.
 func (l Lexer) StripWrappers(text string) string {
-	// Starts do not come in offset order, as an if body comes after later commands, so the cuts are sorted and overlaps dropped
+	// Starts may arrive out of offset order (e.g., if bodies), so sort and deduplicate overlapping spans.
 	var cuts [][2]int
 	for start := range l.Starts(text) {
 		if end := l.WrapperEnd(text, start, nil); end > start {
@@ -516,8 +494,7 @@ func (l Lexer) StripWrappers(text string) string {
 	return Splice(text, edits)
 }
 
-// The -c or --command string of a su or runuser argv, its name left out. getopt permutes, so the option may come after the user name.
-// false when the argv carries none: -- ends the options, and a value option such as -w or --shell owns its value
+// suCommand extracts the -c or --command payload from su or runuser arguments.
 func suCommand(args []string) (string, bool) {
 	for i := 0; i < len(args); {
 		token := args[i]
@@ -542,7 +519,7 @@ func suCommand(args []string) (string, bool) {
 			continue
 		}
 		if !suShortOptions(token) {
-			// A user name or an unknown long option
+			// Skip positional username or unknown long option.
 			continue
 		}
 		for k := 1; k < len(token); {
@@ -568,15 +545,13 @@ func suCommand(args []string) (string, bool) {
 	return "", false
 }
 
-// Whether the word is a bundle of short options: a dash, an ASCII letter, and no line break after them
+// suShortOptions reports whether word is a short option bundle without embedded newlines.
 func suShortOptions(word string) bool {
 	return len(word) >= 2 && word[0] == '-' && (word[1] >= 'a' && word[1] <= 'z' || word[1] >= 'A' && word[1] <= 'Z') &&
 		!strings.Contains(word[2:], "\n")
 }
 
-// Literal command strings the command hands to something that runs them: the code its interpreter, shell and program flags run, the
-// string of an env -S, and the -c of a su or runuser. Each carrier is read up to its own command's end, so in echo "$(su -c 'x')" the )"
-// closing the substitution is no argument of su's
+// carrierPayloads yields inline command strings executed via interpreter flags, shell -c, env -S, su -c, or runuser -c.
 func (l Lexer) carrierPayloads(command string, r Rules) iter.Seq[string] {
 	return func(yield func(string) bool) {
 		for payload := range r.Payloads(l, command) {
@@ -608,8 +583,7 @@ func (l Lexer) carrierPayloads(command string, r Rules) iter.Seq[string] {
 	}
 }
 
-// Variants of the literal command strings the command carries, three levels deep, each new string read raw and wrapper-peeled. A literal
-// heredoc body inside a string is text here too, and a peeled string can show a carrier the raw walk stops before (xargs su -c ...)
+// carriedVariants yields variants of carried command strings up to maxCarrierDepth levels deep, both raw and wrapper-stripped.
 func (l Lexer) carriedVariants(command string, r Rules, capped *[]string) iter.Seq[string] {
 	return func(yield func(string) bool) {
 		seen := map[string]bool{command: true}
@@ -646,12 +620,8 @@ func (l Lexer) carriedVariants(command string, r Rules, capped *[]string) iter.S
 	}
 }
 
-// Every spelling of the command the hardline floor reads, each once and as it is asked for: the rules' own variants, then those of the
-// command with its exec wrappers peeled and of the strings that peeled command carries, then those of the strings the command carries.
-// Each one holding rm is followed by its form with rm's quoted operands unquoted. The peel reads quotes as the command wrote them, so the
-// verb a wrapper runs lands where the rules anchor, and its carried strings come along: xargs sh -c 'nice reboot' shows sh -c only once
-// peeled. A literal heredoc body is text to the peel and the carriers. The dangerous rules never read these, as their pipe-to-shell rules
-// would read a peeled || sudo bash as | bash. Sources the rules leave unread go to capped
+// HardlineVariants yields deduplicated command variants for hardline floor evaluation: direct variants, wrapper-stripped forms,
+// carried payloads, and dequoted rm operand forms. Unread sources are appended to capped.
 func (l Lexer) HardlineVariants(command string, r Rules, capped *[]string) iter.Seq[string] {
 	return func(yield func(string) bool) {
 		masked := blankLiteral(l.MaskQuotedNewlines(command))
@@ -699,7 +669,7 @@ func (l Lexer) HardlineVariants(command string, r Rules, capped *[]string) iter.
 	}
 }
 
-// Text with the bodies LiteralHeredocs finds blanked byte by byte, line breaks kept, so offsets and lines survive
+// blankLiteral blanks literal heredoc bodies byte-for-byte while preserving newlines.
 func blankLiteral(text string) string {
 	spans := LiteralHeredocs(text)
 	if len(spans) == 0 {
@@ -716,10 +686,7 @@ func blankLiteral(text string) string {
 	return string(out)
 }
 
-// Variant with each quoted operand word of an rm command unquoted as the shell passes it ("/"./* is /./*), so the rm rules judge the whole
-// word rather than its quoted head. ends are where each rm and its flags end. A word whose plain form would hold a blank or a shell
-// operator stays as written, as it is one operand and its quoted ; no separator, and so does a word with a quoted glob character, which
-// names a file literally and would turn into a glob
+// dequoteRm unquotes rm operand words unless unquoting would introduce whitespace, shell operators, or unquoted globs.
 func (l Lexer) dequoteRm(variant string, ends []int) string {
 	var edits []Edit
 	cursor := 0
@@ -748,7 +715,7 @@ func (l Lexer) dequoteRm(variant string, ends []int) string {
 	return Splice(variant, edits)
 }
 
-// Whether a glob character of the word sits inside quotes
+// quotedGlob reports whether word contains a glob character (*, ?, or [) inside quotes.
 func (l Lexer) quotedGlob(word string) bool {
 	for step := range l.Scan(word, 0, -1, Options{}) {
 		if step.Kind == Char && step.Quote != 0 && strings.IndexByte("*?[", word[step.I]) >= 0 {
@@ -758,14 +725,13 @@ func (l Lexer) quotedGlob(word string) bool {
 	return false
 }
 
-// Whether the line ends in a backslash that is not itself escaped: a line continuation
+// continuedLine reports whether line ends with an unescaped trailing backslash.
 func continuedLine(line string) bool {
 	return (len(line)-len(strings.TrimRight(line, `\`)))%2 == 1
 }
 
-// Byte spans of the bodies of quoted-delimiter heredocs that cat or tee only copy, so their text is no command, each up to its terminator
-// line or the end of the text. An opener inside an earlier body is text. A body stays out when anything may run it: its reader is another
-// program, or the opener's line, continued with backslashes, holds |, ; or &, or is still continued past eight more lines
+// LiteralHeredocs returns byte spans of quoted-delimiter heredoc bodies read passively by cat or tee.
+// Heredoc bodies on continued lines with |, ;, or &, or exceeding maxHeaderContinuations, are excluded.
 func LiteralHeredocs(text string) [][2]int {
 	var spans [][2]int
 	cursor := 0
@@ -785,7 +751,7 @@ func LiteralHeredocs(text string) [][2]int {
 		} else {
 			delimiter = text[m[4]:m[5]]
 		}
-		// A backslash line break carries the opener's line on (cat <<'EOF' \ then | sh), so the body starts after it
+		// Follow backslash-newline continuations on the opener line before locating the body start.
 		header, bodyStart := text[m[6]:m[7]], m[1]
 		for range maxHeaderContinuations + 1 {
 			if !continuedLine(header) || strings.ContainsAny(header, "|;&") {

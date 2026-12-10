@@ -34,9 +34,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Hatch states. Drawing draws the first looks, Picking waits for the user to pick a look, Hatching draws the picked look's moves, and Ready
-// has the pet made and waits for the user to keep or discard it. Stopped is a hatch that stopped drawing because its server ended, and it
-// continues from its saved pictures when the user asks. The rest have ended: the hatch failed, the user cancelled it, or its pet was kept or discarded.
+// Hatch states: Drawing and Hatching generate images, Picking and Ready await user action, Stopped can resume, and the rest are
+// terminal.
 const (
 	Drawing   = "drawing"
 	Picking   = "picking"
@@ -49,8 +48,7 @@ const (
 	Discarded = "discarded"
 )
 
-// record, running and sheetFile are a hatch folder's record, its drawing process's lock and the made sheet. drawnFile ends the file name
-// of a first look in its original drawing, background included.
+// File names within a hatch directory.
 const (
 	record    = "hatch.json"
 	running   = "running.lock"
@@ -58,27 +56,20 @@ const (
 	drawnFile = "-drawn.png"
 )
 
-// endedKept is how long an ended hatch keeps its folder, idleKept how long an untouched hatch keeps it, and lostKept how long a folder
-// without a readable record is left alone before it is removed.
+// Retention durations for ended, idle, and unreadable hatch directories.
 const (
 	endedKept = 24 * time.Hour
 	idleKept  = 7 * 24 * time.Hour
 	lostKept  = time.Hour
 )
 
-// pictureTime is the time limit for one picture from the image service, and stopTime how long a cancel waits for the hatch's work to stop
-// before it removes the pictures.
+// Timeouts for single image generation and cooperative cancellation.
 const (
 	pictureTime = 5 * time.Minute
 	stopTime    = 30 * time.Second
 )
 
-// Hatch is one hatch in its hatch.json record. Profile is its starting profile, and that profile's image service draws it. Concept,
-// Style, Looks, Title and Looking are the requested description, style, first looks, pet title and looking poses. Service and Model are
-// the image service's title and its model, and Price is the service's price for one picture, empty when the service does not list a
-// price. Drawn has the drawn first looks by number, and Picked is the picked look, -1 before a pick. Rows has the drawn move rows by
-// state, and Done and Total count the move rows. Step describes the current work, Error is the failure reason, and Warnings has the sheet
-// check's notes. Images counts the pictures drawn so far, which the service charges, and Pet is the kept pet's name.
+// Hatch stores persistent state for a pet hatching job in hatch.json.
 type Hatch struct {
 	ID       string    `json:"id"`
 	Profile  string    `json:"profile"`
@@ -105,24 +96,19 @@ type Hatch struct {
 	Updated  time.Time `json:"updated"`
 }
 
-// Ended reports whether the hatch ended for good.
+// Ended reports whether the hatch is in a terminal state.
 func (h Hatch) Ended() bool {
 	return h.State == Failed || h.State == Cancelled || h.State == Kept || h.State == Discarded
 }
 
-// Quote is a hatch's cost before it starts: the service's name and title, its model, and its price for one picture, empty when the
-// service does not list a price. Least and Most are the picture counts with every row drawn at the first try and at the third. Problem
-// says why the profile can't hatch, and is empty when it can.
+// Quote estimates image counts and pricing before starting a hatch.
 type Quote struct {
 	Service, Title, Model, Price string
 	Least, Most                  int
 	Problem                      string
 }
 
-// Hatchery has the hatches in the settings folder and this process's running hatches in runs. The watchers wait on changed, which is
-// closed and made again each time a hatch changed. turn makes every hatch state change wait for the previous change, so two terminals
-// acting on one hatch, or starting two hatches, at the same time get one clear outcome each. lost has the failure reason for each hatch
-// with an unsaved final record, such as on a full disk, so the hatch still ends with its reason.
+// Hatchery manages persistent hatch records, background generation jobs, and change notifications.
 type Hatchery struct {
 	dir      string
 	pets     *store.Store
@@ -135,7 +121,7 @@ type Hatchery struct {
 	lost     map[string]string
 }
 
-// run is a hatch this process runs: what stops its work, and a channel closed once the work returned.
+// run tracks an active background hatch job in this process.
 type run struct {
 	stop context.CancelFunc
 	done chan struct{}
@@ -146,10 +132,10 @@ func New(pets *store.Store, services *generation.Generation, mo *monitoring.Moni
 		lost: map[string]string{}}
 }
 
-// folder returns a hatch's folder.
+// folder returns the storage directory for hatch id.
 func (h *Hatchery) folder(id string) string { return filepath.Join(h.dir, id) }
 
-// valid reports whether the text can be a hatch id, so an id never reaches outside the hatches' folder.
+// valid reports whether id is a valid 16-character hex hatch identifier.
 func valid(id string) bool {
 	if len(id) != 16 {
 		return false
@@ -158,11 +144,10 @@ func valid(id string) bool {
 	return err == nil
 }
 
-// errNoHatch is the refusal for a hatch id that has no hatch.
-var errNoHatch = errors.New("There is no hatch with that id. It may have ended over a day ago.")
+// errNoHatch is returned when a hatch ID does not exist.
+var errNoHatch = errors.New("Hatch not found. It may have expired after ending.")
 
-// Get returns the hatch with the id. A hatch that no process draws any more, such as after its server ended, reads as stopped, and a hatch
-// with an unsaved final record reads as failed with its reason.
+// Get loads a hatch record, reporting active-state hatches without a running lock as Stopped (or Failed if saving failed).
 func (h *Hatchery) Get(id string) (Hatch, error) {
 	if !valid(id) {
 		return Hatch{}, errNoHatch
@@ -173,7 +158,7 @@ func (h *Hatchery) Get(id string) (Hatch, error) {
 	}
 	var it Hatch
 	if err := json.Unmarshal(data, &it); err != nil {
-		return Hatch{}, fmt.Errorf("The hatch record is invalid: %v.", err)
+		return Hatch{}, fmt.Errorf("Invalid hatch record: %v.", err)
 	}
 	if !it.Ended() && !h.held(id) {
 		h.mu.Lock()
@@ -183,13 +168,13 @@ func (h *Hatchery) Get(id string) (Hatch, error) {
 		case lost:
 			it.State, it.Error, it.Step = Failed, reason, ""
 		case it.State == Drawing || it.State == Hatching:
-			it.State, it.Step = Stopped, "The hatch stopped because icebath closed."
+			it.State, it.Step = Stopped, "Hatching stopped when icebath closed."
 		}
 	}
 	return it, nil
 }
 
-// held reports whether a process draws the hatch now. That process has the lock on the hatch's folder for as long as it draws.
+// held reports whether any process owns the running lock for hatch id.
 func (h *Hatchery) held(id string) bool {
 	h.mu.Lock()
 	_, ours := h.runs[id]
@@ -205,7 +190,7 @@ func (h *Hatchery) held(id string) bool {
 	return false
 }
 
-// List returns the profile's hatches, newest first, after sweeping away the folders that sweep removes.
+// List returns all hatches for profile sorted newest first after pruning expired directories.
 func (h *Hatchery) List(profile string) []Hatch {
 	h.sweep()
 	entries, _ := os.ReadDir(h.dir)
@@ -222,8 +207,7 @@ func (h *Hatchery) List(profile string) []Hatch {
 	return out
 }
 
-// sweep removes the folders of hatches that ended over a day ago, of hatches untouched for a week, and of hatches without a readable
-// record for an hour, such as a hatch that failed to start on a full disk. A hatch being drawn stays.
+// sweep deletes expired, idle, and orphaned unreadable hatch directories.
 func (h *Hatchery) sweep() {
 	entries, _ := os.ReadDir(h.dir)
 	for _, entry := range entries {
@@ -247,7 +231,7 @@ func (h *Hatchery) sweep() {
 	}
 }
 
-// tell wakes every watcher, because a hatch changed.
+// tell wakes all active watchers after a hatch update.
 func (h *Hatchery) tell() {
 	h.mu.Lock()
 	close(h.changed)
@@ -255,7 +239,7 @@ func (h *Hatchery) tell() {
 	h.mu.Unlock()
 }
 
-// save writes the hatch's record and tells the watchers it changed.
+// save writes the hatch record to disk and notifies watchers.
 func (h *Hatchery) save(it *Hatch) error {
 	it.Updated = time.Now()
 	data, err := json.MarshalIndent(it, "", "  ")
@@ -267,36 +251,35 @@ func (h *Hatchery) save(it *Hatch) error {
 	return err
 }
 
-// service returns the image service for hatching: the service in the Image service setting, otherwise the profile's image service. It
-// returns the reason in words when that service is not set up or does not accept a reference picture, which a pet's moves need.
+// service resolves and validates the configured image service for hatching.
 func (h *Hatchery) service(cfg *config.Config) (generation.Service, error) {
 	if name := strings.TrimSpace(cfg.GetString(petconfig.HatchService)); name != "" {
 		service, ok := h.services.Service(cfg, generation.Image, name)
 		switch {
 		case !ok:
-			return generation.Service{}, fmt.Errorf("The image service %s set for hatching is not installed. Pick another in /settings, under Pet.", name)
+			return generation.Service{}, fmt.Errorf("Image service %s configured for hatching is not installed. Choose another in /settings under Pet.", name)
 		case !service.Set(cfg):
-			return generation.Service{}, fmt.Errorf("%s is not set up yet. Set it up in /images, or pick another service for hatching.", service.Title)
+			return generation.Service{}, fmt.Errorf("%s is not configured yet. Configure it in /images, or choose another service for hatching.", service.Title)
 		}
 		return service, draws(cfg, service)
 	}
 	service, err := h.services.Active(cfg, generation.Image)
 	if err != nil || !service.Set(cfg) {
-		return generation.Service{}, errors.New("Hatching needs an image service. Set one up in /images, such as OpenAI or OpenRouter.")
+		return generation.Service{}, errors.New("Hatching requires an image service. Configure OpenAI, OpenRouter, or another provider in /images.")
 	}
 	return service, draws(cfg, service)
 }
 
-// draws returns why the service can't draw a pet's moves: it does not accept a reference picture.
+// draws verifies that the image service supports reference images.
 func draws(cfg *config.Config, service generation.Service) error {
 	if service.Images.Takes == nil || service.Images.Takes(cfg).References < 1 {
-		return fmt.Errorf("Hatching needs an image service that accepts a reference picture, and %s does not. Pick one such as OpenAI, "+
-			"OpenRouter, FAL or Krea in /images.", service.Title)
+		return fmt.Errorf("Hatching requires an image service that accepts reference images, and %s does not. Choose OpenAI, OpenRouter, "+
+			"FAL, or Krea in /images.", service.Title)
 	}
 	return nil
 }
 
-// model returns the model that the service draws with for the settings, and the service's price for it.
+// model returns the active model title and price for service.
 func model(ctx context.Context, cfg *config.Config, service generation.Service) (string, string) {
 	id := service.Model(cfg, generation.Image)
 	if id == "" && service.Images.Default != nil {
@@ -312,8 +295,7 @@ func model(ctx context.Context, cfg *config.Config, service generation.Service) 
 	return id, ""
 }
 
-// Quote returns what a hatch with the first looks costs with the settings: the service and model, the price of a picture and how many it
-// draws, or why the profile can't hatch.
+// Quote returns estimated image counts and pricing for hatching with the current settings.
 func (h *Hatchery) Quote(ctx context.Context, cfg *config.Config, looks int, looking bool) Quote {
 	looks = looksOf(cfg, looks)
 	least, most := hatch.Pictures(looks, looking)
@@ -328,7 +310,7 @@ func (h *Hatchery) Quote(ctx context.Context, cfg *config.Config, looks int, loo
 	return quote
 }
 
-// looksOf returns the first looks a hatch draws: the requested count, otherwise the setting's count, from one to petconfig.MostLooks.
+// looksOf clamps looks to [1, petconfig.MostLooks], defaulting to the configured setting.
 func looksOf(cfg *config.Config, looks int) int {
 	if looks <= 0 {
 		looks = cfg.GetInt(petconfig.HatchLooks)
@@ -336,14 +318,12 @@ func looksOf(cfg *config.Config, looks int) int {
 	return max(1, min(petconfig.MostLooks, looks))
 }
 
-// Start starts hatching the described pet in the profile. Its first looks are drawn in the background, and each look is saved when it
-// arrives. A profile hatches one pet at a time, so a hatch that runs or waits for the user makes Start refuse. A failed start removes its
-// folder.
+// Start begins a new hatch job for profile if no other hatch is active.
 func (h *Hatchery) Start(ctx context.Context, cfg *config.Config, concept, style string, looks int, title string, looking bool) (Hatch,
 	error) {
 	concept = strings.TrimSpace(concept)
 	if concept == "" {
-		return Hatch{}, errors.New("Give the pet's description to hatch it, such as /hatch a sleepy fox in a scarf.")
+		return Hatch{}, errors.New("Provide a pet description to hatch, such as /hatch a sleepy fox in a scarf.")
 	}
 	service, err := h.service(cfg)
 	if err != nil {
@@ -351,7 +331,7 @@ func (h *Hatchery) Start(ctx context.Context, cfg *config.Config, concept, style
 	}
 	style = strings.ToLower(cmp.Or(strings.TrimSpace(style), cfg.GetString(petconfig.HatchStyle), "auto"))
 	if !slices.Contains(hatch.Styles, style) {
-		return Hatch{}, fmt.Errorf("%s is not a valid style. The styles are %s.", style, strings.Join(hatch.Styles, ", "))
+		return Hatch{}, fmt.Errorf("Invalid style %q. Valid styles: %s.", style, strings.Join(hatch.Styles, ", "))
 	}
 	h.turn.Lock()
 	defer h.turn.Unlock()
@@ -364,10 +344,10 @@ func (h *Hatchery) Start(ctx context.Context, cfg *config.Config, concept, style
 	rand.Read(random[:])
 	it := Hatch{ID: hex.EncodeToString(random[:]), Profile: cfg.Profile(), Concept: concept, Style: style, Looks: looksOf(cfg, looks),
 		Title: cmp.Or(strings.TrimSpace(title), pet.TitleOf(concept), "Pet"), Service: service.Title, State: Drawing, Picked: -1,
-		Looking: looking, Total: hatch.Steps(looking), Step: "Drawing the first looks.", Created: time.Now()}
+		Looking: looking, Total: hatch.Steps(looking), Step: "Drawing initial looks.", Created: time.Now()}
 	it.Model, it.Price = model(ctx, cfg, service)
 	if err := os.MkdirAll(h.folder(it.ID), 0o700); err != nil {
-		return Hatch{}, fmt.Errorf("The hatch folder could not be made: %v.", err)
+		return Hatch{}, fmt.Errorf("Failed to create hatch directory: %v.", err)
 	}
 	started, err := h.run(cfg, it.ID, func() (Hatch, error) { return it, h.save(&it) }, h.looks)
 	if err != nil {
@@ -377,23 +357,21 @@ func (h *Hatchery) Start(ctx context.Context, cfg *config.Config, concept, style
 	return started, nil
 }
 
-// run takes the hatch's lock for this process, saves the change that starts the work, and runs the work in the background until it
-// returns or is cancelled. The lock is taken before the hatch reads as drawn, so no other process draws it too and no reading takes it for
-// stopped.
+// run acquires the running lock, saves the initial state change, and executes work asynchronously.
 func (h *Hatchery) run(cfg *config.Config, id string, saved func() (Hatch, error), work func(ctx context.Context, cfg *config.Config,
 	id string)) (Hatch, error) {
 	h.mu.Lock()
 	_, ours := h.runs[id]
 	h.mu.Unlock()
 	if ours {
-		return Hatch{}, errors.New("This hatch is being drawn already.")
+		return Hatch{}, errors.New("This hatch is already running.")
 	}
 	release, free, err := fsx.TryLock(filepath.Join(h.folder(id), running))
 	if err != nil {
-		return Hatch{}, fmt.Errorf("The hatch could not be locked: %v.", err)
+		return Hatch{}, fmt.Errorf("Failed to lock hatch: %v.", err)
 	}
 	if !free {
-		return Hatch{}, errors.New("Another icebath is drawing this hatch.")
+		return Hatch{}, errors.New("Another icebath process is running this hatch.")
 	}
 	ctx, stop := context.WithCancel(context.Background())
 	r := &run{stop: stop, done: make(chan struct{})}
@@ -413,7 +391,7 @@ func (h *Hatchery) run(cfg *config.Config, id string, saved func() (Hatch, error
 	it, err := saved()
 	if err != nil {
 		done()
-		return Hatch{}, fmt.Errorf("The hatch record could not be saved: %v.", err)
+		return Hatch{}, fmt.Errorf("Failed to save hatch record: %v.", err)
 	}
 	go func() {
 		defer done()
@@ -422,8 +400,7 @@ func (h *Hatchery) run(cfg *config.Config, id string, saved func() (Hatch, error
 	return it, nil
 }
 
-// looks draws the first looks that the hatch lacks and saves each look when it arrives, then waits for the user to pick a look. When no
-// look could be saved, such as on a full disk, the hatch fails with the reason.
+// looks generates missing candidate looks and transitions the hatch to Picking.
 func (h *Hatchery) looks(ctx context.Context, cfg *config.Config, id string) {
 	it, err := h.Get(id)
 	if err != nil {
@@ -449,7 +426,7 @@ func (h *Hatchery) looks(ctx context.Context, cfg *config.Config, id string) {
 		h.change(id, func(it *Hatch) {
 			it.Drawn = append(it.Drawn, look.Index)
 			sort.Ints(it.Drawn)
-			it.Step = fmt.Sprintf("Drew %d of %d looks.", len(it.Drawn), it.Looks)
+			it.Step = fmt.Sprintf("Generated %d of %d looks.", len(it.Drawn), it.Looks)
 		})
 	})
 	if ctx.Err() != nil {
@@ -460,22 +437,21 @@ func (h *Hatchery) looks(ctx context.Context, cfg *config.Config, id string) {
 		return
 	}
 	if now, err := h.Get(id); err == nil && len(now.Drawn) == 0 {
-		h.fail(id, fmt.Errorf("The looks could not be saved: %v", cmp.Or(unsaved, error(errNoLook))))
+		h.fail(id, fmt.Errorf("Failed to save looks: %v", cmp.Or(unsaved, error(errNoLook))))
 		return
 	}
 	h.finish(id, func(it *Hatch) {
-		it.State, it.Step = Picking, "Pick the look to hatch."
+		it.State, it.Step = Picking, "Select a look to hatch."
 		if len(it.Drawn) == 1 {
-			it.Step = "Hatch this look, or draw another."
+			it.Step = "Hatch this look, or generate another."
 		}
 	})
 }
 
-// errNoLook is the failure reason for a hatch when its image service did not return a look.
-var errNoLook = errors.New("the image service did not return a look")
+// errNoLook is returned when the image service produces no look images.
+var errNoLook = errors.New("image service returned no look images")
 
-// keepLook saves a first look keyed and in its original drawing. The original keeps its flat background, and the moves are drawn from it.
-// A look that can't be saved whole has both files removed.
+// keepLook saves both the background-keyed PNG and original drawn PNG for a candidate look, cleaning up on failure.
 func (h *Hatchery) keepLook(id string, look hatch.Look) error {
 	keyed, drawn := filepath.Join(h.folder(id), lookFile(look.Index)), filepath.Join(h.folder(id), drawnLook(look.Index))
 	if err := fsx.Write(drawn, look.Drawn, 0o600); err != nil {
@@ -488,24 +464,23 @@ func (h *Hatchery) keepLook(id string, look hatch.Look) error {
 	return nil
 }
 
-// lookFile returns a first look's keyed file, and drawnLook its original file.
+// lookFile and drawnLook return the file names for keyed and unkeyed candidate looks.
 func lookFile(i int) string  { return "look-" + strconv.Itoa(i) + ".png" }
 func drawnLook(i int) string { return "look-" + strconv.Itoa(i) + drawnFile }
 
-// rowFile returns one move row frame's file.
+// rowFile returns the PNG file name for a single animation row frame.
 func rowFile(state string, i int) string { return "row-" + state + "-" + strconv.Itoa(i) + ".png" }
 
-// finish saves the change that ends one step in a hatch's work, such as reaching Picking or Ready. When the record can't be saved, the
-// hatch fails with the reason instead of reading as stopped, and finish reports false.
+// finish persists a phase-completion state update, failing the hatch if the record cannot be written.
 func (h *Hatchery) finish(id string, edit func(it *Hatch)) bool {
 	if _, err := h.change(id, edit); err != nil {
-		h.fail(id, fmt.Errorf("The hatch record could not be saved: %v", err))
+		h.fail(id, fmt.Errorf("Failed to save hatch record: %v", err))
 		return false
 	}
 	return true
 }
 
-// change changes the hatch's record and saves it.
+// change reads, updates, and persists the hatch record under the mutex.
 func (h *Hatchery) change(id string, edit func(it *Hatch)) (Hatch, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -532,8 +507,7 @@ func (h *Hatchery) change(id string, edit func(it *Hatch)) (Hatch, error) {
 	return it, err
 }
 
-// fail marks the hatch failed with the reason in words a user can act on, and tells monitoring. When the record can't be saved, the
-// reason is kept in memory, so the hatch still reads as failed with it once its work returns.
+// fail records a terminal failure reason in the hatch record (or in memory if saving fails) and notifies monitoring.
 func (h *Hatchery) fail(id string, err error) {
 	reason := strs.Full(hatch.Explain(err))
 	it, saveErr := h.change(id, func(it *Hatch) {
@@ -548,7 +522,7 @@ func (h *Hatchery) fail(id string, err error) {
 	h.ended(it, "failed")
 }
 
-// ended tells monitoring how a hatch ended, with the pictures it drew.
+// ended emits the pet.hatched monitoring metric event.
 func (h *Hatchery) ended(it Hatch, outcome string) {
 	if h.monitor != nil {
 		h.monitor.Tell(monitoring.Event{Name: petmonitoring.Hatched, Labels: map[string]string{"outcome": outcome},
@@ -556,8 +530,7 @@ func (h *Hatchery) ended(it Hatch, outcome string) {
 	}
 }
 
-// drawer returns what draws one picture through the settings' image service, within pictureTime. Each picture the service returns counts
-// on the hatch, and a refusal or a timeout returns the reason in words.
+// drawer returns a generation callback wrapped with pictureTime timeout and image counting.
 func (h *Hatchery) drawer(cfg *config.Config, id string) (hatch.Draw, error) {
 	service, err := h.service(cfg)
 	if err != nil {
@@ -574,20 +547,20 @@ func (h *Hatchery) drawer(cfg *config.Config, id string) (hatch.Draw, error) {
 		result := service.Images.Generate(ctx, job, request)
 		if !result.OK {
 			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-				return nil, fmt.Errorf("%s did not return a picture within %d minutes.", service.Title, int(pictureTime.Minutes()))
+				return nil, fmt.Errorf("%s timed out after %d minutes.", service.Title, int(pictureTime.Minutes()))
 			}
-			return nil, errors.New(cmp.Or(strings.TrimSpace(result.Error), service.Title+" did not return a picture."))
+			return nil, errors.New(cmp.Or(strings.TrimSpace(result.Error), service.Title+" returned no image."))
 		}
 		h.change(id, func(it *Hatch) { it.Images++ })
 		data, _, err := job.Read(ctx, result.Media)
 		if err != nil {
-			return nil, fmt.Errorf("The picture from %s could not be read: %v", service.Title, err)
+			return nil, fmt.Errorf("Failed to read image from %s: %v", service.Title, err)
 		}
 		return data, nil
 	}, nil
 }
 
-// Look returns one of the hatch's first looks as PNG with its background keyed out.
+// Look returns the background-keyed PNG bytes for candidate look i.
 func (h *Hatchery) Look(id string, i int) ([]byte, error) {
 	if !valid(id) {
 		return nil, errNoHatch
@@ -595,7 +568,7 @@ func (h *Hatchery) Look(id string, i int) ([]byte, error) {
 	return os.ReadFile(filepath.Join(h.folder(id), lookFile(i)))
 }
 
-// Sheet returns the hatched pet's sheet as WebP.
+// Sheet returns the hatched sprite sheet WebP bytes.
 func (h *Hatchery) Sheet(id string) ([]byte, error) {
 	if !valid(id) {
 		return nil, errNoHatch
@@ -603,8 +576,7 @@ func (h *Hatchery) Sheet(id string) ([]byte, error) {
 	return os.ReadFile(filepath.Join(h.folder(id), sheetFile))
 }
 
-// Pick draws the picked look's moves in the background and saves each row when it arrives, then makes and checks the sheet, which waits
-// to be kept.
+// Pick selects a candidate look and starts generating its animation rows and sprite sheet.
 func (h *Hatchery) Pick(cfg *config.Config, id string, look int) (Hatch, error) {
 	h.turn.Lock()
 	defer h.turn.Unlock()
@@ -614,16 +586,16 @@ func (h *Hatchery) Pick(cfg *config.Config, id string, look int) (Hatch, error) 
 	}
 	switch {
 	case it.State != Picking:
-		return Hatch{}, errors.New("The hatch is not waiting for a look to be picked.")
+		return Hatch{}, errors.New("Hatch is not waiting for a look selection.")
 	case !slices.Contains(it.Drawn, look):
-		return Hatch{}, fmt.Errorf("There is no look %d. The Hatch page shows the looks drawn.", look+1)
+		return Hatch{}, fmt.Errorf("Look %d does not exist. Check the Hatch page for available looks.", look+1)
 	}
 	return h.run(cfg, id, func() (Hatch, error) {
-		return h.change(id, func(it *Hatch) { it.State, it.Picked, it.Done, it.Step = Hatching, look, 0, "Drawing the moves." })
+		return h.change(id, func(it *Hatch) { it.State, it.Picked, it.Done, it.Step = Hatching, look, 0, "Drawing moves." })
 	}, h.rows)
 }
 
-// Another draws one more first look for a hatch waiting for a pick, up to one look for each way that the prompts tell looks apart.
+// Another generates one more candidate look for a hatch in the Picking state.
 func (h *Hatchery) Another(cfg *config.Config, id string) (Hatch, error) {
 	h.turn.Lock()
 	defer h.turn.Unlock()
@@ -632,10 +604,10 @@ func (h *Hatchery) Another(cfg *config.Config, id string) (Hatch, error) {
 		return Hatch{}, err
 	}
 	if it.State != Picking {
-		return Hatch{}, errors.New("The hatch is not waiting for a look to be picked.")
+		return Hatch{}, errors.New("Hatch is not waiting for a look selection.")
 	}
 	if it.Looks >= len(hatch.BaseVariations) {
-		return Hatch{}, fmt.Errorf("The hatch reached the %d look limit. Pick a look, or hatch again with another description.",
+		return Hatch{}, fmt.Errorf("Hatch reached the %d look limit. Select a look, or start a new hatch with another description.",
 			len(hatch.BaseVariations))
 	}
 	return h.run(cfg, id, func() (Hatch, error) {
@@ -646,8 +618,7 @@ func (h *Hatchery) Another(cfg *config.Config, id string) (Hatch, error) {
 	}, h.looks)
 }
 
-// rows draws the move rows that the hatch has not drawn yet from the picked look's original drawing, and saves each row when it arrives.
-// It then makes and saves the sheet, and the hatch waits to be kept.
+// rows generates missing animation rows from the selected look, composes the sprite sheet, and marks the hatch Ready.
 func (h *Hatchery) rows(ctx context.Context, cfg *config.Config, id string) {
 	it, err := h.Get(id)
 	if err != nil {
@@ -655,7 +626,7 @@ func (h *Hatchery) rows(ctx context.Context, cfg *config.Config, id string) {
 	}
 	base, err := os.ReadFile(filepath.Join(h.folder(id), drawnLook(it.Picked)))
 	if err != nil {
-		h.fail(id, fmt.Errorf("The picked look is missing: %v", err))
+		h.fail(id, fmt.Errorf("Selected look image is missing: %v", err))
 		return
 	}
 	draw, err := h.drawer(cfg, id)
@@ -687,12 +658,12 @@ func (h *Hatchery) rows(ctx context.Context, cfg *config.Config, id string) {
 			switch step.Kind {
 			case hatch.StepRow:
 				it.Done = max(it.Done, step.Done)
-				it.Step = "Drew the " + hatch.Words(step.State) + " moves."
+				it.Step = "Generated " + hatch.Words(step.State) + " moves."
 				if step.Failed != nil {
-					it.Step = "The " + hatch.Words(step.State) + " moves could not be drawn."
+					it.Step = "Failed to generate " + hatch.Words(step.State) + " moves."
 				}
 			case hatch.StepCompose:
-				it.Step = "Putting the sheet together."
+				it.Step = "Composing sprite sheet."
 			}
 		})
 	}
@@ -706,20 +677,19 @@ func (h *Hatchery) rows(ctx context.Context, cfg *config.Config, id string) {
 	}
 	var buf bytes.Buffer
 	if err := nativewebp.Encode(&buf, sheet, &nativewebp.Options{CompressionLevel: nativewebp.BestCompression}); err != nil {
-		h.fail(id, fmt.Errorf("The sheet could not be encoded: %v", err))
+		h.fail(id, fmt.Errorf("Failed to encode sprite sheet: %v", err))
 		return
 	}
 	if err := fsx.Write(filepath.Join(h.folder(id), sheetFile), buf.Bytes(), 0o600); err != nil {
-		h.fail(id, fmt.Errorf("The sheet could not be saved: %v", err))
+		h.fail(id, fmt.Errorf("Failed to save sprite sheet: %v", err))
 		return
 	}
 	h.finish(id, func(it *Hatch) {
-		it.State, it.Done, it.Warnings, it.Step = Ready, it.Total, validation.Warnings, "Hatched. Keep the pet or discard it."
+		it.State, it.Done, it.Warnings, it.Step = Ready, it.Total, validation.Warnings, "Hatched. Keep or discard the pet."
 	})
 }
 
-// frames returns a previously drawn row's frames in their order. It returns nil unless all of the row's frames are saved and readable, so
-// a half saved row is drawn again.
+// frames loads all saved PNG frames for state, returning nil if any frame is missing or unreadable.
 func (h *Hatchery) frames(id, state string) []*image.NRGBA {
 	count := hatch.FramesOf(state)
 	if count == 0 {
@@ -740,8 +710,7 @@ func (h *Hatchery) frames(id, state string) []*image.NRGBA {
 	return frames
 }
 
-// Keep keeps the hatched pet among the user's own pets under the title, the hatch's own when none is given, and removes the hatch's
-// pictures, which the kept pet no longer needs.
+// Keep installs the hatched pet into the user's pet store and deletes temporary hatch images.
 func (h *Hatchery) Keep(id, title string) (Hatch, store.Installed, error) {
 	h.turn.Lock()
 	defer h.turn.Unlock()
@@ -750,11 +719,11 @@ func (h *Hatchery) Keep(id, title string) (Hatch, store.Installed, error) {
 		return Hatch{}, store.Installed{}, err
 	}
 	if it.State != Ready {
-		return Hatch{}, store.Installed{}, errors.New("The hatch has no pet ready to keep.")
+		return Hatch{}, store.Installed{}, errors.New("Hatch has no ready pet to save.")
 	}
 	sheet, err := h.Sheet(id)
 	if err != nil {
-		return Hatch{}, store.Installed{}, fmt.Errorf("The hatch sheet is missing: %v.", err)
+		return Hatch{}, store.Installed{}, fmt.Errorf("Hatch sprite sheet is missing: %v.", err)
 	}
 	title = cmp.Or(strings.TrimSpace(title), it.Title)
 	manifest := pet.NewManifest("", title, it.Concept, "").Named("", "", "", pet.Generator)
@@ -766,7 +735,7 @@ func (h *Hatchery) Keep(id, title string) (Hatch, store.Installed, error) {
 		it.State, it.Pet, it.Title, it.Step = Kept, installed.Name, title, ""
 	})
 	if err != nil {
-		// The pet is kept in the store, so the hatch reads as kept even though its record was not saved
+		// Pet is already saved in the store; report it as Kept even if the record write failed.
 		it.State, it.Pet, it.Title, it.Step = Kept, installed.Name, title, ""
 		kept = it
 	}
@@ -775,8 +744,7 @@ func (h *Hatchery) Keep(id, title string) (Hatch, store.Installed, error) {
 	return kept, installed, nil
 }
 
-// Discard discards the hatched pet, or a hatch waiting for a pick, stopped or failed, and removes its pictures. A hatch being drawn is
-// cancelled.
+// Discard cancels an active hatch or discards a waiting, stopped, or failed hatch and removes its images.
 func (h *Hatchery) Discard(id string) (Hatch, error) {
 	h.turn.Lock()
 	defer h.turn.Unlock()
@@ -792,9 +760,9 @@ func (h *Hatchery) Discard(id string) (Hatch, error) {
 	}
 	failed := it.State == Failed
 	if it, err = h.change(id, func(it *Hatch) { it.State, it.Step = Discarded, "" }); err != nil {
-		return Hatch{}, fmt.Errorf("The hatch record could not be saved: %v.", err)
+		return Hatch{}, fmt.Errorf("Failed to save hatch record: %v.", err)
 	}
-	// A hatch that failed told monitoring how it ended already
+	// Failed hatches already reported their outcome to monitoring.
 	if !failed {
 		h.ended(it, "discarded")
 	}
@@ -802,7 +770,7 @@ func (h *Hatchery) Discard(id string) (Hatch, error) {
 	return it, nil
 }
 
-// Cancel stops a hatch being drawn in this process, or waiting, and removes its pictures.
+// Cancel cancels an active or waiting hatch and deletes its intermediate images.
 func (h *Hatchery) Cancel(id string) (Hatch, error) {
 	h.turn.Lock()
 	defer h.turn.Unlock()
@@ -813,8 +781,7 @@ func (h *Hatchery) Cancel(id string) (Hatch, error) {
 	return h.cancel(it)
 }
 
-// cancel stops the hatch and waits up to stopTime for its work to return before it removes the pictures, so no picture the work was
-// writing is left behind.
+// cancel stops the active run, waits up to stopTime for it to exit, and deletes intermediate images.
 func (h *Hatchery) cancel(it Hatch) (Hatch, error) {
 	if it.Ended() {
 		return it, nil
@@ -824,7 +791,7 @@ func (h *Hatchery) cancel(it Hatch) (Hatch, error) {
 	r, ours := h.runs[id]
 	h.mu.Unlock()
 	if !ours && (it.State == Drawing || it.State == Hatching) {
-		return Hatch{}, errors.New("Another icebath is drawing this hatch. Stop it there.")
+		return Hatch{}, errors.New("Another icebath process is running this hatch. Stop it there.")
 	}
 	if ours {
 		r.stop()
@@ -835,14 +802,14 @@ func (h *Hatchery) cancel(it Hatch) (Hatch, error) {
 	}
 	it, err := h.change(id, func(it *Hatch) { it.State, it.Step = Cancelled, "" })
 	if err != nil {
-		return Hatch{}, fmt.Errorf("The hatch record could not be saved: %v.", err)
+		return Hatch{}, fmt.Errorf("Failed to save hatch record: %v.", err)
 	}
 	h.ended(it, "cancelled")
 	h.prune(id)
 	return it, nil
 }
 
-// prune removes an ended hatch's pictures. Its record stays for a day, for the windows that follow it.
+// prune deletes intermediate images while keeping hatch.json for active UI watchers.
 func (h *Hatchery) prune(id string) {
 	entries, _ := os.ReadDir(h.folder(id))
 	for _, entry := range entries {
@@ -852,7 +819,7 @@ func (h *Hatchery) prune(id string) {
 	}
 }
 
-// Resume continues a hatch that stopped when its server ended, from the looks and rows it saved, or tries a failed hatch again.
+// Resume restarts a stopped or failed hatch from saved intermediate images.
 func (h *Hatchery) Resume(cfg *config.Config, id string) (Hatch, error) {
 	h.turn.Lock()
 	defer h.turn.Unlock()
@@ -868,22 +835,20 @@ func (h *Hatchery) Resume(cfg *config.Config, id string) (Hatch, error) {
 	switch {
 	case it.State == Stopped && it.Picked < 0, it.State == Failed && it.Picked < 0:
 		return h.run(cfg, id, func() (Hatch, error) {
-			return h.change(id, func(it *Hatch) { it.State, it.Error, it.Step = Drawing, "", "Drawing the first looks." })
+			return h.change(id, func(it *Hatch) { it.State, it.Error, it.Step = Drawing, "", "Drawing initial looks." })
 		}, h.looks)
 	case it.State == Stopped, it.State == Failed:
 		return h.run(cfg, id, func() (Hatch, error) {
-			return h.change(id, func(it *Hatch) { it.State, it.Error, it.Step = Hatching, "", "Drawing the moves." })
+			return h.change(id, func(it *Hatch) { it.State, it.Error, it.Step = Hatching, "", "Drawing moves." })
 		}, h.rows)
 	}
-	return Hatch{}, errors.New("Only a stopped or failed hatch can continue.")
+	return Hatch{}, errors.New("Only stopped or failed hatches can be resumed.")
 }
 
-// hatchLook is the watch's read interval for a hatch another process draws.
-// The watch also uses it when the folder sends no change events.
+// hatchLook is the fallback polling interval when watching a hatch owned by another process.
 const hatchLook = 5 * time.Second
 
-// Watch sends the hatch now, then again on each change, until it ends or ctx ends.
-// This process's saves wake it, and file events wake it for another process's writes.
+// Watch streams hatch state updates until the hatch reaches a terminal state or ctx is canceled.
 func (h *Hatchery) Watch(ctx context.Context, id string, send func(it Hatch) error) error {
 	files := fsx.NewWatch(filepath.Join(h.folder(id), record))
 	defer files.Close()
@@ -904,7 +869,7 @@ func (h *Hatchery) Watch(ctx context.Context, id string, send func(it Hatch) err
 			}
 		}
 		last, first = it, false
-		// Another process may stop drawing without a word, and a silent folder needs reading.
+		// Poll periodically when another process owns the run or file watching is unavailable.
 		var look <-chan time.Time
 		if !files.Works() || !ours && (it.State == Drawing || it.State == Hatching) {
 			look = time.After(hatchLook)

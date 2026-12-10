@@ -11,19 +11,16 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Heading of the card of tasks a reply shows its tool calls on
+// taskHeading is the header shown on reply task cards.
 const taskHeading = "icebath is working"
 
-// What a Tasker says of a chat it has no place for a card of tasks in, such as a chat of Slack outside a thread: the card shows as text
-// there only where the profile shows tool progress in the chats of the app, as any other card the connection could not show does always
-var ErrNoCard = errors.New("This chat can't show a task card.")
+// ErrNoCard indicates the chat does not support task cards (such as unthreaded Slack channels).
+var ErrNoCard = errors.New("This chat does not support task cards.")
 
-// Words a card of tasks shown as text says of how each task stands
+// taskWords maps task status constants to text labels for text-mode fallback.
 var taskWords = map[string]string{TaskRunning: "running", TaskDone: "done", TaskFailed: "failed"}
 
-// Tasks of the reply under way as its card shows them: the tool calls it started, in that order, and whether the connection showed the
-// card, or could not, so that the card shows as text in a message the host changes, or not at all. One without a connection that shows
-// cards stands for none being shown, and the lines of tool progress take its place
+// card tracks tool call progress for a reply's task card or its editable text fallback.
 type card struct {
 	tasker Tasker
 	chat   Chat
@@ -33,10 +30,8 @@ type card struct {
 	text   bool
 }
 
-// tasked shows the current reply's tool calls on its task card, when the connection shows task cards and the profile asks for them: a
-// started call is added as running, and an ended call is marked done or failed. Calls that arrive outside a reply, such as when a chat
-// starts following a session and its transcript is replayed, are not current work, and a reply that may be left out has no card. A card the
-// connection could not show continues as text, as described for ErrNoCard.
+// tasked updates the reply's task card (or text fallback) with active and completed tool calls.
+// Calls outside an active non-silent reply (such as transcript replays) are ignored.
 func (g *Gateway) tasked(ctx context.Context, f *follow, calls []Call) {
 	if !f.replying {
 		return
@@ -58,8 +53,7 @@ func (g *Gateway) tasked(ctx context.Context, f *follow, calls []Call) {
 			if id == "" {
 				id = "call-" + strconv.Itoa(len(c.tasks)+1)
 			}
-			// The title is text the chat is shown, on the card and in the text that stands for it, so a secret in what the call works
-			// on is masked there
+			// Redact secrets from tool call titles before display.
 			title := terminal.RedactChat(f.link.Config, g.taskTitle(call))
 			c.tasks = append(c.tasks, Task{ID: id, Title: title, Status: TaskRunning})
 			at = len(c.tasks) - 1
@@ -85,7 +79,7 @@ func (g *Gateway) tasked(ctx context.Context, f *follow, calls []Call) {
 		c.text = !errors.Is(err, ErrNoCard) || mode == gatewayconfig.ProgressNew || mode == gatewayconfig.ProgressAll ||
 			mode == gatewayconfig.ProgressVerbose
 		link.Log().Debug().Str("chat", c.chat.ID).Bool("as text", c.text).Err(err).
-			Msg("A reply's tools could not be shown as a task card")
+			Msg("Failed to display reply task card")
 		if c.text {
 			g.cardText(ctx, f, shown)
 		}
@@ -94,8 +88,7 @@ func (g *Gateway) tasked(ctx context.Context, f *follow, calls []Call) {
 	c.shown = true
 }
 
-// Shows the card of tasks a connection could not show as text in a message of the chat the host changes as the tasks do: the heading,
-// then a line for each task with how it stands
+// cardText renders the task list as an editable text message when task cards are unsupported.
 func (g *Gateway) cardText(ctx context.Context, f *follow, tasks []Task) {
 	t := g.trailOf(f, trailCard)
 	if t == nil {
@@ -111,8 +104,7 @@ func (g *Gateway) cardText(ctx context.Context, f *follow, tasks []Task) {
 	g.showLines(ctx, f, t, false)
 }
 
-// carded returns the card a reply shows its tool calls on, where the app's Task cards switch is on and the chat hears the reply.
-// Otherwise it returns a card that stands for none. Task cards is its own switch, read by its value alone.
+// carded initializes a card for f when TaskCards is enabled and the reply is not silent.
 func (g *Gateway) carded(f *follow) *card {
 	link, r := f.link, f.route
 	cfg, name := link.Config, link.Platform.Name
@@ -136,8 +128,7 @@ func (g *Gateway) carded(f *follow) *card {
 	return &card{tasker: tasker, chat: chat}
 }
 
-// untask settles a reply's task card when the reply ended or the chat stopped following it, if the card was shown, and readies the chat for
-// the next reply.
+// untask finalizes the active task card when a reply ends or is unfollowed.
 func (g *Gateway) untask(ctx context.Context, f *follow) {
 	c := f.card
 	f.card, f.replying = nil, false
@@ -147,8 +138,7 @@ func (g *Gateway) untask(ctx context.Context, f *follow) {
 	c.tasker.TasksDone(ctx, c.chat)
 }
 
-// taskTitle returns a task's title for a tool call: the tool's label, or "Tool" when the host does not know the tool, then the call's full
-// subject.
+// taskTitle formats a task card entry using the tool label and call subject.
 func (g *Gateway) taskTitle(call Call) string {
 	def, _ := g.toolOf(call.Tool)
 	title := strs.Filled(def.Label(), "Tool")

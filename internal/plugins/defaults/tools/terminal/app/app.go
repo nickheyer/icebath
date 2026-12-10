@@ -20,8 +20,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// leaderKeys lists the keys after the leader that open terminals, matching alpha. One opens a terminal in its own window, and the other
-// opens a terminal in a new tab in the current window
+// Leader-key actions for opening terminal windows and tabs
 var leaderKeys = []keys.Action{
 	keys.Leading("session", "open.terminal", "terminal", "Open a terminal in this space", "t"),
 	keys.Leading("session", "open.terminal.tab", "terminal tab", "Open a terminal in a new tab", "T"),
@@ -31,7 +30,7 @@ type screens struct{}
 
 func Register(registry *app.Registry, views *toolsapp.Registry) {
 	registry.Register(screens{})
-	// The leftover registrant adds the background processes still running to the summary that the app shows when it quits (parting.go)
+	// Report running background processes in the exit summary
 	registry.Register(&leftover{})
 	views.Register(docks{})
 	views.Register(lines{})
@@ -48,13 +47,12 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 			Title: "New terminal",
 			Short: "Open a shell in a new window",
 			Slash: []string{"terminal"},
-			// The tab is a separate screen, so the window screen carries the leader keys for both screens
+			// Register leader actions for both terminal window and tab screens here
 			Actions: leaderKeys,
 			Pickers: map[string]tui.Picker{
 				terminalconfig.PickShell: {Open: pickShell},
 			},
-			// The screen opens a shell, or runs the command line typed after /terminal through the shell, in its own window like /terminal in
-			// alpha
+			// Opens an interactive shell or runs the supplied command line in a new window
 			Usage: "[command]",
 			Open: func(kit *tui.Kit, line string) tea.Cmd {
 				if line = strings.TrimSpace(line); line != "" {
@@ -62,8 +60,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 				}
 				return kit.WM.OpenHere(kit.Terminal())
 			},
-			// Reopen restores a shell window from the last run as a new shell that starts in the saved folder. A window that ran a single
-			// command has no saved state and does not come back
+			// Restores interactive shell windows in their saved directory; single-command windows are not restored
 			Reopen: func(kit *tui.Kit, key string, state json.RawMessage) wm.Card {
 				var kept struct {
 					Dir string `json:"dir"`
@@ -77,7 +74,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 				terminalconfig.Shell: func(kit *tui.Kit, value string) tea.Cmd {
 					var shell string
 					yaml.Unmarshal([]byte(value), &shell)
-					// A command that starts with ~ runs a program from the home folder, like every other path that icebath reads
+					// Expand leading ~ for shell executable paths
 					return kit.Set(cards.TerminalShell, fsx.ExpandHome(strings.TrimSpace(shell)))
 				},
 				terminalconfig.Scrollback: func(kit *tui.Kit, value string) tea.Cmd {

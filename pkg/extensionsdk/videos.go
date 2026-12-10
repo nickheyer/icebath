@@ -14,9 +14,9 @@ import (
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
-// Service that makes videos for the agent beside icebath's own, picked under Videos, the sibling of ImageService. A video takes minutes:
-// icebath starts it, asks how it stands every few seconds and stops it by ending the context Generate is handed, which runs on in the
-// extension between those asks. A whole extension:
+// VideoService registers a video generation backend selectable under Videos.
+// Generation runs asynchronously while icebath polls progress and cancels ctx on abort.
+// The manifest must declare required network hosts (grants.net) and environment variables.
 //
 //	func init() {
 //		extensionsdk.Register(func(host extensionsdk.Host) error {
@@ -45,49 +45,38 @@ import (
 //	}
 //
 //	func main() { extensionsdk.Main() }
-//
-// The manifest names the hosts it reaches (grants.net) and the variables it needs. A video made is answered as an address icebath fetches
-// it from, a file the extension wrote in its data folder, or its bytes
 type VideoService struct {
-	Name  string
-	Title string
-	About string
-	// Variables it needs set before it can make videos
-	Needs []string
-	// What its models take when a model says nothing of its own
-	Takes VideoTakes
-	// Models a user can pick, and the one it makes videos with when none is picked
-	Models  []VideoModel
-	Default string
-	// Makes one video, telling how far it got through progress, a percent from 0 to 100 or below 0 when not known, and what it does now
+	Name     string
+	Title    string
+	About    string
+	Needs    []string
+	Takes    VideoTakes
+	Models   []VideoModel
+	Default  string
 	Generate func(ctx context.Context, request VideoRequest, progress func(percent float64, status string)) (Video, error)
 }
 
-// What a video model takes, which shapes the arguments icebath's video tool offers the model
+// VideoTakes describes supported input modalities and parameters for video generation.
 type VideoTakes struct {
-	// What it makes videos from: text, image, reference. Text alone when none
-	Modalities []string
-	// Aspect ratios such as 16:9 and resolutions such as 720p it makes, icebath's own when none
-	Aspects, Resolutions []string
-	// Shortest and longest video in seconds, not known when zero
+	Modalities               []string
+	Aspects, Resolutions     []string
 	MinDuration, MaxDuration int
-	// It takes the audio switch, makes audio with every video whatever is asked, takes a negative prompt, a seed and the upscale pass
-	Audio, AudioAlways, Negative, Seed, Upscale bool
-	// Most reference pictures it takes
-	References int
-	// Lines icebath's video tool and pickers add for it
-	Notes []string
+	Audio                    bool
+	AudioAlways              bool
+	Negative                 bool
+	Seed                     bool
+	Upscale                  bool
+	References               int
+	Notes                    []string
 }
 
-// Model of a video service: its id, the name a user knows it by, what it is good at, how fast it is, what it costs, and what it takes
-// when that differs from the service's own
+// VideoModel describes a selectable model offered by a VideoService.
 type VideoModel struct {
 	ID, Title, About, Speed, Price string
 	Takes                          *VideoTakes
 }
 
-// One video to make: the prompt, the model picked (the default when empty), a still to animate and reference pictures, each an address or a
-// data URL, and what the call asked of its length in seconds, shape and sound, nil where it asked nothing
+// VideoRequest specifies inputs for VideoService.Generate.
 type VideoRequest struct {
 	Prompt, Model, Image         string
 	References                   []string
@@ -98,8 +87,7 @@ type VideoRequest struct {
 	Upscale                      *bool
 }
 
-// A video made: at an address, at a path of this computer such as a file of the extension's data folder, or as its bytes of the type Mime;
-// with the model and aspect it was made with, its length in seconds, what it cost in dollars where known and fields the agent reads
+// Video contains the generated video output (URL, file path, or raw bytes) and metadata.
 type Video struct {
 	URL, Path     string
 	Data          []byte
@@ -110,8 +98,6 @@ type Video struct {
 	Extra         map[string]any
 }
 
-// How long a poll of icebath waits for a video to end or say how far it got before it answers how it stands, during which the video runs
-// on in a module too
 const videoHold = 2 * time.Second
 
 func (s VideoService) bind() (*binding, error) {
@@ -120,7 +106,7 @@ func (s VideoService) bind() (*binding, error) {
 		return nil, err
 	}
 	if s.Generate == nil {
-		return nil, fmt.Errorf("video service %s has no generate function", name)
+		return nil, fmt.Errorf("video service %s is missing a Generate function", name)
 	}
 	spec := &protocolv1.VideoService{Name: name, Title: s.Title, About: s.About, Needs: variables(s.Needs), Takes: videoTakes(s.Takes),
 		DefaultModel: s.Default}
@@ -147,23 +133,19 @@ func (s VideoService) bind() (*binding, error) {
 		}}, nil
 }
 
-// What a model takes as the protocol carries it
 func videoTakes(t VideoTakes) *protocolv1.VideoTakes {
 	return &protocolv1.VideoTakes{Modalities: t.Modalities, Aspects: t.Aspects, Resolutions: t.Resolutions, MinDuration: count(t.MinDuration),
 		MaxDuration: count(t.MaxDuration), Audio: t.Audio, AudioAlways: t.AudioAlways, Negative: t.Negative, Seed: t.Seed, Upscale: t.Upscale,
 		References: count(t.References), Notes: t.Notes}
 }
 
-// Videos a service makes now, by handle
 type videoJobs struct {
 	mu      sync.Mutex
 	made    int
 	running map[string]*videoJob
-	// The service was disposed or the extension unloaded, so a video asked for late is refused
-	closed bool
+	closed  bool
 }
 
-// One video being made: how far it got, what it does now, and once it ended the video or why it failed
 type videoJob struct {
 	cancel  context.CancelFunc
 	changed chan struct{}
@@ -175,7 +157,6 @@ type videoJob struct {
 	err     error
 }
 
-// Starts making the video on a context of its own, which icebath's cancel ends, and answers its handle
 func (j *videoJobs) start(generate func(context.Context, VideoRequest, func(float64, string)) (Video, error),
 	asked *protocolv1.VideoStart) (*protocolv1.VideoProgress, error) {
 	request := VideoRequest{Prompt: asked.GetPrompt(), Model: asked.GetModel(), Image: asked.GetImage(), References: asked.GetReferences(),
@@ -190,7 +171,7 @@ func (j *videoJobs) start(generate func(context.Context, VideoRequest, func(floa
 	if j.closed {
 		j.mu.Unlock()
 		cancel()
-		return nil, fmt.Errorf("the video service was disposed or the extension unloaded")
+		return nil, fmt.Errorf("video service was disposed or extension unloaded")
 	}
 	j.made++
 	handle := strconv.Itoa(j.made)
@@ -206,7 +187,6 @@ func (j *videoJobs) start(generate func(context.Context, VideoRequest, func(floa
 	return &protocolv1.VideoProgress{Handle: handle, Wait: durationpb.New(time.Second)}, nil
 }
 
-// Notes how far the video got, waking a poll that waits
 func (v *videoJob) progress(percent float64, status string) {
 	v.mu.Lock()
 	if percent >= 0 {
@@ -224,13 +204,12 @@ func (v *videoJob) touch() {
 	}
 }
 
-// How the video of the handle stands, once it ended or said how far it got or the hold ran out. An ended video is let go of once told
 func (j *videoJobs) poll(ctx context.Context, handle string) (*protocolv1.VideoProgress, error) {
 	j.mu.Lock()
 	job := j.running[handle]
 	j.mu.Unlock()
 	if job == nil {
-		return nil, wire.Unknown("no video is being made as %s", handle)
+		return nil, wire.Unknown("video %s is not active", handle)
 	}
 	timer := time.NewTimer(videoHold)
 	defer timer.Stop()
@@ -257,7 +236,7 @@ func (j *videoJobs) poll(ctx context.Context, handle string) (*protocolv1.VideoP
 		Aspect: job.video.Aspect, Duration: count(job.video.Duration), Cost: job.video.Cost}
 	extra, err := structOf(job.video.Extra)
 	if err != nil {
-		out.Failure, out.Kind = "the video fields are not a JSON object: "+err.Error(), "provider_error"
+		out.Failure, out.Kind = "video Extra fields must be a JSON object: "+err.Error(), "provider_error"
 		return out, nil
 	}
 	made.Extra = extra
@@ -265,7 +244,6 @@ func (j *videoJobs) poll(ctx context.Context, handle string) (*protocolv1.VideoP
 	return out, nil
 }
 
-// Stops making the video of the handle and lets go of it
 func (j *videoJobs) cancel(handle string) {
 	j.mu.Lock()
 	job := j.running[handle]
@@ -276,7 +254,6 @@ func (j *videoJobs) cancel(handle string) {
 	}
 }
 
-// Stops every video being made, as the service is disposed or the extension unloads
 func (j *videoJobs) close() {
 	j.mu.Lock()
 	running := j.running

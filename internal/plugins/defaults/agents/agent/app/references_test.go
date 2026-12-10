@@ -7,9 +7,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 )
 
-// TestOffersShowWorkspaceTextSafely checks the completions the @ menu draws: a file name or a commit subject comes without escape
-// sequences or control characters and on one line, a label with nothing left shows its text quoted, and the text that goes into the
-// prompt is the text the server sent.
+// TestOffersShowWorkspaceTextSafely verifies that completion labels strip control characters and fall back to quoted ASCII when empty.
 func TestOffersShowWorkspaceTextSafely(t *testing.T) {
 	for _, c := range []struct {
 		offer *referencesv1.Offer
@@ -24,7 +22,7 @@ func TestOffersShowWorkspaceTextSafely(t *testing.T) {
 		{&referencesv1.Offer{}, cards.Offer{}},
 	} {
 		if got := offered(c.offer); got != c.want {
-			t.Errorf("%v is offered as %q, want %q", c.offer, got, c.want)
+			t.Errorf("offered(%v) = %q, want %q", c.offer, got, c.want)
 		}
 	}
 }

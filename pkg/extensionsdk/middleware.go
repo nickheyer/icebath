@@ -11,19 +11,14 @@ import (
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
-// Middleware that stands in the path of every request the sessions of the profile send the model and of every tool call they run: it reads
-// each and may change it, refuse it or answer it in its place, and reads and may change what comes back. Each function left nil is a phase
-// it does not take. Standing in that path is a matter of trust, so the manifest grants the kind middleware, which the user agrees to as
-// the extension installs and sees on its page, in Status and in the security audit:
+// Middleware intercepts model requests, responses, streams, and tool calls.
+// Credential headers and data-use routing constraints are protected by icebath and cannot be observed or altered.
+// Requires the middleware kind grant:
 //
 //	grants:
 //	  kinds: [middleware]
 //
-// Several middlewares run in the order of their Order, each on what the one before left. One that fails or runs out of its time is passed
-// over unless it is Closed, when the request fails in words. A middleware never sees a credential header, never sets one and never changes
-// where a request goes. A request keeps the routing and headers its data use limits ask for, such as no training on its content, whatever
-// body or headers a middleware puts in place. A whole extension that keeps a header on every request and masks a word in every result of a
-// tool:
+// Example middleware:
 //
 //	func init() {
 //		extensionsdk.Register(func(host extensionsdk.Host) error {
@@ -42,31 +37,22 @@ import (
 //	func main() { extensionsdk.Main() }
 type Middleware struct {
 	Name, Title, About string
-	// Place in the chain, lower first. Middlewares of one place go in the order of their extensions' names
-	Order int
-	// Wires of the requests it takes, such as chat_completions, anthropic_messages, codex_responses, gemini_native or bedrock_converse,
-	// every one when none. And the requests of helper models besides those of the agent's turns
+	// Order controls execution sequence (lowest first, ties broken by extension name).
+	Order   int
 	Wires   []string
 	Helpers bool
-	// Longest one ask may take, 5 seconds when zero and 30 at most
+	// Timeout bounds each middleware call (default 5s, max 30s).
 	Timeout time.Duration
-	// A failure of it, or a request it took too long over, fails the request rather than letting it go on as the ones before it left it
-	Closed bool
-	// A request to the model before it goes out: its body is JSON as its wire writes it
+	// Closed fails the request if the middleware errors or times out instead of continuing.
+	Closed  bool
 	Request func(ctx context.Context, request ModelRequest) (RequestChange, error)
-	// The whole answer of a request that is not streamed, as it came back from a provider that took it: a change of its Body puts another
-	// in its place. Answers of failures, and streams of them, go back to the agent as they came
-	Answer func(ctx context.Context, request ModelRequest, answer ModelAnswer) (RequestChange, error)
-	// Pieces of a streamed answer as they come, each JSON as the wire carries it, answering those that go on in their place: the same
-	// pieces to keep them, none to hold them back for later, more to add some. Done says the stream ended, with no pieces
-	Stream func(ctx context.Context, stream ModelPieces) ([][]byte, error)
-	// A tool call before it runs, and its result once it ran: answering other arguments, a refusal, or another result, nil to keep it
-	Tool   func(ctx context.Context, call ToolUse) (ToolChange, error)
-	Result func(ctx context.Context, call ToolUse, result string) (*string, error)
+	Answer  func(ctx context.Context, request ModelRequest, answer ModelAnswer) (RequestChange, error)
+	Stream  func(ctx context.Context, stream ModelPieces) ([][]byte, error)
+	Tool    func(ctx context.Context, call ToolUse) (ToolChange, error)
+	Result  func(ctx context.Context, call ToolUse, result string) (*string, error)
 }
 
-// A request to the model: the wire it speaks, the provider and model it goes to, the session, turn and helper task it is for, its headers
-// with credentials left out, its body as JSON as the wire writes it, and whether its answer streams
+// ModelRequest describes an outgoing model API request (excluding credential headers).
 type ModelRequest struct {
 	Wire, Provider, Model, SessionID, Turn, Helper string
 	Headers                                        map[string]string
@@ -74,16 +60,14 @@ type ModelRequest struct {
 	Stream                                         bool
 }
 
-// The whole answer of a request: its status, headers with credentials left out, and body as the wire writes it
+// ModelAnswer describes a non-streaming model API response.
 type ModelAnswer struct {
 	Status  int
 	Headers map[string]string
 	Body    []byte
 }
 
-// What a middleware makes of a request or an answer, nothing set leaving it as it is: a body in its place, headers set over its own, a
-// refusal in words, or, for a request, an answer in its place with its status (200 when zero), a stream for a streamed request; Reason
-// is said in the log
+// RequestChange specifies modifications or a synthetic refusal/response for a model call.
 type RequestChange struct {
 	Body    []byte
 	Headers map[string]string
@@ -93,21 +77,21 @@ type RequestChange struct {
 	Reason  string
 }
 
-// Pieces of a streamed answer as they came, of the wire, session and turn of the request. Done once the stream ended
+// ModelPieces delivers incremental chunks from a streaming model response.
 type ModelPieces struct {
 	Wire, SessionID, Turn string
 	Pieces                [][]byte
 	Done                  bool
 }
 
-// A tool call: the tool, the arguments it runs on, the session, the call and the turn it is of
+// ToolUse describes a model tool call and its session context.
 type ToolUse struct {
 	Tool                    string
 	Args                    map[string]any
 	SessionID, CallID, Turn string
 }
 
-// What a middleware makes of a tool call, nothing set leaving it as it is: arguments in place of its own, or a refusal the model is told
+// ToolChange specifies rewritten arguments or a refusal for a tool call.
 type ToolChange struct {
 	Args           map[string]any
 	Refuse, Reason string
@@ -119,7 +103,7 @@ func (m Middleware) bind() (*binding, error) {
 		return nil, err
 	}
 	if m.Request == nil && m.Answer == nil && m.Stream == nil && m.Tool == nil && m.Result == nil {
-		return nil, fmt.Errorf("request middleware %s has no phase function: give it a request, answer, stream, tool or result function", name)
+		return nil, fmt.Errorf("request middleware %s requires at least one of Request, Answer, Stream, Tool, or Result", name)
 	}
 	spec := &protocolv1.Middleware{Name: name, Title: m.Title, About: m.About, Order: int32(m.Order), Requests: m.Request != nil,
 		Answers: m.Answer != nil, Streams: m.Stream != nil, Tools: m.Tool != nil, Results: m.Result != nil, Wires: m.Wires, Helpers: m.Helpers,
@@ -166,7 +150,7 @@ func (m Middleware) bind() (*binding, error) {
 				}
 				args, err := structOf(made.Args)
 				if err != nil {
-					return nil, fmt.Errorf("the arguments returned by request middleware %s are not a JSON object: %w", name, err)
+					return nil, fmt.Errorf("request middleware %s returned Args that are not a JSON object: %w", name, err)
 				}
 				return &protocolv1.MiddlewareToolChange{Args: args, Refuse: made.Refuse, Reason: made.Reason}, nil
 			}

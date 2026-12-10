@@ -13,10 +13,10 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/speech/native"
 )
 
-// A model's tensors are not the shape openWakeWord's are
+// errShape indicates an incompatible TFLite model tensor shape.
 var errShape = errors.New("unexpected wake word model tensor shape")
 
-// The TensorFlow Lite C functions the pipeline calls
+// tflite binds the TensorFlow Lite C API functions.
 type tflite struct {
 	modelCreate  func(path *byte) uintptr
 	create       func(model, options uintptr) uintptr
@@ -34,8 +34,7 @@ type tflite struct {
 	deleteModel  func(model uintptr)
 }
 
-// library binds the tensorflowlite_c library that pyopen-wakeword ships: in its lib folder, otherwise in this platform's build folder beside
-// it. Its symbols are made global for the delegates it loads
+// library loads tensorflowlite_c from pyopen-wakeword using global symbol visibility for delegates.
 func library(dir string) (*tflite, error) {
 	own := filepath.Join(dir, "lib")
 	path := first(own)
@@ -47,11 +46,11 @@ func library(dir string) (*tflite, error) {
 		switch goos + "/" + runtime.GOARCH {
 		case "linux/amd64", "linux/arm64", "windows/amd64", "darwin/arm64":
 		default:
-			return nil, fmt.Errorf("openWakeWord can't run here, because TensorFlow Lite has no build for %s/%s.", runtime.GOOS, runtime.GOARCH)
+			return nil, fmt.Errorf("openWakeWord is unsupported on %s/%s (missing TensorFlow Lite library).", runtime.GOOS, runtime.GOARCH)
 		}
 		platform := filepath.Join(filepath.Dir(filepath.Clean(dir)), "lib", goos+"_"+runtime.GOARCH)
 		if path = first(platform); path == "" {
-			return nil, fmt.Errorf("The TensorFlow Lite library of openWakeWord is in neither %s nor %s. Install openWakeWord again in %s.", own,
+			return nil, fmt.Errorf("TensorFlow Lite library not found in %s or %s. Reinstall openWakeWord in %s.", own,
 				platform, place)
 		}
 	}
@@ -78,10 +77,10 @@ func library(dir string) (*tflite, error) {
 	return bound.(*tflite), nil
 }
 
-// libraries binds each library file once per process, because listing the bundled models and listening both load it.
+// libraries caches loaded TFLite handles by path across the process.
 var libraries sync.Map
 
-// first returns a folder's first tensorflowlite_c library file
+// first returns the first tensorflowlite_c library file in dir.
 func first(dir string) string {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -95,11 +94,11 @@ func first(dir string) string {
 	return ""
 }
 
-// Names of the TensorFlow Lite statuses
+// statuses maps TensorFlow Lite status codes to descriptions.
 var statuses = []string{"", "error", "delegate error", "application error", "delegate data not found", "delegate data write error",
 	"delegate data read error", "unresolved ops", "cancelled", "output shape not known"}
 
-// stage is one pipeline model, loaded into an interpreter with its input sized
+// stage wraps a loaded TFLite model, interpreter, and reusable output buffer.
 type stage struct {
 	t                  *tflite
 	path               string
@@ -141,7 +140,7 @@ func newStage(t *tflite, path string, shape []int32) (*stage, error) {
 	return s, nil
 }
 
-// failed returns a call's failure: a NULL answer, or a status
+// failed formats a TFLite C API error for function and status.
 func (s *stage) failed(function string, status int32) error {
 	if status == 0 {
 		return fmt.Errorf("%s: %s returned NULL", s.path, function)
@@ -172,8 +171,7 @@ func (s *stage) release() {
 	s.in, s.out = 0, 0
 }
 
-// probe returns a model's first input rank, read before any tensor is allocated, and its output's float32 value count at the model's own
-// shapes, 0 when the model can't allocate its tensors at those shapes.
+// probe inspects a TFLite model's first input rank and default float32 output element count.
 func probe(t *tflite, path string) (rank, outputs int, err error) {
 	held := native.CString(path)
 	model := t.modelCreate(&held[0])
@@ -203,7 +201,7 @@ func probe(t *tflite, path string) (rank, outputs int, err error) {
 // outputs returns the output tensor's float32 value count.
 func (s *stage) outputs() int { return int(s.t.byteSize(s.out) / 4) }
 
-// expect refuses an input tensor with another size than the values
+// expect verifies that the input tensor byte size matches values float32 elements.
 func (s *stage) expect(values int) error {
 	if size := s.t.byteSize(s.in); size != uintptr(values)*4 {
 		return s.shape(fmt.Sprintf("input tensor has %d bytes, want %d float32 values", size, values))
@@ -211,7 +209,7 @@ func (s *stage) expect(values int) error {
 	return nil
 }
 
-// Runs the model on the input, its output valid until the next run
+// run executes the TFLite interpreter on in; the returned slice is valid until the next run.
 func (s *stage) run(in []float32) ([]float32, error) {
 	if status := s.t.copyFrom(s.in, unsafe.Pointer(unsafe.SliceData(in)), uintptr(len(in))*4); status != 0 {
 		return nil, s.failed("TfLiteTensorCopyFromBuffer", status)
@@ -221,7 +219,7 @@ func (s *stage) run(in []float32) ([]float32, error) {
 	}
 	size := s.t.byteSize(s.out)
 	if size == 0 || size%4 != 0 {
-		return nil, s.shape(fmt.Sprintf("output tensor has %d bytes, not whole float32 values", size))
+		return nil, s.shape(fmt.Sprintf("output tensor has %d bytes, not a multiple of 4", size))
 	}
 	n := int(size / 4)
 	if cap(s.buffer) < n {

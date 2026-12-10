@@ -14,30 +14,25 @@ import (
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
-// Serves one request or notice of the other side, its body saying which. A nil message with no error answers with nothing
+// Handler processes an incoming request or notification frame.
 type Handler func(ctx context.Context, request *protocolv1.Frame) (proto.Message, error)
 
-// Why a call found the stream ended without a failure of its own
-var errEnded = errors.New("the connection ended")
+var errEnded = errors.New("connection closed")
 
-// Key of the request of the other side a context serves
 type servingKey struct{}
 
-// Request of the other side a context serves: the connection it came over, none for a link with no Conn such as that of a module, its id
-// there, which a request asked under the context names as its cause, and the context of the call of this side it was asked as part of
 type serving struct {
 	conn   *Conn
 	id     int64
 	caller context.Context
 }
 
-// Context serving the request of the other side with the id on a link with no Conn, such as that of a module, so a request asked under it
-// names it as its cause
+// Serving tags ctx with the remote request ID for links without a Conn (such as WASM modules).
 func Serving(ctx context.Context, id int64) context.Context {
 	return context.WithValue(ctx, servingKey{}, serving{id: id})
 }
 
-// Id of the request of the other side ctx serves on a link with no Conn, which a request asked under it names as its cause; 0 for none
+// CauseOf returns the remote request ID associated with ctx on a non-Conn link, or 0 if none.
 func CauseOf(ctx context.Context) int64 {
 	if s, ok := ctx.Value(servingKey{}).(serving); ok && s.conn == nil {
 		return s.id
@@ -45,8 +40,7 @@ func CauseOf(ctx context.Context) int64 {
 	return 0
 }
 
-// Context of the call of this side the request served under ctx was asked as part of, as its cause names it. nil for a request asked on its
-// own, or once that call ended
+// Cause returns the local caller context that triggered the request served under ctx, or nil.
 func Cause(ctx context.Context) context.Context {
 	if s, ok := ctx.Value(servingKey{}).(serving); ok {
 		return s.caller
@@ -54,8 +48,7 @@ func Cause(ctx context.Context) context.Context {
 	return nil
 }
 
-// Connection over one stream of frames: requests sent and answered both ways at once, each request served on its own goroutine and the
-// notices one after another in the order they came
+// Conn multiplexes bidirectional RPC requests and ordered notifications over a single stream.
 type Conn struct {
 	in      *bufio.Reader
 	out     io.Writer
@@ -63,7 +56,6 @@ type Conn struct {
 	writeMu sync.Mutex
 	next    atomic.Int64
 	mu      sync.Mutex
-	// Replies waited for with the context of each call, the requests being served with what stops each, and the notices not yet served
 	waiting map[int64]chan *protocolv1.Frame
 	callers map[int64]context.Context
 	serving map[int64]context.CancelFunc
@@ -73,14 +65,13 @@ type Conn struct {
 	err     error
 }
 
-// Connection reading frames from in and writing them to out, serving the other side's requests with handle
+// NewConn creates a Conn reading from in, writing to out, and dispatching requests to handle.
 func NewConn(in io.Reader, out io.Writer, handle Handler) *Conn {
 	return &Conn{in: bufio.NewReaderSize(in, 1<<16), out: out, handle: handle, waiting: map[int64]chan *protocolv1.Frame{},
 		callers: map[int64]context.Context{}, serving: map[int64]context.CancelFunc{}, noticed: make(chan struct{}, 1), done: make(chan struct{})}
 }
 
-// Reads frames until the stream ends, then stops what is being served and fails every call still waiting. It returns once the notices
-// that came were served
+// Run reads frames until EOF or error, cancels active handlers, fails pending calls, and drains queued notices.
 func (c *Conn) Run(ctx context.Context) error {
 	notices := make(chan struct{})
 	go func() {
@@ -103,10 +94,9 @@ func (c *Conn) Run(ctx context.Context) error {
 	return err
 }
 
-// Closed once the stream ended
+// Done returns a channel closed when the stream terminates.
 func (c *Conn) Done() <-chan struct{} { return c.done }
 
-// Ends the connection, stopping what is served and failing what waits
 func (c *Conn) close(err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -128,7 +118,6 @@ func (c *Conn) close(err error) {
 	}
 }
 
-// Hands a reply to the call waiting for it, stops the request a cancel names, queues a notice and serves a request on its own goroutine
 func (c *Conn) route(ctx context.Context, frame *protocolv1.Frame) {
 	id := frame.GetId()
 	switch body := frame.GetBody().(type) {
@@ -177,7 +166,6 @@ func (c *Conn) route(ctx context.Context, frame *protocolv1.Frame) {
 	}()
 }
 
-// Serves the notices in the order they came until the stream ended and none is left
 func (c *Conn) serveNotices(ctx context.Context) {
 	for {
 		c.mu.Lock()
@@ -204,10 +192,9 @@ func (c *Conn) serveNotices(ctx context.Context) {
 	}
 }
 
-// Sends the reply of a request, its failure in its place when the answer is too large to send
 func (c *Conn) reply(id int64, result proto.Message, err error) {
 	if err := c.write(Reply(id, result, err)); errors.Is(err, ErrTooLarge) {
-		c.write(Reply(id, nil, fmt.Errorf("the answer is too large: %w", err)))
+		c.write(Reply(id, nil, fmt.Errorf("reply too large: %w", err)))
 	}
 }
 
@@ -217,9 +204,8 @@ func (c *Conn) write(frame *protocolv1.Frame) error {
 	return Write(c.out, frame)
 }
 
-// Sends a request, its id assigned here, and waits for its reply, whose result is read into result unless it is nil. A request asked as
-// ctx serves one of the other side names that one as its cause, and one whose context serves none names the one request of the other side
-// served now while there is one alone. A reply of a failure returns an *Error, and a context that ends first tells the other side to stop
+// Call sends request and waits for its reply, unmarshaling the result if non-nil.
+// It propagates the active serving cause and sends a cancel frame if ctx expires first.
 func (c *Conn) Call(ctx context.Context, request *protocolv1.Frame, result proto.Message) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -258,8 +244,6 @@ func (c *Conn) Call(ctx context.Context, request *protocolv1.Frame, result proto
 	}
 }
 
-// Id of the one request of the other side served now, which a request asked with no context of one is taken to be asked as part of; 0
-// while none or several are served
 func (c *Conn) sole() int64 {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -272,7 +256,6 @@ func (c *Conn) sole() int64 {
 	return 0
 }
 
-// Stops waiting for the reply of a call
 func (c *Conn) forget(id int64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -280,13 +263,12 @@ func (c *Conn) forget(id int64) {
 	delete(c.callers, id)
 }
 
-// Sends a notice, which is never answered
+// Notify sends a one-way notification frame with ID 0.
 func (c *Conn) Notify(notice *protocolv1.Frame) error {
 	notice.Id = 0
 	return c.write(notice)
 }
 
-// Why a call found the stream ended
 func (c *Conn) gone() error {
 	if c.err != nil {
 		return fmt.Errorf("%w: %w", errEnded, c.err)

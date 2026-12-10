@@ -3,83 +3,82 @@ syntax = "proto3";
 package icebath.plugins.design.v1;
 
 service DesignService {
-  // How the design packs stand for the profile: each pack on or off with what its project says of it, Impeccable's engine, Hallmark's
-  // lint, and the checks that ran since icebath started
+  // Returns design pack status, Impeccable engine availability, Hallmark lint settings, and runtime check tallies.
   rpc Status(StatusRequest) returns (StatusResponse);
-  // Switches one pack on or off for the profile
+  // Enables or disables a design pack for the profile.
   rpc Pack(PackRequest) returns (PackResponse);
-  // Where Impeccable's engine is, downloaded and checked first when asked
+  // Locates the Impeccable engine binary, optionally downloading and verifying it.
   rpc Engine(EngineRequest) returns (EngineResponse);
-  // Where Hallmark's lint runs: in every project, or in the projects listed
+  // Configures where Hallmark lint runs (globally or per project).
   rpc Lint(LintRequest) returns (LintResponse);
-  // Runs words of /design, /hallmark-install or /hallmark-install-hook and gives what they answered
+  // Executes a /design, /hallmark-install, or /hallmark-install-hook command and returns its output.
   rpc Command(CommandRequest) returns (CommandResponse);
 }
 
 message StatusRequest {
-  // Profile it is of, the terminal's when empty
+  // Target profile. Defaults to the terminal profile when empty.
   string profile = 1;
 }
 
-// One design pack
+// Design skill pack.
 message Pack {
-  // Name its skills are served under, such as egm
+  // Pack identifier used to namespace its skills (e.g., "egm").
   string name = 1;
   string title = 2;
-  // What it does, a sentence
+  // Short summary of the pack.
   string about = 3;
-  // What its project's manifest says of it
+  // Metadata from the pack manifest.
   string version = 4;
   string license = 5;
   string homepage = 6;
   string author = 7;
   bool on = 8;
-  // Its skills, by the names their slash commands load them by
+  // Skill names exposed as slash commands.
   repeated string skills = 9;
 }
 
-// Impeccable's engine as the search for it found it
+// Resolved Impeccable engine binary details.
 message Engine {
-  // Program run, empty when none is on this computer
+  // Path to the executable, or empty if not found.
   string program = 1;
-  // Version it says it is, the pinned one for a checked download
+  // Reported version (or pinned version for a verified download).
   string version = 2;
-  // Where it was found: named, bundled, home, cached, path or downloaded
+  // Discovery source: "named", "bundled", "home", "cached", "path", or "downloaded".
   string source = 3;
-  // Version the skill pins, the release asset this computer takes, and where a download of it is kept
+  // Pinned version, platform release asset name, and local cache path.
   string pinned = 4;
   string asset = 5;
   string cache = 6;
-  // Engines the search passed over, and why, in sentences
+  // Candidate binaries skipped during discovery with reasons.
   repeated string passed = 7;
-  // Why none can run, empty when one can
+  // Error message if no usable engine was found.
   string error = 8;
 }
 
-// Runs of one check and how they went
+// Aggregated execution count for a check and outcome.
 message Tally {
-  // impeccable_edit, impeccable_stop or hallmark_lint
+  // Check identifier: "impeccable_edit", "impeccable_stop", or "hallmark_lint".
   string check = 1;
-  // found, clean, held or failed
+  // Outcome: "found", "clean", "held", or "failed".
   string outcome = 2;
   int32 count = 3;
-  // The check and how often it went so, in words a user reads
+  // Formatted summary of the check count.
   string said = 4;
 }
 
 message StatusResponse {
   repeated Pack packs = 1;
   Engine engine = 2;
-  // Impeccable's checks run on each write and before a reply ends
+  // True if Impeccable checks run on writes and before reply completion.
   bool checks = 3;
-  // Variables of the environment that override the settings, in sentences
+  // Active environment variable overrides.
   repeated string overrides = 4;
-  // Hallmark's lint runs in every project, and the projects it runs in besides
+  // Whether Hallmark lint runs globally, plus explicit per-project directories.
   bool lint_everywhere = 5;
   repeated string lint_projects = 6;
-  // Node the lint and Hallmark's scripts run on, empty when it is not installed
+  // Path to the Node.js binary, or empty if unavailable.
   string node = 7;
-  // Folder the packs are served from
+  // Root directory containing the design packs.
   string folder = 8;
   repeated Tally tallies = 9;
 }
@@ -94,7 +93,7 @@ message PackResponse {}
 
 message EngineRequest {
   string profile = 1;
-  // Download and check the pinned engine when none is on this computer
+  // Downloads and verifies the pinned engine if missing locally.
   bool install = 2;
 }
 
@@ -112,7 +111,7 @@ message LintResponse {}
 
 message CommandRequest {
   string profile = 1;
-  // What follows the slash: the command and its words, such as "hallmark-install --dry-run"
+  // Slash command and arguments without the leading slash (e.g., "hallmark-install --dry-run").
   string line = 2;
 }
 

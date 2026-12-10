@@ -5,71 +5,71 @@ package icebath.security.v1;
 import "google/protobuf/timestamp.proto";
 
 service SecurityService {
-  // Audits the installation now as the profile has it, keeps the report and answers it
+  // Runs a security audit for the profile, saves the report, and returns it.
   rpc Audit(AuditRequest) returns (AuditResponse);
-  // The report of the last audit of the profile, without auditing again
+  // Returns the most recent saved audit report for the profile.
   rpc Report(ReportRequest) returns (ReportResponse);
-  // Puts right the findings icebath can put right, then audits again
+  // Applies automatic repairs for supported findings, then re-runs the audit.
   rpc Repair(RepairRequest) returns (RepairResponse);
-  // Dismisses findings the user chose to keep, or takes them back
+  // Dismisses or restores user-accepted security findings.
   rpc Dismiss(DismissRequest) returns (DismissResponse);
 }
 
 message Finding {
-  // Name of its check and its key, a slash between them, which a repair or a dismissal names
+  // Unique finding ID ("check/key") used by repair and dismissal requests.
   string id = 1;
   string check = 2;
   string check_title = 3;
-  // critical, high, medium, low or unknown
+  // Severity level: "critical", "high", "medium", "low", or "unknown".
   string severity = 4;
-  // What is unsafe
+  // Short summary of the issue.
   string title = 5;
-  // Why it is unsafe
+  // Explanation of the security risk.
   string about = 6;
-  // What to do about it
+  // Remediation instructions.
   string fix = 7;
-  // What a repair does, empty when only the user can put it right
+  // Description of the automated repair action; empty if manual intervention is required.
   string repairs = 8;
-  // The user chose to keep it: listed, and counting for nothing
+  // True if the user dismissed this finding; still listed, but excluded from failure checks.
   bool dismissed = 9;
-  // Its check looks at this computer or at what every profile shares
+  // True if this check inspects machine-wide or shared state rather than profile-specific state.
   bool global = 10;
 }
 
 message Check {
   string name = 1;
   string title = 2;
-  // What it said it looked at, such as how many packages it asked about
+  // Summary of scanned targets, such as package counts.
   string looked = 3;
-  // Why it could not look, empty when it did
+  // Error message if the check failed to run.
   string failure = 4;
-  // Why it was left out, empty when it ran
+  // Reason the check was skipped, if applicable.
   string skipped = 5;
   int32 findings = 6;
   bool global = 7;
-  // It asks a service over the network
+  // True if the check makes network requests.
   bool online = 8;
 }
 
 message Report {
   string profile = 1;
   google.protobuf.Timestamp at = 2;
-  // Findings that stand most serious first, then the dismissed ones
+  // Active findings ordered by descending severity, followed by dismissed findings.
   repeated Finding findings = 3;
-  // Every check in the order the features registered them
+  // Executed checks in registration order.
   repeated Check checks = 4;
-  // A finding that stands is at least as serious as fail_on asked, critical when it asked none: what programs read as the audit failing
+  // True if any non-dismissed finding meets or exceeds the fail_on severity threshold (defaulting to critical).
   bool failed = 5;
 }
 
 message AuditRequest {
-  // Profile audited, the one in use when empty
+  // Target profile name; defaults to the active profile if empty.
   string profile = 1;
-  // Checks left out besides those the profile skips, each by its name or the start of names before a dot
+  // Additional check names or dot-prefixes to skip.
   repeated string skip = 2;
-  // Leaves out the checks that ask a service over the network
+  // Skip checks that require network access.
   bool offline = 3;
-  // Least severity of a standing finding that makes the report fail, critical when empty
+  // Minimum severity for active findings to fail the audit; defaults to "critical".
   string fail_on = 4;
 }
 
@@ -83,13 +83,13 @@ message ReportRequest {
 }
 
 message ReportResponse {
-  // Unset when the profile was never audited
+  // Most recent audit report; unset if the profile has never been audited.
   Report report = 1;
 }
 
 message RepairRequest {
   string profile = 1;
-  // Ids of the findings to put right, every one icebath can put right when empty
+  // Finding IDs to repair; repairs all auto-fixable findings if empty.
   repeated string ids = 2;
   string fail_on = 3;
 }
@@ -97,22 +97,22 @@ message RepairRequest {
 message Repaired {
   string id = 1;
   string title = 2;
-  // What the repair did
+  // Summary of the repair action taken.
   string said = 3;
-  // Why it failed, empty when it did not
+  // Failure reason, if the repair failed.
   string failure = 4;
 }
 
 message RepairResponse {
   repeated Repaired repaired = 1;
-  // The audit after the repairs
+  // Updated audit report after applying repairs.
   Report report = 2;
 }
 
 message DismissRequest {
   string profile = 1;
   repeated string ids = 2;
-  // Takes the dismissals of the ids back
+  // If true, restores previously dismissed findings instead of dismissing them.
   bool restore = 3;
   string fail_on = 4;
 }

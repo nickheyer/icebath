@@ -148,34 +148,31 @@ var (
 
 // RunnerServiceClient is a client for the icebath.runner.v1.RunnerService service.
 type RunnerServiceClient interface {
-	// List returns the active unattended runs in every icebath, oldest first, and the runs that ended last, newest first
+	// Lists active unattended runs across all icebath instances (oldest first) and recently finished runs (newest first).
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Cancel stops an active run in this icebath or another
+	// Cancels an active run in this or another icebath instance.
 	Cancel(context.Context, *v1.CancelRequest) (*v1.CancelResponse, error)
-	// Targets lists the places that can receive results
+	// Lists available delivery target kinds.
 	Targets(context.Context, *v1.TargetsRequest) (*v1.TargetsResponse, error)
-	// Check says what is wrong with a comma list of delivery addresses
+	// Validates a comma-separated list of delivery addresses.
 	Check(context.Context, *v1.CheckRequest) (*v1.CheckResponse, error)
-	// Services lists the services in this icebath and in every other icebath on this computer that uses the same settings folder, with the
-	// state for each service
+	// Lists background services across this instance and peer icebath instances sharing the same config directory.
 	Services(context.Context, *v1.ServicesRequest) (*v1.ServicesResponse, error)
-	// Control brings a service up, takes it down, runs it once or restarts it
+	// Controls a background service (start, stop, run once, or restart).
 	Control(context.Context, *v1.ControlRequest) (*v1.ControlResponse, error)
-	// Wait waits until services are up, ready or down, or until the given time passed
+	// Blocks until target services reach the requested state or the timeout expires.
 	Wait(context.Context, *v1.WaitRequest) (*v1.WaitResponse, error)
-	// Attempts reads the ledger: every run attempt and every delivery try for a profile, filtered by run, origin, session, status or kind,
-	// newest first
+	// Queries the execution ledger for run attempts and delivery tries (newest first), with optional filters.
 	Attempts(context.Context, *v1.AttemptsRequest) (*v1.AttemptsResponse, error)
-	// RunOf returns the run attempt behind a session: the attempt that made the session or ran earlier in its conversation
+	// Looks up the run attempt associated with a session or its compression chain.
 	RunOf(context.Context, *v1.RunOfRequest) (*v1.RunOfResponse, error)
-	// Runs lists the runs for one source and origin, for example one scheduled job, each with its live session, newest first
+	// Lists runs for a source and origin (e.g. a scheduled job) paired with their live sessions, newest first.
 	Runs(context.Context, *v1.RunsRequest) (*v1.RunsResponse, error)
-	// Deliveries lists the results for a profile that wait for delivery, were given up, or have an unknown arrival, newest first
+	// Lists queued, abandoned, or uncertain-status deliveries for a profile, newest first.
 	Deliveries(context.Context, *v1.DeliveriesRequest) (*v1.DeliveriesResponse, error)
-	// Resend sends a result again after it was given up or its arrival is unknown. A place that does not refuse a second copy may get the
-	// result twice
+	// Retries a failed or uncertain delivery; non-idempotent targets may receive a duplicate.
 	Resend(context.Context, *v1.ResendRequest) (*v1.ResendResponse, error)
-	// Drop gives up a result that waits for delivery, so it is never sent
+	// Discards a pending delivery so it will not be sent.
 	Drop(context.Context, *v1.DropRequest) (*v1.DropResponse, error)
 }
 
@@ -187,34 +184,31 @@ func NewRunnerServiceClient(client *connect.Client) RunnerServiceClient {
 
 // RunnerServiceHandler is an implementation of the icebath.runner.v1.RunnerService service.
 type RunnerServiceHandler interface {
-	// List returns the active unattended runs in every icebath, oldest first, and the runs that ended last, newest first
+	// Lists active unattended runs across all icebath instances (oldest first) and recently finished runs (newest first).
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Cancel stops an active run in this icebath or another
+	// Cancels an active run in this or another icebath instance.
 	Cancel(context.Context, *v1.CancelRequest) (*v1.CancelResponse, error)
-	// Targets lists the places that can receive results
+	// Lists available delivery target kinds.
 	Targets(context.Context, *v1.TargetsRequest) (*v1.TargetsResponse, error)
-	// Check says what is wrong with a comma list of delivery addresses
+	// Validates a comma-separated list of delivery addresses.
 	Check(context.Context, *v1.CheckRequest) (*v1.CheckResponse, error)
-	// Services lists the services in this icebath and in every other icebath on this computer that uses the same settings folder, with the
-	// state for each service
+	// Lists background services across this instance and peer icebath instances sharing the same config directory.
 	Services(context.Context, *v1.ServicesRequest) (*v1.ServicesResponse, error)
-	// Control brings a service up, takes it down, runs it once or restarts it
+	// Controls a background service (start, stop, run once, or restart).
 	Control(context.Context, *v1.ControlRequest) (*v1.ControlResponse, error)
-	// Wait waits until services are up, ready or down, or until the given time passed
+	// Blocks until target services reach the requested state or the timeout expires.
 	Wait(context.Context, *v1.WaitRequest) (*v1.WaitResponse, error)
-	// Attempts reads the ledger: every run attempt and every delivery try for a profile, filtered by run, origin, session, status or kind,
-	// newest first
+	// Queries the execution ledger for run attempts and delivery tries (newest first), with optional filters.
 	Attempts(context.Context, *v1.AttemptsRequest) (*v1.AttemptsResponse, error)
-	// RunOf returns the run attempt behind a session: the attempt that made the session or ran earlier in its conversation
+	// Looks up the run attempt associated with a session or its compression chain.
 	RunOf(context.Context, *v1.RunOfRequest) (*v1.RunOfResponse, error)
-	// Runs lists the runs for one source and origin, for example one scheduled job, each with its live session, newest first
+	// Lists runs for a source and origin (e.g. a scheduled job) paired with their live sessions, newest first.
 	Runs(context.Context, *v1.RunsRequest) (*v1.RunsResponse, error)
-	// Deliveries lists the results for a profile that wait for delivery, were given up, or have an unknown arrival, newest first
+	// Lists queued, abandoned, or uncertain-status deliveries for a profile, newest first.
 	Deliveries(context.Context, *v1.DeliveriesRequest) (*v1.DeliveriesResponse, error)
-	// Resend sends a result again after it was given up or its arrival is unknown. A place that does not refuse a second copy may get the
-	// result twice
+	// Retries a failed or uncertain delivery; non-idempotent targets may receive a duplicate.
 	Resend(context.Context, *v1.ResendRequest) (*v1.ResendResponse, error)
-	// Drop gives up a result that waits for delivery, so it is never sent
+	// Discards a pending delivery so it will not be sent.
 	Drop(context.Context, *v1.DropRequest) (*v1.DropResponse, error)
 }
 

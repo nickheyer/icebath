@@ -7,8 +7,7 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
-// Path as two paths are compared on this system: case folded in full on windows and darwin, whose file systems ignore case by default, and
-// on darwin also composed, as APFS reads a name in any Unicode normal form as the same name, and as it is elsewhere
+// Fold normalizes path for filesystem comparison: full case folding on Windows and macOS, plus NFC normalization on macOS.
 func Fold(path string) string {
 	switch runtime.GOOS {
 	case "windows":

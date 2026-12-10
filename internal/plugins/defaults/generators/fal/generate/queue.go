@@ -26,18 +26,18 @@ import (
 )
 
 const (
-	// Wait between two looks at a request in the queue
+	// pollEvery is the interval between queue status checks.
 	pollEvery = 2 * time.Second
-	// submitTimeout is the submit's time limit
+	// submitTimeout is the HTTP timeout for submitting a job to the queue.
 	submitTimeout = 120 * time.Second
-	// maxRetries is the retry limit after a request's first try. baseDelay and maxDelay bound the wait before a retry, in seconds
+	// Retry limits and backoff bounds in seconds for transient queue errors.
 	maxRetries = 10
 	baseDelay  = 0.1
 	maxDelay   = 30.0
 	userAgent  = "icebath-fal"
 )
 
-// Key FAL calls send: the FAL key, otherwise its id and secret joined. Empty when neither is set
+// key returns the FAL API key, joining KeyID and KeySecret if APIKey is empty.
 func key(cfg *config.Config) string {
 	if key := strings.TrimSpace(cfg.GetString(falconfig.APIKey)); key != "" {
 		return key
@@ -49,17 +49,17 @@ func key(cfg *config.Config) string {
 	return ""
 }
 
-// Whether a FAL key is set
+// ready reports whether a FAL API key is configured.
 func ready(cfg *config.Config) bool {
 	return key(cfg) != ""
 }
 
-// queue returns the FAL queue address on the host that the settings set, or on fal.run when the setting is empty.
+// queue returns the base FAL queue URL from settings, defaulting to fal.run.
 func queue(cfg *config.Config) string {
 	return "https://queue." + cmp.Or(strings.TrimSpace(cfg.GetString(falconfig.RunHost)), falconfig.QueueRun) + "/"
 }
 
-// statusError is a failed status from FAL: its message, and the reply's body for reading a refusal.
+// statusError represents a non-2xx FAL HTTP response with message and raw body.
 type statusError struct {
 	Status  int
 	Message string
@@ -68,12 +68,10 @@ type statusError struct {
 
 func (e *statusError) Error() string { return e.Message }
 
-// errInterrupted is returned when a call stops while FAL is still working on it.
+// errInterrupted is returned when a queued call is canceled mid-flight.
 var errInterrupted = errors.New("interrupted")
 
-// handle is a request in FAL's queue. It has the requesting profile's environment for the proxy, and the status listener for the wait.
-// The listener is nil when nobody is watching. The result, status and cancel addresses are on the queue origin, because enqueue refuses
-// a job with any other address.
+// handle tracks a submitted FAL queue job and its origin-validated URLs.
 type handle struct {
 	env                              httpx.Env
 	key                              string
@@ -81,7 +79,7 @@ type handle struct {
 	report                           func(status string)
 }
 
-// submit puts the request for the application in the FAL queue on the host that the settings set.
+// submit enqueues an application request on the configured FAL queue host.
 func submit(ctx context.Context, cfg *config.Config, application string, arguments map[string]any) (*handle, error) {
 	k := key(cfg)
 	if k == "" {
@@ -90,10 +88,7 @@ func submit(ctx context.Context, cfg *config.Config, application string, argumen
 	return enqueue(ctx, cfg.Getenv, k, queue(cfg), application, arguments)
 }
 
-// enqueue puts the request for the application in the FAL queue at base, an address that ends with a slash, and returns the job handle.
-// The queue reply gives the result, status and cancel addresses for the job, and every later request to them carries the key, so enqueue
-// refuses the job when one of them is not on the base origin. The key goes to that origin only. The fal_client SDK takes the three
-// addresses unchecked.
+// enqueue submits a job to base and verifies that response, status, and cancel URLs share the base origin so the API key is never sent elsewhere.
 func enqueue(ctx context.Context, env httpx.Env, key, base, application string, arguments map[string]any) (*handle, error) {
 	body, err := json.Marshal(arguments)
 	if err != nil {
@@ -114,7 +109,7 @@ func enqueue(ctx context.Context, env httpx.Env, key, base, application string, 
 	}{{"request_id", &h.id}, {"response_url", &h.response}, {"status_url", &h.status}, {"cancel_url", &h.cancelling}} {
 		text, ok := reply[field.name].(string)
 		if !ok {
-			return nil, fmt.Errorf("The fal.ai queue reply has no %s, so icebath cannot follow the job.", field.name)
+			return nil, fmt.Errorf("fal.ai queue response missing %s, cannot track job.", field.name)
 		}
 		*field.into = text
 	}
@@ -126,19 +121,17 @@ func enqueue(ctx context.Context, env httpx.Env, key, base, application string, 
 	return h, nil
 }
 
-// strayed returns the refusal for a queue reply address that is not on the queue origin. The refusal shows the two origins and never the
-// key, even when a reply puts the key in the address host.
+// strayed formats an error when a queue URL points outside the expected origin, redacting the API key.
 func strayed(name, address, base, key string) error {
-	at := fmt.Sprintf("The %s address is on %s.", name, origin(address))
+	at := fmt.Sprintf("%s URL is on %s.", name, origin(address))
 	if httpx.BaseHost(address) == "" {
-		at = fmt.Sprintf("The %s address has no host.", name)
+		at = fmt.Sprintf("%s URL has no host.", name)
 	}
-	return errors.New(hidden(fmt.Sprintf("The fal.ai queue answered with a %s address outside the queue origin %s, so icebath refused the "+
-		"job and did not send the FAL key there. %s", name, origin(base), at), key))
+	return errors.New(hidden(fmt.Sprintf("fal.ai queue returned a %s URL outside queue origin %s, so the job was refused without sending the FAL key there. %s",
+		name, origin(base), at), key))
 }
 
-// origin returns the scheme, host and port in an address, the parts that httpx.SameBaseOrigin compares. It leaves out the user info, the
-// path and the query, where a credential may sit.
+// origin returns the scheme, host, and port of address, omitting userinfo, path, and query.
 func origin(address string) string {
 	o := httpx.BaseOrigin(address)
 	shown := net.JoinHostPort(o.Host, strconv.Itoa(o.Port))
@@ -148,8 +141,7 @@ func origin(address string) string {
 	return o.Scheme + "://" + shown
 }
 
-// hidden returns the text with the FAL key masked, and with each part of a key ID and secret pair masked too. Each value is masked in its
-// own case and in lower case, because an address host is lower case.
+// hidden masks the FAL key and its components in both original and lowercase form.
 func hidden(text, key string) string {
 	known := []string{key, strings.ToLower(key)}
 	for part := range strings.SplitSeq(key, ":") {
@@ -158,7 +150,7 @@ func hidden(text, key string) string {
 	return redact.Known(text, known...)
 }
 
-// Waits for the request to complete, looking every two seconds, then reads its result. A stopped call leaves the job cancelled
+// wait polls the queue until the job completes and returns its result.
 func (h *handle) wait(ctx context.Context) (map[string]any, error) {
 	for {
 		raw, err := send(ctx, h.env, h.key, http.MethodGet, polled(h.status), nil, 0, nil)
@@ -197,8 +189,7 @@ func (h *handle) wait(ctx context.Context) (map[string]any, error) {
 	}
 }
 
-// polled returns the status address with logs=0 in its query, so the status reply leaves the job logs out. Every other query parameter
-// stays.
+// polled sets logs=0 on the status URL while preserving other query parameters.
 func polled(status string) string {
 	u, err := url.Parse(status)
 	if err != nil {
@@ -210,8 +201,7 @@ func polled(status string) string {
 	return u.String()
 }
 
-// stopped returns a wait's error, or errInterrupted after the call stops. The job is then cancelled at FAL to avoid charges for unused
-// work. The cancel request goes to the cancel address, which enqueue checked against the queue origin like the other two addresses.
+// stopped cancels the remote FAL job on context cancellation and returns errInterrupted.
 func (h *handle) stopped(ctx context.Context, err error) error {
 	if ctx.Err() == nil {
 		return err
@@ -222,8 +212,7 @@ func (h *handle) stopped(ctx context.Context, err error) error {
 	return errInterrupted
 }
 
-// send sends one request with the key through the environment's proxy. It retries after a broken connection, a conflict, a rate limit,
-// or a gateway failure without a JSON body. A failure text never shows the key.
+// send executes an HTTP request with retries on transient errors and redacts the key on failure.
 func send(ctx context.Context, env httpx.Env, key, method, address string, body []byte, timeout time.Duration, headers map[string]string) ([]byte, error) {
 	for retry := 0; ; retry++ {
 		status, kind, location, raw, err := attempt(ctx, env, key, method, address, body, timeout, headers)
@@ -247,9 +236,7 @@ func send(ctx context.Context, env httpx.Env, key, method, address string, body 
 	}
 }
 
-// attempt sends the request once and returns the status, the content type, the redirect address and the body. The FAL queue never
-// redirects a request and the fal_client SDK never follows a redirect, so the client refuses every redirect and the key reaches the
-// request address only. The redirect address comes from the Location header in a redirect answer, resolved against the request address.
+// attempt performs a single HTTP request without following redirects so the API key is only sent to the target URL.
 func attempt(ctx context.Context, env httpx.Env, key, method, address string, body []byte, timeout time.Duration,
 	headers map[string]string) (int, string, string, []byte, error) {
 	if timeout > 0 {
@@ -290,8 +277,7 @@ func attempt(ctx context.Context, env httpx.Env, key, method, address string, bo
 	return response.StatusCode, strings.ToLower(response.Header.Get("Content-Type")), location, raw, nil
 }
 
-// failure returns a failed status's error with FAL's message: the JSON detail, otherwise the body. A redirect answer gets a sentence with
-// the redirect origin in place of its body. The message never shows the key.
+// failure builds a statusError from an HTTP failure response, rejecting redirects and redacting the key.
 func failure(status int, location string, raw []byte, key string) error {
 	message := strings.TrimSpace(strings.ToValidUTF8(string(raw), "�"))
 	var reply map[string]any
@@ -306,10 +292,9 @@ func failure(status int, location string, raw []byte, key string) error {
 	}
 	switch {
 	case status >= 300 && status < 400 && location != "":
-		message = fmt.Sprintf("the FAL queue redirected the request to %s, and icebath never follows a redirect from the queue, so the FAL "+
-			"key went nowhere else.", origin(location))
+		message = fmt.Sprintf("FAL queue redirected request to %s, and redirects are not followed so the FAL key was not forwarded.", origin(location))
 	case status >= 300 && status < 400:
-		message = "the FAL queue answered with a redirect that has no address, and icebath never follows a redirect from the queue."
+		message = "FAL queue returned a redirect without a Location header, and redirects are not followed."
 	case message == "":
 		message = fmt.Sprintf("FAL answered %d %s", status, http.StatusText(status))
 	}

@@ -9,10 +9,10 @@ import (
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 )
 
-// What of access the bot has: group chats, where it is sent only what names it, and the ids an organisation gives its people
+// Shape defines WeCom bot access rules: group chats (mention-gated) and organization user IDs.
 var Shape = access.Shape{Env: "WECOM", Groups: true, ID: "a user ID from your organization"}
 
-// What of access the organisation's apps have: chats with one person alone, known by the ids the organisation gives its people
+// CallbackShape defines WeCom app access rules: direct chats identified by organization user IDs.
 var CallbackShape = access.Shape{Env: "WECOM_CALLBACK", ID: "a user ID from your organization"}
 
 func Register(cfg *config.Config) {
@@ -22,7 +22,7 @@ func Register(cfg *config.Config) {
 			Default: "", Empty: true, Env: []string{"WECOM_BOT_ID"}},
 		{Key: Secret, Title: "Secret", About: "Bot secret.", Default: "", Secret: true, Empty: true, Env: []string{"WECOM_SECRET"}},
 	}
-	// WeCom shows a reply live in the one stream it has for each message a user sends, which its people expect
+	// WeCom streams replies in place for each incoming message.
 	bot = append(bot, gatewayconfig.Common(Name, "WeCom", gatewayconfig.Has{Off: true, Tier: gatewayconfig.TierLow,
 		Display: map[string]any{gatewayconfig.LeafStreaming: true}})...)
 	bot = append(bot,

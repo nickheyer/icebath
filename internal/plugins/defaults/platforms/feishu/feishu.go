@@ -7,8 +7,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/feishu/tools"
 )
 
-// Feishu and Lark: a bot of the profile's own, which hears over a socket it keeps open or posts Feishu sends, and answers in chats,
-// document comments and meeting invitations, with tools that read documents and work with the comments on them
+// Register registers the Feishu/Lark platform plugin (WebSocket or webhook events, chat/document replies, and doc/comment tools).
 func Register(registries *plugins.Registries) {
 	config.Register(registries.Config)
 	gateway.Register(registries.Gateway)

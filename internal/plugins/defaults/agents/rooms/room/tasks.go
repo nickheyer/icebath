@@ -14,42 +14,42 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
-// What the store keeps of the replies members owe at most
+// Room reply task limits and retention thresholds.
 const (
-	// Most bytes of what a member is sent for one reply
+	// MaxPromptBytes caps the byte length of a prompt sent to a member.
 	MaxPromptBytes = 128 << 10
-	// Most events of the log a member is handed at once for one reply
+	// MaxInputEvents caps how many log events are passed to a member for one reply.
 	MaxInputEvents = 128
-	// Most bytes of what is kept of how a reply ended
+	// maxResultBytes caps serialized task result size.
 	maxResultBytes = 256 << 10
-	// Most characters of why a running reply is put off
+	// maxReason caps the character count of a deferral reason.
 	maxReason = 1000
-	// How long a task that ended is kept once its outcome is in the log, and how many of them a room keeps whatever their age
+	// TaskRetention and TasksKept control pruning of completed tasks with already-logged outcomes.
 	TaskRetention = 30 * 24 * time.Hour
 	TasksKept     = 2048
-	// Most tasks one prune removes
+	// pruneBatch caps tasks deleted per prune transaction.
 	pruneBatch = 1000
 )
 
-// How a task stands
+// Task status values.
 const (
-	// Waits its turn, the first by the message it answers going first
+	// Queued waits for execution in source sequence order.
 	Queued = "queued"
-	// A member works on it under the lease of the room
+	// Running is actively executing under a room lease.
 	Running = "running"
-	// A stop was asked while it ran and is not acknowledged yet
+	// Stopping has a pending stop request awaiting completion.
 	Stopping = "stopping"
-	// The icebath that ran it went away, and nobody knows yet how it ended
+	// Indeterminate lost its running process and needs outcome reconciliation.
 	Indeterminate = "indeterminate"
-	// Put off until the user has it tried again or lets it go
+	// Deferred is paused until the user retries or cancels it.
 	Deferred = "deferred"
-	// Ended: with a reply or a pass, with a failure, or stopped
+	// Terminal task states.
 	Settled   = "settled"
 	Failed    = "failed"
 	Cancelled = "cancelled"
 )
 
-// Whether a task of the standing is over for good
+// Ended reports whether status is a terminal task state.
 func Ended(status string) bool {
 	return status == Settled || status == Failed || status == Cancelled
 }
@@ -57,7 +57,7 @@ func Ended(status string) bool {
 var statuses = map[string]bool{Queued: true, Running: true, Stopping: true, Indeterminate: true, Deferred: true, Settled: true,
 	Failed: true, Cancelled: true}
 
-// What names one reply a member owes: its room, the task that runs it, and the turn in its thread it is
+// Identity uniquely identifies a room task and its corresponding thread turn.
 type Identity struct {
 	Room   string
 	Task   string
@@ -65,7 +65,7 @@ type Identity struct {
 	Turn   string
 }
 
-// Refusal of an identity whose ids are not well formed
+// check validates all Identity fields.
 func (i Identity) check() error {
 	for _, field := range [][2]string{{i.Room, "room id"}, {i.Task, "task id"}, {i.Thread, "task thread"},
 		{i.Turn, "turn id"}} {
@@ -76,38 +76,35 @@ func (i Identity) check() error {
 	return nil
 }
 
-// Events of the log a member is handed for one reply, fixed as the task is made so the reply can be told again as it was
+// Input records the deterministic log slice passed to a member for one reply.
 type Input struct {
-	// Seq of the newest event the member had read before, 0 for none
+	// Watermark is the sequence number of the last event seen before this turn (0 if none).
 	Watermark int64 `json:"watermark"`
-	// Seqs of the messages it is handed, oldest first, each after the watermark
+	// Seqs lists input message sequence numbers in ascending log order after Watermark.
 	Seqs []int64 `json:"seqs"`
 }
 
-// What a member is sent for one reply, and where the reply stands in its discussion. The profile it answers as is the one its seat in
-// the room names when the reply starts
+// Work specifies the immutable inputs for a member reply or lead routing task.
 type Work struct {
-	// Member that answers
+	// Member is the target member ID.
 	Member string `json:"member"`
-	// Id of the event of the message of the user the discussion answers, and its seq
+	// Discussion is the triggering user message event ID at Source sequence.
 	Discussion string `json:"discussion"`
 	Source     int64  `json:"source"`
-	// Place of the member among those that answer in its round and the round, both from 0
+	// Index is the zero-based position in Round, and Round is zero-based.
 	Index  int    `json:"index"`
 	Round  int    `json:"round"`
 	Prompt string `json:"prompt"`
 	Input  Input  `json:"input"`
-	// Seq of the newest event the member has read once it answered
+	// Seen is the member's expected watermark after completing this turn.
 	Seen int64 `json:"seen"`
-	// Files of the messages it is handed
+	// Files lists bound attachments delivered to the member.
 	Files []Bound `json:"files,omitempty"`
-	// The task is the routing task of the lead of the room, which picks who takes a message that names nobody: its reply at the first place
-	// of the first round, read through the event before the message and handed nothing but the message
+	// Routing marks a lead routing task at (Index=0, Round=0) reading up to Source-1 with no input events or files.
 	Routing bool `json:"routing,omitempty"`
 }
 
-// Refusal of work that is not what a task may carry: who answers what, a prompt within its size, the messages handed in the order of the
-// log, files as a task hands them, and a routing task the way the plan makes it
+// check validates Work fields, input ordering, watermarks, files, and routing constraints.
 func (w Work) check() error {
 	if err := exact(w.Member, "member id"); err != nil {
 		return err
@@ -117,85 +114,84 @@ func (w Work) check() error {
 	}
 	switch {
 	case strings.TrimSpace(w.Prompt) == "" || !utf8.ValidString(w.Prompt) || len(w.Prompt) > MaxPromptBytes:
-		return refuse(causeInvalid, "A member is sent text of up to %d bytes for a reply.", MaxPromptBytes)
+		return refuse(causeInvalid, "Task prompt must be non-empty UTF-8 up to %d bytes.", MaxPromptBytes)
 	case w.Source < 1 || w.Input.Watermark < 0:
-		return refuse(causeInvalid, "A task needs its target message and its member's last read event.")
+		return refuse(causeInvalid, "Task requires a valid source message and read watermark.")
 	case w.Index < 0 || w.Index >= MaxMembers || w.Round < 0:
-		return refuse(causeInvalid, "A reply has a place in its round and a round, both counted from 0.")
+		return refuse(causeInvalid, "Reply index and round must start at 0.")
 	case w.Routing && (w.Index != 0 || w.Round != 0 || w.Seen < 1 || w.Seen != w.Source-1 || w.Input.Watermark != w.Seen ||
 		len(w.Input.Seqs) > 0 || len(w.Files) > 0):
-		return refuse(causeInvalid, "A routing task is the lead's first reply to a message, read through the event before it and handed "+
-			"nothing.")
+		return refuse(causeInvalid, "A routing task must be the lead's first reply read up to Source-1 with no inputs or files.")
 	case !w.Routing && (len(w.Input.Seqs) < 1 || len(w.Input.Seqs) > MaxInputEvents):
-		return refuse(causeInvalid, "A member gets between 1 and %d messages for a reply.", MaxInputEvents)
+		return refuse(causeInvalid, "A reply task requires between 1 and %d input messages.", MaxInputEvents)
 	}
 	last := w.Input.Watermark
 	for _, seq := range w.Input.Seqs {
 		if seq <= last {
-			return refuse(causeInvalid, "A member's input messages must be in log order and newer than its last read event.")
+			return refuse(causeInvalid, "Input messages must be strictly increasing after the member's watermark.")
 		}
 		last = seq
 	}
-	// A routing task reads through the event before its message, so its outcome never moves its lead past the message it still answers
+	// Routing tasks read only up to Source-1 so the lead still receives its own routed message afterward.
 	if w.Seen < last || w.Seen < w.Source && !w.Routing {
-		return refuse(causeInvalid, "After answering, a member's read position must cover its target message and its input messages.")
+		return refuse(causeInvalid, "Seen position must cover the source message and all input messages.")
 	}
 	return checkBound(w.Files)
 }
 
-// What is kept of how a reply ended, or of why it waits
+// Result stores the outcome or deferral metadata of a task.
 type Result struct {
-	// Id the reply is known by where it was written, and its text
+	// Message is the reply event ID and Text is its body.
 	Message string `json:"message,omitempty"`
 	Text    string `json:"text,omitempty"`
-	// Why it failed, and the word for the kind of failure, or why it waits
+	// Error and Reason record failure or deferral details.
 	Error  string `json:"error,omitempty"`
 	Reason string `json:"reason,omitempty"`
-	// Files the reply brought, and the members they are for, every member when none is named
+	// Files lists attached reply files and To restricts recipients when non-empty.
 	Files []File   `json:"files,omitempty"`
 	To    []string `json:"to,omitempty"`
-	// The text or the failure was cut to what the log keeps
+	// Truncated is set when reply text or error exceeded log size limits.
 	Truncated bool `json:"truncated,omitempty"`
-	// The user may have it tried again
+	// Retryable reports whether the user can retry this failed or deferred task.
 	Retryable bool `json:"retryable,omitempty"`
-	// Seconds the reply was given, for one stopped at its limit
+	// Timeout is the execution limit in seconds when timed out.
 	Timeout int64 `json:"timeout,omitempty"`
 }
 
-// One reply a member owes, as the store keeps it
+// Task represents a persisted room reply task record.
 type Task struct {
 	Identity
 	Work Work
-	// SHA-256 of the work as the file keeps it
+	// Digest is the SHA-256 hex hash of canonical serialized Work.
 	Digest string
 	Status string
-	// How often it was started, and how often a stop of it was asked
+	// Generation counts start attempts, and Cancels counts stop requests.
 	Generation int64
 	Cancels    int64
-	// Lease it runs under: the host, the run of icebath and the generation of the lease, empty while it does not run
+	// RunAuthority, RunProcess, and RunLease identify the active execution lease (empty when not running).
 	RunAuthority string
 	RunProcess   string
 	RunLease     int64
-	// Id of the stop that cancelled it or is stopping it
+	// Cancel is the latest stop request ID.
 	Cancel string
-	// Id it was settled under and whether it settled or failed, both empty until it did
+	// Settlement and Outcome record terminal completion metadata once settled.
 	Settlement string
 	Outcome    string
-	// How it ended or why it waits, nil for none
+	// Result stores decoded completion or deferral metadata, if any.
 	Result *Result
-	// When it was made, last changed, last started, ended or put off, and found lost, each zero for never
+	// Lifecycle timestamps (zero when unset).
 	Created, Updated, Started, Finished, Lost time.Time
-	// The result as the file keeps it, which settling it the same way again is told by
+	// kept holds raw JSON Result text for idempotent settlement checks.
 	kept string
 }
 
-// Where the reply of the task stands in its discussion, as the events of the reply say it
+// Coordinates returns discussion coordinates matching this task's events.
 func (t Task) Coordinates() Coordinates {
 	return Coordinates{Discussion: t.Work.Discussion, Thread: t.Thread, Member: t.Work.Member, Index: t.Work.Index, Round: t.Work.Round,
 		Task: t.Task, Turn: t.Turn}
 }
 
-// One try at a task: the generation the room's lease holder started, which alone may settle it
+// Attempt represents a single leased execution attempt of a task.
 type Attempt struct {
 	Identity
 	Lease      Lease
@@ -203,7 +199,7 @@ type Attempt struct {
 	Cancels    int64
 }
 
-// Refusal of a task that is no longer the running try the attempt started
+// guard verifies that task still matches this active Attempt.
 func (a Attempt) guard(task Task) error {
 	if task.Status != Running || task.Generation != a.Generation || task.Cancels != a.Cancels || task.RunAuthority != a.Lease.Authority ||
 		task.RunProcess != a.Lease.Process || task.RunLease != a.Lease.Generation {
@@ -215,19 +211,19 @@ func (a Attempt) guard(task Task) error {
 const (
 	taskColumns = "room_id, id, thread_id, turn_id, source_seq, work, digest, status, generation, cancels, run_authority, run_process, " +
 		"run_lease, cancel_id, settlement_id, settlement, result, created_at, updated_at, started_at, ended_at, lost_at"
-	// Order tasks go in: by the message they answer, then as they were made
+	// taskOrder orders queued tasks by source message sequence, then creation order.
 	taskOrder = "ORDER BY source_seq, created_at, id"
-	// What a task that ends settled or failed is set to, and one that is cancelled
+	// Common UPDATE column clauses for task transitions.
 	settleSet = "status = ?, settlement_id = ?, settlement = ?, result = ?, ended_at = ?, updated_at = ?"
 	cancelSet = "status = 'cancelled', cancels = ?, cancel_id = ?, ended_at = ?, updated_at = ?"
-	// What a task that goes back to the queue is set to
+	// requeueSet resets task lease tracking when returning a task to queued state.
 	requeueSet = "status = 'queued', run_authority = NULL, run_process = NULL, run_lease = NULL, started_at = NULL, updated_at = ?"
-	// What a task must still be for a change fenced on its tries and stops, and on the lease it runs under as well
+	// Optimistic concurrency predicates for task updates.
 	tries    = "generation = ? AND cancels = ?"
 	runFence = tries + " AND run_authority = ? AND run_process = ? AND run_lease = ?"
 )
 
-// The work as the file keeps it, and its digest
+// encoded marshals w and returns its JSON string alongside its SHA-256 hex digest.
 func (w Work) encoded() (string, string, error) {
 	encoded, err := json.Marshal(w)
 	if err != nil {
@@ -237,7 +233,7 @@ func (w Work) encoded() (string, string, error) {
 	return string(encoded), hex.EncodeToString(sum[:]), nil
 }
 
-// The task a row holds, refused when its work is not what it was written as
+// scanTask scans a task row and verifies its work digest integrity.
 func scanTask(row scanner) (Task, error) {
 	var task Task
 	var work string
@@ -249,7 +245,7 @@ func scanTask(row scanner) (Task, error) {
 		&finished, &lost); err != nil {
 		return Task{}, err
 	}
-	damaged := refuse(causeTaskTaken, "The stored reply %s in the room %s is corrupt, so it was not changed.", task.Task,
+	damaged := refuse(causeTaskTaken, "Stored task %s in room %s is corrupt and cannot be modified.", task.Task,
 		task.Room)
 	if err := json.Unmarshal([]byte(work), &task.Work); err != nil {
 		return Task{}, damaged
@@ -272,7 +268,7 @@ func scanTask(row scanner) (Task, error) {
 	return task, nil
 }
 
-// Tasks a query gives, in its order
+// tasksOf queries and scans matching task rows in query order.
 func tasksOf(ctx context.Context, q sqlitex.Querier, query string, args ...any) ([]Task, error) {
 	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -290,7 +286,7 @@ func tasksOf(ctx context.Context, q sqlitex.Querier, query string, args ...any) 
 	return out, rows.Err()
 }
 
-// Task the identity names as the querier reads it: ErrNoTask for none, ErrTaskTaken for one of its id that is another turn's
+// taskOf fetches a task by Identity, verifying its thread and turn match.
 func taskOf(ctx context.Context, q sqlitex.Querier, identity Identity) (Task, error) {
 	task, err := scanTask(q.QueryRowContext(ctx, `SELECT `+taskColumns+` FROM tasks WHERE room_id = ? AND id = ?`, identity.Room,
 		identity.Task))
@@ -300,31 +296,24 @@ func taskOf(ctx context.Context, q sqlitex.Querier, identity Identity) (Task, er
 	case err != nil:
 		return Task{}, err
 	case task.Identity != identity:
-		return Task{}, refuse(causeTaskTaken, "The room's task %s belongs to another turn.", identity.Task)
+		return Task{}, refuse(causeTaskTaken, "Task %s belongs to a different thread or turn.", identity.Task)
 	}
 	return task, nil
 }
 
-// One fenced change of a task
+// move describes a fenced task state transition.
 type move struct {
-	// What the row is set to, and what fills that given the time of the write
-	set  string
-	sets func(now int64) []any
-	// What the row must still be for the change to land, beyond its room and id, and what fills that
-	fence  string
-	fenced []any
-	// Lease that must hold the room for the change to be made. A change made before is told so whoever holds the room by now
-	lease *Lease
-	// binding is the room's required host and epoch, for a change that does not need a lease
+	set     string
+	sets    func(now int64) []any
+	fence   string
+	fenced  []any
+	lease   *Lease
 	binding *Binding
-	// Whether the task is as the change leaves it already, so nothing is left to do. A refusal when it ended another way
-	done func(task Task) (bool, error)
-	// Refusal of a task the change does not apply to as it stands
-	guard func(task Task) error
+	done    func(task Task) (bool, error)
+	guard   func(task Task) error
 }
 
-// Makes the change in one write: the task as it stands after, or as it stood when the change was made before. ErrStaleTask when the
-// task moved on first
+// move executes a single fenced task transition and snapshots updated state.
 func (s *Store) move(ctx context.Context, identity Identity, m move) (Task, error) {
 	if err := identity.check(); err != nil {
 		return Task{}, err
@@ -383,7 +372,7 @@ func (s *Store) move(ctx context.Context, identity Identity, m move) (Task, erro
 	return moved, nil
 }
 
-// Refusal of a task that does not stand as a change fenced on its standing, its tries and its stops expects
+// standing returns a guard checking expected status, generation, and cancel count.
 func standing(status string, generation, cancels int64) func(task Task) error {
 	return func(task Task) error {
 		if task.Status != status || task.Generation != generation || task.Cancels != cancels {
@@ -393,21 +382,20 @@ func standing(status string, generation, cancels int64) func(task Task) error {
 	}
 }
 
-// Whether the task was cancelled, or is being stopped, under the id of the stop already
+// stopped returns an idempotency predicate checking status and cancel ID.
 func stopped(status, cancel string) func(task Task) (bool, error) {
 	return func(task Task) (bool, error) {
 		return task.Status == status && task.Cancel == cancel, nil
 	}
 }
 
-// What settling a task writes of its result, and whether a task was settled so already. A refusal for a settlement that is not well
-// formed
+// settling validates settlement arguments and returns the serialized JSON plus idempotency checker.
 func settling(id, outcome string, result Result) (string, func(task Task) (bool, error), error) {
 	if err := exact(id, "settlement id"); err != nil {
 		return "", nil, err
 	}
 	if outcome != Settled && outcome != Failed {
-		return "", nil, refuse(causeInvalid, "A reply ends settled or failed.")
+		return "", nil, refuse(causeInvalid, "Task outcome must be settled or failed.")
 	}
 	if err := checkFiles(result.Files); err != nil {
 		return "", nil, err
@@ -422,7 +410,7 @@ func settling(id, outcome string, result Result) (string, func(task Task) (bool,
 		return "", nil, err
 	}
 	if len(encoded) > maxResultBytes {
-		return "", nil, refuse(causeInvalid, "The stored reply outcome is over the %d byte limit.", maxResultBytes)
+		return "", nil, refuse(causeInvalid, "Serialized task result exceeds the %d-byte limit.", maxResultBytes)
 	}
 	kept := string(encoded)
 	return kept, func(task Task) (bool, error) {
@@ -432,11 +420,11 @@ func settling(id, outcome string, result Result) (string, func(task Task) (bool,
 		case task.Settlement == id && task.Outcome == outcome && task.kept == kept:
 			return true, nil
 		}
-		return false, refuse(causeTaskTaken, "The reply already ended with another outcome, so this outcome was not saved.")
+		return false, refuse(causeTaskTaken, "Task already completed with a different outcome.")
 	}, nil
 }
 
-// What putting a task off writes of why, and whether a task is put off so already
+// deferring builds the JSON result and idempotency check for task deferral.
 func deferring(reason string, generation, cancels int64) (string, func(task Task) (bool, error), error) {
 	encoded, err := json.Marshal(Result{Reason: reason, Retryable: true})
 	if err != nil {
@@ -448,25 +436,21 @@ func deferring(reason string, generation, cancels int64) (string, func(task Task
 	}, nil
 }
 
-// Refusal of tries and stops a change is fenced on that no task ever had
+// counted validates non-negative cancel counts and 1-based attempt generations.
 func counted(generation, cancels int64) error {
 	if generation < 1 || cancels < 0 {
-		return refuse(causeInvalid, "A reply change needs its try number, starting at 1, and its stop count.")
+		return refuse(causeInvalid, "Task transitions require a 1-based attempt generation and non-negative cancel count.")
 	}
 	return nil
 }
 
-// Queues the task for its member, as long as the log of its room still ends at the event of the seq given, the newest the reply was
-// planned from: ErrChanged once the log moved on, as a reply planned from an older log may be one the room has had since, or one a
-// stop or a newer message did away with. The task as it stands when it was queued with the same work before, whatever the log holds
-// by now. The member is one the room seats, and the message the task answers and those it hands over are in the log. ErrTaskTaken
-// for an id or a turn that holds other work, ErrNoRoom for a room that is gone or disbanded
+// Admit enqueues a reply task if the room log still ends at sequence after, returning existing tasks on identical retries.
 func (s *Store) Admit(ctx context.Context, identity Identity, work Work, after int64) (Task, error) {
 	if err := identity.check(); err != nil {
 		return Task{}, err
 	}
 	if after < 0 {
-		return Task{}, refuse(causeInvalid, "A reply is planned from its room's log, either from the start or after one event.")
+		return Task{}, refuse(causeInvalid, "Log fence position cannot be negative.")
 	}
 	if err := work.check(); err != nil {
 		return Task{}, err
@@ -488,7 +472,7 @@ func (s *Store) Admit(ctx context.Context, identity Identity, work Work, after i
 			admitted = existing
 			return nil
 		case err == nil:
-			return refuse(causeTaskTaken, "The room's task %s already has other work.", identity.Task)
+			return refuse(causeTaskTaken, "Task %s already exists with different work.", identity.Task)
 		case !errors.Is(err, ErrNoTask):
 			return err
 		}
@@ -505,8 +489,7 @@ func (s *Store) Admit(ctx context.Context, identity Identity, work Work, after i
 		case err != nil && !errors.Is(err, sql.ErrNoRows):
 			return err
 		case err != nil || kind != KindMessage || id != work.Discussion || thread != identity.Thread || work.Seen > found.Latest:
-			return refuse(causeInvalid, "A task's target user message and its input messages must be in its thread and in its room's "+
-				"log.")
+			return refuse(causeInvalid, "Task source message and input events must belong to the target thread in the room log.")
 		}
 		var bound bool
 		if err := t.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM tasks WHERE room_id = ? AND thread_id = ? AND turn_id = ?)`,
@@ -514,7 +497,7 @@ func (s *Store) Admit(ctx context.Context, identity Identity, work Work, after i
 			return err
 		}
 		if bound {
-			return refuse(causeTaskTaken, "The room's turn %s already belongs to another task.", identity.Turn)
+			return refuse(causeTaskTaken, "Turn %s is already assigned to another task.", identity.Turn)
 		}
 		if _, err := t.ExecContext(ctx, `INSERT INTO tasks (room_id, id, thread_id, turn_id, source_seq, work, digest, status, generation, `+
 			`cancels, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', 0, 0, ?, ?)`, identity.Room, identity.Task, identity.Thread,
@@ -532,14 +515,13 @@ func (s *Store) Admit(ctx context.Context, identity Identity, work Work, after i
 	return admitted, nil
 }
 
-// Starts the queued task under the lease as its next try. Only the first task of the queue starts, and none while an earlier one of
-// the room runs, is being stopped or is lost: ErrTransition then, ErrStaleTask when a stop was asked of it since it was read
+// Start transitions the head queued task to running under an active room lease when no task is active.
 func (s *Store) Start(ctx context.Context, identity Identity, lease Lease, cancels int64) (Attempt, error) {
 	if err := identity.check(); err != nil {
 		return Attempt{}, err
 	}
 	if lease.Room != identity.Room || cancels < 0 {
-		return Attempt{}, refuse(causeInvalid, "A task can only start under its room's lease.")
+		return Attempt{}, refuse(causeInvalid, "A task must start under a valid lease for its own room.")
 	}
 	var attempt Attempt
 	err := s.write(ctx, func(t *tx) error {
@@ -554,7 +536,7 @@ func (s *Store) Start(ctx context.Context, identity Identity, lease Lease, cance
 		case task.Cancels != cancels:
 			return ErrStaleTask
 		case task.Status != Queued:
-			return refuse(causeTransition, "The reply is %s, so it can't start.", task.Status)
+			return refuse(causeTransition, "Task cannot start in status %s.", task.Status)
 		}
 		var busy bool
 		if err := t.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM tasks WHERE room_id = ? AND status IN ('running', 'stopping', `+
@@ -562,7 +544,7 @@ func (s *Store) Start(ctx context.Context, identity Identity, lease Lease, cance
 			return err
 		}
 		if busy {
-			return refuse(causeTransition, "An earlier reply in the room is still running, so the next reply waits.")
+			return refuse(causeTransition, "Cannot start next task while an earlier task is still active.")
 		}
 		var next string
 		if err := t.QueryRowContext(ctx, `SELECT id FROM tasks WHERE room_id = ? AND status = 'queued' `+taskOrder+` LIMIT 1`,
@@ -570,7 +552,7 @@ func (s *Store) Start(ctx context.Context, identity Identity, lease Lease, cance
 			return err
 		}
 		if next != identity.Task {
-			return refuse(causeTransition, "Another reply in the room goes first.")
+			return refuse(causeTransition, "An earlier queued task in this room must start first.")
 		}
 		generation := task.Generation + 1
 		changed, err := one(t.ExecContext(ctx, `UPDATE tasks SET status = 'running', generation = ?, run_authority = ?, run_process = ?, `+
@@ -591,9 +573,7 @@ func (s *Store) Start(ctx context.Context, identity Identity, lease Lease, cance
 	return attempt, nil
 }
 
-// Ends the running try as settled or failed with its result, while the lease it started under still holds the room and no stop or
-// later try came between. The task as it stands when it was settled so before. ErrStaleTask or ErrStaleLease otherwise, ErrTaskTaken
-// when it ended another way
+// Settle completes a running attempt as settled or failed while holding the lease, returning prior state on idempotent replay.
 func (s *Store) Settle(ctx context.Context, attempt Attempt, settlement, outcome string, result Result) (Task, error) {
 	kept, done, err := settling(settlement, outcome, result)
 	if err != nil {
@@ -601,7 +581,7 @@ func (s *Store) Settle(ctx context.Context, attempt Attempt, settlement, outcome
 	}
 	lease := attempt.Lease
 	if lease.Room != attempt.Room {
-		return Task{}, refuse(causeInvalid, "A try can only be settled under its room's lease.")
+		return Task{}, refuse(causeInvalid, "A task must settle under its own room lease.")
 	}
 	return s.move(ctx, attempt.Identity, move{set: settleSet,
 		sets:  func(now int64) []any { return []any{outcome, settlement, outcome, kept, now, now} },
@@ -609,8 +589,7 @@ func (s *Store) Settle(ctx context.Context, attempt Attempt, settlement, outcome
 			lease.Generation}, lease: &lease, done: done, guard: attempt.guard})
 }
 
-// Ends a try that is being stopped as settled or failed, its result having come before the stop was acknowledged. The task as it
-// stands when it was settled so before
+// SettleStopping completes a stopping task attempt when its result arrives before stop acknowledgment.
 func (s *Store) SettleStopping(ctx context.Context, identity Identity, lease Lease, generation, cancels int64, settlement, outcome string,
 	result Result) (Task, error) {
 	kept, done, err := settling(settlement, outcome, result)
@@ -618,7 +597,7 @@ func (s *Store) SettleStopping(ctx context.Context, identity Identity, lease Lea
 		return Task{}, err
 	}
 	if generation < 1 || cancels < 1 || lease.Room != identity.Room {
-		return Task{}, refuse(causeInvalid, "A try that is being stopped was started once and stopped once at least, in its own room.")
+		return Task{}, refuse(causeInvalid, "Settling a stopping task requires a 1-based attempt, positive cancel count, and matching room lease.")
 	}
 	return s.move(ctx, identity, move{set: settleSet,
 		sets:  func(now int64) []any { return []any{outcome, settlement, outcome, kept, now, now} },
@@ -626,8 +605,7 @@ func (s *Store) SettleStopping(ctx context.Context, identity Identity, lease Lea
 		guard: standing(Stopping, generation, cancels)})
 }
 
-// Ends a lost try as settled or failed, with the result found of it where it ran. The task as it stands when it was settled so
-// before. Fenced on the room's host, so any icebath that found the result may keep it
+// Resolve completes an indeterminate task using a recovered result under host authority binding.
 func (s *Store) Resolve(ctx context.Context, identity Identity, binding Binding, generation, cancels int64, settlement, outcome string,
 	result Result) (Task, error) {
 	kept, done, err := settling(settlement, outcome, result)
@@ -643,8 +621,7 @@ func (s *Store) Resolve(ctx context.Context, identity Identity, binding Binding,
 		guard: standing(Indeterminate, generation, cancels)})
 }
 
-// Ends a lost try as cancelled under the id of the stop, once it is known not to run anywhere. The task as it stands when that stop
-// cancelled it before
+// ResolveCancel marks an indeterminate task cancelled once confirmed no longer running anywhere.
 func (s *Store) ResolveCancel(ctx context.Context, identity Identity, binding Binding, generation, cancels int64,
 	cancel string) (Task, error) {
 	cancel, err := ident(cancel, "stop id")
@@ -659,7 +636,7 @@ func (s *Store) ResolveCancel(ctx context.Context, identity Identity, binding Bi
 		guard: standing(Indeterminate, generation, cancels)})
 }
 
-// Puts a lost try back in the queue to be started again, which the user asks for knowing the member may answer twice
+// Requeue returns an indeterminate task to queued status for retry at user request.
 func (s *Store) Requeue(ctx context.Context, identity Identity, binding Binding, generation, cancels int64) (Task, error) {
 	if err := counted(generation, cancels); err != nil {
 		return Task{}, err
@@ -669,14 +646,13 @@ func (s *Store) Requeue(ctx context.Context, identity Identity, binding Binding,
 		guard: standing(Indeterminate, generation, cancels)})
 }
 
-// Takes a lost try up again under the lease, running as it was, for one found still going on elsewhere that the worker of the room
-// follows from here: a try of a member of another icebath, whose run there outlives the icebath that started it. The try to follow
+// Adopt resumes tracking an indeterminate remote-member task still running elsewhere under the current room lease.
 func (s *Store) Adopt(ctx context.Context, identity Identity, lease Lease, generation, cancels int64) (Attempt, error) {
 	if err := counted(generation, cancels); err != nil {
 		return Attempt{}, err
 	}
 	if lease.Room != identity.Room || generation < 1 {
-		return Attempt{}, refuse(causeInvalid, "A lost try can only be resumed under its room's lease.")
+		return Attempt{}, refuse(causeInvalid, "An indeterminate task must be adopted under its own room lease.")
 	}
 	_, err := s.move(ctx, identity, move{set: "status = 'running', run_authority = ?, run_process = ?, run_lease = ?, lost_at = NULL, " +
 		"updated_at = ?", sets: func(now int64) []any { return []any{lease.Authority, lease.Process, lease.Generation, now} },
@@ -688,8 +664,7 @@ func (s *Store) Adopt(ctx context.Context, identity Identity, lease Lease, gener
 	return Attempt{Identity: identity, Lease: lease, Generation: generation, Cancels: cancels}, nil
 }
 
-// Puts a lost try off under the lease, for the word of why, so the replies after it go on and the user decides what becomes of it;
-// the task as it stands when it was put off so before
+// Defer marks an indeterminate task deferred under lease with reason so later tasks proceed until user retry.
 func (s *Store) Defer(ctx context.Context, identity Identity, lease Lease, generation, cancels int64, reason string) (Task, error) {
 	if err := exact(reason, "wait reason"); err != nil {
 		return Task{}, err
@@ -698,7 +673,7 @@ func (s *Store) Defer(ctx context.Context, identity Identity, lease Lease, gener
 		return Task{}, err
 	}
 	if lease.Room != identity.Room {
-		return Task{}, refuse(causeInvalid, "A try can only be deferred under its room's lease.")
+		return Task{}, refuse(causeInvalid, "A task must be deferred under its own room lease.")
 	}
 	kept, done, err := deferring(reason, generation, cancels)
 	if err != nil {
@@ -710,7 +685,7 @@ func (s *Store) Defer(ctx context.Context, identity Identity, lease Lease, gener
 		guard: standing(Indeterminate, generation, cancels)})
 }
 
-// Puts a task that was put off back in the queue, as the user has it tried again
+// RequeueDeferred returns a deferred task to the queue for user-initiated retry.
 func (s *Store) RequeueDeferred(ctx context.Context, identity Identity, binding Binding, generation, cancels int64) (Task, error) {
 	if err := counted(generation, cancels); err != nil {
 		return Task{}, err
@@ -721,12 +696,11 @@ func (s *Store) RequeueDeferred(ctx context.Context, identity Identity, binding 
 		guard: standing(Deferred, generation, cancels)})
 }
 
-// Puts the running try back in the queue under the lease it started under, for one its member never took or that was cut off as
-// icebath stopped. The task as it stands when it was put back so before
+// RequeueRunning returns a running attempt to queued status if shut down before execution began.
 func (s *Store) RequeueRunning(ctx context.Context, attempt Attempt) (Task, error) {
 	lease := attempt.Lease
 	if lease.Room != attempt.Room {
-		return Task{}, refuse(causeInvalid, "A try can only be requeued under its room's lease.")
+		return Task{}, refuse(causeInvalid, "A task must be requeued under its own room lease.")
 	}
 	return s.move(ctx, attempt.Identity, move{set: requeueSet, sets: func(now int64) []any { return []any{now} },
 		fence: "status = 'running' AND " + runFence, fenced: []any{attempt.Generation, attempt.Cancels, lease.Authority, lease.Process,
@@ -736,16 +710,15 @@ func (s *Store) RequeueRunning(ctx context.Context, attempt Attempt) (Task, erro
 		}})
 }
 
-// Puts the running try off under the lease it started under, with why in words the room shows, for work that never reached its
-// member. The task as it stands when it was put off so before
+// DeferRunning transitions a running attempt to deferred status with reason when it could not be delivered.
 func (s *Store) DeferRunning(ctx context.Context, attempt Attempt, reason string) (Task, error) {
 	reason = strings.TrimSpace(reason)
 	if reason == "" || utf8.RuneCountInString(reason) > maxReason {
-		return Task{}, refuse(causeInvalid, "A wait reason can have up to %d characters.", maxReason)
+		return Task{}, refuse(causeInvalid, "Wait reason must be non-empty and at most %d characters.", maxReason)
 	}
 	lease := attempt.Lease
 	if lease.Room != attempt.Room {
-		return Task{}, refuse(causeInvalid, "A try can only be deferred under its room's lease.")
+		return Task{}, refuse(causeInvalid, "A task must be deferred under its own room lease.")
 	}
 	kept, done, err := deferring(reason, attempt.Generation, attempt.Cancels)
 	if err != nil {
@@ -757,8 +730,7 @@ func (s *Store) DeferRunning(ctx context.Context, attempt Attempt, reason string
 			lease.Generation}, lease: &lease, done: done, guard: attempt.guard})
 }
 
-// DeferStopping puts off a try that is being stopped while where it runs can't confirm the stop, for the word of why, so the replies
-// after it go on. It is never cancelled, as its run may still go on there. The task as it stands when it was put off so before
+// DeferStopping defers a stopping task when the remote stop cannot be confirmed, unblocking subsequent tasks without cancelling execution.
 func (s *Store) DeferStopping(ctx context.Context, identity Identity, lease Lease, generation, cancels int64, reason string) (Task,
 	error) {
 	if err := exact(reason, "wait reason"); err != nil {
@@ -768,7 +740,7 @@ func (s *Store) DeferStopping(ctx context.Context, identity Identity, lease Leas
 		return Task{}, err
 	}
 	if lease.Room != identity.Room {
-		return Task{}, refuse(causeInvalid, "A try can only be deferred under its room's lease.")
+		return Task{}, refuse(causeInvalid, "A task must be deferred under its own room lease.")
 	}
 	kept, done, err := deferring(reason, generation, cancels)
 	if err != nil {
@@ -780,24 +752,23 @@ func (s *Store) DeferStopping(ctx context.Context, identity Identity, lease Leas
 		guard: standing(Stopping, generation, cancels)})
 }
 
-// Cancels a task that waits in the queue or was put off, under the id of the stop. The task as it stands when that stop cancelled it
-// before. ErrTransition for one that runs, which is stopped in two steps, or that ended
+// Cancel transitions a queued or deferred task directly to cancelled under stop request ID cancel.
 func (s *Store) Cancel(ctx context.Context, identity Identity, cancel string, cancels int64) (Task, error) {
 	cancel, err := ident(cancel, "stop id")
 	if err != nil {
 		return Task{}, err
 	}
 	if cancels < 0 {
-		return Task{}, refuse(causeInvalid, "A reply's stop count starts at 0.")
+		return Task{}, refuse(causeInvalid, "Task cancel count cannot be negative.")
 	}
 	return s.move(ctx, identity, move{set: cancelSet, sets: func(now int64) []any { return []any{cancels + 1, cancel, now, now} },
 		fence: "status IN ('queued', 'deferred') AND cancels = ?", fenced: []any{cancels}, done: stopped(Cancelled, cancel),
 		guard: func(task Task) error {
 			switch {
 			case Ended(task.Status):
-				return refuse(causeTransition, "The reply is %s already, so there is nothing to stop.", task.Status)
+				return refuse(causeTransition, "Task is already %s and cannot be cancelled.", task.Status)
 			case task.Status != Queued && task.Status != Deferred:
-				return refuse(causeTransition, "The reply runs, so it is stopped where it runs first.")
+				return refuse(causeTransition, "Running tasks must be stopped before cancelling.")
 			case task.Cancels != cancels:
 				return ErrStaleTask
 			}
@@ -805,15 +776,14 @@ func (s *Store) Cancel(ctx context.Context, identity Identity, cancel string, ca
 		}})
 }
 
-// Notes that a stop was asked of a try that runs or is lost, under the id of the stop, without saying it stopped. The task as it
-// stands when that stop was noted before. ErrTransition for one that waits in the queue or ended
+// BeginStop marks a running or indeterminate task as stopping under cancel without yet cancelling it.
 func (s *Store) BeginStop(ctx context.Context, identity Identity, cancel string, cancels int64) (Task, error) {
 	cancel, err := ident(cancel, "stop id")
 	if err != nil {
 		return Task{}, err
 	}
 	if cancels < 0 {
-		return Task{}, refuse(causeInvalid, "A reply's stop count starts at 0.")
+		return Task{}, refuse(causeInvalid, "Task cancel count cannot be negative.")
 	}
 	return s.move(ctx, identity, move{set: "status = 'stopping', cancels = ?, cancel_id = ?, updated_at = ?",
 		sets:  func(now int64) []any { return []any{cancels + 1, cancel, now} },
@@ -821,7 +791,7 @@ func (s *Store) BeginStop(ctx context.Context, identity Identity, cancel string,
 		guard: func(task Task) error {
 			switch {
 			case Ended(task.Status) || task.Status == Queued:
-				return refuse(causeTransition, "The reply is %s, so no stop is asked where it runs.", task.Status)
+				return refuse(causeTransition, "Task in status %s does not require stopping.", task.Status)
 			case task.Cancels != cancels:
 				return ErrStaleTask
 			}
@@ -829,8 +799,7 @@ func (s *Store) BeginStop(ctx context.Context, identity Identity, cancel string,
 		}})
 }
 
-// Cancels a try that is being stopped, once where it ran acknowledged the stop of that id. The task as it stands when it was
-// cancelled so before
+// CompleteStop marks a stopping task cancelled once its runner confirms cancellation under cancel.
 func (s *Store) CompleteStop(ctx context.Context, identity Identity, cancel string, cancels int64) (Task, error) {
 	cancel, err := ident(cancel, "stop id")
 	if err != nil {
@@ -847,8 +816,7 @@ func (s *Store) CompleteStop(ctx context.Context, identity Identity, cancel stri
 		}})
 }
 
-// Marks every running try of the room that the lease did not start as lost, without starting any again, and gives the tasks that wait
-// in the queue and those that are lost, each in the order they go
+// Recover transitions running tasks not owned by lease to indeterminate and returns queued and indeterminate tasks in execution order.
 func (s *Store) Recover(ctx context.Context, lease Lease) (queued, lost []Identity, err error) {
 	err = s.write(ctx, func(t *tx) error {
 		queued, lost = nil, nil
@@ -883,7 +851,7 @@ func (s *Store) Recover(ctx context.Context, lease Lease) (queued, lost []Identi
 	return queued, lost, nil
 }
 
-// The task the identity names, as it stands
+// Task loads a single task matching identity.
 func (s *Store) Task(ctx context.Context, identity Identity) (Task, error) {
 	if err := identity.check(); err != nil {
 		return Task{}, err
@@ -897,7 +865,7 @@ func (s *Store) Task(ctx context.Context, identity Identity) (Task, error) {
 	return task, err
 }
 
-// The task made for the turn of the thread, whatever its id. false for none
+// TaskOfTurn returns the task assigned to identity's thread and turn, or false if none exists.
 func (s *Store) TaskOfTurn(ctx context.Context, identity Identity) (Task, bool, error) {
 	var task Task
 	var found bool
@@ -915,7 +883,7 @@ func (s *Store) TaskOfTurn(ctx context.Context, identity Identity) (Task, bool, 
 	return task, found, err
 }
 
-// Every task of the room in the order they go, those of the standings named alone when any is
+// Tasks returns room tasks in execution order, optionally filtered by status values.
 func (s *Store) Tasks(ctx context.Context, room string, standings ...string) ([]Task, error) {
 	room, err := ident(room, "room id")
 	if err != nil {
@@ -924,7 +892,7 @@ func (s *Store) Tasks(ctx context.Context, room string, standings ...string) ([]
 	args := []any{room}
 	for _, status := range standings {
 		if !statuses[status] {
-			return nil, refuse(causeInvalid, "A reply is never %s.", status)
+			return nil, refuse(causeInvalid, "Unknown task status %s.", status)
 		}
 		args = append(args, status)
 	}
@@ -941,7 +909,7 @@ func (s *Store) Tasks(ctx context.Context, room string, standings ...string) ([]
 	return out, err
 }
 
-// How many tasks of the room stand each way, by standing, a standing no task has left out
+// Counts returns non-zero task counts grouped by status for room.
 func (s *Store) Counts(ctx context.Context, room string) (map[string]int, error) {
 	room, err := ident(room, "room id")
 	if err != nil {
@@ -968,20 +936,19 @@ func (s *Store) Counts(ctx context.Context, room string) (map[string]int, error)
 	return out, err
 }
 
-// How the work of a room stands at a glance
+// Standing summarizes active work, pending approvals, stalls, and lease status for a room.
 type Standing struct {
-	// Tasks that are not over, by how they stand
+	// Counts tracks non-terminal task counts by status.
 	Counts map[string]int
-	// Approvals that wait for an answer
+	// Asks counts unanswered approval requests.
 	Asks int
-	// Its preparation failed too often and is left alone
+	// Stalled indicates repeated preparation failures halted automatic execution.
 	Stalled bool
-	// Some run of icebath holds its lease now
+	// Held indicates whether an active lease is currently held.
 	Held bool
 }
 
-// How the work of every room stands at a glance, by the id of the room, a room with nothing going on left out: what a list of rooms
-// shows beside each
+// Standings returns room work summaries keyed by room ID, omitting idle rooms.
 func (s *Store) Standings(ctx context.Context) (map[string]Standing, error) {
 	var out map[string]Standing
 	err := s.read(ctx, func(q sqlitex.Querier) error {
@@ -1027,8 +994,7 @@ func (s *Store) Standings(ctx context.Context) (map[string]Standing, error) {
 	return out, err
 }
 
-// Removes tasks of the room that ended and whose outcome is in the log: those past the number a room keeps, the newest staying, and
-// those that ended longer ago than tasks are kept. How many went
+// PruneTasks deletes completed, logged tasks beyond TasksKept or older than TaskRetention, returning the count removed.
 func (s *Store) PruneTasks(ctx context.Context, room string) (int, error) {
 	room, err := ident(room, "room id")
 	if err != nil {
@@ -1075,7 +1041,7 @@ func (s *Store) PruneTasks(ctx context.Context, room string) (int, error) {
 			return err
 		}
 		gone = int(removed)
-		// The receipts of the runs elsewhere of the replies that go are of no use any more
+		// Delete publication receipts for pruned tasks since they are no longer needed.
 		_, err = t.ExecContext(ctx, `DELETE FROM receipts WHERE room_id = ? AND task_id IN (`+marks(len(picked)-1)+`)`, picked...)
 		return err
 	})

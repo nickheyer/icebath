@@ -20,15 +20,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Asks the user the clarify tool's questions on the Watch stream, and waits no longer than the settings allow
+// clarify prompts the user via the Watch stream and waits up to the configured ClarifyTimeout.
 func (a *Agent) clarify(ctx context.Context, r *run, questions []tools.Question) (tools.Reply, error) {
 	return a.questioned(ctx, r, questions, "", a.settings(r).GetDuration(agentconfig.ClarifyTimeout))
 }
 
-// Asks the user the questions on the Watch stream, marked as asked by from when someone other than the agent asks. It waits until each
-// question is answered, the user dismisses them, the limit runs out when there is a limit, or the context ends. An ended context
-// dismisses them too: its own deadline counts as the time running out, and any other end as the turn stopping. The answers locked by
-// then come back either way
+// questioned publishes a question set on the Watch stream and waits until answered, dismissed, timed out, or canceled.
+// Context deadlines map to TimedOut and other cancellations map to Cancelled, returning collected answers in either case.
 func (a *Agent) questioned(ctx context.Context, r *run, questions []tools.Question, from string, limit time.Duration) (reply tools.Reply,
 	err error) {
 	set := &agentv1.Questions{Id: rand.Text(), Answers: map[string]*agentv1.Answer{}, From: from}
@@ -37,7 +35,7 @@ func (a *Agent) questioned(ctx context.Context, r *run, questions []tools.Questi
 		set.Questions = append(set.Questions, &agentv1.Question{Id: q.ID, Text: q.Text, Choices: q.Choices, MultiSelect: q.MultiSelect, Secret: q.Secret})
 		prompts = append(prompts, q.Text)
 	}
-	// The human input hooks hear the questions asked and how they ended: a sudo password the terminal asks for as provided or skipped
+	// Fire human input hooks for clarify, extension, and sudo password prompts.
 	sudo := len(questions) == 1 && questions[0].ID == "sudo" && questions[0].Secret
 	settings := a.settings(r)
 	turn := hooks.TurnOf(ctx)
@@ -66,7 +64,7 @@ func (a *Agent) questioned(ctx context.Context, r *run, questions []tools.Questi
 	settled := make(chan string, 1)
 	r.mu.Lock()
 	for from != "" && r.questions != nil {
-		// Questions another than the agent puts wait for those the session waits on already
+		// Non-agent prompts wait until any active question set finishes.
 		r.mu.Unlock()
 		select {
 		case <-ctx.Done():
@@ -75,7 +73,7 @@ func (a *Agent) questioned(ctx context.Context, r *run, questions []tools.Questi
 		}
 		r.mu.Lock()
 	}
-	// The questions replace one a command asked, which goes unanswered, and of others waiting, which end as dismissed
+	// Replace any pending command or clarify prompt, resolving it as canceled.
 	if r.questions != nil && r.picked == nil && r.settled != nil {
 		select {
 		case r.settled <- tools.Cancelled:
@@ -104,23 +102,23 @@ func (a *Agent) questioned(ctx context.Context, r *run, questions []tools.Questi
 	if r.questions == set {
 		r.questions, r.settled = nil, nil
 	} else {
-		// Settled by the user just as the wait ended, or replaced by newer questions
+		// Collect any answer that arrived concurrently with timeout or replacement.
 		select {
 		case outcome = <-settled:
 		default:
 		}
 	}
-	// Newer questions stay shown, and when no questions wait the shown questions are cleared
+	// Unless newer questions replaced it, clear the displayed prompt.
 	if r.questions == nil {
 		r.publish(questionsEvent(&agentv1.Questions{}))
 	}
 	return answersOf(set, outcome), nil
 }
 
-// How often questions another than the agent puts look whether those the session waits on are over
+// questionsWait is the polling interval for non-agent prompts waiting on active questions.
 const questionsWait = 250 * time.Millisecond
 
-// How questions ended when the context ended: its own deadline counts as the time running out, and any other end as the asker giving up
+// gaveUp maps context cancellation to TimedOut or Cancelled.
 func gaveUp(ctx context.Context) string {
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return tools.TimedOut
@@ -128,7 +126,7 @@ func gaveUp(ctx context.Context) string {
 	return tools.Cancelled
 }
 
-// The result of a question set: how it ended, and the answers locked by then
+// answersOf converts a Questions protobuf into a tools.Reply.
 func answersOf(set *agentv1.Questions, outcome string) tools.Reply {
 	reply := tools.Reply{Outcome: outcome, Answers: map[string][]string{}}
 	for id, answer := range set.GetAnswers() {
@@ -137,9 +135,8 @@ func answersOf(set *agentv1.Questions, outcome string) tools.Reply {
 	return reply
 }
 
-// Locks the answer to one question in the set, skipping the question when every value is blank, and settles the set when it was the last
-// question waiting. The clarify tool then hears the outcome, and for the question a command asked, the command continues with the answer
-// in the request's language. Returns the questions still waiting
+// Answer records the response to one question, skipping blank values, and completes the set once all questions are answered.
+// Returns any remaining unanswered question IDs.
 func (a *Agent) Answer(ctx context.Context, id, set, question string, values []string) ([]string, error) {
 	r, err := a.run(id)
 	if err != nil {
@@ -155,7 +152,7 @@ func (a *Agent) Answer(ctx context.Context, id, set, question string, values []s
 	if at < 0 {
 		return nil, fmt.Errorf("There is no question %s to answer.", question)
 	}
-	// A secret, such as a password or a code, is kept exactly as typed
+	// Preserve whitespace in secret answers.
 	secret := pending.GetQuestions()[at].GetSecret()
 	answer := &agentv1.Answer{}
 	for _, value := range values {
@@ -181,14 +178,14 @@ func (a *Agent) Answer(ctx context.Context, id, set, question string, values []s
 		a.pickedAnswer(ctx, r, answer.GetValues())
 		return nil, nil
 	}
-	// The user is at the keyboard, so the window of automatic speed runs its length again
+	// Refresh automatic fast-mode activity because the user responded.
 	a.present(r)
 	r.settled <- tools.Submitted
 	r.questions, r.settled = nil, nil
 	return nil, nil
 }
 
-// Dismisses the set's questions, keeping the answers locked so far. A command that asked a question does nothing more
+// Dismiss cancels the active question set while keeping any answers already recorded.
 func (a *Agent) Dismiss(ctx context.Context, id, set string) error {
 	r, err := a.run(id)
 	if err != nil {
@@ -208,8 +205,7 @@ func (a *Agent) Dismiss(ctx context.Context, id, set string) error {
 	return nil
 }
 
-// Event with the current questions, a copy a watcher can send while answers come in. The answer to a secret is never sent, only the fact
-// that it was given
+// questionsEvent clones set for Watch subscribers while masking secret answer values.
 func questionsEvent(set *agentv1.Questions) *agentv1.WatchResponse {
 	shown := proto.CloneOf(set)
 	for _, q := range shown.GetQuestions() {

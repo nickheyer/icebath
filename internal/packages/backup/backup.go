@@ -11,8 +11,7 @@ func Register(host *backup.Backup) {
 	host.Register(kept{})
 }
 
-// The programs the profile chose. The programs themselves, the pins and Python environments of the store every profile shares and the
-// environments of the profile are fetched again on any computer, so no backup holds them
+// Keep only the profile's selected program list. Downloaded tools and environments are reinstalled on restore.
 func (kept) Keeps(*config.Config) []backup.Kept {
 	return []backup.Kept{
 		{Path: "programs", Kind: backup.State, Title: "Programs chosen"},

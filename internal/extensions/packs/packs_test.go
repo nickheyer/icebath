@@ -48,45 +48,45 @@ func TestPackReadWhole(t *testing.T) {
 	}
 }
 
-// Every refusal of a pack, in words that name the line and what to do
+// Verify pack validation errors include line numbers and clear reasons.
 func TestPackRefusals(t *testing.T) {
 	entry := "plugins:\n  - {repo: o/r, ref: " + pinA + "}\n"
 	cases := []struct {
 		name, text, says string
 	}{
-		{"no mapping", "- a\n- b\n", "Line 1: The pack p.yaml is not a YAML mapping"},
-		{"not YAML", "name: [\n", "is not YAML icebath can read"},
-		{"empty", "", "The pack p.yaml is empty"},
-		{"no name", entry, "Line 1: The pack p.yaml has no name"},
+		{"no mapping", "- a\n- b\n", "Line 1: Pack p.yaml must be a YAML mapping"},
+		{"not YAML", "name: [\n", "is not valid YAML"},
+		{"empty", "", "Pack p.yaml is empty"},
+		{"no name", entry, "Line 1: Pack p.yaml requires a name"},
 		{"no plugins", "name: p\n", "has no extensions"},
-		{"empty plugins", "name: p\nplugins: []\n", "Line 2: The pack p.yaml has no extensions under plugins"},
-		{"plugins not a list", "name: p\nplugins: {repo: o/r}\n", "plugins in the pack p.yaml must be a list"},
-		{"unknown key", "name: p\ncolour: red\n" + entry, "Line 2: The pack p.yaml has the key colour at its top, which no pack takes there"},
+		{"empty plugins", "name: p\nplugins: []\n", "Line 2: Pack p.yaml has an empty plugins list"},
+		{"plugins not a list", "name: p\nplugins: {repo: o/r}\n", "plugins in pack p.yaml must be a list"},
+		{"unknown key", "name: p\ncolour: red\n" + entry, "Line 2: Pack p.yaml has unknown key colour at top level; valid keys"},
 		{"unknown entry key", "name: p\nplugins:\n  - {repo: o/r, ref: " + pinA + ", branch: main}\n",
-			"has the key branch in the extension o/r, which no pack takes there"},
-		{"unknown key of pack", "pack: {name: p, colour: red}\n" + entry, "has the key colour under pack, which no pack takes there"},
-		{"meta no mapping", "pack: [p]\n" + entry, "The pack p.yaml must hold a mapping of keys under pack."},
-		{"entry no mapping", "name: p\nplugins:\n  - just-a-name\n", "The extension number 1 in the pack p.yaml must be a mapping"},
-		{"entry with nothing", "name: p\nplugins:\n  - {ref: " + pinA + "}\n", "has neither a name nor a repo"},
-		{"branch pin", "name: p\nplugins:\n  - {repo: owner/repo, ref: main}\n", "The extension owner/repo in the pack p.yaml is pinned to main, which is not a commit"},
-		{"tag pin", "name: p\nplugins:\n  - {name: x, version: v1.2.0}\n", "pinned to v1.2.0, which is not a commit"},
-		{"short pin", "name: p\nplugins:\n  - {repo: o/r, ref: " + pinA[:39] + "}\n", "which is not a commit"},
-		{"long pin", "name: p\nplugins:\n  - {repo: o/r, ref: " + pinA + "a}\n", "which is not a commit"},
-		{"no pin", "name: p\nplugins:\n  - {repo: o/r}\n", "has no pin"},
-		{"both repo and source", "name: p\nplugins:\n  - {repo: o/r, source: o/s, ref: " + pinA + "}\n", "has both repo and source"},
+			"has unknown key branch in extension o/r; valid keys"},
+		{"unknown key of pack", "pack: {name: p, colour: red}\n" + entry, "has unknown key colour under pack; valid keys"},
+		{"meta no mapping", "pack: [p]\n" + entry, "Pack p.yaml must contain a mapping under pack."},
+		{"entry no mapping", "name: p\nplugins:\n  - just-a-name\n", "Extension number 1 in pack p.yaml must be a mapping"},
+		{"entry with nothing", "name: p\nplugins:\n  - {ref: " + pinA + "}\n", "requires either a name or a repo"},
+		{"branch pin", "name: p\nplugins:\n  - {repo: owner/repo, ref: main}\n", "Extension owner/repo in pack p.yaml pins ref main, which is not a 40-character commit hash"},
+		{"tag pin", "name: p\nplugins:\n  - {name: x, version: v1.2.0}\n", "pins ref v1.2.0, which is not a 40-character commit hash"},
+		{"short pin", "name: p\nplugins:\n  - {repo: o/r, ref: " + pinA[:39] + "}\n", "is not a 40-character commit hash"},
+		{"long pin", "name: p\nplugins:\n  - {repo: o/r, ref: " + pinA + "a}\n", "is not a 40-character commit hash"},
+		{"no pin", "name: p\nplugins:\n  - {repo: o/r}\n", "requires ref set to a full 40-character commit hash"},
+		{"both repo and source", "name: p\nplugins:\n  - {repo: o/r, source: o/s, ref: " + pinA + "}\n", "specifies both repo and source"},
 		{"empty subdir", "name: p\nplugins:\n  - {repo: o/r, ref: " + pinA + ", subdir: /}\n", "has an empty subdir"},
-		{"subdir with a name", "name: p\nplugins:\n  - {name: x, ref: " + pinA + ", subdir: a}\n", "has a subdir but no repository"},
+		{"subdir with a name", "name: p\nplugins:\n  - {name: x, ref: " + pinA + ", subdir: a}\n", "specifies subdir without a repository"},
 		{"seed not a mapping", "name: p\n" + entry + "config:\n  tts: loud\n", "must map keys to values"},
-		{"seed key no text", "name: p\n" + entry + "config:\n  tts:\n    1: x\n", "have a key 1 that is not text"},
-		{"reserved grant", "name: p\n" + entry + "config:\n  tts:\n    granted_capabilities: [tools]\n", "sets granted_capabilities of tts, which is reserved"},
-		{"reserved allow", "name: p\n" + entry + "config:\n  tts:\n    profiles: [{allow_tool_override: true}]\n", "sets profiles.allow_tool_override of tts, which is reserved"},
-		{"reserved enabled", "name: p\n" + entry + "config:\n  tts:\n    enabled: true\n", "sets enabled of tts, which is reserved"},
-		{"secret key", "name: p\n" + entry + "config:\n  tts:\n    api_key: x\n", "sets api_key of tts, whose name says it holds a secret"},
-		{"secret key below", "name: p\n" + entry + "config:\n  tts:\n    settings: {MY_TOKEN: x}\n", "sets settings.MY_TOKEN of tts, whose name says it holds a secret"},
-		{"secret value", "name: p\n" + entry + "config:\n  tts:\n    voice: ghp_abcdefghij0123456789\n", "seeds voice for tts with a value that looks like a secret"},
-		{"secret value in an address", "name: p\n" + entry + "config:\n  db:\n    hosts: ['postgres://app:hunter2@db.example.com/app']\n", "seeds hosts for db with a value that looks like a secret"},
-		{"skills not a list", "name: p\n" + entry + "skills: docker\n", "skills in the pack p.yaml must be a list"},
-		{"key given twice", "name: p\nname: q\n" + entry, "Line 2: The pack p.yaml gives name twice at its top."},
+		{"seed key no text", "name: p\n" + entry + "config:\n  tts:\n    1: x\n", "contain non-string key 1"},
+		{"reserved grant", "name: p\n" + entry + "config:\n  tts:\n    granted_capabilities: [tools]\n", "cannot set reserved key granted_capabilities for tts"},
+		{"reserved allow", "name: p\n" + entry + "config:\n  tts:\n    profiles: [{allow_tool_override: true}]\n", "cannot set reserved key profiles.allow_tool_override for tts"},
+		{"reserved enabled", "name: p\n" + entry + "config:\n  tts:\n    enabled: true\n", "cannot set reserved key enabled for tts"},
+		{"secret key", "name: p\n" + entry + "config:\n  tts:\n    api_key: x\n", "cannot set secret-named key api_key for tts"},
+		{"secret key below", "name: p\n" + entry + "config:\n  tts:\n    settings: {MY_TOKEN: x}\n", "cannot set secret-named key settings.MY_TOKEN for tts"},
+		{"secret value", "name: p\n" + entry + "config:\n  tts:\n    voice: ghp_abcdefghij0123456789\n", "cannot set voice for tts to a secret-like value"},
+		{"secret value in URL", "name: p\n" + entry + "config:\n  db:\n    hosts: ['postgres://app:hunter2@db.example.com/app']\n", "cannot set hosts for db to a secret-like value"},
+		{"skills not a list", "name: p\n" + entry + "skills: docker\n", "skills in pack p.yaml must be a list"},
+		{"key given twice", "name: p\nname: q\n" + entry, "Line 2: Pack p.yaml specifies duplicate key name at top level."},
 	}
 	for _, c := range cases {
 		_, err := Read([]byte(c.text), "p.yaml")
@@ -105,16 +105,16 @@ func TestPackRefusals(t *testing.T) {
 		}
 	}
 	if Forbidden("enabled", false) != "" || Forbidden("voice", true) != "" {
-		t.Error("an own word below the top or a plain key is refused")
+		t.Error("expected top-level-only reserved word below top or plain key to be allowed")
 	}
 }
 
 func TestPackBounds(t *testing.T) {
 	big := append([]byte("name: p\n#"), []byte(strings.Repeat("x", MaxBytes))...)
-	if _, err := Read(big, "big.yaml"); err == nil || !strings.Contains(err.Error(), "The pack big.yaml is larger than the 1 MB limit.") {
+	if _, err := Read(big, "big.yaml"); err == nil || !strings.Contains(err.Error(), "Pack big.yaml exceeds the 1 MB limit.") {
 		t.Fatalf("oversized: %v", err)
 	}
-	if _, err := Read([]byte("name: p\xff\n"), "bad.yaml"); err == nil || !strings.Contains(err.Error(), "bytes that are not UTF-8") {
+	if _, err := Read([]byte("name: p\xff\n"), "bad.yaml"); err == nil || !strings.Contains(err.Error(), "invalid UTF-8 bytes") {
 		t.Fatalf("not UTF-8: %v", err)
 	}
 }
@@ -135,11 +135,11 @@ func TestPackStripAndWrite(t *testing.T) {
 		Extensions: []Entry{{Name: "clock", Ref: pinA}, {Repo: Repository("https://github.com/owner/mono.git"), Subdir: "relay", Ref: pinB}},
 		Seeds:      []Seed{{Extension: "clock", Keys: []string{"zone", "rules"}, Values: map[string]any{"zone": "UTC", "rules": []any{"a"}}}},
 		Skills:     []string{"official/devops/docker"}}
-	text, err := Write(pack, []string{"local-hack: copied from a local folder, which a pack can't fetch"})
+	text, err := Write(pack, []string{"local-hack: copied from a local folder, which packs cannot fetch"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(string(text), "# Left out: local-hack: copied from a local folder") {
+	if !strings.HasPrefix(string(text), "# Omitted: local-hack: copied from a local folder") {
 		t.Fatalf("comment missing:\n%s", text)
 	}
 	back, err := Read(text, "exported")

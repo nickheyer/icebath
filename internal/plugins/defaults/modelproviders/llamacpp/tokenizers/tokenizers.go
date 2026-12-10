@@ -17,33 +17,31 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tokenizers"
 )
 
-// The tokenizers of the local models: the GGUF file each carries its tokenizer and chat template in
+// files resolves local GGUF tokenizer and chat template sources for llama.cpp routes.
 type files struct {
 	engine *engine.Engine
 
 	mu sync.Mutex
-	// What a server a user runs on this computer said of the file of each of its models, by address and model
+	// Cached model file paths reported by user-run servers, keyed by base URL and model.
 	served map[string]served
-	// Addresses and models being asked now
+	// Keys currently being queried in the background.
 	asking map[string]bool
 }
 
-// The file a server said a model is loaded from, empty when it said none, and when it was asked
+// served caches a model file path returned by a local server.
 type served struct {
 	path string
 	at   time.Time
 }
 
-// How long what a server said of a model's file is trusted before it is asked again
+// servedFor is the cache TTL for server-reported model paths.
 const servedFor = 5 * time.Minute
 
 func Register(registry *tokenizers.Registry, e *engine.Engine) {
 	registry.Register(&files{engine: e, served: map[string]served{}, asking: map[string]bool{}})
 }
 
-// The model file of the route: of the folder for icebath's own server, the one a llama.cpp server a user runs on this computer says it
-// loaded, learned in the background so a count never waits on the server. Nothing for a server of another computer, whose files are
-// not here
+// Tokenizers returns GGUF tokenizer paths for managed or local unmanaged llama.cpp routes.
 func (f *files) Tokenizers(_ context.Context, cfg *config.Config, route provider.Route) []tokenizers.Source {
 	if route.Spec != llamacppconfig.Name {
 		return nil
@@ -72,7 +70,7 @@ func (f *files) Tokenizers(_ context.Context, cfg *config.Config, route provider
 	return []tokenizers.Source{{Path: known.path, Chat: tokenizers.Template}}
 }
 
-// Asks a server a user runs which file the route's model is loaded from, as llama.cpp's /props tells it
+// ask queries /props on a local server to resolve the loaded GGUF model path.
 func (f *files) ask(cfg *config.Config, route provider.Route, key string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -96,7 +94,7 @@ func (f *files) ask(cfg *config.Config, route provider.Route, key string) {
 	f.mu.Unlock()
 }
 
-// Whether an address is of this computer, where the files a server names are the files icebath reads
+// loopback reports whether base points to a loopback address.
 func loopback(base string) bool {
 	parsed, err := url.Parse(strings.TrimSpace(base))
 	if err != nil {

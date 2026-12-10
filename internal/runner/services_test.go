@@ -16,14 +16,13 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 )
 
-// A Starter of the test's own: each run does what the plan says for its number, counted from 1, and its starts and what happened are kept
+// starter is a configurable mock Starter that records start timestamps and appends events to said.
 type starter struct {
 	name  string
 	last  bool
 	limit time.Duration
 	plan  func(ctx context.Context, n int) error
-	// Says what happened in the order it did, shared by every starter and driver of a test
-	said *journal
+	said  *journal
 
 	mu     sync.Mutex
 	starts []time.Time
@@ -43,7 +42,7 @@ func (s *starter) Start(ctx context.Context, _ *runner.Runner) error {
 	return s.plan(ctx, n)
 }
 
-// Seconds between one start and the next
+// gaps returns the durations between consecutive service start attempts.
 func (s *starter) gaps() []time.Duration {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -60,7 +59,7 @@ func (s *starter) started() int {
 	return len(s.starts)
 }
 
-// A starter that says whether it is ready, as the test sets it
+// readying wraps starter with configurable Unready output.
 type readying struct {
 	*starter
 	mu  sync.Mutex
@@ -79,7 +78,7 @@ func (r *readying) set(why string) {
 	r.mu.Unlock()
 }
 
-// What happened in a test, in order
+// journal records ordered test events.
 type journal struct {
 	mu    sync.Mutex
 	lines []string
@@ -97,7 +96,7 @@ func (j *journal) read() []string {
 	return slices.Clone(j.lines)
 }
 
-// A driver whose replies go on until their run is stopped
+// driver is a mock Driver that waits for cancellation.
 type driver struct {
 	said *journal
 }
@@ -113,7 +112,7 @@ func (d *driver) Drive(ctx context.Context, _ *runner.Run) (runner.Reply, error)
 func (d *driver) Note(context.Context, string, string) error { return nil }
 func (d *driver) Idle(string) bool                           { return true }
 
-// What runs do: end at once, end after a while with a failure, work until stopped, fail with a fault, or say they must stay down
+// Helper plans for starter runs.
 func dies(context.Context, int) error { return nil }
 
 func lasts(d time.Duration) func(ctx context.Context, n int) error {
@@ -122,7 +121,7 @@ func lasts(d time.Duration) func(ctx context.Context, n int) error {
 		case <-ctx.Done():
 			return nil
 		case <-time.After(d):
-			return errors.New("It wore out.")
+			return errors.New("Timed out.")
 		}
 	}
 }
@@ -132,7 +131,7 @@ func works(ctx context.Context, _ int) error {
 	return nil
 }
 
-// The settings folder of a test, with the profile default in use
+// folder creates a temporary settings directory with the default profile selected.
 func folder(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -142,7 +141,7 @@ func folder(t *testing.T) string {
 	return dir
 }
 
-// A runner on the settings folder with the registrants given, started. Closed and let settle as the test ends
+// started creates and starts a Runner on dir with the given registrants.
 func started(t *testing.T, dir string, registrants ...runner.Registrant) *runner.Runner {
 	t.Helper()
 	cfg := config.New(dir)
@@ -164,7 +163,7 @@ func started(t *testing.T, dir string, registrants ...runner.Registrant) *runner
 	return rn
 }
 
-// Stops the runner and waits out every timer it left, so the bubble ends with nothing of it going on
+// closed shuts down rn and advances synctest time to drain timers.
 func closed(t *testing.T, rn *runner.Runner) error {
 	t.Helper()
 	err := rn.Close()
@@ -173,7 +172,7 @@ func closed(t *testing.T, rn *runner.Runner) error {
 	return err
 }
 
-// How the service of the name stands in this icebath
+// standing returns the local Standing for service name.
 func standing(t *testing.T, rn *runner.Runner, name string) runner.Standing {
 	t.Helper()
 	for _, s := range rn.Here() {
@@ -202,51 +201,51 @@ func seconds(ns ...int) []time.Duration {
 }
 
 func TestServices(t *testing.T) {
-	t.Run("the ladder doubles from a second to a minute while runs die young", func(t *testing.T) {
+	t.Run("exponential backoff doubles from 1s to 60s for short-lived runs", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			s := &starter{name: "young", plan: dies}
 			rn := started(t, folder(t), s)
 			time.Sleep(200 * time.Second)
 			synctest.Wait()
 			if got, want := s.gaps(), seconds(1, 2, 4, 8, 16, 32, 60, 60); !slices.Equal(got[:len(want)], want) {
-				t.Fatalf("starts came %v apart, want %v", got, want)
+				t.Fatalf("restart gaps = %v, want %v", got, want)
 			}
 			st := standing(t, rn, "young")
 			if st.Up || st.Next.IsZero() || st.Failing != st.Deaths || st.Last.Kind != runner.EndReturned ||
-				st.Last.Cause != "It ended on its own before it was asked to stop." {
+				st.Last.Cause != "Exited unexpectedly without a stop request." {
 				t.Fatalf("after deaths: %+v", st)
 			}
-			if want := "It died and starts again at " + st.Next.Local().Format(time.TimeOnly) +
-				". It ended on its own before it was asked to stop."; st.Unwell() != want {
-				t.Fatalf("health of a service that died: %q, want %q", st.Unwell(), want)
+			if want := "Crashed; restarting at " + st.Next.Local().Format(time.TimeOnly) +
+				". Exited unexpectedly without a stop request."; st.Unwell() != want {
+				t.Fatalf("Unwell() = %q, want %q", st.Unwell(), want)
 			}
 			closed(t, rn)
 		})
 	})
 
-	t.Run("a run of ten seconds or more starts the ladder over", func(t *testing.T) {
+	t.Run("runs lasting 10s or more reset restart backoff", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
-			s := &starter{name: "mended"}
+			s := &starter{name: "recovered"}
 			s.plan = func(ctx context.Context, n int) error {
 				if n == 4 {
 					return lasts(12*time.Second)(ctx, n)
 				}
-				return errors.New("It broke.")
+				return errors.New("Start failed.")
 			}
 			rn := started(t, folder(t), s)
 			time.Sleep(25 * time.Second)
 			synctest.Wait()
 			if got, want := s.gaps(), seconds(1, 2, 4, 12, 1); !slices.Equal(got[:len(want)], want) {
-				t.Fatalf("starts came %v apart, want %v", got, want)
+				t.Fatalf("restart gaps = %v, want %v", got, want)
 			}
-			if st := standing(t, rn, "mended"); st.Last.Kind != runner.EndFailed || st.Last.Cause != "It broke." {
-				t.Fatalf("last end: %+v", st.Last)
+			if st := standing(t, rn, "recovered"); st.Last.Kind != runner.EndFailed || st.Last.Cause != "Start failed." {
+				t.Fatalf("last end = %+v", st.Last)
 			}
 			closed(t, rn)
 		})
 	})
 
-	t.Run("no start comes sooner than a second after the last on any path", func(t *testing.T) {
+	t.Run("restarts respect 1s minimum spacing across all control paths", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			s := &starter{name: "steady", plan: works}
 			rn := started(t, folder(t), s)
@@ -257,30 +256,30 @@ func TestServices(t *testing.T) {
 			synctest.Wait()
 			control(t, rn, "steady", runner.VerbDown)
 			if _, err := rn.Control("steady", runner.VerbRestart, 0); err == nil {
-				t.Fatal("a service taken down was started again")
+				t.Fatal("restarting a stopped service succeeded unexpectedly")
 			}
 			control(t, rn, "steady", runner.VerbUp)
 			time.Sleep(5 * time.Second)
 			synctest.Wait()
-			// Started again at 0.3 s, it starts at 1 s. Taken down and brought up at 1.1 s, it starts at 2 s
+			// Restart requested at 0.3s starts at 1s; down/up at 1.1s starts at 2s.
 			if got, want := s.gaps(), []time.Duration{time.Second, time.Second}; !slices.Equal(got, want) {
-				t.Fatalf("starts came %v apart, want %v", got, want)
+				t.Fatalf("restart gaps = %v, want %v", got, want)
 			}
 			st := standing(t, rn, "steady")
 			if !st.Up || !st.Ready || st.Deaths != 0 || st.Unwell() != "" || st.Last.Kind != runner.EndStopped ||
-				st.Last.Cause != "A user took it down." {
+				st.Last.Cause != "Stopped by user." {
 				t.Fatalf("after up: %+v", st)
 			}
 			closed(t, rn)
 		})
 	})
 
-	t.Run("a service that says it must stay down stays down until brought up", func(t *testing.T) {
+	t.Run("fatal Down error keeps service stopped until started manually", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			s := &starter{name: "spent"}
 			s.plan = func(ctx context.Context, n int) error {
 				if n == 1 {
-					return runner.Down(errors.New("The key is gone."))
+					return runner.Down(errors.New("Missing API key."))
 				}
 				return works(ctx, n)
 			}
@@ -288,11 +287,11 @@ func TestServices(t *testing.T) {
 			time.Sleep(3 * time.Minute)
 			synctest.Wait()
 			st := standing(t, rn, "spent")
-			if s.started() != 1 || st.Up || st.Wanted || st.Gone != "The key is gone." || st.Last.Kind != runner.EndDown || st.Deaths != 0 {
-				t.Fatalf("after its down: %+v", st)
+			if s.started() != 1 || st.Up || st.Wanted || st.Gone != "Missing API key." || st.Last.Kind != runner.EndDown || st.Deaths != 0 {
+				t.Fatalf("after Down: %+v", st)
 			}
-			if st.Unwell() != "It stays down. The key is gone." {
-				t.Fatalf("health of a service down for good: %q", st.Unwell())
+			if st.Unwell() != "Stopped until restarted. Missing API key." {
+				t.Fatalf("Unwell() = %q", st.Unwell())
 			}
 			control(t, rn, "spent", runner.VerbUp)
 			if st := standing(t, rn, "spent"); s.started() != 2 || !st.Up || st.Gone != "" {
@@ -302,7 +301,7 @@ func TestServices(t *testing.T) {
 		})
 	})
 
-	t.Run("a panic is a death, and the service starts again", func(t *testing.T) {
+	t.Run("panics count as crashes and trigger backoff restarts", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			s := &starter{name: "fragile"}
 			values := []int{1, 2}
@@ -311,7 +310,7 @@ func TestServices(t *testing.T) {
 				case 1:
 					panic("boom")
 				case 2:
-					// A fault of the runtime, whose words start in lower case as Go makes them
+					// Runtime panics start lowercase; verify sentence formatting preserves them.
 					if values[n+1] > 0 {
 						return nil
 					}
@@ -322,35 +321,35 @@ func TestServices(t *testing.T) {
 			}
 			rn := started(t, folder(t), s)
 			began := time.Now()
-			// Faults at 0, 1 and 3 s, each started again on the ladder, the fourth run at 7 s
+			// Panics at 0s, 1s, and 3s restart with backoff; 4th run starts at 7s.
 			for _, step := range []struct {
 				at    time.Duration
 				cause string
 			}{
-				{500 * time.Millisecond, "It crashed: boom."},
-				{2 * time.Second, "It crashed: runtime error: index out of range [3] with length 2."},
-				{5 * time.Second, "It crashed: first line second line."},
+				{500 * time.Millisecond, "Panicked: boom."},
+				{2 * time.Second, "Panicked: runtime error: index out of range [3] with length 2."},
+				{5 * time.Second, "Panicked: first line second line."},
 			} {
 				time.Sleep(step.at - time.Since(began))
 				synctest.Wait()
 				if st := standing(t, rn, "fragile"); st.Up || st.Last.Kind != runner.EndPanicked || st.Last.Cause != step.cause {
-					t.Fatalf("at %v after the fault: %+v, want the cause %q", step.at, st, step.cause)
+					t.Fatalf("at %v: %+v, want cause %q", step.at, st, step.cause)
 				}
 			}
 			time.Sleep(8*time.Second - time.Since(began))
 			synctest.Wait()
 			st := standing(t, rn, "fragile")
-			if s.started() != 4 || !st.Up || st.Deaths != 3 || st.Failing != 3 || st.Last.Cause != "It crashed: first line second line." {
-				t.Fatalf("after the faults: %+v", st)
+			if s.started() != 4 || !st.Up || st.Deaths != 3 || st.Failing != 3 || st.Last.Cause != "Panicked: first line second line." {
+				t.Fatalf("after panics: %+v", st)
 			}
 			if got, want := s.gaps(), seconds(1, 2, 4); !slices.Equal(got, want) {
-				t.Fatalf("starts came %v apart, want %v", got, want)
+				t.Fatalf("restart gaps = %v, want %v", got, want)
 			}
 			closed(t, rn)
 		})
 	})
 
-	t.Run("a service taken down stays down in every icebath of the folder until brought up", func(t *testing.T) {
+	t.Run("shared stop markers synchronize down and up across processes", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			dir := folder(t)
 			first := &starter{name: "shared", plan: works}
@@ -358,30 +357,30 @@ func TestServices(t *testing.T) {
 			synctest.Wait()
 			control(t, one, "shared", runner.VerbDown)
 			if st := standing(t, one, "shared"); st.Up || !st.Held || st.Wanted || st.Unwell() != "" || st.Last.Kind != runner.EndStopped ||
-				st.Last.Cause != "A user took it down." {
+				st.Last.Cause != "Stopped by user." {
 				t.Fatalf("after down: %+v", st)
 			}
 			second := &starter{name: "shared", plan: works}
 			two := started(t, dir, second)
 			synctest.Wait()
 			if st := standing(t, two, "shared"); second.started() != 0 || st.Up || !st.Held {
-				t.Fatalf("a second icebath started a service taken down: %+v", st)
+				t.Fatalf("second process started a manually stopped service: %+v", st)
 			}
 			control(t, two, "shared", runner.VerbUp)
 			time.Sleep(5 * time.Second)
 			synctest.Wait()
 			if first.started() != 2 || second.started() != 1 || !standing(t, one, "shared").Up || !standing(t, two, "shared").Up {
-				t.Fatalf("brought up: first started %d times, second %d", first.started(), second.started())
+				t.Fatalf("after up: first started %d times, second %d", first.started(), second.started())
 			}
 			if others := one.Services()[1:]; len(others) != 1 || !others[0].Elsewhere || others[0].Name != "shared" {
-				t.Fatalf("the other icebath's services as one reads them: %+v", others)
+				t.Fatalf("remote services = %+v", others)
 			}
 			closed(t, two)
 			closed(t, one)
 		})
 	})
 
-	t.Run("once runs a service and does not start it again", func(t *testing.T) {
+	t.Run("once runs a service once without restarting on exit", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			s := &starter{name: "single", plan: lasts(3 * time.Second)}
 			rn := started(t, folder(t), s)
@@ -390,27 +389,27 @@ func TestServices(t *testing.T) {
 			time.Sleep(time.Minute)
 			synctest.Wait()
 			if st := standing(t, rn, "single"); s.started() != 1 || st.Up || st.Wanted || st.Once || st.Last.Kind != runner.EndFailed ||
-				st.Last.Cause != "It wore out." {
-				t.Fatalf("after its one run: %+v", st)
+				st.Last.Cause != "Timed out." {
+				t.Fatalf("after single run: %+v", st)
 			}
 			control(t, rn, "single", runner.VerbOnce)
 			time.Sleep(time.Minute)
 			synctest.Wait()
 			if st := standing(t, rn, "single"); s.started() != 2 || st.Up || st.Wanted || st.Unwell() != "" {
-				t.Fatalf("after once while down: %+v", st)
+				t.Fatalf("after once while stopped: %+v", st)
 			}
 			closed(t, rn)
 		})
 	})
 
-	t.Run("waits for up, ready and down, every one or any, within their time", func(t *testing.T) {
+	t.Run("Await waits for up, ready, and down across all or any services", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
-			warm := &readying{starter: &starter{name: "warm", plan: works}, why: "It warms up."}
+			warm := &readying{starter: &starter{name: "warm", plan: works}, why: "Warming up."}
 			other := &starter{name: "other", plan: works}
 			rn := started(t, folder(t), warm, other)
 			synctest.Wait()
-			if st := standing(t, rn, "warm"); !st.Up || st.Ready || st.Unready != "It warms up." || st.Unwell() != "It warms up." {
-				t.Fatalf("not ready yet: %+v", st)
+			if st := standing(t, rn, "warm"); !st.Up || st.Ready || st.Unready != "Warming up." || st.Unwell() != "Warming up." {
+				t.Fatalf("unready state = %+v", st)
 			}
 			wait := func(limit time.Duration, until string, any bool, names ...string) bool {
 				ctx, cancel := context.WithTimeout(t.Context(), limit)
@@ -423,43 +422,43 @@ func TestServices(t *testing.T) {
 			}
 			began := time.Now()
 			if wait(5*time.Second, runner.UntilReady, false, "warm", "other") || time.Since(began) != 5*time.Second {
-				t.Fatalf("a wait for ready was met, or ended after %v", time.Since(began))
+				t.Fatalf("Await(ready) met unexpectedly or took %v", time.Since(began))
 			}
 			if !wait(time.Second, runner.UntilReady, true, "warm", "other") || !wait(time.Second, runner.UntilUp, false) {
-				t.Fatal("a wait for any service ready, or every one up, was not met")
+				t.Fatal("Await(any ready) or Await(all up) did not succeed")
 			}
 			go func() {
 				time.Sleep(3 * time.Second)
 				warm.set("")
 			}()
 			if !wait(10*time.Second, runner.UntilReady, false, "warm", "other") {
-				t.Fatal("a wait for ready was not met once the service was ready")
+				t.Fatal("Await(ready) did not succeed after service became ready")
 			}
 			if st := standing(t, rn, "warm"); !st.Ready || st.ReadySince.IsZero() || st.Unwell() != "" {
-				t.Fatalf("ready: %+v", st)
+				t.Fatalf("ready state = %+v", st)
 			}
-			warm.set("It cooled down.")
-			if st := standing(t, rn, "warm"); st.Ready || st.Unwell() != "It cooled down." {
-				t.Fatalf("no longer ready: %+v", st)
+			warm.set("Cooled down.")
+			if st := standing(t, rn, "warm"); st.Ready || st.Unwell() != "Cooled down." {
+				t.Fatalf("post-ready unready state = %+v", st)
 			}
 			if wait(3*time.Second, runner.UntilDown, false, "warm") {
-				t.Fatal("a wait for down was met while the service was up")
+				t.Fatal("Await(down) succeeded while service was up")
 			}
 			go func() {
 				time.Sleep(time.Second)
 				rn.Control("warm", runner.VerbDown, 0)
 			}()
 			if !wait(10*time.Second, runner.UntilDown, false, "warm") {
-				t.Fatal("a wait for down was not met once the service was taken down")
+				t.Fatal("Await(down) did not succeed after VerbDown")
 			}
 			if _, _, err := rn.Await(t.Context(), []string{"nothing"}, runner.UntilUp, false, 0); err == nil {
-				t.Fatal("a wait for a service that is not there was taken")
+				t.Fatal("Await succeeded for unknown service")
 			}
 			closed(t, rn)
 		})
 	})
 
-	t.Run("icebath stops the services that start work, then the runs, then the last, each within its time", func(t *testing.T) {
+	t.Run("shutdown stops early services, then active runs, then Last services within timeouts", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			said := &journal{}
 			early := &starter{name: "early", said: said}
@@ -485,38 +484,38 @@ func TestServices(t *testing.T) {
 			}
 			rn := started(t, folder(t), &driver{said: said}, outlet, early, stuck)
 			synctest.Wait()
-			if _, err := rn.Dispatch(t.Context(), runner.Request{Profile: "default", Source: "test", Text: "Go on until stopped."}, nil); err != nil {
+			if _, err := rn.Dispatch(t.Context(), runner.Request{Profile: "default", Source: "test", Text: "Run until stopped."}, nil); err != nil {
 				t.Fatal(err)
 			}
 			synctest.Wait()
 			began := time.Now()
 			err := rn.Close()
 			if took := time.Since(began); took < 2*time.Second {
-				t.Fatalf("the stop took %v, less than the time of the service that did not stop", took)
+				t.Fatalf("Close took %v, less than stuck service limit", took)
 			}
 			if err == nil || err.Error() != "Service stuck did not stop within 2 seconds." {
-				t.Fatalf("the stop said %v", err)
+				t.Fatalf("Close error = %v", err)
 			}
 			time.Sleep(time.Minute)
 			synctest.Wait()
 			if got, want := said.read(), []string{"early", "run", "outlet", "stuck"}; !slices.Equal(got, want) {
-				t.Fatalf("stopped in the order %v, want %v", got, want)
+				t.Fatalf("shutdown order = %v, want %v", got, want)
 			}
 			for _, st := range rn.Here() {
 				if st.Up || st.Last.Kind != runner.EndStopped || st.Last.Cause != "icebath stopped." {
-					t.Fatalf("after the stop: %+v", st)
+					t.Fatalf("post-shutdown state = %+v", st)
 				}
 			}
 		})
 	})
 
-	t.Run("health counts each service wanted up that is not up and ready, and each that stays down", func(t *testing.T) {
+	t.Run("Unwell reports unready, restarting, crashing, and permanently down services", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			well := &starter{name: "well", plan: works}
-			cold := &readying{starter: &starter{name: "cold", plan: works}, why: "It is cold."}
+			cold := &readying{starter: &starter{name: "cold", plan: works}, why: "Cold start."}
 			held := &starter{name: "held", plan: works}
 			once := &starter{name: "once", plan: lasts(time.Second)}
-			spent := &starter{name: "spent", plan: func(context.Context, int) error { return runner.Down(errors.New("The key is gone.")) }}
+			spent := &starter{name: "spent", plan: func(context.Context, int) error { return runner.Down(errors.New("Missing API key.")) }}
 			dying := &starter{name: "dying", plan: dies}
 			slow := &starter{name: "slow", limit: time.Minute}
 			slow.plan = func(ctx context.Context, _ int) error {
@@ -532,15 +531,14 @@ func TestServices(t *testing.T) {
 			control(t, rn, "slow", runner.VerbRestart)
 			time.Sleep(3 * time.Second)
 			synctest.Wait()
-			// At 3 s: the slow one still stops to start again, which it does at 10 s, and the one that dies at once, started at 0, 1 and 3 s,
-			// waits its next start at 7 s
+			// At 3s: slow is restarting (finishes at 10s); dying exited at 0s, 1s, and 3s and next restarts at 7s.
 			want := map[string]string{
 				"well":  "",
-				"cold":  "It is cold.",
+				"cold":  "Cold start.",
 				"held":  "",
 				"once":  "",
-				"spent": "It stays down. The key is gone.",
-				"slow":  "It is stopping to start again.",
+				"spent": "Stopped until restarted. Missing API key.",
+				"slow":  "Restarting.",
 			}
 			unwell := 0
 			for _, st := range rn.Here() {
@@ -549,19 +547,19 @@ func TestServices(t *testing.T) {
 					unwell++
 				}
 				if st.Name == "dying" {
-					// Its third run ended at 3 s, so it starts again at 7 s
-					want[st.Name] = "It died and starts again at " + st.Next.Local().Format(time.TimeOnly) +
-						". It ended on its own before it was asked to stop."
+					// Third run exited at 3s, so next restart is scheduled at 7s.
+					want[st.Name] = "Crashed; restarting at " + st.Next.Local().Format(time.TimeOnly) +
+						". Exited unexpectedly without a stop request."
 					if !st.Next.Equal(began.Add(7 * time.Second)) {
-						t.Fatalf("the service that died starts again at %v, want 7 s after %v", st.Next, began)
+						t.Fatalf("dying next restart = %v, want 7s after %v", st.Next, began)
 					}
 				}
 				if got != want[st.Name] {
-					t.Fatalf("%s health: %q, want %q (%+v)", st.Name, got, want[st.Name], st)
+					t.Fatalf("%s Unwell() = %q, want %q (%+v)", st.Name, got, want[st.Name], st)
 				}
 			}
 			if unwell != 4 {
-				t.Fatalf("%d services not well, want 4", unwell)
+				t.Fatalf("unhealthy service count = %d, want 4", unwell)
 			}
 			cold.set("")
 			time.Sleep(10 * time.Second)
@@ -569,7 +567,7 @@ func TestServices(t *testing.T) {
 			for _, st := range rn.Here() {
 				if st.Name == "cold" || st.Name == "slow" {
 					if why := st.Unwell(); why != "" {
-						t.Fatalf("%s once ready and started again: %q (%+v)", st.Name, why, st)
+						t.Fatalf("%s Unwell() after recovery = %q (%+v)", st.Name, why, st)
 					}
 				}
 			}

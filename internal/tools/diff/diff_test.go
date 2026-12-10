@@ -9,7 +9,7 @@ import (
 func TestUnifiedDiffsReadBack(t *testing.T) {
 	for _, c := range []struct {
 		name, before, after string
-		// What the diff holds besides its lines
+		// Substrings expected in the formatted diff.
 		holds []string
 	}{
 		{name: "a line changed", before: "one\ntwo\nthree\n", after: "one\n2\nthree\n", holds: []string{"@@ -1,3 +1,3 @@\n", "-two\n+2\n"}},
@@ -27,14 +27,14 @@ func TestUnifiedDiffsReadBack(t *testing.T) {
 		text := Files(c.before, c.after, "notes.txt")
 		for _, part := range c.holds {
 			if !strings.Contains(text, part) {
-				t.Errorf("%s: the diff lacks %q:\n%s", c.name, part, text)
+				t.Errorf("%s: diff missing %q:\n%s", c.name, part, text)
 			}
 		}
 		files := Parse(text)
 		if len(files) != 1 || files[0].From != "a/notes.txt" || files[0].To != "b/notes.txt" || files[0].Name() != "notes.txt" {
 			t.Fatalf("%s: the diff was read as %+v", c.name, files)
 		}
-		// The diff takes the text before to the text after, and back
+		// Verify forward and reverse hunk application.
 		if got, ok := Apply(c.before, files[0].Hunks, false); !ok || got != c.after {
 			t.Errorf("%s: applied, the diff gives %q (%v), not %q", c.name, got, ok, c.after)
 		}
@@ -46,11 +46,11 @@ func TestUnifiedDiffsReadBack(t *testing.T) {
 		t.Errorf("equal texts differ by %q", text)
 	}
 	if _, ok := Apply("other\ntext\n", Parse(Files("one\ntwo\n", "one\n2\n", "n"))[0].Hunks, false); ok {
-		t.Error("a diff applied to a text it was not made for")
+		t.Error("Apply succeeded on mismatched text")
 	}
 }
 
-// Lines numbered from first to last, some of them reworded
+// numbered generates lines first..last with optional per-line overrides.
 func numbered(first, last int, reworded map[int]string) string {
 	var out strings.Builder
 	for n := first; n <= last; n++ {
@@ -80,16 +80,16 @@ func TestDiffsOfSeveralFiles(t *testing.T) {
 		t.Fatalf("the files read are %q, not %q", names, want)
 	}
 	if before, after := files[0].Hunks[0].Texts(); before != "-- one\n" || after != "-- uno\n" {
-		t.Errorf("a line that starts with dashes reads %q then %q", before, after)
+		t.Errorf("dash-prefixed line parsed as %q -> %q", before, after)
 	}
 	if before, after := files[2].Hunks[0].Texts(); before != "" || after != "fresh\nfile" || files[2].From != "/dev/null" {
-		t.Errorf("a file that was made reads %q then %q", before, after)
+		t.Errorf("created file parsed as %q -> %q", before, after)
 	}
 	if before, after := files[3].Hunks[0].Texts(); before != "gone\n" || after != "" || files[3].To != "/dev/null" {
-		t.Errorf("a file that went reads %q then %q", before, after)
+		t.Errorf("deleted file parsed as %q -> %q", before, after)
 	}
 	if before, after := files[4].Hunks[0].Texts(); before != "" || after != "no head\nat all" || files[4].Hunks[0].Head != "" {
-		t.Errorf("a part with no hunk head reads %q then %q", before, after)
+		t.Errorf("headless hunk parsed as %q -> %q", before, after)
 	}
 }
 

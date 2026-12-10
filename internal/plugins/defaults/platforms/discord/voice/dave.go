@@ -13,8 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/speech/native"
 )
 
-// libdave's values for audio media and the Opus codec, its success result, the transition id that does not need a ready signal, and
-// the time an unencrypted frame window closes before its end
+// libdave constants for audio media, Opus codec, success return code, immediate transition ID, and passthrough lead time.
 const (
 	daveAudio      = 0
 	daveOpus       = 1
@@ -23,18 +22,17 @@ const (
 	daveTransition = 10 * time.Second
 )
 
-// A library a call needs that this computer lacks, or that would not load
+// Missing reports a missing or unloadable native voice library (libdave or libopus).
 type Missing struct {
-	// libdave or libopus
 	Library string
 	Detail  string
 }
 
 func (e *Missing) Error() string {
-	return fmt.Sprintf("%s is needed to talk in a voice channel and could not be loaded: %s", e.Library, e.Detail)
+	return fmt.Sprintf("%s is required for voice channels and could not be loaded: %s", e.Library, e.Detail)
 }
 
-// The functions of libdave a call uses
+// dave holds dynamically bound libdave C functions.
 type dave struct {
 	version           func() uint16
 	free              func(p unsafe.Pointer)
@@ -68,7 +66,7 @@ type dave struct {
 	decryptorDecrypt  func(d uintptr, media int32, frame unsafe.Pointer, length uintptr, out unsafe.Pointer, capacity uintptr, written unsafe.Pointer) int32
 }
 
-// Loads libdave from the file, binding every function a call uses
+// LoadDave loads libdave from path and binds the DAVE E2EE functions.
 func LoadDave(path string) (E2EE, error) {
 	if !native.Supported {
 		return nil, &Missing{Library: "libdave", Detail: native.ErrUnsupported.Error()}
@@ -102,7 +100,7 @@ func LoadDave(path string) (E2EE, error) {
 
 func (d *dave) Version() int { return int(d.version()) }
 
-// Copies what libdave wrote for the caller and hands the memory back to it
+// take copies n bytes from a libdave-allocated buffer and frees the C pointer.
 func (d *dave) take(p unsafe.Pointer, n uintptr) []byte {
 	if p == nil {
 		return nil
@@ -117,14 +115,14 @@ func (d *dave) Open(version int, self, channel string) (Session, error) {
 		sources: map[uint32]bool{}, decryptors: map[string]uintptr{}, staged: map[int]int{}}
 	if s.handle == 0 || s.encryptor == 0 {
 		s.Close()
-		return nil, errors.New("libdave did not create a session for the call")
+		return nil, errors.New("libdave failed to create a DAVE session")
 	}
 	runtime.SetFinalizer(s, func(s *daveSession) { s.Close() })
 	s.Restart(version, self, channel)
 	return s, nil
 }
 
-// The keys of one call as libdave holds them
+// daveSession manages E2EE state for one voice call via libdave.
 type daveSession struct {
 	api        *dave
 	mu         sync.Mutex
@@ -133,14 +131,14 @@ type daveSession struct {
 	ready      bool
 	recognized map[string]bool
 	encryptor  uintptr
-	// Source numbers the encryptor was told carry Opus
+	// SSRCs registered with the encryptor for Opus.
 	sources    map[uint32]bool
 	decryptors map[string]uintptr
-	// Versions of the protocol the bot's own keys switch to, by the transition that carries each out
+	// Pending protocol versions keyed by transition ID.
 	staged map[int]int
-	// Version the last transition readied, which someone who joins is given the keys of
+	// Protocol version prepared by the latest transition, applied to newly recognized participants.
 	prepared int
-	// Counts the windows of unencrypted frames, so one that closes late closes nothing a later one opened
+	// Passthrough window generation counter to prevent stale timers from disabling passthrough early.
 	window int
 }
 
@@ -237,7 +235,7 @@ func (s *daveSession) Forget(user string) {
 	}
 }
 
-// The ids of the people in the call, the bot first, as the text libdave reads and the addresses of each
+// people returns C-string buffers and pointer arrays for recognized participant IDs, with self first.
 func (s *daveSession) people() ([][]byte, []uintptr) {
 	ids := [][]byte{native.CString(s.self)}
 	for user := range s.recognized {
@@ -286,21 +284,21 @@ func (s *daveSession) Proposals(data []byte) []byte {
 
 func (s *daveSession) Commit(data []byte) error {
 	if len(data) == 0 {
-		return errors.New("the call's key transition is empty")
+		return errors.New("key commit payload is empty")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.handle == 0 {
-		return errors.New("the call's key session is closed")
+		return errors.New("DAVE key session is closed")
 	}
 	result := s.api.sessionCommit(s.handle, unsafe.Pointer(&data[0]), uintptr(len(data)))
 	runtime.KeepAlive(data)
 	if result == 0 {
-		return errors.New("libdave could not read the call's key transition")
+		return errors.New("libdave failed to parse key commit")
 	}
 	defer s.api.commitDestroy(result)
 	if s.api.commitFailed(result) {
-		return errors.New("libdave refused the call's key transition")
+		return errors.New("libdave rejected key commit")
 	}
 	if !s.api.commitIgnored(result) {
 		s.ready = true
@@ -310,19 +308,19 @@ func (s *daveSession) Commit(data []byte) error {
 
 func (s *daveSession) Welcome(data []byte) error {
 	if len(data) == 0 {
-		return errors.New("the welcome into the call's keys is blank")
+		return errors.New("key welcome payload is empty")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.handle == 0 {
-		return errors.New("the call's key session is closed")
+		return errors.New("DAVE key session is closed")
 	}
 	ids, addresses := s.people()
 	result := s.api.sessionWelcome(s.handle, unsafe.Pointer(&data[0]), uintptr(len(data)), unsafe.Pointer(&addresses[0]), uintptr(len(addresses)))
 	runtime.KeepAlive(ids)
 	runtime.KeepAlive(data)
 	if result == 0 {
-		return errors.New("libdave refused the welcome into the call's keys")
+		return errors.New("libdave rejected key welcome")
 	}
 	s.api.welcomeDestroy(result)
 	s.ready = true
@@ -341,8 +339,7 @@ func (s *daveSession) KeyPackage() []byte {
 	return s.api.take(out, length)
 }
 
-// Moves what decrypts one user's frames to the keys of a version of the protocol, or to taking frames as they are for version 0.
-// Called with the session held
+// keys updates or enables passthrough on user's decryptor for version (caller holds s.mu).
 func (s *daveSession) keys(user string, version int) {
 	decryptor, ok := s.decryptors[user]
 	if !ok {
@@ -364,8 +361,7 @@ func (s *daveSession) keys(user string, version int) {
 	s.api.decryptorPlain(decryptor, false)
 }
 
-// Moves what encrypts the bot's frames to the keys of a version of the protocol, or to sending frames as they are for version 0.
-// Called with the session held
+// own updates or enables passthrough on the bot's encryptor for version (caller holds s.mu).
 func (s *daveSession) own(version int) {
 	if version == 0 {
 		s.api.encryptorPlain(s.encryptor, true)
@@ -423,7 +419,7 @@ func (s *daveSession) Encrypt(ssrc uint32, frame []byte) ([]byte, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.encryptor == 0 {
-		return nil, errors.New("the call's key session is closed")
+		return nil, errors.New("DAVE key session is closed")
 	}
 	if !s.sources[ssrc] {
 		s.api.encryptorSource(s.encryptor, ssrc, daveOpus)
@@ -431,28 +427,28 @@ func (s *daveSession) Encrypt(ssrc uint32, frame []byte) ([]byte, error) {
 	}
 	out := make([]byte, s.api.encryptorSize(s.encryptor, daveAudio, uintptr(len(frame))))
 	if len(out) == 0 {
-		return nil, errors.New("libdave gave no room to encrypt a frame in")
+		return nil, errors.New("libdave returned zero buffer size for encryption")
 	}
 	var written uintptr
 	code := s.api.encryptorEncrypt(s.encryptor, daveAudio, ssrc, unsafe.Pointer(&frame[0]), uintptr(len(frame)), unsafe.Pointer(&out[0]),
 		uintptr(len(out)), unsafe.Pointer(&written))
 	runtime.KeepAlive(frame)
 	if code != daveOK {
-		reason := map[int32]string{1: "the encryption failed", 2: "the keys are not there yet", 3: "nothing encrypts for the bot yet",
-			4: "too many tries"}[code]
-		return nil, fmt.Errorf("libdave could not encrypt a frame: %s", cmp.Or(reason, strconv.Itoa(int(code))))
+		reason := map[int32]string{1: "encryption failed", 2: "keys not ready", 3: "no encryptor configured",
+			4: "too many attempts"}[code]
+		return nil, fmt.Errorf("libdave encrypt error: %s", cmp.Or(reason, strconv.Itoa(int(code))))
 	}
 	return out[:written], nil
 }
 
-// Whether a frame carries the mark of an end to end encrypted one at its end
+// marked reports whether frame ends with the DAVE E2EE magic marker bytes.
 func marked(frame []byte) bool {
 	n := len(frame)
 	return n >= 2 && frame[n-1] == 0xfa && frame[n-2] == 0xfa
 }
 
-// A frame that was not encrypted arrived while such frames are not taken
-var errUnencrypted = errors.New("an unencrypted frame arrived while the call requires encryption")
+// errUnencrypted indicates an unencrypted frame arrived while E2EE is required.
+var errUnencrypted = errors.New("received unencrypted frame while E2EE is active")
 
 func (s *daveSession) Decrypt(user string, frame []byte) ([]byte, error) {
 	if len(frame) == 0 {
@@ -475,7 +471,7 @@ func (s *daveSession) Decrypt(user string, frame []byte) ([]byte, error) {
 	case !marked(frame):
 		return nil, errUnencrypted
 	}
-	reason := map[int32]string{1: "the decryption failed", 2: "the keys are not there yet", 3: "the frame is out of order",
-		4: "no decryptor exists for them yet"}[code]
-	return nil, fmt.Errorf("libdave could not decrypt a frame: %s", cmp.Or(reason, strconv.Itoa(int(code))))
+	reason := map[int32]string{1: "decryption failed", 2: "keys not ready", 3: "frame out of order",
+		4: "no decryptor available"}[code]
+	return nil, fmt.Errorf("libdave decrypt error: %s", cmp.Or(reason, strconv.Itoa(int(code))))
 }

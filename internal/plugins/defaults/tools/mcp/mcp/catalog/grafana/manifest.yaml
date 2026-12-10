@@ -7,7 +7,7 @@ description: >-
   Query metrics, logs, dashboards, alerts, and incidents from Grafana Cloud.
 source: https://grafana.com/docs/grafana-cloud/ai-tools/mcp-servers/cloud-mcp/
 
-# Grafana Cloud's hosted remote MCP (URL-only — icebath never spawns a local
+# Grafana Cloud's hosted remote MCP (URL-only: icebath never spawns a local
 # process for this entry). Native OAuth 2.1 + Dynamic Client Registration over
 # Streamable HTTP; icebath's MCP client + mcp_oauth_manager handle discovery,
 # PKCE, token exchange, and refresh. OAuth is user-scoped to your Grafana RBAC.
@@ -25,29 +25,29 @@ auth:
 
 # Defensive excludes (verified against Grafana's published MCP tool tables).
 # The hosted Cloud server's documented surface (~35 tools: dashboards,
-# datasources, Prometheus/Loki/Tempo/Pyroscope queries, annotations,
-# rendering) is clean — but the sibling OSS roster carries two clusters we
-# never want auto-enabled if the Cloud surface grows toward it:
+# datasources, Prometheus/Loki/Tempo/Pyroscope queries, annotations, and
+# rendering) is clean, but the sibling OSS roster includes two clusters we
+# do not want auto-enabled if the Cloud surface expands:
 #   - ask_assistant: opaque delegation to Grafana Assistant (an agent
 #     meta-tool, same class as Railway's railway-agent) that also bills
 #     Assistant usage per call.
-#   - agento11y_*: eight multiplexed tools for Grafana's own
+#   - agento11y_*: eight multiplexed tools for Grafana's
 #     agent-observability product surface.
-# Both no-op harmlessly while the Cloud server doesn't serve them.
+# Both have no effect while the Cloud server does not serve them.
 tools:
   default_excluded:
     - ask_assistant
     - "agento11y_*"
 
 post_install: >-
-  While you sign in, give the address of your Grafana Cloud stack, such as
+  When signing in, enter the address of your Grafana Cloud stack, such as
   https://<your-stack>.grafana.net, and choose read or read and write
   access.
 
-  It needs a hosted Grafana Cloud stack and the Assistant Cloud MCP User
-  role, which Editor and above have. For a Grafana you host yourself, add
-  the open source mcp-grafana server as a server of your own with Add in
-  /mcp.
+  Requires a hosted Grafana Cloud stack and the Assistant Cloud MCP User
+  role (included with Editor and higher roles). For a self-hosted Grafana
+  instance, add the open source mcp-grafana server as a custom server using
+  Add in /mcp.
 
-  Grafana bills each person who connects over MCP as a Grafana Assistant
+  Grafana bills each user who connects over MCP as a Grafana Assistant
   user. See the Assistant pricing on grafana.com.

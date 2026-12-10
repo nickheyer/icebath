@@ -36,7 +36,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// hatchContext is the Hatch page's keymap context.
+// hatchContext is the keymap context for the Hatch page.
 const hatchContext = "hatch"
 
 var hatchKeys = []keys.Action{
@@ -50,7 +50,7 @@ var hatchKeys = []keys.Action{
 	{ID: "hatch.new", Context: hatchContext, Label: "new", Doc: "Describe a new pet to hatch"},
 }
 
-// Hatch states in the service's terms.
+// Hatch state constants matching the RPC API.
 const (
 	hatchDrawing   = "drawing"
 	hatchPicking   = "picking"
@@ -64,21 +64,21 @@ const (
 )
 
 const (
-	// hatchBoxCols is the hatch box's width inside its frame. hatchBoxLook and hatchBoxLookRows are the block of cells that its look takes,
-	// and hatchBoxSay the rows its words take, all fixed for the whole hatch so the box never changes size.
+	// hatchBoxCols is the hatch box width inside its border; hatchBoxLook and hatchBoxLookRows size the look block, and hatchBoxSay
+	// reserves text lines.
 	hatchBoxCols     = 26
 	hatchBoxLook     = 12
 	hatchBoxLookRows = hatchBoxLook / 2
 	hatchBoxSay      = 2
-	// pageLookCols and pageLookRows size a look's block of cells on the Hatch page, and pageLookLeast is the narrowest block worth drawing.
+	// pageLookCols and pageLookRows size a look preview on the Hatch page; pageLookLeast is the minimum drawable width.
 	pageLookCols  = 20
 	pageLookRows  = pageLookCols / 2
 	pageLookLeast = 10
-	// refollow is the pause before the terminal follows a hatch again after its stream broke.
+	// refollow is the delay before reconnecting to a broken hatch stream.
 	refollow = 2 * time.Second
 )
 
-// ended reports whether the hatch ended for good: it failed, the user stopped it, or its pet was kept or discarded.
+// ended reports whether the hatch has reached a terminal state.
 func ended(it *petv1.Hatching) bool {
 	switch it.GetState() {
 	case hatchFailed, hatchCancelled, hatchKept, hatchDiscarded:
@@ -87,8 +87,7 @@ func ended(it *petv1.Hatching) bool {
 	return false
 }
 
-// newestOf returns the hatch that a terminal follows from a list ordered newest first: the newest running one, otherwise the newest of
-// all. It returns nil when the list is empty.
+// newestOf returns the newest active hatch from hatches (ordered newest first), or the newest overall if all have ended.
 func newestOf(hatches []*petv1.Hatching) *petv1.Hatching {
 	for _, it := range hatches {
 		if !ended(it) {
@@ -101,9 +100,7 @@ func newestOf(hatches []*petv1.Hatching) *petv1.Hatching {
 	return nil
 }
 
-// watching is the hatch a terminal follows: the profile's newest hatch in the service's last message, and the stream that follows it
-// while it runs. pictures has the first looks read so far by their number, drawn like the pet, and asked has the looks being read.
-// sheet is the hatched pet's sheet, and idle its resting look for the key idleKey, made off the UI loop while idleMaking is set.
+// watching tracks the active hatch subscription, fetched preview images, and decoded sprite sheet for the terminal.
 type watching struct {
 	id         string
 	it         *petv1.Hatching
@@ -118,7 +115,7 @@ type watching struct {
 	idleMaking bool
 }
 
-// release has the terminal delete the hatch's pictures.
+// release frees terminal image resources associated with the watched hatch.
 func (w *watching) release() {
 	for _, picture := range w.pictures {
 		picture.Close()
@@ -126,7 +123,7 @@ func (w *watching) release() {
 	w.idle.close()
 }
 
-// hatchScreen returns the Hatch screen: /hatch with a description, cancel or status.
+// hatchScreen returns the /hatch screen definition.
 func (c *companion) hatchScreen() tui.Screen {
 	return tui.Screen{
 		ID:      hatchScreen,
@@ -144,8 +141,7 @@ func (c *companion) hatchScreen() tui.Screen {
 	}
 }
 
-// hatchOpen runs /hatch with its arguments: cancel stops the running hatch or discards what it made, status reports the hatch in a toast,
-// and anything else opens the Hatch page. The page opens the new hatch form when the arguments describe a pet or no hatch runs.
+// hatchOpen handles /hatch subcommands (cancel, status) or opens the Hatch page.
 func (c *companion) hatchOpen(kit *tui.Kit, argument string) tea.Cmd {
 	switch strings.ToLower(argument) {
 	case "cancel", "stop":
@@ -157,8 +153,7 @@ func (c *companion) hatchOpen(kit *tui.Kit, argument string) tea.Cmd {
 	return p.open(argument)
 }
 
-// hatches reads the profile's hatches and follows the newest, so a hatch started in another terminal, or before the app started, shows
-// here too.
+// hatches fetches the profile's hatches and attaches to the newest one.
 func (c *companion) hatches() tea.Cmd {
 	ctx := c.kit.Env.Ctx
 	return tui.Behind(func() func() tea.Cmd {
@@ -170,8 +165,7 @@ func (c *companion) hatches() tea.Cmd {
 	})
 }
 
-// watch follows the hatch in the service's message: the hatch box and the Hatch pages show it, and a stream reports every change until
-// it ends. A nil hatch stops following the current hatch, and the terminal deletes its pictures.
+// watch updates the active hatch subscription and opens an event stream while the hatch is running.
 func (c *companion) watch(it *petv1.Hatching) tea.Cmd {
 	w := &c.hatch
 	if it == nil {
@@ -203,8 +197,7 @@ func (c *companion) watch(it *petv1.Hatching) tea.Cmd {
 	return cmd
 }
 
-// stream opens a stream that reports each hatch change to the UI loop. When the stream breaks while the hatch runs, such as when the
-// server restarts, it opens again after a pause. When the service no longer has the hatch, the terminal reads the profile's hatches again.
+// stream listens for hatch progress updates and reconnects after a delay if interrupted.
 func (c *companion) stream(id string) {
 	kit := c.kit
 	ctx, stop := context.WithCancel(kit.Env.Ctx)
@@ -248,8 +241,7 @@ func (c *companion) stream(id string) {
 	}()
 }
 
-// hatched takes in the hatch in the service's message: it reads the looks not read yet and the sheet once the pet hatched, draws the
-// window again, updates the open Hatch pages, and raises a toast when the hatch reaches a step that waits for the user or fails.
+// hatched applies a hatch update, fetches missing look previews or sheets, and shows milestone toasts.
 func (c *companion) hatched(it *petv1.Hatching) tea.Cmd {
 	w := &c.hatch
 	if it.GetId() != w.id {
@@ -264,7 +256,7 @@ func (c *companion) hatched(it *petv1.Hatching) tea.Cmd {
 			page.follow()
 		}
 	}
-	// An ended hatch's pictures were removed, so only a running hatch's looks are read
+	// Ended hatches have their preview images removed, so only fetch looks for active hatches.
 	for _, i := range it.GetDrawn() {
 		if at := int(i); !ended(it) && w.pictures[at] == nil && !w.asked[at] {
 			cmds = append(cmds, c.readLook(it.GetId(), at))
@@ -276,8 +268,7 @@ func (c *companion) hatched(it *petv1.Hatching) tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-// reached returns the toast for a hatch that moved on to a step that waits for the user, or that failed, so the outcome reaches the user
-// wherever they are. A hatch seen for the first time raises none, and so does a change that the user made, which says its own outcome.
+// reached shows a toast when a hatch transitions to a user-actionable or failed state.
 func (c *companion) reached(before, it *petv1.Hatching) tea.Cmd {
 	if before == nil || before.GetState() == it.GetState() {
 		return nil
@@ -285,7 +276,7 @@ func (c *companion) reached(before, it *petv1.Hatching) tea.Cmd {
 	title := it.GetTitle()
 	switch it.GetState() {
 	case hatchPicking:
-		return c.kit.WM.Toast("The looks for "+title+" are ready. Pick a look in /hatch.", wm.Info, wm.DefaultToastTTL)
+		return c.kit.WM.Toast("Looks for "+title+" are ready. Select a look in /hatch.", wm.Info, wm.DefaultToastTTL)
 	case hatchReady:
 		return c.kit.WM.Toast(title+" hatched. Keep or discard it in /hatch.", wm.Success, wm.DefaultToastTTL)
 	case hatchFailed:
@@ -294,8 +285,7 @@ func (c *companion) reached(before, it *petv1.Hatching) tea.Cmd {
 	return nil
 }
 
-// readLook reads one of the hatch's first looks off the UI loop, cut to what it shows, and makes its picture. A look that can't be read
-// is asked for again at the hatch's next change.
+// readLook fetches and crops a hatch preview image off the UI loop; transient failures are retried on the next update.
 func (c *companion) readLook(id string, at int) tea.Cmd {
 	c.hatch.asked[at] = true
 	ctx := c.kit.Env.Ctx
@@ -327,8 +317,7 @@ func (c *companion) readLook(id string, at int) tea.Cmd {
 	})
 }
 
-// readSheet reads the hatched pet's sheet off the UI loop. A sheet that can't be read is asked for again at the hatch's
-// next change.
+// readSheet fetches and decodes the hatched pet's sprite sheet off the UI loop.
 func (c *companion) readSheet(id string) tea.Cmd {
 	c.hatch.reading = true
 	ctx := c.kit.Env.Ctx
@@ -348,7 +337,7 @@ func (c *companion) readSheet(id string) tea.Cmd {
 	})
 }
 
-// pixelsOf returns a picture's pixels at four bytes each, row after row from its top left, for a picture that may be part of a larger one.
+// pixelsOf extracts tightly packed RGBA pixel bytes from img.
 func pixelsOf(img *image.NRGBA) []byte {
 	w, h := img.Rect.Dx(), img.Rect.Dy()
 	out := make([]byte, w*h*4)
@@ -359,8 +348,7 @@ func pixelsOf(img *image.NRGBA) []byte {
 	return out
 }
 
-// pageMode returns the mode that the hatch's pictures and the preview are drawn in: the pet's Rendering setting, or the app's image
-// setting while the pet is set to Off, so looks can be picked with the pet hidden.
+// pageMode returns the rendering mode for hatch previews, falling back to the app mode when the pet is hidden.
 func (c *companion) pageMode() string {
 	if c.set.way == pictures.Off {
 		return c.kit.Env.Graphics.Mode()
@@ -368,12 +356,12 @@ func (c *companion) pageMode() string {
 	return c.set.way
 }
 
-// pictured reports whether the hatch's pictures can be drawn at all: the theme draws pictures and the mode is not Off.
+// pictured reports whether images can be rendered in the current theme and mode.
 func (c *companion) pictured(t theme.Theme) bool {
 	return !t.Plain && !c.kit.Env.Graphics.Pick(c.pageMode()).Off
 }
 
-// pageKey returns the key for the state's look when drawn in pageMode.
+// pageKey returns the lookKey for state using pageMode.
 func (c *companion) pageKey(revision string, state pet.State) lookKey {
 	key := lookKey{revision: revision, state: state, proto: c.kit.Env.Graphics.Pick(c.pageMode()).Protocol, scale: c.set.scale,
 		width: c.set.cols}
@@ -381,8 +369,7 @@ func (c *companion) pageKey(revision string, state pet.State) lookKey {
 	return key
 }
 
-// thumb returns one of the hatch's first looks over the surface in a block of exactly cols by rows cells, the look shrunk into it and set
-// in its middle. The block is blank before the look is read.
+// thumb renders a cropped hatch preview centered inside a fixed cols-by-rows cell grid.
 func (c *companion) thumb(at, cols, rows int, t theme.Theme) []string {
 	picture := c.hatch.pictures[at]
 	if picture != nil {
@@ -391,9 +378,7 @@ func (c *companion) thumb(at, cols, rows int, t theme.Theme) []string {
 	return (&look{picture: picture, cols: cols, rows: rows}).at(t.Surface)
 }
 
-// idleLook returns the hatched pet's resting look for the Hatch page, drawn like the pet beside the windows at its size, and nil before its
-// sheet is read. When the size, the cell size or the method changes, it makes the look again off the UI loop and returns the look made
-// before until the new one is ready. It is asked for while the page is drawn, so the new look reaches the UI loop through the kit.
+// idleLook builds and caches the resting preview look for a ready hatch off the UI loop.
 func (c *companion) idleLook() *look {
 	w := &c.hatch
 	if w.sheet == nil {
@@ -422,16 +407,16 @@ func (c *companion) idleLook() *look {
 	return w.idle
 }
 
-// boxWords has the words that the hatch box says in each state that shows the box, each one statement short enough for hatchBoxSay rows.
+// boxWords maps active hatch states to short status strings fitting within hatchBoxSay rows.
 var boxWords = map[string]string{
-	hatchDrawing:  "Drawing the looks.",
+	hatchDrawing:  "Drawing looks.",
 	hatchPicking:  "Pick a look in /hatch.",
-	hatchHatching: "Drawing the moves.",
-	hatchReady:    "Keep or discard it in /hatch.",
-	hatchStopped:  "Stopped. Continue it in /hatch.",
+	hatchHatching: "Drawing moves.",
+	hatchReady:    "Keep or discard in /hatch.",
+	hatchStopped:  "Stopped. Continue in /hatch.",
 }
 
-// progressOf returns the hatch's progress: looks drawn and asked for until a look is picked, then move rows drawn and in all.
+// progressOf returns completed and total counts for the current hatching phase.
 func progressOf(it *petv1.Hatching) (done, total int) {
 	if it.GetPicked() < 0 {
 		return len(it.GetDrawn()), max(int(it.GetLooks()), len(it.GetDrawn()))
@@ -439,10 +424,7 @@ func progressOf(it *petv1.Hatching) (done, total int) {
 	return int(it.GetDone()), int(it.GetTotal())
 }
 
-// hatchBox returns the box shown above the pet while a hatch runs or waits for the user: the hatch's newest look, one statement on what
-// it does or waits for, and its progress bar, a block apart each. Every block keeps fixed rows from the first step to the last, so the box
-// never changes size during the hatch. The plain style leaves the look out, because that style never draws pictures. It returns nil when
-// no hatch runs.
+// hatchBox renders the fixed-size status box displayed above the pet widget during a hatch.
 func (c *companion) hatchBox(t theme.Theme) []string {
 	it := c.hatch.it
 	if it == nil || ended(it) {
@@ -476,11 +458,10 @@ func (c *companion) hatchBox(t theme.Theme) []string {
 	return rows
 }
 
-// barLeast is the narrowest progress bar that is drawn beside its count.
+// barLeast is the minimum bar width shown alongside the numeric progress count.
 const barLeast = 4
 
-// bar returns a progress bar width columns wide in the theme's bar glyphs, its count render.ColumnGap columns after it. A width too narrow
-// for a bar of barLeast columns beside its count shows the bar alone.
+// bar renders a progress bar of width columns with an optional numeric count.
 func bar(done, total, width int, t theme.Theme) string {
 	done = min(max(done, 0), total)
 	label := strings.Repeat(" ", render.ColumnGap) + strconv.Itoa(done) + " of " + strconv.Itoa(total)
@@ -493,29 +474,29 @@ func bar(done, total, width int, t theme.Theme) string {
 	return render.Good(strings.Repeat(full, filled), t) + render.Dim(strings.Repeat(empty, cells-filled)+label, t)
 }
 
-// statusOf returns one statement on the hatch for a toast: what it does or waits for, or why it failed, and the pictures drawn.
+// statusOf formats a summary sentence for a hatch toast.
 func statusOf(it *petv1.Hatching) string {
 	title := it.GetTitle()
 	done, total := progressOf(it)
 	var said string
 	switch it.GetState() {
 	case hatchDrawing:
-		said = fmt.Sprintf("Drawing the looks for %s: %d of %d.", title, done, total)
+		said = fmt.Sprintf("Drawing looks for %s: %d of %d.", title, done, total)
 	case hatchPicking:
-		said = "The looks for " + title + " are ready. Pick a look in /hatch."
+		said = "Looks for " + title + " are ready. Select a look in /hatch."
 	case hatchHatching:
-		said = fmt.Sprintf("Drawing the moves for %s: %d of %d.", title, done, total)
+		said = fmt.Sprintf("Drawing moves for %s: %d of %d.", title, done, total)
 	case hatchReady:
 		said = title + " hatched. Keep or discard it in /hatch."
 	case hatchStopped:
-		said = "Hatching " + title + " stopped because icebath closed. Continue it in /hatch."
+		said = "Hatching " + title + " stopped when icebath closed. Continue it in /hatch."
 	case hatchFailed:
 		said = "Hatching " + title + " failed: " + strs.Full(it.GetError())
 	}
 	return said + " " + strs.Count(int(it.GetImages()), "picture") + " drawn."
 }
 
-// hatchStatus reports the running hatch in a toast, or that no hatch runs.
+// hatchStatus displays a toast with the latest hatch status.
 func (c *companion) hatchStatus(kit *tui.Kit) tea.Cmd {
 	return tui.Async(func() func() tea.Cmd {
 		listed, err := c.service.Hatches(kit.Env.Ctx, &petv1.HatchesRequest{})
@@ -532,7 +513,7 @@ func (c *companion) hatchStatus(kit *tui.Kit) tea.Cmd {
 	})
 }
 
-// stopHatch stops the running hatch, or discards the pet it made or a failed hatch, and reports the result in a toast.
+// stopHatch cancels the active hatch or discards a finished or failed hatch.
 func (c *companion) stopHatch(kit *tui.Kit) tea.Cmd {
 	ctx := kit.Env.Ctx
 	return tui.Async(func() func() tea.Cmd {
@@ -561,10 +542,7 @@ func (c *companion) stopHatch(kit *tui.Kit) tea.Cmd {
 	})
 }
 
-// hatchPage is one window's Hatch page: the followed hatch, its first looks to pick from, the pet it made, and the form that describes a
-// new pet. listed is set once the hatches were read, id is the hatch shown last, and at is the highlighted look among those drawn. frame
-// is the hatched pet's frame and gen the page clock's generation, which moves when the page closes. note is the hub's progress note
-// number, zero while no note shows.
+// hatchPage manages the /hatch page state, preview navigation, and new-hatch form.
 type hatchPage struct {
 	c      *companion
 	kit    *tui.Kit
@@ -578,7 +556,7 @@ type hatchPage struct {
 	note   int
 }
 
-// hatchAsk has the new hatch form's starting values: the hatch's cost, and the settings' style, first looks and looking poses.
+// hatchAsk stores initial form defaults and the cost quote for a new hatch.
 type hatchAsk struct {
 	quote   *petv1.QuoteResponse
 	style   string
@@ -586,9 +564,7 @@ type hatchAsk struct {
 	looking bool
 }
 
-// open opens the page, reads the hatches and follows the newest. It then opens the new hatch form when the arguments describe a pet or no
-// hatch runs. A description given while a hatch runs does not open the form, because a profile hatches one pet at a time, and a toast
-// explains this instead.
+// open opens the Hatch page, loads hatches, and opens the new-hatch form if no hatch is active.
 func (p *hatchPage) open(description string) tea.Cmd {
 	c := p.c
 	p.page = cards.NewPage(p.kit.Env, cards.PageSpec{
@@ -635,8 +611,7 @@ func (p *hatchPage) open(description string) tea.Cmd {
 	}))
 }
 
-// follow shows the running hatch's progress beside the spinner in the hub's foot, and clears its own note once the hatch waits for the
-// user or ended. A note for other work started in the meantime stays.
+// follow updates the hub footer spinner with active hatch progress and clears its note on completion.
 func (p *hatchPage) follow() {
 	if p.hub == nil {
 		return
@@ -656,12 +631,12 @@ func (p *hatchPage) follow() {
 	}
 }
 
-// busy returns the toast that refuses a new hatch while the hatch runs or waits for the user.
+// busy shows a toast refusing a new hatch while another hatch is active.
 func (p *hatchPage) busy(it *petv1.Hatching) tea.Cmd {
 	return p.kit.WM.Toast(it.GetTitle()+" is still hatching. Finish or discard it first.", wm.Warn, wm.DefaultToastTTL)
 }
 
-// renew opens the new hatch form when no hatch runs, and otherwise says why it can't.
+// renew opens the new-hatch form if no hatch is currently active.
 func (p *hatchPage) renew() tea.Cmd {
 	if it := p.c.hatch.it; it != nil && !ended(it) {
 		return p.busy(it)
@@ -669,8 +644,7 @@ func (p *hatchPage) renew() tea.Cmd {
 	return p.describe("")
 }
 
-// describe reads the hatch's cost and the settings' defaults, then opens the new hatch form with the cost in it. When the profile can't
-// hatch, a toast says why instead.
+// describe fetches the cost quote and defaults, then opens the new-hatch form.
 func (p *hatchPage) describe(description string) tea.Cmd {
 	c, ctx := p.c, p.kit.Env.Ctx
 	p.hub.Busy("Reading the hatch cost...")
@@ -692,9 +666,7 @@ func (p *hatchPage) describe(description string) tea.Cmd {
 	})
 }
 
-// form returns the new hatch form: the pet's description, its title, the style, the first looks with each choice's picture count and the
-// looking poses, with a static note on the image service and its price under them. Turning the looking poses on or off updates the
-// choices' picture counts in place, so no row moves.
+// form constructs the new-hatch form and updates picture counts dynamically when Looking poses changes.
 func (p *hatchPage) form(description string, ask hatchAsk) *cards.Form {
 	styles := make([]cards.Choice, 0, len(petconfig.Styles))
 	for _, option := range petconfig.Styles {
@@ -735,8 +707,7 @@ func (p *hatchPage) form(description string, ask hatchAsk) *cards.Form {
 	})
 }
 
-// cost returns the hatch's cost in words, the same for every choice in the form: the service and model that draw it and the service's
-// price for one picture. The first looks' choices give each choice's picture count.
+// cost formats the image service, model, and per-picture price note for the form.
 func cost(quote *petv1.QuoteResponse) string {
 	drawn := "Drawn by " + quote.GetTitle()
 	if model := quote.GetModel(); model != "" {
@@ -745,11 +716,10 @@ func cost(quote *petv1.QuoteResponse) string {
 	if listed := quote.GetPrice(); listed != "" {
 		return drawn + ", " + listed + " per picture."
 	}
-	return drawn + ". The service does not list a price."
+	return drawn + ". No price listed."
 }
 
-// start starts the hatch that the form describes. Once the service took it, the form closes, a toast says the hatch started and the
-// terminal follows it. A refusal leaves the form open with its values and says why in a toast.
+// start submits the hatch form to start a new hatch in the background.
 func (p *hatchPage) start(f *cards.Form, values map[string]string) tea.Cmd {
 	c, ctx := p.c, p.kit.Env.Ctx
 	looks, _ := strconv.Atoi(values["looks"])
@@ -773,10 +743,7 @@ func (p *hatchPage) start(f *cards.Form, values map[string]string) tea.Cmd {
 	})
 }
 
-// lines returns the page's lines: the hatch's title, description and how it is drawn, which stay the same for the whole hatch, then one
-// statement on its state with the pictures drawn so far, then its looks, the look picked or the hatched pet, a block apart each. Progress
-// shows in the hub's foot, so no line above the pictures moves while they are drawn, and the pictures keep fixed blocks of cells. The page
-// is blank while the first read's spinner turns in the foot.
+// lines builds the Hatch page content with fixed-size preview grids and progress footer.
 func (p *hatchPage) lines(w int) []string {
 	t := p.kit.Env.Theme
 	it := p.c.hatch.it
@@ -815,8 +782,7 @@ func (p *hatchPage) lines(w int) []string {
 	return lines
 }
 
-// madeBy returns how the hatch draws its pet, which stays the same for the whole hatch: the image service, its model, the style and the
-// looking poses.
+// madeBy formats the image service, model, style, and looking-poses summary.
 func madeBy(it *petv1.Hatching) string {
 	said := "Drawn by " + it.GetService()
 	if model := it.GetModel(); model != "" {
@@ -833,7 +799,7 @@ func madeBy(it *petv1.Hatching) string {
 	return said + "."
 }
 
-// spent returns the pictures that the hatch drew so far, with the service's price when it lists one.
+// spent formats the generated image count and price summary.
 func spent(it *petv1.Hatching) string {
 	said := strs.Count(int(it.GetImages()), "picture") + " drawn."
 	if price := it.GetPrice(); price != "" {
@@ -842,7 +808,7 @@ func spent(it *petv1.Hatching) string {
 	return said
 }
 
-// stateLine returns one statement on the hatch's state for the Hatch page: what it does, what it waits for, or how it ended.
+// stateLine formats the single-line status message for the Hatch page.
 func stateLine(it *petv1.Hatching, t theme.Theme) string {
 	switch it.GetState() {
 	case hatchDrawing:
@@ -854,7 +820,7 @@ func stateLine(it *petv1.Hatching, t theme.Theme) string {
 	case hatchReady:
 		return "Hatched. Keep the pet or discard it."
 	case hatchStopped:
-		return render.Warm("The hatch stopped because icebath closed. Continue it to finish.", t)
+		return render.Warm("Hatching stopped when icebath closed. Continue to finish.", t)
 	case hatchFailed:
 		return render.Bad(strs.Full(it.GetError()), t)
 	case hatchCancelled:
@@ -867,17 +833,13 @@ func stateLine(it *petv1.Hatching, t theme.Theme) string {
 	return ""
 }
 
-// lookCols returns one look's columns on the page and whether the looks are drawn: a look takes pageLookCols columns, fewer in a
-// narrow page, and shows only its label in a page too narrow for a pageLookLeast column look or when pictures are not drawn.
+// lookCols returns the column width per preview slot and whether preview images should be drawn.
 func (p *hatchPage) lookCols(w int, t theme.Theme) (int, bool) {
 	cols := max(min(pageLookCols, w), 1)
 	return cols, cols >= pageLookLeast && p.c.pictured(t)
 }
 
-// looks returns a slot for every first look asked for, render.ColumnGap columns apart and as many to a line as the width fits: each look
-// in a fixed block of cells, blank until it is drawn and read, with its label space.Gap rows under it, the highlighted look's label marked.
-// Every slot keeps its size from the first look to the last, so nothing moves as looks arrive. Each line of looks is a block apart from
-// the next.
+// looks renders the fixed-size grid of candidate look slots and their labels.
 func (p *hatchPage) looks(w int, t theme.Theme) []string {
 	it := p.c.hatch.it
 	drawn := it.GetDrawn()
@@ -926,8 +888,7 @@ func (p *hatchPage) looks(w int, t theme.Theme) []string {
 	return out
 }
 
-// lookLabel returns a look's label centred in cols columns. The highlighted look's label starts with its mark, and every other label leaves
-// that room blank, so the labels line up.
+// lookLabel centers label within cols, reserving leading space for the selection marker.
 func lookLabel(label string, cols int, highlighted bool, t theme.Theme) string {
 	pad := max(cols-ansi.StringWidth(label)-space.Lead, 0)
 	if highlighted {
@@ -938,7 +899,7 @@ func lookLabel(label string, cols int, highlighted bool, t theme.Theme) string {
 	return strings.Repeat(" ", pad/2) + label + strings.Repeat(" ", pad-pad/2)
 }
 
-// picked returns the picked look, the source of the moves, in its fixed block of cells with its label under it.
+// picked renders the selected look preview and its label.
 func (p *hatchPage) picked(w int, t theme.Theme) []string {
 	at := int(p.c.hatch.it.GetPicked())
 	cols, pictured := p.lookCols(w, t)
@@ -949,9 +910,7 @@ func (p *hatchPage) picked(w int, t theme.Theme) []string {
 	return append(out, lookLabel(fmt.Sprintf("Look %d", at+1), cols, false, t))
 }
 
-// ready returns the hatched pet's resting moves in the middle of the width, drawn like the pet beside the windows in its look's block
-// of cells, narrowed to the width when the page is narrower. It returns nothing while the look is made, when pictures are not drawn,
-// and in a page too narrow for a pageLookLeast column picture.
+// ready renders the animated idle preview centered within the page width.
 func (p *hatchPage) ready(w int, t theme.Theme) []string {
 	if !p.c.pictured(t) || w < pageLookLeast {
 		return nil
@@ -969,9 +928,7 @@ func (p *hatchPage) ready(w int, t theme.Theme) []string {
 	return block
 }
 
-// tick is one page clock beat, which moves the hatched pet on one frame once the hatch is ready and its look is made. The page is drawn
-// again only when a text-block frame changed its rows, so a kitty or positional look's frame costs only the picture's own bytes.
-// A page out of view, or without a pet to move, beats slower and costs nothing. The clock stops once the page closes.
+// tick advances the ready-hatched pet animation frame when visible, redrawing only when text-block rows changed.
 func (p *hatchPage) tick(gen int) tea.Cmd {
 	if gen != p.gen {
 		return nil
@@ -989,8 +946,7 @@ func (p *hatchPage) tick(gen int) tea.Cmd {
 	return tea.Batch(p.kit.WM.Touch(p.hub), tui.After(p.kit.Env.Ctx, pet.Frame, next))
 }
 
-// inView reports whether the page's hub is on the screen: on the active workspace and neither behind a zoomed window nor a hidden tab, or
-// shown as an overlay.
+// inView reports whether the Hatch page is visible on the active workspace or as an overlay.
 func (p *hatchPage) inView() bool {
 	m := p.kit.WM
 	if m.ShowsOverlay(p.hub) {
@@ -999,7 +955,7 @@ func (p *hatchPage) inView() bool {
 	return m.WorkspaceOf(p.hub) == m.Active() && !m.Covered(p.hub)
 }
 
-// hints returns the buttons for the hatch's state.
+// hints returns context-sensitive key hints for the current hatch state.
 func (p *hatchPage) hints() []wm.Hint {
 	switch it := p.c.hatch.it; it.GetState() {
 	case hatchPicking:
@@ -1016,7 +972,7 @@ func (p *hatchPage) hints() []wm.Hint {
 	return []wm.Hint{{Action: "hatch.new", Label: "hatch"}}
 }
 
-// move moves the highlight among the looks drawn, around from the last to the first.
+// move shifts the look selection index cyclically.
 func (p *hatchPage) move(by int) tea.Cmd {
 	if n := len(p.c.hatch.it.GetDrawn()); n > 0 {
 		p.at = ((p.at+by)%n + n) % n
@@ -1024,7 +980,7 @@ func (p *hatchPage) move(by int) tea.Cmd {
 	return nil
 }
 
-// use hatches the highlighted look while the hatch waits for a pick, and keeps the pet once it hatched.
+// use triggers the primary action for the current hatch state (pick or keep).
 func (p *hatchPage) use() tea.Cmd {
 	switch p.c.hatch.it.GetState() {
 	case hatchPicking:
@@ -1035,8 +991,7 @@ func (p *hatchPage) use() tea.Cmd {
 	return nil
 }
 
-// call runs a hatch change on the service off the UI loop with its work in the hub's foot, then reports the outcome in a toast and
-// follows the changed hatch. A refusal is reported in a toast.
+// call executes a hatch RPC off the UI loop and updates the watched hatch state.
 func (p *hatchPage) call(busy, done string, change func(ctx context.Context, id string) (*petv1.HatchResponse, error)) tea.Cmd {
 	id, ctx := p.c.hatch.id, p.kit.Env.Ctx
 	p.hub.Busy(busy)
@@ -1048,7 +1003,7 @@ func (p *hatchPage) call(busy, done string, change func(ctx context.Context, id 
 	})
 }
 
-// pick draws the highlighted look's moves.
+// pick starts generating movement rows for the highlighted look.
 func (p *hatchPage) pick() tea.Cmd {
 	drawn := p.c.hatch.it.GetDrawn()
 	if len(drawn) == 0 {
@@ -1061,7 +1016,7 @@ func (p *hatchPage) pick() tea.Cmd {
 		})
 }
 
-// another draws one more look to choose from.
+// another requests one additional candidate look.
 func (p *hatchPage) another() tea.Cmd {
 	if p.c.hatch.it.GetState() != hatchPicking {
 		return nil
@@ -1071,7 +1026,7 @@ func (p *hatchPage) another() tea.Cmd {
 	})
 }
 
-// resume continues a hatch that stopped or failed from the pictures it saved.
+// resume resumes a stopped or failed hatch from saved intermediate images.
 func (p *hatchPage) resume() tea.Cmd {
 	if state := p.c.hatch.it.GetState(); state != hatchStopped && state != hatchFailed {
 		return nil
@@ -1082,7 +1037,7 @@ func (p *hatchPage) resume() tea.Cmd {
 		})
 }
 
-// discard stops the hatch being drawn, or discards a waiting or failed hatch or the pet it made, after the user confirms.
+// discard cancels an active hatch or discards a waiting or failed hatch after confirmation.
 func (p *hatchPage) discard() tea.Cmd {
 	it := p.c.hatch.it
 	if it == nil || ended(it) && it.GetState() != hatchFailed {
@@ -1102,8 +1057,7 @@ func (p *hatchPage) discard() tea.Cmd {
 	return nil
 }
 
-// keep keeps the hatched pet among the user's own pets under the title they give, and shows it beside the windows in every terminal on
-// the profile.
+// keep saves the hatched pet to the user's library and activates it across terminals.
 func (p *hatchPage) keep() tea.Cmd {
 	it := p.c.hatch.it
 	return p.kit.Ask(p.hub, "Keep "+it.GetTitle(), cards.Field{ID: "title", Label: "Title", Value: it.GetTitle(), Select: true}, "Keep",
@@ -1120,7 +1074,7 @@ func (p *hatchPage) keep() tea.Cmd {
 		})
 }
 
-// preview opens the stage on the hatched pet before it is kept.
+// preview opens the animation stage for a ready hatch before saving.
 func (p *hatchPage) preview() tea.Cmd {
 	it := p.c.hatch.it
 	if it.GetState() != hatchReady {

@@ -1,66 +1,64 @@
-// Package tokenizers counts and makes the tokens of a text exactly as a model's own tokenizer does, in Go: the Hugging Face tokenizer.json
-// pipeline of either version, the files a model snapshot ships instead (vocab.json with merges.txt, vocab.txt, SentencePiece models,
-// tiktoken rank files, tekken.json), and the tokenizer a GGUF model file carries
+// Package tokenizers encodes and decodes text using Hugging Face tokenizer.json pipelines, snapshot configs
+// (vocab.json/merges.txt, vocab.txt, SentencePiece, tiktoken, tekken.json), and GGUF embedded tokenizers.
 package tokenizers
 
-// What every tokenizer does, whichever family it is of
+// Tokenizer encodes text to token IDs, decodes IDs back to text, and exposes vocabulary metadata.
 type Tokenizer interface {
-	// Ids of a text with where each stands in it
+	// Encode tokenizes text and returns IDs with input byte offsets.
 	Encode(text string, opts Options) (*Encoding, error)
-	// Number of ids of a text, as Encode gives them
+	// Count returns the number of token IDs Encode would produce.
 	Count(text string, opts Options) (int, error)
-	// Text of ids, special tokens left out when skip is set
+	// Decode converts token IDs back to text, omitting special tokens when skip is true.
 	Decode(ids []int, skip bool) (string, error)
-	// Id of a token as the vocabulary writes it, added and special tokens among them
+	// ID returns the vocabulary ID for token, including added and special tokens.
 	ID(token string) (int, bool)
-	// Token of an id as the vocabulary writes it
+	// Token returns the vocabulary string for id.
 	Token(id int) (string, bool)
-	// Ids the tokenizer knows, one past the highest
+	// Size returns one past the highest token ID in the vocabulary.
 	Size() int
-	// Special tokens by role, such as bos, eos, unk and pad, as the tokenizer's files name them
+	// Roles returns special token strings keyed by role (bos, eos, unk, pad, etc.).
 	Roles() map[string]string
 }
 
-// Where counts of stretches of text are kept between calls, so a text that grows, such as a session's messages, is counted only where it changed
+// Memo caches token counts for text segments across incremental counting calls.
 type Memo interface {
 	Get(key string) (int, bool)
 	Put(key string, n int)
 }
 
-// A tokenizer that counts a text a stretch at a time: the tokens it cuts out of a text before anything else reads it make stretches
-// counted on their own, so a stretch counted before is taken from the memo
+// Stretcher counts tokens across independently memoized text segments separated by raw added tokens.
 type Stretcher interface {
-	// Number of ids of a text, as Count gives it
+	// Tally returns the token count for text, reusing cached segment counts from memo.
 	Tally(text string, opts Options, memo Memo) (int, error)
 }
 
-// How a text is encoded
+// Options controls special-token matching and sequence framing during Encode and Count.
 type Options struct {
-	// Special tokens written in the text are read as themselves, as a chat template's rendering is. Otherwise they are read as text
+	// Specials enables matching special tokens in input text; when false, they are tokenized as plain text.
 	Specials bool
-	// What the tokenizer puts around a sequence is added, such as a start token
+	// Frame adds post-processor framing tokens (such as BOS/EOS) around the encoded sequence.
 	Frame bool
 }
 
-// The ids of a text and what is known of each
+// Encoding stores token IDs and per-token metadata produced by Encode.
 type Encoding struct {
 	IDs []int
-	// Byte range of the text each id stands for. Empty at where a token the tokenizer added stands
+	// Offsets stores input byte [start, end] ranges per token, or empty spans at insertion points for added tokens.
 	Offsets [][2]int
-	// Whether each id is a special token: one the tokenizer added around the text, or a special token read in it
+	// Special reports whether each token is a special or added framing token.
 	Special []bool
-	// Sequence each id belongs to under a pair template, 0 for the first
+	// TypeIDs identifies the segment index for each token (0 for single sequences or the first sequence in a pair).
 	TypeIDs []int
-	// Whether each id is one the model attends to, 0 for padding. nil when nothing was padded
+	// Attention marks real tokens with 1 and padding tokens with 0, or is nil if unpadded.
 	Attention []int
-	// What truncation cut off, each part its own encoding
+	// Overflowing stores truncated segments when truncation is applied.
 	Overflowing []*Encoding
 }
 
-// Number of ids
+// Len returns the number of token IDs.
 func (e *Encoding) Len() int { return len(e.IDs) }
 
-// Byte length of the longest start of the text the first n ids stand for whole
+// Prefix returns the byte length of the longest input prefix fully covered by the first n tokens.
 func (e *Encoding) Prefix(n int) int {
 	end := 0
 	for i := 0; i < len(e.IDs) && i < n; i++ {
@@ -69,7 +67,7 @@ func (e *Encoding) Prefix(n int) int {
 	return end
 }
 
-// Byte offset where the last n ids of the text start
+// Suffix returns the starting byte offset of the last n tokens in an input of length bytes.
 func (e *Encoding) Suffix(n int, length int) int {
 	start := length
 	for i := len(e.IDs) - 1; i >= 0 && i >= len(e.IDs)-n; i-- {
@@ -80,7 +78,7 @@ func (e *Encoding) Suffix(n int, length int) int {
 	return start
 }
 
-// The encoding of a sequence of ids with nothing known of where they stand
+// plain wraps ids into an Encoding with zeroed offsets.
 func plain(ids []int, special []bool) *Encoding {
 	e := &Encoding{IDs: ids, Offsets: make([][2]int, len(ids)), Special: special, TypeIDs: make([]int, len(ids))}
 	if e.Special == nil {

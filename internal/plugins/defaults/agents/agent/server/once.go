@@ -9,22 +9,19 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/reach"
 )
 
-// A pick for the user's next reply alone that the reply running took up: its record, with what the session held before, and the
-// fallback state the session had, set aside while the pick's model is the one it runs on, so a fallback taken in that reply is never the
-// session's afterwards
+// onceTaken saves the session's prior route and failover state while a one-reply model override is active.
 type onceTaken struct {
 	kept     reach.Kept
 	failover *failover
 }
 
-// The pick for the user's next reply alone that the session keeps, false for none
+// onceOf returns the pending or active one-reply model override for r.
 func (a *Agent) onceOf(r *run) (reach.Kept, bool) {
 	return reach.Read(a.ownSettings(r).GetString(agentconfig.ModelOnce))
 }
 
-// The reply starts: one a user started takes up the pick for their next reply alone, the session holding its model, provider and
-// effort and its fallback state set aside until the reply ends. true then. A pick a reply took up that never ended, cut by a restart, is
-// undone first
+// takeOnce applies a pending one-reply override for a user turn, returning true if applied.
+// Leftover taken overrides from an interrupted turn are reverted first.
 func (a *Agent) takeOnce(ctx context.Context, r *run, personal bool) bool {
 	kept, ok := a.onceOf(r)
 	if !ok {
@@ -39,7 +36,7 @@ func (a *Agent) takeOnce(ctx context.Context, r *run, personal bool) bool {
 	}
 	_, was, _ := a.routeBy(r, a.ownSettings(r), a.viewing(r))
 	if err := a.restoreOwn(ctx, r, kept.Take(r.own(), agentconfig.ModelOnce)); err != nil {
-		log.Warn().Str("session", r.sessionID()).Err(err).Msg("The model picked for the next reply could not be taken up")
+		log.Warn().Str("session", r.sessionID()).Err(err).Msg("Failed to apply one-reply model override")
 		return false
 	}
 	a.noteSwitch(r, was, true)
@@ -51,8 +48,7 @@ func (a *Agent) takeOnce(ctx context.Context, r *run, personal bool) bool {
 	return true
 }
 
-// The reply that took the pick up ended, however it ended: the session holds what it held before again, its fallback state as it was, a
-// pick for a later reply made meanwhile waiting on. A reply that made no model call leaves the pick waiting for the next one
+// endOnce reverts the active one-reply override when the turn ends, keeping it for the next message if no model calls were made.
 func (a *Agent) endOnce(ctx context.Context, r *run) {
 	r.mu.Lock()
 	taken := r.once
@@ -64,20 +60,20 @@ func (a *Agent) endOnce(ctx context.Context, r *run) {
 	}
 }
 
-// Puts the session back as it was before a reply took the pick up, the user told. With again the pick waits for the next reply once more
+// undoOnce restores the session's prior model settings and failover state, re-arming the override if again is true.
 func (a *Agent) undoOnce(ctx context.Context, r *run, kept reach.Kept, stash *failover, again bool) {
 	picked := a.modelWords(r)
 	values := kept.Restore(agentconfig.ModelOnce)
 	switch later, ok := a.onceOf(r); {
 	case ok && !later.Taken:
-		// A pick for a later reply made while this one ran waits on
+		// Preserve a newer override queued while this turn ran.
 		values[agentconfig.ModelOnce] = later.String()
 	case again:
 		values[agentconfig.ModelOnce] = reach.Kept{Values: kept.Values}.String()
 	}
 	_, was, _ := a.routeBy(r, a.ownSettings(r), a.viewing(r))
 	if err := a.restoreOwn(context.WithoutCancel(ctx), r, values); err != nil {
-		log.Warn().Str("session", r.sessionID()).Err(err).Msg("The session's model could not be restored after the one-reply override")
+		log.Warn().Str("session", r.sessionID()).Err(err).Msg("Failed to restore session model after one-reply override")
 		return
 	}
 	r.mu.Lock()
@@ -91,7 +87,7 @@ func (a *Agent) undoOnce(ctx context.Context, r *run, kept reach.Kept, stash *fa
 	a.tell(r, "Model is back to "+a.modelWords(r)+" in this session, after one reply on "+picked+".")
 }
 
-// A session held again whose pick for one reply was taken up by a reply a restart cut: the session goes back to what it held before
+// uncut reverts any active one-reply override left behind after a process restart.
 func (a *Agent) uncut(ctx context.Context, r *run) {
 	if kept, ok := a.onceOf(r); ok && kept.Taken {
 		a.undoOnce(ctx, r, kept, nil, false)

@@ -21,22 +21,21 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Hook as a user adds it: the event it runs on, its command, the tools it is for, the seconds it may take and whether its failure blocks
+// Hook specifies a user-configured shell hook to add.
 type Hook struct {
 	Event, Command, Matcher string
 	Timeout                 int
 	Block                   bool
 }
 
-// Fields an entry of a hook may hold, and those of a webhook
+// Valid config field keys for shell hooks and outbound webhooks.
 var (
 	hookFields    = []string{shellconfig.Command, shellconfig.Matcher, shellconfig.Timeout, shellconfig.Block}
 	webhookFields = []string{shellconfig.URL, shellconfig.Posted, shellconfig.Name, shellconfig.Matcher, shellconfig.Timeout, shellconfig.Secret,
 		shellconfig.SecretEnv}
 )
 
-// State of a hook in the words every page and command shows: allowed by you or by Run without asking, allowed but its script changed since,
-// or not allowed
+// State returns the display label for the hook approval and drift state.
 func (v View) State(acceptAll bool) string {
 	switch {
 	case v.Allowed && v.Drift == 1:
@@ -47,7 +46,7 @@ func (v View) State(acceptAll bool) string {
 	return "Not allowed"
 }
 
-// State of a webhook in the words every page and command shows
+// State returns the display label for the webhook signing status.
 func (t *Target) State() string {
 	if t.Secret != "" {
 		return "Signed"
@@ -55,24 +54,23 @@ func (t *Target) State() string {
 	return "Not signed"
 }
 
-// The event as a user reads it
+// title returns the display title for a hook event.
 func title(event string) string { return shellconfig.PointOf(event).Title }
 
-// Hooks of the event as the settings write them, every ${NAME} in its place, a copy that can be changed: what a change of one of them
-// starts from, so nothing written as a reference is written back as the value of its variable
+// hooksOf returns a cloned slice of raw configured hook entries for event, preserving ${NAME} placeholders.
 func hooksOf(cfg *config.Config, event string) []any {
 	block, _ := cfg.Written(shellconfig.Events).(map[string]any)
 	list, _ := block[event].([]any)
 	return slices.Clone(list)
 }
 
-// Command a hook written so runs, as it is read for use, each ${NAME} in it the variable it names
+// running expands env variable references in command and trims surrounding whitespace.
 func running(cfg *config.Config, command string) string {
 	text, _ := cfg.Expanded(strings.TrimSpace(command)).(string)
 	return strings.TrimSpace(text)
 }
 
-// Place of the hook that runs the command in the list, -1 for none
+// placeOf returns the index of the entry matching command in list, or -1 if absent.
 func placeOf(list []any, command string) int {
 	return slices.IndexFunc(list, func(item any) bool {
 		entry, _ := item.(map[string]any)
@@ -81,10 +79,8 @@ func placeOf(list []any, command string) int {
 	})
 }
 
-// Command of a hook as the settings write it, for one a user names: the hook of the event written with that very text, otherwise the one
-// written so once a leading ~ is the home folder, which a shell makes of it before a command of icebath reads it, otherwise the one that
-// runs that text once each ${NAME} in it is the variable it names, as a shell hands on a command it read with them. With no event every
-// event is looked in, then the commands of the hooks that were allowed. The text itself when no hook is written so or runs it
+// Stored resolves a user-supplied hook command to its raw configured string by matching raw text, tilde-expanded paths, or env-expanded
+// commands, falling back to the input command if no configured or allowlisted match exists.
 func (r *Registrant) Stored(cfg *config.Config, event, command string) string {
 	command = strings.TrimSpace(command)
 	var specs []Spec
@@ -119,7 +115,7 @@ func (r *Registrant) Stored(cfg *config.Config, event, command string) string {
 	return command
 }
 
-// Entry of a hook as the settings keep it, its fields left out where they hold their defaults
+// entry converts h into a config map, omitting fields that equal their default values.
 func (h Hook) entry() map[string]any {
 	entry := map[string]any{shellconfig.Command: strings.TrimSpace(h.Command)}
 	if matcher := strings.TrimSpace(h.Matcher); matcher != "" {
@@ -134,13 +130,12 @@ func (h Hook) entry() map[string]any {
 	return entry
 }
 
-// Adds a hook to the end of its event's list, its command kept as the user writes it, allowed at once when the user who adds it says
-// so. What was done, in a sentence or two
+// AddHook appends a shell hook to event, optionally recording immediate approval, and returns a status summary.
 func (r *Registrant) AddHook(cfg *config.Config, h Hook, allow bool) (string, error) {
 	h.Command = strings.TrimSpace(h.Command)
 	list := hooksOf(cfg, h.Event)
 	if placeOf(list, h.Command) >= 0 {
-		return "", &Refusal{Message: "There is a hook running " + h.Command + " on " + title(h.Event) + " already."}
+		return "", &Refusal{Message: "A hook running " + h.Command + " already exists on " + title(h.Event) + "."}
 	}
 	if err := r.keepEvent(cfg, h.Event, append(list, h.entry())); err != nil {
 		return "", err
@@ -152,24 +147,24 @@ func (r *Registrant) AddHook(cfg *config.Config, h Hook, allow bool) (string, er
 			return "", err
 		}
 	case !cfg.GetBool(shellconfig.AutoAccept):
-		said += " It runs once you allow it."
+		said += " It will run once you approve it."
 	}
 	return said, nil
 }
 
-// Changes fields of one hook, named by its command as the settings write it, a field given nil going back to its default. Every other hook
-// and field stays as written. A hook given another command keeps the consent it had. What was done, in a sentence or more
+// EditHook updates specific fields on the matching hook while preserving existing comments, placeholders, and approval state across command
+// renames. Setting a field to nil resets it to its default.
 func (r *Registrant) EditHook(cfg *config.Config, event, command string, fields map[string]any) (string, error) {
 	list := hooksOf(cfg, event)
 	at := placeOf(list, command)
 	if at < 0 {
-		return "", &Refusal{Message: "There is no hook " + command + " on " + title(event) + "."}
+		return "", &Refusal{Message: "Hook " + command + " was not found on " + title(event) + "."}
 	}
 	old, _ := list[at].(map[string]any)
 	entry := maps.Clone(old)
 	for field, value := range fields {
 		if !slices.Contains(hookFields, field) {
-			return "", &Refusal{Message: "A hook has no setting called " + field + "."}
+			return "", &Refusal{Message: "Unknown hook setting " + field + "."}
 		}
 		if text, ok := value.(string); ok && field != shellconfig.Command {
 			value = strings.TrimSpace(text)
@@ -180,7 +175,7 @@ func (r *Registrant) EditHook(cfg *config.Config, event, command string, fields 
 		}
 		entry[field] = value
 	}
-	// The command is written again only when it is changed, so one written with spaces around it stays as it is
+	// Only rewrite the command field when modified so existing whitespace is preserved.
 	to := command
 	if _, changed := fields[shellconfig.Command]; changed {
 		to, _ = entry[shellconfig.Command].(string)
@@ -188,13 +183,13 @@ func (r *Registrant) EditHook(cfg *config.Config, event, command string, fields 
 		entry[shellconfig.Command] = to
 	}
 	if to != command && placeOf(list, to) >= 0 {
-		return "", &Refusal{Message: "There is a hook running " + to + " on " + title(event) + " already."}
+		return "", &Refusal{Message: "A hook running " + to + " already exists on " + title(event) + "."}
 	}
 	list[at] = entry
 	if err := r.keepEvent(cfg, event, list); err != nil {
 		return "", err
 	}
-	// The consent given to the hook as it was goes to the hook as it is now
+	// Carry existing approval over when the command changes.
 	if was, now := consentOf(command, running(cfg, command)), consentOf(to, running(cfg, to)); now != was {
 		allowed, _ := r.allowed(cfg)
 		if allowed[pair{event, was}] {
@@ -209,7 +204,7 @@ func (r *Registrant) EditHook(cfg *config.Config, event, command string, fields 
 	return edited(event, command, to, fields), nil
 }
 
-// edited lists the hook fields that a change set.
+// edited summarizes which hook fields were modified.
 func edited(event, command, to string, fields map[string]any) string {
 	var changed []string
 	for _, field := range hookFields {
@@ -218,12 +213,12 @@ func edited(event, command, to string, fields map[string]any) string {
 		}
 	}
 	if len(changed) == 0 {
-		return "Nothing about " + to + " on " + title(event) + " changed."
+		return "No changes made to " + to + " on " + title(event) + "."
 	}
-	return "Changed " + strs.And(changed) + " of " + to + " on " + title(event) + "."
+	return "Updated " + strs.And(changed) + " for " + to + " on " + title(event) + "."
 }
 
-// Tools a pattern names, as a user reads them: the names it holds joined, or the pattern itself when it is more than names
+// ToolWords formats a pipe-delimited tool matcher into a readable list when it contains only plain tool names.
 func ToolWords(pattern string) string {
 	parts := strings.Split(pattern, "|")
 	for _, part := range parts {
@@ -234,10 +229,10 @@ func ToolWords(pattern string) string {
 	return strs.And(parts)
 }
 
-// Name of one tool, as a pattern that names tools one by one holds it
+// plainName matches literal tool identifiers with no regex metacharacters.
 var plainName = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
-// Takes every hook the settings write with the command out of the event's list, and the consent given to what it runs. How many went
+// Remove deletes hooks matching command from event along with their allowlist approvals, returning the count removed.
 func (r *Registrant) Remove(cfg *config.Config, event, command string) (int, error) {
 	list := hooksOf(cfg, event)
 	kept := slices.DeleteFunc(slices.Clone(list), func(item any) bool { return placeOf([]any{item}, command) == 0 })
@@ -255,7 +250,7 @@ func (r *Registrant) Remove(cfg *config.Config, event, command string) (int, err
 	return removed, r.forgetPair(cfg, event, consentOf(command, running(cfg, command)))
 }
 
-// Takes the consent given to the hook of the event of the command, as a pair holds it, off the allowlist
+// forgetPair removes the allowlist entry matching event and command.
 func (r *Registrant) forgetPair(cfg *config.Config, event, command string) error {
 	return r.update(cfg, func(doc map[string]any) {
 		list, _ := doc["approvals"].([]any)
@@ -263,40 +258,38 @@ func (r *Registrant) forgetPair(cfg *config.Config, event, command string) error
 	})
 }
 
-// Why an entry of a hook can't be kept, nil when it can: an event no shell hook runs on, a field no hook has, no command, tools on an event
-// that is not about a tool, a pattern that can't be read, a time limit out of bounds, or blocking on an event that can't be blocked. The
-// entry comes as the settings write it, judged by what it reads as once each ${NAME} in it is the variable it names, and named as written
+// checkHook validates a raw configured hook entry after expanding variables, while keeping unexpanded text in error messages.
 func checkHook(cfg *config.Config, event string, raw any) error {
 	point, known := hooks.PointOf(event)
 	if !known || point.NoShell {
-		return &Refusal{Message: "icebath has no hook event “" + event + "”."}
+		return &Refusal{Message: fmt.Sprintf("Unknown hook event %q.", event)}
 	}
 	entry, ok := raw.(map[string]any)
 	if !ok {
-		return &Refusal{Message: "A hook is a set of named values, such as {command: ~/hooks/check.sh}."}
+		return &Refusal{Message: "Hook must be a map of named fields, such as {command: ~/hooks/check.sh}."}
 	}
 	for field := range entry {
 		if !slices.Contains(hookFields, field) {
-			return &Refusal{Message: "A hook has no setting called " + field + "."}
+			return &Refusal{Message: "Unknown hook setting " + field + "."}
 		}
 	}
 	used, _ := cfg.Expanded(entry).(map[string]any)
 	if command, _ := used[shellconfig.Command].(string); strings.TrimSpace(command) == "" {
-		return &Refusal{Message: "A hook needs a command, such as ~/hooks/check.sh."}
+		return &Refusal{Message: "Hook requires a command, such as ~/hooks/check.sh."}
 	}
 	elsewhere := "Only " + title(hooks.PreToolCall) + " and " + title(hooks.PostToolCall) + " hooks can set Tools. This hook runs on " +
 		title(event) + "."
 	if err := checkMatcher(entry[shellconfig.Matcher], used[shellconfig.Matcher], point.Tool, elsewhere); err != nil {
 		return err
 	}
-	if err := checkTimeout(used[shellconfig.Timeout], shellconfig.MaxHookTimeout, "A hook"); err != nil {
+	if err := checkTimeout(used[shellconfig.Timeout], shellconfig.MaxHookTimeout, "Hook"); err != nil {
 		return err
 	}
 	if value, given := used[shellconfig.Block]; given && value != nil {
 		on, ok := value.(bool)
 		switch {
 		case !ok:
-			return &Refusal{Message: "Block takes on or off."}
+			return &Refusal{Message: "Block must be true or false."}
 		case on && !point.Blocking:
 			return &Refusal{Message: "Only " + title(hooks.PreToolCall) + " hooks can block tool calls. This hook runs on " + title(event) + "."}
 		}
@@ -304,8 +297,7 @@ func checkHook(cfg *config.Config, event string, raw any) error {
 	return nil
 }
 
-// Why a pattern of tools can't be kept, nil when it can: not text, given where no event is about a tool, or not a pattern. The value is the
-// pattern as it is read for use, and written the pattern as the settings write it, which a refusal names
+// checkMatcher validates an expanded tool matcher pattern, reporting written on syntax errors.
 func checkMatcher(written, value any, tools bool, elsewhere string) error {
 	if value == nil {
 		return nil
@@ -321,31 +313,29 @@ func checkMatcher(written, value any, tools bool, elsewhere string) error {
 	}
 	if _, err := regexp2.Compile(`\A(?:`+strings.TrimSpace(text)+`)\z`, regexp2.None); err != nil {
 		shown, _ := written.(string)
-		return &Refusal{Message: "“" + shown + "” is not a pattern of tool names. Write names joined by |, such as terminal|write_file."}
+		return &Refusal{Message: fmt.Sprintf("%q is not a valid tool pattern. Join names with |, such as terminal|write_file.", shown)}
 	}
 	return nil
 }
 
-// Why a time limit in seconds can't be kept, nil when it can
+// checkTimeout validates that a timeout value is an integer between 1 and most seconds.
 func checkTimeout(value any, most int, what string) error {
 	if value == nil {
 		return nil
 	}
 	if n, whole := config.Whole(value); !whole || n < 1 || n > most {
-		return &Refusal{Message: what + " may take from 1 second to " + strs.Span(time.Duration(most)*time.Second) + "."}
+		return &Refusal{Message: what + " timeout must be between 1 second and " + strs.Span(time.Duration(most)*time.Second) + "."}
 	}
 	return nil
 }
 
-// Why the hooks of an event can't be kept, nil when they can: an event no shell hook runs on, even with no hooks, or hooks that don't each
-// check out or two of which run the same command. They come as the settings write them, each judged by what it reads as and named as
-// written
+// checkList validates all raw hook entries configured for event, including duplicate expanded commands.
 func checkList(cfg *config.Config, event string, value any) error {
 	if value == nil {
 		return nil
 	}
 	if point, known := hooks.PointOf(event); !known || point.NoShell {
-		return &Refusal{Message: "icebath has no hook event “" + event + "”."}
+		return &Refusal{Message: fmt.Sprintf("Unknown hook event %q.", event)}
 	}
 	list, ok := value.([]any)
 	if !ok {
@@ -360,15 +350,14 @@ func checkList(cfg *config.Config, event string, value any) error {
 		command, _ := entry[shellconfig.Command].(string)
 		runs := running(cfg, command)
 		if seen[runs] {
-			return &Refusal{Message: "There is a hook running " + strings.TrimSpace(command) + " on " + title(event) + " already."}
+			return &Refusal{Message: "A hook running " + strings.TrimSpace(command) + " already exists on " + title(event) + "."}
 		}
 		seen[runs] = true
 	}
 	return nil
 }
 
-// Keeps the hooks of an event as the settings write them once they check out, none taking the event out: what adding, changing and
-// removing a hook end in, and every write of the setting a user asks for
+// keepEvent validates and writes list to the config entry for event, removing the key if empty.
 func (r *Registrant) keepEvent(cfg *config.Config, event string, list []any) error {
 	if err := checkList(cfg, event, list); err != nil {
 		return err
@@ -380,20 +369,19 @@ func (r *Registrant) keepEvent(cfg *config.Config, event string, list []any) err
 	return cfg.Set(shellconfig.Events+"."+event, value)
 }
 
-// Event and the path inside its list of a key under the events setting, both empty for the whole setting. The key comes as the settings
-// keep it: the setting spelled as declared, the event as written
+// eventAt splits a setting key under shellconfig.Events into its event name and nested subpath.
 func eventAt(key string) (event, path string) {
 	rest := strings.TrimPrefix(strings.TrimPrefix(key, shellconfig.Events), ".")
 	event, path, _ = strings.Cut(rest, ".")
 	return event, path
 }
 
-// Why a write of a key under the events setting would be refused, nil when it would be kept
+// checkEvents validates a config write under shellconfig.Events.
 func (r *Registrant) checkEvents(cfg *config.Config, key string, value any) error {
 	event, path := eventAt(key)
 	switch {
 	case path != "":
-		return &Refusal{Message: "A hook is changed as a whole, with the list of its event."}
+		return &Refusal{Message: "Update hooks by setting the full event list."}
 	case event != "":
 		return checkList(cfg, event, value)
 	case value == nil:
@@ -401,7 +389,7 @@ func (r *Registrant) checkEvents(cfg *config.Config, key string, value any) erro
 	}
 	table, ok := value.(map[string]any)
 	if !ok {
-		return &Refusal{Message: "Hooks are kept by event, each event with a list of hooks."}
+		return &Refusal{Message: "Hooks must be grouped by event, each mapping to a list of hooks."}
 	}
 	for name, list := range table {
 		if err := checkList(cfg, name, list); err != nil {
@@ -411,7 +399,7 @@ func (r *Registrant) checkEvents(cfg *config.Config, key string, value any) erro
 	return nil
 }
 
-// Makes a write a user asked for of a key under the events setting through the function of what it changes
+// writeEvents validates and applies a config write under shellconfig.Events.
 func (r *Registrant) writeEvents(cfg *config.Config, key string, value any) (bool, error) {
 	if err := r.checkEvents(cfg, key, value); err != nil {
 		return true, err
@@ -423,7 +411,7 @@ func (r *Registrant) writeEvents(cfg *config.Config, key string, value any) (boo
 	return true, cfg.Set(shellconfig.Events, value)
 }
 
-// Entry of a webhook as the settings write it, every ${NAME} in its place, a copy that can be changed. nil for none
+// webhookEntry returns a mutable copy of the raw configured webhook map for key, or nil if missing.
 func webhookEntry(cfg *config.Config, key string) map[string]any {
 	table, _ := cfg.Written(shellconfig.Outbound).(map[string]any)
 	entry, ok := table[key].(map[string]any)
@@ -433,8 +421,7 @@ func webhookEntry(cfg *config.Config, key string) map[string]any {
 	return maps.Clone(entry)
 }
 
-// Key a new webhook to the address is kept under: the host of the address as the user writes it, in words a key holds, a number after it
-// when another has it
+// webhookKey derives a unique config key from the hostname of address.
 func webhookKey(cfg *config.Config, address string) string {
 	base := "webhook"
 	if parsed, err := url.Parse(address); err == nil && parsed.Hostname() != "" {
@@ -451,10 +438,10 @@ func webhookKey(cfg *config.Config, address string) string {
 	return key
 }
 
-// Runs of what a key never holds
+// nonName matches characters disallowed in generated webhook keys.
 var nonName = regexp.MustCompile(`[^a-z0-9_-]+`)
 
-// Items of a list value as values of a list the settings keep
+// items normalizes []any or []string config values into []any.
 func items(value any) []any {
 	switch list := value.(type) {
 	case []any:
@@ -469,7 +456,7 @@ func items(value any) []any {
 	return nil
 }
 
-// Adds a webhook that posts the events to the address. The key it is kept under, and what was done in a sentence
+// AddWebhook validates and stores a new outbound webhook, returning its generated key and status message.
 func (r *Registrant) AddWebhook(cfg *config.Config, address string, events []string) (string, string, error) {
 	address = strings.TrimSpace(address)
 	entry := map[string]any{shellconfig.URL: address, shellconfig.Posted: items(events)}
@@ -480,17 +467,17 @@ func (r *Registrant) AddWebhook(cfg *config.Config, address string, events []str
 	if err := cfg.SetNamed(shellconfig.Outbound, entry, key); err != nil {
 		return "", "", err
 	}
-	return key, "Added the webhook to " + address + ". It posts " + strs.Count(len(events), "event") + ".", nil
+	return key, "Added webhook for " + address + " (" + strs.Count(len(events), "event") + ").", nil
 }
 
-// Changes one field of a webhook by its own key, nil putting the default back, every other field as written. What was done, in a sentence
+// EditWebhook updates a single field on webhook key, resetting to default when value is nil or empty.
 func (r *Registrant) EditWebhook(cfg *config.Config, key, field string, value any) (string, error) {
 	entry := webhookEntry(cfg, key)
 	switch {
 	case entry == nil:
-		return "", &Refusal{Message: "There is no webhook " + key + "."}
+		return "", &Refusal{Message: "Webhook " + key + " was not found."}
 	case !slices.Contains(webhookFields, field):
-		return "", &Refusal{Message: "A webhook has no setting called " + field + "."}
+		return "", &Refusal{Message: "Unknown webhook setting " + field + "."}
 	}
 	if list := items(value); list != nil {
 		value = list
@@ -498,12 +485,12 @@ func (r *Registrant) EditWebhook(cfg *config.Config, key, field string, value an
 	if text, ok := value.(string); ok {
 		value = strings.TrimSpace(text)
 	}
-	// The mask a listing shows in the place of the secret stands for the secret as it is kept, so sent back it changes nothing
+	// Preserve existing secret when the UI echoes back the masked placeholder.
 	if field == shellconfig.Secret && value == config.Hidden {
 		address, _ := entry[shellconfig.URL].(string)
-		return "Nothing about the webhook to " + address + " changed.", nil
+		return "No changes made to webhook for " + address + ".", nil
 	}
-	// A time limit of 0 is the one a webhook has without one
+	// Treat a timeout of 0 as clearing the field to its default.
 	if n, whole := config.Whole(value); field == shellconfig.Timeout && whole && n == 0 {
 		value = nil
 	}
@@ -516,43 +503,42 @@ func (r *Registrant) EditWebhook(cfg *config.Config, key, field string, value an
 	if err := checkWebhook(cfg, entry); err != nil {
 		return "", err
 	}
-	// The key is one name whatever it holds: one a user wrote in the file may hold a dot
+	// Use SetNamed because user-defined webhook keys may contain dots.
 	if err := cfg.SetNamed(shellconfig.Outbound, value, key, field); err != nil {
 		return "", err
 	}
 	return webhookEdited(entry, field), nil
 }
 
-// webhookEdited returns the answer that names the webhook field a change set.
+// webhookEdited formats a status summary for a webhook field update.
 func webhookEdited(entry map[string]any, field string) string {
 	address, _ := entry[shellconfig.URL].(string)
-	said := "Changed " + shellconfig.WebhookTitle(field) + " of the webhook to " + address + "."
-	// A named variable's secret signs the posts in place of the one kept here
+	said := "Updated " + shellconfig.WebhookTitle(field) + " for webhook " + address + "."
+	// Remind the user when SecretEnv overrides an inline Secret.
 	if variable, _ := entry[shellconfig.SecretEnv].(string); field == shellconfig.Secret && variable != "" {
-		said += " Clear " + shellconfig.WebhookTitle(shellconfig.SecretEnv) + " to sign its posts with this secret."
+		said += " Clear " + shellconfig.WebhookTitle(shellconfig.SecretEnv) + " to sign posts with this secret."
 	}
 	return said
 }
 
-// Takes a webhook out of the settings. What was done, in a sentence
+// RemoveWebhook deletes webhook key from settings and returns a status message.
 func (r *Registrant) RemoveWebhook(cfg *config.Config, key string) (string, error) {
 	entry := webhookEntry(cfg, key)
 	if entry == nil {
-		return "", &Refusal{Message: "There is no webhook " + key + "."}
+		return "", &Refusal{Message: "Webhook " + key + " was not found."}
 	}
 	if err := cfg.SetNamed(shellconfig.Outbound, nil, key); err != nil {
 		return "", err
 	}
 	address, _ := entry[shellconfig.URL].(string)
-	return "Removed the webhook to " + address + ".", nil
+	return "Removed webhook for " + address + ".", nil
 }
 
-// Posts a sample of the webhook's first event to its address now, signed as its posts are: whether the address took it, the status it
-// answered with, and how it went in a sentence or two
+// TestWebhook sends a signed sample event to webhook key and returns success, HTTP status, and a summary message.
 func (r *Registrant) TestWebhook(ctx context.Context, cfg *config.Config, key string) (bool, int, string, error) {
 	target := r.Target(cfg, key)
 	if target == nil {
-		return false, 0, "", &Refusal{Message: "There is no webhook " + key + " that can post."}
+		return false, 0, "", &Refusal{Message: "Webhook " + key + " is missing or misconfigured."}
 	}
 	event := target.Events[0]
 	id := strs.Random(16)
@@ -563,37 +549,35 @@ func (r *Registrant) TestWebhook(ctx context.Context, cfg *config.Config, key st
 	status, _, err := r.outbound.send(delivery(cfg, event, target, []byte(text), id))
 	switch {
 	case err != nil:
-		return false, 0, "The sample could not reach " + target.Address + ". The error was: " + strs.Sentence(err.Error()), nil
+		return false, 0, "Failed to reach " + target.Address + ": " + strs.Sentence(err.Error()), nil
 	case status >= 200 && status < 300:
-		return true, status, fmt.Sprintf("Posted a sample of %s to %s, which answered %d %s.", title(event), target.Address, status,
+		return true, status, fmt.Sprintf("Sent sample %s event to %s (HTTP %d %s).", title(event), target.Address, status,
 			http.StatusText(status)), nil
 	}
-	return false, status, fmt.Sprintf("%s answered the sample of %s with %d %s.", target.Address, title(event), status,
+	return false, status, fmt.Sprintf("%s responded to sample %s event with HTTP %d %s.", target.Address, title(event), status,
 		http.StatusText(status)), nil
 }
 
-// Why an entry of a webhook can't be kept, nil when it can: a field no webhook has, an address that is no web address, no events or one
-// icebath does not know, tools where no event is about a tool, a pattern that can't be read, or a time limit out of bounds. The entry comes
-// as the settings write it, judged by what it reads as once each ${NAME} in it is the variable it names, and named as written
+// checkWebhook validates a raw webhook entry after expanding variables, keeping unexpanded values in error messages.
 func checkWebhook(cfg *config.Config, raw any) error {
 	entry, ok := raw.(map[string]any)
 	if !ok {
-		return &Refusal{Message: "A webhook is a set of named values, such as {url: https://example.com/hooks, events: [post_tool_call]}."}
+		return &Refusal{Message: "Webhook must be a map of named fields, such as {url: https://example.com/hooks, events: [post_tool_call]}."}
 	}
 	for field, value := range entry {
 		if !slices.Contains(webhookFields, field) {
-			return &Refusal{Message: "A webhook has no setting called " + field + "."}
+			return &Refusal{Message: "Unknown webhook setting " + field + "."}
 		}
 		if _, text := value.(string); !text && value != nil && slices.Contains([]string{shellconfig.URL, shellconfig.Name, shellconfig.Secret,
 			shellconfig.SecretEnv}, field) {
-			return &Refusal{Message: "The " + field + " of a webhook is text."}
+			return &Refusal{Message: "Webhook " + field + " must be a string."}
 		}
 	}
 	used, _ := cfg.Expanded(entry).(map[string]any)
 	address, _ := used[shellconfig.URL].(string)
 	lower := strings.ToLower(strings.TrimSpace(address))
 	if !strings.HasPrefix(lower, "https://") && !strings.HasPrefix(lower, "http://") || len(lower) <= len("https://") {
-		return &Refusal{Message: "A webhook needs a web address that starts with https:// or http://."}
+		return &Refusal{Message: "Webhook URL must start with https:// or http://."}
 	}
 	written := items(entry[shellconfig.Posted])
 	var events []string
@@ -603,35 +587,35 @@ func checkWebhook(cfg *config.Config, raw any) error {
 			if i < len(written) {
 				item = written[i]
 			}
-			return &Refusal{Message: "icebath has no event “" + fmt.Sprint(item) + "” to post."}
+			return &Refusal{Message: fmt.Sprintf("Unknown webhook event %q.", item)}
 		}
 		events = append(events, name)
 	}
 	if len(events) == 0 {
-		return &Refusal{Message: "A webhook needs at least one event to post."}
+		return &Refusal{Message: "Webhook requires at least one event."}
 	}
-	if err := checkMatcher(entry[shellconfig.Matcher], used[shellconfig.Matcher], toolScoped(events), "Only a webhook that posts "+
-		title(hooks.PreToolCall)+" or "+title(hooks.PostToolCall)+" can name tools."); err != nil {
+	if err := checkMatcher(entry[shellconfig.Matcher], used[shellconfig.Matcher], toolScoped(events), "Only webhooks for "+
+		title(hooks.PreToolCall)+" or "+title(hooks.PostToolCall)+" can filter by tools."); err != nil {
 		return err
 	}
-	return checkTimeout(used[shellconfig.Timeout], shellconfig.MaxPostTimeout, "A post")
+	return checkTimeout(used[shellconfig.Timeout], shellconfig.MaxPostTimeout, "Webhook post")
 }
 
-// Key of a webhook and the field inside it of a key under the outbound setting, both empty for the whole setting
+// webhookAt splits a setting key under shellconfig.Outbound into its webhook name and field name.
 func webhookAt(key string) (name, field string) {
 	rest := strings.TrimPrefix(strings.TrimPrefix(key, shellconfig.Outbound), ".")
 	name, field, _ = strings.Cut(rest, ".")
 	return name, field
 }
 
-// Why a write of a key under the outbound setting would be refused, nil when it would be kept
+// checkOutbound validates a config write under shellconfig.Outbound.
 func (r *Registrant) checkOutbound(cfg *config.Config, key string, value any) error {
 	name, field := webhookAt(key)
 	switch {
 	case field != "":
 		entry := webhookEntry(cfg, name)
 		if entry == nil {
-			return &Refusal{Message: "There is no webhook " + name + "."}
+			return &Refusal{Message: "Webhook " + name + " was not found."}
 		}
 		if value == nil {
 			delete(entry, field)
@@ -649,7 +633,7 @@ func (r *Registrant) checkOutbound(cfg *config.Config, key string, value any) er
 	}
 	table, ok := value.(map[string]any)
 	if !ok {
-		return &Refusal{Message: "Webhooks are kept by name, each a set of named values."}
+		return &Refusal{Message: "Webhooks must be a map of names to webhook configurations."}
 	}
 	for _, entry := range table {
 		if err := checkWebhook(cfg, entry); err != nil {
@@ -659,8 +643,7 @@ func (r *Registrant) checkOutbound(cfg *config.Config, key string, value any) er
 	return nil
 }
 
-// Makes a write a user asked for of a key under the outbound setting through the function of what it changes. A secret sent as the mask
-// a listing shows is kept as it is
+// writeOutbound validates and applies a config write under shellconfig.Outbound while preserving masked secrets.
 func (r *Registrant) writeOutbound(cfg *config.Config, key string, value any) (bool, error) {
 	name, field := webhookAt(key)
 	switch {
@@ -687,8 +670,7 @@ func (r *Registrant) writeOutbound(cfg *config.Config, key string, value any) (b
 	return true, cfg.Set(key, value)
 }
 
-// Entry of a webhook sent to be kept under the name with its secret sent as the mask a listing shows put back as the settings file holds it
-// under that name, and left out where the file holds none, so the mask is never kept for a secret. Any other value as it is
+// unmasked restores the stored secret when value contains the masked placeholder instead of a new secret.
 func unmasked(cfg *config.Config, name string, value any) any {
 	entry, ok := value.(map[string]any)
 	if !ok || entry[shellconfig.Secret] != config.Hidden {
@@ -704,27 +686,25 @@ func unmasked(cfg *config.Config, name string, value any) any {
 	return out
 }
 
-// Gives the hooks of an event to the event a user renames its entry to: refused unless that is an event a shell hook runs on, with no
-// hooks of its own yet, that every hook moved takes, as only a hook of an event about a tool names tools. The hooks keep their place, their
-// comments and every reference in them as written, and the consent given to each goes with it
+// renameEvent moves an event hook list to a new event key, preserving comments, placeholders, and hook approvals.
 func (r *Registrant) renameEvent(cfg *config.Config, key, to string) (bool, error) {
 	event, path := eventAt(key)
 	switch {
 	case event == "" || path != "":
-		return true, &Refusal{Message: "Only the hooks of an event can be given to another event."}
+		return true, &Refusal{Message: "Only an entire event entry can be moved to another event."}
 	case to == event:
 		return true, nil
 	}
 	if point, known := hooks.PointOf(to); !known || point.NoShell {
-		return true, &Refusal{Message: "icebath has no hook event “" + to + "”."}
+		return true, &Refusal{Message: fmt.Sprintf("Unknown hook event %q.", to)}
 	}
 	block, _ := cfg.Written(shellconfig.Events).(map[string]any)
 	list, there := block[event]
 	if !there {
-		return true, &Refusal{Message: "There are no hooks on " + title(event) + "."}
+		return true, &Refusal{Message: "No hooks configured on " + title(event) + "."}
 	}
 	if _, taken := block[to]; taken {
-		return true, &Refusal{Message: title(to) + " has hooks of its own already. Move each hook there on its own."}
+		return true, &Refusal{Message: title(to) + " already has hooks. Move each hook individually."}
 	}
 	if err := checkList(cfg, to, list); err != nil {
 		return true, err
@@ -741,22 +721,21 @@ func (r *Registrant) renameEvent(cfg *config.Config, key, to string) (bool, erro
 	return true, r.moveConsent(cfg, event, to, commands)
 }
 
-// Gives a webhook the key a user renames its entry to: refused for a field of a webhook, for a key no webhook has or another one has, and
-// for an entry that can't be kept. The webhook keeps its place, its comments and every reference in it as written
+// renameWebhook renames a webhook entry while preserving its position, comments, and variable references.
 func (r *Registrant) renameWebhook(cfg *config.Config, key, to string) (bool, error) {
 	name, field := webhookAt(key)
 	switch {
 	case name == "" || field != "":
-		return true, &Refusal{Message: "Only a webhook can be given another name, and its fields keep theirs."}
+		return true, &Refusal{Message: "Only a webhook entry can be renamed, not its fields."}
 	case to == name:
 		return true, nil
 	}
 	entry := webhookEntry(cfg, name)
 	switch {
 	case entry == nil:
-		return true, &Refusal{Message: "There is no webhook " + name + "."}
+		return true, &Refusal{Message: "Webhook " + name + " was not found."}
 	case webhookEntry(cfg, to) != nil:
-		return true, &Refusal{Message: "There is a webhook " + to + " already."}
+		return true, &Refusal{Message: "Webhook " + to + " already exists."}
 	}
 	if err := checkWebhook(cfg, entry); err != nil {
 		return true, err
@@ -764,9 +743,7 @@ func (r *Registrant) renameWebhook(cfg *config.Config, key, to string) (bool, er
 	return true, cfg.Move(key, to)
 }
 
-// Takes every write a user asks for of the hooks and the webhooks, so the page, the commands and the settings service end in the same
-// functions and refuse the same values: an event's hooks given to another event take their consent with them, and a webhook renamed keeps
-// its place in the settings file
+// Guard registers validation, write, and rename guards for shell hooks and outbound webhooks on cfg.
 func (r *Registrant) Guard(cfg *config.Config) {
 	cfg.Guard(shellconfig.Events, config.Guard{Check: r.checkEvents, Write: r.writeEvents, Rename: r.renameEvent})
 	cfg.Guard(shellconfig.Outbound, config.Guard{Check: r.checkOutbound, Write: r.writeOutbound, Rename: r.renameWebhook})

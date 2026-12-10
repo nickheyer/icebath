@@ -1,6 +1,5 @@
-// Package jsonx reads and writes JSON as Python's json module does, which the files training and evaluation tools read are written in:
-// an object keeps the order of its keys, a number the text it was written with, and a value is laid out as json.dumps lays it out, with a
-// space after each comma and colon and the text of strings left as it is
+// Package jsonx reads and writes JSON using Python's json module formatting: preserving object key order, raw number literals, and
+// ", " / ": " separators without escaping string text.
 package jsonx
 
 import (
@@ -16,13 +15,13 @@ import (
 	"unicode"
 )
 
-// Object of JSON whose keys keep the order they were set in, the first setting of a key giving its place
+// Object is a JSON object that preserves key insertion order.
 type Object struct {
 	keys   []string
 	values map[string]any
 }
 
-// Object of the keys and values given in turn, each key a string
+// NewObject constructs an Object from alternating string key and value arguments.
 func NewObject(pairs ...any) *Object {
 	o := &Object{values: map[string]any{}}
 	for i := 0; i+1 < len(pairs); i += 2 {
@@ -32,7 +31,7 @@ func NewObject(pairs ...any) *Object {
 	return o
 }
 
-// Sets the key to the value, the key kept in its place when it was set before and put last when it is new
+// Set assigns value to key, preserving its position if already present or appending otherwise.
 func (o *Object) Set(key string, value any) {
 	if o.values == nil {
 		o.values = map[string]any{}
@@ -43,7 +42,7 @@ func (o *Object) Set(key string, value any) {
 	o.values[key] = value
 }
 
-// Value of the key, and whether the object has it
+// Get returns the value for key and reports whether it exists.
 func (o *Object) Get(key string) (any, bool) {
 	if o == nil {
 		return nil, false
@@ -52,13 +51,13 @@ func (o *Object) Get(key string) (any, bool) {
 	return value, ok
 }
 
-// Value of the key, nil when the object has none
+// Value returns the value for key, or nil if absent.
 func (o *Object) Value(key string) any {
 	value, _ := o.Get(key)
 	return value
 }
 
-// Removes the key and its value
+// Delete removes key and its value.
 func (o *Object) Delete(key string) {
 	if o == nil {
 		return
@@ -70,7 +69,7 @@ func (o *Object) Delete(key string) {
 	o.keys = slices.DeleteFunc(o.keys, func(k string) bool { return k == key })
 }
 
-// Keys in their order
+// Keys returns a copy of the object's keys in insertion order.
 func (o *Object) Keys() []string {
 	if o == nil {
 		return nil
@@ -85,7 +84,7 @@ func (o *Object) Len() int {
 	return len(o.keys)
 }
 
-// Copy of the object holding the same values in the same order
+// Clone returns a shallow copy of the object preserving key order.
 func (o *Object) Clone() *Object {
 	out := NewObject()
 	for _, key := range o.Keys() {
@@ -94,8 +93,7 @@ func (o *Object) Clone() *Object {
 	return out
 }
 
-// The object as one line of JSON in its order, for code that writes it through encoding/json. encoding/json takes only valid JSON from
-// it, so a float that is no finite number comes out as null
+// MarshalJSON encodes the object as single-line JSON in key order, converting non-finite floats to null for encoding/json compatibility.
 func (o *Object) MarshalJSON() ([]byte, error) {
 	var b bytes.Buffer
 	if err := (&writer{b: &b, finite: true}).value(o); err != nil {
@@ -104,7 +102,7 @@ func (o *Object) MarshalJSON() ([]byte, error) {
 	return b.Bytes(), nil
 }
 
-// Value of the JSON text: an *Object, a []any, a string, a json.Number, a bool or nil, objects keeping the order of their keys
+// Decode parses JSON into *Object, []any, string, json.Number, bool, or nil while preserving object key order.
 func Decode(data []byte) (any, error) {
 	d := json.NewDecoder(bytes.NewReader(data))
 	d.UseNumber()
@@ -118,7 +116,7 @@ func Decode(data []byte) (any, error) {
 	return v, nil
 }
 
-// Next value of the decoder, objects and arrays whole
+// decoded reads the next complete JSON value from d.
 func decoded(d *json.Decoder) (any, error) {
 	token, err := d.Token()
 	if err != nil {
@@ -164,7 +162,7 @@ func decoded(d *json.Decoder) (any, error) {
 	return nil, &json.SyntaxError{Offset: d.InputOffset()}
 }
 
-// One line of JSON as json.dumps writes it with ensure_ascii off: a space after each comma and colon, text left as it is
+// Encode formats v as single-line JSON matching Python's json.dumps with ensure_ascii=False.
 func Encode(v any) ([]byte, error) {
 	var b bytes.Buffer
 	if err := (&writer{b: &b}).value(v); err != nil {
@@ -173,7 +171,7 @@ func Encode(v any) ([]byte, error) {
 	return b.Bytes(), nil
 }
 
-// JSON as json.dump writes it with an indent of two: each item on its own line, every character past ASCII escaped when ascii is set
+// Indent formats v as two-space indented JSON matching Python's json.dump.
 func Indent(v any, ascii bool) ([]byte, error) {
 	var b bytes.Buffer
 	if err := (&writer{b: &b, indent: "  ", ascii: ascii}).value(v); err != nil {
@@ -187,11 +185,11 @@ type writer struct {
 	indent string
 	ascii  bool
 	depth  int
-	// finite writes null for NaN and the infinities, which json.dumps writes as NaN, Infinity and -Infinity
+	// finite encodes NaN and +/-Infinity as null instead of non-standard JSON tokens.
 	finite bool
 }
 
-// Writes what comes before the item at the place: its comma, and its line and indent when indenting
+// item writes a comma separator and indentation before an element at index place.
 func (w *writer) item(place int) {
 	if place > 0 {
 		w.b.WriteByte(',')
@@ -261,7 +259,7 @@ func (w *writer) value(v any) error {
 	case []map[string]any:
 		return w.list(len(x), func(i int) any { return x[i] })
 	default:
-		// Anything else goes through encoding/json, its text then laid out as the rest
+		// Fall back to encoding/json for other Go types, then re-encode with Python formatting.
 		data, err := json.Marshal(v)
 		if err != nil {
 			return err
@@ -315,9 +313,7 @@ func (w *writer) list(n int, at func(i int) any) error {
 	return nil
 }
 
-// Writes a float the way json.dumps writes it, through floatJSON: the Python repr, which keeps .0 on an integral value and switches to an
-// exponent of at least two digits below 1e-4 and from 1e16 up, and NaN, Infinity and -Infinity for what is no finite number. A float32
-// is the Python float of the same value, as Dumps writes it. With finite set, what is no finite number is null
+// float formats a float using floatJSON, or writes null when finite is true and f is non-finite.
 func (w *writer) float(f float64) {
 	if w.finite && (math.IsNaN(f) || math.IsInf(f, 0)) {
 		w.b.WriteString("null")
@@ -328,8 +324,7 @@ func (w *writer) float(f float64) {
 
 const hex = "0123456789abcdef"
 
-// Writes the text quoted: quotes, backslashes and control characters escaped, a character that is not UTF-8 as U+FFFD, and with ascii every
-// character past ASCII as \u escapes
+// text writes s as a JSON string, escaping control characters and optionally non-ASCII runes.
 func (w *writer) text(s string) {
 	w.b.WriteByte('"')
 	for _, r := range strings.ToValidUTF8(s, "�") {
@@ -373,7 +368,7 @@ func (w *writer) escape(r rune) {
 	w.b.WriteByte(hex[r&0xf])
 }
 
-// Whether a value counts as true as Python tests it: false for nil, false, zero, empty text and empty lists and objects
+// Truthy reports whether v is truthy under Python semantics.
 func Truthy(v any) bool {
 	switch x := v.(type) {
 	case nil:
@@ -401,7 +396,7 @@ func Truthy(v any) bool {
 	return true
 }
 
-// Number a value holds, false for a value that is none
+// Float returns the float64 value of v, or false if v is not numeric.
 func Float(v any) (float64, bool) {
 	switch x := v.(type) {
 	case json.Number:
@@ -417,7 +412,7 @@ func Float(v any) (float64, bool) {
 	return 0, false
 }
 
-// Whole number a value holds, false for a value that is none or has a fraction
+// Int returns the integer value of v, or false if v is non-numeric or fractional.
 func Int(v any) (int64, bool) {
 	f, ok := Float(v)
 	if !ok || f != math.Trunc(f) || math.IsInf(f, 0) {
@@ -426,7 +421,7 @@ func Int(v any) (int64, bool) {
 	return int64(f), true
 }
 
-// Text of a value as Python's str writes it of the values JSON holds: text as it is, anything else as its repr
+// Text formats v using Python str() semantics (raw strings unchanged, other values as repr).
 func Text(v any) string {
 	if s, ok := v.(string); ok {
 		return s
@@ -436,7 +431,7 @@ func Text(v any) string {
 	return b.String()
 }
 
-// Writes a value as Python's repr writes it: None, True and False, numbers as written, text quoted, lists and objects with their items
+// repr formats v in Python repr notation.
 func repr(b *strings.Builder, v any) {
 	switch x := v.(type) {
 	case nil:
@@ -485,8 +480,7 @@ func repr(b *strings.Builder, v any) {
 	}
 }
 
-// Writes text as Python's repr quotes it: in single quotes unless it holds one and no double quote, the quote, backslashes and what does
-// not print escaped
+// quoted writes s using Python single- or double-quoted string repr rules.
 func quoted(b *strings.Builder, s string) {
 	quote := byte('\'')
 	if strings.ContainsRune(s, '\'') && !strings.ContainsRune(s, '"') {

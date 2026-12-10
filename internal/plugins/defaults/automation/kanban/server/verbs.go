@@ -20,8 +20,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// The words of /kanban as the chat apps, the screen and the HTTP API run them: each verb on the board named, the board in use else,
-// answered in text a user reads
+// Verbs implements /kanban slash commands and HTTP/screen command handlers against board stores.
 type Verbs struct {
 	config     *config.Config
 	boards     *board.Boards
@@ -30,18 +29,17 @@ type Verbs struct {
 	plans      *triage.Triage
 }
 
-// Who runs words of /kanban: the profile they act as, and the session they were typed in, empty for none
+// From identifies the profile, session, and chat/access context of a /kanban command invocation.
 type From struct {
 	Profile, Session string
-	// A person a chat app limits to some of its commands, who runs only the verbs that read
+	// True when a gateway user is restricted to read-only verbs.
 	Limited bool
-	// Typed in a session or a chat app through /kanban rather than on the Kanban screen or over the HTTP API: they name files only inside
-	// the folder the session works in, follow tasks only there, and a long answer is cut to what one message of a chat app takes
+	// True when invoked from a session or chat app rather than the Kanban screen or HTTP API.
 	Chat bool
 }
 
-// The commands of /kanban a user uses most, each with what it does, and how to learn what one takes
-const guide = "**/kanban** — manage the shared task board.\n" +
+// Summary of common /kanban subcommands shown by /kanban help.
+const guide = "**/kanban**: manage the shared task board.\n" +
 	"\n" +
 	"  `list` (alias ls)       List tasks on the current board\n" +
 	"  `show <id>`             Show task details, comments and events\n" +
@@ -62,31 +60,30 @@ const guide = "**/kanban** — manage the shared task board.\n" +
 	"\n" +
 	"Use /kanban help <command> for syntax. Read-only commands are safe while workers run."
 
-// What /kanban help answers
+// Help returns the /kanban command guide.
 func (v *Verbs) Help() string {
 	return guide
 }
 
-// A verb of /kanban: its name and the names it also answers to, what it takes as /kanban help shows it, and what it does
+// verb describes a /kanban subcommand, its options, permissions, and handler.
 type verb struct {
 	name    string
 	aliases []string
 	usage   string
-	// Names of the options that stand alone, that take one value, and that take one each time they are given, separated by spaces
+	// Space-separated flag names for boolean flags, single-value flags, and repeatable list flags.
 	flags, values, lists string
-	// Words of its own after which the rest of the line is its text as typed, options and all. None for zero
+	// Number of leading positional words before the remaining line is captured verbatim; 0 disables raw capture.
 	raw int
-	// It only reads the board, so anyone who may run /kanban runs it
+	// Read-only verbs are allowed for gateway-limited users.
 	reads bool
-	// It works on the store of the board
+	// Open the target board store before invoking run.
 	open bool
-	// Verbs of its own, such as those of boards
+	// Nested subcommands (such as "boards <subverb>").
 	subs []verb
 	run  func(c *call) (string, error)
 }
 
-// One run of a verb: the context, who runs it, the board it runs on and the store of the board when the verb works on one, the verb, and
-// what it was given in the line as typed
+// call carries parsed arguments and context for one /kanban verb invocation.
 type call struct {
 	ctx   context.Context
 	from  From
@@ -96,8 +93,7 @@ type call struct {
 	slash.Given
 }
 
-// Run runs the line on the board given, which replaces the board in use and --board in the line. It returns the full
-// answer, or an error the user reads. A chat app splits a long answer into several messages.
+// Run executes a /kanban command line on the given board slug (or --board / current board) and returns the output.
 func (v *Verbs) Run(ctx context.Context, from From, slug, line string) (string, error) {
 	said, err := v.answered(ctx, from, slug, line)
 	if !from.Chat || err != nil {
@@ -106,13 +102,13 @@ func (v *Verbs) Run(ctx context.Context, from From, slug, line string) (string, 
 	return cmp.Or(strings.TrimSpace(said), "(no output)"), nil
 }
 
-// What the line answers, uncut
+// answered parses and executes a /kanban command line without chat empty-output fallback.
 func (v *Verbs) answered(ctx context.Context, from From, slug, line string) (string, error) {
 	words, err := strs.Chat(line)
 	if err != nil {
 		return "", err
 	}
-	// A --board ahead of the verb picks the board, as one among its options does
+	// Accept leading --board flags before the subcommand name.
 	picked := ""
 	for len(words) > 0 && (words[0].Text == "--board" || strings.HasPrefix(words[0].Text, "--board=")) {
 		value, valued := strings.CutPrefix(words[0].Text, "--board=")
@@ -121,7 +117,7 @@ func (v *Verbs) answered(ctx context.Context, from From, slug, line string) (str
 			value, words = words[0].Text, words[1:]
 		}
 		if picked = strings.TrimSpace(value); picked == "" {
-			return "", errors.New("--board needs a board slug after it, such as --board default. /kanban boards lists the boards.")
+			return "", errors.New("--board requires a board slug, such as --board default. Run /kanban boards to list boards.")
 		}
 	}
 	if len(words) == 0 || slash.Helping(words[0].Text) {
@@ -139,7 +135,7 @@ func (v *Verbs) answered(ctx context.Context, from From, slug, line string) (str
 		return "", unknown(words[0].Text)
 	}
 	rest := words[1:]
-	// Of a verb with verbs of its own only the word after it asks what it takes, as the words after one of those verbs ask of that one
+	// For parent commands with subverbs, check help flags on the immediate next token only.
 	if len(found.subs) > 0 && slash.Asked(rest[:min(len(rest), 1)], 0) || len(found.subs) == 0 && slash.Asked(rest, found.raw) {
 		return found.synopsis(), nil
 	}
@@ -150,25 +146,25 @@ func (v *Verbs) answered(ctx context.Context, from From, slug, line string) (str
 		}
 		sub, ok := found.sub(word)
 		if !ok {
-			return "", slash.Wrong("kanban", found.usage, fmt.Sprintf("The boards are listed, made, used, renamed, given a workdir, bound to "+
-				"a project, removed, shown, exported or imported, and %s is none of those.", strs.Typed(word)))
+			return "", slash.Wrong("kanban", found.usage, fmt.Sprintf("Unknown boards subcommand %s. Use list, create, use, rename, workdir, "+
+				"project, remove, show, export, or import.", strs.Typed(word)))
 		}
 		if found = sub; slash.Asked(rest, found.raw) {
 			return found.synopsis(), nil
 		}
 	}
 	if from.Limited && !found.reads {
-		return "", fmt.Errorf("Only the command admins may run /kanban %s here. You may run the /kanban commands that read the board: %s.",
+		return "", fmt.Errorf("Only command admins may run /kanban %s here. Read-only /kanban commands available: %s.",
 			found.name, strs.And(v.readers()))
 	}
-	// Every verb takes --board, which names a board
+	// All verbs accept --board.
 	given, err := slash.Parse("kanban", found.name, found.usage, slash.Options{Flags: found.flags, Values: found.values + " board",
 		Lists: found.lists, Raw: found.raw}, line, rest)
 	if err != nil {
 		return "", err
 	}
 	if given.Has("board") && given.Value("board") == "" {
-		return "", given.Wrong("--board needs a board slug after it, such as --board default.")
+		return "", given.Wrong("--board requires a board slug, such as --board default.")
 	}
 	c := &call{ctx: ctx, from: from, verb: found, Given: given}
 	if c.slug, err = v.pick(cmp.Or(strings.TrimSpace(slug), given.Value("board"), picked)); err != nil {
@@ -180,15 +176,14 @@ func (v *Verbs) answered(ctx context.Context, from From, slug, line string) (str
 		}
 	}
 	said, err := found.run(c)
-	// A refusal of the board the verb has no line of its own for reads as a sentence of its own
+	// Format unhandled board refusals as standalone sentences.
 	if refusal, ok := errors.AsType[*board.Refusal](err); ok {
 		return "", errors.New(strs.Full(refusal.Message))
 	}
 	return said, err
 }
 
-// What /kanban help answers of the word: what the verb it names takes, all of /kanban for help itself, and where to look for watch, tail,
-// daemon, claim and heartbeat, words a user may type that are no verbs here
+// synopsis returns help text for a verb, help keyword, or unsupported streaming/daemon subcommand name.
 func (v *Verbs) synopsis(word string) (string, error) {
 	word = strings.ToLower(word)
 	if slash.Helping(word) {
@@ -204,36 +199,33 @@ func (v *Verbs) synopsis(word string) (string, error) {
 	return found.synopsis(), nil
 }
 
-// Where to look for what a user asks by watch, tail, daemon, claim or heartbeat, words that are no verbs here: watch and tail would keep
-// running until stopped, which an answer can't, no dispatcher is there to start, and a claim and a heartbeat are the work of the icebath
-// that runs a task. Empty for any other word
+// absent returns guidance for legacy or unsupported subcommand names (watch, tail, daemon, claim, heartbeat).
 func absent(word string) string {
 	switch word {
 	case "watch":
-		return "/kanban watch keeps running until it is stopped, so it can't answer here. /kanban events shows what happened lately, and " +
-			"the Kanban screen in the terminal app follows the board live."
+		return "/kanban watch runs continuously, so it cannot return a single reply here. Use /kanban events for recent activity, or the " +
+			"Kanban screen in the terminal app for live updates."
 	case "tail":
-		return "/kanban tail keeps running until it is stopped, so it can't answer here. /kanban events <id> shows what happened to a task " +
-			"lately, and its page on the Kanban screen in the terminal app follows it live."
+		return "/kanban tail runs continuously, so it cannot return a single reply here. Use /kanban events <id> for recent task activity, " +
+			"or open the task on the Kanban screen in the terminal app for live updates."
 	case "daemon":
-		return "There is no dispatcher to start. Every icebath starts ready tasks for its profiles automatically while Start tasks " +
-			"is on under Task board in /settings. /kanban dispatch looks for tasks to start now."
+		return "There is no separate dispatcher daemon to start. Every icebath instance dispatches ready tasks automatically while Start " +
+			"tasks is enabled under Task board in /settings. Run /kanban dispatch to check now."
 	case "claim":
-		return "Tasks can't be claimed manually. An icebath claims a task for its profile and runs it as an attempt. /kanban dispatch " +
-			"starts the ready tasks now, and /kanban promote <id> makes a waiting task ready."
+		return "Tasks cannot be claimed manually. Icebath claims tasks for its profiles and runs them as attempts. Run /kanban dispatch " +
+			"to start ready tasks now, or /kanban promote <id> to move a waiting task to ready."
 	case "heartbeat":
-		return "Heartbeats come from workers, which report liveness with the kanban_heartbeat tool. /kanban runs <id> shows a task's " +
-			"attempts."
+		return "Heartbeats are sent by workers via the kanban_heartbeat tool. Run /kanban runs <id> to view task attempts."
 	}
 	return ""
 }
 
-// Error of a word that names no verb of /kanban
+// unknown formats the error for an unrecognized /kanban subcommand.
 func unknown(word string) error {
-	return fmt.Errorf("/kanban has no command %s. /kanban help lists the commands.", strs.Typed(word))
+	return fmt.Errorf("/kanban has no command %s. Run /kanban help to list commands.", strs.Typed(word))
 }
 
-// Verb the word names, by its name or one it also answers to
+// find looks up a top-level /kanban verb by name or alias.
 func (v *Verbs) find(word string) (verb, bool) {
 	word = strings.ToLower(word)
 	for _, found := range v.catalog() {
@@ -244,7 +236,7 @@ func (v *Verbs) find(word string) (verb, bool) {
 	return verb{}, false
 }
 
-// Names of the verbs that only read, which anyone who may run /kanban runs, in the order /kanban help names them
+// readers lists all read-only command names available to restricted gateway callers.
 func (v *Verbs) readers() []string {
 	names := []string{"help"}
 	for _, found := range v.catalog() {
@@ -260,7 +252,7 @@ func (v *Verbs) readers() []string {
 	return names
 }
 
-// Slug of the board the words run on: the one typed, checked, otherwise the board in use
+// pick validates typed as a board slug, or returns the current active board slug if empty.
 func (v *Verbs) pick(typed string) (string, error) {
 	if typed == "" {
 		return v.boards.Current(), nil
@@ -268,19 +260,19 @@ func (v *Verbs) pick(typed string) (string, error) {
 	return board.Slug(typed)
 }
 
-// Store of the board, a board that is not there told from one that is archived
+// open opens a board store, returning distinct errors for archived vs missing boards.
 func (v *Verbs) open(slug string) (*board.Store, error) {
 	store, err := v.boards.Open(slug)
 	if !errors.Is(err, board.ErrNoBoard) {
 		return store, err
 	}
 	if found, err := v.boards.Board(slug); err == nil && found.Archived {
-		return nil, fmt.Errorf("The board %s is archived. `/kanban boards create %s` brings it back.", slug, slug)
+		return nil, fmt.Errorf("Board %s is archived. Restore it with `/kanban boards create %s`.", slug, slug)
 	}
 	return nil, fmt.Errorf("kanban: board '%s' does not exist. Create it with `/kanban boards create %s`.", slug, slug)
 }
 
-// Verb of its own the word names, such as create of boards
+// sub finds a child subverb under spec by name or alias.
 func (spec verb) sub(word string) (verb, bool) {
 	for _, found := range spec.subs {
 		if found.name == spec.name+" "+word || slices.Contains(found.aliases, word) {
@@ -290,7 +282,7 @@ func (spec verb) sub(word string) (verb, bool) {
 	return verb{}, false
 }
 
-// What /kanban help answers of the verb: its usage, each verb of its own on a line of its own
+// synopsis formats usage lines for /kanban help.
 func (spec verb) synopsis() string {
 	if len(spec.subs) == 0 {
 		return "/kanban " + spec.usage
@@ -302,32 +294,32 @@ func (spec verb) synopsis() string {
 	return strings.Join(lines, "\n")
 }
 
-// Who a change is recorded as made by: the author the words name, otherwise the profile they act as
+// actor resolves the audit actor name from flags, profile, or "user".
 func (c *call) actor() string {
 	return cmp.Or(c.Value("author"), c.Value("created-by"), strings.TrimSpace(c.from.Profile), "user")
 }
 
-// Usage error of a verb that takes no words but its options when it was given some, nil otherwise
+// bare returns a usage error if a flag-only verb received positional arguments.
 func (c *call) bare() error {
 	if len(c.Words) == 0 {
 		return nil
 	}
-	return c.Wrong(fmt.Sprintf("/kanban %s only accepts its options, and %s is not an option.", c.verb.name, strs.Typed(c.Words[0])))
+	return c.Wrong(fmt.Sprintf("/kanban %s takes only flags, not %s.", c.verb.name, strs.Typed(c.Words[0])))
 }
 
-// Whole number the option was given, and whether it was given
+// number parses an integer flag value and reports whether it was provided.
 func (c *call) number(name string) (int, bool, error) {
 	if !c.Has(name) {
 		return 0, false, nil
 	}
 	n, err := strconv.Atoi(c.Value(name))
 	if err != nil {
-		return 0, false, c.Wrong(fmt.Sprintf("--%s takes a whole number, not %s.", name, strs.Typed(c.Value(name))))
+		return 0, false, c.Wrong(fmt.Sprintf("--%s requires an integer, not %s.", name, strs.Typed(c.Value(name))))
 	}
 	return n, true, nil
 }
 
-// Ids of the tasks the words give, with those --ids gives, separated by commas: each once, in the order given
+// targets collects deduplicated task IDs from positional words and --ids flags in order.
 func (c *call) targets(words []string) []string {
 	var out []string
 	for _, word := range append(slices.Clone(words), c.All("ids")...) {
@@ -340,8 +332,7 @@ func (c *call) targets(words []string) []string {
 	return out
 }
 
-// File of this computer the words name: ~ for the home folder, and a relative path read in the folder the session they were typed in works
-// in. Words typed in a session name only a file inside that folder. The Kanban screen and the HTTP API name any file of this computer
+// path resolves a local path argument, confining chat/session callers to their session working directory.
 func (v *Verbs) path(c *call, typed string) (string, error) {
 	text := strings.TrimSpace(typed)
 	path := fsx.ExpandHome(text)
@@ -355,7 +346,7 @@ func (v *Verbs) path(c *call, typed string) (string, error) {
 	}
 	if !filepath.IsAbs(path) {
 		if folder == "" {
-			return "", fmt.Errorf("The file needs an absolute path such as ~/notes/plan.md, and %s is not absolute.", text)
+			return "", fmt.Errorf("Path must be absolute (such as ~/notes/plan.md), not %s.", text)
 		}
 		path = filepath.Join(folder, path)
 	}
@@ -364,16 +355,16 @@ func (v *Verbs) path(c *call, typed string) (string, error) {
 	case !c.from.Chat:
 		return path, nil
 	case folder == "":
-		return "", errors.New("This session has no working folder, so /kanban can't use local files from it. Pick the file on the " +
+		return "", errors.New("This session has no working directory, so /kanban cannot access local files from it. Pick the file on the " +
 			"Kanban screen in the terminal app.")
 	case !fsx.Inside(path, folder):
-		return "", fmt.Errorf("From a session, /kanban can only use files inside the session's working folder, %s, and %s is outside it. Pick "+
+		return "", fmt.Errorf("From a session, /kanban can only access files inside the session working directory (%s), and %s is outside it. Pick "+
 			"the file on the Kanban screen in the terminal app.", folder, path)
 	}
 	return path, nil
 }
 
-// Verbs of /kanban, each with what it takes and does, in the order /kanban help names them
+// catalog defines all /kanban verbs and their options.
 func (v *Verbs) catalog() []verb {
 	return []verb{
 		{name: "list", aliases: []string{"ls"}, usage: "list [--mine] [--assignee P] [--status S] [--tenant T] [--project P|none] " +
@@ -453,7 +444,7 @@ func (v *Verbs) catalog() []verb {
 	}
 }
 
-// Verbs of /kanban boards
+// Subcommands under /kanban boards.
 func (v *Verbs) shelves() []verb {
 	return []verb{
 		{name: "boards list", aliases: []string{"ls"}, usage: "boards [list] [--json] [--all]", flags: "json all", reads: true,

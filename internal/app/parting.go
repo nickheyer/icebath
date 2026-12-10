@@ -11,19 +11,17 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
 )
 
-// Maximum total time that the registrants get to return their parting lines when the app quits
+// Maximum total time registrants have to return parting summary lines on exit.
 const partingWait = 5 * time.Second
 
-// Registrant with lines to print once the window is gone, such as how to resume each session that got a user message and the work that
-// stays running
+// Parter is implemented by registrants that emit summary lines to terminal scrollback on exit.
 type Parter interface {
-	// Parting returns the lines to print below the app in the terminal, or nil when the registrant has nothing to say. own reports whether
-	// the window ran on the server inside this process, which ends with the process. Parting must return once ctx ends at the wait limit
+	// Parting returns lines to print after the TUI exits, or nil if none. own is true when running an in-process server.
+	// Implementations must respect ctx cancellation at partingWait.
 	Parting(ctx context.Context, own bool) []string
 }
 
-// Parting returns the parting lines from every registrant that is a Parter, in registration order, with a blank line between two
-// registrants
+// Parting collects parting lines from all Parter registrants in registration order, separated by blank lines.
 func (r *Registry) Parting(ctx context.Context, own bool) []string {
 	var out []string
 	for _, registrant := range r.registrants.All() {
@@ -43,9 +41,7 @@ func (r *Registry) Parting(ctx context.Context, own bool) []string {
 	return out
 }
 
-// part prints the goodbye line from the style that the window used last, then the registrant parting lines unless the summary setting is
-// off. It runs once the window is gone and the terminal is restored, so the lines stay in the scrollback. A blank line goes above them,
-// and nothing prints when there is no goodbye and no registrant has a line
+// part prints the theme goodbye line and registrant parting lines (unless the summary setting is off) to out after TUI exit.
 func (a *App) part(ctx context.Context, settings configv1connect.ConfigServiceClient, out io.Writer) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), partingWait)
 	defer cancel()

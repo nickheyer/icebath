@@ -5,10 +5,7 @@ import (
 	"testing"
 )
 
-// One process at a time locks a session for compression and leases a conversation for its turn, and expired locks and leases are found
-// through their own indexes. A background delegation takes only the delivery protocol states, starts pending with an empty record and
-// no delivery attempts, and the sweep after a process stops reads the running delegations through their own index. A resumable subagent
-// takes only its own states
+// Coordination tables enforce lock/lease uniqueness, valid delegation and subagent states, and dedicated expiration/lookup indexes.
 func TestCoordinationRowsKeepTheirRules(t *testing.T) {
 	t.Parallel()
 	db := ledgerDB(t)
@@ -34,7 +31,7 @@ func TestCoordinationRowsKeepTheirRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	if delivery != "pending" || record != "{}" || attempts != 0 {
-		t.Fatalf("a new delegation starts %s with the record %s after %d attempts", delivery, record, attempts)
+		t.Fatalf("new delegation = delivery_state=%s record=%s attempts=%d", delivery, record, attempts)
 	}
 	ledgerRefuses(t, db, "CHECK constraint failed", `UPDATE async_delegations SET delivery_state = 'lost' WHERE delegation_id = 'd0'`)
 	ledgerRefuses(t, db, "CHECK constraint failed", `UPDATE async_delegations SET delivery_attempts = -1 WHERE delegation_id = 'd0'`)

@@ -10,16 +10,16 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// One entry of a catalog: the language's words for a text, or the forms of words that follow a count
+// Entry represents a catalog translation, either a single string or count-based plural forms.
 type Entry struct {
 	Text  string
 	Forms map[plural.Form]string
 }
 
-// Whether the entry's words follow a count
+// Plural reports whether the entry defines plural forms.
 func (e Entry) Plural() bool { return e.Forms != nil }
 
-// Words of the form, those of other when the entry has no such form. The words of an entry that is no plural
+// Form returns the translation for form, falling back to plural.Other or the singular text.
 func (e Entry) Form(form plural.Form) string {
 	if e.Forms == nil {
 		return e.Text
@@ -30,16 +30,16 @@ func (e Entry) Form(form plural.Form) string {
 	return e.Forms[plural.Other]
 }
 
-// Words of a language by the key of each text
+// Catalog maps translation keys to entries for a single language.
 type Catalog map[string]Entry
 
-// Names of the forms of a plural as a catalog writes them, in the order of CLDR
+// formNames lists plural form keys in CLDR order.
 var formNames = []struct {
 	name string
 	form plural.Form
 }{{"zero", plural.Zero}, {"one", plural.One}, {"two", plural.Two}, {"few", plural.Few}, {"many", plural.Many}, {"other", plural.Other}}
 
-// Name a catalog writes the form by
+// FormName returns the catalog key name for form.
 func FormName(form plural.Form) string {
 	for _, named := range formNames {
 		if named.form == form {
@@ -49,7 +49,7 @@ func FormName(form plural.Form) string {
 	return "other"
 }
 
-// Form a catalog writes by the name, false for a name of none
+// FormOf parses a plural form name, returning false if unknown.
 func FormOf(name string) (plural.Form, bool) {
 	for _, named := range formNames {
 		if named.name == name {
@@ -59,12 +59,12 @@ func FormOf(name string) (plural.Form, bool) {
 	return plural.Other, false
 }
 
-// Catalog of a YAML file: one mapping of keys to the words of each, or to a mapping of the forms of a plural to their words. A key whose
-// words are empty is a text not translated yet, and is left out
+// Parse decodes a YAML catalog mapping keys to translations or plural-form maps.
+// Empty values represent untranslated entries and are omitted.
 func Parse(data []byte) (Catalog, error) {
 	var doc yaml.Node
 	if err := yaml.Unmarshal(data, &doc); err != nil {
-		return nil, Errorf("The catalog is not YAML that reads: %w", err)
+		return nil, Errorf("The catalog is not valid YAML: %w", err)
 	}
 	out := Catalog{}
 	root := &doc
@@ -78,13 +78,13 @@ func Parse(data []byte) (Catalog, error) {
 		return out, nil
 	}
 	if root.Kind != yaml.MappingNode {
-		return nil, Errorf("A catalog is one mapping of texts to their words, and line %d holds something else.", root.Line)
+		return nil, Errorf("A catalog must be a YAML mapping, but line %d is not.", root.Line)
 	}
 	seen := map[string]bool{}
 	for i := 0; i+1 < len(root.Content); i += 2 {
 		key, value := root.Content[i], root.Content[i+1]
 		if seen[key.Value] {
-			return nil, Errorf("%q is in the catalog twice, the second time on line %d.", key.Value, key.Line)
+			return nil, Errorf("Duplicate catalog key %q on line %d.", key.Value, key.Line)
 		}
 		seen[key.Value] = true
 		switch value.Kind {
@@ -98,8 +98,8 @@ func Parse(data []byte) (Catalog, error) {
 				name, words := value.Content[j], value.Content[j+1]
 				form, known := FormOf(name.Value)
 				if !known || words.Kind != yaml.ScalarNode {
-					return nil, Errorf("Line %d gives %q a form named %q, and a plural has only zero, one, two, few, many and other, each "+
-						"with its words.", name.Line, key.Value, name.Value)
+					return nil, Errorf("Line %d gives entry %q invalid plural form %q. Valid forms are zero, one, two, few, many, and other.",
+						name.Line, key.Value, name.Value)
 				}
 				if words.Value != "" {
 					forms[form] = words.Value
@@ -109,45 +109,41 @@ func Parse(data []byte) (Catalog, error) {
 				continue
 			}
 			if _, ok := forms[plural.Other]; !ok {
-				return nil, Errorf("%q on line %d has no words for other, which every plural needs.", key.Value, value.Line)
+				return nil, Errorf("Plural entry %q on line %d is missing the required 'other' form.", key.Value, value.Line)
 			}
 			out[key.Value] = Entry{Forms: forms}
 		default:
-			return nil, Errorf("%q on line %d holds neither words nor the forms of a plural.", key.Value, value.Line)
+			return nil, Errorf("Entry %q on line %d must be a string or a plural-form mapping.", key.Value, value.Line)
 		}
 	}
 	return out, nil
 }
 
-// A placeholder of a format: the argument it takes, counted from 1, and its verb with its flags, width and precision as fmt reads them,
-// written one way whatever way the format writes them: the flags in the order # 0 + -, the width, a point and the precision, the verb; a
-// width or precision read from an argument as * with that argument in brackets
+// Verb describes a normalized fmt placeholder with its 1-based argument index and canonical verb specification.
 type Verb struct {
 	Arg  int
 	Verb string
 }
 
-// Verbs fmt formats an argument with. A percent sign starts a placeholder only where fmt reads one of them after it with no space among
-// its flags. Every other percent sign is a percent sign, as "70% of", "80%:" and "100%" at an end are in every language, where fmt alone
-// would read the verbs "% o" and "%:" and a format cut short
+// verbs lists fmt conversion verbs. A '%' only starts a placeholder when followed by a valid verb without a space flag,
+// preserving literal percentages like "70% of" or "100%".
 const verbs = "vTtbcdoOqxXUeEfFgGspw"
 
-// One percent sign of a format, read as fmt's doPrintf reads it from there on: the flags, an argument in brackets, a width, a precision,
-// an argument in brackets again and one rune, the verb
+// percent describes a parsed '%' sequence in a format string.
 type percent struct {
-	// Where it stands in the format, through its verb for a placeholder, through the second sign for a doubled one, itself alone otherwise
+	// Byte span [start, end) in the format string.
 	start, end int
-	// A placeholder, a doubled percent sign, which fmt writes as one, or neither: a percent sign as it is written
+	// Whether this sequence is an argument placeholder or a doubled "%%".
 	placeholder, doubled bool
-	// Argument a placeholder's verb takes, counted from 1, and those its width and precision are read from
+	// 1-based argument index for the verb and any dynamic '*' width or precision.
 	arg   int
 	stars []int
-	// The placeholder's flags, width, precision and verb, written one way
+	// Canonical flags, width, precision, and verb.
 	spec string
 	verb rune
 }
 
-// Every percent sign of a format in the order they stand
+// percents returns every '%' sequence in format in source order.
 func percents(format string) []percent {
 	var out []percent
 	end, next := len(format), 0
@@ -168,8 +164,8 @@ func percents(format string) []percent {
 	return out
 }
 
-// The placeholder the percent sign at s starts, the argument before it being the one numbered next from 0, and the number the argument
-// after it has. false where fmt reads no verb of an argument there, an argument numbered wrong, or the space flag
+// placeholder parses a fmt placeholder starting at s given the 0-based next argument index.
+// It returns false for literal '%' sequences or invalid indices.
 func placeholder(format string, s, next int) (percent, int, bool) {
 	end, i := len(format), s+1
 	var sharp, zero, plus, minus bool
@@ -192,7 +188,7 @@ flags:
 	}
 	hole := percent{start: s, placeholder: true}
 	good := true
-	// The argument in brackets at i, as fmt's argNumber reads it: the argument, where the format goes on and whether one stood there
+	// Parse an explicit "[n]" argument index at i.
 	index := func() bool {
 		if i >= end || format[i] != '[' {
 			return false
@@ -215,7 +211,7 @@ flags:
 		next = n - 1
 		return true
 	}
-	// A width or a precision at i, from an argument or written out
+	// Parse a literal or '*' width or precision at i.
 	size := func() (string, bool) {
 		if i < end && format[i] == '*' {
 			i++
@@ -281,7 +277,7 @@ flags:
 	return hole, next + 1, true
 }
 
-// The number written at start, as fmt's parsenum reads one: it, whether digits stood there, and where they stop
+// digits parses a non-negative integer starting at start.
 func digits(format string, start, end int) (n int, isNumber bool, stopped int) {
 	for stopped = start; stopped < end && '0' <= format[stopped] && format[stopped] <= '9'; stopped++ {
 		if n > 1e6 {
@@ -292,7 +288,7 @@ func digits(format string, start, end int) (n int, isNumber bool, stopped int) {
 	return n, isNumber, stopped
 }
 
-// Placeholders of a format in the order they stand, each with the argument it takes as fmt counts them
+// Verbs returns all placeholders in format in source order.
 func Verbs(format string) []Verb {
 	var out []Verb
 	for _, found := range percents(format) {
@@ -303,8 +299,7 @@ func Verbs(format string) []Verb {
 	return out
 }
 
-// Count of the arguments a format takes: the highest that any of its placeholders names, for its verb, its width or its precision; none
-// for a format without a placeholder
+// Takes returns the highest 1-based argument index referenced by format, or 0 if none.
 func Takes(format string) int {
 	most := 0
 	for _, found := range percents(format) {
@@ -319,7 +314,7 @@ func Takes(format string) int {
 	return most
 }
 
-// The format with each of its percent signs written as the function says, the rest as it is
+// rewritten replaces each '%' sequence in format using each.
 func rewritten(format string, each func(found percent) string) string {
 	all := percents(format)
 	if len(all) == 0 {
@@ -337,9 +332,8 @@ func rewritten(format string, each func(found percent) string) string {
 	return b.String()
 }
 
-// Whether a translation takes the arguments of its English with the same verbs: every one of them for a text and for the other form of
-// a plural, a part of them for another form of a plural, which may leave the count out. A percent sign that starts no placeholder is free
-// in both: a language writes a percentage its own way, such as German's "70 %"
+// Agree reports whether translation uses valid placeholders matching english.
+// Non-other plural forms may omit placeholders, and literal '%' signs may differ across languages.
 func Agree(english, translation string, form plural.Form, isPlural bool) bool {
 	want, got := verbSet(english), verbSet(translation)
 	for verb := range got {
@@ -353,7 +347,7 @@ func Agree(english, translation string, form plural.Form, isPlural bool) bool {
 	return len(want) == len(got)
 }
 
-// Arguments and verbs of a format, each once
+// verbSet returns the distinct normalized placeholders in format.
 func verbSet(format string) map[Verb]bool {
 	out := map[Verb]bool{}
 	for _, verb := range Verbs(format) {
@@ -362,7 +356,7 @@ func verbSet(format string) map[Verb]bool {
 	return out
 }
 
-// Forms of a plural entry in the order of CLDR
+// Named returns the populated plural forms of e in CLDR order.
 func (e Entry) Named() []plural.Form {
 	var forms []plural.Form
 	for _, named := range formNames {

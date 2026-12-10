@@ -1,5 +1,5 @@
 #!/bin/sh
-# Proposes the Termux package of a release to termux/termux-packages
+# Submits an icebath package update or addition PR to termux/termux-packages.
 set -eu
 [ $# -eq 1 ] || { printf 'usage: submit.sh <recipe dir>\n' >&2; exit 2; }
 dir=$1
@@ -17,16 +17,15 @@ trap 'rm -rf "$work"' EXIT
 body=$work/body
 request=$work/request
 
-# Version a recipe names, its quotes taken off
 recipe_version() {
     awk 'index($0, "TERMUX_PKG_VERSION=") == 1 { v = substr($0, 20); gsub(/^"|"$/, "", v); print v; exit }' "$1"
 }
 
 version=$(recipe_version "$dir/build.sh")
-[ -n "$version" ] || { printf 'submit: %s/build.sh names no TERMUX_PKG_VERSION\n' "$dir" >&2; exit 1; }
+[ -n "$version" ] || { printf 'submit: missing TERMUX_PKG_VERSION in %s/build.sh\n' "$dir" >&2; exit 1; }
 branch=icebath-$version
 
-# Sends one request to the API, with a JSON body when one is given, leaving the answer in $body and its status in $code
+# Send a GitHub API request ($1=method, $2=path, [$3=json]); stores response in $body and HTTP status in $code.
 call() {
     if [ $# -eq 2 ]; then
         code=$(curl -sS -o "$body" -w '%{http_code}' -H "Authorization: Bearer $TERMUX_TOKEN" -H 'Accept: application/vnd.github+json' \
@@ -38,13 +37,12 @@ call() {
     fi
 }
 
-# Stops the submission with the request, its status and what the API said
 refuse() {
-    printf 'submit: %s %s answered %s: %s\n' "$1" "$2" "$code" "$(jq -r '.message // empty' "$body" 2>/dev/null || cat "$body")" >&2
+    printf 'submit: %s %s returned %s: %s\n' "$1" "$2" "$code" "$(jq -r '.message // empty' "$body" 2>/dev/null || cat "$body")" >&2
     exit 1
 }
 
-# Closes every other open pull request of this package the token's account opened, naming the one that replaces it
+# Close older open PRs for main/icebath by this account and link the superseding PR.
 supersede() {
     call GET /user
     [ "$code" = 200 ] || refuse GET /user
@@ -62,8 +60,7 @@ supersede() {
     done < "$work/older"
 }
 
-# The recipe to commit: ours for a new package, else termux-packages' own moved to the version, its revision dropped as a new version
-# starts again without one
+# Use local build.sh for new packages; for updates, bump upstream version and reset revision.
 call GET "/repos/$upstream/contents/$path?ref=$base"
 case $code in
     200)
@@ -71,7 +68,7 @@ case $code in
         theirs=$(recipe_version "$work/theirs")
         newest=$(printf '%s\n%s\n' "$theirs" "$version" | sort -V | tail -n 1)
         if [ "$theirs" = "$version" ] || [ "$newest" = "$theirs" ]; then
-            printf 'submit: %s %s has icebath %s already, nothing to submit\n' "$upstream" "$base" "$theirs"
+            printf 'submit: %s (%s) already has icebath %s; skipping\n' "$upstream" "$base" "$theirs"
             exit 0
         fi
         sed -e "s/^TERMUX_PKG_VERSION=.*/TERMUX_PKG_VERSION=\"$version\"/" -e '/^TERMUX_PKG_REVISION=/d' "$work/theirs" > "$work/recipe"
@@ -79,8 +76,7 @@ case $code in
             source=$(awk 'index($0, "TERMUX_PKG_SRCURL=") == 1 { v = substr($0, 19); gsub(/^"|"$/, "", v); print v; exit }' "$work/recipe")
             case $source in
                 'https://github.com/nickheyer/icebath/archive/refs/tags/v${TERMUX_PKG_VERSION}.tar.gz') ;;
-                *) printf 'submit: the recipe of %s takes its source from %s, which this script does not move to a version\n' "$upstream" \
-                    "$source" >&2; exit 1 ;;
+                *) printf 'submit: unsupported TERMUX_PKG_SRCURL in %s: %s\n' "$upstream" "$source" >&2; exit 1 ;;
             esac
             curl -fsSL --retry 3 -o "$work/source.tar.gz" "https://github.com/nickheyer/icebath/archive/refs/tags/v$version.tar.gz"
             sum=$(sha256sum "$work/source.tar.gz" | cut -d' ' -f1)
@@ -89,7 +85,7 @@ case $code in
         title="bump(main/icebath): $version"
         ;;
     404)
-        # dont propose to termux twice for same package
+        # Avoid opening duplicate PRs for a new package.
         call GET /user
         [ "$code" = 200 ] || refuse GET /user
         login=$(jq -r '.login' "$body")
@@ -98,7 +94,7 @@ case $code in
         [ "$code" = 200 ] || refuse GET /search/issues
         asked=$(jq -r '.items[0] | select(.) | "\(.html_url) (\(.state))"' "$body")
         if [ -n "$asked" ]; then
-            printf 'submit: icebath is proposed to %s already in %s, nothing to submit\n' "$upstream" "$asked"
+            printf 'submit: open PR already exists in %s: %s\n' "$upstream" "$asked"
             exit 0
         fi
         cp "$dir/build.sh" "$work/recipe"
@@ -107,13 +103,12 @@ case $code in
     *) refuse GET "/repos/$upstream/contents/$path" ;;
 esac
 
-# The fork the pull request comes from, made here when the account has none: GitHub makes a fork in its own time, so it is asked for until
-# it is there
+# Ensure the fork exists, creating and polling until GitHub finishes provisioning it.
 call GET "/repos/$fork"
 if [ "$code" = 404 ]; then
     call POST "/repos/$upstream/forks" '{"default_branch_only":true}'
     [ "$code" = 202 ] || refuse POST "/repos/$upstream/forks"
-    printf 'submit: asked GitHub for %s, a fork of %s\n' "$fork" "$upstream"
+    printf 'submit: requested fork %s from %s\n' "$fork" "$upstream"
     tries=0
     while :; do
         sleep 10
@@ -127,7 +122,7 @@ fi
 [ "$(jq -r '.fork' "$body")" = true ] && [ "$(jq -r '.parent.full_name' "$body")" = "$upstream" ] ||
     { printf 'submit: %s is not a fork of %s\n' "$fork" "$upstream" >&2; exit 1; }
 [ "$(jq -r '.permissions.push' "$body")" = true ] ||
-    { printf 'submit: the GitHub token can not push to %s; it needs the public_repo scope of that account\n' "$fork" >&2; exit 1; }
+    { printf 'submit: token lacks push permission on %s (requires public_repo scope)\n' "$fork" >&2; exit 1; }
 
 call POST "/repos/$fork/merge-upstream" "$(jq -n --arg b "$base" '{branch: $b}')"
 [ "$code" = 200 ] || refuse POST "/repos/$fork/merge-upstream"
@@ -142,7 +137,7 @@ case $code in
         head=$(jq -r '.object.sha' "$body")
         call POST "/repos/$fork/git/refs" "$(jq -n --arg r "refs/heads/$branch" --arg s "$head" '{ref: $r, sha: $s}')"
         [ "$code" = 201 ] || refuse POST "/repos/$fork/git/refs"
-        printf 'submit: made branch %s of %s at %s\n' "$branch" "$fork" "$head"
+        printf 'submit: created branch %s in %s at %s\n' "$branch" "$fork" "$head"
         ;;
     *) refuse GET "/repos/$fork/git/ref/heads/$branch" ;;
 esac
@@ -158,11 +153,11 @@ call POST "/repos/$fork/git/trees" "$(jq -n --arg t "$tree" --arg p "$path" --ar
 [ "$code" = 201 ] || refuse POST "/repos/$fork/git/trees"
 made=$(jq -r '.sha' "$body")
 if [ "$made" = "$tree" ]; then
-    printf 'submit: branch %s already holds the recipe\n' "$branch"
+    printf 'submit: branch %s already matches the recipe\n' "$branch"
 else
     message="$title
 
-Recipe kept with icebath in packaging/termux of $GITHUB_SERVER_URL/$GITHUB_REPOSITORY.
+Recipe maintained in packaging/termux at $GITHUB_SERVER_URL/$GITHUB_REPOSITORY.
 
 Assisted-by: AI coding agent"
     call POST "/repos/$fork/git/commits" "$(jq -n --arg m "$message" --arg t "$made" --arg p "$head" '{message: $m, tree: $t, parents: [$p]}')"

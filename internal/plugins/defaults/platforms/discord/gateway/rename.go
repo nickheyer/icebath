@@ -11,12 +11,11 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// How long a thread is given no other name once Discord said it was renamed too often, when Discord does not say
+// Default cooldown after Discord rate-limits a thread rename when Retry-After is omitted.
 const renameRest = 10 * time.Minute
 
-// Gives a thread another name. A thread that no longer has the name the host last gave it was named by a person since, and keeps that
-// name. Discord lets a thread be renamed twice in ten minutes: a rename past that is given up at once rather than waited out, as the
-// host waits on it, and the thread is given no other name until Discord lets it be
+// Rename updates a thread's title unless a user changed it since the last rename or the thread is in a rate-limit cooldown.
+// Discord limits thread renames to twice per 10 minutes, so rate-limited calls return immediately instead of blocking.
 func (b *bot) Rename(ctx context.Context, place gateway.Chat, from, to string) error {
 	to = strs.Fit(strs.Line(to), threadName, "...")
 	if place.Thread == "" || to == "" {

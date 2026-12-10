@@ -11,9 +11,8 @@ import (
 	"path/filepath"
 )
 
-// Digest of the files of a tree: each file's path from the root and the digest of its bytes, in path order, so no bytes moved from one
-// file to the next read the same. The names skip says yes to left out with what they hold. skip sees slash paths from the root and may be
-// nil
+// TreeDigest computes a SHA-256 digest over all non-skipped regular file paths and contents in files, sorted by path.
+// skip receives slash-separated paths relative to root and may be nil.
 func TreeDigest(files fs.FS, skip func(name string) bool) (string, error) {
 	h := sha256.New()
 	err := fs.WalkDir(files, ".", func(name string, entry fs.DirEntry, err error) error {
@@ -46,9 +45,8 @@ func TreeDigest(files fs.FS, skip func(name string) bool) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), err
 }
 
-// Copies the folders and regular files of a tree into dest, made when missing, an executable file staying executable. The names skip says
-// yes to are left out with what they hold, and a link is refused since it could lead out of dest. skip sees slash paths from the root and
-// may be nil
+// CopyTree copies directories and regular files from files into dest, preserving executable bits and rejecting symlinks.
+// skip receives slash-separated paths relative to root and may be nil.
 func CopyTree(files fs.FS, dest string, skip func(name string) bool) error {
 	if err := os.MkdirAll(dest, 0o755); err != nil {
 		return err
@@ -68,7 +66,7 @@ func CopyTree(files fs.FS, dest string, skip func(name string) bool) error {
 		case entry.IsDir():
 			return os.MkdirAll(target, 0o755)
 		case entry.Type()&fs.ModeSymlink != 0:
-			return fmt.Errorf("%s is a link, which can't be copied", path.Clean(name))
+			return fmt.Errorf("%s is a symlink and cannot be copied", path.Clean(name))
 		case !entry.Type().IsRegular():
 			return nil
 		}

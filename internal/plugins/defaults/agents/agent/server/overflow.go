@@ -27,37 +27,35 @@ import (
 )
 
 const (
-	// Share of the known window below which a local server's refusal of the size is not explained by the request
+	// unexplainedShare is the fraction of the known window below which a local server's size refusal is treated as unexplained.
 	unexplainedShare = 0.5
-	// Native compaction: the room left under the local trigger, and the compact threshold's share of a limit that is not above that room
+	// nativeMargin and nativeShare reserve headroom below the local compaction trigger.
 	nativeMargin = 8192
 	nativeShare  = 0.8
-	// Pause before a request compressed after a refusal goes again
+	// recoveryPause delays retries after emergency compression.
 	recoveryPause = 2 * time.Second
 )
 
-// nativeField is the request field that asks the provider to compact the session's messages itself. When the provider refuses this field,
-// the refusal is learned for the model under this name.
+// nativeField is the request parameter enabling provider-side context compaction.
 const nativeField = "context_management"
 
-// Four or more digits in a row, which a refusal quoting the request's size carries
+// quotedCount matches four or more consecutive digits in size error messages.
 var quotedCount = regexp.MustCompile(`\p{Nd}{4,}`)
 
-// What a turn does after a provider refused its request
+// recovery indicates the action taken after a provider size refusal.
 type recovery int
 
 const (
-	// The refusal is of something else, for the rest of the turn to handle
+	// Refusal was not size-related, so handle elsewhere.
 	unrecovered recovery = iota
-	// The request was made smaller, so it is sent again
+	// Request was reduced, so retry the call.
 	retried
-	// The turn ends with the reply given
+	// Turn must end with the returned reply.
 	ended
 )
 
-// Recovers a turn from a provider's refusal of its request for its size: the output cap clamped to the room the provider states, the
-// window the provider names adopted, the session compressed, the pictures shrunk. The reply the turn ends with when nothing helps, a
-// fallback model for a refusal nothing mends, and an error wrapping contexts.ErrExhausted for a session that can no longer fit
+// recover attempts to recover from a provider size or context refusal by clamping output caps, updating window limits, shrinking images,
+// or compressing history.
 func (a *Agent) recover(ctx context.Context, r *run, settings *config.Config, env *contexts.Env, engine contexts.Engine, failure error,
 	request []*sessionsv1.Message, tokens int) (recovery, string, error) {
 	reasoning := a.facts(ctx, settings, env.Route).Reasoning
@@ -73,14 +71,13 @@ func (a *Agent) recover(ctx context.Context, r *run, settings *config.Config, en
 		off := r.cx.nativeOff
 		r.cx.nativeOff = true
 		r.mu.Unlock()
-		// The refusal is kept for the model, so no later request on it asks again: the field is refused and the provider no longer counts
-		// as one that compacts the model's conversations
+		// Record refusal so future requests on this model do not send native compaction.
 		a.learn(settings, env.Route, func(learned *provider.Facts) {
 			learned.Refuse(nativeField, provider.RemedyDrop)
 			learned.Compacts = provider.No
 		})
 		if !off {
-			a.tell(r, "The provider does not summarize sessions on this model itself, so icebath summarizes them. Trying again.")
+			a.tell(r, "The provider does not summarize sessions on this model automatically, so icebath summarizes them. Trying again.")
 			return retried, "", nil
 		}
 	}
@@ -88,12 +85,12 @@ func (a *Agent) recover(ctx context.Context, r *run, settings *config.Config, en
 	if wrapped(apiErr) {
 		return a.recoverLength(ctx, r, settings, env, engine, message, request, tokens, model, overflowReason(failure, provider.ReasonContextOverflow))
 	}
-	// With summarizing off nothing shrinks the session, though a refusal of the reply's length is still mended by the output cap
+	// With compression disabled, still allow output-cap clamping when the refusal is for reply length.
 	if pressure(refusal) && !settings.GetBool(contextsconfig.Enabled) && !outputRefusal(message) {
 		a.tell(r, "⚠ The session is too long for the model, and Shorten long sessions is off, so it is not summarized.\nType /compress to summarize "+
 			"it now, /new to start a new session, pick a model with a bigger context window, or remove attachments.")
 		log.Error().Str("session", r.sessionID()).Str("refusal", string(refusal)).
-			Msg("The provider refused the request for its size while automatic summarizing is off, so nothing is summarized")
+			Msg("Provider refused request size while automatic compression is disabled")
 		if apiErr != nil {
 			return ended, "", &unshortened{text: agentfailure.Site(agentfailure.CompressionOff, agentfailure.Fields{Model: model}), failure: apiErr}
 		}
@@ -110,13 +107,13 @@ func (a *Agent) recover(ctx context.Context, r *run, settings *config.Config, en
 				r.mu.Lock()
 				r.cx.shrink = limit
 				r.mu.Unlock()
-				a.tell(r, "An image was larger than the provider takes, so icebath shrank the images. Trying again.")
+				a.tell(r, "An image was larger than the provider allows, so icebath shrank the images. Trying again.")
 				return retried, "", nil
 			}
 			log.Info().Str("session", r.sessionID()).
-				Msg("Image-shrink recovery: no image of the request shrank, so the refusal goes on to the fallback models")
+				Msg("Image-shrink recovery made no changes; trying fallback models")
 		}
-		// No shrink is left to make, so the request would go again as it was refused
+		// No further image shrinkage is possible, so fail over.
 		return a.fallBack(ctx, r, settings, env.Route, failure, refusedAgain), "", nil
 	case contexts.TooLarge:
 		return a.recoverTooLarge(ctx, r, settings, env, engine, request, tokens, model, overflowReason(failure, provider.ReasonPayloadTooLarge))
@@ -128,8 +125,7 @@ func (a *Agent) recover(ctx context.Context, r *run, settings *config.Config, en
 	return unrecovered, "", nil
 }
 
-// A turn ended on a refusal of its size while summarizing is off: the words the user is told, which unwrap to the provider's refusal, so the
-// turn fails for the context overflow it is, which no retry of the same request mends
+// unshortened wraps a size refusal with the user message when automatic compression is disabled.
 type unshortened struct {
 	text    string
 	failure *provider.APIError
@@ -139,22 +135,21 @@ func (e *unshortened) Error() string { return e.text }
 
 func (e *unshortened) Unwrap() error { return e.failure }
 
-// Whether the refusal is of the request's size, which a compressed session mends
+// pressure reports whether refusal is a context or payload size error.
 func pressure(refusal contexts.Refusal) bool {
 	return refusal == contexts.Overflow || refusal == contexts.TooLarge || refusal == contexts.LongTier
 }
 
-// Whether the provider's words refuse the reply's length rather than the session's size
+// outputRefusal reports whether message indicates a reply-length limit rather than context size.
 func outputRefusal(message string) bool {
 	_, stated := models.OutputBudget(message)
 	return stated || models.OutputCapError(message)
 }
 
-// Window the long-context tier holds a session to when no price of the model states where its long-context prices start
+// tierWindow is the default context limit when a long-context tier requires extra usage.
 const tierWindow = 200_000
 
-// Recovery from a request the account's tier does not cover without extra usage, a limit of the account never learned for the model
-// (upstream _cap_long_context_tier)
+// recoverTier caps the session window to the account's long-context tier limit and compresses history.
 func (a *Agent) recoverTier(ctx context.Context, r *run, settings *config.Config, env *contexts.Env, engine contexts.Engine, failure error,
 	request []*sessionsv1.Message, tokens int) (recovery, string, error) {
 	limit := tierWindow
@@ -163,7 +158,7 @@ func (a *Agent) recoverTier(ctx context.Context, r *run, settings *config.Config
 			limit = threshold
 		}
 	}
-	// A window no source states is bounded by the tier as well, so the next request is weighed against it
+	// Bound unknown windows to the tier limit as well.
 	old := env.Window
 	capped := old <= 0 || old > limit
 	if capped {
@@ -174,14 +169,14 @@ func (a *Agent) recoverTier(ctx context.Context, r *run, settings *config.Config
 		env.Window = limit
 		engine.Bind(env)
 		log.Warn().Str("session", r.sessionID()).Int("from", old).Int("to", limit).
-			Msg("The account's long-context tier needs extra usage, so the session's window comes down to the tier")
+			Msg("Long-context tier requires extra usage; clamping session window")
 	}
 	r.mu.Lock()
 	r.cx.attempts++
 	attempts := r.cx.attempts
 	r.mu.Unlock()
 	if attempts > max(settings.GetInt(contextsconfig.MaxAttempts), 1) {
-		log.Warn().Str("session", r.sessionID()).Msg("The long-context tier refused the request after every compression of the turn")
+		log.Warn().Str("session", r.sessionID()).Msg("Long-context tier refused request after maximum compression attempts")
 		return a.fallBack(ctx, r, settings, env.Route, failure, "the account's tier does not cover requests this long"), "", nil
 	}
 	done, err := a.compress(ctx, r, settings, env, engine, compressing{trigger: "overflow", tokens: tokens,
@@ -192,27 +187,27 @@ func (a *Agent) recoverTier(ctx context.Context, r *run, settings *config.Config
 	if done.stored && len(done.after) < len(done.before) || capped {
 		switch {
 		case capped && old > 0:
-			a.tell(r, fmt.Sprintf("The account's tier does not cover requests this long without extra usage, so the session is held to %s tokens, "+
+			a.tell(r, fmt.Sprintf("The account's tier does not cover requests this long without extra usage, so the session is limited to %s tokens, "+
 				"down from %s. Trying again.", strs.Thousands(limit), strs.Thousands(old)))
 		case capped:
-			a.tell(r, fmt.Sprintf("The account's tier does not cover requests this long without extra usage, so the session is held to %s tokens. "+
+			a.tell(r, fmt.Sprintf("The account's tier does not cover requests this long without extra usage, so the session is limited to %s tokens. "+
 				"Trying again.", strs.Thousands(limit)))
 		default:
 			a.tell(r, retryMessagesStatus(len(done.before), len(done.after)))
 		}
 		pause(ctx, recoveryPause)
-		// The provider proved the request does not fit, so the next one is weighed before it goes
+		// Force token preflight on the next request after a provider size refusal.
 		r.mu.Lock()
 		r.cx.overflow = true
 		r.mu.Unlock()
 		return retried, "", nil
 	}
 	log.Warn().Str("session", r.sessionID()).Int("messages", len(request)).Int("tokens", tokens).
-		Msg("Holding the session to the long-context tier made no room, so the refusal goes on to the fallback models")
+		Msg("Clamping session to long-context tier made no room; trying fallback models")
 	return a.fallBack(ctx, r, settings, env.Route, failure, "the account's tier does not cover requests this long"), "", nil
 }
 
-// Moves the session to its next fallback model for a refusal no change of the request mends, unrecovered when none takes the step
+// fallBack switches to the next fallback model when request reduction cannot resolve the refusal.
 func (a *Agent) fallBack(ctx context.Context, r *run, settings *config.Config, route provider.Route, failure error, reason string) recovery {
 	apiErr, ok := errors.AsType[*provider.APIError](failure)
 	if !ok || apiErr.Fallback != nil && !*apiErr.Fallback || !a.fallbackLeft(r, settings) {
@@ -224,20 +219,18 @@ func (a *Agent) fallBack(ctx context.Context, r *run, settings *config.Config, r
 		return unrecovered
 	}
 	r.restart()
-	// The step starts again on a fallback model only so often since the model last answered, then the turn ends with the refusal
+	// Limit fallback restarts per step to APIMaxRetries.
 	limit := settings.GetInt(agentconfig.APIMaxRetries)
 	if th := turningOf(ctx); th != nil && !th.restarts.again(limit) {
 		th.exit = agentfailure.ExitRebuilt
 		log.Warn().Str("session", r.sessionID()).Int("limit", limit).
-			Msg("The turn started its step again on a fallback model more times than its retries allow, so it ends")
+			Msg("Turn exceeded fallback retry limit; ending")
 		return unrecovered
 	}
 	return retried
 }
 
-// The end of a turn whose session can no longer fit the model, which sends the chat's later messages to a new session. The turn keeps
-// exit as why it ended: its compression timed out or its compressions were spent (agentfailure.ExitCompressionTimeout,
-// agentfailure.ExitCompressionSpent)
+// unfit marks the turn as window-exhausted and returns an exhaustedWindow error.
 func unfit(ctx context.Context, exit, reply string) (recovery, string, error) {
 	if th := turningOf(ctx); th != nil {
 		th.exit = exit
@@ -245,7 +238,7 @@ func unfit(ctx context.Context, exit, reply string) (recovery, string, error) {
 	return ended, "", &exhaustedWindow{text: reply}
 }
 
-// Counts one compression against the turn's attempts. The reply the turn ends with once they are spent
+// spend increments compression attempts and returns an exhaustion reply when the limit is reached.
 func (a *Agent) spend(r *run, settings *config.Config, tooLarge bool, model string) (string, bool) {
 	limit := max(settings.GetInt(contextsconfig.MaxAttempts), 1)
 	r.mu.Lock()
@@ -265,8 +258,7 @@ func (a *Agent) spend(r *run, settings *config.Config, tooLarge bool, model stri
 	return agentfailure.Site(agentfailure.Overflow, agentfailure.Fields{Model: model}), true
 }
 
-// One compression of a refused request that waits for no cooldown. The reply the turn ends with when the compression was held off for a
-// moment or timed out
+// squeeze compresses history immediately during overflow recovery.
 func (a *Agent) squeeze(ctx context.Context, r *run, settings *config.Config, env *contexts.Env, engine contexts.Engine, tokens int,
 	overflow string, failOnTimeout bool) (compressed, string, error) {
 	done, err := a.compress(ctx, r, settings, env, engine, compressing{trigger: "overflow", tokens: tokens, bypass: true, overflow: overflow})
@@ -285,15 +277,14 @@ func (a *Agent) squeeze(ctx context.Context, r *run, settings *config.Config, en
 	timedOut := r.cx.timedOut
 	r.mu.Unlock()
 	if failOnTimeout && timedOut {
-		// Sending the request again would meet the same refusal, so the session no longer fits the model
+		// Retrying the identical request would fail again.
 		_, _, err := unfit(ctx, agentfailure.ExitCompressionTimeout, compressionTimeoutReply)
 		return done, "", err
 	}
 	return done, "", nil
 }
 
-// Reply of a turn whose compression was held off for a moment, by another compression of the session or a cooldown, which does not count
-// as running out of attempts. false when none was
+// deferredReply returns a wait notice when compression was deferred by a lock or transient block.
 func (a *Agent) deferredReply(r *run) (string, bool) {
 	r.mu.Lock()
 	deferred := r.cx.deferred
@@ -311,8 +302,7 @@ func (a *Agent) deferredReply(r *run) (string, bool) {
 	return "", false
 }
 
-// Recovery from a body too large for the provider, the progress of the compression weighed in bytes. overflow is why the provider refused
-// it, as the compression's record names it
+// recoverTooLarge handles payload-too-large (413) errors by compressing history or stripping tool images.
 func (a *Agent) recoverTooLarge(ctx context.Context, r *run, settings *config.Config, env *contexts.Env, engine contexts.Engine,
 	request []*sessionsv1.Message, tokens int, model, overflow string) (recovery, string, error) {
 	if reply, spent := a.spend(r, settings, true, model); spent {
@@ -351,8 +341,7 @@ func (a *Agent) recoverTooLarge(ctx context.Context, r *run, settings *config.Co
 	return unfit(ctx, agentfailure.ExitCompressionSpent, agentfailure.Site(agentfailure.TooLarge, agentfailure.Fields{Model: model}))
 }
 
-// Recovery from a request over the window: the output cap clamped when the provider states the room left, the window it names adopted,
-// then the session compressed. overflow is why the provider refused it, as the compression's record names it
+// recoverLength handles context-length refusals by clamping output caps, updating window limits, or compressing history.
 func (a *Agent) recoverLength(ctx context.Context, r *run, settings *config.Config, env *contexts.Env, engine contexts.Engine, message string,
 	request []*sessionsv1.Message, tokens int, model, overflow string) (recovery, string, error) {
 	window := env.Window
@@ -365,7 +354,7 @@ func (a *Agent) recoverLength(ctx context.Context, r *run, settings *config.Conf
 		r.mu.Lock()
 		r.cx.outputCap = safe
 		r.mu.Unlock()
-		a.tell(r, fmt.Sprintf("The provider has room for only %s tokens of reply beside the session's about %s, so replies are held to %s tokens. "+
+		a.tell(r, fmt.Sprintf("The provider has room for only %s output tokens alongside %s input tokens, so replies are capped at %s tokens. "+
 			"Trying again.", strs.Thousands(room), strs.Thousands(tokens), strs.Thousands(safe)))
 		if reply, spent := a.spend(r, settings, false, model); spent {
 			return unfit(ctx, agentfailure.ExitCompressionSpent, reply)
@@ -381,7 +370,7 @@ func (a *Agent) recoverLength(ctx context.Context, r *run, settings *config.Conf
 		return retried, "", nil
 	}
 	if models.OutputCapError(message) {
-		// A limit the model's listing or the models.dev registry publishes is what the next request asks for, once
+		// Cap future requests at the model's published maximum output if available.
 		if most := a.facts(ctx, settings, env.Route).MaxOutput; most > 0 {
 			r.mu.Lock()
 			clamped := r.cx.outputCap == 0 || r.cx.outputCap > most
@@ -390,7 +379,7 @@ func (a *Agent) recoverLength(ctx context.Context, r *run, settings *config.Conf
 			}
 			r.mu.Unlock()
 			if clamped {
-				a.tell(r, fmt.Sprintf("The provider refused the reply length asked for, so replies are held to the model's published output limit "+
+				a.tell(r, fmt.Sprintf("The provider refused the requested reply length, so replies are capped at the model's published output limit "+
 					"of %s tokens. Trying again.", strs.Thousands(most)))
 				return retried, "", nil
 			}
@@ -406,9 +395,9 @@ func (a *Agent) recoverLength(ctx context.Context, r *run, settings *config.Conf
 	}
 	adopted := 0
 	if lower, ok := models.LowerContextLimit(message, window); ok {
-		a.tell(r, fmt.Sprintf("The provider reports a context window of %s tokens, not %s, so icebath now uses the reported size.", strs.Thousands(lower),
+		a.tell(r, fmt.Sprintf("The provider reports a context window of %s tokens instead of %s; updating assumed size.", strs.Thousands(lower),
 			strs.Thousands(window)))
-		// The run holds the window found at once, and it is kept for the model once a reply came back under it (confirmWindow)
+		// Apply the lower window immediately. confirmWindow persists it after a successful reply.
 		r.mu.Lock()
 		r.boundTo(env.Route)
 		r.cx.probed = lower
@@ -416,20 +405,20 @@ func (a *Agent) recoverLength(ctx context.Context, r *run, settings *config.Conf
 		adopted, env.Window = lower, lower
 		engine.Bind(env)
 	} else if quoted, ok := models.ContextLimit(message); ok {
-		a.tell(r, fmt.Sprintf("The provider says the model reads at most %s tokens, which is not below the %s icebath assumed, so that stays.",
+		a.tell(r, fmt.Sprintf("The provider reports a context limit of %s tokens, which is not below the assumed %s.",
 			strs.Thousands(quoted), strs.Thousands(window)))
 	} else {
-		a.tell(r, fmt.Sprintf("The request was more than the model can read, and the provider did not say how much it reads, so icebath keeps "+
-			"assuming %s tokens.", strs.Thousands(window)))
+		a.tell(r, fmt.Sprintf("The request exceeded the model's context limit without a reported size; keeping assumed %s tokens.",
+			strs.Thousands(window)))
 	}
-	// The request as the server weighs it holds the room asked for the reply as well
+	// Include reserved output tokens in the total server request size check.
 	asked := tokens + max(0, r.outputCap(env.Reserve))
 	if models.Local(env.Route.BaseURL) && !quotedCount.MatchString(message) && env.Window > 0 && float64(asked) < float64(env.Window)*unexplainedShare {
 		a.tell(r, fmt.Sprintf("⚠ The model server refused the request as too large, though it only uses about %s out of %s tokens, so the session is "+
 			"not summarized.", strs.Thousands(asked), strs.Thousands(env.Window)))
 		log.Error().Msgf("Provider context rejection not explained by request size (~%s of %s tokens), skipping compression: %s",
 			strs.Thousands(asked), strs.Thousands(env.Window), strs.Head(message, 200))
-		// The server may run the model with a smaller window than the one kept for it, so the next turn asks it again
+		// Clear cached window so the next turn re-probes the server.
 		if host := a.models.Host(); host != nil {
 			host.ForgetWindow(settings, env.Route)
 		}
@@ -469,8 +458,7 @@ func (a *Agent) recoverLength(ctx context.Context, r *run, settings *config.Conf
 	return unfit(ctx, agentfailure.ExitCompressionSpent, agentfailure.Site(agentfailure.Overflow, agentfailure.Fields{Model: model}))
 }
 
-// Bytes of the messages as they are sent: their text, reasoning, calls and the ids that pair them, each picture and video as the base64 a
-// body carries, and every part a reply keeps to replay, such as encrypted reasoning and signatures
+// payloadBytes estimates the serialized size of messages including text, reasoning, tool calls, media, and carriers.
 func payloadBytes(messages []*sessionsv1.Message) int {
 	total := 0
 	for _, m := range messages {
@@ -488,7 +476,7 @@ func payloadBytes(messages []*sessionsv1.Message) int {
 	return total
 }
 
-// Whether tool results of the messages carry pictures
+// toolImages reports whether any tool result message includes images.
 func toolImages(messages []*sessionsv1.Message) bool {
 	for _, m := range messages {
 		if m.GetRole() == sessionsv1.Role_ROLE_TOOL && len(m.GetMedia()) > 0 {
@@ -498,7 +486,7 @@ func toolImages(messages []*sessionsv1.Message) bool {
 	return false
 }
 
-// Messages with the pictures of tool results taken out, for a request that stays too large with them
+// withoutToolImages strips images from tool results so oversized requests can retry.
 func withoutToolImages(messages []*sessionsv1.Message) []*sessionsv1.Message {
 	out := make([]*sessionsv1.Message, len(messages))
 	for i, m := range messages {
@@ -513,16 +501,14 @@ func withoutToolImages(messages []*sessionsv1.Message) []*sessionsv1.Message {
 	return out
 }
 
-// toolImageMarkers are the words that mark a provider's tool image refusal, beside a word for images. imageSizeMarkers mark a refusal for
-// an oversized image, which recover shrinks instead.
+// toolImageMarkers and imageSizeMarkers classify provider errors about unsupported tool images vs oversized images.
 var (
 	toolImageMarkers = []string{"tool", "not supported", "unsupported", "only text", "must be a string", "expected a string", "invalid content",
 		"not allowed"}
 	imageSizeMarkers = []string{"too large", "too big", "exceeds", "maximum size", "dimensions"}
 )
 
-// toolImagesRefused reports whether the failure is the provider refusing images inside tool results: one the classifier read so, or a
-// refused request with a message about an image and about tool content or an unsupported part, and not about image size.
+// toolImagesRefused reports whether err indicates the provider rejects images inside tool results.
 func toolImagesRefused(err error) bool {
 	failure, ok := errors.AsType[*provider.APIError](err)
 	if !ok {
@@ -541,9 +527,7 @@ func toolImagesRefused(err error) bool {
 	return slices.ContainsFunc(toolImageMarkers, func(marker string) bool { return strings.Contains(text, marker) })
 }
 
-// refuseToolImages learns the provider's refusal of images inside tool results for the route's model, and the request goes again with the
-// tool images left out. Every later request on the model gets the tool images as descriptions. It is false when the failure is not such a
-// refusal, when the request did not include tool images, and when this turn already left them out.
+// refuseToolImages records that the model rejects tool-result images and strips them from the current request.
 func (a *Agent) refuseToolImages(r *run, aux *auxiliary.Client, route provider.Route, err error, request []*sessionsv1.Message) bool {
 	if !toolImages(request) || !toolImagesRefused(err) {
 		return false
@@ -558,7 +542,7 @@ func (a *Agent) refuseToolImages(r *run, aux *auxiliary.Client, route provider.R
 	if stripped {
 		return false
 	}
-	a.tell(r, "The provider does not accept images in tool results for this model, so they are left out of this request and described in later "+
+	a.tell(r, "The provider does not accept images in tool results for this model, so they are omitted from this request and described in later "+
 		"requests. Trying again.")
 	return true
 }
@@ -570,13 +554,10 @@ func pause(ctx context.Context, wait time.Duration) {
 	}
 }
 
-// Warns once in the process that a required checkpoint holds the provider's own compaction off
+// checkpointSuppressed logs once when CheckpointRequired disables provider-native compaction.
 var checkpointSuppressed sync.Once
 
-// The context_management field that asks the provider to compact the session's messages itself, nil when the route does not take it or the
-// settings do not ask for it. A Responses route asks it of a provider whose facts say it compacts a conversation itself (provider.Facts
-// Compacts, which its kind or the profile states and a refusal turns off for the model), and of no other. Summaries that require a
-// checkpoint keep it off, as the provider's compaction has no checkpoint before it, which is warned of once
+// nativeCompaction returns the provider compaction configuration when enabled and compatible with checkpoint settings.
 func nativeCompaction(settings *config.Config, route provider.Route, facts provider.Facts) []map[string]any {
 	if route.Mode != provider.ModeCodexResponses || facts.Compacts != provider.Yes || !settings.GetBool(contextsconfig.CodexNative) ||
 		!settings.GetBool(contextsconfig.Enabled) {
@@ -584,8 +565,8 @@ func nativeCompaction(settings *config.Config, route provider.Route, facts provi
 	}
 	if settings.GetBool(contextsconfig.CheckpointRequired) {
 		checkpointSuppressed.Do(func() {
-			log.Warn().Msgf("%s is on, so the provider's own compaction of a session (%s) is off and icebath's summaries, which save a "+
-				"checkpoint first, stay in charge.", contextsconfig.CheckpointRequired, nativeField)
+			log.Warn().Msgf("%s is enabled, so provider-native compaction (%s) is disabled to preserve icebath checkpoints.",
+				contextsconfig.CheckpointRequired, nativeField)
 		})
 		return nil
 	}
@@ -595,8 +576,7 @@ func nativeCompaction(settings *config.Config, route provider.Route, facts provi
 	return []map[string]any{{"type": "compaction", "compact_threshold": settings.GetInt(contextsconfig.CodexCompactThreshold)}}
 }
 
-// below returns a threshold held under the limit with room to spare: the margin under it, or a share of it for a limit no larger than the
-// margin. It is 0 when the limit is not known.
+// below returns a threshold with headroom below limit, or 0 if limit is unknown.
 func below(limit int) int {
 	switch {
 	case limit <= 0:
@@ -607,8 +587,7 @@ func below(limit int) int {
 	return max(1024, int(float64(limit)*nativeShare))
 }
 
-// The compact threshold of native compaction: the one set, held under the local trigger with room to spare. The room under the trigger
-// when none is set, and the fallback when no trigger is known either
+// nativeThreshold returns the compaction threshold capped below the local trigger.
 func nativeThreshold(set, trigger, fallback int) int {
 	upper := below(trigger)
 	switch {
@@ -622,9 +601,7 @@ func nativeThreshold(set, trigger, fallback int) int {
 	return max(1024, min(set, upper))
 }
 
-// nativeFields returns the request fields that ask the provider to compact the session's messages itself. It is nil when the provider
-// should not compact them. When the settings leave the threshold empty and the local trigger is unknown, the threshold is the provider's stated
-// compaction point for the model, otherwise the room under the model's window.
+// nativeFields returns provider compaction parameters when enabled for the current run and route.
 func (a *Agent) nativeFields(r *run, settings *config.Config, route provider.Route, engine contexts.Engine) map[string]any {
 	r.mu.Lock()
 	off := r.cx.nativeOff
@@ -649,7 +626,7 @@ func (a *Agent) nativeFields(r *run, settings *config.Config, route provider.Rou
 	return map[string]any{nativeField: management}
 }
 
-// Whether the provider refused the request for its context_management field
+// nativeRejected reports whether err indicates the provider rejected the context_management field.
 func nativeRejected(err error) bool {
 	failure, ok := errors.AsType[*provider.APIError](err)
 	if !ok || failure.StatusCode != 0 && failure.StatusCode != 400 {

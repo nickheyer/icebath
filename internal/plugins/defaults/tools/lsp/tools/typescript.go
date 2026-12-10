@@ -10,13 +10,13 @@ import (
 	"github.com/rs/zerolog"
 )
 
-// tsserver's categories as the severities typescript-language-server pushes them with
+// Maps tsserver diagnostic categories to LSP severity numbers.
 var tsSeverity = map[string]int{"error": 1, "warning": 2, "message": 3, "suggestion": 4}
 
-// tsserver requests that answer what is wrong with a file now
+// Synchronous tsserver diagnostic commands.
 var tsCommands = []string{"syntacticDiagnosticsSync", "semanticDiagnosticsSync"}
 
-// Whether the client tells what is wrong with a file now through a synchronous request, rather than a push later
+// syncs reports whether c supports synchronous tsserver diagnostic queries.
 func (c *client) syncs() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -29,18 +29,18 @@ func (c *client) syncUnsupported() {
 	c.mu.Unlock()
 }
 
-// One location of tsserver, counted from 1
+// tsLocation represents a 1-based line and column offset from tsserver.
 type tsLocation struct {
 	Line   int `json:"line"`
 	Offset int `json:"offset"`
 }
 
-// Position counted from 0 as servers push them
+// position converts a 1-based tsLocation to a 0-based LSP position.
 func (l *tsLocation) position() position {
 	return position{Line: max(l.Line, 1) - 1, Character: max(l.Offset, 1) - 1}
 }
 
-// Diagnostics of the text last synced, asked of tsserver. false when the server has no such request, a timeout past the budget
+// syncDiagnostics queries synchronous syntactic and semantic diagnostics from tsserver.
 func (c *client) syncDiagnostics(ctx context.Context, abs string, timeout time.Duration) ([]diagnostic, bool, error) {
 	if !c.syncs() || timeout <= 0 {
 		return nil, false, nil

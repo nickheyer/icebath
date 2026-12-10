@@ -2,14 +2,14 @@ package config
 
 const (
 	Key = "doctor"
-	// Longest a check that is not live may take before it is stopped and said to have taken too long
+	// Timeout is the maximum duration for Local and Online checks.
 	Timeout = Key + ".timeout"
-	// Longest a live check may take, such as a short reply of a model or a voice spoken and heard back
+	// LiveTimeout is the maximum duration for Live checks.
 	LiveTimeout = Key + ".live_timeout"
-	// Longest a repair may take, such as a program downloaded again
+	// RepairTimeout is the maximum duration for a single repair.
 	RepairTimeout = Key + ".repair_timeout"
-	// Most checks that run at once
+	// Parallel is the maximum number of checks run concurrently.
 	Parallel = Key + ".parallel"
-	// Findings the user accepts as they are, each the name of its check and its own after a slash, which no report counts again
+	// Dismissed stores "<check>/<finding>" references excluded from diagnostic totals.
 	Dismissed = Key + ".dismissed"
 )

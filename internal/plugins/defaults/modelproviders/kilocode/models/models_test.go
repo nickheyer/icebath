@@ -35,7 +35,7 @@ const fixture = `{"data": [
 	{"id": "vendor/model-free", "isFree": true, "pricing": {"prompt": "0", "completion": "0"}}
 ]}`
 
-// The gateway's listing gives each model's order, alias, retirement, training mark, reasoning options and prices.
+// TestReadKiloListing verifies rank, alias, deprecation, training flag, reasoning options, and pricing parsing.
 func TestReadKiloListing(t *testing.T) {
 	rows := models.Rows(items(t, fixture), Read)
 	if len(rows) != 4 {

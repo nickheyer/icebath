@@ -15,15 +15,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// entry is one row on a webhook page: a webhook field shown as an option, or an action on the webhook
+// entry represents a setting field or action row on a webhook detail page.
 type entry struct {
 	setting *configv1.Setting
 	act     *act
 }
 
-// webhookPage opens a webhook's page over the area's page, with the webhook's state on the frame. Its rows edit the address, events, name,
-// tool pattern, time limit and secret with its variable in the same way as Settings, and the tool pattern only shows while one of the
-// events is about a tool. The last rows test and remove the webhook.
+// webhookPage opens a webhook detail page with editable settings and Test/Remove actions.
 func (p *page) webhookPage(key string) tea.Cmd {
 	t := p.kit.Env.Theme
 	var lines []entry
@@ -104,8 +102,7 @@ func (p *page) webhookPage(key string) tea.Cmd {
 	return p.hub.Push(view)
 }
 
-// webhookLines returns the current rows on a webhook page: the webhook fields as options, with the tool pattern only while one of the
-// webhook events is about a tool, then the Test and Remove actions. It returns nil when no webhook has the key.
+// webhookLines builds setting and action rows for a webhook detail page.
 func (p *page) webhookLines(key string) []entry {
 	webhook := p.webhook(key)
 	if webhook == nil {
@@ -120,13 +117,13 @@ func (p *page) webhookLines(key string) []entry {
 		out = append(out, entry{setting: setting})
 	}
 	return append(out,
-		entry{act: &act{title: "Test", about: "Posts a sample event to the webhook address now, signed like a real post, and shows how the address answered.",
+		entry{act: &act{title: "Test", about: "Send a signed sample event to this webhook URL and show the response.",
 			verb: "test", run: func(*cards.List) tea.Cmd { return p.testWebhook(key) }}},
-		entry{act: &act{title: "Remove", about: "Removes the webhook from icebath. The address stops receiving events about what the agent does.", verb: "remove",
+		entry{act: &act{title: "Remove", about: "Remove this webhook from icebath. Events will no longer be sent to this URL.", verb: "remove",
 			run: func(l *cards.List) tea.Cmd { return p.removeWebhook(l, p.webhook(key)) }}})
 }
 
-// testWebhook posts a sample event to the webhook address and shows how the address answered
+// testWebhook sends a sample event to the webhook and shows the result.
 func (p *page) testWebhook(key string) tea.Cmd {
 	webhook := p.webhook(key)
 	if webhook == nil {

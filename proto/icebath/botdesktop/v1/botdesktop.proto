@@ -2,33 +2,32 @@ syntax = "proto3";
 
 package icebath.botdesktop.v1;
 
-// The Bot Desktop of each profile: its screen on the machine the server runs on or in the terminal backend's sandbox, who holds it, a
-// picture of it, its package install and the sandbox image it needs
+// Manages each profile's Bot Desktop screen (host or terminal-backend sandbox), control leases, thumbnails, package installation, and sandbox image switches.
 service DesktopService {
-  // What the screen is and who holds it
+  // Returns the current screen state and lease holder.
   rpc Status(StatusRequest) returns (Screen);
-  // Starts the screen, one already up kept
+  // Starts the screen if it is not already running.
   rpc Start(StartRequest) returns (Screen);
-  // Stops the screen, handing control back to the agent first. Refused while a user holds it unless forced
+  // Releases control to the agent and stops the screen. Fails while a user owns the lease unless force is true.
   rpc Stop(StopRequest) returns (StopReply);
-  // A picture of the screen saved into the image cache, withheld while a user holds it
+  // Captures a screen thumbnail into the image cache unless a user owns the lease.
   rpc Thumbnail(ThumbnailRequest) returns (ThumbnailReply);
-  // A user takes the screen under the viewer id of their client
+  // Acquires the screen control lease for a user viewer ID.
   rpc Take(TakeRequest) returns (Lease);
-  // Hands the screen back to the agent, by the viewer that took it or with force by anyone
+  // Releases the screen control lease back to the agent for the owning viewer, or unconditionally when force is true.
   rpc Release(ReleaseRequest) returns (Lease);
-  // Installs the screen's packages with the machine's package manager, streaming its lines, a sudo password asked for, and how it ended
+  // Installs desktop packages using the system package manager, streaming output lines, sudo password prompts, and the final result.
   rpc Install(InstallRequest) returns (stream InstallEvent);
-  // Answers the sudo password an install asked for, empty to cancel it
+  // Submits the sudo password requested by an active install, or an empty password to cancel.
   rpc Password(PasswordRequest) returns (PasswordReply);
-  // Moves the sandbox to the image with the desktop, or keeps the one it runs
+  // Approves switching the sandbox to the desktop image, or retains the current image.
   rpc Switch(SwitchRequest) returns (SwitchReply);
-  // Changes of the screen as they happen: started or stopped, or taken or handed back
+  // Streams screen lifecycle and lease changes.
   rpc Watch(WatchRequest) returns (stream Change);
 }
 
 message StatusRequest {
-  // Profile of the screen, the one in use when empty
+  // Target profile name; defaults to the active profile when empty.
   string profile = 1;
 }
 
@@ -38,12 +37,12 @@ message StartRequest {
 
 message StopRequest {
   string profile = 1;
-  // Stops it while a user holds it
+  // Stops the screen even if a user owns the lease.
   bool force = 2;
 }
 
 message StopReply {
-  // Whether a running screen was stopped
+  // True if a running screen was stopped.
   bool stopped = 1;
   Screen status = 2;
 }
@@ -53,26 +52,26 @@ message ThumbnailRequest {
 }
 
 message ThumbnailReply {
-  // Where the picture was saved, empty when no screen runs or it was withheld
+  // Saved thumbnail path; empty if no screen is running or capture was suppressed.
   string path = 1;
-  // Why the picture was withheld, human_has_control while a user holds the screen
+  // Suppression reason (e.g. "human_has_control" while a user owns the lease).
   string suppressed = 2;
-  // The picture as JPEG, which the terminal shows whichever computer it runs on
+  // JPEG thumbnail bytes for remote terminal rendering.
   bytes data = 3;
 }
 
 message TakeRequest {
   string profile = 1;
-  // Id of the client taking it, random and kept for the life of the client
+  // Stable random client ID acquiring the lease.
   string viewer = 2;
-  // What the user takes it for
+  // Reason for taking control.
   string reason = 3;
 }
 
 message ReleaseRequest {
   string profile = 1;
   string viewer = 2;
-  // Hands it back whoever holds it
+  // Releases the lease regardless of the current holder.
   bool force = 3;
 }
 
@@ -82,24 +81,24 @@ message InstallRequest {
 
 message InstallEvent {
   oneof kind {
-    // The command the install runs, once it starts
+    // Package manager command being executed.
     string command = 1;
-    // A line the package manager printed, the progress of the install
+    // Single output line from the package manager.
     string line = 2;
-    // Id the sudo password is answered under with Password
+    // Prompt ID to pass to the Password RPC.
     string password = 3;
-    // How it ended, and the screen after it
+    // Completion status and updated screen state.
     InstallDone done = 4;
   }
 }
 
 message InstallDone {
-  // Exit code: -1 cancelled, -2 no sudo on the host
+  // Exit code (-1 if cancelled, -2 if sudo is unavailable on the host).
   int32 code = 1;
   Screen status = 2;
-  // Why the install failed, in words. Empty when it worked
+  // Human-readable failure reason; empty on success.
   string reason = 3;
-  // File in the profile's logs folder that keeps all the package manager printed, for a failure that printed anything
+  // Path to the full package manager log file in the profile logs directory when output was recorded on failure.
   string log = 4;
 }
 
@@ -112,12 +111,12 @@ message PasswordReply {}
 
 message SwitchRequest {
   string profile = 1;
-  // Moves to the new image, otherwise keeps the one the sandbox runs
+  // Approves switching to the new desktop image; if false, retains the current sandbox image.
   bool approve = 2;
 }
 
 message SwitchReply {
-  // Image now set for the sandbox
+  // Active sandbox image after the operation.
   string image = 1;
   Screen status = 2;
 }
@@ -128,26 +127,26 @@ message WatchRequest {
 
 message Change {
   oneof kind {
-    // The screen started or stopped
+    // Updated screen state after a start or stop.
     Screen status = 1;
-    // The screen changed hands
+    // Updated control lease after a takeover or release.
     Lease lease = 2;
   }
 }
 
-// Who drives the screen
+// Current screen control lease.
 message Lease {
-  // agent or human
+  // Current lease holder ("agent" or "human").
   string holder = 1;
-  // Short hash of the client of the user holding it, empty while the agent holds it
+  // Short hash of the controlling client ID; empty when owned by the agent.
   string viewer_hash = 2;
-  // Unix seconds of the last change of hands
+  // Unix timestamp in seconds of the last lease transition.
   double since = 3;
   string reason = 4;
   int64 epoch = 5;
 }
 
-// Image change a sandbox waits on
+// Pending sandbox container image transition.
 message ImageSwitch {
   string current_image = 1;
   string target_image = 2;
@@ -156,30 +155,30 @@ message ImageSwitch {
 
 message Screen {
   string profile = 1;
-  // Screens run on this machine, Linux
+  // True if desktop screens are supported on this host (Linux).
   bool supported = 2;
   bool installed = 3;
   repeated string missing = 4;
   bool running = 5;
-  // Launcher process, zero for none
+  // Launcher process ID, or 0 if not running.
   int32 pid = 6;
   string display = 7;
-  // Socket a viewer reaches the screen through
+  // Socket path used by viewers to connect to the screen.
   string socket = 8;
   string geometry = 9;
-  // Command that installs what is missing
+  // Command that installs missing dependencies.
   string install_command = 10;
-  // Chromium the screen runs
+  // Chromium executable used by the screen.
   string browser = 11;
-  // Why it cannot start now
+  // Reason the screen cannot start.
   string blocker = 12;
-  // Free memory and its limit in MB, -1 when unknown
+  // Available memory and configured limit in MB (-1 when unknown).
   int32 memory_available_mb = 13;
   int32 memory_limit_mb = 14;
-  // gateway, or terminal:<backend>
+  // Screen placement: "gateway" or "terminal:<backend>".
   string placement = 15;
   ImageSwitch image_switch = 16;
   Lease lease = 17;
-  // Title of the place of the agent's commands the screen runs in, for one in their sandbox
+  // Sandbox environment title when the screen runs inside the agent's command sandbox.
   string sandbox = 18;
 }

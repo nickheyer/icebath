@@ -1,6 +1,5 @@
 #!/bin/sh
-# Writes the build.sh of the Termux package of a stable release into a folder, the recipe termux-packages builds icebath from: the source
-# of the tag cloned with its history, so the program names its version and commit
+# Renders packaging/termux/build.sh for a stable release tag into <out dir>.
 set -eu
 usage='usage: render.sh <tag> <out dir>'
 [ $# -eq 2 ] || { printf '%s\n' "$usage" >&2; exit 2; }
@@ -14,12 +13,12 @@ fail() {
 }
 
 printf '%s\n' "$tag" | grep -Eq '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' ||
-    fail "$tag is no stable release tag vX.Y.Z, and only stable releases go to Termux"
+    fail "$tag is not a stable release tag (expected vX.Y.Z)"
 version=${tag#v}
 mkdir -p "$out"
 sed -e "s/@VERSION@/$version/g" "$here/build.sh" > "$out/build.sh"
 if grep -n '@[A-Z0-9_]*@' "$out/build.sh" >&2; then
-    fail "build.sh keeps a marker nothing filled"
+    fail "build.sh contains unreplaced template markers"
 fi
-bash -n "$out/build.sh" || fail "build.sh is no bash script"
+bash -n "$out/build.sh" || fail "build.sh failed bash syntax check"
 printf 'render: icebath %s in %s/build.sh\n' "$version" "$out"

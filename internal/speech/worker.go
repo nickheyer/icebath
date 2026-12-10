@@ -16,7 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// Python of a local engine that moves eSpeak NG data under a short path, as its C library fails on data paths of 160 bytes or more
+// ShortEspeak copies eSpeak NG data to a short temp path when its path exceeds 150 bytes, avoiding a C library path limit.
 const ShortEspeak = `
 def short_espeak_data(data):
     import shutil, tempfile
@@ -35,7 +35,7 @@ def short_espeak_data(data):
     return short
 `
 
-// Long lived Python process of a local engine holding one loaded model, asked one JSON line at a time
+// Worker manages a long-lived local Python subprocess communicating via JSON lines.
 type Worker struct {
 	mu     sync.Mutex
 	cmd    *exec.Cmd
@@ -44,7 +44,7 @@ type Worker struct {
 	closed bool
 }
 
-// Starts the script in the interpreter of a provisioned Python set, its error output logged, with the variables given over the profile's
+// Worker starts script inside the provisioned Python environment for extra with optional env overrides.
 func (j *Job) Worker(extra, script string, env map[string]string) (*Worker, error) {
 	python, err := j.Python(extra)
 	if err != nil {
@@ -77,7 +77,7 @@ func (j *Job) Worker(extra, script string, env map[string]string) (*Worker, erro
 	return &Worker{cmd: cmd, stdin: stdin, out: bufio.NewReader(stdout)}, nil
 }
 
-// Sends one request line and decodes the reply line into the reply
+// Ask sends a JSON request line to the worker and decodes the response line into reply.
 func (w *Worker) Ask(request, reply any) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -98,7 +98,7 @@ func (w *Worker) Ask(request, reply any) error {
 	return json.Unmarshal(raw, reply)
 }
 
-// Ends the process after any request in flight, killing it when it does not exit within five seconds
+// Close closes stdin and waits up to 5 seconds for the worker to exit before killing it.
 func (w *Worker) Close() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -120,7 +120,7 @@ func (w *Worker) Close() {
 	}
 }
 
-// Runs a helper script in the interpreter of a provisioned Python set to its end within the timeout, its output captured
+// Helper runs a short-lived Python script using the provisioned extra interpreter within timeout.
 func (j *Job) Helper(ctx context.Context, extra string, args []string, timeout time.Duration) (string, string, int, error) {
 	python, err := j.Python(extra)
 	if err != nil {

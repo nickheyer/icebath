@@ -7,30 +7,30 @@ import (
 )
 
 const (
-	// Task a call names, which a worker's own task stands in for
+	// Shared schema description for task_id parameters.
 	taskID = "Task id. A worker started by the board defaults to its own task. Any other caller passes one (kanban_list shows the ids)."
-	// Board a call works on, which every tool takes
-	boardSlug = "Board slug to target. When omitted, a worker's own board, or the board in use. A worker can't target another board."
+	// Shared schema description for board slug parameters.
+	boardSlug = "Board slug to target. Defaults to a worker's own board, or the active board. Workers cannot target another board."
 )
 
-// Kinds of block a worker names, and the efforts of reasoning a task's worker runs at, those a model can be told as /kanban takes them
+// Allowed block kinds and reasoning effort values exposed in tool enums.
 var (
 	blockKinds = []string{board.Dependency, board.NeedsInput, board.Capability, board.Transient}
 	efforts    = provider.Efforts
 )
 
-// Schema of a tool: what the model reads of it, its required arguments and its properties, with the board every tool takes
+// schema builds a tool parameter schema with the shared optional board argument.
 func schema(description string, required []string, properties map[string]any) map[string]any {
 	properties["board"] = tools.Property("string", boardSlug)
 	return tools.Schema(description, required, properties)
 }
 
-// Property that takes a list of text
+// texts defines a string array schema property.
 func texts(description string) map[string]any {
 	return map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": description}
 }
 
-// Property that takes one of the words
+// choice defines a string enum schema property.
 func choice(description string, words []string) map[string]any {
 	return map[string]any{"type": "string", "enum": words, "description": description}
 }
@@ -47,8 +47,8 @@ func showSchema() map[string]any {
 func listSchema() map[string]any {
 	return schema("List Kanban task summaries so an orchestrator can discover work to route. Filters: assignee, status, tenant, project, "+
 		"include_archived and limit. Returns compact rows with ids, title, status, assignee, priority, parent/child ids, and counts. "+
-		"Bounded to 50 rows by default, 200 max, with truncation metadata. Also recomputes ready tasks before listing. Orchestrator-only "+
-		"— dispatcher-spawned task workers never see this tool.", []string{}, map[string]any{
+		"Bounded to 50 rows by default, 200 max, with truncation metadata. Also recomputes ready tasks before listing. Orchestrator-only: "+
+		"dispatcher-spawned task workers never see this tool.", []string{}, map[string]any{
 		"assignee":         tools.Property("string", "Optional assignee/profile filter."),
 		"status":           choice("Optional task status filter.", board.Statuses),
 		"tenant":           tools.Property("string", "Optional tenant filter."),
@@ -64,14 +64,14 @@ func completeSchema() map[string]any {
 		"etc). At least one of ``summary`` or ``result`` is required. If you created new tasks via ``kanban_create`` during this run, "+
 		"list their ids in ``created_cards``. The board verifies them so phantom references are caught before they leak into downstream "+
 		"automation. If you produced deliverable files (charts, PDFs, spreadsheets, generated images), list their absolute paths in "+
-		"``artifacts`` — the board will upload them as native attachments to the human who subscribed to the task, so the deliverable "+
-		"lands in their chat alongside the summary instead of being a path they have to fetch by hand.", []string{}, map[string]any{
+		"``artifacts``: the board will upload them as native attachments to the human who subscribed to the task, so the deliverable "+
+		"lands in their chat alongside the summary instead of being a path they have to fetch manually.", []string{}, map[string]any{
 		"task_id": tools.Property("string", taskID),
 		"summary": tools.Property("string", "Human-readable handoff, 1-3 sentences. Appears in downstream workers' context."),
-		"metadata": tools.Property("object", "Free-form dict of structured facts about this attempt — {\"changed_files\": [...], "+
+		"metadata": tools.Property("object", "Free-form dict of structured facts about this attempt, e.g. {\"changed_files\": [...], "+
 			"\"tests_run\": 12, \"findings\": [...]}. Surfaced to downstream workers alongside ``summary``."),
-		"result": tools.Property("string", "Short result log line, kept as the task's result beside the summary. Give ``summary`` for the "+
-			"handoff. A completion needs at least one of the two."),
+		"result": tools.Property("string", "Short result line saved on the task alongside the summary. Provide ``summary`` for the "+
+			"handoff; completion requires at least one of the two."),
 		"created_cards": texts("Optional structured manifest of task ids you created via ``kanban_create`` during this run. The board " +
 			"verifies each id exists and was created by this worker's profile. Any phantom id blocks the completion with an error listing " +
 			"what went wrong (auditable in the task's events). Only list ids you got back from a successful ``kanban_create`` call. Do " +
@@ -108,7 +108,7 @@ func scheduleSchema() map[string]any {
 		"task_id": tools.Property("string", taskID),
 		"reason": tools.Property("string", "Optional reason or machine-readable wake-up marker recorded on the completed run and scheduled "+
 			"event."),
-		"until": tools.Property("string", "When the task wakes on its own: an RFC 3339 time such as 2026-12-01T09:00:00Z, or a length "+
+		"until": tools.Property("string", "When the task wakes automatically: an RFC 3339 time such as 2026-12-01T09:00:00Z, or a duration "+
 			"from now such as 2h or 3d."),
 	})
 }
@@ -205,10 +205,10 @@ func createSchema() map[string]any {
 			"tenant": tools.Property("string", "Optional namespace that keeps groups of tasks apart, such as a client or a team. Defaults "+
 				"to this worker's task tenant."),
 			"project": tools.Property("string", "Project to link the task to, by its slug, id or name. Use none for no project. Unless "+
-				"workspace_kind says otherwise, a project task works in the git worktree <repository>/.worktrees/<task id> inside the "+
-				"project's repository, on the branch <project slug>/<task id>-<title words>, which is kept after the task is done. It works in "+
-				"the main folder itself when that folder is not in a repository. When omitted, a worker's new task inherits its own task's project, and "+
-				"any other task gets the board's project if the board has a project."),
+				"workspace_kind specifies otherwise, a project task works in git worktree <repository>/.worktrees/<task id> inside the "+
+				"project's repository on branch <project slug>/<task id>-<title words>, preserved after completion (or in the main "+
+				"directory if not a git repo). When omitted, a worker's new task inherits its own task's project; otherwise it uses "+
+				"the board's project if set."),
 			"priority": tools.Property("integer", "Dispatcher tiebreaker. Higher = picked sooner when multiple ready tasks share an "+
 				"assignee."),
 			"workspace_kind": choice("Workspace flavor: 'scratch' (fresh tmp dir, the default for a task without a project), 'dir' (shared "+
@@ -240,8 +240,8 @@ func createSchema() map[string]any {
 			"provider": tools.Property("string", "Provider the 'model' belongs to (e.g. 'openrouter', 'anthropic', 'openai'). Set "+
 				"this whenever the model is not from the assignee profile's configured provider. A model name alone is resolved against "+
 				"the profile's provider and will fail if it belongs to a different one. Requires 'model'."),
-			"blocked":          tools.Property("boolean", "Start the task blocked, for work that waits on a person first."),
-			"reasoning_effort": choice("Reasoning effort the worker runs at, the profile's own when omitted.", efforts),
+			"blocked":          tools.Property("boolean", "Start the task blocked when it needs human input before work can begin."),
+			"reasoning_effort": choice("Reasoning effort for the worker, defaulting to the profile setting when omitted.", efforts),
 		})
 }
 

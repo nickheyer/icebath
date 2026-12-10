@@ -1,6 +1,5 @@
-// Package runtime runs extensions of the form wasm: a WebAssembly module of the extension's folder built with the extensionsdk for wasip1,
-// run inside icebath with no files, network or variables of its own, reaching only what its grants allow through the requests of the
-// protocol
+// Package runtime runs WebAssembly extensions compiled for wasip1 with extensionsdk.
+// Modules execute in a sandboxed wazero instance with no direct filesystem, network, or environment access, communicating solely through protocol RPCs.
 package runtime
 
 import (
@@ -26,10 +25,10 @@ import (
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
-// Functions a module of the extensionsdk exports for icebath to call
+// exports lists the required WebAssembly functions exported by extensionsdk modules.
 var exports = []string{"_initialize", "icebath_alloc", "icebath_call", "icebath_free"}
 
-// Most pages of memory a module of 32 bit addresses has, 64 KiB each
+// maxPages is the maximum 32-bit WebAssembly memory limit (64 KiB pages).
 const maxPages = 1 << 16
 
 var errStopped = errors.New("stopped")
@@ -42,7 +41,7 @@ type module struct{}
 
 func (module) Name() string { return extensions.Wasm }
 
-// Compiled code of the profile's modules its cache holds open, nil when it can't be made, which leaves the module compiled again
+// compilation opens a persistent wazero compilation cache directory, or returns nil if unavailable.
 func compilation(cache *extensions.Cache) wazero.CompilationCache {
 	if cache == nil {
 		return nil
@@ -58,14 +57,14 @@ func compilation(cache *extensions.Cache) wazero.CompilationCache {
 	return compiled
 }
 
-// Compiles and starts the module, joined to icebath through pipes of frames
+// Start compiles and instantiates a WebAssembly module and connects it to the protocol frame pipes.
 func (module) Start(_ context.Context, spec extensions.Spec) (extensions.Process, error) {
 	if len(spec.Entry) == 0 {
-		return nil, errors.New("it names no module")
+		return nil, errors.New("missing wasm module entry")
 	}
 	code, err := os.ReadFile(filepath.Join(spec.Dir, filepath.FromSlash(spec.Entry[0])))
 	if err != nil {
-		return nil, fmt.Errorf("its module %s can't be read: %w", spec.Entry[0], err)
+		return nil, fmt.Errorf("cannot read wasm module %s: %w", spec.Entry[0], err)
 	}
 	logs := spec.Log
 	if logs == nil {
@@ -75,7 +74,7 @@ func (module) Start(_ context.Context, spec extensions.Spec) (extensions.Process
 		ready: make(chan struct{}, 1), done: make(chan struct{})}
 	g.ctx, g.cancel = context.WithCancelCause(context.Background())
 	g.budget = budget{limit: spec.CallLimit, expired: func() {
-		g.cancel(fmt.Errorf("it ran longer than its call limit of %s", spec.CallLimit))
+		g.cancel(fmt.Errorf("exceeded call limit of %s", spec.CallLimit))
 	}}
 	settings := wazero.NewRuntimeConfig().WithCloseOnContextDone(true)
 	if spec.MemoryMB > 0 {
@@ -102,11 +101,11 @@ func (module) Start(_ context.Context, spec extensions.Spec) (extensions.Process
 	}
 	compiled, err := g.runtime.CompileModule(g.ctx, code)
 	if err != nil {
-		return fail(fmt.Errorf("its module %s does not compile: %w", spec.Entry[0], err))
+		return fail(fmt.Errorf("cannot compile wasm module %s: %w", spec.Entry[0], err))
 	}
 	for _, name := range exports {
 		if _, ok := compiled.ExportedFunctions()[name]; !ok {
-			return fail(fmt.Errorf("its module %s does not export %s. Build it from Go that imports the extensionsdk with GOOS=wasip1 GOARCH=wasm "+
+			return fail(fmt.Errorf("wasm module %s missing export %s. Build with GOOS=wasip1 GOARCH=wasm "+
 				"go build -buildmode=c-shared", spec.Entry[0], name))
 		}
 	}
@@ -119,7 +118,7 @@ func (module) Start(_ context.Context, spec extensions.Spec) (extensions.Process
 		if cause := context.Cause(g.ctx); cause != nil {
 			err = cause
 		}
-		return fail(fmt.Errorf("its module %s failed to start: %w", spec.Entry[0], err))
+		return fail(fmt.Errorf("wasm module %s failed to start: %w", spec.Entry[0], err))
 	}
 	g.fromGuest, g.toHost = io.Pipe()
 	g.fromHost, g.toGuest = io.Pipe()
@@ -128,7 +127,7 @@ func (module) Start(_ context.Context, spec extensions.Spec) (extensions.Process
 	return g, nil
 }
 
-// One module as it runs, every call into it made by the one goroutine that owns it
+// guest manages a running WebAssembly module instance and its single-threaded execution loop.
 type guest struct {
 	runtime  wazero.Runtime
 	module   api.Module
@@ -149,14 +148,14 @@ type guest struct {
 	done     chan struct{}
 	err      error
 	stopping bool
-	// Frames of the module icebath reads, and those icebath sends it
+	// Bidirectional pipes for protocol frames between host and guest.
 	fromGuest *io.PipeReader
 	toHost    *io.PipeWriter
 	fromHost  *io.PipeReader
 	toGuest   *io.PipeWriter
 }
 
-// Exported functions for one depth of nested calls, each call engine serving one call at a time
+// calls caches exported allocator/dispatch/free functions for a given reentrant call depth.
 type calls struct {
 	alloc, call, free api.Function
 }
@@ -180,7 +179,7 @@ func (g *guest) Stop() error {
 	return nil
 }
 
-// Reads the frames of icebath until it closes them or the module stopped
+// route reads incoming frames from the host until the stream closes or the module stops.
 func (g *guest) route() {
 	reader := bufio.NewReaderSize(g.fromHost, 1<<16)
 	for {
@@ -193,8 +192,7 @@ func (g *guest) route() {
 	g.cancel(errStopped)
 }
 
-// A reply goes to the call of the module waiting for it, a cancel drops its request when it waits its turn or marks it gone while it runs,
-// and anything else is queued for the module
+// accept dispatches replies, cancels queued or active calls, and enqueues incoming requests.
 func (g *guest) accept(frame *protocolv1.Frame) {
 	id := frame.GetId()
 	g.mu.Lock()
@@ -240,7 +238,7 @@ func (g *guest) pop() (*protocolv1.Frame, bool) {
 	return frame, true
 }
 
-// Owns the module, running icebath's requests one at a time until it is stopped
+// loop processes queued host requests sequentially on the module's owning goroutine.
 func (g *guest) loop() {
 	for g.ctx.Err() == nil {
 		if frame, ok := g.pop(); ok {
@@ -266,7 +264,7 @@ func (g *guest) loop() {
 	close(g.done)
 }
 
-// Runs one frame of icebath in the module and sends its reply
+// run invokes the module with a single request frame and sends back its reply.
 func (g *guest) run(frame *protocolv1.Frame) {
 	id := frame.GetId()
 	data, err := proto.Marshal(frame)
@@ -285,16 +283,16 @@ func (g *guest) run(frame *protocolv1.Frame) {
 	if id == 0 {
 		return
 	}
-	// A request is always answered, so its caller never waits on a module that gave nothing back
+	// Always send a reply for requests with an ID so callers do not block indefinitely.
 	answer := &protocolv1.Frame{}
 	switch {
 	case reply == nil:
-		answer = wire.Reply(id, nil, errors.New("its module gave no answer"))
+		answer = wire.Reply(id, nil, errors.New("module returned no reply"))
 	case proto.Unmarshal(reply, answer) != nil || answer.GetId() != id || answer.GetReply() == nil:
-		answer = wire.Reply(id, nil, errors.New("its module answered with a frame that does not read"))
+		answer = wire.Reply(id, nil, errors.New("module returned an invalid reply frame"))
 	}
 	if err := g.send(answer); errors.Is(err, wire.ErrTooLarge) {
-		g.send(wire.Reply(id, nil, fmt.Errorf("the answer is too large: %w", err)))
+		g.send(wire.Reply(id, nil, fmt.Errorf("reply too large: %w", err)))
 	}
 }
 
@@ -304,7 +302,7 @@ func (g *guest) send(frame *protocolv1.Frame) error {
 	return wire.Write(g.toHost, frame)
 }
 
-// Copies a frame into the module's memory, calls it and copies its reply out
+// invoke marshals a request into guest memory, calls icebath_call, and reads the reply.
 func (g *guest) invoke(frame []byte) ([]byte, error) {
 	if g.depth == len(g.levels) {
 		g.levels = append(g.levels, calls{alloc: g.module.ExportedFunction("icebath_alloc"), call: g.module.ExportedFunction("icebath_call"),
@@ -319,7 +317,7 @@ func (g *guest) invoke(frame []byte) ([]byte, error) {
 	}
 	ptr := uint32(res[0])
 	if !g.module.Memory().Write(ptr, frame) {
-		return nil, errors.New("it gave a buffer outside its memory")
+		return nil, errors.New("module returned an out-of-bounds buffer pointer")
 	}
 	res, err = f.call.Call(g.ctx, uint64(ptr), uint64(len(frame)))
 	if err != nil {
@@ -331,7 +329,7 @@ func (g *guest) invoke(frame []byte) ([]byte, error) {
 	at, size := uint32(res[0]>>32), uint32(res[0])
 	view, ok := g.module.Memory().Read(at, size)
 	if !ok {
-		return nil, errors.New("it gave a reply outside its memory")
+		return nil, errors.New("module returned an out-of-bounds reply slice")
 	}
 	reply := append([]byte(nil), view...)
 	if _, err := f.free.Call(g.ctx, uint64(at)); err != nil {
@@ -340,8 +338,7 @@ func (g *guest) invoke(frame []byte) ([]byte, error) {
 	return reply, nil
 }
 
-// Sends one request of the module to icebath and waits for the reply, running icebath's requests that come meanwhile. A notice is sent
-// and answered with nothing
+// hostCall handles an outbound RPC from the module to the host, servicing reentrant host calls while waiting for the reply.
 func (g *guest) hostCall(_ context.Context, mod api.Module, ptr, size uint32) uint64 {
 	view, ok := mod.Memory().Read(ptr, size)
 	if !ok {
@@ -392,7 +389,7 @@ func (g *guest) hostCall(_ context.Context, mod api.Module, ptr, size uint32) ui
 	return 0
 }
 
-// Keeps a reply until the module reads it, answering its token and length packed, zero when it does not encode
+// hold stores a marshaled reply until the module fetches it via hostRead, returning packed token and length.
 func (g *guest) hold(reply *protocolv1.Frame) uint64 {
 	data, err := proto.Marshal(reply)
 	if err != nil {
@@ -405,7 +402,7 @@ func (g *guest) hold(reply *protocolv1.Frame) uint64 {
 	return uint64(g.tokens)<<32 | uint64(uint32(len(data)))
 }
 
-// Copies a reply held into the buffer the module made for it
+// hostRead copies a stored reply into guest linear memory and deletes the token.
 func (g *guest) hostRead(_ context.Context, mod api.Module, token, ptr uint32) {
 	g.mu.Lock()
 	data := g.held[token]
@@ -414,7 +411,7 @@ func (g *guest) hostRead(_ context.Context, mod api.Module, token, ptr uint32) {
 	mod.Memory().Write(ptr, data)
 }
 
-// Whether the caller of a request the module serves went away
+// hostCancelled reports whether the given host request ID was canceled.
 func (g *guest) hostCancelled(_ context.Context, _ api.Module, id uint64) uint32 {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -424,7 +421,7 @@ func (g *guest) hostCancelled(_ context.Context, _ api.Module, id uint64) uint32
 	return 0
 }
 
-// Time one request of icebath may spend running inside the module, the time it waits in calls to icebath left out
+// budget enforces per-call execution time limits, excluding time spent waiting on host RPCs.
 type budget struct {
 	mu      sync.Mutex
 	limit   time.Duration
@@ -457,7 +454,7 @@ func (b *budget) pause() {
 	}
 }
 
-// Runs the clock down from now, never for a module with no call limit
+// start arms the timeout timer for the remaining budget, if a call limit is configured.
 func (b *budget) start() {
 	if b.timer != nil {
 		b.timer.Stop()

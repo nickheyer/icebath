@@ -16,7 +16,7 @@ import (
 	secretsconfig "github.com/nickheyer/icebath/v2/internal/secrets/config"
 )
 
-// A store that fills named variables from keeper:// references, with a credential whose variable its section names. It is never fetched
+// keeper is a test mapped store using keeper:// references.
 type keeper struct{}
 
 func (keeper) Spec() Spec {
@@ -26,7 +26,7 @@ func (keeper) Spec() Spec {
 
 func (keeper) Fetch(context.Context, Fetch) Result { return Result{Secrets: map[string]string{}} }
 
-// Section of the store, as a plugin of a store declares its own
+// keeperSection defines config settings for the test keeper store.
 var keeperSection = config.Section{Key: secretsconfig.Section("keeper"), Parent: secretsconfig.Key, Title: "Keeper",
 	Settings: []config.Setting{
 		{Key: secretsconfig.Of("keeper", secretsconfig.Enabled), Title: "Load", Default: false},
@@ -35,8 +35,7 @@ var keeperSection = config.Section{Key: secretsconfig.Section("keeper"), Parent:
 			Entry: &config.Entry{Noun: "variable", Fields: []config.Setting{{Title: "Reference", Default: ""}}}},
 	}}
 
-// The stores of a profile whose settings file holds the text, written once as icebath writes it so a write after it changes only what it
-// writes. The stores, the settings and the path of the file
+// stores creates a test Secrets host and config populated with text.
 func stores(t *testing.T, text string) (*Secrets, *config.Config, string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -74,7 +73,7 @@ func file(t *testing.T, path string) string {
 	return string(data)
 }
 
-// A store with a variable bound by reference, a literal one, the variable of its credential named by reference, and comments
+// keeping contains sample keeper store YAML with references and comments.
 const keeping = "secrets:\n  sources:\n    # asked first\n    - keeper\n  keeper:\n    enabled: true\n" +
 	"    token_env: ${KEEPER_TOKEN_NAME}\n    env:\n      # the first\n      API_KEY: keeper://${KEEPER_VAULT}/api\n" +
 	"      OTHER: keeper://plain/other\n"
@@ -85,29 +84,29 @@ func TestStoresAreShownAsWritten(t *testing.T) {
 	t.Setenv("REAL_TOKEN", "a-token-never-shown")
 	h, cfg, _ := stores(t, keeping)
 	spec := keeper{}.Spec()
-	// What a fetch reads stands for the variables, what a user is shown keeps them
+	// Fetch helpers expand ${NAME} variables, while display helpers preserve written syntax.
 	if got := h.Bindings(cfg, "keeper"); !reflect.DeepEqual(got, map[string]string{"API_KEY": "keeper://prod/api",
 		"OTHER": "keeper://plain/other"}) {
-		t.Fatalf("the bindings read as %v", got)
+		t.Fatalf("got bindings %v", got)
 	}
 	if got := h.WrittenBindings(cfg, "keeper"); !reflect.DeepEqual(got, map[string]string{"API_KEY": "keeper://${KEEPER_VAULT}/api",
 		"OTHER": "keeper://plain/other"}) {
-		t.Fatalf("the bindings are shown as %v", got)
+		t.Fatalf("got written bindings %v", got)
 	}
 	if got := h.TokenEnv(cfg, spec); got != "REAL_TOKEN" {
-		t.Fatalf("the credential is read from %s", got)
+		t.Fatalf("got token env %s", got)
 	}
 	if got := h.WrittenTokenEnv(cfg, spec); got != "${KEEPER_TOKEN_NAME}" {
-		t.Fatalf("the variable of the credential is shown as %s", got)
+		t.Fatalf("got written token env %s", got)
 	}
-	// How the store stands names the variable as written, and finds the credential by the variable it reads
+	// State exposes the unexpanded token env name while checking whether the expanded env var is set.
 	state := h.State(context.Background(), cfg, keeper{})
 	if state.TokenEnv != "${KEEPER_TOKEN_NAME}" || !state.TokenSet || !state.On || state.Fills != 2 {
-		t.Fatalf("the store stands as %+v", state)
+		t.Fatalf("got state %+v", state)
 	}
-	// The fix of a failure says the variable as written
+	// Remedy hints preserve the unexpanded token env syntax.
 	if got := h.Remedy(cfg, spec, AuthFailed); got != "Put a new token in ${KEEPER_TOKEN_NAME}." {
-		t.Fatalf("the fix reads %q", got)
+		t.Fatalf("got remedy %q", got)
 	}
 }
 
@@ -119,10 +118,10 @@ func TestUnknownStoresAreLoggedAsWritten(t *testing.T) {
 	log.Logger = zerolog.New(&logged).Level(zerolog.InfoLevel)
 	defer func() { log.Logger = before }()
 	if got := h.Ordered(cfg); len(got) != 1 || got[0].Spec().Name != "keeper" {
-		t.Fatalf("the stores are ordered as %v", got)
+		t.Fatalf("got ordered stores %v", got)
 	}
 	if !strings.Contains(logged.String(), "${KEEPER_GONE}") || strings.Contains(logged.String(), "unknown source: gone") {
-		t.Fatalf("the unknown store is logged as %s", logged.String())
+		t.Fatalf("got unknown store log %s", logged.String())
 	}
 }
 
@@ -130,70 +129,68 @@ func TestBindKeepsWhatIsWritten(t *testing.T) {
 	t.Setenv("KEEPER_VAULT", "prod")
 	h, cfg, path := stores(t, keeping)
 	before := file(t, path)
-	// A reference sent back as it is shown leaves the file as it is
+	// Re-binding the exact written reference leaves the file untouched.
 	if err := h.Bind(cfg, "keeper", "API_KEY", "keeper://${KEEPER_VAULT}/api"); err != nil {
 		t.Fatal(err)
 	}
 	if got := file(t, path); got != before {
-		t.Fatalf("bound as it is written, the file reads\n%s", got)
+		t.Fatalf("unexpected file change:\n%s", got)
 	}
-	// A new reference is that variable alone, as it was typed
+	// Updating one reference modifies only that entry while keeping written syntax.
 	if err := h.Bind(cfg, "keeper", "OTHER", "keeper://${KEEPER_VAULT}/other"); err != nil {
 		t.Fatal(err)
 	}
 	want := strings.Replace(before, "OTHER: keeper://plain/other", "OTHER: keeper://${KEEPER_VAULT}/other", 1)
 	if got := file(t, path); got != want {
-		t.Fatalf("bound again, the file reads\n%s\nrather than\n%s", got, want)
+		t.Fatalf("got file\n%s\nwant\n%s", got, want)
 	}
-	// A reference is judged as it reads: one that reads as a reference of the store is taken, one that reads as anything else is refused,
-	// said as it is written
+	// Bind validates the expanded reference while reporting errors with the written text.
 	t.Setenv("KEEPER_WHOLE", "keeper://vault/whole")
 	if err := h.Bind(cfg, "keeper", "WHOLE", "${KEEPER_WHOLE}"); err != nil {
 		t.Fatal(err)
 	}
 	if got := cfg.Stored("secrets.keeper.env.WHOLE"); got != "${KEEPER_WHOLE}" {
-		t.Fatalf("the reference is kept as %v", got)
+		t.Fatalf("got stored reference %v", got)
 	}
 	err := h.Bind(cfg, "keeper", "UNSET", "${KEEPER_UNSET_REFERENCE}")
 	if err == nil || !strings.Contains(err.Error(), `"${KEEPER_UNSET_REFERENCE}"`) {
-		t.Fatalf("a reference that reads as nothing of the store was taken: %v", err)
+		t.Fatalf("expected error quoting written reference, got %v", err)
 	}
 }
 
 func TestRenameKeepsTheVariable(t *testing.T) {
 	h, cfg, path := stores(t, keeping)
 	before := file(t, path)
-	// What the stores supplied is forgotten once a variable is renamed, so the next read fetches them again
+	// Renaming a variable invalidates cached store values for the next read.
 	h.Export(cfg, "keeper", map[string]string{"API_KEY": "a-value"})
 	if err := cfg.Rename("secrets.keeper.env.API_KEY", "NEW_KEY"); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := file(t, path), strings.Replace(before, "      API_KEY:", "      NEW_KEY:", 1); got != want {
-		t.Fatalf("renamed, the file reads\n%s\nrather than\n%s", got, want)
+		t.Fatalf("got file\n%s\nwant\n%s", got, want)
 	}
 	h.mu.Lock()
 	kept := h.scopes[cfg.Profile()]
 	h.mu.Unlock()
 	if kept == nil || !kept.stale.Load() {
-		t.Fatal("what the stores supplied under the old name was kept without asking for a new fetch")
+		t.Fatal("cached store values were not marked stale after rename")
 	}
-	// A name no variable can have, a name another variable has, and anything of the stores but a variable are refused
+	// Reject invalid names, collisions, and non-variable keys.
 	for _, rename := range [][2]string{{"secrets.keeper.env.NEW_KEY", "1BAD"}, {"secrets.keeper.env.NEW_KEY", "OTHER"},
 		{"secrets.keeper.token_env", "other_env"}, {"secrets.keeper", "elsewhere"}, {"secrets.sources", "order"}} {
 		if err := cfg.Rename(rename[0], rename[1]); err == nil {
-			t.Fatalf("renamed %s to %s", rename[0], rename[1])
+			t.Fatalf("expected error renaming %s to %s", rename[0], rename[1])
 		}
 	}
 	if got, want := file(t, path), strings.Replace(before, "      API_KEY:", "      NEW_KEY:", 1); got != want {
-		t.Fatalf("a refused rename changed the file:\n%s", got)
+		t.Fatalf("rejected rename modified file:\n%s", got)
 	}
 }
 
 func TestRenameAndFixInOneSave(t *testing.T) {
 	_, cfg, path := stores(t, keeping+"      BROKEN: ${KEEPER_NOT_SET}\n")
 	before := file(t, path)
-	// A variable whose reference reads as nothing of the store is renamed as it is, and its reference fixed by the write after it, as the
-	// settings make a save that renames an entry and changes it
+	// Allow renaming a variable with an unresolved reference and fixing its reference in a subsequent write.
 	if err := cfg.Rename("secrets.keeper.env.BROKEN", "FIXED"); err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +199,7 @@ func TestRenameAndFixInOneSave(t *testing.T) {
 	}
 	want := strings.Replace(before, "      BROKEN: ${KEEPER_NOT_SET}\n", "      FIXED: keeper://vault/fixed\n", 1)
 	if got := file(t, path); got != want {
-		t.Fatalf("renamed and fixed, the file reads\n%s\nrather than\n%s", got, want)
+		t.Fatalf("got file\n%s\nwant\n%s", got, want)
 	}
 }
 
@@ -211,10 +208,9 @@ func TestRenameThroughTheSettings(t *testing.T) {
 	before := file(t, path)
 	_, setting, ok := cfg.Setting(secretsconfig.Of("keeper", secretsconfig.Env))
 	if !ok {
-		t.Fatal("the variables of the store are not declared")
+		t.Fatal("store env setting not registered")
 	}
-	// The table sent as it is listed with one name changed, as the page of the variables renames one, is that one renamed in place, though
-	// it holds a reference this environment does not set
+	// Sending the binding table with one key renamed edits that entry in place even if its reference is unset.
 	listed, _ := cfg.Listed(setting).(map[string]any)
 	listed["RENAMED"] = listed["BROKEN"]
 	delete(listed, "BROKEN")
@@ -222,12 +218,12 @@ func TestRenameThroughTheSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got, want := file(t, path), strings.Replace(before, "      BROKEN:", "      RENAMED:", 1); got != want {
-		t.Fatalf("renamed through the settings, the file reads\n%s\nrather than\n%s", got, want)
+		t.Fatalf("got file\n%s\nwant\n%s", got, want)
 	}
-	// A reference the settings do not hold yet is judged as it reads, in a table as on its own
+	// New references are validated as expanded, both in tables and as individual keys.
 	listed["NEW"] = "${KEEPER_OTHER_NOT_SET}"
 	if err := cfg.Refused(setting.Key, listed); err == nil {
-		t.Fatal("a new reference that reads as nothing of the store was taken")
+		t.Fatal("expected rejection of invalid new reference")
 	}
 }
 
@@ -246,13 +242,13 @@ func TestChecksJudgeReferencesAsTheyRead(t *testing.T) {
 		{"secrets.keeper.env.ELSEWHERE", "op://vault/key", false},
 		{"secrets.keeper.token_env", "${KEEPER_NAME}", true},
 		{"secrets.keeper.token_env", "${KEEPER_BAD_NAME}", false},
-		// A table of a store's settings is checked part by part
+		// Validate nested store tables recursively.
 		{"secrets.keeper", map[string]any{"env": map[string]any{"PLAIN": "plain"}}, false},
 		{"secrets", map[string]any{"keeper": map[string]any{"token_env": "${KEEPER_BAD_NAME}"}}, false},
 		{"secrets", map[string]any{"keeper": map[string]any{"env": map[string]any{"GOOD": "keeper://a/b"}}}, true},
 	} {
 		if err := cfg.Refused(write.key, write.value); (err == nil) != write.ok {
-			t.Fatalf("%s of %v was judged %v", write.key, write.value, err)
+			t.Fatalf("%s=%v returned unexpected error %v", write.key, write.value, err)
 		}
 	}
 }
@@ -261,48 +257,48 @@ func TestSaveWritesWhatChanged(t *testing.T) {
 	t.Setenv("KEEPER_TOKEN_NAME", "REAL_TOKEN")
 	h, cfg, path := stores(t, keeping)
 	before := file(t, path)
-	// Settings sent as they are written, and one taken out that the file holds nothing of, leave the file as it is
+	// Unchanged written values and nil removals for absent keys leave the file untouched.
 	if err := Save(cfg, Saved{Key: "secrets.keeper.enabled", Value: true},
 		Saved{Key: "secrets.keeper.token_env", Value: "${KEEPER_TOKEN_NAME}"}, Saved{Key: "secrets.preserve_existing", Value: nil}); err != nil {
 		t.Fatal(err)
 	}
 	if got := file(t, path); got != before {
-		t.Fatalf("saved as written, the file reads\n%s", got)
+		t.Fatalf("unexpected file change:\n%s", got)
 	}
-	// One changed is that one alone, and one refused leaves every one as it was
+	// Valid changes update only the changed key; invalid saves abort atomically.
 	if err := Save(cfg, Saved{Key: "secrets.keeper.enabled", Value: true},
 		Saved{Key: "secrets.keeper.token_env", Value: "OTHER_TOKEN"}); err != nil {
 		t.Fatal(err)
 	}
 	want := strings.Replace(before, "token_env: ${KEEPER_TOKEN_NAME}", "token_env: OTHER_TOKEN", 1)
 	if got := file(t, path); got != want {
-		t.Fatalf("saved with one change, the file reads\n%s\nrather than\n%s", got, want)
+		t.Fatalf("got file\n%s\nwant\n%s", got, want)
 	}
 	if err := Save(cfg, Saved{Key: "secrets.keeper.enabled", Value: false},
 		Saved{Key: "secrets.keeper.token_env", Value: "not a name"}); err == nil {
-		t.Fatal("a variable no credential can be named by was saved")
+		t.Fatal("expected error for invalid token_env")
 	}
 	if got := file(t, path); got != want {
-		t.Fatalf("a refused save changed the file:\n%s", got)
+		t.Fatalf("rejected save modified file:\n%s", got)
 	}
-	// The order as written is no change
+	// Reordering with the existing order is a no-op.
 	if err := h.Reorder(cfg, []string{"keeper"}); err != nil {
 		t.Fatal(err)
 	}
 	if got := file(t, path); got != want {
-		t.Fatalf("ordered as written, the file reads\n%s", got)
+		t.Fatalf("unexpected file change after no-op reorder:\n%s", got)
 	}
 }
 
-// The variable a store's credential is read from, as the profile names it, is one no command gets
-func TestTheCredentialOfAStoreIsKeptFromCommands(t *testing.T) {
+// Verify that CredentialEnv returns the expanded credential variable name for each store.
+func TestCredentialEnvExcludesStoreCredentials(t *testing.T) {
 	t.Setenv("KEEPER_TOKEN_NAME", "REAL_TOKEN")
 	h, cfg, _ := stores(t, keeping)
 	if got := h.CredentialEnv(cfg); !reflect.DeepEqual(got, []string{"REAL_TOKEN"}) {
-		t.Fatalf("the stores' credentials are read from %q, want REAL_TOKEN", got)
+		t.Fatalf("got credentials %q, want [REAL_TOKEN]", got)
 	}
 	h, cfg, _ = stores(t, "")
 	if got := h.CredentialEnv(cfg); !reflect.DeepEqual(got, []string{"KEEPER_TOKEN"}) {
-		t.Fatalf("the stores' credentials are read from %q, want the store's own KEEPER_TOKEN", got)
+		t.Fatalf("got credentials %q, want [KEEPER_TOKEN]", got)
 	}
 }

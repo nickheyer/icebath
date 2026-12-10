@@ -8,25 +8,23 @@ import (
 	"strings"
 )
 
-// Address of the index of the pets petdex.dev publishes, read whole with one request
+// Index is the URL for the petdex.dev pet catalog manifest.
 const Index = "https://petdex.dev/api/manifest"
 
-// One pet of the index
+// Entry describes a pet listed in the remote catalog index.
 type Entry struct {
-	// Name of the pet's folder once installed, and what a user calls it
+	// Target directory name and display title.
 	Name, Title string
-	// Kind of thing it is, pet for most, and who sent it in
+	// Category (defaults to "pet") and author.
 	Kind, By string
-	// Addresses of its sheet, of its pet.json and of a zip of its whole folder. The sheet's is always there
+	// Asset URLs for the sprite sheet, manifest, and archive. Sheet is always populated.
 	Sheet, Manifest, Zip string
 }
 
-// Whether petdex picked the pet itself, which its sheet's address says by a folder named curated
+// Curated reports whether the entry comes from the curated catalog directory.
 func (e Entry) Curated() bool { return strings.Contains(e.Sheet, "/curated/") }
 
-// Pets of an index: {"pets": [{"slug", "displayName", "kind", "submittedBy", "spritesheetUrl", "petJsonUrl", "zipUrl"}]}, other fields
-// read past, those with no slug or no sheet left out, and stand-ins that show the sheet of another pet. An error for text that holds no
-// list of pets
+// ParseIndex decodes a petdex catalog JSON payload, skipping invalid entries and deduplicating shared sprite sheets.
 func ParseIndex(data []byte) ([]Entry, error) {
 	var index struct {
 		Pets []struct {
@@ -40,10 +38,10 @@ func ParseIndex(data []byte) ([]Entry, error) {
 		} `json:"pets"`
 	}
 	if err := json.Unmarshal(data, &index); err != nil {
-		return nil, errors.New("the index of pets is not the JSON it should be")
+		return nil, errors.New("pet index is not valid JSON")
 	}
 	if index.Pets == nil {
-		return nil, errors.New("the index has no pet list")
+		return nil, errors.New("pet index is missing a pets list")
 	}
 	entries := make([]Entry, 0, len(index.Pets))
 	for _, pet := range index.Pets {
@@ -64,8 +62,7 @@ func ParseIndex(data []byte) ([]Entry, error) {
 	return withoutStandIns(entries), nil
 }
 
-// Entries with the stand-ins left out: of pets that share one sheet, only the one the sheet's address names is kept, the first of them
-// when it names none, as petdex lists a few seeds that show the sheet of another pet
+// withoutStandIns deduplicates entries sharing a Sheet URL, preferring the entry with Name in the URL path.
 func withoutStandIns(entries []Entry) []Entry {
 	sharing := map[string][]int{}
 	for i, e := range entries {
@@ -88,7 +85,7 @@ func withoutStandIns(entries []Entry) []Entry {
 	return out
 }
 
-// Whether a folder of the address's path is named for the pet: its name, or its name with a mark after a dash
+// names reports whether any directory segment in address matches name or "<name>-*".
 func names(address, name string) bool {
 	at, err := url.Parse(address)
 	if err != nil {
@@ -103,7 +100,7 @@ func names(address, name string) bool {
 	return false
 }
 
-// Extension the sheet at the address is kept under: .png for an address whose path ends so, .gif for one that ends so, otherwise .webp
+// SheetExt infers the image file extension (.png, .gif, or .webp) from a URL path.
 func SheetExt(address string) string {
 	at, err := url.Parse(address)
 	if err != nil {
@@ -116,7 +113,7 @@ func SheetExt(address string) string {
 	return ".webp"
 }
 
-// Whether the address is of the host the index is on or one below it, the only hosts a pet of the index is fetched from
+// Hosted reports whether address shares the same host or parent domain as index.
 func Hosted(address, index string) bool {
 	at, err := url.Parse(address)
 	from, err2 := url.Parse(index)

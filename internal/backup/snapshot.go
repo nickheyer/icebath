@@ -23,20 +23,20 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Why a quick snapshot was taken when a user asked for it
+// ByPerson is the manifest reason for manually requested snapshots.
 const ByPerson = "snapshot"
 
-// A quick snapshot as a list shows it
+// Snapshot describes a quick state snapshot directory and its parsed manifest metadata.
 type Snapshot struct {
 	ID  string
 	Dir string
-	// What it holds and who signed it, nil with the reason it does not read
+	// Manifest and Signer are populated when readable; Problem describes read/parse failures.
 	Manifest *Manifest
 	Signer   Signer
 	Problem  string
 }
 
-// Label as the snapshot's manifest names it
+// Label returns the snapshot's label from its manifest, or "" if unavailable.
 func (s Snapshot) Label() string {
 	if s.Manifest != nil {
 		return s.Manifest.Label
@@ -44,8 +44,8 @@ func (s Snapshot) Label() string {
 	return ""
 }
 
-// Takes a quick snapshot of what every profile and what they share can't work without, under the label a user gave it: its id, empty
-// when there was nothing to take
+// Snapshot creates a quick snapshot of critical state and secrets across all profiles,
+// returning its ID or "" if there was nothing to snapshot.
 func (b *Backup) Snapshot(ctx context.Context, label string) (string, error) {
 	var id string
 	err := b.exclusive(ctx, busyWait, func() error {
@@ -56,12 +56,11 @@ func (b *Backup) Snapshot(ctx context.Context, label string) (string, error) {
 	return id, err
 }
 
-// Words of a label that may stand in the name of a snapshot's folder
+// unsafeLabel matches characters disallowed in snapshot directory slugs.
 var unsafeLabel = regexp.MustCompile(`[^a-z0-9._-]+`)
 
-// snapshot takes a quick snapshot of the scope while the backup lock is held: every profile when the scope is empty, and their shared data
-// when the scope asks for it. It returns the snapshot's id, empty when there was nothing to save, and fails only when nothing could be
-// written. The oldest snapshots past the kept count are removed, unless this snapshot missed a database.
+// snapshot creates a quick snapshot for scope while holding the backup lock,
+// pruning older snapshots unless a database failed or exceeded the size limit.
 func (b *Backup) snapshot(ctx context.Context, label, reason string, scope Scope) (string, error) {
 	names := b.present(scope.Profiles)
 	if len(scope.Profiles) == 0 {
@@ -90,8 +89,7 @@ func (b *Backup) snapshot(ctx context.Context, label, reason string, scope Scope
 	sweepLeft(root, partialName)
 	id := time.Now().UTC().Format(stamp)
 	if slug := strings.Trim(unsafeLabel.ReplaceAllString(strings.ToLower(strings.TrimSpace(label)), "-"), "-._"); slug != "" {
-		// The id is the snapshot's folder name, which a file system limits to 255 bytes. The slug has only ASCII characters and keeps 200
-		// of them, which leaves room for the time stamp and the number that tells two snapshots with one label apart.
+		// Cap the ASCII slug at 200 bytes so timestamp and collision suffix stay under 255-byte path limits.
 		id += "-" + strs.Head(slug, 200)
 	}
 	base := id
@@ -119,13 +117,13 @@ func (b *Backup) snapshot(ctx context.Context, label, reason string, scope Scope
 		if problem != "" {
 			m.Failed = append(m.Failed, x.name+": "+problem)
 			failedDatabase = failedDatabase || x.database
-			log.Warn().Str("file", x.path).Str("problem", problem).Msg("A file could not be taken into a snapshot")
+			log.Warn().Str("file", x.path).Str("problem", problem).Msg("Failed to add file to snapshot")
 			continue
 		}
 		m.Members = append(m.Members, entry)
 	}
 	if len(m.Members) == 0 {
-		return "", fmt.Errorf("Nothing could be taken into the snapshot: %s", problems(m.Failed))
+		return "", fmt.Errorf("Failed to back up any files into snapshot: %s", problems(m.Failed))
 	}
 	manifest, signature, err := b.seal(m)
 	if err != nil {
@@ -141,17 +139,15 @@ func (b *Backup) snapshot(ctx context.Context, label, reason string, scope Scope
 		return "", err
 	}
 	published = true
-	// The older snapshots are what a user goes back to when this one missed a database, so none of them goes then. Nor while a restore
-	// reads the one it writes back, which may be the oldest, the next snapshot pruning them
+	// Keep older snapshots if this snapshot missed/skipped a database or was created as a pre-restore undo point.
 	if !failedDatabase && !p.oversized && reason != ByRestore {
 		b.pruneSnapshots(b.config.GetInt(backupconfig.Snapshots), id)
 	}
-	log.Info().Str("snapshot", id).Int("files", len(m.Members)).Int("failed", len(m.Failed)).Str("reason", reason).Msg("Took a snapshot")
+	log.Info().Str("snapshot", id).Int("files", len(m.Members)).Int("failed", len(m.Failed)).Str("reason", reason).Msg("Created snapshot")
 	return id, nil
 }
 
-// Copies one member into the folder of a snapshot: a database through a copy SQLite takes, a link as a file of its text, any other file
-// as it is, each for its owner alone. Why it could not be, empty when it was
+// taken copies a single member into staging with 0600 permissions, returning any non-fatal skip reason.
 func taken(ctx context.Context, x member, staging string) (Entry, string) {
 	entry := Entry{Name: x.name, Mode: uint32(x.mode), Kind: x.kind.String(), Database: x.database, Title: x.title, Mixed: x.mixed,
 		Link: x.link}
@@ -212,7 +208,7 @@ func taken(ctx context.Context, x member, staging string) (Entry, string) {
 	return entry, ""
 }
 
-// Every quick snapshot, the newest first, each with its manifest read. One whose manifest does not read is listed with why
+// Snapshots lists all quick snapshots in the snapshot directory, newest first.
 func (b *Backup) Snapshots() ([]Snapshot, error) {
 	entries, err := os.ReadDir(b.SnapshotFolder())
 	if errors.Is(err, fs.ErrNotExist) {
@@ -237,11 +233,11 @@ func (b *Backup) Snapshots() ([]Snapshot, error) {
 	return out, nil
 }
 
-// Folder of the snapshot a user names: by its id, or by its place in the list from one, the newest first
+// FindSnapshot resolves a snapshot directory by snapshot ID or 1-based list index.
 func (b *Backup) FindSnapshot(name string) (string, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
-		return "", errors.New("Give the snapshot's id or its number in the snapshot list.")
+		return "", errors.New("Specify a snapshot ID or its number in the snapshot list.")
 	}
 	if n, err := strconv.Atoi(name); err == nil {
 		snapshots, err := b.Snapshots()
@@ -249,23 +245,22 @@ func (b *Backup) FindSnapshot(name string) (string, error) {
 			return "", err
 		}
 		if n < 1 || n > len(snapshots) {
-			return "", fmt.Errorf("There is no snapshot number %d. The list has %s.", n, strs.Count(len(snapshots), "snapshot"))
+			return "", fmt.Errorf("Snapshot #%d not found. The list contains %s.", n, strs.Count(len(snapshots), "snapshot"))
 		}
 		return snapshots[n-1].Dir, nil
 	}
 	dir := b.snapshotDir(name)
 	if dir == "" {
-		return "", fmt.Errorf("There is no snapshot %s. /snapshot list shows them.", strs.Typed(name))
+		return "", fmt.Errorf("Snapshot %s not found. Run /snapshot list to see available snapshots.", strs.Typed(name))
 	}
 	return dir, nil
 }
 
-// One file of a profile as the snapshot of the id holds it, rel slash separated below the profile's folder, such as the .env an undo of an
-// import reads the keys it replaced from. Refused when the snapshot holds none of it or holds another than its manifest says
+// Earlier reads and checksum-verifies a single profile file from snapshot id (for example, .env for import undo).
 func (b *Backup) Earlier(id, profile, rel string) ([]byte, error) {
 	dir := b.snapshotDir(id)
 	if dir == "" {
-		return nil, fmt.Errorf("There is no snapshot %s.", id)
+		return nil, fmt.Errorf("Snapshot %s not found.", id)
 	}
 	manifest, _, err := b.read(folder{dir: dir})
 	if err != nil {
@@ -281,12 +276,12 @@ func (b *Backup) Earlier(id, profile, rel string) ([]byte, error) {
 		return nil, err
 	}
 	if fmt.Sprintf("%x", sha256.Sum256(data)) != manifest.Members[at].Digest {
-		return nil, fmt.Errorf("The copy of %s in the snapshot %s is not what the snapshot took.", rel, id)
+		return nil, fmt.Errorf("The copy of %s in snapshot %s failed checksum verification.", rel, id)
 	}
 	return data, nil
 }
 
-// Removes the oldest snapshots past keep, never the one named: how many went
+// pruneSnapshots deletes the oldest snapshots beyond keep, sparing spare, and returns the deleted count.
 func (b *Backup) pruneSnapshots(keep int, spare string) int {
 	if keep <= 0 {
 		return 0
@@ -302,7 +297,7 @@ func (b *Backup) pruneSnapshots(keep int, spare string) int {
 			continue
 		}
 		if err := os.RemoveAll(s.Dir); err != nil {
-			log.Warn().Str("snapshot", s.ID).Err(err).Msg("An old snapshot could not be removed")
+			log.Warn().Str("snapshot", s.ID).Err(err).Msg("Failed to remove old snapshot")
 			continue
 		}
 		removed++
@@ -310,7 +305,7 @@ func (b *Backup) pruneSnapshots(keep int, spare string) int {
 	return removed
 }
 
-// Removes the oldest snapshots past keep, as many as the settings keep for none: how many went
+// PruneSnapshots deletes older snapshots beyond keep (or the configured retention when keep <= 0).
 func (b *Backup) PruneSnapshots(ctx context.Context, keep int) (int, error) {
 	if keep <= 0 {
 		keep = b.config.GetInt(backupconfig.Snapshots)
@@ -323,7 +318,7 @@ func (b *Backup) PruneSnapshots(ctx context.Context, keep int) (int, error) {
 	return removed, err
 }
 
-// Removes the snapshot of the folder
+// RemoveSnapshot deletes the snapshot directory at dir after verifying it resides inside SnapshotFolder.
 func (b *Backup) RemoveSnapshot(ctx context.Context, dir string) error {
 	return b.exclusive(ctx, busyWait, func() error {
 		if !fsx.Below(fsx.Resolved(dir), fsx.Resolved(b.SnapshotFolder())) {

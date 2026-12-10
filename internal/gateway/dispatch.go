@@ -8,23 +8,22 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/hooks"
 )
 
-// The moments of the chat apps the hook points hear of, which the hooks screen and Doctor say of each point
+// Fires lists gateway hook points shown in the hooks UI and doctor output.
 var Fires = []hooks.Site{
-	{Point: hooks.PreGatewayDispatch, By: "the chat apps", When: "when a chat app message arrives, before the access check"},
-	{Point: hooks.PostGatewayAdmission, By: "the chat apps", When: "when an admitted non-command message is about to start a reply"},
-	{Point: hooks.GatewayPlatformEvent, By: "the chat apps",
-		When: "when an app reports a reaction, an edited or deleted message, or a connection change"},
-	{Point: hooks.GatewayStartup, By: "the chat apps", When: "when the chat app service starts, once per profile"},
+	{Point: hooks.PreGatewayDispatch, By: "chat apps", When: "when a chat app message arrives, before the access check"},
+	{Point: hooks.PostGatewayAdmission, By: "chat apps", When: "when an admitted non-command message is about to start a reply"},
+	{Point: hooks.GatewayPlatformEvent, By: "chat apps",
+		When: "when a chat app reports a reaction, edited or deleted message, or connection change"},
+	{Point: hooks.GatewayStartup, By: "chat apps", When: "when the chat app service starts, once per profile"},
 }
 
-// The chat of a message and who wrote it there, as the hooks of the chat apps read them
+// source builds the hook ChatSource metadata for a message.
 func source(link *Link, chat Chat, from Person) hooks.ChatSource {
 	return hooks.ChatSource{Platform: link.Platform.Name, Chat: chat.ID, ChatName: chat.Title, ChatType: cmp.Or(chat.Kind, Direct), User: from.ID,
 		UserName: from.Name, Thread: chat.Thread, Topic: chat.Topic, Scope: chat.Scope, Profile: link.Profile(), Bot: from.Bot}
 }
 
-// What a message carries, as the hooks of the chat apps name it: a command, otherwise the kind of its first file where it has no words,
-// otherwise text
+// carried classifies a message payload for hooks as "command", a media kind, or "text".
 func carried(message Message) string {
 	if word, _ := command(message.Text); word != "" {
 		return "command"
@@ -38,8 +37,7 @@ func carried(message Message) string {
 	return "text"
 }
 
-// Hands a message to the hooks of the profile that may drop or reword it before it is handled: the message as it goes on, false for one a
-// hook dropped, whose recordings go. Nothing is asked while no hook is set, and a press of a button is no message
+// dispatched runs PreGatewayDispatch hooks, returning false and discarding live audio if skipped.
 func (g *Gateway) dispatched(ctx context.Context, link *Link, message Message) (Message, bool) {
 	if g.hooks == nil || message.Press != nil || !g.hooks.Has(link.Config, hooks.PreGatewayDispatch) {
 		return message, true
@@ -59,7 +57,7 @@ func (g *Gateway) dispatched(ctx context.Context, link *Link, message Message) (
 		if message.Spoken {
 			discard(message.Files)
 		}
-		link.Log().Info().Str("chat", message.Chat.ID).Str("reason", said.Reason).Msg("A hook dropped a chat message")
+		link.Log().Info().Str("chat", message.Chat.ID).Str("reason", said.Reason).Msg("Hook dropped incoming chat message")
 		return message, false
 	case said.Rewritten:
 		message.Text = said.Text
@@ -67,8 +65,7 @@ func (g *Gateway) dispatched(ctx context.Context, link *Link, message Message) (
 	return message, true
 }
 
-// Offers a message let in, that is no command, to the hooks of the profile that may take it over before its session hears of it: true for
-// one a hook handled, whose words in place of a reply the chat is told where the hook gave some
+// consumed runs PostGatewayAdmission hooks, posting any replacement reply and returning true if handled.
 func (g *Gateway) consumed(ctx context.Context, link *Link, r *route, message Message) bool {
 	if g.hooks == nil || !g.hooks.Has(link.Config, hooks.PostGatewayAdmission) {
 		return false
@@ -83,7 +80,7 @@ func (g *Gateway) consumed(ctx context.Context, link *Link, r *route, message Me
 	}
 	if taken.Reply != "" {
 		if err := g.reply(ctx, link, message, taken.Reply, false); err != nil {
-			link.Log().Warn().Str("chat", message.Chat.ID).Err(err).Msg("A hook's replacement reply could not be posted")
+			link.Log().Warn().Str("chat", message.Chat.ID).Err(err).Msg("Could not post hook replacement reply")
 		}
 	}
 	return true

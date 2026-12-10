@@ -28,13 +28,13 @@ import (
 )
 
 const (
-	// Time a failed fetch is not tried again, and a stale copy is used before another try
+	// devRetry is how long failed registry fetches wait before retrying; a stale cache is used meanwhile.
 	devRetry = 5 * time.Minute
-	// Longest one fetch of the registry takes
+	// devDeadline caps a single models.dev registry fetch.
 	devDeadline = 15 * time.Second
 )
 
-// devRegistry holds the parsed models.dev registry for one Details address across all profiles.
+// devRegistry stores the parsed models.dev registry for one Details address across all profiles.
 type devRegistry struct {
 	mu       sync.Mutex
 	data     *devCatalog
@@ -45,7 +45,7 @@ type devRegistry struct {
 	load     sync.Mutex
 }
 
-// devCatalog holds the trimmed, typed models.dev providers keyed by provider id.
+// devCatalog stores parsed models.dev providers keyed by provider ID.
 type devCatalog struct {
 	providers map[string]*devProvider
 }
@@ -65,7 +65,7 @@ func (c *devCatalog) provider(id string) *devProvider {
 	return c.providers[id]
 }
 
-// devProvider holds one provider's pre-parsed models in Registered order, plus exact and lazy case-folded indexes.
+// devProvider stores a provider's pre-parsed models in Registered order with exact and lazy case-folded indexes.
 type devProvider struct {
 	rows   []provider.Facts
 	byID   map[string]int
@@ -126,7 +126,7 @@ func (m *Models) devFor(target string) *devRegistry {
 	return r
 }
 
-// Shed releases memory held by cached models.dev registries: always drops lazy case-folded indexes, and drops parsed catalogs when all is true.
+// Shed releases memory used by cached models.dev registries: always drops lazy case-folded indexes, and drops parsed catalogs when all is true.
 func (m *Models) Shed(all bool) {
 	m.mu.Lock()
 	regs := make([]*devRegistry, 0, len(m.devs))
@@ -161,7 +161,7 @@ func devCacheFiles(cfg *config.Config, target string) (cachePath, tagPath string
 	return filepath.Join(dir, "models_dev_"+sum+".json"), filepath.Join(dir, "models_dev_"+sum+".etag")
 }
 
-// holdDisk reads the shared disk copy of the registry into memory while none is held.
+// holdDisk loads the shared disk cache into memory if not already loaded.
 func (m *Models) holdDisk(cfg *config.Config, r *devRegistry, target string) {
 	r.load.Lock()
 	defer r.load.Unlock()
@@ -187,8 +187,7 @@ func (m *Models) holdDisk(cfg *config.Config, r *devRegistry, target string) {
 	}
 }
 
-// Registry of the profile served from memory, then its disk copy of any age, then one fetch. A stale copy is used while a fetch in the
-// background replaces it. Without the network, or with Fetch details off, only what is held or on disk is served.
+// registry returns the models.dev catalog from memory or disk, refreshing in the background when stale or foreground when missing.
 func (m *Models) registry(cfg *config.Config, network bool) *devCatalog {
 	target := devTarget(cfg)
 	r := m.devFor(target)
@@ -207,7 +206,7 @@ func (m *Models) registry(cfg *config.Config, network bool) *devCatalog {
 		return data
 	}
 	if data != nil {
-		// Stale: a five minute grace before the next try, and a fetch in the background
+		// Apply a five-minute retry grace period and refresh in the background.
 		if grace := time.Now().Add(devRetry - kept); grace.After(r.fetched) {
 			r.fetched = grace
 		}
@@ -237,14 +236,13 @@ func (m *Models) registry(cfg *config.Config, network bool) *devCatalog {
 	return m.refreshDev(cfg, r, target, "foreground")
 }
 
-// Fetches the registry, asking only for a change when one is held, keeping the answer on disk and in memory.
+// refreshDev fetches the models.dev registry and updates the disk and memory caches.
 func (m *Models) refreshDev(cfg *config.Config, r *devRegistry, target, where string) *devCatalog {
 	data, _ := m.fetchRegistry(cfg, r, target, where)
 	return data
 }
 
-// RefreshDev fetches the models.dev registry now, asking only for a change when one is held, and keeps it. It returns the reason the
-// registry can't be read. It is nil when the registry answers, or when Fetch details is off.
+// RefreshDev immediately fetches the models.dev registry unless Fetch details is disabled.
 func (m *Models) RefreshDev(cfg *config.Config) error {
 	if !cfg.GetBool(modelsconfig.DevEnabled) {
 		return nil
@@ -260,15 +258,14 @@ func (m *Models) RefreshDev(cfg *config.Config) error {
 	return err
 }
 
-// fetchRegistry fetches the registry, asking only for a change when one is held, and saves the reply on disk and in memory. It returns
-// the registry held after it, and the reason the fetch failed.
+// fetchRegistry downloads the models.dev registry conditionally and saves any updated copy to disk and memory.
 func (m *Models) fetchRegistry(cfg *config.Config, r *devRegistry, target, where string) (*devCatalog, error) {
 	r.mu.Lock()
 	held := r.data
 	r.mu.Unlock()
 	cachePath, tagPath := devCacheFiles(cfg, target)
 	data, raw, etag, err := fetchDev(cfg, target, tagPath, held != nil)
-	// The registry is kept on disk before the lock is taken, so nothing waits on the lock while a copy of it is written.
+	// Write the disk cache before acquiring the mutex so disk I/O does not block readers.
 	if err == nil {
 		if err := fsx.Write(cachePath, raw, 0o600); err != nil {
 			log.Debug().Err(err).Msg("Failed to save models.dev disk cache")
@@ -297,7 +294,7 @@ func (m *Models) fetchRegistry(cfg *config.Config, r *devRegistry, target, where
 	case errors.Is(err, errNotModified):
 		os.Remove(tagPath)
 		r.retry = time.Now().Add(devRetry)
-		log.Warn().Msgf("models.dev returned 304 but there is no cached registry (%s). Cleared ETag sidecar, will refetch unconditionally",
+		log.Warn().Msgf("models.dev returned 304 without a cached registry (%s), cleared ETag sidecar for a full refetch",
 			where)
 	default:
 		r.retry = time.Now().Add(devRetry)
@@ -316,7 +313,7 @@ const (
 
 var errNotModified = errors.New("models.dev registry not modified")
 
-// fetchDev downloads and parses the registry, conditional on the ETag kept when asked.
+// fetchDev downloads and parses the registry, using a stored ETag when conditional is true.
 func fetchDev(cfg *config.Config, target, tagPath string, conditional bool) (*devCatalog, []byte, string, error) {
 	headers := map[string]string{"Accept": "application/json", "User-Agent": provider.UserAgent("icebath-cli")}
 	if conditional {
@@ -329,7 +326,7 @@ func fetchDev(cfg *config.Config, target, tagPath string, conditional bool) (*de
 	reply, err := send(ctx, cfg.Getenv, "GET", target, headers, nil, 10*time.Second, true)
 	if err != nil {
 		if ctx.Err() != nil {
-			return nil, nil, "", fmt.Errorf("The model list from models.dev took longer than %s.", strs.Span(devDeadline))
+			return nil, nil, "", fmt.Errorf("The models.dev request timed out after %s.", strs.Span(devDeadline))
 		}
 		return nil, nil, "", err
 	}
@@ -337,17 +334,17 @@ func fetchDev(cfg *config.Config, target, tagPath string, conditional bool) (*de
 		return nil, nil, "", errNotModified
 	}
 	if reply.status >= 400 {
-		return nil, nil, "", fmt.Errorf("models.dev answered with HTTP status %d.", reply.status)
+		return nil, nil, "", fmt.Errorf("models.dev returned HTTP status %d.", reply.status)
 	}
 	raw := bytes.TrimPrefix(reply.body, []byte("\xef\xbb\xbf"))
 	data, err := parseDev(raw)
 	if err != nil || data == nil || len(data.providers) == 0 {
-		return nil, nil, "", errors.New("models.dev sent a model list that is empty or can't be read.")
+		return nil, nil, "", errors.New("models.dev returned an empty or unreadable model list.")
 	}
 	return data, raw, reply.header.Get("ETag"), nil
 }
 
-// loadDev reads the shared disk copy of the registry, setting aside a corrupt or empty file so it is fetched again.
+// loadDev reads the shared disk registry cache, quarantining corrupt or empty files so they are refetched.
 func loadDev(path, tag string) (*devCatalog, os.FileInfo, bool) {
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -762,8 +759,7 @@ func (r *devReasoningOptions) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// models.dev provider id of the route: its kind's, or for an endpoint of its own the one its catalog_provider setting names, which may be
-// a kind's name or a models.dev id the registry has
+// devID returns the models.dev provider ID for route, checking the provider spec and catalog_provider setting.
 func (m *Models) devID(cfg *config.Config, route provider.Route) string {
 	if spec, ok := m.providers.RouteSpec(route); ok && spec.ModelsDevID != "" {
 		return spec.ModelsDevID
@@ -794,13 +790,13 @@ func (m *Models) devID(cfg *config.Config, route provider.Route) string {
 	s.mu.Unlock()
 	if first {
 		written := strings.TrimSpace(instance.Settings.WrittenString(providerconfig.CatalogProvider))
-		log.Warn().Msgf("providers.%s: catalog_provider %q is neither an Icebath provider id nor a models.dev id; ignoring",
+		log.Warn().Msgf("providers.%s: catalog_provider %q is not a valid icebath provider ID or models.dev ID, ignoring",
 			route.Provider, written)
 	}
 	return ""
 }
 
-// Id in the registry of the route's provider and its pre-parsed models, nil when it has none.
+// devOf returns the models.dev provider ID and pre-parsed catalog entry for route.
 func (m *Models) devOf(cfg *config.Config, route provider.Route, network bool) (string, *devProvider) {
 	id := m.devID(cfg, route)
 	if id == "" {
@@ -809,8 +805,7 @@ func (m *Models) devOf(cfg *config.Config, route provider.Route, network bool) (
 	return id, m.registry(cfg, network).provider(id)
 }
 
-// devFacts returns the facts of the model with the id in the registry block of the route's provider, as held. Nothing is fetched. ok is
-// false when the block does not list the model.
+// devFacts looks up cached models.dev facts for id on route without fetching from the network.
 func (m *Models) devFacts(cfg *config.Config, route provider.Route, id string) (provider.Facts, bool) {
 	_, p := m.devOf(cfg, route, false)
 	facts, ok := p.lookup(id)
@@ -820,9 +815,7 @@ func (m *Models) devFacts(cfg *config.Config, route provider.Route, id string) (
 	return facts, ok
 }
 
-// maker returns the maker of the model with the id as models.dev states it: the models.dev id of a kind that is a maker's own API (one
-// that bills at the list prices of a domain of its own) whose block lists the id. Kinds of one domain are one maker, named by the first of
-// them by kind name; when kinds of two domains list the id, models.dev states no maker. Nothing is fetched
+// maker returns the models.dev provider ID of the first-party maker for model id, or "" if unknown or ambiguous.
 func (m *Models) maker(cfg *config.Config, id string) string {
 	if m.providers == nil || strings.TrimSpace(id) == "" {
 		return ""
@@ -849,8 +842,7 @@ func (m *Models) maker(cfg *config.Config, id string) string {
 	return maker
 }
 
-// Registered returns the facts of every model in the registry block of the route's provider, newest first, then by id. The registry is
-// fetched when network allows it and none is held. It is empty when the route's kind has no models.dev id.
+// Registered returns all models in models.dev for route, newest first, fetching if network is true and nothing is cached.
 func (m *Models) Registered(cfg *config.Config, route provider.Route, network bool) []provider.Facts {
 	_, p := m.devOf(cfg, route, network)
 	if p == nil || len(p.rows) == 0 {
@@ -867,8 +859,7 @@ func (m *Models) Registered(cfg *config.Config, route provider.Route, network bo
 	return rows
 }
 
-// Spelling of an id that every spelling of it ignoring case shares, as strings.EqualFold tells them alike: each letter as the least of the
-// letters it folds to and from.
+// folded normalizes an ID to its canonical minimum-rune form for case-insensitive matching.
 func folded(id string) string {
 	var out strings.Builder
 	out.Grow(len(id))
@@ -882,7 +873,7 @@ func folded(id string) string {
 	return out.String()
 }
 
-// limit returns a positive limit of an entry, such as its context or output. It is 0 when the entry does not state it.
+// limit extracts a positive integer limit field from a models.dev entry.
 func limit(entry map[string]any, key string) int {
 	limits, _ := entry["limit"].(map[string]any)
 	if n, ok := limits[key].(float64); ok && n > 0 {

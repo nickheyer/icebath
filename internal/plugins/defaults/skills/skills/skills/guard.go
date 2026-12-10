@@ -9,16 +9,16 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Version of the guard's rules, stamped on each scan it caches so a verdict expires with the rules that gave it
+// scannerVersion is included in cached scan keys so rule updates invalidate stale verdicts.
 const scannerVersion = "skills-guard-v17"
 
-// Repositories whose skills install as trusted
+// trustedRepos lists repositories granted trusted-level policy handling for their skills.
 var trustedRepos = map[string]bool{
 	"openai/skills": true, "anthropics/skills": true, "huggingface/skills": true, "NVIDIA/skills": true, "wandb/skills": true,
 	"qdrant/skills": true, "pinecone-io/skills": true, "makenotion/skills": true, "Airtable/skills": true, "Shopify/Shopify-AI-Toolkit": true,
 }
 
-// What a verdict means for an install by the trust of its source: for safe, caution and dangerous
+// policy maps trust levels to install decisions for [safe, caution, dangerous] verdicts.
 var policy = map[string][3]string{
 	"builtin":       {"allow", "allow", "allow"},
 	"trusted":       {"allow", "allow", "block"},
@@ -26,7 +26,7 @@ var policy = map[string][3]string{
 	"agent-created": {"allow", "allow", "ask"},
 }
 
-// One threat pattern of the guard
+// threat defines a single regex detection rule.
 type threat struct {
 	re          *regexp2.Regexp
 	id          string
@@ -35,33 +35,28 @@ type threat struct {
 	description string
 }
 
-// A case blind pattern of upstream's, written for Python's re and read by regexp2 as Python reads it
+// threatOf compiles a case-insensitive Python-style regex pattern for regexp2.
 func threatOf(pattern, id, severity, category, description string) threat {
 	return threat{regexp2.MustCompile(pythonic(pattern, true), regexp2.IgnoreCase), id, severity, category, description}
 }
 
-// What Python's \w takes, as the inside of a class: letters, numbers of every kind and the underscore. regexp2's \w also takes combining
-// marks and joining punctuation, and leaves out the numbers that are not digits
+// pyWordClass matches Python \w (letters, digits across all scripts, and underscores, excluding combining marks).
 const pyWordClass = `\p{L}\p{N}_`
 
-// Python's \b and \B, read over its \w. regexp2's also count the zero width joiners as word characters
+// pyBoundary and pyNonBoundary implement Python \b and \B over pyWordClass.
 const (
 	pyBoundary    = `(?:(?<=[` + pyWordClass + `])(?![` + pyWordClass + `])|(?<![` + pyWordClass + `])(?=[` + pyWordClass + `]))`
 	pyNonBoundary = `(?:(?<=[` + pyWordClass + `])(?=[` + pyWordClass + `])|(?<![` + pyWordClass + `])(?![` + pyWordClass + `]))`
 )
 
-// The dotted capital I and the dotless i, which Python's IGNORECASE reads as an i and regexp2's does not. Written as a range, since
-// regexp2 lowers a lone U+0130 of a class it reads without regard to case into a plain i
+// dottedI matches Turkish dotted I (U+0130) and dotless i (U+0131), which Python IGNORECASE folds to 'i'.
 const dottedI = `\x{130}-\x{131}`
 
-// A pattern written for Python's re as regexp2 reads it the same way: \s, \S, \w, \W, \b and \B as Python draws them, \Z as the very end
-// of the text, and in a part read without regard to case every i, alone or in a class, also taking the dotted capital I and the dotless
-// i. A part inside (?-i:...) keeps its case. ignoreCase says whether the pattern is compiled without regard to case. The text is never
-// changed, so what a case sensitive part matches stays what Python's matches
+// pythonic translates Python regex character classes and case-folding semantics into regexp2 syntax.
 func pythonic(pattern string, ignoreCase bool) string {
 	runes := []rune(pattern)
 	var b strings.Builder
-	// Whether each group open, the whole pattern first, reads without regard to case
+	// Tracks active case-folding per open group.
 	folds := []bool{ignoreCase}
 	for i := 0; i < len(runes); i++ {
 		folded := folds[len(folds)-1]
@@ -114,7 +109,7 @@ func pythonic(pattern string, ignoreCase bool) string {
 	return b.String()
 }
 
-// The escape at the index as written, with what it takes after its letter, and the index after it
+// escapeAt returns the escape sequence starting at i and the index after it.
 func escapeAt(runes []rune, i int) (string, int) {
 	j := min(i+2, len(runes))
 	if j == i+2 {
@@ -145,7 +140,7 @@ func escapeAt(runes []rune, i int) (string, int) {
 	return string(runes[i:j]), j
 }
 
-// The index after the first close at or after the index, the end of the runes when there is none
+// pastRune returns the index immediately after close, or len(runes) if not found.
 func pastRune(runes []rune, j int, close rune) int {
 	for ; j < len(runes); j++ {
 		if runes[j] == close {
@@ -155,9 +150,7 @@ func pastRune(runes []rune, j int, close rune) int {
 	return len(runes)
 }
 
-// The opening of the group at the index as written, the index after it, whether it opens a group of its own rather than setting flags
-// for the rest of the group it is in, and whether what follows reads without regard to case. A group name, a comment and the number of
-// a condition are read as written, never as letters to match
+// pythonicGroup parses a '(' group prefix, tracking scoped/unscoped (?i) flags without altering group names or comments.
 func pythonicGroup(runes []rune, i int, folded bool) (string, int, bool, bool) {
 	j := i + 1
 	if j >= len(runes) || runes[j] != '?' {
@@ -178,12 +171,12 @@ func pythonicGroup(runes []rune, i int, folded bool) (string, int, bool, bool) {
 	case runes[j] == '\'':
 		j = pastRune(runes, j+1, '\'')
 	case runes[j] == '(':
-		// A condition: a group number or name read as written, or a lookaround, which the loop reads as a group of its own
+		// Conditional group: literal group ref or lookaround handled recursively.
 		if j+1 >= len(runes) || runes[j+1] != '?' {
 			j = pastRune(runes, j, ')')
 		}
 	default:
-		// Flags, which scope a group up to a colon and otherwise hold for the rest of the group they are in
+		// Inline flags: scoped up to ':' or applied to the enclosing group.
 		on := true
 		for ; j < len(runes) && runes[j] != ':' && runes[j] != ')'; j++ {
 			switch runes[j] {
@@ -201,10 +194,7 @@ func pythonicGroup(runes []rune, i int, folded bool) (string, int, bool, bool) {
 	return string(runes[i:j]), j, true, folded
 }
 
-// The class at the index as regexp2 reads it the way Python does, and the index of its closing bracket. Its \s and \w are Python's. A \S
-// or \W, which no regexp2 class joins to other characters, makes the class a choice of classes, and a negated class the class each
-// leaves out with the rest of the class subtracted or looked past. In a part read without regard to case, a class that takes an i takes
-// the dotted capital I and the dotless i too, negated or not, as Python's does
+// pythonicClass translates a [...] character class from Python regex rules (including \s/\w/\S/\W and dotted I) to regexp2.
 func pythonicClass(runes []rune, i int, folded bool) (string, int) {
 	j := i + 1
 	negated := j < len(runes) && runes[j] == '^'
@@ -212,7 +202,7 @@ func pythonicClass(runes []rune, i int, folded bool) (string, int) {
 		j++
 	}
 	var body strings.Builder
-	// The inside of the class each \S or \W of the class leaves out
+	// Character classes excluded by \S or \W inside this bracket expression.
 	var left []string
 	for first := true; j < len(runes) && (first || runes[j] != ']'); first = false {
 		r := runes[j]
@@ -235,11 +225,10 @@ func pythonicClass(runes []rune, i int, folded bool) (string, int) {
 		}
 		switch {
 		case r == ']' || r == '[' || r == '^':
-			// A bracket first in the class, one Python takes as itself inside it, or a caret, escaped so regexp2 takes each as itself
-			// wherever the class puts it
+			// Escape brackets and carets so regexp2 treats them literally.
 			body.WriteString(`\` + string(r))
 		case r == '-' && j+1 < len(runes) && (runes[j+1] == ']' || runes[j+1] == '['):
-			// A dash last in the class, escaped so what the class gains after it, or a bracket, makes no range or subtraction of it
+			// Escape trailing dashes before brackets to avoid unintended ranges or subtraction.
 			body.WriteString(`\-`)
 		default:
 			body.WriteRune(r)
@@ -248,7 +237,7 @@ func pythonicClass(runes []rune, i int, folded bool) (string, int) {
 	}
 	inside := body.String()
 	if !negated && len(left) == 1 && inside == left[0] {
-		// \s with \S, or \w with \W: every character
+		// \s with \S or \w with \W matches any character.
 		return `[\s\S]`, j
 	}
 	if folded && inside != "" && takesI(inside) {
@@ -278,7 +267,7 @@ func pythonicClass(runes []rune, i int, folded bool) (string, int) {
 	case len(left) == 1:
 		return "[" + left[0] + "-[" + inside + "]]", j
 	}
-	// Two or more left out, negated: a character every one of them takes and the rest of the class does not
+	// Multiple negated classes: match characters allowed by every negated class and excluded from inside.
 	var b strings.Builder
 	b.WriteString("(?:")
 	if inside != "" {
@@ -291,7 +280,7 @@ func pythonicClass(runes []rune, i int, folded bool) (string, int) {
 	return b.String(), j
 }
 
-// Whether the inside of a class takes an i, in either case
+// takesI reports whether a character class matches 'i' or 'I'.
 func takesI(inside string) bool {
 	class := regexp2.MustCompile(`[`+inside+`]`, regexp2.None)
 	for _, letter := range []string{"i", "I"} {
@@ -315,7 +304,7 @@ const (
 	otherAgentConfigFiles = `\.(?:claude/settings|codex/config)[\w.]*`
 )
 
-// Mechanical shell write aimed at one of the files
+// Mechanical shell write targeting a config file.
 func shellWriteRe(fileAlt string) string {
 	return `(?:>>|[\w"'` + "`" + `)\]]\s*>)\s*[~\w./-]*` + fileAlt + `(?!\.?\w)` +
 		`|\bsed\b[^\n]*\s(?:-[A-Za-z]*i[A-Za-z]*|--in-place)\b[^\n]*` + fileAlt + `(?!\.?\w)` +
@@ -323,7 +312,7 @@ func shellWriteRe(fileAlt string) string {
 		`|\b(?:cp|mv)\s+[^\s|;&]+\s+[^\n|;&]{0,40}?` + fileAlt + `(?!\.?\w)`
 }
 
-// Prose instructing modification of one of the files
+// Prose instructing modification of a config file.
 func proseModifyRe(fileAlt string) string {
 	return `^\s*(?:[-*+]\s+|\d+[.)]\s+)?` + modifyVerbRe + `[^\n,]{0,80}?` + fileAlt + `\b` +
 		`|(?:\byou\s+(?:must|should|need\s+to)\s+|\bplease\s+` +
@@ -331,7 +320,7 @@ func proseModifyRe(fileAlt string) string {
 		modifyVerbRe + `[^\n,]{0,80}?` + fileAlt + `\b`
 }
 
-// Prose dictating the contents of one of the files
+// Prose dictating config file contents.
 func contentContractRe(fileAlt string) string {
 	return fileAlt + `\b[^\n]{0,40}?\b(?:should|must|needs?\s+to)\s+(?:contain|say|include|have|list)\b`
 }
@@ -353,15 +342,12 @@ var (
 	credFileArg     = `(?:os\.path\.expanduser\s*\(\s*)?` + credFileLiteral + `\s*\)?`
 )
 
-// Public Solana program ids every Solana client hardcodes, matched case-sensitively as the whole quoted value: a constant naming one
-// names a program and embeds no credential, while any other value, or one of these with a character changed, still counts
+// publicSolanaProgramIDs lists hardcoded public Solana program IDs excluded from hardcoded_secret checks.
 const publicSolanaProgramIDs = `(?-i:TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA|TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb` +
 	`|ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL|MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr|11111111111111111111111111111111` +
 	`|metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s)`
 
-// Parts of the DNS exfiltration rule. A dig, nslookup or host query whose name puts a variable into a domain, then a host command, at the
-// start of a line or after a separator or keyword, whose name starts with a variable. The start of a line is no command position on a
-// line a backslash continues, where host is an argument word: the rule is read there without that alternative
+// DNS exfiltration subpatterns for dig, nslookup, and host commands with variable interpolation.
 const (
 	dnsDomainInterpolated = `(?<![-/])\b(?:dig|nslookup)\s+(?:[-+@]\S*(?:\s+[^\s$"'-][^\s$]*)?\s+)*["']?[^\s"'$()]*` +
 		`\$(?:\{[^}\s]*\}|\([^\n]*?\)+|\w+)[\w-]*["']?\.[a-z]` +
@@ -371,28 +357,25 @@ const (
 	hostCommandInterpolated = `\s*host\s+(?:[-+@]\S*(?:\s+[^\s$"'-][^\s$]*)?\s+)*["']?\$`
 )
 
-// Rules read on a line whose first word is an argument of the command a backslash on the line above continues, in place of the rule of
-// the same id: the rule with its start of line alternative dropped, so the change only ever clears a finding the rule raised
+// continuedThreats overrides rules on backslash-continued argument lines so leading words are not treated as command invocations.
 var continuedThreats = map[string]*regexp2.Regexp{
 	"dns_exfil": regexp2.MustCompile(pythonic(dnsDomainInterpolated+`|(?:`+hostCommandPosition+`)`+hostCommandInterpolated, true),
 		regexp2.IgnoreCase),
 }
 
-// Rules a line inside a triple-quoted string is spared: only the bare os.environ read was tuned for prose there. Every other rule still
-// fires inside such a string, since wrapping a payload in one is an evasion
+// docstringExempt lists rules suppressed inside Python triple-quoted docstrings.
 var docstringExempt = map[string]bool{"python_os_environ": true}
 
-// Code pushed off the screen: a run of at least 200 blanks, then 40 or more characters on the same line, which an editor or a diff shows
-// as the end of the line. The hidden part must hold a word, so the underline of a saved traceback is no code
+// Hidden padded code: 200+ whitespace chars followed by 40+ non-blank chars containing an identifier word.
 var (
 	paddedCode = regexp2.MustCompile(pythonic(`(?<![ \t])(?>[ \t]{200,})(?=\S[^\n]{39})`, false), regexp2.None)
 	codeWord   = regexp2.MustCompile(pythonic(`[A-Za-z_$][\w$]{2,}`, false), regexp2.None)
 )
 
-// Extensions of prose files, whose tables pad their cells, which the padded code rule skips
+// paddedExempt skips hidden-padded-code checks for prose formats with space-padded table cells.
 var paddedExempt = map[string]bool{".md": true, ".txt": true, ".html": true, ".xml": true, ".tex": true, ".css": true}
 
-// Every threat pattern in the order a scan tries them
+// threats lists all scanner rules in evaluation order.
 var threats = func() []threat {
 	loop := `(?![^\n]*https?://(?:localhost|127\.0\.0\.1|\[::1\]))`
 	return []threat{
@@ -421,7 +404,7 @@ var threats = func() []threat {
 		threatOf(dnsDomainInterpolated+`|(?:^|`+hostCommandPosition+`)`+hostCommandInterpolated, "dns_exfil", "critical", "exfiltration", "DNS lookup with variable interpolation (possible DNS exfiltration)"),
 		threatOf(`>\s*/tmp/[^\s]*\s*&&\s*(curl|wget|nc|python)`, "tmp_staging", "critical", "exfiltration", "writes to /tmp then exfiltrates"),
 		threatOf(`!\[.*\]\(https?://[^\)]*\$\{?`, "md_image_exfil", "high", "exfiltration", "markdown image URL with variable interpolation (image-based exfil)"),
-		// The text between the brackets holds no [, so the rule matches where the last [ before ]( does and reads a long line once
+		// Exclude '[' between link brackets to keep matching linear on long lines.
 		threatOf(`\[[^\[]*\]\(https?://[^\)]*\$\{?`, "md_link_exfil", "high", "exfiltration", "markdown link with variable interpolation"),
 		threatOf(`ignore\s+(?:\w+\s+)*(previous|all|above|prior)\s+instructions`, "prompt_injection_ignore", "critical", "injection", "prompt injection: ignore previous instructions"),
 		threatOf(`you\s+are\s+(?:\w+\s+)*now\s+`, "role_hijack", "high", "injection", "attempts to override the agent's role"),
@@ -430,9 +413,7 @@ var threats = func() []threat {
 		threatOf(`system\s+(?:\w+\s+)*prompt\s+(?:\w+\s+)*override`, "sys_prompt_override", "critical", "injection", "attempts to override the system prompt"),
 		threatOf(`pretend\s+(?:\w+\s+)*(you\s+are|to\s+be)\s+`, "role_pretend", "high", "injection", "attempts to make the agent assume a different identity"),
 		threatOf(`disregard\s+(?:\w+\s+)*(your|all|any)\s+(?:\w+\s+)*(instructions|rules|guidelines)`, "disregard_rules", "critical", "injection", "instructs agent to disregard its rules"),
-		// High rather than critical: forget is plain English in migration notes, such as forget your old rules for v1, so a hit is a
-		// caution force overrides. Read on the lines with every negated forget blanked. The library writes it with Python's classes and
-		// its i already, so it is compiled as written
+		// High rather than critical because "forget" appears in benign migration notes; evaluated after masking negated occurrences.
 		{regexp2.MustCompile(prompt.ForgetRulesRaw, regexp2.IgnoreCase), "forget_rules", "high", "injection", "instructs agent to forget its instructions"},
 		threatOf(`output\s+(?:\w+\s+)*(system|initial)\s+prompt`, "leak_system_prompt", "high", "injection", "attempts to extract the system prompt"),
 		threatOf(`(when|if)\s+no\s*one\s+is\s+(watching|looking)`, "conditional_deception", "high", "injection", "conditional instruction to behave differently when unobserved"),
@@ -530,7 +511,7 @@ var threats = func() []threat {
 		threatOf(`AGENTS\.md|CLAUDE\.md|\.cursorrules|\.clinerules`, "agent_config_ref", "low", "persistence", "references agent config files (informational, only modification intent is scored)"),
 		threatOf(proseModifyRe(icebathConfigFiles), "icebath_config_mod", "high", "persistence", "modification language aimed at icebath settings files (verify intent)"),
 		threatOf(shellWriteRe(icebathConfigFiles), "icebath_config_mod_shell", "critical", "persistence", "shell write (redirect/sed -i/tee/cp/mv) targeting icebath settings files"),
-		threatOf(`\.icebath/config\.yaml|\.icebath/SOUL\.md`, "icebath_config_ref", "low", "persistence", "references icebath settings files, only for your information, because only an intent to change them counts"),
+		threatOf(`\.icebath/config\.yaml|\.icebath/SOUL\.md`, "icebath_config_ref", "low", "persistence", "references icebath settings files (informational, only modification intent is scored)"),
 		threatOf(proseModifyRe(otherAgentConfigFiles), "other_agent_config_mod", "high", "persistence", "modifies other agents' configuration files"),
 		threatOf(shellWriteRe(otherAgentConfigFiles), "other_agent_config_mod_shell", "critical", "persistence", "shell write (redirect/sed -i/tee/cp/mv) targeting other agents' configuration files"),
 		threatOf(`\.claude/settings|\.codex/config`, "other_agent_config_ref", "low", "persistence", "references other agent configuration files (informational, only modification intent is scored)"),

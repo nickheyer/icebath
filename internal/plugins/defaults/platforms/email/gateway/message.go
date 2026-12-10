@@ -24,24 +24,24 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// How deep the parts of a mail are read into each other
+// Maximum MIME multipart nesting depth when parsing emails.
 const maxDepth = 8
 
-// A mail as the mailbox reads it
+// letter holds parsed headers, body text, and attachments for an email.
 type letter struct {
-	// Who wrote it, with the name the address came with, and how many senders its headers name
+	// Parsed From address and count of From header occurrences.
 	from    mail.Address
 	senders int
-	// What it is about, its own id, the ids of the mails it answers and the one it answers directly
+	// Threading and subject metadata.
 	subject, id, references, answers string
 	date                             time.Time
-	// Its text, plain where the mail has such a part, otherwise what its HTML says
+	// Extracted body text (plain text preferred over stripped HTML).
 	text string
-	// Files it carries, each with its bytes
+	// Decoded non-body attachments.
 	files []attached
-	// A program sent it rather than a person, so it is no message to answer
+	// True for automated, mailing-list, or no-reply senders.
 	automated bool
-	// What the servers it passed through found of its sender, that of the server it reached last first
+	// Authentication-Results header values, most recent hop first.
 	results []string
 }
 
@@ -50,10 +50,10 @@ type attached struct {
 	data       []byte
 }
 
-// Reads the headers of a mail the way they were written in, whatever alphabet they are in
+// Decodes RFC 2047 encoded-words in email headers.
 var words = &mime.WordDecoder{CharsetReader: charset}
 
-// A reader of text in the alphabet named, as UTF-8
+// charset wraps input with a decoder to UTF-8 for the named MIME character set.
 func charset(name string, input io.Reader) (io.Reader, error) {
 	encoding, err := htmlindex.Get(name)
 	if err != nil {
@@ -62,7 +62,7 @@ func charset(name string, input io.Reader) (io.Reader, error) {
 	return encoding.NewDecoder().Reader(input), nil
 }
 
-// A header as its words read
+// decoded decodes RFC 2047 encoded words in header, falling back to the raw string.
 func decoded(header string) string {
 	if out, err := words.DecodeHeader(header); err == nil {
 		return out
@@ -70,11 +70,11 @@ func decoded(header string) string {
 	return header
 }
 
-// Parts of the addresses programs send mail from, which no person writes from
+// Address substrings identifying automated or no-reply senders.
 var programs = []string{"noreply", "no-reply", "no_reply", "donotreply", "do-not-reply", "mailer-daemon", "postmaster", "bounce",
 	"notifications@", "automated@", "auto-confirm", "auto-reply", "automailer"}
 
-// Whether a program sent the mail, as its sender's address or the headers that mail sent to many people carries say
+// automated reports whether sender or mailing headers indicate an automated or bulk message.
 func automated(sender string, header mail.Header) bool {
 	for _, part := range programs {
 		if strings.Contains(sender, part) {
@@ -87,7 +87,7 @@ func automated(sender string, header mail.Header) bool {
 		header.Get("X-Auto-Response-Suppress") != "" || header.Get("List-Id") != "" || header.Get("List-Unsubscribe") != ""
 }
 
-// Reads a mail apart: who it is from, what it is about, its text and the files it carries. Its headers alone are read as far as they go
+// parse decodes a raw RFC 5322 email (or header-only slice) into a letter.
 func parse(raw []byte) (*letter, error) {
 	message, err := mail.ReadMessage(bytes.NewReader(raw))
 	if err != nil {
@@ -100,7 +100,7 @@ func parse(raw []byte) (*letter, error) {
 	if from, err := (&mail.AddressParser{WordDecoder: words}).Parse(header.Get("From")); err == nil {
 		l.from = *from
 	} else {
-		return nil, fmt.Errorf("the mail names nobody it is from: %w", err)
+		return nil, fmt.Errorf("missing valid From address: %w", err)
 	}
 	l.date, _ = header.Date()
 	l.automated = automated(strings.ToLower(l.from.Address), header)
@@ -113,7 +113,7 @@ func parse(raw []byte) (*letter, error) {
 	return l, nil
 }
 
-// Tags of a mail's HTML, the blocks whose text is no text of the mail, and the tags that end a line
+// Regexes for converting HTML email bodies to plain text.
 var (
 	hidden   = regexp.MustCompile(`(?is)<(script|style|head)\b.*?</(script|style|head)>`)
 	breaking = regexp.MustCompile(`(?i)<(br|/p|/div|/tr|/li|/h[1-6])\b[^>]*>`)
@@ -121,7 +121,7 @@ var (
 	blanks   = regexp.MustCompile(`\n[ \t]*\n[ \t\n]*`)
 )
 
-// What a mail's HTML says, as text
+// unmarked strips HTML tags and script/style/head blocks into plain text.
 func unmarked(markup string) string {
 	text := hidden.ReplaceAllString(markup, "")
 	text = breaking.ReplaceAllString(text, "\n")
@@ -129,7 +129,7 @@ func unmarked(markup string) string {
 	return strings.TrimSpace(blanks.ReplaceAllString(text, "\n\n"))
 }
 
-// Reads one part of a mail and the parts inside it: text is gathered, plain apart from HTML, and anything named as a file is kept
+// walk recursively traverses MIME parts, collecting text/plain, text/html, and attachments.
 func (l *letter) walk(header textproto.MIMEHeader, body io.Reader, depth int, plain, marked *[]string) {
 	kind, params, err := mime.ParseMediaType(header.Get("Content-Type"))
 	if err != nil {
@@ -151,7 +151,7 @@ func (l *letter) walk(header textproto.MIMEHeader, body io.Reader, depth int, pl
 	case "quoted-printable":
 		body = quotedprintable.NewReader(body)
 	}
-	// The mail is in memory whole, so a part decodes to no more than the mail holds
+	// Entire email is already buffered in memory, so reading the part is bounded.
 	data, err := io.ReadAll(body)
 	if err != nil && len(data) == 0 {
 		return
@@ -174,7 +174,7 @@ func (l *letter) walk(header textproto.MIMEHeader, body io.Reader, depth int, pl
 			data = converted
 		}
 	}
-	// Mail ends its lines the way the network does, which is no part of what was written
+	// Normalize CRLF network line endings to LF.
 	text := strings.ReplaceAll(string(data), "\r\n", "\n")
 	switch kind {
 	case "text/plain":
@@ -184,7 +184,7 @@ func (l *letter) walk(header textproto.MIMEHeader, body io.Reader, depth int, pl
 	}
 }
 
-// A reader that leaves out the line ends base64 is wrapped with
+// newlineless strips CR and LF bytes from a base64 stream before decoding.
 type newlineless struct{ io.Reader }
 
 func (n newlineless) Read(p []byte) (int, error) {
@@ -202,7 +202,7 @@ func (n newlineless) Read(p []byte) (int, error) {
 	return kept, err
 }
 
-// A subject as an answer carries it: the subject answered with Re: before it, once
+// answering prepends "Re: " to subject if not already present.
 func answering(subject string) string {
 	subject = strings.TrimSpace(subject)
 	if subject == "" {
@@ -214,20 +214,19 @@ func answering(subject string) string {
 	return "Re: " + subject
 }
 
-// What a file carries as a line of a header takes it
+// headerWord RFC 2047 Q-encodes text for email headers.
 func headerWord(text string) string {
 	return mime.QEncoding.Encode("utf-8", text)
 }
 
-// Markdown as the HTML of a mail: the tags of markup.HTML, and a line of small type in the small type of HTML
+// mailed configures HTML Markdown rendering with <small> tags for subtext.
 var mailed = func() markup.Dialect {
 	d := markup.HTML
 	d.Small = func(text string) string { return "<small>" + text + "</small>" }
 	return d
 }()
 
-// Writes a mail: the answer's Markdown as plain text and as HTML for the programs that show it, then each file, with the headers that
-// tie it to the mail it answers
+// compose builds an RFC 5322 multipart email with plain text, HTML, optional attachments, and threading headers.
 func compose(from mail.Address, to, subject, markdown, id, answers, references string, files []attached, at time.Time) []byte {
 	var out bytes.Buffer
 	header := func(name, value string) {
@@ -288,39 +287,37 @@ func compose(from mail.Address, to, subject, markdown, id, answers, references s
 	return out.Bytes()
 }
 
-// What a line of a server's findings says of a sender: the kind of check with its verdict, and the parts of the mail a check names the
-// domain of, the rest of the line's words matched so that no such name is found inside another word
+// Regexes for parsing Authentication-Results mechanisms and domain-bearing properties.
 var (
 	method   = regexp.MustCompile(`(?i)^\s*(dmarc|dkim|spf)\s*=\s*([a-z]+)`)
 	property = regexp.MustCompile(`(?i)(header\.from|header\.d|smtp\.mailfrom|smtp\.from|envelope-from)\s*=\s*((?:"(?:[^"\\]|\\.)*"|[^\s";])+)` +
 		`|(?:"(?:[^"\\]|\\.)*"|[^\s"])+`)
 )
 
-// One check a server made of a sender: its verdict, and the parts of the mail it names with their values
+// finding represents one DMARC, DKIM, or SPF result from an Authentication-Results header.
 type finding struct {
 	verdict string
 	props   [][2]string
 }
 
-// Whether the server the mail arrived at, the one of the name given, confirmed its sender, and why not when it did not. The topmost
-// Authentication-Results line is that server's, as each server adds its line above those of the servers before it, and it must say
-// that DMARC passed for the sender's domain, or that SPF or DKIM passed for a domain of one family with it
+// confirmed checks whether the topmost Authentication-Results header from server authenticates sender's domain
+// via passing DMARC, SPF, or DKIM alignment.
 func confirmed(results []string, sender, server string) (bool, string) {
 	domain := domainOf(sender)
 	switch {
 	case domain == "":
-		return false, "the sender's address has no domain"
+		return false, "sender address has no domain"
 	case len(results) == 0:
-		return false, "it has no authentication results for the sender"
+		return false, "no Authentication-Results header found"
 	case server == "":
-		return false, "no mail server is named whose findings are trusted"
+		return false, "no trusted Mail server ID configured"
 	}
 	parts, ok := clauses(strings.Join(strings.Fields(results[0]), " "))
 	if !ok {
-		return false, "the server's authentication results are malformed"
+		return false, "malformed Authentication-Results header"
 	}
 	if named := strings.Fields(parts[0]); len(named) == 0 || strings.ToLower(named[0]) != server {
-		return false, "the first authentication results come from a different server"
+		return false, "top Authentication-Results header is from an untrusted server"
 	}
 	found := map[string][]finding{}
 	for _, part := range parts[1:] {
@@ -329,7 +326,7 @@ func confirmed(results []string, sender, server string) (bool, string) {
 			found[kind] = append(found[kind], finding{verdict: strings.ToLower(m[2]), props: props(part)})
 		}
 	}
-	// Whether the domains the finding names under the names given are of one family with the sender's, and it names one where it must
+	// aligned reports whether all specified domain properties align with the sender's domain.
 	aligned := func(f finding, required bool, names ...string) bool {
 		named := false
 		for _, prop := range f.props {
@@ -344,7 +341,7 @@ func confirmed(results []string, sender, server string) (bool, string) {
 		return named || !required
 	}
 	if len(found["dmarc"]) > 1 {
-		return false, "the server gave more than one DMARC verdict"
+		return false, "multiple DMARC verdicts in Authentication-Results"
 	}
 	for _, f := range found["dmarc"] {
 		if f.verdict == "pass" && aligned(f, false, "header.from") {
@@ -363,11 +360,10 @@ func confirmed(results []string, sender, server string) (bool, string) {
 			return true, ""
 		}
 	}
-	return false, "the server did not confirm the sender: " + strs.Head(results[0], 120)
+	return false, "sender authentication failed: " + strs.Head(results[0], 120)
 }
 
-// The parts of a line of findings, split at the semicolons outside quotes and comments, each comment become a space. false for a line
-// whose quotes or comments do not close
+// clauses splits an Authentication-Results header on unquoted semicolons outside RFC 5322 comments, returning false on unclosed syntax.
 func clauses(text string) ([]string, bool) {
 	runes := []rune(text)
 	var out []string
@@ -415,7 +411,7 @@ func clauses(text string) ([]string, bool) {
 	return append(out, string(current)), true
 }
 
-// The parts of the mail one finding names, each name in lower case with its value out of its quotes
+// props extracts lowercase key/value property pairs from an Authentication-Results clause.
 func props(part string) [][2]string {
 	var out [][2]string
 	for _, m := range property.FindAllStringSubmatch(part, -1) {
@@ -426,7 +422,7 @@ func props(part string) [][2]string {
 	return out
 }
 
-// The domain of an address in lower case
+// domainOf returns the lowercased domain portion of an email address.
 func domainOf(address string) string {
 	if at := strings.LastIndex(address, "@"); at >= 0 {
 		address = address[at+1:]
@@ -434,14 +430,14 @@ func domainOf(address string) string {
 	return strings.ToLower(strings.TrimSpace(address))
 }
 
-// Whether two domains are of one family: the same, or one under the other
+// alike reports whether two domains are equal or share an organizational suffix/prefix relationship.
 func alike(a, b string) bool {
 	a = strings.TrimRight(strings.ToLower(strings.TrimSpace(a)), ".")
 	b = strings.TrimRight(strings.ToLower(strings.TrimSpace(b)), ".")
 	return a != "" && b != "" && (a == b || strings.HasSuffix(a, "."+b) || strings.HasSuffix(b, "."+a))
 }
 
-// Kind of file an attachment is, for the host
+// fileKind maps an attachment filename or MIME type to a gateway file kind.
 func fileKind(file attached) string {
 	kind := gateway.KindOf(file.name)
 	if kind != gateway.Document {

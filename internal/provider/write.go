@@ -17,10 +17,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// SetOutside turns off or on a credential that the provider finds outside its accounts: a variable with a key, or the sign-in that
-// another program keeps on this computer. The source is the name of the variable or program, and a list item matches it in its written
-// form or in its expanded form. The choice lives in the provider's Ignored list, which nothing else writes. Only that item changes, and
-// every other item keeps the form the user wrote. It reports whether the list changed
+// SetOutside enables or disables an external credential source (env var or external CLI sign-in) in the provider's Ignored list,
+// preserving raw references on other items. It reports whether the list changed.
 func (r *Registry) SetOutside(cfg *config.Config, id, source string, on bool) (bool, error) {
 	instance, ok := r.Instance(cfg, id)
 	source = strings.TrimSpace(source)
@@ -28,7 +26,7 @@ func (r *Registry) SetOutside(cfg *config.Config, id, source string, on bool) (b
 	case !ok:
 		return false, noProvider(id)
 	case source == "":
-		return false, fmt.Errorf("Give the variable or program with the key or sign-in that %s should use or ignore.", instance.Label())
+		return false, fmt.Errorf("Specify the environment variable or program providing the credential for %s.", instance.Label())
 	}
 	settings := instance.Settings
 	ignored, named := listed(settings.Written(providerconfig.Ignored), settings.GetStringSlice(providerconfig.Ignored), func(have string) bool {
@@ -46,9 +44,7 @@ func (r *Registry) SetOutside(cfg *config.Config, id, source string, on bool) (b
 	return true, instance.Settings.Set(providerconfig.Ignored, ignored)
 }
 
-// listed returns the written list without the items that match. An item matches when named reports true for its written text or for
-// the expanded text at the same place in read. A kept item stays in its written form with every ${NAME} in it. It also reports whether
-// any item matched
+// listed filters written items matching named on either their raw or expanded values, preserving raw ${NAME} references on kept items.
 func listed(written any, read []string, named func(item string) bool) ([]string, bool) {
 	var left []string
 	found := false
@@ -62,10 +58,7 @@ func listed(written any, read []string, named func(item string) bool) ([]string,
 	return left, found
 }
 
-// KeepKey keeps the key that an account read from a variable in icebath, in one write, and the account stops reading the variable. The key
-// never goes into the settings file: a key the profile's keys file holds under that variable already stays there, the account referring
-// to the variable, and any other key is saved in the keys file with Hold, the account referring to where it went. The account keeps the
-// limits it ran into because the key does not change
+// KeepKey copies an account's env-var API key into the profile keys file and clears key_env atomically.
 func (r *Registry) KeepKey(cfg *config.Config, id, name, key string) error {
 	instance, ok := r.Instance(cfg, id)
 	if !ok || !slices.Contains(instance.Accounts, name) {
@@ -73,7 +66,7 @@ func (r *Registry) KeepKey(cfg *config.Config, id, name, key string) error {
 	}
 	key = strings.TrimSpace(key)
 	if key == "" {
-		return fmt.Errorf("There is no key to keep, so the %s account was not changed.", instance.Label())
+		return fmt.Errorf("Missing key; the %s account was not changed.", instance.Label())
 	}
 	variable := strings.TrimSpace(instance.AccountFields(name).GetString(providerconfig.KeyEnv))
 	var kept any = "${" + variable + "}"
@@ -105,14 +98,12 @@ func (r *Registry) KeepKey(cfg *config.Config, id, name, key string) error {
 	return nil
 }
 
-// Takes reports whether the provider uses a credential found outside its accounts. The source is the name of the variable or program that
-// gives the credential
+// Takes reports whether the provider accepts an external credential source (env var or program name).
 func (i Instance) Takes(source string) bool {
 	return !slices.Contains(i.Settings.GetStringSlice(providerconfig.Ignored), strings.TrimSpace(source))
 }
 
-// SetTurns turns rotation on or off for an account. The same write updates the provider's account choice: when the last account in
-// rotation leaves it while the provider rotates its accounts, the choice is cleared, and the provider tries every account in order again
+// SetTurns toggles rotation for account name and clears rotation mode if no rotating accounts remain.
 func (r *Registry) SetTurns(cfg *config.Config, id, name string, on bool) error {
 	instance, ok := r.Instance(cfg, id)
 	if !ok || !slices.Contains(instance.Accounts, name) {
@@ -140,29 +131,21 @@ func (r *Registry) SetTurns(cfg *config.Config, id, name string, on bool) error 
 	})
 }
 
-// Moved refuses an address change that takes the provider to another origin while it keeps credentials for the old one, nothing written
+// Moved indicates an origin change was blocked because credentials are bound to the previous origin.
 type Moved struct {
-	// Label is the provider's title, From and To the old and new addresses as the user wrote them
+	// Label is the provider display title; From and To are the raw old and new addresses.
 	Label, From, To string
 }
 
 func (m *Moved) Error() string {
-	return "The saved API key is for " + m.From + ", not " + m.To + ". Enter the API key for the new address to save this change."
+	return "The saved API key is for " + m.From + ", not " + m.To + ". Enter an API key for the new address to save this change."
 }
 
-// Readdressed says what an address change took away with the old address: the fields it dropped by key, the variables it cleared from
-// the profile's .env, the accounts it removed for keeping no credential once those fields were gone, and what named those accounts
+// Readdressed summarizes credentials, variables, accounts, and references dropped during an address change.
 type Readdressed struct{ Dropped, Variables, Accounts, Named []string }
 
-// SetAddress writes the server address for the provider. The address must start with http:// or https:// after its variables are
-// expanded, and the written form is kept without a trailing slash. An empty address removes the setting, so the provider uses its kind's
-// default address; it is refused when the kind has no default address. A credential belongs to the origin it was entered for: when the
-// address requests go to moves to another origin while the provider keeps credentials bound to its address, key nil refuses the change
-// with *Moved and writes nothing, "" drops every bound credential and keeps none, and a key drops them and keeps the key in the account in
-// use. An address on the same origin, or a first address, keeps every credential. A key given with any change is kept the same way: as
-// the API key of the account in use when that account keeps no sign-in, in place of the variable and the command its key came from,
-// otherwise of a new account named as Connect names one. Each account left with no credential is removed, and the variables of the
-// profile's .env that only the dropped credentials read are cleared. It all lands in one write of the provider
+// SetAddress updates the provider's server address (or clears it to use the spec default when available).
+// When moving to a new origin with bound credentials, key nil returns *Moved, "" drops bound credentials, and a non-empty key replaces them.
 func (r *Registry) SetAddress(ctx context.Context, cfg *config.Config, id, address string, key *string) (Readdressed, error) {
 	instance, ok := r.Instance(cfg, id)
 	if !ok {
@@ -172,7 +155,7 @@ func (r *Registry) SetAddress(ctx context.Context, cfg *config.Config, id, addre
 	address = strings.TrimRight(strings.TrimSpace(address), "/")
 	if address == "" {
 		if !known || kind.BaseURL == "" {
-			return Readdressed{}, fmt.Errorf("%s needs its server address.", instance.Label())
+			return Readdressed{}, fmt.Errorf("%s requires a server address.", instance.Label())
 		}
 	} else if err := WrittenAddress(cfg, address); err != nil {
 		return Readdressed{}, err
@@ -212,7 +195,7 @@ func (r *Registry) SetAddress(ctx context.Context, cfg *config.Config, id, addre
 			left = append(left, name)
 		}
 	}
-	// The account that takes the key: the one in use when it keeps no sign-in, otherwise a new one after those that stay
+	// Target the active non-sign-in account, or create a new account if none is eligible.
 	target, title, made := "", "", false
 	var given map[string]any
 	var variables []string
@@ -329,9 +312,7 @@ func (r *Registry) SetAddress(ctx context.Context, cfg *config.Config, id, addre
 	return readdressed, nil
 }
 
-// Address requests of the provider go to once its address setting holds the address given, "" for its kind's own, as its kind makes the
-// address of what the setting holds. The address read now while a variable or the administrator decides the setting, as either wins over
-// what the file holds
+// nextAddress resolves the effective endpoint URL after setting base_url to address.
 func (r *Registry) nextAddress(cfg *config.Config, instance Instance, kind Spec, address string) string {
 	if _, setting, ok := cfg.Setting(instance.Settings.Key(providerconfig.BaseURL)); ok {
 		if source, _ := cfg.Source(setting); source == config.FromManaged || source == config.FromEnvironment {
@@ -353,8 +334,7 @@ func (r *Registry) nextAddress(cfg *config.Config, instance Instance, kind Spec,
 	return kind.Resolve(kind, instance.Settings).BaseURL
 }
 
-// Credentials a provider keeps for its address, each with the value it holds: the fields of each account by its name, and the provider's
-// own settings
+// bindings collects origin-bound credential fields per account and on the provider itself.
 type bindings struct {
 	accounts map[string]map[string]any
 	own      map[string]any
@@ -364,7 +344,7 @@ func (b bindings) empty() bool {
 	return len(b.accounts) == 0 && len(b.own) == 0
 }
 
-// Adds a field of an account with the value it holds
+// add records a bound account field.
 func (b bindings) add(account, field string, value any) {
 	if b.accounts[account] == nil {
 		b.accounts[account] = map[string]any{}
@@ -372,7 +352,7 @@ func (b bindings) add(account, field string, value any) {
 	b.accounts[account][field] = value
 }
 
-// Keys of the fields, sorted: the provider's own, then those of each account
+// keys returns sorted dotted config keys for all recorded bindings.
 func (b bindings) keys(instance Instance) []string {
 	var keys []string
 	for _, field := range slices.Sorted(maps.Keys(b.own)) {
@@ -387,9 +367,7 @@ func (b bindings) keys(instance Instance) []string {
 	return keys
 }
 
-// Credentials that hold something among what the provider keeps, as a copy of its settings holds them, that are bound to its address:
-// every account's API key, the variable and the command its key comes from and each secret of its kind a user gives, which the tokens of a
-// sign-in are not; the provider's extra headers and query parameters, and each setting its kind binds to the address
+// credentialsBound collects populated origin-bound fields (keys, headers, query params, and Bound settings, excluding OAuth tokens).
 func (i Instance) credentialsBound(kept map[string]any) bindings {
 	out := bindings{accounts: map[string]map[string]any{}, own: map[string]any{}}
 	fields := []string{providerconfig.APIKeyField, providerconfig.KeyEnv, providerconfig.KeyCmd}
@@ -415,8 +393,7 @@ func (i Instance) credentialsBound(kept map[string]any) bindings {
 	return out
 }
 
-// Whether the account keeps a credential among its fields: a field its kind declares, the variable or the command its key comes from, the
-// program whose sign-in it uses, or what an extension keeps of its sign-in
+// credentialHeld reports whether an account map contains any credential field.
 func (i Instance) credentialHeld(entry map[string]any) bool {
 	names := []string{providerconfig.KeyEnv, providerconfig.KeyCmd, providerconfig.Program, providerconfig.SignIn, providerconfig.SignInKept}
 	for _, field := range i.Spec.AccountFields() {
@@ -425,8 +402,7 @@ func (i Instance) credentialHeld(entry map[string]any) bool {
 	return slices.ContainsFunc(names, func(name string) bool { return filledIn(entry[name]) })
 }
 
-// Whether the account keeps a sign-in rather than a key: the program whose sign-in it uses, the sign-in of an extension, or what its kind
-// keeps of a sign-in
+// signedIn reports whether an account uses an interactive or external program sign-in rather than an API key.
 func (i Instance) signedIn(entry map[string]any) bool {
 	names := []string{providerconfig.Program, providerconfig.SignIn, providerconfig.SignInKept}
 	for _, field := range i.Spec.AccountFields() {
@@ -437,8 +413,7 @@ func (i Instance) signedIn(entry map[string]any) bool {
 	return slices.ContainsFunc(names, func(name string) bool { return filledIn(entry[name]) })
 }
 
-// Variables of the profile's .env the fields of an account keep its keys in: the one its key_env names as it reads, and the one each secret
-// field refers to as one whole ${NAME}
+// keyVariables returns profile .env variable names referenced by account fields.
 func (i Instance) keyVariables(fields map[string]any) []string {
 	secret := map[string]bool{providerconfig.APIKeyField: true, providerconfig.SignInKept: true}
 	for _, field := range i.Spec.AccountFields() {
@@ -462,8 +437,7 @@ func (i Instance) keyVariables(fields map[string]any) []string {
 	return out
 }
 
-// Variables of the profile's .env the settings of the provider its kind binds to the address keep a key in: the one a setting that names a
-// variable names as it reads, and the one a secret setting refers to as one whole ${NAME}
+// boundVariables returns profile .env variable names referenced by Bound provider settings.
 func (i Instance) boundVariables(settings map[string]any) []string {
 	var out []string
 	for _, key := range i.Spec.Bound {
@@ -482,7 +456,7 @@ func (i Instance) boundVariables(settings map[string]any) []string {
 	return out
 }
 
-// Value kept in the provider's settings as it reads, every ${NAME} in its text read from the profile's environment
+// expandedValue expands ${NAME} references in value using the provider config environment.
 func (i Instance) expandedValue(value any) any {
 	if cfg := i.Settings.Config(); cfg != nil {
 		return cfg.Expanded(value)
@@ -490,8 +464,7 @@ func (i Instance) expandedValue(value any) any {
 	return value
 }
 
-// Variable of the .env a value keeps a key in: for a field that names a variable, the name it holds, and for a field that holds a key, the
-// variable it refers to when it is one whole ${NAME}. Empty for any other value
+// keptIn extracts an env variable name from a raw name string (names=true) or ${NAME} reference (names=false).
 func keptIn(value any, names bool) string {
 	text, _ := value.(string)
 	text = strings.TrimSpace(text)
@@ -504,7 +477,7 @@ func keptIn(value any, names bool) string {
 	return ""
 }
 
-// Whether a value kept in the settings holds something: text other than spaces, or any other value that is not empty, zero or false
+// filledIn reports whether value is non-empty (trimmed non-empty string or truthy non-string).
 func filledIn(value any) bool {
 	if text, ok := value.(string); ok {
 		return strings.TrimSpace(text) != ""
@@ -512,15 +485,13 @@ func filledIn(value any) bool {
 	return config.Truthy(value)
 }
 
-// Table of the account under the name in a copy of what a provider keeps, nil when there is none
+// entryOf returns the account map for name, or nil if absent.
 func entryOf(accounts map[string]any, name string) map[string]any {
 	entry, _ := accounts[name].(map[string]any)
 	return entry
 }
 
-// Keeps the text of each secret field among the fields in the profile's keys file with Hold, and puts what Hold keeps in its place in the
-// field, so the account keeps a reference to its key in the settings file and never the key. What Hold saved, for a write that fails to
-// put back with restoreHeld
+// holdKeys moves secret field values into the profile keys file via Hold and replaces them with ${VAR} references.
 func holdKeys(cfg *config.Config, account config.View, declared map[string]config.Setting, fields map[string]any) ([]config.Held, error) {
 	before := maps.Clone(cfg.Dotenv())
 	var holds []config.Held
@@ -543,8 +514,7 @@ func holdKeys(cfg *config.Config, account config.View, declared map[string]confi
 	return holds, nil
 }
 
-// Puts each variable Hold saved in the profile's keys file back as the file held it before, for a write of the settings that did not
-// happen: the value it held then, or nothing when it held none and nothing reads it
+// restoreHeld rolls back Hold env-var writes if the accompanying config write fails.
 func restoreHeld(cfg *config.Config, before map[string]string, holds []config.Held) error {
 	var errs []error
 	for _, held := range slices.Backward(holds) {
@@ -559,7 +529,7 @@ func restoreHeld(cfg *config.Config, before map[string]string, holds []config.He
 	return errors.Join(errs...)
 }
 
-// Takes the setting under the name out of the settings, so it reads its default
+// takeOut clears setting name and marks it null under Remote Config if inherited.
 func takeOut(settings config.View, name string) error {
 	if err := settings.Set(name, nil); err != nil {
 		return err
@@ -567,9 +537,7 @@ func takeOut(settings config.View, name string) error {
 	return inherited(settings.Config(), settings.Key(name))
 }
 
-// Keeps each key with no value where Remote Config still gives it one after the profile's settings let it go, as a level above the
-// profile's may: a key held with no value reads its default, so nothing the profile took out comes back from above. Nothing for settings
-// kept in files
+// inherited writes config.Null for cleared keys under Remote Config so parent-level defaults do not reappear.
 func inherited(cfg *config.Config, keys ...string) error {
 	if cfg == nil || len(keys) == 0 {
 		return nil
@@ -589,14 +557,12 @@ func inherited(cfg *config.Config, keys ...string) error {
 	return cfg.SetAll(nulls)
 }
 
-// Address returns the reason that text can't be a server address, or nil when the text is a usable address
+// Address validates a literal server URL.
 func Address(address string) error {
 	return addressOf(address, address)
 }
 
-// WrittenAddress returns the reason that an address in the user's written form can't be a server address, or nil when it is usable. The
-// check reads each ${NAME} from the profile's environment, and the refusal shows the written form. A refusal also lists each variable
-// in the address that is not set, and never shows the value of a variable that is set
+// WrittenAddress validates a server URL after expanding ${NAME} references, reporting unset variables without leaking set values.
 func WrittenAddress(cfg *config.Config, address string) error {
 	read, _ := cfg.Expanded(address).(string)
 	err := addressOf(strings.TrimRight(strings.TrimSpace(read), "/"), address)
@@ -609,23 +575,18 @@ func WrittenAddress(cfg *config.Config, address string) error {
 	return err
 }
 
-// addressOf returns the reason that the expanded address read can't be a server address, and shows the written form in the refusal. A
-// usable address starts with http:// or https://, has an origin with a host and a valid port (BaseOrigin), and parses as a URL for
-// Go's HTTP client
+// addressOf validates an expanded URL while displaying written in any error message.
 func addressOf(read, written string) error {
 	if !strings.HasPrefix(read, "http://") && !strings.HasPrefix(read, "https://") {
-		return fmt.Errorf("%q can't be an address. Start it with http:// or https://.", written)
+		return fmt.Errorf("%q is not a valid address. Start with http:// or https://.", written)
 	}
 	if _, err := url.Parse(read); err != nil || httpx.BaseOrigin(read).Host == "" {
-		return fmt.Errorf("%q is not a server address. Write it as http://host:port/path.", written)
+		return fmt.Errorf("%q is not a valid server address. Use http://host:port/path.", written)
 	}
 	return nil
 }
 
-// Owns reports whether the address is the provider's own, the provider named by its id in the profile or by its kind. Owned: the address of
-// the provider's own server when the user gave it one, an address its kind serves, any address for a kind whose address is the user's to
-// give, and any address for a name nothing knows. Not owned: another address than the one the user gave the provider, and the address
-// another kind serves. known is false when nothing can say whose the address is, such as a proxy or a server on the local network
+// Owns reports whether address belongs to provider id or its kind, and whether ownership could be determined.
 func (r *Registry) Owns(cfg *config.Config, id, address string) (owned, known bool) {
 	read, _ := cfg.Expanded(strings.TrimSpace(address)).(string)
 	host := httpx.BaseHost(read)
@@ -656,8 +617,7 @@ func (r *Registry) Owns(cfg *config.Config, id, address string) (owned, known bo
 	return false, false
 }
 
-// SetEnabled turns the provider on or off, in one write and none when it is so already. A provider turned off keeps its settings and
-// accounts, and nothing uses it until it is turned on again
+// SetEnabled enables or disables provider id while preserving its settings and accounts.
 func (r *Registry) SetEnabled(cfg *config.Config, id string, on bool) error {
 	instance, ok := r.Instance(cfg, id)
 	switch {
@@ -671,15 +631,14 @@ func (r *Registry) SetEnabled(cfg *config.Config, id string, on bool) error {
 	return instance.Settings.Set(providerconfig.Enabled, false)
 }
 
-// Disabled refuses a request to a provider the user turned off
+// Disabled indicates a request targeted a disabled provider.
 type Disabled struct{ ID, Label string }
 
 func (d *Disabled) Error() string {
-	return cmp.Or(d.Label, d.ID) + " is turned off. Turn it on in /providers, or pick another model with /model."
+	return cmp.Or(d.Label, d.ID) + " is disabled. Enable it in /providers, or pick another model with /model."
 }
 
-// SetOffered shows or hides the provider's models in the model list. The provider's Models setting starts with NoModels while the models
-// are hidden, and the picked models after that entry stay unchanged, so the same models come back when they are shown again
+// SetOffered shows or hides provider models in the model list while preserving configured model entries after NoModels.
 func (r *Registry) SetOffered(cfg *config.Config, id string, on bool) error {
 	instance, ok := r.Instance(cfg, id)
 	if !ok {
@@ -698,7 +657,7 @@ func (r *Registry) SetOffered(cfg *config.Config, id string, on bool) error {
 	return instance.Settings.Set(providerconfig.Models, picked)
 }
 
-// Offered reports whether the model list offers the provider's models
+// Offered reports whether i's models are shown in the model list.
 func (i Instance) Offered() bool {
 	return !i.Hidden
 }

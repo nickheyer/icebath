@@ -7,12 +7,12 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Sandbox path a command's stdin is staged at in the temp folder, for a backend that can't hand a process stdin but can write a file
+// StdinPath returns a temporary sandbox path for staging stdin when a backend does not support stdin pipes.
 func StdinPath(temp string) string {
 	return cmp.Or(strings.TrimRight(temp, "/"), "/") + "/.icebath-stdin-" + strs.Random(16)
 }
 
-// Script that reads its stdin from the staged file, removed before the script runs
+// FromFile prepends stdin redirection from path and deletes the staged file before running script.
 func FromFile(script, path string) string {
 	quoted := strs.Quote(path)
 	return "exec 0< " + quoted + " || exit $?\nrm -f -- " + quoted + " || exit $?\n" + script

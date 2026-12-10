@@ -22,10 +22,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Folder a Vercel sandbox starts in
+// Default working directory inside a Vercel sandbox.
 const workspace = "/vercel/sandbox"
 
-// Longest the sandbox readying starts to prove the backend works may live, should stopping it fail
+// Maximum lifetime for the test sandbox started by prepare.
 const testLifetime = 5 * time.Minute
 
 type registrant struct {
@@ -63,25 +63,25 @@ func setting(cfg *config.Config, key string) string {
 	return strings.TrimSpace(cfg.GetString(key))
 }
 
-// Settings of the access token, project and team, in the order they are asked for
+// Credential settings in prompt order.
 var tuple = []struct{ key, env, title string }{
 	{vercelconfig.Token, "VERCEL_TOKEN", "Token"}, {vercelconfig.ProjectID, "VERCEL_PROJECT_ID", "Project"},
 	{vercelconfig.TeamID, "VERCEL_TEAM_ID", "Team"},
 }
 
-// Where the Vercel settings are, as a sentence names them
+// User-facing location phrase for Vercel Sandbox settings.
 const where = "on the Vercel Sandbox page of /sandbox"
 
-// Credentials from the OIDC token's claims, otherwise the access token with its project and team
+// credentialsOf resolves Vercel API credentials from an OIDC JWT or explicit token, project, and team settings.
 func credentialsOf(cfg *config.Config) (credentials, error) {
 	if oidc := setting(cfg, vercelconfig.OIDCToken); oidc != "" {
 		parts := strings.Split(oidc, ".")
 		if len(parts) < 2 {
-			return credentials{}, errors.New("The Vercel OIDC token is not valid, because it is not a JWT. Copy it again into OIDC " + where + ".")
+			return credentials{}, errors.New("The Vercel OIDC token is invalid (not a JWT). Re-enter it in OIDC " + where + ".")
 		}
 		raw, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(parts[1], "="))
 		if err != nil {
-			return credentials{}, fmt.Errorf("The Vercel OIDC token is not valid, because its claims could not be read: %v. Copy it again into OIDC %s.",
+			return credentials{}, fmt.Errorf("The Vercel OIDC token claims could not be decoded: %v. Re-enter it in OIDC %s.",
 				err, where)
 		}
 		var claims struct {
@@ -89,20 +89,19 @@ func credentialsOf(cfg *config.Config) (credentials, error) {
 			OwnerID   string `json:"owner_id"`
 		}
 		if err := json.Unmarshal(raw, &claims); err != nil || claims.ProjectID == "" || claims.OwnerID == "" {
-			return credentials{}, errors.New("The Vercel OIDC token is not valid, because it names no project_id or owner_id. Copy it again into OIDC " +
+			return credentials{}, errors.New("The Vercel OIDC token is missing project_id or owner_id claims. Re-enter it in OIDC " +
 				where + ".")
 		}
 		return credentials{token: oidc, team: claims.OwnerID, project: claims.ProjectID}, nil
 	}
 	c := credentials{token: setting(cfg, vercelconfig.Token), project: setting(cfg, vercelconfig.ProjectID), team: setting(cfg, vercelconfig.TeamID)}
 	if c.token == "" || c.project == "" || c.team == "" {
-		return credentials{}, errors.New("Vercel Sandbox cannot sign in. Set Token, Project and Team together " + where + ", or OIDC for one-off " +
-			"local development.")
+		return credentials{}, errors.New("Vercel Sandbox credentials are incomplete. Set Token, Project, and Team " + where + ", or use OIDC for local development.")
 	}
 	return c, nil
 }
 
-// How the profile signs in to Vercel, without its secrets
+// auth summarizes the active Vercel authentication configuration without exposing secrets.
 type auth struct {
 	ok      bool
 	label   string
@@ -119,21 +118,21 @@ func describe(cfg *config.Config) auth {
 		}
 	}
 	if setting(cfg, vercelconfig.OIDCToken) != "" {
-		details := []string{"OIDC tokens are for development only. Use an access token for deployments and work that runs a long time."}
+		details := []string{"OIDC tokens are for development only. Use an access token for deployments and long-running work."}
 		if len(present) > 0 {
-			details = append(details, strs.And(present)+" are set too, and the OIDC token wins over them.")
+			details = append(details, strs.And(present)+" are also set, but the OIDC token takes precedence.")
 		}
 		return auth{ok: true, label: "Signed in with the OIDC token.", details: details}
 	}
 	if len(missing) == 0 {
-		return auth{ok: true, label: "Signed in with the access token, project ID and team ID."}
+		return auth{ok: true, label: "Signed in with the access token, project ID, and team ID."}
 	}
 	if len(present) > 0 {
 		return auth{label: "Sign-in is incomplete.", details: []string{"Set: " + strs.And(present) + ".", "Not set: " + strs.And(missing) + ".",
-			"Set Token, Project and Team together " + where + "."}}
+			"Set Token, Project, and Team together " + where + "."}}
 	}
-	return auth{label: "Sign-in is not set up.", details: []string{"Set Token, Project and Team together " + where + ".",
-		"For development only, OIDC works instead."}}
+	return auth{label: "Sign-in is not set up.", details: []string{"Set Token, Project, and Team together " + where + ".",
+		"For local development, OIDC can be used instead."}}
 }
 
 func check(cfg *config.Config) error {
@@ -141,11 +140,10 @@ func check(cfg *config.Config) error {
 	return unready(cfg, setting(cfg, vercelconfig.Runtime), resources, err)
 }
 
-// unready returns why no sandbox can be made: an unknown runtime, unreadable sizes, or no sign-in.
-// Vercel sizes the disk itself, so Disk is never a reason.
+// unready validates runtime, resource settings, and credentials. Vercel manages disk sizing, so Disk is ignored.
 func unready(cfg *config.Config, runtime string, resources terminal.Resources, err error) error {
 	if runtime != "" && !slices.Contains(vercelconfig.Runtimes, runtime) {
-		return fmt.Errorf("Vercel Sandbox has no runtime %s. Set Runtime %s to %s, or clear it.",
+		return fmt.Errorf("Vercel Sandbox does not support runtime %s. Set Runtime %s to %s, or clear it.",
 			strconv.Quote(terminal.Written(cfg, vercelconfig.Runtime)), where, strings.Join(vercelconfig.Runtimes, ", "))
 	}
 	if err != nil {
@@ -165,11 +163,9 @@ func unready(cfg *config.Config, runtime string, resources terminal.Resources, e
 		return nil
 	}
 	if present > 0 {
-		return errors.New("Vercel Sandbox cannot sign in, because Token, Project and Team must all be set together " + where + ". An " +
-			"OIDC token works only for one-off local development.")
+		return errors.New("Vercel Sandbox credentials are incomplete: Token, Project, and Team must all be set together " + where + ". OIDC tokens are only for local development.")
 	}
-	return errors.New("Vercel Sandbox cannot sign in. Set Token, Project and Team " + where + ", since an OIDC token works only for " +
-		"one-off local development.")
+	return errors.New("Vercel Sandbox credentials are missing. Set Token, Project, and Team " + where + ", or use an OIDC token for local development.")
 }
 
 func describeLinked(linked map[string]string) string {
@@ -183,13 +179,12 @@ func describeLinked(linked map[string]string) string {
 	return strs.And(parts)
 }
 
-// The image or runtime, the disk, how Vercel is signed in to, the link file of the folder and whether sandbox files are kept. And why
-// Vercel Sandbox can't run as check says it, from the same reads of the settings
+// doctor checks runtime configuration, credentials, .vercel/project.json links, and file persistence.
 func doctor(cfg *config.Config, dir string, _ bool) ([]terminal.Check, error) {
 	var checks []terminal.Check
 	runtime := setting(cfg, vercelconfig.Runtime)
 	if runtime != "" && !slices.Contains(vercelconfig.Runtimes, runtime) {
-		checks = append(checks, terminal.Check{Label: "Runtime", State: "Not known", Detail: "Vercel Sandbox has no runtime " +
+		checks = append(checks, terminal.Check{Label: "Runtime", State: "Not known", Detail: "Vercel Sandbox does not support runtime " +
 			strconv.Quote(terminal.Written(cfg, vercelconfig.Runtime)) + ".", Fix: "Set Runtime to " + strings.Join(vercelconfig.Runtimes, ", ") +
 			", or clear it.", Setting: vercelconfig.Runtime})
 	}
@@ -199,27 +194,27 @@ func doctor(cfg *config.Config, dir string, _ bool) ([]terminal.Check, error) {
 	a := describe(cfg)
 	signIn := terminal.Check{OK: a.ok, Label: "Sign-in", State: "Signed in", Detail: strings.Join(append([]string{a.label}, a.details...), " ")}
 	if !a.ok {
-		signIn.State, signIn.Fix, signIn.Setting = "Not signed in", "Set Token, Project and Team together, or export VERCEL_TOKEN, "+
-			"VERCEL_PROJECT_ID and VERCEL_TEAM_ID. For one-off local development, OIDC works instead.", vercelconfig.Token
+		signIn.State, signIn.Fix, signIn.Setting = "Not signed in", "Set Token, Project, and Team together, or export VERCEL_TOKEN, "+
+			"VERCEL_PROJECT_ID, and VERCEL_TEAM_ID. For local development, OIDC can be used instead.", vercelconfig.Token
 	}
 	checks = append(checks, signIn)
 	if linked, err := linkedProject(dir); err == nil && len(linked) > 0 {
-		checks = append(checks, terminal.Check{OK: true, Label: "Link", State: "Found", Detail: "The nearest .vercel/project.json names " +
+		checks = append(checks, terminal.Check{OK: true, Label: "Link", State: "Found", Detail: "The nearest .vercel/project.json specifies " +
 			describeLinked(linked) + "."})
 	}
 	if cfg.GetBool(terminalconfig.ContainerPersistent) {
-		return append(checks, terminal.Check{OK: true, Label: "Files", State: "Kept", Detail: "A kept sandbox brings back its files only. " +
-			"Programs that were running do not carry on after the sandbox is made again."}), verdict
+		return append(checks, terminal.Check{OK: true, Label: "Files", State: "Kept", Detail: "Persistent sandboxes preserve files across sessions, " +
+			"but running processes do not survive recreation."}), verdict
 	}
-	return append(checks, terminal.Check{OK: true, Label: "Files", State: "Not kept", Detail: "They go when the sandbox does."}), verdict
+	return append(checks, terminal.Check{OK: true, Label: "Files", State: "Not kept", Detail: "Files are discarded when the sandbox stops."}), verdict
 }
 
-// Fills the project and team IDs the nearest .vercel/project.json at or above dir links when unset, then starts a sandbox and stops it
+// prepare populates Project and Team from .vercel/project.json when unset, then starts and stops a test sandbox.
 func prepare(ctx context.Context, cfg *config.Config, dir string, say func(string)) error {
 	if setting(cfg, vercelconfig.OIDCToken) == "" {
 		linked, err := linkedProject(dir)
 		if err != nil {
-			return fmt.Errorf("The working folder could not be read to find .vercel/project.json: %w", err)
+			return fmt.Errorf("Could not inspect working directory for .vercel/project.json: %w", err)
 		}
 		if len(linked) > 0 {
 			say("Found " + describeLinked(linked) + " in the nearest .vercel/project.json.")
@@ -246,18 +241,17 @@ func prepare(ctx context.Context, cfg *config.Config, dir string, say func(strin
 	say("Starting a test sandbox...")
 	s, err := retry("sandbox create", createAttempts, func() (session, error) { return c.create(ctx, params, "") })
 	if err != nil {
-		return fmt.Errorf("Vercel did not start a test sandbox: %w", err)
+		return fmt.Errorf("Failed to start Vercel test sandbox: %w", err)
 	}
 	defer stop(c, s)
 	if err := waitRunning(ctx, c, &s); err != nil {
 		return err
 	}
-	say("Vercel Sandbox works. The test sandbox started and is being stopped.")
+	say("Vercel Sandbox is working. Stopping the test sandbox.")
 	return nil
 }
 
-// Non-blank projectId and orgId of the nearest .vercel/project.json at or above dir, the folder of the window or command that asked; none
-// for no folder
+// linkedProject returns non-empty projectId and orgId values from the nearest .vercel/project.json at or above dir.
 func linkedProject(dir string) (map[string]string, error) {
 	if strings.TrimSpace(dir) == "" {
 		return map[string]string{}, nil
@@ -277,7 +271,7 @@ func linkedProject(dir string) (map[string]string, error) {
 	}
 }
 
-// Ids a Vercel link file holds, none when it can't be read or is no JSON object
+// projectIDs reads projectId and orgId from a .vercel/project.json file.
 func projectIDs(project string) map[string]string {
 	out := map[string]string{}
 	raw, err := os.ReadFile(project)

@@ -19,18 +19,18 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/jsonx"
 )
 
-// admMediaRef returns the media reference of the file with the name in the folder named by the digest under the root, with size 1
+// admMediaRef returns a media reference object for root/digest/name with size 1.
 func admMediaRef(root, digest, name string) *jsonx.Object {
 	return jsonx.NewObject("path", filepath.Join(root, digest, name), "sha256", digest, "size", int64(1))
 }
 
-// admMediaPath returns the path the media reference names
+// admMediaPath returns the path field from a media reference.
 func admMediaPath(ref *jsonx.Object) string {
 	path, _ := ref.Value("path").(string)
 	return path
 }
 
-// admMediaPaths returns the paths of the references, sorted and joined by commas
+// admMediaPaths returns the sorted comma-joined paths from refs.
 func admMediaPaths(refs ...*jsonx.Object) string {
 	var paths []string
 	for _, ref := range refs {
@@ -40,12 +40,12 @@ func admMediaPaths(refs ...*jsonx.Object) string {
 	return strings.Join(paths, ",")
 }
 
-// admMediaHeld returns the paths of the set, sorted and joined by commas
+// admMediaHeld returns the sorted comma-joined map keys.
 func admMediaHeld(held map[string]bool) string {
 	return strings.Join(slices.Sorted(maps.Keys(held)), ",")
 }
 
-// admMediaPayload returns a payload in which each holder carries the value under media, as {"<holder>": {"media": <value>}}
+// admMediaPayload builds a payload mapping each holder key to {"media": value}.
 func admMediaPayload(media map[string]any) map[string]any {
 	payload := map[string]any{}
 	for holder, value := range media {
@@ -54,8 +54,7 @@ func admMediaPayload(media map[string]any) map[string]any {
 	return payload
 }
 
-// admMediaUnheld asks the ledger which of the references nothing holds and fails the test when the read fails. It returns the paths of
-// the candidates in their order and the held paths sorted, each joined by commas
+// admMediaUnheld calls UnheldMedia and returns comma-joined candidate paths and sorted retained paths.
 func admMediaUnheld(t *testing.T, l authority.Admissions, refs []*jsonx.Object, after int64, retain bool, root string) (string, string) {
 	t.Helper()
 	answer, err := l.UnheldMedia(t.Context(), refs, after, retain, root)
@@ -69,8 +68,7 @@ func admMediaUnheld(t *testing.T, l authority.Admissions, refs []*jsonx.Object, 
 	return strings.Join(candidates, ","), admMediaHeld(answer.Held)
 }
 
-// An input holds its attachment and native media while it is not terminal and its API media in every status, and the answer names every
-// held path beside the references nothing holds (upstream test_admission_media_contract.py test_held_paths_follow_status)
+// Non-terminal inputs retain attachment and native media, and all inputs retain API media regardless of status.
 func TestLedgerMediaHeldFollowsTheStatusOfTheInput(t *testing.T) {
 	t.Parallel()
 	_, l, epoch, session := admOpen(t)
@@ -86,18 +84,17 @@ func TestLedgerMediaHeldFollowsTheStatusOfTheInput(t *testing.T) {
 	admAdmit(t, l, second, true)
 	candidates, held := admMediaUnheld(t, l, []*jsonx.Object{attachment, native, api, free}, 0, false, root)
 	if candidates != admMediaPath(free) || held != admMediaPaths(attachment, native, api) {
-		t.Fatalf("with both inputs queued the candidates are %q and the held paths %q", candidates, held)
+		t.Fatalf("with both inputs queued: candidates=%q retained=%q", candidates, held)
 	}
 	admSettle(t, l, admClaim(t, l, epoch, session, row.ID))
 	candidates, held = admMediaUnheld(t, l, []*jsonx.Object{attachment, native, api}, 0, false, root)
 	if candidates != admMediaPath(attachment) || held != admMediaPaths(native, api) {
-		t.Fatalf("after the first input settled the candidates are %q and the held paths %q", candidates, held)
+		t.Fatalf("after first input settled: candidates=%q retained=%q", candidates, held)
 	}
 }
 
-// A live hosted prompt holds the documents it names under the media root the caller passes and nothing outside it, the same text under
-// another request id holds nothing, and a settled hosted prompt holds nothing (upstream test_admission_media_contract.py
-// test_live_hosted_prompts_hold_their_documents_under_the_media_root)
+// Live hosted prompts retain attached documents under the provided media root, while non-hosted requests
+// and settled hosted prompts do not.
 func TestLedgerMediaHostedPromptsHoldTheirDocumentsUnderTheRoot(t *testing.T) {
 	t.Parallel()
 	_, l, epoch, session := admOpen(t)
@@ -108,21 +105,20 @@ func TestLedgerMediaHostedPromptsHoldTheirDocumentsUnderTheRoot(t *testing.T) {
 	hosted := admAdmit(t, l, admInput(epoch, session, "hosted:room:1", text), true)
 	refs := []*jsonx.Object{document, outside}
 	if _, held := admMediaUnheld(t, l, refs, 0, false, root); held != admMediaPath(document) {
-		t.Fatalf("the live hosted prompt holds %q under its root", held)
+		t.Fatalf("hosted prompt retained %q under primary root, want %q", held, admMediaPath(document))
 	}
 	if _, held := admMediaUnheld(t, l, refs, 0, false, elsewhere); held != admMediaPath(outside) {
-		t.Fatalf("the live hosted prompt holds %q under the other root", held)
+		t.Fatalf("hosted prompt retained %q under secondary root, want %q", held, admMediaPath(outside))
 	}
 	admAdmit(t, l, admInput(epoch, session, "plain", text), true)
 	admSettle(t, l, admClaim(t, l, epoch, session, hosted.ID))
 	if candidates, held := admMediaUnheld(t, l, refs, 0, false, root); held != "" || candidates != admMediaPath(document)+","+admMediaPath(outside) {
-		t.Fatalf("after the hosted prompt settled the candidates are %q and the held paths %q", candidates, held)
+		t.Fatalf("after hosted prompt settled: candidates=%q retained=%q", candidates, held)
 	}
 }
 
-// A hosted prompt names a document only by an absolute path whose folder is named by a digest and sits in the root, as pathlib compares
-// them: "." and doubled separators drop out, ".." stays a name in the path and in the root, and an API image name, a line without its
-// end, another request id and an empty root name nothing
+// hostedDocuments only accepts absolute paths directly inside a SHA-256 directory under root,
+// rejecting "..", API image names, unterminated lines, non-hosted requests, and empty roots.
 func TestLedgerMediaHostedDocumentsStayInTheRoot(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
@@ -149,7 +145,7 @@ func TestLedgerMediaHostedDocumentsStayInTheRoot(t *testing.T) {
 		var got []string
 		for _, ref := range hostedDocuments(c.request, c.text, c.root) {
 			if ref.Value("sha256") != digest {
-				t.Fatalf("hostedDocuments(%q, %q, %q) gives the digest %v", c.request, c.text, c.root, ref.Value("sha256"))
+				t.Fatalf("hostedDocuments(%q, %q, %q) sha256 = %v, want %s", c.request, c.text, c.root, ref.Value("sha256"), digest)
 			}
 			got = append(got, admMediaPath(ref))
 		}
@@ -159,8 +155,7 @@ func TestLedgerMediaHostedDocumentsStayInTheRoot(t *testing.T) {
 	}
 }
 
-// A hosted prompt whose stored text keeps a lone surrogate as an escape still holds the document it names: the prompt is read as bytes
-// (upstream test_runtime_admission.py test_a_stored_surrogate_payload_is_read_and_rewritten_by_every_later_step, the media half)
+// Stored hosted prompts with escaped lone surrogates still retain their referenced documents.
 func TestLedgerMediaStoredSurrogatePromptHoldsItsDocument(t *testing.T) {
 	t.Parallel()
 	st, l, epoch, session := admOpen(t)
@@ -170,16 +165,15 @@ func TestLedgerMediaStoredSurrogatePromptHoldsItsDocument(t *testing.T) {
 	row := admAdmit(t, l, admInput(epoch, session, "hosted:room:1", text), true)
 	raw := fencedText(t, st, `SELECT payload_json FROM admissions WHERE admission_id = ?`, row.ID)
 	if !utf8.ValidString(raw) || !strings.Contains(raw, "\\"+"udcc3") {
-		t.Fatalf("the stored payload is %q, want valid UTF-8 with the surrogate escaped", raw)
+		t.Fatalf("stored payload = %q, want valid UTF-8 with escaped surrogate", raw)
 	}
 	if candidates, held := admMediaUnheld(t, l, []*jsonx.Object{document}, 0, false, root); candidates != "" || held != admMediaPath(document) {
-		t.Fatalf("the surrogate prompt leaves the candidates %q and holds %q", candidates, held)
+		t.Fatalf("surrogate prompt: candidates=%q retained=%q", candidates, held)
 	}
 }
 
-// HistoryMentions answers the highest message id with the paths a message mentions by the tail under their digest folder, and the
-// unheld check with retain reads only the messages above the mark it is given (upstream test_admission_media_contract.py
-// test_history_mentions_and_the_watermark)
+// HistoryMentions returns the highest message ID and mentioned media paths, and UnheldMedia
+// respects the after watermark when retain is true.
 func TestLedgerMediaHistoryMentionsAndTheWatermark(t *testing.T) {
 	t.Parallel()
 	st, l, _, session := admOpen(t)
@@ -189,7 +183,7 @@ func TestLedgerMediaHistoryMentionsAndTheWatermark(t *testing.T) {
 	image, other := admMediaRef(root, digest, "pic.png"), admMediaRef(root, digest, "other.png")
 	before := admNumber(t, st, `SELECT COALESCE(MAX(id), 0) FROM messages`)
 	if mark, mentioned, err := l.HistoryMentions(ctx, []*jsonx.Object{image}); err != nil || mark != before || len(mentioned) != 0 {
-		t.Fatalf("HistoryMentions() before any mention = %d, %v, %v, want %d and nothing", mark, mentioned, err, before)
+		t.Fatalf("HistoryMentions() before mentions = %d, %v, %v, want %d and empty", mark, mentioned, err, before)
 	}
 	admWritten(t, st, session, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "look at " + digest + "/pic.png"})
 	first := admNumber(t, st, `SELECT MAX(id) FROM messages`)
@@ -200,16 +194,14 @@ func TestLedgerMediaHistoryMentionsAndTheWatermark(t *testing.T) {
 		t.Fatalf("HistoryMentions() = %d, %v, %v, want %d and %s", mark, mentioned, err, second, admMediaPath(image))
 	}
 	if _, held := admMediaUnheld(t, l, []*jsonx.Object{image}, first, true, root); held != "" {
-		t.Fatalf("past the mark of the mention the held paths are %q", held)
+		t.Fatalf("after watermark retained=%q, want empty", held)
 	}
 	if _, held := admMediaUnheld(t, l, []*jsonx.Object{image}, 0, true, root); held != admMediaPath(image) {
-		t.Fatalf("from the start the held paths are %q", held)
+		t.Fatalf("from start retained=%q, want %q", held, admMediaPath(image))
 	}
 }
 
-// The scan of the transcript binds every digest as one JSON list, so a thousand and ten references read in one statement of the same size
-// and only the reference a message mentions is held (upstream test_api_image_delete_scale.py
-// test_delete_session_with_many_api_images_succeeds, the store half)
+// HistoryMentions and UnheldMedia handle >1000 media references in a single JSON-array query.
 func TestLedgerMediaScanKeepsOneStatementForAThousandReferences(t *testing.T) {
 	t.Parallel()
 	st, l, _, session := admOpen(t)
@@ -229,13 +221,11 @@ func TestLedgerMediaScanKeepsOneStatementForAThousandReferences(t *testing.T) {
 	answer, err := l.UnheldMedia(ctx, refs, 0, true, root)
 	if err != nil || len(answer.Candidates) != len(refs)-1 || admMediaHeld(answer.Held) != admMediaPath(kept) ||
 		slices.Contains(answer.Candidates, kept) {
-		t.Fatalf("UnheldMedia() of %d references = %d candidates, held %v, %v", len(refs), len(answer.Candidates), answer.Held, err)
+		t.Fatalf("UnheldMedia() of %d references = %d candidates, retained %v, %v", len(refs), len(answer.Candidates), answer.Held, err)
 	}
 }
 
-// SettledMedia lists, in sequence order, the attachment and then the native media of each terminal input that has either, and leaves out
-// inputs that are not terminal and inputs without media (upstream test_admission_media_contract.py
-// test_settled_media_lists_terminal_rows_with_media)
+// SettledMedia returns attachment and native media lists for terminal admissions in sequence order.
 func TestLedgerMediaSettledListsTerminalRowsWithMedia(t *testing.T) {
 	t.Parallel()
 	_, l, epoch, session := admOpen(t)
@@ -254,14 +244,12 @@ func TestLedgerMediaSettledListsTerminalRowsWithMedia(t *testing.T) {
 	admSettle(t, l, admClaim(t, l, epoch, session, second.ID))
 	media, err := l.SettledMedia(ctx)
 	if err != nil || len(media) != 1 || len(media[0]) != 2 || !jsonx.Equal(media[0][0], attachment) || !jsonx.Equal(media[0][1], native) {
-		t.Fatalf("SettledMedia() = %v, %v, want one list of the attachment and the native reference", media, err)
+		t.Fatalf("SettledMedia() = %v, %v, want attachment and native references", media, err)
 	}
 }
 
-// A media value Python reads as false (an empty object, empty text, false) holds nothing and lists nothing, as `value or ()` reads it. A
-// stored reference without a path, or a media value that is neither a list nor false, is a permanent store error for the held check,
-// and SettledMedia hands a reference without a path back as it is stored (upstream test_admission_media_contract.py
-// test_corrupt_media_reference_is_a_permanent_store_error)
+// Falsy media values yield empty lists, and malformed references or non-list values return ErrPermanent
+// from UnheldMedia while SettledMedia returns raw objects.
 func TestLedgerMediaFalseListsHoldNothingAndDamageIsPermanent(t *testing.T) {
 	t.Parallel()
 	_, l, epoch, session := admOpen(t)
@@ -273,38 +261,35 @@ func TestLedgerMediaFalseListsHoldNothingAndDamageIsPermanent(t *testing.T) {
 	empty.Payload = admMediaPayload(map[string]any{"attachments_v1": map[string]any{}, "native_text_v1": "", "api_turn_v1": false})
 	row := admAdmit(t, l, empty, true)
 	if candidates, held := admMediaUnheld(t, l, []*jsonx.Object{ref}, 0, false, root); candidates != admMediaPath(ref) || held != "" {
-		t.Fatalf("the empty media lists leave the candidates %q and hold %q", candidates, held)
+		t.Fatalf("empty media lists: candidates=%q retained=%q", candidates, held)
 	}
 	admSettle(t, l, admClaim(t, l, epoch, session, row.ID))
 	if media, err := l.SettledMedia(ctx); err != nil || len(media) != 1 || len(media[0]) != 0 {
-		t.Fatalf("SettledMedia() of the empty media lists = %v, %v, want one empty list", media, err)
+		t.Fatalf("SettledMedia() for empty media lists = %v, %v, want one empty list", media, err)
 	}
 	damaged := admInput(epoch, session, "damaged", "")
 	damaged.Payload = admMediaPayload(map[string]any{"attachments_v1": []any{map[string]any{"sha256": digest}}})
 	broken := admAdmit(t, l, damaged, true)
 	if _, err := l.UnheldMedia(ctx, []*jsonx.Object{ref}, 0, false, root); !errors.Is(err, fault.ErrPermanent) {
-		t.Fatalf("a stored reference without a path answered %v", err)
+		t.Fatalf("reference without path returned %v, want ErrPermanent", err)
 	}
 	if _, err := l.Cancel(ctx, epoch, broken.ID); err != nil {
 		t.Fatal(err)
 	}
 	media, err := l.SettledMedia(ctx)
 	if err != nil || len(media) != 2 || len(media[1]) != 1 || !jsonx.Equal(media[1][0], jsonx.NewObject("sha256", digest)) {
-		t.Fatalf("SettledMedia() with the cancelled damaged input = %v, %v", media, err)
+		t.Fatalf("SettledMedia() with cancelled damaged input = %v, %v", media, err)
 	}
 	listed := admInput(epoch, session, "listed", "")
 	listed.Payload = admMediaPayload(map[string]any{"native_text_v1": map[string]any{"path": admMediaPath(ref)}})
 	admAdmit(t, l, listed, true)
 	if _, err := l.UnheldMedia(ctx, []*jsonx.Object{ref}, 0, false, root); !errors.Is(err, fault.ErrPermanent) {
-		t.Fatalf("a stored media value that is an object answered %v", err)
+		t.Fatalf("object media value returned %v, want ErrPermanent", err)
 	}
 }
 
-// The first record of a path wins and keeps the reference as json.dumps writes it; a drop takes the keys it names and ignores a key no
-// candidate has. A lone surrogate in a path keys the candidate by its three-byte form and reads back as it was given, a number JSON has
-// no form for is written as Python writes it, and every kind but media reads the spill candidates (upstream
-// test_admission_media_contract.py test_retired_candidates_record_first_write_and_drop, test_runtime_admission.py
-// test_a_stored_surrogate_document_path_does_not_abort_the_prune_sweep, the candidate half)
+// Retired media candidates preserve the first write per path, escape lone surrogates, serialize NaN,
+// and segregate media candidates from spillover candidates.
 func TestLedgerMediaRetiredCandidatesKeepTheFirstRecord(t *testing.T) {
 	t.Parallel()
 	st, l, _, _ := admOpen(t)
@@ -321,20 +306,20 @@ func TestLedgerMediaRetiredCandidatesKeepTheFirstRecord(t *testing.T) {
 	key := hex.EncodeToString(sum[:])
 	candidates, err := l.RetiredCandidates(ctx, authority.CandidateMedia)
 	if err != nil || len(candidates) != 1 || candidates[0].Key != key || !jsonx.Equal(candidates[0].Value, image) {
-		t.Fatalf("RetiredCandidates() = %+v, %v, want the first record under %s", candidates, err, key)
+		t.Fatalf("RetiredCandidates() = %+v, %v, want first record under %s", candidates, err, key)
 	}
 	if got, want := fencedText(t, st, `SELECT value_json FROM retired_media WHERE key = ?`, key),
 		`{"path": "`+path+`", "sha256": "`+digest+`", "size": 1}`; got != want {
-		t.Fatalf("the candidate is stored as %s, want %s", got, want)
+		t.Fatalf("stored candidate = %s, want %s", got, want)
 	}
 	if spill, err := l.RetiredCandidates(ctx, authority.CandidateSpillover); err != nil || len(spill) != 0 {
-		t.Fatalf("RetiredCandidates() of spill files = %+v, %v", spill, err)
+		t.Fatalf("RetiredCandidates(spillover) = %+v, %v", spill, err)
 	}
 	if err := l.DropRetiredCandidates(ctx, []string{key, "absent"}); err != nil {
 		t.Fatal(err)
 	}
 	if left, err := l.RetiredCandidates(ctx, authority.CandidateMedia); err != nil || len(left) != 0 {
-		t.Fatalf("RetiredCandidates() after the drop = %+v, %v", left, err)
+		t.Fatalf("RetiredCandidates() after drop = %+v, %v", left, err)
 	}
 
 	lone := "/media/native-inputs/" + strings.Repeat("c", 64) + "/report \xed\xb3\x83.pdf"
@@ -346,31 +331,30 @@ func TestLedgerMediaRetiredCandidatesKeepTheFirstRecord(t *testing.T) {
 	key = hex.EncodeToString(sum[:])
 	raw := fencedText(t, st, `SELECT value_json FROM retired_media WHERE key = ?`, key)
 	if !utf8.ValidString(raw) || !strings.Contains(raw, "report \\"+"udcc3.pdf") || !strings.HasSuffix(raw, `"size": NaN}`) {
-		t.Fatalf("the candidate with a lone surrogate is stored as %q", raw)
+		t.Fatalf("lone-surrogate candidate stored as %q", raw)
 	}
 	candidates, err = l.RetiredCandidates(ctx, authority.CandidateMedia)
 	if err != nil || len(candidates) != 1 || candidates[0].Key != key {
-		t.Fatalf("RetiredCandidates() with the lone surrogate = %+v, %v", candidates, err)
+		t.Fatalf("RetiredCandidates() with lone surrogate = %+v, %v", candidates, err)
 	}
 	value, _ := candidates[0].Value.(*jsonx.Object)
 	size, _ := value.Value("size").(float64)
 	if value.Value("path") != lone || !math.IsNaN(size) {
-		t.Fatalf("the candidate with a lone surrogate reads back as %v", candidates[0].Value)
+		t.Fatalf("lone-surrogate candidate decoded as %v", candidates[0].Value)
 	}
 	fencedExec(t, st, `INSERT INTO retired_media (key, kind, value_json) VALUES ('spill-1.txt', 'spillover', '"spill-1.txt"')`)
 	for _, kind := range []authority.CandidateKind{authority.CandidateSpillover, "", "other"} {
 		spill, err := l.RetiredCandidates(ctx, kind)
 		if err != nil || len(spill) != 1 || spill[0].Key != "spill-1.txt" || spill[0].Value != "spill-1.txt" {
-			t.Fatalf("RetiredCandidates(%q) = %+v, %v, want the spill candidate", kind, spill, err)
+			t.Fatalf("RetiredCandidates(%q) = %+v, %v, want spill candidate", kind, spill, err)
 		}
 	}
 	if media, err := l.RetiredCandidates(ctx, authority.CandidateMedia); err != nil || len(media) != 1 || media[0].Key != key {
-		t.Fatalf("RetiredCandidates() of media beside a spill candidate = %+v, %v", media, err)
+		t.Fatalf("RetiredCandidates(media) with spill candidate = %+v, %v", media, err)
 	}
 }
 
-// The transcript scan reads text that is not UTF-8 the way Python decodes it with errors="replace": one replacement character for each
-// longest start of a character that no valid character continues
+// ledgerLossy matches Python's UTF-8 errors="replace" decoding using maximal subparts.
 func TestLedgerMediaReadsBadBytesTheWayPythonDoes(t *testing.T) {
 	t.Parallel()
 	bad := string(utf8.RuneError)

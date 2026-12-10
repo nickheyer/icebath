@@ -10,7 +10,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Marker for a working folder a snippet can't start in, none when it can
+// badFolder returns an inline-shell error marker if dir is not an existing directory.
 func badFolder(dir string) string {
 	if fsx.IsDir(dir) {
 		return ""

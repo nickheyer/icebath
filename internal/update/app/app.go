@@ -1,6 +1,4 @@
-// Package app draws the Updates page in the settings menu. The page shows the running build and how it was installed, the channel it
-// follows, the result of the last check for a newer version, every update step while the update runs, the update history and the update
-// settings
+// Package app renders the Updates settings screen and update event notifications.
 package app
 
 import (
@@ -31,15 +29,14 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen identifies the Updates screen. notices identifies a screen without a page that shows update notices in the window
+// Screen is the Updates screen ID, and notices is the background toast handler ID.
 const (
 	Screen  = "update"
 	notices = "update.notices"
 )
 
 type screens struct {
-	// local connects to the server in this process. That server relays requests from an update in another process to this window, such as
-	// a request to close once its work is done
+	// local connects to the in-process server to relay cross-process update requests to this window.
 	local *connect.Client
 }
 
@@ -73,12 +70,12 @@ func (s screens) Screens(conn *connect.Client) []tui.Screen {
 	}}
 }
 
-// The page of updates
+// page manages the Updates screen state.
 type page struct {
 	kit      *tui.Kit
 	service  updatev1connect.UpdateServiceClient
 	settings configv1connect.ConfigServiceClient
-	// profile selects the profile for the settings rows. Empty selects the profile in use
+	// profile selects the settings profile (empty uses the active profile).
 	profile string
 	hub     *cards.Hub
 	list    *cards.List
@@ -88,19 +85,19 @@ type page struct {
 	loaded  bool
 	err     error
 	rows    []row
-	// lines has the output lines from the update this page started, and updating reports whether that update is running
+	// lines stores output from an active update, and updating tracks whether it is running.
 	lines    []string
 	updating bool
 }
 
-// row is one page row: an update fact or action, a past update from the history, or a setting
+// row represents a status row, past receipt, or setting row.
 type row struct {
 	kind    string
 	receipt *updatev1.Receipt
 	setting *configv1.Setting
 }
 
-// Kinds of rows
+// Row kinds.
 const (
 	rowVersion = "version"
 	rowChannel = "channel"
@@ -118,8 +115,7 @@ func (p *page) open(words string) tea.Cmd {
 		Key:     Screen,
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		// The build is one line over the rows and the last check sits in the frame's trailer, so no row moves when the updates are
-		// read again
+		// Keep the build line in Intro and check status in Status so rows stay aligned on reload.
 		Intro:   p.intro,
 		Status:  p.checked,
 		Columns: configapp.Columns,
@@ -219,8 +215,7 @@ func (p *page) open(words string) tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-// load reads the update status and the update receipts, then runs then. A failed read raises a toast with the reason when the failure is
-// new.
+// load refreshes update status and history, displaying a toast for new errors.
 func (p *page) load(then func() tea.Cmd) tea.Cmd {
 	return tui.Async(func() func() tea.Cmd {
 		ctx := p.kit.Env.Ctx
@@ -244,12 +239,12 @@ func (p *page) load(then func() tea.Cmd) tea.Cmd {
 	})
 }
 
-// Reads the page again
+// reload refreshes status and history.
 func (p *page) reload() tea.Cmd {
 	return p.load(func() tea.Cmd { return nil })
 }
 
-// intro returns the line over the rows: the build, once the updates were read.
+// intro returns the build summary line above the list.
 func (p *page) intro() []string {
 	if p.status == nil {
 		return nil
@@ -257,7 +252,7 @@ func (p *page) intro() []string {
 	return []string{p.status.GetBuild().GetLine()}
 }
 
-// checked returns the frame's trailer: when updates were last checked, for an install without its own signing key.
+// checked returns the last update check timestamp for unkeyed installs.
 func (p *page) checked() string {
 	if p.status == nil || p.status.GetKeyed() {
 		return ""
@@ -323,12 +318,12 @@ func (p *page) cells(r row) []string {
 	return p.options.Cells(r.setting)
 }
 
-// Whether a stream ended because the server said all it had
+// isEnd reports whether err is io.EOF.
 func isEnd(err error) bool {
 	return errors.Is(err, io.EOF)
 }
 
-// An outcome in its colour
+// outcome styles an update outcome string.
 func outcome(word string, t theme.Theme) string {
 	switch word {
 	case "success", "current":
@@ -382,8 +377,7 @@ func (p *page) detail(r row) []string {
 	return p.options.Detail(r.setting)
 }
 
-// facts returns the labeled values about the version and newest rows: the build's commit and time, the program and how it was installed,
-// and the newest build's change page and check time. Other rows have none of their own.
+// facts returns metadata fields for the version and newest rows.
 func (p *page) facts(r row) []render.Fact {
 	st := p.status
 	switch r.kind {
@@ -411,7 +405,7 @@ func (p *page) facts(r row) []render.Fact {
 	return nil
 }
 
-// Why the install follows its channel, in words after its name
+// chosen formats the channel source label.
 func chosen(from string) string {
 	switch from {
 	case "record":
@@ -422,7 +416,7 @@ func chosen(from string) string {
 	return " (default)"
 }
 
-// One update kept, as the detail under its row says it
+// receiptLines formats update receipt details for the detail pane.
 func receiptLines(r *updatev1.Receipt, t theme.Theme) []string {
 	lines := []string{fmt.Sprintf("Update %s, %s.", r.GetId(), r.GetOutcome())}
 	if r.GetReason() != "" {
@@ -448,7 +442,7 @@ func receiptLines(r *updatev1.Receipt, t theme.Theme) []string {
 	return lines
 }
 
-// pickChannel lets the user pick the channel that this install follows: stable, main or a channel from the channel archive
+// pickChannel lets the user select the update channel.
 func (p *page) pickChannel() tea.Cmd {
 	p.hub.Busy("Reading the channels...")
 	return tui.Call(p.hub, func() (*updatev1.ChannelsResponse, error) {
@@ -482,7 +476,7 @@ func (p *page) pickChannel() tea.Cmd {
 	})
 }
 
-// Looks for a newer version now
+// look triggers an immediate update check.
 func (p *page) look() tea.Cmd {
 	p.hub.Busy("Looking for a newer version...")
 	return tui.Call(p.hub, func() (*updatev1.CheckResponse, error) {
@@ -496,7 +490,7 @@ func (p *page) look() tea.Cmd {
 	})
 }
 
-// plan shows what an update would do and asks before it goes ahead. When the user agrees, the update runs
+// plan loads the update plan and prompts for confirmation before applying.
 func (p *page) plan(l *cards.List, yes bool) tea.Cmd {
 	if p.updating {
 		return nil
@@ -520,8 +514,7 @@ func (p *page) plan(l *cards.List, yes bool) tea.Cmd {
 	})
 }
 
-// apply runs the update and shows each step under its row when the step arrives. When the update needs more agreement on the way, apply
-// asks the user and runs the update again with that agreement
+// apply streams update progress and prompts for confirmation if required.
 func (p *page) apply(l *cards.List, yes bool) tea.Cmd {
 	p.updating, p.lines = true, nil
 	p.list.Refresh()
@@ -572,7 +565,7 @@ func (p *page) apply(l *cards.List, yes bool) tea.Cmd {
 	})
 }
 
-// Settles what an update left part way or still owes
+// settle runs remaining post-update tasks.
 func (p *page) settle() tea.Cmd {
 	p.hub.Busy("Completing remaining update steps...")
 	return tui.Call(p.hub, func() (*updatev1.SettleResponse, error) {
@@ -582,7 +575,7 @@ func (p *page) settle() tea.Cmd {
 	})
 }
 
-// command runs words typed after /update on this page, and a toast says what they answered.
+// command executes /update subcommands from the command line.
 func (p *page) command(words string) tea.Cmd {
 	return tui.Call(p.hub, func() (*updatev1.CommandResponse, error) {
 		return p.service.Command(p.kit.Env.Ctx, &updatev1.CommandRequest{Line: words})

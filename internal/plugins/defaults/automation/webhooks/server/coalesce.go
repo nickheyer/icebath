@@ -9,18 +9,18 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Newest event of a group of events of one thing, with how many came
+// pending tracks the latest event and superseded entries for a coalesced group.
 type pending struct {
 	first time.Time
 	count int
-	// The newest event, which runs once the group is quiet
+	// Latest event, dispatched once the group settles.
 	event *arrival
-	// Entries of the events it replaced
+	// Journal entries of superseded events.
 	superseded []string
 	timer      *time.Timer
 }
 
-// Groups bursts of events of one thing, such as the pushes to one pull request, so only the newest runs once they went quiet
+// coalescer groups bursts of related events so only the newest runs after the burst settles.
 type coalescer struct {
 	mu      sync.Mutex
 	groups  map[string]*pending
@@ -31,7 +31,7 @@ func newCoalescer(settled func(event *arrival, count int, superseded []string)) 
 	return &coalescer{groups: map[string]*pending{}, settled: settled}
 }
 
-// Key of the group the event is of: the field or template filled in. false when a field of it is not in the event, so it runs at once
+// groupKey builds the coalescing key from the template or field path, returning false if any field is missing.
 func groupKey(key string, event *arrival) (string, bool) {
 	template := strings.TrimSpace(key)
 	if !strings.Contains(template, "{") {
@@ -44,7 +44,7 @@ func groupKey(key string, event *arrival) (string, bool) {
 	return event.profile + "|" + event.hook.Name + "|" + filled, true
 }
 
-// Holds the event in its group, its wait begun again. false when it has no group and runs at once
+// add queues the event in its group and resets the settle timer, returning false if the key cannot be resolved.
 func (c *coalescer) add(event *arrival) bool {
 	spec := event.hook.Coalesce
 	key, ok := groupKey(spec.Key, event)
@@ -89,8 +89,7 @@ func (c *coalescer) settle(key string, group *pending) {
 	c.settled(group.event, group.count, group.superseded)
 }
 
-// Lets go of the groups waiting of the profile, every profile's when empty, each newest event handed to dropped with the entries of those
-// it replaced: as icebath stops, or as the profile's folder moves or goes
+// stop cancels pending groups for profile (or all profiles if empty) and passes each latest event and its superseded entries to dropped.
 func (c *coalescer) stop(profile string, dropped func(event *arrival, superseded []string)) {
 	c.mu.Lock()
 	var groups []*pending
@@ -107,7 +106,7 @@ func (c *coalescer) stop(profile string, dropped func(event *arrival, superseded
 	}
 }
 
-// The prompt of the group's newest event, saying when it stands for several
+// coalescedPrompt annotates prompt with the coalesced event count when multiple events arrived.
 func coalescedPrompt(prompt string, count int) string {
 	if count <= 1 {
 		return prompt

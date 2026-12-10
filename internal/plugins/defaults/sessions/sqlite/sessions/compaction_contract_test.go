@@ -16,21 +16,21 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// messagesContractSame fails the test unless the session holds the rows it held before, each one as it was
+// messagesContractSame verifies all stored message rows remain identical to before.
 func messagesContractSame(t *testing.T, st *store, id string, before []*sessionsv1.Message, what string) {
 	t.Helper()
 	after := rowsAll(t, st, id)
 	if len(after) != len(before) {
-		t.Fatalf("%s left the rows %v, want %v", what, rowIDList(after), rowIDList(before))
+		t.Fatalf("%s left rows %v, want %v", what, rowIDList(after), rowIDList(before))
 	}
 	for i := range before {
 		if !proto.Equal(after[i], before[i]) {
-			t.Errorf("%s changed row %d from %v to %v", what, before[i].GetId(), before[i], after[i])
+			t.Errorf("%s modified row %d from %v to %v", what, before[i].GetId(), before[i], after[i])
 		}
 	}
 }
 
-// messagesContractStates returns, for each row of every visibility in id order, its text and whether it is folded or rewound
+// messagesContractStates returns formatted "text:visibility" entries for all rows in ID order.
 func messagesContractStates(t *testing.T, st *store, id string) []string {
 	t.Helper()
 	var out []string
@@ -47,8 +47,7 @@ func messagesContractStates(t *testing.T, st *store, id string) []string {
 	return out
 }
 
-// messagesContractCompact runs an in-place compaction of every active row under the summary lock of holder, empty for none, in a write of
-// its own
+// messagesContractCompact runs compactTx across all active rows under optional lock holder.
 func messagesContractCompact(t *testing.T, st *store, id, holder, text string) error {
 	t.Helper()
 	return st.write(t.Context(), func(tx *sql.Tx) error {
@@ -57,9 +56,8 @@ func messagesContractCompact(t *testing.T, st *store, id, holder, text string) e
 	})
 }
 
-// A compaction gives every message it stores the version of its row, and a batch message that names the row with that version rewrites
-// it in place, so an edit of a message a compaction stored is saved (upstream
-// test_compact_hands_out_ownership_versions_a_later_edit_rewrites_with)
+// Compact populates IDs and ownership versions on inserted messages so subsequent AppendBatch repairs match them
+// (upstream test_compact_hands_out_ownership_versions_a_later_edit_rewrites_with).
 func TestCompactHandsOutTheVersionALaterEditRewritesWith(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -70,21 +68,20 @@ func TestCompactHandsOutTheVersionALaterEditRewritesWith(t *testing.T) {
 		t.Fatal(err)
 	}
 	if partial.GetId() <= 0 || partial.GetVersion() == "" {
-		t.Fatalf("the compaction gave the message the id %d and the version %q", partial.GetId(), partial.GetVersion())
+		t.Fatalf("Compact returned id=%d version=%q", partial.GetId(), partial.GetVersion())
 	}
 	outcomes, err := st.AppendBatch(ctx, id, 0, []*sessionsv1.Message{{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: "completed answer",
 		Id: partial.GetId(), Version: partial.GetVersion()}})
 	if err != nil || len(outcomes) != 1 || outcomes[0].Disposition != sessions.BatchRepaired || outcomes[0].ID != partial.GetId() {
-		t.Fatalf("the edit answered %v, %v", outcomes, err)
+		t.Fatalf("repair AppendBatch returned %v, %v", outcomes, err)
 	}
 	if got := rowsTexts(messagesContractModel(t, st, id)); !slices.Equal(got, []string{"completed answer"}) {
-		t.Errorf("after the edit the model reads %q", got)
+		t.Errorf("model messages = %q", got)
 	}
 }
 
-// A row's time is stored exactly, also with a fraction of a second finer than a microsecond, so the copy a compaction stores of a message
-// keeps the time of the message's row, and the display shows the message once (upstream
-// test_compact_stores_the_exact_epoch_timestamp_a_replacement_row_carries)
+// Compact preserves sub-microsecond timestamps and deduplicates display rows by UID
+// (upstream test_compact_stores_the_exact_epoch_timestamp_a_replacement_row_carries).
 func TestCompactKeepsTheExactTimeOfACopy(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -103,17 +100,17 @@ func TestCompactKeepsTheExactTimeOfACopy(t *testing.T) {
 			t.Fatal(err)
 		}
 		if stored != exact {
-			t.Errorf("row %d stores the time %.7f, want %.7f", row, stored, exact)
+			t.Errorf("row %d timestamp = %.7f, want %.7f", row, stored, exact)
 		}
 	}
 	shown := shownMessages(t, st, id)
 	if len(shown) != 1 || !shown[0].GetTime().AsTime().Equal(turn.GetTime().AsTime()) {
-		t.Errorf("the display shows %v, want the turn once at %v", shown, turn.GetTime().AsTime())
+		t.Errorf("displayed messages = %v, want single row at %v", shown, turn.GetTime().AsTime())
 	}
 }
 
-// A compaction with a message the store can't store fails whole: the rows, their states and the counts stay as they were (upstream
-// test_a_compaction_with_a_row_that_cannot_be_stored_changes_nothing)
+// Compact rolls back atomically if any replacement message fails validation
+// (upstream test_a_compaction_with_a_row_that_cannot_be_stored_changes_nothing).
 func TestCompactWithAMessageThatCannotBeStoredChangesNothing(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -123,16 +120,16 @@ func TestCompactWithAMessageThatCannotBeStoredChangesNothing(t *testing.T) {
 	err := st.Compact(ctx, id, reply.GetId(), revisionOf(t, st, id), []*sessionsv1.Message{plainMessage(sessionsv1.Role_ROLE_ASSISTANT, "summary"),
 		{Role: sessionsv1.Role_ROLE_USER, Merged: -1}}, nil, nil)
 	if err == nil {
-		t.Fatal("a compaction with a message that can't be stored was stored")
+		t.Fatal("invalid compaction unexpectedly succeeded")
 	}
-	messagesContractSame(t, st, id, before, "the failed compaction")
+	messagesContractSame(t, st, id, before, "failed compaction")
 	if messages, calls := rowsCounts(t, st, id); messages != 2 || calls != 1 {
-		t.Errorf("after the failed compaction the session counts %d messages and %d tool calls, want 2 and 1", messages, calls)
+		t.Errorf("counts = %d messages and %d tool calls, want 2 and 1", messages, calls)
 	}
 }
 
-// A compaction folds the active rows: the model reads the summary alone, every row stays stored, the folded rows show before the summary,
-// and the counts are those of the summary (upstream test_compact_archives_active_rows_and_inserts_replacement)
+// Compact folds summarized rows in model view, preserves them in display view before the summary,
+// and updates session counts (upstream test_compact_archives_active_rows_and_inserts_replacement).
 func TestCompactFoldsTheActiveRows(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -145,22 +142,22 @@ func TestCompactFoldsTheActiveRows(t *testing.T) {
 	}
 	model := messagesContractModel(t, st, id)
 	if len(model) != 1 || model[0].GetRole() != sessionsv1.Role_ROLE_ASSISTANT || model[0].GetText() != "SUMMARY" {
-		t.Fatalf("the model reads %v, want the summary alone", model)
+		t.Fatalf("model messages = %v, want SUMMARY", model)
 	}
 	if got := messagesContractStates(t, st, id); !slices.Equal(got, []string{"m0:folded", "m1:folded", "m2:folded", "SUMMARY:active"}) {
-		t.Errorf("the session stores %q", got)
+		t.Errorf("row states = %q", got)
 	}
 	shown := shownMessages(t, st, id)
 	if got := rowsTexts(shown); !slices.Equal(got, []string{"m0", "m1", "m2", "SUMMARY"}) || !shown[0].GetCompacted() || shown[3].GetCompacted() {
-		t.Errorf("the display shows %q", got)
+		t.Errorf("displayed messages = %q", got)
 	}
 	if messages, calls := rowsCounts(t, st, id); messages != 1 || calls != 0 {
-		t.Errorf("the session counts %d messages and %d tool calls, want 1 and 0", messages, calls)
+		t.Errorf("counts = %d messages and %d tool calls, want 1 and 0", messages, calls)
 	}
 }
 
-// The counts after a compaction are those of the messages it stored, the tool calls of the folded rows left out (upstream
-// test_compact_totals_recomputed_from_replacement_set)
+// Session totals after Compact reflect only active replacement rows, excluding folded rows
+// (upstream test_compact_totals_recomputed_from_replacement_set).
 func TestCompactCountsTheMessagesItStored(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -172,14 +169,13 @@ func TestCompactCountsTheMessagesItStored(t *testing.T) {
 		t.Fatal(err)
 	}
 	if messages, calls := rowsCounts(t, st, id); messages != 3 || calls != 1 {
-		t.Errorf("the session counts %d messages and %d tool calls, want 3 and 1", messages, calls)
+		t.Errorf("counts = %d messages and %d tool calls, want 3 and 1", messages, calls)
 	}
 }
 
-// The rows stored after the watermark the summary read move behind the compaction as new rows, their originals leave the transcript and
-// the rows the summary read fold. By ruling 3.31a a message shows at the place where the session first stored it, so the moved messages
-// keep their place before the summary in the display, where upstream shows them after it (upstream
-// test_compact_watermark_preserves_concurrent_tail_as_fresh_rows)
+// Messages appended after the watermark are cloned after the summary in model view while their originals are marked removed;
+// display order places messages at their initial storage slot before the summary
+// (upstream test_compact_watermark_preserves_concurrent_tail_as_fresh_rows).
 func TestCompactMovesTheRowsPastTheWatermark(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -199,23 +195,22 @@ func TestCompactMovesTheRowsPastTheWatermark(t *testing.T) {
 	}
 	model := messagesContractModel(t, st, id)
 	if got := rowsTexts(model); !slices.Equal(got, []string{"SUMMARY", "tail-a", "tail-b"}) {
-		t.Fatalf("the model reads %q", got)
+		t.Fatalf("model messages = %q", got)
 	}
 	if ids := rowIDList(model); slices.Contains(ids, tailA.GetId()) || slices.Contains(ids, tailB.GetId()) {
-		t.Errorf("the model reads the original rows of the tail: %v", ids)
+		t.Errorf("model view retained original tail IDs: %v", ids)
 	}
 	if got := messagesContractStates(t, st, id); !slices.Equal(got, []string{"m0:folded", "m1:folded", "m2:folded", "tail-a:rewound",
 		"tail-b:rewound", "SUMMARY:active", "tail-a:active", "tail-b:active"}) {
-		t.Errorf("the session stores %q", got)
+		t.Errorf("row states = %q", got)
 	}
 	if got := rowsTexts(shownMessages(t, st, id)); !slices.Equal(got, []string{"m0", "m1", "m2", "tail-a", "tail-b", "SUMMARY"}) {
-		t.Errorf("the display shows %q", got)
+		t.Errorf("displayed messages = %q", got)
 	}
 }
 
-// A copy of the kept tail among the messages a compaction stores stands for its stored row, which leaves the transcript instead of
-// folding, so the message shows once: the copy, at the place of the row (ruling 3.31a; upstream
-// test_compact_carried_tail_originals_get_rewind_visibility)
+// Tail messages carried verbatim supersede their originals (marking originals removed so display shows each message once)
+// (upstream test_compact_carried_tail_originals_get_rewind_visibility).
 func TestCompactTakesTheRowOfAKeptTailOutOfView(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -231,26 +226,26 @@ func TestCompactTakesTheRowOfAKeptTailOutOfView(t *testing.T) {
 	}
 	if got := messagesContractStates(t, st, id); !slices.Equal(got, []string{"m0:folded", "m1:folded", "m2:folded", "m3:rewound",
 		"SUMMARY:active", "m3:active"}) {
-		t.Errorf("the session stores %q", got)
+		t.Errorf("row states = %q", got)
 	}
 	shown := shownMessages(t, st, id)
 	if got := rowsTexts(shown); !slices.Equal(got, []string{"m0", "m1", "m2", "m3", "SUMMARY"}) || shown[3].GetId() != kept.GetId() {
-		t.Errorf("the display shows %q with the rows %v, want m3 once as its copy %d", got, rowIDList(shown), kept.GetId())
+		t.Errorf("displayed = %q ids=%v, want m3 once at copy %d", got, rowIDList(shown), kept.GetId())
 	}
 	if messages, _ := rowsCounts(t, st, id); messages != 2 {
-		t.Errorf("the session counts %d messages, want 2", messages)
+		t.Errorf("message count = %d, want 2", messages)
 	}
 }
 
-// A watermark read from an empty transcript is 0, and every row stored after it follows the summary (upstream
-// test_watermark_captured_on_empty_transcript_preserves_everything_after)
+// A watermark of 0 on an empty transcript preserves all rows inserted afterward after the summary
+// (upstream test_watermark_captured_on_empty_transcript_preserves_everything_after).
 func TestCompactFromAnEmptyWatermarkKeepsEveryLaterRow(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	st, id := pruneOwned(t)
 	watermark, err := st.Watermark(ctx, id)
 	if err != nil || watermark != 0 {
-		t.Fatalf("the watermark of an empty transcript is %d (%v)", watermark, err)
+		t.Fatalf("empty transcript watermark = %d (%v)", watermark, err)
 	}
 	if err := st.Append(ctx, id, plainMessage(sessionsv1.Role_ROLE_USER, "appeared later")); err != nil {
 		t.Fatal(err)
@@ -260,14 +255,13 @@ func TestCompactFromAnEmptyWatermarkKeepsEveryLaterRow(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := rowsTexts(messagesContractModel(t, st, id)); !slices.Equal(got, []string{"SUMMARY", "appeared later"}) {
-		t.Errorf("the model reads %q", got)
+		t.Errorf("model messages = %q", got)
 	}
 }
 
-// A compaction under a summary lock commits only while its holder has the live lock of the session: a lock whose time ran out refuses
-// it, and the same holder commits once it takes the lock again. A lock the holder has on another session does not stand for this one,
-// and a compaction without a lock is not fenced (upstream test_compact_with_expired_lease_token_refuses_without_publishing and
-// test_compact_token_for_foreign_resource_refuses)
+// Held-lock compactions fail with ErrCompressionInProgress on expired or cross-session locks and succeed when reacquired;
+// unlocked compactions run unfenced (upstream test_compact_with_expired_lease_token_refuses_without_publishing and
+// test_compact_token_for_foreign_resource_refuses).
 func TestCompactUnderASummaryLockNeedsTheLiveLockOfTheSession(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -275,21 +269,21 @@ func TestCompactUnderASummaryLockNeedsTheLiveLockOfTheSession(t *testing.T) {
 	locks := st.Coordination()
 	before := rowsAll(t, st, id)
 	if won, err := locks.TryCompressionLock(ctx, id, "owner", time.Minute); err != nil || !won {
-		t.Fatalf("the summary lock was not taken: %v", err)
+		t.Fatalf("TryCompressionLock returned %v, %v", won, err)
 	}
 	rowsExec(t, st, `UPDATE compression_locks SET expires_at = 1 WHERE session_id = ?`, id)
 	if err := messagesContractCompact(t, st, id, "owner", "stale"); !errors.Is(err, fault.ErrCompressionInProgress) {
-		t.Fatalf("a compaction under a lock whose time ran out answered %v", err)
+		t.Fatalf("expired-lock compact returned %v", err)
 	}
-	messagesContractSame(t, st, id, before, "the compaction under a lock whose time ran out")
+	messagesContractSame(t, st, id, before, "expired-lock compact")
 	if won, err := locks.TryCompressionLock(ctx, id, "owner", time.Minute); err != nil || !won {
-		t.Fatalf("the summary lock was not taken again: %v", err)
+		t.Fatalf("reacquired TryCompressionLock returned %v, %v", won, err)
 	}
 	if err := messagesContractCompact(t, st, id, "owner", "SUMMARY"); err != nil {
-		t.Fatalf("a compaction under the lock taken again answered %v", err)
+		t.Fatalf("reacquired compact returned %v", err)
 	}
 	if got := rowsTexts(messagesContractModel(t, st, id)); !slices.Equal(got, []string{"SUMMARY"}) {
-		t.Errorf("the model reads %q", got)
+		t.Errorf("model messages = %q", got)
 	}
 
 	other := ownedTestSession(t, st)
@@ -298,17 +292,17 @@ func TestCompactUnderASummaryLockNeedsTheLiveLockOfTheSession(t *testing.T) {
 	}
 	elsewhere := ownedTestSession(t, st)
 	if won, err := locks.TryCompressionLock(ctx, elsewhere, "owner", time.Minute); err != nil || !won {
-		t.Fatalf("the summary lock of the other session was not taken: %v", err)
+		t.Fatalf("foreign TryCompressionLock returned %v, %v", won, err)
 	}
 	before = rowsAll(t, st, other)
 	if err := messagesContractCompact(t, st, other, "owner", "stale"); !errors.Is(err, fault.ErrCompressionInProgress) {
-		t.Fatalf("a compaction under the lock of another session answered %v", err)
+		t.Fatalf("foreign-lock compact returned %v", err)
 	}
-	messagesContractSame(t, st, other, before, "the compaction under the lock of another session")
+	messagesContractSame(t, st, other, before, "foreign-lock compact")
 	if err := messagesContractCompact(t, st, other, "", "SUMMARY"); err != nil {
-		t.Fatalf("a compaction without a lock answered %v", err)
+		t.Fatalf("unlocked compact returned %v", err)
 	}
 	if got := rowsTexts(messagesContractModel(t, st, other)); !slices.Equal(got, []string{"SUMMARY"}) {
-		t.Errorf("the model of the other session reads %q", got)
+		t.Errorf("other session model messages = %q", got)
 	}
 }

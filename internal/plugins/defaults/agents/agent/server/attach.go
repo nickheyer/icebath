@@ -10,16 +10,16 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// How long what was found of whether a model takes images holds, so a helper model set to see images later is followed
+// seenFor bounds how long cached model image-capability checks remain valid.
 const seenFor = time.Minute
 
-// Whether each model takes the images of a message as they are, as last found out
+// seeing caches per-model image capability checks.
 type seeing struct {
 	mu    sync.Mutex
 	known map[seeingKey]seen
 }
 
-// What whether a model takes images depends on: the model and how the settings say images reach it
+// seeingKey identifies a cached image capability lookup by provider, model, and image input mode.
 type seeingKey struct {
 	provider, model, input string
 }
@@ -29,9 +29,7 @@ type seen struct {
 	at    time.Time
 }
 
-// Whether the session's model takes the images a message attaches as they are, which the state its windows read says, so a window sends
-// the pages of a PDF as images or as their text. Found out from what this computer keeps, so the state asks no server, once a minute for
-// each model and setting of images at most
+// takesImages reports whether the session's model accepts image attachments directly, caching local metadata lookups for seenFor.
 func (a *Agent) takesImages(r *run, settings *config.Config, route provider.Route) bool {
 	key := seeingKey{provider: route.Provider, model: route.Model, input: settings.GetString(agentconfig.ImageInput)}
 	a.seeing.mu.Lock()

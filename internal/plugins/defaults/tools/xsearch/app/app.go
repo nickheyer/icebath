@@ -1,4 +1,4 @@
-// Package app shows x_search calls in a window: the query, the handles and the dates beside the call's title, and the answer with its cited posts
+// Package app renders x_search tool calls and cited posts in the UI.
 package app
 
 import (
@@ -28,7 +28,7 @@ func (views) Views() []toolsapp.View {
 	return []toolsapp.View{{Tool: xsearchtools.Name, Line: line, Result: answer}}
 }
 
-// handles returns the handles from a list or a single handle in the arguments, each with its @.
+// handles extracts @-prefixed X handles from a string or slice argument.
 func handles(value any) []string {
 	var named []string
 	switch v := value.(type) {
@@ -50,7 +50,7 @@ func handles(value any) []string {
 	return out
 }
 
-// line returns the call line: the query, the included or excluded handles, and the date range.
+// line formats the summary line for an x_search call.
 func line(call toolsapp.Call) string {
 	var args struct {
 		Query    string `json:"query"`
@@ -81,13 +81,13 @@ func line(call toolsapp.Call) string {
 	return strings.Join(parts, " · ")
 }
 
-// A post or page the answer cites
+// source represents a cited post or web page.
 type source struct {
 	URL   string `json:"url"`
 	Title string `json:"title"`
 }
 
-// The answer xAI gave and the posts it cites, each once
+// answer renders the xAI response and deduplicated source citations.
 func answer(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	var r struct {
 		Answer    string   `json:"answer"`
@@ -123,7 +123,7 @@ func answer(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 		shown.Head = render.Dim(strs.Count(len(cited), "source"), look)
 	}
 	if r.Degraded {
-		shown.Rows = toolsapp.Notes(look, "No posts were cited, so the filters may have matched nothing.")
+		shown.Rows = toolsapp.Notes(look, "No posts were cited; the filters may have matched no results.")
 	}
 	shown.Rows = append(shown.Rows, toolsapp.Text(r.Answer)...)
 	var sources []string

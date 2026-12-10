@@ -17,25 +17,25 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// One window of a provider's rate limits, such as its requests or its input tokens
+// Bucket describes a single provider rate-limit window (such as requests or input tokens).
 type Bucket struct {
-	// What the window counts, as a user reads it
+	// Name is the display label for the metered resource.
 	Name      string
 	Limit     int
 	Remaining int
-	// Seconds until the window resets, as the provider said when it answered; 0 when it said nothing of it
+	// Reset is the number of seconds until the window resets when captured, or 0 if unknown.
 	Reset    float64
 	Captured time.Time
-	// The window is told only as a share used, as a percent of 100, with no count of requests or tokens
+	// Share indicates the window reports only percentage used without token/request counts.
 	Share bool
 }
 
-// What the window has used, never below zero
+// Used returns the consumed count, clamped to at least zero.
 func (b Bucket) Used() int {
 	return max(b.Limit-b.Remaining, 0)
 }
 
-// Share of the window used, in percent, 0 without a limit
+// Percent returns the percentage used, or 0 when Limit is non-positive.
 func (b Bucket) Percent() float64 {
 	if b.Limit <= 0 {
 		return 0
@@ -43,32 +43,22 @@ func (b Bucket) Percent() float64 {
 	return float64(b.Used()) / float64(b.Limit) * 100
 }
 
-// Seconds left until the window resets, counted from when it was captured
+// Left returns the remaining seconds until reset relative to now.
 func (b Bucket) Left(now time.Time) float64 {
 	return max(b.Reset-now.Sub(b.Captured).Seconds(), 0)
 }
 
-// Rate limits a provider's answer stated in its headers, whichever vendor's they are
+// RateLimits holds parsed rate-limit buckets from a provider response.
 type RateLimits struct {
-	// Windows the answer stated, in the order they are shown
+	// Buckets lists rate-limit windows in display order.
 	Buckets  []Bucket
 	Captured time.Time
-	// Provider that answered, by its name in the profile
+	// Provider is the profile provider key.
 	Provider string
 }
 
-// Windows of rate limits vendors state in the headers of their answers, each by what it counts and the names of its limit, remaining and
-// reset headers, as each vendor's documentation names them (fetched Dec 1, 2026):
-//   - OpenAI, and Azure OpenAI the same way: x-ratelimit-limit-requests, x-ratelimit-reset-tokens "6m0s", x-ratelimit-limit-project-tokens
-//     (developers.openai.com/api/docs/guides/rate-limits). Azure's resets are counts of seconds, "10" and "300"
-//     (learn.microsoft.com/azure/foundry/openai/how-to/quota). The hour windows of OpenAI compatible servers beside them
-//   - Anthropic: anthropic-ratelimit-requests, -tokens, -input-tokens and -output-tokens, the Priority Tier's anthropic-priority-input-tokens
-//     and -output-tokens, each reset "provided in RFC 3339 format" (platform.claude.com/docs/en/api/rate-limits), and fast mode's
-//     anthropic-fast-input-tokens and -output-tokens (platform.claude.com/docs/en/build-with-claude/fast-mode)
-//   - OpenRouter: X-RateLimit-Limit, -Remaining and -Reset on the error of a limit hit, the reset "in milliseconds since the Unix epoch"
-//     (openrouter.ai/docs/api-reference/limits)
-//
-// xAI, Fireworks and Gemini document no such headers
+// windows maps standard vendor rate-limit response header sets (OpenAI/Azure, Anthropic, OpenRouter).
+// xAI, Fireworks, and Gemini do not publish rate-limit headers.
 var windows = []struct{ name, limit, remaining, reset string }{
 	{"Requests", "x-ratelimit-limit-requests", "x-ratelimit-remaining-requests", "x-ratelimit-reset-requests"},
 	{"Requests an hour", "x-ratelimit-limit-requests-1h", "x-ratelimit-remaining-requests-1h", "x-ratelimit-reset-requests-1h"},
@@ -90,23 +80,20 @@ var windows = []struct{ name, limit, remaining, reset string }{
 	{"Requests", "x-ratelimit-limit", "x-ratelimit-remaining", "x-ratelimit-reset"},
 }
 
-// Headers that ask for a wait before the next try: retry-after-ms in milliseconds, as Azure OpenAI sends it on a refusal, and Retry-After in
-// seconds or as a date
+// Retry wait headers: retry-after-ms (Azure milliseconds) and Retry-After (seconds or HTTP date).
 const (
 	retryAfterMS = "retry-after-ms"
 	retryAfter   = "Retry-After"
 )
 
-// Time until the reset a vendor wrote, in any of the forms vendors write it: an RFC 3339 time (Anthropic), a duration such as 6m0s or 20ms
-// (OpenAI), milliseconds or seconds since the epoch (OpenRouter's milliseconds), a count of seconds (Azure), or an HTTP date. Never below
-// zero. False for an empty value or one of no such form
+// ResetIn parses a vendor rate-limit reset value (RFC 3339, Go duration, epoch seconds/ms, seconds float, or HTTP date) relative to now.
 func ResetIn(value string, now time.Time) (time.Duration, bool) {
 	value = strings.TrimSpace(value)
 	if value == "" {
 		return 0, false
 	}
 	if n, err := strconv.ParseFloat(value, 64); err == nil && !math.IsNaN(n) && !math.IsInf(n, 0) {
-		// A count past a billion seconds, some thirty years, is a moment rather than a wait: milliseconds since the epoch past a trillion
+		// Values >= 1e9 (~30 years) represent Unix timestamps (milliseconds when >= 1e12).
 		if n >= 1e9 {
 			at, ok := epoch(n, n >= 1e12)
 			if !ok {
@@ -128,9 +115,8 @@ func ResetIn(value string, now time.Time) (time.Duration, bool) {
 	return 0, false
 }
 
-// Wait an answer asks for before the next try, as its vendor writes it: retry-after-ms, then Retry-After, then the X-RateLimit-Reset
-// OpenRouter puts on the error of a limit hit. false when it asks for none. The windows an answer states every time are not read here, as
-// they say nothing of whether waiting helps: Anthropic's refusal at the spend cap states them and lifts only next month
+// Wait returns the explicit retry delay requested by response headers (retry-after-ms, Retry-After, or x-ratelimit-reset), ignoring
+// informational window headers.
 func Wait(header http.Header, now time.Time) (time.Duration, bool) {
 	if ms, err := strconv.ParseFloat(strings.TrimSpace(header.Get(retryAfterMS)), 64); err == nil && ms >= 0 && ms*float64(time.Millisecond) < math.MaxInt64 {
 		return time.Duration(ms * float64(time.Millisecond)), true
@@ -141,9 +127,8 @@ func Wait(header http.Header, now time.Time) (time.Duration, bool) {
 	return ResetIn(header.Get("x-ratelimit-reset"), now)
 }
 
-// Refill returns the wait until the answer's rate limit windows let a request through again: the latest reset among the spent windows,
-// otherwise the earliest reset among all the stated windows. A window whose reset is not ahead counts for neither, so the next window
-// stated decides. It returns false when the answer does not state a reset ahead for any window.
+// Refill returns the duration until rate-limit windows reopen: the latest reset among exhausted windows, or the earliest positive reset across
+// all reported windows.
 func Refill(header http.Header, now time.Time) (time.Duration, bool) {
 	var spent, earliest time.Duration
 	anySpent, anyReset := false, false
@@ -167,8 +152,7 @@ func Refill(header http.Header, now time.Time) (time.Duration, bool) {
 	return earliest, anyReset
 }
 
-// Wait before the next try of a refused request, as its headers say: the wait it asks for, otherwise the refill of the windows it states; 0
-// when they say nothing
+// RetryWait returns the retry delay from Wait, falling back to Refill or 0.
 func RetryWait(header http.Header, now time.Time) time.Duration {
 	if wait, ok := Wait(header, now); ok {
 		return wait
@@ -177,24 +161,23 @@ func RetryWait(header http.Header, now time.Time) time.Duration {
 	return wait
 }
 
-// Anthropic's account-wide window state: the status header and the resets of the 5-hour and 7-day windows, each an instant
+// Anthropic unified rate-limit header names.
 const (
 	unifiedStatus = "anthropic-ratelimit-unified-status"
 	unified5h     = "anthropic-ratelimit-unified-5h-reset"
 	unified7d     = "anthropic-ratelimit-unified-7d-reset"
 )
 
-// Unified is Anthropic's account-wide window state an answer states in its anthropic-ratelimit-unified headers
+// Unified holds Anthropic's account-wide unified rate-limit header state.
 type Unified struct {
-	// Open reports the status allowed: the account's windows let requests through, so a refusal is a passing throttle
+	// Open reports status "allowed", indicating a transient throttle rather than an exhausted account.
 	Open bool
-	// Blocked reports the status blocked or rejected. Reset is the wait until the earliest 5h or 7d reset still ahead, 0 when none is
+	// Blocked reports status "blocked" or "rejected"; Reset is the shortest remaining wait among 5h/7d resets.
 	Blocked bool
 	Reset   time.Duration
 }
 
-// UnifiedOf reads the account-wide window state of an answer's headers. The resets are read only for a blocked account, as the resets of
-// open windows bind nothing, and only as instants, never as waits
+// UnifiedOf parses Anthropic unified rate-limit headers relative to now. Resets are read only when blocked or rejected.
 func UnifiedOf(header http.Header, now time.Time) Unified {
 	var state Unified
 	switch strings.ToLower(strings.TrimSpace(header.Get(unifiedStatus))) {
@@ -212,9 +195,7 @@ func UnifiedOf(header http.Header, now time.Time) Unified {
 	return state
 }
 
-// Instant reads a moment a vendor writes: epoch seconds, epoch milliseconds past 1e12 or an ISO 8601 time, never a wait. A number comes
-// first, so digits alone are never read as a date, and a number at or below zero is no moment. An ISO time that names no zone is local
-// time
+// Instant parses an epoch timestamp (seconds, or milliseconds above 1e12) or ISO 8601 timestamp (defaulting to local time).
 func Instant(value string) (time.Time, bool) {
 	value = strings.TrimSpace(value)
 	if value == "" {
@@ -226,8 +207,7 @@ func Instant(value string) (time.Time, bool) {
 	return clock.ISO(value, time.Local)
 }
 
-// Moment of a number a vendor writes as an instant: epoch milliseconds past 1e12, otherwise epoch seconds. false for a number at or below
-// zero
+// epochOf converts a positive Unix timestamp (milliseconds when > 1e12, otherwise seconds) to time.Time.
 func epochOf(n float64) (time.Time, bool) {
 	if !(n > 0) {
 		return time.Time{}, false
@@ -235,14 +215,13 @@ func epochOf(n float64) (time.Time, bool) {
 	return epoch(n, n > 1e12)
 }
 
-// Bounds of the epoch seconds of a moment, the first and the last second of the years 1 to 9999
+// Valid Unix epoch second bounds for years 0001 through 9999.
 const (
 	firstSecond = -62135596800
 	lastSecond  = 253402300799
 )
 
-// Moment a count since the Unix epoch names, in milliseconds when ms and otherwise in seconds, in UTC. false for a count that is no number
-// or names a moment outside the years 1 to 9999
+// epoch converts a Unix timestamp in seconds or milliseconds to UTC time.Time within years 1..9999.
 func epoch(n float64, ms bool) (time.Time, bool) {
 	seconds := n
 	if ms {
@@ -258,9 +237,7 @@ func epoch(n float64, ms bool) (time.Time, bool) {
 	return time.Unix(int64(whole), int64(math.Round(part*float64(time.Second)))).UTC(), true
 }
 
-// MetadataReset reads the x-ratelimit-reset an aggregator copied into error.metadata.headers of a body, any case: the wait until that
-// instant, 0 when it passed. A body that is the error object itself is read the same way. false when the body holds no such header or
-// its value is no instant
+// MetadataReset extracts an x-ratelimit-reset timestamp from error.metadata.headers in a JSON error body.
 func MetadataReset(body map[string]any, now time.Time) (time.Duration, bool) {
 	payload := body
 	if inner, ok := body["error"].(map[string]any); ok {
@@ -268,7 +245,7 @@ func MetadataReset(body map[string]any, now time.Time) (time.Duration, bool) {
 	}
 	metadata, _ := payload["metadata"].(map[string]any)
 	headers, _ := metadata["headers"].(map[string]any)
-	// The first name that matches decides, in a fixed order where two differ only in case
+	// Iterate in sorted order for determinism if keys differ only by case.
 	for _, name := range slices.Sorted(maps.Keys(headers)) {
 		if strings.ToLower(name) != "x-ratelimit-reset" {
 			continue
@@ -282,7 +259,7 @@ func MetadataReset(body map[string]any, now time.Time) (time.Duration, bool) {
 	return 0, false
 }
 
-// Moment a JSON value names as an instant: a number as epoch seconds or milliseconds, a text as Instant reads it
+// instantValue parses a JSON number or string as a timestamp.
 func instantValue(value any) (time.Time, bool) {
 	switch v := value.(type) {
 	case string:
@@ -301,7 +278,7 @@ func instantValue(value any) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-// Whether a header of a provider's answer is one vendors state their rate limits or a wait in, which a client of the answer may read
+// LimitHeader reports whether name is a recognized rate-limit or retry-after HTTP header.
 func LimitHeader(name string) bool {
 	name = strings.ToLower(strings.TrimSpace(name))
 	if name == retryAfterMS || name == strings.ToLower(retryAfter) || strings.HasPrefix(name, "x-ratelimit-") ||
@@ -316,7 +293,7 @@ func LimitHeader(name string) bool {
 	return false
 }
 
-// Rate limits of an answer's headers, every vendor's windows read the one way, nil when it states none
+// ParseRateLimits parses vendor rate-limit headers into RateLimits, or returns nil if none are present.
 func ParseRateLimits(header http.Header, provider string, now time.Time) *RateLimits {
 	limits := &RateLimits{Captured: now, Provider: provider}
 	for _, window := range windows {
@@ -336,14 +313,13 @@ func ParseRateLimits(header http.Header, provider string, now time.Time) *RateLi
 	return limits
 }
 
-// Whole number a header writes, 0 for none
+// count parses an integer header value, returning 0 if invalid.
 func count(value string) int {
 	n, _ := strconv.ParseFloat(strings.TrimSpace(value), 64)
 	return int(n)
 }
 
-// Lines of the windows that have a limit under a title saying whose they are and how old: how much each has used and when it resets,
-// then a warning for each nearly spent. None before any answer stated limits
+// Lines formats active rate-limit windows and high-usage warnings for display relative to now.
 func (l *RateLimits) Lines(now time.Time) []string {
 	if l == nil || l.Captured.IsZero() {
 		return nil
@@ -353,15 +329,14 @@ func (l *RateLimits) Lines(now time.Time) []string {
 		if b.Limit <= 0 {
 			continue
 		}
-		// A window whose reset passed since the answer was read is spent no more. A window whose reset the provider did not state says
-		// nothing of it
+		// Skip reset warnings for windows with an elapsed reset time.
 		left := b.Left(now)
 		resets := ""
 		switch {
 		case left > 0:
 			resets = "resets in " + strs.About(time.Duration(left*float64(time.Second)))
 		case b.Reset > 0:
-			resets = "has reset since"
+			resets = "already reset"
 		}
 		row := fmt.Sprintf("%s: %.0f%% used, %s of %s, %s left", b.Name, b.Percent(), strs.Thousands(b.Used()), strs.Thousands(b.Limit),
 			strs.Thousands(b.Remaining))
@@ -388,5 +363,5 @@ func (l *RateLimits) Lines(now time.Time) []string {
 		freshness = strs.About(age) + " ago"
 	}
 	name := cmp.Or(l.Provider, "the provider")
-	return append(append([]string{fmt.Sprintf("**Rate limits for %s**, read %s", name, freshness)}, rows...), warnings...)
+	return append(append([]string{fmt.Sprintf("**Rate limits for %s**, checked %s", name, freshness)}, rows...), warnings...)
 }

@@ -7,15 +7,15 @@ import (
 	"testing"
 )
 
-// An opaque value of a credential, with no vendor prefix
+// Synthetic credential without a vendor prefix.
 const assignValue = "q7Zr4Lm9Xc2Vb5Nw8Kd3Hf6J"
 
-// The text masked at a forcing boundary and as a forced read of a file that holds secrets, which masks with the mark that keeps nothing
+// assignModes returns text redacted under both forced boundary mode and forced secret-file read mode.
 func assignModes(text string) []string {
 	return []string{Shapes(text, Mode{Force: true}), Shapes(text, Mode{Force: true, Read: true, Secret: true})}
 }
 
-// Fails the test unless both modes keep the text as it is
+// assignKept asserts that both assignment redaction modes leave text unchanged.
 func assignKept(t *testing.T, text string) {
 	t.Helper()
 	for i, out := range assignModes(text) {
@@ -25,8 +25,8 @@ func assignKept(t *testing.T, text string) {
 	}
 }
 
-// A quoted YAML scalar under a secret key is masked inside its quotes, a line number gutter before the key too, while an empty value, a
-// docs sample, a reference and prose keep
+// Quoted YAML scalars under secret keys are masked inside quotes (including with line gutters),
+// while empty values, placeholders, env references, and prose remain intact.
 func TestAssignQuotedYAMLScalars(t *testing.T) {
 	for _, text := range []string{`api_key: "` + assignValue + `"`, "api_key: '" + assignValue + "'", `  5|  secret: "` + assignValue + `"`} {
 		for _, out := range assignModes(text) {
@@ -42,7 +42,7 @@ func TestAssignQuotedYAMLScalars(t *testing.T) {
 	}
 }
 
-// A key that glues the password word onto a word before it, dbpassword or rootpasswd, is a credential key, and passwordless is not
+// Suffix-compound password keys (dbpassword, rootpasswd) are masked, while passwordless is not.
 func TestAssignConcatenatedPasswordKeys(t *testing.T) {
 	for _, c := range [][2]string{{"dbpassword: hunter2xyz", "hunter2xyz"}, {"rootpasswd: s3cr3tzz", "s3cr3tzz"},
 		{"app.dbpassword=hunter2xyz", "hunter2xyz"}} {
@@ -54,8 +54,8 @@ func TestAssignConcatenatedPasswordKeys(t *testing.T) {
 	assignKept(t, "passwordless=true")
 }
 
-// A JSON key outside the closed list that holds a secret word and ends in a credential word is masked, escaped inside a JSON string too,
-// while metadata about a credential, a sample and prose words keep
+// Affixed JSON keys containing a secret keyword and ending in a credential word are masked (including escaped JSON),
+// while metadata fields, placeholders, and unrelated prose words are preserved.
 func TestAssignAffixedJSONKeys(t *testing.T) {
 	for _, key := range []string{"API_TOKEN", "DB_PASSWORD", "client_secret", "my_api_key_value"} {
 		for _, out := range assignModes(`{"` + key + `": "` + assignValue + `"}`) {
@@ -76,8 +76,7 @@ func TestAssignAffixedJSONKeys(t *testing.T) {
 	}
 }
 
-// A boolean or null literal under a secret named key is configuration, kept at a forcing boundary, while an opaque value under the same
-// key is masked
+// Boolean or null literals under secret-named keys are treated as config and preserved, while opaque values are masked.
 func TestAssignConfigLiteralsStay(t *testing.T) {
 	for _, text := range []string{"redact_secrets: true", "  redact_secrets: false", "api_key: null", "REDACT_SECRETS=False", `"token": "none"`} {
 		if got := Shapes(text, Mode{Force: true}); got != text {
@@ -88,8 +87,8 @@ func TestAssignConfigLiteralsStay(t *testing.T) {
 	shapeLeaks(t, Shapes("redact_secrets: "+value, Mode{Force: true}), value)
 }
 
-// A bare number under a credential key is quoted and masked in JSON, in JSON carried as an escaped string and in a Python repr, at the
-// depth of escapes of its key, while counts and limits keep; a long run of backslashes is read once
+// Bare numeric credentials are quoted and masked in JSON, escaped JSON strings, and Python reprs at matching escape depth,
+// while counts and limits stay intact and long backslash runs scan in linear time.
 func TestAssignNumericFields(t *testing.T) {
 	const secret = "918273645546372819"
 	fields := `{"api_key": ` + secret + `, "DB_PASSWORD": 123456, "max_tokens": 4096, "token_count": 7}`
@@ -104,12 +103,12 @@ func TestAssignNumericFields(t *testing.T) {
 		out := Shapes(text, Mode{Force: true})
 		shapeLeaks(t, out, secret, "123456")
 		if !kept.MatchString(out) || !count.MatchString(out) {
-			t.Errorf("a count or limit of %q changed: %q", text, out)
+			t.Errorf("count or limit in %q was modified: %q", text, out)
 		}
 	}
 	var decoded map[string]any
 	if err := json.Unmarshal([]byte(Shapes(fields, Mode{Force: true})), &decoded); err != nil || decoded["max_tokens"] != 4096.0 {
-		t.Errorf("masked JSON fields no longer parse: %v %v", decoded, err)
+		t.Errorf("masked JSON fields failed to parse: %v %v", decoded, err)
 	}
 	for _, text := range []string{`\\\"api_key\": ` + secret, `x\\"api_key\": ` + secret, `{\"api_key\": ` + secret + `}`} {
 		out := Shapes(text, Mode{Force: true})
@@ -118,6 +117,6 @@ func TestAssignNumericFields(t *testing.T) {
 		}
 	}
 	if long := strings.Repeat(`\`, 1_000_000) + ":"; Shapes(long, Mode{Force: true}) != long {
-		t.Errorf("a long run of backslashes changed")
+		t.Errorf("long backslash run was modified")
 	}
 }

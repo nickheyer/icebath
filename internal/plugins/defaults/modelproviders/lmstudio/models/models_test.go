@@ -9,7 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// LM Studio's listing gives the loaded window and the largest one, abilities, details and reasoning options of each model.
+// TestReadLMStudioListing verifies context lengths, extra metadata, and reasoning parsing from /api/v1/models.
 func TestReadLMStudioListing(t *testing.T) {
 	var reply struct {
 		Models []any `json:"models"`

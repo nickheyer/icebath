@@ -1,6 +1,4 @@
-// Package update is icebath updating itself: the look for a newer version of the channel an install follows, the update that puts it in
-// place by a release or by the source checkout the program was built in, the other icebath processes of the install handed over to it,
-// the records each update leaves, and what the new program owes at its first start
+// Package update manages self-updates, update checks, process handovers, recovery, and post-update tasks.
 package update
 
 import (
@@ -16,58 +14,57 @@ import (
 	updatesconfig "github.com/nickheyer/icebath/v2/internal/update/config"
 )
 
-// What befalls the updates of an install, as the windows follow it
+// Event reports an update lifecycle or progress event.
 type Event struct {
 	Kind string
-	// What happened, in a sentence or two a user reads
+	// User-facing summary of the event.
 	Text string
-	// Version it concerns, such as the one found or installed
+	// Related release or build version.
 	Version string
-	// Update it is of, empty for none
+	// Related update ID, if any.
 	Update string
-	// Deadline it speaks of, such as when a terminal closes, zero for none
+	// Optional deadline, such as process exit timeout.
 	Until time.Time
 	At    time.Time
 }
 
-// Kinds of events
+// Update event kinds.
 const (
-	// A newer version of the channel was found
+	// Newer version found.
 	Offered = "offered"
-	// An update began in this process
+	// Update started in this process.
 	Started = "started"
-	// A step of the update going on in this process
+	// Update step completed.
 	Stepped = "step"
-	// The new program is in place
+	// New binary placed on disk.
 	Changed = "changed"
-	// The update is over
+	// Update finished.
 	Done = "done"
-	// The update failed, nothing changed or only what it says
+	// Update failed.
 	Failed = "failed"
-	// An update of another process told this process something: to wait, to end, or what it put in place
+	// Notice received from another process update.
 	Heard = "heard"
-	// The new program ran for the first time and settled what the update owed
+	// Post-update tasks completed on first startup.
 	Completed = "completed"
 )
 
-// tick is how soon a look or a settling that was due but held back is tried again
+// tick is the retry delay for due checks or post-update tasks that were held.
 const tick = 10 * time.Minute
 
-// The updates of the install this process runs: the look for new versions, one update at a time, their records and what they owe
+// Updater coordinates background update checks, self-updates, recovery, and post-update tasks.
 type Updater struct {
 	config   *config.Config
 	packages *packages.Packages
 	backups  *backup.Backup
 
 	mu sync.Mutex
-	// This process among the icebath processes of this user, nil before Attend
+	// Current process registration, nil before Attend.
 	here *install.Presence
-	// The update this process runs now, nil when none does
+	// Active update in this process, nil when idle.
 	current *run
-	// Streams that follow what befalls the updates, each closed when its follower leaves
+	// Active event subscribers, closed when canceled.
 	followers map[chan Event]struct{}
-	// sudo runs a program with sudo, asking the user at a window for the sudo password when sudo requires a password. It is nil before
-	// Sudoing, and sudo then runs without asking for a password
+	// sudo runs privileged commands (such as restarting system services), prompting when required.
 	sudo func(ctx context.Context, cfg *config.Config, argv []string) ([]string, string, error)
 
 	ctx    context.Context
@@ -82,15 +79,12 @@ func New(cfg *config.Config, pk *packages.Packages, bk *backup.Backup) *Updater 
 	return u
 }
 
-// Sudoing gives the updater the function that runs a program with sudo, such as restarting a server run by the system's service manager,
-// asking the user at a window for the sudo password when sudo requires a password
+// Sudoing configures the helper used to run privileged commands with sudo.
 func (u *Updater) Sudoing(sudo func(ctx context.Context, cfg *config.Config, argv []string) ([]string, string, error)) {
 	u.sudo = sudo
 }
 
-// Knows this process among the icebath processes of this user, and starts the work of the updates of its install: what an earlier update
-// left part way or still owes, or what a program put in place without one owes, then the look for a newer version every little while, and
-// what other updates tell this process passed on to its windows
+// Attend registers process presence and starts background recovery, post-update tasks, update checks, and event relaying.
 func (u *Updater) Attend(here *install.Presence) {
 	u.mu.Lock()
 	u.here = here
@@ -109,38 +103,36 @@ func (u *Updater) Attend(here *install.Presence) {
 	}()
 }
 
-// Stops the work of the updates, waiting for it. An update going on in this process ends with what it was doing undone where it can be
+// Close stops background update tasks and waits for completion.
 func (u *Updater) Close() error {
 	u.cancel()
 	u.group.Wait()
 	return nil
 }
 
-// This process in the record of the icebath processes, nil before Attend
+// presence returns the registered process presence, or nil before Attend.
 func (u *Updater) presence() *install.Presence {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	return u.here
 }
 
-// Folder of the records of updates in the settings folder: receipts, the update log and the completion each install owes
+// records returns the update records directory inside the settings directory.
 func (u *Updater) records() string {
 	return filepath.Join(u.config.Dir(), "updates")
 }
 
-// Folder this install's updates share with every other process of the install, whatever its settings folder: the lock, the swap journal,
-// the last look for a newer version
+// shared returns the cache directory shared across all processes of installation id.
 func shared(id string) string {
 	return filepath.Join(install.Cache(), "installs", id)
 }
 
-// Folder the updates of this process's install share with its other processes
+// Shared returns the shared cache directory for this installation.
 func Shared() string {
 	return shared(install.ID())
 }
 
-// looking looks for a newer version and settles what an earlier update owes, each when due, until the context ends. It sleeps until the
-// next of them is due, and a settings change wakes it.
+// looking runs periodic update checks and post-update tasks until ctx is canceled.
 func (u *Updater) looking(ctx context.Context) {
 	changed := make(chan struct{}, 1)
 	stop := u.config.Follow(func() {
@@ -173,7 +165,7 @@ func (u *Updater) looking(ctx context.Context) {
 	}
 }
 
-// due returns when the next look or settling is due, zero while neither is. One due but held back waits tick.
+// due returns when the next check or post-update retry is scheduled.
 func (u *Updater) due() time.Time {
 	now := time.Now()
 	var next time.Time
@@ -196,7 +188,7 @@ func (u *Updater) due() time.Time {
 		}
 		soon(at)
 	}
-	// Only the program the update put in place settles what it owes
+	// Only the updated binary runs its pending post-update tasks.
 	if o, ok := u.owing(install.ID()); ok && o.Tries < triesMost {
 		if b := install.Running(); b.Version == o.To.Version && b.Commit == o.To.Commit {
 			at := now
@@ -209,7 +201,7 @@ func (u *Updater) due() time.Time {
 	return next
 }
 
-// Passes what other updates told this process on to its windows, until the context ends
+// relay forwards notices from other installation processes to event subscribers.
 func (u *Updater) relay(ctx context.Context, here *install.Presence) {
 	_, changed := here.Heard()
 	for {
@@ -224,7 +216,7 @@ func (u *Updater) relay(ctx context.Context, here *install.Presence) {
 	}
 }
 
-// Tells every follower of the updates what happened, dropping it for one that keeps none of the last ones read
+// emit sends an event to all subscribers, dropping messages for slow readers.
 func (u *Updater) emit(event Event) {
 	if event.At.IsZero() {
 		event.At = time.Now()
@@ -239,7 +231,7 @@ func (u *Updater) emit(event Event) {
 	}
 }
 
-// Follows what befalls the updates until the context ends, when the channel closes
+// Follow returns a channel of update events until ctx is canceled.
 func (u *Updater) Follow(ctx context.Context) <-chan Event {
 	events := make(chan Event, 64)
 	u.mu.Lock()
@@ -254,7 +246,7 @@ func (u *Updater) Follow(ctx context.Context) <-chan Event {
 	return events
 }
 
-// What was told this process last by an update of another, as an event. false when nothing was
+// Told returns the latest notice from another process update as an event.
 func (u *Updater) Told() (Event, bool) {
 	here := u.presence()
 	if here == nil {

@@ -25,7 +25,7 @@ func Register(cfg *config.Config) {
 			{Key: ScopeTimeout, Title: "Recording timeout", About: "Maximum time to record a step before continuing without it.",
 				Default: 10 * time.Second, Min: config.Bound(time.Second), Advanced: true},
 			{Key: PluginTimeout, Title: "Plugin timeout",
-				About:   "Maximum time for plugins to handle a tool call or model request before it proceeds without them.",
+				About:   "Maximum wait for plugins on a tool call or model request before proceeding.",
 				Default: 2 * time.Minute, Min: config.Bound(time.Second), Advanced: true},
 			{Key: RotateOnCompaction, Title: "Compaction segments",
 				About: "Start a new session segment after compaction.", Default: false, Advanced: true},

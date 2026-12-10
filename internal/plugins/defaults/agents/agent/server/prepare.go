@@ -19,65 +19,59 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools"
 )
 
-// Why the reply is stopped when asking the approvals of a run ahead took longer than one call may, and when a call of a run whose approvals
-// were asked ahead ran out of time, so no call approved after it starts while it may still run
+// Stop reasons when pre-approval preparation or a prepared batch times out.
 const (
 	stopPreparation  = "approval_batch_preparation_timeout"
 	stopBatchTimeout = "approval_batch_timeout"
 )
 
-// Why a prompt of a run asked ahead that nobody answered yet is taken back, which what waited on it is told
+// Cancellation causes for pending pre-approval prompts.
 var (
-	errBatchEnded         = errors.New("the call it was asked for did not run with it")
-	errBatchFailed        = errors.New("an earlier call of the reply failed, so the call is asked about again as it runs")
-	errPreparationTimeout = errors.New("asking the approvals of the reply's calls ahead took too long, so none of them were started")
-	errBatchTimeout       = errors.New("a call of the reply ran out of time, so the calls after it were not started")
-	errArgumentsChanged   = errors.New("the call's arguments changed after its approval was asked, so it is asked about again as it runs")
+	errBatchEnded         = errors.New("the call did not run with this batch")
+	errBatchFailed        = errors.New("an earlier call in the reply failed; re-prompting at execution time")
+	errPreparationTimeout = errors.New("pre-approval preparation timed out before calls started")
+	errBatchTimeout       = errors.New("a call in the batch timed out; remaining calls were skipped")
+	errArgumentsChanged   = errors.New("call arguments changed after pre-approval; re-prompting at execution time")
 )
 
-// The advance approval pass over a run of adjacent calls of one reply whose tools decide their approval before they run (upstream
-// terminal_approval_batch.py). Every approval of the run is asked ahead, one call after another as soon as the one before has its prompt out
-// or its decision made, so the user sees the prompts together, while the calls still run one after another. A call takes its own decision
-// as it runs, only while no result of the run before it failed or never ran and only for the arguments the decision was made on, and its
-// tool checks the decision again against what really runs. Nothing runs and nothing is acquired while the approvals are asked
+// preparing runs advance approval checks across sequential preparable tool calls so prompts appear together while calls execute sequentially.
 type preparing struct {
 	x *executor
-	// Every call of the run, and the preparations of those asked about ahead, in their order
+	// All calls in the batch and the subset with pre-approval preparations.
 	run   []*pending
 	calls []*preparation
-	// The time the preparations spent waiting on the user, which the limit of each start leaves out
+	// Time spent waiting on user prompts, excluded from per-call preparation timeouts.
 	waits *waiting
 	mu    sync.Mutex
-	// Stops telling the pass of the session's prompts, nil once it was stopped
+	// Unsubscribes from approval prompt updates when done.
 	unobserve func()
-	// The preparation being started, whose prompt the next new prompt of the session is, and every prompt seen so far
+	// Active preparation awaiting its initial prompt and all seen prompt IDs.
 	current *preparation
 	seen    map[string]bool
-	// A result of the run that failed or of a call that never ran was committed, so no later call takes a decision made ahead
+	// True once a prior call failed or was skipped, invalidating later pre-approvals.
 	failed bool
 }
 
-// One call's approval asked ahead
+// preparation tracks advance approval state for a single tool call.
 type preparation struct {
 	batch *preparing
-	// The call its tool decides on: the call of the run, or for a tool_call of one tool the call of that tool
+	// Target tool call (peeled from single-call wrappers).
 	p *pending
-	// The arguments the decision is made on, as the model wrote them
+	// Raw JSON arguments used for pre-approval.
 	raw string
-	// Closed once the call's prompt is out or its decision made, and once its decision is made
+	// ready closes once the prompt is published or decided, and done closes once decided.
 	ready   chan struct{}
 	readied sync.Once
 	done    chan struct{}
 	settled sync.Once
-	// The decision and whether one was made, set before done is closed
+	// Decision populated before done closes.
 	prepared tools.Prepared
 	ok       bool
-	// Takes back the call's prompt nobody answered yet, waking what waits on it with the cause. nil before the preparation started
+	// Cancels an unanswered prompt, populated once started.
 	cancel context.CancelCauseFunc
 }
 
-// The call whose approval its tool decides ahead: the call, or for a tool_call of one tool the call of that tool. nil for a call of a tool
-// that decides nothing ahead, one the turn does not offer and one whose arguments are no JSON object
+// preparable returns the underlying tool call if it supports advance approval, or nil.
 func preparable(p *pending) *pending {
 	if one, ok := peeled(p); ok {
 		p = one
@@ -88,7 +82,7 @@ func preparable(p *pending) *pending {
 	return p
 }
 
-// Where each run of two or more adjacent calls whose tools decide their approval ahead begins and ends among the calls
+// approvalRuns returns [start, end) slices of two or more consecutive preparable calls.
 func approvalRuns(calls []*pending) [][2]int {
 	var spans [][2]int
 	for i := 0; i < len(calls); {
@@ -104,11 +98,7 @@ func approvalRuns(calls []*pending) [][2]int {
 	return spans
 }
 
-// Starts the advance pass over a run of calls. nil, with nothing asked ahead, when nobody can answer a prompt of the turn, the reply was
-// stopped, a call of the run has no id or shares it with another, or fewer than two calls of it are to be asked about: a call the guardrails
-// would refuse now or whose arguments carry a compression marker is asked nothing ahead. Each call's approval is asked in its turn, the next
-// once its prompt is out or its decision made. A start past the single call limit, the time on the user left out, ends the pass and stops
-// the reply, so its calls are skipped
+// prepare starts advance approval for eligible calls in run, returning nil if prompts cannot be answered or fewer than two calls qualify.
 func (x *executor) prepare(ctx context.Context, run []*pending) *preparing {
 	if ctx.Err() != nil || x.a.approvals == nil || x.asking.Config == nil || !x.a.approvals.Answerable(x.asking) {
 		return nil
@@ -147,7 +137,7 @@ func (x *executor) prepare(ctx context.Context, run []*pending) *preparing {
 		b.mu.Lock()
 		b.current = c
 		b.mu.Unlock()
-		// Only the time the user is waited on from this start on is left out of its limit, never what they were waited on before it
+		// Exclude only user wait time incurred after this preparation starts.
 		started := time.Now().Add(-b.waits.sofar())
 		b.start(ctx, c)
 		switch b.waits.await(c.ready, ctx.Done(), started, x.single) {
@@ -156,7 +146,7 @@ func (x *executor) prepare(ctx context.Context, run []*pending) *preparing {
 			return b
 		case waitExpired:
 			log.Warn().Str("session", x.r.sessionID()).Str("tool", c.p.call.GetName()).Dur("limit", x.single).
-				Msg("Asking the approvals of the reply's calls ahead took too long, so the reply was stopped")
+				Msg("Pre-approval preparation timed out; stopping reply")
 			b.end(errPreparationTimeout)
 			x.halt(stopPreparation)
 			return b
@@ -173,8 +163,7 @@ func (x *executor) prepare(ctx context.Context, run []*pending) *preparing {
 	return b
 }
 
-// Takes in the prompts waiting in the session: a prompt not seen before is the one of the preparation being started, which may then let
-// the next one start
+// published unblocks the active preparation when a new approval prompt appears.
 func (b *preparing) published(prompts []approvals.Prompt) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -189,9 +178,7 @@ func (b *preparing) published(prompts []approvals.Prompt) {
 	}
 }
 
-// Starts asking the call's approval on a goroutine of its own: its tool is handed a call of its own with a copy of the arguments and of the
-// turn's environment, whose questions to the user count as waiting on them and name the call to the hooks that hear of them. A stop of the
-// reply or the end of the pass takes its prompt back at once
+// start invokes def.Prepare asynchronously in a cloned environment with isolated wait tracking.
 func (b *preparing) start(ctx context.Context, c *preparation) {
 	x := b.x
 	callCtx, cancel := context.WithCancelCause(hooks.WithCall(ctx, c.p.call.GetId()))
@@ -204,7 +191,7 @@ func (b *preparing) start(ctx context.Context, c *preparation) {
 	}
 	call := &tools.Call{Name: c.p.call.GetName(), Args: copied, RawArgs: c.raw, ToolCallID: c.p.call.GetId(), SessionID: x.r.sessionID(),
 		Env: &env}
-	// The call counts as progress of the turn while its approval is asked, as a call that waits on an approval as it runs does
+	// Count preparation prompts toward active turn progress.
 	running := x.r.progress.begin()
 	go func() {
 		defer running()
@@ -214,7 +201,7 @@ func (b *preparing) start(ctx context.Context, c *preparation) {
 	}()
 }
 
-// Keeps the decision made for the call, once, which ends its turn in the pass
+// settle records the preparation result and unblocks waiters.
 func (c *preparation) settle(prepared tools.Prepared, ok bool) {
 	c.settled.Do(func() {
 		c.prepared, c.ok = prepared, ok
@@ -223,8 +210,7 @@ func (c *preparation) settle(prepared tools.Prepared, ok bool) {
 	})
 }
 
-// The decision made ahead for the call once it is made: nil when none was, a result of the run before it failed or never ran, or the call
-// was stopped first
+// take waits for and returns the pre-approval decision, or nil if unavailable or the batch failed.
 func (c *preparation) take(ctx context.Context) *tools.Prepared {
 	select {
 	case <-c.done:
@@ -238,9 +224,7 @@ func (c *preparation) take(ctx context.Context) *tools.Prepared {
 	return &prepared
 }
 
-// The decision made ahead for the call as take gives it, for the arguments the call runs with as the hooks and wrappers left them. A call
-// whose arguments are no longer those the decision was made on takes none, and its prompt nobody answered yet is taken back at once, so the
-// user answers only what will run
+// takeFor returns the pre-approval decision if raw still matches the prepared arguments, cancelling any stale prompt otherwise.
 func (c *preparation) takeFor(ctx context.Context, raw string) *tools.Prepared {
 	if !sameArguments(raw, c.raw) {
 		if c.cancel != nil {
@@ -251,7 +235,7 @@ func (c *preparation) takeFor(ctx context.Context, raw string) *tools.Prepared {
 	return c.take(ctx)
 }
 
-// Time the user was waited on in the pass so far, a wait still open counted up to now
+// sofar returns total user wait time including any wait currently in progress.
 func (w *waiting) sofar() time.Duration {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -261,17 +245,14 @@ func (w *waiting) sofar() time.Duration {
 	return w.spent
 }
 
-// Whether a result of the run failed or was of a call that never ran
+// broken reports whether any prior call in the batch failed or was skipped.
 func (b *preparing) broken() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.failed
 }
 
-// Takes in the result of a call of the reply as it was committed. For a call of the run, its prompt still waiting is taken back, its call
-// being done with it. A call of the run that ran out of time ends the pass and stops the reply, so no call approved ahead starts while it may
-// still run. A result that failed or of a call that never ran keeps every later call of the run from a decision made ahead and takes back
-// their prompts still waiting, so each is asked as it runs. The pass ends after the run's last call
+// committed reconciles a finished call against the batch, invalidating later pre-approvals on failure or timeout.
 func (b *preparing) committed(p *pending, result ran) {
 	if b == nil {
 		return
@@ -285,7 +266,7 @@ func (b *preparing) committed(p *pending, result ran) {
 	}
 	if result.abandoned && result.effect == "unknown" {
 		log.Warn().Str("session", b.x.r.sessionID()).Str("tool", p.call.GetName()).
-			Msg("A call whose approval was asked ahead with others ran out of time, so the reply was stopped")
+			Msg("Pre-approved tool call timed out; stopping reply")
 		b.fail()
 		b.end(errBatchTimeout)
 		b.x.halt(stopBatchTimeout)
@@ -304,15 +285,14 @@ func (b *preparing) committed(p *pending, result ran) {
 	}
 }
 
-// Keeps every later call of the run from a decision made ahead
+// fail marks the batch as broken so later calls fall back to on-demand approval.
 func (b *preparing) fail() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.failed = true
 }
 
-// Ends the pass: stops telling it of the session's prompts, takes back every prompt of its calls nobody answered yet with the cause, and
-// settles a call never started as decided nothing. Ending it again does nothing more
+// end unsubscribes and cancels any pending preparation prompts with cause.
 func (b *preparing) end(cause error) {
 	if b == nil {
 		return
@@ -333,7 +313,7 @@ func (b *preparing) end(cause error) {
 	}
 }
 
-// Whether two calls' arguments are the same JSON, however they are spaced or their keys ordered, every number as it is written
+// sameArguments reports whether two JSON argument strings represent equal values, preserving exact numbers.
 func sameArguments(a, b string) bool {
 	if a == b {
 		return true
@@ -346,8 +326,7 @@ func sameArguments(a, b string) bool {
 	return ok && reflect.DeepEqual(left, right)
 }
 
-// Text read as one JSON value with each number kept as written, so two that differ past what a float holds are told apart. false for text
-// that is no JSON value or holds more after it
+// exactJSON decodes raw as a single JSON value with json.Number precision.
 func exactJSON(raw string) (any, bool) {
 	decoder := json.NewDecoder(strings.NewReader(raw))
 	decoder.UseNumber()

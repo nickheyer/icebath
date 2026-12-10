@@ -20,15 +20,14 @@ func Register(registry *status.Registry, c *cleanup.Cleanup) {
 	registry.Register(report{cleanup: c})
 }
 
-// Disk cleanup of the profile among the facts of this computer: on or off, what it tracks and what it freed at every depth. Each kind, the
-// last run and the next in the full report
+// Sections reports disk-cleanup status, tracked totals, and schedule details.
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	cfg := ask.Config
 	s, err := r.cleanup.Status(cfg)
 	row := status.Row{Label: "Disk cleanup"}
 	switch {
 	case err != nil:
-		row.Value, row.Mark, row.Notes = "Can't be read", status.Bad, []string{strs.Full(err.Error())}
+		row.Value, row.Mark, row.Notes = "Unavailable", status.Bad, []string{strs.Full(err.Error())}
 	case !cfg.GetBool(diskcleanupconfig.Enabled) && s.Tracked == 0:
 		row.Value, row.Mark = "Off", status.Off
 	default:
@@ -39,7 +38,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		}
 		if s.Last != nil && len(s.Last.Errors) > 0 {
 			row.Mark = status.Warn
-			row.Notes = append(row.Notes, "The last run could not delete "+strs.Count(len(s.Last.Errors), "path")+".")
+			row.Notes = append(row.Notes, "Last run failed to delete "+strs.Count(len(s.Last.Errors), "path")+".")
 		}
 	}
 	if ask.Depth != status.Brief && err == nil {
@@ -58,7 +57,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	return []status.Section{{Name: status.Computer, Rows: []status.Row{row}}}
 }
 
-// The audit log of disk cleanup, which the debug report carries the end of
+// Logs returns the disk-cleanup audit log path for debug reports.
 func (report) Logs(cfg *config.Config) []status.Log {
 	return []status.Log{{Title: "Disk cleanup", Path: cleanup.LogPath(cfg)}}
 }

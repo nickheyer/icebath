@@ -1,5 +1,4 @@
-// The voice command: the microphones of the computer the server runs on, by the names the Microphone setting takes, so a user who sets
-// it from the command line sees what to set it to
+// Package cli registers the voice CLI subcommands.
 package cli
 
 import (
@@ -34,8 +33,8 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 		Use:     "voice",
 		GroupID: cli.GroupAbilities,
 		Short:   "List microphones for wake word detection",
-		Long: "The wake word listens on the microphone chosen in its Microphone setting. microphones lists this computer's microphones with " +
-			"the names that the setting accepts, and marks the current one.",
+		Long: "List microphones on the icebath server with names accepted by the " + speechconfig.WakeInput +
+			" setting, marking the active input.",
 		Example: "  icebath voice microphones\n  icebath config set " + speechconfig.WakeInput + " \"USB Microphone\"",
 		Args:    cobra.NoArgs,
 		RunE:    func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
@@ -52,8 +51,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	return []*cobra.Command{root}
 }
 
-// Lists the microphones with the one the Microphone setting of the profile names marked, the default one while it names none. The setting
-// is matched as it reads and named in a warning as it is written, every ${NAME} in it kept, so no variable's value is shown
+// microphones prints server microphones and marks the one matching the profile's Microphone setting.
 func microphones(cmd *cobra.Command, service speechv1connect.SpeechServiceClient, settings configv1connect.ConfigServiceClient,
 	profile string) error {
 	c := cli.NewConsole(cmd)
@@ -62,15 +60,14 @@ func microphones(cmd *cobra.Command, service speechv1connect.SpeechServiceClient
 		return err
 	}
 	if failure := listed.GetError(); failure != "" {
-		return c.Fail("No microphone could be listed. " + strs.Full(failure))
+		return c.Fail("Could not list microphones. " + strs.Full(failure))
 	}
 	found := listed.GetMicrophones()
 	if len(found) == 0 {
-		c.Say("No microphone was found on this computer.")
+		c.Say("No microphones found on this computer.")
 		return nil
 	}
-	// What the setting holds: nothing or a switch for the default microphone, a device number, or a name. And its text as written, which
-	// the warnings name, none of them said when it can't be read
+	// Read the resolved setting for matching and the raw YAML value for warnings without expanding env vars.
 	held, written := "", ""
 	if voice, err := service.Voice(cmd.Context(), &speechv1.VoiceRequest{Profile: named(cmd, profile)}); err == nil {
 		held = strings.TrimSpace(voice.GetWake().GetInputDevice())
@@ -95,7 +92,7 @@ func microphones(cmd *cobra.Command, service speechv1connect.SpeechServiceClient
 		}
 		about := m.GetHost()
 		if m.GetDefault() {
-			about = strings.TrimPrefix(about+" · the default one", " · ")
+			about = strings.TrimPrefix(about+" · default", " · ")
 		}
 		rows = append(rows, []string{mark, m.GetValue(), about})
 	}
@@ -104,23 +101,18 @@ func microphones(cmd *cobra.Command, service speechv1connect.SpeechServiceClient
 	case held == "" || written == "":
 	case numbered == nil:
 		c.Blank()
-		c.Say("The Microphone setting holds the device number " + written + ", which this list can't mark. Set it to a name above to see it " +
-			"marked.")
+		c.Say("The Microphone setting uses device index " + written + ", which cannot be marked here. Set it to a device name from the list above.")
 	case fits == 0:
 		c.Blank()
-		c.Warning("The Microphone setting is “" + written + "”, which is not in this list. The wake word can't listen until it is set to one of " +
-			"them.")
+		c.Warning("The Microphone setting is “" + written + "”, which does not match any listed device. Wake word detection requires a valid device.")
 	case used < 0:
 		c.Blank()
-		c.Warning("The Microphone setting names “" + written + "”, which fits " + strconv.Itoa(fits) + " of these. Set it to one whole name " +
-			"above.")
+		c.Warning("The Microphone setting “" + written + "” matches " + strconv.Itoa(fits) + " devices. Set it to an exact device name from the list above.")
 	}
 	return nil
 }
 
-// Place of the microphone a setting names among those listed, as the listener finds it, and how many the name fits: the default one for no
-// name, otherwise the one whose name and sound system hold every word of the setting in order, the one named exactly among several; -1 for
-// none and for a name that fits several
+// inUse returns the index of the microphone matching held and the total match count, or -1 if unmatched or ambiguous.
 func inUse(found []*speechv1.Microphone, held string) (int, int) {
 	if held == "" {
 		for i, m := range found {
@@ -159,8 +151,7 @@ func inUse(found []*speechv1.Microphone, held string) (int, int) {
 	return -1, len(hits)
 }
 
-// Profile a command acts for: the one its --profile names, otherwise none, which the server takes as the profile of the window the command
-// comes from, the one -p picked
+// named returns the explicit profile flag, or empty to use the server's active profile.
 func named(_ *cobra.Command, flag string) string {
 	return flag
 }

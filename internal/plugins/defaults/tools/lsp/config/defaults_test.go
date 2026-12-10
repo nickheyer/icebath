@@ -15,16 +15,16 @@ func TestServersDeclareTheFieldsOfEachServer(t *testing.T) {
 		keys[i] = field.Key
 	}
 	if !slices.Equal(keys, Keys(true)) {
-		t.Fatalf("the servers table declares %v, a server a user added holds %v", keys, Keys(true))
+		t.Fatalf("ServerFields returned %v, want %v", keys, Keys(true))
 	}
-	// The section of every server, one icebath knows or one a user added, holds fields the table declares just so
+	// Verify both built-in and custom server sections match the ServerFields schema.
 	const prefix = Servers + ".mine"
 	for _, added := range []bool{false, true} {
 		for _, field := range Fields(prefix, added) {
 			key, ok := strings.CutPrefix(field.Key, prefix+".")
 			at := slices.IndexFunc(entry, func(declared config.Setting) bool { return declared.Key == key })
 			if !ok || at < 0 {
-				t.Fatalf("the servers table declares no field %s", field.Key)
+				t.Fatalf("ServerFields is missing field %s", field.Key)
 			}
 			if config.Secretive(entry[at]) != config.Secretive(field) || entry[at].Kind() != field.Kind() {
 				t.Fatalf("%s is declared as %+v by its section and as %+v by the table", key, field, entry[at])
@@ -32,16 +32,16 @@ func TestServersDeclareTheFieldsOfEachServer(t *testing.T) {
 		}
 	}
 	if !slices.Equal(Keys(false), []string{Command, Env, Init, Disabled}) {
-		t.Fatalf("a server icebath knows holds %v", Keys(false))
+		t.Fatalf("Keys(false) = %v, want %v", Keys(false), []string{Command, Env, Init, Disabled})
 	}
-	// The value of a variable is a secret, and nothing else of a server is
+	// Only environment variable values should be marked secret.
 	for _, field := range entry {
 		if config.Secretive(field) != (field.Key == Env) {
 			t.Fatalf("%s is declared secret: %v", field.Key, config.Secretive(field))
 		}
 	}
-	// A server a user added has a whole command line, which names no program to look for
+	// Custom server commands accept arbitrary command lines rather than a binary path.
 	if at := slices.IndexFunc(entry, func(field config.Setting) bool { return field.Key == Command }); entry[at].Path != nil {
-		t.Fatalf("the command of an entry is declared a path: %+v", entry[at].Path)
+		t.Fatalf("custom command field should not have a Path constraint: %+v", entry[at].Path)
 	}
 }

@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-// A file an encoding's ranks are read from, at the address OpenAI publishes it with the digest it publishes for it
+// File describes a published tiktoken rank file with its source URL, SHA-256 digest, and byte size.
 type File struct {
 	Name   string
 	URL    string
@@ -13,7 +13,7 @@ type File struct {
 	Size   int64
 }
 
-// Spec is an encoding that OpenAI publishes: how it cuts text, its special tokens and its rank file.
+// Spec defines a tiktoken encoding: split pattern, special tokens, rank files, and optional metadata.
 type Spec struct {
 	Name    string
 	Pattern string
@@ -21,15 +21,13 @@ type Spec struct {
 	Specials map[string]int
 	// Files lists the encoding's rank file.
 	Files []File
-	// Vocab is the number of ids that the encoding states. It is 0 when the encoding does not state a number.
+	// Vocab is the expected vocabulary size, or 0 if unspecified.
 	Vocab int
-	// Cookbook has the tool definition counts that OpenAI's cookbook gives for a chat in the encoding: a function's start, its properties'
-	// start, each property, an enum's start, each enum item and the definitions' end. It is nil when the cookbook does not count chats in
-	// the encoding, and such chats are counted as their text.
+	// Cookbook stores the OpenAI cookbook chat-counting token offsets for tool definitions (func init, prop init, per prop, enum init, per enum item, func end), or nil if unspecified.
 	Cookbook *[6]int
 }
 
-// Special tokens every encoding names its own way
+// Common special token strings.
 const (
 	EndOfText   = "<|endoftext|>"
 	FIMPrefix   = "<|fim_prefix|>"
@@ -38,7 +36,7 @@ const (
 	EndOfPrompt = "<|endofprompt|>"
 )
 
-// Split patterns, as tiktoken_ext/openai_public.py writes them
+// Split patterns matching tiktoken_ext/openai_public.py.
 const (
 	r50kPattern   = `'(?:[sdmt]|ll|ve|re)| ?\p{L}++| ?\p{N}++| ?[^\s\p{L}\p{N}]++|\s++$|\s+(?!\S)|\s`
 	cl100kPattern = `'(?i:[sdmt]|ll|ve|re)|[^\r\n\p{L}\p{N}]?+\p{L}++|\p{N}{1,3}+| ?[^\s\p{L}\p{N}]++[\r\n]*+|\s++$|\s*[\r\n]|\s+(?!\S)|\s`
@@ -54,7 +52,7 @@ var o200kPattern = strings.Join([]string{
 	`\s+`,
 }, "|")
 
-// The rank files OpenAI publishes, each with the sha256 tiktoken checks it against and its length in bytes
+// Published rank files with their SHA-256 checksums and byte sizes.
 var (
 	r50kFile   = File{Name: "r50k_base.tiktoken", URL: "https://openaipublic.blob.core.windows.net/encodings/r50k_base.tiktoken", SHA256: "306cd27f03c1a714eca7108e03d66b7dc042abe8c258b44c199a7ed9838dd930", Size: 835554}
 	p50kFile   = File{Name: "p50k_base.tiktoken", URL: "https://openaipublic.blob.core.windows.net/encodings/p50k_base.tiktoken", SHA256: "94b5ca7dff4d00767bc256fdd1b27e5b17361d7b8a5f968547f9f23eb70d2069", Size: 836186}
@@ -62,7 +60,7 @@ var (
 	o200kFile  = File{Name: "o200k_base.tiktoken", URL: "https://openaipublic.blob.core.windows.net/encodings/o200k_base.tiktoken", SHA256: "446a9538cb6c348e3516120d7c08b09f57c36495e2acfffe59a5bf8b0cfb1a2d", Size: 3613922}
 )
 
-// Specs returns every encoding OpenAI publishes, in the order tiktoken lists them.
+// Specs returns all supported tiktoken encoding specifications.
 func Specs() []Spec {
 	harmony := map[string]int{EndOfText: 199999, EndOfPrompt: 200018, "<|startoftext|>": 199998, "<|return|>": 200002, "<|constrain|>": 200003,
 		"<|channel|>": 200005, "<|start|>": 200006, "<|end|>": 200007, "<|message|>": 200008, "<|call|>": 200012}
@@ -85,7 +83,7 @@ func Specs() []Spec {
 	}
 }
 
-// Lookup returns the named encoding's spec.
+// Lookup returns the Spec for the named encoding.
 func Lookup(name string) (Spec, bool) {
 	for _, spec := range Specs() {
 		if spec.Name == name {
@@ -95,10 +93,10 @@ func Lookup(name string) (Spec, bool) {
 	return Spec{}, false
 }
 
-// Build returns the encoding that a spec makes from its files' contents, given in the order that Files lists them.
+// Build constructs an Encoding from a Spec and its rank file contents in Files order.
 func Build(spec Spec, contents [][]byte) (*Encoding, error) {
 	if len(contents) != len(spec.Files) {
-		return nil, fmt.Errorf("tiktoken: %s is read from %d files, and %d were given", spec.Name, len(spec.Files), len(contents))
+		return nil, fmt.Errorf("tiktoken: %s expects %d files, got %d", spec.Name, len(spec.Files), len(contents))
 	}
 	ranks, err := ParseRanks(contents[0])
 	if err != nil {
@@ -109,7 +107,7 @@ func Build(spec Spec, contents [][]byte) (*Encoding, error) {
 		return nil, err
 	}
 	if spec.Vocab > 0 && enc.Size() != spec.Vocab {
-		return nil, fmt.Errorf("tiktoken: %s has %d ids where it states %d", spec.Name, enc.Size(), spec.Vocab)
+		return nil, fmt.Errorf("tiktoken: %s has %d IDs, expected %d", spec.Name, enc.Size(), spec.Vocab)
 	}
 	return enc, nil
 }

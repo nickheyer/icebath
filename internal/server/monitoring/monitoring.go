@@ -9,48 +9,47 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// How often the health of the server is looked at for what changed
+// look is the polling interval for server health state changes.
 const look = 5 * time.Second
 
-// Kinds of event of the server
+// Server health event names.
 const (
 	unwell = "icebath.server.unwell"
 	well   = "icebath.server.well"
 )
 
-// How this process takes up the processes orphaned below it, as the label names it
+// reapings maps proc.Adopted() states to the "as" metric label.
 var reapings = []string{"none", "first", "adopting"}
 
 type measures struct {
 	server *server.Server
 }
 
-// What the server measures of itself and tells of: whether it serves and since when, whether icebath is well and what is not, and the
-// processes it reaped as the first process of a container or their reaper
+// Register adds server uptime, readiness, and process-reaping metrics and events.
 func Register(host *monitoring.Monitoring, srv *server.Server) {
 	host.Register(measures{server: srv})
 }
 
-// How the server stands, read once for every measure of a collection
+// health returns the shared server health snapshot for the current collection pass.
 func (m measures) health(ctx context.Context) server.Health {
 	return monitoring.Shared(ctx, "server.health", func() server.Health { return m.server.Health(ctx) })
 }
 
 func (m measures) Metrics() []monitoring.Metric {
 	return []monitoring.Metric{
-		{Name: "icebath.server.up", About: "Whether this process serves at an address", Unit: "1", Kind: monitoring.Gauge,
+		{Name: "icebath.server.up", About: "Whether the server is listening on an address", Unit: "1", Kind: monitoring.Gauge,
 			Read: func(context.Context) []monitoring.Point {
 				at, _ := m.server.Serving()
 				return []monitoring.Point{{Value: flag(at != "")}}
 			}},
-		{Name: "icebath.server.uptime", About: "How long this process has served at its address", Unit: "s", Kind: monitoring.Gauge,
+		{Name: "icebath.server.uptime", About: "Seconds since the server started listening", Unit: "s", Kind: monitoring.Gauge,
 			Read: func(context.Context) []monitoring.Point {
 				if at, since := m.server.Serving(); at != "" {
 					return []monitoring.Point{{Value: time.Since(since).Seconds()}}
 				}
 				return nil
 			}},
-		{Name: "icebath.server.well", About: "Whether icebath is well: it serves and every service it wants up is up and ready", Unit: "1",
+		{Name: "icebath.server.well", About: "Whether the server is healthy and all required services are ready", Unit: "1",
 			Kind: monitoring.Gauge, Read: func(ctx context.Context) []monitoring.Point {
 				return []monitoring.Point{{Value: flag(m.health(ctx).Well())}}
 			}},
@@ -58,12 +57,12 @@ func (m measures) Metrics() []monitoring.Metric {
 			Read: func(ctx context.Context) []monitoring.Point {
 				return []monitoring.Point{{Value: float64(len(m.health(ctx).Problems))}}
 			}},
-		{Name: "icebath.server.reaping", About: "How this process takes up the processes orphaned below it", Unit: "1", Kind: monitoring.Gauge,
+		{Name: "icebath.server.reaping", About: "How this process handles orphaned descendant processes", Unit: "1", Kind: monitoring.Gauge,
 			Labels: []monitoring.Label{{Name: "as", Values: reapings}}, Read: func(context.Context) []monitoring.Point {
 				reaping, _ := proc.Adopted()
 				return []monitoring.Point{{Labels: map[string]string{"as": reapings[min(max(int(reaping), 0), len(reapings)-1)]}, Value: 1}}
 			}},
-		{Name: "icebath.server.reaped", About: "Processes orphaned below this process that it reaped", Unit: "{process}",
+		{Name: "icebath.server.reaped", About: "Number of orphaned descendant processes reaped by this process", Unit: "{process}",
 			Kind: monitoring.Counter, Read: func(context.Context) []monitoring.Point {
 				_, reaped := proc.Adopted()
 				return []monitoring.Point{{Value: float64(reaped)}}
@@ -71,7 +70,7 @@ func (m measures) Metrics() []monitoring.Metric {
 	}
 }
 
-// One for true, zero for false
+// flag returns 1 for true and 0 for false.
 func flag(on bool) float64 {
 	if on {
 		return 1
@@ -87,8 +86,7 @@ func (measures) Happenings() []monitoring.Happening {
 	}
 }
 
-// Looks at the health of the server every five seconds while it serves and tells what changed since the last look: each thing that is no
-// longer well, by its name, and each that is well again
+// Watch polls server health every five seconds and emits events when problems appear or resolve.
 func (m measures) Watch(ctx context.Context, tell func(monitoring.Event)) {
 	last := map[string]bool{}
 	for {

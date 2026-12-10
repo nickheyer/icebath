@@ -4,20 +4,19 @@ package sqlitex
 
 import "sync/atomic"
 
-// foreignScan is the scan Foreign runs on a system with no way to name the files another process has open: the BSDs, illumos, Solaris,
-// AIX and the systems with no processes of their own. It can't prove that nothing holds the database, so it gives one unsure entry
+// foreignScan fails closed with a single Unsure entry on platforms without open-file enumeration.
 func foreignScan(string, func(pid int) bool, *atomic.Bool) []Holder {
-	return []Holder{{Unsure: true, Target: "this system gives no way to list the files other processes have open"}}
+	return []Holder{{Unsure: true, Target: "this platform cannot enumerate open files of other processes"}}
 }
 
-// Argv returns nil: this system gives no command line of another process that the scan reads
+// Argv returns nil on platforms without process inspection.
 func Argv(int) []string { return nil }
 
-// Environ returns nil: this system gives no environment of another process that the scan reads
+// Environ returns nil on platforms without process inspection.
 func Environ(int) map[string]string { return nil }
 
-// WorkDir returns an empty folder: this system gives no working folder of another process that the scan reads
+// WorkDir returns an empty string on platforms without process inspection.
 func WorkDir(int) string { return "" }
 
-// WriteLocks reports false: this system keeps no table of file locks that a process can read
+// WriteLocks returns false on platforms without a readable system lock table.
 func WriteLocks(string) ([]string, bool) { return nil, false }

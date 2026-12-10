@@ -26,25 +26,25 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// ID for the rooms screen
+// Screen is the TUI screen ID for Rooms.
 const Screen = "rooms"
 
-// Keymap contexts: the rows in the room list and on a room page, and the window for an open room
+// Keymap contexts for the rooms list/page and open room windows
 const (
 	roomsContext = "rooms"
 	roomContext  = "rooms.room"
 )
 
-// How often the rooms are read again while their list is the view on top, and a room while its window is in the space shown
+// Polling intervals for the room list and open room windows
 const (
 	listEvery = 2 * time.Second
 	roomEvery = time.Second
 )
 
-// Events asked for in one read from a room log: the newest when its window opens, and as many older ones each time the user reads back
+// Number of log events fetched per page when opening or scrolling up
 const logPage = 100
 
-// Reply and pending-item states, spelled the way the service sends them
+// Task and pending-item status strings returned by the service
 const (
 	queued        = "queued"
 	running       = "running"
@@ -57,7 +57,7 @@ const (
 	stalled       = "stalled"
 )
 
-// Answers to a member's approval request, spelled the way the service takes them
+// Approval response values accepted by the service
 const (
 	once = "once"
 	deny = "deny"
@@ -66,27 +66,27 @@ const (
 var roomsKeys = []keys.Action{
 	{ID: "rooms.stop", Context: roomsContext, Label: "stop", Doc: "Stop the work in the selected room", Default: []string{"s"}},
 	{ID: "rooms.continue", Context: roomsContext, Label: "continue", Doc: "Continue the paused discussion", Default: []string{"c"}},
-	{ID: "rooms.disbanded", Context: roomsContext, Label: "disbanded", Doc: "Show or hide the disbanded rooms", Default: []string{"tab"}},
-	{ID: "rooms.approve", Context: roomsContext, Label: "approve once", Doc: "Let the member run what it asks to, this once",
+	{ID: "rooms.disbanded", Context: roomsContext, Label: "disbanded", Doc: "Show or hide disbanded rooms", Default: []string{"tab"}},
+	{ID: "rooms.approve", Context: roomsContext, Label: "approve once", Doc: "Approve the member's request once",
 		Default: []string{"y"}},
-	{ID: "rooms.deny", Context: roomsContext, Label: "deny", Doc: "Refuse the member what it asks to run", Default: []string{"n"}},
+	{ID: "rooms.deny", Context: roomsContext, Label: "deny", Doc: "Deny the member's request", Default: []string{"n"}},
 	{ID: "rooms.retry", Context: roomsContext, Label: "retry", Doc: "Retry the selected reply", Default: []string{"r"}},
-	{ID: "rooms.discard", Context: roomsContext, Label: "discard", Doc: "Skip the selected reply and continue the discussion",
+	{ID: "rooms.discard", Context: roomsContext, Label: "discard", Doc: "Discard the selected reply and continue",
 		Default: []string{"d"}},
-	{ID: "rooms.save", Context: roomsContext, Label: "save", Doc: "Save the selected file to the current folder",
+	{ID: "rooms.save", Context: roomsContext, Label: "save", Doc: "Save the selected file to the working directory",
 		Default: []string{"w"}},
-	// The room's keys follow the leader, as a macOS terminal types a character for an alt chord
+	// Leader-chorded actions for open room windows (avoids macOS Alt-key character issues)
 	{ID: "rooms.room.page", Context: roomContext, Label: "room",
-		Doc: "Open the room page: pending items, members, files and actions"},
+		Doc: "Open the room page: pending items, members, files, and actions"},
 	{ID: "rooms.room.attach", Context: roomContext, Label: "attach", Doc: "Attach a local file to the next message"},
-	{ID: "rooms.room.detach", Context: roomContext, Label: "drop files", Doc: "Take the files attached to the next message off it"},
-	{ID: "rooms.room.files", Context: roomContext, Label: "files", Doc: "Open or save a file from the room's messages"},
+	{ID: "rooms.room.detach", Context: roomContext, Label: "drop files", Doc: "Remove files attached to the next message"},
+	{ID: "rooms.room.files", Context: roomContext, Label: "files", Doc: "Open or save a file from room messages"},
 	{ID: "rooms.room.continue", Context: roomContext, Label: "continue", Doc: "Continue the paused discussion"},
 	{ID: "rooms.room.stop", Context: roomContext, Label: "stop", Doc: "Stop the work in the room"},
-	keys.Leading("room", "rooms.room.attach", "attach", "Attach a file to the room's next message", "u"),
-	keys.Leading("room", "rooms.room.detach", "drop files", "Take the files attached to the next message off it", "U"),
-	keys.Leading("room", "rooms.room.files", "files", "Open or save a file from the room's messages", "F"),
-	keys.Leading("room", "rooms.room.page", "room", "Open the room page: pending items, members and files", "M", "P"),
+	keys.Leading("room", "rooms.room.attach", "attach", "Attach a file to the next message", "u"),
+	keys.Leading("room", "rooms.room.detach", "drop files", "Remove files attached to the next message", "U"),
+	keys.Leading("room", "rooms.room.files", "files", "Open or save a file from room messages", "F"),
+	keys.Leading("room", "rooms.room.page", "room", "Open the room page: pending items, members, and files", "M", "P"),
 	keys.Leading("room", "rooms.room.continue", "continue", "Continue the paused discussion", "G"),
 	keys.Leading("room", "rooms.room.stop", "stop", "Stop the work running in the room", "X"),
 }
@@ -110,7 +110,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		Actions: roomsKeys,
 		Where:   map[string]string{roomsContext: "rooms", roomContext: "an open room"},
 		Open:    func(kit *tui.Kit, argument string) tea.Cmd { return d.at(kit).lobby(argument) },
-		// Rebuilds a room window the last run kept, from its key. The room reads its name as it starts
+		// Restore a persisted room window from its key; its title loads asynchronously
 		Reopen: func(kit *tui.Kit, key string, _ json.RawMessage) wm.Card {
 			id, ok := strings.CutPrefix(key, roomKey(""))
 			if !ok || id == "" {
@@ -123,18 +123,17 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	}}
 }
 
-// State shared by the rooms screens: the service, the kit from the first open, the open room windows, the limits the service last
-// reported and the markdown renderer for messages
+// Shared state across all rooms UI views
 type desk struct {
 	kit     *tui.Kit
 	service roomsv1connect.RoomsServiceClient
 	rooms   []*room
-	// Room limits on this computer and the profiles allowed in a new room, nil before the first read
+	// Cached room capabilities and seatable profiles, nil before first fetch
 	caps *roomsv1.CapabilitiesResponse
 	md   *render.Markdown
 }
 
-// Returns the desk, tying it on first use to the kit and registering its report of room windows with the bar
+// Binds the desk to kit and registers its status bar reporter on first use.
 func (d *desk) at(kit *tui.Kit) *desk {
 	if d.kit == nil {
 		d.kit = kit
@@ -143,8 +142,7 @@ func (d *desk) at(kit *tui.Kit) *desk {
 	return d
 }
 
-// Reads the room limits on this computer and the profiles allowed in a new room, which every card uses once they arrive. A failed read
-// changes nothing: a new room, which needs the full limits, reads them itself and says why it could not
+// Prefetches room capabilities and allowed profiles asynchronously; room creation handles explicit fetch errors itself.
 func (d *desk) limits() tea.Cmd {
 	ctx := d.kit.Env.Ctx
 	return tui.Async(func() func() tea.Cmd {
@@ -159,21 +157,21 @@ func (d *desk) limits() tea.Cmd {
 	})
 }
 
-// Checks a typed room name: empty when its length is allowed, otherwise a sentence stating the length limit
+// Validates a room name against the character limit, returning an error message or empty string.
 func (d *desk) named(value string) string {
 	if most := int(d.caps.GetNameChars()); most > 0 && utf8.RuneCountInString(strings.TrimSpace(value)) > most {
-		return "A name takes " + strs.Count(most, "character") + " at most."
+		return "Name cannot exceed " + strs.Count(most, "character") + "."
 	}
 	return ""
 }
 
-// Window key for a room
+// Returns the window manager key for a room ID.
 func roomKey(id string) string { return "rooms:" + id }
 
-// Opens the room window, or brings it to the front when it is open already
+// Focuses an already-open room window or opens a new one.
 func (d *desk) openRoom(id, name string) tea.Cmd {
 	if open, space := d.kit.WM.Find(roomKey(id)); open != nil {
-		// A window grouped as a tab in the space shown is opened again where it is, which shows its tab
+		// Re-open within the active workspace to select its tab
 		if space == d.kit.WM.Active() {
 			return d.kit.WM.OpenHere(open)
 		}
@@ -184,9 +182,7 @@ func (d *desk) openRoom(id, name string) tea.Cmd {
 	return d.kit.WM.OpenHere(r)
 }
 
-// Reports the room windows to the bar, which asks again only after a room changed its part: a signal for each room that waits on the
-// user, stalled, has a reply the user has not read or works, and a bar notice naming the first room outside the focused window that
-// waits on the user, with an action that goes to that room
+// Reports per-window attention signals and the first unfocused waiting room notice to the status bar.
 func (d *desk) report(status *wm.Status) {
 	focused := d.kit.Focused()
 	var first *room
@@ -210,7 +206,7 @@ func (d *desk) report(status *wm.Status) {
 	}
 }
 
-// Session in the front window when the screen opens, used as the target for /rooms commands. Empty when no window is open
+// Returns the focused session ID when the screen opens, or empty string if none.
 func front(kit *tui.Kit) string {
 	if sessions := kit.Sessions(); len(sessions) > 0 {
 		return sessions[0]
@@ -218,9 +214,7 @@ func front(kit *tui.Kit) string {
 	return ""
 }
 
-// Calls the service off the UI loop, showing the busy text along the bottom of the hub meanwhile, and reports the outcome there, or as
-// a toast when there is no hub. The follow-up step, like reading the room again, runs after the call whether it succeeded or failed, so
-// the screen shows the current state
+// Executes an async RPC call with a busy indicator, shows the result in hub (or a toast), and runs then afterward.
 func act[R any](d *desk, hub *cards.Hub, busy string, call func(ctx context.Context) (R, error), said func(got R) string,
 	then func() tea.Cmd) tea.Cmd {
 	if hub != nil {
@@ -245,7 +239,7 @@ func act[R any](d *desk, hub *cards.Hub, busy string, call func(ctx context.Cont
 	})
 }
 
-// Says the text along the bottom of the hub in the weight of the level, or as a toast when there is no hub
+// Displays text in hub's footer or as a global notification toast when hub is nil.
 func say(hub *cards.Hub, text string, level wm.Level) tea.Cmd {
 	if hub == nil {
 		return wm.Notify(text, level)
@@ -259,7 +253,7 @@ func say(hub *cards.Hub, text string, level wm.Level) tea.Cmd {
 	return hub.Say(text, cards.NoteInfo)
 }
 
-// Appends the stopped reply count to a change message when the change stopped any replies
+// Appends the count of stopped replies to a status message when non-zero.
 func stoppedWith(said string, stopped int32) string {
 	if stopped > 0 {
 		return said + " " + strs.Count(int(stopped), "reply") + " stopped."
@@ -267,7 +261,7 @@ func stoppedWith(said string, stopped int32) string {
 	return said
 }
 
-// Converts a stamp to a time, zero when the stamp is nil
+// Converts a protobuf timestamp to time.Time, returning the zero time for nil.
 func timeOf(stamp *timestamppb.Timestamp) time.Time {
 	if stamp == nil {
 		return time.Time{}
@@ -275,7 +269,7 @@ func timeOf(stamp *timestamppb.Timestamp) time.Time {
 	return stamp.AsTime()
 }
 
-// How long ago a stamp was, short: minutes, hours or days. Empty when the stamp is missing
+// Formats a timestamp as a compact relative duration (e.g. 5m, 2h, 3d), or empty string if zero.
 func ago(stamp *timestamppb.Timestamp) string {
 	at := timeOf(stamp)
 	if at.IsZero() {
@@ -291,21 +285,17 @@ func ago(stamp *timestamppb.Timestamp) string {
 	}
 }
 
-// drawable returns text from the room store, a member, a peer or the rooms service that is safe to draw with its line breaks kept.
-// term.SanitizeDisplay removes the escape sequences and control characters that could restyle the screen or hide a line behind a
-// carriage return, and term.StripToolMetadata removes the bidi controls that would turn the text around and the TAG characters a terminal
-// never shows.
+// Sanitizes untrusted room, member, or peer text for safe multi-line terminal rendering.
 func drawable(text string) string {
 	return term.StripToolMetadata(term.SanitizeDisplay(text))
 }
 
-// plain returns such text as one line that is safe to draw, as drawable makes it, with every run of spaces and line breaks as one space.
+// Sanitizes untrusted text and collapses whitespace and newlines into a single line.
 func plain(text string) string {
 	return strs.Line(drawable(text))
 }
 
-// Display label for a member: its name, otherwise its handle, otherwise its id, the first that is not blank once made safe to draw on one
-// line
+// Returns a sanitized single-line display name for a room member (name, handle, or ID).
 func label(member *roomsv1.Member) string {
 	for _, text := range []string{member.GetName(), member.GetHandle(), member.GetId()} {
 		if text = plain(text); text != "" {
@@ -315,8 +305,7 @@ func label(member *roomsv1.Member) string {
 	return ""
 }
 
-// Display label for a member with its @handle: the label and a dim @handle, @handle alone when the label is the handle, or the label
-// alone when the member has no handle
+// Formats a member's display name alongside its dimmed @handle when distinct.
 func called(member *roomsv1.Member, t theme.Theme) string {
 	handle, name := plain(member.GetHandle()), label(member)
 	switch {
@@ -328,8 +317,7 @@ func called(member *roomsv1.Member, t theme.Theme) string {
 	return name + render.Dim(" @"+handle, t)
 }
 
-// Short status words for a room: disbanded, otherwise whichever of working, blocked, the waiting count and stalled apply. Nil when the
-// room is idle
+// Returns short status badges for a room (disbanded, working, blocked, waiting, stalled).
 func glance(found *roomsv1.Room) []string {
 	if found.GetDisbanded() != nil {
 		return []string{"disbanded"}
@@ -351,8 +339,7 @@ func glance(found *roomsv1.Room) []string {
 	return parts
 }
 
-// Colours a glance word by its meaning: cool for work in progress, warm for anything that blocks the room or waits on the user, bad for a
-// stalled room, dim for a disbanded one
+// Styles a glance status word with its semantic theme color.
 func tint(word string, t theme.Theme) string {
 	switch word {
 	case "working":
@@ -365,7 +352,7 @@ func tint(word string, t theme.Theme) string {
 	return render.Warm(word, t)
 }
 
-// The words of glance in their colours, joined
+// Colors and joins glance status badges.
 func tinted(parts []string, t theme.Theme) string {
 	painted := make([]string, len(parts))
 	for i, part := range parts {

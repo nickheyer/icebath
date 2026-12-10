@@ -21,19 +21,17 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// Lines of what the program wrote to its standard error last that are kept to say why it failed, how long it is given to end on its own
-// once nothing more is written to it, and how long its handshake may take
+// Stderr ring buffer size, shutdown grace period, and initialize handshake timeout.
 const (
 	tailLines  = 40
 	closeGrace = 3 * time.Second
 	helloWait  = 30 * time.Second
 )
 
-// Purpose the ledger of the profile records an app server under
+// Purpose recorded in the profile child-process ledger for Codex app server processes.
 const Purpose = "codex-app-server"
 
-// What starts an app server: the program, the folder it runs in, its environment, the log its standard error goes to, and the settings
-// of the profile it runs for
+// Launch configures how a Codex app server subprocess is started.
 type Launch struct {
 	Command string
 	Dir     string
@@ -42,16 +40,15 @@ type Launch struct {
 	Config  *config.Config
 }
 
-// An app server icebath started, through the terminal host so it dies with icebath however icebath ends: the program, the connection to it
-// and what it last wrote to its standard error
+// Program manages a supervised Codex app server subprocess and its ACP connection.
 type Program struct {
 	proc *terminal.HostProc
 	conn *acp.Conn
 	in   io.WriteCloser
 	log  *logx.LineWriter
-	// What it answered the handshake with
+	// Initialize handshake response from the app server.
 	Hello InitializeResponse
-	// Closed once the program ended
+	// Closed after the process exits and stderr draining completes.
 	done chan struct{}
 	once sync.Once
 
@@ -59,8 +56,7 @@ type Program struct {
 	tail []string
 }
 
-// Starts `codex app-server` with its standard streams held by icebath, has it answer the handshake as a client that takes the experimental
-// part of the protocol, and serves what it asks and tells through the handler until it ends
+// Start launches `codex app-server`, performs the initialize handshake with experimental APIs enabled, and serves ACP messages via handler.
 func Start(ctx context.Context, tm *terminal.Terminal, l Launch, handler acp.Handler, version string) (*Program, error) {
 	cmd := exec.Command(l.Command, "app-server")
 	cmd.Dir, cmd.Env = l.Dir, proc.Environ(l.Env)
@@ -113,8 +109,7 @@ func Start(ctx context.Context, tm *terminal.Terminal, l Launch, handler acp.Han
 	go p.listen(errR, read)
 	go func() {
 		p.proc.Wait(0)
-		// What it wrote last is read before it is said to have ended, and a program it started that holds its standard error open is not
-		// waited for
+		// Drain buffered stderr before marking done, without blocking on descendant processes holding stderr open.
 		select {
 		case <-read:
 		case <-time.After(time.Second):
@@ -135,16 +130,16 @@ func Start(ctx context.Context, tm *terminal.Terminal, l Launch, handler acp.Han
 	}
 	if err != nil {
 		p.Close()
-		// A refusal is Codex's words, which reach the screens and may quote the settings it read
+		// Redact handshake errors from Codex because they may quote user configuration values.
 		if refusal, refused := errors.AsType[*acp.Error](err); refused && l.Config != nil {
 			err = errors.New(redact.Text(l.Config.Profile(), refusal.Error(), redact.Mode{Force: true}))
 		}
-		return nil, p.failed("answer its handshake", err)
+		return nil, p.failed("complete handshake", err)
 	}
 	return p, nil
 }
 
-// Keeps the last lines of the program's standard error, each written to its log too
+// listen copies stderr lines to the log file and retains a redacted ring buffer for failure diagnostics.
 func (p *Program) listen(r io.ReadCloser, read chan struct{}) {
 	defer close(read)
 	defer r.Close()
@@ -155,7 +150,7 @@ func (p *Program) listen(r io.ReadCloser, read chan struct{}) {
 		if p.log != nil {
 			p.log.Write([]byte(line + "\n"))
 		}
-		// What is kept to say why it failed reaches a session's failure and the screens, masked as its log line is
+		// Redact buffered stderr lines because they may appear in session error messages.
 		p.mu.Lock()
 		if p.tail = append(p.tail, redact.LogLine(redact.Logged(line))); len(p.tail) > tailLines {
 			p.tail = p.tail[len(p.tail)-tailLines:]
@@ -167,7 +162,7 @@ func (p *Program) listen(r io.ReadCloser, read chan struct{}) {
 	}
 }
 
-// Asks the program and waits for its answer, read into result unless that is nil. A refusal is an *acp.Error
+// Call sends an RPC request and decodes the response into result, preserving *acp.Error refusals.
 func (p *Program) Call(ctx context.Context, method string, params, result any) error {
 	err := p.conn.Call(ctx, method, params, result)
 	if err == nil || ctx.Err() != nil {
@@ -176,25 +171,25 @@ func (p *Program) Call(ctx context.Context, method string, params, result any) e
 	if _, refused := errors.AsType[*acp.Error](err); refused {
 		return err
 	}
-	return p.failed("answer "+method, err)
+	return p.failed("handle "+method, err)
 }
 
-// Tells the program something it sends no answer to
+// Notify sends a one-way JSON-RPC notification.
 func (p *Program) Notify(method string, params any) error {
 	return p.conn.Notify(method, params)
 }
 
-// Waits until what the program told before now was taken in
+// Settle blocks until prior notifications from the app server have been processed.
 func (p *Program) Settle(ctx context.Context) error {
 	return p.conn.Settle(ctx)
 }
 
-// Closed once the program ended
+// Done returns a channel that closes when the app server exits.
 func (p *Program) Done() <-chan struct{} {
 	return p.done
 }
 
-// Whether the program still runs
+// Alive reports whether the app server process is still running.
 func (p *Program) Alive() bool {
 	select {
 	case <-p.done:
@@ -204,13 +199,12 @@ func (p *Program) Alive() bool {
 	}
 }
 
-// Process id of the program
+// PID returns the OS process ID of the app server.
 func (p *Program) PID() int {
 	return p.proc.Pid()
 }
 
-// Why the program ended, as far as it said: the end of what it wrote to its standard error, otherwise the code it ended with. Empty while
-// it runs and said nothing
+// Said returns buffered stderr output or the exit code if the process terminated, or empty if still running silently.
 func (p *Program) Said() string {
 	select {
 	case <-p.done:
@@ -223,12 +217,12 @@ func (p *Program) Said() string {
 		return text
 	}
 	if code, ended := p.proc.Poll(); ended {
-		return fmt.Sprintf("it ended with exit code %d", code)
+		return fmt.Sprintf("exited with code %d", code)
 	}
 	return ""
 }
 
-// The end of what the program wrote to its standard error, every line of it for zero
+// Tail returns up to the last lines of buffered stderr output (all buffered lines if lines <= 0).
 func (p *Program) Tail(lines int) string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -239,31 +233,30 @@ func (p *Program) Tail(lines int) string {
 	return strings.Join(kept, "\n")
 }
 
-// A failure of the program to do what it was asked, with what it said
+// failed formats an RPC failure, reporting process exit details if the app server terminated.
 func (p *Program) failed(doing string, err error) error {
 	if !errors.Is(err, acp.ErrClosed) && p.Alive() {
-		return fmt.Errorf("The Codex app server did not %s: %v.", doing, strings.TrimRight(err.Error(), "."))
+		return fmt.Errorf("Codex app server failed to %s: %v.", doing, strings.TrimRight(err.Error(), "."))
 	}
 	said := p.Said()
 	if said == "" {
-		return fmt.Errorf("The Codex app server ended before it could %s.", doing)
+		return fmt.Errorf("Codex app server exited before it could %s.", doing)
 	}
 	return &Ended{Doing: doing, Said: said}
 }
 
-// The program ended before it answered
+// Ended indicates the app server process exited before completing a request.
 type Ended struct {
 	Doing string
-	// The end of what it wrote to its standard error, otherwise how it ended
+	// Trailing stderr output or process exit code description.
 	Said string
 }
 
 func (e *Ended) Error() string {
-	return fmt.Sprintf("The Codex app server ended before it could %s. It said: %s", e.Doing, e.Said)
+	return fmt.Sprintf("Codex app server exited before it could %s. Output: %s", e.Doing, e.Said)
 }
 
-// Ends the conversation and the program: nothing more is written to it, which it ends on, and one that goes on is ended with everything it
-// started
+// Close closes the ACP connection and stdin, then terminates the process tree if it does not exit within closeGrace.
 func (p *Program) Close() {
 	p.once.Do(func() {
 		if p.conn != nil {

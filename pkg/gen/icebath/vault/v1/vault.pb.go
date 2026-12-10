@@ -23,10 +23,9 @@ const (
 
 type ListRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile whose vault is read, the one in use when empty
+	// Profile name; defaults to the active profile when empty.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Only the items of the profile's own vault and the names of the password managers, with no item of a manager, no state and no key,
-	// which take time to find
+	// Return only local vault items and source names, skipping slow external queries, source states, and key info.
 	Bare          bool `protobuf:"varint,2,opt,name=bare,proto3" json:"bare,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -76,18 +75,18 @@ func (x *ListRequest) GetBare() bool {
 	return false
 }
 
-// One item the agent may fill in, never its secret
+// Autofill item metadata without secret values.
 type Item struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Handle string                 `protobuf:"bytes,1,opt,name=handle,proto3" json:"handle,omitempty"`
-	// Name of the source it comes from
+	// Originating source name.
 	Source string `protobuf:"bytes,2,opt,name=source,proto3" json:"source,omitempty"`
-	// login, payment or address
+	// Item category: login, payment, or address.
 	Kind       string `protobuf:"bytes,3,opt,name=kind,proto3" json:"kind,omitempty"`
 	Label      string `protobuf:"bytes,4,opt,name=label,proto3" json:"label,omitempty"`
 	Identifier string `protobuf:"bytes,5,opt,name=identifier,proto3" json:"identifier,omitempty"`
 	Origin     string `protobuf:"bytes,6,opt,name=origin,proto3" json:"origin,omitempty"`
-	// Kept in the profile's own vault, so it can be removed here
+	// True if stored in the local profile vault and editable here.
 	Local         bool `protobuf:"varint,7,opt,name=local,proto3" json:"local,omitempty"`
 	Otp           bool `protobuf:"varint,8,opt,name=otp,proto3" json:"otp,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -180,7 +179,7 @@ func (x *Item) GetOtp() bool {
 	return false
 }
 
-// One password manager: on, off or missing, whether it waits to be unlocked, and whether it works with no unlock at all
+// External password manager integration status.
 type Source struct {
 	state       protoimpl.MessageState `protogen:"open.v1"`
 	Name        string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
@@ -188,7 +187,7 @@ type Source struct {
 	State       string                 `protobuf:"bytes,3,opt,name=state,proto3" json:"state,omitempty"`
 	Locked      bool                   `protobuf:"varint,4,opt,name=locked,proto3" json:"locked,omitempty"`
 	Ready       bool                   `protobuf:"varint,5,opt,name=ready,proto3" json:"ready,omitempty"`
-	// Why the source is not available and what to do, empty for the usual words
+	// Unavailability reason and setup instructions; empty when available or using default guidance.
 	Missing       string `protobuf:"bytes,6,opt,name=missing,proto3" json:"missing,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -266,18 +265,18 @@ func (x *Source) GetMissing() string {
 	return ""
 }
 
-// Where the key of the profile's own vault lives: file, keychain, or none before the first item
+// Encryption key storage location: file, keychain, or none before the first item is created.
 type Key struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Storage string                 `protobuf:"bytes,1,opt,name=storage,proto3" json:"storage,omitempty"`
 	Path    string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
 	Service string                 `protobuf:"bytes,3,opt,name=service,proto3" json:"service,omitempty"`
 	Account string                 `protobuf:"bytes,4,opt,name=account,proto3" json:"account,omitempty"`
-	// Where the first key is made while there is none, file or keychain
+	// Configured default target for new keys: file or keychain.
 	Configured string `protobuf:"bytes,5,opt,name=configured,proto3" json:"configured,omitempty"`
-	// Keychain of this computer, or why there is none
+	// OS keychain backend name, or an unavailability reason.
 	Keychain string `protobuf:"bytes,6,opt,name=keychain,proto3" json:"keychain,omitempty"`
-	// Keychain copy a move back to the file could not remove yet
+	// Keychain entry remaining if deletion failed during migration back to file storage.
 	KeychainLeft  string `protobuf:"bytes,7,opt,name=keychain_left,json=keychainLeft,proto3" json:"keychain_left,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -362,13 +361,13 @@ func (x *Key) GetKeychainLeft() string {
 	return ""
 }
 
-// One field of an item of a kind besides its label and site
+// Schema definition for an item field beyond label and origin.
 type Field struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Key      string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
 	Required bool                   `protobuf:"varint,2,opt,name=required,proto3" json:"required,omitempty"`
 	Secret   bool                   `protobuf:"varint,3,opt,name=secret,proto3" json:"secret,omitempty"`
-	// Values it takes, empty for free text
+	// Allowed enum values; empty for free-form text.
 	Choices       []string `protobuf:"bytes,4,rep,name=choices,proto3" json:"choices,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -487,7 +486,7 @@ func (x *Kind) GetFields() []*Field {
 type ListResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Items []*Item                `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty"`
-	// Display names of the password managers that wait to be unlocked
+	// Display names of password managers currently locked.
 	Locked        []string  `protobuf:"bytes,2,rep,name=locked,proto3" json:"locked,omitempty"`
 	Sources       []*Source `protobuf:"bytes,3,rep,name=sources,proto3" json:"sources,omitempty"`
 	Key           *Key      `protobuf:"bytes,4,opt,name=key,proto3" json:"key,omitempty"`
@@ -733,7 +732,7 @@ func (x *ItemRequest) GetHandle() string {
 	return ""
 }
 
-// One field of an item as its page shows it: its value when it is no secret, otherwise only whether one is kept
+// Field state for display: plaintext value for non-secrets, or presence flag for secrets.
 type Value struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Field         *Field                 `protobuf:"bytes,1,opt,name=field,proto3" json:"field,omitempty"`
@@ -797,7 +796,7 @@ func (x *Value) GetSet() bool {
 type ItemResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Item  *Item                  `protobuf:"bytes,1,opt,name=item,proto3" json:"item,omitempty"`
-	// Every field of its kind for an item of the profile's own vault, none for one of a password manager
+	// All schema fields for local items; empty for external password manager items.
 	Values        []*Value `protobuf:"bytes,2,rep,name=values,proto3" json:"values,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -851,9 +850,9 @@ type ChangeRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Handle  string                 `protobuf:"bytes,2,opt,name=handle,proto3" json:"handle,omitempty"`
-	// label for its name, origin for its site, otherwise a field of its kind
+	// Field name ("label", "origin", or a schema field key).
 	Field string `protobuf:"bytes,3,opt,name=field,proto3" json:"field,omitempty"`
-	// Empty takes an optional field away
+	// Empty string clears an optional field.
 	Value         string `protobuf:"bytes,4,opt,name=value,proto3" json:"value,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1120,7 +1119,7 @@ func (x *SetSourceResponse) GetDisplayName() string {
 type MoveKeyRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// keychain or file
+	// Target storage backend: "keychain" or "file".
 	To            string `protobuf:"bytes,2,opt,name=to,proto3" json:"to,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

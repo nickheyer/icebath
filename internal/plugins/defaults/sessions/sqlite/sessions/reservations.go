@@ -17,27 +17,20 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/jsonx"
 )
 
-// The owner's reservations of executions and its reads of the execution ledger: the claim check of each request an execution sends, the
-// private execution reserved for an admitted input and its loss, the subagent execution a running execution reserves on its own receipt
-// stream, and the reads of where an execution runs and whether any execution still runs. The caller verified the identity of the
-// process before any of these runs, and the values it verified arrive as parameters
+// Execution reservation and ledger read operations after caller principal/identity verification.
 
 const (
-	// reserveDelegateKey is the key of the model settings of a reserved subagent session that names the session it was delegated from. The
-	// session.create of the subagent merges its own settings in beside it
+	// reserveDelegateKey is stored in a reserved subagent's model_config to identify its parent session.
 	reserveDelegateKey = "_delegate_from"
-	// reserveMints is how many new session ids a child reservation tries before it gives up, each one taken by a session or by a delete
+	// reserveMints caps ID collision retries when minting a subagent session ID.
 	reserveMints = 64
-	// reserveUnreadable is the sentence of the store failure for a stored child reservation that is neither a child nor a refusal
-	reserveUnreadable = "The stored answer to a subagent reservation can't be read, so icebath can't tell whether the subagent was " +
-		"reserved. Check the session database with Repair in /storage."
+	// reserveUnreadable is returned when a stored child.reserve receipt fails decoding or invariant checks.
+	reserveUnreadable = "Stored subagent reservation answer is unreadable, so icebath cannot determine whether the subagent was " +
+		"reserved. Run Repair in /storage to check the session database."
 )
 
-// VerifyClaim is the claim check the owner runs on each request of an execution, after PublicationTarget resolved the session the request
-// addresses. It is one read, without the epoch fence and without the turn generation of the session. An execution the store does not have
-// is not_found, an execution assigned to another session is permission_denied, a generation other than the execution's is
-// stale_generation, and a secret that does not prove the stored digest is permission_denied, in that order, so a secret that is not
-// identity text is invalid_params only once the execution matched. It answers the record of the execution, a terminal one included.
+// VerifyClaim validates an execution's session assignment, turn generation, and proof secret.
+// Returns not_found, permission_denied, or stale_generation in priority order, returning the Record on match (including terminal executions).
 func (e executions) VerifyClaim(ctx context.Context, execution, session string, generation authority.Generation,
 	secret string) (workers.Record, error) {
 	var row executionRow
@@ -51,13 +44,13 @@ func (e executions) VerifyClaim(ctx context.Context, execution, session string, 
 	case err != nil:
 		return workers.Record{}, err
 	case !found:
-		return workers.Record{}, fault.Refuse(fault.ReasonNotFound, "execution_id", "no execution has this id")
+		return workers.Record{}, fault.Refuse(fault.ReasonNotFound, "execution_id", "execution not found")
 	case row.Session != session:
 		return workers.Record{}, &fault.ProofRejected{Entity: "execution", ID: execution, Field: "session_id",
-			Detail: "the execution belongs to another session"}
+			Detail: "execution belongs to another session"}
 	case row.Generation != generation:
 		return workers.Record{}, &fault.Stale{Kind: fault.StaleGeneration, Entity: "execution", ID: execution, Field: "generation",
-			Detail: "the execution runs another turn"}
+			Detail: "execution is running a different turn"}
 	}
 	proved, err := workers.Proves(row.Digest, secret)
 	if err != nil {
@@ -65,13 +58,12 @@ func (e executions) VerifyClaim(ctx context.Context, execution, session string, 
 	}
 	if !proved {
 		return workers.Record{}, &fault.ProofRejected{Entity: "execution", ID: execution, Field: "adoption_secret",
-			Detail: "the secret does not prove the execution"}
+			Detail: "secret does not prove execution"}
 	}
 	return row.record()
 }
 
-// ReserveAdmission reserves the private compute execution of an admitted input that reserve.Epoch started, and answers its scope with the
-// epoch. The checks before the store are reservation, and the write is reserveIn
+// ReserveAdmission reserves a compute execution for an admitted input within reserve.Epoch and returns its scope.
 func (e executions) ReserveAdmission(ctx context.Context, reserve workers.Reserve) (workers.Scope, error) {
 	s := e.s
 	if err := reservation(reserve); err != nil {
@@ -95,31 +87,23 @@ func (e executions) ReserveAdmission(ctx context.Context, reserve workers.Reserv
 	return scope, nil
 }
 
-// reservation runs the checks of a reservation before the store: a secret that is not identity text, a process id below 1 and a start
-// time that is not a finite number from 0 are invalid_params
+// reservation validates secret syntax, PID >= 1, and finite non-negative Birth before starting a transaction.
 func reservation(reserve workers.Reserve) error {
 	if err := authority.Identity("secret", reserve.Secret); err != nil {
 		return err
 	}
 	switch {
 	case reserve.PID < 1:
-		return fault.Refuse(fault.ReasonInvalidParams, "pid", "the process id of the execution is not a whole number from 1")
+		return fault.Refuse(fault.ReasonInvalidParams, "pid", "execution PID must be an integer >= 1")
 	case math.IsNaN(reserve.Birth) || math.IsInf(reserve.Birth, 0) || reserve.Birth < 0:
-		return fault.Refuse(fault.ReasonInvalidParams, "birth", "the start time of the process is not a finite number from 0")
+		return fault.Refuse(fault.ReasonInvalidParams, "birth", "process start time must be finite and >= 0")
 	}
 	return nil
 }
 
-// reserveIn reserves the execution of kind for the admitted input inside a write that the caller runs, and returns its scope, the session
-// the input was sent to (set as soon as the input is read, also with a refusal) and the session the execution runs on. In order it runs
-// the epoch fence, refuses an input with no live row and no retired copy as not_found, an input that is not the running turn of the epoch
-// as producer_not_started, a stored sender that does not belong to reserve.Principal under reserve.Owner as permission_denied, a session of
-// the input the store does not have as not_found and one that moved on from the turn of the input as stale_generation. The session the
-// local conversation of the input routes to now is where the execution runs, where a receipt whose lineage does not validate is
-// storage_unavailable. An input that already has its execution is admission_conflict, never a replay, and a live execution on the session
-// it runs on is stale_generation. Then that session takes the generation of the input and joins the lineage of the input when it is not
-// the session the input was sent to, and a registered execution of kind is inserted that keeps the digest of the claim of its scope for
-// reserve.Claimant(). The queue and the identity of the input stay with the session it was sent to. Its refusals are plain
+// reserveIn runs inside a write transaction to verify epoch, admission state, sender ownership, turn generation,
+// routed target session, and execution exclusivity, then updates runtime_generation and inserts the registered worker execution.
+// Returns the scope, original admission session, and target execution session.
 func (s *store) reserveIn(ctx context.Context, tx *sql.Tx, reserve workers.Reserve, kind workers.Kind) (workers.Scope, string, string, error) {
 	if err := s.fence(ctx, tx, reserve.Epoch); err != nil {
 		return workers.Scope{}, "", "", err
@@ -130,10 +114,10 @@ func (s *store) reserveIn(ctx context.Context, tx *sql.Tx, reserve workers.Reser
 	}
 	session := row.Session
 	if row.Status != string(authority.AdmissionStarted) || !row.Epoch.Valid || authority.Epoch(row.Epoch.Int64) != reserve.Epoch {
-		return workers.Scope{}, session, "", fault.Refuse(fault.ReasonProducerNotStarted, "admission_id", "the input is not the running turn of this epoch")
+		return workers.Scope{}, session, "", fault.Refuse(fault.ReasonProducerNotStarted, "admission_id", "input is not the active turn of this epoch")
 	}
 	if !authority.SameOwner(string(row.Principal), string(reserve.Principal), reserve.Owner) {
-		return workers.Scope{}, session, "", fault.Refuse(fault.ReasonPermissionDenied, "principal_id", "the input belongs to another sender")
+		return workers.Scope{}, session, "", fault.Refuse(fault.ReasonPermissionDenied, "principal_id", "input belongs to another principal")
 	}
 	_, current, err := runtimeOf(ctx, tx, row.Session)
 	if err != nil {
@@ -141,7 +125,7 @@ func (s *store) reserveIn(ctx context.Context, tx *sql.Tx, reserve workers.Reser
 	}
 	generation := authority.Generation(row.Generation.Int64)
 	if !row.Generation.Valid || current != generation {
-		return workers.Scope{}, session, "", fault.Refuse(fault.ReasonStaleGeneration, "generation", "the session moved on from the turn of the input")
+		return workers.Scope{}, session, "", fault.Refuse(fault.ReasonStaleGeneration, "generation", "session moved past this input's turn")
 	}
 	target, err := physicalTarget(ctx, tx, row.Session)
 	if err != nil {
@@ -153,19 +137,19 @@ func (s *store) reserveIn(ctx context.Context, tx *sql.Tx, reserve workers.Reser
 		return workers.Scope{}, session, target, err
 	}
 	if taken {
-		return workers.Scope{}, session, target, fault.Refuse(fault.ReasonAdmissionConflict, "execution_id", "the input already has its execution")
+		return workers.Scope{}, session, target, fault.Refuse(fault.ReasonAdmissionConflict, "execution_id", "input already has an execution")
 	}
 	live, err := workerStates(ctx, tx, []string{target})
 	if err != nil {
 		return workers.Scope{}, session, target, err
 	}
 	if len(live) > 0 {
-		return workers.Scope{}, session, target, fault.Refuse(fault.ReasonStaleGeneration, "session_id", "another execution holds the session the input runs on")
+		return workers.Scope{}, session, target, fault.Refuse(fault.ReasonStaleGeneration, "session_id", "another execution is active on the target session")
 	}
 	if err := s.check(ctx, tx, target, false); err != nil {
 		return workers.Scope{}, session, target, err
 	}
-	// The fence of the execution follows the session it runs on, while the queue and the identity of the input stay where it was sent
+	// Execution fencing tracks the physical target session while queue and input identity stay on the admission session.
 	if _, err := tx.ExecContext(ctx, `UPDATE sessions SET runtime_generation = ? WHERE id = ?`, int64(generation), target); err != nil {
 		return workers.Scope{}, session, target, err
 	}
@@ -193,13 +177,8 @@ func (s *store) reserveIn(ctx context.Context, tx *sql.Tx, reserve workers.Reser
 	return scope, session, target, nil
 }
 
-// LoseReservation revokes the execution reserved for an admitted input whose goroutine ended before its first write, under the epoch that
-// reserved it, so the input is never run again on its own. In one write it runs the epoch fence, refuses an input with no live row and
-// no retired copy as not_found, and refuses an input that is not the running turn of the epoch at the generation, and an execution that
-// is missing, is not the reservation of that input or runs at another generation or epoch, as stale_generation, so a second loss is
-// refused and never applied again. The execution then becomes terminal with its descendants and its read receipts retired, the input
-// becomes unknown, which holds the inputs queued behind it until it is resolved, and the revision of the session the input was sent to
-// moves by one.
+// LoseReservation revokes a reserved execution that failed before its first write, marking the execution terminal,
+// setting the admission status to unknown (blocking queued inputs until resolved), and bumping runtime_revision.
 func (e executions) LoseReservation(ctx context.Context, epoch authority.Epoch, admission, execution string,
 	generation authority.Generation) error {
 	s := e.s
@@ -216,14 +195,14 @@ func (e executions) LoseReservation(ctx context.Context, epoch authority.Epoch, 
 		session = row.Session
 		if row.Status != string(authority.AdmissionStarted) || !row.Epoch.Valid || authority.Epoch(row.Epoch.Int64) != epoch ||
 			!row.Generation.Valid || authority.Generation(row.Generation.Int64) != generation {
-			return fault.Refuse(fault.ReasonStaleGeneration, "admission_id", "the input is no longer the running turn of this epoch")
+			return fault.Refuse(fault.ReasonStaleGeneration, "admission_id", "input is no longer the active turn of this epoch")
 		}
 		worker, found, err := executionOf(ctx, tx, execution)
 		if err != nil {
 			return err
 		}
 		if !found || execution != workers.AdmissionExecution(row.ID) || worker.Generation != generation || worker.Epoch != epoch {
-			return fault.Refuse(fault.ReasonStaleGeneration, "execution_id", "the execution is not the reservation of this turn")
+			return fault.Refuse(fault.ReasonStaleGeneration, "execution_id", "execution is not the reservation for this turn")
 		}
 		if err := s.check(ctx, tx, row.Session, false); err != nil {
 			return err
@@ -244,15 +223,9 @@ func (e executions) LoseReservation(ctx context.Context, epoch authority.Epoch, 
 	return nil
 }
 
-// ReserveChild runs child.reserve on the receipt stream of at.Execution with the payload as sent and answers the stored reservation. The
-// receipt digest covers that payload alone, {"secret"}, and claim is taken as given, so a resend with other limits or another refusal
-// replays the stored answer. Past the fences and the replay, a payload with another key or without a secret of
-// workers.ChildSecretMin to workers.ChildSecretMax characters is invalid_params. A code from claim.Refuses, counted over the live direct
-// children of the execution, is a committed receipt that answers the code. Otherwise a subagent session is made and a running child
-// execution of at.Execution is inserted on it at generation 0 under at.Epoch, keeping the digest of the claim of its scope for
-// claim.Principal. The session comes from at.Session with the subagent relation and source, takes claim.Profile, or the profile of its
-// parent when that is empty, and the owner-reserved facts of the claim. A working folder the claim leaves empty, the git branch and the
-// repository root are its parent's, and its model settings name the parent it was delegated from.
+// ReserveChild executes child.reserve on the receipt stream for at.Execution.
+// The receipt digest covers only {"secret"}; claim policy is evaluated live on first commit
+// to either record a refusal receipt or create a subagent session and running child execution.
 func (e executions) ReserveChild(ctx context.Context, at workers.Ident, payload json.RawMessage,
 	claim workers.ChildClaim) (workers.ChildReservation, error) {
 	ops := map[string]operation{workers.OpChildReserve: e.s.reserveChild(at, claim)}
@@ -263,17 +236,16 @@ func (e executions) ReserveChild(ctx context.Context, at workers.Ident, payload 
 	return reserveAnswer(answer)
 }
 
-// reserveChild returns the operation child.reserve for the write at at under the claim: the refusal of the claim as the stored answer, or
-// a new subagent session with its running child execution
+// reserveChild builds the transactional handler for child.reserve under at and claim.
 func (s *store) reserveChild(at workers.Ident, claim workers.ChildClaim) operation {
 	return func(ctx context.Context, tx *sql.Tx, session string, payload *jsonx.Object) (any, error) {
 		secret, ok := payload.Value("secret").(string)
 		if payload.Len() != 1 || !ok || reserveChars(secret) < workers.ChildSecretMin || reserveChars(secret) > workers.ChildSecretMax {
-			return nil, fault.Refuse(fault.ReasonInvalidParams, "secret", "a reservation carries one secret of 16 to 256 characters and nothing else")
+			return nil, fault.Refuse(fault.ReasonInvalidParams, "secret", "reservation requires only a secret between 16 and 256 characters")
 		}
 		low, high := workers.Descendants(at.Execution)
 		var live int
-		// A direct child has no further separator past the prefix that the low bound of the range is
+		// Direct children have no additional '/' separator past the child-prefix lower bound.
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM worker_executions WHERE execution_id >= ? AND execution_id < ?
 			AND instr(substr(execution_id, length(?) + 1), '/') = 0 AND status <> 'terminal'`, low, high, low).Scan(&live); err != nil {
 			return nil, err
@@ -287,7 +259,7 @@ func (s *store) reserveChild(at workers.Ident, claim workers.ChildClaim) operati
 			&branch, &root)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
-			return nil, fault.Refuse(fault.ReasonNotFound, "session_id", "no session has this id")
+			return nil, fault.Refuse(fault.ReasonNotFound, "session_id", "session not found")
 		case err != nil:
 			return nil, err
 		}
@@ -326,8 +298,7 @@ func (s *store) reserveChild(at workers.Ident, claim workers.ChildClaim) operati
 	}
 }
 
-// reserveSessionID returns a new id for a reserved subagent session, minted from the clock reading the session starts at: an id that no
-// session holds and that no delete retired, so the subagent never lands beside the marker of a deleted session
+// reserveSessionID generates a new session ID that is unused by any active or retired session.
 func reserveSessionID(ctx context.Context, tx *sql.Tx, at time.Time) (string, error) {
 	for range reserveMints {
 		id := sessions.NewID(at, sessions.DefaultHex)
@@ -340,11 +311,10 @@ func reserveSessionID(ctx context.Context, tx *sql.Tx, at time.Time) (string, er
 			return id, nil
 		}
 	}
-	return "", fault.Refuse(fault.ReasonStorageUnavailable, "session_id", "every new session id tried for the subagent was taken")
+	return "", fault.Refuse(fault.ReasonStorageUnavailable, "session_id", "all candidate session IDs for subagent were already taken")
 }
 
-// reserveChars counts the characters of text the way Python counts a str, which the bounds of a child secret count in: a lone surrogate
-// in its three-byte form is one character, and so is each byte that is not UTF-8
+// reserveChars counts characters using Python str length semantics (lone UTF-8 surrogates and invalid bytes count as 1 each).
 func reserveChars(text string) int {
 	count := 0
 	for i := 0; i < len(text); count++ {
@@ -358,8 +328,7 @@ func reserveChars(text string) int {
 	return count
 }
 
-// reserveAnswer reads the stored result of child.reserve: the child the reservation made, or the code it refused with. Any other shape is
-// a permanent store failure, because the store never stores one
+// reserveAnswer decodes a stored child.reserve receipt into a ChildReservation or returns a permanent store error.
 func reserveAnswer(raw json.RawMessage) (workers.ChildReservation, error) {
 	var reservation workers.ChildReservation
 	if err := json.Unmarshal(raw, &reservation); err != nil {
@@ -368,12 +337,12 @@ func reserveAnswer(raw json.RawMessage) (workers.ChildReservation, error) {
 	refused, made := reservation.Refused != "", reservation.Child != nil
 	if refused == made || made && (reservation.Child.Session == "" || reservation.Child.Execution == "") {
 		return workers.ChildReservation{}, &fault.StoreError{Kind: fault.ErrPermanent, Text: reserveUnreadable,
-			Err: errors.New("the stored answer of child.reserve is neither one child nor one refusal code")}
+			Err: errors.New("stored child.reserve answer contains neither a valid child nor a refusal code")}
 	}
 	return reservation, nil
 }
 
-// ExecutionSession returns the session the execution is assigned to, and an empty string for an empty id or an id no execution has.
+// ExecutionSession returns the session ID assigned to execution, or "" if execution is empty or not found.
 func (e executions) ExecutionSession(ctx context.Context, execution string) (string, error) {
 	if execution == "" {
 		return "", nil

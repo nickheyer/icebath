@@ -18,47 +18,46 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/runner"
 )
 
-// The rooms as the screens, /rooms and the HTTP API reach them: each verb on the store and the runtime, and the words of /rooms
+// Verbs implements room operations for the UI, /rooms slash commands, and HTTP API.
 type Verbs struct {
 	config  *config.Config
 	store   *room.Store
 	runtime *turns.Runtime
 	host    *runner.Runner
-	// Peers of the profiles, which rooms seat members of and are shared with, and the syncs of the rooms shared with them
+	// Peer registry and sync pump for remote members and shared rooms.
 	peers *peers.Peers
 	pump  *Pump
 }
 
-// Who asks: the profile and session a command was typed in, a person a chat app limits to commands that read, words typed in a chat
+// From identifies the caller profile, session, and chat permission constraints.
 type From struct {
 	Profile, Session string
 	Limited, Chat    bool
 }
 
-// A room with how its work stands, as State and List give it
+// State aggregates a room with its runtime status, pending tasks, approvals, stalls, pauses, remote links, shares, or replica info.
 type State struct {
 	Room room.Room
-	// This installation hosts it
+	// True when this instance is the current authority for the room.
 	Here     bool
 	Standing room.Standing
-	// Replies not over, in the order they go. nil in a list
+	// Active or pending reply tasks in order; nil in list results.
 	Tasks []room.Task
-	// Approvals the replies wait on, answered ones not taken up yet too. nil in a list
+	// Pending or recently answered approval requests; nil in list results.
 	Asks  []room.Ask
 	Stall room.Stall
-	// How the discussion that came to rest last stands for letting it go on. Zero in a list
+	// Pause state for the most recently paused discussion; zero in list results.
 	Pause room.Pause
-	// How the room reaches each member of another icebath, by member. nil in a list
+	// Remote member links keyed by member ID; nil in list results.
 	Links map[string]room.Link
-	// Peers the room is shared with, of a room hosted here
+	// Active shares for locally hosted rooms.
 	Shares []room.Share
-	// The copy kept here of a room another icebath hosts, nil for any other room, and the changes queued on it that its home did not
-	// make yet
+	// Replica metadata and queued local operation count for shared replicas.
 	Replica *room.Replica
 	Queued  int
 }
 
-// How the work of a room stands, as its home tells the icebaths it is shared with
+// Told is the host work summary serialized into replica sync payloads.
 type Told struct {
 	Standing room.Standing
 	Tasks    []room.Task
@@ -67,47 +66,47 @@ type Told struct {
 	Pause    room.Pause
 }
 
-// What a room made here may be, as Capabilities gives it
+// Limits describes the hosting identity, member bounds, discussion caps, and eligible local profiles.
 type Limits struct {
-	// Id of this installation as the host of rooms
+	// Authority ID of this instance.
 	Authority string
-	// Fewest and most members a room seats
+	// Minimum and maximum members per room.
 	LeastMembers, MostMembers int
-	// Most rounds and most replies after one message before the discussion pauses, as the settings have them
+	// Configured discussion round and message limits.
 	Rounds, Messages int
-	// Profiles a new room may seat
+	// Local profiles eligible for new rooms.
 	Profiles []string
 }
 
-// A reply, or the preparation of the room, that waits on the user
+// Pending represents a deferred/indeterminate task or stalled room preparation awaiting user action.
 type Pending struct {
-	// What Retry and Discard take: the id of a task, or prepare: and the newest seq of the log for the preparation of a stalled room
+	// Task ID, or "prepare:<latest_seq>" for stalled room preparation.
 	Task string
-	// Member whose reply it is, empty for the preparation
+	// Member ID for reply tasks, or empty for room preparation.
 	Member string
-	// deferred, indeterminate or stalled
+	// One of deferred, indeterminate, or stalled.
 	Status string
-	// Why it waits
+	// Human-readable reason or error message.
 	Reason string
-	// Which of Retry and Discard it takes
+	// Supported user actions.
 	Retry, Discard bool
-	// What Retry and Discard are fenced on
+	// Optimistic concurrency fence values for Retry and Discard.
 	Generation, Cancels int64
-	// Since when it waits
+	// Timestamp when the item entered its pending state.
 	Since time.Time
 }
 
-// A member is answering, waits to, or is being stopped
+// Working reports whether any reply is queued, running, or stopping.
 func (s State) Working() bool {
 	return s.Standing.Counts[room.Queued]+s.Standing.Counts[room.Running]+s.Standing.Counts[room.Stopping] > 0
 }
 
-// A reply whose outcome is not known, or one that is being stopped, holds the next ones up
+// Blocked reports whether an indeterminate or stopping reply is blocking subsequent replies.
 func (s State) Blocked() bool {
 	return s.Standing.Counts[room.Indeterminate]+s.Standing.Counts[room.Stopping] > 0
 }
 
-// How many things wait on the user: approvals with no answer, replies to try again or let go, and the preparation of a stalled room
+// Waiting returns the count of items awaiting user action: unanswered approvals, deferred/indeterminate tasks, and room stalls.
 func (s State) Waiting() int {
 	waiting := s.Standing.Asks + s.Standing.Counts[room.Deferred] + s.Standing.Counts[room.Indeterminate]
 	if s.Stall.Stalled {
@@ -116,8 +115,7 @@ func (s State) Waiting() int {
 	return waiting
 }
 
-// What waits on the user to have it tried again or let go, in the order the replies go and the preparation of a stalled room last: a
-// reply put off takes both, one whose outcome is not known takes Discard, the preparation takes Retry. Of a room as State gives it
+// Pending returns deferred/indeterminate tasks and any stalled room preparation in display order.
 func (s State) Pending() []Pending {
 	var out []Pending
 	for _, task := range s.Tasks {
@@ -141,7 +139,7 @@ func (s State) Pending() []Pending {
 	return out
 }
 
-// The first of the times that is set, the zero time when none is
+// first returns the first non-zero timestamp, or the zero time.
 func first(times ...time.Time) time.Time {
 	for _, at := range times {
 		if !at.IsZero() {
@@ -151,7 +149,7 @@ func first(times ...time.Time) time.Time {
 	return time.Time{}
 }
 
-// A refusal of the verbs in words of their own, which errors.Is tells as the refusal of the rooms it is a kind of
+// refusal wraps a room.Refusal category with a specific error message.
 type refusal struct {
 	kind *room.Refusal
 	text string
@@ -159,15 +157,15 @@ type refusal struct {
 
 func (r *refusal) Error() string { return r.text }
 
-// Whether the target is the refusal of the rooms this one is a kind of, or what that is a kind of
+// Is reports whether target matches the underlying room refusal category.
 func (r *refusal) Is(target error) bool { return errors.Is(r.kind, target) }
 
-// A refusal of the kind in the words given
+// refuse constructs a formatted refusal error under kind.
 func refuse(kind *room.Refusal, format string, args ...any) error {
 	return &refusal{kind: kind, text: fmt.Sprintf(format, args...)}
 }
 
-// What a refusal says, in the words of the verbs or of the rooms, whatever wraps it. The error as it reads for any other
+// worded extracts the user-facing message from a refusal or room.Refusal, falling back to err.Error().
 func worded(err error) string {
 	if mine, ok := errors.AsType[*refusal](err); ok {
 		return mine.text
@@ -178,8 +176,7 @@ func worded(err error) string {
 	return err.Error()
 }
 
-// A refusal of the policy as the verbs give it: the refusal of the rooms or of the verbs it is, otherwise a refusal of what was asked, in
-// its own words
+// ruled normalizes non-refusal policy errors into room.ErrInvalid refusals.
 func ruled(err error) error {
 	if err == nil {
 		return nil
@@ -193,16 +190,16 @@ func ruled(err error) error {
 	return &refusal{kind: room.ErrInvalid, text: err.Error()}
 }
 
-// Profiles of this computer by name, the default one first
+// profiles lists local profile names with the default profile first.
 func (v *Verbs) profiles() ([]string, error) {
 	names, err := profile.Names(v.config)
 	if err != nil {
-		return nil, fmt.Errorf("This computer's profiles could not be listed: %w. Check that the profiles folder is readable.", err)
+		return nil, fmt.Errorf("Failed to list local profiles: %w. Check that the profiles directory is readable.", err)
 	}
 	return names, nil
 }
 
-// Profiles a new room may seat: every profile of this computer, those Allowed profiles names alone when it names any
+// seatable returns local profiles eligible for new rooms, filtered by the allowed-profiles setting if non-empty.
 func (v *Verbs) seatable() ([]string, error) {
 	names, err := v.profiles()
 	if err != nil {
@@ -215,8 +212,7 @@ func (v *Verbs) seatable() ([]string, error) {
 	return slices.DeleteFunc(names, func(name string) bool { return !slices.Contains(allowed, name) }), nil
 }
 
-// What a room made here may be: this installation as the host of rooms, how many members a room seats, how long a discussion goes
-// before it pauses, and the profiles a new room may seat
+// Capabilities returns local hosting identity, member/discussion limits, and eligible profiles.
 func (v *Verbs) Capabilities(ctx context.Context, from From) (Limits, error) {
 	authority, err := v.store.Authority(ctx)
 	if err != nil {

@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-// Start time of a process, kernel ticks on Linux else ps's lstart in centiseconds
+// StartTime returns the process start timestamp (kernel ticks on Linux, centiseconds via ps elsewhere).
 func StartTime(pid int) (int64, bool) {
 	if pid <= 0 {
 		return 0, false
@@ -27,7 +27,7 @@ func StartTime(pid int) (int64, bool) {
 		}
 		return 0, false
 	}
-	// ps is asked in one language and one time zone, so two readings of one process are the same whatever the settings of the reader
+	// Force C locale and UTC so ps lstart formatting is consistent.
 	cmd := Helper(context.Background(), nil, "ps", "-o", "lstart=", "-p", strconv.Itoa(pid))
 	cmd.Env = append(cmd.Env, "LC_ALL=C", "TZ=UTC")
 	out, err := cmd.Output()
@@ -43,7 +43,7 @@ func StartTime(pid int) (int64, bool) {
 	return 0, false
 }
 
-// Fields of /proc/<pid>/stat after the command name, the state first
+// statFields extracts whitespace-separated fields from /proc/<pid>/stat after the command name.
 func statFields(stat string) []string {
 	end := strings.LastIndexByte(stat, ')')
 	if end < 0 {
@@ -52,7 +52,7 @@ func statFields(stat string) []string {
 	return strings.Fields(stat[end+1:])
 }
 
-// Whether the process exists, though it may be a zombie
+// Running reports whether pid exists in the process table (including zombies).
 func Running(pid int) bool {
 	if pid <= 0 {
 		return false
@@ -61,7 +61,7 @@ func Running(pid int) bool {
 	return err == nil || errors.Is(err, syscall.EPERM)
 }
 
-// Whether the process exited and waits for its parent to reap it
+// Zombie reports whether pid is a zombie process.
 func Zombie(pid int) bool {
 	if data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid)); err == nil {
 		fields := statFields(string(data))
@@ -71,8 +71,7 @@ func Zombie(pid int) bool {
 	return err == nil && strings.HasPrefix(strings.TrimSpace(string(out)), "Z")
 }
 
-// Whether the process runs and is no zombie, and its start time with whether that could be read, from one read of its stat file where
-// this machine has one
+// Standing reports whether pid is alive (non-zombie), its start time, and whether start time was readable.
 func Standing(pid int) (bool, int64, bool) {
 	if !Running(pid) {
 		return false, 0, false

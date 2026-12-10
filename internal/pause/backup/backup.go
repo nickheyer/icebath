@@ -11,7 +11,7 @@ func Register(host *backup.Backup) {
 	host.Register(kept{})
 }
 
-// A stop in force, of everything in the folder every profile shares and of a profile in its own: what a backup restores holds as it held
+// Include global and per-profile pause files in backups so active stops persist across restores.
 func (kept) Keeps(*config.Config) []backup.Kept {
 	return []backup.Kept{
 		{Path: "paused.json", Shared: true, Kind: backup.State, Title: "Emergency stop"},

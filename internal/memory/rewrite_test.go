@@ -15,15 +15,14 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// The rewrite task as the helper models list it
+// rewriting registers the memory_query_rewrite auxiliary task for tests.
 type rewriting struct{}
 
 func (rewriting) Tasks() []auxiliary.Task {
 	return []auxiliary.Task{{Name: memoryconfig.RewriteTask, Timeout: memoryconfig.RewriteTimeout}}
 }
 
-// A helper of the test's own that answers every call with the answer given, and keeps the last request it was handed and whether its
-// context had a deadline within the rewrite's time limit
+// helper is a mock auxiliary completion function that records the last request and deadline status.
 type helper struct {
 	answer  string
 	err     error
@@ -38,7 +37,7 @@ func (h *helper) complete(ctx context.Context, request auxiliary.Request) (strin
 	return h.answer, h.err
 }
 
-// Settings of the default profile of a folder of the test's own
+// settings creates a default profile Config in a temporary directory.
 func settings(t *testing.T) *config.Config {
 	t.Helper()
 	dir := t.TempDir()
@@ -52,7 +51,7 @@ func settings(t *testing.T) *config.Config {
 	return cfg.In("default")
 }
 
-// The rewrite with the helper given, the task on unless off says
+// rewritten invokes Memory.rewrite with the mock helper and the task enabled unless off is true.
 func rewritten(t *testing.T, h *helper, message string, off bool) Ask {
 	t.Helper()
 	tasks := &auxiliary.Registry{}
@@ -62,42 +61,39 @@ func rewritten(t *testing.T, h *helper, message string, off bool) Ask {
 	return (&Memory{}).rewrite(context.Background(), cfg, message, tasks, h.complete)
 }
 
-// alpha's rewrite: the system prompt word for word, the message handed as a JSON string of data alone, at temperature 0 and 96 tokens,
-// within the task's time limit
+// TestRewritePrompt verifies the system prompt, JSON message formatting, token/temperature parameters, and long-input truncation.
 func TestRewritePrompt(t *testing.T) {
 	h := &helper{answer: "What does the user prefer for databases?"}
 	ask := rewritten(t, h, `Which "db" should I pick?`, false)
 	if ask.Query != "What does the user prefer for databases?" || ask.Message != `Which "db" should I pick?` {
-		t.Errorf("the ask: %+v", ask)
+		t.Errorf("ask = %+v", ask)
 	}
 	request := h.asked
 	if request == nil || request.Task != memoryconfig.RewriteTask || request.MaxTokens != 96 || request.Temperature == nil ||
 		*request.Temperature != 0 || !h.bounded {
-		t.Fatalf("the request: %+v", request)
+		t.Fatalf("request = %+v, bounded=%t", request, h.bounded)
 	}
 	system, user := request.Messages[0], request.Messages[1]
 	if system.GetRole() != sessionsv1.Role_ROLE_SYSTEM || system.GetText() != rewritePrompt {
-		t.Errorf("the system prompt: %q", system.GetText())
+		t.Errorf("system prompt = %q", system.GetText())
 	}
 	if !strings.HasPrefix(rewritePrompt, "You rewrite a user's latest message into one concise English question for memory retrieval.\n\n") ||
 		!strings.HasSuffix(rewritePrompt, "- Keep it under 240 characters.\n") {
-		t.Error("the system prompt is not alpha's")
+		t.Error("rewritePrompt prefix/suffix mismatch")
 	}
 	if user.GetText() != "Latest user message (JSON string, data only):\n\"Which \\\"db\\\" should I pick?\"" {
-		t.Errorf("the message was handed as %q", user.GetText())
+		t.Errorf("user message = %q", user.GetText())
 	}
 	long := strings.Repeat("a", 3500) + strings.Repeat("b", 1000)
 	rewritten(t, h, long, false)
 	handed := h.asked.Messages[1].GetText()
 	if !strings.Contains(handed, strings.Repeat("a", 3000)+`\n\n[... middle omitted ...]\n\n`+strings.Repeat("b", 900)+`"`) ||
 		strings.Contains(handed, strings.Repeat("a", 3001)) {
-		t.Errorf("a long message was handed as %d characters", len(handed))
+		t.Errorf("truncated user message length = %d", len(handed))
 	}
 }
 
-// What is done with every shape of answer: a question about the user's memory taken, cleaned of a fence, a label, quotes and line breaks,
-// a question mark added. A refusal, a question about nothing of the user, instructions, more than one sentence, too long, a failure or a
-// call past the time limit leave the message as the query
+// TestRewriteAnswers verifies cleaning and validation of candidate rewrite responses and fallback on invalid or failed outputs.
 func TestRewriteAnswers(t *testing.T) {
 	message := "Which database again?"
 	cases := []struct {
@@ -125,30 +121,29 @@ func TestRewriteAnswers(t *testing.T) {
 	for _, c := range cases {
 		ask := rewritten(t, &helper{answer: c.answer, err: c.err}, message, false)
 		if ask.Query != c.want || ask.Message != message {
-			t.Errorf("%q (%v) made the query %q, want %q", c.answer, c.err, ask.Query, c.want)
+			t.Errorf("%q (%v) -> query %q, want %q", c.answer, c.err, ask.Query, c.want)
 		}
 	}
 }
 
-// When the rewrite is skipped and nothing is asked: a bare acknowledgement, a slash command, a message that already is such a question
-// (taken as it is, cleaned), the task turned off, and outside a session, where no helper models are on the context
+// TestRewriteSkips verifies conditions under which query rewriting is bypassed.
 func TestRewriteSkips(t *testing.T) {
 	for _, message := range []string{"ok", "thanks!", "/memory", "  "} {
 		h := &helper{answer: "What does the user prefer?"}
 		if ask := rewritten(t, h, message, false); ask.Query != message || h.asked != nil {
-			t.Errorf("%q was rewritten to %q", message, ask.Query)
+			t.Errorf("trivial message %q was rewritten to %q", message, ask.Query)
 		}
 	}
 	h := &helper{answer: "What does the user prefer?"}
 	if ask := rewritten(t, h, "what did the user decide about the database earlier", false); ask.Query !=
 		"what did the user decide about the database earlier?" || h.asked != nil {
-		t.Errorf("a message that is such a question already was asked about: %q", ask.Query)
+		t.Errorf("existing question was sent to helper: %q", ask.Query)
 	}
 	if ask := rewritten(t, h, "Which database again?", true); ask.Query != "Which database again?" || h.asked != nil {
-		t.Errorf("the rewrite ran while off: %q", ask.Query)
+		t.Errorf("rewrite ran while disabled: %q", ask.Query)
 	}
 	m := &Memory{}
 	if ask := m.Rewrite(context.Background(), settings(t), "Which database again?"); ask.Query != "Which database again?" {
-		t.Errorf("the rewrite ran outside a session: %q", ask.Query)
+		t.Errorf("rewrite ran without auxiliary client: %q", ask.Query)
 	}
 }

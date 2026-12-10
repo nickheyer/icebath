@@ -15,7 +15,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// TestAncestry checks that each error matches its own kind and every kind above it, and no kind on another branch.
+// Verify that each error matches its own kind and ancestor kinds, and does not match sibling branches.
 func TestAncestry(t *testing.T) {
 	driver := errors.New("database is locked")
 	cases := []struct {
@@ -99,7 +99,7 @@ func TestAncestry(t *testing.T) {
 	}
 }
 
-// TestCauses checks the cause every class declares and the first declared cause CauseOf finds in a chain.
+// Verify Causes ordering and CauseOf traversal across error chains.
 func TestCauses(t *testing.T) {
 	causes := Causes()
 	want := []Cause{"locked", "compression", "compression_closed", "turn_lease", "corrupt", "fts_index", "replaced", "deleted_wal",
@@ -147,13 +147,13 @@ func TestCauses(t *testing.T) {
 	}
 }
 
-// TestSentences checks that every error reads as a full sentence and that the store's own text replaces the usual one.
+// Verify that all fault errors format as complete sentences and respect custom text overrides.
 func TestSentences(t *testing.T) {
 	if got := TurnLeaseLost("s", "custom text").Error(); got != "custom text" {
-		t.Errorf("a turn lease conflict with its own text says %q", got)
+		t.Errorf("TurnLeaseLost custom text = %q", got)
 	}
 	if got := (&RewindRefused{Session: "s", Reason: RewindHistoryChanged, Text: "custom text"}).Error(); got != "custom text" {
-		t.Errorf("a rewind refusal with its own text says %q", got)
+		t.Errorf("RewindRefused custom text = %q", got)
 	}
 	records := []error{CompressionBusy("s1", ""), CompressionInProgress("s1"), TurnLeaseLost("s1", ""), WriteGuarded("s1"),
 		HeldRowRewritten("s1"), PruneRowUnresolved("s1"), PruneRowStale("s1"), CooldownRestoreRefused("s1", ""),
@@ -161,27 +161,27 @@ func TestSentences(t *testing.T) {
 		&NotFound{Entity: "admission", ID: "s1"}, &Conflict{Entity: "admission", ID: "s1"}, &ExportTooLarge{Session: "s1", Limit: 10}}
 	for _, err := range records {
 		if !strings.Contains(err.Error(), "s1") {
-			t.Errorf("%q leaves out the record id", err)
+			t.Errorf("%q omits record ID", err)
 		}
 		sentence(t, err.Error())
 	}
 	if got := (&CompressionClosed{Session: "s", Tip: "t2"}).Error(); !strings.Contains(got, "session t2") {
-		t.Errorf("a closed session with a continuation says %q", got)
+		t.Errorf("CompressionClosed with continuation = %q", got)
 	}
 	if got := (&CompressionClosed{Session: "s", Tip: "s"}).Error(); strings.Contains(got, "Continue in") {
-		t.Errorf("a closed session without a continuation says %q", got)
+		t.Errorf("CompressionClosed without continuation = %q", got)
 	}
 	if got := (&ExportTooLarge{Session: "s", Count: 2500, Limit: 1000}).Error(); !strings.Contains(got, "1,000") {
-		t.Errorf("an export over the limit says %q", got)
+		t.Errorf("ExportTooLarge = %q", got)
 	}
-	if got := (&NotFound{Entity: "worker_execution"}).Error(); got != "There is no such worker execution, so nothing was changed." {
-		t.Errorf("a missing record without an id says %q", got)
+	if got := (&NotFound{Entity: "worker_execution"}).Error(); got != "No matching worker execution was found, so nothing was changed." {
+		t.Errorf("NotFound without ID = %q", got)
 	}
 	if got := (&Unsupported{Capability: "full_text_search"}).Error(); !strings.Contains(got, "full text search") {
-		t.Errorf("an unsupported capability says %q", got)
+		t.Errorf("Unsupported = %q", got)
 	}
 	if got := ErrHeldRowRewritten.With("Kept text.").Error(); got != "Kept text." {
-		t.Errorf("a kind with its own text says %q", got)
+		t.Errorf("Kind.With custom text = %q", got)
 	}
 	kinds := []*Kind{ErrPersistence, ErrNotFound, ErrRowMissing, ErrExportTooLarge, ErrUnsupported, ErrConflict, ErrCompressionClosed,
 		ErrCompressionBusy, ErrCompressionInProgress, ErrTurnLeaseLost, ErrWriteGuarded, ErrRewindRefused, ErrHeldRowRewritten,
@@ -204,7 +204,7 @@ func TestSentences(t *testing.T) {
 	}
 }
 
-// sentence fails the test when text does not start like a sentence or does not end with a period
+// sentence fails if text does not start with an uppercase letter (or "icebath ") or does not end with a period.
 func sentence(t *testing.T, text string) {
 	t.Helper()
 	first, _ := utf8.DecodeRuneInString(text)
@@ -213,14 +213,14 @@ func sentence(t *testing.T, text string) {
 	}
 }
 
-// TestRefusalCuts checks that a refusal field and detail become one printable line of at most 80 and 160 characters.
+// Verify that Refusal truncates Field and Detail to single printable lines of 80 and 160 runes.
 func TestRefusalCuts(t *testing.T) {
 	refusal := Refuse(ReasonInvalidParams, "a\nb", strings.Repeat("x", 500))
 	if refusal.Reason != ReasonInvalidParams || refusal.Field != "a b" || utf8.RuneCountInString(refusal.Detail) != 160 {
-		t.Errorf("the refusal is %+v", refusal)
+		t.Errorf("refusal = %+v", refusal)
 	}
 	if got := Refuse("x", "\x00\x01", "").Field; got != "" {
-		t.Errorf("a field with no printable character keeps %q", got)
+		t.Errorf("non-printable field = %q, want empty", got)
 	}
 	cases := []struct {
 		text  string
@@ -245,20 +245,20 @@ func TestRefusalCuts(t *testing.T) {
 	built := &Refusal{Reason: ReasonSessionPinned, Field: "session_id\nlist", Detail: strings.Repeat("y", 300)}
 	wire := detail(t, built)
 	if wire.GetReason() != ReasonSessionPinned || wire.GetField() != "session_id list" || utf8.RuneCountInString(wire.GetDetail()) != 160 {
-		t.Errorf("a refusal literal sends the service detail %v", wire)
+		t.Errorf("wire refusal detail = %v", wire)
 	}
 }
 
-// detail returns the refusal detail the service error of err carries
+// detail extracts the sessionsv1.Refusal error detail from err.
 func detail(t *testing.T, err error) *sessionsv1.Refusal {
 	t.Helper()
 	refused, ok := errors.AsType[*connect.Error](err)
 	if !ok {
-		t.Fatalf("%v has no service error", err)
+		t.Fatalf("%v has no Connect error", err)
 	}
 	details := refused.Details()
 	if len(details) != 1 {
-		t.Fatalf("%v has %d details", err, len(details))
+		t.Fatalf("%v has %d details, want 1", err, len(details))
 	}
 	message, decodeErr := connectproto.UnmarshalErrorDetail(details[0])
 	if decodeErr != nil {
@@ -266,16 +266,16 @@ func detail(t *testing.T, err error) *sessionsv1.Refusal {
 	}
 	wire, ok := message.(*sessionsv1.Refusal)
 	if !ok {
-		t.Fatalf("%v has a %T detail", err, message)
+		t.Fatalf("%v has detail type %T", err, message)
 	}
 	return wire
 }
 
-// TestTypedRefusals checks the reason and fields each typed refusal carries and the Refusal errors.As finds in its chain.
+// Verify typed refusal reasons, fields, and errors.As matching.
 func TestTypedRefusals(t *testing.T) {
 	stale := &Stale{Kind: StaleGeneration, Entity: "admission", ID: "a1", Field: "generation"}
 	if stale.Kind != StaleGeneration || stale.Entity != "admission" || stale.ID != "a1" {
-		t.Errorf("the fence refusal is %+v", stale)
+		t.Errorf("stale = %+v", stale)
 	}
 	cases := []struct {
 		err    error
@@ -294,32 +294,32 @@ func TestTypedRefusals(t *testing.T) {
 	for _, c := range cases {
 		var refusal *Refusal
 		if !errors.As(c.err, &refusal) || refusal.Reason != c.reason {
-			t.Errorf("%v carries refusal %+v, want reason %q", c.err, refusal, c.reason)
+			t.Errorf("%v: refusal = %+v, want reason %q", c.err, refusal, c.reason)
 			continue
 		}
 		if !errors.Is(c.err, ErrRefusal) || c.err.Error() != refusal.Error() {
-			t.Errorf("%v says something other than its refusal", c.err)
+			t.Errorf("%v does not match ErrRefusal or refusal message", c.err)
 		}
 		if got := detail(t, c.err).GetReason(); got != c.reason {
-			t.Errorf("%v sends a service detail with reason %q", c.err, got)
+			t.Errorf("%v: wire reason = %q, want %q", c.err, got, c.reason)
 		}
 	}
 	var refusal *Refusal
 	if !errors.As(stale, &refusal) || refusal.Field != "generation" {
-		t.Errorf("the fence refusal carries %+v", refusal)
+		t.Errorf("stale refusal = %+v", refusal)
 	}
 	if !errors.Is(Refuse(ReasonQueueFull, "queue", "full"), &Refusal{Reason: ReasonQueueFull}) {
-		t.Error("a refusal does not match a refusal with the same reason")
+		t.Error("Refusal did not match Refusal with same reason")
 	}
 	if errors.Is(Refuse(ReasonQueueFull, "queue", ""), &Refusal{Reason: ReasonQueueFull, Field: "other"}) {
-		t.Error("a refusal matches a refusal with another field")
+		t.Error("Refusal matched Refusal with different field")
 	}
 	if errors.Is(Refuse(ReasonQueueFull, "", ""), &Refusal{Reason: ReasonSessionBusy}) {
-		t.Error("a refusal matches a refusal with another reason")
+		t.Error("Refusal matched Refusal with different reason")
 	}
 }
 
-// TestStoreFailures checks that a settlement retry loop retries store failures and never a refusal or a conflict.
+// Verify that StoreFailure returns true for storage errors and false for refusals and conflicts.
 func TestStoreFailures(t *testing.T) {
 	failures := []error{Contention("", nil), &StoreError{Kind: ErrDiskFull}, &StoreError{Kind: ErrQuarantined},
 		&StoreError{Kind: ErrUnavailable}, &StoreError{Kind: ErrDeletedWAL}, &StoreError{}, &Drift{},
@@ -339,7 +339,7 @@ func TestStoreFailures(t *testing.T) {
 	}
 }
 
-// TestGuardRefusals checks which conflicts a transcript guard refuses with and the session_busy refusal a client reads for them.
+// Verify GuardRefusal matching and Busy refusal generation.
 func TestGuardRefusals(t *testing.T) {
 	for _, err := range []error{TurnLeaseLost("s", ""), CompressionInProgress("s"), fmt.Errorf("write: %w", TurnLeaseLost("s", "")),
 		ErrTurnLeaseLost.With("This session is not running here, so nothing was saved to it.")} {
@@ -354,15 +354,15 @@ func TestGuardRefusals(t *testing.T) {
 	}
 	turn := Busy(TurnLeaseLost("s", ""))
 	if turn.Reason != ReasonSessionBusy || turn.Field != "" {
-		t.Errorf("a lost turn lease reads as %+v", turn)
+		t.Errorf("Busy(TurnLeaseLost) = %+v", turn)
 	}
 	compressing := Busy(CompressionInProgress("s"))
 	if compressing.Reason != ReasonSessionBusy || compressing.Field != "compression" {
-		t.Errorf("a live summary lease reads as %+v", compressing)
+		t.Errorf("Busy(CompressionInProgress) = %+v", compressing)
 	}
 }
 
-// TestServiceErrors checks the code and message a handler answers with for each error, and that the driver error stays in the chain.
+// Verify Connect status codes, error messages, and wrapped driver errors.
 func TestServiceErrors(t *testing.T) {
 	driver := errors.New("database is locked")
 	cases := []struct {
@@ -413,76 +413,75 @@ func TestServiceErrors(t *testing.T) {
 		}
 	}
 	if !errors.Is(Contention("", driver), driver) {
-		t.Error("a store error loses the driver error it translates")
+		t.Error("StoreError dropped wrapped driver error")
 	}
 	if !errors.Is(&Drift{Err: driver}, driver) {
-		t.Error("a drift loses the error its check met")
+		t.Error("Drift dropped wrapped check error")
 	}
 	if got := Contention("", driver).Reason; got != ReasonBusy {
-		t.Errorf("a write that gave up waiting has reason %q", got)
+		t.Errorf("Contention reason = %q, want %q", got, ReasonBusy)
 	}
 	if got := Contention("The database is busy.", driver).Error(); got != "The database is busy." {
-		t.Errorf("a store error with its own text says %q", got)
+		t.Errorf("Contention custom text = %q", got)
 	}
 }
 
-// TestRecords checks the record error fields and how a NotFound matches another NotFound.
+// Verify structured error fields and NotFound matching semantics.
 func TestRecords(t *testing.T) {
 	anySession := &NotFound{Entity: "session", Text: "There is no such session."}
 	if !errors.Is(&NotFound{Entity: "session", ID: "s"}, anySession) || !errors.Is(&RowMissing{Session: "s"}, anySession) {
-		t.Error("a missing session does not match the missing session sentinel")
+		t.Error("missing session did not match entity-level NotFound")
 	}
 	if errors.Is(&NotFound{Entity: "admission", ID: "s"}, anySession) {
-		t.Error("a missing admission matches the missing session sentinel")
+		t.Error("missing admission matched session NotFound")
 	}
 	if errors.Is(&NotFound{Entity: "session", ID: "s"}, &NotFound{Entity: "session", ID: "t"}) {
-		t.Error("a missing session matches another missing session")
+		t.Error("NotFound matched a different session ID")
 	}
 	var missing *NotFound
 	if !errors.As(&RowMissing{Session: "s"}, &missing) || missing.Entity != "session" || missing.ID != "s" {
-		t.Errorf("a missing row carries %+v", missing)
+		t.Errorf("RowMissing NotFound = %+v", missing)
 	}
 	var conflict *Conflict
 	if !errors.As(&RewindRefused{Session: "s", Reason: RewindHistoryChanged}, &conflict) || conflict.Entity != "transcript" ||
 		conflict.ID != "s" {
-		t.Errorf("a refused rewind carries %+v", conflict)
+		t.Errorf("RewindRefused Conflict = %+v", conflict)
 	}
 	if !errors.As(&CompressionClosed{Session: "s", Tip: "t"}, &conflict) || conflict.Entity != "session" || conflict.ID != "s" {
-		t.Errorf("a closed session carries %+v", conflict)
+		t.Errorf("CompressionClosed Conflict = %+v", conflict)
 	}
 	if busy := CompressionBusy("s", ""); busy.Entity != "session" || busy.ID != "s" {
-		t.Errorf("a summary conflict carries %+v", busy)
+		t.Errorf("CompressionBusy = %+v", busy)
 	}
 	large := &ExportTooLarge{Session: "s", Count: 250, Limit: 100}
 	if large.Session != "s" || large.Count != 250 || large.Limit != 100 {
-		t.Errorf("an export over the limit carries %+v", large)
+		t.Errorf("ExportTooLarge = %+v", large)
 	}
 	if unsupported := (&Unsupported{Capability: "full_text"}); unsupported.Capability != "full_text" {
-		t.Errorf("an unsupported capability carries %+v", unsupported)
+		t.Errorf("Unsupported = %+v", unsupported)
 	}
 	if drift := (&Drift{Text: "The table is missing.", Owned: true}); !drift.Owned || drift.Error() != "The table is missing." {
-		t.Errorf("a drift carries %+v", drift)
+		t.Errorf("Drift = %+v", drift)
 	}
 }
 
-// TestRefused checks the refusal a caller reads from an error: the Refusal in the chain when this process made the error, a Refusal
-// rebuilt from the service detail when the error came over the wire, and none when the error has neither.
+// Verify Refused extraction for local errors, remote Connect errors, and non-refusal errors.
 func TestRefused(t *testing.T) {
 	made := Refuse(ReasonQueueFull, "queue", "8 inputs wait")
 	if got, ok := Refused(fmt.Errorf("admit: %w", made)); !ok || got != made {
-		t.Errorf("a refusal in the chain reads as %+v, %v", got, ok)
+		t.Errorf("local Refused = (%+v, %v)", got, ok)
 	}
 	stale := &Stale{Kind: StaleEpoch, Entity: "authority", Field: "epoch", Detail: "epoch 3 is retired"}
 	if got, ok := Refused(stale); !ok || got.Reason != ReasonStaleEpoch || got.Field != "epoch" || got.Detail != "epoch 3 is retired" ||
 		!errors.Is(got, ErrStaleEpoch) {
-		t.Errorf("a fence refusal reads as %+v, %v", got, ok)
+		t.Errorf("Stale Refused = (%+v, %v)", got, ok)
 	}
 	if got, ok := Refused(&HandoffUnsettled{Reason: ReasonSessionBusy}); !ok || got.Reason != ReasonSessionBusy ||
 		!errors.Is(got, ErrHandoffUnsettled) {
-		t.Errorf("an unsettled handoff reads as %+v, %v", got, ok)
+		t.Errorf("HandoffUnsettled Refused = (%+v, %v)", got, ok)
 	}
 	if got, ok := Refused(Busy(CompressionInProgress("s"))); !ok || got.Reason != ReasonSessionBusy || got.Field != "compression" {
-		t.Errorf("a busy refusal reads as %+v, %v", got, ok)
+		t.Errorf("Busy Refused = (%+v, %v)", got, ok)
 	}
 
 	crossed := []error{
@@ -500,17 +499,17 @@ func TestRefused(t *testing.T) {
 		sent := received(t, err)
 		got, ok := Refused(fmt.Errorf("call: %w", sent))
 		if !ok || got == local || got.Reason != local.Reason || got.Field != local.Field || got.Detail != local.Detail {
-			t.Errorf("%v reads over the wire as %+v, %v, want %+v", err, got, ok, local)
+			t.Errorf("%v wire Refused = (%+v, %v), want %+v", err, got, ok, local)
 			continue
 		}
 		answered, ok := errors.AsType[*connect.Error](got)
 		if !ok || answered.Code() != sent.Code() {
-			t.Errorf("%v answers over the wire with %v, want %v", err, answered, sent.Code())
+			t.Errorf("%v wire code = %v, want %v", err, answered, sent.Code())
 		}
 	}
 	if fence, ok := Refused(received(t, &Stale{Kind: RevisionConflict, Entity: "session", ID: "s1"})); !ok ||
 		!errors.Is(fence, ErrRevisionConflict) || !errors.Is(fence, ErrStale) || errors.Is(fence, ErrStaleEpoch) {
-		t.Errorf("a fence refusal from the wire reads as %+v, %v", fence, ok)
+		t.Errorf("wire fence Refused = (%+v, %v)", fence, ok)
 	}
 	uncut, err := connectproto.NewErrorDetail(&sessionsv1.Refusal{Reason: ReasonInvalidParams, Field: "a\tb\n",
 		Detail: strings.Repeat("y", 400)})
@@ -519,7 +518,7 @@ func TestRefused(t *testing.T) {
 	}
 	if got, ok := Refused(connect.NewError(connect.CodeInvalidArgument, "The request is not valid.").WithDetail(uncut).WithRemote()); !ok ||
 		got.Reason != ReasonInvalidParams || got.Field != "a b" || utf8.RuneCountInString(got.Detail) != 160 {
-		t.Errorf("a refusal a peer sent uncut reads as %+v, %v", got, ok)
+		t.Errorf("uncut wire Refused = (%+v, %v)", got, ok)
 	}
 
 	probe, err := connectproto.NewErrorDetail(&sessionsv1.Probe{Status: "degraded", Detail: "slow", State: "ok"})
@@ -548,13 +547,12 @@ func TestRefused(t *testing.T) {
 	}
 }
 
-// received returns the service error for err after a trip over the wire. The code, the message and the details stay, the chain in this
-// process is dropped, and the error is marked as the verdict from a peer
+// received simulates a Connect wire round-trip by dropping the local error chain and marking the error remote.
 func received(t *testing.T, err error) *connect.Error {
 	t.Helper()
 	local, ok := errors.AsType[*connect.Error](err)
 	if !ok {
-		t.Fatalf("%v has no service error", err)
+		t.Fatalf("%v has no Connect error", err)
 	}
 	sent := connect.NewError(local.Code(), local.Message())
 	for _, detail := range local.Details() {

@@ -27,26 +27,26 @@ import (
 
 const speedKey = speechconfig.Speed
 
-// Characters one request takes when neither the voice nor its setting says
+// Default maximum character count per TTS request when neither the voice nor config specifies one.
 const fallbackLimit = 4000
 
-// Chat apps that show Ogg Opus as a voice bubble
+// Chat platforms that display Ogg Opus audio as voice bubbles.
 var bubblePlatforms = strs.Set("telegram", "matrix", "feishu", "whatsapp", "signal")
 
-// Built in upload limits by chat app, default covering the apps not named
+// Built-in upload limits per chat platform, with "default" as fallback.
 var platformLimits = map[string]Delivery{
 	"discord":  {Platform: "discord", MaxFileBytes: 10 << 20, SafetyRatio: speechconfig.DefaultFill},
 	"telegram": {Platform: "telegram", MaxFileBytes: 50 << 20, SafetyRatio: speechconfig.DefaultFill},
 	"default":  {Platform: "default", MaxFileBytes: 10 << 20, SafetyRatio: speechconfig.DefaultFill},
 }
 
-// What a user calls each chat app speech knows
+// Display titles for built-in chat platforms.
 var appTitles = map[string]string{"telegram": "Telegram", "discord": "Discord", "matrix": "Matrix", "feishu": "Feishu", "whatsapp": "WhatsApp",
 	"signal": "Signal"}
 
 var mediaDirective = regexp.MustCompile("(?i)media:\\s*[`'\"*_]*(?:[`'\"]|[a-z]:[/\\\\]|~?/)")
 
-// Upload limits of the chat app speech goes to
+// Delivery stores resolved upload limits for the target chat platform.
 type Delivery struct {
 	Platform     string  `json:"platform"`
 	MaxFileBytes int     `json:"max_file_bytes"`
@@ -54,20 +54,20 @@ type Delivery struct {
 	TargetBytes  int     `json:"target_file_bytes"`
 }
 
-// What one text_to_speech call asks
+// Call configures a single text_to_speech synthesis request.
 type Call struct {
 	Text       string
 	OutputPath string
-	// Speed asked for, nil for none
+	// Optional speech rate multiplier, or nil for default.
 	Speed        *float64
 	Instructions string
-	// Voice of the call, for a voice that lets the model pick
+	// Per-call voice override when the provider supports Picker.
 	Voice string
-	// The text is speech text already, as Spoken gives it, and is read as it is
+	// Speech indicates Text is already cleaned for TTS and skips Spoken().
 	Speech bool
 }
 
-// Result of a speech synthesis, as the model reads it when it succeeded
+// Outcome stores the result payload returned to the model after synthesis.
 type Outcome struct {
 	Success         bool      `json:"success"`
 	Error           string    `json:"error,omitempty"`
@@ -80,7 +80,7 @@ type Outcome struct {
 	DeliveryFiles   int       `json:"delivery_file_count"`
 	CombinedChunks  bool      `json:"combined_chunks"`
 	DeliveryProfile *Delivery `json:"delivery_profile"`
-	// A refused output path, which the model reads whole
+	// Indicates an output_path rejection that should be returned untruncated.
 	refusal bool
 }
 
@@ -88,7 +88,7 @@ func failed(message string) Outcome { return Outcome{Error: message} }
 
 func refused(message string) Outcome { return Outcome{Error: message, refusal: true} }
 
-// Result as the model reads it: a failure with its error cut to the error bound ahead of success, a refused output path whole after it
+// Result formats the outcome as JSON, preserving full text for path refusals and bounding other errors.
 func (o Outcome) Result() string {
 	switch {
 	case o.Success:
@@ -102,12 +102,12 @@ func (o Outcome) Result() string {
 	return tools.JSON(map[string]any{"error": tools.BoundError(o.Error), "success": false})
 }
 
-// voiceName returns the name of the voice the profile speaks with.
+// voiceName returns the normalized voice name configured in tts.provider.
 func (j *Job) voiceName() string {
 	return Normal(j.Config.GetString(speechconfig.TTSProvider))
 }
 
-// Voice the profile speaks with: tts.provider, or Edge for a name no voice registered, which then gives no voice bubble
+// speaker returns the configured Voice (falling back to Edge with NoOpus if unregistered) and configured name.
 func (j *Job) speaker() (Voice, string) {
 	name := j.voiceName()
 	if voice, ok := j.Speech.Voice(j.Config, name); ok {
@@ -118,41 +118,41 @@ func (j *Job) speaker() (Voice, string) {
 	return voice, name
 }
 
-// The voice the profile reads replies aloud with, and whether it can now
+// Speaking describes the configured text-to-speech voice and its readiness state.
 type Speaking struct {
-	// As tts.provider names it, Edge when it names none
+	// Configured provider name from tts.provider (defaults to Edge).
 	Name string
-	// The voice of Name, its zero value for a name no voice has
+	// Resolved Voice metadata (zero value if unregistered).
 	Voice    Voice
 	Standing Standing
-	// What keeps replies from being read aloud, nil while nothing does
+	// Blocking prerequisite preventing speech, or nil if ready.
 	Hindrance *Hindrance
 }
 
-// The one answer to which voice reads the profile's replies aloud and what keeps it from it: a name no voice has, or what the voice lacks
+// Speaking resolves the configured voice and any blocking prerequisite for the profile.
 func (j *Job) Speaking() Speaking {
 	name := j.voiceName()
 	voice, ok := j.Speech.Voice(j.Config, name)
 	if !ok {
-		return Speaking{Name: name, Standing: Standing{State: CantRun}, Hindrance: &Hindrance{Cause: "no text to speech service is called " + name,
+		return Speaking{Name: name, Standing: Standing{State: CantRun}, Hindrance: &Hindrance{Cause: "no text to speech service is named " + name,
 			Lack: LacksService, Service: name}}
 	}
 	standing := j.VoiceStanding(voice)
 	return Speaking{Name: name, Voice: voice, Standing: standing, Hindrance: standing.Hindrance}
 }
 
-// Whether the voice the profile speaks with can run now, never installing anything. A name no voice has can't
+// CanSpeak reports whether the configured voice is ready to run without installing anything.
 func (j *Job) CanSpeak() bool {
 	return j.Speaking().Hindrance == nil
 }
 
-// Voice the profile speaks with, for the tool's schema
+// Speaker returns the resolved Voice for building tool schemas.
 func (j *Job) Speaker() Voice {
 	voice, _ := j.speaker()
 	return voice
 }
 
-// Characters one request to a voice takes: its own setting, then what the voice says, otherwise 4000
+// Limit returns the per-request character cap for voice (tts.<name>.max_text_length, voice.Limit, or 4000).
 func (j *Job) Limit(voice Voice) int {
 	if n := j.Config.GetInt(Key(speechconfig.TTS+"."+voice.Name, speechconfig.MaxTextLength)); n > 0 {
 		return n
@@ -165,7 +165,7 @@ func (j *Job) Limit(voice Voice) int {
 	return fallbackLimit
 }
 
-// Characters one request of the voice the profile speaks with takes, the cap of a service that names none for a name no voice has
+// speakerLimit returns the character cap for the active voice, or fallbackLimit if unregistered.
 func (j *Job) speakerLimit() int {
 	if voice, name := j.speaker(); voice.Name == name {
 		return j.Limit(voice)
@@ -173,7 +173,7 @@ func (j *Job) speakerLimit() int {
 	return fallbackLimit
 }
 
-// Upload limits of the platform, its tts.delivery_profiles entry over the built in one
+// delivery resolves upload limits for j.Platform, merging tts.delivery_profiles overrides over built-in defaults.
 func (j *Job) delivery() Delivery {
 	key := cmp.Or(Normal(j.Platform), "default")
 	base, ok := platformLimits[key]
@@ -181,7 +181,7 @@ func (j *Job) delivery() Delivery {
 		base = platformLimits["default"]
 	}
 	base.Platform = key
-	// Apps are named in any case, with spaces around
+	// Match platform names case-insensitively with surrounding whitespace trimmed.
 	for name, entry := range cast.ToStringMap(j.Config.Get(speechconfig.Delivery)) {
 		own, ok := entry.(map[string]any)
 		if !ok || Normal(name) != key {
@@ -198,13 +198,12 @@ func (j *Job) delivery() Delivery {
 	return base
 }
 
-// Folder generated speech is kept in, the profile's audio cache
+// AudioCache returns the profile's audio cache directory for generated speech files.
 func (j *Job) AudioCache() string {
 	return filepath.Join(j.Config.ProfileDir(j.Config.Profile()), "cache", "audio")
 }
 
-// Speaks text into audio files for the model and the chat apps: text cleaned for speech and split under the voice's limit, each piece
-// written, the files packed under the platform's upload limit and named by the media tag
+// TextToSpeech synthesizes call.Text into audio files packed within the target platform's upload limits.
 func (j *Job) TextToSpeech(ctx context.Context, call Call) Outcome {
 	if strings.TrimSpace(call.Text) == "" {
 		return failed("Text is required")
@@ -218,7 +217,7 @@ func (j *Job) TextToSpeech(ctx context.Context, call Call) Outcome {
 	}
 	voice, name := j.speaker()
 	limit := j.speakerLimit()
-	// A name no voice has speaks with Edge under its own name
+	// Preserve the configured provider name even when falling back to Edge.
 	voice.Name = name
 	request := Request{Instructions: call.Instructions}
 	if call.Speed != nil {
@@ -241,7 +240,7 @@ func (j *Job) TextToSpeech(ctx context.Context, call Call) Outcome {
 		log.Info().Msgf("TTS text for provider %s split into %d chunks (input=%d chars, cap=%d)", name, len(chunks),
 			utf8.RuneCountInString(text), limit)
 	}
-	// The app plays Opus in Ogg as a voice message, or a kind the files are made into as they are sent
+	// Mark voice-message outputs as Ogg bubbles or platform-convertible voice notes.
 	note := j.noteFormat()
 	bubbles := note == "ogg"
 	profile := j.delivery()
@@ -294,14 +293,14 @@ func (j *Job) TextToSpeech(ctx context.Context, call Call) Outcome {
 		}
 		log.Info().Msgf("TTS audio saved: %s (%s bytes, provider: %s)", p, strs.Thousands(info.Size()), voice.Name)
 	}
-	// What an app plays as a voice message in a kind of its own is marked as one too: the chat app's side makes it that kind
+	// Tag convertible formats as voice notes so the platform adapter converts them on send.
 	_, converts := voiceNotes[note]
 	return Outcome{Success: true, FilePath: paths[0], FilePaths: paths, MediaTag: mediaTag(paths, compatible || converts && !bubbles),
 		Provider:        cmp.Or(results[0].Provider, name),
 		VoiceCompatible: compatible, ChunkCount: len(chunks), DeliveryFiles: len(paths), CombinedChunks: combined, DeliveryProfile: &profile}
 }
 
-// MEDIA lines of the files, marked as a voice bubble when they all are one
+// mediaTag formats MEDIA lines, prepending [[audio_as_voice]] when bubble is true.
 func mediaTag(paths []string, bubble bool) string {
 	lines := make([]string, len(paths))
 	for i, p := range paths {
@@ -314,7 +313,7 @@ func mediaTag(paths []string, bubble bool) string {
 	return tag
 }
 
-// Text of an error a user reads: a missing program and a missing file named with their reason
+// plain formats an error for display, normalizing missing-binary and filesystem path errors.
 func plain(err error) string {
 	if missing, ok := errors.AsType[*exec.Error](err); ok {
 		return missing.Name + " is not installed or not on PATH"
@@ -325,7 +324,7 @@ func plain(err error) string {
 	return err.Error()
 }
 
-// Kind of failure of one synthesis as the model is told it
+// family classifies a synthesis error into a concise category for model feedback.
 func family(err error) string {
 	switch {
 	case IsConfig(err):
@@ -342,7 +341,7 @@ func family(err error) string {
 	return "TTS generation failed"
 }
 
-// Unsafe characters a path never holds: control characters and line separators
+// unsafePath reports whether p contains control characters or Unicode line separators.
 func unsafePath(p string) bool {
 	return strings.ContainsFunc(p, func(r rune) bool { return r < 0x20 || r == 0x7f || r == ' ' || r == ' ' || r == '\u0085' })
 }
@@ -356,8 +355,7 @@ func traversal(p string) bool {
 	return false
 }
 
-// File a call writes to: the path it gave once checked, otherwise a timestamped one in the profile's audio cache. A refusal for a path that
-// is unsafe, a media directive or a climb out of its folder
+// outputPath validates given or generates a timestamped path in AudioCache, returning a non-empty refusal message for unsafe paths.
 func (j *Job) outputPath(given string, voice Voice, bubbles bool) (string, string, error) {
 	var path string
 	if given != "" {
@@ -392,7 +390,7 @@ func (j *Job) outputPath(given string, voice Voice, bubbles bool) (string, strin
 	return path, "", os.MkdirAll(filepath.Dir(path), 0o777)
 }
 
-// Speaks every piece into numbered files beside the base, recording each file touched. The outcome of the first piece that failed
+// synthesizeAll synthesizes all chunks sequentially into files based on base, recording all created paths in made.
 func (j *Job) synthesizeAll(ctx context.Context, voice Voice, chunks []string, base string, request Request, bubbles bool,
 	made map[string]bool) ([]string, []Outcome, *Outcome) {
 	var encoded []string
@@ -426,7 +424,7 @@ func (j *Job) synthesizeAll(ctx context.Context, voice Voice, chunks []string, b
 	return encoded, results, nil
 }
 
-// Speaks one piece into its path, repairing a mislabelled Ogg and converting to a voice bubble where the voice and platform call for it
+// single synthesizes one chunk, repairs mislabelled .ogg containers, and converts to a voice bubble when appropriate.
 func (j *Job) single(ctx context.Context, voice Voice, request Request, bubbles bool) Outcome {
 	log.Info().Msgf("Generating speech with %s...", cmp.Or(voice.Label, voice.Title))
 	path, err := voice.Synthesize(ctx, j, request)
@@ -454,7 +452,7 @@ func (j *Job) single(ctx context.Context, voice Voice, request Request, bubbles 
 	return Outcome{Success: true, FilePath: final, Provider: voice.Name, VoiceCompatible: compatible}
 }
 
-// An .ogg path holding other audio transcoded to real Ogg in place, otherwise renamed to the extension of what it holds
+// repairOgg transcodes non-Ogg audio written to a .ogg path into Ogg/Opus, or renames it to its true extension.
 func (j *Job) repairOgg(ctx context.Context, path string) string {
 	if !strings.HasSuffix(path, ".ogg") {
 		return path
@@ -463,7 +461,7 @@ func (j *Job) repairOgg(ctx context.Context, path string) string {
 	if container == "" || container == "ogg" {
 		return path
 	}
-	log.Info().Msgf("TTS wrote %s bytes into a .ogg path (%s), so they are transcoded to real Ogg/Opus", container, path)
+	log.Info().Msgf("TTS wrote %s audio into a .ogg path (%s); transcoding to Ogg/Opus", container, path)
 	if repaired := j.Opus(ctx, path, path); repaired != "" {
 		return repaired
 	}
@@ -471,12 +469,11 @@ func (j *Job) repairOgg(ctx context.Context, path string) string {
 	if os.Rename(path, honest) != nil {
 		return path
 	}
-	log.Warn().Msgf("Could not transcode %s to Ogg/Opus, so it was renamed to %s and is delivered in its real format", path, honest)
+	log.Warn().Msgf("Could not transcode %s to Ogg/Opus; renamed to %s", path, honest)
 	return honest
 }
 
-// File delivered and whether it is a voice bubble: native Ogg kept, transcoded Ogg made when the platform shows bubbles, a voice that
-// opted in always transcoded
+// bubble returns the final audio path and whether it is compatible with platform voice bubbles.
 func (j *Job) bubble(ctx context.Context, voice Voice, path string, bubbles bool) (string, bool) {
 	ogg := strings.HasSuffix(path, ".ogg")
 	switch {
@@ -496,7 +493,7 @@ func (j *Job) bubble(ctx context.Context, voice Voice, path string, bubbles bool
 	return path, voice.Opus == NativeOpus && bubbles && ogg
 }
 
-// Splits text under the cap at sentence punctuation, an over long sentence at its words and then hard, nothing dropped but repeated space
+// Split breaks text into chunks under limit characters at sentence, word, or hard rune boundaries.
 func Split(text string, limit int) []string {
 	if limit <= 0 {
 		limit = fallbackLimit
@@ -532,7 +529,7 @@ func Split(text string, limit int) []string {
 	return packUnder(expanded, limit, false)
 }
 
-// Greedy packing of pieces joined by a space under the cap, an over long piece cut hard into its own chunks when asked
+// packUnder greedily joins pieces with spaces under limit, optionally hard-splitting oversized single pieces when cut is true.
 func packUnder(pieces []string, limit int, cut bool) []string {
 	var chunks []string
 	current := ""
@@ -562,7 +559,7 @@ func packUnder(pieces []string, limit int, cut bool) []string {
 	return chunks
 }
 
-// Groups the encoded pieces under the target size without mixing their kinds of file
+// bundles groups audio chunk files under TargetBytes without mixing file extensions.
 func bundles(paths []string, profile Delivery) ([][]string, error) {
 	var groups [][]string
 	var current []string
@@ -586,7 +583,7 @@ func bundles(paths []string, profile Delivery) ([][]string, error) {
 	return groups, nil
 }
 
-// Joins independently encoded pieces into the output with ffmpeg, empty when ffmpeg is missing or fails
+// join concatenates encoded audio chunks into output with ffmpeg, returning empty if ffmpeg is unavailable or fails.
 func (j *Job) join(ctx context.Context, paths []string, output string, bubble bool) (string, error) {
 	if len(paths) == 1 {
 		if absolute(paths[0]) != absolute(output) {
@@ -645,7 +642,7 @@ func (j *Job) join(ctx context.Context, paths []string, output string, bubble bo
 	return output, nil
 }
 
-// Packs the encoded pieces into as few files under the upload limit as joining allows. Whether any were joined
+// pack merges encoded chunks into as few files under profile.MaxFileBytes as ffmpeg concatenation allows.
 func (j *Job) pack(ctx context.Context, paths []string, base string, profile Delivery, bubble bool) ([]string, bool, error) {
 	if len(paths) == 0 {
 		return nil, false, Misconfigured("No final-encoded TTS audio chunks")
@@ -737,7 +734,7 @@ func (j *Job) pack(ctx context.Context, paths []string, base string, profile Del
 	return final, joined, nil
 }
 
-// Warm leases on the voice of a profile and the unload that follows the last one out
+// leases tracks active warm leases and schedules model release after the final lease is dropped.
 type leases struct {
 	mu         sync.Mutex
 	held       map[string]bool
@@ -745,7 +742,7 @@ type leases struct {
 	generation int
 }
 
-// Loads the voice the profile speaks with ahead of use, the leases holding it until the last one is dropped
+// Acquire preloads the configured voice and keeps it warm until all active leases are released.
 func (s *Speech) Acquire(ctx context.Context, job *Job, lease string) {
 	s.leases.mu.Lock()
 	s.cancelUnload()
@@ -762,7 +759,7 @@ func (s *Speech) Acquire(ctx context.Context, job *Job, lease string) {
 	}
 }
 
-// Drops a lease, the last one out starting the keep warm window before resident voices unload
+// Drop releases lease and starts the keep-warm timer once no active leases remain.
 func (s *Speech) Drop(ctx context.Context, job *Job, lease string) {
 	s.leases.mu.Lock()
 	defer s.leases.mu.Unlock()
@@ -781,7 +778,7 @@ func (s *Speech) cancelUnload() {
 	}
 }
 
-// Starts the keep warm window, or unloads at once for a window of zero. The lease lock held
+// scheduleUnload schedules voice release after the configured keep-warm window, or immediately if zero. Caller locks s.leases.mu.
 func (s *Speech) scheduleUnload(ctx context.Context, job *Job) {
 	s.cancelUnload()
 	window := job.Config.GetDuration(speechconfig.KeepWarm)
@@ -802,7 +799,7 @@ func (s *Speech) scheduleUnload(ctx context.Context, job *Job) {
 	})
 }
 
-// Readies the voice the profile speaks with: a local engine loaded, a program of yours told to warm up
+// warm invokes the Warm hook for the configured voice.
 func (s *Speech) warm(ctx context.Context, job *Job) {
 	voice, _ := job.speaker()
 	if voice.Warm == nil {
@@ -816,7 +813,7 @@ func (s *Speech) warm(ctx context.Context, job *Job) {
 	log.Info().Msgf("[TTS] warm-up %s in %dms", voice.Name, time.Since(started).Milliseconds())
 }
 
-// Unloads every resident local voice and tells the configured program of yours it is no longer needed
+// release invokes Release hooks on resident voices and the currently configured voice.
 func (s *Speech) release(ctx context.Context, job *Job) {
 	speaker, _ := job.speaker()
 	released := map[string]bool{}

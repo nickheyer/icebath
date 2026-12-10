@@ -12,7 +12,7 @@ func Register(host *backup.Backup) {
 	host.Register(kept{})
 }
 
-// How far the first run of the profile got, so a restored profile neither asks again what was settled nor forgets a run interrupted
+// Keeps tracks first-run setup progress so restored profiles preserve completed and interrupted setup state.
 func (kept) Keeps(*config.Config) []backup.Kept {
 	return []backup.Kept{{Path: setup.File, Kind: backup.State, Title: "First run"}}
 }

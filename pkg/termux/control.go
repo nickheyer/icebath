@@ -7,20 +7,18 @@ import (
 	"strings"
 )
 
-// One paragraph of a control file, such as a package of an index or of dpkg's status: its fields by name in lower case, a field folded
-// over several lines kept with its lines joined by newlines
+// Stanza stores one Debian control paragraph, keyed by lowercase field name with multi-line values joined by newlines.
 type Stanza map[string]string
 
-// Value of a field, its name in any case
+// Field returns the value for name using case-insensitive lookup.
 func (s Stanza) Field(name string) string {
 	return s[strings.ToLower(name)]
 }
 
-// Longest line of a control file read, the folded lines of an index's longest field each counting alone
+// longestLine sets the scanner buffer limit for control files.
 const longestLine = 1 << 22
 
-// Paragraphs of a control file as Debian's policy writes them: a field "Name: value", its continuation lines starting with a space or a
-// tab, paragraphs apart by blank lines
+// Stanzas parses Debian control paragraphs separated by blank lines, supporting folded continuation lines.
 func Stanzas(r io.Reader) ([]Stanza, error) {
 	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, 64*1024), longestLine)
@@ -38,14 +36,14 @@ func Stanzas(r io.Reader) ([]Stanza, error) {
 			current, last = Stanza{}, ""
 		case text[0] == ' ' || text[0] == '\t':
 			if last == "" {
-				return nil, fmt.Errorf("Line %d continues a field, but no field comes before it.", line)
+				return nil, fmt.Errorf("line %d has a continuation with no preceding field", line)
 			}
 			current[last] += "\n" + strings.TrimSpace(text)
 		case text[0] == '#':
 		default:
 			name, value, ok := strings.Cut(text, ":")
 			if !ok || strings.TrimSpace(name) == "" || strings.ContainsAny(name, " \t") {
-				return nil, fmt.Errorf("Line %d is not a field: %s", line, text)
+				return nil, fmt.Errorf("line %d is not a valid field: %s", line, text)
 			}
 			last = strings.ToLower(name)
 			current[last] = strings.TrimSpace(value)
@@ -60,15 +58,15 @@ func Stanzas(r io.Reader) ([]Stanza, error) {
 	return out, nil
 }
 
-// One package a relation names, with the version it asks for when it asks one
+// Relation represents a package dependency constraint with an optional version operator and version.
 type Relation struct {
 	Name string
-	// <<, <=, =, >= or >>, empty for any version
+	// Op is "<<", "<=", "=", ">=", ">>", or empty when matching any version.
 	Op      string
 	Version string
 }
 
-// The relation as a control file writes it
+// String formats the relation in Debian control syntax.
 func (r Relation) String() string {
 	if r.Op == "" {
 		return r.Name
@@ -76,7 +74,7 @@ func (r Relation) String() string {
 	return r.Name + " (" + r.Op + " " + r.Version + ")"
 }
 
-// Whether a version of the package the relation names meets it
+// Takes reports whether version satisfies the relation's version constraint.
 func (r Relation) Takes(version string) bool {
 	if r.Op == "" {
 		return true
@@ -97,7 +95,7 @@ func (r Relation) Takes(version string) bool {
 	return false
 }
 
-// Alternatives of one group of a relation field as a control file writes them, joined by a pipe
+// Either formats a slice of alternative Relations joined by " | ".
 func Either(group []Relation) string {
 	parts := make([]string, len(group))
 	for i, r := range group {
@@ -106,9 +104,8 @@ func Either(group []Relation) string {
 	return strings.Join(parts, " | ")
 }
 
-// Groups of alternatives of a field such as Depends: commas read as and, pipes as or, binding tighter. An architecture qualifier after a
-// colon and the restrictions in brackets or angle brackets are dropped, as Termux builds one architecture per index. The operators < and
-// > are read as <= and >=, as dpkg reads them
+// Relations parses a comma-separated dependency field into OR-groups of Relations.
+// Architecture qualifiers and build profile restrictions are stripped, and < / > are normalized to <= / >=.
 func Relations(field string) ([][]Relation, error) {
 	var out [][]Relation
 	for _, part := range strings.Split(field, ",") {
@@ -128,7 +125,7 @@ func Relations(field string) ([][]Relation, error) {
 	return out, nil
 }
 
-// One alternative of a relation, such as "openssl (>= 3.0.3)" or "python3:any"
+// relation parses one dependency alternative such as "openssl (>= 3.0.3)" or "python3:any".
 func relation(text string) (Relation, error) {
 	text = strings.TrimSpace(text)
 	if i := strings.IndexAny(text, "[<"); i >= 0 && !strings.Contains(text[:i], "(") {
@@ -140,7 +137,7 @@ func relation(text string) (Relation, error) {
 		name = name[:i]
 	}
 	if name == "" || strings.ContainsAny(name, " \t") {
-		return Relation{}, fmt.Errorf("%q has no package name.", strings.TrimSpace(text))
+		return Relation{}, fmt.Errorf("%q is missing a package name", strings.TrimSpace(text))
 	}
 	r := Relation{Name: name}
 	if !versioned {
@@ -148,7 +145,7 @@ func relation(text string) (Relation, error) {
 	}
 	inside, _, closed := strings.Cut(rest, ")")
 	if !closed {
-		return Relation{}, fmt.Errorf("%q leaves its version open.", strings.TrimSpace(text))
+		return Relation{}, fmt.Errorf("%q has an unclosed version constraint", strings.TrimSpace(text))
 	}
 	inside = strings.TrimSpace(inside)
 	op := strings.TrimRight(inside[:len(inside)-len(strings.TrimLeft(inside, "<>="))], " ")
@@ -160,10 +157,10 @@ func relation(text string) (Relation, error) {
 		op = ">="
 	case "<<", "<=", "=", ">=", ">>":
 	default:
-		return Relation{}, fmt.Errorf("%q uses %q, which is not a version comparison operator.", strings.TrimSpace(text), op)
+		return Relation{}, fmt.Errorf("%q uses invalid version comparison operator %q", strings.TrimSpace(text), op)
 	}
 	if version == "" {
-		return Relation{}, fmt.Errorf("%q has no version.", strings.TrimSpace(text))
+		return Relation{}, fmt.Errorf("%q is missing a version", strings.TrimSpace(text))
 	}
 	r.Op, r.Version = op, version
 	return r, nil

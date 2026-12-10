@@ -14,19 +14,19 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Longest a write waits for another write of the same settings file, in this process or another
+// writeWait is the maximum time a write waits for a concurrent write to the same settings file.
 const writeWait = 10 * time.Second
 
-// Pause between tries of a file another write of this process holds
+// writePoll is the retry interval while waiting for an in-process file lock.
 const writePoll = 20 * time.Millisecond
 
-// A group of writes that holds each settings file it touches until the group ends, so no other write lands between them
+// batch acquires file locks across multiple settings writes so concurrent writes cannot interleave.
 type batch struct {
 	mu   sync.Mutex
 	held map[*fileLayer]func()
 }
 
-// Lets go of every file the batch holds
+// end releases every file lock in the batch.
 func (b *batch) end() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -36,7 +36,7 @@ func (b *batch) end() {
 	clear(b.held)
 }
 
-// Settings whose writes form one group until the returned end is called. Used by plans of several writes
+// together returns a Config with writes serialized under a batch lock until the returned cleanup function runs.
 func (c *Config) together() (*Config, func()) {
 	if c.batch != nil {
 		return c, func() {}
@@ -47,7 +47,7 @@ func (c *Config) together() (*Config, func()) {
 	return &joined, b.end
 }
 
-// File of a scope a write goes to, nil for Remote Config
+// fileOf returns the underlying *fileLayer for store, or nil for Remote Config.
 func fileOf(store layer) *fileLayer {
 	switch s := store.(type) {
 	case *fileLayer:
@@ -59,9 +59,7 @@ func fileOf(store layer) *fileLayer {
 	return nil
 }
 
-// Holds every file the keys are written to, in the order of the files' paths, so two groups that write the same files never hold one each
-// while waiting for the other's. The settings must be those of a group, which keeps the files until it ends. A key whose scope can't be
-// told is left to its write, which says why
+// holdAll acquires locks for all target files in sorted path order to prevent deadlocks across concurrent batches.
 func (c *Config) holdAll(keys []string) error {
 	held := map[string]layer{}
 	for _, key := range keys {
@@ -81,7 +79,7 @@ func (c *Config) holdAll(keys []string) error {
 	return nil
 }
 
-// Locks the scope's file for a write and returns the release. It does nothing for Remote Config or a file the group already holds
+// holding locks the target file for a write and returns an unlock function, or a no-op for Remote Config or an already-locked file.
 func (c *Config) holding(store layer) (func(), error) {
 	f := fileOf(store)
 	if f == nil {
@@ -90,9 +88,7 @@ func (c *Config) holding(store layer) (func(), error) {
 	return f.hold(c.batch)
 }
 
-// Locks the file in this process, then against other processes, waiting up to writeWait for each. A group locks it once and keeps it. A
-// write made while the same goroutine already holds the file, such as a guard's write inside a plan, joins that hold instead of waiting
-// on it
+// hold acquires both in-process and cross-process locks for f. Reentrant calls on the same goroutine join the existing lock.
 func (f *fileLayer) hold(b *batch) (func(), error) {
 	if b != nil {
 		b.mu.Lock()
@@ -112,10 +108,9 @@ func (f *fileLayer) hold(b *batch) (func(), error) {
 	return func() {}, nil
 }
 
-// Takes the file for the calling goroutine and returns the release, which runs once: a goroutine that holds it already only counts one
-// more hold. The first hold takes the in-process lock and then the lock beside the file, and the last release lets both go
+// take acquires the file lock for the calling goroutine and returns an idempotent release function.
 func (f *fileLayer) take() (func(), error) {
-	// An id that could not be read is 0, which never joins: two such goroutines can't be told apart
+	// Goroutine ID 0 indicates lookup failure and never joins an existing lock.
 	me := goroutine()
 	f.owning.Lock()
 	if me != 0 && f.depth > 0 && f.owner == me {
@@ -124,7 +119,7 @@ func (f *fileLayer) take() (func(), error) {
 		return f.releaser(), nil
 	}
 	f.owning.Unlock()
-	// The lock beside the file makes its folder, so a write into a named profile that is gone is refused before it is taken
+	// Verifies the profile exists before creating the lock file, which would recreate a deleted directory.
 	if err := f.gone(); err != nil {
 		return nil, err
 	}
@@ -146,7 +141,7 @@ func (f *fileLayer) take() (func(), error) {
 	return f.releaser(), nil
 }
 
-// Release of one hold of the file, which does nothing when called again. The last hold lets go of both locks
+// releaser returns an idempotent unlock function that releases both locks when the lock depth reaches zero.
 func (f *fileLayer) releaser() func() {
 	var once sync.Once
 	return func() {
@@ -166,7 +161,7 @@ func (f *fileLayer) releaser() func() {
 	}
 }
 
-// Id of the calling goroutine, read from the first line of its stack ("goroutine 12 [running]:")
+// goroutine returns the calling goroutine's ID from its stack header, or 0 on failure.
 func goroutine() uint64 {
 	var buf [64]byte
 	head := buf[:runtime.Stack(buf[:], false)]

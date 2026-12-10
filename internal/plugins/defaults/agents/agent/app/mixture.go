@@ -8,7 +8,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/profile"
 )
 
-// /moa alone opens the Mixtures area of the settings. With words it goes to the server
+// moa opens the Mixtures settings page when invoked without arguments.
 func (c *chat) moa(argument string) (tea.Cmd, bool) {
 	if argument != "" {
 		return nil, false

@@ -6,19 +6,19 @@ import (
 	"runtime"
 )
 
-// Longest numeric mode a DEC private mode query carries, and the longest query handled: ESC [ ? digits $ p
+// Maximum numeric mode length and query length for DEC private mode queries (ESC [ ? digits $ p).
 const (
 	queryModeDigits = 10
 	queryMax        = queryModeDigits + 5
 )
 
-// Takes the terminal queries a program on a pseudo terminal sends out of its output and answers them, as a terminal would
+// queryResponder intercepts terminal queries in PTY output and generates terminal responses.
 type queryResponder struct {
 	answers [][2][]byte
 	pending []byte
 }
 
-// Responder answering size queries with the terminal's rows and columns, nil on Windows whose pseudo console answers them itself
+// newQueryResponder returns a responder configured for the given terminal dimensions, or nil on Windows where ConPTY handles queries.
 func newQueryResponder(rows, cols int) *queryResponder {
 	if runtime.GOOS == "windows" {
 		return nil
@@ -30,7 +30,7 @@ func newQueryResponder(rows, cols int) *queryResponder {
 	}}
 }
 
-// Output of the chunk without the queries it answered, and the replies to write back
+// process strips handled queries from data and returns the remaining output along with responses to write back.
 func (q *queryResponder) process(data []byte) ([]byte, []byte) {
 	if q == nil || len(q.pending) == 0 && bytes.IndexByte(data, 0x1b) < 0 {
 		return data, nil
@@ -72,7 +72,7 @@ func (q *queryResponder) process(data []byte) ([]byte, []byte) {
 	return output, replies
 }
 
-// Incomplete sequence held back at the end
+// flush returns any incomplete escape sequence buffered at the end of a stream.
 func (q *queryResponder) flush() []byte {
 	if q == nil {
 		return nil

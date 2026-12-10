@@ -20,8 +20,7 @@ import (
 	approvalsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/approvals/v1"
 )
 
-// The approvals service of a profile whose settings file holds the text, written once as icebath writes it so a write after it changes only
-// what it writes. The service, the settings and the path of the file
+// serving creates an approvals service, config, and config file path for tests.
 func serving(t *testing.T, text string) (*service, *config.Config, string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -71,11 +70,11 @@ func TestListShowsTheAllowlistAsWritten(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !slices.Equal(listed.GetAllowed(), []string{"npm run *", "git status", "make ${BUILD_TARGET}"}) {
-		t.Fatalf("the allowlist is listed as %v", listed.GetAllowed())
+		t.Fatalf("allowed = %v", listed.GetAllowed())
 	}
 	for _, entry := range listed.GetEntries() {
 		if strings.Contains(entry.String(), "release-never-shown") {
-			t.Fatalf("an entry shows the value of a variable: %v", entry)
+			t.Fatalf("entry leaked env var value: %v", entry)
 		}
 	}
 }
@@ -86,21 +85,21 @@ func TestDisallowRefusesWhatIsNotAllowed(t *testing.T) {
 	before := file(t, path)
 	_, err := s.Disallow(context.Background(), &approvalsv1.DisallowRequest{Patterns: []string{"git log"}})
 	if failure, ok := errors.AsType[*connect.Error](err); !ok || failure.Code() != connect.CodeFailedPrecondition ||
-		failure.Message() != "git log does not run without asking, so there is nothing to remove." {
-		t.Fatalf("removing what is not allowed gave %v", err)
+		failure.Message() != "git log is not in the allowlist." {
+		t.Fatalf("Disallow missing pattern gave %v", err)
 	}
 	if file(t, path) != before {
-		t.Fatalf("removing what is not allowed changed the file:\n%s", file(t, path))
+		t.Fatalf("Disallow missing pattern modified config file:\n%s", file(t, path))
 	}
-	// An entry that refers to a variable is taken out as it reads too
+	// Variable-backed entries match by their expanded values.
 	if _, err := s.Disallow(context.Background(), &approvalsv1.DisallowRequest{Patterns: []string{"make release"}}); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := file(t, path), strings.Replace(before, "    - make ${BUILD_TARGET}\n", "", 1); got != want {
-		t.Fatalf("removed, the file reads\n%s\nrather than\n%s", got, want)
+		t.Fatalf("config file after removal:\n%s\nwant:\n%s", got, want)
 	}
 	if got := cfg.Stored(approvalsconfig.Allowlist); !reflect.DeepEqual(got, []any{"npm run *", "git status"}) {
-		t.Fatalf("the allowlist holds %v", got)
+		t.Fatalf("allowlist = %v", got)
 	}
 }
 
@@ -111,6 +110,6 @@ func TestSuggestSaysTheStoreAsWritten(t *testing.T) {
 	failure, ok := errors.AsType[*connect.Error](err)
 	if !ok || failure.Code() != connect.CodeNotFound || !strings.Contains(failure.Message(), "${APPROVALS_STORE}") ||
 		strings.Contains(failure.Message(), "vault-never-shown") {
-		t.Fatalf("a store that is not there is said as %v", err)
+		t.Fatalf("missing store error = %v", err)
 	}
 }

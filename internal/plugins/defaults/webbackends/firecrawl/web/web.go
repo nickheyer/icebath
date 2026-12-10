@@ -16,14 +16,13 @@ import (
 const (
 	name  = "firecrawl"
 	title = "Firecrawl"
-	// Where the free plan's failures send the model for a key
+	// site is the Firecrawl URL referenced in keyless failure messages.
 	site = "https://firecrawl.dev"
 )
 
 const (
-	unconfigured = "Firecrawl is not set up. Ask the user to set its API key on the /web Firecrawl page, or its Address there for their own " +
-		"Firecrawl server."
-	timedOut = "Scrape timed out after 60s because the page may be too large or unresponsive. Try browser_exec instead."
+	unconfigured = "Firecrawl is not configured. Ask the user to set the API key or self-hosted Address in /web under Firecrawl."
+	timedOut     = "Scrape timed out after 60s because the page may be too large or unresponsive. Try browser_exec instead."
 )
 
 type backends struct{}
@@ -36,21 +35,21 @@ func (backends) Backends(*config.Config) []web.Backend {
 	return []web.Backend{{
 		Name:     name,
 		Title:    title,
-		About:    "Search and page reading, in Firecrawl's cloud or your own",
+		About:    "Search and page extraction via Firecrawl Cloud or self-hosted",
 		Settings: []string{firecrawlconfig.APIKey, firecrawlconfig.APIURL},
 		Plans: []web.Plan{
 			{
 				Title:  "Firecrawl cloud",
 				Badge:  "free or paid",
-				About:  "The free plan without a key, or your own plan with one",
+				About:  "Free keyless tier or your own Firecrawl API key",
 				Key:    firecrawlconfig.APIKey,
-				Prompt: "Firecrawl API key, or none for the free plan",
+				Prompt: "Firecrawl API key, or leave blank for free tier",
 				Link:   "https://docs.firecrawl.dev/introduction",
 			},
 			{
 				Title:  "Self-hosted",
 				Badge:  "free · self-hosted",
-				About:  "A Firecrawl server that you run, such as in Docker",
+				About:  "Self-hosted Firecrawl server, such as via Docker",
 				Key:    firecrawlconfig.APIURL,
 				Prompt: "Your Firecrawl server address, such as http://localhost:3002",
 			},
@@ -71,7 +70,7 @@ func key(cfg *config.Config) string {
 	return strings.TrimSpace(cfg.GetString(firecrawlconfig.APIKey))
 }
 
-// address returns the self-hosted server's address. The cloud returns an empty address.
+// address returns the configured self-hosted URL, or an empty string for the cloud default.
 func address(cfg *config.Config) string {
 	if set := strings.TrimRight(strings.TrimSpace(cfg.GetString(firecrawlconfig.APIURL)), "/"); set != cloud {
 		return set
@@ -79,14 +78,12 @@ func address(cfg *config.Config) string {
 	return ""
 }
 
-// Whether calls go to the free ring: neither a key nor an address is set, and the free plan applies
+// keyless reports whether requests should use the free tier without an API key or custom URL.
 func keyless(cfg *config.Config) bool {
 	return key(cfg) == "" && address(cfg) == "" && web.Keyless(cfg, name, "")
 }
 
-// resolve returns the Firecrawl client for the capability's calls. It uses the set key or address. When the user picked Firecrawl
-// by name, it uses the keyless cloud. When neither applies, resolve returns an error that explains the missing setting and mentions
-// the capability's chosen backend.
+// resolve returns a Firecrawl client from configured credentials or explicit selection, or an error explaining missing configuration.
 func resolve(cfg *config.Config, pin string) (client, error) {
 	if key, address := key(cfg), address(cfg); key != "" || address != "" {
 		base, shown := web.Address(cfg, firecrawlconfig.APIURL, cloud)
@@ -96,7 +93,7 @@ func resolve(cfg *config.Config, pin string) (client, error) {
 		return client{cfg: cfg, base: cloud}, nil
 	}
 	if chosen := cmp.Or(web.Chosen(cfg, pin), web.Chosen(cfg, webconfig.Backend)); chosen != "" {
-		return client{}, fmt.Errorf("web is configured to use %s, but neither %s nor %s is set. Pick another one with /web.",
+		return client{}, fmt.Errorf("web is configured to use %s, but neither %s nor %s is set. Pick another provider with /web.",
 			chosen, firecrawlconfig.APIKeyEnv, firecrawlconfig.APIURLEnv)
 	}
 	return client{}, errors.New(unconfigured)
@@ -114,7 +111,7 @@ func search(ctx context.Context, cfg *config.Config, query string, limit int) (*
 	return web.Found(hits), nil
 }
 
-// Scrapes the pages one at a time in the format asked for, markdown and HTML when none is. Every failure is the page's error
+// extract scrapes each URL in the requested format (defaulting to markdown and html), recording failures per page.
 func extract(ctx context.Context, cfg *config.Config, urls []string, format string) ([]*web.Page, error) {
 	formats := []string{"markdown", "html"}
 	if format == "markdown" || format == "html" {
@@ -140,8 +137,7 @@ func extract(ctx context.Context, cfg *config.Config, urls []string, format stri
 	return pages, nil
 }
 
-// Scrapes one page within the scrape timeout. The page it ended at after redirects is refused when it is private or on the website
-// blocklist, and marked failed when its own answer was 400 or above
+// read scrapes a single URL, checks the final redirect target against safety and blocklist rules, and attaches origin status errors.
 func (c client) read(ctx context.Context, cfg *config.Config, url string, formats []string, format string) *web.Page {
 	run, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -169,7 +165,7 @@ func (c client) read(ctx context.Context, cfg *config.Config, url string, format
 	return page.WithStatus(meta.status(), meta.reason())
 }
 
-// Anonymous search on the cloud
+// freeSearch runs an anonymous search against the Firecrawl cloud API.
 func freeSearch(ctx context.Context, cfg *config.Config, query string, limit int) (*web.Results, error) {
 	hits, err := client{cfg: cfg, base: cloud}.search(ctx, query, limit)
 	if err != nil {
@@ -178,7 +174,7 @@ func freeSearch(ctx context.Context, cfg *config.Config, query string, limit int
 	return web.Found(hits), nil
 }
 
-// freeExtract scrapes each page anonymously as Markdown on the cloud, and reports it at its final URL after redirects.
+// freeExtract scrapes each URL anonymously as Markdown on Firecrawl cloud.
 func freeExtract(ctx context.Context, cfg *config.Config, urls []string) ([]*web.Page, error) {
 	c := client{cfg: cfg, base: cloud}
 	pages := make([]*web.Page, len(urls))

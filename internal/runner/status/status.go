@@ -14,7 +14,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Runs that ended the full report lists
+// listed caps the number of recent completed runs shown in the full status report.
 const listed = 8
 
 type report struct {
@@ -25,9 +25,7 @@ func Register(host *status.Status, rn *runner.Runner) {
 	host.Register(report{runner: rn})
 }
 
-// The runs nobody types into of the profile and the services of this icebath: how many runs go on and how many failed of late, and
-// whether every service is well, in the brief report. Who runs the profile's schedules, its limit, each run going on and the last that
-// ended, each service of this icebath and of every other icebath of this computer in the full one
+// Sections builds the Automation status section summarizing active/failed runs, schedule ownership, services, and pending deliveries.
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	profile := ask.Config.Profile()
 	live, recent := r.runner.Live(profile), r.runner.Recent(profile)
@@ -45,11 +43,11 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		runs.Value += ", " + strs.Agreeing(failed, "run", "failed", "failed") + " in the last day"
 		runs.Mark = status.Warn
 	}
-	schedules := status.Row{Label: "Schedules", Value: "Run by this icebath", Mark: status.Good}
+	schedules := status.Row{Label: "Schedules", Value: "Owned by this process", Mark: status.Good}
 	switch {
 	case r.runner.Claimed(profile):
 	case r.runner.Served(profile):
-		schedules.Value = "Run by another icebath on this computer"
+		schedules.Value = "Owned by another icebath process on this machine"
 	default:
 		schedules.Value, schedules.Mark = "Not running", status.Warn
 		schedules.Notes = []string{"The " + profile + " profile's scheduled jobs, loops and webhooks are not running. Open icebath on the " +
@@ -63,7 +61,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		}
 		here = append(here, standing)
 	}
-	services := status.Row{Label: "Services", Value: strs.Count(len(here), "service") + " here, all well", Mark: status.Good}
+	services := status.Row{Label: "Services", Value: strs.Count(len(here), "service") + " here, all healthy", Mark: status.Good}
 	unwell := 0
 	for _, standing := range here {
 		if standing.Unwell() != "" {
@@ -72,9 +70,9 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	}
 	switch {
 	case len(here) == 0:
-		services.Value, services.Mark = "None run in this icebath", status.Off
+		services.Value, services.Mark = "None running in this process", status.Off
 	case unwell > 0:
-		services.Value, services.Mark = strs.Number(float64(unwell))+" of "+strs.Count(len(here), "service")+" not well", status.Bad
+		services.Value, services.Mark = strs.Number(float64(unwell))+" of "+strs.Count(len(here), "service")+" unhealthy", status.Bad
 	}
 	if ask.Depth == status.Brief {
 		rows := []status.Row{runs, services}
@@ -86,7 +84,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	for _, standing := range here {
 		services.Rows = append(services.Rows, serviceRow(standing))
 	}
-	// The services of the other icebaths of this computer, each icebath a row of its own
+	// Group services from other icebath processes into one row per process.
 	var elsewhere []status.Row
 	for _, standing := range others {
 		label := "Window services, process " + strconv.Itoa(standing.PID)
@@ -94,7 +92,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 			label = "icebath server services, process " + strconv.Itoa(standing.PID)
 		}
 		if len(elsewhere) == 0 || elsewhere[len(elsewhere)-1].Label != label {
-			elsewhere = append(elsewhere, status.Row{Label: label, Value: "Run by another icebath on this computer"})
+			elsewhere = append(elsewhere, status.Row{Label: label, Value: "Managed by another icebath process on this machine"})
 		}
 		elsewhere[len(elsewhere)-1].Rows = append(elsewhere[len(elsewhere)-1].Rows, serviceRow(standing))
 	}
@@ -110,9 +108,9 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		row := status.Row{Label: title(record, titles), Value: "Running for " + strs.Rounded(time.Since(record.Started)), Mark: status.Good}
 		switch record.State {
 		case runner.Waiting:
-			row.Value, row.Mark = "Waiting for a free place", status.Plain
+			row.Value, row.Mark = "Waiting for a slot", status.Plain
 		case runner.Left:
-			row.Value, row.Mark = "Cut off, waiting to be taken up", status.Warn
+			row.Value, row.Mark = "Interrupted, awaiting recovery", status.Warn
 		}
 		runs.Rows = append(runs.Rows, row)
 	}
@@ -131,29 +129,29 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 				row.Notes = []string{strs.Full(record.Reply.Failure)}
 			}
 		case runner.Interrupted:
-			row.Value, row.Mark = "Cut off"+ended, status.Warn
+			row.Value, row.Mark = "Interrupted"+ended, status.Warn
 			if record.Reply.Failure != "" {
 				row.Notes = []string{strs.Full(record.Reply.Failure)}
 			}
 		}
 		if record.Attempt > 1 {
-			row.Notes = append(row.Notes, "Taken up again after icebath stopped, as its "+strs.Ordinal(record.Attempt)+" attempt.")
+			row.Notes = append(row.Notes, "Recovered after icebath stopped ("+strs.Ordinal(record.Attempt)+" attempt).")
 		}
 		for _, sending := range record.Sent {
 			switch {
 			case sending.Delivered:
 			case sending.Unknown:
 				row.Mark = status.Warn
-				row.Notes = append(row.Notes, "Whether it reached "+sending.Address+" is not known. "+strs.Full(sending.Err))
+				row.Notes = append(row.Notes, "Delivery to "+sending.Address+" is unconfirmed. "+strs.Full(sending.Err))
 			case sending.Held != "":
-				row.Notes = append(row.Notes, "Waiting to be delivered to "+sending.Address+". "+strs.Full(sending.Held))
+				row.Notes = append(row.Notes, "Waiting to deliver to "+sending.Address+". "+strs.Full(sending.Held))
 			case !sending.Next.IsZero():
 				row.Mark = status.Warn
-				row.Notes = append(row.Notes, "Not delivered to "+sending.Address+" yet, tried again at "+
+				row.Notes = append(row.Notes, "Delivery to "+sending.Address+" pending retry at "+
 					sending.Next.Local().Format(time.TimeOnly)+". "+strs.Full(sending.Err))
 			default:
 				row.Mark = status.Warn
-				row.Notes = append(row.Notes, "Not delivered to "+sending.Address+". "+strs.Full(sending.Err))
+				row.Notes = append(row.Notes, "Delivery to "+sending.Address+" failed. "+strs.Full(sending.Err))
 			}
 		}
 		runs.Rows = append(runs.Rows, row)
@@ -162,14 +160,13 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	return []status.Section{{Name: status.Automation, Rows: rows}}
 }
 
-// The results of the profile's runs as its queue keeps them: how many wait to be delivered, and how many of the last day were given up or
-// may not have arrived
+// results summarizes pending, failed, and unconfirmed deliveries for cfg.
 func (r report) results(cfg *config.Config) status.Row {
-	row := status.Row{Label: "Results", Value: "None waiting to be delivered", Mark: status.Good}
+	row := status.Row{Label: "Results", Value: "No pending deliveries", Mark: status.Good}
 	queued, err := r.runner.Deliveries(cfg, "", 500, runner.DeliveryWaiting, runner.DeliverySending, runner.DeliveryFailed,
 		runner.DeliveryUnknown)
 	if err != nil {
-		row.Value, row.Mark, row.Notes = "Can't be read", status.Bad, []string{strs.Full(err.Error())}
+		row.Value, row.Mark, row.Notes = "Unavailable", status.Bad, []string{strs.Full(err.Error())}
 		return row
 	}
 	waiting, given, unknown := 0, 0, 0
@@ -185,20 +182,20 @@ func (r report) results(cfg *config.Config) status.Row {
 		}
 	}
 	if waiting > 0 {
-		row.Value = strs.Agreeing(waiting, "result", "waits", "wait") + " to be delivered"
+		row.Value = strs.Count(waiting, "delivery") + " pending"
 	}
 	if given > 0 {
-		row.Value += ", " + strs.Number(float64(given)) + " given up in the last day"
+		row.Value += ", " + strs.Number(float64(given)) + " failed in the last day"
 		row.Mark = status.Warn
 	}
 	if unknown > 0 {
-		row.Value += ", " + strs.Agreeing(unknown, "result", "may not have arrived", "may not have arrived")
+		row.Value += ", " + strs.Count(unknown, "delivery") + " unconfirmed"
 		row.Mark = status.Warn
 	}
 	return row
 }
 
-// A service as the report says it: how it stands, why it is not well, how its last run ended, its starts and the profiles it works for
+// serviceRow formats a single service status row with health, last exit, start count, and managed profiles.
 func serviceRow(standing runner.Standing) status.Row {
 	row := status.Row{Label: standing.Title, Value: standing.Said(), Mark: status.Good}
 	switch {
@@ -213,19 +210,19 @@ func serviceRow(standing runner.Standing) status.Row {
 		row.Notes = append(row.Notes, why)
 	}
 	if standing.Last.Died() && !strings.Contains(standing.Unwell(), standing.Last.Cause) {
-		row.Notes = append(row.Notes, "Its last run ended "+strs.Rounded(time.Since(standing.Last.At))+" ago after "+
+		row.Notes = append(row.Notes, "Last run ended "+strs.Rounded(time.Since(standing.Last.At))+" ago after "+
 			strs.Rounded(standing.Last.Ran)+": "+standing.Last.Cause)
 	}
 	if standing.Starts > 1 {
-		row.Notes = append(row.Notes, "Started "+strs.Count(standing.Starts, "time")+", "+strs.Agreeing(standing.Deaths, "run", "died", "died")+".")
+		row.Notes = append(row.Notes, "Started "+strs.Count(standing.Starts, "time")+", "+strs.Count(standing.Deaths, "crash")+".")
 	}
 	if len(standing.Profiles) > 0 {
-		row.Notes = append(row.Notes, "Works for "+strs.And(standing.Profiles)+".")
+		row.Notes = append(row.Notes, "Profiles: "+strs.And(standing.Profiles)+".")
 	}
 	return row
 }
 
-// What a user calls the run: its title, otherwise what started it
+// title returns the display label for record.
 func title(record runner.Record, titles map[string]string) string {
 	return cmp.Or(record.Title, titles[record.Source], record.Source)
 }

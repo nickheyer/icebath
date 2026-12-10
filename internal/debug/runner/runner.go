@@ -11,18 +11,18 @@ type tending struct {
 	debug *debug.Debug
 }
 
-// Registers the work of the debug reports while icebath runs, the pastes whose time is up deleted, as a service of the runner host
+// Register registers the background debug paste cleanup service with runner.
 func Register(host *runner.Runner, dg *debug.Debug) {
 	host.Register(tending{debug: dg})
 }
 
-// Runs started: none, deleting pastes is no run
+// Sources returns nil because paste cleanup does not spawn tracked runs.
 func (tending) Sources() []runner.Source {
 	return nil
 }
 
 func (tending) Service() runner.Service {
-	return runner.Service{Name: "debug", Title: "Debug reports", About: "Deletes the shared debug reports whose time is up"}
+	return runner.Service{Name: "debug", Title: "Debug reports", About: "Deletes expired shared debug reports"}
 }
 
 func (t tending) Start(ctx context.Context, _ *runner.Runner) error {

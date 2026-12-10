@@ -55,7 +55,7 @@ func pageRows(row *profilev1.Profile, hasOthers bool) []string {
 	return rows
 }
 
-// The first line of a profile's page: whether this terminal and new terminals use it, and which other terminals do
+// standing returns the intro summary line showing active/startup terminal usage for row.
 func standing(row *profilev1.Profile) string {
 	said := "This terminal uses another profile."
 	switch name := row.GetName(); {
@@ -78,8 +78,7 @@ func (p *profiles) page(name string) tea.Cmd {
 func (p *profiles) pageList(name string) *cards.List {
 	t := p.kit.Env.Theme
 	var shown []string
-	// drawn keeps the cells last given to the list, and of keeps the profile behind them. The list gets the same slice again while the
-	// profile and the cells are unchanged
+	// Cached row cells and source profile to avoid rebuilding unchanged list slices.
 	var drawn [][]string
 	var of *profilev1.Profile
 	now := func() *profilev1.Profile { return p.find(name) }
@@ -137,7 +136,7 @@ func (p *profiles) pageList(name string) *cards.List {
 			}
 			return nil
 		},
-		Empty: func() string { return "There is no profile " + name + "." },
+		Empty: func() string { return "Profile " + name + " does not exist." },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if row := now(); row != nil && i >= 0 && i < len(shown) {
 				return p.pageHints(row, shown[i])
@@ -332,16 +331,15 @@ func (p *profiles) rename(row *profilev1.Profile, page *cards.List) tea.Cmd {
 		}}
 	ask := p.kit.Ask
 	if row.GetDefault() {
-		// The default profile only takes a name to show, and gives it up for an empty one
-		field = cards.Field{Label: "Display name", Value: row.GetDisplayName(), Select: true, Help: "Its folder keeps its name."}
+		// The default profile only sets a display name and clears it when left empty.
+		field = cards.Field{Label: "Display name", Value: row.GetDisplayName(), Select: true, Help: "Its directory keeps the name default."}
 		ask = p.kit.AskAny
 	}
 	return ask(p.hub, "Rename "+label(row), field, "Rename", func(name string) tea.Cmd {
 		if name == row.GetName() && !row.GetDefault() || row.GetDefault() && name == row.GetDisplayName() {
 			return nil
 		}
-		// Renames it, going ahead while other terminals use it once the user said to. A rename that found terminals on it changed
-		// nothing, and asks whether they should follow it to the new name
+		// Prompt before renaming if other open terminals currently use this profile.
 		var run func(others bool) tea.Cmd
 		run = func(others bool) tea.Cmd {
 			p.hub.Busy("Renaming " + row.GetName() + "...")
@@ -355,7 +353,7 @@ func (p *profiles) rename(row *profilev1.Profile, page *cards.List) tea.Cmd {
 						on = page
 					}
 					on.Confirm(cards.Question{Text: joined(elsewhere(&profilev1.Profile{Name: row.GetName(), Windows: windows}),
-						"They follow it to "+name+". Rename it anyway?"), Verb: "Rename"}, func() tea.Cmd { return run(true) })
+						"They will switch to "+name+". Rename anyway?"), Verb: "Rename"}, func() tea.Cmd { return run(true) })
 					return nil
 				}
 				return p.renamed(row, page, done)
@@ -365,26 +363,25 @@ func (p *profiles) rename(row *profilev1.Profile, page *cards.List) tea.Cmd {
 	})
 }
 
-// Says how a rename went and moves the page and the screens that follow the profile in use to the new name. The server moved its shell
-// command and says what failed
+// renamed updates open pages and active screen settings after a rename and reports the outcome.
 func (p *profiles) renamed(row *profilev1.Profile, page *cards.List, done *profilev1.RenameResponse) tea.Cmd {
 	renamed := done.GetName()
 	switch {
 	case row.GetDefault() && renamed == profile.Default:
-		return tea.Batch(p.load(nil), p.hub.Done("The default profile is shown as default again."))
+		return tea.Batch(p.load(nil), p.hub.Done("Default profile display name cleared."))
 	case row.GetDefault():
-		return tea.Batch(p.load(nil), p.hub.Done("The default profile is shown as "+renamed+" now."))
+		return tea.Batch(p.load(nil), p.hub.Done("Default profile is now displayed as "+renamed+"."))
 	}
 	failed := done.GetFailed()
 	cmds := []tea.Cmd{p.load(func() tea.Cmd {
 		p.point(renamed)
 		return nil
 	})}
-	// The profile page reopens under the new name
+	// Reopen the profile page under the new name.
 	if page != nil {
 		cmds = append(cmds, p.hub.Close(page), p.hub.Push(p.pageList(renamed)))
 	}
-	// Screens that follow the profile in use learn the new name
+	// Notify screens tracking the active profile name.
 	if row.GetActive() {
 		cmds = append(cmds, p.kit.Changed(profileconfig.Active, strconv.Quote(renamed)))
 	}
@@ -395,25 +392,24 @@ func (p *profiles) renamed(row *profilev1.Profile, page *cards.List, done *profi
 	return tea.Batch(append(cmds, p.hub.Done("Renamed "+row.GetName()+" to "+renamed+", with its sessions and shell command."))...)
 }
 
-// remove asks before a profile is deleted, saying what is deleted with it, then reports what failed. The profile's page closes with it.
+// remove prompts for confirmation before deleting a profile and reports any cleanup failures.
 func (p *profiles) remove(l *cards.List, row *profilev1.Profile, page *cards.List) tea.Cmd {
 	switch {
 	case row.GetDefault():
-		return p.hub.Say("The default profile can't be deleted.", cards.NoteInfo)
+		return p.hub.Say("The default profile cannot be deleted.", cards.NoteInfo)
 	case row.GetActive():
-		return p.hub.Say("This terminal uses "+row.GetName()+", so it can't be deleted. Switch to another profile first.", cards.NoteInfo)
+		return p.hub.Say("This terminal is using "+row.GetName()+", so it cannot be deleted. Switch to another profile first.", cards.NoteInfo)
 	}
 	name := row.GetName()
-	what := "This deletes its settings, keys, sessions, skills and files"
+	what := "This permanently deletes its settings, keys, sessions, skills, and files"
 	if alias := p.aliases[name]; alias != "" {
-		what += ", plus the shell command " + alias
+		what += ", plus shell command " + alias
 	}
-	// The terminals on this profile that the user saw in the question move to the default profile. When more terminals arrive meanwhile,
-	// the user gets asked again
+	// Explain that affected terminals fall back to the default profile; re-prompt if new terminals attach before deletion.
 	moving := func(windows int32) string {
-		return joined(elsewhere(&profilev1.Profile{Name: name, Windows: windows}), "They move to the default profile.")
+		return joined(elsewhere(&profilev1.Profile{Name: name, Windows: windows}), "They will move to the default profile.")
 	}
-	question := "Delete " + name + " for good? " + what + "."
+	question := "Delete " + name + " permanently? " + what + "."
 	if windows := row.GetWindows(); windows > 0 {
 		question = joined(question, moving(windows))
 	}
@@ -429,16 +425,14 @@ func (p *profiles) remove(l *cards.List, row *profilev1.Profile, page *cards.Lis
 					func() tea.Cmd { return run(true) })
 				return nil
 			}
-			// The server removed the shell command with the profile and says what failed
 			failed := done.GetFailed()
 			cmds := []tea.Cmd{p.load(nil)}
 			if page != nil {
 				cmds = append(cmds, p.hub.Close(page))
 			}
 			told := "Deleted " + name + "."
-			// A folder that could not be removed is always reported, along with the other failures and the step that fixes it
 			if failure := done.GetFailure(); failure != "" {
-				failed = append(failed, failure, "Remove "+filepath.Clean(done.GetPath())+" yourself.")
+				failed = append(failed, failure, "Remove "+filepath.Clean(done.GetPath())+" manually.")
 			}
 			if joined(failed...) != "" {
 				return tea.Batch(append(cmds, p.hub.Fail(joined(told, joined(failed...))))...)
@@ -450,16 +444,16 @@ func (p *profiles) remove(l *cards.List, row *profilev1.Profile, page *cards.Lis
 	return nil
 }
 
-// Makes the shell command that opens a profile, or removes it
+// shell creates or removes the launcher command for row.
 func (p *profiles) shell(row *profilev1.Profile) tea.Cmd {
 	alias := p.aliases[row.GetName()]
 	p.hub.Busy("Saving...")
 	return tui.Call(p.hub, func() (string, error) {
 		if alias != "" {
 			if _, err := profile.RemoveAlias(alias); err != nil {
-				return "", errors.New("The shell command " + alias + " could not be removed. " + strs.Full(lang.Reason(err)))
+				return "", errors.New("Could not remove shell command " + alias + ". " + strs.Full(lang.Reason(err)))
 			}
-			return "Shell command is now Off. " + alias + " no longer opens icebath.", nil
+			return "Shell command is now Off. Removed " + alias + ".", nil
 		}
 		done, failed := profile.Command(row.GetName())
 		if failed != "" {
@@ -471,7 +465,7 @@ func (p *profiles) shell(row *profilev1.Profile) tea.Cmd {
 	})
 }
 
-// Gives a profile every bundled skill, or only the essential ones
+// bundled toggles optional bundled skills for row.
 func (p *profiles) bundled(row *profilev1.Profile) tea.Cmd {
 	p.hub.Busy("Saving...")
 	return tui.Call(p.hub, func() (*profilev1.BundledResponse, error) {
@@ -506,21 +500,20 @@ func (p *profiles) info(row *profilev1.Profile) tea.Cmd {
 	})
 }
 
-// askUpdate asks how to update a profile from its distribution, as the last question before the update runs. The user either keeps the
-// profile settings unchanged, which is the default, or replaces them with the distribution settings
+// askUpdate asks whether to keep existing settings or replace them with the distribution's config.yaml before updating.
 func (p *profiles) askUpdate(row *profilev1.Profile) tea.Cmd {
 	const keep, replace = "keep", "replace"
 	choices := []tui.Choice{
 		{ID: keep, Title: "Keep my settings", Detail: "config.yaml is not changed"},
 		{ID: replace, Title: "Replace settings", Detail: "The distribution's config.yaml replaces yours"},
 	}
-	intro := []string{"Get " + row.GetDistribution() + " again from where it came from. Its own files are replaced, and your sessions, memories and keys stay."}
+	intro := []string{"Re-download " + row.GetDistribution() + " from its source. Distribution files are replaced, while sessions, memories, and keys stay."}
 	return p.kit.PickFrom(p.hub, "Update "+row.GetName(), intro, "update", choices, keep, func(choice tui.Choice) tea.Cmd {
 		return p.update(row, choice.ID == replace)
 	})
 }
 
-// update pulls the profile distribution again and keeps the profile config.yaml unless settings asks for the distribution copy instead
+// update re-fetches the profile distribution and updates files while preserving config.yaml unless settings is true.
 func (p *profiles) update(row *profilev1.Profile, settings bool) tea.Cmd {
 	p.hub.Busy("Updating " + row.GetName() + " from its distribution...")
 	return tui.Call(p.hub, func() (*profilev1.UpdateResponse, error) {
@@ -540,7 +533,7 @@ func (p *profiles) update(row *profilev1.Profile, settings bool) tea.Cmd {
 	})
 }
 
-// needs returns what a distribution requirement needs, in a few words.
+// needs returns a short status label for a distribution requirement.
 func needs(requirement *profilev1.Requirement) string {
 	switch {
 	case requirement.GetSet():
@@ -551,16 +544,16 @@ func needs(requirement *profilev1.Requirement) string {
 	return "not set"
 }
 
-// manifestLines returns a distribution's lines at width w: its name, version and description, its facts, and a section for its keys.
+// manifestLines formats a distribution manifest, metadata facts, and environment requirements at width w.
 func manifestLines(m *profilev1.Manifest, w int, t theme.Theme) []string {
 	head := []string{render.Heading(m.GetName()+version(m.GetVersion()), t)}
 	if m.GetDescription() != "" {
 		head = append(head, m.GetDescription())
 	}
-	// Its own files are the files that an update or an install over the profile replaces
+	// Distribution-owned files are replaced during updates and forced installs.
 	facts := []render.Fact{{Label: "Made by", Value: m.GetAuthor()}, {Label: "License", Value: m.GetLicense()},
 		{Label: "Needs icebath", Value: m.GetRequires()}, {Label: "From", Value: m.GetSource()}, {Label: "Installed", Value: m.GetInstalledAt()},
-		{Label: "Its own files", Value: strings.Join(m.GetOwned(), ", ")}}
+		{Label: "Owned files", Value: strings.Join(m.GetOwned(), ", ")}}
 	var keys []render.Fact
 	for _, requirement := range m.GetEnv() {
 		said := strs.Capital(needs(requirement))

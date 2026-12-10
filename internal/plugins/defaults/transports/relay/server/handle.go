@@ -23,22 +23,21 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most bytes of the body of a request
+// bodyLimit caps incoming request body size at 10 MB.
 const bodyLimit = 10_000_000
 
-// Names a request on this computer is sent to by
+// loopbackHosts lists hostnames treated as loopback.
 var loopbackHosts = map[string]bool{"localhost": true, "127.0.0.1": true, "::1": true}
 
-// Source of the requests the relay sends, as the providers' hosts see it
+// source identifies relay-originated requests to provider hosts.
 const source = "relay"
 
-// Headers of a provider's answer a client may read: how much of its limits is left and when to try again, every vendor's, never one that
-// carries the sign-in
+// limitHeader reports whether header name is a rate-limit header safe to forward to clients.
 func limitHeader(name string) bool {
 	return provider.LimitHeader(name)
 }
 
-// A failure as the relay answers it, in the shape of the dialect the client speaks
+// failure represents an HTTP error formatted by the active dialect.
 type failure struct {
 	Status int
 	// invalid_request, authentication, permission, not_found, rate_limit, overloaded, api_error
@@ -49,25 +48,25 @@ type failure struct {
 
 func (f *failure) Error() string { return f.Message }
 
-// One way of asking a model a client may speak: how its requests read, and how answers and failures are written in it
+// dialect translates between an external HTTP API format and internal provider requests.
 type dialect interface {
-	// What the request asks: the request for the provider, the model it names, and whether the answer streams
+	// read parses the request body into a provider request, model name, and stream flag.
 	read(body []byte) (*provider.Request, string, bool, error)
-	// The whole answer
+	// answer writes a complete non-streaming response.
 	answer(w http.ResponseWriter, model string, response *provider.Response)
-	// An answer written as it comes: started at once, told each event, ended with the response or the failure
+	// stream starts a streaming response writer.
 	stream(w http.ResponseWriter, model string) streaming
 	fail(w http.ResponseWriter, f *failure)
 }
 
-// An answer written as it comes
+// streaming writes incremental stream events and terminal status.
 type streaming interface {
 	event(event provider.StreamEvent) error
 	end(response *provider.Response)
 	fail(f *failure)
 }
 
-// Lowercased host without a trailing dot, an IP literal in its compressed form
+// canonicalHost normalizes a hostname or IP literal.
 func canonicalHost(host string) string {
 	host = strings.TrimRight(strings.ToLower(host), ".")
 	if addr, err := netip.ParseAddr(host); err == nil {
@@ -76,7 +75,7 @@ func canonicalHost(host string) string {
 	return host
 }
 
-// Hostname and port of a Host header or an Origin, false when malformed so the request is refused
+// authority parses host and port from a Host or Origin authority string.
 func authority(raw string) (string, int, bool) {
 	if raw == "" || strings.ContainsAny(raw, "@/\\?# \t") {
 		return "", 0, false
@@ -98,8 +97,7 @@ func authority(raw string) (string, int, bool) {
 	return canonicalHost(parsed.Hostname()), port, true
 }
 
-// Why a request must be refused as one a page of a browser made, or one sent to a name that leads here by a DNS trick. Empty when its
-// Host, Origin and Sec-Fetch-Site pass. A listener of every address takes any Host, and no Origin at all
+// browserRefusal rejects requests with mismatched Host/Origin headers or browser fetch headers to prevent DNS rebinding and CSRF.
 func browserRefusal(r *http.Request, bound string) string {
 	wildcard := false
 	if addr, err := netip.ParseAddr(bound); bound == "" || err == nil && addr.IsUnspecified() {
@@ -107,23 +105,23 @@ func browserRefusal(r *http.Request, bound string) string {
 	}
 	host, port, ok := authority(r.Host)
 	if !ok || !wildcard && !loopbackHosts[host] && host != canonicalHost(bound) {
-		return "This relay takes requests sent to its own address alone."
+		return "Relay only accepts requests matching its bound host."
 	}
 	if origin := r.Header.Values("Origin"); len(origin) > 0 {
 		scheme, rest, sep := strings.Cut(strings.TrimSpace(origin[0]), "://")
 		originHost, originPort, originOK := authority(rest)
 		if wildcard || !sep || !strings.EqualFold(scheme, "http") || !originOK || originHost != host || originPort != port {
-			return "This relay takes no request a page of a browser makes."
+			return "Relay does not accept browser cross-origin requests."
 		}
 	}
 	trusted := map[string]bool{"none": true, "same-origin": !wildcard}
 	if site := r.Header.Values("Sec-Fetch-Site"); len(site) > 0 && !trusted[strings.ToLower(strings.TrimSpace(site[0]))] {
-		return "This relay takes no request a page of a browser makes."
+		return "Relay does not accept browser cross-origin requests."
 	}
 	return ""
 }
 
-// The key a request carries, as OpenAI and Anthropic clients send it
+// keyOf extracts the bearer or x-api-key token from r.
 func keyOf(r *http.Request) string {
 	if bearer, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
 		return strings.TrimSpace(bearer)
@@ -131,7 +129,7 @@ func keyOf(r *http.Request) string {
 	return strings.TrimSpace(r.Header.Get("x-api-key"))
 }
 
-// What the profile's listener at the address answers
+// handler constructs the HTTP mux for a profile's relay listener.
 func (r *Relay) handler(profile, bound string) http.Handler {
 	host, _, err := net.SplitHostPort(bound)
 	if err != nil {
@@ -149,8 +147,8 @@ func (r *Relay) handler(profile, bound string) http.Handler {
 	}
 	mux.HandleFunc("GET /v1/models", func(w http.ResponseWriter, request *http.Request) { r.listModels(w, request, profile) })
 	mux.HandleFunc("/", func(w http.ResponseWriter, request *http.Request) {
-		chat{}.fail(w, &failure{Status: http.StatusNotFound, Kind: "not_found", Message: "The relay answers POST /v1/chat/completions, " +
-			"/v1/responses and /v1/messages, and GET /v1/models, not " + request.Method + " " + request.URL.Path + "."})
+		chat{}.fail(w, &failure{Status: http.StatusNotFound, Kind: "not_found", Message: "Unsupported route " + request.Method + " " +
+			request.URL.Path + ". Supported routes: POST /v1/chat/completions, POST /v1/responses, POST /v1/messages, GET /v1/models."})
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		if refusal := browserRefusal(request, host); refusal != "" {
@@ -161,26 +159,25 @@ func (r *Relay) handler(profile, bound string) http.Handler {
 	})
 }
 
-// admit returns the client that sent the request. It refuses the request in the dialect when the key does not belong to any client in
-// the profile, or when the client reached its limit
+// admit authenticates the request key and enforces the client's rate limit.
 func (r *Relay) admit(w http.ResponseWriter, request *http.Request, cfg *config.Config, d dialect) (Client, bool) {
 	client, ok := r.holder(cfg, keyOf(request))
 	if !ok {
 		d.fail(w, &failure{Status: http.StatusUnauthorized, Kind: "authentication",
-			Message: "The relay only accepts requests with a client key. Create a client on the relay page in icebath."})
+			Message: "Missing or invalid relay client key. Create a client on the Relay page in icebath."})
 		return Client{}, false
 	}
 	if wait, ok := r.allow(cfg, client); !ok {
 		seconds := strconv.Itoa(max(1, int(wait.Round(time.Second).Seconds())))
 		d.fail(w, &failure{Status: http.StatusTooManyRequests, Kind: "rate_limit", Headers: map[string]string{"Retry-After": seconds},
-			Message: fmt.Sprintf("%s may send %d requests a minute through the relay. Send it again in %s seconds.", client.Name, client.Limit,
+			Message: fmt.Sprintf("Rate limit exceeded for %s (%d requests/min). Retry in %s seconds.", client.Name, client.Limit,
 				seconds)})
 		return Client{}, false
 	}
 	return client, true
 }
 
-// Answers one request of a model in the dialect: read, routed to the provider through its transport, and answered whole or as it comes
+// serve authenticates, parses, routes, and executes a single relay request.
 func (r *Relay) serve(w http.ResponseWriter, request *http.Request, profile, name string, d dialect) {
 	started := time.Now()
 	cfg := r.config.In(profile)
@@ -191,9 +188,9 @@ func (r *Relay) serve(w http.ResponseWriter, request *http.Request, profile, nam
 	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, request.Body, bodyLimit))
 	if err != nil {
-		message := "The body of the request could not be read. Send it again."
+		message := "Failed to read request body."
 		if _, tooLarge := errors.AsType[*http.MaxBytesError](err); tooLarge {
-			message = "The request is larger than the " + strs.Size(bodyLimit) + " a request may be."
+			message = "Request body exceeds the " + strs.Size(bodyLimit) + " limit."
 		}
 		d.fail(w, &failure{Status: http.StatusBadRequest, Kind: "invalid_request", Message: message})
 		return
@@ -243,7 +240,7 @@ func (r *Relay) serve(w http.ResponseWriter, request *http.Request, profile, nam
 		served.Outcome = "failed"
 	case err != nil:
 		served.Outcome = "refused"
-		r.log(cfg, fmt.Sprintf("A request from %s for %s on %s was refused: %s", client.Name, route.Model, route.Provider, strs.Line(err.Error())))
+		r.log(cfg, fmt.Sprintf("Request from %s for %s on %s failed: %s", client.Name, route.Model, route.Provider, strs.Line(err.Error())))
 	default:
 		served.Usage = response.Usage
 		if response.Usage != nil && r.models.Host() != nil {
@@ -256,8 +253,7 @@ func (r *Relay) serve(w http.ResponseWriter, request *http.Request, profile, nam
 	r.told(served)
 }
 
-// The failure the relay answers for an error: its own as it is. A provider's with its status and its words, a refused sign-in as the
-// relay's failure to reach the provider, as the client's key was fine
+// failed converts a provider or transport error into a dialect failure.
 func failed(err error) *failure {
 	if f, ok := errors.AsType[*failure](err); ok {
 		return f
@@ -277,7 +273,7 @@ func failed(err error) *failure {
 	case provider.ErrServer:
 		f.Status, f.Kind = http.StatusBadGateway, "overloaded"
 	case provider.ErrAuth:
-		f.Message = "The relay's sign-in to " + refused.Provider + " was refused: " + f.Message + " Sign it in again in icebath."
+		f.Message = "Provider authentication failed for " + refused.Provider + ": " + f.Message + " Re-authenticate in icebath."
 	}
 	if refused.RetryAfter > 0 {
 		f.Headers = map[string]string{"Retry-After": strconv.Itoa(max(1, int(refused.RetryAfter.Round(time.Second).Seconds())))}
@@ -285,8 +281,7 @@ func failed(err error) *failure {
 	return f
 }
 
-// offered returns the profile's providers that the client can reach: those in Available providers, or all providers when that list is
-// empty, limited to the client's own providers when the client has a list
+// offered returns the profile providers allowed by both global relay settings and client restrictions.
 func (r *Relay) offered(cfg *config.Config, client Client) []provider.Instance {
 	allowed := cfg.GetStringSlice(relayconfig.Providers)
 	var out []provider.Instance
@@ -302,14 +297,13 @@ func (r *Relay) offered(cfg *config.Config, client Client) []provider.Instance {
 	return out
 }
 
-// resolve returns the route and transport client for the requested model, and the model name for answers. provider/model goes to that
-// provider. A bare model goes to the new-session provider when the relay offers it, otherwise to the first offered provider
+// resolve selects the provider route and transport client for the requested model.
 func (r *Relay) resolve(ctx context.Context, cfg *config.Config, client Client, asked string) (provider.Route, provider.Client, string, error) {
 	offered := r.offered(cfg, client)
 	if len(offered) == 0 {
 		return provider.Route{}, nil, "", &failure{Status: http.StatusForbidden, Kind: "permission",
-			Message: "The relay does not offer any providers to " + client.Name + ". Check Available providers in the relay settings and " +
-				"the client's providers."}
+			Message: "No providers are available to " + client.Name + ". Check Available providers in Relay settings and the client's " +
+				"provider list."}
 	}
 	asked = strings.TrimSpace(asked)
 	chosen, model := offered[0], asked
@@ -337,17 +331,17 @@ func (r *Relay) resolve(ctx context.Context, cfg *config.Config, client Client, 
 	}
 	if model == "" {
 		return provider.Route{}, nil, "", &failure{Status: http.StatusBadRequest, Kind: "invalid_request",
-			Message: "The request has no model, and " + chosen.Label() + " has no default model. Give a model, such as " + chosen.ID +
+			Message: "No model specified and " + chosen.Label() + " has no default model. Specify a model such as " + chosen.ID +
 				"/<model>."}
 	}
 	route, err := r.credentials.Route(ctx, chosen, model, nil)
 	if err != nil {
 		return provider.Route{}, nil, "", &failure{Status: http.StatusBadGateway, Kind: "api_error",
-			Message: chosen.Label() + " can't be reached: " + strs.Full(err.Error())}
+			Message: chosen.Label() + " is unreachable: " + strs.Full(err.Error())}
 	}
 	if route.Mode == provider.ModeACP {
 		return provider.Route{}, nil, "", &failure{Status: http.StatusBadRequest, Kind: "invalid_request",
-			Message: chosen.Label() + " is an agent program, not a model, so the relay can't serve it."}
+			Message: chosen.Label() + " is an agent provider and cannot be served through the relay."}
 	}
 	made, err := r.transports.Client(route)
 	if err != nil {
@@ -356,15 +350,14 @@ func (r *Relay) resolve(ctx context.Context, cfg *config.Config, client Client, 
 	return route, made, chosen.ID + "/" + model, nil
 }
 
-// One model the relay offers: its name as requests give it, the provider that serves it and that provider's title, the model's own name
-// as its provider lists it, and when the provider says the model came out, zero when it does not say
+// Offered describes a model exposed by the relay.
 type Offered struct {
 	ID, Provider, Title string
 	Name                string
 	Released            time.Time
 }
 
-// Every model the relay offers the client, each provider's in the order its models host lists them
+// Models lists all models available to client across offered providers.
 func (r *Relay) Models(ctx context.Context, cfg *config.Config, client Client) []Offered {
 	var out []Offered
 	for _, instance := range r.offered(cfg, client) {
@@ -380,7 +373,7 @@ func (r *Relay) Models(ctx context.Context, cfg *config.Config, client Client) [
 	return out
 }
 
-// Answers the models a client may name, in the shape of the dialect its headers show: Anthropic's when it sends anthropic-version
+// listModels handles GET /v1/models in OpenAI or Anthropic format depending on anthropic-version.
 func (r *Relay) listModels(w http.ResponseWriter, request *http.Request, profile string) {
 	cfg := r.config.In(profile)
 	var d dialect = chat{}
@@ -423,18 +416,18 @@ func (r *Relay) listModels(w http.ResponseWriter, request *http.Request, profile
 	r.told(Served{Profile: profile, Dialect: "models", Outcome: "ok"})
 }
 
-// Writes the value as the JSON answer of the status
+// write marshals value as JSON with the given HTTP status.
 func write(w http.ResponseWriter, status int, value any) {
 	body, err := json.Marshal(value)
 	if err != nil {
-		status, body = http.StatusInternalServerError, []byte(`{"error":{"message":"The answer could not be written."}}`)
+		status, body = http.StatusInternalServerError, []byte(`{"error":{"message":"Failed to serialize response."}}`)
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	w.Write(body)
 }
 
-// Writes the failure's headers before its answer
+// headed applies any custom headers from failure f to w.
 func headed(w http.ResponseWriter, f *failure) {
 	for _, name := range slices.Sorted(maps.Keys(f.Headers)) {
 		w.Header().Set(name, f.Headers[name])

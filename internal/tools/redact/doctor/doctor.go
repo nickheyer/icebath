@@ -18,11 +18,11 @@ func Register(host *doctor.Doctor, r *redact.Redaction) {
 }
 
 func (c checks) Checks(*config.Config) []doctor.Check {
-	return []doctor.Check{{Name: "redaction.patterns", Title: "Log masking and data leaving this computer", Area: doctor.AreaSafety,
+	return []doctor.Check{{Name: "redaction.patterns", Title: "Log and egress redaction", Area: doctor.AreaSafety,
 		Order: 30, Run: c.patterns}}
 }
 
-// Each pattern added to the redaction that it refused and why, otherwise how many it masks with besides those it carries
+// patterns reports any rejected extension redaction patterns, or summarizes active built-in and extension patterns.
 func (c checks) patterns(context.Context, *config.Config) ([]doctor.Finding, error) {
 	var out []doctor.Finding
 	added := 0
@@ -30,9 +30,9 @@ func (c checks) patterns(context.Context, *config.Config) ([]doctor.Finding, err
 		switch {
 		case listed.Builtin:
 		case listed.Refused != "":
-			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "A pattern " + listed.Source + " adds to what is masked is not used",
-				Detail: listed.Title + ": " + listed.Expr + ". " + listed.Refused, Fix: "Ask the author of " + listed.Source + " to make " +
-					"it cheaper, or remove it in /extensions. icebath's built-in patterns are masked either way.",
+			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Redaction pattern from " + listed.Source + " is disabled",
+				Detail: listed.Title + ": " + listed.Expr + ". " + listed.Refused, Fix: "Ask the author of " + listed.Source + " to simplify it, " +
+					"or remove it in /extensions. Built-in icebath patterns remain active.",
 				Key: "refused:" + listed.Source + ":" + listed.Expr})
 		default:
 			added++
@@ -41,9 +41,9 @@ func (c checks) patterns(context.Context, *config.Config) ([]doctor.Finding, err
 	if len(out) > 0 {
 		return out, nil
 	}
-	text := "Logs, debug reports and what leaves this computer are masked with the patterns icebath carries"
+	text := "Logs, debug reports, and outbound text use built-in icebath redaction patterns"
 	if added > 0 {
-		text += ", and " + strs.Count(added, "pattern") + " extensions add"
+		text += ", plus " + strs.Count(added, "pattern") + " from extensions"
 	}
 	return []doctor.Finding{{Status: doctor.Good, Text: text, Key: "masked"}}, nil
 }

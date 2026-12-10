@@ -7,28 +7,25 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/coderun"
 )
 
-// What of the model's own writing a tool runs
+// Runs classifies whether a tool executes model-authored commands or code.
 type Runs int
 
 const (
-	// Nothing the model writes runs: the tool does what its arguments ask and no more
+	// Tool executes fixed parameters without running model-authored code or commands.
 	RunsNothing Runs = iota
-	// Commands the model writes, as the terminal runs them: the door to running what the model writes, which a user shuts by turning the
-	// tool off
+	// Tool executes model-authored shell commands (e.g., terminal).
 	RunsCommands
-	// Code the model writes by another name than a command, such as a Python script, a script driving a browser or the build steps of a
-	// project: running commands by another name, so a session is offered it only while it is offered a tool that runs commands, and a call
-	// of it is refused while it is not
+	// Tool executes model-authored code or scripts (e.g., Python, browser scripts, build steps); gated on having a RunsCommands tool enabled.
 	RunsCode
 )
 
-// The tool as the rule of the tools that run code sees it: on, what it lacks, and whether what offers the session its tools leaves it out
+// ruled converts def and its availability state into a coderun.Tool descriptor.
 func ruled(def Def, on bool, lacks string, left bool) coderun.Tool {
 	return coderun.Tool{Name: def.Name, Group: def.Group, Commands: def.Runs == RunsCommands, Code: def.Runs == RunsCode, On: on, Lacks: lacks,
 		Left: left}
 }
 
-// The tools of the list, each on and able to run, but those that run code while none of them runs commands
+// gated filters out RunsCode tools from defs if no RunsCommands tool is present.
 func gated(defs []Def) []Def {
 	list := make([]coderun.Tool, len(defs))
 	for i, def := range defs {
@@ -47,8 +44,7 @@ func gated(defs []Def) []Def {
 	return out
 }
 
-// Why the session of the env is offered no tool that runs commands, true while it is offered none: each such tool turned off for its
-// settings or for the place it is on, or unable to run, its check asked with the env's shared answers
+// unrun reports why the session in env has no command-execution tool available, if none can run.
 func (r *Registry) unrun(env *Env) (coderun.Why, bool) {
 	off, profile, place := disabledSet(env.Config), env.Config.Profile(), r.root().Select(env.Config, env.Platform)
 	var list []coderun.Tool
@@ -65,8 +61,7 @@ func (r *Registry) unrun(env *Env) (coderun.Why, bool) {
 	return coderun.Shut(list)
 }
 
-// The tools an assembler offers the session, those that run code held back while it offers none that runs commands, as the rule holds them
-// back: why each is held back is kept on the env for a call of it the model makes anyway
+// withhold removes RunsCode tools from offered when no RunsCommands tool is available, recording per-tool refusal reasons on env.
 func (r *Registry) withhold(env *Env, offered []Def) []Def {
 	env.withheld = nil
 	list := make([]coderun.Tool, 0, len(offered))
@@ -79,8 +74,7 @@ func (r *Registry) withhold(env *Env, offered []Def) []Def {
 	if !code {
 		return offered
 	}
-	// A tool that runs commands and is not offered is off for the settings or the place, can't run, or was left out by the assembler, such as
-	// a subagent's toolsets
+	// Inspect unoffered command tools to distinguish config/setup blocks from assembler filtering (e.g., subagent toolsets).
 	off, profile, checks := disabledSet(env.Config), env.Config.Profile(), env.Fresh()
 	place := r.root().Select(env.Config, env.Platform)
 	for _, def := range r.root().Tools() {
@@ -109,8 +103,7 @@ func (r *Registry) withhold(env *Env, offered []Def) []Def {
 	return out
 }
 
-// Whether the tool of the name runs code and is held back from the session of the env, which is offered no tool that runs commands by its
-// settings or by what offered it its tools, such as a tool another tool's words would point the model to
+// Withholds reports whether tool name is a RunsCode tool withheld in env because command execution is unavailable.
 func (r *Registry) Withholds(env *Env, name string) bool {
 	if env.withheld[name] != "" {
 		return true
@@ -123,8 +116,7 @@ func (r *Registry) Withholds(env *Env, name string) bool {
 	return shut
 }
 
-// Fills in, over what each tool of the list lacks by its place, why each that runs code is held back while the tools that run commands are
-// off or can't run: one that is on and lacks nothing is held back then, which a user reads as what it lacks
+// heldBack populates user-facing blocking reasons in lacks for enabled RunsCode tools withheld due to missing command tools.
 func heldBack(defs []Def, off map[string]bool, lacks []string) {
 	list := make([]coderun.Tool, len(defs))
 	for i, def := range defs {
@@ -136,8 +128,7 @@ func heldBack(defs []Def, off map[string]bool, lacks []string) {
 	}
 }
 
-// Tools the profile's sessions may get, as Of gives them, and what each lacks to run for the profile by its place: a tool that runs code
-// lacks the tools that run commands while those are off or can't run
+// Lacks returns the profile's tools alongside their readiness errors, including code-execution withholding reasons.
 func (t *Tools) Lacks(cfg *config.Config) ([]Def, []string) {
 	defs := t.Of(cfg)
 	env := (&Env{Config: cfg}).Fresh()
@@ -147,13 +138,12 @@ func (t *Tools) Lacks(cfg *config.Config) ([]Def, []string) {
 	return defs, lacks
 }
 
-// Why the profile's sessions are offered no tool that runs commands, true while they are offered none
+// Unrun reports why the profile has no command-execution tool available, if none can run.
 func (t *Tools) Unrun(cfg *config.Config) (coderun.Why, bool) {
 	return t.unrun((&Env{Config: cfg}).Fresh())
 }
 
-// Tools of the profile that run code and are on, held back from its sessions while they are offered no tool that runs commands, and why;
-// none while a tool that runs commands is on and can run
+// Withheld returns enabled RunsCode tools for the profile that are currently blocked because no RunsCommands tool can run, along with the reason.
 func (t *Tools) Withheld(cfg *config.Config) ([]Def, coderun.Why) {
 	off := disabledSet(cfg)
 	env := (&Env{Config: cfg}).Fresh()

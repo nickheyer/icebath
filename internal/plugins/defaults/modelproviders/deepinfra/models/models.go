@@ -14,8 +14,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// catalog lists DeepInfra's models from two listings. The OpenAI compatible listing at the provider's base URL states each model's
-// surfaces, window, output limit and prices in its metadata. DeepInfra's own listing states each model's type and deprecation.
+// catalog combines DeepInfra's OpenAI-compatible listing with its native /models/list endpoint.
 type catalog struct{}
 
 func Register(registry *models.Registry) {
@@ -24,8 +23,7 @@ func Register(registry *models.Registry) {
 
 func (catalog) Kinds() []string { return []string{deepinfraconfig.Name} }
 
-// List reads both listings and merges them by id. A fact in the OpenAI compatible listing wins, and a model that only DeepInfra's own
-// listing has goes after the others. The route's key is sent when the route has a key, though both listings answer without one.
+// List fetches both DeepInfra listings and merges them by model ID, preferring OpenAI-compatible metadata.
 func (catalog) List(ctx context.Context, env *models.Env) ([]provider.Facts, bool) {
 	route := env.Route
 	base := strings.TrimRight(route.BaseURL, "/")
@@ -40,9 +38,7 @@ func (catalog) List(ctx context.Context, env *models.Env) ([]provider.Facts, boo
 	return Merge(rows, native(ctx, env, route, base)), true
 }
 
-// Read takes the facts that only the OpenAI compatible listing's metadata states for a model: its title, window and output limit, the
-// surface its tags name, and whether it sees images. The host reads the id and the prices. A model whose metadata is null is listed but
-// not served, so it is hidden. Metadata in an unknown shape is logged and read as stating nothing.
+// Read extracts display name, limits, tags, and capabilities from a DeepInfra model's metadata field.
 func Read(item map[string]any, facts *provider.Facts) {
 	raw, stated := item["metadata"]
 	if !stated {
@@ -54,7 +50,7 @@ func Read(item map[string]any, facts *provider.Facts) {
 	}
 	metadata, ok := raw.(map[string]any)
 	if !ok {
-		log.Debug().Str("model", facts.ID).Msg("DeepInfra listed a model's metadata in an unknown shape, so it was not read")
+		log.Debug().Str("model", facts.ID).Msg("Ignoring DeepInfra model metadata with unexpected type")
 		return
 	}
 	if title, ok := metadata["display_name"].(string); ok && strings.TrimSpace(title) != "" {
@@ -82,12 +78,11 @@ func Read(item map[string]any, facts *provider.Facts) {
 	}
 }
 
-// Model kinds that each surface tag in DeepInfra's listing names
+// Map of DeepInfra surface tags to internal model kinds.
 var surfaces = map[string]string{"chat": "chat", "embed": "embedding", "image-gen": "image", "tts": "speech", "stt": "transcription",
 	"video-gen": "video"}
 
-// surface returns the model kind that the first surface tag stands for, chat when the chat tag is among several, empty when no tag stands
-// for a kind.
+// surface maps DeepInfra tags to a model kind, preferring "chat" when present.
 func surface(tags []string) string {
 	if slices.Contains(tags, "chat") {
 		return surfaces["chat"]
@@ -100,7 +95,7 @@ func surface(tags []string) string {
 	return ""
 }
 
-// words returns a listed list's words in lower case. A value that is not a list gives an empty list.
+// words extracts trimmed, lowercased strings from a JSON array.
 func words(raw any) []string {
 	list, _ := raw.([]any)
 	out := make([]string, 0, len(list))
@@ -112,8 +107,7 @@ func words(raw any) []string {
 	return out
 }
 
-// native reads DeepInfra's own model listing at the host of the base URL. It returns nil when the listing can't be read or has an
-// unknown shape, which is logged.
+// native fetches DeepInfra's /models/list endpoint and parses its model entries.
 func native(ctx context.Context, env *models.Env, route provider.Route, base string) []provider.Facts {
 	address, err := url.Parse(base)
 	if err != nil || address.Scheme == "" || address.Host == "" {
@@ -126,7 +120,7 @@ func native(ctx context.Context, env *models.Env, route provider.Route, base str
 	target := address.Scheme + "://" + address.Host + "/models/list"
 	data, err := models.GetJSON(ctx, env.Config, target, 8*time.Second, headers)
 	if err != nil {
-		log.Debug().Err(err).Str("address", target).Msg("DeepInfra's own model listing could not be read")
+		log.Debug().Err(err).Str("address", target).Msg("Failed to fetch DeepInfra native model listing")
 		return nil
 	}
 	items, ok := data.([]any)
@@ -138,14 +132,13 @@ func native(ctx context.Context, env *models.Env, route provider.Route, base str
 		}
 	}
 	if !ok {
-		log.Debug().Str("address", target).Msg("DeepInfra's own model listing answered in an unknown shape, so it was not read")
+		log.Debug().Str("address", target).Msg("Unexpected shape in DeepInfra native model listing")
 		return nil
 	}
 	return Native(items)
 }
 
-// Native returns what every item in DeepInfra's own model listing states: the id from model_name, the type, title, limits and prices
-// the host reads, and the deprecation the item states.
+// Native parses entries from DeepInfra's /models/list response into provider.Facts.
 func Native(items []any) []provider.Facts {
 	rows := make([]provider.Facts, 0, len(items))
 	for _, raw := range items {
@@ -180,8 +173,7 @@ func Native(items []any) []provider.Facts {
 	return rows
 }
 
-// Merge returns the OpenAI compatible listing's rows, each filled from the row in DeepInfra's own listing that has the same id, then
-// every row that only DeepInfra's own listing has.
+// Merge enriches primary listing rows with matching native entries and appends any remaining native models.
 func Merge(rows, own []provider.Facts) []provider.Facts {
 	used := map[string]bool{}
 	for i := range rows {

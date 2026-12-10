@@ -22,14 +22,13 @@ func addExport(parent *cobra.Command, at func(*cobra.Command) *run) {
 	var format, only, sessionID, lineage string
 	var upload, public, noRedact, redactFlag, deleteAfter, force bool
 	command := &cobra.Command{Use: "export [OUTPUT]", Short: "Save sessions to a file",
-		Long: "Writes the profile's sessions to OUTPUT, a file or a folder, or to standard output for -. With no OUTPUT they go to the profile's " +
-			"exports folder. With --session-id, export writes one session, with filters the sessions that match, and with neither every " +
-			"session. Filtered exports include pinned and archived sessions, so they back up everything a matching prune could delete. " +
+		Long: "Writes the profile's sessions to OUTPUT (a file or directory), or to standard output when OUTPUT is -. Without OUTPUT, exports go to " +
+			"the profile's exports directory. Pass --session-id to export one session, filters to export matching sessions, or neither to export all " +
+			"sessions. Filtered exports include pinned and archived sessions so they back up everything a matching prune would delete. " +
 			sessions.MomentHelp + "\n\n" +
-			"trace writes the agent trace format for the Hugging Face Agent Trace Viewer and trajectory the ShareGPT turns training tools " +
-			"read, and --upload sends the given session, or the newest match, to your Hugging Face dataset with HF_TOKEN from this " +
-			"shell or from the profile. trace and trajectory always hide secrets unless you pass --no-redact. The other formats hide them only " +
-			"with --redact.",
+			"trace writes the agent trace format for the Hugging Face Agent Trace Viewer, and trajectory writes the ShareGPT turns format for " +
+			"training tools. Pass --upload to send the specified session or newest match to your Hugging Face dataset using HF_TOKEN from the shell " +
+			"or profile. trace and trajectory always redact secrets unless you pass --no-redact; other formats redact only with --redact.",
 		Example: "  icebath sessions export backup.jsonl\n  icebath sessions export --session-id 3f2a9c --format md\n" +
 			"  icebath sessions export old.jsonl --older-than 90",
 		Args: cobra.MaximumNArgs(1),
@@ -38,7 +37,7 @@ func addExport(parent *cobra.Command, at func(*cobra.Command) *run) {
 			request := &sessionsv1.SaveRequest{Format: format, Session: sessionID, Prompts: only != "",
 				Redact: redactFlag, Raw: noRedact, Lineage: lineage == "logical", Upload: upload, Public: public, DeleteAfter: deleteAfter,
 				Force: force, DryRun: f.dryRun}
-			// The server gets this shell's token only for an upload. When this shell has no token, the server uses the profile's token
+			// Forward the shell HF_TOKEN only for uploads; otherwise the server falls back to the profile token.
 			if upload {
 				request.Token = export.Token(os.Getenv)
 			}
@@ -46,19 +45,19 @@ func addExport(parent *cobra.Command, at func(*cobra.Command) *run) {
 				request.Output = full(args[0])
 			}
 			if !slices.Contains(export.Formats, format) {
-				return fmt.Errorf("--format takes %s, not “%s”.", strs.Or(export.Formats), format)
+				return fmt.Errorf("--format accepts %s, not “%s”.", strs.Or(export.Formats), format)
 			}
 			if only != "" && only != "user-prompts" {
-				return fmt.Errorf("--only takes user-prompts, not “%s”.", only)
+				return fmt.Errorf("--only accepts user-prompts, not “%s”.", only)
 			}
 			if lineage != "single" && lineage != "logical" {
-				return fmt.Errorf("--lineage takes single or logical, not “%s”.", lineage)
+				return fmt.Errorf("--lineage accepts single or logical, not “%s”.", lineage)
 			}
 			if deleteAfter && !f.yes {
-				return errors.New("--delete-after-verified needs --yes too.")
+				return errors.New("--delete-after-verified requires --yes.")
 			}
 			if (format == export.FormatMD || format == export.FormatQMD) && sessionID == "" && !f.any() {
-				return errors.New("A Markdown or QMD export of many sessions needs a filter. Pass --session-id, or a filter such as " +
+				return errors.New("A Markdown or QMD export of multiple sessions requires a filter. Pass --session-id, or a filter such as " +
 					"--older-than 90 or --source telegram.")
 			}
 			if f.any() {
@@ -72,21 +71,20 @@ func addExport(parent *cobra.Command, at func(*cobra.Command) *run) {
 			return r.save(request)
 		}}
 	command.Flags().StringVar(&format, "format", "jsonl", "File format: "+strs.Or(export.Formats))
-	command.Flags().BoolVar(&upload, "upload", false, "With trace or trajectory, upload to your Hugging Face dataset instead of a file")
+	command.Flags().BoolVar(&upload, "upload", false, "With trace or trajectory, upload to your Hugging Face dataset instead of writing a file")
 	command.Flags().BoolVar(&public, "public", false, "With --upload, make the dataset public instead of private")
-	command.Flags().BoolVar(&noRedact, "no-redact", false, "With trace or trajectory, keep secrets in, only after you checked the sessions")
-	command.Flags().StringVar(&only, "only", "", "Export only part of each session: user-prompts for your messages")
-	command.Flags().StringVar(&sessionID, "session-id", "", "Session to export, by id, the unique start of one or its title")
+	command.Flags().BoolVar(&noRedact, "no-redact", false, "With trace or trajectory, disable secret redaction (use only after checking the sessions)")
+	command.Flags().StringVar(&only, "only", "", "Export only selected parts of each session (user-prompts for your messages)")
+	command.Flags().StringVar(&sessionID, "session-id", "", "Session to export, by ID, unique ID prefix, or title")
 	f.bind(command, "Only sessions older than this time, such as 30 for 30 days, 5h or a date")
-	command.Flags().BoolVar(&redactFlag, "redact", false, "Hide API keys, tokens and passwords in the file")
-	command.Flags().StringVar(&lineage, "lineage", "single", "With md or qmd: single, or logical to include the sessions it continues")
-	command.Flags().BoolVar(&deleteAfter, "delete-after-verified", false, "With md or qmd, delete the one exported session once checked, needs --yes")
-	command.Flags().BoolVar(&force, "force", false, "With md or qmd, replace an export file that is there")
+	command.Flags().BoolVar(&redactFlag, "redact", false, "Redact API keys, tokens, and passwords in the exported file")
+	command.Flags().StringVar(&lineage, "lineage", "single", "With md or qmd: single, or logical to include continued parent sessions")
+	command.Flags().BoolVar(&deleteAfter, "delete-after-verified", false, "With md or qmd, delete the single exported session after verification (requires --yes)")
+	command.Flags().BoolVar(&force, "force", false, "With md or qmd, overwrite an existing export file")
 	parent.AddCommand(command)
 }
 
-// Runs the save on the server and prints what it sends back: its lines, the data itself when the output is -, and a table for a dry
-// run
+// save streams the export from the server and prints progress lines, raw stdout bytes, or a dry-run table.
 func (r *run) save(request *sessionsv1.SaveRequest) error {
 	stream, err := r.service.Save(r.ctx(), request)
 	if err != nil {
@@ -95,8 +93,7 @@ func (r *run) save(request *sessionsv1.SaveRequest) error {
 	defer stream.Close()
 	for {
 		response, err := stream.Receive()
-		// A line from the export can carry a stored id, title or path, so it is made safe to print first. The data itself is the
-		// requested file, so it goes out unchanged
+		// Sanitize status lines because they can include stored IDs, titles, or paths; write raw exported file bytes unchanged.
 		line := term.SanitizeDisplay(response.GetLine())
 		switch {
 		case errors.Is(err, io.EOF):
@@ -120,16 +117,16 @@ func (r *run) save(request *sessionsv1.SaveRequest) error {
 	}
 }
 
-// Prints the result for a dry run: how many sessions match, the session or filters in the request, and a table listing them
+// preview prints the dry-run summary, matched filters, and matching session table.
 func (r *run) preview(request *sessionsv1.SaveRequest, list []*sessionsv1.Session) {
-	what := "with no filters set, so every session"
+	what := "with no filters set (all sessions)"
 	switch {
 	case request.GetSession() != "":
 		what = "the session “" + plain(request.GetSession()) + "”"
 	case request.GetFilter() != nil:
-		what = "which match " + describe(request.GetFilter())
+		what = "matching " + describe(request.GetFilter())
 	}
-	r.printf("Would export %s, %s. Nothing was written, because you passed --dry-run.", strs.Count(len(list), "session"), what)
+	r.printf("Would export %s, %s. Nothing was written because --dry-run was passed.", strs.Count(len(list), "session"), what)
 	var table [][]string
 	for _, s := range list[:min(100, len(list))] {
 		table = append(table, []string{ID(s), From(s)})

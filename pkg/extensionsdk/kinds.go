@@ -16,7 +16,6 @@ import (
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
-// Name of a registration with its spaces trimmed, refused when it has none
 func named(noun, what, name string) (string, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -24,12 +23,11 @@ func named(noun, what, name string) (string, error) {
 		if strings.ContainsAny(strings.ToLower(noun[:1]), "aeiou") {
 			article = "an"
 		}
-		return "", fmt.Errorf("%s %s needs %s", article, noun, what)
+		return "", fmt.Errorf("%s %s requires %s", article, noun, what)
 	}
 	return name, nil
 }
 
-// Names of variables with their spaces trimmed, the empty ones left out
 func variables(names []string) []string {
 	var out []string
 	for _, name := range names {
@@ -40,14 +38,11 @@ func variables(names []string) []string {
 	return out
 }
 
-// Registration of any kind icebath takes, such as one a plugin of icebath added that this library has no type of: its spec, a message
-// whose type names the kind, its key among the registrations of its kind, and what answers the requests icebath asks of it
+// Kind registers an arbitrary protocol capability type not covered by a typed SDK struct.
 type Kind struct {
-	// What a user calls one, such as board, for the failures of registering it
-	Noun string
-	Key  string
-	Spec proto.Message
-	// Answers one request of icebath with a message the request names, nil for a kind that is asked nothing
+	Noun  string
+	Key   string
+	Spec  proto.Message
 	Serve func(ctx context.Context, request proto.Message) (proto.Message, error)
 }
 
@@ -58,7 +53,7 @@ func (k Kind) bind() (*binding, error) {
 		return nil, err
 	}
 	if k.Spec == nil || !k.Spec.ProtoReflect().IsValid() {
-		return nil, fmt.Errorf("%s %s has no spec", noun, key)
+		return nil, fmt.Errorf("%s %s is missing a spec", noun, key)
 	}
 	serve := k.Serve
 	if serve == nil {
@@ -69,44 +64,36 @@ func (k Kind) bind() (*binding, error) {
 	return &binding{noun: noun, key: key, spec: k.Spec, serve: serve}, nil
 }
 
-// Tool the model can call
+// Tool registers a callable model tool.
 type Tool struct {
-	Name    string
-	Toolset string
-	// Name the app shows, and what the tool lets the agent do in a phrase for a person
-	Title string
-	About string
-	// What the model reads of the tool, and the JSON schema object of its arguments
+	Name        string
+	Toolset     string
+	Title       string
+	About       string
 	Description string
 	Parameters  map[string]any
-	// Variables that must be set for the tool to be offered
-	Needs []string
-	// Only reads, so a call stopped or run again changes nothing
+	Needs       []string
+	// ReadOnly marks tools with no side effects so retries or cancellations are safe.
 	ReadOnly bool
-	// What it returns comes from outside, such as a web page, so the model reads it as data
+	// Untrusted marks tool output as untrusted external data.
 	Untrusted bool
-	// It runs commands or code the model writes, such as a script, so a session is offered it only while it is offered the terminal
+	// RunsCode hides the tool when terminal code execution is unavailable in the session.
 	RunsCode bool
-	// Longest a call may take, the extension's call limit when zero
-	Timeout time.Duration
-	// Whether the tool can run now, asked before it is offered, nil for always
-	Check   func(ctx context.Context) bool
-	Handler func(ctx context.Context, call ToolCall) (string, error)
+	Timeout  time.Duration
+	Check    func(ctx context.Context) bool
+	Handler  func(ctx context.Context, call ToolCall) (string, error)
 }
 
-// One call of a tool
+// ToolCall provides arguments and session context for a tool invocation.
 type ToolCall struct {
-	// Arguments as the model sent them
 	Args      map[string]any
 	CallID    string
 	SessionID string
-	// Working folder of the session
-	Cwd string
-	// Data use limits the handler named, which the answer carries
-	use *[]string
+	Cwd       string
+	use       *[]string
 }
 
-// Reads the arguments into a value as encoding/json reads an object, such as a struct with json tags
+// Decode unmarshals tool arguments into a Go struct or map using JSON tags.
 func (c ToolCall) Decode(into any) error {
 	data, err := json.Marshal(c.Args)
 	if err != nil {
@@ -115,8 +102,7 @@ func (c ToolCall) Decode(into any) error {
 	return json.Unmarshal(data, into)
 }
 
-// Limits names the data use limits of what the call read, such as no_training or zero_retention, which every request that carries its
-// result honours
+// Limits attaches data-use constraints (such as no_training or zero_retention) to the tool result.
 func (c ToolCall) Limits(uses ...string) {
 	if c.use != nil {
 		*c.use = append(*c.use, uses...)
@@ -129,11 +115,11 @@ func (t Tool) bind() (*binding, error) {
 		return nil, err
 	}
 	if t.Handler == nil {
-		return nil, fmt.Errorf("tool %s has no handler", name)
+		return nil, fmt.Errorf("tool %s is missing a handler", name)
 	}
 	parameters, err := structOf(t.Parameters)
 	if err != nil {
-		return nil, fmt.Errorf("the parameters for tool %s are not a JSON object: %w", name, err)
+		return nil, fmt.Errorf("tool %s parameters must be a JSON object: %w", name, err)
 	}
 	spec := &protocolv1.Tool{Name: name, Toolset: t.Toolset, Title: t.Title, About: t.About, Description: t.Description, Parameters: parameters,
 		Needs: variables(t.Needs), Check: t.Check != nil, ReadOnly: t.ReadOnly, Untrusted: t.Untrusted, RunsCode: t.RunsCode}
@@ -154,25 +140,25 @@ func (t Tool) bind() (*binding, error) {
 	}}, nil
 }
 
-// Callback on a hook point of the agent's lifecycle, such as pre_tool_call
+// Hook registers a lifecycle callback at a named hook point (such as pre_tool_call).
 type Hook struct {
 	Point string
-	// On transform_llm_output the reply is held back from the screen while it streams
+	// Hold buffers streaming output on transform_llm_output until the hook finishes.
 	Hold    bool
 	Handler HookFunc
 }
 
-// Runs on every firing of a hook point, answering nil for no directive
+// HookFunc handles a lifecycle event, returning nil to take no action.
 type HookFunc func(ctx context.Context, event Event) (*HookResult, error)
 
-// Firing of a hook point, its event as icebath's observers read it
+// Event contains payload data for a fired hook point.
 type Event struct {
 	Point     string
 	SessionID string
 	Payload   map[string]any
 }
 
-// What a hook does with what fired it
+// Action specifies the directive returned by a hook.
 type Action string
 
 const (
@@ -182,15 +168,13 @@ const (
 	Continue Action = "continue"
 )
 
-// Directive of a hook and what its action takes
+// HookResult specifies how a hook modifies, blocks, or approves an event.
 type HookResult struct {
 	Action  Action
 	Message string
-	// Arguments of a tool call it modifies
 	Args    map[string]any
 	Rule    string
 	Context string
-	// Text that replaces what fired it, nil to keep that
 	Replace *string
 	Set     map[string]string
 }
@@ -201,7 +185,7 @@ func (h Hook) bind() (*binding, error) {
 		return nil, err
 	}
 	if h.Handler == nil {
-		return nil, fmt.Errorf("the hook on %s has no handler", point)
+		return nil, fmt.Errorf("hook %s is missing a handler", point)
 	}
 	spec := &protocolv1.Hook{Point: point, Hold: h.Hold}
 	return &binding{noun: "hook on", key: point, numbered: true, spec: spec,
@@ -216,14 +200,14 @@ func (h Hook) bind() (*binding, error) {
 			}
 			args, err := structOf(result.Args)
 			if err != nil {
-				return nil, fmt.Errorf("the arguments returned by the hook on %s are not a JSON object: %w", point, err)
+				return nil, fmt.Errorf("hook %s returned args that are not a JSON object: %w", point, err)
 			}
 			return &protocolv1.HookResult{Action: string(result.Action), Message: result.Message, Args: args, Rule: result.Rule,
 				Context: result.Context, Replace: result.Replace, Set: result.Set}, nil
 		}}, nil
 }
 
-// Slash command of a session
+// Command registers a session slash command.
 type Command struct {
 	Name    string
 	Aliases []string
@@ -232,14 +216,13 @@ type Command struct {
 	Handler func(ctx context.Context, call CommandCall) (string, error)
 }
 
-// One run of a slash command: what followed it, the session it ran in and that session's working folder
+// CommandCall provides the argument and session context for a slash command.
 type CommandCall struct {
 	Argument  string
 	SessionID string
 	Cwd       string
 }
 
-// Name of a slash command or widget without its slash
 func slashless(name string) string {
 	return strings.TrimPrefix(strings.TrimSpace(name), "/")
 }
@@ -250,7 +233,7 @@ func (c Command) bind() (*binding, error) {
 		return nil, err
 	}
 	if c.Handler == nil {
-		return nil, fmt.Errorf("command /%s has no handler", name)
+		return nil, fmt.Errorf("command /%s is missing a handler", name)
 	}
 	var aliases []string
 	for _, alias := range c.Aliases {
@@ -269,33 +252,30 @@ func (c Command) bind() (*binding, error) {
 	}}, nil
 }
 
-// Part of the system prompt a section goes in, the parts joined in this order so what changes least comes first
+// Tier selects the caching stability tier for a system prompt section.
 type Tier = protocolv1.Tier
 
 const (
-	// Same on every turn of every session
+	// TierStable is invariant across all turns and sessions.
 	TierStable = protocolv1.Tier_TIER_STABLE
-	// Of the session's working folder
+	// TierProject depends on the session's working directory.
 	TierProject = protocolv1.Tier_TIER_PROJECT
-	// What the agent keeps across sessions and changes as it works
+	// TierKept stores persistent cross-session agent notes.
 	TierKept = protocolv1.Tier_TIER_KEPT
-	// Of the moment the prompt is built
+	// TierTurn is rebuilt per turn.
 	TierTurn = protocolv1.Tier_TIER_TURN
 )
 
-// Section of the agent's system prompt
+// Section registers a system prompt section.
 type Section struct {
-	ID string
-	// Part of the prompt it goes in, TierTurn when unset
-	Tier Tier
-	// Text that never changes, or Build to make it on each turn
-	Text  string
-	Build func(ctx context.Context, turn Turn) (string, error)
-	// Longest the text may be, no bound when zero
+	ID       string
+	Tier     Tier
+	Text     string
+	Build    func(ctx context.Context, turn Turn) (string, error)
 	MaxChars int
 }
 
-// The turn a prompt section is built for
+// Turn describes the active turn when building a dynamic prompt section.
 type Turn struct {
 	SessionID string
 	Cwd       string
@@ -314,10 +294,10 @@ func (s Section) bind() (*binding, error) {
 		tier = TierTurn
 	}
 	if _, ok := protocolv1.Tier_name[int32(tier)]; !ok {
-		return nil, fmt.Errorf("prompt section %s has a tier icebath does not know", id)
+		return nil, fmt.Errorf("prompt section %s specifies an unknown tier", id)
 	}
 	if s.Build == nil && strings.TrimSpace(s.Text) == "" {
-		return nil, fmt.Errorf("prompt section %s has neither text nor a build function", id)
+		return nil, fmt.Errorf("prompt section %s requires either static text or a Build function", id)
 	}
 	spec := &protocolv1.Section{Id: id, Tier: tier, MaxChars: count(s.MaxChars)}
 	if s.Build == nil {
@@ -337,7 +317,7 @@ func (s Section) bind() (*binding, error) {
 	}}, nil
 }
 
-// Folder of skills inside the extension's folder, each a folder holding a SKILL.md, loaded as <extension>:<skill>
+// Skills registers a directory of skill folders (each containing a SKILL.md) inside the extension directory.
 type Skills struct {
 	Dir string
 }
@@ -347,7 +327,7 @@ func (s Skills) bind() (*binding, error) {
 	dir := path.Clean(filepath.ToSlash(given))
 	if dir == "." || dir == ".." || strings.HasPrefix(dir, "../") || path.IsAbs(dir) || filepath.IsAbs(given) ||
 		filepath.VolumeName(given) != "" {
-		return nil, fmt.Errorf("skills folder %q must be inside the extension's folder", s.Dir)
+		return nil, fmt.Errorf("skills directory %q must be inside the extension directory", s.Dir)
 	}
 	return &binding{noun: "skills folder", key: dir, spec: &protocolv1.Skills{Dir: dir},
 		serve: func(_ context.Context, request proto.Message) (proto.Message, error) {
@@ -355,21 +335,19 @@ func (s Skills) bind() (*binding, error) {
 		}}, nil
 }
 
-// Event the extension hears from the extensions of its profile
+// Subscription subscribes to an event emitted by another extension as <extension>:<event>.
 type Subscription struct {
-	// Name of the extension that emits it and the event, as <extension>:<event>
-	Event string
-	// Runs for each delivery, the payload as the extension that emitted it encoded it, JSON for one written with this library
+	Event   string
 	Handler func(ctx context.Context, payload json.RawMessage) error
 }
 
 func (s Subscription) bind() (*binding, error) {
 	event := strings.TrimSpace(s.Event)
 	if source, name, ok := strings.Cut(event, ":"); !ok || source == "" || name == "" {
-		return nil, fmt.Errorf("event %q needs the name of the extension that emits it, as <extension>:<event>", s.Event)
+		return nil, fmt.Errorf("event %q must be formatted as <extension>:<event>", s.Event)
 	}
 	if s.Handler == nil {
-		return nil, fmt.Errorf("the subscription to %s has no handler", event)
+		return nil, fmt.Errorf("subscription to %s is missing a handler", event)
 	}
 	return &binding{noun: "subscription to", key: event, spec: &protocolv1.Subscription{Event: event},
 		serve: func(ctx context.Context, request proto.Message) (proto.Message, error) {

@@ -13,7 +13,7 @@ import (
 	"unicode/utf8"
 )
 
-// Bounds of an AWS event stream frame
+// AWS event stream frame bounds.
 const (
 	preludeLength  = 12
 	maxHeaderBytes = 128 * 1024
@@ -21,7 +21,7 @@ const (
 	minFrame       = preludeLength + 4
 )
 
-// Value types of an event stream header, as the wire codes them
+// Event stream header value type tags.
 const (
 	headerTrue byte = iota
 	headerFalse
@@ -35,11 +35,11 @@ const (
 	headerUUID
 )
 
-// Bytes the value of each fixed size header type takes
+// Fixed byte sizes for scalar event stream header types.
 var headerSizes = map[byte]int{headerTrue: 0, headerFalse: 0, headerByte: 1, headerShort: 2, headerInteger: 4, headerLong: 8, headerTimestamp: 8,
 	headerUUID: 16}
 
-// One frame of an AWS event stream, as Bedrock streams its replies: its typed headers in order and its payload
+// EventMessage represents one decoded frame in an AWS event stream.
 type EventMessage struct {
 	Headers []EventHeader
 	Payload []byte
@@ -50,7 +50,7 @@ type EventHeader struct {
 	Value any
 }
 
-// Text of the header, empty when the frame has none or it isn't text
+// Header returns the string value for name, or empty if absent or non-string.
 func (m *EventMessage) Header(name string) string {
 	for _, h := range m.Headers {
 		if h.Name == name {
@@ -62,24 +62,24 @@ func (m *EventMessage) Header(name string) string {
 	return ""
 }
 
-// Frame of an event stream that can't be read: cut short, its checksum wrong or its lengths out of bounds
+// FrameReadError reports a malformed or truncated AWS event stream frame.
 type FrameReadError struct {
 	Kind   string
 	Detail string
 }
 
 func (e *FrameReadError) Error() string {
-	return "The AWS reply stream could not be read, " + e.Kind + ": " + strings.TrimSuffix(e.Detail, ".") + "."
+	return "AWS event stream frame error (" + e.Kind + "): " + strings.TrimSuffix(e.Detail, ".") + "."
 }
 
-// HTTP status each exception of the Bedrock runtime stands for
+// exceptionStatus maps Bedrock exception types to HTTP status codes.
 var exceptionStatus = map[string]int{
 	"accessdeniedexception": 403, "conflictexception": 400, "internalserverexception": 500, "modelerrorexception": 424,
 	"modelnotreadyexception": 429, "modelstreamerrorexception": 424, "modeltimeoutexception": 408, "resourcenotfoundexception": 404,
 	"servicequotaexceededexception": 400, "serviceunavailableexception": 503, "throttlingexception": 429, "validationexception": 400,
 }
 
-// Error of an exception or error frame the service sent mid stream, nil for an event frame
+// Exception converts an exception or error frame into a StreamError, or returns nil for event frames.
 func (m *EventMessage) Exception(header http.Header) *StreamError {
 	kind, message := "", ""
 	switch m.Header(":message-type") {
@@ -103,7 +103,7 @@ func (m *EventMessage) Exception(header http.Header) *StreamError {
 		Header: header}
 }
 
-// Reads the frames of an AWS event stream one at a time, whatever the chunks the body arrives in
+// EventStream decodes AWS event stream frames sequentially from r.
 type EventStream struct {
 	r io.Reader
 }
@@ -112,7 +112,7 @@ func NewEventStream(r io.Reader) *EventStream {
 	return &EventStream{r: r}
 }
 
-// The next frame, io.EOF at a clean end between frames
+// Next reads and validates the next frame, returning io.EOF cleanly between frames.
 func (s *EventStream) Next() (*EventMessage, error) {
 	prelude := make([]byte, preludeLength)
 	if n, err := io.ReadFull(s.r, prelude); err != nil {
@@ -155,7 +155,7 @@ func (s *EventStream) Next() (*EventMessage, error) {
 	return &EventMessage{Headers: parsed, Payload: append([]byte(nil), body[headers:]...)}, nil
 }
 
-// Typed headers of a frame's header block
+// eventHeaders decodes a frame's typed header block.
 func eventHeaders(data []byte) ([]EventHeader, error) {
 	var out []EventHeader
 	short := func(what string) error {

@@ -19,16 +19,16 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// A tree made for a session to work in
+// Tree describes a git worktree created for a session.
 type Tree struct {
 	Path   string `json:"path"`
 	Branch string `json:"branch"`
 	Repo   string `json:"repo_root"`
-	// What it was branched from
+	// Base ref or commit the worktree branched from
 	Base string `json:"-"`
 }
 
-// Sweeps what a failed worktree add left: the partial folder, its locked admin entry and its branch
+// cleanupFailedAdd removes partial directory, lock, and branch state from a failed worktree add.
 func cleanupFailedAdd(repo, path, branch string) {
 	quiet(repo, nil, 15*time.Second, "", "worktree", "unlock", path)
 	quiet(repo, nil, 15*time.Second, "", "worktree", "remove", "--force", path)
@@ -41,13 +41,12 @@ func cleanupFailedAdd(repo, path, branch string) {
 	quiet(repo, plain(), 15*time.Second, "", "branch", "-D", branch)
 }
 
-// Refspec that always writes the remote tracking ref, whatever the remote's fetch config says
+// trackingRefspec returns a refspec that updates the remote tracking ref regardless of fetch config.
 func trackingRefspec(remote, branch string) string {
 	return "+refs/heads/" + branch + ":refs/remotes/" + remote + "/" + branch
 }
 
-// Freshest base to branch a new tree from and how it was had: the upstream of the checked out branch, otherwise origin's default branch,
-// fetched once in the environment of the profile's remote runs unless a fetch is recent. The local HEAD when none can be had
+// base determines the freshest base ref (upstream, origin HEAD, or local HEAD), fetching if needed.
 func base(repo string, env map[string]string, fetchTimeout, fresh time.Duration) (string, string) {
 	try := func(timeout time.Duration, args ...string) (*git.Result, error) {
 		return run(context.Background(), repo, env, timeout, args...)
@@ -132,7 +131,7 @@ func base(repo string, env map[string]string, fetchTimeout, fresh time.Duration)
 	return "HEAD", unreachable
 }
 
-// Adds .worktrees/ to the repository's .gitignore when it isn't there, a failure logged at debug
+// ignoreTrees appends .worktrees/ to repo's .gitignore if not already present.
 func ignoreTrees(repo string) {
 	path := filepath.Join(repo, ".gitignore")
 	existing := ""
@@ -162,12 +161,11 @@ func ignoreTrees(repo string) {
 	}
 }
 
-// Adds the tree on its new branch, from the local HEAD again when the base fails, every failed attempt swept: the base it was made from
-// and how, and whether it was made
+// add creates the worktree at path on branch from ref, falling back to HEAD on failure.
 func add(repo, path, branch, ref, label string, say func(string)) (string, string, bool) {
 	env := repoEnv(context.Background(), repo)
 	if env == nil {
-		say("✗ The worktree could not be created because the repository's filter settings could not be read.")
+		say("✗ Failed to create worktree: repository git filter settings could not be read.")
 		return "", "", false
 	}
 	create := func(settings ...string) (*git.Result, error) {
@@ -179,18 +177,18 @@ func add(repo, path, branch, ref, label string, say func(string)) (string, strin
 		if ref != "HEAD" {
 			log.Warn().Str("error", strings.TrimSpace(result.Stderr)).Msg("worktree add from " + ref + " failed, retrying from local HEAD")
 			cleanupFailedAdd(repo, path, branch)
-			ref, label = "HEAD", "Your local HEAD, because the worktree could not be made from the remote base"
+			ref, label = "HEAD", "Your local HEAD, because creating the worktree from the remote base failed"
 			result, err = create()
 		}
 		if err == nil && result.Code != 0 {
 			cleanupFailedAdd(repo, path, branch)
-			say("✗ The worktree could not be made. git said: " + strings.TrimSpace(result.Stderr))
+			say("✗ Failed to create worktree: " + strings.TrimSpace(result.Stderr))
 			return "", "", false
 		}
 	}
 	if err != nil {
 		cleanupFailedAdd(repo, path, branch)
-		say("✗ The worktree could not be made: " + err.Error())
+		say("✗ Failed to create worktree: " + err.Error())
 		return "", "", false
 	}
 	return ref, label, true
@@ -198,27 +196,23 @@ func add(repo, path, branch, ref, label string, say func(string)) (string, strin
 
 var unsafeName = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
 
-// Asks for a tree: its name, none for a generated one, the process it is locked for, and whether it is a launch's own tree, kept for the
-// session working in it once the launch ends and recorded so a resume makes it again
+// Request specifies parameters for creating a new worktree.
 type Request struct {
 	Name   string
 	Owner  int
 	Launch bool
 }
 
-// Create makes an isolated repository tree under .worktrees on its own icebath/<name> branch, from the newest base when the settings fetch
-// first, with its .worktreeinclude entries copied in and locked for the owner. It returns the tree, or nil when it could not be created,
-// and reports each step through say.
+// Create creates an isolated worktree under .worktrees on icebath/<name>, copies .worktreeinclude entries, and locks it for the owner.
 func (w *Worktrees) Create(ctx context.Context, cfg *config.Config, repo string, request Request, sync bool, say func(string)) *Tree {
 	if repo == "" {
-		say("✗ A worktree needs a git repository, and this folder is not in one.")
-		say("  Change to your project folder, then run icebath -w again.")
+		say("✗ Not in a git repository, a worktree requires one.")
+		say("  Change to your project directory and run icebath -w again.")
 		return nil
 	}
 	name := ""
 	if request.Name != "" {
-		// The name is a folder name and a branch ref's file name. File systems limit a name to 255 bytes and git adds .lock to a ref
-		// it writes, so 250 characters fit both. The name has only ASCII characters, one byte each.
+		// Cap at 250 ASCII bytes so both filesystem limits (255 bytes) and git .lock suffixes fit.
 		name = strs.Head(strings.Trim(unsafeName.ReplaceAllString(request.Name, "-"), "-._"), 250)
 	}
 	if name == "" {
@@ -227,17 +221,17 @@ func (w *Worktrees) Create(ctx context.Context, cfg *config.Config, repo string,
 	branch := "icebath/" + name
 	dir := filepath.Join(repo, ".worktrees")
 	if err := os.MkdirAll(dir, 0o777); err != nil {
-		say("✗ The worktree could not be made: " + err.Error())
+		say("✗ Failed to create worktree: " + err.Error())
 		return nil
 	}
 	path := filepath.Join(dir, name)
 	if request.Name != "" && fsx.Lexists(path) {
-		say("✗ The worktree " + path + " already exists.")
+		say("✗ Worktree " + path + " already exists.")
 		say("  Choose another name, or remove it with `git worktree remove " + path + "`.")
 		return nil
 	}
 	ignoreTrees(repo)
-	ref, label := "HEAD", "Your local HEAD, because Fetch before branching is off in /settings under Tools › Worktrees"
+	ref, label := "HEAD", "Your local HEAD, because Fetch upstream is off in /settings under Tools › Worktrees"
 	if sync {
 		ref, label = base(repo, w.remote(context.Background(), cfg), 5*time.Second, 5*time.Minute)
 	}
@@ -257,7 +251,7 @@ func (w *Worktrees) Create(ctx context.Context, cfg *config.Config, repo string,
 	if request.Launch {
 		w.Record(cfg, *tree)
 	}
-	say("✓ Made the worktree " + path + ".")
+	say("✓ Created worktree " + path + ".")
 	say("  Branch: " + branch)
 	say("  Base:   " + label)
 	return tree

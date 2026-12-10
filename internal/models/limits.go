@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-// Ways a provider's refusal of a too long request states the window
+// windowPatterns match provider error messages that report context window limits.
 var windowPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`max_model_len\s*(?:is\s*)?[:=(]?\s*(\d{4,})`),
 	regexp.MustCompile(`maximum model length\s*(?:is\s*)?[:=(]?\s*(\d{4,})`),
@@ -18,7 +18,7 @@ var windowPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`supports?\s+(?:only\s+)?up\s+to\s+(\d{4,})`),
 }
 
-// Context window a provider's error quotes, none for an error about output alone
+// ContextLimit extracts a context window limit from a provider error message, ignoring output-only limit errors.
 func ContextLimit(message string) (int, bool) {
 	lower := strings.ToLower(message)
 	if (strings.Contains(lower, "output limit") || strings.Contains(lower, "output token")) && !strings.Contains(lower, "context") {
@@ -34,7 +34,7 @@ func ContextLimit(message string) (int, bool) {
 	return 0, false
 }
 
-// Window a provider's error quotes when it is below the one assumed, which then was too big
+// LowerContextLimit returns a parsed context limit only when it is smaller than current.
 func LowerContextLimit(message string, current int) (int, bool) {
 	n, ok := ContextLimit(message)
 	return n, ok && n < current
@@ -52,7 +52,7 @@ var (
 	inputMessagesTokens = regexp.MustCompile(`(\d+)\s*tokens from the input messages`)
 )
 
-// Ways a refusal of too many output tokens states how many there may be
+// outputPatterns match provider error messages that report maximum output token limits.
 var outputPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`exceeds model(?:'s)? maximum output tokens\s*\(?\s*(\d+)\s*\)?`),
 	regexp.MustCompile(`max_tokens\s*:\s*\d+\s*>\s*(\d+)\s*,?\s*which is the maximum allowed number of output tokens`),
@@ -65,7 +65,7 @@ var outputPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`=\s*(\d+)\s*$`),
 }
 
-// Phrases that together say a refusal is of the output's size, and those of a refusal that can be read for how much output there may be
+// Phrases identifying output-cap errors and parseable output-token budgets.
 var (
 	outputSignals = [][]string{
 		{"range of max_tokens should be"}, {"available_tokens"}, {"available tokens"}, {"in the output", "maximum context length"},
@@ -96,7 +96,7 @@ func anyGroup(text string, groups [][]string) bool {
 	return false
 }
 
-// Window less the prompt, from OpenAI's split of a request between the messages and the completion
+// splitBudget computes remaining output tokens from OpenAI prompt/completion split messages.
 func splitBudget(lower string) (int, bool) {
 	split, window := completionSplit.FindStringSubmatch(lower), maximumIs.FindStringSubmatch(lower)
 	if split == nil || window == nil {
@@ -118,7 +118,7 @@ func contextAndInput(lower string) (int, int, bool) {
 	return w, i, true
 }
 
-// Output tokens a refusal of too many says there may be
+// OutputBudget extracts the allowed output token budget from an output-cap refusal message.
 func OutputBudget(message string) (int, bool) {
 	lower := strings.ToLower(message)
 	if !anyGroup(lower, readableSignals) {
@@ -170,7 +170,7 @@ func OutputBudget(message string) (int, bool) {
 	return 0, false
 }
 
-// Whether a refusal is of the output asked for being too big, not of the input
+// OutputCapError reports whether message indicates an output token limit error rather than an input length error.
 func OutputCapError(message string) bool {
 	lower := strings.ToLower(message)
 	if _, ok := splitBudget(lower); ok {

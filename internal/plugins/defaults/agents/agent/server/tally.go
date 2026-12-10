@@ -5,11 +5,10 @@ import (
 	"sync"
 )
 
-// Names of refused tools a tally keeps at most
+// Maximum number of refused tool names retained in a tally.
 const refusedNames = 5
 
-// Tool calls a turn attempted, those a guard or an approval refused, and the names of the refused tools. The calls of a batch count from
-// their own goroutines, so each count is under mu. A nil tally counts nothing
+// tally tracks attempted and refused tool calls across concurrent batch goroutines under mu (a nil tally is a no-op).
 type tally struct {
 	mu        sync.Mutex
 	attempted int
@@ -17,7 +16,7 @@ type tally struct {
 	names     []string
 }
 
-// attempt counts one call the turn attempted, one whose arguments never parsed too
+// attempt increments the attempted tool call count.
 func (t *tally) attempt() {
 	if t == nil {
 		return
@@ -27,7 +26,7 @@ func (t *tally) attempt() {
 	t.attempted++
 }
 
-// refuse counts one call refused before its tool ran, its tool's name kept once while fewer than refusedNames are kept
+// refuse increments the refused count and records up to refusedNames unique tool names.
 func (t *tally) refuse(name string) {
 	if t == nil {
 		return
@@ -40,8 +39,7 @@ func (t *tally) refuse(name string) {
 	}
 }
 
-// export returns what the turn's result carries of the tally: the attempted and refused counts and a copy of the refused names. nil when
-// the turn attempted no call, so a turn that called no tool says nothing of refusals
+// export returns the attempted count, refused count, and refused tool names, or nil if no tool calls were attempted.
 func (t *tally) export() map[string]any {
 	if t == nil {
 		return nil

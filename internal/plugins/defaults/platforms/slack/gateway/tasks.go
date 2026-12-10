@@ -10,23 +10,20 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// cardTitle is Slack's documented 256 character limit for a plan_update or task_update chunk. A title can't be split, so a longer one is
-// cut at the limit with "...".
+// cardTitle is Slack's 256-character limit for a plan_update or task_update chunk. Longer titles are truncated with "...".
 const cardTitle = 256
 
-// How a task of a card shows in Slack, by how the host says it stands
+// taskStatus maps gateway task states to Slack task card statuses.
 var taskStatus = map[string]slack.TaskCardStatus{gateway.TaskRunning: slack.TaskCardStatusInProgress,
 	gateway.TaskDone: slack.TaskCardStatusComplete, gateway.TaskFailed: slack.TaskCardStatusError}
 
-// Shows the tasks of the reply under way as the plan of a card Slack streams in the thread: begun with the first of them, then given
-// the plan's title and every task as it stands now each time. A card Slack ended goes on in a new one, once. Slack shows cards in
-// threads alone, so a chat outside one has no place for a card, and only for an app it streams for
+// Tasks streams a plan card in the thread showing the plan title and current task states. Cards require a thread and streaming support.
 func (a *app) Tasks(ctx context.Context, place gateway.Chat, title string, tasks []gateway.Task) error {
 	if place.Thread == "" {
 		return gateway.ErrNoCard
 	}
 	if a.unstreamed.Load() {
-		return errors.New("Slack streaming is unavailable for the app, and task cards need it.")
+		return errors.New("Slack streaming is unavailable for this app; task cards require it.")
 	}
 	chunks := []slack.StreamChunk{slack.NewPlanUpdateChunk(strs.Fit(strs.Line(title), cardTitle, "..."))}
 	for _, task := range tasks {
@@ -57,7 +54,7 @@ func (a *app) Tasks(ctx context.Context, place gateway.Chat, title string, tasks
 		}
 		_, _, err := w.api.AppendStreamContext(ctx, place.ID, card, slack.MsgOptionChunks(chunks...))
 		if refused, ok := errors.AsType[slack.SlackErrorResponse](err); ok && refused.Err == "message_not_in_streaming_state" && try == 0 {
-			// Slack ended the stream of the card, so the tasks go on in a new card
+			// Slack closed the card stream; continue in a new card.
 			shown = false
 			continue
 		}
@@ -65,7 +62,7 @@ func (a *app) Tasks(ctx context.Context, place gateway.Chat, title string, tasks
 	}
 }
 
-// Settles the card of the reply that ended: its stream ends, and the card stays as it was last shown
+// TasksDone stops the active task card stream for a completed reply.
 func (a *app) TasksDone(ctx context.Context, place gateway.Chat) {
 	a.mu.Lock()
 	card, shown := a.cards.get(spot(place))
@@ -76,6 +73,6 @@ func (a *app) TasksDone(ctx context.Context, place gateway.Chat) {
 	}
 	_, _, err := a.at(place).api.StopStreamContext(ctx, place.ID, card)
 	if refused, ok := errors.AsType[slack.SlackErrorResponse](err); err != nil && !(ok && refused.Err == "message_not_in_streaming_state") {
-		a.link.Log().Debug().Str("chat", place.ID).Err(err).Msg("A Slack task card could not be finalized")
+		a.link.Log().Debug().Str("chat", place.ID).Err(err).Msg("Failed to finalize Slack task card")
 	}
 }

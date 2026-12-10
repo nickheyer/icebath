@@ -12,17 +12,17 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// How long the browser may take to start and answer, which its setting holds at five seconds at least
+// commandTimeout returns the configured browser startup and command timeout.
 func commandTimeout(cfg *config.Config) time.Duration {
 	return cfg.GetDuration(browserconfig.CommandTimeout)
 }
 
-// How long an unused session is kept, which its setting holds at thirty seconds at least
+// inactivity returns the configured idle session timeout.
 func inactivity(cfg *config.Config) time.Duration {
 	return cfg.GetDuration(browserconfig.InactivityTimeout)
 }
 
-// Extra flags of every Chromium launch, one per item or per line of an item
+// chromiumArgs returns extra Chromium launch flags split across items and lines.
 func chromiumArgs(cfg *config.Config) []string {
 	var out []string
 	for _, item := range cfg.GetStringSlice(browserconfig.ChromiumArgs) {
@@ -45,7 +45,7 @@ func realProfile(cfg *config.Config) bool     { return cfg.GetBool(browserconfig
 func privateURLs(cfg *config.Config) bool     { return cfg.GetBool(browserconfig.PrivateURLs) }
 func tabMarker(cfg *config.Config) bool       { return cfg.GetBool(browserconfig.TabMarker) }
 
-// What a page's dialog gets and how long it waits for the agent
+// dialogPolicy returns the configured JS dialog policy and response timeout.
 func dialogPolicy(cfg *config.Config) (string, time.Duration) {
 	timeout := cfg.GetDuration(browserconfig.DialogTimeout)
 	policy := strings.TrimSpace(cfg.GetString(browserconfig.DialogPolicy))
@@ -57,15 +57,15 @@ func dialogPolicy(cfg *config.Config) (string, time.Duration) {
 	return policy, timeout
 }
 
-// Folder of the profile
+// profileDir returns the active profile directory.
 func profileDir(cfg *config.Config) string { return cfg.ProfileDir(cfg.Profile()) }
 
-// Folder browser code keeps its files in for every task, ~ expanded. Empty for one per task
+// execWorkspace returns the configured shared browser_exec workspace directory, or "" for per-task directories.
 func execWorkspace(cfg *config.Config) string {
 	return fsx.ExpandHome(strings.TrimSpace(cfg.GetString(browserconfig.ExecWorkspace)))
 }
 
-// Endpoint the profile attaches to without asking the network: a live /browser connect, otherwise browser.cdp_url
+// overrideRaw returns the unexpanded CDP override endpoint from /browser connect or browser.cdp_url.
 func (r *registrant) overrideRaw(cfg *config.Config) string {
 	if live := r.live.get(cfg.Profile()); live != "" {
 		return live
@@ -73,8 +73,7 @@ func (r *registrant) overrideRaw(cfg *config.Config) string {
 	return strings.TrimSpace(cfg.GetString(browserconfig.CDPURL))
 }
 
-// Endpoint the profile attaches to without asking the network as a user is told it: a live /browser connect as it was given, otherwise
-// browser.cdp_url as the settings write it, every ${NAME} kept rather than the value of the variable it names
+// shownRaw returns the display form of the CDP override endpoint, preserving ${NAME} variable references.
 func (r *registrant) shownRaw(cfg *config.Config) string {
 	if shown := r.live.shown(cfg.Profile()); shown != "" {
 		return shown
@@ -82,7 +81,7 @@ func (r *registrant) shownRaw(cfg *config.Config) string {
 	return strings.TrimSpace(cast.ToString(cfg.Written(browserconfig.CDPURL)))
 }
 
-// Endpoint the profile attaches to as a websocket address, found over HTTP when it names a debugging port
+// override returns the resolved WebSocket CDP endpoint for the profile.
 func (r *registrant) override(ctx context.Context, cfg *config.Config) string {
 	raw := r.overrideRaw(cfg)
 	if raw == "" {

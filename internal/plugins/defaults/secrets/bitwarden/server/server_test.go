@@ -13,8 +13,7 @@ import (
 	vaultconfig "github.com/nickheyer/icebath/v2/internal/vault/config"
 )
 
-// The Bitwarden service of a profile whose settings file holds the text, written once as icebath writes it so a write after it changes only
-// what it writes. The service, the settings and the path of the file
+// bitwardenOf creates a test Bitwarden service, config, and profile config.yaml path pre-populated with text.
 func bitwardenOf(t *testing.T, text string) (*service, *config.Config, string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -55,7 +54,7 @@ func file(t *testing.T, path string) string {
 	return string(data)
 }
 
-// Bitwarden with its project, its server and the variable of its token each named by reference, and a comment
+// Sample Bitwarden config using ${VAR} references and an inline YAML comment.
 const referenced = "secrets:\n  bitwarden:\n    enabled: true\n    # the project\n    project_id: ${BW_TEST_PROJECT}\n" +
 	"    server_url: ${BW_TEST_SERVER}\n    access_token_env: ${BW_TEST_TOKEN_NAME}\n"
 
@@ -68,11 +67,11 @@ func TestStateIsWritten(t *testing.T) {
 	state := s.settings(cfg)
 	if state.GetProjectId() != "${BW_TEST_PROJECT}" || state.GetServerUrl() != "${BW_TEST_SERVER}" ||
 		state.GetTokenEnv() != "${BW_TEST_TOKEN_NAME}" {
-		t.Fatalf("the state says %v", state)
+		t.Fatalf("settings() = %v", state)
 	}
-	// The token is looked for in the variable the setting reads as
+	// Token lookup expands ${VAR} references when checking whether the token is set.
 	if !state.GetTokenSet() || !state.GetEnabled() {
-		t.Fatalf("the state says the token is set %v and Bitwarden is on %v", state.GetTokenSet(), state.GetEnabled())
+		t.Fatalf("TokenSet=%v, Enabled=%v; want true, true", state.GetTokenSet(), state.GetEnabled())
 	}
 }
 
@@ -83,34 +82,34 @@ func TestProjectInUseIsListedAsWritten(t *testing.T) {
 	response := listed(cfg, projects, nil)
 	if got := response.GetProjects(); len(got) != 2 || got[0].GetId() != "${BW_TEST_PROJECT}" || got[0].GetName() != "One" ||
 		got[1].GetId() != "project-two" {
-		t.Fatalf("the projects are listed as %v", got)
+		t.Fatalf("listed() = %v", got)
 	}
-	// A token that does not see the project in use says it as it is written
+	// Hidden project reports the unexpanded ${VAR} reference when inaccessible.
 	if got := hidden(cfg, projects[1:]); got != "${BW_TEST_PROJECT}" {
-		t.Fatalf("the project hidden from the token is said as %q", got)
+		t.Fatalf("hidden(missing) = %q, want ${BW_TEST_PROJECT}", got)
 	}
 	if got := hidden(cfg, projects); got != "" {
-		t.Fatalf("a project the token sees is said to be hidden as %q", got)
+		t.Fatalf("hidden(present) = %q, want empty", got)
 	}
 }
 
 func TestSetupKeepsWhatIsWritten(t *testing.T) {
 	_, cfg, path := bitwardenOf(t, referenced)
 	before := file(t, path)
-	// The project and the server sent back as the state says them leave the file as it is
+	// Round-tripping unchanged ${VAR} references preserves config.yaml formatting and comments.
 	if err := chosen(cfg, "${BW_TEST_PROJECT}", "${BW_TEST_SERVER}"); err != nil {
 		t.Fatal(err)
 	}
 	if got := file(t, path); got != before {
-		t.Fatalf("set up again as written, the file reads\n%s", got)
+		t.Fatalf("round-trip modified config.yaml:\n%s", got)
 	}
-	// Another project is that setting alone, and the US cloud takes the server out
+	// Selecting a literal project updates project_id, and empty server clears server_url.
 	if err := chosen(cfg, "project-two", ""); err != nil {
 		t.Fatal(err)
 	}
 	want := strings.Replace(before, "project_id: ${BW_TEST_PROJECT}", "project_id: project-two", 1)
 	want = strings.Replace(want, "    server_url: ${BW_TEST_SERVER}\n", "", 1)
 	if got := file(t, path); got != want {
-		t.Fatalf("set up again, the file reads\n%s\nrather than\n%s", got, want)
+		t.Fatalf("updated config.yaml =\n%s\nwant:\n%s", got, want)
 	}
 }

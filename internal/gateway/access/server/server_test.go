@@ -44,7 +44,7 @@ func setup(t *testing.T) (*service, *config.Config) {
 	return &service{config: cfg, access: engine}, cfg
 }
 
-func TestThePeopleAreServed(t *testing.T) {
+func TestAccessService(t *testing.T) {
 	s, cfg := setup(t)
 	ctx := context.Background()
 	if err := cfg.Set(accessconfig.Of(gatewayconfig.Platform("telegram"), accessconfig.DirectPolicy), accessconfig.Pairing); err != nil {
@@ -61,7 +61,7 @@ func TestThePeopleAreServed(t *testing.T) {
 	}
 	for _, user := range []string{"1", "2"} {
 		if got := s.access.Admit(ctx, cfg, access.Request{Platform: "telegram", Chat: user, Kind: access.Direct, User: user, Name: "Stranger " + user}); got.Verdict != access.Pair {
-			t.Fatalf("a stranger got %+v", got)
+			t.Fatalf("admit verdict = %+v, want Pair", got)
 		}
 	}
 	if _, err := s.Add(ctx, &accessv1.PersonRequest{Platform: "telegram", User: "3", Name: "Cy"}); err != nil {
@@ -72,7 +72,7 @@ func TestThePeopleAreServed(t *testing.T) {
 		t.Fatal(err)
 	}
 	if apps := listed.GetApps(); len(apps) != 2 || apps[0].GetTitle() != "Telegram" || !apps[0].GetOn() || apps[1].GetOn() ||
-		apps[0].GetSummary() != "Strangers get a pairing code." {
+		apps[0].GetSummary() != "Unknown senders get a pairing code." {
 		t.Fatalf("apps %+v", apps)
 	}
 	if pending := listed.GetPending(); len(pending) != 2 || pending[0].GetUser() != "1" || pending[0].GetExpires().AsTime().Sub(pending[0].GetAsked().AsTime()) != accessconfig.DefaultLifetime {
@@ -90,14 +90,14 @@ func TestThePeopleAreServed(t *testing.T) {
 		origins[0] != accessv1.Origin_ORIGIN_APPROVED || origins[1] != accessv1.Origin_ORIGIN_LISTED || origins[2] != accessv1.Origin_ORIGIN_SHARED {
 		t.Fatalf("approved %v %v", users, origins)
 	}
-	// A request is approved by its id, another denied with a block, and what a user can put right comes back as theirs to
+	// Approve by ID, deny with block, and verify validation errors map to InvalidArgument.
 	first, second := listed.GetPending()[0], listed.GetPending()[1]
 	approved, err := s.Approve(ctx, &accessv1.ApproveRequest{Platform: first.GetPlatform(), Id: first.GetId()})
 	if err != nil || approved.GetPerson().GetUser() != "1" {
 		t.Fatalf("approved %+v, %v", approved, err)
 	}
 	if _, err := s.Approve(ctx, &accessv1.ApproveRequest{Code: "ZZZZ9999"}); connect.CodeOf(err) != connect.CodeInvalidArgument {
-		t.Fatalf("a wrong code: %v", err)
+		t.Fatalf("invalid code err = %v", err)
 	}
 	if _, err := s.Deny(ctx, &accessv1.DenyRequest{Platform: second.GetPlatform(), Id: second.GetId(), Block: true}); err != nil {
 		t.Fatal(err)
@@ -113,7 +113,7 @@ func TestThePeopleAreServed(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := s.Unblock(ctx, &accessv1.PersonRequest{Platform: "telegram", User: "9"}); connect.CodeOf(err) != connect.CodeInvalidArgument {
-		t.Fatalf("unblocking someone not blocked: %v", err)
+		t.Fatalf("unblocking non-blocked user err = %v", err)
 	}
 	listed, err = s.List(ctx, &accessv1.ListRequest{})
 	if err != nil || len(listed.GetPending()) != 0 || len(listed.GetBlocked()) != 1 || listed.GetBlocked()[0].GetName() != "Cy" ||
@@ -124,6 +124,6 @@ func TestThePeopleAreServed(t *testing.T) {
 		t.Fatalf("cleared %+v, %v", cleared, err)
 	}
 	if _, err := s.List(ctx, &accessv1.ListRequest{Profile: "nobody"}); err == nil || errors.Is(err, context.Canceled) {
-		t.Fatalf("a profile there is none of: %v", err)
+		t.Fatalf("missing profile err = %v", err)
 	}
 }

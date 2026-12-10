@@ -1,4 +1,4 @@
-// The web command: the services that search the web and read pages, how each stands, and what each is used for, chosen as /web does
+// Package cli implements the icebath web command for inspecting and choosing web search backends.
 package cli
 
 import (
@@ -20,7 +20,7 @@ func Register(registry *cli.Registry) {
 	registry.Register(commands{})
 }
 
-// What --for takes, and what each asks the server for
+// uses maps --for flag values to webv1.Use enum values.
 var uses = map[string]webv1.Use{"both": webv1.Use_USE_BOTH, "searches": webv1.Use_USE_SEARCH, "pages": webv1.Use_USE_PAGES}
 
 func (commands) Commands(conn *connect.Client) []*cobra.Command {
@@ -37,13 +37,13 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 		Args:    cobra.NoArgs,
 		RunE:    func(cmd *cobra.Command, _ []string) error { return list(cmd, service, profile) },
 	}
-	root.PersistentFlags().StringVar(&profile, "profile", "", "icebath profile to act for, instead of the one in use")
+	root.PersistentFlags().StringVar(&profile, "profile", "", "Target icebath profile (defaults to active profile)")
 	var use, plan string
 	choose := &cobra.Command{
 		Use:   "use <service>",
 		Short: "Choose web search and page retrieval services",
-		Long: "Chooses the service for searches and pages, or with --for searches or --for pages for one of them, clearing what the choice " +
-			"replaces. --plan sets its plan: free, paid, or auto for the plan its key decides.",
+		Long: "Selects a service for searches and page reads (or one via --for), clearing conflicting overrides. --plan sets the tier " +
+			"(free, paid, or auto).",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			request := &webv1.ChooseRequest{Profile: named(cmd, profile), Backend: strings.ToLower(args[0]), Plan: plan}
@@ -75,7 +75,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	return []*cobra.Command{root}
 }
 
-// Chooses as asked and prints what is in use for what now
+// say applies a backend choice and prints the resulting configuration note.
 func say(cmd *cobra.Command, service webv1connect.WebServiceClient, request *webv1.ChooseRequest) error {
 	c := cli.NewConsole(cmd)
 	response, err := service.Choose(cmd.Context(), request)
@@ -86,7 +86,7 @@ func say(cmd *cobra.Command, service webv1connect.WebServiceClient, request *web
 	return nil
 }
 
-// Lists the services with their states and what answers now
+// list prints a table of available web backends and active selections.
 func list(cmd *cobra.Command, service webv1connect.WebServiceClient, profile string) error {
 	c := cli.NewConsole(cmd)
 	listed, err := service.List(cmd.Context(), &webv1.ListRequest{Profile: named(cmd, profile)})
@@ -124,8 +124,7 @@ func list(cmd *cobra.Command, service webv1connect.WebServiceClient, profile str
 	return nil
 }
 
-// Profile a command acts for: the one its --profile names, otherwise none, which the server takes as the profile of the window the command
-// comes from, the one -p picked
+// named returns the explicit --profile flag value (empty lets the server resolve the active profile).
 func named(_ *cobra.Command, flag string) string {
 	return flag
 }

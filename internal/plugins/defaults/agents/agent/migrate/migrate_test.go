@@ -7,9 +7,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// A model name from another program's setup resolves against the provider's listing: an exact id, then the one chat model with an id that
-// contains the name, then the newest matching model by release date. It does not resolve when several match and the listing does not date
-// them
+// TestMatchResolvesAgainstTheListing verifies exact, unique substring, and newest-dated chat model matching.
 func TestMatchResolvesAgainstTheListing(t *testing.T) {
 	day := func(d int) time.Time { return time.Date(2026, time.January, d, 0, 0, 0, 0, time.UTC) }
 	rows := []provider.Facts{

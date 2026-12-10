@@ -25,7 +25,7 @@ const (
 type StatusRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Look at the program and its release, which runs it
+	// Inspect the Codex binary and run it to check its version.
 	Look          bool `protobuf:"varint,2,opt,name=look,proto3" json:"look,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -77,24 +77,24 @@ func (x *StatusRequest) GetLook() bool {
 
 type StatusResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Path of the program and its release, empty when not looked at or there is none
+	// Codex binary path and version; empty when look is false or the binary is missing.
 	Program string `protobuf:"bytes,1,opt,name=program,proto3" json:"program,omitempty"`
 	Version string `protobuf:"bytes,2,opt,name=version,proto3" json:"version,omitempty"`
-	// Why the Codex app can't run, in words, empty when it can
+	// Human-readable reason the Codex app cannot run; empty when runnable.
 	Problem string `protobuf:"bytes,3,opt,name=problem,proto3" json:"problem,omitempty"`
-	// The program is the one the package manager installed
+	// True if the binary was installed by the package manager.
 	Managed bool `protobuf:"varint,4,opt,name=managed,proto3" json:"managed,omitempty"`
-	// Every provider of the profile, those on the Codex app marked
+	// Profile providers and whether each routes through the Codex app.
 	Providers []*Provider `protobuf:"bytes,5,rep,name=providers,proto3" json:"providers,omitempty"`
-	// Folder Codex keeps its threads and settings in
+	// Codex configuration and thread storage directory.
 	Folder string `protobuf:"bytes,6,opt,name=folder,proto3" json:"folder,omitempty"`
-	// Whose sign-in Codex uses: icebath (the provider's account) or codex (its own)
+	// Authentication source: "icebath" (provider account) or "codex" (native Codex login).
 	SignIn string `protobuf:"bytes,7,opt,name=sign_in,json=signIn,proto3" json:"sign_in,omitempty"`
-	// App servers running for the sessions of the profile
+	// Active Codex app server processes for profile sessions.
 	Live []*Live `protobuf:"bytes,8,rep,name=live,proto3" json:"live,omitempty"`
-	// Oldest release of Codex the Codex app takes
+	// Minimum supported Codex release version.
 	Least string `protobuf:"bytes,9,opt,name=least,proto3" json:"least,omitempty"`
-	// What a Codex thread of the profile is handed of its MCP servers and Codex's plugins, set when the program is looked at
+	// Summary of MCP servers and plugins passed to Codex threads; populated when look is true.
 	Handover      *Handover `protobuf:"bytes,10,opt,name=handover,proto3" json:"handover,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -200,13 +200,13 @@ func (x *StatusResponse) GetHandover() *Handover {
 	return nil
 }
 
-// A provider of the profile
+// Profile provider routing status.
 type Provider struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Name in the profile, and the title a user knows it by
+	// Provider identifier and display title.
 	Name  string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
-	// Its request format is the Codex app
+	// True if the provider uses the Codex app backend.
 	On            bool `protobuf:"varint,3,opt,name=on,proto3" json:"on,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -263,19 +263,19 @@ func (x *Provider) GetOn() bool {
 	return false
 }
 
-// An app server running for a session
+// Live Codex app server process for a session.
 type Live struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Session string                 `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
-	// Codex thread of the session, and the model it runs on
+	// Codex thread ID and active model.
 	Thread string `protobuf:"bytes,2,opt,name=thread,proto3" json:"thread,omitempty"`
 	Model  string `protobuf:"bytes,3,opt,name=model,proto3" json:"model,omitempty"`
 	Pid    int32  `protobuf:"varint,4,opt,name=pid,proto3" json:"pid,omitempty"`
-	// It works on a turn now, or waits on tools of icebath's
+	// True if currently executing a turn or waiting on icebath tools.
 	Working bool `protobuf:"varint,5,opt,name=working,proto3" json:"working,omitempty"`
-	// When it last served a request
+	// Timestamp of the last served request.
 	Served *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=served,proto3" json:"served,omitempty"`
-	// Times Codex shortened the thread here, the tokens its last request held and the model's window
+	// Thread compaction count, last request token count, and model context window.
 	Compactions   int32 `protobuf:"varint,7,opt,name=compactions,proto3" json:"compactions,omitempty"`
 	Tokens        int64 `protobuf:"varint,8,opt,name=tokens,proto3" json:"tokens,omitempty"`
 	Window        int64 `protobuf:"varint,9,opt,name=window,proto3" json:"window,omitempty"`
@@ -379,11 +379,11 @@ func (x *Live) GetWindow() int64 {
 type UseRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Provider of the profile, by its name
+	// Target provider name.
 	Provider string `protobuf:"bytes,2,opt,name=provider,proto3" json:"provider,omitempty"`
-	// Session the choice is for alone, empty for the profile
+	// Optional session ID to scope the change; empty applies to the profile.
 	Session string `protobuf:"bytes,3,opt,name=session,proto3" json:"session,omitempty"`
-	// On the Codex app, or on the provider's own request format
+	// True to enable the Codex app backend; false to revert to the provider's native format.
 	On            bool `protobuf:"varint,4,opt,name=on,proto3" json:"on,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -449,19 +449,19 @@ func (x *UseRequest) GetOn() bool {
 
 type UseResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What the change means, in a sentence
+	// One-sentence summary of the change.
 	Note string `protobuf:"bytes,1,opt,name=note,proto3" json:"note,omitempty"`
-	// The provider ran that way already: a switch on checked its setup again, and a switch off changed nothing
+	// True if the provider was already in the requested mode.
 	Already bool `protobuf:"varint,2,opt,name=already,proto3" json:"already,omitempty"`
-	// Path of the program and its release, for a switch on
+	// Codex binary path and version when enabling.
 	Program string `protobuf:"bytes,3,opt,name=program,proto3" json:"program,omitempty"`
 	Version string `protobuf:"bytes,4,opt,name=version,proto3" json:"version,omitempty"`
-	// Sandbox and approvals the thread gets, by their option titles, for a switch on
+	// Configured sandbox mode and approval policy titles when enabling.
 	Sandbox string `protobuf:"bytes,5,opt,name=sandbox,proto3" json:"sandbox,omitempty"`
 	Asks    string `protobuf:"bytes,6,opt,name=asks,proto3" json:"asks,omitempty"`
-	// What the thread is handed, unset for a switch off
+	// MCP server and plugin handover summary; unset when disabling.
 	Handover *Handover `protobuf:"bytes,7,opt,name=handover,proto3" json:"handover,omitempty"`
-	// The report in sentences, as every client prints it
+	// Formatted multi-line status report.
 	Lines         []string `protobuf:"bytes,8,rep,name=lines,proto3" json:"lines,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -553,20 +553,20 @@ func (x *UseResponse) GetLines() []string {
 	return nil
 }
 
-// What the Codex thread of a session is handed of the profile's MCP servers and Codex's plugins
+// Summary of MCP servers and Codex plugins forwarded to a session thread.
 type Handover struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Servers of the profile that Codex runs itself
+	// Profile MCP servers launched directly by Codex.
 	Handed []*HandedServer `protobuf:"bytes,1,rep,name=handed,proto3" json:"handed,omitempty"`
-	// Servers icebath keeps running, offered to Codex with its tools
+	// Profile MCP servers managed by icebath and exposed via tools.
 	Kept []*KeptServer `protobuf:"bytes,2,rep,name=kept,proto3" json:"kept,omitempty"`
-	// Names Codex's own config.toml declares, whose servers Codex runs in place of the profile's
+	// Server names declared in Codex's config.toml that override profile servers.
 	Owned []string `protobuf:"bytes,3,rep,name=owned,proto3" json:"owned,omitempty"`
-	// Plugins Codex says can be used and that are on
+	// Enabled and available Codex plugins.
 	Ready []string `protobuf:"bytes,4,rep,name=ready,proto3" json:"ready,omitempty"`
-	// Plugins installed that are left off, as Codex says they can't be used
+	// Installed plugins disabled because Codex reported them unavailable.
 	Off []*Plugin `protobuf:"bytes,5,rep,name=off,proto3" json:"off,omitempty"`
-	// Why the plugins or Codex's config.toml could not be read, empty when they were
+	// Error reading plugins or Codex config.toml; empty on success.
 	Problem       string `protobuf:"bytes,6,opt,name=problem,proto3" json:"problem,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -644,13 +644,13 @@ func (x *Handover) GetProblem() string {
 	return ""
 }
 
-// An MCP server of the profile that Codex runs itself
+// Profile MCP server launched directly by Codex.
 type HandedServer struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Name in the profile, and the name Codex runs it under
+	// Profile server name and Codex configuration name.
 	Name      string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	CodexName string `protobuf:"bytes,2,opt,name=codex_name,json=codexName,proto3" json:"codex_name,omitempty"`
-	// Settings of it Codex has no counterpart for, left out, each in the user's words
+	// Descriptions of unsupported server settings omitted from Codex configuration.
 	Dropped       []string `protobuf:"bytes,3,rep,name=dropped,proto3" json:"dropped,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -707,11 +707,11 @@ func (x *HandedServer) GetDropped() []string {
 	return nil
 }
 
-// An MCP server of the profile that icebath keeps running
+// Profile MCP server managed by icebath.
 type KeptServer struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	// Why icebath runs it rather than Codex, in the user's words
+	// Human-readable reason the server remains managed by icebath.
 	Reason        string `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -904,11 +904,11 @@ func (x *AccountRequest) GetProfile() string {
 type AccountResponse struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Signed bool                   `protobuf:"varint,1,opt,name=signed,proto3" json:"signed,omitempty"`
-	// chatgpt or apiKey, empty when not signed in
+	// Account type ("chatgpt" or "apiKey"); empty when signed out.
 	Kind  string `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
 	Email string `protobuf:"bytes,3,opt,name=email,proto3" json:"email,omitempty"`
 	Plan  string `protobuf:"bytes,4,opt,name=plan,proto3" json:"plan,omitempty"`
-	// Limits of a ChatGPT plan as Codex read them
+	// Usage rate limits reported by Codex for a ChatGPT plan.
 	Limits        []*Limit `protobuf:"bytes,5,rep,name=limits,proto3" json:"limits,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -979,14 +979,14 @@ func (x *AccountResponse) GetLimits() []*Limit {
 	return nil
 }
 
-// One window of a plan's limits
+// Single rate-limit window.
 type Limit struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Share of it used, in percent
+	// Percentage of the quota window consumed.
 	Used int32 `protobuf:"varint,1,opt,name=used,proto3" json:"used,omitempty"`
-	// Its length in minutes, 0 when not known
+	// Window duration in minutes; 0 when unknown.
 	Minutes int64 `protobuf:"varint,2,opt,name=minutes,proto3" json:"minutes,omitempty"`
-	// When it starts again, unset when not known
+	// Next window reset timestamp; unset when unknown.
 	Resets        *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=resets,proto3" json:"resets,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1046,7 +1046,7 @@ func (x *Limit) GetResets() *timestamppb.Timestamp {
 type SignInRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// By a code typed on another device, rather than in a browser on this computer
+	// Use device code flow instead of a local browser flow.
 	Device        bool `protobuf:"varint,2,opt,name=device,proto3" json:"device,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1098,7 +1098,7 @@ func (x *SignInRequest) GetDevice() bool {
 
 type SignInResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Where the user signs in, and the code they type there for a sign-in by code
+	// Login URL and optional device verification code.
 	Url           string `protobuf:"bytes,1,opt,name=url,proto3" json:"url,omitempty"`
 	Code          string `protobuf:"bytes,2,opt,name=code,proto3" json:"code,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1277,7 +1277,7 @@ type ExtrasResponse struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Plugins []*Plugin              `protobuf:"bytes,1,rep,name=plugins,proto3" json:"plugins,omitempty"`
 	Servers []*Server              `protobuf:"bytes,2,rep,name=servers,proto3" json:"servers,omitempty"`
-	// What could not be read, in words, empty when everything was
+	// Error message if plugins or servers could not be read; empty on success.
 	Problem       string `protobuf:"bytes,3,opt,name=problem,proto3" json:"problem,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1334,13 +1334,13 @@ func (x *ExtrasResponse) GetProblem() string {
 	return ""
 }
 
-// A plugin of Codex's own, installed
+// Installed Codex plugin entry.
 type Plugin struct {
 	state       protoimpl.MessageState `protogen:"open.v1"`
 	Name        string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Marketplace string                 `protobuf:"bytes,2,opt,name=marketplace,proto3" json:"marketplace,omitempty"`
 	Enabled     bool                   `protobuf:"varint,3,opt,name=enabled,proto3" json:"enabled,omitempty"`
-	// Whether Codex says it can be used, as Codex wrote it: AVAILABLE in any case for one that can
+	// Availability status string from Codex (e.g. "AVAILABLE" when usable).
 	Availability  string `protobuf:"bytes,4,opt,name=availability,proto3" json:"availability,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1404,13 +1404,13 @@ func (x *Plugin) GetAvailability() string {
 	return ""
 }
 
-// An MCP server of Codex's own
+// Native Codex MCP server entry.
 type Server struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	// Tools it offers
+	// Number of exposed tools.
 	Tools int32 `protobuf:"varint,2,opt,name=tools,proto3" json:"tools,omitempty"`
-	// How its sign-in stands and how it runs, as Codex says them
+	// Authentication status, runtime state, and failure message reported by Codex.
 	Auth          string `protobuf:"bytes,3,opt,name=auth,proto3" json:"auth,omitempty"`
 	State         string `protobuf:"bytes,4,opt,name=state,proto3" json:"state,omitempty"`
 	Failure       string `protobuf:"bytes,5,opt,name=failure,proto3" json:"failure,omitempty"`

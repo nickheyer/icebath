@@ -11,7 +11,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// Hands each running process's folder, as lsof lists them, to see until it says it found what it looked for
+// scan passes each running process's cwd from lsof to see until see returns true.
 func scan(see func(pid int, place string) bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()

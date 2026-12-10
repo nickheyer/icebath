@@ -11,19 +11,19 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// Credit type of a Google One plan's AI credits
+// OneCredits is the credit type key for Google One AI credits.
 const OneCredits = "GOOGLE_ONE_AI"
 
-// One limit of an account as /usage shows it: the model or group it caps, the share of it left and when it resets
+// Limit describes a single usage quota window displayed by /usage.
 type Limit struct {
 	Label     string
 	Remaining float64
 	Resets    time.Time
-	// The limit caps one model or family of models, not the whole account
+	// True when this limit applies to a specific model rather than the entire account.
 	Model bool
 }
 
-// Window of the limit, with the share of it used
+// window converts the Limit into a provider.UsageWindow showing percent used.
 func (l Limit) window() provider.UsageWindow {
 	used := (1 - min(max(l.Remaining, 0), 1)) * 100
 	window := provider.UsageWindow{Label: l.Label, Used: &used, Model: l.Model}
@@ -34,7 +34,7 @@ func (l Limit) window() provider.UsageWindow {
 	return window
 }
 
-// Usage of an account of the kind, its limits in the order given, under the plan it is on, with the AI credits the plan holds
+// Usage constructs an AccountUsage report from the given limits, plan, and credits.
 func Usage(spec, plan string, limits []Limit, credits map[string]string) *provider.AccountUsage {
 	windows := make([]provider.UsageWindow, 0, len(limits))
 	for _, limit := range limits {
@@ -47,12 +47,12 @@ func Usage(spec, plan string, limits []Limit, credits map[string]string) *provid
 	reading := provider.NewAccountUsage(spec, "code_assist", windows, details)
 	reading.Plan = plan
 	if len(windows) == 0 {
-		reading.Unavailable = "Google gave no limits for this account."
+		reading.Unavailable = "Google did not report any quota limits for this account."
 	}
 	return reading
 }
 
-// Limits of quota buckets, one for each model, ordered by the model's name
+// BucketLimits converts quota buckets into per-model Limits sorted by model name.
 func BucketLimits(buckets []Bucket) []Limit {
 	limits := make([]Limit, 0, len(buckets))
 	for _, bucket := range buckets {
@@ -62,7 +62,7 @@ func BucketLimits(buckets []Bucket) []Limit {
 	return limits
 }
 
-// Plan reads the plan the account of the route is on and the AI credits it holds, as loadCodeAssist says in the route's project
+// Plan queries loadCodeAssist for the route's active plan name and AI credits.
 func (a API) Plan(ctx context.Context, cfg *config.Config, route provider.Route) (string, map[string]string) {
 	load, err := a.LoadCodeAssist(ctx, cfg.Getenv, route.APIKey, route.Project)
 	if err != nil {

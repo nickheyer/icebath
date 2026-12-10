@@ -8,7 +8,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// Name of the system icebath runs on with its Windows version, 11 from build 22000 on
+// Host returns the Windows OS name and build version (Windows 11 from build 22000).
 func Host() string {
 	v := windows.RtlGetVersion()
 	version := fmt.Sprintf("%d.%d.%d", v.MajorVersion, v.MinorVersion, v.BuildNumber)
@@ -21,13 +21,13 @@ func Host() string {
 	return "Windows (" + version + ")"
 }
 
-// Name and release of the kernel of this computer
+// Kernel returns "Windows NT" and the OS version string.
 func Kernel() (system, release string) {
 	v := windows.RtlGetVersion()
 	return "Windows NT", fmt.Sprintf("%d.%d.%d", v.MajorVersion, v.MinorVersion, v.BuildNumber)
 }
 
-// Windows itself is no WSL
+// InWSL always returns false on native Windows.
 func InWSL() bool {
 	return false
 }

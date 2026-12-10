@@ -18,7 +18,7 @@ RUN set -eu; arch=$(dpkg --print-architecture); \
         arm64) node=node-v26.12.1-linux-arm64; node_sha=42aa04922591ee5d4dbc7740d452621acf28508239daa512f5ee8c47ee224fdb; \
                chrome_url=https://cdn.playwright.dev/dbazure/download/playwright/builds/chromium/1208/chromium-linux-arm64.zip; chrome_sha=70b4620521b1ada360475e1059dfe9d549a6461a79b9342f85b7d47e44123077; \
                cua=cua-driver-rs-0.21.0-linux-arm64-binary; cua_sha=6b3a308c6741dd8291aad22a308bd2ec8eb52eab64687be007ac86ceaf7e3307 ;; \
-        *) echo "no sandbox build for $arch" >&2; exit 1 ;; \
+        *) echo "unsupported architecture: $arch" >&2; exit 1 ;; \
     esac; \
     tmp=$(mktemp -d); cd "$tmp"; \
     curl -fsSLo node.tar.xz "https://nodejs.org/dist/v26.12.1/$node.tar.xz"; \
@@ -35,9 +35,9 @@ RUN set -eu; arch=$(dpkg --print-architecture); \
     chmod -R a+rX /opt/playwright
 RUN pip install --no-cache-dir pillow==13.0.0
 RUN useradd --create-home --uid 1000 --shell /bin/bash pn
-# Cua programs start with their maker's product telemetry and release check off
+# Disable cua-driver telemetry and update checks.
 ENV CUA_DRIVER_RS_TELEMETRY_ENABLED=false CUA_TELEMETRY_ENABLED=false CUA_TELEMETRY=0 DO_NOT_TRACK=1 CUA_DRIVER_RS_UPDATE_CHECK=false
-# Chromium policy that keeps the browser from calling Google services on its own
+# Managed Chromium/Chrome for Testing policy disabling telemetry, sync, and background Google service calls.
 RUN set -eu; \
     policy='{"AIModeSettings":1,"AlternateErrorPagesEnabled":false,"BrowserNetworkTimeQueriesEnabled":false,"BrowserSignin":0,"ChromeVariations":2,"ComponentUpdatesEnabled":false,"DefaultBrowserSettingEnabled":false,"DomainReliabilityAllowed":false,"EnableMediaRouter":false,"GenAILocalFoundationalModelSettings":1,"MetricsReportingEnabled":false,"NetworkPredictionOptions":2,"NewTabPageLocation":"about:blank","PasswordLeakDetectionEnabled":false,"PromotionsEnabled":false,"SafeBrowsingProtectionLevel":0,"SearchSuggestEnabled":false,"SpellCheckServiceEnabled":false,"SpellcheckEnabled":false,"SyncDisabled":true,"TranslateEnabled":false,"UrlKeyedAnonymizedDataCollectionEnabled":false}'; \
     for d in /etc/opt/chrome_for_testing/policies/managed /etc/chromium/policies/managed; do \

@@ -9,26 +9,24 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What holds the messages of the chats of a profile while icebath is paused, the emergency stop: what the chats of the profile are told and
-// since when the stop holds. An empty notice while nothing holds them
+// Hold reports whether profile is paused, returning a notice and pause timestamp (empty notice when active).
 type Hold func(profile string) (notice string, since time.Time)
 
-// What holds the messages of the chats, and the chats told of each stop by when it was put in force
+// paused tracks the emergency-stop Hold callback and per-chat notification timestamps.
 type paused struct {
 	mu   sync.Mutex
 	hold Hold
 	told map[string]time.Time
 }
 
-// Hands over what holds the messages of the chats while icebath is paused
+// Holding registers the emergency-stop Hold callback.
 func (g *Gateway) Holding(hold Hold) {
 	g.paused.mu.Lock()
 	defer g.paused.mu.Unlock()
 	g.paused.hold = hold
 }
 
-// Whether the message is held by a stop of icebath that holds the profile of the chat, its files let go and the chat told the notice the
-// first time for that stop. false while nothing holds it
+// pausing drops incoming files and notifies the chat once per pause period if its profile is held, returning true if paused.
 func (g *Gateway) pausing(ctx context.Context, link *Link, message Message) bool {
 	g.paused.mu.Lock()
 	hold := g.paused.hold
@@ -53,12 +51,12 @@ func (g *Gateway) pausing(ctx context.Context, link *Link, message Message) bool
 		return true
 	}
 	if err := g.reply(ctx, link, message, notice, false); err != nil {
-		link.Log().Warn().Str("chat", message.Chat.ID).Err(err).Msg("A chat was not told that icebath is paused")
+		link.Log().Warn().Str("chat", message.Chat.ID).Err(err).Msg("Could not notify chat that icebath is paused")
 	}
 	return true
 }
 
-// Who wrote the message, as a user reads it beside what they did: their name in the app and the app
+// writer formats the message author and platform title for pause and audit notices.
 func writer(link *Link, from Person) string {
 	return cmp.Or(from.Name, strs.First(from.Aliases), from.ID, "someone") + " on " + link.Platform.Title
 }

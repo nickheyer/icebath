@@ -17,18 +17,18 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/logx"
 )
 
-// Name MCP clients see icebath by
+// MCP server name advertised to clients.
 const serverName = "icebath"
 
-// Command that serves icebath to an MCP client over stdio: its conversations and, with --tools, some of the agent's own tools
+// serve builds the command that runs icebath as a stdio MCP server.
 func serve(service mcpv1connect.McpServiceClient) *cobra.Command {
 	var verbose, tools, acceptHooks bool
 	cmd := &cobra.Command{
 		Use:   "serve",
 		Short: "Let another app use icebath as an MCP server",
-		Long: "Runs icebath as an MCP server on standard input and output, for an app that speaks MCP. The app can read and send messages in " +
-			"your chat apps, follow events and answer approvals. With --tools, the app can also use the agent's tools for the web, the browser, " +
-			"images, skills and speech, with this profile's API keys. The app never gets the terminal, file or subagent tools.",
+		Long: "Runs icebath as a stdio MCP server. Clients can read and send messages in your chat apps, follow events, and answer approvals. " +
+			"With --tools, clients can also use the agent's web, browser, image, skills, and speech tools with this profile's API keys " +
+			"(excluding terminal, file, and subagent tools).",
 		Example: "  icebath mcp serve\n  icebath mcp serve --tools",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {

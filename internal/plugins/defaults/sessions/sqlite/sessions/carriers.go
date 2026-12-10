@@ -9,10 +9,8 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// The carriers of a reply keep what the wire that made it needs to replay it, which the store keeps in the payload of the row without
-// reading it. A newer reply can make part of what older replies keep dead weight, such as the checkpoints of a provider's own compaction
-// of which only the newest is replayed, so the caller that knows the wire sheds it from the older rows (upstream
-// _drop_shadowed_checkpoint_rows, run after every insert of a reply that keeps a checkpoint)
+// ShedCarriers prunes or transforms shadowed carrier payloads (such as superseded provider compaction checkpoints)
+// on active assistant messages before row before (upstream _drop_shadowed_checkpoint_rows).
 
 func (s *store) ShedCarriers(ctx context.Context, id string, before int64, key string, shed func(carrier []byte) ([]byte, bool)) (int, error) {
 	if id == "" || before <= 0 || key == "" || shed == nil {
@@ -65,7 +63,7 @@ func (s *store) ShedCarriers(ctx context.Context, id string, before int64, key s
 			} else {
 				extra.Carriers[key] = kept
 			}
-			// The payload is written as insert writes it, so a payload left with nothing in it is stored as NULL
+			// Encode payload using the insert format, storing NULL when no payload fields remain.
 			payload, err := payloadOf(&extra)
 			if err != nil {
 				return err

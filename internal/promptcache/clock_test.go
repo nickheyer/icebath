@@ -9,36 +9,36 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 )
 
-// A moment the tests count seconds from, as upstream's tests count from epoch seconds
+// origin is the reference timestamp used by clock unit tests.
 var origin = time.Unix(1_700_000_000, 0)
 
 func at(seconds float64) time.Time {
 	return origin.Add(time.Duration(seconds * float64(time.Second)))
 }
 
-// A route of a made-up provider at the address
+// routeAt returns a synthetic acme provider route for address.
 func routeAt(address string) provider.Route {
 	return provider.Route{Provider: "acme", Model: "acme/fast-1", BaseURL: address}
 }
 
 var acme = routeAt("https://api.acme.test/v1")
 
-// The prompt of session s1 at generation 0 on the route
+// liveOn returns a Witness for session s1 at generation 0 on route.
 func liveOn(route provider.Route) Witness {
 	return Witness{Session: "s1", Route: RouteOf(route)}
 }
 
-// A request with cache markers asking for the tier, sent at the moment
+// markedAt returns a sent marked request at seconds offset for tier.
 func markedAt(seconds float64, tier string) *provider.Sent {
 	return &provider.Sent{At: at(seconds), Attempt: provider.Attempt{Marked: true, Marker: tier}}
 }
 
-// A request with no cache markers, sent at the moment
+// automaticAt returns a sent unmarked request at seconds offset for tier.
 func automaticAt(seconds float64, tier string) *provider.Sent {
 	return &provider.Sent{At: at(seconds), Attempt: provider.Attempt{Tier: tier}}
 }
 
-// The tier, confidence and both ends of the window, the ends in seconds from origin, -1 for none
+// windowEnds returns the tier, confidence, and guaranteed/estimated offsets in seconds from origin (-1 if zero).
 func windowEnds(t *testing.T, w *Window) (string, Confidence, float64, float64) {
 	t.Helper()
 	if w == nil {
@@ -57,13 +57,12 @@ func expectEnds(t *testing.T, w *Window, tier string, confidence Confidence, gua
 	t.Helper()
 	gotTier, gotConfidence, gotGuaranteed, gotEstimated := windowEnds(t, w)
 	if gotTier != tier || gotConfidence != confidence || gotGuaranteed != guaranteed || gotEstimated != estimated {
-		t.Fatalf("the window is %s %s until %v, gone at %v; want %s %s until %v, gone at %v", gotTier, gotConfidence, gotGuaranteed,
-			gotEstimated, tier, confidence, guaranteed, estimated)
+		t.Fatalf("window = %s %s guaranteed=%v estimated=%v, want %s %s guaranteed=%v estimated=%v", gotTier, gotConfidence,
+			gotGuaranteed, gotEstimated, tier, confidence, guaranteed, estimated)
 	}
 }
 
-// A reply with marked writes split by tier proves the tier, and a read restarts it; a server that granted 5m where 1h was asked is
-// believed (upstream test_anthropic_split_proves_the_tier_and_a_read_restarts_it)
+// Verify marked write splits prove the tier, reads refresh it, and server downgrades (5m vs requested 1h) are respected.
 func TestASplitProvesTheTierAndAReadRestartsIt(t *testing.T) {
 	t.Parallel()
 	var k clock
@@ -81,7 +80,7 @@ func TestASplitProvesTheTierAndAReadRestartsIt(t *testing.T) {
 	expectEnds(t, k.window(live), "5m", Proven, 3_300, 3_300)
 }
 
-// Writes to two tiers in one reply guarantee only the shorter, and the longer one is when the entry is gone
+// Verify mixed-tier writes guarantee the shorter tier and estimate expiry at the longer tier.
 func TestMixedTiersInOneReplyGuaranteeOnlyTheShorter(t *testing.T) {
 	t.Parallel()
 	var k clock
@@ -90,12 +89,12 @@ func TestMixedTiersInOneReplyGuaranteeOnlyTheShorter(t *testing.T) {
 	k.fold(Fold{Usage: mixed, Route: acme, Sent: markedAt(1_000, "1h")}, live, nil, at(1_000))
 	w := k.window(live)
 	if len(w.Coverage) != 2 || !w.Coverage["5m"].Equal(at(1_300)) || !w.Coverage["1h"].Equal(at(4_600)) {
-		t.Fatalf("the coverage is %v", w.Coverage)
+		t.Fatalf("unexpected coverage: %v", w.Coverage)
 	}
 	expectEnds(t, w, "5m", Proven, 1_300, 4_600)
 }
 
-// An automatic cache's 12h write is fixed at the write, and a read only keeps the later of it and 30 minutes after the read
+// Verify an automatic 12h write deadline is anchored at write time and extended only if a read adds 30m past it.
 func TestAnAutomatic12hDeadlineIsFixedAtTheWrite(t *testing.T) {
 	t.Parallel()
 	var k clock
@@ -108,11 +107,11 @@ func TestAnAutomatic12hDeadlineIsFixedAtTheWrite(t *testing.T) {
 	expectEnds(t, k.window(live), "12h", Proven, 44_200, 44_200)
 	k.fold(Fold{Usage: read, Route: acme, Sent: automaticAt(44_000, "12h")}, live, nil, at(44_000))
 	if _, _, guaranteed, _ := windowEnds(t, k.window(live)); guaranteed != 45_800 {
-		t.Fatalf("near the 12h deadline a read keeps the entry until %v", guaranteed)
+		t.Fatalf("expected guaranteed 45_800 near 12h deadline, got %v", guaranteed)
 	}
 }
 
-// Every route without cache markers is one automatic cache declared at 30 minutes, which a read renews
+// Verify unmarked routes default to a declared 30m automatic cache renewed by reads.
 func TestAnAutomaticCacheHoldsHalfAnHourRenewedByARead(t *testing.T) {
 	t.Parallel()
 	var k clock
@@ -122,14 +121,13 @@ func TestAnAutomaticCacheHoldsHalfAnHourRenewedByARead(t *testing.T) {
 	w := k.window(live)
 	expectEnds(t, w, "30m", Declared, 2_800, 2_800)
 	if !Cold(w, at(2_800)) || Cold(w, at(2_799)) || !Warm(w, at(2_799)) || Warm(w, at(2_800)) {
-		t.Fatal("the window is not warm until its end and cold from it")
+		t.Fatal("expected window warm before expiry and cold at expiry")
 	}
 	k.fold(Fold{Usage: usage, Route: acme, Sent: automaticAt(2_000, "")}, live, nil, at(2_000))
 	expectEnds(t, k.window(live), "30m", Declared, 3_800, 3_800)
 }
 
-// The cache lives at the whole route: another port, path or scheme is another cache, a final slash is the same one, a compaction kills it,
-// and a reply with no cache activity leaves the window standing
+// Verify cache isolation by port/path/scheme, trailing-slash normalization, compaction invalidation, and no-op replies.
 func TestTheCacheMovesWithTheRouteAndDiesAtCompaction(t *testing.T) {
 	t.Parallel()
 	var k clock
@@ -142,31 +140,31 @@ func TestTheCacheMovesWithTheRouteAndDiesAtCompaction(t *testing.T) {
 	compacted := live
 	compacted.Generation = 1
 	if w := k.window(compacted); w.Confidence != Unsure || w.Reason != reasonCompacted {
-		t.Fatalf("after a compaction the window is %s for %q", w.Confidence, w.Reason)
+		t.Fatalf("after compaction: confidence=%s reason=%q, want %s/%q", w.Confidence, w.Reason, Unsure, reasonCompacted)
 	}
 	for _, moved := range []string{"http://203.0.113.5:8001/v1", "http://203.0.113.5:8000/other/v1", "https://203.0.113.5:8000/v1"} {
 		if w := k.window(liveOn(routeAt(moved))); w.Confidence != Unsure || w.Reason != reasonRouteChanged {
-			t.Errorf("at %s the window is %s for %q", moved, w.Confidence, w.Reason)
+			t.Errorf("at %s: confidence=%s reason=%q, want %s/%q", moved, w.Confidence, w.Reason, Unsure, reasonRouteChanged)
 		}
 	}
 	for _, same := range []string{"http://203.0.113.5:8000/v1/", "HTTP://203.0.113.5:8000/v1", "http://203.0.113.5:8000/v1#frag"} {
 		if w := k.window(liveOn(routeAt(same))); w.Confidence != Declared {
-			t.Errorf("at %s the window is %s for %q", same, w.Confidence, w.Reason)
+			t.Errorf("at %s: confidence=%s reason=%q, want %s", same, w.Confidence, w.Reason, Declared)
 		}
 	}
 	other := live
 	other.Session = "s2"
 	if w := k.window(other); w.Reason != reasonRotated {
-		t.Fatalf("for another session the window is %s for %q", w.Confidence, w.Reason)
+		t.Fatalf("different session: confidence=%s reason=%q, want %q", w.Confidence, w.Reason, reasonRotated)
 	}
 	if event := k.fold(Fold{Usage: provider.Usage{Input: 10, Output: 1}, Route: route, Sent: markedAt(1_200, "5m")}, live, nil,
 		at(1_200)); event != nil {
-		t.Fatalf("a reply with no cache activity made %+v", event)
+		t.Fatalf("expected nil event for zero cache usage, got %+v", event)
 	}
 	expectEnds(t, k.window(live), "5m", Declared, 1_300, 1_300)
 }
 
-// The longest tier a route keeps clamps what a marked request declares, and is named as the reason
+// Verify route ceiling clamps declared marked tiers and sets the ceiling reason.
 func TestARouteCeilingClampsTheDeclaredTier(t *testing.T) {
 	t.Parallel()
 	live := liveOn(acme)
@@ -190,13 +188,12 @@ func TestARouteCeilingClampsTheDeclaredTier(t *testing.T) {
 		w := k.window(live)
 		expectEnds(t, w, c.tier, Declared, c.guaranteed, c.guaranteed)
 		if w.Reason != c.reason {
-			t.Errorf("%s asked under a %q ceiling is declared for %q", c.asked, c.ceiling, w.Reason)
+			t.Errorf("asked=%q ceiling=%q: reason=%q, want %q", c.asked, c.ceiling, w.Reason, c.reason)
 		}
 	}
 }
 
-// A keep-alive's reply that lands after a rewrite of the prompt is stamped with the prompt it was armed on, so it never revives the window
-// of the rewritten one
+// Verify a delayed keep-alive reply uses its arm-time witness and does not revive a compacted prompt's window.
 func TestADelayedReplyKeepsItsArmTimeWitness(t *testing.T) {
 	t.Parallel()
 	var k clock
@@ -205,49 +202,47 @@ func TestADelayedReplyKeepsItsArmTimeWitness(t *testing.T) {
 	read := provider.Usage{CacheRead: 4096}
 	k.fold(Fold{Usage: read, Route: acme, Sent: markedAt(1_000, "1h"), Witness: &armed}, live, nil, at(1_000))
 	if w := k.window(live); w.Confidence != Declared {
-		t.Fatalf("an unchanged prompt's keep-alive gives %s", w.Confidence)
+		t.Fatalf("unchanged prompt keep-alive confidence = %s, want %s", w.Confidence, Declared)
 	}
 	live.Generation++
 	k.fold(Fold{Usage: read, Route: acme, Sent: markedAt(1_100, "1h"), Witness: &armed}, live, nil, at(1_100))
 	if w := k.window(live); w.Confidence != Unsure || w.Reason != reasonCompacted {
-		t.Fatalf("a keep-alive of the prompt before a rewrite gives %s for %q", w.Confidence, w.Reason)
+		t.Fatalf("stale keep-alive: confidence=%s reason=%q, want %s/%q", w.Confidence, w.Reason, Unsure, reasonCompacted)
 	}
 }
 
-// The live or cold indicator ends with the window: unknown before any cache, live until the estimated end pushed on by a keep-alive in
-// flight, cold at once when the next request writes the prefix again, and unknown when the store could not be read
+// Verify WarmUntil transitions across nil, live, in-flight extended, cold, and unreadable-storage states.
 func TestWarmUntilReadsLiveThenCold(t *testing.T) {
 	t.Parallel()
 	if _, state := WarmUntil(nil, time.Time{}); state != Unknown {
-		t.Fatalf("no window reads %v", state)
+		t.Fatalf("nil window state = %v, want %v", state, Unknown)
 	}
 	var k clock
 	live := liveOn(acme)
 	write := provider.Usage{Input: 5, CacheWrite: 4096, Writes: provider.Writes{4096, 0, 0, 0}}
 	k.fold(Fold{Usage: write, Route: acme, Sent: markedAt(1_000, "5m")}, live, nil, at(1_000))
 	if end, state := WarmUntil(k.window(live), time.Time{}); state != Live || !end.Equal(at(1_300)) {
-		t.Fatalf("a 5m write reads %v until %v", state, end)
+		t.Fatalf("5m write state=%v end=%v, want %v/%v", state, end, Live, at(1_300))
 	}
 	if end, state := WarmUntil(k.window(live), at(1_250)); state != Live || !end.Equal(at(1_550)) {
-		t.Fatalf("with a keep-alive in flight the window reads %v until %v", state, end)
+		t.Fatalf("in-flight extended state=%v end=%v, want %v/%v", state, end, Live, at(1_550))
 	}
 	compacted, moved, rotated, unread := live, liveOn(routeAt("https://proxy.example/v1")), live, live
 	compacted.Generation, rotated.Session, unread.Generation = 1, "s2", StorageUnavailable
 	for name, witness := range map[string]Witness{"compacted": compacted, "moved": moved, "rotated": rotated} {
 		if end, state := WarmUntil(k.window(witness), time.Time{}); state != Gone || !end.IsZero() {
-			t.Errorf("%s reads %v until %v", name, state, end)
+			t.Errorf("%s: state=%v end=%v, want %v/zero", name, state, end, Gone)
 		}
 	}
 	if _, state := WarmUntil(k.window(unread), time.Time{}); state != Unknown {
-		t.Errorf("an unread generation reads %v", state)
+		t.Errorf("unreadable generation state = %v, want %v", state, Unknown)
 	}
 	if _, state := WarmUntil((&clock{}).window(live), time.Time{}); state != Unknown {
-		t.Errorf("a clock never restored reads %v", state)
+		t.Errorf("unrestored clock state = %v, want %v", state, Unknown)
 	}
 }
 
-// A rewrite of the history breaks no cache once the route changed or a proven or declared window is past its end with no keep-alive
-// awaiting its reply
+// Verify coldAt requires a changed route or an expired proven/declared window with no in-flight keep-alive.
 func TestColdAtNeedsAProvenEndAndNoKeepAliveInFlight(t *testing.T) {
 	t.Parallel()
 	var k clock
@@ -255,19 +250,18 @@ func TestColdAtNeedsAProvenEndAndNoKeepAliveInFlight(t *testing.T) {
 	k.fold(Fold{Usage: provider.Usage{Input: 5, CacheWrite: 4096}, Route: acme, Sent: markedAt(1_000, "5m")}, live, nil, at(1_000))
 	w := k.window(live)
 	if coldAt(w, time.Time{}, at(1_299)) || !coldAt(w, time.Time{}, at(1_300)) || coldAt(w, at(1_290), at(1_400)) {
-		t.Fatal("the window is cold before its end, or not after, or with a keep-alive in flight")
+		t.Fatal("unexpected coldAt result for live, expired, or in-flight window")
 	}
 	if !coldAt(k.window(liveOn(routeAt("https://proxy.example/v1"))), at(1_290), at(1_000)) {
-		t.Fatal("a changed route does not read cold")
+		t.Fatal("expected coldAt=true after route change")
 	}
 	assumed := &Window{Confidence: Assumed, Estimated: at(1_300)}
 	if coldAt(assumed, time.Time{}, at(9_000)) || coldAt(nil, time.Time{}, at(9_000)) {
-		t.Fatal("an assumed or missing window reads cold")
+		t.Fatal("expected coldAt=false for assumed or nil window")
 	}
 }
 
-// A stored clock reads back as it was written, any other text holds no event, and a stored window is checked against the session, its
-// generation and its saved route
+// Verify Event JSON round-tripping, invalid JSON rejection, and StoredWindow validation against session, generation, and route.
 func TestAStoredClockReadsBackAndIsChecked(t *testing.T) {
 	t.Parallel()
 	var k clock
@@ -277,15 +271,15 @@ func TestAStoredClockReadsBackAndIsChecked(t *testing.T) {
 	back, ok := ParseEvent(event.JSON())
 	if !ok || back.Route != event.Route || back.Tier != event.Tier || back.Confidence != event.Confidence || !back.Guaranteed.Equal(event.Guaranteed) ||
 		!back.Estimated.Equal(event.Estimated) || len(back.Coverage) != 2 || back.Upstream != "up-1" || back.Ceiling != "1h" || back.Session != "s1" {
-		t.Fatalf("the event read back is %+v, written %+v", back, event)
+		t.Fatalf("round-tripped event = %+v, want %+v", back, event)
 	}
 	for _, text := range []string{"", "{}", "null", "[]", `{"route":["a","b","c"]}`, "not json", event.JSON()[:20]} {
 		if _, ok := ParseEvent(text); ok {
-			t.Errorf("%q reads as an event", text)
+			t.Errorf("expected ParseEvent(%q) to fail", text)
 		}
 	}
 	if w := StoredWindow(event.JSON(), "s1", 0, acme); w.Confidence != Proven {
-		t.Fatalf("the stored window is %s for %q", w.Confidence, w.Reason)
+		t.Fatalf("stored window: confidence=%s reason=%q, want %s", w.Confidence, w.Reason, Proven)
 	}
 	for name, c := range map[string]struct {
 		session    string
@@ -299,36 +293,35 @@ func TestAStoredClockReadsBackAndIsChecked(t *testing.T) {
 		"another saved model": {"s1", 0, provider.Route{Provider: "acme", Model: "acme/slow-2"}, reasonRouteChanged},
 	} {
 		if w := StoredWindow(event.JSON(), c.session, c.generation, c.route); w.Confidence != Unsure || w.Reason != c.reason {
-			t.Errorf("for %s the stored window is %s for %q", name, w.Confidence, w.Reason)
+			t.Errorf("%s: confidence=%s reason=%q, want %s/%q", name, w.Confidence, w.Reason, Unsure, c.reason)
 		}
 	}
-	// A saved route that names only some parts is checked on those alone
+	// Partial saved routes only check populated fields.
 	if w := StoredWindow(event.JSON(), "s1", 0, provider.Route{Model: "acme/fast-1"}); w.Confidence != Proven {
-		t.Fatalf("a partly saved route gives %s for %q", w.Confidence, w.Reason)
+		t.Fatalf("partial saved route: confidence=%s reason=%q, want %s", w.Confidence, w.Reason, Proven)
 	}
 }
 
-// A chat whose stored clock was never written assumes a window from its newest reply that never acts as proven, and a missing store keeps
-// nothing known
+// Verify clock restore falls back to an assumed window when no event is stored, and ignores nil storage.
 func TestARestoredClockWithoutAnEventIsAssumed(t *testing.T) {
 	t.Parallel()
 	live := liveOn(acme)
 	var none clock
 	none.restore(nil, Fallback{}, "s1")
 	if w := none.window(live); w != nil {
-		t.Fatalf("a session that never touched a cache has the window %+v", w)
+		t.Fatalf("expected nil window for unused cache, got %+v", w)
 	}
 	var assumed clock
 	assumed.restore(&sessions.CacheClock{LastAssistant: at(1_000)}, Fallback{Route: RouteOf(acme), Marked: true, Tier: "1h"}, "s1")
 	w := assumed.window(live)
 	expectEnds(t, w, "1h", Assumed, -1, 4_600)
 	if Warm(w, at(1_001)) || coldAt(w, time.Time{}, at(9_000)) {
-		t.Fatal("an assumed window reads certainly warm or certainly cold")
+		t.Fatal("assumed window must not report Warm or coldAt")
 	}
 	var automatic clock
 	automatic.restore(&sessions.CacheClock{LastAssistant: at(1_000)}, Fallback{Route: RouteOf(acme)}, "s1")
 	expectEnds(t, automatic.window(live), "30m", Assumed, -1, 2_800)
-	// A stored event wins over the fallback, and the clock is read once
+	// Stored events take precedence over fallback, and restore runs only once.
 	var stored clock
 	text := (&Event{Route: RouteOf(acme), Destination: RouteOf(acme), Class: classMarked, Sent: at(1_000), Write: 10, Tier: "5m",
 		Confidence: Declared, Coverage: map[string]time.Time{"5m": at(1_300)}, Guaranteed: at(1_300), Estimated: at(1_300)}).JSON()
@@ -338,7 +331,7 @@ func TestARestoredClockWithoutAnEventIsAssumed(t *testing.T) {
 	expectEnds(t, stored.window(live), "5m", Declared, 1_300, 1_300)
 }
 
-// A route on this machine drops its cache when its server unloads the model, counted from the reply, and holds no end without one
+// Verify local routes use server eviction timeout for expiry and report Unknown when eviction never occurs.
 func TestALocalRouteEndsWhenItsServerUnloads(t *testing.T) {
 	t.Parallel()
 	live := liveOn(acme)
@@ -349,11 +342,11 @@ func TestALocalRouteEndsWhenItsServerUnloads(t *testing.T) {
 	var never clock
 	never.fold(Fold{Usage: provider.Usage{CacheWrite: 4096}, Route: acme, Sent: automaticAt(1_000, ""), Local: true}, live, nil, at(1_020))
 	if _, state := WarmUntil(never.window(live), time.Time{}); state != Unknown {
-		t.Fatalf("a local route that never unloads reads %v", state)
+		t.Fatalf("local route with zero eviction state = %v, want %v", state, Unknown)
 	}
 }
 
-// The tier a request's writes go to before its reply: declared by markers under the ceiling, none for an automatic cache or no write
+// Verify RequestTier resolves marked tiers under route ceiling and defaults automatic writes to 30m.
 func TestRequestTierIsWhatTheMarkersDeclare(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -370,75 +363,75 @@ func TestRequestTierIsWhatTheMarkersDeclare(t *testing.T) {
 		{nil, "", 1, ""},
 	} {
 		if got := RequestTier(c.sent, c.ceiling, c.writes); got != c.want {
-			t.Errorf("a request %+v under %q writing %d declares %q, want %q", c.sent, c.ceiling, c.writes, got, c.want)
+			t.Errorf("RequestTier(%+v, %q, %d) = %q, want %q", c.sent, c.ceiling, c.writes, got, c.want)
 		}
 	}
 }
 
-// What a keep-alive costs against the rewrite it prevents, the numbers of upstream's tests (rates in USD per million tokens)
+// Verify keep-alive cost evaluation against prevented cache write cost (USD per million tokens).
 func TestAKeepAlivePaysOnlyBelowTheRewriteItPrevents(t *testing.T) {
 	t.Parallel()
 	near := func(a, b float64) bool { return math.Abs(a-b) < 1e-12 }
 	big := provider.Price{Input: "5", Output: "25", CacheRead: "0.5", CacheWrite: "6.25"}
 	d := Evaluate(big, 100_000, 0, 0, 0, 1)
 	if math.Round(d.Warm*1e4)/1e4 != 0.05 || math.Round(d.Miss*1e4)/1e4 != 0.575 || d.Action != warmAction || !d.Available || !d.Within {
-		t.Fatalf("100k cached tokens give %+v", d)
+		t.Fatalf("unexpected decision for 100k cached tokens: %+v", d)
 	}
-	// A refresh sends the uncached tail again at the input rate
+	// Uncached tail tokens are billed at the input rate.
 	d = Evaluate(big, 10_000, 110_000, 0, 0, 1)
 	if !near(d.Warm, 10_000*0.5e-6+110_000*5e-6+25e-6) || d.Action != stopAction {
-		t.Fatalf("a small prefix behind a large tail gives %+v", d)
+		t.Fatalf("unexpected decision for small prefix with large tail: %+v", d)
 	}
-	// No dollar floor, but no entry below the cacheable minimum
+	// No minimum dollar threshold, but prefixes below MinCacheable are ineligible.
 	cheap := provider.Price{Input: "0.09", Output: "0.18", CacheRead: "0.018", CacheWrite: "0.09"}
 	if d := Evaluate(cheap, 20_000, 0, 0, 0, 1); d.Action != warmAction {
-		t.Fatalf("a cheap route gives %+v", d)
+		t.Fatalf("unexpected decision for cheap route: %+v", d)
 	}
 	if d := Evaluate(cheap, 900, 0, 0, 0, 1); d.Action != stopAction || d.Available || d.Reason() != "cache economics unavailable" {
-		t.Fatalf("a prefix below the minimum gives %+v", d)
+		t.Fatalf("unexpected decision below MinCacheable: %+v", d)
 	}
-	// A per-request fee is part of what a refresh costs
+	// Per-request fees are included in refresh cost.
 	if d := Evaluate(provider.Price{Input: "5", Output: "25", CacheRead: "0.5", CacheWrite: "6.25", Request: "0"}, 120_000, 3, 0, 0, 1); d.Action != warmAction {
-		t.Fatalf("no fee gives %+v", d)
+		t.Fatalf("unexpected decision with zero request fee: %+v", d)
 	}
 	if d := Evaluate(provider.Price{Input: "5", Output: "25", CacheRead: "0.5", CacheWrite: "6.25", Request: "5"}, 120_000, 3, 0, 0, 1); d.Action != stopAction {
-		t.Fatalf("a five dollar fee gives %+v", d)
+		t.Fatalf("unexpected decision with $5 request fee: %+v", d)
 	}
-	// What was spent plus the next refresh may not pass the rewrite
+	// Cumulative spend plus next refresh must not exceed prevented write savings.
 	d = Evaluate(big, 120_000, 0, 0, 0, 1)
 	affordable := math.Floor(d.Miss / d.Warm)
 	if within := Evaluate(big, 120_000, 0, (affordable-1)*d.Warm, 0, 1); within.Action != warmAction {
-		t.Fatalf("the refresh within the rewrite gives %+v", within)
+		t.Fatalf("expected warm within budget, got %+v", within)
 	}
 	if over := Evaluate(big, 120_000, 0, affordable*d.Warm, 0, 1); over.Action != stopAction || over.Within ||
 		over.Reason() != "refreshes would cost more than the cache write they prevent" {
-		t.Fatalf("the refresh past the rewrite gives %+v", over)
+		t.Fatalf("expected stop over budget, got %+v", over)
 	}
-	// What the last refresh was billed is the least the next one reserves
+	// Observed cost of the previous refresh floors the next reservation.
 	if d := Evaluate(big, 100_000, 0, 0, 0.3, 1); !near(d.Warm, 0.3) {
-		t.Fatalf("a refresh billed at 0.3 reserves %v", d.Warm)
+		t.Fatalf("Warm = %v, want 0.3", d.Warm)
 	}
-	// Without a write rate the rewrite is billed as input; a price not stated, or not a number, counts as nothing
+	// Missing write rates fall back to input rate; invalid rates evaluate to zero.
 	if d := Evaluate(provider.Price{Input: "5", CacheRead: "0.5"}, 100_000, 0, 0, 0, 0); !near(d.Miss, 0.45) || d.Action != warmAction {
-		t.Fatalf("a route with no write rate gives %+v", d)
+		t.Fatalf("unexpected decision without write rate: %+v", d)
 	}
 	for _, rate := range []string{"", "NaN", "Inf", "-Inf", "free"} {
 		if d := Evaluate(provider.Price{Input: rate, CacheRead: rate, CacheWrite: rate}, 100_000, 0, 0, 0, 1); d.Available || d.Action != stopAction {
-			t.Errorf("rates of %q give %+v", rate, d)
+			t.Errorf("rate=%q: expected unavailable stop, got %+v", rate, d)
 		}
 	}
-	// Above the threshold every token takes the higher rates
+	// Prompts exceeding the token threshold use the Above rate tier.
 	tiered := provider.Price{Input: "5", CacheRead: "0.5", CacheWrite: "6.25", Threshold: 200_000,
 		Above: &provider.Price{Input: "10", CacheRead: "1", CacheWrite: "12.5"}}
 	if d := Evaluate(tiered, 150_000, 60_000, 0, 0, 0); !near(d.Warm, 150_000*1e-6+60_000*10e-6) || !near(d.Miss, 150_000*12.5e-6-150_000*1e-6) {
-		t.Fatalf("a prompt above the threshold gives %+v", d)
+		t.Fatalf("unexpected decision above threshold: %+v", d)
 	}
 	if d := Evaluate(tiered, 150_000, 50_000, 0, 0, 0); !near(d.Warm, 150_000*0.5e-6+50_000*5e-6) {
-		t.Fatalf("a prompt at the threshold gives %+v", d)
+		t.Fatalf("unexpected decision at threshold: %+v", d)
 	}
 }
 
-// Writes kept an hour or longer are priced at their own rate, else twice the input rate, the rates above the threshold too
+// Verify long-TTL writes use CacheWriteLong or fall back to 2x Input, including Above tiers.
 func TestLongWritesTakeTheLongRate(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -451,16 +444,16 @@ func TestLongWritesTakeTheLongRate(t *testing.T) {
 		{provider.Price{Input: " ", CacheWrite: "3.75"}, "3.75"},
 	} {
 		if got := longWrites(c.price).CacheWrite; got != c.want {
-			t.Errorf("%+v writes long at %q, want %q", c.price, got, c.want)
+			t.Errorf("longWrites(%+v).CacheWrite = %q, want %q", c.price, got, c.want)
 		}
 	}
 	above := longWrites(provider.Price{Input: "3", Threshold: 200_000, Above: &provider.Price{Input: "6"}})
 	if above.Above == nil || above.Above.CacheWrite != "12" {
-		t.Fatalf("the rates above the threshold write long at %+v", above.Above)
+		t.Fatalf("Above.CacheWrite = %+v, want 12", above.Above)
 	}
 }
 
-// A keep-alive goes at 5/6 of the entry's life, never closer than ten seconds to its end, and an entry of ten seconds or less is not kept
+// Verify Delay schedules refreshes at 5/6 of TTL with at least a 10s margin.
 func TestAKeepAliveGoesAtFiveSixthsOfTheLife(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -476,13 +469,12 @@ func TestAKeepAliveGoesAtFiveSixthsOfTheLife(t *testing.T) {
 		{0, 0, false},
 	} {
 		if delay, ok := Delay(c.life); delay != c.delay || ok != c.ok {
-			t.Errorf("an entry of %s is kept after %s (%v), want %s (%v)", c.life, delay, ok, c.delay, c.ok)
+			t.Errorf("Delay(%s) = (%s, %v), want (%s, %v)", c.life, delay, ok, c.delay, c.ok)
 		}
 	}
 }
 
-// Where a sent request stopped extending the one answered before: none while it extends it, the kind of the first piece it changed,
-// truncated when shorter, and cache marker moves and key order change nothing
+// Verify Diverged identifies the first modified prompt piece while ignoring key order and cache marker moves.
 func TestDivergenceNamesTheFirstPieceThatChanged(t *testing.T) {
 	t.Parallel()
 	base := `{"model":"acme/fast-1","system":"be brief","tools":[{"name":"t"}],"messages":[{"role":"user","content":"hi"},{"role":"assistant","content":"yo"}]}`
@@ -498,10 +490,10 @@ func TestDivergenceNamesTheFirstPieceThatChanged(t *testing.T) {
 		{`{"model":"acme/fast-1","system":"be brief","tools":[{"name":"t"}],"messages":[{"role":"user","content":"hi"}]}`, "truncated"},
 	} {
 		if got := Diverged(previous, Pieces([]byte(c.body))); got != c.want {
-			t.Errorf("%s diverges at %q, want %q", c.body, got, c.want)
+			t.Errorf("Diverged(%s) = %q, want %q", c.body, got, c.want)
 		}
 	}
 	if Diverged(nil, previous) != "unknown" || Pieces([]byte("[1]")) != nil || Pieces([]byte("nope")) != nil {
-		t.Fatal("nothing to compare against, or a body that is no object, reads as a prompt")
+		t.Fatal("expected unknown for nil baseline and nil Pieces for non-object JSON")
 	}
 }

@@ -15,27 +15,26 @@ import (
 	"strings"
 )
 
-// How WeCom pads what it encrypts: to a multiple of this many bytes, each byte of the padding its length
+// padBlock is WeCom's 32-byte PKCS#7 padding block size.
 const padBlock = 32
 
-// What WeCom's posts are signed and encrypted with
+// seal verifies WeCom callback signatures and encrypts/decrypts AES-256-CBC callback payloads.
 type seal struct {
-	token string
-	key   []byte
-	// Who the posts are meant for, which each carries inside its encryption
+	token    string
+	key      []byte
 	receiver string
 }
 
-// The seal of an app, from the token and the key the app is set to in WeCom
+// newSeal constructs a seal from the callback token, 43-char base64 EncodingAESKey, and corp ID.
 func newSeal(token, encodingKey, receiver string) (*seal, error) {
 	key, err := base64.StdEncoding.DecodeString(strings.TrimSpace(encodingKey) + "=")
 	if err != nil || len(key) != 32 {
-		return nil, errors.New("The encoding key is not the 43 characters WeCom hands out.")
+		return nil, errors.New("EncodingAESKey must be 43 base64 characters.")
 	}
 	return &seal{token: token, key: key, receiver: receiver}, nil
 }
 
-// The signature of a post: the token, the time, a word used once and what is encrypted, sorted and hashed together
+// signature computes the SHA-1 signature over sorted token, timestamp, nonce, and ciphertext.
 func (s *seal) signature(timestamp, nonce, encrypted string) string {
 	parts := []string{s.token, timestamp, nonce, encrypted}
 	sort.Strings(parts)
@@ -43,31 +42,31 @@ func (s *seal) signature(timestamp, nonce, encrypted string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// Checks the signature of a post and decrypts it
+// open verifies the request signature and decrypts and validates the WeCom payload.
 func (s *seal) open(signature, timestamp, nonce, encrypted string) ([]byte, error) {
 	if subtle.ConstantTimeCompare([]byte(s.signature(timestamp, nonce, encrypted)), []byte(signature)) != 1 {
-		return nil, errors.New("the signature is wrong")
+		return nil, errors.New("invalid signature")
 	}
 	raw, err := base64.StdEncoding.DecodeString(encrypted)
 	if err != nil {
-		return nil, errors.New("the post is not encrypted the way WeCom does")
+		return nil, errors.New("invalid base64 ciphertext")
 	}
 	plain, err := unpad(decrypt(s.key, raw))
-	// What is encrypted starts with sixteen bytes of noise and the length of the message, and ends with who it is for
+	// Plaintext format: 16-byte random prefix | 4-byte big-endian length | message | receiver corp ID.
 	if err != nil || len(plain) < 20 {
-		return nil, errors.New("the post was encrypted with another key")
+		return nil, errors.New("decryption failed or invalid payload")
 	}
 	length := int(binary.BigEndian.Uint32(plain[16:20]))
 	if length < 0 || 20+length > len(plain) {
-		return nil, errors.New("the post was encrypted with another key")
+		return nil, errors.New("decryption failed or invalid payload")
 	}
 	if receiver := string(plain[20+length:]); s.receiver != "" && receiver != s.receiver {
-		return nil, errors.New("the post is meant for another organisation")
+		return nil, errors.New("corpid mismatch")
 	}
 	return plain[20 : 20+length], nil
 }
 
-// Encrypts a message the way WeCom does, what open takes back
+// close encrypts message in WeCom's AES-CBC callback format.
 func (s *seal) close(message []byte) string {
 	noise := make([]byte, 16)
 	rand.Read(noise)
@@ -82,7 +81,7 @@ func (s *seal) close(message []byte) string {
 	return base64.StdEncoding.EncodeToString(sealed)
 }
 
-// Decrypts bytes with a key of WeCom's, whose first half is also where the chain starts. nil for bytes that are no whole blocks
+// decrypt performs AES-256-CBC decryption using key[:16] as the IV.
 func decrypt(key, sealed []byte) []byte {
 	block, err := aes.NewCipher(key)
 	if err != nil || len(sealed) == 0 || len(sealed)%aes.BlockSize != 0 {
@@ -93,32 +92,32 @@ func decrypt(key, sealed []byte) []byte {
 	return plain
 }
 
-// Takes the padding off what was decrypted
+// unpad validates and strips PKCS#7 padding up to padBlock bytes.
 func unpad(plain []byte) ([]byte, error) {
 	if len(plain) == 0 {
-		return nil, errors.New("nothing was decrypted")
+		return nil, errors.New("empty plaintext")
 	}
 	padding := int(plain[len(plain)-1])
 	if padding < 1 || padding > padBlock || padding > len(plain) {
-		return nil, errors.New("the padding is wrong")
+		return nil, errors.New("invalid PKCS#7 padding")
 	}
 	for _, b := range plain[len(plain)-padding:] {
 		if int(b) != padding {
-			return nil, errors.New("the padding is wrong")
+			return nil, errors.New("invalid PKCS#7 padding")
 		}
 	}
 	return plain[:len(plain)-padding], nil
 }
 
-// Decrypts a file a user sent the bot, with the key its message carried
+// decryptFile decrypts an incoming WeCom media file using its base64-encoded AES-256 key.
 func decryptFile(sealed []byte, encodedKey string) ([]byte, error) {
 	key, err := base64.StdEncoding.DecodeString(encodedKey + strings.Repeat("=", (4-len(encodedKey)%4)%4))
 	if err != nil || len(key) != 32 {
-		return nil, errors.New("The key of the file is not one of WeCom's.")
+		return nil, errors.New("Invalid AES media decryption key.")
 	}
 	plain, err := unpad(decrypt(key, sealed))
 	if err != nil {
-		return nil, errors.New("The file could not be decrypted.")
+		return nil, errors.New("Failed to decrypt media file.")
 	}
 	return plain, nil
 }

@@ -11,7 +11,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// Opens the path, refusing a reparse point planted there
+// openNoFollow opens path and rejects symlinks.
 func openNoFollow(path string, flag int, perm os.FileMode) (*os.File, error) {
 	if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
 		return nil, &os.PathError{Op: "open", Path: path, Err: syscall.ELOOP}
@@ -19,7 +19,7 @@ func openNoFollow(path string, flag int, perm os.FileMode) (*os.File, error) {
 	return os.OpenFile(path, flag, perm)
 }
 
-// Owner of the open file as its SID, and whether it is this user or the owner this process gives new files
+// owner returns the file owner's SID and reports whether it matches the current user or default creator owner.
 func owner(f *os.File) (string, bool, error) {
 	sd, err := windows.GetSecurityInfo(windows.Handle(f.Fd()), windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
 	if err != nil {
@@ -44,7 +44,7 @@ func owner(f *os.File) (string, bool, error) {
 	return sid.String(), sid.Equals(fallback), nil
 }
 
-// Owner CreateFile gives the files this process makes
+// defaultOwner returns the default owner SID assigned to files created by this process.
 func defaultOwner(token windows.Token) (*windows.SID, error) {
 	n := uint32(64)
 	for {
@@ -63,7 +63,7 @@ func terminate(p *os.Process) error {
 	return p.Kill()
 }
 
-// Whether a process of the pid is running
+// exists reports whether a process with pid is running.
 func exists(pid int) bool {
 	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
 	if err != nil {
@@ -74,7 +74,7 @@ func exists(pid int) bool {
 	return windows.GetExitCodeProcess(h, &code) == nil && code == 259
 }
 
-// Ends the process: Windows has no terminate a process can catch, so both are a kill
+// signal terminates pid via os.Process.Kill (Windows has no catchable SIGTERM).
 func signal(pid int, _ bool) error {
 	p, err := os.FindProcess(pid)
 	if err != nil {
@@ -83,7 +83,7 @@ func signal(pid int, _ bool) error {
 	return p.Kill()
 }
 
-// Whether a signal failed for the process being gone
+// gone reports whether err indicates the target process no longer exists.
 func gone(err error) bool {
 	return errors.Is(err, os.ErrProcessDone) || errors.Is(err, windows.ERROR_INVALID_PARAMETER)
 }

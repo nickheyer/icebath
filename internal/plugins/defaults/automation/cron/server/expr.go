@@ -7,16 +7,13 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/crontab"
 )
 
-// A cron expression as a job's schedule holds it: five fields, minute hour day month weekday, six with the seconds after them, or seven
-// with a year after those. Names of months and days, ranges that wrap, steps, ? for a day field left open, L, 5L or L5, fri#2, 15W, H
-// from the job's id and R drawn for each run, as alpha reads them (cron/crontab)
+// Expr is a parsed 5-, 6-, or 7-field cron expression supporting names, wrapping ranges, steps, ?, L, W, #, H, and R.
 type Expr = crontab.Expr
 
-// Id H takes its value from where no job is given yet, such as a schedule checked before its job is made
+// unmade is the placeholder hash ID used when validating a cron expression before a job exists.
 const unmade = "unmade"
 
-// The expression read for the job of the id, H's value taken from it, refused in words when a field is wrong or it has no run in the next
-// 50 years
+// ParseExpr parses a cron expression for job hash and verifies it produces a run within 50 years.
 func ParseExpr(text, hash string) (*Expr, error) {
 	e, err := crontab.Parse(text, cmp.Or(hash, unmade))
 	if err != nil {

@@ -15,18 +15,13 @@ import (
 )
 
 const (
-	// Longest reply, in characters, that reads as a fragment cut short when it ends without a sentence's end mark
+	// fragmentLimit is the maximum length of a reply treated as an incomplete fragment without terminal punctuation.
 	fragmentLimit = 24
-	// Marks a reply that is whole ends with, the end of a code span and a closing parenthesis among them
+	// sentenceEnds lists punctuation characters that terminate a complete reply.
 	sentenceEnds = ".!?。！？`)"
 )
 
-// Tells the user why a reply ended with no answer, while Explain odd endings says so (upstream _explain_abnormal_exit). A turn that ended on
-// an exit with an explanation of its own, such as its step budget running out, has the explanation as its reply: in place of an empty one,
-// after a fragment cut short, and after whatever a stream that stopped early left. The user is shown it and a run delivers it, while the
-// model reads what it wrote, or contexts.NoOutput for an empty reply. Any other reply with no answer is explained by why the model stopped it:
-// the safety filter of the provider held it back, the model ran out of room before it wrote any, left it unfinished however often it was
-// asked to go on, or wrote none. A reply that calls tools is no odd ending
+// explain notifies the user or replaces empty or truncated replies with an explanation when ExplainEndings is enabled (upstream _explain_abnormal_exit).
 func (a *Agent) explain(ctx context.Context, r *run, settings *config.Config, message *sessionsv1.Message) {
 	if len(message.GetToolCalls()) > 0 || !settings.GetBool(agentconfig.ExplainEndings) {
 		return
@@ -37,7 +32,7 @@ func (a *Agent) explain(ctx context.Context, r *run, settings *config.Config, me
 		model, exit = th.model, th.exit
 	}
 	text := strings.TrimSpace(message.GetText())
-	// The store's cause names a session that could not be saved, which ends the turn with its failure before any reply is kept
+	// Store persistence errors abort the turn before a reply is committed.
 	if why := agentfailure.Explain(exit, fault.CauseUnknown, model); why != "" && (text == "" || exit == agentfailure.ExitPartial ||
 		fragmentary(text, exit)) {
 		if message.GetSent() == "" {
@@ -55,7 +50,7 @@ func (a *Agent) explain(ctx context.Context, r *run, settings *config.Config, me
 		}
 		message.Text = why
 		if th != nil {
-			// Text the explanation alone gives the reply passes the transform_llm_output hooks as any reply does
+			// Pass fallback explanation text through transform_llm_output hooks.
 			th.final = why
 			a.transform(ctx, settings, message)
 		}
@@ -70,7 +65,7 @@ func (a *Agent) explain(ctx context.Context, r *run, settings *config.Config, me
 	case "content_filter":
 		why = name + " did not answer because the provider's safety filter blocked it. Rephrase your message, or pick another model with /model."
 	case "length", "max_tokens":
-		why = name + " ran out of room for its answer before it wrote any. Send /retry, or pick another model with /model."
+		why = name + " ran out of output space before writing an answer. Send /retry, or pick another model with /model."
 	case "incomplete":
 		why = name + " left the reply unfinished after repeated requests to continue. Send /retry, or pick another model with /model."
 	default:
@@ -79,8 +74,7 @@ func (a *Agent) explain(ctx context.Context, r *run, settings *config.Config, me
 	a.tell(r, why)
 }
 
-// Whether a reply is a short fragment the turn ended on rather than an answer: a few characters with no sentence's end mark, on an exit
-// other than one that shows what was recovered from before
+// fragmentary reports whether text is a short fragment lacking terminal punctuation on an abnormal exit.
 func fragmentary(text, exit string) bool {
 	if exit == agentfailure.ExitPrior || utf8.RuneCountInString(text) > fragmentLimit {
 		return false

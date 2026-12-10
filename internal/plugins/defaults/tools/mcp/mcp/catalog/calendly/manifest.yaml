@@ -7,7 +7,7 @@ connector_slug: calendly
 description: Scheduling links, events, and invitees from Calendly.
 source: https://developer.calendly.com/calendly-mcp-server
 
-# Official vendor-hosted remote MCP (URL-only — icebath never spawns a local
+# Official vendor-hosted remote MCP (URL-only: icebath never spawns a local
 # process for this entry). Native OAuth 2.1 + Dynamic Client Registration
 # (verified live: RFC 9728 protected-resource metadata -> AS metadata with
 # registration_endpoint); icebath's MCP client + mcp_oauth_manager handle
@@ -20,8 +20,8 @@ transport:
 auth:
   type: oauth
 
-# Excluded: vendor skill-discovery pair (instruction-loading indirection —
-# icebath skills/tool_search cover this).
+# Excluded: vendor skill-discovery pair (instruction-loading indirection:
+# icebath skills and tool_search cover this).
 tools:
   default_excluded:
     - list_calendly_skills

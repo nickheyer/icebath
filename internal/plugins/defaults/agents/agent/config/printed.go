@@ -2,28 +2,27 @@ package config
 
 import "github.com/nickheyer/icebath/v2/internal/config"
 
-// How a session run from the command line prints in the terminal: the markup of each reply, and the layout of the
-// transcript a run that is not quiet prints. Kept once for every profile, so the section sits at the top beside the agent's
+// Global CLI session output formatting keys.
 const (
 	PrintedKey = "agent_command_line"
 	Markup     = PrintedKey + ".markup"
 	Layout     = PrintedKey + ".layout"
 )
 
-// Values of Markup: the marks of markdown taken out, drawn as the app draws them, or kept as the model wrote them
+// Markup values for CLI reply rendering.
 const (
 	MarkupStrip  = "strip"
 	MarkupRender = "render"
 	MarkupRaw    = "raw"
 )
 
-// Values of Layout: bars and a mark before each tool line, or each reply between two rules with its title
+// Layout values for CLI transcripts.
 const (
 	LayoutModern  = "modern"
 	LayoutClassic = "classic"
 )
 
-// Section of how a session run from the command line prints, the same for every profile
+// printed returns the global CLI session formatting section.
 func printed() config.Section {
 	return config.Section{
 		Key:    PrintedKey,

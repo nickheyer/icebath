@@ -29,30 +29,30 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Windows OpenSSH has no Unix socket ControlMaster, so connections are not multiplexed there
+// Windows OpenSSH does not support Unix socket ControlMaster, so multiplexing is disabled.
 var multiplex = runtime.GOOS != "windows"
 
-// Folder of the temporary folder the sockets of the ControlMaster connections are kept in, which every icebath of the computer shares
+// SocketDir returns the shared temporary directory for SSH ControlMaster sockets.
 func SocketDir() string {
 	return filepath.Join(os.TempDir(), "icebath-ssh")
 }
 
-// Commands run on a remote machine, one ssh process per call over a ControlMaster connection
+// environment executes remote commands over a shared SSH ControlMaster connection.
 type environment struct {
 	*terminal.Shell
 	runner *runner
 }
 
-// OpenSSH's argv that runs the rest on the remote machine
+// ExecPrefix returns the base ssh arguments for running a remote command.
 func (e *environment) ExecPrefix(string, bool) ([]string, error) { return e.runner.command(nil), nil }
 
-// Environment of the profile the ssh of ExecPrefix runs in, whose agent it signs in with
+// ExecEnv returns a copy of the profile environment used by ExecPrefix.
 func (e *environment) ExecEnv() map[string]string { return maps.Clone(e.runner.env) }
 
-// OpenSSH joins the argv words for the remote login shell
+// ShellJoined reports that OpenSSH concatenates argv arguments for the remote shell.
 func (e *environment) ShellJoined() bool { return true }
 
-// Pushes changed host files into the remote icebath folder now
+// SyncFiles immediately syncs modified host files to the remote .icebath directory.
 func (e *environment) SyncFiles() {
 	if e.runner.sync != nil {
 		e.runner.sync.Sync(true)
@@ -65,16 +65,16 @@ type runner struct {
 	skills *skills.Registry
 	shell  *terminal.Shell
 	target
-	// The ssh client and the profile's environment it runs in
+	// SSH client binary and profile environment.
 	client
-	// ControlMaster socket of the connection with no SendEnv names
+	// Base ControlMaster socket path without SendEnv overrides.
 	socket string
-	// Remote home and its icebath folder the sandbox copies live in
+	// Detected remote home directory and active file syncer.
 	home string
 	sync *terminal.FileSync
 }
 
-// Connects, finds the remote home, puts the profile's files there and takes the session's snapshot
+// create connects to the SSH host, prepares the remote .icebath directory, syncs profile files, and initializes the shell.
 func create(ctx context.Context, spec *terminal.Spec, skillset *skills.Registry) (terminal.Environment, error) {
 	cfg := spec.Config
 	t, err := targetOf(cfg)
@@ -82,7 +82,7 @@ func create(ctx context.Context, spec *terminal.Spec, skillset *skills.Registry)
 		return nil, err
 	}
 	if t.host == "" || t.user == "" {
-		return nil, errors.New("The SSH host and user are not set. Enter them on the SSH page of /sandbox, or choose another place to run commands there.")
+		return nil, errors.New("SSH host and user are not configured. Set them on the SSH page in /sandbox, or choose another terminal there.")
 	}
 	c, err := clientOf(spec.Terminal.ChildEnv(cfg, nil))
 	if err != nil {
@@ -92,7 +92,7 @@ func create(ctx context.Context, spec *terminal.Spec, skillset *skills.Registry)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	// One connection per way of signing in, so a profile with another key or agent never rides on one that signed in as another did
+	// Key the ControlMaster socket by credentials and agent so distinct identities do not share a connection.
 	key := fmt.Sprintf("%s:%d:%s:%s", t.login(), t.port, t.key, c.env["SSH_AUTH_SOCK"])
 	if spec.Probe {
 		key += ":probe:" + rand.Text()
@@ -130,10 +130,10 @@ func create(ctx context.Context, spec *terminal.Spec, skillset *skills.Registry)
 	return env, nil
 }
 
-// Remote folder the sandbox copies of the profile's files live in
+// base returns the remote .icebath directory path.
 func (r *runner) base() string { return r.home + "/.icebath" }
 
-// Socket of the ControlMaster for the SendEnv names, one per name set beside the plain one
+// socketFor returns the ControlMaster socket path for the given SendEnv variable names.
 func (r *runner) socketFor(names []string) string {
 	if len(names) == 0 {
 		return r.socket
@@ -143,7 +143,7 @@ func (r *runner) socketFor(names []string) string {
 	return filepath.Join(filepath.Dir(r.socket), stem[:8]+hex.EncodeToString(sum[:])[:8]+".sock")
 }
 
-// The plain socket and every SendEnv sibling sharing its eight character prefix
+// sockets returns the base ControlMaster socket and any SendEnv sibling sockets.
 func (r *runner) sockets() []string {
 	out := []string{r.socket}
 	stem := strings.TrimSuffix(filepath.Base(r.socket), ".sock")
@@ -157,7 +157,7 @@ func (r *runner) sockets() []string {
 	return out
 }
 
-// ssh argv with multiplexing, batch mode, the SendEnv names and the target
+// command builds the ssh argv with multiplexing, batch mode, SendEnv options, and target.
 func (r *runner) command(sendEnv []string) []string {
 	names := slices.Sorted(slices.Values(sendEnv))
 	argv := []string{r.ssh}
@@ -165,7 +165,7 @@ func (r *runner) command(sendEnv []string) []string {
 		argv = append(argv, "-o", "ControlPath="+r.socketFor(names), "-o", "ControlMaster=auto", "-o", "ControlPersist=300")
 	}
 	argv = append(argv, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=10")
-	// ssh reaches the host over IPv4 alone where icebath prefers it, as every connection of icebath does
+	// Force IPv4 when icebath is configured to prefer IPv4.
 	if httpx.IPv4() {
 		argv = append(argv, "-o", "AddressFamily=inet")
 	}
@@ -181,17 +181,17 @@ func (r *runner) command(sendEnv []string) []string {
 	return append(argv, r.login())
 }
 
-// Runs one remote shell command over the shared connection, capturing its output
+// capture executes a remote shell command over the shared connection and returns its output.
 func (r *runner) capture(ctx context.Context, remote string, timeout time.Duration) (*terminal.Captured, error) {
 	return terminal.Capture(ctx, append(r.command(nil), remote), timeout, proc.Environ(r.env))
 }
 
-// Connection error of a failed step of the file sync, naming what to check
+// syncError wraps a file sync failure as a ConnectionError with troubleshooting guidance.
 func syncError(reason, subject, what string) error {
 	return terminal.NewConnectionError(reason, fmt.Sprintf("%s failed. Verify %s is healthy, then retry.", subject, cmp.Or(what, "the SSH connection")))
 }
 
-// Runs a remote command, its failure a sync error
+// checked runs a remote command and returns a syncError if it fails or exits non-zero.
 func (r *runner) checked(remote string, timeout time.Duration, reason, subject string) error {
 	result, err := r.capture(context.Background(), remote, timeout)
 	if err != nil {
@@ -203,7 +203,7 @@ func (r *runner) checked(remote string, timeout time.Duration, reason, subject s
 	return nil
 }
 
-// Opens the shared connection, failing with what to check
+// connect verifies SSH connectivity and returns an actionable ConnectionError on failure.
 func (r *runner) connect(ctx context.Context) error {
 	hint := fmt.Sprintf("Check that %s is up, sshd is running on port %s, and %s can sign in with the configured key, then retry. The "+
 		"connection is re-established automatically.", r.shownHost, r.shownPort, r.shownUser)
@@ -221,7 +221,7 @@ func (r *runner) connect(ctx context.Context) error {
 	return nil
 }
 
-// Remote home from $HOME and whether it was found, the usual place for the user when the probe fails
+// detectHome queries remote $HOME, falling back to the standard user home path if detection fails.
 func (r *runner) detectHome(ctx context.Context) (string, bool) {
 	if result, err := r.capture(ctx, "echo $HOME", 10*time.Second); err == nil && result.Code == 0 && strings.TrimSpace(result.Stdout) != "" {
 		home := strings.TrimSpace(result.Stdout)
@@ -234,19 +234,19 @@ func (r *runner) detectHome(ctx context.Context) (string, bool) {
 	return "/home/" + r.user, false
 }
 
-// Variables handed each command and the names unset for it: those the profile passes through and those its skills need
+// forward returns environment variables to pass via SendEnv and variable names to unset.
 func (r *runner) forward() (map[string]string, []string) {
 	_, extra := r.spec.Skills(r.skills)
 	return r.spec.Terminal.Forward(r.spec.Config, extra)
 }
 
-// Names of the variables handed each command, kept out of the snapshot
+// forwarded returns forwarded and unset variable names to exclude from the shell snapshot.
 func (r *runner) forwarded() []string {
 	values, unset := r.forward()
 	return append(slices.Collect(maps.Keys(values)), unset...)
 }
 
-// Pushes changed host files before each command, at most every few seconds
+// Prepare syncs modified host files before running a command.
 func (r *runner) Prepare(context.Context) error {
 	if r.sync != nil {
 		r.sync.Sync(false)
@@ -254,8 +254,7 @@ func (r *runner) Prepare(context.Context) error {
 	return nil
 }
 
-// Runs bash on the remote machine, the variables handed by SendEnv from the client's environment, the profile's own, and the scoped
-// ones unset first. The ssh client gets a session of its own so it dies with icebath
+// Run executes bash on the remote host with SendEnv forwarding and returns the tracked process.
 func (r *runner) Run(_ context.Context, script string, login bool, _ time.Duration, stdin *string) (terminal.Proc, error) {
 	values, unset := r.forward()
 	shell := []string{"bash", "-c"}
@@ -276,7 +275,7 @@ func (r *runner) Run(_ context.Context, script string, login bool, _ time.Durati
 	return p, nil
 }
 
-// Copies the remote changes back, then closes every ControlMaster of the target
+// Cleanup syncs remote file changes back to the host and closes all ControlMaster sockets.
 func (r *runner) Cleanup(bool) error {
 	if r.sync != nil {
 		log.Info().Msg("SSH: syncing files from sandbox...")

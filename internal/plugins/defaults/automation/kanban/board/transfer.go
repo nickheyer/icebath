@@ -27,16 +27,16 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Format an export of a board is written in, and the newest version of it this icebath reads
+// Board export archive format identifier and supported version.
 const (
 	archiveFormat  = "icebath-kanban-board"
 	archiveVersion = 1
 )
 
-// Tables an export counts the rows of
+// Database tables included in export manifest row counts.
 var counted = []string{"tasks", "task_links", "task_comments", "task_events", "task_runs", "task_attachments"}
 
-// What manifest.json of an export says of it
+// manifest describes the metadata stored in manifest.json inside a board archive.
 type manifest struct {
 	Format   string          `json:"format"`
 	Version  int             `json:"format_version"`
@@ -48,15 +48,14 @@ type manifest struct {
 	Counts   map[string]int  `json:"counts"`
 }
 
-// What an export made
+// Exported summarizes the archive written by Export.
 type Exported struct {
 	Board, Archive string
 	Size           int64
 	Counts         map[string]int
 }
 
-// Writes the board as a .tar.gz of one folder: its file scrubbed of what belongs to this computer, its board.json, its attachments and
-// its logs when asked
+// Export writes a scrubbed board snapshot (and optional attachments and logs) to a .tar.gz archive.
 func (b *Boards) Export(ctx context.Context, slug, path string, attachments, logs bool) (Exported, error) {
 	slug, err := b.pick(slug)
 	if err != nil {
@@ -83,7 +82,7 @@ func (b *Boards) Export(ctx context.Context, slug, path string, attachments, log
 	if err := os.MkdirAll(staged, 0o700); err != nil {
 		return Exported{}, err
 	}
-	// A copy SQLite writes from one read of the board, so the export is of one moment of it while workers go on writing
+	// Create a consistent SQLite snapshot via VACUUM INTO while workers continue writing.
 	snapshot := filepath.Join(staged, "kanban.db")
 	err = s.read(ctx, func(q sqlitex.Querier) error {
 		_, err := q.ExecContext(ctx, `VACUUM INTO ?`, snapshot)
@@ -96,7 +95,7 @@ func (b *Boards) Export(ctx context.Context, slug, path string, attachments, log
 	if err != nil {
 		return Exported{}, err
 	}
-	// The repository of its worktrees and the project it is bound to are of this computer
+	// Clear machine-specific repository, project, and archive flags.
 	board.Workdir, board.Project, board.Archived = "", "", false
 	if err := writeJSON(filepath.Join(staged, "board.json"), board); err != nil {
 		return Exported{}, err
@@ -125,12 +124,11 @@ func (b *Boards) Export(ctx context.Context, slug, path string, attachments, log
 	if err != nil {
 		return Exported{}, err
 	}
-	log.Info().Str("board", slug).Str("archive", archive).Int64("bytes", info.Size()).Msg("Exported a board")
+	log.Info().Str("board", slug).Str("archive", archive).Int64("bytes", info.Size()).Msg("Exported board archive")
 	return Exported{Board: slug, Archive: archive, Size: info.Size(), Counts: counts}, nil
 }
 
-// Where an export goes: the path given as a whole path ending .tar.gz, <slug>.tar.gz in it when it names a folder; else
-// exports/<slug>-<time>.tar.gz in the folder of the boards
+// archivePath resolves the destination .tar.gz file path for an export.
 func archivePath(home, slug, text string) (string, error) {
 	text = strings.TrimSpace(text)
 	if text == "" {
@@ -139,14 +137,14 @@ func archivePath(home, slug, text string) (string, error) {
 	path := filepath.Clean(fsx.ExpandHome(text))
 	switch {
 	case !filepath.IsAbs(path):
-		return "", fmt.Errorf("The archive needs an absolute path such as ~/%s.tar.gz, and %s is not absolute.", slug, text)
+		return "", fmt.Errorf("Export path must be an absolute path such as ~/%s.tar.gz, got %s.", slug, text)
 	case fsx.IsDir(path):
 		return filepath.Join(path, slug+".tar.gz"), nil
 	}
 	return strings.TrimSuffix(strings.TrimSuffix(path, ".tar.gz"), ".tgz") + ".tar.gz", nil
 }
 
-// Writes the value as 2-space JSON with a final newline
+// writeJSON writes value as indented JSON with a trailing newline.
 func writeJSON(path string, value any) error {
 	data, err := json.MarshalIndent(value, "", "  ")
 	if err != nil {
@@ -155,8 +153,7 @@ func writeJSON(path string, value any) error {
 	return fsx.Write(path, append(data, '\n'), 0o600)
 }
 
-// Takes out of the copy of a board at the path what belongs to this computer and counts its rows, leaving the copy one file. What is
-// taken out is overwritten as it goes and the file is written again whole after, so none of it is left in the pages of the copy
+// scrubCopy strips machine-local state from a snapshot database, vacuums it, and returns table counts.
 func scrubCopy(ctx context.Context, path string) (map[string]int, error) {
 	uri, err := sqlitex.URI(path, "_pragma=secure_delete(1)")
 	if err != nil {
@@ -188,10 +185,7 @@ func scrubCopy(ctx context.Context, path string) (map[string]int, error) {
 	return tableCounts(ctx, db)
 }
 
-// Takes out of a board what belongs to the computer it is on: the follows of its chats and sessions, claims, worker sessions, failure
-// counts, the folders and branches its tasks work in and the projects they are linked to, as the tasks keep them and as the events of
-// their making, their starts and their cleanups name them. Running tasks go back to the column they were claimed from and their runs end
-// reclaimed
+// scrubLocal removes subscriptions, active claims/sessions, local paths, and project bindings from an exported database.
 func scrubLocal(ctx context.Context, q sqlitex.Querier, now time.Time) error {
 	for _, step := range []struct {
 		statement string
@@ -220,7 +214,7 @@ func scrubLocal(ctx context.Context, q sqlitex.Querier, now time.Time) error {
 	return nil
 }
 
-// Rows of each table an export counts, by the table
+// tableCounts returns row counts for all exported tables.
 func tableCounts(ctx context.Context, q sqlitex.Querier) (map[string]int, error) {
 	counts := map[string]int{}
 	for _, table := range counted {
@@ -233,7 +227,7 @@ func tableCounts(ctx context.Context, q sqlitex.Querier) (map[string]int, error)
 	return counts, nil
 }
 
-// Copies the regular files below a folder into another, made as needed, links and anything else left out. How many
+// copyFolder copies all regular files recursively from from to to, returning the count copied.
 func copyFolder(from, to string) (int, error) {
 	copied := 0
 	err := filepath.WalkDir(from, func(at string, entry fs.DirEntry, err error) error {
@@ -263,7 +257,7 @@ func copyFolder(from, to string) (int, error) {
 	return copied, err
 }
 
-// Writes the folder of the slug in staging as a .tar.gz at the archive, whole or not at all
+// packBoard atomically archives staging/slug as a gzipped tarball at archive.
 func packBoard(staging, slug, archive string) error {
 	if err := os.MkdirAll(filepath.Dir(archive), 0o700); err != nil {
 		return err
@@ -329,12 +323,12 @@ func packBoard(staging, slug, archive string) error {
 	return os.Rename(out.Name(), archive)
 }
 
-// Version of this icebath as a user reads it
+// buildVersion returns the display version of the running icebath binary.
 func buildVersion() string {
 	return install.Running().Shown()
 }
 
-// What an import made
+// Imported summarizes the board restored by Import.
 type Imported struct {
 	Board, Asked, Name, Folder string
 	Renamed                    bool
@@ -345,18 +339,17 @@ type Imported struct {
 	Used                       bool
 }
 
-// Makes a board of an archive an export wrote, under the slug given, otherwise the one it was exported as, numbered when a board has it;
-// the board in use too when asked
+// Import validates and unpacks a board export archive, assigns a free slug, and relocates tasks for this machine.
 func (b *Boards) Import(ctx context.Context, path, slug string, use bool) (Imported, error) {
 	archive := filepath.Clean(fsx.ExpandHome(strings.TrimSpace(path)))
 	switch {
 	case !filepath.IsAbs(archive):
-		return Imported{}, fmt.Errorf("The archive needs an absolute path such as ~/board.tar.gz, and %s is not absolute.",
+		return Imported{}, fmt.Errorf("Archive path must be an absolute path such as ~/board.tar.gz, got %s.",
 			strings.TrimSpace(path))
 	case !fsx.IsFile(archive):
-		return Imported{}, fmt.Errorf("There is no archive at %s.", archive)
+		return Imported{}, fmt.Errorf("Archive file not found at %s.", archive)
 	}
-	// Unpacked beside the boards, so its parts move into place by a rename
+	// Stage extraction on the same filesystem so directory moves use atomic rename.
 	if err := os.MkdirAll(b.root(), 0o700); err != nil {
 		return Imported{}, err
 	}
@@ -383,7 +376,7 @@ func (b *Boards) Import(ctx context.Context, path, slug string, use bool) (Impor
 		if asked != "" {
 			return Imported{}, err
 		}
-		return Imported{}, fmt.Errorf("icebath can't determine the board's slug from the archive. Import it again with a slug: "+
+		return Imported{}, fmt.Errorf("Cannot determine board slug from archive. Re-run with a slug: "+
 			"/kanban boards import %s --as <slug>.", archive)
 	}
 	var exported Board
@@ -397,7 +390,7 @@ func (b *Boards) Import(ctx context.Context, path, slug string, use bool) (Impor
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	// The folder is made only where none is, so an import of another icebath that took the slug meanwhile moves this one to the next
+	// Claim the target directory atomically to avoid races with concurrent imports.
 	var target, folder string
 	for {
 		target = b.freeSlug(requested)
@@ -455,13 +448,13 @@ func (b *Boards) Import(ctx context.Context, path, slug string, use bool) (Impor
 		}
 	}
 	imported = true
-	log.Info().Str("board", target).Str("archive", archive).Int("parked", parked).Int("restored", restored).Msg("Imported a board")
+	log.Info().Str("board", target).Str("archive", archive).Int("parked", parked).Int("restored", restored).Msg("Imported board archive")
 	source := map[string]string{"board": held.Board, "exported_at": strconv.FormatInt(held.Exported, 10), "icebath_version": held.Icebath}
 	return Imported{Board: target, Asked: requested, Name: board.Name, Folder: folder, Renamed: target != requested, Source: source,
 		Counts: counts, Restored: restored, Parked: parked, Warnings: warnings, Used: use}, nil
 }
 
-// Unpacks a .tar.gz into the folder: folders and regular files that stay inside it and nothing else. The one folder at its top
+// unpackBoard extracts a single top-level directory of safe regular files and directories from archive.
 func unpackBoard(archive, into string) (string, error) {
 	f, err := os.Open(archive)
 	if err != nil {
@@ -470,7 +463,7 @@ func unpackBoard(archive, into string) (string, error) {
 	defer f.Close()
 	zr, err := gzip.NewReader(f)
 	if err != nil {
-		return "", fmt.Errorf("%s is not a board archive (a .tar.gz file): %s", archive, strs.Sentence(err.Error()))
+		return "", fmt.Errorf("%s is not a valid .tar.gz board archive: %s", archive, strs.Sentence(err.Error()))
 	}
 	defer zr.Close()
 	tr := tar.NewReader(zr)
@@ -481,14 +474,14 @@ func unpackBoard(archive, into string) (string, error) {
 			break
 		}
 		if err != nil {
-			return "", fmt.Errorf("The board archive can't be read: %s", strs.Sentence(err.Error()))
+			return "", fmt.Errorf("Failed to read board archive: %s", strs.Sentence(err.Error()))
 		}
 		name := path.Clean(strings.ReplaceAll(header.Name, `\`, "/"))
 		if name == "." || header.Typeflag == tar.TypeXGlobalHeader {
 			continue
 		}
 		if !filepath.IsLocal(filepath.FromSlash(name)) {
-			return "", fmt.Errorf("The archive contains %s, which points outside the archive, so nothing was imported.", header.Name)
+			return "", fmt.Errorf("Archive entry %s escapes the archive root; import aborted.", header.Name)
 		}
 		top, _, _ := strings.Cut(name, "/")
 		tops[top] = true
@@ -514,7 +507,7 @@ func unpackBoard(archive, into string) (string, error) {
 				return "", err
 			}
 		default:
-			return "", fmt.Errorf("The archive contains %s, which is not a file or a folder, so nothing was imported.", header.Name)
+			return "", fmt.Errorf("Archive entry %s is not a regular file or directory; import aborted.", header.Name)
 		}
 	}
 	var top string
@@ -522,43 +515,43 @@ func unpackBoard(archive, into string) (string, error) {
 		top = name
 	}
 	if len(tops) != 1 || !fsx.IsDir(filepath.Join(into, top)) {
-		return "", errors.New("A board archive holds exactly one folder at its top, so nothing was imported.")
+		return "", errors.New("Board archive must contain a single top-level directory; import aborted.")
 	}
 	return top, nil
 }
 
-// Manifest of an unpacked export, refused unless it is of a board in a version of the format this icebath reads
+// readManifest reads and validates manifest.json from an unpacked board export.
 func readManifest(folder string) (manifest, error) {
 	data, err := os.ReadFile(filepath.Join(folder, "manifest.json"))
 	if errors.Is(err, fs.ErrNotExist) {
-		return manifest{}, errors.New("The archive is not an icebath board export: it has no manifest.json.")
+		return manifest{}, errors.New("Archive is not an icebath board export (missing manifest.json).")
 	}
 	if err != nil {
 		return manifest{}, err
 	}
 	var held manifest
 	if err := json.Unmarshal([]byte(unmarked(data)), &held); err != nil {
-		return manifest{}, fmt.Errorf("The archive's manifest can't be read: %s", strs.Sentence(err.Error()))
+		return manifest{}, fmt.Errorf("Failed to parse archive manifest: %s", strs.Sentence(err.Error()))
 	}
 	switch {
 	case held.Format != archiveFormat:
-		return manifest{}, fmt.Errorf("The archive is not an icebath board export: its format is %s.", strconv.Quote(held.Format))
+		return manifest{}, fmt.Errorf("Archive format %s is not an icebath board export.", strconv.Quote(held.Format))
 	case held.Version < 1:
-		return manifest{}, errors.New("The archive's manifest has no board format version.")
+		return manifest{}, errors.New("Archive manifest is missing format_version.")
 	case held.Version > archiveVersion:
-		return manifest{}, fmt.Errorf("The archive uses board format version %d, and this icebath reads up to version %d. Update "+
-			"icebath, then import it again.", held.Version, archiveVersion)
+		return manifest{}, fmt.Errorf("Archive uses board format version %d, but this version of icebath supports up to %d. "+
+			"Upgrade icebath and retry.", held.Version, archiveVersion)
 	}
 	return held, nil
 }
 
-// Refuses the file of a board an archive holds unless it is whole, a board's, and of a layout this icebath opens
+// vetCopy validates an imported kanban.db before activation (integrity, application_id, schema, task IDs, and foreign keys).
 func vetCopy(ctx context.Context, path string) error {
 	if !fsx.IsFile(path) {
-		return errors.New("The archive has no kanban.db, so it has no board.")
+		return errors.New("Archive is missing kanban.db.")
 	}
 	if kind, _, err := sqlitex.Damaged(path); err != nil || kind != "" {
-		return errors.New("The kanban.db the archive holds is damaged, so the board was not imported.")
+		return errors.New("Imported kanban.db is corrupt; import aborted.")
 	}
 	uri, err := sqlitex.URI(path, "")
 	if err != nil {
@@ -571,18 +564,18 @@ func vetCopy(ctx context.Context, path string) error {
 	defer db.Close()
 	var id int64
 	if err := db.QueryRowContext(ctx, "PRAGMA application_id").Scan(&id); err != nil {
-		return fmt.Errorf("The kanban.db the archive holds can't be read: %s", strs.Sentence(said(err)))
+		return fmt.Errorf("Cannot read imported kanban.db: %s", strs.Sentence(said(err)))
 	}
 	if id != 0 && id != application {
-		return errors.New("The kanban.db in the archive is not an icebath board, so it was not imported.")
+		return errors.New("Imported kanban.db is not an icebath board.")
 	}
 	messages, ok, err := integrity(ctx, db)
 	if err != nil || !ok {
-		what := "it can't be checked"
+		what := "integrity check failed"
 		if err == nil && len(messages) > 0 {
 			what = strs.Line(messages[0])
 		}
-		return fmt.Errorf("The kanban.db the archive holds is damaged (%s), so the board was not imported.", what)
+		return fmt.Errorf("Imported kanban.db is corrupt (%s); import aborted.", what)
 	}
 	want, err := sqlitex.Declare(ctx, schema)
 	if err != nil {
@@ -590,7 +583,7 @@ func vetCopy(ctx context.Context, path string) error {
 	}
 	if _, err := sqlitex.Inspect(ctx, db, want); err != nil {
 		if mismatch, other := errors.AsType[*sqlitex.Mismatch](err); other {
-			return fmt.Errorf("The board in the archive was created by another icebath version, so it was not imported. %s",
+			return fmt.Errorf("Imported board was created by an incompatible icebath version: %s",
 				mismatch.Error())
 		}
 		return err
@@ -598,15 +591,14 @@ func vetCopy(ctx context.Context, path string) error {
 	if !holds(ctx, db, "tasks") {
 		return nil
 	}
-	// Folders and files of the board are named by the ids of its tasks, so an id that is no plain name could reach outside the board
+	// Validate task ID format because IDs are used in workspace, attachment, and log paths.
 	ids, err := rowsOf(ctx, db, scanID, `SELECT id FROM tasks`)
 	if err != nil {
 		return err
 	}
 	for _, id := range ids {
 		if !taskName.MatchString(id) {
-			return fmt.Errorf("The board in the archive has a task named %s, which is not a task id, so it was not imported.",
-				strconv.Quote(id))
+			return fmt.Errorf("Imported board contains invalid task ID %s.", strconv.Quote(id))
 		}
 	}
 	var orphans int
@@ -614,23 +606,21 @@ func vetCopy(ctx context.Context, path string) error {
 		return err
 	}
 	if orphans > 0 {
-		return fmt.Errorf("The board in the archive has %s for tasks that are not on it, so it was not imported.",
-			strs.Count(orphans, "row"))
+		return fmt.Errorf("Imported board has %s with broken foreign-key references.", strs.Count(orphans, "row"))
 	}
 	return nil
 }
 
-// What the id of a task is: t_ and lower case hex digits, a plain name the folders and files of the task are named by
+// Pattern matching valid task IDs safe for use as filenames.
 var taskName = regexp.MustCompile(`^t_[0-9a-f]+$`)
 
-// Whether the database the querier reaches has the table
+// holds reports whether table exists in the database.
 func holds(ctx context.Context, q sqlitex.Querier, table string) bool {
 	var n int
 	return q.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, table).Scan(&n) == nil && n > 0
 }
 
-// freeSlug gives the slug when no board has it, otherwise the first of slug-2, slug-3 and on that none has. A slug is the board's folder
-// name and is at most 64 characters, so its stem is cut to 58 to leave room for the number. It is called holding the boards' lock.
+// freeSlug returns slug if unused, or appends -2, -3, ... within the 64-char limit; caller must hold b.mu.
 func (b *Boards) freeSlug(slug string) string {
 	if _, ok := b.meta(slug); !ok && !fsx.Lexists(b.Folder(slug)) {
 		return slug
@@ -647,9 +637,7 @@ func (b *Boards) freeSlug(slug string) string {
 	}
 }
 
-// Anchors the rows of an imported board to this computer: what belonged to the computer it came from taken out, attachments pointed at
-// their files here or dropped where the archive held none, tasks that worked in a folder of that computer parked in triage, every task
-// given an imported event. The attachments kept, the tasks parked and what a user is told of it
+// relocate strips leftover local state, updates attachment paths, parks machine-local workspace tasks in triage, and logs import events.
 func (s *Store) relocate(ctx context.Context, slug string) (int, int, []string, error) {
 	var restored, parked int
 	var warnings []string
@@ -680,7 +668,7 @@ func (s *Store) relocate(ctx context.Context, slug string) (int, int, []string, 
 		if dropped > 0 {
 			warnings = append(warnings, fmt.Sprintf("%d attachment record(s) dropped because the files were not in the archive", dropped))
 		}
-		// Tasks a pass would take up, review among them, and those that move on to ready by themselves
+		// Park runnable dir/worktree tasks in triage until reassigned a local path.
 		moved, err := rowsOf(ctx, t, scanID, `SELECT id FROM tasks WHERE workspace_kind IN (?, ?) AND status IN (?, ?, ?, ?, ?)`,
 			Dir, Worktree, Ready, Running, Review, Todo, Scheduled)
 		if err != nil {
@@ -702,8 +690,8 @@ func (s *Store) relocate(ctx context.Context, slug string) (int, int, []string, 
 				return err
 			}
 			warnings = append(warnings, fmt.Sprintf("%d task(s) moved to triage: their workspace was a directory or git worktree on the "+
-				"exporting machine and needs to be pointed somewhere on this one: /kanban workspace <id> dir:<path> or worktree:<path> points "+
-				"each, which the board's splits leave alone until then", parked))
+				"exporting machine and requires a local path via /kanban workspace <id> dir:<path> or worktree:<path> before dispatch.",
+				parked))
 		}
 		all, err := rowsOf(ctx, t, scanID, `SELECT id FROM tasks ORDER BY created_at, id`)
 		if err != nil {
@@ -719,8 +707,7 @@ func (s *Store) relocate(ctx context.Context, slug string) (int, int, []string, 
 	return restored, parked, warnings, err
 }
 
-// Whether the task waits as an import parked it: the newest of its import and the changes of its workspace is an import that parked it,
-// its workspace a folder of the computer it was exported from and pointed at none of this one since
+// Parked reports whether task id is still parked in triage from an import without a subsequent workspace update.
 func (s *Store) Parked(ctx context.Context, id string) (bool, error) {
 	parked := false
 	err := s.read(ctx, func(q sqlitex.Querier) error {
@@ -739,12 +726,12 @@ func (s *Store) Parked(ctx context.Context, id string) (bool, error) {
 	return parked, err
 }
 
-// Whether the event, the newest of the import and the workspace changes of its task, leaves the task parked by its import
+// parking reports whether the latest import/rehome event leaves a task parked.
 func parking(event Event) bool {
 	return event.Kind == EventImported && payloadFlag(event, "parked")
 }
 
-// Id of a row whose one column is a task's id
+// scanID scans a single string column.
 func scanID(row scanner) (string, error) {
 	var id string
 	err := row.Scan(&id)

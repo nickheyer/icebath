@@ -24,8 +24,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// The rules the route store learns: a cache that never reads back, one that writes the whole prefix again on every hit, a lifetime too
-// short to warm, and a learned lifetime in seconds after the prefix
+// Learned route behavior rules.
 const (
 	RuleNoCache    = "no-cache"
 	RuleWriteOnHit = "write-on-hit"
@@ -35,24 +34,21 @@ const (
 
 const (
 	routesFile = "prompt_cache_routes.json"
-	// routesKept is the most routes the store keeps, the least recently updated dropped first, and routesExpiry how long a route's facts
-	// last after their last update
+	// routesKept caps stored routes (evicting oldest updates first); routesExpiry sets route entry TTL
 	routesKept   = 500
 	routesExpiry = 7 * 24 * time.Hour
-	// minSamples is how many samples, from as many sessions, a rule needs
+	// minSamples is the minimum samples and distinct sessions required to infer a rule
 	minSamples = 2
-	// minLearnedFire is the soonest a keep-alive on a learned lifetime is worth sending
+	// minLearnedFire is the minimum keep-alive delay worth scheduling on a learned lifetime
 	minLearnedFire = time.Minute
-	// samePrefixShare is how close a hit's write is to its read when it wrote the same prefix again, and rewriteShare the most of its read
-	// a routine hit writes
+	// samePrefixShare and rewriteShare classify full prefix rewrites vs minor routine writes on cache hits
 	samePrefixShare = 0.05
 	rewriteShare    = 0.5
 	gapsKept        = 8
 	routineFresh    = 24 * time.Hour
 )
 
-// RouteEntry is what the store learned about one route, gaps in seconds since the prefix was last touched and Updated in seconds since
-// the epoch
+// RouteEntry stores observed cache hit/miss statistics and gap timings (in seconds) for one route.
 type RouteEntry struct {
 	Reads              int       `json:"reads,omitempty"`
 	Attempts           int       `json:"attempts,omitempty"`
@@ -67,27 +63,24 @@ type RouteEntry struct {
 	Updated            float64   `json:"updated"`
 }
 
-// Routes is a profile's store of how each route really caches, learned across sessions from the usage replies report, one file in each
-// profile's cache folder. The host's own store is of the profile in use, In gives another profile's
+// Routes persists and queries per-route cache behavior per profile.
 type Routes struct {
 	cfg *config.Config
-	// knower keeps the facts the requests read, whose Markers takes the store's learned marker choice
+	// knower stores learned per-route facts such as marker preferences
 	knower transport.Knower
-	// profile is the profile the store is of, empty for the profile in use
+	// profile overrides the active profile when non-empty
 	profile string
 	read    *routesRead
 }
 
-// routesRead holds the well formed entries of a store's file as last read, by its path and version, kept while the file was settled
+// routesRead caches validated RouteEntry records keyed by file path and settled version.
 type routesRead struct {
 	mu            sync.Mutex
 	path, version string
 	data          map[string]RouteEntry
 }
 
-// Observation is one reply's cache usage for the store of the session's profile, the store's own profile when Profile is empty. Gap is the
-// time since the same prefix was last touched and Known whether the clock knew such a touch, Tier the lifetime the clock held for it, and
-// Replay a request that sent the prefix again unchanged
+// Observation records a single reply's cache usage, inter-request gap, expected tier, and session metadata for route learning.
 type Observation struct {
 	Route       provider.Route
 	Explicit    bool
@@ -104,14 +97,14 @@ func newRoutes(cfg *config.Config) *Routes {
 	return &Routes{cfg: cfg, read: &routesRead{}}
 }
 
-// In returns the store of the profile, which the sessions of that profile learn into and read
+// In returns a view of Routes scoped to profile.
 func (r *Routes) In(profile string) *Routes {
 	view := *r
 	view.profile = profile
 	return &view
 }
 
-// KeyOf returns the store's key for the route: its provider, normalized address, model and whether its requests carry cache markers
+// KeyOf builds the storage key for route and marker mode.
 func KeyOf(route provider.Route, explicit bool) string {
 	key := RouteOf(route)
 	kind := "implicit"
@@ -121,8 +114,7 @@ func KeyOf(route provider.Route, explicit bool) string {
 	return strings.Join([]string{key[0], key[1], key[2], kind}, "|")
 }
 
-// Observe folds one reply into the store of its session's profile, then gives the route's model the marker choice the store holds now. A
-// first write teaches nothing, a routine hit is not written, and a store that cannot be written learns nothing
+// Observe updates the profile's route store from o and propagates any updated marker preference to knower.
 func (r *Routes) Observe(o Observation) {
 	hit := o.Read > 0
 	if !hit && !(o.Known && o.Tier > 0 && o.Gap < o.Tier) {
@@ -186,28 +178,26 @@ func (r *Routes) Observe(o Observation) {
 		return append(encoded, '\n'), nil
 	})
 	if err != nil {
-		log.Debug().Err(err).Str("path", path).Msg("The prompt cache route store was not written")
+		log.Debug().Err(err).Str("path", path).Msg("Failed to write prompt cache route store")
 		return
 	}
 	if r.knower == nil {
 		return
 	}
-	// The chat completions wire reads the choice as the model's learned Markers, before what its listing tells
+	// Propagate the learned marker preference to transport facts.
 	settings := r.cfg.In(r.profileOf(o.Profile))
 	if r.knower.Learned(settings, o.Route).Markers != preference {
 		r.knower.Learn(settings, o.Route, func(learned *provider.Facts) { learned.Markers = preference })
 	}
 }
 
-// Rule returns the learned rule in effect for the route, empty when none: RuleNoCache, RuleWriteOnHit, RuleShortLived, or RuleLifetime
-// with the lifetime to warm on in place of tier
+// Rule returns the learned caching rule for route and marker mode, or empty if none applies.
 func (r *Routes) Rule(route provider.Route, explicit bool, tier time.Duration, now time.Time) string {
 	entry, ok := fresh(r.store(), KeyOf(route, explicit), now)
 	return ruleOf(entry, ok, tier)
 }
 
-// WarmingRule returns the rule for a request's own cache, from one read of the store. An unmarked request whose markers were dropped
-// because the explicit cache never read back stays RuleNoCache until its automatic cache reads back
+// WarmingRule returns the effective warming rule for marked or unmarked requests, keeping RuleNoCache until an automatic cache proves hits.
 func (r *Routes) WarmingRule(route provider.Route, marked bool, tier time.Duration, now time.Time) string {
 	data := r.store()
 	explicit, hasExplicit := fresh(data, KeyOf(route, true), now)
@@ -222,8 +212,7 @@ func (r *Routes) WarmingRule(route provider.Route, marked bool, tier time.Durati
 	return rule
 }
 
-// MarkerPreference returns the learned marker choice for the route's model: No when its explicit cache never reads back, Yes when its
-// automatic cache dies early while the explicit one reads, Unknown otherwise
+// MarkerPreference returns No if explicit caching never hits, Yes if implicit caching expires early while explicit hits, or Unknown.
 func (r *Routes) MarkerPreference(route provider.Route, now time.Time) provider.Tri {
 	return markerPreference(r.store(), route, now)
 }
@@ -242,13 +231,13 @@ func markerPreference(data map[string]RouteEntry, route provider.Route, now time
 	return provider.Unknown
 }
 
-// Lifetime returns the shortest miss gap past the longest hit ever seen and under tier, when misses from two sessions agree
+// Lifetime returns the shortest observed miss gap between the longest hit and tier when at least two sessions confirm it.
 func Lifetime(e RouteEntry, tier time.Duration) (time.Duration, bool) {
 	life, ok := lifetime(e, tier.Seconds())
 	return time.Duration(life * float64(time.Second)), ok
 }
 
-// DisplayRule returns the one word the context line shows for a learned rule
+// DisplayRule returns the short rule label shown in the context status line.
 func DisplayRule(rule string) string {
 	if strings.HasPrefix(rule, RuleLifetime) {
 		return RuleShortLived
@@ -256,7 +245,7 @@ func DisplayRule(rule string) string {
 	return rule
 }
 
-// RuleLife returns the lifetime a RuleLifetime rule warms on, false for any other rule
+// RuleLife parses the duration from a RuleLifetime rule string.
 func RuleLife(rule string) (time.Duration, bool) {
 	text, ok := strings.CutPrefix(rule, RuleLifetime)
 	if !ok {
@@ -309,7 +298,7 @@ func ruleOf(e RouteEntry, present bool, tier time.Duration) string {
 	return ""
 }
 
-// routine reports a hit that teaches nothing new: enough reads, no rewrite, no longer gap than seen and a fresh entry
+// routine reports whether a hit adds no new timing information to an already fresh entry.
 func (e RouteEntry) routine(known bool, gap float64, read, write int64, now time.Time) bool {
 	longest := 0.0
 	if len(e.HitGaps) > 0 {
@@ -323,8 +312,7 @@ func (e RouteEntry) live(now time.Time) bool {
 	return epoch(now)-e.Updated < routesExpiry.Seconds()
 }
 
-// push appends a gap and the session it came from, keeping the last gapsKept. A full list drops the oldest sample of a session that has
-// another one, so one session that keeps missing cannot push out the only sample of the second session a rule needs
+// push appends a gap and session tag up to gapsKept, preferring to evict duplicate sessions so multi-session diversity is preserved.
 func push(gaps []float64, sessions []string, gap float64, session string) ([]float64, []string) {
 	gaps = append(slices.Clone(gaps), tenths(gap))
 	sessions = aligned(append(slices.Clone(sessions), session), len(gaps))
@@ -341,7 +329,7 @@ func push(gaps []float64, sessions []string, gap float64, session string) ([]flo
 	return gaps, sessions
 }
 
-// sessionsOf counts the sessions among the samples that keep marks, every sample when keep is nil
+// sessionsOf counts distinct sessions among samples selected by keep (or all samples if keep is nil).
 func sessionsOf(samples int, sessions []string, keep []bool) int {
 	seen := map[string]bool{}
 	for i, tag := range aligned(sessions, samples) {
@@ -352,7 +340,7 @@ func sessionsOf(samples int, sessions []string, keep []bool) int {
 	return len(seen)
 }
 
-// aligned returns one session tag for each of n samples: an untagged older sample counts as the empty tag, and extra tags drop from the front
+// aligned pads or trims session tags to match n samples.
 func aligned(sessions []string, n int) []string {
 	if len(sessions) >= n {
 		return sessions[len(sessions)-n:]
@@ -374,7 +362,7 @@ func tenths(seconds float64) float64 {
 	return math.RoundToEven(seconds*10) / 10
 }
 
-// profileOf returns the profile a store call is of: the one named, else the store's own, else the profile in use
+// profileOf resolves the target profile from the argument, store view, or active config.
 func (r *Routes) profileOf(profile string) string {
 	if profile != "" {
 		return profile
@@ -385,7 +373,7 @@ func (r *Routes) profileOf(profile string) string {
 	return r.cfg.Profile()
 }
 
-// file returns the path of the profile's store under its cache folder, read on each call, empty for no profile
+// file returns the route store JSON path for profile, or empty if unconfigured.
 func (r *Routes) file(profile string) string {
 	if r.cfg == nil {
 		return ""
@@ -396,7 +384,7 @@ func (r *Routes) file(profile string) string {
 	return filepath.Join(r.cfg.ProfileDir(profile), "cache", routesFile)
 }
 
-// store returns the well formed entries of the store, read again whenever the file changed, nil for no profile
+// store loads and caches validated route entries for the store's profile.
 func (r *Routes) store() map[string]RouteEntry {
 	path := r.file("")
 	if path == "" {
@@ -412,7 +400,7 @@ func (r *Routes) store() map[string]RouteEntry {
 	r.read.mu.Unlock()
 	raw, err := os.ReadFile(path)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		log.Debug().Err(err).Str("path", path).Msg("The prompt cache route store could not be read")
+		log.Debug().Err(err).Str("path", path).Msg("Failed to read prompt cache route store")
 		return nil
 	}
 	data := wellFormed(raw)
@@ -432,8 +420,7 @@ func fresh(data map[string]RouteEntry, key string, now time.Time) (RouteEntry, b
 	return entry, true
 }
 
-// wellFormed returns the entries of the file that every reader can trust; a bad entry, or a file that is not a JSON object, is dropped
-// and rewritten away on the next save
+// wellFormed parses valid RouteEntry records from raw JSON, discarding malformed entries.
 func wellFormed(raw []byte) map[string]RouteEntry {
 	data := map[string]RouteEntry{}
 	var entries map[string]json.RawMessage
@@ -493,7 +480,7 @@ func entryOf(raw json.RawMessage) (RouteEntry, bool) {
 	return entry, true
 }
 
-// number returns a JSON number, false for anything else, null and booleans included
+// number decodes a JSON numeric value, rejecting non-numeric types.
 func number(raw json.RawMessage) (float64, bool) {
 	raw = bytes.TrimSpace(raw)
 	if len(raw) == 0 || raw[0] != '-' && (raw[0] < '0' || raw[0] > '9') {

@@ -20,14 +20,14 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// coverageCompact runs the compaction of the session in one write
+// coverageCompact runs compactTx inside a write transaction.
 func coverageCompact(t *testing.T, st *store, id string, c compaction) error {
 	t.Helper()
 	c.session = id
 	return st.write(t.Context(), func(tx *sql.Tx) error { return st.compactTx(t.Context(), tx, c) })
 }
 
-// coverageAppend stores the messages at the end of the session, which stamps each with its id, uid, time and version
+// coverageAppend appends messages to the session.
 func coverageAppend(t *testing.T, st *store, id string, list ...*sessionsv1.Message) {
 	t.Helper()
 	if err := st.Append(t.Context(), id, list...); err != nil {
@@ -35,7 +35,7 @@ func coverageAppend(t *testing.T, st *store, id string, list ...*sessionsv1.Mess
 	}
 }
 
-// coverageModel returns the texts the model reads of the session, in its order
+// coverageModel returns model-facing texts for the session in order.
 func coverageModel(t *testing.T, st *store, id string) []string {
 	t.Helper()
 	model, err := st.Messages(t.Context(), id, sessions.Model)
@@ -49,7 +49,7 @@ func coverageModel(t *testing.T, st *store, id string) []string {
 	return out
 }
 
-// coverageWatermark returns the highest active message id of the session, the watermark a summary reads at its start
+// coverageWatermark returns the highest active message ID for the session.
 func coverageWatermark(t *testing.T, st *store, id string) int64 {
 	t.Helper()
 	db, done, err := st.read(t.Context())
@@ -65,12 +65,12 @@ func coverageWatermark(t *testing.T, st *store, id string) int64 {
 	return watermark
 }
 
-// coverageState is the state of a stored row: active for the model, and compacted, folded history the user still sees
+// coverageState tracks a row's active and compacted flags.
 type coverageState struct {
 	active, compacted bool
 }
 
-// coverageRow is a stored row with its state, its model-only flag and its uid
+// coverageRow holds a stored message row's state, model_only flag, and UID.
 type coverageRow struct {
 	id int64
 	coverageState
@@ -78,7 +78,7 @@ type coverageRow struct {
 	uid       string
 }
 
-// coverageRows returns the rows of the session, in id order, whose text is the given one, or every row for an empty text
+// coverageRows returns rows for the session filtered by text (or all rows if text is empty).
 func coverageRows(t *testing.T, st *store, id, text string) []coverageRow {
 	t.Helper()
 	db, done, err := st.read(t.Context())
@@ -106,7 +106,7 @@ func coverageRows(t *testing.T, st *store, id, text string) []coverageRow {
 	return out
 }
 
-// coverageStates returns the state of every row of the session by its id
+// coverageStates maps each row ID of the session to its coverageState.
 func coverageStates(t *testing.T, st *store, id string) map[int64]coverageState {
 	t.Helper()
 	out := map[int64]coverageState{}
@@ -116,7 +116,7 @@ func coverageStates(t *testing.T, st *store, id string) map[int64]coverageState 
 	return out
 }
 
-// coverageRecalled counts the rows with the text that a search finds or the user is shown: active or folded, and not for the model alone
+// coverageRecalled counts non-model-only rows matching text that remain active or compacted.
 func coverageRecalled(t *testing.T, st *store, id, text string) int {
 	t.Helper()
 	n := 0
@@ -128,7 +128,7 @@ func coverageRecalled(t *testing.T, st *store, id, text string) int {
 	return n
 }
 
-// coverageTurns returns four alternating turns of an earlier conversation
+// coverageTurns builds four alternating user/assistant messages.
 func coverageTurns() []*sessionsv1.Message {
 	var out []*sessionsv1.Message
 	for i := range 4 {
@@ -141,7 +141,7 @@ func coverageTurns() []*sessionsv1.Message {
 	return out
 }
 
-// coverageSummary returns a summary message of the compaction
+// coverageSummary creates a summary message for compaction tests.
 func coverageSummary(role sessionsv1.Role, text string) *sessionsv1.Message {
 	return &sessionsv1.Message{Role: role, Text: text, Summary: true}
 }
@@ -151,13 +151,11 @@ var (
 	coverageRemoved = coverageState{}
 )
 
-// Stored messages the compaction carries over where they are not its tail, named by id, are superseded by their copies: taken out of
-// view when the copy is shown to the user, kept as folded history when the copy is for the model alone, so the user sees each message once
-// either way, and the rest is folded (upstream test_carried_noncontiguous_originals_are_rewound_and_the_rest_archived)
+// Verify carried non-tail messages supersede originals cleanly without duplicating user-visible rows.
 func TestCompactionSupersedesTheMessagesItCarries(t *testing.T) {
 	t.Parallel()
 	for _, modelOnly := range []bool{false, true} {
-		t.Run(fmt.Sprintf("copies for the model alone %v", modelOnly), func(t *testing.T) {
+		t.Run(fmt.Sprintf("model_only=%v", modelOnly), func(t *testing.T) {
 			st, id, _, _ := compressionStore(t, "")
 			prefix, suffix := plainMessage(sessionsv1.Role_ROLE_USER, "prefix"), plainMessage(sessionsv1.Role_ROLE_USER, "suffix")
 			call := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: "calling", ToolCalls: []*sessionsv1.ToolCall{{Id: "c1", Name: "terminal",
@@ -180,13 +178,13 @@ func TestCompactionSupersedesTheMessagesItCarries(t *testing.T) {
 				superseded = coverageFolded
 			}
 			if states[prefix.GetId()] != superseded || states[suffix.GetId()] != superseded {
-				t.Errorf("the carried originals are %v and %v, want %v", states[prefix.GetId()], states[suffix.GetId()], superseded)
+				t.Errorf("carried originals = %v, %v; want %v", states[prefix.GetId()], states[suffix.GetId()], superseded)
 			}
 			if states[call.GetId()] != coverageFolded || states[result.GetId()] != coverageFolded {
-				t.Errorf("the summarized messages are %v and %v, want folded", states[call.GetId()], states[result.GetId()])
+				t.Errorf("summarized messages = %v, %v; want folded", states[call.GetId()], states[result.GetId()])
 			}
 			if got := coverageModel(t, st, id); !slices.Equal(got, []string{"prefix", "SUMMARY", "suffix"}) {
-				t.Errorf("the model reads %q", got)
+				t.Errorf("model messages = %q", got)
 			}
 			shown := shownMessages(t, st, id)
 			for i, original := range []*sessionsv1.Message{prefix, suffix} {
@@ -208,9 +206,7 @@ func TestCompactionSupersedesTheMessagesItCarries(t *testing.T) {
 	}
 }
 
-// A carried message names its stored row by its id while the row has its identity, else by the one row with its identity at its time;
-// without anything to go on, or with a time two rows share, it names nothing and its row stays folded history
-// (upstream test_carried_identity_resolution_matrix)
+// Verify resolveCarried matches by row ID or unique identity and timestamp, leaving ambiguous rows compacted.
 func TestCarriedMessagesNameTheirRowByIdOrByIdentityAndTime(t *testing.T) {
 	t.Parallel()
 	at := func(second int) *timestamppb.Timestamp {
@@ -226,19 +222,19 @@ func TestCarriedMessagesNameTheirRowByIdOrByIdentityAndTime(t *testing.T) {
 		held  func(twinA, twinB, solo, tool *sessionsv1.Message) *sessionsv1.Message
 		names bool
 	}{
-		{"an id without a time", func(_, _, solo, _ *sessionsv1.Message) *sessionsv1.Message {
+		{"id without time", func(_, _, solo, _ *sessionsv1.Message) *sessionsv1.Message {
 			return held(solo, func(m *sessionsv1.Message) { m.Time = nil })
 		}, true},
-		{"an id of another row with a unique time", func(_, twinB, solo, _ *sessionsv1.Message) *sessionsv1.Message {
+		{"mismatched id with unique time", func(_, twinB, solo, _ *sessionsv1.Message) *sessionsv1.Message {
 			return held(solo, func(m *sessionsv1.Message) { m.Id = twinB.GetId() })
 		}, true},
 		{"no id and no time", func(_, _, solo, _ *sessionsv1.Message) *sessionsv1.Message {
 			return held(solo, func(m *sessionsv1.Message) { m.Id, m.Time = 0, nil })
 		}, false},
-		{"a time two rows share", func(twinA, _, _, _ *sessionsv1.Message) *sessionsv1.Message {
+		{"shared timestamp", func(twinA, _, _, _ *sessionsv1.Message) *sessionsv1.Message {
 			return held(twinA, func(m *sessionsv1.Message) { m.Id = 0 })
 		}, false},
-		{"a call id the row no longer has", func(_, _, _, tool *sessionsv1.Message) *sessionsv1.Message {
+		{"changed tool call id", func(_, _, _, tool *sessionsv1.Message) *sessionsv1.Message {
 			return held(tool, func(m *sessionsv1.Message) { m.ToolCallId = "c10" })
 		}, false},
 	}
@@ -265,7 +261,7 @@ func TestCarriedMessagesNameTheirRowByIdOrByIdentityAndTime(t *testing.T) {
 				want = []int64{solo.GetId()}
 			}
 			if !slices.Equal(resolved, want) {
-				t.Fatalf("the carried message names %v, want %v", resolved, want)
+				t.Fatalf("resolveCarried = %v, want %v", resolved, want)
 			}
 			copied := proto.Clone(solo).(*sessionsv1.Message)
 			copied.Id = 0
@@ -279,7 +275,7 @@ func TestCarriedMessagesNameTheirRowByIdOrByIdentityAndTime(t *testing.T) {
 				want0 = coverageRemoved
 			}
 			if states[solo.GetId()] != want0 {
-				t.Errorf("the named row is %v, want %v", states[solo.GetId()], want0)
+				t.Errorf("resolved row state = %v, want %v", states[solo.GetId()], want0)
 			}
 			for _, other := range []*sessionsv1.Message{twinA, twinB, tool} {
 				if states[other.GetId()] != coverageFolded {
@@ -290,9 +286,7 @@ func TestCarriedMessagesNameTheirRowByIdOrByIdentityAndTime(t *testing.T) {
 	}
 }
 
-// A proof of the held messages folds only what it covers: a gap below the newest held message and a message stored past the watermark
-// are moved behind the summary, and a held message that was never stored keeps the proof (upstream
-// test_a_holding_proof_archives_only_what_it_covers_and_clones_the_rest)
+// Verify coverage proof compacts only covered rows and clones gaps or post-watermark messages behind the summary.
 func TestAProofFoldsOnlyWhatItCoversAndMovesTheRest(t *testing.T) {
 	t.Parallel()
 	st, id, _, row := compressionStore(t, "")
@@ -308,30 +302,29 @@ func TestAProofFoldsOnlyWhatItCoversAndMovesTheRest(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := coverageModel(t, st, id); !slices.Equal(got, []string{"SUMMARY", "unseen gap", "foreign tail"}) {
-		t.Fatalf("the model reads %q", got)
+		t.Fatalf("model messages = %q", got)
 	}
 	model, err := st.Messages(t.Context(), id, sessions.Model)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if ids := rowIDList(model); ids[0] != summary.GetId() || slices.Contains(ids, gap.GetId()) || slices.Contains(ids, foreign.GetId()) {
-		t.Errorf("the model reads the rows %v, want the summary %d and copies of %d and %d", ids, summary.GetId(), gap.GetId(), foreign.GetId())
+		t.Errorf("model IDs = %v, want summary %d and copies of %d and %d", ids, summary.GetId(), gap.GetId(), foreign.GetId())
 	}
 	states := coverageStates(t, st, id)
 	if states[a.GetId()] != coverageFolded || states[c.GetId()] != coverageFolded {
-		t.Errorf("the covered messages are %v and %v, want folded", states[a.GetId()], states[c.GetId()])
+		t.Errorf("covered messages = %v and %v, want folded", states[a.GetId()], states[c.GetId()])
 	}
 	if states[gap.GetId()] != coverageRemoved || states[foreign.GetId()] != coverageRemoved {
-		t.Errorf("the moved originals are %v and %v, want removed", states[gap.GetId()], states[foreign.GetId()])
+		t.Errorf("moved originals = %v and %v, want removed", states[gap.GetId()], states[foreign.GetId()])
 	}
 	var count int
 	if err := row(`SELECT message_count FROM sessions WHERE id = ?`, id).Scan(&count); err != nil || count != 3 {
-		t.Errorf("the session counts %d messages (%v), want 3", count, err)
+		t.Errorf("message_count = %d (%v), want 3", count, err)
 	}
 }
 
-// The messages a compaction stores lead the model's view under the ids it stamped on them, none of them an id a message had before
-// (upstream test_compaction_returns_the_ids_its_replacement_rows_received)
+// Verify compaction assigns fresh row IDs to its replacement messages.
 func TestCompactionStampsTheIdsOfItsMessages(t *testing.T) {
 	t.Parallel()
 	st, id, _, _ := compressionStore(t, "")
@@ -348,17 +341,16 @@ func TestCompactionStampsTheIdsOfItsMessages(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(model) != 3 || !slices.Equal(rowIDList(model[:2]), rowIDList(list)) {
-		t.Fatalf("the model reads %v, want the messages %v first", rowIDList(model), rowIDList(list))
+		t.Fatalf("model IDs = %v, want prefix %v", rowIDList(model), rowIDList(list))
 	}
 	for _, m := range list {
 		if m.GetId() == one.GetId() || m.GetId() == two.GetId() {
-			t.Errorf("a stored message reused the id %d", m.GetId())
+			t.Errorf("replacement message reused original ID %d", m.GetId())
 		}
 	}
 }
 
-// A proof that holds nothing folds nothing: every active message moves behind the summary (upstream
-// test_an_empty_proof_preserves_every_active_row)
+// Verify an empty proof preserves all active messages behind the summary.
 func TestAnEmptyProofKeepsEveryActiveMessage(t *testing.T) {
 	t.Parallel()
 	st, id, _, _ := compressionStore(t, "")
@@ -368,13 +360,11 @@ func TestAnEmptyProofKeepsEveryActiveMessage(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := coverageModel(t, st, id); !slices.Equal(got, []string{"SUMMARY", "one", "two"}) {
-		t.Errorf("the model reads %q", got)
+		t.Errorf("model messages = %q", got)
 	}
 }
 
-// A held message without an id decides between the proof and the watermark: a unique match is covered, a message never stored names
-// nothing, and a stored message that matches no row, text two rows share and a message with pictures give up the proof, so the watermark
-// folds everything (upstream test_unresolved_held_decides_between_the_proof_and_the_watermark_path)
+// Verify unresolved held messages determine whether compaction uses the proof or falls back to the watermark.
 func TestHeldMessagesWithoutAnIdDecideBetweenTheProofAndTheWatermark(t *testing.T) {
 	t.Parallel()
 	picture := []*sessionsv1.Media{{MimeType: "image/png", Data: []byte{1, 2, 3}}}
@@ -383,12 +373,12 @@ func TestHeldMessagesWithoutAnIdDecideBetweenTheProofAndTheWatermark(t *testing.
 		held *sessionsv1.Message
 		want []string
 	}{
-		{"a unique match", &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "first", Version: "v"}, []string{"SUMMARY", "dup", "dup"}},
-		{"a message never stored", &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "nowhere"}, []string{"SUMMARY", "first", "dup", "dup"}},
-		{"a stored message that matches no row", &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "nowhere", Version: "v"},
+		{"unique match", &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "first", Version: "v"}, []string{"SUMMARY", "dup", "dup"}},
+		{"unpersisted message", &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "nowhere"}, []string{"SUMMARY", "first", "dup", "dup"}},
+		{"persisted message with no match", &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "nowhere", Version: "v"},
 			[]string{"SUMMARY"}},
-		{"text two rows share", &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "dup"}, []string{"SUMMARY"}},
-		{"a stored message with pictures", &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "first", Media: picture, Version: "v"},
+		{"ambiguous text", &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "dup"}, []string{"SUMMARY"}},
+		{"persisted message with media", &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "first", Media: picture, Version: "v"},
 			[]string{"SUMMARY"}},
 	}
 	for _, c := range cases {
@@ -402,13 +392,13 @@ func TestHeldMessagesWithoutAnIdDecideBetweenTheProofAndTheWatermark(t *testing.
 				t.Fatal(err)
 			}
 			if got := coverageModel(t, st, id); !slices.Equal(got, c.want) {
-				t.Fatalf("the model reads %q, want %q", got, c.want)
+				t.Fatalf("model messages = %q, want %q", got, c.want)
 			}
 			if len(c.want) == 1 {
 				states := coverageStates(t, st, id)
 				for _, m := range []*sessionsv1.Message{first, dupA, dupB} {
 					if states[m.GetId()] != coverageFolded {
-						t.Errorf("row %d is %v, want folded by the watermark", m.GetId(), states[m.GetId()])
+						t.Errorf("row %d = %v, want folded by watermark", m.GetId(), states[m.GetId()])
 					}
 				}
 			}
@@ -416,8 +406,7 @@ func TestHeldMessagesWithoutAnIdDecideBetweenTheProofAndTheWatermark(t *testing.
 	}
 }
 
-// A compaction whose summary lock another holder has is refused before any row moves, and its settings patch is not written either
-// (upstream test_a_refused_held_compaction_changes_nothing)
+// Verify a compaction rejected due to a held compression lock modifies neither messages nor model_config.
 func TestARefusedProvedCompactionChangesNothing(t *testing.T) {
 	t.Parallel()
 	st, id, exec, row := compressionStore(t, "")
@@ -428,26 +417,23 @@ func TestARefusedProvedCompactionChangesNothing(t *testing.T) {
 	err := coverageCompact(t, st, id, compaction{through: math.MaxInt64, messages: []*sessionsv1.Message{coverageSummary(sessionsv1.Role_ROLE_ASSISTANT,
 		"SUMMARY")}, holder: "intruder", carried: []*sessionsv1.Message{two}, covered: []int64{one.GetId()}, patch: map[string]any{"_usage_anchor": 9}})
 	if !errors.Is(err, fault.ErrCompressionInProgress) {
-		t.Fatalf("a compaction under another holder's lock = %v", err)
+		t.Fatalf("locked compaction err = %v", err)
 	}
 	if after := coverageStates(t, st, id); !maps.Equal(after, before) || !slices.Equal(coverageModel(t, st, id), model) {
-		t.Errorf("the refused compaction changed the rows to %v", after)
+		t.Errorf("refused compaction changed rows to %v", after)
 	}
 	var config sql.NullString
 	if err := row(`SELECT model_config FROM sessions WHERE id = ?`, id).Scan(&config); err != nil || strings.Contains(config.String, "_usage_anchor") {
-		t.Errorf("the refused compaction wrote the settings %q (%v)", config.String, err)
+		t.Errorf("refused compaction wrote model_config %q (%v)", config.String, err)
 	}
 }
 
-// A message stored past the watermark that the compaction carries already is stored once: no copy of it lands beside the carried one, and
-// the tail it stands in does not reach below the watermark, so every summarized message stays folded history. A carried copy the user is
-// shown takes the original out of view; a copy for the model alone, the way the agent carries a message, leaves the original shown
-// (upstream test_held_row_above_watermark_is_carried_once, #137197)
+// Verify messages stored above the watermark that are already carried in the compaction are not duplicated.
 func TestAMessageCarriedPastTheWatermarkIsStoredOnce(t *testing.T) {
 	t.Parallel()
 	summaryText := "[CONTEXT COMPACTION] summary of the earlier turns"
 	for _, agent := range []bool{false, true} {
-		t.Run(fmt.Sprintf("copies for the model alone %v", agent), func(t *testing.T) {
+		t.Run(fmt.Sprintf("model_only=%v", agent), func(t *testing.T) {
 			ctx := t.Context()
 			st, id, _, _ := compressionStore(t, "")
 			turns := coverageTurns()
@@ -477,19 +463,19 @@ func TestAMessageCarriedPastTheWatermarkIsStoredOnce(t *testing.T) {
 				t.Fatal(err)
 			}
 			if got := coverageModel(t, st, id); !slices.Equal(got, []string{summaryText, steer.GetText(), reply.GetText()}) {
-				t.Fatalf("the model reads %q", got)
+				t.Fatalf("model messages = %q", got)
 			}
 			for _, original := range []*sessionsv1.Message{steer, reply} {
 				rows := coverageRows(t, st, id, original.GetText())
 				if len(rows) != 2 || rows[0].id != original.GetId() || rows[0].active || !rows[1].active || rows[0].uid != rows[1].uid {
-					t.Fatalf("%q is stored as %v, want its original and one active copy with its uid", original.GetText(), rows)
+					t.Fatalf("%q rows = %v, want original and one active copy with same uid", original.GetText(), rows)
 				}
 				if rows[0].compacted != agent || rows[1].modelOnly != agent {
-					t.Errorf("%q: the original is folded %v and the copy for the model alone %v, want %v", original.GetText(), rows[0].compacted,
+					t.Errorf("%q: original compacted=%v, copy model_only=%v, want %v", original.GetText(), rows[0].compacted,
 						rows[1].modelOnly, agent)
 				}
 				if n := coverageRecalled(t, st, id, original.GetText()); n != 1 {
-					t.Errorf("%q is found %d times, want once", original.GetText(), n)
+					t.Errorf("%q recalled %d times, want 1", original.GetText(), n)
 				}
 			}
 			states := coverageStates(t, st, id)
@@ -502,8 +488,7 @@ func TestAMessageCarriedPastTheWatermarkIsStoredOnce(t *testing.T) {
 	}
 }
 
-// A carried message stands only for the stored message it is: a message with the same text and time, a newer message under its uid and a
-// message another writer stored with its text each stay in the model's view (upstream test_a_colliding_stored_row_is_never_dropped)
+// Verify carried messages never drop distinct concurrent rows sharing text, timestamp, or UID.
 func TestACollidingStoredMessageIsNeverDropped(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -524,7 +509,7 @@ func TestACollidingStoredMessageIsNeverDropped(t *testing.T) {
 	}
 	live := coverageModel(t, st, id)
 	if count := len(slices.DeleteFunc(slices.Clone(live), func(text string) bool { return text != "ok" })); count != 2 || !slices.Contains(live, "edited answer") {
-		t.Errorf("the model reads %q, want both ok messages and the edited answer", live)
+		t.Errorf("model messages = %q, want two 'ok' and 'edited answer'", live)
 	}
 	every, err := st.Messages(ctx, id, sessions.All)
 	if err != nil {
@@ -537,19 +522,16 @@ func TestACollidingStoredMessageIsNeverDropped(t *testing.T) {
 		}
 	}
 	if kept != 2 {
-		t.Errorf("%d rows keep the text continue, want the carried one and the other writer's", kept)
+		t.Errorf("%d rows have 'continue', want 2", kept)
 	}
 }
 
-// A held copy whose text differs from its row past the watermark stands for that row only when the compressor's own rewrite explains the
-// difference: a copy taken without the row's version may predate an edit, so the row is copied behind it, while a copy of the row as it is
-// stored now, with the row's text kept whole inside the summary, carries it and the row stays folded history
-// (upstream test_a_rewritten_carry_claims_only_what_the_compressor_rewrote)
+// Verify rewritten carries claim their stored row only when the message carries the current row version.
 func TestARewrittenCarryClaimsOnlyWhatTheCompressorRewrote(t *testing.T) {
 	t.Parallel()
 	summaryText := "[CONTEXT COMPACTION] summary of the earlier turns"
 	for _, versioned := range []bool{false, true} {
-		t.Run(fmt.Sprintf("a copy with the version of its row %v", versioned), func(t *testing.T) {
+		t.Run(fmt.Sprintf("versioned=%v", versioned), func(t *testing.T) {
 			st, id, _, _ := compressionStore(t, "")
 			coverageAppend(t, st, id, coverageTurns()...)
 			watermark := coverageWatermark(t, st, id)
@@ -573,23 +555,21 @@ func TestARewrittenCarryClaimsOnlyWhatTheCompressorRewrote(t *testing.T) {
 				want = append(want, text)
 			}
 			if got := coverageModel(t, st, id); !slices.Equal(got, want) {
-				t.Fatalf("the model reads %q, want %q", got, want)
+				t.Fatalf("model messages = %q, want %q", got, want)
 			}
 			if n := coverageRecalled(t, st, id, text); n == 0 {
-				t.Errorf("no row keeps the stored text %q in view", text)
+				t.Errorf("stored text %q missing from recalled view", text)
 			}
 			if versioned {
 				if state := coverageStates(t, st, id)[steer.GetId()]; state != coverageFolded {
-					t.Errorf("the carried row is %v, want folded history", state)
+					t.Errorf("carried row = %v, want folded", state)
 				}
 			}
 		})
 	}
 }
 
-// After the repair of alternating messages mends a history read without ids, the commit names each held message from the marks the
-// repair left, so the messages another writer stored that the compressor never held stay in the model's view, and a carried tail leaves
-// none of its originals summarized beside its copy (upstream test_repaired_history_commit_coverage.py)
+// Verify repaired-history commits prove coverage of merged/dropped rows while keeping unheld concurrent messages visible.
 func TestARepairedHistoryCommitFoldsOnlyTheHeldMessages(t *testing.T) {
 	t.Parallel()
 	const summaryText = "summary of the held rows"
@@ -609,28 +589,28 @@ func TestARepairedHistoryCommitFoldsOnlyTheHeldMessages(t *testing.T) {
 		want         []string
 		tail         int
 	}{
-		{name: "a merged user message under gateway time stamps names its run", unseen: unseen, render: true,
+		{name: "merged user message with gateway timestamps", unseen: unseen, render: true,
 			suffix: func() []*sessionsv1.Message {
 				return []*sessionsv1.Message{say(user, "U2"), say(user, "U3"), say(assistant, "A3")}
 			},
 			want: []string{summaryText, "UNSEEN_USER", "UNSEEN_REPLY"}},
-		{name: "a dropped message is named, not a fall back to the watermark", unseen: unseen,
+		{name: "dropped message resolved without watermark fallback", unseen: unseen,
 			suffix: func() []*sessionsv1.Message {
 				return []*sessionsv1.Message{say(user, "U2"), say(assistant, "A2"), resultMessage("killed", "ORPHAN"), say(user, "U3"), say(assistant, "A3")}
 			},
 			want: []string{summaryText, "UNSEEN_USER", "UNSEEN_REPLY"}},
-		{name: "composed drops record the stored message once", unseen: unseen,
+		{name: "composed drops record each row once", unseen: unseen,
 			suffix: func() []*sessionsv1.Message {
 				return []*sessionsv1.Message{say(user, "U2"), calling("tool setup", "z"), resultMessage("z", "answer z"), calling("", "a"), calling("", "b"),
 					say(user, "U3"), say(assistant, "A3")}
 			},
 			want: []string{summaryText, "UNSEEN_USER", "UNSEEN_REPLY"}},
-		{name: "user messages a drop made neighbours skip the dropped message", unseen: unseen,
+		{name: "adjacent user messages across a drop", unseen: unseen,
 			suffix: func() []*sessionsv1.Message {
 				return []*sessionsv1.Message{say(user, "U2"), resultMessage("orphan", "orphan"), say(user, "U3"), say(assistant, "A3")}
 			},
 			want: []string{summaryText, "UNSEEN_USER", "UNSEEN_REPLY"}},
-		{name: "a folded assistant text never claims a later message",
+		{name: "folded assistant text does not claim later message",
 			suffix: func() []*sessionsv1.Message {
 				return []*sessionsv1.Message{say(user, "U2"), say(assistant, "A2"), say(assistant, "A2b"), say(user, "U3"), say(assistant, "A3")}
 			},
@@ -638,7 +618,7 @@ func TestARepairedHistoryCommitFoldsOnlyTheHeldMessages(t *testing.T) {
 				return []*sessionsv1.Message{say(user, "UNSEEN_USER"), say(assistant, "A2\nA2b")}
 			},
 			want: []string{summaryText, "UNSEEN_USER", "A2\nA2b"}},
-		{name: "the tail of the watermark widens by the messages dropped behind a carried message", tail: 3,
+		{name: "watermark tail widens for dropped messages behind carried row", tail: 3,
 			suffix: func() []*sessionsv1.Message {
 				return []*sessionsv1.Message{say(user, "U2"), say(assistant, "A2"), resultMessage("killed", "ORPHAN"), resultMessage("killed", "ORPHAN"),
 					say(user, "U3"), say(assistant, "A3")}
@@ -696,20 +676,18 @@ func TestARepairedHistoryCommitFoldsOnlyTheHeldMessages(t *testing.T) {
 			}
 			live := coverageModel(t, st, id)
 			if !slices.Equal(live, c.want) {
-				t.Fatalf("the model reads %q, want %q", live, c.want)
+				t.Fatalf("model messages = %q, want %q", live, c.want)
 			}
 			for _, text := range live {
 				if n := coverageRecalled(t, st, id, text); n != 1 {
-					t.Errorf("%q is found %d times, want once", text, n)
+					t.Errorf("%q recalled %d times, want 1", text, n)
 				}
 			}
 		})
 	}
 }
 
-// The context compressor marks a merged or dropped message by the text the model reads, while the store's repair marks it by the stored
-// text: a merged run and a record of a dropped message match their stored messages either way, a record two rows match names none, and a
-// held message that counts more messages than it records gives up the proof
+// Verify provedCoverage matches merged runs and retired records using either display or model text.
 func TestMergedRunsAndRecordsMatchEitherText(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -737,26 +715,26 @@ func TestMergedRunsAndRecordsMatchEitherText(t *testing.T) {
 		}
 		slices.Sort(ids)
 		if want := []int64{first.GetId(), orphan.GetId(), second.GetId()}; !proved || !slices.Equal(ids, want) {
-			t.Errorf("%s: the proof %v names %v, want %v", name, proved, ids, want)
+			t.Errorf("%s: proved=%v ids=%v, want %v", name, proved, ids, want)
 		}
 		if !mergedAway[second.GetId()] || !mergedAway[orphan.GetId()] || mergedAway[first.GetId()] {
-			t.Errorf("%s: merged away %v, want the second message and the orphan", name, mergedAway)
+			t.Errorf("%s: mergedAway = %v, want second and orphan", name, mergedAway)
 		}
 	}
 	short := proto.Clone(repaired).(*sessionsv1.Message)
 	short.Unnamed = 2
 	if _, _, proved, err := provedCoverage(ctx, db, id, []int64{}, []*sessionsv1.Message{short}, math.MaxInt64); err != nil || proved {
-		t.Errorf("a message counting more than it records keeps the proof %v (%v)", proved, err)
+		t.Errorf("unnamed count > retired records stayed proved=%v (%v)", proved, err)
 	}
 	if _, _, proved, err := provedCoverage(ctx, db, id, nil, []*sessionsv1.Message{repaired}, math.MaxInt64); err != nil || proved {
-		t.Errorf("no covered ids keep a proof %v (%v)", proved, err)
+		t.Errorf("nil covered stayed proved=%v (%v)", proved, err)
 	}
 	if matches, err := retiredMatches(ctx, db, id, repaired.GetRetired()[0], orphan.GetId()-1); err != nil || len(matches) != 0 {
-		t.Errorf("a record matched %v past the watermark (%v)", matches, err)
+		t.Errorf("retiredMatches matched %v past watermark (%v)", matches, err)
 	}
 }
 
-// Two runs of stored user messages that join to the merged text can't be told apart, so the run names nothing
+// Verify ambiguous merged user runs return found=false.
 func TestAMergedRunTwoRunsShareNamesNothing(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -770,18 +748,18 @@ func TestAMergedRunTwoRunsShareNamesNothing(t *testing.T) {
 	defer done()
 	held := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "a\n\nb", Merged: 2}
 	if run, found, err := mergedRun(ctx, db, id, held, math.MaxInt64); err != nil || found || run != nil {
-		t.Errorf("two runs named %v, %v (%v)", run, found, err)
+		t.Errorf("ambiguous run returned %v, %v (%v)", run, found, err)
 	}
 	held.Merged = 3
 	if run, found, err := mergedRun(ctx, db, id, held, math.MaxInt64); err != nil || !found || len(run) != 0 {
-		t.Errorf("a run of three that no rows join to named %v, %v (%v)", run, found, err)
+		t.Errorf("unmatched run of 3 returned %v, %v (%v)", run, found, err)
 	}
 	if run, found, err := mergedRun(ctx, db, id, plainMessage(sessionsv1.Role_ROLE_USER, "a"), math.MaxInt64); err != nil || !found || len(run) != 0 {
-		t.Errorf("a message not merged named %v, %v (%v)", run, found, err)
+		t.Errorf("unmerged message returned %v, %v (%v)", run, found, err)
 	}
 }
 
-// A text sits in another as whole lines only with nothing but white space between it and the line edges, at any of its occurrences
+// Verify holdsAsBlock checks line boundaries across all occurrences.
 func TestHoldsAsBlock(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -804,8 +782,7 @@ func TestHoldsAsBlock(t *testing.T) {
 	}
 }
 
-// A copy has its pictures replaced when it keeps fewer of them, in order, and its model text is the stored one with one line of note after
-// it; another kept text or a longer note is another version
+// Verify imagesReplaced detects valid partial or full media stripping with a single-line note.
 func TestImagesReplaced(t *testing.T) {
 	t.Parallel()
 	one, two := &sessionsv1.Media{MimeType: "image/png", Data: []byte{1}}, &sessionsv1.Media{MimeType: "image/png", Data: []byte{2}}
@@ -821,13 +798,13 @@ func TestImagesReplaced(t *testing.T) {
 		held *sessionsv1.Message
 		want bool
 	}{
-		{"every picture dropped for a note", rewrite("look\n" + note), true},
-		{"one picture kept", rewrite("look\n"+note, two), true},
-		{"a picture kept that the stored message lacks", rewrite("look\n"+note, &sessionsv1.Media{MimeType: "image/png", Data: []byte{3}}), false},
-		{"every picture kept", rewrite("look\n"+note, one, two), false},
-		{"a note of two lines", rewrite("look\nmore\n" + note), false},
-		{"another text", rewrite("look again\n" + note), false},
-		{"no note", rewrite("look\n "), false},
+		{"all media stripped", rewrite("look\n" + note), true},
+		{"one media item kept", rewrite("look\n"+note, two), true},
+		{"unowned media item kept", rewrite("look\n"+note, &sessionsv1.Media{MimeType: "image/png", Data: []byte{3}}), false},
+		{"all media kept", rewrite("look\n"+note, one, two), false},
+		{"multi-line note", rewrite("look\nmore\n" + note), false},
+		{"modified text", rewrite("look again\n" + note), false},
+		{"empty note", rewrite("look\n "), false},
 	}
 	for _, c := range cases {
 		if got := imagesReplaced(stored, c.held); got != c.want {
@@ -836,11 +813,11 @@ func TestImagesReplaced(t *testing.T) {
 	}
 	blank := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_TOOL, Media: []*sessionsv1.Media{one}}
 	if !imagesReplaced(blank, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_TOOL, Sent: "[screenshot removed to save context]"}) {
-		t.Error("a message of pictures alone was not replaced by its note")
+		t.Error("media-only message was not matched by replacement note")
 	}
 }
 
-// Time stamps a gateway writes at the start of a text are left out, each with the white space after it, and anything else stays
+// Verify stripStamps strips leading gateway timestamps and trailing whitespace.
 func TestStripStamps(t *testing.T) {
 	t.Parallel()
 	cases := map[string]string{
@@ -858,8 +835,7 @@ func TestStripStamps(t *testing.T) {
 	}
 }
 
-// The tail window widens by each message merged away inside it, the uncounted messages of a tail count the merges it does not list and the
-// drops it counts, and the slots count the claims of tail messages
+// Verify tailOriginals, uncountedMerged, and carriedTailSlots calculations.
 func TestTailWindowsAndCounts(t *testing.T) {
 	t.Parallel()
 	summarized := []int64{1, 2, 3, 4, 5, 6}
@@ -888,10 +864,7 @@ func TestTailWindowsAndCounts(t *testing.T) {
 	}
 }
 
-// A merged user message names the run of stored user messages the repair joined into it, and a message the compressor never held moves
-// behind the summary. A merge count that names no run gives up the proof, so the watermark folds every message: a run whose text no stored
-// messages join to, a count of one, and a count below zero (upstream test_a_merged_user_run_is_named_and_an_unheld_row_survives and
-// test_a_merged_run_that_names_no_rows_abandons_the_proof)
+// Verify merged user messages match stored runs and non-matching counts fall back to the watermark.
 func TestAMergedUserRunIsNamedAndAnUnheldMessageMoves(t *testing.T) {
 	t.Parallel()
 	user, assistant := sessionsv1.Role_ROLE_USER, sessionsv1.Role_ROLE_ASSISTANT
@@ -901,10 +874,10 @@ func TestAMergedUserRunIsNamedAndAnUnheldMessageMoves(t *testing.T) {
 		merged int32
 		want   []string
 	}{
-		{"a run of two", "alpha\n\nbeta", 2, []string{"SUMMARY", "other surface"}},
-		{"a run that names no messages", "alpha\n\ngamma", 2, []string{"SUMMARY"}},
-		{"a count of one", "alpha", 1, []string{"SUMMARY"}},
-		{"a count below zero", "alpha", -1, []string{"SUMMARY"}},
+		{"run of two", "alpha\n\nbeta", 2, []string{"SUMMARY", "other surface"}},
+		{"unmatched run", "alpha\n\ngamma", 2, []string{"SUMMARY"}},
+		{"count of one", "alpha", 1, []string{"SUMMARY"}},
+		{"negative count", "alpha", -1, []string{"SUMMARY"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -919,14 +892,14 @@ func TestAMergedUserRunIsNamedAndAnUnheldMessageMoves(t *testing.T) {
 				t.Fatal(err)
 			}
 			if got := coverageModel(t, st, id); !slices.Equal(got, c.want) {
-				t.Fatalf("the model reads %q, want %q", got, c.want)
+				t.Fatalf("case %s model messages = %q, want %q", c.name, got, c.want)
 			}
 			states := coverageStates(t, st, id)
 			folded := []*sessionsv1.Message{alpha, beta, reply}
 			if len(c.want) == 1 {
 				folded = append(folded, other)
 			} else if states[other.GetId()] != coverageRemoved {
-				t.Errorf("the message the compressor never held is %v, want moved", states[other.GetId()])
+				t.Errorf("unheld message = %v, want removed", states[other.GetId()])
 			}
 			for _, m := range folded {
 				if states[m.GetId()] != coverageFolded {
@@ -937,17 +910,15 @@ func TestAMergedUserRunIsNamedAndAnUnheldMessageMoves(t *testing.T) {
 	}
 }
 
-// A record of a stored message the repair dropped names that message by its role, text, call id and the ids of its calls, where the text
-// alone names two messages. A record that matches no single message gives up the proof, so the watermark folds every message (upstream
-// test_a_retired_row_is_named_by_its_tool_call_id and test_a_retired_row_matching_no_single_row_abandons_the_proof)
+// Verify retired records disambiguate dropped messages by tool call ID.
 func TestARecordNamesTheDroppedMessageByItsCallID(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
 		name, call string
 		want       []string
 	}{
-		{"the call id of one message", "x", []string{"SUMMARY", "other surface"}},
-		{"a call id no message answers", "z", []string{"SUMMARY"}},
+		{"matching call id", "x", []string{"SUMMARY", "other surface"}},
+		{"unmatched call id", "z", []string{"SUMMARY"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -964,14 +935,14 @@ func TestARecordNamesTheDroppedMessageByItsCallID(t *testing.T) {
 				t.Fatal(err)
 			}
 			if got := coverageModel(t, st, id); !slices.Equal(got, c.want) {
-				t.Fatalf("the model reads %q, want %q", got, c.want)
+				t.Fatalf("retired case %s model messages = %q, want %q", c.name, got, c.want)
 			}
 			states := coverageStates(t, st, id)
 			folded := []*sessionsv1.Message{ask, orphan, kept}
 			if len(c.want) == 1 {
 				folded = append(folded, other)
 			} else if states[other.GetId()] != coverageRemoved {
-				t.Errorf("the message the compressor never held is %v, want moved", states[other.GetId()])
+				t.Errorf("unheld message = %v, want removed", states[other.GetId()])
 			}
 			for _, m := range folded {
 				if states[m.GetId()] != coverageFolded {
@@ -982,10 +953,7 @@ func TestARecordNamesTheDroppedMessageByItsCallID(t *testing.T) {
 	}
 }
 
-// A message whose text an assistant fold rewrote is named by the record of its own stored message alone, and the message folded into it by
-// its record, which merges that message away: the tail of two then stands for the message's own row, the folded one and the message after
-// them, and the message before them stays summarized. A tail copy the user is shown under the uid of its message takes the original out of
-// view, and so the folded message whose text it holds (upstream test_a_folded_rows_own_record_names_it_in_the_carried_tail)
+// Verify own retired records identify assistant-folded rows in the tail and hide absorbed messages from display.
 func TestAFoldedMessagesOwnRecordNamesItInTheTail(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -1008,13 +976,13 @@ func TestAFoldedMessagesOwnRecordNamesItInTheTail(t *testing.T) {
 	}
 	slices.Sort(ids)
 	if want := []int64{q.GetId(), one.GetId(), two.GetId(), next.GetId()}; !proved || !slices.Equal(ids, want) {
-		t.Fatalf("the proof %v names %v, want %v", proved, ids, want)
+		t.Fatalf("proved=%v ids=%v, want %v", proved, ids, want)
 	}
 	if !maps.Equal(mergedAway, map[int64]bool{two.GetId(): true}) {
-		t.Fatalf("merged away %v, want only the folded message %d", mergedAway, two.GetId())
+		t.Fatalf("mergedAway = %v, want [%d]", mergedAway, two.GetId())
 	}
 	if got, want := tailOriginals(ids, 2, mergedAway), []int64{one.GetId(), two.GetId(), next.GetId()}; !slices.Equal(got, want) {
-		t.Fatalf("the tail of two stands for %v, want %v", got, want)
+		t.Fatalf("tailOriginals = %v, want %v", got, want)
 	}
 	carriedFold := &sessionsv1.Message{Role: assistant, Text: "part one\n\npart two", Uid: one.GetUid(), Absorbed: []string{two.GetUid()}}
 	carriedNext := &sessionsv1.Message{Role: user, Text: "next", Uid: next.GetUid()}
@@ -1023,32 +991,28 @@ func TestAFoldedMessagesOwnRecordNamesItInTheTail(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got, want := coverageModel(t, st, id), []string{"SUMMARY", "part one\n\npart two", "next"}; !slices.Equal(got, want) {
-		t.Fatalf("the model reads %q, want %q", got, want)
+		t.Fatalf("model messages = %q, want %q", got, want)
 	}
 	states := coverageStates(t, st, id)
 	if states[q.GetId()] != coverageFolded {
-		t.Errorf("the message before the tail is %v, want folded", states[q.GetId()])
+		t.Errorf("pre-tail message = %v, want folded", states[q.GetId()])
 	}
 	for _, m := range []*sessionsv1.Message{one, next} {
 		if states[m.GetId()] != coverageRemoved {
-			t.Errorf("%q, which a shown tail copy carries, is %v, want taken out of view", m.GetText(), states[m.GetId()])
+			t.Errorf("%q = %v, want removed", m.GetText(), states[m.GetId()])
 		}
 	}
 	if states[two.GetId()] != coverageRemoved {
-		t.Errorf("the folded message %q, which the shown tail copy holds, is %v, want taken out of view", two.GetText(), states[two.GetId()])
+		t.Errorf("folded message %q = %v, want removed", two.GetText(), states[two.GetId()])
 	}
 	for _, m := range shownMessages(t, st, id) {
 		if m.GetText() == two.GetText() {
-			t.Errorf("the display shows %q beside the copy that holds it", two.GetText())
+			t.Errorf("display still shows absorbed message %q", two.GetText())
 		}
 	}
 }
 
-// Without a proof the tail stands for the newest summarized messages, one for each tail message and one more for each stored message that a
-// tail message without an id stands for beyond its own and does not list among the ids it absorbed: a merged run of two and the count of a
-// dropped message reach the first message, while a run that lists the first message's id and a message without marks do not. The merged
-// message, whose text the shown tail copy holds, leaves the view in every case (upstream
-// test_the_watermark_path_rewinds_every_row_a_carried_message_stands_for)
+// Verify watermark fallback widens the carried tail by unabsorbed merged and unnamed row counts.
 func TestTheWatermarkTailWidensByWhatACarriedMessageStandsFor(t *testing.T) {
 	t.Parallel()
 	user, assistant := sessionsv1.Role_ROLE_USER, sessionsv1.Role_ROLE_ASSISTANT
@@ -1075,7 +1039,7 @@ func TestTheWatermarkTailWidensByWhatACarriedMessageStandsFor(t *testing.T) {
 				t.Fatal(err)
 			}
 			if got, want := coverageModel(t, st, id), []string{"SUMMARY", "a\n\nb", "r"}; !slices.Equal(got, want) {
-				t.Fatalf("the model reads %q, want %q", got, want)
+				t.Fatalf("watermark model messages = %q, want %q", got, want)
 			}
 			states := coverageStates(t, st, id)
 			first := coverageFolded
@@ -1083,18 +1047,16 @@ func TestTheWatermarkTailWidensByWhatACarriedMessageStandsFor(t *testing.T) {
 				first = coverageRemoved
 			}
 			if states[a.GetId()] != first || states[r.GetId()] != coverageRemoved {
-				t.Errorf("the first message is %v and the reply %v, want %v and taken out of view", states[a.GetId()], states[r.GetId()], first)
+				t.Errorf("first=%v reply=%v, want %v and removed", states[a.GetId()], states[r.GetId()], first)
 			}
 			if states[b.GetId()] != coverageRemoved {
-				t.Errorf("the merged message %q is %v, want taken out of view", b.GetText(), states[b.GetId()])
+				t.Errorf("merged message %q = %v, want removed", b.GetText(), states[b.GetId()])
 			}
 		})
 	}
 }
 
-// A tail copy for the model alone witnesses nothing: the message merged into it stays folded history beside the originals of the tail, so
-// the user keeps seeing each stored message once, at its own row, the way the agent's compactions, whose copies are all for the model alone,
-// leave the display
+// Verify model-only tail copies leave original rows compacted and shown to the user.
 func TestAModelOnlyTailCopyLeavesTheMergedMessageShown(t *testing.T) {
 	t.Parallel()
 	user, assistant := sessionsv1.Role_ROLE_USER, sessionsv1.Role_ROLE_ASSISTANT
@@ -1109,24 +1071,21 @@ func TestAModelOnlyTailCopyLeavesTheMergedMessageShown(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got, want := coverageModel(t, st, id), []string{"SUMMARY", "a\n\nb", "r"}; !slices.Equal(got, want) {
-		t.Fatalf("the model reads %q, want %q", got, want)
+		t.Fatalf("model-only tail messages = %q, want %q", got, want)
 	}
 	states := coverageStates(t, st, id)
 	shown := shownMessages(t, st, id)
 	for _, m := range []*sessionsv1.Message{a, b, r} {
 		if states[m.GetId()] != coverageFolded {
-			t.Errorf("%q, which only a copy for the model carries, is %v, want folded", m.GetText(), states[m.GetId()])
+			t.Errorf("%q = %v, want folded", m.GetText(), states[m.GetId()])
 		}
 		if body := messageWithUID(shown, m.GetUid()); body.GetId() != m.GetId() {
-			t.Errorf("%q is shown as row %d, want its own row %d", m.GetText(), body.GetId(), m.GetId())
+			t.Errorf("%q shown as row %d, want %d", m.GetText(), body.GetId(), m.GetId())
 		}
 	}
 }
 
-// A stored message is named by its pictures as well as its text: a carried message that names its row by id stands for it only with the
-// row's pictures, else for the one row with its identity at its time; two rows that share text and time are told apart by their pictures;
-// a leading message is kept as it is stored only with the row's pictures; and a held copy with other pictures claims no row stored past the
-// watermark (upstream _row_identity, whose content holds the pictures)
+// Verify row identity includes media attachments across resolveCarried, keptAsStored, and carriedTail.
 func TestARowIdentityHoldsItsPictures(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -1152,22 +1111,22 @@ func TestARowIdentityHoldsItsPictures(t *testing.T) {
 		held *sessionsv1.Message
 		want []int64
 	}{
-		{"its id and its pictures", copyOf(red, withRed.GetId()), []int64{withRed.GetId()}},
-		{"its id and the pictures of the row stored beside it", copyOf(blue, withRed.GetId()), []int64{withBlue.GetId()}},
-		{"no id and its pictures", copyOf(red, 0), []int64{withRed.GetId()}},
-		{"no id and pictures no row has", copyOf(green, 0), nil},
+		{"matching id and media", copyOf(red, withRed.GetId()), []int64{withRed.GetId()}},
+		{"matching id with sibling media", copyOf(blue, withRed.GetId()), []int64{withBlue.GetId()}},
+		{"no id with matching media", copyOf(red, 0), []int64{withRed.GetId()}},
+		{"no id with unknown media", copyOf(green, 0), nil},
 	} {
 		got, err := resolveCarried(ctx, db, id, []*sessionsv1.Message{c.held})
 		if err != nil {
 			t.Fatal(err)
 		}
 		if !slices.Equal(got, c.want) {
-			t.Errorf("a carried message with %s names %v, want %v", c.name, got, c.want)
+			t.Errorf("%s: resolveCarried = %v, want %v", c.name, got, c.want)
 		}
 	}
 	for picture, want := range map[*sessionsv1.Media]bool{red: true, blue: false} {
 		if kept, err := keptAsStored(ctx, db, id, copyOf(picture, withRed.GetId())); err != nil || kept != want {
-			t.Errorf("a leading message with the picture %v is kept as stored %v (%v), want %v", picture.GetData(), kept, err, want)
+			t.Errorf("keptAsStored(%v) = %v (%v), want %v", picture.GetData(), kept, err, want)
 		}
 	}
 	for picture, want := range map[*sessionsv1.Media]int{red: 1, blue: 0} {
@@ -1178,7 +1137,7 @@ func TestARowIdentityHoldsItsPictures(t *testing.T) {
 			t.Fatal(err)
 		}
 		if len(claims) != want || len(rewritten) != 0 {
-			t.Errorf("a held copy with the picture %v claims %v (rewritten %v), want %d claims", picture.GetData(), claims, rewritten, want)
+			t.Errorf("carriedTail(%v) claims=%v rewritten=%v, want %d claims", picture.GetData(), claims, rewritten, want)
 		}
 	}
 }

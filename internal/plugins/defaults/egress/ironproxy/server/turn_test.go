@@ -7,8 +7,7 @@ import (
 	ironconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/egress/ironproxy/config"
 )
 
-// A setting the setup would write the value it holds already is left as it is written when it names a variable, so the reference is never
-// written over by the value it stands for. Any other value is written
+// TestSetupKeepsReferences verifies that variable references matching the target value are preserved while new values are flagged for overwrite.
 func TestSetupKeepsReferences(t *testing.T) {
 	cfg := config.New(t.TempDir())
 	cfg.Register(config.Sections{{Key: ironconfig.Key, Title: "Key proxy", Settings: []config.Setting{
@@ -31,13 +30,13 @@ func TestSetupKeepsReferences(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !kept(cfg, ironconfig.TunnelPort, 9191) || !kept(cfg, ironconfig.Source, ironconfig.FromBitwarden) {
-		t.Fatal("a reference that comes to the value is written over")
+		t.Fatal("variable reference matching target value was not preserved")
 	}
 	if kept(cfg, ironconfig.TunnelPort, 9292) || kept(cfg, ironconfig.Source, ironconfig.FromEnv) {
-		t.Fatal("a new value is left unwritten")
+		t.Fatal("new value was unexpectedly preserved")
 	}
-	// Where the credentials come from is told as the settings write it
+	// Verify credentialSource returns the raw written reference.
 	if got := credentialSource(cfg); got != "${ICEBATH_TEST_SOURCE}" {
-		t.Fatalf("the source is told as %q", got)
+		t.Fatalf("credentialSource(cfg) = %q, want ${ICEBATH_TEST_SOURCE}", got)
 	}
 }

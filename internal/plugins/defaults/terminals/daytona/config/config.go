@@ -4,14 +4,14 @@ import terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
 
 const (
 	Key = terminalconfig.Key + ".daytona"
-	// Image sandboxes start from
+	// Base image for sandboxes.
 	Image = Key + ".image"
-	// Key of the Daytona account
+	// Daytona API key.
 	APIKey = Key + ".api_key"
 	APIURL = Key + ".api_url"
-	// Region sandboxes are made in, the account's default when empty
+	// Region for new sandboxes (empty uses the account default).
 	Target = Key + ".target"
 )
 
-// StandardURL is Daytona's own API address.
+// StandardURL is the default Daytona API URL.
 const StandardURL = "https://app.daytona.io/api"

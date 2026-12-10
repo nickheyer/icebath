@@ -13,14 +13,13 @@ type checks struct {
 	relay *relayserver.Relay
 }
 
-// What lets the relay lend the profile's sign-ins further than the user meant: an address other computers reach, its clients' file
-// open to others, and a client of no limit on such an address
+// Register registers relay security checks for network exposure, unbounded clients, and file permissions.
 func Register(registry *security.Registry, relay *relayserver.Relay) {
 	registry.Register(checks{relay: relay})
 }
 
 func (c checks) Checks(*config.Config) []security.Check {
-	return []security.Check{{Name: "relay.reach", Title: "Who the relay serves", Run: c.reach}}
+	return []security.Check{{Name: "relay.reach", Title: "Relay access", Run: c.reach}}
 }
 
 func (c checks) reach(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
@@ -31,12 +30,11 @@ func (c checks) reach(_ context.Context, cfg *config.Config) ([]security.Finding
 	standing := c.relay.Standing(cfg)
 	remote := !relayserver.Loopback(cfg.GetString(relayconfig.Address))
 	if remote && cfg.GetBool(relayconfig.Remote) {
-		out = append(out, security.Finding{Key: "remote", Severity: security.High, Title: "Other computers can reach the relay for your sign-ins",
-			About: "The relay accepts requests at " + standing.Address + ", which other computers can reach, and its keys cross the network " +
-				"without TLS, so anyone who sees a key can use your providers' subscriptions as you.",
-			Fix: "Set Address under Relay to " + relayconfig.DefaultAddress + ", turn off Remote access, and reach the relay from other " +
-				"computers through a TLS tunnel.",
-			Repairs: "Sets Address under Relay to " + relayconfig.DefaultAddress + " and turns off Remote access.",
+		out = append(out, security.Finding{Key: "remote", Severity: security.High, Title: "Relay is exposed to other computers",
+			About: "The relay listens on " + standing.Address + " without TLS. Anyone on the network who intercepts a client key can use your " +
+				"provider accounts.",
+			Fix:     "Set Address under Relay to " + relayconfig.DefaultAddress + ", disable Remote access, and use a TLS tunnel for remote access.",
+			Repairs: "Set Address under Relay to " + relayconfig.DefaultAddress + " and disable Remote access.",
 			Repair: func(context.Context) (string, error) {
 				if err := cfg.Set(relayconfig.Address, relayconfig.DefaultAddress); err != nil {
 					return "", err
@@ -44,16 +42,15 @@ func (c checks) reach(_ context.Context, cfg *config.Config) ([]security.Finding
 				if err := cfg.Set(relayconfig.Remote, false); err != nil {
 					return "", err
 				}
-				return "The relay now accepts requests only from this computer.", nil
+				return "Relay restricted to localhost.", nil
 			}})
 		clients, _ := c.relay.Clients(cfg)
 		for _, client := range clients {
 			if client.Limit == 0 {
 				out = append(out, security.Finding{Key: "unlimited/" + client.Name, Severity: security.Low,
-					Title: "A relay client has no request limit, and other computers can reach the relay",
-					About: "Anyone with the key for " + client.Name + " can send unlimited requests through your providers and use up your " +
-						"subscription limits.",
-					Fix: "Set a request limit for " + client.Name + " on the relay page, or turn off Remote access."})
+					Title: "Unlimited relay client exposed on network",
+					About: "Anyone holding the key for " + client.Name + " can send unlimited requests through your providers.",
+					Fix:   "Set a rate limit for " + client.Name + " on the Relay page, or disable Remote access."})
 			}
 		}
 	}
@@ -63,14 +60,14 @@ func (c checks) reach(_ context.Context, cfg *config.Config) ([]security.Finding
 		return out, err
 	}
 	if reach.Open() {
-		out = append(out, security.Finding{Key: "keys", Severity: security.Medium, Title: "Others can " + reach.Said() + " the clients of the relay",
-			About: reach.Subject() + " may " + reach.Said() + " " + path + ", which says who may use your sign-ins through the relay.",
-			Fix:   "Let only you read and change " + path + ".", Repairs: "Makes " + path + " yours alone.",
+		out = append(out, security.Finding{Key: "keys", Severity: security.Medium, Title: "Relay clients file allows " + reach.Said() + " access by others",
+			About: reach.Subject() + " can " + reach.Said() + " " + path + ", which controls relay client access.",
+			Fix:   "Restrict permissions on " + path + " to your user only.", Repairs: "Restrict " + path + " permissions to owner only.",
 			Repair: func(context.Context) (string, error) {
 				if err := security.Private(path); err != nil {
 					return "", err
 				}
-				return "Only you read and change the clients of the relay now.", nil
+				return "Restricted relay clients file permissions to owner only.", nil
 			}})
 	}
 	return out, nil

@@ -5,19 +5,18 @@ import (
 	"testing"
 )
 
-// naming is a registrant that keeps no store and names model settings keys for the store to keep an index of
+// naming is a test Keying registrant.
 type naming []string
 
 func (naming) Stores() map[string]Store { return nil }
 
 func (n naming) KeyedConfig() []string { return n }
 
-// The keys come from every registrant that names some, in the host registry and in a nested one, sorted and each once, and a nested
-// registry answers with the host's keys, so every store reads the same keys whichever registry it was given
+// TestKeyedConfigGathersEveryRegistrant verifies KeyedConfig aggregates, deduplicates, and sorts keys across host and nested registries.
 func TestKeyedConfigGathersEveryRegistrant(t *testing.T) {
 	host := &Sessions{}
 	if keys := host.KeyedConfig(); len(keys) != 0 {
-		t.Fatalf("a registry without registrants names %v", keys)
+		t.Fatalf("empty registry KeyedConfig = %v, want empty", keys)
 	}
 	nested := &Registry{}
 	host.Register(nested)
@@ -26,15 +25,15 @@ func TestKeyedConfigGathersEveryRegistrant(t *testing.T) {
 	nested.Register(lines{dir: t.TempDir()})
 	want := []string{"drafts", "inbox", "onboarding"}
 	if keys := host.KeyedConfig(); !slices.Equal(keys, want) {
-		t.Errorf("the host names %v, want %v", keys, want)
+		t.Errorf("host.KeyedConfig() = %v, want %v", keys, want)
 	}
 	if keys := nested.KeyedConfig(); !slices.Equal(keys, want) {
-		t.Errorf("the nested registry names %v, want the host's %v", keys, want)
+		t.Errorf("nested.KeyedConfig() = %v, want %v", keys, want)
 	}
-	// A registry of its own, nested in no host, names what its own registrants name
+	// Standalone unhosted registry collects only its own registrants.
 	alone := &Registry{}
 	alone.Register(naming{"zeta", "alpha", "zeta"})
 	if keys := alone.KeyedConfig(); !slices.Equal(keys, []string{"alpha", "zeta"}) {
-		t.Errorf("a registry in no host names %v", keys)
+		t.Errorf("alone.KeyedConfig() = %v, want [alpha zeta]", keys)
 	}
 }

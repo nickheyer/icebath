@@ -12,8 +12,7 @@ import (
 	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 )
 
-// The tools, toolsets and places of a host whose places' problems are found: the core of the web, files and commands every place but the
-// webhooks comes with, a tool of direct messages whose check turns Telegram away, and a board tool that runs only in sessions of the board
+// placesShelf registers test tools, toolsets, and surface bundles for PlaceProblems tests.
 type placesShelf struct{}
 
 func (placesShelf) Tools() []Def {
@@ -35,7 +34,7 @@ func (placesShelf) Bundles() []Bundle {
 		{Surface: "telegram", Title: "Telegram", Toolset: "icebath-cli"}, {Surface: "webhook", Title: "Webhooks", Toolset: "web"}}
 }
 
-// A tools host with the shelf in a folder of the test's own, and the settings of its default profile, which the places are set in
+// placesHost creates an isolated Tools host and default profile config with placesShelf registered.
 func placesHost(t *testing.T) (*Tools, *config.Config) {
 	t.Helper()
 	dir := t.TempDir()
@@ -51,7 +50,7 @@ func placesHost(t *testing.T) (*Tools, *config.Config) {
 	return host, cfg.In("default")
 }
 
-// Saves what the settings change of each place, every other place left as shipped
+// placesSaved writes per-surface tool overrides to config.
 func placesSaved(t *testing.T, cfg *config.Config, places map[string]map[string]any) {
 	t.Helper()
 	table := map[string]any{}
@@ -63,7 +62,7 @@ func placesSaved(t *testing.T, cfg *config.Config, places map[string]map[string]
 	}
 }
 
-// Keys of the problems, in the order they are told
+// placesKeys returns problem keys in order.
 func placesKeys(problems []PlaceProblem) []string {
 	keys := make([]string, len(problems))
 	for i, problem := range problems {
@@ -72,35 +71,34 @@ func placesKeys(problems []PlaceProblem) []string {
 	return keys
 }
 
-// The problem of the key, failing the test when there is none
+// placesFound returns the PlaceProblem matching key or fails the test.
 func placesFound(t *testing.T, problems []PlaceProblem, key string) PlaceProblem {
 	t.Helper()
 	at := slices.IndexFunc(problems, func(p PlaceProblem) bool { return p.Key == key })
 	if at < 0 {
-		t.Fatalf("no problem %s among %v", key, placesKeys(problems))
+		t.Fatalf("missing problem %s among %v", key, placesKeys(problems))
 	}
 	return problems[at]
 }
 
-// Places as shipped, and places whose changes name what there is, have nothing wrong: populated places warn of nothing
+// TestPlacesAsShippedHaveNoProblems verifies that default bundles and valid overrides report no problems.
 func TestPlacesAsShippedHaveNoProblems(t *testing.T) {
 	host, cfg := placesHost(t)
 	if problems := host.PlaceProblems(cfg); len(problems) > 0 {
-		t.Fatalf("the places as shipped have problems: %v", placesKeys(problems))
+		t.Fatalf("default places reported problems: %v", placesKeys(problems))
 	}
 	placesSaved(t, cfg, map[string]map[string]any{"cli": {toolsconfig.PlaceBase: "core", toolsconfig.PlaceOn: []any{"chats", "all"}},
 		"webhook": {toolsconfig.PlaceOff: []any{"terminal"}, toolsconfig.PlaceOn: []any{"file"}}})
 	if problems := host.PlaceProblems(cfg); len(problems) > 0 {
-		t.Fatalf("places changed to what there is have problems: %v", placesKeys(problems))
+		t.Fatalf("valid overrides reported problems: %v", placesKeys(problems))
 	}
 	if said := host.Problems(cfg); len(said) > 0 {
-		t.Fatalf("the check of the saved settings says %v", said)
+		t.Fatalf("Problems() = %v, want empty", said)
 	}
 }
 
-// A name a place starts from, turns on or turns off that is not a toolset or tool is said, with the one a user most likely meant: for the
-// toolset it starts from, the one it comes with, as upstream's did-you-mean points at the platform's own bundle. A place left with no tool
-// is said of it alone while other places have tools, and the check of the saved settings says each problem with what sets it right
+// TestPlaceNamesThatAreNotAToolsetOrTool verifies unknown base/on/off errors, close-match suggestions,
+// empty-place reporting, and Problems() formatting.
 func TestPlaceNamesThatAreNotAToolsetOrTool(t *testing.T) {
 	host, cfg := placesHost(t)
 	placesSaved(t, cfg, map[string]map[string]any{"cli": {toolsconfig.PlaceBase: "icebath"},
@@ -108,107 +106,105 @@ func TestPlaceNamesThatAreNotAToolsetOrTool(t *testing.T) {
 	problems := host.PlaceProblems(cfg)
 	want := []string{"unknown:cli:toolset:icebath", "empty:cli", "unknown:telegram:on:webb", "unknown:telegram:off:ghost"}
 	if got := placesKeys(problems); !slices.Equal(got, want) {
-		t.Fatalf("the problems are %v, want %v", got, want)
+		t.Fatalf("keys = %v, want %v", got, want)
 	}
 	cases := []struct {
 		key, said, fix string
 	}{
-		{"unknown:cli:toolset:icebath", "Command line is set to start from icebath, which is not a toolset or tool.",
-			"Did you mean icebath-cli? Pick the toolset Command line starts from on the Tools screen, under Places, or put the place back as shipped."},
-		{"empty:cli", "The agent has no tools in Command line.",
-			"Turn toolsets on for Command line on the Tools screen, under Places, or put the place back as shipped."},
-		{"unknown:telegram:on:webb", "webb is turned on for Telegram, but it is not a toolset or tool.",
-			"Did you mean web? Take webb out of Turned on for Telegram, in Places under Tools in /settings, or put the place back as shipped on the " +
+		{"unknown:cli:toolset:icebath", "Command line uses base toolset icebath, which is not a known toolset or tool.",
+			"Did you mean icebath-cli? Choose a valid base toolset for Command line on the Tools screen under Places, or reset it to defaults."},
+		{"empty:cli", "No tools are available in Command line.",
+			"Enable toolsets for Command line on the Tools screen under Places, or reset it to defaults."},
+		{"unknown:telegram:on:webb", "webb is enabled for Telegram, but it is not a known toolset or tool.",
+			"Did you mean web? Remove webb from Turned on for Telegram, in Places under Tools in /settings, or reset the place to defaults on the " +
 				"Tools screen."},
 	}
 	for _, c := range cases {
 		problem := placesFound(t, problems, c.key)
 		if problem.Said != c.said || problem.Fix != c.fix {
-			t.Errorf("%s is said as %q with %q", c.key, problem.Said, problem.Fix)
+			t.Errorf("%s: got (%q, %q), want (%q, %q)", c.key, problem.Said, problem.Fix, c.said, c.fix)
 		}
 	}
 	ghost := placesFound(t, problems, "unknown:telegram:off:ghost")
-	if ghost.Said != "ghost is turned off for Telegram, but it is not a toolset or tool." || ghost.Name != "ghost" ||
-		!strings.HasSuffix(ghost.Fix, "Take ghost out of Turned off for Telegram, in Places under Tools in /settings, or put the place back "+
-			"as shipped on the Tools screen.") {
-		t.Errorf("the name turned off is said as %q with %q", ghost.Said, ghost.Fix)
+	if ghost.Said != "ghost is disabled for Telegram, but it is not a known toolset or tool." || ghost.Name != "ghost" ||
+		!strings.HasSuffix(ghost.Fix, "Remove ghost from Turned off for Telegram, in Places under Tools in /settings, or reset the place to "+
+			"defaults on the Tools screen.") {
+		t.Errorf("unknown disabled entry: got (%q, %q)", ghost.Said, ghost.Fix)
 	}
 	said := host.Problems(cfg)
 	if len(said) != len(problems) {
-		t.Fatalf("the check of the saved settings says %d problems, not %d", len(said), len(problems))
+		t.Fatalf("Problems() count = %d, want %d", len(said), len(problems))
 	}
 	for i, problem := range problems {
 		if said[i] != problem.Said+" "+problem.Fix {
-			t.Errorf("the check of the saved settings says %q for %s", said[i], problem.Key)
+			t.Errorf("Problems()[%d] = %q, want %q", i, said[i], problem.Said+" "+problem.Fix)
 		}
 	}
 }
 
-// A toolset or tool a place starts from or turns on that can run elsewhere, but whose check turns the place away, is said as upstream says
-// a toolset not available on a platform, and a place whose tools are all such is said to have none. One that can run nowhere is no problem
-// of the place, and one turned on where its check takes the place is none either
+// TestPlaceToolsNeverOfferedThere verifies reporting when an enabled toolset or tool is runnable elsewhere
+// but blocked by surface checks.
 func TestPlaceToolsNeverOfferedThere(t *testing.T) {
 	host, cfg := placesHost(t)
 	placesSaved(t, cfg, map[string]map[string]any{"cli": {toolsconfig.PlaceOn: []any{"chats", "board"}},
 		"telegram": {toolsconfig.PlaceBase: "chats"}, "webhook": {toolsconfig.PlaceOn: []any{"chats"}}})
 	problems := host.PlaceProblems(cfg)
 	if got, want := placesKeys(problems), []string{"unoffered:telegram:toolset:chats", "empty:telegram"}; !slices.Equal(got, want) {
-		t.Fatalf("the problems are %v, want %v", got, want)
+		t.Fatalf("keys = %v, want %v", got, want)
 	}
 	base := problems[0]
-	if base.Said != "Telegram is set to start from chats, but none of its tools is offered there." || base.Fix != "Pick another toolset for "+
-		"Telegram to start from on the Tools screen, under Places, or put the place back as shipped." {
-		t.Errorf("the toolset never offered is said as %q with %q", base.Said, base.Fix)
+	if base.Said != "Telegram uses base toolset chats, but none of its tools are available there." || base.Fix != "Choose another base toolset for "+
+		"Telegram on the Tools screen under Places, or reset it to defaults." {
+		t.Errorf("unoffered base: got (%q, %q)", base.Said, base.Fix)
 	}
 	placesSaved(t, cfg, map[string]map[string]any{"telegram": {toolsconfig.PlaceOn: []any{"dm_send"}}})
 	problems = host.PlaceProblems(cfg)
 	if got, want := placesKeys(problems), []string{"unoffered:telegram:on:dm_send"}; !slices.Equal(got, want) {
-		t.Fatalf("the problems are %v, want %v", got, want)
+		t.Fatalf("keys = %v, want %v", got, want)
 	}
-	if tool := problems[0]; tool.Said != "dm_send is turned on for Telegram, but the tool is never offered there." ||
-		tool.Fix != "Turn dm_send off for Telegram on the Tools screen, under Places." {
-		t.Errorf("the tool never offered is said as %q with %q", tool.Said, tool.Fix)
+	if tool := problems[0]; tool.Said != "dm_send is enabled for Telegram, but that tool is never available there." ||
+		tool.Fix != "Disable dm_send for Telegram on the Tools screen under Places." {
+		t.Errorf("unoffered tool: got (%q, %q)", tool.Said, tool.Fix)
 	}
 }
 
-// A name a place turns both on and off is said once, as off
+// TestPlaceNameTurnedOnAndOff verifies reporting when the same name appears in both on and off lists.
 func TestPlaceNameTurnedOnAndOff(t *testing.T) {
 	host, cfg := placesHost(t)
 	placesSaved(t, cfg, map[string]map[string]any{"telegram": {toolsconfig.PlaceOn: []any{"web", "web"}, toolsconfig.PlaceOff: []any{"web"}}})
 	problems := host.PlaceProblems(cfg)
 	if got, want := placesKeys(problems), []string{"both:telegram:web"}; !slices.Equal(got, want) {
-		t.Fatalf("the problems are %v, want %v", got, want)
+		t.Fatalf("keys = %v, want %v", got, want)
 	}
-	if problems[0].Said != "web is turned both on and off for Telegram, so it stays off." || problems[0].Fix != "Take it out of Turned on "+
-		"for Telegram, in Places under Tools in /settings, or out of Turned off there." {
-		t.Errorf("the name turned on and off is said as %q with %q", problems[0].Said, problems[0].Fix)
+	if problems[0].Said != "web is both enabled and disabled for Telegram, so it remains disabled." || problems[0].Fix != "Remove it from Turned on "+
+		"for Telegram, in Places under Tools in /settings or from Turned off." {
+		t.Errorf("conflicting entry: got (%q, %q)", problems[0].Said, problems[0].Fix)
 	}
 }
 
-// When no place's sessions get a tool, that is said once for every place rather than once for each, as upstream's zero-valid-toolsets net
+// TestNoPlaceGetsATool verifies that when all places lack tools, a single global problem is emitted and repaired.
 func TestNoPlaceGetsATool(t *testing.T) {
 	host, cfg := placesHost(t)
 	placesSaved(t, cfg, map[string]map[string]any{"cli": {toolsconfig.PlaceOff: []any{"icebath-cli"}},
 		"telegram": {toolsconfig.PlaceOff: []any{"core"}}, "webhook": {toolsconfig.PlaceOff: []any{"web"}}})
 	problems := host.PlaceProblems(cfg)
 	if got, want := placesKeys(problems), []string{"empty"}; !slices.Equal(got, want) {
-		t.Fatalf("the problems are %v, want %v", got, want)
+		t.Fatalf("keys = %v, want %v", got, want)
 	}
-	if problems[0].Said != "The agent has no tools in any place." || problems[0].Place.Surface != "" {
-		t.Errorf("no tool anywhere is said as %q of %q", problems[0].Said, problems[0].Place.Surface)
+	if problems[0].Said != "No tools are enabled in any place." || problems[0].Place.Surface != "" {
+		t.Errorf("global empty problem: got (%q, surface=%q)", problems[0].Said, problems[0].Place.Surface)
 	}
 	said, err := host.Repair(cfg, problems[0])
-	if err != nil || said != "Every place is back to the tools it comes with." {
-		t.Fatalf("putting every place back says %q: %v", said, err)
+	if err != nil || said != "Reset all places to their default toolsets." {
+		t.Fatalf("Repair() = (%q, %v)", said, err)
 	}
 	if left := host.PlaceProblems(cfg); len(left) > 0 {
-		t.Errorf("every place put back still has %v", placesKeys(left))
+		t.Errorf("remaining problems after reset: %v", placesKeys(left))
 	}
 }
 
-// Each problem is set right in the place's settings alone, one at a time, saying what was done: a place goes back to the toolset it comes
-// with, a name leaves the list that holds it, a place whose sessions get no tool is put back as shipped, and a place left with no change of
-// its own leaves the settings
+// TestPlaceProblemsRepaired verifies step-by-step repair of invalid base, on, off, conflicting, and empty problems,
+// and ensures empty surface overrides are pruned from config.
 func TestPlaceProblemsRepaired(t *testing.T) {
 	host, cfg := placesHost(t)
 	placesSaved(t, cfg, map[string]map[string]any{"cli": {toolsconfig.PlaceBase: "icebath"},
@@ -216,7 +212,7 @@ func TestPlaceProblemsRepaired(t *testing.T) {
 		"webhook":  {toolsconfig.PlaceOn: []any{"web"}, toolsconfig.PlaceOff: []any{"web"}}})
 	if got, want := placesKeys(host.PlaceProblems(cfg)), []string{"unknown:cli:toolset:icebath", "empty:cli", "unknown:telegram:on:webb",
 		"unoffered:telegram:on:dm_send", "unknown:telegram:off:ghost", "both:webhook:web", "empty:webhook"}; !slices.Equal(got, want) {
-		t.Fatalf("the problems are %v, want %v", got, want)
+		t.Fatalf("keys = %v, want %v", got, want)
 	}
 	var said []string
 	for range 10 {
@@ -226,20 +222,20 @@ func TestPlaceProblemsRepaired(t *testing.T) {
 		}
 		done, err := host.Repair(cfg, problems[0])
 		if err != nil {
-			t.Fatalf("repairing %s: %v", problems[0].Key, err)
+			t.Fatalf("Repair(%s): %v", problems[0].Key, err)
 		}
 		said = append(said, done)
 	}
-	want := []string{"Command line starts from the toolset it comes with, icebath-cli.", "Took webb out of Turned on for Telegram.",
-		"Took dm_send out of Turned on for Telegram.", "Took ghost out of Turned off for Telegram.",
-		"Took web out of Turned on for Webhooks, so it stays off.", "Webhooks is back to the tools it comes with."}
+	want := []string{"Command line now uses its default toolset, icebath-cli.", "Removed webb from Turned on for Telegram.",
+		"Removed dm_send from Turned on for Telegram.", "Removed ghost from Turned off for Telegram.",
+		"Removed web from Turned on for Webhooks, leaving it disabled.", "Reset Webhooks to its default toolsets."}
 	if !slices.Equal(said, want) {
-		t.Fatalf("the repairs said %q, want %q", said, want)
+		t.Fatalf("repairs = %q, want %q", said, want)
 	}
 	if places, _ := cfg.Get(toolsconfig.Places).(map[string]any); len(places) > 0 {
-		t.Errorf("places with no change of their own are kept in the settings: %v", places)
+		t.Errorf("empty surface overrides remained in config: %v", places)
 	}
 	if _, err := host.Repair(cfg, PlaceProblem{}); err == nil {
-		t.Error("a problem of no place was repaired")
+		t.Error("expected error when repairing empty PlaceProblem")
 	}
 }

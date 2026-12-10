@@ -10,18 +10,16 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
 )
 
-// The reads below are the read side of the deletion fence. A delete marks every id it removes in retired_sessions, so no create,
-// admission or route uses the id again: the marker of a user's delete stays for good, and the marker of a housekeeping sweep ages out
-// at the retry horizon. A marker past the horizon fences nothing from the moment it ages out, also before the tombstone reaper deletes it,
-// so every reader here and the reaper agree on which ids are retired
+// Read side of the deletion fence. Deletes record every removed ID in
+// retired_sessions so create, admission, and routing skip it: user deletes
+// never expire, while sweep markers expire at RetryHorizon.
 
-// fenceHorizon returns the time before which a sweep's marker has aged out: the retry horizon before now
+// fenceHorizon returns the timestamp before which sweep retirement markers expire.
 func fenceHorizon() float64 {
 	return now() - authority.RetryHorizon.Seconds()
 }
 
-// retiredIn reports whether the session id carries a live retirement marker: the marker of a user's delete, which never ages out, or
-// the marker of a sweep that is younger than the retry horizon
+// retiredIn reports whether id has an active retirement marker (permanent user delete or unexpired sweep).
 func retiredIn(ctx context.Context, q querier, id string) (bool, error) {
 	var one int
 	err := q.QueryRowContext(ctx, `SELECT 1 FROM retired_sessions WHERE session_id = ? AND (expires = 0 OR retired_at > ?)`, id,
@@ -32,10 +30,8 @@ func retiredIn(ctx context.Context, q querier, id string) (bool, error) {
 	return err == nil, err
 }
 
-// createConflict returns the refusal of a create that names the session id itself, and nil when the id is free: a *fault.Conflict on
-// the session when a session with the id exists, and a *fault.Retired when a delete retired the id. A session made again beside its
-// marker would list fine and then refuse every turn, so a retired id is never created again. The create runs it in its own write, so a
-// racing create of the same id sees the row
+// createConflict checks whether id can be created, returning *fault.Conflict if
+// live, *fault.Retired if retired, or nil if free.
 func createConflict(ctx context.Context, q querier, id string) error {
 	var one int
 	err := q.QueryRowContext(ctx, `SELECT 1 FROM sessions WHERE id = ?`, id).Scan(&one)
@@ -55,10 +51,8 @@ func createConflict(ctx context.Context, q querier, id string) error {
 	return nil
 }
 
-// keepPassedFences makes the markers that a walk of the chain passed on its way to the session id permanent, inside the write that binds
-// the session as the successor of the chain. The successor holds the conversation now, so a sweep's marker that aged out would send a
-// later walk back to the generation it passed. It returns false when a passed generation has no live marker any more, because a sweep's
-// marker aged out since the walk: a walk now stops there, so the caller must not bind the session as its successor
+// keepPassedFences makes all retirement markers skipped before id permanent
+// inside tx. It returns false if any skipped marker expired before binding.
 func keepPassedFences(ctx context.Context, tx *sql.Tx, chain authority.GenerationChain, id string) (bool, error) {
 	for n := 0; ; n++ {
 		passed := chain.ID(n)
@@ -76,9 +70,7 @@ func keepPassedFences(ctx context.Context, tx *sql.Tx, chain authority.Generatio
 	}
 }
 
-// requireUnpinned refuses as session_pinned a delete whose targets hold a pinned session. A delete that keeps pins runs it on its own
-// walk, between the walk and the idle check, so a pin set after the caller's preview, or a pin on a compression step or a delegated
-// session that the listing never showed, still refuses the delete
+// requireUnpinned returns session_pinned if any session in targets is pinned.
 func requireUnpinned(ctx context.Context, q querier, targets []string) error {
 	listed, err := json.Marshal(targets)
 	if err != nil {
@@ -93,11 +85,10 @@ func requireUnpinned(ctx context.Context, q querier, targets []string) error {
 	case err != nil:
 		return err
 	}
-	return fault.Refuse(fault.ReasonSessionPinned, "session_id", "the delete would remove a pinned chat")
+	return fault.Refuse(fault.ReasonSessionPinned, "session_id", "cannot delete a pinned session")
 }
 
-// RetiredSession reports whether the session id carries a live retirement marker: a user's delete retired it, or a sweep retired it
-// within the retry horizon.
+// RetiredSession reports whether session has an active retirement marker.
 func (s *store) RetiredSession(ctx context.Context, session string) (bool, error) {
 	db, done, err := s.read(ctx)
 	if err != nil {
@@ -107,20 +98,16 @@ func (s *store) RetiredSession(ctx context.Context, session string) (bool, error
 	return retiredIn(ctx, db, session)
 }
 
-// FirstGeneration walks the chain from the generation number start, in one read, and returns the first generation that a new request
-// may use: the first whose session id is not retired, with the title, the surface label and the archived flag of its session, or no row
-// when no session has the id. A generation whose session a delete retired is passed, so a derived id whose session was deleted moves on
-// to its next generation and is never made again. With pinned, a retired generation that holds the tombstone of the pinned sender and
-// request id is returned without a row, so an exact retry stays on the generation it was admitted to and is answered from its
-// tombstone. Every caller and every restart picks the same generation, because the walk reads only stored rows. A missing chain and a
-// negative start are invalid_params.
+// FirstGeneration walks chain from start and returns the first non-retired
+// generation (with its row metadata if present), or a retired generation
+// matching pinned for tombstone replay.
 func (s *store) FirstGeneration(ctx context.Context, chain authority.GenerationChain, pinned *authority.PinnedIdentity,
 	start int) (authority.GenerationPick, error) {
 	if chain == nil {
-		return authority.GenerationPick{}, fault.Refuse(fault.ReasonInvalidParams, "chain", "the request names no chain of session ids")
+		return authority.GenerationPick{}, fault.Refuse(fault.ReasonInvalidParams, "chain", "chain is required")
 	}
 	if start < 0 {
-		return authority.GenerationPick{}, fault.Refuse(fault.ReasonInvalidParams, "start", "the first generation number is below zero")
+		return authority.GenerationPick{}, fault.Refuse(fault.ReasonInvalidParams, "start", "start must be non-negative")
 	}
 	db, done, err := s.read(ctx)
 	if err != nil {
@@ -152,7 +139,7 @@ func (s *store) FirstGeneration(ctx context.Context, chain authority.GenerationC
 	}
 }
 
-// generationRow returns the title, the surface label and the archived flag of the session, and nil when no session has the id
+// generationRow returns the title, surface/source label, and archived flag for id, or nil if missing.
 func generationRow(ctx context.Context, q querier, id string) (*authority.GenerationRow, error) {
 	var row authority.GenerationRow
 	var archived int
@@ -168,9 +155,7 @@ func generationRow(ctx context.Context, q querier, id string) (*authority.Genera
 	return &row, nil
 }
 
-// HasMutationReceipt reports, in one read, whether a mutation receipt exists for the sender, the session and the request id, whatever
-// change it answered. A sender, session or request id that is not an identity text is an invalid_params refusal, as ReceiptKey refuses
-// it.
+// HasMutationReceipt reports whether a mutation receipt exists for principal, session, and request.
 func (s *store) HasMutationReceipt(ctx context.Context, principal authority.Principal, session, request string) (bool, error) {
 	key, err := authority.ReceiptKey(principal, session, request)
 	if err != nil {
@@ -189,8 +174,7 @@ func (s *store) HasMutationReceipt(ctx context.Context, principal authority.Prin
 	return err == nil, err
 }
 
-// MutationReceipt returns the stored result of a mutation receipt for the sender, the session and the request id, or nil and false when
-// none exists.
+// MutationReceipt returns the stored result for principal, session, and request, or (nil, false, nil) if absent.
 func (s *store) MutationReceipt(ctx context.Context, principal authority.Principal, session, request string) (map[string]any, bool,
 	error) {
 	key, err := authority.ReceiptKey(principal, session, request)
@@ -214,13 +198,12 @@ func (s *store) MutationReceipt(ctx context.Context, principal authority.Princip
 		Result map[string]any `json:"result"`
 	}
 	if err := json.Unmarshal([]byte(raw), &receipt); err != nil {
-		return nil, false, fault.Refuse(fault.ReasonStorageUnavailable, "receipt_json", "a stored change receipt is not a JSON object")
+		return nil, false, fault.Refuse(fault.ReasonStorageUnavailable, "receipt_json", "stored mutation receipt is not a JSON object")
 	}
 	return receipt.Result, true, nil
 }
 
-// ExpiringRetirements returns, in one read, the ids among the sessions whose live retirement marker is a sweep's, which ages out at the
-// retry horizon. An id that a user's delete retired, an id whose sweep marker aged out and an id without a marker are left out.
+// ExpiringRetirements returns the subset of ids with an unexpired sweep retirement marker.
 func (s *store) ExpiringRetirements(ctx context.Context, ids []string) (map[string]bool, error) {
 	expiring := map[string]bool{}
 	if len(ids) == 0 {

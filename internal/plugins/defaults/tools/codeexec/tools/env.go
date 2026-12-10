@@ -21,22 +21,18 @@ import (
 const windows = runtime.GOOS == "windows"
 
 var (
-	// safePrefixes lists the name prefixes that keep a variable in a script's environment
+	// safePrefixes lists environment variable prefixes inherited by scripts.
 	safePrefixes = []string{"PATH", "HOME", "USER", "LANG", "LC_", "TERM", "TMPDIR", "TMP", "TEMP", "SHELL", "LOGNAME", "XDG_", "PYTHONPATH",
 		"VIRTUAL_ENV", "CONDA"}
-	// icebathKept lists the icebath variables that a script keeps by exact name
+	// icebathKept lists icebath-specific variables preserved in script environments.
 	icebathKept = []string{"ICEBATH_HOME", "ICEBATH_PROFILE", "ICEBATH_CONFIG", "ICEBATH_ENV", "ICEBATH_DELEGATED_CHILD_CONTEXT", terminal.LineageEnv}
-	// windowsEssential lists the variables that every Windows program needs to start
+	// windowsEssential lists standard Windows system variables required by subprocesses.
 	windowsEssential = []string{"SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "PATHEXT", "OS", "PROCESSOR_ARCHITECTURE", "NUMBER_OF_PROCESSORS",
 		"PUBLIC", "ALLUSERSPROFILE", "PROGRAMDATA", "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMW6432", "APPDATA", "LOCALAPPDATA", "USERPROFILE",
 		"USERDOMAIN", "USERNAME", "HOMEDRIVE", "HOMEPATH", "COMPUTERNAME"}
 )
 
-// childEnv returns the environment for a script that runs on this machine for the session. It starts from the session environment,
-// keeps each variable on the profile's passthrough list, drops every other credential name by tools.SecretEnvName, and then keeps a
-// variable with a safe prefix, a toolchain variable that the session's client on this machine sent, an icebath variable from
-// icebathKept and, on Windows, an essential Windows variable. The module's socket and token, UTF-8 Python and the staged module first
-// on PYTHONPATH go on top.
+// childEnv builds the scrubbed execution environment for local scripts, preserving passthrough, safe, and essential variables.
 func (r *registrant) childEnv(call *tools.Call, socket, token, dir string) map[string]string {
 	cfg := call.Env.Config
 	base := r.host.SessionEnv(cfg, call.SessionID)
@@ -63,8 +59,7 @@ func (r *registrant) childEnv(call *tools.Call, socket, token, dir string) map[s
 	if len(dropped) > 0 {
 		slices.Sort(dropped)
 		log.Debug().Int("count", len(dropped)).Str("names", strings.Join(dropped, ", ")).
-			Msg("execute_code: dropped non-allowlisted ICEBATH_* variables from the script's environment. Pass one through the profile's " +
-				"passthrough variables if a script needs it")
+			Msg("execute_code: dropped non-allowlisted ICEBATH_* variables from script environment; add to profile passthrough if needed")
 	}
 	if key, ok := terminal.PathKey(env); ok {
 		env[key] = r.packages.Path(env[key])
@@ -83,8 +78,7 @@ func (r *registrant) childEnv(call *tools.Call, socket, token, dir string) map[s
 	return env
 }
 
-// timezone returns the time zone that the profile sets. It returns an empty string when the profile keeps this machine's zone or sets
-// an unknown zone name.
+// timezone returns the configured IANA timezone name, or "" if unset or invalid.
 func timezone(cfg *config.Config) string {
 	zone, err := cfg.Zone()
 	if err != nil {
@@ -96,7 +90,7 @@ func timezone(cfg *config.Config) string {
 	return zone.String()
 }
 
-// mode returns the profile's script mode: strict when the setting says strict, and project for every other value.
+// mode returns the script execution mode (strict or project).
 func mode(cfg *config.Config) string {
 	if m := strings.ToLower(strings.TrimSpace(cfg.GetString(codeconfig.Mode))); m == codeconfig.Strict {
 		return m
@@ -104,9 +98,7 @@ func mode(cfg *config.Config) string {
 	return codeconfig.Project
 }
 
-// python returns the interpreter for the session's scripts. In project mode it is the Python in the active virtualenv or conda
-// environment when that Python is usable. Otherwise it is the first usable Python on the session's PATH, then the package manager's
-// Python, which the package manager installs when it is missing and the profile allows the install.
+// python resolves the Python interpreter, checking active venv/conda environments in project mode before falling back to managed Python.
 func (r *registrant) python(ctx context.Context, cfg *config.Config, env map[string]string) (string, error) {
 	if mode(cfg) == codeconfig.Project {
 		dir, names := "bin", []string{"python", "python3"}
@@ -135,9 +127,7 @@ func (r *registrant) python(ctx context.Context, cfg *config.Config, env map[str
 	return r.packages.Python(ctx, cfg, env, "execute_code runs Python scripts")
 }
 
-// folder returns the working folder for the session's scripts. Strict mode always uses the staging folder. Project mode uses the folder
-// where the session's commands last ended, then the session's folder, then the terminal's configured folder, then the staging folder. A
-// script never runs in the starting folder for the server process.
+// folder returns the script working directory, using staging in strict mode and the session directory chain in project mode.
 func (r *registrant) folder(call *tools.Call, staging string) string {
 	cfg := call.Env.Config
 	if mode(cfg) != codeconfig.Project {

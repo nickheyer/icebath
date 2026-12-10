@@ -12,11 +12,10 @@ func registerBackup(registry *backup.Registry) {
 	registry.Register(kept{})
 }
 
-// What the relay keeps of the profile: its clients, each key kept as its hash beside what the client used, which decide who may use the
-// profile's sign-ins, so they go only where keys go. And the lock of its listener, which no backup carries
+// Keeps registers the relay clients file as a secret and excludes the listener lock file from backups.
 func (kept) Keeps(*config.Config) []backup.Kept {
 	return []backup.Kept{
-		{Path: relayconfig.Folder + "/" + relayconfig.ClientsName, Kind: backup.Secret, Title: "Clients of the relay"},
+		{Path: relayconfig.Folder + "/" + relayconfig.ClientsName, Kind: backup.Secret, Title: "Relay clients"},
 		{Path: relayconfig.Folder + "/listen.lock", Kind: backup.Never},
 	}
 }

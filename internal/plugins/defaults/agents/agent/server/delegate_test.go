@@ -11,29 +11,27 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// TestDelegateResultsStayWhole checks that a read of a transcript that asks for previews keeps the results of delegate_task whole, as
-// upstream keeps them among its card tools: they draw a card of every subagent's outcome, which reads the whole of them
+// TestDelegateResultsStayWhole checks that delegate_task requests full tool previews without truncation.
 func TestDelegateResultsStayWhole(t *testing.T) {
 	cfg := config.New(t.TempDir())
 	t.Cleanup(func() { cfg.Close() })
 	backends := delegation.New(cfg)
 	defs := delegates{&Agent{ctx: t.Context(), config: cfg, delegation: &backends.Registry}}.Tools()
 	if len(defs) != 1 || defs[0].Name != "delegate_task" {
-		t.Fatalf("the delegation tools are %d, want delegate_task alone", len(defs))
+		t.Fatalf("got %d delegation tools, want 1 (delegate_task)", len(defs))
 	}
 	if got := defs[0].Preview; !got.Whole || got.Long || len(got.Bodies) > 0 || len(got.Scalars) > 0 {
-		t.Errorf("delegate_task declares the preview %+v, want it whole and nothing more", got)
+		t.Errorf("delegate_task preview = %+v, want Whole=true with no truncation", got)
 	}
 }
 
-// costQueued is one usage delta a store was handed, with the session it was queued for
+// costQueued records a queued usage delta and its target session ID.
 type costQueued struct {
 	session string
 	delta   sessions.UsageDelta
 }
 
-// costStore is a store with session records that keeps every usage delta queued to it, in order. Its reads and its queue refuse a context
-// that ended, as the store's do
+// costStore is a mock sessions.Store that records QueueUsage deltas and respects context cancellation.
 type costStore struct {
 	sessions.Store
 	mu      sync.Mutex
@@ -65,7 +63,7 @@ func (s *costStore) QueueUsage(ctx context.Context, id string, delta sessions.Us
 	return nil
 }
 
-// taken returns the deltas queued so far and forgets them
+// taken returns and clears all queued usage deltas.
 func (s *costStore) taken() []costQueued {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -74,7 +72,7 @@ func (s *costStore) taken() []costQueued {
 	return queued
 }
 
-// costAgent returns an agent over a store that holds the records, the store the agent's settings select
+// costAgent creates an Agent backed by a costStore containing records.
 func costAgent(t *testing.T, records map[string]*sessionsv1.Session) (*Agent, *costStore) {
 	t.Helper()
 	cfg := config.New(t.TempDir())
@@ -85,11 +83,8 @@ func costAgent(t *testing.T, records map[string]*sessionsv1.Session) (*Agent, *c
 	return &Agent{ctx: t.Context(), config: cfg, sessions: &host.Registry}, store
 }
 
-// TestSubagentCostIsQueued checks the roll-up of what subagents cost into the session that delegated to them, as upstream folds the cost of
-// children into their parent: one delta through the store's usage queue that adds the cost to the estimate under the subagent task, with no
-// calls, tokens, billed cost or route. The cost status becomes estimated only while the session states none or an unknown one, and the cost
-// source subagent only while it states none, so a cost the session's own calls stated stays. The source and profile come from the record,
-// or from the run of the session when the record can't be read, and a parent whose context ended still pays with what its record states
+// TestSubagentCostIsQueued verifies that subagent costs are rolled up into the parent session's usage queue, updating CostStatus and
+// CostSource only when unset or unknown.
 func TestSubagentCostIsQueued(t *testing.T) {
 	record := func(status, source string) *sessionsv1.Session {
 		return &sessionsv1.Session{Source: "cli", Profile: "work", Usage: &sessionsv1.Usage{CostStatus: status, CostSource: source}}
@@ -105,30 +100,30 @@ func TestSubagentCostIsQueued(t *testing.T) {
 		total         float64
 		want          sessions.UsageDelta
 	}{
-		{"a session that states an unknown cost from no source", "unknown", t.Context(), 0.25, sessions.UsageDelta{Estimated: 0.25,
+		{"session with unknown cost status and no source", "unknown", t.Context(), 0.25, sessions.UsageDelta{Estimated: 0.25,
 			CostStatus: "estimated", CostSource: "subagent", Source: "cli", Profile: "work", Task: subagentTask}},
-		{"a session that states no cost", "blank", t.Context(), 0.5, sessions.UsageDelta{Estimated: 0.5, CostStatus: "estimated",
+		{"session with blank cost status and source", "blank", t.Context(), 0.5, sessions.UsageDelta{Estimated: 0.5, CostStatus: "estimated",
 			CostSource: "subagent", Source: "cli", Profile: "work", Task: subagentTask}},
-		{"a session whose own calls stated their cost", "stated", t.Context(), 1.5, sessions.UsageDelta{Estimated: 1.5, Source: "cli",
+		{"session with existing cost status and source", "stated", t.Context(), 1.5, sessions.UsageDelta{Estimated: 1.5, Source: "cli",
 			Profile: "work", Task: subagentTask}},
-		{"a session with a known cost status and no source", "included", t.Context(), 0.75, sessions.UsageDelta{Estimated: 0.75,
+		{"session with known cost status and no source", "included", t.Context(), 0.75, sessions.UsageDelta{Estimated: 0.75,
 			CostSource: "subagent", Source: "cli", Profile: "work", Task: subagentTask}},
-		{"a session with an unknown cost status from a source", "unsourced", t.Context(), 2, sessions.UsageDelta{Estimated: 2,
+		{"session with unknown cost status and existing source", "unsourced", t.Context(), 2, sessions.UsageDelta{Estimated: 2,
 			CostStatus: "estimated", Source: "cli", Profile: "work", Task: subagentTask}},
-		{"a parent whose context ended", "unknown", stopped, 0.125, sessions.UsageDelta{Estimated: 0.125, CostStatus: "estimated",
+		{"parent with cancelled context", "unknown", stopped, 0.125, sessions.UsageDelta{Estimated: 0.125, CostStatus: "estimated",
 			CostSource: "subagent", Source: "cli", Profile: "work", Task: subagentTask}},
-		{"a session whose record can't be read and which runs here", "running", t.Context(), 3, sessions.UsageDelta{Estimated: 3,
+		{"session missing from store but active in agent", "running", t.Context(), 3, sessions.UsageDelta{Estimated: 3,
 			Source: "telegram", Profile: "home", Task: subagentTask}},
-		{"a session whose record can't be read and which runs nowhere here", "gone", t.Context(), 4, sessions.UsageDelta{Estimated: 4,
+		{"session missing from store and agent", "gone", t.Context(), 4, sessions.UsageDelta{Estimated: 4,
 			Task: subagentTask}},
 	} {
 		if err := a.countSubagents(c.ctx, c.session, c.total); err != nil {
-			t.Errorf("%s: the cost was not queued: %v", c.name, err)
+			t.Errorf("%s: countSubagents failed: %v", c.name, err)
 			continue
 		}
 		queued := store.taken()
 		if len(queued) != 1 {
-			t.Errorf("%s: %d deltas were queued, want 1", c.name, len(queued))
+			t.Errorf("%s: queued %d deltas, want 1", c.name, len(queued))
 			continue
 		}
 		if got := queued[0]; got.session != c.session || got.delta != c.want {

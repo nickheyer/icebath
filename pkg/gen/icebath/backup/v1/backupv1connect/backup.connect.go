@@ -141,29 +141,29 @@ var (
 
 // BackupServiceClient is a client for the icebath.backup.v1.BackupService service.
 type BackupServiceClient interface {
-	// Archives in the folder of archives, the newest first, with where they are kept and how the schedule stands
+	// Lists archives in the archive directory (newest first), along with storage location and schedule status.
 	Archives(context.Context, *v1.ArchivesRequest) (*v1.ArchivesResponse, error)
-	// Takes a full backup into one signed archive, telling how it goes and ending with the archive
+	// Creates a full signed backup archive, streaming progress events and ending with the resulting archive.
 	Create(context.Context, *v1.CreateRequest) (BackupServiceCreateClientStream, error)
-	// Checks an archive or a snapshot: who signed it, every file against its digest and every database against its check
+	// Verifies an archive or snapshot signature, file digests, and database integrity.
 	Verify(context.Context, *v1.VerifyRequest) (BackupServiceVerifyClientStream, error)
-	// Writes an archive or a snapshot back into this installation, a snapshot of what it writes over taken first
+	// Restores an archive or snapshot into the current installation after taking a safety snapshot of overwritten files.
 	Restore(context.Context, *v1.RestoreRequest) (BackupServiceRestoreClientStream, error)
-	// Removes an archive icebath made
+	// Deletes a backup archive created by icebath.
 	Remove(context.Context, *v1.RemoveRequest) (*v1.RemoveResponse, error)
-	// Removes the oldest archives past those kept
+	// Deletes the oldest archives exceeding the retention count.
 	Prune(context.Context, *v1.PruneRequest) (*v1.PruneResponse, error)
-	// Quick snapshots, the newest first
+	// Lists quick snapshots, newest first.
 	Snapshots(context.Context, *v1.SnapshotsRequest) (*v1.SnapshotsResponse, error)
-	// Takes a quick snapshot of every profile and what they share
+	// Creates a quick snapshot of all profiles and shared state.
 	Snapshot(context.Context, *v1.SnapshotRequest) (*v1.SnapshotResponse, error)
-	// Removes a snapshot
+	// Deletes a snapshot.
 	RemoveSnapshot(context.Context, *v1.RemoveSnapshotRequest) (*v1.RemoveSnapshotResponse, error)
-	// Removes the oldest snapshots past those kept
+	// Deletes the oldest snapshots exceeding the retention count.
 	PruneSnapshots(context.Context, *v1.PruneSnapshotsRequest) (*v1.PruneSnapshotsResponse, error)
-	// What a full backup would hold now, by what the features call each part, with its size
+	// Previews the parts and sizes that a full backup would currently include.
 	Contents(context.Context, *v1.ContentsRequest) (*v1.ContentsResponse, error)
-	// Checks every database the features keep. Asked to mend, restores each damaged one from the newest snapshot holding a good copy
+	// Checks feature databases for corruption and optionally repairs them from the newest valid snapshot.
 	Check(context.Context, *v1.CheckRequest) (BackupServiceCheckClientStream, error)
 }
 
@@ -255,29 +255,29 @@ func (s BackupServiceCheckClientStream) Close() error {
 
 // BackupServiceHandler is an implementation of the icebath.backup.v1.BackupService service.
 type BackupServiceHandler interface {
-	// Archives in the folder of archives, the newest first, with where they are kept and how the schedule stands
+	// Lists archives in the archive directory (newest first), along with storage location and schedule status.
 	Archives(context.Context, *v1.ArchivesRequest) (*v1.ArchivesResponse, error)
-	// Takes a full backup into one signed archive, telling how it goes and ending with the archive
+	// Creates a full signed backup archive, streaming progress events and ending with the resulting archive.
 	Create(context.Context, *v1.CreateRequest, BackupServiceCreateServerStream) error
-	// Checks an archive or a snapshot: who signed it, every file against its digest and every database against its check
+	// Verifies an archive or snapshot signature, file digests, and database integrity.
 	Verify(context.Context, *v1.VerifyRequest, BackupServiceVerifyServerStream) error
-	// Writes an archive or a snapshot back into this installation, a snapshot of what it writes over taken first
+	// Restores an archive or snapshot into the current installation after taking a safety snapshot of overwritten files.
 	Restore(context.Context, *v1.RestoreRequest, BackupServiceRestoreServerStream) error
-	// Removes an archive icebath made
+	// Deletes a backup archive created by icebath.
 	Remove(context.Context, *v1.RemoveRequest) (*v1.RemoveResponse, error)
-	// Removes the oldest archives past those kept
+	// Deletes the oldest archives exceeding the retention count.
 	Prune(context.Context, *v1.PruneRequest) (*v1.PruneResponse, error)
-	// Quick snapshots, the newest first
+	// Lists quick snapshots, newest first.
 	Snapshots(context.Context, *v1.SnapshotsRequest) (*v1.SnapshotsResponse, error)
-	// Takes a quick snapshot of every profile and what they share
+	// Creates a quick snapshot of all profiles and shared state.
 	Snapshot(context.Context, *v1.SnapshotRequest) (*v1.SnapshotResponse, error)
-	// Removes a snapshot
+	// Deletes a snapshot.
 	RemoveSnapshot(context.Context, *v1.RemoveSnapshotRequest) (*v1.RemoveSnapshotResponse, error)
-	// Removes the oldest snapshots past those kept
+	// Deletes the oldest snapshots exceeding the retention count.
 	PruneSnapshots(context.Context, *v1.PruneSnapshotsRequest) (*v1.PruneSnapshotsResponse, error)
-	// What a full backup would hold now, by what the features call each part, with its size
+	// Previews the parts and sizes that a full backup would currently include.
 	Contents(context.Context, *v1.ContentsRequest) (*v1.ContentsResponse, error)
-	// Checks every database the features keep. Asked to mend, restores each damaged one from the newest snapshot holding a good copy
+	// Checks feature databases for corruption and optionally repairs them from the newest valid snapshot.
 	Check(context.Context, *v1.CheckRequest, BackupServiceCheckServerStream) error
 }
 

@@ -19,8 +19,7 @@ func Register(registry *status.Registry, calls *meet.Meet) {
 	registry.Register(report{calls: calls})
 }
 
-// The bot of the profile among the tools: its call and how it stands at every depth. How much it wrote, how it joins, its voice, what
-// follows calls on peers and the calls kept in the full report. Nothing for a profile that never used it
+// Sections returns Google Meet status rows for profiles that have used the bot.
 func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	cfg := ask.Config
 	if !meet.Used(cfg) {
@@ -51,14 +50,14 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	if found {
 		written := strs.Count(st.Lines, "line")
 		if !st.LastCaption.IsZero() {
-			written += ", the last at " + st.LastCaption.Local().Format(time.DateTime)
+			written += ", last at " + st.LastCaption.Local().Format(time.DateTime)
 		}
-		row.Rows = append(row.Rows, status.Row{Label: "Written down", Value: written})
+		row.Rows = append(row.Rows, status.Row{Label: "Transcribed", Value: written})
 		if st.Mode == meetconfig.Speak {
-			row.Rows = append(row.Rows, status.Row{Label: "Said", Value: strs.Count(st.Spoken, "thing")})
+			row.Rows = append(row.Rows, status.Row{Label: "Spoken", Value: strs.Count(st.Spoken, "message")})
 		}
 		if st.SummaryOwed {
-			row.Rows = append(row.Rows, status.Row{Label: "Summary", Value: "Being written"})
+			row.Rows = append(row.Rows, status.Row{Label: "Summary", Value: "Generating"})
 		} else if st.SummarySaid != "" {
 			row.Rows = append(row.Rows, status.Row{Label: "Summary", Value: strs.Full(st.SummarySaid)})
 		}
@@ -71,25 +70,25 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 		}
 	}
 	row.Rows = append(row.Rows, status.Row{Label: "Joins", Value: joins})
-	voice := status.Row{Label: "Speaks through", Value: "A virtual microphone"}
+	voice := status.Row{Label: "Speech route", Value: "Virtual microphone"}
 	if standing.DeviceMissing != "" {
-		voice.Value, voice.Notes = "The call page", []string{standing.DeviceMissing}
+		voice.Value, voice.Notes = "Call page", []string{standing.DeviceMissing}
 	}
 	row.Rows = append(row.Rows, voice)
 	if !standing.Launches {
-		row.Rows = append(row.Rows, status.Row{Label: "Browser", Value: "None can be started here", Mark: status.Warn,
-			Notes: []string{"Turn the browser tools on to run the bot here."}})
+		row.Rows = append(row.Rows, status.Row{Label: "Browser", Value: "Unavailable locally", Mark: status.Warn,
+			Notes: []string{"Enable browser tools to run the bot locally."}})
 	}
 	if standing.Unserved != "" && found && st.State == meet.Waiting {
 		row.Rows = append(row.Rows, status.Row{Label: "Service", Value: "Not running", Mark: status.Warn, Notes: []string{standing.Unserved}})
 	}
 	for _, followed := range standing.Followed {
-		follow := status.Row{Label: "Followed on " + followed.Peer, Value: followed.URL}
+		follow := status.Row{Label: "Tracked on " + followed.Peer, Value: followed.URL}
 		if followed.Problem != "" {
 			follow.Mark, follow.Notes = status.Warn, []string{followed.Problem}
 		}
 		row.Rows = append(row.Rows, follow)
 	}
-	row.Rows = append(row.Rows, status.Row{Label: "Calls kept", Value: strs.Count(len(r.calls.Calls(cfg)), "call")})
+	row.Rows = append(row.Rows, status.Row{Label: "Saved calls", Value: strs.Count(len(r.calls.Calls(cfg)), "call")})
 	return []status.Section{{Name: status.Tools, Rows: []status.Row{row}}}
 }

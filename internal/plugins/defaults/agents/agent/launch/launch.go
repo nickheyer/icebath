@@ -16,16 +16,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1/agentv1connect"
 )
 
-// Notices of a reply's end the agent's server sends and the command line reads: a reply stopped, and the mark before why a reply failed,
-// which no other notice of a reply starts with
+// Turn completion notices emitted by the server and parsed by the CLI.
 const (
 	Stopped = "The reply was stopped."
 	Failed  = "✗ "
 )
 
-// Notices the agent's server tells about a message a person sent while a reply ran, which a window reads for its busy tip: the message
-// waits for the reply to end, it stops the reply and goes next, it is read at the reply's next step (the start of that notice, the
-// message follows in quotes), and it corrected the reply
+// Busy-input notices emitted by the server and matched by the terminal app.
 const (
 	Queued     = "Your message is queued. It is sent when the current reply finishes."
 	Stopping   = "Stopping the current reply. Your message is sent next."
@@ -33,20 +30,19 @@ const (
 	Redirected = "Redirected the reply with your correction."
 )
 
-// What the launch of the app asked of the sessions its windows start or resume: the flags given, by their first spelling. And the sessions
-// the launch sent messages to, which end as their hooks know it once the launch does
+// Asked stores global launch flags and tracks touched sessions for shutdown finalization.
 type Asked struct {
 	mu    sync.Mutex
 	given launch.Given
 	held  []heldSession
 }
 
-// Session the launch sent a message to, and the profile it runs on
+// heldSession identifies a touched session and its profile.
 type heldSession struct {
 	id, profile string
 }
 
-// Records a session the launch sent a message to, on the profile it runs on
+// Hold records a session ID and profile touched during this launch.
 func (a *Asked) Hold(id, profile string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -55,14 +51,13 @@ func (a *Asked) Hold(id, profile string) {
 	}
 }
 
-// Ends the sessions the launch held as their hooks know it, those of each profile together on that profile, printing what the hooks have to
-// tell the user
+// finalize runs session-end hooks for all held sessions grouped by profile.
 func (a *Asked) finalize(ctx context.Context, conn *connect.Client) {
 	a.mu.Lock()
 	held := a.held
 	a.held = nil
 	a.mu.Unlock()
-	// The sessions by the profile they run on, the profiles in the order the launch first held a session of each
+	// Group session IDs by profile in first-seen order.
 	var profiles []string
 	ids := map[string][]string{}
 	for _, h := range held {
@@ -76,7 +71,7 @@ func (a *Asked) finalize(ctx context.Context, conn *connect.Client) {
 		response, err := agents.Finalize(context.WithoutCancel(ctx), &agentv1.FinalizeRequest{SessionIds: ids[profile], Reason: "shutdown",
 			Profile: profile})
 		if err != nil {
-			log.Debug().Str("profile", profile).Err(err).Msg("Could not run the session end hooks for the launch's sessions")
+			log.Debug().Str("profile", profile).Err(err).Msg("Could not run session-end hooks for launched sessions")
 			continue
 		}
 		for _, message := range response.GetMessages() {
@@ -89,7 +84,7 @@ type flags struct {
 	asked *Asked
 }
 
-// Registers the flags. What they asked, which the app sends with the first message of each session
+// Register adds global agent launch flags and returns the session tracker.
 func Register(registry *launch.Registry) *Asked {
 	asked := &Asked{}
 	registry.Register(flags{asked: asked})
@@ -111,7 +106,7 @@ func (f flags) Around(ctx context.Context, conn *connect.Client, given launch.Gi
 	f.asked.given = given
 	f.asked.mu.Unlock()
 	if given.Has("--safe-mode") {
-		// What this process serves itself leaves out every customization, MCP servers it would start included
+		// Disable customizations (including in-process MCP servers) in safe mode.
 		os.Setenv("ICEBATH_SAFE_MODE", "1")
 		os.Setenv("ICEBATH_IGNORE_RULES", "1")
 	}
@@ -120,7 +115,7 @@ func (f flags) Around(ctx context.Context, conn *connect.Client, given launch.Gi
 	return err
 }
 
-// What a session is asked from the launch, its flags or their variables in the environment. nil when nothing was asked
+// Launch converts launch flags and environment overrides into a Launch proto, or nil if none apply.
 func (a *Asked) Launch() *agentv1.Launch {
 	a.mu.Lock()
 	given := a.given
@@ -135,7 +130,7 @@ func (a *Asked) Launch() *agentv1.Launch {
 		{given.Has("--ignore-rules"), &l.IgnoreRules},
 		{given.Has("--ignore-user-config") || config.Yes(os.Getenv("ICEBATH_IGNORE_USER_CONFIG")), &l.IgnoreUserConfig},
 		{given.Has("--safe-mode") || config.Yes(os.Getenv("ICEBATH_SAFE_MODE")), &l.SafeMode},
-		// Snapshots for the sessions of this launch alone, kept with each session over its profile's settings
+		// Per-launch checkpoint override.
 		{given.Has("--checkpoints"), &l.Checkpoints},
 	} {
 		if flag.on {

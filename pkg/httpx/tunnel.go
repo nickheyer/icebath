@@ -14,22 +14,19 @@ import (
 	"golang.org/x/net/http/httpproxy"
 )
 
-// Port of a proxy whose address names none, as gRPC takes it: its resolver of the proxy's name gives 443 to an address with no port
+// tunnelPort is the default proxy port when a proxy URL omits one, matching gRPC.
 const tunnelPort = "443"
 
-// Proxy a connection that is no HTTP request goes through to the address, read from the environment as gRPC reads it for its own
-// connections (http.ProxyFromEnvironment for an https request to the address): HTTPS_PROXY or https_proxy, the hosts NO_PROXY or no_proxy
-// names and this machine's own reached directly, none under CGI. ALL_PROXY not read, as gRPC reads it not. Nil for none
+// TunnelProxy returns the HTTPS proxy URL for address from env (checking HTTPS_PROXY and NO_PROXY, ignoring ALL_PROXY and CGI requests to
+// match gRPC).
 func TunnelProxy(env Env, address string) (*url.URL, error) {
 	settings := &httpproxy.Config{HTTPSProxy: env.first("HTTPS_PROXY", "https_proxy"), NoProxy: env.first("NO_PROXY", "no_proxy"),
 		CGI: env("REQUEST_METHOD") != ""}
 	return settings.ProxyFunc()(&url.URL{Scheme: "https", Host: address})
 }
 
-// A connection to the address through the proxy, opened as gRPC opens one through a proxy of the environment: the proxy dialed as every
-// connection of icebath is, on 443 where its address names no port, then an HTTP CONNECT to the address with the user agent given and the
-// proxy's credentials as Basic authorization, an answer other than 200 refused. What the proxy sent past its answer is read first. TLS to
-// the address, where the caller asks for it, is made through the tunnel by the caller
+// DialTunnel opens a TCP connection to proxy via Dialing (defaulting to port 443) and sends an HTTP CONNECT request for address with
+// agent and Basic Proxy-Authorization if configured.
 func DialTunnel(ctx context.Context, dialer *net.Dialer, proxy *url.URL, address, agent string) (net.Conn, error) {
 	at := proxy.Host
 	if _, _, err := net.SplitHostPort(at); err != nil {
@@ -49,18 +46,18 @@ func DialTunnel(ctx context.Context, dialer *net.Dialer, proxy *url.URL, address
 	}
 	if err := request.Write(conn); err != nil {
 		conn.Close()
-		return nil, fmt.Errorf("The proxy %s could not be asked to reach %s: %w.", proxy.Host, address, err)
+		return nil, fmt.Errorf("proxy %s failed to send CONNECT for %s: %w", proxy.Host, address, err)
 	}
 	reader := bufio.NewReader(conn)
 	response, err := http.ReadResponse(reader, request)
 	if err != nil {
 		conn.Close()
-		return nil, fmt.Errorf("The proxy %s did not answer the request to reach %s: %w.", proxy.Host, address, err)
+		return nil, fmt.Errorf("proxy %s failed to respond to CONNECT for %s: %w", proxy.Host, address, err)
 	}
 	response.Body.Close()
 	if response.StatusCode != http.StatusOK {
 		conn.Close()
-		return nil, fmt.Errorf("The proxy %s refused to reach %s: %s.", proxy.Host, address, response.Status)
+		return nil, fmt.Errorf("proxy %s rejected CONNECT for %s: %s", proxy.Host, address, response.Status)
 	}
 	conn.SetDeadline(time.Time{})
 	if reader.Buffered() > 0 {
@@ -69,7 +66,7 @@ func DialTunnel(ctx context.Context, dialer *net.Dialer, proxy *url.URL, address
 	return conn, nil
 }
 
-// A tunnel whose first bytes the proxy sent with its answer, read before the rest
+// tunneled wraps a connection with buffered bytes already read from the proxy response.
 type tunneled struct {
 	net.Conn
 	reader *bufio.Reader

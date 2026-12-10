@@ -8,10 +8,10 @@ import (
 	relayserver "github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/relay/server"
 )
 
-// Name of the event of a request the relay served
+// served is the monitoring event name for relay requests.
 const served = "icebath.relay.request"
 
-// Ways a client asks, and how a request ends
+// Allowed label values for relay metrics.
 var (
 	dialects = []string{"chat", "responses", "messages", "models"}
 	outcomes = []string{"ok", "refused", "denied", "failed"}
@@ -21,12 +21,11 @@ var (
 type measures struct {
 	relay *relayserver.Relay
 	mu    sync.Mutex
-	// Tokens the requests served took, by profile and kind
+	// Cumulative token counts keyed by [profile, kind].
 	tokens map[[2]string]float64
 }
 
-// What the relay measures of itself: the requests it served by dialect and outcome and how long each took, and the tokens they took;
-// each request as it ends is told as an event
+// Register registers relay metrics and subscribes to request-completion events.
 func Register(registry *monitoring.Registry, relay *relayserver.Relay) {
 	m := &measures{relay: relay, tokens: map[[2]string]float64{}}
 	registry.Register(m)
@@ -51,15 +50,15 @@ func (m *measures) Metrics() []monitoring.Metric {
 	dialect := monitoring.Label{Name: "dialect", Values: dialects}
 	outcome := monitoring.Label{Name: "outcome", Values: outcomes}
 	return []monitoring.Metric{
-		{Name: "icebath.relay.listening", About: "Profiles whose relay takes requests in this icebath", Unit: "{profile}", Kind: monitoring.Gauge,
+		{Name: "icebath.relay.listening", About: "Number of profiles actively running a relay listener", Unit: "{profile}", Kind: monitoring.Gauge,
 			Read: func(context.Context) []monitoring.Point {
 				return []monitoring.Point{{Value: float64(m.relay.Listening())}}
 			}},
-		{Name: "icebath.relay.requests", About: "Requests the relay served, by how they asked and how they ended", Unit: "{request}",
+		{Name: "icebath.relay.requests", About: "Total requests handled by the relay, by dialect and outcome", Unit: "{request}",
 			Kind: monitoring.Counter, Labels: []monitoring.Label{profile, dialect, outcome}, From: served},
-		{Name: "icebath.relay.request.duration", About: "How long the requests the relay served took", Unit: "s", Kind: monitoring.Histogram,
+		{Name: "icebath.relay.request.duration", About: "Latency distribution of requests handled by the relay", Unit: "s", Kind: monitoring.Histogram,
 			Labels: []monitoring.Label{dialect, outcome}, From: served, Value: "duration"},
-		{Name: "icebath.relay.tokens", About: "Tokens the requests the relay served took, by kind", Unit: "{token}", Kind: monitoring.Counter,
+		{Name: "icebath.relay.tokens", About: "Total tokens processed by the relay, by token kind", Unit: "{token}", Kind: monitoring.Counter,
 			Labels: []monitoring.Label{profile, {Name: "kind", Values: kinds}}, Read: func(context.Context) []monitoring.Point {
 				m.mu.Lock()
 				defer m.mu.Unlock()
@@ -73,7 +72,7 @@ func (m *measures) Metrics() []monitoring.Metric {
 }
 
 func (*measures) Happenings() []monitoring.Happening {
-	return []monitoring.Happening{{Name: served, About: "The relay served a request", Severity: monitoring.Info,
+	return []monitoring.Happening{{Name: served, About: "A request was handled by the relay", Severity: monitoring.Info,
 		Labels: []monitoring.Label{{Name: "profile", Opaque: true}, {Name: "dialect", Values: dialects}, {Name: "outcome", Values: outcomes}},
 		Values: []string{"duration"}}}
 }

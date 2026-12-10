@@ -16,31 +16,21 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/jsonx"
 )
 
-// The ledger operations of the receipt stream: the rows of async_delegations that a running execution keeps of the background delegations
-// it dispatches, in the table the owner side of the coordination contract serves too. A row belongs to the execution that dispatched it,
-// to the session of that execution and to the profile of that session. The rows are read and written through the helpers of the owner
-// side, so both sides store the same text and move updated_at the same way. Every check of a payload past the fences refuses with a
-// bare invalid_params that names no field and no detail
+// Ledger operations for the async_delegations receipt stream. Rows belong to the dispatching execution, its session, and its profile, and
+// reuse the owner-side storage helpers for consistent serialization and updated_at handling. Post-fence payload validation rejects with a
+// bare invalid_params refusal.
 
-// delegationStream holds the ledger operations of one Ledger call: the execution that writes and the verified process it runs in, and the
-// delegation whose delivery a release dropped because its attempts ran out, which Ledger logs once the receipt committed
+// delegationStream stores the active execution context and any exhausted delegation ID to log after the receipt commits.
 type delegationStream struct {
 	execution string
 	process   workers.Process
-	// spent and spentProfile name the delegation whose delivery the release dropped and its profile, empty when the release dropped none
+	// spent and spentProfile record a delegation dropped after exhausting delivery attempts.
 	spent, spentProfile string
 }
 
-// Ledger runs one operation of workers.DelegationOperations on the receipt stream of at.Execution with the payload as sent, and answers
-// the stored result. process.Check refuses a malformed identity of the writing process first, before the payload, the fences and the
-// replay of a stored receipt, so it is refused even where a well formed identity would replay; the identity is not part of the payload or
-// the digest, so a replay answers under any well formed process. Then the receipt transaction runs, where a payload that is not a JSON
-// object is invalid_params before the fences and every other check of the payload comes after them.
-//
-// Every operation but the dispatch first finds the row of its delegation id: an id that is not ledger text is invalid_params, an id no
-// row of the profile of the session holds is not_found, and a row of another session or another execution is permission_denied. A read
-// answers {"value": view}, a claim and the four verdicts on a claimed delivery answer {"value": true} when they changed the row and false
-// otherwise, and the rest answer {"value": null}.
+// Ledger executes one workers.DelegationOperations method on the receipt stream for at.Execution.
+// Process identity is validated first (before payload, fences, or receipt replay), though it does not affect receipt digests.
+// Non-object payloads fail before fences; all other payload checks run inside the fenced receipt transaction.
 func (e executions) Ledger(ctx context.Context, at workers.Ident, process workers.Process, operation string,
 	payload json.RawMessage) (json.RawMessage, error) {
 	if err := process.Check(at.Execution); err != nil {
@@ -57,7 +47,6 @@ func (e executions) Ledger(ctx context.Context, at workers.Ident, process worker
 	return answer, nil
 }
 
-// operations returns the one family of ledger operations the receipt transaction of a Ledger call runs
 func (d *delegationStream) operations() map[string]operation {
 	return map[string]operation{
 		workers.OpDelegationDispatch:    d.dispatch,
@@ -73,12 +62,8 @@ func (d *delegationStream) operations() map[string]operation {
 	}
 }
 
-// dispatch is delegation.dispatch: the payload has exactly the seven keys of workers.Dispatch, an id of ledger text, a dispatch time that
-// is a finite number from 0 and a task object with keys of authority.DelegationTaskKeys. A session the store does not have, or one whose
-// surface workers.Dispatches refuses, is unsupported_producer. The parent must be the session, the session key its own and the window
-// and origin sessions empty or the session, else permission_denied. An id a row of the profile holds is checked for ownership and then
-// refused as admission_conflict, and so is an id another profile holds. Only then the probe verdict of the process is raised, and the
-// row is inserted as running with a pending delivery, owned by the process key and by this execution
+// dispatch handles delegation.dispatch, validating payload shape, producer surface, route alignment, ID uniqueness, and process checks
+// before inserting a running async_delegations row with pending delivery.
 func (d *delegationStream) dispatch(ctx context.Context, tx *sql.Tx, session string, payload *jsonx.Object) (any, error) {
 	if !delegationShape(payload, "delegation_id", "task", "dispatched_at", "session_key", "parent_session_id", "origin_ui_session_id",
 		"origin_session_id") {
@@ -101,31 +86,31 @@ func (d *delegationStream) dispatch(ctx context.Context, tx *sql.Tx, session str
 		&profile)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		return nil, fault.Refuse(fault.ReasonUnsupportedProducer, "session_id", "the session of the execution is gone")
+		return nil, fault.Refuse(fault.ReasonUnsupportedProducer, "session_id", "execution session does not exist")
 	case err != nil:
 		return nil, err
 	case !workers.Dispatches(surface):
-		return nil, fault.Refuse(fault.ReasonUnsupportedProducer, "surface", "a session on this surface runs its background calls inside its turn")
+		return nil, fault.Refuse(fault.ReasonUnsupportedProducer, "surface", "sessions on this surface run background calls inline")
 	}
 	if !delegationIs(payload.Value("parent_session_id"), session) || !delegationIs(payload.Value("session_key"), key) ||
 		!delegationIs(payload.Value("origin_ui_session_id"), "", session) || !delegationIs(payload.Value("origin_session_id"), "", session) {
-		return nil, fault.Refuse(fault.ReasonPermissionDenied, "route", "the route of the dispatch is not the route of the session")
+		return nil, fault.Refuse(fault.ReasonPermissionDenied, "route", "dispatch route does not match session")
 	}
-	var held string
-	switch err := tx.QueryRowContext(ctx, `SELECT profile FROM async_delegations WHERE delegation_id = ?`, id).Scan(&held); {
+	var existingProfile string
+	switch err := tx.QueryRowContext(ctx, `SELECT profile FROM async_delegations WHERE delegation_id = ?`, id).Scan(&existingProfile); {
 	case err == nil:
-		if held == profile {
+		if existingProfile == profile {
 			if _, err := delegationOwned(ctx, tx, session, d.execution, id); err != nil {
 				return nil, err
 			}
 		}
-		// An exact resend replayed its receipt before the operation ran, so a row of the id here is another dispatch
-		return nil, fault.Refuse(fault.ReasonAdmissionConflict, "delegation_id", "a delegation with this id already exists")
+		// Exact retries already replayed above via stored receipts, so an existing row here is a conflicting dispatch.
+		return nil, fault.Refuse(fault.ReasonAdmissionConflict, "delegation_id", "delegation id already exists")
 	case !errors.Is(err, sql.ErrNoRows):
 		return nil, err
 	}
 	if d.process.Refused != "" {
-		return nil, fault.Refuse(d.process.Refused, "process", "the process that dispatches the delegation did not pass its check")
+		return nil, fault.Refuse(d.process.Refused, "process", "dispatching process failed validation")
 	}
 	stored, err := asyncJSON("task", task)
 	if err != nil {
@@ -141,12 +126,7 @@ func (d *delegationStream) dispatch(ctx context.Context, tx *sql.Tx, session str
 	return map[string]any{"value": nil}, nil
 }
 
-// complete is delegation.complete: the payload has the event and the result, and the delivery only when it is sent. A delivery outside
-// authority.CompletionDeliveries, an event that is not an object with keys of authority.DelegationEventKeys, the type
-// workers.CompletionEventType and a status of authority.CompletionStates, and a result that is not an object are invalid_params. Then the
-// row of the delegation id of the event, then route keys of the event that differ from the row (permission_denied, an absent key standing
-// for empty text), then a completion time that is not a finite number from 0 (invalid_params). A delegation that no longer runs is
-// admission_conflict, so the first completion wins. The row takes the status, the completion time, the event, the result and the delivery
+// complete handles delegation.complete, recording completion state, timestamps, serialized event/result, and optional delivery state.
 func (d *delegationStream) complete(ctx context.Context, tx *sql.Tx, session string, payload *jsonx.Object) (any, error) {
 	keys := []string{"event", "result"}
 	delivery := authority.DeliveryPending
@@ -178,14 +158,14 @@ func (d *delegationStream) complete(ctx context.Context, tx *sql.Tx, session str
 		return nil, err
 	}
 	if !delegationRoute(event, r.delegation) {
-		return nil, fault.Refuse(fault.ReasonPermissionDenied, "route", "the route of the completion is not the route of the dispatch")
+		return nil, fault.Refuse(fault.ReasonPermissionDenied, "route", "completion route does not match dispatch")
 	}
 	completed, ok := delegationNumber(event.Value("completed_at"))
 	if !ok {
 		return nil, delegationInvalid()
 	}
 	if r.state != string(authority.DelegationRunning) {
-		return nil, fault.Refuse(fault.ReasonAdmissionConflict, "state", "the delegation already finished")
+		return nil, fault.Refuse(fault.ReasonAdmissionConflict, "state", "delegation already completed")
 	}
 	storedEvent, err := asyncJSON("event", event)
 	if err != nil {
@@ -203,9 +183,7 @@ func (d *delegationStream) complete(ctx context.Context, tx *sql.Tx, session str
 	return map[string]any{"value": nil}, nil
 }
 
-// child is delegation.child: the payload has exactly the delegation id and the entry, an object whose task_index is a whole number from
-// 0, else invalid_params once the row was found. A running delegation keeps the entry in its partial result in place of every stored
-// entry of the same task_index, and a delegation that no longer runs is left as it is
+// child handles delegation.child, merging an incremental child entry by task_index into result_json while the delegation is running.
 func (d *delegationStream) child(ctx context.Context, tx *sql.Tx, session string, payload *jsonx.Object) (any, error) {
 	if !delegationShape(payload, "delegation_id", "entry") {
 		return nil, delegationInvalid()
@@ -232,8 +210,7 @@ func (d *delegationStream) child(ctx context.Context, tx *sql.Tx, session string
 	return map[string]any{"value": nil}, nil
 }
 
-// read is delegation.read: the payload has exactly the delegation id, and the answer is the view of the row, with its result decoded and
-// null before one is stored
+// read handles delegation.read, returning the delegation summary and decoded result.
 func (d *delegationStream) read(ctx context.Context, tx *sql.Tx, session string, payload *jsonx.Object) (any, error) {
 	if !delegationShape(payload, "delegation_id") {
 		return nil, delegationInvalid()
@@ -255,9 +232,7 @@ func (d *delegationStream) read(ctx context.Context, tx *sql.Tx, session string,
 		"origin_session_id", row.OriginSession, "result", row.Result)}, nil
 }
 
-// claim is delegation.claim: the payload has exactly the delegation id and the claim token, a token of ledger text once the row was
-// found. A running delegation answers false. A pending delivery with no claim, or with a claim older than authority.DelegationClaimStale,
-// takes the token and spends one attempt, and answers true; anything else answers false
+// claim handles delegation.claim, acquiring an unclaimed or stale pending delivery claim for a completed delegation.
 func (d *delegationStream) claim(ctx context.Context, tx *sql.Tx, session string, payload *jsonx.Object) (any, error) {
 	if !delegationShape(payload, "delegation_id", "claim_id") {
 		return nil, delegationInvalid()
@@ -287,10 +262,8 @@ func (d *delegationStream) claim(ctx context.Context, tx *sql.Tx, session string
 	return map[string]any{"value": claimed}, nil
 }
 
-// verdict returns the operation of one verdict on a claimed delivery: the payload has exactly the delegation id and the claim token, a
-// token of ledger text once the row was found. While the token holds the pending delivery, the claim is released with the verdict: ack
-// marks the delivery delivered now, drop drops it, defer gives back the attempt the claim spent, never going below 0, and release drops
-// the delivery once its attempts reached authority.DelegationMaxDeliveries. The answer is whether the token held the delivery
+// verdict returns a handler for delegation.ack, delegation.drop, delegation.defer, or delegation.release.
+// Release drops the delivery once delivery_attempts reaches authority.DelegationMaxDeliveries.
 func (d *delegationStream) verdict(name string) operation {
 	return func(ctx context.Context, tx *sql.Tx, session string, payload *jsonx.Object) (any, error) {
 		d.spent, d.spentProfile = "", ""
@@ -306,9 +279,8 @@ func (d *delegationStream) verdict(name string) operation {
 			return nil, delegationInvalid()
 		}
 		at, id := now(), r.delegation.ID
-		// held releases the claim of the token with the sets before it and the condition after it, and reports whether the token held the
-		// pending delivery. Only constant fragments enter the statement
-		held := func(sets, also string, args ...any) (bool, error) {
+		// updateClaim clears the delivery claim and applies constant SQL fragments when token owns the pending delivery.
+		updateClaim := func(sets, also string, args ...any) (bool, error) {
 			result, err := tx.ExecContext(ctx, `UPDATE async_delegations SET `+sets+`delivery_claim = NULL, delivery_claimed_at = NULL, `+
 				asyncStamp+` WHERE delegation_id = ? AND delivery_state = 'pending' AND delivery_claim = ?`+also, args...)
 			if err != nil {
@@ -319,17 +291,17 @@ func (d *delegationStream) verdict(name string) operation {
 		var done bool
 		switch name {
 		case workers.OpDelegationAck:
-			done, err = held(`delivery_state = 'delivered', delivered_at = ?, `, "", at, at, id, token)
+			done, err = updateClaim(`delivery_state = 'delivered', delivered_at = ?, `, "", at, at, id, token)
 		case workers.OpDelegationDrop:
-			done, err = held(`delivery_state = 'dropped', `, "", at, id, token)
+			done, err = updateClaim(`delivery_state = 'dropped', `, "", at, id, token)
 		case workers.OpDelegationDefer:
-			done, err = held(`delivery_attempts = MAX(0, delivery_attempts - 1), `, "", at, id, token)
+			done, err = updateClaim(`delivery_attempts = MAX(0, delivery_attempts - 1), `, "", at, id, token)
 		default:
-			done, err = held(`delivery_state = 'dropped', `, ` AND delivery_attempts >= ?`, at, id, token, authority.DelegationMaxDeliveries)
+			done, err = updateClaim(`delivery_state = 'dropped', `, ` AND delivery_attempts >= ?`, at, id, token, authority.DelegationMaxDeliveries)
 			if err == nil && done {
 				d.spent, d.spentProfile = id, r.delegation.Profile
 			} else if err == nil {
-				done, err = held("", "", at, id, token)
+				done, err = updateClaim("", "", at, id, token)
 			}
 		}
 		if err != nil {
@@ -339,8 +311,7 @@ func (d *delegationStream) verdict(name string) operation {
 	}
 }
 
-// withdraw is delegation.unscheduled: the payload has exactly the delegation id, and a running delegation with no result stored is
-// deleted, because its work was never scheduled. Any other delegation is admission_conflict
+// withdraw handles delegation.unscheduled, removing a running delegation that has not recorded any result.
 func (d *delegationStream) withdraw(ctx context.Context, tx *sql.Tx, session string, payload *jsonx.Object) (any, error) {
 	if !delegationShape(payload, "delegation_id") {
 		return nil, delegationInvalid()
@@ -350,7 +321,7 @@ func (d *delegationStream) withdraw(ctx context.Context, tx *sql.Tx, session str
 		return nil, err
 	}
 	if r.state != string(authority.DelegationRunning) || r.result.Valid {
-		return nil, fault.Refuse(fault.ReasonAdmissionConflict, "state", "the delegation finished or holds a result")
+		return nil, fault.Refuse(fault.ReasonAdmissionConflict, "state", "delegation is no longer running or already has a result")
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM async_delegations WHERE delegation_id = ?`, r.delegation.ID); err != nil {
 		return nil, err
@@ -358,10 +329,7 @@ func (d *delegationStream) withdraw(ctx context.Context, tx *sql.Tx, session str
 	return map[string]any{"value": nil}, nil
 }
 
-// PendingEvent is the one read the owner makes after a completion committed, without a receipt or an epoch. It finds the row the way
-// every ledger operation finds it, so a delegation id that is not ledger text is invalid_params, an id no row of the profile of the session
-// holds is not_found, and a row of another session or another execution is permission_denied. It answers the stored completion event
-// while the delivery is pending, and null otherwise, which workers.DecodeEvent reads.
+// PendingEvent returns the pending completion event JSON for delegation without creating a receipt, or null if not pending.
 func (e executions) PendingEvent(ctx context.Context, execution, session, delegation string) (json.RawMessage, error) {
 	var event json.RawMessage
 	err := e.s.asyncRead(ctx, func(ctx context.Context, q querier) error {
@@ -386,9 +354,7 @@ func (e executions) PendingEvent(ctx context.Context, execution, session, delega
 	return event, nil
 }
 
-// delegationOwned returns the row of the delegation that the execution on the session owns. An id that is not ledger text is the bare
-// invalid_params. A row of another profile than the session's is out of sight, as the ledger of another profile is, so it is not_found
-// like an id no row holds. A row whose parent is another session, or that another execution dispatched, is permission_denied
+// delegationOwned fetches the async_delegations row and verifies profile visibility and parent-session/execution ownership.
 func delegationOwned(ctx context.Context, q querier, session, execution string, delegation any) (asyncRow, error) {
 	id, ok := delegationText(delegation)
 	if !ok {
@@ -401,24 +367,22 @@ func delegationOwned(ctx context.Context, q querier, session, execution string, 
 	})
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		return asyncRow{}, fault.Refuse(fault.ReasonNotFound, "delegation_id", "no delegation has this id")
+		return asyncRow{}, fault.Refuse(fault.ReasonNotFound, "delegation_id", "delegation not found")
 	case err != nil:
 		return asyncRow{}, err
 	case profile.Valid && r.delegation.Profile != profile.String:
-		return asyncRow{}, fault.Refuse(fault.ReasonNotFound, "delegation_id", "no delegation of the profile has this id")
+		return asyncRow{}, fault.Refuse(fault.ReasonNotFound, "delegation_id", "delegation not found in profile")
 	case r.delegation.Parent != session || r.delegation.Execution != execution:
-		return asyncRow{}, fault.Refuse(fault.ReasonPermissionDenied, "delegation_id", "another execution or session owns the delegation")
+		return asyncRow{}, fault.Refuse(fault.ReasonPermissionDenied, "delegation_id", "delegation belongs to another session or execution")
 	}
 	return r, nil
 }
 
-// delegationInvalid returns the refusal of a ledger payload that a check past the fences refused: invalid_params with no field and no
-// detail
 func delegationInvalid() error {
 	return fault.Refuse(fault.ReasonInvalidParams, "", "")
 }
 
-// delegationShape reports whether the payload has exactly the keys
+// delegationShape reports whether payload contains exactly the listed keys.
 func delegationShape(payload *jsonx.Object, keys ...string) bool {
 	if payload.Len() != len(keys) {
 		return false
@@ -431,7 +395,7 @@ func delegationShape(payload *jsonx.Object, keys ...string) bool {
 	return true
 }
 
-// delegationKeys reports whether every key of the object is one of the allowed keys
+// delegationKeys reports whether every key in object is present in allowed.
 func delegationKeys(object *jsonx.Object, allowed []string) bool {
 	for _, key := range object.Keys() {
 		if !slices.Contains(allowed, key) {
@@ -441,20 +405,19 @@ func delegationKeys(object *jsonx.Object, allowed []string) bool {
 	return true
 }
 
-// delegationText returns the value as ledger text, and false when it is no text or not text workers.LedgerText takes
+// delegationText validates and extracts a string accepted by workers.LedgerText.
 func delegationText(value any) (string, bool) {
 	text, ok := value.(string)
 	return text, ok && workers.LedgerText(text)
 }
 
-// delegationIs reports whether the value is text equal to one of the texts
+// delegationIs reports whether value is a string matching any target in texts.
 func delegationIs(value any, texts ...string) bool {
 	text, ok := value.(string)
 	return ok && slices.Contains(texts, text)
 }
 
-// delegationNumber returns the value as a number of seconds, and false when it is no number, not finite or below 0. A whole number of any
-// size counts when it has a finite float form, and a true or false is no number
+// delegationNumber extracts a non-negative finite number (used for epoch-second timestamps), rejecting booleans.
 func delegationNumber(value any) (float64, bool) {
 	switch x := value.(type) {
 	case int64:
@@ -468,8 +431,7 @@ func delegationNumber(value any) (float64, bool) {
 	return 0, false
 }
 
-// delegationIndex reports whether the value is a whole number from 0, the task_index of a child entry. A float and a true or false are
-// not, however whole
+// delegationIndex reports whether value is a non-negative JSON integer (for child task_index), rejecting floats and booleans.
 func delegationIndex(value any) bool {
 	switch x := value.(type) {
 	case int64:
@@ -480,10 +442,9 @@ func delegationIndex(value any) bool {
 	return false
 }
 
-// delegationRoute reports whether every route key of authority.DelegationRouteKeys in the event is text equal to what the row keeps in the
-// column of the key, an absent key standing for empty text
+// delegationRoute reports whether every route key in event matches the corresponding column on row (missing keys match empty strings).
 func delegationRoute(event *jsonx.Object, row authority.Delegation) bool {
-	kept := map[string]string{"origin_session": row.SessionKey, "parent_session_id": row.Parent, "origin_ui_session_id": row.UISession,
+	stored := map[string]string{"origin_session": row.SessionKey, "parent_session_id": row.Parent, "origin_ui_session_id": row.UISession,
 		"origin_session_id": row.OriginSession}
 	routes := authority.DelegationRouteKeys()
 	for _, key := range slices.Sorted(maps.Keys(routes)) {
@@ -491,16 +452,14 @@ func delegationRoute(event *jsonx.Object, row authority.Delegation) bool {
 		if !found {
 			value = ""
 		}
-		if !delegationIs(value, kept[routes[key]]) {
+		if !delegationIs(value, stored[routes[key]]) {
 			return false
 		}
 	}
 	return true
 }
 
-// delegationMerge returns the partial result of a running delegation with the entry in place of every stored entry of its task_index:
-// {"results": [...], "partial": true}. A stored result that is not an object, or whose results are not a list, starts an empty partial,
-// and a stored item that is not an object stays, the way the owner side merges a child
+// delegationMerge replaces any existing entry sharing entry's task_index in result_json and marks the result as partial.
 func delegationMerge(id string, stored sql.NullString, entry *jsonx.Object) (sql.NullString, error) {
 	partial, err := asyncValue(id, "result", stored)
 	if err != nil {
@@ -511,9 +470,9 @@ func delegationMerge(id string, stored sql.NullString, entry *jsonx.Object) (sql
 		results, _ = object.Value("results").([]any)
 	}
 	index := entry.Value("task_index")
-	kept := slices.DeleteFunc(slices.Clone(results), func(item any) bool {
+	remaining := slices.DeleteFunc(slices.Clone(results), func(item any) bool {
 		prior, ok := item.(*jsonx.Object)
 		return ok && jsonx.Equal(prior.Value("task_index"), index)
 	})
-	return asyncJSON("result", jsonx.NewObject("results", append(kept, entry), "partial", true))
+	return asyncJSON("result", jsonx.NewObject("results", append(remaining, entry), "partial", true))
 }

@@ -24,23 +24,23 @@ const (
 
 type Finding struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Name of its check and its key, a slash between them, which a repair or a dismissal names
+	// Unique finding ID ("check/key") used by repair and dismissal requests.
 	Id         string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Check      string `protobuf:"bytes,2,opt,name=check,proto3" json:"check,omitempty"`
 	CheckTitle string `protobuf:"bytes,3,opt,name=check_title,json=checkTitle,proto3" json:"check_title,omitempty"`
-	// critical, high, medium, low or unknown
+	// Severity level: "critical", "high", "medium", "low", or "unknown".
 	Severity string `protobuf:"bytes,4,opt,name=severity,proto3" json:"severity,omitempty"`
-	// What is unsafe
+	// Short summary of the issue.
 	Title string `protobuf:"bytes,5,opt,name=title,proto3" json:"title,omitempty"`
-	// Why it is unsafe
+	// Explanation of the security risk.
 	About string `protobuf:"bytes,6,opt,name=about,proto3" json:"about,omitempty"`
-	// What to do about it
+	// Remediation instructions.
 	Fix string `protobuf:"bytes,7,opt,name=fix,proto3" json:"fix,omitempty"`
-	// What a repair does, empty when only the user can put it right
+	// Description of the automated repair action; empty if manual intervention is required.
 	Repairs string `protobuf:"bytes,8,opt,name=repairs,proto3" json:"repairs,omitempty"`
-	// The user chose to keep it: listed, and counting for nothing
+	// True if the user dismissed this finding; still listed, but excluded from failure checks.
 	Dismissed bool `protobuf:"varint,9,opt,name=dismissed,proto3" json:"dismissed,omitempty"`
-	// Its check looks at this computer or at what every profile shares
+	// True if this check inspects machine-wide or shared state rather than profile-specific state.
 	Global        bool `protobuf:"varint,10,opt,name=global,proto3" json:"global,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -150,15 +150,15 @@ type Check struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Title string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
-	// What it said it looked at, such as how many packages it asked about
+	// Summary of scanned targets, such as package counts.
 	Looked string `protobuf:"bytes,3,opt,name=looked,proto3" json:"looked,omitempty"`
-	// Why it could not look, empty when it did
+	// Error message if the check failed to run.
 	Failure string `protobuf:"bytes,4,opt,name=failure,proto3" json:"failure,omitempty"`
-	// Why it was left out, empty when it ran
+	// Reason the check was skipped, if applicable.
 	Skipped  string `protobuf:"bytes,5,opt,name=skipped,proto3" json:"skipped,omitempty"`
 	Findings int32  `protobuf:"varint,6,opt,name=findings,proto3" json:"findings,omitempty"`
 	Global   bool   `protobuf:"varint,7,opt,name=global,proto3" json:"global,omitempty"`
-	// It asks a service over the network
+	// True if the check makes network requests.
 	Online        bool `protobuf:"varint,8,opt,name=online,proto3" json:"online,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -254,11 +254,11 @@ type Report struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	At      *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=at,proto3" json:"at,omitempty"`
-	// Findings that stand most serious first, then the dismissed ones
+	// Active findings ordered by descending severity, followed by dismissed findings.
 	Findings []*Finding `protobuf:"bytes,3,rep,name=findings,proto3" json:"findings,omitempty"`
-	// Every check in the order the features registered them
+	// Executed checks in registration order.
 	Checks []*Check `protobuf:"bytes,4,rep,name=checks,proto3" json:"checks,omitempty"`
-	// A finding that stands is at least as serious as fail_on asked, critical when it asked none: what programs read as the audit failing
+	// True if any non-dismissed finding meets or exceeds the fail_on severity threshold (defaulting to critical).
 	Failed        bool `protobuf:"varint,5,opt,name=failed,proto3" json:"failed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -331,13 +331,13 @@ func (x *Report) GetFailed() bool {
 
 type AuditRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile audited, the one in use when empty
+	// Target profile name; defaults to the active profile if empty.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Checks left out besides those the profile skips, each by its name or the start of names before a dot
+	// Additional check names or dot-prefixes to skip.
 	Skip []string `protobuf:"bytes,2,rep,name=skip,proto3" json:"skip,omitempty"`
-	// Leaves out the checks that ask a service over the network
+	// Skip checks that require network access.
 	Offline bool `protobuf:"varint,3,opt,name=offline,proto3" json:"offline,omitempty"`
-	// Least severity of a standing finding that makes the report fail, critical when empty
+	// Minimum severity for active findings to fail the audit; defaults to "critical".
 	FailOn        string `protobuf:"bytes,4,opt,name=fail_on,json=failOn,proto3" json:"fail_on,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -499,7 +499,7 @@ func (x *ReportRequest) GetFailOn() string {
 
 type ReportResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Unset when the profile was never audited
+	// Most recent audit report; unset if the profile has never been audited.
 	Report        *Report `protobuf:"bytes,1,opt,name=report,proto3" json:"report,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -545,7 +545,7 @@ func (x *ReportResponse) GetReport() *Report {
 type RepairRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Ids of the findings to put right, every one icebath can put right when empty
+	// Finding IDs to repair; repairs all auto-fixable findings if empty.
 	Ids           []string `protobuf:"bytes,2,rep,name=ids,proto3" json:"ids,omitempty"`
 	FailOn        string   `protobuf:"bytes,3,opt,name=fail_on,json=failOn,proto3" json:"fail_on,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -607,9 +607,9 @@ type Repaired struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Title string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
-	// What the repair did
+	// Summary of the repair action taken.
 	Said string `protobuf:"bytes,3,opt,name=said,proto3" json:"said,omitempty"`
-	// Why it failed, empty when it did not
+	// Failure reason, if the repair failed.
 	Failure       string `protobuf:"bytes,4,opt,name=failure,proto3" json:"failure,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -676,7 +676,7 @@ func (x *Repaired) GetFailure() string {
 type RepairResponse struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Repaired []*Repaired            `protobuf:"bytes,1,rep,name=repaired,proto3" json:"repaired,omitempty"`
-	// The audit after the repairs
+	// Updated audit report after applying repairs.
 	Report        *Report `protobuf:"bytes,2,opt,name=report,proto3" json:"report,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -730,7 +730,7 @@ type DismissRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Ids     []string               `protobuf:"bytes,2,rep,name=ids,proto3" json:"ids,omitempty"`
-	// Takes the dismissals of the ids back
+	// If true, restores previously dismissed findings instead of dismissing them.
 	Restore       bool   `protobuf:"varint,3,opt,name=restore,proto3" json:"restore,omitempty"`
 	FailOn        string `protobuf:"bytes,4,opt,name=fail_on,json=failOn,proto3" json:"fail_on,omitempty"`
 	unknownFields protoimpl.UnknownFields

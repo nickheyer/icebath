@@ -15,10 +15,10 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/speech/listing"
 )
 
-// Rate OpenAI's realtime transcription takes
+// realtimeRate is the sample rate expected by the OpenAI realtime transcription API.
 const realtimeRate = 24000
 
-// Live transcription through OpenAI's realtime API, the 16 kHz audio resampled to 24 kHz. None without a key
+// live opens a realtime transcription session over WebSocket, resampling 16 kHz audio to 24 kHz. Returns nil if no API key is configured.
 func live(ctx context.Context, job *speech.Job, hints speech.Hints, partial func(string)) (speech.Live, error) {
 	key, base, err := listenRoute(job)
 	if err != nil {
@@ -40,16 +40,15 @@ func live(ctx context.Context, job *speech.Job, hints speech.Hints, partial func
 		speech.LiveRate, w, partial), nil
 }
 
-// realtime is the wire for a realtime transcription session. When the service refuses the session's language field or model, the session
-// is changed to match the refusal, and the result is saved for the next session.
+// realtime manages a realtime transcription WebSocket session and adapts its language field or model when the server rejects them.
 type realtime struct {
 	job     *speech.Job
 	catalog Catalog
 	ask     Ask
-	// chosen is true when the user did not set a model, so a refused model can be replaced by the next offered model.
+	// chosen is true when no model was explicitly configured, allowing fallback to other offered models.
 	chosen bool
 	tried  map[string]bool
-	// switched is true once the language field was changed in this session.
+	// switched tracks whether the language field format was already toggled in this session.
 	switched                bool
 	socket                  *speech.Socket
 	model, language, prompt string
@@ -63,7 +62,7 @@ func (w *realtime) Open(socket *speech.Socket) error {
 	return w.update()
 }
 
-// update sends the session's settings: its model, and its language under the field that the service taught for the model.
+// update sends the session configuration with the active model and learned language field format.
 func (w *realtime) update() error {
 	transcription := map[string]any{"model": w.model}
 	if w.language != "" {
@@ -80,8 +79,8 @@ func (w *realtime) update() error {
 		"input": map[string]any{"format": map[string]any{"type": "audio/pcm", "rate": realtimeRate}, "transcription": transcription, "turn_detection": nil}}}})
 }
 
-// reshape reads an error event as a refusal: a refused language field is sent under the other field name, and a refused model gives way
-// to the next offered model when the user did not set a model. It reports whether the session was sent again.
+// reshape handles a server error event by switching the language field format or trying the next offered model if none was configured. It
+// reports whether the session was updated.
 func (w *realtime) reshape(detail map[string]any) bool {
 	raw, err := json.Marshal(map[string]any{"error": detail})
 	if err != nil {
@@ -101,14 +100,14 @@ func (w *realtime) reshape(detail map[string]any) bool {
 			learned.Refused["language"] = next
 		})
 		w.switched = true
-		log.Info().Msgf("The %s realtime session refused its language field, so it is sent as %s", config.Name, strings.TrimSuffix(next, "[]"))
+		log.Info().Msgf("The %s realtime session rejected the language field; retrying as %s", config.Name, strings.TrimSuffix(next, "[]"))
 		return w.update() == nil
 	case w.catalog.RefusedBy(w.job, speech.KindRealtime, w.model, refusal) && w.chosen:
 		next, err := w.catalog.Choose(w.job.Context(), w.job, w.ask)
 		if err != nil || w.tried[next] {
 			return false
 		}
-		log.Info().Msgf("The %s realtime session refused the model %s, so the model %s is tried", config.Name, w.model, next)
+		log.Info().Msgf("The %s realtime session rejected model %s; trying %s", config.Name, w.model, next)
 		w.tried[next], w.model, w.switched = true, next, false
 		return w.update() == nil
 	}
@@ -126,7 +125,7 @@ func (w *realtime) Send(socket *speech.Socket, chunk []byte) error {
 	return socket.JSON(map[string]any{"type": "input_audio_buffer.append", "audio": base64.StdEncoding.EncodeToString(pcm)})
 }
 
-// Commits the buffer, or finishes empty at once when no audio was sent
+// End commits the audio buffer or completes immediately if no audio was sent.
 func (w *realtime) End(socket *speech.Socket) (*speech.Transcript, error) {
 	if !w.sent {
 		return &speech.Transcript{Success: true, Provider: config.Name}, nil

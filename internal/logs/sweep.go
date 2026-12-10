@@ -7,12 +7,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/logx"
 )
 
-// Sizes the files the sweep looks at had at its last look, by path
+// sweeper maps tracked log file paths to their last observed byte sizes.
 type sweeper map[string]int64
 
-// Turns over the crash reports and every log file a feature of any profile keeps that grew past the size the settings give since the last
-// look: a file a program outside icebath writes, such as a child that outlives it, stays within the size this way, copied aside and
-// emptied as it goes on writing, while a report written once never grows and is never cut
+// sweep rotates crash.log and any feature-owned logs that grew past the configured max size since the last check.
 func (l *Logs) sweep(r *router, last sweeper) {
 	s := r.settings.Load()
 	paths := []string{l.Path(Crashes)}
@@ -42,7 +40,7 @@ func (l *Logs) sweep(r *router, last sweeper) {
 	}
 }
 
-// Names of the profiles of the icebath folder
+// profiles returns existing profile names in the icebath profiles directory.
 func (l *Logs) profiles() []string {
 	entries, err := os.ReadDir(l.config.ProfileDir(""))
 	if err != nil {

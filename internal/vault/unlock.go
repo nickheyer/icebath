@@ -5,21 +5,20 @@ import (
 	"time"
 )
 
-// Longest a password manager stays unlocked without a call
+// Idle timeout before cached password manager unlock tokens expire.
 const idle = 30 * time.Minute
 
-// Profile and password manager a session token is kept for
+// tokenKey identifies a cached unlock token by profile and backend name.
 type tokenKey struct{ profile, backend string }
 
 type token struct {
 	value string
 	used  time.Time
-	// Session of icebath it was unlocked for, empty for one unlocked from the app or the command line
+	// Session ID that unlocked this token, or empty if unlocked from the UI or CLI.
 	owner string
 }
 
-// Session tokens of the unlocked password managers: each forgotten once idle, its session ends or it is locked. A lock bumps the
-// generation of its key so an unlock begun before it can't land after it
+// tokens caches password manager session tokens with idle expiry and lock generation guards.
 type tokens struct {
 	mu          sync.Mutex
 	held        map[tokenKey]*token
@@ -31,7 +30,7 @@ func newTokens() *tokens {
 	return &tokens{held: map[tokenKey]*token{}, generations: map[tokenKey]int{}}
 }
 
-// Token of the key while it is live, touching it when the call is a real use of the manager
+// live returns a non-expired token for key, optionally refreshing its last-used timestamp.
 func (t *tokens) live(key tokenKey, touch bool) (string, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -49,14 +48,14 @@ func (t *tokens) live(key tokenKey, touch bool) (string, bool) {
 	return held.value, true
 }
 
-// Generation of the key as an unlock begins
+// begin returns the current lock generation for key.
 func (t *tokens) begin(key tokenKey) int {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.generations[key]
 }
 
-// Keeps the token an unlock got, false when the key was locked since it began
+// commit stores a token if key was not locked since begin.
 func (t *tokens) commit(key tokenKey, value string, generation int, owner string) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -68,13 +67,13 @@ func (t *tokens) commit(key tokenKey, value string, generation int, owner string
 	return true
 }
 
-// Forgets the token of the key and bumps its generation
+// forget clears the token for key and increments its generation.
 func (t *tokens) forget(key tokenKey) {
 	delete(t.held, key)
 	t.generations[key]++
 }
 
-// Locks one manager of the profile, every one for no name
+// lock clears tokens for the named backend in profile, or all backends if backend is empty.
 func (t *tokens) lock(profile, backend string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -95,7 +94,7 @@ func (t *tokens) lock(profile, backend string) {
 	}
 }
 
-// Locks what the session unlocked
+// release clears all tokens unlocked by session.
 func (t *tokens) release(session string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -106,7 +105,7 @@ func (t *tokens) release(session string) {
 	}
 }
 
-// Locks every manager of every profile
+// close clears all cached tokens and stops the expiry timer.
 func (t *tokens) close() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -119,7 +118,7 @@ func (t *tokens) close() {
 	}
 }
 
-// Wakes when the oldest token goes idle, to forget it and those gone idle with it
+// arm schedules timer to evict the next expiring token.
 func (t *tokens) arm() {
 	if t.timer != nil || len(t.held) == 0 {
 		return

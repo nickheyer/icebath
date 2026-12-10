@@ -21,17 +21,17 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// How a step of a turn went, as a line is shown
+// Display tone for a progress log line.
 type Tone int32
 
 const (
 	Tone_TONE_UNSPECIFIED Tone = 0
-	// The heading of a step
+	// Step heading.
 	Tone_TONE_STEP Tone = 1
 	Tone_TONE_GOOD Tone = 2
 	Tone_TONE_WARN Tone = 3
 	Tone_TONE_BAD  Tone = 4
-	// Said by the way, such as where a file is
+	// Secondary detail such as a file path.
 	Tone_TONE_DIM Tone = 5
 )
 
@@ -84,7 +84,7 @@ func (Tone) EnumDescriptor() ([]byte, []int) {
 
 type StatusRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile whose proxy is read, the one in use when empty
+	// Target profile name; defaults to the active profile when empty.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -127,7 +127,7 @@ func (x *StatusRequest) GetProfile() string {
 	return ""
 }
 
-// One provider key the proxy swaps for a token of its own
+// Token-to-credential substitution rule for a provider key.
 type Mapping struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Token         string                 `protobuf:"bytes,1,opt,name=token,proto3" json:"token,omitempty"`
@@ -209,17 +209,17 @@ type StatusResponse struct {
 	Enabled bool                   `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
 	Binary  string                 `protobuf:"bytes,2,opt,name=binary,proto3" json:"binary,omitempty"`
 	Version string                 `protobuf:"bytes,3,opt,name=version,proto3" json:"version,omitempty"`
-	// proxy.yaml and the certificate, empty while not generated
+	// Paths to proxy.yaml and the CA certificate; empty until generated.
 	Config    string `protobuf:"bytes,4,opt,name=config,proto3" json:"config,omitempty"`
 	Authority string `protobuf:"bytes,5,opt,name=authority,proto3" json:"authority,omitempty"`
 	Port      int32  `protobuf:"varint,6,opt,name=port,proto3" json:"port,omitempty"`
-	// Process of the running proxy, 0 when it does not run, and whether it listens
+	// Proxy process ID (0 if not running) and whether it is listening.
 	Pid              int32      `protobuf:"varint,7,opt,name=pid,proto3" json:"pid,omitempty"`
 	Listening        bool       `protobuf:"varint,8,opt,name=listening,proto3" json:"listening,omitempty"`
 	CredentialSource string     `protobuf:"bytes,9,opt,name=credential_source,json=credentialSource,proto3" json:"credential_source,omitempty"`
 	Enforce          bool       `protobuf:"varint,10,opt,name=enforce,proto3" json:"enforce,omitempty"`
 	Mappings         []*Mapping `protobuf:"bytes,11,rep,name=mappings,proto3" json:"mappings,omitempty"`
-	// Provider variables set that the proxy can't swap, whose real credentials stay visible inside sandboxes
+	// Configured provider env vars unsupported by the proxy; their real values remain visible inside sandboxes.
 	Uncovered     []string `protobuf:"bytes,12,rep,name=uncovered,proto3" json:"uncovered,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -342,18 +342,18 @@ func (x *StatusResponse) GetUncovered() []string {
 type TurnRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Hide the keys, otherwise stop hiding them
+	// True to enable egress key hiding; false to disable it.
 	On bool `protobuf:"varint,2,opt,name=on,proto3" json:"on,omitempty"`
-	// Set the proxy up again though it is set up, making tokens for providers added since
+	// Re-run proxy setup even if already configured, minting tokens for newly added providers.
 	Again bool `protobuf:"varint,3,opt,name=again,proto3" json:"again,omitempty"`
-	// Port given for the tunnel, 0 for the one the settings have
+	// Override tunnel port; 0 uses the configured setting.
 	TunnelPort int32 `protobuf:"varint,4,opt,name=tunnel_port,json=tunnelPort,proto3" json:"tunnel_port,omitempty"`
-	// Names of the provider keys come from Bitwarden rather than the environment, or from the environment again after Bitwarden
+	// Switch credential source to Bitwarden (from_bitwarden) or back to environment variables (no_bitwarden).
 	FromBitwarden bool `protobuf:"varint,5,opt,name=from_bitwarden,json=fromBitwarden,proto3" json:"from_bitwarden,omitempty"`
 	NoBitwarden   bool `protobuf:"varint,6,opt,name=no_bitwarden,json=noBitwarden,proto3" json:"no_bitwarden,omitempty"`
-	// Makes a new token for every provider, so running sandboxes must restart
+	// Rotate tokens for all providers (requires restarting active sandboxes).
 	Rotate bool `protobuf:"varint,7,opt,name=rotate,proto3" json:"rotate,omitempty"`
-	// Leaves the proxy stopped once it is set up
+	// Complete setup without starting the proxy.
 	Stopped       bool `protobuf:"varint,8,opt,name=stopped,proto3" json:"stopped,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -497,7 +497,7 @@ func (x *TurnLine) GetTone() Tone {
 	return Tone_TONE_UNSPECIFIED
 }
 
-// Tokens a setup made, and the provider variables the proxy can't cover
+// Newly minted token mappings and uncovered provider variables.
 type Minted struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Mappings      []*Mapping             `protobuf:"bytes,1,rep,name=mappings,proto3" json:"mappings,omitempty"`
@@ -552,11 +552,11 @@ func (x *Minted) GetUncovered() []string {
 
 type TurnDone struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Whether it did what was asked
+	// True if the requested state transition succeeded.
 	Ok bool `protobuf:"varint,1,opt,name=ok,proto3" json:"ok,omitempty"`
-	// What happened, or why it could not, in one or two sentences
+	// Brief outcome or failure explanation.
 	Note string `protobuf:"bytes,2,opt,name=note,proto3" json:"note,omitempty"`
-	// Whether the keys are hidden now, and the proxy that hides them runs, as which process and on which port
+	// Resulting egress enabled state, proxy running state, PID, and port.
 	On            bool  `protobuf:"varint,3,opt,name=on,proto3" json:"on,omitempty"`
 	Running       bool  `protobuf:"varint,4,opt,name=running,proto3" json:"running,omitempty"`
 	Pid           int32 `protobuf:"varint,5,opt,name=pid,proto3" json:"pid,omitempty"`
@@ -738,7 +738,7 @@ func (*TurnEvent_Done) isTurnEvent_Kind() {}
 type StartRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Started by setup with what it just wrote: no key source checks, the program installed when the settings allow
+	// True when invoked by setup to skip credential source checks and install the binary if permitted by settings.
 	Setup         bool `protobuf:"varint,2,opt,name=setup,proto3" json:"setup,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -793,10 +793,10 @@ type StartResponse struct {
 	Pid       int32                  `protobuf:"varint,1,opt,name=pid,proto3" json:"pid,omitempty"`
 	Port      int32                  `protobuf:"varint,2,opt,name=port,proto3" json:"port,omitempty"`
 	Listening bool                   `protobuf:"varint,3,opt,name=listening,proto3" json:"listening,omitempty"`
-	// Why the proxy was not started, with what to do about it
+	// Refusal reason and remediation hint when startup is blocked.
 	Refusal string `protobuf:"bytes,4,opt,name=refusal,proto3" json:"refusal,omitempty"`
 	Hint    string `protobuf:"bytes,5,opt,name=hint,proto3" json:"hint,omitempty"`
-	// Lines said of the key source before it started
+	// Credential source diagnostic notes collected before startup.
 	Notes         []string `protobuf:"bytes,6,rep,name=notes,proto3" json:"notes,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -920,7 +920,7 @@ func (x *StopRequest) GetProfile() string {
 
 type StopResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// It was running
+	// True if a running proxy was stopped.
 	Stopped       bool `protobuf:"varint,1,opt,name=stopped,proto3" json:"stopped,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

@@ -15,8 +15,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// weakest returns the weakest effort the model takes on a wire that puts reasoning in the fields given, other than none: the weakest a
-// source or a refusal names, otherwise the weakest effort every reasoning wire takes.
+// weakest returns the lowest supported non-"none" reasoning effort for the model's wire format.
 func weakest(facts provider.Facts, fields provider.ReasoningFields) string {
 	if efforts := facts.EffortsFor(fields.Effort); len(efforts) > 0 {
 		if effort := provider.ClampEffort("none", efforts, nil); effort != "none" {
@@ -26,9 +25,7 @@ func weakest(facts provider.Facts, fields provider.ReasoningFields) string {
 	return floorEffort
 }
 
-// reasoningOf returns the effort a request on the route sends for the effort the session asks: the provider's own default once the
-// provider refused the effort field for the model, and the model's weakest effort for reasoning switched off where the model can't switch
-// it off. The provider's refusals are kept with the model's facts, so every session on the route starts from them.
+// reasoningOf normalizes effort against model capabilities and learned provider refusals.
 func (a *Agent) reasoningOf(ctx context.Context, settings *config.Config, route provider.Route, effort string) string {
 	if effort == "" || route.Model == "" {
 		return effort
@@ -44,7 +41,7 @@ func (a *Agent) reasoningOf(ctx context.Context, settings *config.Config, route 
 	return effort
 }
 
-// Whether the failure is the route refusing the reasoning the request asked for
+// reasoningMandatory reports whether err indicates the provider requires reasoning or rejected the requested effort.
 func reasoningMandatory(err error) bool {
 	failure, ok := errors.AsType[*provider.APIError](err)
 	if !ok || failure.Kind != provider.ErrInvalidRequest && failure.StatusCode != 400 && failure.StatusCode != 422 {
@@ -54,10 +51,10 @@ func reasoningMandatory(err error) bool {
 		auxiliary.ReasoningRefused(err) || auxiliary.ReasoningRequired(err)
 }
 
-// The levels a refusal says the route takes, as a chat template words it: "supported levels: low, high". Never "unsupported levels:"
+// listedLevels extracts supported reasoning effort levels from provider error messages.
 var listedLevels = regexp.MustCompile(`(?i)\bsupported levels?\s*:\s*([\w ,]+)`)
 
-// levelsOf is the efforts a refusal lists, in its order, of those the model takes as far as its facts say
+// levelsOf returns supported reasoning levels parsed from err, intersected with known.
 func levelsOf(err error, known []string) []string {
 	found := listedLevels.FindStringSubmatch(strings.ToLower(err.Error()))
 	if found == nil {
@@ -72,10 +69,7 @@ func levelsOf(err error, known []string) []string {
 	return levels
 }
 
-// refuseReasoning learns a provider's reasoning field refusal for the route's model and notifies the session's windows. The request
-// is sent again with the reasoning changed, and every later request on the route starts from the refusal. A refused effort leaves the
-// nearest level the refusal lists, else the provider's default. A refused off switch leaves the model's weakest effort. It is false when the
-// failure is not such a refusal, the model's facts already have it, or the rung already ran for the route in the call (spent).
+// refuseReasoning learns a provider reasoning-effort refusal and notifies the session to retry.
 func (a *Agent) refuseReasoning(r *run, settings *config.Config, route provider.Route, err error) bool {
 	if !reasoningMandatory(err) || route.Model == "" {
 		return false
@@ -93,7 +87,7 @@ func (a *Agent) refuseReasoning(r *run, settings *config.Config, route provider.
 	var note string
 	switch {
 	case sent != "" && sent != "none" && facts.Sends(fields.Effort):
-		// The effort that went out is the one asked moved onto the efforts the model takes
+		// Clamp requested effort to the model's known supported levels.
 		wire := sent
 		if len(known) > 0 {
 			wire = provider.ClampEffort(sent, known, nil)

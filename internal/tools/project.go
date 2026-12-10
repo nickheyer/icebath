@@ -11,33 +11,33 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Files that mark the root of a project
+// Files identifying a project root directory.
 var projectMarkers = []string{
 	"pyproject.toml", "setup.py", "setup.cfg", "requirements.txt", "package.json", "tsconfig.json", "deno.json",
 	"Cargo.toml", "go.mod", "pom.xml", "build.gradle", "build.gradle.kts", "Gemfile", "composer.json", "mix.exs",
 	"pubspec.yaml", "CMakeLists.txt", "Makefile", "Dockerfile", "AGENTS.md", "CLAUDE.md", ".cursorrules",
 }
 
-// Project markers that are instructions for agents rather than manifests
+// Marker filenames containing agent instructions rather than build manifests.
 var contextFileNames = []string{"AGENTS.md", "CLAUDE.md", ".cursorrules"}
 
 var (
 	lockfiles   = [][2]string{{"uv.lock", "uv"}, {"poetry.lock", "poetry"}, {"Pipfile.lock", "pipenv"}}
 	jsLockfiles = [][2]string{{"pnpm-lock.yaml", "pnpm"}, {"bun.lockb", "bun"}, {"bun.lock", "bun"}, {"yarn.lock", "yarn"}, {"package-lock.json", "npm"}}
-	// Package scripts and Makefile targets that check a project
+	// Common verification script/target names checked in package.json and Makefiles.
 	verifyTargets = []string{"test", "tests", "lint", "typecheck", "check", "build", "fmt", "format"}
 )
 
 const (
-	// Directories above a folder a project marker is looked for in
+	// Maximum parent directory traversal depth when searching for project markers.
 	markerDepth = 6
-	// Commands that check a project, at most
+	// Maximum number of verification commands collected per project.
 	verifyCommands = 8
-	// Largest manifest read for facts
+	// Maximum file size read when inspecting project manifests.
 	factFileBytes = 256 * 1024
 )
 
-// What a project holds: its root, its manifests, package managers, the commands that check it and its instructions for agents
+// Project summarizes detected project metadata: root path, manifests, package managers, verification commands, and agent context files.
 type Project struct {
 	Root         string
 	Manifests    []string
@@ -46,8 +46,8 @@ type Project struct {
 	ContextFiles []string
 }
 
-// Nearest folder at or a few above the folder holding a project marker, never the home or the shared temporary folder. Empty when none
-// does
+// MarkerRoot walks up from dir (up to markerDepth parents) to find the nearest directory containing a project marker,
+// excluding the user's home and system temp directories. Returns "" if none is found.
 func MarkerRoot(dir string) string {
 	var skipped []string
 	if home, err := os.UserHomeDir(); err == nil {
@@ -72,8 +72,7 @@ func MarkerRoot(dir string) string {
 	return ""
 }
 
-// Root of the project the folder is in, and its git checkout alone: the checkout's top, otherwise the nearest folder with a project marker;
-// empty outside a project
+// ProjectRoot returns the nearest git worktree root or marker root for dir, along with the git root (if any).
 func ProjectRoot(dir string) (root, git string) {
 	if git = Worktree(fsx.Resolved(dir)); git != "" {
 		return git, git
@@ -81,7 +80,7 @@ func ProjectRoot(dir string) (root, git string) {
 	return MarkerRoot(dir), ""
 }
 
-// Text of a small file, empty when it is missing or larger than a manifest is read
+// small reads a regular file up to factFileBytes, returning "" if missing, oversized, or unreadable.
 func small(path string) string {
 	info, err := os.Stat(path)
 	if err != nil || !info.Mode().IsRegular() || info.Size() > factFileBytes {
@@ -94,7 +93,7 @@ func small(path string) string {
 	return strings.TrimPrefix(strings.ToValidUTF8(string(data), "�"), "\ufeff")
 }
 
-// What the project at the root holds
+// ProjectAt inspects root and returns its detected manifests, package managers, verification commands, and context files.
 func ProjectAt(root string) Project {
 	var verify []string
 	if fsx.IsFile(filepath.Join(root, "scripts", "run_tests.sh")) {
@@ -153,7 +152,7 @@ func ProjectAt(root string) Project {
 	return out
 }
 
-// What the project the folder is in holds. false outside a project
+// ProjectOf inspects the project containing dir, returning false if dir is outside any detected project.
 func ProjectOf(dir string) (Project, bool) {
 	root, _ := ProjectRoot(dir)
 	if root == "" {

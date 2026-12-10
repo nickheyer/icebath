@@ -1,5 +1,4 @@
-// Package shape reads the request schema that an image or video service publishes for a model, and shapes each request from it: the
-// property names, the values each one accepts and the limits it states. Nothing in it is written for a particular model.
+// Package shape adapts media generation requests to model-published JSON schemas without model-specific hardcoding.
 package shape
 
 import (
@@ -15,11 +14,10 @@ import (
 	toolschema "github.com/nickheyer/icebath/v2/internal/tools/schema"
 )
 
-// Uncapped is the picture count for a schema with a list of pictures and an unstated limit.
+// Uncapped indicates a list property without an explicit maxItems limit.
 const Uncapped = generation.Uncapped
 
-// Resolved returns the request schema with its component references put in place, and a top level allOf merged into one object. The
-// document is the schema's OpenAPI source document. It is nil when the schema stands alone.
+// Resolved inlines schema references from document and merges top-level allOf schemas into a single object.
 func Resolved(input, document map[string]any) map[string]any {
 	if len(input) == 0 {
 		return nil
@@ -37,7 +35,7 @@ func Resolved(input, document map[string]any) map[string]any {
 	return merged(out)
 }
 
-// merged folds the parts of a top level allOf into the object's own properties and required list.
+// merged flattens a top-level allOf into properties and required fields.
 func merged(s map[string]any) map[string]any {
 	parts, ok := s["allOf"].([]any)
 	if !ok {
@@ -78,17 +76,17 @@ func merged(s map[string]any) map[string]any {
 	return out
 }
 
-// Input is a model's request schema as read: its properties by name, in the order the schema gives them, and the ones it requires.
+// Input represents a parsed model input schema with ordered properties and requirements.
 type Input struct {
 	schema     map[string]any
 	properties map[string]map[string]any
 	names      []string
 	required   []string
-	// alternatives are the sets of properties a top level anyOf or oneOf requires, one of which must be sent.
+	// Property groups from top-level anyOf/oneOf required constraints.
 	alternatives [][]string
 }
 
-// Read returns the schema as read. A nil or empty schema reads as unknown, and every request built from it is the plain one.
+// Read parses a schema map into an Input; nil or empty schemas are treated as unknown.
 func Read(s map[string]any) Input {
 	in := Input{schema: s, properties: map[string]map[string]any{}}
 	properties, _ := s["properties"].(map[string]any)
@@ -145,7 +143,7 @@ func (in Input) Names() []string { return in.names }
 // Requires reports whether the schema requires the property in every request.
 func (in Input) Requires(name string) bool { return slices.Contains(in.required, name) }
 
-// Patterns for the request field names that services use. Each pattern matches a field's content, never a model.
+// Patterns matching standard request field roles across media generation schemas.
 var (
 	sourceName    = regexp.MustCompile(`^(start_|input_|init_|source_|first_)?image(_url)?s?$`)
 	referenceName = regexp.MustCompile(`(?i)(refer|style|character|subject).*image|image.*(refer|style)`)
@@ -169,39 +167,38 @@ func (in Input) Prompt() string {
 	return in.first(func(name string, p map[string]any) bool { return name == "prompt" && takes(p, "string") })
 }
 
-// Source returns the property for the picture to edit or animate: a single address, or a list of addresses. It is empty when the
-// schema has no such property.
+// Source returns the property name for source images (string or array), or "".
 func (in Input) Source() string {
 	return in.first(func(name string, p map[string]any) bool {
 		return sourceName.MatchString(name) && (takes(p, "string") || takes(p, "array"))
 	})
 }
 
-// References returns the list property for reference pictures. It is empty when the schema has no such property.
+// References returns the array property name for reference images, or "".
 func (in Input) References() string {
 	return in.first(func(name string, p map[string]any) bool {
 		return referenceName.MatchString(name) && !mediaWord.MatchString(name) && name != in.Source() && takes(p, "array")
 	})
 }
 
-// Video returns the property for a video input. It is empty when the schema has no such property.
+// Video returns the property name for a video input URL, or "".
 func (in Input) Video() string {
 	return in.first(func(name string, p map[string]any) bool { return videoName.MatchString(name) && takes(p, "string") })
 }
 
-// Aspect returns the property the aspect ratio goes under.
+// Aspect returns the property name for aspect ratio.
 func (in Input) Aspect() string {
 	return in.first(func(name string, p map[string]any) bool {
 		return strings.Contains(name, "aspect") && takes(p, "string")
 	})
 }
 
-// Resolution returns the property the resolution goes under.
+// Resolution returns the property name for output resolution.
 func (in Input) Resolution() string {
 	return in.first(func(name string, p map[string]any) bool { return name == "resolution" && takes(p, "string") })
 }
 
-// Duration returns the property a video's length in seconds goes under.
+// Duration returns the property name for video duration in seconds.
 func (in Input) Duration() string {
 	if in.Has("duration") {
 		return "duration"
@@ -211,37 +208,36 @@ func (in Input) Duration() string {
 	})
 }
 
-// Audio returns the switch that makes a video with sound.
+// Audio returns the boolean property name for audio generation.
 func (in Input) Audio() string {
 	return in.first(func(name string, p map[string]any) bool {
 		return strings.Contains(name, "audio") && takes(p, "boolean")
 	})
 }
 
-// Negative returns the property a negative prompt goes under.
+// Negative returns the property name for negative prompts.
 func (in Input) Negative() string {
 	return in.first(func(name string, p map[string]any) bool {
 		return strings.Contains(name, "negative") && takes(p, "string")
 	})
 }
 
-// Seed returns the property a seed goes under.
+// Seed returns the property name for random seeds.
 func (in Input) Seed() string {
 	return in.first(func(name string, p map[string]any) bool { return name == "seed" })
 }
 
-// Size returns the property for a picture's size: a named size, a WxH text or an object with width and height.
+// Size returns the property name for image dimensions or size presets.
 func (in Input) Size() string {
 	return in.first(func(name string, p map[string]any) bool { return name == "image_size" || name == "size" })
 }
 
-// Factor returns the number property an upscaler's factor goes under.
+// Factor returns the numeric property name for upscale factor.
 func (in Input) Factor() string {
 	return in.first(func(name string, p map[string]any) bool { return factorName.MatchString(name) && takes(p, "number") })
 }
 
-// Upscales reports whether the schema belongs to an upscaler. A picture upscaler takes a picture and a factor, which image_upscale offers. A
-// video upscaler takes a video and requires nothing else that can't be filled.
+// Upscales reports whether the schema supports upscaling for kind.
 func (in Input) Upscales(kind generation.Kind) bool {
 	if kind == generation.Video {
 		return in.Video() != "" && in.Fits(Ask{Video: "-"})
@@ -249,8 +245,7 @@ func (in Input) Upscales(kind generation.Kind) bool {
 	return in.Factor() != "" && in.Source() != ""
 }
 
-// Cap returns the picture limit for one request. It is 0 when the schema does not accept pictures, and Uncapped when a list does not
-// state its limit.
+// Cap returns the maximum total input images accepted, 0 if none, or Uncapped if unbounded.
 func (in Input) Cap() int {
 	total := 0
 	for _, name := range []string{in.Source(), in.References()} {
@@ -271,8 +266,7 @@ func (in Input) Cap() int {
 	return total
 }
 
-// ReferenceCap returns the reference list's limit. It is 0 when the schema does not have a reference list, and Uncapped when the list
-// does not state its limit.
+// ReferenceCap returns the reference array maxItems limit, 0 if absent, or Uncapped if unbounded.
 func (in Input) ReferenceCap() int {
 	name := in.References()
 	if name == "" {
@@ -284,13 +278,13 @@ func (in Input) ReferenceCap() int {
 	return Uncapped
 }
 
-// Edits reports whether the schema takes pictures besides the prompt.
+// Edits reports whether the schema accepts input images.
 func (in Input) Edits() bool { return in.Source() != "" || in.References() != "" }
 
-// Style reports whether the schema's pictures give the look only: it has a reference list and does not accept a picture to edit.
+// Style reports whether the schema accepts only style reference images without a source image.
 func (in Input) Style() bool { return in.Source() == "" && in.References() != "" }
 
-// Values returns the accepted values for a property as texts, in the schema's order. It is nil when the property has no list of values.
+// Values returns enum/const values for name as strings in schema order.
 func (in Input) Values(name string) []string {
 	var out []string
 	for _, value := range enumOf(in.properties[name]) {
@@ -301,8 +295,7 @@ func (in Input) Values(name string) []string {
 	return out
 }
 
-// Seconds returns the video lengths a request accepts: the listed lengths, and the bounds, stated or taken from the list. A zero bound is
-// unknown.
+// Seconds returns enumerated video durations and min/max bounds in seconds (0 means unspecified).
 func (in Input) Seconds() (listed []int, least, most int) {
 	name := in.Duration()
 	if name == "" {
@@ -328,9 +321,7 @@ func (in Input) Seconds() (listed []int, least, most int) {
 	return nil, least, most
 }
 
-// Factors returns the whole factors an upscaler accepts, the schema's default first: the listed factors, otherwise every whole number from
-// 2 to its stated maximum, otherwise 2 to 8 when the maximum is unstated. It is nil when the schema does not have a factor. most, when
-// above zero, is a maximum taught by a refusal.
+// Factors returns supported integer upscale factors (default first), bounded by most if positive.
 func (in Input) Factors(most int) []int {
 	name := in.Factor()
 	if name == "" {
@@ -369,21 +360,19 @@ func (in Input) Factors(most int) []int {
 	return out
 }
 
-// imageRoles returns the properties a picture request fills from the call's shared arguments.
+// imageRoles returns property names populated from shared image tool arguments.
 func (in Input) imageRoles() []string {
 	return slices.DeleteFunc([]string{in.Prompt(), in.Source(), in.References(), in.Aspect(), in.Size(), in.Video(), dimension(in, "width"),
 		dimension(in, "height")}, func(name string) bool { return name == "" })
 }
 
-// Controls returns the names of icebath's creative controls that the schema states, in the order image_generate lists them.
+// Controls returns supported shared creative control names in standard order.
 func (in Input) Controls() []string {
 	roles := in.imageRoles()
 	return slices.DeleteFunc(slices.Clone(generation.Controls), func(name string) bool { return !in.Has(name) || slices.Contains(roles, name) })
 }
 
-// Arguments returns a JSON schema for an object with the properties that the call's shared arguments do not fill. The first input that
-// states a property wins. The creative controls are among them, so image_generate reads their schemas there. It is nil when there are
-// no such properties.
+// Arguments merges non-shared schema properties across inputs into an object schema, or returns nil if empty.
 func Arguments(inputs ...Input) map[string]any {
 	properties := map[string]any{}
 	for _, in := range inputs {
@@ -400,7 +389,7 @@ func Arguments(inputs ...Input) map[string]any {
 	return map[string]any{"type": "object", "properties": properties}
 }
 
-// Fill puts what the schema states into the model's facts: the values each field accepts, the lengths, the pictures and the prompt limit.
+// Fill populates model metadata fields from the input schema.
 func (in Input) Fill(m *generation.Model) {
 	if !in.Known() {
 		return
@@ -447,7 +436,7 @@ func (in Input) Fill(m *generation.Model) {
 	}
 }
 
-// takes reports whether the property takes values of the JSON type, an integer counted as a number.
+// takes reports whether p accepts the given JSON type (treating integer as number).
 func takes(p map[string]any, kind string) bool {
 	if p == nil {
 		return false
@@ -468,7 +457,7 @@ func takes(p map[string]any, kind string) bool {
 	return slices.Contains(found, kind) || kind == "number" && slices.Contains(found, "integer")
 }
 
-// variants returns the property and each branch of its anyOf, oneOf and allOf, null branches left out.
+// variants returns p and all non-null anyOf, oneOf, and allOf subschemas.
 func variants(p map[string]any) []map[string]any {
 	if p == nil {
 		return nil
@@ -485,7 +474,7 @@ func variants(p map[string]any) []map[string]any {
 	return out
 }
 
-// types returns the JSON types the property takes, null left out.
+// types returns non-null JSON schema types declared on p.
 func types(p map[string]any) []string {
 	var out []string
 	add := func(kind string) {
@@ -507,7 +496,7 @@ func types(p map[string]any) []string {
 	return out
 }
 
-// enumOf returns the values the property lists: its enum and its consts, branches included.
+// enumOf collects unique enum and const values across p and its schema branches.
 func enumOf(p map[string]any) []any {
 	var out []any
 	seen := map[string]bool{}
@@ -561,7 +550,7 @@ func maxItems(p map[string]any) (int, bool) {
 	return 0, false
 }
 
-// items returns the item schema for a list property. It is nil when the schema does not state it.
+// items returns the array item schema for p, or nil if unspecified.
 func items(p map[string]any) map[string]any {
 	for _, variant := range variants(p) {
 		if item, ok := variant["items"].(map[string]any); ok {
@@ -571,7 +560,7 @@ func items(p map[string]any) map[string]any {
 	return nil
 }
 
-// defaultOf returns the property's default, and whether it states one.
+// defaultOf returns p's default value, or false if none is defined.
 func defaultOf(p map[string]any) (any, bool) {
 	for _, variant := range variants(p) {
 		if value, ok := variant["default"]; ok && value != nil {
@@ -581,7 +570,7 @@ func defaultOf(p map[string]any) (any, bool) {
 	return nil, false
 }
 
-// dimension returns the width or height property. It is empty when the schema has no such number property.
+// dimension returns name if it is a numeric schema property, or "".
 func dimension(in Input, name string) string {
 	if takes(in.properties[name], "number") {
 		return name
@@ -589,7 +578,7 @@ func dimension(in Input, name string) string {
 	return ""
 }
 
-// Number returns a value as a number: a JSON number, or a text that starts with one, such as 8s. False for anything else.
+// Number parses numeric values or leading numeric prefixes (e.g. "8s") into float64.
 func Number(value any) (float64, bool) {
 	switch v := value.(type) {
 	case float64:
@@ -611,7 +600,7 @@ func Number(value any) (float64, bool) {
 
 var numberStart = regexp.MustCompile(`^[0-9]+(\.[0-9]+)?`)
 
-// Text returns a value as text, a whole number without a decimal point. Empty for an object, a list or nil.
+// Text formats scalar values as trimmed strings, returning "" for nil, objects, or arrays.
 func Text(value any) string {
 	switch v := value.(type) {
 	case string:
@@ -626,7 +615,7 @@ func Text(value any) string {
 	return ""
 }
 
-// texts returns a list's texts.
+// texts extracts non-empty string elements from a slice.
 func texts(value any) []string {
 	list, _ := value.([]any)
 	var out []string

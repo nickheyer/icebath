@@ -7,15 +7,13 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// Registrant whose wire keeps the native blocks of a reply's tool calls in its carrier, replayed ahead of the calls themselves
+// Rewriter updates carrier payloads that store native tool call blocks replayed before tool calls.
 type Rewriter interface {
-	// The carrier without the blocks of the dropped calls and with the block of each split call replaced by one block per child that is not
-	// dropped, every other block and the order kept. The carrier as given when it names none of them, nil when nothing is left
+	// Rewrite removes dropped tool call blocks and replaces split calls with one block per kept child.
 	Rewrite(carrier []byte, dropped map[string]bool, split map[string][]*sessionsv1.ToolCall) []byte
 }
 
-// Rewrites each carrier of the message with the registrant of the wire that keeps it, before the message is stored: the calls dropped, by
-// id, lose their blocks, and each call split, by the id it had, gets one block per child. A carrier no registrant rewrites stays as it is
+// Rewrite updates each message carrier using the matching mode registrant before persistence.
 func (r *Registry) Rewrite(m *sessionsv1.Message, dropped map[string]bool, split map[string][]*sessionsv1.ToolCall) {
 	if m == nil || len(m.Carriers) == 0 || (len(dropped) == 0 && len(split) == 0) {
 		return
@@ -36,13 +34,13 @@ func (r *Registry) Rewrite(m *sessionsv1.Message, dropped map[string]bool, split
 	}
 }
 
-// Registrant that keeps verdicts about a session on its route, such as whether the provider refuses the session's replayed reasoning
+// Mover clears session-specific transport state when a session switches routes.
 type Mover interface {
-	// Forgets the verdicts about the session, which moved to another route and starts there with none
+	// Moved clears cached verdicts for session.
 	Moved(session string)
 }
 
-// Tells every registrant that keeps verdicts about sessions that the session moved to another route
+// Moved notifies all Mover registrants that session switched routes.
 func (r *Registry) Moved(session string) {
 	if session == "" {
 		return
@@ -54,16 +52,13 @@ func (r *Registry) Moved(session string) {
 	}
 }
 
-// Registrant whose carrier the continuation of an unfinished reply merges into the row of the reply it continues, as that row may hold the
-// only checkpoint of the provider's compaction
+// Merger combines prior and incoming carriers when continuing an incomplete response.
 type Merger interface {
-	// The carriers of the merged row it merges its own way, by key, from the prior row's and the incoming reply's. A key given nil or empty
-	// is left out of the row
+	// Merge combines prior and incoming carriers by key; empty values omit the key.
 	Merge(mode provider.APIMode, prior, incoming map[string][]byte) map[string][]byte
 }
 
-// Carriers of the row the continuation's reply is merged into: each the incoming reply keeps, otherwise the prior row's, with those the
-// registrant of the route's wire merges its own way merged. nil when none is left
+// Merge combines prior and incoming carriers for route, delegating custom merges to a Merger registrant.
 func (r *Registry) Merge(route provider.Route, prior, incoming map[string][]byte) map[string][]byte {
 	merged := make(map[string][]byte, len(prior)+len(incoming))
 	maps.Copy(merged, prior)
@@ -84,16 +79,13 @@ func (r *Registry) Merge(route provider.Route, prior, incoming map[string][]byte
 	return merged
 }
 
-// Registrant whose wire cut from a request replayed blobs the provider refused, named by digest in Response.Dropped, which the stored rows
-// keep in its carrier and must not send again after a restart
+// Dropper strips rejected replay blobs identified by digest from stored message carriers.
 type Dropper interface {
-	// The key of the carrier the blobs are kept under, and what drops them from such a carrier: the carrier without them and whether it held
-	// any, nil when nothing is left
+	// Drop returns the carrier key and a function that strips the given digests from a carrier.
 	Drop(mode provider.APIMode, digests []string) (key string, drop func(carrier []byte) ([]byte, bool))
 }
 
-// Carrier key and drop of the blobs named by digest, from the registrant of the route's wire, for the stored rows of the session. false
-// when no digest is given or that registrant drops nothing
+// Drop returns the carrier key and digest-stripping function for route from its Dropper registrant.
 func (r *Registry) Drop(route provider.Route, digests []string) (key string, drop func(carrier []byte) ([]byte, bool), ok bool) {
 	if len(digests) == 0 {
 		return "", nil, false
@@ -110,21 +102,20 @@ func (r *Registry) Drop(route provider.Route, digests []string) (key string, dro
 	return key, drop, true
 }
 
-// Registrant whose wire pools its connections, which it can close after a transient transport failure so the next request dials anew
+// Rebuilder closes pooled idle connections after transient transport failures.
 type Rebuilder interface {
-	// Closes the idle connections the wire pools and forgets them, false when it held none
+	// Rebuild closes and clears idle connections for route, returning false if none were open.
 	Rebuild(route provider.Route) bool
 }
 
-// Closes the pooled connections of the route's wire after a transient transport failure, so the route's next request goes out on new ones.
-// true when the wire held connections
+// Rebuild closes pooled idle connections for route so the next request opens fresh connections.
 func (r *Registry) Rebuild(route provider.Route) bool {
 	route = wired(route, r.addressed(route)...)
 	rebuilder, ok := r.serving(route.Mode).(Rebuilder)
 	return ok && rebuilder.Rebuild(route)
 }
 
-// Registrants of the registry and of the registries nested in it, in the order they were registered. nil for no registry
+// wires returns all leaf Registrant values across nested registries in registration order.
 func (r *Registry) wires() []Registrant {
 	if r == nil {
 		return nil
@@ -140,7 +131,7 @@ func (r *Registry) wires() []Registrant {
 	return out
 }
 
-// Registrant whose factory makes the clients of the mode: the last one to register it, as Factories keeps. nil when none does
+// serving returns the last registered Registrant providing a factory for mode.
 func (r *Registry) serving(mode provider.APIMode) Registrant {
 	var found Registrant
 	for _, registrant := range r.wires() {

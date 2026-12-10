@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// Words in command position of a text, as the walker yields them
+// walkedWords collects command-position words yielded by CommandWords.
 func walkedWords(text string) []string {
 	var out []string
 	for s := range (Lexer{}).CommandWords(text) {
@@ -15,7 +15,7 @@ func walkedWords(text string) []string {
 	return out
 }
 
-// Command starts, quote aware, a transition word adding the start after it, each start once
+// Verify Starts finds command starts across separators, substitutions, subshells, and transitions.
 func TestStarts(t *testing.T) {
 	run := "echo a" + strings.Repeat("\n", 40000) + "rm -rf /tmp/x"
 	for text, want := range map[string][]int{
@@ -44,11 +44,11 @@ func TestStarts(t *testing.T) {
 		}
 	}
 	if !slices.Equal(first, []int{0, 3}) {
-		t.Errorf("the first two starts of a; b; c are %v", first)
+		t.Errorf("first two starts = %v, want [0 3]", first)
 	}
 }
 
-// A marker goes before every command start after the first, except a start inside a skip span
+// Verify Mark inserts markers at command starts outside skip spans.
 func TestMark(t *testing.T) {
 	for _, c := range []struct {
 		text, marker string
@@ -63,12 +63,12 @@ func TestMark(t *testing.T) {
 		{"x | y", "\n", nil, "x | \ny"},
 	} {
 		if got := (Lexer{}).Mark(c.text, c.marker, c.skip); got != c.want {
-			t.Errorf("%q marked past %v reads %q, want %q", c.text, c.skip, got, c.want)
+			t.Errorf("Mark(%q, %q, %v) = %q, want %q", c.text, c.marker, c.skip, got, c.want)
 		}
 	}
 }
 
-// Words collapse the way the shell hands them over, a brace word of alternatives included
+// Verify Deobfuscate resolves quotes, escapes, substitutions, and brace alternations.
 func TestDeobfuscate(t *testing.T) {
 	for word, want := range map[string]string{
 		"{rm,-rf,/}":                  "rm -rf /",
@@ -106,21 +106,21 @@ func TestDeobfuscate(t *testing.T) {
 		"$(printf %s rm/x.y:z@1+2=3)": "rm/x.y:z@1+2=3",
 	} {
 		if got := (Lexer{}).Deobfuscate(word); got != want {
-			t.Errorf("%q deobfuscates to %q, want %q", word, got, want)
+			t.Errorf("Deobfuscate(%q) = %q, want %q", word, got, want)
 		}
 	}
 }
 
-// Reading a literal substitution costs a step per character of its script
+// Verify literalOutput charges one budget step per rune in the script.
 func TestLiteralOutputChargesItsScript(t *testing.T) {
 	l := New("")
 	left := l.b.left
 	if out, ok := l.literalOutput("echo \u00e9t\u00e9"); ok || left-l.b.left != 8 {
-		t.Fatalf("echo \u00e9t\u00e9 reads %q %v for %d units, want nothing for 8", out, ok, left-l.b.left)
+		t.Fatalf("literalOutput = %q, %v (%d units), want \"\", false (8)", out, ok, left-l.b.left)
 	}
 }
 
-// One word from a position, its quotes and substitutions kept whole, whitespace as Python's str.isspace reads it
+// Verify ReadWord keeps quotes and substitutions intact and splits on Unicode whitespace.
 func TestReadWord(t *testing.T) {
 	for _, c := range []struct {
 		text       string
@@ -142,13 +142,12 @@ func TestReadWord(t *testing.T) {
 	} {
 		start, end, word := (Lexer{}).ReadWord(c.text, c.pos)
 		if start != c.start || end != c.end || word != c.text[c.start:c.end] {
-			t.Errorf("%q from %d reads %q at %d..%d, want %d..%d", c.text, c.pos, word, start, end, c.start, c.end)
+			t.Errorf("ReadWord(%q, %d) = %q (%d..%d), want %d..%d", c.text, c.pos, word, start, end, c.start, c.end)
 		}
 	}
 }
 
-// The walker reads wrappers by their grammar: option values and positionals are data, query modes end the walk, and a sudo bundle ends it
-// only where a query letter is a flag of its own
+// Verify CommandWords handles wrapper options, positionals, and query flags.
 func TestCommandWords(t *testing.T) {
 	for text, want := range map[string][]string{
 		"sudo -nl su -c reboot":          {"sudo"},
@@ -182,27 +181,27 @@ func TestCommandWords(t *testing.T) {
 		"echo $(sudo reboot)":            {"echo", "sudo", "reboot"},
 	} {
 		if got := walkedWords(text); !slices.Equal(got, want) {
-			t.Errorf("%q has command words %q, want %q", text, got, want)
+			t.Errorf("walkedWords(%q) = %q, want %q", text, got, want)
 		}
 	}
 }
 
-// A command ends at an unquoted separator, a comment, a closing paren or a backtick, but the & and | of a redirection are part of it
+// Verify CommandAt stops at separators, comments, ), and backticks while keeping redirection operators intact.
 func TestCommandAt(t *testing.T) {
 	if got := (Lexer{}).CommandAt("cmd 2>&1 | x", 0); got != "cmd 2>&1" {
-		t.Fatalf("cmd 2>&1 | x is cut to %q", got)
+		t.Fatalf("CommandAt = %q, want \"cmd 2>&1\"", got)
 	}
 	for _, redirect := range []string{"2>&1", ">&2", "&>/dev/null", ">& both", "2>& 1", ">| out", "<&3", "0</dev/null"} {
 		command := "osascript -e 'get name of me' " + redirect + " -e 'x'"
 		if got := (Lexer{}).CommandAt(command, 0); got != command {
-			t.Errorf("%q is cut to %q", command, got)
+			t.Errorf("CommandAt(%q) = %q, want unchanged", command, got)
 		}
 	}
 	for _, suffix := range []string{" & echo quit", " && echo quit", "; echo quit", " | echo quit", "\necho quit", " # quit", ` \>& echo quit`,
 		` &\> echo quit`, " '>'& echo quit", ` \>| echo quit`, " '>'| echo quit", ") echo quit", " `echo quit"} {
 		command := "osascript -e 'get name of me'" + suffix
 		if got := (Lexer{}).CommandAt(command, 0); strings.Contains(got, "quit") {
-			t.Errorf("%q is cut to %q, which runs on past the separator", command, got)
+			t.Errorf("CommandAt(%q) = %q, leaked past separator", command, got)
 		}
 	}
 	for _, c := range []struct {
@@ -222,12 +221,12 @@ func TestCommandAt(t *testing.T) {
 		{"a\\; b", 0, "a\\; b"},
 	} {
 		if got := (Lexer{}).CommandAt(c.text, c.start); got != c.want {
-			t.Errorf("%q from %d is %q, want %q", c.text, c.start, got, c.want)
+			t.Errorf("CommandAt(%q, %d) = %q, want %q", c.text, c.start, got, c.want)
 		}
 	}
 }
 
-// Top level commands split at unquoted separators and comments
+// Verify Segments splits top-level commands on unquoted separators and comments.
 func TestSegments(t *testing.T) {
 	for text, want := range map[string][]string{
 		"a; b | c && d # e\nf": {"a", " b ", " c ", " d ", "f"},
@@ -237,12 +236,12 @@ func TestSegments(t *testing.T) {
 		"a\\;b":                {"a\\;b"},
 	} {
 		if got := slices.Collect((Lexer{}).Segments(text)); !slices.Equal(got, want) {
-			t.Errorf("%q has segments %q, want %q", text, got, want)
+			t.Errorf("Segments(%q) = %q, want %q", text, got, want)
 		}
 	}
 }
 
-// A segment's words with < and > as words of their own
+// Verify SegmentTokens keeps < and > as distinct tokens.
 func TestSegmentTokens(t *testing.T) {
 	for _, c := range []struct {
 		segment string
@@ -255,15 +254,15 @@ func TestSegmentTokens(t *testing.T) {
 		{"x echo a<<b", 2, []string{"echo", "a", "<<", "b"}},
 	} {
 		if got, ok := SegmentTokens(c.segment, c.start); !ok || !slices.Equal(got, c.want) {
-			t.Errorf("%q from %d has tokens %q %v, want %q", c.segment, c.start, got, ok, c.want)
+			t.Errorf("SegmentTokens(%q, %d) = %q (%v), want %q", c.segment, c.start, got, ok, c.want)
 		}
 	}
 	if _, ok := SegmentTokens(`echo "a`, 0); ok {
-		t.Error("an unclosed quote has tokens")
+		t.Error("SegmentTokens succeeded on unclosed quote")
 	}
 }
 
-// Words split as a POSIX shell splits them, a backslash-newline outside single quotes removed whole
+// Verify SplitPunct follows POSIX splitting and strips non-single-quoted backslash-newlines.
 func TestSplitPunct(t *testing.T) {
 	for _, c := range []struct {
 		text, punct string
@@ -286,17 +285,17 @@ func TestSplitPunct(t *testing.T) {
 		{"a\tb\rc\vd\fe", "", false, []string{"a", "b", "c", "d", "e"}},
 	} {
 		if got, err := SplitPunct(c.text, c.punct, c.comments); err != nil || !slices.Equal(got, c.want) {
-			t.Errorf("%q splits to %q, %v, want %q", c.text, got, err, c.want)
+			t.Errorf("SplitPunct(%q) = %q, %v, want %q", c.text, got, err, c.want)
 		}
 	}
 	for text, want := range map[string]error{`echo "open`: errUnclosed, "echo 'open": errUnclosed, `ends\`: errDangling, `"a\`: errUnclosed} {
 		if _, err := SplitPunct(text, "", false); err != want {
-			t.Errorf("%q splits with %v, want %v", text, err, want)
+			t.Errorf("SplitPunct(%q) err = %v, want %v", text, err, want)
 		}
 	}
 }
 
-// Quoted line breaks become spaces; a comment's apostrophe opens no quote, and a substitution inside double quotes keeps its own breaks
+// Verify MaskQuotedNewlines replaces quoted line breaks while preserving comment apostrophes and double-quoted substitutions.
 func TestMaskQuotedNewlines(t *testing.T) {
 	for text, want := range map[string]string{
 		"echo hi # don't\nrm -rf /":    "echo hi # don't\nrm -rf /",
@@ -314,12 +313,12 @@ func TestMaskQuotedNewlines(t *testing.T) {
 		"echo \\'\nrm":                 "echo \\'\nrm",
 	} {
 		if got := (Lexer{}).MaskQuotedNewlines(text); got != want {
-			t.Errorf("%q masks to %q, want %q", text, got, want)
+			t.Errorf("MaskQuotedNewlines(%q) = %q, want %q", text, got, want)
 		}
 	}
 }
 
-// Quoted prose is blanked a space per character; quotes and substitutions inside double quotes stay
+// Verify MaskProse blanks quoted characters while keeping quotes and double-quoted substitutions.
 func TestMaskProse(t *testing.T) {
 	for text, want := range map[string]string{
 		`echo "cat f > /dev/sda"`:  `echo "` + strings.Repeat(" ", 16) + `"`,
@@ -334,12 +333,12 @@ func TestMaskProse(t *testing.T) {
 		`printf '%s' "\$(reboot)"`: `printf '  ' "` + strings.Repeat(" ", 10) + `"`,
 	} {
 		if got := (Lexer{}).MaskProse(text); got != want {
-			t.Errorf("%q masks to %q, want %q", text, got, want)
+			t.Errorf("MaskProse(%q) = %q, want %q", text, got, want)
 		}
 	}
 }
 
-// Words of one simple command with where each sits, the single-quoted ones marked inert
+// Verify SpannedTokens tracks token spans and marks wholly single-quoted tokens inert.
 func TestSpannedTokens(t *testing.T) {
 	for _, c := range []struct {
 		segment string
@@ -359,17 +358,17 @@ func TestSpannedTokens(t *testing.T) {
 	} {
 		got, ok := (Lexer{}).SpannedTokens(c.segment, c.start)
 		if !ok || !slices.Equal(got, c.want) {
-			t.Errorf("%q from %d has tokens %v %v, want %v", c.segment, c.start, got, ok, c.want)
+			t.Errorf("SpannedTokens(%q, %d) = %v (%v), want %v", c.segment, c.start, got, ok, c.want)
 		}
 	}
 	for _, segment := range []string{"x \\", "x 'open", `x "open`} {
 		if got, ok := (Lexer{}).SpannedTokens(segment, 0); ok {
-			t.Errorf("%q has tokens %v, want none", segment, got)
+			t.Errorf("SpannedTokens(%q) = %v, want failure", segment, got)
 		}
 	}
 }
 
-// A single-quoted grep -P pattern is blanked, as its text is no command; a grep that can't be read surely leaves the command whole
+// Verify GrepSafe blanks single-quoted grep -P patterns and leaves malformed commands unchanged.
 func TestGrepSafe(t *testing.T) {
 	for _, c := range []struct {
 		command, want string
@@ -392,12 +391,12 @@ func TestGrepSafe(t *testing.T) {
 	} {
 		got, malformed := (Lexer{}).GrepSafe(c.command)
 		if got != c.want || malformed != c.malformed {
-			t.Errorf("%q reads safe as %q %v, want %q %v", c.command, got, malformed, c.want, c.malformed)
+			t.Errorf("GrepSafe(%q) = %q (%v), want %q (%v)", c.command, got, malformed, c.want, c.malformed)
 		}
 	}
 }
 
-// Only a backslash-newline whose backslash is not itself escaped joins two lines
+// Verify JoinContinuations strips only unescaped backslash-newline continuations.
 func TestJoinContinuations(t *testing.T) {
 	for text, want := range map[string]string{
 		"a\\\nb":         "ab",
@@ -413,54 +412,54 @@ func TestJoinContinuations(t *testing.T) {
 		"\\\\\\\\\\\n\n": "\\\\\\\\\n",
 	} {
 		if got := JoinContinuations(text); got != want {
-			t.Errorf("%q joins to %q, want %q", text, got, want)
+			t.Errorf("JoinContinuations(%q) = %q, want %q", text, got, want)
 		}
 	}
 	nested := "echo " + strings.Repeat("$\\\n(", 120) + "x" + strings.Repeat(")", 120)
 	if raw, joined := SubstitutionDepth(nested), SubstitutionDepth(JoinContinuations(nested)); raw != 0 || joined != 120 {
-		t.Fatalf("a nest split by continuations measures %d raw and %d joined, want 0 and 120", raw, joined)
+		t.Fatalf("SubstitutionDepth raw=%d joined=%d, want 0 and 120", raw, joined)
 	}
 }
 
-// NAME= starts an assignment; a whole assignment holds no newline
+// Verify Assigns and Assignment distinguish prefix assignments from complete assignments.
 func TestAssignments(t *testing.T) {
 	for word, want := range map[string]bool{"A=1": true, "_x=": true, "a_1=v": true, "A=1\n2": true, "1A=": false, "A": false, "=x": false,
 		"A-b=1": false, "": false, "-A=1": false, "\u00e9=1": false} {
 		if got := Assigns(word); got != want {
-			t.Errorf("%q assigns: %v, want %v", word, got, want)
+			t.Errorf("Assigns(%q) = %v, want %v", word, got, want)
 		}
 	}
 	for word, want := range map[string]bool{"A=1": true, "A=": true, "A=1\n2": false, "1A=1": false, "A": false, "x A=1": false} {
 		if got := Assignment(word); got != want {
-			t.Errorf("%q is an assignment: %v, want %v", word, got, want)
+			t.Errorf("Assignment(%q) = %v, want %v", word, got, want)
 		}
 	}
 }
 
-// The small helpers: the base name, Python's ASCII whitespace, shlex.join quoting, the splice and the executable sets
+// Verify Base, SpaceByte, Join, Splice, and executable sets.
 func TestHelpers(t *testing.T) {
 	for path, want := range map[string]string{"/usr/bin/rm": "rm", "rm": "rm", "a/": "", `a\b`: `a\b`} {
 		if got := Base(path); got != want {
-			t.Errorf("%q has base %q, want %q", path, got, want)
+			t.Errorf("Base(%q) = %q, want %q", path, got, want)
 		}
 	}
 	for _, b := range []byte(" \t\n\v\f\r\x1c\x1d\x1e\x1f") {
 		if !SpaceByte(b) {
-			t.Errorf("%q is no space", b)
+			t.Errorf("SpaceByte(%q) = false, want true", b)
 		}
 	}
 	for _, b := range []byte{'a', '_', 0, 0x85, 0xa0} {
 		if SpaceByte(b) {
-			t.Errorf("%q is a space", b)
+			t.Errorf("SpaceByte(%q) = true, want false", b)
 		}
 	}
 	if got := Join("a", "b c", "", "it's", "x/y=1@%+:,.-_"); got != `a 'b c' '' 'it'"'"'s' x/y=1@%+:,.-_` {
-		t.Errorf("the words join to %s", got)
+		t.Errorf("Join = %s", got)
 	}
 	if got := Splice("abcdef", []Edit{{1, 2, "X"}, {4, 4, "Y"}}); got != "aXcdYef" {
-		t.Errorf("the splice reads %q", got)
+		t.Errorf("Splice = %q", got)
 	}
 	if !Shells["bash"] || Shells["fish"] || !DataSinks["rg"] || DataSinks["rm"] {
-		t.Error("the executable sets hold the wrong names")
+		t.Error("unexpected Shells or DataSinks membership")
 	}
 }

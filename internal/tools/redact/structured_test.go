@@ -9,14 +9,13 @@ import (
 	"testing"
 )
 
-// Whether the redactor leaves the payload, serialized as the walker serializes it, as it is
+// structuredSettled reports whether Force-redacting pyDumps(payload) leaves it unchanged.
 func structuredSettled(payload any) bool {
 	serialized := pyDumps(payload)
 	return Text("", serialized, Mode{Force: true}) == serialized
 }
 
-// A payload a secret in which breaks the JSON of the whole document when it is masked as one text, and payloads whose secrets survive
-// such a pass
+// Payloads that break JSON syntax when redacted as flat text vs. payloads that remain valid JSON.
 var (
 	corrupting = []map[string]any{
 		{"cmd": "psql; export DB_PASSWORD=pw1longervalue99"},
@@ -31,7 +30,7 @@ var (
 	}
 )
 
-// The result is a fixed point of the redactor, and no secret of a field survives in it
+// Structured produces stable output with all field secrets masked.
 func TestStructuredSettlesAndRemovesSecrets(t *testing.T) {
 	for _, payload := range append(append([]map[string]any{}, corrupting...), surviving...) {
 		out := Structured("", payload)
@@ -44,22 +43,22 @@ func TestStructuredSettlesAndRemovesSecrets(t *testing.T) {
 		}
 		for key, raw := range payload {
 			if masked[key] == raw {
-				t.Errorf("the field %s of %v survived unmasked", key, payload)
+				t.Errorf("field %s of %v survived unmasked", key, payload)
 			}
 		}
 	}
 }
 
-// Masking the whole document as one text breaks the JSON of each corrupting payload, which is why its fields are masked one by one
+// Corrupting payloads produce invalid JSON when redacted as flat text, requiring per-field redaction.
 func TestStructuredCorruptingPayloadsBreakAsOneText(t *testing.T) {
 	for _, payload := range corrupting {
 		if masked := Text("", pyDumps(payload), Mode{Force: true}); json.Valid([]byte(masked)) {
-			t.Errorf("masking %v as one text kept it JSON: %q", payload, masked)
+			t.Errorf("masking %v as one text left valid JSON: %q", payload, masked)
 		}
 	}
 }
 
-// Nested objects and lists keep their shapes while every secret in them is masked
+// Nested objects and lists preserve structure while masking secrets.
 func TestStructuredKeepsNestedShapes(t *testing.T) {
 	payload := map[string]any{
 		"deep": map[string]any{"inner": map[string]any{"password": "hunter2horse"}},
@@ -85,7 +84,7 @@ func TestStructuredKeepsNestedShapes(t *testing.T) {
 	}
 }
 
-// Values with no secret come back as they were, of the types they had
+// Non-secret values preserve their original values and Go types.
 func TestStructuredKeepsBenignValues(t *testing.T) {
 	payload := map[string]any{
 		"summary":       "fixed the bug in run_agent.py",
@@ -106,37 +105,37 @@ func TestStructuredKeepsBenignValues(t *testing.T) {
 		t.Errorf("Structured changed scalars to %v", out)
 	}
 	if _, ok := out["n"].(int); !ok {
-		t.Errorf("an int came back as %T", out["n"])
+		t.Errorf("int field returned as %T", out["n"])
 	}
 	if _, ok := out["big"].(json.Number); !ok {
-		t.Errorf("a JSON number came back as %T", out["big"])
+		t.Errorf("json.Number field returned as %T", out["big"])
 	}
 }
 
-// The key a value sits under says it is a credential
+// Credential-named keys trigger masking of their field values.
 func TestStructuredReadsTheKey(t *testing.T) {
 	for _, key := range []string{"password", "api_key", "bearer", "key_material", "access_token"} {
 		if got := Structured("", map[string]any{key: "abc123def456ghi"}).(map[string]any)[key]; got == "abc123def456ghi" {
-			t.Errorf("the value under %s survived", key)
+			t.Errorf("value under %s survived unmasked", key)
 		}
 	}
 }
 
-// A value with no JSON form, as its channel has none, whose text carries a secret
+// Unserializable type containing a channel with a String() method returning a secret.
 type secretCarrier struct{ Feed chan int }
 
 func (secretCarrier) String() string { return "ACME_API_KEY=sk-abcdefghijklmnopqrst" }
 
-// A value with no JSON form whose text carries a secret fails closed, a benign one does not stop the walk, and a struct is walked as
-// the object it encodes to
+// Non-JSON values fail closed when their String() contains a secret, benign unserializable values use type names,
+// and structs marshal and redact as objects.
 func TestStructuredValuesWithNoJSONForm(t *testing.T) {
 	out := Structured("", map[string]any{"obj": secretCarrier{Feed: make(chan int)}})
 	if strings.Contains(pyDumps(out), "sk-abcdefghijklmnopqrst") || !structuredSettled(out) {
-		t.Errorf("a value whose text carries a secret gave %v", out)
+		t.Errorf("secret-carrying non-JSON value gave %v", out)
 	}
 	benign := Structured("", map[string]any{"s": make(chan int)})
 	if !structuredSettled(benign) || benign.(map[string]any)["s"] != "chan int" {
-		t.Errorf("a benign value with no JSON form gave %v", benign)
+		t.Errorf("benign non-JSON value gave %v", benign)
 	}
 	type record struct {
 		Name  string `json:"name"`
@@ -144,27 +143,26 @@ func TestStructuredValuesWithNoJSONForm(t *testing.T) {
 	}
 	read := Structured("", record{Name: "ok", Token: "sk-proj-abc123def456ghi789jkl012"}).(map[string]any)
 	if read["name"] != "ok" || read["token"] == "sk-proj-abc123def456ghi789jkl012" {
-		t.Errorf("a struct was walked as %v", read)
+		t.Errorf("struct redacted as %v", read)
 	}
 }
 
-// A redactor that panics is not recovered, and no raw data comes back from one that cuts its text or never settles: the marker that holds
-// nothing of the payload takes its place, in the shape the payload had
+// Structured propagates panics and fails closed to *** or Unverified when redaction truncates or never stabilizes.
 func TestStructuredFailsClosed(t *testing.T) {
 	keep := func(text string) string { return text }
 	func() {
 		defer func() {
 			if got := recover(); got != "redactor unavailable" {
-				t.Errorf("a panicking redactor gave %v", got)
+				t.Errorf("panicking redactor returned %v", got)
 			}
 		}()
 		structured(map[string]any{"tok": "sk-abcdefghijklmnopqrst"}, func(string) string { panic("redactor unavailable") }, keep)
-		t.Errorf("a panicking redactor was recovered")
+		t.Errorf("panicking redactor was recovered unexpectedly")
 	}()
 	cutting := func(text string) string { return text[:max(0, len(text)-6)] }
 	if out := structured(map[string]any{"tok": "sk-abcdefghijklmnopqrst"}, cutting, keep); strings.Contains(pyDumps(out),
 		"sk-abcdefghijklmnopqrst") {
-		t.Errorf("a cutting redactor gave %v", out)
+		t.Errorf("truncating redactor leaked secret in %v", out)
 	}
 	growing := func(text string) string { return text + "!" }
 	for _, c := range []struct{ payload, want any }{
@@ -174,12 +172,12 @@ func TestStructuredFailsClosed(t *testing.T) {
 		{"sk-abcdefghijklmnopqrst", Unverified},
 	} {
 		if got := structured(c.payload, growing, keep); !reflect.DeepEqual(got, c.want) {
-			t.Errorf("a redactor that never settles gave %v for %v", got, c.payload)
+			t.Errorf("non-converging redactor returned %v for %v", got, c.payload)
 		}
 	}
 }
 
-// A token glued to text outside ASCII is masked without erasing the fields beside it, a key of that text included
+// Tokens adjacent to non-ASCII text in values and keys mask without corrupting sibling fields.
 func TestStructuredMasksTokensGluedToNonASCII(t *testing.T) {
 	token := "sk-" + "proj" + strings.Repeat("A", 30)
 	for _, glue := range []string{string(rune(0x4e2d)), string(rune(0xe9)), string(rune(0xfc))} {
@@ -191,7 +189,7 @@ func TestStructuredMasksTokensGluedToNonASCII(t *testing.T) {
 	}
 }
 
-// An environment secret in a list item masks that item alone, however deep the list
+// Environment secrets inside nested lists mask only the affected list items.
 func TestStructuredMasksOnlyTheListItem(t *testing.T) {
 	secret := "DB_PASSWORD=pw1longer" + "value99"
 	for _, c := range []struct{ payload, want any }{
@@ -208,11 +206,11 @@ func TestStructuredMasksOnlyTheListItem(t *testing.T) {
 	out := Structured("", map[string]any{"commands_run": []any{exported, "ls"}, "summary": "done"}).(map[string]any)
 	if out["summary"] != "done" || out["commands_run"].([]any)[1] != "ls" || strings.Contains(pyDumps(out), strings.Repeat("a", 30)) ||
 		!structuredSettled(out) {
-		t.Errorf("an export in a list item gave %v", out)
+		t.Errorf("list export redacted as %v", out)
 	}
 }
 
-// A secret whose first mask another rule masks again still keeps the fields beside it, as the leaf pass reaches the fixed point itself
+// Multi-pass secrets converge inside leafMasked without corrupting sibling fields.
 func TestStructuredReachesTheFixedPoint(t *testing.T) {
 	for _, secret := range []string{
 		"curl -H 'Authorization: Bearer " + "abcdef0123456789abcdef" + "' https://api.example.com",
@@ -227,7 +225,7 @@ func TestStructuredReachesTheFixedPoint(t *testing.T) {
 	}
 }
 
-// A credential used as a key is masked without erasing the fields beside it
+// Credential-shaped map keys are redacted while preserving sibling fields and values.
 func TestStructuredMasksCredentialKeys(t *testing.T) {
 	token := "ghp_" + strings.Repeat("A", 40)
 	out := Structured("", map[string]any{"counts": map[string]any{token: "one call"}, "summary": "keep"}).(map[string]any)
@@ -238,14 +236,14 @@ func TestStructuredMasksCredentialKeys(t *testing.T) {
 	}
 	if out["summary"] != "keep" || !reflect.DeepEqual(values, []any{"one call"}) || strings.Contains(pyDumps(out), token) ||
 		!structuredSettled(out) {
-		t.Errorf("a credential key gave %v", out)
+		t.Errorf("credential key redacted as %v", out)
 	}
 }
 
-// A credential a config file holds as a number, which YAML reads as one
+// Numeric credential stored as a number in YAML/JSON.
 const numericSecretValue = 918273645546372819
 
-// A credential written as a number is masked under a key that names one, in both passes, and every other number keeps its value and type
+// Numeric credentials mask under credential keys while preserving counts, ports, and non-credential numbers.
 func TestStructuredMasksNumericCredentials(t *testing.T) {
 	for _, extra := range []map[string]any{{}, {"cmd": "psql; export DB_PASSWORD=pw1longervalue99"}} {
 		payload := map[string]any{"api_key": int64(numericSecretValue), "provider": map[string]any{"password": 123456, "client_secret": 3.14159},
@@ -256,15 +254,15 @@ func TestStructuredMasksNumericCredentials(t *testing.T) {
 		out := Structured("", payload).(map[string]any)
 		dumped := pyDumps(out)
 		if strings.Contains(dumped, "918273645546372819") || strings.Contains(dumped, "123456") || strings.Contains(dumped, "3.14159") {
-			t.Errorf("a numeric credential survived in %s", dumped)
+			t.Errorf("numeric credential leaked in %s", dumped)
 		}
 		if out["max_tokens"] != 4096 || out["port"] != 8080.0 || out["ratio"] != 0.5 || out["token"] != true {
-			t.Errorf("a number that is no credential changed in %v", out)
+			t.Errorf("non-credential number changed in %v", out)
 		}
 	}
 }
 
-// A list under a plural key that names a credential holds that credential, nested lists too, while ports and token ids keep their numbers
+// Plural credential keys mask numbers in nested lists, while ports and stop_tokens stay intact.
 func TestStructuredMasksNumbersInCredentialLists(t *testing.T) {
 	secret := int64(numericSecretValue)
 	payload := map[string]any{"api_keys": []any{secret, []any{secret, map[string]any{"port": 8080}}}, "password": []any{secret},
@@ -276,28 +274,27 @@ func TestStructuredMasksNumbersInCredentialLists(t *testing.T) {
 	}
 }
 
-// A number equal to a value the vault filled for the profile is masked, the numbers beside it kept
+// Numbers matching vault-filled values for the profile are redacted.
 func TestStructuredMasksANumberHeldForTheProfile(t *testing.T) {
 	profile := "structured-numbers"
 	t.Cleanup(func() { Forget(profile) })
 	Fill(profile, "123456")
 	if got, want := Structured(profile, map[string]any{"value": 123456, "port": 8080}), map[string]any{"value": "***", "port": 8080}; !reflect.DeepEqual(got,
 		want) {
-		t.Errorf("a held number gave %v, not %v", got, want)
+		t.Errorf("profile-stored number returned %v, want %v", got, want)
 	}
 }
 
-// An integer too long to write as text is masked whatever its key, without a panic
+// Oversized integers (>4300 digits) are masked regardless of key name without panicking.
 func TestStructuredMasksAnIntegerTooLongToWrite(t *testing.T) {
 	long := json.Number("1" + strings.Repeat("0", 5000))
 	want := map[string]any{"api_key": "***", "count": "***", "port": json.Number("8080")}
 	if got := Structured("", map[string]any{"api_key": long, "count": long, "port": json.Number("8080")}); !reflect.DeepEqual(got, want) {
-		t.Errorf("a long integer gave %v", got)
+		t.Errorf("oversized integer gave %v", got)
 	}
 }
 
-// A tree deeper than WalkDepth, or one that holds itself, has what is past the limit replaced by WalkMarker, its secrets never handed
-// back
+// Trees deeper than WalkDepth and cyclic maps stop at WalkMarker without leaking secrets.
 func TestStructuredStopsAtTheWalkDepth(t *testing.T) {
 	var deep any = "sk-abcdefghijklmnopqrst"
 	for range WalkDepth + 20 {
@@ -306,17 +303,16 @@ func TestStructuredStopsAtTheWalkDepth(t *testing.T) {
 	out := Structured("", deep)
 	dumped := pyDumps(out)
 	if strings.Contains(dumped, "sk-abcdefghijklmnopqrst") || !strings.Contains(dumped, WalkMarker) {
-		t.Errorf("a deep tree gave %s", dumped)
+		t.Errorf("deep tree gave %s", dumped)
 	}
 	cycle := map[string]any{"safe": "keep"}
 	cycle["self"] = cycle
 	if got := pyDumps(Structured("", cycle)); !strings.Contains(got, WalkMarker) || !strings.Contains(got, `"safe": "keep"`) {
-		t.Errorf("a tree that holds itself gave %s", got)
+		t.Errorf("cyclic map gave %s", got)
 	}
 }
 
-// A number is checked and serialized as Python writes it: a float by its repr, a JSON number as json.loads reads it, and a JSON number
-// that is not valid is a text. A number equal to a held value in that form is masked
+// numberLiteral matches Python float repr and json.loads number formatting, treating invalid json.Numbers as strings.
 func TestStructuredWritesNumbersAsPythonDoes(t *testing.T) {
 	for _, c := range []struct {
 		value any
@@ -333,7 +329,7 @@ func TestStructuredWritesNumbersAsPythonDoes(t *testing.T) {
 		}
 	}
 	if _, ok := numberLiteral(json.Number("12abc")); ok {
-		t.Errorf("an invalid JSON number was read as a number")
+		t.Errorf("invalid JSON number was parsed as a number")
 	}
 	if got, want := pyDumps(Structured("", map[string]any{"bad": json.Number("12abc"), "port": 8080.0})), `{"bad": "12abc", "port": 8080.0}`; got != want {
 		t.Errorf("Structured serialized as %s, not %s", got, want)
@@ -343,13 +339,11 @@ func TestStructuredWritesNumbersAsPythonDoes(t *testing.T) {
 	Fill(profile, "1234.0")
 	got := Structured(profile, map[string]any{"value": 1234.0, "written": json.Number("1.234e3"), "port": 8080.0})
 	if want := map[string]any{"value": "***", "written": "***", "port": 8080.0}; !reflect.DeepEqual(got, want) {
-		t.Errorf("a float held as Python writes it gave %v, not %v", got, want)
+		t.Errorf("float stored in Python format gave %v, want %v", got, want)
 	}
 }
 
-// Bare numbers under credential keys are masked in JSON, in JSON inside a JSON string and in a Python mapping repr, while counts stay and
-// the JSON stays parseable; a key whose opening run of backslashes is longer than its closing one is masked at the depth it has; and a run
-// of backslashes is read in time linear in its length
+// Bare numeric credentials mask in JSON, nested escaped JSON, and Python reprs while staying valid JSON and linear on backslashes.
 func TestTextMasksBareNumericCredentialFields(t *testing.T) {
 	const fields = `{"api_key": 918273645546372819, "DB_PASSWORD": 123456, "max_tokens": 4096, "token_count": 7}`
 	nested := `{"output": "` + jsonText(fields, false) + `"}`
@@ -364,7 +358,7 @@ func TestTextMasksBareNumericCredentialFields(t *testing.T) {
 	}
 	var parsed map[string]any
 	if err := json.Unmarshal([]byte(Text("", fields, Mode{Force: true})), &parsed); err != nil || parsed["max_tokens"] != 4096.0 {
-		t.Errorf("the masked JSON reads as %v, %v", parsed, err)
+		t.Errorf("masked JSON parsed as %v, %v", parsed, err)
 	}
 	for _, text := range []string{`\\\"api_key\": 918273645546372819`, `x\\"api_key\": 918273645546372819`, `{\"api_key\": 918273645546372819}`} {
 		out := Text("", text, Mode{Force: true})
@@ -373,5 +367,5 @@ func TestTextMasksBareNumericCredentialFields(t *testing.T) {
 		}
 	}
 	backslashes := strings.Repeat(`\`, 100000) + ":"
-	linearRun(t, "every pass over a run of 100,000 backslashes", func() { Text("", backslashes, Mode{Force: true}) })
+	linearRun(t, "Shapes over 100,000 backslashes", func() { Text("", backslashes, Mode{Force: true}) })
 }

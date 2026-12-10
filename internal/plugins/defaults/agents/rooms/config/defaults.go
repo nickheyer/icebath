@@ -5,7 +5,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/profile"
 )
 
-// Most rounds or replies a discussion may be given: a room keeps no more events than this, so no discussion ever takes more
+// Upper bound for room round and reply limits
 const most = 50_000
 
 func Register(cfg *config.Config) {
@@ -13,7 +13,7 @@ func Register(cfg *config.Config) {
 		Key:    Key,
 		Global: true,
 		Title:  "Rooms",
-		About:  "Conversations between multiple agents",
+		About:  "Group discussions across multiple agents",
 		Group:  config.GroupSessions,
 		Order:  55,
 		Settings: []config.Setting{
@@ -29,7 +29,7 @@ func Register(cfg *config.Config) {
 	}})
 }
 
-// Values the setting may take that name the profiles of this computer. None where the profiles can't be listed
+// Returns selectable profile options, or nil if profiles cannot be listed.
 func profiles(cfg *config.Config) func() []config.Option {
 	return func() []config.Option {
 		names, err := profile.Names(cfg)

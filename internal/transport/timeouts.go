@@ -15,45 +15,44 @@ import (
 	transportconfig "github.com/nickheyer/icebath/v2/internal/transport/config"
 )
 
-// A wait with no limit
+// Forever represents an unbounded timeout duration.
 const Forever = time.Duration(math.MaxInt64)
 
-// Limits are the inputs one request's waits are worked out from.
+// Limits contains request, provider, model, token, and deadline inputs used to compute request timeouts.
 type Limits struct {
-	// Settings of the session, and of the request's provider in its profile
+	// Global and provider-scoped configuration views.
 	Config   *config.Config
 	Settings config.View
 	Model    string
-	// The provider is on this machine or its network
+	// True when the provider runs locally or on the LAN.
 	Local bool
-	// Rough tokens of the request's context
+	// Estimated request context token count.
 	Tokens int
-	// When the run the request is part of must end, zero for none
+	// Optional hard deadline for the enclosing run.
 	Deadline time.Time
-	// Floor is what the profile observed of the model's pace on the route: the least wait for the first event of a reply and between two
-	// of its events. A zero part takes the kind-wide default.
+	// Observed model latency floors for first-event and inter-event idle waits (zero fields use defaults).
 	Floor models.Floor
 }
 
-// How long one request may take and stay silent
+// Timeouts specifies the resolved timeout bounds for a single model request.
 type Timeouts struct {
-	// The whole request, and whether the provider's own setting gave it
+	// Total request timeout and whether it came from an explicit provider/model setting.
 	Request    time.Duration
 	Configured bool
 	Connect    time.Duration
-	// Longest the connection of a stream may stay quiet before its read gives up
+	// Maximum socket read silence during streaming.
 	Read time.Duration
-	// Longest the reply may stay silent before it is dropped and asked again, Forever for no limit
+	// Maximum idle silence between stream events before dropping and retrying, or Forever.
 	Stale time.Duration
-	// First is the longest wait for the first event of the reply, which the model's observed pace may raise above Stale. 0 waits Stale
+	// Maximum wait for the first stream event when observed pace exceeds Stale (0 uses Stale).
 	First time.Duration
-	// Longest one reply may keep streaming, 0 for no limit
+	// Maximum total stream duration (0 means unlimited).
 	Lifetime time.Duration
-	// Setting that gave Stale, with where it is, empty when the request kind's own limit under Connections gave it
+	// Settings UI location of the active stale timeout (empty uses the Connections default).
 	Setting string
 }
 
-// Seconds as a wait, Forever for one too long to hold
+// Seconds converts float seconds to a time.Duration, returning Forever on NaN, +Inf, or overflow.
 func Seconds(f float64) time.Duration {
 	if math.IsNaN(f) || math.IsInf(f, 1) || f*float64(time.Second) >= math.MaxInt64 {
 		return Forever
@@ -61,7 +60,7 @@ func Seconds(f float64) time.Duration {
 	return time.Duration(f * float64(time.Second))
 }
 
-// Wait of a silence setting, Forever when it is 0 and so sets no limit
+// silence converts a configured duration to Forever when <= 0.
 func silence(length time.Duration) time.Duration {
 	if length <= 0 {
 		return Forever
@@ -69,26 +68,25 @@ func silence(length time.Duration) time.Duration {
 	return length
 }
 
-// The silence and read limits worked out while the Nullable settings are unset.
+// Default stream idle and read timeouts when settings are unset.
 const (
 	streamStale = 3 * time.Minute
 	streamRead  = 2 * time.Minute
 )
 
-// The provider's own limit: the model's row of its limits by model, whose fields count seconds, otherwise its own. false when neither sets
-// one
+// provider resolves an explicit per-model or per-provider timeout override, returning false if neither is set.
 func (l Limits) provider(modelKey, providerKey string) (time.Duration, bool) {
 	if length, ok := l.model(modelKey); ok {
 		return length, true
 	}
-	// Only the provider's own value counts here, not a limit its setting follows
+	// Only accept explicit provider-level settings, not inherited defaults.
 	if own, _ := config.Length(l.Settings.Raw(providerKey), time.Second); own > 0 {
 		return l.Settings.GetDuration(providerKey), true
 	}
 	return 0, false
 }
 
-// model returns the model's row value of the key in the provider's limits by model, whose fields count seconds. false when the row sets none.
+// model returns the per-model timeout override for key in seconds, or false if unset.
 func (l Limits) model(key string) (time.Duration, bool) {
 	if l.Model == "" {
 		return 0, false
@@ -103,7 +101,7 @@ func (l Limits) model(key string) (time.Duration, bool) {
 	return 0, false
 }
 
-// staleSetting names the provider's own setting that gives the stale limit, with where it is, empty when the provider sets none.
+// staleSetting returns a user-facing description of where the active provider/model stale timeout is configured.
 func (l Limits) staleSetting() string {
 	if _, ok := l.model(providerconfig.ModelStaleTimeout); ok {
 		return "the model's Idle timeout under Model timeouts in /providers"
@@ -114,32 +112,29 @@ func (l Limits) staleSetting() string {
 	return ""
 }
 
-// request returns the whole request limit and whether the provider or its model set it.
+// request returns the overall request timeout and whether it was explicitly configured on the provider or model.
 func (l Limits) request() (time.Duration, bool) {
 	if length, ok := l.provider(providerconfig.ModelRequestTimeout, providerconfig.RequestTimeout); ok {
 		return length, true
 	}
-	// Without a provider record the transport limit is in force
+	// Fall back to the global transport API timeout when no provider entry exists.
 	if !l.Settings.Exists() {
 		return l.Config.GetDuration(transportconfig.APITimeout), false
 	}
 	return l.Settings.GetDuration(providerconfig.RequestTimeout), false
 }
 
-// Stale limit of a stream: the provider's own. A local server's own when the silence limit isn't set, raised to the silence the profile
-// observed of the model. Otherwise the silence limit, raised for a large context and to that silence, and capped at half what is left of the
-// run
+// stale returns the stream idle timeout raised to the observed inter-event latency floor.
 func (l Limits) stale(ctx context.Context) time.Duration {
 	return l.raised(ctx, l.Floor.Silence)
 }
 
-// first returns the longest wait for the first event of a stream: the stale limit, raised to the wait the profile observed of the model
-// before its first event.
+// first returns the first-event timeout raised to the observed first-event latency floor.
 func (l Limits) first(ctx context.Context) time.Duration {
 	return l.raised(ctx, l.Floor.FirstEvent)
 }
 
-// raised returns the stale limit of a stream raised to the floor given, as stale describes.
+// raised computes the effective stale timeout, applying provider overrides, local defaults, token scaling, floor, and run budget.
 func (l Limits) raised(ctx context.Context, floor time.Duration) time.Duration {
 	if length, ok := l.provider(providerconfig.ModelStaleTimeout, providerconfig.StaleTimeout); ok {
 		return length
@@ -162,7 +157,7 @@ func (l Limits) raised(ctx context.Context, floor time.Duration) time.Duration {
 	return l.budgeted(ctx, timeout)
 }
 
-// Stale patience raised for a large context
+// scaled raises implicit stale patience for large context prompts.
 func scaled(timeout time.Duration, tokens int) time.Duration {
 	switch {
 	case tokens > 100_000 && timeout < 300*time.Second:
@@ -173,7 +168,7 @@ func scaled(timeout time.Duration, tokens int) time.Duration {
 	return timeout
 }
 
-// Implicit stale limit capped at half the time left of the run, the request's deadline or the context's, never under a minute
+// budgeted caps implicit stale timeouts at half the remaining run/context deadline, with a 1-minute floor.
 func (l Limits) budgeted(ctx context.Context, timeout time.Duration) time.Duration {
 	end := l.Deadline
 	if deadline, ok := ctx.Deadline(); ok && (end.IsZero() || deadline.Before(end)) {
@@ -185,7 +180,7 @@ func (l Limits) budgeted(ctx context.Context, timeout time.Duration) time.Durati
 	return min(timeout, max(time.Minute, time.Until(end)/2))
 }
 
-// Waits of a streamed request: its whole limit, its connect and read limits, its stale limit and how long it may stream
+// Stream computes all timeout bounds for a streaming request.
 func (l Limits) Stream(ctx context.Context) Timeouts {
 	request, configured := l.request()
 	stale := l.stale(ctx)
@@ -214,7 +209,7 @@ func (l Limits) Stream(ctx context.Context) Timeouts {
 	return t
 }
 
-// Longest a reply may keep streaming, 0 when off: the setting, raised to a finite stale limit
+// lifetime computes the maximum stream duration (0 when disabled), clamped to at least stale when finite.
 func lifetime(length, stale time.Duration) time.Duration {
 	if length <= 0 || length == Forever {
 		return 0
@@ -225,10 +220,10 @@ func lifetime(length, stale time.Duration) time.Duration {
 	return length
 }
 
-// Silence a request asking high effort or more is waited through
+// Minimum idle timeout for high reasoning effort requests.
 const highEffortFloor = 300 * time.Second
 
-// Silence the request's effort is waited through at least: a long patience from high effort up, none below it
+// EffortFloor returns the minimum stale patience for high or higher reasoning effort, or 0 otherwise.
 func EffortFloor(effort string) time.Duration {
 	if effort != "" && provider.Rung(effort) >= provider.Rung("high") {
 		return highEffortFloor
@@ -236,19 +231,18 @@ func EffortFloor(effort string) time.Duration {
 	return 0
 }
 
-// Stale limit of a request that isn't streamed: the provider's own, transports.api_call_stale_timeout, otherwise 90 seconds (none for a
-// server on this network). An implicit one raised for a large context, a high effort and the wait the profile observed of the model before
-// a whole reply, scaled by the hops of a long decode, and capped at half what is left of the run
+// Call computes the stale timeout for a non-streaming request, scaling implicit defaults by token count,
+// reasoning effort, observed latency floor, and decode hops, capped by the run budget.
 func (l Limits) Call(ctx context.Context, effort string, hops int) time.Duration {
 	base, implicit := 90*time.Second, true
-	// An empty Response timeout picks the limit from the model and the request, and 0 turns the limit off
+	// Unset CallStaleTimeout falls back to model/request heuristics (0 disables the limit).
 	given := l.Config.Present(transportconfig.CallStaleTimeout)
 	if length, ok := l.provider(providerconfig.ModelStaleTimeout, providerconfig.StaleTimeout); ok {
 		base, implicit = length, false
 	} else if given {
 		base, implicit = silence(l.Config.GetDuration(transportconfig.CallStaleTimeout)), false
 	}
-	// An explicit limit is the user's own and may shorten patience, so no context tier, floor or budget changes it
+	// Preserve explicit user-configured timeouts without scaling or budget clamping.
 	if !implicit {
 		return base
 	}
@@ -273,11 +267,10 @@ func (l Limits) Call(ctx context.Context, effort string, hops int) time.Duration
 	return l.budgeted(ctx, timeout)
 }
 
-// Fewest output tokens a provider gives back in one request of a long decode, so a hop count worked out from it is the most there can be
+// OutputHopTokens is the minimum output tokens per hop assumed when estimating multi-hop non-streaming decode waits.
 const OutputHopTokens = 32_768
 
-// Requests a provider may spread the max_output_tokens budget of the request's extra_body over, each under its own cap: the budget in
-// OutputHopTokens, rounded up. 1 when the budget is not a positive whole number
+// OutputHops returns the ceiling on multi-hop decode iterations for max_output_tokens in extra, or 1 if unset.
 func OutputHops(extra map[string]any) int {
 	budget := wholeTokens(extra["max_output_tokens"])
 	if budget == 0 {
@@ -290,7 +283,7 @@ func OutputHops(extra map[string]any) int {
 	return int(min(hops, math.MaxInt))
 }
 
-// Count of a decoded number that is a positive whole number, 0 for any other value, a bool and a string included
+// wholeTokens extracts a non-negative integer token count from decoded JSON numbers, or returns 0.
 func wholeTokens(v any) uint64 {
 	switch n := v.(type) {
 	case int:
@@ -328,7 +321,7 @@ func wholeTokens(v any) uint64 {
 	return 0
 }
 
-// Count of a float that holds a positive whole number, the most a count holds when it is larger, 0 for any other float
+// wholeFloat converts a positive finite integer float64 to uint64, saturating on overflow and returning 0 otherwise.
 func wholeFloat(f float64) uint64 {
 	switch {
 	case math.IsNaN(f) || math.IsInf(f, 0) || f <= 0 || f != math.Trunc(f):
@@ -339,7 +332,7 @@ func wholeFloat(f float64) uint64 {
 	return uint64(f)
 }
 
-// Waits of a request that isn't streamed: the stale limit Call works out, with the setting that gave it
+// Quiet returns Timeouts containing the non-streaming Call stale limit and its setting location.
 func (l Limits) Quiet(ctx context.Context, effort string, hops int) Timeouts {
 	return Timeouts{Stale: l.Call(ctx, effort, hops), Setting: l.staleSetting()}
 }

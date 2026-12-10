@@ -1,11 +1,9 @@
 package mail
 
-// Id the file of the bots carries in its header, BOTS, which tells it from the files of other programs
+// SQLite application_id ('BOTS') identifying the bot message database.
 const application = 1112493139
 
-// Tables and indexes of the file of the bots, each made where it is missing. The shape sqlitex keeps the file in is read from them. Every
-// time is whole milliseconds since 1970. The deliveries between the bots of every profile, the pauses of their loop guards, the exchanges
-// their bots are in and the ids the peers of each profile told are one file, as a delivery goes from one profile to another
+// SQLite schema for shared bot deliveries, loop guard pauses, exchange chains, and peer IDs (timestamps in Unix ms).
 const schema = `
 CREATE TABLE IF NOT EXISTS meta (
   name TEXT PRIMARY KEY,

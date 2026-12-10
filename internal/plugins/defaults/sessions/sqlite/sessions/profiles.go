@@ -13,13 +13,12 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 )
 
-// Start of the session keys of a profile's chats, as every session store has it
+// namespace returns the chat session-key prefix for a profile.
 func namespace(name string) string {
 	return sessions.ChatNamespace(name)
 }
 
-// Removes what the chat apps keep of a profile's chats: its routes, the failures of their cleanup, the conversations the API declared in
-// its namespace and its chat topics, and abandons the final replies it still owes
+// purgeIdentity removes chat routes, hygiene state, declared API conversations, topics, and abandons pending delivery obligations for a deleted profile.
 func purgeIdentity(ctx context.Context, tx *sql.Tx, name string) error {
 	ns := namespace(name)
 	for _, statement := range []string{
@@ -31,17 +30,15 @@ func purgeIdentity(ctx context.Context, tx *sql.Tx, name string) error {
 			return err
 		}
 	}
-	// A final reply the profile still owes, by its profile or by the namespace of its chat key, is abandoned and never deleted, so no sweep
-	// claims it for a bot that is gone and the ledger's own retention prunes it. A delivered reply stays as it was
+	// Mark undelivered obligations abandoned rather than deleting them so retention cleans them up and no sweep claims them.
 	if _, err := tx.ExecContext(ctx, `UPDATE delivery_obligations SET state = 'abandoned', `+obligStamp+` WHERE (profile = ? OR
 		substr(session_key, 1, ?) = ?) AND state NOT IN ('delivered', 'abandoned')`, now(), name, len(ns), ns); err != nil {
 		return err
 	}
-	// The chats the profile kept for commands and the topics bound under its name or in its namespace go
 	return purgeTopics(ctx, tx, name)
 }
 
-// Key with the namespace of the old profile changed to the new one's, the same key when it lies in no such namespace
+// rekeyed replaces the oldNS prefix with newNS when present.
 func rekeyed(key, oldNS, newNS string) string {
 	if rest, ok := strings.CutPrefix(key, oldNS); ok {
 		return newNS + rest
@@ -49,7 +46,7 @@ func rekeyed(key, oldNS, newNS string) string {
 	return key
 }
 
-// JSON object with its profile and session key moved to the new profile, as it was when it is no object
+// rekeyJSON updates profile and session_key fields inside a JSON object, returning text unchanged if not a JSON object.
 func rekeyJSON(text, old, renamed, oldNS, newNS string) string {
 	var doc map[string]any
 	if json.Unmarshal([]byte(text), &doc) != nil {
@@ -71,16 +68,15 @@ func rekeyJSON(text, old, renamed, oldNS, newNS string) string {
 	return string(data)
 }
 
-// Moves every session of a profile, the keys of its chats, its routes, its declared conversation keys, its chat topics, the final replies
-// it owes and the receipts that name them to its new name, at once. Refused when the new name already holds a session title, a route, a
-// declared conversation key or a chat topic the move would collide with
+// Rekey renames a profile across sessions, routes, API conversations, chat topics, delivery obligations, and receipts.
+// Returns an error if the target profile is busy or has colliding titles, routes, conversations, or topics.
 func (s *store) Rekey(ctx context.Context, old, renamed string) error {
 	if old == renamed {
 		return nil
 	}
 	oldNS, newNS := namespace(old), namespace(renamed)
 	err := s.write(ctx, func(tx *sql.Tx) error {
-		// No session another live process runs is moved from under it
+		// Reject rename if another live process owns any session in the profile.
 		if err := s.checkProfile(ctx, tx, old); err != nil {
 			return err
 		}
@@ -88,7 +84,7 @@ func (s *store) Rekey(ctx context.Context, old, renamed string) error {
 		err := tx.QueryRowContext(ctx, `SELECT a.title FROM sessions a JOIN sessions b ON b.profile = ? AND b.title = a.title WHERE a.profile = ? AND
 			a.title IS NOT NULL LIMIT 1`, renamed, old).Scan(&title)
 		if err == nil {
-			return fmt.Errorf("the profile %s already has a session titled %q, the same as one of %s", renamed, title, old)
+			return fmt.Errorf("profile %s already has a session titled %q, colliding with %s", renamed, title, old)
 		}
 		if err != sql.ErrNoRows {
 			return err
@@ -98,19 +94,18 @@ func (s *store) Rekey(ctx context.Context, old, renamed string) error {
 			AND b.session_key = ? || substr(a.session_key, ?) WHERE substr(a.session_key, 1, ?) = ? LIMIT 1`,
 			newNS, len(oldNS)+1, newNS, len(oldNS)+1, len(oldNS), oldNS).Scan(&scope, &target)
 		if err == nil {
-			return fmt.Errorf("both profiles hold the route %q in %q", target, scope)
+			return fmt.Errorf("both profiles have route %q in scope %q", target, scope)
 		}
 		if err != sql.ErrNoRows {
 			return err
 		}
-		// The API registers the conversations its clients declare in the chat namespace of the profile, so they move with it, and a key the
-		// new name holds already refuses the move before anything changes
+		// Reject rename if any declared API conversation key collides with the target namespace.
 		var declared string
 		err = tx.QueryRowContext(ctx, `SELECT ? || substr(a.declared_key, ?) FROM api_conversations a JOIN api_conversations b
 			ON b.declared_key = ? || substr(a.declared_key, ?) WHERE substr(a.declared_key, 1, ?) = ? LIMIT 1`,
 			newNS, len(oldNS)+1, newNS, len(oldNS)+1, len(oldNS), oldNS).Scan(&declared)
 		if err == nil {
-			return fmt.Errorf("both profiles hold the declared conversation %q", declared)
+			return fmt.Errorf("both profiles have declared conversation %q", declared)
 		}
 		if err != sql.ErrNoRows {
 			return err
@@ -118,15 +113,13 @@ func (s *store) Rekey(ctx context.Context, old, renamed string) error {
 		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET profile = ? WHERE profile = ?`, renamed, old); err != nil {
 			return err
 		}
-		// The subagent records move to the new name with the sessions, as upstream's move them with the profile folder
 		if err := moveSubagents(ctx, tx, old, renamed); err != nil {
 			return err
 		}
-		// The delegation ledger rows move to the new name with them
 		if _, err := moveDelegations(ctx, tx, old, renamed); err != nil {
 			return err
 		}
-		// Folders the sessions worked in that lay in the profile's folder are in its new one now
+		// Rebase working directories and repository roots that reside inside the old profile directory.
 		oldDir, newDir := s.config.ProfileDir(old), s.config.ProfileDir(renamed)
 		width := utf8.RuneCountInString(oldDir)
 		for _, column := range []string{"cwd", "git_repo_root"} {
@@ -135,8 +128,7 @@ func (s *store) Rekey(ctx context.Context, old, renamed string) error {
 				return err
 			}
 		}
-		// A session of another profile whose chat key lies in this profile's namespace, a crossing that the doctor reports, has its key
-		// changed too: none another live process runs is changed under it
+		// Update cross-profile sessions with session_key starting with oldNS after verifying none are live.
 		elsewhere, err := tx.QueryContext(ctx, `SELECT id FROM sessions WHERE profile <> ? AND substr(session_key, 1, ?) = ?`, renamed, len(oldNS), oldNS)
 		if err != nil {
 			return err
@@ -160,16 +152,12 @@ func (s *store) Rekey(ctx context.Context, old, renamed string) error {
 				return err
 			}
 		}
-		// The final replies owed to the profile's chats are sent through its new name
 		if _, err := tx.ExecContext(ctx, `UPDATE delivery_obligations SET profile = ? WHERE profile = ?`, renamed, old); err != nil {
 			return err
 		}
-		// The chats kept for commands and the topics bound to sessions move with the profile, and a chat or topic the new name keeps
-		// already refuses the rename
 		if err := rekeyTopics(ctx, tx, old, renamed); err != nil {
 			return err
 		}
-		// The receipts of the conversations keep naming the routes, the routing entries and the declared keys that moved
 		if err := moveReceipts(ctx, tx, old, renamed); err != nil {
 			return err
 		}
@@ -193,7 +181,7 @@ func (s *store) Rekey(ctx context.Context, old, renamed string) error {
 			return err
 		}
 		for id, origin := range origins {
-			// A session of another profile whose chat names this one is checked too: none another live process runs is changed under it
+			// Verify ownership before updating origin_json on sessions outside the renamed profile.
 			if err := s.check(ctx, tx, id, false); err != nil {
 				return err
 			}
@@ -233,7 +221,7 @@ func (s *store) Rekey(ctx context.Context, old, renamed string) error {
 	return s.failed(err)
 }
 
-// Failure of a profile's purge or move naming the database it failed on
+// failed wraps profile purge or rename errors with StoreError.
 func (s *store) failed(err error) error {
 	if err == nil {
 		return nil

@@ -20,45 +20,44 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What the id of the bytes of a file is: blob_ and thirty-two lower case hex digits, which is also the name of their file
+// blobShape matches valid blob IDs (`blob_` plus 32 lowercase hex digits), also used as the blob filename.
 var blobShape = regexp.MustCompile(`^blob_[0-9a-f]{32}$`)
 
-// What the names of files of the folder of bytes begin with: bytes on their way in, and files a sweep set aside to remove
+// Temporary filename prefixes inside the blob directory for uploads in flight and blobs pending deletion.
 const (
 	stagedPrefix = ".part-"
 	asidePrefix  = ".gone-"
 )
 
-// Id of new bytes
+// newBlob generates a random blob ID.
 func newBlob() string {
 	return "blob_" + strs.Random(16)
 }
 
-// Folder of the bytes of the files of rooms, beside the file of the rooms: one file a blob, named by its id
+// blobFolder returns the directory storing room attachment blobs beside the database file.
 func (s *Store) blobFolder() string {
 	return filepath.Join(s.Folder(), "files")
 }
 
-// File of the bytes of the blob
+// blobPath returns the filesystem path for blob.
 func (s *Store) blobPath(blob string) string {
 	return filepath.Join(s.blobFolder(), blob)
 }
 
-// Failure of the file system as the bytes of the files of rooms were written, said so a user can act on it
+// unwritten formats a filesystem write error with actionable recovery guidance.
 func (s *Store) unwritten(err error) error {
-	return fmt.Errorf("Room files can't be written in %s: %s Check that the disk has space and that your user can write there.",
+	return fmt.Errorf("Cannot write room files in %s: %s Verify free disk space and write permissions.",
 		s.blobFolder(), strs.Sentence(err.Error()))
 }
 
-// Refusal of a file whose kept bytes are not the ones it was kept with, logged with what is wrong with them
+// damaged logs a blob integrity failure and returns a user-facing refusal.
 func (s *Store) damaged(blob string, err error) error {
 	log.Warn().Str("blob", blob).Str("folder", s.blobFolder()).Err(err).
-		Msg("A room file's stored bytes do not match its digest, so the file was not read")
-	return refuse(causeDamaged, "The file kept in the room is damaged or gone, so it was not read. Upload it again to share it.")
+		Msg("Stored room blob failed integrity verification; refusing read")
+	return refuse(causeDamaged, "The stored room file is missing or corrupted. Upload it again to share it.")
 }
 
-// Writes the bytes whole into a file of their own in the folder of bytes, owner only and flushed to the disk, which place then moves to
-// the file of their blob. The path of that file
+// stage writes data to a temporary file inside the blob directory and fsyncs it before rename.
 func (s *Store) stage(data []byte) (string, error) {
 	dir := s.blobFolder()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -82,8 +81,7 @@ func (s *Store) stage(data []byte) (string, error) {
 	return part.Name(), nil
 }
 
-// Moves the staged copy of the bytes to the file of the blob, over what is there. Where the staged copy was moved before, as a write
-// that ran again finds it, the bytes are staged again first
+// place moves staged into the target blob path, re-staging from data if a prior retry already moved it.
 func (s *Store) place(staged, blob string, data []byte) error {
 	path := s.blobPath(blob)
 	err := fsx.Retry(func() error { return os.Rename(staged, path) })
@@ -106,8 +104,7 @@ func (s *Store) place(staged, blob string, data []byte) error {
 	return nil
 }
 
-// Makes the file of the blob hold the bytes of the digest: it is left as it is when it does, otherwise the bytes are placed there; whether
-// they had to be
+// lay ensures blob exists with the expected size and digest, placing data if needed, and reports whether a write occurred.
 func (s *Store) lay(blob string, size int64, digest, staged string, data []byte) (bool, error) {
 	if _, err := s.scan(blob, size, digest, 0, 0); err == nil {
 		return false, nil
@@ -115,12 +112,10 @@ func (s *Store) lay(blob string, size int64, digest, staged string, data []byte)
 	return true, s.place(staged, blob, data)
 }
 
-// Reads the bytes of the blob through to their end, checked against the size and the digest they were kept with, and gives the part of
-// length bytes from offset. None when length is 0. The file is opened without following a link put in its place, and must be a regular
-// file. An error that says what is wrong with them when they are not as they were kept
+// scan verifies blob size and SHA-256 digest without following symlinks and returns length bytes from offset.
 func (s *Store) scan(blob string, size int64, digest string, offset, length int64) ([]byte, error) {
 	if !blobShape.MatchString(blob) {
-		return nil, fmt.Errorf("%q is not a blob id", blob)
+		return nil, fmt.Errorf("%q is not a valid blob ID", blob)
 	}
 	file, err := openBlob(s.blobPath(blob))
 	if err != nil {
@@ -132,7 +127,7 @@ func (s *Store) scan(blob string, size int64, digest string, offset, length int6
 		return nil, err
 	}
 	if !info.Mode().IsRegular() || info.Size() != size {
-		return nil, fmt.Errorf("the blob file is not a regular file with %d bytes", size)
+		return nil, fmt.Errorf("blob file is not a regular file of %d bytes", size)
 	}
 	end := offset
 	var part []byte
@@ -152,7 +147,7 @@ func (s *Store) scan(blob string, size int64, digest string, offset, length int6
 				part = append(part, chunk[from-at:to-at]...)
 			}
 			if at += int64(n); at > size {
-				return nil, fmt.Errorf("the blob file is larger than its recorded %d bytes", size)
+				return nil, fmt.Errorf("blob file exceeds recorded %d bytes", size)
 			}
 		}
 		if errors.Is(err, io.EOF) {
@@ -163,12 +158,12 @@ func (s *Store) scan(blob string, size int64, digest string, offset, length int6
 		}
 	}
 	if at != size || hex.EncodeToString(sum.Sum(nil)) != digest {
-		return nil, errors.New("the bytes do not match their digest")
+		return nil, errors.New("blob bytes do not match recorded digest")
 	}
 	return part, nil
 }
 
-// Removes the files of the blobs, once the write that let go of them is in
+// unlink deletes unreferenced blob files after their database deletion commits.
 func (s *Store) unlink(blobs []string) {
 	for _, blob := range blobs {
 		if !blobShape.MatchString(blob) {
@@ -176,14 +171,13 @@ func (s *Store) unlink(blobs []string) {
 		}
 		path := s.blobPath(blob)
 		if err := fsx.Retry(func() error { return os.Remove(path) }); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			log.Warn().Str("path", path).Err(err).Msg("An unreferenced room file's bytes could not be removed")
+			log.Warn().Str("path", path).Err(err).Msg("Failed to remove unreferenced room blob")
 		}
 	}
 }
 
-// strays removes unknown files from the blob folder, including leftovers from a blob write or sweep that stopped halfway, and returns the
-// removed file count. Unknown blob files are moved aside while the rooms database is locked for a write, so a blob being written is never
-// treated as a stray, and every icebath can sweep at the same time. Staged blob files are kept for UploadTTL
+// strays quarantines and removes orphaned blob files and expired staging files, returning the removed blob count.
+// Renaming unreferenced blobs under the database write lock prevents racing with concurrent uploads.
 func (s *Store) strays(ctx context.Context) (int, error) {
 	dir := s.blobFolder()
 	entries, err := os.ReadDir(dir)
@@ -208,7 +202,7 @@ func (s *Store) strays(ctx context.Context) (int, error) {
 			}
 		}
 	}
-	// Set aside under the lock of the file, kept across the runs of the write, since a move made is made whatever becomes of the write
+	// Quarantine unknown blobs inside the write lock so later retries recognize them as quarantined.
 	var aside []string
 	if len(named) > 0 {
 		err = s.write(ctx, func(t *tx) error {
@@ -238,13 +232,13 @@ func (s *Store) strays(ctx context.Context) (int, error) {
 		if gone := fsx.Retry(func() error { return os.Remove(path) }); gone == nil || errors.Is(gone, fs.ErrNotExist) {
 			removed++
 		} else {
-			log.Warn().Str("path", path).Err(gone).Msg("Unreferenced room blobs could not be removed")
+			log.Warn().Str("path", path).Err(gone).Msg("Failed to remove unreferenced room blob")
 		}
 	}
 	for _, name := range left {
 		path := filepath.Join(dir, name)
 		if gone := fsx.Retry(func() error { return os.Remove(path) }); gone != nil && !errors.Is(gone, fs.ErrNotExist) {
-			log.Debug().Str("path", path).Err(gone).Msg("A leftover temporary room blob file could not be removed")
+			log.Debug().Str("path", path).Err(gone).Msg("Failed to remove leftover temporary room blob file")
 		}
 	}
 	return removed, err

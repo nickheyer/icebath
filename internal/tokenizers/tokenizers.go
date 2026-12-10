@@ -1,8 +1,5 @@
-// Package tokenizers counts a text's or a request's tokens for a model. A decision that needs the exact number asks the provider to count
-// the request first. Otherwise the model's facts lead to its tokenizer: the Hugging Face repository in the provider's listing, a model
-// file on this computer, the model's owner/name id as a hub repository, or the encoding that the provider's kind declares for all its
-// models. The host saves fetched tokenizers in icebath's folder, loads each one once, and estimates from the text's length when
-// no tokenizer is available. Counting never waits on a download: a missing tokenizer is fetched in the background and counts after that.
+// Package tokenizers counts text and request tokens for models using provider endpoints, cached local tokenizers, or length estimates.
+// Missing tokenizers are downloaded asynchronously in the background so counting never blocks on network transfers.
 package tokenizers
 
 import (
@@ -24,19 +21,19 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tokenizers/tiktoken"
 )
 
-// How a count was had
+// How identifies the method used to obtain a token count.
 type How int
 
 const (
-	// From the length of the text, as icebath counted before: no tokenizer of the model is at hand
+	// Estimated from text length because no tokenizer is available.
 	Estimated How = iota
-	// The provider's own counting of the request
+	// Counted by the provider's token-counting API.
 	Provider
-	// The model's own tokenizer
+	// Counted locally with the model's tokenizer.
 	Exact
 )
 
-// What a user reads of how a count was had
+// String returns a human-readable description of the counting method.
 func (h How) String() string {
 	switch h {
 	case Exact:
@@ -47,45 +44,44 @@ func (h How) String() string {
 	return "estimated"
 }
 
-// What a count is of: the system prompt, the messages and the tool definitions of a request, as a provider is sent them
+// Request contains the system prompt, messages, and tool definitions to be counted.
 type Request struct {
 	System   string
 	Messages []*sessionsv1.Message
 	Tools    []map[string]any
 }
 
-// Count is a number of tokens, how it was counted, and what counted it: an encoding, a hub repository, a file or the provider. By is
-// empty when the count is an estimate.
+// Count contains a token count, the counting method, and the source name (empty when estimated).
 type Count struct {
 	Tokens int
 	How    How
 	By     string
 }
 
-// How a request's messages are framed for a model before its tokens are counted
+// Chat specifies how messages are formatted before token counting.
 type Chat int
 
 const (
-	// The tokenizer's own chat template, the text of each part alone where it carries none
+	// Template applies the tokenizer's chat template, falling back to Plain if absent.
 	Template Chat = iota
-	// The framing OpenAI's cookbook counts for its chat models: three tokens a message, three priming the reply, and its rule for tools
+	// OpenAI applies the OpenAI cookbook chat and tool token-overhead formula.
 	OpenAI
-	// The text of each part alone, nothing around it
+	// Plain counts message content and tools directly without framing overhead.
 	Plain
 )
 
-// One tokenizer a model counts with
+// Source identifies a tokenizer source.
 type Source struct {
-	// A tiktoken encoding by name, such as o200k_base
+	// Encoding specifies a tiktoken encoding such as o200k_base.
 	Encoding string
-	// A repository of the Hugging Face hub holding the tokenizer files, and its revision, main when empty
+	// Repo and Revision identify a Hugging Face hub repository (defaulting to main).
 	Repo, Revision string
-	// A snapshot folder or a GGUF model file on this computer
+	// Path points to a local snapshot directory or GGUF model file.
 	Path string
 	Chat Chat
 }
 
-// What the source is called in a count and on the lists of what is kept
+// Name returns the display identifier for the tokenizer source.
 func (s Source) Name() string {
 	switch {
 	case s.Encoding != "":
@@ -98,21 +94,20 @@ func (s Source) Name() string {
 	return s.Path
 }
 
-// The source's identity among the tokenizers loaded
+// key returns a unique cache key for the source.
 func (s Source) key() string {
 	return fmt.Sprintf("%s|%s|%s|%s|%d", s.Encoding, s.Repo, s.Revision, s.Path, s.Chat)
 }
 
-// Registrant is a plugin that states tokenizers for a route's model beyond the model's facts, such as a local server's loaded model file
-// or the tokenizers that an extension's provider declares.
+// Registrant supplies additional tokenizer sources for a route, such as local model files or plugin-defined providers.
 type Registrant interface {
-	// Tokenizers returns tokenizers for the route's model, the most exact first. It returns an empty list for a route of another kind.
+	// Tokenizers returns candidate sources in priority order, or nil for unsupported routes.
 	Tokenizers(ctx context.Context, cfg *config.Config, route provider.Route) []Source
 }
 
 type Registry struct {
 	registrants []Registrant
-	// Host the registry is nested in, nil for the host's own
+	// Parent Tokenizers manager when nested, or nil on the root instance.
 	host *Tokenizers
 }
 
@@ -120,7 +115,7 @@ func (r *Registry) Register(registrant Registrant) {
 	r.registrants = append(r.registrants, registrant)
 }
 
-// Host the registry is nested in, through which plugins count tokens and reach the tokenizers of models
+// Host returns the parent Tokenizers manager.
 func (r *Registry) Host() *Tokenizers {
 	return r.host
 }
@@ -133,41 +128,41 @@ func (r *Registry) Tokenizers(ctx context.Context, cfg *config.Config, route pro
 	return out
 }
 
-// The tokenizers of this computer: those loaded, those loading, and how to fetch and keep more
+// Tokenizers manages loading, caching, and downloading model tokenizers.
 type Tokenizers struct {
 	Registry
 	config     *config.Config
 	packages   *packages.Packages
 	transports *transport.Registry
 	catalog    Catalog
-	// checks keeps the hub's answers about candidate repositories.
+	// checks caches the hub's responses about candidate repositories.
 	checks hubChecks
 
 	mu      sync.Mutex
 	loaded  map[string]*Model
 	loading map[string]chan struct{}
-	// Why a source last failed to load, kept a while so a turn does not try again at once
+	// Recent load failures, cached to throttle immediate retries.
 	failed map[string]failure
-	// Models whose provider was found to count no tokens of its own, by kind, base address and model
+	// Routes known to lack a provider token-counting endpoint.
 	uncounted map[string]bool
-	// Sources whose download a session agreed to, and those a session said no to, by session and source (Offer)
+	// Session-level download approvals and declines recorded by Offer.
 	agreed   map[string]bool
 	declined map[string]bool
-	// resolved keeps the tokenizers found for each route's model, and resolving marks the routes being resolved now (sources.go).
+	// resolved caches candidate tokenizers per route, and resolving tracks active background lookups (sources.go).
 	resolved  map[string]resolution
 	resolving map[string]bool
 }
 
-// Why a source failed and when
+// failure records a load error and timestamp.
 type failure struct {
 	err error
 	at  time.Time
 }
 
-// How long a source that failed to load is left before it is tried again
+// retryAfter is the cooldown period before retrying a failed tokenizer load.
 const retryAfter = 10 * time.Minute
 
-// New returns the host. The catalog states each route's model's facts and its provider's kind, which *models.Models does.
+// New creates a Tokenizers manager using the provided config, package downloader, transports, and model catalog.
 func New(cfg *config.Config, pk *packages.Packages, transports *transport.Registry, catalog Catalog) *Tokenizers {
 	tokenizersconfig.Register(cfg)
 	t := &Tokenizers{config: cfg, packages: pk, transports: transports, catalog: catalog, loaded: map[string]*Model{},
@@ -177,7 +172,7 @@ func New(cfg *config.Config, pk *packages.Packages, transports *transport.Regist
 	return t
 }
 
-// Adds a registrant. A registry nested in the host reaches it through Host
+// Register adds a tokenizer registrant and binds nested registries to this Tokenizers instance.
 func (t *Tokenizers) Register(registrant Registrant) {
 	if nested, ok := registrant.(*Registry); ok {
 		nested.host = t
@@ -185,8 +180,7 @@ func (t *Tokenizers) Register(registrant Registrant) {
 	t.Registry.Register(registrant)
 }
 
-// The most exact tokenizer of the route's model already loaded, none when none is. The first source before it that is neither loaded
-// nor failed a short while ago starts loading in the background, so a more exact one counts from a later time on
+// ready returns the highest-priority loaded Model for route, starting background loads for any higher-priority candidates.
 func (t *Tokenizers) ready(ctx context.Context, cfg *config.Config, route provider.Route) *Model {
 	started := false
 	for _, s := range t.sources(ctx, cfg, route, false) {
@@ -200,7 +194,7 @@ func (t *Tokenizers) ready(ctx context.Context, cfg *config.Config, route provid
 	return nil
 }
 
-// Tokens of a text for the route's model: exact where its tokenizer is loaded, estimated otherwise. Never waits
+// Text returns the non-blocking token count for text using the route's loaded tokenizer or an estimate.
 func (t *Tokenizers) Text(ctx context.Context, cfg *config.Config, route provider.Route, text string) Count {
 	if m := t.ready(ctx, cfg, route); m != nil {
 		return Count{Tokens: m.Text(text), How: Exact, By: m.Name()}
@@ -208,7 +202,7 @@ func (t *Tokenizers) Text(ctx context.Context, cfg *config.Config, route provide
 	return Count{Tokens: contexts.EstimateText(text), How: Estimated}
 }
 
-// Tokens one image costs the route's model: the price its provider's usage taught, the default while none is learned
+// ImagePrice returns the per-image token cost for route, falling back to the default when unknown.
 func (t *Tokenizers) ImagePrice(cfg *config.Config, route provider.Route) int {
 	if t.catalog == nil {
 		return provider.ImageTokens
@@ -217,9 +211,7 @@ func (t *Tokenizers) ImagePrice(cfg *config.Config, route provider.Route) int {
 	return provider.ImagePrice(learned)
 }
 
-// Tokens of a request for the route's model, the framing of the model's chat format with them, each picture at the image price and the
-// reasoning the messages replay as replayed gives it, as Model.Request takes it: exact where its tokenizer is loaded, estimated otherwise.
-// Never waits
+// Request returns the non-blocking token count for request, using the loaded tokenizer if ready or an estimate otherwise.
 func (t *Tokenizers) Request(ctx context.Context, cfg *config.Config, route provider.Route, request Request, image int, replayed []int) Count {
 	if m := t.ready(ctx, cfg, route); m != nil {
 		return Count{Tokens: m.Request(request, image, replayed), How: Exact, By: m.Name()}
@@ -227,9 +219,7 @@ func (t *Tokenizers) Request(ctx context.Context, cfg *config.Config, route prov
 	return Count{Tokens: contexts.Size(request.System, request.Messages, request.Tools, image, replayed), How: Estimated}
 }
 
-// Tokens of a request as Request counts them, the model's tokenizer loaded first when nothing of it is to be downloaded, such as the
-// tokenizer a model file of this computer carries. One that must be downloaded starts in the background and the request is estimated
-// meanwhile. For a choice the exact number decides before the request goes out, such as the window a local model is loaded with
+// Local counts request tokens, synchronously loading cached or local tokenizers first and triggering background downloads for uncached tokenizers.
 func (t *Tokenizers) Local(ctx context.Context, cfg *config.Config, route provider.Route, request Request, image int) Count {
 	for _, s := range t.sources(ctx, cfg, route, true) {
 		m, err := t.wait(ctx, cfg, s, true)
@@ -247,9 +237,7 @@ func (t *Tokenizers) Local(ctx context.Context, cfg *config.Config, route provid
 	return Count{Tokens: contexts.Size(request.System, request.Messages, request.Tools, image, nil), How: Estimated}
 }
 
-// Measure counts a request's tokens for a decision that needs the exact number. The provider counts the request when Provider counting is
-// on and the provider has a count endpoint, within the context's deadline. Otherwise Request counts it with the image price and the
-// reasoning replayed.
+// Measure returns the most accurate available token count, preferring the provider's counting endpoint when enabled before falling back to Request.
 func (t *Tokenizers) Measure(ctx context.Context, cfg *config.Config, route provider.Route, request Request, image int, replayed []int) Count {
 	if count, ok := t.asked(ctx, cfg, route, request); ok {
 		return count
@@ -257,8 +245,7 @@ func (t *Tokenizers) Measure(ctx context.Context, cfg *config.Config, route prov
 	return t.Request(ctx, cfg, route, request, image, replayed)
 }
 
-// asked returns the provider's own count of a request. It returns false when Provider counting is off, the provider has no count
-// endpoint, or the count failed.
+// asked returns the provider's own token count for a request, or false when disabled, unsupported, or failed.
 func (t *Tokenizers) asked(ctx context.Context, cfg *config.Config, route provider.Route, request Request) (Count, bool) {
 	if !cfg.GetBool(tokenizersconfig.AskProvider) || t.transports == nil {
 		return Count{}, false
@@ -298,11 +285,10 @@ func (t *Tokenizers) asked(ctx context.Context, cfg *config.Config, route provid
 	return Count{Tokens: n, How: Provider, By: route.Provider}, true
 }
 
-// Ask puts a question through a session's approval gate under the key, nil once the user agreed.
+// Ask prompts the user for download approval under key, returning nil if approved.
 type Ask func(ctx context.Context, key, what, about string) error
 
-// Offer asks the session before the route's model's tokenizer is downloaded, and starts the download once agreed.
-// Counts are estimated until it loads. A source a session declined is not asked of it again.
+// Offer prompts for download approval if the route's tokenizer is uncached, starting a background download when approved.
 func (t *Tokenizers) Offer(ctx context.Context, cfg *config.Config, route provider.Route, session string, ask Ask) {
 	if ask == nil || !cfg.GetBool(tokenizersconfig.Fetch) {
 		return
@@ -321,7 +307,7 @@ func (t *Tokenizers) Offer(ctx context.Context, cfg *config.Config, route provid
 		if settled {
 			return
 		}
-		// A source kept on this computer loads with no download, and one that fails to load gives way to the next
+		// Load locally cached sources without prompting, and skip sources that fail to load.
 		_, err := t.wait(ctx, cfg, s, true)
 		switch {
 		case err == nil, errors.Is(err, errLoading), ctx.Err() != nil:
@@ -348,52 +334,51 @@ func (t *Tokenizers) Offer(ctx context.Context, cfg *config.Config, route provid
 	}
 }
 
-// offerWait is the time limit for reading a model's facts and the hub's answers before Offer asks.
+// offerWait bounds metadata and hub lookups before Offer prompts the user.
 const offerWait = 10 * time.Second
 
-// What the question of a source's download says of it: what it counts, where it comes from, and its size where known
+// offered formats the prompt description for downloading a tokenizer source.
 func (t *Tokenizers) offered(s Source) string {
 	if spec, ok := tiktoken.Lookup(s.Encoding); ok {
 		var size int64
 		for _, f := range spec.Files {
 			size += f.Size
 		}
-		about := "The tiktoken encoding " + spec.Name + ", from OpenAI"
+		about := "Tiktoken encoding " + spec.Name + " from OpenAI"
 		if size > 0 {
 			about += ", " + strs.Size(float64(size))
 		}
-		return about + ". It counts this model's tokens."
+		return about + ", used to count this model's tokens."
 	}
-	return "Tokenizer files for " + s.Name() + ", from the model hub. They count this model's tokens exactly."
+	return "Tokenizer files for " + s.Name() + " from the model hub, used for exact token counting."
 }
 
-// agreedKey marks a context whose load may download, as a session agreed or a user named the tokenizer.
+// agreedKey is the context key indicating download permission was granted.
 type agreedKey struct{}
 
-// Context of a load that may download
+// agreedTo marks ctx as permitted to download missing tokenizers.
 func agreedTo(ctx context.Context) context.Context {
 	return context.WithValue(ctx, agreedKey{}, true)
 }
 
-// Whether the load of the context may download
+// agreedIn reports whether ctx permits downloading missing tokenizers.
 func agreedIn(ctx context.Context) bool {
 	agreed, _ := ctx.Value(agreedKey{}).(bool)
 	return agreed
 }
 
-// Whether a session agreed to the source's download
+// isAgreed reports whether a session has approved downloading the source key.
 func (t *Tokenizers) isAgreed(key string) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.agreed[key]
 }
 
-// The loaded tokenizer of the route's model, loading it now, downloaded where a session agreed. An error when none of the sources the
-// providers name loads
+// Model synchronously loads and returns the tokenizer for route, downloading if previously approved.
 func (t *Tokenizers) Model(ctx context.Context, cfg *config.Config, route provider.Route) (*Model, error) {
 	sources := t.sources(ctx, cfg, route, true)
 	if len(sources) == 0 {
-		return nil, fmt.Errorf("No tokenizer is known for the model %s on %s, so its tokens can only be estimated.", route.Model, route.Provider)
+		return nil, fmt.Errorf("No tokenizer is known for %s on %s, so token counts can only be estimated.", route.Model, route.Provider)
 	}
 	var errs []error
 	for _, s := range sources {
@@ -410,37 +395,35 @@ func (t *Tokenizers) Model(ctx context.Context, cfg *config.Config, route provid
 	return nil, errors.Join(errs...)
 }
 
-// The loaded tokenizer of a name, loading it now: a repository of the Hugging Face hub (org/name, @revision after it), a snapshot folder
-// or a GGUF file on this computer, or a tiktoken encoding
+// Named loads a tokenizer by repository ID, local path, or tiktoken encoding name, allowing downloads.
 func (t *Tokenizers) Named(ctx context.Context, cfg *config.Config, name string) (*Model, error) {
 	s, err := sourceOf(name)
 	if err != nil {
 		return nil, err
 	}
-	// A tokenizer a user named is one they agreed to download
+	// Explicitly named tokenizers are implicitly approved for download.
 	return t.wait(agreedTo(ctx), cfg, s, false)
 }
 
-// Counts for one route's model, as the context engines and the agent ask them: a contexts.Counter
+// Counter implements contexts.Counter for a specific route.
 type Counter struct {
 	host  *Tokenizers
 	cfg   *config.Config
 	route provider.Route
 }
 
-// Counts for the route's model, exact where its tokenizer is loaded
+// Counter returns a contexts.Counter bound to cfg and route.
 func (t *Tokenizers) Counter(cfg *config.Config, route provider.Route) *Counter {
 	return &Counter{host: t, cfg: cfg, route: route}
 }
 
-// Tokens of a text, and whether the model's tokenizer counted them
+// Text returns the token count for text and whether an exact tokenizer was used.
 func (c *Counter) Text(text string) (int, bool) {
 	n := c.host.Text(context.Background(), c.cfg, c.route, text)
 	return n.Tokens, n.How == Exact
 }
 
-// Tokens of messages as the provider is sent them, the framing of the model's chat format with them, each picture at the image price and
-// the reasoning they replay as replayed gives it, and whether the model's tokenizer counted them
+// Messages returns the framed token count for messages and whether an exact tokenizer was used.
 func (c *Counter) Messages(messages []*sessionsv1.Message, image int, replayed []int) (int, bool) {
 	if m := c.host.ready(context.Background(), c.cfg, c.route); m != nil {
 		return m.Messages(messages, image, replayed), true
@@ -448,14 +431,14 @@ func (c *Counter) Messages(messages []*sessionsv1.Message, image int, replayed [
 	return contexts.Estimate(messages, image, replayed), false
 }
 
-// Tokens of a whole request priced as Messages prices its messages, and whether the model's tokenizer counted them
+// Request returns the framed token count for the full request and whether an exact tokenizer was used.
 func (c *Counter) Request(system string, messages []*sessionsv1.Message, definitions []map[string]any, image int, replayed []int) (int,
 	bool) {
 	n := c.host.Request(context.Background(), c.cfg, c.route, Request{System: system, Messages: messages, Tools: definitions}, image, replayed)
 	return n.Tokens, n.How == Exact
 }
 
-// What counts the route's model: the name of its tokenizer when one is loaded, empty when counts are estimated
+// By returns the active tokenizer name, or empty string if counts are estimated.
 func (c *Counter) By() string {
 	if m := c.host.ready(context.Background(), c.cfg, c.route); m != nil {
 		return m.Name()

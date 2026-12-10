@@ -65,19 +65,19 @@ func (x *OverviewRequest) GetProfile() string {
 	return ""
 }
 
-// A graphics device of the computer
+// Host GPU device details.
 type Gpu struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Name   string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Vendor string                 `protobuf:"bytes,2,opt,name=vendor,proto3" json:"vendor,omitempty"`
-	// Bytes of its own memory and of what is free of it, 0 for one that works in the computer's memory
+	// Total and free dedicated VRAM in bytes (0 for unified/shared memory GPUs).
 	Memory int64  `protobuf:"varint,3,opt,name=memory,proto3" json:"memory,omitempty"`
 	Free   int64  `protobuf:"varint,4,opt,name=free,proto3" json:"free,omitempty"`
 	Shared bool   `protobuf:"varint,5,opt,name=shared,proto3" json:"shared,omitempty"`
 	Driver string `protobuf:"bytes,6,opt,name=driver,proto3" json:"driver,omitempty"`
-	// CUDA version its driver runs, empty for none
+	// Installed CUDA driver version, or empty if unavailable.
 	Cuda string `protobuf:"bytes,7,opt,name=cuda,proto3" json:"cuda,omitempty"`
-	// Share of the time it is busy, out of 100, -1 when not known
+	// GPU utilization percentage (0-100), or -1 if unknown.
 	Busy          int32 `protobuf:"varint,8,opt,name=busy,proto3" json:"busy,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -171,10 +171,10 @@ func (x *Gpu) GetBusy() int32 {
 
 type Battery struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The computer has a battery
+	// True if the host has a battery.
 	Present bool  `protobuf:"varint,1,opt,name=present,proto3" json:"present,omitempty"`
 	Percent int32 `protobuf:"varint,2,opt,name=percent,proto3" json:"percent,omitempty"`
-	// It runs on the battery now
+	// True if currently running on battery power.
 	Draining      bool `protobuf:"varint,3,opt,name=draining,proto3" json:"draining,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -231,18 +231,18 @@ func (x *Battery) GetDraining() bool {
 	return false
 }
 
-// One engine of the ladder of this computer, best first
+// Candidate backend engine entry on this host's priority ladder (best first).
 type Rung struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Backend string                 `protobuf:"bytes,1,opt,name=backend,proto3" json:"backend,omitempty"`
 	Title   string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	About   string                 `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
-	// Why it stands where it does, or why it is out
+	// Explanation for ranking position or exclusion.
 	Why string `protobuf:"bytes,4,opt,name=why,proto3" json:"why,omitempty"`
 	Out bool   `protobuf:"varint,5,opt,name=out,proto3" json:"out,omitempty"`
-	// Build installed, empty while it is not
+	// Installed build version, or empty if not installed.
 	Installed string `protobuf:"bytes,6,opt,name=installed,proto3" json:"installed,omitempty"`
-	// Why it last did not start, empty when it did
+	// Last startup failure reason, or empty if healthy.
 	Failed        string `protobuf:"bytes,7,opt,name=failed,proto3" json:"failed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -335,11 +335,11 @@ type Server struct {
 	Backend   string                 `protobuf:"bytes,4,opt,name=backend,proto3" json:"backend,omitempty"`
 	Version   string                 `protobuf:"bytes,5,opt,name=version,proto3" json:"version,omitempty"`
 	SinceUnix int64                  `protobuf:"varint,6,opt,name=since_unix,json=sinceUnix,proto3" json:"since_unix,omitempty"`
-	// Models it holds at once at the most
+	// Maximum concurrent models loaded in memory.
 	Most int32 `protobuf:"varint,7,opt,name=most,proto3" json:"most,omitempty"`
-	// Address of its API, which takes its own key alone
+	// Local API base URL (authenticated with its own dedicated key).
 	Address string `protobuf:"bytes,8,opt,name=address,proto3" json:"address,omitempty"`
-	// Times it ended without being stopped in the last day
+	// Unplanned restart count in the last 24 hours.
 	Restarts      int32  `protobuf:"varint,9,opt,name=restarts,proto3" json:"restarts,omitempty"`
 	Log           string `protobuf:"bytes,10,opt,name=log,proto3" json:"log,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -446,23 +446,23 @@ func (x *Server) GetLog() string {
 	return ""
 }
 
-// A model the server holds or loads
+// Model currently loaded or loading in the llama.cpp server.
 type Loaded struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// loaded, loading, or another word the server uses
+	// Server status string (such as loaded or loading).
 	Status string `protobuf:"bytes,2,opt,name=status,proto3" json:"status,omitempty"`
-	// Window the presets give it, the one the server granted, and why it is what it is
+	// Preset context window, granted context window, and adjustment reason.
 	Window  int32  `protobuf:"varint,3,opt,name=window,proto3" json:"window,omitempty"`
 	Granted int32  `protobuf:"varint,4,opt,name=granted,proto3" json:"granted,omitempty"`
 	Reason  string `protobuf:"bytes,5,opt,name=reason,proto3" json:"reason,omitempty"`
-	// Bytes it holds
+	// Memory usage in bytes.
 	Memory int64 `protobuf:"varint,6,opt,name=memory,proto3" json:"memory,omitempty"`
-	// Its weights spill to the computer's memory, and its layers on the graphics and in all
+	// True if weights spill into system RAM, along with GPU-offloaded layer count and total layers.
 	Spilled bool  `protobuf:"varint,7,opt,name=spilled,proto3" json:"spilled,omitempty"`
 	Layers  int32 `protobuf:"varint,8,opt,name=layers,proto3" json:"layers,omitempty"`
 	Of      int32 `protobuf:"varint,9,opt,name=of,proto3" json:"of,omitempty"`
-	// How far its load is while it loads
+	// Current loading stage and completion percentage.
 	Stage         string `protobuf:"bytes,10,opt,name=stage,proto3" json:"stage,omitempty"`
 	Percent       int32  `protobuf:"varint,11,opt,name=percent,proto3" json:"percent,omitempty"`
 	UsedUnix      int64  `protobuf:"varint,12,opt,name=used_unix,json=usedUnix,proto3" json:"used_unix,omitempty"`
@@ -584,7 +584,7 @@ func (x *Loaded) GetUsedUnix() int64 {
 	return 0
 }
 
-// A model of the folder
+// Downloaded model in the local models directory.
 type Model struct {
 	state        protoimpl.MessageState `protogen:"open.v1"`
 	Id           string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
@@ -593,15 +593,15 @@ type Model struct {
 	Name         string                 `protobuf:"bytes,4,opt,name=name,proto3" json:"name,omitempty"`
 	Architecture string                 `protobuf:"bytes,5,opt,name=architecture,proto3" json:"architecture,omitempty"`
 	Quant        string                 `protobuf:"bytes,6,opt,name=quant,proto3" json:"quant,omitempty"`
-	// Window it was trained for, and the one it can grow to on this computer
+	// Trained context length and maximum usable context window on this host.
 	Trained int64 `protobuf:"varint,7,opt,name=trained,proto3" json:"trained,omitempty"`
 	Reach   int32 `protobuf:"varint,8,opt,name=reach,proto3" json:"reach,omitempty"`
 	Tools   bool  `protobuf:"varint,9,opt,name=tools,proto3" json:"tools,omitempty"`
 	Thinks  bool  `protobuf:"varint,10,opt,name=thinks,proto3" json:"thinks,omitempty"`
 	Sees    bool  `protobuf:"varint,11,opt,name=sees,proto3" json:"sees,omitempty"`
-	// Why it can't be loaded, empty when it can
+	// Reason the model cannot be loaded, or empty if loadable.
 	Problem string `protobuf:"bytes,12,opt,name=problem,proto3" json:"problem,omitempty"`
-	// Model of the catalog it is a build of, empty for none
+	// Matching catalog entry ID, or empty for non-catalog models.
 	Entry         string `protobuf:"bytes,13,opt,name=entry,proto3" json:"entry,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -731,7 +731,7 @@ func (x *Model) GetEntry() string {
 type Job struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// install, download, use, check, load or serve
+	// Job type: install, download, use, check, load, or serve.
 	Kind   string `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
 	Title  string `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
 	Model  string `protobuf:"bytes,4,opt,name=model,proto3" json:"model,omitempty"`
@@ -739,10 +739,10 @@ type Job struct {
 	Detail string `protobuf:"bytes,6,opt,name=detail,proto3" json:"detail,omitempty"`
 	Done   int64  `protobuf:"varint,7,opt,name=done,proto3" json:"done,omitempty"`
 	Total  int64  `protobuf:"varint,8,opt,name=total,proto3" json:"total,omitempty"`
-	// Bytes a second, and seconds left, 0 when not known
+	// Transfer rate in bytes/sec and estimated seconds remaining (0 if unknown).
 	Rate        float64 `protobuf:"fixed64,9,opt,name=rate,proto3" json:"rate,omitempty"`
 	LeftSeconds int64   `protobuf:"varint,10,opt,name=left_seconds,json=leftSeconds,proto3" json:"left_seconds,omitempty"`
-	// running, paused, done or failed
+	// Job state: running, paused, done, or failed.
 	State         string `protobuf:"bytes,11,opt,name=state,proto3" json:"state,omitempty"`
 	Error         string `protobuf:"bytes,12,opt,name=error,proto3" json:"error,omitempty"`
 	StartedUnix   int64  `protobuf:"varint,13,opt,name=started_unix,json=startedUnix,proto3" json:"started_unix,omitempty"`
@@ -893,16 +893,16 @@ type OverviewResponse struct {
 	MemoryTotal     int64                  `protobuf:"varint,2,opt,name=memory_total,json=memoryTotal,proto3" json:"memory_total,omitempty"`
 	MemoryAvailable int64                  `protobuf:"varint,3,opt,name=memory_available,json=memoryAvailable,proto3" json:"memory_available,omitempty"`
 	Battery         *Battery               `protobuf:"bytes,4,opt,name=battery,proto3" json:"battery,omitempty"`
-	// Instruction sets of the processor the engines use
+	// CPU instruction set extensions available to inference engines.
 	Cpu []string `protobuf:"bytes,5,rep,name=cpu,proto3" json:"cpu,omitempty"`
-	// Bytes the models may plan with on the graphics and in the computer's memory besides, and the graphics work in the computer's memory
+	// GPU VRAM and system RAM allocation budgets in bytes, and whether memory is unified.
 	BudgetGpu int64 `protobuf:"varint,6,opt,name=budget_gpu,json=budgetGpu,proto3" json:"budget_gpu,omitempty"`
 	BudgetRam int64 `protobuf:"varint,7,opt,name=budget_ram,json=budgetRam,proto3" json:"budget_ram,omitempty"`
 	Unified   bool  `protobuf:"varint,8,opt,name=unified,proto3" json:"unified,omitempty"`
-	// Engine the settings ask for, auto for the best one
+	// Configured backend engine selection, or "auto" for automatic selection.
 	Choice string  `protobuf:"bytes,9,opt,name=choice,proto3" json:"choice,omitempty"`
 	Ladder []*Rung `protobuf:"bytes,10,rep,name=ladder,proto3" json:"ladder,omitempty"`
-	// Engine a start takes and its build, empty while none is installed
+	// Active backend engine and installed version, or empty if none installed.
 	Engine        string    `protobuf:"bytes,11,opt,name=engine,proto3" json:"engine,omitempty"`
 	EngineVersion string    `protobuf:"bytes,12,opt,name=engine_version,json=engineVersion,proto3" json:"engine_version,omitempty"`
 	Server        *Server   `protobuf:"bytes,13,opt,name=server,proto3" json:"server,omitempty"`
@@ -910,14 +910,14 @@ type OverviewResponse struct {
 	Models        []*Model  `protobuf:"bytes,15,rep,name=models,proto3" json:"models,omitempty"`
 	Folder        string    `protobuf:"bytes,16,opt,name=folder,proto3" json:"folder,omitempty"`
 	FolderSize    int64     `protobuf:"varint,17,opt,name=folder_size,json=folderSize,proto3" json:"folder_size,omitempty"`
-	// Bytes free on the disk of the folder
+	// Free disk space in bytes on the models directory volume.
 	Free int64 `protobuf:"varint,18,opt,name=free,proto3" json:"free,omitempty"`
-	// The server starts by itself when a session asks for a local model
+	// True if the server starts automatically when a session requests a local model.
 	Enabled bool `protobuf:"varint,19,opt,name=enabled,proto3" json:"enabled,omitempty"`
-	// Model of new sessions where it is a local one
+	// Default model ID for new sessions when configured to use a local model.
 	Primary string `protobuf:"bytes,20,opt,name=primary,proto3" json:"primary,omitempty"`
 	Jobs    []*Job `protobuf:"bytes,21,rep,name=jobs,proto3" json:"jobs,omitempty"`
-	// Why the supervision of the server is not well, empty when it is
+	// Server supervisor health issue, or empty if healthy.
 	Unready       string `protobuf:"bytes,22,opt,name=unready,proto3" json:"unready,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1151,29 +1151,29 @@ func (x *CatalogRequest) GetProfile() string {
 	return ""
 }
 
-// A model of the catalog as it fits this computer
+// Catalog model paired with hardware fit estimates for this host.
 type Fit struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Name  string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	// What it is good for
+	// Summary of intended use cases.
 	Description string `protobuf:"bytes,3,opt,name=description,proto3" json:"description,omitempty"`
 	Repo        string `protobuf:"bytes,4,opt,name=repo,proto3" json:"repo,omitempty"`
-	// The build that fits, otherwise the smallest, and the bytes it downloads
+	// Best-fitting quantization (or smallest available) and download size in bytes.
 	Quant   string `protobuf:"bytes,5,opt,name=quant,proto3" json:"quant,omitempty"`
 	Size    int64  `protobuf:"varint,6,opt,name=size,proto3" json:"size,omitempty"`
 	Fits    bool   `protobuf:"varint,7,opt,name=fits,proto3" json:"fits,omitempty"`
 	Spilled bool   `protobuf:"varint,8,opt,name=spilled,proto3" json:"spilled,omitempty"`
 	Window  int32  `protobuf:"varint,9,opt,name=window,proto3" json:"window,omitempty"`
-	// Tokens a second it is expected to write, 0 when not known
+	// Estimated generation speed in tokens/sec, or 0 if unknown.
 	Speed float64 `protobuf:"fixed64,10,opt,name=speed,proto3" json:"speed,omitempty"`
-	// What it is here, a sentence: the window it gets and how it runs, or why it does not fit
+	// Single-sentence summary of expected context window and performance, or why it does not fit.
 	Why         string `protobuf:"bytes,11,opt,name=why,proto3" json:"why,omitempty"`
 	Recommended bool   `protobuf:"varint,12,opt,name=recommended,proto3" json:"recommended,omitempty"`
 	Reason      string `protobuf:"bytes,13,opt,name=reason,proto3" json:"reason,omitempty"`
-	// Model id of its build on disk, empty while none is downloaded
+	// Local model ID if already downloaded, or empty otherwise.
 	Downloaded string `protobuf:"bytes,14,opt,name=downloaded,proto3" json:"downloaded,omitempty"`
-	// Engine build it needs where the one in use is older
+	// Minimum required engine build if newer than the installed engine.
 	Needs         string `protobuf:"bytes,15,opt,name=needs,proto3" json:"needs,omitempty"`
 	Sees          bool   `protobuf:"varint,16,opt,name=sees,proto3" json:"sees,omitempty"`
 	Quality       int32  `protobuf:"varint,17,opt,name=quality,proto3" json:"quality,omitempty"`
@@ -1476,7 +1476,7 @@ type Repo struct {
 	Downloads   int64                  `protobuf:"varint,2,opt,name=downloads,proto3" json:"downloads,omitempty"`
 	Likes       int64                  `protobuf:"varint,3,opt,name=likes,proto3" json:"likes,omitempty"`
 	UpdatedUnix int64                  `protobuf:"varint,4,opt,name=updated_unix,json=updatedUnix,proto3" json:"updated_unix,omitempty"`
-	// It asks a person to accept its terms on Hugging Face before a download
+	// True if downloading requires accepting license terms on Hugging Face.
 	Gated         bool `protobuf:"varint,5,opt,name=gated,proto3" json:"gated,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1643,7 +1643,7 @@ func (x *FilesRequest) GetRepo() string {
 	return ""
 }
 
-// One build of a repository: its files, the parts of a split together
+// Quantized model build within a repository, grouping split shard files together.
 type Build struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Quant         string                 `protobuf:"bytes,1,opt,name=quant,proto3" json:"quant,omitempty"`
@@ -1723,7 +1723,7 @@ func (x *Build) GetFits() bool {
 type FilesResponse struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Builds []*Build               `protobuf:"bytes,1,rep,name=builds,proto3" json:"builds,omitempty"`
-	// Licence its card gives its models, empty when it gives none
+	// Repository license from the model card, or empty if unspecified.
 	License       string `protobuf:"bytes,2,opt,name=license,proto3" json:"license,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1827,7 +1827,7 @@ func (x *LicenseRequest) GetRepo() string {
 
 type LicenseResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Empty when the card gives none or Hugging Face does not answer
+	// License identifier from the model card, or empty if unspecified or unreachable.
 	License       string `protobuf:"bytes,1,opt,name=license,proto3" json:"license,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1914,18 +1914,18 @@ func (x *ServersRequest) GetProfile() string {
 	return ""
 }
 
-// A server of models a user runs on this computer
+// External local inference server detected on this host.
 type Other struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// llama.cpp, LM Studio, Ollama or vLLM
+	// Server type: llama.cpp, LM Studio, Ollama, or vLLM.
 	Kind    string   `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
 	Address string   `protobuf:"bytes,2,opt,name=address,proto3" json:"address,omitempty"`
 	Port    int32    `protobuf:"varint,3,opt,name=port,proto3" json:"port,omitempty"`
 	Models  []string `protobuf:"bytes,4,rep,name=models,proto3" json:"models,omitempty"`
 	Loaded  []string `protobuf:"bytes,5,rep,name=loaded,proto3" json:"loaded,omitempty"`
-	// It asks for a key, so its models are not listed without one
+	// True if authentication is required, preventing unauthenticated model listing.
 	Keyed bool `protobuf:"varint,6,opt,name=keyed,proto3" json:"keyed,omitempty"`
-	// Provider of the profile at its address, empty for none
+	// Configured profile provider name at this address, or empty if unregistered.
 	Provider      string `protobuf:"bytes,7,opt,name=provider,proto3" json:"provider,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2153,7 +2153,7 @@ func (x *InstallRequest) GetProfile() string {
 type DownloadRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// A model of the catalog by its id, or files of a build of a repository of Hugging Face
+	// Catalog entry ID, or Hugging Face repository with file paths.
 	Entry         string   `protobuf:"bytes,2,opt,name=entry,proto3" json:"entry,omitempty"`
 	Repo          string   `protobuf:"bytes,3,opt,name=repo,proto3" json:"repo,omitempty"`
 	Paths         []string `protobuf:"bytes,4,rep,name=paths,proto3" json:"paths,omitempty"`
@@ -2595,7 +2595,7 @@ func (x *JobResponse) GetJob() *Job {
 	return nil
 }
 
-// What an action did, a sentence
+// Single-sentence summary of the completed action.
 type ActionResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Said          string                 `protobuf:"bytes,1,opt,name=said,proto3" json:"said,omitempty"`

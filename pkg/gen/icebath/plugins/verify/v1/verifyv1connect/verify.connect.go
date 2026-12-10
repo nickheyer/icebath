@@ -40,8 +40,7 @@ var (
 
 // VerifyServiceClient is a client for the icebath.plugins.verify.v1.VerifyService service.
 type VerifyServiceClient interface {
-	// Works out how the project in a folder is set up, or reads its saved recipe, then runs its steps: what it does now as it goes, then the
-	// recipe and how each step went
+	// Detects or loads a project verification recipe, executes its phases, and streams progress and the final report.
 	Run(context.Context, *v1.RunRequest) (VerifyServiceRunClientStream, error)
 }
 
@@ -73,8 +72,7 @@ func (s VerifyServiceRunClientStream) Close() error {
 
 // VerifyServiceHandler is an implementation of the icebath.plugins.verify.v1.VerifyService service.
 type VerifyServiceHandler interface {
-	// Works out how the project in a folder is set up, or reads its saved recipe, then runs its steps: what it does now as it goes, then the
-	// recipe and how each step went
+	// Detects or loads a project verification recipe, executes its phases, and streams progress and the final report.
 	Run(context.Context, *v1.RunRequest, VerifyServiceRunServerStream) error
 }
 

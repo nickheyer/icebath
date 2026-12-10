@@ -32,27 +32,25 @@ const (
 	ssApplication = "icebath"
 )
 
-// Second Oakley group prime of RFC 2409, which the transfer session's key is agreed over
+// RFC 2409 Second Oakley Group prime for Diffie-Hellman key exchange.
 var ssPrime, _ = new(big.Int).SetString("FFFFFFFFFFFFFFFFC90FDAA22168C234C4C6628B80DC1CD129024E088A67CC74020BBEA63B139B2"+
 	"2514A08798E3404DDEF9519B3CD3A431B302B0A6DF25F14374FE1356D6D51C245E485B576625E7EC6F44C42E9A637ED6B0BFF5CB6"+
 	"F406B7EDEE386BFB5A899FA5AE9F24117C4B1FE649286651ECE65381FFFFFFFFFFFFFFFF", 16)
 
-// The freedesktop Secret Service over the session bus, the default collection holding the entries
+// secretService implements keyring over the freedesktop.org Secret Service D-Bus API.
 type secretService struct{}
 
 func nativeKeyring() (keyring, error) {
 	if err := reachable(); err != nil {
-		return nil, fmt.Errorf("No keychain can be reached from this session: %v", strs.Full(err.Error()))
+		return nil, fmt.Errorf("System keychain is unreachable from this session: %v", strs.Full(err.Error()))
 	}
 	return secretService{}, nil
 }
 
-// Longest what viable found stands before the session bus is asked again. It finds whether the bus answers and whether the Secret Service
-// runs or can be started, which a user changes only by starting, stopping or installing it. Whether the keychain is locked is no part of
-// it, every read and write of an entry asking that of the service itself
+// Cache duration for Secret Service bus reachability checks (does not cache lock state).
 const viableFor = 5 * time.Second
 
-// What viable last found for the session bus at the address, when, and the probe that runs, nil while none does
+// Cached Secret Service reachability state and in-flight probe.
 var viability struct {
 	mu      sync.Mutex
 	address string
@@ -61,8 +59,7 @@ var viability struct {
 	probing chan struct{}
 }
 
-// What viable finds for the session bus of this process, as it found within viableFor. One probe runs at a time, and calls that come while
-// it runs take its answer
+// reachable checks whether the Secret Service is available, caching the result for viableFor and deduplicating concurrent probes.
 func reachable() error {
 	address := os.Getenv("DBUS_SESSION_BUS_ADDRESS")
 	viability.mu.Lock()
@@ -98,7 +95,7 @@ func reachable() error {
 
 func (secretService) name() string { return "Secret Service" }
 
-// Why the Secret Service can't serve, nil when its daemon owns its name or can be started
+// viable checks if the Secret Service D-Bus name is owned or activatable.
 func viable() error {
 	c, err := dialSession()
 	if err != nil {
@@ -119,10 +116,10 @@ func viable() error {
 	if names, _ := out[0].([]any); slices.Contains(names, any(ssBus)) {
 		return nil
 	}
-	return errors.New("The Secret Service, your desktop's keychain, is not running and can't be started.")
+	return errors.New("The desktop Secret Service is not running and cannot be started.")
 }
 
-// Failures of the Secret Service under the classes they mean
+// ssError maps Secret Service D-Bus errors to keyringError classes.
 func ssError(err error) error {
 	var be *busError
 	if !errors.As(err, &be) {
@@ -130,10 +127,10 @@ func ssError(err error) error {
 	}
 	switch be.name {
 	case "org.freedesktop.DBus.Error.UnknownMethod", "org.freedesktop.Secret.Error.NoSuchObject":
-		return &keyringError{"ItemNotFoundException", "The keychain has no such entry."}
+		return &keyringError{"ItemNotFoundException", "Keychain entry not found."}
 	case "org.freedesktop.DBus.Error.ServiceUnknown", "org.freedesktop.DBus.Error.Spawn.ExecFailed", "org.freedesktop.DBus.Error.NoReply",
 		"org.freedesktop.DBus.Error.Spawn.ChildExited":
-		return &keyringError{"SecretServiceNotAvailableException", "The Secret Service is not available: " + strs.Full(be.Error())}
+		return &keyringError{"SecretServiceNotAvailableException", "Secret Service unavailable: " + strs.Full(be.Error())}
 	}
 	return err
 }
@@ -157,7 +154,7 @@ func ssLocked(c *busConn, path objectPath, iface string) (bool, error) {
 	return locked, err
 }
 
-// Runs a prompt and waits for it to complete, answering whether the user dismissed it and its result
+// ssExecPrompt triggers a Secret Service prompt and waits for its Completed signal.
 func ssExecPrompt(c *busConn, prompt objectPath) (bool, busVariant, error) {
 	rule := fmt.Sprintf("type='signal',interface='%s',member='Completed',path='%s'", ssPrompt, prompt)
 	if _, err := c.call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "AddMatch", "s", rule); err != nil {
@@ -175,7 +172,7 @@ func ssExecPrompt(c *busConn, prompt objectPath) (bool, busVariant, error) {
 	return dismissed, result, nil
 }
 
-// Unlocks objects through the service, answering whether its prompt was dismissed
+// ssUnlock unlocks the given Secret Service objects, returning true if the user dismissed the prompt.
 func ssUnlock(c *busConn, paths ...objectPath) (bool, error) {
 	out, err := ssCall(c, ssPath, ssService, "Unlock", "ao", paths)
 	if err != nil {
@@ -188,7 +185,7 @@ func ssUnlock(c *busConn, paths ...objectPath) (bool, error) {
 	return false, nil
 }
 
-// Session secrets cross the bus in: AES encrypted under a key agreed by Diffie-Hellman, or plain where the service supports nothing else
+// ssSession holds an AES or plain Secret Service transfer session.
 type ssSession struct {
 	path      objectPath
 	key       []byte
@@ -215,7 +212,7 @@ func ssOpenSession(c *busConn) (*ssSession, error) {
 	output, _ := out[0].(busVariant)
 	theirs, ok := output.val.([]byte)
 	if !ok || output.sig != "ay" {
-		return nil, errors.New("The Secret Service answered without the key that protects the transfer.")
+		return nil, errors.New("Secret Service did not return a transfer encryption key.")
 	}
 	shared := new(big.Int).Exp(new(big.Int).SetBytes(theirs), private, ssPrime).Bytes()
 	shared = append(bytes.Repeat([]byte{0}, 0x80-len(shared)), shared...)
@@ -227,7 +224,7 @@ func ssOpenSession(c *busConn) (*ssSession, error) {
 	return &ssSession{path: path, key: key, encrypted: true}, nil
 }
 
-// Secret struct of a value, AES-CBC with PKCS7 padding inside an encrypted session
+// format builds a Secret Service secret struct, encrypting with AES-CBC/PKCS7 when enabled.
 func (s *ssSession) format(secret []byte) []any {
 	if !s.encrypted {
 		return []any{s.path, []byte{}, secret, "text/plain"}
@@ -249,39 +246,39 @@ func (s *ssSession) open(secret []any) ([]byte, error) {
 	}
 	iv, _ := secret[1].([]byte)
 	if len(iv) != 0x10 || len(value) == 0 || len(value)%0x10 != 0 {
-		return nil, errors.New("The Secret Service returned a secret icebath can't read.")
+		return nil, errors.New("Secret Service returned an unreadable encrypted secret.")
 	}
 	block, _ := aes.NewCipher(s.key)
 	plain := make([]byte, len(value))
 	cipher.NewCBCDecrypter(block, iv).CryptBlocks(plain, value)
 	pad := int(plain[len(plain)-1])
 	if pad == 0 || pad > len(plain) {
-		return nil, errors.New("The Secret Service returned a damaged secret.")
+		return nil, errors.New("Secret Service returned a corrupted secret.")
 	}
 	return plain[:len(plain)-pad], nil
 }
 
-// Default collection, made when it is missing and unlocked when it is locked
+// ssDefaultCollection returns the unlocked default Secret Service collection, creating it if needed.
 func ssDefaultCollection(c *busConn) (objectPath, error) {
 	path := ssDefault
 	if _, err := ssProperty(c, path, ssCollection, "Label"); err != nil {
 		var ke *keyringError
 		if !errors.As(err, &ke) || ke.class != "ItemNotFoundException" {
-			return "", &keyringError{"InitError", "The keychain was not created: " + strs.Full(err.Error())}
+			return "", &keyringError{"InitError", "Failed to create default keychain collection: " + strs.Full(err.Error())}
 		}
 		props := []busEntry{{"org.freedesktop.Secret.Collection.Label", busVariant{"s", "Default"}}}
 		out, err := ssCall(c, ssPath, ssService, "CreateCollection", "a{sv}s", props, "default")
 		if err != nil {
-			return "", &keyringError{"InitError", "The keychain was not created: " + strs.Full(err.Error())}
+			return "", &keyringError{"InitError", "Failed to create default keychain collection: " + strs.Full(err.Error())}
 		}
 		path, _ = out[0].(objectPath)
 		if len(path) <= 1 {
 			dismissed, result, err := ssExecPrompt(c, out[1].(objectPath))
 			switch {
 			case err != nil:
-				return "", &keyringError{"InitError", "The keychain was not created: " + strs.Full(err.Error())}
+				return "", &keyringError{"InitError", "Failed to create default keychain collection: " + strs.Full(err.Error())}
 			case dismissed:
-				return "", &keyringError{"InitError", "The keychain was not created, because its prompt was closed."}
+				return "", &keyringError{"InitError", "Keychain creation canceled by user."}
 			}
 			path, _ = result.val.(objectPath)
 		}
@@ -298,7 +295,7 @@ func ssDefaultCollection(c *busConn) (objectPath, error) {
 			return "", err
 		}
 		if locked {
-			return "", &keyringError{"KeyringLocked", "The keychain stayed locked."}
+			return "", &keyringError{"KeyringLocked", "Keychain remained locked."}
 		}
 	}
 	return path, nil
@@ -333,7 +330,7 @@ func (secretService) get(service, account string) (string, bool, error) {
 	}
 	if locked, err := ssLocked(c, item, ssItem); err != nil || locked {
 		if err == nil {
-			err = &keyringError{"KeyringLocked", "The keychain entry stayed locked."}
+			err = &keyringError{"KeyringLocked", "Keychain entry remained locked."}
 		}
 		return "", false, err
 	}
@@ -380,7 +377,7 @@ func (secretService) set(service, account, secret string) error {
 	}
 	dismissed, _, err := ssExecPrompt(c, out[1].(objectPath))
 	if err == nil && dismissed {
-		err = &keyringError{"PromptDismissedException", "The keychain prompt was closed without an answer."}
+		err = &keyringError{"PromptDismissedException", "Keychain prompt was dismissed."}
 	}
 	return err
 }
@@ -396,12 +393,12 @@ func (secretService) remove(service, account string) error {
 		return err
 	}
 	if len(items) == 0 {
-		return &keyringError{"PasswordDeleteError", "The keychain has no such entry."}
+		return &keyringError{"PasswordDeleteError", "Keychain entry not found."}
 	}
 	item := items[0].(objectPath)
 	if locked, err := ssLocked(c, item, ssItem); err != nil || locked {
 		if err == nil {
-			err = &keyringError{"LockedException", "The keychain entry is locked."}
+			err = &keyringError{"LockedException", "Keychain entry is locked."}
 		}
 		return err
 	}
@@ -412,7 +409,7 @@ func (secretService) remove(service, account string) error {
 	if prompt, _ := out[0].(objectPath); prompt != "/" {
 		dismissed, _, err := ssExecPrompt(c, prompt)
 		if err == nil && dismissed {
-			err = &keyringError{"PromptDismissedException", "The keychain prompt was closed without an answer."}
+			err = &keyringError{"PromptDismissedException", "Keychain prompt was dismissed."}
 		}
 		return err
 	}

@@ -11,8 +11,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// The context files the prompt considers, in the order it takes them, with what became of each: the project's files by the walk the prompt
-// reads them by, then the profile's SOUL.md. Nothing is built, told or flagged, and a session with project rules off lists none
+// Sources returns metadata and statuses for all candidate project context files and SOUL.md without emitting notifications or threat flags.
 func (s sections) Sources(ctx context.Context, env *prompt.Env) ([]prompt.Source, error) {
 	if env.IgnoreRules {
 		return nil, nil
@@ -26,7 +25,7 @@ func (s sections) Sources(ctx context.Context, env *prompt.Env) ([]prompt.Source
 		won := false
 		for kind := range InstructionFiles {
 			found := s.found(ctx, &quiet, cwd, root, kind)
-			// The first kind with a file holding text is the one the prompt carries, and every file with text of a later kind is shadowed
+			// Only the first instruction kind with non-empty text is loaded, and later kinds are shadowed.
 			var statuses []prompt.SourceStatus
 			if !won && hasText(found) {
 				won = true
@@ -54,7 +53,7 @@ func (s sections) Sources(ctx context.Context, env *prompt.Env) ([]prompt.Source
 	return out, nil
 }
 
-// Whether any of the files holds text
+// Reports whether any candidate contains non-empty text.
 func hasText(found []candidate) bool {
 	for _, file := range found {
 		if file.text != "" {
@@ -64,8 +63,7 @@ func hasText(found []candidate) bool {
 	return false
 }
 
-// The row of the profile's SOUL.md as the identity takes it, false when the profile has none: flagged when the scanner finds an injection
-// in the user's own file, blocked when the profile's distribution owns it
+// Returns the prompt source entry for SOUL.md, flagging user-owned threats and blocking distribution-owned files.
 func soulSource(ctx context.Context, env *prompt.Env) (prompt.Source, bool) {
 	soul := soulPath(env)
 	if !fsx.Exists(soul) {
@@ -90,7 +88,7 @@ func soulSource(ctx context.Context, env *prompt.Env) (prompt.Source, bool) {
 	return source(soulFile, soul, text, status), true
 }
 
-// The row of a context file: its size in characters and estimated tokens, and its status
+// Builds a prompt.Source entry with rune and estimated token counts.
 func source(label, path, text string, status prompt.SourceStatus) prompt.Source {
 	return prompt.Source{Label: label, Path: path, Chars: utf8.RuneCountInString(text), Tokens: contexts.EstimateText(text), Status: status}
 }

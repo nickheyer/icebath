@@ -10,8 +10,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/runner"
 )
 
-// The record of the run of the origin among the runs of the profile, going on in an icebath of this computer or ended, and whether it goes
-// on. nil when the profile keeps none
+// Looks up an active or recent runner record for the given profile and origin, returning the record and whether it is still live.
 func (r *Relay) record(name, at string) (*runner.Record, bool) {
 	for _, record := range r.host.Live(name) {
 		if record.Source == Source && record.Origin == at {
@@ -26,9 +25,8 @@ func (r *Relay) record(name, at string) (*runner.Record, bool) {
 	return nil, false
 }
 
-// Settles a delivery whose icebath went away after it launched its run: by the record of that run, followed to its end while an icebath of
-// this computer still runs it and a stop asked of the delivery passed on to it. Put back to wait, or not known once its reply began, when
-// its profile keeps no record of it
+// Recovers a delivery orphaned by an exited process by monitoring its runner record on this host, renewing the claim, and forwarding cancellations.
+// If no record exists, completes the delivery as interrupted.
 func (f *follow) recover(ctx context.Context) {
 	r := f.relay
 	d := f.delivery
@@ -37,12 +35,12 @@ func (f *follow) recover(ctx context.Context) {
 	renew := time.NewTimer(renewEvery)
 	defer renew.Stop()
 	for {
-		// Both are taken before the look, so a run that ends during it wakes the next one
+		// Subscribe before checking records so state changes during inspection trigger the next iteration
 		shifted, ran := r.host.Shifted(), r.runEnded()
 		record, live := r.record(d.Target, at)
 		switch {
 		case record == nil:
-			// A run the profile keeps no record of went away with its icebath
+			// Run disappeared with its owning process
 			f.settle(ctx, runner.Reply{Stopped: true, Halt: runner.HaltCut})
 			return
 		case !live:
@@ -65,7 +63,7 @@ func (f *follow) recover(ctx context.Context) {
 		found, held, err := r.store.Renew(context.WithoutCancel(ctx), d.ID, r.process)
 		switch {
 		case err != nil:
-			log.Warn().Str("delivery", d.ID).Err(err).Msg("The claim on a bot message could not be renewed")
+			log.Warn().Str("delivery", d.ID).Err(err).Msg("Could not renew claim on bot message")
 			renew.Reset(renewRetry)
 		case !held:
 			return
@@ -81,7 +79,7 @@ func (f *follow) recover(ctx context.Context) {
 	}
 }
 
-// Settles the delivery by the reply its run's record keeps, or by none for a run no record is kept of
+// Settles a recovered delivery using its runner reply.
 func (f *follow) settle(ctx context.Context, reply runner.Reply) {
 	if found, err := f.relay.store.Delivery(context.WithoutCancel(ctx), f.delivery.ID); err == nil && found.Stop != "" {
 		f.mu.Lock()
@@ -97,9 +95,9 @@ func (f *follow) settle(ctx context.Context, reply runner.Reply) {
 	f.end(ctx, ruled.end)
 }
 
-// Lets go of the claim on the delivery where it stands, for the next icebath that looks
+// Releases the claim on the delivery without altering its status so another process can take over.
 func (f *follow) free(ctx context.Context) {
 	if err := f.relay.store.Free(context.WithoutCancel(ctx), f.delivery.ID, f.relay.process); err != nil {
-		log.Debug().Str("delivery", f.delivery.ID).Err(err).Msg("The claim on a bot message was not released")
+		log.Debug().Str("delivery", f.delivery.ID).Err(err).Msg("Could not release claim on bot message")
 	}
 }

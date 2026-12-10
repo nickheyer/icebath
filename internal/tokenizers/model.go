@@ -13,27 +13,26 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tokenizers/chat"
 )
 
-// A loaded tokenizer with what frames a request for its model
+// Model pairs a loaded tokenizer with chat-framing configuration and a token-count cache.
 type Model struct {
 	name     string
 	tok      tokenize.Tokenizer
 	chat     Chat
 	template *chat.Template
-	// Special tokens a chat template reads by name, such as bos_token
+	// Special tokens exposed to chat templates by name (for example, bos_token).
 	tokens map[string]string
-	// OpenAI's cookbook constants for tool definitions: a function's start, its properties' start, each property, an enum's start, each
-	// enum item, the definitions' end
+	// OpenAI cookbook token overhead constants for tool definitions (funcInit, propInit, propKey, enumInit, enumItem, funcEnd).
 	tools [6]int
 	memo  *memo
 }
 
-// What the model counts with
+// Name returns the tokenizer's identifier.
 func (m *Model) Name() string { return m.name }
 
-// The tokenizer itself
+// Tokenizer returns the underlying tokenizer instance.
 func (m *Model) Tokenizer() tokenize.Tokenizer { return m.tok }
 
-// Counts of texts kept by their digest, at most a bound of them, the oldest half dropped past it
+// memo caches token counts keyed by SHA-256 digest, evicting the oldest half when memoSize is reached.
 type memo struct {
 	mu     sync.Mutex
 	counts map[[32]byte]int
@@ -69,7 +68,7 @@ func (m *memo) Put(key string, n int) {
 	m.order = append(m.order, sum)
 }
 
-// Tokens of a text, special tokens written in it read as themselves when specials is set
+// count returns the token count for text, treating special token literals as special tokens when specials is true.
 func (m *Model) count(text string, specials bool) int {
 	if text == "" {
 		return 0
@@ -99,19 +98,18 @@ func boolWord(b bool) string {
 	return "0"
 }
 
-// Tokens of a text as the model reads it inside a message: special tokens written in it read as text, nothing added around it
+// Text returns the raw token count for text without message framing or special token parsing.
 func (m *Model) Text(text string) int {
 	return m.count(text, false)
 }
 
-// Tokens of messages as the provider is sent them, the framing of the model's chat format with them, priced as Request prices them
+// Messages returns the framed token count for messages, applying image and replayed reasoning token counts.
 func (m *Model) Messages(messages []*sessionsv1.Message, image int, replayed []int) int {
 	return m.Request(Request{Messages: messages}, image, replayed)
 }
 
-// Tokens of a request: the system prompt, the messages and the tool definitions as the model's chat format frames them, each picture at the
-// image price and the reasoning the messages replay as replayed gives it, aligned with them. nil counts the reasoning of the newest reply as
-// the chat format frames it
+// Request returns the total token count for r, including chat framing, per-image costs, and replayed reasoning tokens.
+// When replayed is nil, only the latest assistant message's reasoning is counted by the chat formatter.
 func (m *Model) Request(r Request, image int, replayed []int) int {
 	if len(replayed) != len(r.Messages) {
 		replayed = nil
@@ -120,7 +118,7 @@ func (m *Model) Request(r Request, image int, replayed []int) int {
 	return m.framed(r) + contexts.Pictures(r.Messages)*max(image, 0) + summed(replayed)
 }
 
-// Sum of the numbers, none below zero counted
+// summed returns the sum of non-negative integers in numbers.
 func summed(numbers []int) int {
 	total := 0
 	for _, n := range numbers {
@@ -129,7 +127,7 @@ func summed(numbers []int) int {
 	return total
 }
 
-// Tokens of a request as the model's chat format frames it, its pictures left out
+// framed returns the token count for r using the model's configured chat format, excluding image costs.
 func (m *Model) framed(r Request) int {
 	switch {
 	case m.chat == Template && m.template != nil:
@@ -143,7 +141,7 @@ func (m *Model) framed(r Request) int {
 	return m.plain(r)
 }
 
-// The text of each part alone
+// plain counts tokens for each request component individually without chat framing overhead.
 func (m *Model) plain(r Request) int {
 	n := m.Text(r.System)
 	for _, msg := range r.Messages {
@@ -159,8 +157,7 @@ func (m *Model) plain(r Request) int {
 	return n
 }
 
-// The count OpenAI's cookbook gives for its chat models: three tokens a message besides its role and content, one more for a name, a
-// call's name and arguments counted as text, three priming the reply, and the cookbook's rule for tool definitions
+// openAI counts request tokens using the OpenAI cookbook formula for messages, reply priming, and tool schemas.
 func (m *Model) openAI(r Request) int {
 	n := 0
 	message := func(role, content, name string) {
@@ -220,9 +217,7 @@ func (m *Model) openAI(r Request) int {
 	return n + funcEnd
 }
 
-// The messages of a request as chat templates read them, the way transformers hands a conversation to apply_chat_template: the system
-// prompt first, an assistant's calls under tool_calls with their arguments as objects, a tool's result with the call it answers, the
-// newest assistant's reasoning as reasoning_content, pictures as image parts before the text
+// templateMessages converts r into the message list expected by apply_chat_template, including tool calls, images, and the latest reasoning.
 func templateMessages(r Request) []map[string]any {
 	var out []map[string]any
 	if r.System != "" {
@@ -275,7 +270,7 @@ func templateMessages(r Request) []map[string]any {
 	return out
 }
 
-// The longest start of a text within that many tokens, as the model counts it alone
+// Head returns the longest prefix of text fitting within the given token budget.
 func (m *Model) Head(text string, tokens int) string {
 	if tokens <= 0 {
 		return ""
@@ -291,7 +286,7 @@ func (m *Model) Head(text string, tokens int) string {
 	return text[:end]
 }
 
-// The longest end of a text within that many tokens, as the model counts it alone
+// Tail returns the longest suffix of text fitting within the given token budget.
 func (m *Model) Tail(text string, tokens int) string {
 	if tokens <= 0 {
 		return ""

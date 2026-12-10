@@ -9,7 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// listing is an OpenRouter models reply written for the tests, with models no provider has.
+// listing is a synthetic OpenRouter model listing response for tests.
 const listing = `{"data": [
   {"id": "vendor/model-a", "canonical_slug": "vendor/model-a-20990101", "hugging_face_id": "vendor/model-a-weights", "name": "Vendor: Model A",
    "created": 4070908800, "description": "A model.", "context_length": 200000,
@@ -39,7 +39,7 @@ func rows(t *testing.T) []provider.Facts {
 func TestRead(t *testing.T) {
 	listed := rows(t)
 	if len(listed) != 3 {
-		t.Fatalf("the listing gave %d rows", len(listed))
+		t.Fatalf("listing returned %d rows, want 3", len(listed))
 	}
 	a := listed[0]
 	if a.Title != "Vendor: Model A" || a.Canonical != "vendor/model-a-20990101" || a.Repo != "vendor/model-a-weights" {
@@ -59,11 +59,11 @@ func TestRead(t *testing.T) {
 	}
 	for _, key := range []string{ExtraDescription, ExtraTokenizer, ExtraModerated, ExtraDefaults, ExtraParameters, ExtraPricing} {
 		if _, ok := a.Extra[key]; !ok {
-			t.Fatalf("model-a lacks %s in Extra: %v", key, a.Extra)
+			t.Fatalf("model-a missing %s in Extra: %v", key, a.Extra)
 		}
 	}
 	if _, ok := a.Extra[ExtraInstructType]; ok {
-		t.Fatal("a null instruct type was kept")
+		t.Fatal("null instruct_type should not be stored in Extra")
 	}
 	b := listed[1]
 	if !models.Free(b.Price) || !b.Deprecated || b.Tools != provider.No {

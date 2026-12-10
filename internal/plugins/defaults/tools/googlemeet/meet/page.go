@@ -12,10 +12,10 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/browser"
 )
 
-// Longest one command to the browser takes
+// Timeout for single DevTools protocol commands.
 const callLimit = 30 * time.Second
 
-// The page of the call in the bot's browser, driven over DevTools as alpha's small Playwright drove it
+// Call page in the bot's browser driven over DevTools.
 type page struct {
 	dt      *browser.DevTools
 	target  string
@@ -24,13 +24,12 @@ type page struct {
 	unsub   func()
 }
 
-// One command on the page's session
+// Sends a DevTools command to this page's session.
 func (p *page) call(method string, params any) (json.RawMessage, error) {
 	return p.dt.Within(method, params, p.session, callLimit)
 }
 
-// Opens a page in the browser's own profile, so a signed in one keeps its sign-in, with the microphone and camera granted to Meet, the
-// viewport and agent of alpha's bot, and the scripts that must run before Meet's own put in
+// Opens a blank page with Meet permissions, viewport, user agent, and pre-load scripts.
 func open(dt *browser.DevTools, before []string) (*page, error) {
 	if _, err := dt.Within("Browser.grantPermissions", map[string]any{"origin": "https://meet.google.com",
 		"permissions": []string{"audioCapture", "videoCapture"}}, "", callLimit); err != nil {
@@ -54,7 +53,7 @@ func open(dt *browser.DevTools, before []string) (*page, error) {
 		SessionID string `json:"sessionId"`
 	}
 	if err := json.Unmarshal(raw, &attached); err != nil || attached.SessionID == "" {
-		return nil, errors.New("The browser did not attach to the page it opened.")
+		return nil, errors.New("Browser failed to attach to the new page.")
 	}
 	p := &page{dt: dt, target: made.TargetID, session: attached.SessionID}
 	p.unsub = dt.On(p.watch)
@@ -82,7 +81,7 @@ func open(dt *browser.DevTools, before []string) (*page, error) {
 	return p, nil
 }
 
-// Follows the loss of the page
+// Marks the page closed when DevTools reports target detachment or crash.
 func (p *page) watch(ev browser.Event) {
 	switch ev.Method {
 	case "Target.detachedFromTarget":
@@ -107,12 +106,12 @@ func (p *page) watch(ev browser.Event) {
 	}
 }
 
-// Whether the page or the connection to the browser is gone
+// Reports whether the page or its DevTools connection has closed.
 func (p *page) gone() bool {
 	return p.closed.Load() || !p.dt.Alive()
 }
 
-// Closes the page
+// Unsubscribes event handlers and closes the browser target.
 func (p *page) close() {
 	if p.unsub != nil {
 		p.unsub()
@@ -123,7 +122,7 @@ func (p *page) close() {
 	p.closed.Store(true)
 }
 
-// Goes to the address and waits for its document to load, within the time given
+// Navigates to address and waits for DOMContentLoaded within timeout.
 func (p *page) navigate(address string, timeout time.Duration) error {
 	loaded := make(chan struct{}, 1)
 	stop := p.dt.On(func(ev browser.Event) {
@@ -147,7 +146,7 @@ func (p *page) navigate(address string, timeout time.Duration) error {
 		return err
 	}
 	if nav.ErrorText != "" {
-		return fmt.Errorf("The page did not open: %s.", nav.ErrorText)
+		return fmt.Errorf("Navigation failed: %s.", nav.ErrorText)
 	}
 	if nav.LoaderID == "" {
 		return nil
@@ -156,13 +155,13 @@ func (p *page) navigate(address string, timeout time.Duration) error {
 	case <-loaded:
 		return nil
 	case <-p.dt.Done():
-		return errors.New("The browser closed while the page opened.")
+		return errors.New("Browser closed while loading the page.")
 	case <-time.After(timeout):
-		return fmt.Errorf("The page did not load within %s.", timeout)
+		return fmt.Errorf("Page failed to load within %s.", timeout)
 	}
 }
 
-// Runs a script in the page and gives back its value, a promise waited for
+// Evaluates a JavaScript expression in the page, awaiting any returned promise.
 func (p *page) evaluate(script string) (any, error) {
 	raw, err := p.call("Runtime.evaluate", map[string]any{"expression": script, "returnByValue": true, "awaitPromise": true, "userGesture": true})
 	if err != nil {
@@ -198,14 +197,14 @@ func (p *page) evaluate(script string) (any, error) {
 	return value, nil
 }
 
-// Whether a script answered true, false for any failure of it
+// Evaluates a boolean script, returning false on error.
 func (p *page) probe(script string) bool {
 	value, err := p.evaluate(script)
 	on, _ := value.(bool)
 	return err == nil && on
 }
 
-// Text a script answered, empty for any failure of it
+// Evaluates a string script, returning empty string on error.
 func (p *page) word(script string) string {
 	value, err := p.evaluate(script)
 	text, _ := value.(string)
@@ -215,7 +214,7 @@ func (p *page) word(script string) string {
 	return text
 }
 
-// An element of the page as a locator names it: by CSS, or by its role and accessible name
+// Identifies a DOM element by CSS selector or ARIA role and accessible name.
 type locator struct {
 	p    *page
 	spec map[string]any
@@ -229,20 +228,20 @@ func (p *page) role(role, name string) locator {
 	return locator{p: p, spec: map[string]any{"kind": "role", "role": role, "name": name, "exact": false}}
 }
 
-// Runs one step of the resolver on the locator's first element
+// Executes an operation on the first matching element.
 func (l locator) run(op string) (any, error) {
 	spec, _ := json.Marshal(l.spec)
 	return l.p.evaluate("(" + locatorJS + ")(" + string(spec) + ", " + strconv.Quote(op) + ")")
 }
 
-// Whether the first element the locator names is there and shows
+// Reports whether the first matching element exists and is visible.
 func (l locator) visible() bool {
 	value, err := l.run("visible")
 	shown, _ := value.(bool)
 	return err == nil && shown
 }
 
-// Retries the step until the element can take it or the time runs out, then acts on it
+// Polls the locator operation until ready or timed out, then executes act.
 func (l locator) until(op string, timeout time.Duration, act func(result map[string]any) error) error {
 	deadline := time.Now().Add(timeout)
 	reason := "no element"
@@ -259,16 +258,16 @@ func (l locator) until(op string, timeout time.Duration, act func(result map[str
 			reason = said
 		}
 		if l.p.gone() {
-			return errors.New("The call page closed.")
+			return errors.New("Call page closed.")
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("Nothing could be clicked there within %s (%s).", timeout, reason)
+			return fmt.Errorf("Element action timed out after %s (%s).", timeout, reason)
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
 }
 
-// Clicks the middle of the first element the locator names with the mouse, once it can be clicked
+// Clicks the center of the first matching element once clickable.
 func (l locator) click(timeout time.Duration) error {
 	return l.until("point", timeout, func(result map[string]any) error {
 		x, _ := result["x"].(float64)
@@ -286,7 +285,7 @@ func (l locator) click(timeout time.Duration) error {
 	})
 }
 
-// Puts text into the first element the locator names in place of what it holds, as a user types it
+// Replaces the content of the first matching input element with value.
 func (l locator) fill(value string, timeout time.Duration) error {
 	return l.until("fill", timeout, func(map[string]any) error {
 		if value != "" {
@@ -303,7 +302,7 @@ func (l locator) fill(value string, timeout time.Duration) error {
 	})
 }
 
-// Presses Enter in the page, as a user sends what they typed
+// Dispatches an Enter key press to the page.
 func (p *page) enter() error {
 	for _, kind := range []string{"keyDown", "keyUp"} {
 		event := map[string]any{"type": kind, "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13, "nativeVirtualKeyCode": 13}
@@ -317,8 +316,7 @@ func (p *page) enter() error {
 	return nil
 }
 
-// Whether the browser holds a Google sign-in: a session cookie of google.com. An error when its cookies could not be read, which says
-// nothing of a sign-in
+// Reports whether Google session cookies are present in the browser.
 func signedIn(ctx context.Context, dt *browser.DevTools) (bool, error) {
 	raw, err := dt.Call(ctx, "Storage.getCookies", map[string]any{}, "")
 	if err != nil {

@@ -16,15 +16,15 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
-// Enter as a program on a pseudo terminal reads it
+// ptyEnter is the carriage return sequence expected by PTY programs.
 const ptyEnter = "\r"
 
-// Pauses after each termination signal and after closing the master
+// ptyPause is the delay after sending termination signals or closing the PTY master.
 const ptyPause = 100 * time.Millisecond
 
 var errNotTerminated = errors.New("The process could not be stopped.")
 
-// Program on a pseudo terminal, for background jobs driven through their prompts
+// ptyProc manages a background process attached to a pseudo-terminal.
 type ptyProc struct {
 	cmd    *exec.Cmd
 	master *os.File
@@ -35,7 +35,7 @@ type ptyProc struct {
 	eof    byte
 }
 
-// Starts argv on a fresh pseudo terminal of rows by cols as the leader of a session of its own
+// startPty launches argv in a new session attached to a PTY with the given dimensions.
 func startPty(argv []string, dir string, env []string, rows, cols int) (*ptyProc, error) {
 	master, slave, err := term.OpenPty()
 	if err != nil {
@@ -74,7 +74,7 @@ func startPty(argv []string, dir string, env []string, rows, cols int) (*ptyProc
 
 func (p *ptyProc) Pid() int { return p.cmd.Process.Pid }
 
-// Output from the master, io.EOF once nothing holds the terminal
+// Read reads output from the PTY master, returning io.EOF when the PTY closes.
 func (p *ptyProc) Read(buf []byte) (int, error) {
 	n, err := p.master.Read(buf)
 	if err != nil && (errors.Is(err, syscall.EIO) || errors.Is(err, os.ErrClosed)) {
@@ -99,7 +99,7 @@ func (p *ptyProc) Alive() bool {
 
 func (p *ptyProc) Wait() { <-p.done }
 
-// Exit code of a program that exited, nil while it runs or after a signal killed it
+// ExitStatus returns the exit code if the process exited normally, or nil if still running or killed by a signal.
 func (p *ptyProc) ExitStatus() *int {
 	if p.Alive() {
 		return nil
@@ -107,7 +107,7 @@ func (p *ptyProc) ExitStatus() *int {
 	return p.code
 }
 
-// Signals the program's whole session, the program alone when that fails
+// signal sends sig to the process group, falling back to the process PID.
 func (p *ptyProc) signal(sig syscall.Signal) {
 	if !p.Alive() {
 		return
@@ -117,7 +117,7 @@ func (p *ptyProc) signal(sig syscall.Signal) {
 	}
 }
 
-// HUP, CONT and INT, then TERM, then KILL when forced. true once the program is gone
+// Terminate sends HUP/CONT/INT, then TERM, and optionally KILL, returning true once the process exits.
 func (p *ptyProc) Terminate(force bool) bool {
 	for _, step := range [][]syscall.Signal{{syscall.SIGHUP, syscall.SIGCONT, syscall.SIGINT}, {syscall.SIGTERM}} {
 		if !p.Alive() {
@@ -139,12 +139,12 @@ func (p *ptyProc) Terminate(force bool) bool {
 	return false
 }
 
-// Writes the terminal's end of file character so a reading program sees end of input
+// SendEOF writes the PTY's EOF byte to signal end of input.
 func (p *ptyProc) SendEOF() error {
 	return p.Write([]byte{p.eof})
 }
 
-// Closes the master and terminates a program still running, erroring when it survives
+// Close closes the PTY master and terminates the process if still running.
 func (p *ptyProc) Close() error {
 	p.mu.Lock()
 	defer p.mu.Unlock()

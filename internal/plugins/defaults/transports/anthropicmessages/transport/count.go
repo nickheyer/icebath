@@ -12,16 +12,13 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// countFields lists the Messages request fields that the count_tokens endpoint reads. The other fields shape a reply, and a count does not
-// produce a reply.
+// countFields lists the Messages request fields accepted by /v1/messages/count_tokens.
 var countFields = []string{"model", "messages", "system", "tools", "tool_choice", "thinking", "mcp_servers"}
 
-// countTimeout limits how long icebath waits for a count
+// countTimeout bounds token counting requests.
 const countTimeout = 20 * time.Second
 
-// Count returns the input token count that Anthropic reports for the request body at the count_tokens endpoint, where the kind says its
-// Messages API counts. It returns provider.ErrNoCount for every other endpoint that speaks the API, Bedrock and Vertex among them, and
-// when the endpoint answers 404.
+// Count queries Anthropic's count_tokens endpoint for input token counts, returning provider.ErrNoCount when unsupported or 404.
 func (c *client) Count(ctx context.Context, request *provider.Request) (int, error) {
 	spec, hosted := c.kinds(cmp.Or(request.Config, c.r.config))
 	if platform(c.route, spec, hosted) != direct || !spec.MessagesCounts && !hosted.MessagesCounts {
@@ -64,13 +61,12 @@ func (c *client) Count(ctx context.Context, request *provider.Request) (int, err
 		InputTokens *int `json:"input_tokens"`
 	}
 	if err := json.Unmarshal(data, &answer); err != nil || answer.InputTokens == nil {
-		return 0, errors.New("Anthropic's count of the request did not say a number of tokens.")
+		return 0, errors.New("Anthropic count_tokens response is missing input_tokens.")
 	}
 	return *answer.InputTokens, nil
 }
 
-// counted returns the fields of a prepared request body that the count_tokens endpoint reads, so a count sends the tools, the tool choice
-// and the messages exactly as the request does: a none choice with its tools, or no tools and the tool history as text
+// counted extracts the subset of prepared request fields accepted by count_tokens.
 func counted(body map[string]any) map[string]any {
 	out := map[string]any{}
 	for _, field := range countFields {

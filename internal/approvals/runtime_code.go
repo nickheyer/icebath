@@ -19,20 +19,16 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Code a command runs that the shell never sees as a command line: what an interpreter is handed, what git, tar, rsync, ssh, a container,
-// make, a package manager's scripts, cron, at, a trap, a completion or a key binding runs, and what a file of the line written before holds.
-// Shell code among it is read as a command line; code in another language is read for the names of the program and for the shell commands
-// its strings hold
+// Inspect embedded code and secondary execution paths: inline interpreter snippets, git config hooks, archive extractions, SSH commands, container mounts, Makefiles, package scripts, go:generate directives, justfiles, cron/at jobs, key bindings, and deferred startup files.
 
-// A language the floor can't read, as a program of it takes its code: options whose value is code, options whose value is a file of code,
-// and the operand that is code or a file of it when no option gave any, its place counted from 1, 0 for none
+// interpreterSpec describes how a non-shell interpreter accepts inline code flags, script file flags, and 1-based positional operands.
 type language struct {
 	code, files []string
 	operand     int
 	file        bool
 }
 
-// Interpreters of another language than the shell's
+// Supported non-shell language interpreters.
 var interpreters = map[string]language{
 	"perl":   {code: []string{"-e", "-E"}, operand: 1, file: true},
 	"ruby":   {code: []string{"-e"}, operand: 1, file: true},
@@ -61,7 +57,7 @@ var interpreters = map[string]language{
 	"kotlinc": {code: []string{"-e"}}, "python": {code: []string{"-c"}, operand: 1, file: true},
 }
 
-// The act of a command that runs code it is handed some other way than as a command line of a shell
+// embeddedCodeAction checks non-shell interpreter invocations, git/tar/ssh/docker/make/package-runner/just/cron/at/bind commands, and returns any runtime action.
 func (rd *reading) interpreted(w *walk, name string, args []string, here string, piped *printed, depth int) (string, []string, *printed) {
 	spelled := make([]string, len(args))
 	for i, arg := range args {
@@ -121,8 +117,7 @@ func (rd *reading) interpreted(w *walk, name string, args []string, here string,
 	return "", nil, nil
 }
 
-// Reads code in another language the floor can't run: one that names the program leaves the reading unread as naming it, and each string
-// it holds is read as a shell command line, as system, popen, a backquote or an exec of a shell runs it
+// scanForeignCode inspects non-shell code for runtime identifier references (marking unread) and scans quoted strings as shell commands.
 func (rd *reading) foreign(w *walk, args []string, lang language, here string, piped *printed, depth int) {
 	var codes []string
 	given := false
@@ -149,7 +144,7 @@ func (rd *reading) foreign(w *walk, args []string, lang language, here string, p
 		case short(lang.files):
 			codes, given = append(codes, rd.files(w, arg[2:])...), true
 		case strings.HasPrefix(arg, "+") && len(arg) > 1 && len(lang.files) > 0:
-			// vim's +command
+			// Check vim +command flags.
 			codes = append(codes, arg[1:])
 		case strings.HasPrefix(arg, "-"):
 		default:
@@ -164,7 +159,7 @@ func (rd *reading) foreign(w *walk, args []string, lang language, here string, p
 			codes = append(codes, operand)
 		}
 		if lang.operand == 2 && operands[0] == "run" {
-			// deno run names a file of code after its subcommand
+			// deno run takes the script file operand after "run".
 			codes = append(codes, rd.files(w, operand)...)
 		}
 	}
@@ -191,10 +186,10 @@ func (rd *reading) foreign(w *walk, args []string, lang language, here string, p
 	}
 }
 
-// The string literals of code in another language: what single, double or back quotes hold
+// Matches single-quoted, double-quoted, and backtick-quoted string literals.
 var literal = regexp.MustCompile("'((?:[^'\\\\\\n]|\\\\.)*)'|\"((?:[^\"\\\\\\n]|\\\\.)*)\"|`([^`]*)`")
 
-// The texts the string literals of the code hold, a backslash escape taken as the character after it
+// stringLiterals extracts unescaped contents of quoted literals from foreign code.
 func literals(code string) []string {
 	var out []string
 	for _, m := range literal.FindAllStringSubmatch(code, -1) {
@@ -207,7 +202,7 @@ func literals(code string) []string {
 	return out
 }
 
-// The act of the code the values of the options hold, an option written --name=value or -Xvalue too
+// flagCodeAction evaluates code passed via matching flags (including --flag=value and -Xvalue forms).
 func (rd *reading) optionCode(w *walk, args []string, depth int, options ...string) string {
 	for i := 0; i < len(args); i++ {
 		option, value, inline := strings.Cut(args[i], "=")
@@ -228,15 +223,14 @@ func (rd *reading) optionCode(w *walk, args []string, depth int, options ...stri
 	return ""
 }
 
-// git settings whose value is a command git runs, a value starting with ! for an alias or a credential helper
+// Git config keys with values executing shell commands (plus '!' aliases and credential helpers).
 var gitCommands = regexp.MustCompile(`^(core\.(sshcommand|editor|pager|fsmonitor|askpass|gitproxy|hookspath)|sequence\.editor|diff\.external|` +
 	`diff\..+\.(command|textconv)|difftool\..+\.cmd|mergetool\..+\.cmd|merge\..+\.driver|filter\..+\.(clean|smudge|process)|` +
 	`credential(\..+)?\.helper|alias\..+|gpg(\..+)?\.program|pager\..+|uploadpack\.packobjectshook|remote\..+\.(uploadpack|receivepack|vcs)|` +
 	`interactive\.difffilter|sendemail\.(smtpserver|tocmd|cccmd)|web\.browser|browser\..+\.(cmd|path)|man\..+\.(cmd|path)|` +
 	`gc\.(auto|)?detach|ssh\.variant)$`)
 
-// The act of git: the commands its -c settings and git config set run, and git clean -f deleting the untracked files of folders holding the
-// program
+// gitAction evaluates commands configured via `git -c` / `git config` and checks `git clean -f` targets against protected directories.
 func (rd *reading) git(w *walk, args []string, depth int) string {
 	var dirs []string
 	sub, rest := "", []string(nil)
@@ -315,7 +309,7 @@ func (rd *reading) git(w *walk, args []string, depth int) string {
 	return ""
 }
 
-// The act of a git setting given as key=value whose value is a command git runs
+// gitConfigAction inspects a git `key=value` setting with a key that runs an external command.
 func (rd *reading) gitSetting(w *walk, setting string, depth int) string {
 	key, value, ok := strings.Cut(setting, "=")
 	if !ok || !gitCommands.MatchString(strings.ToLower(key)) {
@@ -324,14 +318,13 @@ func (rd *reading) gitSetting(w *walk, setting string, depth int) string {
 	return rd.code(w, strings.TrimPrefix(value, "!"), depth)
 }
 
-// Most members of an archive the floor reads the names of, and most bytes it reads through to reach them
+// Maximum archive entries and decompressed bytes inspected when checking extractions.
 const (
 	maxMembers      = 1 << 16
 	maxArchiveBytes = 256 << 20
 )
 
-// The act of tar: the commands its options run, and an extraction that writes a member onto the program or into a folder holding it from
-// an archive it can't read whole
+// tarAction evaluates tar checkpoint/compression command flags and extraction destinations against protected runtime paths.
 func (rd *reading) tar(w *walk, args []string, depth int) string {
 	if found := rd.optionCode(w, args, depth, "--to-command", "-I", "--use-compress-program", "-F", "--info-script", "--new-volume-script",
 		"--rsh-command"); found != "" {
@@ -361,7 +354,7 @@ func (rd *reading) tar(w *walk, args []string, depth int) string {
 		case strings.HasPrefix(arg, "--directory="):
 			dir = strings.TrimPrefix(arg, "--directory=")
 		case i == 0 && !strings.HasPrefix(arg, "-") || len(arg) > 1 && arg[0] == '-' && arg[1] != '-':
-			// A bundle such as xzf or -xzf, whose f takes the next word
+			// Bundled flags like xzf or -xzf take the archive path as the next argument.
 			bundle := strings.TrimPrefix(arg, "-")
 			extract = extract || strings.ContainsRune(bundle, 'x')
 			if at := strings.IndexByte(bundle, 'f'); at >= 0 {
@@ -380,8 +373,7 @@ func (rd *reading) tar(w *walk, args []string, depth int) string {
 	return rd.unpacked(w, archive, dir, tarMembers)
 }
 
-// The act of an extraction of an archive into a folder, the folder the shell is in when none is named: a member that lands on the program,
-// and an archive the floor can't read whole extracted into a folder holding it
+// archiveExtractAction checks archive member destinations against protected runtime paths and marks unread if an incomplete archive targets an ancestor directory.
 func (rd *reading) unpacked(w *walk, archive, dir string, members func(path string) ([]string, bool)) string {
 	for _, base := range w.bases() {
 		into := base
@@ -398,15 +390,14 @@ func (rd *reading) unpacked(w *walk, archive, dir string, members func(path stri
 			}
 		}
 		if !whole && fsx.Within(program, canonical(into)) {
-			// An archive the floor can't read whole may hold a member that lands on the program
+			// Incomplete archive listings could contain an entry landing on the protected binary.
 			rd.unread, rd.naming = true, true
 		}
 	}
 	return ""
 }
 
-// Names of the members of a tar archive, compressed or not, at most maxMembers of them through at most maxArchiveBytes, and whether that is
-// all of them
+// tarMembers reads up to maxMembers entry names from a compressed or uncompressed tar stream within maxArchiveBytes.
 func tarMembers(path string) ([]string, bool) {
 	f, info, err := openRegular(path)
 	if err != nil {
@@ -430,7 +421,7 @@ func tarMembers(path string) ([]string, bool) {
 	return names, false
 }
 
-// Names of the members of a zip archive, at most maxMembers of them, and whether that is all of them
+// zipMembers reads up to maxMembers entry names from a zip archive.
 func zipMembers(path string) ([]string, bool) {
 	f, info, err := openRegular(path)
 	if err != nil {
@@ -451,7 +442,7 @@ func zipMembers(path string) ([]string, bool) {
 	return names, true
 }
 
-// The act of an extraction by unzip, which the floor reads the members of, or by an archiver whose format it doesn't read, into a folder
+// unzipAction evaluates unzip or uninspected archive extractions into a destination directory.
 func (rd *reading) extracted(w *walk, name string, args []string) string {
 	archive, dir := "", ""
 	extract := name == "unzip" || name == "unrar"
@@ -503,7 +494,7 @@ func (rd *reading) extracted(w *walk, name string, args []string) string {
 	return rd.unpacked(w, archive, dir, members)
 }
 
-// Names of this machine a host may go by
+// isLocalHost reports whether host refers to the local machine.
 func local(host string) bool {
 	host = strings.Trim(host[strings.LastIndexByte(host, '@')+1:], "[]")
 	if host == "localhost" || strings.HasSuffix(host, ".localhost") || host == "0.0.0.0" || host == "::" {
@@ -516,12 +507,11 @@ func local(host string) bool {
 	return err == nil && strings.EqualFold(host, name)
 }
 
-// ssh options that take the next word as their value
+// SSH flags that consume the next argument.
 var sshValues = strs.Set("-b", "-c", "-D", "-E", "-e", "-F", "-I", "-i", "-J", "-L", "-l", "-m", "-O", "-o", "-p", "-Q", "-R", "-S", "-W", "-w",
 	"-B", "-P")
 
-// The act of ssh, scp and sftp: the commands -o ProxyCommand, LocalCommand, KnownHostsCommand and Match exec run on this machine, the
-// program scp and sftp's -S runs, the same in a config -F names, and the command ssh runs on a host that is this machine
+// sshAction inspects local ssh/scp/sftp hooks (-o ProxyCommand/LocalCommand/KnownHostsCommand/Match exec, -S, -F configs) and remote commands targeting localhost.
 func (rd *reading) ssh(w *walk, name string, args []string, depth int) string {
 	setting := func(text string) string {
 		key, value, ok := strings.Cut(text, "=")
@@ -585,7 +575,7 @@ func (rd *reading) ssh(w *walk, name string, args []string, depth int) string {
 	return ""
 }
 
-// docker run options that take the next word as their value
+// docker run flags that consume the next argument.
 var containerValues = strs.Set("-a", "--attach", "--add-host", "--blkio-weight", "--cap-add", "--cap-drop", "--cgroup-parent", "--cidfile",
 	"--cpu-shares", "-c", "--cpus", "--cpuset-cpus", "--device", "--dns", "-e", "--env", "--env-file", "--entrypoint", "--expose", "--gpus",
 	"--group-add", "-h", "--hostname", "--health-cmd", "--ip", "--ipc", "-l", "--label", "--label-file", "--log-driver", "--log-opt", "-m",
@@ -593,8 +583,7 @@ var containerValues = strs.Set("-a", "--attach", "--add-host", "--blkio-weight",
 	"--security-opt", "--shm-size", "--stop-signal", "--tmpfs", "-u", "--user", "--userns", "--uts", "-v", "--volume", "--volumes-from",
 	"-w", "--workdir", "--ulimit", "--init-path", "--cgroupns", "--annotation", "--secret", "--arch", "--os")
 
-// The act of a container started with folders of this machine mounted into it: its command, and its entrypoint, read with each path
-// inside a mount standing for the folder of this machine it is
+// containerAction evaluates `docker run` / `podman run` / `nerdctl run` entrypoints and commands with bind-mounted host paths mapped back to host coordinates.
 func (rd *reading) container(w *walk, args []string, depth int) string {
 	sub := 0
 	for sub < len(args) && strings.HasPrefix(args[sub], "-") {
@@ -666,18 +655,16 @@ func (rd *reading) container(w *walk, args []string, depth int) string {
 	return rd.code(w, command, depth)
 }
 
-// A rule of a makefile: the targets it makes, what they need first, and its recipe
+// makeRule stores targets, prerequisites, and recipe commands for one Makefile rule.
 type makeRule struct {
 	targets, needs []string
 	recipe         []string
 }
 
-// A rule line of a makefile, targets: prerequisites, not an assignment
+// Matches a Makefile `targets: prerequisites` rule header.
 var ruleLine = regexp.MustCompile(`^([^\t#=:][^=:]*?)\s*::?\s*([^=].*)?$`)
 
-// The act of make: the recipes of the targets it makes and of every target they need, from the makefile it reads, -f's, the one in -C's
-// folder, or GNUmakefile, makefile or Makefile where it runs, stdin's for -f -. With no target named, the first rule's. A target no rule
-// names explicitly reads the recipes of the pattern rules, any of which may make it
+// makeAction evaluates recipes for requested targets and prerequisites in Makefile/-f/-C targets (including pattern rules when targets are unmatched).
 func (rd *reading) makefile(w *walk, args []string, here string, piped *printed, depth int) string {
 	var files, goals []string
 	dir := ""
@@ -770,7 +757,7 @@ func (rd *reading) makefile(w *walk, args []string, here string, piped *printed,
 			patterns = patterns || !explicit
 		}
 		if patterns {
-			// A target no rule names as it is may be made by a pattern rule or a rule whose targets a variable names
+			// Unmatched explicit targets may be generated by pattern or variable-expanded rules.
 			for _, r := range rules {
 				if slices.ContainsFunc(r.targets, func(t string) bool { return strings.ContainsAny(t, "%$") }) {
 					recipes = append(recipes, r.recipe...)
@@ -784,7 +771,7 @@ func (rd *reading) makefile(w *walk, args []string, here string, piped *printed,
 	return ""
 }
 
-// npm and its kin's subcommands that run the project's own scripts, and the scripts they run
+// JS package manager subcommands and lifecycle script names.
 var scriptRuns = map[string][]string{
 	"install": {"preinstall", "install", "postinstall", "prepublish", "preprepare", "prepare", "postprepare"},
 	"i":       {"preinstall", "install", "postinstall", "prepublish", "preprepare", "prepare", "postprepare"},
@@ -797,8 +784,7 @@ var scriptRuns = map[string][]string{
 	"rebuild": {"preinstall", "install", "postinstall", "prepare"},
 }
 
-// The act of npm, pnpm, yarn and bun running the scripts of package.json where they run: run, run-script and the name of a script, and the
-// lifecycle scripts of install, test, start and their kin
+// packageScriptAction evaluates scripts in package.json triggered by npm, pnpm, yarn, or bun invocations.
 func (rd *reading) scripts(w *walk, name string, args []string, depth int) string {
 	var operands []string
 	for _, arg := range args {
@@ -818,7 +804,7 @@ func (rd *reading) scripts(w *walk, name string, args []string, depth int) strin
 	case scriptRuns[operands[0]] != nil:
 		wanted = scriptRuns[operands[0]]
 	case name == "yarn" || name == "pnpm" || name == "bun":
-		// yarn, pnpm and bun run a script named as their first word
+		// yarn, pnpm, and bun execute scripts given directly as the first positional argument.
 		wanted = []string{"pre" + operands[0], operands[0], "post" + operands[0]}
 	}
 	if len(wanted) == 0 {
@@ -840,7 +826,7 @@ func (rd *reading) scripts(w *walk, name string, args []string, depth int) strin
 	return ""
 }
 
-// The act of go generate: the //go:generate lines of the Go files of the package folders it is given, or of the folder it runs in
+// goGenerateAction inspects `//go:generate` directives in target Go package directories or the current working directory.
 func (rd *reading) generate(w *walk, args []string, depth int) string {
 	if len(args) == 0 || args[0] != "generate" {
 		return ""
@@ -872,8 +858,7 @@ func (rd *reading) generate(w *walk, args []string, depth int) string {
 	return ""
 }
 
-// The commands of the //go:generate lines of a Go file, read a line at a time through at most maxBig bytes, one line too long to read
-// whole counted as one
+// generateDirectives scans a Go file up to maxBig bytes for `//go:generate` commands, marking oversized lines unread.
 func directives(path string) []string {
 	f, _, err := openRegular(path)
 	if err != nil {
@@ -891,10 +876,10 @@ func directives(path string) []string {
 	return out
 }
 
-// A recipe header of a justfile: its name, parameters, and the recipes it depends on after the colon, not an assignment
+// Matches a justfile recipe header line.
 var recipeLine = regexp.MustCompile(`^@?([A-Za-z_][A-Za-z0-9_-]*)[^:=]*:([^=].*)?$`)
 
-// The act of just: the recipes it runs and the recipes they depend on, of the justfile it reads, the first recipe when none is named
+// justAction evaluates requested (or default/first) justfile recipes and their dependencies.
 func (rd *reading) justfile(w *walk, args []string, depth int) string {
 	files := []string{"justfile", "Justfile", ".justfile"}
 	var goals []string
@@ -935,7 +920,7 @@ func (rd *reading) justfile(w *walk, args []string, depth int) string {
 			}
 			wanted := slices.Clone(goals)
 			if len(wanted) == 0 && first != "" {
-				// With no recipe named, the first runs, or the one named default
+				// With no explicit recipe given, just runs the "default" recipe or the first defined recipe.
 				wanted = []string{first, "default"}
 			}
 			done := map[string]bool{}
@@ -958,7 +943,7 @@ func (rd *reading) justfile(w *walk, args []string, depth int) string {
 	return ""
 }
 
-// The act of crontab installing a table, from a file or from stdin: the command of each entry, after its five time fields or its @ time
+// crontabAction evaluates commands scheduled by `crontab` from a file or stdin.
 func (rd *reading) crontab(w *walk, args []string, here string, piped *printed, depth int) string {
 	var texts []string
 	file := ""
@@ -1001,7 +986,7 @@ func (rd *reading) crontab(w *walk, args []string, here string, piped *printed, 
 	return ""
 }
 
-// The act of at and batch: the commands they run later, from -f's file or from stdin
+// atAction evaluates commands queued via `at` or `batch` from -f or stdin.
 func (rd *reading) at(w *walk, args []string, here string, piped *printed, depth int) string {
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
@@ -1028,7 +1013,7 @@ func (rd *reading) at(w *walk, args []string, here string, piped *printed, depth
 	return ""
 }
 
-// The act of bash's bind: the command -x binds a key to and the text a macro types, Enter in it running what was typed
+// bindAction evaluates `bind -x` shell bindings and text macros containing Enter keys.
 func (rd *reading) bindings(w *walk, args []string, depth int) string {
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
@@ -1061,8 +1046,7 @@ func (rd *reading) bindings(w *walk, args []string, depth int) string {
 	return ""
 }
 
-// What a copy, move or link leaves the files it writes holding, for a later command of the line that runs one, and the act of the code it
-// puts in a file a shell, git or cron runs by itself: each source's text, under the destination's name or its own in a destination folder
+// trackCopyContents records written file payloads from cp/mv/ln and checks deferred execution when targets are auto-run files (shell rc, git hooks, cron).
 func (rd *reading) copied(w *walk, args []string, depth int) string {
 	var operands []string
 	target := ""
@@ -1110,7 +1094,7 @@ func (rd *reading) copied(w *walk, args []string, depth int) string {
 				texts = append(texts, text)
 			}
 			if big && later {
-				// A file too large to read whole put where a shell runs it, read a piece at a time for the program's names
+				// Large files written to auto-run locations are scanned in chunks for runtime identifiers.
 				rd.unread = true
 				rd.bigFiles = append(rd.bigFiles, full)
 			}
@@ -1132,9 +1116,7 @@ func (rd *reading) copied(w *walk, args []string, depth int) string {
 	return ""
 }
 
-// What a write of the content to a file that a shell, git or cron runs by itself later is refused with, empty when the code it holds does
-// nothing to icebath's own program: a startup file of a shell, a git hook, a crontab, or the file BASH_ENV or ENV names. The file tools
-// ask it before they write such a file
+// RuntimeWriteRefusal checks file writes targeting auto-executed files (shell startup scripts, git hooks, crontabs, BASH_ENV/ENV) and returns a refusal if content harms icebath.
 func ActsLater(cfg *config.Config, path, content string) string {
 	if program == "" || strings.TrimSpace(content) == "" {
 		return ""
@@ -1154,12 +1136,11 @@ func ActsLater(cfg *config.Config, path, content string) string {
 		return ""
 	}
 	description, _, _ := runtimeVerdict(target)
-	return "Write denied: '" + path + "' is a file a shell, git or cron runs by itself, and what this writes there is " + description +
+	return "Write denied: '" + path + "' is a file executed automatically by a shell, git, or cron, and this write " + description +
 		", which is always blocked."
 }
 
-// The text a readline macro or a zsh bindkey -s string types, its escapes put in: a newline for \n, \r and \C-m and \C-j, the escaped
-// character for any other backslash
+// expandMacroEscapes decodes readline/zsh key-binding macro escapes (\n, \r, \C-m, \C-j, and escaped characters).
 func readlineText(text string) string {
 	return regexp.MustCompile(`\\(C-[mjMJ]|[nr])`).ReplaceAllString(strings.NewReplacer(`\"`, `"`, `\'`, "'", `\\`, `\`).Replace(text), "\n")
 }

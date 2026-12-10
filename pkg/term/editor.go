@@ -10,8 +10,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Editor a person set in EDITOR or VISUAL, otherwise the first of the usual ones found on this machine, empty when there is none. It looks
-// through PATH, so the app calls it off the UI loop
+// Editor returns the configured editor from EDITOR or VISUAL, or the first fallback binary found on PATH.
+// Because it searches PATH, callers should invoke it outside the UI loop.
 func Editor() string {
 	for _, name := range []string{"EDITOR", "VISUAL"} {
 		if value := strings.TrimSpace(os.Getenv(name)); value != "" {
@@ -30,9 +30,8 @@ func Editor() string {
 	return ""
 }
 
-// Words of the editor a person set, its program first, so one set with flags, such as code -w, runs with them: as a shell splits them
-// outside Windows, so a quoted path with spaces stays one word, as git and other programs read EDITOR, and at spaces on Windows, where a
-// backslash separates folders
+// EditorWords splits editor into executable and arguments.
+// It uses POSIX shell splitting on Unix so quoted paths with spaces stay intact, and whitespace splitting on Windows.
 func EditorWords(editor string) []string {
 	words := strings.Fields(editor)
 	if runtime.GOOS != "windows" {
@@ -46,8 +45,7 @@ func EditorWords(editor string) []string {
 	return words
 }
 
-// Command that runs the editor on the file with the words it was set with. The editor is the user's own, run in their terminal, so it
-// starts with the environment of the terminal icebath was started in, which carries no profile's variables
+// EditorCommand builds an *exec.Cmd to open path with editor using the host terminal environment.
 func EditorCommand(ctx context.Context, editor, path string) *exec.Cmd {
 	words := EditorWords(editor)
 	cmd := exec.CommandContext(ctx, words[0], append(words[1:], path)...)

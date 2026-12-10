@@ -9,7 +9,7 @@ import (
 	"syscall"
 )
 
-// Marker for a working folder a snippet can't start in, none when it can: a missing one reads as bash not found, as starting there does
+// badFolder returns an inline-shell error marker if dir cannot be used as a working directory.
 func badFolder(dir string) string {
 	info, err := os.Stat(dir)
 	if err == nil && !info.IsDir() {

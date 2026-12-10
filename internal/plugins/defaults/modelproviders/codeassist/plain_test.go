@@ -17,7 +17,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// What a TLS server that speaks HTTP/2 saw of each call: its protocol, the ALPN it negotiated and its headers
+// seen records the protocol, ALPN, and headers observed by the TLS test server.
 type seen struct {
 	proto, alpn string
 	header      http.Header
@@ -153,7 +153,7 @@ func TestAPlainCallGoesAsItsProgramsOwnClientSendsIt(t *testing.T) {
 	if _, err := Refresh(context.Background(), env, signedIn, "refresh", 5*time.Second); err != nil {
 		t.Fatal(err)
 	}
-	// Go itself adds these, as the program's own client does
+	// Go's HTTP transport adds these headers automatically.
 	own := []string{"Accept-Encoding", "Content-Length"}
 	expect := map[string][]string{
 		"/v1internal:loadCodeAssist": {"Authorization", "Content-Type", "User-Agent"},
@@ -166,7 +166,7 @@ func TestAPlainCallGoesAsItsProgramsOwnClientSendsIt(t *testing.T) {
 			t.Fatalf("%s was never called", path)
 		}
 		if call.proto != "HTTP/1.1" || call.alpn != "" {
-			t.Errorf("%s went over %s offering %q", path, call.proto, call.alpn)
+			t.Errorf("%s used %s with ALPN %q; want HTTP/1.1 with empty ALPN", path, call.proto, call.alpn)
 		}
 		var names []string
 		for name := range call.header {
@@ -176,20 +176,20 @@ func TestAPlainCallGoesAsItsProgramsOwnClientSendsIt(t *testing.T) {
 		}
 		slices.Sort(names)
 		if strings.Join(names, ",") != strings.Join(want, ",") {
-			t.Errorf("%s carried %v, not %v", path, names, want)
+			t.Errorf("%s headers = %v; want %v", path, names, want)
 		}
 	}
 	if got := calls["/v1internal:loadCodeAssist"].header.Get("User-Agent"); got != agent["User-Agent"] {
-		t.Errorf("the setup went as %q", got)
+		t.Errorf("loadCodeAssist User-Agent = %q; want %q", got, agent["User-Agent"])
 	}
 	if got := calls["/token"].header.Get("User-Agent"); got != agent["User-Agent"] {
-		t.Errorf("a renewal went as %q", got)
+		t.Errorf("token refresh User-Agent = %q; want %q", got, agent["User-Agent"])
 	}
-	// A call that isn't plain asks for JSON, as icebath's other sign-ins do
+	// Non-plain requests default Accept to application/json.
 	if _, err := (API{Base: server.URL}).LoadCodeAssist(context.Background(), env, "token", ""); err != nil {
 		t.Fatal(err)
 	}
 	if got := calls["/v1internal:loadCodeAssist"].header.Get("Accept"); got != "application/json" {
-		t.Errorf("a call that isn't plain asked %q", got)
+		t.Errorf("non-plain Accept header = %q; want application/json", got)
 	}
 }

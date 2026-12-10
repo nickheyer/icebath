@@ -2,8 +2,7 @@ package redact
 
 import "testing"
 
-// A key names a secret only by a word of it: camel case humps and separators split words, a plural s is part of one, password words end a
-// word wherever they start, and the tool names that glue the keyword on count whole
+// secretKey splits words on camelCase and separators, allows plural 's', matches suffix password words, and includes glued env names.
 func TestSecretKeyReadsWords(t *testing.T) {
 	for key, want := range map[string]bool{
 		"API_KEY": true, "DB_PW": true, "clientSecret": true, "APIToken": true, "secretKey": true, "AUTH_TOKENS": true,
@@ -15,13 +14,13 @@ func TestSecretKeyReadsWords(t *testing.T) {
 			t.Errorf("secretKey(%q) = %v, not %v", key, got, want)
 		}
 		if SecretKey(key) != secretKey(key) {
-			t.Errorf("SecretKey(%q) differs from the package's own test", key)
+			t.Errorf("SecretKey(%q) differs from secretKey(%q)", key, key)
 		}
 	}
 }
 
-// Whether an assignment masks follows the shared gate: lookups, markers and switches keep; with the keyword check the key must name a
-// secret; a reference or path keeps under any key but a password one unless a segment is opaque; then the key or the value's shape decides
+// secretAssignment skips lookups, markers, and config literals, enforces checkKeyword when requested,
+// preserves paths/references on non-password keys (unless opaque), and otherwise checks key strength or opaque value shape.
 func TestSecretAssignmentGate(t *testing.T) {
 	for _, c := range []struct {
 		key, value  string
@@ -62,7 +61,7 @@ func TestSecretAssignmentGate(t *testing.T) {
 	}
 }
 
-// A value has the shape of a credential when it is a marker, long hex, a long opaque token, or long enough and mixing character classes
+// opaque detects redaction markers, long hex, long opaque tokens, and >=12-char mixed-case/digit strings.
 func TestOpaqueShapes(t *testing.T) {
 	for value, want := range map[string]bool{
 		"***": true, "«redacted:sk-...»": true, "a8f5f167f44f4964": true, "abcdefghijklmnopqrst": true, "Zq7x9LmP2kk3": true,
@@ -75,8 +74,8 @@ func TestOpaqueShapes(t *testing.T) {
 	}
 }
 
-// A field of a mapping holds a credential by a known name, an upper case environment name, a credential word ending any name, or a
-// qualifier before a closing key word; names that only start with such a word or name another kind of key keep
+// SecretField recognizes known mapping keys, uppercase env suffixes, trailing credential words, and qualified keys
+// while preserving metadata fields like token_count and public_key.
 func TestSecretFieldNames(t *testing.T) {
 	for key, want := range map[string]bool{
 		"api_key": true, "Authorization": true, "BRAVE_API_KEY": true, "UserPassword": true, "sessionToken": true, "clientApiKey": true,
@@ -90,12 +89,11 @@ func TestSecretFieldNames(t *testing.T) {
 		}
 	}
 	if got := keyWords("awsSecretAccessKey"); len(got) != 4 || got[1] != "secret" || got[3] != "key" {
-		t.Errorf("keyWords split a camel case name as %q", got)
+		t.Errorf("keyWords split camelCase name into %q", got)
 	}
 }
 
-// A value that only names where its credential lives is a reference, quoted or not; a literal, a substitution whose arguments are the
-// value, a default after the name and key material inside an expression are not
+// Reference accepts indirect references and placeholders while rejecting literal values and substitutions with literal arguments.
 func TestReferenceValues(t *testing.T) {
 	for _, value := range []string{
 		"$API_KEY", "${API_KEY}", "${env:API_KEY}", "${opts.key}", `\${KEY}`, "$env:API_KEY", "{token}", "%s", "%(token)s",
@@ -120,16 +118,15 @@ func TestReferenceValues(t *testing.T) {
 	}
 }
 
-// A key word written with a dotless or a dotted i, as a Turkish upper casing writes CREDENTIAL, is that word, as Python's case folding
-// reads it, and a sample in angle brackets holding one is still a sample
+// Key matching and angle-bracket placeholders fold Turkish 'İ' and 'ı' to 'i' like Python case folding.
 func TestSecretKeyTurkishI(t *testing.T) {
 	dotless, dotted := string(rune(0x131)), string(rune(0x130))
 	for _, key := range []string{"CREDENT" + dotted + "AL", "db_credent" + dotless + "al"} {
 		if !secretKey(key) || !strongKeyword.MatchString(key) {
-			t.Errorf("the key %q is no secret key", key)
+			t.Errorf("key %q was not recognized as a secret key", key)
 		}
 	}
 	if !configSample.MatchString("<your-ap" + dotless + "-key>") {
-		t.Errorf("a sample in angle brackets with a dotless i is no sample")
+		t.Errorf("angle-bracket sample with dotless i was not recognized")
 	}
 }

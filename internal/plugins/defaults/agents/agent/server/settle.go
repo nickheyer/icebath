@@ -28,34 +28,34 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What the recovery rungs of a turn tried so far on its failed model calls, read and written by the turn's goroutine alone
+// recoveryState tracks per-call and per-session error recovery state on the turn goroutine.
 type recoveryState struct {
-	// Output cap the next request takes after a refusal named what the account's credit covers, 0 for none
+	// Output token cap reduced to fit available credit (0 if unset).
 	afford int
-	// The cap was lowered for the credit once in this call, so a second such refusal is the account out of credit
+	// True once afford clamped output tokens in this call.
 	afforded bool
-	// Routes whose model refused image content, by routeKey, sent no images for the rest of the session
+	// Routes where image inputs were refused for the rest of the session, keyed by routeKey.
 	noImages map[string]bool
-	// Routes whose image the provider could not read in this call, by routeKey, sent no images for the rest of the call
+	// Routes where corrupt images were stripped for the current call, keyed by routeKey.
 	corrupt map[string]bool
-	// Routes the reasoning rung ran for in this call, by routeKey
+	// Routes where reasoning effort recovery already ran in this call, keyed by routeKey.
 	reasoned map[string]bool
-	// The route's pooled connections were dropped once in this call
+	// True once pooled connections were rebuilt in this call.
 	rebuilt bool
-	// A fallback model took over after a safety refusal, so the reply being continued is not continued on it
+	// True after failover from a content-filter refusal to prevent continuation.
 	refiled bool
-	// Routes whose account key was looked at for characters that are not plain text, by routeKey
+	// Routes checked for non-ASCII API key characters, keyed by routeKey.
 	keyed map[string]bool
 }
 
-// begin starts the rungs over for a new call, keeping what holds for the session
+// begin resets per-call recovery flags while preserving session-scoped state.
 func (s *recoveryState) begin() {
 	s.afford, s.afforded, s.rebuilt = 0, false, false
 	clear(s.corrupt)
 	clear(s.reasoned)
 }
 
-// takeAfford gives the cap the account's credit covers once, never above the cap asked, and otherwise the cap asked
+// takeAfford consumes the credit-clamped output token cap once, bounded by cap.
 func (s *recoveryState) takeAfford(cap int) int {
 	afford := s.afford
 	if afford <= 0 {
@@ -75,17 +75,17 @@ func addKey(set *map[string]bool, key string) {
 	(*set)[key] = true
 }
 
-// Why a session falls back after the rung that changed its request was spent
+// refusedAgain is the failover reason after request-shaping retries are exhausted.
 const refusedAgain = "the provider refused the request again"
 
-// Why a session falls back at once for a failure its retries rarely mend in time
+// Failover reasons for failures where retries rarely succeed quickly.
 const (
 	unansweredReason = "the provider did not answer in time"
 	overloadedReason = "the provider is overloaded"
 	emptyReason      = "the provider sent back an empty reply"
 )
 
-// reasonOf is the classifier's reason, or for a failure no classifier read, the one its status and kind imply
+// reasonOf returns the classified failure reason, or infers one from status code and error kind.
 func reasonOf(failure *provider.APIError) provider.Reason {
 	if failure.Reason != "" {
 		return failure.Reason
@@ -107,7 +107,7 @@ func reasonOf(failure *provider.APIError) provider.Reason {
 	return ""
 }
 
-// A failure a call gave up on before its retries ran out, for the session to move to its fallback model at once
+// eagerly wraps an error that triggered immediate failover before retries were exhausted.
 type eagerly struct {
 	err    error
 	reason string
@@ -117,7 +117,7 @@ func (e *eagerly) Error() string { return e.err.Error() }
 
 func (e *eagerly) Unwrap() error { return e.err }
 
-// triesOf is the tries a call made before it gave the failure up, 0 for a failure no call gave up
+// triesOf returns the attempt count from an exhausted error, or 0.
 func triesOf(err error) int {
 	if spent, ok := errors.AsType[*exhausted](err); ok {
 		return spent.tries
@@ -125,7 +125,7 @@ func triesOf(err error) int {
 	return 0
 }
 
-// eager is why the session falls back at once rather than retry (upstream route_classified_error), empty to keep retrying
+// eager returns a failover reason when failure should fail over immediately instead of retrying.
 func (a *Agent) eager(r *run, settings *config.Config, instance provider.Instance, failure *provider.APIError, attempt int) string {
 	if failure == nil || failure.Fallback != nil && !*failure.Fallback || wrapped(failure) {
 		return ""
@@ -133,10 +133,10 @@ func (a *Agent) eager(r *run, settings *config.Config, instance provider.Instanc
 	var reason string
 	switch why := reasonOf(failure); {
 	case why == provider.ReasonUpstreamRateLimit:
-		// No credential of the aggregator mends a limit its upstream set
+		// Aggregator credentials cannot bypass upstream rate limits.
 		reason = limitedReason
 	case why == provider.ReasonRateLimit || why == provider.ReasonBilling:
-		// The pool rotates to another credential that can take the request before any fallback
+		// Credential pools rotate to another key before falling back.
 		if a.credentials != nil && a.credentials.Rotates(instance) {
 			return ""
 		}
@@ -159,14 +159,14 @@ func (a *Agent) eager(r *run, settings *config.Config, instance provider.Instanc
 	return reason
 }
 
-// eagerWords is the line told as the session falls back at once (upstream _eager_fallback_status)
+// eagerWords formats the user-facing notice when failing over immediately.
 func eagerWords(failure *provider.APIError, upstream bool) string {
 	switch why := reasonOf(failure); {
 	case upstream:
 		return "⚠ " + cmp.Or(failure.Upstream, "The provider behind the aggregator") + " is limiting requests for the model, so a fallback model " +
 			"takes over."
 	case why == provider.ReasonBilling && failure.Unverified:
-		return "⚠ The provider says the account is out of credit or usage, though it sends the same words when its content filter refuses " +
+		return "⚠ The provider reports the account is out of credit or usage, though it sends the same message when its content filter refuses " +
 			"a request, so a fallback model takes over."
 	case why == provider.ReasonBilling:
 		return "⚠ The account is out of credit or usage, so a fallback model takes over."
@@ -180,7 +180,7 @@ func eagerWords(failure *provider.APIError, upstream bool) string {
 	return "⚠ The provider is limiting requests, so a fallback model takes over."
 }
 
-// wrapped reports a rate limit a relay sent for a reply longer than the model allows, which only the output cap mends
+// wrapped reports whether failure is a rate-limit error caused by an oversized output token budget.
 func wrapped(failure *provider.APIError) bool {
 	if failure == nil || reasonOf(failure) != provider.ReasonRateLimit {
 		return false
@@ -189,7 +189,7 @@ func wrapped(failure *provider.APIError) bool {
 	return ok
 }
 
-// backoff waits out a retry with the line shown, ending early with the context's error or with errSteered for guidance the turn can take
+// backoff waits for wait while updating activity with line, aborting early on context cancel or steerable input.
 func (a *Agent) backoff(ctx context.Context, r *run, wait time.Duration, line string, steerable bool) error {
 	if wait <= 0 {
 		return ctx.Err()
@@ -212,13 +212,13 @@ func (a *Agent) backoff(ctx context.Context, r *run, wait time.Duration, line st
 	return nil
 }
 
-// emptyWait is the wait before a retry of an empty reply: 5 s doubling up to 2 min, with up to half again at random
+// emptyWait computes exponential backoff with jitter for empty-response retries (5s to 2m with up to 50% jitter).
 func emptyWait(attempt int) time.Duration {
 	delay := min(5*time.Second<<min(attempt, 10), 2*time.Minute)
 	return delay + time.Duration(rand.Float64()*0.5*float64(delay))
 }
 
-// connectFailed reports a connection that never opened: a dial refused or timed out, a name unresolved, a proxy that would not connect
+// connectFailed reports whether err occurred before establishing a connection (connect, DNS, dial, or proxy).
 func connectFailed(err error) bool {
 	if transport.Phase(err) == transport.PhaseConnect {
 		return true
@@ -230,8 +230,7 @@ func connectFailed(err error) bool {
 	return ok && (op.Op == "dial" || op.Op == "proxyconnect")
 }
 
-// rebuild drops the route's pooled connections once in a call whose retries a network failure spent, so its tries start over on new ones
-// (upstream _rebuild_primary_once). deferred is true once the fallback chain was tried
+// rebuild drops pooled connections once after network retries exhaust and resets failover state.
 func (a *Agent) rebuild(ctx context.Context, r *run, settings *config.Config, instance provider.Instance, route provider.Route, err error,
 	tries int, deferred, steerable bool) (bool, error) {
 	failure, ok := errors.AsType[*provider.APIError](err)
@@ -241,13 +240,13 @@ func (a *Agent) rebuild(ctx context.Context, r *run, settings *config.Config, in
 	case instance.Spec.Aggregator, r.stands() == StandsFallback:
 		return false, nil
 	case !deferred && connectFailed(err) && a.fallbackLeft(r, settings):
-		// New connections to an address that does not answer fail the same way, so a fallback model goes first
+		// Try fallback models before rebuilding connections when the primary address fails to connect.
 		return false, nil
 	case !a.transports.Rebuild(route):
 		return false, nil
 	}
 	r.recovery.rebuilt = true
-	// A fresh round of tries, with the fallback chain open to it again
+	// Reset failover chain for a fresh retry round.
 	r.mu.Lock()
 	if f := r.failover; f != nil {
 		f.tried = nil
@@ -258,12 +257,11 @@ func (a *Agent) rebuild(ctx context.Context, r *run, settings *config.Config, in
 	a.tell(r, fmt.Sprintf("%s kept failing on the network, so icebath opened new connections to it and tries again in %s.", label,
 		strs.Span(wait)))
 	log.Warn().Str("session", r.sessionID()).Str("provider", route.Provider).Str("model", route.Model).Int("wait", int(wait.Seconds())).
-		Msgf("Network failure on the provider after every retry, so its pooled connections were dropped before one more round of tries: %s", err)
+		Msgf("Network failure persisted after retries; rebuilt connection pool for another round: %s", err)
 	return true, a.backoff(ctx, r, wait, fmt.Sprintf("⏳ Trying %s again on new connections.", label), steerable)
 }
 
-// afford lowers the next request's cap once in a call to what a refusal for credit says the credit covers (upstream
-// _clamp_to_affordable_budget)
+// afford clamps the next request's max_tokens once to the affordable credit limit reported in a billing refusal.
 func (a *Agent) afford(r *run, err error) bool {
 	failure, ok := errors.AsType[*provider.APIError](err)
 	if !ok || r.recovery.afforded || reasonOf(failure) != provider.ReasonBilling {
@@ -277,13 +275,13 @@ func (a *Agent) afford(r *run, err error) bool {
 		return false
 	}
 	r.recovery.afforded, r.recovery.afford = true, limit
-	a.tell(r, fmt.Sprintf("The account's credit covers fewer output tokens than asked, so the reply is held to %s tokens. Trying again.",
+	a.tell(r, fmt.Sprintf("The account's credit covers fewer output tokens than requested, so the reply is capped at %s tokens. Trying again.",
 		strs.Thousands(r.recovery.afford)))
 	log.Info().Str("session", r.sessionID()).Int("max_tokens", r.recovery.afford).Msg("Credit-limited refusal: trying once more with a lower output cap")
 	return true
 }
 
-// spent reports a refusal its rung already mended once, so a fallback model takes it (upstream shrink_spent, reasoning_spent)
+// spent reports whether request-shaping recovery has already been attempted for this refusal.
 func (a *Agent) spent(r *run, route provider.Route, failure *provider.APIError) bool {
 	if failure == nil || failure.Fallback != nil && !*failure.Fallback {
 		return false
@@ -299,7 +297,7 @@ func (a *Agent) spent(r *run, route provider.Route, failure *provider.APIError) 
 	return false
 }
 
-// reshapes reports a refusal a rung of the turn changes the request for, which the call hands back at once rather than sending again
+// reshapes reports whether err can be handled immediately by modifying the request rather than retrying unchanged.
 func reshapes(err error) bool {
 	failure, ok := errors.AsType[*provider.APIError](err)
 	if !ok {
@@ -310,23 +308,23 @@ func reshapes(err error) bool {
 		reasoningMandatory(err) || contexts.Refused(failure, contexts.Load{}) == contexts.ImageTooLarge
 }
 
-// imageRefusal mends a refusal of the request's images (upstream recover_before_classification), only for a request that carried any
+// imageRefusal strips corrupt or unsupported images from request and records session-level suppression if needed.
 func (a *Agent) imageRefusal(r *run, route provider.Route, err error, request []*sessionsv1.Message) bool {
 	failure, _ := errors.AsType[*provider.APIError](err)
 	refused, corrupt := transport.ImagesRefused(err)
 	corrupt = corrupt || failure != nil && failure.Reason == provider.ReasonImageCorrupt
 	carries := slices.ContainsFunc(request, func(m *sessionsv1.Message) bool { return len(m.GetMedia()) > 0 })
-	// A picture the server could not read is left out alone, so the request is sent again only while it holds one
+	// Only strip corrupt images when the request actually contains image media.
 	pictured := slices.ContainsFunc(request, func(m *sessionsv1.Message) bool {
 		return slices.ContainsFunc(m.GetMedia(), func(media *sessionsv1.Media) bool { return strings.HasPrefix(media.GetMimeType(), "image/") })
 	})
 	key := routeKey(route)
 	switch {
 	case corrupt && !pictured:
-		log.Info().Str("session", r.sessionID()).Msg("Image-corrupt recovery: the request carried no images to leave out, so the refusal stands")
+		log.Info().Str("session", r.sessionID()).Msg("Image-corrupt recovery: request had no images to omit; keeping refusal")
 		return false
 	case corrupt:
-		// An image that could not be read says nothing of the model, so nothing is learned and the next call sends images again
+		// Corrupt images are per-request, so do not suppress images on subsequent calls.
 		addKey(&r.recovery.corrupt, key)
 		a.tell(r, "⚠ The provider could not read an image of the request, so the request goes without its images. Trying again.")
 		return true
@@ -339,7 +337,7 @@ func (a *Agent) imageRefusal(r *run, route provider.Route, err error, request []
 	return false
 }
 
-// imageless is the request's messages without images for a route that refused them or whose image could not be read in this call
+// imageless strips media or images from messages when suppressed by recovery state.
 func (r *run) imageless(route provider.Route, messages []*sessionsv1.Message) []*sessionsv1.Message {
 	switch key := routeKey(route); {
 	case r.recovery.noImages[key]:
@@ -350,15 +348,14 @@ func (r *run) imageless(route provider.Route, messages []*sessionsv1.Message) []
 	return messages
 }
 
-// plainKey tells once for each route that its account key held characters that are not plain text (upstream
-// _repair_transport_credentials)
+// plainKey warns once per route if the saved API key contained non-ASCII characters that were stripped.
 func (a *Agent) plainKey(r *run, instance provider.Instance, route provider.Route) {
 	key := routeKey(route)
 	if a.credentials == nil || r.recovery.keyed[key] {
 		return
 	}
 	addKey(&r.recovery.keyed, key)
-	// The route carries the key with those characters left out, so the credential is read for the key as it was saved
+	// Inspect the unstripped saved credential since the route already removes non-ASCII characters.
 	carried, ok := a.credentials.Credential(a.credentials.Carried(instance, route))
 	if _, stripped := credentials.ASCIIKey(carried.APIKey); ok && stripped {
 		a.tell(r, "⚠ The API key held characters that are not plain text, likely from a copy and paste, so they were left out. If the provider "+
@@ -366,8 +363,7 @@ func (a *Agent) plainKey(r *run, instance provider.Instance, route provider.Rout
 	}
 }
 
-// vendorPrefix names the listed id a bare model id refused with 404 likely lost its vendor prefix from (upstream
-// _missing_vendor_prefix_suggestion)
+// vendorPrefix suggests a vendor-prefixed model ID on 404 errors when a matching catalog entry exists.
 func (a *Agent) vendorPrefix(ctx context.Context, settings *config.Config, route provider.Route, failure *provider.APIError) string {
 	if failure == nil || failure.StatusCode != 404 {
 		return ""
@@ -377,11 +373,11 @@ func (a *Agent) vendorPrefix(ctx context.Context, settings *config.Config, route
 	if found == "" {
 		return ""
 	}
-	return fmt.Sprintf("%s is not a model id %s knows, as it lacks its vendor prefix. Did you mean %s? Pick it with /model.", model,
+	return fmt.Sprintf("%s is not a model ID %s recognizes (missing vendor prefix). Did you mean %s? Pick it with /model.", model,
 		cmp.Or(a.providerTitle(settings, route.Provider), "the provider"), found)
 }
 
-// dropCarried drops the replayed blobs the provider refused from the stored replies, so no request sends them again after a restart
+// dropCarried removes rejected carrier blobs from stored assistant messages so future restarts do not resend them.
 func (a *Agent) dropCarried(ctx context.Context, store sessions.Store, r *run, route provider.Route, digests []string) {
 	key, drop, ok := a.transports.Drop(route, digests)
 	if !ok || store == nil {
@@ -390,16 +386,16 @@ func (a *Agent) dropCarried(ctx context.Context, store sessions.Store, r *run, r
 	id := r.sessionID()
 	dropped, err := store.ShedCarriers(ctx, id, math.MaxInt64, key, drop)
 	if err != nil {
-		log.Warn().Str("session", id).Err(err).Msg("The replayed items the provider refused could not be dropped from the stored replies")
+		log.Warn().Str("session", id).Err(err).Msg("Failed to drop rejected carrier blobs from stored replies")
 		return
 	}
 	if dropped > 0 {
 		log.Info().Str("session", id).Str("carrier", key).Int("rows", dropped).Int("items", len(digests)).
-			Msg("Dropped the replayed items the provider refused from the stored replies")
+			Msg("Dropped rejected carrier blobs from stored replies")
 	}
 }
 
-// attemptFailed logs a failed attempt of a call, naming one no retry follows (upstream log_api_error_attempt)
+// attemptFailed logs a failed provider call attempt with status, timing, and empty-response hints.
 func (a *Agent) attemptFailed(r *run, route provider.Route, request *provider.Request, failure *provider.APIError, attempt, retries int,
 	retried bool, took time.Duration) {
 	if failure == nil {
@@ -428,7 +424,7 @@ func (a *Agent) attemptFailed(r *run, route provider.Route, request *provider.Re
 	event.Msgf("API call failed (%s): %s", tried, strs.Head(strings.Join(strings.Fields(failure.Error()), " "), 500))
 }
 
-// failureHint is what an empty reply's status and time suggest of its cause (upstream _failure_hint_for)
+// failureHint returns a diagnostic hint for an empty response based on status code and latency.
 func failureHint(failure *provider.APIError, took time.Duration) string {
 	code := failure.StatusCode
 	if code == 0 {
@@ -458,7 +454,7 @@ func failureHint(failure *provider.APIError, took time.Duration) string {
 	return fmt.Sprintf("answered in %.1fs", seconds)
 }
 
-// A refused request with more messages or tokens than these is too large to keep in the session (upstream #1630)
+// Thresholds for omitting oversized failed requests from conversation history.
 const (
 	oversizedMessages = 80
 	oversizedTokens   = 50_000
@@ -466,8 +462,7 @@ const (
 		"session with /new."
 )
 
-// oversized reports a turn ending on a 400 nothing mended for a request too large to keep, which only grows the session and fails again:
-// one the call gave back unretried, its rungs spent, never one that outlasted its retries
+// oversized reports whether a terminal 400 error occurred on a request exceeding message or token thresholds.
 func (a *Agent) oversized(r *run, err error) bool {
 	refused, ok := errors.AsType[*refusedCall](err)
 	if !ok || refused.failure == nil {

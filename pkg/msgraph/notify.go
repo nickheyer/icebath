@@ -1,7 +1,5 @@
-// Package msgraph reads what Microsoft Graph posts about the subscriptions an app keeps: the check of an address Graph asks for before it
-// makes a subscription, the change notifications of a batch with the secret each carries, the news of the subscriptions themselves, the
-// resource data a rich notification carries encrypted for the app, the tokens that prove Microsoft sent it, and how long Graph lets a
-// subscription of each resource last. It knows nothing of where subscriptions are kept: what a receiver needs of them is a Book
+// Package msgraph handles Microsoft Graph webhook validation, change notifications, rich-notification decryption, token verification, and
+// subscription lifetimes.
 package msgraph
 
 import (
@@ -13,31 +11,31 @@ import (
 	"strings"
 )
 
-// News Graph posts of a subscription rather than of a change, as its lifecycle event names it
+// Graph subscription lifecycle event types.
 const (
-	// Graph asks the app to sign the subscription in again, which a renewal does
+	// Reauthorize indicates the subscription needs renewal.
 	Reauthorize = "reauthorizationRequired"
-	// Graph removed the subscription, which the app makes again
+	// Removed indicates Graph deleted the subscription.
 	Removed = "subscriptionRemoved"
-	// Graph could not deliver some notifications, so what changed meanwhile reached the app by no notification
+	// Missed indicates some notifications could not be delivered.
 	Missed = "missed"
 )
 
-// Kinds of change a subscription tells of
+// Change types reported by Graph notifications.
 const (
 	Created = "created"
 	Updated = "updated"
 	Deleted = "deleted"
 )
 
-// The kinds of change Graph tells of, in the order they are said
+// Changes lists Graph change types in canonical order.
 var Changes = []string{Created, Updated, Deleted}
 
-// A notification of a change, or news of a subscription, as Graph posts it
+// Notification represents a Microsoft Graph change or lifecycle notification.
 type Notification struct {
 	ID           string `json:"id,omitempty"`
 	Subscription string `json:"subscriptionId"`
-	// When the subscription ends as Graph has it
+	// Subscription expiration timestamp.
 	Ends        string         `json:"subscriptionExpirationDateTime,omitempty"`
 	ClientState string         `json:"clientState,omitempty"`
 	Change      string         `json:"changeType,omitempty"`
@@ -45,16 +43,15 @@ type Notification struct {
 	Tenant      string         `json:"tenantId,omitempty"`
 	Lifecycle   string         `json:"lifecycleEvent,omitempty"`
 	Data        map[string]any `json:"resourceData,omitempty"`
-	// The changed resource itself, encrypted for the app, in a rich notification
+	// Encrypted resource payload in a rich notification.
 	Encrypted *Content `json:"encryptedContent,omitempty"`
-	// The changed resource as JSON once decrypted, empty for a notification that carried none
+	// Decrypted JSON resource payload.
 	Decrypted json.RawMessage `json:"-"`
-	// The notification whole, as it came
+	// Raw JSON notification object.
 	Raw json.RawMessage `json:"-"`
 }
 
-// Resource data Graph encrypted for the app: the data, its signature and the key it was encrypted with, each base64, and the certificate
-// whose public key encrypted that key
+// Content contains encrypted resource data from a rich notification.
 type Content struct {
 	Data        string `json:"data"`
 	Signature   string `json:"dataSignature"`
@@ -63,8 +60,7 @@ type Content struct {
 	Thumbprint  string `json:"encryptionCertificateThumbprint,omitempty"`
 }
 
-// Key a notification is known by when it comes again: Graph's id of it, otherwise a digest of the notification as it came, its keys in
-// order
+// ReceiptKey returns a deduplication key for n using its ID or a canonical SHA-256 digest.
 func ReceiptKey(n Notification) string {
 	if id := strings.TrimSpace(n.ID); id != "" {
 		return "id:" + id
@@ -80,21 +76,19 @@ func ReceiptKey(n Notification) string {
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
-// Whether the secret the notification carries is the subscription's, compared in constant time. Never for an empty one
+// StateMatches compares n.ClientState against secret in constant time.
 func StateMatches(n Notification, secret string) bool {
 	given, want := strings.TrimSpace(n.ClientState), strings.TrimSpace(secret)
 	return given != "" && want != "" && subtle.ConstantTimeCompare([]byte(given), []byte(want)) == 1
 }
 
-// A resource as it is compared: lower case, no slash at either end, no query, quotes around ids kept
+// plainResource normalizes a resource path for prefix and lifetime matching.
 func plainResource(resource string) string {
 	resource, _, _ = strings.Cut(strings.TrimSpace(resource), "?")
 	return strings.ToLower(strings.Trim(resource, "/"))
 }
 
-// Whether the resource a notification names lies under the one subscribed to: the same, below it, one of its items by id, or, for the
-// collections Graph tells of across an organisation (every transcript, every recording, every call record), an item of that kind under
-// any meeting
+// Under reports whether resource falls under the subscribed resource path.
 func Under(resource, subscribed string) bool {
 	resource, subscribed = plainResource(resource), strings.TrimRight(plainResource(subscribed), "*/")
 	if subscribed == "" {
@@ -112,8 +106,7 @@ func Under(resource, subscribed string) bool {
 	return strings.HasPrefix(subscribed, "communications/callrecords") && strings.Contains(resource, "callrecords")
 }
 
-// The change Graph tells of for a resource when none is named: created for the collections of transcripts, recordings and call records,
-// updated for the rest, as alpha chose
+// ChangeFor returns the default change type for resource ("created" for transcript/recording/call-record feeds, "updated" otherwise).
 func ChangeFor(resource string) string {
 	lowered := plainResource(resource)
 	for _, prefix := range []string{"communications/onlinemeetings/getalltranscripts", "communications/onlinemeetings/getallrecordings",
@@ -125,8 +118,7 @@ func ChangeFor(resource string) string {
 	return Updated
 }
 
-// The kinds of change of a list, each known one once, in Graph's order, Graph's own for the resource when the list names none. And the
-// words that name no kind
+// ChangesOf normalizes words into canonical change types (defaulting via ChangeFor when empty) and returns any unrecognized values.
 func ChangesOf(resource string, words []string) ([]string, []string) {
 	var out, unknown []string
 	for _, word := range words {

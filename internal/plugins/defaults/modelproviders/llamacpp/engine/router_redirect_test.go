@@ -13,23 +13,23 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
-// speedMetric is the server metric that every redirect body carries. A metric read that parsed a redirect body would return a speed
+// speedMetric is included in redirect bodies to verify that metric() does not parse redirect responses.
 const speedMetric = "llamacpp:predicted_tokens_seconds"
 
-// hop is one request that a bench server took: the path and the headers
+// hop records a request path and headers received by a bench test server.
 type hop struct {
 	path   string
 	header http.Header
 }
 
-// bench is a loopback test server that records each request and then answers it with its handler
+// bench is an httptest server that records incoming requests before running its handler.
 type bench struct {
 	server *httptest.Server
 	mu     sync.Mutex
 	hops   []hop
 }
 
-// newBench starts a bench server on 127.0.0.1 that answers each request with answer
+// newBench starts a loopback test server using answer as its handler.
 func newBench(t *testing.T, answer http.HandlerFunc) *bench {
 	t.Helper()
 	b := &bench{}
@@ -43,19 +43,19 @@ func newBench(t *testing.T, answer http.HandlerFunc) *bench {
 	return b
 }
 
-// taken returns the requests that the bench server recorded
+// taken returns recorded requests.
 func (b *bench) taken() []hop {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return append([]hop(nil), b.hops...)
 }
 
-// record returns the server record for a local model server at the bench server port
+// record returns a server Record pointing at b's listening port.
 func (b *bench) record() Record {
 	return Record{Port: b.server.Listener.Addr().(*net.TCPAddr).Port}
 }
 
-// benchEngine returns an engine with its settings folder in a temporary folder, and the key that its server requests carry
+// benchEngine creates an Engine in a temporary config directory along with its generated server key.
 func benchEngine(t *testing.T) (*Engine, string) {
 	t.Helper()
 	e := New(config.New(t.TempDir()), nil, nil, nil, nil)
@@ -66,7 +66,7 @@ func benchEngine(t *testing.T) (*Engine, string) {
 	return e, key
 }
 
-// serverAnswer answers each route like a llama.cpp server with model-a loaded
+// serverAnswer mocks standard llama.cpp endpoints with model-a loaded.
 func serverAnswer(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case "/models":
@@ -82,27 +82,26 @@ func serverAnswer(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// TestServerRequestsCarryTheKey checks that the model list, the event stream and the metrics reach the local model server with the
-// server key
+// TestServerRequestsCarryTheKey verifies that model list, SSE, and metric requests include the server API key.
 func TestServerRequestsCarryTheKey(t *testing.T) {
 	e, key := benchEngine(t)
 	home := newBench(t, serverAnswer)
 	ctx := context.Background()
 	listed, err := e.Listed(ctx, home.record())
 	if err != nil || len(listed) != 1 || listed[0].ID != "model-a" || listed[0].Status != "loaded" {
-		t.Fatalf("the server listed %+v with %v", listed, err)
+		t.Fatalf("Listed() = %+v, err = %v", listed, err)
 	}
 	var told []Progress
 	e.follow(ctx, home.record(), "model-a", func(p Progress) { told = append(told, p) })
 	if len(told) != 1 || told[0] != (Progress{Stage: "text_model", Percent: 50}) {
-		t.Errorf("the event stream reported %+v", told)
+		t.Errorf("SSE progress = %+v", told)
 	}
 	if speed := e.metric(ctx, home.record(), "model-a", speedMetric); speed != 12.5 {
-		t.Errorf("the metrics gave the speed %v", speed)
+		t.Errorf("metric() = %v, want 12.5", speed)
 	}
 	hops := home.taken()
 	if len(hops) != 3 {
-		t.Fatalf("the server took %+v", hops)
+		t.Fatalf("recorded requests = %+v, want 3", hops)
 	}
 	for _, h := range hops {
 		if got := h.header.Get("Authorization"); got != "Bearer "+key {
@@ -110,18 +109,15 @@ func TestServerRequestsCarryTheKey(t *testing.T) {
 		}
 	}
 	if got := hops[1].header.Get("Accept"); got != "text/event-stream" {
-		t.Errorf("the event stream request asked for %q", got)
+		t.Errorf("SSE Accept header = %q, want text/event-stream", got)
 	}
 }
 
-// TestServerClientRefusesRedirects checks that every request through the local client gets a redirect as its answer. The model list
-// fails with the redirect status, the event stream reports nothing, the metrics read 0 in place of the speed in the redirect body, the
-// health check fails and the probe fails. Neither another loopback port nor another host name on the same port gets a request, so the
-// server key stays with the server address
+// TestServerClientRefusesRedirects verifies that local client requests never follow HTTP redirects so the server key cannot leak.
 func TestServerClientRefusesRedirects(t *testing.T) {
 	e, key := benchEngine(t)
 	ctx := context.Background()
-	// The other server starts first, so its address is set before a home server can answer a request
+	// Start the redirect target server first.
 	other := newBench(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/health" {
 			return
@@ -146,21 +142,21 @@ func TestServerClientRefusesRedirects(t *testing.T) {
 			r := home.record()
 			var refused *ServerError
 			if _, err := e.Listed(ctx, r); !errors.As(err, &refused) || refused.Status != status {
-				t.Errorf("%s, %d: the model list ended with %v", name, status, err)
+				t.Errorf("%s, %d: Listed() err = %v", name, status, err)
 			}
-			e.follow(ctx, r, "model-a", func(p Progress) { t.Errorf("%s, %d: the event stream reported %+v", name, status, p) })
+			e.follow(ctx, r, "model-a", func(p Progress) { t.Errorf("%s, %d: unexpected SSE progress %+v", name, status, p) })
 			if speed := e.metric(ctx, r, "model-a", speedMetric); speed != 0 {
-				t.Errorf("%s, %d: the metrics gave the speed %v", name, status, speed)
+				t.Errorf("%s, %d: metric() = %v, want 0", name, status, speed)
 			}
 			if e.healthy(ctx, r) {
-				t.Errorf("%s, %d: the health check passed", name, status)
+				t.Errorf("%s, %d: healthy() = true, want false", name, status)
 			}
 			if found, ok := probe(ctx, spot{root: r.Root(), port: r.Port, client: local}); ok {
-				t.Errorf("%s, %d: the probe found %+v", name, status, found)
+				t.Errorf("%s, %d: probe() = %+v, want false", name, status, found)
 			}
 			hops := home.taken()
 			if len(hops) != 5 {
-				t.Fatalf("%s, %d: the server took %+v", name, status, hops)
+				t.Fatalf("%s, %d: recorded requests = %+v, want 5", name, status, hops)
 			}
 			for _, h := range hops[:3] {
 				if got := h.header.Get("Authorization"); got != "Bearer "+key {
@@ -168,7 +164,7 @@ func TestServerClientRefusesRedirects(t *testing.T) {
 				}
 			}
 			if hops := other.taken(); len(hops) != 0 {
-				t.Errorf("%s, %d: the other port took %+v", name, status, hops)
+				t.Errorf("%s, %d: redirect target received requests: %+v", name, status, hops)
 			}
 		}
 	}

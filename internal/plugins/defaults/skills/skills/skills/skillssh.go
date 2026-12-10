@@ -19,9 +19,9 @@ const (
 	skillsShBase    = "https://skills.sh"
 	skillsShSearch  = skillsShBase + "/api/search"
 	skillsShSitemap = "https://www.skills.sh/sitemap.xml"
-	// Name every shard of the sitemap that lists skills carries
+	// Substring shared by sitemap shard URLs containing skill entries.
 	skillsShShard = "sitemap-skills"
-	// Tries of a shard of the sitemap before the catalog is taken as partial
+	// Maximum fetch retries per sitemap shard before falling back to partial results.
 	catalogRetries = 5
 )
 
@@ -37,13 +37,13 @@ var (
 	weeklyInstalls  = regexp.MustCompile(`(?s)Weekly Installs.*?children\\":\\"([0-9.,Kk]+)\\"`)
 	auditVerdict    = regexp.MustCompile(`(?i)(Pass|Warn|Fail)`)
 	tokenSeparators = regexp.MustCompile(`[^a-z0-9/_-]+`)
-	// Prefixes skills.sh identifiers are written with, the misspelled ones included
+	// Recognized identifier prefixes for skills.sh, including common typos.
 	skillsShPrefixes = []string{"skills-sh/", "skills.sh/", "skils-sh/", "skils.sh/"}
-	// Folders repositories keep their skills in
+	// Candidate directories where repositories store skills.
 	skillsShBases = []string{"skills/", ".agents/skills/", ".claude/skills/"}
 )
 
-// Text with every HTML tag removed
+// stripHTML removes HTML tags from value.
 func stripHTML(value string) string {
 	return htmlTag.ReplaceAllString(value, "")
 }
@@ -52,14 +52,14 @@ func md5hex(text string) string {
 	return fmt.Sprintf("%x", md5.Sum([]byte(text)))
 }
 
-// Skills skills.sh lists, fetched from their GitHub repositories
+// skillsSh queries skills.sh listings and fetches their backing GitHub repositories.
 type skillsSh struct {
 	r *run
 }
 
 func (s *skillsSh) ID() string { return "skills-sh" }
 
-// Identifier without a skills.sh prefix
+// skillsShCanonical strips any skills.sh prefix from identifier.
 func skillsShCanonical(identifier string) string {
 	return stripPrefix(identifier, skillsShPrefixes)
 }
@@ -81,7 +81,7 @@ func skillsShMeta(canonical, name, description, path string, extra map[string]an
 		Repo: strings.Join(parts[:min(2, len(parts))], "/"), Path: path, Tags: []string{}, Extra: extra}
 }
 
-// Matches of the search API, the whole catalog of the sitemap for an empty query
+// Search queries the skills.sh search API, or returns the sitemap catalog when query is empty.
 func (s *skillsSh) Search(ctx context.Context, query string, limit int, _ string) []Meta {
 	if strings.TrimSpace(query) == "" {
 		return s.catalog(ctx, limit)
@@ -107,7 +107,7 @@ func (s *skillsSh) Search(ctx context.Context, query string, limit int, _ string
 	return results
 }
 
-// One item of the search API, nil without an owner, repository and skill path
+// skillsShItem parses a search result object, returning nil if owner, repo, or skill path is missing.
 func skillsShItem(raw json.RawMessage) *Meta {
 	var item struct {
 		ID       any             `json:"id"`
@@ -150,7 +150,7 @@ func skillsShItem(raw json.RawMessage) *Meta {
 	return &m
 }
 
-// Body of a guarded GET of a sitemap
+// sitemap fetches raw XML from address with a guarded GET request.
 func sitemap(ctx context.Context, at *reach, raw string, timeout time.Duration) (string, bool) {
 	resp := at.guarded(ctx, raw, request{timeout: timeout})
 	if !resp.ok() {
@@ -159,7 +159,8 @@ func sitemap(ctx context.Context, at *reach, raw string, timeout time.Duration) 
 	return string(resp.body), true
 }
 
-// Every skill the sitemap's shards list, cached only when every shard answered. The homepage's featured skills when the sitemap has none
+// catalog returns cached or freshly fetched sitemap entries, caching only full shard responses,
+// and falling back to featured homepage skills when the sitemap is empty.
 func (s *skillsSh) catalog(ctx context.Context, limit int) []Meta {
 	const key = "skills_sh_sitemap_v1"
 	trim := func(results []Meta) []Meta {
@@ -182,8 +183,8 @@ func (s *skillsSh) catalog(ctx context.Context, limit int) []Meta {
 	return trim(results)
 }
 
-// Every skill the shards of the sitemap at the address list, each shard tried a few times until ctx ends. Whole is false when the root
-// or a shard did not answer
+// skillsShCatalog fetches and parses all skill sitemap shards with retries until ctx is canceled.
+// whole reports whether the root index and every shard succeeded.
 func skillsShCatalog(ctx context.Context, at *reach, address string) (results []Meta, whole bool) {
 	root, ok := sitemap(ctx, at, address, 20*time.Second)
 	var shards []string
@@ -228,7 +229,7 @@ func skillsShCatalog(ctx context.Context, at *reach, address string) (results []
 	return results, whole && len(results) > 0
 }
 
-// Skills the skills.sh homepage links to, at most limit
+// featured returns up to limit featured skills scraped from the skills.sh homepage.
 func (s *skillsSh) featured(ctx context.Context, limit int) []Meta {
 	const key = "skills_sh_featured"
 	var cached []Meta
@@ -258,7 +259,7 @@ func (s *skillsSh) featured(ctx context.Context, limit int) []Meta {
 	return results
 }
 
-// What a skill's skills.sh page says of it
+// detail holds parsed metadata from a skill's skills.sh detail page.
 type detail struct {
 	Repo           string            `json:"repo"`
 	InstallSkill   string            `json:"install_skill"`
@@ -272,7 +273,7 @@ type detail struct {
 	SecurityAudits map[string]string `json:"security_audits"`
 }
 
-// The skill's skills.sh page read through the index cache, nil when it can't be had
+// detail fetches and caches parsed metadata for a skills.sh canonical skill page, returning nil on failure.
 func (s *skillsSh) detail(ctx context.Context, canonical string) *detail {
 	key := "skills_sh_detail_" + md5hex(canonical)
 	var cached detail
@@ -290,7 +291,7 @@ func (s *skillsSh) detail(ctx context.Context, canonical string) *detail {
 	return d
 }
 
-// First group of a pattern's first match with its tags removed, empty when there is none
+// firstMatch returns the trimmed text of re's first capture group with HTML tags stripped.
 func firstMatch(re *regexp.Regexp, html string) string {
 	if match := re.FindStringSubmatch(html); match != nil {
 		return strings.TrimSpace(stripHTML(match[1]))
@@ -298,7 +299,7 @@ func firstMatch(re *regexp.Regexp, html string) string {
 	return ""
 }
 
-// Repository, install command, titles, summary, installs and audits of a skill's page
+// parseDetail extracts repository, install command, headings, install counts, and security audits from a detail page.
 func parseDetail(canonical, html string) *detail {
 	repo, skill, ok := splitRepo(canonical)
 	if !ok {
@@ -327,7 +328,7 @@ func parseDetail(canonical, html string) *detail {
 		if at < 0 {
 			continue
 		}
-		// The verdict is looked for in the 500 characters after the audit's link, which nobody reads
+		// Search within 500 bytes after the audit link to pick up the nearby verdict badge.
 		if match := auditVerdict.FindStringSubmatch(strs.Head(html[at:], 500)); match != nil {
 			d.SecurityAudits[audit] = strs.Capital(strings.ToLower(match[1]))
 		}
@@ -335,7 +336,7 @@ func parseDetail(canonical, html string) *detail {
 	return d
 }
 
-// The identifier and its variants under the usual skills folders, the identifier first
+// skillsShCandidates builds ordered GitHub path candidates starting with the exact identifier.
 func skillsShCandidates(canonical string) []string {
 	repo, path, ok := splitRepo(canonical)
 	if !ok {
@@ -351,7 +352,7 @@ func skillsShCandidates(canonical string) []string {
 	return out
 }
 
-// The skill from GitHub at the first candidate that answers, otherwise where its repository holds it, kept as a skills.sh install
+// Fetch downloads a skills.sh skill from the first matching GitHub candidate or repository discovery path.
 func (s *skillsSh) Fetch(ctx context.Context, identifier string) *Bundle {
 	canonical := skillsShCanonical(identifier)
 	d := s.detail(ctx, canonical)
@@ -382,7 +383,7 @@ func (s *skillsSh) Fetch(ctx context.Context, identifier string) *Bundle {
 	return relabel(s.discover(ctx, canonical, d))
 }
 
-// What GitHub says of the skill, with the summary and installs of its skills.sh page
+// Inspect retrieves GitHub skill metadata merged with summary and install counts from skills.sh.
 func (s *skillsSh) Inspect(ctx context.Context, identifier string) *Meta {
 	canonical := skillsShCanonical(identifier)
 	d := s.detail(ctx, canonical)
@@ -420,7 +421,7 @@ func (s *skillsSh) Inspect(ctx context.Context, identifier string) *Meta {
 
 func (s *skillsSh) Revision(context.Context, string) string { return "" }
 
-// Pages of the skill and what its skills.sh page says worth keeping with an install
+// skillsShMetadata builds install metadata fields from a skills.sh canonical path and detail record.
 func skillsShMetadata(canonical string, d *detail) map[string]any {
 	out := map[string]any{"detail_url": skillsShBase + "/" + canonical}
 	if parts := strings.SplitN(canonical, "/", 3); len(parts) >= 2 {
@@ -445,8 +446,8 @@ func skillsShMetadata(canonical string, d *detail) map[string]any {
 	return out
 }
 
-// Identifier of the skill in its repository: under a usual skills folder, anywhere in its tree, at its root, or in a folder of its own
-// at the top. Empty when it is nowhere
+// discover locates a skill's GitHub path across standard folders, repo tree search, root skill,
+// or top-level subdirectories, returning an empty string if not found.
 func (s *skillsSh) discover(ctx context.Context, canonical string, d *detail) string {
 	repo, path, ok := splitRepo(canonical)
 	if !ok {
@@ -501,7 +502,7 @@ func (s *skillsSh) discover(ctx context.Context, canonical string, d *detail) st
 	return ""
 }
 
-// Whether any spelling of a token is a spelling of the skill's name, path or identifier's tail
+// sameSkill reports whether any normalized token matches the skill's name, path, or identifier tail.
 func sameSkill(m Meta, tokens []string) bool {
 	candidates := map[string]bool{}
 	tail := ""
@@ -522,7 +523,7 @@ func sameSkill(m Meta, tokens []string) bool {
 	return false
 }
 
-// Lower case spellings of a skill's token: as it is, with hyphens for underscores and slashes, its last part, without punctuation
+// spellings returns lowercase normalized variants of value with punctuation and delimiter variations.
 func spellings(value string) map[string]bool {
 	out := map[string]bool{}
 	plain := strings.ToLower(strings.Trim(strings.TrimSpace(stripHTML(value)), "/"))

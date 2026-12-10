@@ -8,8 +8,8 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// Opens the bytes of a blob to read, refusing a link, a junction or any other reparse point put in place of their file. Others may read
-// the file while it is open, and remove it or move another over it, as a sweep and a write of the same bytes do
+// openBlob opens a blob file while rejecting symlinks, junctions, and reparse points.
+// Allows concurrent readers, deletes, and replacements via shared read/delete access.
 func openBlob(path string) (*os.File, error) {
 	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {
@@ -32,5 +32,5 @@ func openBlob(path string) (*os.File, error) {
 	return os.NewFile(uintptr(handle), path), nil
 }
 
-// syncFolder does nothing on Windows, because Windows writes a move through with the moved file, so a folder does not need its own flush
+// syncFolder is a no-op on Windows because renames persist directory entries directly.
 func syncFolder(string) {}

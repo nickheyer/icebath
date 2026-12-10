@@ -26,9 +26,9 @@ import (
 )
 
 const (
-	// Longest one bws call may take
+	// Timeout for secret list invocations.
 	runTimeout = 30 * time.Second
-	// Longest a project list may take
+	// Timeout for project list invocations.
 	projectsTimeout = 15 * time.Second
 	cacheName       = "bws_cache.json"
 	encryptedName   = "bws_cache.enc.json"
@@ -36,7 +36,7 @@ const (
 	encryptedInfo   = "icebath-bws-encrypted-cache-v1"
 )
 
-// Kinds of a bws failure by the words of its error, the first rule to match winning
+// Error classification rules for bws failures, evaluated in order.
 var rules = []secrets.Rule{
 	{Kind: secrets.Timeout, Words: []string{"timed out", "did not answer within"}},
 	{Kind: secrets.BinaryMissing, Words: []string{"bws is not installed", "can't start"}},
@@ -44,30 +44,28 @@ var rules = []secrets.Rule{
 	{Kind: secrets.Network, Words: []string{"network", "connection", "resolve", "download", "dns"}},
 }
 
-// Bitwarden Secrets Manager through bws: the program found or installed, the projects a token sees, the secrets of a project with their
-// caches
+// Bws wraps the Bitwarden Secrets Manager CLI and encrypted/plaintext secret caches.
 type Bws struct {
 	packages *packages.Registry
 	cache    *secrets.Cache
 }
 
-// The bws program: on the search path, otherwise in the package store, otherwise installed now when asked and the profile allows it. Empty
-// when there is none
+// Find locates bws on PATH or in the package store, optionally installing it when allowed.
 func (b *Bws) Find(ctx context.Context, cfg *config.Config, install bool) string {
 	return b.packages.Host().Program(ctx, cfg, bitwardenpackages.Bws, "bws", install)
 }
 
-// Installs the pinned bws program as a user asked, its entry hashed again and repaired, and answers it
+// Install installs or repairs the pinned bws binary and returns its path.
 func (b *Bws) Install(ctx context.Context, cfg *config.Config) (string, error) {
 	return b.packages.Host().Provide(ctx, cfg, bitwardenpackages.Bws)
 }
 
-// Version of the program, "version unknown" when it says none
+// Version returns the installed bws version, or "version unknown".
 func (b *Bws) Version(ctx context.Context, binary string) string {
 	return secrets.Version(ctx, binary, nil)
 }
 
-// Environment of one bws call: the profile's variables with the token and the server, and no color
+// child constructs the environment for a bws invocation with token, server URL, and NO_COLOR set.
 func child(env map[string]string, token, server string) map[string]string {
 	out := maps.Clone(env)
 	if out == nil {
@@ -83,35 +81,35 @@ func child(env map[string]string, token, server string) map[string]string {
 	return out
 }
 
-// One pull of a project's secrets
+// Pull configures a secret fetch from a Bitwarden Secrets Manager project.
 type Pull struct {
 	Token, Project, Server string
-	// bws program, found and installed when allowed for none
+	// Path to bws binary, discovered and installed if empty.
 	Binary string
-	// Folder of the profile the caches are kept in
+	// Profile directory where cache files are stored.
 	Dir string
-	// Seconds a pull is reused for, and whether the caches are read and written at all
+	// Cache TTL and whether caching is enabled.
 	TTL   time.Duration
 	Cache bool
-	// An encrypted copy of the last pull, used past its ttl only when Bitwarden can't be reached, for at most MaxStale
+	// Store an AES-GCM encrypted cache used only on network/timeout failures up to MaxStale.
 	Encrypted bool
 	MaxStale  time.Duration
-	// Variables of the profile bws runs with
+	// Base environment passed to bws.
 	Env map[string]string
 }
 
-// Key of a pull's cache entries: the token by its fingerprint, the project and the server
+// key returns the cache key scoped by token fingerprint, project ID, and server URL.
 func (p Pull) key() string {
 	return strings.Join([]string{secrets.Fingerprint(p.Token), p.Project, p.Server}, "|")
 }
 
-// Secrets of the project by name, with warnings. A cached pull while it is fresh, a stale one only after a transport failure
+// Pull returns project secrets from cache when fresh, or fetches them via bws with stale-cache fallback on network/timeout errors.
 func (b *Bws) Pull(ctx context.Context, cfg *config.Config, p Pull) (map[string]string, []string, error) {
 	if p.Token == "" {
-		return nil, nil, errors.New("No Bitwarden access token is set. Add one under Bitwarden in /secrets.")
+		return nil, nil, errors.New("No Bitwarden access token is set. Add a token under Bitwarden in /secrets.")
 	}
 	if p.Project == "" {
-		return nil, nil, errors.New("No Bitwarden project is chosen. Pick one under Bitwarden in /secrets.")
+		return nil, nil, errors.New("No Bitwarden project is selected. Choose a project under Bitwarden in /secrets.")
 	}
 	key := p.key()
 	encrypted := func(age time.Duration) (secrets.Entry, bool) { return b.readEncrypted(p.Dir, key, p.Token, age) }
@@ -133,7 +131,7 @@ func (b *Bws) Pull(ctx context.Context, cfg *config.Config, p Pull) (map[string]
 		binary = b.Find(ctx, cfg, true)
 	}
 	if binary == "" {
-		return nil, nil, errors.New("bws is not installed, and icebath could not download it. Install it in /programs.")
+		return nil, nil, errors.New("bws is not installed and could not be downloaded. Install it in /programs.")
 	}
 	got, warnings, err := b.list(ctx, binary, p)
 	if err != nil {
@@ -143,17 +141,17 @@ func (b *Bws) Pull(ctx context.Context, cfg *config.Config, p Pull) (map[string]
 			found, label := false, ""
 			if p.Encrypted {
 				stale, found = encrypted(p.MaxStale)
-				label = "the encrypted offline copy"
+				label = "the encrypted offline cache"
 			} else if p.TTL > 0 {
 				var readErr error
 				if stale, found, readErr = b.cache.Read(p.Dir, key, time.Duration(1<<62)); readErr != nil {
 					return nil, nil, readErr
 				}
-				label = "the copy saved on this computer"
+				label = "the local cache"
 			}
 			if found {
 				b.cache.Remember(key, stale)
-				return stale.Secrets, []string{fmt.Sprintf("Bitwarden could not be reached, so icebath used %s from %s ago. %s", label,
+				return stale.Secrets, []string{fmt.Sprintf("Bitwarden is unreachable, using %s from %s ago. %s", label,
 					strs.Rounded(time.Since(stale.Fetched)), strs.Sentence(err.Error()))}, nil
 			}
 		}
@@ -173,10 +171,10 @@ func (b *Bws) Pull(ctx context.Context, cfg *config.Config, p Pull) (map[string]
 	return got, warnings, nil
 }
 
-// Numbered cause lines of a bws error dump
+// Matches numbered cause lines in bws error output.
 var causeNumber = regexp.MustCompile(`^\d+:\s*`)
 
-// A bws error dump reduced to its numbered causes, the text itself when it has none
+// summarize extracts numbered error causes from bws stderr, falling back to trimmed output.
 func summarize(raw string) string {
 	text := strings.TrimSpace(strings.ReplaceAll(raw, "\x1b", ""))
 	var causes []string
@@ -198,10 +196,10 @@ func summarize(raw string) string {
 	return text
 }
 
-// Asks bws for the secrets of the project, every one whose key is a variable name
+// list invokes bws to fetch all project secrets with keys that are valid environment variable names.
 func (b *Bws) list(ctx context.Context, binary string, p Pull) (map[string]string, []string, error) {
 	out, err := secrets.Run(ctx, []string{binary, "secret", "list", p.Project, "--output", "json"}, child(p.Env, p.Token, p.Server), runTimeout, "bws",
-		fmt.Sprintf("bws did not answer within %s while loading the secrets.", strs.Span(runTimeout)), nil)
+		fmt.Sprintf("bws timed out after %s while loading secrets.", strs.Span(runTimeout)), nil)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -210,19 +208,19 @@ func (b *Bws) list(ctx context.Context, binary string, p Pull) (map[string]strin
 		if text == "" {
 			text = out.Stdout
 		}
-		return nil, nil, fmt.Errorf("bws stopped with exit code %d: %s", out.Code, strs.Sentence(summarize(text)))
+		return nil, nil, fmt.Errorf("bws exited with code %d: %s", out.Code, strs.Sentence(summarize(text)))
 	}
 	raw := strings.TrimSpace(out.Stdout)
 	if raw == "" {
-		return map[string]string{}, []string{"bws printed nothing, so the project may have no secrets."}, nil
+		return map[string]string{}, []string{"bws returned empty output. The project may contain no secrets."}, nil
 	}
 	var payload any
 	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
-		return nil, nil, fmt.Errorf("bws printed something icebath can't read: %v.", err)
+		return nil, nil, fmt.Errorf("failed to parse bws secret output: %w", err)
 	}
 	items, ok := payload.([]any)
 	if !ok {
-		return nil, nil, errors.New("bws printed something other than a list of secrets.")
+		return nil, nil, errors.New("bws returned unexpected JSON instead of a secret list.")
 	}
 	found := map[string]string{}
 	var warnings []string
@@ -239,23 +237,23 @@ func (b *Bws) list(ctx context.Context, binary string, p Pull) (map[string]strin
 		if config.EnvName(key) {
 			found[key] = value
 		} else {
-			warnings = append(warnings, fmt.Sprintf("The secret %q was left out because its name can't be a variable name.", key))
+			warnings = append(warnings, fmt.Sprintf("Skipped secret %q because its name is not a valid environment variable.", key))
 		}
 	}
 	return found, warnings, nil
 }
 
-// One project a token sees
+// Project represents a Bitwarden Secrets Manager project.
 type Project struct {
 	ID, Name string
 }
 
-// Why listing the projects failed, and what that usually means: region for a token of another region, token for a wrong or revoked one
+// Refusal describes a failed project listing and its classified cause ("region" or "token").
 type Refusal struct {
 	Text, Cause string
 }
 
-// Words of a failed project list and what they usually mean, the first to match winning
+// Error substrings mapped to project-listing failure causes, evaluated in order.
 var causes = []struct {
 	words []string
 	cause string
@@ -276,10 +274,10 @@ func cause(text string) string {
 	return ""
 }
 
-// Projects the token sees on the server, or why Bitwarden would not list them
+// Projects lists all Bitwarden projects accessible to the given token.
 func (b *Bws) Projects(ctx context.Context, binary, token, server string, env map[string]string) ([]Project, *Refusal) {
 	out, err := secrets.Run(ctx, []string{binary, "project", "list", "--output", "json"}, child(env, token, server), projectsTimeout, "bws",
-		fmt.Sprintf("bws did not answer within %s while listing the projects.", strs.Span(projectsTimeout)), nil)
+		fmt.Sprintf("bws timed out after %s while listing projects.", strs.Span(projectsTimeout)), nil)
 	if err != nil {
 		return nil, &Refusal{Text: err.Error()}
 	}
@@ -288,7 +286,7 @@ func (b *Bws) Projects(ctx context.Context, binary, token, server string, env ma
 		if text == "" {
 			text = strings.TrimSpace(out.Stdout)
 		}
-		return nil, &Refusal{Text: "Bitwarden refused to list the projects: " + strs.Sentence(text), Cause: cause(text)}
+		return nil, &Refusal{Text: "Bitwarden failed to list projects: " + strs.Sentence(text), Cause: cause(text)}
 	}
 	raw := strings.TrimSpace(out.Stdout)
 	if raw == "" {
@@ -300,7 +298,7 @@ func (b *Bws) Projects(ctx context.Context, binary, token, server string, env ma
 		if json.Unmarshal([]byte(raw), &other) == nil {
 			return []Project{}, nil
 		}
-		return nil, &Refusal{Text: "bws printed a list of projects icebath can't read: " + strs.Sentence(err.Error())}
+		return nil, &Refusal{Text: "Failed to parse bws project list: " + strs.Sentence(err.Error())}
 	}
 	projects := []Project{}
 	for _, item := range items {
@@ -317,7 +315,7 @@ func (b *Bws) Projects(ctx context.Context, binary, token, server string, env ma
 	return projects, nil
 }
 
-// Field of a project as text, a question mark when it has none
+// field formats map[key] as a string, returning "?" if missing or nil.
 func field(m map[string]any, key string) string {
 	v, ok := m[key]
 	if !ok || v == nil {
@@ -329,7 +327,7 @@ func field(m map[string]any, key string) string {
 	return fmt.Sprint(v)
 }
 
-// Key of the encrypted cache: HKDF-SHA256 of the access token with the salt
+// encryptionKey derives the 32-byte AES-256 key for the encrypted cache using HKDF-SHA256.
 func encryptionKey(token string, salt []byte) []byte {
 	key, err := hkdf.Key(sha256.New, []byte(token), salt, encryptedInfo, 32)
 	if err != nil {
@@ -338,7 +336,7 @@ func encryptionKey(token string, salt []byte) []byte {
 	return key
 }
 
-// Keeps an AES-GCM copy of the pull keyed by its token, the plain cache file going once it is written
+// writeEncrypted stores an AES-GCM encrypted cache entry and removes any plaintext cache file.
 func (b *Bws) writeEncrypted(dir, key, token string, entry secrets.Entry) {
 	salt, nonce := make([]byte, 16), make([]byte, 12)
 	rand.Read(salt)
@@ -367,7 +365,7 @@ func (b *Bws) encryptedPath(dir string) string {
 	return (&secrets.Cache{Name: encryptedName}).Path(dir)
 }
 
-// The encrypted copy of the key when the token opens it and it is no older than age, never for no age
+// readEncrypted loads and decrypts the offline cache if valid for key, token, and maximum age.
 func (b *Bws) readEncrypted(dir, key, token string, age time.Duration) (secrets.Entry, bool) {
 	if age <= 0 {
 		return secrets.Entry{}, false
@@ -423,7 +421,7 @@ func (b *Bws) readEncrypted(dir, key, token string, age time.Duration) (secrets.
 	return entry, true
 }
 
-// Forgets every pull kept, in this process and in both files, after a new token
+// Clear removes both in-memory and on-disk caches (plaintext and encrypted) after a token change.
 func (b *Bws) Clear(dir string) {
 	b.cache.Clear(dir)
 	secrets.RemoveFile(b.encryptedPath(dir))

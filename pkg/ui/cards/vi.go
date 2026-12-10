@@ -19,32 +19,32 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// viMode is the editing mode of a message box while vi keys are on
+// viMode represents the editing mode of a text input when vi bindings are enabled.
 type viMode int
 
 const (
-	// viInsert types text the way the box does without vi keys
+	// Insert mode behaves like standard text input.
 	viInsert viMode = iota
-	// viNormal takes every typed key as a command
+	// Normal mode interprets keys as vi commands.
 	viNormal
-	// viReplace types over the text under the cursor
+	// Replace mode overwrites characters under the cursor.
 	viReplace
-	// viVisual selects characters from the anchor to the cursor, and viVisualLine whole lines
+	// Visual mode selects character ranges from anchor to cursor; viVisualLine selects full lines.
 	viVisual
 	viVisualLine
 )
 
-// viKey is a key the vi keys take: a typed character, or one of the named keys below. A named key is a control character or a character
-// from the private use area, so a macro keeps every key in a register's text and a register's text plays back as keys.
+// viKey represents a vi keystroke: either a literal rune or a named control/special key
+// encoded using control characters or private-use runes so macros round-trip cleanly through registers.
 type viKey rune
 
 const (
 	viNewline viKey = '\n'
 	viEnter   viKey = '\r'
-	// viRedo is the redo key, ctrl+r
+	// viRedo is Ctrl+R.
 	viRedo viKey = 0x12
 	viEsc  viKey = 0x1b
-	// viBack is backspace
+	// viBack is Backspace.
 	viBack   viKey = 0x7f
 	viUp     viKey = 0xf700
 	viDown   viKey = 0xf701
@@ -55,7 +55,7 @@ const (
 	viEnd    viKey = 0xf72b
 )
 
-// named reports whether the key is a named key rather than a typed character
+// named reports whether the key is a named special key rather than a typed character.
 func (k viKey) named() bool {
 	switch k {
 	case viNewline, viEnter, viRedo, viEsc, viBack:
@@ -64,7 +64,7 @@ func (k viKey) named() bool {
 	return k >= viUp && k <= viEnd
 }
 
-// viKeys returns the keys that type the text
+// viKeys converts a string into typed viKey values.
 func viKeys(text string) []viKey {
 	out := make([]viKey, 0, len(text))
 	for _, r := range text {
@@ -76,15 +76,15 @@ func viKeys(text string) []viKey {
 }
 
 const (
-	// viToEnd is the column j and k keep after $: the end of every line
+	// viToEnd is the sentinel column sticky across j/k after '$'.
 	viToEnd = 1 << 30
-	// viMost is the largest count a command takes
+	// viMost caps numeric command counts.
 	viMost = 1 << 16
-	// viBudget is the most keys one press runs, so a macro that plays itself comes to an end
+	// viBudget bounds total keys executed per press to prevent infinite recursive macros.
 	viBudget = 1 << 16
 )
 
-// viDo is the work the box does for a key besides taking the text and the cursor
+// viDo specifies the side effect a vi command requests beyond updating text and cursor.
 type viDo int
 
 const (
@@ -95,46 +95,43 @@ const (
 	viDoPaste
 )
 
-// viDid is what the box does after the vi keys took a key, besides taking the text and the cursor they return
+// viDid describes post-key side effects requested by vi execution alongside updated text and cursor.
 type viDid struct {
 	do viDo
-	// n is the number of steps to undo or redo, or of copies to paste
+	// n is the undo, redo, or paste repeat count.
 	n int
-	// copy is the text for the system clipboard while copied is true
+	// copy stores clipboard text when copied is true.
 	copy   string
 	copied bool
-	// near and far are the ends of the selection to show while a visual mode is on, as rune offsets: the selection starts at near and the
-	// box's caret ends it at far
+	// near and far define the visual selection endpoints (start at near, caret at far) as rune offsets.
 	near, far int
-	// missed is a search that found nothing, for the notice
+	// missed stores the failed search pattern for display.
 	missed string
 }
 
-// viReg is what a register holds: its text, and whether the text is whole lines, each ending with a line break
+// viReg stores register text and whether it is linewise (trailing newline per line).
 type viReg struct {
 	text  string
 	lines bool
 }
 
-// viQueued is one step waiting to run: a key, or text that goes in as typed while insert mode is on. auto is true for a step a macro or
-// the repeat key queued rather than the user.
+// viQueued represents a pending execution step (key or literal text for insert mode).
+// auto distinguishes macro/repeat-queued steps from direct user input.
 type viQueued struct {
 	k    viKey
 	text []rune
 	auto bool
 }
 
-// viChange is the last change: the steps the repeat key plays again, its count (0 for none), and whether a visual selection made it, which
-// keeps the count the selection's steps hold when it plays again
+// viChange records the last repeatable edit, its repeat count (0 if unset), and whether it came from visual mode.
 type viChange struct {
 	steps  []viQueued
 	n      int
 	visual bool
 }
 
-// viTyping is an insert or a replace under way. An insert keeps the text and the cursor from when it began, the count of the command that
-// began it and how many times its text goes in, the line that command opened ('o' or 'O', 0 for none), and the command's steps, which the
-// repeat key plays before the text. A replace keeps the characters it typed over (-1 for one it added) and the keys typed so far.
+// viTyping tracks an active insert or replace session for repeat ('.') and undo grouping,
+// recording initial state, repeat count, opened line ('o'/'O'), or overwritten characters for replace.
 type viTyping struct {
 	ok      bool
 	text    []rune
@@ -148,29 +145,28 @@ type viTyping struct {
 	typed   []viKey
 }
 
-// viCmd is the command half typed in normal or a visual mode
+// viCmd tracks a partially entered command in normal or visual mode.
 type viCmd struct {
-	// n1 and n2 are the counts typed before the operator and after it, 0 for none
+	// n1 and n2 store pre-operator and post-operator numeric counts (0 if unset).
 	n1, n2 int
 	reg    rune
 	op     string
-	// wait is the key that waits for one more: '"', 'g', 'f', 'F', 't', 'T', 'r', 'q', '@', or 'i' and 'a' for a text object
+	// wait stores the pending key waiting for a character argument (register, motion, replace, macro, or text object).
 	wait rune
-	// asking is '/' or '?' while a search is typed, and query the text typed so far
+	// asking is '/' or '?' during inline search input, with query storing the entered text.
 	asking rune
 	query  []rune
-	// shown is what the line above the input shows of the command, and keys are the command's keys without its counts
+	// shown formats the pending command for the status line; keys records command keystrokes without counts.
 	shown []rune
 	keys  []viQueued
 }
 
-// count returns the command's count, the counts before and after its operator multiplied, and whether one was typed
+// count returns the effective repeat count (n1*n2, or 1 when neither was entered) and whether any count was supplied.
 func (c *viCmd) count() (int, bool) {
 	return min(max(c.n1, 1)*max(c.n2, 1), viMost), c.n1 > 0 || c.n2 > 0
 }
 
-// digit takes a count digit, and reports false for a key that is no digit of a count here: 0 is the start of the line until a count is
-// under way
+// digit consumes a count digit and returns false when key is not part of a count (leading '0' means line start).
 func (c *viCmd) digit(k viKey) bool {
 	if k < '0' || k > '9' || c.wait != 0 {
 		return false
@@ -187,7 +183,7 @@ func (c *viCmd) digit(k viKey) bool {
 	return true
 }
 
-// viKind is how an operator takes the text from the cursor to where a motion went
+// viKind specifies how an operator applies a motion range (characterwise exclusive/inclusive, or linewise).
 type viKind int
 
 const (
@@ -196,14 +192,13 @@ const (
 	viLinewise
 )
 
-// viRange is the text an operator takes: from its first offset to its last, taken as its kind says
+// viRange identifies an operator target range from first to last rune offset along with its inclusion kind.
 type viRange struct {
 	from, to int
 	kind     viKind
 }
 
-// span returns the offsets of the text the range holds, [a, b): whole lines run from the start of the first to the end of the last without
-// its line break. An inclusive range takes a line break under its end only for a visual selection.
+// span resolves the range into [a, b) rune offsets; linewise spans run from line start to line end without trailing newline.
 func (r viRange) span(t []rune, visual bool) (int, int) {
 	if r.kind == viLinewise {
 		return viLineStart(t, r.from), viLineEnd(t, r.to)
@@ -214,78 +209,74 @@ func (r viRange) span(t []rune, visual bool) (int, int) {
 	return r.from, r.to
 }
 
-// viDrawn is the selection the box drew: the text under it, where it starts and where the caret ends it
+// viDrawn caches the active visual selection text and endpoints rendered on the textarea.
 type viDrawn struct {
 	ok        bool
 	value     string
 	near, far int
 }
 
-// viSought is a search: its text, whether it goes backward, and whether it matches whole words only
+// viSought records a search pattern, direction, and whole-word matching mode.
 type viSought struct {
 	text  []rune
 	back  bool
 	whole bool
 }
 
-// viChosen is the last visual selection, which gv selects again
+// viChosen saves the previous visual selection for reselection via gv.
 type viChosen struct {
 	ok         bool
 	mode       viMode
 	anchor, at int
 }
 
-// vi is the vi keys' state in a message box. Every command is a function over the text and the cursor, so the box applies what one
-// returns through its own snapshots.
+// vi stores vim modal state for a composer input; commands return updated text and cursor snapshots applied via composer.restore.
 type vi struct {
 	on   bool
 	mode viMode
 	cmd  viCmd
-	// anchor is the end of a visual selection that stays while motions move the cursor, and at is the cursor in a visual mode, where the
-	// box's caret shows the selection's far end instead
+	// anchor is the fixed start of a visual selection; at is the active cursor while the textarea caret shows the far end.
 	anchor, at int
 	drawn      viDrawn
-	// want is the column j and k keep while wants is true, viToEnd for the end of every line. vertical is true for a key that moved up or
-	// down, which keeps the column for the next one.
+	// want stores the target column for vertical motions when wants is true; vertical preserves want across consecutive up/down steps.
 	want     int
 	wants    bool
 	vertical bool
-	// find is the last f, F, t or T and found its character, which ; and , look for again
+	// find records the last f/F/t/T target character for ';' and ',' repeat motions.
 	find, found rune
 	search      viSought
-	// missed is a search that found nothing during the key under way
+	// missed records a failed search pattern during the active key press.
 	missed string
 	regs   map[rune]viReg
 	typing viTyping
 	last   viChange
-	// stopped is where insert mode last ended, for gi, and inserted the text the last insert put in, for the . register
+	// stopped records the last insert exit offset (for gi) and inserted text (for the '.' register).
 	stopped  int
 	inserted string
-	// rec is the register a macro records into, 0 while none records, and recorded holds the keys so far
+	// rec is the active macro recording register (0 if inactive); recorded accumulates recorded keys.
 	rec      rune
 	recorded []viKey
-	// played is the register @@ plays again
+	// played records the last executed macro register for '@@'.
 	played rune
-	// queue holds the steps waiting to run, and waiting is true while the box reads the clipboard for a put before the queue goes on
+	// queue stores pending queued steps; waiting pauses execution while async clipboard paste resolves.
 	queue   []viQueued
 	waiting bool
 	chosen  viChosen
-	// mark is the place in the box's undo trail of the text from before the insert or the replace under way while marked is true, so
-	// leaving insert mode makes the whole insert one step
+	// mark tracks the pre-insert/replace undo snapshot index when marked is true so exiting groups all edits into one undo step.
 	mark   int
 	marked bool
 }
 
-// visual reports whether a visual mode is on
+// visual reports whether visual or visual-line mode is active.
 func (v *vi) visual() bool { return v.mode == viVisual || v.mode == viVisualLine }
 
-// pending reports whether a command is half typed
+// pending reports whether a partial command is in progress.
 func (v *vi) pending() bool { return len(v.cmd.shown) > 0 || v.cmd.asking != 0 }
 
-// pend returns what is half typed in normal or a visual mode, as the line above the input shows it
+// pend returns the pending command display string for normal or visual mode.
 func (v *vi) pend() string { return string(v.cmd.shown) + string(v.cmd.query) }
 
-// word returns the mode's name for the line above the input
+// word returns the current mode label for display above the input.
 func (v *vi) word() string {
 	switch v.mode {
 	case viNormal:
@@ -300,16 +291,15 @@ func (v *vi) word() string {
 	return lang.T("INSERT")
 }
 
-// note keeps keys the box took itself in the macro being recorded
+// note appends keys handled directly by the textarea into an active macro recording.
 func (v *vi) note(ks ...viKey) {
 	if v.rec != 0 {
 		v.recorded = append(v.recorded, ks...)
 	}
 }
 
-// press runs a key through the vi keys, then the steps it set going, a macro or the repeat key, until they end or wait for the box to
-// undo, redo or paste. It returns the text, the cursor, and what the box does besides. A key pressed while the box still reads the
-// clipboard for a put drops the steps that waited for it, so the key always goes in.
+// press executes a keystroke and drains queued macro/repeat steps until completion or an async undo/redo/paste pause;
+// direct user input clears any steps waiting on an async clipboard read.
 func (v *vi) press(t []rune, at int, k viKey) ([]rune, int, viDid) {
 	if v.rec != 0 {
 		v.recorded = append(v.recorded, k)
@@ -322,7 +312,7 @@ func (v *vi) press(t []rune, at int, k viKey) ([]rune, int, viDid) {
 	return v.run(t, at)
 }
 
-// run takes the steps waiting in the queue. A step a macro or the repeat key queued that fails drops the rest of what they queued.
+// run executes queued macro or repeat steps, aborting remaining automated steps if one fails.
 func (v *vi) run(t []rune, at int) ([]rune, int, viDid) {
 	var did viDid
 	for budget := viBudget; len(v.queue) > 0 && !v.waiting; budget-- {
@@ -364,7 +354,7 @@ func (v *vi) run(t []rune, at int) ([]rune, int, viDid) {
 	return t, at, did
 }
 
-// step takes one queued step in the mode that is on
+// step dispatches a single queued step in the current mode.
 func (v *vi) step(t []rune, at int, q viQueued) ([]rune, int, viDid, bool) {
 	if q.text != nil {
 		if v.mode != viInsert {
@@ -386,22 +376,22 @@ func (v *vi) step(t []rune, at int, q viQueued) ([]rune, int, viDid, bool) {
 	return t, at, did, ok
 }
 
-// done ends the command and keeps the text and the cursor
+// done clears partial command state and returns the updated text and cursor.
 func (v *vi) done(t []rune, at int) ([]rune, int, viDid, bool) {
 	v.cmd = viCmd{}
 	return t, at, viDid{}, true
 }
 
-// fail drops the command half typed and changes nothing
+// fail cancels partial command state without modifying text.
 func (v *vi) fail(t []rune, at int) ([]rune, int, viDid, bool) {
 	v.cmd = viCmd{}
 	return t, at, viDid{}, false
 }
 
-// more keeps the command half typed for the next key
+// more keeps partial command state open for the next keystroke.
 func (v *vi) more(t []rune, at int) ([]rune, int, viDid, bool) { return t, at, viDid{}, true }
 
-// changed records the command just run as the change the repeat key plays again, and ends it
+// changed records the executed command as the last repeatable change and finishes it.
 func (v *vi) changed() {
 	n, counted := v.cmd.count()
 	if !counted {
@@ -411,7 +401,7 @@ func (v *vi) changed() {
 	v.cmd = viCmd{}
 }
 
-// command takes a key in normal or a visual mode
+// command handles a key in normal or visual mode.
 func (v *vi) command(t []rune, at int, k viKey) ([]rune, int, viDid, bool) {
 	c := &v.cmd
 	if c.asking != 0 {
@@ -445,7 +435,7 @@ func (v *vi) command(t []rune, at int, k viKey) ([]rune, int, viDid, bool) {
 	return v.normalKey(t, at, k)
 }
 
-// normalKey takes the key that names a command in normal mode
+// normalKey executes a normal-mode command key.
 func (v *vi) normalKey(t []rune, at int, k viKey) ([]rune, int, viDid, bool) {
 	c := &v.cmd
 	n, counted := c.count()
@@ -516,8 +506,7 @@ func (v *vi) normalKey(t []rune, at int, k viKey) ([]rune, int, viDid, bool) {
 	return v.motion(t, at, viMotions[k], 0)
 }
 
-// visualKey takes the key that names a command in a visual mode: a motion moves the cursor, the far end of the selection, and an operator
-// works on the selection and returns to normal mode
+// visualKey executes a visual-mode key (extending selection on motions, running operators, and returning to normal mode).
 func (v *vi) visualKey(t []rune, at int, k viKey) ([]rune, int, viDid, bool) {
 	c := &v.cmd
 	sel := v.selection(t, at)
@@ -576,7 +565,7 @@ func (v *vi) visualKey(t []rune, at int, k viKey) ([]rune, int, viDid, bool) {
 	return v.operate(t, at, sel, false)
 }
 
-// operand takes the key after an operator: the operator doubled for whole lines, a text object, or a motion
+// operand consumes the target after an operator (doubled operator for linewise, text object, or motion).
 func (v *vi) operand(t []rune, at int, k viKey) ([]rune, int, viDid, bool) {
 	c := &v.cmd
 	n, _ := c.count()
@@ -595,7 +584,7 @@ func (v *vi) operand(t []rune, at int, k viKey) ([]rune, int, viDid, bool) {
 	return v.motion(t, at, viMotions[k], 0)
 }
 
-// waited takes the key that a command waited for
+// waited consumes the argument key for a multi-key command.
 func (v *vi) waited(t []rune, at int, w rune, k viKey) ([]rune, int, viDid, bool) {
 	c := &v.cmd
 	n, _ := c.count()
@@ -633,7 +622,7 @@ func (v *vi) waited(t []rune, at int, w rune, k viKey) ([]rune, int, viDid, bool
 	return v.fail(t, at)
 }
 
-// gKey takes the key after g
+// gKey executes a 'g'-prefixed command key.
 func (v *vi) gKey(t []rune, at int, k viKey) ([]rune, int, viDid, bool) {
 	c := &v.cmd
 	n, _ := c.count()
@@ -666,8 +655,7 @@ func (v *vi) gKey(t []rune, at int, k viKey) ([]rune, int, viDid, bool) {
 	return v.motion(t, at, name, 0)
 }
 
-// asked takes a key while a search is typed after / or ?: Enter runs it as a motion, Esc drops it, and backspace takes a character off it,
-// or drops it when it is empty
+// asked handles a key during '/' or '?' search entry (Enter executes, Esc cancels, Backspace edits or cancels when empty).
 func (v *vi) asked(t []rune, at int, k viKey) ([]rune, int, viDid, bool) {
 	c := &v.cmd
 	c.keys = append(c.keys, viQueued{k: k})
@@ -698,18 +686,17 @@ func (v *vi) asked(t []rune, at int, k viKey) ([]rune, int, viDid, bool) {
 	return v.more(t, at)
 }
 
-// viMotions names the motion each key makes
+// viMotions maps motion keys to motion identifiers.
 var viMotions = map[viKey]string{
 	'h': "h", 'l': "l", 'j': "j", 'k': "k", 'w': "w", 'W': "W", 'b': "b", 'B': "B", 'e': "e", 'E': "E", '0': "0", '^': "^", '$': "$",
 	'|': "|", 'G': "G", '%': "%", '{': "{", '}': "}", 'n': "n", 'N': "N", '*': "*", '#': "#", ';': ";", ',': ",", ' ': " ", '+': "+",
 	'-': "-", '_': "_", viBack: "bs", viLeft: "h", viRight: "l", viUp: "k", viDown: "j", viHome: "0", viEnd: "$",
 }
 
-// viOne marks the motions whose deletes always go to register 1, as in vim
+// viOne marks motions whose deletions always go to numbered register '1', matching vim.
 var viOne = map[string]bool{"%": true, "{": true, "}": true, "n": true, "N": true, "*": true, "#": true, "g*": true, "g#": true}
 
-// motion moves by the named motion: an operator takes the text from the cursor to where it went, a visual mode moves the selection's far
-// end, and normal mode moves the cursor there
+// motion applies a motion for an active operator, visual selection update, or normal-mode cursor move.
 func (v *vi) motion(t []rune, at int, name string, arg rune) ([]rune, int, viDid, bool) {
 	c := &v.cmd
 	n, counted := c.count()
@@ -731,8 +718,7 @@ func (v *vi) motion(t []rune, at int, name string, arg rune) ([]rune, int, viDid
 	return t, viHeld(t, to), viDid{}, true
 }
 
-// move returns where the named motion goes from at with the count n, and how an operator takes the text up to there. It reports false for
-// a motion that cannot go.
+// move computes the destination offset and operator range kind for motion name from at with count n.
 func (v *vi) move(t []rune, at int, name string, arg rune, n int, counted bool) (int, viKind, bool) {
 	op, visual := v.cmd.op != "", v.visual()
 	ls, le := viLineStart(t, at), viLineEnd(t, at)
@@ -910,7 +896,7 @@ func (v *vi) move(t []rune, at int, name string, arg rune, n int, counted bool) 
 	return at, viExclusive, false
 }
 
-// seek moves to the nth match of the search text, and keeps the text it missed when nothing matches
+// seek jumps to the nth match of query, recording missed text if no match is found.
 func (v *vi) seek(t []rune, at int, q []rune, back, whole bool, n int) (int, viKind, bool) {
 	to, ok := viSeek(t, at, q, back, whole, n)
 	if !ok {
@@ -919,8 +905,7 @@ func (v *vi) seek(t []rune, at int, q []rune, back, whole bool, n int) (int, viK
 	return to, viExclusive, ok
 }
 
-// operate applies the operator waiting in the command to the range, and ends the command. special marks a motion whose deletes always go
-// to register 1.
+// operate applies the pending operator to range, putting special motions into register '1' on delete.
 func (v *vi) operate(t []rune, at int, r viRange, special bool) ([]rune, int, viDid, bool) {
 	c := v.cmd
 	n, counted := c.count()
@@ -936,7 +921,7 @@ func (v *vi) operate(t []rune, at int, r viRange, special bool) ([]rune, int, vi
 	}
 	v.cmd = viCmd{}
 	if c.op == "d" && r.kind != viLinewise && !visual && viLine(t, r.from) < viLine(t, r.to) {
-		// A delete over lines that leaves only blanks after it, from the line's indent, takes the whole lines
+		// Deleting across lines that leaves only whitespace before/after promotes the range to linewise.
 		end := r.to
 		if r.kind == viInclusive && end < len(t) && t[end] != '\n' {
 			end++
@@ -1026,7 +1011,7 @@ func (v *vi) operate(t []rune, at int, r viRange, special bool) ([]rune, int, vi
 	return out, viHeld(out, to), viDid{}, true
 }
 
-// whole applies the operator to n whole lines from the cursor's line, as a doubled operator does
+// whole applies the active operator to n full lines starting from the cursor line (doubled operator).
 func (v *vi) whole(t []rune, at, n int) ([]rune, int, viDid, bool) {
 	line, lines := viLine(t, at), viLines(t)
 	if n > 1 && line == lines-1 {
@@ -1035,7 +1020,7 @@ func (v *vi) whole(t []rune, at, n int) ([]rune, int, viDid, bool) {
 	return v.operate(t, at, viRange{from: at, to: viLineAt(t, min(line+n-1, lines-1)), kind: viLinewise}, false)
 }
 
-// changeWord is cw and cW: on a word they change to its end, as ce does, and on blanks they change up to the next word, as dw does
+// changeWord implements cw and cW (moving to word end on words, or to the next word across whitespace).
 func (v *vi) changeWord(t []rune, at int, big bool, n int) ([]rune, int, viDid, bool) {
 	if at < len(t) && t[at] != '\n' && !viBlank(t[at]) {
 		to, _ := viWordEnd(t, at, n, big, true, false)
@@ -1050,8 +1035,7 @@ func (v *vi) changeWord(t []rune, at int, big bool, n int) ([]rune, int, viDid, 
 	return v.motion(t, at, "w", 0)
 }
 
-// insert enters insert mode at the place the command names: i at the cursor, a after it, I before the line's first non-blank, gI at its
-// start, A at its end, o and O on a new line below or above, gi where insert mode last ended. The count types the insert that many times.
+// insert enters insert mode at the target position (i, a, I, gI, A, o, O, or gi), repeating typed text count times.
 func (v *vi) insert(t []rune, at int, name string) ([]rune, int, viDid, bool) {
 	n, counted := v.cmd.count()
 	ls, le := viLineStart(t, at), viLineEnd(t, at)
@@ -1081,7 +1065,7 @@ func (v *vi) insert(t []rune, at int, name string) ([]rune, int, viDid, bool) {
 	return t, at, viDid{}, true
 }
 
-// begin starts an insert that a command began, from the text and the cursor it left
+// begin starts tracking an active insert session from initial text and cursor.
 func (v *vi) begin(t []rune, at int, steps []viQueued, n, times int, open rune, visual bool) {
 	v.typing = viTyping{ok: true, text: slices.Clone(t), at: at, n: n, times: max(times, 1), open: open, keys: slices.Clone(steps),
 		visual: visual}
@@ -1089,16 +1073,14 @@ func (v *vi) begin(t []rune, at int, steps []viQueued, n, times int, open rune, 
 	v.mode = viInsert
 }
 
-// typed begins an insert for the repeat key at the text and the cursor from before the first change typed in insert mode, the way i
-// begins one, when no command began one
+// typed initializes repeat state for an unprefixed insert from pre-edit snapshot text and cursor.
 func (v *vi) typed(t []rune, at int) {
 	if v.mode == viInsert && !v.typing.ok {
 		v.typing = viTyping{ok: true, text: slices.Clone(t), at: at, times: 1, keys: []viQueued{{k: 'i'}}}
 	}
 }
 
-// insertKey takes a key in insert mode, where the vi keys see one only from a macro, the repeat key or the tests: the box types the
-// user's own keys itself
+// insertKey handles queued automated keys in insert mode (macro, repeat, or tests; direct user input goes straight to textarea).
 func (v *vi) insertKey(t []rune, at int, k viKey) ([]rune, int, viDid, bool) {
 	switch k {
 	case viEsc:
@@ -1108,7 +1090,7 @@ func (v *vi) insertKey(t []rune, at int, k viKey) ([]rune, int, viDid, bool) {
 	case viRedo:
 		return t, at, viDid{do: viDoRedo, n: 1}, true
 	case viUp, viDown, viLeft, viRight, viHome, viEnd:
-		// A move ends the insert under way, and the next text typed begins another
+		// Any cursor motion splits the active insert undo group and starts a new repeatable insert.
 		v.typing.ok = false
 		return t, viStep(t, at, k), viDid{}, true
 	}
@@ -1128,8 +1110,8 @@ func (v *vi) insertKey(t []rune, at int, k viKey) ([]rune, int, viDid, bool) {
 	return viSplice(t, at, at, []rune{rune(k)}), at + 1, viDid{}, true
 }
 
-// stop leaves insert mode for normal mode. The text the insert typed goes in again for its count, the repeat key and the . register learn
-// the insert, and the cursor steps back onto the last character typed unless it is at the start of its line.
+// stop exits insert mode to normal mode, repeating inserted text count times, updating '.' and the '.' register,
+// and stepping back onto the last typed character unless at line start.
 func (v *vi) stop(t []rune, at int) ([]rune, int, viDid, bool) {
 	if s := v.typing; s.ok {
 		back, fwd, put := viInserted(s.text, s.at, t)
@@ -1164,8 +1146,7 @@ func (v *vi) stop(t []rune, at int) ([]rune, int, viDid, bool) {
 	return t, at, viDid{}, true
 }
 
-// viInserted compares the text from when an insert began at the offset at with the text now: how many characters before and after at
-// the insert took out, and what it put in their place
+// viInserted diffs the initial snapshot text against the current text to extract prefix removal count and inserted string.
 func viInserted(was []rune, at int, now []rune) (int, int, []rune) {
 	p := 0
 	for p < at && p < len(now) && was[p] == now[p] {
@@ -1178,8 +1159,7 @@ func viInserted(was []rune, at int, now []rune) (int, int, []rune) {
 	return at - p, len(was) - s - at, now[p : len(now)-s]
 }
 
-// replace enters replace mode, where each typed character takes the place of the one under the cursor. The count types the same keys
-// over the text that many times.
+// replace enters replace mode, repeating overwritten/inserted keystrokes count times.
 func (v *vi) replace(t []rune, at int) ([]rune, int, viDid, bool) {
 	n, counted := v.cmd.count()
 	nn := 0
@@ -1192,8 +1172,7 @@ func (v *vi) replace(t []rune, at int) ([]rune, int, viDid, bool) {
 	return t, at, viDid{}, true
 }
 
-// replaceKey takes a key in replace mode: a typed character goes over the one under the cursor, backspace steps back and puts back what
-// was there, and Esc returns to normal mode
+// replaceKey handles keys in replace mode (overwrite, restore on backspace, or exit to normal mode on Esc).
 func (v *vi) replaceKey(t []rune, at int, k viKey) ([]rune, int, viDid, bool) {
 	s := &v.typing
 	switch k {
@@ -1236,7 +1215,7 @@ func (v *vi) replaceKey(t []rune, at int, k viKey) ([]rune, int, viDid, bool) {
 	case viRedo, viDelete:
 		return t, at, viDid{}, true
 	case viUp, viDown, viLeft, viRight, viHome, viEnd:
-		// A move starts the replace over from the new place
+		// Moving resets replace tracking to the new cursor position.
 		v.typing = viTyping{ok: true, times: 1, keys: []viQueued{{k: 'R'}}}
 		return t, viStep(t, at, k), viDid{}, true
 	}
@@ -1244,8 +1223,7 @@ func (v *vi) replaceKey(t []rune, at int, k viKey) ([]rune, int, viDid, bool) {
 	return t, at, viDid{}, true
 }
 
-// over types one character in replace mode: over the character under the cursor, or added at the end of the line, as a line break always
-// is
+// over overwrites a single character in replace mode, or appends at line end before a newline.
 func (v *vi) over(t []rune, at int, k viKey) ([]rune, int) {
 	s := &v.typing
 	s.typed = append(s.typed, k)
@@ -1258,7 +1236,7 @@ func (v *vi) over(t []rune, at int, k viKey) ([]rune, int) {
 	return viSplice(t, at, at, []rune{rune(k)}), at + 1
 }
 
-// replaceChars is r: n characters from the cursor become the typed one, or one line break for Enter
+// replaceChars implements 'r', replacing n characters from the cursor with the typed character (or newline).
 func (v *vi) replaceChars(t []rune, at int, k viKey, n int) ([]rune, int, viDid, bool) {
 	if at+n > viLineEnd(t, at) || k.named() && k != viEnter && k != viNewline {
 		return v.fail(t, at)
@@ -1273,7 +1251,7 @@ func (v *vi) replaceChars(t []rune, at int, k viKey, n int) ([]rune, int, viDid,
 	return t, at + n - 1, viDid{}, true
 }
 
-// replaceSelection is r in a visual mode: every character of the selection but a line break becomes the typed one
+// replaceSelection implements 'r' in visual mode, replacing non-newline characters in the selection.
 func (v *vi) replaceSelection(t []rune, at int, k viKey) ([]rune, int, viDid, bool) {
 	if k.named() {
 		return v.fail(t, at)
@@ -1290,7 +1268,7 @@ func (v *vi) replaceSelection(t []rune, at int, k viKey) ([]rune, int, viDid, bo
 	return t, viHeld(t, a), viDid{}, true
 }
 
-// tilde is ~: it changes the case of n characters from the cursor and moves past them
+// tilde implements '~', toggling case on n characters and advancing.
 func (v *vi) tilde(t []rune, at, n int) ([]rune, int, viDid, bool) {
 	end := viLineEnd(t, at)
 	if at >= end {
@@ -1304,7 +1282,7 @@ func (v *vi) tilde(t []rune, at, n int) ([]rune, int, viDid, bool) {
 	return t, min(stop, viLineLast(t, at)), viDid{}, true
 }
 
-// joinLines is J and gJ: it joins n lines from the cursor's, two at least
+// joinLines implements J and gJ, joining at least two lines starting at the cursor.
 func (v *vi) joinLines(t []rune, at, n int, spaces bool) ([]rune, int, viDid, bool) {
 	out, to, ok := viJoin(t, at, n, spaces)
 	if !ok {
@@ -1314,7 +1292,7 @@ func (v *vi) joinLines(t []rune, at, n int, spaces bool) ([]rune, int, viDid, bo
 	return out, to, viDid{}, true
 }
 
-// joinSelection is J and gJ in a visual mode: it joins the selected lines, two at least
+// joinSelection implements J and gJ on visually selected lines.
 func (v *vi) joinSelection(t []rune, at int, spaces bool) ([]rune, int, viDid, bool) {
 	steps := v.visualSteps(t, at)
 	a, b := min(v.anchor, at), max(v.anchor, at)
@@ -1327,9 +1305,7 @@ func (v *vi) joinSelection(t []rune, at int, spaces bool) ([]rune, int, viDid, b
 	return out, to, viDid{}, true
 }
 
-// viJoin joins n lines from the line holding at, two at least and as many as there are. With spaces one space joins two lines, none when
-// the first ends with a blank, the second is empty or starts with a closing bracket, and the second loses its indent; without spaces the
-// lines join as they are. The cursor goes where the last two lines joined.
+// viJoin joins n lines from at (minimum 2), trimming leading indentation and inserting a single space unless disabled or unnecessary.
 func viJoin(t []rune, at, n int, spaces bool) ([]rune, int, bool) {
 	line, lines := viLine(t, at), viLines(t)
 	if line == lines-1 {
@@ -1353,8 +1329,7 @@ func viJoin(t []rune, at, n int, spaces bool) ([]rune, int, bool) {
 	return t, viHeld(t, to), true
 }
 
-// put is p and P: a register's text after the cursor or before it, count times, and whole lines below or above the cursor's line. after
-// leaves the cursor just past the text, as gp and gP do. The clipboard registers are the box's own paste.
+// put implements p/P/gp/gP, pasting characterwise or linewise register contents and delegating clipboard registers to the input.
 func (v *vi) put(t []rune, at int, before, after bool) ([]rune, int, viDid, bool) {
 	reg := v.cmd.reg
 	n, _ := v.cmd.count()
@@ -1380,7 +1355,7 @@ func (v *vi) put(t []rune, at int, before, after bool) ([]rune, int, viDid, bool
 		if pos <= len(t) {
 			out = viSplice(t, pos, pos, block)
 		} else {
-			// Below the last line, which has no line break of its own
+			// Insert below the final line when it has no trailing newline.
 			out = viSplice(t, len(t), len(t), append([]rune{'\n'}, block[:len(block)-1]...))
 		}
 		if after {
@@ -1401,8 +1376,7 @@ func (v *vi) put(t []rune, at int, before, after bool) ([]rune, int, viDid, bool
 	return out, at + len(block) - 1, viDid{}, true
 }
 
-// putOver is p and P in a visual mode: a register's text takes the place of the selection. p keeps what the selection held in the unnamed
-// register, and P leaves the registers as they are.
+// putOver replaces the visual selection with a register's contents, saving replaced text in the unnamed register on p.
 func (v *vi) putOver(t []rune, at int, keep bool) ([]rune, int, viDid, bool) {
 	reg := v.cmd.reg
 	n, _ := v.cmd.count()
@@ -1447,8 +1421,7 @@ func (v *vi) putOver(t []rune, at int, keep bool) ([]rune, int, viDid, bool) {
 	return out, a + len(block) - 1, viDid{}, true
 }
 
-// repeat is the repeat key: it plays the last change again, with a new count in place of its own. A put from a numbered register goes on
-// to the next register, so u and the repeat key walk the older deletes.
+// repeat replays the last change ('.'), optionally overriding its repeat count and advancing numbered register puts.
 func (v *vi) repeat(t []rune, at, n int, counted bool) ([]rune, int, viDid, bool) {
 	last := v.last
 	if len(last.steps) == 0 {
@@ -1474,7 +1447,7 @@ func (v *vi) repeat(t []rune, at, n int, counted bool) ([]rune, int, viDid, bool
 	return t, at, viDid{}, true
 }
 
-// play is @ and a register's name, or @@ for the register played last: it plays the register's text as keys n times
+// play executes macro register name (or repeats played for '@@') n times as queued keystrokes.
 func (v *vi) play(t []rune, at int, k viKey, n int) ([]rune, int, viDid, bool) {
 	name := rune(k)
 	if k == '@' {
@@ -1502,8 +1475,7 @@ func (v *vi) play(t []rune, at int, k viKey, n int) ([]rune, int, viDid, bool) {
 	return t, at, viDid{}, true
 }
 
-// stopRecording ends the macro being recorded and keeps its keys, without the q that ended it, in its register: an upper case name adds
-// them to the lower case register
+// stopRecording ends active macro recording and stores its keystrokes (excluding the closing 'q'), appending on uppercase registers.
 func (v *vi) stopRecording() {
 	ks := v.recorded
 	if len(ks) > 0 {
@@ -1525,18 +1497,17 @@ func (v *vi) stopRecording() {
 	v.regs[name] = viReg{text: string(text)}
 }
 
-// viRegister reports whether a double quote can name the register
+// viRegister reports whether r is a valid '"' register name.
 func viRegister(r rune) bool {
 	return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune(`"-_+*./`, r)
 }
 
-// viRecordable reports whether q can record a macro into the register
+// viRecordable reports whether r is a valid macro recording register for 'q'.
 func viRecordable(r rune) bool {
 	return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '"'
 }
 
-// read returns what a register holds, and false for an empty register and for the clipboard registers, which the box reads itself. The .
-// register holds the text the last insert put in and the / register the last search.
+// read returns register contents for r, or false if empty or delegated to the system clipboard (also serves '.' and '/').
 func (v *vi) read(name rune) (viReg, bool) {
 	switch {
 	case name == 0:
@@ -1554,10 +1525,8 @@ func (v *vi) read(name rune) (viReg, bool) {
 	return r, ok && r.text != ""
 }
 
-// store keeps a yank or a delete in a register, and returns the copy the box makes for the clipboard registers. An upper case name adds to
-// the lower case register. With no register named a yank goes to register 0, and a delete to register 1, the older ones moving up, when it
-// holds a line break or special says its motion always does, and to the small delete register when it stays within a line. The unnamed
-// register holds the text every time but for the black hole register. It reports false for a register that cannot be written.
+// store saves yanked or deleted text to register name (appending on uppercase), routing default deletes to '1'-'9' or '-'
+// and returning clipboard copies when targeting '+'/'*'. Returns false for read-only registers.
 func (v *vi) store(name rune, r viReg, yank, special bool) (viDid, bool) {
 	if v.regs == nil {
 		v.regs = map[rune]viReg{}
@@ -1599,7 +1568,7 @@ func (v *vi) store(name rune, r viReg, yank, special bool) (viDid, bool) {
 	return did, true
 }
 
-// viLined returns text that ends with a line break, as whole lines do in a register
+// viLined reports whether text ends with a newline, indicating linewise register contents.
 func viLined(text string) string {
 	if text == "" || strings.HasSuffix(text, "\n") {
 		return text
@@ -1607,8 +1576,7 @@ func viLined(text string) string {
 	return text + "\n"
 }
 
-// object takes a text object after i or a: an operator takes the text it covers, and a visual mode selects it, or grows a selection that
-// already covers it to the next one
+// object applies an i/a text object target for an operator or extends/creates a visual selection.
 func (v *vi) object(t []rune, at int, around bool, k viKey) ([]rune, int, viDid, bool) {
 	n, _ := v.cmd.count()
 	r, ok := viObject(t, at, around, k, n)
@@ -1641,7 +1609,7 @@ func (v *vi) object(t []rune, at int, around bool, k viKey) ([]rune, int, viDid,
 	return t, viLast(r), viDid{}, true
 }
 
-// viLast returns the last offset a range covers
+// viLast returns the final rune offset covered by range r.
 func viLast(r viRange) int {
 	if r.kind == viExclusive && r.to > r.from {
 		return r.to - 1
@@ -1649,8 +1617,7 @@ func viLast(r viRange) int {
 	return r.to
 }
 
-// viObject returns the range of a text object: a word or a WORD, a paragraph, a quoted string, or a bracket pair with what it holds. around
-// takes the white space or the quotes and brackets with it.
+// viObject resolves a text object span (word, WORD, paragraph, quotes, or brackets), optionally including surrounding delimiters/space.
 func viObject(t []rune, at int, around bool, k viKey, n int) (viRange, bool) {
 	switch k {
 	case 'w', 'W':
@@ -1671,7 +1638,7 @@ func viObject(t []rune, at int, around bool, k viKey, n int) (viRange, bool) {
 	return viRange{}, false
 }
 
-// choose enters a visual mode from normal mode, with the anchor at the cursor
+// choose enters visual or visual-line mode anchored at the cursor.
 func (v *vi) choose(t []rune, at int, k viKey) ([]rune, int, viDid, bool) {
 	v.mode, v.anchor = viVisual, at
 	if k == 'V' {
@@ -1680,7 +1647,7 @@ func (v *vi) choose(t []rune, at int, k viKey) ([]rune, int, viDid, bool) {
 	return v.done(t, at)
 }
 
-// reselect is gv: it selects the last visual selection again
+// reselect restores the last visual selection for 'gv'.
 func (v *vi) reselect(t []rune, at int) ([]rune, int, viDid, bool) {
 	if !v.chosen.ok {
 		return v.fail(t, at)
@@ -1689,13 +1656,13 @@ func (v *vi) reselect(t []rune, at int) ([]rune, int, viDid, bool) {
 	return v.done(t, min(v.chosen.at, len(t)))
 }
 
-// unselect leaves a visual mode for normal mode, and keeps the selection for gv
+// unselect exits visual mode back to normal mode while saving the selection for 'gv'.
 func (v *vi) unselect(t []rune, at int) ([]rune, int, viDid, bool) {
 	v.leaveSelection(at)
 	return v.done(t, viHeld(t, at))
 }
 
-// leaveSelection keeps the visual selection for gv and returns to normal mode
+// leaveSelection saves the current visual selection for 'gv' and exits to normal mode.
 func (v *vi) leaveSelection(at int) {
 	if v.visual() {
 		v.chosen = viChosen{ok: true, mode: v.mode, anchor: v.anchor, at: at}
@@ -1704,7 +1671,7 @@ func (v *vi) leaveSelection(at int) {
 	v.cmd = viCmd{}
 }
 
-// selection returns the visual selection: characters from the anchor to the cursor, both taken, or the lines they are on
+// selection returns the active visual characterwise or linewise range.
 func (v *vi) selection(t []rune, at int) viRange {
 	r := viRange{from: min(v.anchor, at), to: max(v.anchor, at), kind: viInclusive}
 	if v.mode == viVisualLine {
@@ -1714,9 +1681,7 @@ func (v *vi) selection(t []rune, at int) viRange {
 	return r
 }
 
-// ends returns where the box's selection starts and where its caret ends it for the visual selection: from the anchor to past the cursor's
-// character, or from past the anchor's character back to the cursor when the cursor is before the anchor, and whole lines in visual line
-// mode
+// ends returns visual selection highlight endpoints (near start to exclusive far end) matching characterwise or linewise mode.
 func (v *vi) ends(t []rune, at int) (int, int) {
 	anchor := min(v.anchor, len(t))
 	at = min(at, len(t))
@@ -1732,8 +1697,7 @@ func (v *vi) ends(t []rune, at int) (int, int) {
 	return min(anchor+1, len(t)), at
 }
 
-// visualSteps returns the steps that repeat the command typed on the visual selection: the keys that select as much text from the cursor,
-// the count, then the command's keys
+// visualSteps encodes repeatable keystrokes corresponding to the selection size, count, and command keys.
 func (v *vi) visualSteps(t []rune, at int) []viQueued {
 	a, b := min(v.anchor, at), max(v.anchor, at)
 	a, b = min(a, len(t)), min(b, len(t))
@@ -1764,7 +1728,7 @@ func (v *vi) visualSteps(t []rune, at int) []viQueued {
 	return append(steps, v.cmd.keys...)
 }
 
-// viDigits returns the keys that type the count n
+// viDigits converts count n into keystrokes.
 func viDigits(n int) []viQueued {
 	var out []viQueued
 	for _, d := range strconv.Itoa(n) {
@@ -1773,7 +1737,7 @@ func viDigits(n int) []viQueued {
 	return out
 }
 
-// viSplice returns a new text with [a, b) taken out and put in its place
+// viSplice returns text with rune slice [a, b) replaced by put.
 func viSplice(t []rune, a, b int, put []rune) []rune {
 	out := make([]rune, 0, len(t)-(b-a)+len(put))
 	out = append(out, t[:a]...)
@@ -1781,7 +1745,7 @@ func viSplice(t []rune, a, b int, put []rune) []rune {
 	return append(out, t[b:]...)
 }
 
-// viCut returns the span that deleting whole lines takes out: the lines with the line break after them, or before them for the last line
+// viCut returns the [a, b) span covering full lines including trailing newline (or leading newline on the last line).
 func viCut(t []rune, a, b int) (int, int) {
 	switch {
 	case b < len(t):
@@ -1792,7 +1756,7 @@ func viCut(t []rune, a, b int) (int, int) {
 	return a, b
 }
 
-// viCase returns r in the case the operator asks for: g~ swaps it, gu lowers it and gU raises it
+// viCase transforms rune r according to operator op ('~' swap, 'u' lower, 'U' upper).
 func viCase(op string, r rune) rune {
 	switch {
 	case op == "gu":
@@ -1803,10 +1767,10 @@ func viCase(op string, r rune) rune {
 	return unicode.ToLower(r)
 }
 
-// viBlank reports whether r is a blank within a line
+// viBlank reports whether r is horizontal whitespace.
 func viBlank(r rune) bool { return r == ' ' || r == '\t' }
 
-// viLineStart returns the offset where the line holding at starts
+// viLineStart returns the rune offset of the start of the line containing at.
 func viLineStart(t []rune, at int) int {
 	for at > 0 && t[at-1] != '\n' {
 		at--
@@ -1814,7 +1778,7 @@ func viLineStart(t []rune, at int) int {
 	return at
 }
 
-// viLineEnd returns the offset of the line break that ends the line holding at, or the text's length on the last line
+// viLineEnd returns the rune offset of the line break ending the line containing at, or len(text) on the last line.
 func viLineEnd(t []rune, at int) int {
 	for at < len(t) && t[at] != '\n' {
 		at++
@@ -1822,16 +1786,16 @@ func viLineEnd(t []rune, at int) int {
 	return at
 }
 
-// viLineLast returns the offset of the last character on the line holding at, or the line's start for an empty line
+// viLineLast returns the rune offset of the last rune on the line containing at, or line start if empty.
 func viLineLast(t []rune, at int) int { return max(viLineStart(t, at), viLineEnd(t, at)-1) }
 
-// viHeld returns at moved onto a character of its line, where the cursor rests in normal mode
+// viHeld clamps at onto a valid normal-mode cursor rune on its line.
 func viHeld(t []rune, at int) int {
 	at = min(max(at, 0), len(t))
 	return min(at, viLineLast(t, at))
 }
 
-// viLine returns the number of the line holding at, counted from zero
+// viLine returns the 0-based line number containing at.
 func viLine(t []rune, at int) int {
 	n := 0
 	for _, r := range t[:min(at, len(t))] {
@@ -1842,10 +1806,10 @@ func viLine(t []rune, at int) int {
 	return n
 }
 
-// viLines returns the number of lines in the text
+// viLines returns the total line count in text.
 func viLines(t []rune) int { return viLine(t, len(t)) + 1 }
 
-// viLineAt returns the offset where line n starts, or the last line's start for an n past it
+// viLineAt returns the start offset of line n, or the last line start if n exceeds line count.
 func viLineAt(t []rune, n int) int {
 	at := 0
 	for ; n > 0; n-- {
@@ -1858,12 +1822,12 @@ func viLineAt(t []rune, n int) int {
 	return at
 }
 
-// viEmpty reports whether at is the start of an empty line
+// viEmpty reports whether at sits on an empty line.
 func viEmpty(t []rune, at int) bool {
 	return at == viLineStart(t, at) && (at == len(t) || t[at] == '\n')
 }
 
-// viFirst returns the first non-blank of the line holding at, or its last character when the line holds only blanks
+// viFirst returns the offset of the first non-blank rune on the line containing at, or its last character if blank.
 func viFirst(t []rune, at int) int {
 	s, e := viLineStart(t, at), viLineEnd(t, at)
 	i := s
@@ -1876,7 +1840,7 @@ func viFirst(t []rune, at int) int {
 	return i
 }
 
-// viInIndent reports whether only blanks come before at on its line, the character at at too when extra is 1
+// viInIndent reports whether only blanks precede at on its line (including at when extra == 1).
 func viInIndent(t []rune, at, extra int) bool {
 	s, e := viLineStart(t, at), viLineEnd(t, at)
 	i := s
@@ -1886,8 +1850,8 @@ func viInIndent(t []rune, at, extra int) bool {
 	return i-s >= at-s+extra
 }
 
-// viAdjust follows vim for an exclusive range that ends at the start of a later line: it ends at the end of the line before, and takes
-// whole lines when it starts in the indent
+// viAdjust adjusts an exclusive range ending at the start of a following line to end at the previous line's end
+// (promoting to linewise when starting inside indentation), matching vim.
 func viAdjust(t []rune, r viRange) viRange {
 	if r.kind != viExclusive || r.to <= r.from || r.to != viLineStart(t, r.to) || viLine(t, r.from) == viLine(t, r.to) {
 		return r
@@ -1898,9 +1862,8 @@ func viAdjust(t []rune, r viRange) viRange {
 	return viRange{from: r.from, to: r.to - 1, kind: viExclusive}
 }
 
-// viClass returns the class of the character at at for word motions: 0 for a blank, a line break or the text's end, 1 for punctuation,
-// 2 for a word character, and a class of its own for a script that makes words of its own and for symbols. A WORD motion puts every
-// non-blank in class 1.
+// viClass classifies runes for word motions (0 whitespace/EOF, 1 punctuation, 2 word, plus script/symbol classes).
+// WORD mode treats all non-whitespace runes as class 1.
 func viClass(t []rune, at int, big bool) int {
 	if at >= len(t) || at < 0 {
 		return 0
@@ -1927,9 +1890,7 @@ func viClass(t []rune, at int, big bool) int {
 	return 1
 }
 
-// viInc steps at one character forward the way vim steps its cursor: onto the end of the line after its last character, and from there to
-// the next line. It reports 0 for a step within the line, 2 for a step onto the line's end, 1 for a step to the next line, and -1 at the
-// text's end, where at stays.
+// viInc advances at by one rune using vim's cursor rules, returning step kind (0 inline, 1 next line, 2 line end, -1 EOF).
 func viInc(t []rune, at int) (int, int) {
 	switch {
 	case at >= len(t):
@@ -1942,8 +1903,7 @@ func viInc(t []rune, at int) (int, int) {
 	return at + 1, 0
 }
 
-// viDec steps at one character back: from a line's start onto the end of the line above. It reports 0 within the line, 1 for a step to
-// the line above, and -1 at the text's start.
+// viDec steps at back by one rune (0 inline, 1 previous line end, -1 start of text).
 func viDec(t []rune, at int) (int, int) {
 	switch {
 	case at <= 0:
@@ -1954,7 +1914,7 @@ func viDec(t []rune, at int) (int, int) {
 	return at - 1, 0
 }
 
-// viIncl steps forward as viInc does, over the end of a line that is not empty
+// viIncl steps forward across non-empty line endings like viInc.
 func viIncl(t []rune, at int) (int, int) {
 	at, r := viInc(t, at)
 	if r >= 1 && at > viLineStart(t, at) {
@@ -1963,7 +1923,7 @@ func viIncl(t []rune, at int) (int, int) {
 	return at, r
 }
 
-// viDecl steps back as viDec does, onto the last character of a line above that is not empty
+// viDecl steps backward onto the last rune of non-empty previous lines like viDec.
 func viDecl(t []rune, at int) (int, int) {
 	at, r := viDec(t, at)
 	if r == 1 && at > viLineStart(t, at) {
@@ -1972,8 +1932,7 @@ func viDecl(t []rune, at int) (int, int) {
 	return at, r
 }
 
-// viWordForward moves at over n words the way vim's w and W do. stop is true while an operator waits, and then the last word ends at the
-// end of its line rather than at the next line.
+// viWordForward moves at forward across n words (w/W); operator-pending stop ends the final word at line end.
 func viWordForward(t []rune, at, n int, big, stop bool) (int, bool) {
 	for n > 0 {
 		n--
@@ -2002,8 +1961,7 @@ func viWordForward(t []rune, at, n int, big, stop bool) (int, bool) {
 	return at, true
 }
 
-// viWordEnd moves at to the end of the nth word the way vim's e and E do. stop keeps a cursor already at the end of a word there for the
-// first word, which cw needs, and empty stops at an empty line.
+// viWordEnd moves at to the end of the nth word (e/E), preserving current word end for cw and stopping on empty lines.
 func viWordEnd(t []rune, at, n int, big, stop, empty bool) (int, bool) {
 	for n > 0 {
 		n--
@@ -2041,7 +1999,7 @@ func viWordEnd(t []rune, at, n int, big, stop, empty bool) (int, bool) {
 	return at, true
 }
 
-// viSkip moves at forward past the characters of the class, and reports -1 when it reaches the text's end on the way
+// viSkip advances at past runes matching class c, returning -1 on EOF.
 func viSkip(t []rune, at, class int, big bool) (int, int) {
 	r := 0
 	for viClass(t, at, big) == class {
@@ -2052,7 +2010,7 @@ func viSkip(t []rune, at, class int, big bool) (int, int) {
 	return at, r
 }
 
-// viWordBack moves at back over n words the way vim's b and B do
+// viWordBack moves at backward across n words (b/B).
 func viWordBack(t []rune, at, n int, big bool) (int, bool) {
 	for n > 0 {
 		n--
@@ -2081,7 +2039,7 @@ func viWordBack(t []rune, at, n int, big bool) (int, bool) {
 	return at, true
 }
 
-// viWordEndBack moves at back to the end of the nth word before it the way vim's ge and gE do
+// viWordEndBack moves at backward to the end of the nth preceding word (ge/gE).
 func viWordEndBack(t []rune, at, n int, big bool) (int, bool) {
 	for n > 0 {
 		n--
@@ -2107,8 +2065,7 @@ func viWordEndBack(t []rune, at, n int, big bool) (int, bool) {
 	return at, true
 }
 
-// viStep moves the cursor the way an arrow, Home or End key does while typing: within the line, or to the same column of the line above
-// or below
+// viStep moves vertically or horizontally using arrow/Home/End style rules.
 func viStep(t []rune, at int, k viKey) int {
 	ls, le := viLineStart(t, at), viLineEnd(t, at)
 	switch k {
@@ -2134,8 +2091,7 @@ func viStep(t []rune, at int, k viKey) int {
 	return at
 }
 
-// viFindChar finds the nth c on the line the way f, F, t and T do. again is true for ; and , which step past a match right beside the
-// cursor for t and T.
+// viFindChar finds the nth occurrence of c on the line (f/F/t/T); again skips an adjacent match when repeating via ';'/','.
 func viFindChar(t []rune, at int, kind, c rune, n int, again bool) (int, viKind, bool) {
 	ls, le := viLineStart(t, at), viLineEnd(t, at)
 	forward := kind == 'f' || kind == 't'
@@ -2170,7 +2126,7 @@ func viFindChar(t []rune, at int, kind, c rune, n int, again bool) (int, viKind,
 	return i, viExclusive, true
 }
 
-// viPartner returns the bracket that pairs with the round, square or curly bracket at at, over the pairs nested between them
+// viPartner finds the matching bracket partner for round, square, or curly brackets at at.
 func viPartner(t []rune, at int) (int, bool) {
 	pairs := map[rune]rune{'(': ')', '[': ']', '{': '}', ')': '(', ']': '[', '}': '{'}
 	open := t[at]
@@ -2192,8 +2148,7 @@ func viPartner(t []rune, at int) (int, bool) {
 	return at, false
 }
 
-// viParagraph moves over n paragraphs the way vim's } and { do: to the next empty line, or at the text's end onto its last character,
-// which the motion then takes
+// viParagraph moves over n paragraphs ('}'/'{') to the next blank line or the last rune at EOF.
 func viParagraph(t []rune, at, n int, forward bool) (int, viKind, bool) {
 	lines, curr := viLines(t), viLine(t, at)
 	dir := -1
@@ -2228,8 +2183,7 @@ func viParagraph(t []rune, at, n int, forward bool) (int, viKind, bool) {
 	return start, viExclusive, true
 }
 
-// viWordAt returns the word under or after the cursor on its line for * and #, where it starts, and whether it is made of word characters,
-// which match only whole words. Without a word it takes the run of other characters under or after the cursor.
+// viWordAt extracts the word or symbol run at/after the cursor on the current line for '*'/'#'.
 func viWordAt(t []rune, at int) ([]rune, int, bool, bool) {
 	ls, le := viLineStart(t, at), viLineEnd(t, at)
 	for _, keyword := range []bool{true, false} {
@@ -2253,8 +2207,7 @@ func viWordAt(t []rune, at int) ([]rune, int, bool, bool) {
 	return nil, at, false, false
 }
 
-// viSeek returns the nth match of q from at, forward or backward and going on around the text's ends; whole keeps to matches that stand
-// alone as words
+// viSeek finds the nth match of q from at with wrap-around and optional whole-word matching.
 func viSeek(t []rune, at int, q []rune, back, whole bool, n int) (int, bool) {
 	if len(q) == 0 || len(t) == 0 {
 		return at, false
@@ -2277,7 +2230,7 @@ func viSeek(t []rune, at int, q []rune, back, whole bool, n int) (int, bool) {
 	return at, true
 }
 
-// viMatch reports whether q is written at i, as a whole word when whole asks for one
+// viMatch reports whether q matches at index i, optionally enforcing word boundaries.
 func viMatch(t []rune, i int, q []rune, whole bool) bool {
 	end := i + len(q)
 	if end > len(t) || !slices.Equal(t[i:end], q) {
@@ -2286,8 +2239,7 @@ func viMatch(t []rune, i int, q []rune, whole bool) bool {
 	return !whole || (i == 0 || viClass(t, i-1, false) < 2) && (end == len(t) || viClass(t, end, false) < 2)
 }
 
-// viWordObject is iw, aw, iW and aW the way vim makes them: the word or the blanks under the cursor, and with around the blanks after it,
-// or before it when none follow, each count taking one more
+// viWordObject resolves iw/aw/iW/aW text object spans.
 func viWordObject(t []rune, at, n int, around, big bool) (viRange, bool) {
 	start := min(at, len(t))
 	for class := viClass(t, start, big); start > viLineStart(t, at) && viClass(t, start-1, big) == class; {
@@ -2335,7 +2287,7 @@ func viWordObject(t []rune, at, n int, around, big bool) (viRange, bool) {
 		}
 	}
 	if white && (viClass(t, pos, big) != 0 || pos == viLineStart(t, pos) && !inclusive) && start > viLineStart(t, start) {
-		// Without blanks after the word the blanks before it go with it, but not a line's indent
+		// When no trailing blanks follow, include preceding blanks (excluding line indentation).
 		s := start - 1
 		for class := viClass(t, s, big); s > viLineStart(t, s) && viClass(t, s-1, big) == class; {
 			s--
@@ -2351,8 +2303,7 @@ func viWordObject(t []rune, at, n int, around, big bool) (viRange, bool) {
 	return viRange{from: start, to: pos, kind: kind}, true
 }
 
-// viParagraphObject is ip and ap the way vim makes them: the lines of the paragraph or of the blank lines under the cursor, and with around
-// the blank lines after it, or before it when none follow, each count taking one more
+// viParagraphObject resolves ip/ap text object spans.
 func viParagraphObject(t []rune, at, n int, around bool) (viRange, bool) {
 	lines := viLines(t)
 	white := func(line int) bool {
@@ -2405,9 +2356,7 @@ func viParagraphObject(t []rune, at, n int, around bool) (viRange, bool) {
 	return viRange{from: viLineAt(t, start), to: viLineAt(t, end), kind: viLinewise}, true
 }
 
-// viQuoteObject is i" and a" and the other quotes the way vim makes them, within the cursor's line: the quoted text under the cursor, or
-// the first after it. around takes the quotes and the blanks after them, or before them when none follow, and a count of 2 takes the quotes
-// alone.
+// viQuoteObject resolves i"/a" and similar quote text object spans on the cursor line.
 func viQuoteObject(t []rune, at int, q rune, around bool, n int) (viRange, bool) {
 	ls := viLineStart(t, at)
 	line := t[ls:viLineEnd(t, at)]
@@ -2476,9 +2425,7 @@ func viQuoteObject(t []rune, at int, q rune, around bool, n int) (viRange, bool)
 	return viRange{from: ls + first, to: ls + last, kind: viInclusive}, true
 }
 
-// viBlockObject is i( and a( and the other bracket pairs the way vim makes them: the nth pair around the cursor, a bracket under the
-// cursor counting as inside its pair, with or without its brackets. Without them a closing bracket alone on its line after an indent stays
-// out with its indent, and so does the line break after an opening bracket.
+// viBlockObject resolves i(/a( and similar bracket pair spans (keeping indented closing brackets and opening newlines outside inner blocks).
 func viBlockObject(t []rune, at int, open, close rune, n int, around bool) (viRange, bool) {
 	cur, start := at, -1
 	if cur < len(t) && t[cur] == open {
@@ -2521,8 +2468,7 @@ func viBlockObject(t []rune, at int, open, close rune, n int, around bool) (viRa
 	return viRange{from: from, to: from, kind: viExclusive}, true
 }
 
-// viUnclosed returns the nearest open bracket before at that no close bracket between pairs with, or forward the nearest close bracket
-// after at that no open bracket between pairs with
+// viUnclosed locates the nearest unmatched opening bracket before at or closing bracket after at.
 func viUnclosed(t []rune, at int, open, close rune, forward bool) (int, bool) {
 	depth := 0
 	if forward {
@@ -2553,14 +2499,14 @@ func viUnclosed(t []rune, at int, open, close rune, forward bool) (int, bool) {
 	return at, false
 }
 
-// viActions maps the actions that carry a named vi key to the key
+// viActions maps keymap action IDs to their corresponding viKey values.
 var viActions = map[string]viKey{
 	"vi.escape": viEsc, "vi.redo": viRedo, "composer.send": viEnter, "text.delete.back": viBack, "text.delete.forward": viDelete,
 	"text.newline": viNewline, "text.left": viLeft, "text.right": viRight, "composer.up": viUp, "composer.down": viDown,
 	"text.line.start": viHome, "text.line.end": viEnd,
 }
 
-// viKey takes a key typed outside insert mode while vi keys are on, where every character is a command
+// viKey dispatches a typed rune as a vi command when vi mode is active outside insert mode.
 func (c *Composer) viKey(msg tea.KeyPressMsg) tea.Cmd {
 	var cmds []tea.Cmd
 	for _, k := range viKeys(msg.Text) {
@@ -2569,10 +2515,8 @@ func (c *Composer) viKey(msg tea.KeyPressMsg) tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-// viAction gives the named keys their vi meaning outside insert mode, and Esc and redo theirs in insert mode, where the other named keys
-// keep their meaning and a macro being recorded keeps them. It reports false for an action that does what it does without vi keys: any
-// other action drops what was half typed and works on the box as it is, a visual selection being the box's own, and viHold then takes the
-// box's selection or its loss as the visual mode's.
+// viAction dispatches named vi actions (Esc/redo in insert mode, commands elsewhere),
+// returning false for standard editor actions that run directly and sync visual state afterward.
 func (c *Composer) viAction(id string) (tea.Cmd, bool) {
 	v := &c.vi
 	if !v.on || c.stash.Opened() || c.Completing() {
@@ -2588,7 +2532,7 @@ func (c *Composer) viAction(id string) (tea.Cmd, bool) {
 			v.note(k)
 		}
 		if moves {
-			// A move ends the insert under way: its edits become one undo step, and the next text typed begins another insert
+			// Split insert undo grouping on cursor movement so subsequent typing starts a new repeatable insert.
 			c.viSettle()
 			v.typing.ok = false
 		}
@@ -2608,14 +2552,12 @@ func (c *Composer) viAction(id string) (tea.Cmd, bool) {
 	return c.viPress(k), true
 }
 
-// viPress runs a key through the vi keys and applies what they did
+// viPress runs key through the vi state machine and applies the result to the composer.
 func (c *Composer) viPress(k viKey) tea.Cmd {
 	return c.viApply(func(t []rune, at int) ([]rune, int, viDid) { return c.vi.press(t, at, k) })
 }
 
-// viApply applies what the vi keys did: the text and the cursor through c.restore and c.tracked, so the box's undo trail, its draft and
-// its completion follow them, then the clipboard, a notice, a send, the box's own undo and redo, a paste, and the selection of a visual
-// mode. The steps queued behind an undo or a redo run once it is done.
+// viApply applies vi command results (text/cursor updates, undo/redo grouping, clipboard, messages, sends, and visual selection).
 func (c *Composer) viApply(run func(t []rune, at int) ([]rune, int, viDid)) tea.Cmd {
 	v := &c.vi
 	var cmds []tea.Cmd
@@ -2647,8 +2589,7 @@ func (c *Composer) viApply(run func(t []rune, at int) ([]rune, int, viDid)) tea.
 	return tea.Batch(append(cmds, c.persist())...)
 }
 
-// viFollow does what the vi keys asked of the box besides taking the text: a copy to the system clipboard, a notice for a search that
-// found nothing, a send, the box's own undo or redo, or its paste
+// viFollow performs non-text vi side effects (clipboard copy, search miss notice, send, undo/redo, or paste).
 func (c *Composer) viFollow(did viDid) tea.Cmd {
 	var cmds []tea.Cmd
 	if did.copied {
@@ -2675,8 +2616,7 @@ func (c *Composer) viFollow(did viDid) tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-// viPasted follows a put from the clipboard: the cursor goes onto the last character it brought, or onto its first for more than a line,
-// and the steps that waited for it run
+// viPasted updates cursor position after an async clipboard paste and drains queued macro steps.
 func (c *Composer) viPasted(before composerSnap) tea.Cmd {
 	v := &c.vi
 	v.waiting = false
@@ -2699,8 +2639,7 @@ func (c *Composer) viPasted(before composerSnap) tea.Cmd {
 	return c.viApply(v.run)
 }
 
-// viCursor returns the cursor the vi keys work from: the box's caret, or in a visual mode the cursor the keys left, since the caret ends
-// the selection there. A selection that changed outside the vi keys ends the visual mode at the caret.
+// viCursor returns the active vi cursor rune offset, resolving visual mode state against external textarea selection changes.
 func (c *Composer) viCursor(now composerSnap) int {
 	v := &c.vi
 	if !v.visual() {
@@ -2715,9 +2654,7 @@ func (c *Composer) viCursor(now composerSnap) int {
 	return now.cursor
 }
 
-// viDraw shows the visual selection as the text area's own: the selection cleared and the caret put at its near end, then one press of a
-// selection key for each character to its far end, the text area's keys set for that moment to the two selection keys. A selection that
-// only moved its far end grows or shrinks from where it is. It clears the selection once no visual mode is on.
+// viDraw synchronizes visual mode selection onto the underlying textarea by driving selection key bindings.
 func (c *Composer) viDraw(at int, did viDid) {
 	v := &c.vi
 	if !v.visual() {
@@ -2754,8 +2691,7 @@ func (c *Composer) viDraw(at int, did viDid) {
 	v.drawn.far = c.snap().cursor
 }
 
-// viSelected takes a selection the text area holds outside insert mode, made with the pointer or a selection key, as visual mode from
-// where it began to where the caret ended it
+// viSelected converts an external textarea selection created outside insert mode into visual mode.
 func (c *Composer) viSelected() {
 	v := &c.vi
 	start, end, ok := c.ta.Selection()
@@ -2777,7 +2713,7 @@ func (c *Composer) viSelected() {
 	c.viDraw(v.at, viDid{near: near, far: far})
 }
 
-// viOffset returns the rune offset of a place in the text area's text
+// viOffset maps a textarea Position (row, column) to a rune offset.
 func viOffset(value string, p textarea.Position) int {
 	at := 0
 	for i, line := range strings.Split(value, "\n") {
@@ -2789,8 +2725,7 @@ func viOffset(value string, p textarea.Position) int {
 	return len([]rune(value))
 }
 
-// viPointed follows a press on the text while vi keys are on: in insert mode the insert under way ends there, in replace mode the replace
-// starts over there, and otherwise a drag selects in visual mode and a click puts the cursor on a character
+// viPointed handles pointer presses in vi mode (commits insert/replace tracking or enters visual mode on drag).
 func (c *Composer) viPointed() {
 	v := &c.vi
 	switch {
@@ -2805,9 +2740,7 @@ func (c *Composer) viPointed() {
 	}
 }
 
-// viHold keeps the vi state true to the box after the box did something itself: a selection the text area holds outside insert mode
-// becomes visual mode, a visual selection that changed ends the visual mode, and in normal mode the caret rests on a character, never past
-// the last one of a line
+// viHold reconciles vi state after direct textarea edits/selections and clamps the normal-mode caret onto a valid character.
 func (c *Composer) viHold() {
 	v := &c.vi
 	if !v.on || c.search != nil || v.mode == viInsert || v.mode == viReplace {
@@ -2830,7 +2763,7 @@ func (c *Composer) viHold() {
 	}
 }
 
-// viSettle makes the edits of the insert or the replace that just ended one step of the undo trail
+// viSettle collapses edits made during an insert or replace session into a single undo snapshot.
 func (c *Composer) viSettle() {
 	if v := &c.vi; v.marked {
 		if keep := max(v.mark, 0) + 1; keep < len(c.undo) {
@@ -2841,8 +2774,7 @@ func (c *Composer) viSettle() {
 	c.vi.marked = false
 }
 
-// viSwitch turns vi keys on or off. Turning them off returns the box to insert mode, drops what was half typed and ends a macro being
-// recorded.
+// viSwitch enables or disables vi mode, resetting to insert mode and canceling pending commands/macros when disabled.
 func (c *Composer) viSwitch(on bool) {
 	v := &c.vi
 	if v.on == on {
@@ -2852,7 +2784,7 @@ func (c *Composer) viSwitch(on bool) {
 	v.on, v.rec, v.recorded, v.queue, v.waiting = on, 0, nil, nil, false
 }
 
-// viBack returns the box to insert mode with nothing half typed, as a send does
+// viBack resets vi mode to insert mode with no pending command (e.g. after sending).
 func (c *Composer) viBack() {
 	v := &c.vi
 	if v.mode == viInsert || v.mode == viReplace {
@@ -2865,8 +2797,7 @@ func (c *Composer) viBack() {
 	v.mode, v.cmd, v.typing = viInsert, viCmd{}, viTyping{}
 }
 
-// viNote returns the start of the line above the input while vi keys are on: the mode, the register a macro records into, and what is
-// half typed
+// viNote formats the mode label, active macro recording register, and pending command for the hint line above the input.
 func (c *Composer) viNote() string {
 	v := &c.vi
 	head := v.word()
@@ -2879,8 +2810,7 @@ func (c *Composer) viNote() string {
 	return head
 }
 
-// viCaret returns where the caret shows while a search is typed: after the search text on the line above the input, wrapped as the line
-// wraps
+// viCaret returns the caret coordinates within the wrapped search status line during '/' or '?' input.
 func (c *Composer) viCaret() (int, int) {
 	lead, room := space.Lead, paneLine(c.width)-space.Lead
 	if room < 1 {
@@ -2890,8 +2820,7 @@ func (c *Composer) viCaret() (int, int) {
 	return min(lead+ansi.StringWidth(rows[len(rows)-1]), max(paneLine(c.width)-1, 0)), min(len(rows)-1, c.top-1)
 }
 
-// viShape returns the caret's shape for the mode: a block in normal mode, an underline in replace mode, a bar in a visual mode, and the
-// box's own in insert mode
+// viShape returns the terminal cursor shape for the active vi mode (block, underline, bar, or default).
 func (c *Composer) viShape(shape tea.CursorShape) tea.CursorShape {
 	if !c.vi.on {
 		return shape

@@ -12,18 +12,16 @@ import (
 
 type checks struct{}
 
-// What makes the machine the agent's commands run on over SSH unsafe to hand them: a key others can read, and commands that run as root
-// there
+// Register adds SSH security checks for key permissions and root login.
 func Register(registry *security.Registry) {
 	registry.Register(checks{})
 }
 
 func (checks) Checks(*config.Config) []security.Check {
-	return []security.Check{{Name: "ssh.login", Title: "How commands sign in by SSH", Run: login}}
+	return []security.Check{{Name: "ssh.login", Title: "SSH authentication", Run: login}}
 }
 
-// Whether the key the commands sign in with is readable by others, who then sign in to that machine as the user, and whether they sign
-// in as root, so a tricked command takes that whole machine
+// login flags SSH private keys accessible by other users and SSH sessions configured as root.
 func login(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	host := strings.TrimSpace(cfg.GetString(sshconfig.Host))
 	if !strings.EqualFold(strings.TrimSpace(cfg.GetString(terminalconfig.Backend)), "ssh") || host == "" {
@@ -37,21 +35,21 @@ func login(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 		}
 		if reach.Read || reach.Write {
 			out = append(out, security.Finding{Key: "key", Severity: security.High,
-				Title: "Others can read the key commands sign in to " + host + " with",
-				About: reach.Subject() + " may " + reach.Said() + " " + key + ", and with it sign in to " + host + " as you.",
-				Fix:   "Let only you read " + key + ".", Repairs: "Lets only you read and change " + key + ".",
+				Title: "SSH key for " + host + " is readable by others",
+				About: reach.Subject() + " can " + reach.Said() + " " + key + " and use it to access " + host + " as you.",
+				Fix:   "Restrict " + key + " permissions to your user only.", Repairs: "Restricts " + key + " to owner read/write only.",
 				Repair: func(context.Context) (string, error) {
 					if err := security.Private(key); err != nil {
 						return "", err
 					}
-					return "Only you may read " + key + " now.", nil
+					return "Restricted " + key + " to owner-only access.", nil
 				}})
 		}
 	}
 	if strings.EqualFold(strings.TrimSpace(cfg.GetString(sshconfig.User)), "root") {
 		out = append(out, security.Finding{Key: "root", Severity: security.Medium, Title: "The agent's commands run as root on " + host,
-			About: "They sign in to " + host + " as root, so a command the agent was tricked into changes anything of that machine.",
-			Fix:   "Sign in to " + host + " as an ordinary user, set in User of the settings of the SSH terminal."})
+			About: "Commands execute as root on " + host + ", giving any injected command full control of the host.",
+			Fix:   "Configure an unprivileged account in the SSH terminal User setting for " + host + "."})
 	}
 	return out, nil
 }

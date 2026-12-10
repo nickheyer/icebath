@@ -10,8 +10,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
-// The ledger file of a profile whose folder lies in a folder whose name holds ?, # or an escape is made and shaped where it is, and SQLite
-// makes no file cut short at the first of those characters
+// Verify that opening a ledger in a directory containing '?', '#', or '%20' creates the database at the full path without truncating at '#'.
 func TestTheLedgerOpensInAFolderOfAnyName(t *testing.T) {
 	ctx := t.Context()
 	name := "a#b%20c"
@@ -44,9 +43,9 @@ func TestTheLedgerOpensInAFolderOfAnyName(t *testing.T) {
 	defer own.Close()
 	var version int
 	if err := own.QueryRow(`SELECT value FROM meta WHERE key = 'schema_version'`).Scan(&version); err != nil || version != schemaVersion {
-		t.Fatalf("the ledger at %s records the schema version %d, %v; want %d", path, version, err, schemaVersion)
+		t.Fatalf("schema_version at %s = %d (err=%v), want %d", path, version, err, schemaVersion)
 	}
 	if _, err := os.Lstat(filepath.Join(parent, "a")); err == nil {
-		t.Fatal("SQLite made a file named as the folder cut short at #")
+		t.Fatal("SQLite created a truncated file before '#'")
 	}
 }

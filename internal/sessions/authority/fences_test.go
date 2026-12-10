@@ -7,8 +7,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
 )
 
-// TestExpected checks the input rule the runtime contract pins before the store: a negative expected revision or expected generation is
-// an invalid_params refusal for its field, while zero and above pass, because a session with no turn yet is at generation 0.
+// TestExpected verifies that negative revisions and generations return invalid_params while zero and positive values pass.
 func TestExpected(t *testing.T) {
 	for _, revision := range []Revision{0, 1, 42} {
 		if err := revision.Expected(); err != nil {
@@ -21,19 +20,19 @@ func TestExpected(t *testing.T) {
 		}
 	}
 	if err := Revision(-1).Expected(); !errors.Is(err, fault.Refuse(fault.ReasonInvalidParams, "expected_revision", "")) {
-		t.Errorf("Revision(-1).Expected() = %v, want an invalid_params refusal for expected_revision", err)
+		t.Errorf("Revision(-1).Expected() = %v, want invalid_params for expected_revision", err)
 	}
 	if err := Generation(-1).Expected(); !errors.Is(err, fault.Refuse(fault.ReasonInvalidParams, "expected_generation", "")) {
-		t.Errorf("Generation(-1).Expected() = %v, want an invalid_params refusal for expected_generation", err)
+		t.Errorf("Generation(-1).Expected() = %v, want invalid_params for expected_generation", err)
 	}
 }
 
-// TestFenceValues checks that the counters print in decimal and that fences compare by value.
+// TestFenceValues checks base-10 counter formatting and Fence value equality.
 func TestFenceValues(t *testing.T) {
 	if Epoch(7).String() != "7" || Revision(-2).String() != "-2" || Generation(0).String() != "0" {
-		t.Errorf("the counters print as %s, %s and %s, want 7, -2 and 0", Epoch(7), Revision(-2), Generation(0))
+		t.Errorf("String() = %s, %s, %s; want 7, -2, 0", Epoch(7), Revision(-2), Generation(0))
 	}
 	if (Fence{Epoch: 3, Generation: 9}) != (Fence{3, 9}) || (Fence{Epoch: 3, Generation: 9}) == (Fence{Epoch: 3, Generation: 10}) {
-		t.Error("fences do not compare by their epoch and generation")
+		t.Error("Fence equality mismatch")
 	}
 }

@@ -15,7 +15,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/generate/shape"
 )
 
-// videoTakes returns what the video model in use takes, as its schema states, so the arguments of video_generate follow the model.
+// videoTakes returns capabilities, aspect ratios, durations, and options supported by the active video model.
 func videoTakes(cfg *config.Config) generation.VideoTakes {
 	ctx, cancel := context.WithTimeout(context.Background(), takesWait)
 	defer cancel()
@@ -43,14 +43,14 @@ func videoTakes(cfg *config.Config) generation.VideoTakes {
 	return takes
 }
 
-// makeVideo submits a video job to the model's endpoint, waits for it, and enhances the video when asked, the native video when that fails.
+// makeVideo generates a video via Krea, optionally upscales it, and returns the resulting URL.
 func makeVideo(ctx context.Context, job *generation.Job, request generation.VideoRequest) generation.Result {
 	cfg := job.Config
 	prompt := strings.TrimSpace(request.Prompt)
 	call := generation.Call{Provider: kreaconfig.Name, Model: request.Model, Prompt: request.Prompt, Aspect: request.Aspect}
 	token := key(cfg)
 	if token == "" {
-		return call.Fail("KREA_API_KEY not set. The user gets a key at "+kreaconfig.KeyLink+" and sets it with /videos.", "auth_required")
+		return call.Fail("KREA_API_KEY is not set. Create a key at "+kreaconfig.KeyLink+" and configure it with /videos.", "auth_required")
 	}
 	if prompt == "" {
 		return call.Fail("prompt is required.", "missing_prompt")
@@ -68,10 +68,10 @@ func makeVideo(ctx context.Context, job *generation.Job, request generation.Vide
 	modality := "text"
 	switch {
 	case image != "" && in.Known() && in.Source() == "":
-		return call.Fail(fmt.Sprintf("%s does not make videos from an image. Leave out image_url for text-to-video, or the user picks a Krea "+
-			"model that animates images with /videos.", title), "modality_unsupported")
+		return call.Fail(fmt.Sprintf("%s does not support image-to-video. Omit image_url for text-to-video, or select an image-capable Krea "+
+			"model with /videos.", title), "modality_unsupported")
 	case image == "" && in.Known() && !in.Fits(ask):
-		return call.Fail(fmt.Sprintf("%s needs a source image. Pass image_url, or the user picks a Krea model that works from text with /videos.",
+		return call.Fail(fmt.Sprintf("%s requires a source image. Provide image_url, or select a text-to-video Krea model with /videos.",
 			title), "modality_unsupported")
 	}
 	sources := []string{}
@@ -88,7 +88,7 @@ func makeVideo(ctx context.Context, job *generation.Job, request generation.Vide
 	}
 	if len(inlined) > 0 {
 		if in.Known() && in.References() == "" {
-			log.Warn().Str("endpoint", m.ID).Msg("A Krea video endpoint does not take reference images, so they were left out")
+			log.Warn().Str("endpoint", m.ID).Msg("Krea video endpoint does not accept reference images, omitting references")
 		} else {
 			ask.References = inlined
 			if modality == "text" {
@@ -97,7 +97,7 @@ func makeVideo(ctx context.Context, job *generation.Job, request generation.Vide
 		}
 	}
 	started := time.Now()
-	job.Report(-1, "Krea is making the video")
+	job.Report(-1, "Generating video with Krea")
 	reply, body, failure := submitted(ctx, cfg, token, m, ask)
 	if failure != nil {
 		return refused(call, failure, generation.Video)
@@ -124,7 +124,7 @@ func makeVideo(ctx context.Context, job *generation.Job, request generation.Vide
 				extra["upscale_factor"] = factor
 			}
 		} else {
-			log.Warn().Msg("The Krea video enhance pass failed, so the video comes back at its own resolution")
+			log.Warn().Msg("Krea video enhance pass failed, returning video at original resolution")
 		}
 	}
 	if name := in.Aspect(); name != "" {

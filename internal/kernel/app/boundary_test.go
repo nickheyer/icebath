@@ -13,7 +13,7 @@ import (
 	"testing"
 )
 
-// Finds the folder with go.mod above the test's working folder, and reads the module path go.mod declares
+// module finds the repository root containing go.mod and parses its module path.
 func module(t *testing.T) (root, name string) {
 	t.Helper()
 	dir, err := os.Getwd()
@@ -32,14 +32,13 @@ func module(t *testing.T) (root, name string) {
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
-			t.Fatal("no go.mod was found above the test's folder")
+			t.Fatal("go.mod not found in ancestor directories")
 		}
 		dir = parent
 	}
 }
 
-// Reads the imports every package in the module declares in its non-test files. A file counts when it builds on linux, darwin or windows
-// with the default tags and goolm, the tag the Makefile sets
+// imports scans non-test Go files across linux, darwin, and windows with default tags plus goolm and returns the package import graph.
 func imports(t *testing.T, root, name string) map[string][]string {
 	t.Helper()
 	var contexts []build.Context
@@ -107,7 +106,7 @@ func imports(t *testing.T, root, name string) map[string][]string {
 	return graph
 }
 
-// Says why a headless package must not reach the package. An empty text means the package is allowed
+// forbidden returns a non-empty reason if pkg must not be imported by a headless package.
 func forbidden(name, pkg string) string {
 	if strings.HasPrefix(pkg, "charm.land/bubbletea/") {
 		return "the terminal toolkit"
@@ -124,14 +123,14 @@ func forbidden(name, pkg string) string {
 	case !strings.HasPrefix(rel, "internal/"):
 		return ""
 	}
-	// The app feature keeps its headless facets under internal/app/, so that leading part does not count as an app facet
+	// Exclude the internal/app/ prefix because the app package hosts its own headless facets there.
 	if slices.Contains(strings.Split(strings.TrimPrefix(rel, "internal/app/"), "/"), "app") {
 		return "a terminal app facet"
 	}
 	return ""
 }
 
-// Walks the imports from a package and returns one line for each forbidden package it reaches, with the shortest import chain
+// reached performs a BFS from from and returns shortest import chains to any forbidden package.
 func reached(graph map[string][]string, name, from string) []string {
 	parent := map[string]string{from: ""}
 	queue := []string{from}
@@ -160,14 +159,14 @@ func reached(graph map[string][]string, name, from string) []string {
 	return found
 }
 
-// The headless kernel and the built-in plugins' headless registration never link terminal app code. The test fails with the full import
-// chain when either package reaches the kit, the terminal toolkit, the terminal app or a terminal app facet
+// TestHeadlessPackagesNeverReachTheTerminalApp verifies that headless kernel and built-in plugin registries never transitively import
+// terminal UI packages.
 func TestHeadlessPackagesNeverReachTheTerminalApp(t *testing.T) {
 	root, name := module(t)
 	graph := imports(t, root, name)
 	for _, from := range []string{name + "/internal/kernel", name + "/internal/plugins/defaults"} {
 		if len(graph[from]) == 0 {
-			t.Fatalf("%s has no imports in the graph, so the walk did not find the package", from)
+			t.Fatalf("package %s not found in import graph", from)
 		}
 		for _, chain := range reached(graph, name, from) {
 			t.Errorf("%s reaches %s", from, chain)
@@ -175,8 +174,8 @@ func TestHeadlessPackagesNeverReachTheTerminalApp(t *testing.T) {
 	}
 }
 
-// Every Go file under cmd and internal that has no parent folder called app stays free from the kit's package paths and the terminal
-// toolkit's name, in imports, comments and strings alike
+// TestHeadlessFilesNeverMentionTheTerminalKit verifies that non-app Go files under cmd and internal do not mention terminal UI package
+// paths or toolkit names.
 func TestHeadlessFilesNeverMentionTheTerminalKit(t *testing.T) {
 	root, _ := module(t)
 	words := []string{"pkg/tui", "pkg/ui", "bubbletea"}

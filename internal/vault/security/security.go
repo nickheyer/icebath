@@ -12,8 +12,7 @@ type checks struct {
 	vault *vault.Vault
 }
 
-// Whether the key that encrypts the vault of a profile opens it for more than the user: a key others read, or one kept beside the vault
-// where every copy of the profile's folder carries both
+// Register adds vault key permission and storage security checks.
 func Register(host *security.Security, store *vault.Vault) {
 	host.Register(checks{vault: store})
 }
@@ -38,20 +37,19 @@ func (c checks) key(_ context.Context, cfg *config.Config) ([]security.Finding, 
 	if reach.Open() {
 		path := where.Path
 		out = append(out, security.Finding{Key: "open", Severity: security.High, Title: "Others can read the vault key",
-			About:   reach.Subject() + " may " + reach.Said() + " " + path + ", and with it open every account the vault keeps.",
-			Fix:     "Let only you read " + path + ", or move the key to the keychain in /vault.",
-			Repairs: "Lets only you read and change " + path + ".",
+			About:   reach.Subject() + " can " + reach.Said() + " " + path + " and decrypt all stored vault items.",
+			Fix:     "Restrict " + path + " permissions to your user, or move the key to the keychain in /vault.",
+			Repairs: "Restricts " + path + " access to your user only.",
 			Repair: func(context.Context) (string, error) {
 				if err := security.Private(path); err != nil {
 					return "", err
 				}
-				return "The vault key is now readable only by you.", nil
+				return "Restricted the vault key to your user only.", nil
 			}})
 	}
 	out = append(out, security.Finding{Key: "beside", Severity: security.Low, Title: "The vault key is stored next to the vault",
-		About: "The key is a file in the profile folder next to the accounts it encrypts, so anyone with a backup or a copy of that folder can open " +
-			"them.",
-		Fix:     "Move the key to this computer's keychain in /vault.",
+		About:   "The vault key is stored as a file alongside the encrypted vault, so copies or backups of the profile folder include both.",
+		Fix:     "Move the key to the system keychain in /vault.",
 		Repairs: "Moves the vault key to " + where.Keychain + ".",
 		Repair: func(context.Context) (string, error) {
 			moved, err := c.vault.MoveKey(cfg, "keychain")

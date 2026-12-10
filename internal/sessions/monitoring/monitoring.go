@@ -15,12 +15,12 @@ type measures struct {
 	sessions *sessions.Sessions
 }
 
-// What the sessions measure of their stores: the sessions and messages each profile keeps, and the bytes the stores take on disk
+// Register registers session count, message count, and store size gauges.
 func Register(host *monitoring.Monitoring, cfg *config.Config, s *sessions.Sessions) {
 	host.Register(measures{config: cfg, sessions: s})
 }
 
-// What the store of each profile says of it, by profile, read once for every measure of a collection
+// stats fetches per-profile store statistics once per collection cycle.
 func (m measures) stats(ctx context.Context) map[string]*sessionsv1.StatsResponse {
 	return monitoring.Shared(ctx, "sessions.stats", func() map[string]*sessionsv1.StatsResponse {
 		names, err := profile.Names(m.config)
@@ -60,7 +60,7 @@ func (m measures) Metrics() []monitoring.Metric {
 			Labels: profiled, Read: each((*sessionsv1.StatsResponse).GetMessages)},
 		{Name: "icebath.sessions.store.size", About: "Session store size on disk", Unit: "By", Kind: monitoring.Gauge,
 			Read: func(ctx context.Context) []monitoring.Point {
-				// Profiles that share a store count it once
+				// Deduplicate shared store paths so multi-profile stores are counted once.
 				sizes := map[string]int64{}
 				for _, stats := range m.stats(ctx) {
 					sizes[stats.GetPath()] = stats.GetBytes()

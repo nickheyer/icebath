@@ -17,77 +17,75 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// A write of the agent's notes held for the user, made with the memory tool or a file tool: one target and its operations, each destructive
-// one pinned to the entry it was picked against
+// Staged represents a pending note write waiting for user approval.
 type Staged struct {
 	ID     string
 	Target string
 	Ops    []Op
-	// Who asked for it: the agent, or a review
+	// Origin identifies the source of the write: foreground agent or background review.
 	Origin string
-	// Session it was asked in, whose outside service hears of it once approved
+	// Session is the originating session ID, used to mirror approved writes to external services.
 	Session string
-	// Surface it was asked on, such as cron or telegram, empty when not known
+	// Source identifies the originating platform (e.g., cron or telegram), or "" if unknown.
 	Source  string
 	Created time.Time
 }
 
-// Origins of a staged write, as the queue of writes held for approval names them
+// Origins for staged writes in the approval queue.
 const (
 	OriginAgent  = pending.Foreground
 	OriginReview = pending.Review
 )
 
-// Writes waiting for the user of one profile: the memory writes of the profile's queue of writes held for approval, which the skills
-// share, each a record of pending/memory in alpha's shape, those held longer than the settings keep them dropped as they are read
+// Pending manages a profile's queued memory writes and expires stale entries on read.
 type Pending struct {
 	queue  pending.Queue
 	expiry time.Duration
 }
 
-// Payload of a held memory write
+// stagedPayload is the JSON payload stored for a pending memory write.
 type stagedPayload struct {
 	Target     string `json:"target"`
 	Operations []Op   `json:"operations"`
 }
 
-// Writes waiting for the user of the profile of the settings
+// PendingOf returns the Pending queue for cfg's profile.
 func PendingOf(cfg *config.Config) *Pending {
 	return StoreOf(cfg).Pending()
 }
 
-// Writes waiting for the user of the store's profile
+// Pending returns the Pending queue for this store's profile.
 func (s *Store) Pending() *Pending {
 	return &Pending{queue: pending.Of(filepath.Dir(s.Dir), pending.Memory), expiry: s.PendingExpiry}
 }
 
-// Drops the writes held longer than the settings keep them
+// expire prunes staged writes older than the configured expiration duration.
 func (p *Pending) expire(ctx context.Context) {
 	gone, err := p.queue.Expire(ctx, p.expiry, time.Now())
 	if err != nil {
-		log.Debug().Err(err).Msg("memory: the writes held for the user could not be pruned")
+		log.Debug().Err(err).Msg("memory: failed to prune expired pending writes")
 	}
 	for _, r := range gone {
-		log.Info().Str("id", r.ID).Str("summary", r.Summary).Msg("memory: a write held for the user expired unanswered")
+		log.Info().Str("id", r.ID).Str("summary", r.Summary).Msg("memory: expired unanswered pending write")
 	}
 }
 
-// The write a record holds
+// stagedOf decodes a Staged write from a pending queue record.
 func stagedOf(r pending.Record) (Staged, error) {
 	var payload stagedPayload
 	if err := json.Unmarshal(r.Payload, &payload); err != nil {
-		return Staged{}, fmt.Errorf("The held write %s can't be read: %w", r.ID, err)
+		return Staged{}, fmt.Errorf("cannot read pending write %s: %w", r.ID, err)
 	}
 	return Staged{ID: r.ID, Target: payload.Target, Ops: payload.Operations, Origin: r.Origin, Session: r.Session, Source: r.Source,
 		Created: r.Created()}, nil
 }
 
-// Folder the held writes wait in, one JSON file each
+// Dir returns the directory containing pending write JSON files.
 func (p *Pending) Dir() string {
 	return p.queue.Dir
 }
 
-// Writes waiting, oldest first. A record that can't be read as a memory write is left out
+// List returns pending writes in chronological order, skipping unreadable records.
 func (p *Pending) List() ([]Staged, error) {
 	p.expire(context.Background())
 	records, _, err := p.queue.List()
@@ -98,7 +96,7 @@ func (p *Pending) List() ([]Staged, error) {
 	for _, r := range records {
 		staged, err := stagedOf(r)
 		if err != nil {
-			log.Debug().Err(err).Msg("memory: a held write was left out")
+			log.Debug().Err(err).Msg("memory: skipped unreadable pending write")
 			continue
 		}
 		out = append(out, staged)
@@ -106,13 +104,12 @@ func (p *Pending) List() ([]Staged, error) {
 	return out, nil
 }
 
-// Notes that a person read the writes waiting now, which Doctor reads: a write nobody looked at for a week is worth a word there
+// Look records that the user viewed pending writes so Doctor can flag stale unreviewed items.
 func (p *Pending) Look() error {
 	return p.queue.Look(time.Now())
 }
 
-// Summary returns one line saying what the write does, with the whole entry each change picked, for the queue and the list of waiting
-// writes.
+// Summary returns a single-line description of write, showing the full entry selected by each operation.
 func (s Staged) Summary() string { return summary(s) }
 
 func summary(write Staged) string {
@@ -142,7 +139,7 @@ func summary(write Staged) string {
 	return strs.Count(len(write.Ops), "change") + " to " + Title(write.Target) + ": " + strings.Join(changes, "; ")
 }
 
-// Holds the write for the user, with why nobody could approve it where it was made, answering it with its id
+// Stage writes a pending memory change to the approval queue and returns it with its assigned ID.
 func (p *Pending) Stage(ctx context.Context, write Staged, reason string) (Staged, error) {
 	payload, err := json.Marshal(stagedPayload{Target: write.Target, Operations: write.Ops})
 	if err != nil {
@@ -161,11 +158,10 @@ func (p *Pending) Stage(ctx context.Context, write Staged, reason string) (Stage
 	return write, nil
 }
 
-// What the user is told once a change to the notes waits for them, the same each time so it is told once while it waits to be shown
-const heldNotice = "Changes to the agent's notes wait for your approval. Review them on the Memory screen (/memory pending)."
+// heldNotice is shown once per profile session when memory writes are waiting for approval.
+const heldNotice = "Pending changes to the agent's notes await your approval. Review them on the Memory screen (/memory pending)."
 
-// Holds the write for the user of the profile of the settings, with why nobody could approve it where it was made, and tells them once in
-// the sessions of the profile, where they look next
+// Hold stages a memory write for approval and posts a notice to active sessions in the profile.
 func (m *Memory) Hold(ctx context.Context, cfg *config.Config, write Staged, reason string) (Staged, error) {
 	staged, err := PendingOf(cfg).Stage(ctx, write, reason)
 	if err == nil && m.sessions != nil {
@@ -174,24 +170,22 @@ func (m *Memory) Hold(ctx context.Context, cfg *config.Config, write Staged, rea
 	return staged, err
 }
 
-// Error of a staged write that is gone
-var ErrNoStaged = errors.New("That change is no longer waiting.")
+// ErrNoStaged is returned when the requested pending write ID does not exist.
+var ErrNoStaged = errors.New("That change is no longer pending.")
 
-// Error of a staged write whose file was turned off since
-var ErrOff = errors.New("Writes to that file are off.")
+// ErrOff is returned when writes to the staged change's target file are disabled.
+var ErrOff = errors.New("Writes to that file are disabled.")
 
-// Applies the staged write of the id to the store, keeping it waiting when it can't be applied, such as an entry changed since. The result
-// says what the change came to. The queue stays locked while it is applied, so the write is taken out only once it went, and no other
-// icebath sees it gone meanwhile or applies it twice
+// Approve applies the staged write for id under the queue lock, keeping it pending if application fails.
 func (m *Memory) Approve(ctx context.Context, cfg *config.Config, id string) (Result, error) {
 	store := StoreOf(cfg)
 	queue := store.Pending()
 	queue.expire(ctx)
 	var write Staged
 	var result Result
-	// Not applied, which keeps the write waiting while it says why
+	// refused keeps the staged write in the queue when Store.Apply rejects the change.
 	refused := errors.New("not applied")
-	// The record holds no memory write it can be read as
+	// damaged marks a corrupt or unparseable pending record.
 	damaged := errors.New("not readable")
 	err := queue.queue.Take(ctx, id, func(r pending.Record) error {
 		var err error
@@ -215,7 +209,7 @@ func (m *Memory) Approve(ctx context.Context, cfg *config.Config, id string) (Re
 	case errors.Is(err, refused):
 		return result, nil
 	case errors.Is(err, damaged) || unreadable(err):
-		return Result{}, fmt.Errorf("The change %s can't be read, so it was not applied. Reject it to drop it.", id)
+		return Result{}, fmt.Errorf("Pending change %s cannot be read and was not applied. Reject it to discard.", id)
 	case err != nil:
 		return Result{}, err
 	}
@@ -223,15 +217,14 @@ func (m *Memory) Approve(ctx context.Context, cfg *config.Config, id string) (Re
 	return result, nil
 }
 
-// Whether the error is one of a held record that is no JSON of a record: text that is no JSON, JSON of another shape, or a payload that is
-// no JSON
+// unreadable reports whether err indicates malformed pending record JSON or payload data.
 func unreadable(err error) bool {
 	var syntax *json.SyntaxError
 	var shape *json.UnmarshalTypeError
 	return errors.As(err, &syntax) || errors.As(err, &shape) || errors.Is(err, pending.ErrPayload)
 }
 
-// Drops the staged write of the id
+// Reject discards the staged write for id from the pending queue.
 func (m *Memory) Reject(ctx context.Context, cfg *config.Config, id string) error {
 	err := PendingOf(cfg).queue.Discard(ctx, id)
 	if errors.Is(err, pending.ErrGone) {

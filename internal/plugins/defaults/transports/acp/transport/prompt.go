@@ -11,8 +11,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// What every prompt to a program opens with: the program answers as a model does, and names the tools it wants called in a form
-// icebath reads back out of what it writes
+// preamble introduces the ACP tool-calling protocol at the start of each prompt.
 var preamble = []string{
 	"You are being used as the active ACP agent backend for icebath.",
 	"Use ACP capabilities to complete tasks.",
@@ -21,23 +20,21 @@ var preamble = []string{
 	"If no tool is needed, answer normally.",
 }
 
-// How a program is told to write the calls of the tools it is offered
+// contract describes the tool schema and XML-wrapped JSON call format.
 const contract = "Available tools (OpenAI function schema). When using a tool, emit ONLY <tool_call>{...}</tool_call> with one JSON object " +
 	"containing id/type/function{name,arguments}. arguments must be a JSON string."
 
-// What a program is asked last
+// proceed closes the prompt with the continuation instruction.
 const proceed = "Continue the conversation from the latest user request."
 
-// How a program is told the shape its answer must take, for a request that names one
+// shaped instructs the agent to reply with JSON matching the requested schema.
 const shaped = "Answer with one JSON value and nothing else around it, matching this JSON schema:"
 
-// Who wrote a message, as the transcript of a prompt heads it
+// speakers maps message roles to transcript section labels.
 var speakers = map[sessionsv1.Role]string{sessionsv1.Role_ROLE_SYSTEM: "System", sessionsv1.Role_ROLE_USER: "User",
 	sessionsv1.Role_ROLE_ASSISTANT: "Assistant", sessionsv1.Role_ROLE_TOOL: "Tool"}
 
-// prompt builds the single prompt sent to a program for a request: answer instructions, the available tools, the full conversation so
-// far, the required answer format when the request sets a format, and an instruction to continue from there. A program does not keep
-// any state between requests, so each prompt contains the full conversation.
+// prompt builds a self-contained prompt with instructions, available tools, full transcript, and optional output schema.
 func prompt(messages []*sessionsv1.Message, tools []map[string]any, format *provider.Format) (string, error) {
 	sections := slices.Clone(preamble)
 	var offered []map[string]any
@@ -64,7 +61,7 @@ func prompt(messages []*sessionsv1.Message, tools []map[string]any, format *prov
 	var said []string
 	for _, message := range messages {
 		text := strings.TrimSpace(message.GetText())
-		// The calls the agent made and the results they came to are part of what was said, each as the program is to write and read them
+		// Render historical tool calls using the same <tool_call> format.
 		for _, call := range message.GetToolCalls() {
 			written, err := json.Marshal(map[string]any{"id": call.GetId(), "type": "function",
 				"function": map[string]any{"name": call.GetName(), "arguments": call.GetArguments()}})
@@ -98,16 +95,16 @@ func prompt(messages []*sessionsv1.Message, tools []map[string]any, format *prov
 	return strings.Join(append(sections, proceed), "\n\n"), nil
 }
 
-// A call a program wrote between its tags, and one it wrote bare the way the OpenAI API shapes calls
+// Patterns matching tagged <tool_call> blocks and fallback bare OpenAI-shaped JSON calls.
 var (
 	tagged = regexp.MustCompile(`(?s)<tool_call>\s*(\{.*?\})\s*</tool_call>`)
 	bare   = regexp.MustCompile(`(?s)\{\s*"id"\s*:\s*"[^"]+"\s*,\s*"type"\s*:\s*"function"\s*,\s*"function"\s*:\s*\{.*?\}\s*\}`)
 )
 
-// Start of a call a program writes between tags, which a reply being streamed holds back from
+// opening marks the start of a tagged tool call so streaming can buffer it.
 const opening = "<tool_call>"
 
-// The call one piece of a reply holds, false for a piece that names no tool. A call with no id of its own is numbered
+// called parses a JSON tool call object, assigning a sequential ID if missing.
 func called(written string, ordinal int) (*sessionsv1.ToolCall, bool) {
 	var held struct {
 		ID       any `json:"id"`
@@ -123,7 +120,7 @@ func called(written string, ordinal int) (*sessionsv1.ToolCall, bool) {
 	if name = strings.TrimSpace(name); name == "" {
 		return nil, false
 	}
-	// Arguments come as text that holds JSON, or as the JSON itself
+	// Accept arguments either as a JSON-encoded string or as a raw JSON value.
 	arguments := "{}"
 	var text string
 	switch {
@@ -139,7 +136,7 @@ func called(written string, ordinal int) (*sessionsv1.ToolCall, bool) {
 	return &sessionsv1.ToolCall{Id: id, Name: name, Arguments: arguments}, true
 }
 
-// The calls a reply asks for and the reply without them: calls between tags first, and bare ones only when it holds none between tags
+// extract extracts tagged tool calls (or bare JSON calls if none are tagged) and returns the remaining text.
 func extract(reply string) ([]*sessionsv1.ToolCall, string) {
 	if strings.TrimSpace(reply) == "" {
 		return nil, ""
@@ -180,8 +177,7 @@ func extract(reply string) ([]*sessionsv1.ToolCall, string) {
 	return calls, strings.Join(kept, "\n")
 }
 
-// How much of a reply being written can be shown now: all of it up to where a call starts, or could be starting, since calls are for
-// icebath to run and never for the user to read
+// shown returns the byte length safe to stream before any complete or partial <tool_call> tag.
 func shown(reply string) int {
 	if at := strings.Index(reply, opening); at >= 0 {
 		return at

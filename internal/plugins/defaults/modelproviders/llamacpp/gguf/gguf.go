@@ -1,6 +1,4 @@
-// Package gguf reads what a model file in the GGUF format says of itself: its metadata and the sizes of its tensors, read from its header
-// alone and summed across the parts of a split model, from a file on disk or from any stream of its first bytes, such as ranged reads of a
-// file on Hugging Face.
+// Package gguf reads GGUF model metadata and tensor table sizes from disk or streamed headers.
 package gguf
 
 import (
@@ -24,11 +22,11 @@ import (
 	"strings"
 )
 
-// magic is the four bytes every GGUF file starts with.
+// magic is the four-byte GGUF file header prefix.
 var magic = []byte("GGUF")
 
 var (
-	// SplitPart matches the suffix of a split model's part, such as -00001-of-00003.gguf, with its number and the count of parts.
+	// SplitPart matches split GGUF part suffixes such as -00001-of-00003.gguf.
 	SplitPart  = regexp.MustCompile(`(?i)-([0-9]{5})-of-([0-9]{5})\.gguf$`)
 	partSuffix = regexp.MustCompile(`(?i)-[0-9]{5}-of-[0-9]{5}$`)
 	ffnWeight  = regexp.MustCompile(`^blk\.([0-9]+)\.ffn_.*\.weight`)
@@ -37,14 +35,13 @@ var (
 	quantName  = regexp.MustCompile(`(?i)(?:^|[-_.])((?:UD-)?(?:I?Q[0-9]+_[0-9A-Z_]+|Q[0-9]+_[0-9]|BF16|F16|F32|MXFP4(?:_MOE)?|TQ[0-9]_[0-9]))(?:$|[-.])`)
 )
 
-// LazyTensor is the tensor that llama.cpp reads row by row as it needs it rather than loading it, where its build reads tensors on demand:
-// the per-layer token embedding table of the GGUF tensor names.
+// LazyTensor is the per-layer token embedding tensor that llama.cpp can stream on demand.
 const LazyTensor = "per_layer_token_embd.weight"
 
-// lazyFloor is the size past which reading the lazy tensor on demand pays.
+// lazyFloor is the minimum tensor size where on-demand loading provides a meaningful benefit.
 const lazyFloor = int64(4) << 30
 
-// typeSizes maps each ggml tensor type id to the bytes and elements of one of its blocks.
+// typeSizes maps each ggml tensor type ID to its block byte size and element count.
 var typeSizes = map[uint32][2]int64{
 	0: {4, 1}, 1: {2, 1}, 2: {18, 32}, 3: {20, 32}, 6: {22, 32}, 7: {24, 32},
 	8: {34, 32}, 9: {36, 32}, 10: {84, 256}, 11: {110, 256}, 12: {144, 256},
@@ -55,7 +52,7 @@ var typeSizes = map[uint32][2]int64{
 	39: {17, 32}, 40: {36, 64}, 41: {18, 128}, 42: {18, 64},
 }
 
-// fileTypes maps the values of general.file_type, the llama.cpp file type enum of the GGUF format, to the quantization they are.
+// fileTypes maps GGUF general.file_type enum values to quantization labels.
 var fileTypes = map[int64]string{
 	0: "F32", 1: "F16", 2: "Q4_0", 3: "Q4_1", 7: "Q8_0", 8: "Q5_0", 9: "Q5_1", 10: "Q2_K", 11: "Q3_K_S", 12: "Q3_K_M", 13: "Q3_K_L",
 	14: "Q4_K_S", 15: "Q4_K_M", 16: "Q5_K_S", 17: "Q5_K_M", 18: "Q6_K", 19: "IQ2_XXS", 20: "IQ2_XS", 21: "Q2_K_S", 22: "IQ3_XS",
@@ -63,58 +60,54 @@ var fileTypes = map[int64]string{
 	36: "TQ1_0", 37: "TQ2_0", 38: "MXFP4_MOE",
 }
 
-// Value types of the metadata.
+// GGUF metadata value type tags.
 const (
 	typeString = 8
 	typeArray  = 9
 )
 
-// Many is the count of the items of a long metadata array, such as the vocabulary's tokens, which are read past rather than kept.
+// Many stores the element count of large metadata arrays that are skipped rather than materialized.
 type Many int64
 
-// keptItems is the longest array whose items are kept. A longer one keeps its count and the digest of its items.
+// keptItems caps metadata array decoding. Larger arrays store only their count and SHA-256 digest.
 const keptItems = 4096
 
-// vocabKey is the metadata key of the vocabulary's tokens.
+// vocabKey is the GGUF metadata key for vocabulary tokens.
 const vocabKey = "tokenizer.ggml.tokens"
 
-// ModelID returns the model id of a file's stem: the stem with the suffix of a split part taken off.
+// ModelID strips any split-part suffix from a GGUF file stem.
 func ModelID(stem string) string {
 	return partSuffix.ReplaceAllString(stem, "")
 }
 
-// ModelOf returns the model id of a model file.
+// ModelOf extracts the model ID from a GGUF file path.
 func ModelOf(file string) string {
 	return ModelID(strings.TrimSuffix(filepath.Base(file), filepath.Ext(file)))
 }
 
-// Header is what the header of a model holds: its metadata in file order and the totals of its tensor table, a split's from every part
-// that reads.
+// Header stores parsed GGUF metadata and summed tensor table totals.
 type Header struct {
 	Path     string
 	Version  uint32
 	Metadata map[string]any
 	Keys     []string
-	// Digests maps each long array's key to the sha256 of its items as the file encodes them.
+	// Digests maps skipped large-array keys to SHA-256 hex digests of their encoded elements.
 	Digests map[string]string
 	Tensors int64
-	// Partial reports that the read stopped at the first tokenizer key, so the vocabulary and the tensor table are not in the header.
+	// Partial is true when Peek stopped at the first tokenizer key before reading vocabulary or tensors.
 	Partial bool
-	// TensorBytes, EmbeddingBytes, ExpertBytes and LazyTensorBytes are the bytes of every tensor, of the token embedding table, of the
-	// experts' feed forward weights and of the lazy tensor. FFN has the feed forward bytes of each block and Recurrent the blocks with a
-	// recurrent state.
+	// Tensor byte totals and per-block FFN and recurrent tracking.
 	TensorBytes, EmbeddingBytes, ExpertBytes, LazyTensorBytes int64
 	FFN                                                       map[int]int64
 	Recurrent                                                 map[int]bool
 }
 
-// newHeader returns an empty header of the file.
+// newHeader allocates an empty Header for name.
 func newHeader(name string) *Header {
 	return &Header{Path: name, Metadata: map[string]any{}, Digests: map[string]string{}, FFN: map[int]int64{}, Recurrent: map[int]bool{}}
 }
 
-// Read reads a model's header, summed across the parts of a split from the first part's metadata. A part past the first that does not
-// read is left out.
+// Read parses a GGUF header from disk, combining tensor totals across all readable split parts.
 func Read(file string) (*Header, error) {
 	parts := Parts(file)
 	if parts == nil {
@@ -136,8 +129,7 @@ func Read(file string) (*Header, error) {
 	return joined, nil
 }
 
-// Join returns the header of a split model from the headers of its parts, the first part first: the first part's metadata with the tensor
-// tables of every part summed.
+// Join combines split part headers, taking metadata from the first part and summing tensor sizes across all parts.
 func Join(parts []*Header) *Header {
 	if len(parts) == 0 {
 		return newHeader("")
@@ -161,8 +153,7 @@ func Join(parts []*Header) *Header {
 	return out
 }
 
-// Parts returns every part on disk of the split that the path is a part of, the first first. It is nil unless the path is a part and
-// another part is there.
+// Parts returns all existing split part files for file, or nil if it is not part of a multi-file split.
 func Parts(file string) []string {
 	name := filepath.Base(file)
 	m := SplitPart.FindStringSubmatchIndex(name)
@@ -188,7 +179,7 @@ func Parts(file string) []string {
 	return nil
 }
 
-// Wanted returns every part a split needs, whether on disk or not, the first first. It returns the path alone for a model of one file.
+// Wanted returns all expected split part paths for file, or just file for single-file models.
 func Wanted(file string) []string {
 	name := filepath.Base(file)
 	m := SplitPart.FindStringSubmatchIndex(name)
@@ -206,10 +197,10 @@ func Wanted(file string) []string {
 	return out
 }
 
-// ErrNotModel is the error of a file that is not a GGUF model or that stops before its header ends.
-var ErrNotModel = errors.New("not a whole GGUF model")
+// ErrNotModel indicates an invalid or truncated GGUF file.
+var ErrNotModel = errors.New("invalid or truncated GGUF model")
 
-// reader reads one file's header in order, failing as a header cut short. tee, when set, gets every byte read.
+// reader decodes a GGUF header sequentially, optionally hashing read bytes into tee.
 type reader struct {
 	r    *bufio.Reader
 	path string
@@ -218,11 +209,11 @@ type reader struct {
 
 func (g *reader) exact(n int64) ([]byte, error) {
 	if n < 0 || n > 1<<30 {
-		return nil, fmt.Errorf("%s: %w: a value of %d bytes", filepath.Base(g.path), ErrNotModel, n)
+		return nil, fmt.Errorf("%s: %w: invalid length %d", filepath.Base(g.path), ErrNotModel, n)
 	}
 	b := make([]byte, n)
 	if _, err := io.ReadFull(g.r, b); err != nil {
-		return nil, fmt.Errorf("%s: %w: it ends inside its header", filepath.Base(g.path), ErrNotModel)
+		return nil, fmt.Errorf("%s: %w: truncated header", filepath.Base(g.path), ErrNotModel)
 	}
 	if g.tee != nil {
 		g.tee.Write(b)
@@ -258,10 +249,10 @@ func (g *reader) text() (string, error) {
 	return strings.ToValidUTF8(string(b), "�"), nil
 }
 
-// scalarSizes maps each scalar type id to its bytes.
+// scalarSizes maps GGUF scalar type IDs to byte widths.
 var scalarSizes = map[uint32]int64{0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4, 6: 4, 7: 1, 10: 8, 11: 8, 12: 8}
 
-// value reads one value of the type: ints as int64, an unsigned one past int64 as uint64, floats as float64, a long array as its count.
+// value decodes a GGUF metadata value by type tag.
 func (g *reader) value(kind uint32) (any, error) {
 	switch kind {
 	case typeString:
@@ -295,7 +286,7 @@ func (g *reader) value(kind uint32) (any, error) {
 	}
 	size, ok := scalarSizes[kind]
 	if !ok {
-		return nil, fmt.Errorf("%s: %w: a value of unknown type %d", filepath.Base(g.path), ErrNotModel, kind)
+		return nil, fmt.Errorf("%s: %w: unknown value type %d", filepath.Base(g.path), ErrNotModel, kind)
 	}
 	b, err := g.exact(size)
 	if err != nil {
@@ -330,7 +321,7 @@ func (g *reader) value(kind uint32) (any, error) {
 	return math.Float64frombits(le.Uint64(b)), nil
 }
 
-// skip reads past one value of the type.
+// skip advances past a GGUF metadata value without materializing it.
 func (g *reader) skip(kind uint32) error {
 	switch kind {
 	case typeString:
@@ -343,7 +334,7 @@ func (g *reader) skip(kind uint32) error {
 			return err
 		}
 		if _, err := g.r.Discard(int(min(n, math.MaxInt32))); err != nil {
-			return fmt.Errorf("%s: %w: it ends inside its header", filepath.Base(g.path), ErrNotModel)
+			return fmt.Errorf("%s: %w: truncated header", filepath.Base(g.path), ErrNotModel)
 		}
 		return nil
 	case typeArray:
@@ -364,13 +355,13 @@ func (g *reader) skip(kind uint32) error {
 	}
 	size, ok := scalarSizes[kind]
 	if !ok {
-		return fmt.Errorf("%s: %w: a value of unknown type %d", filepath.Base(g.path), ErrNotModel, kind)
+		return fmt.Errorf("%s: %w: unknown value type %d", filepath.Base(g.path), ErrNotModel, kind)
 	}
 	_, err := g.exact(size)
 	return err
 }
 
-// readPart reads the header of one file on disk: its metadata and its own tensor table.
+// readPart opens and decodes a single GGUF file header.
 func readPart(file string) (*Header, error) {
 	f, err := os.Open(file)
 	if err != nil {
@@ -380,13 +371,12 @@ func readPart(file string) (*Header, error) {
 	return Decode(f, file)
 }
 
-// Decode reads a header from the first bytes of a model file, its metadata and its tensor table. name is the file's name or path.
+// Decode parses full GGUF metadata and tensor tables from src.
 func Decode(src io.Reader, name string) (*Header, error) {
 	return decode(src, name, false)
 }
 
-// Peek reads the metadata at the start of a model file up to its first tokenizer key, which is enough to tell what network the file is,
-// at what quantization, and whether it is a projector of images, without reading its vocabulary or its tensor table.
+// Peek parses GGUF metadata up to the first tokenizer key without reading vocabulary or tensors.
 func Peek(src io.Reader, name string) (*Header, error) {
 	return decode(src, name, true)
 }
@@ -395,7 +385,7 @@ func decode(src io.Reader, name string, peek bool) (*Header, error) {
 	g := &reader{r: bufio.NewReaderSize(src, 1<<20), path: name}
 	head, err := g.exact(4)
 	if err != nil || !bytes.Equal(head, magic) {
-		return nil, fmt.Errorf("%s: %w: it does not start as one", path.Base(filepath.ToSlash(name)), ErrNotModel)
+		return nil, fmt.Errorf("%s: %w: missing GGUF magic", path.Base(filepath.ToSlash(name)), ErrNotModel)
 	}
 	version, err := g.u32()
 	if err != nil {
@@ -468,7 +458,7 @@ func decode(src io.Reader, name string, peek bool) (*Header, error) {
 		}
 		size, ok := typeSizes[kind]
 		if !ok {
-			return nil, fmt.Errorf("%s: %w: a tensor of unknown type %d", path.Base(filepath.ToSlash(h.Path)), ErrNotModel, kind)
+			return nil, fmt.Errorf("%s: %w: unknown tensor type %d", path.Base(filepath.ToSlash(h.Path)), ErrNotModel, kind)
 		}
 		elems := int64(1)
 		for d := range int(dims) {
@@ -502,7 +492,7 @@ func blockOf(digits string) int {
 	return n
 }
 
-// satAdd and satMul hold the sum and the product at the largest int64, so a damaged table prices huge rather than wrapping.
+// satAdd and satMul saturate at math.MaxInt64 to prevent overflow on malformed tensor tables.
 func satAdd(a, b int64) int64 {
 	if b > 0 && a > math.MaxInt64-b {
 		return math.MaxInt64
@@ -520,7 +510,7 @@ func satMul(a, b int64) int64 {
 	return a * b
 }
 
-// whole returns the whole number of a metadata value. It is 0 when the value is not a number.
+// whole converts a metadata number, bool, or Many count to int64, returning 0 for non-numeric values.
 func whole(v any) int64 {
 	switch t := v.(type) {
 	case int64:
@@ -542,13 +532,13 @@ func whole(v any) int64 {
 	return 0
 }
 
-// Architecture returns the network the file states in general.architecture, the prefix of its own metadata keys.
+// Architecture returns general.architecture, used as the metadata key prefix.
 func (h *Header) Architecture() string {
 	s, _ := h.Metadata["general.architecture"].(string)
 	return s
 }
 
-// Text returns the string a metadata key holds. It is empty when the key holds no string.
+// Text returns the string value for key, or empty if absent or non-string.
 func (h *Header) Text(key string) string {
 	s, _ := h.Metadata[key].(string)
 	return s
@@ -558,8 +548,7 @@ func (h *Header) arch(suffix string) any {
 	return h.Metadata[h.Architecture()+"."+suffix]
 }
 
-// Layers, Trained, Width, SlidingWindow, Experts and ExpertsUsed return the model's blocks, trained context, width, sliding window, experts
-// and experts used for each token. Each is 0 when the metadata does not state it.
+// Metadata accessors returning 0 when unset.
 func (h *Header) Layers() int64        { return whole(h.arch("block_count")) }
 func (h *Header) Trained() int64       { return whole(h.arch("context_length")) }
 func (h *Header) Width() int64         { return whole(h.arch("embedding_length")) }
@@ -567,22 +556,20 @@ func (h *Header) SlidingWindow() int64 { return whole(h.arch("attention.sliding_
 func (h *Header) Experts() int64       { return whole(h.arch("expert_count")) }
 func (h *Header) ExpertsUsed() int64   { return whole(h.arch("expert_used_count")) }
 
-// NextN returns the layers that predict tokens past the next one, which a model with heads that draft for it states. It is 0 for a model
-// without them.
+// NextN returns the count of multi-token prediction layers, or 0 if absent.
 func (h *Header) NextN() int64 { return whole(h.arch("nextn_predict_layers")) }
 
-// Embeds reports whether the model pools its states into an embedding, as an embedding model states with its pooling type.
+// Embeds reports whether pooling_type indicates an embedding model.
 func (h *Header) Embeds() bool { return whole(h.arch("pooling_type")) > 0 }
 
-// FullAttentionInterval returns the interval of the full attention layers of a hybrid model. It is 0 when the model does not state one.
+// FullAttentionInterval returns full_attention_interval for hybrid models, or 0 if unset.
 func (h *Header) FullAttentionInterval() int64 { return whole(h.arch("full_attention_interval")) }
 
-// KeyLengthSWA and ValueLengthSWA return the key and value sizes of the sliding window layers when they differ from the others. Each is 0
-// when the model does not state it.
+// KeyLengthSWA and ValueLengthSWA return sliding-window head dimensions when distinct from full attention.
 func (h *Header) KeyLengthSWA() int64   { return whole(h.arch("attention.key_length_swa")) }
 func (h *Header) ValueLengthSWA() int64 { return whole(h.arch("attention.value_length_swa")) }
 
-// LazyBytes returns the bytes of the lazy tensor when it is large enough to read on demand, otherwise 0.
+// LazyBytes returns LazyTensorBytes when above lazyFloor, or 0.
 func (h *Header) LazyBytes() int64 {
 	if h.LazyTensorBytes > lazyFloor {
 		return h.LazyTensorBytes
@@ -590,8 +577,7 @@ func (h *Header) LazyBytes() int64 {
 	return 0
 }
 
-// RecurrentStateBytes returns the bytes of one sequence's recurrent state across the blocks with recurrent state. It returns 0 when the
-// model has no state space layers.
+// RecurrentStateBytes computes per-sequence recurrent state bytes across SSM layers.
 func (h *Header) RecurrentStateBytes() int64 {
 	inner, state := whole(h.arch("ssm.inner_size")), whole(h.arch("ssm.state_size"))
 	if len(h.Recurrent) == 0 || inner == 0 || state == 0 {
@@ -602,7 +588,7 @@ func (h *Header) RecurrentStateBytes() int64 {
 	return int64(len(h.Recurrent)) * 4 * (inner*state + max(0, kernel-1)*conv)
 }
 
-// SlidingWindowPattern returns the per layer sliding window flags the model lists. It is nil when the model lists none.
+// SlidingWindowPattern returns per-layer sliding-window flags, or nil if unset.
 func (h *Header) SlidingWindowPattern() []int64 {
 	list, ok := h.arch("attention.sliding_window_pattern").([]any)
 	if !ok {
@@ -615,7 +601,7 @@ func (h *Header) SlidingWindowPattern() []int64 {
 	return out
 }
 
-// SlidingWindowPeriod returns the period of the sliding window layers when the model gives it as one number, otherwise 0.
+// SlidingWindowPeriod returns the numeric sliding-window period, or 0 if unset.
 func (h *Header) SlidingWindowPeriod() int64 {
 	if n, ok := h.arch("attention.sliding_window_pattern").(int64); ok {
 		return n
@@ -623,7 +609,7 @@ func (h *Header) SlidingWindowPeriod() int64 {
 	return 0
 }
 
-// Heads returns the attention heads: the most of any layer where the model lists them for each layer.
+// Heads returns the maximum attention head count across layers.
 func (h *Header) Heads() int64 {
 	if list, ok := h.arch("attention.head_count").([]any); ok {
 		var most int64
@@ -635,7 +621,7 @@ func (h *Header) Heads() int64 {
 	return whole(h.arch("attention.head_count"))
 }
 
-// KVHeads returns the key and value heads of each layer, 0 marking a recurrent or linear layer.
+// KVHeads returns per-layer KV head counts, with 0 indicating recurrent or linear layers.
 func (h *Header) KVHeads() []int64 {
 	if list, ok := h.arch("attention.head_count_kv").([]any); ok {
 		out := make([]int64, len(list))
@@ -654,8 +640,7 @@ func (h *Header) KVHeads() []int64 {
 	return out
 }
 
-// KeyLength returns the size of one key of a head, otherwise the width over the heads. ValueLength returns the size of one value,
-// otherwise the key's.
+// KeyLength returns the attention key head dimension, defaulting to Width / Heads.
 func (h *Header) KeyLength() int64 {
 	if n := whole(h.arch("attention.key_length")); n > 0 {
 		return n
@@ -673,7 +658,7 @@ func (h *Header) ValueLength() int64 {
 	return h.KeyLength()
 }
 
-// Vocab returns the tokens of the vocabulary: its size where the model states it, otherwise the count of its tokens.
+// Vocab returns vocabulary size from vocab_size or token array length.
 func (h *Header) Vocab() int64 {
 	if n := whole(h.arch("vocab_size")); n > 0 {
 		return n
@@ -687,8 +672,7 @@ func (h *Header) Vocab() int64 {
 	return 0
 }
 
-// VocabDigest returns the sha256 of the vocabulary's tokens as the file encodes them, so two files with the same digest tokenize alike. It
-// is empty when the header does not have the tokens.
+// VocabDigest returns a digest identifying the tokenizer and vocabulary tokens.
 func (h *Header) VocabDigest() string {
 	if h.Digests[vocabKey] == "" {
 		return ""
@@ -696,8 +680,7 @@ func (h *Header) VocabDigest() string {
 	return h.Text("tokenizer.ggml.model") + ":" + h.Text("tokenizer.ggml.pre") + ":" + h.Digests[vocabKey]
 }
 
-// Quant returns the quantization of the file: the label its name gives, such as Q4_K_M, otherwise the file type its header states. It is
-// empty when neither states one.
+// Quant returns the quantization label from the filename or general.file_type.
 func (h *Header) Quant() string {
 	if quant := QuantOfName(path.Base(filepath.ToSlash(h.Path))); quant != "" {
 		return quant
@@ -705,7 +688,7 @@ func (h *Header) Quant() string {
 	return h.FileType()
 }
 
-// FileType returns the quantization general.file_type states. It is empty when the file does not state one this reader knows.
+// FileType returns the quantization label mapped from general.file_type.
 func (h *Header) FileType() string {
 	value, ok := h.Metadata["general.file_type"]
 	if !ok {
@@ -714,7 +697,7 @@ func (h *Header) FileType() string {
 	return fileTypes[whole(value)]
 }
 
-// QuantOfName returns the quantization label in a file name, such as Q4_K_M. It is empty when the name gives none.
+// QuantOfName extracts a quantization label (such as Q4_K_M) from a filename.
 func QuantOfName(name string) string {
 	if m := quantName.FindStringSubmatch(name); m != nil {
 		return strings.ToUpper(m[1])
@@ -722,7 +705,7 @@ func QuantOfName(name string) string {
 	return ""
 }
 
-// Repos returns the Hugging Face repositories the file states it comes from: its source, then its base models, as owner/name.
+// Repos returns unique Hugging Face owner/repo strings from source and base model metadata.
 func (h *Header) Repos() []string {
 	var out []string
 	add := func(address string) {
@@ -738,7 +721,7 @@ func (h *Header) Repos() []string {
 	return out
 }
 
-// HubRepo returns the owner/name of a Hugging Face repository address. It is empty for an address of another site.
+// HubRepo extracts owner/name from a Hugging Face repository URL.
 func HubRepo(address string) string {
 	parsed, err := url.Parse(strings.TrimSpace(address))
 	if err != nil || !strings.HasSuffix(strings.ToLower(parsed.Hostname()), "huggingface.co") {
@@ -751,17 +734,16 @@ func HubRepo(address string) string {
 	return parts[0] + "/" + parts[1]
 }
 
-// samplingKeys maps the sampling metadata names to the keys of the server's presets.
+// samplingKeys maps GGUF and generation_config parameter names to llama-server preset keys.
 var samplingKeys = map[string]string{"temp": "temp", "temperature": "temp", "top_p": "top-p", "top_k": "top-k", "min_p": "min-p",
 	"repeat_penalty": "repeat-penalty", "presence_penalty": "presence-penalty"}
 
-// Setting is one sampling default the model's makers recommend, as a key of the server's presets.
+// Setting represents a single llama-server preset key-value pair.
 type Setting struct {
 	Key, Value string
 }
 
-// Sampling returns the sampling defaults the model's makers recommend, from its general.sampling keys in file order, as the server's
-// preset keys.
+// Sampling extracts recommended sampling defaults from general.sampling.* metadata keys.
 func (h *Header) Sampling() []Setting {
 	var out []Setting
 	for _, key := range h.Keys {
@@ -776,8 +758,7 @@ func (h *Header) Sampling() []Setting {
 	return out
 }
 
-// SamplingSetting returns a sampling value under a name the metadata or a generation config uses, as a preset key. ok is false for a name
-// the server takes no preset for, and for a value that is not a number.
+// SamplingSetting converts a sampling parameter name and numeric value into a preset Setting.
 func SamplingSetting(name string, value any) (Setting, bool) {
 	key, known := samplingKeys[name]
 	if !known {
@@ -801,27 +782,27 @@ func SamplingSetting(name string, value any) (Setting, bool) {
 	return Setting{Key: key, Value: strconv.FormatFloat(f, 'f', -1, 64)}, true
 }
 
-// Facts is what a model file says of itself, as the screens and the provider show it.
+// Facts summarizes model identity, dimensions, and template capabilities parsed from a GGUF header.
 type Facts struct {
 	ID           string
 	Name         string
 	Architecture string
-	// Quant is the quantization the file's name or header gives, such as Q4_K_M. It is empty when neither gives one.
+	// Quantization label from filename or metadata, or empty if unknown.
 	Quant string
-	// Trained, Layers, Experts and Vocab are the tokens it was trained to take in at once, its blocks, experts and vocabulary.
+	// Model dimensions and vocabulary size.
 	Trained, Layers, Experts, Vocab int64
-	// Weights is the bytes of its weights.
+	// Total tensor weight bytes.
 	Weights int64
-	// Template is its chat template, and Abilities what rendering the template showed it takes.
+	// Chat template source and probed capabilities.
 	Template  string
 	Abilities Abilities
-	// Embeds reports that the model is an embedding model.
+	// True for embedding models.
 	Embeds bool
-	// Projector reports that a projector of images is beside the model, so it sees them.
+	// True when an image projector accompanies the model.
 	Projector bool
 }
 
-// Facts returns what the header says of the model.
+// Facts extracts model summary metadata from h.
 func (h *Header) Facts() Facts {
 	template := h.Text("tokenizer.chat_template")
 	return Facts{ID: ModelOf(h.Path), Name: h.Text("general.name"), Architecture: h.Architecture(), Quant: h.Quant(), Trained: h.Trained(),
@@ -829,14 +810,12 @@ func (h *Header) Facts() Facts {
 		Embeds: h.Embeds()}
 }
 
-// Projector reports whether the file is a projector of images rather than a model: its general.type is mmproj, or its architecture is
-// clip, the GGUF architecture of projectors.
+// Projector reports whether this file is a vision projector (clip architecture or mmproj type).
 func (h *Header) Projector() bool {
 	return h.Architecture() == "clip" || h.Text("general.type") == "mmproj"
 }
 
-// Network returns what tells one network from another in the file's metadata: its architecture, blocks and width. Two quantizations of one
-// model have the same network.
+// Network returns an architecture/layers/width identifier shared across quantizations of a model.
 func (h *Header) Network() string {
 	return fmt.Sprintf("%s/%d/%d", h.Architecture(), h.Layers(), h.Width())
 }

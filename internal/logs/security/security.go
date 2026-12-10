@@ -16,7 +16,7 @@ type checks struct {
 	logs *logs.Logs
 }
 
-// What makes the logs unsafe: logs others can read, which hold what the agent did, the messages it answered and the ends of keys
+// Register registers file permission checks for profile and shared log directories.
 func Register(host *security.Security, lg *logs.Logs) {
 	host.Register(checks{logs: lg})
 }
@@ -28,18 +28,18 @@ func (c checks) Checks(*config.Config) []security.Check {
 	}
 }
 
-// Whether others can read the logs of the profile
+// profile checks permissions on the active profile's log directory.
 func (c checks) profile(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	return readable(cfg, c.logs.FolderOf(cfg.Profile()), "the logs for the profile "+cfg.Profile())
 }
 
-// Whether others can read the logs of no profile, those of the server and of the process itself
+// shared checks permissions on the shared logs directory.
 func (c checks) shared(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	return readable(cfg, c.logs.Folder(), "the shared logs")
 }
 
-// readable reports whether others can read the folder or the logs in it: Low severity when the icebath folder above already blocks
-// others, which it does on Linux and macOS, and Medium otherwise. Repair makes each one private to its owner.
+// readable checks whether dir or any contained files are readable by others, using Low severity when the parent icebath directory already
+// restricts access on Unix. Repair restricts access to the owner.
 func readable(cfg *config.Config, dir, what string) ([]security.Finding, error) {
 	home, err := security.Others(cfg.Dir())
 	if err != nil {
@@ -73,13 +73,13 @@ func readable(cfg *config.Config, dir, what string) ([]security.Finding, error) 
 	return []security.Finding{{Key: dir, Severity: severity, Title: reach.Subject() + " can read " + what,
 		About: strs.Count(len(open), "file or folder") + " in " + filepath.Clean(dir) + " can be read by " + strs.Lower(reach.Subject()) + ". The " +
 			"logs contain the agent's actions, the messages it answered and key suffixes.",
-		Fix: "Restrict " + dir + " and its contents to your user.", Repairs: "Makes " + dir + " and every log in it readable only by you.",
+		Fix: "Restrict " + dir + " and its contents to your user.", Repairs: "Restricts " + dir + " and all logs inside to owner-only access.",
 		Repair: func(context.Context) (string, error) {
 			for _, at := range open {
 				if err := security.Private(at); err != nil {
 					return "", err
 				}
 			}
-			return "Only you may read " + dir + " and the logs in it now.", nil
+			return "Restricted " + dir + " and its log files to owner-only access.", nil
 		}}}, nil
 }

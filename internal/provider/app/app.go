@@ -27,35 +27,32 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen identifies the providers screen, the Providers area page
+// Screen identifies the Providers screen.
 const Screen = "providers"
 
-// ModelList identifies the model list screen, the Model list area page
+// ModelList identifies the Model list screen.
 const ModelList = "models"
 
-// LoginsOf starts a providers screen argument that opens the page for the provider name after the prefix, such as logins:vendor-a
+// LoginsOf opens a specific provider page (e.g. logins:vendor-a).
 const LoginsOf = "logins:"
 
-// AccountOf starts a providers screen argument that opens an account page. The provider name and the account name follow the prefix,
-// such as account:vendor-a:work
+// AccountOf opens a specific account page (e.g. account:vendor-a:work).
 const AccountOf = "account:"
 
-// AddOf starts a providers screen argument that starts adding a provider with the kind after the prefix, such as add:vendor-a
+// AddOf starts adding a provider for the given kind (e.g. add:vendor-a).
 const AddOf = "add:"
 
-// PageOf starts a providers screen argument that opens a plugin subpage for a provider spec, such as page:vendor-a:Models
+// PageOf opens a plugin subpage for a provider spec (e.g. page:vendor-a:Models).
 const PageOf = "page:"
 
-// LimitOf starts a model list argument that opens the limits for one model. The provider name and the model follow the prefix, such
-// as limit:vendor-a:vendor/model-b
+// LimitOf opens the limits page for a provider model (e.g. limit:vendor-a:vendor/model-b).
 const LimitOf = "limit:"
 
 type screens struct {
 	connectors *Connectors
-	// names caches provider display names by profile and then by provider name, and every listing refreshes it
+	// names caches provider display names by profile and provider ID.
 	names *names
-	// getenv returns a profile environment variable on this computer, using the window profile when profile is empty. Sign-ins run by
-	// the window on this computer read these variables
+	// getenv reads a profile environment variable on the local machine (defaulting to the active profile).
 	getenv func(profile, name string) string
 }
 
@@ -63,15 +60,15 @@ func Register(host *app.App, connectors *Connectors) {
 	host.Register(screens{connectors: connectors, names: &names{shown: map[string]map[string]string{}}, getenv: host.Getenv})
 }
 
-// names keeps the provider display names from each listing, so a row that mentions a provider can show its display name at once
+// names caches provider display names per profile so dependent rows can resolve them immediately.
 type names struct {
 	mu    sync.Mutex
 	shown map[string]map[string]string
-	// Listings kept so far, which moves each time a name may have changed
+	// kept increments whenever cached display names update.
 	kept atomic.Uint64
 }
 
-// keep stores the provider display names from one profile listing
+// keep stores provider display names from a profile listing.
 func (n *names) keep(profile string, providers []*providerv1.Provider) {
 	kept := make(map[string]string, len(providers))
 	for _, entry := range providers {
@@ -83,10 +80,10 @@ func (n *names) keep(profile string, providers []*providerv1.Provider) {
 	n.kept.Add(1)
 }
 
-// seen returns the count of listings kept so far. Rows that show display names compare it to decide when to rebuild
+// seen returns the current cache version counter.
 func (n *names) seen() uint64 { return n.kept.Load() }
 
-// has reports whether the last listing for the profile includes a provider with the id
+// has reports whether id is present in the latest cached listing for profile.
 func (n *names) has(profile, id string) bool {
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -94,8 +91,7 @@ func (n *names) has(profile, id string) bool {
 	return ok
 }
 
-// of returns the display name for the provider id, or the id itself when no listing includes that provider, and reports whether a
-// listing for the profile was kept
+// of returns the cached display name for id (falling back to id) and whether profile has been cached.
 func (n *names) of(profile, id string) (string, bool) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -137,8 +133,7 @@ func (s screens) Screens(conn *connect.Client) []tui.Screen {
 			name, search := profile.Split(argument)
 			p := &providers{kit: kit, service: service, settings: settings, connectors: connectors, profile: name, names: s.names,
 				getenv: s.getenv}
-			// A provider page opens straight away when the argument asks for it, for example from the question about an exhausted account.
-			// An account page and the add flow for a provider kind also open straight away
+			// Open deep-linked provider, account, add-provider, or plugin pages directly.
 			search = strings.TrimSpace(search)
 			if id, ok := strings.CutPrefix(search, LoginsOf); ok {
 				p.focus, search = strings.TrimSpace(id), ""
@@ -167,7 +162,7 @@ func (s screens) Screens(conn *connect.Client) []tui.Screen {
 		Open: func(kit *tui.Kit, argument string) tea.Cmd {
 			name, rest := profile.Split(argument)
 			m := &modelList{kit: kit, service: service, settings: settings, profile: name, names: s.names}
-			// The limits page for one model opens over the model list. The provider name and the model follow LimitOf
+			// Deep-link to a specific model's limits page when LimitOf is specified.
 			if names, ok := strings.CutPrefix(strings.TrimSpace(rest), LimitOf); ok {
 				m.focus, m.model, _ = strings.Cut(names, ":")
 			}
@@ -182,55 +177,51 @@ type providers struct {
 	settings   configv1connect.ConfigServiceClient
 	connectors []Connector
 	names      *names
-	// profile is the profile for these providers. Empty selects the profile in use
+	// profile selects the target profile (empty uses the active profile).
 	profile string
-	// focus is the provider with the page that opens once the providers are read, and account is the provider account with the page that
-	// opens over the provider page. Both are empty when no page should open
+	// focus and account select a provider/account page to open after loading.
 	focus, account       string
 	focusSpec, focusPage string
-	// adding is the provider kind to start adding once the providers are read, or empty to add nothing
+	// adding is the provider kind to add immediately after loading.
 	adding         string
 	returnAfterAdd bool
-	// early is the provider with the page that opened before the first provider reading arrived, because a requested page opens at once
+	// early tracks a provider page opened optimistically before the initial list load completed.
 	early string
 	hub   *cards.Hub
 	list  *cards.List
 	rows  []*providerv1.Provider
-	// Providers as last read by their names
+	// byName indexes loaded providers by ID.
 	byName map[string]*providerv1.Provider
-	// gen counts the changes to the first view inputs so far: the providers, whether they were read and why a reading failed
+	// gen tracks root list state changes.
 	gen uint64
-	// reads counts the provider readings started so far, and listed is the latest reading with a listed answer. An answer that arrives
-	// after the answer to a later reading lists nothing
+	// reads and listed sequence async provider list loads to discard stale responses.
 	reads, listed int
-	// limits caches the per-model time limits decoded for a provider, with the source setting
+	// limits caches decoded per-model timeouts for a provider.
 	limits decodedLimits
-	// options draws and changes setting rows like the Settings screen
+	// options manages setting rows for the active profile.
 	options *configapp.Rows
-	// lent draws and changes the settings of the default profile, whose choice among its accounts a provider that borrows them takes
+	// lent manages default profile setting rows for providers borrowing default-profile accounts.
 	lent *configapp.Rows
-	// Lists over the first one, refreshed whenever the providers are read
+	// views tracks pushed subviews refreshed alongside the root list.
 	views  cards.Watched
 	loaded bool
 	err    error
-	// Whether the first reading was handled, which opens the kinds to add on a profile with no provider
+	// settled tracks whether the initial load has completed.
 	settled bool
-	// signed has the sign-in details for each provider with an open page, keyed by provider name
+	// signed caches sign-in status details per provider ID.
 	signed map[string]*signedIn
-	// getenv returns a profile environment variable on this computer, using the window profile when profile is empty. Sign-ins run by
-	// the page on this computer read these variables
+	// getenv reads local environment variables for sign-in flows.
 	getenv func(profile, name string) string
-	// primary and primaryModel are the provider and model new sessions of the profile start on, as the last listing read them
+	// primary and primaryModel cache the default session provider and model from the last listing.
 	primary, primaryModel string
 }
 
-// env returns an environment variable from the page profile on this computer. Sign-ins that the page runs here read these variables,
-// for example to find a proxy
+// env returns a local environment variable for the page's profile.
 func (p *providers) env(name string) string {
 	return p.getenv(p.profile, name)
 }
 
-// lender returns the profile whose accounts the provider borrows, having none of its own, empty for a provider that borrows none
+// lender returns the source profile for borrowed accounts, or empty if none.
 func lender(entry *providerv1.Provider) string {
 	if accounts := entry.GetAccounts(); len(accounts) > 0 {
 		return accounts[0].GetFromProfile()
@@ -238,8 +229,7 @@ func lender(entry *providerv1.Provider) string {
 	return ""
 }
 
-// optionsOf returns the rows that draw and change the setting of a provider page option: the default profile's for how a provider that
-// borrows that profile's accounts chooses among them, which its requests and its account verbs take, otherwise the page's own
+// optionsOf returns the config row helper owning option (the default profile for borrowed account selection options).
 func (p *providers) optionsOf(entry *providerv1.Provider, option string) *configapp.Rows {
 	if p.lent != nil && lender(entry) != "" && (option == optionUsed || option == optionExhausted) {
 		return p.lent
@@ -247,14 +237,12 @@ func (p *providers) optionsOf(entry *providerv1.Provider, option string) *config
 	return p.options
 }
 
-// root is a first view row: a profile provider, or the add row when provider is nil.
+// root represents a row in the root providers list (nil provider is the "Add a provider" row).
 type root struct {
 	provider *providerv1.Provider
 }
 
-// roots returns the first view rows: the providers, then the add row. The list is empty before the first reading and after
-// readings that all failed, so the page shows that it is reading or why it could not read. Rows from an earlier reading stay listed when a
-// later reading fails.
+// roots returns root list rows, or nil before the first load or when all loads failed.
 func (p *providers) roots() []root {
 	if !p.loaded || p.err != nil && len(p.rows) == 0 {
 		return nil
@@ -266,17 +254,17 @@ func (p *providers) roots() []root {
 	return append(rows, root{})
 }
 
-// rootKey records the inputs that built the first view rows: the gen counter and the theme
+// rootKey caches root list inputs.
 type rootKey struct {
 	gen  uint64
 	look theme.ID
 }
 
-// open shows the area's page: the providers grouped by state, and the add row, always last.
+// open displays the Providers screen.
 func (p *providers) open(search string) tea.Cmd {
 	t := p.kit.Env.Theme
 	var shown []root
-	// Rows returns the last built cells again while the inputs recorded in made stay the same
+	// Cached cells and inputs to avoid redundant rebuilds while unchanged.
 	var cells [][]string
 	var made rootKey
 	madeOK := false
@@ -368,7 +356,7 @@ func (p *providers) open(search string) tea.Cmd {
 		p.list.Filter(search)
 	}
 	cmds := []tea.Cmd{cmd, p.load(""), p.options.Load(nil)}
-	// The requested provider page opens at once and shows a loading state until the providers are read
+	// Opens the focused provider page immediately with a loading state until providers load.
 	if p.focus != "" {
 		p.early = p.focus
 		cmds = append(cmds, p.show(p.focus))
@@ -376,11 +364,11 @@ func (p *providers) open(search string) tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-// remove asks before it removes a provider and the provider's accounts, then removes it and reports what was cleared.
+// remove confirms and deletes a provider along with its accounts.
 func (p *providers) remove(l *cards.List, entry *providerv1.Provider) tea.Cmd {
-	text := "Remove " + entry.GetDisplayName() + "? Settings and sessions that use it are cleared."
+	text := "Remove " + entry.GetDisplayName() + "? Referencing settings and sessions will be cleared."
 	if n := len(entry.GetAccounts()); n > 0 {
-		text = "Remove " + entry.GetDisplayName() + " and its " + strs.Count(n, "account") + "? Settings and sessions that use it are cleared."
+		text = "Remove " + entry.GetDisplayName() + " and its " + strs.Count(n, "account") + "? Referencing settings and sessions will be cleared."
 	}
 	l.Confirm(cards.Question{Text: text, Verb: "Remove", Deletes: true}, func() tea.Cmd {
 		p.hub.Busy("Removing " + entry.GetDisplayName() + "...")
@@ -393,13 +381,10 @@ func (p *providers) remove(l *cards.List, entry *providerv1.Provider) tea.Cmd {
 	return nil
 }
 
-// load reads the providers again and lists them by name in three groups: ready to use, not connected, and unusable. The cursor moves
-// to the provider named selected. When the first reading has no such provider, the cursor moves to the first provider. A profile without
-// providers opens the kinds to add on the first reading
+// load reloads the providers list and selects selected.
 func (p *providers) load(selected string) tea.Cmd { return p.reload(selected, nil) }
 
-// reload reads the providers like load, then runs then after the reading succeeds. A reading that fails shows the reason and keeps the
-// earlier rows listed
+// reload reloads providers, runs then on success, and keeps prior rows if a refresh fails.
 func (p *providers) reload(selected string, then func() tea.Cmd) tea.Cmd {
 	p.reads++
 	read := p.reads
@@ -419,7 +404,7 @@ func (p *providers) reload(selected string, then func() tea.Cmd) tea.Cmd {
 		return func() tea.Cmd {
 			first := !p.settled
 			p.settled = true
-			// An answer that arrives after the answer to a later reading lists nothing, because the later answer is newer
+			// Discard stale responses from superseded list requests.
 			if read > p.listed {
 				p.err, p.loaded = err, true
 				if err == nil {
@@ -440,7 +425,7 @@ func (p *providers) reload(selected string, then func() tea.Cmd) tea.Cmd {
 					if p.early != entry.GetName() {
 						opened = p.show(entry.GetName())
 					}
-					// The page that opened at once took the name the last listing gave, which this one may show otherwise
+					// Syncs the page title in case the cached display name changed.
 					for _, view := range p.views.Lists() {
 						if view.Key() == "providers:"+entry.GetName() {
 							view.Retitle(entry.GetDisplayName())
@@ -456,11 +441,11 @@ func (p *providers) reload(selected string, then func() tea.Cmd) tea.Cmd {
 			case err != nil:
 				opened = p.hub.Fail(lang.Reason(err))
 			case p.focus != "" && !found:
-				// The page opened at once for a provider the profile turned out not to have closes again
+				// Close any optimistically opened page if the provider does not exist.
 				if p.early != "" {
 					opened = p.closeView("providers:" + p.early)
 				}
-				opened = tea.Batch(opened, p.hub.Fail("There is no provider "+p.focus+" in this profile."))
+				opened = tea.Batch(opened, p.hub.Fail("Provider "+p.focus+" not found in this profile."))
 			case p.focusPage != "":
 				opened = p.openPluginPage(p.focusSpec, p.focusPage)
 			case p.adding != "":
@@ -471,12 +456,11 @@ func (p *providers) reload(selected string, then func() tea.Cmd) tea.Cmd {
 				p.list.Select(0)
 			}
 			p.focus, p.account, p.focusSpec, p.focusPage, p.adding, p.early = "", "", "", "", "", ""
-			// The open pages update their sign-in details from the new reading, for example after the user picks, removes or renews an account
+			// Refresh sign-in status for any open provider pages.
 			if err == nil {
 				opened = tea.Batch(opened, p.rereadSigned())
 			}
-			// The settings of the default profile are read again with the providers while a provider borrows its accounts, as they hold how
-			// that provider chooses among them
+			// Reload default profile settings when providers borrow its accounts.
 			if err == nil && p.lent != nil && slices.ContainsFunc(p.rows, func(entry *providerv1.Provider) bool { return lender(entry) != "" }) {
 				opened = tea.Batch(opened, p.lent.Load(nil))
 			}
@@ -488,12 +472,12 @@ func (p *providers) reload(selected string, then func() tea.Cmd) tea.Cmd {
 	})
 }
 
-// find returns the profile provider with the name from the last reading, or nil when that provider is gone
+// find returns the cached provider entry by name, or nil if absent.
 func (p *providers) find(name string) *providerv1.Provider {
 	return p.byName[name]
 }
 
-// openPluginPage opens a plugin-registered page matching spec and title over the hub (and the provider page when one exists).
+// openPluginPage opens a plugin-registered page matching spec and title over the hub.
 func (p *providers) openPluginPage(spec, title string) tea.Cmd {
 	for _, c := range p.connectors {
 		if c.Spec != spec {
@@ -519,12 +503,12 @@ func (p *providers) openPluginPage(spec, title string) tea.Cmd {
 	return nil
 }
 
-// Whether the agent can use the provider now, by the one test the server makes for this page, the model picker and the agent alike
+// Ready reports whether the server marks entry as ready for requests.
 func Ready(entry *providerv1.Provider) bool {
 	return entry.GetReady()
 }
 
-// Place of a provider in the list: ready to use, then not connected, then those that can't be used, then those turned off
+// rank returns the sort group index for entry: 0 ready, 1 not connected, 2 unusable, 3 disabled.
 func rank(entry *providerv1.Provider) int {
 	switch {
 	case entry.GetDisabled():
@@ -537,23 +521,23 @@ func rank(entry *providerv1.Provider) int {
 	return 1
 }
 
-// heading returns the group heading for providers with the given rank
+// heading returns the section title for a provider group rank.
 func heading(rank int) string {
 	switch rank {
 	case 0:
 		return "Ready to use"
 	case 2:
-		return "Can't be used yet"
+		return "Unavailable"
 	case 3:
 		return "Turned off"
 	}
 	return "Not connected"
 }
 
-// offWord is the state of a provider turned off, which takes no requests and lists no models until it is turned on
+// offWord is the status label for a disabled provider.
 const offWord = "Off"
 
-// stateOf returns the provider state in words: Off for a provider turned off, otherwise the state that the server reports
+// stateOf returns "Off" for disabled providers, or entry.GetState() otherwise.
 func stateOf(entry *providerv1.Provider) string {
 	if entry.GetDisabled() {
 		return offWord
@@ -561,7 +545,7 @@ func stateOf(entry *providerv1.Provider) string {
 	return entry.GetState()
 }
 
-// stateWords returns the provider state in words, dim for a provider turned off and in a warm color while the provider is not ready
+// stateWords returns the styled provider status label.
 func (p *providers) stateWords(entry *providerv1.Provider) string {
 	switch t := p.kit.Env.Theme; {
 	case entry.GetDisabled():
@@ -573,7 +557,7 @@ func (p *providers) stateWords(entry *providerv1.Provider) string {
 	}
 }
 
-// describe returns the detail lines for a provider, separated into distinct blocks.
+// describe formats detail blocks for entry.
 func (p *providers) describe(entry *providerv1.Provider) []string {
 	var blocks [][]string
 	if about := entry.GetDescription(); about != "" {
@@ -586,12 +570,12 @@ func (p *providers) describe(entry *providerv1.Provider) []string {
 		blocks = append(blocks, []string{render.Dim("Hidden from model list.", p.kit.Env.Theme)})
 	}
 	if entry.GetDisabled() {
-		blocks = append(blocks, []string{render.Dim("Turned off. It takes no requests and lists no models until it is turned on.", p.kit.Env.Theme)})
+		blocks = append(blocks, []string{render.Dim("Provider is turned off and will not accept requests or list models until enabled.", p.kit.Env.Theme)})
 	}
 	return render.Blocks(blocks...)
 }
 
-// providerFacts returns a provider's labeled values: its default model, its own address, and its account's remaining use.
+// providerFacts returns labeled summary facts for entry.
 func providerFacts(entry *providerv1.Provider) []render.Fact {
 	base := ""
 	if entry.GetOwn() {
@@ -601,7 +585,7 @@ func providerFacts(entry *providerv1.Provider) []render.Fact {
 		{Label: "Account use", Value: glance(entry.GetAccountUsage())}}
 }
 
-// modeWords returns the Request format option title for mode, or mode with spaces for underscores when no option matches
+// modeWords returns the display label for an API mode value.
 func modeWords(mode string) string {
 	for _, option := range providerconfig.Modes() {
 		if option.Value == mode && option.Value != "" {

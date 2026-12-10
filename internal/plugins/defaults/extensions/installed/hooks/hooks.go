@@ -1,4 +1,4 @@
-// Callbacks the code of the extensions of a profile sets on the hook points
+// Package hooks registers lifecycle hooks provided by profile and project extensions.
 package hooks
 
 import (
@@ -15,7 +15,7 @@ import (
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
-// Kind of the hooks of extensions, as a call names it
+// kind identifies the Hook extension spec.
 var kind = extensions.KindOf(&protocolv1.Hook{})
 
 type callbacks struct {
@@ -27,8 +27,7 @@ func Register(registry *hooks.Registry, kinds *extensions.Registry) {
 	registry.Register(callbacks{host: kinds.Host()})
 }
 
-// Callbacks of the extensions of the profile, each started first, and those of the extensions of projects that run. A callback acts only in
-// a turn of a session it serves, so one of a project only where a session works in that project
+// Hooks returns hook callbacks from profile and active project extensions.
 func (c callbacks) Hooks(cfg *config.Config) []hooks.Hook {
 	var out []hooks.Hook
 	for _, guest := range append(c.host.Guests(cfg), c.host.Placed(cfg.Profile())...) {
@@ -61,7 +60,7 @@ func (c callbacks) Hooks(cfg *config.Config) []hooks.Hook {
 	return out
 }
 
-// Event as the extension reads it, read from its JSON so any value travels: nothing for no payload, and one that is no object under preview
+// encode converts an arbitrary JSON-serializable payload into a protobuf Struct.
 func encode(payload any) (*structpb.Struct, error) {
 	data, err := json.Marshal(payload)
 	if err != nil {
@@ -81,7 +80,7 @@ func encode(payload any) (*structpb.Struct, error) {
 	return &structpb.Struct{Fields: map[string]*structpb.Value{"preview": value}}, nil
 }
 
-// What the hook answered, nil when it set no directive
+// decode converts a HookResult proto into a hooks.Result, or returns nil if empty.
 func decode(answer *protocolv1.HookResult) *hooks.Result {
 	if answer.GetAction() == "" && answer.GetMessage() == "" && answer.GetContext() == "" && answer.Replace == nil && len(answer.GetSet()) == 0 &&
 		len(answer.GetArgs().GetFields()) == 0 {

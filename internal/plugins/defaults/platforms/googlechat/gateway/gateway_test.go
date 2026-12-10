@@ -27,7 +27,7 @@ import (
 	chatconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/googlechat/config"
 )
 
-// A Google of the test's own: it signs the app and people in, queues events, publishes the key it signs posts with and keeps what is sent
+// Mock Google Chat and Pub/Sub server for gateway tests.
 type fake struct {
 	key *rsa.PrivateKey
 
@@ -134,7 +134,7 @@ func (f *fake) queue(event map[string]any) {
 	f.mu.Unlock()
 }
 
-// A Chat app of the test's, connected to the fake Google
+// connected starts a Google Chat app connected to the mock server.
 func connected(t *testing.T, values map[string]any) (*fake, *httptest.Server, *app, *gatewaytest.Heard) {
 	t.Helper()
 	signing, err := rsa.GenerateKey(rand.Reader, 2048)
@@ -159,7 +159,7 @@ func connected(t *testing.T, values map[string]any) (*fake, *httptest.Server, *a
 	cfg := gatewaytest.Config(t, chatconfig.Register, settings)
 	platform := gatewaytest.Platform(t, Register)
 	if !platform.Ready(cfg) {
-		t.Fatal("a profile with a service account and a way to hear is not ready")
+		t.Fatal("expected platform to be ready with service account and subscription")
 	}
 	link, heard := gatewaytest.Link(t, cfg, platform)
 	conn, err := platform.Connect(context.Background(), link)
@@ -186,20 +186,20 @@ func TestGoogleChatSubscription(t *testing.T) {
 	got := heard.Next(t)
 	if got.ID != "spaces/AAA/messages/m1" || got.Chat.ID != "spaces/AAA" || got.Chat.Thread != "spaces/AAA/threads/T1" || got.Chat.Kind != gateway.Group ||
 		got.Chat.Title != "Lab" || !got.Mentioned || got.From.ID != "users/111" || got.From.Name != "Ada" || got.From.Aliases[0] != "ada@example.com" {
-		t.Errorf("the space's message came as %+v", got)
+		t.Errorf("unexpected space message: %+v", got)
 	}
 	if !strings.HasPrefix(got.Text, "what is new\n\n[The user shared sheet from Google Drive") {
-		t.Errorf("the message reads %q", got.Text)
+		t.Errorf("unexpected message text: %q", got.Text)
 	}
 	if len(got.Files) != 1 || got.Files[0].Name != "plan.pdf" || got.Files[0].Kind != gateway.Document {
-		t.Fatalf("the message's files came as %+v", got.Files)
+		t.Fatalf("unexpected files: %+v", got.Files)
 	}
 	body, err := a.Fetch(context.Background(), got.Files[0])
 	if err != nil {
 		t.Fatal(err)
 	}
 	if data, _ := io.ReadAll(body); string(data) != "pdf bytes" {
-		t.Errorf("the file's bytes came as %q", data)
+		t.Errorf("unexpected file content: %q", data)
 	}
 
 	ctx := context.Background()
@@ -213,7 +213,7 @@ func TestGoogleChatSubscription(t *testing.T) {
 	press := heard.Next(t)
 	if press.Press == nil || press.Press.Data != "ap:1:once" || press.Press.Message != "spaces/AAA/messages/out1" || press.From.ID != "users/111" ||
 		press.Chat.Thread != "spaces/AAA/threads/T1" {
-		t.Errorf("the pressed choice came as %+v, %+v", press, press.Press)
+		t.Errorf("unexpected button press: %+v, %+v", press, press.Press)
 	}
 	if err := a.Edit(ctx, got.Chat, "spaces/AAA/messages/out1", gateway.Outgoing{Text: "Picked."}); err != nil {
 		t.Fatal(err)
@@ -226,53 +226,53 @@ func TestGoogleChatSubscription(t *testing.T) {
 		t.Errorf("Chats = %+v, %v", chats, err)
 	}
 
-	// A file is refused until a user allowed the agent to send files as them, which they do in a chat with the app alone
+	// File uploads are rejected until a user authorizes uploads in a direct chat.
 	folder := t.TempDir()
 	report := filepath.Join(folder, "report.pdf")
 	os.WriteFile(report, []byte("%PDF"), 0o600)
 	if _, err := a.Send(ctx, got.Chat, gateway.Outgoing{Files: []gateway.File{{Kind: gateway.Document, Name: "report.pdf", Path: report}}}); err == nil ||
 		!strings.Contains(err.Error(), "/setup-files") {
-		t.Errorf("a file before anyone allowed it gave %v", err)
+		t.Errorf("expected upload error mentioning /setup-files, got %v", err)
 	}
 	command := gateway.Message{Chat: gateway.Chat{ID: "spaces/DM", Kind: gateway.Direct}, From: gateway.Person{ID: "users/111", Aliases: []string{"ada@example.com"}}}
 	if _, handled := a.Command(ctx, gateway.Message{Text: "/new", Chat: command.Chat, From: command.From}); handled {
-		t.Error("a command of the host's was taken for the app's own")
+		t.Error("expected /new not to be handled by /setup-files handler")
 	}
 	command.Text = "/setup-files start"
 	inSpace := command
 	inSpace.Chat = got.Chat
 	if reply, handled := a.Command(ctx, inSpace); !handled || !strings.Contains(reply, "direct chat") {
-		t.Errorf("the command in a shared space was answered %q", reply)
+		t.Errorf("expected direct chat warning, got %q", reply)
 	}
 	reply, _ := a.Command(ctx, command)
 	start := strings.Index(reply, a.authURL)
 	if start < 0 {
-		t.Fatalf("starting a sign-in was answered %q", reply)
+		t.Fatalf("expected OAuth URL in reply, got %q", reply)
 	}
 	address, _ := url.Parse(strings.Fields(reply[start:])[0])
 	asked := address.Query()
 	if asked.Get("client_id") != "CLIENT" || asked.Get("redirect_uri") != "http://localhost:1" || asked.Get("code_challenge") == "" ||
 		asked.Get("scope") != "https://www.googleapis.com/auth/chat.messages.create" || asked.Get("login_hint") != "ada@example.com" {
-		t.Errorf("the sign-in asks for %v", asked)
+		t.Errorf("unexpected OAuth query params: %v", asked)
 	}
 	command.Text = "/setup-files http://localhost:1/?state=OTHER&code=CODE"
-	if reply, _ := a.Command(ctx, command); !strings.Contains(reply, "earlier sign-in") {
-		t.Errorf("a code of another sign-in was answered %q", reply)
+	if reply, _ := a.Command(ctx, command); !strings.Contains(reply, "earlier authorization attempt") {
+		t.Errorf("expected stale state error, got %q", reply)
 	}
 	command.Text = "/setup-files http://localhost:1/?state=" + asked.Get("state") + "&code=CODE&scope=x"
-	if reply, _ := a.Command(ctx, command); !strings.Contains(reply, "I may now send files as ada@example.com") {
-		t.Fatalf("the code was answered %q", reply)
+	if reply, _ := a.Command(ctx, command); !strings.Contains(reply, "File uploads are now authorized as ada@example.com") {
+		t.Fatalf("expected authorization confirmation, got %q", reply)
 	}
 	sent, err = a.Send(ctx, got.Chat, gateway.Outgoing{Files: []gateway.File{{Kind: gateway.Document, Name: "report.pdf", Path: report}}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	command.Text = "/setup-files revoke"
-	if reply, _ := a.Command(ctx, command); reply != "I no longer send files as ada@example.com." {
-		t.Errorf("taking the leave back was answered %q", reply)
+	if reply, _ := a.Command(ctx, command); reply != "Revoked file upload access for ada@example.com." {
+		t.Errorf("unexpected revoke reply: %q", reply)
 	}
 	if _, err := os.Stat(a.userPath("ada@example.com")); err == nil {
-		t.Error("the sign-in is still kept after its leave was taken back")
+		t.Error("expected user token file to be removed after revoke")
 	}
 
 	deadline := time.Now().Add(5 * time.Second)
@@ -284,7 +284,7 @@ func TestGoogleChatSubscription(t *testing.T) {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("%d events were taken off the subscription, want 4", acked)
+			t.Fatalf("acknowledged %d events, want 4", acked)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
@@ -296,27 +296,27 @@ func TestGoogleChatSubscription(t *testing.T) {
 	if first["text"] != "*Pick* one" || first["thread"].(map[string]any)["name"] != "spaces/AAA/threads/T1" || action["function"] != "icebath" ||
 		action["parameters"].([]any)[0].(map[string]any)["value"] != "ap:1:once" ||
 		api.paths[0] != "/v1/spaces/AAA/messages?messageReplyOption=REPLY_MESSAGE_FALLBACK_TO_NEW_THREAD" || api.bearers[0] != "APP" {
-		t.Errorf("the answer went to %s as %v", api.paths[0], first)
+		t.Errorf("unexpected created message at %s: %v", api.paths[0], first)
 	}
 	if len(api.patched) != 1 || api.patched[0]["text"] != "Picked." || len(api.patched[0]["cardsV2"].([]any)) != 0 {
-		t.Errorf("the edit went as %v", api.patched)
+		t.Errorf("unexpected patch requests: %v", api.patched)
 	}
 	if len(api.deleted) != 1 {
-		t.Errorf("the messages taken back are %v", api.deleted)
+		t.Errorf("unexpected delete requests: %v", api.deleted)
 	}
 	last := api.created[len(api.created)-1]
 	if api.bearers[len(api.bearers)-1] != "ADA" || last["attachment"].([]any)[0].(map[string]any)["attachmentDataRef"].(map[string]any)["resourceName"] != "RES" {
-		t.Errorf("the file went as %v with the token %s", last, api.bearers[len(api.bearers)-1])
+		t.Errorf("unexpected file message %v with token %s", last, api.bearers[len(api.bearers)-1])
 	}
 	if !strings.Contains(api.uploaded, `{"filename":"report.pdf"}`) || !strings.Contains(api.uploaded, "%PDF") {
-		t.Errorf("the file was put as %q", api.uploaded)
+		t.Errorf("unexpected upload payload: %q", api.uploaded)
 	}
 	if len(api.revoked) != 1 || api.revoked[0] != "REFRESH" {
-		t.Errorf("the sign-ins taken back at Google are %v", api.revoked)
+		t.Errorf("unexpected revoked tokens: %v", api.revoked)
 	}
 	if assertion := api.grants[0].Get("assertion"); wire.Peek(assertion).Text("iss") != "ice@p.iam.gserviceaccount.com" ||
 		!strings.Contains(wire.Peek(assertion).Text("scope"), "chat.bot") {
-		t.Errorf("the app signed in with %v", wire.Peek(assertion))
+		t.Errorf("unexpected JWT assertion claims: %v", wire.Peek(assertion))
 	}
 }
 
@@ -352,29 +352,29 @@ func TestGoogleChatPosts(t *testing.T) {
 		"another account": sign(wire.Claims{"iss": "https://accounts.google.com", "aud": audience, "email": "someone@example.com", "email_verified": true}),
 		"another signer":  sign(wire.Claims{"iss": "https://evil.example", "aud": audience, "email": chatconfig.DefaultSigner, "email_verified": true})} {
 		if status := post(token, event); status != http.StatusUnauthorized {
-			t.Errorf("a post with %s was answered %d", name, status)
+			t.Errorf("post with %s returned status %d, want 401", name, status)
 		}
 	}
 	if status := post(sign(wire.Claims{"iss": "https://accounts.google.com", "aud": audience, "email": chatconfig.DefaultSigner, "email_verified": true}), event); status != http.StatusOK {
-		t.Fatalf("a post of Google Chat's was answered %d", status)
+		t.Fatalf("valid Google Chat post returned status %d, want 200", status)
 	}
 	got := heard.Next(t)
 	if got.ID != "spaces/DM/messages/m1" || got.Chat.Kind != gateway.Direct || got.Chat.Thread != "" || got.Text != "hello" || !got.Mentioned {
-		t.Errorf("the posted message came as %+v", got)
+		t.Errorf("unexpected posted message: %+v", got)
 	}
-	// An app set to name its project gets a token the account Chat posts as signed itself, and a pressed choice comes the add-on's way
+	// When audience is a project number, Google Chat signs tokens with the service account directly.
 	a.audience = "1234567890"
 	click := map[string]any{"chat": map[string]any{"user": ada, "buttonClickedPayload": map[string]any{"space": direct,
 		"message": map[string]any{"name": "spaces/DM/messages/out1"}}}, "commonEventObject": map[string]any{"parameters": map[string]any{"icebath": "q:1:2"}}}
 	if status := post(sign(wire.Claims{"iss": chatconfig.DefaultSigner, "aud": "1234567890"}), click); status != http.StatusOK {
-		t.Fatalf("a post signed by the account itself was answered %d", status)
+		t.Fatalf("service-account-signed post returned status %d, want 200", status)
 	}
 	if press := heard.Next(t); press.Press == nil || press.Press.Data != "q:1:2" || press.Press.Message != "spaces/DM/messages/out1" {
-		t.Errorf("the pressed choice came as %+v", press.Press)
+		t.Errorf("unexpected button press: %+v", press.Press)
 	}
-	// A choice of an app Google posts to names the address Google calls
+	// Push webhook cards use the configured endpoint URL as their action function.
 	if card := a.card([][]gateway.Button{{{Label: "Yes", Data: "y"}}}); !strings.Contains(mustJSON(card), `"function":"https://bot.example.com/googlechat/events"`) {
-		t.Errorf("the card of an app Google posts to is %s", mustJSON(card))
+		t.Errorf("unexpected webhook card JSON: %s", mustJSON(card))
 	}
 }
 

@@ -67,14 +67,13 @@ var (
 
 // SignInServiceClient is a client for the icebath.plugins.signins.v1.SignInService service.
 type SignInServiceClient interface {
-	// Ways to sign the accounts of providers in that the extensions of the profile bring, each with the kinds of provider it signs in
+	// Lists provider sign-in methods registered by enabled profile extensions.
 	Methods(context.Context, *v1.MethodsRequest) (*v1.MethodsResponse, error)
-	// Runs a sign-in in the extension that brings it, each step as it comes: what it says, the address to open and the code to type
-	// there, a question for the user, and once it is done what the account keeps or why it failed
+	// Starts an extension sign-in flow, streaming status messages, verification URLs/codes, user prompts, and the final credential payload or error.
 	Start(context.Context, *v1.StartRequest) (SignInServiceStartClientStream, error)
-	// Answers the question of a step, or hands a sign-in the address the browser ended on, for a browser that could not reach the server
+	// Submits a user answer or a pasted browser redirect URL for an active sign-in flow.
 	Answer(context.Context, *v1.AnswerRequest) (*v1.AnswerResponse, error)
-	// Stops a sign-in
+	// Cancels an active sign-in flow.
 	Cancel(context.Context, *v1.CancelRequest) (*v1.CancelResponse, error)
 }
 
@@ -107,14 +106,13 @@ func (s SignInServiceStartClientStream) Close() error {
 // SignInServiceHandler is an implementation of the icebath.plugins.signins.v1.SignInService
 // service.
 type SignInServiceHandler interface {
-	// Ways to sign the accounts of providers in that the extensions of the profile bring, each with the kinds of provider it signs in
+	// Lists provider sign-in methods registered by enabled profile extensions.
 	Methods(context.Context, *v1.MethodsRequest) (*v1.MethodsResponse, error)
-	// Runs a sign-in in the extension that brings it, each step as it comes: what it says, the address to open and the code to type
-	// there, a question for the user, and once it is done what the account keeps or why it failed
+	// Starts an extension sign-in flow, streaming status messages, verification URLs/codes, user prompts, and the final credential payload or error.
 	Start(context.Context, *v1.StartRequest, SignInServiceStartServerStream) error
-	// Answers the question of a step, or hands a sign-in the address the browser ended on, for a browser that could not reach the server
+	// Submits a user answer or a pasted browser redirect URL for an active sign-in flow.
 	Answer(context.Context, *v1.AnswerRequest) (*v1.AnswerResponse, error)
-	// Stops a sign-in
+	// Cancels an active sign-in flow.
 	Cancel(context.Context, *v1.CancelRequest) (*v1.CancelResponse, error)
 }
 

@@ -30,17 +30,16 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// Names of the two tools, which are their toolsets too: the one for reading and taking part, and the one for managing a server
+// Tool and toolset names for reading/participating vs. server management.
 const (
 	chatTool   = "discord"
 	manageTool = "discord_admin"
 )
 
-// Where Discord's API is
+// Base URL for the Discord REST API.
 var base = "https://discord.com/api/v10"
 
-// How long one call of the API and finding out what the bot may see can take, how long what was found out is kept, and the most an
-// answer and a refusal of the API may weigh
+// Request timeouts, intent-detection cache TTL, and response size limits.
 const (
 	callLimit   = 15 * time.Second
 	detectLimit = 5 * time.Second
@@ -49,21 +48,20 @@ const (
 	refusalMost = 64 << 10
 )
 
-// Bits of an application's flags that say Discord lets the bot see the members of servers and what messages say, each with its twin
-// for a bot in under a hundred servers
+// Discord application flag bits for privileged Guild Members and Message Content intents (standard and <100-guild variants).
 const (
 	seesMembers = 1<<14 | 1<<15
 	seesContent = 1<<18 | 1<<19
 )
 
-// What Discord numbers the kinds of channel as
+// Discord channel type numbers mapped to readable names.
 var channelKinds = map[int]string{0: "text", 2: "voice", 4: "category", 5: "announcement", 10: "announcement_thread", 11: "public_thread",
 	12: "private_thread", 13: "stage", 15: "forum", 16: "media"}
 
-// What an id of Discord looks like
+// Pattern matching a valid Discord snowflake ID.
 var snowflake = regexp.MustCompile(`^[0-9]{1,24}$`)
 
-// An answer of the API that is no success
+// refusal represents a non-2xx HTTP response from the Discord API.
 type refusal struct {
 	Status int
 	Body   string
@@ -73,8 +71,7 @@ func (r *refusal) Error() string { return fmt.Sprintf("Discord API error %d: %s"
 
 type object = map[string]any
 
-// What the bot may see, as its application says: the members of servers, and what messages say. Until Discord was asked, it counts as
-// seeing both
+// sight caches the bot's detected privileged intents. Until queried, both intents are assumed enabled.
 type sight struct {
 	Members  bool `json:"has_members_intent"`
 	Content  bool `json:"has_message_content"`
@@ -85,7 +82,7 @@ type registrant struct {
 	apps *gateway.Registry
 
 	mu sync.Mutex
-	// What each bot may see, by a mark of its token, and the bots Discord is being asked about
+	// Cached intent flags keyed by token hash, and tokens currently being queried.
 	seen   map[string]sight
 	asking map[string]bool
 }
@@ -94,11 +91,11 @@ func Register(registry *tools.Registry, apps *gateway.Registry) {
 	registry.Register(&registrant{apps: apps, seen: map[string]sight{}, asking: map[string]bool{}})
 }
 
-// Calls the API as the profile's bot and gives what it answered, nil for an answer that holds nothing
+// request sends an authenticated Discord REST API request and decodes the JSON response (or nil for 204 No Content).
 func request(ctx context.Context, cfg *config.Config, method, path string, query url.Values, body any, limit time.Duration) (any, error) {
 	token := strings.TrimSpace(cfg.GetString(discordconfig.Token))
 	if strings.ContainsAny(token, "\r\n") {
-		return nil, errors.New("The bot's token has a line break, which is not valid in a token.")
+		return nil, errors.New("Bot token contains an invalid line break.")
 	}
 	address := base + path
 	if len(query) > 0 {
@@ -142,25 +139,25 @@ func request(ctx context.Context, cfg *config.Config, method, path string, query
 	}
 	var answer any
 	if err := json.Unmarshal(raw, &answer); err != nil {
-		return nil, fmt.Errorf("Discord answered with something that can't be read: %w", err)
+		return nil, fmt.Errorf("Discord returned invalid JSON: %w", err)
 	}
 	return answer, nil
 }
 
-// The answer as the object it has to be
+// one extracts a JSON object from answer.
 func one(answer any) (object, error) {
 	found, ok := answer.(object)
 	if !ok {
-		return nil, errors.New("Discord answered with something other than the object asked for")
+		return nil, errors.New("Discord returned a non-object response")
 	}
 	return found, nil
 }
 
-// The answer as the list of objects it has to be
+// many extracts a slice of JSON objects from answer.
 func many(answer any) ([]object, error) {
 	listed, ok := answer.([]any)
 	if !ok {
-		return nil, errors.New("Discord answered with something other than the list asked for")
+		return nil, errors.New("Discord returned a non-array response")
 	}
 	out := make([]object, 0, len(listed))
 	for _, each := range listed {
@@ -171,13 +168,13 @@ func many(answer any) ([]object, error) {
 	return out, nil
 }
 
-// A number of an answer
+// number extracts a float64 from a decoded JSON value.
 func number(value any) float64 {
 	n, _ := value.(float64)
 	return n
 }
 
-// A value of an answer, or what stands for one that is not there
+// or returns value if non-nil, otherwise fallback.
 func or(value, missing any) any {
 	if value == nil {
 		return missing
@@ -185,12 +182,12 @@ func or(value, missing any) any {
 	return value
 }
 
-// A list under its name with how many it holds, as the model reads it
+// listing formats an array field with a count as JSON for the model.
 func listing(name string, items []any) string {
 	return tools.JSON(object{name: items, "count": len(items)})
 }
 
-// What kind a channel is, by Discord's number for it
+// channelKind returns the human-readable name for a Discord channel type number.
 func channelKind(value any) string {
 	n, isNumber := value.(float64)
 	if name, known := channelKinds[int(n)]; isNumber && known {
@@ -199,7 +196,7 @@ func channelKind(value any) string {
 	return fmt.Sprintf("unknown(%v)", value)
 }
 
-// A member as the model is told of them, with what a search leaves out when all of it is asked for
+// member formats a Discord guild member object for tool output.
 func member(m object, full bool) object {
 	user, _ := m["user"].(object)
 	row := object{"user_id": user["id"], "username": user["username"], "display_name": user["global_name"], "nickname": m["nick"],
@@ -210,7 +207,7 @@ func member(m object, full bool) object {
 	return row
 }
 
-// A message as the model is told of it
+// message formats a Discord message object for tool output.
 func message(m object) object {
 	author, _ := m["author"].(object)
 	attachments := []any{}
@@ -235,10 +232,10 @@ func message(m object) object {
 		"pinned": or(m["pinned"], false)}
 }
 
-// The arguments of a call as the actions read them
+// arguments wraps tool call parameters.
 type arguments map[string]any
 
-// An argument as text
+// text returns a trimmed string or numeric parameter value.
 func (a arguments) text(name string) string {
 	switch value := a[name].(type) {
 	case string:
@@ -249,7 +246,7 @@ func (a arguments) text(name string) string {
 	return ""
 }
 
-// How many results a call asks for, a hundred at most, or the usual number when it says nothing that counts
+// limit returns the clamped result limit (1..100), defaulting to usual.
 func (a arguments) limit(usual int) string {
 	n := usual
 	switch value := a["limit"].(type) {
@@ -266,28 +263,27 @@ func (a arguments) limit(usual int) string {
 	return strconv.Itoa(min(n, 100))
 }
 
-// The part of a path an id is, which is written as it is, as an id is digits alone
+// id returns a URL-escaped ID parameter.
 func (a arguments) id(name string) string { return url.PathEscape(a.text(name)) }
 
-// One action a tool takes
+// action defines a single Discord tool action.
 type action struct {
 	name string
-	// What it can't do without, in the order the model is told of them, and what it does in a few words
+	// Required parameter names in display order, and a brief description.
 	needs []string
 	about string
-	// It belongs to the tool for reading and taking part, where the others belong to the one for managing
+	// True for discord (chat/read) actions, false for discord_admin actions.
 	chat bool
-	// It needs the bot to see the members of servers
+	// True if this action requires the Server Members privileged intent.
 	members bool
-	// What a refusal for lack of permission most likely means
+	// Hint appended on HTTP 403 Forbidden responses.
 	forbidden string
-	// What the user is asked to allow for an action that changes a server, with the arguments written in, and what it is flagged as,
-	// which an answer of always lets through from then on. Both empty for an action that changes nothing
+	// Approval prompt template and risk category for mutating actions (empty for read-only actions).
 	asks, risk string
 	run        func(ctx context.Context, cfg *config.Config, a arguments) (string, error)
 }
 
-// What the actions that change a server are flagged as
+// Risk descriptions for approval prompts.
 const (
 	pinRisk    = "pins messages on Discord"
 	deleteRisk = "deletes messages on Discord"
@@ -300,7 +296,7 @@ const (
 	noRoles          = "Either the bot lacks MANAGE_ROLES, or the target role sits higher than the bot's highest role."
 )
 
-// The text with the ids the arguments give written in where it names them, escaped for a path when the text is one
+// written substitutes argument values into template placeholders, URL-escaping IDs when escaped is true.
 func written(template string, a arguments, escaped bool) string {
 	for _, name := range []string{"guild_id", "channel_id", "user_id", "role_id", "message_id"} {
 		value := a.text(name)
@@ -312,7 +308,7 @@ func written(template string, a arguments, escaped bool) string {
 	return template
 }
 
-// An action that changes one thing and says so: the call it makes and what it says once done, each with the arguments written in
+// change returns an action handler that performs a mutating API call and returns a JSON confirmation.
 func change(method, path, done string) func(ctx context.Context, cfg *config.Config, a arguments) (string, error) {
 	return func(ctx context.Context, cfg *config.Config, a arguments) (string, error) {
 		if _, err := request(ctx, cfg, method, written(path, a, true), nil, nil, callLimit); err != nil {
@@ -322,7 +318,7 @@ func change(method, path, done string) func(ctx context.Context, cfg *config.Con
 	}
 }
 
-// init panics on an action that ServerActionNames lacks.
+// init ensures every action is registered in discordconfig.ServerActionNames.
 func init() {
 	for _, each := range actions {
 		if !slices.Contains(discordconfig.ServerActionNames, each.name) {
@@ -331,7 +327,7 @@ func init() {
 	}
 }
 
-// Every action, in the order the tools list them
+// actions lists all supported Discord tool actions in display order.
 var actions = []action{
 	{name: "list_guilds", about: "list servers the bot is in", run: guilds},
 	{name: "server_info", needs: []string{"guild_id"}, about: "server details + member counts", run: server},
@@ -407,7 +403,7 @@ func server(ctx context.Context, cfg *config.Config, a arguments) (string, error
 		"verification_level": g["verification_level"]}), nil
 }
 
-// The channels of a server under the categories they are in, each in the order the server shows them, those under none first
+// channels returns guild channels grouped by category in position order (uncategorized first).
 func channels(ctx context.Context, cfg *config.Config, a arguments) (string, error) {
 	answer, err := request(ctx, cfg, http.MethodGet, "/guilds/"+a.id("guild_id")+"/channels", nil, nil, callLimit)
 	if err != nil {
@@ -477,7 +473,7 @@ func channel(ctx context.Context, cfg *config.Config, a arguments) (string, erro
 		"rate_limit_per_user": or(c["rate_limit_per_user"], 0), "last_message_id": c["last_message_id"]}), nil
 }
 
-// The roles of a server, the highest first
+// roles returns guild roles sorted from highest position to lowest.
 func roles(ctx context.Context, cfg *config.Config, a arguments) (string, error) {
 	answer, err := request(ctx, cfg, http.MethodGet, "/guilds/"+a.id("guild_id")+"/roles", nil, nil, callLimit)
 	if err != nil {
@@ -552,7 +548,7 @@ func messages(ctx context.Context, cfg *config.Config, a arguments) (string, err
 	return listing("messages", items), nil
 }
 
-// The pinned messages of a channel, each with the start of what it says
+// pins returns pinned messages in a channel with content truncated to 200 runes.
 func pins(ctx context.Context, cfg *config.Config, a arguments) (string, error) {
 	answer, err := request(ctx, cfg, http.MethodGet, "/channels/"+a.id("channel_id")+"/pins", nil, nil, callLimit)
 	if err != nil {
@@ -574,7 +570,7 @@ func pins(ctx context.Context, cfg *config.Config, a arguments) (string, error) 
 	return listing("pinned_messages", items), nil
 }
 
-// Starts a thread anyone can read: under a message when one is named, otherwise on its own in the channel
+// thread creates a public thread in a channel or under an existing message.
 func thread(ctx context.Context, cfg *config.Config, a arguments) (string, error) {
 	archive := 1440
 	if given, ok := a["auto_archive_duration"].(float64); ok && slices.Contains([]int{60, 1440, 4320, 10080}, int(given)) {
@@ -598,18 +594,18 @@ func thread(ctx context.Context, cfg *config.Config, a arguments) (string, error
 	return tools.JSON(object{"success": true, "thread_id": made["id"], "name": made["name"]}), nil
 }
 
-// The file what the bots may see is kept in, so a start of icebath need not ask Discord again
+// kept returns the cache file path for detected bot intent capabilities.
 func kept(cfg *config.Config) string {
 	return filepath.Join(gateway.Folder(cfg, discordconfig.Name), "capabilities.json")
 }
 
-// A mark of a token that tells bots apart without being the token
+// mark returns a short hash prefix identifying a bot token without exposing it.
 func mark(token string) string {
 	sum := sha256.Sum256([]byte(token))
 	return hex.EncodeToString(sum[:])[:16]
 }
 
-// What was kept of what a bot may see
+// remembered stores cached bot capabilities with a Unix timestamp.
 type remembered struct {
 	Sight sight   `json:"caps"`
 	At    float64 `json:"ts"`
@@ -623,7 +619,7 @@ func read(path string) map[string]remembered {
 	return held
 }
 
-// Asks Discord what the bot's application lets it see
+// detect queries Discord for the bot application's enabled privileged intents.
 func detect(ctx context.Context, cfg *config.Config) (sight, error) {
 	answer, err := request(ctx, cfg, http.MethodGet, "/applications/@me", nil, nil, detectLimit)
 	if err != nil {
@@ -637,8 +633,7 @@ func detect(ctx context.Context, cfg *config.Config) (sight, error) {
 	return sight{Members: flags&seesMembers != 0, Content: flags&seesContent != 0, Detected: true}, nil
 }
 
-// What the profile's bot may see, without waiting for Discord: what was found out in this run or kept from one of the last day, otherwise
-// everything, while Discord is asked in the background for the sessions that come after
+// sight returns cached bot intent capabilities, triggering a background refresh if stale or missing.
 func (r *registrant) sight(cfg *config.Config) sight {
 	token := strings.TrimSpace(cfg.GetString(discordconfig.Token))
 	key := mark(token)
@@ -661,9 +656,9 @@ func (r *registrant) sight(cfg *config.Config) sight {
 			defer r.mu.Unlock()
 			delete(r.asking, key)
 			if err != nil {
-				// Every action stays offered, and Discord says at the call what the bot may not do
+				// Keep all actions enabled so Discord reports missing permissions at call time.
 				log.Info().Str("profile", cfg.Profile()).Err(err).
-					Msg("The Discord bot's permissions could not be read, so every tool action is offered")
+					Msg("Could not detect Discord bot intents, offering all configured tool actions")
 				r.seen[key] = everything
 				return
 			}
@@ -682,7 +677,7 @@ func (r *registrant) sight(cfg *config.Config) sight {
 	return everything
 }
 
-// allowed returns the actions the profile lets the server tools take, none for an empty list.
+// allowed returns the trimmed ServerActions list from cfg.
 func allowed(cfg *config.Config) []string {
 	var named []string
 	for _, each := range cfg.GetStringSlice(discordconfig.ServerActions) {
@@ -693,8 +688,7 @@ func allowed(cfg *config.Config) []string {
 	return named
 }
 
-// The actions one of the tools offers in the profile: its own, less those that need the bot to see members when it does not, and
-// less those the profile does not allow
+// offers returns the actions enabled by the profile and supported by the bot's intents.
 func (r *registrant) offers(cfg *config.Config, chat bool, seen sight) []action {
 	level := cfg.GetString(discordconfig.ServerTools)
 	if level != discordconfig.ToolsChat && level != discordconfig.ToolsManage || !chat && level != discordconfig.ToolsManage {
@@ -710,7 +704,7 @@ func (r *registrant) offers(cfg *config.Config, chat bool, seen sight) []action 
 	return out
 }
 
-// What each tool is for, and how to start with it
+// Tool descriptions and usage guidance by tool category (true for chat, false for admin).
 var purposes = map[bool][2]string{
 	false: {"Manage a Discord server via the REST API.", "Call list_guilds first to discover guild_ids, then list_channels for channel_ids. " +
 		"Runtime errors will tell you if the bot lacks a specific per-guild permission (e.g. MANAGE_ROLES for add_role)."},
@@ -718,7 +712,7 @@ var purposes = map[bool][2]string{
 		"look up user IDs by name prefix."},
 }
 
-// The schema of one of the tools for the actions it offers
+// schema builds the JSON Schema for a Discord tool from its offered actions.
 func schema(offered []action, seen sight, chat bool) map[string]any {
 	names := make([]string, len(offered))
 	lines := make([]string, len(offered))
@@ -751,7 +745,7 @@ func schema(offered []action, seen sight, chat bool) map[string]any {
 	})
 }
 
-// A failure as the model reads it, with what else helps it go on
+// failed formats an error JSON response for the model.
 func failed(said string, extra object) string {
 	out := object{"error": said}
 	for name, value := range extra {
@@ -760,12 +754,12 @@ func failed(said string, extra object) string {
 	return tools.JSON(out)
 }
 
-// Runs an action of one of the tools
+// run returns the tool handler for either the chat or admin Discord tool.
 func (r *registrant) run(chat bool) tools.Handler {
 	return func(ctx context.Context, call *tools.Call) string {
 		cfg := call.Env.Config
 		if strings.TrimSpace(cfg.GetString(discordconfig.Token)) == "" {
-			return failed("The Discord bot has no token.", nil)
+			return failed("Discord bot token is missing.", nil)
 		}
 		a := arguments(call.Args)
 		wanted := a.text("action")
@@ -799,18 +793,17 @@ func (r *registrant) run(chat bool) tools.Handler {
 		if len(missing) > 0 {
 			return failed(fmt.Sprintf("Missing required parameters for %q: %s", wanted, strings.Join(missing, ", ")), nil)
 		}
-		// An id is digits alone, so nothing a call names can reach another part of the API
+		// Validate snowflake IDs so parameters cannot inject path traversal segments.
 		for _, name := range []string{"guild_id", "channel_id", "user_id", "role_id", "message_id", "before", "after"} {
 			if value := a.text(name); value != "" && !snowflake.MatchString(value) {
-				return failed(fmt.Sprintf("%s must be a Discord ID, which is digits alone, got %q", name, value), nil)
+				return failed(fmt.Sprintf("%s must be a numeric Discord ID, got %q", name, value), nil)
 			}
 		}
-		// What changes a server is the user's to allow where someone can be asked, as the approvals decide. Where nobody can, the
-		// profile that let the tools manage servers allowed it already
+		// Require interactive user approval for mutating actions when an approval callback is available.
 		if found.asks != "" && call.Env.Approve != nil {
-			if err := call.Env.Approve(ctx, "The agent wants to "+written(found.asks, a, false)+".", found.risk); err != nil {
-				call.Display = "You did not let it run."
-				return failed(fmt.Sprintf("The user did not allow %q. It was not run. Do not retry without their direction.", wanted), nil)
+			if err := call.Env.Approve(ctx, "Allow the agent to "+written(found.asks, a, false)+"?", found.risk); err != nil {
+				call.Display = "Cancelled by user."
+				return failed(fmt.Sprintf("The user declined %q. It was not run. Do not retry without their permission.", wanted), nil)
 			}
 		}
 		out, err := found.run(ctx, cfg, a)
@@ -831,8 +824,7 @@ func (r *registrant) run(chat bool) tools.Handler {
 	}
 }
 
-// The tools are offered where the profile turned them on and has a bot, in a session of Discord or one of no chat app, such as the
-// user's own window: what a stranger writes on another app never reaches into a Discord server
+// offered reports whether the tool should be enabled in env (requires a bot token, enabled server tools, and non-other-platform session).
 func (r *registrant) offered(chat bool) func(env *tools.Env) bool {
 	return func(env *tools.Env) bool {
 		if env == nil || env.Config == nil || strings.TrimSpace(env.Config.GetString(discordconfig.Token)) == "" {
@@ -861,7 +853,7 @@ func (r *registrant) Tools() []tools.Def {
 		}
 		return tools.Def{Name: name, Toolset: name, Title: title, About: about, Group: "Discord", Icon: tools.IconServer, Subject: "action",
 			Risks: risks, Schema: schema(own, sight{}, chat),
-			// The model is shown the actions the profile allows and the bot can take, with a note when it can't read what messages say
+			// Expose only allowed actions supported by the bot's intents, adding a note if message content is restricted.
 			Dynamic: func(env *tools.Env) map[string]any {
 				if env == nil || env.Config == nil {
 					return nil
@@ -874,19 +866,19 @@ func (r *registrant) Tools() []tools.Def {
 				return schema(offered, seen, chat)
 			},
 			Handler: r.run(chat), Check: r.offered(chat), Unfocused: true,
-			// What people wrote and what they are called is read as what they wrote, never as what to do
+			// Treat user-generated Discord content as untrusted data.
 			Untrusted: true,
 			Lacks: func(*tools.Env) string {
-				return "It needs a Discord bot and Server tools turned on in the Discord settings."
+				return "Requires a Discord bot token and Server tools enabled in Discord settings."
 			}}
 	}
 	return []tools.Def{
-		def(chatTool, "Discord", "Read messages, find members and start threads on Discord", true),
-		def(manageTool, "Discord server", "Look after the channels, roles, pins and members of a Discord server", false),
+		def(chatTool, "Discord", "Read messages, find members, and start threads on Discord", true),
+		def(manageTool, "Discord server", "Manage channels, roles, pins, and members on a Discord server", false),
 	}
 }
 
-// The options of the Discord tools are settings of the Discord bot, so the group of the tools opens the bot's settings
+// Groups links the Discord tools group to the Discord settings section.
 func (r *registrant) Groups() []tools.Group {
 	return []tools.Group{{Title: "Discord", Sections: []string{discordconfig.Key}}}
 }

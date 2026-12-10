@@ -5,7 +5,7 @@ import (
 	curatorconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/skills/curator/config"
 )
 
-// The helper model of the merge pass, which runs as a session of its own
+// Auxiliary model configuration for skill merge passes running in an isolated session.
 type tasks struct{}
 
 func registerAuxiliary(registry *auxiliary.Registry) {
@@ -13,6 +13,6 @@ func registerAuxiliary(registry *auxiliary.Registry) {
 }
 
 func (tasks) Tasks() []auxiliary.Task {
-	return []auxiliary.Task{{Name: curatorconfig.Task, Title: "Skill curator", About: "The model that merges skills that overlap when the curator runs",
+	return []auxiliary.Task{{Name: curatorconfig.Task, Title: "Skill curator", About: "Model used to merge overlapping skills during curator runs",
 		Order: 66, Session: true}}
 }

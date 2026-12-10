@@ -19,36 +19,34 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Where one task's subagent runs, as its route resolves here
+// placement describes the resolved execution route for a single subagent task.
 type placement struct {
-	// Profile its session runs on, whose own main model, keys, reasoning and fallbacks a profile route takes
+	// Target profile for the session when routed via profile.
 	profile    string
 	viaProfile bool
-	// Provider of that profile and model it runs on, each empty to take what the agent that delegated runs on
+	// Provider ID and model override, or empty to inherit the parent's configuration.
 	provider string
 	model    string
-	// Route of a subagent a backend runs its own way, and that run. nil for a subagent on a provider of the profile
+	// Backend-supplied route and run handle, or nil when using a profile provider.
 	fixed *provider.Route
 	runs  *delegation.Run
-	// How hard it thinks, empty for the parent's level
+	// Reasoning effort level, or empty to inherit the parent's setting.
 	effort string
-	// Fields its requests carry, a speed tier's among them. The tier, and whether the route asked for one, normal included, which the
-	// speed setting of the session gives way to
+	// Extra request fields (including speed tier overrides) and resolved service tier.
 	extra  map[string]any
 	tier   string
 	tiered bool
-	// Models it falls back to, nil for the parent's chain
+	// Fallback models, or nil to inherit the parent's fallback chain.
 	fallbacks []string
-	// The route names its own provider or model, or the backend runs it, so the parent's fallbacks do not follow it
+	// True when pinned to an explicit provider, model, or backend run so parent fallbacks are skipped.
 	pinned bool
-	// What the results say it ran on, nil for the default backend's unlabelled route
+	// Routing metadata reported in results, or nil when using an unlabeled default backend route.
 	report *routed
-	// Why the task was refused, its siblings still started
+	// Failure reason when the task was refused while siblings continue.
 	refusal string
 }
 
-// Placements of the tasks from the backend the settings select, each task refused alone when its route is no good. The refusal of the
-// whole call when no backend can run
+// place resolves execution placements for tasks using the active delegation backend, returning per-task refusals or a batch-wide error.
 func (a *Agent) place(parent *run, cfg *config.Config, tasks []*task) ([]*placement, string) {
 	backend, err := a.delegation.Active(cfg)
 	if err != nil {
@@ -82,7 +80,7 @@ func (a *Agent) placeOne(parent *run, cfg *config.Config, backend delegation.Bac
 		return nil, &delegation.Refusal{Message: fmt.Sprintf("Task %d: unknown reasoning_effort %q on this route. Use none or one of: %s.", t.index,
 			route.ReasoningEffort, strings.Join(provider.Efforts[1:], ", "))}
 	}
-	// A route with no fallbacks takes them from the Fallbacks choice
+	// Inherit configured subagent fallbacks when the route specifies none.
 	if route.Profile == "" && route.Fallbacks == nil {
 		route.Fallbacks = delegationconfig.SubagentFallbacks(cfg)
 	}
@@ -104,7 +102,7 @@ func (a *Agent) placeOne(parent *run, cfg *config.Config, backend delegation.Bac
 	return &copied, nil
 }
 
-// Route of one task from the backend, its parameters checked against those the backend declares
+// routeTask validates task parameters against the backend's declarations and resolves its delegation.Route.
 func routeTask(cfg *config.Config, backends []delegation.Backend, backend delegation.Backend, declared []delegation.Parameter, t *task) (delegation.Route, error) {
 	known := map[string]map[string]any{}
 	for _, p := range declared {
@@ -154,9 +152,7 @@ func routeTask(cfg *config.Config, backends []delegation.Backend, backend delega
 	return route, &delegation.Refusal{Message: fmt.Sprintf("Task %d: delegation backend %q failed: %s", t.index, backend.Name, err)}
 }
 
-// Why a task carrying parameters the session's backend does not take was not started: a model that made them up, or a session whose
-// delegate_task was built for another backend, which /delegation <name> now or a new session puts right. The other backends that declare
-// them are named
+// undeclaredRefusal formats an error explaining why undeclared parameters were rejected and how to refresh delegate_task if another backend owns them.
 func undeclaredRefusal(cfg *config.Config, backends []delegation.Backend, backend delegation.Backend, index int, names []string) string {
 	quotedNames := make([]string, len(names))
 	for i, n := range names {
@@ -185,8 +181,7 @@ func undeclaredRefusal(cfg *config.Config, backends []delegation.Backend, backen
 		". If this session's delegate_task tool offers " + listed + ", " + fix + "."
 }
 
-// Placement of a route: one the backend runs its own way, a profile's own, a provider of the profile by its id, or what the parent's own
-// settings give
+// resolveRoute converts a delegation.Route into a concrete placement from a backend run, profile, explicit provider, or parent settings.
 func (a *Agent) resolveRoute(parent *run, cfg *config.Config, route delegation.Route, backend string) (*placement, error) {
 	if run := route.Runs; run != nil {
 		fixed := run.Route()
@@ -198,7 +193,7 @@ func (a *Agent) resolveRoute(parent *run, cfg *config.Config, route delegation.R
 			return nil, &delegation.Refusal{Message: err.Error()}
 		}
 		if _, _, err := a.routeModelBy(settings, "", settings.GetString(agentconfig.Provider), settings.GetString(agentconfig.Model), a.looking()); err != nil {
-			return nil, &delegation.Refusal{Message: fmt.Sprintf("Profile at %s has no usable model provider: %s", a.config.ProfileDir(profile), err)}
+			return nil, &delegation.Refusal{Message: fmt.Sprintf("Profile at %s does not have a usable model provider: %s", a.config.ProfileDir(profile), err)}
 		}
 		return &placement{profile: profile, viaProfile: true, pinned: true}, nil
 	}
@@ -217,7 +212,7 @@ func (a *Agent) resolveRoute(parent *run, cfg *config.Config, route delegation.R
 		settings := a.config.In(p.profile)
 		instance, ok := a.provider(settings, name)
 		if !ok {
-			return nil, &delegation.Refusal{Message: fmt.Sprintf("Subagents can't run on %s: the profile has no provider with that id. Pick a "+
+			return nil, &delegation.Refusal{Message: fmt.Sprintf("Subagents cannot run on %s: the profile does not have a provider with that id. Pick a "+
 				"provider under Subagents in /settings, or add it in /providers.", name)}
 		}
 		model := cmp.Or(p.model, a.models.Host().DefaultModel(settings, instance))
@@ -227,7 +222,7 @@ func (a *Agent) resolveRoute(parent *run, cfg *config.Config, route delegation.R
 		}
 		p.provider, p.pinned = instance.ID, true
 	}
-	// Model safeguards judge a subagent's own provider or model as they judge any model the settings pick, nobody there to ask
+	// Apply unattended model safeguards when the subagent overrides the parent's provider or model.
 	if p.provider != "" || p.model != "" {
 		if _, route, err := a.parentRoute(parent, p); err == nil {
 			if err := a.models.Host().Unattended(a.ctx, a.config.In(p.profile), route, ""); err != nil {
@@ -259,8 +254,7 @@ func (a *Agent) resolveRoute(parent *run, cfg *config.Config, route delegation.R
 	return p, nil
 }
 
-// tierFields returns the request fields for a task's speed tier on its route, with the facts about the route's model. It refuses a word
-// that is not a tier, and a tier the route can't be asked for.
+// tierFields returns request fields and model facts for a task's explicit service tier, refusing unknown or unsupported tiers.
 func (a *Agent) tierFields(parent *run, p *placement, word string) (map[string]any, provider.Facts, error) {
 	tier, err := provider.Tier(word)
 	if err != nil || tier != "" && !provider.StaticTier(tier) {
@@ -285,9 +279,7 @@ func (a *Agent) tierFields(parent *run, p *placement, word string) (map[string]a
 	return fields, facts, nil
 }
 
-// Request fields of the speed the route asks for where it names no service tier, such as Speed of the subagent settings: none at normal
-// speed or where the model on the task's route has no such tier, which then runs at normal speed. Not ok for a word that names no speed,
-// which leaves the subagent its parent session's speed. The route model's facts come with them
+// askedSpeed returns request fields and model facts for a configured speed setting, returning false if the speed name is invalid.
 func (a *Agent) askedSpeed(parent *run, p *placement, word string) (map[string]any, provider.Facts, bool) {
 	tier, err := provider.Tier(word)
 	if err != nil || tier != "" && !provider.StaticTier(tier) {
@@ -304,8 +296,7 @@ func (a *Agent) askedSpeed(parent *run, p *placement, word string) (map[string]a
 	return fields, facts, true
 }
 
-// Has the placement take the effort and the speed the call asks for over those of its route: an effort no model takes is left out, a
-// speed whose tier the model on the route has none of runs at normal speed
+// tune applies per-call effort and speed overrides on top of the resolved placement.
 func (a *Agent) tune(parent *run, p *placement, how delegating) {
 	if effort := strings.ToLower(strings.TrimSpace(how.effort)); slices.Contains(provider.Efforts, effort) {
 		p.effort = effort
@@ -317,8 +308,7 @@ func (a *Agent) tune(parent *run, p *placement, how delegating) {
 	}
 }
 
-// placedTier returns the request fields for the tier on the task's route, the facts about the route's model, the model and its provider's
-// kind. The fields are nil when the model can't be asked for the tier or the route can't be worked out.
+// placedTier returns request fields, model facts, model ID, and provider spec for tier on the placement's route.
 func (a *Agent) placedTier(parent *run, p *placement, tier string) (map[string]any, provider.Facts, string, string) {
 	var route provider.Route
 	switch {
@@ -336,13 +326,13 @@ func (a *Agent) placedTier(parent *run, p *placement, tier string) (map[string]a
 	return speedFields(tier, facts, route.Mode), facts, route.Model, route.Spec
 }
 
-// Instance and route the placement runs on, read as they are kept: the provider it names, otherwise the one the parent's own settings give,
-// never a fallback or a mixture the parent stands on for the moment
+// parentRoute resolves the provider instance and route from the placement's provider or the parent's configured settings, ignoring
+// transient fallback or mixture state.
 func (a *Agent) parentRoute(parent *run, p *placement) (provider.Instance, provider.Route, error) {
 	if p.provider != "" {
 		return a.routeForBy(a.config.In(p.profile), p.provider, p.model, a.looking())
 	}
-	// The parent's own settings, never what a run asks of the turn running, a fallback, a mixture or a model for one reply
+	// This uses the parent's configured settings rather than per-turn, fallback, or mixture overrides.
 	instance, route, err := a.routeBy(parent, a.ownSettings(parent), a.viewing(parent))
 	if err == nil && p.model != "" {
 		route, err = a.viewing(parent).Route(instance, p.model)

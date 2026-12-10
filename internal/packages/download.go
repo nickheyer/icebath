@@ -29,18 +29,18 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Ranges one download fetches at once
+// Maximum concurrent byte-range requests per download.
 const connections = 8
 
 const (
 	chunk           = 1 << 20
 	probeTimeout    = 60 * time.Second
 	transferTimeout = 120 * time.Second
-	// Longest a finished download waits for another program to let go of its place
+	// Maximum wait for another process to release a file lock before renaming.
 	releaseWait = 60 * time.Second
-	// How often a ranged transfer saves what it has
+	// Checkpoint interval for persisting ranged transfer progress.
 	checkpoint = 5 * time.Second
-	// Age past which gc removes a partial nobody works on
+	// Retention period before orphaned partial downloads are garbage-collected.
 	partialGrace = 6 * time.Hour
 )
 
@@ -49,18 +49,18 @@ var (
 	contentRange = regexp.MustCompile(`^bytes (\d+)-(\d+)/(\d+)$`)
 )
 
-// What kind of failure a download had
+// DownloadKind classifies download failure modes.
 type DownloadKind int
 
 const (
 	Failed DownloadKind = iota
-	// The server changed the bytes or the range under the download
+	// Server changed the file contents or byte range mid-download.
 	RangeChanged
-	// The bytes are not the pinned ones
+	// Downloaded bytes did not match the expected SHA-256 digest.
 	HashMismatch
-	// Stopped by its caller with its partial kept for the next run
+	// Download was cancelled by caller with partial state preserved.
 	Paused
-	// The network or server refused once every try was spent
+	// Network or server failed after exhausting all retry attempts.
 	Unreachable
 )
 
@@ -69,7 +69,7 @@ type DownloadError struct {
 	Message string
 	URL     string
 	Status  int
-	// A pinned mirror may be tried after it
+	// Whether a pinned fallback mirror may be tried after this error.
 	Fallback bool
 	Err      error
 }
@@ -82,13 +82,13 @@ func downloadError(kind DownloadKind, format string, args ...any) *DownloadError
 	return &DownloadError{Kind: kind, Message: fmt.Sprintf(format, args...)}
 }
 
-// Whether err is a download failure of the kind
+// IsDownload reports whether err is a DownloadError of the specified kind.
 func IsDownload(err error, kind DownloadKind) bool {
 	de, ok := errors.AsType[*DownloadError](err)
 	return ok && de.Kind == kind
 }
 
-// Network failure once every try was spent, with whether a mirror may take over
+// unreachable wraps a terminal network or HTTP error as an Unreachable DownloadError.
 func unreachable(rawURL string, cause error) *DownloadError {
 	status := 0
 	if he, ok := errors.AsType[*HTTPError](cause); ok {
@@ -97,17 +97,17 @@ func unreachable(rawURL string, cause error) *DownloadError {
 	_, unresolved := errors.AsType[*net.DNSError](cause)
 	reason := cause.Error()
 	if he, ok := errors.AsType[*HTTPError](cause); ok {
-		reason = fmt.Sprintf("the server answered %d %s", he.Code, he.Reason)
+		reason = fmt.Sprintf("server returned %d %s", he.Code, he.Reason)
 	} else if ue, ok := errors.AsType[*url.Error](cause); ok {
 		reason = ue.Err.Error()
 		if ue.Timeout() {
-			reason = "the connection took too long"
+			reason = "connection timed out"
 		}
 	}
-	message := fmt.Sprintf("The download from %s failed: %s.", rawURL, strings.TrimRight(reason, "."))
+	message := fmt.Sprintf("Download from %s failed: %s.", rawURL, strings.TrimRight(reason, "."))
 	refused := edgeBlock(cause)
 	if refused == "" && (status == 401 || status == 403) {
-		refused = "The server refused access."
+		refused = "Server refused access."
 	}
 	if refused != "" {
 		message += " " + refused
@@ -116,29 +116,29 @@ func unreachable(rawURL string, cause error) *DownloadError {
 		Fallback: status == 401 || status == 403 || status == 404 || status == 410 || status >= 500 || unresolved || transient(cause), Err: cause}
 }
 
-// Half open byte interval
+// Range represents a half-open byte interval [Start, End).
 type Range struct{ Start, End int64 }
 
-// Runs one destination holds, keyed by its address
+// Coverage tracks completed byte ranges for a download URL.
 type Coverage struct {
 	Key    string
 	Ranges []Range
 }
 
-// Bytes done of every destination and their total, the last coverage being the destination that moved. An error stops the download
+// Progress receives cumulative byte progress and per-URL range coverage; returning an error aborts the download.
 type Progress func(done, total int64, coverage []Coverage) error
 
-// One file of a download: where it comes from, where it goes, its pinned digest and the pinned mirrors that serve the same bytes
+// Source specifies a file to download, its destination path, expected SHA-256, and fallback mirrors.
 type Source struct {
 	URL       string
 	Dest      string
 	SHA256    string
 	Fallbacks []string
-	// Sent with every request for the file, such as the authorization a private repository of a hub asks for
+	// Extra HTTP headers sent to the primary URL (for example, authorization headers).
 	Headers map[string]string
 }
 
-// The headers of a source with those of one request over them
+// withHeaders merges source headers with per-request headers, letting request headers take precedence.
 func withHeaders(source, request map[string]string) map[string]string {
 	if len(source) == 0 {
 		return request
@@ -153,36 +153,35 @@ func withHeaders(source, request map[string]string) map[string]string {
 	return out
 }
 
-// Resumable download of a set of files, ranges of each fetched at once and every file checked before it is published
+// Download manages concurrent, resumable multi-file downloads with SHA-256 verification.
 type Download struct {
 	Sources []Source
-	// Starts again rather than from the partial an earlier run kept
+	// Disable resuming from existing partial files.
 	NoResume bool
-	// Ranges at once, eight when zero
+	// Concurrent range connections per file (defaults to 8).
 	Connections int
-	// Folder of the partials, the package manager's own when empty
+	// Directory for partial files and range sidecars.
 	Partials string
-	// Environment of the profile the files are fetched for, whose proxy and authorities its requests take, none meaning no proxy and the
-	// system's authorities
+	// Profile environment used for proxy and TLS root settings.
 	Env httpx.Env
-	// Bytes saved for good of the transfer running, renewing its tries
+	// Durable byte count flushed to disk, used to reset retry budgets.
 	durable atomic.Int64
 	home    string
 }
 
-// Download through the package manager's partials, its requests made in the environment of the profile the files are fetched for
+// Download creates a Download configured with the package store's partials directory and env.
 func (h *Packages) Download(env httpx.Env, sources []Source) *Download {
 	return &Download{Sources: sources, Partials: h.partials(), Env: env, home: h.dir()}
 }
 
-// What a probe learned of the remote file
+// remote stores metadata discovered during an initial range probe.
 type remote struct {
 	total  int64
 	ranged bool
 	etag   string
 }
 
-// Fetches every source, the context's end stopping it as paused with its partials kept. The published destinations in source order
+// Run downloads all sources, supporting pause and resume via ctx, and returns destination paths in source order.
 func (d *Download) Run(ctx context.Context, progress Progress) ([]string, error) {
 	conns := cmp.Or(d.Connections, connections)
 	if err := paused(ctx); err != nil {
@@ -193,11 +192,11 @@ func (d *Download) Run(ctx context.Context, progress Progress) ([]string, error)
 	}
 	for _, s := range d.Sources {
 		if len(s.Fallbacks) > 0 && !fullSHA256.MatchString(s.SHA256) {
-			return nil, errors.New("A download with mirrors needs its whole SHA-256 in lower case.")
+			return nil, errors.New("Downloads with fallback mirrors require a full lowercase SHA-256 digest.")
 		}
 		for _, u := range append([]string{s.URL}, s.Fallbacks...) {
 			if !strings.HasPrefix(u, "https://") && !loopback(u) {
-				return nil, fmt.Errorf("icebath downloads only from https addresses, and %s is not one.", u)
+				return nil, fmt.Errorf("icebath only downloads from HTTPS URLs (got %s).", u)
 			}
 		}
 	}
@@ -221,7 +220,7 @@ func (d *Download) Run(ctx context.Context, progress Progress) ([]string, error)
 		var info remote
 		var covered []Range
 		if done {
-			// A file another program took away meanwhile is fetched by its transfer
+			// Re-download if another process removed the destination file before transfer.
 			if st, err := os.Stat(s.Dest); err == nil {
 				info.total = st.Size()
 			}
@@ -298,15 +297,15 @@ func (d *Download) Run(ctx context.Context, progress Progress) ([]string, error)
 	return out, nil
 }
 
-// Paused failure once the caller stopped the download
+// paused returns a Paused DownloadError if ctx has been cancelled.
 func paused(ctx context.Context) error {
 	if ctx.Err() != nil {
-		return &DownloadError{Kind: Paused, Message: "The download is paused.", Err: ctx.Err()}
+		return &DownloadError{Kind: Paused, Message: "Download paused.", Err: ctx.Err()}
 	}
 	return nil
 }
 
-// Runs an operation against the source, then each pinned mirror while the failures let one take over
+// trying attempts operation against the primary URL and falls back to pinned mirrors on eligible Unreachable errors.
 func (d *Download) trying(ctx context.Context, s Source, operation func(Source) error, failures *[]*DownloadError) (Source, error) {
 	var urls []string
 	for _, u := range append([]string{s.URL}, s.Fallbacks...) {
@@ -319,7 +318,7 @@ func (d *Download) trying(ctx context.Context, s Source, operation func(Source) 
 			return Source{}, err
 		}
 		candidate := Source{URL: u, Dest: s.Dest, SHA256: s.SHA256, Fallbacks: slices.Clone(urls[i+1:])}
-		// The headers are the source's own address's, such as the authorization of a private repository, and never go to a mirror
+		// Primary source headers (such as auth credentials) must never be sent to fallback mirrors.
 		if u == s.URL {
 			candidate.Headers = s.Headers
 		}
@@ -344,17 +343,17 @@ func (d *Download) trying(ctx context.Context, s Source, operation func(Source) 
 		}
 		log.Debug().Msgf("%s, trying pinned mirror %s", de, urls[i+1])
 	}
-	return Source{}, downloadError(Failed, "There is no download address for %s.", s.Dest)
+	return Source{}, downloadError(Failed, "No download URL provided for %s.", s.Dest)
 }
 
-// Whether the destination already holds the wanted bytes, a pinned one hashed again
+// present reports whether s.Dest already exists and matches s.SHA256.
 func present(s Source) (bool, error) {
 	st, err := os.Stat(s.Dest)
 	if err != nil {
 		return false, nil
 	}
 	if !st.Mode().IsRegular() {
-		return false, fmt.Errorf("The download should go to %s, which is not a file.", s.Dest)
+		return false, fmt.Errorf("download destination %s is not a regular file", s.Dest)
 	}
 	if s.SHA256 == "" {
 		return true, nil
@@ -363,7 +362,7 @@ func present(s Source) (bool, error) {
 	return err == nil && actual == s.SHA256, nil
 }
 
-// Learns the length, range support and strong validator of a file with a one byte range request
+// probe sends a 1-byte range request to determine content length, range support, and strong ETag.
 func (d *Download) probe(ctx context.Context, rawURL string, headers map[string]string) (remote, error) {
 	info, err := retry(ctx, func() (remote, error) {
 		if err := paused(ctx); err != nil {
@@ -390,10 +389,10 @@ func (d *Download) probe(ctx context.Context, rawURL string, headers map[string]
 			case 1:
 				return remote{total: total, ranged: true, etag: etag}, nil
 			}
-			return remote{}, downloadError(RangeChanged, "The server answered a request for part of the file with the wrong number of bytes.")
+			return remote{}, downloadError(RangeChanged, "Server returned an unexpected byte count for range probe.")
 		}
 		if resp.StatusCode != 200 {
-			return remote{}, downloadError(Failed, "The server answered the first download request with status %d.", resp.StatusCode)
+			return remote{}, downloadError(Failed, "Server returned HTTP %d on initial download request.", resp.StatusCode)
 		}
 		total, _ := strconv.ParseInt(strings.TrimSpace(resp.Header.Get("Content-Length")), 10, 64)
 		return remote{total: total, etag: etag}, nil
@@ -407,7 +406,7 @@ func (d *Download) probe(ctx context.Context, rawURL string, headers map[string]
 	return remote{}, unreachable(rawURL, err)
 }
 
-// A quoted strong validator, empty for a weak or missing one
+// strongETag returns value if it is a strong quoted ETag, or "" otherwise.
 func strongETag(value string) string {
 	if len(value) >= 2 && strings.HasPrefix(value, `"`) && strings.HasSuffix(value, `"`) {
 		return value
@@ -415,30 +414,30 @@ func strongETag(value string) string {
 	return ""
 }
 
-// Size of the file a range response covers, refusing one that is not exactly the range asked for
+// validRange validates Content-Range, Content-Length, and Content-Encoding on a 206 response and returns the total size.
 func validRange(resp *http.Response, start, end, total int64, haveTotal bool) (int64, error) {
 	m := contentRange.FindStringSubmatch(resp.Header.Get("Content-Range"))
 	if resp.StatusCode != 206 || m == nil {
-		return 0, downloadError(RangeChanged, "The server sent a different byte range than requested.")
+		return 0, downloadError(RangeChanged, "Server returned a different byte range than requested.")
 	}
 	first, _ := strconv.ParseInt(m[1], 10, 64)
 	last, _ := strconv.ParseInt(m[2], 10, 64)
 	length, _ := strconv.ParseInt(m[3], 10, 64)
 	if first != start || last != end-1 || length < end || (haveTotal && length != total) {
-		return 0, downloadError(RangeChanged, "The server sent a different byte range, or the file size changed.")
+		return 0, downloadError(RangeChanged, "Server returned a mismatched byte range or changed file size.")
 	}
 	if values := resp.Header.Values("Content-Length"); len(values) > 0 {
 		if n, err := strconv.ParseInt(values[0], 10, 64); err != nil || n != end-start {
-			return 0, downloadError(RangeChanged, "The size the server gave for part of the file does not match that part.")
+			return 0, downloadError(RangeChanged, "Server Content-Length does not match the requested byte range.")
 		}
 	}
 	if enc := resp.Header.Get("Content-Encoding"); enc != "" && !strings.EqualFold(enc, "identity") {
-		return 0, downloadError(RangeChanged, "The server compressed part of the file, so it cannot be put in place.")
+		return 0, downloadError(RangeChanged, "Server compressed partial response; cannot assemble file.")
 	}
 	return length, nil
 }
 
-// Reads up to n bytes, fewer meaning the body ended
+// readUpTo reads at most n bytes from r, returning fewer at EOF without error.
 func readUpTo(r io.Reader, n int) ([]byte, error) {
 	buf := make([]byte, n)
 	got, err := io.ReadFull(r, buf)
@@ -448,14 +447,14 @@ func readUpTo(r io.Reader, n int) ([]byte, error) {
 	return buf[:got], err
 }
 
-// Partial and sidecar names of an address
+// files returns the partial file path and range sidecar path for rawURL.
 func (d *Download) files(rawURL string) (string, string) {
 	sum := sha256.Sum256([]byte(rawURL))
 	key := filepath.Join(d.Partials, hex.EncodeToString(sum[:]))
 	return key + ".part", key + ".ranges"
 }
 
-// Takes the lock that makes one process the owner of an address's partial, waiting for it when asked to
+// claim acquires the per-URL partial download lock, optionally waiting if already locked.
 func (d *Download) claim(ctx context.Context, rawURL string, wait bool) (func(), bool, error) {
 	sum := sha256.Sum256([]byte(rawURL))
 	path := filepath.Join(d.Partials, ".locks", hex.EncodeToString(sum[:]))
@@ -475,7 +474,7 @@ func (d *Download) claim(ctx context.Context, rawURL string, wait bool) (func(),
 	return release, true, nil
 }
 
-// Sidecar of a partial: the length, validator and pin it was fetched under, and the runs it holds
+// sidecar persists partial download metadata and completed byte ranges.
 type sidecar struct {
 	Total  int64      `json:"total"`
 	ETag   string     `json:"etag"`
@@ -483,7 +482,7 @@ type sidecar struct {
 	Ranges [][2]int64 `json:"ranges"`
 }
 
-// Runs of a source's partial still bound to the same length, validator and pin, none otherwise
+// saved returns valid cached byte ranges if the partial and sidecar match the current remote metadata.
 func (d *Download) saved(s Source, info remote) []Range {
 	if d.NoResume || (s.SHA256 == "" && info.etag == "") {
 		return nil
@@ -512,7 +511,7 @@ func (d *Download) saved(s Source, info remote) []Range {
 	return coalesce(ranges)
 }
 
-// Syncs the partial then publishes the runs it holds beside it
+// writeSidecar flushes the partial file and atomically updates its sidecar metadata.
 func writeSidecar(part, side string, covered []Range, info remote, sha string) error {
 	f, err := os.OpenFile(part, os.O_RDWR, 0)
 	if err != nil {
@@ -536,7 +535,7 @@ func writeSidecar(part, side string, covered []Range, info remote, sha string) e
 	return fsx.Write(side, body, 0o600)
 }
 
-// Transfers one source as the owner of its partial, then publishes it once its bytes check out
+// transfer acquires the partial lock, downloads the file (resuming if possible), and atomically moves it to s.Dest.
 func (d *Download) transfer(ctx context.Context, s Source, conns int, tick func([]Range, int64) error) (int64, error) {
 	release, ok, err := d.claim(ctx, s.URL, true)
 	if err != nil {
@@ -598,7 +597,7 @@ func (d *Download) transfer(ctx context.Context, s Source, conns int, tick func(
 	return n, d.finish(ctx, s, part, side)
 }
 
-// Fetches the missing runs of a resumable source, several at once, until its partial is whole
+// ranged downloads missing byte ranges in parallel passes until the full file is complete.
 func (d *Download) ranged(ctx context.Context, s Source, info remote, conns int, tick func([]Range) error) (int64, error) {
 	part, side := d.files(s.URL)
 	covered := d.saved(s, info)
@@ -658,7 +657,7 @@ func (d *Download) ranged(ctx context.Context, s Source, info remote, conns int,
 	}
 }
 
-// Whether every range failure was a 403 or 404, a server refusing parallel ranges
+// refusedAll reports whether all errors are HTTP 403 or 404 responses.
 func refusedAll(errs []error) bool {
 	for _, e := range errs {
 		if he, ok := errors.AsType[*HTTPError](e); !ok || (he.Code != 403 && he.Code != 404) {
@@ -668,7 +667,7 @@ func refusedAll(errs []error) bool {
 	return true
 }
 
-// One parallel pass over the missing runs, saving and reporting what is held from one place
+// pass downloads missing byte ranges concurrently while periodically checkpointing progress.
 func (d *Download) pass(ctx context.Context, s Source, info remote, part string, covered []Range, conns int, tick func([]Range) error) ([]Range, []error) {
 	ranges := missing(info.total, covered)
 	if len(covered) == 0 {
@@ -759,7 +758,7 @@ func (d *Download) pass(ctx context.Context, s Source, info remote, part string,
 	return covered, errs
 }
 
-// Streams one byte range into the partial, recording what is written after every chunk
+// read downloads a single byte range and writes each chunk directly to the partial file.
 func (d *Download) read(ctx context.Context, s Source, info remote, part string, start, end int64, record func(int64, int64)) error {
 	if ctx.Err() != nil {
 		return nil
@@ -780,7 +779,7 @@ func (d *Download) read(ctx context.Context, s Source, info remote, part string,
 		return err
 	}
 	if info.etag != "" && strongETag(resp.Header.Get("ETag")) != info.etag {
-		return downloadError(RangeChanged, "The file on the server changed during the download.")
+		return downloadError(RangeChanged, "Remote file changed during download.")
 	}
 	f, err := os.OpenFile(part, os.O_RDWR, 0)
 	if err != nil {
@@ -809,7 +808,7 @@ func (d *Download) read(ctx context.Context, s Source, info remote, part string,
 			if extra, err := readUpTo(resp.Body, 1); err != nil {
 				return err
 			} else if len(extra) > 0 {
-				return downloadError(RangeChanged, "The server sent more of the file than the part asked for.")
+				return downloadError(RangeChanged, "Server sent more bytes than requested for range.")
 			}
 		}
 		record(start, position)
@@ -817,7 +816,7 @@ func (d *Download) read(ctx context.Context, s Source, info remote, part string,
 	return nil
 }
 
-// Streams a whole body when no strong validator lets earlier bytes be reused
+// single downloads the full file in a single stream when range resume is unavailable.
 func (d *Download) single(ctx context.Context, s Source, info remote, tick func([]Range) error) (written int64, err error) {
 	part, side := d.files(s.URL)
 	var covered []Range
@@ -834,10 +833,10 @@ func (d *Download) single(ctx context.Context, s Source, info remote, tick func(
 	}
 	defer resp.Body.Close()
 	if info.etag != "" && strongETag(resp.Header.Get("ETag")) != info.etag {
-		return 0, downloadError(RangeChanged, "The file on the server changed during the download.")
+		return 0, downloadError(RangeChanged, "Remote file changed during download.")
 	}
 	if enc := resp.Header.Get("Content-Encoding"); enc != "" && !strings.EqualFold(enc, "identity") {
-		return 0, downloadError(Failed, "The server sent the file compressed, so it cannot be used.")
+		return 0, downloadError(Failed, "Server sent a compressed response; cannot verify uncompressed file.")
 	}
 	declared, _ := strconv.ParseInt(strings.TrimSpace(resp.Header.Get("Content-Length")), 10, 64)
 	f, err := os.OpenFile(part, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o666)
@@ -874,12 +873,12 @@ func (d *Download) single(ctx context.Context, s Source, info remote, tick func(
 		return 0, &shortRead{expected: expected - position}
 	}
 	if (declared != 0 && position != declared) || (info.total != 0 && position != info.total) {
-		return 0, downloadError(Failed, "The download stopped at %s out of %s.", strs.Size(float64(position)), strs.Size(float64(expected)))
+		return 0, downloadError(Failed, "Download stopped prematurely at %s of %s.", strs.Size(float64(position)), strs.Size(float64(expected)))
 	}
 	return position, nil
 }
 
-// Checks the pin, copies the partial beside the destination durably and swaps it into place
+// finish verifies the SHA-256 digest and atomically moves the completed download to s.Dest.
 func (d *Download) finish(ctx context.Context, s Source, part, side string) error {
 	if err := paused(ctx); err != nil {
 		return err
@@ -893,7 +892,7 @@ func (d *Download) finish(ctx context.Context, s Source, part, side string) erro
 			if err := os.Remove(part); err == nil || os.IsNotExist(err) {
 				os.Remove(side)
 			}
-			return downloadError(HashMismatch, "The file from %s does not match its pin: its SHA-256 is %s, not %s.", s.URL, actual, s.SHA256)
+			return downloadError(HashMismatch, "SHA-256 mismatch for %s: got %s, want %s.", s.URL, actual, s.SHA256)
 		}
 	}
 	if err := os.MkdirAll(filepath.Dir(s.Dest), 0o777); err != nil {
@@ -932,7 +931,7 @@ func (d *Download) finish(ctx context.Context, s Source, part, side string) erro
 	return nil
 }
 
-// Renames a finished download into place, waiting out another program holding it for up to a minute
+// placeWhenReleased renames tmp to dest, retrying if another process briefly locks the file.
 func placeWhenReleased(tmp, dest string) error {
 	deadline := time.Now().Add(releaseWait)
 	delay := 100 * time.Millisecond
@@ -942,14 +941,14 @@ func placeWhenReleased(tmp, dest string) error {
 			return err
 		}
 		if !time.Now().Before(deadline) {
-			return fmt.Errorf("The download finished, but another program, usually an antivirus scan, kept %s open, so it could not be put in place. Try again: %w", filepath.Base(tmp), err)
+			return fmt.Errorf("download finished, but another process (such as antivirus) kept %s open during rename; try again: %w", filepath.Base(tmp), err)
 		}
 		time.Sleep(delay)
 		delay = min(2*delay, 2*time.Second)
 	}
 }
 
-// Removes partials nobody owns that nothing touched for the grace period
+// collectPartials deletes unlocked partial downloads older than partialGrace.
 func collectPartials(root string) error {
 	entries, err := os.ReadDir(root)
 	if err != nil {
@@ -986,7 +985,7 @@ func collectPartials(root string) error {
 	return nil
 }
 
-// hashURL fetches the file at the address and returns its pin: the hex sha256 and the length in bytes.
+// hashURL downloads rawURL and computes its SHA-256 digest and byte size.
 func hashURL(ctx context.Context, env httpx.Env, rawURL string) (Artifact, error) {
 	return retry(ctx, func() (Artifact, error) {
 		resp, err := open(ctx, env, rawURL, nil, 600*time.Second)
@@ -1006,7 +1005,7 @@ func hashURL(ctx context.Context, env httpx.Env, rawURL string) (Artifact, error
 	}, retrying{})
 }
 
-// Merged sorted runs of the ranges
+// coalesce sorts and merges overlapping or adjacent byte ranges.
 func coalesce(ranges []Range) []Range {
 	var runs []Range
 	for _, r := range ranges {
@@ -1029,7 +1028,7 @@ func coalesce(ranges []Range) []Range {
 	return out
 }
 
-// Gaps of zero to total the runs leave
+// missing returns uncovered byte ranges in [0, total) not covered by covered.
 func missing(total int64, covered []Range) []Range {
 	var gaps []Range
 	var cursor int64

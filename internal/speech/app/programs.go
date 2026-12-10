@@ -19,10 +19,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// nameHelp is the help line under the name field when the user adds or renames a program.
-const nameHelp = "A name for the command: lower case letters, digits, - and _."
+// nameHelp describes valid characters for a custom program name.
+const nameHelp = "Command name: lowercase letters, digits, - and _."
 
-// nameCheck returns what is wrong with a typed program name before the form sends it, or an empty string when the name is valid.
+// nameCheck validates a custom program name before submission.
 func nameCheck(name string) string {
 	if !config.Named(strings.ToLower(strings.TrimSpace(name))) {
 		return "Use only lowercase letters, digits, - and _."
@@ -30,7 +30,7 @@ func nameCheck(name string) string {
 	return ""
 }
 
-// commandHelp returns the help text that the table setting for the part declares for the command field in program entries.
+// commandHelp returns the help text for the command field in the program table.
 func (p *page) commandHelp(k kind) string {
 	for _, field := range p.options.Setting(k.table).GetEntry().GetFields() {
 		if field.GetKey() == "command" {
@@ -40,22 +40,20 @@ func (p *page) commandHelp(k kind) string {
 	return ""
 }
 
-// addProgram adds a user-defined program in two steps, first its name and then its command. The server receives the program only after the
-// user sends the second step. The new program then becomes the chosen program, and the list cursor moves to its row.
+// addProgram prompts for a name and command, creates the program, selects it, and moves the cursor to its row.
 func (p *page) addProgram(k kind, list *cards.List) tea.Cmd {
 	f := p.kit.Flow(p.hub, "Add")
 	return f.Ask("", []cards.Field{{ID: "name", Label: "Name", Help: nameHelp, Check: nameCheck}}, "Next", func(named map[string]string) tea.Cmd {
 		name := strings.ToLower(strings.TrimSpace(named["name"]))
 		field := cards.Field{ID: "command", Label: "Command", Help: p.commandHelp(k)}
 		return f.Ask("", []cards.Field{field}, "Add", func(values map[string]string) tea.Cmd {
-			p.hub.Busy("Adding the command " + name + "...")
+			p.hub.Busy("Adding command " + name + "...")
 			return tui.Call(p.hub, func() (*speechv1.ProgramReply, error) {
 				ctx := p.kit.Env.Ctx
 				reply, err := p.service.AddProgram(ctx, &speechv1.AddProgramRequest{Profile: p.profile, Kind: k.kind, Name: name,
 					Command: strings.TrimSpace(values["command"])})
 				if err == nil {
-					// The setting stores the name as YAML text, so a name such as on or 123 stays a name and does not parse as a switch
-					// or a number
+					// Store the name as YAML text so values like "on" or "123" remain strings.
 					var chosen string
 					if chosen, err = encode(reply.GetName()); err == nil {
 						_, err = p.settings.Set(ctx, &configv1.SetRequest{Key: k.choice, Value: chosen, Profile: p.profile})
@@ -63,15 +61,15 @@ func (p *page) addProgram(k kind, list *cards.List) tea.Cmd {
 				}
 				return reply, err
 			}, func(reply *speechv1.ProgramReply) tea.Cmd {
-				return tea.Batch(f.End(), p.hub.Done("Added the command "+reply.GetName()+". It now "+k.does+"."),
-					p.load(func() tea.Cmd { return p.inHand(list, reply.GetName()) }), p.follow(map[string]any{k.choice: reply.GetName()}))
+				return tea.Batch(f.End(), p.hub.Done("Added command "+reply.GetName()+". It now "+k.does+"."),
+					p.load(func() tea.Cmd { return p.selectService(list, reply.GetName()) }), p.follow(map[string]any{k.choice: reply.GetName()}))
 			})
 		})
 	})
 }
 
-// inHand moves the list cursor to the service row with the given name.
-func (p *page) inHand(list *cards.List, name string) tea.Cmd {
+// selectService moves the list cursor to the service row matching name.
+func (p *page) selectService(list *cards.List, name string) tea.Cmd {
 	list.Refresh()
 	for _, k := range []kind{recognizers, voices} {
 		if list.Key() != "voice:"+k.part {
@@ -86,22 +84,21 @@ func (p *page) inHand(list *cards.List, name string) tea.Cmd {
 	return nil
 }
 
-// removeProgram asks the user to confirm and then removes the user-defined program.
-// A choice that selected the program returns to its default.
+// removeProgram confirms and deletes a custom program, resetting the active choice if needed.
 func (p *page) removeProgram(k kind, l *cards.List, name string) tea.Cmd {
-	question := cards.Question{Text: "Remove the command " + name + "? Its settings go with it.", Verb: "Remove", Deletes: true}
+	question := cards.Question{Text: "Remove command " + name + "? Its settings will also be removed.", Verb: "Remove", Deletes: true}
 	l.Confirm(question, func() tea.Cmd {
-		p.hub.Busy("Removing the command " + name + "...")
+		p.hub.Busy("Removing command " + name + "...")
 		return tui.Call(p.hub, func() (*speechv1.ProgramReply, error) {
 			return p.service.RemoveProgram(p.kit.Env.Ctx, &speechv1.RemoveProgramRequest{Profile: p.profile, Kind: k.kind, Name: name})
 		}, func(reply *speechv1.ProgramReply) tea.Cmd {
 			return tea.Batch(p.back(k), p.follow(map[string]any{k.choice: nil}), p.load(func() tea.Cmd {
-				note := "Removed the command " + name + "."
+				note := "Removed command " + name + "."
 				switch {
 				case reply.GetChosen() && k.auto:
-					note += " " + k.title + " uses the first service that is ready again."
+					note += " " + k.title + " switched back to automatic selection."
 				case reply.GetChosen():
-					note += " " + p.voice.GetSpeaking().GetTitle() + " reads replies aloud again."
+					note += " " + p.voice.GetSpeaking().GetTitle() + " will read replies aloud."
 				}
 				return p.hub.Done(note)
 			}))
@@ -110,7 +107,7 @@ func (p *page) removeProgram(k kind, l *cards.List, name string) tea.Cmd {
 	return nil
 }
 
-// back returns to the part page from a page stacked above it.
+// back pops back to the subsection page if it is currently open.
 func (p *page) back(k kind) tea.Cmd {
 	for _, view := range p.views.Lists() {
 		if view.Key() == "voice:"+k.part && p.hub.Holds(view) {
@@ -120,7 +117,7 @@ func (p *page) back(k kind) tea.Cmd {
 	return nil
 }
 
-// programRow is one row on a program page: the use row, an entry field, a setting shared by every program, or the rename or remove row.
+// programRow represents a row on a custom program page.
 type programRow struct {
 	use     bool
 	field   *configv1.Setting
@@ -129,7 +126,7 @@ type programRow struct {
 	remove  bool
 }
 
-// programRows lists the current rows for a program page, or nil when the program is missing.
+// programRows returns the rows for a program page, or nil if the program does not exist.
 func (p *page) programRows(k kind, name string) []programRow {
 	s := p.find(k, name)
 	if s == nil {
@@ -150,8 +147,7 @@ func (p *page) programRows(k kind, name string) []programRow {
 	return append(rows, programRow{rename: true}, programRow{remove: true})
 }
 
-// programPage opens the page for a user-defined program. It lists the use row, each entry field with a control that fits its kind, the
-// settings shared by every program when the program reads text aloud, then Rename and Remove.
+// programPage opens the detail page for a custom program.
 func (p *page) programPage(k kind, name string) tea.Cmd {
 	t := p.kit.Env.Theme
 	var rows []programRow
@@ -187,9 +183,9 @@ func (p *page) programPage(k kind, name string) tea.Cmd {
 			case row.setting != nil:
 				return p.options.Detail(row.setting)
 			case row.rename:
-				return []string{"Give the command another name."}
+				return []string{"Rename this command."}
 			}
-			return []string{"Take the command out of icebath."}
+			return []string{"Remove this command from icebath."}
 		},
 		Facts: func(i int) []render.Fact {
 			if field := rows[i].field; field != nil {
@@ -197,7 +193,7 @@ func (p *page) programPage(k kind, name string) tea.Cmd {
 			}
 			return p.options.Facts(rows[i].setting)
 		},
-		Empty: func() string { return tui.Waiting(p.loaded, p.err, "There is no command "+name+".") },
+		Empty: func() string { return tui.Waiting(p.loaded, p.err, "Command "+name+" not found.") },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 || i >= len(rows) {
 				return nil
@@ -265,7 +261,7 @@ func (p *page) programCells(row programRow) []string {
 	return []string{"Remove", "", ""}
 }
 
-// fieldDetail returns the detail lines for a program field: its description, then its help when the field has help text.
+// fieldDetail returns the description and help lines for a program field.
 func fieldDetail(field *configv1.Setting) []string {
 	lines := []string{field.GetDescription()}
 	if help := field.GetHelp(); help != "" {
@@ -274,8 +270,7 @@ func fieldDetail(field *configv1.Setting) []string {
 	return lines
 }
 
-// changeField changes a program field with the control that fits its kind: a toggle flips, a choice opens a picker, a list opens a name
-// list, and any other kind opens a typed form.
+// changeField opens the appropriate editor for a program field based on its kind.
 func (p *page) changeField(k kind, name string, field *configv1.Setting) tea.Cmd {
 	switch field.GetKind() {
 	case configv1.Kind_KIND_TOGGLE:
@@ -299,8 +294,7 @@ func (p *page) changeField(k kind, name string, field *configv1.Setting) tea.Cmd
 	return p.typeField(k, name, field)
 }
 
-// typeField opens a form for typing a program field value. An empty value restores the default unless the program requires the field. The
-// form shows a server refusal under the field.
+// typeField opens a form to edit a program field; an empty value resets to default unless required.
 func (p *page) typeField(k kind, name string, field *configv1.Setting) tea.Cmd {
 	help := field.GetHelp()
 	kind := cards.FieldText
@@ -324,8 +318,7 @@ func (p *page) typeField(k kind, name string, field *configv1.Setting) tea.Cmd {
 	return p.hub.Push(form)
 }
 
-// typedValue decodes text from YAML for a number field. It returns the text unchanged for any other field, or when YAML decoding fails or
-// gives a null value.
+// typedValue parses numeric YAML values and falls back to the raw text.
 func typedValue(field *configv1.Setting, text string) any {
 	if field.GetKind() == configv1.Kind_KIND_NUMBER {
 		var number any
@@ -339,8 +332,7 @@ func typedValue(field *configv1.Setting, text string) any {
 	return text
 }
 
-// saveTyped saves a typed program field value through the server checks. The form closes when the server accepts the value, and otherwise
-// shows the refusal under the field.
+// saveTyped submits a typed field value and displays validation errors inline.
 func (p *page) saveTyped(k kind, name string, field *configv1.Setting, value string, form *cards.Form) tea.Cmd {
 	p.hub.Busy("Saving...")
 	form.SetBusy(true)
@@ -359,7 +351,7 @@ func (p *page) saveTyped(k kind, name string, field *configv1.Setting, value str
 	})
 }
 
-// saveField saves a program field value through the server checks.
+// saveField saves a program field value via the server.
 func (p *page) saveField(k kind, name string, field *configv1.Setting, value string) tea.Cmd {
 	p.hub.Busy("Saving...")
 	return tui.Call(p.hub, func() (*speechv1.ProgramReply, error) {
@@ -370,24 +362,22 @@ func (p *page) saveField(k kind, name string, field *configv1.Setting, value str
 	})
 }
 
-// fieldNote shows the note after a program field save: the new value in words, or a plain saved note when the program no longer has
-// that field.
+// fieldNote displays a confirmation toast after saving a program field.
 func (p *page) fieldNote(k kind, name string, field *configv1.Setting) tea.Cmd {
 	for _, now := range p.find(k, name).GetFields() {
 		if now.GetKey() == field.GetKey() {
-			return p.hub.Done(field.GetTitle() + " of " + name + " is now " + now.GetShown() + ".")
+			return p.hub.Done("Updated " + name + " " + strings.ToLower(field.GetTitle()) + " to " + now.GetShown() + ".")
 		}
 	}
-	return p.hub.Done("Saved " + field.GetTitle() + " of " + name + ".")
+	return p.hub.Done("Saved " + name + " " + strings.ToLower(field.GetTitle()) + ".")
 }
 
-// namesList opens the names in a program list field. The user changes, removes or adds a name by typing it into a field labeled with the
-// entry noun.
+// namesList opens a list editor for a program's string list field.
 func (p *page) namesList(k kind, name string, field *configv1.Setting) tea.Cmd {
 	t := p.kit.Env.Theme
 	noun := cmp.Or(field.GetEntry().GetNoun(), "item")
 	label := strs.Capital(noun)
-	// seen is the field value at the last read, and items and rows come from that value. held rebuilds them only when the value changes.
+	// Rebuild rows only when the serialized field value changes.
 	var seen string
 	var items []string
 	var rows [][]string
@@ -439,7 +429,7 @@ func (p *page) namesList(k kind, name string, field *configv1.Setting) tea.Cmd {
 		Primary: "hub.use",
 		Intro:   func() []string { return []string{field.GetDescription()} },
 		Columns: []render.Column{{Flex: 1}},
-		// held returns the same rows slice while the field value stays unchanged, so the list has nothing to compare
+		// Return the cached slice when unchanged to avoid unnecessary list diffs.
 		Rows:  held,
 		Empty: func() string { return "No " + noun + "s yet." },
 		Free:  map[string]bool{"hub.add": true},
@@ -461,7 +451,7 @@ func (p *page) namesList(k kind, name string, field *configv1.Setting) tea.Cmd {
 			"hub.add": func(*cards.List, int) tea.Cmd {
 				return ask("Add a "+noun, "", "Add", func(item string) tea.Cmd {
 					if slices.Contains(items, item) {
-						return p.hub.Done(item + " is on the list already.")
+						return p.hub.Done(item + " is already in the list.")
 					}
 					return store(append(slices.Clone(items), item), "Added "+item+".")
 				})
@@ -476,8 +466,7 @@ func (p *page) namesList(k kind, name string, field *configv1.Setting) tea.Cmd {
 	return p.hub.Push(list)
 }
 
-// rename gives a program another name, moves the choice to the new name when the choice selected the program, then shows the program page
-// again under the new name.
+// rename prompts for a new name, renames the program, updates the active choice if needed, and reopens its page.
 func (p *page) rename(k kind, name string) tea.Cmd {
 	var form *cards.Form
 	form = cards.NewForm(p.kit.Env, cards.FormSpec{
@@ -501,7 +490,7 @@ func (p *page) rename(k kind, name string) tea.Cmd {
 					if reply.GetChosen() {
 						follow = p.follow(map[string]any{k.choice: reply.GetName()})
 					}
-					return tea.Batch(p.back(k), p.hub.Done("The command "+name+" is now called "+reply.GetName()+"."), follow,
+					return tea.Batch(p.back(k), p.hub.Done("Renamed command "+name+" to "+reply.GetName()+"."), follow,
 						p.load(func() tea.Cmd { return p.programPage(k, reply.GetName()) }))
 				}
 			})
@@ -510,8 +499,7 @@ func (p *page) rename(k kind, name string) tea.Cmd {
 	return p.hub.Push(form)
 }
 
-// plain returns the editable text for a YAML value in a form field. A string comes back unchanged, any other value comes back as trimmed
-// YAML, and null or invalid YAML gives an empty string.
+// plain formats a YAML setting value for editing, returning empty for null or invalid YAML.
 func plain(value string) string {
 	decoded, err := decodeYAML(value)
 	if err != nil || decoded == nil {

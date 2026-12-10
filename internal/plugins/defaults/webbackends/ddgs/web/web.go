@@ -10,7 +10,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/web"
 )
 
-// timeout is the time limit for a complete search.
+// timeout is the maximum duration for a complete search.
 const timeout = 30 * time.Second
 
 type backends struct{}
@@ -23,21 +23,21 @@ func (backends) Backends(*config.Config) []web.Backend {
 	return []web.Backend{{
 		Name:     "ddgs",
 		Title:    "DuckDuckGo",
-		About:    "Free search across several search engines, with no key",
+		About:    "Free keyless search across multiple search engines",
 		Settings: []string{ddgsconfig.Region, ddgsconfig.SafeSearch, ddgsconfig.TimeLimit, ddgsconfig.Proxy},
 		Plans: []web.Plan{{
 			Title: "Free, no key",
 			Badge: "free · no key · search only",
-			About: "Search only, so pair DuckDuckGo with a service that reads pages",
+			About: "Search only; pair DuckDuckGo with a page extraction provider",
 		}},
 		Search: search,
-		// Off until a web backend setting selects it
+		// Disabled until selected via web backend settings.
 		Ready: func(cfg *config.Config) bool { return web.Picked(cfg, "ddgs") },
 		Rank:  8,
 	}}
 }
 
-// Searches the engines within the time a search may take, every failure a failed search
+// search runs lookup within timeout and maps failures to web.Results.
 func search(ctx context.Context, cfg *config.Config, query string, limit int) (*web.Results, error) {
 	capped, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()

@@ -11,33 +11,27 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
-// MemberGuard is the hosted room member check that a session write runs for an input a room member sends, over the rooms store: the
-// check of the guard at the room host epoch, run inside a rooms write transaction that stays open until the session write ended, so no
-// change of the room, its owner, its roster or its task commits between the check and the session write. It is the rooms store's
-// authority.MemberGuard
+// MemberGuard implements authority.MemberGuard by validating room membership, ownership, and task state
+// inside an open rooms database transaction across the lifetime of a member session write.
 type MemberGuard struct {
 	store *Store
 	guard Guard
 	epoch int64
 }
 
-// Guarded returns the member check of the guard at the room host epoch, as the session write of an input the member sends runs it
+// Guarded constructs a MemberGuard checking guard at epoch against this Store.
 func (s *Store) Guarded(guard Guard, epoch int64) *MemberGuard {
 	return &MemberGuard{store: s, guard: guard, epoch: epoch}
 }
 
-// Ready opens the rooms store when it is not open yet, so opening it, which may set a damaged file aside and tell the user, never runs
-// while the session store writer is held
+// Ready ensures the rooms database is opened before holding the session store write lock.
 func (g *MemberGuard) Ready(ctx context.Context) error {
 	_, err := g.store.open(ctx)
 	return err
 }
 
-// Hold runs the member check for the operation inside a rooms write transaction and, when the check passes, keeps that transaction open
-// until release runs, which ends it without writing anything. A member the check refuses, also when the rooms fence refuses the epoch,
-// is authority.MemberRefused. The writer is waited for as long as a rooms write waits for it, and ErrBusy tells it stayed held for that
-// whole wait. Any other error is a failure of the rooms store. release is given only with a nil error, and running it more than once
-// ends the transaction once
+// Hold begins a rooms transaction, validates guard for operation, and keeps the transaction open until release is called.
+// Returns authority.MemberRefused on authorization or epoch failure, or ErrBusy if the lock wait expires.
 func (g *MemberGuard) Hold(ctx context.Context, operation string) (func(), error) {
 	db, err := g.store.open(ctx)
 	if err != nil {
@@ -63,8 +57,7 @@ func (g *MemberGuard) Hold(ctx context.Context, operation string) (func(), error
 	}
 }
 
-// check begins the rooms write transaction and runs the member check inside it. It returns the transaction still open only when the
-// check passed, and ends it on every other path
+// check opens a transaction and verifies guard inside it, rolling back immediately unless authorization succeeds.
 func (g *MemberGuard) check(ctx context.Context, db *sql.DB, operation string) (*sql.Tx, bool, error) {
 	held, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -78,11 +71,7 @@ func (g *MemberGuard) check(ctx context.Context, db *sql.DB, operation string) (
 	return held, true, nil
 }
 
-// authorized runs the member check of the guard through the querier, behind the epoch fence. The stored room owner must equal the guard
-// owner, the room must be live and hosted at the guard host and epoch, the member must sit in the room as a local member with the guard
-// profile, and the member home must still be current. With a task, the task row must be the guarded task at the guarded try, answered by
-// the guarded member, and running, or stopping for operations other than GuardSubmit and GuardExecute. It returns false at the first
-// check that fails, and refuses ErrAuthority when the fence refuses
+// authorized verifies room authority, owner, membership, local profile, current home, and optional running/stopping task attempt.
 func authorized(ctx context.Context, q sqlitex.Querier, self string, guard Guard, epoch int64, operation string) (bool, error) {
 	if err := fence(ctx, q, self, guard.Room, epoch); err != nil {
 		return false, err

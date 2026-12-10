@@ -8,8 +8,7 @@ import (
 	"strings"
 )
 
-// Kind and id a reference names: the last two parts of a spotify: URI, such as spotify:track:ID or spotify:user:NAME:playlist:ID, or of the
-// path of an open.spotify.com address, a part such as intl-de before them left out. false for a bare id
+// Extracts the Spotify entity type and ID from a spotify: URI or open.spotify.com URL, returning ok=false for bare IDs
 func parts(value string) (kind, id string, ok bool) {
 	if rest, uri := strings.CutPrefix(value, "spotify:"); uri {
 		fields := strings.Split(rest, ":")
@@ -41,16 +40,16 @@ func parts(value string) (kind, id string, ok bool) {
 	return segments[len(segments)-2], segments[len(segments)-1], true
 }
 
-// Refusal of a reference of another kind than the one expected
+// Returns an error when a reference type does not match expected
 func mismatch(kind, expected string) error {
 	return fmt.Errorf("That is a Spotify %s, not a %s.", kind, expected)
 }
 
-// The id a reference names: a bare id, a spotify: URI or an open.spotify.com address. Its kind checked when one is expected
+// Extracts the Spotify ID from a bare ID, URI, or URL, validating expected type if set
 func ID(value, expected string) (string, error) {
 	cleaned := strings.TrimSpace(value)
 	if cleaned == "" {
-		return "", errors.New("A Spotify id, URI or address is needed.")
+		return "", errors.New("A Spotify ID, URI, or URL is required.")
 	}
 	kind, id, ok := parts(cleaned)
 	if !ok {
@@ -62,11 +61,11 @@ func ID(value, expected string) (string, error) {
 	return id, nil
 }
 
-// The URI a reference names, a bare id made into one of the kind expected. A reference of no known kind as it is
+// Normalizes a bare ID, URI, or URL into a spotify:<kind>:<id> URI
 func URI(value, expected string) (string, error) {
 	cleaned := strings.TrimSpace(value)
 	if cleaned == "" {
-		return "", errors.New("A Spotify URI, address or id is needed.")
+		return "", errors.New("A Spotify URI, URL, or ID is required.")
 	}
 	kind, id, ok := parts(cleaned)
 	switch {
@@ -80,7 +79,7 @@ func URI(value, expected string) (string, error) {
 	return cleaned, nil
 }
 
-// The URIs the references name, each once in the order first named. At least one is needed
+// Normalizes a non-empty list of references into deduplicated Spotify URIs
 func URIs(values []string, expected string) ([]string, error) {
 	var out []string
 	for _, value := range values {
@@ -93,12 +92,12 @@ func URIs(values []string, expected string) ([]string, error) {
 		}
 	}
 	if len(out) == 0 {
-		return nil, errors.New("At least one Spotify item is needed.")
+		return nil, errors.New("At least one Spotify item is required.")
 	}
 	return out, nil
 }
 
-// Whether the text names something of Spotify by URI or address rather than words to search for
+// Reports whether value is a Spotify URI or URL rather than a search query
 func Reference(value string) bool {
 	_, _, ok := parts(strings.TrimSpace(value))
 	return ok

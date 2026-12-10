@@ -2,44 +2,44 @@ package config
 
 import gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 
-// Name of the app, which its sessions record as their source
+// Name is the platform identifier recorded on email sessions.
 const Name = "email"
 
-// Settings each profile has for its mailbox
+// Configuration keys for the email plugin.
 const (
 	Key = gatewayconfig.Key + "." + Name
-	// Address of the mailbox, which mail is sent from, and its password
+	// Mailbox email address and login password.
 	Address  = Key + ".address"
 	Password = Key + ".password"
-	// Server mail is read from over IMAP, and the one it is sent through over SMTP, each with its port
+	// IMAP (incoming) and SMTP (outgoing) server hostnames and ports.
 	IMAPHost = Key + ".imap_host"
 	IMAPPort = Key + ".imap_port"
 	SMTPHost = Key + ".smtp_host"
 	SMTPPort = Key + ".smtp_port"
-	// How the connection to each server is encrypted, and whether the certificate the server shows is checked
+	// Transport security mode and TLS certificate verification flags.
 	IMAPSecurity = Key + ".imap_security"
 	SMTPSecurity = Key + ".smtp_security"
 	IMAPVerify   = Key + ".imap_tls_verify"
 	SMTPVerify   = Key + ".smtp_tls_verify"
-	// How often the mailbox is looked at for new mail
+	// Interval between IMAP polls for new mail.
 	Poll = Key + ".poll_interval"
-	// Name shown beside the address on the mail that is sent
+	// Optional display name used in the From header on outgoing mail.
 	DisplayName = Key + ".display_name"
-	// The files mail carries are left out
+	// Skip downloading and attaching inbound mail attachments when true.
 	SkipFiles = Key + ".skip_attachments"
-	// Only mail whose sender the server mail arrives at confirmed is read, and the name that server signs its confirmations with
+	// Require Authentication-Results verification against ServerID before processing mail.
 	Confirmed = Key + ".require_authenticated_sender"
 	ServerID  = Key + ".authserv_id"
 )
 
-// How a connection to a mail server is encrypted
+// Transport encryption modes for mail server connections.
 const (
-	// By the port: from the start on the port that is encrypted so, otherwise once connected unless the server is this computer
+	// Automatic uses implicit TLS on standard encrypted ports and STARTTLS elsewhere (except localhost).
 	Automatic = "auto"
-	// From the start
+	// TLS uses implicit TLS from the start of the connection.
 	TLS = "tls"
-	// Once connected, the server asked to switch to encryption
+	// StartTLS upgrades a plain connection to TLS via STARTTLS.
 	StartTLS = "starttls"
-	// Not at all
+	// Unencrypted disables TLS (intended only for local mail servers).
 	Unencrypted = "plain"
 )

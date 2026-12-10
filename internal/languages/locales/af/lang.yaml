@@ -1,10 +1,9 @@
-# Afrikaans words of pkg/lang: what a catalog that does not read says, and the forms of numbers, lengths of time, sizes, lists and dates
-"The catalog is not YAML that reads: %w": "Die katalogus is nie leesbare YAML nie: %w"
-"A catalog is one mapping of texts to their words, and line %d holds something else.": "'n Katalogus koppel elke teks aan sy woorde, en reël %d bevat iets anders."
-"%q is in the catalog twice, the second time on line %d.": "%q is twee keer in die katalogus, die tweede keer op reël %d."
-"Line %d gives %q a form named %q, and a plural has only zero, one, two, few, many and other, each with its words.": "Reël %d gee %q 'n vorm genaamd %q, en 'n meervoud het net zero, one, two, few, many en other, elk met sy woorde."
-"%q on line %d has no words for other, which every plural needs.": "%q op reël %d het geen woorde vir other nie, wat elke meervoud nodig het."
-"%q on line %d holds neither words nor the forms of a plural.": "%q op reël %d bevat nóg woorde nóg die vorme van 'n meervoud."
+"The catalog is not valid YAML: %w": "Die katalogus is nie geldige YAML nie: %w"
+"A catalog must be a YAML mapping, but line %d is not.": "'n Katalogus moet 'n YAML-koppeling wees, maar reël %d is dit nie."
+"Duplicate catalog key %q on line %d.": "Dubbele katalogussleutel %q op reël %d."
+"Line %d gives entry %q invalid plural form %q. Valid forms are zero, one, two, few, many, and other.": "Reël %d gee inskrywing %q die ongeldige meervoudsvorm %q. Geldige vorme is zero, one, two, few, many en other."
+"Plural entry %q on line %d is missing the required 'other' form.": "Meervoudsinskrywing %q op reël %d het nie die vereiste 'other'-vorm nie."
+"Entry %q on line %d must be a string or a plural-form mapping.": "Inskrywing %q op reël %d moet 'n string of 'n meervoudsvorm-koppeling wees."
 "%s day ⟨plural⟩ %s days":
   one: "%s dag"
   other: "%s dae"

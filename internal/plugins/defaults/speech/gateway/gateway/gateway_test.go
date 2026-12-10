@@ -28,14 +28,14 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/transport"
 )
 
-// A voice that writes what it is asked to say into the file, and says it as PCM a word at a time
+// Test TTS voice that writes text to disk and streams space-separated words as PCM.
 var parrot = speech.Voice{Name: "parrot", Title: "Parrot",
 	Synthesize: func(_ context.Context, _ *speech.Job, request speech.Request) (string, error) {
 		return request.Path, os.WriteFile(request.Path, []byte("spoken: "+request.Text), 0o600)
 	},
 	Stream: &speech.Stream{Open: func(_ context.Context, _ *speech.Job, text string) (*speech.PCM, error) {
 		if strings.Contains(text, "unspeakable") {
-			return nil, errors.New("the voice lost its words")
+			return nil, errors.New("synthesis error")
 		}
 		var chunks iter.Seq2[[]byte, error] = func(yield func([]byte, error) bool) {
 			for _, word := range strings.Fields(text) {
@@ -47,13 +47,13 @@ var parrot = speech.Voice{Name: "parrot", Title: "Parrot",
 		return &speech.PCM{Rate: 24000, Chunks: chunks}, nil
 	}}}
 
-// A voice whose files become Opus in Ogg where an app plays that as a voice message
+// Test TTS voice supporting transcoded Opus voice notes.
 var lark = speech.Voice{Name: "lark", Title: "Lark", Opus: speech.TranscodedOpus,
 	Synthesize: func(_ context.Context, _ *speech.Job, request speech.Request) (string, error) {
 		return request.Path, os.WriteFile(request.Path, []byte("sung: "+request.Text), 0o600)
 	}}
 
-// A recognizer of this computer that hears what the file holds, and one on the network that hears nothing
+// Test recognizers: a local file-reading recognizer and a failing cloud recognizer.
 var (
 	listener = speech.Recognizer{Name: "listener", Title: "Listener", Local: true, Rank: 1,
 		Transcribe: func(_ context.Context, _ *speech.Job, path string, _ speech.Hints) speech.Transcript {
@@ -73,7 +73,7 @@ var (
 		}}
 )
 
-// What a room plays of a reply read aloud
+// played records streamed TTS clips and chunks.
 type played struct {
 	mu     sync.Mutex
 	clips  []string
@@ -100,14 +100,14 @@ func (p *played) Close(cut bool) error {
 	return nil
 }
 
-// The words played so far, as one line
+// said returns all written chunks joined by spaces.
 func (p *played) said() string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return strings.Join(p.words, " ")
 }
 
-// Chat apps that say which kind of file each plays as a voice message, by the name of the app
+// wires maps platform names to their preferred voice-note formats.
 type wires map[string]string
 
 func (wires) Voices(*config.Config) []speech.Voice              { return nil }
@@ -116,7 +116,7 @@ func (wires) Engines(*config.Config) []speech.Engine            { return nil }
 func (wires) ChatApps(*config.Config) []config.Option           { return nil }
 func (w wires) VoiceFormat(_ *config.Config, app string) string { return w[app] }
 
-// Speech with the test's voice and recognizers, over the settings of a profile of the test's own in the folder given back
+// speaking initializes a test speech instance and profile directory.
 func speaking(t *testing.T) (*speech.Speech, *config.Config, string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -162,44 +162,43 @@ func TestSpeechOfTheChats(t *testing.T) {
 		}
 		return path
 	}
-	// A recording is heard by the recognizer of the profile, and silence is nothing said
+	// Transcribe audio using the configured recognizer, treating no-speech results as empty.
 	for says, want := range map[string]string{" what now ": "what now", "static": ""} {
 		if got, err := bridge.Transcribe(ctx, cfg, recording("note.ogg", says), false); err != nil || got != want {
-			t.Fatalf("heard %q, %v, want %q", got, err, want)
+			t.Fatalf("got %q, %v; want %q", got, err, want)
 		}
 	}
 	if _, err := bridge.Transcribe(ctx, cfg, recording("note.txt", "words"), false); err == nil {
-		t.Fatal("a file that is no recording was heard")
+		t.Fatal("expected error for unsupported recording extension")
 	}
-	// A service on the network that fails gives way to the recognizer of this computer
+	// Cloud STT failure falls back to the local recognizer.
 	if err := cfg.Set(speechconfig.STTProvider, "distant"); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := bridge.Transcribe(ctx, cfg, recording("live.wav", "still heard"), true); err != nil || got != "still heard" {
-		t.Fatalf("heard %q, %v", got, err)
+		t.Fatalf("got %q, %v; want %q", got, err, "still heard")
 	}
-	// A reply is read into a file the chat is sent, its markup left out
+	// Synthesize strips markdown formatting and produces an audio file.
 	if !bridge.Speaks(cfg) {
-		t.Fatal("the voice of the profile can't speak")
+		t.Fatal("expected Speaks to be true")
 	}
 	files, err := bridge.Speak(ctx, cfg, "testapp", "It is **noon**.")
 	if err != nil || len(files) != 1 || files[0].Kind != gateway.Audio || files[0].Size == 0 {
-		t.Fatalf("spoke %+v, %v", files, err)
+		t.Fatalf("Speak failed: %+v, %v", files, err)
 	}
 	if data, err := os.ReadFile(files[0].Path); err != nil || string(data) != "spoken: It is noon." {
-		t.Fatalf("the file says %q, %v", data, err)
+		t.Fatalf("unexpected synthesized file content %q, %v", data, err)
 	}
 	if err := cfg.Set(speechconfig.TTSProvider, "nobody"); err != nil {
 		t.Fatal(err)
 	}
 	if bridge.Speaks(cfg) {
-		t.Fatal("a voice nobody has speaks")
+		t.Fatal("expected Speaks to be false for unknown provider")
 	}
 	if err := cfg.Set(speechconfig.TTSProvider, "parrot"); err != nil {
 		t.Fatal(err)
 	}
-	// A reply is read aloud a sentence at a time while it is written. A sentence is whole once the word after it came, and what was
-	// taken and not read yet goes when the message is written again
+	// Streaming TTS processes complete sentences and drops buffered fragments on Restart.
 	room := &played{closed: make(chan bool, 1)}
 	reading := bridge.Read(ctx, cfg, "testapp", room)
 	reading.Feed("First one. Sec")
@@ -212,33 +211,32 @@ func TestSpeechOfTheChats(t *testing.T) {
 	select {
 	case cut := <-room.closed:
 		if cut {
-			t.Fatal("a reading that ended was cut")
+			t.Fatal("expected cut to be false on normal Close")
 		}
 	case <-time.After(10 * time.Second):
-		t.Fatal("the reading never ended")
+		t.Fatal("timed out waiting for reading to close")
 	}
 	if got := room.said(); got != "First one. Other words here Last of all." || !slices.Contains(room.clips, "pcm") {
-		t.Fatalf("played %q as %q", got, room.clips)
+		t.Fatalf("unexpected playback %q, clips=%q", got, room.clips)
 	}
-	// A reading that is cut plays nothing more, and one whose voice fails ends
+	// Aborting playback prevents further output, and synthesis failure closes the reader.
 	cut := &played{closed: make(chan bool, 1)}
 	reading = bridge.Read(ctx, cfg, "testapp", cut)
 	reading.Close(true)
 	reading.Feed("Too late. ")
 	if !<-cut.closed || cut.said() != "" {
-		t.Fatalf("a cut reading played %q", cut.said())
+		t.Fatalf("aborted reading unexpectedly played %q", cut.said())
 	}
 	failing := &played{closed: make(chan bool, 1)}
 	reading = bridge.Read(ctx, cfg, "testapp", failing)
 	reading.Feed("An unspeakable thing. And more after it. ")
 	reading.Close(false)
 	if <-failing.closed || failing.said() != "" {
-		t.Fatalf("a failing voice played %q", failing.said())
+		t.Fatalf("failing voice unexpectedly played %q", failing.said())
 	}
 }
 
-// A program that stands in for ffmpeg: it writes what a file of the kind asked for begins with, and after it what the file it was
-// given holds, and fails for a file that holds the word broken
+// Mock ffmpeg script that prepends format headers and fails on files containing "broken".
 const ffmpeg = `#!/bin/sh
 for out; do :; done
 from=""
@@ -258,7 +256,7 @@ cat "$from" >> "$out"
 
 func TestVoiceMessagesOfTheChats(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("the stand-in for ffmpeg is a shell script")
+		t.Skip("mock ffmpeg uses a POSIX shell script")
 	}
 	sp, cfg, dir := speaking(t)
 	programs := filepath.Join(dir, "programs")
@@ -280,41 +278,40 @@ func TestVoiceMessagesOfTheChats(t *testing.T) {
 		return path
 	}
 	scratch := terminal.Scratch(cfg.ProfileDir("default"))
-	// A recording of another kind is made into the kind asked for, in a passing file of the profile
+	// Transcoding converts audio to the requested voice-note format inside the profile scratch folder.
 	song := file("song.mp3", "ID3 a song")
 	for format, begins := range map[string]string{"ogg": "OggS", "m4a": "....ftyp", "amr": "#!AMR\n", ".OGG": "OggS"} {
 		made, ok := bridge.Voiced(ctx, cfg, song, format)
 		if !ok || made == song || filepath.Dir(made) != scratch || !strings.EqualFold(filepath.Ext(made), "."+strings.TrimPrefix(format, ".")) {
-			t.Fatalf("a voice message of the kind %s was made at %q, %v", format, made, ok)
+			t.Fatalf("Voiced(%s) returned %q, %v", format, made, ok)
 		}
 		if data, err := os.ReadFile(made); err != nil || !strings.HasPrefix(string(data), begins) || !strings.HasSuffix(string(data), "of ID3 a song") {
-			t.Errorf("the voice message of the kind %s holds %q, %v", format, data, err)
+			t.Errorf("Voiced(%s) produced %q, %v", format, data, err)
 		}
-		// What is of the kind already is the voice message as it is
+		// Files already in the target format are returned unchanged.
 		if again, ok := bridge.Voiced(ctx, cfg, made, format); !ok || again != made {
-			t.Errorf("a voice message of the kind %s was made again at %q, %v", format, again, ok)
+			t.Errorf("Voiced(%s) re-transcoded %q, %v", format, again, ok)
 		}
 		os.Remove(made)
 	}
-	// Sound of another kind in Ogg is no voice message yet, and is made into one
+	// Ogg Vorbis is transcoded to Ogg Opus for voice notes.
 	vorbis := file("old.ogg", "OggS............................\x01vorbis")
 	if made, ok := bridge.Voiced(ctx, cfg, vorbis, "ogg"); !ok || made == vorbis {
-		t.Errorf("other sound in Ogg was taken for a voice message: %q, %v", made, ok)
+		t.Errorf("expected Ogg Vorbis to be transcoded, got %q, %v", made, ok)
 	} else {
 		os.Remove(made)
 	}
-	// Nothing is made of a kind nothing makes, of a recording that is not there, or of one ffmpeg makes nothing of, and nothing of
-	// a try is left behind
-	for what, try := range map[string][2]string{"a kind nothing makes": {song, "silk"}, "no kind": {song, ""},
-		"a recording that is not there": {filepath.Join(dir, "none.mp3"), "ogg"}, "a recording that holds no sound": {file("bad.mp3", "broken"), "ogg"}} {
+	// Unsupported formats, missing inputs, and ffmpeg failures return false without leaving temp files.
+	for what, try := range map[string][2]string{"unsupported format": {song, "silk"}, "empty format": {song, ""},
+		"missing input": {filepath.Join(dir, "none.mp3"), "ogg"}, "corrupt input": {file("bad.mp3", "broken"), "ogg"}} {
 		if made, ok := bridge.Voiced(ctx, cfg, try[0], try[1]); ok || made != "" {
-			t.Errorf("%s gave %q", what, made)
+			t.Errorf("%s returned %q", what, made)
 		}
 	}
 	if left, _ := filepath.Glob(filepath.Join(scratch, "voice-*")); len(left) != 0 {
-		t.Errorf("tries left %q behind", left)
+		t.Errorf("unexpected leftover temp files: %q", left)
 	}
-	// Speech reads a reply into what the app plays as a voice message, as what connects the app says it plays
+	// TTS output respects each platform's preferred voice-note format.
 	sp.Register(wires{"pigeon": "ogg", "wire": "amr"})
 	if err := cfg.Set(speechconfig.TTSProvider, "lark"); err != nil {
 		t.Fatal(err)
@@ -324,17 +321,17 @@ func TestVoiceMessagesOfTheChats(t *testing.T) {
 		job.Platform = app
 		made := job.TextToSpeech(ctx, speech.Call{Text: "It is noon."})
 		if !made.Success || strings.HasPrefix(made.MediaTag, "[[audio_as_voice]]") != marked {
-			t.Errorf("what was read for %s is told as %q, %v", app, made.MediaTag, made.Error)
+			t.Errorf("TextToSpeech(%s) MediaTag=%q, err=%v", app, made.MediaTag, made.Error)
 		}
-		// Opus in Ogg is made as it is read where the app plays that, and any other kind as the reply is sent
+		// Ogg Opus is generated directly when supported by the platform.
 		if ogg := strings.HasSuffix(made.FilePath, ".ogg"); ogg != (app == "pigeon" || app == "telegram") || made.VoiceCompatible != ogg {
-			t.Errorf("what was read for %s is kept at %q, a voice message as it is: %v", app, made.FilePath, made.VoiceCompatible)
+			t.Errorf("TextToSpeech(%s) FilePath=%q, VoiceCompatible=%v", app, made.FilePath, made.VoiceCompatible)
 		}
 		for _, path := range made.FilePaths {
 			os.Remove(path)
 		}
 	}
-	// A voice that gives no voice messages is sent as the sound it is, whatever the app plays
+	// Providers without Opus support still emit audio files for non-Opus platforms.
 	if err := cfg.Set(speechconfig.TTSProvider, "parrot"); err != nil {
 		t.Fatal(err)
 	}
@@ -343,7 +340,7 @@ func TestVoiceMessagesOfTheChats(t *testing.T) {
 		job.Platform = app
 		made := job.TextToSpeech(ctx, speech.Call{Text: "It is noon."})
 		if !made.Success || strings.HasPrefix(made.MediaTag, "[[audio_as_voice]]") != (app == "wire") || made.VoiceCompatible {
-			t.Errorf("what a plain voice read for %s is told as %q, %v", app, made.MediaTag, made.Error)
+			t.Errorf("TextToSpeech(%s) MediaTag=%q, err=%v", app, made.MediaTag, made.Error)
 		}
 		for _, path := range made.FilePaths {
 			os.Remove(path)
@@ -351,6 +348,6 @@ func TestVoiceMessagesOfTheChats(t *testing.T) {
 	}
 	if speech.VoiceNoteType("ogg") != "audio/ogg" || speech.VoiceNoteType(".M4A") != "audio/mp4" || speech.VoiceNoteType("amr") != "audio/amr" ||
 		speech.VoiceNoteType("silk") != "" {
-		t.Error("the media types of the kinds of voice message are told wrong")
+		t.Error("VoiceNoteType returned unexpected MIME types")
 	}
 }

@@ -9,61 +9,50 @@ import (
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
-// What the extension does in a chat of a chat app
+// PlatformAct describes an action performed in a connected chat platform via Host.PlatformAct.
 type PlatformAct struct {
-	// The chat: an app alone for its home chat, or app:chat by its id or name, with :thread after it. None for places
+	// Place identifies the target chat as <app> (home chat), <app>:<chat>, or <app>:<chat>:<thread>.
+	// Omit for the "places" action.
 	Place string
-	// abilities, places, post, edit, delete, react, unreact, typing, pin, unpin, thread, rename, topic, describe or history
+	// Action is one of abilities, places, post, edit, delete, react, unreact, typing,
+	// pin, unpin, thread, rename, topic, describe, or history.
 	Action string
-	// Message acted on: the one changed, taken back, marked or pinned, the one a thread starts under, the one history reads before; for
-	// react and unreact the last one a user wrote in the chat when empty
+	// Message specifies the target message ID for edit, delete, react, unreact, pin, unpin, thread, or history.
 	Message string
-	// Text posted or put in place of a message, the emoji of a mark, the name of a thread or a topic
-	Text string
-	// Files posted, paths the grants of the manifest let the extension read. Voice posts one audio file as a voice message
-	Files []string
-	Voice bool
-	// Messages history reads at most, 50 when zero and 200 at most
+	Text    string
+	Files   []string
+	Voice   bool
+	// Limit bounds history results (default 50, max 200).
 	Limit int
-	// Longest it may take, 30 seconds when zero and 5 minutes at most
+	// Timeout bounds request duration (default 30s, max 5m).
 	Timeout time.Duration
 }
 
-// What came of it
+// PlatformActed contains the result of Host.PlatformAct.
 type PlatformActed struct {
-	// The chat acted in, a thread or topic one started or found among them
-	Place PlatformPlace
-	// Ids of the messages posted, or of the message acted on
-	Messages []string
-	// What the app of the chat can do, as the actions name it, for abilities
+	Place     PlatformPlace
+	Messages  []string
 	Abilities []string
-	// Chats the extension may act in, for places
-	Places []PlatformPlace
-	// Messages written in the chat before, newest last, for history
-	History []PlatformMessage
+	Places    []PlatformPlace
+	History   []PlatformMessage
 }
 
-// A chat of a chat app
+// PlatformPlace identifies a chat or thread on a connected chat platform.
 type PlatformPlace struct {
-	// The app and what a user calls it, what names the chat in a request, its id and thread
 	App, AppTitle, Place, Chat, Thread string
-	// What the app calls it, and direct, group or channel where it tells
-	Title, Kind string
-	// It is the chat results go to when a delivery names the app alone
-	Home bool
+	Title, Kind                        string
+	Home                               bool
 }
 
-// A message written in a chat
+// PlatformMessage represents a message returned from chat history.
 type PlatformMessage struct {
-	ID string
-	// Who wrote it, by name and by their id on the app, and whether a bot did
+	ID           string
 	From, FromID string
 	Bot          bool
 	Text         string
 	Time         time.Time
 }
 
-// A chat as the protocol tells it
 func platformPlace(p *protocolv1.PlatformPlace) PlatformPlace {
 	return PlatformPlace{App: p.GetApp(), AppTitle: p.GetAppTitle(), Place: p.GetPlace(), Chat: p.GetChat(), Thread: p.GetThread(),
 		Title: p.GetTitle(), Kind: p.GetKind(), Home: p.GetHome()}

@@ -19,26 +19,26 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Refusal of a source a service reads, worded for the model
+// Refusal is an input or configuration error returned directly to the model.
 type Refusal struct{ Text string }
 
 func (e *Refusal) Error() string { return e.Text }
 
-// Refusal of a URL whose host is private or internal
+// ErrUnsafe indicates a URL failed SSRF validation.
 var ErrUnsafe = errors.New("URL failed the SSRF safety check")
 
-// Whether the source is a URL or a data URL rather than a path
+// Remote reports whether source is an HTTP(S) URL or data URL rather than a local path.
 func Remote(source string) bool {
 	lower := strings.ToLower(strings.TrimSpace(source))
 	return strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "data:")
 }
 
-// Data URL of the bytes
+// DataURL encodes data as a base64 data URL with the given MIME type.
 func DataURL(mime string, data []byte) string {
 	return "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(data)
 }
 
-// Bytes and declared type of a base64 data URL
+// Inline decodes a base64 data URL into its bytes and lowercase MIME type.
 func Inline(source string) ([]byte, string, error) {
 	header, payload, ok := strings.Cut(strings.TrimSpace(source), ",")
 	if !ok || !strings.HasPrefix(strings.ToLower(header), "data:") {
@@ -55,7 +55,7 @@ func Inline(source string) ([]byte, string, error) {
 	return data, strings.ToLower(strings.TrimSpace(declared)), nil
 }
 
-// Type of an image from its first bytes, empty when it is none of png, jpeg, gif, webp, bmp, tiff, avif, heic or svg
+// Sniff detects the MIME type from image magic bytes, or returns an empty string.
 func Sniff(data []byte) string {
 	switch {
 	case bytes.HasPrefix(data, []byte("\x89PNG\r\n\x1a\n")):
@@ -83,14 +83,13 @@ func Sniff(data []byte) string {
 	return ""
 }
 
-// Type a file's name gives, empty when it gives none
+// TypeOf returns the MIME type inferred from a filename extension.
 func TypeOf(name string) string {
 	kind, _, _ := strings.Cut(mime.TypeByExtension(strings.ToLower(filepath.Ext(name))), ";")
 	return strings.TrimSpace(kind)
 }
 
-// Bytes of a file of this machine a call names, ~ expanded, refused when it is one of icebath's credential stores, token folders or an env
-// file, or no regular file
+// Local reads a local file path after expanding ~ and running Job.Guard.
 func (j *Job) Local(path string) ([]byte, error) {
 	path = fsx.ExpandHome(strings.TrimSpace(path))
 	if refusal := j.Unreadable(path); refusal != "" {
@@ -102,7 +101,7 @@ func (j *Job) Local(path string) ([]byte, error) {
 	return os.ReadFile(path)
 }
 
-// Bytes at an http(s) URL whose host passes the private address rules, redirects checked the same way, at most max bytes
+// Fetch downloads up to max bytes from an SSRF-safe HTTP(S) URL.
 func (j *Job) Fetch(ctx context.Context, address string, timeout time.Duration, max int64) ([]byte, error) {
 	if !web.SafeURL(j.Config, address) {
 		return nil, ErrUnsafe
@@ -129,7 +128,7 @@ func (j *Job) Fetch(ctx context.Context, address string, timeout time.Duration, 
 	return data, nil
 }
 
-// Bytes and file name of a source of any form: a URL fetched under the private address rules, a data URL, or a file of this machine
+// Read loads bytes and a filename from an HTTP(S) URL, data URL, or local file path.
 func (j *Job) Read(ctx context.Context, source string) ([]byte, string, error) {
 	source = strings.TrimSpace(source)
 	lower := strings.ToLower(source)
@@ -163,11 +162,10 @@ func (j *Job) Read(ctx context.Context, source string) ([]byte, string, error) {
 	return data, name, nil
 }
 
-// Most bytes of a source read whole
+// maxSource caps the size of in-memory image source reads.
 const maxSource = 50 << 20
 
-// Why the job may not read a file of this machine, the refusal of the tools that guard reads, such as of icebath's credential stores,
-// token folders and env files. Empty when it may or nothing guards the job's reads
+// Unreadable returns a refusal message from Job.Guard if path cannot be read.
 func (j *Job) Unreadable(path string) string {
 	if j.Guard == nil {
 		return ""

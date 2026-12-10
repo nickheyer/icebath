@@ -11,7 +11,7 @@ func registerBackup(registry *backup.Registry) {
 	registry.Register(kept{})
 }
 
-// The values Bitwarden supplied, cached for a while, which no backup carries off: they are read from Bitwarden again
+// Keeps excludes transient Bitwarden Secrets Manager caches from backups; they are re-fetched on demand.
 func (kept) Keeps(*config.Config) []backup.Kept {
 	return []backup.Kept{
 		{Path: "bws_cache.json", Kind: backup.Never},

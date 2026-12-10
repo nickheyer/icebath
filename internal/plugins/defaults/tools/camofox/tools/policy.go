@@ -35,8 +35,7 @@ func policyErr(message string, extra ...any) map[string]any {
 	return out
 }
 
-// Text the browser sent with its secrets masked whatever the settings say, the values the profile holds first: tool output is where the
-// model reads it
+// redactText masks secrets in browser output regardless of global redaction settings.
 func (s *scope) redactText(value string) string {
 	return redact.Text(s.cfg.Profile(), value, redact.Mode{Force: true})
 }
@@ -51,7 +50,7 @@ func (s *scope) redactAny(v any) any {
 	return s.redactText(text(v))
 }
 
-// Nested browser data with its text and its keys masked, a tree past the walk limit replaced by the marker
+// redactOutput recursively masks secrets in nested browser response values up to redact.WalkDepth.
 func (s *scope) redactOutput(value any, depth int) any {
 	if depth >= redact.WalkDepth {
 		return redact.WalkMarker
@@ -75,7 +74,7 @@ func (s *scope) redactOutput(value any, depth int) any {
 	return value
 }
 
-// Every place the typed text shows up masked as the masking would mask it alone
+// redactTyped replaces occurrences of typed secrets with their masked form.
 func (s *scope) redactTyped(value any, typed string) any {
 	if typed == "" {
 		return value
@@ -87,8 +86,7 @@ func (s *scope) redactTyped(value any, typed string) any {
 	return replaceTyped(value, typed, masked)
 }
 
-// Arguments of a browser_type call as a person sees them: the text it types masked whatever the settings say, the values the profile holds
-// first, so a password it types never shows where the call is displayed. Arguments without a text are shown as they are
+// shownType masks sensitive text arguments in browser_type calls before display.
 func shownType(cfg *config.Config, args map[string]any) map[string]any {
 	typed, ok := args["text"].(string)
 	if !ok {
@@ -123,7 +121,7 @@ func replaceTyped(value any, needle, masked string) any {
 	return value
 }
 
-// Refusal of an address that carries an API key or token, as written or percent decoded, as the profile's secrets tell it
+// secretURL blocks URLs containing API keys or tokens before or after percent-decoding.
 func (s *scope) secretURL(raw string) map[string]any {
 	if web.CarriesSecret(s.cfg, raw) {
 		return policyErr("Blocked: URL contains what appears to be an API key or token. Secrets must not be sent in URLs.")
@@ -131,7 +129,7 @@ func (s *scope) secretURL(raw string) map[string]any {
 	return nil
 }
 
-// Navigation target normalized, and the refusal of one that carries a secret, reaches cloud metadata or the website policy blocks
+// navigationPolicy normalizes raw and blocks URLs containing secrets, cloud metadata endpoints, or policy-denied hosts.
 func (s *scope) navigationPolicy(raw string) (string, map[string]any) {
 	if refused := s.secretURL(raw); refused != nil {
 		return raw, refused
@@ -185,7 +183,7 @@ var sensitiveTokens = []sensitive{
 	token("WebSocket", "network request"), token("EventSource", "network request"), token("sendBeacon", "network beacon"),
 }
 
-// Body of a JavaScript string literal with its escapes decoded, the raw body when they don't decode
+// literalBody returns the unquoted and unescaped contents of a JS string literal.
 func literalBody(literal string) string {
 	r := []rune(literal)
 	if len(r) < 2 {
@@ -198,7 +196,7 @@ func literalBody(literal string) string {
 	return body
 }
 
-// A JavaScript string body with its escapes decoded, false for a malformed hex or unicode escape
+// unescapeJS decodes JS string escapes, returning false on malformed hex or unicode escapes.
 func unescapeJS(body string) (string, bool) {
 	if !strings.Contains(body, `\`) {
 		return body, true
@@ -267,7 +265,7 @@ func unescapeJS(body string) (string, bool) {
 	return b.String(), true
 }
 
-// Code point of the hex after a backslash-u, four digits or one to six in braces, and the bytes they take. A surrogate pair joined
+// unicodeEscape decodes a \uXXXX or \u{...} escape sequence including surrogate pairs.
 func unicodeEscape(s string) (rune, int, bool) {
 	if strings.HasPrefix(s, "{") {
 		end := strings.IndexByte(s, '}')
@@ -301,7 +299,7 @@ func searches(re *regexp2.Regexp, subject string) bool {
 	return err == nil && ok
 }
 
-// Why a script is risky, by how it spells a sensitive primitive or by the tokens its string literals hold. Empty when it is not
+// riskyReason returns the reason a JS expression is restricted, or "" if allowed.
 func riskyReason(expression string) string {
 	if expression == "" {
 		return ""
@@ -326,7 +324,7 @@ func riskyReason(expression string) string {
 	return ""
 }
 
-// Refusal of a risky script while browser.restrict_evaluate is on and browser.allow_unsafe_evaluate off
+// evalPolicy checks whether expression is blocked by browser.restrict_evaluate.
 func (s *scope) evalPolicy(expression string) string {
 	if !s.cfg.GetBool(browserconfig.RestrictEvaluate) || s.cfg.GetBool(browserconfig.AllowUnsafeEvaluate) {
 		return ""
@@ -340,12 +338,12 @@ func (s *scope) evalPolicy(expression string) string {
 		"ask the user to turn off Restrict under Advanced in /browser to allow programmatic evaluation."
 }
 
-// browser.snapshot_threshold, which its setting holds at its least
+// threshold returns the configured snapshot truncation threshold.
 func (s *scope) threshold() int64 {
 	return int64(s.cfg.GetInt(browserconfig.SnapshotThreshold))
 }
 
-// The whole snapshot, masked, kept in the web cache at the path the agent's file tools see. Empty on failure
+// storeSnapshot redacts and writes the full snapshot to the web cache, returning the agent-visible path or "".
 func (s *scope) storeSnapshot(snapshot string) string {
 	path, err := func() (string, error) {
 		content := s.redactText(snapshot)
@@ -364,7 +362,7 @@ func (s *scope) storeSnapshot(snapshot string) string {
 		if runtime.GOOS == "windows" {
 			content = strings.ReplaceAll(content, "\n", "\r\n")
 		}
-		// A rename over the path, so a link planted there is replaced and never written through
+		// Atomic rename avoids following a pre-existing symlink at the target path.
 		if err := fsx.Write(path, []byte(content), 0o644); err != nil {
 			return "", err
 		}
@@ -380,7 +378,7 @@ func (s *scope) storeSnapshot(snapshot string) string {
 	return path
 }
 
-// Snapshot cut at a line to the limit, the note naming the stored whole tree for refs past the cut
+// truncate trims snapshot to limit at a line boundary and appends a notice pointing to the saved full file.
 func (s *scope) truncate(snapshot string, limit int64) string {
 	if int64(utf8.RuneCountInString(snapshot)) <= limit {
 		return snapshot
@@ -410,13 +408,11 @@ func (s *scope) truncate(snapshot string, limit int64) string {
 	return strings.Join(kept, "\n")
 }
 
-// Note a cut snapshot ends with, as truncate writes it: the lines it left out and the file the whole tree is in when it was stored; one
-// line break before it alone when not even the first line fit
+// cutNote matches the truncation footer appended by truncate.
 var cutNote = regexp.MustCompile(`\n?\n\[\.\.\. (\d+) more lines truncated(?:\. Full snapshot: read_file path="([^"]*)" offset=\d+ ` +
 	`limit=200|, use browser_snapshot for full content)\]$`)
 
-// Snapshot without the note a cut left at its end, the lines the cut left out and the file the whole tree is in. The snapshot as it is, no
-// lines and no file for one kept whole
+// Cut strips a truncation footer from snapshot, returning the body, omitted line count, and saved file path.
 func Cut(snapshot string) (string, int, string) {
 	at := cutNote.FindStringSubmatchIndex(snapshot)
 	if at == nil {

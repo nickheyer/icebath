@@ -14,34 +14,33 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/runner"
 )
 
-// Most turns kept open at once, the one changed least lately ended past it, as alpha kept them
+// openTurns bounds concurrently open turns; the least recently updated turn is evicted.
 const openTurns = 256
 
-// Most helper calls and subagents kept open at once, the oldest ended past it
+// openOthers bounds concurrently open subagents and helper calls.
 const openOthers = 1024
 
-// Name of the root of a turn's trace, which Langfuse shows the trace by
+// turnName is the root span name for turn traces.
 const turnName = "icebath turn"
 
-// One observation of a trace as it is built: a span of OpenTelemetry once it is sent, what it holds kept as the hooks gave it until the
-// service sends it, so the turn never waits on how it is masked, cut and written
+// observation stores an in-progress trace span before serialization and export.
 type observation struct {
 	profile string
 	trace   *trace
 	id      [8]byte
-	// Observation it is under, zero for the root of its trace. The root's is one no span has, as alpha started it under a parent of none
+	// Parent span ID (zero or random sentinel for root spans).
 	parent [8]byte
-	// What Langfuse calls it and what kind it is: chain, generation, tool, agent or span
+	// Observation display name and Langfuse type (chain, generation, tool, agent, or span).
 	name, kind string
 	start, end time.Time
-	// The root of its trace, which carries what the trace says of its input and output
+	// True for the root observation of a trace.
 	root bool
-	// What went in and came out, and what more is known of it, as the hooks gave them
+	// Raw input/output payloads and metadata captured from hooks.
 	input, output any
 	metadata      map[string]any
-	// WARNING or ERROR, and why, empty for an observation that went well
+	// Optional WARNING or ERROR level and status message.
 	level, status string
-	// Of a generation: the model, what it was asked with, the tokens it took and their cost, when its first piece came
+	// Generation-specific model, parameters, token usage, cost, and first-token time.
 	model      string
 	parameters map[string]any
 	usage      map[string]int64
@@ -50,55 +49,54 @@ type observation struct {
 	ended      bool
 }
 
-// What every observation of one trace says of the trace
+// trace stores shared metadata and sampling state for all spans in a trace.
 type trace struct {
 	id   [16]byte
 	name string
-	// Session the trace is grouped under in Langfuse, and the user it is of, empty for none
+	// Optional Langfuse session and user identifiers.
 	session, user string
 	tags          []string
 	metadata      map[string]string
-	// The trace is sent, as the share traced drew it
+	// Whether this trace was selected by the configured sample rate.
 	sampled bool
-	// What the trace took in and gave out, set on its root
+	// Trace-level input and output copied to the root span.
 	input, output any
 }
 
-// How sending went for one profile since this process started
+// Counts tracks per-profile export metrics since startup.
 type Counts struct {
-	// Observations Langfuse took, those it refused, and those dropped unsent: the queue was full or their batch was tried for too long
+	// Exported, rejected, and dropped observation counts.
 	Sent, Refused, Dropped int64
-	// Requests that failed, and media uploads that went and that failed
+	// Failed export requests and media upload counts.
 	Failures             int64
 	Uploads, UploadFails int64
-	// When Langfuse last took a batch, and when one was last tried
+	// Timestamps of the last successful export and last attempt.
 	Last, Tried time.Time
-	// Why the last try failed, empty once one went. And whether Langfuse refused the keys
+	// Last export error message and whether project keys were rejected.
 	Failure string
 	Keys    bool
-	// Observations waiting to be sent, in batches tried again, and batches kept on disk for the next start
+	// Currently queued, retrying, and disk-spooled counts.
 	Waiting, Retrying, Spooled int
 }
 
-// Something that happened to the traces a profile sends, as monitoring is told it
+// Happened describes a notable export event reported to monitoring.
 type Happened struct {
-	// refused (Langfuse refused the keys or the batch), failed (a send did not go), dropped (observations left unsent)
+	// Event kind: refused, failed, or dropped.
 	Kind    string
 	Profile string
-	// Status Langfuse answered, zero when nothing answered
+	// HTTP status code, or 0 for transport errors.
 	Status int
 	Count  int
 }
 
-// Kinds of what happened to the traces
+// Export event kinds.
 const (
 	HappenedRefused = "refused"
 	HappenedFailed  = "failed"
 	HappenedDropped = "dropped"
 )
 
-// The traces of this process: the turns, subagents and helper calls open now, the observations that ended and wait to be sent, the batches
-// made of them and how sending went, for every profile this process runs sessions of
+// Traces captures active turns, subagents, and helper calls and queues spans for export.
 type Traces struct {
 	config *config.Config
 	runs   *runner.Runner
@@ -107,16 +105,16 @@ type Traces struct {
 	turns     map[string]*turn
 	subagents map[string]*subagent
 	helpers   map[string]*observation
-	// Observations that ended, by profile, before they are written into batches
+	// Completed observations awaiting batching, keyed by profile.
 	waiting map[string][]*observation
-	// Batches written and not taken yet, by profile, oldest first
+	// Batches awaiting delivery or retry, keyed by profile.
 	batches map[string][]*batch
-	// Observations waiting and in batches, which the queue bounds
+	// Total queued and batched observations across all profiles.
 	held   int
 	counts map[string]*Counts
-	// Wakes the service once a batch is full
+	// Signals the exporter loop when a batch fills.
 	wake chan struct{}
-	// Tells monitoring what happened, nil until it is handed over. And what happened under the lock, told once it is let go
+	// Monitoring callback and events buffered while holding the mutex.
 	told     func(Happened)
 	happened []Happened
 }
@@ -126,14 +124,14 @@ func New(cfg *config.Config, runs *runner.Runner) *Traces {
 		waiting: map[string][]*observation{}, batches: map[string][]*batch{}, counts: map[string]*Counts{}, wake: make(chan struct{}, 1)}
 }
 
-// Hands over what tells monitoring what happened to the traces
+// Telling registers a callback for monitoring export events.
 func (t *Traces) Telling(tell func(Happened)) {
 	t.mu.Lock()
 	t.told = tell
 	t.mu.Unlock()
 }
 
-// Tells monitoring what happened, and what happened under the lock since it was last told. Outside the lock
+// tell flushes buffered and new events to the monitoring callback outside the lock.
 func (t *Traces) tell(happened ...Happened) {
 	t.mu.Lock()
 	tell, all := t.told, append(t.happened, happened...)
@@ -147,7 +145,7 @@ func (t *Traces) tell(happened ...Happened) {
 	}
 }
 
-// Counts of the profile, made the first time. Under the lock
+// countsOf returns or initializes Counts for profile. Caller must hold t.mu.
 func (t *Traces) countsOf(profile string) *Counts {
 	c := t.counts[profile]
 	if c == nil {
@@ -157,7 +155,7 @@ func (t *Traces) countsOf(profile string) *Counts {
 	return c
 }
 
-// How sending went for the profile since this process started, with what waits now
+// Counts returns export and queue metrics for profile.
 func (t *Traces) Counts(profile string) Counts {
 	t.mu.Lock()
 	out := *t.countsOf(profile)
@@ -170,7 +168,7 @@ func (t *Traces) Counts(profile string) Counts {
 	return out
 }
 
-// Profiles that sent or tried to send traces since this process started, each with its counts
+// Profiles returns current counts for all profiles that attempted export.
 func (t *Traces) Profiles() map[string]Counts {
 	t.mu.Lock()
 	names := make([]string, 0, len(t.counts))
@@ -185,14 +183,14 @@ func (t *Traces) Profiles() map[string]Counts {
 	return out
 }
 
-// Turns, subagents and helper calls open now, of every profile
+// Open returns the count of active turns, subagents, and helper calls.
 func (t *Traces) Open() int {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return len(t.turns) + len(t.subagents) + len(t.helpers)
 }
 
-// Says a step of the tracing in the log: at info while the profile asks for each step, otherwise at debug
+// say logs a tracing diagnostic at info when verbose, or debug otherwise.
 func say(target Target, profile, message string) {
 	if target.Verbose {
 		log.Info().Str("profile", profile).Msg("Langfuse: " + message)
@@ -201,7 +199,7 @@ func say(target Target, profile, message string) {
 	log.Debug().Str("profile", profile).Msg("Langfuse: " + message)
 }
 
-// Id of a trace drawn from what names it, the same each time, as alpha drew it: the first sixteen bytes of the SHA-256 of the seed
+// traceID derives a deterministic 16-byte trace ID from seed.
 func traceID(seed string) [16]byte {
 	sum := sha256.Sum256([]byte(seed))
 	var id [16]byte
@@ -209,15 +207,14 @@ func traceID(seed string) [16]byte {
 	return id
 }
 
-// Id of an observation, drawn at random
+// spanID generates a random 8-byte span ID.
 func spanID() [8]byte {
 	var id [8]byte
 	rand.Read(id[:])
 	return id
 }
 
-// Whether a trace of the id is sent at the share given, as OpenTelemetry's sampler by trace id draws it, so every observation of one trace
-// is sent or none is
+// sampled applies deterministic trace-ID sampling at the configured rate.
 func sampled(id [16]byte, share float64) bool {
 	switch {
 	case share >= 1:
@@ -229,13 +226,13 @@ func sampled(id [16]byte, share float64) bool {
 	return binary.BigEndian.Uint64(id[8:16])>>1 < bound
 }
 
-// Starts an observation under another of the same trace
+// child creates a nested observation under o.
 func (o *observation) child(name, kind string, input any, metadata map[string]any) *observation {
 	return &observation{profile: o.profile, trace: o.trace, id: spanID(), parent: o.id, name: name, kind: kind, start: time.Now(), input: input,
 		metadata: metadata}
 }
 
-// Ends the observation and keeps it for the service, once. Under the lock
+// close finalizes an observation once and queues it for export. Caller must hold t.mu.
 func (t *Traces) close(o *observation) {
 	if o == nil || o.ended {
 		return
@@ -262,7 +259,7 @@ func (t *Traces) close(o *observation) {
 	}
 }
 
-// Wakes the service, which then sends what is due
+// nudge wakes the exporter loop.
 func (t *Traces) nudge() {
 	select {
 	case t.wake <- struct{}{}:

@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-// Positions of the fields: minute, hour, day of the month, month, day of the week, then the second and the year when given
+// Field indices in a cron expression: minute, hour, day of month, month, day of week, optional second and year.
 const (
 	minuteField = iota
 	hourField
@@ -24,26 +24,26 @@ const (
 )
 
 const (
-	// Years searched past the start before an expression is said to never run, croniter's 50
+	// Maximum years scanned forward before concluding an expression has no matching runs.
 	searchYears = 50
-	// A step past every field's span, so a range with a larger step gives its first value alone
+	// Upper bound for step sizes so oversized steps yield only the range start.
 	stepCap = 1 << 20
 )
 
 var (
-	// Bounds of each field, and how many values a field that names them all has
+	// Inclusive [min, max] bounds and cardinality for each field.
 	bounds = [7][2]int{{0, 59}, {0, 23}, {1, 31}, {1, 12}, {0, 6}, {0, 59}, {1970, 2099}}
 	sizes  = [7]int{60, 24, 31, 12, 7, 60, 130}
-	// The words that stand for a whole expression
+	// Predefined cron macro aliases.
 	aliases = map[string]string{"@midnight": "0 0 * * *", "@hourly": "0 * * * *", "@daily": "0 0 * * *", "@weekly": "0 0 * * 0",
 		"@monthly": "0 0 1 * *", "@yearly": "0 0 1 1 *", "@annually": "0 0 1 1 *"}
-	// Months and days of the week by their names, three letters as cron writes them and whole
+	// Month and weekday name lookup tables (3-letter and full names).
 	months = map[string]int{"jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6, "jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11,
 		"dec": 12, "january": 1, "february": 2, "march": 3, "april": 4, "june": 6, "july": 7, "august": 8, "september": 9, "october": 10,
 		"november": 11, "december": 12}
 	days = map[string]int{"sun": 0, "mon": 1, "tue": 2, "wed": 3, "thu": 4, "fri": 5, "sat": 6, "sunday": 0, "monday": 1, "tuesday": 2,
 		"tues": 2, "wednesday": 3, "weds": 3, "thursday": 4, "thur": 4, "thurs": 4, "friday": 5, "saturday": 6}
-	// Names of the fields as a user reads them
+	// Human-readable field names for error messages.
 	fieldNames = [7]string{"minute", "hour", "day of the month", "month", "day of the week", "second", "year"}
 
 	bandRe    = regexp.MustCompile(`^([^-]+)-([^-/]+)(/(\d+))?$`)
@@ -53,22 +53,21 @@ var (
 	hashRe    = regexp.MustCompile(`^(h|r)(\((\d+)-(\d+)\))?(/(\d+))?$`)
 	starStep  = regexp.MustCompile(`^\*(/.+)$`)
 	slashRe   = regexp.MustCompile(`^(.+)/(.+)$`)
-	// A day of the week, or a range of them, by which of the month, fri#2 or mon-wed#1; or the last of the month, l5 as croniter writes
-	// it and 5l
+	// Nth-weekday (fri#2, mon-wed#1) and last-weekday (l5, 5l) patterns.
 	nthRe     = regexp.MustCompile(`^(\w+(?:-\w+)?)#(\d+)$`)
 	lastRe    = regexp.MustCompile(`^l(\d+)$`)
 	lastAfter = regexp.MustCompile(`^(\w+?)l$`)
 	allowedRe = regexp.MustCompile(`^[a-z\d*?#\-,/()@]+$`)
-	errNever  = errors.New("The expression has no run in the next 50 years.")
+	errNever  = errors.New("No valid run occurs within the next 50 years.")
 )
 
-// One value of a field: a number, the star, or the last day of the month
+// value represents a single field entry: numeric value ('n'), wildcard ('*'), or last day ('l').
 type value struct {
 	kind byte
 	n    int
 }
 
-// The values of a field, the star first and the last day of the month after the numbers
+// field is a sorted list of values for one cron field.
 type field []value
 
 func (f field) star() bool { return len(f) > 0 && f[0].kind == '*' }
@@ -82,7 +81,7 @@ func (f field) hasLast() bool {
 	return false
 }
 
-// The numbers of the field, in order
+// numbers returns the numeric values in the field in order.
 func (f field) numbers() []int {
 	var out []int
 	for _, v := range f {
@@ -93,8 +92,7 @@ func (f field) numbers() []int {
 	return out
 }
 
-// A cron expression expanded as croniter expands it: the values of each field, the days of the week by which of the month (0 for the
-// last), the days of the month whose nearest weekday runs, and the fields drawn at random or from the hash id
+// Expr represents a parsed cron expression with expanded fields, nth-weekday rules, nearest-weekday targets, and H/R metadata.
 type Expr struct {
 	text     string
 	fields   []field
@@ -105,22 +103,21 @@ type Expr struct {
 	hashed   map[int]bool
 }
 
-// The expression as it was written
+// String returns the original cron expression text.
 func (e *Expr) String() string { return e.text }
 
-// Whether the expression reads seconds, a sixth field
+// Seconds reports whether the expression includes a seconds field.
 func (e *Expr) Seconds() bool { return len(e.fields) > 5 }
 
-// Whether a field takes its value from the hash id, and whether one is drawn at random
+// Picks reports whether any field uses deterministic H hashing or per-parse R randomization.
 func (e *Expr) Picks() (bool, bool) { return len(e.hashed) > 0, len(e.random) > 0 }
 
-// A failure of a field, in words that name it
+// bad formats a field-level validation error.
 func bad(i int, token, why string) error {
-	return fmt.Errorf("The %s field %q is not valid: %s", fieldNames[i], token, why)
+	return fmt.Errorf("Invalid %s field %q: %s", fieldNames[i], token, why)
 }
 
-// Expands the expression, H taking its values from the hash id given, a job's id. An empty one refuses H. R is drawn here, so each
-// expansion draws again
+// Parse parses a cron expression, deriving H values deterministically from hash and drawing R values randomly.
 func Parse(text, hash string) (*Expr, error) {
 	lower := strings.ToLower(strings.TrimSpace(text))
 	if alias, ok := aliases[lower]; ok {
@@ -128,13 +125,12 @@ func Parse(text, hash string) (*Expr, error) {
 	}
 	tokens := strings.Fields(lower)
 	if len(tokens) < 5 || len(tokens) > 7 {
-		return nil, fmt.Errorf("A cron expression has 5 fields, minute hour day month weekday, or 6 with the seconds after them, or 7 with "+
-			"a year after the seconds. This one has %d.", len(tokens))
+		return nil, fmt.Errorf("Cron expression requires 5 fields (minute hour day month weekday), 6 with seconds, or 7 with year; got %d.", len(tokens))
 	}
 	e := &Expr{text: strings.TrimSpace(text), nth: map[int][]int{}, random: map[int]bool{}, hashed: map[int]bool{}}
 	for i, token := range tokens {
 		if !allowedRe.MatchString(token) {
-			return nil, bad(i, token, "it holds a character a cron field never has.")
+			return nil, bad(i, token, "contains an invalid character.")
 		}
 		expanded, err := e.hash(i, token, hash)
 		if err != nil {
@@ -142,10 +138,10 @@ func Parse(text, hash string) (*Expr, error) {
 		}
 		if strings.Contains(expanded, "?") {
 			if expanded != "?" {
-				return nil, bad(i, token, "? stands alone in its field.")
+				return nil, bad(i, token, "? must appear alone in its field.")
 			}
 			if i != dayField && i != dowField {
-				return nil, bad(i, token, "? is only valid for the day of the month or the day of the week.")
+				return nil, bad(i, token, "? is only valid for day of month or day of week.")
 			}
 			expanded = "*"
 		}
@@ -167,15 +163,14 @@ func Parse(text, hash string) (*Expr, error) {
 			}
 		}
 		if len(plain) > 0 && len(e.fields[dowField]) != sizes[dowField] {
-			return nil, bad(dowField, tokens[dowField], "it mixes plain days ("+strings.Join(plain, ", ")+") with days by which of the "+
-				"month, which cron can't. Make a job for each.")
+			return nil, bad(dowField, tokens[dowField], "cannot mix plain weekdays ("+strings.Join(plain, ", ")+") with nth weekdays; "+
+				"create separate jobs instead.")
 		}
 	}
 	return e, nil
 }
 
-// The field's H or R form as plain values, croniter's hash expander: H from the CRC-32 of the hash id, R at random, each shifted right by
-// the field's index and taken modulo the span from its start
+// hash expands H or R tokens using CRC-32 of id (for H) or random bits (for R), shifted by field index.
 func (e *Expr) hash(i int, token, id string) (string, error) {
 	m := hashRe.FindStringSubmatch(token)
 	if m == nil {
@@ -183,10 +178,10 @@ func (e *Expr) hash(i int, token, id string) (string, error) {
 	}
 	kind, begin, end, divisor := m[1], m[3], m[4], m[6]
 	if kind == "h" && id == "" {
-		return "", bad(i, token, "H takes its value from the job's id, and there is no job to take it from.")
+		return "", bad(i, token, "H requires a job ID.")
 	}
 	if begin != "" && end != "" && digits(begin) >= digits(end) {
-		return "", bad(i, token, "the range in the brackets must end above where it begins.")
+		return "", bad(i, token, "range end must be greater than start.")
 	}
 	if kind == "h" {
 		e.hashed[i] = true
@@ -207,7 +202,7 @@ func (e *Expr) hash(i int, token, id string) (string, error) {
 	case begin != "" && end != "" && divisor != "":
 		div := digits(divisor)
 		if div == 0 {
-			return "", bad(i, token, "the step must be above zero.")
+			return "", bad(i, token, "step must be greater than zero.")
 		}
 		start := digits(begin)
 		return strconv.Itoa(pick(start, start+div-1)) + "-" + strconv.Itoa(digits(end)) + "/" + strconv.Itoa(div), nil
@@ -216,14 +211,14 @@ func (e *Expr) hash(i int, token, id string) (string, error) {
 	case divisor != "":
 		div := digits(divisor)
 		if div == 0 {
-			return "", bad(i, token, "the step must be above zero.")
+			return "", bad(i, token, "step must be greater than zero.")
 		}
 		return strconv.Itoa(pick(low, low+div-1)) + "-" + strconv.Itoa(high) + "/" + strconv.Itoa(div), nil
 	}
 	return strconv.Itoa(pick(low, high)), nil
 }
 
-// The expression's H forms worked out from the hash id, R left to draw, for what reads cron elsewhere. The text as it is when it can't be
+// Hashed expands H tokens from hash while leaving R tokens untouched, returning text unchanged on error.
 func Hashed(text, hash string) string {
 	lower := strings.ToLower(strings.TrimSpace(text))
 	if alias, ok := aliases[lower]; ok {
@@ -244,7 +239,7 @@ func Hashed(text, hash string) string {
 	return strings.Join(tokens, " ")
 }
 
-// Value of a run of digits, capped past every field's span
+// digits parses a non-negative integer, clamping values above stepCap.
 func digits(text string) int {
 	n, err := strconv.ParseInt(text, 10, 64)
 	if err != nil {
@@ -256,7 +251,7 @@ func digits(text string) int {
 	return int(min(n, stepCap))
 }
 
-// A month, a day of the week or L, by its name, as the field takes it
+// named maps month names, weekday names, and 'l' to field token values.
 func named(i int, word string) (string, bool) {
 	switch i {
 	case dayField:
@@ -275,7 +270,7 @@ func named(i int, word string) (string, bool) {
 	return "", false
 }
 
-// What a value stands for, croniter's aliases: 0 for the first day or month, and 7 for Sunday, each only where the count of fields lets it
+// alias normalizes 0 (day/month -> 1) and 7 (weekday -> 0) when field counts permit.
 func alias(n, i, count int) int {
 	mapped := -1
 	switch {
@@ -295,8 +290,7 @@ func alias(n, i, count int) int {
 	return mapped
 }
 
-// The values of one field's comma list, distinct and in order, noting the days by which of the month and the nearest weekdays as croniter
-// does
+// expand parses a comma-separated cron field into sorted, deduplicated values and records nth/nearest-weekday constraints.
 func (e *Expr) expand(i int, token, text string, count int) (field, error) {
 	low, high := bounds[i][0], bounds[i][1]
 	pending := strings.Split(text, ",")
@@ -310,7 +304,7 @@ func (e *Expr) expand(i int, token, text string, count int) (field, error) {
 			if m := nthRe.FindStringSubmatch(part); m != nil {
 				n := digits(m[2])
 				if n < 1 || n > 5 {
-					return nil, bad(i, token, "which of the month after # is 1 to 5, such as fri#2 for the second Friday.")
+					return nil, bad(i, token, "weekday occurrence after # must be 1 to 5 (for example, fri#2 for the second Friday).")
 				}
 				part, which = m[1], n
 			} else if m := lastRe.FindStringSubmatch(part); m != nil {
@@ -325,10 +319,10 @@ func (e *Expr) expand(i int, token, text string, count int) (field, error) {
 			if m := nearestRe.FindStringSubmatch(part); m != nil {
 				day := digits(m[1] + m[2])
 				if day < 1 || day > 31 {
-					return nil, bad(i, token, "the day of W is 1 to 31, such as 15W for the weekday nearest the 15th.")
+					return nil, bad(i, token, "day for W must be 1 to 31 (for example, 15W for the weekday nearest the 15th).")
 				}
 				if len(pending) > 0 || len(out) > 0 {
-					return nil, bad(i, token, "W takes one day of the month, not a list or a range.")
+					return nil, bad(i, token, "W accepts a single day of the month, not a list or range.")
 				}
 				e.nearest = append(e.nearest, day)
 				out = append(out, value{kind: 'n', n: day})
@@ -367,12 +361,12 @@ func (e *Expr) expand(i int, token, text string, count int) (field, error) {
 			continue
 		}
 		if strings.HasPrefix(part, "-") {
-			return nil, bad(i, token, "a value can't be below zero.")
+			return nil, bad(i, token, "negative values are not allowed.")
 		}
 		if !starInt.MatchString(part) {
 			number, ok := named(i, part)
 			if !ok {
-				return nil, bad(i, token, fmt.Sprintf("%q is not a %s.", part, noun(i)))
+				return nil, bad(i, token, fmt.Sprintf("%q is not a valid %s.", part, noun(i)))
 			}
 			part = number
 		}
@@ -385,7 +379,7 @@ func (e *Expr) expand(i int, token, text string, count int) (field, error) {
 		default:
 			n := alias(digits(part), i, count)
 			if n < low || n > high {
-				return nil, bad(i, token, fmt.Sprintf("%d is out of %d to %d.", n, low, high))
+				return nil, bad(i, token, fmt.Sprintf("%d is outside the range %d to %d.", n, low, high))
 			}
 			v = value{kind: 'n', n: n}
 		}
@@ -397,20 +391,20 @@ func (e *Expr) expand(i int, token, text string, count int) (field, error) {
 	return sorted(out), nil
 }
 
-// What a value of the field is called, for a refusal
+// noun returns the expected field value description for error messages.
 func noun(i int) string {
 	switch i {
 	case monthField:
-		return "month, 1 to 12 or a name such as jan"
+		return "month (1 to 12 or name such as jan)"
 	case dowField:
-		return "day of the week, 0 to 7 or a name such as mon"
+		return "day of the week (0 to 7 or name such as mon)"
 	case dayField:
-		return "day of the month, 1 to 31 or L for the last"
+		return "day of the month (1 to 31 or L for last)"
 	}
 	return "number"
 }
 
-// Values of a low-high/step band, one whose end comes before its start wrapping past the field's end as croniter's does
+// span expands a low-high/step range, wrapping around field bounds when low > high.
 func span(i int, token string, count int, low, high, stepText string) ([]int, error) {
 	lo, hi := bounds[i][0], bounds[i][1]
 	if i == dayField && high == "l" {
@@ -419,29 +413,29 @@ func span(i int, token string, count int, low, high, stepText string) ([]int, er
 	if !onlyInt.MatchString(low) {
 		n, ok := named(i, low)
 		if !ok {
-			return nil, bad(i, token, fmt.Sprintf("%q is not a %s.", low, noun(i)))
+			return nil, bad(i, token, fmt.Sprintf("%q is not a valid %s.", low, noun(i)))
 		}
 		low = n
 	}
 	if !onlyInt.MatchString(high) {
 		n, ok := named(i, high)
 		if !ok {
-			return nil, bad(i, token, fmt.Sprintf("%q is not a %s.", high, noun(i)))
+			return nil, bad(i, token, fmt.Sprintf("%q is not a valid %s.", high, noun(i)))
 		}
 		high = n
 	}
 	step := 1
 	if stepText != "" {
 		if step = digits(stepText); step == 0 {
-			return nil, bad(i, token, "the step must be above zero.")
+			return nil, bad(i, token, "step must be greater than zero.")
 		}
 	}
 	if !onlyInt.MatchString(low) || !onlyInt.MatchString(high) {
-		return nil, bad(i, token, fmt.Sprintf("the range %s-%s is not one of numbers.", low, high))
+		return nil, bad(i, token, fmt.Sprintf("range %s-%s must contain numbers.", low, high))
 	}
 	l, h := alias(digits(low), i, count), alias(digits(high), i, count)
 	if max(l, h) > max(lo, hi) {
-		return nil, bad(i, token, fmt.Sprintf("the range %d-%d goes past %d.", l, h, hi))
+		return nil, bad(i, token, fmt.Sprintf("range %d-%d exceeds maximum %d.", l, h, hi))
 	}
 	var out []int
 	switch {
@@ -453,7 +447,7 @@ func span(i int, token string, count int, low, high, stepText string) ([]int, er
 		if len(out) > 0 {
 			last := out[len(out)-1]
 			if last < lo {
-				return nil, bad(i, token, fmt.Sprintf("the range %d-%d is out of %d to %d.", l, h, lo, hi))
+				return nil, bad(i, token, fmt.Sprintf("range %d-%d is outside %d to %d.", l, h, lo, hi))
 			}
 			if gone := hi - last; last-lo+step > hi-lo+1 && gone < step {
 				skip = step - gone
@@ -474,7 +468,7 @@ func span(i int, token string, count int, low, high, stepText string) ([]int, er
 	return out, nil
 }
 
-// Notes a day of the week by which of the month, 0 for the last
+// addNth records an nth-weekday constraint (with which=0 indicating the last occurrence in the month).
 func (e *Expr) addNth(day, which int) {
 	have, ok := e.nth[day]
 	if !ok {
@@ -488,7 +482,7 @@ func (e *Expr) addNth(day, which int) {
 	e.nth[day] = append(have, which)
 }
 
-// Distinct values in croniter's order: the star first, numbers rising, the last day of the month after them
+// sorted deduplicates and sorts field values with wildcards first, numbers ascending, and 'l' last.
 func sorted(values []value) field {
 	seen := map[value]bool{}
 	out := field{}
@@ -520,8 +514,7 @@ func daysIn(year int, month time.Month) int {
 	return time.Date(year, month+1, 0, 0, 0, 0, 0, time.UTC).Day()
 }
 
-// A wall clock with its year, month, day, hour, minute and second set where given, none below zero, the month moved by months with the
-// day held within it, then moved on by the length given: relativedelta's sum, as croniter adds it
+// moved computes date/time shifts and field overrides while clamping days to the target month's length.
 func moved(t time.Time, years, months int, set [6]int, by time.Duration) (time.Time, error) {
 	year, month := t.Year()+years, int(t.Month())
 	if set[1] > 0 {
@@ -559,10 +552,10 @@ func moved(t time.Time, years, months int, set [6]int, by time.Duration) (time.T
 	return out, nil
 }
 
-// The fields of the time of day set from the hour down, the rest kept
+// clock returns an override array for hour, minute, and second while leaving year, month, and day unchanged.
 func clock(hour, minute, second int) [6]int { return [6]int{-1, -1, -1, hour, minute, second} }
 
-// Distance from x up to the next value of the field, wrapping by the span given. false for a field that does not wrap and has none
+// nearestDiff returns the delta from x to the next matching field value, wrapping by span when wraps is true.
 func nearestDiff(x int, check field, span int, wraps bool) (int, bool) {
 	for _, v := range check {
 		d := v.n
@@ -583,7 +576,7 @@ func nearestDiff(x int, check field, span int, wraps bool) (int, bool) {
 	return check[0].n - x + span, true
 }
 
-// Days of the month that fall on the day of the week, in order
+// weekdaysOf returns all day-of-month numbers matching weekday dow in the given month.
 func weekdaysOf(year int, month time.Month, dow int) []int {
 	var out []int
 	for d := 1; d <= daysIn(year, month); d++ {
@@ -594,7 +587,7 @@ func weekdaysOf(year int, month time.Month, dow int) []int {
 	return out
 }
 
-// The weekday nearest the day of the month, never leaving the month
+// nearestWeekday returns the closest Monday-Friday day to day within the same month.
 func nearestWeekday(year int, month time.Month, day int) int {
 	last := daysIn(year, month)
 	day = min(day, last)
@@ -613,13 +606,13 @@ func nearestWeekday(year int, month time.Month, day int) int {
 	return day
 }
 
-// One search of the next wall clock: the fields to match, with the day fields as one pass of the union leaves them
+// search stores the normalized fields used during a next-occurrence search.
 type search struct {
 	e      *Expr
 	fields []field
 }
 
-// Moves to the first of the candidate days on or after the day, or past the month when none is left
+// toDay advances d to the earliest candidate day >= d.Day(), or into the next month if none remain.
 func (s search) toDay(d time.Time, year int, month time.Month, candidates []int) (bool, time.Time, error) {
 	var keep []int
 	for _, c := range candidates {
@@ -640,8 +633,7 @@ func (s search) toDay(d time.Time, year int, month time.Month, candidates []int)
 	return true, out, err
 }
 
-// One step of croniter's walk over the fields from the year down: whether it moved the wall clock, which starts the walk again, and
-// whether the year field has no value left, which ends it
+// step advances field i from largest unit to smallest, returning whether d changed or year bounds were exhausted.
 func (s search) step(i int, d time.Time, year int, month time.Month) (bool, bool, time.Time, error) {
 	f := s.fields
 	day := 24 * time.Hour
@@ -752,7 +744,7 @@ func (s search) step(i int, d time.Time, year int, month time.Month) (bool, bool
 	return true, false, d.Add(time.Duration(diff) * time.Second), nil
 }
 
-// The first wall clock the fields match after the one given, walking the fields from the year down until none moves it
+// after finds the earliest matching wall-clock time strictly after from.
 func (s search) after(from time.Time) (time.Time, error) {
 	by := time.Minute
 	if len(s.fields) > 5 {
@@ -792,8 +784,8 @@ func abs(v int) int {
 	return v
 }
 
-// The first wall clock the expression matches after the wall clock of t, read with no zone and given in UTC. With both day fields
-// restricted a day matching either runs: the sooner of a search on the day of the month alone and one on the day of the week alone
+// Next returns the earliest matching wall-clock time after t in UTC; when both day-of-month and day-of-week are restricted,
+// either match satisfies the schedule.
 func (e *Expr) Next(t time.Time) (time.Time, error) {
 	from := wallOf(t).Truncate(time.Microsecond)
 	fields := append([]field(nil), e.fields...)
@@ -818,10 +810,8 @@ func (e *Expr) Next(t time.Time) (time.Time, error) {
 	return search{e: e, fields: fields}.after(from)
 }
 
-// The first moment the expression runs after the base, read in the zone as alpha reads it: the next wall clock after the base's, then of
-// its two readings in the zone the first that comes after the base, trying twice. A time a change of the clock skips runs at the wall
-// clock read in the offset before the change, such as 03:30 for 02:30 on a spring-forward night. A time that comes twice runs once, at its
-// first coming, unless the base lies between the two
+// After returns the next occurrence after base in zone, handling DST transitions by running skipped times at the post-transition
+// offset (e.g., 03:30 for 02:30 on spring-forward) and running ambiguous times once on their first occurrence.
 func (e *Expr) After(base time.Time, zone *time.Location) (time.Time, error) {
 	if zone == nil {
 		zone = base.Location()
@@ -845,7 +835,7 @@ func (e *Expr) After(base time.Time, zone *time.Location) (time.Time, error) {
 	return first, nil
 }
 
-// The fires of the expression after the base, as many as asked, fewer when it runs out
+// Fires returns up to count upcoming fire timestamps after base in zone.
 func (e *Expr) Fires(base time.Time, zone *time.Location, count int) []time.Time {
 	if zone == nil {
 		zone = base.Location()
@@ -862,13 +852,12 @@ func (e *Expr) Fires(base time.Time, zone *time.Location, count int) []time.Time
 	return out
 }
 
-// The wall clock of a time, its fields read in UTC
+// wallOf constructs a UTC time with the same wall-clock components as t.
 func wallOf(t time.Time) time.Time {
 	return time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), time.UTC)
 }
 
-// Both readings of a wall clock in the zone, the first in the offset before a change of the clock and the second in the offset after it;
-// the same twice away from a change
+// inZone returns the pre-transition and post-transition instants for wall in zone (identical outside DST transitions).
 func inZone(wall time.Time, zone *time.Location) (time.Time, time.Time) {
 	g := time.Date(wall.Year(), wall.Month(), wall.Day(), wall.Hour(), wall.Minute(), wall.Second(), wall.Nanosecond(), zone)
 	_, offset := g.Zone()

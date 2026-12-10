@@ -14,16 +14,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Fields an entry under Servers may hold, as the one declaration of them gives them: those of every server, and those only a server a
-// person added has
+// Server entry field keys shared by all servers and keys exclusive to custom servers.
 var (
 	shared = lspconfig.Keys(false)
 	own    = slices.DeleteFunc(lspconfig.Keys(true), func(key string) bool { return slices.Contains(shared, key) })
 )
 
-// One settings section for each language server the profile knows, holding the fields of its entry under Servers: those a user added,
-// then the built in ones in the order icebath knows them. Made from what is kept in the file alone, since reading any setting looks
-// through these sections
+// sections provides dynamic config.Section definitions for custom and built-in language servers.
 type sections struct{}
 
 func (sections) Prefixes() []string {
@@ -39,11 +36,11 @@ func (sections) Sections(values *config.Config) []config.Section {
 			Settings: lspconfig.Fields(key, added)})
 	}
 	for _, id := range slices.Sorted(maps.Keys(stored)) {
-		// Its fields read by their keys, which answer to them in any case while these sections are made
+		// Read fields by key so they remain accessible during section construction.
 		server := values.View(lspconfig.Servers).View(id)
 		if _, ok := stored[id].(map[string]any); ok && added(id, server.Stored(lspconfig.Extensions)) {
 			about, _ := server.Stored(lspconfig.Description).(string)
-			add(id, strs.Filled(about, "A language server you added"), true)
+			add(id, strs.Filled(about, "Custom language server"), true)
 		}
 	}
 	for _, srv := range builtins {
@@ -52,32 +49,30 @@ func (sections) Sections(values *config.Config) []config.Section {
 	return out
 }
 
-// Whether an entry under Servers is a server a user added: a name no built in server has, with file types of its own
+// added reports whether id represents a user-defined custom server entry.
 func added(id string, extensions any) bool {
 	return !builtin(id) && config.Named(id) && extensions != nil
 }
 
-// Takes every write and every rename a user asks for of the servers, so the page, the command line and the settings service end in the
-// same functions
+// guard registers validation, write, and rename hooks on the servers config key.
 func guard(cfg *config.Config, m *Manager) {
 	cfg.Guard(lspconfig.Servers, config.Guard{Check: m.check, Write: m.write, Rename: m.rename})
 }
 
-// Server and the path of a field inside its entry of a key under Servers, both empty for the whole table. The key comes as the settings keep
-// it: Servers spelled as declared, the server's name as written
+// placed splits a servers config key into the server ID and nested field path.
 func placed(key string) (id, path string) {
 	rest := strings.TrimPrefix(strings.TrimPrefix(key, lspconfig.Servers), ".")
 	id, path, _ = strings.Cut(rest, ".")
 	return id, path
 }
 
-// Entry of a server as the profile keeps it, a copy that can be changed. Empty for one with nothing kept
+// entryOf returns a mutable deep copy of the stored config entry for server id.
 func entryOf(cfg *config.Config, id string) map[string]any {
 	stored, _ := cfg.Stored(lspconfig.Servers + "." + id).(map[string]any)
 	return cloneDeep(stored)
 }
 
-// Copy of a table and every table inside it
+// cloneDeep returns a deep copy of table.
 func cloneDeep(table map[string]any) map[string]any {
 	out := make(map[string]any, len(table))
 	for k, v := range table {
@@ -89,7 +84,7 @@ func cloneDeep(table map[string]any) map[string]any {
 	return out
 }
 
-// Value under the dotted path inside an entry, false when it holds none there
+// lookup retrieves the value at a dotted path within entry.
 func lookup(entry map[string]any, path string) (any, bool) {
 	parts := strings.Split(path, ".")
 	node := entry
@@ -104,7 +99,7 @@ func lookup(entry map[string]any, path string) (any, bool) {
 	return value, ok
 }
 
-// Entry with the value put under the dotted path inside it, nil taking it out
+// put sets or deletes (when value is nil) the field at a dotted path in entry.
 func put(entry map[string]any, path string, value any) map[string]any {
 	parts := strings.Split(path, ".")
 	node := entry
@@ -127,7 +122,7 @@ func put(entry map[string]any, path string, value any) map[string]any {
 	return entry
 }
 
-// Why a write of the key would be refused, nil when it would be kept
+// check validates a proposed write to a servers config key.
 func (m *Manager) check(cfg *config.Config, key string, value any) error {
 	id, path := placed(key)
 	switch {
@@ -148,14 +143,13 @@ func (m *Manager) check(cfg *config.Config, key string, value any) error {
 		return checkEntry(id, entry, nil)
 	}
 	if _, held := cfg.Stored(lspconfig.Servers + "." + id).(map[string]any); !held && !builtin(id) {
-		// A field of a server a user added that nothing is kept of yet is judged as it is written, with the rest of the entry the same
-		// write gives it or renames into place before it, as Change judges it
+		// Defer validation for unstored custom server fields until the full entry is saved or renamed.
 		return nil
 	}
 	return checkEntry(id, put(entryOf(cfg, id), path, value), entryOf(cfg, id))
 }
 
-// Makes a write a user asked for of a key under Servers through the function of what it changes
+// write applies a validated write to a servers config key.
 func (m *Manager) write(cfg *config.Config, key string, value any) (bool, error) {
 	id, path := placed(key)
 	switch {
@@ -170,15 +164,11 @@ func (m *Manager) write(cfg *config.Config, key string, value any) (bool, error)
 	return true, m.Change(cfg, id, path, value)
 }
 
-// Gives the server under the key the name to, or the part of a server's entry the key names, in place as a user asks for it through the
-// settings: checked as its entry reads once it is renamed, then renamed keeping its place, its comments and every reference in it, the
-// profile's servers made again by the new name. A server a user added takes no name of a server icebath knows, as Add refuses it, and
-// what a user changed of a server icebath knows stays a change of a server icebath knows: it never becomes a server of their own, though
-// it may go to another server icebath knows, as a write of the whole table that takes it from one and gives it to the other asks
+// rename renames a custom server entry or a nested field in place, preserving comments and references.
 func (m *Manager) rename(cfg *config.Config, key, to string) (bool, error) {
 	id, path := placed(key)
 	if id == "" {
-		return true, errors.New("The language servers can't be renamed as a whole, only each server you added.")
+		return true, errors.New("Only individual custom language servers can be renamed.")
 	}
 	before := entryOf(cfg, id)
 	if path != "" {
@@ -198,12 +188,11 @@ func (m *Manager) rename(cfg *config.Config, key, to string) (bool, error) {
 	case !config.Named(to):
 		return true, fmt.Errorf("“%s” is not a valid language server name. Use lower case letters, digits, - and _.", to)
 	case cfg.Stored(lspconfig.Servers+"."+to) != nil:
-		return true, fmt.Errorf("Your settings hold a language server called %s already, so %s was not renamed.", to, id)
+		return true, fmt.Errorf("A language server named %s already exists, so %s was not renamed.", to, id)
 	case builtin(id) && !builtin(to):
-		return true, fmt.Errorf("%s is a built-in language server, so your changes to it stay under its name. Add your "+
-			"own server as %s instead.", id, to)
+		return true, fmt.Errorf("%s is a built-in language server and cannot be renamed. Add a custom server named %s instead.", id, to)
 	case !builtin(id) && builtin(to) && added(id, before[lspconfig.Extensions]):
-		return true, fmt.Errorf("icebath knows a server called %s already. Give yours another name.", to)
+		return true, fmt.Errorf("%s is already a built-in server name. Choose another name.", to)
 	}
 	if err := checkEntry(to, before, before); err != nil {
 		return true, err
@@ -211,8 +200,7 @@ func (m *Manager) rename(cfg *config.Config, key, to string) (bool, error) {
 	return true, m.moved(cfg, key, id, to)
 }
 
-// Renames the entry or the part of one under the key in place, past the guard that checked it, then lets go of what was kept of the server
-// it was before: what it was told once in the log under its old name, where the programs were found, and the service that ran it
+// moved executes the in-place rename and resets cached state for the old server name.
 func (m *Manager) moved(cfg *config.Config, key, id, to string) error {
 	if err := cfg.Move(key, to); err != nil {
 		return err
@@ -222,17 +210,13 @@ func (m *Manager) moved(cfg *config.Config, key, id, to string) error {
 	return nil
 }
 
-// Lets go of what the manager keeps of the profile's servers by their settings once those changed: the look at where their programs are,
-// and the service, made again at once by the settings as they are now, so a server changed, renamed or removed no longer runs as it was
+// settled invalidates cached binary lookups and rebuilds the profile's LSP service.
 func (m *Manager) settled(cfg *config.Config) {
 	m.lookAgain(cfg.Profile())
 	m.service(cfg)
 }
 
-// Why an entry under Servers can't be kept: a name a key can't hold, a field no server has, and for a server a user added a command and
-// file types it can't run without. Before is the entry as it was when one field of it is written, nil for an entry written whole: what a
-// server a user added lacked already, as only a file written by hand leaves it, is not held against the write of another field, so
-// each lack can be made good in turn
+// checkEntry validates a server configuration entry. before is the existing entry when updating a single field.
 func checkEntry(id string, entry, before map[string]any) error {
 	_, was := before[lspconfig.Extensions]
 	lacked := func(field string) bool { return was && reflect.DeepEqual(entry[field], before[field]) }
@@ -242,9 +226,9 @@ func checkEntry(id string, entry, before map[string]any) error {
 	for field := range entry {
 		if !slices.Contains(shared, field) && (builtin(id) || !slices.Contains(own, field)) {
 			if slices.Contains(own, field) {
-				return fmt.Errorf("%s checks the files icebath knows for it, so its %s can't be changed.", id, words[field])
+				return fmt.Errorf("%s uses built-in file detection, so its %s cannot be changed.", id, words[field])
 			}
-			return fmt.Errorf("A language server has no setting called %s.", field)
+			return fmt.Errorf("Unknown language server setting %q.", field)
 		}
 	}
 	if builtin(id) {
@@ -252,24 +236,23 @@ func checkEntry(id string, entry, before map[string]any) error {
 	}
 	if command, ok := entry[lspconfig.Command].(string); ok && !lacked(lspconfig.Command) {
 		if _, err := strs.Shell(command); err != nil {
-			return fmt.Errorf("The command for %s is invalid. %s", id, err.Error())
+			return fmt.Errorf("Invalid command for %s: %s", id, err.Error())
 		}
 	}
 	if len(commandOf(entry[lspconfig.Command])) == 0 && !lacked(lspconfig.Command) {
-		return fmt.Errorf("%s needs the command that starts it, such as gopls serve.", id)
+		return fmt.Errorf("%s requires a startup command, such as gopls serve.", id)
 	}
 	if types, ok := texts(entry[lspconfig.Extensions]); (!ok || len(types) == 0) && !lacked(lspconfig.Extensions) {
-		return fmt.Errorf("%s needs the file endings it checks, such as .go.", id)
+		return fmt.Errorf("%s requires at least one file extension, such as .go.", id)
 	}
 	return nil
 }
 
-// Fields as a user names them
+// Human-readable names for custom-only server fields.
 var words = map[string]string{lspconfig.Extensions: "file types", lspconfig.RootMarkers: "project files", lspconfig.LanguageID: "language name",
 	lspconfig.Description: "description"}
 
-// Keeps a server's entry once it checks out, an empty one taken out. Before is the entry as it was for a write of one field, nil for an
-// entry written whole
+// keep validates and saves a server entry, removing it if empty.
 func (m *Manager) keep(cfg *config.Config, id string, entry, before map[string]any) error {
 	if err := checkEntry(id, entry, before); err != nil {
 		return err
@@ -282,7 +265,7 @@ func (m *Manager) keep(cfg *config.Config, id string, entry, before map[string]a
 	return cfg.Set(lspconfig.Servers+"."+id, value)
 }
 
-// Keeps a whole table of servers once every entry checks out
+// replace validates and saves the entire servers config table.
 func (m *Manager) replace(cfg *config.Config, value any) error {
 	if err := m.check(cfg, lspconfig.Servers, value); err != nil {
 		return err
@@ -291,7 +274,7 @@ func (m *Manager) replace(cfg *config.Config, value any) error {
 	return cfg.Set(lspconfig.Servers, value)
 }
 
-// File types a user typed: endings such as .go, or whole names of files such as Dockerfile, separated by commas or spaces, each once
+// fileTypes parses comma- or space-separated extensions or filenames, normalizing extensions to lowercase.
 func fileTypes(typed string) []string {
 	var out []string
 	for _, item := range strings.FieldsFunc(typed, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' }) {
@@ -305,38 +288,37 @@ func fileTypes(typed string) []string {
 	return out
 }
 
-// Adds a server of your own: its name, the command that starts it, written as a shell line, and the file types it checks, all three needed
+// Add validates and saves a new custom language server.
 func (m *Manager) Add(cfg *config.Config, name, command, types string) error {
 	name, command = strings.TrimSpace(name), strings.TrimSpace(command)
 	switch {
 	case name == "":
-		return errors.New("Give the server a name, such as gopls.")
+		return errors.New("Provide a server name, such as gopls.")
 	case !config.Named(name):
-		return errors.New("A name can only have lower case letters, digits, - and _, such as my-server.")
+		return errors.New("Server names may only use lowercase letters, digits, -, and _, such as my-server.")
 	case builtin(name):
-		return fmt.Errorf("icebath knows a server called %s already. Give yours another name.", name)
+		return fmt.Errorf("%s is already a built-in server name. Choose another name.", name)
 	case added(name, entryOf(cfg, name)[lspconfig.Extensions]):
-		return fmt.Errorf("You added a server called %s already. Give this one another name.", name)
+		return fmt.Errorf("A custom server named %s already exists. Choose another name.", name)
 	case command == "":
-		return errors.New("Give the command that starts the server, such as gopls serve.")
+		return errors.New("Provide a startup command, such as gopls serve.")
 	}
 	if words, err := strs.Shell(command); err != nil {
-		return fmt.Errorf("The command can't be read. %s", err.Error())
+		return fmt.Errorf("Invalid command: %s", err.Error())
 	} else if len(words) == 0 {
-		return errors.New("Give the command that starts the server, such as gopls serve.")
+		return errors.New("Provide a startup command, such as gopls serve.")
 	}
 	found := fileTypes(types)
 	if len(found) == 0 {
-		return errors.New("Give the file endings it checks, such as .go, .mod.")
+		return errors.New("Provide at least one file extension, such as .go or .mod.")
 	}
 	return m.keep(cfg, name, map[string]any{lspconfig.Command: command, lspconfig.Extensions: anyList(found)}, nil)
 }
 
-// Changes one field of a server, the path naming it inside the server's entry, nil putting its default back. Only that field is written,
-// so the rest of the entry stays as it is written, its comments, references and order among them. An entry the change leaves empty goes
+// Change updates or resets a single field of a server entry, removing the entry if empty.
 func (m *Manager) Change(cfg *config.Config, id, path string, value any) error {
 	if m.service(cfg).byID(id) == nil {
-		return fmt.Errorf("No language server is called “%s”.", id)
+		return fmt.Errorf("Unknown language server “%s”.", id)
 	}
 	if text, ok := value.(string); ok && strings.TrimSpace(text) == "" {
 		value = nil
@@ -353,7 +335,7 @@ func (m *Manager) Change(cfg *config.Config, id, path string, value any) error {
 	return cfg.Set(lspconfig.Servers+"."+id+"."+path, value)
 }
 
-// Turns a server off or on
+// Turn enables or disables a language server.
 func (m *Manager) Turn(cfg *config.Config, id string, on bool) error {
 	var off any
 	if !on {
@@ -362,17 +344,17 @@ func (m *Manager) Turn(cfg *config.Config, id string, on bool) error {
 	return m.Change(cfg, id, lspconfig.Disabled, off)
 }
 
-// Removes a server a user added, or the changes a person made to one icebath knows
+// Remove deletes a custom server or clears overrides for a built-in server.
 func (m *Manager) Remove(cfg *config.Config, id string) error {
 	if m.service(cfg).byID(id) == nil {
-		return fmt.Errorf("No language server is called “%s”.", id)
+		return fmt.Errorf("Unknown language server “%s”.", id)
 	}
 	m.unwarn("custom:" + id)
 	defer m.settled(cfg)
 	return cfg.Set(lspconfig.Servers+"."+id, nil)
 }
 
-// Stops the running servers of the profile. The next edit of a file starts them again. How many ran
+// StopRunning shuts down all running servers for the profile and returns the count stopped.
 func (m *Manager) StopRunning(cfg *config.Config) int {
 	name := cfg.Profile()
 	m.mu.Lock()
@@ -387,7 +369,7 @@ func (m *Manager) StopRunning(cfg *config.Config) int {
 	return len(clients)
 }
 
-// Trusts the folders the profile's servers were kept out of, so they run the project's own programs there too. The folders trusted
+// Trust marks untrusted workspace folders that blocked servers as trusted and returns them.
 func (m *Manager) Trust(cfg *config.Config) ([]string, error) {
 	_, _, untrusted := m.service(cfg).snapshot()
 	var roots []string
@@ -397,13 +379,12 @@ func (m *Manager) Trust(cfg *config.Config) ([]string, error) {
 		}
 	}
 	if len(roots) == 0 {
-		return nil, errors.New("No folder was skipped for not being trusted.")
+		return nil, errors.New("No untrusted folders were skipped.")
 	}
 	return roots, addTrusted(cfg, roots)
 }
 
-// Adds folders to the trusted folders setting, the one list of them, as tools.Trust adds them: the list as it is written stays as it is,
-// every reference in it, and each folder it does not trust yet is added after it
+// addTrusted appends roots to the trusted workspaces setting.
 func addTrusted(cfg *config.Config, roots []string) error {
 	return tools.Trust(cfg, roots...)
 }

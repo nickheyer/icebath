@@ -18,15 +18,15 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// Callback ports held from the moment a provider chose them until a sign in listens on them
+// Callback ports reserved between provider initialization and listener startup.
 var (
 	reservedMu sync.Mutex
 	reserved   = map[int]net.Listener{}
-	// Client ID metadata document ports this process took, never given back
+	// CIMD ports claimed by this process for its lifetime.
 	cimdTaken []int
 )
 
-// Holds a loopback port, a free one for zero, for a sign in to listen on later
+// Reserve binds a loopback port (or an ephemeral port if port is 0) until listen claims it.
 func Reserve(port int) (int, error) {
 	listener, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(port))
 	if err != nil {
@@ -42,7 +42,7 @@ func Reserve(port int) (int, error) {
 	return port, nil
 }
 
-// Listener of a port held for a sign in, otherwise one opened now
+// listen returns the reserved listener for host:port, or opens a new TCP listener.
 func listen(host string, port int) (net.Listener, error) {
 	reservedMu.Lock()
 	listener := reserved[port]
@@ -57,7 +57,7 @@ func listen(host string, port int) (net.Listener, error) {
 	return net.Listen("tcp", net.JoinHostPort(host, strconv.Itoa(port)))
 }
 
-// A client ID metadata document port: a free one of those it declares, otherwise one this process took before
+// cimdPort returns an available declared CIMD port, or reuses a previously claimed one.
 func cimdPort() (int, bool) {
 	reservedMu.Lock()
 	taken := append([]int(nil), cimdTaken...)
@@ -79,13 +79,13 @@ func cimdPort() (int, bool) {
 	return 0, false
 }
 
-// Words a pasted answer may be to give up the sign in
+// Inputs treated as canceling interactive sign-in.
 var skipWords = map[string]bool{"skip": true, "cancel": true, "s": true, "n": true, "no": true, "q": true, "quit": true}
 
-// The sign in was given up on purpose
-var ErrSkipped = errors.New("You skipped the sign-in.")
+// ErrSkipped indicates the user canceled sign-in.
+var ErrSkipped = errors.New("sign-in skipped")
 
-// One interactive sign in: the link the user opens, and the browser coming back to the loopback listener or pasted by hand
+// Login coordinates an interactive OAuth sign-in via browser callback or pasted redirect URL.
 type Login struct {
 	ready  chan struct{}
 	back   chan url.Values
@@ -94,9 +94,9 @@ type Login struct {
 	mu     sync.Mutex
 	link   string
 	device struct{ link, code string }
-	// Redirect URI the browser comes back to
+	// Redirect URI for the browser callback.
 	redirect string
-	// Why it ended, nil while it runs and after it succeeded
+	// Terminal error, nil while running or on success.
 	err error
 }
 
@@ -104,7 +104,7 @@ func NewLogin() *Login {
 	return &Login{ready: make(chan struct{}), back: make(chan url.Values, 1), ended: make(chan struct{})}
 }
 
-// Signer of a provider's flow: publishes the link, listens on a loopback redirect URI and waits for the browser or a paste
+// Authorize publishes the sign-in URL, listens on redirect if loopback, and waits for the callback query.
 func (l *Login) Authorize(ctx context.Context, link, redirect string) (url.Values, error) {
 	stop, err := l.receive(redirect)
 	if err != nil {
@@ -127,7 +127,7 @@ func (l *Login) Authorize(ctx context.Context, link, redirect string) (url.Value
 	}
 }
 
-// Shows a device sign in: the link to open on any device and the code to enter there
+// ShowDevice publishes the device-code verification URL and user code.
 func (l *Login) ShowDevice(link, code string) {
 	l.mu.Lock()
 	l.device.link, l.device.code = link, code
@@ -143,7 +143,7 @@ func (l *Login) publish() {
 	}
 }
 
-// Link of the sign in once there is one: the authorization link, or the device link and its code
+// Link waits for and returns the authorization URL (or device verification URL and code).
 func (l *Login) Link(ctx context.Context) (link, code string, err error) {
 	select {
 	case <-l.ready:
@@ -157,19 +157,19 @@ func (l *Login) Link(ctx context.Context) (link, code string, err error) {
 		return l.device.link, l.device.code, nil
 	}
 	if l.link == "" {
-		return "", "", cmp.Or(l.err, errors.New("The sign-in ended before the server gave a link to open."))
+		return "", "", cmp.Or(l.err, errors.New("sign-in ended before receiving an authorization URL"))
 	}
 	return l.link, "", nil
 }
 
-// Redirect URI the browser comes back to, empty before the link
+// Redirect returns the configured redirect URI, or "" before Authorize runs.
 func (l *Login) Redirect() string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.redirect
 }
 
-// Takes where the browser was sent, pasted: the whole address, its query, or a word that gives up the sign in
+// Deliver parses a pasted callback URL, query string, or skip keyword.
 func (l *Login) Deliver(pasted string) error {
 	pasted = strings.TrimSpace(pasted)
 	if skipWords[strings.ToLower(pasted)] {
@@ -182,17 +182,17 @@ func (l *Login) Deliver(pasted string) error {
 	}
 	values, err := url.ParseQuery(strings.TrimPrefix(query, "?"))
 	if err != nil || values.Get("code") == "" && values.Get("error") == "" {
-		return errors.New("The pasted address has neither a code nor an error. Copy the full address from the browser's address bar.")
+		return errors.New("Pasted URL contains neither a code nor an error. Copy the full URL from the browser's address bar.")
 	}
 	select {
 	case l.back <- values:
 		return nil
 	default:
-		return errors.New("This sign-in already got its answer.")
+		return errors.New("sign-in already received a response")
 	}
 }
 
-// Ends the sign in with the error, the first one kept
+// Fail terminates the sign-in with err, preserving the first error.
 func (l *Login) Fail(err error) {
 	l.end.Do(func() {
 		l.mu.Lock()
@@ -202,12 +202,12 @@ func (l *Login) Fail(err error) {
 	})
 }
 
-// Closed once the sign in was given up or failed
+// Ended returns a channel closed when the sign-in is aborted or fails.
 func (l *Login) Ended() <-chan struct{} { return l.ended }
 
 const callbackPage = `<html><head><meta charset="utf-8"><title>icebath</title></head><body>%s</body></html>`
 
-// Starts the loopback listener of a redirect URI on this machine, a no op for any other redirect URI, which only a paste can answer
+// receive starts a loopback HTTP listener for redirect, or returns a no-op for non-loopback URIs.
 func (l *Login) receive(redirect string) (func(), error) {
 	u, err := url.Parse(redirect)
 	if err != nil || u.Scheme != "http" || u.Port() == "" || !httpx.Loopback(u.Hostname()) {
@@ -216,7 +216,7 @@ func (l *Login) receive(redirect string) (func(), error) {
 	port, _ := strconv.Atoi(u.Port())
 	listener, err := listen(u.Hostname(), port)
 	if err != nil {
-		return nil, fmt.Errorf("Could not wait for the browser to come back on %s: %w", u.Host, err)
+		return nil, fmt.Errorf("failed to listen for browser callback on %s: %w", u.Host, err)
 	}
 	taken := false
 	var mu sync.Mutex
@@ -230,7 +230,7 @@ func (l *Login) receive(redirect string) (func(), error) {
 		code, failure := query.Get("code"), query.Get("error")
 		if code == "" && failure == "" {
 			w.WriteHeader(http.StatusNotFound)
-			fmt.Fprintf(w, callbackPage, "<h2>Nothing is here</h2>")
+			fmt.Fprintf(w, callbackPage, "<h2>Not found</h2>")
 			return
 		}
 		mu.Lock()
@@ -244,7 +244,7 @@ func (l *Login) receive(redirect string) (func(), error) {
 		case code != "":
 			fmt.Fprintf(w, callbackPage, "<h2>You are signed in</h2><p>You can close this tab and go back to icebath.</p>")
 		default:
-			fmt.Fprintf(w, callbackPage, "<h2>The sign-in failed</h2><p>The server said: "+html.EscapeString(failure)+"</p>")
+			fmt.Fprintf(w, callbackPage, "<h2>Sign-in failed</h2><p>Server error: "+html.EscapeString(failure)+"</p>")
 		}
 		select {
 		case l.back <- query:

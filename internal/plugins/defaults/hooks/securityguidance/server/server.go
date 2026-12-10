@@ -21,7 +21,7 @@ type service struct {
 	verbs    *Verbs
 }
 
-// Mounts the security guidance service and gives the words of /security-guidance, which the slash commands run too
+// Register mounts the SecurityGuidance RPC service and returns the shared command verb handler.
 func Register(registry *server.Registry, cfg *config.Config, g *guidance.Guidance) *Verbs {
 	verbs := &Verbs{config: cfg, guidance: g}
 	registry.Register(&service{config: cfg, guidance: g, verbs: verbs})
@@ -82,7 +82,7 @@ func (s *service) Scan(ctx context.Context, request *securityguidancev1.ScanRequ
 	return response, nil
 }
 
-// Runs words of /security-guidance typed on the screen, by the user at the window, who may run every verb
+// Command executes a /security-guidance command string for the requested profile.
 func (s *service) Command(ctx context.Context, request *securityguidancev1.CommandRequest) (*securityguidancev1.CommandResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {

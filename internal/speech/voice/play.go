@@ -27,25 +27,25 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Speakers of this machine: what plays, how many playbacks sound and the player program of the one running
+// player manages local audio output, playback concurrency, and active playback processes.
 type player struct {
 	speech *speech.Speech
 	mu     sync.Mutex
 	active int
 	proc   *program
 	volume func() float64
-	// Stop of the thinking blips while they play
+	// Channel closed to stop thinking tones
 	thinking chan struct{}
 }
 
-// A player program while it runs: closed done once it ended, stopped once Stop ended it
+// program tracks a running external audio player process.
 type program struct {
 	cmd     *exec.Cmd
 	done    chan struct{}
 	stopped atomic.Bool
 }
 
-// Counts one playback in or out, never below zero
+// mark increments or decrements the active playback count.
 func (p *player) mark(active bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -56,14 +56,14 @@ func (p *player) mark(active bool) {
 	}
 }
 
-// Whether any playback sounds
+// sounding reports whether any audio playback is active.
 func (p *player) sounding() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.active > 0
 }
 
-// macOS asks for microphone permission when PortAudio opens output, so speech plays through afplay there
+// macOS prompts for microphone permission when PortAudio opens output, so speech plays via afplay instead.
 func deviceOutput() bool { return runtime.GOOS != "darwin" }
 
 func samplesOf(pcm []byte) []int16 {
@@ -74,7 +74,7 @@ func samplesOf(pcm []byte) []int16 {
 	return out
 }
 
-// Plays through PortAudio until the stream goes idle or the timeout passes
+// playAndWait plays PCM samples via PortAudio until the stream finishes or times out.
 func playAndWait(pa portaudio.Audio, data []int16, rate int, timeout time.Duration, block int) error {
 	if err := pa.Play(data, float64(rate), block); err != nil {
 		return err
@@ -82,7 +82,7 @@ func playAndWait(pa portaudio.Audio, data []int16, rate int, timeout time.Durati
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
 		stream, err := pa.Playback()
-		// The playback was taken away or its stream closed under it: someone cut the sound off, which is no failure to play it
+		// Stream closed or preempted by Cut; treat as interrupted playback rather than an error
 		if errors.Is(err, portaudio.ErrNoPlayback) {
 			return errCut
 		}
@@ -105,10 +105,10 @@ func playAndWait(pa portaudio.Audio, data []int16, rate int, timeout time.Durati
 	return nil
 }
 
-// What playing a sound and waiting for it answers when the sound was cut off before it ended
-var errCut = errors.New("the sound was cut off")
+// errCut indicates playback was stopped before finishing.
+var errCut = errors.New("playback stopped")
 
-// Evenly spaced values from start to stop, the end included when asked, each start plus a whole number of steps
+// linspace returns n evenly spaced values between start and stop.
 func linspace(start, stop float64, n int, end bool) []float64 {
 	out := make([]float64, max(n, 0))
 	div := n
@@ -136,7 +136,7 @@ func linspace(start, stop float64, n int, end bool) []float64 {
 	return out
 }
 
-// Sine beeps faded at both ends with 60 ms gaps, at the volume
+// beeps synthesizes count sine-wave tones with 60 ms gaps.
 func beeps(frequency int, duration float64, count int, volume float64) []int16 {
 	rate := float64(sampleRate)
 	n := int(rate * duration)
@@ -167,7 +167,7 @@ func beeps(frequency int, duration float64, count int, volume float64) []int16 {
 	return out
 }
 
-// Plays mono PCM through a temp WAV and the players, the macOS route that avoids its permission prompt
+// throughFile writes mono PCM to a temporary WAV file and plays it via system players.
 func (p *player) throughFile(data []int16, rate int) {
 	file, err := os.CreateTemp("", "icebath-tone-*.wav")
 	if err != nil {
@@ -186,7 +186,7 @@ func (p *player) throughFile(data []int16, rate int) {
 	p.Play(file.Name())
 }
 
-// Plays count beeps at the beep volume
+// beep plays count notification tones.
 func (p *player) beep(frequency int, duration float64, count int) {
 	if count <= 0 {
 		return
@@ -208,7 +208,7 @@ func (p *player) beep(frequency int, duration float64, count int) {
 	}
 }
 
-// A soft falling water drop blip, quieter than the beeps
+// blip synthesizes a short descending tone for thinking feedback.
 func (p *player) blip(frequency float64) []int16 {
 	rate := float64(sampleRate)
 	duration := 0.16
@@ -237,7 +237,7 @@ func (p *player) blip(frequency float64) []int16 {
 	return out
 }
 
-// Starts the thinking blips once, each one played only when allowed. Silent on macOS
+// think plays periodic thinking tones while allowed returns true (disabled on macOS).
 func (p *player) think(allowed func() bool) {
 	p.mu.Lock()
 	if p.thinking != nil {
@@ -290,7 +290,7 @@ func (p *player) think(allowed func() bool) {
 	}()
 }
 
-// Stops the thinking blips at once
+// quiet stops any active thinking tones.
 func (p *player) quiet() {
 	p.mu.Lock()
 	stop := p.thinking
@@ -301,8 +301,7 @@ func (p *player) quiet() {
 	}
 }
 
-// Stops the player program that runs and PortAudio playback, waiting for neither: the program is told to end and what PortAudio
-// plays is cut off behind, so a reply is silenced from the loop that draws the app without holding it
+// Stop terminates any running player process and cuts PortAudio output immediately without blocking.
 func (p *player) Stop() {
 	p.mu.Lock()
 	running := p.proc
@@ -327,8 +326,7 @@ func (p *player) Stop() {
 	portaudio.Cut()
 }
 
-// Plays a file through PortAudio for WAV, otherwise each player of this machine in turn until one plays it or Stop ends it, counted as a
-// playback throughout
+// Play plays an audio file via PortAudio (for WAV) or system players until one succeeds or playback is stopped.
 func (p *player) Play(path string) bool {
 	p.mark(true)
 	defer p.mark(false)
@@ -341,7 +339,7 @@ func (p *player) Play(path string) bool {
 		if played {
 			return true
 		}
-		// A sound cut off while it played is not played again by another player
+		// Do not fall back to another player if playback was intentionally stopped
 		if stopped {
 			return false
 		}
@@ -362,8 +360,7 @@ func (p *player) Play(path string) bool {
 	return false
 }
 
-// Plays a WAV through PortAudio, faded in with silence around it and 4096 frame blocks under WSL: whether it played to its end, and
-// whether it was cut off while it played
+// wave plays a WAV file through PortAudio, adding fade-in and padding on WSL. Returns whether playback finished and whether it was stopped.
 func (p *player) wave(path string) (played, stopped bool) {
 	pa, err := audio()
 	if err != nil {
@@ -407,7 +404,7 @@ func (p *player) wave(path string) (played, stopped bool) {
 	return true, false
 }
 
-// The shell pipeline that converts to a Windows temp WAV and plays it through Media.SoundPlayer, nil off WSL
+// wslPlayer builds a shell command that plays audio on Windows via ffmpeg and PowerShell.
 func wslPlayer(path string) []string {
 	if !wslPowershell() {
 		return nil
@@ -437,7 +434,7 @@ func wslPlayer(path string) []string {
 	return []string{proc.Shell(), "-c", fmt.Sprintf("( %s ); rc=$?; %s; exit $rc", play, strs.Quote("rm", "-f", wav))}
 }
 
-// Players of this machine in the order tried: Termux's play-audio and mpv play to the end on Android, whose ffmpeg has no ffplay
+// players returns candidate external player commands in priority order.
 func (p *player) players(path string) [][]string {
 	var out [][]string
 	if runtime.GOOS == "darwin" {
@@ -458,7 +455,7 @@ func (p *player) players(path string) [][]string {
 	return out
 }
 
-// Runs one player to its end as the playback Stop interrupts: whether it exited cleanly, and whether Stop ended it
+// run executes a system player command and returns whether it succeeded and whether it was stopped.
 func (p *player) run(argv []string) (bool, bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Second)
 	defer cancel()

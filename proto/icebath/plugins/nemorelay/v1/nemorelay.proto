@@ -5,80 +5,80 @@ package icebath.plugins.nemorelay.v1;
 import "google/protobuf/timestamp.proto";
 
 service NemoRelayService {
-  // How NeMo Relay stands for the profile: on or off, its runtime, its plugins, what it did and what went wrong
+  // Returns NeMo Relay status, runtime state, loaded plugins, counters, and recent failures for a profile.
   rpc Status(ProfileRequest) returns (StatusResponse);
-  // Turns NeMo Relay on for the profile, its runtime installed and started first with each step said, or off
+  // Enables or disables NeMo Relay for a profile, streaming installation and startup steps.
   rpc Switch(SwitchRequest) returns (stream SwitchEvent);
-  // The profile's plugins file and what NeMo Relay finds of it
+  // Returns the profile's plugins configuration file and validation results.
   rpc Plugins(ProfileRequest) returns (PluginsResponse);
-  // Writes the profile's plugins file once NeMo Relay read the text without an error, or only reads it
+  // Validates and optionally writes the profile's plugins configuration file.
   rpc Save(SaveRequest) returns (PluginsResponse);
-  // Keeps a plugin of the file off for the profile, or lets it run again
+  // Toggles whether a plugin from the configuration file is disabled for the profile.
   rpc Keep(KeepRequest) returns (StatusResponse);
-  // Starts the profile's runtime again from the first step
+  // Restarts the profile's NeMo Relay runtime.
   rpc Restart(ProfileRequest) returns (StatusResponse);
-  // Installs the runtime again from its pins, each step said
+  // Reinstalls the runtime from pinned dependencies, streaming progress steps.
   rpc Reinstall(ProfileRequest) returns (stream SwitchEvent);
-  // The end of the log of the profile's runtime
+  // Returns trailing lines from the profile runtime's log file.
   rpc Log(LogRequest) returns (LogResponse);
 }
 
 message ProfileRequest {
-  // Profile NeMo Relay runs for, the one in use when empty
+  // Target profile name; defaults to the active profile if empty.
   string profile = 1;
 }
 
-// How NeMo Relay stands for one profile
+// NeMo Relay runtime and plugin status for a profile.
 message Standing {
-  // The user turned it on
+  // Indicates whether NeMo Relay is enabled by the user.
   bool on = 1;
-  // stopped, installing, starting, running, waiting or broken, why when it is not running, and since when
+  // Runtime phase ("stopped", "installing", "starting", "running", "waiting", or "broken"), non-running reason, and phase start time.
   string phase = 2;
   string why = 3;
   google.protobuf.Timestamp since = 4;
-  // Process of the runtime, the version of NeMo Relay and of Python it runs
+  // Runtime process ID, NeMo Relay version, and Python version.
   int32 pid = 5;
   string relay = 6;
   string python = 7;
-  // absent, current, outdated, broken or unsupported: how its Python set stands on this computer, and why it can't be installed here
+  // Python environment state ("absent", "current", "outdated", "broken", or "unsupported") and incompatibility reason if unsupported.
   string installed = 8;
   string unsupported = 9;
-  // active, disabled, foreign, failed or empty before an activation, and what a user reads of it
+  // Plugin status ("active", "disabled", "foreign", "failed", or empty before activation) and human-readable summary.
   string plugins_state = 10;
   string plugins_said = 11;
   repeated Plugin plugins = 12;
-  // Files the plugins were read from, lowest precedence first, and the profile's own plugins file
+  // Configuration files merged (lowest precedence first) and the profile's own plugins file path.
   repeated string config_paths = 13;
   string plugins_file = 14;
-  // Sessions with a scope in the runtime
+  // Active runtime session scope count.
   int32 sessions = 15;
   Counts counts = 16;
-  // What went wrong lately, the newest last
+  // Recent failures, ordered oldest to newest.
   repeated Failure failures = 17;
-  // Latest events the plugins saw, and how many of each kind since the runtime started
+  // Recent plugin events and cumulative event counts since runtime start.
   repeated Event events = 18;
   map<string, int32> event_counts = 19;
-  // When a runtime that ended starts again
+  // Scheduled timestamp for the next runtime restart after an exit.
   google.protobuf.Timestamp next_start = 20;
-  // The plugins file or the plugins kept off changed since the runtime started, which a restart applies
+  // True if plugins config or disabled plugin overrides changed since runtime start and require a restart.
   bool restart_needed = 21;
 }
 
-// One plugin of the profile: a component of the file by its kind, or a dynamic plugin by its id
+// Configured or dynamic plugin entry in a profile.
 message Plugin {
   string name = 1;
   string kind = 2;
   bool on = 3;
   bool dynamic = 4;
-  // Kept off for the profile in its settings
+  // Indicates whether the plugin is explicitly disabled in profile settings.
   bool kept_off = 5;
-  // Why it failed its checks, empty when it did not
+  // Validation error message, or empty if valid.
   string failure = 6;
-  // loaded, kept_off, refused (loaded although kept off, which the runtime is not used for), off, not_selected or failed
+  // Effective state: "loaded", "kept_off", "refused" (loaded despite kept_off), "off", "not_selected", or "failed".
   string state = 7;
 }
 
-// What a runtime did since icebath started
+// Cumulative runtime counters since icebath started.
 message Counts {
   int32 starts = 1;
   int32 exits = 2;
@@ -95,7 +95,7 @@ message Failure {
   string what = 2;
 }
 
-// One event of the runtime as its plugins saw it
+// Single event observed by NeMo Relay plugins.
 message Event {
   string kind = 1;
   string name = 2;
@@ -112,7 +112,7 @@ message SwitchRequest {
   bool on = 2;
 }
 
-// A step of turning NeMo Relay on or off as it happens, the last one done with whether it went
+// Streaming progress update for Switch and Reinstall operations.
 message SwitchEvent {
   string line = 1;
   bool done = 2;
@@ -120,9 +120,9 @@ message SwitchEvent {
   Standing standing = 4;
 }
 
-// One thing NeMo Relay found of the plugins file
+// Validation diagnostic for a plugins configuration file.
 message Diagnostic {
-  // error or warning
+  // Severity level: "error" or "warning".
   string level = 1;
   string code = 2;
   string message = 3;
@@ -131,15 +131,15 @@ message Diagnostic {
 }
 
 message PluginsResponse {
-  // Path of the plugins file, its text, and whether it is there
+  // Plugins file path, raw contents, and existence flag.
   string file = 1;
   string text = 2;
   bool exists = 3;
   repeated Diagnostic diagnostics = 4;
   repeated Plugin plugins = 5;
-  // Some plugin of it is on, so tool calls and model requests go through NeMo Relay
+  // True if at least one plugin is active and routing tool/model traffic through NeMo Relay.
   bool managed = 6;
-  // Why the file could not be read or saved, empty when it was
+  // File read or save error message, or empty on success.
   string failure = 7;
   bool saved = 8;
 }
@@ -147,20 +147,20 @@ message PluginsResponse {
 message SaveRequest {
   string profile = 1;
   string text = 2;
-  // Only read the text, writing nothing
+  // Validates text without writing to disk when true.
   bool check = 3;
 }
 
 message KeepRequest {
   string profile = 1;
-  // Kind of the component of the file
+  // Plugin component kind from the configuration file.
   string kind = 2;
   bool off = 3;
 }
 
 message LogRequest {
   string profile = 1;
-  // Lines of the end of the log, 200 when zero
+  // Number of trailing log lines to return; defaults to 200 when zero.
   int32 lines = 2;
 }
 

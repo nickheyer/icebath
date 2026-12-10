@@ -1,16 +1,11 @@
 # syntax=docker/dockerfile:1
-# The image of icebath: one program, whose server is the container's first process. It starts as root, does what an image start needs
-# (the account remapped, the volume handed to it, the Docker socket's group, the image's tools), then becomes the account icebath by itself.
-#
-#   docker build .                          builds the program from this checkout
-#   docker run -p 127.0.0.1:7433:7433 -v icebath:/opt/data -e ICEBATH_UID=$(id -u) -e ICEBATH_GID=$(id -g) <image>
-#
-# BINARY_SOURCE=release takes the program goreleaser built, at <context>/<os>/<arch>/icebath, as the release does.
+# Entrypoint starts as root to remap UID/GID and configure /opt/data and Docker socket access, then drops privileges to user icebath.
+# Build: docker build .
+# Run:   docker run -p 127.0.0.1:7433:7433 -v icebath:/opt/data -e ICEBATH_UID=$(id -u) -e ICEBATH_GID=$(id -g) <image>
+# Set BINARY_SOURCE=release to copy a prebuilt goreleaser binary from <context>/<os>/<arch>/icebath.
 ARG BINARY_SOURCE=source
 
-# The program built from the checkout, on the platform of the build for the platform of the image: the flags and tags of the Makefile, cgo
-# off as the releases are. The checkout's repository is mounted for the build alone, so Go stamps the version and the commit into the
-# program's build info as go build does in a checkout; a context with no repository gives them through VERSION, REVISION and COMMITTED
+# Cross-compile from source with CGO disabled; bind-mount .git for VCS stamping or pass VERSION, REVISION, and COMMITTED.
 FROM --platform=$BUILDPLATFORM golang:1.27.4-trixie@sha256:0265811751813d84b20ece57dc7af6c2f9832595c5e8dc3d138f05aca9f9bf28 AS build-source
 ARG TARGETOS
 ARG TARGETARCH
@@ -32,13 +27,13 @@ if command -v git >/dev/null 2>&1 && git config --global --add safe.directory /s
     vcs=true
 else
     vcs=false
-    # The version, the commit and the commit's time as install.built takes them: each followed by its comma, empty where none is given
+    # Format for internal/install.built: builder,version,revision,committed, (empty if unset).
     ldflags="$ldflags -X github.com/nickheyer/icebath/v2/internal/install.built=icebath-build,${VERSION:+v${VERSION#v}},$REVISION,$COMMITTED,"
 fi
 mkdir -p /out
 CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" \
     go build -buildvcs="$vcs" -trimpath -ldflags "$ldflags" -tags goolm -o /out/icebath ./cmd/icebath
-# What the program was stamped with, for the image's provenance marker
+# Extract stamped module version and VCS revision for image provenance.
 go version -m /out/icebath > /out/buildinfo
 version=$(awk '$1 == "mod" { print $3 }' /out/buildinfo)
 revision=$(sed -n 's/^[[:space:]]*build[[:space:]]*vcs\.revision=//p' /out/buildinfo)
@@ -48,17 +43,14 @@ printf '%s\n' "${version:-$VERSION}" > /out/version
 printf '%s\n' "${revision:-$REVISION}" > /out/revision
 EOF
 
-# The program goreleaser built for the platform of the image
+# Prebuilt goreleaser binary for TARGETPLATFORM.
 FROM scratch AS build-release
 ARG TARGETPLATFORM
 COPY ${TARGETPLATFORM}/icebath /out/icebath
 
 FROM build-${BINARY_SOURCE} AS binary
 
-# What the image carries of the package manager's pins, read from its own lock files and checked by their sha256: the archives of the
-# programs the package manager installs at the image's first start into the volume's store, with no network, each named by its sha256 in
-# /opt/icebath/downloads; and Chromium unpacked as Playwright lays a browser out, its program named in /etc/icebath/chromium-executable-path,
-# the one the browser runs in the image
+# Pre-fetch pinned runtime archives into /opt/icebath/downloads/<sha256> and unpack Chromium into /opt/icebath/chromium for offline first-boot setup.
 FROM --platform=$BUILDPLATFORM debian:trixie-20261123-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS downloads
 ARG TARGETARCH
 RUN apt-get -o Acquire::Retries=5 update \
@@ -73,19 +65,19 @@ set -eu
 case "$TARGETARCH" in
     amd64) target=linux-x64 ;;
     arm64) target=linux-arm64 ;;
-    *) echo "The image is built for amd64 and arm64, not $TARGETARCH." >&2; exit 1 ;;
+    *) echo "unsupported TARGETARCH: $TARGETARCH (expected amd64 or arm64)" >&2; exit 1 ;;
 esac
-# Fetches the pinned artifact of a package for the target into a file and checks it against its sha256; prints the sha256
+# Download pinned artifact for $target, verify sha256, and print the digest.
 fetch() {
     artifact=$(jq -ec --arg name "$2" --arg target "$target" '.packages[$name].artifacts | .[$target] // .any' "/pins/$1") || {
-        echo "The lock $1 pins no $2 for $target." >&2
+        echo "missing artifact in $1: package=$2 target=$target" >&2
         exit 1
     }
     url=$(printf '%s' "$artifact" | jq -er .url)
     sha=$(printf '%s' "$artifact" | jq -er .sha256)
     for try in 1 2 3 4 5; do
         curl -fsSL -o "$3" "$url" && break
-        [ "$try" != 5 ] || { echo "$url could not be downloaded." >&2; exit 1; }
+        [ "$try" != 5 ] || { echo "download failed: $url" >&2; exit 1; }
         sleep 5
     done
     printf '%s  %s\n' "$sha" "$3" | sha256sum -c - >/dev/null
@@ -104,23 +96,20 @@ mkdir -p "$browser"
 unzip -q /tmp/chromium.zip -d "$browser"
 rm /tmp/chromium.zip
 : > "$browser/INSTALLATION_COMPLETE"
-# The program as the package manager finds one in a browser it installed: the first file named chrome or chromium
+# Locate the Chromium binary (first chrome or chromium executable).
 program=$(find "$browser" -type f \( -name chrome -o -name chromium \) | sort | head -n 1)
-[ -n "$program" ] || { echo "The Chromium archive holds no chrome program." >&2; exit 1; }
+[ -n "$program" ] || { echo "chrome executable not found in Chromium archive" >&2; exit 1; }
 mkdir -p /etc/icebath
 printf '%s\n' "$program" > /etc/icebath/chromium-executable-path
 chmod -R a+rX,go-w /opt/icebath /etc/icebath
 EOF
 
-# What the image holds that is no part of a release: the system's packages, Chromium's policy, the account and the image's settings. A
-# stage of its own, so a release builds it for each platform on a computer of that platform (docker buildx build --target system) and
-# the build of the image takes it from there
+# Native base stage (buildable standalone via --target system) with OS packages, Chromium policy, service user, and default config.
 FROM debian:trixie-20261123-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS system
-# The agent desktop (TigerVNC's Xvnc and the core of Xfce) is built in, as the published image carries it; 0 builds an image without it
+# Include TigerVNC and minimal Xfce desktop packages (set ICEBATH_DESKTOP=0 to omit).
 ARG ICEBATH_DESKTOP=1
 ARG DEBIAN_FRONTEND=noninteractive
-# Tools of the agent's terminal and of the program itself that no package manager of icebath fetches, the libraries Chrome for Testing
-# links, fonts its pages render with, and the desktop
+# Install CLI utilities, Chrome for Testing shared library dependencies, fonts, and optional Xfce/TigerVNC desktop.
 RUN <<'EOF'
 set -eu
 desktop=""
@@ -138,7 +127,7 @@ apt-get -o Acquire::Retries=5 install -y --no-install-recommends \
 rm -rf /var/lib/apt/lists/* /var/cache/apt/*.bin /var/log/apt /var/log/dpkg.log /var/cache/ldconfig/aux-cache
 EOF
 
-# Chromium's policy that keeps the browser from calling Google's services on its own, where Chrome for Testing and Chromium read it
+# Managed Chromium/Chrome for Testing policy disabling telemetry, sync, and background Google service calls.
 RUN <<'EOF'
 set -eu
 policy='{"AIModeSettings":1,"AlternateErrorPagesEnabled":false,"BrowserNetworkTimeQueriesEnabled":false,"BrowserSignin":0,"ChromeVariations":2,"ComponentUpdatesEnabled":false,"DefaultBrowserSettingEnabled":false,"DomainReliabilityAllowed":false,"EnableMediaRouter":false,"GenAILocalFoundationalModelSettings":1,"MetricsReportingEnabled":false,"NetworkPredictionOptions":2,"NewTabPageLocation":"about:blank","PasswordLeakDetectionEnabled":false,"PromotionsEnabled":false,"SafeBrowsingProtectionLevel":0,"SearchSuggestEnabled":false,"SpellCheckServiceEnabled":false,"SpellcheckEnabled":false,"SyncDisabled":true,"TranslateEnabled":false,"UrlKeyedAnonymizedDataCollectionEnabled":false}'
@@ -149,20 +138,19 @@ for dir in /etc/opt/chrome_for_testing/policies/managed /etc/chromium/policies/m
 done
 EOF
 
-# The service account the program becomes, remapped at its start to ICEBATH_UID and ICEBATH_GID, and the data volume it owns
+# Service user (remapped to ICEBATH_UID/ICEBATH_GID at container startup) and data directory.
 RUN groupadd --gid 10000 icebath \
     && useradd --uid 10000 --gid 10000 --home-dir /opt/data --no-create-home --shell /bin/bash icebath \
     && install -d -o 10000 -g 10000 -m 0700 /opt/data
 
-# The image's settings, seeded into the volume at the first start where it has none: a derived image adds or replaces files here
+# Default configuration copied to /opt/data on first boot if missing.
 COPY --chmod=0644 <<'EOF' /opt/icebath/defaults/config.yaml
-# Settings every profile shares, as the icebath image starts them. A port published to a container reaches only an address of its network,
-# so the server answers on every address inside the container, and only the ports a person publishes reach it.
+# Bind all interfaces inside the container so Docker port publishing works; restrict exposure via host publish bindings.
 server:
   address: 0.0.0.0:7433
 EOF
 
-# A login shell's /etc/profile drops the folder the package manager links programs into under --user
+# Ensure login shells preserve /opt/data/.local/bin in PATH after /etc/profile runs.
 COPY --chmod=0644 <<'EOF' /etc/profile.d/icebath.sh
 case ":$PATH:" in
     *:/opt/data/.local/bin:*) ;;
@@ -175,8 +163,7 @@ FROM system AS runtime
 COPY --from=downloads /opt/icebath/ /opt/icebath/
 COPY --from=downloads /etc/icebath/chromium-executable-path /etc/icebath/chromium-executable-path
 
-# The program, and the marker of the image that names it: how an update and an uninstall know this icebath came in an image. The release
-# gives the version and the commit; a build from the checkout gives what Go stamped into the program
+# Install the icebath binary and write image-provenance.json for update/uninstall detection.
 ARG IMAGE=ghcr.io/nickheyer/icebath
 ARG VERSION=
 ARG REVISION=
@@ -190,7 +177,7 @@ revision=$REVISION
 [ -n "$revision" ] || revision=$(cat /tmp/build/revision 2>/dev/null || true)
 for value in "$IMAGE" "$version" "$revision"; do
     case "$value" in
-        *[!0-9A-Za-z./:+_-]*) echo "The image's provenance can't hold $value." >&2; exit 1 ;;
+        *[!0-9A-Za-z./:+_-]*) echo "invalid provenance field value: $value" >&2; exit 1 ;;
     esac
 done
 mkdir -p /etc/icebath
@@ -219,7 +206,6 @@ ENV ICEBATH_HOME=/opt/data \
     PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/opt/data/.local/bin
 WORKDIR /opt/data
 VOLUME ["/opt/data"]
-# The server and the HTTP API
 EXPOSE 7433
 STOPSIGNAL SIGTERM
 HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 CMD ["curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:7433/healthz"]

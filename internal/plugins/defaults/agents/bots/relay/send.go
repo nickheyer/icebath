@@ -10,12 +10,11 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most a caller waits for a delivery to end in one call
+// MostWait is the maximum duration a single Wait call waits for delivery completion.
 const MostWait = 10 * time.Minute
 
-// The delivery of a message the author writes to the bot: under a new id, sent to the bot of this icebath, or to the bot of the peer, which
-// words it on its side. A message of a bot of this icebath or of a peer put under its name and handle, one of a person of another icebath
-// under where it came from, and one of a person of this icebath as it is written, as though typed in the Bot Session
+// Compose builds a mail.Mail message from author to target bot, formatting sender attribution for local deliveries
+// and leaving peer deliveries raw for the receiving peer to format.
 func Compose(from mail.Author, to roster.Bot, message string) mail.Mail {
 	m := mail.Mail{ID: mail.NewID(), Author: from, Category: mail.Message, Message: message, Text: message}
 	if to.Peer != "" {
@@ -34,17 +33,16 @@ func Compose(from mail.Author, to roster.Bot, message string) mail.Mail {
 	return m
 }
 
-// Handle of a bot, or of the profile a user wrote on, of another icebath as the bot a message of it goes to reads it: the peer and the
-// handle there, or the handle on an icebath the profile does not know, which can't be messaged back
+// Sender formats the sender's origin/handle address for remote messages.
 func Sender(from mail.Author) string {
 	if from.Origin != "" {
 		return from.Origin + "/" + from.Handle
 	}
-	return from.Handle + " on an icebath this profile does not know"
+	return from.Handle + " on an unknown icebath"
 }
 
-// Admits the delivery under its queue wait and the loop guard of the Bot Session it goes into, and has the relay take it up at once: the
-// delivery as it stands, and whether it was kept already under its id
+// Send enqueues a mail message with the target profile's queue wait and loop guard settings, waking the relay immediately.
+// Returns the delivery record and whether an existing delivery already used this ID.
 func (r *Relay) Send(ctx context.Context, m mail.Mail) (mail.Delivery, bool, error) {
 	if m.ID == "" {
 		m.ID = mail.NewID()
@@ -59,8 +57,8 @@ func (r *Relay) Send(ctx context.Context, m mail.Mail) (mail.Delivery, bool, err
 	return d, replayed, err
 }
 
-// Stops the delivery, saying why: one that waits and was never given to its bot is cancelled at once, with what goes back to the bot that
-// sent it. Any other is stopped by the icebath that follows it, its run here or in another icebath stopped at once
+// Cancel stops a delivery with the given reason.
+// Queued messages not yet dispatched are cancelled immediately; active deliveries are stopped by their owning process.
 func (r *Relay) Cancel(ctx context.Context, id, why string) (mail.Delivery, error) {
 	found, err := r.store.Delivery(ctx, id)
 	if err != nil || mail.Ended(found.Status) {
@@ -70,7 +68,7 @@ func (r *Relay) Cancel(ctx context.Context, id, why string) (mail.Delivery, erro
 	f := newFollow(r, found)
 	d, cancelled, err := r.store.Ask(ctx, id, why, f.answerOf(end))
 	if errors.Is(err, mail.ErrStale) {
-		// Taken up meanwhile: asked as one being followed
+		// Delivery was claimed concurrently; request cancellation through the active follower
 		d, cancelled, err = r.store.Ask(ctx, id, why, nil)
 	}
 	if err != nil {
@@ -86,7 +84,7 @@ func (r *Relay) Cancel(ctx context.Context, id, why string) (mail.Delivery, erro
 	return d, nil
 }
 
-// Sends a delivery that did not get through again, under a new id: one refused, failed, stopped or of an outcome not known
+// Resend re-enqueues an undelivered, failed, cancelled, or ambiguous message under a new ID.
 func (r *Relay) Resend(ctx context.Context, id string) (mail.Delivery, error) {
 	found, err := r.store.Delivery(ctx, id)
 	if err != nil {
@@ -94,13 +92,13 @@ func (r *Relay) Resend(ctx context.Context, id string) (mail.Delivery, error) {
 	}
 	switch {
 	case !mail.Ended(found.Status):
-		return mail.Delivery{}, errors.New("That message is still on its way. Stop it first to send it again.")
+		return mail.Delivery{}, errors.New("That message is still in progress. Stop it first before resending.")
 	case found.Status == mail.Settled:
-		return mail.Delivery{}, errors.New("That message was answered, so it is not sent again. Send a new one.")
+		return mail.Delivery{}, errors.New("That message was already answered and cannot be resent. Send a new message instead.")
 	case found.Category == mail.Answer || found.Category == mail.Note:
-		return mail.Delivery{}, errors.New("An answer goes back once, so it is not sent again.")
+		return mail.Delivery{}, errors.New("Replies and status notes cannot be resent.")
 	case found.Author.Kind == mail.FromPeer:
-		return mail.Delivery{}, errors.New("A message from a bot on another icebath can only be resent by that icebath.")
+		return mail.Delivery{}, errors.New("Messages from remote bots can only be resent from their source icebath.")
 	}
 	again := found.Mail
 	again.ID, again.Wait = mail.NewID(), 0
@@ -108,13 +106,13 @@ func (r *Relay) Resend(ctx context.Context, id string) (mail.Delivery, error) {
 	return d, err
 }
 
-// The delivery once it ended or the wait passed, whichever came first, as it stands then. Ten minutes at most
+// Wait blocks until the delivery reaches a terminal state or wait elapses (capped at MostWait), returning the latest delivery record.
 func (r *Relay) Wait(ctx context.Context, id string, wait time.Duration) (mail.Delivery, error) {
 	wait = min(max(wait, 0), MostWait)
 	deadline := time.NewTimer(wait)
 	defer deadline.Stop()
 	for {
-		// Both are taken before the look, so a write of this icebath or of another during it wakes the next one
+		// Subscribe before reading so concurrent writes trigger the next iteration
 		stirred, shifted := r.store.Stirred(), r.host.Shifted()
 		d, err := r.store.Delivery(ctx, id)
 		if err != nil || mail.Ended(d.Status) || wait == 0 {

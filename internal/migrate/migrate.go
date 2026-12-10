@@ -1,4 +1,4 @@
-// Bringing in the setup of another agent program (Claude Code, Codex, OpenClaw, ...)
+// Package migrate imports configurations, memories, skills, and servers from other agent applications.
 package migrate
 
 import (
@@ -12,79 +12,78 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/profile"
 )
 
-// Where a program keeps its setup on this computer
+// Place identifies a source application's location on disk.
 type Place struct {
-	// Folder or file it is read from
+	// Directory or file path.
 	Path string
-	// What it is, a phrase: "the folder of Claude Code", "an export in Downloads"
+	// Short description, e.g. "Claude Code directory" or "export in Downloads".
 	Label string
 }
 
-// A group of things of a source a user takes or leaves as a whole, such as an option of OpenClaw's catalog
+// Option represents a toggleable category of items offered by a source.
 type Option struct {
 	ID, Title, About string
-	// Left unless the user takes it
+	// Disabled by default unless explicitly requested.
 	Off bool
-	// It moves keys, tokens or passwords
+	// Contains keys, tokens, or passwords.
 	Keys bool
 }
 
-// Named set of the options of a source, taken in place of those on by default
+// Preset selects a named group of options instead of the source defaults.
 type Preset struct {
 	Name, Title string
 	Options     []string
 }
 
-// A value a user may give a source, such as the folder its workspace instructions go to
+// Field describes a user-supplied input required or accepted by a source.
 type Field struct {
 	Name, Title, About string
-	// It names a folder of this computer
+	// True if the value is a local directory path.
 	Folder bool
 }
 
-// What putting a program's folder aside did, or would do
+// Cleaned describes the result or preview of renaming a source directory.
 type Cleaned struct {
-	// Where the folder went, or would go
+	// Target path after renaming.
 	To string
-	// What the folder held that the program works with, each a phrase, said before it moves
+	// Summary of items inside the directory, shown before renaming.
 	Held []string
 }
 
-// What a source holds at a place, read for a plan
+// Setup contains the items, notes, and unsupported entries read from a source.
 type Setup struct {
 	Things []Thing
-	// Sentences the plan says above the things, such as bots an export left out
+	// Informational notes displayed in the plan.
 	Notes []string
-	// What of the setup has no place here and was left where it is, each a sentence
+	// Items not supported by icebath that were left untouched.
 	Left []string
 }
 
-// Another agent program whose setup a profile can take in
+// Source defines an external agent application supported as an import source.
 type Source struct {
-	// How the record and /migrate call it: claude-code, codex, openclaw
+	// Identifier used by records and /migrate (e.g. "claude-code", "codex").
 	Name, Title string
-	// What of its setup comes, a phrase: "settings, memory, skills, MCP servers and sessions"
+	// Summary of importable data, e.g. "settings, memory, skills, MCP servers, and sessions".
 	About string
-	// Places its setup is kept on this computer as the environment of the profile names them, those there alone, the main one first
+	// Find returns existing source locations for the profile's environment, primary first.
 	Find func(cfg *config.Config) []Place
-	// What of the setup at the place can come into a profile, read without changing anything. Ask carries the text pasted and the
-	// values given
+	// Read inspects the source without modifying it, using pasted text and field values from ask.
 	Read func(ctx context.Context, cfg *config.Config, place Place, ask Ask) (Setup, error)
-	// Groups of things a user takes or leaves as a whole, in the order a plan lists them
+	// Import option categories in display order.
 	Options []Option
 	Presets []Preset
 	Fields  []Field
-	// Processes of the program running now, each a phrase a user reads before an import. nil for a program that keeps none
+	// Running lists active processes for this application, or nil if unsupported.
 	Running func(ctx context.Context) []string
-	// Puts the program's folder aside at the user's ask, as OpenClaw's cleanup does. nil for a program whose folder stays as it is
+	// Clean renames the source directory (or previews when dry is true), or nil if unsupported.
 	Clean func(ctx context.Context, place Place, dry bool) (Cleaned, error)
-	// What the user sends the program so it writes the export this source reads, empty for one whose files are read as they are
+	// Prompt sent to the source app to generate an export, or empty for direct file sources.
 	Prompt string
-	// It takes a reply pasted, such as the export a bot wrote in a chat
+	// True if the source accepts pasted export text.
 	Pasted bool
 }
 
-// Finds the option of the id, false for none
+// Option returns the Option matching id, or false if not found.
 func (s Source) Option(id string) (Option, bool) {
 	at := slices.IndexFunc(s.Options, func(o Option) bool { return o.ID == id })
 	if at < 0 {
@@ -93,56 +92,56 @@ func (s Source) Option(id string) (Option, bool) {
 	return s.Options[at], true
 }
 
-// How a thing fits the profile it would come into
+// State describes how an incoming item compares with the target profile.
 type State int
 
 const (
-	// Nothing of it is here: it comes in
+	// Item does not exist in the profile yet.
 	Fresh State = iota
-	// It is here as it is there: nothing to do
+	// Profile already matches the source item.
 	Same
-	// Something of its name is here and differs: a conflict the user settles
+	// Profile has a conflicting value that requires a resolution.
 	Differs
-	// It can't come, as Why says
+	// Item cannot be imported (see Why).
 	Refused
 )
 
-// How a conflict is settled
+// Settle specifies how to resolve an import conflict.
 type Settle string
 
 const (
-	// What the profile holds stays, and the thing does not come
+	// Keep the existing profile value and skip the incoming item.
 	Keep Settle = "keep"
-	// The thing comes over what the profile holds
+	// Overwrite the existing profile value with the incoming item.
 	Replace Settle = "replace"
-	// The thing comes beside what the profile holds, under another name
+	// Import the incoming item under a new name alongside the existing item.
 	Rename Settle = "rename"
-	// What the thing adds comes, what the profile holds stays
+	// Merge incoming additions into the existing profile value.
 	Merge Settle = "merge"
 )
 
-// What taking a thing in would do to a profile, as the feature that takes it says
+// Fit describes how an item would affect the target profile.
 type Fit struct {
 	State State
-	// What taking it in does, a phrase: "Adds the MCP server github"
+	// Action summary, e.g. "Adds MCP server github".
 	Does string
-	// What the profile holds of it now, a phrase, for a conflict: "Working folder is ~/work"
+	// Current profile value for conflicts, e.g. "Working directory is ~/work".
 	Held string
-	// What keeps it from coming, a sentence, for one refused
+	// Reason the item was refused.
 	Why string
-	// Where it lands, as a user reads it
+	// Human-readable destination path or location.
 	To string
-	// Ways besides keeping what is held a conflict may be settled
+	// Available conflict resolutions other than Keep.
 	Settles []Settle
-	// What the profile holds of it now, summed up, which a later import compares with what it wrote. Empty for a kind that only adds
+	// Current profile digest for change detection, or empty for append-only kinds.
 	Digest string
-	// Something to know before it comes, a sentence
+	// Advisory note shown before importing.
 	Note string
-	// Why it comes only when the user takes it themselves, such as risky patterns a scan found in it. Empty for one that comes as asked
+	// Warning requiring explicit user opt-in (for example, risky patterns found by a scan).
 	Ask string
 }
 
-// What landing a thing did
+// Did records the action taken when an item was imported.
 type Did string
 
 const (
@@ -152,37 +151,37 @@ const (
 	Merged   Did = "merged"
 )
 
-// What an import did with one thing, kept in the record for an undo and a later import
+// Landed records what an import wrote so it can be tracked or undone.
 type Landed struct {
 	Did Did `json:"did"`
-	// What it landed as, such as the key of a setting, the id of a provider or the path of a file. The new name of one renamed
+	// Target identifier (setting key, provider ID, file path, or renamed name).
 	Name string `json:"name,omitempty"`
-	// What the profile held before, for an undo. Never a secret
+	// Previous value for undo (never contains secrets).
 	Before any `json:"before,omitempty"`
-	// What it wrote, summed up, which an undo and a later import compare with what is held then
+	// Written value digest for undo and re-import comparison.
 	Digest string `json:"digest,omitempty"`
-	// What it added piece by piece, such as entries of memory or the ids of sessions, which an undo takes out again
+	// Individual added entries or IDs (such as memory lines or session IDs) for selective undo.
 	Parts []string `json:"parts,omitempty"`
-	// What was done, a sentence
+	// Summary of the import action.
 	Said string `json:"said"`
 }
 
-// A file of the profile as the snapshot taken before the import held it, false when it held none
+// Earlier returns the contents of rel from the pre-import snapshot, or false if absent.
 type Earlier func(rel string) ([]byte, bool)
 
-// A feature that takes in things of one kind through its own door
+// Lander plans, applies, and undoes imports for a single Kind.
 type Lander struct {
 	Kind Kind
-	// What taking the thing in would do to the profile of the settings, read without changing anything
+	// Evaluates how thing fits into cfg without making changes.
 	Plan func(ctx context.Context, cfg *config.Config, thing Thing) Fit
-	// Takes the thing in, settled as the user said for one that differs
+	// Imports thing into cfg using the chosen conflict resolution.
 	Land func(ctx context.Context, cfg *config.Config, thing Thing, settle Settle) (Landed, error)
-	// Takes back what an import did, leaving what changed since. What it did, a sentence. Earlier reads the profile as it was
+	// Reverts an imported item while preserving subsequent local edits, returning a summary.
 	Undo func(ctx context.Context, cfg *config.Config, landed Landed, earlier Earlier) (string, error)
 }
 
 type Registrant interface {
-	// Programs whose setup the registrant reads
+	// Sources returns the external agent sources supported by this registrant.
 	Sources() []Source
 }
 
@@ -192,26 +191,25 @@ type Taker interface {
 	Takes() []Lander
 }
 
-// A registrant of fixed sources
+// Sources is a static Registrant providing a fixed slice of sources.
 type Sources []Source
 
 func (s Sources) Sources() []Source { return s }
 
-// A registrant of fixed landers, which brings no source
+// Landers is a static Taker providing a fixed slice of landers and no sources.
 type Landers []Lander
 
 func (Landers) Sources() []Source { return nil }
 
 func (l Landers) Takes() []Lander { return l }
 
-// Registrant whose feature reads variables of the profile's environment no setting names, such as the keys of voices, which a key another
-// agent kept may go into
+// Reader is an optional Registrant interface for components that read environment variables directly.
 type Reader interface {
-	// What of icebath reads the variable, as a user reads it. Empty for nothing of the registrant's
+	// Reads returns a description of what uses variable name, or empty if unused.
 	Reads(cfg *config.Config, name string) string
 }
 
-// What a feature says of the variables it reads, which brings no source
+// Reads adapts a variable-lookup function into a Reader without sources.
 type Reads func(cfg *config.Config, name string) string
 
 func (Reads) Sources() []Source { return nil }
@@ -220,7 +218,7 @@ func (r Reads) Reads(cfg *config.Config, name string) string { return r(cfg, nam
 
 type Registry struct {
 	registrants []Registrant
-	// Host the registry is nested in, nil for the host's own
+	// Parent Migrate instance when nested, or nil on the root.
 	host *Migrate
 }
 
@@ -228,7 +226,7 @@ func (r *Registry) Register(registrant Registrant) {
 	r.registrants = append(r.registrants, registrant)
 }
 
-// Every source the registrants bring, those of nested registries in their place, the first of a name winning
+// Sources returns all registered sources in registration order, deduplicated by name.
 func (r *Registry) Sources() []Source {
 	var out []Source
 	for _, registrant := range r.registrants {
@@ -241,7 +239,7 @@ func (r *Registry) Sources() []Source {
 	return out
 }
 
-// Every lander the registrants bring, those of nested registries in their place, the first of a kind winning
+// Takes returns all registered landers in registration order, deduplicated by kind.
 func (r *Registry) Takes() []Lander {
 	var out []Lander
 	for _, registrant := range r.registrants {
@@ -258,7 +256,7 @@ func (r *Registry) Takes() []Lander {
 	return out
 }
 
-// What of icebath the registrants say reads the variable, those of nested registries in their place. Empty for nothing
+// Reads returns the first non-empty description of what reads environment variable name.
 func (r *Registry) Reads(cfg *config.Config, name string) string {
 	for _, registrant := range r.registrants {
 		if reader, ok := registrant.(Reader); ok {
@@ -270,12 +268,12 @@ func (r *Registry) Reads(cfg *config.Config, name string) string {
 	return ""
 }
 
-// Hands a plugin the host the registry is nested in
+// Host returns the parent Migrate instance for a nested registry.
 func (r *Registry) Host() *Migrate {
 	return r.host
 }
 
-// Finds the source of the name, false for none
+// Source looks up a source by name.
 func (r *Registry) Source(name string) (Source, bool) {
 	sources := r.Sources()
 	at := slices.IndexFunc(sources, func(s Source) bool { return s.Name == name })
@@ -285,7 +283,7 @@ func (r *Registry) Source(name string) (Source, bool) {
 	return sources[at], true
 }
 
-// Finds the lander of the kind, false for a kind no feature takes
+// Looks up a lander by kind.
 func (r *Registry) lander(kind Kind) (Lander, bool) {
 	landers := r.Takes()
 	at := slices.IndexFunc(landers, func(l Lander) bool { return l.Kind == kind })
@@ -295,8 +293,7 @@ func (r *Registry) lander(kind Kind) (Lander, bool) {
 	return landers[at], true
 }
 
-// The setups of other agent programs every profile can bring in: the sources and the features that take what they hold, the record of
-// each profile's imports, the snapshot taken before one and the offer made at a profile's first start
+// Migrate coordinates source discovery, planning, importing, undoing, and import tracking across profiles.
 type Migrate struct {
 	Registry
 	config   *config.Config
@@ -304,9 +301,9 @@ type Migrate struct {
 	backup   *backup.Backup
 
 	mu sync.Mutex
-	// What tells the user on a profile something once, nil until Telling names it
+	// One-time notification callback set via Telling.
 	tell func(profile, text string)
-	// Imports going on in this process, by the record file of their profile, so two never write one record
+	// Active imports in this process keyed by record file path.
 	busy map[string]bool
 }
 
@@ -318,7 +315,7 @@ func New(cfg *config.Config, pr *profile.Profiles, bk *backup.Backup) *Migrate {
 	return m
 }
 
-// Adds a registrant. A registry nested in the host reaches it through Host
+// Register adds a registrant, wiring nested registries to this Migrate host.
 func (m *Migrate) Register(registrant Registrant) {
 	if nested, ok := registrant.(*Registry); ok {
 		nested.host = m
@@ -326,7 +323,7 @@ func (m *Migrate) Register(registrant Registrant) {
 	m.Registry.Register(registrant)
 }
 
-// Has the host tell the user on a profile something once, such as the setups it found at the profile's first start
+// Telling sets the callback used to send one-time startup import notifications.
 func (m *Migrate) Telling(tell func(profile, text string)) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

@@ -11,7 +11,7 @@ import (
 	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
 )
 
-// The machine commands run on is reached at what its variables name, and told as the settings write it, ${NAME} and all
+// TestTheTargetIsToldAsWritten verifies that targetOf resolves env vars for connection use while preserving ${NAME} syntax for display.
 func TestTheTargetIsToldAsWritten(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
@@ -47,17 +47,17 @@ func TestTheTargetIsToldAsWritten(t *testing.T) {
 		t.Fatal(err)
 	}
 	if target.login() != "deploy@10.9.8.7" || target.port != 2222 {
-		t.Fatalf("commands reach %s on port %d", target.login(), target.port)
+		t.Fatalf("target.login() = %s, port = %d, want deploy@10.9.8.7:2222", target.login(), target.port)
 	}
 	if target.shown() != "${ICEBATH_TEST_USER}@${ICEBATH_TEST_HOST}" || target.shownPort != "${ICEBATH_TEST_PORT}" {
-		t.Fatalf("the target is told as %s on port %s", target.shown(), target.shownPort)
+		t.Fatalf("target.shown() = %s, shownPort = %s, want ${ICEBATH_TEST_USER}@${ICEBATH_TEST_HOST} on ${ICEBATH_TEST_PORT}", target.shown(), target.shownPort)
 	}
-	// A port whose variable is not set is said as it is written, with the variable that is not set
+	// Unset variables in Port are reported by their unexpanded reference.
 	if err := cfg.Set(sshconfig.Port, "${ICEBATH_TEST_MISSING}"); err != nil {
 		t.Fatal(err)
 	}
 	_, err = targetOf(cfg)
 	if err == nil || !strings.Contains(err.Error(), "${ICEBATH_TEST_MISSING}") || !strings.Contains(err.Error(), "is not set") {
-		t.Fatalf("a port that is no number says %v", err)
+		t.Fatalf("expected error referencing unset variable for invalid port, got %v", err)
 	}
 }

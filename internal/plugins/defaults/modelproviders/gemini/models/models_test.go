@@ -7,7 +7,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// decoded returns a JSON fixture as the HTTP helper decodes it.
+// decoded parses a JSON fixture with the same decoder used by the HTTP helper.
 func decoded(t *testing.T, raw string) any {
 	t.Helper()
 	var data any
@@ -17,7 +17,7 @@ func decoded(t *testing.T, raw string) any {
 	return data
 }
 
-// A page of Google's native listing gives every fact of each model, its kind from its methods, and the next page's token.
+// Native listing pages extract model metadata, kind from supported methods, and nextPageToken.
 func TestPageReadsNativeListing(t *testing.T) {
 	rows, next, ok := Page(decoded(t, `{"models": [
 		{"name": "models/model-a", "baseModelId": "model-base", "version": "001", "displayName": "Model A", "inputTokenLimit": 1048576,
@@ -49,7 +49,7 @@ func TestPageReadsNativeListing(t *testing.T) {
 	}
 }
 
-// The last page has no next token, an OpenAI compatible reply is read as such a listing, and any other reply gives nothing.
+// Verify last-page termination, OpenAI-compatible data arrays, and error payloads.
 func TestPageShapes(t *testing.T) {
 	if _, next, ok := Page(decoded(t, `{"models": [{"name": "models/model-a"}]}`)); !ok || next != "" {
 		t.Fatalf("last page: next %q, ok %v", next, ok)

@@ -28,34 +28,33 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// How often a turn looks for guidance and silence, how long sibling calls of icebath's tools are waited for once one came, how long a
-// thread may take to start, and how long a turn icebath stops is given to say it stopped
+// Polling cadence for guidance/silence, sibling tool-call batching window, and lifecycle timeouts.
 const (
 	tick       = 250 * time.Millisecond
 	siblings   = 150 * time.Millisecond
 	startWait  = 2 * time.Minute
 	stopWait   = 10 * time.Second
 	compactMax = 15 * time.Minute
-	// Bytes of a running step's output kept to find its last line in
+	// Maximum buffered bytes per active step for extracting the latest progress line.
 	progressHeld = 64 << 10
 )
 
-// Effort words every release of Codex takes for a turn, and those later releases take beside them
+// Supported reasoning effort names in baseline and newer Codex releases.
 var (
 	efforts = []string{"none", "minimal", "low", "medium", "high", "xhigh"}
 	higher  = []string{"max", "ultra", "persistent"}
 )
 
-// Speed tiers of the session's requests as Codex names them
+// Service tier mappings accepted by Codex.
 var tiers = map[string]string{"priority": "fast", "flex": "flex"}
 
-// Phase of a message Codex writes while it works, before its answer
+// Phase name marking intermediate commentary messages.
 const phaseCommentary = "commentary"
 
-// Names Codex takes for a tool of its thread
+// Pattern matching characters disallowed in Codex tool names.
 var toolName = regexp.MustCompile(`[^a-zA-Z0-9_-]`)
 
-// serving marks the server busy, and returns its end, which wakes the sweep.
+// serving marks the thread active and returns a cleanup callback that records completion time and wakes the idle reaper.
 func (t *thread) serving() func() {
 	t.mu.Lock()
 	t.streaming = true
@@ -68,8 +67,7 @@ func (t *thread) serving() func() {
 	}
 }
 
-// One request of a session's turn on its Codex app: the thread taken up, the work started or gone on with, and what Codex did told as it
-// comes, until Codex answers, calls tools of icebath's, fails or is stopped
+// stream executes one turn (or resumes a turn waiting on dynamic icebath tool results) on the session's Codex app server.
 func (t *thread) stream(ctx context.Context, cfg *config.Config, route provider.Route, request *provider.Request, fn provider.StreamFunc) (
 	*provider.Response, error) {
 	t.running.Lock()
@@ -88,8 +86,7 @@ func (t *thread) stream(ctx context.Context, cfg *config.Config, route provider.
 	}
 	folder := request.Session.Folder
 	said := instructions(request.Messages)
-	// A turn waiting on icebath's tools goes on in the thread as it was opened, so what a thread would be opened with now is made only for a
-	// thread the request may open
+	// Skip restarting the thread while an in-flight turn is waiting on dynamic tool results.
 	t.mu.Lock()
 	waiting := t.loaded && t.turn != ""
 	t.mu.Unlock()
@@ -100,7 +97,7 @@ func (t *thread) stream(ctx context.Context, cfg *config.Config, route provider.
 		stale := t.loaded && t.shape != o.shape && t.turn == ""
 		t.mu.Unlock()
 		if stale {
-			t.retire("This session's Codex thread settings changed, so the thread restarts.")
+			t.retire("Restarting session Codex thread because configuration changed.")
 		}
 	}
 	prog, err := t.ready(ctx, cfg, route, folder, how)
@@ -112,12 +109,12 @@ func (t *thread) stream(ctx context.Context, cfg *config.Config, route provider.
 	gone := !(t.loaded && t.id != "") && o.shape == ""
 	t.mu.Unlock()
 	if gone {
-		// The app server the waiting turn ran in ended meanwhile, so the thread is opened as the settings say now
+		// Rebuild opening config if the app server exited while waiting for tool results.
 		o = t.opening(ctx, cfg, how, model, folder, said, request.Tools)
 	}
 	run := &pass{t: t, prog: prog, cfg: cfg, route: route, request: request, fn: fn, model: model, names: o.names, started: map[string]*sessionsv1.ToolCall{},
 		output: map[string]*progressed{}, efforts: efforts}
-	// Limits of the account Codex told while no pass ran reach the agent first, and those it told during the pass once the pass ends
+	// Emit any rate limits received before the pass, and again when the pass finishes.
 	run.limited()
 	defer run.limited()
 	if err := run.open(ctx, o); err != nil {
@@ -126,9 +123,7 @@ func (t *thread) stream(ctx context.Context, cfg *config.Config, route provider.
 	return run.run(ctx)
 }
 
-// Tools of the session the thread is offered as the profile's settings say, each under a name Codex takes, with the tool's own name by the
-// name it is offered under. The tools of the MCP servers withheld, which Codex runs itself, are not offered, nor any MCP server's tool when
-// Codex gets none of the profile's MCP servers
+// offer converts session tools into Codex DynamicTool definitions, excluding built-in overlaps and delegated MCP server tools.
 func (c *Codex) offer(cfg *config.Config, definitions []map[string]any, withheld map[string]bool) ([]appserver.DynamicTool, map[string]string) {
 	which := cfg.GetString(codexappconfig.Tools)
 	names := map[string]string{}
@@ -148,8 +143,7 @@ func (c *Codex) offer(cfg *config.Config, definitions []map[string]any, withheld
 		if schema == nil {
 			schema = map[string]any{"type": "object", "properties": map[string]any{}}
 		}
-		// A tool name is at most 64 characters in the model API's grammar, so a longer one is cut there, with a number added when the
-		// cut name is taken
+		// Enforce the 64-character tool name limit and disambiguate collisions with numeric suffixes.
 		safe := strs.Head(toolName.ReplaceAllString(name, "_"), 64)
 		for taken := 2; names[safe] != ""; taken++ {
 			safe = strs.Head(toolName.ReplaceAllString(name, "_"), 60) + fmt.Sprintf("_%d", taken)
@@ -160,7 +154,7 @@ func (c *Codex) offer(cfg *config.Config, definitions []map[string]any, withheld
 	return offered, names
 }
 
-// Whether the request of the session offers a tool that runs commands, so the commands Codex runs of itself stand as its settings say
+// commandsOffered reports whether any offered tool definition executes shell commands.
 func (c *Codex) commandsOffered(definitions []map[string]any) bool {
 	for _, definition := range definitions {
 		function, _ := definition["function"].(map[string]any)
@@ -172,28 +166,25 @@ func (c *Codex) commandsOffered(definitions []map[string]any) bool {
 	return false
 }
 
-// Whether a tool does what Codex does itself: runs commands and keeps the processes they leave, or reads and changes the files of this
-// computer, as the tool says of itself
+// ownWork reports whether a tool duplicates Codex's built-in shell or filesystem tools.
 func (c *Codex) ownWork(name string) bool {
 	def, ok := c.tools.Def(name)
 	return ok && (def.Paths != nil || def.Icon == tools.IconShell || def.Icon == tools.IconOutput)
 }
 
-// Whether a tool is of an MCP server the thread is not offered the tools of: one of the servers withheld, or any when off says Codex gets
-// none of the profile's MCP servers
+// serverTool reports whether a tool belongs to a withheld or disabled MCP server.
 func (c *Codex) serverTool(name string, withheld map[string]bool, off bool) bool {
 	def, ok := c.tools.Def(name)
 	return ok && def.MCP != "" && (off || withheld[def.MCP])
 }
 
-// A line a running step printed last, and when it was last told
+// progressed buffers streaming output for a running tool call and rate-limits progress events.
 type progressed struct {
 	text strings.Builder
 	told time.Time
 }
 
-// One request of a turn on the Codex app: what it holds back until it knows what follows, the calls Codex made of its own tools and of
-// icebath's, and how the turn ended
+// pass tracks state for a single turn or compaction pass on a Codex app server.
 type pass struct {
 	t       *thread
 	prog    *appserver.Program
@@ -202,38 +193,37 @@ type pass struct {
 	request *provider.Request
 	fn      provider.StreamFunc
 	model   string
-	// Efforts the model takes as the program listed them, nil when none is known
+	// Supported reasoning effort values for the active model, or nil if unknown.
 	efforts []string
-	// Names of icebath's tools by the names the thread was offered them under
+	// Maps exposed dynamic tool names back to original icebath tool names.
 	names map[string]string
-	// The turn under way
+	// Active turn identifier.
 	turn string
-	// What Codex said last, held until it is known whether more follows: the answer of the turn, otherwise a step of it
+	// Latest assistant message text buffered until we know whether another step follows.
 	held string
-	// Reasoning still to go into a message
+	// Pending reasoning blocks attached to the next assistant message.
 	thought []string
-	// Calls of Codex's own tools started, by the item that makes each, and the output of the running ones
+	// In-progress built-in tool calls and their buffered output, keyed by item ID.
 	started map[string]*sessionsv1.ToolCall
 	output  map[string]*progressed
-	// Plans Codex set in the turn
+	// Count of plan updates emitted during this turn.
 	plans int
-	// Calls of icebath's tools that came, handed to the agent at once
+	// Dynamic icebath tool calls returned to the agent loop.
 	calls []*waiting
-	// Guidance that could not go into the turn, sent as a turn of its own once it ends
+	// Steering messages queued until the active turn ends.
 	later []string
-	// The model Codex answers with when it moved the turn to another, and how the turn failed when it did
+	// Actual serving model after rerouting and any turn error.
 	served  string
 	failure *appserver.TurnError
-	// When the program last said something
+	// Timestamp of the last received event for silence detection.
 	heard time.Time
-	// The pass compacts the thread rather than running a turn
+	// True when running thread/compact rather than a user turn.
 	compacting bool
-	// Codex shortened the thread on its own while the pass ran, which the answer of the pass reports
+	// True if Codex automatically compacted the thread during this pass.
 	shortened bool
 }
 
-// Tells the agent what the pass makes of what Codex does, which stops the pass when the agent can't take it. A step of Codex the session
-// keeps has what Codex said and reasoned in it masked as a reply is, the arguments of its calls kept as they came
+// emit forwards a stream event to the agent, redacting secrets from stored assistant steps.
 func (p *pass) emit(event provider.StreamEvent) error {
 	if p.fn == nil {
 		return nil
@@ -247,15 +237,13 @@ func (p *pass) emit(event provider.StreamEvent) error {
 	return p.fn(event)
 }
 
-// Tells the user a line about the work
+// say emits a status notification line to the stream consumer.
 func (p *pass) say(text string) {
 	p.emit(provider.StreamEvent{Kind: provider.EventStatus, Text: text})
 }
 
-// The thread of the session, taken up: the one loaded in the program, otherwise the one the session's record keeps resumed, otherwise a new
-// one told what was said before, each with the plugins Codex says can't be used left off. MCP servers handed to Codex go back to icebath
-// when Codex refuses the thread for its settings, or does not list them once the thread is open, and the thread is opened again with their
-// tools
+// open ensures the session's Codex thread is loaded, resuming any compatible stored thread or starting a fresh one.
+// If Codex rejects or fails to start delegated MCP servers, they are reclaimed by icebath and the thread reopens with their tools.
 func (p *pass) open(ctx context.Context, o opening) error {
 	t := p.t
 	t.mu.Lock()
@@ -272,7 +260,7 @@ func (p *pass) open(ctx context.Context, o opening) error {
 	starting, cancel := context.WithTimeout(ctx, startWait)
 	defer cancel()
 	plugins := p.plugins(starting)
-	// The servers go back to icebath once for a refusal, and the user was told why the thread starts again
+	// Retry once if Codex rejects delegated MCP server settings, and track whether the user was already notified.
 	retried, told := false, false
 	for {
 		id, model, fresh := held.ID, "", false
@@ -290,14 +278,14 @@ func (p *pass) open(ctx context.Context, o opening) error {
 				if p.unplug(&plugins, err) {
 					continue
 				}
-				log.Warn().Str("session", t.session).Str("thread", held.ID).AnErr("refusal", err).Msg("Codex could not resume a session's thread")
-				p.say("Codex could not continue this session's thread, so it starts a new thread that is given the earlier conversation.")
+				log.Warn().Str("session", t.session).Str("thread", held.ID).AnErr("refusal", err).Msg("Failed to resume Codex session thread")
+				p.say("Codex could not resume this session's thread; starting a fresh thread with prior conversation context.")
 				held = Bound{}
 				continue
 			}
 		} else {
 			if held.ID != "" && !told {
-				p.say("This session's tools or the Codex folder changed, so Codex starts a new thread that is given the earlier conversation.")
+				p.say("Session tools or Codex directory changed; starting a fresh thread with prior conversation context.")
 				told = true
 			}
 			var err error
@@ -310,10 +298,10 @@ func (p *pass) open(ctx context.Context, o opening) error {
 				if p.unplug(&plugins, err) {
 					continue
 				}
-				return p.refused("start a thread", err)
+				return p.refused("start thread", err)
 			}
 			if id == "" {
-				return own(p.route, provider.ErrServer, "Codex started a thread but did not return its id, so the work can't continue. Send your message again.")
+				return own(p.route, provider.ErrServer, "Codex started a thread without returning an ID. Please retry your message.")
 			}
 			fresh = true
 		}
@@ -322,9 +310,9 @@ func (p *pass) open(ctx context.Context, o opening) error {
 			o = t.takeBack(p.cfg, o, missing)
 			p.unlisted(slices.Sorted(maps.Keys(missing)), o.mark != mark)
 			if fresh {
-				// The thread just started holds nothing yet, so it goes rather than stay in Codex's folder beside the one that replaces it
+				// Clean up the newly created empty thread before reopening with reclaimed server tools.
 				if err := forgetThread(starting, p.prog, home, id); err != nil {
-					log.Debug().Str("session", t.session).Str("thread", id).Err(err).Msg("Could not remove a Codex thread started again with more tools")
+					log.Debug().Str("session", t.session).Str("thread", id).Err(err).Msg("Failed to delete superseded Codex thread")
 				}
 			}
 			told = true
@@ -349,7 +337,7 @@ func (p *pass) open(ctx context.Context, o opening) error {
 	}
 }
 
-// Resumes the thread of the id with what the opening says and the plugins left off, answering the model it runs on
+// resume attaches to an existing Codex thread with updated config and returns its model ID.
 func (p *pass) resume(ctx context.Context, o opening, id string, plugins map[string]any) (string, error) {
 	resume := o.params
 	resume.Config = withPlugins(o.params.Config, plugins)
@@ -359,12 +347,12 @@ func (p *pass) resume(ctx context.Context, o opening, id string, plugins map[str
 		return "", err
 	}
 	if answered.ID() != id {
-		return "", fmt.Errorf("Codex took up the thread %q in place of %q.", answered.ID(), id)
+		return "", fmt.Errorf("Codex resumed thread %q instead of expected %q.", answered.ID(), id)
 	}
 	return answered.Model, nil
 }
 
-// Starts a new thread with what the opening says, the plugins left off and what was said before, answering its id and the model it runs on
+// start creates a new Codex thread seeded with prior session history and returns its thread and model IDs.
 func (p *pass) start(ctx context.Context, o opening, plugins map[string]any) (string, string, error) {
 	start := o.params
 	start.Config = withPlugins(o.params.Config, plugins)
@@ -377,9 +365,7 @@ func (p *pass) start(ctx context.Context, o opening, plugins map[string]any) (st
 	return answered.ID(), answered.Model, nil
 }
 
-// Takes the MCP servers handed to Codex back to icebath, once, when Codex refused the thread for the settings it was handed while servers
-// were among them: the refusal logged, the user told, and the opening made again without them. False for any other failure, when no server
-// was handed, and when they went back already
+// fallback reclaims delegated MCP servers once when Codex rejects thread configuration due to their settings.
 func (p *pass) fallback(o *opening, retried *bool, err error) bool {
 	refusal, ok := settingsRefused(err)
 	if !ok || *retried || len(o.handed) == 0 {
@@ -388,20 +374,18 @@ func (p *pass) fallback(o *opening, retried *bool, err error) bool {
 	*retried = true
 	names := slices.Sorted(maps.Keys(o.handed))
 	log.Warn().Str("session", p.t.session).Strs("servers", names).Str("refusal", refusal.Message).
-		Msg("Codex refused the MCP servers handed to it, so icebath runs them")
+		Msg("Codex rejected delegated MCP servers; falling back to icebath")
 	back := map[string]string{}
 	for _, name := range names {
-		back[name] = quoted(p.cfg, "Codex refused the settings it was handed: "+strs.Full(refusal.Message))
+		back[name] = quoted(p.cfg, "Codex rejected delegated configuration: "+strs.Full(refusal.Message))
 	}
 	*o = p.t.takeBack(p.cfg, *o, back)
-	p.say("Codex refused the MCP servers handed to it (" + strings.TrimRight(strings.TrimSpace(refusal.Message), ".") +
-		"), so icebath runs them for this session.")
+	p.say("Codex rejected delegated MCP servers (" + strings.TrimRight(strings.TrimSpace(refusal.Message), ".") +
+		"); icebath will manage them for this session.")
 	return true
 }
 
-// Has the thread opened without the settings that leave Codex's plugins off, once, when Codex refused the thread for its settings with no MCP
-// server left to take back, as a setting it can't read must not keep Codex from starting: the refusal logged, and the plugins left as Codex
-// has them for the rest of the session's app server. False for any other failure, and when no plugin was left off
+// unplug drops plugin disable overrides when Codex rejects them, preserving Codex defaults for the process lifetime.
 func (p *pass) unplug(plugins *map[string]any, err error) bool {
 	refusal, ok := settingsRefused(err)
 	if !ok || len(*plugins) == 0 {
@@ -409,9 +393,9 @@ func (p *pass) unplug(plugins *map[string]any, err error) bool {
 	}
 	t := p.t
 	log.Warn().Str("session", t.session).Strs("plugins", slices.Sorted(maps.Keys(*plugins))).Str("refusal", refusal.Message).
-		Msg("Codex refused the settings that leave its plugins off, so they stay as Codex has them")
-	p.say("Codex refused the settings that leave off the plugins it says can't be used (" + strings.TrimRight(strings.TrimSpace(refusal.Message), ".") +
-		"), so they stay as Codex has them.")
+		Msg("Codex rejected plugin disable overrides; keeping Codex plugin defaults")
+	p.say("Codex rejected overrides disabling unavailable plugins (" + strings.TrimRight(strings.TrimSpace(refusal.Message), ".") +
+		"); keeping Codex plugin defaults.")
 	*plugins = nil
 	t.mu.Lock()
 	if t.pluginsGen == t.gen {
@@ -421,25 +405,21 @@ func (p *pass) unplug(plugins *map[string]any, err error) bool {
 	return true
 }
 
-// Tells the user and the log that Codex did not start the servers named, which icebath runs for the session from now on, and whether the
-// thread starts again offered their tools
+// unlisted logs and notifies the user that Codex failed to start specific delegated MCP servers.
 func (p *pass) unlisted(names []string, offered bool) {
-	log.Warn().Str("session", p.t.session).Strs("servers", names).Msg("Codex did not start MCP servers handed to it, so icebath runs them")
-	which, them, their := "the MCP server "+names[0], "it", "its"
+	log.Warn().Str("session", p.t.session).Strs("servers", names).Msg("Codex failed to start delegated MCP servers; falling back to icebath")
+	which, them, their := "MCP server "+names[0], "it", "its"
 	if len(names) > 1 {
-		which, them, their = "the MCP servers "+strs.And(names), "them", "their"
+		which, them, their = "MCP servers "+strs.And(names), "them", "their"
 	}
 	if offered {
-		p.say("Codex did not start " + which + " handed to it, so icebath runs " + them + ", and the thread starts again with " + their + " tools.")
+		p.say("Codex did not start delegated " + which + "; icebath will manage " + them + " and restart the thread with " + their + " tools.")
 		return
 	}
-	p.say("Codex did not start " + which + " handed to it, so icebath runs " + them + " for this session.")
+	p.say("Codex did not start delegated " + which + "; icebath will manage " + them + " for this session.")
 }
 
-// MCP servers handed to the thread that Codex did not start once the thread is open, by their names in icebath, each with why, as the
-// report of what the thread is handed says it: one Codex does not list among its own, and one it lists with the failure that kept it from
-// its tools. Looked up in the session's own program once for each of its app servers and each server's settings. None when nothing was
-// handed, and when Codex could not list them, so what it runs stays as handed
+// unstarted checks mcpServerStatus/list once per app server and server config hash, returning delegated servers that failed to start.
 func (p *pass) unstarted(ctx context.Context, o opening) map[string]string {
 	if len(o.handed) == 0 {
 		return nil
@@ -458,7 +438,7 @@ func (p *pass) unstarted(ctx context.Context, o opening) map[string]string {
 	}
 	listed, err := p.listedServers(ctx)
 	if err != nil {
-		log.Debug().Str("session", t.session).Err(err).Msg("Codex did not list its MCP servers, so the servers handed to it stay with it")
+		log.Debug().Str("session", t.session).Err(err).Msg("Failed to list Codex MCP servers; keeping delegated servers")
 	}
 	if err == nil || ctx.Err() == nil {
 		t.mu.Lock()
@@ -481,16 +461,15 @@ func (p *pass) unstarted(ctx context.Context, o opening) map[string]string {
 		failure, ok := listed[server.codex]
 		switch {
 		case !ok:
-			missing[name] = "Codex did not start it."
+			missing[name] = "Codex failed to start this server."
 		case failure != "":
-			missing[name] = quoted(p.cfg, "Codex could not start it: "+strs.Full(failure))
+			missing[name] = quoted(p.cfg, "Codex failed to start this server: "+strs.Full(failure))
 		}
 	}
 	return missing
 }
 
-// The MCP servers the session's program lists, every page of them, each by its name with why Codex could not list its tools, empty for one
-// whose tools it listed
+// listedServers collects MCP server statuses across up to 20 pages, mapping Codex server names to any failure messages.
 func (p *pass) listedServers(ctx context.Context) (map[string]string, error) {
 	asking, cancel := context.WithTimeout(ctx, askWait)
 	defer cancel()
@@ -509,11 +488,10 @@ func (p *pass) listedServers(ctx context.Context) (map[string]string, error) {
 		}
 		cursor = *servers.NextCursor
 	}
-	return nil, errors.New("Codex listed its MCP servers over more than 20 pages.")
+	return nil, errors.New("Codex MCP server listing exceeded 20 pages.")
 }
 
-// Settings that leave off each plugin of Codex installed and on that Codex says can't be used, as the session's own program lists them once
-// for each of its app servers
+// plugins returns thread config overrides disabling installed plugins that Codex marks unavailable.
 func (p *pass) plugins(ctx context.Context) map[string]any {
 	t := p.t
 	t.mu.Lock()
@@ -533,7 +511,7 @@ func (p *pass) plugins(ctx context.Context) map[string]any {
 	}
 	off := map[string]any{}
 	for id, usable := range known {
-		// An id with a dot in it can't be named in a setting of the thread
+		// Dotted plugin IDs cannot be addressed in dotted thread config keys.
 		if !usable && !strings.Contains(id, ".") {
 			off["plugins."+id+".enabled"] = false
 		}
@@ -541,15 +519,14 @@ func (p *pass) plugins(ctx context.Context) map[string]any {
 	return off
 }
 
-// Plugins of Codex installed and on as the session's own program lists them, by their ids, each with whether Codex says it can be used.
-// None when Codex could not list them, false only when the request ended first, so they are listed again
+// programPlugins queries plugin/list once per app server generation and caches each enabled plugin's usability.
 func (p *pass) programPlugins(ctx context.Context) (map[string]bool, bool) {
 	asking, cancel := context.WithTimeout(ctx, askWait)
 	defer cancel()
 	known := map[string]bool{}
 	var list appserver.PluginList
 	if err := p.prog.Call(asking, appserver.MethodPluginList, map[string]any{}, &list); err != nil {
-		log.Debug().Str("session", p.t.session).Err(err).Msg("Codex did not list its plugins, so none is left off")
+		log.Debug().Str("session", p.t.session).Err(err).Msg("Failed to list Codex plugins; keeping default plugin state")
 		return known, ctx.Err() == nil
 	}
 	for _, plugin := range listedPlugins(p.cfg, list) {
@@ -559,13 +536,13 @@ func (p *pass) programPlugins(ctx context.Context) (map[string]bool, bool) {
 		known[plugin.ID()] = plugin.Usable()
 		if !plugin.Usable() && strings.Contains(plugin.ID(), ".") {
 			log.Warn().Str("session", p.t.session).Str("plugin", plugin.ID()).Str("availability", plugin.Available).
-				Msg("Codex says a plugin can't be used, and its id can't be named in the settings of a thread, so it stays on")
+				Msg("Unavailable Codex plugin ID contains a dot and cannot be disabled via thread settings")
 		}
 	}
 	return known, true
 }
 
-// Tells the agent the limits of Codex's account the program told since they were last told, as the windows of the route's provider
+// limited emits any unforwarded Codex rate-limit snapshot to the stream consumer.
 func (p *pass) limited() {
 	if p.fn == nil {
 		return
@@ -583,7 +560,7 @@ func (p *pass) limited() {
 	}
 }
 
-// Names the thread after the session, so it reads well among Codex's own threads
+// name sets the Codex thread display name from the icebath session title.
 func (p *pass) name(ctx context.Context) {
 	title := p.t.c.title(ctx, p.cfg, p.t.session)
 	if title == "" {
@@ -592,11 +569,11 @@ func (p *pass) name(ctx context.Context) {
 	asking, cancel := context.WithTimeout(ctx, askWait)
 	defer cancel()
 	if err := p.prog.Call(asking, appserver.MethodThreadName, appserver.ThreadNameParams{ThreadID: p.t.id, Name: "icebath: " + title}, nil); err != nil {
-		log.Debug().Str("session", p.t.session).Err(err).Msg("Codex did not take the name of the thread")
+		log.Debug().Str("session", p.t.session).Err(err).Msg("Failed to set Codex thread title")
 	}
 }
 
-// The request: a turn waiting on icebath's tools answered and gone on with, otherwise a new turn of what the request says now
+// run resumes a waiting dynamic tool-call turn if tool results match, or starts a new turn.
 func (p *pass) run(ctx context.Context) (*provider.Response, error) {
 	t := p.t
 	t.mu.Lock()
@@ -613,7 +590,7 @@ func (p *pass) run(ctx context.Context) (*provider.Response, error) {
 				w.answer <- answerOf(result)
 			} else {
 				all = false
-				w.answer <- notRun("The agent went another way and did not run this call.")
+				w.answer <- notRun("Agent diverged and did not execute this tool call.")
 			}
 		}
 		if all {
@@ -622,20 +599,20 @@ func (p *pass) run(ctx context.Context) (*provider.Response, error) {
 			}
 			return p.drive(ctx)
 		}
-		// The agent went another way: the turn that waited is stopped before the new one starts
+		// Abort the waiting turn before starting a replacement turn when the agent skipped tool calls.
 		p.stop()
 	} else if turn != "" {
 		p.turn = turn
 		p.stop()
 	}
 	if p.cfg.GetString(codexappconfig.Compaction) == codexappconfig.Early && t.nearlyFull(p.cfg) {
-		p.say("Codex shortens the session first, as it nearly fills the model's window.")
+		p.say("Compacting session first because it is near the model context limit.")
 		if _, err := p.compact(ctx); err != nil {
-			p.say("Codex could not shorten the session: " + strs.Full(err.Error()))
+			p.say("Failed to compact session: " + strs.Full(err.Error()))
 		}
 	}
 	if len(texts) == 0 && len(media) == 0 {
-		texts = []string{"Go on from where you stopped."}
+		texts = []string{"Continue from where you left off."}
 	}
 	if err := p.begin(ctx, texts, media); err != nil {
 		return nil, err
@@ -643,7 +620,7 @@ func (p *pass) run(ctx context.Context) (*provider.Response, error) {
 	return p.drive(ctx)
 }
 
-// What icebath's tool gave back, as the thread takes it: its text and its pictures
+// answerOf converts a session tool result message into a Codex ToolCallAnswer.
 func answerOf(result *sessionsv1.Message) appserver.ToolCallAnswer {
 	answer := appserver.ToolCallAnswer{Success: !result.GetFailed()}
 	if text := result.GetText(); text != "" || len(result.GetMedia()) == 0 {
@@ -658,7 +635,7 @@ func answerOf(result *sessionsv1.Message) appserver.ToolCallAnswer {
 	return answer
 }
 
-// Whether the last request of the thread filled the model's window past the share the profile compresses at
+// nearlyFull reports whether the last request's input tokens reached the configured compaction threshold.
 func (t *thread) nearlyFull(cfg *config.Config) bool {
 	share := cast.ToFloat64(cfg.Get(contextsconfig.Threshold))
 	t.mu.Lock()
@@ -666,7 +643,7 @@ func (t *thread) nearlyFull(cfg *config.Config) bool {
 	return t.window > 0 && t.lastInput > 0 && float64(t.lastInput)/float64(t.window) >= share
 }
 
-// Starts a turn of the texts and pictures, with the model, effort, reasoning summary and speed the request asks for
+// begin starts a new Codex turn with the prompt text, images, model, effort, and service tier.
 func (p *pass) begin(ctx context.Context, texts []string, media []*sessionsv1.Media) error {
 	t := p.t
 	inputs := []appserver.Input{appserver.TextInput(strings.Join(texts, "\n\n"))}
@@ -710,7 +687,7 @@ func (p *pass) begin(ctx context.Context, texts []string, media []*sessionsv1.Me
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		return p.refused("start the work", err)
+		return p.refused("start turn", err)
 	}
 	p.turn = answered.Turn.ID
 	t.mu.Lock()
@@ -720,7 +697,7 @@ func (p *pass) begin(ctx context.Context, texts []string, media []*sessionsv1.Me
 	return nil
 }
 
-// Gives guidance the user sent into the turn running. What the turn does not take goes as a turn of its own once it ends
+// steer injects user guidance into the active turn, or queues it for a follow-up turn if rejected or not yet started.
 func (p *pass) steer(ctx context.Context, texts []string) {
 	if p.turn == "" || p.turn == "starting" {
 		p.later = append(p.later, texts...)
@@ -732,15 +709,14 @@ func (p *pass) steer(ctx context.Context, texts []string) {
 	err := p.prog.Call(asking, appserver.MethodTurnSteer, appserver.TurnSteerParams{ThreadID: p.t.id, Input: []appserver.Input{
 		appserver.TextInput(strings.Join(texts, "\n\n"))}, Expected: p.turn}, &answered)
 	if err != nil {
-		log.Debug().Str("session", p.t.session).Err(err).Msg("Codex did not accept guidance into the running turn, so it is sent as a separate turn")
+		log.Debug().Str("session", p.t.session).Err(err).Msg("Codex rejected mid-turn steering; queuing guidance as next turn")
 		p.later = append(p.later, texts...)
 		return
 	}
-	p.emit(provider.StreamEvent{Kind: provider.EventActivity, Text: "Codex took the guidance into the work"})
+	p.emit(provider.StreamEvent{Kind: provider.EventActivity, Text: "Guidance applied to active turn"})
 }
 
-// Takes what the program sends until the turn ends, the agent is handed icebath's tools to run, the program ends or the request is given
-// up. A turn that ended goes on as a turn of its own with guidance it could not take
+// drive consumes app server notifications until the turn completes, requests dynamic tools, times out, or fails.
 func (p *pass) drive(ctx context.Context) (*provider.Response, error) {
 	t := p.t
 	ticker := time.NewTicker(tick)
@@ -776,7 +752,7 @@ func (p *pass) drive(ctx context.Context) (*provider.Response, error) {
 				}
 				over, err := p.note(item.method, item.params)
 				if err != nil {
-					// What Codex does can't be kept, so it is stopped rather than left working unseen
+					// Stop the turn if persisting or emitting its progress fails.
 					p.stop()
 					p.settle("failed")
 					return nil, err
@@ -812,16 +788,16 @@ func (p *pass) drive(ctx context.Context) (*provider.Response, error) {
 				p.stop()
 				p.flush()
 				p.settle("failed")
-				return nil, own(p.route, provider.ErrNetwork, fmt.Sprintf("Codex did not respond for %s, so the work was stopped. Silence in Codex app settings in /providers "+
-					"sets the time limit.", strs.Span(silence)))
+				return nil, own(p.route, provider.ErrNetwork, fmt.Sprintf("Codex produced zero output for %s, so the turn was stopped. Adjust Response timeout in Codex app settings in /providers.",
+					strs.Span(silence)))
 			}
 		}
 	}
 }
 
-// Hands the agent the calls of icebath's tools the thread made, with what Codex said before them, the turn waiting on their answers
+// handOver batches near-simultaneous dynamic tool calls and returns them to the agent loop.
 func (p *pass) handOver(box *inbox) *provider.Response {
-	// Calls the thread makes together come close behind each other
+	// Wait briefly for sibling tool calls dispatched in the same batch.
 	deadline := time.After(siblings)
 	for waiting := true; waiting; {
 		select {
@@ -834,7 +810,7 @@ func (p *pass) handOver(box *inbox) *provider.Response {
 				if item.call != nil {
 					p.calls = append(p.calls, item.call)
 				} else if _, err := p.note(item.method, item.params); err != nil {
-					log.Debug().Str("session", p.t.session).Err(err).Msg("Codex failed while it called icebath's tools")
+					log.Debug().Str("session", p.t.session).Err(err).Msg("Codex failed while calling icebath tools")
 				}
 			}
 		case <-deadline:
@@ -855,7 +831,7 @@ func (p *pass) handOver(box *inbox) *provider.Response {
 	return &provider.Response{Message: message, FinishReason: "tool_calls", Usage: p.usage(), Model: p.served, Compacted: p.shortened}
 }
 
-// The answer of the turn that ended: what Codex said last, with the reasoning before it
+// finish returns the final assistant response or error after turn completion.
 func (p *pass) finish() (*provider.Response, error) {
 	if p.failure != nil {
 		failure := p.failed(p.failure)
@@ -869,11 +845,11 @@ func (p *pass) finish() (*provider.Response, error) {
 	return &provider.Response{Message: message, FinishReason: "stop", Usage: p.usage(), Model: p.served, Compacted: p.shortened}, nil
 }
 
-// The turn is over for the thread, however it ended, told to the measures
+// settle clears active turn state, unblocks pending tool waits, and emits turn telemetry.
 func (p *pass) settle(outcome string) {
 	t := p.t
 	t.mu.Lock()
-	// The changes of files the turn's items named go with it: no item of an ended turn completes or asks later
+	// Discard pending file change previews when the turn ends.
 	t.turn, t.used, t.changes = "", time.Now(), nil
 	opened := t.opened
 	waits := t.waits
@@ -894,8 +870,7 @@ func (p *pass) settle(outcome string) {
 	}
 }
 
-// What the requests took since a response last told it, taken once: nil when the program told nothing of them. What a count told after a
-// response, or while no response was made, goes with the next one. Codex counts the cached and the cache-written input inside the input
+// usage consumes unbilled token usage reported since the previous response, separating cached input from total input.
 func (p *pass) usage() *provider.Usage {
 	p.t.mu.Lock()
 	spent := p.t.spent
@@ -908,20 +883,19 @@ func (p *pass) usage() *provider.Usage {
 		Output: spent.Output, Reasoning: spent.Reasoning}
 }
 
-// Reasoning still to go into a message, taken out of the pass
+// reasoning drains accumulated reasoning lines into a single string.
 func (p *pass) reasoning() string {
 	text := strings.TrimSpace(strings.Join(p.thought, "\n"))
 	p.thought = nil
 	return text
 }
 
-// Keeps what Codex said and held back as a step of its own, as more followed it
+// flush emits any buffered assistant message as a session step.
 func (p *pass) flush() {
 	p.step(false)
 }
 
-// Keeps what Codex said and held back as a step of its own. A note Codex wrote while it worked, its commentary, is named as such on the
-// step, so a reader of the history shows it or leaves it as the profile's display settings say
+// step emits buffered assistant text and reasoning as a step, flagging intermediate commentary messages.
 func (p *pass) step(commentary bool) {
 	if strings.TrimSpace(p.held) == "" && len(p.thought) == 0 {
 		p.held = ""
@@ -935,7 +909,7 @@ func (p *pass) step(commentary bool) {
 	p.emit(provider.StreamEvent{Kind: provider.EventStep, Message: message})
 }
 
-// Stops the turn running and waits a moment for Codex to say it stopped, keeping what it did before
+// stop interrupts the active turn and waits briefly for Codex to confirm termination.
 func (p *pass) stop() {
 	if p.turn == "" {
 		return
@@ -945,14 +919,14 @@ func (p *pass) stop() {
 	defer cancel()
 	if turn != "starting" {
 		if err := p.prog.Call(asking, appserver.MethodTurnInterrupt, appserver.TurnInterruptParams{ThreadID: p.t.id, TurnID: turn}, nil); err != nil {
-			log.Debug().Str("session", p.t.session).Err(err).Msg("Codex did not accept a turn's stop")
+			log.Debug().Str("session", p.t.session).Err(err).Msg("Failed to interrupt Codex turn")
 		}
 	}
 	p.t.mu.Lock()
 	box := p.t.inbox
 	p.t.mu.Unlock()
 	defer func() {
-		// Calls of icebath's tools the stopped turn still waits on are answered as given up
+		// Unblock any pending dynamic tool calls on turn termination.
 		p.turn = ""
 		p.t.mu.Lock()
 		waits := p.t.waits
@@ -986,7 +960,7 @@ func (p *pass) stop() {
 	}
 }
 
-// Takes the user's guidance that came since the last look into the turn running
+// guide polls for queued user guidance and injects it into the active turn.
 func (p *pass) guide(ctx context.Context) {
 	host := p.request.Session
 	if host == nil || host.Guidance == nil || p.turn == "" || p.turn == "starting" {
@@ -994,15 +968,14 @@ func (p *pass) guide(ctx context.Context) {
 	}
 	texts, err := host.Guidance(ctx)
 	if err != nil {
-		log.Warn().Str("session", p.t.session).Err(err).Msg("The user's guidance could not be kept with the session")
+		log.Warn().Str("session", p.t.session).Err(err).Msg("Failed to read queued user guidance for session")
 	}
 	if len(texts) > 0 {
 		p.steer(ctx, texts)
 	}
 }
 
-// Takes one notification of the program: what it says is told on, kept as a step, or held until what follows is known. Whether the turn
-// ended, and a failure that stops the pass
+// note processes one app server notification and reports whether the active turn ended.
 func (p *pass) note(method string, params json.RawMessage) (bool, error) {
 	var scope appserver.Scope
 	json.Unmarshal(params, &scope)
@@ -1063,7 +1036,7 @@ func (p *pass) note(method string, params json.RawMessage) (bool, error) {
 			return false, p.emit(provider.StreamEvent{Kind: provider.EventStep, Message: answer})
 		}
 	case appserver.NoticeTurnDiff:
-		p.emit(provider.StreamEvent{Kind: provider.EventActivity, Text: "Codex changes files"})
+		p.emit(provider.StreamEvent{Kind: provider.EventActivity, Text: "Codex modifying files"})
 	case appserver.NoticeCompacted:
 		p.compacted()
 	case appserver.NoticeRateLimits:
@@ -1072,7 +1045,7 @@ func (p *pass) note(method string, params json.RawMessage) (bool, error) {
 		var notice appserver.ErrorNotice
 		if json.Unmarshal(params, &notice) == nil {
 			if notice.WillRetry {
-				p.say("Codex had a failure and tries again: " + strs.Full(notice.Error.Message))
+				p.say("Codex encountered an error and is retrying: " + strs.Full(notice.Error.Message))
 			} else {
 				p.failure = &notice.Error
 			}
@@ -1086,9 +1059,9 @@ func (p *pass) note(method string, params json.RawMessage) (bool, error) {
 		var moved appserver.Rerouted
 		if json.Unmarshal(params, &moved) == nil && moved.ToModel != "" {
 			p.served = moved.ToModel
-			text := "Codex answers with " + moved.ToModel
+			text := "Codex switched to " + moved.ToModel
 			if moved.FromModel != "" {
-				text += " in place of " + moved.FromModel
+				text += " instead of " + moved.FromModel
 			}
 			if reason := strings.TrimSpace(moved.Reason); reason != "" {
 				text += ": " + reason
@@ -1104,11 +1077,11 @@ func (p *pass) note(method string, params json.RawMessage) (bool, error) {
 			if scope.Turn.Error != nil {
 				p.failure = scope.Turn.Error
 			} else if p.failure == nil {
-				p.failure = &appserver.TurnError{Message: "Codex said the work failed and did not give a reason."}
+				p.failure = &appserver.TurnError{Message: "Codex reported a turn failure without details."}
 			}
 		case appserver.TurnInterrupted:
 			if p.failure == nil && !p.compacting {
-				p.say("Codex stopped the work before it was done.")
+				p.say("Codex stopped the turn before completion.")
 			}
 		}
 		return true, nil
@@ -1116,7 +1089,7 @@ func (p *pass) note(method string, params json.RawMessage) (bool, error) {
 	return false, nil
 }
 
-// Shows a warning of the program once for each app server
+// warn displays each distinct Codex warning at most once per app server instance.
 func (p *pass) warn(text, details string) {
 	text = strings.TrimSpace(text)
 	if text == "" {
@@ -1133,26 +1106,25 @@ func (p *pass) warn(text, details string) {
 	if seen {
 		return
 	}
-	line := "Codex warns: " + strs.Full(text)
+	line := "Codex warning: " + strs.Full(text)
 	if details = strings.TrimSpace(details); details != "" {
 		line += " " + strs.Full(details)
 	}
 	p.say(line)
 }
 
-// Codex shortened the thread, which the user is told
+// compacted records automatic thread compaction and notifies the user outside explicit compaction passes.
 func (p *pass) compacted() {
 	p.t.mu.Lock()
 	p.t.compactions++
 	p.t.mu.Unlock()
 	if !p.compacting {
 		p.shortened = true
-		p.say("Codex shortened the session to fit the model.")
+		p.say("Codex compacted the session to fit the context window.")
 	}
 }
 
-// An item began: what Codex said before it is a step of its own, and a call of one of Codex's own tools is kept as a step at once, marked as
-// a call the agent did not run
+// begun flushes prior text and emits a step for a newly started built-in Codex tool item.
 func (p *pass) begun(raw json.RawMessage) error {
 	item, ok := appserver.ReadItem(raw)
 	if !ok || item.Type == appserver.ItemUserMessage {
@@ -1177,8 +1149,7 @@ func (p *pass) begun(raw json.RawMessage) error {
 		ToolCalls: []*sessionsv1.ToolCall{call}, Reasoning: p.reasoning()}, Ran: true})
 }
 
-// An item ended: what Codex said is held until it is known whether more follows, its reasoning kept for the message after it, and the
-// result of one of its own tools kept as a step, with the files a change of them that succeeded changed
+// completed records item completion, holding agent messages until subsequent items are known and emitting tool result steps.
 func (p *pass) completed(raw json.RawMessage) error {
 	item, ok := appserver.ReadItem(raw)
 	if !ok {
@@ -1212,14 +1183,14 @@ func (p *pass) completed(raw json.RawMessage) error {
 	recorded := p.t.changes[item.ID]
 	delete(p.t.changes, item.ID)
 	p.t.mu.Unlock()
-	// A change of files that ends naming none of them is the change its start or its patch named
+	// Fall back to changes captured at item start or patch update if the completion omits them.
 	if item.Type == appserver.ItemFileChange && len(item.Changes) == 0 {
 		item.Changes = recorded
 	}
 	call, ok := p.started[item.ID]
 	if !ok {
 		if call, ok = called(item); !ok {
-			log.Debug().Str("session", p.t.session).Str("kind", item.Type).Msg("Codex made an item the Codex app does not show")
+			log.Debug().Str("session", p.t.session).Str("kind", item.Type).Msg("Ignoring unsupported Codex item type")
 			return nil
 		}
 		p.flush()
@@ -1237,12 +1208,12 @@ func (p *pass) completed(raw json.RawMessage) error {
 	return p.emit(result)
 }
 
-// Files the changes change, each once: the file each names, and the one a move takes it to
+// changedPaths collects unique file paths touched by changes, including legacy move destinations.
 func changedPaths(changes []appserver.Change) []string {
 	var paths []string
 	for _, change := range changes {
 		paths = append(paths, change.Path, change.Kind.MovePath)
-		// Releases that name no move in the kind of a change write it after the diff
+		// Legacy releases encode rename targets as a trailing diff suffix rather than MovePath.
 		if _, moved, ok := strings.Cut(change.Diff, "\n\nMoved to: "); ok {
 			paths = append(paths, strings.TrimSpace(moved))
 		}
@@ -1256,7 +1227,7 @@ func changedPaths(changes []appserver.Change) []string {
 	return out
 }
 
-// Tells the last line a running step printed on its call, at most a few times a second
+// progress throttles and emits the latest output line for a running built-in tool call.
 func (p *pass) progress(params json.RawMessage) {
 	var delta struct {
 		ItemID  string `json:"itemId"`
@@ -1276,7 +1247,7 @@ func (p *pass) progress(params json.RawMessage) {
 		p.output[delta.ItemID] = shown
 	}
 	shown.text.WriteString(delta.Delta)
-	// Only the last line is ever told, so a step that prints without end keeps no more than its tail
+	// Retain only the trailing half of the buffer when output exceeds progressHeld.
 	if held := shown.text.String(); len(held) > progressHeld {
 		tail := strings.ToValidUTF8(held[len(held)-progressHeld/2:], "")
 		shown.text.Reset()
@@ -1296,8 +1267,7 @@ func (p *pass) progress(params json.RawMessage) {
 	}
 }
 
-// Has Codex shorten the thread of the session, as /compress asks: the thread the session's record keeps taken up as it is when no app
-// server holds it, its settings left for the session's next request to bring. Skipped when Codex has no thread of the session yet
+// Compact triggers Codex thread compaction for /compress, resuming a stored thread if not already loaded.
 func (c *Codex) Compact(ctx context.Context, cfg *config.Config, route provider.Route, session string) (transport.Compaction, error) {
 	t, err := c.thread(cfg.Profile(), session)
 	if err != nil {
@@ -1305,14 +1275,14 @@ func (c *Codex) Compact(ctx context.Context, cfg *config.Config, route provider.
 	}
 	t.running.Lock()
 	defer t.running.Unlock()
-	// The sweep leaves an app server alone while it compacts
+	// Keep the app server active across the compaction pass.
 	defer t.serving()()
 	held := c.kept(ctx, cfg, session)
 	t.mu.Lock()
 	loaded := t.loaded && t.id != ""
 	t.mu.Unlock()
 	if !loaded && held.ID == "" {
-		return transport.Compaction{Said: "There is nothing to shorten yet, because Codex has not worked in this session.", Skipped: true}, nil
+		return transport.Compaction{Said: "Nothing to compact yet because Codex has not run in this session.", Skipped: true}, nil
 	}
 	how, err := c.reaching(cfg, route)
 	if err != nil {
@@ -1333,12 +1303,12 @@ func (c *Codex) Compact(ctx context.Context, cfg *config.Config, route provider.
 		defer cancel()
 		var answered appserver.ThreadResponse
 		if err := prog.Call(resuming, appserver.MethodThreadResume, appserver.ThreadParams{ThreadID: held.ID}, &answered); err != nil {
-			return transport.Compaction{}, p.refused("continue this session's thread", err)
+			return transport.Compaction{}, p.refused("resume session thread", err)
 		}
 		if answered.ID() != held.ID {
-			return transport.Compaction{}, own(route, provider.ErrServer, "Codex could not continue this session's thread, so there is nothing to shorten.")
+			return transport.Compaction{}, own(route, provider.ErrServer, "Codex failed to resume this session's thread for compaction.")
 		}
-		// Taken up as it is: the session's next request takes it up again with what it runs with
+		// Leave shape empty so the next turn re-evaluates full thread configuration.
 		t.mu.Lock()
 		t.id, t.loaded, t.shape, t.model = held.ID, true, "", answered.Model
 		t.mu.Unlock()
@@ -1347,7 +1317,7 @@ func (c *Codex) Compact(ctx context.Context, cfg *config.Config, route provider.
 	return transport.Compaction{Said: said}, err
 }
 
-// Has Codex shorten the thread and waits until it did: what it says of it as it goes, and a sentence of what came of it
+// compact runs thread/compact/start and waits until compaction completes.
 func (p *pass) compact(ctx context.Context) (string, error) {
 	inner := &pass{t: p.t, prog: p.prog, cfg: p.cfg, route: p.route, request: p.request, fn: p.fn, model: p.model, efforts: p.efforts, names: p.names,
 		started: map[string]*sessionsv1.ToolCall{}, output: map[string]*progressed{}, compacting: true}
@@ -1362,16 +1332,16 @@ func (p *pass) compact(ctx context.Context) (string, error) {
 		t.mu.Lock()
 		t.turn = ""
 		t.mu.Unlock()
-		return "", p.refused("shorten the session", err)
+		return "", p.refused("compact session", err)
 	}
 	inner.turn = "starting"
 	working, done := context.WithTimeout(ctx, compactMax)
 	defer done()
 	if _, err := inner.drive(working); err != nil {
 		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
-			return "", fmt.Errorf("Codex did not shorten the session within %s.", strs.Span(compactMax))
+			return "", fmt.Errorf("Codex failed to compact the session within %s.", strs.Span(compactMax))
 		}
 		return "", err
 	}
-	return "Codex shortened the session to fit the model.", nil
+	return "Codex compacted the session to fit the context window.", nil
 }

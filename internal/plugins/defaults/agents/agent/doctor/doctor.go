@@ -23,14 +23,13 @@ type checks struct {
 	catalog   *models.Registry
 }
 
-// Register adds the checks for the agent's models. They read each provider's own listing through catalog.
+// Register adds diagnostic checks for agent models, fallbacks, speed, and attachments.
 func Register(registry *doctor.Registry, agent *server.Agent, providers *provider.Registry, host *terminal.Terminal, catalog *models.Registry) {
 	registry.Register(checks{agent: agent, providers: providers, catalog: catalog})
 	registry.Register(attaching{terminal: host})
 }
 
-// delisted returns a finding for a model that the provider's own listing marks deprecated or does not list. It is nil when the model is
-// listed and current, and when the provider could not be listed.
+// delisted returns a finding if the provider catalog marks route deprecated or omits it.
 func (c checks) delisted(ctx context.Context, cfg *config.Config, route provider.Route, what string) *doctor.Finding {
 	rows, ok := c.catalog.Host().Listing(ctx, cfg, route, false)
 	if !ok {
@@ -43,7 +42,7 @@ func (c checks) delisted(ctx context.Context, cfg *config.Config, route provider
 	row, listed := models.Find(rows, route.Model)
 	switch {
 	case !listed:
-		return &doctor.Finding{Status: doctor.Note, Text: what + " " + route.Model + " is not in the model list " + shown + " gives",
+		return &doctor.Finding{Status: doctor.Note, Text: what + " " + route.Model + " is not listed by " + shown,
 			Key: "unlisted:" + route.Model, Fix: "Check the model id, or choose a listed model with /model."}
 	case row.Deprecated:
 		return &doctor.Finding{Status: doctor.Warn, Text: what + " " + route.Model + " is marked deprecated by " + shown,
@@ -66,29 +65,29 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 	}
 }
 
-// Whether a reply outlasts a provider that fails after every retry: waited out and tried again, or taken over by a fallback model
+// recovery checks whether recovery waits or fallback models protect replies against provider failures.
 func recovery(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	tries := cfg.GetInt(agentconfig.RecoveryTries)
 	switch chain := len(cfg.GetStringSlice(agentconfig.Fallbacks)); {
 	case tries <= 0 && chain == 0:
-		return []doctor.Finding{{Status: doctor.Note, Text: "A reply ends as soon as its provider fails after every retry", Key: "unguarded",
+		return []doctor.Finding{{Status: doctor.Note, Text: "Replies fail immediately once provider retries are exhausted", Key: "unguarded",
 			Fix: "Set Recovery tries in /settings so the agent waits and tries again, or add fallback models with /model."}}, nil
 	case tries <= 0:
-		return []doctor.Finding{{Status: doctor.Note, Text: "A reply ends once every fallback model failed, with no wait to try again", Key: "off",
+		return []doctor.Finding{{Status: doctor.Note, Text: "Replies fail once all fallback models fail, with no recovery waits", Key: "off",
 			Fix: "Set Recovery tries in /settings so the agent waits and tries again."}}, nil
 	}
 	detail := strs.Count(tries, "wait")
 	if total := cfg.GetDuration(agentconfig.RecoveryWait); total > 0 {
 		detail += ", " + strs.Span(total) + " in all"
 	}
-	return []doctor.Finding{{Status: doctor.Good, Text: "A provider that fails after every retry and fallback is waited out", Detail: detail}}, nil
+	return []doctor.Finding{{Status: doctor.Good, Text: "Recovery waits are enabled after retries and fallbacks fail", Detail: detail}}, nil
 }
 
-// Whether the model new sessions answer with can be reached: its provider is known and has a credential
+// model checks whether the default model for new sessions has a valid provider and credentials.
 func (c checks) model(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	route, err := c.agent.MainRoute(cfg)
 	if err != nil {
-		return []doctor.Finding{{Status: doctor.Fail, Text: "New sessions have no model that can answer", Detail: doctor.Said(err),
+		return []doctor.Finding{{Status: doctor.Fail, Text: "New sessions have no configured model with valid credentials", Detail: doctor.Said(err),
 			Fix: "Choose a model with /model, or set up its provider in /providers.", Key: "unrouted"}}, nil
 	}
 	if gone := c.delisted(ctx, cfg, route, "The model in use"); gone != nil {
@@ -98,10 +97,10 @@ func (c checks) model(ctx context.Context, cfg *config.Config) ([]doctor.Finding
 	if instance, ok := c.providers.Instance(cfg, route.Provider); ok {
 		shown = instance.Label()
 	}
-	return []doctor.Finding{{Status: doctor.Good, Text: "New sessions answer with " + route.Model, Detail: shown}}, nil
+	return []doctor.Finding{{Status: doctor.Good, Text: "New sessions use " + route.Model, Detail: shown}}, nil
 }
 
-// Whether the model new sessions answer with replies to a word, and how soon
+// answer tests whether the default model responds to a live ping.
 func (c checks) answer(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	route, err := c.agent.MainRoute(cfg)
 	if err != nil {
@@ -109,14 +108,13 @@ func (c checks) answer(ctx context.Context, cfg *config.Config) ([]doctor.Findin
 	}
 	took, err := c.agent.Ping(ctx, cfg, route)
 	if err != nil {
-		return []doctor.Finding{{Status: doctor.Fail, Text: route.Model + " does not answer", Detail: doctor.Said(err), Key: "silent",
+		return []doctor.Finding{{Status: doctor.Fail, Text: route.Model + " did not respond", Detail: doctor.Said(err), Key: "silent",
 			Fix: "Check " + route.Provider + "'s key and credit in /providers, or choose another model with /model."}}, nil
 	}
-	return []doctor.Finding{{Status: doctor.Good, Text: route.Model + " answers", Detail: "first words in " + strs.Span(took.Round(10*time.Millisecond))}}, nil
+	return []doctor.Finding{{Status: doctor.Good, Text: route.Model + " responded", Detail: "first words in " + strs.Span(took.Round(10*time.Millisecond))}}, nil
 }
 
-// Whether each entry of the fallback chain routes: one written wrong, naming no provider of the profile or one with no credential is left
-// out of the chain, and is taken out of it on repair
+// fallbacks validates every configured fallback model and offers a repair to remove invalid entries.
 func (c checks) fallbacks(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	chain := c.agent.Fallbacks(cfg)
 	var out []doctor.Finding
@@ -130,21 +128,20 @@ func (c checks) fallbacks(ctx context.Context, cfg *config.Config) ([]doctor.Fin
 			continue
 		}
 		entry := item.Entry
-		out = append(out, doctor.Finding{Status: doctor.Warn, Text: fmt.Sprintf("Fallback %d, %s, is left out of the chain", i+1, entry),
+		out = append(out, doctor.Finding{Status: doctor.Warn, Text: fmt.Sprintf("Fallback %d (%s) is skipped because its route is invalid", i+1, entry),
 			Detail: doctor.Said(item.Err), Key: "unrouted:" + entry,
-			Fix: "Correct " + entry + " in the fallback models with /model, set up its provider in /providers, or take it out.",
+			Fix: "Fix " + entry + " in /model, configure its provider in /providers, or remove it.",
 			Repair: func(context.Context) (string, error) {
-				return "Took " + entry + " out of the fallback models", drop(cfg, entry)
+				return "Removed " + entry + " from fallback models", drop(cfg, entry)
 			}})
 	}
 	if routed > 0 {
-		out = append(out, doctor.Finding{Status: doctor.Good, Text: strs.Count(routed, "fallback model") + " can take over when the main one fails"})
+		out = append(out, doctor.Finding{Status: doctor.Good, Text: strs.Count(routed, "fallback model") + " ready to take over if the primary model fails"})
 	}
 	return out, nil
 }
 
-// Takes the entry out of the fallback chain, the others kept as the settings write them. An item that reads as the entry among others,
-// such as a variable that holds several models, is put in its place as the others it reads as
+// drop removes entry from the fallback list, expanding any variable that contained it into its remaining elements.
 func drop(cfg *config.Config, entry string) error {
 	kept := []any{}
 	for _, item := range cfg.Items(agentconfig.Fallbacks) {
@@ -161,7 +158,7 @@ func drop(cfg *config.Config, entry string) error {
 	return cfg.Set(agentconfig.Fallbacks, kept)
 }
 
-// Whether each fallback model that routes replies to a word, asked side by side
+// chainAnswers pings each valid fallback model concurrently.
 func (c checks) chainAnswers(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	chain := slices.DeleteFunc(c.agent.Fallbacks(cfg), func(item server.Fallback) bool { return item.Err != nil })
 	out := make([]doctor.Finding, len(chain))
@@ -170,12 +167,12 @@ func (c checks) chainAnswers(ctx context.Context, cfg *config.Config) ([]doctor.
 		group.Go(func() {
 			took, err := c.agent.Ping(ctx, cfg, item.Route)
 			if err != nil {
-				out[i] = doctor.Finding{Status: doctor.Fail, Text: "Fallback " + item.Entry + " does not answer", Detail: doctor.Said(err),
+				out[i] = doctor.Finding{Status: doctor.Fail, Text: "Fallback " + item.Entry + " did not respond", Detail: doctor.Said(err),
 					Key: "silent:" + item.Entry, Fix: "Check " + item.Route.Provider + "'s key and credit in /providers, or remove " +
 						item.Entry + " from the fallback models."}
 				return
 			}
-			out[i] = doctor.Finding{Status: doctor.Good, Text: "Fallback " + item.Entry + " answers",
+			out[i] = doctor.Finding{Status: doctor.Good, Text: "Fallback " + item.Entry + " responded",
 				Detail: "first words in " + strs.Span(took.Round(10*time.Millisecond)), Key: "answers:" + item.Entry}
 		})
 	}

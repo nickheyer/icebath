@@ -16,32 +16,28 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// A change the generic file tools would make to a file: the text it holds before, nil for none, and after, nil when it goes. A folder that
-// goes is one change of its path, with nothing before or after
+// FileChange describes a file or directory edit proposed by a generic file tool.
+// Before is nil for creations; After is nil for deletions.
 type FileChange struct {
 	Path          string
 	Before, After *string
 }
 
-// Where a path lands among the profile's skills: the name skill_manage finds the skill by, its folder resolved, and the path inside it with
-// slashes, empty for the folder itself
+// Owned identifies the skill containing a path, its resolved directory, and the slash-normalized path inside it.
 type Owned struct{ Name, Dir, File string }
 
-// What became of generic file changes inside skills; the zero value lets them go ahead
+// FilesGated reports the outcome of gating generic file edits inside skill directories.
 type FilesGated struct {
-	// The changes wait for the user's approval, or are refused, and nothing is written either way
+	// Held or Refused indicates the edit was staged for approval or rejected without writing.
 	Held, Refused bool
-	// What the tool answers in place of the changes
+	// Message returned to the tool when Held or Refused is true.
 	Message string
 }
 
-// What can be held for approval of a skill's files, the one part of a sentence every refusal of other files of a skill shares
-const onlyFiles = "only SKILL.md and files under references, templates, scripts and assets can be held for approval"
+// onlyFiles is the shared error fragment for unstageable paths inside a skill.
+const onlyFiles = "only SKILL.md and files under references, templates, scripts and assets can be staged for approval"
 
-// The skill of the profile's skill folders a path lies in, a folder a SKILL.md is about to be made in counted as one, false for a path in
-// none: the skill folders themselves, the archive and the other folders never scanned for skills hold none. The folder new skills are made
-// in counts before it is there. The skill is the nearest folder above the path holding a SKILL.md, never a support folder of another skill,
-// and its name is the one skill_manage finds it by, its folder's name where no name leads back to it
+// Owner finds the nearest enclosing skill for path, including directories where SKILL.md is being created.
 func (s *Scope) Owner(path string) (Owned, bool) {
 	if strings.TrimSpace(path) == "" {
 		return Owned{}, false
@@ -80,9 +76,7 @@ func (s *Scope) Owner(path string) (Owned, bool) {
 	return Owned{}, false
 }
 
-// Name skill_manage finds the skill of the folder by: its folder's name, its path in the profile's own skills folder or the name its
-// SKILL.md declares, the first that leads back to the folder. Empty when none does, as for a skill another of its name comes before, and
-// for a folder holding no SKILL.md
+// nameOf returns the identifier skill_manage uses to resolve dir, or empty if shadowed by a higher-precedence skill.
 func (s *Scope) nameOf(dir string) string {
 	skillMD := filepath.Join(dir, "SKILL.md")
 	if !fsx.IsFile(skillMD) {
@@ -104,17 +98,16 @@ func (s *Scope) nameOf(dir string) string {
 	return ""
 }
 
-// One file a change inside a skill writes or removes, or a folder of it: the skill and where in it, the path as the change names it, and the
-// text before and after, nil where there is none
+// fileWrite represents a pending write or removal inside an owned skill directory.
 type fileWrite struct {
 	owned         Owned
 	path          string
 	before, after *string
-	// The path is a folder
+	// True if path is a directory.
 	folder bool
 }
 
-// Whether the change leaves the path as it is: the same text before and after, or nothing before or after where nothing is
+// unchanged reports whether c makes no effective change to disk.
 func unchanged(c FileChange) bool {
 	if c.Before != nil && c.After != nil {
 		return *c.Before == *c.After
@@ -122,8 +115,7 @@ func unchanged(c FileChange) bool {
 	return c.Before == nil && c.After == nil && !fsx.Lexists(c.Path)
 }
 
-// The writes inside the profile's skills the changes make, in their order: a folder that goes counted file by file, a skill's own folder
-// whole, and a file below a SKILL.md being made counted in the skill it makes, which is nearer than any skill around it
+// writesOf collects file writes inside profile skills, associating files under newly created SKILL.md directories with that skill.
 func (s *Scope) writesOf(changes []FileChange) []fileWrite {
 	type owned struct {
 		change FileChange
@@ -160,8 +152,7 @@ func (s *Scope) writesOf(changes []FileChange) []fileWrite {
 	return out
 }
 
-// The writes of one change inside a skill: a file as it is given, its text before read from the disk for a removal that gives none, a folder
-// that goes as every file under it, and a skill's own folder whole
+// expanded expands a FileChange into fileWrite items, converting deleted subdirectories into individual file removals.
 func expanded(o Owned, c FileChange) []fileWrite {
 	switch {
 	case !fsx.IsDir(c.Path):
@@ -181,9 +172,7 @@ func expanded(o Owned, c FileChange) []fileWrite {
 	return out
 }
 
-// The skill_manage operations that make the writes as one write, a skill they make first, and why they can't be held for approval when they
-// can't, as the part of a sentence that says it. A batch takes the whole new text of a SKILL.md as a patch carrying it, its one form of a
-// full rewrite
+// replayOf converts fileWrites into skill_manage operations, returning a rejection reason if they cannot be staged atomically.
 func (s *Scope) replayOf(writes []fileWrite) ([]Op, string) {
 	var made, rest []Op
 	for _, w := range writes {
@@ -201,9 +190,9 @@ func (s *Scope) replayOf(writes []fileWrite) ([]Op, string) {
 	ops := append(made, rest...)
 	switch {
 	case len(ops) > 1 && slices.ContainsFunc(ops, func(op Op) bool { return op.Action == "delete" }):
-		return nil, "a skill folder removed together with other changes can't be held for approval as one write"
+		return nil, "a deleted skill directory cannot be combined with other changes in one approval"
 	case len(ops) > maxOps:
-		return nil, fmt.Sprintf("more than %d changes to skills at once can't be held for approval as one write", maxOps)
+		return nil, fmt.Sprintf("more than %d skill changes cannot be staged in one approval", maxOps)
 	}
 	if len(ops) > 1 {
 		for i := range ops {
@@ -215,16 +204,14 @@ func (s *Scope) replayOf(writes []fileWrite) ([]Op, string) {
 	return ops, ""
 }
 
-// The skill_manage operation that makes one write, nil for one that leaves nothing for skill_manage to change, or why none can: a skill's
-// folder goes as a delete, its SKILL.md is made as a create, rewritten as an edit or removed, a file under its support folders written or
-// removed. No other file of a skill, nothing but text, and no skill another of its name comes before can be held
+// opOf converts a single fileWrite into a skill_manage Op, or returns a rejection reason.
 func (s *Scope) opOf(w fileWrite) (*Op, string) {
 	o, file := w.owned, w.owned.File
 	exists := fsx.IsFile(filepath.Join(o.Dir, "SKILL.md"))
 	name := filepath.Base(o.Dir)
 	if exists {
 		if name = s.nameOf(o.Dir); name == "" {
-			return nil, "the skill in " + o.Dir + " can't be held for approval, as another skill of its name comes first for skill_manage"
+			return nil, "the skill in " + o.Dir + " cannot be staged for approval because another skill with that name takes precedence in skill_manage"
 		}
 	}
 	parts := strings.Split(file, "/")
@@ -235,7 +222,7 @@ func (s *Scope) opOf(w fileWrite) (*Op, string) {
 	case w.folder:
 		return nil, onlyFiles
 	case w.after != nil && !utf8.ValidString(*w.after):
-		return nil, "only text can be held for approval, and " + o.Name + "/" + file + " would hold bytes that are not text"
+		return nil, "only UTF-8 text can be staged for approval, and " + o.Name + "/" + file + " contains non-text bytes"
 	case file == "SKILL.md" && !exists:
 		if w.after == nil {
 			return nil, ""
@@ -259,11 +246,10 @@ func (s *Scope) opOf(w fileWrite) (*Op, string) {
 	return nil, onlyFiles
 }
 
-// Category skill_manage makes a new skill in the folder under, or why it makes none there: only right in the folder new skills go to or one
-// category folder below it, under a name it takes that no skill has yet
+// creatable validates whether a new skill directory can be created by skill_manage and returns its category or a rejection reason.
 func (s *Scope) creatable(dir string) (string, string) {
 	base := cmp.Or(s.CreateDir(), s.Dir())
-	where := "a new skill can be held for approval only where skill_manage makes skills, in " + base + " or one category folder below it"
+	where := "a new skill can be staged for approval only in " + base + " or one category subdirectory below it"
 	rel, err := filepath.Rel(fsx.Resolved(base), dir)
 	if err != nil || !filepath.IsLocal(rel) {
 		return "", where
@@ -277,38 +263,38 @@ func (s *Scope) creatable(dir string) (string, string) {
 	case len(parts) > 2 || categoryError(category) != "":
 		return "", where
 	case nameError(name) != "":
-		return "", "skill_manage takes no skill named " + name + ", so a new skill of that name can't be held for approval"
+		return "", "skill_manage cannot create a skill named " + name + ", so it cannot be staged for approval"
 	}
 	if _, found := s.Find(name); found {
-		return "", "a skill named " + name + " already exists, so skill_manage would not make another and the new one can't be held for approval"
+		return "", "a skill named " + name + " already exists, so a duplicate cannot be staged for approval"
 	}
 	return category, ""
 }
 
-// The writes as the user reads them before allowing them: each file's unified diff, or what becomes of it in words
+// shownWrites formats fileWrites as unified diffs or summary lines for an approval prompt.
 func shownWrites(writes []fileWrite) string {
 	parts := make([]string, 0, len(writes))
 	for _, w := range writes {
 		label := w.owned.Name + "/" + w.owned.File
 		switch {
 		case w.folder && w.owned.File == "" && w.after == nil:
-			parts = append(parts, "Deletes the skill "+w.owned.Name+".")
+			parts = append(parts, "Deletes skill "+w.owned.Name+".")
 		case w.folder && w.after == nil:
-			parts = append(parts, "Removes the folder "+w.owned.File+" from the skill "+w.owned.Name+".")
+			parts = append(parts, "Removes directory "+w.owned.File+" from skill "+w.owned.Name+".")
 		case w.folder:
-			parts = append(parts, "Makes the folder "+w.owned.File+" in the skill "+w.owned.Name+".")
+			parts = append(parts, "Creates directory "+w.owned.File+" in skill "+w.owned.Name+".")
 		case w.after == nil:
-			parts = append(parts, "Removes "+w.owned.File+" from the skill "+w.owned.Name+".")
+			parts = append(parts, "Removes "+w.owned.File+" from skill "+w.owned.Name+".")
 		case !utf8.ValidString(*w.after):
-			parts = append(parts, "Writes "+strs.Size(float64(len(*w.after)))+" that are not text to "+label+".")
+			parts = append(parts, "Writes "+strs.Size(float64(len(*w.after)))+" of binary data to "+label+".")
 		default:
-			parts = append(parts, cmp.Or(diff.Files(strs.Deref(w.before), *w.after, label), "The text of "+label+" is unchanged."))
+			parts = append(parts, cmp.Or(diff.Files(strs.Deref(w.before), *w.after, label), "The contents of "+label+" are unchanged."))
 		}
 	}
 	return strings.Join(parts, "\n\n")
 }
 
-// The writes as the changes to files an approval shows beside what it asks, a folder that goes as every file under it
+// writeEdits converts fileWrites into tools.Edit entries for the approval UI.
 func writeEdits(writes []fileWrite) []tools.Edit {
 	var edits []tools.Edit
 	for _, w := range writes {
@@ -323,7 +309,7 @@ func writeEdits(writes []fileWrite) []tools.Edit {
 	return merged(edits)
 }
 
-// The skills the writes change, as a sentence names them
+// named formats the affected skill names as an English phrase.
 func named(writes []fileWrite) string {
 	var names []string
 	for _, w := range writes {
@@ -332,17 +318,13 @@ func named(writes []fileWrite) string {
 		}
 	}
 	if len(names) == 1 {
-		return "the skill " + names[0]
+		return "skill " + names[0]
 	}
-	return "the skills " + strs.And(names)
+	return "skills " + strs.And(names)
 }
 
-// What becomes of generic file changes inside the profile's skills under skills.write_approval, which the file tools ask after their own
-// guards and before they write. The zero value lets them go ahead: with the setting off, for a user's own change, for changes outside every
-// skill and for changes the user allows. The agent asks the user every time, showing every change, with no answer that lets a later change
-// through. A review or the curator never asks. Where nobody answers, the changes are held as the skill_manage operations that make them,
-// which approving applies, the reply naming where the user reviews them and, where nobody can answer, the folder they wait in. Changes no
-// operation can make are refused then. A denial refuses. An error when the changes could not be held, which refuses them too
+// ApproveFiles enforces skills.write_approval for generic file tool edits inside skill directories.
+// Interactive calls prompt the user every time; unattended or unpromptable calls stage replayable ops or refuse unstageable edits.
 func (s *Scope) ApproveFiles(ctx context.Context, env *tools.Env, changes []FileChange) (FilesGated, error) {
 	if !skillsconfig.Approval(s.Config) || actor(ctx) == ActorUser {
 		return FilesGated{}, nil
@@ -360,11 +342,11 @@ func (s *Scope) ApproveFiles(ctx context.Context, env *tools.Env, changes []File
 	alone, unable, reason := nobodyAnswers(platform, gate != nil), "nobody could approve this here", ""
 	switch {
 	case reviewing(ctx) != nil:
-		reason = "A background review made it while nobody watched."
+		reason = "Made by a background review while unattended."
 	case actor(ctx) == ActorCurator:
-		reason = "The curator made it while nobody watched."
+		reason = "Made by the curator while unattended."
 	case gate == nil:
-		reason = "Nobody could be asked where it was made."
+		reason = "No approval prompt was available here."
 	default:
 		err := gate(ctx, tools.Gate{Key: RiskWrite, Description: RiskWrite, Target: shownWrites(writes), Strict: true,
 			Edits: writeEdits(writes)})
@@ -379,8 +361,8 @@ func (s *Scope) ApproveFiles(ctx context.Context, env *tools.Env, changes []File
 		switch reason {
 		case nobodyThere:
 			alone = true
-		case "Nobody answered in time.":
-			unable = "nobody answered in time"
+		case "Timed out waiting for approval.":
+			unable = "timed out waiting for approval"
 		default:
 			unable = "nobody approved this here"
 		}
@@ -390,7 +372,7 @@ func (s *Scope) ApproveFiles(ctx context.Context, env *tools.Env, changes []File
 	}
 	held, err := s.queued(ctx, ops, summarized(ops), reason, platform)
 	if err != nil {
-		return FilesGated{Refused: true, Message: "The change could not be held for approval: " + strs.Sentence(pathError(err)) +
+		return FilesGated{Refused: true, Message: "Failed to stage change for approval: " + strs.Sentence(pathError(err)) +
 			" Nothing was written."}, err
 	}
 	return FilesGated{Held: true, Message: s.heldMessage(held.ID, alone)}, nil

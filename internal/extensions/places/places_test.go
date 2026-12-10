@@ -12,7 +12,7 @@ import (
 	"testing"
 )
 
-// A folder of the tree, made with only its owner writing it, and the files given in it
+// made creates a directory tree with owner-only write permissions and the specified files.
 func made(t *testing.T, dir string, files ...string) string {
 	t.Helper()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -27,7 +27,7 @@ func made(t *testing.T, dir string, files ...string) string {
 			t.Fatal(err)
 		}
 	}
-	// Whatever the mask of new files says, only the owner writes the folders of the tree
+	// Enforce owner-only write permissions regardless of the process umask.
 	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
 		if err == nil && entry.IsDir() {
 			err = os.Chmod(path, 0o755)
@@ -48,9 +48,9 @@ func names(found []Found) []string {
 	return out
 }
 
-// Which folders of a project are found, in which order, and what is refused
+// TestProjectFolders verifies extension discovery order, category nesting, overrides, and refusal reasons.
 func TestProjectFolders(t *testing.T) {
-	// Folders the tree makes are written by their owner alone, whatever mask the test runs under
+	// Keep created directories writable only by the owner regardless of the test umask.
 	defer syscall.Umask(syscall.Umask(0o022))
 	base, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -73,7 +73,7 @@ func TestProjectFolders(t *testing.T) {
 	}
 
 	if got := Root(session); got != root {
-		t.Fatalf("root of %s is %s, want %s", session, got, root)
+		t.Fatalf("Root(%s) = %s, want %s", session, got, root)
 	}
 	found, refused := Find(session, root)
 	if want := []string{"alpha@b", "delta@a", "gamma@a", "beta@repo"}; !reflect.DeepEqual(names(found), want) {
@@ -83,9 +83,9 @@ func TestProjectFolders(t *testing.T) {
 		t.Fatalf("found %+v", found)
 	}
 	says := map[string]string{
-		filepath.Join(plugins, "alpha"):  "An extension named alpha closer to the session's folder",
-		filepath.Join(plugins, "escape"): "It is a link that leads out of the project, to " + outside + ".",
-		filepath.Join(plugins, "open"):   "Every user of this computer can change it, so they could add their own code.",
+		filepath.Join(plugins, "alpha"):  "Overridden by a closer extension named alpha",
+		filepath.Join(plugins, "escape"): "Symlink points outside the project to " + outside + ".",
+		filepath.Join(plugins, "open"):   "Any user on this computer can modify this directory and add untrusted code.",
 	}
 	if len(refused) != len(says) {
 		t.Fatalf("refused %+v", refused)
@@ -96,31 +96,31 @@ func TestProjectFolders(t *testing.T) {
 		}
 	}
 
-	// A folder of extensions others can change is refused whole
+	// A plugins directory writable by others must be refused completely.
 	shared := made(t, filepath.Join(base, "shared"), ".git/HEAD", ".icebath/plugins/one/extension.yaml")
 	if err := os.Chmod(filepath.Join(shared, ".icebath", "plugins"), 0o777); err != nil {
 		t.Fatal(err)
 	}
 	found, refused = Find(shared, Root(shared))
-	if len(found) != 0 || len(refused) != 1 || !strings.Contains(refused[0].Why, "Every user of this computer can change "+
+	if len(found) != 0 || len(refused) != 1 || !strings.Contains(refused[0].Why, "Any user on this computer can modify "+
 		filepath.Join(shared, ".icebath", "plugins")) {
 		t.Fatalf("shared: found %v, refused %+v", names(found), refused)
 	}
 
-	// A folder in no repository is its own project, and a session outside the root given is its own project too
+	// A directory outside any git repository is treated as its own project root.
 	lone := made(t, filepath.Join(base, "lone"), ".icebath/plugins/solo/extension.yaml")
 	if Root(lone) != lone {
-		t.Fatalf("root of a folder in no repository is %s", Root(lone))
+		t.Fatalf("Root(%s) = %s, want %s", lone, Root(lone), lone)
 	}
 	found, _ = Find(lone, root)
 	if !reflect.DeepEqual(names(found), []string{"solo@lone"}) {
 		t.Fatalf("lone: %v", names(found))
 	}
 	if id, err := Identity(lone); err != nil || id == "" {
-		t.Fatalf("identity %q %v", id, err)
+		t.Fatalf("Identity(%q) = %q, %v", lone, id, err)
 	}
 	if again, _ := Identity(lone); again != mustIdentity(t, lone) {
-		t.Fatal("a folder's identity changed")
+		t.Fatal("directory identity changed between calls")
 	}
 }
 

@@ -13,20 +13,17 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// Sessions of a skill the answer names at most, how many there were said beside
+// Maximum session IDs included per skill in an insights response alongside the total count.
 const skillSessions = 10
 
-// Analytics answers what the sessions of the requested profile, or of the profile in use, used when they started after the requested
-// moment, or ever when the request leaves it unset: the rows the usage dashboard reads, by day, by model, in total, by model and provider
-// from the session counters and from the model call records, and by helper task. The totals count only the sessions with a model when the
-// request asks for that
+// Analytics returns daily, per-model, route, and task usage metrics for the requested profile after request.GetAfter().
 func (s *service) Analytics(ctx context.Context, request *sessionsv1.AnalyticsRequest) (*sessionsv1.AnalyticsResponse, error) {
-	// An unset after takes every session, which the zero time does: every stored start comes after it
+	// An unset After defaults to time.Time{}, which precedes all stored session start timestamps.
 	var after time.Time
 	if moment := request.GetAfter(); moment != nil {
 		if moment.CheckValid() != nil {
-			return nil, connect.NewError(connect.CodeInvalidArgument, "The moment to read the usage after is not a valid time. Send a time between "+
-				"the years 1 and 9999, or none to read every session.")
+			return nil, connect.NewError(connect.CodeInvalidArgument, "Invalid timestamp for after filter. Provide a timestamp between "+
+				"years 1 and 9999, or omit it to include all sessions.")
 		}
 		after = moment.AsTime()
 	}
@@ -60,14 +57,14 @@ func (s *service) Analytics(ctx context.Context, request *sessionsv1.AnalyticsRe
 	return out, nil
 }
 
-// A row of a usage read as the answer carries it. A nil sum or average leaves its field unset, and so does a zero time of last use
+// usageRow converts a store UsageRow to its protobuf representation, leaving nil pointers and zero timestamps unset.
 func usageRow(row sessions.UsageRow) *sessionsv1.UsageRow {
 	return &sessionsv1.UsageRow{Day: row.Day, Model: row.Model, Provider: row.Provider, Task: row.Task, Input: row.Input, Output: row.Output,
 		CacheRead: row.CacheRead, CacheWrite: row.CacheWrite, Reasoning: row.Reasoning, EstimatedCost: row.Estimated, ActualCost: row.Actual,
 		Sessions: row.Sessions, ApiCalls: row.Calls, ToolCalls: row.ToolCalls, LastUsed: stamp(row.LastUsed), AverageTokens: row.AverageTokens}
 }
 
-// The report as the service answers it, of the profile named
+// insighted converts an aggregated insights.Report into a protobuf InsightsResponse.
 func insighted(profile string, r insights.Report) *sessionsv1.InsightsResponse {
 	out := &sessionsv1.InsightsResponse{Days: int32(r.Days), Profile: profile, Source: r.Source, Sessions: r.Sessions, Messages: r.Messages,
 		ToolCalls: r.ToolCalls, Input: r.Usage.Input, Output: r.Usage.Output, Cached: r.Usage.CacheRead, CacheWrite: r.Usage.CacheWrite,
@@ -104,7 +101,7 @@ func insighted(profile string, r insights.Report) *sessionsv1.InsightsResponse {
 	return out
 }
 
-// Tallies as the answer carries them
+// tallies converts insights.Tally values to protobuf Tally messages.
 func tallies(in []insights.Tally) []*sessionsv1.Tally {
 	out := make([]*sessionsv1.Tally, len(in))
 	for i, t := range in {
@@ -114,7 +111,7 @@ func tallies(in []insights.Tally) []*sessionsv1.Tally {
 	return out
 }
 
-// Time as the answer carries it, unset for none
+// stamp converts at to a protobuf Timestamp (returning nil when at is zero).
 func stamp(at time.Time) *timestamppb.Timestamp {
 	if at.IsZero() {
 		return nil
@@ -122,7 +119,7 @@ func stamp(at time.Time) *timestamppb.Timestamp {
 	return timestamppb.New(at)
 }
 
-// What the answer says of a session insights name, of the profile named
+// sessionOf converts an insights.Session summary into a protobuf Session for profile.
 func sessionOf(profile string, s insights.Session) *sessionsv1.Session {
 	return &sessionsv1.Session{Id: s.ID, Title: s.Title, Profile: profile, Source: cmp.Or(s.Created, s.Source), Surface: s.Source, Model: s.Model,
 		Provider: s.Provider, Directory: s.Folder, Created: stamp(s.Started), Ended: stamp(s.Ended), Messages: s.Messages, ToolCalls: s.ToolCalls,

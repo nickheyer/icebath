@@ -18,27 +18,18 @@ type Registrant interface {
 
 type Registry struct {
 	registrants registry.List[Registrant]
-	// What the host gives every client it and the registries nested in it make, nil in a registry of no host
+	// Host-shared state inherited from the root transport, or nil if standalone.
 	host *host
-	// What the host and the registries nested in it share
+	// Cross-registry shared state (such as prompt-cache scaffolds).
 	common *common
 }
 
-// What every registry of one host shares: the scaffolds whose end a prompt cache boundary goes at
+// shared returns the registry's shared state, initializing a local instance if standalone.
 type common struct {
 	scaffolds *scaffolds
 }
 
-// What the registry shares with its host, its own when it belongs to none
-func (r *Registry) shared() *common {
-	if r.common == nil {
-		r.common = &common{scaffolds: &scaffolds{}}
-	}
-	return r.common
-}
-
-// Settings and kinds of provider the clients of the host read, the models host a replay asks what is known of its model, the stalls of each
-// session, and the registry every registrant of the host is in, whose registrants that stand on the wire each request goes through
+// host stores transport-wide configuration, provider metadata, learned model facts, stall tracking, and root registry.
 type host struct {
 	config    *config.Config
 	providers *provider.Registry
@@ -59,25 +50,32 @@ func (r *Registry) Factories() map[provider.APIMode]provider.Factory {
 	return factories
 }
 
-// Registrant whose routes keep the messages of each session themselves, such as an agent program that holds a thread of its own:
-// icebath's context engine leaves their sessions alone, and compacting one asks the registrant
+func (r *Registry) shared() *common {
+	if r.common == nil {
+		r.common = &common{scaffolds: &scaffolds{}}
+	}
+	return r.common
+}
+
+// Register adds a registrant to this registry.
+// Holder is implemented by registrants for providers that manage session message history externally
+// (such as external agent protocols), delegating compaction to the provider.
 type Holder interface {
-	// Whether the route's provider keeps the messages of its sessions itself
+	// Holds reports whether the provider for route stores session history externally.
 	Holds(route provider.Route) bool
-	// Compacts the messages the route's provider keeps for the session
+	// Compact compacts external session history for session on route.
 	Compact(ctx context.Context, cfg *config.Config, route provider.Route, session string) (Compaction, error)
 }
 
-// What came of a compaction a holder was asked for
+// Compaction describes the result of an external Holder compaction request.
 type Compaction struct {
-	// A sentence of what came of it
+	// Summary message returned by the provider.
 	Said string
-	// The provider keeps nothing of the session yet, so nothing was compacted
+	// True if the provider had no stored session history to compact.
 	Skipped bool
 }
 
-// Registrant that keeps the messages of the route's sessions, those of the registries nested in this one included. nil when none does,
-// and for no registry
+// holder searches r and nested registries for a Holder supporting route.
 func (r *Registry) holder(route provider.Route) Holder {
 	if r == nil {
 		return nil
@@ -96,12 +94,12 @@ func (r *Registry) holder(route provider.Route) Holder {
 	return nil
 }
 
-// Whether a registrant keeps the messages of the route's sessions itself
+// Holds reports whether any registered Holder manages session history for route.
 func (r *Registry) Holds(route provider.Route) bool {
 	return r.holder(route) != nil
 }
 
-// Compacts the messages the route's provider keeps for the session, with what came of it. false when no registrant keeps it
+// Compact delegates session compaction to the matching Holder for route, returning false if none handles it.
 func (r *Registry) Compact(ctx context.Context, cfg *config.Config, route provider.Route, session string) (Compaction, bool, error) {
 	found := r.holder(route)
 	if found == nil {
@@ -111,18 +109,16 @@ func (r *Registry) Compact(ctx context.Context, cfg *config.Config, route provid
 	return done, true, err
 }
 
-// Registrant whose replies keep checkpoints of the provider's own compaction under a carrier key, of which only the newest is replayed, so
-// a newer one makes every older one dead weight in the stored rows
+// Shedder is implemented by registrants with carriers that store provider compaction checkpoints,
+// allowing obsolete checkpoints superseded by newer responses to be pruned from stored messages.
 type Shedder interface {
-	// Whether the carrier the registrant keeps under the key holds a checkpoint
+	// Checkpointed reports whether carrier under key contains a provider compaction checkpoint.
 	Checkpointed(key string, carrier []byte) bool
-	// The carrier kept under the key without the checkpoints the newer carrier, the one of the reply just stored, shadows, every other item
-	// kept, and whether it held any. nil when nothing is left
+	// Shed strips checkpoints from carrier that are superseded by newer, returning nil if nothing remains.
 	Shed(key string, newer, carrier []byte) ([]byte, bool)
 }
 
-// Registrant that keeps checkpoints in the carrier under the key, those of the registries nested in this one included. nil when none does,
-// and for no registry
+// Shedder searches r and nested registries for a Shedder matching key and carrier.
 func (r *Registry) Shedder(key string, carrier []byte) Shedder {
 	if r == nil {
 		return nil
@@ -157,8 +153,7 @@ func (r *Registry) Client(route provider.Route) (provider.Client, error) {
 	return &kept{registry: r, client: client}, nil
 }
 
-// Client whose kind readies what answers each request before it goes out, such as a server of this computer started and its model loaded,
-// the request sent on the route the readying gives
+// prepared wraps a client to run spec.Prepare (e.g. starting a local server or loading a model) before streaming.
 type prepared struct {
 	registry *Registry
 	client   provider.Client
@@ -191,8 +186,7 @@ func (p *prepared) Stream(ctx context.Context, request *provider.Request, fn pro
 	return p.client.Stream(ctx, request, fn)
 }
 
-// Route as the wire that sends its requests takes it: a chat completions route at an address that serves another API in their place goes to
-// that API's wire, as the route's resolved kind says, else the kinds given, such as the one that claims the address
+// wired resolves the effective API mode for chat-completions routes targeting endpoints that serve another mode.
 func wired(route provider.Route, kinds ...provider.Spec) provider.Route {
 	if route.Mode != provider.ModeChatCompletions {
 		return route
@@ -206,8 +200,7 @@ func wired(route provider.Route, kinds ...provider.Spec) provider.Route {
 	return route
 }
 
-// addressed returns the kinds besides the route's resolved kind that say which API its address serves: the kind the host names the route
-// by when it resolved to none, then the kind that claims the address. None for a registry of no host
+// addressed returns candidate provider specs for route's provider name and base URL.
 func (r *Registry) addressed(route provider.Route) []provider.Spec {
 	providers := r.kinds()
 	if providers == nil {
@@ -225,14 +218,13 @@ func (r *Registry) addressed(route provider.Route) []provider.Spec {
 	return out
 }
 
-// Client of the route's API, the JSON schemas of its requests in a form every provider takes, the reasoning blocks of its reply text taken
-// out, each attempt it sends recorded and told to the request, its replies cut once they turn into a runaway loop and its broken streams
-// asked again
+// make constructs the transport client stack (token exchange, schema fitting, reasoning scrubbing,
+// attempt recording, runaway-loop detection, and stream retries) for route.
 func (r *Registry) make(route provider.Route) (provider.Client, error) {
 	route = wired(route, r.addressed(route)...)
 	factory, ok := r.Factories()[route.Mode]
 	if !ok {
-		return nil, fmt.Errorf("%s uses a request format, %s, that icebath doesn't support.", route.Provider, route.Mode)
+		return nil, fmt.Errorf("%s uses an unsupported request format: %s.", route.Provider, route.Mode)
 	}
 	made, err := factory(route)
 	if err != nil {
@@ -242,7 +234,7 @@ func (r *Registry) make(route provider.Route) (provider.Client, error) {
 	if r.host != nil {
 		root = r.host.root
 	}
-	// A route whose key is minted as requests go out has its key asked before each request, with or without a host
+	// Refresh dynamic route tokens before each request regardless of whether a host is attached.
 	if root != nil || route.Token != nil {
 		made = &exchanged{root: root, factory: factory, client: made}
 	}
@@ -265,7 +257,7 @@ func New(cfg *config.Config) *Transport {
 	return t
 }
 
-// Adds a registrant, a nested registry sharing what the host keeps and giving its clients what the host gives its own
+// Register adds a registrant, propagating host and shared state to nested registries.
 func (t *Transport) Register(registrant Registrant) {
 	if nested, ok := registrant.(*Registry); ok {
 		nested.common, nested.host = t.Registry.common, t.Registry.host
@@ -273,23 +265,22 @@ func (t *Transport) Register(registrant Registrant) {
 	t.Registry.Register(registrant)
 }
 
-// Keeps the static scaffold of a user message just built from a template, such as a skill command's, so the prompt cache boundary of the
-// requests that carry it goes where the scaffold ends
+// Scaffold registers a static template prefix for user messages so prompt cache markers can end after it.
 func (t *Transport) Scaffold(prefix string) {
 	t.shared().scaffolds.add(prefix)
 }
 
-// Kinds of provider the host's clients name in what they tell the user, such as the provider whose credential was renewed
+// Describe attaches the provider registry used for display names and spec lookups.
 func (t *Transport) Describe(providers *provider.Registry) {
 	t.host.providers = providers
 }
 
-// Models host a replay of the host asks what is known of its model, such as the least output the model takes
+// Know attaches the Knower host used for model capability and output-limit lookups during replays.
 func (t *Transport) Know(models Knower) {
 	t.host.models = models
 }
 
-// Models host the registry's host was given, nil for a registry of no host
+// knower returns the attached Knower host, or nil if unavailable.
 func (r *Registry) knower() Knower {
 	if r == nil || r.host == nil {
 		return nil

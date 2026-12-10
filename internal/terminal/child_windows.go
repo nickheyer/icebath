@@ -10,7 +10,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// Marks both pipe handles inheritable for this child alone and hands it their values
+// attachPipe marks both pipe handles inheritable for this child process and returns their handle values.
 func attachPipe(cmd *exec.Cmd, replies, requests *os.File) (ChildPipe, error) {
 	handles := []windows.Handle{windows.Handle(replies.Fd()), windows.Handle(requests.Fd())}
 	if cmd.SysProcAttr == nil {

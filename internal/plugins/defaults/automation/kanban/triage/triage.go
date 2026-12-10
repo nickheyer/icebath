@@ -24,16 +24,16 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// The helper sessions that write up and split the tasks people drop into triage
+// Triage runs helper-model specification and decomposition on triage tasks.
 type Triage struct {
-	// Settings every profile shares, which hold those of the board
+	// Shared settings across all profiles, including kanban config.
 	config    *config.Config
 	boards    *board.Boards
 	host      *runner.Runner
 	providers *provider.Registry
 
 	mu sync.Mutex
-	// Tasks a helper model is asked of in this icebath now, by board and id, which no second question goes to meanwhile
+	// Active helper requests keyed by board/task to prevent concurrent calls for the same task.
 	asking map[string]bool
 }
 
@@ -41,7 +41,7 @@ func New(cfg *config.Config, boards *board.Boards, host *runner.Runner, provider
 	return &Triage{config: cfg, boards: boards, host: host, providers: providers, asking: map[string]bool{}}
 }
 
-// How writing up or splitting one task went, with alpha's words for the reasons
+// Outcome describes the result of specifying or decomposing a single triage task.
 type Outcome struct {
 	Task     string
 	OK       bool
@@ -50,10 +50,10 @@ type Outcome struct {
 	Children []string
 }
 
-// Most triage tasks Pending gives
+// Maximum number of triage tasks returned by Pending.
 const pendingLimit = 1000
 
-// Ids of the triage tasks of the board, of the tenant when given, at most 1000
+// Pending lists up to pendingLimit triage task IDs on the board, optionally filtered by tenant.
 func (t *Triage) Pending(ctx context.Context, store *board.Store, tenant string) ([]string, error) {
 	tasks, err := store.Tasks(ctx, board.Filter{Status: board.Triage, Tenant: tenant, Limit: pendingLimit})
 	if err != nil {
@@ -66,17 +66,14 @@ func (t *Triage) Pending(ctx context.Context, store *board.Store, tenant string)
 	return ids, nil
 }
 
-// Whether the helper task of the name has a model to run on for the profile
+// Ready reports whether the auxiliary helper task has a configured or fallback provider for cfg.
 func (t *Triage) Ready(cfg *config.Config, task string) bool {
-	// A helper session runs on the provider its settings name, otherwise on one of the profile's own with the profile's model, so it has a
-	// model wherever the profile has a provider
+	// Fall back to any configured profile provider when no task-specific auxiliary provider is set.
 	held := auxiliary.Held(cfg, t.providers, task)
 	return held.Provider != "" || len(t.providers.Instances(cfg)) > 0
 }
 
-// Limits of the board's warnings as the shared settings give them, and whether the helper models that write up and split triage tasks have
-// a model to run on for the planner profile: the one the settings name while it is a profile of this computer, otherwise the default, as
-// the splits run. The one reading of them that /kanban, the screen and the workers' kanban_show share
+// Health returns board diagnostic thresholds and helper-model readiness for the effective planner profile.
 func (t *Triage) Health() board.Health {
 	cfg := t.config
 	planner := strings.TrimSpace(cfg.GetString(kanbanconfig.Planner))
@@ -92,7 +89,7 @@ func (t *Triage) Health() board.Health {
 		Decomposer: t.Ready(owner, kanbanconfig.DecomposeTask)}
 }
 
-// The task when it waits in triage, otherwise why it is neither written up nor split
+// waiting loads task id and verifies it is in triage, returning an error reason otherwise.
 func (t *Triage) waiting(ctx context.Context, store *board.Store, id string) (board.Task, string) {
 	task, err := store.Task(ctx, id)
 	switch {
@@ -106,7 +103,7 @@ func (t *Triage) waiting(ctx context.Context, store *board.Store, id string) (bo
 	return task, ""
 }
 
-// Profiles of this computer, the default first, each with its display name when set. And their names
+// roster returns all local profiles with optional display names, plus a lookup set of valid profile names.
 func (t *Triage) roster() ([]member, map[string]bool) {
 	names := t.boards.Profiles()
 	roster, known := make([]member, 0, len(names)), make(map[string]bool, len(names))
@@ -117,7 +114,7 @@ func (t *Triage) roster() ([]member, map[string]bool) {
 	return roster, known
 }
 
-// First of the names that is a profile of this computer, otherwise the fallback
+// pick returns the first name present in known, or fallback if none match.
 func pick(known map[string]bool, fallback string, names ...string) string {
 	for _, name := range names {
 		if name = strings.TrimSpace(name); known[name] {
@@ -127,24 +124,20 @@ func pick(known map[string]bool, fallback string, names ...string) string {
 	return fallback
 }
 
-// How long a helper session may run when the time limit of its helper task holds none
+// Default helper session timeout when the auxiliary task config leaves it unset.
 const ceiling = 10 * time.Minute
 
-// One question a helper model is asked of a task
+// question defines a single-shot prompt request sent to a triage helper model.
 type question struct {
-	// Helper task that answers it, and what a user calls that task
+	// Auxiliary task key and display title.
 	task, title string
-	// Board and task it is about
+	// Target board slug and task ID.
 	board, id string
-	// What the transcript shows in place of the text, what the model is told on top of what every session is told, and the text it is
-	// sent
+	// Transcript display label, system instructions, and user prompt text.
 	display, instructions, text string
 }
 
-// Asks the helper model in a session of the profile of its own that calls no tool, nobody answers and no list of sessions shows, on the
-// provider, model and reasoning effort the helper task is held to, the profile's own for each it leaves empty, for as long as the time
-// limit of the helper task: the text the model answered, or why it answered none. One question about a task goes at a time in this
-// icebath. The session is deleted once it ended, and stopped when the context ends first
+// ask dispatches a hidden, restricted helper session for one triage task, enforces single-flight per task, and deletes the ephemeral session afterward.
 func (t *Triage) ask(ctx context.Context, as string, q question) (string, string) {
 	asked := q.board + "/" + q.id
 	t.mu.Lock()
@@ -152,7 +145,7 @@ func (t *Triage) ask(ctx context.Context, as string, q question) (string, string
 	t.asking[asked] = true
 	t.mu.Unlock()
 	if busy {
-		return "", "task is already being written up or split"
+		return "", "task is already being specified or decomposed"
 	}
 	defer func() {
 		t.mu.Lock()
@@ -163,7 +156,7 @@ func (t *Triage) ask(ctx context.Context, as string, q question) (string, string
 	held := auxiliary.Held(cfg, t.providers, q.task)
 	if held.Missing != "" {
 		log.Warn().Str("task", q.task).Str("profile", as).Str("provider", held.Missing).
-			Msg("A task board helper model uses a provider that the profile no longer has, so it runs on the profile's own model")
+			Msg("Configured auxiliary provider missing on profile; falling back to profile default model")
 	}
 	limit := cfg.GetDuration(auxiliary.Task{Name: q.task}.Key(auxiliaryconfig.Timeout))
 	if limit <= 0 {
@@ -193,22 +186,22 @@ func (t *Triage) ask(ctx context.Context, as string, q question) (string, string
 	return strings.TrimSpace(finished.Reply.Text), ""
 }
 
-// Deletes the session a helper model answered in, with the sessions it went on in, which nobody reads again
+// forget deletes an ephemeral helper session and its continuations from the session store.
 func (t *Triage) forget(ctx context.Context, cfg *config.Config, session string) {
 	if session == "" {
 		return
 	}
 	store, err := t.host.Store(cfg)
 	if err != nil {
-		log.Debug().Str("session", session).Err(err).Msg("A task board helper model's session was not deleted")
+		log.Debug().Str("session", session).Err(err).Msg("Failed to open store to delete helper session")
 		return
 	}
 	if _, err := store.Delete(context.WithoutCancel(ctx), session); err != nil {
-		log.Debug().Str("session", session).Err(err).Msg("A task board helper model's session was not deleted")
+		log.Debug().Str("session", session).Err(err).Msg("Failed to delete helper session")
 	}
 }
 
-// The JSON object a reply holds: its text from the first { to the last } once the fences are taken off, nil when that is no object
+// object strips fence regex matches and parses the outermost JSON object from reply, or returns nil.
 func object(reply string, fence *regexp.Regexp) map[string]any {
 	if reply == "" {
 		return nil
@@ -225,7 +218,7 @@ func object(reply string, fence *regexp.Regexp) map[string]any {
 	return out
 }
 
-// Title and body of a reply, each empty when it is missing or blank: the title trimmed, the body as the model wrote it
+// written extracts trimmed title and raw body from a parsed helper JSON object.
 func written(reply map[string]any) (string, string) {
 	title, _ := reply["title"].(string)
 	body, _ := reply["body"].(string)
@@ -235,8 +228,7 @@ func written(reply map[string]any) (string, string) {
 	return strings.TrimSpace(title), body
 }
 
-// Whether a value of a reply counts as given, as the helper model means it: true, a number other than zero, or text, a list or an object
-// that is not empty
+// truthy reports whether a JSON value is non-empty and non-zero.
 func truthy(value any) bool {
 	switch v := value.(type) {
 	case bool:
@@ -253,7 +245,7 @@ func truthy(value any) bool {
 	return false
 }
 
-// Why a change of the board did not land: the task gone, the words given for a task that moved on meanwhile, or what the board failed for
+// failed formats a board store error for triage outcomes, returning moved when a Board Refusal indicates concurrent state change.
 func failed(err error, moved string) string {
 	if errors.Is(err, board.ErrNoTask) {
 		return "unknown task id"

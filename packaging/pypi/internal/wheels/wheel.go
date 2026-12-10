@@ -15,23 +15,20 @@ import (
 )
 
 const (
-	// Name of the distribution on PyPI, and the name its files carry
 	distribution = "icebath-cli"
 	fileName     = "icebath_cli"
 	summary      = "A tiling agentic harness and netrunner toolkit"
 )
 
-// Description PyPI shows, Markdown
 const description = "# icebath\n\n" +
 	"A tiling agentic harness and netrunner toolkit for a deep dive beyond the blackwall.\n\n" +
-	"icebath runs coding and research agents in a terminal app of tiled windows, serves them to chat apps and other programs, and keeps " +
-	"their sessions, schedules and memory on this computer.\n\n" +
+	"icebath runs coding and research agents in tiled terminal windows, exposes them to chat apps and external clients, and stores " +
+	"their sessions, schedules, and memory locally.\n\n" +
 	"```sh\npipx install icebath-cli\nicebath\n```\n\n" +
-	"`uv tool install icebath-cli` and `pip install icebath-cli` install it too. The package holds the program itself, built for this " +
-	"computer: no Python code runs when icebath starts. Where no build fits, pip builds it from source with Go.\n\n" +
-	"Every other way to install icebath is at https://icebath.app.\n"
+	"`uv tool install icebath-cli` and `pip install icebath-cli` also install it. Each wheel bundles the native binary directly, with no " +
+	"Python wrapper at runtime. When no prebuilt wheel matches your platform, pip compiles from source using Go.\n\n" +
+	"See https://icebath.app for other installation methods.\n"
 
-// Classifiers of the distribution, each one of PyPI's trove classifiers
 var classifiers = []string{
 	"Environment :: Console",
 	"Intended Audience :: Developers",
@@ -45,10 +42,10 @@ var classifiers = []string{
 	"Topic :: Terminals",
 }
 
-// Date of every member of a wheel, the oldest a zip names, so a wheel of the same program is the same file
+// Fixed ZIP timestamp (1980-01-01) for reproducible wheel archives.
 var epoch = time.Date(1980, 1, 1, 0, 0, 0, 0, time.UTC)
 
-// METADATA of a wheel and PKG-INFO of the sdist, metadata 2.4
+// metadata returns Core Metadata 2.4 text for METADATA and PKG-INFO.
 func metadata(version string) string {
 	lines := []string{
 		"Metadata-Version: 2.4",
@@ -75,7 +72,7 @@ func metadata(version string) string {
 	return strings.Join(lines, "\n")
 }
 
-// WHEEL of a wheel of the platform tags: not pure Python, one tag line for each
+// wheelFile returns the WHEEL metadata contents for the given platform tags.
 func wheelFile(tags []string) string {
 	lines := []string{"Wheel-Version: 1.0", "Generator: icebath", "Root-Is-Purelib: false"}
 	for _, tag := range tags {
@@ -84,21 +81,19 @@ func wheelFile(tags []string) string {
 	return strings.Join(lines, "\n") + "\n"
 }
 
-// One member of a wheel: its path in the archive, its bytes and its permission bits
 type member struct {
 	name string
 	data []byte
 	mode os.FileMode
 }
 
-// sha256 of the bytes as RECORD writes it, urlsafe base64 without padding
+// digest formats the SHA-256 hash of data for a wheel RECORD entry.
 func digest(data []byte) string {
 	sum := sha256.Sum256(data)
 	return "sha256=" + base64.RawURLEncoding.EncodeToString(sum[:])
 }
 
-// Writes the wheel of the program for the platform tags into the folder: the program as the script pip puts on PATH, run bits kept, the
-// metadata, the license and RECORD last, listing every member and itself. Its path
+// writeWheel writes a binary wheel for tags to out and returns the output path.
 func writeWheel(out, version, script string, program []byte, tags []string, license []byte) (string, error) {
 	info := fileName + "-" + version + ".dist-info"
 	members := []member{
@@ -122,7 +117,7 @@ func writeWheel(out, version, script string, program []byte, tags []string, lice
 	for _, m := range members {
 		if err := writeMember(zw, m); err != nil {
 			f.Close()
-			return "", fmt.Errorf("The wheel %s could not be written: %v.", path, err)
+			return "", fmt.Errorf("write wheel %s: %v", path, err)
 		}
 	}
 	if err := zw.Close(); err != nil {
@@ -132,11 +127,10 @@ func writeWheel(out, version, script string, program []byte, tags []string, lice
 	return path, f.Close()
 }
 
-// Version of the ZIP format a member compressed with deflate takes to read, 2.0, which is also the version the member says made it
+// ZIP format 2.0 (minimum required for deflate compression).
 const zipVersion = 20
 
-// Writes one member with its checksum and its sizes in the header before its bytes. A member compressed as it is written has them in a
-// data descriptor after its bytes instead, and PyPI takes no archive that holds one (https://docs.pypi.org/archives)
+// writeMember pre-compresses data so CRC32 and sizes go into the local file header; PyPI rejects ZIP data descriptors (https://docs.pypi.org/archives).
 func writeMember(zw *zip.Writer, m member) error {
 	var packed bytes.Buffer
 	deflater, err := flate.NewWriter(&packed, flate.DefaultCompression)

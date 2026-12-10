@@ -4,5 +4,5 @@ package tools
 
 import "os/exec"
 
-// parentHandle does nothing on Unix: a local kernel dies with icebath through its process group, so it does not inherit any icebath handle.
+// parentHandle is a no-op on Unix because the kernel process group exits with icebath.
 func parentHandle(map[string]string, *exec.Cmd) func() { return func() {} }

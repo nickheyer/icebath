@@ -14,13 +14,13 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// lineageRead is one statement a read ran, with its arguments
+// lineageRead records one SQL statement executed during a read and its bound arguments.
 type lineageRead struct {
 	text string
 	args []any
 }
 
-// lineageReadLog runs every statement on q and keeps each one, so a test sees what a read asked of the database
+// lineageReadLog wraps a querier to record every SQL statement executed during a test.
 type lineageReadLog struct {
 	q     querier
 	reads []lineageRead
@@ -41,7 +41,7 @@ func (l *lineageReadLog) QueryRowContext(ctx context.Context, query string, args
 	return l.q.QueryRowContext(ctx, query, args...)
 }
 
-// lineageWide reports whether an argument of the statement is a JSON list that names more than one of the sessions
+// lineageWide reports whether any argument in read is a JSON array containing more than one segment id.
 func lineageWide(read lineageRead, segments []string) bool {
 	for _, arg := range read.args {
 		text, ok := arg.(string)
@@ -65,8 +65,7 @@ func lineageWide(read lineageRead, segments []string) bool {
 	return false
 }
 
-// lineageSorts plans each statement of the log that reads more than one of the sessions and returns those that SQLite runs through a
-// temporary b-tree, each with its plan, and how many statements it planned
+// lineageSorts runs EXPLAIN QUERY PLAN on multi-segment queries in log and returns any that use TEMP B-TREE along with the planned count.
 func lineageSorts(t *testing.T, db *sql.DB, log *lineageReadLog, segments []string) ([]string, int) {
 	t.Helper()
 	var sorted []string
@@ -102,9 +101,8 @@ func lineageSorts(t *testing.T, db *sql.DB, log *lineageReadLog, segments []stri
 	return sorted, planned
 }
 
-// tailLineage builds a compression lineage of the given number of sessions that each hold count messages of their own, oldest session
-// first. Every continuation starts with a summary and carries the last two messages of its parent with their uids, the way a compression
-// carries the kept tail
+// tailLineage creates a compression lineage of segments sessions, each with count messages, carrying the last two messages forward in
+// each continuation.
 func tailLineage(t *testing.T, segments, count int) (*store, []string, func(string, ...any)) {
 	t.Helper()
 	ctx := t.Context()
@@ -135,7 +133,7 @@ func tailLineage(t *testing.T, segments, count int) (*store, []string, func(stri
 	return st, ids, exec
 }
 
-// tailView is a view of a lineage read: the row filter and the fold its whole read uses
+// tailView pairs a session view with its SQL row filter and folding function.
 type tailView struct {
 	name   string
 	view   sessions.View
@@ -143,8 +141,7 @@ type tailView struct {
 	fold   func([]placedRow) []placedRow
 }
 
-// tailViews are the three views of a lineage read: the shown messages by the lineage rule, and the active rows and every row by a fold
-// that keeps a taken-back row
+// tailViews returns the three lineage read views (Display, Model, All).
 func tailViews() []tailView {
 	return []tailView{
 		{name: "display", view: sessions.Display, fold: func(rows []placedRow) []placedRow { return shown(rows, shownFold{Removed: true}) }},
@@ -153,7 +150,7 @@ func tailViews() []tailView {
 	}
 }
 
-// wholeLineagePage cuts the page of the read the way the whole-lineage read does, from the fold of every row of every session at once
+// wholeLineagePage computes the expected page by folding all segments together.
 func wholeLineagePage(t *testing.T, q querier, segments []string, read sessions.Read, v tailView) ([]shownEntry, bool) {
 	t.Helper()
 	states, err := lineageStates(t.Context(), q, segments, v.filter)
@@ -163,9 +160,7 @@ func wholeLineagePage(t *testing.T, q querier, segments []string, read sessions.
 	return pageShown(shownEntries(v.fold(states)), read.Limit, read.Offset, read.Latest, read.Before)
 }
 
-// lineageWalk pages the lineage back from its newest end, limit messages a page, each page before the cursor of the page after it. It
-// fails the test when the tail read answers a page other than the whole read's, and returns the messages walked, oldest first, with the
-// number of pages the tail read answered
+// lineageWalk pages backward from the newest end, comparing tailPage against full-lineage reads and returning walked entries and tail hits.
 func lineageWalk(t *testing.T, q querier, segments []string, v tailView, limit int) ([]shownEntry, int) {
 	t.Helper()
 	read := sessions.Read{View: v.view, Limit: &limit, Latest: true}
@@ -180,7 +175,7 @@ func lineageWalk(t *testing.T, q querier, segments []string, v tailView, limit i
 		if ok {
 			answered++
 			if !slices.Equal(got, want) || !more {
-				t.Fatalf("%s, limit %d: the tail read cuts %v before %v, the whole read %v with more %v", v.name, limit, got, read.Before, want, more)
+				t.Fatalf("%s, limit %d: tailPage returned %v before %v, want %v with more=%v", v.name, limit, got, read.Before, want, more)
 			}
 		}
 		walked = append(slices.Clone(want), walked...)
@@ -190,13 +185,11 @@ func lineageWalk(t *testing.T, q querier, segments []string, v tailView, limit i
 		next := sessions.CursorFor(want[0].Position, want[0].First, v.view, segments[0])
 		read.Before = &next
 	}
-	t.Fatalf("%s, limit %d: the walk did not reach the oldest message", v.name, limit)
+	t.Fatalf("%s, limit %d: walk did not reach the oldest message", v.name, limit)
 	return nil, 0
 }
 
-// A latest page the tail read answers is the page the whole-lineage read cuts, with more messages before it, and the newest page of a long
-// lineage comes from its newest session without the whole read. An oldest-first read, a read without a limit, a negative limit or offset,
-// a page that reaches the root and a lineage of one session are left to the whole read (upstream read_lineage_tail_page)
+// tailPage matches full-lineage reads when applicable and declines non-latest, unbounded, negative, single-segment, or root-reaching reads.
 func TestTailPageIsTheWholeReadsPage(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -216,13 +209,13 @@ func TestTailPageIsTheWholeReadsPage(t *testing.T) {
 				}
 				want, more := wholeLineagePage(t, db, segments, read, v)
 				if ok && (!slices.Equal(got, want) || !more) {
-					t.Errorf("%s, limit %d, offset %d: the tail read cuts %v, the whole read %v with more %v", v.name, limit, offset, got, want, more)
+					t.Errorf("%s, limit %d, offset %d: tailPage returned %v, want %v with more=%v", v.name, limit, offset, got, want, more)
 				}
 			}
 		}
 		three, negative, all := 3, -1, 1000
 		if _, ok, err := tailPage(ctx, db, segments, sessions.Read{View: v.view, Limit: &three, Latest: true}, v.filter, v.fold); err != nil || !ok {
-			t.Errorf("%s: the newest page of the lineage is not read from its newest sessions (%v)", v.name, err)
+			t.Errorf("%s: expected tailPage to handle newest page (err=%v)", v.name, err)
 		}
 		for i, read := range []sessions.Read{
 			{View: v.view, Limit: &three},
@@ -232,17 +225,16 @@ func TestTailPageIsTheWholeReadsPage(t *testing.T) {
 			{View: v.view, Limit: &all, Latest: true},
 		} {
 			if page, ok, err := tailPage(ctx, db, segments, read, v.filter, v.fold); err != nil || ok {
-				t.Errorf("%s: read %d is answered by the tail read with %v (%v)", v.name, i, page, err)
+				t.Errorf("%s: read %d unexpectedly handled by tailPage: %v (%v)", v.name, i, page, err)
 			}
 		}
 		if page, ok, err := tailPage(ctx, db, segments[:1], sessions.Read{View: v.view, Limit: &three, Latest: true}, v.filter, v.fold); err != nil || ok {
-			t.Errorf("%s: a lineage of one session is answered by the tail read with %v (%v)", v.name, page, err)
+			t.Errorf("%s: single-segment lineage unexpectedly handled by tailPage: %v (%v)", v.name, page, err)
 		}
 	}
 }
 
-// A walk back from the newest end with the cursor of each page reads the whole lineage, each message once and in its place, whether a
-// page fits the newest session or reaches back over several (upstream test_cursor_walk_from_the_tip_is_the_whole_lineage_display)
+// Walking backward via page cursors reproduces the entire lineage in display order across all view modes and page sizes.
 func TestTailCursorWalkIsTheWholeLineage(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -261,19 +253,17 @@ func TestTailCursorWalkIsTheWholeLineage(t *testing.T) {
 		for _, limit := range []int{1, 4, 15} {
 			walked, answered := lineageWalk(t, db, segments, v, limit)
 			if !slices.Equal(walked, whole) {
-				t.Errorf("%s, limit %d: the walk reads %v, the whole lineage is %v", v.name, limit, walked, whole)
+				t.Errorf("%s, limit %d: walked %v, want %v", v.name, limit, walked, whole)
 			}
 			if answered == 0 {
-				t.Errorf("%s, limit %d: the tail read answered no page of the walk", v.name, limit)
+				t.Errorf("%s, limit %d: tailPage answered 0 pages", v.name, limit)
 			}
 		}
 	}
 }
 
-// A message of the newest session whose uid an earlier session holds is reached, and so is every message placed before it: a copy of an
-// early message stored late in the newest session places the message at the start of the whole lineage, not where the copy was stored,
-// and two copies of one early message whose newer copy was taken back hide it altogether. Every walk still reads the whole lineage
-// (upstream test_a_latest_page_walk_is_the_whole_lineage_reads_walk)
+// Reach expands past copies of earlier messages in the newest segment, including removed copies that hide the message, while preserving
+// full-lineage cursor walk accuracy.
 func TestTailReachCoversCopiesOfEarlierMessages(t *testing.T) {
 	t.Parallel()
 	own := func(prefix string, count int) []*sessionsv1.Message {
@@ -290,7 +280,7 @@ func TestTailReachCoversCopiesOfEarlierMessages(t *testing.T) {
 			tip := segments[len(segments)-1]
 			early, err := st.Messages(ctx, segments[0], sessions.All)
 			if err != nil || len(early) == 0 {
-				t.Fatalf("the first session reads %v (%v)", early, err)
+				t.Fatalf("first segment Messages = %v (%v)", early, err)
 			}
 			copyOf := func(text string) *sessionsv1.Message {
 				return &sessionsv1.Message{Role: early[0].GetRole(), Text: text, Uid: early[0].GetUid()}
@@ -321,10 +311,10 @@ func TestTailReachCoversCopiesOfEarlierMessages(t *testing.T) {
 				for _, limit := range []int{1, 2, 3, 7} {
 					walked, answered := lineageWalk(t, db, segments, v, limit)
 					if !slices.Equal(walked, whole) {
-						t.Errorf("%s, limit %d: the walk reads %v, the whole lineage is %v", v.name, limit, walked, whole)
+						t.Errorf("%s, limit %d: walked %v, want %v", v.name, limit, walked, whole)
 					}
 					if limit < 6 && answered == 0 {
-						t.Errorf("%s, limit %d: the tail read answered no page of the walk", v.name, limit)
+						t.Errorf("%s, limit %d: tailPage answered 0 pages", v.name, limit)
 					}
 				}
 			}
@@ -332,9 +322,7 @@ func TestTailReachCoversCopiesOfEarlierMessages(t *testing.T) {
 	}
 }
 
-// The newest page of a long lineage reads the row states of its newest session alone. Each earlier session is asked for its highest row id,
-// and the earlier sessions together, in one read, for the uids of the newest session they hold; none of them is read and folded (upstream
-// test_latest_page_does_not_run_the_whole_lineage_read)
+// tailPage reads row states only from the newest segment when the page does not cross earlier segments' reach.
 func TestTailPageReadsTheNewestSessionAlone(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -353,7 +341,7 @@ func TestTailPageReadsTheNewestSessionAlone(t *testing.T) {
 		log := &lineageReadLog{q: db}
 		page, ok, err := tailPage(ctx, log, segments, sessions.Read{View: v.view, Limit: &limit, Latest: true}, v.filter, v.fold)
 		if err != nil || !ok || len(page) != limit {
-			t.Fatalf("%s: the tail read answers %d messages, %v (%v)", v.name, len(page), ok, err)
+			t.Fatalf("%s: tailPage returned %d messages, ok=%v (%v)", v.name, len(page), ok, err)
 		}
 		folds := 0
 		for _, read := range log.reads {
@@ -362,20 +350,18 @@ func TestTailPageReadsTheNewestSessionAlone(t *testing.T) {
 			}
 			folds++
 			if len(read.args) != 1 || read.args[0] != string(newest) {
-				t.Errorf("%s: the tail read folds the rows of %v, want the newest session alone", v.name, read.args)
+				t.Errorf("%s: tailPage folded rows from %v, want newest segment only", v.name, read.args)
 			}
 		}
 		if folds != 1 || len(log.reads) != len(segments)+1 {
-			t.Errorf("%s: the tail read ran %d statements and read row states %d times, want one probe for each earlier session, one uid "+
-				"probe and one read of row states", v.name, len(log.reads), folds)
+			t.Errorf("%s: tailPage ran %d queries and %d state reads, want 1 max-id probe per earlier segment, 1 uid probe, and 1 state read",
+				v.name, len(log.reads), folds)
 		}
 	}
 }
 
-// No read over more than one session of a lineage runs through a temporary b-tree, with or without the statistics ANALYZE gathers: the
-// tail and the whole lineage page of every view, the prefix of the ancestors, the shown messages of a stored transcript, the handoff
-// lookup, the replay reads of a resume and the history reads of a worker. The rows of several sessions come in id order from the ids
-// selected first (upstream test_lineage_reads_need_no_temp_btree)
+// Multi-segment lineage queries (tail, full lineage, ancestor prefix, stored generations, handoff, replay, and worker history) never use a
+// temporary B-tree in SQLite query plans, with or without ANALYZE statistics.
 func TestLineageReadsSortNothing(t *testing.T) {
 	t.Parallel()
 	for _, analyzed := range []bool{false, true} {
@@ -438,10 +424,10 @@ func TestLineageReadsSortNothing(t *testing.T) {
 			}
 			sorted, planned := lineageSorts(t, db, log, segments)
 			if planned == 0 {
-				t.Fatal("no read spanned more than one session of the lineage")
+				t.Fatal("no query spanned multiple segments")
 			}
 			for _, read := range sorted {
-				t.Errorf("a lineage read sorts in a temporary b-tree: %s", read)
+				t.Errorf("lineage query uses TEMP B-TREE: %s", read)
 			}
 		})
 	}

@@ -12,30 +12,30 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Executables that are POSIX shells, which run a script handed to them
+// Shells lists POSIX shells that execute supplied scripts.
 var Shells = strs.Set("sh", "bash", "dash", "ksh", "zsh")
 
-// Executables whose arguments are data, read but not run
+// DataSinks lists executables that treat arguments as passive data rather than executed commands.
 var DataSinks = strs.Set("grep", "egrep", "fgrep", "rg", "ag", "ack", "journalctl", "sqlite3", "psql")
 
-// Everything after the last slash
+// Base returns the final slash-separated component of path.
 func Base(path string) string {
 	return path[strings.LastIndex(path, "/")+1:]
 }
 
-// One word of a text and where it sits
+// Span locates a word in a command string by byte offsets.
 type Span struct {
 	Start, End int
 	Word       string
 }
 
-// Text put in place of text[Start:End]
+// Edit represents a replacement for text[Start:End].
 type Edit struct {
 	Start, End int
 	Text       string
 }
 
-// Text with sorted edits that don't overlap applied in one pass
+// Splice applies sorted, non-overlapping edits to text in a single pass.
 func Splice(text string, edits []Edit) string {
 	var b strings.Builder
 	previous := 0
@@ -54,17 +54,16 @@ var (
 	shellLiteral     = regexp.MustCompile(`\A[A-Za-z0-9_./:@%+=,-]+\z`)
 	assignment       = regexp.MustCompile(`\A[A-Za-z_][A-Za-z0-9_]*=[^\n]*\z`)
 	echoFlags        = regexp.MustCompile(`\A-[nEe]+\z`)
-	// A brace word in command position runs its comma-separated alternatives as words of their own: `{rm,-rf,/}` runs as `rm -rf /`.
-	// No quotes, $ or nesting inside
+	// Brace expansion in command position splits comma-separated literals into words (e.g., {rm,-rf,/} -> rm -rf /).
 	braceAlternation = regexp.MustCompile(`\A\{([A-Za-z0-9_./:%@+=^-]+(?:,[A-Za-z0-9_./:%@+=^-]+)+)\}\z`)
 )
 
-// Whether the whole word is NAME=value, the value without a newline
+// Assignment reports whether word is a complete NAME=value assignment without newlines.
 func Assignment(word string) bool {
 	return assignment.MatchString(word)
 }
 
-// Whether the word starts with NAME=
+// Assigns reports whether word begins with a valid NAME= prefix.
 func Assigns(word string) bool {
 	for i := 0; i < len(word); i++ {
 		c := word[i]
@@ -83,8 +82,7 @@ func Assigns(word string) bool {
 	return false
 }
 
-// Text with each backslash-newline the shell joins removed: a run of backslashes before \n or \r\n loses its last backslash and the line
-// break when the run is odd, and stays whole when it is even, as the last backslash is then itself escaped
+// JoinContinuations removes unescaped backslash-newline continuations (odd backslash runs before \n or \r\n).
 func JoinContinuations(text string) string {
 	if !strings.Contains(text, "\\\n") && !strings.Contains(text, "\\\r\n") {
 		return text
@@ -119,7 +117,7 @@ func JoinContinuations(text string) string {
 	return b.String()
 }
 
-// Offset of the first character from pos that is no whitespace as Python's str.isspace reads it
+// skipSpace returns the offset of the first non-whitespace rune at or after pos.
 func skipSpace(text string, pos int) int {
 	for pos < len(text) {
 		r, size := runeAt(text, pos)
@@ -131,7 +129,7 @@ func skipSpace(text string, pos int) int {
 	return pos
 }
 
-// One shell word from pos, read without running its expansions
+// ReadWord reads one shell word starting at pos without executing expansions.
 func (l Lexer) ReadWord(text string, pos int) (start, end int, word string) {
 	start = skipSpace(text, pos)
 	end = start
@@ -146,7 +144,7 @@ func (l Lexer) ReadWord(text string, pos int) (start, end int, word string) {
 	return start, end, text[start:end]
 }
 
-// What a tiny echo or printf of one literal would print, without running it. Reading the script costs a step per character
+// literalOutput extracts static output from trivial echo or printf substitutions, charging one step per character.
 func (l Lexer) literalOutput(script string) (string, bool) {
 	if l.b != nil {
 		l.spend(utf8.RuneCountInString(script))
@@ -174,7 +172,7 @@ func (l Lexer) literalOutput(script string) (string, bool) {
 	return "", false
 }
 
-// Word with its literal echo and printf substitutions replaced by what they print
+// replaceSubstitutions expands trivial echo and printf command substitutions within word.
 func (l Lexer) replaceSubstitutions(word string) string {
 	if !strings.Contains(word, "$(") && !strings.Contains(word, "`") {
 		return word
@@ -202,7 +200,7 @@ func (l Lexer) replaceSubstitutions(word string) string {
 	return b.String()
 }
 
-// Word with its quotes dropped and its escapes taken as the characters they escape
+// StripSyntax removes quotes and unescapes backslash escapes in word.
 func (l Lexer) StripSyntax(word string) string {
 	var b strings.Builder
 	for st := range l.Scan(word, 0, -1, Options{}) {
@@ -217,9 +215,8 @@ func (l Lexer) StripSyntax(word string) string {
 	return b.String()
 }
 
-// Word as the shell would hand it to the command, approximated without running anything: a brace word of alternatives becomes them
-// joined by spaces, and otherwise its quoting, escaping, literal echo and printf substitutions and ${name/x/y} and ${name:-y} expansions
-// collapse. Remembered for the detection call, so a repeat costs one step
+// Deobfuscate resolves quoting, escapes, brace alternations, and simple echo/printf/parameter expansions in word.
+// Results are memoized per detection call so repeated lookups cost one step.
 func (l Lexer) Deobfuscate(word string) string {
 	if l.b == nil {
 		return l.deobfuscate(word)
@@ -249,11 +246,10 @@ func (l Lexer) deobfuscate(word string) string {
 	return word
 }
 
-// Words after which another command starts
+// Shell keywords and operators after which a new command begins.
 var transitions = strs.Set("if", "then", "else", "elif", "do", "while", "until", "!", "coproc")
 
-// Offsets where a command starts, quote aware, inside substitutions, subshells and groups too, each once. The walk over substitutions
-// runs on the first pull; the starts after it come one at a time, a transition word adding the start after it as it is read
+// Starts yields unique byte offsets where commands begin, including inside substitutions, subshells, and groups.
 func (l Lexer) Starts(text string) iter.Seq[int] {
 	return func(yield func(int) bool) {
 		starts := []int{0}
@@ -276,8 +272,7 @@ func (l Lexer) Starts(text string) iter.Seq[int] {
 					}
 					walk(inner, innerEnd)
 				case st.Kind == Char && st.Quote == 0 && st.I != skip:
-					// A { opens a group only as a word of its own: ${IFS} is an expansion and -{delete,print} a brace word, and a start
-					// marked inside either would split the word the rules need whole
+					// Treat { as a group opener only when standalone so ${IFS} and -{delete,print} stay intact.
 					c := text[st.I]
 					switch {
 					case c == '(' || c == ';' || c == '\n' ||
@@ -296,7 +291,7 @@ func (l Lexer) Starts(text string) iter.Seq[int] {
 		}
 		walk(0, len(text))
 		seen := map[int]bool{}
-		// Each newline of a blank run is a start that skips to the same word: a start inside the run the last skip covered reuses it
+		// Reuse whitespace skip results across consecutive blank lines.
 		runFrom, runTo := -1, -1
 		for k := 0; k < len(starts); k++ {
 			start := starts[k]
@@ -318,8 +313,7 @@ func (l Lexer) Starts(text string) iter.Seq[int] {
 	}
 }
 
-// Text with marker put before every command start after the first, so rules anchored at a line start see group openers too. A start
-// inside one of the skip spans, sorted [start, end) pairs that don't overlap, gets no marker
+// Mark inserts marker before every command start after the first, skipping starts within the sorted non-overlapping skip spans.
 func (l Lexer) Mark(text, marker string, skip [][2]int) string {
 	var edits []Edit
 	for at := range l.Starts(text) {
@@ -338,7 +332,7 @@ func (l Lexer) Mark(text, marker string, skip [][2]int) string {
 	return Splice(text, edits)
 }
 
-// End of a redirection operator at pos, -1 when none is there
+// redirection returns the offset past a redirection operator at pos, or -1 if none is present.
 func redirection(text string, pos int) int {
 	k := pos
 	for k < len(text) && text[k] >= '0' && text[k] <= '9' {
@@ -356,11 +350,11 @@ func redirection(text string, pos int) int {
 	return -1
 }
 
-// Wrappers that run the command after them
+// Wrappers that execute a subsequent command.
 var walkWrappers = strs.Set("sudo", "env", "exec", "nohup", "setsid", "time", "command", "builtin", "nice", "timeout", "stdbuf", "ionice",
 	"chrt", "taskset", "chroot")
 
-// Wrapper options whose value is the next word, case-sensitive: an option's value is data, never a command position
+// Wrapper options that take the next word as a value.
 var walkValued = map[string]map[string]bool{
 	"chroot":  strs.Set("--groups", "--userspec"),
 	"sudo":    strs.Set("-c", "--close-from", "-g", "--group", "-h", "--host", "-p", "--prompt", "-u", "--user"),
@@ -373,8 +367,7 @@ var walkValued = map[string]map[string]bool{
 	"ionice":  strs.Set("-c", "--class", "-n", "--classdata"),
 }
 
-// Wrapper options that look a command up or query a process rather than run what follows. sudo's list, validate and remove-timestamp
-// modes take no command (`sudo -k cmd` does run cmd)
+// Wrapper options that query or look up a command instead of executing an operand.
 var walkQueries = map[string]map[string]bool{
 	"command": strs.Set("-v", "-V"),
 	"chrt":    strs.Set("-p", "--pid"),
@@ -383,11 +376,10 @@ var walkQueries = map[string]map[string]bool{
 	"sudo":    strs.Set("-l", "--list", "-v", "--validate", "-K", "--remove-timestamp"),
 }
 
-// Positional arguments a wrapper takes before the command it runs
+// Number of positional arguments consumed by each wrapper before the target command.
 var walkPositionals = map[string]int{"chroot": 1, "chrt": 1, "taskset": 1, "timeout": 1}
 
-// Whether a sudo option takes no command: a query mode itself, or a short bundle holding one as a flag of its own. In `sudo -nl` the l is
-// --list, while in `sudo -ul` it is the user -u names and the command runs
+// sudoQuery reports whether a sudo option is a non-executing query flag (e.g., -nl is --list, while -ul passes user l).
 func sudoQuery(option string) bool {
 	queries := walkQueries["sudo"]
 	if strings.HasPrefix(option, "--") {
@@ -405,7 +397,7 @@ func sudoQuery(option string) bool {
 	return false
 }
 
-// Words in command position, each one a wrapper or the command it runs
+// CommandWords yields spans of wrappers and executed commands in command position.
 func (l Lexer) CommandWords(text string) iter.Seq[Span] {
 	return func(yield func(Span) bool) {
 		for pos := range l.Starts(text) {
@@ -432,7 +424,7 @@ func (l Lexer) CommandWords(text string) iter.Seq[Span] {
 				}
 				if wrapper != "" && options && strings.HasPrefix(plain, "-") {
 					option, _, _ := strings.Cut(plain, "=")
-					// The split string and the words after it are one command, read by the env -S projection; they start none here
+					// env -S payloads are handled by EnvSplit rather than inline command-word walking.
 					if wrapper == "env" && (option == "--split-string" || strings.HasPrefix(plain, "-S")) {
 						break
 					}
@@ -462,11 +454,11 @@ func (l Lexer) CommandWords(text string) iter.Seq[Span] {
 	}
 }
 
-// The command starting at start, up to what ends it, its quoted bytes kept. The & or | of a 2>&1, <&3, >| or &> redirection is part of
-// the command; after a quoted or escaped < or >, which is a literal, they end it
+// CommandAt returns the command starting at start up to the next unquoted separator, comment, ), or backtick.
+// Redirection operators such as 2>&1 and >| remain part of the command.
 func (l Lexer) CommandAt(text string, start int) string {
 	end := len(text)
-	// End of an unquoted, unescaped < or > that the step before read
+	// End offset of an unquoted, unescaped < or > seen in the previous step.
 	redirect := -1
 	for st := range l.Scan(text, start, -1, Options{Unquoted: true, Quoted: true, Brace: true, Comments: true}) {
 		if st.Kind == Char && st.Quote == 0 {
@@ -487,7 +479,7 @@ func (l Lexer) CommandAt(text string, start int) string {
 	return strings.TrimFunc(text[start:end], strs.Space)
 }
 
-// Top level commands of the text, in order, comments left out
+// Segments yields top-level command segments split on unquoted separators and comments.
 func (l Lexer) Segments(text string) iter.Seq[string] {
 	return func(yield func(string) bool) {
 		start := 0

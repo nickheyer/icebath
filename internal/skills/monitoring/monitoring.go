@@ -14,12 +14,12 @@ type measures struct {
 	skills *skills.Skills
 }
 
-// What skills measure: the changes to skills of each profile held for the user's approval, as nobody could give it where they were made
+// Register registers skill metrics tracking pending skill changes per profile awaiting approval.
 func Register(host *monitoring.Monitoring, cfg *config.Config, sk *skills.Skills) {
 	host.Register(measures{config: cfg, skills: sk})
 }
 
-// Changes held for approval of each profile
+// Pending skill changes per profile.
 func (m measures) waiting(context.Context) []monitoring.Point {
 	names, err := profile.Names(m.config)
 	if err != nil {
@@ -37,6 +37,6 @@ func (m measures) waiting(context.Context) []monitoring.Point {
 }
 
 func (m measures) Metrics() []monitoring.Metric {
-	return []monitoring.Metric{{Name: "icebath.skills.waiting", About: "Changes to skills that wait for the user to approve them", Unit: "{write}",
+	return []monitoring.Metric{{Name: "icebath.skills.waiting", About: "Pending skill changes waiting for user approval", Unit: "{write}",
 		Kind: monitoring.Gauge, Labels: []monitoring.Label{{Name: "profile", Opaque: true}}, Read: m.waiting}}
 }

@@ -21,37 +21,33 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What the Codex thread of a session is handed of the profile's MCP servers and Codex's plugins, as the switch and the status tell it
+// Handover summarizes MCP server delegation and Codex plugin status for a thread or profile.
 type Handover struct {
-	Handed  []HandedServer // Name, Codex name, Dropped
-	Kept    []KeptServer   // Name, Reason
-	Owned   []string       // names Codex's own config.toml declares, which win
-	Ready   []string       // plugin ids Codex reports available and enabled
-	Off     []Plugin       // installed plugins left off, with Availability
-	Problem string         // why plugins or Codex's config.toml could not be read, empty when they were
+	Handed  []HandedServer // Delegated servers: icebath name, Codex name, omitted options.
+	Kept    []KeptServer   // Servers managed by icebath and why.
+	Owned   []string       // Server names configured directly in Codex's config.toml.
+	Ready   []string       // Enabled and available Codex plugin IDs.
+	Off     []Plugin       // Installed plugins disabled because Codex marked them unavailable.
+	Problem string         // Error message if plugins or config.toml could not be read.
 }
 
-// A server of the profile Codex runs itself: its name in icebath, the name the thread knows it by, and its settings Codex has no counterpart
-// for, each a phrase in the user's words
+// HandedServer describes a profile MCP server delegated to Codex.
 type HandedServer struct {
 	Name, Codex string
 	Dropped     []string
 }
 
-// A server of the profile icebath keeps running, its tools offered to Codex with the rest, and why, in the user's words
+// KeptServer describes a profile MCP server retained by icebath and why.
 type KeptServer struct{ Name, Reason string }
 
-// What a thread is opened with of the profile's MCP servers: the thread settings that hand servers to Codex, the servers it is handed by
-// their names in icebath, whose tools are not offered as well, and the report of it
+// handover stores computed thread MCP configuration, withheld tool server names, and the user-facing report.
 type handover struct {
 	config   map[string]any
 	withheld map[string]bool
 	report   Handover
 }
 
-// The profile's MCP servers as the thread of a session working in the folder is handed them, as MCP servers in Codex app settings says: with
-// codex, each server icebath would run that Codex can run as set up goes to Codex under a name Codex takes, unless Codex's own config.toml
-// declares a server of its name, which wins; the others stay with icebath. Nothing is handed otherwise
+// handover computes MCP server thread configuration and delegation reports for the profile.
 func (c *Codex) handover(ctx context.Context, cfg *config.Config, folder string) handover {
 	h := handover{config: map[string]any{}, withheld: map[string]bool{}}
 	if cfg.GetString(codexappconfig.Servers) != codexappconfig.ServersCodex {
@@ -67,7 +63,7 @@ func (c *Codex) handover(ctx context.Context, cfg *config.Config, folder string)
 	for name := range owned {
 		taken[name] = true
 	}
-	// A server turned off runs nowhere, so the report names it nowhere
+	// Omit disabled servers from the handover report since they do not run anywhere.
 	var handing []tools.Handed
 	for _, server := range servers {
 		switch {
@@ -84,7 +80,7 @@ func (c *Codex) handover(ctx context.Context, cfg *config.Config, folder string)
 		}
 	}
 	names := make([]string, len(handing))
-	// A name Codex takes as it is stays the server's own, so no name made for another server takes its place
+	// Preserve valid bare server names first so generated suffixes never collide with an explicit name.
 	for i, server := range handing {
 		if server.Name != "" && codexSafe(server.Name) == server.Name && !taken[server.Name] {
 			names[i], taken[server.Name] = server.Name, true
@@ -95,7 +91,7 @@ func (c *Codex) handover(ctx context.Context, cfg *config.Config, folder string)
 			names[i] = codexName(server.Name, taken)
 		}
 		h.config["mcp_servers."+names[i]] = codexEntry(server)
-		// Handed turned off, Codex keeps it off: it has no tools to withhold, and no start of it is looked for
+		// Leave disabled servers off without withholding tools or checking startup status.
 		if !server.Enabled {
 			continue
 		}
@@ -105,16 +101,12 @@ func (c *Codex) handover(ctx context.Context, cfg *config.Config, folder string)
 	return h
 }
 
-// What the Codex thread of a session working in the folder is handed, as the profile's settings say now, with Codex's plugins as a
-// short-lived app server of the program the profile runs lists them, the program never installed for it. With a session, the servers
-// Codex refused or did not start for it, which it runs with icebath while their settings stay the same, are among those icebath keeps. The
-// report holds all that could be read: why Codex's config.toml could not is said in Problem, and why the plugins could not be listed is the
-// error, which a caller adds to Problem
+// Handover returns the current MCP server delegation and Codex plugin status for the profile and optional session.
 func (c *Codex) Handover(ctx context.Context, cfg *config.Config, session, folder string) (Handover, error) {
 	report := c.takenBack(cfg.Profile(), session, c.handover(ctx, cfg, folder)).report
 	listed, err := c.pluginsListed(ctx, cfg)
 	if err != nil {
-		return report, fmt.Errorf("Codex's plugins could not be listed: %s", strs.Sentence(err.Error()))
+		return report, fmt.Errorf("Failed to list Codex plugins: %s", strs.Sentence(err.Error()))
 	}
 	for _, plugin := range listed {
 		switch {
@@ -128,8 +120,7 @@ func (c *Codex) Handover(ctx context.Context, cfg *config.Config, session, folde
 	return report, nil
 }
 
-// The hand-over with the servers the session of the profile runs with icebath after all among those icebath keeps, as its thread took
-// them back: each still handed with the settings Codex refused or did not start. As it is for no session, or one whose thread took none back
+// takenBack moves session-reclaimed MCP servers into Kept (removing from Handed) when their configuration has not changed.
 func (c *Codex) takenBack(profile, session string, h handover) handover {
 	if session == "" {
 		return h
@@ -159,9 +150,7 @@ func (c *Codex) takenBack(profile, session string, h handover) handover {
 	return h
 }
 
-// Has the MCP servers Codex refused or did not start, which sessions of the profile run with icebath after all, handed to Codex again from
-// each session's next message, as a switch onto the Codex app checks its setup again: the session's alone, every session's of the profile
-// for an empty session
+// HandAgain clears reclaimed MCP server state so Codex retries them on the next message.
 func (c *Codex) HandAgain(profile, session string) {
 	for _, t := range c.threadsOf(profile) {
 		if session != "" && t.session != session {
@@ -173,8 +162,7 @@ func (c *Codex) HandAgain(profile, session string) {
 	}
 }
 
-// Codex's plugins installed for the profile, as a short-lived app server of the program the profile runs lists them. The program is never
-// installed for it
+// pluginsListed queries a short-lived app server for installed Codex plugins without triggering binary installation.
 func (c *Codex) pluginsListed(ctx context.Context, cfg *config.Config) ([]Plugin, error) {
 	command, err := c.find(ctx, cfg, false)
 	if err != nil {
@@ -194,7 +182,7 @@ func (c *Codex) pluginsListed(ctx context.Context, cfg *config.Config) ([]Plugin
 	return listedPlugins(cfg, list), nil
 }
 
-// The settings of the thread that have Codex run the server as icebath would run it, under the keys Codex's MCP servers take
+// codexEntry converts a delegated MCP server definition into Codex mcp_servers config keys.
 func codexEntry(server tools.Handed) map[string]any {
 	entry := map[string]any{}
 	if server.URL != "" {
@@ -223,7 +211,7 @@ func codexEntry(server tools.Handed) map[string]any {
 	if !server.Enabled {
 		entry["enabled"] = false
 	}
-	// An empty list of tools turned on is handed too: it turns every tool of the server off
+	// Pass empty enabled_tools slices explicitly because they disable all tools on the server.
 	if server.Include != nil {
 		entry["enabled_tools"] = server.Include
 	}
@@ -233,8 +221,7 @@ func codexEntry(server tools.Handed) map[string]any {
 	return entry
 }
 
-// The name Codex knows a server of the profile by: its name in icebath with every character Codex does not take in a server name made _,
-// numbered from 2 when that is taken. The name is taken from then on
+// codexName sanitizes name into a unique bare TOML key not present in taken and marks it as taken.
 func codexName(name string, taken map[string]bool) string {
 	safe := codexSafe(name)
 	if safe == "" {
@@ -248,7 +235,7 @@ func codexName(name string, taken map[string]bool) string {
 	return candidate
 }
 
-// The name with every character but a letter, a digit, _ and - made _, as Codex takes a server's name and a thread setting's key holds it
+// codexSafe replaces characters disallowed in Codex server names with underscores.
 func codexSafe(name string) string {
 	return strings.Map(func(r rune) rune {
 		if bareRune(r) {
@@ -258,13 +245,12 @@ func codexSafe(name string) string {
 	}, name)
 }
 
-// Whether the character may stand in a bare TOML key, which is what Codex takes in a server's name: an ASCII letter, a digit, _ or -
+// bareRune reports whether r is valid in a bare TOML key.
 func bareRune(r rune) bool {
 	return r == '_' || r == '-' || '0' <= r && r <= '9' || 'a' <= r && r <= 'z' || 'A' <= r && r <= 'Z'
 }
 
-// Names of the MCP servers Codex's own config.toml in its folder declares, and why it could not be read, empty when it could or there is
-// none. A file that does not read as TOML still gives the servers its table headers name
+// codexServers returns MCP server names declared in Codex's config.toml along with any read or parse error message.
 func codexServers(home string) (map[string]bool, string) {
 	path := filepath.Join(home, "config.toml")
 	data, err := os.ReadFile(path)
@@ -272,13 +258,13 @@ func codexServers(home string) (map[string]bool, string) {
 	case errors.Is(err, fs.ErrNotExist):
 		return nil, ""
 	case err != nil:
-		return nil, fmt.Sprintf("Codex's settings in %s could not be read, so a server of the profile may take the place of one of Codex's own: %s",
+		return nil, fmt.Sprintf("Failed to read Codex settings in %s, so profile servers may shadow Codex servers: %s",
 			path, strs.Sentence(err.Error()))
 	}
 	data = bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
 	var read map[string]any
 	if err := toml.Unmarshal(data, &read); err != nil {
-		return headerServers(string(data)), fmt.Sprintf("Codex's settings in %s are not valid TOML, so Codex may not start: %s", path,
+		return headerServers(string(data)), fmt.Sprintf("Codex settings in %s contain invalid TOML, which may prevent Codex from starting: %s", path,
 			strs.Sentence(err.Error()))
 	}
 	names := map[string]bool{}
@@ -290,8 +276,7 @@ func codexServers(home string) (map[string]bool, string) {
 	return names, ""
 }
 
-// Names of the servers the table headers of a config.toml name under mcp_servers, [mcp_servers.name] and the tables inside one, each by
-// the server's name, a quoted name read whole
+// headerServers scans config.toml table headers for [mcp_servers.<name>] declarations as a fallback on parse errors.
 func headerServers(text string) map[string]bool {
 	names := map[string]bool{}
 	for _, line := range strings.Split(text, "\n") {
@@ -313,8 +298,7 @@ func headerServers(text string) map[string]bool {
 	return names
 }
 
-// The first part of a dotted TOML key the text starts with, bare, in double quotes with its escapes read, or in single quotes as written,
-// and the text after it. Empty for a text that starts with none
+// tomlKey parses a bare or quoted TOML key segment from the start of text and returns the key plus remaining text.
 func tomlKey(text string) (string, string) {
 	switch {
 	case strings.HasPrefix(text, `"`):

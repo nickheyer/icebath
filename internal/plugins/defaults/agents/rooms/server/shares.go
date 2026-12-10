@@ -12,8 +12,8 @@ import (
 	serverconfig "github.com/nickheyer/icebath/v2/internal/server/config"
 )
 
-// Peers returns the peers in the profile for sharing rooms and seating members, the shares for the room when the id is not empty, and
-// the public address where other icebaths reach this icebath. room.ErrOwner refuses a room the caller does not own
+// Peers returns configured peers for the profile, active shares for room id (if non-empty), and the local public URL.
+// Returns room.ErrOwner if the caller does not own the room.
 func (v *Verbs) Peers(ctx context.Context, from From, id string) ([]peers.Peer, []room.Share, string, error) {
 	cfg := v.config.In(from.Profile)
 	var listed []peers.Peer
@@ -39,21 +39,19 @@ func (v *Verbs) Peers(ctx context.Context, from From, id string) ([]peers.Peer, 
 	return listed, shares, strings.TrimSpace(cfg.GetString(serverconfig.PublicURL)), nil
 }
 
-// Share shares the room this icebath hosts with the named peer in the profile. From the next sync, the peer keeps a copy of the room for
-// its users to read and use. Share returns the existing share when the room is shared with that peer already, and refuses a copy because
-// only the room host shares a room
+// Share shares a locally hosted room with the named peer; returns the existing share if already shared.
 func (v *Verbs) Share(ctx context.Context, from From, id, peer string) (room.Share, error) {
 	if copied, ok, err := v.copyOf(ctx, id, false); err != nil {
 		return room.Share{}, err
 	} else if ok {
-		return room.Share{}, refuse(room.ErrReplica, "Only %s, the room's host, can share it.", copied.Label)
+		return room.Share{}, refuse(room.ErrReplica, "Only host %s can share this room.", copied.Label)
 	}
 	found, err := v.own(ctx, id, false)
 	if err != nil {
 		return room.Share{}, err
 	}
 	if v.peers == nil {
-		return room.Share{}, refuse(room.ErrInvalid, "This icebath has no peer support, so the room can't be shared.")
+		return room.Share{}, refuse(room.ErrInvalid, "Peer support is disabled, so the room cannot be shared.")
 	}
 	target, err := v.peers.Target(v.config.In(from.Profile), strings.TrimSpace(peer))
 	if err != nil {
@@ -63,18 +61,18 @@ func (v *Verbs) Share(ctx context.Context, from From, id, peer string) (room.Sha
 	if err != nil {
 		return room.Share{}, err
 	}
-	log.Info().Str("room", found.ID).Str("peer", target.Peer.Name).Str("profile", from.Profile).Msg("A room was shared with a peer")
+	log.Info().Str("room", found.ID).Str("peer", target.Peer.Name).Str("profile", from.Profile).Msg("Shared room with peer")
 	v.pump.Wake()
 	return share, nil
 }
 
-// Unshare stops sharing the room with the named peer in the profile, and the peer drops its copy at the next sync. room.ErrOwner refuses
-// a room the caller does not own
+// Unshare stops sharing a room with the named peer; the peer drops its replica on the next sync.
+// Returns room.ErrOwner if the caller does not own the room.
 func (v *Verbs) Unshare(ctx context.Context, from From, id, peer string) (room.Share, error) {
 	if copied, ok, err := v.copyOf(ctx, id, false); err != nil {
 		return room.Share{}, err
 	} else if ok {
-		return room.Share{}, refuse(room.ErrReplica, "Only %s, the room's host, can share it.", copied.Label)
+		return room.Share{}, refuse(room.ErrReplica, "Only host %s can share this room.", copied.Label)
 	}
 	found, err := v.store.Room(ctx, id, true)
 	if err != nil {
@@ -91,15 +89,14 @@ func (v *Verbs) Unshare(ctx context.Context, from From, id, peer string) (room.S
 	return share, nil
 }
 
-// ReplicaState returns the local copy for a room that another icebath hosts, with the work state that the copy home reported last, and
-// the changes queued on the copy
+// ReplicaState returns the state and queued outbox operations for a local room replica.
 func (v *Verbs) ReplicaState(ctx context.Context, from From, id string) (State, []room.Op, error) {
 	copied, ok, err := v.copyOf(ctx, id, true)
 	if err != nil {
 		return State{}, nil, err
 	}
 	if !ok {
-		return State{}, nil, refuse(room.ErrNoRoom, "No room another icebath shares with this one has the id %s.", strings.TrimSpace(id))
+		return State{}, nil, refuse(room.ErrNoRoom, "No shared replica found for room ID %s.", strings.TrimSpace(id))
 	}
 	state, err := v.replicaState(ctx, copied, true)
 	if err != nil {
@@ -109,8 +106,7 @@ func (v *Verbs) ReplicaState(ctx context.Context, from From, id string) (State, 
 	return state, ops, err
 }
 
-// Promoted is the result of Promote: the room this icebath now hosts, the previous host, the count of applied changes that were queued
-// on the copy, and the changes that failed
+// Promoted summarizes the result of taking over hosting a replica locally.
 type Promoted struct {
 	Room     room.Room
 	Previous string
@@ -118,10 +114,7 @@ type Promoted struct {
 	Failed   []string
 }
 
-// Promote continues the local copy as a room this icebath hosts, at the epoch after the home epoch, for the given reason. The room keeps
-// the copied log and the caller owns it, unless an owner of the id was kept here before. A member with a profile on this computer gets
-// seated as a local member, and every other member is reached through the peers here. Promote then replays the changes queued on the
-// copy as the local user. The home gives the room up when it learns about the promotion at its next sync
+// Promote takes over hosting a local replica at epoch+1, claiming ownership and replaying queued outbox operations locally.
 func (v *Verbs) Promote(ctx context.Context, from From, id, reason string) (Promoted, error) {
 	subject, _, err := v.actor()
 	if err != nil {
@@ -132,13 +125,13 @@ func (v *Verbs) Promote(ctx context.Context, from From, id, reason string) (Prom
 		return Promoted{}, err
 	}
 	if !ok {
-		return Promoted{}, refuse(room.ErrNoRoom, "No room another icebath shares with this one has the id %s.", strings.TrimSpace(id))
+		return Promoted{}, refuse(room.ErrNoRoom, "No shared replica found for room ID %s.", strings.TrimSpace(id))
 	}
 	reason = strings.TrimSpace(reason)
 	if reason == "" {
-		reason = copied.Label + ", the room's host, is gone."
+		reason = "Host " + copied.Label + " is unavailable."
 	}
-	// The changes queued for the home and their message files are read before the copy goes away
+	// Read queued operations and message uploads before promotion removes the replica.
 	ops, err := v.store.Outbox(ctx, copied.Room.ID)
 	if err != nil {
 		return Promoted{}, err
@@ -172,7 +165,7 @@ func (v *Verbs) Promote(ctx context.Context, from From, id, reason string) (Prom
 		return Promoted{}, err
 	}
 	log.Info().Str("room", promoted.ID).Str("previous", copied.Room.Authority).Int64("epoch", promoted.Epoch).
-		Msg("A room shared with this icebath was continued here")
+		Msg("Promoted shared replica to local host")
 	out := Promoted{Room: promoted, Previous: copied.Room.Authority}
 	for _, held := range queued {
 		if err := v.replay(ctx, from, promoted, held.op, held.uploads); err != nil {
@@ -182,13 +175,13 @@ func (v *Verbs) Promote(ctx context.Context, from From, id, reason string) (Prom
 		out.Applied++
 	}
 	if err := v.store.ClearOutbox(ctx, promoted.ID); err != nil {
-		log.Warn().Str("room", promoted.ID).Err(err).Msg("The queued changes on a promoted room copy could not be cleared")
+		log.Warn().Str("room", promoted.ID).Err(err).Msg("Failed to clear outbox after promoting replica")
 	}
 	v.runtime.Wake()
 	return out, nil
 }
 
-// replay applies one change queued on the copy as the local user, after this icebath took the room over
+// replay applies one queued outbox operation locally after replica promotion.
 func (v *Verbs) replay(ctx context.Context, from From, found room.Room, op room.Op, uploads []room.Uploaded) error {
 	if op.Op == room.OpSend {
 		var said queuedSend
@@ -219,15 +212,15 @@ func (v *Verbs) replay(ctx context.Context, from From, found room.Room, op room.
 	case room.OpContinue:
 		_, err = v.Continue(ctx, from, found.ID, change.Discussion)
 	case room.OpApprove, room.OpRetry, room.OpDiscard:
-		// Approvals, retries and discards target replies at the home. Those replies start again here, so these changes do nothing
+		// Approvals, retries, and discards targeted tasks on the previous host and do not apply to restarted tasks here.
 	case room.OpDisband:
 		_, _, err = v.Disband(ctx, from, found.ID)
 	}
 	return err
 }
 
-// Work returns the room hosts from the start, and the work record from each host, the current host first. For a copy, it returns the
-// copy host and the work record that the copy home sent last. room.ErrOwner refuses a room the caller does not own
+// Work returns the hosting lineage and work evidence records for a room or replica.
+// Returns room.ErrOwner if the caller does not own a local room.
 func (v *Verbs) Work(ctx context.Context, from From, id string) ([]room.Span, []room.Evidence, error) {
 	if copied, ok, err := v.copyOf(ctx, id, true); err != nil {
 		return nil, nil, err

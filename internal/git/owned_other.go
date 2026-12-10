@@ -4,5 +4,5 @@ package git
 
 import "os/exec"
 
-// A run outlives this process on this system until it finishes
+// owned is a no-op on non-Linux platforms.
 func owned(*exec.Cmd) {}

@@ -16,8 +16,7 @@ type checks struct {
 	monitoring *monitoring.Monitoring
 }
 
-// What can make monitoring unsafe: an export to another computer that goes unencrypted, and the measures served to anyone who reaches a
-// server other computers reach
+// Register adds monitoring security checks.
 func Register(host *security.Security, mo *monitoring.Monitoring) {
 	host.Register(checks{monitoring: mo})
 }
@@ -29,8 +28,7 @@ func (c checks) Checks(*config.Config) []security.Check {
 	}
 }
 
-// Whether the export goes to another computer unencrypted: over HTTP to an address of another computer, or over gRPC without TLS; worse
-// when its requests carry headers, which hold the keys of the collector
+// cleartext flags unencrypted non-loopback telemetry export, with higher severity when headers contain secrets.
 func (c checks) cleartext(context.Context, *config.Config) ([]security.Finding, error) {
 	plan := c.monitoring.Plan()
 	if !plan.On {
@@ -61,7 +59,7 @@ func (c checks) cleartext(context.Context, *config.Config) ([]security.Finding, 
 	return findings, nil
 }
 
-// Whether the measures are served to anyone who reaches a server that other computers reach
+// scrape flags unauthenticated /metrics endpoints exposed on non-loopback addresses.
 func (c checks) scrape(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	root := c.monitoring.Config()
 	if !root.GetBool(monitoringconfig.Scrape) || root.GetString(monitoringconfig.Access) != monitoringconfig.Open ||

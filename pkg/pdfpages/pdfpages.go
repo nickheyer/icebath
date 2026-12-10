@@ -1,4 +1,4 @@
-// Pages of a PDF rendered as images with poppler, each a file a message attaches as an image
+// Package pdfpages renders PDF pages as PNG images using poppler.
 package pdfpages
 
 import (
@@ -21,26 +21,25 @@ import (
 )
 
 const (
-	// Pages one attach of a PDF takes at most, the first ones when it names none
+	// MaxPages is the maximum number of PDF pages attached per message.
 	MaxPages = 25
-	// Resolution the pages are rendered at, in dots per inch
+	// DPI is the default rendering resolution in dots per inch.
 	DPI = 150
-	// Longest one program reading or rendering the PDF may take
+	// Limit is the timeout for each poppler subprocess.
 	Limit = 2 * time.Minute
-	// Largest page file a message takes, and the most pixels it may be, as the labels of the prompt take them
+	// Maximum file size and pixel count per rendered page.
 	maxBytes  = 20 << 20
 	maxPixels = 100_000_000
-	// Pixels of the long side of a page rendered again because it was too large at the resolution
+	// smaller is the fallback long-edge pixel limit when a rendered page exceeds maxBytes or maxPixels.
 	smaller = 4096
-	// Age past which a folder of rendered pages is removed as the next one is made
+	// keptFor is the retention age for temporary rendered-page directories.
 	keptFor = 7 * 24 * time.Hour
 )
 
-// One page or a range of them, as a user writes it after the PDF
+// rangeSpec matches a single page ("3") or page range ("2-5").
 var rangeSpec = regexp.MustCompile(`^(\d+)(?:\s*-\s*(\d+))?$`)
 
-// First and last page of a PDF of the pages given that the words ask for, the first 25 for none. Refused in words for a range that is
-// none, one outside the PDF or one of more than 25 pages
+// Range parses a page selection spec against total pages, defaulting to 1..min(total, MaxPages) when empty.
 func Range(spec string, total int) (int, int, error) {
 	if total < 1 {
 		return 0, 0, errors.New("The PDF has no pages.")
@@ -68,17 +67,16 @@ func Range(spec string, total int) (int, int, error) {
 	return first, last, nil
 }
 
-// What a program printed and how it ended
+// Output contains the captured stdout, stderr, and exit code of a subprocess.
 type Output struct {
 	Stdout, Stderr []byte
 	Code           int
 }
 
-// Runs a program to its end within its limit, with nothing on its input, and gives what it printed. An error for one that could not start
-// or ran past its limit, exec.ErrNotFound under it for one that is not installed
+// Runner executes argv with a timeout and returns its Output.
 type Runner func(ctx context.Context, argv []string, limit time.Duration) (Output, error)
 
-// Runs a program of this computer as a helper acting for no profile, never through a shell
+// Run executes argv directly as a helper subprocess with no stdin.
 func Run(ctx context.Context, argv []string, limit time.Duration) (Output, error) {
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
@@ -97,12 +95,12 @@ func Run(ctx context.Context, argv []string, limit time.Duration) (Output, error
 	return Output{Stdout: stdout.Bytes(), Stderr: stderr.Bytes()}, nil
 }
 
-// Package of poppler with each package manager
+// poppler maps package manager names to poppler package names.
 var poppler = map[string]string{"apt-get": "poppler-utils", "dnf": "poppler-utils", "yum": "poppler-utils", "zypper": "poppler-tools",
 	"pacman": "poppler", "apk": "poppler-utils", "brew": "poppler", "port": "poppler", "pkg": "poppler", "winget": "oschwartz10612.Poppler",
 	"scoop": "poppler", "choco": "poppler"}
 
-// The programs of poppler this computer lacks to render the pages of a PDF, with the package of each manager that installs them
+// Missing describes missing poppler binaries and platform installation instructions.
 type Missing struct {
 	Programs []string
 	Packages map[string]string
@@ -112,7 +110,7 @@ func (m *Missing) Error() string {
 	return "Showing PDF pages as images needs " + strs.And(m.Programs) + " from poppler."
 }
 
-// What installs it here: the command of the package manager of this system, otherwise the package to install
+// Remedy returns an installation command or instructions for missing poppler tools.
 func (m *Missing) Remedy() string {
 	if installer, ok := proc.Installs(m.Packages); ok {
 		return "Install it with `" + installer.Command() + "`."
@@ -120,7 +118,7 @@ func (m *Missing) Remedy() string {
 	return "Install poppler, which some systems call poppler-utils."
 }
 
-// The programs of poppler that are missing, nil when both are there. Has says whether a program is installed
+// Lacks returns a Missing error if pdfinfo or pdftoppm is unavailable, or nil if both exist.
 func Lacks(has func(program string) bool) *Missing {
 	var missing []string
 	for _, program := range []string{"pdfinfo", "pdftoppm"} {
@@ -134,12 +132,12 @@ func Lacks(has func(program string) bool) *Missing {
 	return &Missing{Programs: missing, Packages: poppler}
 }
 
-// Whether the bytes a file starts with hold the header of a PDF within the first kilobyte, where readers look for it
+// Header reports whether head contains a "%PDF-" header within the first 1024 bytes.
 func Header(head []byte) bool {
 	return bytes.Contains(head[:min(len(head), 1024)], []byte("%PDF-"))
 }
 
-// Pages of the PDF as pdfinfo printed them, 0 when it printed none
+// Count parses the page count from pdfinfo output.
 func Count(info string) int {
 	for _, line := range strings.Split(info, "\n") {
 		if rest, found := strings.CutPrefix(strings.TrimSpace(line), "Pages:"); found {
@@ -150,7 +148,7 @@ func Count(info string) int {
 	return 0
 }
 
-// Failure returns why poppler could not read the named PDF, from its whole output, as a sentence that says what to do.
+// Failure translates poppler stderr into an actionable error message.
 func Failure(name, stderr string) error {
 	switch lower := strings.ToLower(stderr); {
 	case strings.Contains(lower, "incorrect password"), strings.Contains(lower, "encrypted"):
@@ -165,8 +163,7 @@ func Failure(name, stderr string) error {
 	return fmt.Errorf("Poppler could not read %s: %s", name, strs.Sentence(said))
 }
 
-// How many pages the PDF at the path holds, read by pdfinfo. Refused in words for a file that is no PDF, one locked with a password and
-// one poppler can't read
+// Info validates the PDF header and returns the page count using pdfinfo.
 func Info(ctx context.Context, run Runner, path string) (int, error) {
 	name := filepath.Base(path)
 	f, err := os.Open(path)
@@ -193,7 +190,7 @@ func Info(ctx context.Context, run Runner, path string) (int, error) {
 	return pages, nil
 }
 
-// A new folder for the pages of the PDF under the folder given, named for the PDF. The folders kept there longer than a week removed first
+// Folder creates a new temporary directory for rendered pages under base after sweeping expired directories.
 func Folder(base, pdf string) (string, error) {
 	if err := os.MkdirAll(base, 0o700); err != nil {
 		return "", err
@@ -202,12 +199,12 @@ func Folder(base, pdf string) (string, error) {
 	return os.MkdirTemp(base, strings.TrimSuffix(filepath.Base(pdf), filepath.Ext(pdf))+"-*")
 }
 
-// File a page is rendered into in the folder, named for the PDF and the page, which the label of the prompt shows the model
+// PageFile returns the output PNG path for a rendered page.
 func PageFile(dir, pdf string, page int) string {
 	return filepath.Join(dir, filepath.Base(pdf)+" page "+strconv.Itoa(page)+".png")
 }
 
-// Whether a rendered page is too large for a message to take: past 20 MB, or past 100 megapixels
+// tooLarge reports whether file exceeds maxBytes or maxPixels.
 func tooLarge(file string) bool {
 	data, err := os.ReadFile(file)
 	if err != nil {
@@ -217,8 +214,7 @@ func tooLarge(file string) bool {
 	return len(data) > maxBytes || err == nil && config.Width*config.Height > maxPixels
 }
 
-// Renders the pages from first to last of the PDF into the folder at 150 dpi with pdftoppm, one at a time so each is told to done as it
-// is ready, a page too large for a message rendered again at 4096 pixels on its long side. The files in page order
+// Render renders pages first..last into dir as PNGs at DPI (scaling down to smaller if needed), calling done after each page.
 func Render(ctx context.Context, run Runner, pdf string, first, last int, dir string, done func(page int)) ([]string, error) {
 	var files []string
 	for page := first; page <= last; page++ {

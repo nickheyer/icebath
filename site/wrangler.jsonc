@@ -1,5 +1,3 @@
-// The worker of icebath.app: it answers every request itself (worker.js) from the files site/build.sh and site/internal/documents write
-// into dist/site. VERSION, the release the site is built from, is given at each deploy (`wrangler deploy --var VERSION:x.y.z`)
 {
   "name": "icebath",
   "main": "worker.js",

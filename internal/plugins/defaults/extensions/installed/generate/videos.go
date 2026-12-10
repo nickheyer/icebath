@@ -24,37 +24,37 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Kind of the video services of extensions, as a call names it
+// videoKind identifies the VideoService extension spec.
 var videoKind = extensions.KindOf(&protocolv1.VideoService{})
 
 const (
-	// Longest the start of a video may take at the extension, one ask of how it stands, and the whole video
+	// Timeouts for starting, polling, and completing extension video jobs.
 	startLimit = 2 * time.Minute
 	pollLimit  = 30 * time.Second
 	videoLimit = 30 * time.Minute
-	// Wait between two asks when the extension names none, and the least and most it may name
+	// Polling interval bounds when the extension does not specify a wait duration.
 	firstWait = 2 * time.Second
 	leastWait = time.Second
 	mostWait  = 30 * time.Second
-	// Longest the extension is given to let go of a video icebath stopped
+	// Timeout for cancelling a stopped video job.
 	cancelLimit = 5 * time.Second
-	// Largest picture of this computer handed to the extension as data
+	// Maximum local image size inlined as a data URL.
 	pictureLimit = 20 << 20
 )
 
-// Endings of the files of videos by their types, mp4 for one of none of them
+// videoEndings maps video MIME types to file extensions.
 var videoEndings = map[string]string{"video/mp4": "mp4", "video/webm": "webm", "video/quicktime": "mov", "video/x-matroska": "mkv"}
 
-// One video service an extension registered
+// video describes a video service registered by an extension.
 type video struct {
 	extension *extensions.Extension
 	key       string
 	spec      *protocolv1.VideoService
-	// As video_gen.provider names it, and as the key of its model setting does
+	// Service name used in video_gen.provider and config keys.
 	name string
 }
 
-// Video services the guests registered, in their order: a name once, and only a name a setting's key can hold
+// videos returns video services from guests in order, skipping invalid or duplicate names.
 func videos(guests []*extensions.Guest) []video {
 	var out []video
 	taken := map[string]bool{}
@@ -75,12 +75,12 @@ func (v video) title() string {
 	return cmp.Or(v.spec.GetTitle(), v.name)
 }
 
-// Setting of the model the service makes videos with
+// model returns the config key for the service's selected model.
 func (v video) model() string {
 	return extensionsconfig.Of(v.extension.Name, extensionsconfig.Videos) + "." + v.name
 }
 
-// What a video model takes as the service or the model says it, text alone when it names nothing it makes videos from
+// takes converts a proto VideoTakes spec, defaulting modalities to ["text"].
 func takes(given *protocolv1.VideoTakes) generation.VideoTakes {
 	out := generation.VideoTakes{Modalities: given.GetModalities(), Aspects: given.GetAspects(), Resolutions: given.GetResolutions(),
 		MinDuration: int(given.GetMinDuration()), MaxDuration: int(given.GetMaxDuration()), Audio: given.GetAudio(),
@@ -92,7 +92,7 @@ func takes(given *protocolv1.VideoTakes) generation.VideoTakes {
 	return out
 }
 
-// How a video an extension was asked for ended, as monitoring counts it
+// Monitoring outcome labels for extension video and upscale jobs.
 const (
 	videoMade    = "made"
 	videoFailed  = "failed"
@@ -100,13 +100,13 @@ const (
 	videoTimeout = "timeout"
 )
 
-// Kinds of event of a video an extension was asked for, and of an upscale, as each ended
+// Monitoring event names for extension video and upscale jobs.
 const (
 	videoEnded   = "icebath.extensions.video"
 	upscaleEnded = "icebath.extensions.upscale"
 )
 
-// What the videos and the upscales of extensions measure: each as it ends, counted by how it ended
+// measures emits monitoring events and metrics for extension video and upscale jobs.
 type measures struct {
 	host *monitoring.Registry
 }
@@ -114,36 +114,36 @@ type measures struct {
 func (m measures) Happenings() []monitoring.Happening {
 	outcomes := []monitoring.Label{{Name: "outcome", Values: []string{videoMade, videoFailed, videoStopped, videoTimeout}}}
 	return []monitoring.Happening{
-		{Name: videoEnded, About: "A video a video service of an extension was asked for ended", Labels: outcomes, Values: []string{"duration"}},
-		{Name: upscaleEnded, About: "An upscale an image service of an extension was asked for ended", Labels: outcomes,
+		{Name: videoEnded, About: "Extension video generation job finished", Labels: outcomes, Values: []string{"duration"}},
+		{Name: upscaleEnded, About: "Extension image upscale job finished", Labels: outcomes,
 			Values: []string{"duration"}},
 	}
 }
 
 func (m measures) Metrics() []monitoring.Metric {
 	return []monitoring.Metric{
-		{Name: "icebath.extensions.videos", About: "Videos the video services of extensions were asked for, by how each ended", Unit: "{video}",
+		{Name: "icebath.extensions.videos", About: "Extension video generation jobs by outcome", Unit: "{video}",
 			Kind: monitoring.Counter, Labels: []monitoring.Label{{Name: "outcome"}}, From: videoEnded},
-		{Name: "icebath.extensions.video.duration", About: "How long the video services of extensions took to make a video", Unit: "s",
+		{Name: "icebath.extensions.video.duration", About: "Duration of extension video generation jobs", Unit: "s",
 			Kind: monitoring.Histogram, From: videoEnded, Value: "duration"},
-		{Name: "icebath.extensions.upscales", About: "Pictures the image services of extensions were asked to upscale, by how each ended",
+		{Name: "icebath.extensions.upscales", About: "Extension image upscale jobs by outcome",
 			Unit: "{picture}", Kind: monitoring.Counter, Labels: []monitoring.Label{{Name: "outcome"}}, From: upscaleEnded},
-		{Name: "icebath.extensions.upscale.duration", About: "How long the image services of extensions took to upscale a picture", Unit: "s",
+		{Name: "icebath.extensions.upscale.duration", About: "Duration of extension image upscale jobs", Unit: "s",
 			Kind: monitoring.Histogram, From: upscaleEnded, Value: "duration"},
 	}
 }
 
-// Tells monitoring how one video ended and how long it took
+// ended records metrics for a finished video generation job.
 func (m measures) ended(result generation.Result, took time.Duration) {
 	m.tell(videoEnded, result, took)
 }
 
-// Tells monitoring how one upscale ended and how long it took
+// upscaled records metrics for a finished image upscale job.
 func (m measures) upscaled(result generation.Result, took time.Duration) {
 	m.tell(upscaleEnded, result, took)
 }
 
-// Tells monitoring how one job of the kind of event ended and how long it took
+// tell emits a monitoring event for a finished generation job.
 func (m measures) tell(event string, result generation.Result, took time.Duration) {
 	host := m.host.Host()
 	if host == nil {
@@ -161,7 +161,7 @@ func (m measures) tell(event string, result generation.Result, took time.Duratio
 	host.Tell(monitoring.Event{Name: event, Labels: map[string]string{"outcome": outcome}, Values: map[string]float64{"duration": took.Seconds()}})
 }
 
-// Videos of the service: its models, what the model in use takes, and the making of one video, told to monitoring as it ends
+// videos builds a generation.Videos service descriptor.
 func (v video) videos(host *extensions.Extensions, told measures) *generation.Videos {
 	var picks []generation.Model
 	for _, model := range v.spec.GetModels() {
@@ -174,7 +174,7 @@ func (v video) videos(host *extensions.Extensions, told measures) *generation.Vi
 		picks = append(picks, pick)
 	}
 	return &generation.Videos{
-		About:   cmp.Or(v.spec.GetAbout(), "From the extension "+v.extension.Title()),
+		About:   cmp.Or(v.spec.GetAbout(), "From "+v.extension.Title()+" extension"),
 		Section: extensionsconfig.Section(v.extension.Name),
 		Model:   v.model(),
 		Models:  func(context.Context, *config.Config) []generation.Model { return picks },
@@ -197,7 +197,7 @@ func (v video) videos(host *extensions.Extensions, told measures) *generation.Vi
 	}
 }
 
-// The service as the generation host lists it, making videos alone
+// service wraps a standalone video service as a generation.Service.
 func (v video) service(host *extensions.Extensions, told measures) generation.Service {
 	needs := v.spec.GetNeeds()
 	return generation.Service{Name: v.name, Title: v.title(), Setup: generation.Setup{Needs: needs},
@@ -205,7 +205,7 @@ func (v video) service(host *extensions.Extensions, told measures) generation.Se
 		Videos: v.videos(host, told)}
 }
 
-// What the video was made from: a still, reference pictures alone, or text
+// modality infers the video generation input modality from request.
 func modality(request generation.VideoRequest) string {
 	switch {
 	case strings.TrimSpace(request.Image) != "":
@@ -216,8 +216,7 @@ func modality(request generation.VideoRequest) string {
 	return "text"
 }
 
-// start builds the video start request for the extension, with its pictures passed through handing, so the extension does not need a
-// grant to read files on this computer
+// start builds a VideoStart request, staging image inputs via handing.
 func (v video) start(handed *handing, request generation.VideoRequest) (*protocolv1.VideoStart, error) {
 	image, err := handed.picture(request.Image)
 	if err != nil {
@@ -238,7 +237,7 @@ func (v video) start(handed *handing, request generation.VideoRequest) (*protoco
 	return start, nil
 }
 
-// How long to wait before asking again, as the extension asks within its bounds
+// wait clamps a requested poll interval within [leastWait, mostWait].
 func wait(asked *durationpb.Duration) time.Duration {
 	length := asked.AsDuration()
 	if length <= 0 {
@@ -247,7 +246,7 @@ func wait(asked *durationpb.Duration) time.Duration {
 	return min(max(length, leastWait), mostWait)
 }
 
-// Tells whoever watches the call how far a job of the extension got, as the extension says it, what it is doing when it says nothing
+// report updates job progress using the extension status or fallback doing text.
 func report(job *generation.Job, percent *float64, status, doing string) {
 	done := -1.0
 	if percent != nil {
@@ -256,17 +255,14 @@ func report(job *generation.Job, percent *float64, status, doing string) {
 	job.Report(done, cmp.Or(strings.TrimSpace(status), doing))
 }
 
-// Lets the extension go of a video icebath stopped, so it does not go on making it, while its code still runs
+// cancel requests cancellation of an active video job if the extension is running.
 func (v video) cancel(host *extensions.Extensions, cfg *config.Config, handle string) {
 	if guest, ok := host.Runs(cfg.Profile(), v.extension.Name); ok && handle != "" {
 		guest.Ask(context.Background(), videoKind, v.key, &protocolv1.VideoCancel{Handle: handle}, nil, cancelLimit)
 	}
 }
 
-// Makes one video with the extension's service: the job started at the extension, asked how it stands until it is done, what it says of
-// how far it got told to whoever watches the call, and the video kept in the profile's cache of videos. The job is cancelled at the
-// extension when the call is stopped or runs out of time. An extension that stops, or is updated, while it makes the video fails the call
-// in words, as its new code knows nothing of the video
+// generate runs an async extension video job until completion, cancellation, or timeout.
 func (v video) generate(ctx context.Context, host *extensions.Extensions, job *generation.Job, request generation.VideoRequest) generation.Result {
 	call := generation.Call{Provider: v.name, Model: cmp.Or(request.Model, v.spec.GetDefaultModel()), Prompt: request.Prompt,
 		Aspect: request.Aspect}
@@ -284,40 +280,40 @@ func (v video) generate(ctx context.Context, host *extensions.Extensions, job *g
 	bounded, cancel := context.WithTimeout(ctx, videoLimit)
 	defer cancel()
 	progress := &protocolv1.VideoProgress{}
-	job.Report(-1, "The extension "+title+" is starting the video")
+	job.Report(-1, "Extension "+title+" is starting video generation")
 	if err := started.Call(bounded, videoKind, v.key, start, progress, startLimit); err != nil {
-		return call.Fail("The extension "+title+" did not start the video: "+strs.Lower(strs.Full(err.Error())), "provider_error")
+		return call.Fail("Extension "+title+" failed to start video generation: "+strs.Lower(strs.Full(err.Error())), "provider_error")
 	}
 	handle := progress.GetHandle()
 	for !progress.GetDone() {
 		if handle == "" {
-			return call.Fail("The extension "+title+" started the video but gave no handle to ask how it stands by, so it can't be followed.",
+			return call.Fail("Extension "+title+" started video generation without returning a job handle.",
 				"provider_error")
 		}
-		report(job, progress.Percent, progress.GetStatus(), "The extension "+title+" is making the video")
+		report(job, progress.Percent, progress.GetStatus(), "Extension "+title+" is generating video")
 		select {
 		case <-bounded.Done():
 			v.cancel(host, job.Config, handle)
 			if ctx.Err() != nil {
-				return call.Fail("The video was stopped before it was made.", "cancelled")
+				return call.Fail("Video generation was cancelled before completion.", "cancelled")
 			}
-			return call.Fail(fmt.Sprintf("The extension %s did not make the video within %s, so it was stopped.", title, strs.Span(videoLimit)),
+			return call.Fail(fmt.Sprintf("Extension %s video generation timed out after %s and was stopped.", title, strs.Span(videoLimit)),
 				"timeout")
 		case <-time.After(wait(progress.GetWait())):
 		}
 		guest, ok := host.Runs(job.Config.Profile(), v.extension.Name)
 		switch {
 		case !ok:
-			return call.Fail("The extension "+title+" stopped while it made the video, so the video is lost. Ask for it again.", "provider_error")
+			return call.Fail("Extension "+title+" stopped during video generation and the job was lost. Please retry.", "provider_error")
 		case guest != started:
 			v.cancel(host, job.Config, handle)
-			return call.Fail("The extension "+title+" was updated while it made the video, so the video is lost. Ask for it again.",
+			return call.Fail("Extension "+title+" updated during video generation and the job was lost. Please retry.",
 				"provider_error")
 		}
 		next := &protocolv1.VideoProgress{}
 		err := guest.Ask(bounded, videoKind, v.key, &protocolv1.VideoPoll{Handle: handle}, next, pollLimit)
 		if answered, coded := errors.AsType[*wire.Error](err); coded && answered.Code == protocolv1.Code_CODE_UNKNOWN {
-			return call.Fail("The extension "+title+" no longer knows the video it was making, as its code started again. Ask for it again.",
+			return call.Fail("Extension "+title+" lost video job state after restart. Please retry.",
 				"provider_error")
 		}
 		switch {
@@ -325,22 +321,22 @@ func (v video) generate(ctx context.Context, host *extensions.Extensions, job *g
 			continue
 		case err != nil:
 			v.cancel(host, job.Config, handle)
-			return call.Fail("The extension "+title+" could not say how the video stands: "+strs.Lower(strs.Full(err.Error())), "provider_error")
+			return call.Fail("Extension "+title+" failed to report video status: "+strs.Lower(strs.Full(err.Error())), "provider_error")
 		}
 		next.Handle = cmp.Or(next.GetHandle(), handle)
 		progress = next
 	}
 	if failure := strings.TrimSpace(progress.GetFailure()); failure != "" {
-		return call.Fail("The extension "+title+" could not make the video: "+strs.Full(failure), cmp.Or(progress.GetKind(), "provider_error"))
+		return call.Fail("Extension "+title+" failed to generate video: "+strs.Full(failure), cmp.Or(progress.GetKind(), "provider_error"))
 	}
 	made := progress.GetVideo()
 	if made == nil {
-		return call.Fail("The extension "+title+" ended the job without a video.", "empty_response")
+		return call.Fail("Extension "+title+" finished without returning a video.", "empty_response")
 	}
-	job.Report(100, "The extension "+title+" made the video")
+	job.Report(100, "Extension "+title+" generated video")
 	saved, err := v.keep(bounded, job, made)
 	if err != nil {
-		return call.Fail("The video the extension "+title+" made could not be kept: "+strs.Lower(strs.Full(err.Error())), "download_failed")
+		return call.Fail("Failed to save video from extension "+title+": "+strs.Lower(strs.Full(err.Error())), "download_failed")
 	}
 	extra := made.GetExtra().AsMap()
 	extra["job_id"] = handle
@@ -357,8 +353,7 @@ func (v video) generate(ctx context.Context, host *extensions.Extensions, job *g
 	return result
 }
 
-// Keeps the video made in the profile's cache of videos: downloaded from its address, its bytes saved, or copied from the file of this
-// computer the extension wrote it to
+// keep saves a generated video from a URL, raw bytes, or local file into the profile cache.
 func (v video) keep(ctx context.Context, job *generation.Job, made *protocolv1.VideoMade) (string, error) {
 	switch {
 	case made.GetUrl() != "":
@@ -371,7 +366,7 @@ func (v video) keep(ctx context.Context, job *generation.Job, made *protocolv1.V
 			return "", errors.New(refusal)
 		}
 		if !fsx.IsFile(path) {
-			return "", fmt.Errorf("there is no file at %s", made.GetPath())
+			return "", fmt.Errorf("file does not exist: %s", made.GetPath())
 		}
 		data, err := os.ReadFile(path)
 		if err != nil {
@@ -383,5 +378,5 @@ func (v video) keep(ctx context.Context, job *generation.Job, made *protocolv1.V
 		}
 		return job.Save(generation.Video, data, v.name, ending)
 	}
-	return "", errors.New("it named no address, path or bytes of the video")
+	return "", errors.New("video response contained no URL, path, or data")
 }

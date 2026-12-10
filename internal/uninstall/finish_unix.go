@@ -18,9 +18,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// finishScript is the cleanup's POSIX shell script. Its arguments are the log, the process to wait for, and then rm:<path> for a path
-// to remove with everything in it and rmdir:<path> for a folder to remove when empty. It reads standard input until icebath exits, then
-// waits at most an hour for the window that asked. rm never follows a link at the path it removes.
+// finishScript is the POSIX cleanup script. Arguments: log path, wait PID, then rm:<path> or rmdir:<path> entries. It waits for
+// stdin EOF (icebath exit) and up to one hour for the wait PID, without following symlinks on rm.
 const finishScript = `log=$1
 wait=$2
 shift 2
@@ -57,12 +56,11 @@ fi
 } >>"$log" 2>&1
 `
 
-// probeWait limits how long the check that systemd can start a scope may take.
+// probeWait limits how long the systemd scope check may run.
 const probeWait = 5 * time.Second
 
-// launch starts the shell that runs the cleanup script in its own session, so closing the terminal icebath ran in does not end it. Inside a
-// systemd unit, stopping the unit ends every process in its control group regardless of session, so there the shell runs in its own
-// transient scope when systemd can start a scope.
+// launch starts the cleanup script in a new session so closing the terminal does not terminate it. Inside a systemd unit, it uses a
+// transient scope if supported.
 func launch(work finish, stdin *os.File) error {
 	shell := proc.Shell()
 	argv := []string{shell, "-c", finishScript, shell, work.log, strconv.Itoa(work.wait)}
@@ -86,16 +84,15 @@ func launch(work finish, stdin *os.File) error {
 	return cmd.Process.Release()
 }
 
-// scoped returns the systemd-run arguments that start the cleanup in a transient scope, and false when this process does not run inside a
-// systemd unit or systemd cannot start a scope here. It adds the variables that reach the user's systemd to env.
+// scoped returns systemd-run arguments for a transient scope, or false if not in a systemd unit or scope creation fails. It populates
+// user systemd environment variables in env.
 func scoped(env map[string]string) ([]string, bool) {
 	if os.Getenv("INVOCATION_ID") == "" {
 		return nil, false
 	}
 	binary, err := exec.LookPath("systemd-run")
 	if err != nil {
-		log.Warn().Msg("An uninstall cleanup was left in its service's control group because systemd-run was not found, so stopping the " +
-			"service can end it")
+		log.Warn().Msg("Uninstall cleanup remains in the service cgroup because systemd-run was not found; stopping the service may cancel it")
 		return nil, false
 	}
 	base := []string{binary}
@@ -119,8 +116,7 @@ func scoped(env map[string]string) ([]string, bool) {
 		"exit 0")...)
 	probe.Env = proc.Environ(env)
 	if err := probe.Run(); err != nil {
-		log.Warn().Err(err).Msg("An uninstall cleanup was left in its service's control group because systemd did not start a scope, so " +
-			"stopping the service can end it")
+		log.Warn().Err(err).Msg("Uninstall cleanup remains in the service cgroup because systemd failed to start a scope; stopping the service may cancel it")
 		return nil, false
 	}
 	return append(base, "--unit", "icebath-uninstall-"+strs.Random(8), "--"), true

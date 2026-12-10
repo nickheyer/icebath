@@ -11,7 +11,7 @@ func registerBackup(registry *backup.Registry) {
 	registry.Register(kept{})
 }
 
-// The traces Langfuse did not take by the last stop, kept to be sent once: restored on another computer they would go out again
+// Keeps excludes the unsent Langfuse trace spool so backups do not re-export old traces on restore.
 func (kept) Keeps(*config.Config) []backup.Kept {
 	return []backup.Kept{{Path: "langfuse", Kind: backup.Never}}
 }

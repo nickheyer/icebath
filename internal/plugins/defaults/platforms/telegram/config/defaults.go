@@ -9,7 +9,7 @@ import (
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 )
 
-// What of access Telegram has: groups, names people call the bot by, other bots, and numbers for ids
+// Shape defines Telegram access rules: groups, mentions, other bots, and numeric user IDs.
 var Shape = access.Shape{Env: "TELEGRAM", Groups: true, Mentions: true, Bots: true, ID: "a numeric user ID from @userinfobot"}
 
 func Register(cfg *config.Config) {
@@ -18,8 +18,7 @@ func Register(cfg *config.Config) {
 			Help: "Send /newbot to @BotFather in Telegram to create a bot and get its token.", Default: "", Secret: true,
 			Env: []string{"TELEGRAM_BOT_TOKEN"}},
 	}
-	// Telegram's people see the work on a reply the high way, but for the lines of tool progress and the detail of a busy answer, and see
-	// replies live, which its drafts show
+	// Telegram defaults to high visibility while omitting tool progress and busy detail, with draft streaming enabled.
 	settings = append(settings, gatewayconfig.Common(Name, "Telegram", gatewayconfig.Has{Reactions: true, Silent: true, Quotes: true,
 		Tier: gatewayconfig.TierHigh, Display: map[string]any{gatewayconfig.LeafProgress: gatewayconfig.ProgressOff,
 			gatewayconfig.LeafBusyDetail: false, gatewayconfig.LeafStreaming: true}})...)

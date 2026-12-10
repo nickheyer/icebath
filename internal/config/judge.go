@@ -12,33 +12,21 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// The one rule for reading a setting, which every source and every kind passes through in judge:
+// judge applies config validation and fallback rules across all sources and kinds:
 //
-//  1. The first source that writes the setting decides it: the administrator's pin, then a variable, then the session, then the profile's
-//     file, then the shared file. Null and a blank variable write nothing.
-//  2. A setting that no source decides reads its default. That is the same value whatever the reason: nothing written, a reference to a
-//     variable that is not set, or a written value that the setting can't take.
-//  3. A number, a length or a toggle that the setting can't take reads the default: text that spells none, and a value outside its
-//     bounds. Nothing is brought inside a bound but the whole number of a Clamp setting, which reads as the bound it passes. A toggle
-//     takes on, yes, true, 1 and the other toggle words in any case, spaces around them ignored. A number or a length whose zero means no
-//     limit (Unlimited) takes none, null, unlimited, infinite, infinity, inf and ∞ in any case, and any number under 0, as that zero.
-//  4. A blank text reads the default where blank is not a value. An Empty setting takes its empty value as a value.
-//  5. A text or a choice that is not blank is read as written, even when it is not an option or does not start as it must, and the row
-//     shows invalid. Its default would name another place or thing, and the reader that looks a name up refuses one that it does not know.
-//     A choice written in another case or with spaces around it is read as the option it spells.
-//  6. A path in a shape that no reader may use reads the default.
-//  7. A list is judged item by item: an item that is not text, a path in an unusable shape and a reference that stands for nothing are
-//     left out. A list or a table written as one text is read as JSON. A list written as one text that does not start with [ is also
-//     read by its Split: words split at commas and spaces, names at commas and new lines, one item for each line, or arguments split as
-//     a shell splits them. A text that starts with [ and is no JSON list is no list, and the default applies.
-//  8. A bare number from a file or a variable counts in the unit that the setting keeps. A number with a unit word, such as 50% or
-//     2 GiB, means the same from every source.
-//  9. The row shows invalid exactly when the deciding source holds a value that was not taken whole (Invalid).
-//  10. A reader that must not fall back to a default asks Unusable and refuses.
+//  1. Precedence: managed pin, environment variable, session layer, profile file, shared file. Null and blank env vars are ignored.
+//  2. Unset settings, unresolved references, and invalid values fall back to the default.
+//  3. Invalid numbers, durations, and toggles fall back to defaults. Clamp numbers clamp to bounds. Toggles accept boolean words
+//     (on/yes/true/1, etc.). Unlimited numbers and durations map negative values and unlimited keywords (none, unlimited, inf, ∞) to 0.
+//  4. Blank strings fall back to defaults unless Empty is set.
+//  5. Non-blank text and choices keep their written value even if invalid (marking the row invalid). Choices normalize case and trim spaces.
+//  6. Unusable path shapes fall back to defaults.
+//  7. Lists filter out non-strings, unusable paths, and unresolved references item by item. Single-string lists parse JSON arrays or use Split.
+//  8. Bare numbers count in the setting's unit; values with unit suffixes (50%, 2 GiB) convert automatically.
+//  9. Invalid reports whether the deciding source had any value rejected or clamped.
+// 10. Readers that cannot fall back to defaults check Unusable and fail closed.
 
-// plain returns the value that a written value spells for the setting's kind, before it is checked.
-// A toggle takes a word such as on or yes, and the numbers 1 and 0. A number takes text. A list and a table take one text. A choice takes
-// its option in any case. A number or a length whose zero means no limit takes a word for no limit and a number under 0 as that zero.
+// plain normalizes a written value for the setting's kind before validation.
 func (s Setting) plain(value any) any {
 	if s.limitless(value) {
 		return s.Zeroed()
@@ -68,7 +56,7 @@ func (s Setting) plain(value any) any {
 				return typed
 			}
 		}
-		// A number that a session's layer holds in another width counts as the same number
+		// Normalize integer and float widths from session layers.
 		switch held := reflect.ValueOf(value); held.Kind() {
 		case reflect.Int8, reflect.Int16, reflect.Int32:
 			return int(held.Int())
@@ -86,7 +74,7 @@ func (s Setting) plain(value any) any {
 			}
 			return value
 		}
-		// A list that a session's layer holds as a list of text counts as the same list
+		// Normalize typed slices from session layers.
 		if _, plain := value.([]any); !plain && !isText && value != nil {
 			if held := reflect.ValueOf(value); held.Kind() == reflect.Slice {
 				items := make([]any, held.Len())
@@ -107,12 +95,10 @@ func (s Setting) plain(value any) any {
 	return value
 }
 
-// Words a setting whose zero means no limit reads as that zero, in lower case
+// limitlessWords lists case-insensitive keywords representing zero/unlimited for Unlimited settings.
 var limitlessWords = []string{"none", "null", "unlimited", "infinite", "infinity", "inf", "∞"}
 
-// limitless reports whether a written value means no limit to a setting whose zero means no limit (Unlimited): one of limitlessWords in
-// any case with spaces around it, or a number or a length under 0, written as one or as text of one, a unit after it or not. Always false
-// for any other setting
+// limitless reports whether value represents unlimited (negative number/duration or a keyword in limitlessWords).
 func (s Setting) limitless(value any) bool {
 	if !s.Unlimited {
 		return false
@@ -139,7 +125,7 @@ func (s Setting) limitless(value any) bool {
 		if n, ok := numeric(value); ok {
 			return n < 0
 		}
-		// A number that a session's layer holds in another width
+		// Handle alternate numeric widths from session layers.
 		switch held := reflect.ValueOf(value); {
 		case held.CanInt():
 			return held.Int() < 0
@@ -156,8 +142,7 @@ func (s Setting) limitless(value any) bool {
 	return false
 }
 
-// optionSpelled returns the option of the choice that the text spells: the one written exactly so first, then the one it spells in any
-// case with spaces around it ignored. false when it spells none, or the choice lists no options
+// optionSpelled matches text against s.Options (exact match first, then trimmed case-insensitive match).
 func (s Setting) optionSpelled(text string) (string, bool) {
 	if s.Options == nil {
 		return "", false
@@ -175,28 +160,24 @@ func (s Setting) optionSpelled(text string) (string, bool) {
 	return "", false
 }
 
-// Split is how a list written as one text splits into its items when the text is no JSON list.
+// Split controls how a single-string list value is split when it is not a JSON array.
 type Split int
 
 const (
-	// SplitWords splits at commas, spaces and new lines. Its items are names, ids, addresses and other words that hold none of them.
+	// SplitWords splits on commas, spaces, and newlines.
 	SplitWords Split = iota
-	// SplitLines takes each line that is not blank as one item. Its items are phrases that may hold spaces and commas, such as commands,
-	// patterns and sentences.
+	// SplitLines treats each non-blank line as one item.
 	SplitLines
-	// SplitArgs splits as a shell splits a command line, quotes keeping spaces and commas in one item. Its items are the arguments of a
-	// program.
+	// SplitArgs splits using shell quoting rules.
 	SplitArgs
-	// SplitCommas splits at commas and new lines and keeps spaces. Its items are names that may hold spaces, such as the title of a chat,
-	// the name of a role, or a person written with their address or a phone number written in groups.
+	// SplitCommas splits on commas and newlines while preserving internal spaces.
 	SplitCommas
 )
 
-// SplitNames are the words a manifest or a skill names a Split by, in the order they are said: words, names, lines and arguments
+// SplitNames lists the external configuration names corresponding to Split modes.
 var SplitNames = []string{"words", "names", "lines", "arguments"}
 
-// SplitNamed returns the Split for a word from SplitNames, matched in any case, and whether the word is known. An empty word gives
-// SplitWords, the default. Any other word is unknown, and SplitWords is used instead.
+// SplitNamed maps a SplitNames keyword (case-insensitive) to its Split mode, defaulting to SplitWords.
 func SplitNamed(word string) (Split, bool) {
 	switch strings.ToLower(strings.TrimSpace(word)) {
 	case "", "words":
@@ -211,13 +192,12 @@ func SplitNamed(word string) (Split, bool) {
 	return SplitWords, false
 }
 
-// Listed returns the items that a list written as one text holds, as the rule reads them from a file or a variable, and whether the text
-// spells a list: a JSON list, or the text split by the setting's Split. A text typed for the list reads the same.
+// Listed parses a single-string list value using JSON or s.Split.
 func (s Setting) Listed(text string) ([]any, bool) {
 	return s.Split.items(strings.TrimSpace(text))
 }
 
-// said says how a list written as one text that is no JSON list splits, as the example of a config.yaml says it.
+// said describes the list splitting behavior for example config templates.
 func (s Split) said() string {
 	switch s {
 	case SplitLines:
@@ -230,8 +210,7 @@ func (s Split) said() string {
 	return "its items are split at commas and spaces"
 }
 
-// items returns the items that one trimmed text spells, and whether it spells a list.
-// A text that starts with [ is a JSON list or no list. Any other text splits by the Split.
+// items parses a trimmed string into list items (JSON array if starting with '[', otherwise using s).
 func (s Split) items(text string) ([]any, bool) {
 	if strings.HasPrefix(text, "[") {
 		var items []any
@@ -251,7 +230,7 @@ func (s Split) items(text string) ([]any, bool) {
 	case SplitArgs:
 		words, err := strs.Shell(text)
 		if err != nil {
-			// A quote left open keeps the text as one item rather than none
+			// Keep text with an unclosed quote as a single item.
 			words = []string{text}
 		}
 		parts = words
@@ -271,9 +250,8 @@ func (s Split) items(text string) ([]any, bool) {
 	return items, true
 }
 
-// judge applies the rule to one written value, with its references already read.
-// It returns the value that the setting accepts, whether the setting accepts a value, and whether it accepted the full written value.
-// With written set, a text that holds a reference is taken as it is written, because it is read for showing and not for use.
+// judge validates a written value (after reference expansion), returning the accepted value, whether it set the setting, and whether the full value was accepted.
+// When written is true, reference strings are preserved verbatim for display.
 func (s Setting) judge(value any, written bool) (out any, set, whole bool) {
 	if value == nil {
 		return nil, false, true
@@ -282,7 +260,7 @@ func (s Setting) judge(value any, written bool) (out any, set, whole bool) {
 	if isText && written && Referencing(text) {
 		return value, true, true
 	}
-	// A blank where blank is not a value, and a reference that nothing reads, write nothing that the setting can take
+	// Reject blank strings (when not Empty) and unexpanded references unless Supplies is set.
 	if isText && (s.blankUnset(text) || Referencing(text) && s.Supplies == nil) {
 		return nil, false, false
 	}
@@ -308,7 +286,7 @@ func (s Setting) judge(value any, written bool) (out any, set, whole bool) {
 		blank := s.Empty && strings.TrimSpace(text) == ""
 		return text, true, blank || s.option(text) && s.started(text) == nil
 	case Table:
-		// Named values of any kind are a table, as a session's layer may hold them
+		// Accept any map type from session layers.
 		if _, named := value.(map[string]any); named || reflect.ValueOf(value).Kind() == reflect.Map {
 			return value, true, true
 		}
@@ -324,8 +302,7 @@ func (s Setting) judge(value any, written bool) (out any, set, whole bool) {
 	return checked, true, true
 }
 
-// clamped returns a number of a Clamp setting written outside its bounds as the bound it passes, and whether it is one. A fraction where
-// the setting takes whole numbers is no such number, and reads the default
+// clamped clamps an out-of-range Clamp number to its nearest bound, returning false for non-integers on integer settings.
 func (s Setting) clamped(value any) (any, bool) {
 	n, ok := numeric(value)
 	if !s.Clamp || s.Kind() != Number || !ok {
@@ -346,10 +323,9 @@ func (s Setting) clamped(value any) (any, bool) {
 	return bound, err == nil
 }
 
-// judgeList judges a list item by item and leaves out each item that the setting can't take.
-// An item that is not an option stays, as a text does, and the list then counts as not whole.
+// judgeList validates list items individually, dropping invalid items and marking non-option items as partial.
 func (s Setting) judgeList(items []any, written bool) (out any, set, whole bool) {
-	// A list of records keeps its records as they are
+	// Record lists keep their structured entries intact.
 	if _, records := s.Default.([]any); records {
 		if _, err := s.checked(items, written); err != nil {
 			return nil, false, false
@@ -373,27 +349,23 @@ func (s Setting) judgeList(items []any, written bool) (out any, set, whole bool)
 	return kept, true, whole
 }
 
-// taken returns the value that the setting accepts from one written value, and whether the setting accepts a value.
+// taken returns the accepted value from value and whether the setting accepted a value.
 func (s Setting) taken(value any, written bool) (any, bool) {
 	out, set, _ := s.judge(value, written)
 	return out, set
 }
 
-// Taken is the reader's verdict on one value written for the setting, its references already read, as Expanded reads them: the value the
-// setting reads from it, whether the setting takes a value from it at all, and whether it took the whole of it. A list or a table written
-// as one text that the reader reads, such as a JSON list in quotes, is taken whole, so a check that judges a written value as the reader
-// does asks it before it calls the value invalid
+// Taken validates an expanded value using the same rules as config readers.
 func (s Setting) Taken(value any) (out any, set, whole bool) {
 	return s.judge(value, false)
 }
 
-// judged applies the rule to the source that decides the setting.
-// It reports whether any source writes the setting, whether that source sets it, and whether its whole value was taken.
+// judged validates the highest-priority source for setting, reporting whether it is written, accepted, and fully valid.
 func (c *Config) judged(setting Setting) (written, set, whole bool) {
 	look := c.planner()
 	read := reading{look: look, path: look.path(setting.Key)}
 	if pin, pinned := c.pinnedAt(read.path); pinned {
-		// A pin below a table adds its keys to the table and decides nothing for the whole
+		// Partial table pins merge keys into the table rather than replacing the whole value.
 		if _, partial := pin.(map[string]any); !partial || setting.Kind() != Table {
 			_, set, whole = setting.judge(read.canon(pin), false)
 			return true, set, whole
@@ -401,7 +373,7 @@ func (c *Config) judged(setting Setting) (written, set, whole bool) {
 	}
 	for _, variable := range setting.Env {
 		if text := c.Getenv(variable); strings.TrimSpace(text) != "" {
-			// Variables are not expanded, so a reference in one stands for nothing
+			// Env vars are not expanded, so raw references are invalid.
 			if Referencing(text) {
 				return true, false, false
 			}

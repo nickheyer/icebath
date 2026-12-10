@@ -15,8 +15,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// besideEngine stands for the compressor beside an extension's engine, and keeps how each compression was settled with it. Every method of
-// the engine's contract is its own, so no path the extension's engine takes with it reaches a method nobody wrote
+// besideEngine records Settled outcomes received by the fallback compressor.
 type besideEngine struct {
 	mu      sync.Mutex
 	settled []contexts.Outcome
@@ -64,15 +63,14 @@ func (e *besideEngine) Settled(outcome contexts.Outcome) {
 	e.settled = append(e.settled, outcome)
 }
 
-// outcomes returns how each compression was settled with the compressor
+// outcomes returns a snapshot of recorded Settled outcomes.
 func (e *besideEngine) outcomes() []contexts.Outcome {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return slices.Clone(e.settled)
 }
 
-// extensionRig returns the context engine of an extension acme-engine that is not installed, so every call to it fails and icebath's own
-// compressor answers, bound to the session s1, and the compressor beside it
+// extensionRig creates a test engine with an uninstalled extension so calls fall back to besideEngine.
 func extensionRig(t *testing.T) (*engine, *besideEngine) {
 	t.Helper()
 	cfg := config.New(t.TempDir())
@@ -87,11 +85,7 @@ func extensionRig(t *testing.T) (*engine, *besideEngine) {
 	return g, beside
 }
 
-// Whatever rewrites the stored history tells the compressor beside the extension's engine, so it builds on the transcript stored and not on
-// a summary of its own the rewrite replaced: a turn-end rewrite and a compaction the extension's engine stored reach it as stored
-// elsewhere with their size, a compaction another engine stored reaches it as it was told, and one the compressor made itself reaches it
-// once as its own. A turn-end pass that stored nothing tells it nothing (owner's item 5: the Finished branch of Settled notifies the
-// fallback with Elsewhere, as the default branch does)
+// TestEveryStoredRewriteTellsTheCompressorBesideTheExtension verifies that stored history rewrites notify the fallback compressor with Elsewhere, while failed turn-end passes do not.
 func TestEveryStoredRewriteTellsTheCompressorBesideTheExtension(t *testing.T) {
 	t.Parallel()
 	size := contexts.Sized{Tokens: 12_000, Pictures: 2, Image: 1500}
@@ -101,14 +95,14 @@ func TestEveryStoredRewriteTellsTheCompressorBesideTheExtension(t *testing.T) {
 		outcome  contexts.Outcome
 		want     []contexts.Outcome
 	}{
-		{name: "a turn-end rewrite the extension stored", outcome: contexts.Outcome{Finished: true, Stored: true, Size: size},
+		{name: "turn-end rewrite stored by extension", outcome: contexts.Outcome{Finished: true, Stored: true, Size: size},
 			want: []contexts.Outcome{{Stored: true, Size: size, Elsewhere: true}}},
-		{name: "a turn-end pass that stored nothing", outcome: contexts.Outcome{Finished: true, Failure: "the session database failed"}},
-		{name: "a compaction the extension stored", outcome: contexts.Outcome{Stored: true, Size: size},
+		{name: "turn-end pass that stored nothing", outcome: contexts.Outcome{Finished: true, Failure: "the session database failed"}},
+		{name: "compaction stored by extension", outcome: contexts.Outcome{Stored: true, Size: size},
 			want: []contexts.Outcome{{Stored: true, Size: size, Elsewhere: true}}},
-		{name: "a compaction another engine stored", outcome: contexts.Outcome{Stored: true, Size: size, Elsewhere: true},
+		{name: "compaction stored by another engine", outcome: contexts.Outcome{Stored: true, Size: size, Elsewhere: true},
 			want: []contexts.Outcome{{Stored: true, Size: size, Elsewhere: true}}},
-		{name: "a compaction the compressor made", standing: true, outcome: contexts.Outcome{Stored: true, Size: size},
+		{name: "compaction made by fallback", standing: true, outcome: contexts.Outcome{Stored: true, Size: size},
 			want: []contexts.Outcome{{Stored: true, Size: size}}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -119,7 +113,7 @@ func TestEveryStoredRewriteTellsTheCompressorBesideTheExtension(t *testing.T) {
 			g.mu.Unlock()
 			g.Settled(c.outcome)
 			if got := beside.outcomes(); !slices.Equal(got, c.want) {
-				t.Errorf("the compressor beside the extension was told %+v, not %+v", got, c.want)
+				t.Errorf("beside.outcomes() = %+v, want %+v", got, c.want)
 			}
 		})
 	}

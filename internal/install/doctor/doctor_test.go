@@ -11,7 +11,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/install"
 )
 
-// A read of the recovery actions that records the names it was asked for and answers as it is told
+// Fake recovery reader recording queried service names.
 type reader struct {
 	restarted bool
 	err       error
@@ -23,7 +23,7 @@ func (r *reader) restarts(name string) (bool, error) {
 	return r.restarted, r.err
 }
 
-// The check of the recovery actions comes after the image in the install area of the report
+// Verify install.service appears immediately after install.image.
 func TestTheServiceCheckFollowsTheImage(t *testing.T) {
 	list := checks{}.Checks(nil)
 	at := -1
@@ -45,18 +45,18 @@ func TestTheServiceCheckFollowsTheImage(t *testing.T) {
 	}
 }
 
-// No Windows service runs a test, so the check of this process finds nothing
+// Unsupervised test process should produce no recovery findings.
 func TestRecoveryOfThisProcessFindsNothing(t *testing.T) {
 	findings, err := recovery(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(findings) != 0 {
-		t.Errorf("the check of a process no Windows service runs found %+v", findings)
+		t.Errorf("expected no findings for unsupervised process, got %+v", findings)
 	}
 }
 
-// Under no supervisor, or one that is not a Windows service, there is nothing to say and no service is asked about
+// Non-Windows supervisors should produce no findings or queries.
 func TestJudgedFindsNothingUnderAnotherSupervisor(t *testing.T) {
 	for _, s := range []install.Supervisor{
 		{},
@@ -66,41 +66,40 @@ func TestJudgedFindsNothingUnderAnotherSupervisor(t *testing.T) {
 	} {
 		r := &reader{restarted: true}
 		if findings := judged(s, r.restarts); findings != nil {
-			t.Errorf("under %+v the check found %+v", s, findings)
+			t.Errorf("under %+v expected nil findings, got %+v", s, findings)
 		}
 		if len(r.asked) != 0 {
-			t.Errorf("under %+v the check asked for the recovery actions of %q", s, r.asked)
+			t.Errorf("under %+v expected no service queries, got %q", s, r.asked)
 		}
 	}
 }
 
-// A service whose name can't be read is not asked about, and the fix tells how to find its name from this process's id
+// Unnamed Windows service should warn without querying and explain how to inspect it.
 func TestJudgedWarnsOfAServiceWithNoName(t *testing.T) {
 	r := &reader{restarted: true}
 	findings := judged(install.Supervisor{Kind: install.Service}, r.restarts)
 	if len(findings) != 1 {
-		t.Fatalf("a service with no name gave %+v, want one finding", findings)
+		t.Fatalf("unnamed service returned %+v, want 1 finding", findings)
 	}
 	finding := findings[0]
 	if finding.Status != doctor.Warn || finding.Key != "unnamed" {
-		t.Errorf("a service with no name gave %v %q, want a warning keyed unnamed", finding.Status, finding.Key)
+		t.Errorf("unnamed service returned %v %q, want warning with key unnamed", finding.Status, finding.Key)
 	}
-	if !strings.Contains(finding.Text, "Windows service") || !strings.Contains(finding.Text, "can't be read") {
-		t.Errorf("the finding does not say the name of the service can't be read: %q", finding.Text)
+	if !strings.Contains(finding.Text, "Windows service") || !strings.Contains(finding.Text, "Cannot read") {
+		t.Errorf("finding text does not report unreadable service name: %q", finding.Text)
 	}
 	for _, word := range []string{`tasklist /svc /fi "pid eq ` + strconv.Itoa(os.Getpid()) + `"`, "sc.exe qfailure", "RESTART",
 		"startup watchdog"} {
 		if !strings.Contains(finding.Fix, word) {
-			t.Errorf("the fix %q does not say %q", finding.Fix, word)
+			t.Errorf("fix %q missing %q", finding.Fix, word)
 		}
 	}
 	if len(r.asked) != 0 {
-		t.Errorf("a service with no name was asked about as %q", r.asked)
+		t.Errorf("unnamed service should not query sc, got %q", r.asked)
 	}
 }
 
-// Each answer of the service manager about a named service gives its own finding, naming the service in its text and in the command of
-// its fix
+// Verify findings and fix commands for named Windows service states.
 func TestJudgedReportsTheRecoveryActionsOfANamedService(t *testing.T) {
 	for _, c := range []struct {
 		name      string
@@ -112,51 +111,49 @@ func TestJudgedReportsTheRecoveryActionsOfANamedService(t *testing.T) {
 		detail    string
 		fix       string
 	}{
-		{name: "a read that fails", err: errors.New("Access is denied."), status: doctor.Warn, key: "unread",
-			text: "The recovery actions of the Windows service icebath can't be read", detail: "Access is denied",
-			fix: "Run sc.exe qfailure icebath in a Command Prompt and check that each of its failure actions is RESTART. " + onlyRestart},
-		{name: "no restart for every failure", status: doctor.Warn, key: "recovery",
-			text: "The Windows service icebath does not start icebath again each time it ends itself",
-			fix: "Run sc.exe failure icebath reset= 86400 actions= restart/5000 in a Command Prompt run as administrator, which makes " +
-				"RESTART the action for every failure. " + onlyRestart},
-		{name: "a restart for every failure", restarted: true, status: doctor.Good,
-			text: "The Windows service icebath starts icebath again each time it ends itself"},
+		{name: "read error", err: errors.New("Access is denied."), status: doctor.Warn, key: "unread",
+			text: "Cannot read recovery actions for Windows service icebath", detail: "Access is denied",
+			fix: "Run sc.exe qfailure icebath in a Command Prompt and verify every failure action is RESTART. " + onlyRestart},
+		{name: "missing restart action", status: doctor.Warn, key: "recovery",
+			text: "Windows service icebath does not restart icebath on every failure",
+			fix: "Run sc.exe failure icebath reset= 86400 actions= restart/5000 from an administrator Command Prompt to set RESTART " +
+				"for every failure. " + onlyRestart},
+		{name: "restart on failure configured", restarted: true, status: doctor.Good,
+			text: "Windows service icebath restarts icebath on failure"},
 	} {
 		r := &reader{restarted: c.restarted, err: c.err}
 		findings := judged(install.Supervisor{Kind: install.Service, Name: "icebath"}, r.restarts)
 		if len(findings) != 1 {
-			t.Errorf("%s: gave %+v, want one finding", c.name, findings)
+			t.Errorf("%s: got %+v, want 1 finding", c.name, findings)
 			continue
 		}
 		finding := findings[0]
 		if finding.Status != c.status || finding.Key != c.key || finding.Text != c.text || finding.Detail != c.detail || finding.Fix != c.fix {
-			t.Errorf("%s: gave %v %q %q %q %q, want %v %q %q %q %q", c.name, finding.Status, finding.Key, finding.Text, finding.Detail,
+			t.Errorf("%s: got %v %q %q %q %q, want %v %q %q %q %q", c.name, finding.Status, finding.Key, finding.Text, finding.Detail,
 				finding.Fix, c.status, c.key, c.text, c.detail, c.fix)
 		}
 		if len(r.asked) != 1 || r.asked[0] != "icebath" {
-			t.Errorf("%s: the recovery actions were asked for %q, want icebath once", c.name, r.asked)
+			t.Errorf("%s: queried %q, want [icebath]", c.name, r.asked)
 		}
 	}
 }
 
-// A service name with a space goes into the command of each fix in quotes, and the text names it as it is
+// Service names with spaces should be quoted only in command arguments, not in Text.
 func TestJudgedQuotesANameWithASpace(t *testing.T) {
 	named := install.Supervisor{Kind: install.Service, Name: "icebath server"}
 	unread := judged(named, (&reader{err: errors.New("The specified service does not exist as an installed service.")}).restarts)
 	if len(unread) != 1 || !strings.Contains(unread[0].Fix, `sc.exe qfailure "icebath server" in`) ||
-		!strings.Contains(unread[0].Text, "service icebath server can't") {
-		t.Errorf("a name with a space was not quoted in the command of the fix alone: %+v", unread)
+		!strings.Contains(unread[0].Text, "service icebath server") {
+		t.Errorf("service name with space was not quoted properly in fix: %+v", unread)
 	}
 	norestart := judged(named, (&reader{}).restarts)
 	if len(norestart) != 1 || !strings.Contains(norestart[0].Fix, `sc.exe failure "icebath server" reset= 86400`) ||
 		!strings.Contains(norestart[0].Text, "service icebath server does") {
-		t.Errorf("a name with a space was not quoted in the command of the fix alone: %+v", norestart)
+		t.Errorf("service name with space was not quoted properly in fix: %+v", norestart)
 	}
 }
 
-// A name reaches sc.exe whole through a Command Prompt: a plain one as it is, one with a space, a tab, a quote or a character the
-// Command Prompt acts on in quotes, a quote escaped with a backslash, and a character the Command Prompt counts as outside the quotes
-// escaped with a caret
+// Verify cmd.exe argument quoting and escaping for sc.exe.
 func TestArgumentQuotesWhatACommandPromptSplits(t *testing.T) {
 	for name, want := range map[string]string{
 		"icebath":            "icebath",

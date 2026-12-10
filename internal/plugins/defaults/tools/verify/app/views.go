@@ -12,22 +12,20 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// recipeColumns and runColumns are the table columns for a recipe and for a run
+// Table column definitions for recipe previews and verification run results.
 var (
 	recipeColumns = []render.Column{{Title: "Step"}, {Title: "Runs", Flex: 1}}
 	runColumns    = []render.Column{{Title: "Step"}, {Title: "Result"}, {Title: "Time", Right: true}, {Title: "Command", Flex: 1}}
 )
 
-// results shows the project verify tool in the window: the folder and the requested steps beside the title, a recipe table for a call
-// that only reads the recipe, and otherwise the result for each step with the last output lines from each failed step
+// results renders verify_project tool call summaries and result cards.
 type results struct{}
 
 func (results) Views() []toolsapp.View {
 	return []toolsapp.View{{Tool: verifytools.Project, Line: verifyLine, Result: verifyResult, Fails: true}}
 }
 
-// verifyLine returns the project folder, followed by "recipe" for a call that only reads the recipe, or by the chosen steps when the call
-// does not run every step
+// verifyLine formats the single-line summary for a verify_project call.
 func verifyLine(call toolsapp.Call) string {
 	var args struct {
 		Path       string   `json:"path"`
@@ -59,7 +57,7 @@ func verifyLine(call toolsapp.Call) string {
 	return strings.Join(parts, " · ")
 }
 
-// verified is the part of the tool answer that the window shows
+// verified decodes the verify_project JSON result for UI rendering.
 type verified struct {
 	Source string `json:"source"`
 	Saved  string `json:"saved"`
@@ -94,8 +92,7 @@ type verified struct {
 	} `json:"result"`
 }
 
-// verifyResult shows the recipe that the call read, or the result for each run step, with a head that describes the project. A run that
-// the approvals stopped shows the message that the user saw, and any other failure shows its error sentence.
+// verifyResult renders a recipe preview, run results, or approval/error summary.
 func verifyResult(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	if call.Failed {
 		var refused struct {
@@ -110,7 +107,7 @@ func verifyResult(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Sho
 	if !call.Decode(&r) {
 		return nil
 	}
-	// The folder is on the line beside the title already
+	// Omit the directory because verifyLine already displays it.
 	about := verifytools.Described(r.Recipe.Name, "", r.Source == "manifest")
 	if r.Saved != "" {
 		about += " · saved"
@@ -118,7 +115,7 @@ func verifyResult(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Sho
 	if r.Result == nil {
 		shown := &toolsapp.Shown{Head: render.Dim(about, look), Open: true}
 		cells := recipeTable(r.Recipe.Bootstrap, r.Recipe.Build, r.Recipe.Test, r.Recipe.Start, r.Recipe.Port, r.Recipe.Path)
-		steps := toolsapp.Notes(look, "It runs nothing")
+		steps := toolsapp.Notes(look, "No commands configured")
 		if len(cells) > 0 {
 			steps = strings.Split(render.Table(recipeColumns, cells, width, look), "\n")
 		}
@@ -173,8 +170,7 @@ func verifyResult(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Sho
 	return shown
 }
 
-// recipeTable returns the recipe rows: each step command beside the step word, then the command that starts the app, the app port and the
-// readiness path
+// recipeTable builds table rows for bootstrap, build, test, start, port, and readiness path.
 func recipeTable(bootstrap, build, test []string, start string, port int, path string) [][]string {
 	var rows [][]string
 	for _, step := range []struct {
@@ -197,13 +193,12 @@ func recipeTable(bootstrap, build, test []string, start string, port int, path s
 	return rows
 }
 
-// stepCells returns the table row for one run step: the step word, the result, the time it took and the command it ran
+// stepCells formats a single phase result row.
 func stepCells(step string, ok, timedOut bool, seconds float64, command string) []string {
 	return []string{verifytools.Word(step), verifytools.Outcome(ok, timedOut), verifytools.Took(seconds), command}
 }
 
-// printed returns every line in the kept step output under the heading, or nil when the step printed nothing. When a step kept only the
-// end of a long output, the first output line reports that the output was cut.
+// printed formats non-empty output tail lines under heading, or returns nil if empty.
 func printed(heading, text string, look theme.Theme) []string {
 	lines := toolsapp.Text(text)
 	if len(lines) == 0 {

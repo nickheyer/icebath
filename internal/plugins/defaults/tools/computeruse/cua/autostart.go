@@ -20,10 +20,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// Name of the Windows logon task that serves the driver
+// autostartTask is the Windows scheduled task name for the cua-driver service.
 const autostartTask = "cua-driver-serve"
 
-// Exec commands of a scheduled task's XML in any namespace and encoding, false when the bytes don't parse
+// taskCommands extracts Exec command paths from scheduled task XML in any namespace or encoding, returning false if parsing fails.
 func taskCommands(raw []byte) ([]string, bool) {
 	var r io.Reader = bytes.NewReader(raw)
 	switch {
@@ -89,7 +89,7 @@ func taskCommands(raw []byte) ([]string, bool) {
 	return commands, root
 }
 
-// Whether the logon task runs this very binary. A task left by another version is not ready
+// autostartRegistered reports whether the Windows logon task points to this exact binary path.
 func (d *Driver) autostartRegistered(cfg *config.Config, binary string) bool {
 	if !windows || binary == "" {
 		return false
@@ -112,12 +112,12 @@ func (d *Driver) autostartRegistered(cfg *config.Config, binary string) bool {
 	return false
 }
 
-// Literal of PowerShell's single quotes
+// psQuote wraps value in PowerShell single-quoted literal syntax.
 func psQuote(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", "''") + "'"
 }
 
-// Registers the logon task for the binary when the profile wants it, through an elevated run of the driver. true when nothing needs fixing
+// repairAutostart registers the Windows logon task for binary via an elevated driver invocation when autostart is enabled.
 func (d *Driver) repairAutostart(ctx context.Context, cfg *config.Config, p Printer, binary string) bool {
 	if !windows || !cfg.GetBool(cuconfig.Autostart) {
 		return true

@@ -9,8 +9,7 @@ func Register(cfg *config.Config) {
 	cfg.Register(config.Sections{{Key: Key, Parent: speechconfig.STT, Title: "faster-whisper", About: "Local, private speech recognition",
 		Order: 10, Settings: []config.Setting{
 			{Key: Model, Title: "Model", About: "faster-whisper model.",
-				Help: "A model from faster-whisper's own list or a Hugging Face repository. Leave empty to use the first listed model that fits the " +
-					"language.", Default: "", Empty: true},
+				Help: "A model from faster-whisper or a Hugging Face repository. Leave empty to pick one matching the language.", Default: "", Empty: true},
 			{Key: Language, Title: "Language", About: "Spoken language for transcription.", Help: "Also used by Local command.",
 				Default: "", Empty: true, Follows: speechconfig.Language},
 			{Key: InitialPrompt, Title: "Hint", About: "Names and terminology to improve transcription accuracy.", Default: "",

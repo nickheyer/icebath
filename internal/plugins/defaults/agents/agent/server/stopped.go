@@ -18,14 +18,12 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What a reply stopped during its model request ends with when the text that streamed of it had turned into a loop of repeated text
-const repetitionInterrupted = "The reply was stopped while it repeated the same text over and over, so none of it was kept."
+// repetitionInterrupted replaces partial output when a stopped request had entered a repetition loop.
+const repetitionInterrupted = "The reply was stopped because it repeated the same text, so the partial output was discarded."
 
-// keepPartial keeps what streamed of a reply whose model request a stop cut short, so the next turn has a record of the half-finished
-// reply, and gives the text the stopped reply ends with. What streamed is kept as an interrupted reply, its secrets masked. Text that had
-// turned into a loop of repeated text is kept as the hidden interrupted reply alone, since a loop the model reads again starts it looping
-// again, and so is a request that streamed nothing yet, the time it waited given as the reply. What the hold kept back was never shown and
-// is not kept, and a late piece of the stopped attempt is fenced out. Nothing is kept while the turn was not stopped
+// keepPartial saves streamed partial text for a stopped model request so the next turn sees it, and returns the final interrupted text.
+// Streamed text is saved with secrets masked. Repetition loops and empty requests fall back to placeholder messages.
+// Held-back text and superseded stream attempts are excluded, and nothing is saved if the turn was not stopped.
 func (a *Agent) keepPartial(ctx context.Context, store sessions.Store, r *run, settings *config.Config, started time.Time) string {
 	if ctx.Err() == nil {
 		return ""
@@ -51,16 +49,15 @@ func (a *Agent) keepPartial(ctx context.Context, store sessions.Store, r *run, s
 	if th := turningOf(ctx); th != nil {
 		th.finish = sessions.StatusInterrupted
 	}
-	log.Info().Str("session", r.sessionID()).Int("partial", len(partial)).Msgf("Interrupted during the model request, %.1fs into it",
+	log.Info().Str("session", r.sessionID()).Int("partial", len(partial)).Msgf("Interrupted during model request after %.1fs",
 		elapsed.Seconds())
 	if err := a.append(store, r, reply); err != nil {
-		log.Warn().Str("session", r.sessionID()).Err(err).Msg("Could not keep what streamed of the reply a stop cut short")
+		log.Warn().Str("session", r.sessionID()).Err(err).Msg("Failed to save partial reply after interruption")
 	}
 	return final
 }
 
-// Stops the reply running in the session for the cause given, which agent_loop_stopped tells the hooks: the first cause a reply is stopped
-// for is the one it names. False while the session started no reply to stop; r.mu held
+// stop records an external cancellation cause for the active reply (first cause wins) and returns false if no reply started (caller holds r.mu).
 func (r *run) halts(cause string) bool {
 	if r.stop == nil {
 		return false
@@ -72,9 +69,7 @@ func (r *run) halts(cause string) bool {
 	return true
 }
 
-// Tells the hooks of agent_loop_stopped that a reply of the session was stopped from outside before it ended, once for the reply, in the
-// background so no hook holds up what the user sent meanwhile: the turn the stop ended, empty for a reply stopped before its turn
-// began, and why, icebath stopping or what started the reply cancelling it where nothing that stopped it named a cause
+// notifyStopped fires agent_loop_stopped hooks asynchronously once per externally stopped reply, defaulting to icebath shutdown or caller cancellation.
 func (a *Agent) loopStopped(r *run, severed hooks.Turn, cause string) {
 	settings := a.ownSettings(r)
 	if !a.hooks.Has(settings, hooks.AgentLoopStopped) {
@@ -95,7 +90,7 @@ func (a *Agent) loopStopped(r *run, severed hooks.Turn, cause string) {
 			platform = platformOf(session)
 		}
 	}
-	// A session a chat of a chat app talks to is named by the key of that chat, as the hooks of its messages name it
+	// Derive the chat session key for platform-bound sessions so hooks receive the same identifier used by message hooks.
 	key := id
 	if a.chats != nil && a.chats.Host() != nil {
 		if chat, ok := a.chats.Host().KeyOf(settings.Profile(), id); ok {
@@ -105,7 +100,7 @@ func (a *Agent) loopStopped(r *run, severed hooks.Turn, cause string) {
 	event := hooks.LoopStopped{SessionKey: key, Session: id, Platform: platform, Turn: severed.ID, Task: severed.Task,
 		Reason: hooks.StopReason(cause), Invalidation: cause}
 	fire := func() { a.hooks.Fire(ctx, settings, event) }
-	// Once the agent is closing nothing new starts in the background, so the hooks hear of it here, where Close waits
+	// Wait groups track background hook calls until Close finishes. Skip launching new hooks once closing.
 	if !a.aside(fire) {
 		fire()
 	}

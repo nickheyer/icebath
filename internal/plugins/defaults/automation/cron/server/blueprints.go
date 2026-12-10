@@ -11,7 +11,7 @@ import (
 )
 
 func timeSlot(value string) runner.Slot {
-	return runner.Slot{Name: "time", Kind: runner.SlotTime, Label: "Time", Default: value, Help: "On a 24 hour clock, such as 08:00."}
+	return runner.Slot{Name: "time", Kind: runner.SlotTime, Label: "Time", Default: value, Help: "24-hour time, such as 08:00."}
 }
 
 var (
@@ -19,17 +19,17 @@ var (
 	slotRe  = regexp.MustCompile(`\{([a-z_]+)\}`)
 )
 
-// The blueprint of the key among those given
+// blueprint returns the blueprint matching key.
 func blueprint(blueprints []runner.Blueprint, key string) (runner.Blueprint, error) {
 	for _, b := range blueprints {
 		if b.Key == key {
 			return b, nil
 		}
 	}
-	return runner.Blueprint{}, fmt.Errorf("There is no blueprint %s.", key)
+	return runner.Blueprint{}, fmt.Errorf("Blueprint %q not found.", key)
 }
 
-// The values of the slots, each one given or its default, refused when one is not fit for its slot
+// values validates slot inputs and applies defaults.
 func values(b runner.Blueprint, given map[string]string) (map[string]string, error) {
 	out := map[string]string{}
 	for _, slot := range b.Slots {
@@ -38,20 +38,20 @@ func values(b runner.Blueprint, given map[string]string) (map[string]string, err
 			value = slot.Default
 		}
 		if value == "" && !slot.Optional {
-			return nil, fmt.Errorf("%s needs a value.", slot.Label)
+			return nil, fmt.Errorf("%s is required.", slot.Label)
 		}
 		switch slot.Kind {
 		case runner.SlotTime:
 			if !clock24.MatchString(value) {
-				return nil, fmt.Errorf("%s is not a time. Write it on a 24 hour clock, such as 08:00.", value)
+				return nil, fmt.Errorf("%s is not a valid 24-hour time (for example, 08:00).", value)
 			}
 		case runner.SlotDays:
 			if days(value) == "" {
-				return nil, fmt.Errorf("%s is not everyday, weekdays, weekends or a day of the week.", value)
+				return nil, fmt.Errorf("%s must be everyday, weekdays, weekends, or a day of the week.", value)
 			}
 		case runner.SlotChoice:
 			if slot.Strict && len(slot.Options) > 0 && !slices.Contains(slot.Options, value) {
-				return nil, fmt.Errorf("%s is not one of %s.", value, strings.Join(slot.Options, ", "))
+				return nil, fmt.Errorf("%s must be one of %s.", value, strings.Join(slot.Options, ", "))
 			}
 		}
 		out[slot.Name] = value
@@ -59,7 +59,7 @@ func values(b runner.Blueprint, given map[string]string) (map[string]string, err
 	return out, nil
 }
 
-// Schedule and prompt of the blueprint with the values in its slots
+// fill renders the blueprint schedule and prompt using the provided slot values.
 func fill(b runner.Blueprint, given map[string]string) (string, string, error) {
 	vals, err := values(b, given)
 	if err != nil {
@@ -86,12 +86,12 @@ func fill(b runner.Blueprint, given map[string]string) (string, string, error) {
 	}
 	schedule := replace(b.Schedule)
 	if _, err := ParseExpr(schedule, ""); err != nil {
-		return "", "", fmt.Errorf("The values make the schedule %s, which can't run: %w", schedule, err)
+		return "", "", fmt.Errorf("Invalid rendered schedule %q: %w", schedule, err)
 	}
 	return schedule, replace(b.Prompt), nil
 }
 
-// Day of the week field of the days named: everyday, weekdays, weekends or one day. Empty for none of those
+// days converts a day keyword or weekday name into a cron day-of-week field, or returns empty if unrecognized.
 func days(value string) string {
 	value = strings.ToLower(strings.TrimSpace(value))
 	if dow, ok := dayspecs[value]; ok {

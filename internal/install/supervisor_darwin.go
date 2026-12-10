@@ -5,8 +5,7 @@ import (
 	"strconv"
 )
 
-// The launchd job that runs this process: launchd hands a job its label as XPC_SERVICE_NAME, and the domain is the user's session or the
-// system's for root
+// supervisor detects the launchd job from XPC_SERVICE_NAME and determines its gui or system domain.
 func supervisor() Supervisor {
 	label := os.Getenv("XPC_SERVICE_NAME")
 	if label == "" || label == "0" {

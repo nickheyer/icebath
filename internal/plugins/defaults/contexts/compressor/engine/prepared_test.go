@@ -10,10 +10,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// A summary prepared in the background ahead of the next compaction runs on the context it is handed, the agent's, and ends when that
-// ends: a pass whose summarising model never answers stops once the agent closes, lets go of its slot and leaves nothing prepared (RV4
-// fault 15: the prepared pass no longer outlives the agent's shutdown on a context cut loose from it; RULES 2.3, no goroutine without
-// cancellation and clean teardown)
+// Verify that cancelling the agent context stops an in-flight background summary pass, clears prepared state, and releases its concurrency slot.
 func TestAPreparedSummaryEndsWithTheAgentsContext(t *testing.T) {
 	t.Parallel()
 	settings := compressorSettings(t, map[string]any{contextsconfig.PrepareAhead: true})
@@ -23,7 +20,7 @@ func TestAPreparedSummaryEndsWithTheAgentsContext(t *testing.T) {
 		Provider: "acme", Model: "big-1"}, Window: 200_000}
 	engine := newCompressor()
 	engine.Bind(env)
-	// The provider's count puts the session right at its trigger, where a summary is prepared ahead
+	// Trigger background preparation by reporting prompt usage at the threshold.
 	engine.Observe(&provider.Usage{Input: int64(engine.Status().Threshold)})
 	agent, closed := context.WithCancel(t.Context())
 	defer closed()
@@ -33,34 +30,34 @@ func TestAPreparedSummaryEndsWithTheAgentsContext(t *testing.T) {
 	state := held.prepared
 	held.mu.Unlock()
 	if state == nil {
-		t.Fatal("the engine keeps no summaries prepared ahead with Prepare ahead on")
+		t.Fatal("preparedState is nil with PrepareAhead enabled")
 	}
 	state.mu.Lock()
 	running := state.pending
 	state.mu.Unlock()
 	if running == nil {
-		t.Fatal("no summary was prepared in the background for a session at its trigger")
+		t.Fatal("background prepare pass was not started at threshold")
 	}
 	wire.asked(t)
 	closed()
 	select {
 	case <-running.done:
 	case <-time.After(lockWait):
-		t.Fatal("the summary prepared in the background ran on after the agent's context ended")
+		t.Fatal("background prepare pass did not stop after agent context cancellation")
 	}
 	state.mu.Lock()
 	entry, pending := state.entry, state.pending
 	state.mu.Unlock()
 	if entry != nil || pending != nil {
-		t.Errorf("a pass the agent's end stopped left %v prepared and %v running", entry, pending)
+		t.Errorf("cancelled prepare pass left entry=%v pending=%v", entry, pending)
 	}
-	// The pass lets go of its slot right after it ended, so every slot is taken at once from then on
+	// Verify all concurrency slots are released immediately after pass cancellation.
 	deadline := time.After(lockWait)
 	for i := range preparedPasses {
 		select {
 		case held.slots <- struct{}{}:
 		case <-deadline:
-			t.Fatalf("%d slots of the passes prepared in the background stayed taken after the pass ended", preparedPasses-i)
+			t.Fatalf("%d background prepare slots remained leaked after pass stopped", preparedPasses-i)
 		}
 	}
 	for range preparedPasses {

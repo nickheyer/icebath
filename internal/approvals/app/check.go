@@ -14,22 +14,21 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// Asks for a command and the place it runs, where this profile runs commands unless another is chosen, then shows what the approval rules
-// do with it there, the command never run
+// check prompts for a command and execution environment (defaulting to the profile backend), then displays how approval rules evaluate it without running the command.
 func (p *page) check() tea.Cmd {
-	p.hub.Busy("Reading where commands run...")
+	p.hub.Busy("Loading execution backends...")
 	return tui.Call(p.hub, func() (*terminalv1.BackendsResponse, error) {
 		return p.backends.Backends(p.kit.Env.Ctx, &terminalv1.BackendsRequest{Profile: p.profile})
 	}, func(listed *terminalv1.BackendsResponse) tea.Cmd {
 		p.hub.Quiet()
-		place := cards.Field{ID: "place", Label: "Where", Kind: cards.FieldChoice, Help: "The place the command would run, which decides the rules."}
+		place := cards.Field{ID: "place", Label: "Where", Kind: cards.FieldChoice, Help: "Execution environment where approval rules apply."}
 		for _, backend := range listed.GetBackends() {
 			place.Choices = append(place.Choices, cards.Choice{Value: backend.GetName(), Label: backend.GetTitle(), Meaning: backend.GetAbout()})
 			if backend.GetSelected() {
 				place.Value = backend.GetName()
 			}
 		}
-		fields := []cards.Field{{ID: "command", Label: "Command", Required: true, Help: "The command to check. It is not run."}}
+		fields := []cards.Field{{ID: "command", Label: "Command", Required: true, Help: "Command to inspect. It will not run."}}
 		if len(place.Choices) > 1 {
 			fields = append(fields, place)
 		}
@@ -48,7 +47,7 @@ func (p *page) check() tea.Cmd {
 	})
 }
 
-// test shows what the approval rules do with the request's command as the check's next step, so going back asks again.
+// test evaluates the request command and pushes the result step onto the flow.
 func (p *page) test(f *tui.Flow, request *approvalsv1.TestRequest) tea.Cmd {
 	p.hub.Busy("Checking...")
 	return tui.Call(p.hub, func() (*approvalsv1.TestResponse, error) {
@@ -63,12 +62,12 @@ func (p *page) test(f *tui.Flow, request *approvalsv1.TestRequest) tea.Cmd {
 				verdicts = append(verdicts, render.Dim(v.GetDetail(), look))
 			}
 			return render.Blocks([]string{render.Heading(v.GetCommand(), look)}, verdicts, render.Facts(facts, w, look),
-				render.Section("How the rules read it", v.GetVariants(), look))
+				render.Section("Normalized command variants", v.GetVariants(), look))
 		}}))
 	})
 }
 
-// Where a command runs, in words
+// where formats an execution backend identifier for display.
 func where(backend string) string {
 	switch backend {
 	case "", "local":

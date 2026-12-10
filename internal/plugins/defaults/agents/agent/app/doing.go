@@ -15,27 +15,24 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
-// doings records what last happened in the session that a window shows, which the window reactions read
+// doings tracks recent session lifecycle timestamps and composer typing state.
 type doings struct {
-	// began is when the latest reply started, and stopped reports whether that reply was stopped. ended is when a reply last ended well,
-	// failed is when a reply last failed, said is when the user last sent the session a message, and last is when anything last happened
-	// in the session
+	// Timestamps for the latest reply lifecycle and user activity.
 	began, ended, failed, said, last time.Time
 	stopped                          bool
-	// finished reports whether the reply that ended last left every task in its task list done
+	// Whether all tasks in the latest reply were completed.
 	finished bool
-	// message is the user's last message
+	// Most recent message sent by the user.
 	message string
-	// draft is the composer text from the last check, and typed is when that text last changed. The user counts as typing for typingFor
-	// after a change
+	// Last observed composer draft and edit timestamp.
 	draft string
 	typed time.Time
 }
 
-// typingFor is how long the user counts as typing after the composer text last changed
+// typingFor is the duration after a draft edit during which the user is considered typing.
 const typingFor = 2500 * time.Millisecond
 
-// Doing reports what the session in the window does now, what last happened in it, and the screen cell where that activity shows
+// Doing returns the current activity state and screen focus point for the session.
 func (c *chat) Doing() tui.Activity {
 	t := &c.log
 	a := tui.Activity{Busy: t.busy, Waiting: len(t.approvals) > 0 || t.questions != nil, Tool: t.busy && len(t.waiting) > 0,
@@ -45,10 +42,7 @@ func (c *chat) Doing() tui.Activity {
 	return a
 }
 
-// spot returns the screen cell that shows what the session is doing, from the last window drawing: the middle of the waiting approval or
-// question, otherwise the composer cursor while the user types, otherwise the end of the newest visible line during a reply. It returns
-// false when none of these applies or the window has not been drawn. It also notes each change to the composer text, so the user counts
-// as typing for typingFor after a change
+// spot returns the screen coordinate of the active UI element (sheet, cursor, or streaming line).
 func (c *chat) spot(waiting bool) (image.Point, bool) {
 	now := time.Now()
 	if draft := c.composer.Value(); draft != c.did.draft {
@@ -72,9 +66,7 @@ func (c *chat) spot(waiting bool) (image.Point, bool) {
 	return image.Point{}, false
 }
 
-// noted records what an event from the session stream reports: a reply that begins, fails, is stopped or ends well, and the time of the
-// latest event. busy is the transcript busy state before the event. Events that a stream replays when it opens happened earlier, so noted
-// skips them
+// noted updates lifecycle timestamps from live stream events, ignoring initial replay events.
 func (c *chat) noted(response *agentv1.WatchResponse, replay, busy bool) {
 	if replay {
 		return
@@ -94,7 +86,7 @@ func (c *chat) noted(response *agentv1.WatchResponse, replay, busy bool) {
 	}
 }
 
-// wrote records a message that the user sent the session from this window. It skips empty text and text that starts with a slash
+// wrote records a non-command user message sent from this window.
 func (c *chat) wrote(text string) {
 	if text = strings.TrimSpace(text); text == "" || strings.HasPrefix(text, "/") {
 		return
@@ -103,8 +95,7 @@ func (c *chat) wrote(text string) {
 	c.did.said, c.did.message, c.did.last = now, text, now
 }
 
-// tasksDone reports whether the newest call to a task list tool in the last reply left every task done. A task list tool has a view that
-// counts tasks. It returns false when no such call in the reply reports a count
+// tasksDone reports whether the latest task-list tool call in the last reply completed all tasks.
 func (c *chat) tasksDone() bool {
 	t := &c.log
 	for i := len(t.entries) - 1; i >= max(t.replyFrom, 0); i-- {

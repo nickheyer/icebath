@@ -13,8 +13,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Graphics processors of this Mac: Apple silicon's, which works in the memory of the whole computer, or on an Intel Mac those System
-// Information lists with the memory of their own
+// systemGPUs returns the Apple silicon unified GPU or Intel Mac display GPUs via system_profiler.
 func systemGPUs() []GPU {
 	if appleSilicon() {
 		gpu := GPU{Vendor: Apple, Name: "Apple silicon", Shared: true, Busy: -1}
@@ -61,7 +60,7 @@ func systemGPUs() []GPU {
 	return found
 }
 
-// Whether this Mac runs on Apple silicon, an Intel build of icebath run under Rosetta included
+// appleSilicon reports whether the host is Apple silicon, including under Rosetta translation.
 func appleSilicon() bool {
 	if runtime.GOARCH == "arm64" {
 		return true
@@ -70,7 +69,7 @@ func appleSilicon() bool {
 	return err == nil && translated == 1
 }
 
-// Bytes of a size as System Information writes it, such as 4 GB or 1536 MB; 0 when it is no size
+// bytesOf parses a size string such as "4 GB" or "1536 MB" into bytes.
 func bytesOf(text string) int64 {
 	number, unit, _ := strings.Cut(strings.TrimSpace(text), " ")
 	n, err := strconv.ParseFloat(number, 64)

@@ -23,11 +23,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen is the screen ID for the Sandbox page, which covers the terminal settings area.
+// Screen is the screen ID for the Sandbox page.
 const Screen = "sandbox"
 
-// firstOptions and lastOptions put the Sandbox options in setup order: firstOptions first, then the settings from the other sections that
-// Sandbox shows, then lastOptions.
+// firstOptions and lastOptions define the display order for Sandbox settings.
 var (
 	firstOptions = []string{terminalconfig.Cwd, terminalconfig.HomeMode, terminalconfig.ContainerPersistent, terminalconfig.SudoPassword,
 		terminalconfig.Notifications}
@@ -52,36 +51,34 @@ func sandboxScreen(service terminalv1connect.BackendServiceClient, settings conf
 			p := &sandbox{kit: kit, service: service, settings: settings, profile: name}
 			return p.open(strings.ToLower(strings.TrimSpace(target)))
 		},
-		// From app start, the window answers the sudo password prompts that icebath work raises for the user at that window (sudo.go)
+		// Listen for sudo password prompts from app startup (sudo.go).
 		Start: func(kit *tui.Kit) tea.Cmd { return listenSudo(kit, sudo) },
 	}
 }
 
-// sandbox is the Sandbox page for one profile, with the state that every page inside it reads.
+// sandbox stores state for the Sandbox settings screen and its child pages.
 type sandbox struct {
 	kit      *tui.Kit
 	service  terminalv1connect.BackendServiceClient
 	settings configv1connect.ConfigServiceClient
-	// profile is the profile that the page shows. Empty shows the profile in use.
+	// Target profile name (empty uses the active profile).
 	profile string
 	hub     *cards.Hub
 	root    *cards.List
 	options *configapp.Rows
 	views   cards.Watched
-	// places are the places from the last read
+	// Backends from the last load.
 	places []*terminalv1.Backend
 	loaded bool
 	err    error
-	// asked counts the requested place reads, taken is the read with the last accepted answer, and reading counts the active reads. note
-	// is the ID for the note under the views that says the places are being read, or zero while that note is hidden.
+	// Request counters to ignore stale backend responses, and the active busy note ID.
 	asked, taken, reading int
 	note                  int
-	// opened reports whether a view opened over the first view. The first view reads again when it is back on top.
+	// True if a child page was opened so the root list reloads on return.
 	opened bool
 }
 
-// sandboxRow is one row on the first view: a place, an option, an option row that opens its own setting page, or the advanced options
-// row with its cells.
+// sandboxRow represents a row on the Sandbox root list.
 type sandboxRow struct {
 	place    *terminalv1.Backend
 	setting  *configv1.Setting
@@ -90,8 +87,7 @@ type sandboxRow struct {
 	cells    []string
 }
 
-// open shows the first view: the places where commands run, then the options with the key proxy and the advanced options. When target
-// matches a place or an option page, reach opens that page after the places are read.
+// open displays the Sandbox root list and navigates to target once backends load.
 func (p *sandbox) open(target string) tea.Cmd {
 	t := p.kit.Env.Theme
 	var shown []sandboxRow
@@ -120,7 +116,7 @@ func (p *sandbox) open(target string) tea.Cmd {
 		Facts:  func(i int) []render.Fact { return p.options.Facts(shown[i].setting) },
 		Empty:  func() string { return tui.Waiting(p.loaded, p.err, "") },
 		Free:   map[string]bool{"hub.refresh": true},
-		// The first view reads again when a page over it closes, because that page may change what it shows, such as the key proxy
+		// Reload when returning from a child page (e.g., key proxy) that may change status.
 		OnFocus: func(*cards.List) tea.Cmd {
 			if !p.opened || p.hub.Depth() > 0 {
 				return nil
@@ -174,7 +170,7 @@ func (p *sandbox) open(target string) tea.Cmd {
 	return tea.Batch(cmd, p.load(func() tea.Cmd { return p.reach(target) }))
 }
 
-// rows lists the rows for the first view.
+// rows builds the row list for the Sandbox root view.
 func (p *sandbox) rows() []sandboxRow {
 	if !p.loaded || p.err != nil {
 		return nil
@@ -193,8 +189,7 @@ func (p *sandbox) rows() []sandboxRow {
 	return rows
 }
 
-// sandboxOptions returns the Sandbox options in setup order, with each setting that has its own page last, plus the cells and open command
-// for the advanced options row. While the advanced options are few, they stay in place without a row.
+// sandboxOptions returns Sandbox settings sorted in setup order, plus an optional advanced row.
 func (p *sandbox) sandboxOptions() (shown []*configv1.Setting, advanced []string, open func() tea.Cmd) {
 	everyday, rare := p.options.Section(terminalconfig.Key)
 	advanced, open, apart := p.options.Advanced(terminalconfig.Key)
@@ -238,7 +233,7 @@ func (p *sandbox) cells(row sandboxRow) []string {
 	return row.cells
 }
 
-// stateWords returns the place state in its own words, colored to show whether the place is ready, missing or neither.
+// stateWords formats the backend status string with tone coloring.
 func stateWords(place *terminalv1.Backend, t theme.Theme) string {
 	switch {
 	case place.GetReady():
@@ -249,7 +244,7 @@ func stateWords(place *terminalv1.Backend, t theme.Theme) string {
 	return render.Warm(place.GetState(), t)
 }
 
-// detail returns the detail lines for the current row: what a place is and what stops it from running, or what an option does.
+// detail returns the detail lines for a Sandbox row.
 func (p *sandbox) detail(row sandboxRow) []string {
 	switch {
 	case row.place != nil:
@@ -280,8 +275,7 @@ func (p *sandbox) hints(row sandboxRow) []wm.Hint {
 	return p.options.Hints(row.setting)
 }
 
-// reach opens the page that the target names: a place's page, matched by the place's name or title, or the page for an option row with a
-// page, matched by the option's section or title
+// reach opens the backend or sub-page matching target by name, title, or section.
 func (p *sandbox) reach(target string) tea.Cmd {
 	if target == "" {
 		return nil
@@ -297,11 +291,10 @@ func (p *sandbox) reach(target string) tea.Cmd {
 			return p.options.Change(row.setting)
 		}
 	}
-	return p.hub.Say("There is no place "+target+" to run commands.", cards.NoteInfo)
+	return p.hub.Say("Unknown command environment "+target+".", cards.NoteInfo)
 }
 
-// folder returns the window work folder, read on the UI loop. A place linked to a project by its folder, such as Vercel, reads the link
-// from this folder. It returns an empty string when the window has no work folder.
+// folder returns the active window working directory for folder-linked backends such as Vercel.
 func (p *sandbox) folder() string {
 	if p.kit.Env.WorkDir == nil {
 		return ""
@@ -309,38 +302,34 @@ func (p *sandbox) folder() string {
 	return p.kit.Env.WorkDir()
 }
 
-// load reads the places, then the option rows, then redraws every list and runs then after both reads finish.
+// load refreshes backends and options, then runs then.
 func (p *sandbox) load(then func() tea.Cmd) tea.Cmd {
 	return p.read(nil, then)
 }
 
-// read loads like load and runs said after the place read ends, whether or not that read worked, for example to report the result of a
-// change after the rows show it. Reading the places probes this computer and takes a while. The first read spins in place of the rows, and
-// a later read shows a busy note under them until the last active read ends, unless that spot already shows a note about other work.
+// read fetches backends and options asynchronously, showing a busy indicator and running said and then.
 func (p *sandbox) read(said, then func() tea.Cmd) tea.Cmd {
 	folder := p.folder()
 	p.asked++
 	asked := p.asked
 	p.reading++
 	if p.loaded && p.note == 0 && !p.hub.Waiting() {
-		p.note = p.hub.Busy("Checking the places to run commands...")
+		p.note = p.hub.Busy("Checking command environments...")
 	}
 	return tui.Async(func() func() tea.Cmd {
 		response, err := p.service.Backends(p.kit.Env.Ctx, &terminalv1.BackendsRequest{Profile: p.profile, Folder: folder})
 		return func() tea.Cmd {
 			p.reading--
 			if p.reading == 0 && p.note != 0 {
-				// The places note closes only while p.note still refers to it. busy resets p.note when other work shows a note, so that
-				// note stays
+				// Only dismiss the busy note if another operation has not replaced it.
 				p.hub.Over(p.note)
 				p.note = 0
 			}
-			// The place read result shows whether or not the options load after it. An answer that arrives after the answer to a later read
-			// leaves the places from that later read in place.
+			// Ignore out-of-order backend responses while still refreshing options.
 			var failed tea.Cmd
 			if asked > p.taken {
 				p.taken = asked
-				// A failed read raises a toast when the failure is new or the user waits on the read
+				// Show a toast on new load errors or when reporting an action result.
 				if err != nil && (p.err == nil || lang.Reason(err) != lang.Reason(p.err) || said != nil) {
 					failed = p.hub.Fail(lang.Reason(err))
 				}
@@ -365,24 +354,24 @@ func (p *sandbox) read(said, then func() tea.Cmd) tea.Cmd {
 	})
 }
 
-// busy shows a note about active work under the views. That note replaces the places note.
+// busy displays a busy note, replacing any pending load note.
 func (p *sandbox) busy(text string) {
 	p.note = 0
 	p.hub.Busy(text)
 }
 
-// refresh redraws every list on the page.
+// refresh redraws all watched lists.
 func (p *sandbox) refresh() {
 	p.views.Refresh()
 }
 
-// watch adds a list to the lists that redraw on every read.
+// watch registers a list to refresh on backend/option updates.
 func (p *sandbox) watch(view *cards.List) {
 	p.views.Add(view)
 	p.options.Watch(view)
 }
 
-// find returns the place with the given name from the last read, or nil when that place is gone.
+// find returns the backend matching name from the latest load, or nil.
 func (p *sandbox) find(name string) *terminalv1.Backend {
 	for _, place := range p.places {
 		if place.GetName() == name {
@@ -392,8 +381,7 @@ func (p *sandbox) find(name string) *terminalv1.Backend {
 	return nil
 }
 
-// use runs the profile commands on the place, starting with the next command. After the places are read again with the place in use, it
-// shows the server note, which also explains that the environment wins when it selects another place.
+// use switches the active command backend and displays the server's status note.
 func (p *sandbox) use(place *terminalv1.Backend) tea.Cmd {
 	p.busy("Saving...")
 	folder := p.folder()
@@ -410,8 +398,7 @@ func (p *sandbox) use(place *terminalv1.Backend) tea.Cmd {
 			}
 			return p.hub.Done(response.GetNote())
 		}
-		// The change spinner turns while the places are read again, so the note about the change appears when the rows show the place
-		// in use
+		// Keep the spinner active while reloading backends so the note updates alongside the list.
 		return tea.Batch(changed, p.read(said, nil))
 	})
 }

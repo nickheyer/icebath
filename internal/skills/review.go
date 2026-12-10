@@ -8,7 +8,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Who changes skills, as the change log records it
+// Actor constants recorded in the skill change ledger.
 const (
 	ActorAgent   = "agent"
 	ActorCurator = "curator"
@@ -21,14 +21,13 @@ type actorKey struct{}
 
 type attendedKey struct{}
 
-// The background review of skills a context runs: the skill files it read, which it may change
+// review tracks skill file paths read during a background review turn.
 type review struct {
 	mu   sync.Mutex
 	read map[string]bool
 }
 
-// Context of a background review of skills, the curator's own pass: a delete archives the skill, a write needs the file read in the
-// same review first, and only skills the curator manages may go
+// Review returns a context for a background skill review pass enforcing read-before-write and curator ownership guards.
 func Review(ctx context.Context) context.Context {
 	return context.WithValue(ctx, reviewKey{}, &review{read: map[string]bool{}})
 }
@@ -38,25 +37,23 @@ func reviewing(ctx context.Context) *review {
 	return r
 }
 
-// Context of a background review the user asked for, such as one started from the Memory screen: every guard of a review holds, and only
-// the gates for reviews nobody asked for stand down
+// Attended marks a review context as user-initiated so unattended-only gates stand down while review guards stay active.
 func Attended(ctx context.Context) context.Context {
 	return context.WithValue(ctx, attendedKey{}, true)
 }
 
-// Whether the context runs a background review of memory or skills, asked for or not
+// Reviewing reports whether ctx is executing inside a review pass.
 func Reviewing(ctx context.Context) bool {
 	return reviewing(ctx) != nil
 }
 
-// Whether the context runs a background review nobody asked for
+// Unattended reports whether ctx is an automated review pass not requested interactively by the user.
 func Unattended(ctx context.Context) bool {
 	attended, _ := ctx.Value(attendedKey{}).(bool)
 	return reviewing(ctx) != nil && !attended
 }
 
-// Who a write held for approval says asked for it: pending.Review in a background review, pending.Curator for the curator, otherwise
-// pending.Foreground
+// Origin returns the pending queue origin constant for ctx.
 func Origin(ctx context.Context) string {
 	switch {
 	case reviewing(ctx) != nil:
@@ -67,12 +64,12 @@ func Origin(ctx context.Context) string {
 	return pending.Foreground
 }
 
-// Context whose skill changes the change log records as made by the actor
+// As returns a context attributing skill modifications in the ledger to actor.
 func As(ctx context.Context, actor string) context.Context {
 	return context.WithValue(ctx, actorKey{}, actor)
 }
 
-// Who the context's changes are made by: the one named, otherwise the curator in a review, otherwise the agent
+// actor resolves the active actor for ctx, defaulting to ActorCurator inside reviews and ActorAgent otherwise.
 func actor(ctx context.Context) string {
 	if a, _ := ctx.Value(actorKey{}).(string); a == ActorAgent || a == ActorCurator || a == ActorUser {
 		return a
@@ -83,7 +80,7 @@ func actor(ctx context.Context) string {
 	return ActorAgent
 }
 
-// Records that the background review of the context read a skill file, so a write to it may follow. read_file marks the files it reads
+// MarkRead records path as read during the active review context so subsequent edits are permitted.
 func MarkRead(ctx context.Context, path string) {
 	markRead(ctx, path)
 }
@@ -98,7 +95,7 @@ func markRead(ctx context.Context, path string) {
 	r.read[fsx.Resolved(path)] = true
 }
 
-// Whether the background review of the context read the file
+// readInReview reports whether path was read in the active review context.
 func readInReview(ctx context.Context, path string) bool {
 	r := reviewing(ctx)
 	if r == nil {

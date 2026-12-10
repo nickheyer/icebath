@@ -13,18 +13,18 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Output of a program of this machine run to its end
+// Captured stores the exit code and output from a completed local command.
 type Captured struct {
 	Code   int
 	Stdout string
 	Stderr string
 }
 
-// A program of this machine that ran past its time
+// ErrTimedOut is returned when a local command exceeds its timeout.
 var ErrTimedOut = errors.New("The command did not finish in time.")
 
-// Runs a program of this machine with its output captured and no stdin, its whole process group killed once it runs past the timeout or
-// ctx ends. env nil gives it the variables of this machine alone, so a program that works for a profile is handed that profile's
+// Capture runs argv without stdin, captures stdout and stderr, and kills the process group on timeout or context cancellation.
+// A nil env defaults to the host machine environment.
 func Capture(ctx context.Context, argv []string, timeout time.Duration, env []string) (*Captured, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -60,14 +60,14 @@ func Capture(ctx context.Context, argv []string, timeout time.Duration, env []st
 	return captured, nil
 }
 
-// ExitError is a local program that exited with a non-zero status.
+// ExitError represents a local command that exited with a non-zero status.
 type ExitError struct {
 	Argv   []string
 	Code   int
 	Stderr string
 }
 
-// Error says the program and its exit status first, then what it printed to stderr, then the whole command.
+// Error formats the command name, exit status, stderr detail, and full argument list.
 func (e *ExitError) Error() string {
 	text := strs.Quote(e.Argv[:min(2, len(e.Argv))]...) + " exited with status " + strconv.Itoa(e.Code)
 	if detail := strings.TrimSpace(e.Stderr); detail != "" {
@@ -76,7 +76,7 @@ func (e *ExitError) Error() string {
 	return text + " (command " + strs.Quote(e.Argv...) + ")"
 }
 
-// Error of the program that ran argv, nil when it exited zero
+// Err returns an *ExitError for argv if Code is non-zero, or nil.
 func (c *Captured) Err(argv []string) error {
 	if c.Code == 0 {
 		return nil

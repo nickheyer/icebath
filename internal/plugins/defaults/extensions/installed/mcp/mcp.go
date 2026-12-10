@@ -1,4 +1,4 @@
-// MCP servers the extensions of a profile ship, which connect without being installed
+// Package mcp registers MCP servers declared in active profile extension manifests.
 package mcp
 
 import (
@@ -13,8 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Marks a server's command, arguments, environment and headers may name its extension's folder with: icebath's own, and the variable of the
-// Agent Plugins format
+// folders lists placeholder tokens expanded to the extension directory.
 var folders = []string{"${EXTENSION_DIR}", "$EXTENSION_DIR", "${CLAUDE_PLUGIN_ROOT}", "$CLAUDE_PLUGIN_ROOT"}
 
 type servers struct {
@@ -25,8 +24,7 @@ func Register(registry *mcp.Registry, kinds *extensions.Registry) {
 	registry.Register(servers{host: kinds.Host()})
 }
 
-// Servers the manifests of the extensions of the profile that are on ship, by name, each naming the files of its extension's folder by
-// their whole paths
+// Catalog returns MCP server entries declared by active extensions, resolving relative paths inside extension directories.
 func (s servers) Catalog(cfg *config.Config) []mcp.Entry {
 	var out []mcp.Entry
 	for _, e := range s.host.Active(cfg) {
@@ -38,7 +36,7 @@ func (s servers) Catalog(cfg *config.Config) []mcp.Entry {
 			if server.URL != "" {
 				launch = mcp.Launch{Type: "http", URL: server.URL, Headers: placedAll(server.Headers, e.Dir)}
 			}
-			out = append(out, mcp.Entry{Name: name, Description: "From the extension " + e.Title(), Source: e.Manifest.Homepage, Launch: launch,
+			out = append(out, mcp.Entry{Name: name, Description: "From " + e.Title() + " extension", Source: e.Manifest.Homepage, Launch: launch,
 				Auth: mcp.Auth{Type: "none"}, Extension: e.Name})
 		}
 	}
@@ -46,7 +44,7 @@ func (s servers) Catalog(cfg *config.Config) []mcp.Entry {
 	return out
 }
 
-// Text with every mark of the extension's folder written out as the folder
+// placed expands extension directory placeholders in text.
 func placed(text, dir string) string {
 	for _, mark := range folders {
 		text = strings.ReplaceAll(text, mark, dir)
@@ -54,7 +52,7 @@ func placed(text, dir string) string {
 	return text
 }
 
-// Values with every mark of the extension's folder written out as the folder
+// placedAll expands extension directory placeholders across a map of values.
 func placedAll(values map[string]string, dir string) map[string]string {
 	out := maps.Clone(values)
 	for key, value := range out {
@@ -63,8 +61,7 @@ func placedAll(values map[string]string, dir string) map[string]string {
 	return out
 }
 
-// A command or an argument that names a file of the extension's folder by a path from it, such as ./server.js or dist/index.js, as the
-// whole path of that file. Any other word as it is, so a program on the search path, a flag or a package name stays
+// located resolves relative paths inside the extension directory, leaving binaries on PATH and flags unchanged.
 func located(word, dir string) string {
 	if word == "" || filepath.IsAbs(word) || !strings.ContainsAny(word, `./\`) {
 		return word

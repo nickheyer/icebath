@@ -12,36 +12,36 @@ import (
 	secretsconfig "github.com/nickheyer/icebath/v2/internal/secrets/config"
 )
 
-// Endings of a variable's name a profile suffixed secret may carry before the profile's name, OPENAI_API_KEY_WORK
+// aliasEndings lists suffixes that a profile-scoped secret may precede (for example, OPENAI_API_KEY_WORK).
 var aliasEndings = []string{"_API_KEY", "_TOKEN", "_SECRET", "_KEY", "_PASSWORD"}
 
-// Where one variable the stores set came from
+// Applied records which secret store set a variable.
 type Applied struct {
 	Source string
-	// The store's value wins over one the .env gains later, the store overriding and the variable not kept local
+	// Authoritative indicates the store value takes precedence over .env values.
 	Authoritative bool
 }
 
-// What one store did in a pass
+// SourceReport summarizes the result of applying secrets from a single store.
 type SourceReport struct {
 	Name, Label string
 	Result      Result
 	Applied     []string
-	// Variables it supplied that were kept: set already and not replaced, taken by an earlier store, the credential of a store, not names
+	// Skipped variable names: already set, claimed by an earlier store, protected credentials, or invalid names.
 	Existing, Claimed, Protected, Invalid []string
 }
 
-// What a pass over every enabled store did for a profile
+// Report summarizes the result of applying all enabled secret stores for a profile.
 type Report struct {
 	Sources []SourceReport
-	// Values the stores set and where each came from, by variable
+	// Values maps each applied variable name to its secret value.
 	Values  map[string]string
 	Applied map[string]Applied
-	// Variables two stores supplied, the first keeping it
+	// Conflicts lists messages for variables supplied by multiple stores.
 	Conflicts []string
 }
 
-// The secret named for the profile under its plain name, OPENAI_API_KEY_WORK as OPENAI_API_KEY in profile work, empty when it is not
+// alias strips the profile suffix from a matching secret name (for example, OPENAI_API_KEY_WORK -> OPENAI_API_KEY in profile work).
 func alias(name, profile string) string {
 	if profile == "" {
 		return ""
@@ -57,7 +57,7 @@ func alias(name, profile string) string {
 	return ""
 }
 
-// One pass of applying fetched secrets over the variables a profile has
+// applier applies fetched secrets onto a profile environment map.
 type applier struct {
 	h         *Secrets
 	cfg       *config.Config
@@ -68,8 +68,8 @@ type applier struct {
 	claimed   map[string]string
 }
 
-// Fetches every enabled store of the profile, mapped ones first, and applies what they supplied over env: the first store to supply a
-// variable keeps it, a variable set already stays unless the store overrides and it is not kept local, no store sets another's credential
+// apply fetches all enabled stores (mapped first) and applies their secrets to env.
+// Earlier stores win conflicts, existing values stay unless overridden and non-preserved, and credentials are protected.
 func (h *Secrets) apply(ctx context.Context, cfg *config.Config, env map[string]string, fresh bool) Report {
 	report := Report{Values: map[string]string{}, Applied: map[string]Applied{}}
 	enabled := h.enabled(cfg)
@@ -81,7 +81,7 @@ func (h *Secrets) apply(ctx context.Context, cfg *config.Config, env map[string]
 	if cfg.GetBool(secretsconfig.ProfileAlias) && cfg.Profile() != "default" {
 		profile = cfg.Profile()
 	}
-	// The stores are asked side by side, each within its own timeout, and what they supplied is taken in their order once all answered
+	// Fetch all enabled stores concurrently with per-store timeouts, then apply results in order.
 	results := make([]Result, len(enabled))
 	var fetching sync.WaitGroup
 	for i, source := range enabled {
@@ -105,7 +105,7 @@ func (h *Secrets) apply(ctx context.Context, cfg *config.Config, env map[string]
 	return report
 }
 
-// Names in secrets.preserve_existing, whose value no store replaces once the shell or the .env sets it
+// preserved returns variable names in secrets.preserve_existing that stores must not overwrite.
 func (h *Secrets) preserved(cfg *config.Config) map[string]bool {
 	preserve := map[string]bool{}
 	for _, name := range cfg.GetStringSlice(secretsconfig.Preserve) {
@@ -116,8 +116,7 @@ func (h *Secrets) preserved(cfg *config.Config) map[string]bool {
 	return preserve
 }
 
-// Variables no store sets for the profile, by who keeps them: the credential of each of the stores, and while the settings come from
-// Remote Config where they come from and which bearer goes to its plane
+// protectedEnv returns variable names that stores must not overwrite, including store credentials and Remote Config variables.
 func (h *Secrets) protectedEnv(cfg *config.Config, stores []Source) map[string]string {
 	protected := map[string]string{}
 	for _, source := range stores {
@@ -130,7 +129,7 @@ func (h *Secrets) protectedEnv(cfg *config.Config, stores []Source) map[string]s
 			}
 		}
 	}
-	// Where the settings come from and which bearer goes to the config plane are never a store's to decide
+	// Config-plane settings and bearer tokens cannot be overridden by secret stores.
 	for _, name := range cfg.ProtectedEnv() {
 		if _, has := protected[name]; !has {
 			protected[name] = "Remote Config"
@@ -139,7 +138,7 @@ func (h *Secrets) protectedEnv(cfg *config.Config, stores []Source) map[string]s
 	return protected
 }
 
-// Stores the profile turned on, in the order a fetch asks them
+// enabled returns enabled stores for the profile in fetch order.
 func (h *Secrets) enabled(cfg *config.Config) []Source {
 	var enabled []Source
 	for _, source := range h.Asked(cfg) {
@@ -170,12 +169,12 @@ func (a *applier) source(spec Spec, result Result, profile string, direct map[st
 			continue
 		}
 		if a.set(&report, spec, override, plain, value) {
-			report.Result.Warnings = append(report.Result.Warnings, fmt.Sprintf("%s is set from %s, the value for the profile %s.", plain, name, profile))
+			report.Result.Warnings = append(report.Result.Warnings, fmt.Sprintf("%s is set from %s for profile %s.", plain, name, profile))
 		}
 	}
 }
 
-// Name of a store as people read it
+// label returns the display label for the named store.
 func (a *applier) label(name string) string {
 	if source, ok := a.h.Source(a.cfg, name); ok {
 		return source.Spec().Label
@@ -183,7 +182,7 @@ func (a *applier) label(name string) string {
 	return name
 }
 
-// Sets one variable through the checks every store shares, true when it was set
+// set validates and applies a single variable to env, returning true if applied.
 func (a *applier) set(report *SourceReport, spec Spec, override bool, name, value string) bool {
 	if !config.EnvName(name) {
 		report.Invalid = append(report.Invalid, name)
@@ -199,7 +198,7 @@ func (a *applier) set(report *SourceReport, spec Spec, override bool, name, valu
 			"variable from one store, or put the other first in Order in /secrets.", a.label(owner), spec.Label, name, a.label(owner)))
 		return false
 	}
-	// A reference a store resolves, such as an op:// one left in the .env, is no value the store's would replace
+	// Treat an unresolved store reference (such as op:// in .env) as unset so the store can supply its value.
 	existed := a.env[name] != "" && !a.h.Referenced(a.cfg, a.env[name])
 	if existed && (a.preserve[name] || !override) {
 		report.Existing = append(report.Existing, name)

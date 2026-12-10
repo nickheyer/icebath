@@ -5,23 +5,23 @@ import (
 	"strings"
 )
 
-// Efforts from least to most, as every wire names them
+// Ladder lists all reasoning effort levels from weakest to strongest.
 var Ladder = []string{"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"}
 
-// Efforts a model can be told to think with, least first: what a setting offers and an OpenAI compatible endpoint takes in reasoning_effort
+// Efforts lists standard reasoning effort levels offered in settings and OpenAI-compatible reasoning_effort fields.
 var Efforts = []string{"none", "minimal", "low", "medium", "high", "xhigh", "max"}
 
-// What a request asks of the model's reasoning: nothing, thinking off, or an effort
+// Ask represents a parsed reasoning request: unset, disabled, or a specific effort level.
 type Ask struct {
-	// Whether the request asks anything
+	// Set reports whether reasoning was explicitly configured.
 	Set bool
-	// Thinking turned off
+	// Off reports whether reasoning is explicitly disabled.
 	Off bool
-	// Effort asked for in lower case, empty for the model's own
+	// Effort is the lowercased requested effort level, or empty to use the model default.
 	Effort string
 }
 
-// What the request's reasoning asks: none, false and disabled turn thinking off, a level asks for it
+// Ask parses r into an Ask ("none", "false", "disabled", and "off" disable reasoning).
 func (r ReasoningRequest) Ask() Ask {
 	effort := strings.ToLower(strings.TrimSpace(r.Effort))
 	switch effort {
@@ -33,12 +33,12 @@ func (r ReasoningRequest) Ask() Ask {
 	return Ask{Set: true, Effort: effort}
 }
 
-// Ask for thinking at the effort
+// Effort constructs an Ask enabling reasoning at effort.
 func Effort(effort string) *Ask {
 	return &Ask{Set: true, Effort: effort}
 }
 
-// Explicit effort of the ask, empty when it asks none or turns thinking off
+// Requested returns the active effort level, or empty if unset or disabled.
 func (a Ask) Requested() string {
 	if !a.Set || a.Off {
 		return ""
@@ -46,7 +46,7 @@ func (a Ask) Requested() string {
 	return a.Effort
 }
 
-// Ask as the reasoning object OpenAI compatible routers take: enabled, and the effort when one is asked
+// Object formats a as an OpenAI-compatible router reasoning object.
 func (a Ask) Object() map[string]any {
 	object := map[string]any{"enabled": !a.Off}
 	if a.Effort != "" {
@@ -55,13 +55,13 @@ func (a Ask) Object() map[string]any {
 	return object
 }
 
-// Place of the effort on the ladder, -1 off it
+// Rung returns the zero-based index of effort in Ladder, or -1 if absent.
 func Rung(effort string) int {
 	return slices.Index(Ladder, effort)
 }
 
-// Nearest weaker effort of those supported, the override of a missing one when supported, the request as it is when supported or off the
-// ladder. The weakest supported when none is weaker
+// ClampEffort maps effort to the nearest weaker supported level (or override, or weakest supported if none is weaker).
+// Efforts already supported or outside Ladder are returned unchanged.
 func ClampEffort(effort string, supported []string, overrides map[string]string) string {
 	requested := strings.ToLower(strings.TrimSpace(effort))
 	if requested == "" || len(supported) == 0 {
@@ -105,7 +105,7 @@ func ClampEffort(effort string, supported []string, overrides map[string]string)
 	return effort
 }
 
-// Ask with its effort clamped onto the supported vocabulary
+// Clamped returns a copy of a with Effort clamped to supported.
 func (a Ask) Clamped(supported []string) Ask {
 	if a.Effort != "" {
 		a.Effort = ClampEffort(a.Effort, supported, nil)
@@ -113,17 +113,12 @@ func (a Ask) Clamped(supported []string) Ask {
 	return a
 }
 
-// ReasoningFields names where a wire puts a request's reasoning: the field that turns it on or off, the field that carries an effort, and
-// the field that carries a budget in tokens, each a path of keys joined by dots. Budget is empty for a wire with no budget. A refusal of
-// one of them is kept in Facts.Refused under the same path.
+// ReasoningFields specifies dotted JSON paths for reasoning fields on a wire format.
 type ReasoningFields struct {
 	Switch, Effort, Budget string
 }
 
-// Where each wire the host knows puts reasoning: an OpenAI compatible chat request (reasoning_effort), a Responses request and a router's
-// reasoning object (reasoning.effort), a chat request that switches thinking apart from its effort (thinking and reasoning_effort), an
-// Anthropic Messages request (thinking, output_config.effort and thinking.budget_tokens) and a Gemini request (thinkingConfig, its
-// thinkingLevel and thinkingBudget).
+// Wire-specific reasoning field paths for OpenAI chat, Responses, toggled chat, Anthropic Messages, and Gemini.
 var (
 	ChatFields      = ReasoningFields{Switch: FieldReasoningEffort, Effort: FieldReasoningEffort}
 	ResponsesFields = ReasoningFields{Switch: FieldReasoning, Effort: FieldReasoningObjectEffort}
@@ -132,9 +127,7 @@ var (
 	GeminiFields    = ReasoningFields{Switch: FieldThinkingConfig, Effort: FieldThinkingLevel, Budget: FieldThinkingTokens}
 )
 
-// ReasoningFieldsOf returns where a request over the API puts reasoning: the chat fields for chat completions, the Responses fields for
-// the Responses API and the Codex app server, the Anthropic fields for Anthropic Messages and for Bedrock Converse, which carries them as
-// the model's own fields, and the Gemini fields for Gemini's native API.
+// ReasoningFieldsOf returns the ReasoningFields for mode.
 func ReasoningFieldsOf(mode APIMode) ReasoningFields {
 	switch mode {
 	case ModeCodexResponses, ModeCodexAppServer:
@@ -147,26 +140,19 @@ func ReasoningFieldsOf(mode APIMode) ReasoningFields {
 	return ChatFields
 }
 
-// Reasoned is what a request sends of reasoning, decided from what is known of the model and what the request asks.
+// Reasoned holds the resolved reasoning parameters for a request given model facts and refusals.
 type Reasoned struct {
-	// Send is false when the request sends no reasoning field, which leaves reasoning to the provider.
+	// Send reports whether any reasoning field should be included in the request.
 	Send bool
-	// Off turns reasoning off.
+	// Off disables reasoning.
 	Off bool
-	// Effort is the effort to send, moved onto the efforts the model takes when they are known. It is empty for a budget, and for reasoning
-	// turned on at the provider's own effort.
+	// Effort is the clamped effort string, or empty when using a token budget or provider default.
 	Effort string
-	// Budget is the reasoning budget in tokens to send in place of an effort, 0 for none.
+	// Budget is the token budget to send instead of a named effort, or 0 if unused.
 	Budget int
 }
 
-// Reasoned returns what a request for the model sends of reasoning on a wire that puts it in the fields given:
-//   - nothing when the request asks nothing, when a source says the model takes no reasoning, or once the provider refused the wire's
-//     reasoning field;
-//   - reasoning off when asked, unless the model can't turn it off, which then sends nothing;
-//   - a budget in tokens for a model that takes a budget and no named effort, or once the provider refused the effort field;
-//   - otherwise the effort asked, the provider's default when it asks none, moved onto the efforts the model takes when a source or a
-//     refusal names them. An effort no source checks is sent as asked, and a refusal of it teaches the rest.
+// Reasoned resolves what reasoning parameters to send for ask given f and wire fields.
 func (f Facts) Reasoned(ask Ask, fields ReasoningFields) Reasoned {
 	reasoning := f.Reasoning
 	switch {
@@ -192,9 +178,7 @@ func (f Facts) Reasoned(ask Ask, fields ReasoningFields) Reasoned {
 	return Reasoned{Send: true, Effort: effort}
 }
 
-// TurnsOff reports whether a request may turn the model's reasoning off on a wire that puts it in the fields given: not when a source says
-// the model always reasons, not once the provider refused the off form, and not when the efforts a source names lack none and nothing says
-// the model has a switch or a budget to turn it off with.
+// TurnsOff reports whether reasoning can be disabled on fields without violating mandatory reasoning constraints or refusals.
 func (f Facts) TurnsOff(fields ReasoningFields) bool {
 	if f.Reasoning.Mandatory {
 		return false
@@ -212,8 +196,7 @@ func (f Facts) TurnsOff(fields ReasoningFields) bool {
 	return fields.Budget != "" && f.Reasoning.Budget && f.Sends(fields.Budget)
 }
 
-// EffortsFor returns the efforts the model takes in the field: those the provider's refusal of the field named, otherwise those a source
-// states. nil when none is known.
+// EffortsFor returns supported effort names for field from learned refusals or model facts, or nil if unknown.
 func (f Facts) EffortsFor(field string) []string {
 	if remedy, ok := f.Remedy(field); ok && remedy.Kind == RemedyOneOf {
 		efforts := make([]string, 0, len(remedy.Values))
@@ -225,11 +208,10 @@ func (f Facts) EffortsFor(field string) []string {
 	return slices.Clone(f.Reasoning.Efforts)
 }
 
-// Thinking budget in tokens that each effort asks of a model that takes a budget
+// budgets maps effort levels to thinking token budgets.
 var budgets = map[string]int{"minimal": 1024, "low": 4000, "medium": 8000, "high": 16000, "xhigh": 32000, "max": 32000, "ultra": 32000}
 
-// Budget returns the reasoning budget in tokens that the effort asks of a model that takes a budget, the medium one for an effort off the
-// ladder.
+// Budget returns the thinking token budget for effort, defaulting to medium.
 func Budget(effort string) int {
 	if budget, ok := budgets[strings.ToLower(strings.TrimSpace(effort))]; ok {
 		return budget
@@ -237,8 +219,7 @@ func Budget(effort string) int {
 	return budgets["medium"]
 }
 
-// ChatReasoning returns the reasoning_effort field of an OpenAI compatible chat request for the ask: none to turn reasoning off, otherwise
-// the effort. nil when the request sends none.
+// ChatReasoning builds the reasoning_effort payload for OpenAI-compatible chat completions, or nil if omitted.
 func ChatReasoning(facts Facts, ask Ask) map[string]any {
 	reasoned := facts.Reasoned(ask, ChatFields)
 	var out map[string]any
@@ -255,8 +236,7 @@ func ChatReasoning(facts Facts, ask Ask) map[string]any {
 	return emptied(facts.ApplyRefused(out))
 }
 
-// ResponsesReasoning returns the reasoning object of a Responses request for the ask: effort none to turn reasoning off, otherwise the
-// effort, or no effort for the provider's own. nil when the request sends none. The wire adds the fields of its own, such as the summary.
+// ResponsesReasoning builds the reasoning object for Responses API requests, or nil if omitted.
 func ResponsesReasoning(facts Facts, ask Ask) map[string]any {
 	reasoned := facts.Reasoned(ask, ResponsesFields)
 	object := map[string]any{}
@@ -276,8 +256,7 @@ func ResponsesReasoning(facts Facts, ask Ask) map[string]any {
 	return reasoning
 }
 
-// NestedReasoning returns the reasoning object an OpenAI compatible router takes for the ask: enabled false to turn reasoning off,
-// otherwise enabled with the effort. nil when the request sends none.
+// NestedReasoning builds the nested reasoning object for OpenAI-compatible routers, or nil if omitted.
 func NestedReasoning(facts Facts, ask Ask) map[string]any {
 	reasoned := facts.Reasoned(ask, ResponsesFields)
 	object := map[string]any{"enabled": !reasoned.Off}
@@ -290,9 +269,7 @@ func NestedReasoning(facts Facts, ask Ask) map[string]any {
 	return emptied(facts.ApplyRefused(map[string]any{FieldReasoning: object}))
 }
 
-// ThinkingToggle returns the fields of a chat request that switches thinking apart from its effort: thinking disabled to turn it off, the
-// effort at the top of the body with thinking enabled in the body too when always is set, otherwise thinking enabled. Both are nil when the
-// request sends no reasoning.
+// ThinkingToggle builds extra and top-level reasoning fields for chat endpoints that separate thinking toggles from reasoning_effort.
 func ThinkingToggle(facts Facts, ask Ask, always bool) (extra, top map[string]any) {
 	reasoned := facts.Reasoned(ask, ToggleFields)
 	switch {
@@ -310,12 +287,10 @@ func ThinkingToggle(facts Facts, ask Ask, always bool) (extra, top map[string]an
 	return emptied(facts.ApplyRefused(map[string]any{FieldThinking: map[string]any{"type": "enabled"}})), nil
 }
 
-// Efforts as an Anthropic adaptive request's output_config.effort names them, for the ladder's names it lacks
+// anthropicEfforts maps Ladder levels missing from Anthropic adaptive thinking to supported equivalents.
 var anthropicEfforts = map[string]string{"minimal": "low", "ultra": "max"}
 
-// AnthropicThinking returns the fields of an Anthropic Messages request that ask for the reasoning the ask wants: thinking disabled to turn
-// it off, a thinking budget with the temperature and output room a budget needs for a model that takes a budget, otherwise adaptive
-// thinking at the effort. Empty when the request sends none. maxTokens is the output cap the request asks.
+// AnthropicThinking builds Anthropic Messages thinking and output_config fields for ask and maxTokens.
 func AnthropicThinking(facts Facts, ask Ask, maxTokens int) map[string]any {
 	reasoned := facts.Reasoned(ask, AnthropicFields)
 	out := map[string]any{}
@@ -340,9 +315,7 @@ func AnthropicThinking(facts Facts, ask Ask, maxTokens int) map[string]any {
 	return facts.ApplyRefused(out)
 }
 
-// GeminiThinking returns the thinkingConfig of a Gemini request for the ask, in the camel case of the native API: thoughts left out with a
-// budget of 0, or the level none where the model names one, to turn thinking off; a budget for a model that takes a budget and no named
-// level; otherwise the level asked. nil when the request sends none.
+// GeminiThinking builds the camelCase thinkingConfig object for native Gemini requests, or nil if omitted.
 func GeminiThinking(facts Facts, ask Ask) map[string]any {
 	reasoned := facts.Reasoned(ask, GeminiFields)
 	config := map[string]any{"includeThoughts": !reasoned.Off}
@@ -366,7 +339,7 @@ func GeminiThinking(facts Facts, ask Ask) map[string]any {
 	return thinking
 }
 
-// Gemini thinking config in the snake case the OpenAI compatible surfaces take, nil when it says nothing
+// GeminiSnake converts camelCase Gemini thinkingConfig fields to snake_case for OpenAI-compatible endpoints.
 func GeminiSnake(config map[string]any) map[string]any {
 	out := map[string]any{}
 	if include, ok := config["includeThoughts"].(bool); ok {
@@ -387,7 +360,7 @@ func GeminiSnake(config map[string]any) map[string]any {
 	return out
 }
 
-// emptied returns nil for a body with no field left, the body otherwise.
+// emptied returns nil when body has zero fields remaining, or body otherwise.
 func emptied(body map[string]any) map[string]any {
 	if len(body) == 0 {
 		return nil

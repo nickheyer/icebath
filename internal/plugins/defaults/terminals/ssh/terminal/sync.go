@@ -19,10 +19,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Longest a bulk transfer over SSH may take
+// Maximum duration for a bulk SSH file transfer.
 const transferTimeout = 120 * time.Second
 
-// Uploads many files as one tar streamed into tar on the remote machine, after one mkdir of their folders
+// upload creates remote parent directories and streams files to the remote host via a tar pipe.
 func (r *runner) upload(files []terminal.SyncFile) error {
 	if len(files) == 0 {
 		return nil
@@ -78,7 +78,7 @@ func (r *runner) upload(files []terminal.SyncFile) error {
 	return nil
 }
 
-// Writes the files to w as a tar under their names, then closes it
+// writeTar archives files into w using names and closes w.
 func writeTar(w io.WriteCloser, files []terminal.SyncFile, names []string) error {
 	tw := tar.NewWriter(w)
 	err := func() error {
@@ -95,7 +95,7 @@ func writeTar(w io.WriteCloser, files []terminal.SyncFile, names []string) error
 	return err
 }
 
-// Downloads the remote icebath folder as a tar, tolerating only tar's notes about sockets it skipped
+// download streams the remote .icebath directory into dest as a tar archive, ignoring skipped socket warnings.
 func (r *runner) download(dest string) error {
 	rel := strings.TrimLeft(r.base(), "/")
 	out, err := os.Create(dest)

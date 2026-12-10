@@ -27,11 +27,10 @@ var (
 	inlineShell      = regexp.MustCompile("!`([^`\n]+)`")
 )
 
-// Most characters of one snippet's output put in place
+// snippetOutput caps the maximum bytes kept from an inline shell snippet's output.
 const snippetOutput = 4000
 
-// The skill's folder, the session id and the interpreter of the skill's Python set in place of their variables, a variable with no value
-// left as it is
+// substitute replaces ${ICEBATH_SKILL_DIR}, ${ICEBATH_SESSION_ID}, and ${ICEBATH_PYTHON} when non-empty.
 func substitute(content, dir, session, python string) string {
 	return templateVariable.ReplaceAllStringFunc(content, func(m string) string {
 		name := templateVariable.FindStringSubmatch(m)[1]
@@ -49,8 +48,7 @@ func substitute(content, dir, session, python string) string {
 	})
 }
 
-// Applies the profile's skill variables and shell snippets settings to a skill's content as it loads, python the interpreter of the
-// Python set its scripts run on, empty when none is ready
+// preprocess expands template variables and inline shell snippets in skill content when configured.
 func (s *Scope) preprocess(ctx context.Context, content, dir, python string) string {
 	if content == "" {
 		return content
@@ -64,7 +62,7 @@ func (s *Scope) preprocess(ctx context.Context, content, dir, python string) str
 	return content
 }
 
-// Every shell snippet replaced by its output, run in the skill's folder
+// expand replaces each !`...` inline shell snippet with its command output run in dir.
 func (s *Scope) expand(ctx context.Context, content, dir string, timeout time.Duration) string {
 	if !strings.Contains(content, "!`") {
 		return content
@@ -78,7 +76,7 @@ func (s *Scope) expand(ctx context.Context, content, dir string, timeout time.Du
 	})
 }
 
-// Output of one snippet: its trimmed output, its errors when it printed nothing else, or a marker saying why there is none
+// snippet runs a single inline shell command in dir and returns its bounded output or diagnostic marker.
 func (s *Scope) snippet(ctx context.Context, command, dir string, timeout time.Duration) string {
 	if dir != "" {
 		if marker := badFolder(dir); marker != "" {
@@ -116,8 +114,7 @@ func (s *Scope) snippet(ctx context.Context, command, dir string, timeout time.D
 	return tools.Bound(output, snippetOutput)
 }
 
-// Variables a command run for a skill on this machine gets, as what runs the commands of skills gives them for the profile and the session
-// of the scope. The profile's environment without the variables that hold credentials where nothing runs them
+// environment returns the command environment for skill scripts, stripping credentials if no Shell capability is registered.
 func (s *Scope) environment() map[string]string {
 	if shell, ok := capability[Shell](s.registry); ok {
 		return shell.Environment(s.Config, s.Session)
@@ -127,7 +124,7 @@ func (s *Scope) environment() map[string]string {
 	return env
 }
 
-// Program the name resolves to on the search path of the variables, empty when it is on none
+// which resolves name against PATH in variables, delegating to the registered Shell capability if present.
 func (s *Scope) which(name string, variables map[string]string) string {
 	if shell, ok := capability[Shell](s.registry); ok {
 		return shell.Which(name, variables)
@@ -135,13 +132,13 @@ func (s *Scope) which(name string, variables map[string]string) string {
 	return packages.Which(name, variable(variables, "PATH"))
 }
 
-// Output as text with every line ending a newline
+// newlines converts output to valid UTF-8 with LF line endings.
 func newlines(output string) string {
 	output = strings.ToValidUTF8(output, "\uFFFD")
 	return strings.ReplaceAll(strings.ReplaceAll(output, "\r\n", "\n"), "\r", "\n")
 }
 
-// bash on the search path of the variables a snippet runs with, on Windows that of Git for Windows where the path has none
+// bash locates the bash executable from PATH or standard Git for Windows install locations.
 func (s *Scope) bash(variables map[string]string) (string, error) {
 	if found := s.which("bash", variables); found != "" {
 		return found, nil
@@ -160,10 +157,10 @@ func (s *Scope) bash(variables map[string]string) (string, error) {
 			}
 		}
 	}
-	return "", errors.New("bash was not found. Install Git for Windows, which brings it.")
+	return "", errors.New("bash not found. Install Git for Windows to provide bash.")
 }
 
-// Value of the variable among the variables, its name in any case on Windows, whose variables ignore it
+// variable looks up name in variables, performing a case-insensitive lookup on Windows.
 func variable(variables map[string]string, name string) string {
 	if value, ok := variables[name]; ok || runtime.GOOS != "windows" {
 		return value
@@ -176,8 +173,7 @@ func variable(variables map[string]string, name string) string {
 	return ""
 }
 
-// Whether a skill folder was installed from the hub at community trust, which is never trusted to run snippets. true when the lock of
-// its skills folder can't be read
+// community reports whether dir belongs to a community-trust hub skill (or an unreadable lock), disabling inline shell expansion.
 func (s *Scope) community(dir string) bool {
 	if dir == "" {
 		return false

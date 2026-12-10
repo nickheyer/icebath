@@ -14,10 +14,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Name of the service
+// Name is the runner service identifier for the Teams pipeline.
 const Name = "teams-pipeline"
 
-// How soon the service looks again after jobs ran or another icebath holds them, and how long one run of a job may take
+// look is the recheck delay when jobs are busy or another process owns the lock; RunLimit bounds a single job run.
 const (
 	look     = time.Minute
 	RunLimit = 30 * time.Minute
@@ -32,8 +32,7 @@ func (p *Pipeline) Service() runner.Service {
 		Limit: 30 * time.Second}
 }
 
-// Start runs the due jobs, then sleeps until a retry comes due or a notification or a lifted stop wakes it. With no job waiting it sets no
-// timer. A job it stops is taken up again at the next start, and the keeper of Microsoft Graph keeps the subscriptions.
+// Start processes due jobs and sleeps until the next retry, wake signal, or shutdown.
 func (p *Pipeline) Start(ctx context.Context, _ *runner.Runner) error {
 	for {
 		next := p.pass(ctx)
@@ -57,7 +56,7 @@ func (p *Pipeline) Start(ctx context.Context, _ *runner.Runner) error {
 	}
 }
 
-// How many jobs of the profile are due now: those a stop of icebath holds while it is in force
+// Due returns the number of pending jobs for cfg.
 func (p *Pipeline) Due(cfg *config.Config) int {
 	state, err := Load(cfg)
 	if err != nil {
@@ -72,7 +71,7 @@ func (p *Pipeline) Due(cfg *config.Config) int {
 	return waiting
 }
 
-// Has the service look at the jobs at once, such as when a stop of icebath that held them is lifted
+// Wake triggers an immediate check for pending jobs.
 func (p *Pipeline) Wake() {
 	select {
 	case p.wake <- struct{}{}:
@@ -80,10 +79,10 @@ func (p *Pipeline) Wake() {
 	}
 }
 
-// File the icebath that runs the jobs of a profile holds while it does
+// runLock returns the per-profile lock file path for executing jobs.
 func runLock(cfg *config.Config) string { return filepath.Join(Folder(cfg), "run.lock") }
 
-// Whether the job is due now: received, stopped midway by a stop of icebath, or waiting for a retry whose time came
+// due reports whether job is ready to run immediately.
 func due(job *Job) bool {
 	switch {
 	case job.Status == Received, slices.Contains(running, job.Status):
@@ -94,7 +93,7 @@ func due(job *Job) bool {
 	return false
 }
 
-// pass runs the due jobs of every profile in turn. It returns when the next pass is due, zero when no job waits for a time.
+// pass runs due jobs across all profiles and returns the earliest upcoming retry time, or zero if none are scheduled.
 func (p *Pipeline) pass(ctx context.Context) (next time.Time) {
 	soon := func(at time.Time) {
 		if next.IsZero() || at.Before(next) {
@@ -123,18 +122,17 @@ func (p *Pipeline) pass(ctx context.Context) (next time.Time) {
 				soon(job.Next)
 			}
 		}
-		// The jobs of a profile a stop of icebath holds wait, kept as they are, until it is lifted. Its subscriptions are still looked
-		// after by the keeper of Microsoft Graph, so no meeting is missed meanwhile. The lift wakes the service
+		// Skip paused profiles; Graph subscriptions continue to renew so no meetings are missed while paused.
 		if p.host.Held(name) != "" || len(jobs) == 0 {
 			continue
 		}
 		release, free, err := fsx.TryLock(runLock(cfg))
 		if err != nil || !free {
-			// Another icebath runs them, and a look in a while takes them over should it end
+			// Another process owns the run lock; check again after look.
 			soon(time.Now().Add(look))
 			continue
 		}
-		// What the runs leave for later is read at the next pass
+		// Re-check after look for any retries scheduled during this pass.
 		soon(time.Now().Add(look))
 		slices.Reverse(jobs)
 		for _, job := range jobs {
@@ -143,7 +141,7 @@ func (p *Pipeline) pass(ctx context.Context) (next time.Time) {
 			}
 			runCtx, cancel := context.WithTimeout(ctx, RunLimit)
 			if _, err := p.Run(runCtx, cfg, job.ID, false); err != nil && ctx.Err() == nil {
-				log.Info().Err(err).Str("job", job.ID).Str("profile", name).Msg("A Teams meeting was not summarized this time")
+				log.Info().Err(err).Str("job", job.ID).Str("profile", name).Msg("Teams meeting job failed")
 			}
 			cancel()
 		}

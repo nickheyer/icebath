@@ -4,20 +4,20 @@ import toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 
 const (
 	Key = toolsconfig.Key + ".checkpoints"
-	// Snapshots of the files the agent changes, which /rollback restores
+	// Enables project file snapshots for /rollback.
 	Enabled = Key + ".enabled"
-	// Old snapshots cleaned up as the server starts, at most once per interval
+	// Enables automatic cleanup of expired checkpoints on startup.
 	AutoPrune = Key + ".auto_prune"
-	// Largest file in MB a snapshot includes
+	// Maximum file size in MB included in snapshots.
 	MaxFileSize = Key + ".max_file_size_mb"
-	// Snapshots kept for each project
+	// Maximum snapshots retained per project.
 	MaxSnapshots = Key + ".max_snapshots"
-	// MB every snapshot together may take before the oldest of each project go
+	// Total store size limit in MB before pruning oldest snapshots.
 	MaxTotalSize = Key + ".max_total_size_mb"
-	// Fewest hours between two automatic cleanups
+	// Minimum hours between automatic cleanups.
 	MinInterval = Key + ".min_interval_hours"
-	// Days a project's snapshots are kept since it was last snapshotted
+	// Days to retain project snapshots since last activity.
 	Retention = Key + ".retention_days"
-	// Seconds one git step of a snapshot may take
+	// Timeout in seconds for each checkpoint git command.
 	GitTimeout = Key + ".git_timeout"
 )

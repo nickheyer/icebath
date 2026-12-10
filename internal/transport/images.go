@@ -8,7 +8,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// Words of a refusal, in lower case, that say the model takes no images
+// Lowercase refusal substrings indicating the model does not support image inputs.
 var imageRefusals = []string{
 	"only 'text' content type is supported",
 	"only text content type is supported",
@@ -32,15 +32,14 @@ var imageRefusals = []string{
 	"is not a multimodal model",
 }
 
-// Words of a refusal, in lower case, that say an image sent could not be read though the model takes images
+// Lowercase refusal substrings indicating a specific image was corrupt or unreadable.
 var corruptImages = []string{
 	"image data you provided does not represent a valid image",
 	"failed to decode image",
 }
 
-// ImagesRefused reads the provider's words in a failed request for its images: refused when the model takes no images, so the route
-// learns to send none, and corrupt when an image sent could not be read, so the request goes again without its images and nothing is
-// learned. A corrupt image wins over a refusal, and a failure with a status outside 4xx is neither
+// ImagesRefused inspects a 4xx error to distinguish unsupported image capabilities (refused) from corrupt images (corrupt).
+// Corrupt image matches take precedence over capability refusals.
 func ImagesRefused(err error) (refused, corrupt bool) {
 	text, ok := refusalTexts(err)
 	if !ok {
@@ -53,8 +52,7 @@ func ImagesRefused(err error) (refused, corrupt bool) {
 	return slices.ContainsFunc(imageRefusals, said), false
 }
 
-// refusalTexts returns the provider's words in a failed request in lower case: the message, every text of the error body and the raw
-// error. False for no failure and for one whose status is outside 4xx
+// refusalTexts collects lowercase message and error-body strings for 4xx or statusless errors.
 func refusalTexts(err error) (string, bool) {
 	if err == nil {
 		return "", false
@@ -82,7 +80,7 @@ func refusalTexts(err error) (string, bool) {
 	return strings.ToLower(strings.Join(texts, "\n")), true
 }
 
-// bodyTexts appends every text a decoded error body holds, at any depth.
+// bodyTexts recursively extracts all string values from decoded JSON structures.
 func bodyTexts(v any, out []string) []string {
 	switch t := v.(type) {
 	case string:

@@ -21,7 +21,7 @@ import (
 	"golang.org/x/image/bmp"
 )
 
-// A small PNG and the same picture as a BMP
+// pictures returns a small test PNG and matching BMP.
 func pictures(t *testing.T) ([]byte, []byte) {
 	t.Helper()
 	img := image.NewRGBA(image.Rect(0, 0, 3, 2))
@@ -36,7 +36,7 @@ func pictures(t *testing.T) ([]byte, []byte) {
 	return p.Bytes(), b.Bytes()
 }
 
-// Runner answering each run with what reply gives for its words, the runs recorded
+// script mocks Runner invocations and records executed commands.
 type script struct {
 	runs  [][]string
 	reply func(argv []string) (Output, error)
@@ -97,7 +97,7 @@ func TestPngpasteSavesAndAnEmptyFileIsNone(t *testing.T) {
 		return said("«class ut16», «class utf8»")
 	}}
 	if _, err := Read(context.Background(), System{OS: "darwin"}, empty.run); !errors.Is(err, ErrNone) {
-		t.Fatalf("empty file taken: %v", err)
+		t.Fatalf("empty file should not be accepted: %v", err)
 	}
 }
 
@@ -123,7 +123,7 @@ func TestOsascriptBitmapAndItsFailure(t *testing.T) {
 			t.Fatalf("bitmap: %v %+v", err, img)
 		}
 		if reply == "fail" && !errors.Is(err, ErrNone) {
-			t.Fatalf("a fail reply was taken: %v", err)
+			t.Fatalf("expected ErrNone on script failure, got: %v", err)
 		}
 	}
 }
@@ -174,7 +174,7 @@ func TestWSLStrategiesInTurnAndStrictBase64(t *testing.T) {
 		return missing()
 	}}
 	if _, err := Read(context.Background(), System{OS: "linux", WSL: true}, bad.run); !errors.Is(err, ErrNone) {
-		t.Fatalf("invalid base64 taken: %v", err)
+		t.Fatalf("expected ErrNone on invalid base64, got: %v", err)
 	}
 }
 
@@ -216,7 +216,7 @@ func TestWaylandTypesAndPreference(t *testing.T) {
 	}}
 	img, err := Read(context.Background(), System{OS: "linux", Wayland: true}, s.run)
 	if err != nil || !bytes.HasPrefix(img.PNG, signature) || img.Width != 3 {
-		t.Fatalf("a BMP offer is made a PNG: %v %+v", err, img)
+		t.Fatalf("BMP conversion to PNG failed: %v %+v", err, img)
 	}
 }
 
@@ -267,7 +267,7 @@ func TestImageMagickWhenTheDecodersFail(t *testing.T) {
 	picture, _ := pictures(t)
 	odd := []byte("not an image any decoder reads")
 	if _, err := Made(context.Background(), nil, odd); err == nil {
-		t.Fatal("an unreadable image was taken")
+		t.Fatal("expected error for unreadable image")
 	}
 	refused := &script{reply: func([]string) (Output, error) { return failed() }}
 	if _, err := Made(context.Background(), refused.run, odd); err == nil || len(refused.runs) != 2 || refused.runs[0][0] != "magick" ||
@@ -283,7 +283,7 @@ func TestImageMagickWhenTheDecodersFail(t *testing.T) {
 	}
 }
 
-// A PNG of the size given, its header alone, which is all the bound reads
+// header constructs a minimal PNG header with the given dimensions.
 func header(width, height uint32) []byte {
 	var out bytes.Buffer
 	out.Write(signature)
@@ -306,7 +306,7 @@ func TestBounds(t *testing.T) {
 	if _, err := Made(context.Background(), nil, big); err == nil || !strings.Contains(err.Error(), "image limit") {
 		t.Fatalf("too large: %v", err)
 	}
-	// The header of a GIF of 20000 by 20000 pixels and nothing of its picture: refused for its size before anything decodes it
+	// Minimal GIF header exceeding MaxPixels; must fail before decoding pixel data.
 	gif := append([]byte("GIF89a"), 0x20, 0x4e, 0x20, 0x4e, 0, 0, 0)
 	if _, err := Made(context.Background(), nil, gif); err == nil || !strings.Contains(err.Error(), "20000 by 20000") {
 		t.Fatalf("too many pixels before decoding: %v", err)
@@ -337,7 +337,7 @@ func TestBlockerOfEachSystem(t *testing.T) {
 	if err := Blocker(System{OS: "linux", Wayland: true}, has("wl-paste")); err != nil {
 		t.Fatal(err)
 	}
-	// WSL that can't start powershell.exe reads the clipboard through the display it shows, as Read goes on to it
+	// When WSL cannot launch powershell.exe, fall back to Wayland or X11.
 	if err := Blocker(System{OS: "linux", WSL: true, Wayland: true}, has("wl-paste")); err != nil {
 		t.Fatal(err)
 	}
@@ -347,7 +347,7 @@ func TestBlockerOfEachSystem(t *testing.T) {
 	for _, sys := range []System{{OS: "linux", Remote: true}, {OS: "linux", Contained: true}, {OS: "linux", Termux: true},
 		{OS: "linux", WSL: true}, {OS: "linux"}} {
 		if _, ok := errors.AsType[*Unreachable](Blocker(sys, has())); !ok {
-			t.Errorf("%+v reaches a desktop", sys)
+			t.Errorf("%+v unexpectedly reported reachable desktop", sys)
 		}
 	}
 }
@@ -356,7 +356,7 @@ func TestDataURLs(t *testing.T) {
 	picture, _ := pictures(t)
 	url := "data:image/png;base64," + base64.StdEncoding.EncodeToString(picture)
 	if !DataURL(url+"\n") || DataURL("data:text/plain;base64,aGk=") || DataURL("see "+url) {
-		t.Fatal("data URL told wrong")
+		t.Fatal("DataURL classification failed")
 	}
 	if img, err := FromDataURL(url); err != nil || !bytes.Equal(img.PNG, picture) {
 		t.Fatalf("%v", err)
@@ -388,6 +388,6 @@ func TestKeepAndSweep(t *testing.T) {
 		t.Fatalf("%v %s %s", err, first, second)
 	}
 	if _, err := os.Stat(old); err == nil {
-		t.Fatal("an image kept for over a week stayed")
+		t.Fatal("stale clipboard image was not pruned")
 	}
 }

@@ -28,12 +28,12 @@ type service struct {
 	store   *store.Store
 	hatches *hatchery.Hatchery
 	monitor *monitoring.Monitoring
-	// layouts has each sheet's rows and frames, by its file and revision, so a list reads a sheet once.
+	// layouts caches decoded sheet row layouts and frame counts keyed by sheet path and revision.
 	mu      sync.Mutex
 	layouts map[string]layout
 }
 
-// layout is a sheet's rows in their order, each row's frames, and whether the sheet has looking poses.
+// layout stores a sheet's ordered rows, per-row frame counts, and whether it includes looking poses.
 type layout struct {
 	rows   []string
 	frames map[string]int32
@@ -44,7 +44,7 @@ func Register(registry *server.Registry, cfg *config.Config, pets *store.Store, 
 	registry.Register(&service{config: cfg, store: pets, hatches: hatches, monitor: mo, layouts: map[string]layout{}})
 }
 
-// installed tells monitoring that a pet was installed from the source.
+// installed records a pet installation metric with the given source label.
 func (s *service) installed(source string) {
 	if s.monitor != nil {
 		s.monitor.Tell(monitoring.Event{Name: petmonitoring.Installed, Labels: map[string]string{"source": source}})
@@ -55,7 +55,7 @@ func (s *service) Mount(services *connect.Server) {
 	petv1connect.RegisterPetServiceHandler(services, s)
 }
 
-// pet returns the pet in the service's message, its sheet's rows read once per revision.
+// pet converts an installed pet into its protobuf representation, caching decoded sheet metadata per revision.
 func (s *service) pet(p store.Installed) *petv1.Pet {
 	revision := store.Revision(p.Pet)
 	key := p.Sheet + "\x00" + revision
@@ -80,7 +80,7 @@ func (s *service) pet(p store.Installed) *petv1.Pet {
 		Entry: p.Entry, Revision: revision, Frames: known.frames, Rows: known.rows, Looks: known.looks}
 }
 
-// List returns the installed pets, the profile's chosen pet and whether the profile shows it.
+// List returns all installed pets, the active pet for the profile, and whether display is enabled.
 func (s *service) List(ctx context.Context, request *petv1.ListRequest) (*petv1.ListResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -88,7 +88,7 @@ func (s *service) List(ctx context.Context, request *petv1.ListRequest) (*petv1.
 	}
 	pets, broken, err := s.store.List()
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, fmt.Sprintf("The pets could not be read: %v.", err))
+		return nil, connect.NewError(connect.CodeInternal, fmt.Sprintf("Failed to list pets: %v.", err))
 	}
 	response := &petv1.ListResponse{Shown: cfg.GetBool(petconfig.Enabled), Folder: s.store.Dir()}
 	if chosen, ok := s.store.Chosen(cfg); ok {
@@ -103,7 +103,7 @@ func (s *service) List(ctx context.Context, request *petv1.ListRequest) (*petv1.
 	return response, nil
 }
 
-// Index returns the pets in the profile's index, each marked when it is installed.
+// Index returns pets from the configured index with their installation status.
 func (s *service) Index(ctx context.Context, request *petv1.IndexRequest) (*petv1.IndexResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -122,7 +122,7 @@ func (s *service) Index(ctx context.Context, request *petv1.IndexRequest) (*petv
 	return response, nil
 }
 
-// Install installs a pet from the index, an address or a file, and shows it when asked.
+// Install installs a pet from the index, a URL, or uploaded bytes, and selects it if requested.
 func (s *service) Install(ctx context.Context, request *petv1.InstallRequest) (*petv1.PetResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -140,7 +140,7 @@ func (s *service) Install(ctx context.Context, request *petv1.InstallRequest) (*
 		source = "file"
 		installed, err = s.store.Take(request.GetData(), request.GetFile())
 	default:
-		return nil, connect.NewError(connect.CodeInvalidArgument, "Give a pet name from the index, an address or a file to install.")
+		return nil, connect.NewError(connect.CodeInvalidArgument, "Specify an index entry name, URL, or file to install.")
 	}
 	if err != nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, said(err))
@@ -154,7 +154,7 @@ func (s *service) Install(ctx context.Context, request *petv1.InstallRequest) (*
 	return &petv1.PetResponse{Pet: s.pet(installed)}, nil
 }
 
-// Choose shows the pet in the profile, installing it from the index first when no pet with the name is installed.
+// Choose selects a pet for the profile, installing it from the index first if not already installed.
 func (s *service) Choose(ctx context.Context, request *petv1.NameRequest) (*petv1.PetResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -176,7 +176,7 @@ func (s *service) Choose(ctx context.Context, request *petv1.NameRequest) (*petv
 	return &petv1.PetResponse{Pet: s.pet(installed)}, nil
 }
 
-// choose makes the profile show the pet with the name.
+// choose sets the active pet and enables pet display for the profile.
 func choose(cfg *config.Config, name string) error {
 	if err := cfg.Change(petconfig.Chosen, name); err != nil {
 		return err
@@ -184,7 +184,7 @@ func choose(cfg *config.Config, name string) error {
 	return cfg.Change(petconfig.Enabled, true)
 }
 
-// Show shows or hides the profile's chosen pet.
+// Show enables or disables displaying the profile's selected pet.
 func (s *service) Show(ctx context.Context, request *petv1.ShowRequest) (*petv1.ShowResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -203,7 +203,7 @@ func (s *service) Show(ctx context.Context, request *petv1.ShowRequest) (*petv1.
 	return &petv1.ShowResponse{Name: chosen.Name}, nil
 }
 
-// Remove removes an installed pet, and hides the pet in every profile that showed it.
+// Remove deletes an installed pet and clears it from any profile where it was selected.
 func (s *service) Remove(ctx context.Context, request *petv1.NameRequest) (*petv1.RemoveResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -211,7 +211,7 @@ func (s *service) Remove(ctx context.Context, request *petv1.NameRequest) (*petv
 	}
 	removed, err := s.store.Remove(request.GetName())
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, fmt.Sprintf("The pet could not be removed: %v.", err))
+		return nil, connect.NewError(connect.CodeInternal, fmt.Sprintf("Failed to remove pet: %v.", err))
 	}
 	err = s.everyProfile(cfg, request.GetName(), func(each *config.Config) error {
 		if err := each.Change(petconfig.Chosen, ""); err != nil {
@@ -222,8 +222,7 @@ func (s *service) Remove(ctx context.Context, request *petv1.NameRequest) (*petv
 	return &petv1.RemoveResponse{Removed: removed}, err
 }
 
-// Rename gives an installed pet a new title, and the name made from that title when no other pet has that name. Profiles that showed it
-// follow the new name.
+// Rename updates an installed pet's title and slug if available, updating profiles that select it.
 func (s *service) Rename(ctx context.Context, request *petv1.RenameRequest) (*petv1.PetResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -245,7 +244,7 @@ func (s *service) Rename(ctx context.Context, request *petv1.RenameRequest) (*pe
 	return &petv1.PetResponse{Pet: s.pet(installed)}, nil
 }
 
-// everyProfile runs the change on every profile's settings that chose the pet with the name.
+// everyProfile applies change to each profile configured with the given pet name.
 func (s *service) everyProfile(cfg *config.Config, name string, change func(each *config.Config) error) error {
 	names, err := profile.Names(cfg)
 	if err != nil {
@@ -261,7 +260,7 @@ func (s *service) everyProfile(cfg *config.Config, name string, change func(each
 	return errors.Join(errs...)
 }
 
-// Export returns an installed pet's folder as a zip.
+// Export packages an installed pet directory as a zip archive.
 func (s *service) Export(ctx context.Context, request *petv1.NameRequest) (*petv1.ExportResponse, error) {
 	data, err := s.store.Export(request.GetName())
 	if err != nil {
@@ -270,8 +269,7 @@ func (s *service) Export(ctx context.Context, request *petv1.NameRequest) (*petv
 	return &petv1.ExportResponse{File: request.GetName() + ".zip", Data: data}, nil
 }
 
-// Sheet returns the named pet's sheet, or the profile's chosen pet's sheet when no name is given. Its bytes are left out when the
-// window already has that revision.
+// Sheet returns the spritesheet for the named or active pet, omitting image bytes if the client already has the current revision.
 func (s *service) Sheet(ctx context.Context, request *petv1.SheetRequest) (*petv1.SheetResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -293,14 +291,14 @@ func (s *service) Sheet(ctx context.Context, request *petv1.SheetRequest) (*petv
 	if response.GetPet().GetRevision() != request.GetKnown() {
 		data, err := readSheet(found)
 		if err != nil {
-			return nil, connect.NewError(connect.CodeInternal, fmt.Sprintf("%s's sheet could not be read: %v.", found.Title, err))
+			return nil, connect.NewError(connect.CodeInternal, fmt.Sprintf("Failed to read spritesheet for %s: %v.", found.Title, err))
 		}
 		response.Data = data
 	}
 	return response, nil
 }
 
-// Drawn saves how a window draws the pet, for the doctor and the status report.
+// Drawn records how the client rendered the pet for diagnostics and status reporting.
 func (s *service) Drawn(ctx context.Context, request *petv1.DrawnRequest) (*petv1.DrawnResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -311,7 +309,7 @@ func (s *service) Drawn(ctx context.Context, request *petv1.DrawnRequest) (*petv
 	return &petv1.DrawnResponse{}, err
 }
 
-// Refetch downloads again the downloaded pets with missing files.
+// Refetch re-downloads any previously downloaded pets missing from disk.
 func (s *service) Refetch(ctx context.Context, request *petv1.RefetchRequest) (*petv1.RefetchResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -328,12 +326,12 @@ func (s *service) Refetch(ctx context.Context, request *petv1.RefetchRequest) (*
 	return response, nil
 }
 
-// readSheet returns an installed pet's sheet.
+// readSheet reads an installed pet's spritesheet file.
 func readSheet(p store.Installed) ([]byte, error) {
 	return os.ReadFile(p.Sheet)
 }
 
-// said returns an error as a sentence for the user, ending with a period.
+// said formats an error message as a sentence ending with punctuation.
 func said(err error) string {
 	text := strings.TrimSpace(err.Error())
 	if text != "" && !strings.ContainsAny(text[len(text)-1:], ".!?") {

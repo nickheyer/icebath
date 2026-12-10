@@ -15,78 +15,73 @@ import (
 )
 
 const (
-	// Fewest messages of a session worth shortening
+	// Minimum messages required before pre-reply compaction runs.
 	tidyLeast = 4
-	// Share of the window of its model a session must fill before its chat is shortened ahead of a reply
+	// Context window fraction that triggers pre-reply compaction.
 	tidyShare = 0.85
-	// Longest wait after a failed cleanup, whatever the failures in a row make of the wait of the settings
+	// Maximum cooldown after consecutive compaction failures.
 	tidyLongest = time.Hour
-	// Wait after a cleanup that left the chat as long as it was, which counts as no failure
+	// Cooldown after a compaction that yielded no net reduction.
 	tidyRetry = time.Minute
-	// tidyGain is the share of a chat's tokens that a cleanup must free to count as shortening the chat when it did not drop any messages
+	// Minimum token reduction fraction required when message count is unchanged.
 	tidyGain = 0.05
 )
 
-// How many times the wait of the settings a chat waits after a failed cleanup, by failures in a row
+// Cooldown multipliers indexed by consecutive failure count.
 var tidyLadder = []int{1, 3, 9}
 
-// What a chat is told of its cleanup: that the reply starts while it still runs, that it was given up for taking too long, and that it
-// failed, then what the user can do about it, and what to do where it keeps failing
+// User-facing notices for pre-reply chat compaction.
 const (
-	tidyRunning = "This chat's older messages are still being summarized, so this reply starts without the summary."
-	tidyLate    = "⚠ Shortening this chat took too long, so nothing was changed and every message is kept."
-	tidyFailed  = "⚠ Shortening this chat failed, so nothing was changed and every message is kept."
-	tidyDo      = " Send /compress to try again, or /new to start over."
-	tidyAgain   = " If it keeps happening, send /doctor."
+	tidyRunning = "Older messages are still being summarized, so this reply is starting without the summary."
+	tidyLate    = "⚠ Compacting this chat timed out: all messages remain unchanged."
+	tidyFailed  = "⚠ Compacting this chat failed: all messages remain unchanged."
+	tidyDo      = " Run /compress to retry, or /new to start a new session."
+	tidyAgain   = " If this persists, run /doctor."
 )
 
-// What shortens a chat grown too long before a reply, as the host sees it. The registrant that answers in chats says so by having this
-// too: how long a session is, and a summary of its older messages made beside whatever else the session does
+// Tidier provides session length metrics and background compaction before a reply.
 type Tidier interface {
-	// How long the session is now
+	// Length returns the current size and compaction eligibility of session.
 	Length(ctx context.Context, session string) (Length, error)
-	// Summarizes the older messages of the session in their place, beside whatever else the session does, within the limits, and sends
-	// what came of it once it ended. No channel where it could not begin, as when the agent is closing
+	// Tidy summarizes older messages in session within limits and sends the result when done,
+	// or returns a nil channel if compaction cannot start.
 	Tidy(ctx context.Context, session string, limits Limits) (<-chan Tidied, error)
 }
 
-// How long a session is, as the cleanup of a long chat weighs it
+// Length describes a session's size and compaction eligibility.
 type Length struct {
-	// Messages of the session the model is sent
+	// Number of model-visible messages in the session.
 	Messages int
-	// Tokens they take, and the most the model of the session takes in at once. Zero where not known
+	// Current token count and model context window size (zero if unknown).
 	Tokens, Window int
-	// The session works now: a reply runs in it, or something waits to
+	// True if a turn or queued work is currently running in the session.
 	Busy bool
-	// Long sessions are shortened for it: the profile has that turned on, and the messages are icebath's to keep rather than the
-	// provider's own
+	// True if auto-compaction is enabled and messages are managed locally by icebath.
 	Shortens bool
 }
 
-// Limits of one cleanup: the longest the summary model may stay silent, the longest the whole may take, and the tokens the session took
-// as it began
+// Limits configures timeouts and initial token budget for a single compaction run.
 type Limits struct {
 	Idle, Ceiling time.Duration
 	Tokens        int
 }
 
-// What came of the cleanup of a session
+// Tidied reports the outcome of a session compaction run.
 type Tidied struct {
-	// The summary replaced the older messages
+	// True if the summary replaced older messages.
 	Stored bool
-	// Messages of the session the model is sent and the tokens they take, before the cleanup, and after it
+	// Message and token counts before and after compaction.
 	Messages, Tokens int
 	Left, Remaining  int
-	// Why the summary failed, every message kept as it was. Empty when it did not
+	// Failure reason if compaction failed (empty on success).
 	Failure string
-	// It was given up: the summary model stayed silent for the limit, or the whole took longer than its limit
+	// True if compaction timed out on idle wait or overall ceiling.
 	Stalled, Overran bool
-	// Icebath stopped before it ended, which is no failure of the summary
+	// True if compaction was interrupted by icebath shutdown (not a summary failure).
 	Cut bool
 }
 
-// Whether a session is long enough to shorten before a reply: it holds the limit of messages, or what it takes fills the share of the
-// window of its model. A session of fewer than four messages never is
+// long reports whether a session meets the message count or context window threshold for compaction.
 func long(length Length, limit int) bool {
 	if length.Messages < tidyLeast {
 		return false
@@ -97,8 +92,7 @@ func long(length Length, limit int) bool {
 	return length.Window > 0 && float64(length.Tokens) >= float64(length.Window)*tidyShare
 }
 
-// How long a chat waits after a failed cleanup: the wait of the settings, three times that after two failures in a row and nine times
-// after three or more, an hour at most
+// rest returns the failure cooldown duration scaled by consecutive failure streak, capped at tidyLongest.
 func rest(base time.Duration, streak int) time.Duration {
 	if base <= 0 {
 		return 0
@@ -107,7 +101,7 @@ func rest(base time.Duration, streak int) time.Duration {
 	return min(base*time.Duration(times), tidyLongest)
 }
 
-// Whether the cleanup shortened the chat: it was stored, and dropped messages or freed more than a twentieth of the tokens
+// eased reports whether compaction dropped messages or freed more than tidyGain of tokens.
 func eased(tidied Tidied) bool {
 	if !tidied.Stored {
 		return false
@@ -115,22 +109,21 @@ func eased(tidied Tidied) bool {
 	return tidied.Left < tidied.Messages || float64(tidied.Remaining) < float64(tidied.Tokens)*(1-tidyGain)
 }
 
-// What follows a cleanup that ended
+// tidyEnd classifies how a completed compaction affects failure streaks and cooldowns.
 type tidyEnd int
 
 const (
-	// Nothing: it was cut short by a stop of icebath, or stored without making the chat any shorter
+	// Cut by shutdown or stored without net reduction.
 	tidyNothing tidyEnd = iota
-	// It shortened the chat, so the failures counted for the chat are forgotten
+	// Reduced chat size: reset failure streak.
 	tidyEased
-	// It failed, so one more failure is counted and the next cleanup waits by the ladder
+	// Failed: increment failure streak and apply backoff cooldown.
 	tidyFailure
-	// It left the chat as it was for no fault of the summary, so the next cleanup waits a short while and no failure is counted
+	// Produced no reduction without error: apply short retry cooldown without incrementing streak.
 	tidyFruitless
 )
 
-// What follows the cleanup as it ended, the failure kept with the session for it, and what the chat is told. Within gives the limit of
-// the whole, which a cleanup that overran names
+// judged classifies a compaction result into an outcome, stored cooldown reason, and user notice.
 func judged(tidied Tidied, within time.Duration) (tidyEnd, string, string) {
 	switch {
 	case tidied.Cut:
@@ -150,9 +143,7 @@ func judged(tidied Tidied, within time.Duration) (tidyEnd, string, string) {
 	return tidyFruitless, sessions.CleanupFruitless, ""
 }
 
-// The messages a reply is sent of a session that holds more than the most: what the session was told at its start, then the newest
-// ones, as many as make up the most with those, from the first of them that is no result of a tool, whose call would be left behind.
-// The same messages where they are no more than the most, or the most is zero
+// Newest retains leading system messages and up to most total messages, trimming leading orphaned tool results.
 func Newest(messages []*sessionsv1.Message, most int) []*sessionsv1.Message {
 	if most <= 0 || len(messages) <= most {
 		return messages
@@ -169,8 +160,7 @@ func Newest(messages []*sessionsv1.Message, most int) []*sessionsv1.Message {
 	return append(slices.Clone(messages[:head]), messages[start:]...)
 }
 
-// Most messages a reply of a session of the app is sent, the newest ones, as the cleanup of long chats bounds a chat it could not
-// shorten. No bound, zero, for what is no chat app of the profile of the settings
+// Most returns the configured message limit for app, or 0 if app is unregistered.
 func (r *Registry) Most(cfg *config.Config, app string) int {
 	if _, ok := r.Platform(cfg, app); !ok {
 		return 0
@@ -178,17 +168,13 @@ func (r *Registry) Most(cfg *config.Config, app string) int {
 	return cfg.GetInt(gatewayconfig.CleanupLimit)
 }
 
-// The limits of a cleanup as the profile of the settings has them: the whole is given at least as long as the summary model may stay
-// silent
+// tidyLimits builds compaction Limits from cfg, ensuring Ceiling is at least Idle.
 func tidyLimits(cfg *config.Config, tokens int) Limits {
 	idle := cfg.GetDuration(gatewayconfig.CleanupIdle)
 	return Limits{Idle: idle, Ceiling: max(cfg.GetDuration(gatewayconfig.CleanupCeiling), idle), Tokens: tokens}
 }
 
-// Shortens the session of the chat before the agent answers a message there, where the session grew too long: it holds the limit of
-// messages of the profile, or nearly fills the window of its model. The message waits for the summary no longer than the profile lets
-// it, after which the reply starts on the chat as it stands, the chat is told so, and the summary takes its place once it is done. No
-// cleanup begins while the session works, while another summary of it runs, or while a summary that failed lately still holds it off
+// shorten compacts an oversized session before running an agent turn, waiting up to CleanupHold before proceeding.
 func (g *Gateway) shorten(ctx context.Context, link *Link, r *route, agent Agent, session string) {
 	tidier, ok := agent.(Tidier)
 	if !ok {
@@ -197,7 +183,7 @@ func (g *Gateway) shorten(ctx context.Context, link *Link, r *route, agent Agent
 	cfg := link.Config
 	length, err := tidier.Length(ctx, session)
 	if err != nil {
-		link.Log().Debug().Str("session", session).Err(err).Msg("A chat session's length could not be measured")
+		link.Log().Debug().Str("session", session).Err(err).Msg("Failed to measure chat session length")
 		return
 	}
 	if !length.Shortens || length.Busy || !long(length, cfg.GetInt(gatewayconfig.CleanupLimit)) {
@@ -207,24 +193,24 @@ func (g *Gateway) shorten(ctx context.Context, link *Link, r *route, agent Agent
 	if err != nil {
 		return
 	}
-	// A wait that could not be read holds nothing off, so a store read that failed never keeps a long chat from its cleanup
+	// Ignore cooldown read errors so transient store issues do not block compaction.
 	until, _, err := store.ActiveCooldown(ctx, session, time.Now())
 	if err != nil {
-		link.Log().Debug().Str("session", session).Err(err).Msg("The wait after a failed summary of a long chat could not be read")
+		link.Log().Debug().Str("session", session).Err(err).Msg("Failed to read compaction cooldown")
 	}
 	if !until.IsZero() {
 		link.Log().Info().Str("session", session).Dur("left", max(time.Until(until), 0)).
-			Msg("A long chat is not shortened before this reply, a summary of it having failed lately")
+			Msg("Skipping pre-reply compaction due to active failure cooldown")
 		return
 	}
 	limits := tidyLimits(cfg, length.Tokens)
 	link.Log().Info().Str("session", session).Int("messages", length.Messages).Int("tokens", length.Tokens).Int("window", length.Window).
-		Msg("A long chat is shortened before the reply")
-	// The summary outlives the message it began for, and ends with icebath
+		Msg("Starting pre-reply chat compaction")
+	// Detach cancellation so compaction completes in the background if the turn proceeds.
 	done, err := tidier.Tidy(context.WithoutCancel(ctx), session, limits)
 	if err != nil || done == nil {
 		if err != nil {
-			link.Log().Warn().Str("session", session).Err(err).Msg("Summarizing a long chat could not start")
+			link.Log().Warn().Str("session", session).Err(err).Msg("Failed to start pre-reply compaction")
 		}
 		return
 	}
@@ -234,7 +220,7 @@ func (g *Gateway) shorten(ctx context.Context, link *Link, r *route, agent Agent
 	case tidied := <-done:
 		g.shortened(ctx, link, r, session, tidied, limits)
 	case <-hold.C:
-		link.Log().Info().Str("session", session).Msg("Summarizing a long chat continues while the reply starts without it")
+		link.Log().Info().Str("session", session).Msg("Pre-reply compaction continuing in background")
 		g.warned(ctx, link, r, tidyRunning, true)
 		g.background(func() {
 			select {
@@ -247,40 +233,39 @@ func (g *Gateway) shorten(ctx context.Context, link *Link, r *route, agent Agent
 	}
 }
 
-// Takes what came of a cleanup: one that shortened the chat forgets the failures counted for it, one that failed counts one more and
-// has the next wait by them, one that left the chat as it was has the next wait a short while, and the chat is told of a failure
+// shortened records compaction outcome metrics, failure streaks, cooldowns, and user warnings.
 func (g *Gateway) shortened(ctx context.Context, link *Link, r *route, session string, tidied Tidied, limits Limits) {
 	end, why, told := judged(tidied, limits.Ceiling)
 	log := link.Log().With().Str("session", session).Int("messages", tidied.Messages).Int("left", tidied.Left).Int("tokens", tidied.Tokens).
 		Int("remaining", tidied.Remaining).Logger()
 	store, err := g.store(link.Config)
 	if err != nil {
-		log.Warn().Err(err).Msg("The long-chat summary result could not be saved")
+		log.Warn().Err(err).Msg("Failed to record compaction result")
 		return
 	}
-	// The failures are counted where a move of the session to another profile carried them while the summary ran
+	// Track streaks under the destination profile key if the session moved during compaction.
 	r.mu.Lock()
 	key := r.hygieneKey()
 	r.mu.Unlock()
 	switch end {
 	case tidyNothing:
-		log.Info().Bool("stored", tidied.Stored).Bool("cut", tidied.Cut).Msg("Summarizing a long chat finished without shortening it")
+		log.Info().Bool("stored", tidied.Stored).Bool("cut", tidied.Cut).Msg("Pre-reply compaction finished without reduction")
 	case tidyEased:
-		log.Info().Msg("Summarizing a long chat shortened it")
+		log.Info().Msg("Pre-reply compaction succeeded")
 		if err := store.Coordination().ResetHygiene(context.WithoutCancel(ctx), key); err != nil {
-			log.Warn().Err(err).Msg("A chat's summary failure count could not be reset")
+			log.Warn().Err(err).Msg("Failed to reset compaction failure streak")
 		}
 	case tidyFailure:
 		streak, err := store.Coordination().IncrementHygiene(context.WithoutCancel(ctx), key)
 		if err != nil {
-			log.Warn().Err(err).Msg("A chat's summary failure could not be counted")
+			log.Warn().Err(err).Msg("Failed to increment compaction failure streak")
 			streak = 1
 		}
 		wait := rest(link.Config.GetDuration(gatewayconfig.CleanupCooldown), streak)
-		log.Warn().Int("failures", streak).Dur("wait", wait).Str("why", why).Msg("Summarizing a long chat failed")
+		log.Warn().Int("failures", streak).Dur("wait", wait).Str("why", why).Msg("Pre-reply compaction failed")
 		heldOff(ctx, store, session, wait, why)
 	case tidyFruitless:
-		log.Info().Dur("wait", tidyRetry).Msg("Summarizing a long chat did not shorten it")
+		log.Info().Dur("wait", tidyRetry).Msg("Pre-reply compaction produced no reduction")
 		heldOff(ctx, store, session, tidyRetry, why)
 	}
 	if told != "" {
@@ -288,8 +273,7 @@ func (g *Gateway) shortened(ctx context.Context, link *Link, r *route, session s
 	}
 }
 
-// Holds the next cleanup of the session off for the wait, kept with the session beside what its summaries keep there, why with it. A
-// longer wait kept there already stands, such as one a summary of a reply set meanwhile. The store logs a wait it could not keep
+// heldOff records a compaction cooldown in the session store.
 func heldOff(ctx context.Context, store sessions.Store, session string, wait time.Duration, why string) {
 	if wait <= 0 {
 		return
@@ -297,8 +281,7 @@ func heldOff(ctx context.Context, store sessions.Store, session string, wait tim
 	store.RecordCooldown(context.WithoutCancel(ctx), session, time.Now().Add(wait), why)
 }
 
-// Tells the chat a warning of its cleanup, unless the profile keeps warnings out of the chats of the app. A short one, as fades says, is
-// taken back once Notice lifetime passed
+// warned posts a compaction warning to the chat unless quiet warnings are enabled.
 func (g *Gateway) warned(ctx context.Context, link *Link, r *route, text string, fades bool) {
 	if link.shows(gatewayconfig.LeafQuietWarnings, false) {
 		return
@@ -310,19 +293,18 @@ func (g *Gateway) warned(ctx context.Context, link *Link, r *route, text string,
 	g.tell(ctx, link, r, text)
 }
 
-// A chat whose cleanup before a reply failed
+// Untidied describes a chat in cooldown after a failed pre-reply compaction.
 type Untidied struct {
-	// What a user calls the app, and the chat: its title, otherwise who it is with, otherwise its id
+	// Platform title and chat display label (title, sender name, or ID).
 	App, Chat string
-	// Cleanups that failed in a row
+	// Consecutive compaction failures.
 	Failures int
-	// Why the last one failed and when the next is tried, as kept with the session of the chat. Empty and zero once the wait is over
+	// Most recent failure reason and cooldown expiration (empty/zero after cooldown expires).
 	Why   string
 	Until time.Time
 }
 
-// The chats of the profile of the settings whose cleanups before a reply failed, by app and chat, read from the sessions of the profile,
-// so any icebath of the computer tells them
+// Untidied returns chats in cfg's profile with active pre-reply compaction failure streaks.
 func (g *Gateway) Untidied(ctx context.Context, cfg *config.Config) ([]Untidied, error) {
 	store, err := g.store(cfg)
 	if err != nil {

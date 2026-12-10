@@ -13,8 +13,7 @@ func registerCli(registry *providercli.Registry) {
 	registry.Register(signins{})
 }
 
-// The GitHub device code sign-in auth add runs for Copilot. With no --type, auth add offers it only at a terminal someone types in, and a
-// script adds an API key. auth list notes that git also reads the GitHub token variables Copilot takes keys from
+// SignIns registers the attended GitHub device-code sign-in flow and notes env vars shared with git.
 func (signins) SignIns() []credentials.SignIn {
 	way := copilotcredentials.SignIn
 	way.Attended = true

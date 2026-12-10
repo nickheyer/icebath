@@ -12,10 +12,10 @@ func registerSessions(registry *sessions.Registry) {
 	registry.Register(commentary{})
 }
 
-// Keeps no sessions of its own
+// Stores returns nil because the agent uses the shared session store.
 func (commentary) Stores() map[string]sessions.Store { return nil }
 
-// Whether the transcripts of the profile show the notes a model writes between steps apart from its reasoning
+// ShowsCommentary reports whether profile transcripts display intermediate model commentary separately from reasoning.
 func (commentary) ShowsCommentary(cfg *config.Config) bool {
 	return cfg.GetBool(agentconfig.ShowCommentary) && cfg.GetBool(agentconfig.Interim)
 }

@@ -17,45 +17,44 @@ import (
 )
 
 const (
-	// Longest a run of git for a reference may take
+	// Maximum duration for git reference commands.
 	gitTimeout = 30 * time.Second
-	// Commits @git attaches at most, and those completion offers
+	// Maximum commits attached by @git or offered in completion.
 	mostCommits = 10
 )
 
-// Why the git prefixes attach nothing on this computer, empty when git is there
+// Reports why git reference prefixes are unavailable, or empty when git is installed.
 func gitLacks(*config.Config) string {
 	if git.Installed(nil) {
 		return ""
 	}
-	return "git is not installed. Install git to attach a folder's changes and commits."
+	return "git is not installed. Install git to attach repository changes and commits."
 }
 
-// @diff: the changes of the working tree of the session's checkout that are not staged
+// Expands @diff: to unstaged working tree changes.
 func (b *builtin) diff(ctx context.Context, ask references.Ask, _ references.Reference) (string, error) {
 	return b.changes(ctx, ask, "diff")
 }
 
-// @staged: the changes staged for the next commit of the session's checkout
+// Expands @staged: to staged changes.
 func (b *builtin) staged(ctx context.Context, ask references.Ask, _ references.Reference) (string, error) {
 	return b.changes(ctx, ask, "diff", "--staged")
 }
 
-// @git:N: the last N commits of the session's checkout with their changes, 1 to 10, one when no number is given
+// Expands @git:N: to the last N commits with diffs (clamped to 1..10).
 func (b *builtin) log(ctx context.Context, ask references.Ask, ref references.Reference) (string, error) {
 	count := 1
 	if word := strings.TrimSpace(ref.Target); word != "" {
 		n, err := strconv.Atoi(word)
 		if err != nil {
-			return "", fmt.Errorf("%q is not a whole commit count. Write @git:5 for the last five.", word)
+			return "", fmt.Errorf("%q is not a valid commit count. Use @git:5 for the last five commits.", word)
 		}
 		count = n
 	}
 	return b.changes(ctx, ask, "log", fmt.Sprintf("-%d", min(max(count, 1), mostCommits)), "-p")
 }
 
-// Output of a run of git in the session's checkout as a block, headed by the command it ran: with no prompt, pager, hook, filter driver,
-// external diff or text conversion of the repository's own, cut off when it holds more than one reference may attach
+// Runs a hardened git command in ask.Folder and formats the diff output as a reference block.
 func (b *builtin) changes(ctx context.Context, ask references.Ask, args ...string) (string, error) {
 	env, err := repository(ctx, ask.Folder)
 	if err != nil {
@@ -72,8 +71,7 @@ func (b *builtin) changes(ctx context.Context, ask references.Ask, args ...strin
 	case err != nil:
 		return "", fmt.Errorf("%s could not run: %s", label, strs.Lower(strs.Full(err.Error())))
 	case cut:
-		return "", fmt.Errorf("What %s gives is larger than one reference may attach. Attach the files that changed with @file, or fewer "+
-			"commits.", label)
+		return "", fmt.Errorf("%s output exceeds the single-reference size limit. Attach changed files with @file or request fewer commits.", label)
 	case result.Code != 0:
 		return "", fmt.Errorf("%s failed: %s", label, strs.Lower(strs.Full(strings.TrimSpace(strs.Filled(result.Stderr, "git did not print a reason")))))
 	}
@@ -84,25 +82,23 @@ func (b *builtin) changes(ctx context.Context, ask references.Ask, args ...strin
 	return references.Block(ask, references.SignGit, label, "```diff\n"+content+"\n```"), nil
 }
 
-// Environment git runs in for the checkout the folder lies in, every filter driver of the repository's config turned off. An error when
-// the folder lies in no checkout or its config includes what can't be followed with certainty
+// Returns a hardened git environment for the repository containing folder.
 func repository(ctx context.Context, folder string) (map[string]string, error) {
 	if folder == "" {
-		return nil, errors.New("The session works in no folder, so there is no git checkout to read.")
+		return nil, errors.New("Session has no working directory, so there is no git repository to inspect.")
 	}
 	root := tools.Worktree(folder)
 	if root == "" {
-		return nil, fmt.Errorf("The session's folder %s lies in no git checkout.", folder)
+		return nil, fmt.Errorf("Session directory %s is not inside a git repository.", folder)
 	}
 	env := git.RepoEnv(ctx, nil, root)
 	if env == nil {
-		return nil, fmt.Errorf("git can't be run safely in %s, as its config includes files icebath can't follow with certainty.", root)
+		return nil, fmt.Errorf("Cannot run git safely in %s because its config includes files that cannot be verified.", root)
 	}
 	return env, nil
 }
 
-// Files a checkout holds under the folder that git does not ignore, slash separated and relative to it, at most the number given; false
-// outside a checkout or where git can't list them
+// Lists up to most non-ignored relative paths under folder using git ls-files, or false outside a repo.
 func tracked(ctx context.Context, folder string, most int) ([]string, bool) {
 	env, err := repository(ctx, folder)
 	if err != nil {
@@ -128,7 +124,7 @@ func tracked(ctx context.Context, folder string, most int) ([]string, bool) {
 	return out, true
 }
 
-// The numbers of commits @git attaches, each with the commit it reaches back to, those the typed digits start
+// Completes @git:N offers with recent commit summaries.
 func (b *builtin) commits(ctx context.Context, ask references.Ask, typed string, limit int) []references.Offer {
 	env, err := repository(ctx, ask.Folder)
 	if err != nil {
@@ -144,9 +140,9 @@ func (b *builtin) commits(ctx context.Context, ask references.Ask, typed string,
 		if !strings.HasPrefix(n, strings.TrimSpace(typed)) || len(out) >= limit {
 			continue
 		}
-		meta := "The last commit, " + line
+		meta := "Latest commit: " + line
 		if i > 0 {
-			meta = "The last " + strs.Count(i+1, "commit") + ", back to " + line
+			meta = "Last " + strs.Count(i+1, "commit") + " (back to " + line + ")"
 		}
 		out = append(out, references.Offer{Text: "@git:" + n, Meta: meta})
 	}

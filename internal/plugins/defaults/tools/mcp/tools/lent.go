@@ -18,26 +18,22 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools"
 )
 
-// What a pool of lent servers is of: the servers by name, each as a server of the profile's settings is set up, with the secrets the
-// program handed them, which are held here alone and never kept. The folder of the sessions they were lent, and the key the pool is kept
-// under, which those sessions keep among their own settings
+// loan tracks ephemeral MCP servers lent to sessions in a workspace directory.
 type loan struct {
 	servers  map[string]any
 	cwd, key string
-	// How many programs hold the pool; m.mu held
+	// Active holder count, protected by m.mu.
 	holders int
-	// gone marks a released pool, which never connects a server again, regardless of any setting that still refers to it. It is read and
-	// written with p.mu held
+	// gone indicates a released pool that must not reconnect, protected by p.mu.
 	gone bool
 }
 
-// Key a session of the profile that works in the folder keeps among its own settings under tools.mcp.lent to reach the servers a program
-// lent it, which are held apart and never kept. Empty for no servers
+// LentKey returns the lookup key stored under tools.mcp.lent for a workspace's lent servers, or empty if servers is empty.
 func LentKey(profile, cwd string, servers map[string]any) string {
 	if len(servers) == 0 {
 		return ""
 	}
-	// Maps are written in the order of their keys, so equal servers give equal keys
+	// JSON marshals maps with sorted keys, producing a deterministic key.
 	encoded, err := json.Marshal([]any{cwd, servers})
 	if err != nil {
 		return ""
@@ -46,13 +42,12 @@ func LentKey(profile, cwd string, servers map[string]any) string {
 	return profile + "\x00" + hex.EncodeToString(sum[:])
 }
 
-// Whether the pool holds the servers lent to the session of the settings, which works in the folder
+// lends reports whether p matches cfg's lent key and workspace cwd.
 func (p *pool) lends(cfg *config.Config, cwd string) bool {
 	return cfg.GetString(mcpconfig.Lent) == p.loan.key && cwd == p.loan.cwd
 }
 
-// Pool of the servers lent to the session of the settings, which works in the folder. nil for a session lent none, or whose servers
-// every program that lent them let go of
+// lentTo returns the active lent pool for cfg and cwd, or nil if none exists.
 func (m *Manager) lentTo(cfg *config.Config, cwd string) *pool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -62,7 +57,7 @@ func (m *Manager) lentTo(cfg *config.Config, cwd string) *pool {
 	return nil
 }
 
-// Stops the servers of a pool of lent servers taken out of the manager, apart from what let go of them, which Close waits for; m.mu held
+// retire closes a removed lent pool asynchronously while Close waits for completion (caller holds m.mu).
 func (m *Manager) retire(p *pool) {
 	m.retiring.Add(1)
 	go func() {
@@ -71,8 +66,7 @@ func (m *Manager) retire(p *pool) {
 	}()
 }
 
-// Servers of a pool of lent servers, by name: one the profile sets up under the same name left to the profile, whose sign-ins and
-// cached tools go by that name, suspicious ones and ones with broken cost tables left out, none once the pool was let go of
+// lentSpecs returns validated specs for lent servers, skipping entries shadowed by profile servers or failing validation.
 func (p *pool) lentSpecs() map[string]*spec {
 	out := map[string]*spec{}
 	p.mu.Lock()
@@ -88,12 +82,12 @@ func (p *pool) lentSpecs() map[string]*spec {
 			continue
 		}
 		if _, taken := own[name]; taken {
-			p.refuse(name, "The profile already has its own server with this name, so this server is skipped.")
+			p.refuse(name, "Skipped because the profile already configures a server with this name.")
 			continue
 		}
 		if issues := validate(name, entry); len(issues) > 0 {
 			log.Warn().Str("server", name).Str("issues", strings.Join(issues, " ")).
-				Msg("Skipping suspicious MCP server a program lent a session")
+				Msg("Skipping suspicious lent MCP server")
 			p.refuse(name, strings.Join(issues, " "))
 			continue
 		}
@@ -107,14 +101,14 @@ func (p *pool) lentSpecs() map[string]*spec {
 	return out
 }
 
-// Keeps why a lent server is not connected at all
+// refuse records a startup refusal reason for a lent server.
 func (p *pool) refuse(name, why string) {
 	p.mu.Lock()
 	p.failures[name] = why
 	p.mu.Unlock()
 }
 
-// The check of a lent server's tool that also keeps it from a session where a server of the profile has a tool of the same name
+// unshadowed wraps check to hide a lent tool when the profile's own servers already expose the same tool name.
 func (p *pool) unshadowed(name string, check func(env *tools.Env) bool) func(env *tools.Env) bool {
 	return func(env *tools.Env) bool {
 		if check != nil && !check(env) {
@@ -133,16 +127,14 @@ func (p *pool) unshadowed(name string, check func(env *tools.Env) bool) func(env
 	}
 }
 
-// Servers lent to the sessions a program follows, for as long as the program holds them
+// Loan represents a reference-counted handle to ephemeral lent MCP servers.
 type Loan struct {
 	m    *Manager
 	p    *pool
 	once sync.Once
 }
 
-// Connects the servers for the sessions of the profile that work in the folder and keep their key among their own settings under
-// tools.mcp.lent, and holds them connected until the loan is released: a pool lent the same servers for the folder already is held once
-// more, in the same step that finds it so no release in between closes it. Nil for no servers and once icebath is closing
+// Lend starts or increments a reference-counted pool of ephemeral servers for cfg and cwd, returning nil if empty or closing.
 func (m *Manager) Lend(cfg *config.Config, cwd string, servers map[string]any) *Loan {
 	key := LentKey(cfg.Profile(), cwd, servers)
 	if key == "" || safe(cfg) {
@@ -167,7 +159,7 @@ func (m *Manager) Lend(cfg *config.Config, cwd string, servers map[string]any) *
 	return &Loan{m: m, p: p}
 }
 
-// Lets go of the servers: they stop once no program holds them
+// Release decrements the loan reference count and retires the pool when no holders remain.
 func (l *Loan) Release() {
 	if l == nil {
 		return
@@ -183,8 +175,7 @@ func (l *Loan) Release() {
 	})
 }
 
-// Why each server that is not connected is not, by name in order, once the servers had the time given to connect: none while all of
-// them serve. Servers let go of, such as with a profile that stopped, are each said to be until the program lends them again
+// Problems waits up to wait for lent servers to connect and returns sorted error descriptions for any that failed or were released.
 func (l *Loan) Problems(wait time.Duration) []string {
 	if l == nil {
 		return nil
@@ -199,7 +190,7 @@ func (l *Loan) Problems(wait time.Duration) []string {
 	if l.p.loan.gone {
 		failures = map[string]string{}
 		for name := range l.p.loan.servers {
-			failures[name] = "It was released when its profile stopped. Resume the session in the editor to share it again."
+			failures[name] = "Released when its profile stopped. Resume the session in the editor to share it again."
 		}
 	}
 	l.p.mu.Unlock()

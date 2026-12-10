@@ -21,19 +21,19 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// Another icebath the profile reaches over its HTTP API, by the name the profile gives it
+// Remote icebath instance reachable over HTTP.
 type Peer struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	// Address of its server
+	// Base server URL.
 	Url string `protobuf:"bytes,2,opt,name=url,proto3" json:"url,omitempty"`
-	// Profile there the peer stands for, empty for the one its server runs on
+	// Remote profile name. Uses the server default when empty.
 	Profile string `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
 	Note    string `protobuf:"bytes,4,opt,name=note,proto3" json:"note,omitempty"`
-	// A key is kept for it, and the variable of the profile's .env it is kept in
+	// True if an API key is stored, plus the profile .env variable name.
 	Keyed    bool   `protobuf:"varint,5,opt,name=keyed,proto3" json:"keyed,omitempty"`
 	Variable string `protobuf:"bytes,6,opt,name=variable,proto3" json:"variable,omitempty"`
-	// What of icebath counts on it, each in words a user reads, such as a room shared with it
+	// Human-readable list of local features depending on this peer (e.g., shared rooms).
 	Needs         []string `protobuf:"bytes,7,rep,name=needs,proto3" json:"needs,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -120,7 +120,7 @@ func (x *Peer) GetNeeds() []string {
 
 type ListRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile asking, the one in use when empty
+	// Target profile. Defaults to the active profile when empty.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -166,7 +166,7 @@ func (x *ListRequest) GetProfile() string {
 type ListResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Peers []*Peer                `protobuf:"bytes,1,rep,name=peers,proto3" json:"peers,omitempty"`
-	// Address other icebaths reach this one at, empty when none is set
+	// Public URL where peers reach this instance, or empty if unset.
 	ReachedAt     string `protobuf:"bytes,2,opt,name=reached_at,json=reachedAt,proto3" json:"reached_at,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -220,7 +220,7 @@ type SaveRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Peer    *Peer                  `protobuf:"bytes,2,opt,name=peer,proto3" json:"peer,omitempty"`
-	// Key the profile there takes, the one kept when empty
+	// API key for the remote profile. Preserves the existing key when empty.
 	Key           string `protobuf:"bytes,3,opt,name=key,proto3" json:"key,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -280,7 +280,7 @@ func (x *SaveRequest) GetKey() string {
 type SaveResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Peer  *Peer                  `protobuf:"bytes,1,opt,name=peer,proto3" json:"peer,omitempty"`
-	// It was added rather than changed
+	// True if a new peer was created rather than updated.
 	Added         bool `protobuf:"varint,2,opt,name=added,proto3" json:"added,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -421,7 +421,7 @@ func (*RemoveResponse) Descriptor() ([]byte, []int) {
 type CheckRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Name of the peer, and the profile there after a slash where it is not the peer's own
+	// Peer name, optionally followed by "/<profile>" to override the peer's default profile.
 	Target        string `protobuf:"bytes,2,opt,name=target,proto3" json:"target,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -473,18 +473,18 @@ func (x *CheckRequest) GetTarget() string {
 
 type CheckResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// It answered, and took the key kept for it
+	// Reachability and authentication check results.
 	Reached bool `protobuf:"varint,1,opt,name=reached,proto3" json:"reached,omitempty"`
 	Keyed   bool `protobuf:"varint,2,opt,name=keyed,proto3" json:"keyed,omitempty"`
-	// Version of icebath it runs, and the profile its key is of
+	// Remote icebath version and authenticated profile name.
 	Version string `protobuf:"bytes,3,opt,name=version,proto3" json:"version,omitempty"`
 	Profile string `protobuf:"bytes,4,opt,name=profile,proto3" json:"profile,omitempty"`
-	// What the features of this icebath do with a peer that it serves, and what it does not, each in their words
+	// Supported and missing capabilities reported for this peer.
 	Serves []string `protobuf:"bytes,5,rep,name=serves,proto3" json:"serves,omitempty"`
 	Lacks  []string `protobuf:"bytes,6,rep,name=lacks,proto3" json:"lacks,omitempty"`
-	// Milliseconds it took to answer
+	// Round-trip latency in milliseconds.
 	Took int64 `protobuf:"varint,7,opt,name=took,proto3" json:"took,omitempty"`
-	// Why it could not be reached or refused the key, empty when it took it
+	// Error message if unreachable or unauthorized, or empty on success.
 	Problem       string `protobuf:"bytes,8,opt,name=problem,proto3" json:"problem,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -579,13 +579,13 @@ func (x *CheckResponse) GetProblem() string {
 type RunRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Name of the peer, and the profile there after a slash where it is not the peer's own
+	// Peer name, optionally followed by "/<profile>" to override the peer's default profile.
 	Target string `protobuf:"bytes,2,opt,name=target,proto3" json:"target,omitempty"`
-	// What the run answers
+	// Prompt text for the run.
 	Text string `protobuf:"bytes,3,opt,name=text,proto3" json:"text,omitempty"`
-	// Idempotency-Key of the run: the same key again gives the run it started. One is made when empty
+	// Idempotency key for deduplicating retries. Generated when empty.
 	Key string `protobuf:"bytes,4,opt,name=key,proto3" json:"key,omitempty"`
-	// Session of the peer the run answers in, one made for it when empty
+	// Target session ID on the peer. Creates a new session when empty.
 	Session       string `protobuf:"bytes,5,opt,name=session,proto3" json:"session,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -662,9 +662,9 @@ type RunResponse struct {
 	Status  string                 `protobuf:"bytes,2,opt,name=status,proto3" json:"status,omitempty"`
 	Session string                 `protobuf:"bytes,3,opt,name=session,proto3" json:"session,omitempty"`
 	Key     string                 `protobuf:"bytes,4,opt,name=key,proto3" json:"key,omitempty"`
-	// The key started that run before
+	// True if this response replays an earlier run with the same idempotency key.
 	Replayed bool `protobuf:"varint,5,opt,name=replayed,proto3" json:"replayed,omitempty"`
-	// The peer keeps its replay across a restart
+	// True if the peer persists idempotency state across restarts.
 	Durable       bool `protobuf:"varint,6,opt,name=durable,proto3" json:"durable,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -802,17 +802,17 @@ func (x *StatusRequest) GetRun() string {
 	return ""
 }
 
-// How a run of a peer stands
+// Current status of a remote peer run.
 type Standing struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Run   string                 `protobuf:"bytes,1,opt,name=run,proto3" json:"run,omitempty"`
-	// queued, running, waiting_for_approval, stopping, completed, failed or cancelled
+	// Run state: "queued", "running", "waiting_for_approval", "stopping", "completed", "failed", or "cancelled".
 	Status  string `protobuf:"bytes,2,opt,name=status,proto3" json:"status,omitempty"`
 	Session string `protobuf:"bytes,3,opt,name=session,proto3" json:"session,omitempty"`
-	// What it answered once it ended, and why it failed
+	// Final response text and failure error message.
 	Output string `protobuf:"bytes,4,opt,name=output,proto3" json:"output,omitempty"`
 	Error  string `protobuf:"bytes,5,opt,name=error,proto3" json:"error,omitempty"`
-	// Approvals it waits on
+	// Number of pending approval requests.
 	Waiting       int32 `protobuf:"varint,6,opt,name=waiting,proto3" json:"waiting,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1041,7 +1041,7 @@ func (x *StopResponse) GetStanding() *Standing {
 type CommandRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// What follows /peers
+	// Raw arguments following /peers.
 	Words         string `protobuf:"bytes,2,opt,name=words,proto3" json:"words,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1093,9 +1093,9 @@ func (x *CommandRequest) GetWords() string {
 
 type CommandResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The words ran, rather than being refused
+	// True if the command succeeded.
 	Ok bool `protobuf:"varint,1,opt,name=ok,proto3" json:"ok,omitempty"`
-	// What they answered, or why they did not run
+	// Command output or error message.
 	Output        string `protobuf:"bytes,2,opt,name=output,proto3" json:"output,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

@@ -28,45 +28,42 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 	}
 }
 
-// Whether Open-Meteo gives the weather of the place the widget shows when /weather names none, asked again. Nothing to say while the
-// widget is off, and no question asked where each /weather names its place
+// weather checks Open-Meteo connectivity and default location settings when the weather widget is enabled.
 func (c checks) weather(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	if !cfg.GetBool(widgetsconfig.WeatherOn) {
 		return nil, nil
 	}
 	place := strings.TrimSpace(cfg.GetString(widgetsconfig.Place))
 	if place == "" && !cfg.GetBool(widgetsconfig.Locate) {
-		return []doctor.Finding{{Status: doctor.Note, Text: "The weather widget shows the place each /weather names", Key: "named",
-			Fix: "Set Weather place in /settings, under Widgets, to give /weather a default place."}}, nil
+		return []doctor.Finding{{Status: doctor.Note, Text: "The weather widget uses the location passed to /weather", Key: "named",
+			Fix: "Set Weather location in /settings under Widgets to configure a default for /weather."}}, nil
 	}
 	weather, err := c.fetcher.Weather(ctx, cfg, "", true)
 	if err != nil {
-		finding := doctor.Finding{Status: doctor.Fail, Text: "The weather widget gets no weather", Detail: doctor.Said(err), Key: "fetch",
-			Fix: "Check this computer reaches Open-Meteo, and that the blocklist of websites in /settings lets it through."}
+		finding := doctor.Finding{Status: doctor.Fail, Text: "Failed to fetch weather data", Detail: doctor.Said(err), Key: "fetch",
+			Fix: "Check network access to Open-Meteo and ensure the website allowlist/blocklist in /settings permits it."}
 		if _, badKey := errors.AsType[feeds.BadKey](err); badKey {
-			finding.Text, finding.Key = "Open-Meteo does not take the key set for it", "key"
-			finding.Fix = "Set Open-Meteo key again in /settings, under Widgets, or empty it for the free service."
+			finding.Text, finding.Key = "Open-Meteo rejected the configured API key", "key"
+			finding.Fix = "Update Open-Meteo key in /settings under Widgets, or clear it to use the free tier."
 		}
 		if _, unknown := errors.AsType[feeds.Unknown](err); unknown && place != "" {
-			finding.Text, finding.Key = "Open-Meteo knows no place called "+place, "place"
-			finding.Fix = "Set Weather place in /settings, under Widgets, to a town or city Open-Meteo knows, such as Paris."
+			finding.Text, finding.Key = "Open-Meteo could not find location "+place, "place"
+			finding.Fix = "Set Weather location in /settings under Widgets to a valid city or town, such as Paris."
 		}
 		return []doctor.Finding{finding}, nil
 	}
-	return []doctor.Finding{{Status: doctor.Good, Text: "Open-Meteo returns weather for " + weather.Place, Detail: weather.Condition()}}, nil
+	return []doctor.Finding{{Status: doctor.Good, Text: "Open-Meteo returned weather for " + weather.Place, Detail: weather.Condition()}}, nil
 }
 
-// Whether a source of the ticker gives the prices of each of Ticker symbols, asked again: a source that turns icebath away is told apart,
-// as asking another first helps, from a symbol no source knows, which can be taken out of the list, and from a source that failed or no
-// network. Nothing to say while the widget is off, and no question asked where each /ticker names its symbols
+// ticker checks configured ticker sources and default symbols when the ticker widget is enabled.
 func (c checks) ticker(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	if !cfg.GetBool(widgetsconfig.TickerOn) {
 		return nil, nil
 	}
 	symbols := service.Symbols(cfg, "")
 	if len(symbols) == 0 {
-		return []doctor.Finding{{Status: doctor.Note, Text: "The ticker widget shows the symbols each /ticker names", Key: "named",
-			Fix: "Set Ticker symbols in /settings, under Widgets, for a bare /ticker to show them."}}, nil
+		return []doctor.Finding{{Status: doctor.Note, Text: "The ticker widget uses the symbols passed to /ticker", Key: "named",
+			Fix: "Set Ticker symbols in /settings under Widgets to show default quotes on /ticker."}}, nil
 	}
 	asked, err := c.fetcher.Quotes(ctx, cfg, symbols, true)
 	if err != nil {
@@ -74,24 +71,24 @@ func (c checks) ticker(ctx context.Context, cfg *config.Config) ([]doctor.Findin
 	}
 	var out []doctor.Finding
 	var shown []string
-	// Each source said once: a key it does not take, or a refusal, an allowance spent among them
-	told := map[string]bool{}
+	// Report each source's key or rate-limit failure once across all symbols.
+	reported := map[string]bool{}
 	for _, symbol := range asked {
 		for _, tried := range symbol.Tried {
 			_, badKey := errors.AsType[feeds.BadKey](tried.Err)
-			_, turned := errors.AsType[feeds.Refused](tried.Err)
+			_, refused := errors.AsType[feeds.Refused](tried.Err)
 			switch {
-			case told[tried.Source]:
+			case reported[tried.Source]:
 			case badKey:
-				told[tried.Source] = true
-				out = append(out, doctor.Finding{Status: doctor.Fail, Text: tried.Source + " does not take the key set for it",
+				reported[tried.Source] = true
+				out = append(out, doctor.Finding{Status: doctor.Fail, Text: tried.Source + " rejected the configured API key",
 					Detail: doctor.Said(tried.Err), Key: "key/" + tried.Source,
-					Fix: "Set " + tried.Source + " key again in /settings, under Widgets, as the service shows it."})
-			case turned:
-				told[tried.Source] = true
-				out = append(out, doctor.Finding{Status: doctor.Warn, Text: tried.Source + " turns the ticker away", Detail: doctor.Said(tried.Err),
-					Key: "refused/" + tried.Source, Fix: "Put another source first in Ticker sources in /settings, under Widgets, or set " +
-						"Ticker refresh longer where it says the allowance is spent or the ticker asks too often."})
+					Fix: "Update " + tried.Source + " key in /settings under Widgets."})
+			case refused:
+				reported[tried.Source] = true
+				out = append(out, doctor.Finding{Status: doctor.Warn, Text: tried.Source + " refused the ticker request", Detail: doctor.Said(tried.Err),
+					Key: "refused/" + tried.Source, Fix: "Reorder Ticker sources in /settings under Widgets to prioritize another source, or " +
+						"increase Ticker refresh if rate-limited."})
 			}
 		}
 		why := symbol.Why()
@@ -101,27 +98,27 @@ func (c checks) ticker(ctx context.Context, cfg *config.Config) ([]doctor.Findin
 		case symbol.Quote != nil:
 			shown = append(shown, symbol.Symbol+" from "+symbol.Quote.Source)
 		case uncovered:
-			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "No source switched on covers " + symbol.Symbol,
+			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "No enabled source covers " + symbol.Symbol,
 				Detail: doctor.Said(why), Key: "uncovered/" + symbol.Symbol,
-				Fix: "Set a key of Twelve Data, Finnhub or Alpha Vantage in /settings, under Widgets, each free, for prices of stocks."})
+				Fix: "Configure a free API key for Twelve Data, Finnhub, or Alpha Vantage in /settings under Widgets for stock prices."})
 		case unknown:
-			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "No ticker source has prices for " + symbol.Symbol,
+			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "No ticker source recognizes " + symbol.Symbol,
 				Detail: doctor.Said(why), Key: "symbol/" + symbol.Symbol, Repair: c.drop(cfg, symbol.Symbol),
-				Fix: "Take " + symbol.Symbol + " out of Ticker symbols in /settings, under Widgets, or write it as Yahoo Finance does, such " +
-					"as BRK-B, VOD.L or BTC-USD."})
+				Fix: "Remove " + symbol.Symbol + " from Ticker symbols in /settings under Widgets, or use Yahoo Finance format such " +
+					"as BRK-B, VOD.L, or BTC-USD."})
 		default:
 			out = append(out, doctor.Finding{Status: doctor.Fail, Text: "No ticker source returned prices for " + symbol.Symbol,
-				Detail: doctor.Said(why), Key: "fetch/" + symbol.Symbol, Fix: "Check this computer reaches the sources of Ticker sources, " +
-					"and that the blocklist of websites in /settings lets them through."})
+				Detail: doctor.Said(why), Key: "fetch/" + symbol.Symbol, Fix: "Check network access to the configured Ticker sources " +
+					"and ensure the website allowlist/blocklist in /settings permits them."})
 		}
 	}
 	if len(shown) > 0 {
-		out = append(out, doctor.Finding{Status: doctor.Good, Text: "The ticker gets " + strings.Join(shown, ", ")})
+		out = append(out, doctor.Finding{Status: doctor.Good, Text: "Ticker fetched " + strings.Join(shown, ", ")})
 	}
 	return out, nil
 }
 
-// Takes the symbol out of Ticker symbols
+// drop returns a repair function that removes symbol from Ticker symbols.
 func (c checks) drop(cfg *config.Config, symbol string) func(context.Context) (string, error) {
 	return func(context.Context) (string, error) {
 		kept := slices.DeleteFunc(slices.Clone(cfg.GetStringSlice(widgetsconfig.Symbols)), func(listed string) bool {
@@ -130,6 +127,6 @@ func (c checks) drop(cfg *config.Config, symbol string) func(context.Context) (s
 		if err := cfg.Change(widgetsconfig.Symbols, kept); err != nil {
 			return "", err
 		}
-		return "Took " + symbol + " out of Ticker symbols.", nil
+		return "Removed " + symbol + " from Ticker symbols.", nil
 	}
 }

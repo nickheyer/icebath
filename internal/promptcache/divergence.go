@@ -7,22 +7,21 @@ import (
 	"golang.org/x/crypto/blake2b"
 )
 
-// Piece is one part of a sent request in prefix order: its kind and a digest that ignores key order and cache marker moves
+// Piece represents a prefix component of a request body with a marker- and key-order-insensitive digest.
 type Piece struct {
 	Kind string
 	Sum  [16]byte
 }
 
-// The head keys of a request body in prefix order, with the kind each is reported as, over every wire's spelling
+// heads maps provider-specific request header fields to canonical piece kinds in prefix order.
 var heads = [...]struct{ key, kind string }{
 	{"tools", "tools"}, {"toolConfig", "tools"}, {"system", "system"}, {"instructions", "system"}, {"systemInstruction", "system"},
 }
 
-// The keys of a request body that hold its messages or input items
+// bodies lists request fields that contain message or input arrays.
 var bodies = [...]string{"messages", "input", "contents"}
 
-// Pieces cuts a sent body into the model, the tools, the system prompt, then each message or input item. It is nil for a body that is not
-// a JSON object
+// Pieces splits a JSON request body into prefix-ordered pieces (model, tools, system prompt, and messages), returning nil for non-object JSON.
 func Pieces(body []byte) []Piece {
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.UseNumber()
@@ -50,8 +49,7 @@ func Pieces(body []byte) []Piece {
 	return pieces
 }
 
-// Diverged names the kind of the first piece of previous that current no longer carries: none while current extends it, truncated when
-// current is shorter, unknown with nothing to compare against
+// Diverged returns the kind of the first piece in previous that changed in current, or "none", "truncated", or "unknown".
 func Diverged(previous, current []Piece) string {
 	if len(previous) == 0 {
 		return "unknown"
@@ -80,7 +78,7 @@ func digest(value any) [16]byte {
 	return sum
 }
 
-// rendered returns the value as the provider renders it into the prompt: no cache markers, and a lone text part read as its text
+// rendered normalizes a JSON value by stripping cache markers and unwrapping single-element text arrays.
 func rendered(value any) any {
 	switch value := value.(type) {
 	case map[string]any:
@@ -110,7 +108,7 @@ func rendered(value any) any {
 	return value
 }
 
-// isMarker reports a cache breakpoint: an ephemeral cache_control, never a tool schema property of that name, or a cachePoint block
+// isMarker reports whether key and value represent an ephemeral cache_control or cachePoint breakpoint.
 func isMarker(key string, value any) bool {
 	marker, ok := value.(map[string]any)
 	if !ok {
@@ -156,7 +154,7 @@ func itemKind(item any) string {
 	return "other"
 }
 
-// truthy reports a decoded JSON value that is not null, false, zero or empty
+// truthy reports whether a decoded JSON value is non-null, non-zero, and non-empty.
 func truthy(value any) bool {
 	switch value := value.(type) {
 	case nil:

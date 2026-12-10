@@ -10,7 +10,7 @@ type specs struct {
 	loader *loader.Loader
 }
 
-// Register registers LM Studio's kind. Its loader makes LM Studio load the model before a request goes out
+// Register registers the LM Studio provider spec. Its loader loads the model in LM Studio before sending requests.
 func Register(registry *provider.Registry, l *loader.Loader) {
 	registry.Register(specs{loader: l})
 }

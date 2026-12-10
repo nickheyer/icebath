@@ -24,7 +24,7 @@ func (specs) Specs() []provider.Spec {
 		SignIn:             true,
 		SignInKey:          oauthToken,
 		DisplayName:        anthropicconfig.Title,
-		Description:        "Anthropic's models, with an API key or your subscription",
+		Description:        "Anthropic models via API key or Claude subscription",
 		BaseURL:            base,
 		BaseURLEnv:         anthropicconfig.BaseURLEnv,
 		ModelsURL:          provider.ModelsURL(base + "/v1"),
@@ -49,16 +49,15 @@ func (specs) Specs() []provider.Spec {
 			providerconfig.APIKey(),
 			{Key: anthropicconfig.Token, Title: "Sign-in token", About: "Your Claude sign-in token.", Default: "", Secret: true, Internal: true},
 			{Key: anthropicconfig.OAuthToken, Title: "Setup token", About: "Your token from claude setup-token.", Default: "", Secret: true, Internal: true},
-			{Key: anthropicconfig.RefreshToken, Title: "Refresh token", About: "Your token that renews the sign-in before it expires.", Default: "", Secret: true,
+			{Key: anthropicconfig.RefreshToken, Title: "Refresh token", About: "OAuth refresh token for automatic renewal.", Default: "", Secret: true,
 				Internal: true},
-			{Key: anthropicconfig.TokenExpires, Title: "Sign-in expiry", About: "When the sign-in token expires.", Help: "A time in Unix milliseconds.", Default: 0,
+			{Key: anthropicconfig.TokenExpires, Title: "Sign-in expiry", About: "Sign-in token expiration timestamp.", Help: "Expiration time in Unix milliseconds.", Default: 0,
 				Internal: true},
 		},
 	}}
 }
 
-// resolve keeps the cache markers on the tool list and the completed exchanges, and the token count, to Anthropic's own address, as a
-// server in between may refuse them there
+// resolve disables tool caching and token counting for non-Anthropic base URLs, as proxies may reject them.
 func resolve(spec provider.Spec, _ config.View) provider.Spec {
 	if base := strings.TrimSpace(spec.BaseURL); base != "" && httpx.BaseHost(base) != httpx.BaseHost(anthropicconfig.BaseURL) {
 		spec.ToolCache, spec.MessagesCounts = false, false

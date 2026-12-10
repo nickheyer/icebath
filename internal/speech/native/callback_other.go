@@ -2,5 +2,5 @@
 
 package native
 
-// Always ErrNoCallback, this build has no trampoline for C to call into Go
+// NewCallback returns ErrNoCallback on platforms without C-to-Go callback support.
 func NewCallback(fn any) (uintptr, error) { return 0, ErrNoCallback }

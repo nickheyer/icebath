@@ -20,7 +20,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Kinds of part a message's body is made of
+// TIM message element type identifiers.
 const (
 	textPart   = "TIMTextElem"
 	imagePart  = "TIMImageElem"
@@ -31,7 +31,7 @@ const (
 	facePart   = "TIMFaceElem"
 )
 
-// Kinds of thing a custom part holds: a user named, a chat record passed on, a page shared, and a link Yuanbao read
+// Custom TIM element subtypes for mentions, forwarded chat logs, share cards, and parsed links.
 const (
 	mention = 1002
 	record  = 1009
@@ -39,14 +39,14 @@ const (
 	linked  = 1007
 )
 
-// What Yuanbao tells the bot of a message someone took back, in a group and in a chat with one person
+// Callback commands for recalled messages in group and direct chats.
 var recalls = map[string]bool{"Group.CallbackAfterRecallMsg": true, "C2C.CallbackAfterMsgWithDraw": true}
 
-// What Yuanbao shows in place of a picture, a file, a video or a voice message it handed on without the thing itself
+// Placeholder strings emitted by Yuanbao when an attachment payload is omitted.
 var placeholders = map[string]bool{"[image]": true, "[图片]": true, "[file]": true, "[文件]": true, "[video]": true, "[视频]": true,
 	"[voice]": true, "[语音]": true}
 
-// Reads what Yuanbao told of, in whichever of its two forms it came
+// decoded parses an incoming Yuanbao push payload from JSON or protobuf wire format.
 func decoded(data []byte) (push, bool) {
 	if told, ok := decodeJSONPush(data); ok {
 		return told, true
@@ -54,14 +54,13 @@ func decoded(data []byte) (push, bool) {
 	return decodePush(data)
 }
 
-// Keeps what Yuanbao told of until no more of the same user's comes: Yuanbao tells of a message with a picture and words in parts,
-// one after another, which are one message to the user who wrote it
+// gather buffers consecutive message frames from the same sender and chat until the merge window elapses.
 func (b *bot) gather(data []byte) {
 	told, ok := decoded(data)
 	if !ok {
 		return
 	}
-	// A message taken back waits on nothing
+	// Process recall events immediately without buffering.
 	if recalls[told.Command] {
 		b.recalled(told)
 		return
@@ -90,7 +89,7 @@ func (b *bot) gather(data []byte) {
 	})
 }
 
-// Where a message was written and who wrote it
+// placed builds the gateway Chat and Person metadata for a decoded push event.
 func (b *bot) placed(told push) (gateway.Chat, gateway.Person) {
 	from := gateway.Person{ID: told.From, Name: told.Nickname}
 	if made := strings.TrimSpace(told.Owner); made != "" && made == told.From {
@@ -102,7 +101,7 @@ func (b *bot) placed(told push) (gateway.Chat, gateway.Person) {
 	return gateway.Chat{ID: told.From, Kind: gateway.Direct, Title: told.Nickname}, from
 }
 
-// Hands the host each message someone took back
+// recalled delivers message withdrawal events to the host.
 func (b *bot) recalled(told push) {
 	chat, from := b.placed(told)
 	if chat.ID == "" {
@@ -123,7 +122,7 @@ func (b *bot) recalled(told push) {
 	}
 }
 
-// Hands the host one message, the parts Yuanbao told of it put together
+// arrived merges buffered push frames and delivers the resulting message to the host.
 func (b *bot) arrived(frames [][]byte) {
 	var told push
 	for i, data := range frames {
@@ -152,7 +151,7 @@ func (b *bot) arrived(frames [][]byte) {
 		case textPart:
 			words = append(words, c.Text)
 		case imagePart:
-			// A picture comes in several sizes, the second of which is the one worth keeping
+			// Yuanbao provides multiple image sizes; index 1 is the standard full-resolution variant.
 			address := ""
 			if len(c.Images) > 1 {
 				address = c.Images[1].URL
@@ -201,15 +200,14 @@ func (b *bot) arrived(frames [][]byte) {
 		}
 	}
 	out.Text = strings.TrimSpace(strings.Join(words, " "))
-	// A slash typed on a Chinese keyboard is a slash all the same
+	// Normalize full-width Chinese slash prefix to ASCII slash for command parsing.
 	if rest, wide := strings.CutPrefix(out.Text, "／"); wide {
 		out.Text = "/" + rest
 	}
 	if len(out.Files) == 0 && (out.Text == "" || placeholders[out.Text]) {
 		return
 	}
-	// A command that steers the session of a group reaches the bot whoever gives it there, named or not: whoever made the bot gives it
-	// without naming the bot, and anyone else is told it is not theirs to give
+	// Always mark group steering commands as mentioned so Command() can inspect and enforce owner permissions.
 	if _, steering := b.steers(out.Text); chat.Kind == gateway.Group && steering {
 		out.Mentioned = true
 	}
@@ -234,8 +232,7 @@ func (b *bot) arrived(frames [][]byte) {
 	b.link.Receive(out)
 }
 
-// What a custom part says: the name of someone called, a chat record passed on with the files in it, a page shared, or a link; and
-// whether it names the bot
+// custom decodes a TIMCustomElem payload (mentions, forwarded chats, share cards, or links).
 func (b *bot) custom(c content, self string) (said string, named bool, files []gateway.File) {
 	var held struct {
 		Type    int64  `json:"elem_type"`
@@ -252,7 +249,7 @@ func (b *bot) custom(c content, self string) (said string, named bool, files []g
 	}
 	switch held.Type {
 	case mention:
-		// The name that calls the bot is no part of what the user asks
+		// Strip @mentions targeting the bot from the message text.
 		if self != "" && held.User == self {
 			return "", true, nil
 		}
@@ -262,7 +259,7 @@ func (b *bot) custom(c content, self string) (said string, named bool, files []g
 		if len(lines) == 0 {
 			return strs.Filled(held.Text, "[chat record]"), false, nil
 		}
-		return "[The user forwarded these messages from another chat]\n" + strings.Join(lines, "\n"), false, files
+		return "[Forwarded messages from another chat]\n" + strings.Join(lines, "\n"), false, files
 	case shared:
 		lines := []string{"[share_card: " + held.Title + "]"}
 		if held.Link != "" {
@@ -286,7 +283,7 @@ func (b *bot) custom(c content, self string) (said string, named bool, files []g
 	return "[unsupported message type]", false, nil
 }
 
-// The messages of a chat record a user passed on, one to a line with who wrote each, and the files among them
+// passedOn decodes forwarded chat logs from a custom element's extension map into text lines and file attachments.
 func passedOn(more map[string]string) (lines []string, files []gateway.File) {
 	for _, key := range slices.Sorted(maps.Keys(more)) {
 		value := more[key]
@@ -314,7 +311,7 @@ func passedOn(more map[string]string) (lines []string, files []gateway.File) {
 						address := strings.TrimSpace(media.URL)
 						switch {
 						case kind != "" && address != "":
-							// A file Yuanbao keeps is fetched by the id it keeps it under, where the record names one
+							// Prefer Yuanbao's resource ID for authenticated download resolution when available.
 							name := strs.Filled(media.Name, kind)
 							files = append(files, gateway.File{Kind: kind, Name: name, Size: media.Size, ID: strs.Filled(strings.TrimSpace(media.ID), address)})
 							parts = append(parts, "["+kind+": "+name+"]")
@@ -343,7 +340,7 @@ func passedOn(more map[string]string) (lines []string, files []gateway.File) {
 	return nil, nil
 }
 
-// What Yuanbao's service is called with on the bot's behalf: who it is, the token of its sign-in and what the call comes from
+// credentials builds HTTP auth headers for Yuanbao resource API calls.
 func (b *bot) credentials(ctx context.Context, from string) (http.Header, error) {
 	token, err := b.token.Get(ctx)
 	if err != nil {
@@ -357,7 +354,7 @@ func (b *bot) credentials(ctx context.Context, from string) (http.Header, error)
 	return header, nil
 }
 
-// The id Yuanbao keeps a file under, read off the address the file came with, or the id itself where the file came by its id
+// resource extracts the Yuanbao resource ID from a raw ID or resource download URL.
 func resource(address string) string {
 	address = strings.TrimSpace(address)
 	if address != "" && !strings.Contains(address, "://") {
@@ -371,13 +368,12 @@ func resource(address string) string {
 	return strings.TrimSpace(strs.Filled(query.Get("resourceId"), query.Get("resourceid")))
 }
 
-// Reads the bytes of a file a user sent. Yuanbao names such a file by an address only the bot may ask the real one of, or by the id
-// it keeps the file under, and the real address is then read like any other
+// Fetch resolves a Yuanbao resource ID to a signed download URL and streams the file.
 func (b *bot) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, error) {
 	address := strs.Filled(file.ID, file.URL)
 	if id := resource(address); id != "" {
 		for try := 0; ; try++ {
-			// Files are asked for as what the sign-in says the bot signs in as
+			// Resource API calls require the sign-in source header.
 			_, source := b.self()
 			header, err := b.credentials(ctx, strs.Filled(source, "web"))
 			if err != nil {
@@ -401,13 +397,13 @@ func (b *bot) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, erro
 				continue
 			}
 			if err != nil {
-				return nil, fmt.Errorf("Yuanbao could not be asked where the file is: %w", err)
+				return nil, fmt.Errorf("failed to request Yuanbao download URL: %w", err)
 			}
 			if answer.Code != 0 {
-				return nil, fmt.Errorf("Yuanbao would not say where the file is: %s.", strs.Filled(answer.Message, fmt.Sprintf("code %d", answer.Code)))
+				return nil, fmt.Errorf("Yuanbao failed to resolve download URL: %s.", strs.Filled(answer.Message, fmt.Sprintf("code %d", answer.Code)))
 			}
 			if address = strings.TrimSpace(strs.Filled(answer.Data.URL, answer.Data.Real, answer.URL, answer.Real)); address == "" {
-				return nil, errors.New("Yuanbao did not say where the file is.")
+				return nil, errors.New("Yuanbao returned an empty download URL.")
 			}
 			break
 		}

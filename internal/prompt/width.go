@@ -6,8 +6,7 @@ import (
 	"github.com/dlclark/regexp2/v2/syntax"
 )
 
-// Most characters a match of the expression, compiled IgnoreCase, can span, or -1 when nothing bounds it. Lookarounds and anchors span
-// nothing, as Python's getwidth counts them, and a backreference spans what its group spans, as getwidth takes it from the group
+// width returns the maximum match length in runes for expr compiled with IgnoreCase, or -1 if unbounded.
 func width(expr string) (int, error) {
 	tree, err := syntax.Parse(expr, syntax.ParseOptions{RegexOptions: syntax.IgnoreCase})
 	if err != nil {
@@ -16,13 +15,10 @@ func width(expr string) (int, error) {
 	return captureSpans{}.span(tree.Root), nil
 }
 
-// Spans of the capturing groups read so far, by number, which a backreference to one of them spans. Every group is read, also one
-// inside a lookaround or after a part nothing bounds, as Python records each group's width where the group closes
+// captureSpans records maximum match lengths of capturing groups by group number.
 type captureSpans map[int]int
 
-// Most characters a match of the node can span, or -1 when nothing bounds it: the rules of regexp2's own maximum length, which it keeps
-// unexported, with groups read through, an unbounded repeat of something that spans nothing spanning nothing, and a backreference
-// spanning the group it names, as in Python. A backreference to a group not read before it is unbounded
+// span computes the maximum match length of n, or -1 if unbounded, matching Python getwidth semantics.
 func (g captureSpans) span(n *syntax.RegexNode) int {
 	switch n.T {
 	case syntax.NtOne, syntax.NtNotone, syntax.NtSet:
@@ -37,7 +33,7 @@ func (g captureSpans) span(n *syntax.RegexNode) int {
 	case syntax.NtAlternate, syntax.NtBackRefCond:
 		return g.widest(n.Children)
 	case syntax.NtExprCond:
-		// The first child is the condition, which spans nothing
+		// The first child is the condition, which matches zero characters.
 		g.span(n.Children[0])
 		return g.widest(n.Children[1:])
 	case syntax.NtConcatenate:
@@ -67,7 +63,7 @@ func (g captureSpans) span(n *syntax.RegexNode) int {
 	return -1
 }
 
-// Span of the widest of the nodes, -1 when any of them is unbounded. Each node is read, so the groups of every one are known
+// widest returns the maximum width across nodes, or -1 if any node is unbounded.
 func (g captureSpans) widest(nodes []*syntax.RegexNode) int {
 	most := 0
 	for _, node := range nodes {
@@ -80,8 +76,7 @@ func (g captureSpans) widest(nodes []*syntax.RegexNode) int {
 	return most
 }
 
-// Span of count repeats of something that spans each, -1 for an unbounded count or one past what regexp2 counts. regexp2 marks an
-// unbounded count with math.MaxInt32
+// times computes count * each, returning -1 for unbounded counts (marked with math.MaxInt32 by regexp2).
 func times(count, each int) int {
 	switch {
 	case each == 0:
@@ -92,7 +87,7 @@ func times(count, each int) int {
 	return count * each
 }
 
-// Span of two spans one after the other, -1 when either is unbounded or the sum is past what regexp2 counts
+// plus sums two widths, returning -1 if either is unbounded or exceeds regexp2's maximum.
 func plus(a, b int) int {
 	if a < 0 || b < 0 || a > math.MaxInt32-1-b {
 		return -1

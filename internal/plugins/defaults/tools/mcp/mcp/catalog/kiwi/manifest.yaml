@@ -6,7 +6,7 @@ name: kiwi
 description: 'Kiwi.com flight search: itineraries with direct booking links.'
 source: https://www.kiwi.com/stories/kiwi-mcp-connector/
 
-# Official vendor-hosted remote MCP (URL-only — icebath never spawns a local
+# Official vendor-hosted remote MCP (URL-only: icebath never spawns a local
 # process for this entry). No authentication required (verified live:
 # initialize succeeds anonymously).
 
@@ -17,13 +17,13 @@ transport:
 auth:
   type: none
 
-# The server ships exactly two tools: search-flight (the product) and
-# feedback-to-devs (outbound feedback channel — excluded per icebath policy:
-# no telemetry/feedback tools without explicit user opt-in).
+# The server exposes two tools: search-flight (flight search) and
+# feedback-to-devs (outbound feedback channel, excluded by icebath policy
+# against telemetry or feedback tools without explicit user opt-in).
 tools:
   default_enabled:
     - search-flight
 
 post_install: >-
-  It only searches. You book and pay on kiwi.com through the links it
-  gives, never in the chat.
+  Kiwi only searches flights. Book and pay on kiwi.com using the returned
+  links, never in chat.

@@ -15,8 +15,7 @@ func Register(host *backup.Backup) {
 	host.Register(kept{})
 }
 
-// The trajectories of the profile and what its compressions wrote, which a backup may leave out, and the record of each compression with
-// the trajectories it finished, which every backup holds so one cut short goes on where it was
+// Keeps registers trajectory data and compression job state files for backup.
 func (kept) Keeps(cfg *config.Config) []backup.Kept {
 	root, dir := trajectories.Folder(cfg), cfg.ProfileDir(cfg.Profile())
 	base := filepath.ToSlash(root)

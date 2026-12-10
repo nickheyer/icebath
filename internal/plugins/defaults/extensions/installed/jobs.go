@@ -1,5 +1,4 @@
-// Scheduled jobs the manifests of the extensions of a profile offer, among the blueprints of Jobs a user starts a job from, each marked
-// with the extension it comes from
+// Package installed registers scheduled job blueprints declared in active extension manifests.
 package installed
 
 import (
@@ -19,11 +18,10 @@ func registerJobs(registry *runner.Registry, kinds *extensions.Registry) {
 	registry.Register(blueprints{host: kinds.Host()})
 }
 
-// Sources returns nil because blueprints do not start runs themselves
+// Sources returns nil because blueprints do not start runs directly.
 func (blueprints) Sources() []runner.Source { return nil }
 
-// Jobs of the extensions turned on in the profile, each keyed under its extension's name so none takes the key of another's or of
-// icebath's own
+// Blueprints returns scheduled job blueprints from active profile extensions, namespaced by extension name.
 func (b blueprints) Blueprints(cfg *config.Config) []runner.Blueprint {
 	var out []runner.Blueprint
 	for _, e := range b.host.Active(cfg) {

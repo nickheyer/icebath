@@ -8,18 +8,16 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
-// Number of sessions read when looking for the newest profile session. The session with the latest change time wins
+// newestOf is the maximum number of sessions scanned when looking up the most recently updated session.
 const newestOf = 50
 
-// Follows whether the app opens on the newest profile session rather than a new session
+// followResume updates whether the app opens the most recent profile session on startup.
 func (d *desk) followResume(_ *tui.Kit, value string) tea.Cmd {
 	d.resumeLast = app.On(value)
 	return nil
 }
 
-// Opens the newest session in the terminal's profile in a window when the app starts, and reads the session list off the UI loop. It never
-// opens a session that another process, another terminal or this process's server runs. A new session starts instead, so the user opens or
-// clones such sessions only by explicit action.
+// openNewest asynchronously opens the most recently updated idle session owned by this terminal, or opens a new session if none qualifies.
 func (d *desk) openNewest() tea.Cmd {
 	ctx := d.kit.Env.Ctx
 	return tui.Async(func() func() tea.Cmd {

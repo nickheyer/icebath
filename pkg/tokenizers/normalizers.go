@@ -19,22 +19,22 @@ import (
 
 type normalizer func(text) (text, error)
 
-// The type name of a tokenizer.json component and its fields
+// component extracts the "type" string and field map from a tokenizer.json component object.
 func component(raw json.RawMessage) (string, map[string]json.RawMessage, error) {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &fields); err != nil {
-		return "", nil, fmt.Errorf("tokenizers: a component is not an object: %w", err)
+		return "", nil, fmt.Errorf("tokenizers: component must be a JSON object: %w", err)
 	}
 	var kind string
 	if err := json.Unmarshal(fields["type"], &kind); err != nil {
-		return "", nil, fmt.Errorf("tokenizers: a component without a type, with the fields %s", strings.Join(slices.Sorted(maps.Keys(fields)), ", "))
+		return "", nil, fmt.Errorf("tokenizers: component missing type (fields: %s)", strings.Join(slices.Sorted(maps.Keys(fields)), ", "))
 	}
 	return kind, fields, nil
 }
 
 func isNull(raw json.RawMessage) bool { return len(raw) == 0 || string(raw) == "null" }
 
-// A field decoded into v, left as it is when the field is absent or null
+// field unmarshals fields[name] into v if present and non-null.
 func field(fields map[string]json.RawMessage, name string, v any) error {
 	if isNull(fields[name]) {
 		return nil
@@ -54,13 +54,12 @@ func firstErr(errs ...error) error {
 	return nil
 }
 
-// Reads the components of one tokenizer.json, whose version decides the syntax of its regular expressions: Oniguruma's in a 1.0 file,
-// Rust's in a 2.0 one
+// parser decodes tokenizer.json components using the regex dialect for its version (Oniguruma for 1.0, Fancy for 2.0).
 type parser struct {
 	dialect pattern.Dialect
 }
 
-// A pattern field: a literal under String, a regular expression under Regex
+// pattern parses a String or Regex pattern object.
 func (p parser) pattern(raw json.RawMessage) (finder, error) {
 	var spelled struct {
 		String *string
@@ -75,13 +74,13 @@ func (p parser) pattern(raw json.RawMessage) (finder, error) {
 	case spelled.String != nil:
 		return literalPattern(*spelled.String), nil
 	}
-	return nil, fmt.Errorf("tokenizers: pattern %s is neither String nor Regex", raw)
+	return nil, fmt.Errorf("tokenizers: pattern %s must specify String or Regex", raw)
 }
 
 func sequenceOf[T any](raw json.RawMessage, parse func(json.RawMessage) (T, error)) ([]T, error) {
 	var items []json.RawMessage
 	if err := json.Unmarshal(raw, &items); err != nil {
-		return nil, fmt.Errorf("tokenizers: a sequence is not a list: %w", err)
+		return nil, fmt.Errorf("tokenizers: sequence must be a JSON array: %w", err)
 	}
 	out := make([]T, 0, len(items))
 	for _, item := range items {
@@ -99,13 +98,12 @@ func isChinese(r rune) bool {
 		r >= 0x2B740 && r <= 0x2B81F || r >= 0x2B920 && r <= 0x2CEAF || r >= 0xF900 && r <= 0xFAFF || r >= 0x2F800 && r <= 0x2FA1F
 }
 
-// Whitespace for the BertNormalizer component: tab, line feed and carriage return included
+// cleanedSpace reports whether r is treated as whitespace by BertNormalizer.
 func cleanedSpace(r rune) bool {
 	return r == '\t' || r == '\n' || r == '\r' || unicode.IsSpace(r)
 }
 
-// Runes that the BertNormalizer component's cleaning removes: NUL, the replacement character, and every rune in the Other categories
-// except tab, line feed and carriage return
+// cleanedAway reports whether BertNormalizer strips r (NUL, U+FFFD, or Unicode Other except tab, LF, and CR).
 func cleanedAway(r rune) bool {
 	if r == 0 || r == 0xFFFD {
 		return true
@@ -143,7 +141,7 @@ func cleaningNormalizer(clean, chinese, strip, lowercase bool) normalizer {
 	}
 }
 
-// Text without the whitespace at its left or right end
+// stripSpace trims leading and trailing whitespace from t.
 func stripSpace(t text, left, right bool) text {
 	a, b := 0, len(t.s)
 	if left {
@@ -180,7 +178,7 @@ func nmt(t text) (text, error) {
 	}), nil
 }
 
-// A SentencePiece precompiled character map: a double array trie over replacement strings
+// charsMap implements SentencePiece's precompiled double-array trie character mapping.
 type charsMap struct {
 	trie []uint32
 	text []byte
@@ -188,11 +186,11 @@ type charsMap struct {
 
 func newCharsMap(blob []byte) (*charsMap, error) {
 	if len(blob) < 4 {
-		return nil, fmt.Errorf("tokenizers: precompiled character map of %d bytes", len(blob))
+		return nil, fmt.Errorf("tokenizers: precompiled character map is too short (%d bytes)", len(blob))
 	}
 	size := int(binary.LittleEndian.Uint32(blob))
 	if size%4 != 0 || 4+size > len(blob) {
-		return nil, fmt.Errorf("tokenizers: precompiled character map declares a trie of %d bytes in %d", size, len(blob))
+		return nil, fmt.Errorf("tokenizers: precompiled character map trie size %d invalid for %d-byte payload", size, len(blob))
 	}
 	m := &charsMap{trie: make([]uint32, size/4), text: blob[4+size:]}
 	for i := range m.trie {
@@ -201,7 +199,7 @@ func newCharsMap(blob []byte) (*charsMap, error) {
 	return m, nil
 }
 
-// Replacement of the shortest map key that begins the chunk, as spm_precompiled's transform finds it
+// transform returns the replacement string for the shortest matching prefix of chunk.
 func (m *charsMap) transform(chunk string) (string, bool) {
 	if len(m.trie) == 0 {
 		return "", false
@@ -234,7 +232,7 @@ func (m *charsMap) transform(chunk string) (string, bool) {
 	return "", false
 }
 
-// Applies the map to each grapheme cluster under six bytes, otherwise to each of its runes
+// normalize applies charsMap to grapheme clusters under 6 bytes, or rune-by-rune otherwise.
 func (m *charsMap) normalize(t text) (text, error) {
 	var w builder
 	rest, state, at := t.s, -1, 0
@@ -261,7 +259,7 @@ func (m *charsMap) normalize(t text) (text, error) {
 	return w.done(), nil
 }
 
-// Where a Metaspace writes its delimiter at the start of a text with no leading space
+// prepend controls where Metaspace inserts its delimiter at the start of text.
 type prepend int
 
 const (
@@ -279,11 +277,10 @@ func prependOf(scheme string) (prepend, error) {
 	case "never":
 		return prependNever, nil
 	}
-	return 0, fmt.Errorf("tokenizers: Metaspace prepend scheme %q is not always, first or never", scheme)
+	return 0, fmt.Errorf("tokenizers: invalid Metaspace prepend scheme %q (expected always, first, or never)", scheme)
 }
 
-// The delimiter written where words start, as MetaspaceNormalizer writes it: spaces become the delimiter, and with drop whitespace every
-// whitespace run goes and each word keeps the one delimiter the scheme writes
+// metaspaceNormalizer replaces spaces with delimiter and prepends it according to scheme, collapsing whitespace when drop is true.
 func metaspaceNormalizer(delimiter rune, scheme prepend, drop bool) normalizer {
 	mark := string(delimiter)
 	return func(t text) (text, error) {
@@ -337,7 +334,7 @@ func firstRune(s string) rune {
 	return r
 }
 
-// The Metaspace replacement rune of a component, one character
+// replacementOf parses the single-character Metaspace replacement rune.
 func replacementOf(f map[string]json.RawMessage) (rune, error) {
 	replacement := "▁"
 	if err := field(f, "replacement", &replacement); err != nil {
@@ -345,7 +342,7 @@ func replacementOf(f map[string]json.RawMessage) (rune, error) {
 	}
 	r, size := utf8.DecodeRuneInString(replacement)
 	if size != len(replacement) || size == 0 {
-		return 0, fmt.Errorf("tokenizers: Metaspace replacement %q is not one character", replacement)
+		return 0, fmt.Errorf("tokenizers: Metaspace replacement %q must be a single character", replacement)
 	}
 	return r, nil
 }
@@ -456,7 +453,7 @@ func (p parser) normalizer(raw json.RawMessage) (normalizer, error) {
 		}
 		return chainNormalizers(parts), nil
 	}
-	return nil, fmt.Errorf("tokenizers: normalizer %q is not one the format defines", kind)
+	return nil, fmt.Errorf("tokenizers: unsupported normalizer %q", kind)
 }
 
 func chainNormalizers(parts []normalizer) normalizer {

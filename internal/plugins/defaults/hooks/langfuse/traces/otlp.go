@@ -19,19 +19,19 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/install"
 )
 
-// The SDK the spans say they come from, as alpha said it: Langfuse's ingestion reads the attributes of spans of this scope as its own
+// OpenTelemetry scope and SDK metadata expected by Langfuse ingestion.
 const (
 	scopeName  = "langfuse-sdk"
 	sdkName    = "python"
 	sdkVersion = "4.15.2"
-	// Version of Langfuse's ingestion the current SDK asks for, which shows a trace as it comes
+	// Ingestion version required by Langfuse for current trace layout.
 	ingestionVersion = "4"
 )
 
-// Longest text Langfuse keeps of an attribute of the trace that every observation carries, past which alpha dropped it
+// propagatedMost is the maximum rune length for trace-level propagated attributes.
 const propagatedMost = 200
 
-// Version of this build as a word, which the resource and the agent of requests name
+// build returns the running binary version string, or "dev".
 func build() string {
 	if fields := strings.Fields(install.Running().Shown()); len(fields) > 0 {
 		return strings.TrimPrefix(fields[0], "v")
@@ -39,27 +39,27 @@ func build() string {
 	return "dev"
 }
 
-// One attribute of text
+// text returns a string KeyValue attribute.
 func text(key, value string) *commonpb.KeyValue {
 	return &commonpb.KeyValue{Key: key, Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: value}}}
 }
 
-// One attribute of a whole number
+// whole returns an int64 KeyValue attribute.
 func whole(key string, value int64) *commonpb.KeyValue {
 	return &commonpb.KeyValue{Key: key, Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_IntValue{IntValue: value}}}
 }
 
-// One attribute of a number
+// number returns a float64 KeyValue attribute.
 func number(key string, value float64) *commonpb.KeyValue {
 	return &commonpb.KeyValue{Key: key, Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_DoubleValue{DoubleValue: value}}}
 }
 
-// One attribute of true or false
+// flag returns a bool KeyValue attribute.
 func flag(key string, value bool) *commonpb.KeyValue {
 	return &commonpb.KeyValue{Key: key, Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_BoolValue{BoolValue: value}}}
 }
 
-// One attribute of a list of texts
+// texts returns a string-array KeyValue attribute.
 func texts(key string, values []string) *commonpb.KeyValue {
 	list := &commonpb.ArrayValue{}
 	for _, value := range values {
@@ -68,7 +68,7 @@ func texts(key string, values []string) *commonpb.KeyValue {
 	return &commonpb.KeyValue{Key: key, Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_ArrayValue{ArrayValue: list}}}
 }
 
-// A value as the JSON Langfuse reads from an attribute, text as it is, as the SDK writes them
+// serialized encodes a non-string attribute value as JSON.
 func serialized(value any) string {
 	if text, ok := value.(string); ok {
 		return text
@@ -82,8 +82,7 @@ func serialized(value any) string {
 	return strings.TrimSuffix(out.String(), "\n")
 }
 
-// An attribute of a value of metadata as alpha flattened them: text and whole numbers as they are, true or false, a number, anything else
-// as its JSON
+// attribute converts a typed value into an OTLP KeyValue attribute.
 func attribute(key string, value any) *commonpb.KeyValue {
 	switch value := value.(type) {
 	case string:
@@ -109,7 +108,7 @@ func attribute(key string, value any) *commonpb.KeyValue {
 	return text(key, serialized(value))
 }
 
-// Instant as OTLP counts it, nanoseconds since 1970
+// nanos converts a time.Time to Unix nanoseconds, or 0 for zero.
 func nanos(at time.Time) uint64 {
 	if at.IsZero() {
 		return 0
@@ -117,13 +116,12 @@ func nanos(at time.Time) uint64 {
 	return uint64(at.UnixNano())
 }
 
-// Instant as the SDK writes a time into an attribute: the JSON of its ISO form in UTC
+// instant formats a timestamp as a JSON-encoded UTC ISO-8601 string.
 func instant(at time.Time) string {
 	return serialized(at.UTC().Format("2006-01-02T15:04:05.000000Z"))
 }
 
-// The span of an observation, with what the trace says of itself as the observation was taken from the queue, its content made ready to
-// leave by the capturer
+// spanOf builds an OTLP span for an observation and its snapshotted trace metadata.
 func (c *capturer) spanOf(o *observation, tr trace, target Target) *tracepb.Span {
 	c.trace, c.span = hex.EncodeToString(tr.id[:]), hex.EncodeToString(o.id[:])
 	var attributes []*commonpb.KeyValue
@@ -211,8 +209,7 @@ func (c *capturer) spanOf(o *observation, tr trace, target Target) *tracepb.Span
 	return span
 }
 
-// What every span of a profile's requests says of where it comes from: the service, OpenTelemetry's resource attributes of the profile's
-// variables, the environment and the release
+// resourceOf builds the OTLP resource describing the service, environment, and release.
 func resourceOf(target Target) *resourcepb.Resource {
 	attributes := []*commonpb.KeyValue{text("service.name", target.Service), text("telemetry.sdk.language", "go"),
 		text("telemetry.sdk.name", "icebath"), text("telemetry.sdk.version", build())}
@@ -228,7 +225,7 @@ func resourceOf(target Target) *resourcepb.Resource {
 	return &resourcepb.Resource{Attributes: attributes}
 }
 
-// The spans as one request to Langfuse's ingestion, under the scope of the SDK with the project's public key
+// request wraps spans in an OTLP export request under the Langfuse SDK scope.
 func request(target Target, spans []*tracepb.Span) *colltrace.ExportTraceServiceRequest {
 	scope := &commonpb.InstrumentationScope{Name: scopeName, Version: sdkVersion, Attributes: []*commonpb.KeyValue{text("public_key", target.Public)}}
 	return &colltrace.ExportTraceServiceRequest{ResourceSpans: []*tracepb.ResourceSpans{{Resource: resourceOf(target),

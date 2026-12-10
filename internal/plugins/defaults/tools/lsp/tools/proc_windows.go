@@ -12,7 +12,7 @@ import (
 
 var pipes atomic.Uint64
 
-// Duplex overlapped named pipe for a server's stdin, so a read on our end tells of the server closing its own
+// stdinPipe creates a duplex overlapped named pipe for the server's stdin so reads detect EOF.
 func stdinPipe() (child, ours *os.File, err error) {
 	name := fmt.Sprintf(`\\.\pipe\icebath-lsp-%d-%d`, os.Getpid(), pipes.Add(1))
 	name16, err := windows.UTF16PtrFromString(name)
@@ -54,7 +54,7 @@ func stdinPipe() (child, ours *os.File, err error) {
 	return os.NewFile(uintptr(client), name), os.NewFile(uintptr(server), name), nil
 }
 
-// Calls onClose once the server closes its end of the duplex stdin pipe, until the returned stop is called
+// watchClose calls onClose when the server closes its end of the duplex stdin pipe.
 func watchClose(f *os.File, onClose func()) (stop func()) {
 	var stopped atomic.Bool
 	go func() {
@@ -71,5 +71,5 @@ func watchClose(f *os.File, onClose func()) (stop func()) {
 	return func() { stopped.Store(true) }
 }
 
-// Windows has no groups to kill: the descendants are killed one by one
+// killGroup is a no-op on Windows; descendant processes are terminated individually.
 func killGroup(int) {}

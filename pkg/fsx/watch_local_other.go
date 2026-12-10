@@ -2,13 +2,12 @@
 
 package fsx
 
-// untoldFolder returns true, because this code does not ask these systems whether a file system is local.
-// A watch on them therefore never counts as working, and every caller keeps its own timer.
+// untoldFolder returns true on these BSDs because local filesystem detection is not implemented, forcing callers to poll.
 func untoldFolder(string) bool {
 	return true
 }
 
-// untoldFile returns false, because untoldFolder already answers for every path.
+// untoldFile returns false because untoldFolder already marks all paths on these platforms as requiring polling.
 func untoldFile(string) bool {
 	return false
 }

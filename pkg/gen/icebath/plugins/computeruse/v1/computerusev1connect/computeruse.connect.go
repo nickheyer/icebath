@@ -69,13 +69,13 @@ var (
 // ComputerUseServiceClient is a client for the icebath.plugins.computeruse.v1.ComputerUseService
 // service.
 type ComputerUseServiceClient interface {
-	// The selected driver and its runtime contract
+	// Streams the selected driver and its runtime contract.
 	Status(context.Context, *v1.StatusRequest) (ComputerUseServiceStatusClientStream, error)
-	// The driver's health report with the checks icebath adds
+	// Streams the driver health report including icebath-specific checks.
 	Doctor(context.Context, *v1.DoctorRequest) (ComputerUseServiceDoctorClientStream, error)
-	// Accessibility and Screen Recording grant state, read only
+	// Streams read-only Accessibility and Screen Recording permission states.
 	Permissions(context.Context, *v1.PermissionsRequest) (ComputerUseServicePermissionsClientStream, error)
-	// Requests the grants, the macOS dialog attributed to CuaDriver
+	// Requests missing macOS privacy permissions (attributed to CuaDriver).
 	Grant(context.Context, *v1.GrantRequest) (ComputerUseServiceGrantClientStream, error)
 }
 
@@ -172,13 +172,13 @@ func (s ComputerUseServiceGrantClientStream) Close() error {
 // ComputerUseServiceHandler is an implementation of the
 // icebath.plugins.computeruse.v1.ComputerUseService service.
 type ComputerUseServiceHandler interface {
-	// The selected driver and its runtime contract
+	// Streams the selected driver and its runtime contract.
 	Status(context.Context, *v1.StatusRequest, ComputerUseServiceStatusServerStream) error
-	// The driver's health report with the checks icebath adds
+	// Streams the driver health report including icebath-specific checks.
 	Doctor(context.Context, *v1.DoctorRequest, ComputerUseServiceDoctorServerStream) error
-	// Accessibility and Screen Recording grant state, read only
+	// Streams read-only Accessibility and Screen Recording permission states.
 	Permissions(context.Context, *v1.PermissionsRequest, ComputerUseServicePermissionsServerStream) error
-	// Requests the grants, the macOS dialog attributed to CuaDriver
+	// Requests missing macOS privacy permissions (attributed to CuaDriver).
 	Grant(context.Context, *v1.GrantRequest, ComputerUseServiceGrantServerStream) error
 }
 

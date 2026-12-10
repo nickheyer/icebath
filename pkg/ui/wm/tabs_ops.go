@@ -7,7 +7,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 )
 
-// Drops a card from the tabs, the tab beside it shown when it was the active one
+// drop removes card c from the tab group and clamps the active index.
 func (g *Tabs) drop(c Card) bool {
 	i := slices.Index(g.cards, c)
 	if i < 0 {
@@ -20,7 +20,7 @@ func (g *Tabs) drop(c Card) bool {
 	return true
 }
 
-// Held card with the key, nil when no tab has it
+// held returns the tab matching key, or nil.
 func (g *Tabs) held(key string) Card {
 	for _, c := range g.cards {
 		if keyOf(c) == key {
@@ -30,13 +30,13 @@ func (g *Tabs) held(key string) Card {
 	return nil
 }
 
-// New tab group around a card, numbered so its key is unique
+// newGroup creates a numbered Tabs container wrapping c.
 func (m *Model) newGroup(c Card) *Tabs {
 	m.groups++
 	return NewTabs(m.theme, lang.T("TABS %d", m.groups), m.theme.Glyphs.Card, c)
 }
 
-// Tile beside a tiled entry, the next one in order, otherwise the one before it
+// besideTile returns the adjacent tiled entry next to e (preferring next over previous).
 func besideTile(ws *Workspace, e *entry) *entry {
 	i := slices.Index(ws.tiles, e)
 	switch {
@@ -50,7 +50,7 @@ func besideTile(ws *Workspace, e *entry) *entry {
 	return nil
 }
 
-// JoinTab moves the focused window into the tile beside it as the shown tab, and turns that tile into a tab group.
+// JoinTab merges the focused tiled card into an adjacent tile as a tab.
 func (m *Model) JoinTab() tea.Cmd {
 	ws, e := m.Active(), m.focused()
 	if ws == nil || e == nil || e.floating {
@@ -79,7 +79,7 @@ func (m *Model) JoinTab() tea.Cmd {
 	return tea.Batch(append(cmds, m.focusEntry(target))...)
 }
 
-// SplitTab moves the shown tab in the focused group out into its own tile. A group left with one tab dissolves.
+// SplitTab extracts the active tab into its own tile, dissolving single-tab groups.
 func (m *Model) SplitTab() tea.Cmd {
 	ws, e := m.Active(), m.focused()
 	if ws == nil || e == nil {
@@ -102,7 +102,7 @@ func (m *Model) SplitTab() tea.Cmd {
 	return tea.Batch(append(cmds, m.focusEntry(ne), m.trimFloats(ws), m.wake())...)
 }
 
-// CycleTab shows the next tab in the focused group, or the previous tab when d is negative.
+// CycleTab cycles the active tab by d in the focused tab group.
 func (m *Model) CycleTab(d int) tea.Cmd {
 	e := m.focused()
 	if e == nil {
@@ -117,7 +117,7 @@ func (m *Model) CycleTab(d int) tea.Cmd {
 	return tea.Batch(g.cycle(d), m.wake())
 }
 
-// OpenTab opens a card as a new shown tab in the focused tile, or as its own window when no tile has the focus.
+// OpenTab opens c as a new tab in the focused tile, or as a new window if unfocused/floating.
 func (m *Model) OpenTab(c Card) tea.Cmd {
 	ws, e := m.Active(), m.focused()
 	if ws == nil || c == nil {
@@ -140,7 +140,7 @@ func (m *Model) OpenTab(c Card) tea.Cmd {
 	return tea.Batch(cmd, c.Init(), m.send(e, FocusMsg{Focused: ws.focus == e}), m.wake())
 }
 
-// closeTab closes one tab in a group. A group left with one tab dissolves into that tab, and a group left without tabs closes.
+// closeTab closes tab c in g, dissolving single-tab groups or closing empty frames.
 func (m *Model) closeTab(e *entry, g *Tabs, c Card) tea.Cmd {
 	_, focusCmd := c.Update(FocusMsg{})
 	_, closeCmd := c.Update(ClosedMsg{})
@@ -160,7 +160,7 @@ func (m *Model) closeTab(e *entry, g *Tabs, c Card) tea.Cmd {
 	return tea.Batch(append(cmds, m.wake())...)
 }
 
-// Group entry holding the card as one of its tabs and the group, nil when it is not held
+// groupOf returns the enclosing frame entry and Tabs group for c if c is a tab inside it.
 func (m *Model) groupOf(c Card) (*entry, *Tabs) {
 	e := m.entryOf(c)
 	if e == nil || e.card == c {

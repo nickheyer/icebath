@@ -75,8 +75,8 @@ import (
 	relayapp "github.com/nickheyer/icebath/v2/internal/plugins/defaults/transports/relay/app"
 )
 
-// Register adds the terminal app facets that plugins provide, in the category and plugin order the headless registration uses. The
-// headless facets must be registered first, because some facets here use values that the headless registration made
+// Register adds terminal app facets in the same category and plugin order as headless registration.
+// Headless registration must run first because some UI facets depend on values created there.
 func Register(registries *pluginsapp.Registries) {
 	agents(registries)
 	tools(registries)

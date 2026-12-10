@@ -8,29 +8,27 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/slash"
 )
 
-// Kinds of values Choices gives
+// Choice kinds supported by Choices.
 const (
-	// Places subagents may run, for /delegation
+	// Delegation backends for /delegation.
 	ChoiceDelegation = "delegation"
-	// Models of the provider the session runs on, for /model
+	// Models on the active provider for /model.
 	ChoiceModel = "model"
-	// Providers of the profile, for /model --provider
+	// Configured profile providers for /model --provider.
 	ChoiceProvider = "provider"
-	// Accounts of the provider the session runs on, for /model --account
+	// Accounts on the active provider for /model --account.
 	ChoiceAccount = "account"
 )
 
-// Values a hole of one of the agent's commands takes, as a user completes its line, by the kind asked: places subagents run, the models
-// and the accounts of the provider the session runs on, of the model of new sessions where the line names no session, and the providers of the
-// profile. Read from what is kept, the catalog of models as last fetched
+// Choices returns autocomplete values for agent slash commands based on the session (or new-session defaults) and cached model catalogs.
 func (a *Agent) Choices(ctx context.Context, cfg *config.Config, sessionID, kind string) []slash.Value {
 	var out []slash.Value
-	// The provider and model the session runs on, otherwise those of new sessions
+	// This resolves the active session route, falling back to new-session defaults.
 	route := func() (provider.Instance, provider.Route, error) {
 		if r := a.here(sessionID); r != nil {
 			return a.currentBy(r, a.viewing(r))
 		}
-		// A session this process does not run is read, never taken, to complete a line
+		// Read-only lookup without claiming session ownership.
 		if store, err := a.store(); err == nil && sessionID != "" {
 			if record, err := store.Get(ctx, sessionID); err == nil {
 				r := a.detached(record)

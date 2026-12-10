@@ -23,20 +23,19 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/jsonx"
 )
 
-// admOpen opens a store in a new folder, begins an epoch for it and makes a session, and returns the store, its ledger, the epoch and
-// the session
+// admOpen opens a temporary test store, starts an epoch, and creates a test session.
 func admOpen(t *testing.T) (*store, authority.Admissions, authority.Epoch, string) {
 	t.Helper()
 	st, _ := openTestStore(t, t.TempDir())
 	return st, ledger{st}, begunEpoch(t, st, "ledger"), authoritySession(t, st)
 }
 
-// admInput returns an input of the local sender to the session under the request id, with the text as its payload
+// admInput constructs a local input for session and request with text as payload.
 func admInput(epoch authority.Epoch, session, request, text string) authority.Input {
 	return authority.Input{Epoch: epoch, Principal: "local:p", Session: session, Request: request, Payload: map[string]any{"text": text}}
 }
 
-// admAdmit admits the input and fails the test when the admission fails or its row was not created as wanted
+// admAdmit calls Admit and fails the test on error or unexpected created flag.
 func admAdmit(t *testing.T, l authority.Admissions, in authority.Input, created bool) authority.Admission {
 	t.Helper()
 	row, made, err := l.Admit(t.Context(), in)
@@ -46,7 +45,7 @@ func admAdmit(t *testing.T, l authority.Admissions, in authority.Input, created 
 	return row
 }
 
-// admClaim claims the front of the queue of the session and fails the test unless the claim started the input with the id
+// admClaim claims the queue head for session and verifies it matches id.
 func admClaim(t *testing.T, l authority.Admissions, epoch authority.Epoch, session, id string) *authority.ClaimedAdmission {
 	t.Helper()
 	claimed, moved, err := l.Claim(t.Context(), epoch, session, nil, authority.QueueHead{})
@@ -56,7 +55,7 @@ func admClaim(t *testing.T, l authority.Admissions, epoch authority.Epoch, sessi
 	return claimed
 }
 
-// admSettle settles the claimed turn completed with no result and fails the test when the settlement fails
+// admSettle settles claimed with OutcomeCompleted and no result.
 func admSettle(t *testing.T, l authority.Admissions, claimed *authority.ClaimedAdmission) {
 	t.Helper()
 	if _, err := l.Settle(t.Context(), claimed.Fence(), claimed.ID, authority.OutcomeCompleted, nil, nil, nil); err != nil {
@@ -64,20 +63,20 @@ func admSettle(t *testing.T, l authority.Admissions, claimed *authority.ClaimedA
 	}
 }
 
-// admStatus returns the status and the outcome of the input as status:outcome
+// admStatus returns status:outcome for an admission row.
 func admStatus(t *testing.T, st *store, id string) string {
 	t.Helper()
 	return fencedText(t, st, `SELECT status || ':' || COALESCE(outcome, '') FROM admissions WHERE admission_id = ?`, id)
 }
 
-// admTail returns the newest active message of the session as role:display kind:text
+// admTail returns role:display_kind:content for the newest active message in session.
 func admTail(t *testing.T, st *store, session string) string {
 	t.Helper()
 	return fencedText(t, st, `SELECT role || ':' || COALESCE(display_kind, '') || ':' || content FROM messages WHERE session_id = ? AND active = 1
 		ORDER BY id DESC LIMIT 1`, session)
 }
 
-// admActive returns the ids of the active messages of the session in order
+// admActive returns the active message IDs for session in ID order.
 func admActive(t *testing.T, st *store, session string) []int64 {
 	t.Helper()
 	rows, err := readDB(t, st).QueryContext(t.Context(), `SELECT id FROM messages WHERE session_id = ? AND active = 1 ORDER BY id`, session)
@@ -91,7 +90,7 @@ func admActive(t *testing.T, st *store, session string) []int64 {
 	return ids
 }
 
-// admNumber returns the one integer the query reads
+// admNumber runs a scalar integer query and parses the result.
 func admNumber(t *testing.T, st *store, query string, args ...any) int64 {
 	t.Helper()
 	n, err := strconv.ParseInt(fencedText(t, st, query, args...), 10, 64)
@@ -101,7 +100,7 @@ func admNumber(t *testing.T, st *store, query string, args ...any) int64 {
 	return n
 }
 
-// admWritten appends the messages to the session, which the store makes this process own first
+// admWritten takes ownership of session and appends list.
 func admWritten(t *testing.T, st *store, session string, list ...*sessionsv1.Message) {
 	t.Helper()
 	if err := st.Own(t.Context(), session); err != nil {
@@ -112,7 +111,7 @@ func admWritten(t *testing.T, st *store, session string, list ...*sessionsv1.Mes
 	}
 }
 
-// admGuard is a member guard of a hosted room that counts its calls and refuses the member when refuse is set
+// admGuard is a test hosted-room guard that counts calls and optionally rejects callers.
 type admGuard struct {
 	ready, held, released int
 	refuse                bool
@@ -131,18 +130,18 @@ func (g *admGuard) Hold(context.Context, string) (func(), error) {
 	return func() { g.released++ }, nil
 }
 
-// The store declares the Admissions capability, because the ledger facet keeps every admission
+// Store capabilities report Admissions as supported.
 func TestLedgerDeclaresAdmissions(t *testing.T) {
 	t.Parallel()
 	st, _, _, _ := admOpen(t)
 	if !st.Capabilities().Admissions {
-		t.Fatal("the store does not declare the Admissions capability")
+		t.Fatal("store does not declare Admissions capability")
 	}
 }
 
-// An exact retry answers the row it made, also with another client stamp and after its turn ended; another payload or intent under the
-// same sender, session and request id is refused; every row takes the next sequence number; and the checks before the store refuse
-// without a write
+// Exact retries return the existing row (even with a different client stamp or after completion),
+// conflicting payloads or intents fail, sequence numbers increase monotonically, and pre-store checks
+// reject invalid inputs without writing.
 func TestLedgerReplaysAnExactRetry(t *testing.T) {
 	t.Parallel()
 	st, l, epoch, session := admOpen(t)
@@ -153,13 +152,13 @@ func TestLedgerReplaysAnExactRetry(t *testing.T) {
 	if first.Status != authority.AdmissionQueued || first.Intent != authority.IntentQueue || first.OwnerEpoch != epoch || first.Generation != 0 ||
 		first.Seq == 0 || first.Created.IsZero() || !first.Started.IsZero() || first.Attempts != 0 || len(first.ID) != 32 ||
 		jsonx.Text(first.Payload.Value("text")) != "hello" || first.Principal != "local:p" || first.Request != "req-1" {
-		t.Fatalf("the admitted input reads %+v", first)
+		t.Fatalf("admitted input = %+v", first)
 	}
 	restamped := in
 	restamped.Payload = map[string]any{"text": "hello", authority.SurfaceKey: map[string]any{authority.ClientKey: "app-2"}}
 	for _, again := range []authority.Input{in, restamped} {
 		if replay := admAdmit(t, l, again, false); replay.ID != first.ID || replay.Seq != first.Seq {
-			t.Fatalf("the retry answered %+v, want the row %s", replay, first.ID)
+			t.Fatalf("retry returned %+v, want row %s", replay, first.ID)
 		}
 	}
 	changed := in
@@ -168,35 +167,35 @@ func TestLedgerReplaysAnExactRetry(t *testing.T) {
 	steer.Intent = authority.IntentSteer
 	for _, other := range []authority.Input{changed, steer} {
 		if _, _, err := l.Admit(ctx, other); !errors.Is(err, authority.AdmittedConflict()) {
-			t.Fatalf("another input under a spent request id answered %v", err)
+			t.Fatalf("conflicting input with spent request ID returned %v", err)
 		}
 	}
 	second := admAdmit(t, l, admInput(epoch, session, "req-2", "again"), true)
 	if second.Seq <= first.Seq {
-		t.Fatalf("the second input took the sequence number %d after %d", second.Seq, first.Seq)
+		t.Fatalf("second input seq = %d after %d", second.Seq, first.Seq)
 	}
 	admSettle(t, l, admClaim(t, l, epoch, session, first.ID))
 	if replay := admAdmit(t, l, in, false); replay.ID != first.ID || replay.Status != authority.AdmissionTerminal ||
 		replay.Outcome != authority.OutcomeCompleted {
-		t.Fatalf("the retry after the turn answered %+v", replay)
+		t.Fatalf("post-settlement retry returned %+v", replay)
 	}
 	_, _, err := l.Admit(ctx, admInput(epoch+1, session, "req-3", "x"))
-	staleEpoch(t, err, "an admission under an epoch this process does not hold")
+	staleEpoch(t, err, "admission under unheld epoch")
 	_, _, err = l.Admit(ctx, admInput(epoch, session, "", "x"))
-	refusedWith(t, err, fault.ReasonInvalidParams, "an empty request id")
+	refusedWith(t, err, fault.ReasonInvalidParams, "empty request ID")
 	bad := admInput(epoch, session, "req-4", "x")
 	bad.Intent = "shout"
 	_, _, err = l.Admit(ctx, bad)
-	refusedWith(t, err, fault.ReasonInvalidParams, "an intent outside the list")
+	refusedWith(t, err, fault.ReasonInvalidParams, "invalid intent")
 	_, _, err = l.Admit(ctx, admInput(epoch, "no-such-session", "req-5", "x"))
-	refusedWith(t, err, fault.ReasonNotFound, "a session the store does not have")
+	refusedWith(t, err, fault.ReasonNotFound, "missing session")
 	if n := admNumber(t, st, `SELECT COUNT(*) FROM admissions`); n != 2 {
-		t.Fatalf("the ledger holds %d rows after the refusals, want 2", n)
+		t.Fatalf("admissions count = %d after refusals, want 2", n)
 	}
 }
 
-// A session holds at most authority.QueueMax queued inputs, also while its queue waits behind an unknown turn. An exact replay passes the
-// cap and the gate, and a gate refusal writes nothing
+// Sessions cap queued inputs at authority.QueueMax (including behind unknown turns),
+// exact replays bypass the cap and gate, and gate refusals write nothing.
 func TestLedgerCapsTheQueue(t *testing.T) {
 	t.Parallel()
 	st, l, epoch, session := admOpen(t)
@@ -206,7 +205,7 @@ func TestLedgerCapsTheQueue(t *testing.T) {
 		ids = append(ids, admAdmit(t, l, admInput(epoch, session, fmt.Sprintf("req-%d", i), "hi"), true).ID)
 	}
 	_, _, err := l.Admit(ctx, admInput(epoch, session, "over", "hi"))
-	refusedWith(t, err, fault.ReasonQueueFull, "the input past the cap")
+	refusedWith(t, err, fault.ReasonQueueFull, "input over queue cap")
 	admAdmit(t, l, admInput(epoch, session, "req-0", "hi"), false)
 	if _, err := l.Cancel(ctx, epoch, ids[0]); err != nil {
 		t.Fatal(err)
@@ -215,13 +214,13 @@ func TestLedgerCapsTheQueue(t *testing.T) {
 	gated := admInput(epoch, session, "gated", "hi")
 	gated.Gate = gate
 	_, _, err = l.Admit(ctx, gated)
-	refusedWith(t, err, "draining", "the input the gate refused")
+	refusedWith(t, err, "draining", "gate-refused input")
 	replay := admInput(epoch, session, "req-1", "hi")
 	replay.Gate = gate
 	admAdmit(t, l, replay, false)
 	queued := `SELECT COUNT(*) FROM admissions WHERE session_id = ? AND status = 'queued'`
 	if n := admNumber(t, st, queued, session); n != authority.QueueMax-1 {
-		t.Fatalf("%d inputs wait after the cancel and the gate, want %d", n, authority.QueueMax-1)
+		t.Fatalf("queued inputs = %d after cancel and gate, want %d", n, authority.QueueMax-1)
 	}
 	claimed := admClaim(t, l, epoch, session, ids[1])
 	if status, err := l.MarkUnknown(ctx, claimed.Fence(), ids[1], nil); err != nil || status != authority.AdmissionUnknown {
@@ -230,11 +229,11 @@ func TestLedgerCapsTheQueue(t *testing.T) {
 	admAdmit(t, l, admInput(epoch, session, "fill-1", "hi"), true)
 	admAdmit(t, l, admInput(epoch, session, "fill-2", "hi"), true)
 	_, _, err = l.Admit(ctx, admInput(epoch, session, "over-2", "hi"))
-	refusedWith(t, err, fault.ReasonQueueFull, "the input past the cap behind an unknown turn")
+	refusedWith(t, err, fault.ReasonQueueFull, "input over queue cap behind unknown turn")
 }
 
-// A claim starts the oldest queued input under the next generation and the epoch of the caller, only while no turn of the session or of
-// its conversation runs, and starts nothing when the front of the queue moved away from the head the caller saw
+// Claim starts the oldest queued input under a new generation and caller epoch when no turn
+// or lineage worker is active, and reports moved=true when the queue head no longer matches.
 func TestLedgerClaimsTheQueueInOrder(t *testing.T) {
 	t.Parallel()
 	st, l, epoch, session := admOpen(t)
@@ -243,42 +242,42 @@ func TestLedgerClaimsTheQueueInOrder(t *testing.T) {
 	b := admAdmit(t, l, admInput(epoch, session, "b", "second"), true)
 	c := admAdmit(t, l, admInput(epoch, session, "c", "third"), true)
 	if claimed, moved, err := l.Claim(ctx, epoch, session, nil, authority.HeadAt(b.ID)); claimed != nil || !moved || err != nil {
-		t.Fatalf("a claim behind a moved head answered %+v, %v, %v", claimed, moved, err)
+		t.Fatalf("claim with stale head = %+v, %v, %v", claimed, moved, err)
 	}
 	mark := admNumber(t, st, `SELECT COALESCE(MAX(id), 0) FROM messages`)
 	first, moved, err := l.Claim(ctx, epoch, session, nil, authority.HeadAt(a.ID))
 	if err != nil || moved || first == nil || first.ID != a.ID || first.Status != authority.AdmissionStarted || first.OwnerEpoch != epoch ||
 		first.Generation != 1 || first.Attempts != 1 || first.Started.IsZero() || first.QueuedEpoch != epoch || first.TranscriptMark != mark {
-		t.Fatalf("the claim answered %+v, %v, %v", first, moved, err)
+		t.Fatalf("Claim() = %+v, %v, %v", first, moved, err)
 	}
 	if generation := admNumber(t, st, `SELECT runtime_generation FROM sessions WHERE id = ?`, session); generation != 1 {
-		t.Fatalf("the session is at generation %d after the claim", generation)
+		t.Fatalf("session generation = %d after claim, want 1", generation)
 	}
 	if claimed, moved, err := l.Claim(ctx, epoch, session, nil, authority.QueueHead{}); claimed != nil || moved || err != nil {
-		t.Fatalf("a claim beside a running turn answered %+v, %v, %v", claimed, moved, err)
+		t.Fatalf("claim during active turn = %+v, %v, %v", claimed, moved, err)
 	}
 	settled, err := l.Settle(ctx, first.Fence(), a.ID, authority.OutcomeCompleted, nil, nil, nil)
 	if err != nil || settled.Status != authority.AdmissionTerminal || settled.Outcome != authority.OutcomeCompleted || settled.Settled.IsZero() {
 		t.Fatalf("Settle() = %+v, %v", settled, err)
 	}
 	if revision := admNumber(t, st, `SELECT runtime_revision FROM sessions WHERE id = ?`, session); revision != 1 {
-		t.Fatalf("the session is at revision %d after one settlement", revision)
+		t.Fatalf("session revision = %d after first settlement, want 1", revision)
 	}
 	second, moved, err := l.Claim(ctx, epoch, session, nil, authority.HeadAt(b.ID))
 	if err != nil || moved || second == nil || second.ID != b.ID || second.Generation != 2 {
-		t.Fatalf("the second claim answered %+v, %v, %v", second, moved, err)
+		t.Fatalf("second Claim() = %+v, %v, %v", second, moved, err)
 	}
 	admSettle(t, l, second)
 	admSettle(t, l, admClaim(t, l, epoch, session, c.ID))
 	for _, head := range []authority.QueueHead{{}, authority.HeadAt("")} {
 		if claimed, moved, err := l.Claim(ctx, epoch, session, nil, head); claimed != nil || moved || err != nil {
-			t.Fatalf("a claim on an empty queue answered %+v, %v, %v", claimed, moved, err)
+			t.Fatalf("claim on empty queue = %+v, %v, %v", claimed, moved, err)
 		}
 	}
 	if claimed, moved, err := l.Claim(ctx, epoch, session, nil, authority.HeadAt(c.ID)); claimed != nil || !moved || err != nil {
-		t.Fatalf("a claim that saw an input the queue no longer holds answered %+v, %v, %v", claimed, moved, err)
+		t.Fatalf("claim with stale head after drain = %+v, %v, %v", claimed, moved, err)
 	}
-	// A running execution on the session a summary continued into this one holds the queue too
+	// Running executions on compressed ancestor sessions also block Claim.
 	parent := authoritySession(t, st)
 	fencedExec(t, st, `UPDATE sessions SET end_reason = 'compression', ended_at = 1 WHERE id = ?`, parent)
 	fencedExec(t, st, `UPDATE sessions SET parent_session_id = ?, relation = 'continuation' WHERE id = ?`, parent, session)
@@ -286,20 +285,20 @@ func TestLedgerClaimsTheQueueInOrder(t *testing.T) {
 		VALUES ('sibling-run', ?, 'compute', ?, 1, 'running', 'digest')`, parent, int64(epoch))
 	d := admAdmit(t, l, admInput(epoch, session, "d", "fourth"), true)
 	if claimed, moved, err := l.Claim(ctx, epoch, session, nil, authority.QueueHead{}); claimed != nil || moved || err != nil {
-		t.Fatalf("a claim beside a running execution of the conversation answered %+v, %v, %v", claimed, moved, err)
+		t.Fatalf("claim while ancestor worker running = %+v, %v, %v", claimed, moved, err)
 	}
 	fencedExec(t, st, `UPDATE worker_executions SET status = 'terminal' WHERE execution_id = 'sibling-run'`)
 	if fourth := admClaim(t, l, epoch, session, d.ID); fourth.Generation != 4 {
-		t.Fatalf("the fourth claim took generation %d", fourth.Generation)
+		t.Fatalf("fourth claim generation = %d, want 4", fourth.Generation)
 	}
 	_, _, err = l.Claim(ctx, epoch, session, authority.GateRefusal{Reason: "draining"}.Gate(), authority.QueueHead{})
-	refusedWith(t, err, "draining", "a claim the gate refused")
+	refusedWith(t, err, "draining", "gate-refused claim")
 	_, _, err = l.Claim(ctx, epoch+1, session, nil, authority.QueueHead{})
-	staleEpoch(t, err, "a claim under an epoch this process does not hold")
+	staleEpoch(t, err, "claim under unheld epoch")
 }
 
-// An unknown turn holds the queue of its session, refuses its cancel and stops a rehome of the queue, until ResolveUnknown at its exact
-// generation ends it with a boundary on the open transcript. An unknown execution of the conversation holds the queue on its own
+// Unknown turns and unknown worker executions block claims, cancellations, and rehoming
+// until ResolveUnknown resolves the turn with a boundary message.
 func TestLedgerHoldsTheQueueBehindAnUnknownTurn(t *testing.T) {
 	t.Parallel()
 	st, l, epoch, session := admOpen(t)
@@ -314,23 +313,23 @@ func TestLedgerHoldsTheQueueBehindAnUnknownTurn(t *testing.T) {
 		}
 	}
 	_, err := l.MarkUnknown(ctx, authority.Fence{Epoch: epoch, Generation: claimed.Generation + 1}, a.ID, nil)
-	refusedWith(t, err, fault.ReasonStaleGeneration, "a mark under another generation")
+	refusedWith(t, err, fault.ReasonStaleGeneration, "mark under wrong generation")
 	_, _, err = l.Claim(ctx, epoch, session, nil, authority.QueueHead{})
 	var unknown *fault.UnknownExecution
 	if !errors.As(err, &unknown) || unknown.ID != session {
-		t.Fatalf("a claim behind an unknown turn answered %v", err)
+		t.Fatalf("claim behind unknown turn returned %v", err)
 	}
 	_, err = l.Cancel(ctx, epoch, a.ID)
-	refusedWith(t, err, fault.ReasonUnknownExecution, "the cancel of an unknown turn")
+	refusedWith(t, err, fault.ReasonUnknownExecution, "cancel of unknown turn")
 	other := authoritySession(t, st)
 	if moved, err := l.RehomeQueued(ctx, epoch, session, other, "local:"); err != nil || len(moved) != 0 {
-		t.Fatalf("a rehome behind an unknown turn moved %v, %v", moved, err)
+		t.Fatalf("rehome behind unknown turn moved %v, %v", moved, err)
 	}
 	if lost, err := l.ListUnknown(ctx); err != nil || len(lost) != 1 || lost[0].ID != a.ID || lost[0].Attempts != 1 || lost[0].Started.IsZero() {
 		t.Fatalf("ListUnknown() = %+v, %v", lost, err)
 	}
 	_, err = l.ResolveUnknown(ctx, epoch, a.ID, claimed.Generation+1, "", nil)
-	refusedWith(t, err, fault.ReasonStaleGeneration, "a resolution at another generation")
+	refusedWith(t, err, fault.ReasonStaleGeneration, "resolution at wrong generation")
 	for range 2 {
 		resolved, err := l.ResolveUnknown(ctx, epoch, a.ID, claimed.Generation, "", nil)
 		if err != nil || resolved.Status != authority.AdmissionTerminal || resolved.Outcome != authority.OutcomeInterrupted {
@@ -338,22 +337,21 @@ func TestLedgerHoldsTheQueueBehindAnUnknownTurn(t *testing.T) {
 		}
 	}
 	if tail := admTail(t, st, session); tail != "assistant:"+ledgerFailedTurn+":"+ledgerHedged {
-		t.Fatalf("the transcript ends %q after the resolution", tail)
+		t.Fatalf("transcript tail = %q after resolution", tail)
 	}
 	if n := admNumber(t, st, `SELECT COUNT(*) FROM messages WHERE session_id = ? AND display_kind = ?`, session, ledgerFailedTurn); n != 1 {
-		t.Fatalf("the transcript holds %d boundaries after a replayed resolution", n)
+		t.Fatalf("boundary message count = %d after replayed resolution, want 1", n)
 	}
 	admSettle(t, l, admClaim(t, l, epoch, session, b.ID))
 	fencedExec(t, st, `INSERT INTO worker_executions (execution_id, session_id, kind, owner_epoch, generation, status, adoption_digest)
 		VALUES ('lost-run', ?, 'cron', ?, 2, 'unknown', 'digest')`, session, int64(epoch))
 	admAdmit(t, l, admInput(epoch, session, "c", "later"), true)
 	_, _, err = l.Claim(ctx, epoch, session, nil, authority.QueueHead{})
-	refusedWith(t, err, fault.ReasonUnknownExecution, "a claim behind an unknown execution")
+	refusedWith(t, err, fault.ReasonUnknownExecution, "claim behind unknown execution")
 }
 
-// Reclaim starts a turn its process lost again under the epoch of the caller, a new generation and one more attempt, ends the executions
-// of the earlier attempts and reserves the execution of the new one. It refuses while other work of the conversation is unknown or runs,
-// and leaves the turn of a live process to that process
+// Reclaim restarts an interrupted turn under the caller's epoch and a new generation,
+// terminating prior attempt executions and refusing while other work is active/unknown or owned by a live process.
 func TestLedgerReclaimsACutOffTurn(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -376,19 +374,19 @@ func TestLedgerReclaimsACutOffTurn(t *testing.T) {
 	epoch := begunEpoch(t, st, "here")
 	l := ledger{st}
 	if got := admStatus(t, st, a.ID); got != "unknown:" {
-		t.Fatalf("the turn of the process that ended reads %q", got)
+		t.Fatalf("closed-process turn status = %q, want unknown:", got)
 	}
 	ledgerInsert(t, st, "other", session, "[]", "unknown", "", int64(dead), 1)
 	_, _, err := l.Reclaim(ctx, epoch, a.ID)
-	refusedWith(t, err, fault.ReasonUnknownExecution, "a reclaim beside another unknown turn")
+	refusedWith(t, err, fault.ReasonUnknownExecution, "reclaim alongside another unknown turn")
 	fencedExec(t, st, `UPDATE admissions SET status = 'terminal', outcome = 'interrupted' WHERE admission_id = 'other'`)
 	ledgerInsert(t, st, "running", session, "[]", "started", "", int64(epoch), 9)
 	_, _, err = l.Reclaim(ctx, epoch, a.ID)
-	refusedWith(t, err, fault.ReasonSessionBusy, "a reclaim beside a running turn")
+	refusedWith(t, err, fault.ReasonSessionBusy, "reclaim alongside a running turn")
 	fencedExec(t, st, `UPDATE admissions SET status = 'terminal', outcome = 'completed' WHERE admission_id = 'running'`)
 	execute("cron-run", "unknown", dead, 1)
 	_, _, err = l.Reclaim(ctx, epoch, a.ID)
-	refusedWith(t, err, fault.ReasonUnknownExecution, "a reclaim beside an unknown execution")
+	refusedWith(t, err, fault.ReasonUnknownExecution, "reclaim alongside an unknown execution")
 	fencedExec(t, st, `UPDATE worker_executions SET status = 'terminal' WHERE execution_id = 'cron-run'`)
 	revision := admNumber(t, st, `SELECT runtime_revision FROM sessions WHERE id = ?`, session)
 	reclaimed, fence, err := l.Reclaim(ctx, epoch, a.ID)
@@ -397,45 +395,45 @@ func TestLedgerReclaimsACutOffTurn(t *testing.T) {
 		t.Fatalf("Reclaim() = %+v, %+v, %v", reclaimed, fence, err)
 	}
 	if after := admNumber(t, st, `SELECT runtime_revision FROM sessions WHERE id = ?`, session); after != revision+1 {
-		t.Fatalf("the reclaim moved the revision from %d to %d", revision, after)
+		t.Fatalf("session revision = %d after reclaim, want %d", after, revision+1)
 	}
 	executions := `SELECT status || ':' || owner_epoch || ':' || generation || ':' || session_id FROM worker_executions WHERE execution_id = ?`
 	if got := fencedText(t, st, executions, first); !strings.HasPrefix(got, "terminal:") {
-		t.Fatalf("the execution of the first attempt reads %q", got)
+		t.Fatalf("first attempt execution = %q, want terminal:", got)
 	}
 	want := fmt.Sprintf("registered:%d:2:%s", epoch, session)
 	if got := fencedText(t, st, executions, first+ledgerAttempt+"2"); got != want {
-		t.Fatalf("the reserved execution reads %q, want %q", got, want)
+		t.Fatalf("reserved execution = %q, want %q", got, want)
 	}
 	_, _, err = l.Reclaim(ctx, epoch, a.ID)
-	refusedWith(t, err, fault.ReasonStaleGeneration, "a reclaim of a running turn")
+	refusedWith(t, err, fault.ReasonStaleGeneration, "reclaim of running turn")
 	if status, err := l.MarkUnknown(ctx, fence, a.ID, nil); err != nil || status != authority.AdmissionUnknown {
 		t.Fatalf("MarkUnknown() = %s, %v", status, err)
 	}
 	again, fence, err := l.Reclaim(ctx, epoch, a.ID)
 	if err != nil || again.Generation != 3 || again.Attempts != 3 || fence.Generation != 3 {
-		t.Fatalf("the reclaim of a turn of this process answered %+v, %+v, %v", again, fence, err)
+		t.Fatalf("same-process reclaim returned %+v, %+v, %v", again, fence, err)
 	}
 	if got := fencedText(t, st, executions, first+ledgerAttempt+"2"); !strings.HasPrefix(got, "terminal:") {
-		t.Fatalf("the execution of the second attempt reads %q", got)
+		t.Fatalf("second attempt execution = %q, want terminal:", got)
 	}
 	if got := fencedText(t, st, executions, first+ledgerAttempt+"3"); got != fmt.Sprintf("registered:%d:3:%s", epoch, session) {
-		t.Fatalf("the execution of the third attempt reads %q", got)
+		t.Fatalf("third attempt execution = %q", got)
 	}
 	if _, err := l.Settle(ctx, fence, a.ID, authority.OutcomeCompleted, nil, nil, nil); err != nil {
-		t.Fatalf("the reclaimed turn did not settle: %v", err)
+		t.Fatalf("reclaimed turn Settle(): %v", err)
 	}
 	live, _ := openTestStore(t, dir)
 	theirs := begunEpoch(t, live, "live")
 	mine := authoritySession(t, st)
 	ledgerInsert(t, st, "theirs", mine, "[]", "unknown", "", int64(theirs), 1)
 	_, _, err = l.Reclaim(ctx, epoch, "theirs")
-	refusedWith(t, err, fault.ReasonCoordinationRequired, "a reclaim of the turn of a live process")
+	refusedWith(t, err, fault.ReasonCoordinationRequired, "reclaim of turn owned by live process")
 	_, _, err = l.Reclaim(ctx, epoch, "missing")
-	refusedWith(t, err, fault.ReasonNotFound, "a reclaim of an input the ledger does not have")
+	refusedWith(t, err, fault.ReasonNotFound, "reclaim of missing admission")
 }
 
-// ReturnClaim puts a claim whose turn never started back as it was, and refuses once an execution is bound to the turn
+// ReturnClaim reverts an unstarted claim and refuses once an execution is bound to the turn.
 func TestLedgerReturnsAClaim(t *testing.T) {
 	t.Parallel()
 	st, l, epoch, session := admOpen(t)
@@ -451,21 +449,20 @@ func TestLedgerReturnsAClaim(t *testing.T) {
 		}
 	}
 	if generation := admNumber(t, st, `SELECT runtime_generation FROM sessions WHERE id = ?`, session); generation != 0 {
-		t.Fatalf("the session is at generation %d after the return", generation)
+		t.Fatalf("session generation = %d after return, want 0", generation)
 	}
 	if after := admNumber(t, st, `SELECT runtime_revision FROM sessions WHERE id = ?`, session); after != revision {
-		t.Fatalf("the return moved the revision from %d to %d", revision, after)
+		t.Fatalf("ReturnClaim changed revision from %d to %d", revision, after)
 	}
 	claimed = admClaim(t, l, epoch, session, a.ID)
 	fencedExec(t, st, `INSERT INTO worker_executions (execution_id, session_id, kind, owner_epoch, generation, status, adoption_digest)
 		VALUES ('bound', ?, 'compute', ?, ?, 'registered', 'digest')`, session, int64(epoch), int64(claimed.Generation))
 	_, err := l.ReturnClaim(ctx, claimed.Fence(), a.ID, claimed.QueuedEpoch)
-	refusedWith(t, err, fault.ReasonStaleGeneration, "the return of a claim an execution is bound to")
+	refusedWith(t, err, fault.ReasonStaleGeneration, "return of claim bound to execution")
 }
 
-// A queued input passed to the running turn is decided by the settlement of that turn: steered when its text reached a turn that
-// completed, interrupted when it reached one that did not, and queued again at its place when it never reached the agent. The settlement
-// stores the result cut to the turn with the reply once, and SettledResult reads it back whole
+// Steering inputs settle according to delivery and turn outcome, or requeue when undelivered.
+// Settle compacts the stored result and SettledResult restores it.
 func TestLedgerSettlesTheTurnAndItsPassedInputs(t *testing.T) {
 	t.Parallel()
 	st, l, epoch, session := admOpen(t)
@@ -482,14 +479,14 @@ func TestLedgerSettlesTheTurnAndItsPassedInputs(t *testing.T) {
 		t.Fatalf("Steer() = %+v, %v, %v", passed, fresh, err)
 	}
 	if again, fresh, err := l.Steer(ctx, fence, b.ID); err != nil || fresh || again.ID != b.ID {
-		t.Fatalf("the replayed steer answered %+v, %v, %v", again, fresh, err)
+		t.Fatalf("replayed steer = %+v, %v, %v", again, fresh, err)
 	}
 	_, _, err = l.Steer(ctx, authority.Fence{Epoch: epoch, Generation: fence.Generation + 1}, c.ID)
-	refusedWith(t, err, fault.ReasonSessionIdle, "a steer to a turn that does not run")
+	refusedWith(t, err, fault.ReasonSessionIdle, "steer to inactive turn")
 	_, _, err = l.Steer(ctx, fence, a.ID)
-	refusedWith(t, err, fault.ReasonAdmissionStarted, "a steer of the running turn itself")
+	refusedWith(t, err, fault.ReasonAdmissionStarted, "steer of running turn")
 	_, err = l.Cancel(ctx, epoch, b.ID)
-	refusedWith(t, err, fault.ReasonStaleGeneration, "the cancel of a passed input")
+	refusedWith(t, err, fault.ReasonStaleGeneration, "cancel of steered input")
 	if _, _, err := l.Steer(ctx, fence, c.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -499,7 +496,7 @@ func TestLedgerSettlesTheTurnAndItsPassedInputs(t *testing.T) {
 		}
 	}
 	if got := admStatus(t, st, c.ID); got != "queued:" {
-		t.Fatalf("the reverted input reads %q", got)
+		t.Fatalf("reverted input status = %q, want queued:", got)
 	}
 	result := map[string]any{"result": map[string]any{"messages": []any{
 		map[string]any{"role": "user", "content": "earlier"},
@@ -513,7 +510,7 @@ func TestLedgerSettlesTheTurnAndItsPassedInputs(t *testing.T) {
 	stored := fencedText(t, st, `SELECT result_json FROM admissions WHERE admission_id = ?`, a.ID)
 	if !strings.Contains(stored, `"reply_ref":0`) || strings.Contains(stored, "earlier") || strings.Contains(stored, "a tool list") ||
 		strings.Contains(stored, `"content":"hello"`) || !strings.Contains(stored, `"content":null`) {
-		t.Fatalf("the stored result is %s", stored)
+		t.Fatalf("stored result = %s", stored)
 	}
 	for _, owner := range []*authority.Fence{nil, &fence} {
 		got, err := l.SettledResult(ctx, a.ID, owner)
@@ -524,19 +521,19 @@ func TestLedgerSettlesTheTurnAndItsPassedInputs(t *testing.T) {
 		messages, _ := inner.Value("messages").([]any)
 		if _, kept := got.Result.Get("_stored"); kept || len(messages) != 1 || jsonx.Text(messages[0].(*jsonx.Object).Value("content")) != "hello" ||
 			inner.Value("_messages_are_turn_suffix") != true {
-			t.Fatalf("the settled result reads back as %s", jsonx.Text(got.Result))
+			t.Fatalf("restored settled result = %s", jsonx.Text(got.Result))
 		}
 	}
 	if got := admStatus(t, st, b.ID); got != "terminal:steered" {
-		t.Fatalf("the delivered passed input reads %q", got)
+		t.Fatalf("delivered steering input status = %q, want terminal:steered", got)
 	}
 	_, err = l.Settle(ctx, fence, a.ID, authority.OutcomeCompleted, nil, nil, nil)
-	refusedWith(t, err, fault.ReasonStaleGeneration, "a second settlement")
+	refusedWith(t, err, fault.ReasonStaleGeneration, "second Settle")
 	_, err = l.Settle(ctx, fence, a.ID, authority.OutcomeCancelled, nil, nil, nil)
-	refusedWith(t, err, fault.ReasonInvalidParams, "a settlement outcome outside the list")
+	refusedWith(t, err, fault.ReasonInvalidParams, "invalid settlement outcome")
 	wrong := authority.Fence{Epoch: epoch, Generation: fence.Generation + 1}
 	_, err = l.SettledResult(ctx, a.ID, &wrong)
-	refusedWith(t, err, fault.ReasonStaleGeneration, "the result read under another fence")
+	refusedWith(t, err, fault.ReasonStaleGeneration, "SettledResult under wrong fence")
 	second := admClaim(t, l, epoch, session, c.ID)
 	e := admAdmit(t, l, admInput(epoch, session, "e", "last"), true)
 	for _, id := range []string{d.ID, e.ID} {
@@ -548,25 +545,24 @@ func TestLedgerSettlesTheTurnAndItsPassedInputs(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := admStatus(t, st, d.ID) + " " + admStatus(t, st, e.ID); got != "terminal:interrupted queued:" {
-		t.Fatalf("the passed inputs of the lost turn read %q", got)
+		t.Fatalf("steering inputs after unknown turn = %q", got)
 	}
 	owner := second.Fence()
 	if got, err := l.SettledResult(ctx, c.ID, &owner); err != nil || got == nil || got.Result != nil {
-		t.Fatalf("the owner read of an unsettled turn answered %+v, %v", got, err)
+		t.Fatalf("owner SettledResult on unsettled turn = %+v, %v", got, err)
 	}
 	if got, err := l.SettledResult(ctx, c.ID, nil); err != nil || got != nil {
-		t.Fatalf("a read of an unsettled turn answered %+v, %v", got, err)
+		t.Fatalf("SettledResult on unsettled turn = %+v, %v", got, err)
 	}
 	if _, err := l.ResolveUnknown(ctx, epoch, c.ID, owner.Generation, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	_, err = l.SettledResult(ctx, c.ID, &owner)
-	refusedWith(t, err, fault.ReasonStorageUnavailable, "the owner read of a settled turn that kept no result")
+	refusedWith(t, err, fault.ReasonStorageUnavailable, "owner SettledResult on terminal turn without result")
 }
 
-// The boundary of a turn lands on the newest transcript along the line of summaries. Its notice is written also after a closed tail,
-// replaces the text of a boundary this turn wrote above its transcript mark, and leaves the boundary of an earlier turn alone. A
-// resolution without a notice writes the hedged boundary only on an open tail, and a captured result commits without the notice
+// Turn boundaries write to the newest continuation transcript, updating same-turn boundaries
+// above TranscriptMark, and omitting notices when ResolveUnknown commits a captured result.
 func TestLedgerBoundaryClosesTheTurnOnTheNewestTranscript(t *testing.T) {
 	t.Parallel()
 	st, l, epoch, session := admOpen(t)
@@ -574,12 +570,12 @@ func TestLedgerBoundaryClosesTheTurnOnTheNewestTranscript(t *testing.T) {
 	child := authoritySession(t, st)
 	fencedExec(t, st, `UPDATE sessions SET end_reason = 'compression', ended_at = 1 WHERE id = ?`, session)
 	fencedExec(t, st, `UPDATE sessions SET parent_session_id = ?, relation = 'continuation' WHERE id = ?`, session, child)
-	admWritten(t, st, child, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "go on"})
+	admWritten(t, st, child, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "continue"})
 	boundaries := func() int64 {
 		return admNumber(t, st, `SELECT COUNT(*) FROM messages WHERE session_id = ? AND display_kind = ?`, child, ledgerFailedTurn)
 	}
 	turn := func(request string) *authority.ClaimedAdmission {
-		return admClaim(t, l, epoch, session, admAdmit(t, l, admInput(epoch, session, request, "go on"), true).ID)
+		return admClaim(t, l, epoch, session, admAdmit(t, l, admInput(epoch, session, request, "continue"), true).ID)
 	}
 	first := turn("a")
 	stopped := &authority.TurnBoundary{Notice: "You stopped this turn.", Display: map[string]any{"error": "stopped"}}
@@ -587,13 +583,13 @@ func TestLedgerBoundaryClosesTheTurnOnTheNewestTranscript(t *testing.T) {
 		t.Fatal(err)
 	}
 	if tail := admTail(t, st, child); tail != "assistant:"+ledgerFailedTurn+":You stopped this turn." {
-		t.Fatalf("the newest transcript ends %q", tail)
+		t.Fatalf("newest transcript tail = %q", tail)
 	}
 	if card := fencedText(t, st, `SELECT display_metadata FROM messages WHERE session_id = ? ORDER BY id DESC LIMIT 1`, child); card != `{"error":"stopped"}` {
-		t.Fatalf("the boundary carries the card %q", card)
+		t.Fatalf("boundary display_metadata = %q", card)
 	}
 	if n := admNumber(t, st, `SELECT COUNT(*) FROM messages WHERE session_id = ?`, session); n != 0 {
-		t.Fatalf("the session the summary ended got %d messages", n)
+		t.Fatalf("compressed parent message count = %d, want 0", n)
 	}
 	second := turn("b")
 	admWritten(t, st, child, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: "Send it again.", Display: ledgerFailedTurn})
@@ -603,10 +599,10 @@ func TestLedgerBoundaryClosesTheTurnOnTheNewestTranscript(t *testing.T) {
 		t.Fatal(err)
 	}
 	if n, tail := boundaries(), admTail(t, st, child); n != 2 || tail != "assistant:"+ledgerFailedTurn+":Stopped." {
-		t.Fatalf("the boundary of the turn was not replaced: %d boundaries, the tail %q", n, tail)
+		t.Fatalf("boundary was not replaced: count=%d tail=%q", n, tail)
 	}
 	if card := fencedText(t, st, `SELECT COALESCE(display_metadata, '') FROM messages WHERE session_id = ? ORDER BY id DESC LIMIT 1`, child); card != "" {
-		t.Fatalf("the replaced boundary kept the card %q", card)
+		t.Fatalf("replaced boundary retained display_metadata %q", card)
 	}
 	third := turn("c")
 	later := third.TranscriptMark
@@ -614,7 +610,7 @@ func TestLedgerBoundaryClosesTheTurnOnTheNewestTranscript(t *testing.T) {
 		t.Fatal(err)
 	}
 	if n, tail := boundaries(), admTail(t, st, child); n != 3 || tail != "assistant:"+ledgerFailedTurn+":"+ledgerHedged {
-		t.Fatalf("the boundary of an earlier turn was not kept: %d boundaries, the tail %q", n, tail)
+		t.Fatalf("prior boundary was overwritten: count=%d tail=%q", n, tail)
 	}
 	lost := func(request string) *authority.ClaimedAdmission {
 		claimed := turn(request)
@@ -628,36 +624,34 @@ func TestLedgerBoundaryClosesTheTurnOnTheNewestTranscript(t *testing.T) {
 		t.Fatal(err)
 	}
 	if n := boundaries(); n != 3 {
-		t.Fatalf("a resolution without a notice wrote on a closed tail: %d boundaries", n)
+		t.Fatalf("empty-notice resolution wrote boundary on closed tail: count=%d", n)
 	}
 	told := lost("e")
 	if _, err := l.ResolveUnknown(ctx, epoch, told.ID, told.Generation, "Dropped by you.", nil); err != nil {
 		t.Fatal(err)
 	}
 	if n, tail := boundaries(), admTail(t, st, child); n != 4 || tail != "assistant:"+ledgerFailedTurn+":Dropped by you." {
-		t.Fatalf("the notice did not land: %d boundaries, the tail %q", n, tail)
+		t.Fatalf("notice missing: count=%d tail=%q", n, tail)
 	}
 	captured := lost("f")
 	resolved, err := l.ResolveUnknown(ctx, epoch, captured.ID, captured.Generation, "Dropped by you.",
 		&authority.CapturedResult{Outcome: authority.OutcomeCompleted, Result: map[string]any{"result": map[string]any{"final_response": "done"}}})
 	if err != nil || resolved.Outcome != authority.OutcomeCompleted {
-		t.Fatalf("the resolution with a captured result answered %+v, %v", resolved, err)
+		t.Fatalf("captured ResolveUnknown = %+v, %v", resolved, err)
 	}
 	if n := boundaries(); n != 4 {
-		t.Fatalf("the notice stood beside a captured result: %d boundaries", n)
+		t.Fatalf("notice written alongside captured result: count=%d", n)
 	}
 	if got, err := l.SettledResult(ctx, captured.ID, nil); err != nil || got == nil || got.Result == nil {
-		t.Fatalf("the captured result reads %+v, %v", got, err)
+		t.Fatalf("captured result = %+v, %v", got, err)
 	}
 	refused := lost("g")
 	_, err = l.ResolveUnknown(ctx, epoch, refused.ID, refused.Generation, "", &authority.CapturedResult{Outcome: authority.OutcomeCancelled,
 		Result: map[string]any{}})
-	refusedWith(t, err, fault.ReasonInvalidParams, "a captured outcome outside the list")
+	refusedWith(t, err, fault.ReasonInvalidParams, "invalid captured outcome")
 }
 
-// Recover takes over what epochs that are no longer live left: their started inputs become unknown, the inputs passed to their turns
-// settle interrupted, their child executions end and their other live executions become unknown. The work of the caller stays, and a
-// second call finds nothing
+// Recover transitions retired-epoch work only, leaving the current epoch's work untouched.
 func TestLedgerRecoverTakesOverEndedEpochsOnly(t *testing.T) {
 	t.Parallel()
 	st, l, epoch, session := admOpen(t)
@@ -677,23 +671,23 @@ func TestLedgerRecoverTakesOverEndedEpochsOnly(t *testing.T) {
 	}
 	for id, want := range map[string]string{"lost": "unknown:", "passed": "terminal:interrupted", "mine": "started:"} {
 		if got := admStatus(t, st, id); got != want {
-			t.Errorf("the input %s reads %q, want %q", id, got, want)
+			t.Errorf("input %s status = %q, want %q", id, got, want)
 		}
 	}
 	for id, want := range map[string]string{"old-run": "unknown", "old-child": "terminal", "my-run": "running"} {
 		if got := fencedText(t, st, `SELECT status FROM worker_executions WHERE execution_id = ?`, id); got != want {
-			t.Errorf("the execution %s reads %q, want %q", id, got, want)
+			t.Errorf("execution %s status = %q, want %q", id, got, want)
 		}
 	}
 	if marked, err := l.Recover(ctx, epoch); err != nil || marked != 0 {
-		t.Fatalf("the second Recover() = %d, %v", marked, err)
+		t.Fatalf("second Recover() = %d, %v, want 0", marked, err)
 	}
 	_, err := l.Recover(ctx, epoch+5)
-	staleEpoch(t, err, "a recovery under an epoch this process does not hold")
+	staleEpoch(t, err, "recovery under unheld epoch")
 }
 
-// RehomeQueued moves the queued inputs of a sender to the new session and RetargetAutomation points queued automation at the new
-// transcript, each keeping the id, the place in the queue and the exact retry of every input it moved
+// RehomeQueued moves queued inputs for a principal prefix and RetargetAutomation retargets queued
+// automation inputs while preserving IDs, queue order, and exact retries.
 func TestLedgerRehomesAndRetargetsQueuedInputs(t *testing.T) {
 	t.Parallel()
 	st, l, epoch, session := admOpen(t)
@@ -712,60 +706,60 @@ func TestLedgerRehomesAndRetargetsQueuedInputs(t *testing.T) {
 		t.Fatalf("RehomeQueued() = %v, %v", moved, err)
 	}
 	if rows, err := l.List(ctx, other, true); err != nil || len(rows) != 2 || rows[0].ID != x.ID || rows[0].Seq != x.Seq {
-		t.Fatalf("the new session holds %+v, %v", rows, err)
+		t.Fatalf("target session pending = %+v, %v", rows, err)
 	}
 	if rows, err := l.List(ctx, session, true); err != nil || len(rows) != 1 || rows[0].ID != mine.ID {
-		t.Fatalf("the old session holds %+v, %v", rows, err)
+		t.Fatalf("source session pending = %+v, %v", rows, err)
 	}
 	if replay := admAdmit(t, l, chat(other, "x"), false); replay.ID != x.ID {
-		t.Fatalf("the retry of a moved input answered %+v", replay)
+		t.Fatalf("moved input retry = %+v", replay)
 	}
 	if lineage := fencedText(t, st, `SELECT lineage_json FROM admissions WHERE admission_id = ?`, x.ID); lineage != `["`+other+`"]` {
-		t.Fatalf("the moved input has the lineage %s", lineage)
+		t.Fatalf("moved input lineage = %s", lineage)
 	}
 	for _, id := range []string{session, other} {
 		if revision := admNumber(t, st, `SELECT runtime_revision FROM sessions WHERE id = ?`, id); revision != 1 {
-			t.Fatalf("the session %s is at revision %d after the rehome", id, revision)
+			t.Fatalf("session %s revision = %d after rehome, want 1", id, revision)
 		}
 	}
 	_, err = l.RehomeQueued(ctx, epoch, session, other, "")
-	refusedWith(t, err, fault.ReasonInvalidParams, "a rehome without a principal prefix")
+	refusedWith(t, err, fault.ReasonInvalidParams, "rehome with empty principal prefix")
 	_, err = l.RehomeQueued(ctx, epoch, session, "missing", "local:")
-	refusedWith(t, err, fault.ReasonNotFound, "a rehome to a session the store does not have")
+	refusedWith(t, err, fault.ReasonNotFound, "rehome to missing session")
 	automated := func(request, target string) authority.Input {
 		in := admInput(epoch, session, request, "tick")
 		in.Payload = map[string]any{"text": "tick", "local_automation_v1": map[string]any{"target": target}}
 		return in
 	}
 	tick := admAdmit(t, l, automated("tick", "old-target"), true)
-	admAdmit(t, l, automated("keep", "elsewhere"), true)
+	admAdmit(t, l, automated("stay", "elsewhere"), true)
 	moved, err = l.RetargetAutomation(ctx, epoch, session, "local:p", []string{"old-target"}, other)
 	if err != nil || !slices.Equal(moved, []string{tick.ID}) {
 		t.Fatalf("RetargetAutomation() = %v, %v", moved, err)
 	}
 	got, err := l.Get(ctx, tick.ID)
 	if err != nil || got == nil || got.Session != session || jsonx.Text(got.Payload.Value("local_automation_v1").(*jsonx.Object).Value("target")) != other {
-		t.Fatalf("the retargeted input reads %+v, %v", got, err)
+		t.Fatalf("retargeted input = %+v, %v", got, err)
 	}
 	if replay := admAdmit(t, l, automated("tick", other), false); replay.ID != tick.ID {
-		t.Fatalf("the retry of a retargeted input answered %+v", replay)
+		t.Fatalf("retargeted input retry = %+v", replay)
 	}
 	if revision := admNumber(t, st, `SELECT runtime_revision FROM sessions WHERE id = ?`, session); revision != 2 {
-		t.Fatalf("the session is at revision %d after the retarget", revision)
+		t.Fatalf("session revision = %d after retarget, want 2", revision)
 	}
 	_, err = l.RetargetAutomation(ctx, epoch, session, "local:p", []string{""}, other)
-	refusedWith(t, err, fault.ReasonInvalidParams, "a retarget from an empty target")
+	refusedWith(t, err, fault.ReasonInvalidParams, "retarget with empty target")
 	claimed := admClaim(t, l, epoch, session, mine.ID)
 	if _, err := l.MarkUnknown(ctx, claimed.Fence(), mine.ID, nil); err != nil {
 		t.Fatal(err)
 	}
 	admAdmit(t, l, automated("tock", "old-target"), true)
 	if moved, err := l.RetargetAutomation(ctx, epoch, session, "local:p", []string{"old-target"}, other); err != nil || len(moved) != 0 {
-		t.Fatalf("a retarget behind an unknown turn moved %v, %v", moved, err)
+		t.Fatalf("retarget behind unknown turn moved %v, %v", moved, err)
 	}
 }
 
-// The reads answer from the live rows and, where the contract says so, from the retired copies
+// Ledger read methods query live admissions and retired tombstones as specified by contract.
 func TestLedgerReadsTheLedger(t *testing.T) {
 	t.Parallel()
 	st, l, epoch, session := admOpen(t)
@@ -782,16 +776,16 @@ func TestLedgerReadsTheLedger(t *testing.T) {
 	if found, err := l.Find(ctx, "local:p", session, "b"); err != nil || found == nil || found.ID != b.ID {
 		t.Fatalf("Find() = %+v, %v", found, err)
 	}
-	if found, err := l.Find(ctx, "local:p", session, "none"); err != nil || found != nil {
-		t.Fatalf("Find() of a request id never sent = %+v, %v", found, err)
+	if found, err := l.Find(ctx, "local:p", session, "absent"); err != nil || found != nil {
+		t.Fatalf("Find(nonexistent) = %+v, %v", found, err)
 	}
 	fencedExec(t, st, `INSERT INTO retired_admissions (admission_id, seq, request_id, principal_id, session_id, payload_digest, intent, outcome,
 		owner_epoch, generation, result_json, retired_at) VALUES ('gone-1', 99, 'idem', 'api:key', 'deleted', 'd', 'queue', 'completed', 1, 1, NULL, 60)`)
 	if got, err := l.Get(ctx, "gone-1"); err != nil || got == nil || got.Retired.IsZero() || got.Status != authority.AdmissionTerminal {
-		t.Fatalf("Get() of a retired copy = %+v, %v", got, err)
+		t.Fatalf("Get(retired) = %+v, %v", got, err)
 	}
 	if got, err := l.Get(ctx, "missing"); err != nil || got != nil {
-		t.Fatalf("Get() of a missing input = %+v, %v", got, err)
+		t.Fatalf("Get(missing) = %+v, %v", got, err)
 	}
 	ids := func(rows []authority.Admission, err error) string {
 		if err != nil {
@@ -804,10 +798,10 @@ func TestLedgerReadsTheLedger(t *testing.T) {
 		return strings.Join(out, ",")
 	}
 	if got, want := ids(l.List(ctx, session, true)), b.ID+","+c.ID; got != want {
-		t.Fatalf("the pending list is %s, want %s", got, want)
+		t.Fatalf("pending list = %s, want %s", got, want)
 	}
 	if got, want := ids(l.List(ctx, session, false)), a.ID+","+b.ID+","+c.ID; got != want {
-		t.Fatalf("the whole list is %s, want %s", got, want)
+		t.Fatalf("full list = %s, want %s", got, want)
 	}
 	if _, err := l.Cancel(ctx, epoch, c.ID); err != nil {
 		t.Fatal(err)
@@ -816,17 +810,17 @@ func TestLedgerReadsTheLedger(t *testing.T) {
 		t.Fatalf("Latest() = %+v, %v", latest, err)
 	}
 	if latest, err := l.Latest(ctx, session, "nothing_v1"); err != nil || latest != nil {
-		t.Fatalf("Latest() of a marker no payload has = %+v, %v", latest, err)
+		t.Fatalf("Latest(absent marker) = %+v, %v", latest, err)
 	}
 	request := "idem"
 	if got := ids(l.Match(ctx, authority.AdmissionFilter{Session: &session})); got != a.ID+","+b.ID+","+c.ID {
-		t.Fatalf("the match on the session is %s", got)
+		t.Fatalf("Match(session) = %s", got)
 	}
 	if got := ids(l.Match(ctx, authority.AdmissionFilter{Request: &request, Retired: true})); got != "gone-1" {
-		t.Fatalf("the match with retired API copies is %q", got)
+		t.Fatalf("Match(retired=true) = %q, want gone-1", got)
 	}
 	if got := ids(l.Match(ctx, authority.AdmissionFilter{Request: &request})); got != "" {
-		t.Fatalf("the match without retired copies is %q", got)
+		t.Fatalf("Match(retired=false) = %q, want empty", got)
 	}
 	if targets, err := l.PendingTargets(ctx, []authority.AdmissionStatus{authority.AdmissionQueued}, nil); err != nil || !targets[session] ||
 		len(targets) != 1 {
@@ -834,10 +828,10 @@ func TestLedgerReadsTheLedger(t *testing.T) {
 	}
 	api := authority.Principal("api:key")
 	if targets, err := l.PendingTargets(ctx, []authority.AdmissionStatus{authority.AdmissionQueued}, &api); err != nil || len(targets) != 0 {
-		t.Fatalf("PendingTargets() of another sender = %v, %v", targets, err)
+		t.Fatalf("PendingTargets(other principal) = %v, %v", targets, err)
 	}
 	if targets, err := l.PendingTargets(ctx, nil, nil); err != nil || len(targets) != 0 {
-		t.Fatalf("PendingTargets() of no statuses = %v, %v", targets, err)
+		t.Fatalf("PendingTargets(empty statuses) = %v, %v", targets, err)
 	}
 	other := authoritySession(t, st)
 	for _, check := range []struct {
@@ -855,15 +849,15 @@ func TestLedgerReadsTheLedger(t *testing.T) {
 		}
 	}
 	if busy, err := l.Busy(ctx, session, session); err != nil || !busy {
-		t.Fatalf("Busy() of a session with a queued input = %v, %v", busy, err)
+		t.Fatalf("Busy(queued) = %v, %v", busy, err)
 	}
 	if busy, err := l.Busy(ctx, other, other); err != nil || busy {
-		t.Fatalf("Busy() of an idle session = %v, %v", busy, err)
+		t.Fatalf("Busy(idle) = %v, %v", busy, err)
 	}
 	fencedExec(t, st, `INSERT INTO worker_executions (execution_id, session_id, kind, owner_epoch, generation, status, adoption_digest)
 		VALUES ('other-run', ?, 'compute', ?, 1, 'registered', 'digest')`, other, int64(epoch))
 	if busy, err := l.Busy(ctx, session+"x", other); err != nil || !busy {
-		t.Fatalf("Busy() of a target with a live execution = %v, %v", busy, err)
+		t.Fatalf("Busy(live execution) = %v, %v", busy, err)
 	}
 	if terminal, err := l.TerminalIDs(ctx, []string{a.ID, b.ID, c.ID, "gone-1", "missing"}); err != nil || len(terminal) != 3 ||
 		!terminal[a.ID] || !terminal[c.ID] || !terminal["gone-1"] {
@@ -890,13 +884,11 @@ func TestLedgerReadsTheLedger(t *testing.T) {
 	}
 	fencedExec(t, st, `UPDATE sessions SET ended_at = 5 WHERE id = ?`, hook)
 	if open, err := l.UnfinalizedWebhooks(ctx); err != nil || len(open) != 0 {
-		t.Fatalf("UnfinalizedWebhooks() after the end = %v, %v", open, err)
+		t.Fatalf("UnfinalizedWebhooks() after end = %v, %v", open, err)
 	}
 }
 
-// The extras of an input run inside its admission after the cap and the gate: the input it supersedes and the one it replaces are
-// cancelled, an API request id names one session, a completion is folded in only while it is the last input queued, and the member check
-// of a hosted room holds until the write ended. Each refusal admits nothing
+// Admission extras run in-transaction after queue cap and gate checks, rolling back everything on refusal.
 func TestLedgerRunsTheExtrasOfAnInput(t *testing.T) {
 	t.Parallel()
 	st, l, epoch, session := admOpen(t)
@@ -906,28 +898,28 @@ func TestLedgerRunsTheExtrasOfAnInput(t *testing.T) {
 	next.Supersedes = tick.ID
 	admAdmit(t, l, next, true)
 	if got := admStatus(t, st, tick.ID); got != "terminal:cancelled" {
-		t.Fatalf("the superseded input reads %q", got)
+		t.Fatalf("superseded input status = %q, want terminal:cancelled", got)
 	}
 	late := admInput(epoch, session, "late", "late")
 	late.Supersedes = tick.ID
 	_, _, err := l.Admit(ctx, late)
-	refusedWith(t, err, fault.ReasonStaleGeneration, "a supersede of an input that left the queue")
+	refusedWith(t, err, fault.ReasonStaleGeneration, "supersede of non-queued input")
 	old := admAdmit(t, l, admInput(epoch, session, "old", "old"), true)
 	fresh := admInput(epoch, session, "fresh", "fresh")
 	fresh.Replaces = old.ID
 	admAdmit(t, l, fresh, true)
 	admAdmit(t, l, fresh, false)
 	if got := admStatus(t, st, old.ID); got != "terminal:cancelled" {
-		t.Fatalf("the replaced input reads %q", got)
+		t.Fatalf("replaced input status = %q, want terminal:cancelled", got)
 	}
 	misnamed := fresh
 	misnamed.Replaces = tick.ID
 	_, _, err = l.Admit(ctx, misnamed)
-	refusedWith(t, err, fault.ReasonAdmissionConflict, "a replay that names another replaced input")
+	refusedWith(t, err, fault.ReasonAdmissionConflict, "replay specifying wrong replaced input")
 	again := admInput(epoch, session, "again", "again")
 	again.Replaces = old.ID
 	_, _, err = l.Admit(ctx, again)
-	refusedWith(t, err, fault.ReasonAdmissionStarted, "a replacement of an input that left the queue")
+	refusedWith(t, err, fault.ReasonAdmissionStarted, "replacement of non-queued input")
 	api := func(session, request string, own bool) authority.Input {
 		in := admInput(epoch, session, request, "api")
 		in.Principal = authority.PrincipalAPI.With("key-1")
@@ -936,15 +928,15 @@ func TestLedgerRunsTheExtrasOfAnInput(t *testing.T) {
 	}
 	admAdmit(t, l, api(session, "idem-1", true), true)
 	if model := fencedText(t, st, `SELECT json_extract(model_config, '$.api_settings.model') FROM sessions WHERE id = ?`, session); model != "model-a" {
-		t.Fatalf("the API settings of the session read %q", model)
+		t.Fatalf("session api_settings.model = %q, want model-a", model)
 	}
 	other := authoritySession(t, st)
 	_, _, err = l.Admit(ctx, api(other, "idem-1", true))
-	refusedWith(t, err, fault.ReasonAdmissionConflict, "a request id of an API client sent to a second session")
+	refusedWith(t, err, fault.ReasonAdmissionConflict, "API request ID reused on second session")
 	fencedExec(t, st, `INSERT INTO retired_admissions (admission_id, seq, request_id, principal_id, session_id, payload_digest, intent, outcome,
 		owner_epoch, generation, result_json, retired_at) VALUES ('spent', 5, 'idem-2', 'api:key-1', 'deleted', 'd', 'queue', 'completed', 1, 1, NULL, 60)`)
 	_, _, err = l.Admit(ctx, api(other, "idem-2", true))
-	refusedWith(t, err, fault.ReasonAdmissionConflict, "a client key a deleted session spent")
+	refusedWith(t, err, fault.ReasonAdmissionConflict, "client key spent by deleted session")
 	admAdmit(t, l, api(other, "idem-2", false), true)
 	folding := func(request string) authority.Admission {
 		in := admInput(epoch, other, request, "done "+request)
@@ -956,42 +948,41 @@ func TestLedgerRunsTheExtrasOfAnInput(t *testing.T) {
 	batch.Fold = &authority.QueuedFold{Admission: f1.ID, Skip: []string{f2.ID}}
 	admAdmit(t, l, batch, true)
 	if got := admStatus(t, st, f1.ID); got != "terminal:cancelled" {
-		t.Fatalf("the folded completion reads %q", got)
+		t.Fatalf("folded completion status = %q, want terminal:cancelled", got)
 	}
 	folded := fencedText(t, st, `SELECT payload_json FROM admissions WHERE admission_id = ?`, f1.ID)
 	if !strings.Contains(folded, ledgerFolded) || strings.Contains(folded, "identities") {
-		t.Fatalf("the folded completion keeps %s", folded)
+		t.Fatalf("folded completion payload = %s", folded)
 	}
 	f3 := folding("f3")
 	folding("f4")
 	stale := admInput(epoch, other, "stale-batch", "batch")
 	stale.Fold = &authority.QueuedFold{Admission: f3.ID}
 	_, _, err = l.Admit(ctx, stale)
-	refusedWith(t, err, fault.ReasonStaleGeneration, "a fold of a completion that is not last in the queue")
+	refusedWith(t, err, fault.ReasonStaleGeneration, "fold targeting non-tail completion")
 	guard := &admGuard{}
 	hosted := admInput(epoch, session, "hosted-1", "from a member")
 	hosted.Hosted = guard
 	admAdmit(t, l, hosted, true)
 	if guard.ready != 1 || guard.held != 1 || guard.released != 1 {
-		t.Fatalf("the member guard was called %+v", guard)
+		t.Fatalf("member guard calls = %+v", guard)
 	}
 	guard.refuse = true
 	refusedMember := admInput(epoch, session, "hosted-2", "from a revoked member")
 	refusedMember.Hosted = guard
 	_, _, err = l.Admit(ctx, refusedMember)
-	refusedWith(t, err, fault.ReasonPermissionDenied, "an input from a member the room refused")
+	refusedWith(t, err, fault.ReasonPermissionDenied, "revoked member input")
 	hosted.Hosted = guard
 	admAdmit(t, l, hosted, false)
 	for request, want := range map[string]int64{"late": 0, "again": 0, "stale-batch": 0, "hosted-2": 0, "batch": 1} {
 		if n := admNumber(t, st, `SELECT COUNT(*) FROM admissions WHERE request_id = ?`, request); n != want {
-			t.Errorf("the ledger holds %d rows for %s, want %d", n, request, want)
+			t.Errorf("admissions count for %s = %d, want %d", request, n, want)
 		}
 	}
 }
 
-// A /retry rewrites the transcript inside its admission: the active messages replaced while they are the ones the caller planned with,
-// or a rewind to a message that carries a summary handoff, which keeps the handoff as a hidden row. A transcript that moved, a target
-// that changed and a live turn lease refuse the input with a RetryRewriteRefused and admit nothing
+// /retry rewrites the transcript in-transaction (replacing active rows or rewinding to a summary
+// carrier) and returns RetryRewriteRefused on stale plans, changed targets, or active turn leases.
 func TestLedgerRewritesTheTranscriptOfARetry(t *testing.T) {
 	t.Parallel()
 	st, l, epoch, session := admOpen(t)
@@ -1004,14 +995,14 @@ func TestLedgerRewritesTheTranscriptOfARetry(t *testing.T) {
 		Active: planned}
 	admAdmit(t, l, replace, true)
 	if active := admActive(t, st, session); len(active) != 1 || slices.Contains(planned, active[0]) || admTail(t, st, session) != "user::first" {
-		t.Fatalf("the active transcript after the replace is %v ending %q", active, admTail(t, st, session))
+		t.Fatalf("active transcript after replace = %v ending %q", active, admTail(t, st, session))
 	}
 	moved := admInput(epoch, session, "retry-2", "first")
 	moved.Rewrite = &authority.ActiveReplace{Session: session, Active: planned}
 	_, _, err := l.Admit(ctx, moved)
 	var refused *authority.RetryRewriteRefused
 	if !errors.As(err, &refused) || refused.Session != session || !errors.Is(err, fault.ErrConflict) {
-		t.Fatalf("a replace of a moved transcript answered %v", err)
+		t.Fatalf("replace on moved transcript returned %v", err)
 	}
 	carrier := contexts.PriorHeader + "\nsend it again\n\n" + contexts.Delimiter + "\n" + contexts.Handoff + " earlier turns\n" + contexts.EndMarker
 	admWritten(t, st, session, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: carrier, Summary: true},
@@ -1021,7 +1012,7 @@ func TestLedgerRewritesTheTranscriptOfARetry(t *testing.T) {
 	changed := admInput(epoch, session, "retry-3", "send it again")
 	changed.Rewrite = authority.CarrierRewind{Session: session, Row: target, Active: active, Content: "something else"}
 	if _, _, err := l.Admit(ctx, changed); !errors.As(err, &refused) {
-		t.Fatalf("a rewind to a changed message answered %v", err)
+		t.Fatalf("rewind to changed message returned %v", err)
 	}
 	holder := st.self() + ":turn"
 	fencedExec(t, st, `INSERT INTO session_turn_leases (conversation_id, holder, acquired_at, expires_at) VALUES
@@ -1029,7 +1020,7 @@ func TestLedgerRewritesTheTranscriptOfARetry(t *testing.T) {
 	leased := admInput(epoch, session, "retry-4", "send it again")
 	leased.Rewrite = authority.CarrierRewind{Session: session, Row: target, Active: active, Content: "send it again"}
 	if _, _, err := l.Admit(ctx, leased); !errors.As(err, &refused) {
-		t.Fatalf("a rewind under a live turn lease answered %v", err)
+		t.Fatalf("rewind under live turn lease returned %v", err)
 	}
 	fencedExec(t, st, `DELETE FROM session_turn_leases WHERE holder = ?`, holder)
 	rewind := admInput(epoch, session, "retry-5", "send it again")
@@ -1037,24 +1028,24 @@ func TestLedgerRewritesTheTranscriptOfARetry(t *testing.T) {
 	admAdmit(t, l, rewind, true)
 	after := admActive(t, st, session)
 	if len(after) != len(active)-1 || after[len(after)-2] != active[0] {
-		t.Fatalf("the active transcript after the rewind is %v, before it %v", after, active)
+		t.Fatalf("active transcript after rewind = %v, before = %v", after, active)
 	}
 	kept := fencedText(t, st, `SELECT model_only || ':' || display_kind || ':' || summary || ':' || content FROM messages WHERE id = ?`, after[len(after)-1])
 	if kept != "1:hidden:1:"+contexts.HandoffOnly(carrier) {
-		t.Fatalf("the kept handoff reads %q", kept)
+		t.Fatalf("preserved handoff = %q", kept)
 	}
 	if n := admNumber(t, st, `SELECT rewind_count FROM sessions WHERE id = ?`, session); n != 1 {
-		t.Fatalf("the session counts %d rewinds", n)
+		t.Fatalf("rewind_count = %d, want 1", n)
 	}
 	for request, want := range map[string]int64{"retry-1": 1, "retry-2": 0, "retry-3": 0, "retry-4": 0, "retry-5": 1} {
 		if n := admNumber(t, st, `SELECT COUNT(*) FROM admissions WHERE request_id = ?`, request); n != want {
-			t.Errorf("the ledger holds %d rows for %s, want %d", n, request, want)
+			t.Errorf("admissions count for %s = %d, want %d", request, n, want)
 		}
 	}
 }
 
-// A settled API input keeps a reference to each inline image it committed in place of its bytes and drops the client history, outside
-// the Responses API, in one write that keeps its digest; an input that is no longer a candidate is left alone
+// CompactAPIPayloads replaces inline images with digest references and clears non-Responses client
+// history while preserving payload digests.
 func TestLedgerCompactsSettledAPIPayloads(t *testing.T) {
 	t.Parallel()
 	st, l, epoch, session := admOpen(t)
@@ -1072,7 +1063,7 @@ func TestLedgerCompactsSettledAPIPayloads(t *testing.T) {
 	}
 	responses := admInput(epoch, session, "responses:1", "plain")
 	responses.Principal = "api:key"
-	responses.Payload = map[string]any{"text": "plain", "api_turn_v1": map[string]any{"history": []any{map[string]any{"role": "user", "content": "kept"}}}}
+	responses.Payload = map[string]any{"text": "plain", "api_turn_v1": map[string]any{"history": []any{map[string]any{"role": "user", "content": "saved"}}}}
 	first := admAdmit(t, l, chat, true)
 	second := admAdmit(t, l, responses, true)
 	admSettle(t, l, admClaim(t, l, epoch, session, first.ID))
@@ -1087,23 +1078,22 @@ func TestLedgerCompactsSettledAPIPayloads(t *testing.T) {
 	stored := `SELECT json_extract(payload_json, '$.text[1].image_url.url') || ':' || json_type(payload_json, '$.api_turn_v1.history')
 		FROM admissions WHERE admission_id = ?`
 	if got := fencedText(t, st, stored, first.ID); got != ledgerRetained+digest+":null" {
-		t.Fatalf("the compacted payload reads %q", got)
+		t.Fatalf("compacted payload = %q", got)
 	}
 	if got := fencedText(t, st, `SELECT json_type(payload_json, '$.api_turn_v1.history') FROM admissions WHERE admission_id = ?`, second.ID); got != "array" {
-		t.Fatalf("the Responses input keeps a history of type %q", got)
+		t.Fatalf("Responses history type = %q, want array", got)
 	}
 	if candidates, err := l.CompactionCandidates(ctx); err != nil || len(candidates) != 0 {
-		t.Fatalf("CompactionCandidates() after the compaction = %v, %v", candidates, err)
+		t.Fatalf("CompactionCandidates() after compaction = %v, %v", candidates, err)
 	}
 	admAdmit(t, l, chat, false)
 	if n, err := l.CompactAPIPayloads(ctx, nil); err != nil || n != 0 {
-		t.Fatalf("CompactAPIPayloads() of nothing = %d, %v", n, err)
+		t.Fatalf("CompactAPIPayloads(nil) = %d, %v", n, err)
 	}
 }
 
-// The media of an input are held while it is not terminal, the API media of every input are held for good, a hosted prompt holds the
-// documents it names under the media root, and a message mentions a file by the tail of its path in either form. The retirement
-// candidates keep the first record of each path until the collector drops them
+// Non-terminal admissions retain their media, API admissions retain media permanently, hosted prompts
+// retain documents under root, and messages retain media mentioned by digest tail.
 func TestLedgerKeepsMediaHeldByInputsAndHistory(t *testing.T) {
 	t.Parallel()
 	st, l, epoch, session := admOpen(t)
@@ -1141,15 +1131,15 @@ func TestLedgerKeepsMediaHeldByInputsAndHistory(t *testing.T) {
 		return strings.Join(paths, ",")
 	}
 	if got := unheld(0, false); got != "/m/b.png,/m/e.png" {
-		t.Fatalf("the unheld media are %s", got)
+		t.Fatalf("unheld media = %s", got)
 	}
 	admWritten(t, st, session, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: "see " + db + "/b.png"})
 	mark := admNumber(t, st, `SELECT MAX(id) FROM messages`)
 	if got := unheld(0, true); got != "/m/e.png" {
-		t.Fatalf("the unheld media after a mention are %s", got)
+		t.Fatalf("unheld media after mention = %s", got)
 	}
 	if got := unheld(mark, true); got != "/m/b.png,/m/e.png" {
-		t.Fatalf("the unheld media past the mark are %s", got)
+		t.Fatalf("unheld media after mark = %s", got)
 	}
 	admWritten(t, st, session, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_TOOL, Text: `{"p":"C:\\m\\` + de + `\\e.png"}`})
 	last, mentioned, err := l.HistoryMentions(ctx, refs)
@@ -1161,7 +1151,7 @@ func TestLedgerKeepsMediaHeldByInputsAndHistory(t *testing.T) {
 		t.Fatalf("SettledMedia() = %v, %v", media, err)
 	}
 	if _, err := l.UnheldMedia(ctx, []*jsonx.Object{jsonx.NewObject("sha256", da)}, 0, false, root); !errors.Is(err, fault.ErrPermanent) {
-		t.Fatalf("a reference without a path answered %v", err)
+		t.Fatalf("reference without path returned %v, want ErrPermanent", err)
 	}
 	if err := l.RecordRetiredMedia(ctx, []*jsonx.Object{refs[1], jsonx.NewObject("path", "/m/b.png", "sha256", "later")}); err != nil {
 		t.Fatal(err)
@@ -1173,18 +1163,18 @@ func TestLedgerKeepsMediaHeldByInputsAndHistory(t *testing.T) {
 		t.Fatalf("RetiredCandidates() = %+v, %v", candidates, err)
 	}
 	if spill, err := l.RetiredCandidates(ctx, authority.CandidateSpillover); err != nil || len(spill) != 0 {
-		t.Fatalf("RetiredCandidates() of spill files = %+v, %v", spill, err)
+		t.Fatalf("RetiredCandidates(spillover) = %+v, %v", spill, err)
 	}
 	if err := l.DropRetiredCandidates(ctx, []string{candidates[0].Key}); err != nil {
 		t.Fatal(err)
 	}
 	if left, err := l.RetiredCandidates(ctx, authority.CandidateMedia); err != nil || len(left) != 0 {
-		t.Fatalf("RetiredCandidates() after the drop = %+v, %v", left, err)
+		t.Fatalf("RetiredCandidates() after drop = %+v, %v", left, err)
 	}
 }
 
-// A stored result keeps the messages of a turn a summary rebuilt whole, cuts at the turn index the result names, keeps the user row the
-// model saw, escapes a _stored value of its own, and reads back the way it was given. A result that is not a JSON object is refused
+// Stored results preserve compressed summaries, trim to current_turn_user_idx, retain distinct
+// user rows, escape _stored values, and reject non-object results.
 func TestLedgerResultKeepsOneTurnAndOneReply(t *testing.T) {
 	t.Parallel()
 	read := func(result any, payload string) *jsonx.Object {
@@ -1207,7 +1197,7 @@ func TestLedgerResultKeepsOneTurnAndOneReply(t *testing.T) {
 	summarized := read(map[string]any{"_stored": "mine", "result": map[string]any{"_compressed": true, "messages": []any{
 		map[string]any{"role": "user", "content": "old"}, map[string]any{"role": "assistant", "content": "a"}}}}, `{"text":"new"}`)
 	if jsonx.Text(summarized.Value("_stored")) != "mine" || len(messages(summarized)) != 2 {
-		t.Fatalf("the summarized result reads back as %s", jsonx.Text(summarized))
+		t.Fatalf("summarized result = %s", jsonx.Text(summarized))
 	}
 	indexed := read(map[string]any{"result": map[string]any{"current_turn_user_idx": 1, "final_response": "b", "messages": []any{
 		map[string]any{"role": "assistant", "content": "a"},
@@ -1217,19 +1207,18 @@ func TestLedgerResultKeepsOneTurnAndOneReply(t *testing.T) {
 	row, _ := inner.Value("_turn_user_row").(*jsonx.Object)
 	if list := messages(indexed); len(list) != 1 || jsonx.Text(list[0].(*jsonx.Object).Value("content")) != "b" ||
 		jsonx.Text(row.Value("api_content")) != "asked with context" {
-		t.Fatalf("the indexed result reads back as %s", jsonx.Text(indexed))
+		t.Fatalf("indexed result = %s", jsonx.Text(indexed))
 	}
 	if _, err := ledgerResult([]any{"not", "an", "object"}, `{}`); err == nil {
-		t.Fatal("a result that is not an object was stored")
+		t.Fatal("non-object result was stored")
 	} else {
-		refusedWith(t, err, fault.ReasonInvalidParams, "a result that is not an object")
+		refusedWith(t, err, fault.ReasonInvalidParams, "non-object result")
 	}
 	_, err := loadResult(`[1]`)
-	refusedWith(t, err, fault.ReasonStorageUnavailable, "a stored result that is not an object")
+	refusedWith(t, err, fault.ReasonStorageUnavailable, "stored non-object result")
 }
 
-// admDrainAfter returns a gate that is open on its first open reads and draining after, and the count of its reads: the drain flag of the
-// owner as the store reads it at the gate point of each attempt
+// admDrainAfter returns a gate that allows the initial open reads and refuses later ones, plus the call counter.
 func admDrainAfter(open int) (authority.Gate, *int) {
 	reads := 0
 	return func() *authority.GateRefusal {
@@ -1241,26 +1230,25 @@ func admDrainAfter(open int) (authority.Gate, *int) {
 	}, &reads
 }
 
-// admConflict fails the test unless err is the admission_conflict refusal that names the request id as already admitted
+// admConflict fails the test unless err is an admission_conflict refusal for a duplicate request ID.
 func admConflict(t *testing.T, err error, what string) {
 	t.Helper()
 	refusal, ok := fault.Refused(err)
 	if !ok || refusal.Reason != fault.ReasonAdmissionConflict || refusal.Field != authority.AdmittedField || refusal.Detail != authority.AdmittedDetail {
-		t.Fatalf("%s: got %v, want the admission_conflict refusal of a request id admitted before", what, err)
+		t.Fatalf("%s: got %v, want admission_conflict for duplicate request ID", what, err)
 	}
 }
 
-// admRevision returns the runtime revision of the session
+// admRevision returns the session's runtime_revision.
 func admRevision(t *testing.T, st *store, session string) int64 {
 	t.Helper()
 	return admNumber(t, st, `SELECT runtime_revision FROM sessions WHERE id = ?`, session)
 }
 
-// admIDs returns the admission ids of the rows in order, joined by commas, or the text of err when the read failed, which no list of ids
-// a test expects equals
+// admIDs returns comma-joined admission IDs in order, or an error string if the query failed.
 func admIDs(rows []authority.Admission, err error) string {
 	if err != nil {
-		return "the read failed: " + err.Error()
+		return "read failed: " + err.Error()
 	}
 	var out []string
 	for _, row := range rows {
@@ -1269,10 +1257,8 @@ func admIDs(rows []authority.Admission, err error) string {
 	return strings.Join(out, ",")
 }
 
-// A gate is answered inside the write: on the admission after the queue cap, read on every attempt, and never on an exact replay; on the
-// claim right after the epoch fence, so it refuses before the session is read, before its unknown turn and before the head of its queue.
-// A refused claim writes nothing. A head names the input the caller saw at the front, or none, and the claim carries the highest
-// message id and the epoch the row held while queued
+// Gates are evaluated in-transaction after queue cap on Admit (skipped on exact replay) and
+// right after epoch check on Claim, writing nothing on refusal.
 func TestLedgerClaimAnswersItsGateRightAfterTheEpoch(t *testing.T) {
 	t.Parallel()
 	st, l, epoch, session := admOpen(t)
@@ -1280,28 +1266,28 @@ func TestLedgerClaimAnswersItsGateRightAfterTheEpoch(t *testing.T) {
 	draining := func(err error, what string) {
 		t.Helper()
 		if refusal, ok := fault.Refused(err); !ok || refusal.Reason != "runtime_draining" || refusal.Field != "runtime" || refusal.Detail != "draining" {
-			t.Fatalf("%s: got %v, want the gate's refusal with its field and detail", what, err)
+			t.Fatalf("%s: got %v, want gate refusal with field and detail", what, err)
 		}
 	}
 	if claimed, moved, err := l.Claim(ctx, epoch, session, nil, authority.HeadAt("")); claimed != nil || moved || err != nil {
-		t.Fatalf("a claim that saw nothing queued on an empty queue answered %+v, %v, %v", claimed, moved, err)
+		t.Fatalf("empty queue claim = %+v, %v, %v", claimed, moved, err)
 	}
 	open, reads := admDrainAfter(1)
 	in := admInput(epoch, session, "r0", "r0")
 	in.Gate = open
 	first := admAdmit(t, l, in, true)
 	if *reads < 1 {
-		t.Fatal("the admission never read its gate")
+		t.Fatal("admission did not evaluate gate")
 	}
 	closed, _ := admDrainAfter(0)
 	refused := admInput(epoch, session, "r1", "r1")
 	refused.Gate = closed
 	_, _, err := l.Admit(ctx, refused)
-	draining(err, "an admission the gate refused")
+	draining(err, "gate-refused admission")
 	replayGate, replayReads := admDrainAfter(0)
 	in.Gate = replayGate
 	if replay := admAdmit(t, l, in, false); replay.ID != first.ID || *replayReads != 0 {
-		t.Fatalf("the exact replay answered %+v after %d reads of its gate", replay, *replayReads)
+		t.Fatalf("exact replay = %+v after %d gate evaluations", replay, *replayReads)
 	}
 	lost := authoritySession(t, st)
 	stuck := admAdmit(t, l, admInput(epoch, lost, "s", "s"), true)
@@ -1310,40 +1296,39 @@ func TestLedgerClaimAnswersItsGateRightAfterTheEpoch(t *testing.T) {
 	}
 	gate := authority.GateRefusal{Reason: "runtime_draining", Field: "runtime", Detail: "draining"}.Gate()
 	_, _, err = l.Claim(ctx, epoch+1, session, gate, authority.QueueHead{})
-	staleEpoch(t, err, "a gated claim under an epoch this process does not hold")
+	staleEpoch(t, err, "gated claim under unheld epoch")
 	for _, target := range []string{session, "absent", lost} {
 		_, _, err := l.Claim(ctx, epoch, target, gate, authority.QueueHead{})
-		draining(err, "a gated claim of "+target)
+		draining(err, "gated claim on "+target)
 	}
 	if got := admStatus(t, st, first.ID); got != "queued:" {
-		t.Fatalf("the input reads %q after the refused claims", got)
+		t.Fatalf("input status = %q after refused claims, want queued:", got)
 	}
 	if generation := admNumber(t, st, `SELECT runtime_generation FROM sessions WHERE id = ?`, session); generation != 0 {
-		t.Fatalf("the refused claims moved the session to generation %d", generation)
+		t.Fatalf("session generation = %d after refused claims, want 0", generation)
 	}
 	_, _, err = l.Claim(ctx, epoch, "absent", nil, authority.QueueHead{})
-	refusedWith(t, err, fault.ReasonNotFound, "a claim of a session the store does not have")
+	refusedWith(t, err, fault.ReasonNotFound, "claim on missing session")
 	for _, head := range []authority.QueueHead{authority.HeadAt(""), authority.HeadAt("someone-else")} {
 		if claimed, moved, err := l.Claim(ctx, epoch, session, nil, head); claimed != nil || !moved || err != nil {
-			t.Fatalf("a claim behind the head %+v answered %+v, %v, %v", head, claimed, moved, err)
+			t.Fatalf("claim with stale head %+v = %+v, %v, %v", head, claimed, moved, err)
 		}
 	}
 	admWritten(t, st, session, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "before the claim"})
 	shut, _ := admDrainAfter(0)
 	_, _, err = l.Claim(ctx, epoch, session, shut, authority.HeadAt(first.ID))
-	draining(err, "a claim whose callable gate drains")
+	draining(err, "claim with draining callable gate")
 	opened, _ := admDrainAfter(1)
 	claimed, moved, err := l.Claim(ctx, epoch, session, opened, authority.HeadAt(first.ID))
 	mark := admNumber(t, st, `SELECT MAX(id) FROM messages`)
 	if err != nil || moved || claimed == nil || claimed.ID != first.ID || claimed.Status != authority.AdmissionStarted || claimed.Generation != 1 ||
 		claimed.QueuedEpoch != epoch || mark == 0 || claimed.TranscriptMark != mark {
-		t.Fatalf("the claim of the head answered %+v, %v, %v with the mark %d", claimed, moved, err, mark)
+		t.Fatalf("head claim = %+v, %v, %v with mark %d", claimed, moved, err, mark)
 	}
 }
 
-// ReturnClaim checks the epoch and then the row, puts back the epoch the row held while queued, keeps its place in the queue, and answers
-// a returned or never claimed row unchanged. A claim token the store moved past is stale_generation: another generation, a passed input
-// bound to the claim, a session at another generation, a settled turn and an unknown turn, and none of them writes
+// ReturnClaim checks epoch then row, restores queued epoch and queue position, returns unstarted
+// rows unchanged, and rejects stale tokens without modifying state.
 func TestLedgerReturnClaimRefusesEveryStaleToken(t *testing.T) {
 	t.Parallel()
 	st, l, first, session := admOpen(t)
@@ -1353,16 +1338,16 @@ func TestLedgerReturnClaimRefusesEveryStaleToken(t *testing.T) {
 	epoch := begunEpoch(t, st, "restarted")
 	claimed := admClaim(t, l, epoch, session, a.ID)
 	if claimed.QueuedEpoch != first || claimed.OwnerEpoch != epoch {
-		t.Fatalf("the claim reads %+v, want the queued epoch %d and the owner epoch %d", claimed, first, epoch)
+		t.Fatalf("claim = %+v, want queued epoch %d and owner epoch %d", claimed, first, epoch)
 	}
 	fence := claimed.Fence()
 	revision := admRevision(t, st, session)
 	_, err := l.ReturnClaim(ctx, authority.Fence{Epoch: first, Generation: fence.Generation}, a.ID, first)
-	staleEpoch(t, err, "a return under a retired epoch")
+	staleEpoch(t, err, "return under retired epoch")
 	_, err = l.ReturnClaim(ctx, fence, "absent", first)
-	refusedWith(t, err, fault.ReasonNotFound, "a return of an input the ledger does not have")
+	refusedWith(t, err, fault.ReasonNotFound, "return of missing admission")
 	_, err = l.ReturnClaim(ctx, authority.Fence{Epoch: epoch, Generation: fence.Generation + 1}, a.ID, first)
-	refusedWith(t, err, fault.ReasonStaleGeneration, "a return under another generation")
+	refusedWith(t, err, fault.ReasonStaleGeneration, "return under wrong generation")
 	for range 2 {
 		back, err := l.ReturnClaim(ctx, fence, a.ID, claimed.QueuedEpoch)
 		if err != nil || back.Status != authority.AdmissionQueued || back.OwnerEpoch != first || back.Generation != 0 || back.Seq != a.Seq ||
@@ -1371,14 +1356,14 @@ func TestLedgerReturnClaimRefusesEveryStaleToken(t *testing.T) {
 		}
 	}
 	if generation := admNumber(t, st, `SELECT runtime_generation FROM sessions WHERE id = ?`, session); generation != int64(fence.Generation)-1 {
-		t.Fatalf("the session is at generation %d after the return", generation)
+		t.Fatalf("session generation = %d after return", generation)
 	}
 	if after := admRevision(t, st, session); after != revision {
-		t.Fatalf("the return moved the revision from %d to %d", revision, after)
+		t.Fatalf("ReturnClaim moved revision from %d to %d", revision, after)
 	}
 	if never, err := l.ReturnClaim(ctx, fence, b.ID, 0); err != nil || never.ID != b.ID || never.Status != authority.AdmissionQueued ||
 		never.OwnerEpoch != first || never.Seq != b.Seq {
-		t.Fatalf("the return of an input never claimed answered %+v, %v", never, err)
+		t.Fatalf("ReturnClaim on unclaimed input = %+v, %v", never, err)
 	}
 	again := admClaim(t, l, epoch, session, a.ID)
 	fence = again.Fence()
@@ -1390,29 +1375,29 @@ func TestLedgerReturnClaimRefusesEveryStaleToken(t *testing.T) {
 	if _, _, err := l.Steer(ctx, fence, b.ID); err != nil {
 		t.Fatal(err)
 	}
-	stale("the return of a claim a passed input is bound to")
+	stale("return of claim with bound steering input")
 	if moved, err := l.RevertSteer(ctx, fence, b.ID); err != nil || !moved {
 		t.Fatalf("RevertSteer() = %v, %v", moved, err)
 	}
 	fencedExec(t, st, `UPDATE sessions SET runtime_generation = runtime_generation + 1 WHERE id = ?`, session)
-	stale("the return of a claim whose session moved to another generation")
+	stale("return of claim after session generation advanced")
 	fencedExec(t, st, `UPDATE sessions SET runtime_generation = runtime_generation - 1 WHERE id = ?`, session)
 	if got := admStatus(t, st, a.ID); got != "started:" {
-		t.Fatalf("the claim reads %q after the refused returns", got)
+		t.Fatalf("claim status = %q after refused returns, want started:", got)
 	}
 	admSettle(t, l, again)
-	stale("the return of a settled turn")
+	stale("return of settled turn")
 	later := admClaim(t, l, epoch, session, b.ID)
 	next := begunEpoch(t, st, "again")
 	_, err = l.ReturnClaim(ctx, authority.Fence{Epoch: next, Generation: later.Generation}, b.ID, first)
-	refusedWith(t, err, fault.ReasonStaleGeneration, "the return of a turn its epoch left unknown")
+	refusedWith(t, err, fault.ReasonStaleGeneration, "return of unknown turn from retired epoch")
 	if got := admStatus(t, st, b.ID); got != "unknown:" {
-		t.Fatalf("the turn of the retired epoch reads %q", got)
+		t.Fatalf("retired epoch turn status = %q, want unknown:", got)
 	}
 }
 
-// MarkUnknown refuses another generation, a queued input and a missing one, marks the started turn unknown with its passed inputs
-// settled and the revision moved forward once, and answers an unknown or terminal row with its status without a write
+// MarkUnknown increments session revision once per unknown transition, settles delivered steering
+// transfers, and returns existing unknown or terminal statuses idempotently.
 func TestLedgerMarkUnknownMovesTheRevisionOnce(t *testing.T) {
 	t.Parallel()
 	st, l, epoch, session := admOpen(t)
@@ -1426,46 +1411,43 @@ func TestLedgerMarkUnknownMovesTheRevisionOnce(t *testing.T) {
 	}
 	revision := admRevision(t, st, session)
 	_, err := l.MarkUnknown(ctx, authority.Fence{Epoch: epoch, Generation: claimed.Generation + 1}, a.ID, nil)
-	refusedWith(t, err, fault.ReasonStaleGeneration, "a mark under another generation")
+	refusedWith(t, err, fault.ReasonStaleGeneration, "mark under wrong generation")
 	_, err = l.MarkUnknown(ctx, claimed.Fence(), c.ID, nil)
-	refusedWith(t, err, fault.ReasonStaleGeneration, "a mark of a queued input")
+	refusedWith(t, err, fault.ReasonStaleGeneration, "mark of queued input")
 	_, err = l.MarkUnknown(ctx, claimed.Fence(), "absent", nil)
-	refusedWith(t, err, fault.ReasonNotFound, "a mark of an input the ledger does not have")
+	refusedWith(t, err, fault.ReasonNotFound, "mark of missing admission")
 	if status, err := l.MarkUnknown(ctx, claimed.Fence(), a.ID, map[string]bool{b.ID: true}); err != nil || status != authority.AdmissionUnknown {
 		t.Fatalf("MarkUnknown() = %s, %v", status, err)
 	}
 	if got := admStatus(t, st, b.ID); got != "terminal:interrupted" {
-		t.Fatalf("the delivered passed input reads %q", got)
+		t.Fatalf("delivered steering input status = %q, want terminal:interrupted", got)
 	}
 	if after := admRevision(t, st, session); after != revision+1 {
-		t.Fatalf("the mark moved the revision from %d to %d", revision, after)
+		t.Fatalf("MarkUnknown moved revision from %d to %d", revision, after)
 	}
 	if status, err := l.MarkUnknown(ctx, claimed.Fence(), a.ID, nil); err != nil || status != authority.AdmissionUnknown {
-		t.Fatalf("the repeated mark answered %s, %v", status, err)
+		t.Fatalf("repeated MarkUnknown = %s, %v", status, err)
 	}
 	if after := admRevision(t, st, session); after != revision+1 {
-		t.Fatalf("the repeated mark moved the revision to %d", after)
+		t.Fatalf("repeated MarkUnknown changed revision to %d", after)
 	}
 	if _, err := l.ResolveUnknown(ctx, epoch, a.ID, claimed.Generation, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	resolved := admRevision(t, st, session)
 	if resolved != revision+2 {
-		t.Fatalf("the resolution moved the revision from %d to %d", revision+1, resolved)
+		t.Fatalf("ResolveUnknown moved revision from %d to %d", revision+1, resolved)
 	}
 	if status, err := l.MarkUnknown(ctx, claimed.Fence(), a.ID, nil); err != nil || status != authority.AdmissionTerminal {
-		t.Fatalf("the mark of a settled turn answered %s, %v", status, err)
+		t.Fatalf("MarkUnknown on settled turn = %s, %v", status, err)
 	}
 	if after := admRevision(t, st, session); after != resolved {
-		t.Fatalf("the mark of a settled turn moved the revision from %d to %d", resolved, after)
+		t.Fatalf("MarkUnknown on settled turn changed revision from %d to %d", resolved, after)
 	}
 }
 
-// Settle checks the outcome before the epoch, then the row and the fence. A failure inside its write rolls back the executions it ended,
-// the boundary it wrote and the passed inputs it decided, and the retry settles the whole turn once: the executions on the session and on
-// the session its lineage reached last end, a delivered passed input is steered, one never delivered goes back to its place, the stored
-// result keeps the turn's work from before a steer, and the next claim takes the next generation. Cancel answers a settled input
-// unchanged and refuses a running one
+// Settle is atomic across worker retirement, boundary writing, result storage, and steering
+// decisions. Cancel is idempotent for terminal admissions and refuses running turns.
 func TestLedgerSettleCommitsWholeOrNothing(t *testing.T) {
 	t.Parallel()
 	st, l, epoch, session := admOpen(t)
@@ -1476,7 +1458,7 @@ func TestLedgerSettleCommitsWholeOrNothing(t *testing.T) {
 	b := admAdmit(t, l, admInput(epoch, session, "b", "b"), true)
 	c := admAdmit(t, l, admInput(epoch, session, "c", "c"), true)
 	_, err := l.Settle(ctx, authority.Fence{Epoch: epoch, Generation: 1}, a.ID, authority.OutcomeCompleted, nil, nil, nil)
-	refusedWith(t, err, fault.ReasonStaleGeneration, "the settlement of an input no turn took")
+	refusedWith(t, err, fault.ReasonStaleGeneration, "Settle on unclaimed input")
 	claimed := admClaim(t, l, epoch, session, a.ID)
 	fence := claimed.Fence()
 	for _, id := range []string{b.ID, c.ID} {
@@ -1491,25 +1473,25 @@ func TestLedgerSettleCommitsWholeOrNothing(t *testing.T) {
 	}
 	revision := admRevision(t, st, session)
 	_, err = l.Settle(ctx, authority.Fence{Epoch: epoch + 1, Generation: fence.Generation}, a.ID, authority.OutcomeCancelled, nil, nil, nil)
-	refusedWith(t, err, fault.ReasonInvalidParams, "a cancelled settlement under a stale epoch")
+	refusedWith(t, err, fault.ReasonInvalidParams, "cancelled outcome under stale epoch")
 	_, err = l.Settle(ctx, fence, "absent", authority.OutcomeCompleted, nil, nil, nil)
-	refusedWith(t, err, fault.ReasonNotFound, "the settlement of an input the ledger does not have")
+	refusedWith(t, err, fault.ReasonNotFound, "Settle on missing admission")
 	_, err = l.Settle(ctx, authority.Fence{Epoch: epoch, Generation: fence.Generation + 1}, a.ID, authority.OutcomeCompleted, nil, nil, nil)
-	refusedWith(t, err, fault.ReasonStaleGeneration, "a settlement under another generation")
+	refusedWith(t, err, fault.ReasonStaleGeneration, "Settle under wrong generation")
 	_, err = l.Settle(ctx, fence, a.ID, authority.OutcomeCompleted, map[string]any{"result": math.NaN()}, map[string]bool{b.ID: true},
 		&authority.TurnBoundary{Notice: "Stopped."})
-	refusedWith(t, err, fault.ReasonInvalidParams, "a settlement whose result has no JSON form")
+	refusedWith(t, err, fault.ReasonInvalidParams, "Settle with non-JSON result")
 	executions := `SELECT group_concat(status, ',') FROM (SELECT status FROM worker_executions WHERE execution_id IN ('turn-run', 'tip-run')
 		ORDER BY execution_id)`
 	if got := fencedText(t, st, executions); got != "registered,registered" {
-		t.Fatalf("the executions of the turn read %q after the rolled back settlement", got)
+		t.Fatalf("worker statuses = %q after rolled-back Settle, want registered,registered", got)
 	}
 	if got := admStatus(t, st, a.ID) + " " + admStatus(t, st, b.ID); got != "started: terminal:steering" {
-		t.Fatalf("the turn and its passed input read %q after the rolled back settlement", got)
+		t.Fatalf("admission statuses = %q after rolled-back Settle", got)
 	}
 	if n := admNumber(t, st, `SELECT COUNT(*) FROM messages WHERE session_id = ?`, session); n != 0 || admRevision(t, st, session) != revision ||
 		fencedText(t, st, `SELECT COALESCE(result_json, '') FROM admissions WHERE admission_id = ?`, a.ID) != "" {
-		t.Fatalf("the rolled back settlement left %d messages, the revision %d or a stored result", n, admRevision(t, st, session))
+		t.Fatalf("rolled-back Settle left %d messages, revision %d, or stored result", n, admRevision(t, st, session))
 	}
 	seq := fencedText(t, st, `SELECT seq FROM admissions WHERE admission_id = ?`, c.ID)
 	messages := []any{
@@ -1517,27 +1499,27 @@ func TestLedgerSettleCommitsWholeOrNothing(t *testing.T) {
 		map[string]any{"role": "assistant", "content": "", "tool_calls": []any{map[string]any{"id": "c1", "type": "function",
 			"function": map[string]any{"name": "t", "arguments": "{}"}}}},
 		map[string]any{"role": "tool", "tool_call_id": "c1", "content": "out"},
-		map[string]any{"role": "user", "content": "keep going", "display_kind": "steer"},
+		map[string]any{"role": "user", "content": "follow up", "display_kind": "steer"},
 		map[string]any{"role": "assistant", "content": "done"},
 	}
 	result := map[string]any{"result": map[string]any{"final_response": "done", "messages": messages}}
 	settled, err := l.Settle(ctx, fence, a.ID, authority.OutcomeCompleted, result, map[string]bool{b.ID: true, c.ID: false}, nil)
 	if err != nil || settled.Status != authority.AdmissionTerminal || settled.Outcome != authority.OutcomeCompleted {
-		t.Fatalf("the retried settlement answered %+v, %v", settled, err)
+		t.Fatalf("retried Settle() = %+v, %v", settled, err)
 	}
 	if got := fencedText(t, st, executions); got != "terminal,terminal" {
-		t.Fatalf("the executions of the turn read %q after the settlement", got)
+		t.Fatalf("worker statuses = %q after Settle, want terminal,terminal", got)
 	}
 	row := `SELECT status || ':' || COALESCE(outcome, '') || ':' || COALESCE(generation, '') || ':' || (settled_at IS NULL) || ':' || seq
 		FROM admissions WHERE admission_id = ?`
 	if got := fencedText(t, st, row, b.ID); !strings.HasPrefix(got, "terminal:steered:"+strconv.FormatInt(int64(fence.Generation), 10)+":0:") {
-		t.Fatalf("the delivered passed input reads %q", got)
+		t.Fatalf("delivered steering input = %q", got)
 	}
 	if got := fencedText(t, st, row, c.ID); got != "queued:::1:"+seq {
-		t.Fatalf("the passed input that was never delivered reads %q", got)
+		t.Fatalf("undelivered steering input = %q", got)
 	}
 	if after := admRevision(t, st, session); after != revision+1 {
-		t.Fatalf("the settlement moved the revision from %d to %d", revision, after)
+		t.Fatalf("Settle moved revision from %d to %d", revision, after)
 	}
 	found, err := l.SettledResult(ctx, a.ID, nil)
 	if err != nil || found == nil {
@@ -1550,31 +1532,30 @@ func TestLedgerSettleCommitsWholeOrNothing(t *testing.T) {
 		roles = append(roles, roleOf(message))
 	}
 	if !slices.Equal(roles, []string{"assistant", "tool", "user", "assistant"}) {
-		t.Fatalf("the stored result keeps the roles %v", roles)
+		t.Fatalf("stored result roles = %v", roles)
 	}
 	if again, err := l.Cancel(ctx, epoch, a.ID); err != nil || again.Status != authority.AdmissionTerminal || again.Outcome != authority.OutcomeCompleted {
-		t.Fatalf("the cancel of a settled input answered %+v, %v", again, err)
+		t.Fatalf("Cancel on settled input = %+v, %v", again, err)
 	}
 	_, err = l.Cancel(ctx, epoch, "absent")
-	refusedWith(t, err, fault.ReasonNotFound, "the cancel of an input the ledger does not have")
+	refusedWith(t, err, fault.ReasonNotFound, "Cancel on missing admission")
 	next := admClaim(t, l, epoch, session, c.ID)
 	if next.Generation != fence.Generation+1 {
-		t.Fatalf("the next claim took generation %d after %d", next.Generation, fence.Generation)
+		t.Fatalf("next claim generation = %d after %d", next.Generation, fence.Generation)
 	}
 	_, err = l.Cancel(ctx, epoch, c.ID)
-	refusedWith(t, err, fault.ReasonStaleGeneration, "the cancel of a running turn")
+	refusedWith(t, err, fault.ReasonStaleGeneration, "Cancel on running turn")
 }
 
-// ResolveUnknown refuses an input that is not unknown. A capture of the owner epoch of the turn commits its outcome and result, and the
-// transcript then gets the hedged boundary on an open tail in place of the notice. A capture from another epoch is left out: the turn
-// settles interrupted with no result, and the notice is written. A resolved turn replays
+// ResolveUnknown refuses non-unknown rows, commits same-epoch captured results with the hedged
+// boundary, and ignores foreign-epoch captures while writing the caller's notice.
 func TestLedgerResolveUnknownCommitsOnlyItsOwnCapture(t *testing.T) {
 	t.Parallel()
 	st, l, epoch, session := admOpen(t)
 	ctx := t.Context()
 	a := admAdmit(t, l, admInput(epoch, session, "a", "a"), true)
 	_, err := l.ResolveUnknown(ctx, epoch, a.ID, 1, "", nil)
-	refusedWith(t, err, fault.ReasonStaleGeneration, "the resolution of a queued input")
+	refusedWith(t, err, fault.ReasonStaleGeneration, "ResolveUnknown on queued input")
 	claimed := admClaim(t, l, epoch, session, a.ID)
 	admWritten(t, st, session, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "lost"})
 	if _, err := l.MarkUnknown(ctx, claimed.Fence(), a.ID, nil); err != nil {
@@ -1582,23 +1563,23 @@ func TestLedgerResolveUnknownCommitsOnlyItsOwnCapture(t *testing.T) {
 	}
 	_, err = l.ResolveUnknown(ctx, epoch, a.ID, claimed.Generation, "", &authority.CapturedResult{Outcome: authority.OutcomeRejected,
 		Result: map[string]any{}})
-	refusedWith(t, err, fault.ReasonInvalidParams, "a captured outcome outside the list")
-	captured := &authority.CapturedResult{Outcome: authority.OutcomeCompleted, Result: map[string]any{"result": map[string]any{"final_response": "kept"}}}
+	refusedWith(t, err, fault.ReasonInvalidParams, "invalid captured outcome")
+	captured := &authority.CapturedResult{Outcome: authority.OutcomeCompleted, Result: map[string]any{"result": map[string]any{"final_response": "saved"}}}
 	for range 2 {
 		resolved, err := l.ResolveUnknown(ctx, epoch, a.ID, claimed.Generation, "ignored", captured)
 		if err != nil || resolved.Status != authority.AdmissionTerminal || resolved.Outcome != authority.OutcomeCompleted {
-			t.Fatalf("the resolution with a capture of this epoch answered %+v, %v", resolved, err)
+			t.Fatalf("captured ResolveUnknown = %+v, %v", resolved, err)
 		}
 	}
 	found, err := l.SettledResult(ctx, a.ID, nil)
 	if err != nil || found == nil {
 		t.Fatalf("SettledResult() = %+v, %v", found, err)
 	}
-	if inner, _ := found.Result.Value("result").(*jsonx.Object); jsonx.Text(inner.Value("final_response")) != "kept" {
-		t.Fatalf("the captured result reads %s", jsonx.Text(found.Result))
+	if inner, _ := found.Result.Value("result").(*jsonx.Object); jsonx.Text(inner.Value("final_response")) != "saved" {
+		t.Fatalf("captured result = %s", jsonx.Text(found.Result))
 	}
 	if tail := admTail(t, st, session); tail != "assistant:"+ledgerFailedTurn+":"+ledgerHedged {
-		t.Fatalf("the transcript ends %q after the captured resolution", tail)
+		t.Fatalf("transcript tail = %q after captured resolution", tail)
 	}
 	b := admAdmit(t, l, admInput(epoch, session, "b", "b"), true)
 	second := admClaim(t, l, epoch, session, b.ID)
@@ -1607,27 +1588,26 @@ func TestLedgerResolveUnknownCommitsOnlyItsOwnCapture(t *testing.T) {
 	next := begunEpoch(t, st, "next")
 	execution := `SELECT status FROM worker_executions WHERE execution_id = 'lost-turn'`
 	if got := fencedText(t, st, execution); got != "unknown" {
-		t.Fatalf("the execution of the lost turn reads %q after its epoch ended", got)
+		t.Fatalf("lost turn execution status = %q after epoch retirement, want unknown", got)
 	}
 	notice := "An automated delivery was interrupted."
 	resolved, err := l.ResolveUnknown(ctx, next, b.ID, second.Generation, notice, &authority.CapturedResult{Outcome: authority.OutcomeCompleted,
 		Result: map[string]any{"result": map[string]any{}}})
 	if err != nil || resolved.Outcome != authority.OutcomeInterrupted {
-		t.Fatalf("the resolution with a capture of another epoch answered %+v, %v", resolved, err)
+		t.Fatalf("foreign-epoch ResolveUnknown = %+v, %v", resolved, err)
 	}
 	if got, err := l.SettledResult(ctx, b.ID, nil); err != nil || got != nil {
-		t.Fatalf("the resolution kept the capture of another epoch: %+v, %v", got, err)
+		t.Fatalf("foreign-epoch capture persisted: %+v, %v", got, err)
 	}
 	if tail := admTail(t, st, session); tail != "assistant:"+ledgerFailedTurn+":"+notice {
-		t.Fatalf("the transcript ends %q after the resolution of another epoch's turn", tail)
+		t.Fatalf("transcript tail = %q after foreign-epoch resolution", tail)
 	}
 	if got := fencedText(t, st, execution); got != "terminal" {
-		t.Fatalf("the execution of the resolved turn reads %q", got)
+		t.Fatalf("resolved turn execution status = %q, want terminal", got)
 	}
 }
 
-// The walk along the line of summaries refuses a session the store does not have, a line that leads back into itself and a line of more
-// steps than ledgerChainCap, and follows a line of exactly the cap's sessions to its end
+// ledgerChain rejects missing sessions, cycles, and chains exceeding ledgerChainCap.
 func TestLedgerChainRefusesALoopAndAnOverlongLine(t *testing.T) {
 	t.Parallel()
 	st, _, _, _ := admOpen(t)
@@ -1639,12 +1619,12 @@ func TestLedgerChainRefusesALoopAndAnOverlongLine(t *testing.T) {
 	}
 	db := readDB(t, st)
 	_, err := ledgerChain(ctx, db, "absent")
-	refusedWith(t, err, fault.ReasonNotFound, "the line of a session the store does not have")
+	refusedWith(t, err, fault.ReasonNotFound, "missing session chain")
 	a, b := authoritySession(t, st), authoritySession(t, st)
 	continued(a, b)
 	continued(b, a)
 	_, err = ledgerChain(ctx, db, a)
-	refusedWith(t, err, fault.ReasonAdmissionConflict, "a line of summaries that leads back into itself")
+	refusedWith(t, err, fault.ReasonAdmissionConflict, "cyclic compression chain")
 	line := []string{authoritySession(t, st)}
 	for range ledgerChainCap - 1 {
 		next := authoritySession(t, st)
@@ -1652,15 +1632,14 @@ func TestLedgerChainRefusesALoopAndAnOverlongLine(t *testing.T) {
 		line = append(line, next)
 	}
 	if chain, err := ledgerChain(ctx, db, line[0]); err != nil || !slices.Equal(chain, line) {
-		t.Fatalf("the line of %d sessions walked to %d sessions, %v", len(line), len(chain), err)
+		t.Fatalf("chain of %d sessions returned %d sessions, %v", len(line), len(chain), err)
 	}
 	continued(line[len(line)-1], authoritySession(t, st))
 	_, err = ledgerChain(ctx, db, line[0])
-	refusedWith(t, err, fault.ReasonAdmissionConflict, "a line of summaries longer than icebath follows")
+	refusedWith(t, err, fault.ReasonAdmissionConflict, "overlong compression chain")
 }
 
-// Recover counts only the inputs it marks: an ended epoch that left only a running execution is taken over with a count of zero, and the
-// execution it marked unknown still holds the queue of its session
+// Recover counts only marked admissions, while orphaned running workers transition to unknown with count 0.
 func TestLedgerRecoverCountsOnlyInputs(t *testing.T) {
 	t.Parallel()
 	st, l, epoch, session := admOpen(t)
@@ -1673,16 +1652,14 @@ func TestLedgerRecoverCountsOnlyInputs(t *testing.T) {
 		t.Fatalf("Recover() = %d, %v", marked, err)
 	}
 	if got := fencedText(t, st, `SELECT status FROM worker_executions WHERE execution_id = 'orphan'`); got != "unknown" {
-		t.Fatalf("the execution of the ended epoch reads %q", got)
+		t.Fatalf("retired-epoch execution status = %q, want unknown", got)
 	}
 	admAdmit(t, l, admInput(epoch, session, "r1", "r1"), true)
 	_, _, err := l.Claim(ctx, epoch, session, nil, authority.QueueHead{})
-	refusedWith(t, err, fault.ReasonUnknownExecution, "a claim behind an execution the recovery marked unknown")
+	refusedWith(t, err, fault.ReasonUnknownExecution, "claim behind unknown execution")
 }
 
-// SettledResult checks the epoch before the row, even for a missing one, then the owner of the row. A turn still running answers with no
-// result to its owner and nil to any other reader, a settled result reads back detached, a cancelled input answers nil, a retired copy
-// keeps its result for either reader, and a turn of an earlier epoch of the process is another owner's
+// SettledResult checks epoch, row existence, and owner fence, returning detached results for live and retired rows.
 func TestLedgerSettledResultFencesTheEpochThenTheRowThenTheOwner(t *testing.T) {
 	t.Parallel()
 	st, l, epoch, session := admOpen(t)
@@ -1692,18 +1669,18 @@ func TestLedgerSettledResultFencesTheEpochThenTheRowThenTheOwner(t *testing.T) {
 	fence := claimed.Fence()
 	for _, id := range []string{a.ID, "missing"} {
 		_, err := l.SettledResult(ctx, id, &authority.Fence{Epoch: epoch + 7, Generation: fence.Generation})
-		staleEpoch(t, err, "a result read under an epoch this process does not hold")
+		staleEpoch(t, err, "SettledResult under unheld epoch")
 	}
 	for _, owner := range []*authority.Fence{nil, &fence} {
 		_, err := l.SettledResult(ctx, "missing", owner)
-		refusedWith(t, err, fault.ReasonNotFound, "a result read of an input the ledger does not have")
+		refusedWith(t, err, fault.ReasonNotFound, "SettledResult on missing admission")
 	}
 	if running, err := l.SettledResult(ctx, a.ID, &fence); err != nil || running == nil || running.Result != nil ||
 		running.Admission.Status != authority.AdmissionStarted {
-		t.Fatalf("the owner read of a running turn answered %+v, %v", running, err)
+		t.Fatalf("owner SettledResult on running turn = %+v, %v", running, err)
 	}
 	if running, err := l.SettledResult(ctx, a.ID, nil); err != nil || running != nil {
-		t.Fatalf("a read of a running turn answered %+v, %v", running, err)
+		t.Fatalf("SettledResult on running turn = %+v, %v", running, err)
 	}
 	if _, err := l.Settle(ctx, fence, a.ID, authority.OutcomeCompleted, map[string]any{"result": map[string]any{"final_response": "done"}},
 		nil, nil); err != nil {
@@ -1715,19 +1692,19 @@ func TestLedgerSettledResultFencesTheEpochThenTheRowThenTheOwner(t *testing.T) {
 	}
 	inner, _ := found.Result.Value("result").(*jsonx.Object)
 	if jsonx.Text(inner.Value("final_response")) != "done" || inner.Len() != 1 {
-		t.Fatalf("the settled result reads %s", jsonx.Text(found.Result))
+		t.Fatalf("settled result = %s", jsonx.Text(found.Result))
 	}
 	inner.Set("final_response", "mutated")
 	again, err := l.SettledResult(ctx, a.ID, nil)
 	if err != nil || again == nil || jsonx.Text(again.Result.Value("result").(*jsonx.Object).Value("final_response")) != "done" {
-		t.Fatalf("a change to a read result reached the store: %+v, %v", again, err)
+		t.Fatalf("mutating returned result affected store: %+v, %v", again, err)
 	}
 	c := admAdmit(t, l, admInput(epoch, session, "c", "c"), true)
 	if _, err := l.Cancel(ctx, epoch, c.ID); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := l.SettledResult(ctx, c.ID, nil); err != nil || got != nil {
-		t.Fatalf("the result read of a cancelled input answered %+v, %v", got, err)
+		t.Fatalf("SettledResult on cancelled input = %+v, %v", got, err)
 	}
 	fencedExec(t, st, `INSERT INTO retired_admissions (admission_id, seq, request_id, principal_id, session_id, payload_digest, intent, outcome,
 		owner_epoch, generation, result_json, retired_at) VALUES ('gone-1', 99, 'idem', 'local:p', 'deleted', 'd', 'queue', 'completed', ?, 3,
@@ -1736,28 +1713,27 @@ func TestLedgerSettledResultFencesTheEpochThenTheRowThenTheOwner(t *testing.T) {
 		got, err := l.SettledResult(ctx, "gone-1", owner)
 		if err != nil || got == nil || got.Admission.Seq != 99 || got.Admission.Status != authority.AdmissionTerminal || got.Admission.Retired.IsZero() ||
 			!jsonx.Equal(got.Result.Value("answer"), 42) {
-			t.Fatalf("the result read of a retired copy answered %+v, %v", got, err)
+			t.Fatalf("SettledResult on retired row = %+v, %v", got, err)
 		}
 	}
 	newer := begunEpoch(t, st, "newer")
 	_, err = l.SettledResult(ctx, a.ID, &authority.Fence{Epoch: newer, Generation: fence.Generation})
-	refusedWith(t, err, fault.ReasonStaleGeneration, "the owner read of a turn of the earlier epoch")
+	refusedWith(t, err, fault.ReasonStaleGeneration, "owner SettledResult from earlier epoch")
 }
 
-// Every check of an input runs before the store is read, so an invalid input is invalid_params also under a stale epoch and writes
-// nothing, and the stored intent is the one given
+// Admit validates inputs before consulting the store, failing with invalid_params even under a stale epoch.
 func TestLedgerAdmitChecksItsInputBeforeTheStore(t *testing.T) {
 	t.Parallel()
 	st, l, epoch, session := admOpen(t)
 	ctx := t.Context()
 	for what, change := range map[string]func(in *authority.Input){
-		"an empty principal":             func(in *authority.Input) { in.Principal = "" },
-		"a principal of 1025 characters": func(in *authority.Input) { in.Principal = authority.Principal(strings.Repeat("p", 1025)) },
-		"an empty session id":            func(in *authority.Input) { in.Session = "" },
-		"an empty request id":            func(in *authority.Input) { in.Request = "" },
-		"a payload that is a list":       func(in *authority.Input) { in.Payload = []any{} },
-		"a payload with a NaN":           func(in *authority.Input) { in.Payload = map[string]any{"bad": math.NaN()} },
-		"an intent outside the list":     func(in *authority.Input) { in.Intent = "later" },
+		"empty principal":          func(in *authority.Input) { in.Principal = "" },
+		"1025-character principal": func(in *authority.Input) { in.Principal = authority.Principal(strings.Repeat("p", 1025)) },
+		"empty session id":         func(in *authority.Input) { in.Session = "" },
+		"empty request id":         func(in *authority.Input) { in.Request = "" },
+		"list payload":             func(in *authority.Input) { in.Payload = []any{} },
+		"NaN in payload":           func(in *authority.Input) { in.Payload = map[string]any{"bad": math.NaN()} },
+		"unrecognized intent":      func(in *authority.Input) { in.Intent = "later" },
 	} {
 		for _, at := range []authority.Epoch{epoch, epoch + 1} {
 			in := admInput(at, session, "fresh", "x")
@@ -1767,33 +1743,32 @@ func TestLedgerAdmitChecksItsInputBeforeTheStore(t *testing.T) {
 		}
 	}
 	if n := admNumber(t, st, `SELECT COUNT(*) FROM admissions`); n != 0 {
-		t.Fatalf("the refused inputs left %d rows", n)
+		t.Fatalf("refused inputs left %d rows, want 0", n)
 	}
 	for _, intent := range authority.Intents() {
 		in := admInput(epoch, session, "intent-"+string(intent), "x")
 		in.Intent = intent
 		if row := admAdmit(t, l, in, true); row.Intent != intent {
-			t.Fatalf("the input admitted with the intent %s reads %s", intent, row.Intent)
+			t.Fatalf("admitted intent = %s, want %s", row.Intent, intent)
 		}
 	}
 }
 
-// A conflict over an admitted request id names the request id, live and retired alike. Once a delete moved a settled input to the
-// tombstones and retired its session, an exact retry answers the tombstone without a write, another payload conflicts, another request
-// id is not_found, the live reads no longer see the input while Get still does, and a later input takes a higher sequence number
+// Retired sessions answer exact retries from tombstones, fail conflicting payloads, reject unseen
+// request IDs with not_found, and remain visible to Get while hidden from Find and Match.
 func TestLedgerAnswersARetiredSessionFromItsTombstones(t *testing.T) {
 	t.Parallel()
 	st, l, epoch, session := admOpen(t)
 	ctx := t.Context()
 	in := admInput(epoch, session, "r1", "r1")
 	if got, err := l.RetiredReplay(ctx, in); got != nil || err != nil {
-		t.Fatalf("the replay on a live session answered %+v, %v", got, err)
+		t.Fatalf("RetiredReplay on live session = %+v, %v", got, err)
 	}
 	a := admAdmit(t, l, in, true)
 	changed := in
 	changed.Payload = map[string]any{"text": "changed"}
 	_, _, err := l.Admit(ctx, changed)
-	admConflict(t, err, "another payload for a live input")
+	admConflict(t, err, "conflicting payload on live input")
 	admSettle(t, l, admClaim(t, l, epoch, session, a.ID))
 	fencedExec(t, st, `INSERT INTO retired_admissions (admission_id, seq, request_id, principal_id, session_id, payload_digest, intent, outcome,
 		owner_epoch, generation, result_json, retired_at) SELECT admission_id, seq, request_id, principal_id, session_id, payload_digest, intent,
@@ -1804,51 +1779,50 @@ func TestLedgerAnswersARetiredSessionFromItsTombstones(t *testing.T) {
 	replayed, created, err := l.Admit(ctx, in)
 	if err != nil || created || replayed.ID != a.ID || replayed.Seq != a.Seq || replayed.Status != authority.AdmissionTerminal ||
 		replayed.Outcome != authority.OutcomeCompleted || replayed.Payload.Len() != 0 || replayed.Retired.IsZero() {
-		t.Fatalf("the retry on the retired session answered %+v, %v, %v", replayed, created, err)
+		t.Fatalf("retry on retired session = %+v, %v, %v", replayed, created, err)
 	}
 	if got, err := l.RetiredReplay(ctx, in); err != nil || got == nil || got.ID != a.ID {
 		t.Fatalf("RetiredReplay() = %+v, %v", got, err)
 	}
 	_, _, err = l.Admit(ctx, changed)
-	admConflict(t, err, "another payload for a retired input")
+	admConflict(t, err, "conflicting payload on retired input")
 	_, err = l.RetiredReplay(ctx, changed)
-	admConflict(t, err, "the replay of another payload for a retired input")
+	admConflict(t, err, "RetiredReplay with conflicting payload")
 	fresh := in
 	fresh.Request = "fresh"
 	_, _, err = l.Admit(ctx, fresh)
-	refusedWith(t, err, fault.ReasonNotFound, "a new request id on a retired session")
+	refusedWith(t, err, fault.ReasonNotFound, "new request ID on retired session")
 	_, err = l.RetiredReplay(ctx, fresh)
-	refusedWith(t, err, fault.ReasonNotFound, "the replay of a request id the retired session never admitted")
+	refusedWith(t, err, fault.ReasonNotFound, "RetiredReplay for unseen request ID")
 	stale := in
 	stale.Epoch = epoch + 1
 	_, err = l.RetiredReplay(ctx, stale)
-	staleEpoch(t, err, "a replay under an epoch this process does not hold")
+	staleEpoch(t, err, "RetiredReplay under unheld epoch")
 	nobody := in
 	nobody.Principal = ""
 	_, err = l.RetiredReplay(ctx, nobody)
-	refusedWith(t, err, fault.ReasonInvalidParams, "a replay without a principal")
+	refusedWith(t, err, fault.ReasonInvalidParams, "RetiredReplay without principal")
 	if n := admNumber(t, st, `SELECT COUNT(*) FROM admissions`); n != count {
-		t.Fatalf("the answers on the retired session wrote %d rows", n-count)
+		t.Fatalf("retired-session reads wrote %d rows", n-count)
 	}
 	if found, err := l.Find(ctx, in.Principal, session, "r1"); err != nil || found != nil {
-		t.Fatalf("Find() of a retired input = %+v, %v", found, err)
+		t.Fatalf("Find(retired) = %+v, %v", found, err)
 	}
 	request := "r1"
 	if got := admIDs(l.Match(ctx, authority.AdmissionFilter{Request: &request})); got != "" {
-		t.Fatalf("the live match found %q", got)
+		t.Fatalf("live Match found %q", got)
 	}
 	if got, err := l.Get(ctx, a.ID); err != nil || got == nil || got.Seq != a.Seq || got.Status != authority.AdmissionTerminal ||
 		got.Outcome != authority.OutcomeCompleted || got.Payload.Len() != 0 {
-		t.Fatalf("Get() of a retired input = %+v, %v", got, err)
+		t.Fatalf("Get(retired) = %+v, %v", got, err)
 	}
 	other := authoritySession(t, st)
 	if later := admAdmit(t, l, admInput(epoch, other, "r2", "r2"), true); later.Seq <= a.Seq {
-		t.Fatalf("a later input took the sequence number %d after the retired %d", later.Seq, a.Seq)
+		t.Fatalf("later input seq = %d after retired %d", later.Seq, a.Seq)
 	}
 }
 
-// The gate comes before every extra of an input: a gated input is refused with the gate's reason where its extra would refuse with its
-// own, and neither refusal writes
+// Gate checks run before all admission extras and write nothing on refusal.
 func TestLedgerGateComesBeforeEveryExtra(t *testing.T) {
 	t.Parallel()
 	st, l, epoch, session := admOpen(t)
@@ -1865,9 +1839,9 @@ func TestLedgerGateComesBeforeEveryExtra(t *testing.T) {
 		what, reason string
 		extra        func(in *authority.Input)
 	}{
-		{"a replacement of a started input", fault.ReasonAdmissionStarted, func(in *authority.Input) { in.Replaces = started.ID }},
-		{"a supersede of a missing input", fault.ReasonStaleGeneration, func(in *authority.Input) { in.Supersedes = "absent" }},
-		{"an API request id another session spent", fault.ReasonAdmissionConflict, func(in *authority.Input) {
+		{"replacement of started input", fault.ReasonAdmissionStarted, func(in *authority.Input) { in.Replaces = started.ID }},
+		{"supersede of missing input", fault.ReasonStaleGeneration, func(in *authority.Input) { in.Supersedes = "absent" }},
+		{"API request ID spent by another session", fault.ReasonAdmissionConflict, func(in *authority.Input) {
 			in.Request = "api-req"
 			in.Target = &authority.APITarget{Settings: map[string]any{}, ClientKey: true}
 		}},
@@ -1885,15 +1859,15 @@ func TestLedgerGateComesBeforeEveryExtra(t *testing.T) {
 		}
 	}
 	if n := admNumber(t, st, `SELECT COUNT(*) FROM admissions`); n != count {
-		t.Fatalf("the refused inputs wrote %d rows", n-count)
+		t.Fatalf("refused inputs wrote %d rows", n-count)
 	}
 	if got := admStatus(t, st, started.ID); got != "started:" {
-		t.Fatalf("the started input reads %q after the refusals", got)
+		t.Fatalf("started input status = %q after refusals, want started:", got)
 	}
 }
 
-// A rehome onto the session the inputs are already on moves each of the two sessions forward, as upstream does, and keeps the exact
-// retries. A nil list of statuses matches any status and an empty one matches none
+// Self-rehoming increments the session revision and preserves exact retries. HasPending distinguishes
+// nil statuses (any status) from empty slices (no match).
 func TestLedgerRehomesOntoItsOwnSessionAndReadsEmptyStatuses(t *testing.T) {
 	t.Parallel()
 	st, l, epoch, session := admOpen(t)
@@ -1905,10 +1879,10 @@ func TestLedgerRehomesOntoItsOwnSessionAndReadsEmptyStatuses(t *testing.T) {
 		t.Fatalf("RehomeQueued() = %v, %v", moved, err)
 	}
 	if revision := admRevision(t, st, session); revision != 2 {
-		t.Fatalf("the rehome onto its own session left the revision at %d", revision)
+		t.Fatalf("self-rehome revision = %d, want 2", revision)
 	}
 	if replay := admAdmit(t, l, admInput(epoch, session, "a", "a"), false); replay.ID != a.ID || replay.Seq != a.Seq {
-		t.Fatalf("the retry after the rehome answered %+v", replay)
+		t.Fatalf("retry after rehome = %+v", replay)
 	}
 	for _, check := range []struct {
 		sessions []string
@@ -1928,9 +1902,8 @@ func TestLedgerRehomesOntoItsOwnSessionAndReadsEmptyStatuses(t *testing.T) {
 	}
 }
 
-// Match combines its filters, returns every session's row for one sender and request id in sequence order and nothing for a value no row
-// has; List of a session with no rows is empty; Latest takes the newest row by sequence number of any status whose payload has the marker
-// at its top level, and ignores another session's rows
+// Match filters in sequence order, List returns empty for missing sessions, and Latest returns
+// the newest row in the session containing the top-level payload marker.
 func TestLedgerMatchesAndFindsTheNewestMarkedInput(t *testing.T) {
 	t.Parallel()
 	st, l, epoch, session := admOpen(t)
@@ -1959,7 +1932,7 @@ func TestLedgerMatchesAndFindsTheNewestMarkedInput(t *testing.T) {
 		}
 	}
 	if got := admIDs(l.List(ctx, "absent", false)); got != "" {
-		t.Fatalf("the list of a session with no rows is %q", got)
+		t.Fatalf("List(absent) = %q, want empty", got)
 	}
 	tip := authoritySession(t, st)
 	marked := func(target, request, text string) authority.Input {
@@ -2006,8 +1979,7 @@ func TestLedgerMatchesAndFindsTheNewestMarkedInput(t *testing.T) {
 	latest("absent", "native_text_v1", "")
 }
 
-// Each store file keeps its own ledger: an epoch of one store is stale in another that began none, and the same identity admits apart
-// in each, where a claim in one leaves the other's input queued
+// Separate store files maintain independent epochs, admissions, and queue states.
 func TestLedgerKeepsEachStoreApart(t *testing.T) {
 	t.Parallel()
 	here, l, epoch, session := admOpen(t)
@@ -2016,22 +1988,20 @@ func TestLedgerKeepsEachStoreApart(t *testing.T) {
 	elsewhere := ledger{there}
 	away := authoritySession(t, there)
 	_, _, err := elsewhere.Admit(ctx, admInput(epoch, away, "r1", "x"))
-	staleEpoch(t, err, "an admission under the epoch of another store")
+	staleEpoch(t, err, "admission under epoch from another store")
 	theirs := begunEpoch(t, there, "there")
 	mine := admAdmit(t, l, admInput(epoch, session, "r1", "x"), true)
 	row := admAdmit(t, elsewhere, admInput(theirs, away, "r1", "x"), true)
 	if got, err := elsewhere.Get(ctx, mine.ID); err != nil || got != nil && got.ID != row.ID {
-		t.Fatalf("the other store reads this store's input as %+v, %v", got, err)
+		t.Fatalf("other store Get(mine.ID) = %+v, %v", got, err)
 	}
 	admClaim(t, elsewhere, theirs, away, row.ID)
 	if got := admStatus(t, here, mine.ID); got != "queued:" {
-		t.Fatalf("a claim in the other store left this input %q", got)
+		t.Fatalf("local input status = %q after claim in other store, want queued:", got)
 	}
 }
 
-// The ledger outlives the process that wrote it: after that process ended, the next one reads the settled input and its result as they
-// were, an exact retry answers it, another payload conflicts, the queue holds the input that waited, and the next claim takes the next
-// generation
+// Ledger rows, results, retries, conflicts, and queued items persist across process restarts.
 func TestLedgerKeepsItsLifecycleForTheNextProcess(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -2055,26 +2025,25 @@ func TestLedgerKeepsItsLifecycleForTheNextProcess(t *testing.T) {
 	l := ledger{st}
 	if got, err := l.Get(ctx, a.ID); err != nil || got == nil || got.Seq != settled.Seq || got.Status != settled.Status || got.Outcome != settled.Outcome ||
 		got.Generation != settled.Generation || got.OwnerEpoch != dead || !got.Settled.Equal(settled.Settled) {
-		t.Fatalf("the settled input reads %+v, %v after its process ended, want %+v", got, err, settled)
+		t.Fatalf("settled input after restart = %+v, %v, want %+v", got, err, settled)
 	}
 	if replay := admAdmit(t, l, admInput(epoch, session, "r1", "x"), false); replay.ID != a.ID || replay.Status != authority.AdmissionTerminal {
-		t.Fatalf("the retry after the process ended answered %+v", replay)
+		t.Fatalf("retry after restart = %+v", replay)
 	}
 	_, _, err = l.Admit(ctx, admInput(epoch, session, "r1", "changed"))
-	admConflict(t, err, "another payload after the process ended")
+	admConflict(t, err, "conflicting payload after restart")
 	if got := admIDs(l.List(ctx, session, true)); got != b.ID {
-		t.Fatalf("the queue holds %q after the process ended", got)
+		t.Fatalf("pending queue after restart = %q, want %s", got, b.ID)
 	}
 	if next := admClaim(t, l, epoch, session, b.ID); next.Generation != claimed.Generation+1 {
-		t.Fatalf("the next claim took generation %d after %d", next.Generation, claimed.Generation)
+		t.Fatalf("next claim generation = %d after %d", next.Generation, claimed.Generation)
 	}
 	if found, err := l.SettledResult(ctx, a.ID, nil); err != nil || found == nil || !jsonx.Equal(found.Result.Value("answer"), 42) {
-		t.Fatalf("the settled result reads %+v, %v after the process ended", found, err)
+		t.Fatalf("SettledResult after restart = %+v, %v", found, err)
 	}
 }
 
-// A result list is read the way Python's dict() reads it: pairs given as lists, texts of two characters or objects of two keys, a later
-// equal key replacing the value, keys that are not texts written as JSON writes them. Anything else is refused as invalid_params
+// Result lists normalize key-value pairs using Python dict() rules and reject malformed inputs with invalid_params.
 func TestLedgerResultReadsAListTheWayDictDoes(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -2086,7 +2055,7 @@ func TestLedgerResultReadsAListTheWayDictDoes(t *testing.T) {
 		{[]any{"ab"}, `{"a":"b"}`},
 		{[]any{map[string]any{"x": 1, "y": 2}}, `{"x":"y"}`},
 		{[]any{[]any{1, "one"}, []any{true, "first"}, []any{2.5, "half"}}, `{"1":"first","2.5":"half"}`},
-		{[]any{[]any{nil, "none"}}, `{"null":"none"}`},
+		{[]any{[]any{nil, "missing"}}, `{"null":"missing"}`},
 		{[]any{"\xed\xa0\xbd\xed\xb8\x80"}, "{\"�\":\"�\"}"},
 		{map[string]any{"text": "finished"}, `{"text":"finished"}`},
 	} {
@@ -2098,13 +2067,12 @@ func TestLedgerResultReadsAListTheWayDictDoes(t *testing.T) {
 	for _, bad := range []any{[]any{[]any{"a"}}, []any{"abc"}, []any{1}, []any{[]any{[]any{}, 1}}, []any{[]any{map[string]any{}, 1}},
 		[]any{[]any{"a", 1}, []any{1, 2}}, []any{[]any{nil, 1}, []any{2, 3}}, "text", 5} {
 		_, err := ledgerResult(bad, `{}`)
-		refusedWith(t, err, fault.ReasonInvalidParams, fmt.Sprintf("the result %#v", bad))
+		refusedWith(t, err, fault.ReasonInvalidParams, fmt.Sprintf("result %#v", bad))
 	}
 }
 
-// The image check of the API compaction reads base64 the way the upstream decoder reads it: padded text of the alphabet alone, with the
-// bits a last group leaves over read whatever they are. A compacted payload always has the text key, null when the input had none, and a
-// Responses input keeps its history
+// imageBytes decodes padded base64 images cleanly while compactAPIPayload preserves text keys
+// and Responses API history.
 func TestLedgerReadsInlineImagesTheWayUpstreamDoes(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -2133,24 +2101,22 @@ func TestLedgerReadsInlineImagesTheWayUpstreamDoes(t *testing.T) {
 	history := func() *jsonx.Object { return jsonx.NewObject("history", []any{"earlier"}) }
 	untexted := compactAPIPayload(jsonx.NewObject("api_turn_v1", history()), "chat:1")
 	if text, held := untexted.Get("text"); !held || text != nil {
-		t.Fatalf("the compacted payload of an input without text has text %v, %v", text, held)
+		t.Fatalf("compacted untexted payload text = %v, %v, want nil, true", text, held)
 	}
 	if kept, held := untexted.Value("api_turn_v1").(*jsonx.Object).Get("history"); !held || kept != nil {
-		t.Fatalf("the compacted payload keeps the history %v, %v", kept, held)
+		t.Fatalf("compacted payload history = %v, %v, want nil, true", kept, held)
 	}
 	texted := compactAPIPayload(jsonx.NewObject("text", "plain", "api_turn_v1", history()), "chat:2")
 	if text := texted.Value("text"); text != "plain" {
-		t.Fatalf("the compacted payload changed its text to %v", text)
+		t.Fatalf("compacted payload text = %v, want plain", text)
 	}
 	if kept := compactAPIPayload(jsonx.NewObject("api_turn_v1", history()), "responses:1"); kept != nil {
-		t.Fatalf("a Responses input lost its history: %v", kept)
+		t.Fatalf("Responses payload unexpectedly compacted: %v", kept)
 	}
 }
 
-// The next process's epoch takes over the turn of a process that ended: the started input reads unknown, a recovery finds nothing left
-// to mark, a claim on its session is refused unknown_execution, a settlement under the ended epoch is stale_epoch, a queued input of
-// another sender still cancels, and the pending list holds only the unknown turn (upstream test_runtime_admission.py
-// test_admission_retry_claim_and_restart_are_fenced, the restart half; the takeover marks the turn when the epoch begins, design 1.5)
+// Beginning a new epoch marks started turns from closed epochs unknown, blocking new claims
+// and rejecting stale-epoch settlements while allowing other queued cancellations.
 func TestLedgerFencesTheTurnOfAnEndedProcess(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -2175,31 +2141,28 @@ func TestLedgerFencesTheTurnOfAnEndedProcess(t *testing.T) {
 	}
 	epoch := begunEpoch(t, st, "replacement")
 	if epoch <= dead {
-		t.Fatalf("the replacement began the epoch %d after %d", epoch, dead)
+		t.Fatalf("replacement epoch = %d after %d", epoch, dead)
 	}
 	l := ledger{st}
 	if marked, err := l.Recover(ctx, epoch); err != nil || marked != 0 {
-		t.Fatalf("Recover() after the takeover = %d, %v", marked, err)
+		t.Fatalf("Recover() after takeover = %d, %v", marked, err)
 	}
 	if got := admStatus(t, st, second.ID); got != "unknown:" {
-		t.Fatalf("the turn of the ended process reads %q", got)
+		t.Fatalf("closed-process turn status = %q, want unknown:", got)
 	}
 	_, _, err := l.Claim(ctx, epoch, session, nil, authority.QueueHead{})
-	refusedWith(t, err, fault.ReasonUnknownExecution, "a claim behind the turn of the ended process")
+	refusedWith(t, err, fault.ReasonUnknownExecution, "claim behind closed-process turn")
 	_, err = l.Settle(ctx, running.Fence(), second.ID, authority.OutcomeCompleted, nil, nil, nil)
-	staleEpoch(t, err, "a settlement under the epoch of the ended process")
+	staleEpoch(t, err, "settlement under closed-process epoch")
 	if cancelled, err := l.Cancel(ctx, epoch, third.ID); err != nil || cancelled.Outcome != authority.OutcomeCancelled {
-		t.Fatalf("Cancel() of the queued input = %+v, %v", cancelled, err)
+		t.Fatalf("Cancel() of queued input = %+v, %v", cancelled, err)
 	}
 	if got := admIDs(l.List(ctx, session, true)); got != second.ID {
-		t.Fatalf("the pending inputs are %q, want the unknown turn %s", got, second.ID)
+		t.Fatalf("pending inputs = %q, want %s", got, second.ID)
 	}
 }
 
-// A failure of SQLite inside the admission write answers that failure and leaves no row, and one inside the claim leaves the session at
-// its generation and the input queued, so neither is acknowledged in part, and the next try without the failure lands whole (upstream
-// test_runtime_admission.py test_sqlite_failure_never_acknowledges_or_partially_claims; the wait out of another process's lock is the
-// write ladder's, which write_test.go pins)
+// SQLite errors during Admit or Claim roll back atomically without partial state changes.
 func TestLedgerSQLiteFailureLeavesNothingAcknowledged(t *testing.T) {
 	t.Parallel()
 	st, l, epoch, session := admOpen(t)
@@ -2207,39 +2170,37 @@ func TestLedgerSQLiteFailureLeavesNothingAcknowledged(t *testing.T) {
 	in := admInput(epoch, session, "one", "hello")
 	fencedExec(t, st, `CREATE TRIGGER refuse_admission BEFORE INSERT ON admissions BEGIN SELECT RAISE(ABORT, 'admission fixture'); END`)
 	if _, _, err := l.Admit(ctx, in); !errors.Is(err, fault.ErrPermanent) {
-		t.Fatalf("an admission whose insert failed answered %v, want the permanent store failure", err)
+		t.Fatalf("failed insert Admit() = %v, want ErrPermanent", err)
 	}
 	if got := admIDs(l.List(ctx, session, false)); got != "" {
-		t.Fatalf("the failed admission left the rows %q", got)
+		t.Fatalf("failed Admit left rows %q", got)
 	}
 	fencedExec(t, st, `DROP TRIGGER refuse_admission`)
 	row := admAdmit(t, l, in, true)
 	fencedExec(t, st, `CREATE TRIGGER refuse_claim BEFORE UPDATE ON admissions BEGIN SELECT RAISE(ABORT, 'claim fixture'); END`)
 	if _, _, err := l.Claim(ctx, epoch, session, nil, authority.QueueHead{}); !errors.Is(err, fault.ErrPermanent) {
-		t.Fatalf("a claim whose update failed answered %v, want the permanent store failure", err)
+		t.Fatalf("failed update Claim() = %v, want ErrPermanent", err)
 	}
 	if generation := admNumber(t, st, `SELECT runtime_generation FROM sessions WHERE id = ?`, session); generation != 0 {
-		t.Fatalf("the failed claim left the session at generation %d", generation)
+		t.Fatalf("failed Claim changed session generation to %d", generation)
 	}
 	if got := admStatus(t, st, row.ID); got != "queued:" {
-		t.Fatalf("the failed claim left the input %q", got)
+		t.Fatalf("failed Claim left input status %q, want queued:", got)
 	}
 	fencedExec(t, st, `DROP TRIGGER refuse_claim`)
 	if claimed := admClaim(t, l, epoch, session, row.ID); claimed.Generation != 1 {
-		t.Fatalf("the claim after the failure took generation %d", claimed.Generation)
+		t.Fatalf("post-failure Claim generation = %d, want 1", claimed.Generation)
 	}
 }
 
-// A payload with a lone surrogate is stored as valid UTF-8 with the surrogate escaped, keeps its exact retry through a rehome, and answers
-// one identity for a split surrogate pair and its character, while the replacement character in place of the lone surrogate is another
-// input. The compaction of a settled API input rewrites such a payload and keeps the surrogate (upstream test_runtime_admission.py
-// test_a_lone_surrogate_in_an_admission_payload_survives_rehome_and_compaction)
+// Lone surrogates in payloads are stored as escaped valid UTF-8, combine surrogate pairs into
+// single code points, and survive rehome and API payload compaction.
 func TestLedgerKeepsALoneSurrogateThroughRehomeAndCompaction(t *testing.T) {
 	t.Parallel()
 	st, l, epoch, session := admOpen(t)
 	ctx := t.Context()
 	other := authoritySession(t, st)
-	lone := "truncated byte \xed\xb3\x83; explicit pair "
+	lone := "truncated byte \xed\xb3\x83, explicit pair "
 	split, joined := lone+"\xed\xa0\xbc\xed\xbe\xae", lone+"\xf0\x9f\x8e\xae"
 	in := admInput(epoch, session, "surrogate", split)
 	first := admAdmit(t, l, in, true)
@@ -2249,14 +2210,14 @@ func TestLedgerKeepsALoneSurrogateThroughRehomeAndCompaction(t *testing.T) {
 	in.Session = other
 	for _, again := range []authority.Input{in, admInput(epoch, other, "surrogate", joined)} {
 		if replay := admAdmit(t, l, again, false); replay.ID != first.ID {
-			t.Fatalf("the retry on the new session answered %+v, want the row %s", replay, first.ID)
+			t.Fatalf("retry on new session = %+v, want row %s", replay, first.ID)
 		}
 	}
-	_, _, err := l.Admit(ctx, admInput(epoch, other, "surrogate", "truncated byte \xef\xbf\xbd; explicit pair \xf0\x9f\x8e\xae"))
-	admConflict(t, err, "the replacement character in place of the lone surrogate")
+	_, _, err := l.Admit(ctx, admInput(epoch, other, "surrogate", "truncated byte \xef\xbf\xbd, explicit pair \xf0\x9f\x8e\xae"))
+	admConflict(t, err, "replacement character instead of lone surrogate")
 	raw := fencedText(t, st, `SELECT payload_json FROM admissions WHERE admission_id = ?`, first.ID)
 	if stored, err := storedPayload(raw); !utf8.ValidString(raw) || err != nil || stored.Value("text") != joined {
-		t.Fatalf("the stored payload is %q, want valid UTF-8 that reads back as %q", raw, joined)
+		t.Fatalf("stored payload = %q, want valid UTF-8 decoding to %q", raw, joined)
 	}
 	api := authoritySession(t, st)
 	chat := admInput(epoch, api, "req", "")
@@ -2272,25 +2233,23 @@ func TestLedgerKeepsALoneSurrogateThroughRehomeAndCompaction(t *testing.T) {
 	data, _ := compacted.Value("api_turn_v1").(*jsonx.Object)
 	history, held := data.Get("history")
 	if err != nil || compacted.Value("text") != joined || !held || history != nil {
-		t.Fatalf("the compacted payload is %v, %v, want the text %q and a null history", compacted, err, joined)
+		t.Fatalf("compacted payload = %v, %v, want text %q and null history", compacted, err, joined)
 	}
 }
 
-// A settled result and a captured result committed by the resolution of an unknown turn are stored as valid UTF-8 in which a split
-// surrogate pair joins into its character and only a lone surrogate becomes the replacement character (upstream test_runtime_admission.py
-// test_settlement_and_captured_recovery_sanitize_only_unpaired_surrogates)
+// Settled and captured results combine valid surrogate pairs and replace only unpaired surrogates with U+FFFD.
 func TestLedgerStoresResultsWithOnlyLoneSurrogatesReplaced(t *testing.T) {
 	t.Parallel()
 	st, l, epoch, session := admOpen(t)
 	ctx := t.Context()
-	note := "truncated byte \xed\xb3\x83; explicit pair \xed\xa0\xbc\xed\xbe\xae"
-	want := "truncated byte " + string(utf8.RuneError) + "; explicit pair \xf0\x9f\x8e\xae"
+	note := "truncated byte \xed\xb3\x83, explicit pair \xed\xa0\xbc\xed\xbe\xae"
+	want := "truncated byte " + string(utf8.RuneError) + ", explicit pair \xf0\x9f\x8e\xae"
 	stored := func(id, what string) {
 		t.Helper()
 		raw := fencedText(t, st, `SELECT result_json FROM admissions WHERE admission_id = ?`, id)
 		found, err := l.SettledResult(ctx, id, nil)
 		if !utf8.ValidString(raw) || err != nil || found == nil || found.Result.Value("note") != want {
-			t.Fatalf("%s is stored as %q and reads back as %+v, %v, want the note %q", what, raw, found, err, want)
+			t.Fatalf("%s stored as %q, decoded=%+v, %v, want note %q", what, raw, found, err, want)
 		}
 	}
 	a := admAdmit(t, l, admInput(epoch, session, "settle", "hello"), true)
@@ -2298,7 +2257,7 @@ func TestLedgerStoresResultsWithOnlyLoneSurrogatesReplaced(t *testing.T) {
 	if _, err := l.Settle(ctx, claimed.Fence(), a.ID, authority.OutcomeCompleted, map[string]any{"note": note}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	stored(a.ID, "the settled result")
+	stored(a.ID, "settled result")
 	b := admAdmit(t, l, admInput(epoch, session, "recover", "hello again"), true)
 	second := admClaim(t, l, epoch, session, b.ID)
 	if _, err := l.MarkUnknown(ctx, second.Fence(), b.ID, nil); err != nil {
@@ -2307,7 +2266,7 @@ func TestLedgerStoresResultsWithOnlyLoneSurrogatesReplaced(t *testing.T) {
 	resolved, err := l.ResolveUnknown(ctx, epoch, b.ID, second.Generation, "", &authority.CapturedResult{Outcome: authority.OutcomeCompleted,
 		Result: map[string]any{"note": note}})
 	if err != nil || resolved.Status != authority.AdmissionTerminal || resolved.Outcome != authority.OutcomeCompleted {
-		t.Fatalf("ResolveUnknown() with the captured result = %+v, %v", resolved, err)
+		t.Fatalf("ResolveUnknown() with captured result = %+v, %v", resolved, err)
 	}
-	stored(b.ID, "the captured result")
+	stored(b.ID, "captured result")
 }

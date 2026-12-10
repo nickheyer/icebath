@@ -9,25 +9,20 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// pointerFor is how long the pointer stays worth a look after it last moved.
+// pointerFor is how long the pointer remains a gaze target after moving.
 const pointerFor = 4 * time.Second
 
-// lookable reports whether the mood lets the pet look at something: idle, waiting on the user, or reviewing. The other moods keep their
-// own moves.
+// lookable reports whether state allows head-tracking instead of a mood animation.
 func lookable(state pet.State) bool {
 	return state == pet.Idle || state == pet.Waiting || state == pet.Review
 }
 
-// canLook reports whether the pet may turn its head in the mood: looking around is on, the mood allows it, and the sheet has the looking
-// poses.
+// canLook reports whether head-tracking is enabled, allowed by state, and supported by the sheet.
 func (c *companion) canLook(state pet.State) bool {
 	return c.set.look && lookable(state) && c.ways >= pet.Directions
 }
 
-// turn returns the Look frame that the head shows this beat, and -1 for the mood's moves. While the pet may look, the head turns one step
-// toward what is worth a look, through Rest to the frame facing front when that lies over the pet itself. Once nothing is worth a look,
-// the head turns one step back toward Rest and then the mood's moves resume. A mood with its own moves ends a look at once, and a sheet
-// without looking poses never looks.
+// turn advances the pet's head toward the active point of interest, returning a Look frame index or -1 for mood animations.
 func (c *companion) turn(state pet.State, a tui.Activity, doing bool) int {
 	if !c.canLook(state) {
 		c.head = -1
@@ -57,15 +52,14 @@ func (c *companion) turn(state pet.State, a tui.Activity, doing bool) int {
 	return c.head
 }
 
-// lookAt returns the direction from the pet toward the current point of interest, pet.Front for a point over the pet itself, and false for
-// nothing or a hidden pet: the pointer while it moved recently, otherwise the waiting approval or question, otherwise a visible toast,
-// otherwise the session's activity spot in the window.
+// lookAt returns the direction from the pet toward the highest-priority target (pointer, waiting prompt, toast, or activity spot),
+// pet.Front if over the pet, or false if none.
 func (c *companion) lookAt(a tui.Activity, doing bool) (int, bool) {
 	l := c.shown
 	if !c.seat.ok || !c.inset.shown || l == nil {
 		return 0, false
 	}
-	// The box is the pet's frame inside its padding and its border
+	// Compute the pet box including padding and border.
 	box := wm.Box{X: c.seat.x + c.inset.x, Y: c.seat.y + c.inset.y, W: l.cols + 2*(1+boxPadX), H: l.rows + 2*(1+boxPadY)}
 	m := c.kit.WM
 	x, y, moved, pointed := m.Pointer()
@@ -90,16 +84,16 @@ func (c *companion) lookAt(a tui.Activity, doing bool) (int, bool) {
 	if cw <= 0 || ch <= 0 {
 		cw, ch = 1, 2
 	}
-	// The cells are doubled, so the box's middle and the target cell's middle stay whole numbers
+	// Double cell coordinates so box and target centers remain integers.
 	dx, dy := (2*at.X+1)-(2*box.X+box.W), (2*at.Y+1)-(2*box.Y+box.H)
 	return pet.Direction(float64(dx*cw), float64(dy*ch)), true
 }
 
-// lookWords returns whether the shown pet looks around, for /pet info.
+// lookWords returns the head-tracking status text for /pet info.
 func (c *companion) lookWords() string {
 	switch {
 	case c.ways < pet.Directions:
-		return "off because its sheet has no looking poses"
+		return "off (sheet has no looking poses)"
 	case !c.set.look:
 		return "off"
 	}

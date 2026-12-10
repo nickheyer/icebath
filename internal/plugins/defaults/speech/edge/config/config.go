@@ -8,6 +8,6 @@ const (
 	Voice         = Key + ".voice"
 	Speed         = Key + "." + speechconfig.ServiceSpeed
 	MaxTextLength = Key + "." + speechconfig.MaxTextLength
-	// Characters one Edge request takes when its setting is unset
+	// DefaultLimit is the default per-request character limit for Edge TTS.
 	DefaultLimit = 5000
 )

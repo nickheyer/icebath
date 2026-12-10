@@ -14,9 +14,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/transport"
 )
 
-// TestCountSendsTheToolChoiceInTheToolConfig checks the count of a request at a loopback Bedrock: the converse fields it sends carry the
-// tool choice in the toolConfig with the tools and the history as blocks, never a tool_choice field, and a request that chooses none is
-// counted without tools, its history as text, as it is sent.
+// TestCountSendsTheToolChoiceInTheToolConfig verifies that Count forwards toolConfig.toolChoice with tools and omits toolConfig when tool_choice="none".
 func TestCountSendsTheToolChoiceInTheToolConfig(t *testing.T) {
 	var mu sync.Mutex
 	var counted []map[string]any
@@ -28,7 +26,7 @@ func TestCountSendsTheToolChoiceInTheToolConfig(t *testing.T) {
 		data, _ := io.ReadAll(r.Body)
 		var body map[string]any
 		if err := json.Unmarshal(data, &body); err != nil {
-			http.Error(w, "the body is no JSON", http.StatusBadRequest)
+			http.Error(w, "invalid JSON body", http.StatusBadRequest)
 			return
 		}
 		mu.Lock()
@@ -43,13 +41,13 @@ func TestCountSendsTheToolChoiceInTheToolConfig(t *testing.T) {
 		tokens, err := c.Count(t.Context(), &provider.Request{Model: "model-a", Messages: toolHistory(), Tools: lookup,
 			Extra: map[string]any{"tool_choice": choice}})
 		if err != nil || tokens != 42 {
-			t.Fatalf("the count with the choice %s came to %d, %v", choice, tokens, err)
+			t.Fatalf("Count(%s) = %d, err=%v", choice, tokens, err)
 		}
 	}
 	mu.Lock()
 	defer mu.Unlock()
 	if len(counted) != 2 {
-		t.Fatalf("Bedrock was asked %d counts, want 2", len(counted))
+		t.Fatalf("expected 2 count requests, got %d", len(counted))
 	}
 	input, _ := counted[0]["input"].(map[string]any)
 	converse, _ := input["converse"].(map[string]any)
@@ -57,19 +55,17 @@ func TestCountSendsTheToolChoiceInTheToolConfig(t *testing.T) {
 	sameJSON(t, "counted messages", converse["messages"], historyBlocks)
 	sameJSON(t, "counted system", converse["system"], `[{"text": "Answer briefly."}]`)
 	if _, leaked := converse["tool_choice"]; leaked {
-		t.Errorf("the count carried a tool_choice field: %v", converse["tool_choice"])
+		t.Errorf("count request leaked tool_choice: %v", converse["tool_choice"])
 	}
 	input, _ = counted[1]["input"].(map[string]any)
 	converse, _ = input["converse"].(map[string]any)
 	if _, config := converse["toolConfig"]; config {
-		t.Errorf("the count of a request that chose none carried the toolConfig %v", converse["toolConfig"])
+		t.Errorf("tool_choice=none count unexpectedly sent toolConfig: %v", converse["toolConfig"])
 	}
 	sameJSON(t, "counted messages", converse["messages"], historyText)
 }
 
-// TestRefusedToolChoiceIsLeftToTheModel checks that Bedrock's refusal of a forced tool choice teaches the request to leave the choice to the
-// model, which the next request then does with its tools still there, and that a refusal of a request without a tool choice teaches no
-// such lesson.
+// TestRefusedToolChoiceIsLeftToTheModel verifies that rejecting toolConfig.toolChoice teaches a lesson to drop it while retaining tools.
 func TestRefusedToolChoiceIsLeftToTheModel(t *testing.T) {
 	c := converseClient(t, "http://127.0.0.1:9", provider.Spec{Name: "kind-a"})
 	request := &provider.Request{Model: "model-a", Messages: toolHistory(), Tools: lookup, Extra: map[string]any{"tool_choice": "required"}}
@@ -78,13 +74,13 @@ func TestRefusedToolChoiceIsLeftToTheModel(t *testing.T) {
 		Message: "ValidationException: This model doesn't support the toolConfig.toolChoice.any field. Remove toolConfig.toolChoice.any and try again."}
 	lessons := readConverse(failure, sent, provider.Facts{})
 	if len(lessons) != 1 || lessons[0] != (transport.Lesson{Field: fieldToolChoice, Remedy: provider.RemedyDrop}) {
-		t.Fatalf("the refusal taught %v", lessons)
+		t.Fatalf("unexpected lessons: %v", lessons)
 	}
 	facts := provider.Facts{}
 	facts.Refuse(lessons[0].Field, lessons[0].Remedy)
 	sameJSON(t, "toolConfig", c.bodyOf(t, request, facts)["toolConfig"], `{"tools": [`+lookupSpec("lookup")+`]}`)
 	unchosen := c.bodyOf(t, &provider.Request{Model: "model-a", Messages: toolHistory(), Tools: lookup}, provider.Facts{})
 	if slices.Contains(readConverse(failure, unchosen, provider.Facts{}), transport.Lesson{Field: fieldToolChoice, Remedy: provider.RemedyDrop}) {
-		t.Error("a refusal of a request without a tool choice taught to drop the tool choice")
+		t.Error("unexpectedly learned to drop toolChoice when none was requested")
 	}
 }

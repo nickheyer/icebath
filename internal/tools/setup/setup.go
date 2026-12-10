@@ -17,14 +17,14 @@ type steps struct {
 	tools *tools.Tools
 }
 
-// Registers the step of the tools: which the agent may use, and the keys and programs those that are on still lack
+// Register adds the tools setup step to the setup registry.
 func Register(host *setup.Setup, tl *tools.Tools) {
 	host.Register(steps{tools: tl})
 }
 
 func (s steps) Steps(*config.Config) []setup.Step {
 	return []setup.Step{{Step: firstrun.Step{ID: "tools", Title: "Tools", Order: 70, Slash: "/tools",
-		About: "What the agent may use, such as the web, a browser, images and code, and the keys or programs those that are on need."},
+		About: "Configure web, browser, image, and code tools and their required keys or programs."},
 		Look: s.look}}
 }
 

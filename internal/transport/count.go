@@ -6,7 +6,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// The count the provider of the client underneath gives of a request, as the request would be sent. ErrNoCount when its wire counts none
+// counted queries client for the request token count, returning provider.ErrNoCount if unsupported.
 func counted(ctx context.Context, client provider.Client, request *provider.Request) (int, error) {
 	if counter, ok := client.(provider.Counter); ok {
 		return counter.Count(ctx, request)
@@ -14,14 +14,12 @@ func counted(ctx context.Context, client provider.Client, request *provider.Requ
 	return 0, provider.ErrNoCount
 }
 
-// Client whose wire estimates a request's tokens from the body it would send, where that body holds less than the session's messages,
-// such as one that replays only what follows the provider's last compaction checkpoint. false when the body it sends holds them all
+// Wired estimates request tokens from the serialized payload when it omits earlier session messages.
 type Wired interface {
 	Wired(ctx context.Context, request *provider.Request) (int, bool)
 }
 
-// Rough tokens of the request as the wire of the client underneath would send it, through every client the transport wraps it in. false
-// when that wire gives no such estimate, and for no client or no request
+// WiredTokens returns a wire-level token estimate for request if client implements Wired.
 func WiredTokens(ctx context.Context, client provider.Client, request *provider.Request) (int, bool) {
 	if request == nil {
 		return 0, false
@@ -32,12 +30,12 @@ func WiredTokens(ctx context.Context, client provider.Client, request *provider.
 	return 0, false
 }
 
-// The request is counted with its JSON schemas in the form it is sent with
+// Count counts tokens using schemas fitted for transport.
 func (s *shaped) Count(ctx context.Context, request *provider.Request) (int, error) {
 	return counted(ctx, s.client, Fitted(request))
 }
 
-// The request is estimated with its JSON schemas in the form it is sent with
+// Wired estimates tokens using schemas fitted for transport.
 func (s *shaped) Wired(ctx context.Context, request *provider.Request) (int, bool) {
 	return WiredTokens(ctx, s.client, Fitted(request))
 }
@@ -50,7 +48,7 @@ func (l *looping) Wired(ctx context.Context, request *provider.Request) (int, bo
 	return WiredTokens(ctx, l.client, request)
 }
 
-// A count is asked once: what it stands in for is an estimate, never worth a wait
+// Count bypasses retries because token counting is a single-shot estimate.
 func (r *retried) Count(ctx context.Context, request *provider.Request) (int, error) {
 	return counted(ctx, r.client, request)
 }
@@ -59,18 +57,17 @@ func (r *retried) Wired(ctx context.Context, request *provider.Request) (int, bo
 	return WiredTokens(ctx, r.client, request)
 }
 
-// A count readies nothing: a server is started and a model loaded for a request to it, never for a count, which the route as it is
-// answers or refuses
+// Count skips lazy route preparation and queries the current client directly.
 func (p *prepared) Count(ctx context.Context, request *provider.Request) (int, error) {
 	return counted(ctx, p.client, request)
 }
 
-// An estimate readies nothing either: the wire builds the body it would send and sends nothing
+// Wired skips lazy route preparation and estimates tokens locally.
 func (p *prepared) Wired(ctx context.Context, request *provider.Request) (int, bool) {
 	return WiredTokens(ctx, p.client, request)
 }
 
-// A count is sent with the route's credential as it is, never renewed for it
+// Count sends the request with the current credential without refreshing it.
 func (k *kept) Count(ctx context.Context, request *provider.Request) (int, error) {
 	return counted(ctx, k.client, request)
 }
@@ -79,7 +76,7 @@ func (k *kept) Wired(ctx context.Context, request *provider.Request) (int, bool)
 	return WiredTokens(ctx, k.client, request)
 }
 
-// An estimate goes out to no provider, so no registrant that stands on the wire sees it and no credential is asked for it
+// Wired runs locally without calling the provider or refreshing credentials.
 func (e *exchanged) Wired(ctx context.Context, request *provider.Request) (int, bool) {
 	return WiredTokens(ctx, e.current(), request)
 }

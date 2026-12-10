@@ -22,51 +22,49 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// What wrote a dump
+// Trigger identifies what initiated a memory dump.
 type Trigger string
 
 const (
-	// A user asked for it with /heapdump, or Dump at start did
+	// Triggered by /heapdump or startup dump.
 	Manual Trigger = "manual"
-	// The memory watch at its high level
+	// Triggered when the memory monitor crosses the high threshold.
 	High Trigger = "high"
-	// The memory watch at its last level, before the process ended
+	// Triggered when the memory monitor crosses the final threshold before shutdown.
 	Last Trigger = "last"
 )
 
-// Start and endings of the files of a dump: the heap profile and the memory facts written beside it
+// Filename prefix and extensions for memory dump files.
 const (
 	dumpPrefix    = "icebath-"
 	profileSuffix = ".pprof"
 	factsSuffix   = ".facts.json"
 )
 
-// Space the dumps may take where Dump space holds no positive number
+// Default storage cap for dumps when DumpSpace is not positive.
 const spaceDefault = 2 << 30
 
-// One memory dump: the memory facts and the heap profile beside them, either missing where it was not written
+// Dump describes a saved memory dump (facts JSON and optional heap profile).
 type Dump struct {
 	Facts, Profile string
 	At             time.Time
 	Trigger        Trigger
-	// Process that wrote it, and the bytes its files take
+	// Writing process PID and total byte size of the dump files.
 	PID  int
 	Size int64
 }
 
-// File a user opens first of the dump: its heap profile, otherwise its facts
+// Main returns the heap profile path if present, or the facts file path.
 func (d Dump) Main() string {
 	return cmp.Or(d.Profile, d.Facts)
 }
 
-// Writes a dump of this process: the memory facts first, which explain a dump where the profile of a very large heap could not be written,
-// then the heap profile after a collection, so it shows what is live. An automatic dump writes the profile only while Heap profiles is on,
-// as profiles written at every level can fill a disk. The oldest dumps past Dump space go after it
+// Dump writes memory facts and, when manual or DumpProfiles is enabled, a post-GC heap profile, then prunes old dumps past DumpSpace.
 func (d *Diagnostics) Dump(trigger Trigger) (Dump, error) {
 	gathered := d.facts(trigger)
 	folder := d.Folder()
 	if err := os.MkdirAll(folder, 0o700); err != nil {
-		return Dump{}, fmt.Errorf("The memory dump folder, %s, could not be created: %w", folder, err)
+		return Dump{}, fmt.Errorf("failed to create memory dump directory %s: %w", folder, err)
 	}
 	stamp := strings.NewReplacer(":", "-", ".", "-").Replace(gathered.Timestamp)
 	base := filepath.Join(folder, fmt.Sprintf("%s%s-%d-%s", dumpPrefix, stamp, gathered.PID, trigger))
@@ -76,12 +74,12 @@ func (d *Diagnostics) Dump(trigger Trigger) (Dump, error) {
 		err = fsx.Write(dump.Facts, append(body, '\n'), 0o600)
 	}
 	if err != nil {
-		return Dump{}, fmt.Errorf("The memory facts could not be written to %s: %w", dump.Facts, err)
+		return Dump{}, fmt.Errorf("failed to write memory facts to %s: %w", dump.Facts, err)
 	}
 	if trigger == Manual || d.config.GetBool(diagnosticsconfig.DumpProfiles) {
 		if err := writeHeap(base + profileSuffix); err != nil {
 			d.prune(folder)
-			return dump, fmt.Errorf("The memory facts are in %s, but the heap profile could not be written: %w", dump.Facts, err)
+			return dump, fmt.Errorf("wrote memory facts to %s, but failed to write heap profile: %w", dump.Facts, err)
 		}
 		dump.Profile = base + profileSuffix
 	}
@@ -97,14 +95,14 @@ func (d *Diagnostics) Dump(trigger Trigger) (Dump, error) {
 	return dump, nil
 }
 
-// The newest dump this process wrote, the zero Dump for none
+// Newest returns the most recent dump written by this process, or a zero Dump.
 func (d *Diagnostics) Newest() Dump {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return d.newest
 }
 
-// Writes the heap profile of the process after a collection, so it shows what is live rather than what waits to be swept
+// writeHeap runs GC and writes a heap profile so only live objects are included.
 func writeHeap(path string) error {
 	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
@@ -114,7 +112,7 @@ func writeHeap(path string) error {
 	return errors.Join(pprof.WriteHeapProfile(file), file.Close())
 }
 
-// The dumps in the folder, every process's, newest first. A file icebath did not write is left out
+// Dumps returns all icebath dumps in the dump folder, sorted newest first.
 func (d *Diagnostics) Dumps() []Dump {
 	folder := d.Folder()
 	entries, err := os.ReadDir(folder)
@@ -161,7 +159,7 @@ func (d *Diagnostics) Dumps() []Dump {
 	return dumps
 }
 
-// What the name of a dump says: icebath-<time>-<process>-<trigger>
+// parseDump extracts PID and trigger from a dump filename: icebath-<time>-<pid>-<trigger>.
 func parseDump(base string) *Dump {
 	dump := &Dump{}
 	parts := strings.Split(strings.TrimPrefix(base, dumpPrefix), "-")
@@ -172,8 +170,7 @@ func parseDump(base string) *Dump {
 	return dump
 }
 
-// Deletes the oldest files of the dumps of the folder until what is left fits Dump space, the newest dump always kept and every file
-// icebath did not write left alone. A file that does not go is passed over
+// prune deletes oldest dumps until total size fits within DumpSpace, always preserving the newest dump.
 func (d *Diagnostics) prune(folder string) {
 	space := cast.ToInt64(d.config.Get(diagnosticsconfig.DumpSpace))
 	if space <= 0 {
@@ -194,7 +191,7 @@ func (d *Diagnostics) prune(folder string) {
 	}
 }
 
-// Memory facts written beside a heap profile: the numbers that explain a dump, even one whose profile could not be written
+// memoryFacts stores memory statistics and leak heuristics saved alongside a heap profile.
 type memoryFacts struct {
 	Timestamp     string  `json:"timestamp"`
 	Trigger       Trigger `json:"trigger"`
@@ -246,11 +243,11 @@ type memoryFacts struct {
 		PotentialLeaks []string `json:"potentialLeaks"`
 		Recommendation string   `json:"recommendation"`
 	} `json:"analysis"`
-	// When they were gathered
+	// Capture timestamp.
 	at time.Time
 }
 
-// Gathers the memory facts of the process for a dump, with the signs of a leak its numbers show
+// facts collects runtime memory metrics and leak indicators for a dump.
 func (d *Diagnostics) facts(trigger Trigger) memoryFacts {
 	var stats runtime.MemStats
 	runtime.ReadMemStats(&stats)
@@ -283,22 +280,22 @@ func (d *Diagnostics) facts(trigger Trigger) memoryFacts {
 	}
 	leaks := []string{}
 	if f.Goroutines > 1000 {
-		leaks = append(leaks, fmt.Sprintf("%d goroutines, which may be goroutines that never end", f.Goroutines))
+		leaks = append(leaks, fmt.Sprintf("%d goroutines (possible goroutine leak)", f.Goroutines))
 	}
-	// Only memory no file backs is compared, as the pages of the program itself are resident without being held
+	// Compare anonymous RSS against Go runtime memory excluding executable file mappings.
 	if held := int64(stats.Sys - stats.HeapReleased); self.Anonymous > held && uint64(self.Anonymous-held) > stats.HeapAlloc {
-		leaks = append(leaks, "More memory outside the Go runtime than in its heap, which may be held by mappings or by C code")
+		leaks = append(leaks, "More memory outside the Go runtime than in the heap (possible mmap or C allocation leak)")
 	}
 	if sustained {
-		leaks = append(leaks, fmt.Sprintf("Memory grows by %.1f MB an hour", f.MemoryGrowthRate.MBPerHour))
+		leaks = append(leaks, fmt.Sprintf("Memory growing at %.1f MB/hour", f.MemoryGrowthRate.MBPerHour))
 	}
 	if f.OpenFileDescriptors > 500 {
-		leaks = append(leaks, fmt.Sprintf("%d files and connections open, which may be ones never closed", f.OpenFileDescriptors))
+		leaks = append(leaks, fmt.Sprintf("%d open file descriptors (possible descriptor leak)", f.OpenFileDescriptors))
 	}
 	f.Analysis.PotentialLeaks = leaks
-	f.Analysis.Recommendation = "Nothing points to a leak. The heap profile shows what holds the memory."
+	f.Analysis.Recommendation = "No leak indicators detected. Check the heap profile to see what retains memory."
 	if len(leaks) > 0 {
-		f.Analysis.Recommendation = fmt.Sprintf("%d possible leaks, listed above. The heap profile shows where the memory is used.", len(leaks))
+		f.Analysis.Recommendation = fmt.Sprintf("%d potential leak(s) listed above. Check the heap profile to see where memory is allocated.", len(leaks))
 	}
 	return f
 }

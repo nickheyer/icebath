@@ -11,16 +11,14 @@ import (
 	"time"
 )
 
-// Whether every connection of the process tries the IPv4 addresses of a host first, as network.force_ipv4 says, changed while it runs
+// ipv4 controls whether outbound connections try IPv4 addresses first (per network.force_ipv4).
 var ipv4 atomic.Bool
 
-// Makes http.DefaultTransport dial and ping its HTTP/2 connections as every connection of icebath does, once: what a library builds its
-// own client from, cloning it
+// defaulted ensures http.DefaultTransport is configured once with Dialing and Lively.
 var defaulted sync.Once
 
-// Has every connection the process opens from now on try the IPv4 addresses of a host first, or its addresses in the order the system
-// gives them, clients made before included: for networks whose IPv6 route only times out. The first call has http.DefaultTransport dial
-// as Dial does and ping its quiet HTTP/2 connections as Lively says, so it is made before anything else of the process dials
+// PreferIPv4 configures all outbound connections to try IPv4 addresses before IPv6 (useful when IPv6 routes time out). The first call
+// also configures http.DefaultTransport with Dialing and Lively.
 func PreferIPv4(on bool) {
 	defaulted.Do(func() {
 		if transport, ok := http.DefaultTransport.(*http.Transport); ok {
@@ -31,14 +29,13 @@ func PreferIPv4(on bool) {
 	ipv4.Store(on)
 }
 
-// Whether connections try the IPv4 addresses of a host first
+// IPv4 reports whether connections try IPv4 addresses first.
 func IPv4() bool {
 	return ipv4.Load()
 }
 
-// The dial of every connection of icebath, made of the dialer and its settings: while IPv4 is preferred, a tcp or udp connection to a host
-// name takes its IPv4 addresses alone, each tried in the order the resolver gives them, and the host's addresses of every family when it
-// has no IPv4 one. An address, a unix socket and every other network dial as they are. The preference is read at each dial
+// Dialing wraps dialer to try resolved IPv4 addresses first when PreferIPv4 is enabled, falling back to the dialer's default resolution
+// when no IPv4 addresses exist or for IP literals, unix sockets, and non-TCP/UDP networks.
 func Dialing(dialer *net.Dialer) func(ctx context.Context, network, address string) (net.Conn, error) {
 	if dialer == nil {
 		dialer = &net.Dialer{}
@@ -79,13 +76,13 @@ func Dialing(dialer *net.Dialer) func(ctx context.Context, network, address stri
 	}
 }
 
-// What a connection that sets no wait of its own dials with: 30 seconds to connect, kept alive every 30 seconds
+// Dial connects using a default 30-second timeout and 30-second keepalive.
 func Dial(ctx context.Context, network, address string) (net.Conn, error) {
 	return Dialing(&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second})(ctx, network, address)
 }
 
-// A TLS connection dialed as every connection of icebath is, its handshake made with the config before it is handed back. The host of the
-// address is the name the certificate is checked against where the config names none, as tls.Dialer has it
+// DialTLS dials a connection via Dialing and completes the TLS handshake using config, defaulting ServerName to the target host when
+// unset.
 func DialTLS(ctx context.Context, dialer *net.Dialer, network, address string, config *tls.Config) (net.Conn, error) {
 	raw, err := Dialing(dialer)(ctx, network, address)
 	if err != nil {

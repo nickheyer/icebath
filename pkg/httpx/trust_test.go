@@ -15,12 +15,12 @@ import (
 	"time"
 )
 
-// lookup is an environment that holds the values given and nothing else
+// lookup returns an Env backed by values.
 func lookup(values map[string]string) Env {
 	return func(name string) string { return values[name] }
 }
 
-// reach asks the server for its root through a client with the TLS settings given, and returns what failed
+// reach performs a GET request to server using config and returns any error.
 func reach(t *testing.T, config *tls.Config, server *httptest.Server) error {
 	t.Helper()
 	client := &http.Client{Transport: &http.Transport{TLSClientConfig: config}, Timeout: 10 * time.Second}
@@ -33,7 +33,7 @@ func reach(t *testing.T, config *tls.Config, server *httptest.Server) error {
 	return nil
 }
 
-// authority writes the certificate of the server to a PEM file in a new folder and returns the folder and the file's path
+// authority writes server's certificate to a PEM file in a temporary directory and returns the directory and file path.
 func authority(t *testing.T, server *httptest.Server) (string, string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -44,8 +44,7 @@ func authority(t *testing.T, server *httptest.Server) (string, string) {
 	return dir, path
 }
 
-// A provider's CA file adds its authorities to those the environment trusts, so a server it signed is reached, and a ~ in its path stands
-// for the environment's HOME. Without the file the same server is refused
+// TestTrustAddsTheCAFile verifies that Trust.CA (including "~" expansion) enables trusting a server's CA certificate.
 func TestTrustAddsTheCAFile(t *testing.T) {
 	server := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	defer server.Close()
@@ -54,34 +53,33 @@ func TestTrustAddsTheCAFile(t *testing.T) {
 
 	config, err := Trust{CA: path}.Config(env)
 	if err != nil {
-		t.Fatalf("a CA file that holds a certificate is refused: %v", err)
+		t.Fatalf("Config() unexpected error: %v", err)
 	}
 	if config.MinVersion != tls.VersionTLS12 || config.InsecureSkipVerify || config.RootCAs == nil {
-		t.Fatalf("the settings are %+v", config)
+		t.Fatalf("unexpected TLS config: %+v", config)
 	}
 	if err := reach(t, config, server); err != nil {
-		t.Errorf("the server the CA file signed is not reached: %v", err)
+		t.Errorf("request with CA file failed: %v", err)
 	}
 
 	config, err = Trust{CA: "~" + string(filepath.Separator) + "ca.pem"}.Config(env)
 	if err != nil {
-		t.Fatalf("a CA file under ~ is refused: %v", err)
+		t.Fatalf("Config() with ~ path failed: %v", err)
 	}
 	if err := reach(t, config, server); err != nil {
-		t.Errorf("the server the CA file under ~ signed is not reached: %v", err)
+		t.Errorf("request with ~ CA file failed: %v", err)
 	}
 
 	config, err = Trust{}.Config(env)
 	if err != nil || config.RootCAs != nil {
-		t.Fatalf("no CA file gives the authorities %v and the error %v", config.RootCAs, err)
+		t.Fatalf("empty Trust returned RootCAs=%v, err=%v", config.RootCAs, err)
 	}
 	if err := reach(t, config, server); err == nil {
-		t.Error("a server no authority signed is reached without its CA file")
+		t.Error("expected untrusted server request to fail without CA file")
 	}
 }
 
-// A CA file that can't be read, or that holds no certificate, is left out: the settings check the server against the authorities the
-// environment trusts, and the error names the file as the setting writes it, never by the value of a variable it names
+// TestTrustLeavesOutACAFileItCantUse verifies fallback to environment Roots and Shown redaction when Trust.CA is missing or empty.
 func TestTrustLeavesOutACAFileItCantUse(t *testing.T) {
 	server := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	defer server.Close()
@@ -91,17 +89,17 @@ func TestTrustLeavesOutACAFileItCantUse(t *testing.T) {
 
 	config, err := Trust{CA: missing, Shown: "${CA_FILE}"}.Config(env)
 	if config == nil || config.MinVersion != tls.VersionTLS12 || config.RootCAs != nil || config.InsecureSkipVerify {
-		t.Fatalf("a missing CA file gives the settings %+v", config)
+		t.Fatalf("missing CA file config = %+v", config)
 	}
 	if err == nil || !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("a missing CA file gives the error %v", err)
+		t.Fatalf("missing CA file err = %v, want fs.ErrNotExist", err)
 	}
 	if text := err.Error(); !strings.Contains(text, "${CA_FILE}") || strings.Contains(text, missing) || !strings.HasSuffix(text, ".") ||
 		strings.HasSuffix(text, "..") {
-		t.Errorf("a missing CA file is said as %q", text)
+		t.Errorf("missing CA error = %q", text)
 	}
 	if err := reach(t, config, server); err == nil {
-		t.Error("a server no authority signed is reached with a missing CA file")
+		t.Error("expected untrusted server request to fail with missing CA file")
 	}
 
 	empty := filepath.Join(dir, "empty.pem")
@@ -110,31 +108,30 @@ func TestTrustLeavesOutACAFileItCantUse(t *testing.T) {
 	}
 	config, err = Trust{CA: empty}.Config(env)
 	if config == nil || config.RootCAs != nil {
-		t.Fatalf("a CA file with no certificate gives the settings %+v", config)
+		t.Fatalf("empty CA file config = %+v", config)
 	}
 	if err == nil || !strings.Contains(err.Error(), empty) || !strings.Contains(err.Error(), "no certificates") {
-		t.Errorf("a CA file with no certificate gives the error %v", err)
+		t.Errorf("empty CA file err = %v", err)
 	}
 }
 
-// Insecure leaves the server unchecked and reads no CA file, so a missing one is no error
+// TestTrustInsecureChecksNothing verifies that Insecure skips certificate verification and does not read Trust.CA.
 func TestTrustInsecureChecksNothing(t *testing.T) {
 	server := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	defer server.Close()
 	config, err := Trust{CA: filepath.Join(t.TempDir(), "missing.pem"), Insecure: true}.Config(lookup(nil))
 	if err != nil {
-		t.Fatalf("an unchecked server reads its CA file: %v", err)
+		t.Fatalf("Insecure Config() returned unexpected error: %v", err)
 	}
 	if !config.InsecureSkipVerify || config.MinVersion != tls.VersionTLS12 {
-		t.Fatalf("the settings are %+v", config)
+		t.Fatalf("unexpected TLS config: %+v", config)
 	}
 	if err := reach(t, config, server); err != nil {
-		t.Errorf("an unchecked server is not reached: %v", err)
+		t.Errorf("insecure request failed: %v", err)
 	}
 }
 
-// Untrusted answers nothing for every variable a client reads its proxy or its certificate authorities from, in any case on Windows, and
-// passes every other, so a connection built from it goes direct and trusts the system's authorities
+// TestUntrustedHidesTheProxyAndTheAuthorities verifies that Untrusted clears proxy and CA variables while preserving others.
 func TestUntrustedHidesTheProxyAndTheAuthorities(t *testing.T) {
 	values := map[string]string{"HOME": "/home/user-a", "Https_Proxy": "http://proxy-b.example.test:3128"}
 	for _, name := range trusted {
@@ -144,31 +141,31 @@ func TestUntrustedHidesTheProxyAndTheAuthorities(t *testing.T) {
 	values["SSL_CERT_DIR"] = t.TempDir()
 	env := lookup(values)
 	if !Proxied(env) {
-		t.Fatal("the environment sets no proxy")
+		t.Fatal("expected Proxied(env) to be true")
 	}
 	untrusted := Untrusted(env)
 	for _, name := range []string{"HTTPS_PROXY", "no_proxy", "SSL_CERT_FILE"} {
 		if got := untrusted(name); got != "" {
-			t.Errorf("%s reads %q", name, got)
+			t.Errorf("%s = %q, want empty", name, got)
 		}
 	}
 	for _, name := range trusted {
 		if got := untrusted(name); got != "" {
-			t.Errorf("%s reads %q", name, got)
+			t.Errorf("%s = %q, want empty", name, got)
 		}
 	}
 	if got := untrusted("HOME"); got != "/home/user-a" {
-		t.Errorf("HOME reads %q", got)
+		t.Errorf("HOME = %q, want /home/user-a", got)
 	}
-	// A name in another case is the same variable on Windows alone
+	// Mixed-case names match only on Windows.
 	want := values["Https_Proxy"]
 	if runtime.GOOS == "windows" {
 		want = ""
 	}
 	if got := untrusted("Https_Proxy"); got != want {
-		t.Errorf("Https_Proxy reads %q; want %q", got, want)
+		t.Errorf("Https_Proxy = %q, want %q", got, want)
 	}
 	if Proxied(untrusted) || Roots(untrusted) != nil {
-		t.Error("a connection built from the environment still goes through the proxy or trusts its authorities")
+		t.Error("expected Untrusted env to clear proxy and CA roots")
 	}
 }

@@ -17,10 +17,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Changes of incidents this process told of, the newest kept, which monitoring reads
+// toldKept is the maximum number of incident changes retained in memory for monitoring.
 const toldKept = 200
 
-// How the incidents of the jobs are told: the hooks that hear of them, and the changes of this process monitoring follows
+// tellings tracks registered incident hooks and recent incident state changes.
 type tellings struct {
 	mu      sync.Mutex
 	hooks   *hooks.Hooks
@@ -28,37 +28,37 @@ type tellings struct {
 	changes []Change
 }
 
-// One change of an incident, as monitoring tells of it
+// Change records a single incident state transition for monitoring.
 type Change struct {
 	Seq                       int
 	Profile, Job, State, Kind string
 	At                        time.Time
 }
 
-// Hands over the hooks host, whose hooks hear of each incident of a job as it opens, is told and closes
+// Hearing sets the hooks host notified when job incidents open, alert, or close.
 func (s *Scheduler) Hearing(host *hooks.Hooks) {
 	s.told.mu.Lock()
 	defer s.told.mu.Unlock()
 	s.told.hooks = host
 }
 
-// Changes of incidents this process told of, oldest first
+// Changes returns recent incident state transitions in chronological order.
 func (s *Scheduler) Changes() []Change {
 	s.told.mu.Lock()
 	defer s.told.mu.Unlock()
 	return append([]Change(nil), s.told.changes...)
 }
 
-// File of the profile's cron folder its incidents are kept in
+// incidentsPath returns the path to the profile's incidents file.
 func (s *Store) incidentsPath() string { return filepath.Join(s.dir, incidents.File) }
 
-// Incidents reads the profile's incidents from their file
+// Incidents loads the profile's incident book from disk.
 func (s *Scheduler) Incidents(cfg *config.Config) *incidents.Book {
 	data, _ := os.ReadFile(storeOf(cfg).incidentsPath())
 	return incidents.Read(data)
 }
 
-// changeIncidents applies change to the profile's incidents under their file's lock, and saves them when change returns nil
+// changeIncidents locks, loads, mutates, and persists the profile's incident book.
 func (s *Store) changeIncidents(ctx context.Context, change func(book *incidents.Book) error) error {
 	release, err := fsx.Lock(ctx, filepath.Join(s.dir, ".incidents.lock"), lockWait)
 	if err != nil {
@@ -73,13 +73,11 @@ func (s *Store) changeIncidents(ctx context.Context, change func(book *incidents
 	return fsx.Write(s.incidentsPath(), book.Bytes(), 0o600)
 }
 
-// What a failed run of the job does to its incidents: the incident of its kind, made or added to, and whether the notice of this failure
-// goes out: once as the incident opens, again only after the gap of the settings, never once a user acknowledged it. Nil and true
-// where the incidents could not be kept, so the failure is told rather than lost
+// failedRun records a job failure in the incident book and reports whether an alert should be sent now.
 func (s *Scheduler) failedRun(ctx context.Context, cfg *config.Config, job *Job, failure, output string) (*incidents.Incident, bool) {
 	now := time.Now()
 	gap := cfg.GetDuration(cronconfig.RepeatAlert)
-	// The incidents file outlives restarts, so its error has the values the profile holds and its secrets masked whatever the profile says
+	// Redact profile values and secrets unconditionally because the incidents file persists across restarts.
 	mask := func(text string) string { return scrubbed(cfg, text, redact.Mode{Force: true}) }
 	var held *incidents.Incident
 	opened, due := false, true
@@ -92,7 +90,7 @@ func (s *Scheduler) failedRun(ctx context.Context, cfg *config.Config, job *Job,
 		return nil
 	})
 	if err != nil {
-		log.Warn().Str("job", job.ID).Err(err).Msg("A scheduled job's incidents could not be saved, so its failure is reported directly")
+		log.Warn().Str("job", job.ID).Err(err).Msg("Failed to save scheduled job incidents; reporting failure directly")
 		return nil, true
 	}
 	if opened {
@@ -101,7 +99,7 @@ func (s *Scheduler) failedRun(ctx context.Context, cfg *config.Config, job *Job,
 	return held, due
 }
 
-// Notes that the notice of the incident went out, unless a user closed it meanwhile
+// alerted records an alert for an incident unless it was closed concurrently.
 func (s *Scheduler) alerted(cfg *config.Config, job *Job, id string) {
 	var held *incidents.Incident
 	err := storeOf(cfg).changeIncidents(context.Background(), func(book *incidents.Book) error {
@@ -112,7 +110,7 @@ func (s *Scheduler) alerted(cfg *config.Config, job *Job, id string) {
 		return nil
 	})
 	if err != nil {
-		log.Warn().Str("job", job.ID).Err(err).Msg("Could not record that a scheduled job's incident was reported")
+		log.Warn().Str("job", job.ID).Err(err).Msg("Failed to record scheduled job incident alert")
 		return
 	}
 	if held != nil {
@@ -120,7 +118,7 @@ func (s *Scheduler) alerted(cfg *config.Config, job *Job, id string) {
 	}
 }
 
-// A run of the job that went well resolves its open incidents
+// recovered resolves open incidents for job after a successful run.
 func (s *Scheduler) recovered(ctx context.Context, cfg *config.Config, job *Job) {
 	var resolved []incidents.Incident
 	err := storeOf(cfg).changeIncidents(ctx, func(book *incidents.Book) error {
@@ -130,7 +128,7 @@ func (s *Scheduler) recovered(ctx context.Context, cfg *config.Config, job *Job)
 		return nil
 	})
 	if err != nil {
-		log.Warn().Str("job", job.ID).Err(err).Msg("Could not resolve the incidents for a scheduled job after a successful run")
+		log.Warn().Str("job", job.ID).Err(err).Msg("Failed to resolve scheduled job incidents after successful run")
 		return
 	}
 	for i := range resolved {
@@ -138,8 +136,7 @@ func (s *Scheduler) recovered(ctx context.Context, cfg *config.Config, job *Job)
 	}
 }
 
-// Acknowledges the incident of the id as a user asks, so failures of its kind are no longer told, a failure with another error opening
-// an incident of its own. The incident as it is after
+// Ack acknowledges incident id so repeated failures with the same error stop alerting.
 func (s *Scheduler) Ack(ctx context.Context, cfg *config.Config, id string) (*incidents.Incident, error) {
 	var held *incidents.Incident
 	acked := false
@@ -168,24 +165,24 @@ func (s *Scheduler) Ack(ctx context.Context, cfg *config.Config, id string) (*in
 	return held, nil
 }
 
-// Refusal of an incident that is not there
+// errNoIncident indicates that the requested incident ID does not exist.
 type errNoIncident string
 
 func (e errNoIncident) Error() string {
-	return "There is no incident " + string(e) + ". /cron incidents lists them."
+	return "Incident " + string(e) + " not found. Run /cron incidents to list incidents."
 }
 
-// Takes the incidents of a job that went out of the profile's
+// forgetIncidents removes all incidents belonging to a deleted job.
 func (s *Scheduler) forgetIncidents(ctx context.Context, cfg *config.Config, job string) {
 	if err := storeOf(cfg).changeIncidents(ctx, func(book *incidents.Book) error {
 		book.Forget(job)
 		return nil
 	}); err != nil {
-		log.Warn().Str("job", job).Err(err).Msg("Could not delete the incidents for a removed scheduled job")
+		log.Warn().Str("job", job).Err(err).Msg("Failed to delete incidents for removed scheduled job")
 	}
 }
 
-// Tells of the incident as it stands: to the hooks of the profile, in the background, and to monitoring through the changes kept
+// tellIncident records an incident transition for monitoring and dispatches configured hooks.
 func (s *Scheduler) tellIncident(cfg *config.Config, job *Job, i *incidents.Incident) {
 	s.told.mu.Lock()
 	s.told.seq++
@@ -197,7 +194,7 @@ func (s *Scheduler) tellIncident(cfg *config.Config, job *Job, i *incidents.Inci
 	host := s.told.hooks
 	s.told.mu.Unlock()
 	log.Info().Str("profile", cfg.Profile()).Str("job", i.Job).Str("incident", i.ID).Str("state", i.State).Str("kind", i.Kind).
-		Msg("A scheduled job incident changed")
+		Msg("Scheduled job incident changed")
 	if host == nil || !host.Has(cfg, hooks.CronIncident) {
 		return
 	}
@@ -206,7 +203,7 @@ func (s *Scheduler) tellIncident(cfg *config.Config, job *Job, i *incidents.Inci
 	go host.Fire(context.Background(), cfg, event)
 }
 
-// Instant in seconds since the epoch, as the hooks take times
+// epoch converts t to Unix timestamp seconds.
 func epoch(t time.Time) float64 {
 	return float64(t.UnixNano()) / 1e9
 }

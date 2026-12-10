@@ -30,7 +30,7 @@ func main() {
 			signals = append(signals, syscall.SIGHUP)
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), signals...)
-		// A stop the Windows service manager asks of the server ends it the way a stop signal does
+		// Forward a Windows service stop request to the signal context.
 		go func() {
 			select {
 			case <-proc.Stopping():
@@ -77,14 +77,14 @@ func run(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	// The --yolo flag comes out before the command is read, so icebath --yolo server serves like icebath server --yolo
+	// Extract --yolo before parsing the subcommand so "icebath --yolo server" matches "icebath server --yolo".
 	yolo := config.Yes(os.Getenv("ICEBATH_YOLO_MODE"))
 	if i, end := slices.Index(args, "--yolo"), slices.Index(args, "--"); i >= 0 && (end < 0 || i < end) {
 		args = slices.Delete(slices.Clone(args), i, i+1)
 		yolo = true
 	}
 	serving := len(args) > 0 && args[0] == "server" && !cli.Helped(args[1:])
-	// The startup watchdog ends a server start that stalls before it serves, so the service manager starts the server again
+	// Arm the startup watchdog so the service manager restarts a stalled server.
 	startup := launch.NewStartup()
 	if serving {
 		startup.Arm(0)
@@ -115,8 +115,7 @@ func run(ctx context.Context, args []string) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	ctx = launch.WithStartup(ctx, startup)
-	// The harness is composed headless. The terminal app attaches as its frontend, for a server and a command too, so the doctor, the
-	// report and the command line keep the facets the terminal app brings
+	// Compose the headless kernel and attach the terminal frontend so diagnostics, reports, and CLI commands include its facets.
 	prog := kernel.ComposeHeadless(ctx, cancel, config.New(dir))
 	return prog.Start(kernel.RunOptions{
 		Args:     args,

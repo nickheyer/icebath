@@ -14,12 +14,12 @@ type measures struct {
 	cleanup *cleanup.Cleanup
 }
 
-// What disk cleanup measures of itself: what each profile tracks, in paths and bytes, and what it deleted and freed since its record began
+// Register registers disk-cleanup metrics per profile.
 func Register(registry *monitoring.Registry, cfg *config.Config, c *cleanup.Cleanup) {
 	registry.Register(measures{config: cfg, cleanup: c})
 }
 
-// The record of every profile, read once for every measure of a collection
+// records loads non-empty disk-cleanup records across profiles once per scrape.
 func (m measures) records(ctx context.Context) map[string]cleanup.Record {
 	return monitoring.Shared(ctx, "disk_cleanup.records", func() map[string]cleanup.Record {
 		names, err := profile.Names(m.config)
@@ -36,7 +36,7 @@ func (m measures) records(ctx context.Context) map[string]cleanup.Record {
 	})
 }
 
-// A measure of each profile, read from its record
+// each builds a metric reader that extracts one value per profile record.
 func (m measures) each(read func(cleanup.Record) float64) func(context.Context) []monitoring.Point {
 	return func(ctx context.Context) []monitoring.Point {
 		var out []monitoring.Point
@@ -50,9 +50,9 @@ func (m measures) each(read func(cleanup.Record) float64) func(context.Context) 
 func (m measures) Metrics() []monitoring.Metric {
 	labels := []monitoring.Label{{Name: "profile", Opaque: true}}
 	return []monitoring.Metric{
-		{Name: "icebath.disk_cleanup.tracked", About: "Paths disk cleanup tracks for each profile", Unit: "{path}", Kind: monitoring.Gauge,
+		{Name: "icebath.disk_cleanup.tracked", About: "Tracked paths per profile", Unit: "{path}", Kind: monitoring.Gauge,
 			Labels: labels, Read: m.each(func(r cleanup.Record) float64 { return float64(len(r.Entries)) })},
-		{Name: "icebath.disk_cleanup.tracked_bytes", About: "Bytes the paths disk cleanup tracks hold", Unit: "By", Kind: monitoring.Gauge,
+		{Name: "icebath.disk_cleanup.tracked_bytes", About: "Bytes used by tracked paths per profile", Unit: "By", Kind: monitoring.Gauge,
 			Labels: labels, Read: m.each(func(r cleanup.Record) float64 {
 				var total int64
 				for _, entry := range r.Entries {
@@ -60,9 +60,9 @@ func (m measures) Metrics() []monitoring.Metric {
 				}
 				return float64(total)
 			})},
-		{Name: "icebath.disk_cleanup.deleted", About: "Paths disk cleanup deleted", Unit: "{path}", Kind: monitoring.Counter, Labels: labels,
+		{Name: "icebath.disk_cleanup.deleted", About: "Total paths deleted by disk cleanup", Unit: "{path}", Kind: monitoring.Counter, Labels: labels,
 			Read: m.each(func(r cleanup.Record) float64 { return float64(r.Deleted) })},
-		{Name: "icebath.disk_cleanup.freed", About: "Bytes disk cleanup freed", Unit: "By", Kind: monitoring.Counter, Labels: labels,
+		{Name: "icebath.disk_cleanup.freed", About: "Total bytes freed by disk cleanup", Unit: "By", Kind: monitoring.Counter, Labels: labels,
 			Read: m.each(func(r cleanup.Record) float64 { return float64(r.Freed) })},
 	}
 }

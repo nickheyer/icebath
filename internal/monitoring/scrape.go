@@ -16,19 +16,19 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Route of the server the measures are served at, in the Prometheus text format
+// ScrapePath is the HTTP path serving Prometheus text metrics.
 const ScrapePath = "/metrics"
 
-// Content type of the Prometheus text format
+// scrapeContent is the Content-Type header for Prometheus text exposition.
 const scrapeContent = "text/plain; version=0.0.4; charset=utf-8"
 
-// Fewest characters of a token /metrics takes: one short enough to guess is no token
+// tokenLength is the minimum accepted length for /metrics bearer tokens.
 const tokenLength = 16
 
-// Marks a name of Prometheus can't hold
+// unnamed matches characters disallowed in Prometheus metric and label names.
 var unnamed = regexp.MustCompile(`[^a-zA-Z0-9_:]`)
 
-// The name of a measure as Prometheus names it: marks it can't hold as underscores, its unit at its end, and a total ending in _total
+// scrapeName converts a Metric name, unit, and kind to a valid Prometheus metric name.
 func scrapeName(metric Metric) string {
 	name := unnamed.ReplaceAllString(metric.Name, "_")
 	switch metric.Unit {
@@ -47,7 +47,7 @@ func scrapeName(metric Metric) string {
 	return name
 }
 
-// A number as the text format writes it
+// scrapeNumber formats float64 values in Prometheus text format.
 func scrapeNumber(n float64) string {
 	switch {
 	case math.IsInf(n, 1):
@@ -60,13 +60,13 @@ func scrapeNumber(n float64) string {
 	return strconv.FormatFloat(n, 'g', -1, 64)
 }
 
-// A text of HELP and of a label value as the format escapes them
+// Escapers for Prometheus HELP text and quoted label values.
 var (
 	helpEscape  = strings.NewReplacer(`\`, `\\`, "\n", `\n`)
 	valueEscape = strings.NewReplacer(`\`, `\\`, "\n", `\n`, `"`, `\"`)
 )
 
-// Labels as the text format writes them, each opaque value as its id, and the more given after them. Empty for none
+// scrapeLabels formats label pairs and extra key-value pairs in Prometheus syntax.
 func (m *Monitoring) scrapeLabels(labels []Pair, more ...string) string {
 	var parts []string
 	for _, label := range labels {
@@ -81,8 +81,7 @@ func (m *Monitoring) scrapeLabels(labels []Pair, more ...string) string {
 	return "{" + strings.Join(parts, ",") + "}"
 }
 
-// The measures as Prometheus reads them, in its text format 0.0.4: what every request to the collector says of the process as target_info,
-// then every measure with its HELP and TYPE, each opaque label as its id
+// Scrape renders resource target_info and all current metrics in Prometheus 0.0.4 text format.
 func (m *Monitoring) Scrape(ctx context.Context) []byte {
 	var out bytes.Buffer
 	attributes, _ := m.Resource()
@@ -119,8 +118,7 @@ func (m *Monitoring) Scrape(ctx context.Context) []byte {
 	return out.Bytes()
 }
 
-// The token /metrics takes: ICEBATH_METRICS_TOKEN of the profile the server runs on, its environment or a secret store, made and kept in
-// the .env of that profile when none is set
+// Token returns ICEBATH_METRICS_TOKEN from the environment or secret store, generating and saving one if missing.
 func (m *Monitoring) Token() (string, error) {
 	if token := strings.TrimSpace(m.config.Getenv(monitoringconfig.TokenVariable)); token != "" {
 		return token, nil
@@ -137,12 +135,11 @@ func (m *Monitoring) Token() (string, error) {
 	return token, nil
 }
 
-// Whether the request may read /metrics as the settings say, and when it may not the status to answer and why, a sentence: served at all,
-// then open to anyone, to this computer, or to whoever gives the token as Bearer or as the password of Basic
+// Admits authorizes a /metrics request according to scrape access settings, returning an HTTP status and message if denied.
 func (m *Monitoring) Admits(r *http.Request) (bool, int, string) {
 	cfg := m.config
 	if !cfg.GetBool(monitoringconfig.Scrape) {
-		return false, http.StatusNotFound, "The measures are not served here. Turn on Served in /settings monitoring to serve them."
+		return false, http.StatusNotFound, "Metrics endpoint is disabled. Enable Prometheus scraping in /settings monitoring."
 	}
 	access := cfg.GetString(monitoringconfig.Access)
 	switch {
@@ -153,23 +150,23 @@ func (m *Monitoring) Admits(r *http.Request) (bool, int, string) {
 	}
 	token, err := m.Token()
 	if err != nil {
-		return false, http.StatusServiceUnavailable, "The /metrics token could not be saved: " + err.Error() + "."
+		return false, http.StatusServiceUnavailable, "Failed to save the /metrics token: " + err.Error() + "."
 	}
 	if len(token) < tokenLength {
-		return false, http.StatusUnauthorized, "The /metrics token is shorter than " + strconv.Itoa(tokenLength) + " characters, so every " +
-			"request is refused. Set " + monitoringconfig.TokenVariable + " to a longer value in the server profile's .env."
+		return false, http.StatusUnauthorized, "The /metrics token is shorter than " + strconv.Itoa(tokenLength) + " characters, so all " +
+			"requests are rejected. Set a longer " + monitoringconfig.TokenVariable + " in the server profile's .env."
 	}
 	given, bearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if !bearer {
 		_, given, _ = r.BasicAuth()
 	}
 	if subtle.ConstantTimeCompare([]byte(strings.TrimSpace(given)), []byte(token)) != 1 {
-		return false, http.StatusUnauthorized, "The token is wrong. It is " + monitoringconfig.TokenVariable + ", shown in /monitoring."
+		return false, http.StatusUnauthorized, "Invalid token. Provide " + monitoringconfig.TokenVariable + " (shown in /monitoring)."
 	}
 	return true, 0, ""
 }
 
-// Whether the address a request came from is this computer
+// local reports whether remote is a loopback address.
 func local(remote string) bool {
 	host, _, err := net.SplitHostPort(remote)
 	if err != nil {
@@ -178,11 +175,11 @@ func local(remote string) bool {
 	return httpx.Loopback(host)
 }
 
-// Answers a request of /metrics: the measures in the text format to a request the settings let in, otherwise the status and why
+// Serve handles HTTP GET and HEAD requests for /metrics.
 func (m *Monitoring) Serve(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
-		http.Error(w, "Ask with GET or HEAD.", http.StatusMethodNotAllowed)
+		http.Error(w, "Method not allowed; use GET or HEAD.", http.StatusMethodNotAllowed)
 		return
 	}
 	if ok, status, why := m.Admits(r); !ok {

@@ -5,13 +5,13 @@ import (
 	"strings"
 )
 
-// Whether the whole name matches the glob, case kept: * and ? match any character, slashes included, [...] is a set with ! for none of it
+// Glob reports whether name matches pattern (* and ? match any character including '/', and [...] matches character classes with '!' negation).
 func Glob(name, pattern string) bool {
 	re := CompileGlob(pattern)
 	return re != nil && re.MatchString(name)
 }
 
-// Expression of the glob as Glob reads it, for a caller matching many names. nil for a pattern that makes none
+// CompileGlob compiles a glob pattern using Glob's matching rules, or returns nil if the pattern is invalid.
 func CompileGlob(pattern string) *regexp.Regexp {
 	var b strings.Builder
 	b.WriteString(`(?s)\A`)

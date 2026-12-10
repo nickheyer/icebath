@@ -10,17 +10,17 @@ import (
 	"unicode/utf8"
 )
 
-// One tool call put together from the deltas of a stream
+// entry accumulates one tool call from streamed deltas.
 type entry struct {
 	ID        string
 	Name      string
 	Arguments string
-	// Gemini's thought signature of the call's function, and the call's extra_content
+	// Gemini thought signature and extra_content for the tool call.
 	Signature string
 	Extra     any
 }
 
-// Where the brackets of a call's arguments stand, read so far
+// scan tracks bracket nesting across streamed argument chunks.
 type scan struct {
 	done             int
 	depth            int
@@ -28,7 +28,7 @@ type scan struct {
 	started          bool
 }
 
-// Puts streamed tool call deltas together by slot. A new id at an index a finished call holds opens a new slot
+// accumulator merges streamed tool call deltas by slot, opening a new slot when an ID changes after a completed call.
 type accumulator struct {
 	calls    map[int]*entry
 	notified map[int]bool
@@ -47,12 +47,12 @@ func (a *accumulator) Len() int {
 	return len(a.calls)
 }
 
-// Slots in order
+// Slots returns accumulated slot indices in ascending order.
 func (a *accumulator) Slots() []int {
 	return slices.Sorted(maps.Keys(a.calls))
 }
 
-// Calls with their argument fragments joined
+// Calls joins buffered argument fragments and returns all accumulated calls by slot.
 func (a *accumulator) Calls() map[int]*entry {
 	for slot, parts := range a.parts {
 		a.calls[slot].Arguments = strings.Join(parts, "")
@@ -60,7 +60,7 @@ func (a *accumulator) Calls() map[int]*entry {
 	return a.calls
 }
 
-// Whether a named delta at a reused index opens a new call rather than going on with the one there
+// starts reports whether a named delta at a reused index begins a new tool call.
 func (a *accumulator) starts(name string, slot int) bool {
 	if name == "" {
 		return false
@@ -71,7 +71,7 @@ func (a *accumulator) starts(name string, slot int) bool {
 	return a.closed(slot)
 }
 
-// Whether a slot's arguments are whole: brackets balanced outside strings
+// closed reports whether the slot's buffered arguments form balanced JSON brackets outside strings.
 func (a *accumulator) closed(slot int) bool {
 	parts := a.parts[slot]
 	s := a.scans[slot]
@@ -98,7 +98,7 @@ func (a *accumulator) closed(slot int) bool {
 	return s.started && s.depth == 0 && !s.inString
 }
 
-// Id of a delta, a numeric one as its digits
+// deltaID converts a string or numeric delta ID to a string.
 func deltaID(v any) string {
 	switch id := v.(type) {
 	case string:
@@ -112,7 +112,7 @@ func deltaID(v any) string {
 	return ""
 }
 
-// Merges one delta, giving the call's name the first time it is known, and its slot
+// Feed merges one tool call delta and returns its name on first sight along with its slot index.
 func (a *accumulator) Feed(delta map[string]any) (string, int) {
 	index := 0
 	if n, ok := delta["index"].(float64); ok {
@@ -164,13 +164,13 @@ func (a *accumulator) Feed(delta map[string]any) (string, int) {
 	return "", slot
 }
 
-// Detail types whose text streams in fragments, and the field holding it
+// mergeable maps streamed reasoning detail types to their incremental text fields.
 var mergeable = map[string]string{"reasoning.text": "text", "reasoning.summary": "summary"}
 
-// Fields a merged detail takes from a later fragment when it lacks them
+// backfilled lists metadata fields copied from later fragments when missing on the first.
 var backfilled = []string{"signature", "id", "format", "index"}
 
-// Readable text of one reasoning detail, never opaque replay material
+// detailText extracts readable text from a mergeable reasoning detail.
 func detailText(detail any) string {
 	object, ok := detail.(map[string]any)
 	if !ok {
@@ -190,7 +190,7 @@ func empty(v any) bool {
 	return v == nil || ok && s == ""
 }
 
-// Details with one streamed entry added, a text or summary fragment merged into the entry of its type before it
+// appendDetail appends a streamed reasoning detail, merging consecutive text or summary fragments of the same type.
 func appendDetail(details []map[string]any, detail any) []map[string]any {
 	object, ok := detail.(map[string]any)
 	if !ok {
@@ -215,7 +215,7 @@ func appendDetail(details []map[string]any, detail any) []map[string]any {
 	return append(details, object)
 }
 
-// Delta with a paragraph break in front when it opens a bold heading right after text that didn't end its line
+// separated prepends a paragraph break when a bold heading delta immediately follows non-whitespace text.
 func separated(previous, delta string) string {
 	if previous == "" || delta == "" {
 		return delta

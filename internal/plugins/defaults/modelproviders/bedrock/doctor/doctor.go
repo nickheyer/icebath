@@ -21,7 +21,7 @@ type checks struct {
 	source    *bedrockcredentials.Source
 }
 
-// Register adds the check for every AWS address that the profile's Bedrock providers call.
+// Register adds the AWS Bedrock endpoint reachability check.
 func Register(registry *doctor.Registry, providers *provider.Registry, source *bedrockcredentials.Source) {
 	registry.Register(checks{providers: providers, source: source})
 }
@@ -31,9 +31,7 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 		Limit: 30 * time.Second, Run: c.hosts}}
 }
 
-// hosts checks each of the profile's Bedrock providers: every AWS address it calls, the runtime, the control plane and the sign-in
-// services behind its keys, resolved with FIPS and dual-stack as asked, and whether it answers. An address the user configured while FIPS
-// is asked, and a dual-stack host the proxy rules send through the proxy where the ordinary one would not go
+// hosts checks reachability and proxy/FIPS configuration for every AWS endpoint used by Bedrock providers.
 func (c checks) hosts(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	var out []doctor.Finding
 	asked := 0
@@ -49,9 +47,9 @@ func (c checks) hosts(ctx context.Context, cfg *config.Config) ([]doctor.Finding
 		account := credentials.Of(instance, acctName)
 		choice, err := c.source.Choice(account)
 		if err != nil {
-			out = append(out, doctor.Finding{Status: doctor.Fail, Text: instance.Label() + " can't tell which hosts of AWS to call",
-				Detail: doctor.Said(err), Key: instance.ID + ":choice", Fix: "Set FIPS hosts and Dual-stack hosts of the provider in /providers, " +
-					"or correct the AWS variable or AWS profile key the detail names."})
+			out = append(out, doctor.Finding{Status: doctor.Fail, Text: instance.Label() + " cannot resolve AWS endpoint configuration",
+				Detail: doctor.Said(err), Key: instance.ID + ":choice", Fix: "Configure FIPS and dual-stack settings in /providers, " +
+					"or fix the reported AWS variable or profile key."})
 			continue
 		}
 		for _, call := range c.source.Calls(account) {
@@ -61,46 +59,45 @@ func (c checks) hosts(ctx context.Context, cfg *config.Config) ([]doctor.Finding
 				if call.Title == bedrockcredentials.ControlPlane {
 					status = doctor.Warn
 				}
-				out = append(out, doctor.Finding{Status: status, Text: instance.Label() + "'s " + call.Title + " can't be called",
+				out = append(out, doctor.Finding{Status: status, Text: instance.Label() + " " + call.Title + " endpoint could not be resolved",
 					Detail: doctor.Said(call.Err), Key: key, Fix: "Resolve the reported error in /providers or your AWS settings."})
 				continue
 			}
 			at := call.Endpoint
 			if choice.FIPS && at.Configured != "" {
-				out = append(out, doctor.Finding{Status: doctor.Note, Text: instance.Label() + " asks for FIPS hosts, but its " + call.Title +
-					" goes to " + at.URL + " as " + at.Configured + " sets", Key: key + ":configured",
-					Fix: "Make sure that address is a FIPS host, or remove " + at.Configured + " so icebath calls the FIPS host AWS publishes."})
+				out = append(out, doctor.Finding{Status: doctor.Note, Text: instance.Label() + " has FIPS enabled, but " + call.Title +
+					" routes to " + at.URL + " via " + at.Configured, Key: key + ":configured",
+					Fix: "Verify that address is a FIPS endpoint, or remove " + at.Configured + " to use the published AWS FIPS endpoint."})
 			}
 			if through := proxied(cfg, at); through != "" {
-				out = append(out, doctor.Finding{Status: doctor.Note, Text: at.Host() + " goes through the proxy, while " + through + " would not",
-					Detail: "NO_PROXY lists AWS's ordinary domain but not its dual-stack domain", Key: key + ":proxy",
-					Fix: "Add ." + aws.PartitionOf(at.Region).DualStackSuffix + " to NO_PROXY if requests to AWS should not go through the proxy."})
+				out = append(out, doctor.Finding{Status: doctor.Note, Text: at.Host() + " routes through the proxy, whereas " + through + " would bypass it",
+					Detail: "NO_PROXY matches the standard AWS domain but not the dual-stack domain", Key: key + ":proxy",
+					Fix: "Add ." + aws.PartitionOf(at.Region).DualStackSuffix + " to NO_PROXY to bypass the proxy for AWS dual-stack endpoints."})
 			}
 			if _, _, err := doctor.Probe(ctx, cfg, http.MethodGet, at.URL+"/", nil, nil); err != nil {
-				out = append(out, doctor.Finding{Status: doctor.Warn, Text: instance.Label() + "'s " + call.Title + " does not answer at " + at.Host(),
+				out = append(out, doctor.Finding{Status: doctor.Warn, Text: instance.Label() + " " + call.Title + " is unreachable at " + at.Host(),
 					Detail: doctor.Said(err), Key: key + ":answer",
-					Fix: "Check your network and proxy, or the region and the FIPS and dual-stack hosts of the provider in /providers."})
+					Fix: "Check your network and proxy settings, or verify the region and FIPS/dual-stack options in /providers."})
 				continue
 			}
-			out = append(out, doctor.Finding{Status: doctor.Good, Text: instance.Label() + "'s " + call.Title + " answers at " + at.Host(),
+			out = append(out, doctor.Finding{Status: doctor.Good, Text: instance.Label() + " " + call.Title + " is reachable at " + at.Host(),
 				Detail: at.Variant.String(), Key: key + ":good"})
 		}
 		if choice.FIPS {
 			if base := cfg.Variable(bedrockconfig.MessagesBaseURLEnv); base != "" {
-				out = append(out, doctor.Finding{Status: doctor.Note, Text: instance.Label() + " asks for FIPS hosts, but its Anthropic Messages " +
-					"requests go to " + base, Detail: "Set by " + bedrockconfig.MessagesBaseURLEnv, Key: instance.ID + ":messages",
-					Fix: "Make sure that address is a FIPS host, or clear the Anthropic Messages API's Bedrock URL in /settings."})
+				out = append(out, doctor.Finding{Status: doctor.Note, Text: instance.Label() + " has FIPS enabled, but Anthropic Messages " +
+					"requests route to " + base, Detail: "Set by " + bedrockconfig.MessagesBaseURLEnv, Key: instance.ID + ":messages",
+					Fix: "Verify that address is a FIPS endpoint, or clear the Anthropic Messages Bedrock URL in /settings."})
 			}
 		}
 	}
 	if asked > 0 && !slices.ContainsFunc(out, doctor.Finding.Wrong) {
-		out = append(out, doctor.Finding{Status: doctor.Good, Text: "Every host of AWS the Bedrock providers call answers"})
+		out = append(out, doctor.Finding{Status: doctor.Good, Text: "All configured AWS Bedrock endpoints are reachable"})
 	}
 	return out, nil
 }
 
-// The ordinary host of the same service and region when the address is a dual-stack host that the profile's proxy rules send through the
-// proxy and the ordinary host would not be sent through it. Empty otherwise
+// proxied returns the standard hostname if at is a dual-stack endpoint routed through the proxy when standard would bypass it.
 func proxied(cfg *config.Config, at aws.Endpoint) string {
 	if at.Configured != "" || !at.Variant.DualStack {
 		return ""

@@ -8,7 +8,7 @@ import (
 	loopsconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/loops/config"
 )
 
-// What a loop says of its settings is what the settings write when they name a variable, while the loop runs on what the variable holds
+// Verify that writtenOr returns the raw ${VAR} reference while GetDuration resolves the env var.
 func TestLoopSettingsAreSaidAsWritten(t *testing.T) {
 	cfg := config.New(t.TempDir())
 	cfg.Register(config.Sections{{Key: loopsconfig.Key, Title: "Loops", Settings: []config.Setting{
@@ -27,12 +27,12 @@ func TestLoopSettingsAreSaidAsWritten(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := cfg.GetDuration(loopsconfig.Floor); got != 5*time.Minute {
-		t.Fatalf("the loop waits %v", got)
+		t.Fatalf("resolved duration = %v, want 5m", got)
 	}
 	if got := writtenOr(cfg, loopsconfig.Floor, "5 minutes"); got != "${ICEBATH_TEST_FLOOR}" {
-		t.Fatalf("the wait is said as %q", got)
+		t.Fatalf("writtenOr(floor) = %q, want ${ICEBATH_TEST_FLOOR}", got)
 	}
 	if got := writtenOr(cfg, loopsconfig.MaxTicks, "no limit"); got != "no limit" {
-		t.Fatalf("a setting written as it is is said as %q", got)
+		t.Fatalf("writtenOr(max_ticks) = %q, want \"no limit\"", got)
 	}
 }

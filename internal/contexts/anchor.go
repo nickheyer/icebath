@@ -13,10 +13,10 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// Key of the session's model settings the usage anchor is kept under
+// AnchorKey is the session model-config key storing the persisted usage anchor.
 const AnchorKey = "_usage_anchor"
 
-// What the provider counted of a request, and the messages it priced: how many, the newest and all of them, by their fingerprints
+// Anchor records provider-reported token usage and prefix fingerprints for incremental context size estimation.
 type Anchor struct {
 	Prompt     int    `json:"prompt_tokens"`
 	Completion int    `json:"completion_tokens"`
@@ -26,7 +26,7 @@ type Anchor struct {
 	Prefix     string `json:"base_prefix_fp"`
 }
 
-// Digest of what of a message the model is sent: its role, text, text sent in its place, the call it answers and the calls it makes
+// fingerprint hashes the model-visible fields of message m.
 func fingerprint(m *sessionsv1.Message) string {
 	if m == nil {
 		return ""
@@ -53,7 +53,7 @@ func fingerprint(m *sessionsv1.Message) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// Digest of the first count messages, empty when there are fewer
+// prefix hashes the role and fingerprint of the first count messages, returning "" if fewer exist.
 func prefix(messages []*sessionsv1.Message, count int) string {
 	if count <= 0 || len(messages) < count {
 		return ""
@@ -67,7 +67,7 @@ func prefix(messages []*sessionsv1.Message, count int) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// Anchor of the provider's count of a request of the messages, nil when the count or the messages are of no use
+// Capture builds an Anchor from a provider usage report and message slice, returning nil if prompt <= 0 or messages is empty.
 func Capture(prompt, completion int, messages []*sessionsv1.Message) *Anchor {
 	if prompt <= 0 || len(messages) == 0 {
 		return nil
@@ -77,7 +77,7 @@ func Capture(prompt, completion int, messages []*sessionsv1.Message) *Anchor {
 		Prefix: prefix(messages, len(messages))}
 }
 
-// Whether the messages still begin with every message the anchor priced
+// matches reports whether messages still begin with the exact prefix recorded by the anchor.
 func (a *Anchor) matches(messages []*sessionsv1.Message) bool {
 	if a == nil || a.Count <= 0 || len(messages) < a.Count {
 		return false
@@ -86,7 +86,7 @@ func (a *Anchor) matches(messages []*sessionsv1.Message) bool {
 	return Role(base) == a.LastRole && a.Last != "" && fingerprint(base) == a.Last && a.Prefix != "" && prefix(messages, a.Count) == a.Prefix
 }
 
-// Index of the first message the anchor's count does not cover, the reply it covers skipped, and whether the anchor holds for the messages
+// since returns the index of the first message after the anchored prefix (skipping its assistant reply) and whether the anchor matches.
 func (a *Anchor) since(messages []*sessionsv1.Message) (int, bool) {
 	if !a.matches(messages) {
 		return 0, false
@@ -98,7 +98,7 @@ func (a *Anchor) since(messages []*sessionsv1.Message) (int, bool) {
 	return start, true
 }
 
-// Messages that came after what the anchor priced, the reply its count covers left out, and whether the anchor holds for them
+// Delta returns messages appended after the anchored request/reply pair and whether the anchor still matches.
 func (a *Anchor) Delta(messages []*sessionsv1.Message) ([]*sessionsv1.Message, bool) {
 	start, ok := a.since(messages)
 	if !ok {
@@ -107,8 +107,8 @@ func (a *Anchor) Delta(messages []*sessionsv1.Message) ([]*sessionsv1.Message, b
 	return messages[start:], true
 }
 
-// Size of the context the messages make as the anchor's count with the messages since priced as Estimate prices them, the reply the count
-// covers left out, replayed aligned with all the messages given; whether the anchor still holds for them, and whether any of it is estimated
+// Tokens estimates total prompt tokens by adding the anchored count and Estimate over delta messages.
+// Returns the token count, whether the anchor matched, and whether any delta messages were estimated.
 func (a *Anchor) Tokens(messages []*sessionsv1.Message, image int, replayed []int) (int, bool, bool) {
 	start, ok := a.since(messages)
 	if !ok {
@@ -123,7 +123,7 @@ func (a *Anchor) Tokens(messages []*sessionsv1.Message, image int, replayed []in
 	return a.Prompt + a.Completion + Estimate(delta, image, replayed), true, len(delta) > 0
 }
 
-// Stores the anchor with the session's model settings, nil clearing it
+// SaveAnchor persists anchor into the session's model config, or clears it when anchor is nil.
 func SaveAnchor(ctx context.Context, store sessions.Store, session string, anchor *Anchor) {
 	if store == nil || session == "" {
 		return
@@ -138,7 +138,7 @@ func SaveAnchor(ctx context.Context, store sessions.Store, session string, ancho
 	}
 }
 
-// The anchor stored with the session when its messages still begin with what it priced. A stale one is cleared. Nil when none holds
+// LoadAnchor loads a persisted anchor if it still matches the prefix of messages, clearing stale anchors and returning nil otherwise.
 func LoadAnchor(ctx context.Context, store sessions.Store, session string, messages []*sessionsv1.Message) *Anchor {
 	if store == nil || session == "" || len(messages) == 0 {
 		return nil

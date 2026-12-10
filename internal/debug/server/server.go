@@ -44,7 +44,7 @@ func (s *service) Share(ctx context.Context, request *debugv1.ShareRequest) (*de
 	if err != nil {
 		return nil, err
 	}
-	// Nothing leaving this computer is the user's to put right, said as the host words it
+	// Share errors are returned as FailedPrecondition with the underlying message.
 	shared, err := s.debug.Share(ctx, cfg, request.GetToken())
 	if err != nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
@@ -69,7 +69,7 @@ func (s *service) Pending(ctx context.Context, _ *debugv1.PendingRequest) (*debu
 	return &debugv1.PendingResponse{Links: links(s.debug.Pending())}, nil
 }
 
-// Pastes as the service carries them
+// links converts debug.Link values to protobuf Link messages.
 func links(in []debug.Link) []*debugv1.Link {
 	out := make([]*debugv1.Link, len(in))
 	for i, link := range in {

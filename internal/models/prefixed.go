@@ -8,9 +8,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// Prefixed reports whether the route's listing holds the bare model id only as <vendor>/<id>: no listed id is the model itself and
-// exactly one listed id is a vendor, a slash and the model, in any case. It answers from the listing this computer keeps, at any age, and
-// asks no server, so a model no listing names is never taken for a prefixed one.
+// Prefixed reports whether the route's cached listing contains model only with a unique <vendor>/ prefix.
 func (m *Models) Prefixed(ctx context.Context, cfg *config.Config, route provider.Route, model string) bool {
 	model = strings.TrimSpace(model)
 	if model == "" || strings.Contains(model, "/") {

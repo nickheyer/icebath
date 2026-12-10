@@ -22,20 +22,20 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen is the app ID for the Monitoring screen
+// Screen is the monitoring screen identifier.
 const Screen = "monitoring"
 
-// monitoringContext is the keymap context for the monitoring rows
+// monitoringContext is the keymap context for monitoring rows.
 const monitoringContext = "monitoring"
 
-// refresh is the interval between monitoring reads while the page is on screen
+// refresh is the polling interval while the monitoring screen is visible.
 const refresh = 5 * time.Second
 
-// eventsShown is the maximum number of events the page shows, newest first
+// eventsShown caps the recent events displayed on screen.
 const eventsShown = 100
 
 var monitoringKeys = []keys.Action{
-	{ID: "monitoring.test", Context: monitoringContext, Label: "test", Doc: "Send a test to the collector now, whether the export is on or not",
+	{ID: "monitoring.test", Context: monitoringContext, Label: "test", Doc: "Send a test batch to the collector now, even if export is disabled",
 		Default: []string{"t"}},
 	{ID: "monitoring.token", Context: monitoringContext, Label: "token", Doc: "Copy the /metrics token, creating one if needed",
 		Default: []string{"c"}},
@@ -69,8 +69,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	}}
 }
 
-// line is one page row: its group heading, its cells, the detail lines and facts shown under the list while the row is current, and the
-// words that the filter searches
+// line stores a single row's group, cells, detail lines, facts, and filter text.
 type line struct {
 	group  string
 	cells  []string
@@ -79,30 +78,29 @@ type line struct {
 	words  string
 }
 
-// page is the Monitoring page: the export and the result for each signal, the scrape address, the IDs and labels that leave this
-// computer, the current measures and the recent events. It reads them again while the page is on screen
+// page renders telemetry export status, scrape config, exported IDs, metrics, and recent events.
 type page struct {
 	kit     *tui.Kit
 	service monitoringv1connect.MonitoringServiceClient
-	// start is the opening argument. The word measures or events puts the cursor on that group
+	// Initial section argument ("measures" or "events").
 	start    string
 	detailed bool
 	hub      *cards.Hub
 	list     *cards.List
-	// overview, measures and events come from the last read
+	// Cached data from the latest fetch.
 	overview *monitoringv1.OverviewResponse
 	measures []*monitoringv1.Measure
 	events   []*monitoringv1.Event
 	loaded   bool
 	err      error
-	// The rows made from it, made again at each read
+	// Rendered rows rebuilt on each fetch.
 	lines []line
 	rows  [][]string
-	// Reads asked and the newest shown, so a read that answers after a later one is dropped
+	// Monotonic fetch counters to discard stale out-of-order responses.
 	asked, heard int
 	watching     bool
 	placed       bool
-	// reading is the number of the busy note that shows while the user waits for a read
+	// Active busy indicator ID during fetches.
 	reading int
 }
 
@@ -141,11 +139,10 @@ func (p *page) open() tea.Cmd {
 			}
 			return p.lines[i].facts
 		},
-		// The line over the rows is static, whether the export is on sits in the frame's trailer, and why it is off or incomplete shows
-		// under each export row, so no row moves when monitoring is read again
+		// Keep the intro line static and show export status in the footer/detail so rows do not shift on refresh.
 		Intro:   func() []string { return []string{privacy} },
 		Status:  p.status,
-		Empty:   func() string { return tui.Waiting(p.loaded, p.err, "No measures yet.") },
+		Empty:   func() string { return tui.Waiting(p.loaded, p.err, "No metrics yet.") },
 		OnFocus: func(*cards.List) tea.Cmd { return p.watch() },
 		Free:    map[string]bool{"hub.refresh": true, "monitoring.test": true, "monitoring.token": true, "monitoring.settings": true, "monitoring.details": true},
 		Hints: func(*cards.List, int) []wm.Hint {
@@ -178,7 +175,7 @@ func (p *page) open() tea.Cmd {
 				return nil
 			},
 			"hub.refresh": func(*cards.List, int) tea.Cmd {
-				p.reading = p.hub.Busy("Reading monitoring...")
+				p.reading = p.hub.Busy("Loading monitoring...")
 				return p.load()
 			},
 		},
@@ -186,15 +183,15 @@ func (p *page) open() tea.Cmd {
 	p.list.ToggleDetail()
 	hub, cmd := p.kit.Show(Screen, p.list)
 	p.hub = hub
-	p.reading = p.hub.Busy("Reading monitoring...")
+	p.reading = p.hub.Busy("Loading monitoring...")
 	return tea.Batch(cmd, p.load(), p.watch())
 }
 
-// privacy is the line over the rows about what never leaves this computer.
-const privacy = "Prompts, messages, tool input and output, paths and user-chosen names are never sent. Profiles, jobs and boards are " +
-	"sent as ids, listed below."
+// privacy explains which data is never exported.
+const privacy = "Prompts, messages, tool payloads, paths, and user-chosen names are never sent. Profiles, jobs, and boards are " +
+	"sent as hashed IDs listed below."
 
-// status returns the frame's trailer: whether the export is on and how often it sends metrics.
+// status formats the footer summary showing export state and interval.
 func (p *page) status() string {
 	switch o := p.overview; {
 	case o == nil:
@@ -205,8 +202,7 @@ func (p *page) status() string {
 	return "Export off"
 }
 
-// exported returns the lines under each export row: whether the export is on and where it goes, otherwise why not, and what keeps it from
-// being complete.
+// exported returns detail lines summarizing export status and configuration warnings.
 func (p *page) exported() []string {
 	t := p.kit.Env.Theme
 	o := p.overview
@@ -220,8 +216,7 @@ func (p *page) exported() []string {
 	return lines
 }
 
-// load reads what the page shows again and ends a reading's busy note. A read that answers after one asked later is dropped. A failed
-// read raises a toast with the reason when the failure is new or the user asked for the read.
+// load fetches overview, metrics, and events asynchronously, discarding stale responses.
 func (p *page) load() tea.Cmd {
 	p.asked++
 	at := p.asked
@@ -258,7 +253,7 @@ func (p *page) load() tea.Cmd {
 	})
 }
 
-// watch reads monitoring again every few seconds while the page is on screen
+// watch polls monitoring periodically while the page remains visible.
 func (p *page) watch() tea.Cmd {
 	if p.watching {
 		return nil
@@ -283,9 +278,9 @@ func (p *page) tick() tea.Cmd {
 	})
 }
 
-// Sends a test and says how each signal went
+// test triggers a manual export test and reports per-signal results.
 func (p *page) test() tea.Cmd {
-	p.hub.Busy("Sending a test to the collector...")
+	p.hub.Busy("Sending test telemetry to collector...")
 	return tui.Call(p.hub, func() (*monitoringv1.TestResponse, error) {
 		return p.service.Test(p.kit.Env.Ctx, &monitoringv1.TestRequest{})
 	}, func(response *monitoringv1.TestResponse) tea.Cmd {
@@ -309,9 +304,9 @@ func (p *page) test() tea.Cmd {
 	})
 }
 
-// token copies the /metrics token, and the server creates the token first when it is missing
+// token copies the /metrics bearer token to the clipboard, generating one if needed.
 func (p *page) token() tea.Cmd {
-	p.hub.Busy("Reading the token...")
+	p.hub.Busy("Loading token...")
 	return tui.Call(p.hub, func() (*monitoringv1.TokenResponse, error) {
 		return p.service.Token(p.kit.Env.Ctx, &monitoringv1.TokenRequest{})
 	}, func(response *monitoringv1.TokenResponse) tea.Cmd {
@@ -320,7 +315,7 @@ func (p *page) token() tea.Cmd {
 	})
 }
 
-// Makes the rows again from what was read last
+// made rebuilds table rows from the latest overview, metrics, and events.
 func (p *page) made() {
 	t := p.kit.Env.Theme
 	o := p.overview
@@ -331,26 +326,26 @@ func (p *page) made() {
 		state := ""
 		switch {
 		case !signal.GetSent():
-			state = render.Dim("Left out by the settings", t)
+			state = render.Dim("Disabled in settings", t)
 		case signal.GetFailure() != "":
 			state = render.Bad("Failing: "+signal.GetFailure(), t)
 		case signal.GetLast() != nil:
-			state = render.Good("Taken "+strs.Relative(signal.GetLast().AsTime()), t)
+			state = render.Good("Accepted "+strs.Relative(signal.GetLast().AsTime()), t)
 		case !o.GetOn():
-			state = render.Dim("Not sent, the export is off", t)
+			state = render.Dim("Not sent (export off)", t)
 		default:
-			state = render.Dim("Nothing sent yet", t)
+			state = render.Dim("No sends yet", t)
 		}
 		where := signal.GetWhere()
 		if signal.GetStandard() {
-			where += ", the standard address because none is set"
+			where += " (default address)"
 		}
 		facts := []render.Fact{{Label: "Address", Value: where}, {Label: "Protocol", Value: protocol(signal.GetProtocol())},
 			{Label: "Compression", Value: compressed(signal.GetCompression())}, {Label: "Headers", Value: strs.And(signal.GetHeaders())}}
 		if signal.GetTried() != nil {
-			// The counts run from this process's start
+			// Counters cover activity since process start.
 			facts = append(facts, render.Fact{Label: "Last tried", Value: strs.Relative(signal.GetTried().AsTime())},
-				render.Fact{Label: "Taken", Value: strs.Number(float64(signal.GetTaken()))},
+				render.Fact{Label: "Accepted", Value: strs.Number(float64(signal.GetTaken()))},
 				render.Fact{Label: "Refused", Value: strs.Number(float64(signal.GetRefused()))},
 				render.Fact{Label: "Lost in failed sends", Value: strs.Number(float64(signal.GetLost()))},
 				render.Fact{Label: "Failed sends", Value: strs.Number(float64(signal.GetFailures()))})
@@ -360,25 +355,25 @@ func (p *page) made() {
 	}
 	queued := strs.Count(int(o.GetQueued()), "event") + ", limit " + strs.Number(float64(o.GetQueue()))
 	if o.GetDropped() > 0 {
-		queued += render.Warm(", "+strs.Number(float64(o.GetDropped()))+" dropped as too many waited", t)
+		queued += render.Warm(", "+strs.Number(float64(o.GetDropped()))+" dropped due to queue overflow", t)
 	}
 	lines = append(lines, line{group: export, cells: []string{"Events waiting", queued}, detail: exported,
 		facts: []render.Fact{{Label: "Request timeout", Value: strs.Span(o.GetTimeout().AsDuration())},
 			{Label: "Retried for", Value: strs.Span(o.GetRetry().AsDuration())}, {Label: "Totals", Value: temporality(o.GetDelta())}}})
 	scrape := render.Dim("Not served", t)
-	detail := []string{render.Dim("Turn on Served under Monitoring in the settings to serve the measures for Prometheus.", t)}
+	detail := []string{render.Dim("Enable Prometheus scraping in Monitoring settings to serve metrics.", t)}
 	if o.GetScrape() {
 		at := o.GetScrapeAt()
 		if at == "" {
 			at = "/metrics on icebath server"
 		}
 		scrape = render.Good("Served at "+at+", "+access(o.GetAccess()), t)
-		detail = []string{render.Dim("Prometheus reads it with a scrape job for this address"+tokenWords(o.GetAccess(), o.GetToken())+".", t)}
+		detail = []string{render.Dim("Configure a Prometheus scrape job for this URL"+tokenWords(o.GetAccess(), o.GetToken())+".", t)}
 	}
 	lines = append(lines, line{group: "Scraping", cells: []string{"/metrics", scrape}, detail: detail})
 	for _, id := range o.GetIds() {
-		lines = append(lines, line{group: "Ids that leave this computer", cells: []string{id.GetWhat(), id.GetId()}, words: id.GetWhat(),
-			detail: []string{render.Dim("Sent instead of the name, derived from a key in the settings folder.", t)}})
+		lines = append(lines, line{group: "Exported IDs", cells: []string{id.GetWhat(), id.GetId()}, words: id.GetWhat(),
+			detail: []string{render.Dim("Sent instead of raw names, derived from a local key in the config directory.", t)}})
 	}
 	for _, attribute := range o.GetResource() {
 		lines = append(lines, line{group: "Labels on every request", cells: []string{attribute.GetKey(), attribute.GetValue()}})
@@ -404,8 +399,8 @@ func (p *page) made() {
 		for _, measure := range p.measures {
 			for _, point := range measure.GetPoints() {
 				name := measure.GetName() + labels(point.GetLabels())
-				lines = append(lines, line{group: "Measures", cells: []string{name, valued(point.GetValue(), measure.GetUnit())},
-					detail: []string{render.Dim(strs.Full(measure.GetAbout())+" A "+measure.GetKind()+".", t)}, words: measure.GetAbout()})
+				lines = append(lines, line{group: "Metrics", cells: []string{name, valued(point.GetValue(), measure.GetUnit())},
+					detail: []string{render.Dim(strs.Full(measure.GetAbout())+" ("+measure.GetKind()+")", t)}, words: measure.GetAbout()})
 			}
 		}
 		shown := 0
@@ -427,7 +422,7 @@ func (p *page) made() {
 			for _, value := range event.GetValues() {
 				values = append(values, render.Fact{Label: value.GetName(), Value: strs.Number(value.GetValue())})
 			}
-			lines = append(lines, line{group: "Events, the newest first", cells: []string{event.GetAt().AsTime().Local().Format(time.TimeOnly), cell},
+			lines = append(lines, line{group: "Recent events (newest first)", cells: []string{event.GetAt().AsTime().Local().Format(time.TimeOnly), cell},
 				facts: values, words: event.GetName()})
 		}
 	}
@@ -447,8 +442,7 @@ func (p *page) made() {
 	}
 }
 
-// labels returns the labels for a point or an event in a form the user reads: each local value, with the sent value beside it when the
-// two values differ
+// labels formats metric or event labels, showing the exported ID in parentheses when it differs from the local value.
 func labels(given []*monitoringv1.Label) string {
 	if len(given) == 0 {
 		return ""
@@ -463,7 +457,7 @@ func labels(given []*monitoringv1.Label) string {
 	return " {" + strings.Join(parts, ", ") + "}"
 }
 
-// valued returns a measure value in words for its unit
+// valued formats a metric value with its unit.
 func valued(value float64, unit string) string {
 	switch unit {
 	case "By":
@@ -476,7 +470,7 @@ func valued(value float64, unit string) string {
 	return strs.Number(value) + " " + strings.Trim(unit, "{}")
 }
 
-// protocol returns the protocol name in words for the user
+// protocol formats a transport protocol name for display.
 func protocol(name string) string {
 	switch name {
 	case monitoringconfig.JSON:
@@ -487,7 +481,7 @@ func protocol(name string) string {
 	return "HTTP"
 }
 
-// compressed returns whether the requests are compressed, in words.
+// compressed formats the compression setting for display.
 func compressed(compression string) string {
 	if compression == monitoringconfig.Gzip {
 		return "gzip"
@@ -495,7 +489,7 @@ func compressed(compression string) string {
 	return "None"
 }
 
-// temporality returns how totals are sent, in words.
+// temporality formats the metric temporality mode for display.
 func temporality(delta bool) string {
 	if delta {
 		return "Growth since the last send"
@@ -503,18 +497,18 @@ func temporality(delta bool) string {
 	return "Cumulative since the process started"
 }
 
-// Who may read /metrics, in words
+// access describes the /metrics access policy.
 func access(given string) string {
 	switch given {
 	case monitoringconfig.Open:
-		return "open to anyone who reaches the server"
+		return "open to anyone who can reach the server"
 	case monitoringconfig.Local:
 		return "local access without a token, remote access with one"
 	}
 	return "token required"
 }
 
-// tokenWords returns the words for the token that a scrape job sends, or an empty string when /metrics is open
+// tokenWords returns instructions for configuring the Prometheus scrape bearer token.
 func tokenWords(given string, set bool) string {
 	switch {
 	case given == monitoringconfig.Open:

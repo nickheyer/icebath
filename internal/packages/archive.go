@@ -26,14 +26,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Desktop metadata that never decides a package's layout or digest
+// Desktop metadata files ignored when flattening or hashing package directories.
 var junk = map[string]bool{".DS_Store": true, "Thumbs.db": true, "desktop.ini": true, ".localized": true}
 
-// Folders a lone top folder of an archive is kept as, being the layout itself
+// Top-level directory names preserved during flattening because they represent the package layout.
 var layoutDirs = map[string]bool{"bin": true, "cmd": true, "lib": true, "libexec": true, "share": true, "etc": true, "usr": true}
 
-// Empties dest and extracts an archive into it by its file name: a tarball, a zip, a wheel, which is a zip, or a Debian package; nothing
-// escapes dest
+// Extract replaces dest and unpacks a tar, zip, wheel, or Debian archive into it, confining all extracted paths to dest.
 func Extract(archive, dest string) error {
 	removeQuiet(dest)
 	if err := os.MkdirAll(dest, 0o777); err != nil {
@@ -55,15 +54,15 @@ func Extract(archive, dest string) error {
 			defer f.Close()
 			r, err := decompressed(f, suffix)
 			if err != nil {
-				return fmt.Errorf("The archive %s could not be unpacked: %w", filepath.Base(archive), err)
+				return fmt.Errorf("could not unpack archive %s: %w", filepath.Base(archive), err)
 			}
 			return extractTar(r, dest)
 		}
 	}
-	return fmt.Errorf("icebath cannot unpack the archive %s.", filepath.Base(archive))
+	return fmt.Errorf("unsupported archive format for %s", filepath.Base(archive))
 }
 
-// Stream of a compressed tarball by the suffix of its name
+// decompressed wraps r in the decompressor matching suffix.
 func decompressed(r io.Reader, suffix string) (io.Reader, error) {
 	switch {
 	case strings.HasSuffix(suffix, "gz"):
@@ -79,22 +78,22 @@ func decompressed(r io.Reader, suffix string) (io.Reader, error) {
 		}
 		return dec.IOReadCloser(), nil
 	case strings.HasSuffix(suffix, ".lzma"):
-		return nil, errors.New("icebath cannot unpack data compressed with lzma.")
+		return nil, errors.New("lzma compression is not supported")
 	}
 	return r, nil
 }
 
-// Member refused because it would land outside the destination or is no file, folder or link
+// UnsafeMember reports an archive entry rejected because it escapes dest or has an unsupported file type.
 type UnsafeMember struct {
 	Member string
 	Reason string
 }
 
 func (e *UnsafeMember) Error() string {
-	return fmt.Sprintf("The archive member %s %s, so it is not safe to unpack.", strconv.Quote(e.Member), e.Reason)
+	return fmt.Sprintf("unsafe archive member %s: %s", strconv.Quote(e.Member), e.Reason)
 }
 
-// Extracts a tar stream under the one containment rule: names, link targets and the folders on the way stay inside dest
+// extractTar unpacks a tar stream into dest while confining all paths and link targets to dest.
 func extractTar(r io.Reader, dest string) error {
 	root := fsx.Resolved(dest)
 	tr := tar.NewReader(r)
@@ -148,7 +147,7 @@ func extractTar(r io.Reader, dest string) error {
 	return nil
 }
 
-// Where a member lands under root, the folders on the way made. Empty for the root itself. Refusing a name or a linked folder leaving root
+// place resolves the destination path for a member under root, creating parent directories and rejecting paths that escape root.
 func place(root, name string) (string, error) {
 	clean, err := relative(name)
 	if err != nil || clean == "." {
@@ -170,7 +169,7 @@ func place(root, name string) (string, error) {
 	return target, nil
 }
 
-// Slash separated member name relative to the destination, leading slashes dropped. Refusing a drive or a name climbing out of it
+// relative normalizes a member path relative to the destination root, rejecting absolute or escaping paths.
 func relative(name string) (string, error) {
 	slashed := name
 	if runtime.GOOS == "windows" {
@@ -187,7 +186,7 @@ func relative(name string) (string, error) {
 	return clean, nil
 }
 
-// Permission bits a member keeps: readable and writable by its owner, runnable only when its owner could run it
+// fileMode sanitizes archive file permissions to owner read/write and preserves executable bits only if owner-executable.
 func fileMode(mode fs.FileMode) fs.FileMode {
 	mode &= 0o755
 	if mode&0o100 == 0 {
@@ -217,7 +216,7 @@ func writeMember(target string, r io.Reader, mode fs.FileMode, modified time.Tim
 	return nil
 }
 
-// Places a symlink or hard link whose target stays inside root, a copy of the target where links can't be made
+// placeLink creates a symlink or hard link confined to root, falling back to copying regular files when linking fails.
 func placeLink(root string, h *tar.Header) error {
 	target, err := place(root, h.Name)
 	if err != nil || target == "" {
@@ -252,10 +251,10 @@ func placeLink(root string, h *tar.Header) error {
 	if fsx.IsFile(source) {
 		return fsx.Copy(source, target)
 	}
-	return &UnsafeMember{Member: h.Name, Reason: "is a link that this system cannot create, and its target is not a file that can be copied"}
+	return &UnsafeMember{Member: h.Name, Reason: "cannot create link and target is not a copyable file"}
 }
 
-// Extracts a zip, keeping executable bits and placing symlinks that stay inside dest last
+// extractZip unpacks a zip archive into dest, preserving executable permissions and applying confined symlinks last.
 func extractZip(archive, dest string) error {
 	zr, err := zip.OpenReader(archive)
 	if err != nil {
@@ -342,7 +341,7 @@ func extractZip(archive, dest string) error {
 	return nil
 }
 
-// Member name with the characters Windows refuses in a file name replaced and its empty and dot parts dropped
+// zipName sanitizes a zip member path, stripping empty or dot segments and invalid Windows filename characters.
 func zipName(name string) string {
 	var parts []string
 	for _, part := range strings.Split(strings.ReplaceAll(name, `\`, "/"), "/") {
@@ -365,8 +364,7 @@ func zipName(name string) string {
 	return strings.Join(parts, "/")
 }
 
-// Extracts the data of a Debian package by ar and tar, never running dpkg or the package's scripts, and leaves its tree readable and
-// runnable by everyone
+// extractDeb unpacks the data.tar member from a .deb ar archive without invoking dpkg or package scripts.
 func extractDeb(archive, dest string) error {
 	data, member, err := debData(archive)
 	if err != nil {
@@ -375,7 +373,7 @@ func extractDeb(archive, dest string) error {
 	suffix := strings.TrimPrefix(member, "data")
 	r, err := decompressed(bytes.NewReader(data), suffix)
 	if err != nil {
-		return fmt.Errorf("icebath cannot unpack %s in %s, because of its compression.", member, filepath.Base(archive))
+		return fmt.Errorf("cannot unpack %s in %s: unsupported compression", member, filepath.Base(archive))
 	}
 	if err := extractTar(r, dest); err != nil {
 		return err
@@ -397,7 +395,7 @@ func extractDeb(archive, dest string) error {
 	})
 }
 
-// Data member of an ar archive and its name
+// debData locates and returns the data.tar payload and member name from a .deb ar archive.
 func debData(archive string) ([]byte, string, error) {
 	raw, err := os.ReadFile(archive)
 	if err != nil {
@@ -405,29 +403,29 @@ func debData(archive string) ([]byte, string, error) {
 	}
 	base := filepath.Base(archive)
 	if len(raw) < 8 || string(raw[:8]) != "!<arch>\n" {
-		return nil, "", fmt.Errorf("%s is not an ar archive.", base)
+		return nil, "", fmt.Errorf("%s is not a valid ar archive", base)
 	}
 	for offset := 8; offset+60 <= len(raw); {
 		header := raw[offset : offset+60]
 		member := strings.TrimRight(string(header[0:16]), " /")
 		size, err := strconv.Atoi(strings.TrimSpace(string(header[48:58])))
 		if err != nil || size < 0 {
-			return nil, "", fmt.Errorf("%s gives a member a size that is not valid.", base)
+			return nil, "", fmt.Errorf("%s contains an archive member with an invalid size", base)
 		}
 		start := offset + 60
 		end := min(start+size, len(raw))
 		if strings.HasPrefix(member, "data.tar") {
 			if strings.HasSuffix(member, ".lzma") {
-				return nil, "", fmt.Errorf("icebath cannot unpack %s in %s, because of its compression.", member, base)
+				return nil, "", fmt.Errorf("cannot unpack %s in %s: unsupported compression", member, base)
 			}
 			return raw[start:end], member, nil
 		}
 		offset = start + size + size%2
 	}
-	return nil, "", fmt.Errorf("%s has no data.tar member.", base)
+	return nil, "", fmt.Errorf("%s is missing a data.tar member", base)
 }
 
-// Inert desktop metadata: a junk name or an AppleDouble file that is no program
+// metadata reports whether path is a non-executable desktop metadata or AppleDouble file.
 func metadata(path string) bool {
 	name := filepath.Base(path)
 	if !junk[name] && !strings.HasPrefix(name, "._") {
@@ -437,7 +435,7 @@ func metadata(path string) bool {
 	return err == nil && st.Mode().IsRegular() && st.Mode().Perm()&0o111 == 0
 }
 
-// Hoists the contents of a lone top folder unless the folder is the layout itself, leaving everything when a name would collide
+// Flatten hoists the contents of a single top-level directory unless it is a standard layout directory or would cause a name collision.
 func Flatten(dest string) error {
 	all, err := os.ReadDir(dest)
 	if err != nil {
@@ -477,7 +475,7 @@ func Flatten(dest string) error {
 	return fsx.Retry(func() error { return os.Remove(inner) })
 }
 
-// Moves the files of src into dst keeping both layouts, a file in both failing
+// Merge moves files from src into dst, preserving relative paths and failing on file conflicts.
 func Merge(src, dst string) error {
 	var files []string
 	err := filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
@@ -499,7 +497,7 @@ func Merge(src, dst string) error {
 		}
 		target := filepath.Join(dst, rel)
 		if fsx.Lexists(target) {
-			return fmt.Errorf("The archives disagree about %s.", rel)
+			return fmt.Errorf("conflicting archive file %s", rel)
 		}
 		if err := os.MkdirAll(filepath.Dir(target), 0o777); err != nil {
 			return err

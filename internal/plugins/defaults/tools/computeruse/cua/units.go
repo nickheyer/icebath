@@ -11,15 +11,15 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// A systemd user unit or XDG autostart entry that runs cua-driver, and the file it is
+// unit describes a systemd user unit or XDG autostart entry that launches cua-driver.
 type unit struct {
 	kind, unit, exec, path string
-	// It runs `cua-driver serve`, on the socket named or the default one
+	// True if the unit runs `cua-driver serve`, with any configured --socket path.
 	serve  bool
 	socket string
 }
 
-// Every systemd user unit and XDG autostart entry under the config folder whose command runs cua-driver
+// units scans systemd user units and XDG autostart entries under dir (or XDG_CONFIG_HOME) for cua-driver commands.
 func units(dir string) []unit {
 	home, _ := os.UserHomeDir()
 	base := cmp.Or(dir, os.Getenv("XDG_CONFIG_HOME"), filepath.Join(home, ".config"))
@@ -67,7 +67,7 @@ func units(dir string) []unit {
 	return out
 }
 
-// Units whose cua-driver command points into a versioned release folder an upgrade pruned
+// staleUnits returns units with cua-driver executables pointing to a pruned versioned release directory.
 func staleUnits(dir string) []unit {
 	var out []unit
 	home, _ := os.UserHomeDir()

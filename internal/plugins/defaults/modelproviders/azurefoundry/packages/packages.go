@@ -1,5 +1,4 @@
-// The native library of Microsoft's sign-in broker, msalruntime, which the Entra ID sign-ins of Azure Foundry load to sign in through the
-// broker of Windows, WSL and macOS and through the account of VS Code
+// Package packages declares the msalruntime native library package used by Azure Foundry broker sign-ins.
 package packages
 
 import (
@@ -8,7 +7,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/packages"
 )
 
-// Name of the library's package
+// MSALRuntime is the package name for the msalruntime native library.
 const MSALRuntime = "msalruntime"
 
 //go:embed lock.json
@@ -18,14 +17,12 @@ func Register(registry *packages.Registry) {
 	registry.Register(packages.Declared{Tools: []packages.Package{msalRuntime(packages.Pins(lock)[MSALRuntime])}})
 }
 
-// Microsoft publishes the library inside the wheels of pymsalruntime, which are zip archives. The Linux build is the one for the GNU C
-// library 2.24 and newer, the oldest Microsoft makes, so the most systems load it. A library is loaded rather than run, so it has no smoke
-// run and goes on no PATH
+// msalRuntime configures the msalruntime package from pymsalruntime wheels (glibc 2.24+ on Linux) and skips PATH and smoke probes because it is a loaded library.
 func msalRuntime(pin packages.Pin) packages.Package {
-	gaps := map[string]string{packages.Android: "Microsoft makes no msalruntime library for Android",
-		"linux-arm64": "Microsoft makes no msalruntime library for Linux on ARM"}
+	gaps := map[string]string{packages.Android: "Microsoft does not publish msalruntime for Android",
+		"linux-arm64": "Microsoft does not publish msalruntime for Linux on ARM"}
 	for target := range packages.Musl {
-		gaps[target] = "Microsoft makes no msalruntime library for Linux systems built on musl, such as Alpine"
+		gaps[target] = "Microsoft does not publish msalruntime for musl-based Linux systems such as Alpine"
 	}
 	return packages.Package{
 		Name: MSALRuntime, About: "Signs in to Microsoft Entra ID through the sign-in broker", Feature: "Providers", Optional: true, OffPath: true,

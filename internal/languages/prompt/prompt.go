@@ -17,8 +17,7 @@ func Register(host *prompt.Prompt, l *languages.Languages) {
 	host.Register(section{languages: l})
 }
 
-// What the agent is told of the user's language: the one the run speaks, as the window, the chat app or the request that started it
-// named it, otherwise the profile's. Nothing for English, or while Tell the agent is off. The words of the model are its own
+// Sections adds a system prompt instruction telling the agent to reply in the active non-English language.
 func (s section) Sections(ctx context.Context, env *prompt.Env) ([]prompt.Section, error) {
 	if env.Config == nil || !env.Config.GetBool(languagesconfig.Agent) {
 		return nil, nil

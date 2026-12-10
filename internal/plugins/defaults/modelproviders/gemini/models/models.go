@@ -17,20 +17,20 @@ import (
 )
 
 const (
-	// pageSize is the page size limit of Google's listing.
+	// Maximum models requested per page.
 	pageSize = 1000
-	// pagesRead is the page limit for one listing, so a reply that always gives a next page still ends.
+	// Maximum pages fetched to guard against unbounded pagination.
 	pagesRead = 50
 	timeout   = 10 * time.Second
 )
 
-// Extra keys a listed row carries, for the kind's own hooks and the API note.
+// Extra metadata keys stored on Gemini model entries.
 const (
-	// ExtraMethods is the list of Google API methods the model serves, such as generateContent and countTokens.
+	// ExtraMethods stores supported Google API methods (such as generateContent).
 	ExtraMethods = "methods"
-	// ExtraVersion is Google's version name for the model.
+	// ExtraVersion stores the model version string.
 	ExtraVersion = "version"
-	// ExtraTemperature is the model's default temperature, and ExtraMaxTemperature is its temperature limit.
+	// ExtraTemperature and ExtraMaxTemperature store default and maximum sampling temperatures.
 	ExtraTemperature    = "temperature"
 	ExtraMaxTemperature = "max_temperature"
 	// ExtraTopP and ExtraTopK are the model's default nucleus and top-k sampling values.
@@ -38,7 +38,7 @@ const (
 	ExtraTopK = "top_k"
 )
 
-// listing reads Google's native models listing of the route's key.
+// listing fetches models from the Gemini API.
 type listing struct{}
 
 func Register(registry *models.Registry) {
@@ -49,14 +49,14 @@ func (listing) Kinds() []string {
 	return []string{geminiconfig.Name}
 }
 
-// List returns every model Google lists for the key, following every page, with every fact each row states.
+// List paginates through all available Gemini models for the configured route.
 func (listing) List(ctx context.Context, env *models.Env) ([]provider.Facts, bool) {
 	route := env.Route
 	base := strings.TrimRight(strings.TrimSpace(route.BaseURL), "/")
 	if base == "" {
 		base = geminiconfig.BaseURL
 	}
-	// The OpenAI compatible surface has the native listing at its parent path.
+	// Strip /openai suffix so OpenAI-compatible base URLs still hit the native models endpoint.
 	base = strings.TrimSuffix(base, "/openai")
 	headers := map[string]string{"Accept": "application/json", "User-Agent": provider.UserAgent("icebath-cli"),
 		"X-Goog-Api-Client": provider.UserAgent("icebath-agent")}
@@ -72,12 +72,12 @@ func (listing) List(ctx context.Context, env *models.Env) ([]provider.Facts, boo
 		}
 		data, err := models.GetJSON(ctx, env.Config, base+"/models?"+query.Encode(), timeout, headers)
 		if err != nil {
-			log.Debug().Err(err).Str("url", route.Address.Put(base)+"/models").Msg("Google's model list could not be read")
+			log.Debug().Err(err).Str("url", route.Address.Put(base)+"/models").Msg("Failed to fetch Gemini model list")
 			return nil, false
 		}
 		page, next, ok := Page(data)
 		if !ok {
-			log.Debug().Str("url", route.Address.Put(base)+"/models").Msg("Google's model list has neither a models nor a data array")
+			log.Debug().Str("url", route.Address.Put(base)+"/models").Msg("Gemini model list response missing models and data arrays")
 			return nil, false
 		}
 		rows = append(rows, page...)
@@ -85,12 +85,11 @@ func (listing) List(ctx context.Context, env *models.Env) ([]provider.Facts, boo
 			return rows, true
 		}
 	}
-	log.Debug().Int("pages", pagesRead).Msg("Google's model list named a next page after the last page icebath reads")
+	log.Debug().Int("pages", pagesRead).Msg("Gemini model listing truncated at page limit")
 	return rows, true
 }
 
-// Page returns the rows on one page from Google's models listing and the next page token, which is empty on the last page. A reply
-// with a data array, from an OpenAI compatible proxy, is read as an OpenAI style listing. ok is false when the reply has neither array.
+// Page parses one page from a native Gemini or OpenAI-compatible model listing, returning false if neither models nor data is present.
 func Page(data any) (rows []provider.Facts, next string, ok bool) {
 	reply, _ := data.(map[string]any)
 	if items, native := reply["models"].([]any); native {
@@ -110,7 +109,7 @@ func Page(data any) (rows []provider.Facts, next string, ok bool) {
 	return nil, "", false
 }
 
-// Native returns the facts that an item in Google's native listing states. ok is false when the item has no name.
+// Native parses a single model object from Google's native Gemini listing.
 func Native(item map[string]any) (provider.Facts, bool) {
 	name, _ := item["name"].(string)
 	id := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(name), "models/"))
@@ -160,8 +159,7 @@ func Native(item map[string]any) (provider.Facts, bool) {
 	return facts, true
 }
 
-// kinded sets the model's kind from its methods: generateContent answers in text, embedding methods embed, predictLongRunning makes
-// video and predict makes images. A model without any of these methods is hidden, because no request icebath sends can reach it.
+// kinded assigns the model kind from supportedGenerationMethods and hides models with no supported method.
 func kinded(facts *provider.Facts, methods []string) {
 	switch {
 	case slices.Contains(methods, "generateContent"):
@@ -182,7 +180,7 @@ func text(v any) string {
 	return strings.TrimSpace(s)
 }
 
-// whole returns a positive whole number from a decoded JSON number.
+// whole extracts a positive integer from a decoded JSON number.
 func whole(v any) (int, bool) {
 	n, ok := v.(float64)
 	if !ok || n <= 0 {

@@ -5,87 +5,86 @@ package icebath.update.v1;
 import "google/protobuf/timestamp.proto";
 
 service UpdateService {
-  // How the updates of this install stand: the build, how it came here and who updates it, the channel, the last look for a newer
-  // version, the update going on, the last update and what it still owes
+  // Returns current build, installation method, update channel, latest check, active update, and pending follow-ups.
   rpc Status(StatusRequest) returns (StatusResponse);
-  // Looks for a newer version of the channel now
+  // Checks for a newer version on the current channel.
   rpc Check(CheckRequest) returns (CheckResponse);
-  // What an update would do now, changing nothing
+  // Previews the actions an update would take without making changes.
   rpc Plan(PlanRequest) returns (PlanResponse);
-  // Updates icebath, each step told as it happens, then its receipt. A question when the user must agree first
+  // Applies an update, streaming progress lines, confirmation prompts, and the final receipt.
   rpc Apply(ApplyRequest) returns (stream ApplyResponse);
-  // Keeps the channel this install follows
+  // Updates the configured release channel.
   rpc Channel(ChannelRequest) returns (ChannelResponse);
-  // Channels a user may pick: stable, main and those the channel archive lists
+  // Lists available update channels (stable, main, and channels from the archive).
   rpc Channels(ChannelsRequest) returns (ChannelsResponse);
-  // Updates of this install kept, newest first
+  // Lists past update receipts, newest first.
   rpc History(HistoryRequest) returns (HistoryResponse);
-  // One update whole, by its id or the start of it
+  // Returns a single update receipt by full ID or ID prefix.
   rpc Receipt(ReceiptRequest) returns (ReceiptResponse);
-  // What befalls the updates as it happens. With mine, what an update of another process tells this one
+  // Streams real-time update lifecycle events, optionally scoped to cross-process notifications for this process.
   rpc Watch(WatchRequest) returns (stream WatchResponse);
-  // Settles now what an update left part way or still owes
+  // Executes pending post-update or interrupted follow-up steps.
   rpc Settle(SettleRequest) returns (SettleResponse);
-  // Runs words of /update and gives what they answered
+  // Executes a /update slash command and returns its output.
   rpc Command(CommandRequest) returns (CommandResponse);
 }
 
-// What a program of icebath was built from
+// Binary build metadata.
 message Build {
-  // As a user reads it, such as 1.4.2 or 1.4.3-dev.abcdef1, and as the build names it, such as v1.4.2
+  // Display version (e.g., "1.4.2" or "1.4.3-dev.abcdef1") and raw build tag (e.g., "v1.4.2").
   string shown = 1;
   string version = 2;
   string commit = 3;
   google.protobuf.Timestamp time = 4;
-  // Built from a tree with changes not committed
+  // True if built from a dirty working tree.
   bool modified = 5;
   string os = 6;
   string arch = 7;
   string go = 8;
-  // State its stores write
+  // Store schema epoch.
   int32 epoch = 9;
-  // The build on one line
+  // Single-line build summary.
   string line = 10;
 }
 
-// How this icebath came onto the computer
+// Installation provenance for this icebath binary.
 message Install {
   string program = 1;
-  // script, homebrew, dpkg, image, checkout, pinned, ... and empty for a program nothing placed
+  // Install method ("script", "homebrew", "dpkg", "image", "checkout", "pinned", etc.); empty if unmanaged.
   string method = 2;
-  // Who owns the program when icebath does not, as a user names them
+  // External package manager or owner when not self-managed.
   string steward = 3;
-  // Source checkout it was built in, empty for none
+  // Source checkout path if built from source, if any.
   string checkout = 4;
-  // Folder an installer made for it, empty for none
+  // Installer root directory, if any.
   string tree = 5;
-  // Id of the install, as its channel record names it
+  // Installation ID recorded by the channel.
   string id = 6;
 }
 
-// What the last look for a newer version found
+// Result of the latest update check.
 message Offer {
   google.protobuf.Timestamp checked = 1;
-  // What went wrong when the look failed
+  // Error message if the check failed.
   string failure = 2;
   string channel = 3;
   string version = 4;
   string tag = 5;
   string commit = 6;
   google.protobuf.Timestamp published = 7;
-  // Page of the release, where its notes are
+  // Release notes URL.
   string page = 8;
-  // An update would put it in place, moving back doing so
+  // True if applying would change the installed version, and whether it is a downgrade.
   bool moves = 9;
   bool back = 10;
-  // Commits it has that this build lacks, -1 when not known
+  // Commit distance ahead of the current build, or -1 if unknown.
   int32 ahead = 11;
-  // Why this build stays, and the words of what updates an install that does not update itself
+  // Reason the current build is blocked from updating, and external update instructions if not self-updating.
   string waits = 12;
   string updating = 13;
-  // The offer in a sentence or two
+  // Short summary of the available update.
   string said = 14;
-  // There is something newer to take
+  // True if a newer version is available.
   bool newer = 15;
 }
 
@@ -96,7 +95,7 @@ message Step {
   google.protobuf.Timestamp at = 4;
 }
 
-// Something an update owes after its change, or what the user has to do
+// Deferred post-update step or required manual user action.
 message Followup {
   string step = 1;
   string reason = 2;
@@ -104,41 +103,41 @@ message Followup {
   google.protobuf.Timestamp at = 4;
 }
 
-// Another icebath process of the install and what became of it in an update
+// Other icebath process affected during an update.
 message Process {
   int32 pid = 1;
-  // server or window
+  // Process role: "server" or "window".
   string purpose = 2;
   string profile = 3;
-  // Service manager that runs it, in words, empty for none
+  // Service manager supervising this process, if any.
   string supervisor = 4;
-  // end, notice or spare. How it answered. What came of it
+  // Requested action ("end", "notice", or "spare"), process response, and final outcome.
   string want = 5;
   string answer = 6;
   string outcome = 7;
 }
 
-// One update as its receipt keeps it
+// Persisted record of an update execution.
 message Receipt {
   string id = 1;
-  // screen, slash, chat or service, and the profile of who asked
+  // Trigger source ("screen", "slash", "chat", or "service") and requesting profile.
   string by = 2;
   string profile = 3;
   google.protobuf.Timestamp started = 4;
   google.protobuf.Timestamp finished = 5;
-  // When the new program first ran and settled what the update owed
+  // Timestamp when the updated binary first ran and completed pending follow-ups.
   google.protobuf.Timestamp completed = 6;
-  // running, success, partial, failed, refused, interrupted, held or current
+  // Outcome: "running", "success", "partial", "failed", "refused", "interrupted", "held", or "current".
   string outcome = 7;
   string reason = 8;
-  // release or checkout
+  // Update mechanism: "release" or "checkout".
   string route = 9;
   string channel = 10;
   Build from = 11;
   Build to = 12;
-  // Release or commit it put in place
+  // Target release tag or commit applied.
   string target = 13;
-  // How the new program was checked
+  // Verification method applied to the new binary.
   string checked = 14;
   string backup_snapshot = 15;
   string backup_archive = 16;
@@ -155,27 +154,27 @@ message StatusResponse {
   Build build = 1;
   Install install = 2;
   string channel = 3;
-  // A person chose the channel, and where: record, stamp or default
+  // True if the channel was explicitly selected, and its source ("record", "stamp", or "default").
   bool chosen = 4;
   string from = 5;
   string route = 6;
-  // Why the install does not update itself, empty when it does
+  // Reason self-update is disabled, if applicable.
   string refusal = 7;
-  // The last look, unset when it never looked
+  // Latest update check result; unset if never checked.
   Offer offer = 8;
-  // The update going on now, in words, empty when none
+  // Summary of the currently running update, if any.
   string going = 9;
-  // The last update, unset when none is kept
+  // Most recent update receipt, if any.
   Receipt last = 10;
-  // Steps the last update still owes, and why each failed last or waits for the computer to be plugged in
+  // Pending post-update steps and failure reasons (or AC-power wait status).
   repeated string owed = 11;
   map<string, string> failures = 12;
-  // What an update left part way, empty when nothing
+  // Summary of an interrupted partial update, if any.
   string interrupted = 13;
-  // How a release is checked, and whether this build carries a key to check its signature
+  // Release verification method and whether this build includes a signing public key.
   string checked = 14;
   bool keyed = 15;
-  // The look for new versions is on
+  // True if periodic update checks are enabled.
   bool looking = 16;
 }
 
@@ -185,22 +184,22 @@ message CheckResponse {
   Offer offer = 1;
 }
 
-// What one update is asked to do beyond the settings, the words of /update
+// Update overrides beyond profile defaults, matching /update flags.
 message Options {
-  // Channel, or branch, for this update alone
+  // One-off channel or branch override.
   string channel = 1;
   string branch = 2;
-  // off, snapshot or full. Empty for what the settings of backups say
+  // Backup mode ("off", "snapshot", or "full"); empty uses backup settings.
   string backup = 3;
-  // Go ahead without asking first
+  // Skip confirmation prompts.
   bool yes = 4;
-  // Leave the servers a service manager runs on the old program
+  // Skip restarting service-managed servers.
   bool no_restart = 5;
-  // A checkout on another branch switches to the branch of its channel this time
+  // Switch a source checkout to the channel's branch for this update.
   bool switch_branch = 6;
-  // Changes set aside in a checkout stay set aside
+  // Preserve git stash entries created during a checkout update.
   bool keep_stash = 7;
-  // How it was asked for, such as screen. Empty for a program over the service
+  // Request origin (for example, "screen"); empty for direct RPC callers.
   string by = 8;
 }
 
@@ -209,7 +208,7 @@ message PlanRequest {
 }
 
 message PlanResponse {
-  // What the plan says, a line each
+  // Plan summary lines.
   repeated string said = 1;
   string refusal = 2;
   bool moves = 3;
@@ -228,13 +227,13 @@ message ApplyRequest {
 
 message ApplyResponse {
   oneof event {
-    // A line said: a step done, a warning
+    // Step completion or warning log line.
     string line = 1;
-    // What goes on now, in place of the status before it
+    // Transient status message replacing the previous status.
     string status = 2;
-    // What the user must agree to before the update goes ahead, which Apply again with yes gives
+    // Confirmation prompt requiring a retry with options.yes set to true.
     string question = 3;
-    // The receipt once the update is over
+    // Final receipt emitted at completion.
     Receipt receipt = 4;
   }
 }
@@ -244,7 +243,7 @@ message ChannelRequest {
 }
 
 message ChannelResponse {
-  // What to know of the change
+  // Summary of the channel change.
   string said = 1;
 }
 
@@ -254,15 +253,15 @@ message Channel {
   string name = 1;
   string title = 2;
   string about = 3;
-  // Channel it is retired into, empty while it is active
+  // Replacement channel if this channel is deprecated; empty while active.
   string into = 4;
-  // The channel this install follows
+  // True if this is the active channel.
   bool current = 5;
 }
 
 message ChannelsResponse {
   repeated Channel channels = 1;
-  // Why the channel archive could not be read, its channels left out. Empty when it was
+  // Error reading the channel archive (archive channels omitted), if any.
   string problem = 2;
 }
 
@@ -281,17 +280,17 @@ message ReceiptResponse {
 }
 
 message WatchRequest {
-  // What an update of another process tells this one, rather than what befalls the updates of the install
+  // If true, stream only cross-process notifications intended for this process.
   bool mine = 1;
 }
 
 message WatchResponse {
-  // offered, started, step, changed, done, failed, heard or completed
+  // Event type: "offered", "started", "step", "changed", "done", "failed", "heard", or "completed".
   string kind = 1;
   string text = 2;
   string version = 3;
   string update = 4;
-  // Deadline it speaks of, such as when this terminal closes
+  // Associated deadline, such as when this terminal closes.
   google.protobuf.Timestamp until = 5;
   google.protobuf.Timestamp at = 6;
 }
@@ -299,7 +298,7 @@ message WatchResponse {
 message SettleRequest {}
 
 message SettleResponse {
-  // What was done, a line each
+  // Summary lines of completed settlement actions.
   repeated string said = 1;
 }
 

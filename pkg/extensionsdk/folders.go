@@ -6,21 +6,17 @@ import (
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
-// Where a session works
+// SessionWhere describes a session's working directory, git state, and project metadata.
 type SessionWhere struct {
-	Folder string
-	// Root of the git repository the folder lies in and its branch, empty outside one
-	GitRoot, GitBranch string
-	// The folder is a worktree of the repository whose main checkout is named, rather than that checkout
-	Worktree   bool
-	Repository string
-	// Project the folder lies in, by its id and name, and the project's main folder. Empty for none
+	Folder                            string
+	GitRoot, GitBranch                string
+	Worktree                          bool
+	Repository                        string
 	ProjectID, Project, ProjectFolder string
-	// What the user is told of a move, line by line, for MoveSession
+	// Lines contains formatted output lines describing the directory change in MoveSession.
 	Lines []string
 }
 
-// Where a session works, as the protocol tells it
 func sessionWhere(w *protocolv1.SessionWhere) SessionWhere {
 	return SessionWhere{Folder: w.GetFolder(), GitRoot: w.GetGitRoot(), GitBranch: w.GetGitBranch(), Worktree: w.GetWorktree(),
 		Repository: w.GetRepository(), ProjectID: w.GetProjectId(), Project: w.GetProject(), ProjectFolder: w.GetProjectFolder(),

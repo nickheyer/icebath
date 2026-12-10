@@ -15,7 +15,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// clientStore is a store of one session: Get answers it, and Update records the model settings each change wrote
+// clientStore is a single-session stub store that records model_config updates.
 type clientStore struct {
 	sessions.Store
 	mu      sync.Mutex
@@ -40,15 +40,14 @@ func (c *clientStore) Update(_ context.Context, _ string, change sessions.Change
 	return nil
 }
 
-// sent sets the message count the session answers with
+// sent updates the stub session's message count.
 func (c *clientStore) sent(messages int64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.session.Messages = messages
 }
 
-// clientRun returns an agent over the store with the run of its session in place, the run holding the client the session stored. The
-// run reads its history, so its notices are kept on the run and not written to the store
+// clientRun creates an Agent and run over store with r.reading=true so notices stay in memory instead of writing to the store.
 func clientRun(t *testing.T, store *clientStore) (*Agent, *run) {
 	t.Helper()
 	a := goalAgent(t, store)
@@ -58,7 +57,7 @@ func clientRun(t *testing.T, store *clientStore) (*Agent, *run) {
 	return a, r
 }
 
-// clientNotes returns the texts of the notices the run holds
+// clientNotes returns the notice texts recorded on r.
 func clientNotes(r *run) []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -69,8 +68,7 @@ func clientNotes(r *run) []string {
 	return texts
 }
 
-// A session made with the environment of a remote client is told the remote note with its first message and not with its second, and
-// a client_env sent later replaces nothing of the client the create froze
+// TestFreezeTellsTheClientTheCreateFrozeOnce verifies that a pre-frozen remote client emits remoteClientNote once and ignores subsequent client_env updates.
 func TestFreezeTellsTheClientTheCreateFrozeOnce(t *testing.T) {
 	remote, err := tools.FreezeClient(map[string]string{"PATH": "/remote/bin", "ICEBATH_INFERENCE_PROVIDER": "provider-a"}, false, nil)
 	if err != nil {
@@ -86,23 +84,22 @@ func TestFreezeTellsTheClientTheCreateFrozeOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := clientNotes(r); !slices.Equal(got, []string{remoteClientNote}) {
-		t.Fatalf("the first message told the session %q, want the remote note", got)
+		t.Fatalf("first message notices = %q, want remoteClientNote", got)
 	}
 	store.sent(1)
 	if err := a.freeze(t.Context(), "s1", map[string]string{"PATH": "/other/bin"}, "host-a"); err != nil {
 		t.Fatal(err)
 	}
 	if got := clientNotes(r); !slices.Equal(got, []string{remoteClientNote}) {
-		t.Fatalf("the second message told the session %q, want the remote note once", got)
+		t.Fatalf("second message notices = %q, want remoteClientNote once", got)
 	}
 	kept := r.shell()
 	if kept == nil || kept.Local || !maps.Equal(kept.Env, remote.Env) || len(store.updates) != 0 {
-		t.Fatalf("the session holds the client %+v after %d writes, want the client the create froze and no write", kept, len(store.updates))
+		t.Fatalf("got client %+v after %d updates, want pre-frozen client with 0 updates", kept, len(store.updates))
 	}
 }
 
-// A session without a client freezes the shell of its first message in one write and tells it once, and a client_env sent with a later
-// message of the same session replaces nothing
+// TestFreezeKeepsTheFirstClient verifies that a session without a client freezes the first message's client and ignores later client_env updates.
 func TestFreezeKeepsTheFirstClient(t *testing.T) {
 	store := &clientStore{session: &sessionsv1.Session{Id: "s2", Profile: "default"}}
 	a, r := clientRun(t, store)
@@ -111,16 +108,16 @@ func TestFreezeKeepsTheFirstClient(t *testing.T) {
 	}
 	first := r.shell()
 	if first == nil || !first.Local || first.Env["PATH"] != "/first/bin" || len(store.updates) != 1 {
-		t.Fatalf("the first message froze %+v in %d writes, want the local client with its PATH in one write", first, len(store.updates))
+		t.Fatalf("first message froze %+v in %d updates, want local client with PATH in 1 update", first, len(store.updates))
 	}
 	if client, ok := store.updates[0][sessions.ClientKey].(*tools.Client); !ok || client != first {
-		t.Fatalf("the write stored %v, want the frozen client under %s", store.updates[0], sessions.ClientKey)
+		t.Fatalf("stored %v, want frozen client under %s", store.updates[0], sessions.ClientKey)
 	}
 	if err := a.freeze(t.Context(), "s2", map[string]string{"PATH": "/later/bin"}, ""); err != nil {
 		t.Fatal(err)
 	}
 	if kept := r.shell(); kept != first || len(store.updates) != 1 || len(clientNotes(r)) != 0 {
-		t.Fatalf("a later client_env left the client %+v after %d writes and the notes %q, want the first client alone", kept,
+		t.Fatalf("later client_env left client %+v after %d updates and notices %q, want initial client unchanged", kept,
 			len(store.updates), clientNotes(r))
 	}
 }

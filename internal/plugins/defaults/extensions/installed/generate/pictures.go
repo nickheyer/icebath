@@ -16,20 +16,18 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Folder of an extension's data folder that pictures too large to hand inline are copied to while it reads them
+// handedFolder is the subdirectory in an extension's data dir used for staging oversized input images.
 const handedFolder = "icebath-pictures"
 
-// Pictures a call hands an extension: an address as it is, a picture of this computer or a data URL as a data URL up to pictureLimit, and
-// a larger one copied into the extension's own data folder and handed as that path, which the extension reads without a grant and which
-// is removed once it answered. A picture is never inlined beyond the bound
+// handing: stages input images for an extension call, inlining files up to pictureLimit and copying larger files to the extension's data directory.
 type handing struct {
 	job *generation.Job
-	// The extension's data folder, and the copies made in it
+	// Extension data directory and temporary copies created for cleanup.
 	data   string
 	copies []string
 }
 
-// One picture as the extension is handed it, empty for none
+// picture converts source into an HTTP URL, data URL, or temporary file path for the extension.
 func (h *handing) picture(source string) (string, error) {
 	source = strings.TrimSpace(source)
 	lower := strings.ToLower(source)
@@ -49,12 +47,12 @@ func (h *handing) picture(source string) (string, error) {
 	kind := generation.Sniff(data)
 	switch {
 	case kind == "":
-		// A data address is named as one rather than by its bytes, which are not text
+		// Avoid printing raw binary data URLs in error messages.
 		named := source
 		if strings.HasPrefix(lower, "data:") {
-			named = "The data address"
+			named = "The data URL"
 		}
-		return "", fmt.Errorf("%s is not a picture of a kind icebath knows.", named)
+		return "", fmt.Errorf("%s is not a supported image format", named)
 	case len(data) <= pictureLimit:
 		return generation.DataURL(kind, data), nil
 	}
@@ -70,7 +68,7 @@ func (h *handing) picture(source string) (string, error) {
 	return path, nil
 }
 
-// Every picture as the extension is handed it, the empty ones left out
+// pictures converts every source image, dropping empty entries.
 func (h *handing) pictures(sources []string) ([]string, error) {
 	var out []string
 	for _, source := range sources {
@@ -85,7 +83,7 @@ func (h *handing) pictures(sources []string) ([]string, error) {
 	return out, nil
 }
 
-// Removes the copies made for the extension, which it answered
+// clean deletes temporary staged image files.
 func (h *handing) clean() {
 	for _, path := range h.copies {
 		os.Remove(path)
@@ -93,7 +91,7 @@ func (h *handing) clean() {
 	h.copies = nil
 }
 
-// Ending of the file of a picture of the kind, png for one of none
+// ending returns the file extension for a MIME subtype, defaulting to png.
 func ending(kind string) string {
 	_, subtype, _ := strings.Cut(kind, "/")
 	switch subtype = strings.TrimSuffix(subtype, "+xml"); subtype {
@@ -105,20 +103,19 @@ func ending(kind string) string {
 	return subtype
 }
 
-// Keeps a picture an extension made in the profile's cache of pictures: an address downloaded, a data URL decoded, a file of this computer,
-// such as one of the extension's data folder, copied. An address that could not be downloaded handed on as it is
+// keepPicture stores an extension-generated image in the profile cache from a URL, data URL, or local file.
 func keepPicture(ctx context.Context, job *generation.Job, prefix, image string) (string, error) {
 	image = strings.TrimSpace(image)
 	lower := strings.ToLower(image)
 	switch {
 	case image == "":
-		return "", errors.New("it did not give a picture")
+		return "", errors.New("empty image response")
 	case strings.HasPrefix(lower, "data:"):
 		return job.Download(ctx, generation.Image, image, generation.Fetch{Prefix: prefix})
 	case generation.Remote(image):
 		saved, err := job.Download(ctx, generation.Image, image, generation.Fetch{Prefix: prefix})
 		if err != nil {
-			log.Warn().Msgf("The picture at %s could not be saved (%v), so its address is used instead", image, err)
+			log.Warn().Msgf("Failed to download image from %s (%v), keeping original URL", image, err)
 			return image, nil
 		}
 		return saved, nil
@@ -129,7 +126,7 @@ func keepPicture(ctx context.Context, job *generation.Job, prefix, image string)
 	}
 	kind := generation.Sniff(data)
 	if kind == "" {
-		return "", fmt.Errorf("the file %s does not contain a picture of a kind icebath knows", image)
+		return "", fmt.Errorf("file %s is not a supported image format", image)
 	}
 	return job.Save(generation.Image, data, prefix, cmp.Or(ending(kind), "png"))
 }

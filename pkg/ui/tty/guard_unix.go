@@ -14,17 +14,9 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// shellGuard is the guard script for a POSIX shell. It uses descriptor 3 for the control lines, 4 for its answer, 5 for the capture, 6 for
-// the real stderr, and 7 and 8 for the terminal input and output, and it gets the shell program as $0. The script ignores the signals meant
-// for the program. A mover copies the capture into the holder's input and never stops early, and the controller reads the control lines
-// and adds its own lines to that same input: the marker and a letter. The letter is d when the control reports that the session ended, t
-// two seconds after that or when the control closes, and x when the program is gone without a d, followed by a letter for each failed
-// step. The program writes the marker and e to stderr at a clean end, and the mover adds the marker and c when the capture ends. The holder
-// keeps every byte until it sees d together with e or c, or sees t or x. Then it shows the bytes it kept, answers unless the program is
-// gone, and passes the rest through with the markers cut out until its input ends. When the controller ends with q, or is gone, the holder
-// shows nothing. A timer is a child subshell that sends ALRM to the controller while the controller sleeps in wait. The controller signals
-// only children that it has not reaped, and a timer that gets USR2 kills its own sleep only when the signal cut its wait short, which is
-// before the timer reaps that sleep.
+// shellGuard runs in a POSIX shell (fds: 3=ctrl, 4=ack, 5=capture, 6=real stderr, 7=tty in, 8=tty out).
+// It buffers stderr until clean exit ('d' + marker/EOF) or crash (EOF without 'd'),
+// restoring terminal modes and undo sequences on unexpected exit.
 const shellGuard = `trap '' INT TERM HUP QUIT TSTP TTIN TTOU WINCH PIPE
 m=$` + guardMarkerEnv + `
 reap() {
@@ -132,24 +124,23 @@ alarm() {
 	done
 	[ -n "$live" ] || exit 0
 	fails=
-	case $lost in *u*) fails='writing the terminal undo: the terminal could not be written' ;; esac
-	case $lost in *m*) fails=${fails:+$fails$nl}'restoring the terminal modes: stty did not take them' ;; esac
-	[ -z "$ack" ] || fails=${fails:+$fails$nl}'acknowledging the end: the program no longer reads the answer'
-	[ -n "$shown" ] || fails=${fails:+$fails$nl}'showing captured stderr: the real stderr could not be written'
+	case $lost in *u*) fails='writing terminal undo: terminal write failed' ;; esac
+	case $lost in *m*) fails=${fails:+$fails$nl}'restoring terminal modes: stty failed' ;; esac
+	[ -z "$ack" ] || fails=${fails:+$fails$nl}'acknowledging exit: program closed answer pipe'
+	[ -n "$shown" ] || fails=${fails:+$fails$nl}'showing captured stderr: stderr write failed'
 	[ -n "$fails" ] || exit 0
 	printf 'icebath: terminal guard: %s\n' "$fails" >&6
 	exit 1
 }
 `
 
-// guardCommand returns the guard command. The system shell runs the script with the shell itself as $0, and the controller runs $0 once
-// to learn its own process ID.
+// guardCommand constructs the POSIX shell command for shellGuard.
 func guardCommand() *exec.Cmd {
 	shell := proc.Shell()
 	return exec.Command(shell, "-c", shellGuard, shell)
 }
 
-// Second descriptor for the stderr the program started with
+// dupStderr duplicates fd 2 with close-on-exec.
 func dupStderr() (*os.File, error) {
 	fd, err := unix.Dup(2)
 	if err != nil {
@@ -159,24 +150,23 @@ func dupStderr() (*os.File, error) {
 	return os.NewFile(uintptr(fd), "stderr"), nil
 }
 
-// Points descriptor 2 at the capture pipe and closes the pipe end, the runtime's own crash reports landing there too
+// redirectStderr redirects fd 2 to the capture pipe and closes w.
 func redirectStderr(w *os.File) error {
 	return errors.Join(unix.Dup2(int(w.Fd()), 2), w.Close())
 }
 
-// Points descriptor 2 back at the stderr the program started with and closes the second descriptor
+// restoreStderr restores fd 2 to the original stderr descriptor and closes real.
 func restoreStderr(real *os.File) error {
 	return errors.Join(unix.Dup2(int(real.Fd()), 2), real.Close())
 }
 
-// Starts the guard with the files at descriptors 3 onward, in the program's process group so job control stops both
+// spawnGuard starts the guard with ExtraFiles mapped starting at fd 3.
 func spawnGuard(cmd *exec.Cmd, files []*os.File) error {
 	cmd.ExtraFiles = files
 	return cmd.Start()
 }
 
-// saveOrig stores in t.orig the modes that the program found on the input end, written as stty arguments that restore everything raw
-// mode changes.
+// saveOrig records the initial termios flags as stty arguments in t.orig.
 func (t *ttyState) saveOrig() error {
 	tio, err := unix.IoctlGetTermios(int(t.in.Fd()), ioctlGetTermios)
 	if err != nil {

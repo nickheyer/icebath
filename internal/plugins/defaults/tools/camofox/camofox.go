@@ -1,5 +1,4 @@
-// Camofox as a browser plugin: the camofox browser tools on a self hosted camofox-browser server, its tab a page browser_vault fills, and
-// `icebath camofox`
+// Package camofox registers the Camofox browser plugin, tools, server endpoints, CLI commands, and backup exclusions.
 package camofox
 
 import (

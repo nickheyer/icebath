@@ -17,44 +17,44 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// One thing an import or an undo did, or could not do
+// Outcome represents the result of importing or undoing a single item.
 type Outcome struct {
 	Key, Title string
 	Kind       Kind
-	// What was done, a sentence. Why it failed for one that did
+	// Summary of what happened, or the failure reason if Failed is true.
 	Said   string
 	Failed bool
 }
 
-// What came of an import or an undo
+// Result summarizes an import or undo operation.
 type Result struct {
-	// Which import it was, the profile it came into, the snapshot taken before it and the folder of what it kept for the user
+	// Import ID, target profile, pre-import snapshot ID, and directory of saved files.
 	ID, Profile, Snapshot, Folder string
 	Outcomes                      []Outcome
-	// Things that failed
+	// Count of failed items.
 	Failed int
 }
 
-// Told as an import or an undo goes: a line a user reads, or what came of one thing
+// Progress receives status lines and per-item outcomes during an import or undo.
 type Progress func(line string, outcome *Outcome)
 
-// Refusal of an import, or of putting a program's folder aside, while the program runs: done all the same once the user says so
+// Busy is returned when a source application is still running unless forced.
 type Busy struct {
 	Said string
 }
 
 func (b *Busy) Error() string { return b.Said }
 
-// Key of the context an import hands the host's own lander, the folder of the import
+// Context key for the current import directory.
 type folderKey struct{}
 
-// Folder of the import going on, which the files kept for the user go in
+// Returns the import directory from ctx, or empty if unset.
 func folderIn(ctx context.Context) string {
 	folder, _ := ctx.Value(folderKey{}).(string)
 	return folder
 }
 
-// Holds the record of the profile for one import or undo, refused while another holds it in this process or another
+// Acquires an in-process and file lock on the profile's import record.
 func (m *Migrate) hold(cfg *config.Config) (func(), error) {
 	path := recordPath(cfg)
 	m.mu.Lock()
@@ -75,7 +75,7 @@ func (m *Migrate) hold(cfg *config.Config) (func(), error) {
 		if err != nil {
 			return nil, err
 		}
-		return nil, errors.New("Another icebath is importing into this profile. Wait for it to end, then try again.")
+		return nil, errors.New("Another icebath process is importing into this profile. Wait for it to finish, then try again.")
 	}
 	return func() {
 		release()
@@ -83,9 +83,8 @@ func (m *Migrate) hold(cfg *config.Config) (func(), error) {
 	}, nil
 }
 
-// Brings in what the plan of the ask takes, into the profile of the settings or the one the ask makes: the snapshot first when the
-// settings ask for one, then each thing through the feature that takes it, the record written before the first and after each. A digest
-// given is the plan the user saw, and the import is refused when the plan is no longer that one
+// Apply executes the import plan into the target profile, taking a backup snapshot first if configured.
+// If digest is non-empty, it rejects the import if the plan has changed.
 func (m *Migrate) Apply(ctx context.Context, cfg *config.Config, ask Ask, digest string, say Progress) (Result, error) {
 	if say == nil {
 		say = func(string, *Outcome) {}
@@ -95,7 +94,7 @@ func (m *Migrate) Apply(ctx context.Context, cfg *config.Config, ask Ask, digest
 		return Result{}, err
 	}
 	if digest != "" && digest != plan.Digest {
-		return Result{}, errors.New("Nothing was imported because the plan changed since you saw it. Look at the plan again.")
+		return Result{}, errors.New("Nothing was imported because the plan changed. Review the plan and try again.")
 	}
 	if len(plan.Running) > 0 && !ask.Anyway {
 		return Result{}, &Busy{Said: fmt.Sprintf("%s is running (%s), so nothing was imported. Stop it first, or import anyway.",
@@ -106,7 +105,7 @@ func (m *Migrate) Apply(ctx context.Context, cfg *config.Config, ask Ask, digest
 		return Result{Profile: plan.Profile}, nil
 	}
 	if plan.Made {
-		say("Making the profile "+plan.Profile+"...", nil)
+		say("Creating profile "+plan.Profile+"...", nil)
 		if _, err := m.profiles.Create(profile.Request{Name: plan.Profile, NoCredentials: true, Launch: cfg.Profile()}); err != nil {
 			return Result{}, err
 		}
@@ -121,7 +120,7 @@ func (m *Migrate) Apply(ctx context.Context, cfg *config.Config, ask Ask, digest
 	if err != nil {
 		return Result{}, err
 	}
-	// An earlier import of the same setup that was cut short stands for what it brought in, and this one brings in the rest
+	// Mark earlier interrupted imports from the same source as done so this run imports only remaining items.
 	for _, earlier := range record.Of(plan.Source.Name, plan.Place.Path) {
 		if earlier.State == Running {
 			earlier.State = Done
@@ -133,11 +132,11 @@ func (m *Migrate) Apply(ctx context.Context, cfg *config.Config, ask Ask, digest
 		Settle: ask.Settle, State: Running, Things: map[string]Held{}}
 	result := Result{ID: imp.ID, Profile: plan.Profile}
 	if into.GetBool(migrateconfig.Snapshot) {
-		say("Taking a snapshot of every profile before anything changes...", nil)
+		say("Taking a snapshot of all profiles before importing...", nil)
 		snapshot, err := m.backup.Snapshot(ctx, "before importing "+plan.Source.Title)
 		if err != nil {
-			return Result{}, fmt.Errorf("The snapshot taken before an import could not be taken, so nothing was imported. %s Turn Snapshot first "+
-				"off in /settings migrate to import without one.", strs.Sentence(err.Error()))
+			return Result{}, fmt.Errorf("Failed to take a pre-import snapshot, so nothing was imported. %s Disable Backup before import "+
+				"in /settings migrate to import without one.", strs.Sentence(err.Error()))
 		}
 		imp.Snapshot, result.Snapshot = snapshot, snapshot
 	}
@@ -158,7 +157,7 @@ func (m *Migrate) Apply(ctx context.Context, cfg *config.Config, ask Ask, digest
 	}
 	result.Folder = Folder(into, imp.ID)
 	ctx = context.WithValue(ctx, folderKey{}, result.Folder)
-	say(fmt.Sprintf("Bringing in %s from %s...", strs.Count(len(taken), "thing"), plan.Source.Title), nil)
+	say(fmt.Sprintf("Importing %s from %s...", strs.Count(len(taken), "item"), plan.Source.Title), nil)
 	for turn, item := range taken {
 		outcome := m.land(ctx, into, item)
 		held := imp.Things[item.Thing.Key]
@@ -184,29 +183,29 @@ func (m *Migrate) Apply(ctx context.Context, cfg *config.Config, ask Ask, digest
 		return result, err
 	}
 	if err := m.report(into, plan, result); err != nil {
-		say("The import record could not be written: "+strs.Sentence(err.Error()), nil)
+		say("Failed to write the import report: "+strs.Sentence(err.Error()), nil)
 	}
 	return result, nil
 }
 
-// What landing one thing came to, and what the record keeps of it
+// Holds the outcome and recorded state of importing a single item.
 type landing struct {
 	Outcome
 	landed *Landed
 }
 
-// Lands one item through the feature that takes its kind, a panic of the feature said as the thing failing rather than ending the import
+// Imports a single item via its registered lander, converting panics into item failures.
 func (m *Migrate) land(ctx context.Context, cfg *config.Config, item Item) (out landing) {
 	thing := item.Thing
 	out.Outcome = Outcome{Key: thing.Key, Title: thing.Title, Kind: thing.Kind()}
 	defer func() {
 		if r := recover(); r != nil {
-			out.Said, out.Failed, out.landed = fmt.Sprintf("icebath failed to bring it in: %v.", r), true, nil
+			out.Said, out.Failed, out.landed = fmt.Sprintf("Import panicked: %v.", r), true, nil
 		}
 	}()
 	lander, ok := m.lander(thing.Kind())
 	if !ok {
-		out.Said, out.Failed = "No icebath feature can import it.", true
+		out.Said, out.Failed = "No importer is registered for this item type.", true
 		return out
 	}
 	landed, err := lander.Land(ctx, cfg, thing, item.Landing())
@@ -218,7 +217,7 @@ func (m *Migrate) land(ctx context.Context, cfg *config.Config, item Item) (out 
 	return out
 }
 
-// importID returns the id for a new import from the source: the UTC time and the source, with a number when the record already has that id
+// Returns a unique import ID from the current UTC timestamp and source name.
 func importID(record Record, source string) string {
 	base := time.Now().UTC().Format("20060102T150405") + "-" + source
 	id := base
@@ -228,15 +227,15 @@ func importID(record Record, source string) string {
 	return id
 }
 
-// Writes the account of an import into its folder: what came, what failed and why, what was left, and what of the setup has no place here
+// Writes a Markdown summary of the import into the import directory.
 func (m *Migrate) report(cfg *config.Config, plan Plan, result Result) error {
 	var b strings.Builder
-	fmt.Fprintf(&b, "# %s brought into %s\n\n", plan.Source.Title, cfg.Profile())
+	fmt.Fprintf(&b, "# %s imported into %s\n\n", plan.Source.Title, cfg.Profile())
 	fmt.Fprintf(&b, "From %s, %s.\n", Where(plan.Place), time.Now().Format(time.DateTime))
 	if result.Snapshot != "" {
-		fmt.Fprintf(&b, "A snapshot of every profile was taken first: %s (/snapshot restore %s).\n", result.Snapshot, result.Snapshot)
+		fmt.Fprintf(&b, "Pre-import snapshot: %s (/snapshot restore %s).\n", result.Snapshot, result.Snapshot)
 	}
-	b.WriteString("Take this import back with /migrate undo " + plan.Source.Name + ".\n")
+	b.WriteString("Undo this import with /migrate undo " + plan.Source.Name + ".\n")
 	section := func(title string, lines []string) {
 		if len(lines) == 0 {
 			return
@@ -259,23 +258,23 @@ func (m *Migrate) report(cfg *config.Config, plan Plan, result Result) error {
 		case item.Fit.State == Refused:
 			left = append(left, item.Thing.Title+": "+item.Fit.Why)
 		case !item.Comes() && item.Fit.State == Differs:
-			left = append(left, item.Thing.Title+": kept as this profile holds it ("+item.Fit.Held+")")
+			left = append(left, item.Thing.Title+": kept existing profile value ("+item.Fit.Held+")")
 		case !item.Comes() && item.Thing.Secret && !item.Take && item.Again == First:
-			left = append(left, item.Thing.Title+": a key, left because keys were not brought")
+			left = append(left, item.Thing.Title+": skipped because keys were not included")
 		}
 	}
-	section("Brought in", came)
+	section("Imported", came)
 	section("Failed", failed)
-	section("Left out", left)
-	section("To know", plan.Notes)
-	section("No place in icebath", plan.Left)
+	section("Skipped", left)
+	section("Notes", plan.Notes)
+	section("Not supported in icebath", plan.Left)
 	return fsx.Write(filepath.Join(result.Folder, reportName), []byte(b.String()), 0o600)
 }
 
-// Name of the account of an import in its folder
+// Markdown import report filename.
 const reportName = "report.md"
 
-// Where returns a setup's source location, in words.
+// Where returns a human-readable source location for p.
 func Where(p Place) string {
 	if p.Path == "" {
 		return p.Label

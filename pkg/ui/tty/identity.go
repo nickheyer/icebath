@@ -2,25 +2,19 @@ package tty
 
 import "strings"
 
-// Identity describes the terminal where a program runs, read from its environment, and any multiplexer or SSH link between the program and
-// the terminal. The app reads every terminal capability from this one identification, for images and notifications alike.
+// Identity describes the detected terminal emulator and any multiplexer or SSH session wrapping it.
 type Identity struct {
-	// Name is the lower-case name of a recognized terminal: kitty, ghostty, wezterm, konsole, rio, vscode, iterm, mintty, hyper, foot, xterm,
-	// mlterm, alacritty, warp, apple, urxvt, vte, linux or dumb. For any other terminal it is TERM in lower case, and it is empty when TERM is
-	// unset.
+	// Name is the lowercase identifier of the detected terminal (e.g., kitty, ghostty, wezterm), or lowercase TERM.
 	Name string
-	// Tmux reports whether the program runs inside tmux. tmux passes a wrapped sequence through to the outer terminal only while its
-	// allow-passthrough option is on.
+	// Tmux reports whether the process is running inside tmux.
 	Tmux bool
-	// Screen reports whether the program runs inside GNU screen and not inside tmux
+	// Screen reports whether the process is running inside GNU screen (and not tmux).
 	Screen bool
-	// Remote reports whether the program runs over SSH, with the terminal on another computer
+	// Remote reports whether the session is running over SSH.
 	Remote bool
 }
 
-// Identify reads the terminal from the environment. It checks a specific TERM first, then the variables that terminals with a generic TERM
-// set, then TERM_PROGRAM, and then the variables that a terminal leaves for its child processes. A terminal started inside another terminal
-// inherits those variables from the parent, so they come last and lose to every fresher sign.
+// Identify detects the terminal identity from environment variables, checking specific TERM values before inherited variables.
 func Identify(getenv func(string) string) Identity {
 	id := Identity{Tmux: getenv("TMUX") != "", Remote: getenv("SSH_CONNECTION") != "" || getenv("SSH_TTY") != "" || getenv("SSH_CLIENT") != ""}
 	id.Screen = !id.Tmux && getenv("STY") != ""
@@ -28,7 +22,7 @@ func Identify(getenv func(string) string) Identity {
 	return id
 }
 
-// named returns the terminal name from the environment, or TERM in lower case when no other variable identifies the terminal.
+// named resolves the lowercase terminal identifier from getenv.
 func named(getenv func(string) string) string {
 	term := strings.ToLower(getenv("TERM"))
 	prog := strings.ToLower(getenv("TERM_PROGRAM"))
@@ -77,7 +71,7 @@ func named(getenv func(string) string) string {
 	return term
 }
 
-// titles maps each recognized terminal name to the display title for that terminal.
+// titles maps recognized terminal identifiers to display names.
 var titles = map[string]string{
 	"kitty": "kitty", "ghostty": "Ghostty", "wezterm": "WezTerm", "konsole": "Konsole", "rio": "Rio", "vscode": "the VS Code terminal",
 	"iterm": "iTerm2", "mintty": "mintty", "hyper": "Hyper", "foot": "foot", "xterm": "xterm", "mlterm": "mlterm", "alacritty": "Alacritty",
@@ -85,8 +79,7 @@ var titles = map[string]string{
 	"dumb": "a dumb terminal",
 }
 
-// Title returns the display title for the terminal. A recognized terminal gets its known title, any other terminal gets its Name, which is
-// the lower-case TERM value, and a terminal without a name gets "this terminal".
+// Title returns the display name for the terminal, falling back to i.Name or "this terminal".
 func (i Identity) Title() string {
 	if title, ok := titles[i.Name]; ok {
 		return title
@@ -97,8 +90,7 @@ func (i Identity) Title() string {
 	return "this terminal"
 }
 
-// Opening returns a terminal title for the start of a sentence. A title that opens with "the", "a" or "this" gets a capital first letter.
-// A terminal name keeps the casing that the terminal itself uses, so kitty stays lower case.
+// Opening capitalizes leading articles ("the", "a", "this") for sentence starts while preserving brand casing.
 func Opening(title string) string {
 	for _, lead := range []string{"the ", "a ", "this "} {
 		if strings.HasPrefix(title, lead) {
@@ -108,7 +100,7 @@ func Opening(title string) string {
 	return title
 }
 
-// Wrap wraps seq so that it passes through tmux or GNU screen to the outer terminal. Without either multiplexer it returns seq unchanged.
+// Wrap wraps seq in tmux or GNU screen passthrough escapes when applicable.
 func (i Identity) Wrap(seq string) string {
 	switch {
 	case i.Tmux:

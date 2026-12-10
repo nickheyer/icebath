@@ -1,4 +1,4 @@
-// The line that closes a reply: what its tool calls did, as verbs, how long it took, and the tokens and the cost of its model calls
+// Package summary formats per-reply summary lines showing elapsed time, tool activity, token counts, and cost.
 package summary
 
 import (
@@ -11,16 +11,14 @@ import (
 	"unicode"
 )
 
-// Tiers the model calls of a reply may run at besides the usual one, as Spent names them: the slow tier of flex processing, and the faster
-// ones
+// Non-default service tiers recorded in Spent.
 const (
 	Slow      = "slow"
 	Fast      = "fast"
 	Ultrafast = "ultrafast"
 )
 
-// How fast a tier answers, the faster higher: the slow tier below the usual one, which a call that names no tier ran at, fast and
-// ultrafast above it
+// Rank orders service tiers by speed, with the default tier at 0.
 func Rank(tier string) int {
 	switch tier {
 	case Slow:
@@ -34,20 +32,20 @@ func Rank(tier string) int {
 }
 
 const (
-	// Mark the line starts with
+	// Prefix marks the start of each summary line.
 	Prefix = "⋯"
-	// Shortest reply without tool calls that gets a line
+	// MinToolless is the minimum duration for a tool-less reply to get a summary line.
 	MinToolless = 2 * time.Second
-	// Verb of the tools that edit files, after which the lines added and removed go
+	// editVerb is the summary verb for file-editing tools.
 	editVerb = "edited"
 )
 
-// What a call of a tool counts as: its verb and the noun it counts in the plural
+// group maps a tool to its summary verb and plural noun.
 type group struct {
 	verb, plural string
 }
 
-// alpha's verbs of its sixteen tools by name. A call of any other tool counts among the tools called
+// groups maps built-in tool names to summary verbs and plural nouns.
 var groups = map[string]group{
 	"write_file":       {"edited", "files"},
 	"patch":            {"edited", "files"},
@@ -67,14 +65,13 @@ var groups = map[string]group{
 	"memory":           {"updated", "memories"},
 }
 
-// Verbs named first, in this order, the others after them as they first came
+// priority defines the display order for primary verbs.
 var priority = []string{"edited", "read", "ran"}
 
-// Tools whose results carry the diff of what they changed
+// diffTools lists tools that return a unified diff in their results.
 var diffTools = map[string]bool{"patch": true}
 
-// What the tool calls of one reply did: each verb and its nouns in the order they first came, the calls of other tools, and the lines the
-// edits added and removed where their results said
+// Tally aggregates tool call counts and line diff totals for a reply.
 type Tally struct {
 	verbs          []string
 	nouns          map[string][]string
@@ -84,7 +81,7 @@ type Tally struct {
 	deltas         bool
 }
 
-// Counts n of the plural noun under the verb, each kept in the order it first came
+// add increments the count for a verb and plural noun, preserving insertion order.
 func (t *Tally) add(verb, plural string, n int) {
 	if t.counts == nil {
 		t.counts, t.nouns = map[string]map[string]int{}, map[string][]string{}
@@ -101,7 +98,7 @@ func (t *Tally) add(verb, plural string, n int) {
 	nouns[plural] += n
 }
 
-// Calls counted, of the tools with a verb and of the others
+// Tools returns the total number of recorded tool calls.
 func (t *Tally) Tools() int {
 	total := t.others
 	for _, nouns := range t.counts {
@@ -112,8 +109,7 @@ func (t *Tally) Tools() int {
 	return total
 }
 
-// Counts one call that ended, a failed one and one of a tool of icebath's own working, whose name starts with an underscore, left out;
-// an edit adds the lines its diff added and removed
+// Record adds a completed tool call and any line diff counts, skipping failed and internal (_-prefixed) calls.
 func (t *Tally) Record(tool, result string, failed bool) {
 	if tool == "" || failed || strings.HasPrefix(tool, "_") {
 		return
@@ -134,8 +130,7 @@ func (t *Tally) Record(tool, result string, failed bool) {
 	}
 }
 
-// The first JSON object a result starts with, raw control characters inside its strings taken the way a tool writes them and what follows
-// it, such as words added after the result, left out. false for any other text
+// object decodes the leading JSON object from text, escaping raw control characters inside strings and ignoring trailing text.
 func object(text string) (map[string]any, bool) {
 	var fixed strings.Builder
 	inString := false
@@ -164,7 +159,7 @@ func object(text string) (map[string]any, bool) {
 	return out, true
 }
 
-// Lines added and removed by an edit whose result reports its diff, false when that is not known
+// Deltas extracts added and removed line counts from a tool result diff.
 func Deltas(tool, result string) (int, int, bool) {
 	if !diffTools[tool] {
 		return 0, 0, false
@@ -193,7 +188,7 @@ func Deltas(tool, result string) (int, int, bool) {
 	return added, removed, true
 }
 
-// Time a reply took: 12.4s under a minute, 2m05s past it
+// Elapsed formats a duration as seconds under a minute or minutes and seconds above.
 func Elapsed(took time.Duration) string {
 	seconds := math.Max(took.Seconds(), 0)
 	if seconds < 60 {
@@ -208,7 +203,7 @@ func Elapsed(took time.Duration) string {
 	return strconv.FormatInt(minutes, 10) + "m" + pad + strconv.FormatInt(rest, 10) + "s"
 }
 
-// A count with the noun in the singular for one and the plural for any other
+// Plural formats a count with the singular form for 1 and the plural form otherwise.
 func Plural(count int, plural string) string {
 	if count != 1 {
 		return strconv.Itoa(count) + " " + plural
@@ -221,15 +216,14 @@ func Plural(count int, plural string) string {
 	return "1 " + plural
 }
 
-// What the model calls of a reply took: their tokens, read and written, and their cost in dollars, zero for what is not known. And the
-// fastest tier any of them ran at, fast or ultrafast, slow where every one ran slow, empty at the usual one
+// Spent records token usage, dollar cost, and the fastest service tier used across model calls.
 type Spent struct {
 	Tokens int64
 	Cost   float64
 	Tier   string
 }
 
-// Tokens as the line says them: 999 tokens, 1.2k tokens, 2.5M tokens
+// tokens formats a token count with k or M suffixes.
 func tokens(n int64) string {
 	switch {
 	case n < 1000:
@@ -240,7 +234,7 @@ func tokens(n int64) string {
 	return strconv.FormatFloat(float64(n)/1_000_000, 'f', 1, 64) + "M tokens"
 }
 
-// Dollars with cents, or with four decimals below a cent
+// dollars formats a USD cost with two decimals, or four decimals below $0.01.
 func dollars(cost float64) string {
 	if cost < 0.01 {
 		return "$" + strconv.FormatFloat(cost, 'f', 4, 64)
@@ -248,9 +242,7 @@ func dollars(cost float64) string {
 	return "$" + strconv.FormatFloat(cost, 'f', 2, 64)
 }
 
-// Line returns a reply's line: the mark, the time it took, every verb with its counts in order, edits with the lines they added and removed,
-// other tools' calls, then the faster tier its model calls ran at, their tokens and their cost where known. A reply that did not call any
-// tools and took less than two seconds has an empty line.
+// Line formats the summary line for a reply, or returns an empty string for tool-less replies under two seconds.
 func Line(took time.Duration, t *Tally, spent Spent) string {
 	if t == nil {
 		t = &Tally{}

@@ -25,20 +25,20 @@ import (
 
 const toolset = "skills"
 
-// Text of a repeated view a session already holds
+// Notice returned when a session re-requests an unchanged skill view.
 const unchanged = "Skill content unchanged since it was loaded earlier in this conversation. Refer to the earlier skill_view result, which is still current and complete. (Re-issued after context compression, this returns the full content again.)"
 
-// Views a session remembers, oldest dropped first
+// Maximum skill views tracked per session before evicting the oldest entry.
 const remembered = 200
 
-// Most sessions whose views are remembered at once, past which every session starts over and is served each view whole once more
+// Maximum concurrent sessions tracked for deduplication before resetting the map.
 const mostSessions = 1024
 
 type registrant struct {
 	skills *skills.Registry
 
 	mu sync.Mutex
-	// Digests of the views each session was served, by skill and file
+	// Digests of served views keyed by session ID, skill, and file path.
 	views map[string]*served
 }
 
@@ -57,7 +57,7 @@ func (r *registrant) Tools() []tools.Def {
 			Name:    skills.ListTool,
 			Toolset: toolset,
 			Title:   "List skills",
-			About:   "List the skills the agent can load",
+			About:   "List skills available to the agent",
 			Group:   "Skills",
 			Icon:    tools.IconFind,
 			Subject: "category",
@@ -74,7 +74,7 @@ func (r *registrant) Tools() []tools.Def {
 			Name:    skills.ViewTool,
 			Toolset: toolset,
 			Title:   "Read skill",
-			About:   "Load the instructions of a skill and its files",
+			About:   "Load a skill's instructions and files",
 			Group:   "Skills",
 			Icon:    tools.IconRead,
 			Subject: "name",
@@ -86,7 +86,7 @@ func (r *registrant) Tools() []tools.Def {
 			Effect:   tools.ReadOnly,
 			Parallel: true,
 			Search:   tools.Listed,
-			// The instructions and files of a skill are long text, so a cut keeps their start
+			// Mark long skill outputs so transcript previews truncate from the start.
 			Preview: tools.Preview{Long: true},
 			Summary: viewLine,
 		},
@@ -94,12 +94,12 @@ func (r *registrant) Tools() []tools.Def {
 			Name:    skills.ManageTool,
 			Toolset: toolset,
 			Title:   "Change skill",
-			About:   "Create, change or delete a skill",
+			About:   "Create, update, or delete a skill",
 			Group:   "Skills",
 			Icon:    tools.IconEdit,
 			Risks:   []string{skills.RiskWrite},
 			Schema:  manageSchema(skills.IndexWidthDefault),
-			// A profile at the default width keeps the schema above byte for byte
+			// Reuse the static schema when the profile uses the default description width.
 			Dynamic: func(env *tools.Env) map[string]any {
 				if width := skills.IndexWidth(env.Config); width != skills.IndexWidthDefault {
 					return manageSchema(width)
@@ -109,14 +109,14 @@ func (r *registrant) Tools() []tools.Def {
 			Handler: r.manage,
 			Effect:  tools.Mutates,
 			Search:  tools.Listed,
-			// The agent's own skills
+			// Mark as housekeeping for agent-managed procedural memory.
 			Housekeeping: true,
 			Summary:      manageLine,
 		},
 	}
 }
 
-// Line a pruned skills_list result is kept as: the category asked for, the skills listed and whether it failed
+// listLine formats the pruned summary for a skills_list call.
 func listLine(args map[string]any, content string, length, _ int) string {
 	scope := ""
 	if category := tools.SummaryText(args, "category", ""); category != "" {
@@ -135,8 +135,8 @@ func listLine(args map[string]any, content string, length, _ int) string {
 	return "[" + skills.ListTool + "]" + scope + listed + tools.SummaryFailure(content) + " (" + strs.Thousands(length) + " chars)"
 }
 
-// Line a pruned skill_view result is kept as, with the note that the skill's text is gone and how to load it again for a skill it loaded.
-// A result that is already such a line keeps the note it has or lacks
+// viewLine formats the pruned summary for a skill_view result, appending a reload marker
+// for successful loads while preserving existing marker state if already pruned.
 func viewLine(args map[string]any, content string, length, _ int) string {
 	skill := tools.SummaryText(args, "name", "?")
 	failed := tools.SummaryFailure(content)
@@ -154,8 +154,7 @@ func viewLine(args map[string]any, content string, length, _ int) string {
 	return "[" + skills.ViewTool + "] name=" + skill + failed + " (" + strs.Thousands(length) + " chars)" + marker
 }
 
-// Line a pruned skill_manage result is kept as: the first three operations of the call, or the one of an older call that names it on its
-// own, and whether it failed
+// manageLine formats the pruned summary for a skill_manage call using up to three operations.
 func manageLine(args map[string]any, content string, length, _ int) string {
 	var summary string
 	if ops, ok := args["operations"].([]any); ok && len(ops) > 0 {
@@ -175,27 +174,26 @@ func manageLine(args map[string]any, content string, length, _ int) string {
 	return summary + tools.SummaryFailure(content) + " (" + strs.Thousands(length) + " chars)"
 }
 
-// Whether a skill_view result says it failed rather than loading the skill
+// viewFailed reports whether a summarized skill_view result indicates an error.
 func viewFailed(content string) bool {
 	head, _, _ := strings.Cut(content, " (")
 	return tools.SummaryFailure(content) != "" || strings.HasPrefix(content, "["+skills.ViewTool+"] ") && strings.Contains(head, " FAILED")
 }
 
-// Start of the skill safety rule a prune attaches to the line of a pruned result
+// Heading prefix appended to pruned tool summaries for skill safety guidance.
 const safetyRuleLead = "\n\n## Skill Safety Rule\n"
 
-// The line a lean tail demotes an older tool result to
+// Matches older tool outputs demoted during history compaction.
 var demotedLine = regexp.MustCompile(`^\[[^\s\]]* output demoted at compaction: [\d,]+ chars preserved in session history\.`)
 
-// Whether a result is already the line of a pruned result: a size line under 400 code points, or the line a lean tail demoted it to, each
-// read without an attached skill safety rule
+// summarized reports whether content is already a compacted summary line (ignoring safety rules).
 func summarized(content string) bool {
 	s, _, _ := strings.Cut(content, safetyRuleLead)
 	return strings.HasPrefix(s, "[") && (strings.Contains(s, " chars)") || strings.Contains(s, " chars result)")) && utf8.RuneCountInString(s) < 400 ||
 		utf8.RuneCountInString(s) < 1_000 && demotedLine.MatchString(s)
 }
 
-// Scope of a call: the session's profile, folder and surface, its user asked for missing variables and approval
+// scope constructs a skills.Scope bound to the tool call's config, surface, session, and clarification handler.
 func (r *registrant) scope(call *tools.Call) *skills.Scope {
 	env := call.Env
 	s := r.skills.Scope(env.Config, env.Cwd)
@@ -215,7 +213,7 @@ func (r *registrant) scope(call *tools.Call) *skills.Scope {
 			}
 			answer := reply.Answers[v.Name]
 			if reply.Outcome != tools.Submitted || len(answer) == 0 {
-				return "", errors.New(cmp.Or(reply.Notice, "The user skipped it."))
+				return "", errors.New(cmp.Or(reply.Notice, "Skipped by user."))
 			}
 			return strings.TrimSpace(answer[0]), nil
 		}
@@ -223,7 +221,7 @@ func (r *registrant) scope(call *tools.Call) *skills.Scope {
 	return s
 }
 
-// One listed skill
+// listed represents one skill entry in the skills_list response.
 type listed struct {
 	Name        string  `json:"name"`
 	Description string  `json:"description"`
@@ -298,7 +296,7 @@ func (r *registrant) view(ctx context.Context, call *tools.Call) string {
 	return text
 }
 
-// The unchanged notice when the session was served this very view before, otherwise records it
+// dedup returns an "unchanged" notice if session already loaded the identical view, or records its digest.
 func (r *registrant) dedup(session, name, file string, result skills.Result, text string) string {
 	needed, _ := result["setup_needed"].(bool)
 	if session == "" || needed || result.Text("readiness_status") == skills.SetupNeeded {
@@ -333,8 +331,7 @@ func (r *registrant) dedup(session, name, file string, result skills.Result, tex
 	return ""
 }
 
-// The session's context was compacted: the views it was served are no longer in the model's context, so none of them is answered with
-// the unchanged notice again, as the notice itself promises. What the compaction of a session calls
+// Compacted clears cached view digests for session after context compaction so subsequent calls return full content.
 func (r *registrant) Compacted(_ *config.Config, session string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -353,7 +350,7 @@ func (r *registrant) manage(ctx context.Context, call *tools.Call) string {
 	return tools.JSON(result)
 }
 
-// Operations of a skill_manage call, the one shape its schema offers: an operations list, each op naming its own skill
+// parseOps decodes the operations array from raw skill_manage JSON arguments.
 func parseOps(raw string) ([]skills.Op, error) {
 	var call struct {
 		Operations json.RawMessage `json:"operations"`
@@ -363,7 +360,7 @@ func parseOps(raw string) ([]skills.Op, error) {
 	}
 	var items []json.RawMessage
 	if len(call.Operations) == 0 || string(call.Operations) == "null" || json.Unmarshal(call.Operations, &items) != nil || len(items) == 0 {
-		return nil, errors.New(`skill_manage takes an operations array of one op or more, such as {"operations": [{"action": "patch", "name": ` +
+		return nil, errors.New(`skill_manage requires a non-empty operations array, e.g. {"operations": [{"action": "patch", "name": ` +
 			`"my-skill", "old_string": "...", "new_string": "..."}]}`)
 	}
 	ops := make([]skills.Op, len(items))
@@ -377,7 +374,7 @@ func parseOps(raw string) ([]skills.Op, error) {
 	return ops, nil
 }
 
-// One operation, the i-th of the call, one that is not an object having no action, a field of the wrong kind refused by name
+// parseOp decodes operation i from raw JSON, normalizing loose replace_all values and rejecting mistyped text fields.
 func parseOp(raw json.RawMessage, i int) (skills.Op, error) {
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(raw, &fields) != nil {
@@ -409,7 +406,7 @@ func parseOp(raw json.RawMessage, i int) (skills.Op, error) {
 	return op, nil
 }
 
-// Schema of skill_manage: only the operations list, each action its own shape
+// manageSchema builds the JSON schema for skill_manage with per-action operation shapes.
 func manageSchema(width int) map[string]any {
 	text := func(description string) map[string]any { return tools.Property("string", description) }
 	op := func(action string, properties map[string]any, required ...string) map[string]any {
@@ -440,13 +437,13 @@ func manageSchema(width int) map[string]any {
 	return tools.Schema(description, []string{"operations"}, map[string]any{
 		"operations": map[string]any{
 			"type":        "array",
-			"description": "Ordered ops; each names its target skill (lowercase, hyphens/underscores, max 64 chars). Each action is its own shape; another action's text slot is invalid.",
+			"description": "Ordered ops; each specifies its target skill (lowercase, hyphens/underscores, max 64 chars). Each action has its own shape; fields from another action are invalid.",
 			"items":       items,
 		},
 	})
 }
 
-// The group of the skill tools, whose options are the area of skills
+// Groups defines the Skills tool group metadata.
 func (r *registrant) Groups() []tools.Group {
 	return []tools.Group{{Title: "Skills", Area: skillsconfig.Key, Order: 110}}
 }

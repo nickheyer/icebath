@@ -4,7 +4,7 @@ package terminal
 
 import "github.com/nickheyer/icebath/v2/internal/config"
 
-// Background commands go in scopes of their own only under the systemd of Linux
+// scopes is a no-op stub outside Linux, where systemd user scopes are not used.
 type scopes struct{}
 
 func newScopes() *scopes { return &scopes{} }

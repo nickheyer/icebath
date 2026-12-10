@@ -57,14 +57,14 @@ func smallSigma1(x uint32) uint32 {
 	return bits.RotateLeft32(x, -17) ^ bits.RotateLeft32(x, -19) ^ x>>10
 }
 
-// Fills schedule words from index first to 63 with the SHA-256 recurrence
+// expandSchedule computes SHA-256 message schedule words from index first through 63.
 func expandSchedule(w *[64]uint32, first int) {
 	for i := first; i < 64; i++ {
 		w[i] = smallSigma1(w[i-2]) + w[i-7] + smallSigma0(w[i-15]) + w[i-16]
 	}
 }
 
-// Runs SHA-256 compression rounds from round first, the seeded entry swapping one round constant
+// compress runs SHA-256 compression starting at round first, overriding the round constant when seeded.
 func compress(state [8]uint32, w *[64]uint32, first int) [8]uint32 {
 	a, b, c, d, e, f, g, h := state[0], state[1], state[2], state[3], state[4], state[5], state[6], state[7]
 	for i := first; i < 64; i++ {
@@ -79,7 +79,7 @@ func compress(state [8]uint32, w *[64]uint32, first int) [8]uint32 {
 	return [8]uint32{a, b, c, d, e, f, g, h}
 }
 
-// Chaining state after the service's hidden first block, which ends with the first seven salt bytes
+// seededState computes the chaining state after the hidden first block ending with the first 7 salt bytes.
 func seededState(salt []byte) [8]uint32 {
 	var w [64]uint32
 	w[14] = uint32(salt[0])<<16 | uint32(salt[1])<<8 | uint32(salt[2])
@@ -115,7 +115,7 @@ func seededState(salt []byte) [8]uint32 {
 	return out
 }
 
-// Keyed SHA-256 of the token salt as the read aloud service computes it
+// saltDigest computes the keyed SHA-256 digest of salt.
 func saltDigest(salt []byte) [32]byte {
 	length := uint64(57 + len(salt))
 	padded := append([]byte(nil), salt[7:]...)
@@ -143,7 +143,7 @@ func saltDigest(salt []byte) [32]byte {
 
 func swap16(x uint32) uint32 { return bits.RotateLeft32(x, 16) }
 
-// Two word checksum of the salt keyed by the first eight digest bytes
+// saltChecksum computes a two-word checksum of salt keyed by the first 8 bytes of digest.
 func saltChecksum(salt []byte, digest [32]byte) (uint32, uint32) {
 	keyA := binary.LittleEndian.Uint32(digest[0:]) | 1
 	keyB := binary.LittleEndian.Uint32(digest[4:]) | 1
@@ -195,7 +195,7 @@ func saltChecksum(salt []byte, digest [32]byte) (uint32, uint32) {
 	return swapLast ^ state, swapAcc ^ acc
 }
 
-// Sec-MS-GEC value for the five minute window holding the instant
+// secMSGEC generates the Sec-MS-GEC token for the 5-minute window containing at.
 func secMSGEC(at time.Time) string {
 	seconds := at.Unix() + windowsEpochOffset
 	seconds -= seconds % tokenWindowSeconds

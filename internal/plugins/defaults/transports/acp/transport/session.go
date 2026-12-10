@@ -25,8 +25,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Lines of what a program wrote to its standard error that are kept to say why it ended, how long a program is given to end on its
-// own once nothing more is written to it, how long one asked to end is given before it is killed, and how long its help is waited for
+// Process output buffer and shutdown/probe timeout constants.
 const (
 	tailLines  = 40
 	closeGrace = 500 * time.Millisecond
@@ -34,26 +33,24 @@ const (
 	helpWait   = 5 * time.Second
 )
 
-// A program started for one request
+// process manages a spawned ACP agent subprocess.
 type process struct {
-	// What it reads and what it writes
+	// Stdin and stdout pipes.
 	in  io.WriteCloser
 	out io.Reader
-	// Closed once it ended
+	// Closed after the process exits and stderr drains.
 	done chan struct{}
-	// Ends it without waiting for it: nothing more is written to it, which a program that speaks the protocol ends on. One that
-	// goes on is asked to end, and killed when it still has not
+	// stop closes stdin and terminates the process asynchronously after grace periods.
 	stop func()
-	// kill kills it immediately. icebath does this on exit for a program that is still running. It is nil when the program does not need
-	// to be killed.
+	// kill immediately terminates the process on icebath shutdown (may be nil in tests).
 	kill func()
 	mu   sync.Mutex
-	// The last lines it wrote to its standard error, and how it ended
+	// Recent stderr lines and exit code.
 	tail []string
 	code int
 }
 
-// Why the program ended, as far as it said: the end of what it wrote to its standard error, otherwise the code it ended with
+// said returns the buffered stderr tail, or the exit code if stderr was empty.
 func (p *process) said() string {
 	select {
 	case <-p.done:
@@ -67,7 +64,7 @@ func (p *process) said() string {
 	return fmt.Sprintf("exit code %d", p.code)
 }
 
-// What starts a program: its name and arguments, the folder it runs in and the variables it is given
+// launch stores the command, arguments, working directory, and environment for a subprocess.
 type launch struct {
 	command string
 	args    []string
@@ -75,7 +72,7 @@ type launch struct {
 	env     map[string]string
 }
 
-// Starts the program with its standard streams held by icebath
+// start spawns the ACP subprocess and captures its stdio streams.
 func start(_ context.Context, l launch) (*process, error) {
 	cmd := exec.Command(l.command, l.args...)
 	cmd.Dir, cmd.Env = l.dir, proc.Environ(l.env)
@@ -132,8 +129,7 @@ func start(_ context.Context, l launch) (*process, error) {
 	}()
 	go func() {
 		err := cmd.Wait()
-		// What it wrote last is read before it is said to have ended, and a program it started that holds its standard error open is
-		// not waited for
+		// Drain stderr briefly after exit without blocking forever on grandchild processes.
 		select {
 		case <-read:
 		case <-time.After(time.Second):
@@ -152,7 +148,7 @@ func start(_ context.Context, l launch) (*process, error) {
 	p.stop = func() {
 		once.Do(func() {
 			inW.Close()
-			// The answer is not held up by how long the program takes to go
+			// Terminate asynchronously so the caller does not wait on process exit.
 			go func() {
 				select {
 				case <-p.done:
@@ -173,11 +169,10 @@ func start(_ context.Context, l launch) (*process, error) {
 	return p, nil
 }
 
-// Where the help of a program names the flag that has it speak the protocol
+// protocolFlag matches the --acp option in --help output.
 var protocolFlag = regexp.MustCompile(`(?m)(?:^|[\s\[])--acp(?:[\s=\],]|$)`)
 
-// Whether the program takes the flag it is about to be started with, as far as its help tells: a program whose help was read and
-// names no such flag does not, which is said before a start that could only fail in ways nobody could read
+// speaks probes --help once per binary when --acp is passed to verify the binary supports ACP.
 func (r *registrant) speaks(ctx context.Context, l launch) bool {
 	if !slices.Contains(l.args, "--acp") {
 		return true
@@ -189,7 +184,7 @@ func (r *registrant) speaks(ctx context.Context, l launch) bool {
 	defer cancel()
 	cmd := exec.CommandContext(asking, l.command, "--help")
 	cmd.Dir, cmd.Env = l.dir, proc.Environ(l.env)
-	// A program it starts that holds the output open is not waited for past the end of the wait
+	// Bound wait time if a child process leaves stdout open.
 	cmd.WaitDelay = time.Second
 	proc.HideWindow(cmd)
 	help, err := cmd.Output()
@@ -201,38 +196,37 @@ func (r *registrant) speaks(ctx context.Context, l launch) bool {
 	return takes
 }
 
-// One conversation with a program over the protocol: the program, what it said of the session it made, and what it wrote so far
+// session tracks a single ACP request/response connection to a subprocess.
 type session struct {
 	r     *registrant
 	cfg   *config.Config
 	route provider.Route
-	// Kind of the provider, which says what the program is called and how it signs in
+	// Provider spec describing the binary and auth flow.
 	spec  provider.Spec
 	label string
 	l     launch
 	proc  *process
 	conn  *acp.Conn
 	state acp.SessionState
-	// Whether the program is handed the files of the session's folder, which listing its models needs none of, and whether it may
-	// write them, which a session that asks before its files change keeps to the tools that ask
+	// File read/write capabilities granted to the ACP subprocess.
 	reads, writes bool
 	fn            provider.StreamFunc
 
 	mu      sync.Mutex
 	text    strings.Builder
 	thought strings.Builder
-	// How much of the text was told on as it came, and whether the answer to the prompt is in, after which nothing more is told
+	// Streamed byte offset and completion flag.
 	told int
 	over bool
 }
 
-// Ways of changing files that ask a person before a file changes, which a program can't ask through the protocol
+// askedEdits lists edit-approval modes that require interactive confirmation via icebath tools.
 var askedEdits = []string{toolsconfig.EditsAsk, toolsconfig.EditsWorkspace, toolsconfig.EditsSession}
 
-// Starts the program of the provider and has it make a session in the folder, handing it the files there where files is set
+// open spawns the ACP subprocess, initializes the protocol handshake, and creates a session in dir.
 func (r *registrant) open(ctx context.Context, cfg *config.Config, route provider.Route, instance provider.Instance, dir string, files bool,
 	fn provider.StreamFunc) (*session, error) {
-	// A route that names its own program runs that, whatever its provider would
+	// Route-level command overrides the provider default.
 	command, args := route.Command, route.Args
 	if command == "" {
 		var err error
@@ -244,22 +238,21 @@ func (r *registrant) open(ctx context.Context, cfg *config.Config, route provide
 		writes: files && !slices.Contains(askedEdits, cfg.GetString(toolsconfig.EditApproval)), fn: fn,
 		l: launch{command: command, args: args, dir: dir, env: cfg.Environ()}}
 	if command == "" {
-		return nil, s.failed(provider.ErrInvalidRequest, "%s names no program to run. Set Command in the settings of the provider in /providers.", s.label)
+		return nil, s.failed(provider.ErrInvalidRequest, "%s has no command configured. Set Command in the provider settings in /providers.", s.label)
 	}
 	found, ok := provider.Locate(command, cfg.LookupEnv)
 	if !ok {
-		return nil, s.failed(provider.ErrInvalidRequest, "%s could not be started: there is no program named %s on this computer. %s", s.label,
+		return nil, s.failed(provider.ErrInvalidRequest, "%s could not start: executable %q was not found. %s", s.label,
 			command, missing(instance))
 	}
 	s.l.command = found
 	if !r.speaks(ctx, s.l) {
-		return nil, s.failed(provider.ErrInvalidRequest, "%s can't be reached through %s: the help of the program names no --acp option, so it is an "+
-			"older release or another program of the same name. Install a release that has it, or name the right program in the settings of "+
-			"the provider in /providers.", s.label, found)
+		return nil, s.failed(provider.ErrInvalidRequest, "%s cannot run via %s: its --help output has no --acp option, so it may be an "+
+			"older release or a different binary. Install a compatible release or set Command in /providers.", s.label, found)
 	}
 	var err error
 	if s.proc, err = r.started(ctx, s.l); err != nil {
-		return nil, s.failed(provider.ErrInvalidRequest, "%s could not be started: %s. %s", s.label, strs.Full(err.Error()), missing(instance))
+		return nil, s.failed(provider.ErrInvalidRequest, "%s failed to start: %s. %s", s.label, strs.Full(err.Error()), missing(instance))
 	}
 	s.conn = acp.NewConn(s.proc.out, s.proc.in, s)
 	go s.conn.Serve(context.WithoutCancel(ctx))
@@ -276,12 +269,12 @@ func (r *registrant) open(ctx context.Context, cfg *config.Config, route provide
 	}
 	if s.state.SessionID == "" {
 		s.close()
-		return nil, s.failed(provider.ErrServer, "%s made no session to answer in.", s.label)
+		return nil, s.failed(provider.ErrServer, "%s did not return a session ID.", s.label)
 	}
 	return s, nil
 }
 
-// What to do about a program that is not there, as far as its kind says
+// missing formats installation or configuration instructions for a missing ACP binary.
 func missing(instance provider.Instance) string {
 	spec := instance.Spec
 	names := slices.DeleteFunc(slices.Clone(spec.ProcessCommandEnvVars), func(name string) bool { return strings.TrimSpace(name) == "" })
@@ -290,45 +283,44 @@ func missing(instance provider.Instance) string {
 		hint = "Install it with " + install
 	}
 	if len(names) > 0 {
-		return hint + ", or set " + strs.Or(names) + " to where it is."
+		return hint + ", or set " + strs.Or(names) + " to its path."
 	}
-	return hint + ", or name where it is under Command in the settings of the provider in /providers."
+	return hint + ", or set Command in the provider settings in /providers."
 }
 
-// A failure of the request in icebath's own words
+// failed constructs an APIError attributed to icebath.
 func (s *session) failed(kind provider.ErrorKind, format string, args ...any) error {
 	return &provider.APIError{Provider: s.route.Provider, Model: s.route.Model, Kind: kind, Message: fmt.Sprintf(format, args...), Own: true}
 }
 
-// What the old GitHub CLI extension says when it is the program that was started in place of the Copilot CLI: its name, with one of the
-// words it says it is gone in
+// retired matches stderr output from the deprecated gh-copilot extension.
 var retired = [][]string{{"gh-copilot"}, {"has been deprecated", "no commands will be executed"}}
 
-// Asks the program and waits for its answer, saying in icebath's words what went wrong when it gives none
+// call sends an ACP RPC request and translates timeouts, auth errors, and early exits into APIErrors.
 func (s *session) call(ctx context.Context, method string, params, result any) error {
 	err := s.conn.Call(ctx, method, params, result)
 	if err == nil {
-		// What the program told before it answered is taken in before the answer is acted on
+		// Drain pending notifications before acting on the response.
 		s.conn.Settle(ctx)
 		return nil
 	}
 	if ended := ctx.Err(); ended != nil {
 		if errors.Is(ended, context.DeadlineExceeded) {
-			return s.failed(provider.ErrNetwork, "%s did not answer %s in time.", s.label, method)
+			return s.failed(provider.ErrNetwork, "%s timed out waiting for %s.", s.label, method)
 		}
 		return ended
 	}
 	if refused, ok := errors.AsType[*acp.Error](err); ok {
 		if refused.Code == acp.CodeAuthRequired {
-			hint := "Sign in to the program, then send the message again."
+			hint := "Sign in to the CLI, then resend your message."
 			if command := s.spec.AccountCard["cli_command"]; command != "" {
-				hint = "Run " + command + " in a terminal to sign in, then send the message again."
+				hint = "Run " + command + " in a terminal to sign in, then resend your message."
 			}
 			return s.failed(provider.ErrAuth, "%s is not signed in. %s", s.label, hint)
 		}
-		return s.failed(provider.ErrServer, "%s refused %s: %s", s.label, method, strs.Full(refused.Error()))
+		return s.failed(provider.ErrServer, "%s rejected %s: %s", s.label, method, strs.Full(refused.Error()))
 	}
-	// The stream closed under the request: the program ended, which what it wrote last explains
+	// Process exited before replying; inspect stderr for details.
 	said := s.proc.said()
 	lower := strings.ToLower(said)
 	old := true
@@ -336,14 +328,13 @@ func (s *session) call(ctx context.Context, method string, params, result any) e
 		old = old && slices.ContainsFunc(marks, func(mark string) bool { return strings.Contains(lower, mark) })
 	}
 	if old {
-		return s.failed(provider.ErrInvalidRequest, "%s needs the GitHub Copilot CLI, and the program that was started is the old gh copilot "+
-			"extension, which GitHub retired. Install the CLI with npm install -g @github/copilot, or use the GitHub Copilot provider in "+
-			"/providers, which does not need a program. The program said: %s", s.label, said)
+		return s.failed(provider.ErrInvalidRequest, "%s requires the GitHub Copilot CLI, but the deprecated gh-copilot extension ran instead. "+
+			"Install the CLI with npm install -g @github/copilot, or switch to the GitHub Copilot provider in /providers. Output: %s", s.label, said)
 	}
-	return s.failed(provider.ErrServer, "%s ended before it answered %s. The program said: %s", s.label, method, said)
+	return s.failed(provider.ErrServer, "%s exited before answering %s. Output: %s", s.label, method, said)
 }
 
-// Ends the conversation and the program
+// close shuts down the ACP connection and subprocess.
 func (s *session) close() {
 	if s.conn != nil {
 		s.conn.Close()
@@ -353,8 +344,7 @@ func (s *session) close() {
 	}
 }
 
-// Takes what the program tells of the session until its answer to the prompt is in: the text and the thoughts it writes are kept, and
-// told on as they come
+// Notification handles streaming message and thought chunks until the prompt completes.
 func (s *session) Notification(_ context.Context, method string, params json.RawMessage) {
 	if method != acp.MethodSessionUpdate {
 		return
@@ -385,15 +375,14 @@ func (s *session) Notification(_ context.Context, method string, params json.Raw
 	}
 }
 
-// Answers what the program asks of icebath. The program is the model of the request and nothing more: the tools it would run itself
-// are refused, as the agent runs the tools it asks for, and of the files it is handed only those of the session's folder
+// Request handles ACP callbacks from the subprocess, denying tool permissions and scoping file access to the session directory.
 func (s *session) Request(_ context.Context, method string, params json.RawMessage) (any, error) {
 	switch method {
 	case acp.MethodSessionRequestPermission:
 		return acp.RequestPermissionResponse{Outcome: acp.PermissionOutcome{Cancelled: true}}, nil
 	case acp.MethodFSReadTextFile:
 		if !s.reads {
-			return nil, &acp.Error{Code: acp.CodeMethodNotFound, Message: "Files can't be reached while the models are listed."}
+			return nil, &acp.Error{Code: acp.CodeMethodNotFound, Message: "File access is disabled while listing models."}
 		}
 		var request acp.ReadTextFileRequest
 		if err := json.Unmarshal(params, &request); err != nil {
@@ -403,10 +392,9 @@ func (s *session) Request(_ context.Context, method string, params json.RawMessa
 	case acp.MethodFSWriteTextFile:
 		switch {
 		case !s.reads:
-			return nil, &acp.Error{Code: acp.CodeMethodNotFound, Message: "Files can't be reached while the models are listed."}
+			return nil, &acp.Error{Code: acp.CodeMethodNotFound, Message: "File access is disabled while listing models."}
 		case !s.writes:
-			return nil, &acp.Error{Code: acp.CodeMethodNotFound, Message: "This session asks before its files change, so a file changes only " +
-				"through a call of one of the tools on offer, which asks."}
+			return nil, &acp.Error{Code: acp.CodeMethodNotFound, Message: "File writes require approval; use the offered file tools instead."}
 		}
 		var request acp.WriteTextFileRequest
 		if err := json.Unmarshal(params, &request); err != nil {
@@ -417,13 +405,13 @@ func (s *session) Request(_ context.Context, method string, params json.RawMessa
 	return nil, acp.MethodNotFound(method)
 }
 
-// Whether the program says a model of its list is turned off for the account, as the Copilot CLI marks them
+// off reports whether an ACP model entry is marked disabled (e.g., via copilotEnablement).
 func off(meta acp.Meta) bool {
 	enablement, _ := meta["copilotEnablement"].(string)
 	return strings.EqualFold(strings.TrimSpace(enablement), "disabled")
 }
 
-// The option of the session that picks its model, when the program offers one
+// modelOption returns the ACP config option that selects the model, if present.
 func (s *session) modelOption() (acp.SessionConfigOption, bool) {
 	for _, option := range s.state.ConfigOptions {
 		if !option.Boolean && (option.Category == "model" || option.ID == "model") {
@@ -433,8 +421,7 @@ func (s *session) modelOption() (acp.SessionConfigOption, bool) {
 	return acp.SessionConfigOption{}, false
 }
 
-// listed returns the models the program offers the account it is signed in with, in its order, those turned off for it left out: each with
-// the name the program shows and whether it is the one the session starts with.
+// listed returns enabled models offered by the ACP session in display order, marking the active default.
 func (s *session) listed() []provider.Facts {
 	var rows []provider.Facts
 	current := ""
@@ -466,7 +453,7 @@ func (s *session) listed() []provider.Facts {
 	return rows
 }
 
-// The ids of the models the program offers the account it is signed in with, those turned off for it left out
+// models returns the IDs of enabled models from the ACP session.
 func (s *session) models() []string {
 	var ids []string
 	for _, row := range s.listed() {
@@ -475,8 +462,7 @@ func (s *session) models() []string {
 	return ids
 }
 
-// Has the session answer with the model, where the program offers it. A model the program does not offer, and a choice it refuses,
-// leave the program at the model it picks itself, which the user is told
+// pick selects model on the ACP session when offered, emitting a status event if the agent rejects it.
 func (s *session) pick(ctx context.Context, model string) {
 	offered := s.models()
 	var err error
@@ -487,12 +473,12 @@ func (s *session) pick(ctx context.Context, model string) {
 	case !ok && (len(offered) == 0 || slices.Contains(offered, model)):
 		err = s.conn.Call(ctx, acp.MethodSessionSetModel, acp.SetSessionModelRequest{SessionID: s.state.SessionID, ModelID: model}, nil)
 	default:
-		err = fmt.Errorf("it offers %s", strs.Filled(strs.And(offered), "no models"))
+		err = fmt.Errorf("available models: %s", strs.Filled(strs.And(offered), "none"))
 	}
 	if err != nil && ctx.Err() == nil && s.fn != nil {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		s.fn(provider.StreamEvent{Kind: provider.EventStatus, Text: fmt.Sprintf("%s could not be set to the model %s, so it answers with the "+
-			"model it picks itself: %s.", s.label, model, strings.TrimRight(err.Error(), "."))})
+		s.fn(provider.StreamEvent{Kind: provider.EventStatus, Text: fmt.Sprintf("%s could not switch to model %s, using its default instead: %s.",
+			s.label, model, strings.TrimRight(err.Error(), "."))})
 	}
 }

@@ -24,16 +24,15 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 	}
 }
 
-// The prefixes plugins bring that a message does not read, as another took the name first or the name is no word, and the prefixes a
-// message reads whose references attach nothing on this computer, such as @diff without git
+// prefixes reports conflicting or unavailable reference prefixes.
 func (c checks) prefixes(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	if !cfg.GetBool(referencesconfig.Enabled) {
 		return nil, nil
 	}
 	var out []doctor.Finding
 	for _, why := range c.references.Conflicts(cfg) {
-		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "A plugin's prefix is ignored", Detail: why,
-			Fix: "Turn off one of the extensions or plugins with the same prefix, or ask its author for a unique prefix.", Key: why})
+		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "A plugin reference prefix was ignored", Detail: why,
+			Fix: "Disable one of the conflicting extensions or plugins, or ask its author for a unique prefix.", Key: why})
 	}
 	known := c.references.Known(cfg)
 	for _, prefix := range known {
@@ -41,13 +40,13 @@ func (c checks) prefixes(_ context.Context, cfg *config.Config) ([]doctor.Findin
 			continue
 		}
 		if lacks := prefix.Lacks(cfg); lacks != "" {
-			out = append(out, doctor.Finding{Status: doctor.Note, Text: prefix.Written() + " attaches nothing on this computer",
+			out = append(out, doctor.Finding{Status: doctor.Note, Text: prefix.Written() + " is unavailable on this machine",
 				Fix: strs.Full(lacks), Key: "lacks:" + prefix.Name})
 		}
 	}
 	if len(out) > 0 {
 		return out, nil
 	}
-	return []doctor.Finding{{Status: doctor.Good, Text: "Every prefix a message reads attaches what it names",
+	return []doctor.Finding{{Status: doctor.Good, Text: "All configured reference prefixes are available",
 		Detail: strs.Count(len(known), "prefix")}}, nil
 }

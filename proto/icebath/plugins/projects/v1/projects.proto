@@ -5,39 +5,39 @@ package icebath.plugins.projects.v1;
 import "google/protobuf/timestamp.proto";
 
 service ProjectService {
-  // Projects of this computer, the one the profile works in, the one a session works in and the boards of tasks they can be bound to
+  // Lists local projects, active profile/session projects, and bindable task boards.
   rpc List(ListRequest) returns (ListResponse);
-  // Makes a project, and has the profile and the session work in it when asked
+  // Creates a project and optionally activates it for the profile and session.
   rpc Create(CreateRequest) returns (ChangeResponse);
-  // Changes the name, what it is for or the mark of a project
+  // Updates a project's name, description, or icon.
   rpc Change(ChangeRequest) returns (ChangeResponse);
-  // Adds a folder to a project, as its main folder when asked
+  // Adds a folder to a project, optionally setting it as the main folder.
   rpc AddFolder(FolderRequest) returns (ChangeResponse);
-  // Takes a folder out of a project, the folder itself left as it is
+  // Removes a folder association from a project without deleting the directory on disk.
   rpc RemoveFolder(FolderRequest) returns (ChangeResponse);
-  // Makes a folder of a project its main folder
+  // Promotes an existing project folder to be the main folder.
   rpc MainFolder(FolderRequest) returns (ChangeResponse);
-  // Gives a folder of a project a label, or none
+  // Sets or clears a label on a project folder.
   rpc Label(FolderRequest) returns (ChangeResponse);
-  // Archives a project, or restores an archived one
+  // Archives or restores a project.
   rpc Archive(ArchiveRequest) returns (ChangeResponse);
-  // Deletes an archived project for good
+  // Permanently deletes an archived project.
   rpc Delete(DeleteRequest) returns (ChangeResponse);
-  // Has the profile's new sessions start in a project, or in none, and moves the session given into it
+  // Sets the default project for new profile sessions and moves the given session into it.
   rpc Use(UseRequest) returns (ChangeResponse);
-  // Moves a session into a project's main folder
+  // Moves a session into a project's main folder.
   rpc Enter(EnterRequest) returns (ChangeResponse);
-  // Binds a board of tasks to a project, or to none
+  // Associates or disassociates a task board with a project.
   rpc Bind(BindRequest) returns (ChangeResponse);
-  // Runs words of /projects and gives what they answered
+  // Executes a /projects slash command and returns its output.
   rpc Command(CommandRequest) returns (CommandResponse);
 }
 
 message Folder {
   string path = 1;
-  // What the folder is to the project, such as web
+  // Role label within the project, such as "web".
   string label = 2;
-  // Gone from this computer
+  // True if the directory no longer exists on disk.
   bool missing = 3;
 }
 
@@ -45,73 +45,73 @@ message Project {
   string id = 1;
   string slug = 2;
   string name = 3;
-  // Name as a user reads it, its mark before it
+  // Display title prefixed with the project icon.
   string title = 4;
-  // What it is for
+  // Project summary.
   string description = 5;
-  // Mark shown before its name
+  // Icon prefix shown before the name.
   string icon = 6;
-  // Main folder first, then the others in the order they were added
+  // Project folders, with the main folder first followed by others in insertion order.
   repeated Folder folders = 7;
   google.protobuf.Timestamp created = 8;
   bool archived = 9;
-  // Slugs of the boards of tasks bound to it
+  // Slugs of task boards bound to this project.
   repeated string boards = 10;
 }
 
 message Board {
   string slug = 1;
   string name = 2;
-  // Id of the project it is bound to, empty for none
+  // Bound project ID, if any.
   string project = 3;
 }
 
 message ListRequest {
   string profile = 1;
-  // Archived projects too
+  // Include archived projects.
   bool archived = 2;
-  // Session whose folder and project are asked about, none when empty
+  // Session ID to inspect for active folder and project context.
   string session = 3;
 }
 
 message ListResponse {
   repeated Project projects = 1;
-  // Id of the project the profile works in, empty for none
+  // Active project ID for the profile, if any.
   string active = 2;
-  // Id of the project the session asked about works in, empty for none
+  // Project ID associated with the queried session, if any.
   string here = 3;
-  // Folder the session asked about works in
+  // Working directory of the queried session.
   string folder = 4;
-  // Boards of tasks not archived, each with the project it is bound to
+  // Unarchived task boards with their bound project IDs.
   repeated Board boards = 5;
 }
 
 message ChangeResponse {
-  // The projects as they stand after the change, as List answers them
+  // Updated project state matching ListResponse.
   ListResponse list = 1;
-  // Id of the project made or changed
+  // Created or modified project ID.
   string project = 2;
-  // What the change did besides, for the user, empty for nothing more
+  // Additional user-facing status message, if any.
   string message = 3;
-  // Folder the session moved to, empty when it stayed where it was
+  // New working directory if the session moved.
   string folder = 4;
 }
 
 message CreateRequest {
   string profile = 1;
   string name = 2;
-  // Made from the name when empty
+  // Project slug; derived from name if empty.
   string slug = 3;
   string description = 4;
   string icon = 5;
-  // Whole paths, the first the main folder
+  // Full directory paths; the first entry becomes the main folder.
   repeated string folders = 6;
-  // Board of tasks bound to it once made, none when empty
+  // Task board slug to bind on creation, if any.
   string board = 7;
-  // The profile works in it, and the session given moves into it
+  // If true, activate the project for the profile and move the specified session into it.
   bool use = 8;
   string session = 9;
-  // Archived projects too in the list answered
+  // Include archived projects in the response list.
   bool archived = 10;
 }
 
@@ -128,9 +128,9 @@ message ChangeRequest {
 message FolderRequest {
   string profile = 1;
   string project = 2;
-  // Whole path
+  // Full directory path.
   string path = 3;
-  // For AddFolder and Label: what the folder is to the project. For AddFolder, whether it becomes the main folder
+  // Role label for AddFolder or Label; main promotes the folder on AddFolder.
   string label = 4;
   bool main = 5;
   string session = 6;
@@ -140,7 +140,7 @@ message FolderRequest {
 message ArchiveRequest {
   string profile = 1;
   string project = 2;
-  // Brings an archived project back
+  // If true, unarchives the project instead of archiving it.
   bool restore = 3;
   string session = 4;
   bool archived = 5;
@@ -155,9 +155,9 @@ message DeleteRequest {
 
 message UseRequest {
   string profile = 1;
-  // Empty has the profile work in no project
+  // Target project ID; empty clears the active project for the profile.
   string project = 2;
-  // Session that moves into the project, none when empty
+  // Session ID to move into the project, if any.
   string session = 3;
   bool archived = 4;
 }
@@ -171,7 +171,7 @@ message EnterRequest {
 
 message BindRequest {
   string profile = 1;
-  // Empty binds the board to no project
+  // Target project ID; empty unbinds the board.
   string project = 2;
   string board = 3;
   string session = 4;
@@ -180,16 +180,16 @@ message BindRequest {
 
 message CommandRequest {
   string profile = 1;
-  // Session the words were typed in, none when empty
+  // Originating session ID, if any.
   string session = 2;
-  // Words after /projects
+  // Arguments following /projects.
   string words = 3;
 }
 
 message CommandResponse {
-  // What the words answered, or why they were refused
+  // Command output or error message.
   string output = 1;
   bool ok = 2;
-  // Folder the session moved to, empty when it stayed where it was
+  // New working directory if the session moved.
   string folder = 3;
 }

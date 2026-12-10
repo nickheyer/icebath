@@ -6,7 +6,7 @@ import (
 	azurefoundryconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/modelproviders/azurefoundry/config"
 )
 
-// meters returns meters in the Azure Retail Prices API's naming styles, for test model ids that no provider uses.
+// meters builds synthetic meter rows in Azure Retail Prices API naming styles.
 func meters() []MeterRow {
 	items := []any{}
 	add := func(product, sku string, price float64, unit string) {
@@ -36,70 +36,70 @@ func meters() []MeterRow {
 	return MeterRows(items)
 }
 
-func TestOnlyTokenMetersAreKept(t *testing.T) {
+func TestOnlyTokenMetersAreRetained(t *testing.T) {
 	if rows := meters(); len(rows) != 18 {
-		t.Errorf("%d meters were kept, want the 18 consumption meters priced by tokens", len(rows))
+		t.Errorf("got %d meters, want 18 token-priced consumption meters", len(rows))
 	}
 }
 
-func TestTheMetersOfTheModelGiveItsPrices(t *testing.T) {
+func TestMetersResolveModelPrices(t *testing.T) {
 	standard, tiers, ok := Priced(meters(), []string{"line-9.1-alpha", "deployment-a"}, "", Want{Deployment: "global"})
 	if !ok {
-		t.Fatal("the model's meters did not give a price")
+		t.Fatal("expected prices for model meters")
 	}
 	if standard.Input != "2" || standard.Output != "10" || standard.CacheRead != "0.2" || standard.CacheWrite != "2.5" {
-		t.Errorf("the standard price is %+v", standard)
+		t.Errorf("unexpected standard price: %+v", standard)
 	}
 	if standard.Above != nil || standard.Threshold != 0 {
-		t.Errorf("a long prompt price was given a threshold no meter states: %+v", standard)
+		t.Errorf("unexpected tiered threshold on standard price: %+v", standard)
 	}
 	if priority := tiers["priority"]; priority.Input != "4" || priority.Output != "20" {
-		t.Errorf("the priority price is %+v", priority)
+		t.Errorf("unexpected priority price: %+v", priority)
 	}
 	if flex := tiers["flex"]; flex.Input != "1" {
-		t.Errorf("the flex price is %+v", flex)
+		t.Errorf("unexpected flex price: %+v", flex)
 	}
 	if _, ok := tiers["batch"]; ok {
-		t.Error("the batch meters priced a tier of requests that are not batches")
+		t.Error("batch meters should not populate non-batch tiers")
 	}
 }
 
-func TestTheDeploymentTypePicksTheMeters(t *testing.T) {
+func TestDeploymentTypeSelectsMeters(t *testing.T) {
 	zone, _, ok := Priced(meters(), []string{"line-9.1-alpha"}, "", Wanted(azurefoundryconfig.ZoneEU, ""))
 	if !ok || zone.Input != "2.2" || zone.Output != "11" {
-		t.Errorf("the Data Zone price is %+v, %v", zone, ok)
+		t.Errorf("unexpected Data Zone price: %+v, %v", zone, ok)
 	}
 	batch, _, ok := Priced(meters(), []string{"line-9.1-alpha"}, "", Wanted("", "GlobalBatch"))
 	if !ok || batch.Input != "1" || batch.Output != "5" {
-		t.Errorf("the batch price is %+v, %v", batch, ok)
+		t.Errorf("unexpected batch price: %+v, %v", batch, ok)
 	}
 	if _, _, ok := Priced(meters(), []string{"line-9.1-alpha"}, "", Wanted("", "DataZoneProvisionedManaged")); ok {
-		t.Error("a provisioned deployment was priced by the token")
+		t.Error("provisioned deployment should not have token pricing")
 	}
 	if _, _, ok := Priced(meters(), []string{"line-9.1-alpha"}, "", Wanted(azurefoundryconfig.Regional, "")); ok {
-		t.Error("a model with no regional meters was priced as regional")
+		t.Error("model without regional meters should not have regional pricing")
 	}
 }
 
-func TestAVersionPicksItsMeters(t *testing.T) {
+func TestVersionSelectsMeters(t *testing.T) {
 	versioned, _, ok := Priced(meters(), []string{"model-a"}, "2026-04-16", Want{Deployment: "global"})
 	if !ok || versioned.Input != "3" || versioned.Output != "12" {
-		t.Errorf("the price of the stated version is %+v, %v", versioned, ok)
+		t.Errorf("unexpected versioned price: %+v, %v", versioned, ok)
 	}
 	if _, _, ok := Priced(meters(), []string{"model-a"}, "", Want{Deployment: "global"}); ok {
-		t.Error("meters of two versions priced a model whose version no source states")
+		t.Error("ambiguous multi-version meters should not match without a version")
 	}
 }
 
-func TestAModelNoMeterNamesHasNoPrice(t *testing.T) {
+func TestUnmatchedModelHasNoPrice(t *testing.T) {
 	for _, names := range [][]string{{"vendor/model-b"}, {""}, {"line-9.1"}} {
 		if price, _, ok := Priced(meters(), names, "", Want{Deployment: "global"}); ok {
-			t.Errorf("%q was priced at %+v", names, price)
+			t.Errorf("%q unexpectedly priced at %+v", names, price)
 		}
 	}
 }
 
-func TestTheDeploymentTypeComesFromTheSettingThenTheListing(t *testing.T) {
+func TestDeploymentTypePrecedence(t *testing.T) {
 	for _, c := range []struct {
 		setting, sku string
 		want         Want

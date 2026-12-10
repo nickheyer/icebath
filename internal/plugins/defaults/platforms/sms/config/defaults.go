@@ -8,8 +8,8 @@ import (
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 )
 
-// What of access text messages have: direct chats alone, with people known by their phone numbers
-var Shape = access.Shape{Env: "SMS", ID: "a phone number with a plus sign and its country code"}
+// Shape defines SMS access rules: direct chats only, identified by phone number.
+var Shape = access.Shape{Env: "SMS", ID: "a phone number with + and country code"}
 
 func Register(cfg *config.Config) {
 	settings := []config.Setting{
@@ -24,7 +24,7 @@ func Register(cfg *config.Config) {
 	settings = append(settings, gatewayconfig.Common(Name, "SMS", gatewayconfig.Has{Tier: gatewayconfig.TierMinimal})...)
 	settings = append(settings,
 		config.Setting{Key: WebhookURL, Title: "Webhook", About: "Public URL for incoming Twilio messages.",
-			Help: "On your number's Twilio page, enter this URL under ‘A message comes in’. It must match exactly for signature verification.", Default: "", Empty: true, Starts: []string{"http://", "https://"},
+			Help: "On your number's Twilio page, enter this URL under 'A message comes in'. It must match exactly for signature verification.", Default: "", Empty: true, Starts: []string{"http://", "https://"},
 			Env: []string{"SMS_WEBHOOK_URL"}},
 		config.Setting{Key: WebhookListen, Title: "Webhook listener", About: "Local address and port for Twilio webhook requests.",
 			Help:    "Forward requests from a public URL through a tunnel or proxy. Leave empty to use /api/platforms/sms/events on the built-in API.",

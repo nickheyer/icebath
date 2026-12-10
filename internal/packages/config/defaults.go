@@ -2,7 +2,7 @@ package config
 
 import "github.com/nickheyer/icebath/v2/internal/config"
 
-// Registers the package manager's settings
+// Register adds package manager settings.
 func Register(cfg *config.Config) {
 	cfg.Register(config.Sections{
 		{
@@ -24,8 +24,7 @@ func Register(cfg *config.Config) {
 			Into:   Key,
 			Settings: []config.Setting{
 				{Key: LinkPrograms, Title: "Link commands", About: "Add installed commands to PATH.",
-					Help: "Links the commands into the icebath command's folder, so any program finds them. The container image always " +
-						"links them.", Default: false},
+					Help: "Links commands into the icebath bin folder so other programs can find them. Container images always enable this.", Default: false},
 			},
 		},
 	})

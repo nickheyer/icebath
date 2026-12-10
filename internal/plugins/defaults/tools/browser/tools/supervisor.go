@@ -26,7 +26,7 @@ import (
 )
 
 const (
-	// Reconnects that may fail in a row after the first attach before the supervisor gives up
+	// Maximum consecutive reconnect failures after initial attach before stopping.
 	reconnectBudget = 5
 	recentDialogs   = 20
 	frameEntries    = 30
@@ -37,8 +37,7 @@ const (
 	supervisorMax   = 50 << 20
 )
 
-// Script that routes alert, confirm and prompt through a synchronous request the supervisor answers, for pages where the native dialog
-// event never fires
+// bridgeScript routes alert, confirm, and prompt through synchronous XHR requests intercepted by the supervisor.
 const bridgeScript = `
 (() => {
   if (window.__icebathDialogBridgeInstalled) return;
@@ -82,29 +81,28 @@ const bridgeScript = `
 
 var autoAttach = map[string]any{"autoAttach": true, "waitForDebuggerOnStart": false, "flatten": true}
 
-// Text a page or the browser wrote, safe to show: the values held for the profile and every credential shape masked, whatever its
-// redaction switch says
+// pageText redacts stored secrets and credential patterns from page or browser text regardless of the redaction toggle.
 func pageText(profile, text string) string {
 	return redact.Text(profile, text, redact.Mode{Force: true})
 }
 
-// A dialog open on some frame's session
+// pendingDialog represents an open dialog on a frame's CDP session.
 type pendingDialog struct {
 	ID, Type, Message, DefaultPrompt string
 	OpenedAt                         float64
 	Session                          string
 	FrameID                          any
-	// Request of the bridge it came through, empty for a native dialog
+	// Intercepted Fetch request ID for bridged dialogs, or "" for native dialogs.
 	Bridge string
 }
 
-// The dialog as a tool shows it, the text the page wrote masked for the profile
+// view returns the dialog formatted for tool output with page text redacted.
 func (d pendingDialog) view(profile string) map[string]any {
 	return map[string]any{"id": d.ID, "type": d.Type, "message": pageText(profile, d.Message), "default_prompt": pageText(profile, d.DefaultPrompt),
 		"opened_at": d.OpenedAt, "frame_id": d.FrameID}
 }
 
-// A dialog that opened and was handled
+// dialogRecord records a handled dialog.
 type dialogRecord struct {
 	ID, Type, Message  string
 	OpenedAt, ClosedAt float64
@@ -112,13 +110,13 @@ type dialogRecord struct {
 	FrameID            any
 }
 
-// The closed dialog as a tool shows it, the text the page wrote masked for the profile
+// view returns the closed dialog formatted for tool output with page text redacted.
 func (r dialogRecord) view(profile string) map[string]any {
 	return map[string]any{"id": r.ID, "type": r.Type, "message": pageText(profile, r.Message), "opened_at": r.OpenedAt, "closed_at": r.ClosedAt,
 		"closed_by": r.ClosedBy, "frame_id": r.FrameID}
 }
 
-// One frame of the page, an out of process one with its own session
+// frameInfo describes a page frame, including dedicated session IDs for OOPIFs.
 type frameInfo struct {
 	FrameID, URL, Origin, Parent string
 	OOPIF                        bool
@@ -135,7 +133,7 @@ func (f frameInfo) view() map[string]any {
 	return d
 }
 
-// Frames by id in the order they were seen
+// frames maintains an insertion-ordered map of frames by ID.
 type frames struct {
 	keys []string
 	m    map[string]frameInfo
@@ -171,7 +169,7 @@ func (t *frames) values() []frameInfo {
 	return out
 }
 
-// What the supervisor saw, for the tools
+// watched stores a snapshot of supervisor dialog and frame state.
 type watched struct {
 	Pending []pendingDialog
 	Recent  []dialogRecord
@@ -179,7 +177,7 @@ type watched struct {
 	Active  bool
 }
 
-// What the supervisor saw as a tool shows it, the text pages wrote in dialogs masked for the profile
+// view returns watched formatted for tool output with dialog messages redacted.
 func (w watched) view(profile string) map[string]any {
 	pending := make([]any, 0, len(w.Pending))
 	for _, d := range w.Pending {
@@ -200,16 +198,15 @@ func failed(msg string) map[string]any { return map[string]any{"ok": false, "err
 
 func now() float64 { return float64(time.Now().UnixNano()) / 1e9 }
 
-// One connection per task that watches the page's dialogs and frames, reconnecting when it drops
+// supervisor maintains a per-task DevTools connection watching page dialogs and frame trees, reconnecting on drop.
 type supervisor struct {
 	task, cdp, policy string
 	timeout           time.Duration
-	// Environment of the profile the endpoint is reached in, whose proxy and authorities its connections take
+	// Profile environment used for proxy and TLS configuration.
 	env httpx.Env
-	// Profile that started it, whose held values the dialogs it shows are masked of
+	// Owning profile used for secret redaction in dialogs.
 	profile string
-	// Masks an endpoint text and says the address of the profile's own browser in it as the settings write it, for what the supervisor
-	// logs and answers (the registrant's sayer)
+	// Endpoint redaction helper for logs and errors.
 	said func(string) string
 
 	mu      sync.Mutex
@@ -219,8 +216,7 @@ type supervisor struct {
 	frames  frames
 	active  bool
 	page    string
-	// Per page session of the connection, how many top-level documents it committed: a check made on one document never vouches for
-	// the next
+	// Number of top-level documents committed per page session to invalidate stale checks.
 	documents map[string]int
 	conn      *browser.DevTools
 	seq       int
@@ -228,12 +224,11 @@ type supervisor struct {
 	stopped   bool
 	stop      chan struct{}
 	done      chan struct{}
-	// Told the first attach went or failed, once
+	// Signals completion or failure of the initial attach.
 	ready chan error
 }
 
-// A supervisor of the task for the profile on the endpoint, reached in the environment, that masks each endpoint text it logs or answers
-// with said
+// newSupervisor constructs a supervisor for task on cdp using policy and dialog timeout.
 func newSupervisor(env httpx.Env, profile, task, cdp, policy string, timeout time.Duration, said func(string) string) (*supervisor, error) {
 	if !slices.Contains([]string{browserconfig.AutoAccept, browserconfig.AutoDismiss, browserconfig.MustRespond}, policy) {
 		return nil, fmt.Errorf("Invalid dialog_policy %q, which must be one of ['auto_accept', 'auto_dismiss', 'must_respond']", policy)
@@ -258,7 +253,7 @@ func (s *supervisor) connection() *browser.DevTools {
 	return s.conn
 }
 
-// Starts the supervisor and waits for its first attach, the redacted failure when it doesn't
+// start launches the supervisor loop and waits for the initial attach.
 func (s *supervisor) start(timeout time.Duration, gone func(*supervisor)) error {
 	go s.run(gone)
 	select {
@@ -274,7 +269,7 @@ func (s *supervisor) start(timeout time.Duration, gone func(*supervisor)) error 
 	}
 }
 
-// Stops it and waits up to the timeout for its loop to end
+// end stops the supervisor loop and waits up to timeout for shutdown.
 func (s *supervisor) end(timeout time.Duration) {
 	s.mu.Lock()
 	if !s.stopped {
@@ -311,7 +306,7 @@ func (s *supervisor) sleep(d time.Duration) {
 	}
 }
 
-// Whether the first attach is still awaited, handing it the failure when so
+// failStart delivers err to the initial attach waiter if still pending.
 func (s *supervisor) failStart(err error) bool {
 	select {
 	case s.ready <- err:
@@ -321,7 +316,7 @@ func (s *supervisor) failStart(err error) bool {
 	}
 }
 
-// Connects, attaches and watches until stopped. Drops reconnect with backoff, a failure before the first attach ending it for start
+// run connects, attaches, and monitors CDP events until stopped or reconnectBudget is exhausted.
 func (s *supervisor) run(gone func(*supervisor)) {
 	defer close(s.done)
 	attached := false
@@ -406,14 +401,14 @@ func (s *supervisor) call(conn *browser.DevTools, method string, params any, ses
 	return conn.Within(method, params, session, timeout)
 }
 
-// A command whose failure is only logged
+// quiet sends a CDP command and logs any error at debug level.
 func (s *supervisor) quiet(conn *browser.DevTools, method string, params any, session string, timeout time.Duration, what string) {
 	if _, err := s.call(conn, method, params, session, timeout); err != nil {
 		log.Debug().Msgf("%s failed (%s): %s", method, what, err)
 	}
 }
 
-// Attaches flattened to the first page, a new blank one when there is none, and enables its domains and the dialog bridge
+// attachInitial attaches to the first page target (creating about:blank if needed) and enables domains and the dialog bridge.
 func (s *supervisor) attachInitial(conn *browser.DevTools) error {
 	raw, err := s.call(conn, "Target.getTargets", nil, "", 10*time.Second)
 	if err != nil {
@@ -453,7 +448,7 @@ func (s *supervisor) attachInitial(conn *browser.DevTools) error {
 	return nil
 }
 
-// Session of a target attached flattened, its page domains enabled and the dialog bridge put in
+// attach attaches to target with flatten=true, enables domains, and installs the dialog bridge.
 func (s *supervisor) attach(conn *browser.DevTools, target string, timeout time.Duration) (string, error) {
 	raw, err := s.call(conn, "Target.attachToTarget", map[string]any{"targetId": target, "flatten": true}, "", timeout)
 	if err != nil {
@@ -472,7 +467,7 @@ func (s *supervisor) attach(conn *browser.DevTools, target string, timeout time.
 	return attached.SessionID, nil
 }
 
-// Page and Runtime on, and nested targets attached, on one session
+// enable turns on Page, Runtime, and auto-attach for nested targets on session.
 func (s *supervisor) enable(conn *browser.DevTools, session string, timeout time.Duration) error {
 	for _, method := range []string{"Page.enable", "Runtime.enable"} {
 		if _, err := s.call(conn, method, nil, session, timeout); err != nil {
@@ -483,7 +478,7 @@ func (s *supervisor) enable(conn *browser.DevTools, session string, timeout time
 	return err
 }
 
-// Puts the dialog bridge and the interception of its requests on a session, and into the page already loaded
+// bridge installs the dialog bridge script and Fetch interception on session.
 func (s *supervisor) bridge(conn *browser.DevTools, session string) {
 	what := "dialog bridge sid=" + strs.Head(session, 16)
 	s.quiet(conn, "Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": bridgeScript, "runImmediately": true}, session, 5*time.Second, what)
@@ -493,7 +488,7 @@ func (s *supervisor) bridge(conn *browser.DevTools, session string) {
 		"dialog bridge inject sid="+strs.Head(session, 16))
 }
 
-// Takes in one event: dialogs and frames kept, the commands it needs sent from their own goroutine so the reader never waits on itself
+// dispatch handles incoming CDP events, spawning goroutines for follow-up commands so the reader never deadlocks.
 func (s *supervisor) dispatch(e browser.Event) {
 	if s.halted() {
 		return
@@ -548,7 +543,7 @@ func (s *supervisor) dispatch(e browser.Event) {
 	}
 }
 
-// Text of a field of a decoded object, empty when missing or not text
+// str returns the string representation of v[key], or "" if missing.
 func str(v map[string]any, key string) string {
 	switch x := v[key].(type) {
 	case string:
@@ -623,7 +618,7 @@ func (s *supervisor) targetAttached(p map[string]any) {
 	}()
 }
 
-// A request of the bridge becomes a pending dialog, any other paused request goes on unchanged
+// paused intercepts dialog bridge requests as pending dialogs and continues other Fetch requests.
 func (s *supervisor) paused(p map[string]any, session string) {
 	request := str(p, "requestId")
 	if request == "" {
@@ -652,7 +647,7 @@ func (s *supervisor) paused(p map[string]any, session string) {
 	s.admit(cmp.Or(query["kind"], "alert"), query["message"], query["default_prompt"], session, p["frameId"], request)
 }
 
-// A dialog under the policy: answered at once by an auto policy, otherwise kept pending under a watchdog that dismisses it in time
+// admit applies the configured dialog policy or queues the dialog with a watchdog timer.
 func (s *supervisor) admit(kind, message, prompt, session string, frame any, bridge string) {
 	s.mu.Lock()
 	s.seq++
@@ -678,7 +673,7 @@ func (s *supervisor) admit(kind, message, prompt, session string, frame any, bri
 	s.mu.Unlock()
 }
 
-// The bridge's request fulfilled, or the native dialog answered
+// respond fulfills a bridged dialog request or handles a native dialog via CDP.
 func (s *supervisor) respond(d pendingDialog, accept bool, prompt *string) error {
 	conn := s.connection()
 	if d.Bridge != "" {
@@ -721,7 +716,7 @@ func (s *supervisor) expired(id string) {
 	s.respondQuiet(d, false, nil)
 }
 
-// Moves a pending dialog to the recent ring and stops its watchdog
+// retire moves a pending dialog to the recent ring buffer and cancels its watchdog.
 func (s *supervisor) retire(id, by string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -744,7 +739,7 @@ func (s *supervisor) archive(d pendingDialog, by string) {
 	}
 }
 
-// A native dialog closed by the page or a person, retired as the first pending one of its session
+// closed retires the oldest pending native dialog on session when closed externally.
 func (s *supervisor) closed(session string) {
 	s.mu.Lock()
 	candidate := ""
@@ -760,7 +755,7 @@ func (s *supervisor) closed(session string) {
 	}
 }
 
-// Copy of the dialogs and the frame tree
+// snapshot returns a copy of current dialog and frame state.
 func (s *supervisor) snapshot() watched {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -775,7 +770,7 @@ func (s *supervisor) snapshot() watched {
 	return watched{Pending: pending, Recent: slices.Clone(recent), Tree: s.tree(), Active: s.active}
 }
 
-// Frame tree from the top frame, breadth first and capped, under the lock
+// tree builds a breadth-first capped frame tree from the top frame (caller holds s.mu).
 func (s *supervisor) tree() map[string]any {
 	all := s.frames.values()
 	var tops []frameInfo
@@ -828,7 +823,7 @@ func (s *supervisor) tree() map[string]any {
 	return map[string]any{"top": top.view(), "children": children, "truncated": truncated || len(queue) > 0}
 }
 
-// Accepts or dismisses a pending dialog, a result with ok false for what the agent can fix
+// answer accepts or dismisses a pending dialog.
 func (s *supervisor) answer(action string, prompt *string, id string) map[string]any {
 	if action != "accept" && action != "dismiss" {
 		return failed("action must be 'accept' or 'dismiss', got " + strconv.Quote(action))
@@ -872,7 +867,7 @@ func (s *supervisor) answer(action string, prompt *string, id string) map[string
 	return map[string]any{"ok": true, "dialog": d.view(s.profile)}
 }
 
-// List of texts as the tools have always shown it
+// pyList formats items as a Python-style quoted list.
 func pyList(items []string) string {
 	quoted := make([]string, len(items))
 	for i, item := range items {
@@ -881,15 +876,15 @@ func pyList(items []string) string {
 	return "[" + strings.Join(quoted, ", ") + "]"
 }
 
-// What a refusal says when the supervisor left the page session a caller checked
+// sessionChanged is returned when the supervisor moved to a different page session after validation.
 const sessionChanged = "the page session changed since it was validated"
 
-// A failure that names why the page moved
+// moved builds a failure map indicating why the target page changed.
 func moved(msg, code string) map[string]any {
 	return map[string]any{"ok": false, "error": msg, "code": code}
 }
 
-// The page session the supervisor is attached to now, empty when it has none
+// current returns the active page session ID, or "" if inactive.
 func (s *supervisor) current() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -899,9 +894,7 @@ func (s *supervisor) current() string {
 	return s.page
 }
 
-// Evaluates in the attached page over the live connection, again by reference when the value is too deep to send. With a session it
-// runs only while the supervisor is still on that page session. The answer names the session and how many top-level documents it had
-// committed when the script was sent: a navigation whose event comes later moves the count past it
+// evaluate runs Runtime.evaluate on the attached page, falling back to by-reference on deep objects and verifying session stability.
 func (s *supervisor) evaluate(expression string, byValue, await bool, timeout time.Duration, session string) map[string]any {
 	s.mu.Lock()
 	active, current, conn := s.active, s.page, s.conn
@@ -958,9 +951,7 @@ func (s *supervisor) evaluate(expression string, byValue, await bool, timeout ti
 	return map[string]any{"ok": true, "result": value, "result_type": kind, "session": current, "document": document}
 }
 
-// Types the text as trusted input into whatever holds focus in the page session, which the page cannot tell from a person typing. It
-// does not know which element that is: the caller asserts focus first. Refused when the supervisor moved to another page session, or
-// the session committed another top-level document than the one the caller's check ran on, both checked right before the command goes
+// insertText dispatches trusted Input.insertText to the focused element after verifying session and document count.
 func (s *supervisor) insertText(text, session string, document int, timeout time.Duration) map[string]any {
 	s.mu.Lock()
 	active, current, conn, committed := s.active, s.page, s.conn, s.documents[session]
@@ -980,7 +971,7 @@ func (s *supervisor) insertText(text, session string, document int, timeout time
 	return map[string]any{"ok": true}
 }
 
-// Moves the page session to an open page of the origin, the first where accept holds when given
+// focus attaches to an open HTTP/HTTPS page matching origin and optionally accept.
 func (s *supervisor) focus(origin, accept string, timeout time.Duration) map[string]any {
 	conn := s.connection()
 	if conn == nil {
@@ -1043,7 +1034,7 @@ func (s *supervisor) focus(origin, accept string, timeout time.Duration) map[str
 	return failed("no open page on " + where + suffix)
 }
 
-// The supervisor of every task, by task, with the profile that started each
+// supervisors tracks active supervisors keyed by task.
 type supervisors struct {
 	mu      sync.Mutex
 	byTask  map[string]*supervisor
@@ -1069,7 +1060,7 @@ func (r *supervisors) pop(task string) *supervisor {
 	return s
 }
 
-// The task's healthy supervisor on the endpoint, a stale or retargeted one replaced
+// ensure returns a healthy supervisor for task on cdp, replacing any stale or retargeted instance.
 func (r *supervisors) ensure(cfg *config.Config, task, cdp string, said func(string) string) (*supervisor, error) {
 	r.mu.Lock()
 	existing := r.byTask[task]
@@ -1119,7 +1110,7 @@ func (r *supervisors) stop(task string) {
 	}
 }
 
-// Stops the supervisors one profile started
+// stopProfile stops all supervisors started by profile.
 func (r *supervisors) stopProfile(profile string) {
 	r.mu.Lock()
 	var tasks []string
@@ -1147,7 +1138,7 @@ func (r *supervisors) stopAll() {
 	}
 }
 
-// Starts the supervisor of the key's session on the attached endpoint, otherwise on the session's own. A failure only logged
+// ensureSupervisor starts a supervisor for key's session on the attached or session endpoint, logging failures.
 func (r *registrant) ensureSupervisor(ctx context.Context, cfg *config.Config, key string) {
 	endpoint := r.override(ctx, cfg)
 	if endpoint == "" {

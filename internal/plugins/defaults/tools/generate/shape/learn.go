@@ -13,15 +13,13 @@ import (
 )
 
 var (
-	// unwanted matches a refusal for a field that the model does not accept at all.
+	// Matches error messages indicating a field is rejected by the model.
 	unwanted = regexp.MustCompile(`(?i)not permitted|extra (input|field)|unexpected|unknown|unrecognized|not supported|unsupported|not allowed|additional propert`)
-	// missing matches a refusal for a request without a required field.
+	// Matches error messages indicating a required field is missing.
 	missing = regexp.MustCompile(`(?i)field required|is required|missing`)
 )
 
-// Learn reads the model's refusal for the sent request and saves the lesson, so the next request is shaped right: a field's accepted
-// values, a stated limit, a field to leave out or a field to rename. It reports whether the lesson changes the next request, which is then
-// sent once more.
+// Learn updates model metadata from a provider refusal (allowed enums, limits, renamed or unsupported fields) and reports whether retrying may succeed.
 func Learn(cfg *config.Config, service, model string, in Input, sent map[string]any, refusal listing.Refusal) bool {
 	field := fieldOf(refusal, sent)
 	if field == "" {
@@ -54,8 +52,7 @@ func Learn(cfg *config.Config, service, model string, in Input, sent map[string]
 	return learned
 }
 
-// fieldOf returns the refused request field: the refusal's field, its last part for a path, otherwise the longest sent field that the
-// message mentions.
+// fieldOf identifies the rejected field from refusal.Field or by matching sent field names mentioned in refusal.Message.
 func fieldOf(refusal listing.Refusal, sent map[string]any) string {
 	field := strings.TrimSpace(refusal.Field)
 	if i := strings.LastIndexAny(field, "./"); i >= 0 {
@@ -77,8 +74,7 @@ func fieldOf(refusal listing.Refusal, sent map[string]any) string {
 	return best
 }
 
-// accepted saves a refused field's accepted values in the model's list for that field, or the nearest accepted value for sending
-// instead.
+// accepted records allowed enum values for field or maps it to the nearest accepted value.
 func accepted(m *generation.Model, in Input, field string, value any, values []string, refuse func(key, remedy string)) bool {
 	switch field {
 	case in.Aspect():
@@ -108,8 +104,7 @@ func accepted(m *generation.Model, in Input, field string, value any, values []s
 	return true
 }
 
-// ceiling saves a field limit from a refusal: the video length limit, per sent resolution when the request had a resolution, the picture
-// limit, the prompt limit, the factor limit, or a number's upper bound.
+// ceiling records numeric or length limits reported in a refusal.
 func ceiling(m *generation.Model, in Input, field string, sent map[string]any, refusal listing.Refusal, refuse func(key, remedy string)) bool {
 	n := int(math.Floor(refusal.Ceiling))
 	if n <= 0 {
@@ -141,7 +136,7 @@ func ceiling(m *generation.Model, in Input, field string, sent map[string]any, r
 	return true
 }
 
-// nearestValue returns the accepted value nearest the one sent: a ratio nearest a ratio, a number nearest a number, otherwise the first.
+// nearestValue selects the accepted value closest to sent numerically or by aspect ratio.
 func nearestValue(sent any, values []string) string {
 	if n, ok := Number(sent); ok {
 		best, gap := "", math.Inf(1)
@@ -157,7 +152,7 @@ func nearestValue(sent any, values []string) string {
 	return generation.Nearest(Text(sent), values)
 }
 
-// pictureKey returns the sent field that holds pictures, empty when none does.
+// pictureKey returns the image field name present in sent, or "" if absent.
 func pictureKey(in Input, sent map[string]any) string {
 	for _, name := range []string{in.Source(), in.References(), "image_url", "image_urls"} {
 		if _, ok := sent[name]; ok && name != "" {
@@ -167,7 +162,7 @@ func pictureKey(in Input, sent map[string]any) string {
 	return ""
 }
 
-// FactorCap returns the upscaler's factor limit taught by a refusal. It is 0 when a refusal did not teach a limit.
+// FactorCap returns the learned maximum upscale factor for the schema, or 0 if unset.
 func FactorCap(in Input, facts generation.Model) int {
 	if name := in.Factor(); name != "" {
 		if n, ok := Number(facts.Refused[name+"@max"]); ok {

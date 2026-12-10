@@ -10,8 +10,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// PortAudio DLLs in the order tried: portaudio and a conda bin\libportaudio-2.dll in each PATH folder, then the 64 bit build beside the
-// executable, its ASIO variant when SD_ENABLE_ASIO is set
+// candidates returns PortAudio DLL paths in priority order.
 func candidates() []string {
 	dirs := filepath.SplitList(os.Getenv("PATH"))
 	out := make([]string, 0, 2*len(dirs)+1)

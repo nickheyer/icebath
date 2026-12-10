@@ -19,49 +19,40 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/tty"
 )
 
-// sixelOpaque is the alpha threshold for sixel, which either paints a pixel or leaves it unpainted. A sprite pixel with alpha under this
-// threshold stays unpainted
+// sixelOpaque is the alpha threshold below which Sixel pixels remain transparent.
 const sixelOpaque = 128
 
-// sixelBand is the number of pixel rows a sixel band draws: a terminal draws a sixel image in whole bands.
+// sixelBand is the pixel height of a single Sixel row band.
 const sixelBand = 6
 
-// reels counts the reels made, each taking the count as its serial.
+// reels assigns unique IDs to Reel instances.
 var reels atomic.Uint64
 
-// Reel is still frames of straight alpha pixels shown in turn over a box of cells, each sent to the terminal once, such as a sprite's
-// animation. Kitty cells show a frame by their own color and send nothing for it, kitty placed moves its placements from frame to frame,
-// and sixel and iTerm2 write the frame's bytes, encoded once, at its cell.
+// Reel manages a pre-encoded animation frame sequence across Kitty, Sixel, or iTerm2.
 type Reel struct {
 	t          *Terminal
 	proto      Protocol
 	cols, rows int
-	// w and h are each frame's pixels. serial tells the reel apart from every other reel in the process.
+	// w and h are pixel dimensions; serial uniquely identifies the reel.
 	w, h   int
 	serial uint64
-	// For kitty, ids has the image id for each frame, sends has the bytes that send each frame, and grids has the cell text over each frame
-	// after the first request for it
+	// Kitty state: image IDs, transmit sequences, and cached placeholder grids.
 	ids   []uint32
 	sends []string
 	grids [][]string
-	// For sixel and iTerm2, tiles has each frame as images written at cells in its box. Sixel frames are tiled to fit the maximum image
-	// size that the terminal accepts
+	// Sixel/iTerm2 state: per-frame tile sequences.
 	tiles [][]tile
-	// blank has the blank box rows that show under an image placed by position
+	// blank holds space rows matching the box size for placed protocols.
 	blank []string
 
 	mu sync.Mutex
-	// sent tells that kitty has the frames. gen counts the times kitty lost them, so a picture drawn after a loss gets another ID and is
-	// drawn again. gone tells that the reel was released and draws nothing more.
+	// sent tracks whether Kitty holds the frames; gen increments on eviction; gone marks release.
 	sent bool
 	gen  uint64
 	gone bool
 }
 
-// reel makes a reel from frames of four bytes a pixel, each w by h, shown over cols by rows cells through the protocol, which must be one
-// the terminal draws or may draw. It returns nil without a protocol, frames or whole pixels. Its kitty frames are sent under the given
-// image ids when they match the frames in number, otherwise under new ones. It encodes every frame, so it runs off the UI loop. The
-// picture element makes every reel.
+// reel pre-encodes RGBA frames into a Reel for protocol p; must run off the UI loop.
 func (t *Terminal) reel(p Protocol, frames [][]byte, w, h, cols, rows int, ids []uint32) *Reel {
 	if p == None || len(frames) == 0 || w <= 0 || h <= 0 || cols <= 0 || rows <= 0 {
 		return nil
@@ -113,8 +104,7 @@ func (t *Terminal) reel(p Protocol, frames [][]byte, w, h, cols, rows int, ids [
 	return r
 }
 
-// transmit returns the bytes that send one frame to kitty: the image for the id, and for cells a placement that the cells over it
-// identify. Errors are answered, so a refusal marks the protocol broken, and nothing is answered for a success.
+// transmit builds the Kitty transmit sequence for frame id, reporting errors with q=1.
 func (r *Reel) transmit(id uint32, z []byte, w, h int) string {
 	keys := make([]byte, 0, 96)
 	keys = append(keys, "a=t,i="...)
@@ -140,10 +130,10 @@ func (r *Reel) transmit(id uint32, z []byte, w, h int) string {
 	return r.t.Wrap("\x1b_G"+string(keys)+";"+string(first)+"\x1b\\") + string(rest)
 }
 
-// Protocol returns the drawing protocol for the reel frames
+// Protocol returns the reel's graphics protocol.
 func (r *Reel) Protocol() Protocol { return r.proto }
 
-// Frames returns the number of frames in the reel
+// Frames returns the frame count.
 func (r *Reel) Frames() int {
 	if r.ids != nil {
 		return len(r.ids)
@@ -151,11 +141,10 @@ func (r *Reel) Frames() int {
 	return len(r.tiles)
 }
 
-// Size returns the reel box size in cells
+// Size returns the box dimensions in cells.
 func (r *Reel) Size() (cols, rows int) { return r.cols, r.rows }
 
-// Rows returns the text for the box cells while the frame shows. For kitty cells, it returns the U+10EEEE cells that identify the frame
-// image by their color. For every other protocol, it returns the blank cells under the image.
+// Rows returns Kitty U+10EEEE placeholder rows for frame, or blank rows for placed protocols.
 func (r *Reel) Rows(frame int) []string {
 	if r.proto != KittyCells {
 		return r.blank
@@ -169,9 +158,7 @@ func (r *Reel) Rows(frame int) []string {
 	return r.grids[frame]
 }
 
-// This returns rows of kitty U+10EEEE cells that identify the image id: the low three bytes from the id set the cell color, and the high
-// byte is the third mark in each cell. Every cell identifies its row and its column, so a run cut at either end still shows the right part
-// of the image.
+// imageCells generates U+10EEEE placeholder rows encoding id in the RGB foreground and optional MSB diacritic.
 func imageCells(id uint32, cols, rows int) []string {
 	out := make([]string, rows)
 	color := "\x1b[38;2;" + strconv.Itoa(int(id>>16&0xff)) + ";" + strconv.Itoa(int(id>>8&0xff)) + ";" + strconv.Itoa(int(id&0xff)) + "m"
@@ -193,7 +180,7 @@ func imageCells(id uint32, cols, rows int) []string {
 	return out
 }
 
-// send returns the bytes that send every frame to kitty, empty once kitty has them or the reel was released.
+// send returns Kitty transmit sequences once, or empty string if already sent or released.
 func (r *Reel) send() string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -204,9 +191,7 @@ func (r *Reel) send() string {
 	return strings.Join(r.sends, "")
 }
 
-// pictures appends the pictures the renderer draws for a reel spot at the frame. Kitty placed takes one placement for each visible part
-// of the box, cropped to that part and numbered among the reel's placements for the frame. Sixel and iTerm2 take the box only when the
-// whole box shows.
+// pictures appends tty.Picture draw/erase ops for spot at frame.
 func (r *Reel) pictures(out []tty.Picture, s Spot, frame int, placements map[*Reel]int) []tty.Picture {
 	r.mu.Lock()
 	gen := r.gen
@@ -238,8 +223,7 @@ func (r *Reel) pictures(out []tty.Picture, s Spot, frame int, placements map[*Re
 	return out
 }
 
-// pictureID mixes into one number what makes a picture the same pixels at the same cells: the reel, the times kitty lost its frames, the
-// frame, the placement, the cells and the part of the box.
+// pictureID hashes placement parameters into a unique frame identifier.
 func pictureID(serial, gen uint64, frame, placement int, at, part image.Rectangle) uint64 {
 	h := fnv.New64a()
 	var b [8]byte
@@ -251,9 +235,7 @@ func pictureID(serial, gen uint64, frame, placement int, at, part image.Rectangl
 	return h.Sum64()
 }
 
-// place appends the bytes that place the frame's image over a part of the box with the cursor at the part's top left cell, the way kitty
-// placed draws: the frames are sent first when kitty does not have them, then the part's pixels are placed, scaled to its cells. Kitty
-// answers a placement it refuses, so placing a lost image makes the reel send the frames again.
+// place appends Kitty placement commands for part, transmitting frames first if needed.
 func (r *Reel) place(b []byte, frame, placement int, part image.Rectangle) []byte {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -290,13 +272,12 @@ func (r *Reel) place(b []byte, frame, placement int, part image.Rectangle) []byt
 	return append(b, r.t.Wrap(string(keys))...)
 }
 
-// unplace appends the bytes that delete one placement for the frame's image. The image stays.
+// unplace appends a Kitty placement delete command.
 func (r *Reel) unplace(b []byte, frame, placement int) []byte {
 	return append(b, r.t.Wrap(deletePlacement(r.ids[frame], placement))...)
 }
 
-// draw appends the bytes that draw the frame with the box's top left cell at the screen cell x, y, the way sixel and iTerm2 draw: each
-// tile at its cell, and sixel keeping the cursor beside the image so no line feed follows it.
+// draw appends Sixel or iTerm2 frame tiles at screen cell (x, y).
 func (r *Reel) draw(b []byte, frame, x, y int) []byte {
 	r.mu.Lock()
 	gone := r.gone
@@ -317,7 +298,7 @@ func (r *Reel) draw(b []byte, frame, x, y int) []byte {
 	return b
 }
 
-// forget appends the bytes that delete every frame kitty has for the reel, and makes the reel send them again when it is next drawn.
+// forget appends Kitty image delete commands and marks frames unsent.
 func (r *Reel) forget(b []byte) []byte {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -332,8 +313,7 @@ func (r *Reel) forget(b []byte) []byte {
 	return b
 }
 
-// Release returns the bytes that delete every image for the reel from the terminal. The reel draws nothing more after it, so the next frame
-// takes any picture of the reel off the screen.
+// Release deletes terminal images and disables further drawing.
 func (r *Reel) Release() string {
 	r.mu.Lock()
 	r.gone = true
@@ -351,12 +331,12 @@ func (r *Reel) Release() string {
 	return string(r.forget(nil))
 }
 
-// deletePlacement returns the kitty command that deletes one placement for an image and keeps the image. Kitty does not answer it.
+// deletePlacement builds a silent Kitty placement delete command.
 func deletePlacement(id uint32, placement int) string {
 	return "\x1b_Ga=d,d=i,i=" + strconv.FormatUint(uint64(id), 10) + ",p=" + strconv.Itoa(placement) + ",q=2\x1b\\"
 }
 
-// mod returns i modulo n as a value that is never negative, or 0 when n is not positive
+// mod returns non-negative i % n, or 0 if n <= 0.
 func mod(i, n int) int {
 	if n <= 0 {
 		return 0
@@ -364,16 +344,14 @@ func mod(i, n int) int {
 	return (i%n + n) % n
 }
 
-// allocN returns image ids for n images
+// allocN allocates n Kitty image IDs.
 func (t *Terminal) allocN(n int) []uint32 {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.idsLocked(n)
 }
 
-// idsLocked returns image ids for n images, with the lock held. The ids share their high byte where n allows: kitty cells identify the
-// high byte by a separate mark and the low three bytes by their color, and the renderer moves a picture in kitty cells from frame to
-// frame only by changing their color.
+// idsLocked allocates n Kitty image IDs under t.mu, sharing the MSB byte when possible.
 func (t *Terminal) idsLocked(n int) []uint32 {
 	if n <= 1<<24 && int(t.nextID&0xffffff)+n > 1<<24 {
 		t.nextID = (t.nextID | 0xffffff) + 1
@@ -392,8 +370,7 @@ func (t *Terminal) idsLocked(n int) []uint32 {
 	return ids
 }
 
-// lost takes a reel when kitty answered that the image is missing, such as after kitty's storage released it: the reel sends its frames
-// again when it is next drawn, and its pictures are drawn again with the next frame.
+// lost marks a reel's frames unsent after Kitty ENOENT and advances the layout revision.
 func (t *Terminal) lost(r *Reel) {
 	r.mu.Lock()
 	r.sent = false
@@ -404,8 +381,7 @@ func (t *Terminal) lost(r *Reel) {
 	t.mu.Unlock()
 }
 
-// refused marks the reel protocol broken after the terminal refused a reel image, and reports whether that changed what the terminal
-// draws
+// refused marks r.proto as broken and reports whether the active protocol changed.
 func (t *Terminal) refused(r *Reel) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -414,12 +390,7 @@ func (t *Terminal) refused(r *Reel) bool {
 	return t.lookLocked() != before
 }
 
-// sixelTiles returns sixel images for pixels of four bytes, w by h, on one palette made from the image colors. The palette is limited by
-// the registers (256 when unknown): it has every color when they fit, otherwise the colors median cut to fit. Past the terminal's
-// image size limit, the pixels are tiled by whole cells of cw by ch pixels, each tile placed at its cell in the box. A tile above another
-// has its last band covered by the tile under it, which is drawn after it. The last row of tiles is cut to whole bands, so no band runs
-// past the pixels. A pixel with alpha under half is left unpainted, so the image is drawn with the background kept and the cells under it
-// show through.
+// sixelTiles quantizes RGBA pixels to a shared palette and splits them into Sixel tiles within terminal limits.
 func sixelTiles(rgba []byte, w, h, cw, ch, registers, most, tallest int) []tile {
 	if registers <= 0 || registers > 256 {
 		registers = 256
@@ -452,8 +423,7 @@ func sixelTiles(rgba []byte, w, h, cw, ch, registers, most, tallest int) []tile 
 	return tiles
 }
 
-// sixelImage returns one sixel image for the w by h part of the pixels that starts at x0, y0, in rows stride pixels wide, using the
-// palette colors
+// sixelImage encodes a w by h sub-rectangle into a single Sixel sequence.
 func sixelImage(rgba []byte, stride, x0, y0, w, h int, palette []uint32, index map[uint32]int) []byte {
 	out := make([]byte, 0, w*h/2+len(palette)*20)
 	out = append(out, "\x1bP0;1;q\"1;1;"...)
@@ -521,13 +491,13 @@ func sixelImage(rgba []byte, stride, x0, y0, w, h int, palette []uint32, index m
 	return append(out, "\x1b\\"...)
 }
 
-// colorBox is a median cut box of colors, with the pixel count for each color in the box
+// colorBox represents a median-cut RGB color bucket with pixel counts.
 type colorBox struct {
 	colors []uint32
 	counts []int
 }
 
-// span returns the range for the channel at shift across the box colors
+// span returns the channel value range across colors at bit shift.
 func (b colorBox) span(shift uint) int {
 	lo, hi := 255, 0
 	for _, c := range b.colors {
@@ -537,9 +507,7 @@ func (b colorBox) span(shift uint) int {
 	return hi - lo
 }
 
-// quantize returns a palette with up to n colors for the counted colors, and the palette index for each color. When there are at most n
-// colors, the palette is the colors themselves. Otherwise, a median cut repeatedly splits the box with the widest channel spread at the
-// pixel that halves the box, and the palette is the weighted mean for each final box
+// quantize builds a palette of up to n colors using median cut.
 func quantize(counts map[uint32]int, n int) ([]uint32, map[uint32]int) {
 	colors := make([]uint32, 0, len(counts))
 	for c := range counts {

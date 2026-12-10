@@ -7,7 +7,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/registry"
 )
 
-// Plugin facet that adds ways to sign in accounts at its kinds from the command line
+// Registrant registers CLI sign-in flows for provider kinds.
 type Registrant interface {
 	SignIns() []credentials.SignIn
 }
@@ -28,10 +28,10 @@ func (r *Registry) SignIns() []credentials.SignIn {
 	return ways
 }
 
-// Sign-ins plugins register, run by auth add
+// SignIns stores registered CLI sign-in flows for auth add.
 type SignIns struct {
 	Registry
-	// Looks up a variable in the environment this computer keeps for a profile, for a sign-in typed in this terminal
+	// Looks up an environment variable for a profile during terminal sign-in.
 	getenv func(profile, name string) string
 }
 
@@ -39,13 +39,12 @@ func New() *SignIns {
 	return &SignIns{}
 }
 
-// Sets where a sign-in typed in this terminal reads a profile's environment on this computer: its variables, its .env and its secret
-// stores, rather than only this process's variables
+// Env configures profile-scoped environment lookup for terminal sign-ins.
 func (s *SignIns) Env(getenv func(profile, name string) string) {
 	s.getenv = getenv
 }
 
-// Looks up a variable for a sign-in typed in this terminal: in the profile's environment, or in the process environment until Env is set
+// Getenv looks up an environment variable in the profile environment, falling back to os.Getenv.
 func (s *SignIns) Getenv(profile, name string) string {
 	if s.getenv == nil {
 		return os.Getenv(name)

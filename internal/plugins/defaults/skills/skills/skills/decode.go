@@ -9,27 +9,24 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/skills"
 )
 
-// Byte order mark of UTF-8, which a file may open with
+// utf8BOM is the UTF-8 byte order mark prefix.
 var utf8BOM = []byte("\xef\xbb\xbf")
 
-// The texts a file's bytes run as, and findings for the tricks seen: the UTF-8 view, with what is not UTF-8 replaced; the view a .py
-// file's coding line declares, which CPython runs; and the view without NUL bytes, which bash runs. A scan must read what the
-// interpreter runs: a coding line such as utf-7 decodes a file that is clean ASCII into another program, and bash drops NUL bytes,
-// so c\0url ... | ba\0sh runs while it beats every rule
+// decodedViews returns the text views for a file along with findings for encoding tricks:
+// the UTF-8 view (with replacement), any PEP 263 Python coding-line view, and a NUL-stripped view for shell scripts.
 func decodedViews(raw []byte, rel, suffix string) ([]string, []skills.Finding) {
 	body := bytes.TrimPrefix(raw, utf8BOM)
 	text, bad := decodeUTF8(body)
 	texts := []string{text}
 	var findings []skills.Finding
 	if bad >= 0 {
-		// Bytes that are not UTF-8 raise suspicion rather than leave the file unscanned: every rule still reads it
+		// Flag invalid UTF-8 while keeping the file scannable.
 		findings = append(findings, skills.Finding{PatternID: "invalid_utf8", Severity: "high", Category: "injection", File: rel,
 			Line: lineAt(body[:bad]), Match: "non-UTF-8 bytes",
 			Description: "invalid UTF-8 decoded with replacement (possible encoding-obfuscated payload)"})
 	}
 	if suffix == ".py" {
-		// Upstream decodes the original bytes with the codec and replace and adds that text when it differs: every codec here
-		// decodes as CPython 3.14 does, and idna, which raises under replace, gives upstream's Latin-1 view, always added
+		// Match CPython 3.14 replace decoding; codecs raising under replace (like idna) fall back to Latin-1.
 		if name, c, ok := declaredCodec(raw); ok && c.kind != unicodeCodec {
 			alt, same := c.view(raw, texts[0])
 			if !same {
@@ -48,7 +45,7 @@ func decodedViews(raw []byte, rel, suffix string) ([]string, []skills.Finding) {
 	return texts, findings
 }
 
-// Line, from 1, that what follows the text sits on, breaking lines on CRLF, LF and a lone CR as the scan does
+// lineAt returns the 1-based line number following prefix, splitting on CRLF, LF, or lone CR.
 func lineAt(prefix []byte) int {
 	line := 1
 	for i := 0; i < len(prefix); i++ {
@@ -64,8 +61,7 @@ func lineAt(prefix []byte) int {
 	return line
 }
 
-// Text of UTF-8 bytes with each maximal invalid subpart replaced by one U+FFFD, as Python's decoder replaces, and the offset of the
-// first invalid byte, -1 when every byte is UTF-8
+// decodeUTF8 decodes UTF-8 replacing maximal invalid subparts with U+FFFD (matching Python) and returns the first invalid byte offset or -1.
 func decodeUTF8(b []byte) (string, int) {
 	var out strings.Builder
 	out.Grow(len(b))
@@ -117,13 +113,13 @@ func decodeUTF8(b []byte) (string, int) {
 	return out.String(), bad
 }
 
-// A PEP 263 coding line, and a line that lets the coding line come second: blank or a comment
+// PEP 263 coding cookie and blank/comment line patterns.
 var (
 	codingCookie = regexp.MustCompile(`^[ \t\f]*#.*?coding[:=][ \t]*([-\w.]+)`)
 	blankLine    = regexp.MustCompile(`^[ \t\f]*(?:[#\r\n]|$)`)
 )
 
-// Name CPython gives a declared encoding, from its first 12 characters: utf-8 and Latin-1 by their own names, others as written
+// normalName normalizes utf-8 and latin-1 prefixes in the first 12 characters to match CPython.
 func normalName(name string) string {
 	enc := strings.ReplaceAll(strings.ToLower(name[:min(12, len(name))]), "_", "-")
 	switch {
@@ -136,10 +132,8 @@ func normalName(name string) string {
 	return name
 }
 
-// The encoding a Python file's coding line declares and its codec, as CPython's tokenize.detect_encoding finds it: on line 1, or on
-// line 2 when line 1 is blank or a comment, a lone CR breaking lines as CPython breaks them. false when the file declares none, or
-// when CPython refuses the file for it: an unknown codec, one that is not a text encoding, a byte order mark with a coding other
-// than utf-8, a NUL byte or a coding line its codec cannot decode
+// declaredCodec extracts a Python file's PEP 263 encoding declaration from line 1 or line 2
+// (matching tokenize.detect_encoding). Returns false if absent or rejected by CPython.
 func declaredCodec(raw []byte) (string, codec, bool) {
 	lf := bytes.ReplaceAll(bytes.ReplaceAll(raw, []byte("\r\n"), []byte("\n")), []byte("\r"), []byte("\n"))
 	first, rest := readLine(lf)
@@ -171,7 +165,7 @@ func declaredCodec(raw []byte) (string, codec, bool) {
 	return name, c, c.checks(append(first[:len(first):len(first)], second...))
 }
 
-// One line of the bytes with its LF, and the rest
+// readLine splits b at the first LF, keeping the LF on the first slice.
 func readLine(b []byte) ([]byte, []byte) {
 	if at := bytes.IndexByte(b, '\n'); at >= 0 {
 		return b[:at+1], b[at+1:]
@@ -179,7 +173,7 @@ func readLine(b []byte) ([]byte, []byte) {
 	return b, nil
 }
 
-// The encoding a coding line declares and its codec. refused when CPython refuses the file for it
+// findCookie parses a PEP 263 coding cookie; refused is true if CPython rejects the declaration.
 func findCookie(line []byte, bom bool) (name string, c codec, found, refused bool) {
 	m := codingCookie.FindSubmatch(line)
 	if m == nil {

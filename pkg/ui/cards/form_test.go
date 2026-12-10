@@ -11,21 +11,16 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// formHostile is text a store or a service could hand a form: a color and a window title escape sequence, a carriage return, a
-// bidirectional override and a hidden Unicode TAG character. formCalm is the same words with the line break the carriage return makes,
-// which is what a form shows in its place
+// formHostile contains hostile display sequences (ANSI color, OSC title, CR, bidi override, and Unicode TAG) stripped to formCalm.
 const (
 	formHostile = "Plan\x1b[31m\x1b]0;x\x07 the\rrelease\u202e\U000E0041"
 	formCalm    = "Plan the\nrelease"
 )
 
-// formColors matches the color and text style sequences a form draws with, which are no part of its words
+// formColors matches ANSI color and text style escape sequences retained by forms.
 var formColors = regexp.MustCompile(`\x1b\[[0-9;:]*m`)
 
-// formOf returns a form that shows text at every kind of site a screen fills: the title, the send button, an intro line, a note, a
-// button, and a typed field, a number with a unit, a choice and a list, each with a label and help. The choices show the text as a
-// label with a meaning, as what Says returns for a value outside the choices, and as a value that nothing words. The list shows it as
-// the label of a known item and as a typed item
+// formOf builds a test Form rendering text across title, submit, intro, notes, buttons, typed fields, choices, and lists.
 func formOf(t *testing.T, text string) *Form {
 	t.Helper()
 	km := keys.Default()
@@ -49,9 +44,7 @@ func formOf(t *testing.T, text string) *Form {
 	})
 }
 
-// formShown returns everything the form shows: its title, and its drawing with its buttons' words while the cursor is on each row in
-// turn, from the first row down, so the help pane shows the help of every field and the meaning of each choice. The cursor moves by
-// the form's own actions, as a key moves it
+// formShown collects the form title, rendered views, and hint labels while stepping through every row.
 func formShown(f *Form) string {
 	shown := []string{f.Title()}
 	for range f.rows() {
@@ -67,8 +60,7 @@ func formShown(f *Form) string {
 	return strings.Join(shown, "\n")
 }
 
-// formSafe checks that what a form shows holds no escape sequence but its colors, no carriage return, no bell, no bidirectional control
-// and no TAG character, and returns it without its colors
+// formSafe asserts that shown contains no unexpected control or directional sequences and returns plain text.
 func formSafe(t *testing.T, what, shown string) string {
 	t.Helper()
 	bare := formColors.ReplaceAllString(shown, "")
@@ -80,35 +72,33 @@ func formSafe(t *testing.T, what, shown string) string {
 	return bare
 }
 
-// A form shows stored text as plain words at every site: the hostile text shows exactly as the calm text does, with every word kept,
-// also in a refusal a screen or a check gives
+// Verify stored text renders identically as plain text across all form sites and validation errors.
 func TestFormShowsStoredTextAsPlainWords(t *testing.T) {
 	hostile, calm := formOf(t, formHostile), formOf(t, formCalm)
-	got, want := formSafe(t, "the form", formShown(hostile)), formSafe(t, "the calm form", formShown(calm))
+	got, want := formSafe(t, "form", formShown(hostile)), formSafe(t, "calm form", formShown(calm))
 	if got != want {
 		t.Errorf("the form shows the stored text as\n%s\nwant\n%s", got, want)
 	}
-	// A site with one row shows the text on one line, and an intro line, a note, a help, a meaning and a choice's words keep the break
+	// Single-line sites fold newlines into spaces; multi-line sites preserve them.
 	for _, site := range []string{"Edit Plan the release", "About Plan the", "Save Plan the release", "Note Plan the", "Typed Plan the release",
 		"Typed help Plan the", "Count Plan the release", "Count help Plan the", "per Plan the release", "Known Plan the release",
 		"Known help Plan the", "A Plan the release", "A means Plan the", "Said Plan the", "List Plan the release", "List help Plan the",
 		"K Plan the release, Plan the release", "Press Plan the release"} {
 		if !strings.Contains(got, site) {
-			t.Errorf("the form lost the words %q", site)
+			t.Errorf("form missing expected text %q", site)
 		}
 	}
 	for _, f := range []*Form{hostile, calm} {
 		f.SetError("typed", "Refused "+formHostile)
 		f.SetError("count", "Refused "+formHostile)
 	}
-	got, want = formSafe(t, "the refused form", formShown(hostile)), formSafe(t, "the refused calm form", formShown(calm))
+	got, want = formSafe(t, "refused form", formShown(hostile)), formSafe(t, "refused calm form", formShown(calm))
 	if got != want || !strings.Contains(got, "Refused Plan the release") {
-		t.Errorf("the form shows a refusal as\n%s\nwant\n%s", got, want)
+		t.Errorf("form validation error rendered as\n%s\nwant\n%s", got, want)
 	}
 }
 
-// A check's refusal shows as plain words too, and what a form sends is what it was given: the value of a choice and the items of a list
-// stay as they are, and the screen's own choices are not changed
+// Verify validation errors are sanitized on display while submitted values and caller slices stay unmodified.
 func TestFormKeepsTheValuesItSends(t *testing.T) {
 	km := keys.Default()
 	RegisterHubKeys(km)
@@ -120,23 +110,23 @@ func TestFormKeepsTheValuesItSends(t *testing.T) {
 		{ID: "checked", Label: "Checked", Kind: FieldChoice, Value: "x", Check: func(string) string { return "Never " + formHostile }},
 	}})
 	if got := f.Values(); got["pick"] != formHostile || got["list"] != items {
-		t.Errorf("the form sends %q and %q, want the values it was given", got["pick"], got["list"])
+		t.Errorf("form Values() = (%q, %q), want unmodified inputs", got["pick"], got["list"])
 	}
 	if !slices.Equal(ItemsOf(f.Value("list")), []string{formHostile, "second"}) {
-		t.Errorf("the list holds %q", ItemsOf(f.Value("list")))
+		t.Errorf("list items = %q", ItemsOf(f.Value("list")))
 	}
 	if choices[0].Label != "Label "+formHostile || choices[0].Meaning != "Meaning "+formHostile {
-		t.Errorf("the form changed the screen's own choices to %+v", choices[0])
+		t.Errorf("form mutated caller choices to %+v", choices[0])
 	}
 	f.submit()
-	shown := formSafe(t, "the form a check refused", formShown(f))
+	shown := formSafe(t, "checked form", formShown(f))
 	if !strings.Contains(shown, "Never Plan the release") || !strings.Contains(shown, "Label Plan the release") ||
 		!strings.Contains(shown, "Meaning Plan the") {
-		t.Errorf("the form a check refused shows\n%s", shown)
+		t.Errorf("checked form rendered as\n%s", shown)
 	}
 }
 
-// An intro line keeps the colors and text styles its screen painted and loses everything else that is not a word
+// Verify intro lines preserve SGR color/style sequences while stripping non-color escapes and controls.
 func TestIntroLineKeepsItsColors(t *testing.T) {
 	for line, want := range map[string]string{
 		"plain words": "plain words",

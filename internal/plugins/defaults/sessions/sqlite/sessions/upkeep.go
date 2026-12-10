@@ -26,15 +26,14 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
-// vacuumFreelist is the share of free pages that a database must exceed before automatic cleanup compacts it
+// vacuumFreelist is the freelist ratio above which automatic cleanup runs VACUUM.
 const vacuumFreelist = 0.25
 
-// upkeepLease is the progress lease each step of the cleanup takes from the startup watchdog, since the step waits on the disk
+// upkeepLease is the startup watchdog lease duration per maintenance step.
 const upkeepLease = 15 * time.Minute
 
-// Spacing of the background work of a running server: the housekeeping tick, which takes over the work of processes that ended, compacts
-// the results of settled inputs and retries the rebuild of set-aside search indexes, and the wait between two cleanups, whose steps their
-// own settings space further
+// Background server maintenance intervals: upkeepTick recovers dead-process work, compacts settled results, and retries deferred FTS
+// rebuilds; tidyEvery triggers periodic archiving, pruning, and VACUUM.
 const (
 	upkeepTick = time.Minute
 	tidyEvery  = time.Hour
@@ -51,8 +50,7 @@ func (s *store) Stats(ctx context.Context, profile string) (*sessionsv1.StatsRes
 	return out, nil
 }
 
-// counted returns how many sessions and messages the store keeps for the profile, or for every profile when profile is empty, where the
-// sessions came from, the size of the store files, and the statistics of the database file that fileFacts reads
+// counted gathers session/message counts (across all profiles when profile is ""), source counts, file sizes, and SQLite file metadata.
 func (s *store) counted(ctx context.Context, profile string) (*sessionsv1.StatsResponse, error) {
 	db, done, err := s.read(ctx)
 	if err != nil {
@@ -63,12 +61,12 @@ func (s *store) counted(ctx context.Context, profile string) (*sessionsv1.StatsR
 	path := s.path
 	s.mu.Unlock()
 	out := &sessionsv1.StatsResponse{Path: path, Profile: profile}
-	// An empty profile counts every profile's sessions
+	// Empty profile aggregates across all profiles.
 	of, args := "", []any{}
 	if profile != "" {
 		of, args = " WHERE profile = ?", []any{profile}
 	}
-	// The triggers keep a stored message count on every session, so the sum does not read the messages themselves
+	// Sum trigger-maintained stored_messages rather than scanning the messages table.
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(stored_messages), 0) FROM sessions`+of, args...).Scan(&out.Sessions,
 		&out.Messages); err != nil {
 		return nil, err
@@ -99,7 +97,7 @@ func (s *store) counted(ctx context.Context, profile string) (*sessionsv1.StatsR
 
 func (s *store) ExportSafe(ctx context.Context, id string, most int64) (int64, error) {
 	if most < 0 {
-		return 0, fault.Refuse(fault.ReasonInvalidParams, "max_messages", "the most messages an export takes can't be below 0")
+		return 0, fault.Refuse(fault.ReasonInvalidParams, "max_messages", "max_messages must be 0 or greater")
 	}
 	if most == 0 {
 		return 0, nil
@@ -120,14 +118,11 @@ func (s *store) ExportSafe(ctx context.Context, id string, most int64) (int64, e
 	return count, nil
 }
 
-// statsWait is how long each read of a statistic of the database file waits for a connection that holds the database, short enough for a
-// live database whose writer holds the lock
+// statsWait is the busy timeout for individual database stat probes.
 const statsWait = 2 * time.Second
 
-// fileFact runs read on a connection of its own to the database at path, which can't write, never makes the file and waits statsWait at
-// most for a connection that holds the database, and reports whether the read succeeded. Each statistic comes from a connection of its
-// own, so a statistic whose read fails, the open of its connection included, stays unset and leaves every other one as it reads. The
-// connection counts as open on the file until it closes, so no raw read of the file's bytes in this process runs under it
+// fileFact executes read on a short-lived read-only connection tracked via trackRepair, returning whether it succeeded. Each stat uses an
+// independent connection so one failure leaves other stats intact.
 func fileFact(ctx context.Context, path string, read func(db *sql.DB) error) bool {
 	uri, err := sqlitex.URI(path, fmt.Sprintf("mode=ro&_pragma=busy_timeout(%d)&_pragma=query_only(1)", statsWait.Milliseconds()))
 	if err != nil {
@@ -141,17 +136,16 @@ func fileFact(ctx context.Context, path string, read func(db *sql.DB) error) boo
 	defer db.Close()
 	db.SetMaxOpenConns(1)
 	if err := read(db); err != nil {
-		// A key that state_meta does not keep is a statistic the file records none of, which needs no line in the log
+		// Missing state_meta keys simply indicate unset metrics and do not require logging.
 		if !errors.Is(err, sql.ErrNoRows) {
-			log.Debug().Err(err).Str("path", path).Msg("A statistic of the session database could not be read")
+			log.Debug().Err(err).Str("path", path).Msg("Failed to read session database statistic")
 		}
 		return false
 	}
 	return true
 }
 
-// metaNumber reads the state_meta value under the key as a whole number, failing for a key that is not there and for a value that is not
-// a whole number
+// metaNumber reads an integer state_meta value for key.
 func metaNumber(ctx context.Context, q querier, key string) (int64, error) {
 	var raw string
 	if err := q.QueryRowContext(ctx, `SELECT value FROM state_meta WHERE key = ?`, key).Scan(&raw); err != nil {
@@ -160,12 +154,7 @@ func metaNumber(ctx context.Context, q querier, key string) (int64, error) {
 	return strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
 }
 
-// fileFacts reads the statistics of the database file at path into out, each one read on its own and left unset when its read fails,
-// without the store's connections and without a write lock, so they come back for a live database and for one the store refuses writes
-// to: the page count, the page size and the free pages, the logical size they make, the size of the write-ahead log, which needs no
-// connection and is zero when there is no log, the journal mode the file reports, the search index tables the schema catalog lists, read
-// from the catalog alone so a damaged index never fails them, with SearchTablesUnknown set when that read fails, and the state of the
-// search index rebuild that state_meta keeps
+// fileFacts populates SQLite page, WAL, journal_mode, search table, teardown, and rebuild stats in out without acquiring a write lock.
 func fileFacts(ctx context.Context, path string, out *sessionsv1.StatsResponse) {
 	pragma := func(name string) *int64 {
 		var n int64
@@ -206,7 +195,7 @@ func fileFacts(ctx context.Context, path string, out *sessionsv1.StatsResponse) 
 			}
 		}
 	} else {
-		// A list can't be left unset, so a failed read says so apart from a file that holds no search table
+		// Distinguish a failed table probe from a database with zero search tables.
 		out.SearchTablesUnknown = true
 	}
 	var teardown bool
@@ -220,12 +209,7 @@ func fileFacts(ctx context.Context, path string, out *sessionsv1.StatsResponse) 
 	out.Rebuild = rebuildFacts(ctx, path)
 }
 
-// rebuildFacts reads the state of the search index rebuild, each part on its own: the id the backfill of the word index got to and the
-// highest id it indexes, each unset when it is not there or is not a whole number, whether rebuild work is pending, and the record of a
-// rebuild of detached indexes that other holders of the file keep waiting, as stored when it reads as a JSON object and empty otherwise.
-// The rebuild has messages left while a backfill of any index has a highest id recorded and has yet to reach it, a highest id that is not
-// a whole number meaning none runs and a progress marker that is not there or not a whole number meaning none was made; a read of that
-// state that fails reads as no messages left
+// rebuildFacts reads FTS backfill progress, high-water markers, pending status, and deferral metadata from state_meta.
 func rebuildFacts(ctx context.Context, path string) *sessionsv1.Rebuild {
 	out := &sessionsv1.Rebuild{}
 	number := func(key string) *int64 {
@@ -278,7 +262,7 @@ func rebuildFacts(ctx context.Context, path string) *sessionsv1.Rebuild {
 	return out
 }
 
-// nameArgs returns the names as query arguments
+// nameArgs converts a string slice to []any for SQL parameter binding.
 func nameArgs(names []string) []any {
 	out := make([]any, len(names))
 	for i, name := range names {
@@ -287,10 +271,7 @@ func nameArgs(names []string) []any {
 	return out
 }
 
-// Start runs the background work of a long-lived server until ctx ends or Close. It mends the search index. It runs the housekeeping tick
-// at once and then every upkeepTick, so the work of a process that ended is taken over even when no other process begins an epoch or writes
-// one of its sessions. It runs the cleanup at once and then every tidyEvery, so a server that runs for days still archives idle sessions,
-// deletes old sessions and compacts the file, each step only when its setting asks for it and its spacing allows it
+// Start launches background FTS repair, upkeep ticks, and periodic housekeeping goroutines until ctx is canceled or Close is called.
 func (s *store) Start(ctx context.Context) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -303,8 +284,7 @@ func (s *store) Start(ctx context.Context) {
 	s.spawn(s.tidy)
 }
 
-// spawn runs work on a goroutine of its own under the context of the server's background work, which Close ends and waits for. Nothing
-// runs before the server starts or once Close ended that work. The caller holds mu
+// spawn starts work in a tracked background goroutine under s.background. Caller must hold s.mu.
 func (s *store) spawn(work func(ctx context.Context)) {
 	ctx := s.background
 	if ctx == nil {
@@ -317,9 +297,7 @@ func (s *store) spawn(work func(ctx context.Context)) {
 	}()
 }
 
-// upkeep runs the housekeeping tick of a running server at once and then every upkeepTick until ctx ends. A tick that outlasts the period
-// is followed by the next one at once. It runs apart from the cleanup, which can wait a long time for wall power or for the maintenance
-// lock, so the takeover of a process that ended never waits for it
+// upkeep runs s.tick immediately and then every upkeepTick until ctx ends, isolated from housekeeping locks or wall-power waits.
 func (s *store) upkeep(ctx context.Context) {
 	ticker := time.NewTicker(upkeepTick)
 	defer ticker.Stop()
@@ -333,29 +311,22 @@ func (s *store) upkeep(ctx context.Context) {
 	}
 }
 
-// tick runs one housekeeping tick. It takes over the live epoch of every process that ended, with everything that process held, then
-// compacts one bounded batch of the results that settled inputs keep past the retry horizon, and then retries the rebuild of the search
-// indexes that this or another process set aside after damage, as upstream's gateway housekeeping retries the deferred rebuild on every
-// tick. It needs no maintenance lock: each step reads first and writes only when it has work, so a quiet tick writes nothing, and each
-// write checks its rows again, so two processes never take over one epoch or compact one result twice
+// tick recovers ended-process epochs, compacts one batch of settled inputs past the retry horizon, and retries deferred FTS rebuilds.
 func (s *store) tick(ctx context.Context) {
 	if err := s.takeOverEnded(ctx); noteworthy(ctx, err) {
-		log.Warn().Err(err).Msg("Taking over the work of icebath processes that ended failed")
+		log.Warn().Err(err).Msg("Failed to take over work from ended icebath processes")
 	}
-	// The results that settled inputs keep past the retry horizon lose their transcript copies, one bounded pass for each tick
+	// Compact settled input results past the retry horizon in bounded batches.
 	if n, err := s.CompactSettled(ctx); noteworthy(ctx, err) {
-		log.Warn().Err(err).Msg("Compacting the results of settled inputs failed")
+		log.Warn().Err(err).Msg("Failed to compact settled input results")
 	} else if n > 0 {
-		log.Debug().Int("compacted", n).Msg("Compacted the results of settled inputs past the retry horizon")
+		log.Debug().Int("compacted", n).Msg("Compacted settled input results past retry horizon")
 	}
-	// Indexes that this or another process set aside after damage are made again here once the backoff the store keeps allows, without
-	// waiting for the rebuild lock, so a server that opened the file long ago still recovers full text search; a tick while the indexes
-	// serve reads one state_meta key
+	// Retry rebuilding search indexes detached after corruption once backoff allows.
 	s.RetrySearchRecovery(ctx)
 }
 
-// tidy runs the cleanup of a running server at once and then every tidyEvery until ctx ends, each run after the one before it ended. After
-// the first run it warns about a search index rebuild left unfinished
+// tidy runs periodic housekeeping every tidyEvery and logs a one-time notice if an FTS rebuild is incomplete.
 func (s *store) tidy(ctx context.Context) {
 	ticker := time.NewTicker(tidyEvery)
 	defer ticker.Stop()
@@ -374,22 +345,19 @@ func (s *store) tidy(ctx context.Context) {
 	}
 }
 
-// noteworthy reports whether the failure of a background step goes to the log. A step cut short by the end of the server says nothing,
-// and neither does a step refused because the store stopped saving, which the store logged when it stopped
+// noteworthy reports whether err should be logged, ignoring context cancellation and store halt errors.
 func noteworthy(ctx context.Context, err error) bool {
 	return err != nil && ctx.Err() == nil && !errors.Is(err, sessions.ErrHalted)
 }
 
-// housekeeping runs one cleanup: it archives idle sessions and deletes old sessions, then compacts the file, as the settings ask, and then
-// it collects the saved tool results that removed sessions left behind. One process at a time cleans the store, and a cleanup that finds
-// another one running leaves the work to it
+// housekeeping runs one locked pass to auto-archive idle sessions, auto-prune old sessions, and collect orphaned spillover tool files.
 func (s *store) housekeeping(ctx context.Context) error {
 	file, err := s.file()
 	if err != nil {
 		return err
 	}
 	interval := s.config.GetDuration(sessionsconfig.MinIntervalHours)
-	// One process at a time tidies the store, and the other processes leave the work to that process
+	// Serialize housekeeping across processes with a non-blocking lock.
 	return sqlitex.Locked(file+housekeepingLock, 0, func(locked bool) error {
 		if !locked {
 			return nil
@@ -401,17 +369,15 @@ func (s *store) housekeeping(ctx context.Context) error {
 		}
 		var pruned error
 		if s.config.GetBool(sessionsconfig.AutoPrune) {
-			// How long a session sits unused before it is deleted, the default for a length under 0
 			pruned = s.autoPrune(ctx, s.config.GetDuration(sessionsconfig.RetentionDays), interval)
 		}
-		// Every cleanup takes up the saved tool results that removed sessions pointed at, also one that removed nothing, so a candidate that
-		// the collection after a delete could not take goes on a later cleanup
+		// Collect spillover files left behind by deleted sessions on every cleanup pass.
 		tools.CollectSpill(ctx, s.config, s)
 		return pruned
 	})
 }
 
-// stamped returns a time stored in the database under the key, and false when the key was never set
+// stamped reads a state_meta string value for key.
 func (s *store) stamped(ctx context.Context, key string) (string, bool, error) {
 	db, done, err := s.read(ctx)
 	if err != nil {
@@ -421,8 +387,7 @@ func (s *store) stamped(ctx context.Context, key string) (string, bool, error) {
 	return meta(ctx, db, key)
 }
 
-// autoPrune deletes sessions inactive past the keep time and the open empty sessions that runs left, then compacts the file when enough of
-// it is free. It runs once per interval, and a failed removal of the open empty sessions stops neither the compaction nor the stamp
+// autoPrune deletes sessions inactive past keep, sweeps stale open empty sessions, and vacuums when eligible.
 func (s *store) autoPrune(ctx context.Context, keep, interval time.Duration) error {
 	at := now()
 	if last, ok, err := s.stamped(ctx, "last_auto_prune"); err != nil {
@@ -430,24 +395,23 @@ func (s *store) autoPrune(ctx context.Context, keep, interval time.Duration) err
 	} else if since, valid := elapsed(at, last, ok); valid && since < interval.Seconds() {
 		return nil
 	}
-	// Pruning and compacting rewrite the file, so they follow the On battery setting for indexing and wait for wall power. They do not run
-	// when icebath stops during the wait
-	if power.Wait(ctx, s.config, power.Indexing, "Tidying the session database") != nil {
+	// Wait for wall power under the indexing power policy before rewriting the database.
+	if power.Wait(ctx, s.config, power.Indexing, "Cleaning up session database") != nil {
 		return nil
 	}
 	watchdog := launch.StartupOf(ctx)
 	watchdog.Lease(upkeepLease, "sessions_auto_prune")
 	cutoff := fromSeconds(at - keep.Seconds())
-	// An archived session ages out as any other does, so the archive of idle sessions never keeps them past the retention
+	// Archived sessions age out under the same retention cutoff as active sessions.
 	result, err := s.Prune(ctx, &sessionsv1.PruneRequest{Filter: &sessionsv1.Filter{ActiveBefore: timestampOf(cutoff), IncludeArchived: true}})
 	if err != nil {
 		return err
 	}
-	// Sessions removed before a failed write of the sweep count as freed, and the rest stay for the next run
+	// Sweep stale open empty sessions; failures do not block VACUUM or timestamp updates.
 	watchdog.Lease(upkeepLease, "sessions_auto_open_empty_reap")
 	reaped, _, err := s.sweepRows(ctx, staleOpenRule(""), false)
 	if noteworthy(ctx, err) {
-		log.Warn().Err(err).Msg("Removing the open empty sessions that schedules and tools left failed")
+		log.Warn().Err(err).Msg("Failed to remove stale open empty sessions")
 	}
 	if len(reaped) > 0 {
 		log.Info().Int("removed", len(reaped)).Msg("Session auto-maintenance removed open empty sessions")
@@ -461,11 +425,10 @@ func (s *store) autoPrune(ctx context.Context, keep, interval time.Duration) err
 	due := !valid || since >= s.config.GetDuration(sessionsconfig.MinVacuumIntervalDays).Seconds()
 	if s.config.GetBool(sessionsconfig.VacuumAfterPrune) && result.GetDeleted()+int32(len(reaped)) > 0 && due {
 		ratio, known := s.freelist(ctx)
-		// A vacuum and the checkpoint after it retire the log generation that another holder of the file still reads, so it runs only with
-		// no other holder there and, once the store closed its own connections, no other connection writing
+		// Only run VACUUM when no other process or concurrent writer holds the database file.
 		switch holders := s.vacuumBlockers(s.path); {
 		case len(holders) > 0:
-			log.Debug().Int("holders", len(holders)).Msg("Session auto-maintenance: skipping VACUUM while other processes hold the store")
+			log.Debug().Int("holders", len(holders)).Msg("Session auto-maintenance: skipping VACUUM while other processes are connected")
 		case known && ratio <= vacuumFreelist:
 			log.Debug().Msgf("Session auto-maintenance: skipping VACUUM, only %.1f%% of pages reclaimable (threshold %.0f%%)", ratio*100,
 				vacuumFreelist*100)
@@ -495,7 +458,7 @@ func (s *store) autoPrune(ctx context.Context, keep, interval time.Duration) err
 	return nil
 }
 
-// elapsed returns the seconds since a stored time, and false when the time is unset or unreadable
+// elapsed returns seconds since raw timestamp, or false if unset or unparseable.
 func elapsed(at float64, raw string, ok bool) (float64, bool) {
 	if !ok || raw == "" {
 		return 0, false
@@ -507,7 +470,7 @@ func elapsed(at float64, raw string, ok bool) (float64, bool) {
 	return at - value, true
 }
 
-// freelist returns the share of free pages in the file, and false when the page counts cannot be read
+// freelist returns the ratio of free pages to total pages, or false if unavailable.
 func (s *store) freelist(ctx context.Context) (float64, bool) {
 	db, done, err := s.read(ctx)
 	if err != nil {
@@ -524,11 +487,8 @@ func (s *store) freelist(ctx context.Context) (float64, bool) {
 	return float64(free) / float64(pages), true
 }
 
-// vacuum merges the search indexes, rewrites the file and returns how many indexes it merged. It checkpoints the write-ahead log before
-// the rewrite and truncates the log after it, then records the identity of the file and of its logs again, since the truncate may give the
-// log a new identity that the write path would otherwise take for a lost generation. A file the store refuses writes to is never
-// rewritten: the rewrite reads every page and writes it back, which would spread the damage of a damaged file and change a file that is
-// no longer the one the store opened. A failed merge is logged, and the rewrite still runs
+// vacuum optimizes search indexes, checkpoints WAL, runs VACUUM, and updates tracked file/log identities, returning merged index count.
+// Refuses halted stores so damaged or replaced files are never rewritten.
 func (s *store) vacuum(ctx context.Context) (int, error) {
 	if err := s.health(); err != nil {
 		return 0, err
@@ -562,7 +522,7 @@ func (s *store) vacuum(ctx context.Context) (int, error) {
 	return merged, nil
 }
 
-// optimizeIndexes merges each search index into one segment and returns how many indexes it merged
+// optimizeIndexes merges each FTS index into one segment and returns the count of successful optimizations.
 func (s *store) optimizeIndexes(ctx context.Context, db *sql.DB) int {
 	if s.isStale(ctx, db) {
 		return 0
@@ -582,8 +542,7 @@ func (s *store) optimizeIndexes(ctx context.Context, db *sql.DB) int {
 	return merged
 }
 
-// notice warns the user when the last search index rebuild on a large database was left unfinished, a backfill short of its end or the
-// data tables of a replaced index still waiting to be cleared, and the notice setting is on
+// notice logs a warning if a large database has an incomplete search index rebuild or pending trash teardown.
 func (s *store) notice(ctx context.Context) {
 	if s.config.GetString(sqliteconfig.FTSOptimizeNotice) == sqliteconfig.Off {
 		return
@@ -598,7 +557,6 @@ func (s *store) notice(ctx context.Context) {
 	}
 	defer done()
 	if work, err := s.searchWork(ctx, db); err == nil && (work.resume != "" || work.trash) {
-		log.Warn().Msg("The last session search index rebuild was cut short. Search still works. Run Rebuild search in /storage " +
-			"again to finish it.")
+		log.Warn().Msg("Previous session search index rebuild was interrupted. Search still works; run Rebuild search in /storage to finish it.")
 	}
 }

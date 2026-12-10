@@ -1,5 +1,4 @@
-# What a build of the image never reads. The repository (.git) and every tracked file stay in the context: Go stamps the version and the
-# commit from them, and a tracked file left out would make the build read as one of a changed tree
+# Keep .git and tracked files in the build context so Go VCS stamping stays clean (omitting tracked files marks the build dirty).
 e2e/shots/
 _work/
 dev/

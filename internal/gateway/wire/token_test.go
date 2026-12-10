@@ -37,37 +37,37 @@ func TestSignedTokens(t *testing.T) {
 		t.Fatal(err)
 	}
 	if claims.Text("iss") != "service" || !claims.For("app") || claims.For("nobody") {
-		t.Errorf("the token says %v", claims)
+		t.Errorf("unexpected claims: %v", claims)
 	}
 	if _, err := keys.Verify(context.Background(), token); err != nil || asked != 1 {
-		t.Errorf("a second check gave %v after the keys were read %d times, want them read once", err, asked)
+		t.Errorf("cached verify err=%v, JWKS requests=%d, want 1", err, asked)
 	}
-	// A token changed after it was signed, one that ran out, and one signed by someone else are all refused
+	// Reject tampered, expired, untrusted, unknown-kid, and unsigned tokens.
 	parts := strings.Split(token, ".")
 	forged, _ := json.Marshal(Claims{"iss": "someone", "exp": now.Add(time.Hour).Unix()})
 	if _, err := keys.Verify(context.Background(), parts[0]+"."+base64.RawURLEncoding.EncodeToString(forged)+"."+parts[2]); err == nil {
-		t.Error("a token changed after it was signed was taken")
+		t.Error("accepted tampered token")
 	}
 	old, _ := Sign(Claims{"exp": now.Add(-time.Hour).Unix()}, key, "k1")
 	if _, err := keys.Verify(context.Background(), old); err == nil {
-		t.Error("a token that ran out was taken")
+		t.Error("accepted expired token")
 	}
 	stranger, _ := rsa.GenerateKey(rand.Reader, 2048)
 	theirs, _ := Sign(Claims{"exp": now.Add(time.Hour).Unix()}, stranger, "k1")
 	if _, err := keys.Verify(context.Background(), theirs); err == nil {
-		t.Error("a token signed with a key of someone else was taken")
+		t.Error("accepted token signed by unknown key")
 	}
 	unknown, _ := Sign(Claims{"exp": now.Add(time.Hour).Unix()}, key, "k2")
 	if _, err := keys.Verify(context.Background(), unknown); err == nil {
-		t.Error("a token signed with a key the service does not publish was taken")
+		t.Error("accepted token with unpublished key ID")
 	}
 	unsigned := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"none"}`)) + "." + parts[1] + "."
 	if _, err := keys.Verify(context.Background(), unsigned); err == nil {
-		t.Error("a token nobody signed was taken")
+		t.Error("accepted unsigned token")
 	}
 }
 
-func TestTokenIsKeptUntilItRunsOut(t *testing.T) {
+func TestTokenCache(t *testing.T) {
 	fetched := 0
 	token := &Token{Fetch: func(context.Context) (string, time.Duration, error) {
 		fetched++
@@ -76,11 +76,11 @@ func TestTokenIsKeptUntilItRunsOut(t *testing.T) {
 	first, _ := token.Get(context.Background())
 	second, _ := token.Get(context.Background())
 	if first != "t1" || second != "t1" || fetched != 1 {
-		t.Errorf("the token was fetched %d times and read %s then %s", fetched, first, second)
+		t.Errorf("fetched=%d (%s, %s), want 1 (t1, t1)", fetched, first, second)
 	}
 	token.Drop()
 	if third, _ := token.Get(context.Background()); third != "t2" {
-		t.Errorf("a token asked for after the last was dropped is %s", third)
+		t.Errorf("token after Drop = %s, want t2", third)
 	}
 	short := &Token{Fetch: func(context.Context) (string, time.Duration, error) {
 		fetched++
@@ -90,6 +90,6 @@ func TestTokenIsKeptUntilItRunsOut(t *testing.T) {
 	before := fetched
 	short.Get(context.Background())
 	if fetched != before+1 {
-		t.Error("a token that is good for no time was kept")
+		t.Error("zero-TTL token was unexpectedly cached")
 	}
 }

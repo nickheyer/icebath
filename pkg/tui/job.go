@@ -24,10 +24,10 @@ import (
 const JobContext = "job"
 
 const (
-	// jobKept is the output count that a job page keeps, and jobDrop is the count it drops at once past that, so it drops rarely
+	// jobKept caps buffered output items on a job page; jobDrop is the batch size evicted when exceeded.
 	jobKept = 4000
 	jobDrop = 1000
-	// jobFrame is the minimum time between two output draws on a job page, so heavy output draws once a frame at most
+	// jobFrame throttles job output flushes to at most 30 Hz.
 	jobFrame = time.Second / 30
 )
 
@@ -44,69 +44,65 @@ func registerJobKeys(km *keys.Map) error {
 	return nil
 }
 
-// Tone is the kind of a line in a job's output, which sets the line's color.
+// Tone controls the styling of a line in job output.
 type Tone int
 
 const (
 	TonePlain Tone = iota
-	// ToneStep is a step's heading, set apart from the lines before it
+	// ToneStep styles a step heading separated by a blank gap.
 	ToneStep
 	ToneGood
 	ToneWarn
 	ToneBad
-	// ToneDim is a side note, such as a file's location
+	// ToneDim styles secondary metadata such as file paths.
 	ToneDim
-	// ToneNote is set apart for the user to read, such as the job's first line
+	// ToneNote highlights callout lines.
 	ToneNote
 )
 
-// Output is where a job reports its work to the user.
+// Output receives structured progress and logs from a running job.
 type Output interface {
-	// Line adds a line of output in its tone
+	// Line appends a styled line.
 	Line(text string, tone Tone)
-	// Status says what the job does now, shown beside a spinner in the hub's foot until the next line or status
+	// Status updates the spinner text in the hub footer.
 	Status(text string)
-	// Table adds rows under their column titles, drawn as a table at the page's width
+	// Table appends a formatted table.
 	Table(columns []render.Column, rows [][]string)
-	// Markdown adds markdown text, such as a file that the job read, drawn formatted at the page's width
+	// Markdown appends formatted Markdown text.
 	Markdown(text string)
-	// Facts adds labeled values, drawn by render.Facts at the page's width.
+	// Facts appends key-value rows rendered via render.Facts.
 	Facts(facts []render.Fact)
 }
 
-// jobMarkdown renders the markdown in job output, cached per theme and width across every job page.
+// jobMarkdown renders Markdown in job output, cached per theme and width across job pages.
 var jobMarkdown = render.NewMarkdown()
 
-// Outcome is how a job ended.
+// Outcome describes the completion state and optional follow-up action of a job.
 type Outcome struct {
-	// Err is a failure that the job did not report as a line
+	// Err records an unreported fatal error.
 	Err error
-	// Problems says that the job ended with problems that it reported as lines
+	// Problems indicates warnings were logged in the output.
 	Problems bool
-	// Made is something the job made that the user may copy, such as a path, which the toast at the job's end names, and MadeWhat says
-	// what it is
+	// Made is a copyable result value (such as a file path) described by MadeWhat.
 	Made, MadeWhat string
-	// Note is what the toast at the job's end says, in place of the usual words
+	// Note overrides the default completion toast message.
 	Note string
-	// Info marks the note as the next step for the user rather than a success, such as a step that the user must take by hand
+	// Info displays Note as an informational toast rather than a success toast.
 	Info bool
-	// Result builds the view that replaces the page on the UI loop when the job ends while the page shows, such as a list of the job's
-	// results. It is nil when the page stays
+	// Result optionally builds a replacement card on the UI loop when the job finishes while visible.
 	Result func() wm.Card
-	// Next is the action that the page offers after the job ends. It is nil when the page offers nothing
+	// Next defines an optional post-completion action offered on the job page.
 	Next *Next
 }
 
-// Next is the action that a job page offers after the job ends, such as installing what the job read: its key's word, a question in the
-// page's foot first when there is one, and the code that runs on the UI loop, once.
+// Next defines a follow-up action shown on a completed job page, with an optional confirmation prompt.
 type Next struct {
 	Label    string
 	Question *cards.Question
 	Run      func() tea.Cmd
 }
 
-// Stream reads a job's stream to its end and passes each event to take with the outcome to fill in. A service ends a stream after its last
-// event, so the stream's end is the job's end with take's outcome, and a failed read is the job's failure.
+// Stream consumes events from receive until io.EOF or error, passing each to take to populate the Outcome.
 func Stream[T any](receive func() (T, error), take func(event T, outcome *Outcome)) Outcome {
 	var outcome Outcome
 	for {
@@ -125,14 +121,12 @@ func Stream[T any](receive func() (T, error), take func(event T, outcome *Outcom
 	}
 }
 
-// Job runs a job on a page pushed over the hub, which shows the job's output while it arrives. The job continues to its end when the page
-// is closed. While the job runs, its status shows beside a spinner in the hub's foot, and its outcome is raised as one toast when it ends,
-// whether or not the page still shows. ended runs on the UI loop once the job is over, such as to read a list again.
+// Job runs run asynchronously on a new job page pushed onto hub, showing a completion toast and running ended on the UI loop when done.
 func (k *Kit) Job(hub *cards.Hub, title string, run func(out Output) Outcome, ended func() tea.Cmd) tea.Cmd {
 	return hub.Push(k.job(hub, title, run, ended).page)
 }
 
-// job starts a job on a new job page for the hub, which the caller puts on the hub at once.
+// job creates a job page and starts run in a background goroutine.
 func (k *Kit) job(hub *cards.Hub, title string, run func(out Output) Outcome, ended func() tea.Cmd) *job {
 	j := &job{kit: k, hub: hub, title: title}
 	j.page = cards.NewPage(k.Env, cards.PageSpec{
@@ -194,7 +188,7 @@ func (k *Kit) job(hub *cards.Hub, title string, run func(out Output) Outcome, en
 	return j
 }
 
-// said is one thing a job said: a line in its tone, text in markdown, a table, or labeled values.
+// said represents a single buffered job output entry.
 type said struct {
 	text     string
 	tone     Tone
@@ -203,45 +197,41 @@ type said struct {
 	facts    []render.Fact
 }
 
-// table is a table in a job's output: its columns and rows.
+// table holds column definitions and rows for tabular job output.
 type table struct {
 	columns []render.Column
 	rows    [][]string
 }
 
-// job is a job running on its page.
+// job tracks the execution and rendering state of a background job page.
 type job struct {
 	kit   *Kit
 	hub   *cards.Hub
 	title string
 	page  *cards.Page
 
-	// waiting has the output that the page has not taken yet, and status is the job's current activity. The job writes both under mu as it
-	// runs.
+	// waiting buffers unflushed output entries and status updates produced under mu.
 	mu      sync.Mutex
 	waiting []said
 	status  string
 	told    bool
 	queued  bool
 
-	// said, dropped and now are what the job shows, on the UI loop: the job's output, the number of oldest lines dropped from it, and the
-	// job's current activity, which shows in the hub's foot.
+	// said, dropped, and now hold flushed output, evicted entry count, and current footer status on the UI loop.
 	said    []said
 	dropped int
 	now     string
 	over    bool
 	closed  bool
 	outcome Outcome
-	// busy is the number of the hub's note that shows the job's activity, and shown is that note's text.
+	// busy holds the hub spinner token and shown holds its current status text.
 	busy  int
 	shown string
-	// left runs on the UI loop when the page closes. It is nil when nothing follows the page's closing. closes reports whether the page's
-	// closing closes the hub's dialog too once the job began, so the way out says close
+	// left runs on the UI loop when the page closes; closes indicates whether closing also dismisses the enclosing flow/dialog.
 	left   func() tea.Cmd
 	closes bool
 
-	// drawn caches the lines last drawn, keyed by look and width: a note on the dropped lines, then each output item's rows with its row
-	// count.
+	// drawn caches rendered output lines by theme ID and width to append new items incrementally.
 	drawn struct {
 		look    theme.ID
 		width   int
@@ -253,12 +243,12 @@ type job struct {
 	}
 }
 
-// began reports, on the UI loop, whether the job did anything to answer for: the page took output from it, or it ended without failing.
+// began reports whether the job produced output or completed without error.
 func (j *job) began() bool {
 	return len(j.said) > 0 || j.dropped > 0 || (j.over && j.outcome.Err == nil)
 }
 
-// tell keeps what the job said for the page, which takes it at most once a frame.
+// tell buffers an output entry or status update and schedules a throttled page flush.
 func (j *job) tell(s *said, status string) {
 	j.mu.Lock()
 	if s != nil {
@@ -273,8 +263,7 @@ func (j *job) tell(s *said, status string) {
 	}
 }
 
-// take takes the job's output since the page last took it, drops the earliest output past the kept count, and shows the job's activity in
-// the hub's foot.
+// take flushes pending output entries to the page, evicts old entries past jobKept, and updates the footer status.
 func (j *job) take() tea.Cmd {
 	j.mu.Lock()
 	waiting, status, told := j.waiting, j.status, j.told
@@ -284,7 +273,7 @@ func (j *job) take() tea.Cmd {
 	if told {
 		j.now = status
 	}
-	// A burst past the kept count drops whole drops until the output fits
+	// Drop oldest entries in jobDrop chunks when exceeding jobKept.
 	if len(j.said) > jobKept {
 		gone := (len(j.said) - jobKept + jobDrop - 1) / jobDrop * jobDrop
 		j.said = slices.Clone(j.said[gone:])
@@ -296,8 +285,7 @@ func (j *job) take() tea.Cmd {
 	return nil
 }
 
-// doing shows the job's activity beside the spinner in the hub's foot: its status, "Starting" before it said anything, and the spinner
-// alone between statuses. The hub's note is given again only when its text changed or the hub's work in flight ended in the meantime.
+// doing updates the hub footer spinner with the current status (or "Starting" initially) when changed.
 func (j *job) doing() {
 	now := j.now
 	if now == "" && len(j.said) == 0 && j.dropped == 0 {
@@ -309,9 +297,7 @@ func (j *job) doing() {
 	j.busy, j.shown = j.hub.Busy(now), now
 }
 
-// finish ends the job: the page takes what the job said last, the job's activity leaves the hub's foot, and the outcome is raised as a
-// toast. A job that ended because the app is closing raises nothing. A page that still shows gives way to the job's result when there is
-// one.
+// finish flushes final output, clears the footer spinner, displays the outcome toast, and swaps to Result if visible.
 func (j *job) finish(result Outcome, ended func() tea.Cmd) tea.Cmd {
 	j.take()
 	j.over, j.outcome, j.now = true, result, ""
@@ -329,7 +315,7 @@ func (j *job) finish(result Outcome, ended func() tea.Cmd) tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-// toast returns the toast that says how the job ended: the failure, the problems, the job's own note, what it made, or that it is done.
+// toast returns the notification command for the job outcome.
 func (j *job) toast() tea.Cmd {
 	o := j.outcome
 	switch {
@@ -351,9 +337,7 @@ func (j *job) toast() tea.Cmd {
 	return j.hub.Done(lang.T("%s is done.", j.title))
 }
 
-// lines returns the page's lines at the width: the lines drawn before, then the job's new output drawn after them. Dropped output leaves
-// the front of the lines with its rows and the rest stays as drawn, so a job with thousands of output lines costs only each new line's
-// rows, and the page never draws all its lines again.
+// lines incrementally renders job output at width w, pruning evicted top entries and appending new ones.
 func (j *job) lines(w int) []string {
 	t := j.kit.Env.Theme
 	d := &j.drawn
@@ -368,7 +352,7 @@ func (j *job) lines(w int) []string {
 		for _, n := range d.counts[:gone] {
 			cut += n
 		}
-		// lost counts the rows that leave the top, so a page that does not follow its end keeps the same lines visible
+		// lost tracks dropped top rows so scroll position remains anchored.
 		lost := d.head + cut
 		kept, counts := d.lines[d.head+cut:], d.counts[gone:]
 		note := j.letGo(t)
@@ -376,7 +360,7 @@ func (j *job) lines(w int) []string {
 		lines = append(lines, note...)
 		d.head, d.rows, d.dropped = len(lines), d.rows-gone, j.dropped
 		if d.rows > 0 {
-			// The output that now comes first is drawn as the first, so a step loses the gap that set it apart from the output before it
+			// Re-render the new first item without a leading gap.
 			first := rowsOf(j.said[0], true, w, t)
 			lost += counts[0] - len(first)
 			lines = append(append(lines, first...), kept[counts[0]:]...)
@@ -393,8 +377,7 @@ func (j *job) lines(w int) []string {
 	return d.lines
 }
 
-// letGo returns the rows above the job's output that say how much of the earliest output the page dropped, set space.Gap blank rows
-// apart. It returns none while nothing was dropped.
+// letGo returns the truncation notice header when earlier output entries were dropped, or nil.
 func (j *job) letGo(t theme.Theme) []string {
 	if j.dropped == 0 {
 		return nil
@@ -403,8 +386,7 @@ func (j *job) letGo(t theme.Theme) []string {
 	return append([]string{render.Dim(said, t)}, make([]string, space.Gap)...)
 }
 
-// rowsOf returns the rows for one thing the job said at the width, styled by its tone. A step is set space.Gap blank rows apart from what
-// came before it unless it comes first.
+// rowsOf renders a single output entry at width w.
 func rowsOf(s said, first bool, w int, t theme.Theme) []string {
 	switch {
 	case s.table != nil:
@@ -424,7 +406,7 @@ func rowsOf(s said, first bool, w int, t theme.Theme) []string {
 	return append(out, strings.Split(render.Wrap(toned(s.text, s.tone, t), w), "\n")...)
 }
 
-// toned returns text styled for its tone, with the theme's mark before a good, bad or warning line, after the text's own indent.
+// toned styles text with the theme color and status glyph matching tone, preserving leading spaces.
 func toned(text string, tone Tone, t theme.Theme) string {
 	body := strings.TrimLeft(text, " ")
 	indent := text[:len(text)-len(body)]
@@ -446,7 +428,7 @@ func toned(text string, tone Tone, t theme.Theme) string {
 	return text
 }
 
-// jobOutput is a job's Output, which passes the output to the job's page.
+// jobOutput implements Output for a job.
 type jobOutput struct {
 	job *job
 }
@@ -458,22 +440,22 @@ func (o *jobOutput) Line(text string, tone Tone) {
 	}
 }
 
-// Status shows what the job does now in the hub's foot.
+// Status updates the job's footer spinner text.
 func (o *jobOutput) Status(text string) { o.job.tell(nil, text) }
 
-// Table adds a table of rows under their column titles.
+// Table appends a table to the job output.
 func (o *jobOutput) Table(columns []render.Column, rows [][]string) {
 	o.job.tell(&said{table: &table{columns: slices.Clone(columns), rows: slices.Clone(rows)}}, "")
 }
 
-// Markdown adds markdown text, and nothing for blank text.
+// Markdown appends non-empty Markdown text.
 func (o *jobOutput) Markdown(text string) {
 	if text = strings.TrimSpace(text); text != "" {
 		o.job.tell(&said{text: text, markdown: true}, "")
 	}
 }
 
-// Facts adds the labeled values that have a value, and nothing when no value is set.
+// Facts appends non-empty key-value facts.
 func (o *jobOutput) Facts(facts []render.Fact) {
 	shown := slices.DeleteFunc(slices.Clone(facts), func(f render.Fact) bool { return strings.TrimSpace(f.Value) == "" })
 	if len(shown) > 0 {

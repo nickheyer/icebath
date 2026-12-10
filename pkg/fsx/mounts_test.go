@@ -7,15 +7,14 @@ import (
 	"testing"
 )
 
-// A folder is on the file system of the longest mount point that holds it, and of the later mount where two share that point, as the mount
-// table names the kind, with the escapes of the table undone
+// TestAFolderIsOnTheFileSystemOfItsLongestMount verifies MountKindIn selects the longest matching mount, handles stacked mounts, and unescapes octal sequences.
 func TestAFolderIsOnTheFileSystemOfItsLongestMount(t *testing.T) {
 	table := "22 1 8:1 / / rw,relatime shared:1 - ext4 /dev/sda1 rw\n" +
 		"30 22 0:40 / /mnt/host rw,relatime - virtiofs host rw\n" +
 		"31 30 0:41 / /mnt/host/local\\040disk rw,relatime shared:5 master:2 - EXT4 /dev/sdb1 rw\n" +
 		"32 22 0:42 / /srv/share rw - nfs4 server:/export rw,vers=4.2\n" +
 		"33 22 0:43 / /srv/shared rw - tmpfs tmpfs rw\n" +
-		"a line that is no mount\n" +
+		"invalid mountinfo line\n" +
 		"34 22 0:44 / /srv/broken rw -\n" +
 		"35 22 0:45 / /srv/stack rw - ext4 /dev/sdc1 rw\n" +
 		"36 35 0:46 / /srv/stack rw - nfs server:/stack rw\n"
@@ -32,29 +31,28 @@ func TestAFolderIsOnTheFileSystemOfItsLongestMount(t *testing.T) {
 		"/srv/broken/runs":           "ext4",
 	} {
 		if got := MountKindIn(table, folder); got != want {
-			t.Errorf("the folder %s is on %q, want %q", folder, got, want)
+			t.Errorf("MountKindIn(..., %q) = %q, want %q", folder, got, want)
 		}
 	}
 	if got := MountKindIn("", "/home/me"); got != "" {
-		t.Errorf("a folder with no mount table is on %q, want no kind", got)
+		t.Errorf("MountKindIn(\"\", \"/home/me\") = %q, want empty", got)
 	}
 }
 
-// A link to a folder is on the file system of the folder it leads to, and so is a path below it that is not there yet, so a profile folder
-// that is a link into a shared mount is on the kind of that mount. On Linux a link to /proc leads onto the proc file system
+// TestAFolderIsOnTheFileSystemItsLinksLeadTo verifies MountKind resolves symlinks and non-existent subdirectories to the target filesystem.
 func TestAFolderIsOnTheFileSystemItsLinksLeadTo(t *testing.T) {
 	dir := t.TempDir()
 	kind := MountKind(dir)
 	if runtime.GOOS == "linux" && kind == "" {
-		t.Fatalf("the folder %s is on no kind of file system", dir)
+		t.Fatalf("MountKind(%q) = empty on Linux", dir)
 	}
 	linked := filepath.Join(t.TempDir(), "linked")
 	if err := os.Symlink(dir, linked); err != nil {
-		t.Skipf("the system refuses to make a link: %v", err)
+		t.Skipf("symlinks unsupported: %v", err)
 	}
 	for _, path := range []string{linked, filepath.Join(linked, "missing", "deeper")} {
 		if got := MountKind(path); got != kind {
-			t.Errorf("%s is on %q, want %q as the folder its link leads to", path, got, kind)
+			t.Errorf("MountKind(%q) = %q, want %q", path, got, kind)
 		}
 	}
 	if runtime.GOOS != "linux" {
@@ -65,11 +63,11 @@ func TestAFolderIsOnTheFileSystemItsLinksLeadTo(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := MountKind(filepath.Join(proc, "self")); got != "proc" {
-		t.Errorf("a link to /proc leads onto %q, want proc", got)
+		t.Errorf("MountKind(symlink to /proc/self) = %q, want proc", got)
 	}
 }
 
-// Every kind a folder shared with a virtual machine or a network share is named by is in one list only, so no file system is both
+// TestNoKindIsBothSharedWithAMachineAndOverANetwork verifies VMKinds and NetworkKinds are disjoint and NetworkKinds includes RemoteKind.
 func TestNoKindIsBothSharedWithAMachineAndOverANetwork(t *testing.T) {
 	network := map[string]bool{}
 	for _, kind := range NetworkKinds {
@@ -77,10 +75,10 @@ func TestNoKindIsBothSharedWithAMachineAndOverANetwork(t *testing.T) {
 	}
 	for _, kind := range VMKinds {
 		if network[kind] {
-			t.Errorf("%s is both a kind shared with a virtual machine and a network kind", kind)
+			t.Errorf("%s appears in both VMKinds and NetworkKinds", kind)
 		}
 	}
 	if !network[RemoteKind] {
-		t.Errorf("the kind Windows gives a network share, %s, is not a network kind", RemoteKind)
+		t.Errorf("NetworkKinds is missing RemoteKind (%s)", RemoteKind)
 	}
 }

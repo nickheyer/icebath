@@ -53,7 +53,7 @@ func (s *store) KeptDelegations(ctx context.Context, filter sessions.DelegationF
 		return nil, err
 	}
 	defer done()
-	// A delegation stays under the session that started it, so a conversation's records are read from each of its sessions
+	// Delegations stay under the initiating session, so conversation-wide queries inspect every lineage segment.
 	ids, err := lineage(ctx, db, filter.Sessions...)
 	if err != nil {
 		return nil, err

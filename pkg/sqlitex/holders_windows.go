@@ -14,7 +14,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// The Restart Manager, which names every process that has a file open
+// Windows Restart Manager API entry points for enumerating processes locking a file.
 var (
 	foreignManager  = windows.NewLazySystemDLL("rstrtmgr.dll")
 	foreignStart    = foreignManager.NewProc("RmStartSession")
@@ -24,22 +24,21 @@ var (
 )
 
 const (
-	// foreignKeyLength is the length of the session key RmStartSession writes, CCH_RM_SESSION_KEY and its ending NUL
+	// foreignKeyLength is CCH_RM_SESSION_KEY + 1 (33 UTF-16 code units).
 	foreignKeyLength = 33
-	// foreignTries is how many times the list is asked for again when the processes using the file changed between sizing the list and
-	// reading it
+	// foreignTries caps retries when ERROR_MORE_DATA indicates the process list grew between calls.
 	foreignTries = 4
-	// foreignLineSize is the first size of the buffer that takes a command line, grown to what Windows asks for
+	// foreignLineSize is the initial buffer size for reading a remote process command line.
 	foreignLineSize = 1024
 )
 
-// foreignProcess is RM_UNIQUE_PROCESS: the process id and its start time
+// foreignProcess mirrors Win32 RM_UNIQUE_PROCESS.
 type foreignProcess struct {
 	pid     uint32
 	started windows.Filetime
 }
 
-// foreignInfo is RM_PROCESS_INFO, one process using a file, of which the scan reads the process id
+// foreignInfo mirrors Win32 RM_PROCESS_INFO.
 type foreignInfo struct {
 	process     foreignProcess
 	app         [256]uint16
@@ -50,10 +49,8 @@ type foreignInfo struct {
 	restartable int32
 }
 
-// foreignScan is the scan Foreign runs on Windows, which asks the Restart Manager for the processes using each file of the database that
-// exists, one session for each file, so every process comes with the file it holds. Windows refuses to remove a file a process has open,
-// so no removed generation of a file can be held. Every process the manager names counts, and suspect has nothing to judge, as the
-// manager answers for every process or fails as a whole. A failure ends the scan with an unsure entry
+// foreignScan queries Windows Restart Manager for processes using path or its existing sidecars.
+// Any stat or Restart Manager error returns an Unsure holder entry.
 func foreignScan(path string, _ func(pid int) bool, stop *atomic.Bool) []Holder {
 	var out []Holder
 	for _, name := range foreignFamily(path) {
@@ -62,13 +59,13 @@ func foreignScan(path string, _ func(pid int) bool, stop *atomic.Bool) []Holder 
 		}
 		if _, err := os.Stat(name); err != nil {
 			if !errors.Is(err, fs.ErrNotExist) {
-				out = append(out, Holder{Unsure: true, Target: fmt.Sprintf("the file %s can't be looked at: %v", name, err)})
+				out = append(out, Holder{Unsure: true, Target: fmt.Sprintf("cannot stat %s: %v", name, err)})
 			}
 			continue
 		}
 		pids, err := foreignUsers(name)
 		if err != nil {
-			return append(out, Holder{Unsure: true, Target: fmt.Sprintf("the Windows Restart Manager could not name the processes using %s: %v",
+			return append(out, Holder{Unsure: true, Target: fmt.Sprintf("Windows Restart Manager failed for %s: %v",
 				name, err)})
 		}
 		for _, pid := range pids {
@@ -78,8 +75,7 @@ func foreignScan(path string, _ func(pid int) bool, stop *atomic.Bool) []Holder 
 	return out
 }
 
-// foreignUsers returns the ids of the other processes using the file, through one Restart Manager session that always ends. The list is
-// sized first, then read, and asked for again at most foreignTries times while the processes using the file keep changing in between
+// foreignUsers returns distinct external PIDs holding name via a Restart Manager session.
 func foreignUsers(name string) ([]int, error) {
 	for _, proc := range []*windows.LazyProc{foreignStart, foreignRegister, foreignList, foreignEnd} {
 		if err := proc.Find(); err != nil {
@@ -127,11 +123,10 @@ func foreignUsers(name string) ([]int, error) {
 		}
 		apps = make([]foreignInfo, needed)
 	}
-	return nil, errors.New("the set of processes using the file kept changing while the list was read")
+	return nil, errors.New("process list kept changing while querying Restart Manager")
 }
 
-// Argv returns the command line of the process, split the way Windows splits one into arguments, or the path of its program alone when
-// Windows gives that and not the command line. Nil when the process can't be opened
+// Argv returns the command-line arguments for pid (falling back to the executable path), or nil if the process cannot be opened.
 func Argv(pid int) []string {
 	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
 	if err != nil {
@@ -140,7 +135,7 @@ func Argv(pid int) []string {
 	defer windows.CloseHandle(h)
 	size := uint32(foreignLineSize)
 	for range foreignTries {
-		// Whole 64-bit words, so the UNICODE_STRING at the start of the buffer is aligned for its pointer
+		// Allocate uint64 elements so the leading UNICODE_STRING is 8-byte aligned.
 		buf := make([]uint64, (size+7)/8)
 		var got uint32
 		err := windows.NtQueryInformationProcess(h, windows.ProcessCommandLineInformation, unsafe.Pointer(&buf[0]), uint32(len(buf)*8), &got)
@@ -161,7 +156,7 @@ func Argv(pid int) []string {
 	return foreignImage(h)
 }
 
-// foreignImage returns the path of the program the open process runs as a command line of one word, nil when Windows does not give it
+// foreignImage returns the executable path of handle h as a single-element slice, or nil on error.
 func foreignImage(h windows.Handle) []string {
 	buf := make([]uint16, windows.MAX_LONG_PATH)
 	size := uint32(len(buf))
@@ -171,13 +166,11 @@ func foreignImage(h windows.Handle) []string {
 	return []string{windows.UTF16ToString(buf[:size])}
 }
 
-// Environ returns nil: Windows gives the environment of another process only to a reader of its memory, and the scan never needs it here,
-// as the Restart Manager judges every process itself
+// Environ returns nil on Windows because Restart Manager identifies holders without reading remote process memory.
 func Environ(int) map[string]string { return nil }
 
-// WorkDir returns an empty folder: Windows gives the working folder of another process only to a reader of its memory, and the scan never
-// needs it here
+// WorkDir returns an empty string on Windows because Restart Manager identifies holders without reading remote process memory.
 func WorkDir(int) string { return "" }
 
-// WriteLocks reports false: Windows keeps no table of byte range locks that a process can read
+// WriteLocks returns false because Windows does not expose a readable system lock table.
 func WriteLocks(string) ([]string, bool) { return nil, false }

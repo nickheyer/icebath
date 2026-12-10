@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// A mask that shows what it was given, so a test sees each span a pass masked
+// spanMask wraps matched tokens in angle brackets to highlight masked spans in tests.
 func spanMask(token string) string {
 	return "<" + token + ">"
 }
@@ -17,14 +17,13 @@ const (
 	geminiKey      = "AQ.Ab8RN6xY3kQ9zLm2xY3kQ9zLm2xY3kQ9zLm2xY3kQ9zLm2xY3kQ9zLm2"
 )
 
-// Grafana Cloud token of a JSON payload: glc_ and its standard base64
+// grafanaCloud builds a synthetic Grafana Cloud token from a JSON payload.
 func grafanaCloud(payload string) string {
 	return "glc_" + base64.StdEncoding.EncodeToString([]byte(payload))
 }
 
-// Every newer token shape is one token whole: Google OAuth client secrets, access and refresh tokens, Gemini AQ. keys, Grafana service
-// account and Cloud tokens, both SendGrid forms and segmented Tavily keys; a token followed by the _ or - its body class can't hold ends
-// before it
+// Vendor token shapes (Google OAuth, Gemini, Grafana, SendGrid, Tavily, etc.) match completely
+// and stop before trailing '_' or '-' not permitted by their body class.
 func TestNewerPrefixesMatchWhole(t *testing.T) {
 	for _, token := range []string{
 		"GOCSPX-AbCdEfGh1234", "ya29.a0AbCdEfGhIjKlMnOpQrStUv", "ya29.c.AbCdEfGhIjKlMnOpQrStUvWx", geminiKey, "AQ." + strings.Repeat("B", 48),
@@ -57,8 +56,7 @@ func TestNewerPrefixesMatchWhole(t *testing.T) {
 	}
 }
 
-// What only looks like a token keeps: short bodies, prose, SendGrid aliases in code, a Tavily docs sample, and a glued identifier whose
-// body is not opaque
+// Short bodies, prose, SendGrid code aliases, Tavily placeholders, and non-opaque glued identifiers stay intact.
 func TestLookalikesKeep(t *testing.T) {
 	for _, text := range []string{
 		"SG.short", "        rebound = SG.rebound_binding_fields(", "value = SG.rebound_binding_fields",
@@ -75,8 +73,7 @@ func TestLookalikesKeep(t *testing.T) {
 	}
 }
 
-// A token glued to an identifier by - or _ masks when its body is opaque or it is a Google OAuth token, which the plain matcher alone
-// refuses
+// Glued tokens mask when their body is opaque or uses a Google OAuth prefix, while Prefixed ignores glued matches.
 func TestGluedTokens(t *testing.T) {
 	opaque := "sk-AbCdEfGh12345678IjKl"
 	refresh := "1//0abcdefghijklmnopqrstuv"
@@ -93,11 +90,11 @@ func TestGluedTokens(t *testing.T) {
 		}
 	}
 	if got := Prefixed("backup-" + opaque); got != nil {
-		t.Errorf("Prefixed took a glued token: %v", got)
+		t.Errorf("Prefixed matched a glued token: %v", got)
 	}
 }
 
-// Prefixed gives byte spans of plain matches, left to right, in multi-byte text
+// Prefixed returns accurate byte spans on multibyte UTF-8 text.
 func TestPrefixedByteSpans(t *testing.T) {
 	text := "é ghp_AbCdEfGhIjKl1234 ü " + geminiKey
 	got := Prefixed(text)
@@ -106,8 +103,7 @@ func TestPrefixedByteSpans(t *testing.T) {
 	}
 }
 
-// Strict reports every start of a pattern but the generic sk- one, glued or not, with the furthest end a pattern of the same first
-// character reaches there, though a shorter one wins the alternation
+// Strict excludes generic sk- tokens and reports the longest match at each start even when a shorter pattern matches first.
 func TestStrictFurthestEnds(t *testing.T) {
 	text := "x sk_live_abcdefghij_xyz and x-ghp_AbCdEfGhIjKl1234"
 	starts, ends := Strict(text)
@@ -115,11 +111,11 @@ func TestStrictFurthestEnds(t *testing.T) {
 		t.Errorf("Strict gave %v %v", starts, ends)
 	}
 	if starts, _ := Strict("https://news.example/sk-hynix-to-build-new-fab"); starts != nil {
-		t.Errorf("Strict took a generic sk- slug at %v", starts)
+		t.Errorf("Strict matched a generic sk- slug at %v", starts)
 	}
 }
 
-// The generic sk- pattern matches a whole token only, and never ends on a dot
+// Generic matches complete sk- tokens and excludes trailing dots or "..".
 func TestGeneric(t *testing.T) {
 	for token, want := range map[string]bool{
 		"sk-proj-Ab3dEf6hIj9kLm2": true, "sk-hynix-to-build-new-fab": true, "sk-sp-abc.def.ghij": true,
@@ -131,7 +127,7 @@ func TestGeneric(t *testing.T) {
 	}
 }
 
-// Query masks the value of each credential parameter of the one list, by its name in any case, and keeps every other pair as it is
+// Query masks sensitive parameter values case-insensitively while preserving other parameters.
 func TestQueryMasksCredentialParameters(t *testing.T) {
 	for query, want := range map[string]string{
 		"a=1&token=abc&userToken=x&X-Amz-Signature=s&flag": "a=1&token=***&userToken=***&X-Amz-Signature=***&flag",
@@ -145,8 +141,8 @@ func TestQueryMasksCredentialParameters(t *testing.T) {
 	}
 }
 
-// Patterns registrants add join the matcher in force: one taken masks and labels its tokens, one refused gives why, a duplicate is taken
-// once, and a match of an added pattern masks only when a secret could be that long and it holds no blank
+// Extension-added patterns join the active matcher, label nonreusable masks, reject invalid shapes,
+// deduplicate expressions, and enforce length/whitespace bounds on masked values.
 func TestJoinedPatterns(t *testing.T) {
 	was := inForceMatcher.Load()
 	t.Cleanup(func() { inForceMatcher.Store(was) })
@@ -162,16 +158,16 @@ func TestJoinedPatterns(t *testing.T) {
 	}
 	p := inForce()
 	if p.added != 5 || len(p.patterns) != len(prefixPatterns)+5 {
-		t.Errorf("the matcher holds %d added of %d patterns", p.added, len(p.patterns))
+		t.Errorf("matcher has %d added of %d total patterns", p.added, len(p.patterns))
 	}
 	if got := prefixPass("key acmetok-Zq7x9LmP2 end", spanMask); got != "key <acmetok-Zq7x9LmP2> end" {
-		t.Errorf("an added pattern masked as %q", got)
+		t.Errorf("added pattern redacted as %q", got)
 	}
 	if got := p.label("acmetok-Zq7x9LmP2"); got != "acmetok-" {
-		t.Errorf("an added token was labelled %q", got)
+		t.Errorf("added token was labeled %q", got)
 	}
-	// A match of an added pattern too short, too long or holding a blank to mask still counts for the URL guard, whose refusal masks
-	// nothing; the masking pass keeps it as it is
+	// Matches of added patterns that are too short, too long, or contain spaces still trigger URL guards,
+	// even though prefixPass leaves them unmasked.
 	long := "acmetok-" + strings.Repeat("Q", 600)
 	for text, want := range map[string][2]int{"zz12 here": {0, 4}, "acme abc here": {0, 8}, long + " here": {0, len(long)}} {
 		if got := Prefixed(text); len(got) != 1 || got[0] != want {
@@ -185,33 +181,29 @@ func TestJoinedPatterns(t *testing.T) {
 		}
 	}
 	if got := Prefixed("acmeslash-abcd1234 x"); got != nil {
-		t.Errorf("Prefixed took a lookahead pattern's text that its lookahead refuses: %v", got)
+		t.Errorf("Prefixed matched despite failing lookahead: %v", got)
 	}
 	if got := Prefixed("acmeslash-abcd1234/x"); len(got) != 1 || got[0] != [2]int{0, 18} {
-		t.Errorf("a lookahead pattern gave %v", got)
+		t.Errorf("lookahead pattern returned %v", got)
 	}
 	if got := maskSplit("key: \x1b[32macmetok-Zq7x"+zeroWidth+"9LmP2\x1b[0m", spanMask, p); got != "key: \x1b[32m<acmetok-Zq7x9LmP2>\x1b[0m" {
-		t.Errorf("a split added token masked as %q", got)
+		t.Errorf("split added token redacted as %q", got)
 	}
 	if starts, _ := Strict("x-acmeglued_AbCdEfGh12345678"); len(starts) != 1 || starts[0] != 2 {
 		t.Errorf("Strict missed a glued added token: %v", starts)
 	}
 	joinPrefixes(nil)
 	if inForce().added != 0 || Prefixed("key acmetok-Zq7x9LmP2") != nil {
-		t.Errorf("an added pattern stayed in force after its registrant left")
+		t.Errorf("added pattern remained active after removal")
 	}
 }
 
-// A pattern joins the token matcher only when it stays whole in the sum, and one refused keeps none of the others out of force. Refused,
-// each with the reason it would break or change the sum: an unclosed class, which compiles wrapped as the wrapper's own text; a trailing
-// backslash and a class opened at the end, which do not compile as written; free spacing whose comment would take in every pattern after
-// it; an unclosed comment; a named group, which another registrant could name too; and a group captured for a number that refers back to
-// it or a condition on it, as the number would point at another pattern's group in the sum. Taken: an inline flag scoped to its group and
-// a comment closed where it is written
+// joinable rejects patterns that fail to compile, leave unclosed constructs, or capture groups
+// while accepting scoped inline flags and closed comments without blocking valid sibling patterns.
 func TestJoinableKeepsTheSumWhole(t *testing.T) {
 	was := inForceMatcher.Load()
 	t.Cleanup(func() { inForceMatcher.Store(was) })
-	const unreadable, captures = "It is not a regular expression the token matcher reads", "It captures a group"
+	const unreadable, captures = "Invalid regular expression", "Captures a group"
 	refused := []struct{ expr, why string }{
 		{`nvapi-[unclosed`, unreadable},
 		{`zzkey-[a-z]{10,}\`, unreadable},
@@ -245,15 +237,15 @@ func TestJoinableKeepsTheSumWhole(t *testing.T) {
 			t.Errorf("%q was refused: %s", c.expr, got)
 		}
 		if got := prefixPass("key "+c.token+" end", spanMask); got != "key <"+c.token+"> end" {
-			t.Errorf("a token of %q masked as %q", c.expr, got)
+			t.Errorf("%q token redacted as %q", c.expr, got)
 		}
 	}
 	if p := inForce(); p.added != len(taken) {
-		t.Errorf("the matcher holds %d added patterns, not %d", p.added, len(taken))
+		t.Errorf("matcher has %d added patterns, want %d", p.added, len(taken))
 	}
 }
 
-// The trailing guard of a branch refuses _ and - after a token only when its body class takes them
+// trailingGuard forbids '_' and '-' only when the pattern's body character class includes them.
 func TestTrailingGuard(t *testing.T) {
 	for pattern, want := range map[string]string{
 		`ghp_[A-Za-z0-9]{10,}`:                      `(?![A-Za-z0-9])`,
@@ -274,11 +266,11 @@ func TestTrailingGuard(t *testing.T) {
 		t.Errorf("lastClass gave %q", got)
 	}
 	if got := lastClass(`a[]x]`); got != "[]x]" {
-		t.Errorf("lastClass gave %q for a class opening on ]", got)
+		t.Errorf("lastClass returned %q for class starting with ']'", got)
 	}
 }
 
-// A literal is what every match starts with: up to the first metacharacter, without a last character a quantifier makes optional
+// literal extracts the fixed prefix before the first metacharacter or optional quantifier.
 func TestLiteral(t *testing.T) {
 	for pattern, want := range map[string]string{
 		`ghp_[A-Za-z0-9]{10,}`: "ghp_", `SG\.x`: "SG", `ya29\.(?:[a-z]\.)?`: "ya29", `1//0[a-z]`: "1//0", `xapp-\p{Nd}+-`: "xapp-",
@@ -290,7 +282,7 @@ func TestLiteral(t *testing.T) {
 	}
 	for _, lit := range carriedMatcher.literals {
 		if len(lit) < 2 {
-			t.Errorf("a carried pattern has the literal %q", lit)
+			t.Errorf("built-in pattern has short literal %q", lit)
 		}
 	}
 	for token, want := range map[string]string{
@@ -302,7 +294,7 @@ func TestLiteral(t *testing.T) {
 	}
 }
 
-// The shape test finds an alternation outside every group and an unbounded repeat of a group that itself repeats without bound
+// patternShape detects top-level alternations and nested unbounded repetitions.
 func TestPatternShape(t *testing.T) {
 	for _, c := range []struct {
 		pattern             string
@@ -311,7 +303,7 @@ func TestPatternShape(t *testing.T) {
 		{`ab|cd`, true, false}, {`ab(?:x|y)`, false, false}, {`ab(c+)+`, false, true}, {`ab(c{2,})*`, false, true},
 		{`ab(c+){2}`, false, false}, {`ab(c{2,3})+`, false, false}, {`ab[|(]+`, false, false}, {`ab\|cd`, false, false},
 		{`ab((c+)d)+`, false, true}, {`ab(c+)d+`, false, false},
-		// A count is digits as Python's str.isdigit reads them, a superscript two among them, and none at all is no count
+		// Python str.isdigit accepts Unicode superscript digits such as U+00B2.
 		{"ab(c{" + string(rune(0x00b2)) + ",})*", false, true}, {`ab(c{,})*`, false, false}, {`ab(c{x,})*`, false, false},
 	} {
 		if alternation, nested := patternShape(c.pattern); alternation != c.alternation || nested != c.nested {

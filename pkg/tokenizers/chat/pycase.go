@@ -8,14 +8,10 @@ import (
 	"golang.org/x/text/cases"
 )
 
-// Python's case operations on strings follow CPython's Objects/unicodeobject.c (do_upper, do_lower, do_title, do_capitalize,
-// do_swapcase, do_casefold and the is* methods) with the mappings that Tools/unicode/makeunicodedata.py builds. A character's mapping is
-// its unconditional SpecialCasing.txt entry when that entry exists, otherwise its simple UnicodeData.txt mapping, and the titlecase falls
-// back to the uppercase, like Go's tables. The conditional entries are left out except for the final sigma, which handle_capital_sigma
-// decides. Case folding uses the C and F entries in CaseFolding.txt, and a character without an entry folds to itself.
+// Python string case operations follow CPython's Objects/unicodeobject.c rules, using unconditional SpecialCasing.txt
+// mappings (plus context-sensitive final sigma) and CaseFolding.txt C/F entries.
 
-// specialCasing maps every character that Unicode 17.0.0's SpecialCasing.txt maps unconditionally to its lowercase, titlecase and
-// uppercase, read from that file.
+// specialCasing maps Unicode 17.0.0 SpecialCasing.txt unconditional entries to [lowercase, titlecase, uppercase].
 var specialCasing = map[rune][3]string{
 	0x00DF: {"\u00DF", "\u0053\u0073", "\u0053\u0053"},             // LATIN SMALL LETTER SHARP S
 	0x0130: {"\u0069\u0307", "\u0130", "\u0130"},                   // LATIN CAPITAL LETTER I WITH DOT ABOVE
@@ -122,28 +118,26 @@ var specialCasing = map[rune][3]string{
 	0x1FF7: {"\u1FF7", "\u03A9\u0342\u0345", "\u03A9\u0342\u0399"}, // GREEK SMALL LETTER OMEGA WITH PERISPOMENI AND YPOGEGRAMMENI
 }
 
-// The characters of Word_Break MidLetter, MidNumLet and Single_Quote (WordBreakProperty.txt of Unicode 17.0.0), which are case-ignorable
-// beside the general categories Go's tables give
+// wordBreakIgnorable lists Unicode 17.0.0 MidLetter, MidNumLet, and Single_Quote runes that are Case_Ignorable.
 var wordBreakIgnorable = []rune{0x0027, 0x002E, 0x003A, 0x00B7, 0x0387, 0x055F, 0x05F4, 0x2018, 0x2019, 0x2024, 0x2027, 0xFE13, 0xFE52,
 	0xFE55, 0xFF07, 0xFF0E, 0xFF1A}
 
-// Unicode's Lowercase property: Ll and Other_Lowercase
+// isLowercase reports Unicode's Lowercase property (Ll or Other_Lowercase).
 func isLowercase(r rune) bool {
 	return unicode.IsLower(r) || unicode.Is(unicode.Other_Lowercase, r)
 }
 
-// Unicode's Uppercase property: Lu and Other_Uppercase
+// isUppercase reports Unicode's Uppercase property (Lu or Other_Uppercase).
 func isUppercase(r rune) bool {
 	return unicode.IsUpper(r) || unicode.Is(unicode.Other_Uppercase, r)
 }
 
-// Unicode's Cased property (definition D135): Lowercase, Uppercase or Lt
+// isCased reports Unicode's Cased property (D135: Lowercase, Uppercase, or Lt).
 func isCased(r rune) bool {
 	return isLowercase(r) || isUppercase(r) || unicode.IsTitle(r)
 }
 
-// Unicode's Case_Ignorable property (definition D136): Word_Break MidLetter, MidNumLet or Single_Quote, or general category Mn, Me, Cf,
-// Lm or Sk
+// isCaseIgnorable reports Unicode's Case_Ignorable property (D136).
 func isCaseIgnorable(r rune) bool {
 	for _, c := range wordBreakIgnorable {
 		if r == c {
@@ -153,7 +147,7 @@ func isCaseIgnorable(r rune) bool {
 	return unicode.In(r, unicode.Mn, unicode.Me, unicode.Cf, unicode.Lm, unicode.Sk)
 }
 
-// Writes the full uppercase of a character
+// writeUpper writes the full uppercase mapping of r to b.
 func writeUpper(b *strings.Builder, r rune) {
 	if m, ok := specialCasing[r]; ok {
 		b.WriteString(m[2])
@@ -162,7 +156,7 @@ func writeUpper(b *strings.Builder, r rune) {
 	b.WriteRune(unicode.ToUpper(r))
 }
 
-// Writes the full titlecase of a character
+// writeTitle writes the full titlecase mapping of r to b.
 func writeTitle(b *strings.Builder, r rune) {
 	if m, ok := specialCasing[r]; ok {
 		b.WriteString(m[1])
@@ -171,7 +165,7 @@ func writeTitle(b *strings.Builder, r rune) {
 	b.WriteRune(unicode.ToTitle(r))
 }
 
-// Writes the full lowercase of the character at i, a capital sigma written final when the characters around it make it so
+// writeLower writes the full lowercase mapping of runes[i] to b, handling final sigma contextually.
 func writeLower(b *strings.Builder, runes []rune, i int) {
 	r := runes[i]
 	if r == 'Σ' {
@@ -185,8 +179,7 @@ func writeLower(b *strings.Builder, runes []rune, i int) {
 	b.WriteRune(unicode.ToLower(r))
 }
 
-// The lowercase of the capital sigma at i, as handle_capital_sigma gives it: final when a cased character stands before it and none
-// after it, case-ignorable characters passed over on both sides
+// sigma returns final sigma ('ς') when preceded by a cased rune and not followed by one (skipping Case_Ignorable runes).
 func sigma(runes []rune, i int) rune {
 	j := i - 1
 	for j >= 0 && isCaseIgnorable(runes[j]) {
@@ -206,7 +199,7 @@ func sigma(runes []rune, i int) rune {
 	return 'σ'
 }
 
-// Whether the text is ASCII alone, whose case Python maps as Go's strings package does
+// ascii reports whether s contains only ASCII bytes.
 func ascii(s string) bool {
 	for i := 0; i < len(s); i++ {
 		if s[i] >= utf8.RuneSelf {
@@ -216,7 +209,7 @@ func ascii(s string) bool {
 	return true
 }
 
-// Python's str.upper
+// pyUpper implements Python's str.upper.
 func pyUpper(s string) string {
 	if ascii(s) {
 		return strings.ToUpper(s)
@@ -228,7 +221,7 @@ func pyUpper(s string) string {
 	return b.String()
 }
 
-// Python's str.lower
+// pyLower implements Python's str.lower.
 func pyLower(s string) string {
 	if ascii(s) {
 		return strings.ToLower(s)
@@ -241,7 +234,7 @@ func pyLower(s string) string {
 	return b.String()
 }
 
-// Python's str.title: a character after a cased one lowercased, every other titlecased
+// pyTitle implements Python's str.title.
 func pyTitle(s string) string {
 	runes := []rune(s)
 	var b strings.Builder
@@ -257,7 +250,7 @@ func pyTitle(s string) string {
 	return b.String()
 }
 
-// Python's str.capitalize: the first character titlecased, the rest lowercased
+// pyCapitalize implements Python's str.capitalize.
 func pyCapitalize(s string) string {
 	runes := []rune(s)
 	var b strings.Builder
@@ -271,7 +264,7 @@ func pyCapitalize(s string) string {
 	return b.String()
 }
 
-// Python's str.swapcase: uppercase lowercased, lowercase uppercased, the rest kept
+// pySwapcase implements Python's str.swapcase.
 func pySwapcase(s string) string {
 	runes := []rune(s)
 	var b strings.Builder
@@ -288,12 +281,12 @@ func pySwapcase(s string) string {
 	return b.String()
 }
 
-// pyCasefold is Python's str.casefold: Unicode's full case folding, which does not depend on context.
+// pyCasefold implements Python's str.casefold using context-independent Unicode full case folding.
 func pyCasefold(s string) string {
 	return cases.Fold().String(s)
 }
 
-// Python's str.islower: no uppercase or titlecase character, and a lowercase one
+// pyIsLower implements Python's str.islower.
 func pyIsLower(s string) bool {
 	cased := false
 	for _, r := range s {
@@ -307,7 +300,7 @@ func pyIsLower(s string) bool {
 	return cased
 }
 
-// Python's str.isupper: no lowercase or titlecase character, and an uppercase one
+// pyIsUpper implements Python's str.isupper.
 func pyIsUpper(s string) bool {
 	cased := false
 	for _, r := range s {
@@ -321,8 +314,7 @@ func pyIsUpper(s string) bool {
 	return cased
 }
 
-// Python's str.istitle: every uppercase or titlecase character after an uncased one, every lowercase one after a cased one, and a cased
-// character at all
+// pyIsTitle implements Python's str.istitle.
 func pyIsTitle(s string) bool {
 	cased, previous := false, false
 	for _, r := range s {

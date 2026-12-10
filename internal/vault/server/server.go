@@ -26,7 +26,7 @@ func (s *service) Mount(services *connect.Server) {
 	vaultv1connect.RegisterVaultServiceHandler(services, s)
 }
 
-// A failure of the vault the user reads as it is, others as they come
+// refusal converts user-facing vault errors into FailedPrecondition RPC errors.
 func refusal(err error) error {
 	var shown *vault.Error
 	var locked *vault.Locked

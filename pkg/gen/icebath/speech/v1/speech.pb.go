@@ -22,27 +22,27 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// Kind of thing that fixes a hindrance
+// Category of prerequisite needed to resolve a hindrance.
 type Lack int32
 
 const (
-	// Nothing a page of Voice does
+	// Not actionable from the Voice settings UI.
 	Lack_LACK_UNSPECIFIED Lack = 0
-	// Its Python set, which its page installs
+	// Requires installing a Python package set.
 	Lack_LACK_INSTALL Lack = 1
-	// An API key, which its page takes
+	// Requires an API key.
 	Lack_LACK_KEY Lack = 2
-	// A sign-in at a provider
+	// Requires provider sign-in.
 	Lack_LACK_SIGN_IN Lack = 3
-	// A program of the system, which the install command installs
+	// Requires installing a system program via the install command.
 	Lack_LACK_PROGRAM Lack = 4
-	// A build for this computer, so another service is needed
+	// No compatible build for this machine; select another service.
 	Lack_LACK_BUILD Lack = 5
-	// A setting of its own, set on its page
+	// Requires configuring a service setting.
 	Lack_LACK_SETUP Lack = 6
-	// The switch that turns it on
+	// Requires enabling the feature toggle.
 	Lack_LACK_SWITCH Lack = 7
-	// A service: the one chosen does not exist, or none is chosen and none is ready
+	// Selected service does not exist, or no service is selected and ready.
 	Lack_LACK_SERVICE Lack = 8
 )
 
@@ -99,7 +99,7 @@ func (Lack) EnumDescriptor() ([]byte, []int) {
 	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{0}
 }
 
-// Voices or recognizers
+// Speech service category.
 type Kind int32
 
 const (
@@ -149,15 +149,15 @@ func (Kind) EnumDescriptor() ([]byte, []int) {
 	return file_icebath_speech_v1_speech_proto_rawDescGZIP(), []int{1}
 }
 
-// What keeps a part of voice from working, and the kind of thing that fixes it
+// Issue preventing a speech component from functioning and its remediation type.
 type Hindrance struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What is wrong, a clause in a user's words, such as the local speech engine is not installed
+	// User-facing description of the problem (for example, "local speech engine is not installed").
 	Cause string `protobuf:"bytes,1,opt,name=cause,proto3" json:"cause,omitempty"`
 	Lack  Lack   `protobuf:"varint,2,opt,name=lack,proto3,enum=icebath.speech.v1.Lack" json:"lack,omitempty"`
-	// Service it is about, empty for none in particular
+	// Affected service name, if specific to one service.
 	Service string `protobuf:"bytes,3,opt,name=service,proto3" json:"service,omitempty"`
-	// Command that installs the program of the system it lacks
+	// Shell command to install a missing system program.
 	Install       string `protobuf:"bytes,4,opt,name=install,proto3" json:"install,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -223,7 +223,7 @@ func (x *Hindrance) GetInstall() string {
 
 type VoiceRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile of the settings, the one in use when empty
+	// Target profile name; defaults to the active profile if empty.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -342,38 +342,38 @@ func (x *VoiceReply) GetWake() *Wake {
 	return nil
 }
 
-// Settings of voice input
+// Voice input configuration.
 type Mode struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Voice input is on
+	// Enables voice input.
 	Input bool `protobuf:"varint,1,opt,name=input,proto3" json:"input,omitempty"`
-	// Replies are read aloud
+	// Enables reading replies aloud.
 	Speak bool `protobuf:"varint,2,opt,name=speak,proto3" json:"speak,omitempty"`
-	// direct sends a transcript, draft puts it in the prompt to edit
+	// Transcript handling: "direct" submits immediately, "draft" populates the input box.
 	SubmitMode string `protobuf:"bytes,4,opt,name=submit_mode,json=submitMode,proto3" json:"submit_mode,omitempty"`
-	// Speaking over a reply cuts it off
+	// Interrupts spoken playback when user speech is detected.
 	BargeIn bool `protobuf:"varint,5,opt,name=barge_in,json=bargeIn,proto3" json:"barge_in,omitempty"`
-	// Seconds after speech starts playing in which a barge in is not heard
+	// Grace period in seconds after playback starts before barge-in detection activates.
 	BargeInGrace float64 `protobuf:"fixed64,6,opt,name=barge_in_grace,json=bargeInGrace,proto3" json:"barge_in_grace,omitempty"`
-	// How far over the quiet floor of the room a voice must rise to barge in
+	// Volume multiplier above ambient noise floor required to trigger barge-in.
 	BargeInMultiplier float64 `protobuf:"fixed64,7,opt,name=barge_in_multiplier,json=bargeInMultiplier,proto3" json:"barge_in_multiplier,omitempty"`
-	// Beeps mark the start and end of a recording
+	// Plays audible tones at recording start and end.
 	Beep bool `protobuf:"varint,8,opt,name=beep,proto3" json:"beep,omitempty"`
-	// Loudness of the beeps, 0 to 1
+	// Beep volume from 0 to 1.
 	BeepVolume float64 `protobuf:"fixed64,9,opt,name=beep_volume,json=beepVolume,proto3" json:"beep_volume,omitempty"`
-	// Voice input traces itself on standard error
+	// Writes voice input debug traces to stderr.
 	Debug bool `protobuf:"varint,10,opt,name=debug,proto3" json:"debug,omitempty"`
-	// Longest recording in seconds, 0 for no cap
+	// Maximum recording duration in seconds; 0 disables the limit.
 	MaxRecording float64 `protobuf:"fixed64,11,opt,name=max_recording,json=maxRecording,proto3" json:"max_recording,omitempty"`
-	// Seconds of silence after speech that end a recording
+	// Trailing silence duration in seconds that ends recording.
 	SilenceDuration float64 `protobuf:"fixed64,12,opt,name=silence_duration,json=silenceDuration,proto3" json:"silence_duration,omitempty"`
-	// Level under which audio counts as silence
+	// Audio amplitude threshold below which input counts as silence.
 	SilenceThreshold int32 `protobuf:"varint,13,opt,name=silence_threshold,json=silenceThreshold,proto3" json:"silence_threshold,omitempty"`
-	// Phrases that end voice mode when said alone, lower case
+	// Lowercase phrases that exit voice mode when spoken alone.
 	StopPhrases []string `protobuf:"bytes,14,rep,name=stop_phrases,json=stopPhrases,proto3" json:"stop_phrases,omitempty"`
-	// Soft blips play while the agent works
+	// Plays subtle audio cues while the agent is processing.
 	ThinkingSound bool `protobuf:"varint,15,opt,name=thinking_sound,json=thinkingSound,proto3" json:"thinking_sound,omitempty"`
-	// Transcripts show in the session before they are sent
+	// Displays transcripts in the session before submission.
 	EchoTranscripts bool `protobuf:"varint,16,opt,name=echo_transcripts,json=echoTranscripts,proto3" json:"echo_transcripts,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
@@ -514,25 +514,24 @@ func (x *Mode) GetEchoTranscripts() bool {
 	return false
 }
 
-// How the profile's speech recognition stands
+// Speech-to-text status for the profile.
 type Recognition struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// stt.enabled
+	// Configured stt.enabled state.
 	Enabled bool `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
-	// Recognizer in use: the one chosen, its fallback while that one can't and the fallback can, otherwise the first that is ready. None when
-	// none is chosen and none is ready
+	// Active recognizer ID: configured provider, its fallback if unavailable, or first ready provider; empty if none.
 	Provider string `protobuf:"bytes,2,opt,name=provider,proto3" json:"provider,omitempty"`
-	// Its short name for the logs, empty for none
+	// Short provider label for logs, if any.
 	Label string `protobuf:"bytes,3,opt,name=label,proto3" json:"label,omitempty"`
-	// Recordings stream to it as they are made
+	// True if the active recognizer supports live audio streaming.
 	Live bool `protobuf:"varint,4,opt,name=live,proto3" json:"live,omitempty"`
-	// stt.provider as written, empty for Automatic
+	// Configured stt.provider value; empty for Automatic.
 	Chosen string `protobuf:"bytes,5,opt,name=chosen,proto3" json:"chosen,omitempty"`
-	// Title of the recognizer in use, empty for none
+	// Display title of the active recognizer, if any.
 	Title string `protobuf:"bytes,6,opt,name=title,proto3" json:"title,omitempty"`
-	// Its state in the words every page shows
+	// Standardized UI status label.
 	State string `protobuf:"bytes,7,opt,name=state,proto3" json:"state,omitempty"`
-	// What keeps speech from being turned into text, unset while nothing does
+	// Active hindrance blocking transcription, if any.
 	Hindrance     *Hindrance `protobuf:"bytes,8,opt,name=hindrance,proto3" json:"hindrance,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -624,21 +623,21 @@ func (x *Recognition) GetHindrance() *Hindrance {
 	return nil
 }
 
-// How the profile's voice stands
+// Text-to-speech status for the profile.
 type Speaking struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Voice tts.provider names
+	// Configured tts.provider identifier.
 	Voice string `protobuf:"bytes,1,opt,name=voice,proto3" json:"voice,omitempty"`
 	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
-	// It can speak now
+	// True if the voice is ready for synthesis.
 	Ready bool `protobuf:"varint,3,opt,name=ready,proto3" json:"ready,omitempty"`
-	// It streams PCM while it speaks
+	// True if the voice supports streaming PCM audio.
 	Streams bool `protobuf:"varint,4,opt,name=streams,proto3" json:"streams,omitempty"`
-	// Smallest piece of a reply in characters spoken at once, tts.streaming.min_len
+	// Minimum character length synthesized per streaming chunk (tts.streaming.min_len).
 	Least int32 `protobuf:"varint,5,opt,name=least,proto3" json:"least,omitempty"`
-	// Its state in the words every page shows
+	// Standardized UI status label.
 	State string `protobuf:"bytes,6,opt,name=state,proto3" json:"state,omitempty"`
-	// What keeps replies from being read aloud, unset while nothing does
+	// Active hindrance blocking speech synthesis, if any.
 	Hindrance     *Hindrance `protobuf:"bytes,7,opt,name=hindrance,proto3" json:"hindrance,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -723,31 +722,31 @@ func (x *Speaking) GetHindrance() *Hindrance {
 	return nil
 }
 
-// Wake word settings of the profile, which the client that owns the microphone listens with
+// Wake-word configuration for microphone-owning clients.
 type Wake struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Enabled bool                   `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
-	// Screen allowed to host the listener: auto, cli, tui or gui
+	// Allowed client UI for hosting the listener: "auto", "cli", "tui", or "gui".
 	Surface string `protobuf:"bytes,2,opt,name=surface,proto3" json:"surface,omitempty"`
-	// Microphone by number or name, empty for the default
+	// Microphone device index or name; empty for system default.
 	InputDevice string `protobuf:"bytes,3,opt,name=input_device,json=inputDevice,proto3" json:"input_device,omitempty"`
-	// Engine as wake_word.provider names it, auto for the automatic choice
+	// Configured wake_word.provider engine; "auto" for automatic selection.
 	Provider string `protobuf:"bytes,4,opt,name=provider,proto3" json:"provider,omitempty"`
-	// Phrase in effect: the one set, otherwise hey and the profile's name while each profile has its own, otherwise hey icebath
+	// Effective wake phrase (configured phrase, per-profile "hey <profile>", or "hey icebath").
 	Phrase string `protobuf:"bytes,5,opt,name=phrase,proto3" json:"phrase,omitempty"`
-	// 0 to 1, higher catching more
+	// Detection sensitivity (0 to 1; higher values increase sensitivity).
 	Sensitivity float64 `protobuf:"fixed64,6,opt,name=sensitivity,proto3" json:"sensitivity,omitempty"`
-	// Over threshold frames in a row that fire, 1 to 10
+	// Consecutive frames above threshold required to trigger (1 to 10).
 	Frames int32 `protobuf:"varint,7,opt,name=frames,proto3" json:"frames,omitempty"`
-	// A detection starts a new session
+	// Starts a new session on wake-word detection.
 	NewSession bool `protobuf:"varint,8,opt,name=new_session,json=newSession,proto3" json:"new_session,omitempty"`
-	// The phrases other wake enabled profiles chose are heard too
+	// Enables listening for wake phrases of other wake-enabled profiles.
 	Routing bool `protobuf:"varint,9,opt,name=routing,proto3" json:"routing,omitempty"`
-	// Every wake_word setting by key, the engines' own among them
+	// All wake_word configuration entries by key, including engine-specific settings.
 	Settings map[string]string `protobuf:"bytes,10,rep,name=settings,proto3" json:"settings,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	// PORCUPINE_ACCESS_KEY of the profile's environment
+	// PORCUPINE_ACCESS_KEY from the profile environment.
 	AccessKey string `protobuf:"bytes,11,opt,name=access_key,json=accessKey,proto3" json:"access_key,omitempty"`
-	// Phrase of every wake enabled profile when routing is on
+	// Wake phrases for all wake-enabled profiles when routing is enabled.
 	Profiles      []*Phrase `protobuf:"bytes,12,rep,name=profiles,proto3" json:"profiles,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -922,11 +921,11 @@ func (x *Phrase) GetPhrase() string {
 type SpeakRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Speech text, cleaned with the whole of the reply it was cut from: read as it is
+	// Pre-cleaned speech text ready for direct synthesis.
 	Text string `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
-	// PCM while it is made when the voice streams
+	// Stream PCM audio chunks as generated when supported by the voice.
 	Live bool `protobuf:"varint,3,opt,name=live,proto3" json:"live,omitempty"`
-	// Session whose approvals ask before a missing program installs
+	// Session ID used for interactive install approval prompts.
 	Session       string `protobuf:"bytes,4,opt,name=session,proto3" json:"session,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -990,7 +989,7 @@ func (x *SpeakRequest) GetSession() string {
 	return ""
 }
 
-// One part of the speech: the start of a clip, then its bytes
+// Streamed audio chunk or install prompt.
 type Audio struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to Part:
@@ -1080,7 +1079,7 @@ type Audio_Data struct {
 }
 
 type Audio_Install struct {
-	// A program the user did not let the speech install
+	// Missing program prompt declined by the user.
 	Install *Install `protobuf:"bytes,3,opt,name=install,proto3,oneof"`
 }
 
@@ -1092,9 +1091,9 @@ func (*Audio_Install) isAudio_Part() {}
 
 type Clip struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// pcm for 16 bit little endian mono PCM, otherwise the extension of an audio file
+	// "pcm" for 16-bit little-endian mono PCM, or audio file extension.
 	Format string `protobuf:"bytes,1,opt,name=format,proto3" json:"format,omitempty"`
-	// Sample rate of PCM
+	// PCM sample rate in Hz.
 	Rate          int32 `protobuf:"varint,2,opt,name=rate,proto3" json:"rate,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1144,12 +1143,12 @@ func (x *Clip) GetRate() int32 {
 	return 0
 }
 
-// A program the user did not let a voice action install, which turns voice off in the app
+// Program installation declined by the user, which disables voice features in the app.
 type Install struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Name of the program, as Programs and PackageService.Install know it
+	// Program identifier used by PackageService.Install.
 	Program string `protobuf:"bytes,1,opt,name=program,proto3" json:"program,omitempty"`
-	// What it is and its download size, for the question
+	// Program summary and download size for the approval prompt.
 	About         string `protobuf:"bytes,2,opt,name=about,proto3" json:"about,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1202,11 +1201,11 @@ func (x *Install) GetAbout() string {
 type TranscribeRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// The recording's bytes
+	// Raw recording bytes.
 	Audio []byte `protobuf:"bytes,2,opt,name=audio,proto3" json:"audio,omitempty"`
-	// Its file extension, such as wav or aac
+	// Audio file extension, such as "wav" or "aac".
 	Format string `protobuf:"bytes,3,opt,name=format,proto3" json:"format,omitempty"`
-	// Session whose approvals ask before a missing program installs
+	// Session ID used for interactive install approval prompts.
 	Session       string `protobuf:"bytes,4,opt,name=session,proto3" json:"session,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1275,17 +1274,17 @@ type Transcript struct {
 	Success bool                   `protobuf:"varint,1,opt,name=success,proto3" json:"success,omitempty"`
 	Text    string                 `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
 	Error   string                 `protobuf:"bytes,3,opt,name=error,proto3" json:"error,omitempty"`
-	// Recognizer that answered
+	// Recognizer provider that processed the audio.
 	Provider string `protobuf:"bytes,4,opt,name=provider,proto3" json:"provider,omitempty"`
-	// Nothing was said
+	// True if no speech was detected.
 	NoSpeech bool `protobuf:"varint,5,opt,name=no_speech,json=noSpeech,proto3" json:"no_speech,omitempty"`
-	// What was heard was a known hallucination on silence, so it reads as nothing
+	// True if output matched a known silence hallucination and was cleared.
 	Filtered bool `protobuf:"varint,6,opt,name=filtered,proto3" json:"filtered,omitempty"`
-	// Pieces an upload too large for one request was cut into
+	// Number of segments if the audio exceeded single-request upload limits.
 	Segments int32 `protobuf:"varint,7,opt,name=segments,proto3" json:"segments,omitempty"`
-	// Why nothing claimed the configured recognizer
+	// Failure category when no recognizer handled the request.
 	Kind string `protobuf:"bytes,8,opt,name=kind,proto3" json:"kind,omitempty"`
-	// A program the user did not let the recognition install
+	// Missing program prompt declined by the user.
 	Install       *Install `protobuf:"bytes,9,opt,name=install,proto3" json:"install,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1387,7 +1386,7 @@ func (x *Transcript) GetInstall() *Install {
 type ListenRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Sample rate of the PCM the client feeds, 16 bit little endian mono
+	// Sample rate of 16-bit little-endian mono PCM input in Hz.
 	Rate          int32 `protobuf:"varint,2,opt,name=rate,proto3" json:"rate,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1532,7 +1531,7 @@ type Heard_Opened struct {
 }
 
 type Heard_Partial struct {
-	// Partial text as it changes
+	// Intermediate partial transcript text.
 	Partial string `protobuf:"bytes,2,opt,name=partial,proto3,oneof"`
 }
 
@@ -1541,7 +1540,7 @@ type Heard_Final struct {
 }
 
 type Heard_Ended struct {
-	// The recognizer heard the speaker stop, so the recording ends here rather than at the silence the microphone hears
+	// End-of-speech signal from the recognizer to stop recording early.
 	Ended bool `protobuf:"varint,4,opt,name=ended,proto3,oneof"`
 }
 
@@ -1555,9 +1554,9 @@ func (*Heard_Ended) isHeard_Event() {}
 
 type Opened struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Session audio is fed to, empty when the recognizer has no live transcription or it could not open
+	// Session ID for Feed requests; empty if live transcription is unsupported or failed to open.
 	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// Recognizer of the session
+	// Active recognizer provider for the session.
 	Provider      string `protobuf:"bytes,2,opt,name=provider,proto3" json:"provider,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1611,11 +1610,11 @@ type FeedRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Pcm   []byte                 `protobuf:"bytes,2,opt,name=pcm,proto3" json:"pcm,omitempty"`
-	// The audio ended: the final transcript follows on Listen
+	// Marks end of audio input; triggers final transcript delivery on Listen.
 	End bool `protobuf:"varint,3,opt,name=end,proto3" json:"end,omitempty"`
-	// The session is dropped
+	// Cancels and discards the session.
 	Cancel bool `protobuf:"varint,4,opt,name=cancel,proto3" json:"cancel,omitempty"`
-	// Seconds the final transcript is waited for after the end, 20 when 0
+	// Timeout in seconds waiting for the final transcript after end; defaults to 20 if 0.
 	Timeout       float64 `protobuf:"fixed64,5,opt,name=timeout,proto3" json:"timeout,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1725,9 +1724,9 @@ func (*FeedReply) Descriptor() ([]byte, []int) {
 type LeaseRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Name of the lease, such as the terminal that holds it
+	// Lease identifier, such as the holding terminal ID.
 	Lease string `protobuf:"bytes,2,opt,name=lease,proto3" json:"lease,omitempty"`
-	// Takes the lease, otherwise drops it
+	// Acquires the lease if true, releases it if false.
 	Active        bool `protobuf:"varint,3,opt,name=active,proto3" json:"active,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1868,10 +1867,10 @@ type ServicesReply struct {
 	state       protoimpl.MessageState `protogen:"open.v1"`
 	Voices      []*Service             `protobuf:"bytes,1,rep,name=voices,proto3" json:"voices,omitempty"`
 	Recognizers []*Service             `protobuf:"bytes,2,rep,name=recognizers,proto3" json:"recognizers,omitempty"`
-	// Voice tts.provider names and recognizer stt.provider names, empty for Automatic
+	// Configured tts.provider and stt.provider values; empty for Automatic.
 	Voice      string `protobuf:"bytes,3,opt,name=voice,proto3" json:"voice,omitempty"`
 	Recognizer string `protobuf:"bytes,4,opt,name=recognizer,proto3" json:"recognizer,omitempty"`
-	// Recognizer Automatic stands for now, empty while none is ready
+	// Currently resolved recognizer for Automatic; empty if none is ready.
 	Automatic     string `protobuf:"bytes,5,opt,name=automatic,proto3" json:"automatic,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1942,32 +1941,31 @@ func (x *ServicesReply) GetAutomatic() string {
 	return ""
 }
 
-// A voice or recognizer and how it stands
+// Voice or recognizer service metadata and status.
 type Service struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Title string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	About string                 `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
-	// Runs on this machine
+	// True if execution runs locally on this machine.
 	Local bool `protobuf:"varint,4,opt,name=local,proto3" json:"local,omitempty"`
-	// Can run now
+	// True if the service is ready to run.
 	Ready bool `protobuf:"varint,5,opt,name=ready,proto3" json:"ready,omitempty"`
-	// What it says it lacks, in its own words. Empty when it lacks nothing
+	// Unmet requirement summary; empty if ready.
 	Missing string `protobuf:"bytes,6,opt,name=missing,proto3" json:"missing,omitempty"`
 	Setup   *Setup `protobuf:"bytes,7,opt,name=setup,proto3" json:"setup,omitempty"`
-	// Settings of it picked from a list, such as its voice or model
+	// Configurable list-based settings such as voice or model.
 	Choices []*Choice `protobuf:"bytes,8,rep,name=choices,proto3" json:"choices,omitempty"`
-	// State in the words every page shows: In use, Ready, Free, Not installed, Needs an API key, Needs a sign-in, Needs and a program, Can't
-	// run here
+	// UI status label (for example, "In use", "Ready", "Free", "Not installed", "Needs an API key", "Needs a sign-in", "Needs a program", or "Can't run here").
 	State string `protobuf:"bytes,9,opt,name=state,proto3" json:"state,omitempty"`
-	// What keeps it from running, unset while nothing does
+	// Active hindrance blocking execution, if any.
 	Hindrance *Hindrance `protobuf:"bytes,10,opt,name=hindrance,proto3" json:"hindrance,omitempty"`
-	// The profile uses it now
+	// True if currently used by the profile.
 	InUse bool `protobuf:"varint,11,opt,name=in_use,json=inUse,proto3" json:"in_use,omitempty"`
-	// A program of yours, its entry's fields with their values in fields
+	// True for custom user programs; editable config entries are populated in fields.
 	Program bool          `protobuf:"varint,12,opt,name=program,proto3" json:"program,omitempty"`
 	Fields  []*v1.Setting `protobuf:"bytes,13,rep,name=fields,proto3" json:"fields,omitempty"`
-	// Section of its own settings, empty when it has none
+	// Dedicated configuration section key, if any.
 	Section       string `protobuf:"bytes,14,opt,name=section,proto3" json:"section,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2174,10 +2172,10 @@ type ChangeProgramRequest struct {
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Kind    Kind                   `protobuf:"varint,2,opt,name=kind,proto3,enum=icebath.speech.v1.Kind" json:"kind,omitempty"`
 	Name    string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
-	// Field of its entry and its value as YAML, null putting the field's default back. None when it is renamed
+	// Entry field name and YAML value ("null" restores default); empty when renaming.
 	Field string `protobuf:"bytes,4,opt,name=field,proto3" json:"field,omitempty"`
 	Value string `protobuf:"bytes,5,opt,name=value,proto3" json:"value,omitempty"`
-	// New name, empty to keep it
+	// New program name; empty preserves the existing name.
 	Rename        string `protobuf:"bytes,6,opt,name=rename,proto3" json:"rename,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2317,9 +2315,9 @@ func (x *RemoveProgramRequest) GetName() string {
 
 type ProgramReply struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Name the program has now
+	// Current program name.
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	// The settings chose it, and a removal or a rename moved the choice with it
+	// True if the program was selected and the selection was updated on rename or removal.
 	Chosen        bool `protobuf:"varint,2,opt,name=chosen,proto3" json:"chosen,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2408,7 +2406,7 @@ func (*MicrophonesRequest) Descriptor() ([]byte, []int) {
 type MicrophonesReply struct {
 	state       protoimpl.MessageState `protogen:"open.v1"`
 	Microphones []*Microphone          `protobuf:"bytes,1,rep,name=microphones,proto3" json:"microphones,omitempty"`
-	// Why none could be listed, empty when they were
+	// Error message if device enumeration failed, if any.
 	Error         string `protobuf:"bytes,2,opt,name=error,proto3" json:"error,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2458,15 +2456,15 @@ func (x *MicrophonesReply) GetError() string {
 	return ""
 }
 
-// An input device
+// Audio input device.
 type Microphone struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	// Sound system it is reached through, such as ALSA
+	// Audio backend, such as ALSA.
 	Host string `protobuf:"bytes,2,opt,name=host,proto3" json:"host,omitempty"`
-	// The device the system records with by default
+	// True if this is the system default input device.
 	Default bool `protobuf:"varint,3,opt,name=default,proto3" json:"default,omitempty"`
-	// What wake_word.input_device holds to name it: its name, with its sound system where another device has the same name
+	// Identifier stored in wake_word.input_device (disambiguated with host name on duplicates).
 	Value         string `protobuf:"bytes,4,opt,name=value,proto3" json:"value,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2530,13 +2528,13 @@ func (x *Microphone) GetValue() string {
 	return ""
 }
 
-// One setting of a service picked from a list, which Values reads when it is opened
+// Service setting populated by Values when opened.
 type Choice struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Setting string                 `protobuf:"bytes,1,opt,name=setting,proto3" json:"setting,omitempty"`
-	// Value it holds now
+	// Current setting value.
 	Value string `protobuf:"bytes,3,opt,name=value,proto3" json:"value,omitempty"`
-	// Title and description of the setting
+	// Display title and description of the setting.
 	Title         string `protobuf:"bytes,4,opt,name=title,proto3" json:"title,omitempty"`
 	About         string `protobuf:"bytes,5,opt,name=about,proto3" json:"about,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -2601,30 +2599,30 @@ func (x *Choice) GetAbout() string {
 	return ""
 }
 
-// What a user sets up to use a service
+// Setup requirements and installation state for a service.
 type Setup struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Variables of the profile's environment that hold its key
+	// Environment variable names accepting an API key.
 	Keys []string `protobuf:"bytes,1,rep,name=keys,proto3" json:"keys,omitempty"`
-	// Provider kind whose sign in serves it
+	// Provider type supplying sign-in credentials for authentication.
 	SignIn string `protobuf:"bytes,2,opt,name=sign_in,json=signIn,proto3" json:"sign_in,omitempty"`
-	// Python set it runs in
+	// Required Python package set name.
 	Extra string `protobuf:"bytes,3,opt,name=extra,proto3" json:"extra,omitempty"`
-	// Programs of this machine it needs besides
+	// Required system programs.
 	Programs []string `protobuf:"bytes,4,rep,name=programs,proto3" json:"programs,omitempty"`
-	// Where to get a key
+	// Documentation or API key signup URL.
 	Link string `protobuf:"bytes,5,opt,name=link,proto3" json:"link,omitempty"`
-	// Variables of its key that are set
+	// Key environment variables currently configured.
 	Set []string `protobuf:"bytes,7,rep,name=set,proto3" json:"set,omitempty"`
-	// The Python set is installed
+	// True if the required Python package set is installed.
 	Installed bool `protobuf:"varint,8,opt,name=installed,proto3" json:"installed,omitempty"`
-	// Why the Python set can't run on this machine, empty when it can
+	// Reason the Python package set cannot run on this machine, if unsupported.
 	Unsupported string `protobuf:"bytes,9,opt,name=unsupported,proto3" json:"unsupported,omitempty"`
-	// Programs it needs that this machine lacks
+	// Required system programs missing from this machine.
 	Absent []*Program `protobuf:"bytes,10,rep,name=absent,proto3" json:"absent,omitempty"`
-	// What it costs and whether it is the one to start with, such as ★ recommended · free
+	// Cost and recommendation badge (for example, "★ recommended · free").
 	Badge string `protobuf:"bytes,11,opt,name=badge,proto3" json:"badge,omitempty"`
-	// Provider of the profile of the kind whose sign-in serves it, empty while the profile has none
+	// Profile provider ID matching sign_in, if configured.
 	SignInProvider string `protobuf:"bytes,12,opt,name=sign_in_provider,json=signInProvider,proto3" json:"sign_in_provider,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
@@ -2737,7 +2735,7 @@ func (x *Setup) GetSignInProvider() string {
 	return ""
 }
 
-// A program of the machine and the command that installs it
+// System program requirement and installation command.
 type Program struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
@@ -2861,7 +2859,7 @@ func (x *ValuesRequest) GetSetting() string {
 type ValuesReply struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Values []*Value               `protobuf:"bytes,1,rep,name=values,proto3" json:"values,omitempty"`
-	// Why the values could not be read, empty when they were
+	// Error message if loading values failed, if any.
 	Error         string `protobuf:"bytes,2,opt,name=error,proto3" json:"error,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2911,11 +2909,11 @@ func (x *ValuesReply) GetError() string {
 	return ""
 }
 
-// One value a setting may be picked as
+// Selectable option for a service setting.
 type Value struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Value string                 `protobuf:"bytes,1,opt,name=value,proto3" json:"value,omitempty"`
-	// Name a user knows it by and what it is, empty for a value that says it all
+	// Display title and description; empty if the raw value is self-explanatory.
 	Title         string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	About         string `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
 	unknownFields protoimpl.UnknownFields

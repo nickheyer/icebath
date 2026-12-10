@@ -22,58 +22,56 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// File in each profile's state folder that keeps what icebath learns of the profile's accounts as requests go out
+// ledgerFile stores per-profile account health and cooldown state under the state directory.
 const ledgerFile = "accounts.json"
 
-// What the ledger key of the credential outside the accounts starts with, before a mark of its key, where an account's key has its name
+// outsideMark prefixes ledger keys for provider-level credentials outside named accounts.
 const outsideMark = "~"
 
-// What icebath learned of the accounts of one profile, by "<provider id>/<account name>"
+// ledger holds persisted account states for a profile, keyed by "<provider id>/<account name>".
 type ledger struct {
 	Accounts map[string]Status `json:"accounts,omitempty"`
 }
 
-// What icebath learned of one account
+// Status records persisted health, cooldowns, and last-used state for one account.
 type Status struct {
-	// Exhausted while it waits out a limit, Dead once its credential was refused for good, empty while nothing stands against it
+	// Exhausted while in cooldown, Dead after permanent auth refusal, or empty when healthy.
 	State string    `json:"state,omitempty"`
 	At    time.Time `json:"at,omitzero"`
 	Code  int       `json:"code,omitempty"`
-	// Error code the refusal named, and its words with every secret masked
+	// Error code and redacted refusal message.
 	Reason  string `json:"reason,omitempty"`
 	Message string `json:"message,omitempty"`
-	// When the limit lifts, zero when the provider didn't say
+	// Reset time reported by the provider, or zero if unspecified.
 	Resets time.Time `json:"resets,omitzero"`
-	// Why the request was refused as the classifier read it, Unverified for a billing verdict read from a body a content filter also sends
+	// Classifier failure reason; Unverified is true for ambiguous billing matches.
 	Verdict    provider.Reason `json:"verdict,omitempty"`
 	Unverified bool            `json:"unverified,omitempty"`
-	// Kind of the bench, which sizes it when the provider didn't say when it ends
+	// Cooldown kind used to compute duration when Resets is zero.
 	Kind string `json:"kind,omitempty"`
-	// Transient benches of the key in a row, and when the last began
+	// Consecutive transient cooldown strikes and timestamp of the most recent one.
 	Strikes int       `json:"strikes,omitempty"`
 	Struck  time.Time `json:"struck,omitzero"`
-	// Models the account may not use until the time each gives, its other models unaffected
+	// Per-model cooldowns that do not block other models on the account.
 	Cooldowns map[string]Cooldown `json:"cooldowns,omitempty"`
-	// When a session last took the account
+	// Timestamp when a session last selected this account.
 	Used time.Time `json:"used,omitzero"`
-	// Fingerprint of the credential a refusal for good was seen on, so a new sign-in or key of the account is not held to it
+	// Fingerprint of the credential that triggered a permanent refusal, preventing stale bans on new keys.
 	Seen string `json:"seen,omitempty"`
 }
 
-// Clears what stands against the account as a whole: its limit or the refusal for good of its credential. Its held back models, when a
-// session last took it and the count of its transient benches stay
+// clear resets account-wide cooldown or permanent refusal fields while preserving model cooldowns, strike history, and Used.
 func (s *Status) clear() {
 	s.State, s.At, s.Code, s.Reason, s.Message, s.Resets, s.Seen = "", time.Time{}, 0, "", "", time.Time{}, ""
 	s.Verdict, s.Unverified, s.Kind = "", false, ""
 }
 
-// Key of an account in the ledger
+// ledgerKey formats the ledger map key for a provider and account.
 func ledgerKey(provider, account string) string {
 	return provider + "/" + account
 }
 
-// Where the ledger keeps the account: the profile and the key. The credential outside the accounts is kept by a mark of what it holds, so a
-// new key starts with nothing against it. false for a credential outside the accounts that holds nothing
+// entry returns the profile and ledger key for account, hashing outside credentials by key and identity.
 func (r *Registry) entry(account Account, credential Credential) (string, string, bool) {
 	if account.Name != "" {
 		return account.Fields.Profile(), ledgerKey(account.Provider.ID, account.Name), true
@@ -85,20 +83,20 @@ func (r *Registry) entry(account Account, credential Credential) (string, string
 	return account.Fields.Profile(), ledgerKey(account.Provider.ID, outsideMark+hex.EncodeToString(sum[:8])), true
 }
 
-// Ledger as last read from its file, with the version of the file it was read from and whether it was settled then (fsx.Settled)
+// keptLedger caches a parsed ledger alongside the file version and settled state.
 type keptLedger struct {
 	version string
 	settled bool
 	value   ledger
 }
 
-// Ledgers read so far, by the path of their file
+// ledgers caches parsed account ledgers keyed by file path.
 type ledgers struct {
 	mu   sync.Mutex
 	kept map[string]keptLedger
 }
 
-// Path of the ledger of the profile. Empty while the pool keeps no settings or for a profile of no name
+// ledgerPath returns the path to profile's accounts ledger file, or "" if unavailable.
 func (p *pool) ledgerPath(profile string) string {
 	if p == nil || p.config == nil || profile == "" {
 		return ""
@@ -106,9 +104,7 @@ func (p *pool) ledgerPath(profile string) string {
 	return filepath.Join(p.config.ProfileDir(profile), "state", ledgerFile)
 }
 
-// Ledger of the profile as its file holds it now, read again only when the file changed, or while it had changed too lately when last read
-// for its version to tell a later write: two writes within one tick of the file's times can leave the same version, a new file taking the
-// number of the one it replaced. The cause of every bench is read with its secrets masked
+// ledger loads profile's account ledger, using the cached copy while the file version is settled and unchanged.
 func (p *pool) ledger(profile string) ledger {
 	path := p.ledgerPath(profile)
 	if path == "" {
@@ -123,7 +119,7 @@ func (p *pool) ledger(profile string) ledger {
 	}
 	value, err := fsx.ReadJSON[ledger](path)
 	if err != nil {
-		log.Warn().Str("path", path).Err(err).Msg("The account states could not be read")
+		log.Warn().Str("path", path).Err(err).Msg("Failed to read account ledger")
 	}
 	value = shown(value, profile)
 	p.ledgers.mu.Lock()
@@ -135,8 +131,7 @@ func (p *pool) ledger(profile string) ledger {
 	return value
 }
 
-// The ledger as it is read: the cause of every bench with the secrets the process knows of the profile and every credential shape masked,
-// so a cause kept raw never reaches a reader
+// shown redacts known profile secrets and credential-shaped tokens from ledger messages.
 func shown(l ledger, profile string) ledger {
 	known := redact.GotOf(profile)
 	for key, status := range l.Accounts {
@@ -149,22 +144,21 @@ func shown(l ledger, profile string) ledger {
 	return l
 }
 
-// Changes the ledger of the profile under its lock, the edit given the ledger as the file holds it at that moment
+// changeLedger atomically updates profile's ledger file under an advisory file lock.
 func (p *pool) changeLedger(profile string, edit func(l *ledger)) error {
 	if p == nil || p.config == nil {
 		return nil
 	}
 	if profile == "" {
-		return errors.New("The account has no profile, so its usage record is not saved.")
+		return errors.New("Account does not belong to a profile, so its usage record cannot be saved.")
 	}
 	path := p.ledgerPath(profile)
 	return fsx.Update(path, 0o600, func(old []byte) ([]byte, error) {
 		var l ledger
 		if len(bytes.TrimSpace(old)) > 0 {
 			if err := json.Unmarshal(old, &l); err != nil {
-				// What the file holds can't be read as account states, so they start over: the ledger keeps only what requests learned, and a
-				// file no write could change would keep every limit from being kept
-				log.Warn().Str("path", path).Err(err).Msg("The account states could not be read, so they start over")
+				// Reset unreadable account state because the ledger only stores transient runtime history.
+				log.Warn().Str("path", path).Err(err).Msg("Unreadable account ledger; resetting state")
 				l = ledger{}
 			}
 		}
@@ -180,8 +174,7 @@ func (p *pool) changeLedger(profile string, edit func(l *ledger)) error {
 	})
 }
 
-// Status of the account as the ledger of its profile holds it, the cause of its bench masked. For the credential outside the accounts, the
-// status of the credential found there now
+// Status returns the redacted ledger Status for account.
 func (r *Registry) Status(account Account) Status {
 	credential := Credential{}
 	if account.Name == "" {
@@ -190,8 +183,7 @@ func (r *Registry) Status(account Account) Status {
 	return r.statusWith(account, credential)
 }
 
-// Status of the account that holds the credential, which tells where the ledger keeps the credential outside the accounts. The maps are
-// the reader's own, so no change to them reaches the ledger every reader shares
+// statusWith returns the ledger Status for account and credential with cloned maps and redacted messages.
 func (r *Registry) statusWith(account Account, credential Credential) Status {
 	var status Status
 	if profile, key, ok := r.entry(account, credential); ok && r.pool != nil {
@@ -208,8 +200,7 @@ func (r *Registry) statusWith(account Account, credential Credential) Status {
 	return status
 }
 
-// Changes the status of the account under the lock of its ledger, the edit given the status as the file holds it at that moment. The
-// credential outside the accounts is the one found there now
+// save atomically updates account's ledger status under the file lock.
 func (r *Registry) save(account Account, edit func(status *Status)) error {
 	credential := Credential{}
 	if account.Name == "" {
@@ -222,7 +213,7 @@ func (r *Registry) save(account Account, edit func(status *Status)) error {
 	return r.saveWith(account, credential, edit)
 }
 
-// Changes the status of the account that holds the credential as save does
+// saveWith atomically updates the ledger status for account and credential.
 func (r *Registry) saveWith(account Account, credential Credential, edit func(status *Status)) error {
 	profile, key, ok := r.entry(account, credential)
 	if !ok {
@@ -231,9 +222,7 @@ func (r *Registry) saveWith(account Account, credential Credential, edit func(st
 	return r.saveKey(profile, key, edit)
 }
 
-// Changes the status kept under the key of the profile's ledger: the passed cooldowns and a run of transient benches the key has been quiet
-// since are dropped, and an account with nothing left to keep leaves the ledger. The credential outside the accounts is kept for its
-// present key alone, so what a key it held before ran into goes
+// saveKey updates one ledger entry, pruning expired cooldowns, stale strikes, and empty entries.
 func (r *Registry) saveKey(profile, key string, edit func(status *Status)) error {
 	if r.pool == nil {
 		return nil
@@ -272,8 +261,7 @@ func (r *Registry) saveKey(profile, key string, edit func(status *Status)) error
 	})
 }
 
-// Clears what stands against the account: its limit, its held back models, those a plan leaves out among them, and the count of its
-// transient benches. Whether there was a limit or a held back model
+// Reset clears exhaustion, permanent refusal, all model cooldowns, and strike counts for account.
 func (r *Registry) Reset(account Account) (bool, error) {
 	status := r.Status(account)
 	had := status.State != "" || len(status.Cooldowns) > 0
@@ -286,7 +274,7 @@ func (r *Registry) Reset(account Account) (bool, error) {
 	})
 }
 
-// Carries the ledger along a change of a provider or an account: the statuses of one removed go, those of one renamed move to its new name
+// Follow updates ledger keys when a provider or account is renamed or removed.
 func (c *Credentials) Follow(_ context.Context, cfg *config.Config, change provider.Change) ([]string, error) {
 	err := c.pool.changeLedger(cfg.Profile(), func(l *ledger) {
 		for _, key := range slices.Sorted(maps.Keys(l.Accounts)) {

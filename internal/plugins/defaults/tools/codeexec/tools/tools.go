@@ -21,24 +21,24 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Name of the tool, which its view in a window names too
+// Name is the registered execute_code tool name.
 const Name = "execute_code"
 
 const description = "The agent wants to run a Python script, which can start programs and change files without the checks that commands get. " +
 	"Your answer counts for this run only."
 
 type registrant struct {
-	// Tools a script calls go out through, with their approvals and guards
+	// Registry used to dispatch nested tool calls with approvals and guards.
 	registry *tools.Registry
 	host     *terminal.Terminal
 	packages *packages.Packages
-	// Checks a script against what may not run inside the server
+	// Approval checker for script contents.
 	approvals *approvals.Approvals
-	// Settings of the profile in use, which the schema quotes its limits from
+	// Profile config used to format schema limits.
 	config  *config.Config
 	kernels kernels
 	remotes remotes
-	// Closed as icebath exits, which ends the reaper
+	// Closed on registrant shutdown to stop the background reaper.
 	closed chan struct{}
 }
 
@@ -55,7 +55,7 @@ func (r *registrant) Tools() []tools.Def {
 		Name:    Name,
 		Toolset: "code_execution",
 		Title:   "Python",
-		About:   "Run a Python script that can use the other tools",
+		About:   "Run a Python script that calls other tools",
 		Group:   "Code execution",
 		Icon:    tools.IconShell,
 		Subject: "code",
@@ -72,30 +72,29 @@ func (r *registrant) Tools() []tools.Def {
 		MaxResultChars: 100_000,
 		Effect:         tools.Mutates,
 		Fallible:       true,
-		// The run's own limit stops it, which the profile sets
+		// Per-execution timeout is enforced by the configured setting.
 		Timeout: -1,
 		Search:  tools.Listed,
-		// A script starts any program past the command checks, so it goes with the terminal
+		// Scripts can run arbitrary programs bypassing command approvals.
 		Runs: tools.RunsCode,
-		// A script calls the other tools itself, so a reply that only runs scripts gives the turn its step back
+		// Scripts invoke other tools directly, so script-only turns do not consume a step.
 		Stepless: true,
-		// The kernel's run count and the run's length change on every run, also of a script that did the same thing
+		// Execution count and duration change on every call.
 		Volatile: []string{"duration_seconds", "kernel.execution_count"},
-		// A script's output is long text: a cut keeps the result's JSON object with the output cut short and the status, exit code and time
+		// Keep status and exit scalars visible while truncating long output bodies.
 		Preview: tools.Preview{Long: true, Bodies: []string{"output", "stdout", "stderr"},
 			Scalars: []string{"exit_code", "success", "ok", "status", "duration_s", "duration_seconds"}},
 		Summary: scriptSummary,
 	}}
 }
 
-// Line a pruned result of a script is kept as: the start of the script on one line and how many lines it printed
+// scriptSummary formats a one-line summary for pruned execute_code results.
 func scriptSummary(args map[string]any, _ string, _, lines int) string {
 	preview := strings.ReplaceAll(strs.Clip(tools.SummaryText(args, "code", ""), 60), "\n", " ")
 	return fmt.Sprintf("[execute_code] `%s` (%d lines output)", preview, lines)
 }
 
-// Session owning the call's kernels: its own, or for a subagent's the parent's qualified by the subagent's, so each child of a parent has
-// kernels of its own that the cap of kernels never evicts while it runs
+// owner returns the kernel ownership key, scoping subagent kernels to their parent.
 func owner(call *tools.Call) string {
 	if child := call.Env.Delegated; child != nil && child.Parent != "" {
 		return child.Parent + childQualifier + call.SessionID
@@ -103,10 +102,10 @@ func owner(call *tools.Call) string {
 	return call.SessionID
 }
 
-// What joins a parent's session to its child's in the owner of the child's kernels
+// childQualifier separates parent and child session IDs in owner keys.
 const childQualifier = "::child::"
 
-// Kills the kernels of the session as it ends, a subagent's those it owns under its parent
+// release shuts down all local and remote kernels owned by session.
 func (r *registrant) release(session string) {
 	if session == "" {
 		return
@@ -116,7 +115,7 @@ func (r *registrant) release(session string) {
 	r.remotes.shutdown(owns)
 }
 
-// Kills every kernel as icebath exits
+// Close stops the reaper and shuts down all active kernels.
 func (r *registrant) Close() error {
 	close(r.closed)
 	r.kernels.shutdown(nil)
@@ -124,7 +123,7 @@ func (r *registrant) Close() error {
 	return nil
 }
 
-// Tools a script of the session may call: those of the sandbox set the session offers, the whole set when it offers none of them
+// allowed returns the subset of sandboxTools offered to the session.
 func (r *registrant) allowed(env *tools.Env) []string {
 	var out []string
 	for _, def := range r.registry.Offered(env) {
@@ -135,8 +134,7 @@ func (r *registrant) allowed(env *tools.Env) []string {
 	return out
 }
 
-// Schema listing the tools a script of the session may import, with the limits and the folder of its profile. Every tool and the defaults
-// with no session
+// schema builds the tool schema dynamically from the session's offered tools and profile settings.
 func (r *registrant) schema(env *tools.Env) map[string]any {
 	cfg, set := r.config, sandboxTools
 	if env != nil {
@@ -176,7 +174,7 @@ func (r *registrant) schema(env *tools.Env) map[string]any {
 		"instead of re-loading it. A timed-out or interrupted call loses that state.\n\n" +
 		"Available via `from icebath_tools import ...`:\n\n" + strings.Join(lines, "\n") + "\n\n" +
 		fmt.Sprintf("Limits: %s timeout, max %d tool calls per call. ", limit(cfg.GetDuration(codeconfig.Timeout)), cfg.GetInt(codeconfig.MaxToolCalls)) +
-		"Stdout over 50KB shows head/tail inline, and the FULL text is auto-saved to a file whose path rides in the result.\n\n" + folder + "\n\n" +
+		"Stdout over 50KB shows head/tail inline, and the FULL text is auto-saved to a file with its path included in the result.\n\n" + folder + "\n\n" +
 		"Helpers require imports: `from icebath_tools import json_parse, shell_quote, retry`. json_parse(text) is a tolerant json.loads for terminal() " +
 		"output, shell_quote(s) is shlex.quote for dynamic shell args, and retry(fn, max_attempts=3, delay=2) retries with exponential backoff."
 	return tools.Schema(text, []string{"code"}, map[string]any{
@@ -186,7 +184,7 @@ func (r *registrant) schema(env *tools.Env) map[string]any {
 	})
 }
 
-// Limit of a run as the schema says it: whole minutes as a 5-minute one, otherwise seconds
+// limit formats a duration as N-minute or N-second for schema text.
 func limit(length time.Duration) string {
 	seconds := int(length.Round(time.Second) / time.Second)
 	if seconds > 0 && seconds%60 == 0 {
@@ -195,7 +193,7 @@ func limit(length time.Duration) string {
 	return fmt.Sprintf("%d-second", seconds)
 }
 
-// Runs the call's Python in the session's kernel, here or in its sandbox, past the checks of what may run and the user's approval
+// execute validates arguments, checks approvals, and runs Python in a local or remote kernel.
 func (r *registrant) execute(ctx context.Context, call *tools.Call) string {
 	_, hasCode := call.Args["code"]
 	if _, hasCommand := call.Args["command"]; !hasCode && hasCommand {
@@ -257,7 +255,7 @@ func (r *registrant) execute(ctx context.Context, call *tools.Call) string {
 	return r.local(ctx, call, code, c)
 }
 
-// Kind of a JSON value as an error names it
+// kind returns a readable type name for an invalid code argument.
 func kind(v any) string {
 	switch v.(type) {
 	case bool:
@@ -272,7 +270,7 @@ func kind(v any) string {
 	return fmt.Sprintf("%T", v)
 }
 
-// The group of the tool that runs the agent's scripts, whose options are the code execution section
+// Groups registers the Code execution tool group and settings section.
 func (r *registrant) Groups() []tools.Group {
 	return []tools.Group{{Title: "Code execution", Sections: []string{codeconfig.Key}, Order: 60}}
 }

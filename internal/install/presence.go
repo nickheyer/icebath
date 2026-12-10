@@ -18,51 +18,50 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// What an icebath process is
+// Purpose identifies the role of a running icebath process.
 type Purpose string
 
 const (
-	// icebath server
+	// Background icebath server.
 	Server Purpose = "server"
-	// The app, or a command run once
+	// Interactive app or CLI command.
 	Window Purpose = "window"
 )
 
-// One icebath process of this user as it announced itself
+// Process represents a registered icebath process for the current user.
 type Process struct {
 	PID int `json:"pid"`
-	// Start time as the system reads it, which tells this process from a later one given the same pid
+	// OS process start timestamp used to guard against PID reuse.
 	Start   int64   `json:"start,omitempty"`
 	Purpose Purpose `json:"purpose"`
-	// Install of its program, as ID names it, and the program, links followed
+	// Install ID and resolved binary path.
 	Install string `json:"install"`
 	Program string `json:"program"`
 	Build   Build  `json:"build"`
-	// Settings folder it uses and the profile it works on
+	// Active settings directory and profile name.
 	Settings   string     `json:"settings"`
 	Profile    string     `json:"profile"`
 	Supervisor Supervisor `json:"supervisor"`
 	Since      time.Time  `json:"since"`
-	// Name of its record, which names its lock too
+	// Registry record and lock file base name.
 	key string
 }
 
-// What a process announces of itself
+// Announce configures process registration in the shared registry.
 type Announce struct {
-	// Key of the record, the same as the key of the process's record in its settings folder. One is made when empty
+	// Registry key (generated if empty).
 	Key      string
 	Purpose  Purpose
 	Settings string
 	Profile  string
-	// Start time of a process as the system reads it, false when it can't be read
+	// Optional callback returning the OS start timestamp for pid.
 	Started func(pid int) (int64, bool)
 }
 
-// askPoll is the pause between looks at the asks while one is in hand, and where the system tells of no changes.
+// askPoll is the polling interval when an active request is open or filesystem watches are untrusted.
 const askPoll = time.Second
 
-// Folder of what every icebath of this user shares whatever settings folder each uses: the user's cache folder, otherwise one of the
-// system's temporary folder of this user's own
+// Cache returns the user-wide icebath cache directory shared across settings folders.
 func Cache() string {
 	if dir, err := os.UserCacheDir(); err == nil {
 		return filepath.Join(dir, "icebath")
@@ -70,12 +69,12 @@ func Cache() string {
 	return filepath.Join(os.TempDir(), "icebath-"+strconv.Itoa(os.Getuid()))
 }
 
-// Folder of the record of every icebath process of this user
+// folder returns the directory storing process registry entries.
 func folder() string {
 	return filepath.Join(Cache(), "processes")
 }
 
-// Path of a record or of its lock
+// recordPath returns the JSON record path for key.
 func recordPath(key string) string {
 	return filepath.Join(folder(), key+".json")
 }
@@ -84,12 +83,12 @@ func lockPath(key string) string {
 	return filepath.Join(folder(), key+".lock")
 }
 
-// Whether the process still holds the lock of its record
+// Live reports whether this process still owns its registry file lock.
 func (p Process) Live() bool {
 	return held(p.key)
 }
 
-// Whether a process holds the lock of the record of the key. One free is let go again at once
+// held reports whether another process owns the lock for key.
 func held(key string) bool {
 	release, free, err := fsx.TryLock(lockPath(key))
 	if err != nil {
@@ -102,8 +101,7 @@ func held(key string) bool {
 	return true
 }
 
-// Every live icebath process of this user, this one included, in the order they started. The record of one that ended is removed as it
-// is read
+// Processes returns all live registered icebath processes sorted by start time, pruning stale entries.
 func Processes() []Process {
 	entries, err := os.ReadDir(folder())
 	if err != nil {
@@ -135,18 +133,18 @@ func Processes() []Process {
 	return out
 }
 
-// The processes of the install
+// OfInstall filters processes to those matching install ID.
 func OfInstall(processes []Process, id string) []Process {
 	return slices.DeleteFunc(slices.Clone(processes), func(p Process) bool { return p.Install != id })
 }
 
-// The processes of the settings folder, compared with links followed and case folded where the system folds it
+// OfSettings filters processes to those using settings directory dir.
 func OfSettings(processes []Process, dir string) []Process {
 	want := folded(dir)
 	return slices.DeleteFunc(slices.Clone(processes), func(p Process) bool { return folded(p.Settings) != want })
 }
 
-// Folder as two names of it compare: links followed, and case folded on the systems whose file names ignore it
+// folded normalizes dir by resolving symlinks and lowercasing on case-insensitive filesystems.
 func folded(dir string) string {
 	dir = fsx.Resolved(filepath.Clean(dir))
 	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
@@ -155,29 +153,27 @@ func folded(dir string) string {
 	return dir
 }
 
-// This process in the record of the icebath processes, and the asks it answers
+// Presence manages this process's registry entry and handles incoming coordination requests.
 type Presence struct {
 	self Process
 	busy func() string
 	end  func()
 	mu   sync.Mutex
-	// Releases the lock of the record, nil when none is held
+	// Releases the registry lock, or nil if not registered.
 	release func()
-	// Latest of what asks of others told this process, and the channel closed when the next comes
+	// Latest coordination notice and broadcast channel closed on updates.
 	told   Told
 	change chan struct{}
-	// What each ask in hand told this process last, by its id
+	// Last acknowledgment sent per active request ID.
 	answered map[string]Ack
-	// Why the process ends, once an ask ended it
+	// Exit reason set when a coordination request ends this process.
 	ended string
 	stop  chan struct{}
 	done  chan struct{}
 }
 
-// Announces this process in the record of the icebath processes of this user for as long as it runs, and answers the asks made of it:
-// busy says what is under way in this process that an ask to end waits for, empty when nothing. End ends this process as a stop signal
-// ends it, after which Close says why. Never nil: a record that can't be written leaves the process unseen by the others, which the error
-// says
+// Present registers this process and starts watching for coordination requests. Always returns a non-nil Presence.
+// If registration fails, it also returns an error describing why the process is unreachable.
 func Present(announce Announce, busy func() string, end func()) (*Presence, error) {
 	p := &Presence{busy: busy, end: end, change: make(chan struct{}), answered: map[string]Ack{}, stop: make(chan struct{}),
 		done: make(chan struct{})}
@@ -194,7 +190,7 @@ func Present(announce Announce, busy func() string, end func()) (*Presence, erro
 	}
 	release, free, err := fsx.TryLock(lockPath(p.self.key))
 	if err == nil && !free {
-		err = errors.New("its lock is held by another process")
+		err = errors.New("lock is owned by another process")
 	}
 	if err == nil {
 		p.release = release
@@ -206,14 +202,14 @@ func Present(announce Announce, busy func() string, end func()) (*Presence, erro
 			p.release = nil
 		}
 		close(p.done)
-		return p, fmt.Errorf("This icebath could not register in the process list in %s, so updates and uninstalls from other icebath "+
-			"processes can't reach it: %v.", folder(), err)
+		return p, fmt.Errorf("Failed to register in process registry at %s, so updates and uninstalls from other processes cannot "+
+			"reach this instance: %v.", folder(), err)
 	}
 	go p.watch()
 	return p, nil
 }
 
-// Writes the record as it stands
+// save writes the current process record to disk.
 func (p *Presence) save() error {
 	data, err := json.Marshal(p.self)
 	if err != nil {
@@ -222,7 +218,7 @@ func (p *Presence) save() error {
 	return fsx.Write(recordPath(p.self.key), data, 0o600)
 }
 
-// Rewrites the record with the profile the process's window is on now
+// SetProfile updates the active profile in this process's registry record.
 func (p *Presence) SetProfile(profile string) error {
 	if p == nil {
 		return nil
@@ -236,21 +232,21 @@ func (p *Presence) SetProfile(profile string) error {
 	return p.save()
 }
 
-// This process as the record has it
+// Self returns a snapshot of this process's registry record.
 func (p *Presence) Self() Process {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.self
 }
 
-// What asks of others told this process last, and a channel closed once they tell it more
+// Heard returns the latest coordination notice and a channel that closes when a new notice arrives.
 func (p *Presence) Heard() (Told, <-chan struct{}) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.told, p.change
 }
 
-// Ends this process as a stop signal ends it, Close saying why
+// End triggers process shutdown and prints why on Close.
 func (p *Presence) End(why string) {
 	p.mu.Lock()
 	first := p.ended == ""
@@ -261,7 +257,7 @@ func (p *Presence) End(why string) {
 	}
 }
 
-// Takes this process out of the record and says why it ended when an ask ended it. Nothing for a process that never announced itself
+// Close unregisters this process and prints any request-driven exit reason to stderr.
 func (p *Presence) Close() error {
 	if p == nil {
 		return nil
@@ -284,7 +280,7 @@ func (p *Presence) Close() error {
 	return nil
 }
 
-// Tells the windows of this process what an ask said
+// tell publishes a new coordination notice to listeners.
 func (p *Presence) tell(told Told) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -293,13 +289,8 @@ func (p *Presence) tell(told Told) {
 	p.change = make(chan struct{})
 }
 
-// watch answers the asks that name this process, until Close.
-// It reads the asks when the system reports a change in their folder (fsx.Watch), which happens when an ask is made, settled or removed.
-// It also reads them every askPoll while it has answered an ask that is still open, because this process's own work and the asker's
-// life can change without a change to the ask's file.
-// It also looks every askPoll unless the watch is trusted (fsx.Watch.Trusted), for example on a share, and until the watch has passed
-// its proof in this process. That look is one stat on the folder, and it reads the asks only when the folder's version changed or
-// changed too recently to show a further change (fsx.Settled).
+// watch handles incoming coordination requests until Close using filesystem notifications
+// (falling back to polling when active requests exist or watches are untrusted).
 func (p *Presence) watch() {
 	defer close(p.done)
 	watch := fsx.NewWatch(asksDir())

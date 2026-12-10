@@ -27,10 +27,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// pruned has the dependency, build, cache, version control and backup folders that broad scans skip.
+// Directory names pruned during broad file searches.
 var pruned = tools.Pruned
 
-// protectedHome has the home folders that macOS guards with privacy prompts, which a broad search must not enter.
+// Home subdirectories protected by macOS TCC privacy prompts.
 var protectedHome = []string{"Desktop", "Documents", "Downloads", "Library", "Movies", "Music", "Pictures"}
 
 const (
@@ -58,10 +58,10 @@ var (
 		space + `+\(rev [^)]+\))?` + space + `*$`)
 )
 
-// modeFlags maps each output mode other than matching lines to its flag, which is the same for rg and grep.
+// Output-mode CLI flags shared by ripgrep and grep.
 var modeFlags = map[string]string{"files_only": "-l", "count": "-c"}
 
-// Number text without its leading zeros
+// lineNumber strips leading zeros from a line-number string.
 func lineNumber(digits string) string {
 	if trimmed := strings.TrimLeft(digits, "0"); trimmed != "" {
 		return trimmed
@@ -75,7 +75,7 @@ func window[T any](items []T, offset, limit int) []T {
 	return items[start:min(max(offset+limit, start), len(items))]
 }
 
-// timedOut returns the output without a timed-out run's marker, and the reason that the results stopped.
+// timedOut strips the timeout banner from timed-out output and returns the truncation reason.
 func timedOut(result run) (string, string) {
 	if result.code == 124 {
 		return timeoutMarker.ReplaceAllString(result.output, ""), searchTimeoutMarker
@@ -85,7 +85,7 @@ func timedOut(result run) (string, string) {
 
 func lstrip(s string) string { return strings.TrimLeft(s, " \t\n\r\v\f") }
 
-// Diagnostic lines and match lines of merged output, told apart by their shape
+// splitDiagnostics separates rg, grep, and find diagnostic lines from match output.
 func splitDiagnostics(output string) (string, string) {
 	var diagnostics, payload []string
 	for _, line := range strings.Split(output, "\n") {
@@ -102,7 +102,7 @@ func splitDiagnostics(output string) (string, string) {
 	return strings.Join(diagnostics, "\n"), strings.Join(payload, "\n")
 }
 
-// Diagnostic lines the direct runner left out, summed over its tallies
+// omittedCount sums diagnostic counts omitted by rgDirect.
 func omittedCount(diagnostics string) int {
 	total := 0
 	for _, line := range diff.Split(diagnostics) {
@@ -114,7 +114,7 @@ func omittedCount(diagnostics string) int {
 	return total
 }
 
-// Whether every diagnostic line reports an unreadable path, a partial success
+// permissionOnly reports whether all diagnostic lines are permission-denied errors.
 func permissionOnly(diagnostics string) bool {
 	lines := 0
 	for _, line := range diff.Split(diagnostics) {
@@ -130,7 +130,7 @@ func permissionOnly(diagnostics string) bool {
 	return lines > 0
 }
 
-// Paths the diagnostics say could not be read, once each in the order seen
+// unreadable extracts unique paths from permission-denied diagnostic lines in order.
 func unreadable(diagnostics string) []string {
 	var paths []string
 	for _, line := range diff.Split(diagnostics) {
@@ -149,12 +149,10 @@ func unreadable(diagnostics string) []string {
 	return paths
 }
 
-// matchChars is the character limit for one matching line in a search result, a budget for lines such as minified code. A longer line ends
-// in "...", and read_file reads it in full.
+// matchChars caps matching line length in search output; longer lines end with "...".
 const matchChars = 500
 
-// skippedWarning returns the sentence naming the unreadable paths a search skipped, the first three named and the rest counted: a search over
-// a large tree can skip thousands, and the warning keeps a small budget in the model's context.
+// skippedWarning formats a summary warning naming up to three skipped unreadable paths plus the remaining count.
 func skippedWarning(paths []string, omitted int) string {
 	shown := strings.Join(paths[:min(3, len(paths))], ", ")
 	if extra := max(len(paths)-3, 0) + omitted; extra > 0 {
@@ -164,7 +162,7 @@ func skippedWarning(paths []string, omitted int) string {
 		"incomplete. To include them, fix the permissions or run from an account that can read them."
 }
 
-// skip has a search's unreadable paths and the count that the diagnostics left out.
+// skip tracks unreadable paths encountered during search and the count omitted from diagnostics.
 type skip struct {
 	paths   []string
 	omitted int
@@ -183,7 +181,7 @@ func (s skip) onto(r *searchResult) *searchResult {
 	return r
 }
 
-// Warning with the skipped paths sentence put first
+// before prepends the skipped-paths warning to an existing warning message.
 func (s skip) before(existing string) string {
 	if len(s.paths) == 0 {
 		return existing
@@ -194,7 +192,7 @@ func (s skip) before(existing string) string {
 	return skippedWarning(s.paths, s.omitted) + " " + existing
 }
 
-// mergeWarnings merges the warnings from several root searches into one skipped sentence, then each other warning once.
+// mergeWarnings combines warnings across multi-root searches into a single skipped-paths summary and unique trailing notes.
 func mergeWarnings(children []*searchResult, found bool) []string {
 	total := 0
 	var shown, rest []string
@@ -229,7 +227,7 @@ func mergeWarnings(children []*searchResult, found bool) []string {
 	return append([]string{skippedWarning(shown, max(total-len(shown), 0))}, rest...)
 }
 
-// Path, line number and content of a context line, split at its rightmost -N- separator
+// contextLine parses a search context line split at its rightmost -N- separator.
 func contextLine(line string) (string, string, string, bool) {
 	if line == "" || line == "--" {
 		return "", "", "", false
@@ -242,7 +240,7 @@ func contextLine(line string) (string, string, string, bool) {
 	return line[:m[0]], line[m[2]:m[3]], line[m[1]:], true
 }
 
-// Whether a content regex wants a line break: a newline in it, or \n after an even run of backslashes
+// wantsNewline reports whether pattern contains a literal newline or an unescaped \n sequence.
 func wantsNewline(pattern string) bool {
 	if strings.Contains(pattern, "\n") {
 		return true
@@ -263,7 +261,7 @@ func wantsNewline(pattern string) bool {
 	return false
 }
 
-// newlineNote adds a note when a line-oriented search did not find a regex that requires a line break, which it can never match.
+// newlineNote adds an explanatory warning when a line-oriented search returns zero matches for a pattern containing \n.
 func newlineNote(r *searchResult, pattern string) *searchResult {
 	if r.total != 0 || !wantsNewline(pattern) {
 		return r
@@ -277,7 +275,7 @@ func newlineNote(r *searchResult, pattern string) *searchResult {
 	return r
 }
 
-// Search result of rg or grep output, failing only when an exit status of 2 left nothing that matched
+// parseSearch parses rg or grep output into a searchResult, treating exit code 2 with only permission errors as partial.
 func parseSearch(result run, mode string, limit, offset, around int, warning string) *searchResult {
 	output, reason := timedOut(result)
 	diagnostics, payload := splitDiagnostics(output)
@@ -377,7 +375,7 @@ func parseSearch(result run, mode string, limit, offset, around int, warning str
 		limitReason: reason, warning: warning})
 }
 
-// Whether every root is a POSIX path on a macOS machine
+// posixRoots reports whether all roots are POSIX-style paths on macOS.
 func posixRoots(roots []string) bool {
 	if runtime.GOOS != "darwin" {
 		return false
@@ -385,7 +383,7 @@ func posixRoots(roots []string) bool {
 	return !slices.ContainsFunc(roots, func(root string) bool { return driveRoot.MatchString(root) || strings.Contains(root, `\`) })
 }
 
-// Whether the path exists where commands run
+// exists checks whether path exists in the active terminal environment.
 func (o *ops) exists(path string) (bool, run) {
 	if o.native {
 		return fsx.Exists(o.full(path)), run{}
@@ -394,7 +392,7 @@ func (o *ops) exists(path string) (bool, run) {
 	return strings.Contains(result.output, "exists"), result
 }
 
-// Content regex or file name glob search, with several paths in one searched together and macOS privacy folders skipped
+// search runs content or filename searches across single or comma/space-separated roots, skipping protected macOS folders.
 func (o *ops) search(pattern, path, target, glob string, limit, offset int, mode string, around int, order string) *searchResult {
 	if target == "files" && order != "discovery" && order != "modified" {
 		return &searchResult{err: "Invalid file search order " + strconv.Quote(order) + ". Expected 'discovery' or 'modified'."}
@@ -435,7 +433,7 @@ func (o *ops) search(pattern, path, target, glob string, limit, offset int, mode
 	return result
 }
 
-// notFound returns a missing search root's error with up to five similar entries from its folder.
+// notFound builds a missing-path error with up to five similar entries from the parent directory.
 func (o *ops) notFound(path string) *searchResult {
 	parent := dirname(path)
 	if parent == "" {
@@ -460,7 +458,7 @@ func (o *ops) notFound(path string) *searchResult {
 	return &searchResult{err: strings.Join(parts, ". ")}
 }
 
-// searchSeveral searches every existing part of a path with several parts, split at commas or whitespace. A single part returns nil.
+// searchSeveral splits multi-root path strings on commas or whitespace and merges results across existing roots.
 func (o *ops) searchSeveral(pattern, path, target, glob string, limit, offset int, mode string, around int, order string) *searchResult {
 	var parts []string
 	if strings.Contains(path, ",") {
@@ -510,9 +508,9 @@ func (o *ops) searchSeveral(pattern, path, target, glob string, limit, offset in
 		}
 		merged.matches, merged.files = window(merged.matches, 0, limit), window(merged.files, 0, limit)
 	}
-	note := fmt.Sprintf("path contained %d entries, and the %d that exist were searched", len(parts), len(existing))
+	note := fmt.Sprintf("path contained %d entries, and %d existing entries were searched", len(parts), len(existing))
 	if len(missing) > 0 {
-		note += ". Skipped the missing " + strings.Join(missing[:min(3, len(missing))], ", ")
+		note += ". Skipped missing paths: " + strings.Join(missing[:min(3, len(missing))], ", ")
 		if len(missing) > 3 {
 			note += fmt.Sprintf(" (+%d more)", len(missing)-3)
 		}
@@ -533,7 +531,7 @@ func (o *ops) searchSeveral(pattern, path, target, glob string, limit, offset in
 	return merged
 }
 
-// Path relative to a root and whether it is under it, POSIX style
+// relativeTo returns target relative to root in POSIX form and reports whether target is within root.
 func relativeTo(target, root string) (string, bool) {
 	t, r := strings.Split(strings.Trim(posixClean(target), "/"), "/"), strings.Split(strings.Trim(posixClean(root), "/"), "/")
 	if r[0] == "" {
@@ -545,7 +543,7 @@ func relativeTo(target, root string) (string, bool) {
 	return strings.Join(t[len(r):], "/"), true
 }
 
-// macOS privacy folders under the search root, relative to it, when the root is the home or above it on a macOS machine's own files
+// exclusions returns relative paths of macOS TCC-protected folders under path when searching broadly on a local macOS host.
 func (o *ops) exclusions(path string) []string {
 	if runtime.GOOS != "darwin" || !o.host || o.lease.Backend.Remote {
 		return nil
@@ -564,10 +562,10 @@ func (o *ops) exclusions(path string) []string {
 	return out
 }
 
-// One privacy folder to prune: the root it hangs off and its relative and absolute paths
+// exclusion represents a protected directory to prune relative to a search root.
 type exclusion struct{ root, relative, absolute string }
 
-// Privacy folders to prune across the roots, once each, never one the caller searches itself
+// effectiveExclusions deduplicates protected directories across roots, skipping any root explicitly targeted by the caller.
 func (o *ops) effectiveExclusions(roots []string) []exclusion {
 	normalized := func(root string) string {
 		if !strings.HasPrefix(root, "/") {
@@ -594,7 +592,7 @@ func (o *ops) effectiveExclusions(roots []string) []exclusion {
 	return out
 }
 
-// Filename walks running, by environment and root, so two never walk the same tree at once
+// walks serializes concurrent filename searches over overlapping root directories.
 type walks struct {
 	mu      sync.Mutex
 	changed chan struct{}
@@ -603,7 +601,7 @@ type walks struct {
 
 func newWalks() *walks { return &walks{changed: make(chan struct{}), active: map[string]bool{}} }
 
-// walkKeys returns the walk roots' keys in this environment.
+// walkKeys computes deduplicated lock keys for roots in the active environment.
 func (o *ops) walkKeys(roots []string) []string {
 	var keys []string
 	for _, root := range roots {
@@ -619,8 +617,7 @@ func (o *ops) walkKeys(roots []string) []string {
 	return keys
 }
 
-// acquire claims every walk root at once, and waits while another walk has a claimed root. It returns false when the call was
-// interrupted.
+// acquire claims all walk keys atomically, waiting until overlapping walks finish or ctx is canceled.
 func (w *walks) acquire(ctx context.Context, keys []string) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -656,7 +653,7 @@ func (w *walks) release(keys []string) {
 	w.changed = make(chan struct{})
 }
 
-// Error unless the ripgrep at the path reports version 14 or newer, which sorts by modification time. Asked once per path
+// orderError verifies that ripgrep supports --sortr=modified (v14+) and caches the result per binary.
 func (o *ops) orderError(executable string) string {
 	o.cache.mu.Lock()
 	cached, ok := o.cache.ordered[executable]
@@ -690,14 +687,13 @@ func firstOr(m []string, i int) string {
 	return ""
 }
 
-// Hint for a content search that found nothing, from the first quick rg count that does: case blind, hidden or ignored files, or the
-// pattern taken literally
+// zeroHint probes empty content searches with -i, --hidden/--no-ignore, and -F to explain why no matches appeared.
 func (o *ops) zeroHint(pattern, path, glob string) string {
 	executable := o.rg()
 	if executable == "" {
 		return ""
 	}
-	// Each probe's flags, its match noun, and its hint with the matches, the files and their names filled in
+	// Probes for case-insensitive, hidden/ignored, and literal-string fallback counts.
 	probes := []struct {
 		flags    []string
 		match    string
@@ -743,7 +739,7 @@ func (o *ops) zeroHint(pattern, path, glob string) string {
 	return ""
 }
 
-// Globs that prune the heavy folders at the root and at any depth
+// pruneGlobs returns ripgrep --glob exclusions for directories in pruned.
 func pruneGlobs() []string {
 	var out []string
 	for _, name := range pruned {
@@ -752,7 +748,7 @@ func pruneGlobs() []string {
 	return out
 }
 
-// toolPath returns the path in a local program's format, with a forward-slash drive form on Windows.
+// toolPath formats p for local CLI tools, converting Windows drive paths to forward slashes.
 func (o *ops) toolPath(p string) string {
 	if windows && o.host && p != "" {
 		return strings.ReplaceAll(msysToWindows(p), `\`, "/")
@@ -760,7 +756,7 @@ func (o *ops) toolPath(p string) string {
 	return p
 }
 
-// Words joined as one shell command, each quoted, the first as an executable
+// shell quotes an argv slice into a single shell command line.
 func (o *ops) shell(argv []string) string {
 	words := make([]string, len(argv))
 	for i, word := range argv {
@@ -773,8 +769,7 @@ func (o *ops) shell(argv []string) string {
 	return strings.Join(words, " ")
 }
 
-// First fetch lines of an rg run in the folder, the call's folder when empty: straight on this machine when direct access is on, through
-// the shell and head otherwise. Diagnostics kept ahead of the lines when asked
+// rgBounded runs ripgrep capped at fetch output lines, using direct process execution when native I/O is enabled.
 func (o *ops) rgBounded(argv []string, dir string, fetch, timeout int, diagnostics bool) run {
 	if o.native {
 		return o.rgDirect(argv, dir, fetch, timeout, diagnostics)
@@ -790,7 +785,7 @@ func (o *ops) rgBounded(argv []string, dir string, fetch, timeout int, diagnosti
 	return o.exec(command+" | head -n "+strconv.Itoa(fetch), "", time.Duration(timeout)*time.Second)
 }
 
-// rgDirect runs rg as a local process with the command environment, and reads its output until fetch lines or the deadline.
+// rgDirect executes ripgrep locally, reading up to fetch stdout lines until timeout or completion.
 func (o *ops) rgDirect(argv []string, dir string, fetch, timeout int, diagnostics bool) run {
 	if dir == "" {
 		dir = o.base
@@ -870,7 +865,7 @@ func (o *ops) rgDirect(argv []string, dir string, fetch, timeout int, diagnostic
 	if bounded {
 		cmd.Process.Kill()
 	}
-	// Every diagnostic is read before Wait closes the pipe it comes through: rg ends, killed or by the deadline, and its stderr with it
+	// Drain stderr before Wait closes the pipe.
 	<-errDone
 	waitErr := cmd.Wait()
 	output := decode(lines)
@@ -897,7 +892,7 @@ func (o *ops) rgDirect(argv []string, dir string, fetch, timeout int, diagnostic
 	return run{output: output, code: code}
 }
 
-// File name glob search across roots through rg's files mode, with folders found through find, otherwise a bounded find
+// searchFiles searches for filenames matching pattern across roots using ripgrep --files or bounded find.
 func (o *ops) searchFiles(pattern string, roots []string, several bool, limit, offset int, order string) *searchResult {
 	glob := pattern
 	if strings.HasPrefix(pattern, "**/") || strings.Contains(pattern, "/") {
@@ -975,7 +970,7 @@ func (o *ops) searchFiles(pattern string, roots []string, several bool, limit, o
 		limitReason: reason, warning: partial, skipped: unreadable(strings.Join(diagnostics, "\n"))}
 }
 
-// hiddenPrune returns the find clause that prunes hidden folders except the chosen roots.
+// hiddenPrune builds a find expression pruning hidden directories other than explicit roots.
 func hiddenPrune(roots []string) string {
 	var exemptions strings.Builder
 	for _, root := range roots {
@@ -984,7 +979,7 @@ func hiddenPrune(roots []string) string {
 	return `\( -type d -name '.*'` + exemptions.String() + ` \) -prune`
 }
 
-// pruneExpr returns the find clause that prunes the paths.
+// pruneExpr builds a find -prune expression for paths.
 func (o *ops) pruneExpr(paths []string) string {
 	terms := make([]string, len(paths))
 	for i, p := range paths {
@@ -993,7 +988,7 @@ func (o *ops) pruneExpr(paths []string) string {
 	return `\( ` + strings.Join(terms, " -o ") + ` \) -prune`
 }
 
-// splitFind returns a find run's paths and diagnostics, without the times for a modified order.
+// splitFind separates find output paths from diagnostics, stripping mtime prefixes when order is "modified".
 func splitFind(output, order string) ([]string, []string) {
 	var found, diagnostics []string
 	for _, line := range diff.Split(output) {
@@ -1015,7 +1010,7 @@ func digitsOnly(s string) bool {
 	return s != "" && !strings.ContainsFunc(s, func(r rune) bool { return r < '0' || r > '9' })
 }
 
-// Failure or partial warning of a bounded find run from its exit status and diagnostics
+// findVerdict interprets find's exit code and diagnostics into a hard error or partial-results warning.
 func findVerdict(code int, found, diagnostics []string, fetch int, order string) (*searchResult, string) {
 	cut := code == 141 && len(found) >= fetch
 	if code != 0 && code != 1 && code != 124 && !cut {
@@ -1060,7 +1055,7 @@ func findVerdict(code int, found, diagnostics []string, fetch int, order string)
 	return nil, "find traversal skipped one or more unreadable paths (restricted permissions), so results are partial."
 }
 
-// Whether a search root of this machine's files is the file system root, the home, or above the home
+// broadRoot reports whether root covers the filesystem root or user home directory on a local host.
 func (o *ops) broadRoot(root string) bool {
 	if !o.host {
 		return false
@@ -1081,7 +1076,7 @@ func (o *ops) broadRoot(root string) bool {
 	return fsx.Within(homeDir, target)
 }
 
-// newestFirst orders a search's paths newest first by the environment's times, with vanished paths last.
+// newestFirst sorts paths by descending mtime in the active environment, placing missing paths last.
 func (o *ops) newestFirst(paths []string) []string {
 	if len(paths) < 2 {
 		return paths
@@ -1116,7 +1111,7 @@ func (o *ops) newestFirst(paths []string) []string {
 	return out
 }
 
-// Whether the root or a folder above it is hidden
+// hiddenRoot reports whether root or any ancestor component is a hidden directory.
 func (o *ops) hiddenRoot(root string) bool {
 	if !strings.HasPrefix(root, "/") && !filepath.IsAbs(root) {
 		root = join(o.base, root)
@@ -1129,7 +1124,7 @@ func (o *ops) hiddenRoot(root string) bool {
 	return false
 }
 
-// Paths without those inside a hidden folder below the root
+// withoutHidden filters out paths located inside hidden subdirectories below root.
 func (o *ops) withoutHidden(paths []string, root string) []string {
 	var out []string
 	for _, p := range paths {
@@ -1145,7 +1140,7 @@ func (o *ops) withoutHidden(paths []string, root string) []string {
 	return out
 }
 
-// Paths without those git ignores, when the root is in a git worktree
+// withoutIgnored removes gitignored paths when root is inside a git worktree.
 func (o *ops) withoutIgnored(paths []string, root string) []string {
 	if len(paths) == 0 || o.exec("git -C "+o.path(root)+" rev-parse --is-inside-work-tree >/dev/null 2>&1", "", 10*time.Second).code != 0 {
 		return paths
@@ -1155,7 +1150,7 @@ func (o *ops) withoutIgnored(paths []string, root string) []string {
 	return slices.DeleteFunc(slices.Clone(paths), func(p string) bool { return ignored[p] })
 }
 
-// Folders below the root matching the glob, found through find so empty folders show up too
+// folders finds matching subdirectories under root using find so empty directories are included.
 func (o *ops) folders(glob, root string, fetch int) ([]string, string) {
 	if fetch <= 0 || !o.has("find") {
 		return nil, ""
@@ -1185,7 +1180,7 @@ func (o *ops) folders(glob, root string, fetch int) ([]string, string) {
 	return window(o.newestFirst(dirs), 0, fetch), reason
 }
 
-// File name search through rg's files mode with the privacy folders excluded, folders that match added from find
+// searchFilesRg runs ripgrep --files with privacy exclusions and merges matching directories from find.
 func (o *ops) searchFilesRg(glob string, roots []string, several bool, limit, offset int, order, executable string) *searchResult {
 	if !strings.Contains(glob, "/") && !strings.HasPrefix(glob, "*") {
 		glob = "*" + glob
@@ -1290,7 +1285,7 @@ func (o *ops) searchFilesRg(glob string, roots []string, several bool, limit, of
 		limitReason: reason, warning: warning})
 }
 
-// Longest folder every path is under
+// commonPath returns the deepest shared ancestor directory across paths.
 func commonPath(paths []string) string {
 	common := strings.Split(strings.Trim(paths[0], "/"), "/")
 	for _, p := range paths[1:] {
@@ -1304,7 +1299,7 @@ func commonPath(paths []string) string {
 	return "/" + strings.Join(common, "/")
 }
 
-// Content search through rg, otherwise grep, with a hint when nothing matched and grep's note on regexes that want a line break
+// searchContent searches file contents with ripgrep or grep, adding zero-match and multiline hints when relevant.
 func (o *ops) searchContent(pattern, path, glob string, limit, offset int, mode string, around int) *searchResult {
 	usedRg := o.has("rg")
 	var result *searchResult
@@ -1331,7 +1326,7 @@ func (o *ops) searchContent(pattern, path, glob string, limit, offset int, mode 
 	return newlineNote(result, pattern)
 }
 
-// Content search with ripgrep, lines capped in width, multiline for a regex that wants a line break
+// searchRg runs a ripgrep content search with line width caps and automatic multiline mode for \n patterns.
 func (o *ops) searchRg(pattern, path, glob string, limit, offset int, mode string, around int) *searchResult {
 	argv := []string{o.rg(), "--line-number", "--no-heading", "--with-filename"}
 	if mode != "files_only" && mode != "count" {
@@ -1365,7 +1360,7 @@ func (o *ops) searchRg(pattern, path, glob string, limit, offset int, mode strin
 	return parseSearch(o.rgBounded(argv, "", fetch, 60, true), mode, limit, offset, around, note)
 }
 
-// grepWords returns a grep's arguments: the head, the context lines around each match, the include glob, the mode flag and the pattern.
+// grepWords constructs quoted grep CLI arguments for context, include glob, output mode, and pattern.
 func grepWords(head []string, pattern, mode string, around int, glob string) []string {
 	words := slices.Clone(head)
 	if around > 0 {
@@ -1380,7 +1375,7 @@ func grepWords(head []string, pattern, mode string, around int, glob string) []s
 	return append(words, "-e", quote(pattern))
 }
 
-// Recursive grep that skips hidden folders, through find when the root needs pruning
+// searchGrep runs recursive grep skipping hidden directories, using find when exclusions are required.
 func (o *ops) searchGrep(pattern, path, glob string, limit, offset int, mode string, around int) *searchResult {
 	var protected []string
 	for _, item := range o.exclusions(path) {

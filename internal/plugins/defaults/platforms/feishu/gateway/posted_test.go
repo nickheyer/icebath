@@ -33,20 +33,20 @@ func TestFeishuPostsAtAnotherAddress(t *testing.T) {
 		gateway.Webhook(b).Posted(answer, httptest.NewRequest(http.MethodPost, "/api/platforms/feishu/events", strings.NewReader(body)))
 		return answer.Code, answer.Body.String()
 	}
-	// A bot that hears over the connection it keeps open takes no posts, whoever sends them
+	// WebSocket-mode bots reject incoming webhook HTTP posts.
 	if status, said := hand(connect(nil), `{"challenge":"c","token":"WORD","type":"url_verification"}`); status != http.StatusNotFound ||
-		!strings.Contains(said, "does not accept posts") {
-		t.Errorf("a bot that hears over its own connection answered a post with %d %q", status, said)
+		!strings.Contains(said, "does not accept webhook posts") {
+		t.Errorf("WebSocket bot returned %d %q for webhook post", status, said)
 	}
-	// One that hears by posts takes those handed to it from the address of the HTTP API, with nothing listening of its own
+	// Webhook-mode bots without a dedicated listener accept events via the built-in API handler.
 	posted := connect(map[string]any{feishuconfig.Connection: feishuconfig.Webhook, feishuconfig.WebhookListen: "", feishuconfig.VerificationToken: "WORD"})
 	if posted.address != "" {
-		t.Fatalf("a bot with no address of its own listens at %q", posted.address)
+		t.Fatalf("expected empty listener address, got %q", posted.address)
 	}
 	if status, said := hand(posted, `{"challenge":"c-1","token":"WORD","type":"url_verification"}`); status != http.StatusOK || !strings.Contains(said, "c-1") {
-		t.Errorf("the check of the address was answered %d %q", status, said)
+		t.Errorf("URL verification returned %d %q", status, said)
 	}
 	if status, _ := hand(posted, `{"challenge":"c-1","token":"WRONG","type":"url_verification"}`); status/100 == 2 {
-		t.Errorf("a post with the wrong word was answered %d", status)
+		t.Errorf("invalid verification token returned %d", status)
 	}
 }

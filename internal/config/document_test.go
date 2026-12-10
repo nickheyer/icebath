@@ -14,24 +14,24 @@ func TestRenameInPlace(t *testing.T) {
 		path     []string
 		to       string
 		caseless bool
-		// The text renaming comes to, the rendered text before it with these replaced, in order
+		// Substrings expected to change in order during rendering.
 		from, into []string
 	}{
-		"keeps its place, its comments and its references": {
+		"preserves order, comments, and references": {
 			text: "# my servers\nnet:\n  servers:\n    # the first\n    one: # runs here\n      command: run\n      url: ${NET_URL}\n" +
 				"    # the second\n    two:\n      command: go\n",
 			path: []string{"net", "servers", "one"}, to: "three", from: []string{"    one:"}, into: []string{"    three:"},
 		},
-		"keeps its anchor, the aliases of it still standing for it": {
+		"preserves anchors for existing aliases": {
 			text: "net:\n  servers:\n    one: &base\n      command: run\n    two: *base\n",
 			path: []string{"net", "servers", "one"}, to: "three", from: []string{"    one: &base"}, into: []string{"    three: &base"},
 		},
-		"spells a name again where names ignore case": {
+		"recases key in case-insensitive mapping": {
 			text: "net:\n  headers:\n    # who calls\n    Authorization: Bearer ${TOKEN}\n    Accept: text/plain\n",
 			path: []string{"net", "headers", "Authorization"}, to: "authorization", caseless: true,
 			from: []string{"    Authorization: Bearer"}, into: []string{"    authorization: Bearer"},
 		},
-		"quotes a name that would read as another kind": {
+		"quotes numeric key name": {
 			text: "net:\n  servers:\n    one:\n      command: run\n",
 			path: []string{"net", "servers", "one"}, to: "123", from: []string{"    one:"}, into: []string{`    "123":`},
 		},
@@ -61,20 +61,20 @@ func TestRenameInPlace(t *testing.T) {
 			want := string(before)
 			for i := range tc.from {
 				if !strings.Contains(want, tc.from[i]) {
-					t.Fatalf("the text before holds no %q:\n%s", tc.from[i], before)
+					t.Fatalf("missing %q in initial text:\n%s", tc.from[i], before)
 				}
 				want = strings.Replace(want, tc.from[i], tc.into[i], 1)
 			}
 			if string(after) != want {
-				t.Fatalf("renamed, the text reads\n%s\nrather than\n%s", after, want)
+				t.Fatalf("after rename:\n%s\nwant:\n%s", after, want)
 			}
-			// Every comment the user wrote is there still
+			// Preserve all existing comments.
 			for line := range strings.SplitSeq(tc.text, "\n") {
 				if _, comment, ok := strings.Cut(line, "# "); ok && !strings.Contains(string(after), comment) {
-					t.Fatalf("renamed, the text lost the comment %q:\n%s", comment, after)
+					t.Fatalf("lost comment %q after rename:\n%s", comment, after)
 				}
 			}
-			// What it reads as afterwards is what it read as before, under the new name
+			// Decoded value matches under the new key.
 			_, settings, err := parse(after)
 			if err != nil {
 				t.Fatal(err)
@@ -84,7 +84,7 @@ func TestRenameInPlace(t *testing.T) {
 			old, _ := lookup(was, keyPathOf(tc.path))
 			now, _ := lookup(settings, keyPathOf(append(append([]string{}, parent...), tc.to)))
 			if !equal(old, now) {
-				t.Fatalf("the entry held %v and holds %v", old, now)
+				t.Fatalf("decoded value changed from %v to %v", old, now)
 			}
 		})
 	}
@@ -98,15 +98,15 @@ func TestRenameRefusesATakenName(t *testing.T) {
 	}
 	_, err := rename(content(&doc), keyPathOf([]string{"net", "servers", "one"}), "two", false)
 	if _, taken := errors.AsType[*takenError](err); !taken {
-		t.Fatalf("renamed over another entry: %v", err)
+		t.Fatalf("expected takenError for exact collision, got %v", err)
 	}
-	// Where names ignore case, a name another entry spells otherwise is taken too
+	// Case-insensitive mappings also reject differing-case collisions.
 	_, err = rename(content(&doc), keyPathOf([]string{"net", "servers", "one"}), "TWO", true)
 	if _, taken := errors.AsType[*takenError](err); !taken {
-		t.Fatalf("renamed over another entry in another case: %v", err)
+		t.Fatalf("expected takenError for case-insensitive collision, got %v", err)
 	}
 	if renamed, err := rename(content(&doc), keyPathOf([]string{"net", "servers", "none"}), "three", false); renamed || err != nil {
-		t.Fatalf("renamed an entry that is not there: %v %v", renamed, err)
+		t.Fatalf("rename missing entry = (%v, %v), want (false, nil)", renamed, err)
 	}
 }
 
@@ -131,11 +131,11 @@ func TestRenameTakesANameThroughAMerge(t *testing.T) {
 	servers, _ := lookup(settings, keyPathOf([]string{"net", "servers"}))
 	held, _ := servers.(map[string]any)
 	if _, there := held["one"]; there || Dig(held, "three.command") != "run" || Dig(held, "two.command") != "go" {
-		t.Fatalf("the servers hold %v:\n%s", held, after)
+		t.Fatalf("unexpected servers map %v:\n%s", held, after)
 	}
 }
 
-// Path of the names, each answering only as it is written
+// keyPathOf constructs an exact-match keyPath from parts.
 func keyPathOf(parts []string) keyPath {
 	var path keyPath
 	for _, part := range parts {

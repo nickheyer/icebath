@@ -20,12 +20,12 @@ const (
 	nsS      = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 	nsRel    = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 	nsPkgRel = "http://schemas.openxmlformats.org/package/2006/relationships"
-	// Rows read of each sheet, and columns of each row
+	// Per-sheet row and column extraction caps.
 	maxSheetRows = 5000
 	maxSheetCols = 256
 )
 
-// Text of the paragraphs of word/document.xml with their tabs and breaks, ruby guide text left out
+// docx extracts paragraph text from a DOCX archive, preserving tabs and line breaks and omitting ruby phonetic text.
 func docx(data []byte) (string, error) {
 	pkg, err := openPackage(data, "DOCX")
 	if err != nil {
@@ -59,7 +59,7 @@ func docx(data []byte) (string, error) {
 	return joined(lines, "DOCX has no extractable text")
 }
 
-// Visible worksheets as rows of tab separated cells under a heading each
+// xlsx extracts visible worksheets from an XLSX archive as tab-separated rows.
 func xlsx(data []byte) (string, error) {
 	pkg, err := openPackage(data, "XLSX")
 	if err != nil {
@@ -121,7 +121,7 @@ func xlsx(data []byte) (string, error) {
 	return joined(lines, "XLSX has no visible sheets with content")
 }
 
-// Rows of a worksheet, capped in rows and columns, the blank rows at its end dropped. Reading stops at the row cap
+// sheetRows decodes up to maxSheetRows from a worksheet XML stream and trims trailing blank rows.
 func sheetRows(decoder *xml.Decoder, shared []string) ([][]string, error) {
 	var rows [][]string
 	var tree treeBuilder
@@ -152,7 +152,7 @@ func sheetRows(decoder *xml.Decoder, shared []string) ([][]string, error) {
 	return rows, nil
 }
 
-// Cells of a row by column, a cell without a reference taking the column after the last one placed
+// rowValues extracts cell values from a row element indexed by column.
 func rowValues(row *element, shared []string) []string {
 	cells := map[int]string{}
 	last := -1
@@ -173,7 +173,7 @@ func rowValues(row *element, shared []string) []string {
 	return values
 }
 
-// Zero based column of a cell reference from its letters, counted past the column cap without overflowing
+// column converts an Excel cell reference (e.g. "AB12") to a 0-based column index.
 func column(ref string) int {
 	n := 0
 	for _, r := range ref {
@@ -185,7 +185,7 @@ func column(ref string) int {
 	return max(n-1, 0)
 }
 
-// Shown value of a cell: shared or inline string, boolean, error, or the stored value
+// cellValue resolves a cell's display value from shared strings, inline strings, booleans, errors, or raw values.
 func cellValue(cell *element, shared []string) string {
 	value := cell.child(nsS, "v").textOf()
 	switch cell.attr("", "t", "") {
@@ -215,7 +215,7 @@ func cellValue(cell *element, shared []string) string {
 	return value
 }
 
-// Text of a shared or inline string, its runs joined and its phonetic guides left out
+// richText concatenates text runs from a shared or inline string element, omitting phonetic guides.
 func richText(item *element) string {
 	var b strings.Builder
 	for _, child := range item.children {
@@ -232,16 +232,16 @@ func richText(item *element) string {
 	return b.String()
 }
 
-// Office document's zip package with its entries by name, the last of a repeated name winning
+// officePackage indexes zip entries by name for a DOCX or XLSX archive.
 type officePackage struct {
 	files map[string]*zip.File
-	// DOCX or XLSX, naming it in errors
+	// Archive format label used in error messages ("DOCX" or "XLSX").
 	kind string
 }
 
 func openPackage(data []byte, kind string) (*officePackage, error) {
 	reader, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
-	// Entries are only read by name, so names that would be unsafe to extract to are no concern
+	// Entries are read in memory by name, so path-traversal extraction errors can be ignored.
 	if err != nil && !errors.Is(err, zip.ErrInsecurePath) {
 		return nil, packageFailure(kind, err)
 	}
@@ -262,7 +262,7 @@ func packageFailure(kind string, err error) error {
 	return fail("Not a valid %s: %s", kind, err.Error())
 }
 
-// Runs read over a decoder of the entry, a damaged archive failing with an *Error and a malformed part with the decoder's error
+// decode opens archive entry name and runs read with an encoding-aware XML decoder.
 func (p *officePackage) decode(name string, read func(*xml.Decoder) error) error {
 	rc, err := p.files[name].Open()
 	if err != nil {
@@ -277,7 +277,7 @@ func (p *officePackage) decode(name string, read func(*xml.Decoder) error) error
 	return err
 }
 
-// Reader of an archive entry keeping the error reading it failed with
+// entryReader wraps an archive entry reader to capture underlying I/O or decompression errors.
 type entryReader struct {
 	reader io.Reader
 	err    error
@@ -291,7 +291,7 @@ func (r *entryReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// Root element of an XML part. An optional part that is missing or malformed giving nil
+// part parses XML archive entry name into an element tree, returning nil if optional and missing or malformed.
 func (p *officePackage) part(name string, optional bool) (*element, error) {
 	if _, ok := p.files[name]; !ok {
 		if optional {
@@ -316,8 +316,7 @@ func (p *officePackage) part(name string, optional bool) (*element, error) {
 	return root, nil
 }
 
-// Decoder of an XML document in UTF-8, UTF-16 or UTF-32, or in the encoding its declaration names. A byte order mark or the zero
-// bytes of UTF-16 and UTF-32 outranking the declaration
+// xmlDecoder creates an XML decoder handling UTF-8/16/32 BOMs, zero-byte detection, and declared charsets.
 func xmlDecoder(r io.Reader) *xml.Decoder {
 	buffered := bufio.NewReader(r)
 	head, _ := buffered.Peek(4)
@@ -337,7 +336,7 @@ func xmlDecoder(r io.Reader) *xml.Decoder {
 	return decoder
 }
 
-// Element of an XML part: its name, its attributes, the text before its first child, and its child elements
+// element represents a parsed XML node.
 type element struct {
 	name     xml.Name
 	attrs    []xml.Attr
@@ -345,17 +344,17 @@ type element struct {
 	children []*element
 }
 
-// Elements built from the tokens of a decoder
+// treeBuilder constructs an element tree from streaming XML tokens.
 type treeBuilder struct {
 	open []*element
 }
 
-// Whether an element is open
+// building reports whether an element is currently open.
 func (b *treeBuilder) building() bool {
 	return len(b.open) > 0
 }
 
-// Takes the next token, returning the outermost element once it closes
+// take consumes token and returns the completed root element when its closing tag is reached.
 func (b *treeBuilder) take(token xml.Token) *element {
 	switch t := token.(type) {
 	case xml.StartElement:
@@ -377,7 +376,7 @@ func (b *treeBuilder) take(token xml.Token) *element {
 	return nil
 }
 
-// Root element of a whole XML document
+// parseXML parses a complete XML document from decoder.
 func parseXML(decoder *xml.Decoder) (*element, error) {
 	var tree treeBuilder
 	var root *element
@@ -416,7 +415,7 @@ func xmlError(decoder *xml.Decoder, msg string) error {
 	return &xml.SyntaxError{Msg: msg, Line: line}
 }
 
-// Visits the element and its descendants in document order, not entering those visit returns false for
+// walk traverses e and its descendants in document order, skipping subtrees where visit returns false.
 func (e *element) walk(visit func(*element) bool) {
 	if e == nil || !visit(e) {
 		return
@@ -426,7 +425,7 @@ func (e *element) walk(visit func(*element) bool) {
 	}
 }
 
-// The element and its descendants with the name, in document order
+// all returns e and all descendants matching (space, local) in document order.
 func (e *element) all(space, local string) []*element {
 	var found []*element
 	e.walk(func(x *element) bool {
@@ -438,7 +437,7 @@ func (e *element) all(space, local string) []*element {
 	return found
 }
 
-// First child with the name, nil when none
+// child returns the first direct child matching (space, local), or nil.
 func (e *element) child(space, local string) *element {
 	if e == nil {
 		return nil
@@ -451,7 +450,7 @@ func (e *element) child(space, local string) *element {
 	return nil
 }
 
-// Text of the element, empty when there is none
+// textOf returns e.text, or empty if e is nil.
 func (e *element) textOf() string {
 	if e == nil {
 		return ""
@@ -459,7 +458,7 @@ func (e *element) textOf() string {
 	return e.text
 }
 
-// Value of the attribute, the fallback when absent
+// attr returns the matching attribute value, or fallback if absent.
 func (e *element) attr(space, local, fallback string) string {
 	for _, a := range e.attrs {
 		if a.Name.Space == space && a.Name.Local == local {

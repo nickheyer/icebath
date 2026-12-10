@@ -23,10 +23,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Allowed table entry names: lower case letters, digits, - and _, starting with a letter or digit
+// entryName matches allowed lowercase table entry names.
 var entryName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 
-// Why a name typed for a new entry can't be kept, empty when it can
+// nameRefused returns a validation error message if typed cannot be used as a new entry name.
 func nameRefused(typed, noun string, held map[string]any) string {
 	name := strings.ToLower(strings.TrimSpace(typed))
 	switch {
@@ -36,12 +36,12 @@ func nameRefused(typed, noun string, held map[string]any) string {
 		return "Use lower case letters, digits, - and _, starting with a letter or digit."
 	}
 	if _, taken := held[name]; taken {
-		return "There is " + article(noun) + " " + noun + " named " + name + " already."
+		return "There is already " + article(noun) + " " + noun + " named " + name + "."
 	}
 	return ""
 }
 
-// Indefinite article that goes before a noun: an before a vowel, otherwise a
+// article returns "an" before a vowel-initial noun and "a" otherwise.
 func article(noun string) string {
 	if noun != "" && strings.ContainsRune("aeiou", rune(noun[0])) {
 		return "an"
@@ -49,8 +49,7 @@ func article(noun string) string {
 	return "a"
 }
 
-// Keeps one table entry under its own key through the settings service and its owner's checks, null removing it, then reads the
-// settings again and runs then. An entry with a dot in its name, which a key can't name, is written with the whole table
+// keepEntry persists a table entry via the settings service, rewriting the full map if name contains a dot.
 func (p *agentPage) keepEntry(table, name, value string, then func() tea.Cmd) tea.Cmd {
 	key := table + "." + name
 	if strings.Contains(name, ".") {
@@ -86,13 +85,13 @@ func (p *agentPage) keepEntry(table, name, value string, then func() tea.Cmd) te
 	})
 }
 
-// A table setting's entries by name, and the sorted list of names
+// entriesOf returns the map entries and sorted keys for a table setting.
 func entriesOf(setting *configv1.Setting) (map[string]any, []string) {
 	held := groupOf(setting.GetValue())
 	return held, slices.Sorted(maps.Keys(held))
 }
 
-// An entry field's text, trimmed, or an empty string when the entry has no text in that field
+// fieldText returns a trimmed string field from an entry map, or "" if absent.
 func fieldText(entry any, field string) string {
 	group, ok := entry.(map[string]any)
 	if !ok {
@@ -104,8 +103,7 @@ func fieldText(entry any, field string) string {
 	return ""
 }
 
-// Model shortcuts page: each shortcut with the model it stands for, and a last row that adds a shortcut. When open is the name of a
-// stored shortcut, its page opens over the list
+// shortcuts opens the model shortcuts list, optionally pushing a specific shortcut page on top.
 func (p *agentPage) shortcuts(open string) tea.Cmd {
 	t := p.kit.Env.Theme
 	names := map[string]string{}
@@ -127,7 +125,7 @@ func (p *agentPage) shortcuts(open string) tea.Cmd {
 						return p.removeShortcut(l, name)
 					}})
 			}
-			return append(rows, addRow(p.kit, "", "Add a shortcut", "A short name for a model, which /model takes.",
+			return append(rows, addRow(p.kit, "", "Add a shortcut", "Define a short alias for /model.",
 				func() tea.Cmd { return p.addShortcut(list) }))
 		},
 		add:  func() tea.Cmd { return p.addShortcut(list) },
@@ -135,7 +133,7 @@ func (p *agentPage) shortcuts(open string) tea.Cmd {
 	})
 	p.options.Watch(list)
 	pushed := p.hub.Push(list)
-	// When open is the name of a stored shortcut, its page opens over the list
+	// Open the requested shortcut page directly if it exists.
 	var page tea.Cmd
 	if held, _ := entriesOf(setting()); held[open] != nil {
 		page = p.shortcut(open, names)
@@ -152,7 +150,7 @@ func (p *agentPage) shortcuts(open string) tea.Cmd {
 	}))
 }
 
-// Row text for the model a shortcut stands for: the model and its provider, each only when the shortcut sets it
+// shortcutWords formats the model and optional provider label for a shortcut.
 func shortcutWords(entry any, names map[string]string) string {
 	said := []string{fieldText(entry, "model")}
 	if name := fieldText(entry, "provider"); name != "" {
@@ -161,7 +159,7 @@ func shortcutWords(entry any, names map[string]string) string {
 	return strings.Join(slices.DeleteFunc(said, func(part string) bool { return part == "" }), " · ")
 }
 
-// Adds a shortcut in two steps, its name and then its model, and keeps it once the model is picked
+// addShortcut runs a two-step flow to name and choose a model for a new shortcut.
 func (p *agentPage) addShortcut(list *cards.List) tea.Cmd {
 	f := p.kit.Flow(p.hub, "Add a shortcut")
 	held, _ := entriesOf(p.options.Setting(agentconfig.Aliases))
@@ -192,18 +190,18 @@ func (p *agentPage) addShortcut(list *cards.List) tea.Cmd {
 	})
 }
 
-// Asks before a shortcut is removed, then removes it
+// removeShortcut prompts for confirmation and deletes the named shortcut.
 func (p *agentPage) removeShortcut(l *cards.List, name string) tea.Cmd {
-	l.Confirm(cards.Question{Text: "Remove the shortcut " + name + "? /model " + name + " no longer works.", Verb: "Remove", Deletes: true},
+	l.Confirm(cards.Question{Text: "Remove shortcut " + name + "? /model " + name + " will no longer work.", Verb: "Remove", Deletes: true},
 		func() tea.Cmd {
 			return p.keepEntry(agentconfig.Aliases, name, "null", func() tea.Cmd {
-				return tea.Batch(p.closeView(agentScreen+":shortcut:"+name), p.hub.Done("Removed the shortcut "+name+"."))
+				return tea.Batch(p.closeView(agentScreen+":shortcut:"+name), p.hub.Done("Removed shortcut "+name+"."))
 			})
 		})
 	return nil
 }
 
-// Closes the view with the key while the hub holds it on top of the trail
+// closeView pops the top hub view if its Key matches key.
 func (p *agentPage) closeView(key string) tea.Cmd {
 	if top, ok := p.hub.Top().(interface{ Key() string }); ok && top.Key() == key {
 		return p.hub.Pop()
@@ -211,23 +209,23 @@ func (p *agentPage) closeView(key string) tea.Cmd {
 	return nil
 }
 
-// A shortcut's page: what it stands for, then all its fields on one page, including rare ones such as its own address and key. Then Remove
+// shortcut opens the detail page for a single model shortcut.
 func (p *agentPage) shortcut(name string, names map[string]string) tea.Cmd {
 	var list *cards.List
 	list = pageList(p.kit, pageSpec{
 		title: name,
 		key:   agentScreen + ":shortcut:" + name,
-		// The frame's trailer shows the shortcut's target, so changing its model on the page does not move any row
+		// Show the target in the header status so field edits don't shift list rows.
 		status: func() string {
 			held, _ := entriesOf(p.options.Setting(agentconfig.Aliases))
-			return "Stands for " + shortcutWords(held[name], names)
+			return "Maps to " + shortcutWords(held[name], names)
 		},
 		made: p.made,
 		rows: func() []pageRow {
-			// A shortcut sets a model and its provider, and this page shows all its fields
+			// Display all shortcut fields (model, provider, and advanced options).
 			everyday, rare := p.options.Entry(agentconfig.Aliases, name)
 			rows := optionRows(p.options, "", append(everyday, rare...)...)
-			return append(rows, pageRow{cells: []string{"Remove", "", ""}, detail: []string{"Take the shortcut " + name + " out of icebath."},
+			return append(rows, pageRow{cells: []string{"Remove", "", ""}, detail: []string{"Remove shortcut " + name + " from icebath."},
 				hints: []wm.Hint{{Action: "hub.use", Label: "remove"}}, use: func(l *cards.List) tea.Cmd { return p.removeShortcut(l, name) }})
 		},
 	})
@@ -235,8 +233,7 @@ func (p *agentPage) shortcut(name string, names map[string]string) tea.Cmd {
 	return p.hub.Push(list)
 }
 
-// personalityWords returns what a personality says of itself, whole on one line: its description, otherwise all it tells the agent. A row
-// shows it whole where it fits, and the list moves it to the row's detail where it does not.
+// personalityWords returns a single-line summary of a personality's description or instructions.
 func personalityWords(entry any) string {
 	if text, ok := entry.(string); ok {
 		return strs.Line(text)
@@ -249,8 +246,7 @@ func personalityWords(entry any) string {
 	return ""
 }
 
-// Your personalities page: each personality with a line describing it, and a last row that adds a personality. When open is the name of a
-// stored personality, its page opens over the list
+// personalities opens the custom personalities list, optionally pushing a specific personality page.
 func (p *agentPage) personalities(open string) tea.Cmd {
 	t := p.kit.Env.Theme
 	setting := func() *configv1.Setting { return p.options.Setting(agentconfig.Personalities) }
@@ -271,30 +267,29 @@ func (p *agentPage) personalities(open string) tea.Cmd {
 						return p.removePersonality(l, name)
 					}})
 			}
-			return append(rows, addRow(p.kit, "", "Add a personality", "A custom personality: its name and its instructions for the agent.",
+			return append(rows, addRow(p.kit, "", "Add a personality", "Create a named personality with custom instructions.",
 				func() tea.Cmd { return p.addPersonality(list) }))
 		},
 		add:  func() tea.Cmd { return p.addPersonality(list) },
 		made: p.made,
 	})
 	p.options.Watch(list)
-	// When open is the name of a stored personality, its page opens over the list
+	// Open the requested personality page directly if it exists.
 	if held, _ := entriesOf(setting()); held[open] != nil {
 		return tea.Batch(p.hub.Push(list), p.personality(open))
 	}
 	return p.hub.Push(list)
 }
 
-// Personality setting value for new sessions, exactly as written: a name, an empty string when no personality is set, or text that refers
-// to a variable as ${NAME}, which stays in that form and never turns into the variable's value
+// persona returns the configured personality value verbatim, preserving ${NAME} variable references.
 func (p *agentPage) persona() string {
 	return plain(p.options.Setting(agentconfig.Personality).GetValue())
 }
 
-// Whether new sessions use the personality, as a sentence
+// personalityState returns a status sentence describing whether new sessions use name.
 func (p *agentPage) personalityState(name string) string { return personaState(p.persona(), name) }
 
-// Whether new sessions use the named personality, as a sentence. A setting that names a variable appears in the sentence as written
+// personaState formats whether new sessions use name, preserving ${NAME} variable references.
 func personaState(persona, name string) string {
 	switch {
 	case config.Referencing(persona):
@@ -305,19 +300,18 @@ func personaState(persona, name string) string {
 	return "New sessions don't use this personality."
 }
 
-// Question asked before the named personality is removed, and whether new sessions use it, in which case removing it also sets the
-// personality back to none. A setting that names a variable is left as written
+// personaRemoval returns the confirmation prompt for removing name and whether it is currently active.
 func personaRemoval(persona, name string) (string, bool) {
 	switch {
 	case persona == name:
-		return "Remove the personality " + name + "? New sessions go back to the agent's own tone.", true
+		return "Remove personality " + name + "? New sessions will use the agent's default tone.", true
 	case config.Referencing(persona):
-		return "Remove the personality " + name + "? If " + persona + " is set to it, new sessions go back to the agent's default tone.", false
+		return "Remove personality " + name + "? If " + persona + " resolves to it, new sessions will use the agent's default tone.", false
 	}
-	return "Remove the personality " + name + "? It is not in use.", false
+	return "Remove personality " + name + "? It is not in use.", false
 }
 
-// Adds a personality in two steps, its name and then what it tells the agent, and keeps it once both are given
+// addPersonality runs a two-step flow to create a named personality with instructions.
 func (p *agentPage) addPersonality(list *cards.List) tea.Cmd {
 	f := p.kit.Flow(p.hub, "Add a personality")
 	held, _ := entriesOf(p.options.Setting(agentconfig.Personalities))
@@ -344,12 +338,12 @@ func (p *agentPage) addPersonality(list *cards.List) tea.Cmd {
 	})
 }
 
-// Asks before a personality is removed, then removes it. New sessions that used it go back to the agent's own tone
+// removePersonality confirms and deletes a personality, clearing it if currently active.
 func (p *agentPage) removePersonality(l *cards.List, name string) tea.Cmd {
 	text, inUse := personaRemoval(p.persona(), name)
 	l.Confirm(cards.Question{Text: text, Verb: "Remove", Deletes: true}, func() tea.Cmd {
 		return p.keepEntry(agentconfig.Personalities, name, "null", func() tea.Cmd {
-			closed, said := p.closeView(agentScreen+":personality:"+name), "Removed the personality "+name+"."
+			closed, said := p.closeView(agentScreen+":personality:"+name), "Removed personality "+name+"."
 			if !inUse {
 				return tea.Batch(closed, p.hub.Done(said))
 			}
@@ -359,8 +353,7 @@ func (p *agentPage) removePersonality(l *cards.List, name string) tea.Cmd {
 	return nil
 }
 
-// Sets the personality for new sessions through the settings service. An empty name sets the agent's own tone. Reports said as done once
-// the setting is kept, and tells the screens that follow the setting
+// keepPersonality saves the active personality setting ("" for default) and notifies watchers.
 func (p *agentPage) keepPersonality(name, said string) tea.Cmd {
 	value := quoted(name)
 	return tui.Async(func() func() tea.Cmd {
@@ -374,14 +367,13 @@ func (p *agentPage) keepPersonality(name, said string) tea.Cmd {
 	})
 }
 
-// A personality's page: whether new sessions use it, the row that makes them use it, what it tells the agent, its advanced settings, then
-// Remove
+// personality opens the detail page for a single personality.
 func (p *agentPage) personality(name string) tea.Cmd {
 	var list *cards.List
 	list = pageList(p.kit, pageSpec{
 		title: name,
 		key:   agentScreen + ":personality:" + name,
-		// The frame's trailer says whether new sessions use it, so choosing it on the page does not move any row
+		// Show usage state in the header status so choosing it doesn't shift list rows.
 		status: func() string { return strings.TrimSuffix(p.personalityState(name), ".") },
 		made:   p.made,
 		rows: func() []pageRow {

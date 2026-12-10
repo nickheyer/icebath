@@ -12,9 +12,9 @@ func TestOnPort(t *testing.T) {
 		{Kind: engine.LlamaCpp, Port: 8080},
 	}
 	if s, ok := engine.OnPort(servers, 8080); !ok || s.Host != "" {
-		t.Fatalf("the port picks %+v, not the server of this computer", s)
+		t.Fatalf("OnPort(8080) = %+v, want local server", s)
 	}
 	if s, ok := engine.OnPort(servers[:1], 8080); !ok || s.Where() != "at gpu-box:8080" {
-		t.Fatalf("the remote server is %+v, said %q", s, s.Where())
+		t.Fatalf("OnPort(8080) remote = %+v, Where() = %q", s, s.Where())
 	}
 }

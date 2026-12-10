@@ -10,7 +10,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/prompt"
 )
 
-// Names the profile the session runs on, the folder it reads and writes, and where the other profiles live
+// Formats the active profile name and directory notice for the turn prompt.
 func activeProfile(env *prompt.Env) string {
 	settings := env.Config
 	name := settings.Profile()
@@ -19,8 +19,7 @@ func activeProfile(env *prompt.Env) string {
 		"files unless the user explicitly directs you to.", name, settings.ProfileDir(name), filepath.Dir(settings.ProfileDir(name)))
 }
 
-// The day the conversation started in the configured time zone, the day it is now when the prompt is built on a later one, and what
-// the session runs as: its id when it is passed, the model, the provider and the surface
+// Formats the conversation start date, current date if changed, and session metadata.
 func timestamp(env *prompt.Env) string {
 	now := time.Now().Local()
 	location, err := env.Config.Zone()

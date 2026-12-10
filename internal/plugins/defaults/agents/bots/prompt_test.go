@@ -21,8 +21,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// teammates sets up the default profile as a bot in a test folder, with the relay over its session store the way icebath sets them up, and
-// returns the teammate rules section over them, the settings and the store
+// teammates initializes a test profile as a bot with its relay, roster, and session store.
 func teammates(t *testing.T) (sections, *config.Config, sessions.Store) {
 	t.Helper()
 	dir := t.TempDir()
@@ -65,8 +64,7 @@ func teammates(t *testing.T) (sections, *config.Config, sessions.Store) {
 	return sections{bots: roster.New(cfg, nil, nil), relay: messages}, cfg, store
 }
 
-// The teammate rules reach the prompt of the session that holds the Bot Session title alone: a session that carries the Bot Session mark
-// without the title, such as a clone of it, gets none, and neither does a session without the mark
+// Verify that teammate rules are injected only into the active Bot Session, not clones or unmarked sessions.
 func TestTeammateRulesBelongToTheBotSessionAlone(t *testing.T) {
 	ctx := t.Context()
 	s, cfg, store := teammates(t)
@@ -88,19 +86,19 @@ func TestTeammateRulesBelongToTheBotSessionAlone(t *testing.T) {
 		return cfg.In(profiles.Default).With(sessions.OverridesOf(session).Layer())
 	}
 	if !settings(clone).GetBool(botsconfig.Chat) || !settings(chat).GetBool(botsconfig.Chat) {
-		t.Fatal("the Bot Session and its clone do not both carry the mark")
+		t.Fatal("both the Bot Session and its clone should have the Chat flag set")
 	}
 	found, err := s.Sections(ctx, &prompt.Env{Config: settings(chat), SessionID: chat.GetId()})
 	if err != nil || len(found) != 1 || found[0].Name != "teammates" || found[0].Text == "" {
-		t.Fatalf("the Bot Session gets the sections %v, %v, want the teammate rules", found, err)
+		t.Fatalf("Bot Session got sections %v, %v; want teammate rules", found, err)
 	}
 	for name, env := range map[string]*prompt.Env{
-		"a marked clone":       {Config: settings(clone), SessionID: clone.GetId()},
-		"a session unmarked":   {Config: cfg.In(profiles.Default), SessionID: clone.GetId()},
-		"the title's settings": {Config: settings(chat), SessionID: clone.GetId()},
+		"marked clone":                     {Config: settings(clone), SessionID: clone.GetId()},
+		"unmarked session":                 {Config: cfg.In(profiles.Default), SessionID: clone.GetId()},
+		"active session config with clone": {Config: settings(chat), SessionID: clone.GetId()},
 	} {
 		if found, err := s.Sections(ctx, env); err != nil || len(found) != 0 {
-			t.Errorf("%s gets the sections %v, %v, want none", name, found, err)
+			t.Errorf("%s got sections %v, %v; want no sections", name, found, err)
 		}
 	}
 }

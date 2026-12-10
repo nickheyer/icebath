@@ -16,17 +16,12 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/runner"
 )
 
-// What follows a turn, read from how it ended: the message of the next turn, or false once the attempt is over, settled, blocked or handed
-// back. A run that is no longer the task's open run, or that closed with an outcome, was closed by the worker's own handoff or by someone
-// else, and is left as it is. A turn that did not start settles as the attempt chose when it was stopped, and as a stop of the run in its
-// place when the worker's profile or session is gone. A turn that failed is read by its reason and whether sending it again may work: a
-// reason only a user mends blocks the task at once, a failure that may pass is sent again in place unless only time cures it, and what is
-// not sent again settles by whether it passes with time
+// after classifies the turn result and returns the next prompt, or false when the attempt is complete or settled.
 func (a *attempt) after(ran *runner.Run, err error) (message, bool) {
 	run, open, readErr := a.store.Current(a.quiet, a.task.ID, a.run.ID)
 	if readErr != nil {
 		log.Warn().Str("board", a.slug).Str("task", a.task.ID).Int64("run", a.run.ID).Err(readErr).
-			Msg("An attempt's run could not be read after its turn, so the next pass settles the attempt")
+			Msg("Failed to read attempt run after turn; deferring settlement to next pass")
 		return message{}, false
 	}
 	if !open || run.Outcome != "" {
@@ -37,7 +32,7 @@ func (a *attempt) after(ran *runner.Run, err error) (message, bool) {
 	if ran != nil {
 		reply = ran.Reply
 	}
-	// Why the turn failed, in the words of the failure reasons, as the turn's result keeps it
+	// Normalized failure reason from the provider reply.
 	reason := provider.Reason(reply.Reason)
 	a.mu.Lock()
 	if text := strings.TrimSpace(reply.Text); text != "" {
@@ -71,7 +66,7 @@ func (a *attempt) after(ran *runner.Run, err error) (message, bool) {
 	case reply.Halt == runner.HaltIdle:
 		a.settle(board.Ending{Outcome: board.OutcomeCrashed, Error: reply.Failure, Counts: true})
 	case reply.Exhausted:
-		// A turn that took every step it may take settles the task timed out however it ended there, so it is never sent again in place
+		// Settle turns that exhaust their per-reply step budget as timed out rather than retrying in place.
 		a.settle(exhausted(reply))
 	case reply.Waiting && len(questions) > 0:
 		a.block(questionWords + strings.Join(questions, "\n"))
@@ -97,20 +92,17 @@ func (a *attempt) after(ran *runner.Run, err error) (message, bool) {
 	return message{}, false
 }
 
-// Whether the provider failed on a limit of its requests or of what may be spent, which only time cures, so the turn is not sent again in
-// place
+// limited reports whether the provider failed on a rate or billing limit that requires a cooldown rather than an immediate retry.
 func limited(reason provider.Reason) bool {
 	return reason == provider.ReasonRateLimit || reason == provider.ReasonUpstreamRateLimit || reason == provider.ReasonBilling
 }
 
-// Whether the provider failed in a way that passes with time: a limit, or a timeout, an overload or an internal error it is expected back
-// from. Such a failure says nothing of the task, so it requeues the task after the pause without counting
+// passing reports whether the provider failure is transient and should requeue the task without counting toward failure limits.
 func passing(reason provider.Reason) bool {
 	return limited(reason) || reason.Transient()
 }
 
-// Whether the provider failed for a reason only a user mends, which no retry gets past: the credential or the model of the profile was
-// refused, the provider's certificate did not verify, or a firewall in front of it blocks the requests. The task is blocked at the first
+// parked reports whether the provider failed for a configuration or access error that requires user intervention.
 func parked(reason provider.Reason) bool {
 	switch reason {
 	case provider.ReasonAuth, provider.ReasonAuthPermanent, provider.ReasonModelNotFound, provider.ReasonEntitlement, provider.ReasonCertificate,
@@ -120,8 +112,7 @@ func parked(reason provider.Reason) bool {
 	return false
 }
 
-// Ending of a run whose turn failed and is not sent again in place, or no more: requeued after the pause and not counted when the failure
-// passes with time, otherwise a counted crash with the turn's words
+// unrecovered produces the final ending for a failed turn that will not be retried in place.
 func unrecovered(reply runner.Reply) board.Ending {
 	if reason := provider.Reason(reply.Reason); passing(reason) {
 		return board.Ending{Outcome: board.OutcomeRateLimited, Error: pausedWords(reason, reply.Failure)}
@@ -129,8 +120,7 @@ func unrecovered(reply runner.Reply) board.Ending {
 	return board.Ending{Outcome: board.OutcomeCrashed, Error: reply.Failure, Counts: true}
 }
 
-// Ending of a run whose worker took every step it may take for one reply without finishing the task: timed out and counted, with the steps
-// it took against its step limit
+// exhausted produces a counted timeout ending when a worker hits its step budget without handing off the task.
 func exhausted(reply runner.Reply) board.Ending {
 	detail := map[string]any{"budget_exhausted": true}
 	if reply.Budget <= 0 {
@@ -140,79 +130,75 @@ func exhausted(reply runner.Reply) board.Ending {
 	return board.Ending{Outcome: board.OutcomeTimedOut, Error: budgetWords(reply.Budget, reply.Budget), Counts: true, Detail: detail}
 }
 
-// Words of a run whose worker took every step it may take for one reply, with the steps it took and its limit
+// budgetWords formats the error message for a turn that hit its step limit.
 func budgetWords(used, most int) string {
 	return fmt.Sprintf("The worker reached its step limit for one reply (%d/%d steps) without finishing the task.", used, most)
 }
 
-// Words of a run whose provider failed in a way that passes with time, by its reason
+// pausedWords formats the retry message for a transient or rate-limited provider failure.
 func pausedWords(reason provider.Reason, failure string) string {
 	switch reason {
 	case provider.ReasonRateLimit, provider.ReasonUpstreamRateLimit:
 		return limitedWords(failure)
 	case provider.ReasonBilling:
-		return fmt.Sprintf("The provider's account is out of credit or usage (%s). The task restarts after the pause.",
+		return fmt.Sprintf("The provider account is out of credit or usage (%s). The task will restart after a pause.",
 			strings.TrimSuffix(failure, "."))
 	}
-	return fmt.Sprintf("The provider kept failing with an error that passes with time (%s). The task restarts after the pause.",
+	return fmt.Sprintf("The provider returned a transient error (%s). The task will restart after a pause.",
 		strings.TrimSuffix(failure, "."))
 }
 
-// Words of a run whose provider failed for a reason only a user mends, by its reason
+// parkedWords formats the blocking error message for provider errors that require user action.
 func parkedWords(reason provider.Reason, profile, failure, id string) string {
 	switch reason {
 	case provider.ReasonCertificate:
-		return fmt.Sprintf("The provider's security certificate could not be verified for the profile %s (%s). Check the provider's "+
-			"address and this computer's certificates, then /kanban unblock %s.", profile, strings.TrimSuffix(failure, "."), id)
+		return fmt.Sprintf("The provider TLS certificate failed verification for profile %s (%s). Check the provider URL and local "+
+			"certificates, then run /kanban unblock %s.", profile, strings.TrimSuffix(failure, "."), id)
 	case provider.ReasonUpstreamBlocked:
-		return fmt.Sprintf("A firewall or proxy in front of the provider blocked the requests of the profile %s (%s). Change the profile's "+
-			"provider in /providers, then /kanban unblock %s.", profile, strings.TrimSuffix(failure, "."), id)
+		return fmt.Sprintf("A firewall or proxy blocked provider requests for profile %s (%s). Change the profile provider in "+
+			"/providers, then run /kanban unblock %s.", profile, strings.TrimSuffix(failure, "."), id)
 	}
 	return refusedWords(profile, failure, id)
 }
 
-// Notes in the task's log how its run closed without the dispatcher: the worker's own handoff, or someone else's change. Nothing for a
-// run no longer on the board, whose task went with its log
+// over logs how a run closed externally without dispatcher settlement.
 func (a *attempt) over(run board.Run) {
 	switch {
 	case run.ID == 0:
 	case slices.Contains(board.Handed, run.Outcome):
 		a.log("The worker finished the task: " + run.Outcome + ".")
 	case run.Outcome != "":
-		a.log("The run was closed on the board as " + run.Outcome + ".")
+		a.log("The run closed on the board with outcome " + run.Outcome + ".")
 	default:
 		a.log("The run is no longer the task's open run.")
 	}
 }
 
-// Blocks the task for a person with the reason, closing the attempt's run as the worker's own block would. A block the board could not
-// write settles the attempt crashed with the reason instead
+// block blocks the task for human input, or settles it as crashed if the board rejects the block.
 func (a *attempt) block(reason string) {
 	landed, err := a.store.Block(a.quiet, a.task.ID, board.Blocking{Run: a.run.ID, Reason: reason, Kind: board.NeedsInput,
 		Actor: dispatcher})
 	if err != nil {
 		if _, refused := errors.AsType[*board.Refusal](err); refused {
 			log.Debug().Str("board", a.slug).Str("task", a.task.ID).Err(err).
-				Msg("A task was not blocked for human input because its run closed in the meantime")
+				Msg("Skipped blocking task for human input because its run already closed")
 			return
 		}
-		log.Warn().Str("board", a.slug).Str("task", a.task.ID).Err(err).Msg("A task could not be blocked for a person")
+		log.Warn().Str("board", a.slug).Str("task", a.task.ID).Err(err).Msg("Failed to block task for human input")
 		a.settle(board.Ending{Outcome: board.OutcomeCrashed, Error: reason, Counts: true})
 		return
 	}
 	a.log(fmt.Sprintf("Blocked for human input. The task is now %s: %s", landed.Status, reason))
-	log.Info().Str("board", a.slug).Str("task", a.task.ID).Str("status", landed.Status).Msg("Blocked a board task for human input")
+	log.Info().Str("board", a.slug).Str("task", a.task.ID).Str("status", landed.Status).Msg("Blocked board task for human input")
 }
 
-// Most retries in place the setting may give
+// Maximum in-place recovery retries permitted per attempt.
 const maxRecovery = 10
 
-// Waits before each retry in place, the last repeating
+// Backoff delays between in-place retries; the final value repeats.
 var recoveryWaits = []time.Duration{15 * time.Second, 45 * time.Second, 90 * time.Second}
 
-// Goes on in the same session after the model failed, once the wait of the retry passed and the run is still the task's open run; settles
-// the attempt once it went on as often as the profile lets it, as a failure that is not sent again in place settles. A failure before any
-// session was made starts the first turn again
+// retry schedules an in-place retry in the existing session after a transient provider error, or settles once retries are exhausted.
 func (a *attempt) retry(reply runner.Reply) (message, bool) {
 	if _, stopped := a.halted(); stopped {
 		return message{}, true
@@ -230,7 +216,7 @@ func (a *attempt) retry(reply runner.Reply) (message, bool) {
 	a.log(line)
 	if err := a.store.Note(a.quiet, a.task.ID, a.run.ID, board.EventRecovered, map[string]any{"attempt": a.retries, "of": most,
 		"wait_seconds": seconds}, false); err != nil {
-		log.Debug().Str("board", a.slug).Str("task", a.task.ID).Err(err).Msg("A retry in place was not noted on its task")
+		log.Debug().Str("board", a.slug).Str("task", a.task.ID).Err(err).Msg("Failed to record in-place retry event")
 	}
 	if !a.sleep(wait) {
 		return message{}, true
@@ -250,17 +236,14 @@ func (a *attempt) retry(reply runner.Reply) (message, bool) {
 	return message{text: recoveryText(a.task.ID, cmp.Or(reply.Failure, reply.Text), a.retries, most)}, true
 }
 
-// Verdicts of the goal judge as the board records them
+// Goal-judge verdict strings recorded on the board.
 const (
 	verdictContinue = "continue"
 	verdictDone     = "done"
 	verdictBlocked  = "blocked"
 )
 
-// Asks the goal judge of the reply of a goal-mode turn that ended clean with no handoff: the worker goes on toward the goal, is asked once
-// to finish when the judge finds it done, even after the last turn it may take, or the task is blocked for a person when the goal can't be
-// reached, the worker does not finish or it took every turn it may take. A judge that can't be asked ends the attempt as a run with no
-// handoff would. A run closed while the judge was asked ends it as it is
+// judge evaluates a clean goal-mode turn with the goal judge and returns a continuation prompt or terminates the attempt.
 func (a *attempt) judge(reply runner.Reply) (message, bool) {
 	if _, stopped := a.halted(); stopped {
 		return message{}, true
@@ -291,7 +274,7 @@ func (a *attempt) judge(reply runner.Reply) (message, bool) {
 			}
 			return message{}, false
 		}
-		log.Debug().Str("board", a.slug).Str("task", a.task.ID).Err(err).Msg("A goal turn was not noted on its run")
+		log.Debug().Str("board", a.slug).Str("task", a.task.ID).Err(err).Msg("Failed to record goal turn on run")
 	}
 	a.turns++
 	most := a.within.Turns
@@ -302,7 +285,7 @@ func (a *attempt) judge(reply runner.Reply) (message, bool) {
 	case verdict.Done && a.finalized:
 		a.block(unfinishedText(verdict.Reason))
 	case verdict.Done:
-		// Work the judge finds done is the worker's to hand back, on the turn after the last it may take too
+		// Give the worker one final turn to call kanban_complete even if it reached the turn limit.
 		a.finalized = true
 		return message{text: finalizeText(verdict.Reason)}, true
 	case a.turns >= most:
@@ -313,16 +296,15 @@ func (a *attempt) judge(reply runner.Reply) (message, bool) {
 	return message{}, false
 }
 
-// Runs in a row ending with no handoff after which a task that names no failure limit of its own is blocked for good
+// Default consecutive protocol-violation limit before tripping a task.
 const violationLimit = 3
 
-// Settles a run that ended with no handoff: crashed but not counted, blocking the task for good once as many runs in a row ended so as the
-// task's own failure limit, otherwise three
+// violation settles a run that exited without a handoff tool call, tripping the task after consecutive violations reach the limit.
 func (a *attempt) violation(words string) {
 	streak, err := a.store.Violations(a.quiet, a.task.ID)
 	if err != nil {
 		log.Warn().Str("board", a.slug).Str("task", a.task.ID).Err(err).
-			Msg("The runs for a task that ended without a handoff could not be counted")
+			Msg("Failed to count consecutive protocol violations for task")
 	}
 	streak++
 	most := a.task.MaxRetries

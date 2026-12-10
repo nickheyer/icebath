@@ -3,15 +3,14 @@ package contexts
 import "strings"
 
 const (
-	// Tags of the tool call markup a model's raw output can carry, in lower case: they match in any case
+	// Tool-call markup tags matched case-insensitively in raw model output.
 	callOpen  = "<toolcall>"
 	callClose = "</toolcall>"
-	// Text a block of that markup reads as
+	// callShown replaces stripped tool-call markup blocks in user-visible text.
 	callShown = "[processing...]"
 )
 
-// Text a user reads with each closed block of tool call markup holding no other opening tag replaced by a note, and then a block never
-// closed through the end too when it starts a line, its indent kept. Text without the tag comes back unchanged
+// Unmarked replaces closed <toolcall>...</toolcall> blocks (and unclosed line-leading <toolcall> blocks to EOF) with callShown.
 func Unmarked(text string) string {
 	if indexTag(text, callOpen, 0) < 0 {
 		return text
@@ -19,7 +18,7 @@ func Unmarked(text string) string {
 	return unmarkOpen(unmarkClosed(text))
 }
 
-// The text with each block from an opening tag to the first closing tag after it, with no opening tag between, replaced
+// unmarkClosed replaces each innermost <toolcall>...</toolcall> block with callShown.
 func unmarkClosed(text string) string {
 	var b strings.Builder
 	kept, from, end := 0, 0, -1
@@ -29,7 +28,7 @@ func unmarkClosed(text string) string {
 			break
 		}
 		body := open + len(callOpen)
-		// A closing tag found for an earlier opening tag is still the first one after this one when it lies past its body
+		// Reuse a previously found closing tag if it lies past this opening tag's body.
 		if end < body {
 			if end = indexTag(text, callClose, body); end < 0 {
 				break
@@ -51,7 +50,7 @@ func unmarkClosed(text string) string {
 	return b.String()
 }
 
-// The text with the first block that starts a line after spaces or tabs and is never closed replaced through the end
+// unmarkOpen replaces an unclosed line-leading <toolcall> block through the end of text with callShown.
 func unmarkOpen(text string) string {
 	last := -1
 	for i := len(text) - len(callClose); i >= 0; i-- {
@@ -76,7 +75,7 @@ func unmarkOpen(text string) string {
 	}
 }
 
-// Index of the lower case ASCII tag in the text at or after from, letters matched in any case. -1 when it is not there
+// indexTag finds the first case-insensitive occurrence of lowercase ASCII tag at or after from, or -1.
 func indexTag(text, tag string, from int) int {
 	for i := max(from, 0); i+len(tag) <= len(text); i++ {
 		if hasTag(text[i:], tag) {
@@ -86,7 +85,7 @@ func indexTag(text, tag string, from int) int {
 	return -1
 }
 
-// Whether the text starts with the lower case ASCII tag, letters matched in any case
+// hasTag reports whether text starts with lowercase ASCII tag, matching case-insensitively.
 func hasTag(text, tag string) bool {
 	if len(text) < len(tag) {
 		return false

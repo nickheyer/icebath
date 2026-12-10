@@ -22,14 +22,13 @@ import (
 )
 
 const (
-	// bombPixels is the pixel count above which a picture counts as a decompression bomb and is sent unchanged
+	// bombPixels is the pixel count limit above which decoding is rejected as a potential decompression bomb.
 	bombPixels = 2 * (1024 * 1024 * 1024 / 4 / 3)
-	// floor is a shrink's minimum long side, in pixels
+	// floor is the minimum long-edge dimension in pixels when downscaling.
 	floor = 256
 )
 
-// shrink returns a picture's data URL re-encoded to fit the budget. Its long side shrinks by a quarter at a time, down to 256 pixels. The
-// result is a JPEG, or a PNG when the picture has transparency. An unreadable picture keeps its original URL.
+// shrink re-encodes an inline image data URL to fit within budget, downscaling by 25% per step down to 256px.
 func shrink(u string, budget int) string {
 	data, _, err := generation.Inline(u)
 	if err != nil {
@@ -66,7 +65,7 @@ func shrink(u string, budget int) string {
 	}
 }
 
-// Picture of any format FAL sources come in, refusing one so large it is a decompression bomb
+// decode decodes a supported image format after checking dimensions against bombPixels.
 func decode(data []byte) (image.Image, error) {
 	var configOf func() (image.Config, error)
 	var decoded func() (image.Image, error)
@@ -101,7 +100,7 @@ func decode(data []byte) (image.Image, error) {
 	return decoded()
 }
 
-// Whether no pixel of the picture lets anything through
+// opaque reports whether all pixels in img have full alpha opacity.
 func opaque(img image.Image) bool {
 	if o, ok := img.(interface{ Opaque() bool }); ok {
 		return o.Opaque()
@@ -117,7 +116,7 @@ func opaque(img image.Image) bool {
 	return true
 }
 
-// fit returns a copy fitted into a square with the given side, keeping the aspect. A picture that already fits keeps its size.
+// fit scales img proportionally so its longer edge fits within side.
 func fit(img image.Image, side int) *image.NRGBA {
 	bounds := img.Bounds()
 	w, h := bounds.Dx(), bounds.Dy()
@@ -133,7 +132,7 @@ func fit(img image.Image, side int) *image.NRGBA {
 	return out
 }
 
-// Picture turned so its EXIF orientation reads as the first
+// upright rotates and flips img according to its EXIF orientation tag.
 func upright(img image.Image, orientation int) image.Image {
 	if orientation < 2 || orientation > 8 {
 		return img
@@ -170,7 +169,7 @@ func upright(img image.Image, orientation int) image.Image {
 	return out
 }
 
-// orientation returns the EXIF orientation for a JPEG, PNG, WebP or TIFF. It is 1 when the file does not state it.
+// orientation reads the EXIF orientation tag from JPEG, PNG, WebP, or TIFF bytes, defaulting to 1.
 func orientation(data []byte) int {
 	switch generation.Sniff(data) {
 	case "image/jpeg":
@@ -220,7 +219,7 @@ func orientation(data []byte) int {
 	return 1
 }
 
-// exif returns the orientation tag in a TIFF stream's first directory. It is 1 when the directory does not state it.
+// exif reads the orientation tag from the first IFD in a TIFF header, defaulting to 1.
 func exif(t []byte) int {
 	if len(t) < 8 {
 		return 1

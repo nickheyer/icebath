@@ -39,9 +39,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// TestSpawnTreesFollowTheirSessions builds the agent through Register over a SQLite store and checks the spawn tree folders that the
-// registration declares: an archive keeps the folder, a delete removes it, a move to another profile takes it along, where the session
-// lists its trees again, and a later delete on that profile removes it there
+// TestSpawnTreesFollowTheirSessions verifies spawn-tree directory lifecycle across archive, delete, and profile move.
 func TestSpawnTreesFollowTheirSessions(t *testing.T) {
 	dir := t.TempDir()
 	cfg := config.New(dir)
@@ -86,11 +84,11 @@ func TestSpawnTreesFollowTheirSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	// folder returns the folder where the session keeps its spawn trees on the profile
+	// folder returns the expected spawn-tree directory path for a session.
 	folder := func(profile, id string) string {
 		return filepath.Join(cfg.ProfileDir(profile), "spawn-trees", id)
 	}
-	// listed returns the tree paths that the agent lists for the session
+	// listed returns the tree file paths reported by agent.Trees.
 	listed := func(id string) []string {
 		t.Helper()
 		trees, _, err := agent.Trees(ctx, id, false, 0)
@@ -103,14 +101,14 @@ func TestSpawnTreesFollowTheirSessions(t *testing.T) {
 		}
 		return paths
 	}
-	// gone fails unless no entry has the name path
+	// gone fails the test if path still exists.
 	gone := func(path string) {
 		t.Helper()
 		if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
-			t.Fatalf("%s is still there: %v", path, err)
+			t.Fatalf("%s still exists: %v", path, err)
 		}
 	}
-	// deleted deletes the session through the store and releases it, the way the sessions service deletes a session
+	// deleted deletes and releases a session through the store.
 	deleted := func(id string) {
 		t.Helper()
 		removed, err := store.Delete(ctx, id)
@@ -134,7 +132,7 @@ func TestSpawnTreesFollowTheirSessions(t *testing.T) {
 			t.Fatal(err)
 		}
 		if filepath.Dir(path) != folder("default", id) {
-			t.Fatalf("the tree for %s went to %s", id, path)
+			t.Fatalf("tree path for %s = %s, want dir %s", id, path, folder("default", id))
 		}
 		ids, saved[id] = append(ids, id), path
 	}
@@ -142,10 +140,10 @@ func TestSpawnTreesFollowTheirSessions(t *testing.T) {
 
 	response, err := store.Archive(ctx, &sessionsv1.Filter{Ids: []string{archived}, IncludeEmpty: true, IncludeOwned: true}, false)
 	if err != nil || response.GetArchived() != 1 {
-		t.Fatalf("the archive took %d sessions: %v", response.GetArchived(), err)
+		t.Fatalf("archived %d sessions: %v", response.GetArchived(), err)
 	}
 	if got := listed(archived); len(got) != 1 || got[0] != saved[archived] {
-		t.Fatalf("after an archive the session lists the trees %v, want %s", got, saved[archived])
+		t.Fatalf("after archive: Trees = %v, want [%s]", got, saved[archived])
 	}
 	deleted(archived)
 	gone(folder("default", archived))
@@ -156,12 +154,12 @@ func TestSpawnTreesFollowTheirSessions(t *testing.T) {
 	gone(folder("default", moved))
 	carried := filepath.Join(folder("work", moved), filepath.Base(saved[moved]))
 	if got := listed(moved); len(got) != 1 || got[0] != carried {
-		t.Fatalf("after the move the session lists the trees %v, want %s", got, carried)
+		t.Fatalf("after move: Trees = %v, want [%s]", got, carried)
 	}
 	deleted(moved)
 	gone(folder("work", moved))
 
 	if got := listed(kept); len(got) != 1 || got[0] != saved[kept] {
-		t.Fatalf("the session that stayed lists the trees %v, want %s", got, saved[kept])
+		t.Fatalf("kept session: Trees = %v, want [%s]", got, saved[kept])
 	}
 }

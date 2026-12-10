@@ -1,75 +1,69 @@
 package tools
 
-// Action a tool asks the user to allow, which the approvals decide on
+// Gate describes a tool action that requires user approval.
 type Gate struct {
-	// Name the answer is remembered under, for the session or always in the allowlist. The description when empty
+	// Key used to remember the decision for the session or allowlist; defaults to Description.
 	Key string
-	// Plugin rule that raised the gate, empty when none did
+	// Plugin rule that triggered the gate, or empty if none.
 	Rule string
-	// What it is flagged as, as the user reads it. The key when empty
+	// User-facing label describing why the action was flagged; defaults to Key.
 	Description string
-	// What would run or change, as shown to the user
+	// Command or change preview shown to the user.
 	Target string
-	// What the smart reviewer reads in place of Target, such as code as the shell hands it to the tool that runs it. Target when empty
+	// Alternative payload passed to the smart reviewer instead of Target (such as shell-expanded code); defaults to Target.
 	Reviewed string
-	// Asked every time whatever the mode, yolo, the allowlist or an earlier answer say, with no answer that lasts past this one: for
-	// actions the user must see each time, such as edits to the files that steer agents
+	// Always prompt the user regardless of approval mode, allowlist, or prior answers (e.g., edits to agent instruction files).
 	Strict bool
-	// What the model reads when a scheduled job, a one-shot run or an unattended surface refuses it without asking. A general text when
-	// empty
+	// Message returned to the model when a scheduled job, one-shot run, or unattended surface blocks the action; uses a generic message if empty.
 	Blocked string
-	// What the refusal of a one-shot run or a scheduled job says needed approval, such as "computer_use `click` requires approval", the
-	// kind of action it allows and what to do instead. The description, flagged actions and a general advice when empty
+	// Components used to build unattended refusal messages (flagged action, category, and suggested alternative); default to Description,
+	// "flagged actions", and generic advice.
 	Subject, Noun, Advice string
-	// What the model reads when nobody is there to ask, a general text when empty
+	// Message returned to the model when no user is available to answer; uses a generic message if empty.
 	Unanswered string
-	// The action runs code the user is shown, such as a Python script that can reach past the command checks: let through on the user's
-	// own window and asked of them only on a surface they reach from elsewhere, such as a chat app, or when ICEBATH_EXEC_ASK says to ask,
-	// the smart reviewer first. Subject says what the code may do in the refusal of a context nobody watches
+	// Indicates the action runs user-visible code (e.g., a Python script); auto-allowed in local sessions unless asked remotely or ICEBATH_EXEC_ASK is set.
 	Code bool
-	// Edits lists the action's file changes, which a surface that draws diffs, such as a code editor, shows beside the target. It is
-	// empty when the action does not change any file.
+	// File changes associated with the action for diff-capable surfaces; empty if the action modifies no files.
 	Edits []Edit
 }
 
-// One change to a file that waits on an answer: what the file holds before, nil for one that is not there, and what it would hold, nil
-// for one that goes
+// Edit represents a pending file modification: Before is nil for new files, and After is nil for deletions.
 type Edit struct {
 	Path          string
 	Before, After *string
 }
 
-// Why a flagged action or command did not go ahead
+// Refusal explains why a flagged action or command was blocked.
 type Refusal struct {
-	// What the model reads
+	// Error message returned to the model.
 	Message string
-	// One line the user reads of what became of it, empty when there is nothing to add
+	// One-line status summary shown to the user; empty if none.
 	Summary string
-	// How it ended: denied, timeout, cancelled, blocked, or how a rule refused it
+	// Refusal reason: "denied", "timeout", "cancelled", "blocked", or a rule name.
 	Outcome string
-	// What the user said when they denied it
+	// Optional explanation provided by the user when denying the action.
 	Reason string
 }
 
 func (r *Refusal) Error() string { return r.Message }
 
-// What the approvals made of a command about to run
+// Verdict records the approval decision for a command.
 type Verdict struct {
-	// Why it may not run, nil when it may
+	// Reason the command cannot run, or nil if allowed.
 	Refusal *Refusal
-	// How it was let through after it was flagged, which the result tells the model. Empty when nothing flagged it
+	// Approval context returned to the model when a flagged command runs; empty if unflagged.
 	Note string
-	// The user allowed it, so a message they sent while it waited is no reason to put it aside
+	// True if explicitly approved by the user, preventing queued user messages from interrupting it.
 	User bool
-	// The approval mode, a skip, the allowlist or a command nothing flagged let it through, with nobody asked
+	// True if allowed automatically by policy, skip rules, allowlist, or unflagged command rules.
 	Policy bool
-	// The smart reviewer let it through
+	// True if allowed by the smart reviewer.
 	Smart bool
 }
 
-// Approval decided for a call before it ran, such as one of several commands of a reply asked about together
+// Prepared holds a precomputed approval verdict for a call (e.g., when multiple commands in a reply are evaluated together).
 type Prepared struct {
-	// What the decision was made on, such as the command and whether it runs isolated: a call whose own key differs asks again
+	// Cache key (such as command and isolation state); calls with a different key must re-evaluate.
 	Key     string
 	Verdict Verdict
 }

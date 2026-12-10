@@ -15,7 +15,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Someone in Google Chat
+// Google Chat user.
 type person struct {
 	Name    string `json:"name"`
 	Display string `json:"displayName"`
@@ -23,7 +23,7 @@ type person struct {
 	Type    string `json:"type"`
 }
 
-// A place people write in
+// Google Chat space.
 type space struct {
 	Name    string `json:"name"`
 	Type    string `json:"type"`
@@ -31,7 +31,7 @@ type space struct {
 	Display string `json:"displayName"`
 }
 
-// A message as Google Chat tells of it
+// Incoming Google Chat message payload.
 type chatMessage struct {
 	Name     string `json:"name"`
 	Sender   person `json:"sender"`
@@ -63,7 +63,7 @@ type chatMessage struct {
 	} `json:"quotedMessageMetadata"`
 }
 
-// Values a pressed choice carries, which Google writes as a list of pairs or as a table
+// Button action parameters, encoded by Google as key-value pairs or an object.
 type parameters map[string]string
 
 func (p *parameters) UnmarshalJSON(data []byte) error {
@@ -89,7 +89,7 @@ func (p *parameters) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// One thing Google Chat tells the app of, in either of the two ways it writes them: the Chat API's own, and the one of a Workspace add-on
+// Incoming Google Chat event in either legacy Chat API format or Workspace add-on format.
 type event struct {
 	Type    string       `json:"type"`
 	Message *chatMessage `json:"message"`
@@ -117,7 +117,7 @@ type event struct {
 	} `json:"commonEventObject"`
 }
 
-// The chat a space is, with the thread a message of a shared space was written in
+// place converts a Google Chat space and thread name into a gateway.Chat.
 func place(s space, thread string) gateway.Chat {
 	out := gateway.Chat{ID: s.Name, Kind: gateway.Group, Title: s.Display, Thread: thread}
 	if kind := strings.ToUpper(strs.Filled(s.Kind, s.Type)); kind == "DIRECT_MESSAGE" || kind == "DM" {
@@ -126,7 +126,7 @@ func place(s space, thread string) gateway.Chat {
 	return out
 }
 
-// Who someone is to the host: known by the id Google gives them and by their address
+// from converts a Google Chat user into a gateway.Person.
 func from(p person) gateway.Person {
 	out := gateway.Person{ID: p.Name, Name: strs.Filled(p.Display, p.Email, p.Name), Bot: p.Type == "BOT"}
 	if p.Email != "" {
@@ -135,8 +135,7 @@ func from(p person) gateway.Person {
 	return out
 }
 
-// Hands one event to the host: a message as what the user wrote and sent, a pressed choice as a press. Whatever else Google tells of,
-// such as the app being added to a space, is nothing to answer
+// event parses a message or button click event and forwards it to the gateway link, ignoring other lifecycle events.
 func (a *app) event(data []byte) {
 	var e event
 	if json.Unmarshal(data, &e) != nil {
@@ -187,7 +186,7 @@ func (a *app) event(data []byte) {
 	}
 	out := gateway.Message{ID: message.Name, Chat: chat, From: from(sender), Mentioned: chat.Kind == gateway.Direct}
 	out.Time, _ = time.Parse(time.RFC3339Nano, message.Created)
-	// Google hands over the text without the name that calls the app, which is no part of what the user asks
+	// Use argumentText when present so the leading @mention of the bot is stripped.
 	out.Text = strings.TrimSpace(strs.Filled(message.Argument, message.Text))
 	for _, annotation := range message.Annotations {
 		if annotation.Type == "USER_MENTION" && annotation.Mention.User.Type == "BOT" {
@@ -215,7 +214,7 @@ func (a *app) event(data []byte) {
 		case attachment.URI != "" && googles(attachment.URI) && attachment.Source != "DRIVE_FILE":
 			file.ID = "uri:" + attachment.URI
 		default:
-			// A file picked from Drive stays in Drive, which the app has no leave to read
+			// Google Drive attachments cannot be downloaded via Chat media endpoints.
 			left = append(left, name)
 			continue
 		}
@@ -231,7 +230,7 @@ func (a *app) event(data []byte) {
 	a.link.Receive(out)
 }
 
-// Whether an address is one of Google's over https, which the app's token may be sent to
+// googles reports whether address is an HTTPS URL on a Google-owned domain.
 func googles(address string) bool {
 	parsed, err := url.Parse(address)
 	if err != nil || parsed.Scheme != "https" {
@@ -246,7 +245,7 @@ func googles(address string) bool {
 	return false
 }
 
-// Reads the bytes of a file a user sent, which Google hands out for the app's token
+// Fetch downloads an attachment using the app's bearer token.
 func (a *app) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, error) {
 	kind, rest, _ := strings.Cut(file.ID, ":")
 	address := rest
@@ -255,10 +254,10 @@ func (a *app) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, erro
 		address = a.api + "/v1/media/" + strings.TrimLeft(rest, "/") + "?alt=media"
 	case "uri":
 		if !googles(rest) {
-			return nil, errors.New("The file is kept somewhere the app's token may not be sent.")
+			return nil, errors.New("Attachment URL is not on a Google HTTPS domain.")
 		}
 	default:
-		return nil, errors.New("Google Chat did not provide a way to read the file.")
+		return nil, errors.New("Google Chat attachment has no readable download reference.")
 	}
 	token, err := a.token.Get(ctx)
 	if err != nil {
@@ -275,7 +274,7 @@ func (a *app) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, erro
 	}
 	if response.StatusCode/100 != 2 {
 		response.Body.Close()
-		return nil, fmt.Errorf("Google Chat answered %s for the file.", response.Status)
+		return nil, fmt.Errorf("Google Chat returned %s while downloading the attachment.", response.Status)
 	}
 	return response.Body, nil
 }

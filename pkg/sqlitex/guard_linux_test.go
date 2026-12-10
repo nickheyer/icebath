@@ -10,10 +10,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// guardFree reports whether a new lock owner could take an exclusive lock on the span in the file at path at this moment. A process
-// closing the database must take that lock on the shared range before it removes the log. guardFree takes and gives back a write lock
-// through a new open file description, which conflicts with this process's record locks and with the guard locks alike. Closing that
-// description drops the record locks this process has on the file
+// guardFree reports whether an exclusive OFD lock can be acquired on span in path without conflict.
 func guardFree(path string, span guardSpan) (bool, error) {
 	f, err := os.OpenFile(path, os.O_RDWR, 0)
 	if err != nil {

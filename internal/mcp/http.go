@@ -20,41 +20,38 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Adds credentials to requests and reacts to a refusal
+// Authenticator attaches credentials to requests and handles authorization failures.
 type Authenticator interface {
-	// Adds credentials to the request, getting them first when none are held
+	// Prepare attaches credentials to req, acquiring them first if needed.
 	Prepare(ctx context.Context, req *http.Request) error
-	// Reacts to a 401 or 403 answer, true when the request should be sent again
+	// HandleUnauthorized reacts to a 401 or 403 response and reports whether to retry the request.
 	HandleUnauthorized(ctx context.Context, req *http.Request, resp *http.Response) (bool, error)
 }
 
-// How one remote server is reached
+// HTTPOptions configures how a remote MCP server is reached.
 type HTTPOptions struct {
 	URL     string
 	Headers map[string]string
-	// Names of the headers the server's settings set, lower cased, dropped on a redirect to another origin when strict
+	// Lowercase header names configured on the server; stripped on cross-origin redirects when Strict is true.
 	Configured map[string]bool
 	Strict     bool
-	// TLS verification: true, false, or a CA bundle path, as a toggle or as text such as off. nil verifies
+	// TLS verification: true, false, CA bundle path, or string toggle; nil enables verification.
 	SSLVerify any
-	// Client certificate: a PEM path holding both, a path with ClientKey, or a list of the certificate and the key. Passphrase opens a
-	// protected key
+	// Client certificate PEM path (combined or paired with ClientKey) or a 2-element [cert, key] list.
 	ClientCert any
 	ClientKey  any
 	Passphrase string
-	// Time limits to open a connection and for an answer to start
+	// Connection and response-header timeouts.
 	ConnectTimeout time.Duration
 	ReadTimeout    time.Duration
 	Auth           Authenticator
-	// Server name that errors show
+	// Server name shown in errors.
 	Server string
-	// Profile environment, which sets the proxy for the server's requests and the authorities they trust. When nil, requests go direct
-	// and trust only the system authorities
+	// Profile environment used for proxy settings and trust roots; nil uses direct connections and system roots.
 	Env httpx.Env
 }
 
-// Last 4xx or 5xx a client saw, kept to explain an opaque failure. The client puts URL through Redact and Body through BodyHead before it
-// keeps them, so a person or a model can safely read both
+// HTTPRejection records the last 4xx or 5xx response with redacted URL and single-line excerpted body.
 type HTTPRejection struct {
 	Status int
 	Method string
@@ -62,7 +59,7 @@ type HTTPRejection struct {
 	Body   string
 }
 
-// Describe returns the status, the request and the body head of the rejection in one line, or an empty text when there was none
+// Describe formats the rejection status, method, URL, and body excerpt as a single line, or returns "" if none.
 func (r HTTPRejection) Describe() string {
 	if r.Status == 0 {
 		return ""
@@ -88,12 +85,10 @@ func (r *rejections) record(resp *http.Response, body []byte) {
 	r.last = HTTPRejection{Status: resp.StatusCode, Method: resp.Request.Method, URL: Redact(resp.Request.URL.String()), Body: BodyHead(string(body))}
 }
 
-// rejectionChars is how many characters of a refusal body an error shows, the head that upstream's rejection recorder keeps
+// Maximum characters retained from an HTTP error response body.
 const rejectionChars = 300
 
-// BodyHead returns a body that a server sent with a refusal, fit for a person or a model to read: on one line, through Redact, and then
-// cut to rejectionChars characters. Redact runs before the cut, so a cut never leaves part of a secret that the whole secret would have
-// matched
+// BodyHead collapses whitespace, redacts secrets and TAG characters, and truncates to rejectionChars.
 func BodyHead(body string) string {
 	return strs.Head(Redact(strs.Line(body)), rejectionChars)
 }
@@ -104,21 +99,19 @@ func (r *rejections) snapshot() HTTPRejection {
 	return r.last
 }
 
-// Client is the HTTP client for one remote server, with its TLS, its proxy, the credential boundary on redirects and the last refusal
+// Client wraps an http.Client for one remote server with TLS, proxy, redirect credential guards, and rejection tracking.
 type Client struct {
 	*http.Client
 	opts     HTTPOptions
 	rejected *rejections
 }
 
-// originOf returns the scheme, host name and effective port in an address. An address without a port is on port 443 for https and on
-// port 80 for http
+// originOf returns the scheme, hostname, and effective port (443 for https, 80 for http) for u.
 func originOf(u *url.URL) httpx.Origin {
 	return httpx.BaseOrigin(u.String())
 }
 
-// NewClient returns the client for the server in the options. It follows redirects under httpx.Redirecting with keeps, so no credential
-// leaves the first address's origin
+// NewClient creates an HTTP client configured for opts, stripping credentials on cross-origin redirects.
 func NewClient(opts HTTPOptions) (*Client, error) {
 	if _, err := url.Parse(opts.URL); err != nil {
 		return nil, err
@@ -148,17 +141,12 @@ func NewClient(opts HTTPOptions) (*Client, error) {
 	return c, nil
 }
 
-// keeps reports whether a redirect hop keeps the request header once the chain has left the first address's origin (httpx.Redirecting).
-// A header that can carry a credential stays with that origin, and so does every header the server's settings set when redirects are
-// strict. Every other header follows the redirect, the way the MCP SDK forwards a server's own headers. A hop off the origin that would
-// send the message again stops at the redirect, which is then the answer, so a message only ever reaches the origin icebath wrote it to
+// keeps reports whether a header may follow a cross-origin redirect; credential headers and strict configured headers are dropped.
 func (c *Client) keeps(name string) bool {
 	return !credential(name) && !(c.opts.Strict && c.opts.Configured[strings.ToLower(name)])
 }
 
-// credential reports whether a header can carry a credential for the origin it was set for: Authorization, Proxy-Authorization, a
-// cookie, the MCP session id, the Referer, which repeats the address before with any token in its query, or a header with a name that
-// says it holds a secret, such as X-Api-Key or X-Auth-Token
+// credential reports whether a header may carry credentials (Authorization, cookies, Mcp-Session-Id, Referer, or secret-named headers).
 func credential(name string) bool {
 	switch http.CanonicalHeaderKey(name) {
 	case "Authorization", "Proxy-Authorization", "Cookie", "Cookie2", "Mcp-Session-Id", "Referer":
@@ -167,7 +155,7 @@ func credential(name string) bool {
 	return redact.SecretName(strings.ReplaceAll(name, "-", "_"))
 }
 
-// Last 4xx or 5xx this client saw
+// Rejection returns the last 4xx or 5xx response recorded by the client.
 func (c *Client) Rejection() HTTPRejection { return c.rejected.snapshot() }
 
 func drain(body io.ReadCloser) {
@@ -178,37 +166,36 @@ func drain(body io.ReadCloser) {
 	body.Close()
 }
 
-// Content type of an answer, lowered and without parameters
+// ContentType returns the lowercase MIME type of resp without parameters.
 func ContentType(resp *http.Response) string { return BaseMime(resp.Header.Get("Content-Type")) }
 
 func success(resp *http.Response) bool { return resp.StatusCode >= 200 && resp.StatusCode < 300 }
 
-// Content types a real MCP endpoint answers with
+// Valid content types for an MCP response.
 var mcpTypes = map[string]bool{"application/json": true, "text/event-stream": true}
 
-// Non 2xx answer a server gave a transport request
+// HTTPStatusError represents a non-2xx HTTP response from an MCP transport.
 type HTTPStatusError struct {
 	Status int
 	Method string
 	URL    string
-	// Body is the answer body: whole and unchanged from a stateless call, and the head BodyHead gives on a transport
+	// Body contains the full response from stateless calls or the BodyHead excerpt on stateful transports.
 	Body string
 }
 
-// Error returns the status, the request and the body head for a person or a model to read. The address goes through Redact, because
-// a server may have sent it or a query in it may hold a credential, and the body goes through BodyHead
+// Error formats the HTTP status, redacted URL, and redacted body excerpt.
 func (e *HTTPStatusError) Error() string {
-	detail := fmt.Sprintf("The server answered with HTTP status %d to %s %s", e.Status, e.Method, Redact(e.URL))
+	detail := fmt.Sprintf("HTTP status %d from %s %s", e.Status, e.Method, Redact(e.URL))
 	if body := BodyHead(e.Body); body != "" {
 		detail += ": " + body
 	}
 	return "Server returned an error response (" + detail + ")"
 }
 
-// A 404 the server gave for a session id it knew
-var ErrSessionExpired = errors.New("The MCP session expired on the server.")
+// ErrSessionExpired indicates the server returned 404 for an active session ID.
+var ErrSessionExpired = errors.New("MCP session expired on server")
 
-// Streamable HTTP transport: one POST per message, answers as JSON or a stream of events, an optional GET stream for server requests
+// StreamableHTTP implements the MCP Streamable HTTP transport.
 type StreamableHTTP struct {
 	client   *Client
 	endpoint string
@@ -225,7 +212,7 @@ type StreamableHTTP struct {
 	err       error
 }
 
-// The transport. Nothing is sent before the first message
+// StartStreamableHTTP initializes a StreamableHTTP transport without sending any request yet.
 func StartStreamableHTTP(opts HTTPOptions) (*StreamableHTTP, error) {
 	client, err := NewClient(opts)
 	if err != nil {
@@ -245,7 +232,7 @@ func StartStreamableHTTP(opts HTTPOptions) (*StreamableHTTP, error) {
 
 func (t *StreamableHTTP) Rejection() HTTPRejection { return t.client.Rejection() }
 
-// SetProtocolVersion pins the MCP-Protocol-Version header that every later request carries
+// SetProtocolVersion sets the MCP-Protocol-Version header sent on subsequent requests.
 func (t *StreamableHTTP) SetProtocolVersion(v string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -254,7 +241,7 @@ func (t *StreamableHTTP) SetProtocolVersion(v string) {
 	}
 }
 
-// SessionID returns the session id the server assigned, or an empty string when the server is stateless
+// SessionID returns the server-assigned session ID, or "" for stateless servers.
 func (t *StreamableHTTP) SessionID() string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -276,7 +263,7 @@ func (t *StreamableHTTP) stamp(req *http.Request) {
 	}
 }
 
-// One request with credentials, sent again once after a refusal the authenticator handled
+// send executes a request with auth headers and retries once if HandleUnauthorized requests it.
 func (t *StreamableHTTP) send(ctx context.Context, method string, body []byte, accept string) (*http.Response, error) {
 	for attempt := 0; ; attempt++ {
 		var reader io.Reader
@@ -322,7 +309,7 @@ func (t *StreamableHTTP) send(ctx context.Context, method string, body []byte, a
 func (t *StreamableHTTP) Send(ctx context.Context, msg *Message) error {
 	select {
 	case <-t.done:
-		return errors.New("The connection closed.")
+		return errors.New("connection closed")
 	default:
 	}
 	body, err := json.Marshal(msg)
@@ -377,7 +364,7 @@ func (t *StreamableHTTP) Send(ctx context.Context, msg *Message) error {
 		if msg.IsNotification() {
 			return nil
 		}
-		return fmt.Errorf("The server answered with a page of type %s, which is not MCP.", excerpt(kind))
+		return fmt.Errorf("server returned unsupported Content-Type %s (expected MCP response)", excerpt(kind))
 	}
 }
 
@@ -388,7 +375,7 @@ func (t *StreamableHTTP) deliver(m *Message) {
 	}
 }
 
-// Reads events into messages until the stream ends, or on a POST stream until the awaited answer came
+// pump reads SSE events into recv until the stream ends or the awaited POST response arrives.
 func (t *StreamableHTTP) pump(body io.ReadCloser, awaiting json.RawMessage, standalone bool) {
 	defer t.streams.Done()
 	defer body.Close()
@@ -426,7 +413,7 @@ func (t *StreamableHTTP) pump(body io.ReadCloser, awaiting json.RawMessage, stan
 	}
 }
 
-// Opens the optional GET stream the server sends its own requests on
+// OpenStream opens the optional GET SSE stream for server-initiated requests.
 func (t *StreamableHTTP) OpenStream(ctx context.Context) {
 	t.get.Do(func() {
 		resp, err := t.send(ctx, http.MethodGet, nil, "text/event-stream")
@@ -460,7 +447,7 @@ func (t *StreamableHTTP) Err() error {
 
 func (t *StreamableHTTP) Label() string { return "HTTP" }
 
-// Ends the server's session, stops every stream and closes the receive channel
+// Close terminates the server session, stops active streams, and closes recv.
 func (t *StreamableHTTP) Close() error {
 	t.once.Do(func() {
 		close(t.done)

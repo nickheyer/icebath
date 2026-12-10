@@ -11,7 +11,7 @@ func Register(host *backup.Backup) {
 	host.Register(kept{})
 }
 
-// The server the profile is set to use, with the password it reaches it with
+// Keeps declares the profile server attachment file for secret-aware backups.
 func (kept) Keeps(*config.Config) []backup.Kept {
 	return []backup.Kept{{Path: "server.bin", Kind: backup.Secret, Title: "Server"}}
 }

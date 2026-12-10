@@ -22,44 +22,44 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// A program of the user's that holds a key of the relay: its name, the key kept only as its SHA-256, what it may reach and what it used
+// Client represents an authorized external application with its hashed key, allowed providers, rate limit, and usage.
 type Client struct {
 	Name string    `json:"name"`
 	Hash string    `json:"hash"`
 	Made time.Time `json:"made"`
-	// Providers it may reach among those the relay offers, every one when empty
+	// Allowed provider IDs; empty allows all relay providers.
 	Providers []string `json:"providers,omitempty"`
-	// Requests it may send a minute, no limit at zero
+	// Per-minute request limit; 0 means unlimited.
 	Limit int  `json:"limit,omitempty"`
 	Used  Used `json:"used"`
 }
 
-// What a client used since it was made
+// Used tracks cumulative request and token usage for a client.
 type Used struct {
 	Requests, Refused                   int64
 	Input, Output, CacheRead, Reasoning int64
-	// Dollars its requests took where the prices of their models are known
+	// Estimated cost in USD based on known model pricing.
 	Cost float64
 	Last time.Time
 }
 
-// File of the profile the clients are kept in
+// clientsPath returns the path to the profile's clients JSON file.
 func clientsPath(cfg *config.Config) string {
 	return filepath.Join(cfg.ProfileDir(cfg.Profile()), relayconfig.Folder, relayconfig.ClientsName)
 }
 
-// File of the profile the clients are kept in, as the audit and the backup name it
+// ClientsPath returns the path to the profile's relay clients file.
 func ClientsPath(cfg *config.Config) string {
 	return clientsPath(cfg)
 }
 
-// Mark a key is known by: its SHA-256 in hex
+// hashOf returns the hex-encoded SHA-256 digest of key.
 func hashOf(key string) string {
 	sum := sha256.Sum256([]byte(key))
 	return hex.EncodeToString(sum[:])
 }
 
-// A new key: the relay's start and 32 random bytes
+// newKey generates a new prefixed random relay client API key.
 func newKey() (string, error) {
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
@@ -68,7 +68,7 @@ func newKey() (string, error) {
 	return relayconfig.KeyPrefix + base64.RawURLEncoding.EncodeToString(raw), nil
 }
 
-// The clients of the profile, in the order they were made. None when the file is not there
+// Clients returns all configured clients for cfg's profile.
 func (r *Relay) Clients(cfg *config.Config) ([]Client, error) {
 	r.kept.Lock()
 	defer r.kept.Unlock()
@@ -85,12 +85,12 @@ func readClients(cfg *config.Config) ([]Client, error) {
 	}
 	var clients []Client
 	if err := json.Unmarshal(data, &clients); err != nil {
-		return nil, fmt.Errorf("The clients of the relay in %s do not read: %v. Remove the file to start again.", clientsPath(cfg), err)
+		return nil, fmt.Errorf("Failed to read relay clients from %s: %v. Remove the file to reset.", clientsPath(cfg), err)
 	}
 	return clients, nil
 }
 
-// Writes the clients, readable by the user alone
+// writeClients persists clients to disk with 0600 permissions.
 func writeClients(cfg *config.Config, clients []Client) error {
 	data, err := json.MarshalIndent(clients, "", "  ")
 	if err != nil {
@@ -99,7 +99,7 @@ func writeClients(cfg *config.Config, clients []Client) error {
 	return fsx.Write(clientsPath(cfg), data, 0o600)
 }
 
-// Changes the clients of the profile under the lock, written once the change is made
+// change atomically reads, transforms, and writes the profile's clients list.
 func (r *Relay) change(cfg *config.Config, edit func(clients []Client) ([]Client, error)) error {
 	r.kept.Lock()
 	defer r.kept.Unlock()
@@ -114,7 +114,7 @@ func (r *Relay) change(cfg *config.Config, edit func(clients []Client) ([]Client
 	return writeClients(cfg, changed)
 }
 
-// A name a client may take: letters, digits, dots, dashes and underscores, at most 40
+// validName reports whether name is 1-40 characters of [A-Za-z0-9._-].
 func validName(name string) bool {
 	if name == "" || len(name) > 40 {
 		return false
@@ -124,18 +124,18 @@ func validName(name string) bool {
 	})
 }
 
-// Makes a client of the name, held to the providers and the requests a minute given, and answers its key, which is never shown again
+// AddClient creates a new client and returns its one-time API key.
 func (r *Relay) AddClient(cfg *config.Config, name string, providers []string, limit int) (string, error) {
 	name = strings.TrimSpace(name)
 	if !validName(name) {
-		return "", fmt.Errorf("%q can't name a client. Use letters, digits, dots, dashes and underscores, at most 40.", name)
+		return "", fmt.Errorf("Invalid client name %q. Use up to 40 letters, digits, dots, dashes, or underscores.", name)
 	}
 	if limit < 0 {
-		return "", errors.New("A client's requests a minute are 0 for no limit, or more.")
+		return "", errors.New("Rate limit must be 0 (unlimited) or positive.")
 	}
 	for _, named := range providers {
 		if _, ok := r.providers.Instance(cfg, named); !ok {
-			return "", fmt.Errorf("The profile has no provider named %s. Its providers are in /providers.", named)
+			return "", fmt.Errorf("Unknown provider %q in this profile. Check configured providers in /providers.", named)
 		}
 	}
 	key, err := newKey()
@@ -144,7 +144,7 @@ func (r *Relay) AddClient(cfg *config.Config, name string, providers []string, l
 	}
 	err = r.change(cfg, func(clients []Client) ([]Client, error) {
 		if slices.ContainsFunc(clients, func(c Client) bool { return strings.EqualFold(c.Name, name) }) {
-			return nil, fmt.Errorf("A client named %s is there already. Renew its key, or pick another name.", name)
+			return nil, fmt.Errorf("Client %q already exists. Renew its key or choose another name.", name)
 		}
 		return append(clients, Client{Name: name, Hash: hashOf(key), Made: time.Now(), Providers: providers, Limit: limit}), nil
 	})
@@ -154,7 +154,7 @@ func (r *Relay) AddClient(cfg *config.Config, name string, providers []string, l
 	return key, nil
 }
 
-// Makes the client of the name a new key, the old one refused from now on, and answers it
+// RenewClient rotates the API key for an existing client.
 func (r *Relay) RenewClient(cfg *config.Config, name string) (string, error) {
 	key, err := newKey()
 	if err != nil {
@@ -163,7 +163,7 @@ func (r *Relay) RenewClient(cfg *config.Config, name string) (string, error) {
 	err = r.change(cfg, func(clients []Client) ([]Client, error) {
 		i := slices.IndexFunc(clients, func(c Client) bool { return strings.EqualFold(c.Name, name) })
 		if i < 0 {
-			return nil, fmt.Errorf("The relay has no client named %s.", name)
+			return nil, fmt.Errorf("Unknown relay client %q.", name)
 		}
 		clients[i].Hash = hashOf(key)
 		return clients, nil
@@ -174,19 +174,19 @@ func (r *Relay) RenewClient(cfg *config.Config, name string) (string, error) {
 	return key, nil
 }
 
-// Removes the client of the name, whose key is refused from now on
+// RemoveClient deletes a client and clears its rate-limit state.
 func (r *Relay) RemoveClient(cfg *config.Config, name string) error {
 	return r.change(cfg, func(clients []Client) ([]Client, error) {
 		i := slices.IndexFunc(clients, func(c Client) bool { return strings.EqualFold(c.Name, name) })
 		if i < 0 {
-			return nil, fmt.Errorf("The relay has no client named %s.", name)
+			return nil, fmt.Errorf("Unknown relay client %q.", name)
 		}
 		r.windows.Delete(cfg.Profile() + "\x00" + clients[i].Name)
 		return slices.Delete(clients, i, i+1), nil
 	})
 }
 
-// The client whose key this is, compared in constant time with every client's. false for a key of none
+// holder finds the client matching key using constant-time hash comparison.
 func (r *Relay) holder(cfg *config.Config, key string) (Client, bool) {
 	if !strings.HasPrefix(key, relayconfig.KeyPrefix) {
 		return Client{}, false
@@ -206,7 +206,7 @@ func (r *Relay) holder(cfg *config.Config, key string) (Client, bool) {
 	return found, ok
 }
 
-// Counts a request of the client: what it used, what it cost where known, and whether it was refused
+// count records request, token, cost, and error statistics for client name.
 func (r *Relay) count(cfg *config.Config, name string, usage *provider.Usage, cost float64, refused bool) {
 	err := r.change(cfg, func(clients []Client) ([]Client, error) {
 		i := slices.IndexFunc(clients, func(c Client) bool { return c.Name == name })
@@ -229,11 +229,11 @@ func (r *Relay) count(cfg *config.Config, name string, usage *provider.Usage, co
 		return clients, nil
 	})
 	if err != nil {
-		r.log(cfg, "A request from "+name+" could not be counted: "+err.Error())
+		r.log(cfg, "Failed to record usage for "+name+": "+err.Error())
 	}
 }
 
-// Whether the client may send a request now under its limit, and when it may when it may not
+// allow checks and records a request against the client's per-minute rate limit.
 func (r *Relay) allow(cfg *config.Config, client Client) (time.Duration, bool) {
 	if client.Limit <= 0 {
 		return 0, true

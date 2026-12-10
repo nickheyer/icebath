@@ -23,7 +23,7 @@ const listing = `{"models":{
 	"groupedModels":{"model-a":{"supportedThinkingLevels":[{"thinkingSuffix":"xhigh"},{"thinkingSuffix":"high"},{"thinkingSuffix":"low"}]}},
 	"agentModelSorts":[{"groups":[{"modelIds":["model-c","model-a-xhigh"]}]}]}`
 
-// Kinds the tests know by name: the own kind of the maker the listing states for model-c speaks the Anthropic Messages API
+// kind maps synthetic test vendor names to provider specs.
 func kind(name string) (provider.Spec, bool) {
 	if name == "maker" {
 		return provider.Spec{Name: name, Mode: provider.ModeAnthropicMessages}, true
@@ -48,46 +48,46 @@ func TestTheListingGroupsVariantsUnderOneModel(t *testing.T) {
 	}
 	want := []string{"model-c", "model-a", "model-b", "model-d"}
 	if len(ids) != len(want) {
-		t.Fatalf("the models listed are %v, not %v", ids, want)
+		t.Fatalf("got models %v, want %v", ids, want)
 	}
 	for i := range want {
 		if ids[i] != want[i] {
-			t.Fatalf("the models listed are %v, not %v", ids, want)
+			t.Fatalf("got models %v, want %v", ids, want)
 		}
 	}
 	grouped := rows[1]
 	if grouped.Title != "Model A" || grouped.Reasoning.Default != "high" || len(grouped.Reasoning.Efforts) != 2 ||
 		grouped.Reasoning.Efforts[0] != "high" || grouped.Window != 1048576 || grouped.Rank != 2 || grouped.Default {
-		t.Errorf("the group is %+v", grouped)
+		t.Errorf("unexpected grouped model: %+v", grouped)
 	}
 	if got := Variant(grouped, "model-a", "xhigh"); got != "model-a-xhigh" {
-		t.Errorf("xhigh is sent as %s", got)
+		t.Errorf("Variant(xhigh) = %s, want model-a-xhigh", got)
 	}
 	if got := Variant(grouped, "model-a", "minimal"); got != "model-a-high" {
-		t.Errorf("an effort it has no variant of is sent as %s", got)
+		t.Errorf("Variant(minimal) = %s, want model-a-high", got)
 	}
 	if got := Enum(grouped, "model-a-xhigh"); got != "MODEL_A_XHIGH" {
-		t.Errorf("the enum is %q", got)
+		t.Errorf("Enum = %q, want MODEL_A_XHIGH", got)
 	}
 	left, resets, ok := Remaining(grouped)
 	if !ok || left != 0.4 || !resets.Equal(time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC)) {
-		t.Errorf("the quota left is %v until %v, %v", left, resets, ok)
+		t.Errorf("Remaining = (%v, %v, %v)", left, resets, ok)
 	}
-	// The maker the listing states decides how a model thinks: one whose own kind signs its thinking thinks with a budget
+	// Vendor provider using Anthropic Messages API uses budget-based thinking.
 	if signed := rows[0]; !signed.Default || signed.Vendor != "maker" || !signed.Reasoning.Budget {
-		t.Errorf("the model of a maker that signs its thinking is %+v", signed)
+		t.Errorf("unexpected signed vendor model: %+v", signed)
 	}
 	if plain := rows[2]; Variant(plain, "model-b", "high") != "model-b" || len(plain.Reasoning.Efforts) != 4 || plain.Vendor != "" {
-		t.Errorf("a model of no group is %+v", plain)
+		t.Errorf("unexpected ungrouped model: %+v", plain)
 	}
 	if image := rows[3]; image.Kind != "image" {
-		t.Errorf("an image model is %+v", image)
+		t.Errorf("unexpected image model: %+v", image)
 	}
 }
 
 func TestAnAccountWhoseListingCantBeReadListsNothing(t *testing.T) {
 	rows, ok := lister{}.List(context.Background(), &models.Env{Route: provider.Route{Spec: antigravityconfig.Name}})
 	if ok || len(rows) != 0 {
-		t.Fatalf("the list is %+v", rows)
+		t.Fatalf("expected empty list when unauthenticated, got %+v", rows)
 	}
 }

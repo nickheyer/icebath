@@ -6,7 +6,7 @@ import (
 	skillsconfig "github.com/nickheyer/icebath/v2/internal/skills/config"
 )
 
-// Sections of what the profile's skills declare: the values they read, and the variables they need
+// Config sections declared by installed skills
 type declared struct {
 	registry *skills.Registry
 }
@@ -20,8 +20,8 @@ func Register(cfg *config.Config, registry *skills.Registry) {
 		About:  "GitHub authentication for the skills hub",
 		Order:  30,
 		Settings: []config.Setting{
-			{Key: GitHubToken, Title: "Token", About: "Your GitHub personal access token for the skills hub.",
-				Help: "Raises the GitHub request allowance from 60 to 5,000 per hour. Without a token, uses gh credentials or anonymous access.", Default: "", Env: []string{"GITHUB_TOKEN", "GH_TOKEN"},
+			{Key: GitHubToken, Title: "Token", About: "GitHub personal access token for the skills hub.",
+				Help: "Raises the GitHub rate limit from 60 to 5,000 requests per hour. Uses gh credentials or anonymous access if omitted.", Default: "", Env: []string{"GITHUB_TOKEN", "GH_TOKEN"},
 				Secret: true},
 			{Key: GitHubAppID, Title: "App", About: "GitHub App ID for hub authentication.",
 				Help: "Also set the private key file and installation ID.", Default: "", Env: []string{"GITHUB_APP_ID"}, Private: true,

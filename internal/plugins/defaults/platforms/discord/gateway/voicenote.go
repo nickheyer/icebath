@@ -16,17 +16,15 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/gateway"
 )
 
-// Most points of the line Discord draws for a voice message
+// Maximum number of points in a Discord voice message waveform.
 const wavePoints = 256
 
-// Whether the message is one Discord shows as a voice message: a recording to be heard as one, alone, as Discord takes no text, no
-// buttons and no other file with it
+// voiceNote reports whether out can be sent as a Discord voice message (one voice attachment without buttons).
 func voiceNote(out gateway.Outgoing) bool {
 	return len(out.Files) == 1 && out.Files[0].Kind == gateway.Voice && len(out.Buttons) == 0
 }
 
-// What of a recording Discord asks to be told with a voice message: how long it lasts, and the line that is drawn for it. False for
-// what is no Opus in Ogg, the one kind of sound Discord plays as a voice message
+// opusNote parses an Ogg Opus recording and returns its duration in seconds and normalized waveform bytes, or false for other formats.
 func opusNote(data []byte) (seconds float64, wave []byte, ok bool) {
 	var sizes []int
 	var last uint64
@@ -47,12 +45,12 @@ func opusNote(data []byte) (seconds float64, wave []byte, ok bool) {
 			if body+int(lace) > len(data) {
 				return 0, nil, false
 			}
-			// A segment under the most a segment holds ends its packet
+			// A segment under 255 bytes terminates the current packet.
 			if lace < 255 {
 				start := body + int(lace) - held
 				switch packets {
 				case 0:
-					// The first packet says the sound is Opus, and how much of its start is not to be played
+					// The first packet identifies Opus and specifies the pre-skip sample count.
 					if start < 0 || held < 19 || string(data[start:start+8]) != "OpusHead" {
 						return 0, nil, false
 					}
@@ -66,7 +64,7 @@ func opusNote(data []byte) (seconds float64, wave []byte, ok bool) {
 			}
 			body += int(lace)
 		}
-		// A page without a packet end sets its granule position to all ones
+		// Pages that do not end a packet set granule position to all ones.
 		if granule != math.MaxUint64 {
 			last = granule
 		}
@@ -76,8 +74,7 @@ func opusNote(data []byte) (seconds float64, wave []byte, ok bool) {
 		return 0, nil, false
 	}
 	seconds = float64(last-uint64(skip)) / 48000
-	// Opus spends its bytes where there is something to hear, so how large the packets are follows how loud the recording is: the
-	// line is their sizes, ten points to a second and no more than Discord draws
+	// Opus allocates more bytes to louder audio, so packet sizes approximate amplitude at 10 points per second up to wavePoints.
 	points := min(max(int(seconds*10), 1), wavePoints, len(sizes))
 	wave = make([]byte, points)
 	most := 0.0
@@ -91,7 +88,7 @@ func opusNote(data []byte) (seconds float64, wave []byte, ok bool) {
 		levels[i] = float64(sum) / float64(to-from)
 		most = max(most, levels[i])
 	}
-	// A recording of nothing at all draws a flat line
+	// Silent recordings produce a zeroed flat waveform.
 	for i, level := range levels {
 		if most > 0 {
 			wave[i] = byte(math.Round(level / most * 255))
@@ -100,9 +97,8 @@ func opusNote(data []byte) (seconds float64, wave []byte, ok bool) {
 	return seconds, wave, true
 }
 
-// Posts a recording as a voice message, which Discord shows with its line and plays in the chat, calling whom a message of the bot may
-// call. False when the recording is none Discord plays so, or one larger than Discord takes from the bot there, which then goes the
-// way a file does
+// sendVoiceNote sends an Ogg Opus attachment as a Discord voice message with duration and waveform metadata.
+// It returns false if the audio is not Ogg Opus, exceeds the upload limit, or is rejected by the channel, allowing fallback to a regular attachment.
 func (b *bot) sendVoiceNote(ctx context.Context, place gateway.Chat, out gateway.Outgoing) (string, bool, error) {
 	limit := b.uploadLimit(place)
 	if out.Files[0].Size > limit {
@@ -139,10 +135,10 @@ func (b *bot) sendVoiceNote(ctx context.Context, place gateway.Chat, out gateway
 	endpoint := discordgo.EndpointChannelMessages(target(place))
 	raw, err := b.session.RequestRaw(http.MethodPost, endpoint, kind, form, endpoint, 0, discordgo.WithContext(ctx))
 	if err != nil {
-		// A server or a chat that takes no voice messages still takes the recording as a file
+		// Fall back to sending as a regular file attachment if the channel rejects voice messages.
 		if refused, ok := errors.AsType[*discordgo.RESTError](err); ok && refused.Response != nil && refused.Response.StatusCode/100 == 4 &&
 			refused.Response.StatusCode != http.StatusTooManyRequests {
-			b.link.Log().Debug().Str("chat", place.ID).Err(err).Msg("Discord refused a voice message here, so the recording is sent as a file")
+			b.link.Log().Debug().Str("chat", place.ID).Err(err).Msg("Discord rejected voice message, falling back to regular attachment")
 			return "", false, nil
 		}
 		return "", false, settled(err)
@@ -151,7 +147,7 @@ func (b *bot) sendVoiceNote(ctx context.Context, place gateway.Chat, out gateway
 		ID string `json:"id"`
 	}
 	if err := json.Unmarshal(raw, &posted); err != nil || posted.ID == "" {
-		return "", false, errors.New("Discord gave the voice message no id.")
+		return "", false, errors.New("Discord returned no ID for the voice message.")
 	}
 	b.remember(posted.ID)
 	return posted.ID, true, nil

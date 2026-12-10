@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-// Fernet, the token format the vault file is kept in: AES-128-CBC with an HMAC-SHA256 over a version, a time stamp and the IV
+// Fernet token parameters for vault encryption (AES-128-CBC with HMAC-SHA256).
 const (
 	fernetVersion = 0x80
 	fernetHeader  = 1 + 8 + aes.BlockSize
@@ -20,26 +20,26 @@ const (
 	fernetKeySize = 32
 )
 
-var errFernet = errors.New("The vault file can't be opened with this key.")
+var errFernet = errors.New("Failed to decrypt the vault file with this key.")
 
-// Encrypter and decrypter over one key
+// fernet encrypts and decrypts vault payloads using a single key.
 type fernet struct {
 	signing []byte
 	block   cipher.Block
 }
 
-// New key of 32 random bytes in padded url-safe base64
+// fernetKey generates a 32-byte random key encoded in URL-safe base64.
 func fernetKey() []byte {
 	raw := make([]byte, fernetKeySize)
 	rand.Read(raw)
 	return []byte(base64.URLEncoding.EncodeToString(raw))
 }
 
-// Fernet over a key in padded url-safe base64
+// newFernet constructs a fernet cipher from a URL-safe base64 key.
 func newFernet(key []byte) (*fernet, error) {
 	raw, err := base64.URLEncoding.DecodeString(string(key))
 	if err != nil || len(raw) != fernetKeySize {
-		return nil, errors.New("The vault key is damaged: it is not 32 bytes in URL-safe base64.")
+		return nil, errors.New("Invalid vault key: expected 32 bytes encoded in URL-safe base64.")
 	}
 	block, err := aes.NewCipher(raw[16:])
 	if err != nil {
@@ -48,7 +48,7 @@ func newFernet(key []byte) (*fernet, error) {
 	return &fernet{signing: raw[:16:16], block: block}, nil
 }
 
-// Token of the data, stamped now under a random IV
+// encrypt seals data into a Fernet token with the current timestamp and a random IV.
 func (f *fernet) encrypt(data []byte) []byte {
 	iv := make([]byte, aes.BlockSize)
 	rand.Read(iv)
@@ -68,7 +68,7 @@ func (f *fernet) encrypt(data []byte) []byte {
 	return []byte(base64.URLEncoding.EncodeToString(mac.Sum(msg)))
 }
 
-// Data of a token whatever its age, an error for every token that does not verify and decrypt
+// decrypt verifies and decrypts a Fernet token regardless of timestamp age.
 func (f *fernet) decrypt(token []byte) ([]byte, error) {
 	msg, err := base64.URLEncoding.DecodeString(string(token))
 	n := len(msg)

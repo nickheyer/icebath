@@ -9,7 +9,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-// Loop writes a frame each time the renderer wakes it or a probe deadline passes, at most once per interval, until done closes.
+// Loop flushes dirty frames and expired probe deadlines at most once per interval until done closes.
 func (r *Renderer) Loop(interval time.Duration, done <-chan struct{}) {
 	var last time.Time
 	timer := time.NewTimer(time.Hour)
@@ -34,30 +34,28 @@ func (r *Renderer) Loop(interval time.Duration, done <-chan struct{}) {
 	}
 }
 
-// Failed writes in a row after which the terminal counts as gone
+// deadWriteLimit is the number of consecutive write errors before treating the terminal as disconnected.
 const deadWriteLimit = 5
 
-// FrameStat records the timing for one frame that the renderer wrote to the terminal.
+// FrameStat records timing and byte metrics for a rendered frame.
 type FrameStat struct {
 	At time.Time
-	// View is the time that the model took to build the view for this frame
+	// View is the duration spent building the model view.
 	View time.Duration
-	// Compose is the time that the renderer took to turn the view into bytes
+	// Compose is the duration spent serializing the view into terminal bytes.
 	Compose time.Duration
-	// Write is the time that the terminal took to accept the bytes
+	// Write is the duration spent writing bytes to the terminal.
 	Write time.Duration
 	Bytes int
-	// The frame erased the whole screen and wrote it again, pixel images with it
+	// Erased indicates the full screen (including pixel images) was cleared and redrawn.
 	Erased bool
 }
 
-// Whole time the frame took from the model's view to the last byte written
+// Total returns the combined view, compose, and write duration.
 func (s FrameStat) Total() time.Duration { return s.View + s.Compose + s.Write }
 
-// Flush writes everything that the terminal still lacks and returns how long until a probe deadline needs another write. It returns zero
-// when no deadline waits, and writes nothing while the renderer is held or waits for a view at a new size. The renderer works out the
-// bytes under its lock and writes them without that lock, so a terminal that is slow to take a large frame blocks only the frame loop.
-// The event loop never waits for that write: it can pass the renderer the next view, a new size or a terminal answer while the write runs.
+// Flush writes pending terminal updates and returns the wait until the next probe deadline (or 0 if none).
+// It composes bytes under r.mu and writes to r.out outside r.mu so slow terminals do not block the event loop.
 func (r *Renderer) Flush(now time.Time) time.Duration {
 	r.writing.Lock()
 	defer r.writing.Unlock()
@@ -66,7 +64,7 @@ func (r *Renderer) Flush(now time.Time) time.Duration {
 		r.mu.Unlock()
 		return 0
 	}
-	// The renderer reads the clock only when a frame listener is set, so the timing costs nothing in a program without a listener
+	// Read timestamps only when an onFrame listener is registered.
 	onFrame := r.onFrame
 	var began, composed time.Time
 	if onFrame != nil {
@@ -76,8 +74,7 @@ func (r *Renderer) Flush(now time.Time) time.Duration {
 	if onFrame != nil {
 		composed = time.Now()
 	}
-	// A frame with bytes takes the view time recorded so far. A view that arrives while the frame is written records its time for the
-	// next frame
+	// Attribute accumulated viewTook to this frame when bytes are written.
 	viewTook := r.viewTook
 	if len(b) > 0 {
 		r.viewTook = 0
@@ -102,7 +99,7 @@ func (r *Renderer) Flush(now time.Time) time.Duration {
 		if r.fails++; r.fails == deadWriteLimit {
 			gone = failed
 		}
-		// A frame the terminal did not take is told to no listener, so the time of its view waits for the frame that is taken
+		// Preserve viewTook across failed writes so the next successful frame reports it.
 		if r.viewTook == 0 {
 			r.viewTook = viewTook
 		}
@@ -126,7 +123,7 @@ func (r *Renderer) Flush(now time.Time) time.Duration {
 	}
 	onDead := r.onDead
 	r.mu.Unlock()
-	// The listeners run outside the lock, since what they do may come back into the renderer
+	// Invoke callbacks outside r.mu to prevent re-entrant lock deadlocks.
 	if onFrame != nil && wrote > 0 {
 		onFrame(stat)
 	}
@@ -136,14 +133,14 @@ func (r *Renderer) Flush(now time.Time) time.Duration {
 	return next
 }
 
-// First write error, the terminal gone when it is not nil
+// Err returns the first write error encountered by the renderer.
 func (r *Renderer) Err() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.err
 }
 
-// compose returns the bytes of the next write and the wait before the earliest probe deadline.
+// compose builds the terminal byte buffer for the next frame and returns the earliest probe deadline.
 func (r *Renderer) compose(now time.Time) ([]byte, time.Duration) {
 	b := r.flush[:0]
 	defer func() { r.flush = b[:0] }()
@@ -175,16 +172,14 @@ func (r *Renderer) compose(now time.Time) ([]byte, time.Duration) {
 	r.shown = &m
 	s := r.scr
 	s.out = s.out[:0]
-	// When the link table is full, it starts over. The view is parsed again into cells with new link numbers and the full screen is written
-	// again, because the cells on screen refer to links by numbers that no longer exist
+	// Reset the link table and force a full reparse and repaint when it reaches capacity.
 	if r.parse.links.full() {
 		r.parse.links.reset()
 		r.parse.forget()
 		r.parsed, r.repaint = false, true
 	}
 	if r.repaint {
-		// The erased screen takes every picture with it. Each kitty placement is deleted too, since not every terminal that draws kitty's
-		// images releases them with the cells, and the frame draws every picture again
+		// Erase active placements alongside the screen clear so images are redrawn cleanly.
 		for _, d := range r.drawn {
 			if d.Erase != nil {
 				s.out = d.Erase(s.out)
@@ -219,8 +214,7 @@ func (r *Renderer) compose(now time.Time) ([]byte, time.Duration) {
 	if c := m.cursor; c != nil {
 		end = cursor{x: min(max(c.X, 0), r.w-1), y: min(max(c.Y, 0), r.h-1), xok: true, yok: true}
 	}
-	// The terminal already shows every row the way the target wants it when no row was built again and nothing touched the rows since a
-	// paint left them so, and every picture where the view shows it: only the cursor may have to move
+	// Skip cell painting when no rows changed, screen state is intact, and no picture changes are pending.
 	r.work.plan(r.pics.Placed, r.drawn, r.w, r.h)
 	still := r.synced && built == 0 && !s.touched && !r.work.busy()
 	if !waiting {
@@ -258,7 +252,7 @@ func (r *Renderer) compose(now time.Time) ([]byte, time.Duration) {
 	return b, r.nextDeadline(now, waiting)
 }
 
-// enter returns the bytes that enter the session: the screen the view chooses, cleared, autowrap off, then the handshake.
+// enter appends the initial terminal setup sequence (alt screen, no autowrap, clear, and handshake).
 func (r *Renderer) enter(b []byte, alt bool, now time.Time) []byte {
 	if alt {
 		b = append(b, ansi.SetModeAltScreenSaveCursor...)
@@ -276,7 +270,7 @@ func (r *Renderer) enter(b []byte, alt bool, now time.Time) []byte {
 	return b
 }
 
-// Wait before the handshake or a width probe runs out, zero when nothing waits
+// nextDeadline returns the shortest remaining timeout across the handshake and pending width probes.
 func (r *Renderer) nextDeadline(now time.Time, waiting bool) time.Duration {
 	var next time.Duration
 	pick := func(d time.Duration) {
@@ -299,20 +293,19 @@ func (r *Renderer) nextDeadline(now time.Time, waiting bool) time.Duration {
 	return next
 }
 
-// effect records what some bytes change: the cursor position, pen and charset that DECRC restores, lasting state, cells, pixels and
-// cursor visibility.
+// effect summarizes terminal state changes caused by a byte sequence.
 type effect struct {
 	cursor, sticky, edits, pixels bool
 	shown                         int8
 }
 
-// anything is the effect for bytes that may change anything.
+// anything represents an unknown or unrestricted terminal side effect.
 var anything = effect{cursor: true, sticky: true, edits: true}
 
-// tmuxPass starts a tmux passthrough. Every escape inside a passthrough is doubled.
+// tmuxPass is the DCS prefix for tmux passthrough sequences, inside which escapes are doubled.
 var tmuxPass = []byte("\x1bPtmux;")
 
-// Applies foreign bytes to the model, forgetting the cells they change and the cursor, pen or charset they move
+// foreign updates screen tracking state for raw bytes written directly by callers.
 func (r *Renderer) foreign(p []byte) {
 	f := classify(p)
 	s := r.scr
@@ -328,8 +321,7 @@ func (r *Renderer) foreign(p []byte) {
 	}
 }
 
-// classify returns what p changes as a whole. Cursor moves inside a balanced DECSC and DECRC pair do not count, because the DECRC undoes
-// them, and a DECSC that p never closes counts as a cursor change.
+// classify computes the combined effect of raw byte slice p, ignoring cursor moves inside balanced DECSC/DECRC pairs.
 func classify(p []byte) effect {
 	var f effect
 	depth := 0
@@ -368,7 +360,7 @@ func classify(p []byte) effect {
 	return f
 }
 
-// Unescaped bytes a tmux passthrough carries and the length of the passthrough
+// tmuxInner extracts unescaped inner bytes and total length from a tmux passthrough sequence.
 func tmuxInner(p []byte) ([]byte, int) {
 	var inner []byte
 	for i := len(tmuxPass); i < len(p); i++ {
@@ -387,7 +379,7 @@ func tmuxInner(p []byte) ([]byte, int) {
 	return inner, len(p)
 }
 
-// effectOf returns what one sequence or text cluster changes.
+// effectOf classifies a single parsed escape sequence or text cluster.
 func effectOf(seq []byte) effect {
 	switch {
 	case len(seq) == 0:
@@ -412,7 +404,7 @@ func effectOf(seq []byte) effect {
 	return effect{cursor: true, edits: true}
 }
 
-// stringBody returns the data in a string sequence without its introducer and terminator.
+// stringBody strips the introducer and terminator from a string escape sequence.
 func stringBody(seq []byte) []byte {
 	if seq[0] == ansi.ESC {
 		seq = seq[2:]
@@ -428,8 +420,7 @@ func stringBody(seq []byte) []byte {
 	return seq
 }
 
-// controlEffect returns what a C0 control changes. Line feeds, vertical tabs and form feeds scroll at the bottom margin, so they also
-// count as cell edits.
+// controlEffect classifies C0 control bytes; LF, VT, and FF can scroll at the bottom margin.
 func controlEffect(c byte) effect {
 	switch c {
 	case ansi.BS, ansi.HT, ansi.CR, ansi.SO, ansi.SI:
@@ -440,7 +431,7 @@ func controlEffect(c byte) effect {
 	return effect{}
 }
 
-// escEffect returns an escape sequence's effect when the sequence does not introduce a string or control sequence
+// escEffect classifies non-string, non-CSI escape sequences.
 func escEffect(seq []byte) effect {
 	if len(seq) < 2 {
 		return anything
@@ -458,7 +449,7 @@ func escEffect(seq []byte) effect {
 	return anything
 }
 
-// Private marker, parameters, intermediates and final byte of a control sequence
+// splitCSI extracts the private marker, parameters, intermediates, and final byte of a CSI sequence.
 func splitCSI(seq []byte) (priv byte, params, inter []byte, final byte) {
 	b := seq[1:]
 	if seq[0] == ansi.ESC {
@@ -483,7 +474,7 @@ func splitCSI(seq []byte) (priv byte, params, inter []byte, final byte) {
 	return priv, params, inter, final
 }
 
-// csiEffect returns what a control sequence changes. Queries and keyboard or cursor shape settings change nothing on screen.
+// csiEffect classifies a CSI sequence.
 func csiEffect(seq []byte) effect {
 	priv, params, inter, final := splitCSI(seq)
 	ps, is := string(params), string(inter)
@@ -512,8 +503,7 @@ func csiEffect(seq []byte) effect {
 	return anything
 }
 
-// modesEffect returns what setting or resetting DEC private modes changes. Modes for input reports, output pacing and image placement leave
-// every cell unchanged, mode 25 changes cursor visibility, and any other mode may change anything.
+// modesEffect classifies DEC private mode set/reset sequences.
 func modesEffect(ps string, set bool) effect {
 	var e effect
 	for _, m := range strings.Split(ps, ";") {
@@ -531,8 +521,7 @@ func modesEffect(ps string, set bool) effect {
 	return e
 }
 
-// oscEffect returns what an operating system command changes. A link is lasting state that DECRC does not restore, sized text writes cells
-// and an inline image draws pixels, and both of those move the cursor.
+// oscEffect classifies an OSC sequence.
 func oscEffect(body []byte) effect {
 	switch {
 	case bytes.HasPrefix(body, []byte("8;")):
@@ -545,8 +534,7 @@ func oscEffect(body []byte) effect {
 	return effect{}
 }
 
-// dcsEffect returns what a device control string changes. A sixel image draws pixels and moves the cursor, status and capability queries
-// and synchronized update marks change nothing, and any other string may change anything.
+// dcsEffect classifies a DCS sequence.
 func dcsEffect(body []byte) effect {
 	i := 0
 	for i < len(body) && (body[i] >= '0' && body[i] <= '9' || body[i] == ';' || body[i] == ':') {
@@ -562,8 +550,7 @@ func dcsEffect(body []byte) effect {
 	return anything
 }
 
-// apcEffect returns what an application program command changes. A kitty image shown at the cursor moves the cursor unless the command
-// sets C=1 or U=1.
+// apcEffect classifies an APC sequence, treating kitty graphics placements without C=1 or U=1 as cursor moves.
 func apcEffect(body []byte) effect {
 	if len(body) == 0 || body[0] != 'G' {
 		return effect{}
@@ -587,9 +574,8 @@ func apcEffect(body []byte) effect {
 	return effect{}
 }
 
-// target fills the target from the frame in the widths the terminal was measured to give, returning the probes still needed and how many
-// rows were built again. A row is kept when its frame row did not change and its target was whole, every width known and none written
-// blind, until a width is learned or forgotten.
+// target populates the target cell buffer from the frame using measured terminal widths,
+// returning any unmeasured probes needed and the count of rebuilt rows.
 func (r *Renderer) target(now time.Time) ([]probeKey, int) {
 	w, h := r.w, r.h
 	if cap(r.tgt) < w*h {
@@ -658,7 +644,7 @@ func (r *Renderer) target(now time.Time) ([]probeKey, int) {
 	return need, built
 }
 
-// Width of a form, asking for a probe when it is unknown, with ok false while an answer is awaited
+// widthOf looks up a cluster's width, requesting a probe if unknown and flagging late if timed out.
 func (r *Renderer) widthOf(k probeKey, ask func(probeKey), now time.Time) (n int, ok, late bool) {
 	if n, ok := r.widths.of(k.text, k.enc); ok {
 		return n, true, false
@@ -670,8 +656,8 @@ func (r *Renderer) widthOf(k probeKey, ask func(probeKey), now time.Time) (n int
 	return 0, false, false
 }
 
-// reconcileRow builds one target row from a frame row. It reports false while the row still waits for a measured width, whether a cluster
-// went in blind past the wait for its width, and whether the row has kitty cells, which are written in the color their swap gives them.
+// reconcileRow builds one target row from frow, reporting whether all widths are ready,
+// whether any cell fell back provisionally, and whether kitty image cells were found.
 func (r *Renderer) reconcileRow(frow []Cell, trow []want, ask func(probeKey), now time.Time) (ready, blind, cells bool) {
 	w := len(frow)
 	ready = true
@@ -721,7 +707,7 @@ func (r *Renderer) reconcileRow(frow []Cell, trow []want, ask func(probeKey), no
 	return ready, blind, cells
 }
 
-// Places a target cluster over m columns, its own width first and covered columns after
+// put writes c across m columns in trow, marking trailing columns as covered.
 func put(trow []want, x int, c want, m int) {
 	trow[x] = c
 	for i := 1; i < m && x+i < len(trow); i++ {
@@ -729,7 +715,7 @@ func put(trow []want, x int, c want, m int) {
 	}
 }
 
-// Places a cluster the terminal draws in t columns where the frame gave m, the rest blank in its style
+// padded writes a cell narrower than m columns and pads remaining columns with spaces.
 func (r *Renderer) padded(trow []want, x int, c Cell, e enc, t, m int) {
 	c.Width = uint8(t)
 	put(trow, x, want{Cell: c, enc: e}, t)
@@ -739,7 +725,7 @@ func (r *Renderer) padded(trow []want, x int, c Cell, e enc, t, m int) {
 	}
 }
 
-// Places a cluster drawn wider than its frame width, returning columns taken and false while a form is measured
+// wider handles a cluster with measured width exceeding its frame width via DEC, absorption, or fallbacks.
 func (r *Renderer) wider(frow []Cell, trow []want, x int, c Cell, t int, ask func(probeKey), now time.Time) (int, bool) {
 	m := int(c.Width)
 	if _, ok := decGraphics[c.Text]; ok {
@@ -777,8 +763,7 @@ func (r *Renderer) wider(frow []Cell, trow []want, x int, c Cell, t int, ask fun
 	return m, true
 }
 
-// absorbable reports whether frame columns are plain blanks that a wider cluster may cover, matching its background and link. A blank with
-// an underline color and no underline is a cell a picture is placed over, and no cluster covers it.
+// absorbable reports whether trailing cells are plain spaces that a wider cluster can safely cover.
 func absorbable(cells []Cell, c Cell) bool {
 	for i := range cells {
 		b := &cells[i]
@@ -790,7 +775,7 @@ func absorbable(cells []Cell, c Cell) bool {
 	return true
 }
 
-// Writes width probes at the scratch row, each followed by a cursor report request
+// sendProbes writes width probes to the scratch row and requests cursor position reports.
 func (r *Renderer) sendProbes(need []probeKey, now time.Time) {
 	if len(need) == 0 {
 		return
@@ -821,10 +806,8 @@ func (r *Renderer) sendProbes(need []probeKey, now time.Time) {
 	s.unsplit(y, x, min(x+reach, r.w))
 }
 
-// Release undoes everything the session set and tells the guard nothing is left to undo, the renderer ready to enter again. A frame on
-// its way to the terminal is written in full first. Before the alternate screen is left, every kitty placement on the screen is deleted,
-// and so is every image the pictures gave the terminal, since a terminal may clear its images once the alternate screen is left. The
-// pictures send their images again when they are next drawn.
+// Release deletes active placements, emits terminal restore sequences, and resets renderer state
+// so it can re-enter cleanly later.
 func (r *Renderer) Release() {
 	r.writing.Lock()
 	defer r.writing.Unlock()
@@ -860,8 +843,7 @@ func (r *Renderer) Release() {
 	r.probes, r.da1 = r.probes[:0], r.da1[:0]
 }
 
-// undo appends the bytes that undo the session in its current state, nothing before it entered. They begin with the bytes that delete
-// every image the pictures gave the terminal, which the guard writes if the program dies.
+// undo appends the terminal restoration sequence for the current session state.
 func (r *Renderer) undo(b []byte) []byte {
 	if !r.entered {
 		return b

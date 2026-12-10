@@ -12,7 +12,8 @@ import (
 	camofoxconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/camofox/config"
 )
 
-// Camofox at an address the settings name by a reference is called at the address the variable names, and an error says it as written
+// TestTheAddressIsSaidAsWritten verifies that ${VAR} URL placeholders are expanded for requests
+// and preserved in error messages.
 func TestTheAddressIsSaidAsWritten(t *testing.T) {
 	t.Setenv(camofoxconfig.URLEnv, "")
 	cfg := config.New(t.TempDir())
@@ -37,10 +38,10 @@ func TestTheAddressIsSaidAsWritten(t *testing.T) {
 	}
 	s := &scope{ctx: context.Background(), cfg: cfg}
 	if s.url() != "http://"+at || s.shownURL() != "${ICEBATH_TEST_CAMOFOX}" {
-		t.Fatalf("Camofox is called at %s, said as %s", s.url(), s.shownURL())
+		t.Fatalf("url() = %q, shownURL() = %q", s.url(), s.shownURL())
 	}
 	_, err = s.send(http.MethodGet, s.url()+"/health", nil, nil, nil, 2, true)
 	if err == nil || !strings.Contains(err.Error(), "${ICEBATH_TEST_CAMOFOX}/health") || strings.Contains(err.Error(), at) {
-		t.Fatalf("a call that could not be made says %v", err)
+		t.Fatalf("send() error = %v, want ${ICEBATH_TEST_CAMOFOX}/health without expanded host %s", err, at)
 	}
 }

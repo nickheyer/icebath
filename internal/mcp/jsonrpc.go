@@ -8,7 +8,7 @@ import (
 	"sync/atomic"
 )
 
-// JSON-RPC 2.0 error codes the client and server reason about
+// JSON-RPC 2.0 and MCP error codes.
 const (
 	CodeParseError                 = -32700
 	CodeInvalidRequest             = -32600
@@ -16,21 +16,20 @@ const (
 	CodeInvalidParams              = -32602
 	CodeInternalError              = -32603
 	CodeUnsupportedProtocolVersion = -32022
-	// The transport closed under a pending request
+	// Transport closed while a request was pending.
 	CodeConnectionClosed = -32000
-	// A request held up until the user finishes a browser step in a URL mode elicitation
+	// Request blocked until the user completes a URL-mode elicitation in a browser.
 	CodeURLElicitationRequired = -32042
 )
 
-// Error member of a JSON-RPC response
+// RPCError represents the error object in a JSON-RPC response.
 type RPCError struct {
 	Code    int             `json:"code"`
 	Message string          `json:"message"`
 	Data    json.RawMessage `json:"data,omitempty"`
 }
 
-// Error returns the code, the message and any data for a person or a model to read. The message goes through Redact, and the data, which
-// has no size bound, through excerpt. Message and Data keep the exact text the server sent
+// Error formats the code, redacted message, and excerpted data while preserving raw server text in Message and Data.
 func (e *RPCError) Error() string {
 	if len(e.Data) > 0 && string(e.Data) != "null" {
 		return fmt.Sprintf("MCP error %d: %s (%s)", e.Code, Redact(e.Message), excerpt(string(e.Data)))
@@ -38,7 +37,7 @@ func (e *RPCError) Error() string {
 	return fmt.Sprintf("MCP error %d: %s", e.Code, Redact(e.Message))
 }
 
-// One JSON-RPC 2.0 request, notification or response on the wire
+// Message represents a JSON-RPC 2.0 request, notification, or response.
 type Message struct {
 	JSONRPC string          `json:"jsonrpc"`
 	ID      json.RawMessage `json:"id,omitempty"`
@@ -58,7 +57,7 @@ func (m *Message) IsResponse() bool {
 	return m.Method == "" && m.hasID() && (m.Result != nil || m.Error != nil)
 }
 
-// IDKey returns the map key for a raw id, so the number and the string that spell one id index the same entry
+// IDKey returns a canonical map key for a raw JSON-RPC ID so string and numeric IDs with the same value match.
 func IDKey(raw json.RawMessage) string {
 	var text string
 	if json.Unmarshal(raw, &text) == nil {
@@ -108,34 +107,34 @@ func NewErrorResponse(id json.RawMessage, code int, message string) *Message {
 	return &Message{JSONRPC: "2.0", ID: id, Error: &RPCError{Code: code, Message: message}}
 }
 
-// Params as JSON, nil standing for an empty object
+// encodeParams marshals params as JSON, converting nil to an empty JSON object.
 func encodeParams(params any) (json.RawMessage, error) {
 	if params == nil {
 		return json.RawMessage("{}"), nil
 	}
 	raw, err := json.Marshal(params)
 	if err != nil {
-		return nil, fmt.Errorf("Could not write the request: %w", err)
+		return nil, fmt.Errorf("failed to marshal JSON-RPC params: %w", err)
 	}
 	return raw, nil
 }
 
-// DecodeMessages reads the messages in one JSON document, a single message or a batch
+// DecodeMessages parses a single JSON-RPC message or a batch array.
 func DecodeMessages(data []byte) ([]*Message, error) {
 	trimmed := trimSpace(data)
 	if len(trimmed) == 0 {
-		return nil, errors.New("The server sent an empty message.")
+		return nil, errors.New("server sent an empty message")
 	}
 	if trimmed[0] == '[' {
 		var batch []*Message
 		if err := json.Unmarshal(trimmed, &batch); err != nil {
-			return nil, fmt.Errorf("The server sent messages that cannot be read: %w", err)
+			return nil, fmt.Errorf("invalid JSON-RPC batch from server: %w", err)
 		}
 		return batch, nil
 	}
 	var one Message
 	if err := json.Unmarshal(trimmed, &one); err != nil {
-		return nil, fmt.Errorf("The server sent a message that cannot be read: %w", err)
+		return nil, fmt.Errorf("invalid JSON-RPC message from server: %w", err)
 	}
 	return []*Message{&one}, nil
 }
@@ -148,7 +147,7 @@ func trimSpace(b []byte) []byte {
 	return b[i:]
 }
 
-// JSON-RPC error code anywhere in the chain, zero when there is none
+// RPCCode returns the JSON-RPC error code in err, or 0 if err is not an *RPCError.
 func RPCCode(err error) int {
 	if rpc, ok := errors.AsType[*RPCError](err); ok {
 		return rpc.Code

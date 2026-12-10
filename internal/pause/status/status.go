@@ -16,8 +16,7 @@ func Register(host *status.Status, ps *pause.Pause) {
 	host.Register(report{pause: ps})
 }
 
-// The emergency stop at every depth, as icebath itself stands: whether a stop holds the profile, by whom, since when and why. In the full
-// report every stop in force and what each feature holds while one does
+// Sections reports emergency stop status and held work categories.
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	row := status.Row{Label: "Emergency stop", Value: "Not paused", Mark: status.Off}
 	stop, paused := r.pause.Paused(ask.Config.Profile())

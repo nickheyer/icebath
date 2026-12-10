@@ -1,40 +1,40 @@
 package runner
 
-// Automation a user fills in and schedules: a job's schedule and prompt with slots in braces, such as {time} or {topic}, that the user
-// gives values for
+// Blueprint defines a user-configurable automation template with brace-delimited placeholders (such as {time} or {topic}) in its
+// schedule and prompt.
 type Blueprint struct {
 	Key, Title, Description string
-	// Heading the blueprint is listed under, such as daily or weekly
+	// Category is the listing group, such as daily or weekly.
 	Category string
-	// Schedule and prompt of the job, with the slots in braces
+	// Schedule and Prompt define the job template with {slot} placeholders.
 	Schedule, Prompt string
 	Slots            []Slot
-	// Where the job delivers when the user picks nothing else, and the skills it loads
+	// Deliver is the default delivery target, and Skills lists the skills loaded by the job.
 	Deliver string
 	Skills  []string
-	// Plugin that offers it, empty for icebath's own
+	// Plugin identifies the providing plugin, or empty for built-in blueprints.
 	Plugin string
 }
 
-// Kinds of slot of a blueprint
+// Blueprint slot types.
 const (
-	// A time of day, HH:MM on a 24 hour clock
+	// SlotTime expects a 24-hour HH:MM time of day.
 	SlotTime = "time"
-	// One of the options
+	// SlotChoice expects one of the defined options.
 	SlotChoice = "enum"
-	// Free text
+	// SlotText expects free-form text.
 	SlotText = "text"
-	// Days of the week: everyday, weekdays, weekends or one day
+	// SlotDays expects days of the week: everyday, weekdays, weekends, or a specific day.
 	SlotDays = "weekdays"
 )
 
-// One value a user gives a blueprint
+// Slot defines a single user-configurable parameter in a Blueprint.
 type Slot struct {
 	Name, Kind, Label string
 	Default           string
 	Options           []string
 	Optional          bool
 	Help              string
-	// Only the options are taken, for a choice
+	// Strict restricts SlotChoice inputs to the listed Options.
 	Strict bool
 }

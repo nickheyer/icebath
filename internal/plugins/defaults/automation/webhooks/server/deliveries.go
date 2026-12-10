@@ -18,7 +18,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What became of events
+// Event delivery statuses.
 const (
 	statusReceived  = "received"
 	statusAccepted  = "accepted"
@@ -30,17 +30,17 @@ const (
 	statusFailed    = "failed"
 )
 
-// How long an event's id is remembered, so the same event sent again runs once
+// remembered is the deduplication window for event IDs.
 const remembered = time.Hour
 
-// How long a change waits for another icebath to let go of the lock of a file of webhooks
+// lockWait caps how long file-lock acquisition waits for another process.
 const lockWait = 10 * time.Second
 
-// One event received, as the list of deliveries shows it
+// Received records a single webhook delivery attempt.
 type Received struct {
-	// Entry of the list, which what becomes of the event changes
+	// Unique journal entry ID updated as processing progresses.
 	Entry string `json:"entry"`
-	// Id the sender gave the event
+	// Delivery ID provided by the sender.
 	ID     string    `json:"id"`
 	Hook   string    `json:"hook"`
 	Event  string    `json:"event"`
@@ -49,19 +49,17 @@ type Received struct {
 	Reason string    `json:"reason,omitempty"`
 	Run    string    `json:"run,omitempty"`
 	Code   int       `json:"code"`
-	// Scheme of the signature that proved it, a name of pkg/hooksig, empty for an event no signature proved. And that it was signed with
-	// the secret before the webhook's last rotation
+	// Signature scheme from pkg/hooksig that verified this event, and whether it used the previous secret.
 	Scheme   string `json:"scheme,omitempty"`
 	Previous bool   `json:"previous,omitempty"`
 }
 
-// Whether the event counts as one the webhook took: not refused, and not one whose run never started
+// took reports whether the event counted toward rate limits and deduplication.
 func (r Received) took() bool {
 	return r.Status != statusRefused && r.Status != statusFailed && r.Status != statusDuplicate
 }
 
-// The events the profile of the settings received lately, kept in webhooks/deliveries.json of its folder, newest last, each change made
-// under a lock of the file so the icebaths of this computer never lose each other's
+// journal persists recent webhook deliveries in webhooks/deliveries.json under a file lock.
 type journal struct {
 	cfg *config.Config
 }
@@ -80,12 +78,12 @@ func (j journal) read() ([]Received, error) {
 	}
 	var out []Received
 	if err := json.Unmarshal(data, &out); err != nil {
-		return nil, fmt.Errorf("The list of events %s can't be read: %v.", j.path(), err)
+		return nil, fmt.Errorf("The delivery journal %s cannot be read: %v.", j.path(), err)
 	}
 	return out, nil
 }
 
-// Changes the events under the lock of the file, the oldest let go past the number kept
+// change updates the delivery journal under the file lock and trims entries beyond the configured limit.
 func (j journal) change(ctx context.Context, change func(all []Received) []Received) error {
 	release, err := fsx.Lock(ctx, filepath.Join(folder(j.cfg), ".deliveries.lock"), lockWait)
 	if err != nil {
@@ -107,8 +105,7 @@ func (j journal) change(ctx context.Context, change func(all []Received) []Recei
 	return fsx.Replace(j.path(), append(data, '\n'), 0o600)
 }
 
-// Why the event can't be taken: the webhook took its most events this minute, or the same event came within the hour. Else it is kept as
-// received, and the entry it was kept under is what becomes of it from now on
+// admit records a newly received event or rejects it if it is a duplicate or exceeds the per-minute rate limit.
 func (j journal) admit(ctx context.Context, received Received, limit int) (string, string, error) {
 	received.Entry, received.Status = strs.Random(8), statusReceived
 	status := ""
@@ -127,25 +124,25 @@ func (j journal) admit(ctx context.Context, received Received, limit int) (strin
 		}
 		switch {
 		case status == statusDuplicate:
-			received.Status, received.Reason = statusDuplicate, "The same event came before, so it ran once."
+			received.Status, received.Reason = statusDuplicate, "Duplicate event already processed."
 		case minute >= limit:
 			status = statusRefused
-			received.Status, received.Reason = statusRefused, "The webhook took its most events for this minute."
+			received.Status, received.Reason = statusRefused, "Webhook per-minute rate limit exceeded."
 		}
 		return append(all, received)
 	})
 	return received.Entry, status, err
 }
 
-// Keeps an event that was never taken, such as one refused for its signature
+// add appends a rejected or unaccepted event to the journal.
 func (j journal) add(ctx context.Context, received Received) {
 	received.Entry = strs.Random(8)
 	if err := j.change(ctx, func(all []Received) []Received { return append(all, received) }); err != nil {
-		log.Warn().Str("webhook", received.Hook).Err(err).Msg("A webhook event could not be saved")
+		log.Warn().Str("webhook", received.Hook).Err(err).Msg("Failed to save webhook delivery event")
 	}
 }
 
-// Changes the event kept under the entry, such as once its run started
+// update modifies a journal entry in place.
 func (j journal) update(ctx context.Context, entry string, change func(*Received)) {
 	err := j.change(ctx, func(all []Received) []Received {
 		for i := len(all) - 1; i >= 0; i-- {
@@ -157,11 +154,11 @@ func (j journal) update(ctx context.Context, entry string, change func(*Received
 		return all
 	})
 	if err != nil {
-		log.Warn().Err(err).Msg("A webhook event's outcome could not be saved")
+		log.Warn().Err(err).Msg("Failed to update webhook delivery outcome")
 	}
 }
 
-// Events of the profile, newest first, those of one webhook when named
+// list returns recent events newest first, optionally filtered by hook name.
 func (j journal) list(hook string) ([]Received, error) {
 	all, err := j.read()
 	if err != nil {
@@ -174,20 +171,19 @@ func (j journal) list(hook string) ([]Received, error) {
 	return all, nil
 }
 
-// The events the profile's webhooks received lately, newest first, those of one webhook when named: what the doctor and Status read of the
-// signatures that proved them
+// Events returns recent deliveries for the profile, newest first, optionally filtered by hook name.
 func (s *Service) Events(cfg *config.Config, hook string) ([]Received, error) {
 	return journalOf(cfg).list(hook)
 }
 
-// Lets go of what is kept of a webhook removed
+// forget deletes all journal entries for a removed webhook.
 func (j journal) forget(ctx context.Context, hook string) error {
 	return j.change(ctx, func(all []Received) []Received {
 		return slices.DeleteFunc(all, func(r Received) bool { return r.Hook == hook })
 	})
 }
 
-// Moves what is kept of a webhook to its new name
+// rename updates the hook name across all journal entries.
 func (j journal) rename(ctx context.Context, old, renamed string) error {
 	return j.change(ctx, func(all []Received) []Received {
 		for i := range all {

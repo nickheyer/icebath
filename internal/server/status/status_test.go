@@ -13,8 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/server"
 )
 
-// TestARedirectIsNoIcebath checks that the probe takes a redirect at the server address as the answer of another program, for every
-// redirect status and also when the redirect carries the folder header, and that the icebath server the redirect points to gets no request
+// TestARedirectIsNoIcebath verifies that HTTP redirects at the server address are treated as another program even when FolderHeader is set.
 func TestARedirectIsNoIcebath(t *testing.T) {
 	cfg := config.New(t.TempDir())
 	var asked atomic.Int32
@@ -25,7 +24,7 @@ func TestARedirectIsNoIcebath(t *testing.T) {
 	})
 	target := "http://" + elsewhere + server.LivePath
 	if got := answers(context.Background(), cfg, elsewhere); got != ours || asked.Load() != 1 {
-		t.Fatalf("the server the redirects point to answered %d after %d requests", got, asked.Load())
+		t.Fatalf("answers() = %d after %d requests to target", got, asked.Load())
 	}
 	asked.Store(0)
 	codes := []int{http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther, http.StatusTemporaryRedirect,
@@ -39,18 +38,16 @@ func TestARedirectIsNoIcebath(t *testing.T) {
 				http.Redirect(w, r, target, code)
 			})
 			if got := answers(context.Background(), cfg, front); got != stranger {
-				t.Errorf("a %d redirect with the folder header %t reads as %d", code, named, got)
+				t.Errorf("code %d redirect (header=%t) returned %d, want stranger", code, named, got)
 			}
 			if n := asked.Load(); n != 0 {
-				t.Fatalf("a %d redirect with the folder header %t reached the server it points to %d times", code, named, n)
+				t.Fatalf("code %d redirect (header=%t) forwarded %d requests to target", code, named, n)
 			}
 		}
 	}
 }
 
-// TestAnswersTellWhoServes checks each answer of the probe: an icebath server of this settings folder, well or not, on the address
-// as written and on the any-address forms that the probe asks on loopback; a server of another folder; a program without the folder
-// header; and an address where nothing listens or that names no port
+// TestAnswersTellWhoServes verifies probe classification across local, wildcard, foreign-config, non-icebath, and unreachable addresses.
 func TestAnswersTellWhoServes(t *testing.T) {
 	cfg := config.New(t.TempDir())
 	serving := func(folder string, status int) string {
@@ -80,24 +77,24 @@ func TestAnswersTellWhoServes(t *testing.T) {
 		name, address string
 		want          answer
 	}{
-		{"this folder", well, ours},
-		{"no host", ":" + port, ours},
-		{"any IPv4 address", "0.0.0.0:" + port, ours},
-		{"any IPv6 address", "[::]:" + port, ours},
-		{"this folder, not well", serving(server.Folder(cfg.Dir()), http.StatusServiceUnavailable), ours},
-		{"another folder", serving(server.Folder(t.TempDir()), http.StatusOK), theirs},
-		{"another program", serving("", http.StatusOK), stranger},
-		{"nothing listens", quiet, nobody},
-		{"no port", "127.0.0.1", nobody},
+		{"this config dir", well, ours},
+		{"empty host", ":" + port, ours},
+		{"wildcard IPv4", "0.0.0.0:" + port, ours},
+		{"wildcard IPv6", "[::]:" + port, ours},
+		{"this config dir, unhealthy", serving(server.Folder(cfg.Dir()), http.StatusServiceUnavailable), ours},
+		{"other config dir", serving(server.Folder(t.TempDir()), http.StatusOK), theirs},
+		{"other program", serving("", http.StatusOK), stranger},
+		{"closed port", quiet, nobody},
+		{"missing port", "127.0.0.1", nobody},
 	}
 	for _, c := range cases {
 		if got := answers(context.Background(), cfg, c.address); got != c.want {
-			t.Errorf("%s: %s answered %d, want %d", c.name, c.address, got, c.want)
+			t.Errorf("%s (%s): answers() = %d, want %d", c.name, c.address, got, c.want)
 		}
 	}
 }
 
-// listening serves the handler on loopback until the test ends and returns its address as host and port
+// listening starts a test HTTP server on loopback and returns its host:port address.
 func listening(t *testing.T, handler http.HandlerFunc) string {
 	t.Helper()
 	srv := httptest.NewServer(handler)

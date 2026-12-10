@@ -17,10 +17,10 @@ import (
 // openRows is the number of rows a result shows open before it folds.
 const openRows = 12
 
-// results shows the web tools in the window
+// results registers UI renderers for web tools.
 type results struct{}
 
-// Views shows the web_search hits as titles, addresses and snippets, and the web_extract pages as their text
+// Views returns UI renderers for web_search and web_extract.
 func (results) Views() []toolsapp.View {
 	return []toolsapp.View{
 		{Tool: webtools.Search, Result: searched},
@@ -28,10 +28,10 @@ func (results) Views() []toolsapp.View {
 	}
 }
 
-// plain returns web page text on one line and drops the escape sequences in it
+// plain strips ANSI escape sequences and collapses text to a single line.
 func plain(text string) string { return strs.Line(ansi.Strip(text)) }
 
-// searched returns a numbered list of the search hits at the width: each hit's title, address and snippet, set under its number.
+// searched renders web_search results in a numbered list.
 func searched(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	var r struct {
 		Success bool   `json:"success"`
@@ -56,7 +56,7 @@ func searched(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 		return shown
 	}
 	if r.Data.Rescued != "" {
-		shown.Rows = toolsapp.Notes(look, "Your search service failed, so a free one answered.")
+		shown.Rows = toolsapp.Notes(look, "Primary search service failed. Fell back to a free service.")
 	}
 	if len(r.Data.Web) > 0 {
 		shown.Head = render.Dim(strs.Count(len(r.Data.Web), "result"), look)
@@ -77,7 +77,7 @@ func searched(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	return shown
 }
 
-// extractLine returns the first requested address and a count for the other requested pages
+// extractLine formats the summary line for a web_extract call.
 func extractLine(call toolsapp.Call) string {
 	var args struct {
 		URLs []any `json:"urls"`
@@ -107,7 +107,7 @@ func extractLine(call toolsapp.Call) string {
 	return urls[0] + " and " + strs.Count(len(urls)-1, "more page")
 }
 
-// read is one page that the call read
+// read decodes a single extracted page entry.
 type read struct {
 	URL     string `json:"url"`
 	Title   string `json:"title"`
@@ -115,7 +115,7 @@ type read struct {
 	Error   string `json:"error"`
 }
 
-// extracted shows the text for each page read under the page title, and the reason for each page that could not be read
+// extracted renders extracted page contents and per-URL errors.
 func extracted(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	var r struct {
 		Results []read `json:"results"`
@@ -146,7 +146,7 @@ func extracted(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	failed := 0
 	shown := &toolsapp.Shown{}
 	for _, got := range r.Results {
-		// Each page is a block, a gap below the previous page block, with its text nested under its name
+		// Separate multi-page blocks with vertical spacing and indent content under each title.
 		if len(shown.Rows) > 0 {
 			shown.Rows = append(shown.Rows, make([]string, space.Gap)...)
 		}
@@ -174,16 +174,14 @@ func extracted(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	return shown
 }
 
-// pageLines is a page's text in a view: its rows, how many lines the model got, and the page's kept file when the model got only part.
+// pageLines stores rendered page rows, line count, and optional path to the full saved text.
 type pageLines struct {
 	rows   []string
 	lines  int
 	stored string
 }
 
-// pageText returns every line of the page text that the model got. Where the model got only part, the left-out middle's marker shows as a
-// dim line, and the page's kept file is named so the window shows it in full once the fold opens. A page cut with no kept file ends in
-// one plain line saying only part was kept.
+// pageText parses page lines, replaces truncation markers with UI hints, and extracts the saved full-text path.
 func pageText(content string, look theme.Theme) pageLines {
 	cut, stored := false, ""
 	if at := strings.LastIndex(content, "\n"+webtools.Truncated+"\n"); at >= 0 {
@@ -198,12 +196,12 @@ func pageText(content string, look theme.Theme) pageLines {
 	rows := make([]string, 0, len(lines)+1)
 	for _, line := range lines {
 		if line == webtools.Omitted {
-			line = render.Dim("The page's middle is left out here.", look)
+			line = render.Dim("Middle of page omitted here.", look)
 		}
 		rows = append(rows, line)
 	}
 	if cut && stored == "" {
-		rows = append(rows, render.Dim("Only part of this page was kept.", look))
+		rows = append(rows, render.Dim("Only part of this page was returned.", look))
 	}
 	return pageLines{rows: rows, lines: len(lines), stored: stored}
 }

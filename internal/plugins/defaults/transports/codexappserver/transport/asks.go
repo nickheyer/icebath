@@ -19,10 +19,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Largest file read to show what a change of the program does to it
+// Maximum file size read to generate before/after diff previews.
 const shownFile = 1 << 20
 
-// What the program of a session asks and tells, as one app server of the session: what a retired one still sends is turned away
+// listener routes app server notifications and requests for a single server generation, ignoring stale events after retirement.
 type listener struct {
 	t   *thread
 	gen int
@@ -36,7 +36,7 @@ func (l listener) Request(ctx context.Context, method string, params json.RawMes
 	return l.t.asked(ctx, l.gen, method, params)
 }
 
-// Takes what the program tells: what the thread counts is kept whether a turn runs or not, and everything goes to the turn under way
+// told processes incoming app server notifications, updating token/rate-limit state and forwarding active-turn events.
 func (t *thread) told(gen int, method string, params json.RawMessage) {
 	t.mu.Lock()
 	if gen != t.gen {
@@ -80,26 +80,24 @@ func (t *thread) told(gen int, method string, params json.RawMessage) {
 	}
 }
 
-// Tokens of a count that another count took, none below zero
+// less returns a - b clamped to zero per token counter.
 func less(a, b appserver.Tokens) appserver.Tokens {
 	return appserver.Tokens{Total: max(a.Total-b.Total, 0), Input: max(a.Input-b.Input, 0), Cached: max(a.Cached-b.Cached, 0),
 		CacheWrite: max(a.CacheWrite-b.CacheWrite, 0), Output: max(a.Output-b.Output, 0), Reasoning: max(a.Reasoning-b.Reasoning, 0)}
 }
 
-// Tokens of two counts together
+// more sums two token count structs.
 func more(a, b appserver.Tokens) appserver.Tokens {
 	return appserver.Tokens{Total: a.Total + b.Total, Input: a.Input + b.Input, Cached: a.Cached + b.Cached, CacheWrite: a.CacheWrite + b.CacheWrite,
 		Output: a.Output + b.Output, Reasoning: a.Reasoning + b.Reasoning}
 }
 
-// Answers what the program asks: a call of icebath's tools waits for the agent to run it, a renewal of the sign-in is made by the route,
-// leave and questions go through the session as the agent's own would, and what icebath does not answer is refused so the program never
-// waits on it
+// asked dispatches incoming app server RPC requests to tool handlers, token refresh, or session approval prompts.
 func (t *thread) asked(ctx context.Context, gen int, method string, params json.RawMessage) (any, error) {
 	t.mu.Lock()
 	if gen != t.gen {
 		t.mu.Unlock()
-		return nil, &acp.Error{Code: appserver.CodeInvalidRequest, Message: "icebath ended this app server, so it answers nothing more."}
+		return nil, &acp.Error{Code: appserver.CodeInvalidRequest, Message: "icebath stopped this app server; no further requests are accepted."}
 	}
 	host, route := t.host, t.route
 	id := strings.TrimSpace(string(acp.RequestID(ctx)))
@@ -142,7 +140,7 @@ func (t *thread) asked(ctx context.Context, gen int, method string, params json.
 	return nil, acp.MethodNotFound(method)
 }
 
-// The answer to an ask that comes while no session's turn can answer it: leave refused, questions unanswered
+// unanswered returns a safe decline or empty response when no active session host is attached.
 func (t *thread) unanswered(method string) (any, error) {
 	switch method {
 	case appserver.AskCommand, appserver.AskFileChange:
@@ -154,13 +152,12 @@ func (t *thread) unanswered(method string) (any, error) {
 	case appserver.AskElicitation:
 		return appserver.ElicitationAnswer{Action: appserver.ElicitCancel}, nil
 	case appserver.AskV1Command, appserver.AskV1Patch:
-		return t.v1Decision(false, "No icebath session is answering now."), nil
+		return t.v1Decision(false, "No icebath session is currently active."), nil
 	}
 	return nil, acp.MethodNotFound(method)
 }
 
-// A call of icebath's tools the thread made: handed to the turn under way, which has the agent run it, and answered once the agent did;
-// answered as not run when icebath gives the turn up first
+// toolCall forwards a dynamic tool call to the active turn and blocks until the agent returns the result or cancels.
 func (t *thread) toolCall(ctx context.Context, params json.RawMessage) (any, error) {
 	var ask appserver.ToolCallAsk
 	if err := json.Unmarshal(params, &ask); err != nil {
@@ -183,13 +180,13 @@ func (t *thread) toolCall(ctx context.Context, params json.RawMessage) (any, err
 	}
 	t.mu.Unlock()
 	if !turning || inbox == nil {
-		return notRun("No icebath turn is running, so the tool was not run."), nil
+		return notRun("No active icebath turn is running, so the tool did not execute."), nil
 	}
 	inbox.put(incoming{call: w})
 	select {
 	case answer, ok := <-w.answer:
 		if !ok {
-			return notRun("icebath gave the work up before the tool ran."), nil
+			return notRun("icebath canceled the turn before the tool finished."), nil
 		}
 		return answer, nil
 	case <-ctx.Done():
@@ -197,22 +194,21 @@ func (t *thread) toolCall(ctx context.Context, params json.RawMessage) (any, err
 	}
 }
 
-// The answer to a call of icebath's tools that did not run, and why
+// notRun builds a failed ToolCallAnswer with an explanatory message.
 func notRun(why string) appserver.ToolCallAnswer {
 	return appserver.ToolCallAnswer{ContentItems: []appserver.ContentItem{{Type: appserver.ContentText, Text: why}}, Success: false}
 }
 
-// A fresh ChatGPT token for the program, which the route renews as it renews its own: the account icebath keeps stays icebath's, only the
-// token goes to Codex
+// renew refreshes the route's ChatGPT token via the credential keeper and supplies only the new token to Codex.
 func (t *thread) renew(ctx context.Context, route provider.Route) (any, error) {
 	if route.Keeper == nil || route.Keeper.Recover == nil {
-		return nil, acp.InternalError("icebath can't renew the " + route.Provider + " sign-in. Sign in again in /providers.")
+		return nil, acp.InternalError("icebath cannot refresh the " + route.Provider + " sign-in. Sign in again in /providers.")
 	}
 	renewed, ok := route.Keeper.Recover(ctx, &provider.APIError{Provider: route.Provider, Model: route.Model, StatusCode: 401, Kind: provider.ErrAuth,
-		Message: "Codex was refused the ChatGPT token it was given."})
+		Message: "Codex ChatGPT token was rejected."})
 	account := chatGPTAccount(renewed.APIKey)
 	if !ok || account == "" {
-		return nil, acp.InternalError("icebath couldn't renew the " + route.Provider + " sign-in. Sign in again in /providers.")
+		return nil, acp.InternalError("icebath failed to refresh the " + route.Provider + " sign-in. Sign in again in /providers.")
 	}
 	t.mu.Lock()
 	t.route, t.signed = renewed, fingerprint(renewed.APIKey)
@@ -220,8 +216,7 @@ func (t *thread) renew(ctx context.Context, route provider.Route) (any, error) {
 	return appserver.TokensAnswer{AccessToken: renewed.APIKey, AccountID: account, PlanType: chatGPTPlan(renewed.APIKey)}, nil
 }
 
-// Leave to run a command: icebath's own rules for commands decide first, as before the agent's own commands, and one they let through
-// that runs beyond Codex's sandbox is asked of the user as the session's approvals ask
+// command evaluates icebath command rules and prompts the user when Codex requests shell or network execution.
 func (t *thread) command(ctx context.Context, host *provider.Session, params json.RawMessage) (any, error) {
 	var ask appserver.CommandAsk
 	if err := json.Unmarshal(params, &ask); err != nil {
@@ -230,7 +225,7 @@ func (t *thread) command(ctx context.Context, host *provider.Session, params jso
 	return commanded(ctx, host, ask), nil
 }
 
-// The answer to leave asked to run a command
+// commanded resolves a command, stdin write, or network access approval request through the session host.
 func commanded(ctx context.Context, host *provider.Session, ask appserver.CommandAsk) appserver.Decision {
 	reason := strings.TrimSpace(ask.Reason)
 	if ask.Network != nil && strings.TrimSpace(ask.Command) == "" {
@@ -239,12 +234,12 @@ func commanded(ctx context.Context, host *provider.Session, ask appserver.Comman
 			target += " over " + ask.Network.Protocol
 		}
 		err := host.Approve(ctx, provider.Action{Key: "Codex reaches " + ask.Network.Host, Description: cmp.Or(reason,
-			"Codex asks to reach a site its sandbox keeps it from"), Target: target})
+			"Codex requests network access outside its sandbox"), Target: target})
 		return decided(ctx, err)
 	}
 	if ask.Kind == "writeStdin" {
 		err := host.Approve(ctx, provider.Action{Key: "Codex writes to a running command", Description: cmp.Or(reason,
-			"Codex asks to type into a command that runs"), Target: ask.Command})
+			"Codex requests writing input to a running command"), Target: ask.Command})
 		return decided(ctx, err)
 	}
 	asked, err := host.Command(ctx, ask.Command, ask.Cwd)
@@ -258,12 +253,12 @@ func commanded(ctx context.Context, host *provider.Session, ask appserver.Comman
 		}
 		word, _, _ := strings.Cut(strings.TrimSpace(ask.Command), " ")
 		err = host.Approve(ctx, provider.Action{Key: "Codex runs " + cmp.Or(word, "a command"), Description: cmp.Or(reason,
-			"Codex asks to run a command beyond its sandbox"), Target: target})
+			"Codex requests running a command outside its sandbox"), Target: target})
 	}
 	return decided(ctx, err)
 }
 
-// Answer of leave asked of the user: go ahead unless they or a rule refused, and stop the turn when its stop left the ask unanswered
+// decided maps an approval result to Accept, Decline, or Cancel when the request context is canceled.
 func decided(ctx context.Context, err error) appserver.Decision {
 	switch {
 	case err != nil && ctx.Err() != nil:
@@ -274,7 +269,7 @@ func decided(ctx context.Context, err error) appserver.Decision {
 	return appserver.Decision{Decision: appserver.Accept}
 }
 
-// Leave to change files, shown to the user as the changes the files would take
+// fileChange prompts the user to approve file modifications with diff previews.
 func (t *thread) fileChange(ctx context.Context, host *provider.Session, params json.RawMessage) (any, error) {
 	var ask appserver.FileChangeAsk
 	if err := json.Unmarshal(params, &ask); err != nil {
@@ -289,16 +284,16 @@ func (t *thread) fileChange(ctx context.Context, host *provider.Session, params 
 		paths = append(paths, change.Path)
 		edits = append(edits, edited(change))
 	}
-	description := cmp.Or(strings.TrimSpace(ask.Reason), "Codex asks to change files beyond its sandbox")
+	description := cmp.Or(strings.TrimSpace(ask.Reason), "Codex requests modifying files outside its sandbox")
 	if ask.GrantRoot != "" {
-		description += ", and to write anywhere under " + ask.GrantRoot + " for the rest of the session"
+		description += ", and writing anywhere under " + ask.GrantRoot + " for the rest of the session"
 	}
 	err := host.Approve(ctx, provider.Action{Key: "Codex changes files", Description: description, Target: cmp.Or(strings.Join(paths, "\n"),
 		"Files listed in the patch"), Edits: edits})
 	return decided(ctx, err), nil
 }
 
-// A change of a file as the user is shown it: what the file holds now and what it would hold
+// edited builds a before/after provider.Edit preview for one file change.
 func edited(change appserver.Change) provider.Edit {
 	edit := provider.Edit{Path: change.Path}
 	text := change.Diff
@@ -334,7 +329,7 @@ func edited(change appserver.Change) provider.Edit {
 	return edit
 }
 
-// Text of a file small enough to show, false for one that is not there, too large or no text
+// readShown reads path if it is a non-binary file within the preview size limit.
 func readShown(path string) (string, bool) {
 	info, err := os.Stat(path)
 	if err != nil || info.IsDir() || info.Size() > shownFile {
@@ -347,7 +342,7 @@ func readShown(path string) (string, bool) {
 	return string(data), true
 }
 
-// Leave for more than the sandbox allows: the network, or folders to read and write, for this turn
+// permissions prompts the user for expanded network or filesystem permissions for the current turn.
 func (t *thread) permissions(ctx context.Context, host *provider.Session, params json.RawMessage) (any, error) {
 	var ask appserver.PermissionsAsk
 	if err := json.Unmarshal(params, &ask); err != nil {
@@ -357,7 +352,7 @@ func (t *thread) permissions(ctx context.Context, host *provider.Session, params
 	json.Unmarshal(ask.Permissions, &wanted)
 	var parts []string
 	if wanted.Network != nil && wanted.Network.Enabled != nil && *wanted.Network.Enabled {
-		parts = append(parts, "reach the network")
+		parts = append(parts, "access the network")
 	}
 	if fs := wanted.FileSystem; fs != nil {
 		if len(fs.Read) > 0 {
@@ -367,18 +362,18 @@ func (t *thread) permissions(ctx context.Context, host *provider.Session, params
 			parts = append(parts, "write "+strs.And(fs.Write))
 		}
 	}
-	err := host.Approve(ctx, provider.Action{Key: "Codex asks for more than its sandbox allows", Description: cmp.Or(strings.TrimSpace(ask.Reason),
-		"Codex asks for more than its sandbox allows"), Target: strs.Capital(cmp.Or(strs.And(parts), "more permissions")) + " for this turn"})
+	err := host.Approve(ctx, provider.Action{Key: "Codex requests elevated sandbox permissions", Description: cmp.Or(strings.TrimSpace(ask.Reason),
+		"Codex requests permissions beyond its sandbox"), Target: strs.Capital(cmp.Or(strs.And(parts), "additional permissions")) + " for this turn"})
 	if err != nil {
 		return appserver.PermissionsAnswer{Permissions: json.RawMessage("{}"), Scope: "turn"}, nil
 	}
 	return appserver.PermissionsAnswer{Permissions: ask.Permissions, Scope: "turn"}, nil
 }
 
-// Choice that lets the user type an answer of their own to a question that offers one
+// Choice label allowing free-text input alongside predefined options.
 const otherChoice = "Something else"
 
-// Questions the thread asks the user, asked as the clarify tool asks them. An answer of their own typed in a question of its own
+// userInput presents Codex's structured questions to the user via the session prompt handler.
 func (t *thread) userInput(ctx context.Context, host *provider.Session, params json.RawMessage) (any, error) {
 	var ask appserver.UserInputAsk
 	if err := json.Unmarshal(params, &ask); err != nil {
@@ -406,7 +401,7 @@ func (t *thread) userInput(ctx context.Context, host *provider.Session, params j
 	var typed []provider.Question
 	for _, q := range ask.Questions {
 		if slices.Contains(answers[q.ID], otherChoice) {
-			typed = append(typed, provider.Question{ID: q.ID, Header: q.Header, Text: "Your own answer to: " + q.Question, Secret: q.IsSecret})
+			typed = append(typed, provider.Question{ID: q.ID, Header: q.Header, Text: "Custom answer for: " + q.Question, Secret: q.IsSecret})
 		}
 	}
 	if len(typed) > 0 {
@@ -423,8 +418,7 @@ func (t *thread) userInput(ctx context.Context, host *provider.Session, params j
 	return out, nil
 }
 
-// What a server of the thread's MCP servers asks the user: a form asked as questions, an address to open asked as a choice, and a check
-// of who they are, which icebath can't make, declined. A server handed to Codex is named as the profile names it
+// elicitation handles MCP server URL prompts and schema-driven forms, declining unsupported verification modes.
 func (t *thread) elicitation(ctx context.Context, host *provider.Session, params json.RawMessage) (any, error) {
 	var ask appserver.ElicitationAsk
 	if err := json.Unmarshal(params, &ask); err != nil {
@@ -436,7 +430,7 @@ func (t *thread) elicitation(ctx context.Context, host *provider.Session, params
 	server := cmp.Or(named, ask.ServerName, "An MCP server")
 	switch ask.Mode {
 	case appserver.ElicitURL:
-		answers, err := host.Ask(ctx, []provider.Question{{ID: "open", Header: server, Text: cmp.Or(ask.Message, server+" asks you to open a page") +
+		answers, err := host.Ask(ctx, []provider.Question{{ID: "open", Header: server, Text: cmp.Or(ask.Message, server+" requests opening a URL") +
 			"\n" + ask.URL, Choices: []string{"Done", "Decline"}}})
 		if err != nil {
 			return appserver.ElicitationAnswer{Action: appserver.ElicitCancel}, nil
@@ -451,7 +445,7 @@ func (t *thread) elicitation(ctx context.Context, host *provider.Session, params
 	return appserver.ElicitationAnswer{Action: appserver.ElicitDecline}, nil
 }
 
-// One field of a form a server asks to be filled in
+// field describes one schema property in an MCP elicitation form.
 type field struct {
 	Type        string   `json:"type"`
 	Title       string   `json:"title"`
@@ -464,7 +458,7 @@ type field struct {
 	Format string `json:"format"`
 }
 
-// A form a server asks to be filled in, each field a question of its own, the answers given back as the schema types them
+// form prompts the user for each field in an MCP elicitation schema and coerces answers to the declared JSON types.
 func (t *thread) form(ctx context.Context, host *provider.Session, server string, ask appserver.ElicitationAsk) (any, error) {
 	var schema struct {
 		Properties map[string]field `json:"properties"`
@@ -538,17 +532,17 @@ func (t *thread) form(ctx context.Context, host *provider.Session, server string
 	return appserver.ElicitationAnswer{Action: appserver.ElicitAccept, Content: content}, nil
 }
 
-// Leave to run a command, as the program's first protocol asks it
+// v1Command handles legacy v1 command execution approval requests.
 func (t *thread) v1Command(ctx context.Context, host *provider.Session, params json.RawMessage) (any, error) {
 	var ask appserver.V1CommandAsk
 	if err := json.Unmarshal(params, &ask); err != nil {
 		return nil, acp.InvalidParams(err.Error())
 	}
 	answer := commanded(ctx, host, appserver.CommandAsk{Command: strs.Quote(ask.Command...), Cwd: ask.Cwd, Reason: ask.Reason})
-	return t.v1Decision(answer.Decision == appserver.Accept, "The user or an icebath rule refused it."), nil
+	return t.v1Decision(answer.Decision == appserver.Accept, "Refused by user or icebath rule."), nil
 }
 
-// Leave to change files, as the program's first protocol asks it
+// v1Patch handles legacy v1 file modification approval requests.
 func (t *thread) v1Patch(ctx context.Context, host *provider.Session, params json.RawMessage) (any, error) {
 	var ask appserver.V1PatchAsk
 	if err := json.Unmarshal(params, &ask); err != nil {
@@ -560,11 +554,11 @@ func (t *thread) v1Patch(ctx context.Context, host *provider.Session, params jso
 		edits[i] = provider.Edit{Path: path}
 	}
 	err := host.Approve(ctx, provider.Action{Key: "Codex changes files", Description: cmp.Or(strings.TrimSpace(ask.Reason),
-		"Codex asks to change files beyond its sandbox"), Target: strings.Join(paths, "\n"), Edits: edits})
-	return t.v1Decision(err == nil, "The user or an icebath rule refused it."), nil
+		"Codex requests modifying files outside its sandbox"), Target: strings.Join(paths, "\n"), Edits: edits})
+	return t.v1Decision(err == nil, "Refused by user or icebath rule."), nil
 }
 
-// A decision of the program's first protocol, which releases before rust-v0.145.0 take a refusal as a word and later ones with its reason
+// v1Decision formats legacy v1 approval decisions, omitting rejection reasons before rust-v0.145.0.
 func (t *thread) v1Decision(accepted bool, why string) any {
 	if accepted {
 		return map[string]any{"decision": "approved"}

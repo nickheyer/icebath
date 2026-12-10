@@ -14,22 +14,21 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Which tasks a list takes. Empty fields take every task
+// Filter selects tasks returned by list queries; zero fields match all.
 type Filter struct {
 	Assignee, Status, Tenant, Session string
-	// Project the tasks are linked to, by its id
+	// Filter to tasks linked to this project ID.
 	Project string
-	// Only the tasks linked to no project
+	// Match only tasks without a project.
 	Unlinked bool
-	// Archived tasks too
+	// Include archived tasks.
 	Archived bool
-	// assignee, completed-desc, created, created-desc, priority, priority-desc, status, title or updated. Priority-desc then created
-	// for none
+	// Sort key (assignee, completed-desc, created, created-desc, priority, priority-desc, status, title, updated); defaults to priority-desc.
 	Sort  string
 	Limit int
 }
 
-// Orders a list may be sorted in, by the word that names each. A word ending -desc puts the highest or newest first
+// SQL ORDER BY clauses keyed by Filter.Sort names.
 var sorts = map[string]string{
 	"assignee":       "assignee ASC, created_at ASC, id ASC",
 	"completed-desc": "completed_at DESC NULLS LAST, id DESC",
@@ -42,13 +41,13 @@ var sorts = map[string]string{
 	"updated":        "started_at DESC NULLS LAST, created_at DESC, id DESC",
 }
 
-// Columns of comments in the order scanComment reads them
+// SQL columns matching scanComment field order.
 const commentColumns = "id, task_id, author, body, created_at, run_id"
 
-// Columns of events joined to their tasks, task_events as e and tasks as t, in the order scanEvent reads them
+// SQL columns for joined event/task queries matching scanEvent.
 const eventColumns = "e.id, e.task_id, e.run_id, e.kind, e.payload, e.created_at, t.title, t.assignee"
 
-// Comment of a row read with commentColumns
+// scanComment scans a row selected with commentColumns into a Comment.
 func scanComment(row scanner) (Comment, error) {
 	var c Comment
 	var at int64
@@ -60,7 +59,7 @@ func scanComment(row scanner) (Comment, error) {
 	return c, nil
 }
 
-// Event of a row read with eventColumns
+// scanEvent scans a row selected with eventColumns into an Event.
 func scanEvent(row scanner) (Event, error) {
 	var e Event
 	var run sql.NullInt64
@@ -73,7 +72,7 @@ func scanEvent(row scanner) (Event, error) {
 	return e, nil
 }
 
-// Rows a query gives, each made by the scan, in the order of the query
+// rowsOf executes query and scans all result rows with scan.
 func rowsOf[T any](ctx context.Context, q sqlitex.Querier, scan func(row scanner) (T, error), query string, args ...any) ([]T, error) {
 	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -91,7 +90,7 @@ func rowsOf[T any](ctx context.Context, q sqlitex.Querier, scan func(row scanner
 	return out, rows.Err()
 }
 
-// Rows the query gives on a connection of the store's own
+// listed runs rowsOf inside a Store read transaction.
 func listed[T any](ctx context.Context, s *Store, scan func(row scanner) (T, error), query string, args ...any) ([]T, error) {
 	var out []T
 	err := s.read(ctx, func(q sqlitex.Querier) error {
@@ -102,7 +101,7 @@ func listed[T any](ctx context.Context, s *Store, scan func(row scanner) (T, err
 	return out, err
 }
 
-// Task of the id, ErrNoTask when there is none
+// Task returns a single task by ID, or ErrNoTask if missing.
 func (s *Store) Task(ctx context.Context, id string) (Task, error) {
 	var task Task
 	err := s.read(ctx, func(q sqlitex.Querier) error {
@@ -116,7 +115,7 @@ func (s *Store) Task(ctx context.Context, id string) (Task, error) {
 	return task, err
 }
 
-// Tasks the filter takes, in the order it names
+// Tasks returns tasks matching filter in the requested sort order.
 func (s *Store) Tasks(ctx context.Context, filter Filter) ([]Task, error) {
 	query, args, err := filter.query(taskColumns)
 	if err != nil {
@@ -125,21 +124,21 @@ func (s *Store) Tasks(ctx context.Context, filter Filter) ([]Task, error) {
 	return listed(ctx, s, scanTask, query, args...)
 }
 
-// A task with how many tasks it waits on and how many wait on it
+// Counted pairs a Task with its parent and child dependency counts.
 type Counted struct {
 	Task
 	Parents, Children int
 }
 
-// How many links each task read from tasks has, as the child of one and as the parent of one, as the links of the board count them
+// SQL subqueries counting parent and child edges in task_links.
 const linkCounts = ", (SELECT COUNT(*) FROM task_links l WHERE l.child_id = tasks.id), " +
 	"(SELECT COUNT(*) FROM task_links l WHERE l.parent_id = tasks.id)"
 
-// How many tasks each task read from tasks waits on and how many wait on it, as Parents and Children list them
+// SQL subqueries counting existing parent and child task records.
 const relatedCounts = ", (SELECT COUNT(*) FROM task_links l WHERE l.child_id = tasks.id AND EXISTS (SELECT 1 FROM tasks p WHERE p.id = " +
 	"l.parent_id)), (SELECT COUNT(*) FROM task_links l WHERE l.parent_id = tasks.id AND EXISTS (SELECT 1 FROM tasks c WHERE c.id = l.child_id))"
 
-// A row whose last columns go into the places given, after those the scan of its own asks for
+// trailing appends extra scan destinations after the primary columns.
 type trailing struct {
 	row  scanner
 	more []any
@@ -149,7 +148,7 @@ func (t trailing) Scan(dest ...any) error {
 	return t.row.Scan(append(dest, t.more...)...)
 }
 
-// Task of a row read with taskColumns and then its two counts of links
+// scanCounted scans a task row followed by parent and child link counts.
 func scanCounted(row scanner) (Counted, error) {
 	var counted Counted
 	task, err := scanTask(trailing{row: row, more: []any{&counted.Parents, &counted.Children}})
@@ -160,7 +159,7 @@ func scanCounted(row scanner) (Counted, error) {
 	return counted, nil
 }
 
-// Tasks the filter takes, in the order it names, each with its links counted as the links of the board count them, in one read
+// Listed returns tasks matching filter with dependency counts in a single query.
 func (s *Store) Listed(ctx context.Context, filter Filter) ([]Counted, error) {
 	query, args, err := filter.query(taskColumns + linkCounts)
 	if err != nil {
@@ -169,16 +168,15 @@ func (s *Store) Listed(ctx context.Context, filter Filter) ([]Counted, error) {
 	return listed(ctx, s, scanCounted, query, args...)
 }
 
-// Query of the columns of the tasks the filter takes, read from tasks in the order it names, and its arguments. An error the user reads
-// for a status or an order that is none
+// query builds a parameterized SELECT statement and validates Filter.Status and Filter.Sort.
 func (filter Filter) query(columns string) (string, []any, error) {
 	status := strings.ToLower(strings.TrimSpace(filter.Status))
 	if status != "" && !slices.Contains(Statuses, status) {
-		return "", nil, fmt.Errorf("A task's status is one of %s, and %s is none of them.", strs.Or(Statuses), filter.Status)
+		return "", nil, fmt.Errorf("Task status must be one of %s, got %s.", strs.Or(Statuses), filter.Status)
 	}
 	query := `SELECT ` + columns + ` FROM tasks WHERE 1 = 1`
 	var args []any
-	// A profile is named in lower case, however it was typed
+	// Normalize profile names to lowercase.
 	assignee := strings.ToLower(filter.Assignee)
 	for _, field := range []struct{ column, value string }{{"assignee", assignee}, {"status", status}, {"tenant", filter.Tenant},
 		{"session", filter.Session}, {"project", filter.Project}} {
@@ -197,7 +195,7 @@ func (filter Filter) query(columns string) (string, []any, error) {
 	if word := strings.ToLower(strings.TrimSpace(filter.Sort)); word != "" {
 		clause, ok := sorts[word]
 		if !ok {
-			return "", nil, fmt.Errorf("A list is sorted by one of %s, and %s is none of them.", strs.Or(slices.Sorted(maps.Keys(sorts))),
+			return "", nil, fmt.Errorf("Sort order must be one of %s, got %s.", strs.Or(slices.Sorted(maps.Keys(sorts))),
 				filter.Sort)
 		}
 		order = clause
@@ -209,27 +207,25 @@ func (filter Filter) query(columns string) (string, []any, error) {
 	return query, args, nil
 }
 
-// Tasks of the status no attempt holds, highest priority first then oldest, for the lanes of a pass
+// Lane returns unclaimed tasks in status ordered by descending priority then age.
 func (s *Store) Lane(ctx context.Context, status string) ([]Task, error) {
 	return listed(ctx, s, scanTask, `SELECT `+taskColumns+` FROM tasks WHERE status = ? AND claim = '' ORDER BY `+sorts["priority-desc"],
 		status)
 }
 
-// Tasks the task waits on, oldest first
+// Parents returns parent dependency tasks for id oldest first.
 func (s *Store) Parents(ctx context.Context, id string) ([]Task, error) {
 	return listed(ctx, s, scanTask, `SELECT `+taskColumns+` FROM tasks WHERE id IN (SELECT parent_id FROM task_links WHERE child_id = ?) `+
 		`ORDER BY created_at ASC, id ASC`, id)
 }
 
-// Tasks that wait on the task, oldest first
+// Children returns child dependent tasks for id oldest first.
 func (s *Store) Children(ctx context.Context, id string) ([]Task, error) {
 	return listed(ctx, s, scanTask, `SELECT `+taskColumns+` FROM tasks WHERE id IN (SELECT child_id FROM task_links WHERE parent_id = ?) `+
 		`ORDER BY created_at ASC, id ASC`, id)
 }
 
-// What the page of a task shows around it: the tasks it waits on and those that wait on it, oldest first, each with its links counted as
-// Parents and Children list them. Its comments, runs and attachments, oldest first. Its warnings, most urgent first. And whether an
-// attempt holds it now
+// Around contains related dependencies, comments, runs, attachments, diagnostics, and live lock state for a task.
 type Around struct {
 	Parents, Children []Counted
 	Comments          []Comment
@@ -239,7 +235,7 @@ type Around struct {
 	Alive             bool
 }
 
-// What is around the task as read now, on one connection, its warnings worked out from those reads as Diagnose works out those of one task
+// Around loads all related records and evaluates diagnostics for task in one read.
 func (s *Store) Around(ctx context.Context, task Task, health Health) (Around, error) {
 	health = health.bounded()
 	var around Around
@@ -281,17 +277,17 @@ func (s *Store) Around(ctx context.Context, task Task, health Health) (Around, e
 	return around, nil
 }
 
-// Comments of the task, oldest first
+// Comments returns comments on task id oldest first.
 func (s *Store) Comments(ctx context.Context, id string) ([]Comment, error) {
 	return listed(ctx, s, scanComment, `SELECT `+commentColumns+` FROM task_comments WHERE task_id = ? ORDER BY id ASC`, id)
 }
 
-// Runs of the task, oldest first
+// Runs returns execution runs for task id oldest first.
 func (s *Store) Runs(ctx context.Context, id string) ([]Run, error) {
 	return listed(ctx, s, scanRun, `SELECT `+runColumns+` FROM task_runs WHERE task_id = ? ORDER BY id ASC`, id)
 }
 
-// Run of the id
+// Run returns a single run by ID, or errNoRun if missing.
 func (s *Store) Run(ctx context.Context, id int64) (Run, error) {
 	var run Run
 	err := s.read(ctx, func(q sqlitex.Querier) error {
@@ -305,7 +301,7 @@ func (s *Store) Run(ctx context.Context, id int64) (Run, error) {
 	return run, err
 }
 
-// Which events a read takes: of a task or of the board, after a cursor, of some kinds and people
+// EventQuery filters and paginates task events.
 type EventQuery struct {
 	Task, Assignee, Tenant string
 	Kinds                  []string
@@ -313,8 +309,7 @@ type EventQuery struct {
 	Limit                  int
 }
 
-// Events oldest first: the newest page for no cursor, otherwise those after it up to the newest at the start of the read. And the next
-// cursor
+// Events returns matching events in ascending ID order along with the next cursor.
 func (s *Store) Events(ctx context.Context, query EventQuery) ([]Event, int64, error) {
 	limit := query.Limit
 	if limit <= 0 {
@@ -361,7 +356,7 @@ func (s *Store) Events(ctx context.Context, query EventQuery) ([]Event, int64, e
 		case query.After == 0:
 			slices.Reverse(out)
 		case len(out) == limit:
-			// The rest come with the next read
+			// Additional events remain for subsequent pages.
 			cursor = out[len(out)-1].ID
 		}
 		return nil
@@ -372,7 +367,7 @@ func (s *Store) Events(ctx context.Context, query EventQuery) ([]Event, int64, e
 	return out, cursor, nil
 }
 
-// How many tasks of the board each status holds, the archived ones counted too when asked
+// Counts returns task counts grouped by status, optionally including archived tasks.
 func (s *Store) Counts(ctx context.Context, archived bool) (map[string]int, error) {
 	query, args := `SELECT status, COUNT(*) FROM tasks GROUP BY status`, []any(nil)
 	if !archived {
@@ -401,15 +396,14 @@ func (s *Store) Counts(ctx context.Context, archived bool) (map[string]int, erro
 	return counts, nil
 }
 
-// Counts by status and by assignee, and how long the oldest ready task waited
+// Stats summarizes task counts by status and assignee, plus the age of the oldest ready task.
 type Stats struct {
 	ByStatus    map[string]int
 	ByAssignee  map[string]map[string]int
 	OldestReady time.Duration
 }
 
-// Counts of the tasks of the board that are not archived, by status and by the profile each names, and how long ago the oldest ready one
-// was made
+// Stats computes non-archived task counts by status and assignee and the oldest ready task age.
 func (s *Store) Stats(ctx context.Context) (Stats, error) {
 	counts, err := s.Counts(ctx, false)
 	if err != nil {
@@ -452,14 +446,14 @@ func (s *Store) Stats(ctx context.Context) (Stats, error) {
 	return stats, nil
 }
 
-// A profile the board knows: whether it is on this computer, and its tasks by status
+// Assignee summarizes a known or referenced profile and its task counts by status.
 type Assignee struct {
 	Name   string
 	OnDisk bool
 	Counts map[string]int
 }
 
-// Profiles of this computer and those tasks name, by name
+// Assignees returns sorted summaries for all local profiles and any assignees referenced by tasks.
 func (s *Store) Assignees(ctx context.Context) ([]Assignee, error) {
 	stats, err := s.Stats(ctx)
 	if err != nil {

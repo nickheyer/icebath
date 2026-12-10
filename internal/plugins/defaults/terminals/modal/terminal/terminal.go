@@ -27,7 +27,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/logx"
 )
 
-// App the sandboxes run under on Modal
+// Modal application name used for sandboxes.
 const app = "icebath-agent"
 
 type registrant struct {
@@ -53,7 +53,7 @@ func (r registrant) Backends() []terminal.Backend {
 		Check:   check,
 		Doctor:  doctor,
 		Prepare: prepare,
-		Readies: "Builds the sandbox image on Modal, so the first command waits for no build.",
+		Readies: "Builds the sandbox image on Modal so the first command runs without waiting.",
 		Image:   modalconfig.Image,
 		Create: func(ctx context.Context, spec *terminal.Spec) (terminal.Environment, error) {
 			return create(ctx, spec, r.skills)
@@ -61,7 +61,7 @@ func (r registrant) Backends() []terminal.Backend {
 	}}
 }
 
-// Modal config file of the profile: the one its MODAL_CONFIG_PATH names, otherwise ~/.modal.toml
+// configFile returns the Modal config path from MODAL_CONFIG_PATH or ~/.modal.toml.
 func configFile(cfg *config.Config) string {
 	if path := strings.TrimSpace(cfg.Getenv("MODAL_CONFIG_PATH")); path != "" {
 		return fsx.ExpandHome(path)
@@ -73,7 +73,7 @@ func configFile(cfg *config.Config) string {
 	return filepath.Join(home, ".modal.toml")
 }
 
-// Entry of a Modal config file, as the modal program writes it
+// entry represents a profile section in ~/.modal.toml.
 type entry struct {
 	TokenID           string `toml:"token_id"`
 	TokenSecret       string `toml:"token_secret"`
@@ -88,8 +88,7 @@ type entry struct {
 	Active            bool   `toml:"active"`
 }
 
-// Entry of the profile's Modal config file it signs in with: the one its MODAL_PROFILE names, otherwise the active one. Empty when the file
-// is missing or holds none
+// fileEntry returns the active or MODAL_PROFILE entry from the profile's Modal config file.
 func fileEntry(cfg *config.Config) entry {
 	path := configFile(cfg)
 	if path == "" {
@@ -101,7 +100,7 @@ func fileEntry(cfg *config.Config) entry {
 	}
 	var file map[string]entry
 	if err := toml.Unmarshal(data, &file); err != nil {
-		log.Warn().Str("file", path).Err(err).Msg("The Modal config file could not be read, so its accounts are left out")
+		log.Warn().Str("file", path).Err(err).Msg("Failed to parse Modal config file; ignoring its accounts")
 		return entry{}
 	}
 	name := strings.TrimSpace(cfg.Getenv("MODAL_PROFILE"))
@@ -116,24 +115,23 @@ func fileEntry(cfg *config.Config) entry {
 	return file[name]
 }
 
-// Account a profile reaches Modal with and the settings of its client, each from the profile's own environment and Modal config file,
-// never from this process's
+// account stores resolved Modal credentials and client settings for a profile.
 type account struct {
-	// Token pair the settings hold, otherwise the config file's
+	// Token pair from settings or the Modal config file.
 	id, secret string
-	// OAuth client the environment or the config file sets, nil when the token pair signs in
+	// OAuth client credentials when token pair is absent.
 	oauth *modal.OAuthCredentialsParams
-	// Modal environment sandboxes are made in, empty for the account's default
+	// Target Modal environment, or empty to use the account default.
 	environment string
-	// Longest Modal may ask the client to wait out its throttling, nil for no limit
+	// Maximum throttle wait duration, or nil for unlimited.
 	throttle *time.Duration
-	// Address of Modal's API, empty for the standard one, and the version of its image builder, empty for the account's
+	// Modal API server URL and image builder version.
 	server, builder string
-	// Whether sandboxes are of Modal's second kind, nil for the client's default
+	// Optional override for Modal Sandbox v2.
 	sandboxV2 *bool
 }
 
-// Account of the profile, as the Modal client would read it from the profile's environment and config file
+// accountOf resolves Modal credentials and client configuration from the profile.
 func accountOf(cfg *config.Config) account {
 	file := fileEntry(cfg)
 	get := func(name, fallback string) string { return cmp.Or(strings.TrimSpace(cfg.Getenv(name)), fallback) }
@@ -166,22 +164,21 @@ func accountOf(cfg *config.Config) account {
 	return a
 }
 
-// Whether the account has a way to sign in: a whole token pair, or an OAuth client
+// signed reports whether token or OAuth credentials are configured.
 func (a account) signed() bool {
 	return (a.id != "" && a.secret != "") || a.oauth != nil
 }
 
-// Whether a Modal token pair is set or the profile's Modal config file holds an account
+// credentialed reports whether the profile has valid Modal credentials.
 func credentialed(cfg *config.Config) bool {
 	return accountOf(cfg).signed()
 }
 
-// Modal client of the profile's account, every credential and setting given from the profile so the client never signs in with those of
-// this process nor reads the config file this process's home holds, and its lines in icebath's log rather than on the screen
+// newClient builds a Modal client from profile credentials and routes logs through logx.Slog.
 func newClient(cfg *config.Config) (*modal.Client, error) {
 	a := accountOf(cfg)
 	if !a.signed() {
-		return nil, errors.New("No Modal token is set and the Modal config file holds none.")
+		return nil, errors.New("No Modal token is set and none was found in the Modal config file.")
 	}
 	params := &modal.ClientParams{Environment: a.environment, MaxThrottleWait: a.throttle, Logger: logx.Slog()}
 	if a.oauth != nil {
@@ -195,27 +192,24 @@ func newClient(cfg *config.Config) (*modal.Client, error) {
 	return modal.NewClientWithOptions(params)
 }
 
-// Config the Modal client reads in place of its own file, which it would find through this process's MODAL_CONFIG_PATH and home: one
-// active entry with the profile's address, image builder and kind of sandbox, under the name the client looks an entry up by, which it
-// reads from this process's MODAL_PROFILE. The client takes it in a field of a type it does not export, so it is made by reflection;
-// invalid when that type no longer has the shape this knows, which leaves the client reading its own file
+// clientConfig constructs an unexported Config map via reflection so the Modal client reads profile settings instead of process-wide env vars.
 func clientConfig(a account) reflect.Value {
 	field, ok := reflect.TypeFor[modal.ClientParams]().FieldByName("Config")
 	if !ok || field.Type.Kind() != reflect.Pointer || field.Type.Elem().Kind() != reflect.Map || field.Type.Elem().Key().Kind() != reflect.String {
-		log.Debug().Msg("The Modal client takes its config in another form, so it reads its own file")
+		log.Debug().Msg("Modal client Config field has an unexpected type, falling back to default config loading")
 		return reflect.Value{}
 	}
 	files := field.Type.Elem()
 	kept := reflect.New(files.Elem()).Elem()
 	if kept.Kind() != reflect.Struct {
-		log.Debug().Msg("The Modal client takes its config in another form, so it reads its own file")
+		log.Debug().Msg("Modal client Config field has an unexpected type, falling back to default config loading")
 		return reflect.Value{}
 	}
 	for name, value := range map[string]any{"ServerURL": a.server, "ImageBuilderVersion": a.builder, "SandboxV2": a.sandboxV2, "Active": true} {
 		target := kept.FieldByName(name)
 		given := reflect.ValueOf(value)
 		if !target.IsValid() || !target.CanSet() || target.Type() != given.Type() {
-			log.Debug().Str("field", name).Msg("The Modal client takes its config in another form, so it reads its own file")
+			log.Debug().Str("field", name).Msg("Modal client Config field has an unexpected type, falling back to default config loading")
 			return reflect.Value{}
 		}
 		target.Set(given)
@@ -227,20 +221,20 @@ func clientConfig(a account) reflect.Value {
 	return pointer
 }
 
-// Image setting
+// image returns the configured Modal image.
 func image(cfg *config.Config) string {
 	return strings.TrimSpace(cfg.GetString(modalconfig.Image))
 }
 
-// Image setting as a user is told it, as the settings write it, every ${NAME} kept
+// imageShown returns the unexpanded image config expression.
 func imageShown(cfg *config.Config) string {
 	return terminal.Written(cfg, modalconfig.Image)
 }
 
-// Why a sandbox can't be made, as the agent is told it
+// Error returned when Modal credentials are missing.
 const unavailable = "Modal backend selected but no direct Modal credentials/config was found."
 
-// Path of the profile's Modal config file as a user reads it, with ~ for the home folder
+// shownFile returns the Modal config path formatted with ~ for display.
 func shownFile(cfg *config.Config) string {
 	if path := configFile(cfg); path != "" {
 		return fsx.Tilde(path)
@@ -252,40 +246,39 @@ func check(cfg *config.Config) error {
 	return unready(cfg, credentialed(cfg))
 }
 
-// Why a sandbox can't be made for the profile, whether it has a way to sign in as given: no token, or sizes of a sandbox that are wrong
+// unready validates Modal credentials and sandbox resource limits.
 func unready(cfg *config.Config, signed bool) error {
 	if !signed {
-		return fmt.Errorf("No Modal token is set and %s holds none. Set ID and Secret on the Modal page of /sandbox, or choose another "+
-			"place to run commands there.", shownFile(cfg))
+		return fmt.Errorf("No Modal token is set and none was found in %s. Set ID and Secret on the Modal page of /sandbox, or choose another "+
+			"place to run commands.", shownFile(cfg))
 	}
 	_, err := terminal.SandboxResources(cfg)
 	return err
 }
 
-// The token Modal is reached with, and whether sandbox files are kept. And why Modal can't run as check says it, from the same read of
-// the Modal config file
+// doctor reports Modal account and persistence status checks.
 func doctor(cfg *config.Config, _ string, _ bool) ([]terminal.Check, error) {
 	signed := credentialed(cfg)
 	checks := []terminal.Check{{OK: true, Label: "Account", State: "Ready", Detail: "Sandboxes run on your own Modal account."}}
 	if strings.TrimSpace(cfg.GetString(modalconfig.TokenID)) == "" || strings.TrimSpace(cfg.GetString(modalconfig.TokenSecret)) == "" {
 		checks[0].Detail = "Sandboxes run on the Modal account from " + shownFile(cfg) + "."
 		if !signed {
-			checks[0] = terminal.Check{Label: "Account", State: "No token", Detail: "No Modal token is set in the settings or in " + shownFile(cfg) +
+			checks[0] = terminal.Check{Label: "Account", State: "No token", Detail: "No Modal token is set in settings or in " + shownFile(cfg) +
 				".", Fix: "Get a token ID and secret at modal.com/settings and set ID and Secret, or sign in with the modal program.",
 				Setting: modalconfig.TokenID}
 		}
 	}
 	if cfg.GetBool(terminalconfig.ContainerPersistent) {
-		checks = append(checks, terminal.Check{OK: true, Label: "Files", State: "Kept", Detail: "A session's files are saved when its " +
-			"sandbox stops and brought back when the session returns."})
+		checks = append(checks, terminal.Check{OK: true, Label: "Files", State: "Kept", Detail: "Session files are saved when the " +
+			"sandbox stops and restored on return."})
 	} else {
-		checks = append(checks, terminal.Check{OK: true, Label: "Files", State: "Not kept", Detail: "Each session gets a container of its " +
-			"own, and its files go with it."})
+		checks = append(checks, terminal.Check{OK: true, Label: "Files", State: "Not kept", Detail: "Each session gets its own sandbox " +
+			"and files are deleted when it ends."})
 	}
 	return checks, unready(cfg, signed)
 }
 
-// Builds the sandbox image on Modal, so the first command waits for no build
+// prepare builds the configured sandbox image on Modal.
 func prepare(ctx context.Context, cfg *config.Config, _ string, say func(string)) error {
 	if err := check(cfg); err != nil {
 		return err
@@ -295,7 +288,7 @@ func prepare(ctx context.Context, cfg *config.Config, _ string, say func(string)
 		return fmt.Errorf("Could not set up the Modal client: %w", err)
 	}
 	defer client.Close()
-	say("Finding the " + app + " app on Modal...")
+	say("Looking up the " + app + " app on Modal...")
 	application, err := client.Apps.FromName(ctx, app, &modal.AppFromNameParams{CreateIfMissing: true})
 	if err != nil {
 		return fmt.Errorf("Modal did not open the %s app: %w", app, err)
@@ -314,8 +307,7 @@ func prepare(ctx context.Context, cfg *config.Config, _ string, say func(string)
 	return nil
 }
 
-// Image of a setting: an im- id loads by id, icebath's own sandbox builds on Modal from its Dockerfile, and a registry reference gets pip
-// repaired first, Python too on Debian and Ubuntu
+// resolveImage loads an im- ID, builds the default sandbox Dockerfile, or ensures pip/Python on registry images.
 func resolveImage(ctx context.Context, client *modal.Client, spec string) (*modal.Image, error) {
 	if strings.HasPrefix(spec, "im-") {
 		return client.Images.FromID(ctx, spec, nil)

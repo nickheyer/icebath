@@ -11,38 +11,38 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// How a group of tools stands for a profile, the one answer every page, command and message gives
+// Standing summarizes the availability and enablement state of a tool group for a profile.
 type Standing struct {
 	Group Group
-	// Its tools by the names a user reads
+	// Tools in display order.
 	Tools []Def
-	// How many of its tools there are and how many are on
+	// Total tools in the group and how many are enabled.
 	Total, On int
-	// Tools that are on and can't run, each with what it lacks
+	// Enabled tools that cannot currently run, with reasons.
 	Blocked []Blocked
-	// On, Off, or how many of how many are on, such as 3 of 4 on
+	// Status label: "On", "Off", or "<on> of <total> on".
 	State string
-	// How many that are on can't run, such as 1 can't run. Empty for none
+	// Blocked tool summary (e.g., "1 can't run"), or empty if none are blocked.
 	Note string
 }
 
-// A tool that is on and can't run, and what it lacks in a user's words
+// Blocked pairs an enabled tool with the user-facing reason it cannot run.
 type Blocked struct {
 	Tool Def
 	Why  string
 }
 
-// Tools the profile's sessions may get, by their group: every profile's, and those of the profile itself
+// Tools.Of returns the tool definitions eligible for the profile in cfg (global tools plus profile-scoped tools).
 func (t *Tools) Of(cfg *config.Config) []Def {
 	profile := cfg.Profile()
 	return slices.DeleteFunc(t.Tools(), func(def Def) bool { return def.Profile != "" && def.Profile != profile })
 }
 
-// What a tool lacks to run for the profile, empty when it can run
+// Lacking returns a user-facing reason why def cannot run in env, or "" if it is ready.
 func Lacking(def Def, env *Env) string {
 	switch {
 	case def.Schema == nil || def.Handler == nil:
-		return "It is not set up in this build of icebath."
+		return "Not supported in this icebath build."
 	case def.Check == nil || def.Check(env):
 		return ""
 	case def.Lacks != nil:
@@ -50,11 +50,10 @@ func Lacking(def Def, env *Env) string {
 			return why
 		}
 	}
-	return "Something it needs is missing."
+	return "Missing required configuration or dependencies."
 }
 
-// How every group of tools stands for the profile, in the order the groups declare, then by title: a group no plugin declares is one
-// all the same, by the title its tools give
+// Standings computes group availability standings for the profile in cfg, ordered by declared group order then title.
 func (t *Tools) Standings(cfg *config.Config) []Standing {
 	defs := t.Of(cfg)
 	off := disabledSet(cfg)
@@ -69,9 +68,8 @@ func (t *Tools) Standings(cfg *config.Config) []Standing {
 	return t.standings(cfg, defs, off, lacks)
 }
 
-// Every tool of every profile in the order the registrants give them, so a session of any profile can name the tools it calls, with what each
-// lacks to run for the profile by its place, and how every group of the profile's own tools stands as Standings tells: each tool's check run
-// once for both, the checks side by side and sharing their answers, a tool of the profile's that runs code held back as its sessions hold it
+// Listing returns group standings for the active profile alongside all registered tools and their readiness reasons.
+// Checks run concurrently once per tool across both views, including code-execution withholding.
 func (t *Tools) Listing(cfg *config.Config) (standings []Standing, defs []Def, lacks []string) {
 	defs = t.Tools()
 	env := (&Env{Config: cfg}).Fresh()
@@ -93,7 +91,7 @@ func (t *Tools) Listing(cfg *config.Config) (standings []Standing, defs []Def, l
 	return t.standings(cfg, own, off, ownLacks), defs, lacks
 }
 
-// Names of the tools that are off for the profile
+// disabledSet returns the set of tool names disabled for cfg's profile.
 func disabledSet(cfg *config.Config) map[string]bool {
 	off := map[string]bool{}
 	for _, name := range cfg.GetStringSlice(toolsconfig.Disabled) {
@@ -102,7 +100,7 @@ func disabledSet(cfg *config.Config) map[string]bool {
 	return off
 }
 
-// Group of the title among the profile's: the one the plugins declare for it, otherwise one of the title alone
+// declared returns a lookup function for declared Group metadata matching title for cfg's profile.
 func (t *Tools) declared(cfg *config.Config) func(title string) Group {
 	declared, profile := t.Groups(), cfg.Profile()
 	return func(title string) Group {
@@ -115,7 +113,7 @@ func (t *Tools) declared(cfg *config.Config) func(title string) Group {
 	}
 }
 
-// How every group of the profile's tools stands, from what each tool lacks by its place among them, those that are off left unchecked
+// standings aggregates defs into sorted Standing entries using precomputed disabled and lacking states.
 func (t *Tools) standings(cfg *config.Config, defs []Def, off map[string]bool, lacks []string) []Standing {
 	titles := Groups(defs)
 	find := t.declared(cfg)
@@ -168,13 +166,13 @@ func (t *Tools) standings(cfg *config.Config, defs []Def, off map[string]bool, l
 	return standings
 }
 
-// A tool with its label in lower case, which its group's tools are sorted by
+// labelledDef pairs a tool definition with its lowercased label for sorting.
 type labelledDef struct {
 	def   Def
 	label string
 }
 
-// Place of a group among the groups: its own, those that give none after every one that does
+// place returns the sort key for group, placing unordered groups after ordered groups.
 func place(group Group) int {
 	if group.Order == 0 {
 		return 1 << 20
@@ -182,8 +180,7 @@ func place(group Group) int {
 	return group.Order
 }
 
-// What turning tools on or off came to: the tools turned, the words that named none, the groups named whose tools are turned on and off on
-// the page of their area, and what to tell the user
+// Turned reports the result of enabling or disabling tools or groups for a profile.
 type Turned struct {
 	Tools     []Def
 	Unknown   []string
@@ -191,9 +188,8 @@ type Turned struct {
 	Said      string
 }
 
-// Turns on or off for the profile the tools the words name, the one way a tool or a group of them is turned on or off: a word names a tool
-// by its name or its title, or every tool of a group by the group's title or a toolset's name. The tools of a group turned on and off on the
-// page of its area are left to it
+// Turn enables or disables tools matched by name, title, toolset, or group title for cfg's profile.
+// Groups marked Elsewhere are skipped and reported so they can be managed on their own page.
 func (t *Tools) Turn(cfg *config.Config, words []string, on bool) (Turned, error) {
 	defs := t.Of(cfg)
 	titles := Groups(defs)
@@ -241,8 +237,7 @@ func (t *Tools) Turn(cfg *config.Config, words []string, on bool) (Turned, error
 	return out, nil
 }
 
-// What a turn tells the user: the tool or how many tools were turned, the groups left to the page of their area, then the words that named
-// none
+// said formats a user-facing summary of a Turn result.
 func said(out Turned, on bool) string {
 	state := "off"
 	if on {
@@ -263,18 +258,17 @@ func said(out Turned, on bool) string {
 	switch len(out.Elsewhere) {
 	case 0:
 	case 1:
-		parts = append(parts, "Tools from "+out.Elsewhere[0]+" are turned on and off with the server, on its page.")
+		parts = append(parts, "Tools from "+out.Elsewhere[0]+" are managed on that server's settings page.")
 	default:
-		parts = append(parts, "Tools from "+strs.And(out.Elsewhere)+" are turned on and off with their servers, on their pages.")
+		parts = append(parts, "Tools from "+strs.And(out.Elsewhere)+" are managed on their server settings pages.")
 	}
 	if len(out.Unknown) > 0 {
-		parts = append(parts, "No tool or group of tools is called "+strs.Or(out.Unknown)+".")
+		parts = append(parts, "Unknown tool or group: "+strs.Or(out.Unknown)+".")
 	}
 	return strings.Join(parts, " ")
 }
 
-// Keeps the list of the tools that are off for the profile, each once and in order: what turning tools on or off and every write of the
-// setting end in
+// Keep stores the deduplicated, sorted list of disabled tool names in cfg.
 func Keep(cfg *config.Config, disabled []string) error {
 	list := slices.Compact(slices.Sorted(slices.Values(disabled)))
 	return cfg.Set(toolsconfig.Disabled, anyList(list))
@@ -288,7 +282,7 @@ func anyList(values []string) []any {
 	return out
 }
 
-// Takes every write a user asks for of the tools that are off, so it ends in the one function that keeps them
+// guardDisabled installs a config write guard so direct edits to disabled tools normalize through Keep.
 func guardDisabled(cfg *config.Config) {
 	cfg.Guard(toolsconfig.Disabled, config.Guard{Write: func(cfg *config.Config, key string, value any) (bool, error) {
 		if value == nil || key != toolsconfig.Disabled {
@@ -304,7 +298,7 @@ func guardDisabled(cfg *config.Config) {
 	}})
 }
 
-// Items of a list value as text, whichever way it was read
+// stringsOf converts a []string or []any slice into a []string.
 func stringsOf(value any) []string {
 	switch list := value.(type) {
 	case []string:

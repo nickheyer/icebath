@@ -11,12 +11,12 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// openRows is the maximum number of rows that a found list shows open. A longer list starts folded
+// Maximum rows shown expanded in a result list; longer lists start collapsed
 const openRows = 12
 
 type views struct{}
 
-// How a window shows each Spotify tool: what a call does in words beside its title, and for those that read, what they found
+// Registers custom transcript views for Spotify tool calls
 func (views) Views() []toolsapp.View {
 	return []toolsapp.View{
 		{Tool: spotifytools.Playback, Line: line, Result: playback},
@@ -29,15 +29,14 @@ func (views) Views() []toolsapp.View {
 	}
 }
 
-// actions maps each tool action to its words for the user
+// Display labels for Spotify tool actions
 var actions = map[string]string{"get_state": "what plays", "get_currently_playing": "what plays", "play": "play", "pause": "pause",
 	"next": "next", "previous": "previous", "seek": "seek", "set_repeat": "repeat", "set_shuffle": "shuffle", "set_volume": "volume",
 	"recently_played": "played lately", "list": "list", "transfer": "move playback", "get": "read", "add": "add", "items": "items",
 	"create": "make", "add_items": "add", "remove_items": "remove", "update_details": "change", "reorder": "reorder", "replace_items": "replace",
 	"tracks": "tracks", "save": "save", "remove": "remove", "contains": "saved?"}
 
-// line returns the call in words: its action, its kind, the first value set among its query, name, URI and ID arguments, its item count
-// and its volume
+// Formats a summary line from the action, target query or identifier, item count, and volume
 func line(call toolsapp.Call) string {
 	var args map[string]any
 	if !call.Args(&args) {
@@ -69,7 +68,7 @@ func line(call toolsapp.Call) string {
 	return strings.Join(parts, " · ")
 }
 
-// Something Spotify names, as far as a view shows it
+// Decoded Spotify item fields used by UI views
 type named struct {
 	Type    string `json:"type"`
 	Name    string `json:"name"`
@@ -84,7 +83,7 @@ type named struct {
 	} `json:"owner"`
 }
 
-// The item as a row: its name and who made it
+// Formats an item row with its name and creator
 func (n named) row(look theme.Theme) string {
 	var by []string
 	for _, artist := range n.Artists {
@@ -103,8 +102,7 @@ func (n named) row(look theme.Theme) string {
 	return row
 }
 
-// playback shows what plays when the call reads the player: the current item, a message, or the recently played tracks. It returns nil
-// when the result has another shape, and the window then shows that result unchanged
+// Renders playback state, status messages, or recently played tracks
 func playback(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	var r struct {
 		Playing *bool  `json:"is_playing"`
@@ -143,7 +141,7 @@ func playback(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	return nil
 }
 
-// devices lists the account devices and marks the device that plays
+// Renders available Spotify devices with an active indicator
 func devices(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	var r struct {
 		Devices []struct {
@@ -158,7 +156,7 @@ func devices(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	if len(r.Devices) == 0 {
 		return &toolsapp.Shown{Head: render.Dim("No devices", look)}
 	}
-	// The playing device's mark sits in a separate column, so every device name starts at the same column
+	// Align device names by placing the active marker in a dedicated leading column
 	cells := make([][]string, len(r.Devices))
 	for i, d := range r.Devices {
 		mark := ""
@@ -171,7 +169,7 @@ func devices(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	return &toolsapp.Shown{Head: render.Dim(strs.Count(len(rows), "device"), look), Rows: rows, Open: true}
 }
 
-// queue shows what plays and the items queued after it
+// Renders the current item and upcoming playback queue
 func queue(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	var r struct {
 		Current *named  `json:"currently_playing"`
@@ -191,8 +189,7 @@ func queue(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	return &toolsapp.Shown{Head: head, Rows: rows, Open: len(rows) <= openRows}
 }
 
-// found lists the items from a search, a playlist listing or a library read, one row per item under the item count. It returns nil when
-// there are no items
+// Renders items from search, playlist, or library responses
 func found(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	var r map[string]json.RawMessage
 	if !call.Decode(&r) {
@@ -205,12 +202,12 @@ func found(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 			return
 		}
 		for _, item := range items {
-			// An item found or listed is named itself. A track found holds its album, which is not what was found
+			// Try top-level item fields first before checking wrapped library/playlist entries
 			var n named
 			if json.Unmarshal(item, &n) != nil {
 				continue
 			}
-			// A saved item or a playlist item comes wrapped with the time it was added, under a key for its kind
+			// Saved library and playlist items wrap the entity under its media type key
 			if n.Name == "" {
 				var wrapped struct {
 					Track     *named `json:"track"`

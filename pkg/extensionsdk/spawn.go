@@ -10,43 +10,34 @@ import (
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
-// A subagent the extension starts in a session
+// Spawn configures a background subagent launched via Host.SpawnSubagent.
 type Spawn struct {
-	// What it is to do, self-contained, and the background it needs
-	Goal, Context string
-	// Toolsets it may use, of those the session is offered. Every one a subagent may use when none
-	Toolsets []string
-	// Provider of the profile and model it runs on, the delegation's own placement for neither
+	Goal, Context   string
+	Toolsets        []string
 	Provider, Model string
-	// leaf, or orchestrator to let it start subagents of its own where the settings allow. Leaf when empty
-	Role string
-	// JSON Schema its final answer must satisfy, nil for free text
+	// Role is "leaf" (default) or "orchestrator".
+	Role   string
 	Schema map[string]any
-	// Its result goes into the session too, so the agent goes on from it. To the extension alone otherwise
+	// Report injects the subagent's result back into the parent session.
 	Report bool
 }
 
-// A subagent the extension started, as it stands
+// Spawned describes the status and results of a spawned subagent.
 type Spawned struct {
-	// Its id, the delegation it is of, its own session while it runs, its goal, role and model
 	ID, Delegation, Session, Goal, Role, Model string
-	// queued, running, completed, failed, error, timeout or interrupted
-	State string
-	// Tool calls it started, the one it runs now and what it does
-	ToolCalls   int
-	Tool, Doing string
-	Started     time.Time
-	// It ended, and what it came to: its own final report, or why it failed
+	// State is queued, running, completed, failed, error, timeout, or interrupted.
+	State          string
+	ToolCalls      int
+	Tool, Doing    string
+	Started        time.Time
 	Done           bool
 	Summary, Error string
-	// Its model calls, how long it ran, its tokens, and the dollars it cost, nil when not known
-	APICalls      int
-	Duration      time.Duration
-	Input, Output int64
-	Cost          *float64
+	APICalls       int
+	Duration       time.Duration
+	Input, Output  int64
+	Cost           *float64
 }
 
-// The subagent as the protocol tells it
 func spawned(s *protocolv1.Subagent) Spawned {
 	out := Spawned{ID: s.GetId(), Delegation: s.GetDelegation(), Session: s.GetSession(), Goal: s.GetGoal(), Role: s.GetRole(),
 		Model: s.GetModel(), State: s.GetState(), ToolCalls: int(s.GetToolCalls()), Tool: s.GetTool(), Doing: s.GetDoing(), Done: s.GetDone(),

@@ -22,19 +22,19 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// A stop in force
+// Active emergency stop.
 type Stop struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile it holds, empty for a stop of every profile
+	// Target profile name; empty for a global stop.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Who put it in force, as a user reads it, such as "you in the app" or "Alice on Telegram"
+	// Human-readable actor description (for example, "you in the app" or "Alice on Telegram").
 	By string                 `protobuf:"bytes,2,opt,name=by,proto3" json:"by,omitempty"`
 	At *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=at,proto3" json:"at,omitempty"`
-	// Why, as the user gave it
+	// User-supplied reason for the stop.
 	Reason string `protobuf:"bytes,4,opt,name=reason,proto3" json:"reason,omitempty"`
-	// What it holds, as a user reads it: icebath, or the profile of the name
+	// Human-readable scope label ("icebath" or the profile name).
 	Scope string `protobuf:"bytes,5,opt,name=scope,proto3" json:"scope,omitempty"`
-	// What a user who writes to icebath while it holds is told
+	// Message returned to users who send requests while paused.
 	Notice        string `protobuf:"bytes,6,opt,name=notice,proto3" json:"notice,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -112,13 +112,13 @@ func (x *Stop) GetNotice() string {
 	return ""
 }
 
-// One kind of work a feature holds while a stop is in force
+// Suspended background work category during an active stop.
 type Hold struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Title string                 `protobuf:"bytes,1,opt,name=title,proto3" json:"title,omitempty"`
-	// What becomes of it while it is held and once the stop is lifted, a sentence
+	// Sentence describing what happens while paused and after the stop is lifted.
 	Resume string `protobuf:"bytes,2,opt,name=resume,proto3" json:"resume,omitempty"`
-	// How many of it wait now, -1 when they are not counted
+	// Number of queued items waiting; -1 if uncounted.
 	Waiting       int32 `protobuf:"varint,3,opt,name=waiting,proto3" json:"waiting,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -177,7 +177,7 @@ func (x *Hold) GetWaiting() int32 {
 
 type GetRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile asked about, the one in use when empty
+	// Profile name; defaults to the active profile when empty.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -222,9 +222,9 @@ func (x *GetRequest) GetProfile() string {
 
 type GetResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Every stop in force: the one of everything, then those of profiles by name
+	// Active stops ordered with the global stop first, followed by profile stops sorted by name.
 	Stops []*Stop `protobuf:"bytes,1,rep,name=stops,proto3" json:"stops,omitempty"`
-	// The stop that holds the profile asked about, absent when none does
+	// Stop currently affecting the requested profile; unset if not paused.
 	Holding       *Stop   `protobuf:"bytes,2,opt,name=holding,proto3" json:"holding,omitempty"`
 	Holds         []*Hold `protobuf:"bytes,3,rep,name=holds,proto3" json:"holds,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -285,7 +285,7 @@ func (x *GetResponse) GetHolds() []*Hold {
 type PauseRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// The stop holds every profile. Otherwise the profile asked about alone
+	// Pause all profiles when true; otherwise pause only the requested profile.
 	Everything    bool   `protobuf:"varint,2,opt,name=everything,proto3" json:"everything,omitempty"`
 	Reason        string `protobuf:"bytes,3,opt,name=reason,proto3" json:"reason,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -346,9 +346,9 @@ func (x *PauseRequest) GetReason() string {
 type PauseResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Stop  *Stop                  `protobuf:"bytes,1,opt,name=stop,proto3" json:"stop,omitempty"`
-	// A stop of that scope was in force already
+	// True if a stop with this scope was already active.
 	Already bool `protobuf:"varint,2,opt,name=already,proto3" json:"already,omitempty"`
-	// What to tell the user
+	// User-facing confirmation message.
 	Said          string `protobuf:"bytes,3,opt,name=said,proto3" json:"said,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -408,7 +408,7 @@ func (x *PauseResponse) GetSaid() string {
 type UnpauseRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Lift the stop of everything alone, or the stop of the profile alone. With neither, every stop that holds the profile
+	// Lift only the global stop or only the profile stop; lifts all stops affecting the profile when both are false.
 	Everything    bool `protobuf:"varint,2,opt,name=everything,proto3" json:"everything,omitempty"`
 	OnlyProfile   bool `protobuf:"varint,3,opt,name=only_profile,json=onlyProfile,proto3" json:"only_profile,omitempty"`
 	unknownFields protoimpl.UnknownFields

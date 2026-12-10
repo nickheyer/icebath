@@ -14,23 +14,21 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most bytes of the checksums of a release and of their signature
+// checksumsLimit is the maximum byte size for release checksum and signature files.
 const checksumsLimit = 1 << 20
 
-// fetchRelease downloads the plan's release program for this OS and architecture into the staged file beside the program. Its checksums
-// are checked against their signature when this build has a key, and its archive against the checksum and the digest GitHub publishes,
-// which must agree. The program unpacked from it is checked by its own build info, which must give the release, this OS and architecture.
+// fetchRelease downloads, verifies, and unpacks the release binary for this OS and architecture into the staged path.
 func (r *run) fetchRelease(ctx context.Context) (string, error) {
 	p, b := r.plan, r.plan.Build
 	rel := p.Target.release
 	name := install.Archive(rel.Tag, b.OS, b.Arch)
 	archive, ok := rel.asset(name)
 	if !ok {
-		return "", fmt.Errorf("The release %s has no build for %s/%s (%s), so this icebath can't take it.", rel.Tag, b.OS, b.Arch, name)
+		return "", fmt.Errorf("Release %s has no build for %s/%s (%s).", rel.Tag, b.OS, b.Arch, name)
 	}
 	sums, ok := rel.asset(install.Checksums)
 	if !ok {
-		return "", fmt.Errorf("The release %s has no %s, so its files can't be verified and it was not installed.", rel.Tag, install.Checksums)
+		return "", fmt.Errorf("Release %s is missing %s, so files cannot be verified.", rel.Tag, install.Checksums)
 	}
 	repo, err := parseRepo(p.Repository)
 	if err != nil {
@@ -44,25 +42,25 @@ func (r *run) fetchRelease(ctx context.Context) (string, error) {
 	if install.Keyed() {
 		signature, ok := rel.asset(install.Checksums + install.SignatureSuffix)
 		if !ok {
-			return "", fmt.Errorf("The release %s is not signed, so it was not taken. Nothing changed.", rel.Tag)
+			return "", fmt.Errorf("Release %s is unsigned and was rejected. No changes were made.", rel.Tag)
 		}
 		sig, err := gh.get(ctx, signature.URL, false, checksumsLimit)
 		if err != nil {
 			return "", err
 		}
-		if err := install.Verify("the release "+rel.Tag, body, sig, rel.Published); err != nil {
-			return "", fmt.Errorf("%v Nothing changed.", err)
+		if err := install.Verify("release "+rel.Tag, body, sig, rel.Published); err != nil {
+			return "", fmt.Errorf("%v No changes were made.", err)
 		}
-		r.step("signature", true, "The "+rel.Tag+" checksums are signed with a key trusted by this build.")
+		r.step("signature", true, "Verified "+rel.Tag+" checksum signature.")
 	} else {
 		r.step("signature", true, install.Checked())
 	}
 	sum := install.ChecksumOf(body, name)
 	if sum == "" {
-		return "", fmt.Errorf("The checksums for %s do not include %s, so it was not installed.", rel.Tag, name)
+		return "", fmt.Errorf("Checksums for %s do not include %s.", rel.Tag, name)
 	}
 	if published := archive.sha256(); published != "" && published != sum {
-		return "", fmt.Errorf("The checksum for %s in %s does not match GitHub's published digest, so it was not installed.", name, rel.Tag)
+		return "", fmt.Errorf("Checksum for %s in %s does not match GitHub's digest.", name, rel.Tag)
 	}
 	work, err := os.MkdirTemp("", "icebath-update-")
 	if err != nil {
@@ -85,9 +83,9 @@ func (r *run) fetchRelease(ctx context.Context) (string, error) {
 			return "", ctx.Err()
 		}
 		if packages.IsDownload(err, packages.HashMismatch) {
-			return "", fmt.Errorf("The downloaded %s does not match its checksum, so it was not installed. Nothing changed.", name)
+			return "", fmt.Errorf("Downloaded %s failed checksum verification. No changes were made.", name)
 		}
-		return "", fmt.Errorf("%s could not be downloaded: %w", name, err)
+		return "", fmt.Errorf("Failed to download %s: %w", name, err)
 	}
 	r.step("download", true, "Downloaded "+name+", sha256 "+sum+".")
 	program, err := install.Unpack(dest, work, b.OS)
@@ -103,26 +101,26 @@ func (r *run) fetchRelease(ctx context.Context) (string, error) {
 	}
 	staged := install.Staged(p.Install.Program)
 	if err := moveFile(program, staged); err != nil {
-		return "", fmt.Errorf("The new program could not be put beside %s: %w", p.Install.Program, err)
+		return "", fmt.Errorf("Failed to stage new binary beside %s: %w", p.Install.Program, err)
 	}
 	return staged, nil
 }
 
-// Why the program built for a release is not the one an update of the running build takes, nil when it is
+// matches verifies that the unpacked binary matches the release version, commit, and host platform.
 func matches(built, running install.Build, rel *release) error {
 	switch {
 	case built.Version != rel.Tag:
-		return fmt.Errorf("The program from %s reports the version %s, so it was not installed.", rel.Tag, built.Version)
+		return fmt.Errorf("Binary from %s reports unexpected version %s.", rel.Tag, built.Version)
 	case built.Commit != "" && rel.Commit != "" && built.Commit != rel.Commit:
-		return fmt.Errorf("The %s program was built from %s, not from its tag's commit, so it was not installed.", rel.Tag, built.Commit)
+		return fmt.Errorf("Binary for %s was built from commit %s instead of the tag commit.", rel.Tag, built.Commit)
 	case built.OS != running.OS || built.Arch != running.Arch:
-		return fmt.Errorf("The %s program is built for %s/%s, not for %s/%s, so it was not installed.", rel.Tag, built.OS, built.Arch,
+		return fmt.Errorf("Binary for %s targets %s/%s instead of %s/%s.", rel.Tag, built.OS, built.Arch,
 			running.OS, running.Arch)
 	}
 	return nil
 }
 
-// Moves a file into place by a rename, otherwise by a copy where the two folders are on different disks
+// moveFile moves from to to via rename, falling back to copy across filesystems.
 func moveFile(from, to string) error {
 	if err := os.Rename(from, to); err == nil {
 		return nil

@@ -11,10 +11,10 @@ import (
 	"sync/atomic"
 )
 
-// kittyChunk is the raw byte count for one kitty chunk, which encodes to the 4096 base64 characters that the protocol allows
+// kittyChunk is the max raw byte payload that encodes into 4096 base64 bytes.
 const kittyChunk = 4096 / 4 * 3
 
-// Packet is an opaque packed frame
+// Packet holds an encoded image frame ready for Emit.
 type Packet struct {
 	s           *Surface
 	seq         uint64
@@ -26,18 +26,16 @@ type Packet struct {
 	tiles       []tile
 }
 
-// tile is an image placed at a cell offset within the box
+// tile holds a cursor-positioned graphics sequence at a cell offset.
 type tile struct {
 	col, row int
 	data     []byte
 }
 
-// shmSerial numbers the shared memory objects that this process makes
+// shmSerial generates unique shared memory object names.
 var shmSerial atomic.Uint64
 
-// Pack packs a frame of three-byte pixels for a box of cells, or returns nil when there is no graphics protocol, a size is not positive or
-// rgb has fewer than w*h*3 bytes. It compresses or encodes every pixel and may write a shared memory object, so it runs off the UI loop,
-// which then passes the packet to Emit
+// Pack compresses or encodes an RGB frame off the UI loop into a Packet for Emit.
 func (s *Surface) Pack(rgb []byte, w, h, cols, rows int) *Packet {
 	if s.proto == None || w <= 0 || h <= 0 || cols <= 0 || rows <= 0 || len(rgb) < w*h*3 {
 		return nil
@@ -73,8 +71,7 @@ func (s *Surface) Pack(rgb []byte, w, h, cols, rows int) *Packet {
 	return p
 }
 
-// Encoded wraps a sixel or iTerm2 sequence encoded elsewhere in a packet drawn from the top left cell in a box of cols by rows cells. It
-// returns nil when the protocol is neither sixel nor iTerm2, or when seq or the box is empty
+// Encoded wraps a pre-encoded Sixel or iTerm2 sequence into a Packet.
 func (s *Surface) Encoded(seq []byte, cols, rows int) *Packet {
 	if (s.proto != Sixel && s.proto != ITerm) || len(seq) == 0 || cols <= 0 || rows <= 0 {
 		return nil
@@ -82,8 +79,7 @@ func (s *Surface) Encoded(seq []byte, cols, rows int) *Packet {
 	return &Packet{s: s, seq: s.seq.Add(1), cols: cols, rows: rows, tiles: []tile{{data: s.t.wrapBytes(seq)}}}
 }
 
-// packShared writes the pixels into a fresh shared memory object and stores the object name in the packet. It returns false when the
-// machine refuses to create the object
+// packShared writes raw pixels to a POSIX shared memory segment, returning false on failure.
 func (s *Surface) packShared(p *Packet, raw []byte) bool {
 	name := fmt.Sprintf("icebath-%d-0-%d", os.Getpid(), shmSerial.Add(1))
 	if err := shmPut(name, raw); err != nil {
@@ -102,7 +98,7 @@ func (s *Surface) packShared(p *Packet, raw []byte) bool {
 	return true
 }
 
-// deflate compresses raw with zw into buf and returns the compressed bytes. The caller picks the compression level when it creates zw
+// deflate compresses raw into buf using zw.
 func deflate(buf *bytes.Buffer, zw *zlib.Writer, raw []byte) []byte {
 	buf.Reset()
 	zw.Reset(buf)
@@ -111,7 +107,7 @@ func deflate(buf *bytes.Buffer, zw *zlib.Writer, raw []byte) []byte {
 	return buf.Bytes()
 }
 
-// frameChunks returns the first kitty chunk in base64, and every later chunk framed with only its more flag and wrapped for tmux
+// frameChunks splits compressed data into the initial base64 payload and any continuation Kitty chunks.
 func frameChunks(z []byte, tmux bool) (first, rest []byte) {
 	enc := base64.StdEncoding
 	n := min(len(z), kittyChunk)
@@ -145,12 +141,10 @@ func frameChunks(z []byte, tmux bool) (first, rest []byte) {
 	return first, rest
 }
 
-// itermLimit is the maximum number of bytes that iTerm2 accepts in one sequence. A larger image uses the multipart form from iTerm2 3.5
-// and later: MultipartFile with the arguments, then FilePart sequences with the base64 data, then FileEnd
+// itermLimit caps single-sequence iTerm2 inline images; larger images use MultipartFile.
 const itermLimit = 1_048_576
 
-// itermSeq returns an iTerm2 inline image sequence for png, scaled by the terminal over cols by rows cells without moving the cursor. It
-// is one File sequence, or the multipart form when the image exceeds itermLimit
+// itermSeq encodes png as an iTerm2 File or MultipartFile inline sequence.
 func itermSeq(png []byte, cols, rows int) []byte {
 	args := "inline=1;size=" + strconv.Itoa(len(png)) + ";width=" + strconv.Itoa(cols) + ";height=" + strconv.Itoa(rows) +
 		";preserveAspectRatio=0;doNotMoveCursor=1"
@@ -164,7 +158,7 @@ func itermSeq(png []byte, cols, rows int) []byte {
 		return out
 	}
 	const part = "\x1b]1337;FilePart="
-	// chunk is the raw byte count for one part: whole base64 quads that keep the part sequence within the limit
+	// Size chunks to aligned base64 quads within itermLimit.
 	chunk := (itermLimit - len(part) - 1) / 4 * 3
 	out := make([]byte, 0, n+len(args)+64+(len(png)/chunk+1)*(len(part)+1))
 	out = append(out, "\x1b]1337;MultipartFile="+args+"\a"...)
@@ -179,7 +173,7 @@ func itermSeq(png []byte, cols, rows int) []byte {
 	return append(out, "\x1b]1337;FileEnd\a"...)
 }
 
-// wrapBytes wraps seq for tmux passthrough, and returns seq unchanged outside tmux
+// wrapBytes wraps seq for tmux passthrough when running inside tmux.
 func (t *Terminal) wrapBytes(seq []byte) []byte {
 	if !t.tmux {
 		return seq

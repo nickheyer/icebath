@@ -14,104 +14,99 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// The generic sk- key. A body unit is one character, after a single dot or none, so a body ends on its last character that is no dot
-// (sentence punctuation is never taken) and never spans .., which leaves the sk-pro...EFGH a display mask shows alone on a second pass.
-// The URL guard excuses word slugs of this one pattern only
+// Generic sk- key pattern: requires non-dot characters after dots so sentence punctuation and ".." display masks stay intact.
+// Word slugs of this pattern are exempted by the URL guard.
 const genericSK = `sk-[A-Za-z0-9_-](?:\.?[A-Za-z0-9_-]){9,}`
 
-// Token patterns of known vendors, each starting with a literal prefix, which the cheap test for any of them looks for
+// Built-in vendor token regexes, each beginning with a literal prefix used as a fast prefilter.
 var prefixPatterns = []string{
 	genericSK,
-	// Context7: the generic sk- pattern can't see the sk- glued inside ctx7sk-
+	// Context7: prefix ctx7sk- prevents generic sk- from matching inside it.
 	`ctx7sk-[A-Za-z0-9_-]{10,}`,
 	`ghp_[A-Za-z0-9]{10,}`, `github_pat_[A-Za-z0-9_]{10,}`, `gho_[A-Za-z0-9]{10,}`, `ghu_[A-Za-z0-9]{10,}`, `ghs_[A-Za-z0-9]{10,}`,
 	`ghr_[A-Za-z0-9]{10,}`,
-	// Slack app level and bot, app and user tokens. The app token's number is any decimal digit, as Python's \d reads one
+	// Slack app-level, bot, app, and user tokens; \p{Nd} matches any decimal digit like Python \d.
 	`xapp-\p{Nd}+-[A-Za-z0-9-]{10,}`, `xox[baprs]-[A-Za-z0-9-]{10,}`,
-	// Google API keys, OAuth client secrets, OAuth access tokens of users, service accounts and STS, Gemini authorization keys and OAuth
-	// refresh tokens
+	// Google API keys, OAuth client secrets, user/service-account/STS access tokens, Gemini keys, and OAuth refresh tokens.
 	`AIza[A-Za-z0-9_-]{30,}`, `GOCSPX-[A-Za-z0-9_-]{8,}`, `ya29\.(?:[a-z]\.)?[A-Za-z0-9_-]{20,}`, `AQ\.[A-Za-z0-9_-]{40,}`,
 	`1//0[A-Za-z0-9_-]{20,}`,
 	`pplx-[A-Za-z0-9]{10,}`, `fal_[A-Za-z0-9_-]{10,}`, `fc-[A-Za-z0-9]{10,}`, `bb_live_[A-Za-z0-9_-]{10,}`, `gAAAA[A-Za-z0-9_=-]{20,}`,
 	`AKIA[A-Z0-9]{16}`, `sk_live_[A-Za-z0-9]{10,}`, `sk_test_[A-Za-z0-9]{10,}`, `rk_live_[A-Za-z0-9]{10,}`,
-	// SendGrid: SG. with a key id of 22 and a secret of 43, 22 and 10 enough to mask. A bare key id masks too unless it reads as code: a
-	// snake case or UPPER_SNAKE name, or a call such as SG.rebound_binding_fields(
+	// SendGrid: SG.<22+ id>.<10+ secret> or bare SG.<22+ id>, excluding snake_case/UPPER_SNAKE identifiers and calls like SG.foo(.
 	`SG\.(?:[A-Za-z0-9_-]{22,}\.[A-Za-z0-9_-]{10,}|(?![a-z0-9_]{22,}(?![A-Za-z0-9_-]))(?![A-Z0-9_]{22,}(?![A-Za-z0-9_-]))[A-Za-z0-9_-]{22,}(?!\())`,
 	`hf_[A-Za-z0-9]{10,}`, `r8_[A-Za-z0-9]{10,}`, `npm_[A-Za-z0-9]{10,}`, `pypi-[A-Za-z0-9_-]{10,}`, `dop_v1_[A-Za-z0-9]{10,}`,
 	`doo_v1_[A-Za-z0-9]{10,}`,
-	// AgentMail: a body with no _ or -, which tells it from am_example_identifier_123
+	// AgentMail: alphanumeric body without '_' or '-' to exclude identifiers like am_example_identifier_123.
 	`am_(?:org_)?[A-Za-z0-9]{20,}`,
 	// ElevenLabs
 	`sk_[A-Za-z0-9_]{10,}`,
-	// Tavily: short segments, then a long last body
+	// Tavily: up to 3 short segments followed by a long body.
 	`tvly-(?:[A-Za-z0-9]{1,8}-){0,3}[A-Za-z0-9]{10,}`,
 	`exa_[A-Za-z0-9]{10,}`, `gsk_[A-Za-z0-9]{10,}`, `syt_[A-Za-z0-9]{10,}`, `retaindb_[A-Za-z0-9]{10,}`, `hsk-[A-Za-z0-9]{10,}`,
 	`mem0_[A-Za-z0-9]{10,}`, `brv_[A-Za-z0-9]{10,}`, `xai-[A-Za-z0-9]{30,}`, `ntn_[A-Za-z0-9]{10,}`, `fw-[A-Za-z0-9]{30,}`,
 	`fw_[A-Za-z0-9]{30,}`, `fpk_[A-Za-z0-9]{30,}`,
-	// GitLab token families, runner tokens dotted when routable
+	// GitLab token families (runner tokens allow dots when routable).
 	`glpat-[A-Za-z0-9_\-]{10,}`, `gloas-[A-Za-z0-9_\-]{10,}`, `gldt-[A-Za-z0-9_\-]{10,}`, `glrt-[A-Za-z0-9_.\-]{10,}`,
 	`glrtr-[A-Za-z0-9_.\-]{10,}`, `glcbt-[A-Za-z0-9_\-]{10,}`, `glptt-[A-Za-z0-9_\-]{10,}`, `glft-[A-Za-z0-9_\-]{10,}`,
 	`glimt-[A-Za-z0-9_\-]{10,}`, `glagent-[A-Za-z0-9_\-]{10,}`, `glsoat-[A-Za-z0-9_\-]{10,}`, `glffct-[A-Za-z0-9_\-]{10,}`,
 	`glwt-[A-Za-z0-9_\-]{10,}`, `GR1348941[A-Za-z0-9_\-]{10,}`,
-	// Grafana service account tokens with their hex checksum, and Grafana Cloud tokens, base64 of a JSON object
+	// Grafana service account tokens (optional hex checksum) and Grafana Cloud tokens (base64 JSON).
 	`glsa_[A-Za-z0-9]{10,}(?:_[A-Fa-f0-9]{8})?`, `glc_eyJ[A-Za-z0-9+/]{29,}={0,3}`,
-	// Langfuse public keys; its secret keys are sk-lf-, which the generic pattern takes
+	// Langfuse public keys (secret keys use sk-lf-, handled by genericSK).
 	`pk-lf-[A-Za-z0-9\-]{8,}`,
 }
 
-// Query and form parameters whose values are credentials: opaque tokens, OAuth codes and signatures no vendor prefix tells
+// Query and form parameter names for opaque credentials, OAuth codes, or signatures.
 var sensitiveParams = map[string]bool{
 	"access_token": true, "refresh_token": true, "id_token": true, "token": true, "api_key": true, "apikey": true, "client_secret": true,
 	"password": true, "auth": true, "jwt": true, "session": true, "secret": true, "key": true, "code": true, "signature": true,
 	"x-amz-signature": true, "x-goog-signature": true, "sig": true, "usertoken": true,
 }
 
-// Options every prefix matcher is compiled with: the syntax of Go's regexp, which the patterns registrants add are written in, and only
-// named groups capturing, so an added pattern's own groups never shift the matcher's
+// Compile options for all prefix matchers: Go RE2 syntax with ExplicitCapture so added patterns cannot shift group indices.
 const prefixOptions = regexp2.RE2 | regexp2.ExplicitCapture
 
-// Group of the prefix matchers that an added pattern's branch captures, which tells its matches from those of a carried pattern
+// Capture group wrapping extension-added branches in prefix matchers to distinguish them from built-in patterns.
 const addedGroup = "icebathAdded"
 
-// Bounds of a match of an added pattern that is masked: from shortestAdded to longestAdded bytes and holding no blank, so no pattern
-// a registrant adds hides whole lines
+// Length bounds and whitespace check for masked matches of extension-added patterns to prevent hiding entire lines.
 const (
 	shortestAdded = 8
 	longestAdded  = 512
 )
 
-// Google OAuth prefixes, distinct enough to mask glued to an identifier even when base64url separators break every long run of the body
+// Google OAuth prefixes distinct enough to mask even when glued to identifiers.
 var oauthHeads = []string{"GOCSPX-", "ya29.", "1//0"}
 
-// The prefix matcher in force: the carried patterns, then those registrants added
+// Compiled prefix matcher combining built-in and extension-added token patterns.
 type prefixes struct {
 	patterns []string
-	// How many of the patterns registrants added, the last ones
+	// Count of trailing patterns added by extensions.
 	added int
-	// The literal each pattern's matches start with, by pattern: the cheap test for a token and the label a nonreusable mask keeps
+	// Leading literal prefix per pattern for fast prefiltering and nonreusable redaction labels.
 	literals []string
-	// A token not glued to an identifier, and the same anchored at both ends
+	// Non-glued token matchers (unanchored and full-string).
 	plain, whole *regexp2.Regexp
-	// A token glued to an identifier by - or _ too, as the masking pass reads one
+	// Token matcher allowing '-' or '_' before the token (filtered by gluedIdentifier).
 	glued *regexp2.Regexp
-	// Every pattern but the generic sk- one, glued, and each of them alone anchored where a scan stands, by its first character
+	// Glued matcher excluding genericSK, plus per-first-rune anchored matchers for Strict.
 	strict *regexp2.Regexp
 	alone  map[rune][]*regexp2.Regexp
 }
 
-// The matcher Refresh of the host last put in force, nil until it first does
+// Active prefix matcher updated by Refresh; nil before first Refresh.
 var inForceMatcher atomic.Pointer[prefixes]
 
-// The matcher of the carried patterns alone, in force until the host first refreshes
+// Built-in prefix matcher active before any Refresh call.
 var carriedMatcher = func() *prefixes {
 	p, err := buildPrefixes(prefixPatterns, 0)
 	if err != nil {
-		panic("redact: the carried token patterns do not compile: " + err.Error())
+		panic("redact: built-in token patterns failed to compile: " + err.Error())
 	}
 	return p
 }()
 
-// The prefix matcher in force, read at each call so a refresh reaches every pass at once
+// inForce returns the currently active prefix matcher.
 func inForce() *prefixes {
 	if p := inForceMatcher.Load(); p != nil {
 		return p
@@ -119,8 +114,8 @@ func inForce() *prefixes {
 	return carriedMatcher
 }
 
-// Puts the prefix matcher in force with the patterns registrants added after the carried ones, and gives why each added pattern it could
-// not take is refused, a sentence, by its index in added, empty for one it took. A pattern equal to one already in force is taken once
+// joinPrefixes compiles built-in plus accepted added patterns into the active matcher
+// and returns per-pattern rejection reasons (empty if accepted). Duplicates are included once.
 func joinPrefixes(added []string) []string {
 	refused := make([]string, len(added))
 	patterns := slices.Clone(prefixPatterns)
@@ -131,8 +126,7 @@ func joinPrefixes(added []string) []string {
 	}
 	p, err := buildPrefixes(patterns, len(patterns)-len(prefixPatterns))
 	if err != nil {
-		// Each pattern stays whole when joined, so only their sum failed: each added one is tried beside the carried ones and those kept
-		// before it, and only one the sum can't take is refused, naming why, so one registrant's pattern never turns off another's
+		// Combined compilation failed; validate each added pattern incrementally so one bad pattern does not block others.
 		patterns = slices.Clone(prefixPatterns)
 		for i, expr := range added {
 			if refused[i] != "" || slices.Contains(patterns, expr) {
@@ -140,7 +134,7 @@ func joinPrefixes(added []string) []string {
 			}
 			with := append(slices.Clone(patterns), expr)
 			if _, err := buildPrefixes(with, len(with)-len(prefixPatterns)); err != nil {
-				refused[i] = "It does not compile beside the other patterns: " + err.Error() + "."
+				refused[i] = "Failed to compile alongside existing patterns: " + err.Error() + "."
 				continue
 			}
 			patterns = with
@@ -153,41 +147,36 @@ func joinPrefixes(added []string) []string {
 	return refused
 }
 
-// Group a pattern is followed by when it is tried joined, which is there in the compiled sum only when the pattern ended where it was
-// written to: an unclosed class, a comment or a free spacing comment would take it in
+// Sentinel group appended after a pattern to verify it does not leave an unclosed class, comment, or free-spacing mode.
 const joinedEnd = "icebathJoinedEnd"
 
-// Why a pattern can't join the token matcher, a sentence, empty when it can. It must compile as the registrant wrote it, and stay whole
-// when joined: end where it is written to, so a class, a comment or the free spacing an inline flag turns on never takes in what follows
-// it in the sum, and capture no group, whose name or number another pattern of the sum could share, which would join their captures,
-// back references and conditions. It must start every match with two literal characters or more, which the cheap test looks for, keep
-// its alternatives inside a group after that start, and repeat no group that itself repeats without bound, which a backtracking matcher
-// can take time far out of step with the text on
+// joinable validates that an extension pattern compiles cleanly, stays closed when joined,
+// captures no groups, starts with >=2 literal characters, groups alternations, and avoids nested unbounded repetition.
 func joinable(expr string) string {
 	alone, err := regexp2.Compile(expr, prefixOptions)
 	if err != nil {
-		return "It is not a regular expression the token matcher reads: " + err.Error() + "."
+		return "Invalid regular expression: " + err.Error() + "."
 	}
 	if names := alone.GetGroupNames(); len(names) > 1 {
-		return fmt.Sprintf("It captures a group, %s, which another pattern's group or reference could share once they are joined.", names[1])
+		return fmt.Sprintf("Captures a group (%s), which could collide with another pattern's group or backreference.", names[1])
 	}
 	joined, err := regexp2.Compile(`(?:`+expr+`)`+trailingGuard(expr)+`(?<`+joinedEnd+`>)`, prefixOptions)
 	if err != nil || !slices.Contains(joined.GetGroupNames(), joinedEnd) {
-		return "It does not end where it is written to once joined: a class, a comment or free spacing in it takes in what follows it."
+		return "Pattern leaves an unclosed character class, comment, or free-spacing mode when joined."
 	}
 	alternation, nested := patternShape(expr)
 	switch {
 	case alternation:
-		return "Its alternatives are not all inside a group after its fixed start, so its matches need not start with it."
+		return "Top-level alternations must be grouped after the fixed prefix so every match starts with it."
 	case nested:
-		return "It repeats a group that itself repeats without bound, which can take time far out of step with the text."
+		return "Contains nested unbounded repetition, which can cause catastrophic backtracking."
 	case utf8.RuneCountInString(literal(expr)) < 2:
-		return "Its matches don't all start with the same 2 characters or more, which icebath looks for first."
+		return "Matches must start with at least 2 fixed literal characters."
 	}
 	return ""
 }
 
-// The matcher of the patterns, the last added of them those registrants added
+// buildPrefixes compiles all prefix matcher variants from built-in patterns followed by added extension patterns.
 func buildPrefixes(patterns []string, added int) (*prefixes, error) {
 	p := &prefixes{patterns: patterns, added: added, alone: map[rune][]*regexp2.Regexp{}}
 	carried := len(patterns) - added
@@ -236,11 +225,8 @@ func buildPrefixes(patterns []string, added int) (*prefixes, error) {
 	return p, nil
 }
 
-// Alternation of the patterns for the masking pass, which also takes a token glued to an identifier by - or _ (backup-sk-..., x-ghp_...)
-// that the plain matcher refuses so scikit-learn stays whole; the glued identifier test then keeps such a match whose body is not opaque.
-// The branches are grouped by their literal first character, as admitting - and _ before a token makes every separator a candidate: a
-// group is tried only where its character stands. Groups never share a first character, so the order of matches is unchanged. The first
-// carried of the patterns are carried, the rest added
+// gluedBody builds an alternation that also matches tokens prefixed by '-' or '_' (filtered later by gluedIdentifier).
+// Branches sharing an unquantified first literal rune are factored by that character for performance without changing match order.
 func gluedBody(patterns []string, carried int) string {
 	var firsts []string
 	groups := map[string][]string{}
@@ -273,8 +259,7 @@ func gluedBody(patterns []string, carried int) string {
 	return `(?<![A-Za-z0-9])(?:` + strings.Join(append(alternatives, lone...), "|") + `)`
 }
 
-// Whether a pattern opens on one literal character that the rest of it does not quantify, which its branch of the glued matcher can be
-// grouped under. A pattern that opens on an escape or a group stands alone
+// splittable reports whether pattern starts with a single unquantified literal rune suitable for first-character factoring.
 func splittable(pattern string) bool {
 	if pattern == "" || strings.ContainsRune(`[(\.?*+|{^$`, rune(pattern[0])) {
 		return false
@@ -283,8 +268,7 @@ func splittable(pattern string) bool {
 	return size >= len(pattern) || !strings.ContainsRune(`?*+{`, rune(pattern[size]))
 }
 
-// Leading literal characters of a pattern, up to its first metacharacter, without the last of them when a quantifier follows it, so every
-// match of the pattern holds what it gives
+// literal returns the guaranteed leading literal prefix of pattern before its first metacharacter or optional rune.
 func literal(pattern string) string {
 	i := strings.IndexAny(pattern, `[(\.?*+|{^$`)
 	if i < 0 {
@@ -297,8 +281,7 @@ func literal(pattern string) string {
 	return pattern[:i]
 }
 
-// Text of the last character class of a pattern, escapes read, or "" for none. For a carried pattern, literal prefix then body class then
-// quantifier, it is the body class
+// lastClass returns the last bracketed character class in pattern, or "" if none is present.
 func lastClass(pattern string) string {
 	last := ""
 	for i := 0; i < len(pattern); {
@@ -311,7 +294,7 @@ func lastClass(pattern string) string {
 			if j < len(pattern) && pattern[j] == '^' {
 				j++
 			}
-			// A ] that opens a class is a literal of it
+			// Leading ']' inside a character class is literal.
 			if j < len(pattern) && pattern[j] == ']' {
 				j++
 			}
@@ -331,9 +314,7 @@ func lastClass(pattern string) string {
 	return last
 }
 
-// Lookahead that ends a pattern's branch: a following letter or digit always ends the match short of a token, and _ or - only when the
-// body class of the pattern takes them, so ghp_<token>_ still masks. A pattern without a class, or whose last class doesn't compile, such
-// as one inside a comment, gets the shared guard
+// trailingGuard builds a negative lookahead forbidding alphanumeric suffixes and '_' or '-' when accepted by the pattern's body class.
 func trailingGuard(pattern string) string {
 	const shared = `(?![A-Za-z0-9_-])`
 	class := lastClass(pattern)
@@ -353,9 +334,7 @@ func trailingGuard(pattern string) string {
 	return `(?![A-Za-z0-9` + seps + `])`
 }
 
-// Whether the pattern has an alternation outside every group, which escapes the literal prefix (in ab|.* the prefix binds the first
-// branch only), and whether it repeats without bound a group that holds an unbounded repeat, (a+)+ or (a{2,})+, the shape of
-// catastrophic backtracking. Structural only: overlapping branches such as (a|aa)+ are not seen
+// patternShape checks for top-level alternations and nested unbounded quantifiers like (a+)+.
 func patternShape(pattern string) (alternation, nested bool) {
 	unbounded := []bool{false}
 	for i := 0; i < len(pattern); i++ {
@@ -388,7 +367,7 @@ func patternShape(pattern string) (alternation, nested bool) {
 	return alternation, nested
 }
 
-// Index of the ] that closes the class opening at byte i, a ] that opens it being a literal, or len(pattern) when none closes it
+// classEnd returns the index of the closing ']' for a character class starting at i, or len(pattern) if unclosed.
 func classEnd(pattern string, i int) int {
 	if i+1 < len(pattern) && pattern[i+1] == ']' {
 		i += 2
@@ -405,7 +384,7 @@ func classEnd(pattern string, i int) int {
 	return i
 }
 
-// Whether an open ended quantifier, *, + or {m,}, starts at byte j
+// unboundedAt reports whether an unbounded quantifier (*, +, or {m,}) starts at byte j.
 func unboundedAt(pattern string, j int) bool {
 	if j >= len(pattern) {
 		return false
@@ -425,12 +404,12 @@ func unboundedAt(pattern string, j int) bool {
 	return false
 }
 
-// Whether a literal of a pattern in force is in the text, the cheap test before the matchers run: every match holds its pattern's literal
+// has reports whether text contains any active pattern's literal prefix.
 func (p *prefixes) has(text string) bool {
 	return slices.ContainsFunc(p.literals, func(lit string) bool { return strings.Contains(text, lit) })
 }
 
-// Literal of the first pattern in force whose literal the token starts with, the vendor label a nonreusable mask keeps, or "" for none
+// label returns the leading literal prefix of the first active pattern matching token, or "" if none matches.
 func (p *prefixes) label(token string) string {
 	for _, lit := range p.literals {
 		if lit != "" && strings.HasPrefix(token, lit) {
@@ -440,8 +419,7 @@ func (p *prefixes) label(token string) string {
 	return ""
 }
 
-// Whether a match counts: one of a carried pattern always does, one of an added pattern when it is a length a secret has and holds no
-// blank
+// fits reports whether a match is valid for masking (built-in matches always pass; added matches require bounded non-space tokens).
 func (p *prefixes) fits(m *regexp2.Match, s *runes) bool {
 	if p.added == 0 {
 		return true
@@ -454,7 +432,7 @@ func (p *prefixes) fits(m *regexp2.Match, s *runes) bool {
 	return len(token) >= shortestAdded && len(token) <= longestAdded && !strings.ContainsFunc(token, unicode.IsSpace)
 }
 
-// First match of a matcher of p at or after rune from that counts
+// next returns the first valid match of re in s starting at or after rune from.
 func (p *prefixes) next(re *regexp2.Regexp, s *runes, from int) *regexp2.Match {
 	for {
 		m := s.find(re, from)
@@ -465,15 +443,15 @@ func (p *prefixes) next(re *regexp2.Regexp, s *runes, from int) *regexp2.Match {
 	}
 }
 
-// Whether the runes are one token of a pattern in force, as a fullmatch of the plain matcher
+// token reports whether r matches an active non-glued pattern completely.
 func (p *prefixes) token(r []rune) bool {
 	s := runeText(r)
 	m := s.find(p.whole, 0)
 	return m != nil && p.fits(m, s)
 }
 
-// Whether a match of the glued matcher in s at rune start is glued to an identifier by - or _ and its token, the body, is not opaque, so
-// backup-sk-learn stays whole while backup-sk-<key> masks. Google OAuth prefixes mask glued whatever their body
+// gluedIdentifier reports whether a glued match preceded by '-' or '_' should be skipped as a non-opaque identifier
+// (e.g., backup-sk-learn). Google OAuth prefixes always mask even when glued.
 func gluedIdentifier(s []rune, start int, token string) bool {
 	if start == 0 || s[start-1] != '-' && s[start-1] != '_' {
 		return false
@@ -481,8 +459,7 @@ func gluedIdentifier(s []rune, start int, token string) bool {
 	return !slices.ContainsFunc(oauthHeads, func(head string) bool { return strings.HasPrefix(token, head) }) && !opaqueRun(token)
 }
 
-// Whether a token holds a run of sixteen letters and digits or more that mixes them, or mixes cases: a real key body does, while
-// sk-prod-deployment-01 and fc-feature-flags-v2 do not
+// opaqueRun reports whether token contains a >=16-char alphanumeric run mixing at least two character classes.
 func opaqueRun(token string) bool {
 	for i := 0; i < len(token); {
 		j := i
@@ -508,8 +485,7 @@ func opaqueRun(token string) bool {
 	return false
 }
 
-// Vendor tokens of the text masked with the mask given, those split by noise first, then every contiguous one, a glued one whose body is
-// opaque included. A text with no literal of a pattern in force is given back as it is
+// prefixPass masks vendor tokens (both noise-split and contiguous/opaque-glued) using with.
 func prefixPass(text string, with func(string) string) string {
 	p := inForce()
 	if !p.has(text) {
@@ -518,8 +494,7 @@ func prefixPass(text string, with func(string) string) string {
 	return maskPrefixes(maskSplit(text, with, p), with, p)
 }
 
-// Byte spans of the tokens in the text that a pattern in force matches, carried or added, not glued to an identifier, left to right and
-// never overlapping. A match of an added pattern counts whatever its length and characters, as a refusal masks nothing
+// Prefixed returns non-overlapping byte spans of non-glued tokens matching any active pattern, left to right.
 func Prefixed(text string) [][2]int {
 	p := inForce()
 	if !p.has(text) {
@@ -534,10 +509,8 @@ func Prefixed(text string) [][2]int {
 	return out
 }
 
-// Byte offsets, ascending, where a strict token starts in the text, a pattern in force but the generic sk- one, glued to an identifier
-// or not, and the furthest byte offset a strict token that starts there ends at: the first pattern to match at a start may be a shorter
-// one, so every pattern of the same first character is tried there alone. A match of an added pattern counts whatever its length and
-// characters, as a refusal masks nothing
+// Strict returns ascending start/end byte offsets for all non-genericSK tokens (including glued),
+// computing the longest match at each start across all patterns sharing that first rune.
 func Strict(text string) (starts, ends []int) {
 	p := inForce()
 	if !p.has(text) {
@@ -557,15 +530,15 @@ func Strict(text string) (starts, ends []int) {
 	return starts, ends
 }
 
-// The whole of a token is the generic sk- pattern
+// Whole-string matcher for genericSK.
 var genericToken = regexp.MustCompile(`^(?:` + genericSK + `)$`)
 
-// Whether the whole of a token is a generic sk- key, the one pattern the URL guard excuses word slugs of
+// Generic reports whether the entire token matches genericSK (exempted for word slugs by the URL guard).
 func Generic(token string) bool {
 	return genericToken.MatchString(token)
 }
 
-// A query or form body of k=v pairs joined by & with the value of each credential parameter replaced by ***, every other pair as it is
+// Query masks sensitive k=v pairs in an '&'-separated query or form body with "***".
 func Query(query string) string {
 	if query == "" {
 		return query

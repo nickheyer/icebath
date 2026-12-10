@@ -15,8 +15,8 @@ import (
 	"github.com/klauspost/compress/zstd"
 )
 
-// Read only file system over a tar of a skill tree compressed with zstd, as plugins embed their skills: the tree keeps its executable
-// bits, and a skill may hold what a Go package can't, such as a template with its own go.mod. Decoded on first use
+// Archive returns a read-only FS over a zstd-compressed skill tree tar.
+// Executable permissions and nested project files like go.mod are preserved; decoded on first use.
 func Archive(data []byte) fs.FS {
 	a := &archive{load: sync.OnceValues(func() (*tree, error) { return decodeArchive(data) })}
 	a.skills = sync.OnceValue(func() []treeSkill { return readTreeSkills(a) })
@@ -25,7 +25,7 @@ func Archive(data []byte) fs.FS {
 
 type archive struct {
 	load func() (*tree, error)
-	// Skills of the tree in path order, read once since the tree never changes
+	// Cached skills in path order, populated once.
 	skills func() []treeSkill
 }
 
@@ -62,7 +62,7 @@ func decodeArchive(data []byte) (*tree, error) {
 			return nil, err
 		}
 		if header.Typeflag != tar.TypeReg || !fs.ValidPath(header.Name) || header.Name == "." {
-			return nil, fmt.Errorf("The archive contains %q, which is not a file inside its folder.", header.Name)
+			return nil, fmt.Errorf("archive entry %q is not a valid regular file", header.Name)
 		}
 		body, err := io.ReadAll(reader)
 		if err != nil {
@@ -110,7 +110,7 @@ func (a *archive) Open(name string) (fs.File, error) {
 	return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrNotExist}
 }
 
-// One entry of a folder: a file of the archive, or a folder when file is nil
+// entry represents a directory entry in the archive: a file when file != nil, or a directory.
 type entry struct {
 	name string
 	file *archived

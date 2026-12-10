@@ -85,18 +85,17 @@ var (
 
 // EgressServiceClient is a client for the icebath.plugins.egress.v1.EgressService service.
 type EgressServiceClient interface {
-	// How the proxy stands: settings, program, files, process, token mappings and the providers it can't cover
+	// Returns proxy configuration, binary details, process state, token mappings, and uncovered providers.
 	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
-	// Turns hiding the keys on, setting the proxy up first when it is not and starting it, or off, stopping it. Each step told as it goes
-	// and how it ended last
+	// Enables or disables egress key hiding (bootstrapping and starting or stopping the proxy), streaming progress lines and the final state.
 	Turn(context.Context, *v1.TurnRequest) (EgressServiceTurnClientStream, error)
-	// Starts the proxy, refusing when the key source can't give it the keys
+	// Starts the egress proxy if the credential source can provide required keys.
 	Start(context.Context, *v1.StartRequest) (*v1.StartResponse, error)
-	// Stops the proxy
+	// Stops the running egress proxy.
 	Stop(context.Context, *v1.StopRequest) (*v1.StopResponse, error)
-	// Reloads the running proxy's rules from proxy.yaml, keeping its connections
+	// Reloads proxy rules from proxy.yaml without dropping active connections.
 	Reload(context.Context, *v1.ReloadRequest) (*v1.ReloadResponse, error)
-	// Status as plain lines, what /egress shows
+	// Returns the plain-text status report shown by /egress.
 	Text(context.Context, *v1.TextRequest) (*v1.TextResponse, error)
 }
 
@@ -128,18 +127,17 @@ func (s EgressServiceTurnClientStream) Close() error {
 
 // EgressServiceHandler is an implementation of the icebath.plugins.egress.v1.EgressService service.
 type EgressServiceHandler interface {
-	// How the proxy stands: settings, program, files, process, token mappings and the providers it can't cover
+	// Returns proxy configuration, binary details, process state, token mappings, and uncovered providers.
 	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
-	// Turns hiding the keys on, setting the proxy up first when it is not and starting it, or off, stopping it. Each step told as it goes
-	// and how it ended last
+	// Enables or disables egress key hiding (bootstrapping and starting or stopping the proxy), streaming progress lines and the final state.
 	Turn(context.Context, *v1.TurnRequest, EgressServiceTurnServerStream) error
-	// Starts the proxy, refusing when the key source can't give it the keys
+	// Starts the egress proxy if the credential source can provide required keys.
 	Start(context.Context, *v1.StartRequest) (*v1.StartResponse, error)
-	// Stops the proxy
+	// Stops the running egress proxy.
 	Stop(context.Context, *v1.StopRequest) (*v1.StopResponse, error)
-	// Reloads the running proxy's rules from proxy.yaml, keeping its connections
+	// Reloads proxy rules from proxy.yaml without dropping active connections.
 	Reload(context.Context, *v1.ReloadRequest) (*v1.ReloadResponse, error)
-	// Status as plain lines, what /egress shows
+	// Returns the plain-text status report shown by /egress.
 	Text(context.Context, *v1.TextRequest) (*v1.TextResponse, error)
 }
 

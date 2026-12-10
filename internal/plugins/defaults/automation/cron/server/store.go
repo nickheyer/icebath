@@ -20,8 +20,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Jobs of one profile, kept in cron/jobs.json of its folder, which a distribution of the profile ships. Each change is made under a lock
-// of the file so the scheduler of one icebath and the screens of another don't lose each other's changes
+// Store manages persisted cron jobs, run outputs, and notepads under a profile's cron directory using file locks.
 type Store struct {
 	dir string
 }
@@ -31,7 +30,7 @@ type file struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
-// How long a change waits for another icebath to let go of the lock of the jobs
+// lockWait is the maximum time to wait for the cron store file lock.
 const lockWait = 10 * time.Second
 
 func storeOf(cfg *config.Config) *Store {
@@ -40,12 +39,12 @@ func storeOf(cfg *config.Config) *Store {
 
 func (s *Store) path() string { return filepath.Join(s.dir, "jobs.json") }
 
-// Takes the lock of the jobs and what is kept beside them, waiting for another icebath that holds it
+// lock acquires the exclusive file lock for the cron store.
 func (s *Store) lock(ctx context.Context) (func(), error) {
 	return fsx.Lock(ctx, filepath.Join(s.dir, ".jobs.lock"), lockWait)
 }
 
-// Jobs as the file holds them, none when there is no file, each job the caller's own. The file read again only once it changed
+// Load returns copies of all jobs in jobs.json, using an in-memory cache when the file version is unchanged and settled.
 func (s *Store) Load() ([]*Job, error) {
 	path := s.path()
 	version, settled := fsx.Settled(path)
@@ -72,7 +71,7 @@ func (s *Store) Load() ([]*Job, error) {
 	return jobs, nil
 }
 
-// Jobs as the file holds them now, read from the file itself, none when there is no file
+// fresh reads and decodes jobs.json directly from disk.
 func (s *Store) fresh() ([]*Job, error) {
 	data, err := os.ReadFile(s.path())
 	if errors.Is(err, os.ErrNotExist) {
@@ -84,17 +83,17 @@ func (s *Store) fresh() ([]*Job, error) {
 	return s.decode(data)
 }
 
-// Jobs as the bytes of the file hold them, a job with no state scheduled
+// decode unmarshals jobs.json bytes and initializes default job state and schedule hashes.
 func (s *Store) decode(data []byte) ([]*Job, error) {
 	var f file
 	if err := json.Unmarshal(data, &f); err != nil {
-		return nil, fmt.Errorf("The jobs file %s can't be read: %w. Fix or move it to schedule jobs again.", s.path(), err)
+		return nil, fmt.Errorf("Failed to parse jobs file %s: %w. Fix or remove it to resume scheduling.", s.path(), err)
 	}
 	for _, job := range f.Jobs {
 		if job.State == "" {
 			job.State = Scheduled
 		}
-		// H of the job's cron expression takes its value from the job's id
+		// Populate schedule hash from the job ID for H offset evaluation.
 		job.Schedule.Hash = job.ID
 	}
 	return f.Jobs, nil
@@ -113,26 +112,25 @@ func (s *Store) save(jobs []*Job) error {
 	return fsx.Replace(s.path(), append(data, '\n'), 0o600)
 }
 
-// Most files of jobs kept as read at once, past which they are all let go
+// keptFiles caps the number of cached jobs.json entries before clearing the cache.
 const keptFiles = 64
 
-// A jobs.json as read: its version just before it was read (fsx.Settled), kept only from a settled file, and the jobs it held
+// readJobs pairs a settled file version token with the decoded jobs slice.
 type readJobs struct {
 	version string
 	jobs    []*Job
 }
 
-// The files of jobs as read, by path, each kept while it stays as it was
+// shelf caches decoded jobs.json slices keyed by file path.
 type shelf struct {
 	mu   sync.Mutex
 	kept map[string]readJobs
 }
 
-// The files of jobs of every profile as this icebath read them
+// jobFiles is the process-wide cache of settled jobs.json files.
 var jobFiles shelf
 
-// The jobs the file at the path held as last read, each a copy of its own, while it keeps the version it was read at and is settled, as
-// one changed a moment ago may change again without its version moving
+// held returns cloned cached jobs if path is settled and matches version.
 func (f *shelf) held(path, version string, settled bool) ([]*Job, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -143,7 +141,7 @@ func (f *shelf) held(path, version string, settled bool) ([]*Job, bool) {
 	return cloned(kept.jobs), true
 }
 
-// Keeps the jobs the file at the path held as read
+// keep stores a decoded jobs snapshot in the cache.
 func (f *shelf) keep(path string, read readJobs) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -153,14 +151,14 @@ func (f *shelf) keep(path string, read readJobs) {
 	f.kept[path] = read
 }
 
-// Lets go of what was read of the file at the path, as it is written or found gone
+// forget evicts path from the cache.
 func (f *shelf) forget(path string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	delete(f.kept, path)
 }
 
-// Copy of the jobs, each a copy of its own, nil where one is nil
+// cloned returns a deep copy of jobs.
 func cloned(jobs []*Job) []*Job {
 	if jobs == nil {
 		return nil
@@ -174,7 +172,7 @@ func cloned(jobs []*Job) []*Job {
 	return out
 }
 
-// Change applies change to the jobs under the file's lock, reading them from the file itself, and saves them when change returns nil
+// Change locks, loads, mutates, and persists jobs.json when the job list changes.
 func (s *Store) Change(ctx context.Context, change func(jobs []*Job) ([]*Job, error)) error {
 	release, err := s.lock(ctx)
 	if err != nil {
@@ -196,14 +194,14 @@ func (s *Store) Change(ctx context.Context, change func(jobs []*Job) ([]*Job, er
 	if err != nil {
 		return err
 	}
-	// Only a changed list is written, and a file is made only once a profile has a job
+	// Skip writing when nothing changed or when an empty job list has no file on disk yet.
 	if bytes.Equal(before, after) || len(jobs) == 0 && !fsx.Exists(s.path()) {
 		return nil
 	}
 	return s.save(jobs)
 }
 
-// Changes the job of the id under the lock
+// Update applies change to a single job matching id under the store lock.
 func (s *Store) Update(ctx context.Context, id string, change func(job *Job) error) (*Job, error) {
 	var out *Job
 	err := s.Change(ctx, func(jobs []*Job) ([]*Job, error) {
@@ -219,14 +217,14 @@ func (s *Store) Update(ctx context.Context, id string, change func(job *Job) err
 }
 
 func errGone(ref string) error {
-	return fmt.Errorf("There is no job %s. Open the job list to see the jobs.", ref)
+	return fmt.Errorf("Job %q not found. Open the job list to see existing jobs.", ref)
 }
 
-// The job an id, the start of an id or a name names
+// Find resolves a job by exact ID, unique case-insensitive name, or ID prefix (at least 4 characters).
 func Find(jobs []*Job, ref string) (*Job, error) {
 	ref = strings.TrimSpace(ref)
 	if ref == "" {
-		return nil, errors.New("Give a job id or name.")
+		return nil, errors.New("Job ID or name is required.")
 	}
 	for _, job := range jobs {
 		if job.ID == ref {
@@ -249,16 +247,16 @@ func Find(jobs []*Job, ref string) (*Job, error) {
 	for i, job := range hits {
 		ids[i] = job.ID
 	}
-	return nil, fmt.Errorf("%s matches %d jobs: %s. Use an id.", ref, len(hits), strs.And(ids))
+	return nil, fmt.Errorf("%q matches %d jobs: %s. Specify an exact ID.", ref, len(hits), strs.And(ids))
 }
 
-// Folder of the outputs of a job's runs
+// outputs returns the directory containing saved run outputs for job id.
 func (s *Store) outputs(id string) string { return filepath.Join(s.dir, "output", id) }
 
-// Name of the file of a run's output by its time
+// outputLayout formats timestamps for saved run output filenames.
 const outputLayout = "2006-01-02_15-04-05"
 
-// Keeps the output of a run, the oldest let go past the number kept
+// keep writes a run output file and prunes older outputs beyond the retention count.
 func (s *Store) keep(job *Job, at time.Time, text string, kept int) (string, error) {
 	path := filepath.Join(s.outputs(job.ID), at.UTC().Format(outputLayout)+".md")
 	if err := fsx.Write(path, []byte(text), 0o600); err != nil {
@@ -271,14 +269,14 @@ func (s *Store) keep(job *Job, at time.Time, text string, kept int) (string, err
 	return path, nil
 }
 
-// One kept output of a run
+// Output describes a saved run output file.
 type Output struct {
 	Path string
 	At   time.Time
 	Size int64
 }
 
-// Kept outputs of the job, newest first
+// Runs lists saved output files for job id, ordered newest first.
 func (s *Store) Runs(id string) ([]Output, error) {
 	entries, err := os.ReadDir(s.outputs(id))
 	if errors.Is(err, os.ErrNotExist) {
@@ -303,7 +301,7 @@ func (s *Store) Runs(id string) ([]Output, error) {
 	return out, nil
 }
 
-// Removes what is kept of a job beside it: its outputs, notepad, what its monitor saw and the lock of its runs
+// forget deletes saved outputs, notepad, monitor snapshot, and run lock for job id.
 func (s *Store) forget(id string) {
 	os.RemoveAll(s.outputs(id))
 	os.Remove(s.notepad(id))
@@ -311,7 +309,7 @@ func (s *Store) forget(id string) {
 	os.Remove(s.running(id))
 }
 
-// Notes a job keeps across its runs, which it reads in its prompt and writes with the cronjob tool
+// notepad returns the path to the persistent key-value notepad JSON file for job id.
 func (s *Store) notepad(id string) string { return filepath.Join(s.dir, "notepad", id+".json") }
 
 const (
@@ -320,7 +318,7 @@ const (
 	maxNotepad   = 64 << 10
 )
 
-// Notes of the job as the file holds them
+// readNotes loads the notepad map for job id from disk.
 func (s *Store) readNotes(id string) (map[string]string, error) {
 	data, err := os.ReadFile(s.notepad(id))
 	if errors.Is(err, os.ErrNotExist) {
@@ -331,12 +329,12 @@ func (s *Store) readNotes(id string) (map[string]string, error) {
 	}
 	notes := map[string]string{}
 	if err := json.Unmarshal(data, &notes); err != nil {
-		return nil, fmt.Errorf("The notepad %s can't be read: %w.", s.notepad(id), err)
+		return nil, fmt.Errorf("Failed to parse notepad %s: %w.", s.notepad(id), err)
 	}
 	return notes, nil
 }
 
-// Notes of the job, read under the lock of the jobs so a change another icebath makes is never half read
+// Notes reads the job's notepad under the store lock.
 func (s *Store) Notes(ctx context.Context, id string) (map[string]string, error) {
 	release, err := s.lock(ctx)
 	if err != nil {
@@ -346,16 +344,16 @@ func (s *Store) Notes(ctx context.Context, id string) (map[string]string, error)
 	return s.readNotes(id)
 }
 
-// Sets a note under the lock of the jobs, removed when the value is empty
+// Note sets or deletes a notepad entry for job id under the store lock.
 func (s *Store) Note(ctx context.Context, id, key, value string) error {
 	key = strings.TrimSpace(key)
 	switch {
 	case key == "":
-		return errors.New("A note needs a key.")
+		return errors.New("Note key is required.")
 	case utf8.RuneCountInString(key) > maxNoteKey:
-		return fmt.Errorf("A note's key may be at most %d characters.", maxNoteKey)
+		return fmt.Errorf("Note key must be at most %d characters.", maxNoteKey)
 	case len(value) > maxNoteValue:
-		return fmt.Errorf("A note may be at most %s.", strs.Size(maxNoteValue))
+		return fmt.Errorf("Note value must be at most %s.", strs.Size(maxNoteValue))
 	}
 	release, err := s.lock(ctx)
 	if err != nil {
@@ -376,7 +374,7 @@ func (s *Store) Note(ctx context.Context, id, key, value string) error {
 		total += len(k) + len(v)
 	}
 	if total > maxNotepad {
-		return fmt.Errorf("The job's notepad would pass %s. Remove notes it no longer needs first.", strs.Size(maxNotepad))
+		return fmt.Errorf("Job notepad would exceed %s. Remove unused notes first.", strs.Size(maxNotepad))
 	}
 	data, err := json.MarshalIndent(notes, "", "  ")
 	if err != nil {
@@ -385,15 +383,15 @@ func (s *Store) Note(ctx context.Context, id, key, value string) error {
 	return fsx.Replace(s.notepad(id), data, 0o600)
 }
 
-// Section of the prompt with the job's notes, empty for none
+// notesSection formats the job's notepad entries as a markdown prompt section.
 func (s *Store) notesSection(ctx context.Context, id string) string {
 	notes, err := s.Notes(ctx, id)
 	if err != nil || len(notes) == 0 {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString("## Job notepad\nThese notes persist between this job's runs. Change one with the cronjob tool, action " +
-		"note, giving its key and value. An empty value removes the note.\n\n")
+	b.WriteString("## Job notepad\nThese notes persist across runs. Update entries with the cronjob tool (action \"note\") " +
+		"by providing key and value; an empty value removes the note.\n\n")
 	for _, key := range slices.Sorted(maps.Keys(notes)) {
 		fmt.Fprintf(&b, "- %s: %s\n", key, notes[key])
 	}

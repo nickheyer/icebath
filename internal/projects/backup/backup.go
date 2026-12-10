@@ -11,7 +11,7 @@ func Register(host *backup.Backup) {
 	host.Register(kept{})
 }
 
-// The projects every profile shares, read again whenever their file changes
+// Keeps registers the shared projects.json state file for backup.
 func (kept) Keeps(*config.Config) []backup.Kept {
 	return []backup.Kept{{Path: "projects.json", Shared: true, Kind: backup.State, Title: "Projects"}}
 }

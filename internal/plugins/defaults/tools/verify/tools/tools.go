@@ -1,6 +1,4 @@
-// Package tools keeps the evidence that the code sessions change was checked: the checks their commands run, the files their writes land
-// in, and the nudge that sends the agent back to check before it finishes a turn that changed code. It runs the recipe of a project too,
-// for the tool that has the agent verify it and for the service the app and the command line verify it through
+// Package tools tracks verification evidence for session code changes and runs project verification recipes.
 package tools
 
 import (
@@ -21,12 +19,11 @@ import (
 type registrant struct {
 	tools  *tools.Registry
 	ledger *Ledger
-	// Terminal the steps of a run go on, whose backend says whether the tool is offered
+	// terminal runs verification steps and determines whether local execution is supported.
 	terminal *terminal.Terminal
 }
 
-// Registers the ledger and the tool that runs a project's recipe, the session stores and the runner telling a chat app's sessions apart
-// and the stores telling the user of a ledger file set aside: the ledger, which every run records into
+// Register registers the verification tool and returns the evidence ledger.
 func Register(registry *tools.Registry, host *terminal.Terminal, stores *sessions.Registry, runs *runner.Registry) *Ledger {
 	r := &registrant{tools: registry, ledger: newLedger(stores, runs, host), terminal: host}
 	registry.Register(r)
@@ -37,7 +34,7 @@ func (r *registrant) Tools() []tools.Def { return []tools.Def{r.project()} }
 
 func (r *registrant) Close() error { return r.ledger.Close() }
 
-// A foreground command finished: recorded when it checks the session's workspace
+// Verified records foreground check runs for the session's workspace.
 func (r *registrant) Verified(env *tools.Env, run tools.Run) *tools.Evidence {
 	if env == nil || !r.ledger.Enabled(env.Config, env.Platform) {
 		return nil
@@ -53,7 +50,7 @@ func (r *registrant) Verified(env *tools.Env, run tools.Run) *tools.Evidence {
 	return &tools.Evidence{Status: e.Status, Kind: e.Kind, Scope: e.Scope, Canonical: e.Canonical}
 }
 
-// The turn is about to end having changed files: the nudge when they lack fresh passing evidence
+// Unverified returns a verification reminder if changed files lack fresh passing evidence.
 func (r *registrant) Unverified(env *tools.Env, session string, changed []string) string {
 	if env == nil || !r.ledger.Enabled(env.Config, env.Platform) {
 		return ""
@@ -66,7 +63,7 @@ func (r *registrant) Unverified(env *tools.Env, session string, changed []string
 	return nudge
 }
 
-// Most times a turn may be sent back by the hooks that check its work, never below zero
+// Nudges returns the maximum number of verification nudges allowed per turn (>= 0).
 func (r *registrant) Nudges(env *tools.Env) int {
 	if env == nil || env.Config == nil {
 		return 0
@@ -74,7 +71,7 @@ func (r *registrant) Nudges(env *tools.Env) int {
 	return max(env.Config.GetInt(verifyconfig.MaxNudges), 0)
 }
 
-// Most times a turn is sent back to check the files it changed, as Check reminders says, never below zero
+// Rechecks returns the maximum number of stop-loop verification nudges (>= 0).
 func (r *registrant) Rechecks(env *tools.Env) int {
 	if env == nil || env.Config == nil {
 		return 0
@@ -82,7 +79,7 @@ func (r *registrant) Rechecks(env *tools.Env) int {
 	return max(env.Config.GetInt(verifyconfig.StopNudges), 0)
 }
 
-// A call returned: the files a write landed in make the evidence of their workspace stale
+// Finished marks workspace verification evidence stale after file-modifying tool calls.
 func (r *registrant) Finished(call *tools.Call, result string) {
 	env := call.Env
 	if env == nil || !r.ledger.Enabled(env.Config, env.Platform) {
@@ -116,7 +113,7 @@ func (r *registrant) Finished(call *tools.Call, result string) {
 	}
 }
 
-// The tool that verifies a project and the options of the check the agent is sent back to make, under one heading after the file tools
+// Groups exposes the Verify tool group and its configuration section.
 func (r *registrant) Groups() []tools.Group {
 	return []tools.Group{{Title: verifyconfig.Group, Sections: []string{verifyconfig.Key}, Order: 15}}
 }

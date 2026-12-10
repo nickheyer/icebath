@@ -16,14 +16,14 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Sentence the round trip speaks and expects to hear back
+// sentence is the test phrase synthesized and transcribed during the live round-trip check.
 const sentence = "The quick brown fox jumps over the lazy dog."
 
 type checks struct {
 	speech *speech.Speech
 }
 
-// Registers the checks of the voice, the recognizer and the wake word of the profile, and a live round trip of a sentence spoken and heard
+// Register adds voice, recognizer, wake word, and live round-trip checks.
 func Register(host *doctor.Doctor, sp *speech.Speech) {
 	host.Register(checks{speech: sp})
 }
@@ -35,20 +35,20 @@ func (c checks) Checks(cfg *config.Config) []doctor.Check {
 		{Name: "speech.wake", Title: "Wake word", Area: doctor.AreaVoice, Order: 30, Run: c.wake},
 	}
 	if cfg.GetBool(speechconfig.STTEnabled) {
-		out = append(out, doctor.Check{Name: "speech.roundtrip", Title: "Speech spoken and heard", Area: doctor.AreaVoice, Order: 40,
+		out = append(out, doctor.Check{Name: "speech.roundtrip", Title: "Speech round trip", Area: doctor.AreaVoice, Order: 40,
 			Reach: doctor.Live, Limit: 2 * time.Minute, Run: c.roundtrip})
 	}
 	return out
 }
 
-// Whether the voice the profile reads with is one icebath has and can speak now. One not ready matters most where replies are read aloud
+// voice checks whether the configured TTS provider exists and is ready.
 func (c checks) voice(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	name := cfg.GetString(speechconfig.TTSProvider)
 	found, ok := c.speech.Voice(cfg, name)
 	if !ok {
-		return []doctor.Finding{{Status: doctor.Fail, Text: "The voice " + name + " is none icebath has", Key: "unknown",
+		return []doctor.Finding{{Status: doctor.Fail, Text: "Unknown voice " + name, Key: "unknown",
 			Fix: "Pick a voice in /voice.", Repair: func(context.Context) (string, error) {
-				return "Replies are read with the default voice", cfg.Set(speechconfig.TTSProvider, speechconfig.DefaultVoice)
+				return "Switched replies to the default voice", cfg.Set(speechconfig.TTSProvider, speechconfig.DefaultVoice)
 			}}}, nil
 	}
 	if found.Ready != nil && !found.Ready(c.speech.Job(cfg)) {
@@ -56,35 +56,35 @@ func (c checks) voice(_ context.Context, cfg *config.Config) ([]doctor.Finding, 
 		if cfg.GetBool(speechconfig.SpeakReplies) {
 			status = doctor.Fail
 		}
-		return []doctor.Finding{{Status: status, Text: found.Title + " can't speak yet", Key: "unready",
-			Fix: "Give " + found.Title + " its key or engine in /voice, or pick another voice there."}}, nil
+		return []doctor.Finding{{Status: status, Text: found.Title + " is not ready", Key: "unready",
+			Fix: "Configure " + found.Title + " in /voice, or select another voice."}}, nil
 	}
-	return []doctor.Finding{{Status: doctor.Good, Text: found.Title + " can speak"}}, nil
+	return []doctor.Finding{{Status: doctor.Good, Text: found.Title + " is ready"}}, nil
 }
 
-// Whether the recognizer the profile hears with is one icebath has and can transcribe now, when the profile turned speech to text on
+// recognizer checks whether the configured STT provider exists and is ready when transcription is enabled.
 func (c checks) recognizer(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	if !cfg.GetBool(speechconfig.STTEnabled) {
 		return nil, nil
 	}
-	// The recognizer that hears now, Automatic resolved to the service it stands for
+	// Resolve Automatic to the active recognizer.
 	heard := c.speech.Job(cfg).Recognition(ctx)
 	h := heard.Hindrance
 	switch {
 	case h == nil:
-		return []doctor.Finding{{Status: doctor.Good, Text: heard.Recognizer.Title + " can transcribe"}}, nil
+		return []doctor.Finding{{Status: doctor.Good, Text: heard.Recognizer.Title + " is ready"}}, nil
 	case heard.Recognizer.Name == "" && heard.Chosen != "":
-		return []doctor.Finding{{Status: doctor.Fail, Text: "The recognizer " + heard.Chosen + " is none icebath has", Key: "unknown",
+		return []doctor.Finding{{Status: doctor.Fail, Text: "Unknown recognizer " + heard.Chosen, Key: "unknown",
 			Fix: "Pick a recognizer in /voice."}}, nil
 	case heard.Recognizer.Name == "":
 		return []doctor.Finding{{Status: doctor.Fail, Text: "No recognizer is ready", Key: "none", Fix: "Set one up in /voice."}}, nil
 	}
 	missing := cmp.Or(heard.Standing.Missing, h.Sentence())
-	return []doctor.Finding{{Status: doctor.Fail, Text: heard.Recognizer.Title + " can't transcribe", Detail: strings.TrimSuffix(missing, "."),
+	return []doctor.Finding{{Status: doctor.Fail, Text: heard.Recognizer.Title + " is not ready", Detail: strings.TrimSuffix(missing, "."),
 		Fix: strs.Full(missing) + " Set it up in /voice.", Key: "missing"}}, nil
 }
 
-// Whether the engine that hears the wake word is one icebath has with a build for this computer, when the wake word is on
+// wake checks whether the configured wake word engine is supported and configured.
 func (c checks) wake(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	if !cfg.GetBool(speechconfig.WakeEnabled) {
 		return nil, nil
@@ -93,21 +93,21 @@ func (c checks) wake(_ context.Context, cfg *config.Config) ([]doctor.Finding, e
 	engine, ok := c.speech.WakeEngine(cfg, provider, false)
 	switch {
 	case !ok:
-		return []doctor.Finding{{Status: doctor.Fail, Text: "No engine icebath has hears the wake word " + provider, Key: "unknown",
+		return []doctor.Finding{{Status: doctor.Fail, Text: "Unknown wake word engine " + provider, Key: "unknown",
 			Fix: "Pick a wake word engine in /wake.", Repair: func(context.Context) (string, error) {
-				return "The wake word engine is picked for this computer", cfg.Set(speechconfig.WakeProvider, speechconfig.AutoWake)
+				return "Reset wake word engine to automatic selection", cfg.Set(speechconfig.WakeProvider, speechconfig.AutoWake)
 			}}}, nil
 	case engine.Supported != nil && !engine.Supported(c.speech):
-		return []doctor.Finding{{Status: doctor.Fail, Text: engine.Title + " has no build for this computer, so the wake word is never heard",
+		return []doctor.Finding{{Status: doctor.Fail, Text: engine.Title + " has no build for this computer, so wake word detection is unavailable",
 			Key: "unsupported", Fix: "Pick another wake word engine in /wake."}}, nil
 	case engine.Key && strings.TrimSpace(cfg.Getenv(speechconfig.AccessKeyEnv)) == "":
-		return []doctor.Finding{{Status: doctor.Fail, Text: engine.Title + " has no access key, so the wake word is never heard", Key: "key",
+		return []doctor.Finding{{Status: doctor.Fail, Text: engine.Title + " is missing an access key, so wake word detection is unavailable", Key: "key",
 			Fix: "Set " + speechconfig.AccessKeyEnv + " in /wake. Picovoice offers a free key at https://console.picovoice.ai."}}, nil
 	}
-	return []doctor.Finding{{Status: doctor.Good, Text: engine.Title + " listens for the wake word"}}, nil
+	return []doctor.Finding{{Status: doctor.Good, Text: engine.Title + " is ready for wake word detection"}}, nil
 }
 
-// A sentence spoken by the voice into a file and transcribed by the recognizer, passing when most of its words come back
+// roundtrip synthesizes a test sentence and transcribes it back to verify end-to-end speech.
 func (c checks) roundtrip(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	job := c.speech.Job(cfg)
 	dir, err := os.MkdirTemp("", "icebath-doctor-speech-")
@@ -117,12 +117,12 @@ func (c checks) roundtrip(ctx context.Context, cfg *config.Config) ([]doctor.Fin
 	defer os.RemoveAll(dir)
 	spoken := job.TextToSpeech(ctx, speech.Call{Text: sentence, OutputPath: filepath.Join(dir, "check.ogg")})
 	if !spoken.Success {
-		return []doctor.Finding{{Status: doctor.Fail, Text: "The voice did not speak", Detail: strs.Line(spoken.Error), Key: "silent",
+		return []doctor.Finding{{Status: doctor.Fail, Text: "Speech synthesis failed", Detail: strs.Line(spoken.Error), Key: "silent",
 			Fix: "Check the voice in /voice."}}, nil
 	}
 	heard := job.Transcribe(ctx, spoken.FilePath, "", "doctor")
 	if !heard.Success {
-		return []doctor.Finding{{Status: doctor.Fail, Text: "The recognizer heard nothing", Detail: strs.Line(heard.Error), Key: "deaf",
+		return []doctor.Finding{{Status: doctor.Fail, Text: "Speech recognition failed", Detail: strs.Line(heard.Error), Key: "deaf",
 			Fix: "Check the recognizer in /voice."}}, nil
 	}
 	want, got := words(sentence), map[string]bool{}
@@ -136,13 +136,13 @@ func (c checks) roundtrip(ctx context.Context, cfg *config.Config) ([]doctor.Fin
 		}
 	}
 	if 2*found < len(want) {
-		return []doctor.Finding{{Status: doctor.Fail, Text: "The recognizer did not hear what the voice said", Detail: "heard “" +
-			strings.TrimSpace(heard.Text) + "”", Key: "misheard", Fix: "Check the recognizer's language and model in /voice."}}, nil
+		return []doctor.Finding{{Status: doctor.Fail, Text: "Transcribed text did not match synthesized speech", Detail: "transcribed “" +
+			strings.TrimSpace(heard.Text) + "”", Key: "misheard", Fix: "Check the recognizer language and model in /voice."}}, nil
 	}
-	return []doctor.Finding{{Status: doctor.Good, Text: "A sentence spoken by " + spoken.Provider + " was heard back by " + heard.Provider}}, nil
+	return []doctor.Finding{{Status: doctor.Good, Text: "Speech round trip succeeded (" + spoken.Provider + " -> " + heard.Provider + ")"}}, nil
 }
 
-// Words of a text in lower case, without its marks
+// words returns lowercase alphanumeric tokens from text.
 func words(text string) []string {
 	return strings.FieldsFunc(strings.ToLower(text), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
 }

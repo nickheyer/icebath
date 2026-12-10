@@ -14,19 +14,19 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 )
 
-// A line the user ran in the window after a liner's mark, and what it printed so far
+// lineRun tracks an executed liner command and its transcript output.
 type lineRun struct {
 	liner *toolsapp.Liner
 	ran   toolsapp.Ran
-	// Ends it while it runs
+	// Cancels the running command.
 	stop func()
-	// Fold id for its rows in the transcript
+	// Fold ID for its transcript rows.
 	id string
-	// Count that moves whenever its output or how it ended changes, so its rows are drawn again only then
+	// Increments on output or completion changes to trigger redraws.
 	version int
 }
 
-// The liner with a mark that starts the text, and the line after the mark. false for text no liner takes
+// liner matches text against registered liner prefixes and returns the command and trimmed argument.
 func (d *desk) liner(text string) (*toolsapp.Liner, string, bool) {
 	for i := range d.liners {
 		liner := &d.liners[i]
@@ -37,7 +37,7 @@ func (d *desk) liner(text string) (*toolsapp.Liner, string, bool) {
 	return nil, "", false
 }
 
-// Line running now, nil when none is
+// running returns the currently active lineRun, or nil if none.
 func (c *chat) running() *lineRun {
 	for _, run := range c.runs {
 		if !run.ran.Done {
@@ -47,8 +47,7 @@ func (c *chat) running() *lineRun {
 	return nil
 }
 
-// Runs the line in the window and shows its output under it while it prints. One line runs at a time. The user's shell is found off the
-// UI loop, because finding it reads the disk, and the line starts once the shell is found
+// runLine resolves the user's shell off the UI thread and executes line.
 func (c *chat) runLine(liner *toolsapp.Liner, line string) tea.Cmd {
 	c.follow = true
 	if c.running() != nil {
@@ -63,7 +62,7 @@ func (c *chat) runLine(liner *toolsapp.Liner, line string) tea.Cmd {
 	return tui.Async(func() func() tea.Cmd {
 		request.Shell = still.Env.Shell().Path
 		return func() tea.Cmd {
-			// A line stopped before it started, or one of a session the window left meanwhile, never starts
+			// Skip starting if stopped before launch or if the window switched sessions.
 			if epoch != c.epoch || run.ran.Done {
 				return nil
 			}
@@ -73,8 +72,7 @@ func (c *chat) runLine(liner *toolsapp.Liner, line string) tea.Cmd {
 	})
 }
 
-// Takes what the line printed and how it ended from the liner, which reports off the UI loop. Each report covers all output so far, so
-// the newest one kept replaces those before it, and the window takes it in at most once a frame however fast the line prints
+// printed throttles async liner output snapshots to at most one UI update per frame.
 func (c *chat) printed(run *lineRun, epoch int) func(ran toolsapp.Ran) {
 	var mu sync.Mutex
 	var latest toolsapp.Ran
@@ -90,7 +88,7 @@ func (c *chat) printed(run *lineRun, epoch int) func(ran toolsapp.Ran) {
 		at := run.ran.Time
 		run.ran = ran
 		run.version++
-		// The time the line started orders it among the messages, whatever time the server says it ran at
+		// Preserve the client start timestamp to order the line consistently in the transcript.
 		if at.IsZero() || ran.Time.IsZero() {
 			run.ran.Time = at
 		}
@@ -114,7 +112,7 @@ func (c *chat) printed(run *lineRun, epoch int) func(ran toolsapp.Ran) {
 	}
 }
 
-// Stops the line running now, one that has not started yet before it does. Nothing when none runs
+// stopLine cancels the currently running liner command, if any.
 func (c *chat) stopLine() tea.Cmd {
 	switch run := c.running(); {
 	case run == nil:
@@ -127,7 +125,7 @@ func (c *chat) stopLine() tea.Cmd {
 	return nil
 }
 
-// Reads the lines run in the session before, placing them among its messages by the time each ran. The line running now stays
+// keptLines loads persisted liner commands for the session and merges them chronologically.
 func (c *chat) keptLines(epoch int) tea.Cmd {
 	id, profile := c.id, c.on()
 	if id == "" || len(c.desk.liners) == 0 {
@@ -156,7 +154,7 @@ func (c *chat) keptLines(epoch int) tea.Cmd {
 				return nil
 			}
 			if failed != nil {
-				c.log.note("The lines you ran in this session could not be read. " + lang.Reason(failed))
+				c.log.note("Could not load command history for this session. " + lang.Reason(failed))
 			}
 			var live []*lineRun
 			for _, run := range c.runs {
@@ -169,14 +167,14 @@ func (c *chat) keptLines(epoch int) tea.Cmd {
 			for i, run := range c.runs {
 				run.id = fmt.Sprintf("line:%d", i)
 			}
-			// Their places and their folds moved, so every line is drawn again where it now goes
+			// Force full transcript re-layout after positions and fold IDs shift.
 			c.painted.runsMoved = true
 			return nil
 		}
 	})
 }
 
-// Whether two times belong to one line, taken once by the app and once by the server
+// near reports whether two timestamps fall within 5 seconds of each other.
 func near(a, b time.Time) bool {
 	d := a.Sub(b)
 	return d < 5*time.Second && d > -5*time.Second

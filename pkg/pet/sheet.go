@@ -13,46 +13,45 @@ import (
 	_ "golang.org/x/image/webp"
 )
 
-// Alpha at or under which a pixel counts as empty, a cell all of whose pixels are counts as blank
+// Alpha threshold at or below which a pixel is treated as transparent.
 const blankAlpha = 8
 
-// Most cells a sheet may have across and down, past which it is no sheet of a pet and is not decoded
+// Maximum grid dimensions allowed when decoding a sprite sheet.
 const (
 	mostCols = 32
 	mostRows = 32
 )
 
-// Column of the idle row that holds the neutral frame facing front in a sheet of the second layout, where the six frames of idle end
+// Column index in row 0 reserved for the front-facing neutral frame in v2 sheets.
 const neutralCol = 6
 
-// A sheet of a pet decoded: its cells of FrameW by FrameH pixels, one row for each state
+// Sheet represents a decoded sprite sheet grid of FrameW-by-FrameH cells.
 type Sheet struct {
 	img        *image.NRGBA
 	cols, rows int
 }
 
-// Sheet of the bytes of a WebP, PNG, GIF or JPEG file: an error for bytes that are no picture, or a picture smaller than one cell or larger
-// than a sheet of a pet is
+// Decode parses WebP, PNG, GIF, or JPEG image bytes into a Sheet, validating grid dimensions.
 func Decode(data []byte) (*Sheet, error) {
 	config, _, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
-		return nil, fmt.Errorf("the sheet is not a readable picture: %w", err)
+		return nil, fmt.Errorf("invalid sprite sheet image: %w", err)
 	}
 	cols, rows := config.Width/FrameW, config.Height/FrameH
 	switch {
 	case cols < 1 || rows < 1:
-		return nil, fmt.Errorf("the sheet is %dx%d pixels, smaller than one frame of %dx%d", config.Width, config.Height, FrameW, FrameH)
+		return nil, fmt.Errorf("sprite sheet is %dx%d pixels, smaller than minimum %dx%d frame", config.Width, config.Height, FrameW, FrameH)
 	case cols > mostCols || rows > mostRows:
-		return nil, fmt.Errorf("the sheet is %dx%d pixels, over the pet sheet size limit", config.Width, config.Height)
+		return nil, fmt.Errorf("sprite sheet is %dx%d pixels, exceeding maximum size limit", config.Width, config.Height)
 	}
 	decoded, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
-		return nil, fmt.Errorf("the sheet is not a readable picture: %w", err)
+		return nil, fmt.Errorf("invalid sprite sheet image: %w", err)
 	}
 	return &Sheet{img: NRGBA(decoded), cols: cols, rows: rows}, nil
 }
 
-// Copy of a picture as straight alpha pixels whose first is at 0,0
+// NRGBA normalizes src to a zero-origin *image.NRGBA image.
 func NRGBA(src image.Image) *image.NRGBA {
 	b := src.Bounds()
 	if n, ok := src.(*image.NRGBA); ok && b.Min == (image.Point{}) {
@@ -63,24 +62,24 @@ func NRGBA(src image.Image) *image.NRGBA {
 	return out
 }
 
-// Cells across and rows of the sheet
+// Size returns the column and row counts of the sprite sheet.
 func (s *Sheet) Size() (cols, rows int) { return s.cols, s.rows }
 
-// Names of the rows of the sheet, as many as it has, in its layout
+// Layout returns the state names for each row present in the sheet.
 func (s *Sheet) Layout() []string {
 	layout := Layout(s.rows)
 	return layout[:min(len(layout), s.rows)]
 }
 
-// The cell of a row and a column
+// cell returns the FrameW-by-FrameH sub-image at (row, col).
 func (s *Sheet) cell(row, col int) *image.NRGBA {
 	return s.img.SubImage(image.Rect(col*FrameW, row*FrameH, (col+1)*FrameW, (row+1)*FrameH)).(*image.NRGBA)
 }
 
-// Whether the sheet is of the second layout of petdex, whose rows 9 and 10 hold the ways the pet looks
+// looking reports whether the sheet is large enough to contain the v2 directional look rows.
 func (s *Sheet) looking() bool { return s.rows >= len(lookingRows) && s.cols >= Directions/2 }
 
-// Frames of a row: its cells up to the first blank one, each a copy. The idle row of the second layout stops before the neutral frame
+// row extracts non-blank frames from row up to the first blank cell (stopping before neutralCol on row 0 in v2 sheets).
 func (s *Sheet) row(row int) []*image.NRGBA {
 	cols := s.cols
 	if row == 0 && s.looking() {
@@ -97,8 +96,7 @@ func (s *Sheet) row(row int) []*image.NRGBA {
 	return frames
 }
 
-// Looks returns the Look frames: one for each of the pet's sixteen look directions, in direction order, then the neutral front-facing
-// frame when the sheet has that frame. It returns nil when the sheet uses the first layout or has a blank cell among the sixteen.
+// Looks returns the 16 directional look frames followed by the optional neutral frame, or nil if unavailable or incomplete.
 func (s *Sheet) Looks() []*image.NRGBA {
 	if !s.looking() {
 		return nil
@@ -117,11 +115,10 @@ func (s *Sheet) Looks() []*image.NRGBA {
 	return frames
 }
 
-// Whether the pet can look around: its sheet holds the sixteen ways it looks
+// CanLook reports whether the sheet provides all 16 directional look frames.
 func (s *Sheet) CanLook() bool { return len(s.Looks()) >= Directions }
 
-// Frames the state is drawn with: those of its row, the first of idle alone for asleep, the ways it looks for Look. None for a sheet whose
-// row is blank
+// Frames returns the animation frames for state, or nil if the corresponding row is blank.
 func (s *Sheet) Frames(state State) []*image.NRGBA {
 	if state == Look {
 		return s.Looks()
@@ -133,7 +130,7 @@ func (s *Sheet) Frames(state State) []*image.NRGBA {
 	return frames
 }
 
-// Frames of every row of the sheet, by its name
+// Counts returns the non-blank frame count for each row name in the sheet layout.
 func (s *Sheet) Counts() map[string]int {
 	counts := map[string]int{}
 	for row, name := range s.Layout() {
@@ -142,7 +139,7 @@ func (s *Sheet) Counts() map[string]int {
 	return counts
 }
 
-// Whether every pixel of a picture is empty
+// Blank reports whether every pixel in img has alpha at or below blankAlpha.
 func Blank(img *image.NRGBA) bool {
 	b := img.Rect
 	for y := b.Min.Y; y < b.Max.Y; y++ {
@@ -156,8 +153,7 @@ func Blank(img *image.NRGBA) bool {
 	return true
 }
 
-// Smallest box holding every pixel that is not empty of every frame of every state the sheet draws, in the pixels of one cell. The whole
-// cell for a sheet with none
+// Bounds returns the union bounding box of non-transparent pixels across all frames, or the full cell rect if blank.
 func (s *Sheet) Bounds() image.Rectangle {
 	box := image.Rectangle{}
 	for row := range s.rows {
@@ -174,7 +170,7 @@ func (s *Sheet) Bounds() image.Rectangle {
 	return box
 }
 
-// Smallest box holding every pixel of the picture that is not empty, empty for a blank one
+// Opaque returns the tightest bounding box of pixels above blankAlpha, or an empty rectangle if blank.
 func Opaque(img *image.NRGBA) image.Rectangle {
 	b := img.Rect
 	x0, y0, x1, y1 := b.Dx(), b.Dy(), 0, 0
@@ -193,10 +189,10 @@ func Opaque(img *image.NRGBA) image.Rectangle {
 	return image.Rect(x0, y0, x1, y1)
 }
 
-// Problem of a sheet a pet can't be drawn from: one whose idle row is blank. nil for a sheet that draws
+// Check validates that the sheet has at least one non-blank idle frame.
 func (s *Sheet) Check() error {
 	if len(s.row(0)) == 0 {
-		return errors.New("the sheet's first row, the idle pose, is blank")
+		return errors.New("sprite sheet idle row (row 0) is blank")
 	}
 	return nil
 }

@@ -16,17 +16,17 @@ func detached() *syscall.SysProcAttr {
 	return &syscall.SysProcAttr{CreationFlags: windows.CREATE_NEW_PROCESS_GROUP}
 }
 
-// Windows folders are checked as folders only
+// ownedClosed returns true on Windows, where directory ownership checks are skipped.
 func ownedClosed(fs.FileInfo) bool { return true }
 
 func ask(p *os.Process) error { return p.Kill() }
 
-// A detached process in a group of its own, so the user's debug browser outlives this process
+// debugDetached starts a detached process group so the user's debug browser outlives icebath.
 func debugDetached() *syscall.SysProcAttr {
 	return &syscall.SysProcAttr{CreationFlags: windows.DETACHED_PROCESS | windows.CREATE_NEW_PROCESS_GROUP}
 }
 
-// SO_REUSEADDR on a probe socket before it binds
+// reuseAddr enables SO_REUSEADDR on a probe socket before binding.
 func reuseAddr(_, _ string, c syscall.RawConn) error {
 	var serr error
 	if err := c.Control(func(fd uintptr) {

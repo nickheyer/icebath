@@ -21,28 +21,27 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Source of the runs webhooks start
+// Source identifies runs started by webhooks.
 const Source = "webhook"
 
-// What the agent of every run of a webhook is told first: what started it, that its answer is delivered for it, and what to answer when
-// the event needs nothing said
-const hint = "A webhook started this run with the event below. Your final answer is delivered for you, so write it as the answer and do " +
-	"not send it yourself. When the event needs nothing said, answer with " + runner.Silent + " alone, which delivers nothing.\n\n"
+// hint is prepended to every webhook-triggered agent prompt.
+const hint = "A webhook started this run with the event below. Your final answer is delivered automatically, so do not send it manually. If " +
+	"the event requires no reply, answer with only " + runner.Silent + ", which sends nothing.\n\n"
 
-// One event on its way through a webhook
+// arrival stores a validated webhook event during dispatch.
 type arrival struct {
 	profile string
 	cfg     *config.Config
 	hook    *Hook
 	payload any
 	event   string
-	// Id the sender gave it, and the entry of the list of events it is kept under
+	// Sender-provided delivery ID and journal entry ID.
 	id, entry string
-	// Its template filled in, and the places its result goes with what the event fills in of them
+	// Rendered prompt text and resolved delivery destinations.
 	prompt, deliver string
 }
 
-// What came of an event, which the sender is answered and the list of events keeps
+// answered stores the HTTP response and delivery journal outcome for an event.
 type answered struct {
 	code   int
 	status string
@@ -50,7 +49,7 @@ type answered struct {
 	run    string
 }
 
-// Answer of an event to its sender, as JSON
+// body formats the JSON response payload for an event.
 func (a answered) body(id string) map[string]any {
 	out := map[string]any{"status": a.status, "delivery_id": id}
 	if a.reason != "" {
@@ -59,12 +58,11 @@ func (a answered) body(id string) map[string]any {
 	return out
 }
 
-// Takes one event posted to a webhook of the profile this icebath runs the events of: checks it is the webhook's and signed, keeps it in
-// the list of events, filters it, fills in the prompt, then runs it, delivers it, groups it or fires the scheduled job, as the webhook says
+// receive authenticates, deduplicates, rate-limits, filters, and dispatches an incoming webhook event.
 func (s *Service) receive(ctx context.Context, cfg *config.Config, name string, header http.Header, body []byte) (int, map[string]any) {
 	id := deliveryID(header)
 	journal := journalOf(cfg)
-	// What became of the event is kept though its sender went
+	// Persist the delivery outcome even if the sender disconnects.
 	keeping := context.WithoutCancel(ctx)
 	refuse := func(hook, event string, code int, reason string) (int, map[string]any) {
 		journal.add(keeping, Received{ID: id, Hook: hook, Event: event, At: time.Now(), Status: statusRefused, Reason: reason, Code: code})
@@ -72,22 +70,22 @@ func (s *Service) receive(ctx context.Context, cfg *config.Config, name string, 
 	}
 	hooks, err := s.routes(ctx, cfg)
 	if err != nil {
-		return http.StatusServiceUnavailable, map[string]any{"status": statusFailed, "reason": "The webhooks could not be read. Send it again."}
+		return http.StatusServiceUnavailable, map[string]any{"status": statusFailed, "reason": "Failed to load webhooks. Retry the request."}
 	}
 	hook := hooks[normalName(name)]
 	if hook == nil {
-		return http.StatusNotFound, map[string]any{"status": statusRefused, "reason": "There is no webhook " + name + "."}
+		return http.StatusNotFound, map[string]any{"status": statusRefused, "reason": "Webhook " + name + " was not found."}
 	}
 	event := eventType(header, nil)
 	var proved hooksig.Verdict
 	switch {
 	case hook.Problem != "":
-		// A route the settings declare that does not read takes nothing until the settings are put right, which its sender may wait for
+		// Reject invalid declared routes until their configuration is fixed.
 		return refuse(hook.Name, event, http.StatusServiceUnavailable, "The route is declared in the settings and is invalid: "+hook.Problem)
 	case hook.Disabled:
-		return refuse(hook.Name, event, http.StatusForbidden, "The webhook is off.")
+		return refuse(hook.Name, event, http.StatusForbidden, "Webhook is disabled.")
 	case hook.Unsigned && !s.loopback():
-		return refuse(hook.Name, event, http.StatusForbidden, "Unsigned events are only accepted while the listener only accepts local events.")
+		return refuse(hook.Name, event, http.StatusForbidden, "Unsigned events require a loopback-only listener.")
 	case !hook.Unsigned:
 		verdict, err := verify(cfg.Profile(), hook, header, body)
 		if err != nil {
@@ -97,9 +95,9 @@ func (s *Service) receive(ctx context.Context, cfg *config.Config, name string, 
 	}
 	payload, ok := parseBody(body)
 	if !ok {
-		return refuse(hook.Name, event, http.StatusBadRequest, "The event was neither JSON nor a form.")
+		return refuse(hook.Name, event, http.StatusBadRequest, "Request body must be JSON or form-encoded.")
 	}
-	// What comes to a webhook a feature keeps is that feature's to answer, or to make the text of the run of, under the id it gives
+	// Delegate plugin-owned routes to their owner to handle or format the prompt.
 	var taken runner.Taken
 	if hook.Owner != "" {
 		var code int
@@ -115,20 +113,20 @@ func (s *Service) receive(ctx context.Context, cfg *config.Config, name string, 
 		Scheme: proved.Scheme, Previous: proved.Previous}, cfg.GetInt(webhooksconfig.RateLimit))
 	switch {
 	case err != nil:
-		return http.StatusServiceUnavailable, map[string]any{"status": statusFailed, "reason": "The event could not be kept. Send it again."}
+		return http.StatusServiceUnavailable, map[string]any{"status": statusFailed, "reason": "Failed to record the event. Retry the request."}
 	case held == statusDuplicate:
-		return http.StatusOK, answered{status: statusDuplicate, reason: "The same event came before, so it ran once."}.body(id)
+		return http.StatusOK, answered{status: statusDuplicate, reason: "Duplicate event already processed."}.body(id)
 	case held == statusRefused:
-		return http.StatusTooManyRequests, answered{status: statusRefused, reason: "The webhook took its most events for this minute."}.body(id)
+		return http.StatusTooManyRequests, answered{status: statusRefused, reason: "Webhook per-minute rate limit exceeded."}.body(id)
 	}
-	// While a stop of icebath holds the profile the event is kept as it came, and runs once the stop is lifted
+	// Queue events on disk while the profile is paused.
 	if s.paused(cfg.Profile()) {
 		err := s.hold(cfg, hook, header, body, id, entry)
 		if err == nil {
 			journal.update(keeping, entry, func(r *Received) { r.Status, r.Reason, r.Code = statusHeld, heldReason, http.StatusAccepted })
 			return http.StatusAccepted, answered{status: statusHeld, reason: heldReason}.body(id)
 		}
-		log.Warn().Str("webhook", hook.Name).Err(err).Msg("An event that came while icebath is paused could not be kept, so its run waits for its turn")
+		log.Warn().Str("webhook", hook.Name).Err(err).Msg("Failed to queue webhook event while paused; dispatching immediately")
 	}
 	var result answered
 	if hook.Owner != "" {
@@ -142,13 +140,13 @@ func (s *Service) receive(ctx context.Context, cfg *config.Config, name string, 
 	return result.code, result.body(id)
 }
 
-// What the webhook does with an event it took
+// take evaluates filters, scripts, and delivery targets, then dispatches or queues the event.
 func (s *Service) take(ctx context.Context, cfg *config.Config, hook *Hook, header http.Header, payload any, event, id, entry string) answered {
 	if len(hook.Events) > 0 && !containsFold(hook.Events, event) {
-		return answered{code: http.StatusOK, status: statusIgnored, reason: "The webhook does not take " + event + " events."}
+		return answered{code: http.StatusOK, status: statusIgnored, reason: "Webhook does not accept " + event + " events."}
 	}
 	if !passes(cfg, hook.Filters, payload, event, headerMap(header)) {
-		return answered{code: http.StatusOK, status: statusIgnored, reason: "The event did not pass the webhook's filters."}
+		return answered{code: http.StatusOK, status: statusIgnored, reason: "Event did not match webhook filters."}
 	}
 	if hook.Script != "" {
 		kept, reshaped, why := s.script(ctx, cfg, hook, payload)
@@ -193,8 +191,7 @@ func containsFold(list []string, word string) bool {
 	return false
 }
 
-// The places the result of the event goes: those of the webhook, the rest of a place whose target takes it from the event filled in from
-// it. The kind of every place is the webhook's own, and what the event fills in is checked as a place of the profile like any other
+// addresses resolves and validates delivery targets, substituting event placeholders for targets that allow dynamic addresses.
 func (s *Service) addresses(cfg *config.Config, hook *Hook, payload any, event string) (string, error) {
 	var out []string
 	for _, address := range runner.Split(hook.Deliver) {
@@ -202,7 +199,7 @@ func (s *Service) addresses(cfg *config.Config, hook *Hook, payload any, event s
 		if strings.Contains(rest, "{") {
 			rest = strings.TrimSpace(fill(rest, payload, event, ""))
 			if rest == "" || unfilled(rest) || strings.ContainsAny(rest, ", \t\r\n") {
-				return "", fmt.Errorf("The event does not fill in the %s destination %s for the webhook.", kind, address)
+				return "", fmt.Errorf("Event payload missing fields for %s destination %s.", kind, address)
 			}
 			address = kind + ":" + rest
 		}
@@ -214,22 +211,22 @@ func (s *Service) addresses(cfg *config.Config, hook *Hook, payload any, event s
 	return strings.Join(out, ","), nil
 }
 
-// Runs the webhook's script on the event: whether the event goes on, what the script reshaped it to, and why it stopped when it did
+// script runs the webhook's preprocessing script and returns whether to continue and the updated payload.
 func (s *Service) script(ctx context.Context, cfg *config.Config, hook *Hook, payload any) (bool, map[string]any, string) {
 	argv, err := s.host.Script(cfg, hook.Script, "")
 	if err != nil {
 		return false, nil, strs.Full(err.Error())
 	}
 	input, _ := json.Marshal(payload)
-	ran, err := s.host.Exec(ctx, cfg, runner.Process{Argv: argv, Name: "The script " + hook.Script, Dir: runner.Scripts(cfg), Input: input,
+	ran, err := s.host.Exec(ctx, cfg, runner.Process{Argv: argv, Name: "Script " + hook.Script, Dir: runner.Scripts(cfg), Input: input,
 		Limit: cfg.GetDuration(webhooksconfig.Script), Env: map[string]string{"ICEBATH_WEBHOOK": hook.Name}, Purpose: "webhook script"})
 	switch {
 	case err != nil && ran.Code > 0:
-		return false, nil, fmt.Sprintf("The script dropped the event, exiting with code %d.", ran.Code)
+		return false, nil, fmt.Sprintf("Script dropped the event with exit code %d.", ran.Code)
 	case err != nil:
 		return false, nil, strs.Full(err.Error())
 	case ran.Out == "" || runner.IsSilent(ran.Out):
-		return false, nil, "The script dropped the event."
+		return false, nil, "Script dropped the event."
 	}
 	decoder := json.NewDecoder(bytes.NewReader([]byte(ran.Out)))
 	decoder.UseNumber()
@@ -246,25 +243,25 @@ func (s *Service) script(ctx context.Context, cfg *config.Config, hook *Hook, pa
 	}
 	object, ok := reshaped.(map[string]any)
 	if !ok {
-		return false, nil, "The script wrote JSON that is not an object, so the event was dropped."
+		return false, nil, "Script output must be a JSON object; event dropped."
 	}
 	return true, object, ""
 }
 
-// Runs the scheduled job the webhook names, the event told to that run alone
+// fire triggers the configured scheduled job with the webhook event payload.
 func (s *Service) fire(ctx context.Context, event *arrival) answered {
 	scheduler, err := s.host.Scheduler()
 	if err == nil {
-		text := fmt.Sprintf("The webhook %s started this run with a %s event, not the schedule.\n\n%s", event.hook.Name, event.event, event.prompt)
+		text := fmt.Sprintf("Webhook %s triggered this run with a %s event.\n\n%s", event.hook.Name, event.event, event.prompt)
 		err = scheduler.Event(ctx, event.cfg, event.hook.CronJob, text)
 	}
 	if err != nil {
 		return answered{code: http.StatusConflict, status: statusFailed, reason: strs.Full(err.Error())}
 	}
-	return answered{code: http.StatusAccepted, status: statusAccepted, reason: "Ran the scheduled job."}
+	return answered{code: http.StatusAccepted, status: statusAccepted, reason: "Triggered scheduled job."}
 }
 
-// Delivers the filled in template where the webhook says, with no agent, through a run so a place that failed is tried again
+// deliverOnly sends the rendered message directly to delivery targets without running an agent.
 func (s *Service) deliverOnly(ctx context.Context, event *arrival) answered {
 	request := s.request(event, event.prompt)
 	request.Prepare = func(context.Context, *runner.Run) (string, *runner.Reply, error) {
@@ -284,15 +281,14 @@ func (s *Service) deliverOnly(ctx context.Context, event *arrival) answered {
 	if len(failed) > 0 || len(record.Sent) == 0 {
 		why := strings.Join(failed, " ")
 		if why == "" {
-			why = "There was nowhere to deliver to."
+			why = "No delivery destination configured."
 		}
 		return answered{code: http.StatusBadGateway, status: statusFailed, reason: why, run: run.ID}
 	}
 	return answered{code: http.StatusOK, status: statusDelivered, run: run.ID}
 }
 
-// The run of an event: on the profile, in a session of its own, its result delivered where the webhook says and the transcript showing
-// what came in place of the text the agent is sent
+// request builds the runner.Request for an event run.
 func (s *Service) request(event *arrival, text string) runner.Request {
 	hook := event.hook
 	deliver := runner.Local
@@ -300,7 +296,7 @@ func (s *Service) request(event *arrival, text string) runner.Request {
 		deliver = event.deliver
 	}
 	request := runner.Request{Profile: event.profile, Source: Source, Origin: hook.Name, Title: "Webhook " + hook.Name, Text: hint + text,
-		Display: "The webhook " + hook.Name + " took a " + event.event + " event.", Skills: hook.Skills, Unattended: true, Deliver: deliver,
+		Display: "Webhook " + hook.Name + " received a " + event.event + " event.", Skills: hook.Skills, Unattended: true, Deliver: deliver,
 		Failure: deliver, Settings: filesconfig.JobSettings(hook.Writable), Principal: authority.PrincipalWebhook.With(hook.Name)}
 	if hook.Toolsets != nil {
 		request.Toolsets, request.Restricted = *hook.Toolsets, true
@@ -308,21 +304,21 @@ func (s *Service) request(event *arrival, text string) runner.Request {
 	return request
 }
 
-// Starts the agent's run of the event
+// dispatch starts an agent run for the event.
 func (s *Service) dispatch(event *arrival, text string) (*runner.Run, error) {
 	return s.host.Dispatch(s.host.Context(), s.request(event, text), nil)
 }
 
-// Runs the newest event of a group gone quiet, saying how many it stands for
+// settled dispatches the latest event in a coalesced group and updates journal entries.
 func (s *Service) settled(event *arrival, count int, superseded []string) {
 	ctx := context.Background()
 	journal := journalOf(event.cfg)
 	run, err := s.dispatch(event, coalescedPrompt(event.prompt, count))
 	for _, entry := range superseded {
 		journal.update(ctx, entry, func(r *Received) {
-			r.Status, r.Reason = statusIgnored, "A newer event in the same group replaced it."
+			r.Status, r.Reason = statusIgnored, "Superseded by a newer event in the same group."
 			if err != nil {
-				r.Status, r.Reason = statusFailed, "The group of events it was in could not run."
+				r.Status, r.Reason = statusFailed, "Failed to dispatch coalesced event group."
 			}
 		})
 	}
@@ -331,12 +327,11 @@ func (s *Service) settled(event *arrival, count int, superseded []string) {
 			r.Status, r.Reason = statusFailed, strs.Full(err.Error())
 			return
 		}
-		r.Status, r.Reason, r.Run = statusAccepted, "Ran for "+strs.Count(count, "event")+" of the same thing.", run.ID
+		r.Status, r.Reason, r.Run = statusAccepted, "Dispatched for "+strs.Count(count, "event")+" in group.", run.ID
 	})
 }
 
-// Lets go of the events waiting in groups of the profile, every profile's when empty, each kept as failed so its sender may send it again,
-// the events the newest replaced with it: as icebath stops, or before the profile's folder moves or goes
+// drop cancels pending coalesced groups for profile (or all profiles if empty) and marks their entries as failed.
 func (s *Service) drop(profile, why string) {
 	s.groups.stop(profile, func(event *arrival, superseded []string) {
 		journal := journalOf(event.cfg)

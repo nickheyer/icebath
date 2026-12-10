@@ -85,17 +85,17 @@ var (
 
 // LoopsServiceClient is a client for the icebath.plugins.loops.v1.LoopsService service.
 type LoopsServiceClient interface {
-	// Loops and heartbeats of the profile's sessions
+	// Lists active and past loops and heartbeats across profile sessions.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Sets a loop on a session in place of the one it had
+	// Configures a recurring loop on a session, replacing any existing loop.
 	SetLoop(context.Context, *v1.SetLoopRequest) (*v1.ChangeResponse, error)
-	// Sets a heartbeat on a session in place of the one it had
+	// Configures an idle heartbeat on a session, replacing any existing heartbeat.
 	SetHeartbeat(context.Context, *v1.SetHeartbeatRequest) (*v1.ChangeResponse, error)
-	// Pauses the loop or the heartbeat of a session
+	// Pauses a session's loop or heartbeat.
 	Pause(context.Context, *v1.LoopRequest) (*v1.ChangeResponse, error)
-	// Goes on with the loop or the heartbeat of a session that was paused
+	// Resumes a paused loop or heartbeat.
 	Resume(context.Context, *v1.LoopRequest) (*v1.ChangeResponse, error)
-	// Ends the loop or the heartbeat of a session, and its wakeup running
+	// Stops a session's loop or heartbeat and cancels any active wakeup.
 	Stop(context.Context, *v1.LoopRequest) (*v1.ChangeResponse, error)
 }
 
@@ -107,17 +107,17 @@ func NewLoopsServiceClient(client *connect.Client) LoopsServiceClient {
 
 // LoopsServiceHandler is an implementation of the icebath.plugins.loops.v1.LoopsService service.
 type LoopsServiceHandler interface {
-	// Loops and heartbeats of the profile's sessions
+	// Lists active and past loops and heartbeats across profile sessions.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Sets a loop on a session in place of the one it had
+	// Configures a recurring loop on a session, replacing any existing loop.
 	SetLoop(context.Context, *v1.SetLoopRequest) (*v1.ChangeResponse, error)
-	// Sets a heartbeat on a session in place of the one it had
+	// Configures an idle heartbeat on a session, replacing any existing heartbeat.
 	SetHeartbeat(context.Context, *v1.SetHeartbeatRequest) (*v1.ChangeResponse, error)
-	// Pauses the loop or the heartbeat of a session
+	// Pauses a session's loop or heartbeat.
 	Pause(context.Context, *v1.LoopRequest) (*v1.ChangeResponse, error)
-	// Goes on with the loop or the heartbeat of a session that was paused
+	// Resumes a paused loop or heartbeat.
 	Resume(context.Context, *v1.LoopRequest) (*v1.ChangeResponse, error)
-	// Ends the loop or the heartbeat of a session, and its wakeup running
+	// Stops a session's loop or heartbeat and cancels any active wakeup.
 	Stop(context.Context, *v1.LoopRequest) (*v1.ChangeResponse, error)
 }
 

@@ -19,46 +19,44 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// Checks of this computer the host brings itself: who icebath runs as, whether SSH takes passwords, a container that keeps the data of
-// icebath nowhere lasting, and whether others can change the program
+// system returns built-in host checks: process privileges, SSH password auth, container storage persistence, and binary permissions.
 func system() []Check {
 	return []Check{
-		{Name: "system.root", Title: "Who icebath runs as", Global: true, Run: root},
-		{Name: "system.ssh", Title: "SSH sign-ins", Global: true, Run: sshd},
-		{Name: "system.volume", Title: "Data in a container", Global: true, Run: volume},
-		{Name: "system.program", Title: "Who can change icebath", Global: true, Run: program},
+		{Name: "system.root", Title: "Process privileges", Global: true, Run: root},
+		{Name: "system.ssh", Title: "SSH authentication", Global: true, Run: sshd},
+		{Name: "system.volume", Title: "Container storage", Global: true, Run: volume},
+		{Name: "system.program", Title: "Executable permissions", Global: true, Run: program},
 	}
 }
 
-// Whether icebath runs with every right on this computer: as root, or as an administrator whose rights Windows raised. In its own container
-// image icebath becomes the account of the image as it starts, and the server's check server.root says why one stayed root
+// root checks whether icebath runs as root or an elevated Windows administrator.
 func root(context.Context, *config.Config) ([]Finding, error) {
 	who, ok := superuser()
 	if _, imaged, _ := install.Marker(); !ok || imaged {
 		return nil, nil
 	}
 	finding := Finding{Severity: High, Title: "icebath runs as " + who,
-		About: "The agent's commands and the tools that write files run with every right on this computer, so one prompt that tricks " +
-			"the agent, or one stranger let in on a chat app, can take the whole computer over.",
-		Fix: "Run icebath as an ordinary user, or have the agent's commands run in a sandbox in /sandbox."}
+		About: "Commands and file tools run with full system privileges, so a prompt injection or unauthorized chat user could " +
+			"compromise the entire host.",
+		Fix: "Run icebath as an unprivileged user, or enable command sandboxing in /sandbox."}
 	if terminal.InContainer() {
 		finding.Severity = Medium
-		finding.About = "The agent's commands run with every right inside this container, so a prompt that tricks the agent can change " +
-			"everything in it and every host folder mounted into it."
-		finding.Fix = "Run the container as an ordinary user, such as with --user, and mount only the host folders it needs."
+		finding.About = "Commands run with elevated privileges inside this container, allowing a prompt injection to modify anything " +
+			"inside it or in mounted host directories."
+		finding.Fix = "Run the container as an unprivileged user, such as with --user, and mount only required host directories."
 	}
 	return []Finding{finding}, nil
 }
 
-// How the SSH server of this computer is set up, as its settings files say
+// sshSetup stores parsed sshd configuration values and listen addresses.
 type sshSetup struct {
-	// Values of the keywords, the first one given winning as the server reads them
+	// values maps lowercase directive names to their first configured value.
 	values map[string]string
-	// Addresses it listens at, none for every one
+	// listen lists configured ListenAddress values, or empty for all interfaces.
 	listen []string
 }
 
-// Value of the keyword, the server's own default when the settings give none
+// value returns the configured keyword value or fallback if unset.
 func (s sshSetup) value(keyword, fallback string) string {
 	if value, ok := s.values[strings.ToLower(keyword)]; ok {
 		return strings.ToLower(value)
@@ -66,8 +64,7 @@ func (s sshSetup) value(keyword, fallback string) string {
 	return fallback
 }
 
-// Whether the SSH server of this computer takes passwords where others reach it: settings that let passwords in, or keyboard sign-ins that
-// ask for one, while the server listens on an address of a network
+// sshd checks whether the SSH server accepts password authentication on a reachable non-loopback address.
 func sshd(ctx context.Context, _ *config.Config) ([]Finding, error) {
 	path := sshdConfig()
 	if !fsx.IsFile(path) {
@@ -75,7 +72,7 @@ func sshd(ctx context.Context, _ *config.Config) ([]Finding, error) {
 	}
 	setup := sshSetup{values: map[string]string{}}
 	if err := setup.read(path, 0); err != nil {
-		return nil, fmt.Errorf("The SSH server settings could not be read: %w", err)
+		return nil, fmt.Errorf("failed to read SSH server config: %w", err)
 	}
 	if !setup.reached(ctx) {
 		return nil, nil
@@ -86,24 +83,22 @@ func sshd(ctx context.Context, _ *config.Config) ([]Finding, error) {
 	if !passwords && !keyboard {
 		return nil, nil
 	}
-	finding := Finding{Severity: Medium, Title: "This computer's SSH server accepts passwords",
-		About: "Anyone who reaches the computer can try password after password until one works, and an SSH sign-in reaches everything " +
-			"icebath keeps, its keys too.",
-		Fix: "Sign in with SSH keys and set PasswordAuthentication no and KbdInteractiveAuthentication no in " + path +
-			", then restart the SSH server."}
+	finding := Finding{Severity: Medium, Title: "SSH server accepts password authentication",
+		About: "Anyone who can reach this host can brute-force SSH passwords to gain access to everything icebath stores, including keys.",
+		Fix: "Use SSH key authentication, set PasswordAuthentication no and KbdInteractiveAuthentication no in " + path +
+			", and restart sshd."}
 	if setup.value("PermitRootLogin", "prohibit-password") == "yes" {
 		finding.Severity = High
-		finding.Title = "This computer's SSH server lets root sign in with a password"
-		finding.Fix += " Set PermitRootLogin no as well."
+		finding.Title = "SSH server allows root password login"
+		finding.Fix += " Also set PermitRootLogin no."
 	}
 	return []Finding{finding}, nil
 }
 
-// Most files of settings an SSH server includes one inside another
+// includes bounds recursive sshd_config Include depth.
 const includes = 8
 
-// Reads the settings file of the SSH server into the setup, the files it includes read where they are included, as the server reads
-// them: the first value of a keyword wins, and what a Match block sets holds only for some sign-ins, so it is left out
+// read parses sshd_config and its Include files in order, stopping before Match blocks.
 func (s *sshSetup) read(path string, depth int) error {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -149,8 +144,7 @@ func (s *sshSetup) read(path string, depth int) error {
 	return scanner.Err()
 }
 
-// Whether the server listens on an address of a network and answers there: the addresses it is set to listen at, each tried, or this
-// computer's own when it listens at every one
+// reached reports whether sshd is reachable on a non-loopback address.
 func (s sshSetup) reached(ctx context.Context) bool {
 	port := s.value("Port", "22")
 	if fields := strings.Fields(port); len(fields) > 0 {
@@ -181,23 +175,22 @@ func (s sshSetup) reached(ctx context.Context) bool {
 	return false
 }
 
-// Whether the folder icebath keeps its data in lasts beyond the container it runs in: a container whose data folder is in the container's
-// own files loses every session, key and memory once the container is made again
+// volume checks whether icebath's data directory inside a container is backed by persistent storage.
 func volume(_ context.Context, cfg *config.Config) ([]Finding, error) {
 	if !terminal.InContainer() || mounted(cfg.Dir()) {
 		return nil, nil
 	}
-	return []Finding{{Severity: Low, Title: "icebath's data is lost when its container is recreated",
-		About: "icebath runs in a container whose own files hold " + cfg.Dir() + ", so its sessions, memory, skills and keys go with the " +
-			"container, and keys set up again by hand tend to end up in places others read.",
-		Fix: "Mount a host folder or a volume over " + cfg.Dir() + " when you start the container."}}, nil
+	return []Finding{{Severity: Low, Title: "icebath data is lost when the container is recreated",
+		About: "icebath is running in a container where " + cfg.Dir() + " uses ephemeral container storage, so sessions, memory, skills, " +
+			"and keys will be lost on recreation.",
+		Fix: "Mount a host directory or volume at " + cfg.Dir() + " when starting the container."}}, nil
 }
 
-// Whether others can change the icebath program, or put another program in its place, which then runs as whoever starts icebath
+// program checks whether non-owners can modify or replace the icebath executable.
 func program(context.Context, *config.Config) ([]Finding, error) {
 	path, err := os.Executable()
 	if err != nil {
-		return nil, fmt.Errorf("The icebath program file could not be found: %w", err)
+		return nil, fmt.Errorf("failed to locate icebath executable: %w", err)
 	}
-	return Swappable(path, "", "the icebath program")
+	return Swappable(path, "", "the icebath executable")
 }

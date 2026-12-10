@@ -10,25 +10,12 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// The newest page of a compression lineage, read from its newest sessions alone. A read over a lineage folds the rows of every session of
-// it at once, because the copies of a message cross sessions: a continuation carries rows of its parent with their uids. The newest
-// messages are the ones no earlier session can change, so a latest page is read from the last k sessions, k being 1, 2, 4 and so on, and
-// kept when no earlier session can change it.
-//
-// The lineage folds join rows by message uid alone and decide each uid by its own rows. So a message of the newest sessions is reached when
-// a row of an earlier session, in any state, has its uid. The reach is the highest row id of the earlier sessions, raised to the highest id
-// of the rows of every reached message. A message placed past the reach has the same rows, the same shown row and the same place in the
-// fold of the newest sessions as in the fold of the whole lineage. Every other message of the whole lineage is placed at or before the
-// reach, because a slot is never above the id of its row. So the messages placed past the reach are the end of the whole lineage's list, in
-// the same order. The page is kept when it lies inside them with at least one of them before it, so the whole read cuts the same page and
-// also reports more. A read before a cursor is tried only when the cursor's durable id is past the reach, because only then is every
-// message the cursor can name past it. Otherwise the next, larger set of sessions is read, and once that would be the whole lineage the
-// caller reads the whole lineage
+// Tail paging for compression lineages. Reading from the last k sessions (1, 2, 4, ...) succeeds whenever the resulting page lies past
+// the reach of earlier segments (the highest row id of earlier segments, raised to the max row id of any message uid present in earlier
+// segments). Before cursors are only attempted when the cursor's durable id exceeds that reach.
 
-// lineageStates reads the state of each row of the sessions that the filter keeps, in id order and without bodies: its slot, its id, its
-// uid, and whether it is folded, taken back or for the model alone. A read over a lineage folds these states and then reads the bodies of
-// the rows the page returns. The ids are selected on the session index first and the rows fetched by id, so the rows come in id order
-// without a sort: ordering the rows of several sessions by id would copy every row into a temporary b-tree
+// lineageStates reads row metadata (slot, id, uid, compacted, removed, model_only) without bodies in id order, selecting matching ids via
+// the session index first to avoid a temporary B-tree sort across segments.
 func lineageStates(ctx context.Context, q querier, segments []string, filter string) ([]placedRow, error) {
 	listed, err := json.Marshal(segments)
 	if err != nil {
@@ -55,8 +42,7 @@ func lineageStates(ctx context.Context, q querier, segments []string, filter str
 	return states, rows.Err()
 }
 
-// shownEntries turns folded rows into the entries a page is cut from. The place of a message is the id of the first row stored with its
-// uid, so it is both the position and the durable id of its entry, and the row the fold kept for it is the row the page returns
+// shownEntries converts folded rows into shownEntry values using each message's first row id as its durable position.
 func shownEntries(folded []placedRow) []shownEntry {
 	entries := make([]shownEntry, len(folded))
 	for i, row := range folded {
@@ -65,18 +51,14 @@ func shownEntries(folded []placedRow) []shownEntry {
 	return entries
 }
 
-// tailPage cuts the latest page of a read over the lineage segments, oldest session first, from the newest sessions alone, and reports
-// whether it did. It does only for a page with more messages before it, which the whole read would cut the same way. It reports false for
-// a read that is not latest, has no limit, or has a negative limit or offset, and for a page that reaches messages an earlier session can
-// change, which only the whole read answers. filter and fold are the row filter and the fold of the read's view, the ones the whole read
-// uses, and pageShown cuts the page, as it cuts the whole read's. Every statement runs on q, so the newest sessions and the earlier ones are
-// read in the one view of the database the page is read in
+// tailPage slices the latest page of a lineage read from the trailing segments when earlier segments cannot affect it, returning false if
+// a full-lineage read is required instead.
 func tailPage(ctx context.Context, q querier, segments []string, read sessions.Read, filter string, fold func([]placedRow) []placedRow) (
 	[]shownEntry, bool, error) {
 	if !read.Latest || read.Limit == nil || *read.Limit < 0 || read.Offset < 0 || len(segments) < 2 {
 		return nil, false, nil
 	}
-	// below[i] is the highest row id of the first i sessions, 0 for none
+	// below[i] is the highest row id across the first i sessions, or 0 if empty.
 	below := make([]int64, len(segments))
 	for i, id := range segments[:len(segments)-1] {
 		var highest sql.NullInt64
@@ -111,9 +93,8 @@ func tailPage(ctx context.Context, q querier, segments []string, read sessions.R
 	return nil, false, nil
 }
 
-// reachOf returns how far the earlier sessions reach into the rows of the newest sessions: floor, the highest row id of the earlier
-// sessions, raised to the highest id among the rows whose uid a row of an earlier session, in any state, has too. Each row of a uid is
-// read, so the rows of a reached message are all reached
+// reachOf computes how far earlier segments reach into rows: the max row id of earlier segments, raised to the max row id among rows
+// with a uid that also appears in earlier.
 func reachOf(ctx context.Context, q querier, earlier []string, floor int64, rows []placedRow) (int64, error) {
 	if len(rows) == 0 || len(earlier) == 0 {
 		return floor, nil
@@ -131,8 +112,7 @@ func reachOf(ctx context.Context, q querier, earlier []string, floor int64, rows
 	if err != nil {
 		return 0, err
 	}
-	// Each pair of an earlier session and a uid is a seek on the session and uid index, and the rows found are folded into a set here, so
-	// the read sorts nothing
+	// Seeking on (session_id, message_uid) avoids sorting; matching uids are collected in Go.
 	found, err := q.QueryContext(ctx, `SELECT message_uid FROM messages WHERE session_id IN (SELECT value FROM json_each(?))
 		AND message_uid IN (SELECT value FROM json_each(?))`, string(listedEarlier), string(listedUIDs))
 	if err != nil {

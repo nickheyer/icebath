@@ -12,49 +12,49 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// How long a turn nothing is heard of stays open before it is ended unseen, as one whose end was lost
+// forgotten is how long an idle turn stays open before forced eviction.
 const forgotten = 6 * time.Hour
 
-// What ends a call or a tool's observation the turn ended before it answered
-const unanswered = "The turn ended before this call's answer was recorded."
+// unanswered is recorded when a turn ends with an in-flight call or tool.
+const unanswered = "The turn ended before this call's response was recorded."
 
-// The open turn of one session's reply: its trace and root, its model calls and tool calls, and what they made
+// turn tracks an active turn trace and its open model and tool observations.
 type turn struct {
 	trace   *trace
 	root    *observation
 	profile string
 	session string
-	// Generations of the model calls going on, by the id of the request
+	// Active model call generations keyed by request ID.
 	calls map[string]*observation
-	// Tool calls going on, by the id of the call, and those of no id queued by the tool's name
+	// Active tool observations keyed by call ID or queued by tool name.
 	tools  map[string]*observation
 	queued map[string][]*observation
-	// Tool calls the model made in the turn, each with its result once it came, for the output of the root
+	// Completed and in-flight tool calls attached to the root output.
 	made []map[string]any
-	// What the turn answered, as post_llm_call told it
+	// Final assistant response text from PostLLMCall.
 	reply   string
 	updated time.Time
 }
 
-// A subagent the agent delegated a task to, open until it stopped
+// subagent tracks an active delegated subagent span.
 type subagent struct {
 	obs     *observation
 	started time.Time
 }
 
-// What starts the trace of a turn
+// beginning provides fields needed to open or update a turn trace.
 type beginning struct {
 	session, task, turn, request, platform, provider, model, mode string
-	// What the user sent, and who sent it, empty when not known
+	// User message and optional sender ID.
 	message, user string
 }
 
-// Key a turn is kept by: its id, otherwise the task or the request it is known by
+// turnKey selects the map key identifying a turn.
 func turnKey(turn, task, request string) string {
 	return cmp.Or(turn, task, request)
 }
 
-// Instant of a time the hooks give in seconds since the epoch, zero for none
+// epoch converts hook Unix seconds to time.Time, returning zero for non-positive values.
 func epoch(seconds float64) time.Time {
 	if seconds <= 0 {
 		return time.Time{}
@@ -62,8 +62,7 @@ func epoch(seconds float64) time.Time {
 	return time.Unix(0, int64(seconds*1e9))
 }
 
-// The open turn of the beginning, its trace started when it has none: under the subagent's observation in the trace of the turn that
-// delegated it when the session is a subagent's, otherwise a trace of its own. Under the lock
+// begin returns or opens a turn trace, nesting under a subagent span when applicable. Caller must hold t.mu.
 func (t *Traces) begin(ctx context.Context, cfg *config.Config, target Target, b beginning) *turn {
 	key := turnKey(b.turn, b.task, b.request)
 	now := time.Now()
@@ -85,7 +84,7 @@ func (t *Traces) begin(ctx context.Context, cfg *config.Config, target Target, b
 	open := &turn{profile: profile, session: b.session, calls: map[string]*observation{}, tools: map[string]*observation{},
 		queued: map[string][]*observation{}, updated: now}
 	if sub := t.subagents[b.session]; sub != nil {
-		// A subagent's turn is part of the trace of the turn that delegated it, under the subagent's observation
+		// Nest subagent turns under the delegating subagent observation.
 		metadata["child_session_id"] = b.session
 		open.root = sub.obs.child("Subagent turn", "chain", input, metadata)
 		open.trace = sub.obs.trace
@@ -107,12 +106,11 @@ func (t *Traces) begin(ctx context.Context, cfg *config.Config, target Target, b
 	open.root = &observation{profile: profile, trace: tr, id: spanID(), parent: spanID(), name: turnName, kind: "chain", start: now, root: true,
 		input: input, metadata: metadata}
 	t.turns[key] = open
-	say(target, profile, "started the trace of the turn "+key)
+	say(target, profile, "started trace for turn "+key)
 	return open
 }
 
-// Tags of a trace that say what started its turn, and what more names that start: the surface, the source of the run the session is in
-// and what of that source, such as the job of a scheduled run. And the board task a worker's turn works on
+// tagged builds trace tags and metadata for platform, run source, and board task.
 func (t *Traces) tagged(ctx context.Context, profile, session, platform string) ([]string, map[string]string) {
 	tags := []string{"icebath", "langfuse"}
 	attributes := map[string]string{}
@@ -141,8 +139,7 @@ func (t *Traces) tagged(ctx context.Context, profile, session, platform string) 
 	return tags, attributes
 }
 
-// Ends the turn changed least lately while too many are open, and the oldest subagents and helper calls while too many of those are;
-// under the lock
+// evict closes the stalest open entries when active turn, subagent, or helper counts exceed limits. Caller must hold t.mu.
 func (t *Traces) evict() {
 	for len(t.turns) >= openTurns {
 		stalest, at := "", time.Time{}
@@ -151,7 +148,7 @@ func (t *Traces) evict() {
 				stalest, at = key, open.updated
 			}
 		}
-		t.finish(stalest, "WARNING", "Ended unseen: too many turns were open at once.")
+		t.finish(stalest, "WARNING", "Evicted: too many concurrent open turns.")
 	}
 	for len(t.subagents) >= openOthers {
 		oldest, at := "", time.Time{}
@@ -162,7 +159,7 @@ func (t *Traces) evict() {
 		}
 		sub := t.subagents[oldest]
 		delete(t.subagents, oldest)
-		sub.obs.level, sub.obs.status = "WARNING", "Ended unseen: too many subagents were open at once."
+		sub.obs.level, sub.obs.status = "WARNING", "Evicted: too many concurrent open subagents."
 		t.close(sub.obs)
 	}
 	for len(t.helpers) >= openOthers {
@@ -174,13 +171,12 @@ func (t *Traces) evict() {
 		}
 		o := t.helpers[oldest]
 		delete(t.helpers, oldest)
-		o.level, o.status = "WARNING", "Ended unseen: too many helper calls were open at once."
+		o.level, o.status = "WARNING", "Evicted: too many concurrent open helper calls."
 		t.close(o)
 	}
 }
 
-// Ends the open turn: its calls and tools that never answered as errors, its root with what the turn answered and the tool calls it made;
-// under the lock
+// finish closes a turn trace, marks unfinished child spans as errors, and attaches final output. Caller must hold t.mu.
 func (t *Traces) finish(key, level, status string) {
 	open := t.turns[key]
 	if open == nil {
@@ -224,35 +220,35 @@ func (t *Traces) finish(key, level, status string) {
 	t.close(root)
 }
 
-// Ends the turns nothing was heard of for long, as ones whose end was lost. Under the lock
+// sweep closes turns that have had no activity past the forgotten timeout. Caller must hold t.mu.
 func (t *Traces) sweep() {
 	for key, open := range t.turns {
 		if time.Since(open.updated) > forgotten {
-			t.finish(key, "WARNING", "Ended unseen: nothing was heard of the turn for "+strs.Span(forgotten)+".")
+			t.finish(key, "WARNING", "Timed out: no turn activity for "+strs.Span(forgotten)+".")
 		}
 	}
 }
 
-// Ends everything open as icebath stops
+// ending closes all open turns, subagents, and helper calls on shutdown.
 func (t *Traces) ending() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	for key := range t.turns {
-		t.finish(key, "WARNING", "icebath stopped before the turn ended.")
+		t.finish(key, "WARNING", "icebath shut down before the turn completed.")
 	}
 	for key, sub := range t.subagents {
 		delete(t.subagents, key)
-		sub.obs.level, sub.obs.status = "WARNING", "icebath stopped before the subagent ended."
+		sub.obs.level, sub.obs.status = "WARNING", "icebath shut down before the subagent completed."
 		t.close(sub.obs)
 	}
 	for key, o := range t.helpers {
 		delete(t.helpers, key)
-		o.level, o.status = "WARNING", "icebath stopped before the call answered."
+		o.level, o.status = "WARNING", "icebath shut down before the call completed."
 		t.close(o)
 	}
 }
 
-// The user's message starts the trace of the turn, naming who wrote it when the profile marks traces with the sender
+// Prompted opens a turn trace on user prompt and records sender attribution when enabled.
 func (t *Traces) Prompted(ctx context.Context, cfg *config.Config, target Target, p hooks.Prompt) {
 	user := ""
 	if target.EndUser && p.Sender != nil {
@@ -264,7 +260,7 @@ func (t *Traces) Prompted(ctx context.Context, cfg *config.Config, target Target
 		user: user})
 }
 
-// Requested starts a generation in the turn's trace for a model call, and starts the trace when the turn did not have a user message
+// Requested starts a generation span for a model API call.
 func (t *Traces) Requested(ctx context.Context, cfg *config.Config, target Target, r hooks.APIRequest) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -273,7 +269,7 @@ func (t *Traces) Requested(ctx context.Context, cfg *config.Config, target Targe
 	key := cmp.Or(r.ID, strconv.Itoa(r.Count))
 	if previous := open.calls[key]; previous != nil {
 		delete(open.calls, key)
-		previous.level, previous.status = "WARNING", "Retried: no answer was recorded for this attempt."
+		previous.level, previous.status = "WARNING", "Retried before previous attempt finished."
 		t.close(previous)
 	}
 	input := conversation(r.Sent, r.Messages, r.System)
@@ -294,7 +290,7 @@ func (t *Traces) Requested(ctx context.Context, cfg *config.Config, target Targe
 	open.updated = time.Now()
 }
 
-// A model call that was answered ends its generation with the reply, the tokens it took and their cost
+// Answered closes a model generation span with its response, usage, and cost.
 func (t *Traces) Answered(ctx context.Context, cfg *config.Config, target Target, r hooks.APIResponse) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -336,8 +332,7 @@ func (t *Traces) Answered(ctx context.Context, cfg *config.Config, target Target
 	t.close(generation)
 }
 
-// A model call that failed ends its generation as an error, with its status, the tries it took and whether it is tried again. The turn
-// goes on to another try or a fallback, and ends at its own end
+// Failed closes a failed model generation span with error status and retry metadata.
 func (t *Traces) Failed(ctx context.Context, cfg *config.Config, target Target, r hooks.APIError) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -370,7 +365,7 @@ func (t *Traces) Failed(ctx context.Context, cfg *config.Config, target Target, 
 	t.close(generation)
 }
 
-// A tool call about to run starts its observation under the turn's root, with its arguments
+// ToolStarted opens a tool observation under the active turn.
 func (t *Traces) ToolStarted(ctx context.Context, cfg *config.Config, target Target, c hooks.ToolCall) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -387,8 +382,7 @@ func (t *Traces) ToolStarted(ctx context.Context, cfg *config.Config, target Tar
 	open.updated = time.Now()
 }
 
-// A tool call that finished ends its observation with its result, an error or a refusal said as its level. One whose start was not seen
-// gets an observation that began as long ago as it took
+// ToolDone closes a tool observation with result, duration, and status level.
 func (t *Traces) ToolDone(ctx context.Context, cfg *config.Config, target Target, d hooks.ToolDone) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -448,7 +442,7 @@ func (t *Traces) ToolDone(ctx context.Context, cfg *config.Config, target Target
 	t.close(o)
 }
 
-// What the turn answered, which its root carries once the turn ends
+// Replied records the final assistant response for the turn.
 func (t *Traces) Replied(ctx context.Context, cfg *config.Config, target Target, a hooks.Answered) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -457,7 +451,7 @@ func (t *Traces) Replied(ctx context.Context, cfg *config.Config, target Target,
 	}
 }
 
-// The turn ended: its trace ends, an error for a turn that failed, a warning for one stopped or ended short of an answer
+// Ended closes the turn trace with completion, warning, or error status.
 func (t *Traces) Ended(ctx context.Context, cfg *config.Config, target Target, e hooks.TurnEnded) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -476,11 +470,11 @@ func (t *Traces) Ended(ctx context.Context, cfg *config.Config, target Target, e
 		level = "WARNING"
 	}
 	t.finish(key, level, strs.Head(e.Reason, 200))
-	say(target, open.profile, "ended the trace of the turn "+key)
+	say(target, open.profile, "ended trace for turn "+key)
 	t.nudge()
 }
 
-// The session closed for good: every turn of it still open ends with it, and a close as icebath stops sends what waits at once
+// Finalized closes any remaining turns for a finalized session and nudges export on shutdown.
 func (t *Traces) Finalized(ctx context.Context, cfg *config.Config, target Target, f hooks.Finalized) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -494,8 +488,7 @@ func (t *Traces) Finalized(ctx context.Context, cfg *config.Config, target Targe
 	}
 }
 
-// A subagent the agent delegated a task to starts its observation under the tool call that delegated it, otherwise under the turn's root,
-// otherwise as a trace of its own. Its own turns go under it
+// SubagentStarted opens a subagent observation under the parent turn or as its own trace.
 func (t *Traces) SubagentStarted(ctx context.Context, cfg *config.Config, target Target, s hooks.SubagentStarted) {
 	child := strs.Deref(s.ChildSession)
 	if child == "" {
@@ -528,8 +521,7 @@ func (t *Traces) SubagentStarted(ctx context.Context, cfg *config.Config, target
 	t.subagents[child] = &subagent{obs: o, started: time.Now()}
 }
 
-// A subagent that finished ends its observation with its summary, how it ended, how long it took and the tool calls it made. Its turns
-// still open end with it
+// SubagentStopped closes a subagent observation and any remaining child turns.
 func (t *Traces) SubagentStopped(ctx context.Context, cfg *config.Config, target Target, s hooks.SubagentStopped) {
 	child := strs.Deref(s.ChildSession)
 	if child == "" {
@@ -566,7 +558,7 @@ func (t *Traces) SubagentStopped(ctx context.Context, cfg *config.Config, target
 	t.close(o)
 }
 
-// A helper model's call starts a generation: in the turn it runs in, otherwise as a trace of its own
+// HelperAsked starts a generation span for an auxiliary model call.
 func (t *Traces) HelperAsked(ctx context.Context, cfg *config.Config, target Target, r hooks.AuxRequest) {
 	key := r.ID + ":" + strconv.Itoa(r.Retries)
 	t.mu.Lock()
@@ -603,7 +595,7 @@ func (t *Traces) HelperAsked(ctx context.Context, cfg *config.Config, target Tar
 	t.helpers[key] = o
 }
 
-// A helper model's call that answered or failed ends its generation
+// HelperAnswered closes an auxiliary model generation span.
 func (t *Traces) HelperAnswered(ctx context.Context, cfg *config.Config, target Target, r hooks.AuxResponse) {
 	key := r.ID + ":" + strconv.Itoa(r.Retries)
 	t.mu.Lock()

@@ -29,9 +29,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Limits of a rebuild from the raw pages: how long one .recover may run, how long the shell may take to answer its probe or its version,
-// how long the read of the damaged copy may go on once the load of its output ended, how much of the end of each error output is held,
-// and how many characters of it the report gives
+// Timeouts and buffer limits for raw-page recovery with the sqlite3 shell.
 const (
 	shellTimeout = time.Hour
 	probeTimeout = 30 * time.Second
@@ -40,32 +38,27 @@ const (
 	tailRunes    = 2000
 )
 
-// headerBytes is the size of the header on the first page of a SQLite file, which a rebuild clears in its private copy when the shell
-// refuses the copy as not a database
+// headerBytes is the SQLite file header size cleared in the private snapshot when sqlite3 rejects it as not a database.
 const headerBytes = 100
 
-// plausibleCeiling is the latest time, in Unix seconds, that a rebuilt cell can hold as a session start or a message time: the year 2096.
-// plausibleFloor in verify.go is the earliest
+// plausibleCeiling is the maximum Unix timestamp (year 2096) accepted for recovered session or message times; plausibleFloor in verify.go is the minimum.
 const plausibleCeiling = 4e9
 
-// sampleCap caps how many different values of each position in the rebuilt rows the layout inference weighs. A few hundred values tell
-// the columns apart as well as every value does, and the rows repeat their values heavily
+// sampleCap limits distinct sample values collected per column position during layout inference.
 const sampleCap = 512
 
-// lostFile is the name of the database that the shell rebuilds from the raw pages, in the work folder of the rescue
+// lostFile is the filename of the database rebuilt by sqlite3 .recover in the rescue work directory.
 const lostFile = "lost_and_found.db"
 
-// walResetGuide says what the WAL-reset bug does and which versions of SQLite are free of it
-const walResetGuide = "the WAL-reset bug (https://sqlite.org/wal.html#walresetbug), by which a shell that opens a database can delete the " +
-	"write-ahead log that another process still uses and split the database in two, losing writes that were saved. Versions 3.51.3 and " +
-	"later are free of it, and so are 3.50.7 and 3.44.6 and the later releases of their lines"
+// walResetGuide explains the SQLite WAL-reset bug and which versions fix it.
+const walResetGuide = "the WAL-reset bug (https://sqlite.org/wal.html#walresetbug), where opening a database with sqlite3 can truncate a " +
+	"write-ahead log still used by another process and lose saved writes. Versions 3.51.3+, 3.50.7+, and 3.44.6+ include the fix"
 
-// shellGuide says which sqlite3 shell a rebuild from the raw pages needs
-const shellGuide = "Install a sqlite3 shell of version 3.51.3 or later that includes the sqlite_dbpage extension, as the builds from " +
-	"sqlite.org do, put it on PATH, then rescue again with Partial on."
+// shellGuide explains how to install a compatible sqlite3 binary.
+const shellGuide = "Install sqlite3 3.51.3 or later with the sqlite_dbpage extension (such as official sqlite.org builds), add it to PATH, " +
+	"and retry with Partial enabled."
 
-// shellRefusal is why no sqlite3 shell on PATH can rebuild rows from the raw pages: missing when there is none, no_dbpage when the shell
-// can't run .recover, and wal_reset_vulnerable when its version has the WAL-reset bug
+// shellRefusal describes why no sqlite3 binary on PATH can run raw-page recovery.
 type shellRefusal struct {
 	Reason  string `json:"reason"`
 	Binary  string `json:"binary,omitempty"`
@@ -73,26 +66,24 @@ type shellRefusal struct {
 	Detail  string `json:"detail,omitempty"`
 }
 
-// Error says why the shell can't be used and what to install
+// Error formats the refusal reason and installation instructions.
 func (r *shellRefusal) Error() string {
 	switch r.Reason {
 	case "missing":
-		return "no sqlite3 shell is on PATH, and only its .recover command reads rows from the raw pages. " + shellGuide
+		return "no sqlite3 binary is on PATH, and raw-page recovery requires its .recover command. " + shellGuide
 	case "no_dbpage":
-		return "the sqlite3 shell at " + r.Binary + " can't run .recover, because it was built without the sqlite_dbpage extension. " +
+		return "sqlite3 at " + r.Binary + " cannot run .recover because it was built without the sqlite_dbpage extension. " +
 			shellGuide
 	}
-	return "the sqlite3 shell at " + r.Binary + " is not safe to use on a copy of a session database: it " + r.Detail + ". " + shellGuide
+	return "sqlite3 at " + r.Binary + " is unsafe for a session database copy: it " + r.Detail + ". " + shellGuide
 }
 
-// versionShape finds the version that sqlite3 --version prints first
+// versionShape matches the X.Y.Z version printed by sqlite3 --version.
 var versionShape = regexp.MustCompile(`(\d+)\.(\d+)\.(\d+)`)
 
-// findShell returns the sqlite3 shell on PATH that a rebuild from the raw pages can use and the version it reports, or why none can be
-// used. Being on PATH is not enough: the shell must run .recover, which needs the sqlite_dbpage extension that some builds of the system
-// leave out, and its version must be free of the WAL-reset bug by resetBug, the rule that holds the SQLite of this build, so the two never
-// disagree. A shell whose version can't be read is not refused for its version. The probe of .recover reads a database it makes in a
-// folder of its own under probes
+// findShell locates a sqlite3 binary on PATH that supports .recover and is not
+// affected by the WAL-reset bug (via resetBug). Binaries with unreadable versions
+// are allowed; the .recover probe uses a temporary database under probes.
 func findShell(ctx context.Context, probes string) (string, string, *shellRefusal) {
 	bin, err := exec.LookPath("sqlite3")
 	if err != nil {
@@ -107,14 +98,14 @@ func findShell(ctx context.Context, probes string) (string, string, *shellRefusa
 	}
 	text := fmt.Sprintf("%d.%d.%d", version[0], version[1], version[2])
 	if resetBug(text) {
-		log.Warn().Str("shell", bin).Str("version", text).Msg("The sqlite3 shell has the WAL-reset bug, so a rescue does not use it")
+		log.Warn().Str("shell", bin).Str("version", text).Msg("Skipping sqlite3 shell affected by the WAL-reset bug")
 		return "", "", &shellRefusal{Reason: "wal_reset_vulnerable", Binary: bin, Version: text,
-			Detail: "reports version " + text + ", which has " + walResetGuide}
+			Detail: "has version " + text + ", which is affected by " + walResetGuide}
 	}
 	return bin, text, nil
 }
 
-// shellVersion returns the version that the shell at bin reports, and false when it can't run, fails, or prints no version
+// shellVersion returns the X.Y.Z version reported by bin, or false if unavailable.
 func shellVersion(ctx context.Context, bin string) ([3]int, bool) {
 	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
@@ -139,8 +130,7 @@ func shellVersion(ctx context.Context, bin string) ([3]int, bool) {
 	return version, true
 }
 
-// shellRecovers reports whether the shell at bin can run .recover: over a database of one row, made in a folder of its own under probes,
-// it ends well and does not say that sqlite_dbpage is missing
+// shellRecovers reports whether bin can execute .recover on a single-row probe database under probes.
 func shellRecovers(ctx context.Context, bin, probes string) bool {
 	dir, err := os.MkdirTemp(probes, "recover-probe-")
 	if err != nil {
@@ -174,8 +164,7 @@ func shellRecovers(ctx context.Context, bin, probes string) bool {
 	return cmd.Run() == nil && !strings.Contains(string(said.data), "sqlite_dbpage")
 }
 
-// tailBuffer holds the last limit bytes written to it, so the output of a child, however long, is read as it comes without holding all of
-// it
+// tailBuffer retains only the last limit bytes written to it.
 type tailBuffer struct {
 	limit int
 	data  []byte
@@ -194,13 +183,12 @@ func (b *tailBuffer) Write(p []byte) (int, error) {
 	return n, nil
 }
 
-// tail returns the last tailRunes characters held, with every byte that is not UTF-8 replaced
+// tail returns up to the last tailRunes valid UTF-8 characters stored in the buffer.
 func (b *tailBuffer) tail() string {
 	return strs.Tail(strings.ToValidUTF8(string(b.data), string(utf8.RuneError)), tailRunes)
 }
 
-// shellAttempt is one run of a .recover command: the command, the exit codes of the read of the damaged copy and of the load of its
-// output, the end of what each printed as errors, and whether the load made a database that holds a table
+// shellAttempt records one .recover dump-and-load invocation and whether it produced a table.
 type shellAttempt struct {
 	Command  string `json:"command"`
 	Dump     int    `json:"dump_returncode"`
@@ -210,8 +198,7 @@ type shellAttempt struct {
 	Usable   bool   `json:"usable"`
 }
 
-// shellRun is what the sqlite3 shell did for a rebuild: the shell and the version it reports, every .recover it ran, and whether the header
-// of the private copy was cleared first
+// shellRun records the sqlite3 binary, version, attempts, and whether the snapshot header was zeroed.
 type shellRun struct {
 	Binary   string         `json:"binary"`
 	Version  string         `json:"version,omitempty"`
@@ -219,10 +206,8 @@ type shellRun struct {
 	Zeroed   bool           `json:"header_zeroed,omitempty"`
 }
 
-// recoverOnce runs one .recover command of the shell at bin over the snapshot, opened read-only, and streams what it prints into a second
-// shell that loads it into a new database at out, so no part of the rebuild is held in memory. The error output of each shell is read as
-// it comes and only its end is held, so a damaged copy that makes the read print more than a pipe holds never stalls it. A run that
-// passes shellTimeout is stopped and fails, and the read is given drainWait to end once the load has ended
+// recoverOnce streams "sqlite3 -readonly snapshot <command>" into a new database
+// at out, retaining only the trailing stderr of both processes to prevent pipe stalls.
 func recoverOnce(ctx context.Context, bin, snapshot, out, command string) (shellAttempt, error) {
 	attempt := shellAttempt{Command: command, Dump: -1, Load: -1}
 	if err := os.Remove(out); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -256,7 +241,7 @@ func recoverOnce(ctx context.Context, bin, snapshot, out, command string) (shell
 		<-dumped
 		return attempt, err
 	}
-	// The shells hold their own ends of the pipe, so the load reads to the end of what the read prints, and a load that dies ends the read
+	// Close parent pipe ends so load sees EOF when dump finishes and dump stops if load exits.
 	reader.Close()
 	writer.Close()
 	load.Wait()
@@ -270,7 +255,7 @@ func recoverOnce(ctx context.Context, bin, snapshot, out, command string) (shell
 		if err := ctx.Err(); err != nil {
 			return attempt, err
 		}
-		return attempt, fmt.Errorf("sqlite3 %s ran for more than %s and was stopped", command, shellTimeout)
+		return attempt, fmt.Errorf("sqlite3 %s timed out after %s", command, shellTimeout)
 	}
 	attempt.Dump, attempt.Load = dump.ProcessState.ExitCode(), load.ProcessState.ExitCode()
 	attempt.DumpTail, attempt.LoadTail = dumpErr.tail(), loadErr.tail()
@@ -278,8 +263,7 @@ func recoverOnce(ctx context.Context, bin, snapshot, out, command string) (shell
 	return attempt, nil
 }
 
-// recoverAttempts runs .recover --ignore-freelist, which leaves out the rows of deleted pages, and then plain .recover, which older shells
-// know, until one makes a usable database
+// recoverAttempts tries .recover --ignore-freelist, then plain .recover for older shells, until one produces a usable database.
 func recoverAttempts(ctx context.Context, bin, snapshot, out string) ([]shellAttempt, error) {
 	var attempts []shellAttempt
 	for _, command := range []string{".recover --ignore-freelist", ".recover"} {
@@ -295,7 +279,7 @@ func recoverAttempts(ctx context.Context, bin, snapshot, out string) ([]shellAtt
 	return attempts, nil
 }
 
-// usableRebuild reports whether the database at path is there, is not empty and holds a table
+// usableRebuild reports whether path exists, is non-empty, and contains at least one table.
 func usableRebuild(ctx context.Context, path string) bool {
 	info, err := os.Stat(path)
 	if err != nil || info.Size() == 0 {
@@ -314,10 +298,9 @@ func usableRebuild(ctx context.Context, path string) bool {
 	return db.QueryRowContext(ctx, `SELECT 1 FROM sqlite_master WHERE type = 'table' LIMIT 1`).Scan(&one) == nil
 }
 
-// runRecover rebuilds the rows of the snapshot into a new database at out with the shell at bin. A shell refuses a file whose first page
-// has a damaged header as not a database although the pages behind it are whole, so on that refusal the header of the snapshot is cleared
-// and both commands run again: a cleared header makes .recover read the page size and the layout from the pages themselves. The snapshot
-// is the private copy of the rescue, never the damaged file
+// runRecover runs .recover on the private snapshot into out. If sqlite3 rejects
+// a damaged page-1 header as not a database, it zeroes the header in the snapshot
+// and retries so .recover infers page size and layout from the remaining pages.
 func runRecover(ctx context.Context, bin, snapshot, out string) (shellRun, error) {
 	run := shellRun{Binary: bin}
 	attempts, err := recoverAttempts(ctx, bin, snapshot, out)
@@ -344,15 +327,15 @@ func runRecover(ctx context.Context, bin, snapshot, out string) (shellRun, error
 	}
 	details := make([]string, len(run.Attempts))
 	for i, a := range run.Attempts {
-		details[i] = fmt.Sprintf("%s ended with %d and its load with %d", a.Command, a.Dump, a.Load)
+		details[i] = fmt.Sprintf("%s exited with dump=%d, load=%d", a.Command, a.Dump, a.Load)
 		if said := strings.TrimSpace(cmp.Or(a.DumpTail, a.LoadTail)); said != "" {
-			details[i] += ", saying " + said
+			details[i] += ": " + said
 		}
 	}
-	return run, errors.New("sqlite3 .recover made no database that holds a table: " + strings.Join(details, "; "))
+	return run, errors.New("sqlite3 .recover failed to produce a database with tables: " + strings.Join(details, "; "))
 }
 
-// zeroHeader clears the header on the first page of the copy at path, so .recover reads its pages past a header that sqlite3 can't parse
+// zeroHeader overwrites the SQLite file header at path with zeros so .recover scans pages past a corrupt header.
 func zeroHeader(path string) error {
 	f, err := os.OpenFile(path, os.O_WRONLY, 0)
 	if err != nil {
@@ -365,11 +348,8 @@ func zeroHeader(path string) error {
 	return err
 }
 
-// lostAndFound rebuilds the rows of a snapshot whose table layout can't be read from its raw pages, with the .recover command of the
-// sqlite3 shell, into a new database in work. .recover keeps each row it can tie to a table it read in that table, and puts every other
-// row into a lost_and_found table as rootpgno, pgno, nfield, id and the cells c0 to cN, which mapLostAndFound places. It returns the new
-// database, what the shell did, and the notes for the report, which mapLostAndFound fills. A missing or unsafe shell refuses with a
-// *shellRefusal
+// lostAndFound runs sqlite3 .recover on snapshot into a new database in work,
+// returning the output path, run metadata, report notes, or *shellRefusal if unavailable.
 func lostAndFound(ctx context.Context, snapshot, work string) (string, shellRun, map[string]any, error) {
 	bin, version, refusal := findShell(ctx, work)
 	if refusal != nil {
@@ -384,37 +364,34 @@ func lostAndFound(ctx context.Context, snapshot, work string) (string, shellRun,
 	return salvaged, run, map[string]any{"best_effort": true, "header_zeroed": run.Zeroed}, nil
 }
 
-// messageRoles are the roles of a stored message
+// messageRoles lists valid stored message roles.
 var messageRoles = []string{"user", "assistant", "tool", "system"}
 
-// sourceShape is the shape of a session source: a lower case word of up to 32 letters, digits, dashes and underscores
+// sourceShape matches valid session source identifiers.
 var sourceShape = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
 
-// tokenShape is the shape of a value that the store writes as a machine word: lower case, without spaces
+// tokenShape matches lowercase machine token values without spaces.
 var tokenShape = regexp.MustCompile(`^[a-z][a-z0-9_.:-]*$`)
 
-// hashShape is the shape of the hash that keys a stored prompt
+// hashShape matches SHA-256 hex digests for stored prompts.
 var hashShape = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
-// identityColumns are the columns that say whose row a rebuilt row of the three transcript tables is. They never take a substitute, so a
-// row is never made up for a session, a role or a model the damage lost. In every other table the primary key plays that part
+// identityColumns lists required non-substitutable identity columns for the three
+// transcript tables; other tables use their primary key columns.
 var identityColumns = map[string][]string{
 	"sessions":            {"id", "source"},
 	"messages":            {"session_id", "role"},
 	"session_model_usage": {"session_id", "model"},
 }
 
-// sentinels are the cells of the three transcript tables that must look like what their column holds, so a wrong layout is turned down
-// instead of shifting every cell: what tells a session, a message and a usage row apart from the rows of another layout
+// sentinels defines per-table cell validators used to reject misaligned column layouts.
 var sentinels = map[string]map[string]func(any) bool{
 	"sessions":            {"id": knownID, "source": looksLikeSource, "started_at": plausibleTime},
 	"messages":            {"session_id": nonEmptyText, "role": isRole, "timestamp": plausibleTime},
 	"session_model_usage": {"session_id": nonEmptyText, "model": nonEmptyText},
 }
 
-// textShapes are the shapes that text cells of the transcript tables always have as the store writes them, so text of another shape
-// rules the column out for its position. A text that fits proves nothing. Only rules every writer keeps are here, and an empty text fits
-// wherever a writer may leave one
+// textShapes defines format validators for non-empty text columns in transcript tables.
 var textShapes = map[string]map[string]func(string) bool{
 	"sessions": {
 		"profile":            blankOr(profile.Shaped),
@@ -448,25 +425,25 @@ var textShapes = map[string]map[string]func(string) bool{
 	},
 }
 
-// freshValues make the value a column takes in place of an empty cell when the same value in every such row would join rows the store
-// keeps apart: a message without its uid gets a new uid, as the store gives one to a message stored without it
+// freshValues generates unique replacement values for NULL cells where a constant
+// default would violate uniqueness constraints.
 var freshValues = map[string]map[string]func() any{
 	"messages": {"message_uid": func() any { return strs.Random(16) }},
 }
 
-// knownID reports whether the cell holds a session id of a shape that a store mints
+// knownID reports whether v is a generated session ID.
 func knownID(v any) bool {
 	text, ok := v.(string)
 	return ok && sessions.KnownID(text)
 }
 
-// looksLikeSource reports whether the cell holds a session source
+// looksLikeSource reports whether v matches sourceShape.
 func looksLikeSource(v any) bool {
 	text, ok := v.(string)
 	return ok && sourceShape.MatchString(text)
 }
 
-// plausibleTime reports whether the cell holds a time from plausibleFloor to plausibleCeiling
+// plausibleTime reports whether v is a timestamp between plausibleFloor and plausibleCeiling.
 func plausibleTime(v any) bool {
 	switch n := v.(type) {
 	case int64:
@@ -477,47 +454,45 @@ func plausibleTime(v any) bool {
 	return false
 }
 
-// nonEmptyText reports whether the cell holds text that is not empty
+// nonEmptyText reports whether v is a non-empty string.
 func nonEmptyText(v any) bool {
 	text, ok := v.(string)
 	return ok && text != ""
 }
 
-// isRole reports whether the cell holds the role of a message
+// isRole reports whether v is a valid message role.
 func isRole(v any) bool {
 	text, ok := v.(string)
 	return ok && slices.Contains(messageRoles, text)
 }
 
-// blankOr extends the rule to an empty text
+// blankOr accepts an empty string or any string matching rule.
 func blankOr(rule func(string) bool) func(string) bool {
 	return func(text string) bool { return text == "" || rule(text) }
 }
 
-// oneOf is the rule of a text from a closed set
+// oneOf matches strings present in set.
 func oneOf(set ...string) func(string) bool {
 	return func(text string) bool { return slices.Contains(set, text) }
 }
 
-// isJSON reports whether the text starts as a JSON object or list
+// isJSON reports whether text starts with a JSON object or array delimiter.
 func isJSON(text string) bool {
 	return strings.HasPrefix(text, "{") || strings.HasPrefix(text, "[")
 }
 
-// isPath reports whether the text starts as a full path: from the root, from the home folder, from a drive letter or from a share
+// isPath reports whether text starts like an absolute, home-relative, drive, or UNC path.
 func isPath(text string) bool {
 	return strings.HasPrefix(text, "/") || strings.HasPrefix(text, "~") || strings.HasPrefix(text, `\\`) || len(text) > 1 && text[1] == ':'
 }
 
-// isURL reports whether the text holds an address with a scheme
+// isURL reports whether text contains a URL scheme separator.
 func isURL(text string) bool {
 	return strings.Contains(text, "://")
 }
 
-// typeConflicts reports whether a rebuilt cell can't have come from a column of the declared type. It is stricter than SQLite on purpose:
-// the store never writes text into a number column, so text where a counter is declared means the layout is wrong. An integer column
-// gives a whole number, a text column text, and a real column a number, which SQLite writes as a whole number when it has no fraction.
-// Every other column takes any value
+// typeConflicts reports whether a recovered value is incompatible with the declared SQLite column type.
+// It is stricter than SQLite affinity rules because writers never store text in numeric columns.
 func typeConflicts(value any, declared string) bool {
 	if value == nil {
 		return false
@@ -540,8 +515,7 @@ func typeConflicts(value any, declared string) bool {
 	return false
 }
 
-// parseDefault returns the value of a column default as table_info gives it: a quoted text, a whole number, a number, or the text as it
-// is
+// parseDefault parses a default value string from PRAGMA table_info.
 func parseDefault(text string) any {
 	if len(text) >= 2 && strings.HasPrefix(text, "'") && strings.HasSuffix(text, "'") {
 		return strings.ReplaceAll(text[1:len(text)-1], "''", "'")
@@ -555,7 +529,7 @@ func parseDefault(text string) any {
 	return text
 }
 
-// cellKey returns one map key for a cell value, which tells the types apart
+// cellKey returns a type-tagged map key for a recovered cell value.
 func cellKey(v any) string {
 	switch x := v.(type) {
 	case nil:
@@ -572,10 +546,8 @@ func cellKey(v any) string {
 	return fmt.Sprintf("o%v", v)
 }
 
-// placement is how the rebuilt rows of one table go into the new database: the columns of the new table in order with their declared
-// types, the substitute for each column that refuses NULL, the columns that never take a substitute because they say whose row it is, the
-// columns that a row of the table always has a value in, the row id column, and the copy rule of the table. A runtime table is one the
-// rescue leaves out
+// placement describes how recovered rows map into a target table, including column order,
+// declared types, NOT NULL substitutes, identity columns, rowid alias, and copy rules.
 type placement struct {
 	table    string
 	columns  []string
@@ -589,7 +561,7 @@ type placement struct {
 	runtime  bool
 }
 
-// readPlacement reads the placement of the table from the new database, nil when the new database lacks the table
+// readPlacement inspects table metadata from the target database, returning nil if the table is absent.
 func readPlacement(ctx context.Context, q querier, table string) (*placement, error) {
 	rows, err := q.QueryContext(ctx, `SELECT name, type, "notnull", dflt_value, pk FROM pragma_table_info(?) ORDER BY cid`, table)
 	if err != nil {
@@ -626,12 +598,11 @@ func readPlacement(ctx context.Context, q querier, table string) (*placement, er
 	if len(p.columns) == 0 {
 		return nil, nil
 	}
-	// A primary key of one INTEGER column is the row id, which a record holds as NULL and the lost_and_found row gives in its id
+	// A single-column INTEGER PRIMARY KEY aliases rowid; SQLite stores NULL in the record and .recover puts it in id.
 	if len(keys) == 1 && strings.EqualFold(keys[0].declared, "INTEGER") {
 		p.alias, keys = keys[0].name, nil
 	}
-	// A key without a default says whose row it is in a table beside the transcripts, and SQLite never stores NULL in a key or in a column
-	// that refuses it, so a record of the table has a value in each of them
+	// Non-row-id primary keys without defaults identify the row in non-transcript tables and never store NULL.
 	var owned []string
 	for _, c := range keys {
 		p.required = append(p.required, c.name)
@@ -667,18 +638,18 @@ func readPlacement(ctx context.Context, q querier, table string) (*placement, er
 	return p, rows.Err()
 }
 
-// column returns the new table's spelling of the column, matched without regard to case, and empty when the new table lacks it
+// column returns the target table's exact column casing for name, or empty if missing.
 func (p *placement) column(name string) string {
 	return p.spelled[strings.ToLower(name)]
 }
 
-// substituted reports whether the column takes a substitute for an empty cell
+// substituted reports whether column has a non-NULL fallback value.
 func (p *placement) substituted(column string) bool {
 	_, ok := p.subs[column]
 	return ok
 }
 
-// substitute returns the value the column takes for an empty cell
+// substitute returns the fallback value for a NULL cell in column.
 func (p *placement) substitute(column string) any {
 	if fresh := freshValues[p.table][strings.ToLower(column)]; fresh != nil {
 		return fresh()
@@ -686,22 +657,21 @@ func (p *placement) substitute(column string) any {
 	return p.subs[column]
 }
 
-// shapedLayout is one column order that a store of a table can hold
+// shapedLayout pairs a table name with one reachable historical column order.
 type shapedLayout struct {
 	table  string
 	layout []string
 }
 
-// layoutEvidence is what the layout inference of one table needs from its rebuilt rows, gathered in one pass: the widths of the rows, up
-// to sampleCap different values of each position, and for sessions which positions of each row hold a value, for the rule that a handoff
-// error never stands without a handoff state. Holding every row until the rows go in would hold the whole damaged store in memory
+// layoutEvidence collects per-width column samples from a single pass over lost_and_found
+// rows so layouts can be inferred without buffering the entire database in memory.
 type layoutEvidence struct {
 	widths map[int]bool
 	values []map[string]any
 	held   map[int][][]bool
 }
 
-// add takes the cells of one row into the evidence of the table
+// add records one recovered row's width, sample values, and non-NULL positions.
 func (e *layoutEvidence) add(table string, cells []any) {
 	e.widths[len(cells)] = true
 	for len(e.values) < len(cells) {
@@ -721,8 +691,7 @@ func (e *layoutEvidence) add(table string, cells []any) {
 	}
 }
 
-// lostRecord is one row of a lost_and_found table: the table and its columns, the whole row, its field count and whether that could be
-// read, its row id, and its cells
+// lostRecord represents one row scanned from a lost_and_found table.
 type lostRecord struct {
 	table   string
 	columns []string
@@ -733,7 +702,7 @@ type lostRecord struct {
 	cells   []any
 }
 
-// fieldCount reads the field count of a lost_and_found row, which is 0 when empty
+// fieldCount parses the nfield column of a lost_and_found row, treating NULL as 0.
 func fieldCount(v any) (int, bool) {
 	switch n := v.(type) {
 	case nil:
@@ -752,15 +721,14 @@ func fieldCount(v any) (int, bool) {
 	return 0, false
 }
 
-// lostPlacement is what mapLostAndFound placed: the rows by table, the sessions it placed without a profile, and the epochs it retired
-// and settled with the numbers it carried
+// lostPlacement summarizes rows inserted from lost_and_found, unprofiled sessions, and settled epochs.
 type lostPlacement struct {
 	Placed     map[string]int64
 	Unprofiled []string
 	Ledger     carriedLedger
 }
 
-// mapper places the records of the lost_and_found tables into the new database
+// mapper classifies and inserts records from lost_and_found tables into the target database.
 type mapper struct {
 	ctx      context.Context
 	out      *sql.DB
@@ -772,10 +740,9 @@ type mapper struct {
 	sessions int
 	sourceAt []int
 	usage    int
-	// The tables whose highest number SQLite keeps in sqlite_sequence, by name in lower case
+	// autoNumbered tracks AUTOINCREMENT tables (lowercased) in the target database.
 	autoNumbered map[string]bool
-	// What the placing did, for the report. sequences holds the highest number of each canonical table that the rows of sqlite_sequence
-	// among the records give, and sequenceRows counts those rows
+	// Counters and metadata for the rescue report; sequences tracks max sqlite_sequence values.
 	mapped, excluded                    map[string]int64
 	sequences                           map[string]int64
 	guessedWidths                       map[string][]int
@@ -785,8 +752,7 @@ type mapper struct {
 	unprofiled                          []string
 }
 
-// newMapper reads the placement of every table that the schema history knows and the new database has, every column order that a row
-// of at most widest cells of each table can have, and the tables that the new database numbers with AUTOINCREMENT
+// newMapper initializes a mapper with target table placements, reachable layouts, and AUTOINCREMENT tables.
 func newMapper(ctx context.Context, out *sql.DB, widest int, keep *keeper) (*mapper, error) {
 	m := &mapper{ctx: ctx, out: out, keep: keep, at: time.Now().Unix(), places: map[string]*placement{}, shaped: map[int][]shapedLayout{},
 		layouts: map[string]map[int][]string{}, mapped: map[string]int64{"sessions": 0, "messages": 0, "session_model_usage": 0},
@@ -843,10 +809,7 @@ func newMapper(ctx context.Context, out *sql.DB, widest int, keep *keeper) (*map
 	return m, nil
 }
 
-// sequenceOf reads a record of sqlite_sequence, the table in which SQLite keeps the highest number each AUTOINCREMENT table handed out:
-// two cells, the name of such a table of the store and a whole number. A rebuild finds these rows among the lost_and_found records once
-// the schema that names their table can't be read, and they belong to no table of the store, whose two-column tables never hold the name
-// of one of its tables. It returns the table in lower case and the number
+// sequenceOf recognizes recovered sqlite_sequence rows (table name and integer sequence) and returns the lowercased table name and value.
 func (m *mapper) sequenceOf(r lostRecord) (string, int64, bool) {
 	if !r.counted || len(r.cells) != 2 {
 		return "", 0, false
@@ -859,8 +822,7 @@ func (m *mapper) sequenceOf(r lostRecord) (string, int64, bool) {
 	return strings.ToLower(name), seq, true
 }
 
-// fits reports whether a rebuilt cell can have come from the column of the table: an empty cell fits any column, a sentinel must hold,
-// a column the new table lacks takes anything, and otherwise the type must not conflict and text must keep its shape
+// fits reports whether value is valid for column in table according to sentinels, declared type, and textShapes.
 func (m *mapper) fits(table, column string, value any) bool {
 	if value == nil {
 		return true
@@ -888,8 +850,7 @@ func (m *mapper) fits(table, column string, value any) bool {
 	return rule == nil || rule(text)
 }
 
-// recordFits reports whether the cells can be a row of the table written in the layout: each cell fits its column, the row id column is
-// empty as a record holds it, and every column that a row of the table always has a value in has one
+// recordFits reports whether cells satisfy all column constraints for layout in table.
 func (m *mapper) recordFits(table string, layout []string, cells []any) bool {
 	p := m.places[table]
 	for i, column := range layout {
@@ -910,11 +871,8 @@ func (m *mapper) recordFits(table string, layout []string, cells []any) bool {
 	return true
 }
 
-// kindOf returns the table a record belongs to, or empty with the tables it fits when it fits none or more than one. A message has an
-// empty row id cell, then its session and a role; a usage row has a session id, then a model, and the width of the usage table; a session
-// has a session id, a source where a sessions layout keeps it, and at least the width of the first sessions layout. These are found by
-// their cells at any width, so a row whose width matches no layout still goes in by position. Any other record belongs to the one table
-// whose layout of its width it fits
+// kindOf identifies the target table for a lostRecord, or returns matching candidates if ambiguous.
+// Transcript tables match by structural cells at any width; other tables match unique layouts.
 func (m *mapper) kindOf(r lostRecord) (string, []string) {
 	if !r.counted {
 		return "", nil
@@ -945,12 +903,8 @@ func (m *mapper) kindOf(r lostRecord) (string, []string) {
 	return "", fits
 }
 
-// inferLayouts finds, for each width of the rebuilt rows of the table, which column each position holds. A rebuilt row carries no column
-// names, but every order a store of the table can hold is a chain over its schema history, so the inference walks that chain and drops
-// every order whose names the cells contradict: a sentinel that does not look like its column, a cell whose type or shape its column never
-// holds, or a handoff error without a handoff state. One store wrote every row of the table, so the orders that stay must fit every row
-// at once. A position gets the name all orders that stay agree on, and none where they disagree, because its cells fit each of those
-// columns and the cell is left to the column default. A width that no order fits gets no layout, and its rows go in by position
+// inferLayouts determines column names per row width by walking schema history and filtering
+// out orders contradicted by cell types, sentinels, text shapes, or session handoff invariants.
 func (m *mapper) inferLayouts(table string, e *layoutEvidence) map[int][]string {
 	if e == nil || len(e.widths) == 0 {
 		return nil
@@ -1022,7 +976,7 @@ func (m *mapper) inferLayouts(table string, e *layoutEvidence) map[int][]string 
 	return out
 }
 
-// eachRecord calls fn with every record of the lost_and_found tables, table by table in the order each holds them
+// eachRecord invokes fn for every row across all lost_and_found tables.
 func eachRecord(ctx context.Context, lf *sql.DB, tables []string, fn func(r lostRecord) error) error {
 	for _, table := range tables {
 		if err := tableRecords(ctx, lf, table, fn); err != nil {
@@ -1032,7 +986,7 @@ func eachRecord(ctx context.Context, lf *sql.DB, tables []string, fn func(r lost
 	return nil
 }
 
-// tableRecords calls fn with every record of one lost_and_found table
+// tableRecords scans and invokes fn for every row in one lost_and_found table.
 func tableRecords(ctx context.Context, lf *sql.DB, table string, fn func(r lostRecord) error) error {
 	rows, err := lf.QueryContext(ctx, `SELECT * FROM `+sqlitex.Quote(table))
 	if err != nil {
@@ -1063,14 +1017,10 @@ func tableRecords(ctx context.Context, lf *sql.DB, table string, fn func(r lostR
 	return rows.Err()
 }
 
-// schemaKinds are the kinds of object that a row of sqlite_master names first
+// schemaKinds lists object types stored in sqlite_master.
 var schemaKinds = []string{"table", "index", "view", "trigger"}
 
-// derived reports whether a record belongs to an index, to a search index or to the schema, whose entries the new database makes again
-// from its rows and its own layout: an index entry has no row id, a row of a search index is a block of bytes under its row id, and a row
-// of sqlite_master, which a rebuild finds among the lost_and_found records once the first page is damaged, names the kind of an object,
-// its name and its table before its root page and its SQL. No table of the store starts with a text of those kinds and two names in five
-// cells, since its five-column tables start with their row id, which a record holds as NULL
+// derived reports whether a record is a recreatable index, FTS shadow block, or sqlite_master entry.
 func derived(r lostRecord) bool {
 	if !r.counted {
 		return false
@@ -1090,24 +1040,19 @@ func derived(r lostRecord) bool {
 	return block
 }
 
-// unplacedWhy says why a record went to no table
+// unplacedWhy explains why a lostRecord could not be assigned to a single table.
 func unplacedWhy(r lostRecord, fits []string) string {
 	switch {
 	case !r.counted:
-		return "the field count of the record can't be read"
+		return "cannot parse record field count"
 	case len(fits) > 1:
-		return "the record fits the tables " + strings.Join(fits, ", ") + ", so where it belongs can't be told"
+		return "record matches multiple tables: " + strings.Join(fits, ", ")
 	}
-	return "the record fits no table of the store"
+	return "record matches no table schema"
 }
 
-// place puts one record of the table into the new database in the transaction. A row whose width has a layout goes in by the name of each
-// column, skipping the positions the layout leaves unnamed and the columns the new table lacks; every other row goes in by position as a
-// guess, which the rescue counts so its verdict can say so. An empty cell of a column that refuses NULL takes the substitute, and so does
-// every such column that the row gives no cell, except the columns that say whose row it is. The row id column takes the id of the
-// record. The test and the values of the copy rule of the table apply as they do to a copied row, and a placed row never replaces a row
-// the new database holds, since a row the shell tied to its table is surer than one placed from its cells. A row the rescue leaves out by
-// policy, or that the new database makes again, is counted and dropped, and a row the new database refuses or already has is kept beside it
+// place inserts one lostRecord into table using its inferred layout or positional fallback.
+// Unmapped, excluded, conflicted, or constraint-rejected rows are recorded or routed to keeper.
 func (m *mapper) place(tx *sql.Tx, statements map[string]*sql.Stmt, r lostRecord, table string) error {
 	p := m.places[table]
 	if p.runtime {
@@ -1146,8 +1091,7 @@ func (m *mapper) place(tx *sql.Tx, statements map[string]*sql.Stmt, r lostRecord
 			}
 		}
 	}
-	// The store declares columns that refuse NULL past the cells of a short row, such as the uid of a message, so a column the row did not
-	// reach takes its substitute too and the row still goes in, for the checks of the rescue to judge
+	// Populate trailing NOT NULL columns absent from short historical rows with their fallback values.
 	for _, column := range p.columns {
 		if _, placed := values[column]; !placed && p.substituted(column) {
 			set(column, p.substitute(column))
@@ -1166,7 +1110,7 @@ func (m *mapper) place(tx *sql.Tx, statements map[string]*sql.Stmt, r lostRecord
 	}
 	if len(order) == 0 {
 		m.unmapped++
-		return keep("no cell of the record could be given a column of " + table)
+		return keep("no record cells map to columns of " + table)
 	}
 	if p.rule.Keep != "" {
 		args := make([]any, len(p.columns))
@@ -1182,7 +1126,7 @@ func (m *mapper) place(tx *sql.Tx, statements map[string]*sql.Stmt, r lostRecord
 		case err == nil && kept:
 		case p.rule.Lost || err != nil:
 			m.refused++
-			return keep(cmp.Or(p.rule.Reason, "the new database refused the row"))
+			return keep(cmp.Or(p.rule.Reason, "target database rejected the row"))
 		default:
 			m.excluded[table]++
 			return nil
@@ -1216,13 +1160,13 @@ func (m *mapper) place(tx *sql.Tx, statements map[string]*sql.Stmt, r lostRecord
 	switch {
 	case err != nil && refusedRow(err):
 		m.unmapped++
-		return keep("the new database refused the row: " + err.Error())
+		return keep("target database rejected the row: " + err.Error())
 	case err != nil:
 		return err
 	}
 	if n, _ := result.RowsAffected(); n == 0 {
 		m.conflicts++
-		return keep("the new database has a row of " + table + " with the same key")
+		return keep("target database already has a row in " + table + " with the same key")
 	}
 	m.mapped[table]++
 	if layout != nil {
@@ -1236,9 +1180,8 @@ func (m *mapper) place(tx *sql.Tx, statements map[string]*sql.Stmt, r lostRecord
 	return nil
 }
 
-// run reads the records twice. The first pass takes the numbers of the rows of sqlite_sequence, sorts every other record to its table,
-// keeps the records that fit no table, and gathers the evidence of each table, from which the layouts are inferred once for each table,
-// since one store wrote all its rows. The second pass places the rows, each chunk of records in a transaction of its own
+// run executes two passes: first collecting schema evidence and sequence floors while recording
+// unclassifiable rows, then inferring layouts and inserting rows in chunked transactions.
 func (m *mapper) run(lf *sql.DB, tables []string, chunk int, progress sessions.Progress) error {
 	evidence := map[string]*layoutEvidence{}
 	err := eachRecord(m.ctx, lf, tables, func(r lostRecord) error {
@@ -1246,7 +1189,7 @@ func (m *mapper) run(lf *sql.DB, tables []string, chunk int, progress sessions.P
 			m.derived++
 			return nil
 		}
-		// The change feed starts over in the new database, so only the numbers of the tables a rescue copies are carried
+		// Exclude changes sequence numbers since the target database starts a fresh change feed.
 		if name, seq, ok := m.sequenceOf(r); ok {
 			m.sequenceRows++
 			if slices.Contains(canonical, name) {
@@ -1324,7 +1267,7 @@ func (m *mapper) run(lf *sql.DB, tables []string, chunk int, progress sessions.P
 		}
 		if time.Since(told) >= time.Second {
 			told = time.Now()
-			progress(fmt.Sprintf("  %s placed from the raw pages so far", strs.Count(int(m.total()), "row")), sessions.ToneSaid)
+			progress(fmt.Sprintf("  Placed %s from raw pages so far", strs.Count(int(m.total()), "row")), sessions.ToneSaid)
 		}
 		return nil
 	})
@@ -1334,7 +1277,7 @@ func (m *mapper) run(lf *sql.DB, tables []string, chunk int, progress sessions.P
 	return commit()
 }
 
-// total returns how many rows the mapper placed
+// total returns the total number of rows placed across all tables.
 func (m *mapper) total() int64 {
 	var n int64
 	for _, count := range m.mapped {
@@ -1343,10 +1286,7 @@ func (m *mapper) total() int64 {
 	return n
 }
 
-// report writes what the mapper did into the notes of the rebuild, under the names the upstream report gives them. unmapped_rows counts the
-// records that fit no table and the rows the new database refused, unrecognized_layout_rows the rows that went in by position,
-// derived_rows the entries of indexes, search indexes and the schema, which the new database makes again, and sequence_rows the rows of
-// sqlite_sequence, whose numbers the new database keeps
+// report populates lost_and_found metrics and inferred layouts into notes.
 func (m *mapper) report(notes map[string]any) {
 	notes["derived_rows"], notes["sequence_rows"] = m.derived, m.sequenceRows
 	inferred := map[string]map[string][]any{}
@@ -1369,14 +1309,8 @@ func (m *mapper) report(notes map[string]any) {
 		m.refused, m.excluded
 }
 
-// mapLostAndFound places the records of the lost_and_found tables in the database at lost, which a rebuild from the raw pages made, into
-// the new database at out, after the copy of the tables that the shell could name. Only the lost_and_found tables whose first columns are
-// rootpgno, pgno and nfield are read. Every record goes to the one table it fits, by the layout inferred for its width or by position, in
-// chunks of chunk records, and a record that fits no table, a row the new database refuses and a row whose key the new database already
-// has are kept beside the new database by keep. An epoch that the placed rows bring is retired at the time of the rescue, and an epoch
-// that owns a started input or a live execution among them is settled, the way copyCanonical settles the copied ones. The numbers that
-// the rows of sqlite_sequence among the records give are kept as the floors of the new database, the way carrySequences keeps those of a
-// readable file, so no number the damaged database handed out is handed out again. The counts go into notes
+// mapLostAndFound classifies and inserts rows from lost_and_found tables into out,
+// preserving unplaced rows in keep, restoring sequence floors, and settling rescued epochs.
 func mapLostAndFound(ctx context.Context, lost, out string, chunk int, notes map[string]any, keep *keeper,
 	progress sessions.Progress) (lostPlacement, error) {
 	result := lostPlacement{Placed: map[string]int64{}}
@@ -1457,8 +1391,7 @@ func mapLostAndFound(ctx context.Context, lost, out string, chunk int, notes map
 	return result, nil
 }
 
-// standInQuery finds the profile that the kept rows give a session: a session that continues or descends from it, its local receipt,
-// its chat topic or a delegation it sent, else the second argument. It is the rule finalize gives its stand-ins
+// standInQuery resolves the best-available profile for an orphaned session from related tables, defaulting to ?2.
 const standInQuery = `SELECT COALESCE(
 	(SELECT s.profile FROM sessions AS s WHERE (s.parent_session_id = ?1 OR s.conversation_id = ?1) AND s.profile <> ''
 		ORDER BY s.started_at, s.id LIMIT 1),
@@ -1467,13 +1400,8 @@ const standInQuery = `SELECT COALESCE(
 	(SELECT d.profile FROM async_delegations AS d WHERE d.parent_session_id = ?1 AND d.profile <> '' ORDER BY d.dispatched_at LIMIT 1),
 	?2)`
 
-// standInUsage keeps the usage rows that a rebuild from the raw pages placed for a session it did not find. Each such session that no
-// message names gets a stand-in the way finalize makes one for messages: the source recovered, a title of standInTitle that no session
-// has, the profile that the kept rows give it, and the start of its earliest usage. A usage row is never deleted for the lack of its
-// session, since the stand-in beats losing the only copy of it, and a session that messages name is left to finalize. Each session in
-// unprofiled, which the rebuild placed without a readable profile, takes the profile a stand-in would take, and keeps its title there
-// under the next free number when a session of that profile has it. It returns how many stand-ins it made and how many usage rows the new
-// database holds
+// standInUsage assigns profiles to unprofiled sessions (deduplicating colliding titles)
+// and creates placeholder sessions for orphaned usage rows that have no messages.
 func standInUsage(ctx context.Context, out string, unprofiled []string) (int64, int64, error) {
 	if err := registerFunctions(); err != nil {
 		return 0, 0, err
@@ -1506,8 +1434,7 @@ func standInUsage(ctx context.Context, out string, unprofiled []string) (int64, 
 			if err != nil {
 				return err
 			}
-			// A title names one session of a profile, so a title that another session of the profile has takes the next free number there, as
-			// a new title does
+			// Deduplicate titles that already exist in the resolved profile.
 			var title sql.NullString
 			switch err := tx.QueryRowContext(ctx, `SELECT title FROM sessions WHERE id = ? AND profile = ''`, id).Scan(&title); {
 			case errors.Is(err, sql.ErrNoRows):
@@ -1588,7 +1515,7 @@ func standInUsage(ctx context.Context, out string, unprofiled []string) (int64, 
 				return err
 			}
 			if n != 1 {
-				return fmt.Errorf("the stand-in session for the usage of %s was not made", o.id)
+				return fmt.Errorf("failed to create placeholder session for usage of %s", o.id)
 			}
 			made++
 		}
@@ -1597,32 +1524,28 @@ func standInUsage(ctx context.Context, out string, unprofiled []string) (int64, 
 	return made, usage, err
 }
 
-// keeper keeps the rows that a rescue read and could not place in the new database, or that finalize took out of it because the row they
-// belong to was lost, in a database of their own beside it, so a rescue drops no row it could read. Each kept table holds the rows of one
-// table of the damaged database, of the new database or of one lost_and_found table of a rebuild, as they were read, after three columns:
-// why the row was not placed, the table it was meant for, and its row id. Rows of one table read with other columns, such as those of the
-// damaged table and those of the new table, go to a kept table of their own, named after the table with a number. The file is made at the
-// first kept row, under a name of its own in the folder of the new database
+// keeper writes rows that could not be placed or were removed during finalization into
+// a companion SQLite database beside the target file so no readable data is lost.
 type keeper struct {
 	dir, base string
 	file      string
 	db        *sql.DB
 	tx        *sql.Tx
-	// The insert into the kept table of each table and column list, and the names of the kept tables in lower case
+	// Prepared INSERT statements, used table names (lowercased), and kept row counts.
 	inserts map[string]string
 	named   map[string]bool
 	counts  map[string]int64
 }
 
-// newKeeper returns a keeper for the new database named base in the folder dir
+// newKeeper creates a keeper for target database base inside dir.
 func newKeeper(dir, base string) *keeper {
 	return &keeper{dir: dir, base: base, inserts: map[string]string{}, named: map[string]bool{}, counts: map[string]int64{}}
 }
 
-// keptColumns are the columns that a kept row has before its own
+// keptColumns are prepended to each kept table to record why and where the row originated.
 var keptColumns = []string{"unplaced_reason", "unplaced_table", "unplaced_rowid"}
 
-// keep writes one row of the table into its kept table, with the columns it was read with
+// keep appends one unplaced row to its corresponding kept table.
 func (k *keeper) keep(ctx context.Context, table string, columns []string, values []any, reason, meant string, rowid any) error {
 	if k.db == nil {
 		made, err := os.CreateTemp(k.dir, k.base+".unplaced-*")
@@ -1679,9 +1602,7 @@ func (k *keeper) keep(ctx context.Context, table string, columns []string, value
 	return nil
 }
 
-// keepSkipped keeps every row of the skipped row id ranges of the copies that can be read from the database at source now: the rows the
-// new database refused, and the rows of a range that a salvage left when it reached its query limit. A range that can't be read keeps
-// what was read before the damage, and a range whose rows were never readable keeps nothing
+// keepSkipped copies readable rows from skipped rowid ranges in source into the keeper database.
 func (k *keeper) keepSkipped(ctx context.Context, source string, copies map[string]*copyReport) error {
 	var tables []string
 	for _, table := range slices.Sorted(maps.Keys(copies)) {
@@ -1711,7 +1632,7 @@ func (k *keeper) keepSkipped(ctx context.Context, source string, copies map[stri
 	return nil
 }
 
-// keepRange keeps the rows of one skipped range that can be read, until the read fails
+// keepRange reads rows within a skipped rowid range until the first scan or query error.
 func (k *keeper) keepRange(ctx context.Context, in *sql.DB, table string, r skipped) error {
 	rows, err := in.QueryContext(ctx, `SELECT rowid, * FROM `+sqlitex.Quote(table)+` WHERE rowid BETWEEN ? AND ? ORDER BY rowid`, r.Low, r.High)
 	if err != nil {
@@ -1738,7 +1659,7 @@ func (k *keeper) keepRange(ctx context.Context, in *sql.DB, table string, r skip
 	return ctx.Err()
 }
 
-// total returns how many rows the keeper kept
+// total returns the total count of unplaced rows written to keeper.
 func (k *keeper) total() int64 {
 	var n int64
 	for _, count := range k.counts {
@@ -1747,9 +1668,7 @@ func (k *keeper) total() int64 {
 	return n
 }
 
-// publish finishes the kept rows and puts their file beside the new database at final, as final.unplaced.db, and returns where the file
-// is, or empty when no row was kept. It never replaces a file: when that name or a journal file of it is there, the file keeps the name
-// it was made under
+// publish commits the keeper database and places it at final.unplaced.db if no file exists there.
 func (k *keeper) publish(final string) (string, error) {
 	if k.db == nil {
 		return "", nil
@@ -1775,7 +1694,7 @@ func (k *keeper) publish(final string) (string, error) {
 	case errors.Is(err, fs.ErrExist):
 		return k.file, nil
 	default:
-		// A file system without hard links takes a rename, after the check above
+		// Fall back to rename on filesystems without hard links.
 		if err := os.Rename(k.file, target); err != nil {
 			return k.file, nil
 		}
@@ -1784,7 +1703,7 @@ func (k *keeper) publish(final string) (string, error) {
 	return target, nil
 }
 
-// discard drops the kept rows and their file, for a rescue that failed
+// discard rolls back, closes, and removes any temporary keeper files.
 func (k *keeper) discard() {
 	if k.tx != nil {
 		k.tx.Rollback()

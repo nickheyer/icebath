@@ -13,18 +13,12 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
 )
 
-// The guards below run inside the write transaction of a verb that publishes a new target for a session or rewrites a session: they
-// refuse running work, work with an unknown outcome, a live turn lease and a live summary lock of another writer. The delete walk and
-// the footprint read find what a delete of a session reaches. Every refusal is an error from package fault, and a verb of the runtime
-// authority returns typed(err, session) for the session it acts on
+// Write guards and deletion-footprint queries executed inside store transactions.
 
-// walkRounds is how many rounds the delete walk takes at most. A round adds the compression steps and the delegated sessions next to the
-// sessions the round before added, and the walk stops early at the first round that adds none
+// walkRounds bounds the fixed-point delete traversal over compression edges and delegated subagent subtrees.
 const walkRounds = 1000
 
-// liveWork returns the statuses of the live work on the session: admissions that started or whose outcome is unknown, queued ones too
-// when queued is set, and worker executions that are registered, running or of unknown outcome. A worker has no queued state, so every
-// worker that has not ended counts
+// liveWork returns active admission statuses (optionally including queued) and active worker execution statuses for session.
 func liveWork(ctx context.Context, q querier, session string, queued bool) ([]string, error) {
 	admitted := `'started', 'unknown'`
 	if queued {
@@ -38,8 +32,7 @@ func liveWork(ctx context.Context, q querier, session string, queued bool) ([]st
 	return collect(rows)
 }
 
-// refuseLiveWork refuses while any of the sessions has live work: unknown_execution when any of them has work of unknown outcome, and
-// session_busy otherwise. Every session is read before the verdict, so the refusal is the same whatever order the sessions come in
+// refuseLiveWork rejects if any session in ids has unknown-outcome or active work, checking all sessions for deterministic verdicts.
 func refuseLiveWork(ctx context.Context, q querier, queued bool, ids []string) error {
 	busy := ""
 	for _, id := range ids {
@@ -60,16 +53,12 @@ func refuseLiveWork(ctx context.Context, q querier, queued bool, ids []string) e
 	return nil
 }
 
-// requireNotExecuting refuses while a turn runs on any of the sessions or a worker of one of them has not ended, and while work on any of
-// them has an unknown outcome. A queued input passes, because it waits for the conversation and runs on whatever session a change
-// publishes as its target
+// requireNotExecuting rejects if any session in ids has running or unknown-outcome work, allowing queued admissions.
 func requireNotExecuting(ctx context.Context, q querier, ids ...string) error {
 	return refuseLiveWork(ctx, q, false, ids)
 }
 
-// requireTargetAdvanceable is the guard of a write that publishes a new target for a conversation, such as a reset, a summary or a model
-// change: no running work and no work of unknown outcome on any of the sessions, then no live turn lease and no live summary lock of
-// another writer on each. A queued input passes, as in requireNotExecuting
+// requireTargetAdvanceable guards target-advancing writes (reset, summary, model change), allowing queued admissions.
 func (s *store) requireTargetAdvanceable(ctx context.Context, tx *sql.Tx, ids ...string) error {
 	if err := requireNotExecuting(ctx, tx, ids...); err != nil {
 		return err
@@ -82,8 +71,7 @@ func (s *store) requireTargetAdvanceable(ctx context.Context, tx *sql.Tx, ids ..
 	return nil
 }
 
-// requireIdle is the guard of a write that rewrites or removes sessions, such as a delete, a rewind or a branch: no queued, started or
-// unknown input and no live worker on any of the sessions, then no live turn lease and no live summary lock of another writer on each
+// requireIdle guards mutating operations (delete, rewind, branch), rejecting queued, running, or unknown work and active locks or leases.
 func (s *store) requireIdle(ctx context.Context, tx *sql.Tx, ids ...string) error {
 	if err := refuseLiveWork(ctx, tx, true, ids); err != nil {
 		return err
@@ -96,10 +84,8 @@ func (s *store) requireIdle(ctx context.Context, tx *sql.Tx, ids ...string) erro
 	return nil
 }
 
-// requireUnleased refuses a rewrite of the session while a summary lock or a turn lease on it is live. A lock or a lease that expired,
-// or whose holder process has ended, is deleted in the same transaction, which also fences a late write of that holder. A session that
-// compression ended is an ancestor whose live continuation carries the lease and the lock, so it is skipped. Last, the session must not
-// be run by another live process. A missing session passes, and the caller decides what a missing session means
+// requireUnleased rejects if session has a live compression lock, a live conversation turn lease, or another live process owner,
+// deleting expired or dead-process locks and leases in the same transaction.
 func (s *store) requireUnleased(ctx context.Context, tx *sql.Tx, id string) error {
 	var ended sql.NullFloat64
 	var reason, conversation string
@@ -124,13 +110,12 @@ func (s *store) requireUnleased(ctx context.Context, tx *sql.Tx, id string) erro
 		return err
 	}
 	if live {
-		return fault.TurnLeaseLost(id, "A turn is running in session "+id+", so nothing was changed. Try again once it finishes.")
+		return fault.TurnLeaseLost(id, "Session "+id+" has an active turn running. Try again after it finishes.")
 	}
 	return s.check(ctx, tx, id, false)
 }
 
-// liveHold reports whether the lock or lease row of the table under the key is live. A row that expired, or whose holder process has
-// ended, is deleted with its holder named, so a row that another writer renewed in the meantime stays
+// liveHold reports whether the lock or lease for key is active, pruning expired or dead-process rows by matching holder.
 func (s *store) liveHold(ctx context.Context, tx *sql.Tx, table, column, key string) (bool, error) {
 	var holder string
 	var expires float64
@@ -148,16 +133,13 @@ func (s *store) liveHold(ctx context.Context, tx *sql.Tx, table, column, key str
 	return false, err
 }
 
-// holderLives reports whether the process that a lock, lease or claim holder names still runs. A holder is the process key, or the key, a
-// colon and what the process holds the row for. A holder with no key in it can't be checked, so it counts as live until it expires
+// holderLives reports whether holder's named process is running. Unstructured holders stay live until expiry.
 func (s *store) holderLives(holder string) bool {
 	key, named := authority.HolderProcess(holder)
 	return !named || s.alive(key)
 }
 
-// continuationEdges returns the sessions one compression step away from the session, both ways: the continuations a summary made of it
-// when compression ended it, and the session it continues when a summary ended that one. A branch, a subagent, a fork or a spawned
-// session is not a continuation, whatever model settings it copied from its parent
+// continuationEdges returns sessions one compression step away from id in either direction.
 func continuationEdges(ctx context.Context, q querier, id string) ([]string, error) {
 	rows, err := q.QueryContext(ctx, `SELECT c.id FROM sessions p JOIN sessions c ON c.parent_session_id = p.id
 		WHERE p.id = ?1 AND p.end_reason = ?2 AND c.relation = ?3
@@ -169,8 +151,7 @@ func continuationEdges(ctx context.Context, q querier, id string) ([]string, err
 	return collect(rows)
 }
 
-// delegatedFrom returns every session that a subagent relation leads to from the parents, at every depth, never one of the parents. A
-// chain of relations that comes back to a parent stops there, so a parent is never collected as its own descendant
+// delegatedFrom returns all transitive subagent descendants of parents, excluding parents and stopping on cycles.
 func delegatedFrom(ctx context.Context, q querier, parents []string) ([]string, error) {
 	seen := map[string]bool{}
 	for _, id := range parents {
@@ -204,12 +185,8 @@ func delegatedFrom(ctx context.Context, q querier, parents []string) ([]string, 
 	return found, nil
 }
 
-// deleteTargets returns the sessions a delete of the session removes, the session first and the rest sorted. They are the session, the
-// local conversation it belongs to with every segment the receipt of that conversation lists, every compression step of each of them
-// both ways, and every session a subagent relation leads to from any of them, to a fixed point, so a summarized subagent's continuation
-// goes with it. A compression step joins only when it belongs to the same history owner as the session the walk reached it from, so a
-// parent link into another owner's chain stops the walk; a delegated subtree belongs to its parent and anchors its own chain. A local
-// receipt whose lineage does not validate refuses storage_unavailable. The targets of a missing session are the session alone
+// deleteTargets returns all sessions removed by deleting id (id first, followed by sorted local lineage, same-owner compression
+// continuations, and delegated subagent subtrees). Returns storage_unavailable if a local receipt lineage fails validation.
 func deleteTargets(ctx context.Context, q querier, id string, rule *authority.OwnerRule) ([]string, error) {
 	owner, lineage, err := localLineage(ctx, q, id)
 	if err != nil {
@@ -265,10 +242,7 @@ func deleteTargets(ctx context.Context, q querier, id string, rule *authority.Ow
 	return append([]string{id}, slices.Sorted(maps.Keys(anchor))...), nil
 }
 
-// receiptOwner returns the creation id of the local conversation the session belongs to: the chat id of the session when the receipt
-// under that id lists the session in its lineage, and the session itself otherwise, also for a missing session. A receipt under the chat
-// id whose stored lineage is not a JSON list lists nothing, so a broken receipt of another conversation never stops a read, an end or a
-// delete of the session, while the walk of that conversation's own receipt still refuses it
+// receiptOwner returns the root local session ID if id's chat_id has a valid receipt listing id in its lineage, or id otherwise.
 func receiptOwner(ctx context.Context, q querier, id string) (string, error) {
 	var chat string
 	err := q.QueryRowContext(ctx, `SELECT COALESCE(chat_id, '') FROM sessions WHERE id = ?`, id).Scan(&chat)
@@ -298,8 +272,7 @@ func receiptOwner(ctx context.Context, q querier, id string) (string, error) {
 	return id, nil
 }
 
-// localLineage returns the creation id of the local conversation the session belongs to, from receiptOwner, and the segments its receipt
-// lists after the lineage validated. The segments are nil when the creation id holds no receipt
+// localLineage returns the local conversation's creation ID and validated lineage segments, or nil if no receipt exists.
 func localLineage(ctx context.Context, q querier, id string) (string, []string, error) {
 	owner, err := receiptOwner(ctx, q, id)
 	if err != nil {
@@ -315,10 +288,7 @@ func localLineage(ctx context.Context, q querier, id string) (string, []string, 
 	return owner, receipt.Lineage, nil
 }
 
-// storedReceipt returns the creation receipt of a local conversation as the walk reads it from session_receipts: its identity, the
-// session its route targets now, and its lineage, where a receipt that stores none reads as the creation id alone. Adopted is set when an
-// adoption binding is stored under the creation id. It returns false when the id holds no receipt, and refuses a stored lineage that is
-// not a list of session ids as storage_unavailable
+// storedReceipt reads a creation receipt and its adoption marker, returning false if absent or storage_unavailable if lineage JSON is invalid.
 func storedReceipt(ctx context.Context, q querier, id string) (authority.Binding, bool, error) {
 	var principal, target string
 	var lineage sql.NullString
@@ -336,7 +306,7 @@ func storedReceipt(ctx context.Context, q querier, id string) (authority.Binding
 	receipt.Lineage = []string{id}
 	if lineage.Valid {
 		if err := json.Unmarshal([]byte(lineage.String), &receipt.Lineage); err != nil {
-			return authority.Binding{}, false, fault.Refuse(fault.ReasonStorageUnavailable, "lineage", "the stored lineage of a receipt is not a list of session ids")
+			return authority.Binding{}, false, fault.Refuse(fault.ReasonStorageUnavailable, "lineage", "stored receipt lineage is not a list of session IDs")
 		}
 	}
 	_, adopted, err := meta(ctx, q, adoptedPrefix+id)
@@ -349,31 +319,27 @@ func storedReceipt(ctx context.Context, q querier, id string) (authority.Binding
 	return receipt, true, nil
 }
 
-// lineageTip validates the lineage of a local receipt against the session rows and returns its tip, the session its route targets.
-// The creation id must be LocalID of the receipt's profile, principal and request id unless the receipt is adopted, whose root
-// lineageRoot (lineage_root.go) checks first in validTip. The lineage must not be empty, must have no repeats, must start at the
-// creation id and end at the target, and each hop must be a reset continuation of a session that a reset ended or the next compression
-// step of a session that a summary ended. The tip must have no further compression step. Anything else is storage_unavailable
+// lineageTip validates a receipt's lineage against session rows and returns its tip session ID.
 func lineageTip(ctx context.Context, q querier, receipt authority.Binding) (string, error) {
 	broken := func(detail string) error {
 		return fault.Refuse(fault.ReasonStorageUnavailable, "lineage", detail)
 	}
 	if receipt.Adopted == "" && receipt.Session != authority.LocalID(receipt.Profile, receipt.Principal, receipt.Request) {
-		return "", broken("the creation id of a receipt does not match its profile, sender and request id")
+		return "", broken("receipt creation ID does not match profile, principal, and request ID")
 	}
 	lineage := receipt.Lineage
 	if len(lineage) == 0 || len(slices.Compact(slices.Sorted(slices.Values(lineage)))) != len(lineage) {
-		return "", broken("the lineage of a receipt is empty or repeats a session")
+		return "", broken("receipt lineage is empty or contains duplicate sessions")
 	}
 	if lineage[0] != receipt.Session || lineage[len(lineage)-1] != receipt.Target() {
-		return "", broken("the lineage of a receipt does not run from its creation id to its target")
+		return "", broken("receipt lineage does not span from creation ID to target")
 	}
 	for i := 1; i < len(lineage); i++ {
 		parent, child := lineage[i-1], lineage[i]
 		var reason string
 		err := q.QueryRowContext(ctx, `SELECT COALESCE(end_reason, '') FROM sessions WHERE id = ?`, parent).Scan(&reason)
 		if errors.Is(err, sql.ErrNoRows) {
-			return "", broken("a session in the lineage of a receipt is missing")
+			return "", broken("session in receipt lineage is missing")
 		}
 		if err != nil {
 			return "", err
@@ -381,18 +347,18 @@ func lineageTip(ctx context.Context, q querier, receipt authority.Binding) (stri
 		var from, relation string
 		err = q.QueryRowContext(ctx, `SELECT COALESCE(parent_session_id, ''), relation FROM sessions WHERE id = ?`, child).Scan(&from, &relation)
 		if errors.Is(err, sql.ErrNoRows) {
-			return "", broken("a session in the lineage of a receipt is missing")
+			return "", broken("session in receipt lineage is missing")
 		}
 		if err != nil {
 			return "", err
 		}
 		if from != parent {
-			return "", broken("a session in the lineage of a receipt does not come from the session before it")
+			return "", broken("session in receipt lineage does not reference the preceding session as parent")
 		}
 		switch reason {
 		case sessions.EndReset:
 			if relation == sessions.RelationContinuation {
-				return "", broken("a session in the lineage of a receipt continues a reset session as a summary")
+				return "", broken("session in receipt lineage continues a reset session as a compression continuation")
 			}
 		case sessions.EndCompression:
 			step, err := compressionStep(ctx, q, parent)
@@ -400,10 +366,10 @@ func lineageTip(ctx context.Context, q querier, receipt authority.Binding) (stri
 				return "", err
 			}
 			if step != child {
-				return "", broken("a session in the lineage of a receipt is not the next step of its compression chain")
+				return "", broken("session in receipt lineage is not the active compression step")
 			}
 		default:
-			return "", broken("a session in the lineage of a receipt did not end by a reset or a summary")
+			return "", broken("session in receipt lineage did not end by reset or compression")
 		}
 	}
 	tip := lineage[len(lineage)-1]
@@ -412,29 +378,24 @@ func lineageTip(ctx context.Context, q querier, receipt authority.Binding) (stri
 		return "", err
 	}
 	if step != "" {
-		return "", broken("the target of a receipt has a newer compression step")
+		return "", broken("receipt target already has a newer compression step")
 	}
 	return tip, nil
 }
 
 const (
-	// stepTimes holds for a stored time that the order of compression steps trusts: seconds from 0 to 4.2e9. A text, and a number past
-	// the window such as one salvaged from a damaged page, is no time a session was active at
+	// stepTimes restricts timestamps used for compression-step ordering to [0, 4.2e9] seconds.
 	stepTimes = `BETWEEN 0.0 AND 4200000000.0`
-	// stepActive, stepNewest and stepStarted are the last activity, the newest message time and the start of the continuation c, each
-	// NULL when it is no time stepTimes trusts
+	// stepActive, stepNewest, and stepStarted extract trusted timestamps for continuation c, or NULL if outside stepTimes.
 	stepActive  = `CASE WHEN c.last_activity_at ` + stepTimes + ` THEN c.last_activity_at END`
 	stepNewest  = `(SELECT MAX(m.timestamp) FROM messages m WHERE m.session_id = c.id AND m.timestamp ` + stepTimes + `)`
 	stepStarted = `CASE WHEN c.started_at ` + stepTimes + ` THEN c.started_at END`
-	// stepRecency is how recent the continuation c is: the newer of its last activity and its newest message, its start when it has
-	// neither, and NULL when it has no trusted time at all, which sorts it last
+	// stepRecency computes the freshest trusted activity or message timestamp for continuation c, falling back to started_at.
 	stepRecency = `MAX(COALESCE(` + stepActive + `, ` + stepNewest + `, ` + stepStarted + `), COALESCE(` + stepNewest + `, ` + stepActive + `, ` +
 		stepStarted + `))`
 )
 
-// compressionStep returns the next step of the compression chain after the session: the continuation a summary made of it when a summary
-// ended it, and an empty text when it has none. Of several continuations, a continuation that compression ended comes first, then an
-// open one, then the most recent by stepRecency, the latest started and the greatest id
+// compressionStep returns the next compression continuation after id, preferring compressed continuations, then open ones, ordered by recency.
 func compressionStep(ctx context.Context, q querier, id string) (string, error) {
 	var step string
 	err := q.QueryRowContext(ctx, `SELECT c.id FROM sessions p JOIN sessions c ON c.parent_session_id = p.id
@@ -447,9 +408,7 @@ func compressionStep(ctx context.Context, q querier, id string) (string, error) 
 	return step, err
 }
 
-// DeleteFootprint returns, in one read, what a delete of the session reaches under owner: the targets of the delete walk, the session
-// first and the rest sorted, and every session whose parent is one of the targets. The targets of a missing session are the session
-// alone, and a local receipt lineage on the walk that does not validate refuses storage_unavailable.
+// DeleteFootprint returns all deletion targets for session under owner (session first, then sorted) and any direct child sessions.
 func (s *store) DeleteFootprint(ctx context.Context, session string, owner *authority.OwnerRule) (authority.Footprint, error) {
 	db, done, err := s.read(ctx)
 	if err != nil {

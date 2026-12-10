@@ -2,33 +2,33 @@ syntax = "proto3";
 
 package icebath.plugins.camofox.v1;
 
-// The camofox-browser server the camofox browser tools drive: where it is, whether it answers, and saving its address
+// Manages the camofox-browser server used by the camofox browser tools.
 service CamofoxService {
-  // The configured server, how sessions pick their Camofox user, and whether it answers
+  // Returns the configured server URL, session user identity mapping, and reachability.
   rpc Status(StatusRequest) returns (StatusResponse);
-  // Saves the server address and its optional key to the profile
+  // Saves the server URL and optional API key to the profile.
   rpc Setup(SetupRequest) returns (SetupResponse);
 }
 
 message StatusRequest {
-  // Profile asked about, the one in use when empty
+  // Target profile. Defaults to the active profile when empty.
   string profile = 1;
 }
 
 message StatusResponse {
-  // Server address, empty when none is set
+  // Configured server URL, or empty if unset.
   string url = 1;
-  // How the sessions pick their Camofox user
+  // Identity strategy used to select a Camofox user for sessions.
   string identity = 2;
   bool reachable = 3;
-  // Address a user watches the browser at, empty when the server shows none
+  // VNC URL for viewing the browser, or empty if unavailable.
   string vnc = 4;
 }
 
 message SetupRequest {
   string profile = 1;
   string url = 2;
-  // Bearer token of the server, kept as it is when empty
+  // Bearer token for the server. Existing token is preserved when empty.
   string api_key = 3;
 }
 

@@ -15,7 +15,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Puts the input end into raw mode, keeping what it was
+// makeRaw saves initial termios modes and switches in to raw mode.
 func makeRaw(in, out *os.File) (*ttyState, error) {
 	t := &ttyState{in: in, out: out}
 	if err := t.saveOrig(); err != nil {
@@ -29,19 +29,18 @@ func makeRaw(in, out *os.File) (*ttyState, error) {
 	return t, nil
 }
 
-// Raw mode again after the terminal was given back
+// raw re-enables raw mode on in after terminal release.
 func (t *ttyState) raw() error {
 	_, err := term.MakeRaw(t.in.Fd())
 	return err
 }
 
-// adoptInput leaves the input end unchanged, because the unix input reader can poll any descriptor. The returned undo call does nothing
+// adoptInput is a no-op on Unix because the reader can poll any file descriptor.
 func adoptInput(*os.File) (func() error, error) {
 	return func() error { return nil }, nil
 }
 
-// JobControl reports whether a shell's job control can stop and continue this process group. It returns false when the kernel treats the
-// group as orphaned
+// JobControl reports whether the process group is managed by a shell with job control (not orphaned).
 func JobControl() bool {
 	pgrp := unix.Getpgrp()
 	sid, err := unix.Getsid(0)
@@ -67,7 +66,7 @@ func JobControl() bool {
 	return false
 }
 
-// Stops the whole process group with SIGTSTP at its default action, returning once continued
+// stopGroup suspends the process group with SIGTSTP and waits for SIGCONT.
 func stopGroup() error {
 	cont := make(chan os.Signal, 1)
 	signal.Notify(cont, syscall.SIGCONT)
@@ -80,7 +79,7 @@ func stopGroup() error {
 	return restore()
 }
 
-// hungUp returns the size request error when the terminal hung up, or nil while the terminal is still connected
+// hungUp returns EIO/ENXIO if the terminal has disconnected, or nil otherwise.
 func hungUp(out *os.File) error {
 	_, _, err := term.GetSize(out.Fd())
 	if errors.Is(err, unix.EIO) || errors.Is(err, unix.ENXIO) {
@@ -89,7 +88,7 @@ func hungUp(out *os.File) error {
 	return nil
 }
 
-// Window size, job control stops and continues, interrupt, terminate and hangup, handled until the returned stop is called
+// signals listens for resize, job control, and termination signals until the returned stop function is called.
 func (p *Program) signals() func() {
 	ch := make(chan os.Signal, 4)
 	signal.Notify(ch, syscall.SIGWINCH, syscall.SIGTSTP, syscall.SIGCONT, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
@@ -143,7 +142,7 @@ func (p *Program) signals() func() {
 	}
 }
 
-// Stops the group until the shell continues it, the terminal given back with the line, false without job control
+// suspend releases the terminal, prints line, suspends the process group, and reclaims the terminal.
 func (p *Program) suspend(line string) bool {
 	if !JobControl() {
 		return false
@@ -152,7 +151,7 @@ func (p *Program) suspend(line string) bool {
 	if line != "" {
 		if _, err := p.out.WriteString(line); err != nil {
 			p.mu.Lock()
-			p.failLocked(fmt.Errorf("tty: writing the suspend line: %w", err))
+			p.failLocked(fmt.Errorf("tty: write suspend line: %w", err))
 			p.mu.Unlock()
 			return true
 		}
@@ -163,7 +162,7 @@ func (p *Program) suspend(line string) bool {
 	if err := stopGroup(); err != nil {
 		p.mu.Lock()
 		p.conts--
-		p.failLocked(fmt.Errorf("tty: stopping the process group: %w", err))
+		p.failLocked(fmt.Errorf("tty: stop process group: %w", err))
 		p.mu.Unlock()
 		return true
 	}
@@ -171,7 +170,7 @@ func (p *Program) suspend(line string) bool {
 	return true
 }
 
-// Takes a stop signal, stopping the group in place while a command owns the terminal, otherwise suspending on the event loop
+// stopSignal handles SIGTSTP by suspending in place during exec or forwarding SuspendMsg to the event loop.
 func (p *Program) stopSignal() {
 	if !JobControl() {
 		return
@@ -189,12 +188,12 @@ func (p *Program) stopSignal() {
 	if err := stopGroup(); err != nil {
 		p.mu.Lock()
 		p.conts--
-		p.failLocked(fmt.Errorf("tty: stopping the process group: %w", err))
+		p.failLocked(fmt.Errorf("tty: stop process group: %w", err))
 		p.mu.Unlock()
 	}
 }
 
-// Takes a continue nobody in tty asked for, the terminal taken again on the event loop unless a command owns it
+// contSignal forwards external SIGCONT as ResumeMsg unless triggered internally or during exec.
 func (p *Program) contSignal() {
 	p.mu.Lock()
 	own := p.conts > 0

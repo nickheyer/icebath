@@ -21,7 +21,7 @@ import (
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
-// Word of the setting of what the user allows an extension of the MCP servers: servers, or a server's tool as server/tool
+// Permission setting key for extension MCP server access.
 const word = "mcp"
 
 type answers struct {
@@ -29,8 +29,7 @@ type answers struct {
 	toolset *tools.Registry
 }
 
-// What the MCP servers answer the code of extensions: a call of a tool of a server the user allows the extension, run as the agent's own
-// call of it, and the list of what it may call
+// Register wires mcp_call and mcp_list extension protocol handlers.
 func Register(registry *extensions.Registry, manager *mcptools.Manager, toolset *tools.Registry) {
 	a := answers{manager: manager, toolset: toolset}
 	allow := []config.Setting{{Key: word, Title: "MCP servers", About: "MCP servers with tools it can call, or server/tool for a single tool.",
@@ -45,7 +44,7 @@ func Register(registry *extensions.Registry, manager *mcptools.Manager, toolset 
 	}})
 }
 
-// Whether the user's list allows the tool of the server: the server whole, or the server's tool
+// allowed reports whether list permits calling tool on server.
 func allowed(list []string, server, tool string) bool {
 	return slices.ContainsFunc(list, func(item string) bool {
 		item = strings.TrimSpace(item)
@@ -53,12 +52,12 @@ func allowed(list []string, server, tool string) bool {
 	})
 }
 
-// Calls a tool of an MCP server the user allows the extension, for the session named or none, as the agent's own call of it runs there
+// call executes an extension's MCP tool invocation after permission and session checks.
 func (a answers) call(ctx context.Context, asker extensions.Asker, request proto.Message) (proto.Message, error) {
 	asked := request.(*protocolv1.McpCall)
 	server, tool := strings.TrimSpace(asked.GetServer()), strings.TrimSpace(asked.GetTool())
 	if server == "" || tool == "" {
-		return nil, errors.New("Give the MCP server and the tool to call.")
+		return nil, errors.New("Specify both the MCP server and the tool to call.")
 	}
 	if !allowed(asker.Allowed(word), server, tool) {
 		return nil, wire.Denied("%s is not allowed to call %s on the MCP server %s. Allow %s, or only %s/%s, under Allowed in its settings in "+
@@ -71,7 +70,7 @@ func (a answers) call(ctx context.Context, asker extensions.Asker, request proto
 		}
 	}
 	if !slices.ContainsFunc(a.manager.Offers(asker.Config, server), func(o mcptools.Offered) bool { return o.Tool == tool }) {
-		return nil, wire.Unknown("The MCP server %s has no tool %s now. McpList lists its tools that the profile allows.",
+		return nil, wire.Unknown("MCP server %s currently has no tool named %s. Use McpList to inspect allowed tools.",
 			server, tool)
 	}
 	args, err := json.Marshal(asked.GetArguments().AsMap())
@@ -87,8 +86,7 @@ func (a answers) call(ctx context.Context, asker extensions.Asker, request proto
 	return result(raw)
 }
 
-// What the tool gave as the extension reads it: the text of its result or why it failed, the structured content it gave, and the result
-// as the model is handed it
+// result converts raw tool invocation JSON output into an McpResult proto.
 func result(raw string) (*protocolv1.McpResult, error) {
 	out := &protocolv1.McpResult{Text: raw, Raw: raw}
 	var body map[string]any
@@ -120,7 +118,7 @@ func result(raw string) (*protocolv1.McpResult, error) {
 	return out, nil
 }
 
-// Tools of the MCP servers the user allows the extension, as each offers them now
+// list returns all currently offered tools permitted by the extension's allowlist.
 func (a answers) list(_ context.Context, asker extensions.Asker, _ proto.Message) (proto.Message, error) {
 	list := asker.Allowed(word)
 	out := &protocolv1.McpTools{}
@@ -142,7 +140,7 @@ func (a answers) list(_ context.Context, asker extensions.Asker, _ proto.Message
 	return out, nil
 }
 
-// Servers the user allows the extension that the profile does not have, said in a sentence. Empty when it has them all
+// lacks returns a warning sentence listing allowed MCP servers not configured in the profile.
 func (a answers) lacks(cfg *config.Config, e *extensions.Extension) string {
 	had := map[string]bool{}
 	for _, status := range a.manager.Status(cfg) {

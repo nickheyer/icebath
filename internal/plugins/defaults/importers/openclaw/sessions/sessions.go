@@ -1,4 +1,4 @@
-// Conversations of OpenClaw on this computer, read from the JSONL files it keeps for each of its agents, for icebath to import
+// Package sessions imports OpenClaw conversation transcripts from agent JSONL files.
 package sessions
 
 import (
@@ -16,10 +16,10 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// What an imported conversation keeps as its source
+// Name identifies OpenClaw as the source of imported sessions.
 const Name = "openclaw"
 
-// Where OpenClaw kept its state under the home folder, a folder of each name it went by, its current name first
+// Candidate OpenClaw state directories under home, ordered from newest to oldest brand name.
 var folders = []string{"~/.openclaw", "~/.clawdbot", "~/.moltbot"}
 
 type registrant struct{}
@@ -35,8 +35,7 @@ func (registrant) Importers() []sessions.Importer {
 	return []sessions.Importer{{Name: Name, Title: "OpenClaw", Root: root, Files: files, Owns: owns, Parse: parse}}
 }
 
-// Folder of the agents of OpenClaw: in the folder OPENCLAW_STATE_DIR names, otherwise the first of its folders there in the home folder of
-// the profile, otherwise the current one's
+// root returns the OpenClaw agents directory under OPENCLAW_STATE_DIR or the first matching home directory candidate.
 func root(getenv func(string) string) string {
 	if named := strings.TrimSpace(getenv("OPENCLAW_STATE_DIR")); named != "" {
 		if path := fsx.ExpandFrom(named, getenv); fsx.IsDir(path) {
@@ -51,20 +50,20 @@ func root(getenv func(string) string) string {
 	return filepath.Join(fsx.ExpandFrom(folders[0], getenv), "agents")
 }
 
-// Session files of every agent
+// files returns JSONL transcript paths across all agents under root.
 func files(root string) []string {
 	paths, _ := filepath.Glob(filepath.Join(root, "*", "sessions", "*.jsonl"))
 	return paths
 }
 
-// Whether a path is a session file of OpenClaw: inside its agents, or in one of its folders
+// owns reports whether path appears to be an OpenClaw session transcript.
 func owns(path, root string) bool {
 	slashed := filepath.ToSlash(path)
 	return fsx.Within(path, root) || strings.Contains(slashed, "/.openclaw/") || strings.Contains(slashed, "/.clawdbot/") ||
 		strings.Contains(slashed, "/.moltbot/")
 }
 
-// Time of a line, written as text or as milliseconds
+// stamp parses an ISO timestamp string or numeric Unix seconds/milliseconds value.
 func stamp(value any) *timestamppb.Timestamp {
 	switch v := value.(type) {
 	case string:
@@ -78,8 +77,7 @@ func stamp(value any) *timestamppb.Timestamp {
 	return nil
 }
 
-// The conversation of a session file: the header of the session for its id and folder, then each message of the user, the agent and
-// the tools, read whether a line holds the message itself or carries it under message
+// parse decodes an OpenClaw JSONL transcript into an imported session.
 func parse(path string) (*sessions.Imported, error) {
 	objects, modified, err := sessions.Lines(path)
 	if err != nil {
@@ -110,8 +108,7 @@ func parse(path string) (*sessions.Imported, error) {
 	return f, nil
 }
 
-// Turns one message of OpenClaw into messages here: the text of a person, the text, reasoning and tool calls of a reply, and the result of
-// a tool
+// messages converts an OpenClaw message object into icebath session messages.
 func messages(message map[string]any) []*sessionsv1.Message {
 	role := transport.Text(message["role"])
 	if role == "toolResult" || role == "tool" {
@@ -164,7 +161,7 @@ func messages(message map[string]any) []*sessionsv1.Message {
 	return out
 }
 
-// Joins the parts of the content of a tool's result into one text
+// text extracts plain text from a tool result string or content block slice.
 func text(content any) string {
 	if t, ok := content.(string); ok {
 		return t

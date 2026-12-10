@@ -12,11 +12,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 )
 
-// Has the session of a chat follow what the rules of its chat say from now on. The instructions are kept as the session's own setting
-// and added to what the agent is told from the next reply on, and the skills are the ones its prompt loads, each replacing what
-// the rules said before. The session is held to the model of the rules when they name another than they last did, and takes the model of
-// new sessions again once they name none, so a model the user picks in the chat holds until the rules change. A model that cannot be
-// used leaves the session's model as it is and is returned as the error, the rest of the rules still followed
+// Tune applies chat-level instructions, writable paths, skills, and model overrides to a session.
+// Model overrides apply only when the chat's configured model changes, preserving explicit user picks. Invalid models leave the model unchanged and return an error.
 func (c Chats) Tune(ctx context.Context, session string, tuning gateway.Tuning) error {
 	a := c.Agent
 	r, err := a.run(session)

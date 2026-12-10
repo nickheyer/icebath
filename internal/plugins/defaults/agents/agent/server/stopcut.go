@@ -14,14 +14,13 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// Shortest visible text of a reply that the turn reads as cut off when it ends with no closing mark
+// stopCutChars is the minimum visible reply length treated as cut off when it ends without closing punctuation.
 const stopCutChars = 20
 
-// Marks a reply that the model finished on purpose ends with: closing punctuation and brackets, full-width ones included
+// naturalClosers lists closing punctuation and brackets (including full-width characters) that mark a finished reply.
 const naturalClosers = ".!?:)\"']}。！？：）】」』》^"
 
-// naturalEnd reports whether the visible text of a reply looks finished: it ends with a closing mark, a fenced code block that closes, or
-// an emoji or other pictograph
+// naturalEnd reports whether text looks finished (ends with closing punctuation, a closing code fence, or a pictograph).
 func naturalEnd(text string) bool {
 	text = strings.TrimRightFunc(text, unicode.IsSpace)
 	if text == "" {
@@ -31,10 +30,9 @@ func naturalEnd(text string) bool {
 	return strings.HasSuffix(text, "```") || strings.ContainsRune(naturalClosers, last) || last >= 0x1F300
 }
 
-// cutAsStop reports whether a chat completions reply that ended with stop was really cut at its output limit, so the turn continues it as
-// a cut reply. A reply that wrote as many tokens as it was allowed was cut, and the route learns that its provider reports such a cut as
-// stop. On a route known to do that, a reply after tool results with no tool calls whose visible text is long, has more than one word
-// and ends with no closing mark is read as cut too
+// cutAsStop reports whether a chat completions reply with stop finish reason was actually truncated at the output limit.
+// A reply that hit max output tokens was truncated, and the route remembers that its provider reports truncation as stop.
+// On such a route, a post-tool-result reply without tool calls is also treated as truncated if it is long, multi-word, and lacks closing punctuation.
 func (a *Agent) cutAsStop(ctx context.Context, settings *config.Config, route provider.Route, response *provider.Response, asked int,
 	history []*sessionsv1.Message) bool {
 	if response.FinishReason != "stop" || route.Mode != provider.ModeChatCompletions || len(response.Message.GetToolCalls()) > 0 {
@@ -43,7 +41,7 @@ func (a *Agent) cutAsStop(ctx context.Context, settings *config.Config, route pr
 	if asked > 0 && response.Usage != nil && response.Usage.Output >= int64(asked) {
 		a.learn(settings, route, func(f *provider.Facts) { f.StopCut = provider.Yes })
 		log.Warn().Str("model", route.Model).Str("provider", route.Provider).Int("limit", asked).
-			Msg("Treating a stop reply that used its whole output limit as truncated")
+			Msg("Treating stop reply at full output limit as truncated")
 		return true
 	}
 	if a.facts(ctx, settings, route).StopCut != provider.Yes {
@@ -63,6 +61,6 @@ func (a *Agent) cutAsStop(ctx context.Context, settings *config.Config, route pr
 	if utf8.RuneCountInString(visible) < stopCutChars || !strings.ContainsFunc(visible, unicode.IsSpace) || naturalEnd(visible) {
 		return false
 	}
-	log.Warn().Str("model", route.Model).Str("provider", route.Provider).Msg("Treating a stop reply that looks cut off as truncated")
+	log.Warn().Str("model", route.Model).Str("provider", route.Provider).Msg("Treating stop reply without closing punctuation as truncated")
 	return true
 }

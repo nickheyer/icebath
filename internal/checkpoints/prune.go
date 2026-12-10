@@ -22,17 +22,16 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Git step of a rewrite of the store's histories that must succeed, its failure stopping the prune
+// must executes a git command during history rewrite and fails the prune on error.
 func (s *Store) must(st step, args ...string) (string, error) {
 	ok, out, errs := s.git(s.base, st, args...)
 	if !ok {
-		return "", fmt.Errorf("`git %s` failed for the checkpoints: %s", args[0], errs)
+		return "", fmt.Errorf("`git %s` failed for checkpoints: %s", args[0], errs)
 	}
 	return out, nil
 }
 
-// Expires every reflog and collects the store's garbage, then puts back the folders a bare repository keeps and clears the mark of a
-// collection left for later
+// reclaim expires reflogs, runs git gc, recreates bare repo directories, and clears the pending marker.
 func (s *Store) reclaim() error {
 	if _, err := s.must(step{}, "reflog", "expire", "--expire=now", "--all"); err != nil {
 		return err
@@ -49,10 +48,10 @@ func (s *Store) reclaim() error {
 	return nil
 }
 
-// Whether a rewrite left its garbage collection for the next cleanup
+// pending reports whether a previous rewrite deferred garbage collection.
 func (s *Store) pending() bool { return fsx.Exists(filepath.Join(s.store(), gcPending)) }
 
-// Leaves the mark of a garbage collection left for the next cleanup
+// markPending creates the marker file indicating deferred garbage collection.
 func (s *Store) markPending() {
 	path := filepath.Join(s.store(), gcPending)
 	if f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
@@ -62,7 +61,7 @@ func (s *Store) markPending() {
 	}
 }
 
-// Snapshots of the ref, oldest first
+// commits returns all commit SHAs for ref name, oldest first.
 func (s *Store) commits(name string) ([]string, error) {
 	out, err := s.must(step{}, "rev-list", "--reverse", name)
 	if err != nil {
@@ -70,13 +69,12 @@ func (s *Store) commits(name string) ([]string, error) {
 	}
 	commits := git.Lines(out)
 	if len(commits) == 0 {
-		return nil, errors.New("The checkpoint ref " + name + " has no readable history.")
+		return nil, errors.New("Checkpoint ref " + name + " is empty.")
 	}
 	return commits, nil
 }
 
-// Builds the kept snapshots again on one another with their trees, dates and reasons, then moves the ref only if it did not move
-// meanwhile. The garbage collected now, or left for the next cleanup
+// rewrite replays the kept commits with their trees, dates, and messages, then updates the ref if unchanged.
 func (s *Store) rewrite(name string, original, keep []string, collect bool) error {
 	parent := ""
 	for _, sha := range keep {
@@ -86,7 +84,7 @@ func (s *Store) rewrite(name string, original, keep []string, collect bool) erro
 		}
 		fields := strings.SplitN(metadata, "\x00", 4)
 		if len(fields) != 4 {
-			return errors.New("The checkpoint record " + sha + " is not valid.")
+			return errors.New("Invalid checkpoint record " + sha + ".")
 		}
 		args := []string{"commit-tree", fields[0], "--no-gpg-sign", "-m", fields[3]}
 		if parent != "" {
@@ -100,7 +98,7 @@ func (s *Store) rewrite(name string, original, keep []string, collect bool) erro
 		}
 	}
 	if parent == "" {
-		return errors.New("A project's last checkpoint cannot be removed.")
+		return errors.New("Cannot remove a project's last checkpoint.")
 	}
 	if _, err := s.must(step{}, "update-ref", name, parent, original[len(original)-1]); err != nil {
 		return err
@@ -112,7 +110,7 @@ func (s *Store) rewrite(name string, original, keep []string, collect bool) erro
 	return nil
 }
 
-// Keeps the newest snapshots of the ref within the count, leaving the garbage collection for later
+// keepNewest trims ref name to the newest count snapshots, deferring garbage collection.
 func (s *Store) keepNewest(name string, count int) error {
 	commits, err := s.commits(name)
 	if err != nil {
@@ -124,7 +122,7 @@ func (s *Store) keepNewest(name string, count int) error {
 	return nil
 }
 
-// Every project's ref
+// refs lists all project checkpoint refs in the store.
 func (s *Store) refs() ([]string, error) {
 	out, err := s.must(step{}, "for-each-ref", "--format=%(refname)", refPrefix)
 	if err != nil {
@@ -133,7 +131,7 @@ func (s *Store) refs() ([]string, error) {
 	return git.Lines(out), nil
 }
 
-// Drops the oldest snapshot of every project once while the store is over the size, leaving the garbage collection for later
+// dropRound drops the oldest snapshot from each project once if the store exceeds limit, deferring garbage collection.
 func (s *Store) dropRound(limit int64) (bool, error) {
 	if limit <= 0 || size(s.store()) <= limit {
 		return false, nil
@@ -158,8 +156,7 @@ func (s *Store) dropRound(limit int64) (bool, error) {
 	return changed, nil
 }
 
-// Collects the garbage, then drops the oldest snapshot of each project in turn, measuring again after each, for at most twenty rounds:
-// whether the store fits the size
+// fit reclaims garbage and drops the oldest snapshot from each project until the store fits within limit (up to 20 rounds).
 func (s *Store) fit(limit int64) (bool, error) {
 	if limit <= 0 || size(s.store()) <= limit {
 		return true, nil
@@ -199,7 +196,7 @@ func (s *Store) fit(limit int64) (bool, error) {
 	return false, nil
 }
 
-// Keeps the project's snapshots within the count, and drops one round of the oldest when the store is over its size, after a snapshot
+// trim enforces the per-project snapshot limit and drops one round of oldest snapshots if the store exceeds totalMB.
 func (s *Store) trim(wd, name string) {
 	if err := s.keepNewest(name, s.snapshots); err != nil {
 		log.Warn().Err(err).Msg("Checkpoint pruning stopped")
@@ -211,24 +208,23 @@ func (s *Store) trim(wd, name string) {
 		return
 	}
 	if dropped {
-		log.Info().Msgf("The checkpoint store passed %d MB, so the oldest snapshot of each project was dropped. The next prune frees the "+
-			"space", s.totalMB)
+		log.Info().Msgf("Checkpoint store exceeded %d MB; dropped the oldest snapshot from each project (space will be freed on next prune).", s.totalMB)
 	}
 }
 
-// What a cleanup took
+// PruneOptions configures Store.Prune.
 type PruneOptions struct {
-	// Projects not snapshotted for this long go, none for zero
+	// Delete projects not snapshotted within this duration (0 disables).
 	Retention time.Duration
-	// Projects whose folder is gone go
+	// Delete projects with missing directories.
 	Orphans bool
-	// Megabytes the store is brought within, none for zero
+	// Target store size limit in MB (0 disables).
 	MaxTotalMB int
-	// Projects, by hash, whose folder being gone lets them go. nil lets every one
+	// Optional set of project hashes eligible for orphan removal; nil allows all.
 	Allow map[string]bool
 }
 
-// What a cleanup scanned, deleted and freed
+// Pruned summarizes the results of a Store.Prune run.
 type Pruned struct {
 	Scanned int
 	Orphans int
@@ -237,8 +233,7 @@ type Pruned struct {
 	Freed   int64
 }
 
-// Deletes the projects whose folder is gone and those not snapshotted for the retention, old archives, then collects the store's
-// garbage and brings it within its size, under the store lock
+// Prune removes stale archives, orphan or stale projects, reclaims garbage, and enforces the store size limit.
 func (s *Store) Prune(o PruneOptions) (Pruned, error) {
 	var pruned Pruned
 	if !fsx.Exists(s.base) {
@@ -274,7 +269,7 @@ func (s *Store) prune(o PruneOptions, pruned *Pruned) error {
 		freed := size(path)
 		if err := removeTree(path); err != nil {
 			pruned.Errors++
-			log.Warn().Err(err).Msg("Failed to delete legacy archive " + path)
+			log.Warn().Err(err).Msg("Failed to delete archive " + path)
 			continue
 		}
 		pruned.Freed += freed
@@ -320,8 +315,7 @@ func (s *Store) prune(o PruneOptions, pruned *Pruned) error {
 	return nil
 }
 
-// Collects the garbage after deletions or a rewrite that left it for later, then brings the store within the size, counting a size it
-// can't reach as an error
+// settle runs garbage collection if needed and trims the store to fit within limit.
 func (s *Store) settle(deleted bool, limit int64, pruned *Pruned) error {
 	if deleted || s.pending() {
 		if err := s.reclaim(); err != nil {
@@ -339,8 +333,7 @@ func (s *Store) settle(deleted bool, limit int64, pruned *Pruned) error {
 	return nil
 }
 
-// Whether the folder was deleted beyond doubt: missing from a parent folder that is there, the same one it was when recorded when that
-// is known, and holds something or is a mount point, so a volume not mounted now never counts as the folder gone
+// gone reports whether workdir was deleted rather than residing on an unmounted volume.
 func gone(workdir string, dev, ino uint64) bool {
 	path := filepath.Clean(workdir)
 	if _, err := os.Stat(path); err == nil || !missing(err) {
@@ -369,8 +362,7 @@ func gone(workdir string, dev, ino uint64) bool {
 	return mount(parent)
 }
 
-// Prunes at most once in the interval the settings set, claiming it in the marker before it runs, never deleting a project whose folder
-// is gone: whether it ran, and what it took
+// AutoPrune runs periodic cleanup when enabled, pruning stale projects at most once per configured interval.
 func AutoPrune(cfg *config.Config) (bool, Pruned, error) {
 	if !cfg.GetBool(checkpointsconfig.AutoPrune) {
 		return false, Pruned{}, nil
@@ -393,8 +385,7 @@ func AutoPrune(cfg *config.Config) (bool, Pruned, error) {
 	return true, pruned, nil
 }
 
-// Claims the automatic cleanup for this run when none ran within the interval, writing the time in the marker under the lock of the store,
-// so of two processes starting together only one cleans up
+// claim records the cleanup timestamp under the store lock so concurrent startups prune at most once per interval.
 func (s *Store) claim(interval time.Duration) bool {
 	release, err := lock(s.base)
 	if err != nil {
@@ -414,46 +405,46 @@ func (s *Store) claim(interval time.Duration) bool {
 	return true
 }
 
-// Note naming the way out when snapshots are on and the bytes the checkpoint folder takes are at or above the store's size, empty otherwise
+// footprint returns a warning if checkpoint storage exceeds the configured limit.
 func (s *Store) footprint(taken int64) string {
 	if !s.enabled || s.totalMB <= 0 || taken < int64(s.totalMB)*1024*1024 {
 		return ""
 	}
 	return fmt.Sprintf("Checkpoints use %s, more than the %s limit. Each project's newest checkpoint is always kept. If you "+
-		"don't use /rollback, turn off Save in /settings under Tools › Checkpoints and clear them in /checkpoints. If you do, lower "+
-		"Retention or raise Disk there in /settings.", strs.Size(float64(taken)),
+		"don't use /rollback, disable checkpoints in /settings under Tools › Checkpoints and clear them in /checkpoints. Otherwise, lower "+
+		"Retention or raise Disk limit in /settings.", strs.Size(float64(taken)),
 		s.told(checkpointsconfig.MaxTotalSize, strs.Size(float64(s.totalMB)*1024*1024)))
 }
 
-// One project of the store as its status shows it
+// ProjectStatus describes a tracked project in the checkpoint store.
 type ProjectStatus struct {
 	Hash    string
 	Workdir string
-	// Its folder is there now
+	// Whether the project directory currently exists.
 	Exists  bool
 	Created time.Time
 	Touched time.Time
 	Commits int
 }
 
-// One archive of what the folder held before the store was made
+// Archive describes a pre-existing directory archived during store initialization.
 type Archive struct {
 	Name     string
 	Bytes    int64
 	Modified time.Time
 }
 
-// What the profile's checkpoints take: the store, its projects and the archives
+// Status summarizes the checkpoint store, tracked projects, and archives.
 type Status struct {
 	Base string
-	// The checkpoint folder is there
+	// Whether the checkpoint directory exists.
 	Exists      bool
 	StoreBytes  int64
 	LegacyBytes int64
 	TotalBytes  int64
 	Projects    []ProjectStatus
 	Archives    []Archive
-	// Note naming the way out when snapshots are on and the folder is at or above the store's size, empty otherwise
+	// Warning message if storage exceeds the configured limit.
 	Footprint string
 }
 
@@ -464,8 +455,7 @@ func stamp(seconds float64) time.Time {
 	return time.Unix(0, int64(seconds*1e9))
 }
 
-// Sizes of the store and the archives, every project with its count of snapshots, and the note of a store at or above its size: the
-// sizes from one walk of the checkpoint folder, the counts several side by side and stopped once the context ends
+// Status collects store sizes, project snapshot counts, and archive details.
 func (s *Store) Status(ctx context.Context) Status {
 	status := Status{Base: s.base, Exists: fsx.Exists(s.base)}
 	if !status.Exists {
@@ -498,8 +488,7 @@ func (s *Store) Status(ctx context.Context) Status {
 	return status
 }
 
-// Projects of the store, each with its count of snapshots and whether its folder is there, several counted side by side. A count git
-// can't give, such as of a project with no snapshot or once the context ended, is none
+// counted counts commits for each project in parallel, returning 0 if git fails or ctx is canceled.
 func (s *Store) counted(ctx context.Context, metas []project) []ProjectStatus {
 	if len(metas) == 0 {
 		return nil
@@ -523,7 +512,7 @@ func (s *Store) counted(ctx context.Context, metas []project) []ProjectStatus {
 	return projects
 }
 
-// Deletes the whole checkpoint folder, store and archives, under the store lock: the bytes it freed
+// Clear deletes the entire checkpoint directory under the store lock and returns bytes freed.
 func (s *Store) Clear() (int64, error) {
 	if !fsx.Exists(s.base) {
 		return 0, nil
@@ -541,14 +530,14 @@ func (s *Store) Clear() (int64, error) {
 	return freed, nil
 }
 
-// What clearing the archives did
+// Cleared summarizes the results of ClearLegacy.
 type Cleared struct {
 	Deleted int
 	Freed   int64
 	Errors  int
 }
 
-// Deletes every archive of what the folder held before the store was made, under the store lock
+// ClearLegacy deletes all pre-existing archive directories under the store lock.
 func (s *Store) ClearLegacy() Cleared {
 	var cleared Cleared
 	if !fsx.Exists(s.base) {
@@ -557,14 +546,14 @@ func (s *Store) ClearLegacy() Cleared {
 	release, err := lock(s.base)
 	if err != nil {
 		cleared.Errors++
-		log.Warn().Err(err).Msg("Could not clear legacy archives")
+		log.Warn().Err(err).Msg("Could not clear archived checkpoint directories")
 		return cleared
 	}
 	defer release()
 	entries, err := os.ReadDir(s.base)
 	if err != nil {
 		cleared.Errors++
-		log.Warn().Err(err).Msg("Could not clear legacy archives")
+		log.Warn().Err(err).Msg("Could not clear archived checkpoint directories")
 		return cleared
 	}
 	for _, entry := range entries {
@@ -575,7 +564,7 @@ func (s *Store) ClearLegacy() Cleared {
 		freed := size(path)
 		if err := removeTree(path); err != nil {
 			cleared.Errors++
-			log.Warn().Err(err).Msg("Could not delete legacy archive " + path)
+			log.Warn().Err(err).Msg("Could not delete archive " + path)
 			continue
 		}
 		cleared.Freed += freed

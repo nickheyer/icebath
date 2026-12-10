@@ -107,8 +107,7 @@ func Register(cfg *config.Config) {
 	}})
 }
 
-// Values a setting may take that name the profiles of this computer, after the ones given. Those given alone where the profiles can't be
-// listed
+// profiles returns option choices listing local profiles after any initial options, falling back to the initial options on error.
 func profiles(cfg *config.Config, first ...config.Option) func() []config.Option {
 	return func() []config.Option {
 		out := slices.Clone(first)

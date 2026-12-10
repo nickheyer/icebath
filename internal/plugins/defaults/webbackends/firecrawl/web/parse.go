@@ -23,19 +23,19 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// parseTimeout is the time limit for Firecrawl Parse to read a file.
+// parseTimeout is the maximum duration for a Firecrawl Parse PDF request.
 const parseTimeout = 300 * time.Second
 
-// unquotable replaces the characters that a form part header's file name can't contain.
+// unquotable sanitizes characters disallowed in multipart filename headers.
 var unquotable = strings.NewReplacer(`"`, "_", "\r", "_", "\n", "_")
 
-// parse returns the Markdown that Firecrawl Parse reads from a complete PDF, scanned pages included, ending in a newline.
+// parse extracts Markdown from a PDF via Firecrawl Parse, ending with a trailing newline.
 func parse(ctx context.Context, cfg *config.Config, data []byte, filename string) (string, error) {
 	body, contentType, err := form(data, filename)
 	if err != nil {
 		return "", errors.New("Firecrawl Parse: " + err.Error())
 	}
-	// A failure names the address as the settings write it, so no failure shows the value of a ${NAME} in it (httpx.Said)
+	// Use the configured display URL in errors to avoid expanding ${VAR} secrets.
 	base, shown := web.Address(cfg, firecrawlconfig.APIURL, cloud)
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/v2/parse", bytes.NewReader(body))
 	if err != nil {
@@ -47,8 +47,7 @@ func parse(ctx context.Context, cfg *config.Config, data []byte, filename string
 	if secret != "" {
 		request.Header.Set("Authorization", "Bearer "+secret)
 	}
-	// The client of every call to Firecrawl: the key and the file stay on Firecrawl's origin across redirects, and a hop to another origin
-	// passes the checks for private addresses
+	// Keep credentials and file data on the Firecrawl origin across redirects while validating other hops.
 	sender := web.Configured(cfg, httpx.Transport(cfg.Getenv))
 	sender.Timeout = parseTimeout
 	response, err := sender.Do(request)
@@ -67,13 +66,12 @@ func parse(ctx context.Context, cfg *config.Config, data []byte, filename string
 			Markdown any `json:"markdown"`
 		} `json:"data"`
 	}
-	// A reply that is not a JSON object, or not valid UTF-8, does not add anything to its status
+	// Ignore non-JSON or invalid UTF-8 bodies and fall back to the HTTP status code.
 	if utf8.Valid(raw) {
 		_ = json.Unmarshal(bytes.TrimPrefix(raw, []byte("\uFEFF")), &reply)
 	}
 	if response.StatusCode != http.StatusOK || !reply.Success {
-		// Firecrawl's own words reach the model and the user, so they go on one line, cut to 300 characters and with every credential and
-		// hidden character masked, like a failed answer to the client's calls (mcp.BodyHead)
+		// Sanitize error text to a single masked line before returning it.
 		detail := cmp.Or(mcp.BodyHead(reply.Error.String()), fmt.Sprintf("HTTP %d", response.StatusCode))
 		return "", errors.New(refusal(response.StatusCode, detail, secret != ""))
 	}
@@ -87,7 +85,7 @@ func parse(ctx context.Context, cfg *config.Config, data []byte, filename string
 	return markdown, nil
 }
 
-// Multipart body of the parse options and the file, and its content type
+// form builds the multipart request body and Content-Type header for Firecrawl Parse.
 func form(data []byte, filename string) ([]byte, string, error) {
 	options, err := json.Marshal(map[string]any{
 		"parsers": []map[string]string{{"type": "pdf", "mode": "auto"}},
@@ -123,7 +121,7 @@ func form(data []byte, filename string) ([]byte, string, error) {
 	return body.Bytes(), writer.FormDataContentType(), nil
 }
 
-// Why Firecrawl Parse refused the file, from its status, what it said and whether a key was sent
+// refusal formats a Firecrawl Parse error message based on HTTP status, detail, and key presence.
 func refusal(status int, detail string, keyed bool) string {
 	switch {
 	case status == http.StatusUnauthorized:

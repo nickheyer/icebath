@@ -112,23 +112,23 @@ var (
 
 // VaultServiceClient is a client for the icebath.vault.v1.VaultService service.
 type VaultServiceClient interface {
-	// Every item of the unlocked sources, the password managers and whether each is used, where the vault key lives and the kinds of items
+	// Lists unlocked vault items, password manager sources, key storage location, and item schemas.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Saves an item in the profile's own vault
+	// Adds a new item to the profile's local vault.
 	Add(context.Context, *v1.AddRequest) (*v1.AddResponse, error)
-	// One item with the fields its page shows, the secret ones never with their values
+	// Returns an item's editable fields without exposing secret values.
 	Item(context.Context, *v1.ItemRequest) (*v1.ItemResponse, error)
-	// Changes one field of an item of the profile's own vault
+	// Updates a single field on a local vault item.
 	Change(context.Context, *v1.ChangeRequest) (*v1.AddResponse, error)
-	// Removes an item of the profile's own vault
+	// Deletes an item from the profile's local vault.
 	Remove(context.Context, *v1.RemoveRequest) (*v1.RemoveResponse, error)
-	// Starts or stops using a password manager
+	// Enables or disables an external password manager source.
 	SetSource(context.Context, *v1.SetSourceRequest) (*v1.SetSourceResponse, error)
-	// Moves the vault key to the OS keychain or back to its file, proving the copy before the original goes
+	// Migrates the vault encryption key between the OS keychain and file storage after verifying the copy.
 	MoveKey(context.Context, *v1.MoveKeyRequest) (*v1.Key, error)
-	// Unlocks a password manager with its master password for this session of icebath
+	// Unlocks a password manager source for the current session using its master password.
 	Unlock(context.Context, *v1.UnlockRequest) (*v1.UnlockResponse, error)
-	// Locks a password manager again, every one for no name
+	// Locks one password manager source, or all sources when name is empty.
 	Lock(context.Context, *v1.LockRequest) (*v1.LockResponse, error)
 }
 
@@ -140,23 +140,23 @@ func NewVaultServiceClient(client *connect.Client) VaultServiceClient {
 
 // VaultServiceHandler is an implementation of the icebath.vault.v1.VaultService service.
 type VaultServiceHandler interface {
-	// Every item of the unlocked sources, the password managers and whether each is used, where the vault key lives and the kinds of items
+	// Lists unlocked vault items, password manager sources, key storage location, and item schemas.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Saves an item in the profile's own vault
+	// Adds a new item to the profile's local vault.
 	Add(context.Context, *v1.AddRequest) (*v1.AddResponse, error)
-	// One item with the fields its page shows, the secret ones never with their values
+	// Returns an item's editable fields without exposing secret values.
 	Item(context.Context, *v1.ItemRequest) (*v1.ItemResponse, error)
-	// Changes one field of an item of the profile's own vault
+	// Updates a single field on a local vault item.
 	Change(context.Context, *v1.ChangeRequest) (*v1.AddResponse, error)
-	// Removes an item of the profile's own vault
+	// Deletes an item from the profile's local vault.
 	Remove(context.Context, *v1.RemoveRequest) (*v1.RemoveResponse, error)
-	// Starts or stops using a password manager
+	// Enables or disables an external password manager source.
 	SetSource(context.Context, *v1.SetSourceRequest) (*v1.SetSourceResponse, error)
-	// Moves the vault key to the OS keychain or back to its file, proving the copy before the original goes
+	// Migrates the vault encryption key between the OS keychain and file storage after verifying the copy.
 	MoveKey(context.Context, *v1.MoveKeyRequest) (*v1.Key, error)
-	// Unlocks a password manager with its master password for this session of icebath
+	// Unlocks a password manager source for the current session using its master password.
 	Unlock(context.Context, *v1.UnlockRequest) (*v1.UnlockResponse, error)
-	// Locks a password manager again, every one for no name
+	// Locks one password manager source, or all sources when name is empty.
 	Lock(context.Context, *v1.LockRequest) (*v1.LockResponse, error)
 }
 

@@ -20,14 +20,13 @@ import (
 
 var trailingComma = regexp.MustCompile(`,\s*([}\]])`)
 
-// Arguments of a tool call fixed when they were cut short, carry a trailing comma or raw control characters; {} when nothing fixes them.
-// Each repair is logged
+// RepairArguments repairs truncated, trailing-comma, or control-character-laced tool call JSON arguments,
+// falling back to "{}" if unrepairable, and logs each repair.
 func RepairArguments(raw, tool string) string {
 	return repair(raw, tool, true)
 }
 
-// repair is RepairArguments, logging its repairs when warn is set. Arguments that read as JSON only once their raw control characters are
-// escaped keep every key, value and number as written and lose only the space between tokens
+// repair implements RepairArguments with optional warning logging while preserving original numbers and keys.
 func repair(raw, tool string, warn bool) string {
 	say := func(format string, args ...any) {
 		if warn {
@@ -77,9 +76,8 @@ func repair(raw, tool string, warn bool) string {
 	return "{}"
 }
 
-// repairedCalls returns the messages with the arguments of every tool call that are no JSON repaired as RepairArguments repairs them: the
-// messages given when every call's arguments are JSON, otherwise a copy holding a copy of each message it repaired, so what is stored never
-// changes. warn logs each repair
+// repairedCalls returns messages with invalid tool call arguments repaired via repair,
+// cloning only modified messages so stored message slices remain unchanged.
 func repairedCalls(messages []*sessionsv1.Message, warn bool) ([]*sessionsv1.Message, bool) {
 	var out []*sessionsv1.Message
 	for i, message := range messages {
@@ -107,8 +105,7 @@ func repairedCalls(messages []*sessionsv1.Message, warn bool) ([]*sessionsv1.Mes
 	return out, true
 }
 
-// Exact decodes data as one JSON value into into with each number kept as written, so a large whole number of a tool call's input, or of
-// a reply part kept for replay, goes back to the provider as the model wrote it. false when data is no JSON or holds more than one value
+// Exact decodes a single JSON value from data into into using UseNumber to preserve integer precision.
 func Exact(data []byte, into any) bool {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.UseNumber()
@@ -119,8 +116,7 @@ func Exact(data []byte, into any) bool {
 	return err == io.EOF
 }
 
-// ExactFields puts back, into a value decoded from data the usual way, every value held under the field named, at any depth, as data has
-// it with each number kept as written: a reply's tool inputs keep the numbers the model wrote while the rest of the reply reads as usual
+// ExactFields restores exact json.Number values from raw data into decoded for all fields matching field.
 func ExactFields(decoded any, data []byte, field string) {
 	if !bytes.Contains(data, []byte(strconv.Quote(field))) {
 		return
@@ -131,7 +127,7 @@ func ExactFields(decoded any, data []byte, field string) {
 	}
 }
 
-// exactUnder walks into and from side by side, putting from's value of each field named into into
+// exactUnder recursively copies exact field values from from into into.
 func exactUnder(into, from any, field string) {
 	switch node := into.(type) {
 	case map[string]any:
@@ -154,7 +150,7 @@ func exactUnder(into, from any, field string) {
 	}
 }
 
-// Raw control characters inside JSON strings written as unicode escapes
+// escapeControls escapes raw ASCII control characters inside JSON string literals.
 func escapeControls(raw string) string {
 	var out strings.Builder
 	inString := false
@@ -181,7 +177,7 @@ func escapeControls(raw string) string {
 
 var closers = map[byte]byte{'{': '}', '[': ']'}
 
-// JSON cut short with its open structures closed in order, false when it ends inside a string
+// rebalance closes unclosed JSON objects and arrays, returning false if raw ends inside a string literal.
 func rebalance(raw string) (string, bool) {
 	var out strings.Builder
 	var stack []byte

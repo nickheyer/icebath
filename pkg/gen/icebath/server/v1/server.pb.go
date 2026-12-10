@@ -60,12 +60,12 @@ func (*HealthRequest) Descriptor() ([]byte, []int) {
 
 type HealthResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// It serves and nothing of it is unwell
+	// True if serving and all required services are healthy.
 	Well bool `protobuf:"varint,1,opt,name=well,proto3" json:"well,omitempty"`
-	// Address it serves at and since when, empty while it does not serve
+	// Listen address and startup timestamp; empty when not serving.
 	Address string                 `protobuf:"bytes,2,opt,name=address,proto3" json:"address,omitempty"`
 	Since   *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=since,proto3" json:"since,omitempty"`
-	// What of it is not well, none when everything is
+	// Unhealthy components; empty when all services are healthy.
 	Problems      []*Problem `protobuf:"bytes,4,rep,name=problems,proto3" json:"problems,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -129,13 +129,13 @@ func (x *HealthResponse) GetProblems() []*Problem {
 	return nil
 }
 
-// Something of icebath that is not well
+// Failing or degraded server component.
 type Problem struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What it is, by the name a user controls it by, and what a user calls it
+	// Internal component key and user-facing title.
 	Name  string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
-	// Why it is not well, a sentence
+	// Sentence explaining the failure.
 	Why           string `protobuf:"bytes,3,opt,name=why,proto3" json:"why,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

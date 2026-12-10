@@ -18,17 +18,16 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Key of the issuer a token file was minted by
+// JSON key storing the token's issuing authorization server.
 const issuerKey = "icebath_issuer"
 
-// OAuth state of one server kept on disk: its tokens, its client registration, the authorization server's metadata and whether the server
-// refused the client ID metadata document
+// Store persists OAuth tokens, client registration, server metadata, and CIMD rejection state on disk.
 type Store struct {
 	dir  string
 	name string
 
 	mu sync.Mutex
-	// Issuer the loaded token file was minted by, and the one later writes are stamped with
+	// Issuer loaded from disk and issuer bound to subsequent writes.
 	loaded, bound string
 }
 
@@ -38,8 +37,7 @@ func NewStore(dir, server string) *Store {
 
 func (s *Store) Server() string { return s.name }
 
-// fileName returns the server name made safe for a file name: letters, digits, underscores and dashes. It keeps at most 60 characters,
-// so with its suffix the name stays within the file system's 255-byte limit even when each character takes 4 bytes.
+// fileName sanitizes a server name into a filesystem-safe stem capped at 60 runes.
 func fileName(name string) string {
 	var b strings.Builder
 	for _, r := range name {
@@ -62,25 +60,25 @@ func (s *Store) metaPath() string { return s.path(".meta.json") }
 
 func (s *Store) cimdPath() string { return s.path(".cimd-off") }
 
-// Object of a JSON file, nil when it is missing or unreadable
+// readObject reads and decodes a JSON object file, returning nil if missing or invalid.
 func readObject(path string) map[string]any {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
-			log.Warn().Str("path", path).Err(err).Msg("MCP OAuth state unreadable")
+			log.Warn().Str("path", path).Err(err).Msg("Failed to read MCP OAuth state")
 		}
 		return nil
 	}
 	value, err := DecodeExact(data)
 	object, ok := value.(map[string]any)
 	if err != nil || !ok {
-		log.Warn().Str("path", path).Msg("MCP OAuth state corrupt, ignoring it")
+		log.Warn().Str("path", path).Msg("Corrupt MCP OAuth state, ignoring")
 		return nil
 	}
 	return object
 }
 
-// Writes OAuth state readable by this user alone, under a folder only it may enter
+// writeObject writes value as owner-only JSON (0600) inside an owner-only directory (0700).
 func writeObject(path string, value any) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
@@ -93,7 +91,7 @@ func writeObject(path string, value any) error {
 	return fsx.Write(path, data, 0o600)
 }
 
-// Tokens kept, their expiry counted from now, nil when none are
+// Tokens loads stored OAuth tokens and computes expiry, or nil if unavailable.
 func (s *Store) Tokens() *Token {
 	m := readObject(s.TokensPath())
 	issuer, _ := m[issuerKey].(string)
@@ -105,7 +103,7 @@ func (s *Store) Tokens() *Token {
 	}
 	t, err := parseToken(m)
 	if err != nil {
-		log.Warn().Str("server", s.name).Err(err).Msg("MCP OAuth tokens corrupt, ignoring them")
+		log.Warn().Str("server", s.name).Err(err).Msg("Corrupt MCP OAuth tokens, ignoring")
 		return nil
 	}
 	if at, ok := number(m["expires_at"]); ok {
@@ -118,7 +116,7 @@ func (s *Store) Tokens() *Token {
 	return t
 }
 
-// Keeps the tokens with their absolute expiry and the bound issuer
+// SetTokens saves tokens with their absolute expiry and bound issuer.
 func (s *Store) SetTokens(t *Token) error {
 	payload := t.object()
 	if !t.Expiry.IsZero() {
@@ -133,21 +131,21 @@ func (s *Store) SetTokens(t *Token) error {
 	return writeObject(s.TokensPath(), payload)
 }
 
-// Issuer the loaded tokens were minted by
+// LoadedIssuer returns the issuer recorded on the loaded token file.
 func (s *Store) LoadedIssuer() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.loaded
 }
 
-// Issuer stamped on later token writes
+// Bind sets the issuer recorded on subsequent SetTokens writes.
 func (s *Store) Bind(issuer string) {
 	s.mu.Lock()
 	s.bound = issuer
 	s.mu.Unlock()
 }
 
-// Stamps the issuer on a token file written before issuers were recorded
+// StampIssuer writes issuer to token files that do not yet record one.
 func (s *Store) StampIssuer(issuer string) {
 	m := readObject(s.TokensPath())
 	if m == nil || m[issuerKey] != nil {
@@ -161,7 +159,7 @@ func (s *Store) StampIssuer(issuer string) {
 	}
 }
 
-// Drops the refresh token, for tokens minted by an issuer no longer in use
+// StripRefresh removes refresh_token from the stored token file.
 func (s *Store) StripRefresh() {
 	m := readObject(s.TokensPath())
 	if m == nil {
@@ -171,7 +169,7 @@ func (s *Store) StripRefresh() {
 	writeObject(s.TokensPath(), m)
 }
 
-// Client registration kept, nil when none is
+// Client loads the stored client registration, or nil if unavailable.
 func (s *Store) Client() *ClientInfo {
 	m := readObject(s.clientPath())
 	if m == nil {
@@ -179,7 +177,7 @@ func (s *Store) Client() *ClientInfo {
 	}
 	info, err := parseClientInfo(m)
 	if err != nil {
-		log.Warn().Str("server", s.name).Err(err).Msg("MCP OAuth client registration corrupt, ignoring it")
+		log.Warn().Str("server", s.name).Err(err).Msg("Corrupt MCP OAuth client registration, ignoring")
 		return nil
 	}
 	return info
@@ -189,12 +187,12 @@ func (s *Store) SetClient(info *ClientInfo) error {
 	return writeObject(s.clientPath(), info.object())
 }
 
-// Removes the client registration the authorization server refused, so the next sign in registers again. false when there was none
+// DropClient removes the stored client registration and reports whether it existed.
 func (s *Store) DropClient() bool {
 	return os.Remove(s.clientPath()) == nil
 }
 
-// Authorization server metadata kept, nil when none is
+// Metadata loads stored authorization server metadata, or nil if unavailable.
 func (s *Store) Metadata() *ServerMetadata {
 	m := readObject(s.metaPath())
 	if m == nil {
@@ -211,7 +209,7 @@ func (s *Store) SetMetadata(md *ServerMetadata) error {
 	return writeObject(s.metaPath(), md.raw)
 }
 
-// Remembers that the authorization server refused the client ID metadata document
+// MarkCIMDRejected records that the authorization server rejected CIMD.
 func (s *Store) MarkCIMDRejected() {
 	fsx.Write(s.cimdPath(), nil, 0o600)
 }
@@ -220,14 +218,12 @@ func (s *Store) CIMDRejected() bool {
 	return fsx.Exists(s.cimdPath())
 }
 
-// Whether a token file is kept
+// HasTokens reports whether a token file exists.
 func (s *Store) HasTokens() bool {
 	return fsx.Exists(s.TokensPath())
 }
 
-// Moves the server's sign-in to the server of the name to, as a server renamed keeps it: its tokens, its client registration, the
-// authorization server's metadata and whether the server refused the client ID metadata document. Refused while that server has a sign-in
-// of its own
+// Move renames all OAuth state files for a server, failing if the target server already has state.
 func (s *Store) Move(to string) error {
 	next := NewStore(s.dir, to)
 	pairs := [][2]string{{s.TokensPath(), next.TokensPath()}, {s.clientPath(), next.clientPath()}, {s.metaPath(), next.metaPath()},
@@ -237,7 +233,7 @@ func (s *Store) Move(to string) error {
 			return nil
 		}
 		if _, err := os.Stat(pair[1]); err == nil {
-			return errors.New("The MCP server " + to + " already has its own sign-in, so " + s.name + " was not renamed.")
+			return errors.New("MCP server " + to + " already has OAuth state, so " + s.name + " was not renamed.")
 		}
 	}
 	var errs []error
@@ -252,7 +248,7 @@ func (s *Store) Move(to string) error {
 	return errors.Join(errs...)
 }
 
-// Removes the tokens and registration, and the metadata unless kept
+// Remove deletes stored tokens, registration, and CIMD state (and metadata unless keepMetadata is true).
 func (s *Store) Remove(keepMetadata bool) error {
 	paths := []string{s.TokensPath(), s.clientPath(), s.cimdPath()}
 	if !keepMetadata {
@@ -267,8 +263,7 @@ func (s *Store) Remove(keepMetadata bool) error {
 	return errors.Join(errs...)
 }
 
-// Versions of the token and client files, to tell when another process changed them, and whether both were settled (fsx.Settled): one
-// changed a moment ago may change again without its version moving
+// Stamp captures file versions and fsx.Settled status for token and client files to detect external writes.
 type Stamp struct {
 	versions [2]string
 	settled  bool
@@ -283,12 +278,12 @@ func (s *Store) Stamp() Stamp {
 	return stamp
 }
 
-// Whether what was read under the stamp still stands under the stamp taken now: the files were settled then and have the same versions
+// Holds reports whether both files were settled and unchanged since the Stamp was taken.
 func (s Stamp) Holds(now Stamp) bool {
 	return s.settled && s.versions == now.versions
 }
 
-// Bytes of every state file, to put them back when a trial sign in is undone
+// Snapshot reads all state files into memory for rollback.
 func (s *Store) Snapshot() map[string][]byte {
 	snap := map[string][]byte{}
 	for _, path := range []string{s.TokensPath(), s.clientPath(), s.metaPath(), s.cimdPath()} {
@@ -299,7 +294,7 @@ func (s *Store) Snapshot() map[string][]byte {
 	return snap
 }
 
-// Puts the state files back as the snapshot had them, removing those it lacked
+// Restore writes state files back from snap and deletes any files absent from snap.
 func (s *Store) Restore(snap map[string][]byte) error {
 	var errs []error
 	for _, path := range []string{s.TokensPath(), s.clientPath(), s.metaPath(), s.cimdPath()} {

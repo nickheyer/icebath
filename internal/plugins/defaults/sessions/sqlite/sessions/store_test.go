@@ -24,10 +24,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/logx"
 )
 
-// TestMain readies the process once, before any test runs: the administrator's folder of every test is a folder that does not exist and
-// no package manager is named, so no test reads the settings of the computer that runs it; the variable that the test of a database file
-// named by a variable reads is set; and the process logger writes to the log router. Nothing changes them after, so the tests that run
-// beside each other read one environment and one logger, and no test sets a variable or a logger of its own
+// TestMain configures process-wide test isolation: admin directory pointing to a nonexistent path, package managers disabled so host
+// configuration is never read, the expansion test variable set, and process logging routed through the shared log capture router.
 func TestMain(m *testing.M) {
 	dir, err := os.MkdirTemp("", "icebath-sessions-test-")
 	if err != nil {
@@ -39,32 +37,30 @@ func TestMain(m *testing.M) {
 			panic(err)
 		}
 	}
-	// The process logger keeps its level, its hooks and its fields, and writes through the router to the sink it wrote to before
+	// Preserve the process logger level, hooks, and fields while routing output to both test captures and the original sink.
 	log.Logger = log.Logger.Output(logs)
 	code := m.Run()
 	os.RemoveAll(dir)
 	os.Exit(code)
 }
 
-// logs takes every line logged through the process logger while the tests run. Each line goes on to the sink of the process, as the
-// process logger writes it, and to the capture of each test the line is about, so a test that reads what the store logged reads its own
-// lines alone while other tests log beside it
+// logs receives every log line emitted through the process logger during tests, forwarding lines both to the process sink and to any
+// per-test capture matching the line path or session ID.
 var logs = &logRouter{captures: map[*logCapture]bool{}}
 
-// logRouter hands each line written to it to the captures the line is about, and to the sink of the process
+// logRouter dispatches each log line to matching per-test captures and to the process log sink.
 type logRouter struct {
 	mu       sync.Mutex
 	captures map[*logCapture]bool
 }
 
-// WriteLevel hands the line, which zerolog writes whole in one call, to every capture it is about at its level, and writes it to the sink
-// of the process
+// WriteLevel forwards the complete log line written by zerolog to matching captures at level and writes it to the process sink.
 func (r *logRouter) WriteLevel(level zerolog.Level, line []byte) (int, error) {
 	r.route(level, line)
 	return logx.Out.WriteLevel(level, line)
 }
 
-// Write hands the line to every capture it is about at the level the line names, and writes it to the sink of the process
+// Write forwards the log line to matching captures at the parsed log level and writes it to the process sink.
 func (r *logRouter) Write(line []byte) (int, error) {
 	var named struct {
 		Level string `json:"level"`
@@ -79,7 +75,7 @@ func (r *logRouter) Write(line []byte) (int, error) {
 	return logx.Out.Write(line)
 }
 
-// route adds the line to every capture whose level it reaches and that it is about, by its path or session field
+// route adds the line to every capture matching its log level and referencing its database path or session ID.
 func (r *logRouter) route(level zerolog.Level, line []byte) {
 	var about struct {
 		Path    string `json:"path"`
@@ -97,8 +93,7 @@ func (r *logRouter) route(level zerolog.Level, line []byte) {
 	}
 }
 
-// logCapture is what one test reads of the log: the lines at its level or above about a database file in one of its folders, or about one
-// of its sessions, in the order they were logged
+// logCapture records log lines at or above level for databases under a test directory or specific sessions, preserving log order.
 type logCapture struct {
 	level    zerolog.Level
 	folders  []string
@@ -107,7 +102,7 @@ type logCapture struct {
 	out      bytes.Buffer
 }
 
-// about reports whether a line about the database file at path, or about the session, is one this capture takes
+// about reports whether a log line referencing path or session matches this capture.
 func (c *logCapture) about(path, session string) bool {
 	if session != "" && slices.Contains(c.sessions, session) {
 		return true
@@ -123,29 +118,28 @@ func (c *logCapture) about(path, session string) bool {
 	return false
 }
 
-// add appends a line to what the test reads
+// add appends a log line to the capture buffer.
 func (c *logCapture) add(line []byte) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.out.Write(line)
 }
 
-// String returns the lines captured so far
+// String returns all captured log lines.
 func (c *logCapture) String() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.out.String()
 }
 
-// Reset drops the lines captured so far
+// Reset clears the captured log buffer.
 func (c *logCapture) Reset() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.out.Reset()
 }
 
-// captureLog captures, until the test ends, the lines at level or above about a database file in the test's own folders, the folders
-// t.TempDir makes for it, or about one of the sessions
+// captureLog captures log lines at or above level for databases inside test directories or matching session IDs until test cleanup.
 func captureLog(t *testing.T, level zerolog.Level, sessions ...string) *logCapture {
 	t.Helper()
 	root := filepath.Dir(t.TempDir())
@@ -164,8 +158,7 @@ func captureLog(t *testing.T, level zerolog.Level, sessions ...string) *logCaptu
 	return c
 }
 
-// openTestStore opens a store in the settings folder dir, in a process of its own, as the server. The administrator's folder is the one
-// TestMain names
+// openTestStore opens an isolated store instance configured with dir as the settings directory using TestMain's admin directory.
 func openTestStore(t *testing.T, dir string) (*store, *running.Self) {
 	t.Helper()
 	cfg := config.New(dir)
@@ -280,31 +273,30 @@ func TestLiveForeignCreatorRemainsIsolatedAndSparedFromCleanup(t *testing.T) {
 	}
 }
 
-// TestMintedSessionIDs checks that an id the store mints carries the local second its session started and the width that upstream uses
-// at each mint site: DefaultHex for a created, branched or continued session and ImportHex for an imported session
+// TestMintedSessionIDs verifies generated session IDs include the local start timestamp (to the second) and expected hex suffix width:
+// DefaultHex for created, branched, and continued sessions, and ImportHex for imported sessions.
 func TestMintedSessionIDs(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	const layout = "20060102_150405"
-	// minted fails unless the id is a local date and time to the second, an underscore and width lowercase hex digits that KnownID
-	// accepts, and returns that date and time
+	// minted verifies the ID has a local timestamp prefix to the second, an underscore, and width lowercase hex digits accepted by KnownID,
+	// returning the parsed timestamp.
 	minted := func(id string, width int) time.Time {
 		t.Helper()
 		at, err := time.ParseInLocation(layout, id[:min(len(id), len(layout))], time.Local)
 		if err != nil || len(id) != len(layout)+1+width || id[len(layout)] != '_' || strings.Trim(id[len(layout)+1:], "0123456789abcdef") != "" ||
 			!sessions.KnownID(id) {
-			t.Fatalf("the id %q is not a date and time with %d lowercase hex digits", id, width)
+			t.Fatalf("id %q does not match timestamp + %d lowercase hex digits", id, width)
 		}
 		return at
 	}
-	// started fails unless the session id carries the second its session started. The store keeps a start in float seconds, which can
-	// round a start just before a whole second up to that second
+	// started verifies the session ID encodes the session start second (float second storage may round just-subsecond boundaries up).
 	started := func(session *sessionsv1.Session, width int) {
 		t.Helper()
 		at, start := minted(session.GetId(), width), session.GetCreated().AsTime()
 		if !at.Equal(start.Truncate(time.Second)) && (start.Nanosecond() != 0 || !at.Equal(start.Add(-time.Second))) {
-			t.Fatalf("the id %s does not carry the start %s", session.GetId(), start.Local())
+			t.Fatalf("id %s does not match start time %s", session.GetId(), start.Local())
 		}
 	}
 	created, err := st.Create(ctx, &sessionsv1.Session{Profile: "default", Source: "app"})
@@ -319,7 +311,7 @@ func TestMintedSessionIDs(t *testing.T) {
 	}
 	started(dated, sessions.DefaultHex)
 	if !strings.HasPrefix(dated.GetId(), "20260102_030405_") {
-		t.Fatalf("a session created at %s has the id %s", at, dated.GetId())
+		t.Fatalf("session created at %s got id %s", at, dated.GetId())
 	}
 	branched, err := st.Branch(ctx, &sessionsv1.BranchRequest{Id: created.GetId(), Source: "app"})
 	if err != nil {
@@ -339,7 +331,7 @@ func TestMintedSessionIDs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A continuation takes at least one message, the summary
+	// Continuing a session requires at least the summary message.
 	continued, err := st.Continue(ctx, created.GetId(), revision, &sessionsv1.Session{},
 		[]*sessionsv1.Message{{Role: sessionsv1.Role_ROLE_USER, Text: "summary", Summary: true}})
 	if err != nil {
@@ -349,9 +341,9 @@ func TestMintedSessionIDs(t *testing.T) {
 	before := time.Now().Truncate(time.Second)
 	imported, err := st.Import(ctx, "default", []*sessionsv1.Transcript{{Session: &sessionsv1.Session{Source: "import"}}})
 	if err != nil || len(imported.GetIds()) != 1 {
-		t.Fatalf("the import stored %v: %v", imported.GetIds(), err)
+		t.Fatalf("Import returned %v: %v", imported.GetIds(), err)
 	}
 	if at := minted(imported.GetIds()[0], sessions.ImportHex); at.Before(before) || at.After(time.Now()) {
-		t.Fatalf("the imported id %s does not carry the time of the import", imported.GetIds()[0])
+		t.Fatalf("imported id %s does not reflect import time", imported.GetIds()[0])
 	}
 }

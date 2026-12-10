@@ -1,6 +1,4 @@
-// The three design packs icebath carries, the Elephant-Goldfish Model, Hallmark and Impeccable: whether each is on for a profile, the tree
-// they are served from, Hallmark's scripts run on icebath's Node, Impeccable's engine and the launchers its checks run, and how often the
-// checks ran
+// Package packs manages configuration, materialization, tool execution, and check tallies for the design skill packs.
 package packs
 
 import (
@@ -28,47 +26,47 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// Names of the packs, the namespaces their skills are served under
+// Pack identifiers and skill namespaces.
 const (
 	EGM        = "egm"
 	Hallmark   = "hallmark"
 	Impeccable = "impeccable"
 )
 
-// The packs in the order they are listed
+// Names lists all design packs in display order.
 var Names = []string{EGM, Hallmark, Impeccable}
 
-// One pack as a user reads of it
+// Pack describes a design skill pack and its metadata.
 type Pack struct {
 	Name  string
 	Title string
-	// What it does, a sentence
+	// Short one-sentence summary.
 	About string
-	// Setting that switches it on
+	// Config key enabling the pack.
 	Key string
-	// What its project's manifest says of it
+	// Upstream plugin manifest metadata.
 	Manifest payload.Manifest
 }
 
-// Every pack with what its manifest says, its licence as the project records it, read once
+// List returns all design packs with metadata loaded once from embedded manifests.
 var List = sync.OnceValue(func() []Pack {
 	egm, _ := payload.Goldfish()
 	hallmark, _ := payload.Hallmark()
 	impeccable, _ := payload.Impeccable()
 	return []Pack{
 		{Name: EGM, Title: "Elephant-Goldfish Model", Key: keys[EGM], Manifest: egm,
-			About: "Drafts design documents and reviews them with reviewers that run in fresh subagents."},
+			About: "Drafts design documents and reviews them using reviewers in fresh subagents."},
 		{Name: Hallmark, Title: "Hallmark", Key: keys[Hallmark], Manifest: hallmark,
-			About: "Designs new pages that look made by a person, with themes and a lint of its rules."},
+			About: "Designs pages with human-crafted themes and enforces rules via lint."},
 		{Name: Impeccable, Title: "Impeccable", Key: keys[Impeccable], Manifest: impeccable,
-			About: "Designs, critiques and polishes interfaces, with checks of each page the agent writes."},
+			About: "Designs, critiques, and polishes interfaces with checks on agent-written pages."},
 	}
 })
 
-// Setting that switches each pack on
+// Config keys controlling each pack.
 var keys = map[string]string{EGM: designconfig.EGM, Hallmark: designconfig.Hallmark, Impeccable: designconfig.Impeccable}
 
-// The pack of the name, in any case, false for none
+// Find looks up a pack by name (case-insensitive).
 func Find(name string) (Pack, bool) {
 	for _, p := range List() {
 		if strings.EqualFold(p.Name, strings.TrimSpace(name)) {
@@ -78,18 +76,18 @@ func Find(name string) (Pack, bool) {
 	return Pack{}, false
 }
 
-// Whether the pack is on for the profile of the settings
+// On reports whether the named pack is enabled in cfg.
 func On(cfg *config.Config, name string) bool {
 	key, ok := keys[name]
 	return ok && cfg.GetBool(key)
 }
 
-// Whether a person or the profile's environment switched Impeccable's checks off
+// HooksOff reports whether Impeccable checks are disabled by settings or environment.
 func HooksOff(cfg *config.Config) bool {
 	return hooksOffEnv(cfg) || !cfg.GetBool(designconfig.ImpeccableHooks)
 }
 
-// Whether IMPECCABLE_HOOK_DISABLED in the profile's environment switches Impeccable's checks off, as it does those of its own hooks
+// hooksOffEnv reports whether IMPECCABLE_HOOK_DISABLED disables Impeccable checks.
 func hooksOffEnv(cfg *config.Config) bool {
 	switch strings.ToLower(strings.TrimSpace(cfg.Getenv(designconfig.HooksOffEnv))) {
 	case "1", "true", "yes", "on":
@@ -98,26 +96,25 @@ func hooksOffEnv(cfg *config.Config) bool {
 	return false
 }
 
-// Variables of the profile's environment that override the settings of the design packs, in sentences
+// Overrides returns human-readable notices for environment variables overriding design pack settings.
 func Overrides(cfg *config.Config) []string {
 	var out []string
 	if hooksOffEnv(cfg) {
-		out = append(out, designconfig.HooksOffEnv+" switches the checks of Impeccable off.")
+		out = append(out, designconfig.HooksOffEnv+" disables Impeccable checks.")
 	}
 	if cfg.Getenv(designconfig.EngineEnv) != "" {
-		out = append(out, designconfig.EngineEnv+" names the engine of Impeccable.")
+		out = append(out, designconfig.EngineEnv+" overrides the Impeccable engine binary.")
 	}
 	if cfg.Getenv(designconfig.HomeEnv) != "" {
-		out = append(out, designconfig.HomeEnv+" names the folder downloads of the engine are kept in.")
+		out = append(out, designconfig.HomeEnv+" overrides the Impeccable engine folder.")
 	}
 	if cfg.Getenv("IMPECCABLE_DOWNLOAD_BASE") != "" {
-		out = append(out, "IMPECCABLE_DOWNLOAD_BASE names where the engine is downloaded from.")
+		out = append(out, "IMPECCABLE_DOWNLOAD_BASE overrides the Impeccable engine download URL.")
 	}
 	return out
 }
 
-// Whether Hallmark's lint runs on what the agent writes in the folder: Hallmark on, and its lint on for every project or for a project
-// holding the folder
+// LintOn reports whether Hallmark linting is enabled for cwd globally or by project list.
 func LintOn(cfg *config.Config, cwd string) bool {
 	if !On(cfg, Hallmark) {
 		return false
@@ -128,7 +125,7 @@ func LintOn(cfg *config.Config, cwd string) bool {
 	return LintProject(cfg, cwd) != ""
 }
 
-// The project of the lint's list that holds the folder, empty for none
+// LintProject returns the configured Hallmark lint root containing cwd, or empty if none.
 func LintProject(cfg *config.Config, cwd string) string {
 	if cwd == "" {
 		return ""
@@ -142,40 +139,40 @@ func LintProject(cfg *config.Config, cwd string) string {
 	return ""
 }
 
-// The checks of the design packs that ran since icebath started, by check and how each went
+// Tally records the count for a design check and outcome.
 type Tally struct {
 	Check   string
 	Outcome string
 	Count   int
 }
 
-// What each check came to
+// Check outcome values.
 const (
-	// It told the agent what it found
+	// Check reported findings to the agent.
 	Found = "found"
-	// It found nothing to say
+	// Check reported no issues.
 	Clean = "clean"
-	// It kept a reply going until its findings are fixed
+	// Check blocked the reply until findings are resolved.
 	Held = "held"
-	// It could not run
+	// Check failed to execute.
 	Failed = "failed"
 )
 
-// Checks the packs run
+// Check identifiers.
 const (
 	ImpeccableEdit = "impeccable_edit"
 	ImpeccableStop = "impeccable_stop"
 	HallmarkLint   = "hallmark_lint"
 )
 
-// What a user calls each check, and each way it went
+// Display titles and outcome labels for check tallies.
 var (
 	CheckTitles = map[string]string{ImpeccableEdit: "Impeccable on writes", ImpeccableStop: "Impeccable before replies end",
 		HallmarkLint: "Hallmark lint"}
-	OutcomeWords = map[string]string{Found: "found something", Clean: "found nothing", Held: "kept a reply going", Failed: "failed"}
+	OutcomeWords = map[string]string{Found: "found issues", Clean: "clean", Held: "blocked reply", Failed: "failed"}
 )
 
-// The runs of each check since icebath started in words, such as 3 found something, 10 found nothing, by the check's title
+// Said returns human-readable tally summaries keyed by check title.
 func (p *Packs) Said() map[string]string {
 	said := map[string][]string{}
 	for _, t := range p.Tallies() {
@@ -188,18 +185,18 @@ func (p *Packs) Said() map[string]string {
 	return out
 }
 
-// What the plugin shares among its parts
+// Packs manages shared state for the design skill packs.
 type Packs struct {
 	terminal *terminal.Terminal
 	packages *packages.Packages
 	skills   *skills.Registry
 	mu       sync.Mutex
 	tallies  map[[2]string]int
-	// Launcher of Impeccable each session's edits ran, which the check before its reply ends runs again
+	// Last Impeccable launcher used per session, reused by the stop hook.
 	launchers map[string]launched
 }
 
-// A launcher a session's edits ran, and whether it is the tree's
+// launched records a session's launcher path and whether it belongs to the materialized tree.
 type launched struct {
 	launcher string
 	ours     bool
@@ -209,21 +206,21 @@ func New(term *terminal.Terminal, pm *packages.Packages, skillset *skills.Regist
 	return &Packs{terminal: term, packages: pm, skills: skillset, tallies: map[[2]string]int{}, launchers: map[string]launched{}}
 }
 
-// The skills host the packs are served by
+// Skills returns the skill registry.
 func (p *Packs) Skills() *skills.Registry {
 	return p.skills
 }
 
-// The tree in the folder every profile shares, written when it is not there yet
+// Tree returns the materialized design pack tree, writing it if missing.
 func (p *Packs) Tree(cfg *config.Config) (*payload.Tree, error) {
 	tree, err := payload.Materialize(cfg)
 	if err != nil {
-		return nil, fmt.Errorf("The files of the design skills could not be written to %s: %w", payload.Folder(cfg), err)
+		return nil, fmt.Errorf("failed to write design skill files to %s: %w", payload.Folder(cfg), err)
 	}
 	return tree, nil
 }
 
-// Environment the programs of the packs run in: the one the profile's commands get
+// Env returns the child process environment for pack commands.
 func (p *Packs) Env(cfg *config.Config) map[string]string {
 	if p.terminal == nil {
 		return cfg.Environ()
@@ -231,7 +228,7 @@ func (p *Packs) Env(cfg *config.Config) map[string]string {
 	return p.terminal.ChildEnv(cfg, nil)
 }
 
-// What finds and installs Impeccable's engine for the profile, for the scripts of the tree
+// Resolver returns an Impeccable engine resolver for the materialized tree.
 func (p *Packs) Resolver(cfg *config.Config) (*engine.Resolver, error) {
 	tree, err := p.Tree(cfg)
 	if err != nil {
@@ -245,11 +242,10 @@ func (p *Packs) resolver(cfg *config.Config, scripts string) *engine.Resolver {
 		Folder: strings.TrimSpace(cfg.GetString(designconfig.ImpeccableHome))}
 }
 
-// File of the folder of the trees that lists the engines icebath downloaded, which an uninstall removes
+// File tracking downloaded engine binaries for uninstallation.
 const downloads = "engines.txt"
 
-// Impeccable's engine for the profile, downloaded and checked when none is here and install is asked, a download recorded for the
-// uninstall. What the search passed over, and why none can run
+// Engine locates or (when install is true) downloads and verifies the Impeccable engine, returning skipped candidates and any error.
 func (p *Packs) Engine(ctx context.Context, cfg *config.Config, install bool) (*engine.Resolver, engine.Engine, []string, error) {
 	resolver, err := p.Resolver(cfg)
 	if err != nil {
@@ -266,7 +262,7 @@ func (p *Packs) Engine(ctx context.Context, cfg *config.Config, install bool) (*
 	return resolver, found, passed, err
 }
 
-// Adds a downloaded engine to the list the uninstall reads
+// record appends a downloaded engine path to the uninstall tracking file.
 func (p *Packs) record(cfg *config.Config, program string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -276,11 +272,11 @@ func (p *Packs) record(cfg *config.Config, program string) {
 	}
 	file := filepath.Join(payload.Folder(cfg), downloads)
 	if err := fsx.Write(file, []byte(strings.Join(append(listed, program), "\n")+"\n"), 0o600); err != nil {
-		log.Warn().Err(err).Str("file", file).Msg("design skills: the engine downloaded could not be recorded for the uninstall")
+		log.Warn().Err(err).Str("file", file).Msg("design skills: failed to record downloaded engine for uninstall")
 	}
 }
 
-// Engines icebath downloaded that are still there
+// Downloads returns existing downloaded engine paths listed in the tracking file.
 func Downloads(cfg *config.Config) []string {
 	data, err := os.ReadFile(filepath.Join(payload.Folder(cfg), downloads))
 	if err != nil {
@@ -295,8 +291,7 @@ func Downloads(cfg *config.Config) []string {
 	return out
 }
 
-// One of Hallmark's scripts run on icebath's Node with the arguments, Node installed when it is not there and the profile allows it, or
-// a user asked, which explicit says
+// Hallmark builds a command to execute a Hallmark script under Node, installing Node if explicit or auto-allowed.
 func (p *Packs) Hallmark(ctx context.Context, cfg *config.Config, explicit bool, script string, args ...string) (*exec.Cmd, error) {
 	rel, err := payload.HallmarkScript(script)
 	if err != nil {
@@ -307,16 +302,16 @@ func (p *Packs) Hallmark(ctx context.Context, cfg *config.Config, explicit bool,
 		return nil, err
 	}
 	if p.packages == nil {
-		return nil, errors.New("Hallmark's scripts run on Node, which this icebath can't install.")
+		return nil, errors.New("Hallmark scripts require Node, which cannot be installed in this environment.")
 	}
 	runner, err := p.packages.Ensure(ctx, cfg, packages.Node, packages.Ensuring{Base: p.Env(cfg), Explicit: explicit})
 	if err != nil {
-		return nil, fmt.Errorf("Hallmark's scripts run on Node, which could not be set up: %w", err)
+		return nil, fmt.Errorf("Hallmark scripts require Node, which failed to install: %w", err)
 	}
 	return runner.Command(ctx, "node", append([]string{tree.Payload(rel)}, args...)...), nil
 }
 
-// Whether Node is installed for Hallmark's scripts, never installing it, and where
+// Node returns the installed Node binary path if available, without installing it.
 func (p *Packs) Node() (string, bool) {
 	if p.packages == nil {
 		return "", false
@@ -328,11 +323,11 @@ func (p *Packs) Node() (string, bool) {
 	return installed.Binary, true
 }
 
-// Folders of skills a project keeps, where Impeccable's own installer puts the skill
+// Project skill folders searched for custom Impeccable launchers.
 var projectSkills = []string{filepath.Join(".icebath", "skills"), filepath.Join(".agents", "skills")}
 
-// The launcher of Impeccable the checks of a file in the folder run: that of the nearest project above it the profile trusts, otherwise
-// that of the profile's own skills, otherwise the tree's, which runs the engine as icebath finds it
+// Launcher returns the Impeccable launcher for start (checking trusted project folders, profile skills, and the materialized tree) and
+// whether it belongs to the materialized tree.
 func (p *Packs) Launcher(cfg *config.Config, start string) (string, bool) {
 	rel := filepath.Join("impeccable", "scripts", payload.Launcher())
 	scope := p.skills.Scope(cfg, "")
@@ -362,8 +357,7 @@ func (p *Packs) Launcher(cfg *config.Config, start string) (string, bool) {
 	return filepath.Join(tree.ImpeccableScripts(), payload.Launcher()), true
 }
 
-// The command a check of Impeccable runs: a launcher a project or the profile installed run with hook, or the engine of the tree run as
-// its launcher would run it, only when it is on this computer already, since a check never downloads it; an *engine.Error when it is not
+// Check builds a hook command for launcher without downloading the engine, returning *engine.Error if the engine is missing.
 func (p *Packs) Check(ctx context.Context, cfg *config.Config, launcher string, ours bool) (*exec.Cmd, error) {
 	if !ours {
 		cmd := exec.CommandContext(ctx, launcher, "hook")
@@ -379,7 +373,7 @@ func (p *Packs) Check(ctx context.Context, cfg *config.Config, launcher string, 
 	return resolver.Command(ctx, found, "hook"), nil
 }
 
-// Remembers the launcher a session's edits ran and whether it is the tree's, and gives them back for its check before a reply ends
+// Remember stores the launcher used for a session's edits.
 func (p *Packs) Remember(session, launcher string, ours bool) {
 	if session == "" || launcher == "" {
 		return
@@ -396,21 +390,21 @@ func (p *Packs) Remembered(session string) (string, bool) {
 	return l.launcher, l.ours
 }
 
-// Forgets what a session's edits ran, once it is over
+// Forget removes session launcher tracking.
 func (p *Packs) Forget(session string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	delete(p.launchers, session)
 }
 
-// Counts a run of a check and how it went
+// Count increments the tally for check and outcome.
 func (p *Packs) Count(check, outcome string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.tallies[[2]string{check, outcome}]++
 }
 
-// The runs of the checks since icebath started, sorted
+// Tallies returns sorted check execution tallies.
 func (p *Packs) Tallies() []Tally {
 	p.mu.Lock()
 	defer p.mu.Unlock()

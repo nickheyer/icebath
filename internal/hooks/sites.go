@@ -6,29 +6,28 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
-// A place a point is fired from: the point, the feature whose moment it is, and that moment, as a user reads them
+// Site describes where a hook point fires for display in status and diagnostics.
 type Site struct {
 	Point string
-	// Feature that fires it, such as the chat apps or the task board
+	// Feature or subsystem firing the hook point.
 	By string
-	// When it fires, such as "as a message of a chat app arrives, before who wrote it is let in"
+	// Human-readable description of when the point fires.
 	When string
 }
 
-// Registrant of a feature that fires points: the moments of its own it tells the hooks of, which the hooks screen and Doctor read, so a
-// hook set on a point nothing in this build fires is said never to run
+// Firer reports hook sites triggered by a registrant so diagnostics can warn on configured hooks that never fire.
 type Firer interface {
 	Fires() []Site
 }
 
-// The moments a feature fires points at, as a registrant of their own that sets no callback
+// Sites is a standalone Firer registrant that declares firing sites without registering callbacks.
 type Sites []Site
 
 func (Sites) Hooks(*config.Config) []Hook { return nil }
 
 func (s Sites) Fires() []Site { return s }
 
-// Every place a point is fired from, as the registrants that fire points say, those of nested registries in their place
+// Sites returns all declared hook firing sites across registered Firers and nested registries.
 func (r *Registry) Sites() []Site {
 	var out []Site
 	for _, registrant := range r.registrants {
@@ -42,7 +41,7 @@ func (r *Registry) Sites() []Site {
 	return out
 }
 
-// Places the point is fired from in this build, none for a point nothing here fires, so a hook set on it never runs
+// Fired returns all declared firing sites for the given hook point, or nil if nothing fires it.
 func (h *Hooks) Fired(point string) []Site {
 	if h == nil {
 		return nil

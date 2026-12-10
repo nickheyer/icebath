@@ -20,13 +20,10 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// watchWait is how long a test waits for what must happen at once before it fails. It only fails a test, it never paces one
+// watchWait bounds blocking test channel waits so hung tests fail promptly.
 const watchWait = 30 * time.Second
 
-// watchEngine is a context engine whose status says what status gives, and whose compressions answer by the kind of try each is: a summary,
-// a retry on the first entry of the summary model's fallback chain, or a summary built without a model. Each try's kind is kept with the
-// memory it was handed, and so is how each compression was settled and how often an attempt was put back. restored runs as an attempt is
-// put back. Every method of the engine's contract is its own, so no path the agent takes with it reaches a method nobody wrote
+// watchEngine is a mock contexts.Engine recording compression attempts, passed memories, outcomes, and snapshot restores.
 type watchEngine struct {
 	status   contexts.Status
 	answers  map[string]watchAnswer
@@ -36,11 +33,11 @@ type watchEngine struct {
 	memories []string
 	settled  []contexts.Outcome
 	restores int
-	// Closed and made again each time a try reaches the engine
+	// Recreated on each Compress call to wake entered() waiters.
 	came chan struct{}
 }
 
-// watchAnswer answers one try of a compression
+// watchAnswer handles one mock compression call.
 type watchAnswer func(ctx context.Context, env *contexts.Env, request *contexts.Request) (*contexts.Result, error)
 
 func (e *watchEngine) Bind(*contexts.Env)                      {}
@@ -106,13 +103,12 @@ func (e *watchEngine) Compress(ctx context.Context, env *contexts.Env, request *
 	e.mu.Unlock()
 	answer, ok := e.answers[kind]
 	if !ok {
-		return nil, errors.New("the test engine has no answer for a try of the kind " + kind)
+		return nil, errors.New("unexpected compression attempt kind: " + kind)
 	}
 	return answer(ctx, env, request)
 }
 
-// entered waits until the n-th try reached the engine, so the time the test then lets pass is time that try spent in it: a try the
-// watchdog gives up before its worker got that far asks the engine nothing
+// entered waits until at least n Compress calls have entered the engine.
 func (e *watchEngine) entered(t *testing.T, n int) {
 	t.Helper()
 	deadline := time.After(watchWait)
@@ -129,40 +125,40 @@ func (e *watchEngine) entered(t *testing.T, n int) {
 		select {
 		case <-came:
 		case <-deadline:
-			t.Fatalf("%d tries reached the engine, not %d", tries, n)
+			t.Fatalf("got %d attempts, want %d", tries, n)
 		}
 	}
 }
 
-// kinds returns the kind of each try made so far, in order
+// kinds returns recorded attempt kinds in order.
 func (e *watchEngine) kinds() []string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return slices.Clone(e.tries)
 }
 
-// remembered returns the memory each try was handed, in order
+// remembered returns recorded request Memory values in order.
 func (e *watchEngine) remembered() []string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return slices.Clone(e.memories)
 }
 
-// outcomes returns how each compression was settled
+// outcomes returns recorded compression settlement outcomes.
 func (e *watchEngine) outcomes() []contexts.Outcome {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return slices.Clone(e.settled)
 }
 
-// putBack returns how often an attempt was put back
+// putBack returns how many times Snapshot restore was called.
 func (e *watchEngine) putBack() int {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.restores
 }
 
-// tryOf names the kind of a try: summary, entry or deterministic, with +bypass when it skips the failure cooldown
+// tryOf classifies a compression request by summary/entry/deterministic and bypass flags.
 func tryOf(request *contexts.Request) string {
 	kind := "summary"
 	switch {
@@ -185,8 +181,7 @@ const (
 	deterministicTry = "deterministic+bypass"
 )
 
-// releaser returns the channel the test's blocked fakes wait on, and what closes it: at once when the test calls it, and as the test ends
-// at the latest, before the rig is closed, so no fake stays blocked past the test. Made after the rig, whose cleanup then runs after it
+// releaser returns a blocking channel and an idempotent close function registered on t.Cleanup.
 func releaser(t *testing.T) (<-chan struct{}, func()) {
 	t.Helper()
 	release := make(chan struct{})
@@ -195,7 +190,7 @@ func releaser(t *testing.T) (<-chan struct{}, func()) {
 	return release, let
 }
 
-// wedged answers a try that ignores its context and holds until release is closed, then returns a summary that would be stored
+// wedged blocks until release is closed, ignoring ctx, then returns a mock summary.
 func wedged(release <-chan struct{}) watchAnswer {
 	return func(context.Context, *contexts.Env, *contexts.Request) (*contexts.Result, error) {
 		<-release
@@ -203,7 +198,7 @@ func wedged(release <-chan struct{}) watchAnswer {
 	}
 }
 
-// summarized answers a try at once with a summary made the way method names
+// summarized immediately returns a mock compression result with Method set to method.
 func summarized(method string) watchAnswer {
 	return func(context.Context, *contexts.Env, *contexts.Request) (*contexts.Result, error) {
 		result := summaryResult()
@@ -212,7 +207,7 @@ func summarized(method string) watchAnswer {
 	}
 }
 
-// releasingStore is the rig's store whose coordination tells released the holder of each compression lock it let go, once it is let go
+// releasingStore wraps sessions.Store to notify released whenever a compression lock is freed.
 type releasingStore struct {
 	sessions.Store
 	released chan string
@@ -237,7 +232,7 @@ func (c releasingLocks) ReleaseCompressionLock(ctx context.Context, session, hol
 	return err
 }
 
-// watchRig returns the compress rig with the stall limit of its profile at idle, and the channel its store tells each released lock on
+// watchRig returns a compressRig configured with idle timeout and a lock-release notification channel.
 func watchRig(t *testing.T, idle string) (*ledgerRig, *run, chan string) {
 	t.Helper()
 	rig, r := compressRig(t)
@@ -249,19 +244,17 @@ func watchRig(t *testing.T, idle string) (*ledgerRig, *run, chan string) {
 	return rig, r, released
 }
 
-// stallOf returns the stall limit the watchdog reads from the settings of the run's session
+// stallOf returns the configured idle stall timeout for r.
 func stallOf(rig *ledgerRig, r *run) time.Duration {
 	return rig.a.settings(r).GetDuration(contextsconfig.IdleTimeout)
 }
 
-// engineKinds registers the context engine kinds given
+// engineKinds registers test context engine definitions.
 type engineKinds []contexts.Kind
 
 func (k engineKinds) Kinds() []contexts.Kind { return k }
 
-// withEntry has the profile's context engine summarize as a helper task whose fallback chain names one model and that sets no time limit of
-// its own, and returns the helper models a turn hands the engine. The engine is the one the agent opens for the session too, as it does
-// once a compaction is stored
+// withEntry registers a test context engine with a one-entry summary fallback chain and no per-request timeout.
 func withEntry(t *testing.T, rig *ledgerRig, engine contexts.Engine) *auxiliary.Client {
 	t.Helper()
 	task := auxiliary.Task{Name: "acme-summary"}
@@ -285,13 +278,13 @@ func withEntry(t *testing.T, rig *ledgerRig, engine contexts.Engine) *auxiliary.
 	return &auxiliary.Client{Tasks: &auxiliary.Registry{}, Config: cfg}
 }
 
-// watchReturn is what compress returned
+// watchReturn holds the result of an asynchronous compress call.
 type watchReturn struct {
 	out compressed
 	err error
 }
 
-// startCompress runs compress for the run's session on the engine on a goroutine of its own, and returns what it returns once it does
+// startCompress invokes Agent.compress in a goroutine and returns its result channel.
 func startCompress(ctx context.Context, rig *ledgerRig, r *run, env *contexts.Env, engine contexts.Engine, ask compressing) <-chan watchReturn {
 	settings := rig.a.settings(r)
 	if env == nil {
@@ -306,20 +299,19 @@ func startCompress(ctx context.Context, rig *ledgerRig, r *run, env *contexts.En
 	return done
 }
 
-// compressReturned waits for compress to return, failing the test when it does not
+// compressReturned waits for startCompress to yield its result.
 func compressReturned(t *testing.T, done <-chan watchReturn) watchReturn {
 	t.Helper()
 	select {
 	case got := <-done:
 		return got
 	case <-time.After(watchWait):
-		t.Fatal("compress did not return while the summary it gave up on was still blocked")
+		t.Fatal("timed out waiting for compress to return while summary was blocked")
 	}
 	return watchReturn{}
 }
 
-// slotsFreed waits until every slot of the compression pool is free, by taking each of them, and lets them go again: once it returns, each
-// worker the watchdog left has returned
+// slotsFreed waits until all compression pool slots can be acquired and released.
 func slotsFreed(t *testing.T, a *Agent) {
 	t.Helper()
 	deadline := time.After(watchWait)
@@ -327,7 +319,7 @@ func slotsFreed(t *testing.T, a *Agent) {
 		select {
 		case a.slots <- struct{}{}:
 		case <-deadline:
-			t.Fatalf("%d slots of the compression pool stayed taken after every summary returned", compressionSlots-i)
+			t.Fatalf("%d compression slots remained busy", compressionSlots-i)
 		}
 	}
 	for range compressionSlots {
@@ -335,7 +327,7 @@ func slotsFreed(t *testing.T, a *Agent) {
 	}
 }
 
-// lockReleased waits until the store let go of the compression lock the holder holds, failing the test when it does not
+// lockReleased waits until holder releases the session compression lock.
 func lockReleased(t *testing.T, released <-chan string, holder string) {
 	t.Helper()
 	deadline := time.After(watchWait)
@@ -346,22 +338,22 @@ func lockReleased(t *testing.T, released <-chan string, holder string) {
 				return
 			}
 		case <-deadline:
-			t.Fatalf("the compression lock %q was never let go", holder)
+			t.Fatalf("timed out waiting for compression lock %q release", holder)
 		}
 	}
 }
 
-// notReleased fails the test when the store let go of a compression lock so far
+// notReleased fails if any compression lock has been released so far.
 func notReleased(t *testing.T, released <-chan string) {
 	t.Helper()
 	select {
 	case gone := <-released:
-		t.Errorf("the lock %q was let go while the worker that kept it still ran", gone)
+		t.Errorf("compression lock %q was released while worker was still active", gone)
 	default:
 	}
 }
 
-// transcriptHeld fails the test when the rig's session no longer holds the three exchanges compressRig stored
+// transcriptHeld verifies the rig's session still retains the original 6 messages from compressRig.
 func transcriptHeld(t *testing.T, rig *ledgerRig) {
 	t.Helper()
 	held, err := rig.store.Messages(t.Context(), rig.id, sessions.Model)
@@ -369,15 +361,11 @@ func transcriptHeld(t *testing.T, rig *ledgerRig) {
 		t.Fatal(err)
 	}
 	if len(held) != 6 || held[5].GetText() != lastAnswer {
-		t.Errorf("the session holds %d messages after a summary that was given up, not the 6 it held", len(held))
+		t.Errorf("got %d messages after timed-out summary, want 6", len(held))
 	}
 }
 
-// A turn's compression whose summary hangs and ignores its context returns once the summary is given up for its silence, while that summary
-// is still blocked: the watchdog leaves a stalled worker at once instead of waiting for it, and the session goes on without a summary
-// (owner's item 1; upstream run_compress_context_with_progress_timeout returns (messages, system_prompt_fallback) and detaches the worker,
-// agent/conversation_compression.py:1112-1131 and :1262-1280; test_fence_level_retry_ladder_is_unchanged_without_a_prior_timeout,
-// tests/agent/test_compression_stall_deterministic_fallback.py:158, a worker blocked on an event the test holds)
+// Stalled workers that ignore context cancellation are detached immediately on idle timeout so the turn proceeds uncompacted.
 func TestATurnsCompressionReturnsWhileItsSummaryIsWedged(t *testing.T) {
 	t.Parallel()
 	rig, r, _ := watchRig(t, "200ms")
@@ -395,46 +383,43 @@ func TestATurnsCompressionReturnsWhileItsSummaryIsWedged(t *testing.T) {
 	clock.passes(t, stallOf(rig, r))
 	got := compressReturned(t, done)
 	if returned.Load() {
-		t.Fatal("the wedged summary returned before compress did")
+		t.Fatal("blocked worker returned before compress")
 	}
 	if got.err != nil || got.out.reason != "timeout" || got.out.stored {
-		t.Errorf("a turn whose summary was given up came to %q, stored %v (%v), not a timeout", got.out.reason, got.out.stored, got.err)
+		t.Errorf("got reason=%q, stored=%v, err=%v; want timeout", got.out.reason, got.out.stored, got.err)
 	}
 	if kinds := engine.kinds(); !slices.Equal(kinds, []string{summaryTry}) {
-		t.Errorf("the turn tried %v, not the one summary with no fallback entry or earlier stall", kinds)
+		t.Errorf("got attempts %v, want [%s]", kinds, summaryTry)
 	}
 	transcriptHeld(t, rig)
 	let()
 	slotsFreed(t, rig.a)
 	if outcomes := engine.outcomes(); len(outcomes) != 0 {
-		t.Errorf("the late result of the given-up summary was settled as %v", outcomes)
+		t.Errorf("late stalled worker settled unexpectedly: %v", outcomes)
 	}
 }
 
-// After the summary stalls, the compression is tried once on the first entry of the summary model's fallback chain and, after a stall the
-// engine counted before, once more with a summary built without a model; each retry skips the failure cooldown, and the deterministic one is
-// no fallback-entry try. The first retry whose summary compressed anything is stored (upstream _stall_retry_routes and
-// _retry_compression_after_stall, agent/conversation_compression.py:837-1000; test_second_consecutive_stall_commits_the_deterministic_fallback_summary,
-// tests/agent/test_compression_stall_deterministic_fallback.py:100)
+// After a stall, compression retries on the summary fallback entry and then (after a prior stall) deterministic fallback,
+// bypassing failure cooldowns on both retries and persisting the first successful result.
 func TestAStalledSummaryIsRetriedOnTheFallbackEntryThenWithoutAModel(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
 		name  string
 		entry func(release <-chan struct{}) watchAnswer
 		kinds []string
-		// Workers given up that still run once compress returned, each holding a slot of the pool
+		// Orphaned workers still running after compress returns (each holding one pool slot).
 		orphans int
-		// Tries given up for their silence, each after the stall limit passed
+		// Stalled attempts abandoned after idle timeout.
 		stalls int
 	}{
-		{name: "the entry recovers", entry: func(<-chan struct{}) watchAnswer { return summarized("summary") },
+		{name: "fallback entry recovers", entry: func(<-chan struct{}) watchAnswer { return summarized("summary") },
 			kinds: []string{summaryTry, entryTry}, orphans: 1, stalls: 1},
-		{name: "the entry stalls too", entry: wedged, kinds: []string{summaryTry, entryTry, deterministicTry}, orphans: 2, stalls: 2},
-		{name: "the entry compressed nothing", entry: func(<-chan struct{}) watchAnswer { return summarized("none") },
+		{name: "fallback entry stalls", entry: wedged, kinds: []string{summaryTry, entryTry, deterministicTry}, orphans: 2, stalls: 2},
+		{name: "fallback entry compressed nothing", entry: func(<-chan struct{}) watchAnswer { return summarized("none") },
 			kinds: []string{summaryTry, entryTry, deterministicTry}, orphans: 1, stalls: 1},
-		{name: "the entry failed", entry: func(<-chan struct{}) watchAnswer {
+		{name: "fallback entry failed", entry: func(<-chan struct{}) watchAnswer {
 			return func(context.Context, *contexts.Env, *contexts.Request) (*contexts.Result, error) {
-				return nil, errors.New("the fallback model failed")
+				return nil, errors.New("fallback model failed")
 			}
 		}, kinds: []string{summaryTry, entryTry, deterministicTry}, orphans: 1, stalls: 1},
 	} {
@@ -453,13 +438,13 @@ func TestAStalledSummaryIsRetriedOnTheFallbackEntryThenWithoutAModel(t *testing.
 			}
 			got := compressReturned(t, done)
 			if got.err != nil || !got.out.stored {
-				t.Errorf("the retried summary came to %q (%v), not stored", got.out.reason, got.err)
+				t.Errorf("got reason=%q, err=%v; want stored=true", got.out.reason, got.err)
 			}
 			if kinds := engine.kinds(); !slices.Equal(kinds, c.kinds) {
-				t.Errorf("the tries were %v, not %v", kinds, c.kinds)
+				t.Errorf("got attempts %v, want %v", kinds, c.kinds)
 			}
 			if n := len(rig.a.slots); n != c.orphans {
-				t.Errorf("%d slots of the pool are taken once the summary returned, not the %d its given-up workers hold", n, c.orphans)
+				t.Errorf("got %d busy pool slots, want %d orphan slots", n, c.orphans)
 			}
 			let()
 			slotsFreed(t, rig.a)
@@ -467,32 +452,30 @@ func TestAStalledSummaryIsRetriedOnTheFallbackEntryThenWithoutAModel(t *testing.
 	}
 }
 
-// A stop is no stalled route: a turn stopped while its summary runs, between a stall and its retry, or while the fallback entry runs,
-// returns the stop and starts no further try, though a fallback entry and an earlier stall would retry a stall (upstream
-// run_compress_context_with_progress_timeout, a hard interrupt ends the ladder, agent/conversation_compression.py:893-900 and :1262-1280)
+// Context cancellation terminates the retry ladder cleanly without launching subsequent retries.
 func TestNoRetryStartsAfterAStop(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
 		name string
 		idle string
-		// rig sets the engine up; stop ends the turn. waits has the test end the turn once the try it names tells entered it started
+		// rig configures the engine and cancellation trigger.
 		rig   func(engine *watchEngine, stop context.CancelFunc, entered chan<- string)
 		waits bool
 		kinds []string
-		// Tries given up for their silence before the stop, each after the stall limit passed
+		// Number of stalls simulated before cancellation.
 		stalls int
 	}{
-		{name: "during the summary", idle: "1m", waits: true, rig: func(engine *watchEngine, _ context.CancelFunc, entered chan<- string) {
+		{name: "during summary", idle: "1m", waits: true, rig: func(engine *watchEngine, _ context.CancelFunc, entered chan<- string) {
 			engine.answers[summaryTry] = func(ctx context.Context, _ *contexts.Env, _ *contexts.Request) (*contexts.Result, error) {
 				entered <- summaryTry
 				<-ctx.Done()
 				return nil, ctx.Err()
 			}
 		}, kinds: []string{summaryTry}},
-		{name: "between the stall and its retry", idle: "200ms", rig: func(engine *watchEngine, stop context.CancelFunc, _ chan<- string) {
+		{name: "between stall and retry", idle: "200ms", rig: func(engine *watchEngine, stop context.CancelFunc, _ chan<- string) {
 			engine.restored = stop
 		}, kinds: []string{summaryTry}, stalls: 1},
-		{name: "during the fallback entry", idle: "200ms", waits: true, rig: func(engine *watchEngine, _ context.CancelFunc, entered chan<- string) {
+		{name: "during fallback entry", idle: "200ms", waits: true, rig: func(engine *watchEngine, _ context.CancelFunc, entered chan<- string) {
 			engine.answers[entryTry] = func(ctx context.Context, _ *contexts.Env, _ *contexts.Request) (*contexts.Result, error) {
 				entered <- entryTry
 				<-ctx.Done()
@@ -521,16 +504,16 @@ func TestNoRetryStartsAfterAStop(t *testing.T) {
 				select {
 				case <-entered:
 				case <-time.After(watchWait):
-					t.Fatal("the try the stop is made in never started")
+					t.Fatal("timed out waiting for target attempt to start")
 				}
 				stop()
 			}
 			got := compressReturned(t, done)
 			if !errors.Is(got.err, context.Canceled) || got.out.stored {
-				t.Errorf("the stopped summary returned %v, stored %v, not the stop", got.err, got.out.stored)
+				t.Errorf("got err=%v, stored=%v; want context.Canceled", got.err, got.out.stored)
 			}
 			if kinds := engine.kinds(); !slices.Equal(kinds, c.kinds) {
-				t.Errorf("the tries were %v, not %v: a retry started after the stop", kinds, c.kinds)
+				t.Errorf("got attempts %v, want %v (retry started after cancellation)", kinds, c.kinds)
 			}
 			transcriptHeld(t, rig)
 			let()
@@ -539,23 +522,19 @@ func TestNoRetryStartsAfterAStop(t *testing.T) {
 	}
 }
 
-// A worker the watchdog left keeps its slot of the compression pool until it returns, so no more summaries run than the pool allows, and
-// lets go of it then. Left for its silence it holds no lock, so the session may be summarized again at once; left at the total ceiling
-// after its grace it keeps the session's compression lock too, so no other summary overlaps a provider call that may still be in flight,
-// and lets go of that once it returns. Either way the attempt is put back once, a summary made beside the session's work as well (upstream
-// _release_cancelled_worker, agent/conversation_compression.py:646-665 and :1090-1109, "retaining the session compression lease until it
-// exits so no new attempt overlaps it"; RV4 fault 11: a beside summary the watchdog gave up runs its snapshot restore)
+// Detached workers retain their pool slot until returning, and at ceiling overrun also retain the session compression lock
+// until exit so no overlapping compaction starts, and restoring snapshots once in both cases.
 func TestAGivenUpWorkerKeepsItsSlotAndAtTheCeilingTheLockUntilItReturns(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
 		name string
 		ask  compressing
-		// The given-up worker keeps the compression lock once compress returned
+		// Whether the detached worker retains the session compression lock after compress returns.
 		keepsLock bool
 		overran   bool
 	}{
-		{name: "left for its silence", ask: compressing{trigger: "preflight", tokens: 5000}},
-		{name: "left at the total ceiling", ask: compressing{trigger: "cleanup", beside: true, idle: time.Minute, ceiling: 50 * time.Millisecond},
+		{name: "abandoned on idle", ask: compressing{trigger: "preflight", tokens: 5000}},
+		{name: "abandoned at ceiling", ask: compressing{trigger: "cleanup", beside: true, idle: time.Minute, ceiling: 50 * time.Millisecond},
 			keepsLock: true, overran: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -566,7 +545,7 @@ func TestAGivenUpWorkerKeepsItsSlotAndAtTheCeilingTheLockUntilItReturns(t *testi
 			engine := &watchEngine{answers: map[string]watchAnswer{summaryTry: wedged(release)}}
 			done := startCompress(t.Context(), rig, r, nil, engine, c.ask)
 			engine.entered(t, 1)
-			// One that overran is given up at its total ceiling after its grace, the other once the stall limit passed
+			// Advance either the ceiling timeout or the idle stall timeout.
 			if c.overran {
 				clock.overruns(t, c.ask.ceiling)
 			} else {
@@ -574,46 +553,43 @@ func TestAGivenUpWorkerKeepsItsSlotAndAtTheCeilingTheLockUntilItReturns(t *testi
 			}
 			got := compressReturned(t, done)
 			if got.err != nil || got.out.reason != "timeout" || got.out.overran != c.overran {
-				t.Fatalf("the summary came to %q, overran %v (%v), not a timeout that overran %v", got.out.reason, got.out.overran, got.err,
+				t.Fatalf("got reason=%q, overran=%v, err=%v; want timeout with overran=%v", got.out.reason, got.out.overran, got.err,
 					c.overran)
 			}
 			if n := engine.putBack(); n != 1 {
-				t.Errorf("the attempt the watchdog gave up was put back %d times, not once", n)
+				t.Errorf("got %d snapshot restores, want 1", n)
 			}
 			if n := len(rig.a.slots); n != 1 {
-				t.Errorf("%d slots of the pool are taken while the given-up worker runs, not 1", n)
+				t.Errorf("got %d busy pool slots, want 1", n)
 			}
 			holder := lockHolder(t, rig)
 			if (holder != "") != c.keepsLock {
-				t.Errorf("while the given-up worker runs the compression lock is held by %q; the worker keeps it: %v", holder, c.keepsLock)
+				t.Errorf("lock holder=%q; want held=%v", holder, c.keepsLock)
 			}
 			if c.keepsLock {
 				notReleased(t, released)
 			}
 			let()
 			if c.keepsLock {
-				// The worker lets go of its slot before the lock, so once the lock is let go both are
+				// Worker frees its pool slot before releasing the lock.
 				lockReleased(t, released, holder)
 				if n := len(rig.a.slots); n != 0 {
-					t.Errorf("%d slots of the pool stay taken once the worker returned", n)
+					t.Errorf("%d pool slots remained busy after worker exit", n)
 				}
 				if after := lockHolder(t, rig); after != "" {
-					t.Errorf("the lock is still held by %q once the worker returned", after)
+					t.Errorf("lock still held by %q after worker exit", after)
 				}
 			}
 			slotsFreed(t, rig.a)
 			if outcomes := engine.outcomes(); len(outcomes) != 0 {
-				t.Errorf("the late result of the given-up worker was settled as %v", outcomes)
+				t.Errorf("late detached worker settled unexpectedly: %v", outcomes)
 			}
 			transcriptHeld(t, rig)
 		})
 	}
 }
 
-// A run given up at the total ceiling that never returns keeps the session's compression lock no longer than the agent runs: once the agent
-// closes, the lock is let go, so the session can be summarized again by whoever runs it next (RV4 fault 2: summaryHold.retain lets the share
-// go when the run returns, after one lock lifetime, or when the agent closes; upstream _release_cancelled_worker holds the lease only while
-// the worker can still write, agent/conversation_compression.py:646-665)
+// If a ceiling-abandoned worker hangs permanently, closing the agent releases its compression lock cleanly.
 func TestARunGivenUpAtTheCeilingLetsGoOfTheLockWhenTheAgentCloses(t *testing.T) {
 	t.Parallel()
 	rig, r, released := watchRig(t, "200ms")
@@ -626,24 +602,22 @@ func TestARunGivenUpAtTheCeilingLetsGoOfTheLockWhenTheAgentCloses(t *testing.T) 
 	clock.overruns(t, ceiling)
 	got := compressReturned(t, done)
 	if got.err != nil || got.out.reason != "timeout" || !got.out.overran {
-		t.Fatalf("the summary came to %q, overran %v (%v), not a timeout at the ceiling", got.out.reason, got.out.overran, got.err)
+		t.Fatalf("got reason=%q, overran=%v, err=%v; want ceiling timeout", got.out.reason, got.out.overran, got.err)
 	}
 	holder := lockHolder(t, rig)
 	if holder == "" {
-		t.Fatal("the run given up at the ceiling kept no compression lock while it ran")
+		t.Fatal("expected compression lock to remain held while detached worker runs")
 	}
 	notReleased(t, released)
 	rig.shut()
 	lockReleased(t, released, holder)
 	if after := lockHolder(t, rig); after != "" {
-		t.Errorf("the lock is still held by %q once the agent closed", after)
+		t.Errorf("lock still held by %q after agent close", after)
 	}
 }
 
-// A run given up at the total ceiling that never returns, in an agent that goes on running, keeps the session's compression lock for one
-// lifetime of the lock and lets go of it then, so the session can be summarized again; the run keeps its slot of the pool until it returns
-// (RV4 fault 2: summaryHold.retain lets the share go when the run returns, after one lock lifetime, or when the agent closes; upstream
-// _release_cancelled_worker holds the lease only while the worker can still write, agent/conversation_compression.py:646-665)
+// While the agent keeps running, a ceiling-abandoned worker that never returns holds the compression lock for one lock TTL
+// before releasing it, while still occupying its pool slot until return.
 func TestARunGivenUpAtTheCeilingLetsGoOfTheLockAfterOneLifetime(t *testing.T) {
 	t.Parallel()
 	rig, r, released := watchRig(t, "200ms")
@@ -662,32 +636,29 @@ func TestARunGivenUpAtTheCeilingLetsGoOfTheLockAfterOneLifetime(t *testing.T) {
 	clock.overruns(t, ceiling)
 	got := compressReturned(t, done)
 	if got.err != nil || got.out.reason != "timeout" || !got.out.overran {
-		t.Fatalf("the summary came to %q, overran %v (%v), not a timeout at the ceiling", got.out.reason, got.out.overran, got.err)
+		t.Fatalf("got reason=%q, overran=%v, err=%v; want ceiling timeout", got.out.reason, got.out.overran, got.err)
 	}
 	holder := lockHolder(t, rig)
 	if holder == "" {
-		t.Fatal("the run given up at the ceiling kept no compression lock while it ran")
+		t.Fatal("expected compression lock to remain held while detached worker runs")
 	}
-	// The share of the lock waits one lifetime of the lock on the agent's clock, and nothing let go of the lock before it passed
+	// Verify lock stays held until CompressionLockTTL elapses on the mock clock.
 	clock.awaits(t, authority.CompressionLockTTL)
 	notReleased(t, released)
 	clock.advance(authority.CompressionLockTTL)
 	lockReleased(t, released, holder)
 	if after := lockHolder(t, rig); after != "" {
-		t.Errorf("the lock is still held by %q one lifetime after the run was given up", after)
+		t.Errorf("lock still held by %q after TTL expiration", after)
 	}
 	if returned.Load() {
-		t.Fatal("the run returned, so the lock was let go for its return rather than its lifetime")
+		t.Fatal("worker returned unexpectedly; lock should have released via TTL")
 	}
 	if n := len(rig.a.slots); n != 1 {
-		t.Errorf("%d slots of the pool are taken while the run that never returned runs, not its 1", n)
+		t.Errorf("got %d busy pool slots, want 1", n)
 	}
 }
 
-// A turn stopped while its summary ignores the stop gives the summary the grace to return and no longer: compress returns the stop once the
-// grace passed, while the summary is still blocked, and the summary keeps its slot of the pool until it returns, its late result settled
-// nowhere (upstream run_compress_context_with_progress_timeout waits _CANCEL_GRACE_SECONDS for a cancelled worker, then
-// _release_cancelled_worker leaves it, agent/conversation_compression.py:646-665 and :1262-1280)
+// Cancelling compress while an uncooperative summary runs waits up to cancelGrace before returning context.Canceled and detaching the worker.
 func TestAStopWhoseSummaryIgnoresItReturnsAfterTheGrace(t *testing.T) {
 	t.Parallel()
 	rig, r, _ := watchRig(t, "200ms")
@@ -708,41 +679,39 @@ func TestAStopWhoseSummaryIgnoresItReturnsAfterTheGrace(t *testing.T) {
 	select {
 	case <-entered:
 	case <-time.After(watchWait):
-		t.Fatal("the summary never started")
+		t.Fatal("summary never started")
 	}
 	stop()
-	// The watchdog waits out the grace on the agent's clock, and compress returns nothing before it passed
+	// Wait out cancelGrace on the mock clock before expecting compress to return.
 	clock.awaits(t, cancelGrace)
 	select {
 	case got := <-done:
-		t.Fatalf("compress returned %v before the grace passed", got.err)
+		t.Fatalf("compress returned %v before cancelGrace elapsed", got.err)
 	default:
 	}
 	clock.advance(cancelGrace)
 	got := compressReturned(t, done)
 	if !errors.Is(got.err, context.Canceled) || got.out.stored {
-		t.Errorf("the stopped summary returned %v, stored %v, not the stop", got.err, got.out.stored)
+		t.Errorf("got err=%v, stored=%v; want context.Canceled", got.err, got.out.stored)
 	}
 	if returned.Load() {
-		t.Fatal("the summary returned, so compress waited for it rather than for the grace")
+		t.Fatal("summary worker returned before cancelGrace elapsed")
 	}
 	if kinds := engine.kinds(); !slices.Equal(kinds, []string{summaryTry}) {
-		t.Errorf("the tries were %v, not the one summary: a retry started after the stop", kinds)
+		t.Errorf("got attempts %v, want [%s]", kinds, summaryTry)
 	}
 	if n := len(rig.a.slots); n != 1 {
-		t.Errorf("%d slots of the pool are taken while the summary that ignored the stop runs, not its 1", n)
+		t.Errorf("got %d busy pool slots, want 1", n)
 	}
 	transcriptHeld(t, rig)
 	let()
 	slotsFreed(t, rig.a)
 	if outcomes := engine.outcomes(); len(outcomes) != 0 {
-		t.Errorf("the late result of the summary left after the grace was settled as %v", outcomes)
+		t.Errorf("late summary result settled unexpectedly: %v", outcomes)
 	}
 }
 
-// What a worker does once the watchdog gave it up reaches nothing: the headway it reports keeps no deadline alive and stamps nothing, its
-// notices tell nobody, the time it says a prompt took to read moves no deadline, and its result is neither stored nor settled (upstream
-// poison fence: CompressionCommitFence.cancel and _caller_attempt_is_current, agent/conversation_compression.py:302-310 and :398-420)
+// Poison-fenced detached workers cannot deliver late Progress, Notify, Reading calls, store mutations, or outcomes after timeout.
 func TestWhatAGivenUpWorkerDoesLaterReachesNothing(t *testing.T) {
 	t.Parallel()
 	rig, r, _ := watchRig(t, "200ms")
@@ -778,17 +747,17 @@ func TestWhatAGivenUpWorkerDoesLaterReachesNothing(t *testing.T) {
 		},
 	}
 	done := startCompress(t.Context(), rig, r, env, engine, compressing{trigger: "preflight", tokens: 5000})
-	// The stall limit is counted from the headway the worker told before it blocked, so it passes once the worker told it
+	// Stall limit starts counting from the worker's initial Progress heartbeat.
 	var worker *contexts.Env
 	select {
 	case worker = <-given:
 	case <-time.After(watchWait):
-		t.Fatal("the worker never started")
+		t.Fatal("worker never started")
 	}
 	clock.passes(t, stallOf(rig, r))
 	got := compressReturned(t, done)
 	if got.err != nil || got.out.reason != "timeout" {
-		t.Fatalf("the summary came to %q (%v), not a timeout", got.out.reason, got.err)
+		t.Fatalf("got reason=%q, err=%v; want timeout", got.out.reason, got.err)
 	}
 	worker.Progress()
 	worker.Notify("late")
@@ -797,26 +766,21 @@ func TestWhatAGivenUpWorkerDoesLaterReachesNothing(t *testing.T) {
 	slotsFreed(t, rig.a)
 	mu.Lock()
 	if progress != 1 || reading != 0 || !slices.Equal(notices, []string{"early"}) {
-		t.Errorf("the turn heard %d headway, %d prompt readings and the notices %q, not only what the worker told before it was given up",
+		t.Errorf("got progress=%d, reading=%d, notices=%q; want 1, 0, [early]",
 			progress, reading, notices)
 	}
 	mu.Unlock()
 	if outcomes := engine.outcomes(); len(outcomes) != 0 {
-		t.Errorf("the late result of the given-up worker was settled as %v", outcomes)
+		t.Errorf("late detached worker settled unexpectedly: %v", outcomes)
 	}
 	if r.sessionID() != rig.id {
-		t.Errorf("the run moved onto %s after a summary that was given up", r.sessionID())
+		t.Errorf("run moved to %s after abandoned summary", r.sessionID())
 	}
 	transcriptHeld(t, rig)
 }
 
-// A stall escalates to the summary built without a model on the first stall when the request is over the window the engine reports, whose
-// wait is then held to one idle limit, and after an earlier stall the engine counted; with neither, or with no window known, the session goes
-// on without a summary. A try that returns nothing it compressed once cut off at the deadline does not keep the escalation from running
-// (owner's item 3; upstream request_exceeds_window and escalate_deterministic, agent/conversation_compression.py:1128-1170;
-// test_over_window_request_commits_the_deterministic_fallback_on_the_first_stall, tests/agent/test_compression_stall_deterministic_fallback.py:286;
-// test_deadline_observed_by_worker_still_runs_first_stall_fallback, :184; test_fence_level_retry_ladder_is_unchanged_without_a_prior_timeout,
-// :158)
+// First stalls escalate directly to deterministic fallback when tokens exceed the engine window or after a prior stall,
+// holding over-window ceilings to one idle timeout and still escalating even if the timed-out worker returns uncompacted messages.
 func TestTheFirstStallEscalatesOverTheWindowOrAfterAnEarlierStall(t *testing.T) {
 	t.Parallel()
 	cut := func(ctx context.Context, _ *contexts.Env, request *contexts.Request) (*contexts.Result, error) {
@@ -827,24 +791,23 @@ func TestTheFirstStallEscalatesOverTheWindowOrAfterAnEarlierStall(t *testing.T) 
 		name   string
 		status contexts.Status
 		tokens int
-		// first answers the summary, nil for one wedged until the test ends
+		// Optional override for first summary attempt (nil uses wedged).
 		first  watchAnswer
 		kinds  []string
 		stored bool
-		// The first try was left at the ceiling the over-window request holds to one idle limit, still running, and keeps the lock
+		// Whether the over-window first worker stays active past the ceiling holding the compression lock.
 		keepsLock bool
-		// The first try ran past that ceiling and past the grace it then got, which is the stall limit too, rather than being given up once
-		// the stall limit passed or returning within its grace
+		// Whether the clock advances past both the single-idle ceiling and cancelGrace.
 		overran bool
 	}{
-		{name: "over the window", status: contexts.Status{Window: 1000}, tokens: 5000,
+		{name: "over window", status: contexts.Status{Window: 1000}, tokens: 5000,
 			kinds: []string{summaryTry, deterministicTry}, stored: true, keepsLock: true, overran: true},
-		{name: "over the window, cut off with nothing compressed", status: contexts.Status{Window: 1000}, tokens: 5000, first: cut,
+		{name: "over window, cut off uncompacted", status: contexts.Status{Window: 1000}, tokens: 5000, first: cut,
 			kinds: []string{summaryTry, deterministicTry}, stored: true},
-		{name: "after an earlier stall", status: contexts.Status{Window: 1000, Stalls: 1}, tokens: 500,
+		{name: "after prior stall", status: contexts.Status{Window: 1000, Stalls: 1}, tokens: 500,
 			kinds: []string{summaryTry, deterministicTry}, stored: true},
-		{name: "under the window with no earlier stall", status: contexts.Status{Window: 1000}, tokens: 500, kinds: []string{summaryTry}},
-		{name: "no window known", status: contexts.Status{}, tokens: 5000, kinds: []string{summaryTry}},
+		{name: "under window without prior stall", status: contexts.Status{Window: 1000}, tokens: 500, kinds: []string{summaryTry}},
+		{name: "unknown window", status: contexts.Status{}, tokens: 5000, kinds: []string{summaryTry}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -866,14 +829,14 @@ func TestTheFirstStallEscalatesOverTheWindowOrAfterAnEarlierStall(t *testing.T) 
 			}
 			got := compressReturned(t, done)
 			if got.err != nil || got.out.stored != c.stored || (!c.stored && got.out.reason != "timeout") {
-				t.Errorf("the summary came to %q, stored %v (%v), not stored %v", got.out.reason, got.out.stored, got.err, c.stored)
+				t.Errorf("got reason=%q, stored=%v, err=%v; want stored=%v", got.out.reason, got.out.stored, got.err, c.stored)
 			}
 			if kinds := engine.kinds(); !slices.Equal(kinds, c.kinds) {
-				t.Errorf("the tries were %v, not %v", kinds, c.kinds)
+				t.Errorf("got attempts %v, want %v", kinds, c.kinds)
 			}
 			holder := lockHolder(t, rig)
 			if (holder != "") != c.keepsLock {
-				t.Errorf("once the summary returned the compression lock is held by %q; a worker left at the ceiling keeps it: %v", holder,
+				t.Errorf("lock holder=%q; want ceiling worker held=%v", holder,
 					c.keepsLock)
 			}
 			let()

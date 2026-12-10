@@ -18,33 +18,32 @@ import (
 )
 
 const (
-	// Where a container finds the egress proxy's certificate authority
+	// Container path for the egress proxy CA certificate.
 	containerCA = "/etc/ssl/certs/icebath-egress-ca.crt"
-	// Stands for the NODE_OPTIONS flag the proxy needs, put into NODE_OPTIONS once merged
+	// Temporary key storing the NODE_OPTIONS flag required by the egress proxy.
 	nodeOptionsAppend = "_ICEBATH_EGRESS_NODE_OPTIONS_APPEND"
 )
 
-// Variables that route a sandbox's traffic and trust, which the proxy sets
+// Environment variables controlled by the egress proxy.
 var proxyControl = []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy", "REQUESTS_CA_BUNDLE", "SSL_CERT_FILE",
 	"CURL_CA_BUNDLE", "NODE_EXTRA_CA_CERTS"}
 
-// NODE_OPTIONS flags choosing Node's certificate store, of which one holds
+// Mutually exclusive NODE_OPTIONS CA store flags.
 var caModes = []string{"--use-openssl-ca", "--use-bundled-ca"}
 
-// What the egress proxy puts into a container
+// egress stores container mounts, host entries, and environment overrides for the egress proxy.
 type egress struct {
-	// Mount of the certificate authority, variables pointing traffic and trust at the proxy and swapping keys for tokens, and the host
-	// entry reaching the proxy
+	// CA mount, proxy environment overrides, and host gateway flags.
 	volumes   []string
 	overrides map[string]string
 	hosts     []string
-	// Provider keys the proxy swaps
+	// Provider environment variable names replaced by proxy tokens.
 	keys []string
-	// A sandbox refuses to start while the proxy is not ready, and its settings may not undo the proxy
+	// Fail container startup and disallow conflicting settings if the proxy is unavailable.
 	enforce bool
 }
 
-// What the proxy puts into the profile's containers. Nothing when it is off or, not enforced, not ready
+// egressOf builds container proxy settings from the terminal proxy state.
 func egressOf(proxy terminal.Proxy) (egress, error) {
 	if !proxy.Enabled {
 		return egress{enforce: true}, nil
@@ -58,14 +57,13 @@ func egressOf(proxy terminal.Proxy) (egress, error) {
 	}
 	switch {
 	case !proxy.Configured:
-		return degraded("The key proxy is on but not set up. Set it up in /proxy.")
+		return degraded("The key proxy is enabled but not configured. Configure it in /proxy.")
 	case !proxy.Running:
-		return degraded(fmt.Sprintf("The key proxy is on but not running on port %d. Start it in /proxy.", proxy.Port))
+		return degraded(fmt.Sprintf("The key proxy is enabled but not running on port %d. Start it in /proxy.", proxy.Port))
 	case proxy.CA == "" || !fsx.IsFile(proxy.CA):
-		return degraded(fmt.Sprintf("The CA certificate of the key proxy is missing from %s. Set the proxy up again in /proxy.", proxy.CA))
+		return degraded(fmt.Sprintf("The key proxy CA certificate is missing at %s. Reconfigure the proxy in /proxy.", proxy.CA))
 	case len(proxy.Tokens) == 0:
-		return degraded("The key proxy is set up, but its mappings.json is empty or damaged. Set it up again in /proxy to make provider " +
-			"tokens before a sandbox starts.")
+		return degraded("The key proxy is configured, but mappings.json is empty or invalid. Reconfigure it in /proxy before starting a sandbox.")
 	}
 	secure, plain := fmt.Sprintf("http://host.docker.internal:%d", proxy.Port), fmt.Sprintf("http://host.docker.internal:%d", proxy.Port+1)
 	overrides := map[string]string{
@@ -87,7 +85,7 @@ func egressOf(proxy terminal.Proxy) (egress, error) {
 		keys: keys, enforce: proxy.Enforce}, nil
 }
 
-// Label value telling containers made with the proxy, and with which of its setups, from those made without it
+// label returns a fingerprint of the egress proxy configuration for container matching.
 func (e egress) label() string {
 	if len(e.volumes) == 0 && len(e.overrides) == 0 && len(e.hosts) == 0 {
 		return "off"
@@ -97,7 +95,7 @@ func (e egress) label() string {
 	return hex.EncodeToString(sum[:])[:24]
 }
 
-// Names the proxy depends on, upper cased: its own controls, NODE_OPTIONS and every variable it sets
+// critical returns uppercased environment variable names controlled by the egress proxy.
 func (e egress) critical() map[string]bool {
 	out := map[string]bool{"NODE_OPTIONS": true}
 	for _, name := range proxyControl {
@@ -109,7 +107,7 @@ func (e egress) critical() map[string]bool {
 	return out
 }
 
-// A collision of the settings with the proxy: refused when it is enforced, warned of otherwise
+// collision returns an error when proxy enforcement is enabled, or logs a warning otherwise.
 func collision(text string, enforce bool, remedy, consequence string) error {
 	if enforce {
 		return errors.New(text + " " + remedy)
@@ -118,7 +116,7 @@ func collision(text string, enforce bool, remedy, consequence string) error {
 	return nil
 }
 
-// Refuses forwarded variables that would hand the sandbox the real values the proxy keeps out, naming them as the settings write them
+// checkForward rejects forwarded variables that expose real secret values when the proxy is active.
 func (e egress) checkForward(forward []string, words terminal.Said) error {
 	critical := e.critical()
 	var hit []string
@@ -131,13 +129,13 @@ func (e egress) checkForward(forward []string, words terminal.Said) error {
 		return nil
 	}
 	slices.Sort(hit)
-	return collision(fmt.Sprintf("Forwarded on the Docker page of /sandbox would hand the sandbox the real values of %s, which the "+
-		"key proxy keeps out.", listOf(words.All(hit))), e.enforce,
-		"Remove them from Forwarded, or turn off Required in /proxy, to let the sandbox have them.",
-		"The values passed in win over the tokens of the proxy.")
+	return collision(fmt.Sprintf("Forwarded on the Docker page of /sandbox would expose real values for %s, bypassing the key proxy.",
+		listOf(words.All(hit))), e.enforce,
+		"Remove them from Forwarded, or disable Required in /proxy.",
+		"Forwarded values override proxy tokens.")
 }
 
-// Refuses variables of the settings that would undo what the proxy sets
+// checkEnv rejects configured environment variables that override proxy settings.
 func (e egress) checkEnv(env map[string]string) error {
 	keys := map[string]bool{}
 	for _, name := range e.keys {
@@ -169,15 +167,15 @@ func (e egress) checkEnv(env map[string]string) error {
 		return nil
 	}
 	slices.Sort(hit)
-	return collision(fmt.Sprintf("Variables on the Docker page of /sandbox set %s, which the key proxy sets itself.", listOf(hit)), e.enforce,
-		"Remove them from Variables, or turn off Required in /proxy, to let your values win.",
-		"Your values win, so sandbox traffic does not go through the proxy.")
+	return collision(fmt.Sprintf("Variables on the Docker page of /sandbox set %s, which the key proxy manages.", listOf(hit)), e.enforce,
+		"Remove them from Variables, or disable Required in /proxy, to use your values.",
+		"Configured values override the proxy and bypass it.")
 }
 
-// Shorthand flags of docker run taking no value, which may lead a cluster ending in e
+// Single-letter docker run flags that take no argument, before -e in a flag cluster.
 const boolShorthands = "ditPq"
 
-// Kind of an extra flag that sets variables, env or env-file, with the value it carries inline
+// envFlag parses --env, --env-file, or -e flags and returns any inline value.
 func envFlag(arg string) (kind string, inline *string, ok bool) {
 	if strings.HasPrefix(arg, "--") {
 		flag, value, hasValue := strings.Cut(arg, "=")
@@ -208,7 +206,7 @@ func envFlag(arg string) (kind string, inline *string, ok bool) {
 	return "", nil, false
 }
 
-// Refuses extra flags that set what the proxy depends on or pick another network, naming them as the settings write them
+// checkExtra rejects ExtraArgs flags that override proxy-controlled variables or network modes.
 func (e egress) checkExtra(extra []string, words terminal.Said) error {
 	critical := e.critical()
 	seen := map[string]bool{}
@@ -253,11 +251,11 @@ func (e egress) checkExtra(extra []string, words terminal.Said) error {
 	slices.Sort(hit)
 	return collision(fmt.Sprintf("Flags on the Docker page of /sandbox set %s, which the key proxy controls.", listOf(words.All(hit))),
 		e.enforce,
-		"Remove those flags, or turn off Required in /proxy, to let them through.",
-		"The extra flags may send sandbox traffic around the proxy.")
+		"Remove those flags, or disable Required in /proxy.",
+		"Extra flags may bypass the proxy.")
 }
 
-// Variables of the settings merged with the proxy's, the proxy's winning when it is enforced, and the NODE_OPTIONS flag it needs put in
+// merge combines configured variables with proxy overrides and ensures NODE_OPTIONS includes the required CA flag.
 func (e egress) merge(env map[string]string) map[string]string {
 	merged := map[string]string{}
 	first, second := e.overrides, env
@@ -303,7 +301,7 @@ func (e egress) merge(env map[string]string) map[string]string {
 	return merged
 }
 
-// A list of names as messages show it, each quoted, the last after "and"
+// listOf formats items as a quoted, comma-separated list with "and".
 func listOf(items []string) string {
 	quoted := make([]string, len(items))
 	for i, item := range items {

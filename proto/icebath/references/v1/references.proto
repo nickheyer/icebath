@@ -3,33 +3,32 @@ syntax = "proto3";
 package icebath.references.v1;
 
 service ReferencesService {
-  // What a word typed after an @ in the prompt of a session completes to: the prefixes it starts, the references it matches with none,
-  // or the values of the prefix it names, such as the paths of the session's folder after @file:
+  // Autocompletes an @-reference token in a session prompt with matching prefixes or prefix values (e.g., workspace paths after @file:).
   rpc Complete(CompleteRequest) returns (CompleteResponse);
-  // Prefixes a message of the profile reads, in the order they are offered, each with what it attaches
+  // Lists supported @-reference prefixes for a profile in display order along with descriptions.
   rpc Prefixes(PrefixesRequest) returns (PrefixesResponse);
 }
 
 message CompleteRequest {
-  // Profile the session runs on, the one of the terminal for none
+  // Target profile name; defaults to the terminal's active profile if empty.
   string profile = 1;
-  // Session the prompt is of, empty for a window whose session is not made yet
+  // Target session ID, or empty for a new unsaved session.
   string session_id = 2;
-  // Word typed, from its @ to the cursor, such as @file:src/ma
+  // Partial token from "@" to the cursor, such as "@file:src/ma".
   string word = 3;
-  // Folder the session works in, read when the server knows no session of the id
+  // Working directory path used when session_id is unknown to the server.
   string directory = 4;
-  // Most offers, 30 for none
+  // Maximum number of completion suggestions; defaults to 30 when zero.
   int32 limit = 5;
 }
 
-// One completion of the word
+// Single autocomplete candidate for an @-reference token.
 message Offer {
-  // Text that replaces the word, such as @file:src/main.go
+  // Replacement text inserted for the token, such as "@file:src/main.go".
   string text = 1;
-  // What the row shows, the text when empty
+  // Display label in the completion list; defaults to text if empty.
   string display = 2;
-  // What is shown beside it, such as a size or the subject of a commit
+  // Secondary metadata shown alongside the label, such as file size or commit subject.
   string meta = 3;
 }
 
@@ -41,22 +40,22 @@ message PrefixesRequest {
   string profile = 1;
 }
 
-// A prefix a message reads
+// Supported @-reference prefix definition.
 message Prefix {
-  // Word after the @, such as file
+  // Prefix identifier following "@", such as "file".
   string name = 1;
-  // What a reference with it attaches
+  // Description of the context attached by this reference.
   string about = 2;
-  // The prefix as a user types it, such as @git:5
+  // Example typed syntax, such as "@git:5".
   string written = 3;
-  // Written alone, with no value after a colon
+  // True if used standalone without a colon-separated value.
   bool bare = 4;
-  // What brings it, such as icebath or the extension jira
+  // Source providing the prefix, such as "icebath" or an extension name.
   string from = 5;
 }
 
 message PrefixesResponse {
   repeated Prefix prefixes = 1;
-  // The settings let messages of the profile attach with @
+  // Indicates whether @-reference expansion is enabled in profile settings.
   bool enabled = 2;
 }

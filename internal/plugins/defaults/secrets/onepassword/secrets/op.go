@@ -24,31 +24,28 @@ import (
 )
 
 const (
-	// Time limit for one op call
+	// runTimeout caps a single op CLI invocation.
 	runTimeout = 30 * time.Second
-	// Time limit for the identity check
+	// whoamiTimeout caps the op whoami identity check.
 	whoamiTimeout = 10 * time.Second
 	cacheName     = "op_cache.json"
 )
 
-// Allowed lists the profile variables that an op process sees besides its sessions and its token: where op runs and keeps its data, the
-// Connect server and account, and the proxy and certificate authorities op uses to reach 1Password
+// Allowed lists the environment variables passed through to op processes.
 var Allowed = []string{"PATH", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "SystemRoot", "TMPDIR", "TMP", "TEMP", "XDG_CONFIG_HOME",
 	"XDG_RUNTIME_DIR", "OP_CONFIG_DIR", "OP_ACCOUNT", "OP_CONNECT_HOST", "OP_CONNECT_TOKEN", "OP_LOAD_DESKTOP_APP_SETTINGS", "HTTPS_PROXY",
 	"https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy", "SSL_CERT_FILE", "SSL_CERT_DIR"}
 
-// rules sorts an op failure into a kind by the words in its error. The first rule that matches wins.
+// rules maps op error text substrings to failure categories in priority order.
 var rules = []secrets.Rule{
 	{Kind: secrets.Timeout, Words: []string{"timed out", "did not answer within"}},
-	{Kind: secrets.BinaryMissing, Words: []string{"is not installed", "not a program icebath can run", "can't start"}},
+	{Kind: secrets.BinaryMissing, Words: []string{"is not installed", "not executable", "not a program icebath can run", "cannot start", "can't start"}},
 	{Kind: secrets.AuthFailed, Words: []string{"unauthorized", "not signed in", "session expired", "authentication", "401", "403"}},
 	{Kind: secrets.EmptyValue, Words: []string{"empty value"}},
 	{Kind: secrets.Network, Words: []string{"network", "connection", "resolve host", "dns"}},
 }
 
-// Find returns the op program. A pinned path is used unchanged when it is an executable file, and a pinned path that is not executable
-// gives an empty result without a search. Without a pinned path, Find searches path, the search path in the environment op runs with, at
-// this moment, and gives an empty result when op is not on that path.
+// Find returns the cleaned path to the op executable, returning "" if a pinned path is not executable or op is missing from PATH.
 func Find(pinned, path string) string {
 	found := strings.TrimSpace(pinned)
 	if found == "" {
@@ -62,7 +59,7 @@ func Find(pinned, path string) string {
 	return filepath.Clean(found)
 }
 
-// same reports whether two variable names refer to the same variable. Case does not matter on Windows.
+// same reports whether two environment variable names match, case-insensitively on Windows.
 func same(a, b string) bool {
 	if runtime.GOOS == "windows" {
 		return strings.EqualFold(a, b)
@@ -70,7 +67,7 @@ func same(a, b string) bool {
 	return a == b
 }
 
-// SearchPath returns the PATH value in the environment, and an empty path when the environment has no PATH
+// SearchPath returns the PATH value from env, or "" if missing.
 func SearchPath(env map[string]string) string {
 	for name, value := range env {
 		if same(name, "PATH") {
@@ -80,23 +77,20 @@ func SearchPath(env map[string]string) string {
 	return ""
 }
 
-// Scrub returns the error text from op without escape sequences, so a control sequence cannot hide text after a redaction marker.
-// term.StripANSI removes each whole sequence, Scrub then drops any ESC that remains, and jsonx.PyStrip trims both ends the way Python's
-// str.strip does.
+// Scrub strips ANSI escape sequences and remaining ESC bytes from op error output, then trims whitespace like Python str.strip.
 func Scrub(text string) string {
 	return jsonx.PyStrip(strings.ReplaceAll(term.StripANSI(text), "\x1b", ""))
 }
 
-// ErrorChars is the most characters of the error text from op that an error quotes, so a flood of output from op never fills a warning
+// ErrorChars caps the length of op error text included in warnings.
 const ErrorChars = 200
 
-// Quoted returns the error text from op the way an error quotes it: through Scrub, cut to its first ErrorChars characters
+// Quoted returns Scrub(text) truncated to ErrorChars.
 func Quoted(text string) string {
 	return strs.Head(Scrub(text), ErrorChars)
 }
 
-// Child returns the environment for one op call: the allowed variables and the sessions from the given environment, the token if it is
-// set, and NO_COLOR
+// Child builds the environment for an op invocation from allowed variables, active OP_SESSION_* entries, an optional token, and NO_COLOR=1.
 func Child(env map[string]string, token string) map[string]string {
 	out := map[string]string{"NO_COLOR": "1"}
 	for name, value := range env {
@@ -110,9 +104,7 @@ func Child(env map[string]string, token string) map[string]string {
 	return out
 }
 
-// Validate returns the variables bound to op:// references, with each reference in its read form, and a warning for every pair that is
-// not valid. A warning quotes the reference in the form the user wrote, with each ${NAME} kept: written has the written form by
-// variable, and a warning quotes a variable missing from written in its read form.
+// Validate filters references to valid ENV_NAME=op://... bindings and returns warnings quoting raw written forms.
 func Validate(references, written map[string]string) (map[string]string, []string) {
 	valid := map[string]string{}
 	var warnings []string
@@ -120,11 +112,11 @@ func Validate(references, written map[string]string) (map[string]string, []strin
 		reference := strings.TrimSpace(references[name])
 		switch {
 		case !config.EnvName(name):
-			warnings = append(warnings, fmt.Sprintf("%q can't be the name of a variable, so it was left out. A name is letters, digits and "+
-				"underscores, and does not start with a digit.", name))
+			warnings = append(warnings, fmt.Sprintf("%q is not a valid environment variable name and was skipped. Names must start with a "+
+				"letter or underscore and contain only letters, digits, and underscores.", name))
 		case !strings.HasPrefix(reference, "op://"):
-			warnings = append(warnings, fmt.Sprintf("%s was left out because %q is not a 1Password reference. A reference starts with op://, "+
-				"such as op://Private/OpenAI/credential.", name, said(written, name, references[name])))
+			warnings = append(warnings, fmt.Sprintf("Skipped %s because %q is not a valid 1Password reference (must start with op://, "+
+				"such as op://Private/OpenAI/credential).", name, said(written, name, references[name])))
 		default:
 			valid[name] = reference
 		}
@@ -132,7 +124,7 @@ func Validate(references, written map[string]string) (map[string]string, []strin
 	return valid, warnings
 }
 
-// said returns the reference for a variable in the form the user wrote, and the read form when the variable is missing from written
+// said returns the user-written reference string for name, falling back to read if not explicitly written.
 func said(written map[string]string, name, read string) string {
 	if text, ok := written[name]; ok {
 		return strings.TrimSpace(text)
@@ -140,19 +132,17 @@ func said(written map[string]string, name, read string) string {
 	return strings.TrimSpace(read)
 }
 
-// References returns the variables that the profile binds to references, with each variable name in its written form and each reference
-// in its read form, where every ${NAME} is replaced by the variable value. op reads these references.
+// References returns resolved variable-to-reference mappings for op to read.
 func References(cfg *config.Config) map[string]string {
 	return texts(cfg.Get(onepasswordconfig.References))
 }
 
-// WrittenReferences returns the variables that the profile binds to references, with each reference in the form the user wrote and every
-// ${NAME} kept. A user sees references in this form.
+// WrittenReferences returns raw user-written variable-to-reference mappings for display.
 func WrittenReferences(cfg *config.Config) map[string]string {
 	return texts(cfg.Written(onepasswordconfig.References))
 }
 
-// texts returns the values in a table of variables as text
+// texts converts a map of arbitrary values to string values.
 func texts(value any) map[string]string {
 	out := map[string]string{}
 	table, _ := value.(map[string]any)
@@ -166,7 +156,7 @@ func texts(value any) map[string]string {
 	return out
 }
 
-// identity returns a fingerprint over every value op uses to sign in, so another identity never reads values cached for this identity
+// identity returns a fingerprint of the active op authentication inputs to isolate cached entries.
 func identity(env map[string]string, tokenEnv string) string {
 	parts := []string{"token=" + env[tokenEnv], "account=" + env["OP_ACCOUNT"], "connect_host=" + env["OP_CONNECT_HOST"], "connect_token=" + env["OP_CONNECT_TOKEN"]}
 	for _, name := range slices.Sorted(maps.Keys(env)) {
@@ -185,15 +175,14 @@ func bindings(references map[string]string) string {
 	return secrets.Fingerprint(strings.Join(parts, "\n"))
 }
 
-// read returns the value of one reference. A failure quotes the reference through shown, the form the user wrote. Every failure is an
-// error, and so is an empty value that op returns with exit code 0.
+// read resolves one op:// reference via op read, quoting shown in errors. Empty output is treated as an error.
 func read(ctx context.Context, op, reference, shown, account, token string, env map[string]string) (string, error) {
 	argv := []string{op, "read"}
 	if account != "" {
 		argv = append(argv, "--account", account)
 	}
 	argv = append(argv, "--", reference)
-	out, err := secrets.Run(ctx, argv, Child(env, token), runTimeout, "op", fmt.Sprintf("op did not answer within %s while reading %s.",
+	out, err := secrets.Run(ctx, argv, Child(env, token), runTimeout, "op", fmt.Sprintf("op timed out after %s while reading %s.",
 		strs.Span(runTimeout), shown), nil)
 	if err != nil {
 		return "", err
@@ -202,58 +191,54 @@ func read(ctx context.Context, op, reference, shown, account, token string, env 
 		if text := Quoted(out.Stderr); text != "" {
 			return "", fmt.Errorf("1Password could not read %s: %s", shown, strs.Sentence(text))
 		}
-		return "", fmt.Errorf("op stopped with exit code %d while reading %s.", out.Code, shown)
+		return "", fmt.Errorf("op exited with code %d while reading %s.", out.Code, shown)
 	}
 	value := strings.TrimRight(out.Stdout, "\r\n")
 	if strings.TrimSpace(value) == "" {
-		return "", fmt.Errorf("1Password gave an empty value for %s.", shown)
+		return "", fmt.Errorf("1Password returned an empty value for %s.", shown)
 	}
 	return value, nil
 }
 
-// Pull is one resolution of references
+// Pull configures a single 1Password reference resolution batch.
 type Pull struct {
-	// The references by variable in their read form, which op reads, and in the form the user wrote, which warnings quote. A warning
-	// quotes a variable missing from Written in its read form
+	// References maps variable names to resolved op:// references; Written preserves raw user strings for warnings.
 	References, Written map[string]string
 	Account             string
 	TokenEnv            string
-	// The op program, and the pinned path that Find uses when Binary is empty
+	// Binary is the resolved op executable path; Pinned is the configured path used when Binary is empty.
 	Binary, Pinned string
-	// The profile folder for the cache, how long a cached pull stays valid, and whether the cache is read and written at all
+	// Dir is the profile directory for the cache; TTL and Cache control secret caching.
 	Dir   string
 	TTL   time.Duration
 	Cache bool
-	// The profile variables for the op process
+	// Env provides the profile environment variables for op.
 	Env map[string]string
 }
 
-// Store is the 1Password store that the plugin source, service and commands share
+// Store coordinates 1Password secret resolution, caching, and sign-in state.
 type Store struct {
 	registry *secrets.Registry
 	cache    *secrets.Cache
 	mu       sync.Mutex
-	// The sign-in answers from op by signInKey, kept when the store is asked what it lacks, and the count of times Forget ran, so an
-	// answer that started before a Forget is not kept
+	// signIns caches recent op whoami results; forgotten increments on Forget to discard stale results.
 	signIns   map[string]signIn
 	forgotten int
 }
 
-// signInFor is how long a sign-in answer from op is reused, in place of asking op again, when the store is asked what it lacks. The
-// 1Password app signs op in and out when the app unlocks and locks.
+// signInFor is how long cached op sign-in checks remain valid.
 const signInFor = 10 * time.Second
 
-// signInsKept is the maximum number of sign-in answers kept at once, one answer for each combination of program, account and environment
+// signInsKept bounds the in-memory sign-in cache size.
 const signInsKept = 8
 
-// signIn is a sign-in answer from op and the time op gave it
+// signIn records a cached op whoami result and its timestamp.
 type signIn struct {
 	ok bool
 	at time.Time
 }
 
-// signInKey returns a fingerprint over every input Whoami uses when it signs op in without a token argument: the program, the account
-// and every variable op sees
+// signInKey fingerprints the inputs for an op whoami call without an explicit token argument.
 func signInKey(op, account string, env map[string]string) string {
 	child := Child(env, strings.TrimSpace(env["OP_SERVICE_ACCOUNT_TOKEN"]))
 	parts := []string{"op=" + op, "account=" + account}
@@ -263,9 +248,7 @@ func signInKey(op, account string, env map[string]string) string {
 	return secrets.Fingerprint(strings.Join(parts, "\x00"))
 }
 
-// signedIn reports whether op is signed in with the account and the sessions or token in the environment, the way Whoami asks without a
-// token argument. Unless fresh is set, an answer from op within signInFor is reused in place of asking again, and a new answer is kept
-// for the next question.
+// signedIn reports whether op is authenticated with the given account or environment, caching results for signInFor unless fresh is true.
 func (s *Store) signedIn(ctx context.Context, op, account string, env map[string]string, fresh bool) bool {
 	key := signInKey(op, account, env)
 	s.mu.Lock()
@@ -276,7 +259,7 @@ func (s *Store) signedIn(ctx context.Context, op, account string, env map[string
 		return held.ok
 	}
 	_, ok = Whoami(ctx, op, account, "", env)
-	// When the request ends early, the answer from op says nothing about the sign-in
+	// Do not cache results from canceled contexts.
 	if ctx.Err() != nil {
 		return ok
 	}
@@ -297,7 +280,7 @@ func (s *Store) signedIn(ctx context.Context, op, account string, env map[string
 	return ok
 }
 
-// Forget drops the sign-in answers from op. It runs when op signs in, a token comes or goes, or the profile turns the store on or off.
+// Forget clears cached sign-in checks.
 func (s *Store) Forget() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -305,8 +288,7 @@ func (s *Store) Forget() {
 	s.forgotten++
 }
 
-// Pull returns the values of the valid references by variable, with warnings for the invalid pairs and the failed reads. Only a pull
-// with every read working goes into the cache.
+// Pull resolves valid references, caching results only when all reads succeed.
 func (s *Store) Pull(ctx context.Context, p Pull) (map[string]string, []string, error) {
 	valid, warnings := Validate(p.References, p.Written)
 	if len(valid) == 0 {
@@ -332,7 +314,7 @@ func (s *Store) Pull(ctx context.Context, p Pull) (map[string]string, []string, 
 		op = Find(p.Pinned, SearchPath(p.Env))
 	}
 	if op == "" {
-		return nil, warnings, errors.New("op, the 1Password command line tool, is not installed. " + InstallHint)
+		return nil, warnings, errors.New("The 1Password CLI (op) is not installed. " + InstallHint)
 	}
 	got := map[string]string{}
 	failed := 0
@@ -351,24 +333,24 @@ func (s *Store) Pull(ctx context.Context, p Pull) (map[string]string, []string, 
 	return got, warnings, nil
 }
 
-// Clear drops every cached resolution and every sign-in answer from op, after a new token
+// Clear invalidates the secret cache and cached sign-in state.
 func (s *Store) Clear(dir string) {
 	s.cache.Clear(dir)
 	s.Forget()
 }
 
-// Account is one 1Password account that op knows on this computer: the sign-in address and the email for the account
+// Account represents a 1Password account known to op.
 type Account struct{ Address, Email string }
 
-// Accounts returns the 1Password accounts that op knows on this computer, or an error that says why op could not list them
+// Accounts lists the 1Password accounts configured in op.
 func Accounts(ctx context.Context, op string, env map[string]string) ([]Account, error) {
 	out, err := secrets.Run(ctx, []string{op, "account", "list", "--format=json"}, Child(env, ""), whoamiTimeout, "op",
-		"op did not list its accounts within "+strs.Span(whoamiTimeout)+".", nil)
+		"op timed out after "+strs.Span(whoamiTimeout)+" while listing accounts.", nil)
 	if err != nil {
 		return nil, err
 	}
 	if out.Code != 0 {
-		return nil, fmt.Errorf("op could not list its accounts: %s", strs.Sentence(Quoted(out.Stderr)))
+		return nil, fmt.Errorf("op failed to list accounts: %s", strs.Sentence(Quoted(out.Stderr)))
 	}
 	var listed []struct {
 		URL   string `json:"url"`
@@ -376,7 +358,7 @@ func Accounts(ctx context.Context, op string, env map[string]string) ([]Account,
 	}
 	if strings.TrimSpace(out.Stdout) != "" {
 		if err := json.Unmarshal([]byte(out.Stdout), &listed); err != nil {
-			return nil, fmt.Errorf("op listed its accounts in a form icebath can't read: %v", err)
+			return nil, fmt.Errorf("op returned unreadable account JSON: %v", err)
 		}
 	}
 	accounts := make([]Account, 0, len(listed))
@@ -388,15 +370,14 @@ func Accounts(ctx context.Context, op string, env map[string]string) ([]Account,
 	return accounts, nil
 }
 
-// Whoami returns the identity op signs in as, with the given token, otherwise with the environment token or the signed in session. It
-// returns false when op is not signed in. The op process sees only the allowed variables in the environment, the same as every op call.
+// Whoami returns the signed-in identity for the given token or environment, or false if op is not signed in.
 func Whoami(ctx context.Context, op, account, token string, env map[string]string) (string, bool) {
 	argv := []string{op, "whoami"}
 	if account != "" {
 		argv = append(argv, "--account", account)
 	}
 	child := Child(env, cmp.Or(token, strings.TrimSpace(env["OP_SERVICE_ACCOUNT_TOKEN"])))
-	out, err := secrets.Run(ctx, argv, child, whoamiTimeout, "op", "op did not say who it is signed in as within "+strs.Span(whoamiTimeout)+".", nil)
+	out, err := secrets.Run(ctx, argv, child, whoamiTimeout, "op", "op timed out after "+strs.Span(whoamiTimeout)+" while checking sign-in status.", nil)
 	if err != nil || out.Code != 0 {
 		return "", false
 	}

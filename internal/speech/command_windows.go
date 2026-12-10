@@ -4,7 +4,7 @@ package speech
 
 import "syscall"
 
-// Command line handed to the shell as written, which cmd parses itself
+// commandLine passes a raw command line string for cmd.exe parsing.
 func commandLine(line string) *syscall.SysProcAttr {
 	return &syscall.SysProcAttr{CmdLine: line}
 }

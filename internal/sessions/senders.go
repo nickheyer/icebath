@@ -16,16 +16,11 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// summarizedText is what a sender tells of a rewind refused because a compression summarized its target message. It offers no retry,
-// because the same rewind is refused again
-const summarizedText = "The message to go back to was folded into a summary when the session was compressed, so nothing was rewound. " +
-	"Go back to a message after the summary instead."
+// summarizedText explains a rewind refusal when the target message was folded into a compaction summary.
+const summarizedText = "Cannot rewind to a message that was already folded into a compaction summary. Select a message after the summary instead."
 
-// Resend sends a change of a session the way every sender of one does. send gets the session as the sender read it, whose runtime
-// revision and runtime generation the change carries (Fences), or nil, which carries neither and leaves the counts to the server. A
-// refusal for revision_conflict or stale_generation says the session moved on since that read: read reads it again, and send sends the
-// change once more with what it read. Any other answer, and the answer to that second send, comes back as it came. A read that fails
-// comes back in place of the refusal, as it says why the change was not sent again.
+// Resend executes a session mutation with optimistic concurrency retry. On revision_conflict or stale_generation, it refreshes the
+// session via read and retries send once.
 func Resend[T any](ctx context.Context, session *sessionsv1.Session, read func(ctx context.Context) (*sessionsv1.Session, error),
 	send func(ctx context.Context, session *sessionsv1.Session) (T, error)) (T, error) {
 	out, err := send(ctx, session)
@@ -41,8 +36,7 @@ func Resend[T any](ctx context.Context, session *sessionsv1.Session, read func(c
 	return send(ctx, again)
 }
 
-// Fences returns the runtime revision and runtime generation of the session as a change carries them: the counts its sender read. Both
-// are nil for a nil session, which leaves the counts to the server.
+// Fences extracts the runtime revision and generation pointers from session, or returns (nil, nil) if session is nil.
 func Fences(session *sessionsv1.Session) (revision, generation *int64) {
 	if session == nil {
 		return nil, nil
@@ -50,9 +44,7 @@ func Fences(session *sessionsv1.Session) (revision, generation *int64) {
 	return new(session.GetRuntimeRevision()), new(session.GetRuntimeGeneration())
 }
 
-// Reread returns the read that Resend takes for a session of the session service: the session with the id in the profile, the profile
-// in use when empty. A ref that names another session now, such as the start of a longer id once the session itself was deleted, reads
-// as not_found.
+// Reread returns a Resend refresh callback that resolves exact session ID id in profile, returning not_found if resolved to another ID.
 func Reread(service sessionsv1connect.SessionServiceClient, id, profile string) func(ctx context.Context) (*sessionsv1.Session, error) {
 	return func(ctx context.Context) (*sessionsv1.Session, error) {
 		resolved, err := service.Resolve(ctx, &sessionsv1.ResolveRequest{Ref: id, Profile: profile})
@@ -60,23 +52,18 @@ func Reread(service sessionsv1connect.SessionServiceClient, id, profile string) 
 			return nil, err
 		}
 		if resolved.GetSession().GetId() != id {
-			return nil, fault.Refuse(fault.ReasonNotFound, "session_id", "no session has this id")
+			return nil, fault.Refuse(fault.ReasonNotFound, "session_id", "Session not found.")
 		}
 		return resolved.GetSession(), nil
 	}
 }
 
-// Clearing holds what a sender adds to the server's sentence when work in a session holds up a delete of it, each a whole sentence that
-// names the command clearing that work where the sender runs: Busy for session_busy, the inputs waiting in the session or its running
-// reply, and Lost for unknown_execution, a turn that stopped without a known outcome. An empty sentence adds nothing.
+// Clearing provides client-specific recovery guidance appended to session_busy and unknown_execution delete errors.
 type Clearing struct {
 	Busy, Lost string
 }
 
-// Told returns what a sender tells its user of err, the failure of a change of a session: the server's sentence as it came, worded in l
-// only where err did not come from the server. For a delete, which the sender gives clearing for, session_busy and unknown_execution are
-// followed by the sentence of clearing that names the command clearing that work. A rewind refused with invalid_params because a
-// compression summarized its target message, whose detail starts with authority.CompactedPrefix, says so and offers no retry.
+// Told formats err for user display, translating client-side errors via l and appending Clearing hints or summarized-rewind guidance.
 func Told(l *lang.Language, err error, clearing *Clearing) string {
 	said := rpcerr.In(l, err)
 	refusal, refused := fault.Refused(err)
@@ -93,8 +80,7 @@ func Told(l *lang.Language, err error, clearing *Clearing) string {
 	return said
 }
 
-// Tell returns err as an error that says what Told says, for a sender that hands its failure on to be worded later: a service error with
-// the code and the details of err, which keeps err under it for errors.Is and errors.As. A nil err gives nil.
+// Tell wraps err in a Connect error with Told's formatted message while preserving its Connect code, details, and underlying error chain.
 func Tell(l *lang.Language, err error, clearing *Clearing) error {
 	if err == nil {
 		return nil

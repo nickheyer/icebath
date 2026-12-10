@@ -18,8 +18,8 @@ func Register(host *backup.Backup, cfg *config.Config, gw *gateway.Gateway) {
 	host.Register(kept{config: cfg, gateway: gw})
 }
 
-// What the chat apps of the profile keep of their connections, such as the session of a WhatsApp link, and the accounts of the chat apps
-// every profile shares: credentials, which a backup that stays on this computer holds and an archive only with keys and passwords
+// Keeps returns per-profile and shared chat app state/account credential directories.
+// Both are marked Secret so they are only included in local or encrypted backups.
 func (kept) Keeps(*config.Config) []backup.Kept {
 	return []backup.Kept{
 		{Path: "gateway", Kind: backup.Secret, Title: "Chat app links"},
@@ -27,13 +27,12 @@ func (kept) Keeps(*config.Config) []backup.Kept {
 	}
 }
 
-// Nothing to let go of here: what runs for the profiles was stopped before the restore, as before a rename
+// Release is a no-op because profile processes are already stopped before restore or rename.
 func (kept) Release(backup.Scope) error {
 	return nil
 }
 
-// The connections the chat apps of the profiles keep are dropped, every profile's when what they share was restored, so each connects
-// again from the files restored, as the gateway takes a profile up again on its own
+// Restored stops active gateway connections for restored profiles so they reconnect using the restored credentials.
 func (k kept) Restored(scope backup.Scope) error {
 	names := scope.Profiles
 	if scope.Shared {
@@ -45,7 +44,7 @@ func (k kept) Restored(scope backup.Scope) error {
 	}
 	for _, name := range names {
 		if err := k.gateway.Stop(name); err != nil {
-			log.Warn().Str("profile", name).Err(err).Msg("A profile's chat apps could not be stopped for a reconnect after a restore")
+			log.Warn().Str("profile", name).Err(err).Msg("Failed to stop chat apps for reconnect after restore")
 		}
 	}
 	return nil

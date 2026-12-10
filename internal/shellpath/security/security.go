@@ -9,21 +9,20 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/shellpath"
 )
 
-// Name looked up in a folder that is no link, so Replaceable looks at the folder itself first
+// probe is a nonexistent filename used to check write permissions on the parent directory itself.
 const probe = ".icebath-probe"
 
 type checks struct {
 	shells *shellpath.ShellPath
 }
 
-// Registers the check of the folders icebath puts on the user's PATH
+// Register registers security checks for directories icebath added to PATH.
 func Register(host *security.Security, sh *shellpath.ShellPath) {
 	c := checks{shells: sh}
-	host.Register(security.Checks{{Name: "shellpath.folders", Title: "Folders icebath put on PATH", Global: true, Run: c.folders}})
+	host.Register(security.Checks{{Name: "shellpath.folders", Title: "Directories icebath added to PATH", Global: true, Run: c.folders}})
 }
 
-// Whether others may change what is in a folder icebath put first on the user's PATH, so they could put a program of their own there
-// under the name of icebath or of any command the user types, which then runs as the user
+// folders checks whether directories added to PATH can be modified by other users.
 func (c checks) folders(context.Context, *config.Config) ([]security.Finding, error) {
 	var out []security.Finding
 	for _, dir := range c.shells.Folders() {
@@ -31,17 +30,17 @@ func (c checks) folders(context.Context, *config.Config) ([]security.Finding, er
 		if err != nil || open == "" {
 			continue
 		}
-		finding := security.Finding{Key: dir, Severity: security.High, Title: "Others can put programs in a folder icebath put on PATH",
-			About: "Others may change the contents of " + open + ", which contains " + dir + ", a folder your shells search first. A program they put " +
-				"there named icebath, or named like any command you type, runs as you.",
-			Fix: "Let only you, or the administrators, change " + open + "."}
+		finding := security.Finding{Key: dir, Severity: security.High, Title: "Other users can modify a directory icebath added to PATH",
+			About: "Other users can modify " + open + ", which contains " + dir + ", a directory searched first by your shells. " +
+				"Programs placed there named icebath or matching any command you run will execute as you.",
+			Fix: "Restrict write permissions on " + open + " to you or administrators."}
 		if security.Owned(open) {
-			finding.Repairs = "Takes the right to change what is in " + open + " away from everyone but you."
+			finding.Repairs = "Removes write permissions on " + open + " for everyone except you."
 			finding.Repair = func(context.Context) (string, error) {
 				if err := security.Unwritable(open); err != nil {
 					return "", err
 				}
-				return "Only you may change what is in " + open + " now.", nil
+				return "Restricted write permissions on " + open + " to you.", nil
 			}
 		}
 		out = append(out, finding)

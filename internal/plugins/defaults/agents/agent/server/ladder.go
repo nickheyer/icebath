@@ -21,10 +21,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Guidance came while the turn waited for a failing provider, so the step is taken again with it
-var errSteered = errors.New("Guidance came while icebath waited for the provider, so the step is taken again with it.")
+// errSteered indicates user steering arrived during provider backoff, so the step must be rebuilt.
+var errSteered = errors.New("Steering arrived while waiting for the provider, retrying step.")
 
-// Kinds of failure the agent waits out, as Outlasted names them
+// Failure classification values reported in Outlasted.
 const (
 	FailureOverloaded = "overloaded"
 	FailureOutage     = "outage"
@@ -32,42 +32,42 @@ const (
 	FailureUnreached  = "unreached"
 )
 
-// Ways the waits for a failing provider end, as Outlasted names them
+// Wait outcome values reported in Outlasted.
 const (
-	// The provider answered again
+	// Provider responded successfully.
 	OutcomeRecovered = "recovered"
-	// icebath stopped waiting: its waits were spent, or what it may wait in all, or the provider takes requests again too late
+	// icebath exhausted waits or budget, or provider reset exceeds the wait limit.
 	OutcomeGaveUp = "gave_up"
-	// The user stopped the reply, steered it, sent another message or closed the session, or icebath stopped
+	// User stopped, steered, sent a new message, closed the session, or server shut down.
 	OutcomeStopped = "stopped"
 )
 
-// Name of each kind of failure that is waited out
+// failureNames maps ladder failures to Outlasted failure labels.
 var failureNames = map[ladder.Failure]string{ladder.Overloaded: FailureOverloaded, ladder.Outage: FailureOutage, ladder.Limited: FailureLimited,
 	ladder.Unreached: FailureUnreached}
 
-// A session that waits for its failing provider to take requests again
+// Outage describes a session currently waiting for a failing provider to recover.
 type Outage struct {
 	Session, Profile string
-	// What failed, as a user reads it: "OpenRouter is overloaded"
+	// User-facing failure summary, e.g. "OpenRouter is overloaded".
 	Failure string
-	// Wait it is in, counted from 1, and the waits it may take
+	// Current retry attempt (1-based) and maximum retry count.
 	Wait, Waits int
-	// When its waiting began, and when the request is tried again
+	// Time waiting started and scheduled time for the next attempt.
 	Since, Next time.Time
 }
 
-// How the waits of a session for its failing provider ended
+// Outlasted summarizes the completed backoff wait sequence for a session.
 type Outlasted struct {
 	Profile string
-	// What failed last, one of the Failure names, and how it ended, one of the Outcome names
+	// Last failure kind and final outcome (Failure* and Outcome* constants).
 	Failure, Outcome string
-	// Waits taken, and how long they took in all
+	// Number of waits performed and total elapsed wait duration.
 	Waits  int
 	Waited time.Duration
 }
 
-// Sessions that wait for a failing provider now, by session
+// outages tracks sessions currently waiting in provider backoff.
 type outages struct {
 	mu       sync.Mutex
 	sessions map[string]Outage
@@ -88,7 +88,7 @@ func (o *outages) drop(session string) {
 	delete(o.sessions, session)
 }
 
-// Sessions of the profile that wait for a failing provider now, every profile's for none, the longest waiting first
+// Outages returns active provider outages for profile (or all profiles if empty), oldest first.
 func (a *Agent) Outages(profile string) []Outage {
 	a.outages.mu.Lock()
 	var out []Outage
@@ -102,25 +102,23 @@ func (a *Agent) Outages(profile string) []Outage {
 	return out
 }
 
-// Hands over what hears of how each session's waits for a failing provider ended, such as what measures the agent
+// Outlasting registers a callback invoked when a session's backoff sequence ends.
 func (a *Agent) Outlasting(tell func(Outlasted)) {
 	a.hearing.mu.Lock()
 	defer a.hearing.mu.Unlock()
 	a.hearing.outlasted = tell
 }
 
-// What a run nobody watches allows the turns of its messages, such as a scheduled job's: when it stops waiting for them, zero for no limit
+// unwatched holds time limits and rerun policy for unattended runs such as scheduled jobs.
 type unwatched struct {
 	until time.Time
-	// The feature that sent the run runs it again later when the provider can't be reached before the model answered once, so that
-	// outage is not waited out inside the run
+	// When true, the caller can reschedule later if the provider is unreachable before any model call succeeds.
 	rerun bool
 }
 
 type unwatchedKey struct{}
 
-// The context of a run's messages, carrying what the run allows their turns when nobody watches it. The context as it is for a run a person
-// follows
+// unwatching attaches unattended limits from job to ctx, returning ctx unchanged for interactive runs.
 func unwatching(ctx context.Context, job *runs.Run) context.Context {
 	if !job.Unattended {
 		return ctx
@@ -132,8 +130,7 @@ func unwatching(ctx context.Context, job *runs.Run) context.Context {
 	return context.WithValue(ctx, unwatchedKey{}, u)
 }
 
-// Whether a provider that can't be reached is left to the feature that sent the run, which runs it again later: a run that asks so, whose
-// turn's model answered no call yet, so running it again repeats nothing it did
+// rerunLater reports whether an unreachable provider should be deferred to the caller to rerun later.
 func (a *Agent) rerunLater(ctx context.Context, r *run, failure ladder.Failure) bool {
 	u := unwatchedOf(ctx)
 	if failure != ladder.Unreached || u == nil || !u.rerun {
@@ -144,13 +141,13 @@ func (a *Agent) rerunLater(ctx context.Context, r *run, failure ladder.Failure) 
 	return r.spent.calls == r.turnCalls
 }
 
-// What the run nobody watches whose message the context is of allows its turn, nil for one a user follows
+// unwatchedOf returns the unattended limits from ctx, or nil if interactive.
 func unwatchedOf(ctx context.Context) *unwatched {
 	u, _ := ctx.Value(unwatchedKey{}).(*unwatched)
 	return u
 }
 
-// Scope of the turn of a message such a run sent: the message's own scope, then what the run allows the turn
+// scoped wraps a context factory so the returned context preserves u.
 func (u *unwatched) scoped(scope func(context.Context) context.Context) func(context.Context) context.Context {
 	return func(ctx context.Context) context.Context {
 		if scope != nil {
@@ -160,40 +157,35 @@ func (u *unwatched) scoped(scope func(context.Context) context.Context) func(con
 	}
 }
 
-// Whose time limit bounds the waits of a request, as the give-up names it
+// Labels for the time limit bounding a backoff wait.
 const (
-	limitReply    = "The reply's time limit"
-	limitRun      = "The run's time limit"
-	limitSubagent = "The subagent's idle limit"
+	limitReply    = "The reply time limit"
+	limitRun      = "The run time limit"
+	limitSubagent = "The subagent idle limit"
 )
 
-// The waits of one request for its failing provider
+// climb holds state for one request's provider backoff sequence.
 type climb struct {
 	steps *ladder.Ladder
-	// Whose time limit bounds the waits, as the give-up names it. Empty for none
+	// Active deadline limit label, or empty if none.
 	limit string
-	// The request runs for work nobody watches, whose own wait in all bounds it
+	// True for unattended runs or subagents, which use RecoveryUnattended.
 	unwatched bool
-	// Last failure waited out
+	// Most recent failure kind.
 	failure ladder.Failure
-	// Number the queue had given its last message as the waiting began, so a message the user sends after it ends the waiting
+	// Queue sequence number at wait start. Newer user messages end the wait.
 	since int
 	began time.Time
 }
 
-// Asks the model as ask does, and when that fails in a way waiting can mend once every retry, every account and every fallback model was
-// spent, waits and asks again, on the ladder of waits the settings allow: an overload, an outage, a rate limit, with or without the time it
-// lifts, and a failed connection are waited out. A refused key, a refusal of what was asked, a bad request, a model the provider lacks, a
-// request too long, credit run out and an empty reply never are. Each try after a wait walks the session's models again, its main model
-// first once its own wait after a rate limit is over. Each wait is told once in the session's notices, with what failed, when the request
-// is tried again and how the user stops it, and counts down in the line shown while the reply waits. The waiting ends early when the
-// reply is stopped, when guidance comes while the turn can take it (the step is taken again with it, errSteered), when the user sends
-// another message, which goes next, when the session is closed and when icebath stops. Gives the reply and the route that gave it
+// outlast runs ask and, on retryable provider outages or rate limits after retries and fallbacks are exhausted, backs off along the
+// configured recovery ladder. It notifies the session, updates countdown status, and stops early on cancellation, steering, new user
+// messages, or deadline exhaustion.
 func (a *Agent) outlast(ctx context.Context, r *run, settings *config.Config, instance provider.Instance, route provider.Route,
 	deadline time.Time, steerable bool, build func(provider.Instance, provider.Route) *provider.Request) (*provider.Response, provider.Route, error) {
-	// A call block is the call and the ladder's waits after it, so the recovery rungs start over once for it
+	// Reset recovery backoff state for this call block.
 	r.recovery.begin()
-	// The attempt that went out last, which the request dump of a failure the call ends on is written from
+	// The last request sent is captured so failure dumps reflect what went out.
 	last := &lastAttempt{}
 	build = last.keeping(r.withoutRefused(build))
 	var c *climb
@@ -202,17 +194,17 @@ func (a *Agent) outlast(ctx context.Context, r *run, settings *config.Config, in
 		if err == nil {
 			if c != nil {
 				label := cmp.Or(a.providerTitle(settings, served.Provider), "The provider")
-				a.tell(r, fmt.Sprintf("✓ %s answers again, after icebath waited %s.", label, strs.About(c.steps.Waited())))
+				a.tell(r, fmt.Sprintf("✓ %s is responding again after waiting %s.", label, strs.About(c.steps.Waited())))
 				a.outlasted(r, c, OutcomeRecovered)
 			}
 			return response, served, nil
 		}
-		// A stop, or guidance that came during a retry's wait, ends the waiting as it ends a wait of the ladder
+		// Stop waiting immediately on cancellation or steering.
 		if ctx.Err() != nil || errors.Is(err, errSteered) {
 			a.outlasted(r, c, OutcomeStopped)
 			return nil, served, err
 		}
-		// A correction of the person stopped the request: nothing to wait out, the step is taken again with it (redirect.go)
+		// User correction interrupted the request, so retry the step directly (redirect.go).
 		if errors.Is(err, errRedirected) {
 			a.outlasted(r, c, OutcomeStopped)
 			return nil, served, err
@@ -232,14 +224,14 @@ func (a *Agent) outlast(ctx context.Context, r *run, settings *config.Config, in
 		wait, stop := c.steps.Next(failure, reset, time.Now())
 		if stop != ladder.Going {
 			log.Warn().Str("session", r.sessionID()).Str("provider", served.Provider).Str("model", served.Model).Int("waits", c.steps.Tries()).
-				Msgf("Stopped waiting for the provider after %s: %s", strs.About(c.steps.Waited()), err)
+				Msgf("Stopped waiting for provider after %s: %s", strs.About(c.steps.Waited()), err)
 			a.outlasted(r, c, OutcomeGaveUp)
 			a.dumpFailure(r, settings, last, err)
 			return nil, served, &outwaited{err: err, label: label, waits: c.steps.Tries(), waited: c.steps.Waited(), why: c.why(stop)}
 		}
 		c.failure = failure
 		last := err
-		// A stop, guidance or a closing comes back as the error. Another message of the user as why the waiting ended
+		// Return stop, steering, or close errors directly, and return newer user message interruptions via cut.
 		cut, err := a.waitOut(ctx, r, c, failure, reset, wait, label, steerable)
 		switch {
 		case err != nil:
@@ -251,7 +243,7 @@ func (a *Agent) outlast(ctx context.Context, r *run, settings *config.Config, in
 		}
 		a.rested(ctx, r)
 		instance, route, err = a.step(ctx, r)
-		// A main route that can't be had before any request goes out moves the session onto its fallback chain
+		// Move to the fallback chain if the main route cannot be resolved.
 		if err != nil && a.unroutable(ctx, r, settings, err) {
 			instance, route, err = a.step(ctx, r)
 		}
@@ -263,9 +255,7 @@ func (a *Agent) outlast(ctx context.Context, r *run, settings *config.Config, in
 	}
 }
 
-// Bounds of the waits of a request of the session, nil when it takes none: as many as Recovery tries says, Recovery wait in all, the
-// reply's time limit. For work nobody watches, a subagent or a run such as a scheduled job's, Unattended recovery wait in all when that is
-// shorter, none at all when it is zero, and the run's time limit or the subagent's idle limit
+// climbing builds the backoff climb configuration from settings, deadline, and unattended limits, or returns nil if recovery is disabled.
 func (a *Agent) climbing(ctx context.Context, r *run, settings *config.Config, deadline time.Time) *climb {
 	tries := settings.GetInt(agentconfig.RecoveryTries)
 	if tries <= 0 {
@@ -303,7 +293,7 @@ func (a *Agent) climbing(ctx context.Context, r *run, settings *config.Config, d
 	return c
 }
 
-// Why the ladder stopped, as a sentence the give-up says after how long icebath waited. Empty where the failure says it all
+// why explains why the recovery ladder stopped waiting, or empty if self-explanatory.
 func (c *climb) why(stop ladder.Stop) string {
 	setting := "Recovery"
 	if c.unwatched {
@@ -311,19 +301,18 @@ func (c *climb) why(stop ladder.Stop) string {
 	}
 	switch stop {
 	case ladder.Spent:
-		return "That was every wait Recovery tries allows."
+		return "Maximum Recovery tries reached."
 	case ladder.Long:
-		return "That is the longest " + setting + " wait allows."
+		return "Maximum " + setting + " wait reached."
 	case ladder.Late:
-		return "It takes requests again later than " + setting + " wait lets icebath wait for it."
+		return "Provider reset exceeds " + setting + " wait."
 	case ladder.Due:
-		return cmp.Or(c.limit, limitReply) + " leaves no room to wait for it again."
+		return cmp.Or(c.limit, limitReply) + " leaves no time to retry."
 	}
 	return ""
 }
 
-// Moment by which the subagent must show progress before the agent that delegated to it gives it up, a beat of its heartbeat early: its
-// stale window, or its idle limit when shorter, from its last progress
+// idleUntil returns the deadline for a subagent to show progress, one heartbeat before its idle or stale window expires.
 func (c *child) idleUntil() time.Time {
 	window := time.Duration(staleIdle) * heartbeatEvery
 	if limit := childTimeout(c.cfg); limit > 0 {
@@ -332,10 +321,7 @@ func (c *child) idleUntil() time.Time {
 	return c.fingerprint().last.Add(window - heartbeatEvery)
 }
 
-// Waits one wait of the ladder: says once in the session's notices what failed, when the request is tried again and how the user stops
-// the waiting, and counts down in the line shown while the reply waits, the session listed among those waiting meanwhile. The waiting ends
-// early with the context's error when the reply is stopped or icebath stops, errSteered when guidance comes while the turn can take it, an
-// error saying so once the session is closed, and the sentence that says so once the user sent another message, which goes next
+// waitOut waits one backoff step, publishing outage state and countdown status while watching for stop, steering, or new user messages.
 func (a *Agent) waitOut(ctx context.Context, r *run, c *climb, failure ladder.Failure, reset, wait time.Duration, label string,
 	steerable bool) (string, error) {
 	what := strs.Capital(failedWords(failure, label, reset))
@@ -345,10 +331,10 @@ func (a *Agent) waitOut(ctx context.Context, r *run, c *climb, failure ladder.Fa
 	if th := turningOf(ctx); th != nil {
 		surface = th.Platform
 	}
-	a.tell(r, fmt.Sprintf("⏳ %s. icebath tries again in %s, at %s, wait %d of %d.%s", what, strs.Span(wait.Round(time.Second)),
+	a.tell(r, fmt.Sprintf("⏳ %s. Retrying in %s (at %s), wait %d of %d.%s", what, strs.Span(wait.Round(time.Second)),
 		next.Local().Format("15:04:05"), n, most, stopHint(surface, c.unwatched)))
 	log.Warn().Str("session", r.sessionID()).Str("failure", failureNames[failure]).Int("wait", n).Int("waits", most).
-		Msgf("Every retry and fallback failed, waiting %s before trying again", strs.Span(wait.Round(time.Second)))
+		Msgf("All retries and fallbacks failed, waiting %s before retrying", strs.Span(wait.Round(time.Second)))
 	a.outages.set(Outage{Session: r.sessionID(), Profile: r.profileName(), Failure: what, Wait: n, Waits: most, Since: c.began, Next: next})
 	defer func() {
 		a.outages.drop(r.sessionID())
@@ -359,13 +345,13 @@ func (a *Agent) waitOut(ctx context.Context, r *run, c *climb, failure ladder.Fa
 	_, err := ladder.Wait(ctx, wait, func(left time.Duration) bool {
 		switch {
 		case !a.holds(r):
-			stopped = fmt.Errorf("The session was closed while icebath waited for %s.", label)
+			stopped = fmt.Errorf("The session was closed while waiting for %s.", label)
 		case steerable && r.guided():
 			stopped = errSteered
 		case r.newer(c.since):
-			cut = fmt.Sprintf("Your next message arrived while icebath waited for %s, so it continues with that message.", label)
+			cut = fmt.Sprintf("New message arrived while waiting for %s, continuing with that message.", label)
 		default:
-			r.waiting(fmt.Sprintf("⏳ %s. Trying again in %s, wait %d of %d.", what, strs.Span(left.Round(time.Second)), n, most))
+			r.waiting(fmt.Sprintf("⏳ %s. Retrying in %s, wait %d of %d.", what, strs.Span(left.Round(time.Second)), n, most))
 			return true
 		}
 		return false
@@ -376,14 +362,14 @@ func (a *Agent) waitOut(ctx context.Context, r *run, c *climb, failure ladder.Fa
 	return cut, stopped
 }
 
-// Whether the user sent a message after the one the queue numbered since that waits in the queue now
+// newer reports whether a user message arrived after sequence since.
 func (r *run) newer(since int) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return slices.ContainsFunc(r.queue, func(q queued) bool { return q.mine() && q.seq > since })
 }
 
-// What failed, as a user reads it, lower case at its start: "OpenRouter is overloaded"
+// failedWords returns a lowercase phrase describing the provider failure.
 func failedWords(failure ladder.Failure, label string, reset time.Duration) string {
 	switch failure {
 	case ladder.Overloaded:
@@ -396,10 +382,10 @@ func failedWords(failure ladder.Failure, label string, reset time.Duration) stri
 		}
 		return label + " is limiting requests"
 	}
-	return "icebath can't reach " + label
+	return "cannot reach " + label
 }
 
-// How the user stops the waiting where the session is shown, as a sentence after the notice. None for work nobody watches
+// stopHint returns a surface-specific instruction for cancelling a backoff wait.
 func stopHint(surface string, unwatched bool) string {
 	switch {
 	case unwatched, surface == "cron":
@@ -412,9 +398,7 @@ func stopHint(surface string, unwatched bool) string {
 	return " Send /stop to stop waiting."
 }
 
-// How a request that failed is waited out, and the wait the provider gave before it takes requests again, zero when it named none: a rate
-// limit, an overload, an outage on the provider's side and a failed connection are waited out, nothing else, nor what a plugin, a hook or
-// the classifier's verdict says no retry mends, nor a request a smaller context cures
+// failureOf classifies retryable non-compressible API errors into backoff failure kinds and extracts any reset duration.
 func failureOf(err error) (ladder.Failure, time.Duration) {
 	failure, ok := errors.AsType[*provider.APIError](err)
 	if !ok || !failure.Retryable() || failure.Compressible() || failure.StatusCode == 402 {
@@ -434,7 +418,7 @@ func failureOf(err error) (ladder.Failure, time.Duration) {
 	return ladder.Never, 0
 }
 
-// Wait the provider gave before it takes requests again, in its reply or in the words of its refusal. Zero when it named none
+// resetOf returns the provider's retry-after delay from headers or error text, or 0 if none.
 func resetOf(failure *provider.APIError) time.Duration {
 	if failure.RetryAfter > 0 {
 		return failure.RetryAfter
@@ -445,7 +429,7 @@ func resetOf(failure *provider.APIError) time.Duration {
 	return 0
 }
 
-// Whether the provider said it is overloaded: HTTP 503 or 529, or its words
+// overloaded reports whether failure indicates provider overload (HTTP 503/529 or overload message).
 func overloaded(failure *provider.APIError) bool {
 	if failure.StatusCode == 503 || failure.StatusCode == 529 {
 		return true
@@ -454,8 +438,7 @@ func overloaded(failure *provider.APIError) bool {
 	return strings.Contains(words, "overloaded") || strings.Contains(words, "over capacity")
 }
 
-// Has the session walk its models again after a wait: back on its main model once its own wait after a rate limit is over, otherwise on the
-// fallback it runs on and the chain from its first entry after it. The stalled streams counted against its requests forgotten
+// rested resets failover state and transport stall counters before retrying the route chain after a backoff wait.
 func (a *Agent) rested(ctx context.Context, r *run) {
 	a.restore(ctx, r)
 	r.mu.Lock()
@@ -466,7 +449,7 @@ func (a *Agent) rested(ctx context.Context, r *run) {
 	a.transports.Rested(r.sessionID())
 }
 
-// Tells what hears of it how the waits of the session ended, for waits that were taken
+// outlasted invokes the Outlasting callback if any waits occurred.
 func (a *Agent) outlasted(r *run, c *climb, outcome string) {
 	if c == nil || c.steps.Tries() == 0 {
 		return
@@ -480,14 +463,14 @@ func (a *Agent) outlasted(r *run, c *climb, outcome string) {
 	}
 }
 
-// A request icebath stopped waiting on: the last failure, with how long icebath waited and tried again and why it stopped
+// outwaited wraps the final error with the backoff duration and stop reason.
 type outwaited struct {
 	err   error
 	label string
 	waits int
-	// Time the waits took in all, as they were set out
+	// Total elapsed wait time.
 	waited time.Duration
-	// Why the waiting ended, a whole sentence. Empty when the failure says it all
+	// Full sentence explaining why waiting stopped, or empty.
 	why string
 }
 
@@ -496,7 +479,7 @@ func (o *outwaited) Unwrap() error { return o.err }
 func (o *outwaited) Error() string {
 	text := o.why
 	if o.waits > 0 {
-		text = strings.TrimSpace(fmt.Sprintf("icebath waited %s and tried again %s, and %s still failed. %s", strs.About(o.waited),
+		text = strings.TrimSpace(fmt.Sprintf("Waited %s and retried %s, and %s still failed. %s", strs.About(o.waited),
 			strs.Count(o.waits, "time"), o.label, o.why))
 	}
 	if text == "" {

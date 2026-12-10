@@ -22,30 +22,28 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Name of the file of the bots in their folder
+// Database filename inside the bots directory.
 const fileName = "bots.db"
 
-// How long a write waits while another icebath holds the lock of the file
+// Maximum duration a write waits on SQLite lock contention.
 const lockWait = 10 * time.Second
 
-// The deliveries between the bots of this computer, kept in one file every profile and every icebath shares: each message, result and
-// answer with how it stands and which icebath follows it, the pauses of the loop guards and the ids the peers told. The file is opened the
-// first time it is needed and written one transaction at a time
+// Store manages the shared SQLite database for inter-bot deliveries, loop guard pauses, and exchange chains.
 type Store struct {
-	// Settings every profile shares, whose folder holds the file
+	// Shared config providing the base data directory.
 	config *config.Config
-	// Host that tells the user when the file was set aside
+	// Runner host notified when a corrupt or incompatible database is moved aside.
 	host *runner.Runner
-	// Held while the file is opened or closed, and over the fields below
+	// Guards database open/close state and fields below.
 	mu sync.Mutex
 	db *sql.DB
-	// Id of this icebath among the bots of other icebaths, read from the file as it opens
+	// Persistent instance ID for this icebath installation.
 	icebath string
-	// The file was closed as icebath stops, or let go of for a restore, and is opened again only once Reopen says so
+	// Prevents reopening after Close or Release until Reopen is called.
 	closed bool
-	// The file can't keep a write-ahead log where it is, warned of once
+	// Tracks whether the DELETE-journal fallback warning was already logged.
 	warned bool
-	// Closed and made anew once a write of this icebath commits
+	// Broadcast channel replaced whenever a local write transaction commits.
 	stirMu  sync.Mutex
 	stirred chan struct{}
 }
@@ -54,14 +52,14 @@ func New(cfg *config.Config, host *runner.Runner) *Store {
 	return &Store{config: cfg, host: host, stirred: make(chan struct{})}
 }
 
-// Stirred returns a channel that closes once a write of this icebath to the file commits. Another icebath's write changes Files
+// Stirred returns a channel closed when the next local write transaction commits.
 func (s *Store) Stirred() <-chan struct{} {
 	s.stirMu.Lock()
 	defer s.stirMu.Unlock()
 	return s.stirred
 }
 
-// stir closes the channel from Stirred once a write commits
+// stir closes and replaces the Stirred notification channel.
 func (s *Store) stir() {
 	s.stirMu.Lock()
 	defer s.stirMu.Unlock()
@@ -69,22 +67,22 @@ func (s *Store) stir() {
 	s.stirred = make(chan struct{})
 }
 
-// Files returns the file of the bots and its write-ahead log, which a write of another icebath changes
+// Files returns the database and WAL file paths watched for external writes.
 func (s *Store) Files() []string {
 	return []string{s.Path(), s.Path() + "-wal"}
 }
 
-// Where the file of the bots is kept, in the folder every profile shares
+// Folder returns the shared bots data directory.
 func (s *Store) Folder() string {
 	return filepath.Join(s.config.Dir(), "bots")
 }
 
-// The file of the bots, by its whole path
+// Path returns the full path to the bots SQLite database.
 func (s *Store) Path() string {
 	return filepath.Join(s.Folder(), fileName)
 }
 
-// Id of this icebath among the bots of other icebaths, which a message it sends to one of them carries
+// Icebath returns the persistent instance ID stored in the bots database.
 func (s *Store) Icebath(ctx context.Context) (string, error) {
 	if _, err := s.open(ctx); err != nil {
 		return "", err
@@ -94,7 +92,7 @@ func (s *Store) Icebath(ctx context.Context) (string, error) {
 	return s.icebath, nil
 }
 
-// Passes the write-ahead log into the file and closes it, for good
+// Close checkpoints the WAL and permanently closes the store.
 func (s *Store) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -102,12 +100,12 @@ func (s *Store) Close() error {
 	return s.shut()
 }
 
-// Closes the file for a while, as a restore writes over it, every call meanwhile refused as closed
+// Release temporarily closes the database so a restore can overwrite it.
 func (s *Store) Release() error {
 	return s.Close()
 }
 
-// Takes the file up again once a restore wrote over it, opened again the next time it is needed
+// Reopen clears the closed flag so the next operation reopens the database.
 func (s *Store) Reopen() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -118,7 +116,7 @@ func (s *Store) Reopen() error {
 	return nil
 }
 
-// Passes the write-ahead log into the file and lets go of its connections. Called holding the lock of the store
+// shut checkpoints the WAL and closes s.db. Caller must hold s.mu.
 func (s *Store) shut() error {
 	if s.db == nil {
 		return nil
@@ -126,24 +124,23 @@ func (s *Store) shut() error {
 	db := s.db
 	s.db = nil
 	if _, err := db.Exec("PRAGMA wal_checkpoint(PASSIVE)"); err != nil {
-		log.Debug().Err(err).Msg("The bot message store's write-ahead log was not checkpointed on close")
+		log.Debug().Err(err).Msg("Could not checkpoint bot message store WAL on close")
 	}
 	return db.Close()
 }
 
-// One write transaction and the time it began, which every row it writes carries
+// tx wraps a SQLite write transaction with a consistent timestamp.
 type tx struct {
 	*sql.Tx
 	now time.Time
 }
 
-// The time the transaction began as the file keeps times
+// stamp returns the transaction timestamp in Unix milliseconds.
 func (t *tx) stamp() int64 {
 	return t.now.UnixMilli()
 }
 
-// Runs the change in one IMMEDIATE transaction, tried again while another writer holds the lock up to the lock wait. The change may run
-// more than once, so it sets what it gives back again each time
+// write runs change inside an IMMEDIATE transaction, retrying lock contention up to lockWait.
 func (s *Store) write(ctx context.Context, change func(t *tx) error) error {
 	db, err := s.open(ctx)
 	if err != nil {
@@ -172,7 +169,7 @@ func (s *Store) write(ctx context.Context, change func(t *tx) error) error {
 			return plainly(s.Path(), err)
 		}
 		if time.Since(start) >= lockWait {
-			log.Warn().Dur("wait", lockWait).Msg("The bot message file stayed locked by another writer for the whole lock wait")
+			log.Warn().Dur("wait", lockWait).Msg("Bot message database remained locked for the full wait timeout")
 			return ErrBusy
 		}
 		if err := pause(ctx); err != nil {
@@ -181,7 +178,7 @@ func (s *Store) write(ctx context.Context, change func(t *tx) error) error {
 	}
 }
 
-// Runs the look on one snapshot of the file, on a connection of its own, so everything it reads is of one moment
+// read executes look inside a snapshot read transaction on a dedicated connection.
 func (s *Store) read(ctx context.Context, look func(q sqlitex.Querier) error) error {
 	db, err := s.open(ctx)
 	if err != nil {
@@ -195,12 +192,12 @@ func (s *Store) read(ctx context.Context, look func(q sqlitex.Querier) error) er
 	if _, err := conn.ExecContext(ctx, "BEGIN"); err != nil {
 		return plainly(s.Path(), err)
 	}
-	// The snapshot is let go whatever the look found, on a context that outlives the request so the connection goes back clean
+	// Always roll back the read snapshot even if ctx was cancelled so the connection returns clean.
 	defer conn.ExecContext(context.WithoutCancel(ctx), "ROLLBACK")
 	return plainly(s.Path(), look(conn))
 }
 
-// Waits 20 to 150 ms before a write tries again, less when the context ends first
+// pause sleeps 20-150 ms with jitter between lock retries.
 func pause(ctx context.Context) error {
 	timer := time.NewTimer(time.Duration(20+mathrand.IntN(131)) * time.Millisecond)
 	defer timer.Stop()
@@ -212,7 +209,7 @@ func pause(ctx context.Context) error {
 	}
 }
 
-// Whether SQLite answered that another connection holds the lock the statement needs
+// contended reports whether err is a SQLite busy/locked error.
 func contended(err error) bool {
 	var problem *sqlite.Error
 	if errors.As(err, &problem) {
@@ -223,7 +220,7 @@ func contended(err error) bool {
 	return strings.Contains(text, "database is locked") || strings.Contains(text, "database is busy")
 }
 
-// Failure of SQLite on the file of the bots said so a user can act on it, by what SQLite reported. Any other failure as it is
+// plainly translates SQLite errors into actionable user-facing messages.
 func plainly(path string, err error) error {
 	var problem *sqlite.Error
 	if !errors.As(err, &problem) {
@@ -233,26 +230,20 @@ func plainly(path string, err error) error {
 	case 5, 6:
 		return ErrBusy
 	case 3, 8, 23:
-		return fmt.Errorf("icebath can't write bot messages because the file %s or its folder is read-only for "+
-			"your user. Make them writable, then try again.", path)
+		return fmt.Errorf("icebath cannot write bot messages because %s or its folder is read-only. Make them writable and try again.", path)
 	case 10:
-		return fmt.Errorf("The disk reported an error while reading or writing the bot message file %s. Check the "+
-			"disk, then try again.", path)
+		return fmt.Errorf("Disk error while accessing bot message database %s. Check the disk and try again.", path)
 	case 11, 26:
-		return fmt.Errorf("The bot message file %s is damaged. Move it away, then open the bots again. The message store "+
-			"starts empty.", path)
+		return fmt.Errorf("The bot message database %s is corrupt. Move it aside and reopen bots to start with an empty store.", path)
 	case 13:
-		return fmt.Errorf("The disk with the bot messages is full. Free some space in %s, then try again.", filepath.Dir(path))
+		return fmt.Errorf("Disk full while writing bot messages. Free space in %s and try again.", filepath.Dir(path))
 	case 14:
-		return fmt.Errorf("icebath can't open the bot message file %s. Check that the folder %s exists and that your "+
-			"user may write to it.", path, filepath.Dir(path))
+		return fmt.Errorf("icebath cannot open bot message database %s. Verify that %s exists and is writable.", path, filepath.Dir(path))
 	}
 	return err
 }
 
-// Connections to the file of the bots, opened the first time they are needed: the folder made owner only, a damaged file or one of
-// another layout moved aside with the user told, and the file brought into the shape of the schema, one icebath of this computer at a
-// time
+// open lazily initializes the SQLite pool, handling corruption/schema recovery and instance identification.
 func (s *Store) open(ctx context.Context) (*sql.DB, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -264,26 +255,23 @@ func (s *Store) open(ctx context.Context) (*sql.DB, error) {
 	}
 	folder, path := s.Folder(), s.Path()
 	if err := os.MkdirAll(folder, 0o700); err != nil {
-		return nil, fmt.Errorf("The bots folder %s can't be created: %s Check that your user can write there.", folder,
+		return nil, fmt.Errorf("Cannot create bots folder %s: %s Check directory permissions.", folder,
 			strs.Sentence(err.Error()))
 	}
 	var db *sql.DB
 	err := sqlitex.FirstOpen(path, 5*time.Second, func(locked bool) error {
 		if !locked {
-			log.Warn().Str("path", path).Msg("The bot store's first-open lock was not acquired within 5s. Opening without it, and a " +
-				"damaged or incompatible file is left in place")
+			log.Warn().Str("path", path).Msg("Could not acquire first-open lock within 5s; opening without recovery checks")
 		} else if kind, size, err := sqlitex.Damaged(path); err != nil {
 			return err
 		} else if kind != "" {
 			backup, err := sqlitex.Aside(path, kind)
 			if err != nil {
-				return fmt.Errorf("The bot message file is damaged, and it could not be moved away: %s Move %s somewhere "+
-					"else, then open the bots again.", strs.Sentence(err.Error()), path)
+				return fmt.Errorf("The bot message database is corrupt and could not be moved aside: %s Move %s aside and reopen bots.",
+					strs.Sentence(err.Error()), path)
 			}
-			log.Error().Int64("bytes", size).Str("backup", backup).Msg("The bot message file was damaged, so it was moved away and the " +
-				"message store starts empty")
-			s.host.Tell(s.config, fmt.Sprintf("The bot message file was damaged, so it was moved to %s. The "+
-				"message store starts empty.", backup))
+			log.Error().Int64("bytes", size).Str("backup", backup).Msg("Corrupt bot message database moved aside; starting empty")
+			s.host.Tell(s.config, fmt.Sprintf("The bot message database was corrupt and moved to %s. Starting with an empty store.", backup))
 		}
 		var err error
 		db, err = s.connect(ctx, path)
@@ -291,17 +279,16 @@ func (s *Store) open(ctx context.Context) (*sql.DB, error) {
 			return err
 		}
 		if !locked {
-			return errors.New("The bot messages were written by another icebath version, and another icebath is migrating them " +
-				"right now. Try again in a moment.")
+			return errors.New("The bot message database belongs to another icebath version that is migrating it now. Try again in a moment.")
 		}
 		backup, err := sqlitex.Aside(path, sqlitex.OtherVersion)
 		if err != nil {
-			return fmt.Errorf("The bot messages were written by another icebath version, and the file could not be moved away: "+
-				"%s Move %s somewhere else, then open the bots again.", strs.Sentence(err.Error()), path)
+			return fmt.Errorf("The bot message database belongs to another icebath version and could not be moved aside: "+
+				"%s Move %s aside and reopen bots.", strs.Sentence(err.Error()), path)
 		}
-		log.Warn().Str("backup", backup).Msg("The bot message file has another layout, so it was moved away and the message store starts empty")
-		s.host.Tell(s.config, fmt.Sprintf("The bot messages were written by another icebath version, so the file was moved "+
-			"to %s. The message store starts empty.", backup))
+		log.Warn().Str("backup", backup).Msg("Incompatible bot message database layout moved aside; starting empty")
+		s.host.Tell(s.config, fmt.Sprintf("The bot message database belongs to another icebath version and was moved to %s. "+
+			"Starting with an empty store.", backup))
 		db, err = s.connect(ctx, path)
 		return err
 	})
@@ -317,8 +304,7 @@ func (s *Store) open(ctx context.Context) (*sql.DB, error) {
 	return db, nil
 }
 
-// Connection string of the file: the pragmas every connection runs, and writes that take the write lock as they begin. The path is
-// escaped, so a folder of any name opens the file in it, and the error tells of a path that can't be made whole
+// source builds the SQLite connection URI with pragmas and immediate write transactions.
 func source(path string) (string, error) {
 	pragmas := []string{fmt.Sprintf("busy_timeout(%d)", lockWait.Milliseconds()), "foreign_keys(1)", "synchronous(FULL)",
 		"journal_size_limit(8388608)"}
@@ -326,9 +312,9 @@ func source(path string) (string, error) {
 	return sqlitex.URI(path, query.Encode())
 }
 
-// Opens the file and readies it; a *sqlitex.Mismatch for a file of another layout, which the caller moves aside
+// connect opens and prepares the SQLite database, returning *sqlitex.Mismatch on incompatible schemas.
 func (s *Store) connect(ctx context.Context, path string) (*sql.DB, error) {
-	// Made owner only before SQLite first opens it, whatever the umask
+	// Create the file owner-only regardless of umask before SQLite opens it.
 	if f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600); err == nil {
 		f.Close()
 	}
@@ -348,15 +334,14 @@ func (s *Store) connect(ctx context.Context, path string) (*sql.DB, error) {
 	return db, nil
 }
 
-// Readies an open file: one another program made refused and one of another layout found before anything of it changes, its journal
-// set, then its shape and its id given in one transaction, so another icebath never sees them half made
+// prepare validates application_id and schema, configures journaling, and reconciles missing schema objects atomically.
 func (s *Store) prepare(ctx context.Context, db *sql.DB, path string) error {
 	var id int64
 	if err := db.QueryRowContext(ctx, "PRAGMA application_id").Scan(&id); err != nil {
 		return err
 	}
 	if id != 0 && id != application {
-		return fmt.Errorf("The file %s is not icebath's bot message file. Move it away, then open the bots again.", path)
+		return fmt.Errorf("File %s is not an icebath bot message database. Move it aside and reopen bots.", path)
 	}
 	want, err := sqlitex.Declare(ctx, schema)
 	if err != nil {
@@ -383,7 +368,7 @@ func (s *Store) prepare(ctx context.Context, db *sql.DB, path string) error {
 			remade[i] = o.Name
 		}
 		log.Info().Str("path", path).Strs("added", plan.Added).Strs("remade", remade).
-			Msg("Migrated the bot message file to the current layout")
+			Msg("Migrated bot message database schema")
 	}
 	if _, err := begun.ExecContext(ctx, schema); err != nil {
 		return err
@@ -396,15 +381,13 @@ func (s *Store) prepare(ctx context.Context, db *sql.DB, path string) error {
 	return begun.Commit()
 }
 
-// Whether the file the connections reach keeps a write-ahead log
+// walMode reports whether the database is already using WAL journaling.
 func walMode(ctx context.Context, db *sql.DB) bool {
 	var mode string
 	return db.QueryRowContext(ctx, "PRAGMA journal_mode").Scan(&mode) == nil && strings.EqualFold(mode, "wal")
 }
 
-// journal puts the file in write-ahead log mode, or in delete mode with a one-time warning when its file system does not support
-// write-ahead logs. A file already in write-ahead log mode is not changed, and a file open in delete mode in another icebath stays in
-// delete mode, because SQLite changes the mode only while the file has no other connection. The caller has the store's lock
+// journal enables WAL mode, falling back to DELETE mode with a one-time warning if unsupported. Caller holds s.mu.
 func (s *Store) journal(ctx context.Context, db *sql.DB, path string) error {
 	if walMode(ctx, db) {
 		return nil
@@ -415,13 +398,13 @@ func (s *Store) journal(ctx context.Context, db *sql.DB, path string) error {
 	case err == nil && strings.EqualFold(mode, "wal"):
 		return nil
 	case err != nil && contended(err):
-		log.Debug().Str("path", path).Msg("Another icebath has the bot message file open in delete mode, so it stays in that mode")
+		log.Debug().Str("path", path).Msg("Another process has the bot message database open in DELETE journal mode; keeping DELETE mode")
 		return nil
 	}
 	if !s.warned {
 		s.warned = true
 		log.Warn().Str("path", path).Str("mode", mode).Err(err).
-			Msg("The bot message file's location does not support a write-ahead log, so it uses a slower delete journal")
+			Msg("Bot message database filesystem does not support WAL; using slower DELETE journal")
 	}
 	if _, err := db.ExecContext(ctx, "PRAGMA journal_mode=DELETE"); err != nil && !contended(err) {
 		return err
@@ -429,7 +412,7 @@ func (s *Store) journal(ctx context.Context, db *sql.DB, path string) error {
 	return nil
 }
 
-// Id of this icebath among the bots of other icebaths, made the first time the file is opened and kept in it from then on
+// identify reads or initializes the persistent icebath instance ID in meta.
 func identify(ctx context.Context, db *sql.DB) (string, error) {
 	minted := "icebath:" + strs.Random(16)
 	if _, err := db.ExecContext(ctx, `INSERT OR IGNORE INTO meta (name, value) VALUES ('icebath', ?)`, minted); err != nil {
@@ -440,17 +423,17 @@ func identify(ctx context.Context, db *sql.DB) (string, error) {
 	return icebath, err
 }
 
-// What a row is read from: one row of a query, or the row a set of them stands at
+// scanner abstracts *sql.Row and *sql.Rows.
 type scanner interface {
 	Scan(dest ...any) error
 }
 
-// Marks of an IN list of n values: ?, ?, ?
+// marks returns n comma-separated SQLite parameter placeholders.
 func marks(n int) string {
 	return strings.TrimSuffix(strings.Repeat("?, ", n), ", ")
 }
 
-// The time a column of milliseconds holds, the zero time for none
+// moment converts a nullable Unix-ms timestamp to time.Time.
 func moment(ms sql.NullInt64) time.Time {
 	if !ms.Valid || ms.Int64 == 0 {
 		return time.Time{}
@@ -458,7 +441,7 @@ func moment(ms sql.NullInt64) time.Time {
 	return time.UnixMilli(ms.Int64)
 }
 
-// Milliseconds of a time as the file keeps it, 0 for the zero time
+// millis converts a time.Time to Unix milliseconds, or 0 if zero.
 func millis(at time.Time) int64 {
 	if at.IsZero() {
 		return 0
@@ -466,7 +449,7 @@ func millis(at time.Time) int64 {
 	return at.UnixMilli()
 }
 
-// Yes or no as the file keeps them, 1 or 0
+// flag converts a boolean to 1 or 0.
 func flag(yes bool) int {
 	if yes {
 		return 1
@@ -474,7 +457,7 @@ func flag(yes bool) int {
 	return 0
 }
 
-// Whether the statement changed exactly one row, the fence it was written with having held
+// one reports whether err is nil and exactly one row was affected.
 func one(result sql.Result, err error) (bool, error) {
 	if err != nil {
 		return false, err

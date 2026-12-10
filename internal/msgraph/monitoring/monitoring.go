@@ -9,13 +9,13 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/profile"
 )
 
-// Kinds of event of Microsoft Graph
+// Microsoft Graph telemetry event names.
 const (
 	notification = "icebath.msgraph.notification"
 	subscription = "icebath.msgraph.subscription"
 )
 
-// What became of a notification, and what the keeper did of a subscription
+// Bounded label values for Graph notifications, subscription upkeep actions, and states.
 var (
 	outcomes = []string{"accepted", "duplicate", "refused", "other", "undecrypted"}
 	actions  = []string{msgraph.ToldSubscribed, msgraph.ToldRenewed, msgraph.ToldRemoved, msgraph.ToldFailed}
@@ -27,8 +27,7 @@ type measures struct {
 	graph  *msgraph.Graph
 }
 
-// What Microsoft Graph measures and tells of: the subscriptions each profile keeps by how they stand, each batch's notifications by what
-// became of them, and each subscription made, renewed, let go of or refused, told by the host through the function handed to it here
+// Register adds Microsoft Graph metrics and forwards Graph lifecycle events to monitoring.
 func Register(host *monitoring.Monitoring, cfg *config.Config, graph *msgraph.Graph) {
 	host.Register(measures{config: cfg, graph: graph})
 	graph.Telling(func(told msgraph.Told) {
@@ -85,7 +84,7 @@ func (measures) Happenings() []monitoring.Happening {
 	return []monitoring.Happening{
 		{Name: notification, About: "Microsoft Graph posted a notification", Severity: monitoring.Info,
 			Labels: []monitoring.Label{{Name: "outcome", Values: outcomes}}},
-		{Name: subscription, About: "The keeper created, renewed, deleted or failed to keep a Microsoft Graph subscription",
+		{Name: subscription, About: "Microsoft Graph subscription lifecycle event",
 			Severity: monitoring.Info, Labels: []monitoring.Label{{Name: "action", Values: actions}}},
 	}
 }

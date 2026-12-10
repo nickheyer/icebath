@@ -4,7 +4,7 @@ package running
 
 import "golang.org/x/sys/windows/registry"
 
-// Name Windows gives this computer, which tells it from another of the same name. Empty where it can't be read
+// machineID returns the Windows MachineGuid from the registry, or empty if unreadable.
 func machineID() string {
 	key, err := registry.OpenKey(registry.LOCAL_MACHINE, `SOFTWARE\Microsoft\Cryptography`, registry.QUERY_VALUE|registry.WOW64_64KEY)
 	if err != nil {
@@ -18,5 +18,5 @@ func machineID() string {
 	return id
 }
 
-// Windows names no boot: the start time of a process there is a date, which no process of a later boot shares
+// bootSession returns empty on Windows because process start times use wall-clock timestamps across reboots.
 func bootSession() string { return "" }

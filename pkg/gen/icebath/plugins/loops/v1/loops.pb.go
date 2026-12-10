@@ -25,28 +25,28 @@ const (
 type Loop struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Session string                 `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
-	// Title of the session, empty for one with none
+	// Session title, if set.
 	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
-	// loop or heartbeat
+	// Schedule type: "loop" or "heartbeat".
 	Kind   string `protobuf:"bytes,3,opt,name=kind,proto3" json:"kind,omitempty"`
 	Prompt string `protobuf:"bytes,4,opt,name=prompt,proto3" json:"prompt,omitempty"`
-	// active, paused or done
+	// Lifecycle state: "active", "paused", or "done".
 	State string `protobuf:"bytes,5,opt,name=state,proto3" json:"state,omitempty"`
-	// How often it comes back, in words
+	// Human-readable recurrence interval.
 	Cadence string `protobuf:"bytes,6,opt,name=cadence,proto3" json:"cadence,omitempty"`
-	// Wakeups made, and the most it makes, zero for no end
+	// Completed wakeup count and maximum wakeup limit (zero for unlimited).
 	Runs  int32 `protobuf:"varint,7,opt,name=runs,proto3" json:"runs,omitempty"`
 	Times int32 `protobuf:"varint,8,opt,name=times,proto3" json:"times,omitempty"`
-	// What ends a loop once the judge finds it met
+	// Stop condition evaluated after each wakeup.
 	Until string `protobuf:"bytes,9,opt,name=until,proto3" json:"until,omitempty"`
-	// When it comes back next, unset when it waits for the session to sit idle or is not on
+	// Next scheduled wakeup time; unset while waiting for idle or inactive.
 	Next *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=next,proto3" json:"next,omitempty"`
 	Last *timestamppb.Timestamp `protobuf:"bytes,11,opt,name=last,proto3" json:"last,omitempty"`
-	// Why it paused or ended
+	// Reason for pause or completion.
 	Reason string `protobuf:"bytes,12,opt,name=reason,proto3" json:"reason,omitempty"`
-	// A wakeup of it runs now
+	// True if a wakeup execution is currently active.
 	Running bool `protobuf:"varint,13,opt,name=running,proto3" json:"running,omitempty"`
-	// Folders its wakeups change without asking, besides the session's folder
+	// Additional directories writable by wakeups without prompting, beyond the session directory.
 	Writable      []string `protobuf:"bytes,14,rep,name=writable,proto3" json:"writable,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -182,7 +182,7 @@ func (x *Loop) GetWritable() []string {
 
 type ListRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile of the sessions, the one in use when empty
+	// Target profile name; defaults to the active profile if empty.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -273,12 +273,12 @@ type SetLoopRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Session string                 `protobuf:"bytes,2,opt,name=session,proto3" json:"session,omitempty"`
-	// How often it comes back as typed, such as 5m, empty for a loop that sets its own pace
+	// Recurrence interval string (for example, "5m"), or empty for agent-paced loops.
 	Every  string `protobuf:"bytes,3,opt,name=every,proto3" json:"every,omitempty"`
 	Prompt string `protobuf:"bytes,4,opt,name=prompt,proto3" json:"prompt,omitempty"`
-	// Most wakeups, zero for no end
+	// Maximum wakeup limit; zero for unlimited.
 	Times int32 `protobuf:"varint,5,opt,name=times,proto3" json:"times,omitempty"`
-	// What ends it once the judge finds it met, empty for none
+	// Stop condition evaluated after each wakeup, if any.
 	Until         string   `protobuf:"bytes,6,opt,name=until,proto3" json:"until,omitempty"`
 	Writable      []string `protobuf:"bytes,7,rep,name=writable,proto3" json:"writable,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -368,7 +368,7 @@ type SetHeartbeatRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Session string                 `protobuf:"bytes,2,opt,name=session,proto3" json:"session,omitempty"`
-	// How long the session sits idle before it comes back, as typed, such as 10m
+	// Idle duration before triggering a heartbeat (for example, "10m").
 	Every         string   `protobuf:"bytes,3,opt,name=every,proto3" json:"every,omitempty"`
 	Prompt        string   `protobuf:"bytes,4,opt,name=prompt,proto3" json:"prompt,omitempty"`
 	Writable      []string `protobuf:"bytes,5,rep,name=writable,proto3" json:"writable,omitempty"`
@@ -441,12 +441,12 @@ func (x *SetHeartbeatRequest) GetWritable() []string {
 	return nil
 }
 
-// The loop or the heartbeat of a session
+// Identifies a loop or heartbeat on a session.
 type LoopRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Session string                 `protobuf:"bytes,2,opt,name=session,proto3" json:"session,omitempty"`
-	// loop or heartbeat
+	// Schedule type: "loop" or "heartbeat".
 	Kind          string `protobuf:"bytes,3,opt,name=kind,proto3" json:"kind,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -505,7 +505,7 @@ func (x *LoopRequest) GetKind() string {
 
 type ChangeResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What the session would be told of it
+	// Notification text describing the change for the session.
 	Message       string `protobuf:"bytes,1,opt,name=message,proto3" json:"message,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

@@ -11,13 +11,12 @@ import (
 
 type sockets struct{}
 
-// The sockets of the Docker and Podman daemons mounted into the container, whose group the account of the container image joins as the
-// container starts, so the Docker sandbox reaches the daemon once icebath works as that account
+// Register registers mounted Docker and Podman sockets so container profiles can join their owning group.
 func Register(registry *profile.Registry) {
 	registry.Register(sockets{})
 }
 
-// The sockets keep nothing of a profile
+// Delete has no per-profile socket state to remove.
 func (sockets) Delete(string) error {
 	return nil
 }
@@ -30,7 +29,7 @@ func (sockets) Joins() []profile.Socket {
 	return out
 }
 
-// Sockets of the Docker and Podman daemons a computer or a container may have, the ones DOCKER_HOST and CONTAINER_HOST name first
+// Sockets returns candidate Docker and Podman Unix socket paths, prioritizing DOCKER_HOST and CONTAINER_HOST.
 func Sockets() []string {
 	var out []string
 	for _, name := range []string{"DOCKER_HOST", "CONTAINER_HOST"} {

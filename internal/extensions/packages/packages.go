@@ -1,4 +1,4 @@
-// What extensions need on this machine: the Go toolchain, which builds an extension of Go source as it installs
+// Package packages declares the Go toolchain dependency required to build source extensions.
 package packages
 
 import (
@@ -12,22 +12,21 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/packages"
 )
 
-// Name of the Go toolchain package
+// Go is the Go toolchain package name.
 const Go = "go"
 
 //go:embed lock.json
 var lock []byte
 
-// Index of Go releases with the digest of each archive
+// Official Go release index URL including SHA-256 digests.
 const releases = "https://go.dev/dl/?mode=json&include=all"
 
-// Declares the Go toolchain, its release index read with the settings of the profile whose update looks for a newer one
+// Register declares the Go toolchain package for extension source builds.
 func Register(host *packages.Packages) {
 	host.Register(packages.Declared{Tools: []packages.Package{toolchain(packages.Pins(lock)[Go])}})
 }
 
-// Go's own archives for each target, its static toolchain serving musl systems too. Termux's build of Go, with Android's patches, and its
-// closure on Android
+// Builds static Go toolchain archives (including musl systems) and uses Termux's patched Go package on Android.
 func toolchain(pin packages.Pin) packages.Package {
 	return packages.Package{
 		Name: Go, About: "Builds extensions from Go source", Ecosystem: "Go", Project: "stdlib", Pin: pin, Optional: true, Internal: true,
@@ -38,7 +37,7 @@ func toolchain(pin packages.Pin) packages.Package {
 		URLs: func(version, target string) ([]string, error) {
 			file, ok := archive(version, target)
 			if !ok {
-				return nil, fmt.Errorf("There is no Go download for %s.", target)
+				return nil, fmt.Errorf("no Go download available for %s", target)
 			}
 			return []string{"https://dl.google.com/go/" + file}, nil
 		},
@@ -68,12 +67,12 @@ func toolchain(pin packages.Pin) packages.Package {
 					}
 				}
 			}
-			return "", fmt.Errorf("Go does not publish a digest for %s.", path.Base(url))
+			return "", fmt.Errorf("no Go checksum published for %s", path.Base(url))
 		},
 	}
 }
 
-// One release of the index
+// release represents one Go release entry in the JSON index.
 type release struct {
 	Version string `json:"version"`
 	Stable  bool   `json:"stable"`
@@ -92,7 +91,7 @@ func (r release) has(name string) bool {
 	return false
 }
 
-// Releases of the index, newest first as Go lists them
+// read fetches and parses the Go release index, preserving upstream newest-first order.
 func read(cfg *config.Config) ([]release, error) {
 	data, err := packages.Fetch(cfg, releases)
 	if err != nil {
@@ -100,12 +99,12 @@ func read(cfg *config.Config) ([]release, error) {
 	}
 	var index []release
 	if err := json.Unmarshal(data, &index); err != nil {
-		return nil, fmt.Errorf("The index of Go releases is not one icebath can read: %w", err)
+		return nil, fmt.Errorf("failed to parse Go release index: %w", err)
 	}
 	return index, nil
 }
 
-// Archive of the version for the target, false for a target Go makes none for
+// archive returns the archive filename for version and target, or false if unsupported.
 func archive(version, target string) (string, bool) {
 	system, ok := map[string]string{"win32-x64": "windows-amd64", "win32-arm64": "windows-arm64", "linux-x64": "linux-amd64",
 		"linux-arm64": "linux-arm64", "linux-x64-musl": "linux-amd64", "linux-arm64-musl": "linux-arm64", "darwin-x64": "darwin-amd64",

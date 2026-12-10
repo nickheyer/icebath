@@ -15,14 +15,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Told the model before a message that follows a spoken reply the user talked over
+// speechInterrupted notifies the model when a voice turn follows an interrupted spoken reply.
 const speechInterrupted = "[Note: the user interrupted your previous spoken reply before it finished.]"
 
-// Weakest effort every reasoning wire takes, sent in place of off to a route that cannot switch reasoning off
+// floorEffort is the minimum reasoning effort substituted when disabling reasoning is unsupported.
 const floorEffort = "low"
 
-// Route and effort of a turn the user spoke. While the voice mode model runs it, the session's fallback state is set aside and put back as
-// the turn ends, so nothing the voice mode model met outlives the turn
+// voiceTurn holds the temporary route, effort, and saved failover state for a voice-mode turn.
 type voiceTurn struct {
 	instance provider.Instance
 	route    provider.Route
@@ -31,7 +30,7 @@ type voiceTurn struct {
 	prior    *failover
 }
 
-// Message queued for a turn, the model told first when the user cut a spoken reply off. The lock held
+// said builds a queued message, prepending speechInterrupted if the previous spoken reply was cut off (caller holds r.mu).
 func (r *run) said(text string, voice bool) queued {
 	q := queued{text: text, voice: voice}
 	if r.cut {
@@ -41,7 +40,7 @@ func (r *run) said(text string, voice bool) queued {
 	return q
 }
 
-// Task the session's model calls are kept under: the voice mode helper's while its model runs a turn the user spoke, otherwise none
+// routeTask returns the VoiceChat auxiliary task name while a voice-mode override is active.
 func (r *run) routeTask() string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -55,8 +54,7 @@ func voiceKey(name string) string {
 	return auxiliaryconfig.Key + "." + speechconfig.VoiceChat + "." + name
 }
 
-// Provider by its id and model the voice mode helper names for the turn, false when it follows the model the session runs on: automatic
-// or the session's provider with a model is that model on the session's provider. A provider with no model takes its model for side jobs
+// voiceTarget resolves the configured voice-mode provider and model if distinct from live.
 func (a *Agent) voiceTarget(ctx context.Context, settings *config.Config, aux *auxiliary.Client, live provider.Route) (string, string, bool, bool) {
 	name := strings.TrimSpace(settings.GetString(voiceKey(auxiliaryconfig.Provider)))
 	model := strings.TrimSpace(settings.GetString(voiceKey(auxiliaryconfig.Model)))
@@ -77,8 +75,7 @@ func (a *Agent) voiceTarget(ctx context.Context, settings *config.Config, aux *a
 	return name, model, auto, true
 }
 
-// Instance and route of the voice mode helper's entry through the one resolver: the model on the provider named, a model shortcut landing
-// where it says, on the account the session is on there
+// voiceRoute resolves the provider instance and route for the voice-mode target and enforces unattended safeguards.
 func (a *Agent) voiceRoute(ctx context.Context, r *run, settings *config.Config, name, model string, auto bool, live provider.Route) (provider.Instance,
 	provider.Route, error) {
 	explicit := name
@@ -89,13 +86,11 @@ func (a *Agent) voiceRoute(ctx context.Context, r *run, settings *config.Config,
 	if err != nil {
 		return instance, route, err
 	}
-	// Model safeguards judge the voice mode model as they judge any model the settings pick
+	// Evaluate model safeguards against the voice-mode target.
 	return instance, route, a.models.Host().Unattended(ctx, settings, route, live.Model)
 }
 
-// Binds the voice mode route and effort for the turn: the helper's entry when it names one other than the model the session runs on, it
-// resolves and the session stays under the point its context engine compresses at on it, otherwise the session's own with the user told
-// once why. The helper's effort, off lifted to the weakest effort where the route cannot switch reasoning off
+// speakTurn binds the temporary voice-mode route and reasoning effort for the turn, falling back to live with a warning if invalid or too long.
 func (a *Agent) speakTurn(ctx context.Context, r *run, settings *config.Config, aux *auxiliary.Client, live provider.Route,
 	measure func(provider.Route) int) {
 	turn := &voiceTurn{}
@@ -135,7 +130,7 @@ func (a *Agent) speakTurn(ctx context.Context, r *run, settings *config.Config, 
 	}
 	r.mu.Lock()
 	if turn.bound {
-		// A voice mode model failure walks the chain from the session's current entry
+		// Start failover tracking fresh from the voice route while preserving prior session failover state.
 		turn.prior = r.failover
 		r.failover = r.failover.fresh()
 	}
@@ -143,8 +138,7 @@ func (a *Agent) speakTurn(ctx context.Context, r *run, settings *config.Config, 
 	r.mu.Unlock()
 }
 
-// voiceFloor returns the effort for a turn that asks for reasoning off on the route. It is the model's weakest effort when the model can't
-// switch reasoning off, according to its listing, the models.dev registry or a refusal, and none when it can.
+// voiceFloor returns "none" if the route can turn reasoning off, or its lowest supported effort otherwise.
 func (a *Agent) voiceFloor(ctx context.Context, settings *config.Config, route provider.Route) string {
 	facts := a.facts(ctx, settings, route)
 	fields := provider.ReasoningFieldsOf(route.Mode)
@@ -154,7 +148,7 @@ func (a *Agent) voiceFloor(ctx context.Context, settings *config.Config, route p
 	return "none"
 }
 
-// Whether the session stays under the point the session's context engine compresses at once it is bound to the route
+// voiceFits reports whether the current session tokens stay below route's context compression threshold.
 func (a *Agent) voiceFits(ctx context.Context, r *run, settings *config.Config, instance provider.Instance, route provider.Route, aux *auxiliary.Client,
 	measure func(provider.Route) int) bool {
 	engine := a.engine(r, a.contextEnv(ctx, r, settings, instance, route, aux))
@@ -165,7 +159,7 @@ func (a *Agent) voiceFits(ctx context.Context, r *run, settings *config.Config, 
 	return limit <= 0 || measure(route) < limit
 }
 
-// Logs a voice mode route that went unused, and tells the user once a session
+// warnVoice logs an unusable voice-mode target and notifies the user at most once per session.
 func (a *Agent) warnVoice(r *run, name, model string, live provider.Route, reason string) {
 	log.Warn().Msgf("auxiliary.%s route %s/%s not used: %s. The voice turn runs on %s/%s", speechconfig.VoiceChat, name, model, reason,
 		live.Provider, live.Model)
@@ -180,8 +174,7 @@ func (a *Agent) warnVoice(r *run, name, model string, live provider.Route, reaso
 		"with /settings voice mode.", model, title, live.Model, strs.Full(reason)))
 }
 
-// Puts the session's own route, fallback state and effort back after a turn the user spoke. The voice mode model's reasoning refusals stay
-// learned for that model
+// endVoice restores the session's main route, failover chain, and reasoning effort after a voice turn.
 func (a *Agent) endVoice(r *run) {
 	r.mu.Lock()
 	v := r.voice
@@ -195,21 +188,19 @@ func (a *Agent) endVoice(r *run) {
 	}
 }
 
-// Route and effort the session reports and keeps as its own: those it runs on, and through a turn the voice mode model, the acting model of
-// a mixture or the model a run asks for runs, the route and effort it had before
+// own returns the session's underlying primary route and effort, ignoring active per-turn overrides (voice, mixture, or wants).
 func (a *Agent) own(r *run) (provider.Route, string) {
 	return a.ownBy(r, a.viewing(r))
 }
 
-// Route and effort the session reports and keeps as its own, as own gives them, the account of its own route read as the routing reads it
+// ownBy returns the session's underlying primary route and effort using read for route lookup.
 func (a *Agent) ownBy(r *run, read routing) (provider.Route, string) {
 	effort := a.ownEffort(r)
 	r.mu.Lock()
 	v, mix, w := r.voice, r.mix, r.wants
 	routed := w != nil && w.routed
 	bound := routed || mix != nil || v != nil && v.bound
-	// The fallback the session stood on before the turn set it aside: a run's first, as it binds before the turn starts, then a mixture's,
-	// as it binds before the voice mode model
+	// Unwrap nested per-turn overrides in bind order (wants -> mixture -> voice) to find the underlying failover state.
 	var set *failover
 	switch {
 	case routed:

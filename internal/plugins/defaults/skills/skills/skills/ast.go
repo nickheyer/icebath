@@ -14,7 +14,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// One place in a skill's Python that loads code or reaches attributes by a name computed at run time, for a person to look at
+// deepFinding records a Python statement or expression that dynamically loads modules or accesses attributes at runtime.
 type deepFinding struct {
 	File        string
 	Line        int
@@ -22,10 +22,10 @@ type deepFinding struct {
 	Description string
 }
 
-// Folders of Python the deep scan leaves out
+// deepSkipped lists Python directories excluded from the deep scan.
 var deepSkipped = map[string]bool{"__pycache__": true, ".venv": true, "venv": true, "node_modules": true}
 
-// Python keywords, which are never the name a call or a subscript follows
+// pyKeywords lists Python keywords, which cannot precede a call or subscript.
 var pyKeywords = map[string]bool{
 	"False": true, "None": true, "True": true, "and": true, "as": true, "assert": true, "async": true, "await": true, "break": true, "class": true,
 	"continue": true, "def": true, "del": true, "elif": true, "else": true, "except": true, "finally": true, "for": true, "from": true,
@@ -33,7 +33,7 @@ var pyKeywords = map[string]bool{
 	"raise": true, "return": true, "try": true, "while": true, "with": true, "yield": true,
 }
 
-// Calls of builtins that load code or reach attributes by name, whose positional argument at the index is checked
+// dynamicCalls maps builtin functions that load code or read attributes by name to their checked positional argument index.
 var dynamicCalls = map[string]struct {
 	arg             int
 	id, description string
@@ -46,13 +46,13 @@ func importlib(name string) bool {
 	return name == "importlib" || strings.HasPrefix(name, "importlib.")
 }
 
-// The tokens of a file the deep scan reads: no comments, line joins or indentation, every token of an f-string's or t-string's
-// fields among them, with the bracket or string each one opens and closes matched
+// deepCode stores filtered tokens for a Python file (excluding comments, line continuations,
+// and indentation, while retaining f-string and t-string expression tokens) with matched bracket and quote indices.
 type deepCode struct {
 	tokens []pyast.Token
-	// Whether each token sits in the pattern of a case clause, where a name before parentheses is a class pattern, not a call
+	// pattern is true for tokens inside a case clause pattern, where a name before parentheses is a class pattern rather than a call.
 	pattern []bool
-	// Index of the token closing each bracket or string the index opens, and opening each one the index closes
+	// match maps each opening bracket or string token index to its closing token index and vice versa.
 	match map[int]int
 }
 
@@ -90,11 +90,10 @@ func newDeepCode(tokens []pyast.Token) deepCode {
 	return c
 }
 
-// Which tokens sit in the pattern of a case clause: after case, up to its guard or its colon, on a logical line that opens a
-// statement of the body of a match statement. A match statement is a logical line starting with match and ending with a colon
+// casePatterns marks tokens inside match-case patterns (after case up to the guard or colon).
 func casePatterns(tokens []pyast.Token) []bool {
 	in := make([]bool, len(tokens))
-	// Open blocks, true for the body of a match statement
+	// Open blocks; true for match statement bodies.
 	var blocks []bool
 	header, start := false, true
 	for i, t := range tokens {
@@ -155,7 +154,7 @@ func (c deepCode) name(i int, text string) bool {
 	return i >= 0 && i < len(c.tokens) && c.tokens[i].Kind == pyast.Name && c.tokens[i].Text == text
 }
 
-// Whether the token at the index ends a primary expression, so a ( or [ after it calls or subscripts what it ends
+// primaryEnd reports whether the token at i ends a primary expression so a following ( or [ is a call or subscript.
 func (c deepCode) primaryEnd(i int) bool {
 	if i < 0 || i >= len(c.tokens) {
 		return false
@@ -171,17 +170,17 @@ func (c deepCode) primaryEnd(i int) bool {
 	return false
 }
 
-// Whether the token at the index is the name a def or a class statement defines, whose parentheses hold parameters or bases
+// defined reports whether the token at i is the identifier defined by a def or class statement.
 func (c deepCode) defined(i int) bool {
 	return i >= 0 && c.tokens[i].Kind == pyast.Name && (c.name(i-1, "def") || c.name(i-1, "class"))
 }
 
-// Whether the bracket at the index calls or subscripts the expression before it
+// trailer reports whether the bracket at i calls or subscripts the preceding expression.
 func (c deepCode) trailer(i int) bool {
 	return c.primaryEnd(i-1) && !c.defined(i-1) && !c.pattern[i]
 }
 
-// Whether the token at the index ends a string literal, which a string right after it joins
+// stringEnd reports whether the token at i ends a string literal that can concatenate with an adjacent string literal.
 func (c deepCode) stringEnd(i int) bool {
 	if i < 0 {
 		return false
@@ -193,8 +192,8 @@ func (c deepCode) stringEnd(i int) bool {
 	return false
 }
 
-// Index of the first token of the primary expression whose last token is at the index, walking back over its attributes, calls,
-// subscripts and joined strings: where Python's syntax tree starts the expression
+// primaryStart returns the first token index of the primary expression ending at j,
+// walking back across attributes, calls, subscripts, and concatenated strings.
 func (c deepCode) primaryStart(j int) int {
 	for {
 		t := c.tokens[j]
@@ -226,8 +225,7 @@ func (c deepCode) primaryStart(j int) int {
 	}
 }
 
-// Whether the tokens from one index up to another make one primary expression: names, attributes, calls, subscripts, literals and
-// groups, with no operator or keyword between them
+// single reports whether the tokens in [from, to) form a single primary expression without operators or keywords.
 func (c deepCode) single(from, to int) bool {
 	if from >= to {
 		return false
@@ -253,8 +251,7 @@ func (c deepCode) single(from, to int) bool {
 	return true
 }
 
-// What the call or subscript whose bracket opens at the index applies to, as Python's syntax tree holds it: an attribute's name,
-// or a bare name, both empty for any other expression. Parentheses around it are only grouping
+// target returns the attribute name or bare identifier targeted by the call or subscript at k, ignoring grouping parentheses.
 func (c deepCode) target(k int) (attr, name string) {
 	j := k - 1
 	for {
@@ -276,8 +273,7 @@ func (c deepCode) target(k int) (attr, name string) {
 	}
 }
 
-// Whether the tokens of an argument or a subscript make one constant: strings, a number, None, True, False or ..., in parentheses
-// or not
+// constant reports whether the tokens in [from, to) represent a constant literal (strings, number, None, True, False, or ...).
 func (c deepCode) constant(from, to int) bool {
 	for to-from >= 2 && c.op(from, "(") && c.op(to-1, ")") && c.match[from] == to-1 {
 		from, to = from+1, to-1
@@ -302,7 +298,7 @@ func (c deepCode) constant(from, to int) bool {
 	return t.Kind == pyast.Number || t.Kind == pyast.Name && (t.Text == "None" || t.Text == "True" || t.Text == "False") || c.op(from, "...")
 }
 
-// Positional arguments of the call whose parentheses are at open and close, each as the indexes it spans
+// positional returns the [start, end) token index spans for each positional argument of the call bounded by open and close.
 func (c deepCode) positional(open, close int) [][2]int {
 	var args [][2]int
 	start := open + 1
@@ -328,7 +324,7 @@ func (c deepCode) positional(open, close int) [][2]int {
 	return args
 }
 
-// Dotted name of an import starting at the index, and the index after it
+// dotted parses a dotted import name starting at i and returns the name and the next token index.
 func (c deepCode) dotted(i int) (string, int) {
 	var parts []string
 	for i < len(c.tokens) && c.tokens[i].Kind == pyast.Name && !pyKeywords[c.tokens[i].Text] {
@@ -342,7 +338,7 @@ func (c deepCode) dotted(i int) (string, int) {
 	return strings.Join(parts, "."), i
 }
 
-// Index of the token ending the simple statement the index sits in: the end of its logical line or a semicolon outside brackets
+// statementEnd returns the token index ending the simple statement containing i (newline, end marker, or unbracketed semicolon).
 func (c deepCode) statementEnd(i int) int {
 	for i < len(c.tokens) && c.tokens[i].Kind != pyast.Newline && c.tokens[i].Kind != pyast.EndMarker && !c.op(i, ";") {
 		if end, ok := c.match[i]; ok && end > i {
@@ -353,9 +349,8 @@ func (c deepCode) statementEnd(i int) int {
 	return i
 }
 
-// Findings of the tokens of one file, as Python's syntax tree gives them: importlib imported, import_module called, __import__ or
-// getattr called with a computed name, and __dict__ subscripted with a computed key, each at the line its statement or expression
-// starts
+// deepTokens scans tokenized Python code for importlib imports, import_module calls,
+// dynamic __import__/getattr calls, and computed __dict__ subscripts.
 func deepTokens(tokens []pyast.Token, rel string) []deepFinding {
 	c := newDeepCode(tokens)
 	var out []deepFinding
@@ -419,8 +414,7 @@ func deepTokens(tokens []pyast.Token, rel string) []deepFinding {
 	return out
 }
 
-// Findings of one Python file, read as UTF-8 with what is not replaced and with its line ends made LF, as Python reads text.
-// None for a file Python cannot parse
+// deepFile parses a single Python file (decoded as UTF-8 with normalized LF line endings) and returns its deep findings, or nil on parse failure.
 func deepFile(path, rel string) []deepFinding {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -438,7 +432,7 @@ func deepFile(path, rel string) []deepFinding {
 	return deepTokens(tokens, rel)
 }
 
-// Findings of a Python file, or of every Python file in a folder outside the folders left out
+// deepScan scans a Python file or all non-skipped Python files in a directory.
 func deepScan(path string) []deepFinding {
 	if !fsx.IsDir(path) {
 		if strings.ToLower(filepath.Ext(path)) == ".py" && fsx.Exists(path) {
@@ -461,20 +455,20 @@ func deepScan(path string) []deepFinding {
 	return out
 }
 
-// The deep scan as the user reads it, grouped by file
+// deepReport formats deep-scan findings for the user, grouped by file.
 func deepReport(findings []deepFinding, name string) string {
-	header := "Deep scan of the Python code"
+	header := "Python deep scan"
 	if name != "" {
-		header += " of " + name
+		header += " for " + name
 	}
 	if len(findings) == 0 {
-		return header + "\n  It found no code that loads modules or reads names in hidden ways."
+		return header + "\n  No dynamic module loading or attribute access found."
 	}
 	sorted := slices.Clone(findings)
 	slices.SortFunc(sorted, func(a, b deepFinding) int {
 		return cmp.Or(cmp.Compare(a.File, b.File), cmp.Compare(a.Line, b.Line), cmp.Compare(a.PatternID, b.PatternID), cmp.Compare(a.Description, b.Description))
 	})
-	lines := []string{header, "  It found " + strs.Count(len(findings), "thing") + ":"}
+	lines := []string{header, "  Found " + strs.Count(len(findings), "item") + ":"}
 	current := "\x00"
 	for _, f := range sorted {
 		if f.File != current {
@@ -483,5 +477,5 @@ func deepReport(findings []deepFinding, name string) string {
 		}
 		lines = append(lines, fmt.Sprintf("    Line %s, %s: %s", strs.Number(float64(f.Line)), f.PatternID, f.Description))
 	}
-	return strings.Join(append(lines, "", "  These are hints for you to check, not verdicts on safety."), "\n")
+	return strings.Join(append(lines, "", "  These are hints to review, not safety verdicts."), "\n")
 }

@@ -1,4 +1,4 @@
-// The bots of Grok Bot, read from the export each bot writes of itself, since the app keeps them in its account and has no export of its own
+// Package migrate imports Grok Bot roles, memories, user facts, skills, routines, and apps from bot-generated JSON exports.
 package migrate
 
 import (
@@ -16,30 +16,29 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// How the record and /migrate call Grok Bot
+// Name identifies Grok Bot in migration records and CLI commands.
 const Name = "grok-bot"
 
-// What the program is called
 const title = "Grok Bot"
 
-// Folder of the skills it brings
+// Category directory for imported Grok Bot skills.
 const category = "grok-bot"
 
-// Folders the app keeps its data in under the home folder: macOS, Linux, Windows
+// Candidate Grok Bot application data paths under the home directory.
 var appFolders = []string{"Library/Application Support/Grok Bot", ".config/Grok Bot", "AppData/Roaming/Grok Bot", "AppData/Local/Programs/Grok Bot",
 	"Applications/Grok Bot.app"}
 
-// Where the app is installed for every user on macOS
+// System-wide macOS application path.
 const systemApp = "/Applications/Grok Bot.app"
 
-// Names an export file has in Downloads
+// Glob patterns for Grok Bot export files in Downloads.
 var exportNames = []string{"grok-bot-export*.json", "grok-bot-export*.md", "grok-bot-export*.txt"}
 
 func Register(registry *migrate.Registry) {
 	registry.Register(migrate.Sources{{
 		Name:    Name,
 		Title:   title,
-		About:   "each bot's role, memories, facts about you, skills, routines and connected apps, from the export it writes",
+		About:   "bot roles, memories, user facts, skills, routines, and connected apps from exported JSON",
 		Find:    find,
 		Read:    read,
 		Options: migrate.BotOptions(title),
@@ -48,13 +47,12 @@ func Register(registry *migrate.Registry) {
 	}})
 }
 
-// The folder of downloads in the home folder of the profile's environment
+// downloads returns the user Downloads directory.
 func downloads(cfg *config.Config) string {
 	return filepath.Join(migrate.Home(cfg), "Downloads")
 }
 
-// Export files in a folder: those named as an export in Downloads, any JSON, markdown or text file elsewhere, each mentioning the format,
-// the oldest first so a newer export of a bot wins its merge
+// exports finds Grok Bot export files in folder sorted oldest-first so newer files override older ones during merge.
 func exports(folder string, named bool) []string {
 	patterns := exportNames
 	if !named {
@@ -80,7 +78,7 @@ func exports(folder string, named bool) []string {
 	return found
 }
 
-// Whether a file names the format of an export, which a look through a folder reads files for
+// mentions reports whether path is small enough to scan and contains the Grok Bot export format identifier.
 func mentions(path string) bool {
 	info, err := os.Stat(path)
 	if err != nil || info.Size() > 8<<20 {
@@ -90,7 +88,7 @@ func mentions(path string) bool {
 	return err == nil && strings.Contains(text, format)
 }
 
-// The app's folder of this computer, empty when it is not installed
+// app returns the installed Grok Bot data or application directory, or "" if not found.
 func app(cfg *config.Config) string {
 	home := migrate.Home(cfg)
 	for _, folder := range appFolders {
@@ -104,19 +102,19 @@ func app(cfg *config.Config) string {
 	return ""
 }
 
-// Exports in Downloads, then the app when it is installed, whose bots write an export once asked
+// find locates Grok Bot exports in Downloads and any local Grok Bot installation.
 func find(cfg *config.Config) []migrate.Place {
 	var out []migrate.Place
 	if len(exports(downloads(cfg), true)) > 0 {
-		out = append(out, migrate.Place{Path: downloads(cfg), Label: "exports of Grok Bot in Downloads"})
+		out = append(out, migrate.Place{Path: downloads(cfg), Label: "Grok Bot exports in Downloads"})
 	}
 	if folder := app(cfg); folder != "" {
-		out = append(out, migrate.Place{Path: folder, Label: "the Grok Bot app, whose bots each write an export once asked"})
+		out = append(out, migrate.Place{Path: folder, Label: "Grok Bot app (bots generate exports when prompted)"})
 	}
 	return out
 }
 
-// The bots of the reply pasted, of an export file, of the exports in a folder, or, for the app, of the exports in Downloads
+// read parses Grok Bot exports from pasted text, a single file, or export files in a directory.
 func read(_ context.Context, cfg *config.Config, place migrate.Place, ask migrate.Ask) (migrate.Setup, error) {
 	type source struct {
 		label, text string
@@ -124,7 +122,7 @@ func read(_ context.Context, cfg *config.Config, place migrate.Place, ask migrat
 	var sources []source
 	switch {
 	case strings.TrimSpace(ask.Text) != "":
-		sources = append(sources, source{label: "the reply pasted", text: ask.Text})
+		sources = append(sources, source{label: "pasted reply", text: ask.Text})
 	case fsx.IsFile(place.Path):
 		text, err := migrate.ReadText(place.Path)
 		if err != nil {
@@ -149,8 +147,8 @@ func read(_ context.Context, cfg *config.Config, place migrate.Place, ask migrat
 		}
 	}
 	if len(sources) == 0 {
-		return migrate.Setup{}, errors.New("No export of Grok Bot was found. Copy the message of /migrate prompt grok-bot, send it in the chat " +
-			"of each bot, then paste its reply on the Migrate page or save the file it attaches in Downloads.")
+		return migrate.Setup{}, errors.New("No Grok Bot export was found. Copy the prompt from /migrate prompt grok-bot, send it to each " +
+			"bot, then paste the reply on the Migrate page or save the attached file in Downloads.")
 	}
 	var bots []migrate.Bot
 	var problems []string
@@ -169,22 +167,22 @@ func read(_ context.Context, cfg *config.Config, place migrate.Place, ask migrat
 		}
 	}
 	if len(bots) == 0 {
-		return migrate.Setup{}, errors.New("No export could be read. " + strings.Join(problems, " "))
+		return migrate.Setup{}, errors.New("Could not read any Grok Bot export. " + strings.Join(problems, " "))
 	}
 	bots = merge(bots)
 	setup := migrate.BotThings(title, category, bots, ask)
 	for _, problem := range problems {
-		setup.Notes = append(setup.Notes, "Not read: "+problem)
+		setup.Notes = append(setup.Notes, "Skipped: "+problem)
 	}
 	if redacted > 0 {
-		setup.Notes = append(setup.Notes, fmt.Sprintf("%s that read as a key or a token were masked in the export and do not come.",
+		setup.Notes = append(setup.Notes, fmt.Sprintf("%s matching secret/token patterns were redacted from the export.",
 			strs.Count(redacted, "value")))
 	}
 	setup.Notes = append(setup.Notes, missed(cfg, bots, ask)...)
 	return setup, nil
 }
 
-// What the app on this computer shows that no export carries: bots none was read of, and routines a bot made that its export left out
+// missed compares imported bots and routines against the local Grok Bot client cache and warns about missing items.
 func missed(cfg *config.Config, bots []migrate.Bot, ask migrate.Ask) []string {
 	cache := readCache(migrate.Home(cfg))
 	exported := map[string]map[string]bool{}
@@ -202,7 +200,7 @@ func missed(cfg *config.Config, bots []migrate.Bot, ask migrate.Ask) []string {
 		}
 	}
 	if len(absent) > 0 && len(ask.Parts) == 0 {
-		notes = append(notes, "Bots of the Grok Bot app no export carries, which come once they export themselves too: "+strs.And(absent)+".")
+		notes = append(notes, "Grok Bot app bots not included in this export (they will be imported once exported too): "+strs.And(absent)+".")
 	}
 	for _, bot := range cache.routineBots {
 		have, known := exported[strings.ToLower(bot)]
@@ -216,7 +214,7 @@ func missed(cfg *config.Config, bots []migrate.Bot, ask migrate.Ask) []string {
 			}
 		}
 		if len(left) > 0 {
-			notes = append(notes, bot+" made routines its export left out: "+strs.And(left)+". Ask it to export again, naming them.")
+			notes = append(notes, bot+" has routines missing from its export: "+strs.And(left)+". Re-run the export prompt asking specifically for them.")
 		}
 	}
 	return notes

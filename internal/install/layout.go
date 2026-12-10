@@ -9,9 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// Folder the install script makes for the program and its stamp: the user's data folder's icebath on Linux and macOS
-// (${XDG_DATA_HOME:-~/.local/share}/icebath) and Programs\icebath of the user's local application data on Windows, or /usr/local/lib/icebath
-// for an install for everyone of the computer, as the script makes when it runs as root. Empty when the system names no home
+// Tree returns the installer target directory for the binary and stamp file (system-wide if system is true on Unix).
 func Tree(system bool) string {
 	if runtime.GOOS == "windows" {
 		local := strings.TrimSpace(os.Getenv("LOCALAPPDATA"))
@@ -37,9 +35,7 @@ func Tree(system bool) string {
 	return filepath.Join(home, ".local", "share", "icebath")
 }
 
-// Folder of the commands icebath puts on the user's PATH, the icebath command and the shell commands of profiles: ~/.local/bin, or
-// /usr/local/bin for an install for everyone of the computer, or in Termux its own bin folder, the user's and on the PATH of every
-// shell there. Empty when the system names no home
+// Bin returns the directory where icebath installs PATH launcher commands.
 func Bin(system bool) string {
 	if prefix := proc.TermuxPrefix(); prefix != "" {
 		return filepath.Join(prefix, "bin")
@@ -54,11 +50,10 @@ func Bin(system bool) string {
 	return filepath.Join(home, ".local", "bin")
 }
 
-// Startup script the install script makes for an install for everyone of a computer whose PATH lacks /usr/local/bin, holding the marked
-// line that puts it there
+// ProfileScript is the system-wide profile script created when /usr/local/bin is not on the default PATH.
 const ProfileScript = "/etc/profile.d/icebath.sh"
 
-// Whether the install is one for everyone of the computer, as the script makes it when it runs as root
+// System reports whether this installation is a system-wide root install.
 func (i Install) System() bool {
 	return runtime.GOOS != "windows" && i.Tree != "" && filepath.Clean(i.Tree) == Tree(true)
 }

@@ -9,17 +9,17 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What a schedule means and when it runs next, as the Jobs screen, /cron and the cronjob tool show it
+// Explained summarizes a schedule in plain English along with upcoming run times.
 type Explained struct {
-	// What it means in plain English, a whole sentence
+	// Meaning is a plain-English description of the schedule.
 	Meaning string
-	// Its next fires, in the zone it is read in
+	// Next lists upcoming run times in the target timezone.
 	Next []time.Time
-	// What to know of the fires shown, such as that H takes its value from the job's id once the job is made. Empty for nothing
+	// Note provides extra context about the previewed times, or is empty.
 	Note string
 }
 
-// What the schedule means in plain English and its next fires read in the zone, as many as asked
+// Explain describes s in plain English and computes up to count upcoming run times in zone.
 func Explain(s Schedule, zone *time.Location, count int) Explained {
 	var out Explained
 	switch s.Kind {
@@ -33,12 +33,12 @@ func Explain(s Schedule, zone *time.Location, count int) Explained {
 		hashed, random := e.Picks()
 		switch {
 		case hashed && s.Hash == "":
-			out.Note = "H takes its value from the job's id once the job is made, so the times here are an example."
+			out.Note = "H uses a hash of the job ID once created, so these times are an example."
 		case random:
-			out.Note = "R draws again for each run, so the times here are one draw."
+			out.Note = "R picks a random value on each run, so these times are one sample."
 		}
 	case KindInterval:
-		out.Meaning = "Every " + strs.Span(s.Every) + ", counted from each run."
+		out.Meaning = "Every " + strs.Span(s.Every) + ", measured from each run."
 	case KindOnce:
 		out.Meaning = "Once, at " + s.RunAt.In(zone).Format("Mon 2 Jan 2006 15:04") + "."
 	}
@@ -57,7 +57,7 @@ func Explain(s Schedule, zone *time.Location, count int) Explained {
 	return out
 }
 
-// What the job's schedule means and its next three fires, read in the job's zone, otherwise the profile's
+// ExplainJob describes job's schedule and its next three run times in the job or profile timezone.
 func ExplainJob(cfg *config.Config, job *Job) Explained {
 	return Explain(job.Schedule, jobZone(job, zone(cfg)), 3)
 }

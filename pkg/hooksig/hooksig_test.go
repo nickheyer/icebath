@@ -13,8 +13,8 @@ import (
 	"time"
 )
 
-// Every scheme on alpha's cases (webhook_test.go), the generic one with and without its timestamp, a scheme a webhook names, the secret
-// before a rotation, and the lines a sender follows
+// TestEverySignatureSchemeTakesWhatItsSenderSignsAndNothingElse verifies signature verification, scheme enforcement,
+// secret rotation, signing helpers, and custom sender instructions across all supported schemes.
 func TestEverySignatureSchemeTakesWhatItsSenderSignsAndNothingElse(t *testing.T) {
 	now := time.Unix(1_767_225_600, 0)
 	stamp := func(offset int64) string { return strconv.FormatInt(now.Unix()+offset, 10) }
@@ -44,17 +44,17 @@ func TestEverySignatureSchemeTakesWhatItsSenderSignsAndNothingElse(t *testing.T)
 		t.Helper()
 		verdict, err := Verify(r, scheme, secrets)
 		if (err == nil) != want {
-			t.Fatalf("%s: taken %v, want %v (%v)", name, err == nil, want, err)
+			t.Fatalf("%s: verified=%v, want %v (%v)", name, err == nil, want, err)
 		}
 		var refusal *Refusal
 		if err != nil && (!errors.As(err, &refusal) || !strings.HasSuffix(refusal.Reason, ".")) {
-			t.Fatalf("%s: the refusal is no sentence: %v", name, err)
+			t.Fatalf("%s: refusal missing trailing period: %v", name, err)
 		}
 		return verdict
 	}
 	one := func(secret string) Secrets { return Secrets{Current: secret} }
 
-	// alpha: no signature with a secret, signatures that are no ASCII, Linear, GitLab's token of non-ASCII
+	// Missing signatures, non-ASCII signatures, Linear, and non-ASCII GitLab tokens.
 	check("no signature", request(nil, "{}"), Auto, one("my-secret"), false)
 	for _, header := range []string{"X-Hub-Signature-256", "X-Gitlab-Token", SignatureV1Header, "linear-signature"} {
 		check("non-ASCII "+header, request(map[string]string{header: "ské-not-a-valid-signature"}, `{"action": "opened"}`), Auto,
@@ -63,42 +63,42 @@ func TestEverySignatureSchemeTakesWhatItsSenderSignsAndNothingElse(t *testing.T)
 	linear := `{"type": "Issue", "data": {"id": "abc"}}`
 	check("Linear", request(map[string]string{"linear-signature": hexOf("linear-webhook-key", []byte(linear))}, linear), Auto,
 		one("linear-webhook-key"), true)
-	check("Linear of another key", request(map[string]string{"linear-signature": hexOf("attacker-controlled-key", []byte(`{"type": "Issue"}`))},
+	check("Linear wrong key", request(map[string]string{"linear-signature": hexOf("attacker-controlled-key", []byte(`{"type": "Issue"}`))},
 		`{"type": "Issue"}`), Auto, one("real-secret"), false)
-	check("Svix of no ASCII", request(map[string]string{"svix-id": "msg_2xabc", "svix-timestamp": stamp(0),
+	check("Svix non-ASCII", request(map[string]string{"svix-id": "msg_2xabc", "svix-timestamp": stamp(0),
 		"svix-signature": "v1,ské-not-a-valid-base64-sig"}, `{"x":1}`), Auto, one("shh-secret"), false)
-	check("GitLab token of non-ASCII", request(map[string]string{"X-Gitlab-Token": "gl-tökén-välue"}, "{}"), Auto, one("gl-tökén-välue"), true)
+	check("GitLab non-ASCII token", request(map[string]string{"X-Gitlab-Token": "gl-tökén-välue"}, "{}"), Auto, one("gl-tökén-välue"), true)
 
-	// alpha: the generic scheme with a timestamp, its timestamp changed, stripped, and the scheme of the body alone
+	// Generic V2 (timestamped) and V1 (body-only) verification.
 	push := []byte(`{"event": "push"}`)
 	v2 := hexOf("generic-secret", append([]byte(stamp(0)+"."), push...))
-	check("V2 with another timestamp", request(map[string]string{SignatureV2Header: v2, TimestampHeader: stamp(1)}, string(push)), Auto,
+	check("V2 mismatched timestamp", request(map[string]string{SignatureV2Header: v2, TimestampHeader: stamp(1)}, string(push)), Auto,
 		one("generic-secret"), false)
-	check("V2 stripped of its timestamp, beside V1", request(map[string]string{SignatureV2Header: v2,
+	check("V2 missing timestamp with V1 present", request(map[string]string{SignatureV2Header: v2,
 		SignatureV1Header: hexOf("generic-secret", push)}, string(push)), Auto, one("generic-secret"), false)
 	if verdict := check("V2", request(map[string]string{SignatureV2Header: v2, TimestampHeader: stamp(0)}, string(push)), Auto,
 		one("generic-secret"), true); verdict.Scheme != Generic || verdict.Replayable {
-		t.Fatalf("V2 read %+v", verdict)
+		t.Fatalf("V2 verdict = %+v", verdict)
 	}
-	check("V2 in capitals", request(map[string]string{SignatureV2Header: strings.ToUpper(v2), TimestampHeader: stamp(0)}, string(push)), Auto,
+	check("V2 uppercase hex", request(map[string]string{SignatureV2Header: strings.ToUpper(v2), TimestampHeader: stamp(0)}, string(push)), Auto,
 		one("generic-secret"), true)
 	stale := hexOf("generic-secret", append([]byte(stamp(-301)+"."), push...))
-	check("V2 of six minutes ago", request(map[string]string{SignatureV2Header: stale, TimestampHeader: stamp(-301)}, string(push)), Auto,
+	check("V2 six minutes old", request(map[string]string{SignatureV2Header: stale, TimestampHeader: stamp(-301)}, string(push)), Auto,
 		one("generic-secret"), false)
-	check("V2 of five minutes ago", request(map[string]string{SignatureV2Header: hexOf("generic-secret", append([]byte(stamp(-300)+"."), push...)),
+	check("V2 five minutes old", request(map[string]string{SignatureV2Header: hexOf("generic-secret", append([]byte(stamp(-300)+"."), push...)),
 		TimestampHeader: stamp(-300)}, string(push)), Auto, one("generic-secret"), true)
-	check("V2 of a timestamp of no number", request(map[string]string{SignatureV2Header: v2, TimestampHeader: "soon"}, string(push)), Auto,
+	check("V2 non-numeric timestamp", request(map[string]string{SignatureV2Header: v2, TimestampHeader: "soon"}, string(push)), Auto,
 		one("generic-secret"), false)
 	if verdict := check("V1", request(map[string]string{SignatureV1Header: hexOf("generic-secret", push)}, string(push)), Auto,
 		one("generic-secret"), true); verdict.Scheme != GenericV1 || !verdict.Replayable {
-		t.Fatalf("V1 read %+v", verdict)
+		t.Fatalf("V1 verdict = %+v", verdict)
 	}
-	check("V1 of another body", request(map[string]string{SignatureV1Header: hexOf("generic-secret", push)}, `{"event": "pull"}`), Auto,
+	check("V1 wrong body", request(map[string]string{SignatureV1Header: hexOf("generic-secret", push)}, `{"event": "pull"}`), Auto,
 		one("generic-secret"), false)
 
-	// alpha: Svix with a raw secret, and the table of Standard Webhooks
+	// Svix with raw secret and Standard Webhooks test matrix.
 	mail := `{"event_type":"message.received"}`
-	check("Svix of a raw secret", request(map[string]string{"svix-id": "msg_123", "svix-timestamp": stamp(0),
+	check("Svix raw secret", request(map[string]string{"svix-id": "msg_123", "svix-timestamp": stamp(0),
 		"svix-signature": svix([]byte(mail), "raw-agentmail-secret", "msg_123", stamp(0))}, mail), Auto, one("raw-agentmail-secret"), true)
 	for i, c := range []struct {
 		secret, signWith, body, received string
@@ -124,54 +124,54 @@ func TestEverySignatureSchemeTakesWhatItsSenderSignsAndNothingElse(t *testing.T)
 		check("Standard Webhooks "+strconv.Itoa(i), request(map[string]string{"webhook-id": "msg_std", "webhook-timestamp": at,
 			"webhook-signature": svix([]byte(c.body), signWith, "msg_std", at)}, c.received), Auto, one(c.secret), c.want)
 	}
-	check("GitLab beside unsigned Standard Webhooks metadata", request(map[string]string{"X-Gitlab-Token": "legacy-token", "webhook-id": "gl_1",
+	check("GitLab with unsigned Standard Webhooks metadata", request(map[string]string{"X-Gitlab-Token": "legacy-token", "webhook-id": "gl_1",
 		"webhook-timestamp": stamp(0)}, "{}"), Auto, one("legacy-token"), true)
-	check("Standard Webhooks partial", request(map[string]string{"webhook-id": "gl_2", "webhook-timestamp": stamp(0),
+	check("Standard Webhooks incomplete headers", request(map[string]string{"webhook-id": "gl_2", "webhook-timestamp": stamp(0),
 		"webhook-signature": "v1,AAAA"}, "{}"), Auto, one("legacy-token"), false)
 
-	// A scheme the webhook names takes that scheme alone. A webhook with no secret takes nothing. A name of no scheme refuses
+	// Explicit scheme enforcement, missing secrets, and unknown scheme rejection.
 	github := request(map[string]string{"X-Hub-Signature-256": "sha256=" + hexOf("s", push)}, string(push))
-	check("GitHub where GitHub is named", github, GitHub, one("s"), true)
-	check("GitHub where the generic scheme is named", github, Generic, one("s"), false)
-	check("nothing where GitHub is named", request(nil, string(push)), GitHub, one("s"), false)
-	check("no secret", github, Auto, one(" "), false)
-	check("a scheme of no name", github, "carrier-pigeon", one("s"), false)
+	check("GitHub explicit", github, GitHub, one("s"), true)
+	check("GitHub rejected under Generic", github, Generic, one("s"), false)
+	check("unsigned rejected under GitHub", request(nil, string(push)), GitHub, one("s"), false)
+	check("blank secret", github, Auto, one(" "), false)
+	check("unknown scheme", github, "carrier-pigeon", one("s"), false)
 
-	// The secret before a rotation is taken while the overlap lasts, said so, and refused after
+	// Secret rotation overlap window.
 	rotated := Secrets{Current: "new-secret", Previous: "s", PreviousUntil: now.Add(time.Hour)}
-	if verdict := check("the old secret in the overlap", github, Auto, rotated, true); !verdict.Previous || verdict.Scheme != GitHub {
-		t.Fatalf("old secret read %+v", verdict)
+	if verdict := check("previous secret within overlap", github, Auto, rotated, true); !verdict.Previous || verdict.Scheme != GitHub {
+		t.Fatalf("previous secret verdict = %+v", verdict)
 	}
-	check("the old secret after the overlap", github, Auto, Secrets{Current: "new-secret", Previous: "s", PreviousUntil: now}, false)
+	check("previous secret after overlap", github, Auto, Secrets{Current: "new-secret", Previous: "s", PreviousUntil: now}, false)
 	both := hexOf("new-secret", append([]byte(stamp(0)+"."), push...)) + "," + hexOf("s", append([]byte(stamp(0)+"."), push...))
-	if verdict := check("both signatures in one header", request(map[string]string{SignatureV2Header: both, TimestampHeader: stamp(0)},
+	if verdict := check("both signatures in header", request(map[string]string{SignatureV2Header: both, TimestampHeader: stamp(0)},
 		string(push)), Generic, rotated, true); verdict.Previous {
-		t.Fatalf("the new secret's signature read as the old one's: %+v", verdict)
+		t.Fatalf("current signature matched as previous: %+v", verdict)
 	}
 
-	// What icebath signs, every scheme it signs as, is taken in that scheme
+	// Sign helper round-trips across all schemes.
 	for _, name := range Names() {
 		h := http.Header{}
 		if !Sign(name, h, push, "whsec_"+base64.StdEncoding.EncodeToString([]byte("a key of sixteen")), now) {
-			t.Fatalf("%s can't sign", name)
+			t.Fatalf("Sign(%q) returned false", name)
 		}
 		r := Request{Header: h, Body: push, Now: now}
 		check("signed as "+name, r, name, one("whsec_"+base64.StdEncoding.EncodeToString([]byte("a key of sixteen"))), true)
 	}
 	if Sign("carrier-pigeon", http.Header{}, push, "s", now) {
-		t.Fatal("a scheme of no name signed")
+		t.Fatal("Sign() succeeded for unknown scheme")
 	}
 
-	// The lines a sender of the generic scheme follows name the headers and what each holds, the address among them
+	// Sender instructions include required headers, formula, window, URL, and example command.
 	generic, _ := Named(Generic)
 	lines := strings.Join(generic.Sender("https://hooks.example.com/p/default/webhooks/build"), "\n")
 	for _, want := range []string{TimestampHeader, SignatureV2Header, "hmac_sha256(secret, timestamp + \".\" + body)", "5 minutes",
 		"https://hooks.example.com/p/default/webhooks/build", "openssl dgst -sha256 -hmac"} {
 		if !strings.Contains(lines, want) {
-			t.Fatalf("the sender's lines lack %q:\n%s", want, lines)
+			t.Fatalf("Sender() output missing %q:\n%s", want, lines)
 		}
 	}
 	if auto, _ := Named(""); auto.Name != Auto || auto.Sender("x") != nil {
-		t.Fatalf("no scheme named reads as %+v", auto)
+		t.Fatalf("Named(\"\") = %+v, want Auto with nil Sender", auto)
 	}
 }

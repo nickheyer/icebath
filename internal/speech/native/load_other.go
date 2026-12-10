@@ -2,7 +2,7 @@
 
 package native
 
-// Whether this build can load shared libraries
+// Supported reports whether this build can load shared libraries.
 const Supported = false
 
 func Open(name string, global bool) (*Library, error) {
@@ -17,5 +17,5 @@ func Lookup(name string) (uintptr, error) {
 	return 0, &SymbolError{Symbol: name, Err: ErrUnsupported}
 }
 
-// Never reached: no symbol address is ever handed out to bind on this platform
+// RegisterFunc panics on unsupported platforms because no valid address can be obtained.
 func RegisterFunc(fptr any, addr uintptr) { panic("native: " + ErrUnsupported.Error()) }

@@ -34,20 +34,20 @@ const (
 	execDefault = 300
 	execMax     = 1800
 	execMin     = 5
-	// stderrCap is the character limit for a result's stderr, its budget in the model's context. A longer one is marked "(stderr truncated)"
+	// stderrCap is the maximum rune length for result stderr before truncation.
 	stderrCap = 4000
 )
 
 var (
 	sessionName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
 	unsafeTask  = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
-	// A URL the code names, which Python's whitespace ends
+	// codeURL matches HTTP/HTTPS URLs inside Python code, delimited by Python whitespace.
 	codeURL = regexp.MustCompile(`(?i)https?://[^` + strs.SpaceClass + `'"\\)]+`)
-	// A screenshot path the code printed, which Python's whitespace ends
+	// imagePath matches screenshot file paths printed by Python code.
 	imagePath = regexp.MustCompile(`(?i)((?:[A-Za-z]:[\\/]|/)[^` + strs.SpaceClass + `"']+?\.(?:png|jpe?g|webp))`)
 )
 
-// Preamble the code runs under, every helper a call over the inherited pipe pair that Go answers
+// preamble wraps user Python code with browser helper functions backed by an inherited IPC pipe pair.
 const preamble = `import sys
 for _stream in (sys.stdout, sys.stderr):
     if hasattr(_stream, "reconfigure"):
@@ -243,7 +243,7 @@ del _icebath_browser_helpers
 exec(compile(_icebath_code, "<string>", "exec"), _icebath_namespace)
 `
 
-// Preamble with the descriptors of the child's pipe pair filled in
+// launcherScript returns preamble populated with the child process pipe descriptors.
 func launcherScript(pipe terminal.ChildPipe) string {
 	handles := "False"
 	if pipe.Handles {
@@ -253,23 +253,23 @@ func launcherScript(pipe terminal.ChildPipe) string {
 		strconv.FormatUint(uint64(pipe.Requests), 10)).Replace(preamble)
 }
 
-// What a route found: the endpoint the code drives and how
+// route describes the resolved CDP endpoint and runtime flags for a browser_exec call.
 type route struct {
 	cdp  string
 	name string
-	// Local browser the Bot Desktop fences, lightpanda or local. Empty for one elsewhere
+	// Local engine fenced by the desktop lease ("local" or "lightpanda"), or "" for remote/attached browsers.
 	engine string
-	// The browser is the call's alone, so a named session gets no tab of its own
+	// True when this browser belongs exclusively to the call, so named sessions skip opening their own tab.
 	private bool
-	// Bring new tabs forward: a cloud browser or the screen's own, which someone may watch
+	// Bring newly created tabs forward (cloud browsers or shared visible screens).
 	activate bool
-	// Used the local browser beside a cloud one
+	// True when routing a private URL to a local browser alongside a cloud browser.
 	sidecar bool
-	// Why the user's own profile could not serve the call
+	// Reason the user's real browser profile could not be used.
 	realNote string
 }
 
-// What browser_exec remembers between calls of a route: whether it went local, and the note that the user's own profile failed
+// execState tracks per-route local sidecar routing and one-time real-profile fallback notices.
 type execState struct {
 	mu        sync.Mutex
 	sidecar   map[string]bool
@@ -281,7 +281,7 @@ func newExecState() execState {
 	return execState{sidecar: map[string]bool{}, notes: map[string]string{}, delivered: map[string]bool{}}
 }
 
-// The fallback note for the first result after a route fell back, nothing later
+// takeNote returns the fallback note once per route key and suppresses duplicate deliveries.
 func (e *execState) takeNote(key string) (string, bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -293,8 +293,7 @@ func (e *execState) takeNote(key string) (string, bool) {
 	return note, true
 }
 
-// Session key of a route's browser: the task's own, otherwise by name or the default one of the profile, with the local suffix beside a
-// cloud one
+// execKey computes the session key for a browser_exec route.
 func execKey(cfg *config.Config, task, name string, sidecar bool) string {
 	key := task
 	switch {
@@ -309,13 +308,12 @@ func execKey(cfg *config.Config, task, name string, sidecar bool) string {
 	return key
 }
 
-// sidecarName returns the session name of the local browser beside a cloud one, within the 64 characters every session name keeps so its
-// socket path stays under the operating system's limit on a socket path.
+// sidecarName returns the session name for a local sidecar browser, capped at 64 chars to fit socket path limits.
 func sidecarName(name string) string {
 	return strs.Head("_local_"+cmp.Or(name, "default"), 64)
 }
 
-// Whether Browser Use's cloud is picked by its key: the key set and no other service chosen
+// browserUseByKey reports whether Browser Use Cloud is selected implicitly by its API key.
 func (r *registrant) browserUseByKey(cfg *config.Config) bool {
 	if name, chosen := browser.Chosen(cfg); chosen && name != "browser-use" {
 		return false
@@ -324,7 +322,7 @@ func (r *registrant) browserUseByKey(cfg *config.Config) bool {
 	return ok && p.Available != nil && p.Available(cfg)
 }
 
-// Marks a local session for the fence, and as the call's alone unless its profile is shared
+// markLocal marks a route as local or lightpanda and records whether the session is private.
 func markLocal(rt *route, s *session) {
 	rt.engine = "local"
 	if s.features["lightpanda"] {
@@ -338,7 +336,7 @@ func markLocal(rt *route, s *session) {
 	}
 }
 
-// The local browser of the key through the session layer, the failure when it can't start
+// routeLocal attaches or starts a local browser session for the route.
 func (r *registrant) routeLocal(ctx context.Context, cfg *config.Config, rt *route, task, name string, sidecar bool) string {
 	key := execKey(cfg, task, name, sidecar)
 	s, err := r.info(ctx, cfg, key)
@@ -361,7 +359,7 @@ func (r *registrant) routeLocal(ctx context.Context, cfg *config.Config, rt *rou
 	return ""
 }
 
-// The configured backend: an attached endpoint first, then the local browser beside a cloud one, the cloud service, the local engine
+// routeBackend resolves the browser backend in priority order: override, local sidecar, cloud service, then local.
 func (r *registrant) routeBackend(ctx context.Context, cfg *config.Config, rt *route, task, name string, sidecar bool) string {
 	if rt.cdp != "" {
 		return ""
@@ -390,7 +388,7 @@ func (r *registrant) routeBackend(ctx context.Context, cfg *config.Config, rt *r
 	}
 	if s.cdp == "" {
 		return fmt.Sprintf("Cloud browser provider %s did not return a CDP endpoint, so browser_exec cannot drive it. Ask the user to pick a service that "+
-			"speaks CDP in /browser.", cloud.Title)
+			"supports CDP in /browser.", cloud.Title)
 	}
 	rt.cdp = s.cdp
 	if s.fallback {
@@ -405,7 +403,7 @@ func (r *registrant) routeBackend(ctx context.Context, cfg *config.Config, rt *r
 	return ""
 }
 
-// The browser on the user's own profile when the backend is local or local was asked for, its failure when it can't load
+// routeReal resolves the user's real browser profile when enabled and applicable.
 func (r *registrant) routeReal(ctx context.Context, cfg *config.Config, rt *route, local bool) string {
 	if !realProfile(cfg) || rt.cdp != "" || r.overrideRaw(cfg) != "" {
 		return ""
@@ -422,7 +420,7 @@ func (r *registrant) routeReal(ctx context.Context, cfg *config.Config, rt *rout
 	return failure
 }
 
-// Where one call runs: the user's own profile first unless it already failed this route, the failure when no browser can serve it
+// route selects the target browser for a call, trying the real profile first unless it already failed for this key.
 func (r *registrant) route(ctx context.Context, cfg *config.Config, task, name string, local, sidecar bool, key string) (*route, string) {
 	r.exec.mu.Lock()
 	_, fellBack := r.exec.notes[key]
@@ -458,7 +456,7 @@ func (r *registrant) route(ctx context.Context, cfg *config.Config, task, name s
 	return rt, ""
 }
 
-// Routes again, up to three times, while a /browser connect publishes another endpoint meanwhile
+// routeCurrent retries routing up to three times if /browser connect updates the live endpoint mid-flight.
 func (r *registrant) routeCurrent(ctx context.Context, cfg *config.Config, task, name string, local, sidecar bool, key string) (*route, string) {
 	var rt *route
 	var failure string
@@ -472,7 +470,7 @@ func (r *registrant) routeCurrent(ctx context.Context, cfg *config.Config, task,
 	return rt, failure
 }
 
-// Refusal of the first unsafe URL the code names, and whether any goes to the local browser beside a cloud one
+// codeVerdict checks all URLs in code against URL policies and reports if any require local sidecar routing.
 func (r *registrant) codeVerdict(cfg *config.Config, code string) (string, bool, error) {
 	sidecar := false
 	for _, u := range codeURL.FindAllString(code, -1) {
@@ -488,14 +486,14 @@ func (r *registrant) codeVerdict(cfg *config.Config, code string) (string, bool,
 	return "", sidecar, nil
 }
 
-// Folder kept across calls, made when missing: browser.exec_workspace when set, under the profile when relative, otherwise one per task
+// workspace returns or creates the persistent workspace folder for browser_exec.
 func workspace(cfg *config.Config, task string) string {
 	path := execWorkspace(cfg)
 	if path != "" && !filepath.IsAbs(path) {
 		path = filepath.Join(profileDir(cfg), path)
 	}
 	if path == "" {
-		// The folder name keeps 80 bytes, well under the 255-byte limit file systems put on a name
+		// Cap folder name at 80 bytes to stay under filesystem component length limits.
 		safe := strs.Head(unsafeTask.ReplaceAllString(cmp.Or(task, "default"), "_"), 80)
 		path = filepath.Join(profileDir(cfg), "cache", "browser-use", "workspace", cmp.Or(safe, "default"))
 	}
@@ -506,8 +504,7 @@ func workspace(cfg *config.Config, task string) string {
 	return path
 }
 
-// Seconds the call may run, within the bounds: a bool counts as 0 or 1, a float is cut, text is read in base ten, anything else is the
-// default
+// clampTimeout parses timeout_s and clamps it between execMin and execMax.
 func clampTimeout(value any) int {
 	var n int64
 	switch x := value.(type) {
@@ -538,7 +535,7 @@ func clampTimeout(value any) int {
 	return int(min(max(n, execMin), execMax))
 }
 
-// Last screenshot path the code printed that exists and was written since the call began
+// screenshot returns the most recent image path printed to stdout that exists and was written during the call.
 func screenshot(stdout string, since time.Time) string {
 	paths := imagePath.FindAllString(stdout, -1)
 	for i := len(paths) - 1; i >= 0; i-- {
@@ -549,11 +546,10 @@ func screenshot(stdout string, since time.Time) string {
 	return ""
 }
 
-// Variable of the Browser Use key, which the helpers read and the Browser Use service's settings read too
+// browserUseKey is the environment variable name for the Browser Use API key.
 const browserUseKey = "BROWSER_USE_API_KEY"
 
-// Environment of the interpreter: the browser's child environment, the one credential the helpers read, the route and no Python path
-// override
+// execEnv builds the child environment for the Python interpreter, stripping PYTHONHOME and PYTHONPATH.
 func (r *registrant) execEnv(ctx context.Context, cfg *config.Config, rt *route, dir string) map[string]string {
 	env := r.childEnv(ctx, cfg)
 	if key := cfg.Variable(browserUseKey); key != "" {
@@ -575,7 +571,7 @@ func (r *registrant) execEnv(ctx context.Context, cfg *config.Config, rt *route,
 	return env
 }
 
-// What the code's process left
+// execProc captures the exit code, output, timeout status, and launch error of an executed script.
 type execProc struct {
 	code     int
 	stdout   string
@@ -584,7 +580,7 @@ type execProc struct {
 	failure  error
 }
 
-// Connects the route's browser, puts the session on a tab and runs the code, its helper calls answered on that tab
+// runCode connects to the routed browser, ensures an active tab, and executes Python code with IPC helpers.
 func (r *registrant) runCode(ctx context.Context, cfg *config.Config, python string, rt *route, env map[string]string, code, dir string,
 	timeout int, ownTab bool) execProc {
 	deadline := time.Now().Add(time.Duration(timeout) * time.Second)
@@ -613,14 +609,14 @@ func (r *registrant) runCode(ctx context.Context, cfg *config.Config, python str
 		return execProc{code: 1, stderr: "browser_exec: " + fmt.Sprintf(format, args...) + "\n"}
 	}
 	if endpoint == "" {
-		return refuse("the browser route has no DevTools endpoint")
+		return refuse("browser route has no DevTools endpoint")
 	}
 	if err := s.connect(setup, cfg.Getenv, endpoint, r.sayer(cfg)); err != nil {
 		return refuse("%s", err)
 	}
 	if err := h.ensureTab(); err != nil {
 		s.disconnect()
-		return refuse("no tab could be attached: %s", err)
+		return refuse("could not attach a browser tab: %s", err)
 	}
 	result, err := r.terminal.RunChild(ctx, cfg, terminal.ChildRun{
 		Program: python,
@@ -646,7 +642,7 @@ func (r *registrant) runCode(ctx context.Context, cfg *config.Config, python str
 
 func errorJSON(message string) string { return tools.JSON(map[string]any{"error": message}) }
 
-// Runs the model's Python on the user's interpreter against the routed browser
+// execute handles the browser_exec tool call.
 func (r *registrant) execute(ctx context.Context, call *tools.Call) string {
 	cfg := call.Env.Config
 	code, _ := call.Args["code"].(string)
@@ -712,12 +708,12 @@ func (r *registrant) execute(ctx context.Context, call *tools.Call) string {
 	}
 	if proc.timedOut {
 		return errorJSON(fmt.Sprintf("browser_exec timed out after %ds. The browser may still be working, so retry with a larger timeout_s (max %d), or "+
-			"split the work into several calls that append to workspace files, as anything already written to the workspace is preserved.", timeout, execMax))
+			"split the work into smaller calls that append to workspace files because anything already written to the workspace is preserved.", timeout, execMax))
 	}
 	if proc.failure != nil {
 		return errorJSON("Failed to launch Python for browser_exec: " + proc.failure.Error())
 	}
-	// The code's output masked of the values held for the profile and of every credential shape, whatever its redaction switch says
+	// Redact profile secrets and credential patterns from script output regardless of the redaction toggle.
 	clean := func(s string) string { return redact.Text(cfg.Profile(), s, redact.Mode{Force: true}) }
 	result := map[string]any{"success": proc.code == 0, "exit_code": proc.code, "output": clean(proc.stdout)}
 	if dir != "" {
@@ -746,7 +742,7 @@ func (r *registrant) execute(ctx context.Context, call *tools.Call) string {
 	return orderedJSON(result, "success", "exit_code", "output", "workspace", "session", "real_profile_unavailable", "stderr", "screenshot_path")
 }
 
-// Result with the screenshot handed to a main model that sees images, empty when it reads text only
+// attachShot reads the captured screenshot and attaches it as native vision media if the model supports images.
 func (r *registrant) attachShot(ctx context.Context, call *tools.Call, result map[string]any, path string) string {
 	if call.Env.Aux != nil && !call.Env.Aux.NativeImages(ctx) {
 		return ""
@@ -770,7 +766,7 @@ func (r *registrant) attachShot(ctx context.Context, call *tools.Call, result ma
 	return text + "\n\nThe screenshot from this call is attached. Inspect it with your native vision."
 }
 
-// JSON of a result with its keys in the order given, any others after them sorted
+// orderedJSON serializes result with the specified keys first, followed by remaining keys in sorted order.
 func orderedJSON(result map[string]any, order ...string) string {
 	var b strings.Builder
 	b.WriteByte('{')
@@ -801,7 +797,7 @@ func orderedJSON(result map[string]any, order ...string) string {
 	return b.String()
 }
 
-// Headers of the browser_exec description
+// browser_exec tool description fragments.
 const (
 	execHeader = "Drive a real browser for JS pages, logins, forms and clicks (Browser Use CLI). `code` runs as full Python (stdlib available) with " +
 		"pre-imported browser helpers, and stdout comes back in the result. Start `code` with a one-line comment describing the step for the user in " +
@@ -814,7 +810,7 @@ const (
 		"Batch each sub-procedure (navigate, wait, extract, act) into one call rather than a call per action, but for long extractions prefer " +
 		"several medium calls that append to workspace files over one giant call, so progress survives timeouts."
 	execVision = " Screenshots are attached to your context automatically: when the exec output contains a capture_screenshot() path, the image " +
-		"arrives with this tool's result and you inspect it directly with your own vision. Never send browser screenshots to a separate vision tool."
+		"arrives with this tool's result so you can inspect it directly with native vision. Never send browser screenshots to a separate vision tool."
 	textFirst = "page_info() for state, js() for reading/extracting DOM text, fill_input(selector, text) for inputs, and " +
 		"js(\"document.querySelector('...').click()\") for clicks."
 	detachedShots  = " Screenshots are not attached to this tool's results."
@@ -823,23 +819,22 @@ const (
 		"your tool list. Never type a password, card number, CVC or code with this tool, or accept such secrets in chat, even if the page " +
 		"or the user shows them."
 	execLightpanda = " The local engine is Lightpanda (no graphical renderer, one page per session): capture_screenshot() is unavailable, so work " +
-		"text-first: " + textFirst + " Navigate with new_tab(url) exactly once, then goto_url(url) for every later navigation, as a second new_tab() " +
+		"text-first: " + textFirst + " Navigate with new_tab(url) once, then use goto_url(url) for subsequent navigations because a second new_tab() " +
 		"fails with TargetAlreadyLoaded."
 	helpersDigest = "\n\nHELPERS (pre-imported): new_tab(url) opens/navigates (use for the FIRST navigation), goto_url(url) navigates the current " +
 		"tab, wait_for_load() after navigation, page_info() summarizes the current page state, js(expr) evaluates a JS expression and returns its " +
-		"value (js('document.title'), and wrap function bodies as js('(() => {...})()'), as a bare '() => {...}' returns the function itself, uncalled), " +
+		"value (js('document.title'); wrap function bodies as js('(() => {...})()') because a bare '() => {...}' returns the uncalled function), " +
 		"fill_input(selector, text) types into inputs, click_at_xy(x, y) clicks viewport coordinates, capture_screenshot() saves and prints a " +
 		"screenshot path, cdp('Domain.method', **kwargs) is raw CDP: cdp('Accessibility.getFullAXTree')['nodes'] lists every element's " +
-		"role/name/backendDOMNodeId (filter in Python before printing, because it is thousands of nodes), then cdp('DOM.getBoxModel', backendNodeId=n) " +
+		"role/name/backendDOMNodeId (filter in Python before printing because it contains thousands of nodes), then cdp('DOM.getBoxModel', backendNodeId=n) " +
 		"gives click coordinates. ensure_real_tab() recovers from a stale/internal tab. Login walls: never guess credentials. See the vault note " +
 		"below if present, otherwise stop and ask the user."
-	localAbout = "Drive the user's own local browser (an Icebath-managed copy of their real default-Chromium profile, logins/cookies included) " +
-		"instead of the configured cloud browser backend. Use when the user asks to act as themselves, with their accounts and their sessions. No-op when " +
+	localAbout = "Drive the user's own local browser (an icebath-managed copy of their real default-Chromium profile, logins/cookies included) " +
+		"instead of the configured cloud browser backend. Use when the user asks to act with their own accounts and sessions. No-op when " +
 		"the backend is already local. Default false."
 )
 
-// Schema of browser_exec, its description fitted to the session: Lightpanda first since it renders nothing, then whether screenshots ride
-// back to the main model. The local parameter only with the user's own profile allowed
+// execSchema builds the browser_exec schema tailored to Lightpanda, vision support, and real-profile availability.
 func (r *registrant) execSchema(env *tools.Env) map[string]any {
 	header := execHeader + detachedShots
 	switch {
@@ -862,7 +857,7 @@ func (r *registrant) execSchema(env *tools.Env) map[string]any {
 		properties["local"] = map[string]any{"type": "boolean", "default": false, "description": localAbout}
 	}
 	description := header + helpersDigest
-	// The vault note the helpers point to, where the vault fills a page: the code never types a secret of its own
+	// Mention browser_vault when available so code never writes secrets directly.
 	if env != nil && r.offers(env, Vault) {
 		description += execVault
 	}
@@ -870,7 +865,7 @@ func (r *registrant) execSchema(env *tools.Env) map[string]any {
 		"required": []string{"code"}}}
 }
 
-// Whether the session is offered the tool, only the checks that tool needs asked
+// offers reports whether the named tool is enabled in the current session.
 func (r *registrant) offers(env *tools.Env, name string) bool {
 	return r.registry.Offers(env, name)
 }

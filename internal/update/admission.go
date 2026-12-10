@@ -8,7 +8,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/install"
 )
 
-// Why an install does not update itself, and the words of what to do instead
+// refused explains why self-update is blocked and what to do instead.
 type refused struct {
 	Code  string
 	Words string
@@ -16,54 +16,51 @@ type refused struct {
 
 func (r *refused) Error() string { return r.Words }
 
-// Kinds of refusal
+// Self-update refusal codes.
 const (
-	// The program can't be found
+	// Binary path cannot be determined.
 	codeNoProgram = "no-program"
-	// A build that never updates, or a package manager or an image owns the program
+	// Build is pinned or managed by a package manager or container.
 	codeSteward = "steward"
-	// An administrator's package manager keeps the settings of this computer
+	// System settings are managed externally.
 	codeManaged = "managed"
-	// A program built from source whose checkout is not beside it
+	// Source build with a missing checkout directory.
 	codeLoose = "loose"
-	// A folder this user can't write
+	// Program directory is not writable.
 	codeFolder = "folder"
 )
 
-// Ways an install updates itself
+// Self-update routes.
 const (
-	// From the releases of its repository
+	// Download published releases.
 	routeRelease = "release"
-	// From the source checkout it was built in
+	// Rebuild from the local source checkout.
 	routeCheckout = "checkout"
 )
 
-// How the install updates itself, or why it does not: the refusals in the order they are asked, a build that never updates and the owners
-// of the program first
+// refusal checks whether self-update is allowed for the installation.
 func refusal(in install.Install, cfg *config.Config) *refused {
 	b := install.Running()
 	switch {
 	case in.Program == "":
-		return &refused{Code: codeNoProgram, Words: "This icebath's program file can't be found, so it can't update itself."}
+		return &refused{Code: codeNoProgram, Words: "The icebath binary path cannot be found, so self-update is unavailable."}
 	case in.Updating() != "":
 		return &refused{Code: codeSteward, Words: in.Updating()}
 	case cfg.ManagedSystem() != "":
-		return &refused{Code: codeManaged, Words: "This computer's settings are managed by " + cfg.ManagedSystem() + ", which also updates " +
-			"icebath. Update it there."}
+		return &refused{Code: codeManaged, Words: "System settings are managed by " + cfg.ManagedSystem() +
+			", which handles icebath updates. Update through it instead."}
 	case in.Method == install.Loose && !b.Published():
-		return &refused{Code: codeLoose, Words: "This icebath was built from source (" + b.Shown() + ") and the checkout it was built in " +
-			"is not beside it, so it can't update itself. Build it again in your checkout, or install a release with the install script: " +
-			install.Installer()}
+		return &refused{Code: codeLoose, Words: "This icebath was built from source (" + b.Shown() + ") without an adjacent checkout, " +
+			"so it cannot self-update. Rebuild from your checkout or install a release with the install script: " + install.Installer()}
 	}
 	if err := writable(filepath.Dir(in.Program)); err != nil {
-		return &refused{Code: codeFolder, Words: "icebath can't write to its program folder, " + filepath.Dir(in.Program) + " (" +
-			err.Error() + "), so it can't install a new program there. Update from the account that installed it, or install it again with the " +
-			"install script: " + install.Installer()}
+		return &refused{Code: codeFolder, Words: "Cannot write to the program directory " + filepath.Dir(in.Program) + " (" +
+			err.Error() + "). Update from the account that installed it, or reinstall with the install script: " + install.Installer()}
 	}
 	return nil
 }
 
-// How the install updates itself: from its checkout, otherwise from releases
+// route returns checkout for source checkouts, otherwise release.
 func route(in install.Install) string {
 	if in.Method == install.Checkout {
 		return routeCheckout
@@ -71,7 +68,7 @@ func route(in install.Install) string {
 	return routeRelease
 }
 
-// Whether this process may make and remove files in the folder. Why not when it may not
+// writable tests whether files can be created and removed in dir.
 func writable(dir string) error {
 	probe, err := os.CreateTemp(dir, ".icebath-update-*")
 	if err != nil {

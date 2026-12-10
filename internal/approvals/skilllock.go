@@ -18,14 +18,12 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// A skill the user locked can't be changed by the agent's commands or file writes: writes into its folder, changes to the lock record and
-// unlocking are refused. While the lock record is there but can't be read, nothing says which skills are locked, so every skill of the
-// profile counts as locked and each refusal says the record is damaged
+// Guard commands and file writes against modifying user-locked skills or the lock record; when the record is unreadable, treat every skill in the profile as locked.
 
-// Refusal of a change to the lock record while a skill is locked
-const recordRefusal = "skills/.usage.json holds the user's skill locks, so the agent cannot change it while any skill is locked."
+// recordRefusal is returned when a command or file write modifies skills/.usage.json while any skill is locked.
+const recordRefusal = "skills/.usage.json stores skill locks, so the agent cannot modify it while any skill is locked."
 
-// Refusal of the agent unlocking a skill itself
+// unlockRefusal is returned when a command tries to run `icebath curator unlock`.
 const unlockRefusal = "Only the user can unlock a skill. Ask them to unlock it themselves on the Curator screen (/curator unlock <skill>)."
 
 var (
@@ -50,7 +48,7 @@ var (
 	codeFlags       = strs.Set("-c", "-e", "-E", "--eval", "-Command", "-r")
 )
 
-// How far a path may be from a locked skill to count: inside it only, or also any folder above it, or a folder above it inside the skills
+// Reach levels from a locked skill: inside only, any ancestor directory, or an ancestor directory under a skills root.
 const (
 	insideOnly = ""
 	anyAbove   = "any"
@@ -61,19 +59,18 @@ type lockedSkill struct {
 	name, root string
 }
 
-// What a command is checked against: the locked skills, the lock record, the skills folders and the variables a shell would expand
+// lockScope stores resolved lock targets, skills roots, and active shell environment variables for a check.
 type lockScope struct {
 	locked []lockedSkill
 	record string
 	roots  []string
 	skills string
 	home   string
-	// Variables of the walk in progress, and those every walk starts from
+	// Current walk env and initial env baseline for subcommand resets.
 	env, base map[string]string
 }
 
-// Refusal when the path is the lock record or inside a locked skill, or above one as far as reach allows. The top of a file system, / or a
-// drive's root, is above everything and never counts as above one
+// hitPath returns a refusal if path targets the lock record or a locked skill within reach, excluding filesystem roots.
 func (s *lockScope) hitPath(path, reach string) string {
 	real := fsx.Resolved(path)
 	top := real == filepath.VolumeName(real)+string(os.PathSeparator)
@@ -94,7 +91,7 @@ func (s *lockScope) hitPath(path, reach string) string {
 	return ""
 }
 
-// Variables expanded from the shell's environment, unknown ones left as written
+// expandVars substitutes known shell variables in word and leaves unknown references intact.
 func (s *lockScope) expandVars(word string) string {
 	return shellVar.ReplaceAllStringFunc(word, func(m string) string {
 		sub := shellVar.FindStringSubmatch(m)
@@ -105,7 +102,7 @@ func (s *lockScope) expandVars(word string) string {
 	})
 }
 
-// Paths a word stands for: variables and ~ expanded, anchored on the folder, globs matched on disk
+// expand resolves variables, tilde prefixes, cwd-relative paths, and on-disk globs for word.
 func (s *lockScope) expand(word, cwd string) []string {
 	word = fsx.Expand(s.expandVars(word), s.env["HOME"])
 	path := filepath.Clean(word)
@@ -133,7 +130,7 @@ func (s *lockScope) expand(word, cwd string) []string {
 	return []string{prefix}
 }
 
-// Glob on disk whose wildcards never match hidden names, as a shell's don't
+// glob matches pattern on disk while skipping hidden entries unless the pattern starts with a dot.
 func glob(pattern string) []string {
 	found, err := filepath.Glob(pattern)
 	if err != nil {
@@ -175,8 +172,7 @@ func (s *lockScope) firstHit(words []string, cwd, reach string) string {
 	return ""
 }
 
-// Words of a command with newlines outside quotes as separators and punctuation as words of their own. Whitespace words when quoting
-// doesn't close
+// lockTokens splits a command into shell tokens, converting unquoted newlines to semicolons and falling back to Fields on unclosed quotes.
 func lockTokens(command string) []string {
 	var b strings.Builder
 	var quote byte
@@ -201,7 +197,7 @@ func lockTokens(command string) []string {
 	return tokens
 }
 
-// One simple command, where it redirects output to and what ended it
+// simple represents one parsed simple command with its output redirect targets and trailing separator.
 type simple struct {
 	argv, targets []string
 	separator     string
@@ -211,7 +207,7 @@ func only(token, chars string) bool {
 	return strings.Trim(token, chars) == ""
 }
 
-// Simple commands of the words, output redirect targets read off and input redirections skipped
+// simples groups shell tokens into simple commands, extracting output redirect targets and skipping input redirects.
 func simples(tokens []string) []simple {
 	var out []simple
 	var argv, targets []string
@@ -243,7 +239,7 @@ func simples(tokens []string) []simple {
 	return append(out, simple{argv, targets, ""})
 }
 
-// Arguments with the assignments and wrappers before the command dropped
+// stripWrappers removes leading env assignments and known wrapper commands with their flags.
 func stripWrappers(argv []string) []string {
 	for len(argv) > 0 {
 		if shell.Assigns(argv[0]) {
@@ -282,7 +278,7 @@ func operands(args []string) []string {
 	return out
 }
 
-// Target folder option of cp, mv, install and ln, and the arguments left
+// targetDirectory extracts a -t / --target-directory destination for cp, mv, install, and ln, returning remaining args.
 func targetDirectory(args []string) (string, bool, []string) {
 	without := func(i, n int) []string { return append(slices.Clone(args[:i]), args[i+n:]...) }
 	for i, arg := range args {
@@ -298,8 +294,7 @@ func targetDirectory(args []string) (string, bool, []string) {
 	return "", false, slices.Clone(args)
 }
 
-// Refusal of the command line unlocking a skill, icebath curator unlock: icebath itself, or a profile's alias, which runs icebath on its
-// profile with the curator among its first words
+// unlock refuses direct or profile-aliased `icebath curator unlock` invocations.
 func (s *lockScope) unlock(verb string, args []string) string {
 	at := slices.Index(args, "curator")
 	if at < 0 || !slices.Contains(args[at:], "unlock") {
@@ -350,7 +345,7 @@ func (s *lockScope) inplace(verb string, args []string, cwd string) string {
 	return ""
 }
 
-// Commands find runs with -exec and the like
+// findCommands extracts command slices passed to find -exec/-execdir/-ok/-okdir.
 func findCommands(args []string) [][]string {
 	var out [][]string
 	var group []string
@@ -387,8 +382,7 @@ func (s *lockScope) find(verb string, args []string, cwd string, depth int) stri
 		starts = []string{"."}
 	}
 	writes := slices.Contains(args, "-delete")
-	// The command run is judged as if {} were a file of the first locked skill. With no skill on disk, as under a damaged lock record whose
-	// skills are all gone, the record is the one thing left to protect
+	// Evaluate each embedded command as if {} pointed to a locked skill file (or the lock record if the record is unreadable).
 	target := s.record
 	if len(s.locked) > 0 {
 		target = filepath.Join(s.locked[0].root, "SKILL.md")
@@ -472,7 +466,7 @@ func (s *lockScope) interpreter(verb string, args []string, cwd string, depth in
 	return ""
 }
 
-// First refusal of the checks for one simple command
+// argv runs all skill-lock checks against one simple command and returns the first refusal.
 func (s *lockScope) argv(argv []string, cwd string, depth int) string {
 	verb, args := filepath.Base(argv[0]), argv[1:]
 	for _, refusal := range []func() string{
@@ -491,7 +485,7 @@ func (s *lockScope) argv(argv []string, cwd string, depth int) string {
 	return ""
 }
 
-// Refusal of inline code that looks like it writes and names a locked skill or the record
+// code refuses inline scripts that perform file writes targeting the lock record or a locked skill.
 func (s *lockScope) code(code, cwd string) string {
 	if !writeishCode.MatchString(code) {
 		return ""
@@ -519,8 +513,7 @@ func (s *lockScope) code(code, cwd string) string {
 	return ""
 }
 
-// Code or a path as the two are compared: with forward slashes, which code on any system may write a path with, and in lower case on
-// Windows, whose paths are read without case
+// codePath normalizes inline script paths to forward slashes and lowercases them on Windows.
 func codePath(text string) string {
 	text = filepath.ToSlash(text)
 	if runtime.GOOS == "windows" {
@@ -529,7 +522,7 @@ func codePath(text string) string {
 	return text
 }
 
-// Walk over the simple commands of the shell text, following cd, assignments and subshells
+// command walks a shell command string, tracking variable assignments, cd/pushd changes, and subshell scopes.
 func (s *lockScope) command(command, cwd string, depth int) string {
 	saved := s.env
 	s.env = maps.Clone(s.base)
@@ -581,19 +574,16 @@ func (s *lockScope) command(command, cwd string, depth int) string {
 	return ""
 }
 
-// The skills the guards count as locked, by name, their folders resolved, and what is wrong with the lock record when it is there but can't
-// be read, empty when it can. Such a record says nothing of which skills are locked, so every skill of the profile counts as locked, and
-// what is wrong is never empty, so a caller always tells the two apart
+// lockState returns locked skill directories or falls back to all profile skills with a non-empty error when the lock record is unreadable.
 func lockState(scope *skills.Scope) (locked map[string]string, unreadable string) {
 	dirs, err := scope.LockedDirs()
 	if err == nil {
 		return dirs, ""
 	}
-	return scope.SkillDirs(), cmp.Or(err.Error(), "The record can't be read as skill locks.")
+	return scope.SkillDirs(), cmp.Or(err.Error(), "Cannot read skill locks from the lock record.")
 }
 
-// What a write is checked against for the skills given by name: the folders of the skills, the lock record and the skills folders. The
-// variables a shell would expand are left for the command walk to add
+// newLockScope builds a lockScope from resolved skill directories and scope configuration.
 func newLockScope(scope *skills.Scope, dirs map[string]string) *lockScope {
 	home := scope.Config.Dir()
 	if prof := scope.Config.Profile(); prof != "" {
@@ -611,9 +601,7 @@ func newLockScope(scope *skills.Scope, dirs map[string]string) *lockScope {
 	return s
 }
 
-// Refusal of a command that writes into a skill the user locked, changes the lock record or unlocks a skill, run in the folder given; empty
-// when it may run or nothing is locked. While the lock record can't be read, a command that would write into any skill of the profile or
-// change the record is refused with what is wrong with the record
+// SkillLock returns a refusal if command modifies a locked skill or the lock record, or unlocks a skill; falls back to an unreadable-record refusal when the record is corrupt.
 func SkillLock(scope *skills.Scope, command, cwd string) string {
 	dirs, unreadable := lockState(scope)
 	if len(dirs) == 0 && unreadable == "" {
@@ -623,7 +611,7 @@ func SkillLock(scope *skills.Scope, command, cwd string) string {
 	maps.Copy(s.base, scope.Config.Environ())
 	s.base["HOME"], s.base["ICEBATH_HOME"] = fsx.ExpandHome("~"), s.home
 	s.env = s.base
-	// A command given no folder runs in the session's own, never in the server's
+	// Default empty command cwd to the session directory rather than the server process directory.
 	refusal := s.command(command, cmp.Or(cwd, scope.Cwd), 0)
 	if refusal != "" && unreadable != "" {
 		return skills.UnreadableRefusal(unreadable)
@@ -631,9 +619,7 @@ func SkillLock(scope *skills.Scope, command, cwd string) string {
 	return refusal
 }
 
-// Refusal of a file write to any of the paths that lands inside a skill the user locked or on the lock record, the one check every tool that
-// writes files makes; empty when every path may be written or nothing is locked. While the lock record can't be read, a write into any
-// skill of the profile or to the record is refused with what is wrong with the record
+// SkillPaths returns a refusal if any target path lies inside a locked skill or targets the lock record.
 func SkillPaths(scope *skills.Scope, paths []string) string {
 	dirs, unreadable := lockState(scope)
 	if len(dirs) == 0 && unreadable == "" {

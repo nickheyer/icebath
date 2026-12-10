@@ -16,23 +16,20 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/skills/snapshots"
 )
 
-// The copies of the profile's skills tree the curator takes before it changes it, kept beside the blobs of the change log
+// Snapshots returns the curator backup snapshot store for the active profile.
 func (s *Scope) Snapshots() snapshots.Store {
 	return snapshots.Store{Dir: filepath.Join(s.Home(), ".curator_backups")}
 }
 
-// Takes a snapshot of the profile's skills tree for the reason, before the run of the id when one is named
+// Snapshot captures a backup snapshot of the profile's skills directory.
 func (s *Scope) Snapshot(reason, run string) (snapshots.Snapshot, error) {
 	return s.Snapshots().Take(s.Dir(), reason, run, time.Now())
 }
 
-// Puts the snapshot of the id back: the whole skills tree, or the folder of one skill named by its folder below the tree. A snapshot of the
-// tree as it stands is taken first, so the restore can be taken back too. The records of use are held while it goes: a whole tree brings
-// back the records of the snapshot with what was used since and the pins and locks set since kept, a skill the restore brings back that
-// went to the archive since leaves the archive, and each skill it brings back takes the state the snapshot's records give it, active when
-// they give none. What was done, as a sentence a user reads
+// RestoreSnapshot restores the full skills tree or a single skill folder from snapshot id after taking a safety snapshot.
+// Usage counts, pins, and locks from since the snapshot are preserved for full restores, and restored skills are unarchived.
 func (s *Scope) RestoreSnapshot(ctx context.Context, id, folder string) (string, error) {
-	// The folder as the restore reads it, so "." and "/" stand for the whole tree here too
+	// Normalize folder so "." and "/" map to a full-tree restore.
 	folder = strings.Trim(path.Clean("/"+filepath.ToSlash(strings.TrimSpace(folder))), "/")
 	store := s.Snapshots()
 	snap, err := store.Get(id)
@@ -48,11 +45,11 @@ func (s *Scope) RestoreSnapshot(ctx context.Context, id, folder string) (string,
 	if err != nil {
 		return "", err
 	}
-	safety, err := store.Take(s.Dir(), "Before putting back the snapshot "+id, "", time.Now())
+	safety, err := store.Take(s.Dir(), "Before restoring snapshot "+id, "", time.Now())
 	if err != nil && !errors.Is(err, snapshots.ErrNoTree) {
-		return "", fmt.Errorf("The current skills could not be snapshotted first, so nothing was restored: %s.", pathError(err))
+		return "", fmt.Errorf("Failed to snapshot current skills before restore: %s.", pathError(err))
 	}
-	// A restore that put the snapshot back with some of what it replaced kept aside still finishes, and says where that is
+	// Preserve stranded backup info if Restore moved aside existing files.
 	stranded := ""
 	if err := store.Restore(snap, s.Dir(), folder); err != nil {
 		if _, ok := errors.AsType[*snapshots.Stranded](err); !ok {
@@ -73,10 +70,10 @@ func (s *Scope) RestoreSnapshot(ctx context.Context, id, folder string) (string,
 	if err != nil {
 		return "", err
 	}
-	// The state each skill had when the snapshot was taken, from its records, which a skill it brings back takes again
+	// Record each skill's state at snapshot time so restored skills resume that state.
 	was := map[string]string{}
 	var raw map[string]json.RawMessage
-	// The records as the profile writes them, a byte order mark before them dropped
+	// Strip optional BOM before unmarshaling usage records.
 	if json.Unmarshal(bytes.TrimPrefix(files[filepath.Base(s.usageFile())], []byte{0xef, 0xbb, 0xbf}), &raw) == nil {
 		for name, body := range raw {
 			var record Record
@@ -110,24 +107,23 @@ func (s *Scope) RestoreSnapshot(ctx context.Context, id, folder string) (string,
 	}
 	s.registry.Forget()
 	when := snap.Created.Local().Format("2 January 2006 at 15:04")
-	said := fmt.Sprintf("Put the skills back as they were on %s.", when)
+	said := fmt.Sprintf("Restored skills to %s.", when)
 	switch {
 	case !held:
 		said = fmt.Sprintf("Removed %s because it did not exist on %s.", folder, when)
 	case folder != "":
-		said = fmt.Sprintf("Put %s back as it was on %s.", folder, when)
+		said = fmt.Sprintf("Restored %s to %s.", folder, when)
 	}
 	if len(revived) > 0 {
-		said += " Back in use: " + strings.Join(sortedList(revived), ", ") + "."
+		said += " Restored to active: " + strings.Join(sortedList(revived), ", ") + "."
 	}
 	if safety.ID != "" {
-		said += " The previous state is saved as the snapshot " + safety.ID + ", which undoes this."
+		said += " Previous state saved in snapshot " + safety.ID + "."
 	}
 	return said + stranded, nil
 }
 
-// Keeps in the records a restore brought back what happened since their snapshot and is no change to a skill: the uses and views, the
-// first look of the curator, and the pins and locks the user set. Whether a record changed
+// carry merges usage counts, timestamps, pins, and locks from current into restored records.
 func carry(restored, current map[string]*Record) bool {
 	later := func(a, b string) string {
 		ta, errA := time.Parse(time.RFC3339Nano, a)
@@ -155,8 +151,7 @@ func carry(restored, current map[string]*Record) bool {
 	return changed
 }
 
-// Takes out of the archive the copies of a skill archived after the time, which a restore brought back into the tree, found by the skill's
-// name or its folder's, alone or with the time it was archived: whether one was
+// unarchive removes archived copies of names created after since when restored into the main tree.
 func (s *Scope) unarchive(since time.Time, names ...string) bool {
 	entries, err := os.ReadDir(s.ArchiveDir())
 	if err != nil {

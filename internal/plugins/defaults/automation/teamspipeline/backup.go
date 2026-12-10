@@ -11,8 +11,7 @@ func registerBackup(registry *backup.Registry) {
 	registry.Register(kept{})
 }
 
-// The meetings of the profile, their transcripts and summaries and the state of the pipeline, kept as data. The lock of the icebath that
-// runs them never
+// Keeps returns the profile's Teams meeting data for backup, excluding lock files.
 func (kept) Keeps(*config.Config) []backup.Kept {
 	return []backup.Kept{
 		{Path: "teams_pipeline/state.json", Kind: backup.Data, Title: "Teams meetings"},

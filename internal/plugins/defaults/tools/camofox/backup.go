@@ -11,7 +11,7 @@ func registerBackup(registry *backup.Registry) {
 	registry.Register(kept{})
 }
 
-// The cookies and sign-ins of the Camofox browser of the profile, which no backup carries off
+// Exclude Camofox browser cookies and sign-ins from backups.
 func (kept) Keeps(*config.Config) []backup.Kept {
 	return []backup.Kept{{Path: "browser_auth", Kind: backup.Never}}
 }

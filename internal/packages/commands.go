@@ -19,13 +19,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What an install installs: programs and Python sets by name, otherwise the programs icebath needs and those it installs by default
+// InstallArgs specifies the programs and Python sets to install, or all required and default packages when empty.
 type InstallArgs struct {
 	Names []string
 }
 
-// Installs programs and Python sets by name for the profile of the settings, or with none the programs icebath needs and the defaults the
-// profile did not remove. The profile uses what installed from then on. Whether every one installed
+// Install installs named programs and Python sets for the active profile, or all required and non-excluded default packages when empty.
+// It returns whether all requested installations succeeded.
 func (h *Packages) Install(ctx context.Context, cfg *config.Config, a InstallArgs, r Reporter) (bool, error) {
 	defer h.forgetPrograms()
 	ctx, receipt := beginReceipt(ctx, KindInstall, a.Names)
@@ -37,14 +37,14 @@ func (h *Packages) Install(ctx context.Context, cfg *config.Config, a InstallArg
 func (h *Packages) install(ctx context.Context, cfg *config.Config, a InstallArgs, r Reporter) (bool, error) {
 	keepings, asked := h.keepingsIn(cfg, strs.Unique(a.Names))
 	for _, k := range keepings {
-		r.Line(k.Title+" is on this computer already, and the feature that keeps it downloads it again whenever it is removed.", ToneDim)
+		r.Line(k.Title+" is already downloaded, and its feature re-downloads it automatically when removed.", ToneDim)
 	}
 	if len(keepings) > 0 && len(asked) == 0 {
 		return true, nil
 	}
 	names, sets, unknown := h.split(asked)
 	if len(unknown) > 0 {
-		r.Line(fmt.Sprintf("No icebath feature needs a program called %s. Pick a program in /programs.", strs.Or(unknown)), ToneBad)
+		r.Line(fmt.Sprintf("Unknown program %s. Choose a program in /programs.", strs.Or(unknown)), ToneBad)
 		return false, nil
 	}
 	bare := len(a.Names) == 0
@@ -62,11 +62,11 @@ func (h *Packages) install(ctx context.Context, cfg *config.Config, a InstallArg
 	ok := failures == 0
 	if bare && ok {
 		if problems := h.drift(); len(problems) > 0 {
-			verb, them := "are", "they are"
+			verb := "are"
 			if len(problems) == 1 {
-				verb, them = "is", "it is"
+				verb = "is"
 			}
-			r.Line(fmt.Sprintf("%s %s still missing or out of date, so %s not on your PATH. Choose Check in /programs.", strs.And(problems), verb, them),
+			r.Line(fmt.Sprintf("%s %s still missing or out of date and not on PATH. Run Check in /programs.", strs.And(problems), verb),
 				ToneBad)
 			ok = false
 		}
@@ -109,7 +109,7 @@ func (h *Packages) install(ctx context.Context, cfg *config.Config, a InstallArg
 	return ok, nil
 }
 
-// Names sorted into packages, Python sets and names that are neither, an old default's name read as the package that replaced it
+// split partitions names into packages (resolving retired defaults), Python extras, and unknown names.
 func (h *Packages) split(names []string) (packages, sets, unknown []string) {
 	for _, name := range names {
 		if p, err := h.Package(canonicalDefault(name)); err == nil {
@@ -123,8 +123,7 @@ func (h *Packages) split(names []string) (packages, sets, unknown []string) {
 	return packages, sets, unknown
 }
 
-// Installs each name under one hold of the store's lock, then readies those a feature readies once they install. The names that installed
-// and the count that failed
+// installNames installs each package under a single store lock, runs any post-install settle hooks, and returns ready names and the failure count.
 func (h *Packages) installNames(ctx context.Context, cfg *config.Config, names []string, r Reporter) ([]string, int, error) {
 	op := &operation{store: h.store(), checked: map[string]bool{}}
 	defer op.close()
@@ -162,7 +161,7 @@ func (h *Packages) installNames(ctx context.Context, cfg *config.Config, names [
 		}
 		if settle := h.settleOf(name); settle != nil && got != nil && got.Binary != "" {
 			if err := settle(ctx, cfg, got.Binary, r); err != nil {
-				r.Line(fmt.Sprintf("%s installed, but it is not ready yet. %s", name, strs.Full(err.Error())), ToneBad)
+				r.Line(fmt.Sprintf("%s installed, but post-install setup failed: %s", name, strs.Full(err.Error())), ToneBad)
 				receiptOf(ctx).step(name, false, err.Error(), "")
 				failures++
 				continue
@@ -175,7 +174,7 @@ func (h *Packages) installNames(ctx context.Context, cfg *config.Config, names [
 	return ready, failures, nil
 }
 
-// Installs the optional defaults one at a time, a failure warning without failing the install
+// installDefaults installs optional default packages one by one, logging warnings instead of failing the overall install.
 func (h *Packages) installDefaults(ctx context.Context, cfg *config.Config, names []string, r Reporter) error {
 	for _, name := range names {
 		_, failures, err := h.installNames(ctx, cfg, []string{name}, r)
@@ -183,7 +182,7 @@ func (h *Packages) installDefaults(ctx context.Context, cfg *config.Config, name
 			return err
 		}
 		if failures != 0 {
-			message := fmt.Sprintf("%s is optional and was not installed. Features that need it stay unavailable until it is installed in /programs.", name)
+			message := fmt.Sprintf("%s is optional and could not be installed. Features requiring it remain unavailable until installed in /programs.", name)
 			r.Line(message, ToneWarn)
 			receiptOf(ctx).warn(message)
 		}
@@ -191,7 +190,7 @@ func (h *Packages) installDefaults(ctx context.Context, cfg *config.Config, name
 	return nil
 }
 
-// Required packages not installed at their pins, never installing
+// drift returns required packages that are missing or not installed at their pinned versions.
 func (h *Packages) drift() []string {
 	l := h.lock()
 	target := CurrentTarget()
@@ -208,8 +207,8 @@ func (h *Packages) drift() []string {
 	return problems
 }
 
-// Removes programs and Python sets from the profile of the settings: the profile stops using each, its installs skipping a default it
-// removed until it installs it again by name, and what no other profile uses is deleted from this computer. Whether every one was removed
+// Remove removes programs and Python sets from the active profile and deletes shared entries unused by other profiles.
+// It returns whether all removals succeeded.
 func (h *Packages) Remove(ctx context.Context, cfg *config.Config, names []string, r Reporter) (bool, error) {
 	defer h.forgetPrograms()
 	ctx, receipt := beginReceipt(ctx, KindRemove, names)
@@ -226,10 +225,10 @@ func (h *Packages) remove(ctx context.Context, cfg *config.Config, names []strin
 	}
 	programs, sets, unknown := h.split(names)
 	if len(unknown) > 0 {
-		r.Line(fmt.Sprintf("No icebath feature needs a program called %s.", strs.Or(unknown)), ToneBad)
+		r.Line(fmt.Sprintf("Unknown program %s.", strs.Or(unknown)), ToneBad)
 		return false, nil
 	}
-	// A program the image pins stays as the image has it
+	// Image-pinned programs cannot be modified.
 	programs, kept := h.unpinned(programs, r)
 	profile := cfg.Profile()
 	for _, name := range sets {
@@ -247,7 +246,7 @@ func (h *Packages) remove(ctx context.Context, cfg *config.Config, names []strin
 			continue
 		}
 		if h.usedElsewhere(profile, e.Name) {
-			r.Line("Other profiles use "+e.Title+", so it stays on this computer.", ToneGood)
+			r.Line("Other profiles use "+e.Title+", so it was kept on disk.", ToneGood)
 			receiptOf(ctx).step(e.Title, true, "Kept for other profiles", "")
 			continue
 		}
@@ -276,7 +275,7 @@ func (h *Packages) remove(ctx context.Context, cfg *config.Config, names []strin
 		program := known[name]
 		switch {
 		case p.Internal || !p.Optional:
-			r.Line(fmt.Sprintf("icebath needs %s, so it stays.", name), ToneBad)
+			r.Line(fmt.Sprintf("icebath requires %s, so it cannot be removed.", name), ToneBad)
 			ok = false
 			continue
 		case len(program.NeededBy) > 0:
@@ -284,7 +283,7 @@ func (h *Packages) remove(ctx context.Context, cfg *config.Config, names []strin
 			if len(program.NeededBy) > 1 {
 				verb = "need"
 			}
-			r.Line(fmt.Sprintf("%s %s %s, so it stays.", strs.And(program.NeededBy), verb, name), ToneBad)
+			r.Line(fmt.Sprintf("%s %s %s, so it cannot be removed.", strs.And(program.NeededBy), verb, name), ToneBad)
 			ok = false
 			continue
 		}
@@ -305,15 +304,15 @@ func (h *Packages) remove(ctx context.Context, cfg *config.Config, names []strin
 		}
 		switch {
 		case was && kept && p.Default:
-			r.Line("Other profiles use "+name+", so it stays on this computer. This profile's installs skip it.", ToneGood)
+			r.Line("Other profiles use "+name+", so it was kept on disk. Future installs in this profile will skip it.", ToneGood)
 		case was && kept:
-			r.Line("Other profiles use "+name+", so it stays on this computer.", ToneGood)
+			r.Line("Other profiles use "+name+", so it was kept on disk.", ToneGood)
 		case was && p.Default:
-			r.Line("Removed "+name+". This profile's installs skip it until you install it again.", ToneGood)
+			r.Line("Removed "+name+". Future installs in this profile will skip it until reinstalled.", ToneGood)
 		case was:
 			r.Line("Removed "+name+".", ToneGood)
 		case p.Default:
-			r.Line(name+" is not installed. This profile's installs now skip it.", ToneGood)
+			r.Line(name+" is not installed. Future installs in this profile will skip it.", ToneGood)
 		default:
 			r.Line(name+" is not installed.", ToneDim)
 		}
@@ -326,7 +325,7 @@ func (h *Packages) remove(ctx context.Context, cfg *config.Config, names []strin
 	return ok, nil
 }
 
-// Forgets a package's install under the store's lock and deletes its entry, set aside for later when something still holds it
+// removePackage removes a package from facts.json under the store lock and deletes or defers cleanup of its store entry.
 func (h *Packages) removePackage(p *Package, r Reporter) error {
 	s := h.store()
 	release, err := s.lock(r)
@@ -348,7 +347,7 @@ func (h *Packages) removePackage(p *Package, r Reporter) error {
 	return nil
 }
 
-// Variables the installed packages of the names give their programs, every package's when none are named, never this process's
+// Env returns environment variable overrides for the named installed packages, or all pinned packages when names is empty.
 func (h *Packages) Env(names []string) map[string]string {
 	if len(names) == 0 {
 		names = h.lock().names()
@@ -356,9 +355,8 @@ func (h *Packages) Env(names []string) map[string]string {
 	return h.EnvFor(names, map[string]string{})
 }
 
-// Checks the programs and Python sets of the names, otherwise every installed one, installing again what lost its files, fails its checks,
-// changed since it installed or stands at another version than its pin. With no names it also builds again the Python environments of the
-// profile's features that no longer run and deletes damaged Python downloads. Whether everything checked works now
+// Check verifies named programs and Python sets (or all installed entries when empty), reinstalling missing, outdated, or corrupted entries.
+// When names is empty, it also rebuilds broken Python environments and purges corrupt Python cache entries.
 func (h *Packages) Check(ctx context.Context, cfg *config.Config, names []string, r Reporter) (bool, error) {
 	defer h.forgetPrograms()
 	ctx, receipt := beginReceipt(ctx, KindCheck, names)
@@ -375,7 +373,7 @@ func (h *Packages) check(ctx context.Context, cfg *config.Config, names []string
 	}
 	programs, sets, unknown := h.split(names)
 	if len(unknown) > 0 {
-		r.Line(fmt.Sprintf("No icebath feature needs a program called %s.", strs.Or(unknown)), ToneBad)
+		r.Line(fmt.Sprintf("Unknown program %s.", strs.Or(unknown)), ToneBad)
 		return false, nil
 	}
 	every := len(names) == 0
@@ -400,25 +398,25 @@ func (h *Packages) check(ctx context.Context, cfg *config.Config, names []string
 		switch h.standing(p, l, f, s, target) {
 		case Unsupported:
 			if !every {
-				r.Line(fmt.Sprintf("%s can't be installed on this computer: %s", name, strs.Full(p.Missing(target))), ToneWarn)
+				r.Line(fmt.Sprintf("%s is unsupported on this system: %s", name, strs.Full(p.Missing(target))), ToneWarn)
 			}
 			continue
 		case Absent:
 			if !every || !p.Optional && !p.Internal {
-				r.Line(name+" is not installed. Choose Install in /programs to install it.", ToneWarn)
+				r.Line(name+" is not installed. Run Install in /programs to install it.", ToneWarn)
 				receiptOf(ctx).step(name, false, "Not installed", "")
 				ok = false
 			}
 			continue
 		case Broken:
-			why = "lost its files"
+			why = "is missing files"
 		case Outdated:
-			why = "is installed at another version than its pin"
+			why = "does not match its pinned version"
 		case Current:
 			got, _ := f.get(name)
 			entry := s.entry(got.Entry)
 			if reason := h.verify(p, entry, target); reason != "" {
-				why = "did not pass its check. " + sentenceAbout(reason, name)
+				why = "failed verification: " + sentenceAbout(reason, name)
 				break
 			}
 			if got.Digest != "" {
@@ -427,7 +425,7 @@ func (h *Packages) check(ctx context.Context, cfg *config.Config, names []string
 					return false, err
 				}
 				if digest != got.Digest {
-					why = "changed since it installed"
+					why = "was modified after installation"
 					break
 				}
 			}
@@ -437,7 +435,7 @@ func (h *Packages) check(ctx context.Context, cfg *config.Config, names []string
 			}
 			continue
 		}
-		r.Line(fmt.Sprintf("%s %s, so it installs again.", name, strings.TrimSuffix(why, ".")), ToneWarn)
+		r.Line(fmt.Sprintf("%s %s; reinstalling.", name, strings.TrimSuffix(why, ".")), ToneWarn)
 		again = append(again, name)
 	}
 	if len(again) > 0 {
@@ -461,17 +459,17 @@ func (h *Packages) check(ctx context.Context, cfg *config.Config, names []string
 			receiptOf(ctx).step(state.Title, true, "Works", "")
 			continue
 		case Outdated:
-			r.Line(state.Title+" was installed with older versions than icebath pins now, so it installs again.", ToneWarn)
+			r.Line(state.Title+" is outdated for the current pins; reinstalling.", ToneWarn)
 		case Broken:
-			r.Line(state.Title+" no longer runs, so it installs again.", ToneWarn)
+			r.Line(state.Title+" is broken; reinstalling.", ToneWarn)
 		case Unsupported:
 			if !every {
-				r.Line(fmt.Sprintf("%s can't be installed on this computer: %s", state.Title, strs.Full(state.Unsupported)), ToneWarn)
+				r.Line(fmt.Sprintf("%s is unsupported on this system: %s", state.Title, strs.Full(state.Unsupported)), ToneWarn)
 			}
 			continue
 		default:
 			if !every {
-				r.Line(state.Title+" is not installed. Choose Install in /programs to install it.", ToneWarn)
+				r.Line(state.Title+" is not installed. Run Install in /programs to install it.", ToneWarn)
 				receiptOf(ctx).step(state.Title, false, "Not installed", "")
 				ok = false
 			}
@@ -485,8 +483,8 @@ func (h *Packages) check(ctx context.Context, cfg *config.Config, names []string
 			ok = false
 			continue
 		}
-		r.Line("Installed "+state.Title+" again.", ToneGood)
-		receiptOf(ctx).step(state.Title, true, "Installed again", "")
+		r.Line("Reinstalled "+state.Title+".", ToneGood)
+		receiptOf(ctx).step(state.Title, true, "Reinstalled", "")
 	}
 	if !every {
 		return ok, nil
@@ -506,8 +504,7 @@ func (h *Packages) check(ctx context.Context, cfg *config.Config, names []string
 	return ok, nil
 }
 
-// Builds again from the requirements they were built with the side environments of the profile's features that no longer run. Whether each
-// did
+// rebuildEnvironments recreates broken side Python environments for the active profile from their recorded requirements.
 func (h *Packages) rebuildEnvironments(ctx context.Context, cfg *config.Config, r Reporter) (bool, error) {
 	environments, err := h.recordedEnvironments(cfg)
 	if err != nil {
@@ -522,7 +519,7 @@ func (h *Packages) rebuildEnvironments(ctx context.Context, cfg *config.Config, 
 		if env.extra || healthy(filepath.Join(env.root, env.record["generation"].(string), "venv")) {
 			continue
 		}
-		r.Line("The Python environment "+env.name+" no longer runs, so it is built again.", ToneWarn)
+		r.Line("Python environment "+env.name+" is broken; rebuilding.", ToneWarn)
 		if err := os.Remove(filepath.Join(env.root, "active.json")); err != nil {
 			return false, err
 		}
@@ -536,20 +533,20 @@ func (h *Packages) rebuildEnvironments(ctx context.Context, cfg *config.Config, 
 			ok = false
 			continue
 		}
-		r.Line("Built "+env.name+" again.", ToneGood)
-		receiptOf(ctx).step(env.name, true, "Built again", "")
+		r.Line("Rebuilt "+env.name+".", ToneGood)
+		receiptOf(ctx).step(env.name, true, "Rebuilt", "")
 	}
 	return ok, nil
 }
 
-// Deletes the damaged downloads an interrupted Python install left, through uv when it is installed. Whether none is left
+// clearCache deletes corrupt uv package cache entries, using uv if installed.
 func (h *Packages) clearCache(ctx context.Context, cfg *config.Config, r Reporter) (bool, error) {
 	cache := h.uvCache()
 	corrupt := slices.Sorted(maps.Keys(corruptCached(cache)))
 	if len(corrupt) == 0 {
 		return true, nil
 	}
-	r.Line(fmt.Sprintf("The downloaded copies of %s are damaged, so they are deleted.", strs.And(corrupt)), ToneWarn)
+	r.Line(fmt.Sprintf("Cached downloads for %s are corrupt; deleting.", strs.And(corrupt)), ToneWarn)
 	_, _, found, err := h.toolchain(ctx, cfg, false, false, nil)
 	if err != nil {
 		return false, err
@@ -570,17 +567,17 @@ func (h *Packages) clearCache(ctx context.Context, cfg *config.Config, r Reporte
 		return false, err
 	}
 	if left := slices.Sorted(maps.Keys(corruptCached(cache))); len(left) > 0 {
-		r.Line(fmt.Sprintf("The downloaded copies of %s are still damaged. Stop other icebath installs, then choose Check again.", strs.And(left)),
+		r.Line(fmt.Sprintf("Cached downloads for %s are still corrupt. Stop other icebath installs and run Check again.", strs.And(left)),
 			ToneBad)
-		receiptOf(ctx).step("Python downloads", false, "Still damaged: "+strs.And(left), "")
+		receiptOf(ctx).step("Python downloads", false, "Still corrupt: "+strs.And(left), "")
 		return false, nil
 	}
-	r.Line("Deleted the damaged downloads. They download again when next needed.", ToneGood)
-	receiptOf(ctx).step("Python downloads", true, "Deleted the damaged downloads", "")
+	r.Line("Deleted corrupt cached downloads. They will be re-downloaded when needed.", ToneGood)
+	receiptOf(ctx).step("Python downloads", true, "Deleted corrupt cached downloads", "")
 	return true, nil
 }
 
-// One Python environment the package manager recorded: a Python set, or a side environment of a feature of the profile
+// recorded represents a managed Python extra or profile side environment.
 type recorded struct {
 	name   string
 	root   string
@@ -588,7 +585,7 @@ type recorded struct {
 	extra  bool
 }
 
-// Requirements a side environment was built from
+// requirements returns the recorded package requirements for a side environment.
 func (e recorded) requirements() []string {
 	var out []string
 	if listed, ok := e.record["requirements"].([]any); ok {
@@ -599,7 +596,7 @@ func (e recorded) requirements() []string {
 	return out
 }
 
-// Every recorded Python environment the profile runs: the Python sets of this computer, then the side environments of the profile's features
+// recordedEnvironments returns all managed Python extras and profile side environments.
 func (h *Packages) recordedEnvironments(cfg *config.Config) ([]recorded, error) {
 	var out []recorded
 	collect := func(dir string, extra bool) error {
@@ -628,8 +625,7 @@ func (h *Packages) recordedEnvironments(cfg *config.Config) ([]recorded, error) 
 	return out, nil
 }
 
-// Removes store entries, archives and partials nothing refers to, and generations superseded a day ago or more of the Python sets and of the
-// side environments of the profile's features. Whether it worked
+// Clean removes unreferenced store entries, stale download partials, unused Termux indexes, and old Python environment generations.
 func (h *Packages) Clean(ctx context.Context, cfg *config.Config, r Reporter) (bool, error) {
 	defer h.forgetPrograms()
 	ctx, receipt := beginReceipt(ctx, KindClean, nil)
@@ -675,9 +671,9 @@ func (h *Packages) clean(ctx context.Context, cfg *config.Config, r Reporter) er
 			_ = removeTree(s.entry(name))
 			removed++
 		}
-		// The indexes of Termux's repository a closure was planned from go once no program of the store comes from it
+		// Remove Termux repository indexes once no installed store package uses Termux.
 		if fsx.IsDir(h.termuxCache()) && !h.termuxInstalled() {
-			r.Status("Deleting Termux's repository indexes...")
+			r.Status("Deleting Termux repository indexes...")
 			if err := removeTree(h.termuxCache()); err == nil {
 				removed++
 			}
@@ -702,7 +698,7 @@ func (h *Packages) clean(ctx context.Context, cfg *config.Config, r Reporter) er
 	return nil
 }
 
-// Removes the generations of a root that are not selected and were made longer ago than minAge, under the root's lock
+// collectGenerations deletes unselected environment generations older than minAge under the root lock.
 func collectGenerations(root string, minAge time.Duration) (int, error) {
 	if !fsx.IsDir(root) {
 		return 0, nil
@@ -735,32 +731,30 @@ func collectGenerations(root string, minAge time.Duration) (int, error) {
 	return removed, nil
 }
 
-// What an update would move one package to
+// Newer describes a pending package update or lookup failure.
 type Newer struct {
 	Name string
-	// Version pinned now, empty when none is, and the newest upstream offers
+	// Current pinned version (empty if unpinned) and latest upstream version.
 	Pinned, Newest string
-	// Upstream rebuilt the version pinned, so it stays and takes the newer downloads
+	// True when upstream rebuilt the same pinned version with updated downloads.
 	Rebuilt bool
-	// Why its newest version could not be found, empty when it was
+	// Error message if the latest version lookup failed.
 	Failure string
 }
 
-// What an update would do, changing nothing
+// Plan summarizes pending updates across packages, Python sets, side environments, and Node trees.
 type Plan struct {
-	// Packages that would move, and those whose newest version could not be found
+	// Packages with available updates or lookup failures.
 	Packages []Newer
-	// Python sets an update installs again, as a user calls them: those named, worked out again for the newest packages they allow,
-	// otherwise those built with older versions than icebath pins now
+	// Python sets that would be re-resolved or reinstalled.
 	Sets []string
-	// Python packages the profile's features installed in environments of their own, moved to the newest their requirements allow
+	// Python packages in profile side environments that would be upgraded.
 	Environments []string
-	// Node packages the profile's features installed, updated in the folders they are in
+	// Node packages in tracked directories that would be updated.
 	Node []string
 }
 
-// Looks up what an update of the names would do, changing nothing. With no names every package a user can update and the Python and Node
-// packages the profile's features installed. The lookups upstream stop with the context
+// Updates checks upstream versions and returns an update Plan without modifying any state.
 func (h *Packages) Updates(ctx context.Context, cfg *config.Config, names []string) (*Plan, error) {
 	programs, sets, unknown := h.split(strs.Unique(names))
 	if len(unknown) > 0 {
@@ -816,14 +810,14 @@ func (h *Packages) Updates(ctx context.Context, cfg *config.Config, names []stri
 	return plan, nil
 }
 
-// Name a requirement asks for, without its versions, extras or markers
+// requirementHead matches the package name prefix of a PEP 508 requirement.
 var requirementHead = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*`)
 
 func requirementName(requirement string) string {
 	return requirementHead.FindString(strings.TrimSpace(requirement))
 }
 
-// Node packages of the folders the profile's features installed them in with the package manager's npm, sorted
+// nodePackages returns sorted dependency names from package.json across tracked Node directories.
 func (h *Packages) nodePackages(cfg *config.Config) []string {
 	seen := map[string]bool{}
 	for _, tree := range h.trees(cfg) {
@@ -843,9 +837,7 @@ func (h *Packages) nodePackages(cfg *config.Config) []string {
 	return slices.Sorted(maps.Keys(seen))
 }
 
-// What upstream offers for each package of the names, every package a user can update when none are named, each looked up for this
-// computer, whose pins are its own: a platform it is not neither slows the lookup nor holds an update back. The lookups run side by side
-// under the context, and stop with it
+// decide concurrently resolves latest upstream versions for names (or all updatable packages when empty) on the current target.
 func (h *Packages) decide(ctx context.Context, cfg *config.Config, l *lockfile, names []string, r Reporter) ([]*decision, error) {
 	target := CurrentTarget()
 	named := len(names) > 0
@@ -873,7 +865,7 @@ func (h *Packages) decide(ctx context.Context, cfg *config.Config, l *lockfile, 
 		}
 		if reason := p.Missing(target); reason != "" {
 			if named {
-				decided[i] = &decision{name: name, locked: locked, style: p.style(), failure: "There is no build of it for this computer: " + reason}
+				decided[i] = &decision{name: name, locked: locked, style: p.style(), failure: "Unsupported on this system: " + reason}
 			}
 			continue
 		}
@@ -895,10 +887,10 @@ func (h *Packages) decide(ctx context.Context, cfg *config.Config, l *lockfile, 
 	return decisions, nil
 }
 
-// Most lookups of newest versions upstream that run at once
+// Maximum concurrent upstream version lookups.
 const lookingUp = 8
 
-// One package whose newest version an update looks up: its place among the names, its pin and the archives of that pin on this computer
+// lookup represents a single package version-check job.
 type lookup struct {
 	at     int
 	p      *Package
@@ -906,9 +898,7 @@ type lookup struct {
 	pinned Archives
 }
 
-// Looks up the newest version of each package side by side, at most lookingUp at once, each decision put at the place of its package among
-// those decided, a lookup that failed deciding nothing but why, a Termux package on a phone looked up in Termux's repository. The status
-// names the first package whose lookup is still under way
+// lookUp executes version lookups with bounded concurrency and stores each decision at its original index.
 func (h *Packages) lookUp(cfg *config.Config, lookups []lookup, target string, decided []*decision, r Reporter) []*decision {
 	done := make(chan int)
 	slots := make(chan struct{}, lookingUp)
@@ -935,7 +925,7 @@ func (h *Packages) lookUp(cfg *config.Config, lookups []lookup, target string, d
 			first++
 		}
 		if r != nil && first < len(lookups) {
-			r.Status("Looking up the newest version of " + lookups[first].p.Name + "...")
+			r.Status("Checking latest version of " + lookups[first].p.Name + "...")
 		}
 	}
 	tell()
@@ -946,9 +936,8 @@ func (h *Packages) lookUp(cfg *config.Config, lookups []lookup, target string, d
 	return decided
 }
 
-// Moves the packages of the names to the newest versions upstream offers and installs them, and works the Python sets of the names out again
-// for the newest packages they allow. With no names every package a user can update, then the Python sets built with older versions than
-// icebath pins now, the Python environments and the Node packages the profile's features installed. Whether all of it worked
+// Update updates named packages and Python sets (or all updatable tools, environments, and Node trees when empty).
+// It returns whether all updates succeeded.
 func (h *Packages) Update(ctx context.Context, cfg *config.Config, names []string, r Reporter) (bool, error) {
 	defer h.forgetPrograms()
 	ctx, receipt := beginReceipt(ctx, KindUpdate, names)
@@ -960,7 +949,7 @@ func (h *Packages) Update(ctx context.Context, cfg *config.Config, names []strin
 func (h *Packages) update(ctx context.Context, cfg *config.Config, names []string, r Reporter) (bool, error) {
 	programs, sets, unknown := h.split(names)
 	if len(unknown) > 0 {
-		r.Line(fmt.Sprintf("No icebath feature needs a program called %s.", strs.Or(unknown)), ToneBad)
+		r.Line(fmt.Sprintf("Unknown program %s.", strs.Or(unknown)), ToneBad)
 		return false, nil
 	}
 	ok := true
@@ -974,11 +963,11 @@ func (h *Packages) update(ctx context.Context, cfg *config.Config, names []strin
 		for _, d := range decisions {
 			switch {
 			case d.changed() && h.pinnedBy(d.name) != "":
-				// A program the image pins keeps the version it was built with
+				// Image-pinned programs keep their built-in versions.
 				r.Line(h.pinnedBy(d.name), ToneDim)
-				receiptOf(ctx).step(d.name, true, "Pinned by the image", "")
+				receiptOf(ctx).step(d.name, true, "Pinned by image", "")
 			case d.failure != "":
-				r.Line(fmt.Sprintf("The newest version of %s could not be found. %s", d.name, sentenceAbout(d.failure, d.name)), ToneBad)
+				r.Line(fmt.Sprintf("Could not check latest version of %s. %s", d.name, sentenceAbout(d.failure, d.name)), ToneBad)
 				receiptOf(ctx).step(d.name, false, d.failure, "")
 				ok = false
 			case d.changed():
@@ -1009,7 +998,7 @@ func (h *Packages) update(ctx context.Context, cfg *config.Config, names []strin
 	return ok, nil
 }
 
-// Pins every changed package, one failing pin said without holding back the rest, then installs what was pinned. Whether all of it worked
+// applyPins resolves artifacts for updated packages, saves lock.json, and installs the updated packages.
 func (h *Packages) applyPins(ctx context.Context, cfg *config.Config, changed []*decision, l *lockfile, r Reporter) (bool, error) {
 	if len(changed) == 0 {
 		r.Line("Every program is up to date.", ToneGood)
@@ -1028,7 +1017,7 @@ func (h *Packages) applyPins(ctx context.Context, cfg *config.Config, changed []
 			if he, ok := errors.AsType[*HTTPError](err); ok && he.URL != "" {
 				detail = fmt.Sprintf("%s, from %s", err, he.URL)
 			}
-			r.Line(fmt.Sprintf("%s could not move to %s. %s", d.name, *d.version, sentenceAbout(detail, d.name)), ToneBad)
+			r.Line(fmt.Sprintf("Could not update %s to %s. %s", d.name, *d.version, sentenceAbout(detail, d.name)), ToneBad)
 			receiptOf(ctx).step(d.name, false, detail, "")
 			ok = false
 			continue
@@ -1036,9 +1025,9 @@ func (h *Packages) applyPins(ctx context.Context, cfg *config.Config, changed []
 		l.set(d.name, *d.version, artifacts)
 		pinned = append(pinned, d.name)
 		if d.locked != nil && *d.locked != "" && *d.locked != *d.version {
-			r.Line(fmt.Sprintf("%s moves from %s to %s.", d.name, *d.locked, *d.version), ToneStep)
+			r.Line(fmt.Sprintf("Updating %s from %s to %s.", d.name, *d.locked, *d.version), ToneStep)
 		} else {
-			r.Line(fmt.Sprintf("%s %s gets its newest downloads.", d.name, *d.version), ToneStep)
+			r.Line(fmt.Sprintf("Refreshing %s %s downloads.", d.name, *d.version), ToneStep)
 		}
 	}
 	r.Status("")
@@ -1055,15 +1044,14 @@ func (h *Packages) applyPins(ctx context.Context, cfg *config.Config, changed []
 	return ok && failures == 0, nil
 }
 
-// Works the Python sets of the names out again for the newest packages they allow, then installs again those installed whose packages
-// moved. Whether all of it worked
+// updateSets re-resolves named Python sets to latest compatible packages and reinstalls any installed sets that changed.
 func (h *Packages) updateSets(ctx context.Context, cfg *config.Config, names []string, r Reporter) (bool, error) {
 	var titles []string
 	for _, name := range names {
 		e, _ := h.extra(name)
 		titles = append(titles, e.Title)
 	}
-	r.Line("Looking for newer Python packages for "+strs.And(titles)+"...", ToneStep)
+	r.Line("Resolving newer Python packages for "+strs.And(titles)+"...", ToneStep)
 	moved, err := h.relock(ctx, cfg, names, r)
 	if err != nil {
 		if _, known := errors.AsType[*InstallError](err); !known {
@@ -1086,11 +1074,11 @@ func (h *Packages) updateSets(ctx context.Context, cfg *config.Config, names []s
 			receiptOf(ctx).step(e.Title, true, "Up to date", "")
 			continue
 		case !standing.installed():
-			r.Line(e.Title+" takes the newer packages once it is installed.", ToneGood)
-			receiptOf(ctx).step(e.Title, true, "Worked out again", "")
+			r.Line(e.Title+" updated. New packages will apply when installed.", ToneGood)
+			receiptOf(ctx).step(e.Title, true, "Re-resolved", "")
 			continue
 		}
-		r.Line("Installing "+e.Title+" with the newer packages...", ToneStep)
+		r.Line("Reinstalling "+e.Title+" with updated packages...", ToneStep)
 		if _, err := h.ProvisionExtra(ctx, cfg, e.Name, r); err != nil {
 			if _, known := errors.AsType[*InstallError](err); !known {
 				return false, err
@@ -1105,8 +1093,7 @@ func (h *Packages) updateSets(ctx context.Context, cfg *config.Config, names []s
 	return ok, nil
 }
 
-// Installs again the Python sets built with older versions than icebath pins now or no longer running, and moves the side environments of the
-// profile's features to the newest packages their requirements allow. Whether each did
+// refreshPython reinstalls outdated or broken Python sets and upgrades profile side environments.
 func (h *Packages) refreshPython(ctx context.Context, cfg *config.Config, r Reporter) (bool, error) {
 	states, err := h.ExtraStates()
 	if err != nil {
@@ -1117,7 +1104,7 @@ func (h *Packages) refreshPython(ctx context.Context, cfg *config.Config, r Repo
 		if state.Standing != Outdated && state.Standing != Broken {
 			continue
 		}
-		r.Line("Installing "+state.Title+" again with the versions icebath pins now...", ToneStep)
+		r.Line("Reinstalling "+state.Title+" with current pins...", ToneStep)
 		if _, err := h.ProvisionExtra(ctx, cfg, state.Name, r); err != nil {
 			if _, known := errors.AsType[*InstallError](err); !known {
 				return false, err
@@ -1126,8 +1113,8 @@ func (h *Packages) refreshPython(ctx context.Context, cfg *config.Config, r Repo
 			ok = false
 			continue
 		}
-		r.Line("Installed "+state.Title+" again.", ToneGood)
-		receiptOf(ctx).step(state.Title, true, "Installed again", "")
+		r.Line("Reinstalled "+state.Title+".", ToneGood)
+		receiptOf(ctx).step(state.Title, true, "Reinstalled", "")
 	}
 	environments, err := h.recordedEnvironments(cfg)
 	if err != nil {
@@ -1141,7 +1128,7 @@ func (h *Packages) refreshPython(ctx context.Context, cfg *config.Config, r Repo
 		if env.extra {
 			continue
 		}
-		r.Line("Updating "+env.name+" to the newest compatible packages...", ToneStep)
+		r.Line("Updating "+env.name+" to latest compatible packages...", ToneStep)
 		if err := h.upgrade(ctx, cfg, env.name, env.root, env.requirements(), r); err != nil {
 			if _, known := errors.AsType[*InstallError](err); !known {
 				return false, err
@@ -1156,7 +1143,7 @@ func (h *Packages) refreshPython(ctx context.Context, cfg *config.Config, r Repo
 	return ok, nil
 }
 
-// Builds a side environment again with every pin moved to the newest its requirements allow, selecting it once it checks out
+// upgrade rebuilds a side environment with upgraded dependencies and switches active.json if healthy.
 func (h *Packages) upgrade(ctx context.Context, cfg *config.Config, name, root string, requirements []string, r Reporter) error {
 	release, err := fsx.Lock(ctx, filepath.Join(root, installLock), -1)
 	if err != nil {
@@ -1188,8 +1175,7 @@ func (h *Packages) upgrade(ctx context.Context, cfg *config.Config, name, root s
 	return writeJSON(filepath.Join(root, "active.json"), record)
 }
 
-// Updates the Node packages of every folder the profile's features installed them in with the package manager's npm and Node. Whether each
-// did
+// refreshNode runs npm update in all tracked Node directories for the active profile.
 func (h *Packages) refreshNode(ctx context.Context, cfg *config.Config, r Reporter) bool {
 	trees := slices.DeleteFunc(h.trees(cfg), func(tree string) bool { return !fsx.IsFile(filepath.Join(tree, "package.json")) })
 	if len(trees) == 0 {
@@ -1201,31 +1187,28 @@ func (h *Packages) refreshNode(ctx context.Context, cfg *config.Config, r Report
 		npm = Which("npm", runner.Env[pathKey(runner.Env)])
 	}
 	if npm == "" {
-		r.Line("npm or Node is not installed, so the Node packages were not updated. Install them in /programs.", ToneBad)
+		r.Line("npm or Node is not installed, so Node packages were not updated. Install them in /programs.", ToneBad)
 		receiptOf(ctx).step("Node packages", false, "npm or Node is not installed", "")
 		return false
 	}
 	runner.Env = npmEnv(filepath.Join(h.storeRoot(), ".npm-cache"), runner.Env)
 	ok := true
 	for _, tree := range trees {
-		r.Status("Updating the Node packages in " + tree + "...")
+		r.Status("Updating Node packages in " + tree + "...")
 		if failure := npmRun(ctx, runner, npm, tree, h.logsDir(cfg), "update"); failure != nil {
 			failed(ctx, r, tree, failure)
 			ok = false
 			continue
 		}
-		r.Line("Updated the Node packages in "+tree+".", ToneGood)
+		r.Line("Updated Node packages in "+tree+".", ToneGood)
 		receiptOf(ctx).step(tree, true, "Updated", "")
 	}
 	r.Status("")
 	return ok
 }
 
-// Pins a package to a version on this computer, whose pins are its own, and installs that version when the package is installed, or with
-// no version puts back the version this build pins, on a phone the build Termux's repository serves. For a Python set worked out again for
-// newer packages, no version puts back the packages
-// this build pins. Pinning Python works the Python sets out again for its version, the pin put back when they can't be. Every profile of
-// this computer runs the version pinned, as they share the one copy of each program. Whether all of it worked
+// Pin pins a package to version (or restores the default build pin when empty) and reinstalls it if currently installed.
+// Pinning Python also re-resolves Python sets for that version.
 func (h *Packages) Pin(ctx context.Context, cfg *config.Config, name, version string, r Reporter) (bool, error) {
 	defer h.forgetPrograms()
 	ctx, receipt := beginReceipt(ctx, KindPin, []string{name})
@@ -1240,12 +1223,12 @@ func (h *Packages) pin(ctx context.Context, cfg *config.Config, name, version st
 		if e, ok := h.extra(name); ok {
 			return h.resetSet(ctx, cfg, e, version, r)
 		}
-		r.Line(fmt.Sprintf("No icebath feature needs a program called %s.", name), ToneBad)
+		r.Line(fmt.Sprintf("Unknown program %s.", name), ToneBad)
 		return false, nil
 	}
 	name = p.Name
 	if p.Internal {
-		r.Line(name+" is a tool icebath uses itself, so it keeps the version this build pins.", ToneBad)
+		r.Line(name+" is an internal icebath tool and cannot be re-pinned.", ToneBad)
 		return false, nil
 	}
 	if why := h.pinnedBy(name); why != "" {
@@ -1254,18 +1237,18 @@ func (h *Packages) pin(ctx context.Context, cfg *config.Config, name, version st
 	}
 	l := h.lock()
 	before, hadPin := l.user[name]
-	// A phone installs the build Termux's repository serves, which no declaration pins: with no version it is pinned to that build again
+	// On Termux, an empty version re-pins to the current Termux repository version.
 	phone, asked := p.termux(CurrentTarget()), version
 	if version == "" && !phone {
 		if !hadPin {
-			r.Line(fmt.Sprintf("%s already uses version %s, which this build pins.", name, p.Pin.Version), ToneGood)
+			r.Line(fmt.Sprintf("%s is already pinned to the default version %s.", name, p.Pin.Version), ToneGood)
 			return true, nil
 		}
 		l.reset(name, p.Pin)
 		version = p.Pin.Version
 	} else {
 		pinned := func(cfg *config.Config) (map[string]Archives, error) { return h.pinVersion(ctx, cfg, p, version, r) }
-		// A phone pins the build Termux's repository serves, named whole or by its upstream version. Its install plans the closure
+		// On Termux, pin to the repository version. The dependency closure is resolved during install.
 		if target := CurrentTarget(); phone {
 			pinned = func(cfg *config.Config) (map[string]Archives, error) {
 				served, err := h.pinTermux(cfg, p, version, target)
@@ -1279,7 +1262,7 @@ func (h *Packages) pin(ctx context.Context, cfg *config.Config, name, version st
 		artifacts, err := remembering(ctx, cfg, pinned)
 		r.Status("")
 		if err != nil {
-			r.Line(fmt.Sprintf("%s could not be pinned. %s", strings.TrimSpace(name+" "+version), sentenceAbout(err.Error(), name)), ToneBad)
+			r.Line(fmt.Sprintf("Could not pin %s. %s", strings.TrimSpace(name+" "+version), sentenceAbout(err.Error(), name)), ToneBad)
 			receiptOf(ctx).step(name, false, err.Error(), "")
 			return false, nil
 		}
@@ -1289,9 +1272,9 @@ func (h *Packages) pin(ctx context.Context, cfg *config.Config, name, version st
 		return false, err
 	}
 	if phone && asked == "" {
-		r.Line(fmt.Sprintf("%s follows the build Termux's repository serves, %s.", name, version), ToneGood)
+		r.Line(fmt.Sprintf("%s pinned to Termux repository version %s.", name, version), ToneGood)
 	} else {
-		r.Line(fmt.Sprintf("%s is pinned at %s.", name, version), ToneGood)
+		r.Line(fmt.Sprintf("Pinned %s to %s.", name, version), ToneGood)
 	}
 	receiptOf(ctx).step(name, true, version, "")
 	if name == Python {
@@ -1304,7 +1287,7 @@ func (h *Packages) pin(ctx context.Context, cfg *config.Config, name, version st
 			if serr := l.save(); serr != nil {
 				return false, serr
 			}
-			r.Line("Python is pinned at "+l.pins[name].Version+" again.", ToneWarn)
+			r.Line("Restored Python pin to "+l.pins[name].Version+".", ToneWarn)
 			return false, err
 		}
 	}
@@ -1316,11 +1299,10 @@ func (h *Packages) pin(ctx context.Context, cfg *config.Config, name, version st
 	return failures == 0, err
 }
 
-// Puts back the packages this build pins for a Python set worked out again for newer ones, installing it again when it is installed. A set
-// takes no version of its own
+// resetSet restores a re-resolved Python set to its default built-in pins and reinstalls it if currently installed.
 func (h *Packages) resetSet(ctx context.Context, cfg *config.Config, e *Extra, version string, r Reporter) (bool, error) {
 	if version != "" {
-		r.Line(e.Title+" is a set of Python packages, so it has no version to pin. Update installs the newest compatible packages.", ToneBad)
+		r.Line(e.Title+" is a Python package set and cannot be pinned to a specific version. Use Update for newer compatible packages.", ToneBad)
 		return false, nil
 	}
 	reset, err := h.resetExtra(e.Name)
@@ -1328,10 +1310,10 @@ func (h *Packages) resetSet(ctx context.Context, cfg *config.Config, e *Extra, v
 		return false, err
 	}
 	if !reset {
-		r.Line(e.Title+" already uses the packages this build pins.", ToneGood)
+		r.Line(e.Title+" already uses default pins.", ToneGood)
 		return true, nil
 	}
-	r.Line(e.Title+" uses the packages this build pins again.", ToneGood)
+	r.Line("Restored "+e.Title+" to default pins.", ToneGood)
 	receiptOf(ctx).step(e.Title, true, "Restore", "")
 	standing, err := h.extraStanding(e, CurrentTarget())
 	if err != nil || !standing.installed() {
@@ -1344,12 +1326,11 @@ func (h *Packages) resetSet(ctx context.Context, cfg *config.Config, e *Extra, v
 		failed(ctx, r, e.Title, err)
 		return false, nil
 	}
-	r.Line("Installed "+e.Title+" again.", ToneGood)
+	r.Line("Reinstalled "+e.Title+".", ToneGood)
 	return true, nil
 }
 
-// Works the Python sets out again when they were worked out for another minor version than the pinned Python: on the version this build's sets
-// are for, the user's own resolution is dropped, otherwise every set is resolved again. Whether the sets fit the pinned Python now
+// reconcile ensures Python sets match the pinned Python minor version, clearing overrides or re-resolving as needed.
 func (h *Packages) reconcile(ctx context.Context, cfg *config.Config, r Reporter) (bool, error) {
 	short, _, err := pinnedPython(h.lock())
 	if err != nil {
@@ -1383,10 +1364,10 @@ func (h *Packages) reconcile(ctx context.Context, cfg *config.Config, r Reporter
 		if err != nil && !os.IsNotExist(err) {
 			return false, err
 		}
-		r.Line("The features that run on Python use the versions this build pins for Python "+short+".", ToneGood)
+		r.Line("Python features restored to default pins for Python "+short+".", ToneGood)
 		return true, nil
 	}
-	r.Line("Resolving the features' Python packages again for Python "+short+"...", ToneStep)
+	r.Line("Re-resolving Python packages for Python "+short+"...", ToneStep)
 	if _, err := h.relock(ctx, cfg, nil, r); err != nil {
 		if _, known := errors.AsType[*InstallError](err); !known {
 			return false, err
@@ -1397,7 +1378,7 @@ func (h *Packages) reconcile(ctx context.Context, cfg *config.Config, r Reporter
 	return true, nil
 }
 
-// Message of a failure that left an operation: an install failure, or the state folder this user cannot write
+// Failed formats user-facing install or permission errors from package operations.
 func (h *Packages) Failed(err error) (string, bool) {
 	if ie, ok := errors.AsType[*InstallError](err); ok {
 		return ie.Error(), true
@@ -1405,8 +1386,7 @@ func (h *Packages) Failed(err error) (string, bool) {
 	if pe, ok := errors.AsType[*fs.PathError](err); ok && errors.Is(err, fs.ErrPermission) {
 		denied := fsx.Resolved(pe.Path)
 		if fsx.Within(denied, fsx.Resolved(h.stateDir())) || fsx.Within(denied, fsx.Resolved(h.storeRoot())) {
-			return fmt.Sprintf("You cannot write to %s, where icebath stores downloaded programs. Run icebath from the account that installed it, or "+
-				"give yourself write access.", denied), true
+			return fmt.Sprintf("No write access to %s (icebath program store). Run icebath from the account that installed it or grant write permissions.", denied), true
 		}
 	}
 	return "", false

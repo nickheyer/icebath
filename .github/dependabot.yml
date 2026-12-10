@@ -1,5 +1,4 @@
-# Keeps the pins of the release current: the base images of the image and of the sandbox image, pinned by tag and digest, and the actions
-# of the workflows and of the actions the workflows share (.github/actions)
+# Weekly dependency updates for Docker base images and GitHub Actions.
 version: 2
 updates:
   - package-ecosystem: docker

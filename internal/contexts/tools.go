@@ -13,15 +13,14 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools"
 )
 
-// Toolset of the tools context engines give the model
+// Toolset is the toolset name for context-engine-provided model tools.
 const Toolset = "context_engine"
 
-// Tools of every engine kind, each offered while the profile's engine is its kind and handled by the engine of the calling session: those
-// of the fixed kinds, and those of the kinds each profile readied has of its own, such as one its extensions bring
+// engineTools registers and dispatches tools exposed by static and live context engine kinds.
 type engineTools struct {
 	host *Contexts
 	mu   sync.Mutex
-	// Profiles whose sessions readied their tools, whose own kinds' tools are listed
+	// profiles tracks initialized profiles with live engine tools included in Tools().
 	profiles map[string]bool
 }
 
@@ -50,7 +49,7 @@ func (t *engineTools) Tools() []tools.Def {
 	return defs
 }
 
-// Tools of the kind, offered to the sessions of the profile given alone when one is
+// defs wraps kind's tools with profile/engine gating and session routing.
 func (t *engineTools) defs(kind Kind, profile string) []tools.Def {
 	var defs []tools.Def
 	for _, def := range kind.Tools {
@@ -73,7 +72,7 @@ func (t *engineTools) defs(kind Kind, profile string) []tools.Def {
 	return defs
 }
 
-// Hands a call of the kind's tool to the calling session's engine
+// handle dispatches a tool call to the calling session's active context engine.
 func (t *engineTools) handle(kind Kind) tools.Handler {
 	return func(ctx context.Context, call *tools.Call) string {
 		if !kind.offers(call.Name) {
@@ -91,7 +90,7 @@ func (t *engineTools) handle(kind Kind) tools.Handler {
 	}
 }
 
-// The group of the tools of the engines of long sessions, whose options are the area of long sessions
+// Groups returns the "Long sessions" tool group under the context config area.
 func (t *engineTools) Groups() []tools.Group {
 	return []tools.Group{{Title: "Long sessions", Area: contextsconfig.Key, Order: 160}}
 }

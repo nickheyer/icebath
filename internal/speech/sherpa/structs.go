@@ -1,13 +1,13 @@
 package sherpa
 
-// C structs of the sherpa-onnx C API this binding fills and reads, field for field in declaration order
+// C struct layouts matching the sherpa-onnx C API in declaration order.
 
 type cFeatureConfig struct {
 	sampleRate int32
 	featureDim int32
 }
 
-// SherpaOnnxOnlineModelConfig with its nested model structs flattened
+// SherpaOnnxOnlineModelConfig with flattened nested model structs.
 type cOnlineModelConfig struct {
 	transducerEncoder  *byte
 	transducerDecoder  *byte

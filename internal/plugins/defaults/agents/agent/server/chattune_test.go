@@ -45,13 +45,13 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// Wire that answers every request of a session at once and keeps what the session was sent
+// taped responds immediately and records each request's model and system prompt.
 type taped struct {
 	mu    sync.Mutex
 	asked []asked
 }
 
-// One request of a session: the model it went to and the system prompt it carried
+// asked records a single request's model and concatenated system prompt.
 type asked struct {
 	model, system string
 }
@@ -85,7 +85,7 @@ func (c tape) Stream(_ context.Context, request *provider.Request, _ provider.St
 	return &provider.Response{Message: &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: "ok"}, FinishReason: "stop"}, nil
 }
 
-// An agent over a session store of the test's own, with the provider acme connected for the profile default, and a session of a chat app
+// chatting sets up an Agent with a temporary store, the acme provider, and a testapp chat session.
 func chatting(t *testing.T) (*agentserver.Agent, *config.Config, sessions.Store, *transport.Transport, string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -127,11 +127,11 @@ func chatting(t *testing.T) (*agentserver.Agent, *config.Config, sessions.Store,
 	if _, err := providers.Connect(settings, "acme", "", "", "", map[string]any{providerconfig.APIKeyField: "key-default"}); err != nil {
 		t.Fatal(err)
 	}
-	// The provider's default model, which a session that names no model takes
+	// Set the provider's default model for sessions without an explicit model.
 	if err := settings.Set(providerconfig.Key+".acme."+providerconfig.DefaultModel, "a1"); err != nil {
 		t.Fatal(err)
 	}
-	// A known window, otherwise each reply asks acme.test over the network for it
+	// Pinning a context window avoids network lookups to acme.test.
 	if err := settings.Set(modelsconfig.Overrides, map[string]any{"acme": map[string]any{modelsconfig.EveryModel: map[string]any{
 		modelsconfig.OverrideContext: 128000}}}); err != nil {
 		t.Fatal(err)
@@ -175,7 +175,7 @@ func TestChatsTuneTheirSessions(t *testing.T) {
 			hearing.Unlock()
 		}
 	}()
-	// What the session is sent for its next message, once its reply is kept
+	// reply sends "hi" and waits for the recorded request and assistant message.
 	reply := func() asked {
 		t.Helper()
 		w.mu.Lock()
@@ -203,7 +203,7 @@ func TestChatsTuneTheirSessions(t *testing.T) {
 				}
 				hearing.Lock()
 				defer hearing.Unlock()
-				t.Fatalf("the session was sent nothing more, %d requests, holds %q and said %q", count, texts, heard)
+				t.Fatalf("no new request sent: count=%d, messages=%q, notices=%q", count, texts, heard)
 			}
 		}
 	}
@@ -218,20 +218,20 @@ func TestChatsTuneTheirSessions(t *testing.T) {
 		}
 		return map[string]any{}
 	}
-	// The instructions of the chat are told after those of every session, and the model of its rules answers
+	// Chat instructions follow global system instructions and the tuned model is used.
 	if err := chats.Tune(ctx, id, gateway.Tuning{Instructions: " Answer in French. ", Skills: []string{"notes, trips", "notes"}, Model: "a2"}); err != nil {
 		t.Fatal(err)
 	}
 	if got := reply(); !strings.Contains(got.system, "Sign every reply.\n\nAnswer in French.") || got.model != "a2" {
-		t.Fatalf("the session was sent model %q and %q", got.model, got.system)
+		t.Fatalf("got model %q and system %q", got.model, got.system)
 	}
 	if kept := own(); kept[agentconfig.ChatInstructions] != "Answer in French." || kept[agentconfig.ChatModel] != "\na2" {
-		t.Fatalf("the session keeps %+v", kept)
+		t.Fatalf("session overrides = %+v", kept)
 	}
 	if kept, _ := store.Get(ctx, id); !strings.Contains(kept.GetModelConfig(), `"_skills":["notes","trips"]`) {
-		t.Fatalf("the session keeps %s", kept.GetModelConfig())
+		t.Fatalf("session model_config = %s", kept.GetModelConfig())
 	}
-	// A model the user picks in the chat holds while the rules name the same one
+	// An explicit user model pick persists while the chat's tuned model remains unchanged.
 	if _, err := agent.SetModel(ctx, id, "", "a3", false); err != nil {
 		t.Fatal(err)
 	}
@@ -239,40 +239,40 @@ func TestChatsTuneTheirSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := reply(); got.model != "a3" {
-		t.Fatalf("the model the user picked gave way to %q", got.model)
+		t.Fatalf("user model pick overridden by %q", got.model)
 	}
-	// Rules that name nothing more take what they said away, and the session answers as any other again
+	// Clearing tuning restores default system prompt, model, and skills.
 	if err := chats.Tune(ctx, id, gateway.Tuning{}); err != nil {
 		t.Fatal(err)
 	}
 	if got := reply(); strings.Contains(got.system, "French") || !strings.Contains(got.system, "Sign every reply.") || got.model != "a1" {
-		t.Fatalf("the session was sent model %q and %q", got.model, got.system)
+		t.Fatalf("got model %q and system %q", got.model, got.system)
 	}
 	if kept := own(); len(kept) != 0 {
-		t.Fatalf("the session keeps %+v", kept)
+		t.Fatalf("expected empty overrides, got %+v", kept)
 	}
 	if kept, _ := store.Get(ctx, id); strings.Contains(kept.GetModelConfig(), "_skills") {
-		t.Fatalf("the session keeps %s", kept.GetModelConfig())
+		t.Fatalf("expected _skills cleared, got %s", kept.GetModelConfig())
 	}
-	// A provider the profile has not is said, and the rest of the rules still hold
+	// Unknown providers return an error while still applying the remaining tuning fields.
 	if err := chats.Tune(ctx, id, gateway.Tuning{Instructions: "Be brief.", Provider: "nowhere", Model: "n1"}); err == nil {
-		t.Fatal("a provider the profile has not was taken")
+		t.Fatal("expected error for unknown provider")
 	}
 	if got := reply(); !strings.Contains(got.system, "Be brief.") || got.model != "a1" {
-		t.Fatalf("the session was sent model %q and %q", got.model, got.system)
+		t.Fatalf("got model %q and system %q", got.model, got.system)
 	}
 	if err := chats.Tune(ctx, "no such session", gateway.Tuning{}); err == nil {
-		t.Fatal("a session that is not there was tuned")
+		t.Fatal("expected error tuning nonexistent session")
 	}
 }
 
-// Wire whose requests of a session wait until the test lets them go, and that counts those dropped while they waited
+// held blocks session requests until released and counts canceled requests.
 type held struct {
 	mu      sync.Mutex
 	asked   int
 	dropped int
 	release chan struct{}
-	// What the user wrote last in each request, as the model was sent it
+	// Last user message text in each request.
 	texts []string
 }
 
@@ -347,7 +347,7 @@ func TestMessagesSentInARowDoNotStopTheReply(t *testing.T) {
 			}
 		}
 	}
-	// What the chat hears until the event waited for, failing on one it must not hear before it
+	// heard waits for wanted while failing if banned arrives first.
 	heard := func(what string, wanted, banned func(gateway.Event) bool) {
 		t.Helper()
 		deadline := time.After(10 * time.Second)
@@ -355,20 +355,20 @@ func TestMessagesSentInARowDoNotStopTheReply(t *testing.T) {
 			select {
 			case event, ok := <-events:
 				if !ok {
-					t.Fatal("the chat stopped hearing of its session")
+					t.Fatal("event stream closed unexpectedly")
 				}
 				if banned != nil && banned(event) {
-					t.Fatalf("%s: the chat heard %+v first", what, event)
+					t.Fatalf("%s: unexpected event %+v", what, event)
 				}
 				if wanted(event) {
 					return
 				}
 			case <-deadline:
-				t.Fatalf("%s: the chat never heard it", what)
+				t.Fatalf("%s: timed out waiting for event", what)
 			}
 		}
 	}
-	// What the model read last of the user in each request, waited for until one matches
+	// reads waits until a recorded request's last user text satisfies ok.
 	reads := func(what string, ok func(text string) bool) {
 		t.Helper()
 		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
@@ -388,38 +388,38 @@ func TestMessagesSentInARowDoNotStopTheReply(t *testing.T) {
 	if err := chats.Send(ctx, id, gateway.Said{Text: "first", Grace: time.Hour}); err != nil {
 		t.Fatal(err)
 	}
-	until("the reply never began", func(asked, _ int) bool { return asked == 1 })
-	// A message that comes just after the reply began waits for the reply
+	until("initial reply never started", func(asked, _ int) bool { return asked == 1 })
+	// Messages arriving shortly after a reply starts are queued.
 	if err := chats.Send(ctx, id, gateway.Said{Text: "second", Grace: time.Hour}); err != nil {
 		t.Fatal(err)
 	}
-	heard("the message sent in a row was not queued", func(event gateway.Event) bool { return event.Taken == gateway.TakenQueued }, cut)
+	heard("consecutive message was not queued", func(event gateway.Event) bool { return event.Taken == gateway.TakenQueued }, cut)
 	if asked, dropped := counts(); asked != 1 || dropped != 0 {
-		t.Fatalf("a message sent in a row stopped the reply: %d asked, %d dropped", asked, dropped)
+		t.Fatalf("consecutive message interrupted reply: asked=%d, dropped=%d", asked, dropped)
 	}
-	// One that comes later, or with no wait asked for, corrects the reply: the request in flight is dropped alone, the reply goes on
+	// Later or ungraced messages redirect the in-flight request without ending the reply.
 	if err := chats.Send(ctx, id, gateway.Said{Text: "third"}); err != nil {
 		t.Fatal(err)
 	}
-	until("the request in flight was not dropped", func(_, dropped int) bool { return dropped == 1 })
-	// The chat hears of the correction and never of a stop, and what it still reads aloud of the dropped response stops on it
-	heard("the chat never heard of the correction", func(event gateway.Event) bool { return event.Taken == gateway.TakenRedirected }, cut)
-	until("the model was not asked again", func(asked, _ int) bool { return asked == 2 })
-	reads("the model never read the correction", func(text string) bool {
+	until("in-flight request was not canceled", func(_, dropped int) bool { return dropped == 1 })
+	// Chat receives a redirect event (not a stop event) so TTS stops without a hard interrupt notice.
+	heard("missing redirect event", func(event gateway.Event) bool { return event.Taken == gateway.TakenRedirected }, cut)
+	until("model was not re-queried after redirect", func(asked, _ int) bool { return asked == 2 })
+	reads("model request missing correction marker", func(text string) bool {
 		return strings.Contains(text, corrected) && strings.Contains(text, "third") && !strings.Contains(text, spoken)
 	})
-	// What a user said over a reply read aloud corrects it as well, and tells the model that its spoken reply was cut off
+	// Spoken corrections with Cut=true redirect and include the spoken interruption note.
 	if err := chats.Send(ctx, id, gateway.Said{Text: "fourth", Spoken: true, Cut: true}); err != nil {
 		t.Fatal(err)
 	}
-	until("the request in flight was not dropped for the spoken correction", func(_, dropped int) bool { return dropped == 2 })
-	heard("the chat never heard of the spoken correction", func(event gateway.Event) bool { return event.Taken == gateway.TakenRedirected }, cut)
-	until("the model was not asked again after the spoken correction", func(asked, _ int) bool { return asked == 3 })
-	reads("the model was never told its spoken reply was cut off", func(text string) bool {
+	until("in-flight request was not canceled for spoken correction", func(_, dropped int) bool { return dropped == 2 })
+	heard("missing redirect event for spoken correction", func(event gateway.Event) bool { return event.Taken == gateway.TakenRedirected }, cut)
+	until("model was not re-queried after spoken correction", func(asked, _ int) bool { return asked == 3 })
+	reads("model request missing spoken interruption note", func(text string) bool {
 		note := strings.Index(text, spoken)
 		return note >= 0 && strings.Contains(text, corrected) && strings.LastIndex(text, "fourth") > note
 	})
-	// A message with an image is no correction the reply can take, so it stops the reply as the settings say
+	// Messages containing images cannot redirect and fall back to interrupting the reply.
 	picture := image.NewRGBA(image.Rect(0, 0, 1, 1))
 	file, err := os.Create(filepath.Join(t.TempDir(), "dot.png"))
 	if err != nil {
@@ -435,10 +435,10 @@ func TestMessagesSentInARowDoNotStopTheReply(t *testing.T) {
 		Path: file.Name()}}}); err != nil {
 		t.Fatal(err)
 	}
-	until("the reply was not stopped", func(_, dropped int) bool { return dropped == 3 })
-	// The chat hears that the reply was stopped, so what it still reads aloud of it stops too
-	heard("the chat never heard that the reply was stopped", func(event gateway.Event) bool { return event.Cut && event.Notice != "" }, nil)
-	// The message that waited for the reply is sent once the reply stopped
+	until("reply was not interrupted", func(_, dropped int) bool { return dropped == 3 })
+	// Chat receives a Cut notice so TTS playback stops.
+	heard("missing stop notice event", func(event gateway.Event) bool { return event.Cut && event.Notice != "" }, nil)
+	// Queued messages are sent once the interrupted reply finishes.
 	release()
-	reads("the message that waited was never sent", func(text string) bool { return strings.HasSuffix(text, "second") })
+	reads("queued message was never sent", func(text string) bool { return strings.HasSuffix(text, "second") })
 }

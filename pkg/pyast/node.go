@@ -1,12 +1,11 @@
-// Package pyast reads Python source as CPython 3.14 reads it: Tokenize is its tokenizer, Parse its ast.parse and Walk its ast.walk.
-// Every position is a byte offset into the text read, and a token also carries CPython's row and column of both its ends
+// Package pyast parses Python source with CPython 3.14 semantics: Tokenize mirrors tokenize, Parse mirrors ast.parse, and Walk mirrors ast.walk.
+// Positions are byte offsets into the input string; tokens also record CPython's 1-based rows and code-point columns for both endpoints.
 package pyast
 
 import "fmt"
 
-// Class of a syntax tree node: one constant per class of CPython's ast module, named as the class is, a lower case class capitalized
-// (comprehension is Comprehension, withitem WithItem, match_case MatchCase), and the class Name called NameExpr, as the token kind Name
-// holds that word
+// Kind identifies an AST node class, with one constant per concrete class in CPython's ast module.
+// Lowercase class names are capitalized (Comprehension, WithItem, MatchCase), and Name becomes NameExpr to avoid conflicting with the Name token kind.
 type Kind uint8
 
 const (
@@ -137,7 +136,7 @@ const (
 	kinds // number of classes
 )
 
-// Names of the classes as CPython's ast module spells them
+// kindNames maps each Kind to its CPython ast class name.
 var kindNames = [kinds]string{
 	Module: "Module", Interactive: "Interactive", Expression: "Expression", FunctionType: "FunctionType",
 	FunctionDef: "FunctionDef", AsyncFunctionDef: "AsyncFunctionDef", ClassDef: "ClassDef", Return: "Return", Delete: "Delete",
@@ -163,9 +162,8 @@ var kindNames = [kinds]string{
 	TypeIgnore: "TypeIgnore", TypeVar: "TypeVar", ParamSpec: "ParamSpec", TypeVarTuple: "TypeVarTuple",
 }
 
-// The fields of each class that hold nodes, in the order of the class's _fields. Its identifier, string, constant and integer fields
-// are left out, as Node carries them in Ident, Str, Names and Int; a class holding no node field has none. CPython's type_comment
-// fields stay empty, as ast.parse reads no type comment unless asked to
+// kindFields lists the node-valued fields for each Kind in CPython's _fields order.
+// Scalar fields live on Node directly (Ident, Str, Names, Int), and type_comment fields remain empty because ast.parse omits them by default.
 var kindFields = [kinds][]string{
 	Module:           {"body", "type_ignores"},
 	Interactive:      {"body"},
@@ -240,7 +238,7 @@ var kindFields = [kinds][]string{
 	TypeVarTuple:     {"default_value"},
 }
 
-// The class's name as CPython's ast module spells it, such as Call, Name or match_case
+// String returns the CPython ast class name for k (such as "Call", "Name", or "match_case").
 func (k Kind) String() string {
 	if k < kinds {
 		return kindNames[k]
@@ -248,7 +246,7 @@ func (k Kind) String() string {
 	return fmt.Sprintf("Kind(%d)", uint8(k))
 }
 
-// Names of the class's fields that hold nodes, in the order of its _fields, which Node.Fields follows; shared, never to be changed
+// Fields returns the node-valued field names for k in CPython's _fields order. The returned slice is shared and must not be modified.
 func (k Kind) Fields() []string {
 	if k < kinds {
 		return kindFields[k]
@@ -256,37 +254,29 @@ func (k Kind) Fields() []string {
 	return nil
 }
 
-// Node of a Python syntax tree, an instance of one of CPython's ast classes
+// Node represents a Python AST node corresponding to one of CPython's ast classes.
 type Node struct {
 	Kind Kind
-	// Byte offsets [Start, End) in the source where CPython places the node (its lineno, col_offset, end_lineno and end_col_offset),
-	// which leaves out the parentheses around an expression: a string starts at its prefix, and an implicitly concatenated one ends
-	// with its last piece. A class CPython gives no position spans the source it was read from (Module the whole source, an operator
-	// its operator token), and an expression context is empty at the start of the expression it belongs to
+	// Start and End are byte offsets [Start, End) matching CPython's position span (excluding surrounding parentheses).
+	// Unpositioned classes span their parsed source (Module spans the input; operators span their token), and expression contexts are zero-length at the expression start.
 	Start, End int
-	// The identifier the node carries: Name's id, Attribute's attr, arg's and keyword's arg, the name of FunctionDef,
-	// AsyncFunctionDef, ClassDef, alias, ExceptHandler, MatchAs, MatchStar, TypeVar, ParamSpec and TypeVarTuple, ImportFrom's module and
-	// MatchMapping's rest, empty where CPython has None (a ** keyword, a bare except, the wildcard _); every other class carries none
+	// Ident stores the node's single identifier (such as Name.id, Attribute.attr, definition names, or ImportFrom.module), or "" when CPython uses None or the class has no identifier.
 	Ident string
-	// The value of a str Constant (decoded, as is each literal part of an f- or t-string) and of a bytes one (its bytes), an
-	// Interpolation's expression as written, an alias's asname and a TypeIgnore's tag. A Constant of any other value, and a
-	// MatchSingleton, has its value written at [Start, End): None, True, False, ... or a number
+	// Str stores the decoded value of a str or bytes Constant (including f-string and t-string literal parts), an Interpolation's raw expression text, an alias asname, or a TypeIgnore tag.
+	// Other Constant values and MatchSingleton nodes use the source slice [Start, End) directly.
 	Str string
-	// The node is a Constant whose value is a str
+	// IsStr reports whether this Constant represents a str value.
 	IsStr bool
-	// The children, one entry per name of Kind.Fields() in that order: every node of a list field, the one node of a single field, and
-	// no node for an optional field that is absent. A list keeps CPython's None items as nil: the key of a ** item of a Dict, the
-	// default of a keyword-only parameter that has none
+	// Fields stores child node slices aligned with Kind.Fields(): single fields contain zero or one element, and list fields retain nil entries for CPython None items (such as ** Dict keys or missing kw_defaults).
 	Fields [][]*Node
-	// The identifier lists: the names of Global and Nonlocal, and MatchClass's kwd_attrs
+	// Names stores identifier lists for Global, Nonlocal, and MatchClass.kwd_attrs.
 	Names []string
-	// The integer fields: ImportFrom's level, AnnAssign's simple, comprehension's is_async, the conversion of FormattedValue and
-	// Interpolation (-1 for none, else the code point of s, r or a) and TypeIgnore's lineno. On a Constant, the code point of u for a
-	// str whose first piece has the u prefix (CPython's kind "u"), of b for a bytes value, else 0
+	// Int stores integer fields (ImportFrom.level, AnnAssign.simple, comprehension.is_async, TypeIgnore.lineno, or conversion character code / -1 for FormattedValue and Interpolation).
+	// On Constant nodes, Int is 'u' for u-prefixed strings, 'b' for bytes, or 0 otherwise.
 	Int int
 }
 
-// The children in the node's field called name, nil when its class has no node field of that name
+// Field returns the child slice for the named field, or nil if absent.
 func (n *Node) Field(name string) []*Node {
 	for i, field := range n.Kind.Fields() {
 		if field == name {
@@ -299,7 +289,7 @@ func (n *Node) Field(name string) []*Node {
 	return nil
 }
 
-// The one node of the node's field called name: nil when the field is absent, holds no node or holds a list of more than one
+// Child returns the single child node for the named field, or nil if the field is absent, empty, or contains multiple nodes.
 func (n *Node) Child(name string) *Node {
 	if nodes := n.Field(name); len(nodes) == 1 {
 		return nodes[0]
@@ -307,9 +297,8 @@ func (n *Node) Child(name string) *Node {
 	return nil
 }
 
-// Walk calls yield for root and every node under it, breadth first and each node's children in the order of its fields, as CPython's
-// ast.walk visits them, until yield returns false. It skips the nil items of a list and an absent root, and holds the nodes still to
-// visit in a queue, so a tree of any depth is walked whole
+// Walk visits root and its descendants in breadth-first field order (matching CPython's ast.walk) until yield returns false.
+// It ignores a nil root or nil list elements and uses an explicit queue to support arbitrary tree depths.
 func Walk(root *Node, yield func(*Node) bool) {
 	if root == nil {
 		return

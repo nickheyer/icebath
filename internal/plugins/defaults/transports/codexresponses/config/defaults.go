@@ -15,7 +15,7 @@ func Register(cfg *config.Config) {
 		About:  "Requests to providers that use the OpenAI Responses API",
 		Order:  10,
 		Settings: []config.Setting{
-			{Key: TextVerbosity, Title: "Answer length", About: "Preferred response length.", Help: "Leave empty to use the model default.",
+			{Key: TextVerbosity, Title: "Answer length", About: "Preferred response length.", Help: "Leave blank to use the model default.",
 				Default: "", Empty: true,
 				Options: config.Options(config.Option{Value: "low", Title: "Short"}, config.Option{Value: "medium", Title: "Medium"},
 					config.Option{Value: "high", Title: "Long"})},
@@ -28,7 +28,7 @@ func Register(cfg *config.Config) {
 			{Key: FirstEventMax, Title: "Initial timeout cap", About: "Maximum adjusted first response timeout.", Default: time.Duration(0),
 				Empty: true, Min: config.Bound(time.Second), Env: []string{FirstEventMaxEnv}, Advanced: true},
 			{Key: EventTimeout, Title: "Idle timeout", About: "Maximum inactivity after the first output before closing the stream.",
-				Help: "Leave empty to calculate from the request. Set 0 to disable.", Default: time.Duration(0), Nullable: true, Min: config.Bound(0),
+				Help: "Leave blank to calculate from the request. Set 0 to disable.", Default: time.Duration(0), Nullable: true, Min: config.Bound(0),
 				Env: []string{EventTimeoutEnv}, Advanced: true},
 			{Key: HardTimeout, Title: "Idle timeout cap", About: "Maximum adjusted idle timeout for large requests.",
 				Default: 1500 * time.Second, Empty: true, Min: config.Bound(time.Second), Env: []string{HardTimeoutEnv}, Advanced: true},

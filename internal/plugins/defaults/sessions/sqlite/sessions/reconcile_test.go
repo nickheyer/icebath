@@ -20,19 +20,18 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
-// reconcileLag takes from the database at path a declared table, a declared index and a declared column, the drift of a file that an
-// older layout wrote
+// reconcileLag drops a declared table, index, and column from path to simulate schema lag.
 func reconcileLag(t *testing.T, path string) {
 	t.Helper()
 	rawRun(t, path, `DROP TABLE telegram_topic_modes`, `DROP INDEX idx_obligations_state`,
 		`ALTER TABLE delivery_obligations DROP COLUMN last_error`)
 }
 
-// reconcileCurrent fails the test unless the database at path has every table, column and index that reconcileLag takes
+// reconcileCurrent asserts that the table, column, and index dropped by reconcileLag are present and drift is empty.
 func reconcileCurrent(t *testing.T, path string) {
 	t.Helper()
 	if reason, _, err := fileDrift(t.Context(), path); err != nil || reason != "" {
-		t.Fatalf("the file still drifts by %q, %v", reason, err)
+		t.Fatalf("unexpected remaining drift %q, %v", reason, err)
 	}
 	for _, name := range []string{"telegram_topic_modes", "idx_obligations_state"} {
 		if rawCount(t, path, `SELECT COUNT(*) FROM sqlite_master WHERE name = ?`, name) != 1 {
@@ -40,11 +39,11 @@ func reconcileCurrent(t *testing.T, path string) {
 		}
 	}
 	if rawCount(t, path, `SELECT COUNT(*) FROM pragma_table_info('delivery_obligations') WHERE name = 'last_error'`) != 1 {
-		t.Error("the column delivery_obligations.last_error is missing")
+		t.Error("delivery_obligations.last_error is missing")
 	}
 }
 
-// reconcileCopy copies the database at path through SQLite to a new file beside it and returns the copy
+// reconcileCopy copies path to a sibling file named name via SQLite backup.
 func reconcileCopy(t *testing.T, path, name string) string {
 	t.Helper()
 	copied := filepath.Join(filepath.Dir(path), name)
@@ -54,7 +53,7 @@ func reconcileCopy(t *testing.T, path, name string) string {
 	return copied
 }
 
-// reconcileHeld opens a connection of its own to the database at path that holds the write lock until the test ends
+// reconcileHeld opens an exclusive SQLite write transaction on path until test cleanup.
 func reconcileHeld(t *testing.T, path string) func() {
 	t.Helper()
 	uri, err := sqlitex.URI(path, "_pragma=busy_timeout(5000)")
@@ -84,8 +83,7 @@ func reconcileHeld(t *testing.T, path string) func() {
 	return let
 }
 
-// reconcileRecord returns what the lock file of the first-open lock of the database at path records, read past the pad byte that a
-// holder on Windows locks
+// reconcileRecord reads the lock holder record from path's first-open lock file starting at byte offset 1.
 func reconcileRecord(t *testing.T, path string) string {
 	t.Helper()
 	f, err := os.Open(path + firstOpenLock)
@@ -98,38 +96,35 @@ func reconcileRecord(t *testing.T, path string) string {
 	return strings.TrimSpace(string(buf[:n]))
 }
 
-// The drift read names each table and column a lagging file lacks and reads a current file as current, on a connection that never
-// changes the file (upstream schema_drift_reason)
+// Verify SchemaDrift reports missing tables and columns read-only without modifying or creating files.
 func TestSchemaDriftNamesWhatTheFileLacksWithoutChangingIt(t *testing.T) {
 	t.Parallel()
 	st, path, _ := repairFixture(t)
 	a := admin{st}
 	if reason, err := a.SchemaDrift(t.Context()); err != nil || reason != "" {
-		t.Fatalf("a current file drifts by %q, %v", reason, err)
+		t.Fatalf("current database drift = %q, %v, want empty", reason, err)
 	}
 	reconcileLag(t, path)
 	sum := fileSum(t, path)
 	reason, err := a.SchemaDrift(t.Context())
 	if err != nil || !strings.Contains(reason, "the table telegram_topic_modes is missing") ||
 		!strings.Contains(reason, "the column delivery_obligations.last_error is missing") {
-		t.Fatalf("a lagging file drifts by %q, %v", reason, err)
+		t.Fatalf("lagging database drift = %q, %v", reason, err)
 	}
 	if fileSum(t, path) != sum {
-		t.Fatal("the drift read changed the file")
+		t.Fatal("SchemaDrift modified the file")
 	}
 	if again, err := (admin{&store{config: st.config}}).SchemaDrift(t.Context()); err != nil || again != reason {
-		t.Fatalf("a store that never opened the file read its drift as %q, %v", again, err)
+		t.Fatalf("fresh store SchemaDrift = %q, %v, want %q", again, err, reason)
 	}
 	missing := filepath.Join(t.TempDir(), "missing.db")
 	if _, _, err := fileDrift(t.Context(), missing); !errors.Is(err, fault.ErrPersistence) || fsx.Lexists(missing) {
-		t.Fatalf("a missing file answered %v, or the read made it", err)
+		t.Fatalf("missing file returned %v or created file", err)
 	}
 }
 
-// The declarative repair adds what a lagging file lacks on a copy and writes the copy over the file, which keeps its identity, its
-// history and its journal mode, with a forensic copy only when one is asked for, and no working copy left beside it. A second repair finds
-// the file as an open leaves it and changes nothing (upstream test_explicit_repair_restores_readonly_history and
-// test_repair_restores_missing_indexed_column)
+// Verify RepairDeclared reconciles missing schema objects via scratch promotion while preserving inode identity,
+// history, journal mode, and removing temporary copies and corruption latches.
 func TestRepairDeclaredCatchesUpALaggingFile(t *testing.T) {
 	t.Parallel()
 	for _, backup := range []bool{true, false} {
@@ -138,50 +133,49 @@ func TestRepairDeclaredCatchesUpALaggingFile(t *testing.T) {
 			reconcileLag(t, path)
 			before := identityOf(t, path)
 			mode, _ := journalOf(t.Context(), path)
-			latch(path, "the test latched it")
+			latch(path, "latched for test")
 			repaired, err := (admin{st}).RepairDeclared(t.Context(), backup)
 			if err != nil || !repaired.Repaired || repaired.Strategy != reconcileStrategy || repaired.Failure != "" {
-				t.Fatalf("the repair answered %+v, %v", repaired, err)
+				t.Fatalf("RepairDeclared = %+v, %v", repaired, err)
 			}
 			kept := 0
 			if backup {
 				kept = 1
 			}
 			if (repaired.Backup != "") != backup || backup && !fsx.IsFile(repaired.Backup) || len(malformedBackups(path)) != kept {
-				t.Fatalf("a repair with backup %v kept %q and the copies %v", backup, repaired.Backup, malformedBackups(path))
+				t.Fatalf("RepairDeclared(backup=%v) kept %q and backups %v", backup, repaired.Backup, malformedBackups(path))
 			}
 			reconcileCurrent(t, path)
 			if got := rawCount(t, path, `SELECT COUNT(*) FROM messages`); got != 10 {
-				t.Fatalf("the repaired file holds %d messages, want 10", got)
+				t.Fatalf("repaired message count = %d, want 10", got)
 			}
 			if identityOf(t, path) != before {
-				t.Fatal("the repair replaced the file instead of writing its pages")
+				t.Fatal("repair replaced file instead of promoting pages in place")
 			}
 			if after, _ := journalOf(t.Context(), path); after != mode || repaired.JournalBefore != mode {
-				t.Fatalf("the journal mode went from %q to %q, and the repair said %q", mode, after, repaired.JournalBefore)
+				t.Fatalf("journal mode changed from %q to %q (recorded %q)", mode, after, repaired.JournalBefore)
 			}
 			if _, ok := latched(path); ok {
-				t.Fatal("the repaired file is still latched as damaged")
+				t.Fatal("repaired file remained latched as corrupt")
 			}
 			for _, left := range append([]string{path + reconcileScratch}, sqlitex.Journals(path+reconcileScratch)...) {
 				if fsx.Lexists(left) {
-					t.Fatalf("the working copy %s is left beside the file", left)
+					t.Fatalf("scratch file left behind: %s", left)
 				}
 			}
 			sum := fileSum(t, path)
 			again, err := (admin{st}).RepairDeclared(t.Context(), backup)
 			if err != nil || !again.Repaired || again.Strategy != "already_healthy" || again.Backup != "" {
-				t.Fatalf("a second repair answered %+v, %v", again, err)
+				t.Fatalf("second RepairDeclared = %+v, %v", again, err)
 			}
 			if fileSum(t, path) != sum {
-				t.Fatal("a repair of a file of the declared layout changed it")
+				t.Fatal("repair of current schema modified the file")
 			}
 		})
 	}
 }
 
-// A file of the declared layout, with history or without, is answered as already healthy and left byte for byte as it was, with no copy
-// made (upstream test_canonical_store_is_unchanged)
+// Verify RepairDeclared leaves up-to-date files (with or without history rows) byte-identical without backups.
 func TestRepairDeclaredLeavesACurrentFileAsItIs(t *testing.T) {
 	t.Parallel()
 	for _, history := range []bool{true, false} {
@@ -193,17 +187,16 @@ func TestRepairDeclaredLeavesACurrentFileAsItIs(t *testing.T) {
 			sum := fileSum(t, path)
 			repaired, err := (admin{st}).RepairDeclared(t.Context(), true)
 			if err != nil || !repaired.Repaired || repaired.Strategy != "already_healthy" || repaired.Backup != "" {
-				t.Fatalf("the repair answered %+v, %v", repaired, err)
+				t.Fatalf("RepairDeclared = %+v, %v", repaired, err)
 			}
 			if fileSum(t, path) != sum || len(malformedBackups(path)) != 0 {
-				t.Fatal("the repair of a current file changed it or copied it")
+				t.Fatal("repair of current database modified or backed up the file")
 			}
 		})
 	}
 }
 
-// A file that lacks a table that holds its history is a loss, not drift: the repair adds nothing, the file stays byte for byte as it was
-// and no working copy is left (upstream test_missing_history_table_is_not_recreated_as_empty)
+// Verify RepairDeclared refuses to recreate missing core history tables and leaves the file untouched.
 func TestRepairDeclaredNeverMakesTheHistoryAgainEmpty(t *testing.T) {
 	t.Parallel()
 	for _, table := range historyTables {
@@ -214,24 +207,22 @@ func TestRepairDeclaredNeverMakesTheHistoryAgainEmpty(t *testing.T) {
 			repaired, err := (admin{st}).RepairDeclared(t.Context(), true)
 			if err != nil || repaired.Repaired || !strings.Contains(repaired.Failure, "the table "+table) ||
 				!strings.Contains(repaired.Failure, "which holds its history") || !strings.Contains(repaired.Failure, "Rescue in /storage") {
-				t.Fatalf("the repair of a file without %s answered %+v, %v", table, repaired, err)
+				t.Fatalf("repair without %s returned %+v, %v", table, repaired, err)
 			}
 			if fileSum(t, path) != sum || fsx.Lexists(path+reconcileScratch) || len(malformedBackups(path)) != 0 {
-				t.Fatal("the refused repair changed the file, copied it or left a working copy")
+				t.Fatal("refused repair modified file, created backup, or left scratch copy")
 			}
 		})
 	}
 }
 
-// Each refusal of the declarative repair leaves the file byte for byte as it was with no working copy: another connection holding the
-// file, a forensic copy that is refused, and a table of another layout, which adding tables and columns can't mend (upstream
-// test_refused_reconciliation_preserves_original, its owner and backup cases)
+// Verify refused declarative repairs (held write lock, failed backup, incompatible schema) leave the file unchanged.
 func TestRepairDeclaredRefusalsPreserveTheFile(t *testing.T) {
 	t.Parallel()
 	unchanged := func(t *testing.T, path string, sum [32]byte) {
 		t.Helper()
 		if fileSum(t, path) != sum || fsx.Lexists(path+reconcileScratch) {
-			t.Fatal("a refused repair changed the file or left a working copy")
+			t.Fatal("refused repair modified file or left scratch copy")
 		}
 	}
 	t.Run("held", func(t *testing.T) {
@@ -241,7 +232,7 @@ func TestRepairDeclaredRefusalsPreserveTheFile(t *testing.T) {
 		let := reconcileHeld(t, path)
 		repaired, err := (admin{st}).RepairDeclared(t.Context(), true)
 		if !errors.Is(err, fault.ErrContention) || repaired.Repaired || repaired.Backup != "" {
-			t.Fatalf("a repair of a held file answered %+v, %v", repaired, err)
+			t.Fatalf("repair of contended file = %+v, %v", repaired, err)
 		}
 		let()
 		unchanged(t, path, sum)
@@ -258,8 +249,8 @@ func TestRepairDeclaredRefusalsPreserveTheFile(t *testing.T) {
 		other := &store{db: db, path: path, config: st.config}
 		other.holding(path)
 		repaired, err := (admin{st}).RepairDeclared(t.Context(), true)
-		if err != nil || repaired.Repaired || repaired.Backup != "" || !strings.Contains(repaired.Failure, "backup was refused") {
-			t.Fatalf("a repair whose backup was refused answered %+v, %v", repaired, err)
+		if err != nil || repaired.Repaired || repaired.Backup != "" || !strings.Contains(repaired.Failure, "backup failed") {
+			t.Fatalf("repair with failed backup = %+v, %v", repaired, err)
 		}
 		unchanged(t, path, sum)
 		runtime.KeepAlive(other)
@@ -269,45 +260,42 @@ func TestRepairDeclaredRefusalsPreserveTheFile(t *testing.T) {
 		rawRun(t, path, `DROP TABLE telegram_topic_modes`, `CREATE TABLE telegram_topic_modes (x TEXT)`)
 		sum := fileSum(t, path)
 		repaired, err := (admin{st}).RepairDeclared(t.Context(), true)
-		if err != nil || repaired.Repaired || !strings.Contains(repaired.Failure, "another layout") {
-			t.Fatalf("a repair of a file of another layout answered %+v, %v", repaired, err)
+		if err != nil || repaired.Repaired || !strings.Contains(repaired.Failure, "incompatible schema") {
+			t.Fatalf("repair of incompatible schema = %+v, %v", repaired, err)
 		}
 		unchanged(t, path, sum)
 	})
 }
 
-// The working copy is checked again inside its own transaction: a copy that lost a table that holds the history is never brought into
-// the layout, and a copy whose layout can't be reached by adding tables and columns is refused with what stopped it, the copy rolled
-// back (upstream test_snapshot_history_loss_is_not_promoted and the ddl case of test_refused_reconciliation_preserves_original)
+// Verify reshape rolls back and rejects copies missing history tables or containing incompatible schemas.
 func TestReshapeRefusesACopyItCantMend(t *testing.T) {
 	t.Parallel()
 	st, path, _ := repairFixture(t)
 	lost := reconcileCopy(t, path, "lost.db")
 	rawRun(t, lost, `DROP TABLE messages`)
 	if failure := st.reshape(t.Context(), lost); !strings.Contains(failure, "the table messages, which holds its history") {
-		t.Fatalf("a copy without its messages answered %q", failure)
+		t.Fatalf("copy without messages returned %q", failure)
 	}
 	if rawCount(t, lost, `SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'messages'`) != 0 {
-		t.Fatal("the reshape made the messages table again on the copy")
+		t.Fatal("reshape unexpectedly recreated messages table on copy")
 	}
 	other := reconcileCopy(t, path, "other.db")
 	rawRun(t, other, `DROP TABLE telegram_topic_modes`, `CREATE TABLE telegram_topic_modes (x TEXT)`, `DROP INDEX idx_obligations_state`)
-	if failure := st.reshape(t.Context(), other); !strings.Contains(failure, "could not be added") {
-		t.Fatalf("a copy of another layout answered %q", failure)
+	if failure := st.reshape(t.Context(), other); !strings.Contains(failure, "cannot add missing tables") {
+		t.Fatalf("incompatible schema copy returned %q", failure)
 	}
 	if rawCount(t, other, `SELECT COUNT(*) FROM sqlite_master WHERE name = 'idx_obligations_state'`) != 0 {
-		t.Fatal("a reshape that failed kept part of its work on the copy")
+		t.Fatal("failed reshape committed partial changes to copy")
 	}
 	lagging := reconcileCopy(t, path, "lagging.db")
 	reconcileLag(t, lagging)
 	if failure := st.reshape(t.Context(), lagging); failure != "" {
-		t.Fatalf("a lagging copy answered %q", failure)
+		t.Fatalf("lagging copy returned unexpected failure %q", failure)
 	}
 	reconcileCurrent(t, lagging)
 }
 
-// The repair task path of the declarative repair says what it did, keeps the backup it names, and words a failure with the file named
-// unchanged
+// Verify redeclare reports progress and backup details on success and explains unchanged failures.
 func TestRedeclareTellsWhatTheRepairDid(t *testing.T) {
 	t.Parallel()
 	st, path, _ := repairFixture(t)
@@ -320,19 +308,19 @@ func TestRedeclareTellsWhatTheRepairDid(t *testing.T) {
 	told := strings.Join(said, "\n")
 	if !strings.Contains(told, how(reconcileStrategy)) || !strings.Contains(told, "Backed up the database to") ||
 		!strings.Contains(told, "1 session") {
-		t.Fatalf("the repair said %q", said)
+		t.Fatalf("redeclare progress = %q", said)
 	}
 	reconcileCurrent(t, path)
 	rawRun(t, path, `DROP TABLE sessions`)
 	err := st.redeclare(t.Context(), path, false, false, progress)
-	if err == nil || !strings.Contains(err.Error(), "The repair failed") || !strings.Contains(err.Error(), "which holds its history") ||
+	if err == nil || !strings.Contains(err.Error(), "Repair failed") || !strings.Contains(err.Error(), "which holds its history") ||
 		!strings.Contains(err.Error(), "The database was not changed.") {
-		t.Fatalf("a repair of a file without its sessions answered %v", err)
+		t.Fatalf("redeclare without sessions = %v", err)
 	}
 }
 
-// A browse catches a lagging file up in place once: the file keeps its identity and its history, gets every missing table, column and
-// index, and the first-open lock it held keeps no record after it. A second browse finds the file current and changes nothing
+// Verify ReconcileForBrowse updates missing schema objects in place once, releases the lock record,
+// and becomes a no-op once current.
 func TestReconcileForBrowseCatchesUpALaggingFile(t *testing.T) {
 	st, path, _ := repairFixture(t)
 	reconcileLag(t, path)
@@ -340,29 +328,28 @@ func TestReconcileForBrowseCatchesUpALaggingFile(t *testing.T) {
 	a := admin{st}
 	caught, err := a.ReconcileForBrowse(t.Context())
 	if err != nil || !caught {
-		t.Fatalf("the browse of a lagging file answered %v, %v", caught, err)
+		t.Fatalf("ReconcileForBrowse = %v, %v, want true, nil", caught, err)
 	}
 	reconcileCurrent(t, path)
 	if got := rawCount(t, path, `SELECT COUNT(*) FROM messages`); got != 10 {
-		t.Fatalf("the caught up file holds %d messages, want 10", got)
+		t.Fatalf("reconciled message count = %d, want 10", got)
 	}
 	if identityOf(t, path) != before {
-		t.Fatal("the browse replaced the file")
+		t.Fatal("ReconcileForBrowse replaced file inode")
 	}
 	if record := reconcileRecord(t, path); record != "" {
-		t.Fatalf("the first-open lock keeps the record %q after the browse", record)
+		t.Fatalf("first-open lock retained record %q after browse", record)
 	}
 	sum := fileSum(t, path)
 	if again, err := a.ReconcileForBrowse(t.Context()); err != nil || again {
-		t.Fatalf("a browse of a current file answered %v, %v", again, err)
+		t.Fatalf("second ReconcileForBrowse = %v, %v, want false, nil", again, err)
 	}
 	if fileSum(t, path) != sum {
-		t.Fatal("a browse of a current file changed it")
+		t.Fatal("ReconcileForBrowse modified an up-to-date file")
 	}
 }
 
-// A browse refuses, as drift that names its remedy and with the file byte for byte as it was, a file that lacks a table that holds its
-// history and a file of another layout
+// Verify ReconcileForBrowse refuses missing history tables and incompatible schemas without modifying files.
 func TestReconcileForBrowseLeavesLossAndOtherLayoutsAlone(t *testing.T) {
 	for _, c := range []struct {
 		name       string
@@ -371,7 +358,7 @@ func TestReconcileForBrowseLeavesLossAndOtherLayoutsAlone(t *testing.T) {
 	}{
 		{"history", []string{`DROP TABLE messages`}, []string{"the table messages, which holds its history", "Rescue in /storage"}},
 		{"layout", []string{`DROP TABLE telegram_topic_modes`, `CREATE TABLE telegram_topic_modes (x TEXT)`},
-			[]string{"another layout", "nothing was changed", "Repair in /storage"}},
+			[]string{"incompatible schema", "nothing was changed", "Repair in /storage"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			st, path, _ := repairFixture(t)
@@ -380,22 +367,21 @@ func TestReconcileForBrowseLeavesLossAndOtherLayoutsAlone(t *testing.T) {
 			caught, err := (admin{st}).ReconcileForBrowse(t.Context())
 			drift, ok := errors.AsType[*fault.Drift](err)
 			if caught || !ok || drift.Owned || !errors.Is(err, fault.ErrDrift) {
-				t.Fatalf("the browse answered %v, %v", caught, err)
+				t.Fatalf("ReconcileForBrowse = %v, %v", caught, err)
 			}
 			for _, word := range c.words {
 				if !strings.Contains(err.Error(), word) {
-					t.Errorf("the refusal %q lacks %q", err, word)
+					t.Errorf("error %q missing %q", err, word)
 				}
 			}
 			if fileSum(t, path) != sum {
-				t.Fatal("the refused browse changed the file")
+				t.Fatal("refused ReconcileForBrowse modified the file")
 			}
 		})
 	}
 }
 
-// A browse of a lagging file that is damaged as well writes nothing: the integrity scan finds the damage, the file is latched as damaged,
-// and the refusal is damage. The next browse refuses at once from the latch
+// Verify ReconcileForBrowse rejects corrupt lagging databases, latches the corruption, and avoids writes.
 func TestReconcileForBrowseRefusesADamagedLaggingFile(t *testing.T) {
 	st, path, _ := repairFixture(t)
 	staleTreeIndex(t, path, "idx_messages_session")
@@ -404,53 +390,50 @@ func TestReconcileForBrowseRefusesADamagedLaggingFile(t *testing.T) {
 	for range 2 {
 		caught, err := (admin{st}).ReconcileForBrowse(t.Context())
 		if caught || !errors.Is(err, fault.ErrCorrupt) || !strings.Contains(err.Error(), path) {
-			t.Fatalf("the browse of a damaged lagging file answered %v, %v", caught, err)
+			t.Fatalf("ReconcileForBrowse on corrupt file = %v, %v", caught, err)
 		}
 		if _, ok := latched(path); !ok {
-			t.Fatal("the damage the scan found is not latched")
+			t.Fatal("detected corruption was not latched")
 		}
 	}
 	if fileSum(t, path) != sum {
-		t.Fatal("the browse wrote into a damaged file")
+		t.Fatal("ReconcileForBrowse wrote to corrupt file")
 	}
 }
 
-// A browse of a file or folder this user can't write names the permissions and the file and writes nothing. A user who writes every
-// file, as root does, gets the catch-up (upstream test_read_only_lagging_store_gets_a_permissions_message)
+// Verify ReconcileForBrowse reports read-only files clearly (unless running as root).
 func TestReconcileForBrowseNamesAFileItCantWrite(t *testing.T) {
 	st, path, _ := repairFixture(t)
 	reconcileLag(t, path)
 	if err := os.Chmod(path, 0o444); err != nil {
 		t.Fatal(err)
 	}
-	// The folder is removed after the test, which a read-only file stops on some systems
+	// Restore write permission before TempDir cleanup.
 	t.Cleanup(func() { os.Chmod(path, 0o600) })
 	sum := fileSum(t, path)
 	caught, err := (admin{st}).ReconcileForBrowse(t.Context())
 	if access(path) == nil {
 		if err != nil || !caught {
-			t.Fatalf("a user who writes every file answered %v, %v", caught, err)
+			t.Fatalf("privileged ReconcileForBrowse = %v, %v", caught, err)
 		}
 		return
 	}
 	if caught || !errors.Is(err, fault.ErrDrift) || !strings.Contains(err.Error(), "not writable") || !strings.Contains(err.Error(), path) ||
-		!strings.Contains(err.Error(), "nothing was changed") || strings.Contains(strings.ToLower(err.Error()), "start it again") {
-		t.Fatalf("the browse of a read-only file answered %v, %v", caught, err)
+		!strings.Contains(err.Error(), "nothing was changed") || strings.Contains(strings.ToLower(err.Error()), "restart") {
+		t.Fatalf("read-only ReconcileForBrowse = %v, %v", caught, err)
 	}
 	if fileSum(t, path) != sum {
-		t.Fatal("the refused browse changed the file")
+		t.Fatal("refused ReconcileForBrowse modified the file")
 	}
 }
 
-// A scan that ran past its budget is kept for the signature of the file: a browse that polls the same file refuses at once without a
-// scan, names the repair that has no time limit and never a running icebath, and changes nothing. A write moves the signature, so the
-// next browse scans the file again and catches it up (upstream test_slow_integrity_scan_is_bounded_and_not_repeated_on_every_poll and
-// test_budget_refusal_on_unowned_store_names_repair_not_a_gateway)
+// Verify timed-out scan signatures are cached across polls, recommend Repair in /storage rather than
+// claiming another process owns the file, and invalidate once the database changes.
 func TestReconcileForBrowseRemembersAScanThatRanPastItsBudget(t *testing.T) {
 	st, path, _ := repairFixture(t)
 	reconcileLag(t, path)
 	a := admin{st}
-	// A read leaves the files beside the database as every later read finds them
+	// Baseline SchemaDrift should leave directory state clean.
 	if _, err := a.SchemaDrift(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -467,45 +450,44 @@ func TestReconcileForBrowseRemembersAScanThatRanPastItsBudget(t *testing.T) {
 	for range 2 {
 		caught, err := a.ReconcileForBrowse(t.Context())
 		drift, ok := errors.AsType[*fault.Drift](err)
-		if caught || !ok || drift.Owned || !strings.Contains(err.Error(), "too large to check") ||
-			!strings.Contains(err.Error(), "Repair in /storage") || !strings.Contains(err.Error(), "nothing was changed") ||
-			strings.Contains(err.Error(), "running icebath") {
-			t.Fatalf("a browse of a file whose scan ran out answered %v, %v", caught, err)
+		if caught || !ok || drift.Owned || !strings.Contains(err.Error(), "too large to verify") ||
+			!strings.Contains(err.Error(), "Repair in /storage") || !strings.Contains(err.Error(), "Nothing was changed") ||
+			strings.Contains(err.Error(), "active icebath process") {
+			t.Fatalf("budget-exceeded ReconcileForBrowse = %v, %v", caught, err)
 		}
 	}
 	if fileSum(t, path) != sum {
-		t.Fatal("a browse refused for its budget changed the file")
+		t.Fatal("budget-refused browse modified the file")
 	}
 	rawRun(t, path, `INSERT INTO state_meta (key, value) VALUES ('reconcile_test_touch', hex(randomblob(20000)))`)
 	if caught, err := a.ReconcileForBrowse(t.Context()); err != nil || !caught {
-		t.Fatalf("a browse of the changed file answered %v, %v", caught, err)
+		t.Fatalf("ReconcileForBrowse after file modification = %v, %v", caught, err)
 	}
 	reconcileCurrent(t, path)
 }
 
-// A spent budget stops the integrity scan and the catch-up before they change anything, a budget that lasts lets the catch-up add what
-// the file lacks in one transaction, and the scan reports damage as the problem it finds
+// Verify browseBudget stops scans and catch-up mutations when expired and surfaces index corruption.
 func TestBrowseBudgetBoundsTheScanAndTheCatchUp(t *testing.T) {
 	t.Parallel()
 	st, path, _ := repairFixture(t)
 	ctx := t.Context()
 	if problem, err := integrityProblem(ctx, path, newBrowseBudget(time.Minute)); err != nil || problem != "" {
-		t.Fatalf("a sound file has the problem %q, %v", problem, err)
+		t.Fatalf("healthy file problem = %q, %v", problem, err)
 	}
 	reconcileLag(t, path)
 	sum := fileSum(t, path)
 	spent := browseBudget{deadline: time.Now().Add(-time.Second)}
 	if _, err := integrityProblem(ctx, path, spent); !errors.Is(err, errOverBudget) {
-		t.Fatalf("a scan with a spent budget answered %v", err)
+		t.Fatalf("expired integrityProblem returned %v, want errOverBudget", err)
 	}
 	if err := st.applyAdditive(ctx, path, spent); !errors.Is(err, errOverBudget) {
-		t.Fatalf("a catch-up with a spent budget answered %v", err)
+		t.Fatalf("expired applyAdditive returned %v, want errOverBudget", err)
 	}
 	if fileSum(t, path) != sum {
-		t.Fatal("a step with a spent budget changed the file")
+		t.Fatal("expired budget step modified the file")
 	}
 	if spent.busy() != browseFloor || spent.check() == nil {
-		t.Fatalf("a spent budget waits %s for a lock", spent.busy())
+		t.Fatalf("expired busy() = %s, check() = %v", spent.busy(), spent.check())
 	}
 	if err := st.applyAdditive(ctx, path, newBrowseBudget(time.Minute)); err != nil {
 		t.Fatal(err)
@@ -513,12 +495,11 @@ func TestBrowseBudgetBoundsTheScanAndTheCatchUp(t *testing.T) {
 	reconcileCurrent(t, path)
 	staleTreeIndex(t, path, "idx_messages_session")
 	if problem, err := integrityProblem(ctx, path, newBrowseBudget(time.Minute)); err != nil || !strings.Contains(problem, "idx_messages_session") {
-		t.Fatalf("a damaged index answered the problem %q, %v", problem, err)
+		t.Fatalf("corrupt index problem = %q, %v", problem, err)
 	}
 }
 
-// A lock file of either lock the browse takes that can't be used refuses the browse by the lock's name, with nothing changed (upstream
-// test_unopenable_lock_on_lagging_store_is_a_named_503)
+// Verify unusable first-open or maintenance lock paths fail with a named error without modifying the database.
 func TestReconcileForBrowseRefusesAnUnusableLock(t *testing.T) {
 	for _, c := range []struct{ suffix, noun string }{{firstOpenLock, firstOpenNoun}, {housekeepingLock, maintenanceNoun}} {
 		t.Run(c.noun, func(t *testing.T) {
@@ -535,76 +516,72 @@ func TestReconcileForBrowseRefusesAnUnusableLock(t *testing.T) {
 			}
 			sum := fileSum(t, path)
 			caught, err := (admin{st}).ReconcileForBrowse(t.Context())
-			if caught || !errors.Is(err, fault.ErrDrift) || !strings.Contains(err.Error(), c.noun+" can't be used") ||
+			if caught || !errors.Is(err, fault.ErrDrift) || !strings.Contains(err.Error(), c.noun+" cannot be used") ||
 				!strings.Contains(err.Error(), "nothing was changed") {
-				t.Fatalf("a browse behind an unusable %s answered %v, %v", c.noun, caught, err)
+				t.Fatalf("unusable %s returned %v, %v", c.noun, caught, err)
 			}
 			if fileSum(t, path) != sum {
-				t.Fatalf("a browse behind an unusable %s changed the file", c.noun)
+				t.Fatalf("browse with unusable %s modified file", c.noun)
 			}
 		})
 	}
 }
 
-// The browse takes the very lock that the automatic maintenance of the file takes, through fsx.Lock as every holder does: while another
-// holder keeps it past the browse budget, the browse refuses as maintenance in progress and changes nothing, and once the lock is let go
-// the browse catches the file up
+// Verify browse reconciliation respects the maintenance lock and succeeds after it is released.
 func TestReconcileForBrowseWaitsForTheMaintenanceLock(t *testing.T) {
 	st, path, _ := repairFixture(t)
 	reconcileLag(t, path)
 	sum := fileSum(t, path)
 	release, err := fsx.Lock(t.Context(), path+housekeepingLock, 0)
 	if err != nil {
-		t.Fatalf("the test could not take the maintenance lock: %v", err)
+		t.Fatalf("failed to acquire maintenance lock: %v", err)
 	}
 	a := admin{st}
 	caught, err := a.ReconcileForBrowse(t.Context())
 	if caught || !errors.Is(err, fault.ErrDrift) || !strings.Contains(err.Error(), "Maintenance is running") ||
-		!strings.Contains(err.Error(), "changed nothing") {
+		!strings.Contains(err.Error(), "nothing was changed") {
 		release()
-		t.Fatalf("a browse behind the held maintenance lock answered %v, %v", caught, err)
+		t.Fatalf("contended maintenance lock returned %v, %v", caught, err)
 	}
 	release()
 	if fileSum(t, path) != sum {
-		t.Fatal("a browse behind the held maintenance lock changed the file")
+		t.Fatal("browse behind maintenance lock modified file")
 	}
 	if caught, err := a.ReconcileForBrowse(t.Context()); err != nil || !caught {
-		t.Fatalf("the browse after the maintenance lock was let go answered %v, %v", caught, err)
+		t.Fatalf("browse after maintenance release = %v, %v", caught, err)
 	}
 	reconcileCurrent(t, path)
 }
 
-// The browse holds the very lock every open of the file takes, so no open takes it meanwhile, and the lock file records this process and
-// the purpose while it is held and nothing once it is let go
+// Verify takeFirstOpen shares the sqlitex.FirstOpen lock, records PID and purpose while held, and clears on release.
 func TestBrowseReservationIsTheFirstOpenLock(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "state.db")
 	release, held, err := takeFirstOpen(path)
 	if err != nil || !held {
-		t.Fatalf("the lock was not taken: %v", err)
+		t.Fatalf("takeFirstOpen = %v, %v", held, err)
 	}
 	if record := reconcileRecord(t, path); record != strconv.Itoa(os.Getpid())+" "+sessions.BrowseReconcilePurpose {
-		t.Fatalf("the lock file records %q", record)
+		t.Fatalf("lock record = %q", record)
 	}
 	if _, again, err := takeFirstOpen(path); err != nil || again {
-		t.Fatalf("a second browse took the held lock: %v", err)
+		t.Fatalf("concurrent takeFirstOpen = %v, %v", again, err)
 	}
 	opened := true
 	if err := sqlitex.FirstOpen(path, 0, func(locked bool) error { opened = locked; return nil }); err != nil || opened {
-		t.Fatal("an open took the first-open lock while the browse held it")
+		t.Fatal("sqlitex.FirstOpen succeeded while browse lock held")
 	}
 	release()
 	release()
 	if record := reconcileRecord(t, path); record != "" {
-		t.Fatalf("the let go lock file records %q", record)
+		t.Fatalf("lock record after release = %q, want empty", record)
 	}
 	if err := sqlitex.FirstOpen(path, 0, func(locked bool) error { opened = locked; return nil }); err != nil || !opened {
-		t.Fatal("an open could not take the lock the browse let go")
+		t.Fatal("sqlitex.FirstOpen failed after browse lock released")
 	}
 }
 
-// A holder of the file owns it for a browse when it runs icebath: a live process of the settings folder, or a command line that runs an
-// icebath program. A reader that runs another program owns nothing
+// Verify icebathHolder identifies live registered processes and icebath executables while ignoring non-icebath readers.
 func TestBrowseOwnerIsARunningIcebath(t *testing.T) {
 	t.Parallel()
 	scope := holdScope{live: map[int]bool{4242: true}}
@@ -626,8 +603,7 @@ func TestBrowseOwnerIsARunningIcebath(t *testing.T) {
 	}
 }
 
-// A file loses its history only when it has tables of the store without one that holds it: a new file has none of the tables, and every
-// table missing is a new file
+// Verify lostHistory only triggers when core history tables are missing alongside other existing store tables.
 func TestLostHistoryNeedsTheOtherTables(t *testing.T) {
 	t.Parallel()
 	want, err := declare(t.Context())
@@ -639,24 +615,22 @@ func TestLostHistoryNeedsTheOtherTables(t *testing.T) {
 		all = append(all, want.Tables[name].Name)
 	}
 	if lost := lostHistory(want, sqlitex.Plan{Missing: all}); lost != nil {
-		t.Fatalf("a new file lost %v", lost.missing)
+		t.Fatalf("fresh file reported lostHistory %v", lost.missing)
 	}
 	if lost := lostHistory(want, sqlitex.Plan{Missing: []string{"telegram_topic_modes"}}); lost != nil {
-		t.Fatalf("a file without one other table lost %v", lost.missing)
+		t.Fatalf("file missing non-history table reported lostHistory %v", lost.missing)
 	}
 	lost := lostHistory(want, sqlitex.Plan{Missing: []string{"messages", "sessions", "telegram_topic_modes"}})
 	if lost == nil || !slices.Equal(lost.missing, historyTables) || !strings.Contains(lost.Error(), "the tables sessions and messages, which "+
 		"hold its history") {
-		t.Fatalf("a file without its history lost %+v", lost)
+		t.Fatalf("missing history reported %+v", lost)
 	}
 	if named := historyNamed([]string{"sessions"}); named != "the table sessions, which holds its history" {
-		t.Fatalf("one table reads %q", named)
+		t.Fatalf("historyNamed([sessions]) = %q", named)
 	}
 }
 
-// An open that finds the store's tables without the sessions table neither makes it again empty nor opens the file in place: while
-// another connection holds the file it refuses with the file untouched, and then it moves the whole file aside, kept for a rescue, and
-// starts a new database at the path
+// Verify store open rejects moving aside a held database missing sessions, and quarantines it safely once uncontended.
 func TestOpenMovesAsideAFileThatLostItsHistory(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -679,22 +653,22 @@ func TestOpenMovesAsideAFileThatLostItsHistory(t *testing.T) {
 	again, _ := openTestStore(t, dir)
 	let := reconcileHeld(t, path)
 	if _, err := again.open(t.Context()); !errors.Is(err, fault.ErrDrift) || !strings.Contains(err.Error(), "the table sessions") {
-		t.Fatalf("the open of a held file without its sessions answered %v", err)
+		t.Fatalf("open on held database without sessions returned %v", err)
 	}
 	let()
 	if rawCount(t, path, `SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'sessions'`) != 0 ||
 		rawCount(t, path, `SELECT COUNT(*) FROM messages`) != 3 {
-		t.Fatal("the refused open changed the file")
+		t.Fatal("refused open modified the file")
 	}
 	madeSession(t, again)
 	aside, err := filepath.Glob(path + "." + lostKind + "-*.bak")
 	if err != nil || len(aside) != 1 {
-		t.Fatalf("the files moved aside are %v, %v", aside, err)
+		t.Fatalf("quarantined files = %v, %v", aside, err)
 	}
 	if got := rawCount(t, aside[0], `SELECT COUNT(*) FROM messages`); got != 3 {
-		t.Fatalf("the file moved aside holds %d messages, want 3", got)
+		t.Fatalf("quarantined database message count = %d, want 3", got)
 	}
 	if rawCount(t, path, `SELECT COUNT(*) FROM sessions`) != 1 || rawCount(t, path, `SELECT COUNT(*) FROM messages`) != 0 {
-		t.Fatal("the new database at the path is not the new one")
+		t.Fatal("fresh replacement database not initialized cleanly")
 	}
 }

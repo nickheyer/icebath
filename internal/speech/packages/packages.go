@@ -1,5 +1,4 @@
-// What speech needs on this machine: ffmpeg, which converts, trims, splits and joins audio, BtbN's builds on Windows and Linux,
-// martin-riedl's on macOS and Termux's own build with its closure on Android. And pilk, which reads the SILK voice notes of QQ and WeChat
+// Package packages declares external speech tools and Python extras (ffmpeg and silk).
 package packages
 
 import (
@@ -14,7 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/packages"
 )
 
-// Names of what speech declares
+// Package identifiers declared for speech.
 const (
 	FFmpeg = "ffmpeg"
 	Silk   = "silk"
@@ -27,7 +26,7 @@ var (
 	extras []byte
 )
 
-// Declares them, the build indexes read with the settings of the profile in use, whose GitHub token lifts the anonymous rate limit
+// Register declares the ffmpeg binary and silk Python extra.
 func Register(host *packages.Packages, cfg *config.Config) {
 	host.Register(packages.Declared{Tools: []packages.Package{ffmpeg(packages.Pins(lock)[FFmpeg], cfg)}, Sets: packages.Extras(extras, map[string]packages.Shown{
 		Silk: {Title: "SILK reader", About: "Reads SILK voice notes from QQ and WeChat", Feature: "Voice"},
@@ -43,14 +42,14 @@ var (
 func ffmpeg(pin packages.Pin, cfg *config.Config) packages.Package {
 	gaps := map[string]string{}
 	for target := range packages.Musl {
-		gaps[target] = "The Linux builds of ffmpeg that icebath downloads need glibc, which musl systems such as Alpine lack."
+		gaps[target] = "Downloaded Linux builds of ffmpeg require glibc, which is not available on musl systems like Alpine."
 	}
 	return packages.Package{
 		Name: FFmpeg, About: "Converts audio for speech", Feature: "Voice", Pin: pin, Gaps: gaps, Style: "minor", Linked: []string{"ffmpeg", "ffprobe"},
 		Binary: map[string]string{"win32": "bin/ffmpeg.exe", "linux-x64": "bin/ffmpeg", "linux-arm64": "bin/ffmpeg", "posix": "ffmpeg"},
 		Probe:  []string{"-version"},
 		Termux: &packages.Termux{Package: "ffmpeg", Main: "bin/ffmpeg"},
-		// The exact asset the build index advertises for the version, never other bytes relabelled
+		// Resolve the exact upstream asset URL for the pinned version.
 		URLs: func(version, target string) ([]string, error) {
 			if packages.Musl[target] {
 				return nil, packages.Failure(FFmpeg, gaps[target], "Install ffmpeg with your system's package manager instead.")
@@ -65,8 +64,8 @@ func ffmpeg(pin packages.Pin, cfg *config.Config) packages.Package {
 			if url := index.where[target][version]; url != "" {
 				return []string{url}, nil
 			}
-			return nil, packages.Failure(FFmpeg, fmt.Sprintf("The build index has no ffmpeg %s for %s.", version, target),
-				"Try again once the build index answers, or keep the version pinned now.")
+			return nil, packages.Failure(FFmpeg, fmt.Sprintf("No ffmpeg %s build found for %s.", version, target),
+				"Try again later or retain the current pinned version.")
 		},
 		Latest: func(cfg *config.Config, target, _ string) ([]string, error) {
 			switch {
@@ -81,7 +80,7 @@ func ffmpeg(pin packages.Pin, cfg *config.Config) packages.Package {
 	}
 }
 
-// Builds an index lists for each target: their versions in the order it gives them, and where each comes from
+// builds indexes available versions and download URLs per target platform.
 type builds struct {
 	order map[string][]string
 	where map[string]map[string]string
@@ -100,8 +99,7 @@ func (b *builds) add(target, version, url string, replace bool) {
 	}
 }
 
-// martin-riedl's macOS builds as its download page links them, the newest epoch of each version winning. An unreachable page reads as
-// none
+// martinRiedl fetches macOS and Linux release URLs, keeping the newest epoch per version.
 func martinRiedl(cfg *config.Config) builds {
 	out := builds{order: map[string][]string{}, where: map[string]map[string]string{}}
 	page, err := packages.Fetch(cfg, "https://ffmpeg.martin-riedl.de/")
@@ -132,7 +130,7 @@ func martinRiedl(cfg *config.Config) builds {
 	return out
 }
 
-// BtbN's static GPL builds, the first build of each month before the newest one, which BtbN keeps for good
+// btbn fetches BtbN static GPL builds from monthly releases prior to the current month.
 func btbn(cfg *config.Config) (builds, error) {
 	out := builds{order: map[string][]string{}, where: map[string]map[string]string{}}
 	releases, err := packages.GitHubReleases(cfg, "BtbN/FFmpeg-Builds", 3)

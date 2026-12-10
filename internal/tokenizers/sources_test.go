@@ -13,7 +13,7 @@ import (
 	tokenizersconfig "github.com/nickheyer/icebath/v2/internal/tokenizers/config"
 )
 
-// catalogA states a repository for one model and an encoding for its kind.
+// catalogA is a test Catalog returning fixed model facts and provider encoding.
 type catalogA struct {
 	facts    provider.Facts
 	encoding string
@@ -31,7 +31,7 @@ func (c catalogA) ImageCost(*config.Config, provider.Route) (int, bool) {
 	return 0, false
 }
 
-// fileA states a model file for the routes of kind-a.
+// fileA is a test Registrant returning a local GGUF path for kind-a routes.
 type fileA struct{ path string }
 
 func (f fileA) Tokenizers(_ context.Context, _ *config.Config, route provider.Route) []Source {
@@ -41,7 +41,7 @@ func (f fileA) Tokenizers(_ context.Context, _ *config.Config, route provider.Ro
 	return []Source{{Path: f.path, Chat: Template}}
 }
 
-// A host on a profile of a fresh icebath folder, with Offer downloads set as given
+// hostA creates a Tokenizers instance and profile config in a temporary directory.
 func hostA(t *testing.T, fetch bool, catalog Catalog) (*Tokenizers, *config.Config) {
 	t.Helper()
 	dir := t.TempDir()
@@ -61,7 +61,7 @@ func hostA(t *testing.T, fetch bool, catalog Catalog) (*Tokenizers, *config.Conf
 	return host, cfg
 }
 
-// Saves a repository's tokenizer files in the host's folder, as a finished download leaves them
+// saveRepo writes a minimal tokenizer.json and metadata record to the local hub cache.
 func saveRepo(t *testing.T, host *Tokenizers, repo string) {
 	t.Helper()
 	folder := host.hubFolder(repo, "")
@@ -79,8 +79,7 @@ func saveRepo(t *testing.T, host *Tokenizers, repo string) {
 	}
 }
 
-// A model's tokenizers come in order: the repository its facts state, the sources a plugin states, its owner/name id as a repository,
-// the encoding its kind declares. A repository that is not saved and can't be asked about is left out
+// Verify candidate ordering (facts repo, plugin path, owner/name repo, provider encoding) and filtering of uncached/unchecked repos.
 func TestSourcesComeInTheOrderOfTheModelsFacts(t *testing.T) {
 	host, cfg := hostA(t, false, catalogA{facts: provider.Facts{ID: "vendor-b/model-b", Repo: "vendor-a/repo-a"}, encoding: "o200k_base"})
 	host.Register(fileA{path: "/models/model-b.gguf"})
@@ -97,12 +96,11 @@ func TestSourcesComeInTheOrderOfTheModelsFacts(t *testing.T) {
 	host.checks.mu.Unlock()
 	want = []Source{want[0], want[1], {Repo: "vendor-b/model-b", Chat: Template}, want[2]}
 	if got := host.Tokenizers(context.Background(), cfg, route); !reflect.DeepEqual(got, want) {
-		t.Errorf("with the id's repository saved, sources %+v, want %+v", got, want)
+		t.Errorf("with saved repo: got %+v, want %+v", got, want)
 	}
 }
 
-// A kind's encoding the cookbook counts no chats in is framed as plain text, an unknown encoding name is ignored, and an id that is not
-// owner/name is never taken as a repository
+// Verify plain framing for non-cookbook encodings, ignoring unknown encodings, and rejecting non-owner/name model IDs as repos.
 func TestEncodingsAndIdsThatAreNotRepositories(t *testing.T) {
 	route := provider.Route{Provider: "provider-a", Spec: "kind-b", Model: "model-c"}
 	plain, cfg := hostA(t, false, catalogA{encoding: "o200k_harmony"})
@@ -111,7 +109,7 @@ func TestEncodingsAndIdsThatAreNotRepositories(t *testing.T) {
 	}
 	unknown, cfg := hostA(t, false, catalogA{encoding: "encoding-a"})
 	if got := unknown.Tokenizers(context.Background(), cfg, route); len(got) != 0 {
-		t.Errorf("an unknown encoding gave %+v", got)
+		t.Errorf("unknown encoding returned %+v, want empty", got)
 	}
 	for id, want := range map[string]bool{"vendor-b/model-b": true, "model-c": false, "a/b/c": false, "vendor-b/model-b:tag": false,
 		"/model-b": false, "vendor-b/": false} {

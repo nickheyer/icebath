@@ -1,5 +1,4 @@
-// Connect service of the package manager, through which the programs page and the pm commands reach the programs of the machine the server
-// runs on
+// Package server exposes the Connect RPC service for managing programs and Python sets.
 package server
 
 import (
@@ -31,7 +30,7 @@ func (s *service) Mount(services *connect.Server) {
 	packagesv1connect.RegisterPackageServiceHandler(services, s)
 }
 
-// Tones of the lines a job says, as its stream carries them
+// tones maps internal package tones to protobuf line tones.
 var tones = map[packages.Tone]packagesv1.Tone{
 	packages.TonePlain: packagesv1.Tone_TONE_UNSPECIFIED,
 	packages.ToneStep:  packagesv1.Tone_TONE_STEP,
@@ -41,7 +40,7 @@ var tones = map[packages.Tone]packagesv1.Tone{
 	packages.ToneDim:   packagesv1.Tone_TONE_DIM,
 }
 
-// Reporter sending a job's lines and statuses down its stream, the first failure to send kept
+// stream forwards job lines and status updates over an RPC stream, keeping the first send error.
 type stream struct {
 	send     func(*packagesv1.Event) error
 	terminal *packagesv1.Terminal
@@ -64,7 +63,7 @@ func (r *stream) Terminal() (bool, int) {
 	return r.terminal.GetLive(), int(r.terminal.GetWidth())
 }
 
-// Ends a job's stream with how it went, a failure the user can act on said plainly
+// finish sends the final Done event, translating known errors into user-facing messages.
 func (s *service) finish(r *stream, ok bool, err error) error {
 	done := &packagesv1.Done{Ok: ok}
 	if err != nil {
@@ -80,7 +79,7 @@ func (s *service) finish(r *stream, ok bool, err error) error {
 	return r.send(&packagesv1.Event{Kind: &packagesv1.Event_Done{Done: done}})
 }
 
-// Runs a job with the settings of a profile down a stream
+// run executes a streaming job with the requested profile config.
 func (s *service) run(ctx context.Context, profile string, terminal *packagesv1.Terminal, send func(*packagesv1.Event) error,
 	job func(cfg *config.Config, r *stream) (bool, error)) error {
 	cfg, err := server.Profile(ctx, s.config, profile)
@@ -92,7 +91,7 @@ func (s *service) run(ctx context.Context, profile string, terminal *packagesv1.
 	return s.finish(r, ok, err)
 }
 
-// States of the programs as the page reads them
+// states maps internal program states to protobuf enum values.
 var states = map[packages.Standing]packagesv1.State{
 	packages.Absent:      packagesv1.State_STATE_ABSENT,
 	packages.Current:     packagesv1.State_STATE_CURRENT,
@@ -119,7 +118,7 @@ func (s *service) List(ctx context.Context, request *packagesv1.ListRequest) (*p
 	return out, nil
 }
 
-// Failure of a read said plainly: a name no feature declares, a record that does not read, or the state folder this user cannot write
+// refusal maps package lookup or state errors to Connect status codes.
 func (s *service) refusal(err error) error {
 	if _, unknown := errors.AsType[*packages.UnknownError](err); unknown {
 		return connect.NewError(connect.CodeNotFound, err.Error())
@@ -186,12 +185,12 @@ func (s *service) Clean(ctx context.Context, request *packagesv1.CleanRequest, o
 	})
 }
 
-// Variables of the installed programs, which every profile of this machine runs the one copy of, so no profile's choices change them
+// Env returns shared environment variables for the named installed programs.
 func (s *service) Env(_ context.Context, request *packagesv1.EnvRequest) (*packagesv1.EnvResponse, error) {
 	return &packagesv1.EnvResponse{Env: s.packages.Env(request.GetNames())}, nil
 }
 
-// Kinds of the runs as the page reads them
+// kinds maps internal run kinds to protobuf enum values.
 var kinds = map[packages.Kind]packagesv1.Kind{
 	packages.KindInstall: packagesv1.Kind_KIND_INSTALL,
 	packages.KindRemove:  packagesv1.Kind_KIND_REMOVE,

@@ -19,27 +19,24 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// walSizeLimit is the byte cap for the write-ahead log after a checkpoint
+// walSizeLimit caps the write-ahead log byte size after a checkpoint.
 const walSizeLimit = 64 << 20
 
-// Notices shown to the user once, when the file's journal mode needs the user to act
+// User-facing notices emitted once when the database journal mode requires manual action.
 const (
-	deleteKeptText = "Journal mode in /settings under Session storage › SQLite is Delete, but the session database already uses a write-ahead log, so " +
-		"icebath keeps the write-ahead log. To switch, quit every other icebath, then pick Delete in Journal mode in /storage."
-	crossVMText = "The session database is in a folder shared with a virtual machine, where a write-ahead log can damage the database when " +
-		"two icebath terminals write at once. Quit every other icebath, then pick Delete in Journal mode in /storage, or move the " +
-		"database onto a local disk."
+	deleteKeptText = "Journal mode in /settings under Session storage › SQLite is Delete, but the session database already uses WAL, so " +
+		"icebath is keeping WAL. To switch, quit every other icebath process and select Delete in Journal mode in /storage."
+	crossVMText = "The session database is on a VM shared directory where WAL can corrupt data if two icebath terminals write " +
+		"concurrently. Quit every other icebath process and select Delete in Journal mode in /storage, or move the database to a local disk."
 )
 
-// journal sets and returns the file's journal mode for the file system of the folder the file is in once every link to it is followed,
-// since SQLite keeps the log beside the file a link leads to
+// journal configures and returns the database journal mode for the resolved filesystem of path.
 func (s *store) journal(ctx context.Context, db *sql.DB, path string) (string, error) {
 	return s.journalOn(ctx, db, path, fsx.MountKind(filepath.Dir(fsx.Resolved(path))))
 }
 
-// journalOn sets and returns the file's journal mode on a file system of the kind given. A WAL file always stays in WAL, because switching
-// it under other processes would unlink the log they still use. The store sets delete only on a file not in WAL, and WAL only where the
-// file system can share its memory and, on a network file system, only when Journal mode was chosen
+// journalOn applies journal-mode rules for the given filesystem kind: existing WAL stays WAL, Delete applies only to non-WAL files,
+// cross-VM filesystems stay on delete, and network filesystems enable WAL only when explicitly configured.
 func (s *store) journalOn(ctx context.Context, db *sql.DB, path, kind string) (string, error) {
 	conn, err := db.Conn(ctx)
 	if err != nil {
@@ -50,56 +47,54 @@ func (s *store) journalOn(ctx context.Context, db *sql.DB, path, kind string) (s
 	configured := s.config.GetString(sqliteconfig.JournalMode)
 	vm, network := slices.Contains(fsx.VMKinds, kind), slices.Contains(fsx.NetworkKinds, kind)
 	if current == sqliteconfig.WAL {
-		if configured == sqliteconfig.Delete && once("delete_overridden", path, "The session database is configured for journal_mode=delete but "+
-			"the file is already in WAL, so it stays WAL, since a live downgrade under open connections can corrupt it. To apply "+
-			"journal_mode=delete, quit every icebath process using it and pick Delete in Journal mode in /storage.") {
+		if configured == sqliteconfig.Delete && once("delete_overridden", path, "Session database is configured for journal_mode=delete but "+
+			"is already in WAL, so it stays WAL because a live downgrade under open connections can corrupt it. Quit every icebath process "+
+			"using it and select Delete in Journal mode in /storage.") {
 			s.registry.Tell(deleteKeptText)
 		}
-		if vm && once("cross_vm_fs_existing_wal", path, "The WAL session database is on a cross-VM file system (virtiofs or 9p, as Docker "+
-			"Desktop, OrbStack and Podman bind mounts are), whose shared memory is not coherent across the VM boundary, so concurrent writers "+
-			"can silently corrupt it. Quit every icebath process using it and pick Delete in Journal mode in /storage, or move it onto a native "+
+		if vm && once("cross_vm_fs_existing_wal", path, "WAL session database is on a cross-VM filesystem (virtiofs or 9p, such as Docker "+
+			"Desktop, OrbStack, or Podman bind mounts), where WAL shared memory is not coherent across the VM boundary and concurrent writers "+
+			"can silently corrupt it. Quit every icebath process using it and select Delete in Journal mode in /storage, or move it to a native "+
 			"volume.") {
 			s.registry.Tell(crossVMText)
 		}
 		if network {
-			once("network_fs_existing_wal", path, "The WAL session database is on a network file system, where each lock of the write-ahead log "+
-				"is a trip to the server that can hold the store up for many seconds. Quit every icebath process using it and pick Delete in "+
-				"Journal mode in /storage.")
+			once("network_fs_existing_wal", path, "WAL session database is on a network filesystem where each WAL lock requires a network "+
+				"round trip and can stall the store. Quit every icebath process using it and select Delete in Journal mode in /storage.")
 		}
 		return sqliteconfig.WAL, companions(ctx, conn)
 	}
 	if configured == sqliteconfig.Delete {
 		if !known {
-			return "", errors.New("icebath could not check the session database's journal mode, and another process may have the file open, so " +
-				"icebath keeps the current mode instead of switching to delete. Close the other icebath terminals and try again.")
+			return "", errors.New("icebath could not read the session database journal mode and another process may have it open, so " +
+				"icebath is preserving the current mode instead of switching to delete. Close other icebath terminals and try again.")
 		}
 		mode, err := setMode(ctx, conn, "DELETE")
 		if err != nil {
 			return "", err
 		}
 		if mode != sqliteconfig.Delete {
-			return "", fmt.Errorf("Journal mode in /settings under Session storage › SQLite is Delete, but the session database's journal mode "+
-				"could not be set to delete. It is %s.", cmp.Or(mode, "unknown"))
+			return "", fmt.Errorf("Journal mode in /settings under Session storage › SQLite is Delete, but the database journal mode "+
+				"could not be set to delete (got %s).", cmp.Or(mode, "unknown"))
 		}
 		return mode, nil
 	}
 	if !known {
-		once("wal_probe_unknown", path, "Could not read the session database's journal mode because the database is locked or busy. The file "+
-			"keeps its current mode, because another connection may have the file locked.")
+		once("wal_probe_unknown", path, "Could not read the session database journal mode because the database is locked or busy; "+
+			"keeping the current mode.")
 		return current, nil
 	}
 	if vm {
-		once("cross_vm_fs", path, "The session database is on a cross-VM file system (virtiofs or 9p, as Docker Desktop, OrbStack and Podman bind "+
-			"mounts are), whose WAL shared memory is not coherent across the VM boundary, so journal_mode=delete is used instead. Move it onto a "+
+		once("cross_vm_fs", path, "Session database is on a cross-VM filesystem (virtiofs or 9p, such as Docker Desktop, OrbStack, or Podman bind "+
+			"mounts) where WAL shared memory is not coherent across the VM boundary, so journal_mode=delete is used instead. Move it to a "+
 			"native volume to restore WAL.")
 		mode, err := setMode(ctx, conn, "DELETE")
 		return cmp.Or(mode, sqliteconfig.Delete), err
 	}
-	// On a network file system no mode is set unless Journal mode was chosen, so a new file keeps the rollback journal SQLite starts it in and
-	// a file in another rollback journal keeps that one
+	// On a network filesystem, preserve the existing rollback journal unless WAL was explicitly configured.
 	if network && !s.config.Configured(sqliteconfig.JournalMode) {
-		once("network_fs_new_store", path, "The session database is on a network file system, where a write-ahead log can hold it up, so it keeps "+
-			"a rollback journal. Set Journal mode to Write-ahead log in /settings under Session storage › SQLite to use one there.")
+		once("network_fs_new_store", path, "Session database is on a network filesystem where WAL can stall writes, so it uses a rollback "+
+			"journal. Set Journal mode to Write-ahead log in /settings under Session storage › SQLite to force WAL.")
 		return cmp.Or(current, sqliteconfig.Delete), nil
 	}
 	mode, err := setMode(ctx, conn, "WAL")
@@ -108,28 +103,26 @@ func (s *store) journalOn(ctx context.Context, db *sql.DB, path, kind string) (s
 		if !strings.Contains(text, "locking protocol") && !strings.Contains(text, "not authorized") && !strings.Contains(text, "disk i/o error") {
 			return "", err
 		}
-		once("wal_fallback", path, fmt.Sprintf("WAL journal mode is not supported on this file system (%s), so the session database falls back "+
-			"to journal_mode=delete, which is slower but works on NFS, SMB, FUSE and ZFS.", err))
+		once("wal_fallback", path, fmt.Sprintf("WAL journal mode is not supported on this filesystem (%s), so the session database falls back "+
+			"to journal_mode=delete, which is slower but works on NFS, SMB, FUSE, and ZFS.", err))
 		if mode, err = setMode(ctx, conn, "DELETE"); err != nil {
-			once("wal_delete_fallback_failed", path, "Both WAL and delete journal modes failed, so the session database continues in the "+
-				"connection's current journal mode.")
+			once("wal_delete_fallback_failed", path, "Both WAL and delete journal modes failed; keeping the connection's current journal mode.")
 			mode, _ = diskMode(ctx, conn)
 		}
 		return cmp.Or(mode, sqliteconfig.Delete), nil
 	}
 	if mode != sqliteconfig.WAL {
-		once("wal_fallback", path, "WAL journal mode is not supported on this file system, so the session database falls back to journal_mode="+
-			mode+".")
+		once("wal_fallback", path, "WAL journal mode is not supported on this filesystem; falling back to journal_mode="+mode+".")
 		return mode, nil
 	}
 	if current != "" && current != sqliteconfig.WAL && hasContent(ctx, conn) {
-		once("journal_upgrade", path, "The session database was in journal_mode="+current+" and has been switched to WAL. Set Journal mode to "+
-			"Delete in /settings under Session storage › SQLite to go back to a rollback journal.")
+		once("journal_upgrade", path, "Session database switched from journal_mode="+current+" to WAL. Set Journal mode to "+
+			"Delete in /settings under Session storage › SQLite to revert to a rollback journal.")
 	}
 	return mode, companions(ctx, conn)
 }
 
-// diskMode reads the file's journal mode. It returns false when the mode can't be read
+// diskMode reads the database's current journal mode, returning false if unreadable.
 func diskMode(ctx context.Context, conn *sql.Conn) (string, bool) {
 	for range 4 {
 		var mode string
@@ -145,8 +138,7 @@ func diskMode(ctx context.Context, conn *sql.Conn) (string, bool) {
 	return "", false
 }
 
-// setMode sets the journal mode without waiting for the lock, so any other opener makes it fail instead of having its log unlinked
-// underneath it
+// setMode changes PRAGMA journal_mode with busy_timeout=0 so any concurrent opener fails the switch rather than losing its journal.
 func setMode(ctx context.Context, conn *sql.Conn, mode string) (string, error) {
 	if _, err := conn.ExecContext(ctx, "PRAGMA busy_timeout=0"); err != nil {
 		return "", err
@@ -159,7 +151,7 @@ func setMode(ctx context.Context, conn *sql.Conn, mode string) (string, error) {
 	return strings.ToLower(got), nil
 }
 
-// companions applies the settings that every WAL activation needs: the log size cap and, on macOS, checkpoints that reach the disk
+// companions configures WAL size limits and full-fsync checkpoint pragmas on macOS.
 func companions(ctx context.Context, conn *sql.Conn) error {
 	conn.ExecContext(ctx, fmt.Sprintf("PRAGMA journal_size_limit=%d", walSizeLimit))
 	if runtime.GOOS == "darwin" {
@@ -174,11 +166,10 @@ func hasContent(ctx context.Context, conn *sql.Conn) bool {
 	return conn.QueryRowContext(ctx, "PRAGMA page_count").Scan(&pages) == nil && pages > 1
 }
 
-// Warnings about each database already logged by this process, by the kind of warning and the path of the database
+// logged deduplicates per-process journal warnings keyed by (warningKind, path).
 var logged sync.Map
 
-// once logs a warning of the kind about the database at the path once per process for each database, so a server that keeps the stores
-// of several profiles warns about each of them, and reports whether this call logged it
+// once logs text once per process for (key, path) and reports whether it logged.
 func once(key, path, text string) bool {
 	if _, seen := logged.LoadOrStore([2]string{key, path}, true); seen {
 		return false

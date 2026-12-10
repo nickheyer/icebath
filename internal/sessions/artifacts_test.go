@@ -20,13 +20,13 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// layout returns the upstream file layout in dir: the transcript pair, the snapshot and the numbered request dumps
+// layout returns the standard session file layout (transcripts, snapshot, and request dumps).
 func layout(dir string) Artifacts {
 	return Artifacts{Dir: dir, Files: []Filename{{After: ".json"}, {After: ".jsonl"}, {Before: "session_", After: ".json"}},
 		Runs: []Filename{{Before: "request_dump_", After: ".json"}}}
 }
 
-// seed writes each file into dir
+// seed writes marker files into dir using each filename as its contents.
 func seed(t *testing.T, dir string, names ...string) {
 	t.Helper()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -39,7 +39,7 @@ func seed(t *testing.T, dir string, names ...string) {
 	}
 }
 
-// remaining returns the sorted names of the files in dir
+// remaining returns sorted entry names in dir.
 func remaining(t *testing.T, dir string) []string {
 	t.Helper()
 	entries, err := os.ReadDir(dir)
@@ -54,7 +54,7 @@ func remaining(t *testing.T, dir string) []string {
 	return names
 }
 
-// bases returns the file names of the paths
+// bases returns filepath.Base for each path.
 func bases(paths []string) []string {
 	var names []string
 	for _, path := range paths {
@@ -63,21 +63,21 @@ func bases(paths []string) []string {
 	return names
 }
 
-// An id with *, ? or [ in it matches only its own files, never the files that a pattern would match
+// TestArtifactsMatchIDsLiterally verifies glob metacharacters in session IDs match literally.
 func TestArtifactsMatchIDsLiterally(t *testing.T) {
 	run := Filename{Before: "request_dump_", After: ".json"}
 	for _, id := range []string{"plain", "a[bc]", "a*", "a?"} {
 		ids := map[string]bool{id: true}
 		if !run.has("request_dump_"+id+"_1.json", ids) {
-			t.Fatalf("%q does not own its dump", id)
+			t.Fatalf("%q did not match its dump", id)
 		}
 		for _, neighbor := range []string{"request_dump_ab_1.json", "request_dump_ac_1.json", id + ".keep", "request_dump_" + id + ".json"} {
 			if run.has(neighbor, ids) {
-				t.Fatalf("%s is taken for the id %q", neighbor, id)
+				t.Fatalf("%s falsely matched ID %q", neighbor, id)
 			}
 		}
 	}
-	// Windows refuses * and ? in a file name, so files for those two ids can exist only on the other systems
+	// Windows disallows * and ? in filenames.
 	ids := []string{"plain", "a[bc]"}
 	if runtime.GOOS != "windows" {
 		ids = append(ids, "a*", "a?")
@@ -90,49 +90,48 @@ func TestArtifactsMatchIDsLiterally(t *testing.T) {
 		layout(dir).Remove([]string{id})
 		slices.Sort(neighbors)
 		if got := remaining(t, dir); !slices.Equal(got, neighbors) {
-			t.Fatalf("removing the %q files left %v, want %v", id, got, neighbors)
+			t.Fatalf("Remove(%q) left %v, want %v", id, got, neighbors)
 		}
 	}
 }
 
-// A session's paths are its fixed names whether the files exist or not, then its existing dumps, and a missing folder is a no-op
+// TestArtifactsPaths verifies Paths order, missing directories, and Remove cleanup.
 func TestArtifactsPaths(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "sessions")
 	seed(t, dir, "s1.json", "s1.jsonl", "request_dump_s1_1.json", "s1-decoy.json")
 	files := layout(dir)
 	want := []string{"s1.json", "s1.jsonl", "session_s1.json", "request_dump_s1_1.json"}
 	if got := bases(files.Paths("s1")); !slices.Equal(got, want) {
-		t.Fatalf("paths of s1 are %v, want %v", got, want)
+		t.Fatalf("Paths(s1) = %v, want %v", got, want)
 	}
 	for _, path := range files.Paths("s1") {
 		if filepath.Dir(path) != dir {
-			t.Fatalf("path %s is outside %s", path, dir)
+			t.Fatalf("path %s escapes %s", path, dir)
 		}
 	}
 	want = []string{"nothing.json", "nothing.jsonl", "session_nothing.json"}
 	if got := bases(files.Paths("nothing")); !slices.Equal(got, want) {
-		t.Fatalf("an absent session has the paths %v, want %v", got, want)
+		t.Fatalf("Paths(nothing) = %v, want %v", got, want)
 	}
 	if got := files.Paths(""); got != nil {
-		t.Fatalf("an empty id names %v", got)
+		t.Fatalf("Paths(\"\") = %v, want nil", got)
 	}
 	files.Remove([]string{"s1", "nothing", "s1", ""})
 	if got := remaining(t, dir); !slices.Equal(got, []string{"s1-decoy.json"}) {
-		t.Fatalf("removing s1 and an absent session left %v", got)
+		t.Fatalf("Remove left %v, want [s1-decoy.json]", got)
 	}
 	missing := layout(filepath.Join(dir, "missing"))
 	missing.Remove([]string{"s1"})
 	if _, err := os.Stat(missing.Dir); !os.IsNotExist(err) {
-		t.Fatalf("removing from a missing folder made it, or failed to tell: %v", err)
+		t.Fatalf("Remove on missing dir created it or failed stat: %v", err)
 	}
 	if got := bases(missing.Paths("s1")); !slices.Equal(got, []string{"s1.json", "s1.jsonl", "session_s1.json"}) {
-		t.Fatalf("paths in a missing folder are %v", got)
+		t.Fatalf("Paths in missing dir = %v", got)
 	}
 	files.Remove(nil)
 }
 
-// An id with an underscore belongs to a dump at every underscore, the way the upstream matcher splits it, and the text after the id may be
-// empty
+// TestArtifactsUnderscoreIDs verifies run matching for IDs containing underscores.
 func TestArtifactsUnderscoreIDs(t *testing.T) {
 	run := Filename{Before: "request_dump_", After: ".json"}
 	for _, tc := range []struct {
@@ -150,24 +149,22 @@ func TestArtifactsUnderscoreIDs(t *testing.T) {
 		{"request_dump_a_1.jsonl", "a", false},
 	} {
 		if got := run.has(tc.name, map[string]bool{tc.id: true}); got != tc.owned {
-			t.Fatalf("%s for the id %q is %v, want %v", tc.name, tc.id, got, tc.owned)
+			t.Fatalf("has(%s, %q) = %v, want %v", tc.name, tc.id, got, tc.owned)
 		}
 	}
 	dir := t.TempDir()
 	seed(t, dir, "request_dump_a_b_1.json", "request_dump_a_2.json", "request_dump_b_1.json")
 	layout(dir).Remove([]string{"a_b"})
 	if got := remaining(t, dir); !slices.Equal(got, []string{"request_dump_a_2.json", "request_dump_b_1.json"}) {
-		t.Fatalf("removing a_b left %v", got)
+		t.Fatalf("Remove(a_b) left %v", got)
 	}
 	layout(dir).Remove([]string{"a"})
 	if got := remaining(t, dir); !slices.Equal(got, []string{"request_dump_b_1.json"}) {
-		t.Fatalf("removing a left %v", got)
+		t.Fatalf("Remove(a) left %v", got)
 	}
 }
 
-// Removing forty sessions whose ids hold underscores takes their files and their dumps, whose stamps hold underscores too, and keeps the
-// files of forty sessions whose ids differ only in their last part. The upstream case also counts one folder read for the batch, which
-// Remove makes by calling runs once with every id
+// TestArtifactsRemoveManyIDs verifies batch removal with underscored IDs and timestamps.
 func TestArtifactsRemoveManyIDs(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "sessions")
 	var removed, stays, want []string
@@ -184,12 +181,11 @@ func TestArtifactsRemoveManyIDs(t *testing.T) {
 	slices.Sort(want)
 	layout(dir).Remove(removed)
 	if got := remaining(t, dir); !slices.Equal(got, want) {
-		t.Fatalf("removing forty sessions left %d entries, want the %d of the other sessions: %v", len(got), len(want), got)
+		t.Fatalf("removing 40 sessions left %d entries, want %d: %v", len(got), len(want), got)
 	}
 }
 
-// A folder that has the name of a session file or a run file is not that file, so a delete and a move leave it in place, empty or not,
-// the way an unlink fails on a folder. A file and a link with a session file name go, and the place the link leads to keeps its files
+// TestArtifactsKeepFoldersWithFileNames verifies Remove and MoveTo ignore directories matching file templates and preserve symlink targets.
 func TestArtifactsKeepFoldersWithFileNames(t *testing.T) {
 	root := t.TempDir()
 	dir, other := filepath.Join(root, "sessions"), filepath.Join(root, "moved")
@@ -205,25 +201,25 @@ func TestArtifactsKeepFoldersWithFileNames(t *testing.T) {
 	want := []string{"request_dump_s1_2.json", "request_dump_s3_1.json", "request_dump_s3_2.json", "s1.jsonl", "s3.json", "s3.jsonl",
 		"session_s2.json"}
 	if got := remaining(t, dir); !slices.Equal(got, want) {
-		t.Fatalf("removing s1 and s2 left %v, want %v", got, want)
+		t.Fatalf("Remove(s1, s2) left %v, want %v", got, want)
 	}
 	if got := remaining(t, filepath.Join(dir, "session_s2.json")); !slices.Equal(got, []string{"inside.json"}) {
-		t.Fatalf("the folder with the name of a session file keeps %v", got)
+		t.Fatalf("directory matching file template lost contents: %v", got)
 	}
 	if got := remaining(t, outside); !slices.Equal(got, []string{"kept.json"}) {
-		t.Fatalf("the folder that the link leads to keeps %v", got)
+		t.Fatalf("symlink target directory modified: %v", got)
 	}
 	layout(dir).MoveTo(other, []string{"s3"})
 	if got := remaining(t, other); !slices.Equal(got, []string{"request_dump_s3_1.json", "s3.json"}) {
-		t.Fatalf("moving s3 took %v, want its files alone", got)
+		t.Fatalf("MoveTo(s3) moved %v, want only regular files", got)
 	}
 	want = []string{"request_dump_s1_2.json", "request_dump_s3_2.json", "s1.jsonl", "s3.jsonl", "session_s2.json"}
 	if got := remaining(t, dir); !slices.Equal(got, want) {
-		t.Fatalf("moving s3 left %v, want %v", got, want)
+		t.Fatalf("MoveTo(s3) left %v, want %v", got, want)
 	}
 }
 
-// A session id with a separator or a parent step in it never reaches a file outside the folder
+// TestArtifactsStayInFolder verifies path-traversal IDs cannot escape Dir.
 func TestArtifactsStayInFolder(t *testing.T) {
 	root := t.TempDir()
 	dir := filepath.Join(root, "inner")
@@ -233,24 +229,23 @@ func TestArtifactsStayInFolder(t *testing.T) {
 	for _, id := range []string{"../x", "..", "sub/y", ".", "../inner/sub/y"} {
 		for _, path := range files.Paths(id) {
 			if filepath.Dir(path) != dir {
-				t.Fatalf("the id %q names %s, outside %s", id, path, dir)
+				t.Fatalf("Paths(%q) returned %s outside %s", id, path, dir)
 			}
 		}
 		files.Remove([]string{id})
 	}
 	if got := remaining(t, root); !slices.Equal(got, []string{"inner", "x.json", "x.jsonl"}) {
-		t.Fatalf("files outside the folder went: %v", got)
+		t.Fatalf("files outside Dir were removed: %v", got)
 	}
 	if got := remaining(t, filepath.Join(dir, "sub")); !slices.Equal(got, []string{"y.json"}) {
-		t.Fatalf("files in a folder below went: %v", got)
+		t.Fatalf("files in subdirectory were removed: %v", got)
 	}
 }
 
-// noLinkRight is ERROR_PRIVILEGE_NOT_HELD, the error Windows gives when the user lacks the right to make a symbolic link
+// noLinkRight is Windows ERROR_PRIVILEGE_NOT_HELD for symlink creation.
 const noLinkRight = syscall.Errno(1314)
 
-// linkTo makes a symbolic link at name that leads to target and reports whether the system made it. Only Windows may refuse, and only
-// when the user lacks the right to make links: any other failure fails the test
+// linkTo creates a symlink at name pointing to target, skipping only on Windows privilege errors.
 func linkTo(t *testing.T, target, name string) bool {
 	t.Helper()
 	err := os.Symlink(target, name)
@@ -258,15 +253,14 @@ func linkTo(t *testing.T, target, name string) bool {
 	case err == nil:
 		return true
 	case runtime.GOOS == "windows" && errors.Is(err, noLinkRight):
-		t.Logf("Windows refused the link %s, because the user lacks the right to make links: %v", name, err)
+		t.Logf("Windows skipped symlink %s (missing symlink privilege): %v", name, err)
 		return false
 	}
-	t.Fatalf("making the link %s to %s failed: %v", name, target, err)
+	t.Fatalf("Symlink(%s, %s) failed: %v", target, name, err)
 	return false
 }
 
-// A layout with a folder for each session removes the session folder with everything in it, and keeps the folders for other sessions,
-// the files beside the folders and everything outside Dir
+// TestArtifactsFolders verifies recursive deletion of session directories while preserving neighbors and parent entries.
 func TestArtifactsFolders(t *testing.T) {
 	root := t.TempDir()
 	dir := filepath.Join(root, "trees")
@@ -278,43 +272,43 @@ func TestArtifactsFolders(t *testing.T) {
 	seed(t, filepath.Join(root, "s2"), "outside.json")
 	trees := Artifacts{Dir: dir, Folders: []Filename{{}}}
 	if got := trees.Paths("s1"); !slices.Equal(got, []string{filepath.Join(dir, "s1")}) {
-		t.Fatalf("paths of s1 are %v", got)
+		t.Fatalf("Paths(s1) = %v", got)
 	}
 	if got := trees.Paths("absent"); !slices.Equal(got, []string{filepath.Join(dir, "absent")}) {
-		t.Fatalf("an absent session has the paths %v", got)
+		t.Fatalf("Paths(absent) = %v", got)
 	}
 	separator := string(filepath.Separator)
 	hostile := []string{"../s2", "..", ".", "", "s1/deep", "/s1", ".." + separator + "s2", "s1" + separator + "deep"}
 	for _, id := range hostile {
 		if got := trees.Paths(id); len(got) != 0 {
-			t.Fatalf("the id %q names %v", id, got)
+			t.Fatalf("Paths(%q) = %v, want empty", id, got)
 		}
 	}
 	trees.Remove(append([]string{"s1", "absent"}, hostile...))
 	if got := remaining(t, dir); !slices.Equal(got, []string{"s1.d", "s1.json", "s2"}) {
-		t.Fatalf("removing s1 left %v in the folder", got)
+		t.Fatalf("Remove(s1) left %v", got)
 	}
 	if got := remaining(t, filepath.Join(dir, "s2")); !slices.Equal(got, []string{"20261208T120000.json"}) {
-		t.Fatalf("removing s1 took files of s2, which keeps %v", got)
+		t.Fatalf("Remove(s1) modified s2: %v", got)
 	}
 	if got := remaining(t, root); !slices.Equal(got, []string{"s2", "trees"}) {
-		t.Fatalf("removing s1 changed the folder above Dir, which keeps %v", got)
+		t.Fatalf("Remove(s1) modified parent dir: %v", got)
 	}
 	if got := remaining(t, filepath.Join(root, "s2")); !slices.Equal(got, []string{"outside.json"}) {
-		t.Fatalf("the folder s2 outside Dir keeps %v", got)
+		t.Fatalf("outside s2 modified: %v", got)
 	}
 	trees.Remove([]string{"s2"})
 	if got := remaining(t, dir); !slices.Equal(got, []string{"s1.d", "s1.json"}) {
-		t.Fatalf("removing s2 left %v in the folder", got)
+		t.Fatalf("Remove(s2) left %v", got)
 	}
 	missing := Artifacts{Dir: filepath.Join(root, "missing"), Folders: []Filename{{}}}
 	missing.Remove([]string{"s1"})
 	if _, err := os.Stat(missing.Dir); !os.IsNotExist(err) {
-		t.Fatalf("removing from a missing folder made it, or failed to tell: %v", err)
+		t.Fatalf("Remove on missing dir created it or failed stat: %v", err)
 	}
 }
 
-// A session's paths are its fixed files, then its folders, then its existing run files, and a delete removes all of them
+// TestArtifactsFolderOrder verifies Paths ordering: fixed files, folders, then run files.
 func TestArtifactsFolderOrder(t *testing.T) {
 	dir := t.TempDir()
 	seed(t, filepath.Join(dir, "trees-s3"), "a.json")
@@ -324,16 +318,15 @@ func TestArtifactsFolderOrder(t *testing.T) {
 		Runs: []Filename{{Before: "dump_", After: ".json"}}}
 	want := []string{"s3.json", "trees-s3", "s3", "dump_s3_1.json"}
 	if got := bases(mixed.Paths("s3")); !slices.Equal(got, want) {
-		t.Fatalf("paths of s3 are %v, want %v", got, want)
+		t.Fatalf("Paths(s3) = %v, want %v", got, want)
 	}
 	mixed.Remove([]string{"s3"})
 	if got := remaining(t, dir); !slices.Equal(got, []string{"dump_s4_1.json"}) {
-		t.Fatalf("removing s3 left %v", got)
+		t.Fatalf("Remove(s3) left %v", got)
 	}
 }
 
-// A symbolic link in place of a session folder goes as a link, and so does each link inside the folder, while the place each link leads
-// to keeps all its files
+// TestArtifactsFolderLinks verifies symlinked session directories and nested symlinks are unlinked without touching targets.
 func TestArtifactsFolderLinks(t *testing.T) {
 	root := t.TempDir()
 	dir := filepath.Join(root, "trees")
@@ -348,15 +341,14 @@ func TestArtifactsFolderLinks(t *testing.T) {
 	trees := Artifacts{Dir: dir, Folders: []Filename{{}}}
 	trees.Remove([]string{"s1", "s2"})
 	if got := remaining(t, dir); len(got) != 0 {
-		t.Fatalf("removing s1 and s2 left %v", got)
+		t.Fatalf("Remove(s1, s2) left %v", got)
 	}
 	if got := walked(t, outside); !slices.Equal(got, []string{"inner/kept.json", "kept.json"}) {
-		t.Fatalf("the folder that the links lead to keeps %v", got)
+		t.Fatalf("symlink target modified: %v", got)
 	}
 }
 
-// A name is one entry inside its folder only when it is not the folder itself, has no separator and no parent step, and on Windows does
-// not end in a dot or a space, which Windows drops
+// TestSingleNames verifies single rejects traversal names, separators, and Windows trailing dots/spaces.
 func TestSingleNames(t *testing.T) {
 	windows := runtime.GOOS == "windows"
 	for _, c := range []struct {
@@ -377,12 +369,12 @@ func TestSingleNames(t *testing.T) {
 		{"...", !windows},
 	} {
 		if got := single(c.name); got != c.want {
-			t.Errorf("single(%q) is %v, want %v", c.name, got, c.want)
+			t.Errorf("single(%q) = %v, want %v", c.name, got, c.want)
 		}
 	}
 }
 
-// lines leaves one file for each session in its folder, the way a plugin that keeps a file beside each session declares it
+// lines is a test Leaving registrant with one .jsonl file per session.
 type lines struct{ dir string }
 
 func (lines) Stores() map[string]Store { return nil }
@@ -391,8 +383,7 @@ func (l lines) Leaves(*config.Config) []Artifacts {
 	return []Artifacts{{Dir: l.dir, Files: []Filename{{After: ".jsonl"}}}}
 }
 
-// A delete removes the files that its sessions left, the set-aside messages and every registrant's files alike, and an archive keeps
-// them
+// TestDeletedRemovesSessionFiles verifies Deleted removes diverted and registrant files on delete/prune but not archive.
 func TestDeletedRemovesSessionFiles(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv(config.ManagedDirEnv, filepath.Join(dir, "managed"))
@@ -412,43 +403,43 @@ func TestDeletedRemovesSessionFiles(t *testing.T) {
 			t.Fatal(err)
 		}
 		if got := diverted(cfg).Paths(id); !slices.Equal(got, []string{path}) {
-			t.Fatalf("Divert kept %s in %s, and the layout lists %v", id, path, got)
+			t.Fatalf("diverted.Paths(%s) = %v, want [%s]", id, got, path)
 		}
 		diverts = append(diverts, path)
 		seed(t, top, id+".jsonl")
 		seed(t, inner, id+".jsonl")
 	}
 	if got := len(nested.Leaves(cfg)); got != 3 {
-		t.Fatalf("a nested registry finds %d layouts, want the set-aside files and both registrants", got)
+		t.Fatalf("len(nested.Leaves) = %d, want 3", got)
 	}
 	ctx := context.Background()
 	nested.Deleted(ctx, cfg, []string{"s1"}, archived, "s1")
 	for _, path := range []string{diverts[0], filepath.Join(top, "s1.jsonl"), filepath.Join(inner, "s1.jsonl")} {
 		if _, err := os.Stat(path); err != nil {
-			t.Fatalf("an archive removed %s: %v", path, err)
+			t.Fatalf("archive removed %s: %v", path, err)
 		}
 	}
 	nested.Deleted(ctx, cfg, []string{"s1", ""}, "delete", "s1")
 	for _, path := range []string{diverts[0], filepath.Join(top, "s1.jsonl"), filepath.Join(inner, "s1.jsonl")} {
 		if _, err := os.Stat(path); !os.IsNotExist(err) {
-			t.Fatalf("a delete left %s: %v", path, err)
+			t.Fatalf("delete left %s: %v", path, err)
 		}
 	}
 	for _, path := range []string{diverts[1], filepath.Join(top, "s2.jsonl"), filepath.Join(inner, "s2.jsonl")} {
 		if _, err := os.Stat(path); err != nil {
-			t.Fatalf("a delete of s1 removed %s: %v", path, err)
+			t.Fatalf("delete(s1) removed %s: %v", path, err)
 		}
 	}
 	host.Deleted(ctx, cfg, nil, "prune", "")
 	host.Deleted(ctx, cfg, []string{"s2"}, "prune", "")
 	for _, path := range []string{diverts[1], filepath.Join(top, "s2.jsonl"), filepath.Join(inner, "s2.jsonl")} {
 		if _, err := os.Stat(path); !os.IsNotExist(err) {
-			t.Fatalf("a prune left %s: %v", path, err)
+			t.Fatalf("prune left %s: %v", path, err)
 		}
 	}
 }
 
-// textOf returns the text in the file at path
+// textOf reads a file as a string.
 func textOf(t *testing.T, path string) string {
 	t.Helper()
 	data, err := os.ReadFile(path)
@@ -458,16 +449,15 @@ func textOf(t *testing.T, path string) string {
 	return string(data)
 }
 
-// absent fails unless no entry has the name path
+// absent asserts path does not exist.
 func absent(t *testing.T, path string) {
 	t.Helper()
 	if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("%s is still there: %v", path, err)
+		t.Fatalf("%s still exists: %v", path, err)
 	}
 }
 
-// A move takes every file, folder and run file for the sessions to the new folder under the same names and makes that folder. It keeps
-// the entries for other sessions, never writes over an entry that the new folder already has, and never reaches outside the folder
+// TestArtifactsMoveTo verifies MoveTo transfers artifacts, skips collisions, and rejects traversal IDs.
 func TestArtifactsMoveTo(t *testing.T) {
 	root := t.TempDir()
 	from, to := filepath.Join(root, "a"), filepath.Join(root, "b")
@@ -478,7 +468,7 @@ func TestArtifactsMoveTo(t *testing.T) {
 	seed(t, filepath.Join(from, "s3"), "tree.json")
 	seed(t, root, "x.jsonl")
 	seed(t, filepath.Join(root, "x"), "outside.json")
-	// The new folder already has a file and a folder for s3 with their own text
+	// Pre-populate destination with colliding s3 file and directory.
 	seed(t, filepath.Join(to, "s3"))
 	for _, name := range []string{"s3.jsonl", filepath.Join("s3", "tree.json")} {
 		if err := os.WriteFile(filepath.Join(to, name), []byte("theirs"), 0o600); err != nil {
@@ -488,45 +478,43 @@ func TestArtifactsMoveTo(t *testing.T) {
 	separator := string(filepath.Separator)
 	files.MoveTo(to, []string{"s1", "s3", "", "s1", "absent", "../x", "..", ".", "/x", ".." + separator + "x"})
 	if got := remaining(t, from); !slices.Equal(got, []string{"dump_s2_1.json", "s2.jsonl", "s3", "s3.jsonl"}) {
-		t.Fatalf("the old folder keeps %v", got)
+		t.Fatalf("from kept %v", got)
 	}
 	got := walked(t, to)
 	slices.Sort(got)
 	want := []string{"dump_s1_1.json", "dump_s1_2.json", "s1.jsonl", "s1/deep/inner.json", "s1/tree.json", "s3.jsonl", "s3/tree.json"}
 	if !slices.Equal(got, want) {
-		t.Fatalf("the new folder has %v, want %v", got, want)
+		t.Fatalf("to = %v, want %v", got, want)
 	}
 	for name, text := range map[string]string{"s1.jsonl": "s1.jsonl", "dump_s1_2.json": "dump_s1_2.json", filepath.Join("s1", "tree.json"): "tree.json",
 		filepath.Join("s1", "deep", "inner.json"): "inner.json", "s3.jsonl": "theirs", filepath.Join("s3", "tree.json"): "theirs"} {
 		if got := textOf(t, filepath.Join(to, name)); got != text {
-			t.Fatalf("%s in the new folder has %q, want %q", name, got, text)
+			t.Fatalf("%s content = %q, want %q", name, got, text)
 		}
 	}
 	if textOf(t, filepath.Join(from, "s3.jsonl")) != "s3.jsonl" || textOf(t, filepath.Join(from, "s3", "tree.json")) != "tree.json" {
-		t.Fatal("the entries for s3 that the new folder already had changed the old entries")
+		t.Fatal("colliding move modified source entries")
 	}
 	if got := remaining(t, root); !slices.Equal(got, []string{"a", "b", "x", "x.jsonl"}) {
-		t.Fatalf("a move reached outside the folder, which keeps %v", got)
+		t.Fatalf("MoveTo escaped Dir: root = %v", got)
 	}
 	if got := walked(t, filepath.Join(root, "x")); !slices.Equal(got, []string{"outside.json"}) {
-		t.Fatalf("the folder x outside the old folder keeps %v", got)
+		t.Fatalf("outside folder x modified: %v", got)
 	}
-	// A move into the same folder, a move for sessions without entries and a move from a missing folder change nothing. The folder c is
-	// never made
+	// Same-dir, absent-session, and missing-dir moves are no-ops and do not create dir c.
 	files.MoveTo(from+separator, []string{"s2"})
 	files.MoveTo(filepath.Join(root, "c"), []string{"absent"})
 	files.MoveTo(filepath.Join(root, "c"), nil)
 	missing := Artifacts{Dir: filepath.Join(root, "missing"), Files: []Filename{{After: ".jsonl"}}, Folders: []Filename{{}}}
 	missing.MoveTo(filepath.Join(root, "c"), []string{"s1"})
 	if got := remaining(t, from); !slices.Equal(got, []string{"dump_s2_1.json", "s2.jsonl", "s3", "s3.jsonl"}) {
-		t.Fatalf("a move into the same folder changed it, which keeps %v", got)
+		t.Fatalf("no-op MoveTo modified source: %v", got)
 	}
 	absent(t, filepath.Join(root, "c"))
 	absent(t, missing.Dir)
 }
 
-// A link moves as a link with the same text, in place of a session folder, in place of a session file and inside a session folder, and
-// the place each link leads to keeps all its files
+// TestArtifactsMoveLinks verifies symlinks move as symlinks without modifying targets.
 func TestArtifactsMoveLinks(t *testing.T) {
 	root := t.TempDir()
 	from, to := filepath.Join(root, "a"), filepath.Join(root, "b")
@@ -541,28 +529,27 @@ func TestArtifactsMoveLinks(t *testing.T) {
 	links := Artifacts{Dir: from, Files: []Filename{{After: ".jsonl"}}, Folders: []Filename{{}}}
 	links.MoveTo(to, []string{"s1", "s2", "s3"})
 	if got := remaining(t, from); len(got) != 0 {
-		t.Fatalf("the old folder keeps %v", got)
+		t.Fatalf("from kept %v", got)
 	}
 	for name, target := range map[string]string{"s2": outside, "s3.jsonl": filepath.Join(outside, "kept.json"), filepath.Join("s1", "out"): outside} {
 		path := filepath.Join(to, name)
 		info, err := os.Lstat(path)
 		if err != nil || info.Mode()&fs.ModeSymlink == 0 {
-			t.Fatalf("%s in the new folder is not a link: %v", name, err)
+			t.Fatalf("%s is not a symlink: %v", name, err)
 		}
 		if text, err := os.Readlink(path); err != nil || text != target {
-			t.Fatalf("the link %s leads to %q, want %q: %v", name, text, target, err)
+			t.Fatalf("Readlink(%s) = %q, want %q: %v", name, text, target, err)
 		}
 	}
 	if textOf(t, filepath.Join(to, "s1", "tree.json")) != "tree.json" {
-		t.Fatal("the folder s1 lost its tree")
+		t.Fatal("s1 lost tree.json")
 	}
 	if got := walked(t, outside); !slices.Equal(got, []string{"inner/kept.json", "kept.json"}) {
-		t.Fatalf("the folder that the links lead to keeps %v", got)
+		t.Fatalf("symlink target modified: %v", got)
 	}
 }
 
-// A move to another volume copies a folder with its files, its folders and its links, keeps the permissions, the modification times and
-// the link texts, and then removes the original
+// TestMoveAcross verifies cross-volume directory copies preserve files, permissions, timestamps, and symlinks.
 func TestMoveAcross(t *testing.T) {
 	root := t.TempDir()
 	from, target := filepath.Join(root, "a", "s1"), filepath.Join(root, "b", "s1")
@@ -589,41 +576,40 @@ func TestMoveAcross(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !moveAcross(from, target, info) {
-		t.Fatal("the folder did not move")
+		t.Fatal("moveAcross failed")
 	}
 	absent(t, from)
 	if got := walked(t, target); !slices.Equal(got, want) {
-		t.Fatalf("the copy has %v, want %v", got, want)
+		t.Fatalf("target = %v, want %v", got, want)
 	}
 	if textOf(t, filepath.Join(target, "first.json")) != "first.json" || textOf(t, filepath.Join(target, "deep", "second.json")) != "second.json" {
-		t.Fatal("the copied files lost their text")
+		t.Fatal("copied file content mismatch")
 	}
 	twin, err := os.Lstat(filepath.Join(target, "first.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !twin.ModTime().Equal(stamp) {
-		t.Fatalf("the copied file was changed at %s, want %s", twin.ModTime(), stamp)
+		t.Fatalf("copied ModTime = %s, want %s", twin.ModTime(), stamp)
 	}
 	if runtime.GOOS != "windows" && twin.Mode().Perm() != 0o640 {
-		t.Fatalf("the copied file has the permissions %v, want 0640", twin.Mode().Perm())
+		t.Fatalf("copied file mode = %v, want 0640", twin.Mode().Perm())
 	}
 	folder, err := os.Lstat(filepath.Join(target, "deep"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if runtime.GOOS != "windows" && folder.Mode().Perm() != 0o750 {
-		t.Fatalf("the copied folder has the permissions %v, want 0750", folder.Mode().Perm())
+		t.Fatalf("copied dir mode = %v, want 0750", folder.Mode().Perm())
 	}
 	if len(want) == 3 {
 		if text, err := os.Readlink(filepath.Join(target, "link")); err != nil || text != "first.json" {
-			t.Fatalf("the copied link leads to %q: %v", text, err)
+			t.Fatalf("copied symlink target = %q: %v", text, err)
 		}
 	}
 }
 
-// A move to another volume never writes over an entry that is already there, removes every copy when the entry changed while it was
-// copied, and leaves the entry where it was in both cases
+// TestMoveAcrossLeavesEntry verifies cross-volume moves refuse overwrites and roll back if the source changes mid-copy.
 func TestMoveAcrossLeavesEntry(t *testing.T) {
 	root := t.TempDir()
 	from, target := filepath.Join(root, "a", "s1"), filepath.Join(root, "b", "s1")
@@ -634,10 +620,10 @@ func TestMoveAcrossLeavesEntry(t *testing.T) {
 		t.Fatal(err)
 	}
 	if moveAcross(from, target, info) {
-		t.Fatal("the folder moved onto a folder that was already there")
+		t.Fatal("moveAcross overwrote existing target directory")
 	}
 	if got := walked(t, target); !slices.Equal(got, []string{"theirs.json"}) {
-		t.Fatalf("the folder that was there has %v", got)
+		t.Fatalf("target modified: %v", got)
 	}
 	file := filepath.Join(root, "a", "s1.jsonl")
 	seed(t, filepath.Join(root, "a"), "s1.jsonl")
@@ -651,9 +637,9 @@ func TestMoveAcrossLeavesEntry(t *testing.T) {
 	}
 	if moveAcross(file, filepath.Join(root, "b", "s1.jsonl"), fileInfo) || textOf(t, filepath.Join(root, "b", "s1.jsonl")) != "theirs" ||
 		textOf(t, file) != "s1.jsonl" {
-		t.Fatal("the file moved onto a file that was already there")
+		t.Fatal("moveAcross overwrote existing target file")
 	}
-	// A copy that matches the entry counts as unchanged until a write changes the entry, and then every copy goes
+	// Fresh copy counts as unchanged until the source file is modified.
 	fresh := filepath.Join(root, "c", "s1")
 	seed(t, filepath.Join(root, "c"))
 	var made []copied
@@ -661,24 +647,23 @@ func TestMoveAcrossLeavesEntry(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(made) != 3 || slices.ContainsFunc(made, copied.changed) {
-		t.Fatalf("a fresh copy of %d entries counts as changed", len(made))
+		t.Fatalf("fresh copy of %d entries reported changed", len(made))
 	}
 	tree := filepath.Join(from, "deep", "tree.json")
 	if err := os.WriteFile(tree, []byte("a longer tree"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.ContainsFunc(made, copied.changed) {
-		t.Fatal("a write to a copied file does not count as a change")
+		t.Fatal("modified source file not detected by copied.changed")
 	}
 	undo(made)
 	absent(t, fresh)
 	if textOf(t, tree) != "a longer tree" {
-		t.Fatal("removing the copies changed the entry")
+		t.Fatal("undo modified source file")
 	}
 }
 
-// profiled leaves a file and a folder for each session in a folder on the profile that has the session, the way the shell output files
-// and the spawn tree folders do
+// profiled is a test Leaving registrant storing artifacts inside profile directories.
 type profiled struct{ name string }
 
 func (profiled) Stores() map[string]Store { return nil }
@@ -687,7 +672,7 @@ func (p profiled) Leaves(cfg *config.Config) []Artifacts {
 	return []Artifacts{{Dir: filepath.Join(cfg.ProfileDir(cfg.Profile()), p.name), Files: []Filename{{After: ".jsonl"}}, Folders: []Filename{{}}}}
 }
 
-// uneven declares two layouts on the profile a and one layout on every other profile
+// uneven declares two layouts on profile "a" and one on other profiles.
 type uneven struct{}
 
 func (uneven) Stores() map[string]Store { return nil }
@@ -700,9 +685,7 @@ func (uneven) Leaves(cfg *config.Config) []Artifacts {
 	return layouts
 }
 
-// A move between profiles takes each session folder to the new profile, keeps both files when the new profile has a file with the same
-// name, keeps the files for other sessions, and pairs the layouts within each registrant. A later delete on the new profile removes what
-// moved
+// TestRegistryMoved verifies Registry.Moved transfers profile artifacts, preserves shared set-aside files, and pairs uneven layouts.
 func TestRegistryMoved(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv(config.ManagedDirEnv, filepath.Join(dir, "managed"))
@@ -729,42 +712,41 @@ func TestRegistryMoved(t *testing.T) {
 	}
 	nested.Moved(cfg.In("a"), cfg.In("b"), []string{"s1", ""})
 	if got := remaining(t, keptA); !slices.Equal(got, []string{"s1.jsonl", "s2.jsonl"}) {
-		t.Fatalf("the old profile keeps %v", got)
+		t.Fatalf("profile a kept %v", got)
 	}
 	if got := remaining(t, keptB); !slices.Equal(got, []string{"s1", "s1.jsonl"}) {
-		t.Fatalf("the new profile keeps %v", got)
+		t.Fatalf("profile b kept %v", got)
 	}
 	if textOf(t, filepath.Join(keptA, "s1.jsonl")) != "s1.jsonl" || textOf(t, filepath.Join(keptB, "s1.jsonl")) != "theirs" ||
 		textOf(t, filepath.Join(keptB, "s1", "tree.json")) != "tree.json" {
-		t.Fatal("a move changed the text in a file")
+		t.Fatal("Moved corrupted file contents")
 	}
 	if got := remaining(t, filepath.Join(cfg.ProfileDir("b"), "first")); !slices.Equal(got, []string{"s1.jsonl"}) {
-		t.Fatalf("the first layout on the new profile keeps %v", got)
+		t.Fatalf("profile b first layout = %v", got)
 	}
 	if got := remaining(t, filepath.Join(cfg.ProfileDir("a"), "first")); len(got) != 0 {
-		t.Fatalf("the first layout on the old profile keeps %v", got)
+		t.Fatalf("profile a first layout = %v", got)
 	}
-	// The second layout has no pair on the new profile, so its file stays
+	// Second layout has no counterpart on profile b, so its file stays on profile a.
 	if got := remaining(t, filepath.Join(cfg.ProfileDir("a"), "second")); !slices.Equal(got, []string{"s1.jsonl"}) {
-		t.Fatalf("the second layout on the old profile keeps %v", got)
+		t.Fatalf("profile a second layout = %v", got)
 	}
 	absent(t, filepath.Join(cfg.ProfileDir("b"), "second"))
-	// Every profile shares the set-aside folder, so the set-aside messages stay where they are
+	// Set-aside files are shared across profiles and remain untouched during moves.
 	if _, err := os.Lstat(diverts); err != nil {
-		t.Fatalf("the set-aside messages for s1 went: %v", err)
+		t.Fatalf("set-aside file missing after move: %v", err)
 	}
 	host.Deleted(context.Background(), cfg.In("b"), []string{"s1"}, "delete", "s1")
 	if got := remaining(t, keptB); len(got) != 0 {
-		t.Fatalf("a delete on the new profile left %v", got)
+		t.Fatalf("delete on profile b left %v", got)
 	}
 	if got := remaining(t, keptA); !slices.Equal(got, []string{"s1.jsonl", "s2.jsonl"}) {
-		t.Fatalf("a delete on the new profile changed the old profile, which keeps %v", got)
+		t.Fatalf("delete on profile b affected profile a: %v", got)
 	}
 	absent(t, diverts)
 }
 
-// waitsOnLock reports whether a goroutine is parked on the lock call that state names, such as sync.RWMutex.Lock, inside the function
-// that frame names, such as (*Registry).Moving
+// waitsOnLock reports whether any goroutine is blocked in state inside frame.
 func waitsOnLock(state, frame string) bool {
 	buf := make([]byte, 1<<16)
 	for {
@@ -784,8 +766,7 @@ func waitsOnLock(state, frame string) bool {
 	return false
 }
 
-// A write holds a move back until the write lets go, and the move goes ahead then. The test lets go only once the move waits on the
-// lock, and a move that went ahead reports before that, so nothing waits on a clock and the order is the same on every run
+// TestWritingHoldsMoving verifies Moving blocks until active Writing locks are released.
 func TestWritingHoldsMoving(t *testing.T) {
 	host := &Sessions{}
 	release := host.Writing()
@@ -799,7 +780,7 @@ func TestWritingHoldsMoving(t *testing.T) {
 	for !waitsOnLock("sync.RWMutex.Lock", "(*Registry).Moving") {
 		select {
 		case <-moved:
-			t.Fatal("a move went ahead while a write held the files")
+			t.Fatal("Moving proceeded while Writing lock was held")
 		default:
 		}
 		runtime.Gosched()
@@ -807,53 +788,52 @@ func TestWritingHoldsMoving(t *testing.T) {
 	released.Store(true)
 	release()
 	if !<-moved {
-		t.Fatal("a move went ahead while a write held the files")
+		t.Fatal("Moving proceeded while Writing lock was held")
 	}
-	// Once the move let go, a write starts at once
+	// Writing can reacquire immediately after Moving releases.
 	host.Writing()()
 }
 
-// A move and a write through a registry nested in the host take the host lock, so a move through one registry and a write through the
-// other never run at once, and writes share the lock
+// TestMovingIsOneLock verifies nested registries share the host registry's lock.
 func TestMovingIsOneLock(t *testing.T) {
 	host := &Sessions{}
 	nested := &Registry{}
 	host.Register(nested)
 	done := nested.Moving()
 	if host.moving.TryRLock() {
-		t.Fatal("a write through the host could start while a move through the nested registry held the files")
+		t.Fatal("host Writing succeeded while nested Moving held the lock")
 	}
 	if !nested.moving.TryLock() {
-		t.Fatal("a move through the nested registry took the nested lock instead of the host lock")
+		t.Fatal("nested Moving used nested mutex instead of host mutex")
 	}
 	nested.moving.Unlock()
 	done()
 	release := host.Writing()
 	other := nested.Writing()
 	if host.moving.TryLock() {
-		t.Fatal("a move could start while writes through the host and the nested registry held the files")
+		t.Fatal("Moving succeeded while Writing locks were held")
 	}
 	if !nested.moving.TryLock() {
-		t.Fatal("a write through the nested registry took the nested lock instead of the host lock")
+		t.Fatal("nested Writing used nested mutex instead of host mutex")
 	}
 	nested.moving.Unlock()
 	release()
 	if host.moving.TryLock() {
-		t.Fatal("a move could start while a write through the nested registry still held the files")
+		t.Fatal("Moving succeeded while nested Writing lock was still held")
 	}
 	other()
 	if !host.moving.TryLock() {
-		t.Fatal("the files stayed held after every write let go")
+		t.Fatal("lock remained held after all Writing locks released")
 	}
 	host.moving.Unlock()
 	done = host.Moving()
 	if host.moving.TryRLock() {
-		t.Fatal("a write could start while a move through the host held the files")
+		t.Fatal("Writing succeeded while host Moving held the lock")
 	}
 	done()
 }
 
-// probe leaves the files that lines leaves, and records for each call to Leaves whether a write could take the files hold at that point
+// probe records whether Writing could acquire the lock during Leaves.
 type probe struct {
 	lines
 	host *Sessions
@@ -869,7 +849,7 @@ func (p probe) Leaves(cfg *config.Config) []Artifacts {
 	return p.lines.Leaves(cfg)
 }
 
-// filesIn returns settings in a new settings folder, and the folder
+// filesIn creates an isolated config.Config in a temp directory.
 func filesIn(t *testing.T) (*config.Config, string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -880,8 +860,7 @@ func filesIn(t *testing.T) (*config.Config, string) {
 	return cfg, dir
 }
 
-// A delete through a nested registry removes the files while it holds them alone, so no write can start meanwhile, and an archive asks
-// for no layout at all
+// TestDeletedHoldsTheFilesAlone verifies Deleted acquires an exclusive lock on delete and skips Leaves on archive.
 func TestDeletedHoldsTheFilesAlone(t *testing.T) {
 	cfg, dir := filesIn(t)
 	host := &Sessions{}
@@ -894,19 +873,18 @@ func TestDeletedHoldsTheFilesAlone(t *testing.T) {
 	ctx := context.Background()
 	nested.Deleted(ctx, cfg, []string{"s1"}, archived, "s1")
 	if len(free) != 0 {
-		t.Fatalf("an archive asked for the layouts %d times", len(free))
+		t.Fatalf("archive called Leaves %d times, want 0", len(free))
 	}
 	nested.Deleted(ctx, cfg, []string{"s1"}, "delete", "s1")
 	if !slices.Equal(free, []bool{false}) {
-		t.Fatalf("a write could take the files hold while the delete removed the files: %v", free)
+		t.Fatalf("Writing lock was free during Deleted: %v", free)
 	}
 	absent(t, filepath.Join(top, "s1.jsonl"))
-	// The delete let go of the files
+	// Lock is released after Deleted returns.
 	host.Writing()()
 }
 
-// A delete waits for a write that holds the files, and then removes the file that the write left for the deleted session. The test lets
-// go only once the delete waits on the lock, and a delete that went ahead reports before that, so nothing waits on a clock
+// TestDeletedWaitsForWriting verifies Deleted waits for active Writing locks before removing files.
 func TestDeletedWaitsForWriting(t *testing.T) {
 	cfg, dir := filesIn(t)
 	host := &Sessions{}
@@ -923,23 +901,22 @@ func TestDeletedWaitsForWriting(t *testing.T) {
 	for !waitsOnLock("sync.RWMutex.Lock", "(*Registry).Deleted") {
 		select {
 		case <-deleted:
-			t.Fatal("a delete removed the files while a write held them")
+			t.Fatal("Deleted removed files while Writing lock was held")
 		default:
 		}
 		runtime.Gosched()
 	}
-	// The write lands its file under its hold, after the delete committed
+	// Simulate writer landing files under its Writing lock after DB delete committed.
 	seed(t, top, "s1.jsonl", "s2.jsonl")
 	release()
 	<-deleted
 	absent(t, filepath.Join(top, "s1.jsonl"))
 	if got := remaining(t, top); !slices.Equal(got, []string{"s2.jsonl"}) {
-		t.Fatalf("the delete of s1 left %v", got)
+		t.Fatalf("Deleted(s1) left %v", got)
 	}
 }
 
-// clearing is a store and its registrant. Its Clear removes the sessions it keeps through the registry that keeps it, the way a store
-// does once a profile delete commits
+// clearing is a test Store with Clear notifying its nested Registry.
 type clearing struct {
 	Store
 	name     string
@@ -955,9 +932,7 @@ func (c *clearing) Clear(ctx context.Context, profile string) error {
 	return nil
 }
 
-// A profile delete removes the files of the sessions it cleared, the set-aside messages in the folder that every profile shares among
-// them. Without a hold it holds the files alone while it removes them. Under the hold of an act it removes them inside that hold and never
-// waits for it, which a second hold on the lock would do forever, and a hold that ended never passes for the one that holds the files
+// TestClearedFollowsTheFreeze verifies Cleared acquires the lock normally and reuses active Freeze locks without deadlocking.
 func TestClearedFollowsTheFreeze(t *testing.T) {
 	cfg, dir := filesIn(t)
 	host := New(cfg, nil)
@@ -979,16 +954,16 @@ func TestClearedFollowsTheFreeze(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !slices.Equal(free, []bool{false}) {
-		t.Fatalf("a write could take the files hold while a profile delete removed the files: %v", free)
+		t.Fatalf("Writing lock was free during profile delete: %v", free)
 	}
 	if got := remaining(t, top); !slices.Equal(got, []string{"s3.jsonl"}) {
-		t.Fatalf("a profile delete left %v", got)
+		t.Fatalf("profile delete left %v", got)
 	}
 	absent(t, divert)
 	seed(t, top, "s1.jsonl")
 	release := host.Freeze([]string{"a", "b"})
 	if host.moving.TryRLock() {
-		t.Fatal("a write could start while an act held the files")
+		t.Fatal("Writing succeeded while Freeze lock was held")
 	}
 	cleared := make(chan error, 1)
 	go func() { cleared <- host.Delete("a") }()
@@ -998,7 +973,7 @@ func TestClearedFollowsTheFreeze(t *testing.T) {
 			waiting = false
 		default:
 			if waitsOnLock("sync.RWMutex.Lock", "(*Registry).Cleared") {
-				t.Fatal("a profile delete under the hold of its act waited for that hold")
+				t.Fatal("Cleared deadlocked waiting for active Freeze lock")
 			}
 			runtime.Gosched()
 		}
@@ -1007,16 +982,16 @@ func TestClearedFollowsTheFreeze(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !slices.Equal(free, []bool{false, false}) {
-		t.Fatalf("the files hold of the act was not held while the profile delete removed the files: %v", free)
+		t.Fatalf("Freeze lock was not held during Cleared: %v", free)
 	}
 	if got := remaining(t, top); !slices.Equal(got, []string{"s3.jsonl"}) {
-		t.Fatalf("a profile delete under the hold left %v", got)
+		t.Fatalf("profile delete under Freeze left %v", got)
 	}
-	// A hold that ended passes for nothing: a delete that carries it holds the files alone, after the write that holds them now
+	// Expired Freeze token must not bypass the lock.
 	stale := host.frozen.Load()
 	release()
 	if host.frozen.Load() != nil {
-		t.Fatal("the hold of the act stayed after its release")
+		t.Fatal("Freeze token remained set after release")
 	}
 	writing := host.Writing()
 	removed := make(chan struct{})
@@ -1027,7 +1002,7 @@ func TestClearedFollowsTheFreeze(t *testing.T) {
 	for !waitsOnLock("sync.RWMutex.Lock", "(*Registry).Cleared") {
 		select {
 		case <-removed:
-			t.Fatal("a delete with a hold that ended went ahead while a write held the files")
+			t.Fatal("Cleared bypassed lock with released Freeze token")
 		default:
 		}
 		runtime.Gosched()
@@ -1035,13 +1010,11 @@ func TestClearedFollowsTheFreeze(t *testing.T) {
 	writing()
 	<-removed
 	if got := remaining(t, top); len(got) != 0 {
-		t.Fatalf("the delete of s3 left %v", got)
+		t.Fatalf("delete of s3 left %v", got)
 	}
 }
 
-// A function given to OnDeleted through a nested registry lands in the host registry and runs once for each delete, prune or profile
-// delete that removed sessions, with the settings it was given and before the files of the removed sessions go. An archive, which only
-// hides sessions, and a removal with no ids never run it
+// TestOnDeletedRunsAfterRemovals verifies OnDeleted callbacks run on the host after delete, prune, or clear commits.
 func TestOnDeletedRunsAfterRemovals(t *testing.T) {
 	cfg, dir := filesIn(t)
 	host := &Sessions{}
@@ -1052,13 +1025,13 @@ func TestOnDeletedRunsAfterRemovals(t *testing.T) {
 	var heard []string
 	nested.OnDeleted(func(on *config.Config) {
 		heard = append(heard, on.Profile())
-		// The removals below remove s1, s2 and s3 in that order, one each
+		// Removals below delete s1, s2, and s3 sequentially.
 		if _, err := os.Stat(filepath.Join(top, "s"+strconv.Itoa(len(heard))+".jsonl")); err != nil {
-			t.Errorf("the files of the removed session went before the function for %s ran: %v", on.Profile(), err)
+			t.Errorf("artifact removed before OnDeleted ran for %s: %v", on.Profile(), err)
 		}
 	})
 	if len(host.deleting) != 1 || len(nested.deleting) != 0 {
-		t.Fatalf("the host registry keeps %d functions and the nested registry %d, want 1 and 0", len(host.deleting), len(nested.deleting))
+		t.Fatalf("host/nested OnDeleted counts = %d/%d, want 1/0", len(host.deleting), len(nested.deleting))
 	}
 	seed(t, top, "s1.jsonl", "s2.jsonl", "s3.jsonl")
 	ctx := context.Background()
@@ -1067,22 +1040,20 @@ func TestOnDeletedRunsAfterRemovals(t *testing.T) {
 	host.Deleted(ctx, cfg.In("a"), []string{""}, "prune", "")
 	nested.Cleared(ctx, cfg.In("a"), []string{""})
 	if len(heard) != 0 {
-		t.Fatalf("an archive or a removal with no ids ran the function for %v", heard)
+		t.Fatalf("OnDeleted ran for archive or empty IDs: %v", heard)
 	}
 	nested.Deleted(ctx, cfg.In("a"), []string{"s1", ""}, "delete", "s1")
 	host.Deleted(ctx, cfg.In("b"), []string{"s2"}, "prune", "")
 	nested.Cleared(ctx, cfg.In("c"), []string{"s3", "s3"})
 	if !slices.Equal(heard, []string{"a", "b", "c"}) {
-		t.Fatalf("the function ran for the profiles %v, want a, b and c once each", heard)
+		t.Fatalf("OnDeleted profiles = %v, want [a b c]", heard)
 	}
 	if got := remaining(t, top); len(got) != 0 {
-		t.Fatalf("the removals left %v", got)
+		t.Fatalf("removals left %v", got)
 	}
 }
 
-// A function given to OnMoved through a nested registry lands in the host registry and runs once for each move that carried sessions to
-// another profile, after their files followed, with the two profiles and the moved ids, each once and sorted. A move with no ids never runs
-// it
+// TestOnMovedRunsAfterTheFilesFollow verifies OnMoved callbacks receive sorted deduplicated IDs after artifacts move.
 func TestOnMovedRunsAfterTheFilesFollow(t *testing.T) {
 	cfg, _ := filesIn(t)
 	host := &Sessions{}
@@ -1098,18 +1069,18 @@ func TestOnMovedRunsAfterTheFilesFollow(t *testing.T) {
 		heard = append(heard, move{from: from, to: to, ids: ids})
 		for _, id := range ids {
 			if _, err := os.Stat(filepath.Join(cfg.ProfileDir(to), "kept", id+".jsonl")); err != nil {
-				t.Errorf("the file of %s was not on the profile %s when the function ran: %v", id, to, err)
+				t.Errorf("artifact for %s missing in %s before OnMoved ran: %v", id, to, err)
 			}
 		}
 	})
 	if len(host.moves) != 1 || len(nested.moves) != 0 {
-		t.Fatalf("the host registry keeps %d functions and the nested registry %d, want 1 and 0", len(host.moves), len(nested.moves))
+		t.Fatalf("host/nested OnMoved counts = %d/%d, want 1/0", len(host.moves), len(nested.moves))
 	}
 	seed(t, filepath.Join(cfg.ProfileDir("a"), "kept"), "s1.jsonl", "s2.jsonl")
 	nested.Moved(cfg.In("a"), cfg.In("b"), nil)
 	host.Moved(cfg.In("a"), cfg.In("b"), []string{""})
 	if len(heard) != 0 {
-		t.Fatalf("a move with no ids ran the function for %+v", heard)
+		t.Fatalf("OnMoved ran for empty IDs: %+v", heard)
 	}
 	nested.Moved(cfg.In("a"), cfg.In("b"), []string{"s2", "", "s1", "s2"})
 	host.Moved(cfg.In("b"), cfg.In("c"), []string{"s1"})
@@ -1117,9 +1088,9 @@ func TestOnMovedRunsAfterTheFilesFollow(t *testing.T) {
 	if !slices.EqualFunc(heard, want, func(got, want move) bool {
 		return got.from == want.from && got.to == want.to && slices.Equal(got.ids, want.ids)
 	}) {
-		t.Fatalf("the function heard %+v, want %+v", heard, want)
+		t.Fatalf("OnMoved calls = %+v, want %+v", heard, want)
 	}
 	if got := remaining(t, filepath.Join(cfg.ProfileDir("b"), "kept")); !slices.Equal(got, []string{"s2.jsonl"}) {
-		t.Fatalf("after both moves the profile b keeps %v", got)
+		t.Fatalf("profile b kept %v", got)
 	}
 }

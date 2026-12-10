@@ -24,49 +24,48 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// hub is Hugging Face, which serves the models.
+// hub is the Hugging Face base URL.
 const hub = "https://huggingface.co"
 
-// roughExtra is the bytes a model's window and the runtime take beside its weights, for a build with an unread header.
+// roughExtra estimates context and runtime memory overhead when a build header has not been read.
 const roughExtra = int64(4) << 30
 
-// hubFresh is how long a repository's Hugging Face answer is used before Hugging Face is asked again.
+// hubFresh is the cache TTL for Hugging Face tree responses.
 const hubFresh = 5 * time.Minute
 
-// firstRange is the size of the first ranged read of a file's header, and largestRange the size limit for the reads after it.
+// firstRange and largestRange bound HTTP range requests when reading GGUF headers.
 const (
 	firstRange   = int64(64) << 10
 	largestRange = int64(32) << 20
 )
 
-// peekers is how many files' headers are read from Hugging Face at a time.
+// peekers limits concurrent remote GGUF header peeks.
 const peekers = 6
 
-// Repo is a Hugging Face repository that ships models in the GGUF format.
+// Repo represents a Hugging Face GGUF repository.
 type Repo struct {
 	ID               string
 	Downloads, Likes int64
 	Updated          time.Time
-	// Gated reports that the repository asks the user to accept its terms on Hugging Face before a download.
+	// True if downloading requires accepting repository terms on Hugging Face.
 	Gated bool
-	// Pipeline is the repository's task on Hugging Face, such as text-generation. It is empty when the repository does not state a task.
+	// Pipeline task tag on Hugging Face (for example, text-generation), or empty if unspecified.
 	Pipeline string
 }
 
-// HubFile is one repository file: its path, size and the sha256 Hugging Face stores for its bytes.
+// HubFile describes a repository file and its SHA-256 digest.
 type HubFile struct {
 	Path   string
 	Size   int64
 	SHA256 string
 }
 
-// HubBuild is one build of a repository: its quantization, its files with the parts of a split together, their size, and how it fits this
-// computer.
+// HubBuild describes a quantized model build in a repository and its hardware fit.
 type HubBuild struct {
 	Quant string
 	Paths []string
 	Size  int64
-	// Fit says in words whether it fits on the graphics, with the computer's memory, or not at all.
+	// Human-readable summary of how the build fits available memory.
 	Fit  string
 	Fits bool
 }
@@ -88,8 +87,7 @@ type heldCard struct {
 	err  error
 }
 
-// hubHeaders returns the headers for every request to Hugging Face in the profile's environment: the HF_TOKEN token when the environment
-// sets it, which a gated or private repository requires for its files and its listing.
+// hubHeaders returns authorization headers for Hugging Face requests when HF_TOKEN or HUGGING_FACE_HUB_TOKEN is set.
 func hubHeaders(cfg *config.Config) map[string]string {
 	if token := cmp.Or(cfg.Getenv("HF_TOKEN"), cfg.Getenv("HUGGING_FACE_HUB_TOKEN")); token != "" {
 		return map[string]string{"Authorization": "Bearer " + token}
@@ -97,8 +95,7 @@ func hubHeaders(cfg *config.Config) map[string]string {
 	return nil
 }
 
-// hubRequest sends a request to Hugging Face in the profile's environment, with the environment's token when it sets one and the address
-// is on Hugging Face's origin, so an address an answer names on another origin never gets the token.
+// hubRequest sends a GET request to Hugging Face, attaching auth headers only for same-origin requests.
 func hubRequest(ctx context.Context, cfg *config.Config, address string, extra map[string]string) (*http.Response, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
@@ -115,26 +112,23 @@ func hubRequest(ctx context.Context, cfg *config.Config, address string, extra m
 	}
 	response, err := httpx.Client(cfg.Getenv, 0).Do(request)
 	if err != nil {
-		return nil, fmt.Errorf("Hugging Face could not be reached: %w", err)
+		return nil, fmt.Errorf("Failed to reach Hugging Face: %w", err)
 	}
 	return response, nil
 }
 
-// hubRefusal returns the error for a Hugging Face answer that is not a success.
+// hubRefusal converts non-200 Hugging Face HTTP responses into actionable errors.
 func hubRefusal(status int, address string) error {
 	switch status {
 	case http.StatusUnauthorized, http.StatusForbidden:
-		return errors.New("Hugging Face requires a sign-in to read this. Put your account's token in HF_TOKEN in the profile's .env, " +
-			"and accept the model's terms on its page.")
+		return errors.New("Hugging Face authentication required. Set HF_TOKEN in the profile .env file and accept the model terms on Hugging Face.")
 	case http.StatusNotFound:
-		return fmt.Errorf("Hugging Face has no repository or file at %s.", strings.TrimPrefix(address, hub))
+		return fmt.Errorf("Repository or file not found on Hugging Face: %s.", strings.TrimPrefix(address, hub))
 	}
-	return fmt.Errorf("Hugging Face answered with HTTP status %d.", status)
+	return fmt.Errorf("Hugging Face returned HTTP %d.", status)
 }
 
-// hubGet decodes the JSON answer from Hugging Face's API into the value given, and returns the next page's address from the answer's
-// links, a relative link read against the address that answered. The address is empty when the answer does not link a next page, and
-// when the link leaves the origin of the address asked, so a listing never follows a link to another origin.
+// hubGet fetches JSON from address into into and returns the next same-origin pagination URL from the Link header.
 func hubGet(ctx context.Context, cfg *config.Config, address string, into any) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -159,7 +153,7 @@ func hubGet(ctx context.Context, cfg *config.Config, address string, into any) (
 	return next, json.Unmarshal(data, into)
 }
 
-// nextPage returns the next page's address from a Link header. It is empty when the header does not give a next page.
+// nextPage extracts the rel="next" target URL from an HTTP Link header.
 func nextPage(link string) string {
 	for part := range strings.SplitSeq(link, ",") {
 		target, params, ok := strings.Cut(strings.TrimSpace(part), ";")
@@ -170,7 +164,7 @@ func nextPage(link string) string {
 	return ""
 }
 
-// hubRepo is one repository in Hugging Face's models listing, with the fields icebath asks the listing to expand.
+// hubRepo maps expanded fields from the Hugging Face models API.
 type hubRepo struct {
 	ID        string   `json:"id"`
 	Downloads int64    `json:"downloads"`
@@ -193,8 +187,7 @@ func (l hubRepo) repo() Repo {
 	return Repo{ID: l.ID, Downloads: l.Downloads, Likes: l.Likes, Updated: updated, Gated: gated, Pipeline: l.Pipeline}
 }
 
-// ggufListing returns GGUF library repositories in Hugging Face's own order, most downloaded first, read page by page up to the page
-// count. query adds the listing's own filters, such as search or filter.
+// ggufListing fetches paginated GGUF repositories from Hugging Face sorted by downloads.
 func ggufListing(ctx context.Context, cfg *config.Config, query url.Values, pages int) ([]hubRepo, error) {
 	query.Set("library", "gguf")
 	query.Set("sort", "downloads")
@@ -220,7 +213,7 @@ func ggufListing(ctx context.Context, cfg *config.Config, query url.Values, page
 	return out, nil
 }
 
-// Search returns the repositories of GGUF models that match the words, most downloaded first.
+// Search queries Hugging Face for GGUF repositories matching words, sorted by downloads.
 func (e *Engine) Search(ctx context.Context, cfg *config.Config, words string) ([]Repo, error) {
 	found, err := ggufListing(ctx, cfg, url.Values{"search": {strings.TrimSpace(words)}}, 2)
 	if err != nil {
@@ -233,7 +226,7 @@ func (e *Engine) Search(ctx context.Context, cfg *config.Config, words string) (
 	return out, nil
 }
 
-// treeEntry is one entry in a repository's file tree on Hugging Face.
+// treeEntry maps one file entry from the Hugging Face tree API.
 type treeEntry struct {
 	Type string `json:"type"`
 	Path string `json:"path"`
@@ -244,7 +237,7 @@ type treeEntry struct {
 	} `json:"lfs"`
 }
 
-// tree returns a repository's files at a revision with each file's sha256, cached for a few minutes.
+// tree returns a repository's file tree at revision, cached for hubFresh.
 func (e *Engine) tree(ctx context.Context, cfg *config.Config, repo, revision string) (map[string]HubFile, error) {
 	key := repo + "@" + revision
 	hubHeld.mu.Lock()
@@ -284,7 +277,7 @@ func (e *Engine) tree(ctx context.Context, cfg *config.Config, repo, revision st
 	return files, nil
 }
 
-// Card is the repository facts Hugging Face states: the revision, the base models on its card, its licence and its task.
+// Card stores repository metadata from the Hugging Face model card API.
 type Card struct {
 	SHA      string
 	Base     []string
@@ -292,7 +285,7 @@ type Card struct {
 	Pipeline string
 }
 
-// card returns the repository facts Hugging Face states, cached for an hour.
+// card fetches repository metadata from Hugging Face and caches it for one hour.
 func (e *Engine) card(ctx context.Context, cfg *config.Config, repo string) (Card, error) {
 	hubHeld.mu.Lock()
 	if hubHeld.cards == nil {
@@ -329,7 +322,7 @@ func (e *Engine) card(ctx context.Context, cfg *config.Config, repo string) (Car
 	return c, err
 }
 
-// texts returns a card value that is a string or a list of strings as a list.
+// texts normalizes a string or string slice field from a model card.
 func texts(value any) []string {
 	switch t := value.(type) {
 	case string:
@@ -355,14 +348,13 @@ func first(values []string) string {
 	return values[0]
 }
 
-// License returns the licence on a repository's card, such as apache-2.0. It is empty when the card does not state a licence or Hugging
-// Face does not answer.
+// License returns the repository license identifier (for example, apache-2.0), or empty if unavailable.
 func (e *Engine) License(ctx context.Context, cfg *config.Config, repo string) string {
 	c, _ := e.card(ctx, cfg, repo)
 	return c.License
 }
 
-// resolve returns the download address for a repository file at a revision.
+// resolve builds the Hugging Face download URL for file at revision.
 func resolve(repo, revision, file string) string {
 	parts := strings.Split(file, "/")
 	for i, part := range parts {
@@ -371,8 +363,7 @@ func resolve(repo, revision, file string) string {
 	return fmt.Sprintf("%s/%s/resolve/%s/%s", hub, repo, url.PathEscape(revision), strings.Join(parts, "/"))
 }
 
-// ranged reads a Hugging Face file from its start, one range of bytes at a time, each range twice as large as the previous range, so a
-// header read fetches little more than the header.
+// ranged streams a remote file using exponentially growing HTTP range requests to minimize header transfer.
 type ranged struct {
 	ctx     context.Context
 	cfg     *config.Config
@@ -380,7 +371,7 @@ type ranged struct {
 	at      int64
 	chunk   int64
 	body    io.ReadCloser
-	// whole reports that the server sent the rest of the file in one answer.
+	// whole is true when the server ignored Range and returned the full body.
 	whole, done bool
 	asked       int
 }
@@ -413,7 +404,7 @@ func (r *ranged) Read(p []byte) (int, error) {
 
 func (r *ranged) open() error {
 	if r.asked >= 64 {
-		return fmt.Errorf("%s did not end its header within 64 reads.", r.address)
+		return fmt.Errorf("GGUF header in %s exceeded 64 range requests.", r.address)
 	}
 	r.asked++
 	response, err := hubRequest(r.ctx, r.cfg, r.address, map[string]string{"Range": fmt.Sprintf("bytes=%d-%d", r.at, r.at+r.chunk-1)})
@@ -447,8 +438,7 @@ func (r *ranged) Close() {
 	}
 }
 
-// remoteHeader reads a repository file's header with ranged reads: up to its first tokenizer key when peeking, otherwise its metadata and
-// tensor table.
+// remoteHeader reads a remote GGUF header (peeking metadata or decoding the full header and tensor table).
 func remoteHeader(ctx context.Context, cfg *config.Config, repo, revision, file string, peek bool) (*gguf.Header, error) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
@@ -460,7 +450,7 @@ func remoteHeader(ctx context.Context, cfg *config.Config, repo, revision, file 
 	return gguf.Decode(r, file)
 }
 
-// Head is the facts at the start of a model file: its network, name and quantization, and whether the file is an image projector.
+// Head summarizes model identity and quantization parsed from the start of a GGUF header.
 type Head struct {
 	Architecture string `json:"architecture,omitempty"`
 	Network      string `json:"network,omitempty"`
@@ -475,17 +465,16 @@ func headOf(h *gguf.Header) Head {
 		Projector: h.Projector()}
 }
 
-// Sketch is the facts in a build's full header, saved so a build is priced, described and paired without another read.
+// Sketch caches full header metadata and memory profile for a model build.
 type Sketch struct {
 	Head    Head       `json:"head"`
 	Profile Profile    `json:"profile"`
 	Facts   gguf.Facts `json:"facts"`
-	// Vocab is the digest of the vocabulary, NextN the layers that draft tokens past the next, and Repos the repositories the file states
-	// it comes from.
+	// Vocab is the vocabulary digest, NextN is MTP layer count, and Repos lists upstream repositories.
 	Vocab string   `json:"vocab,omitempty"`
 	NextN int64    `json:"next_n,omitempty"`
 	Repos []string `json:"repos,omitempty"`
-	// Size is the bytes of the build's files.
+	// Total byte size across all build files.
 	Size int64 `json:"size"`
 }
 
@@ -495,8 +484,7 @@ func sketchOf(h *gguf.Header, size int64) Sketch {
 	return Sketch{Head: headOf(h), Profile: ProfileOf(h), Facts: facts, Vocab: h.VocabDigest(), NextN: h.NextN(), Repos: h.Repos(), Size: size}
 }
 
-// headerCache is the header facts read from Hugging Face files, by each file's sha256, saved in the profile's cache folder. A file with a
-// sha256 never changes.
+// headerCache stores remote GGUF header metadata indexed by SHA-256 in the profile cache directory.
 type headerCache struct {
 	Heads    map[string]Head   `json:"heads,omitempty"`
 	Sketches map[string]Sketch `json:"sketches,omitempty"`
@@ -504,7 +492,7 @@ type headerCache struct {
 
 var headersFile sync.Mutex
 
-// cacheFile returns a file's path in the profile's cache folder.
+// cacheFile returns a path inside the profile cache directory.
 func cacheFile(cfg *config.Config, name string) string {
 	return filepath.Join(cfg.ProfileDir(cfg.Profile()), "cache", name)
 }
@@ -532,7 +520,7 @@ func keepHeaders(cfg *config.Config, change func(c *headerCache)) {
 	})
 }
 
-// remoteFile is one repository model file, with a split's parts together, and the facts at its start.
+// remoteFile groups a single or multi-part remote GGUF build.
 type remoteFile struct {
 	Repo     string
 	Revision string
@@ -542,7 +530,7 @@ type remoteFile struct {
 	Head     Head
 }
 
-// key returns what the file's reads are kept under: the sha256 of its first part, otherwise its place in its repository.
+// key returns the cache key for f (first part SHA-256 or repo/revision/path).
 func (f remoteFile) key() string {
 	if len(f.Digests) > 0 && f.Digests[0] != "" {
 		return f.Digests[0] + fmt.Sprintf("/%d", len(f.Paths))
@@ -550,13 +538,12 @@ func (f remoteFile) key() string {
 	return f.Repo + "@" + f.Revision + "/" + f.Paths[0]
 }
 
-// Model returns the id the server knows the file by.
+// Model returns the server model ID derived from the first file path.
 func (f remoteFile) Model() string {
 	return gguf.ModelOf(f.Paths[0])
 }
 
-// Study is a repository's model files, told apart by their headers: the builds of the repository's main network, the image projectors, and
-// the files with other networks, such as draft models.
+// Study classifies a repository's GGUF files into main builds, vision projectors, and auxiliary models.
 type Study struct {
 	Repo, Revision string
 	Files          map[string]HubFile
@@ -565,7 +552,7 @@ type Study struct {
 	Others         []remoteFile
 }
 
-// study reads a repository's files and the start of each model file's header, then tells its files apart.
+// study inspects a repository tree and peeks each GGUF file header to classify builds.
 func (e *Engine) study(ctx context.Context, cfg *config.Config, repo string) (*Study, error) {
 	files, err := e.tree(ctx, cfg, repo, "main")
 	if err != nil {
@@ -663,8 +650,7 @@ func (e *Engine) study(ctx context.Context, cfg *config.Config, repo string) (*S
 	return s, nil
 }
 
-// Projector returns the projector of images the repository ships, 16 bit ones first, then 32 bit, then 8 bit, then the largest. It is
-// nil when the repository ships none.
+// Projector selects the preferred image projector file (16-bit, then 32-bit, then 8-bit, largest first), or nil if none.
 func (s *Study) Projector() *remoteFile {
 	if len(s.Projectors) == 0 {
 		return nil
@@ -680,7 +666,7 @@ func (s *Study) Projector() *remoteFile {
 	return &sorted[0]
 }
 
-// sketch returns the facts in a build's full header, read from Hugging Face once and saved by its sha256.
+// sketch fetches and caches the full header Sketch for f.
 func (e *Engine) sketch(ctx context.Context, cfg *config.Config, f remoteFile) (Sketch, error) {
 	if held, ok := readHeaders(cfg).Sketches[f.key()]; ok {
 		return held, nil
@@ -703,8 +689,7 @@ func (e *Engine) sketch(ctx context.Context, cfg *config.Config, f remoteFile) (
 	return s, nil
 }
 
-// priced returns a build's profile: from its own header after a read, otherwise another build's profile on the same network, scaled to
-// the build's size. ok is false when no build on the network was read.
+// priced returns the cached Profile for f, or scales network's Profile proportionally.
 func priced(f remoteFile, read map[string]Sketch, network Sketch, known bool) (Profile, bool) {
 	if s, ok := read[f.key()]; ok {
 		return s.Profile, true
@@ -717,19 +702,18 @@ func priced(f remoteFile, read map[string]Sketch, network Sketch, known bool) (P
 	return p, true
 }
 
-// fitText says in words how a build's plan fits this computer.
+// fitText formats a human-readable fit summary for plan.
 func fitText(plan Plan) (string, bool) {
 	switch {
 	case plan.Decision == nil:
-		return "Needs more memory than this computer has", false
+		return "Exceeds available GPU and system memory", false
 	case plan.Decision.Spilled():
-		return fmt.Sprintf("Fits with the computer's memory at a window of %dK, slower", plan.Decision.Window/1024), true
+		return fmt.Sprintf("Fits with system RAM spill at %dK context (slower)", plan.Decision.Window/1024), true
 	}
-	return fmt.Sprintf("Fits on the graphics at a window of %dK", plan.Decision.Window/1024), true
+	return fmt.Sprintf("Fits on GPU at %dK context", plan.Decision.Window/1024), true
 }
 
-// Files returns the builds of a repository's model, largest first, each priced for this computer from a header on the hub. Projectors and
-// files with other networks, such as draft models, are left out.
+// Files lists a repository's main model builds sorted largest first with hardware fit summaries.
 func (e *Engine) Files(ctx context.Context, cfg *config.Config, repo string) ([]HubBuild, error) {
 	s, err := e.study(ctx, cfg, repo)
 	if err != nil {
@@ -749,11 +733,11 @@ func (e *Engine) Files(ctx context.Context, cfg *config.Config, repo string) ([]
 			need := f.Size + roughExtra
 			switch {
 			case need <= b.Usable:
-				build.Fit, build.Fits = "Fits on the graphics", true
+				build.Fit, build.Fits = "Fits on GPU", true
 			case need <= b.Usable+b.RAM:
-				build.Fit, build.Fits = "Fits with the computer's memory, slower", true
+				build.Fit, build.Fits = "Fits with system RAM spill (slower)", true
 			default:
-				build.Fit = "Needs more memory than this computer has"
+				build.Fit = "Exceeds available GPU and system memory"
 			}
 		}
 		builds = append(builds, build)
@@ -761,7 +745,7 @@ func (e *Engine) Files(ctx context.Context, cfg *config.Config, repo string) ([]
 	return builds, nil
 }
 
-// projectorBytes returns the size of the image projector that a download from the repository brings beside the model.
+// projectorBytes returns the byte size of the repository's selected projector, or 0.
 func (e *Engine) projectorBytes(s *Study) int64 {
 	if p := s.Projector(); p != nil {
 		return p.Size
@@ -769,8 +753,7 @@ func (e *Engine) projectorBytes(s *Study) int64 {
 	return 0
 }
 
-// networkSketch returns the full header facts for one build on the repository's main network: a build read earlier, otherwise the build
-// that a rough estimate picks for this computer, read now. ok is false when no build can be read.
+// networkSketch returns a cached Sketch for a build on the main network, or fetches one for roughPick.
 func (e *Engine) networkSketch(ctx context.Context, cfg *config.Config, s *Study, b Budget) (Sketch, bool) {
 	if len(s.Builds) == 0 {
 		return Sketch{}, false
@@ -786,8 +769,7 @@ func (e *Engine) networkSketch(ctx context.Context, cfg *config.Config, s *Study
 	return got, err == nil
 }
 
-// roughPick returns the largest build that fits on the graphics with the rough extra, otherwise the largest build that fits with the
-// computer's memory, otherwise the smallest build.
+// roughPick selects the largest build fitting on GPU, or in total memory if none fits on GPU, or the smallest build.
 func roughPick(builds []remoteFile, b Budget) remoteFile {
 	for _, limit := range []int64{b.Usable, b.Usable + b.RAM} {
 		for _, f := range builds {
@@ -799,7 +781,7 @@ func roughPick(builds []remoteFile, b Budget) remoteFile {
 	return builds[len(builds)-1]
 }
 
-// related returns the GGUF repositories with one of the models as their base, most downloaded first, without the repository itself.
+// related returns other GGUF repositories sharing any base model in bases, sorted by downloads.
 func related(ctx context.Context, cfg *config.Config, repo string, bases []string) []string {
 	var out []string
 	for _, base := range bases {
@@ -816,8 +798,7 @@ func related(ctx context.Context, cfg *config.Config, repo string, bases []strin
 	return out
 }
 
-// generation returns the sampling defaults a repository's generation config states, as preset keys. It is nil when the repository has no
-// generation config or the config does not sample.
+// generation extracts sampling defaults from generation_config.json when do_sample is enabled.
 func generation(ctx context.Context, cfg *config.Config, repo string) []gguf.Setting {
 	var stated map[string]any
 	if _, err := hubGet(ctx, cfg, resolve(repo, "main", "generation_config.json"), &stated); err != nil {

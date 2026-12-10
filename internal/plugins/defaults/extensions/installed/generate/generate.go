@@ -1,8 +1,4 @@
-// Picture and video services the code of the extensions of a profile registers, an image service and a video service of one name and
-// extension being one service that makes both. The page of each under Images and Videos shows what it is set with: the model it draws or
-// makes videos with, and the arguments of its own an image service declares, each a setting of its extension's own under
-// extensions.<name>.images.<service> and extensions.<name>.videos. A video and an upscale take minutes: icebath starts them at the
-// extension, asks how they stand every few seconds and says how far they got to whoever watches
+// Package generate registers extension-provided image and video generation services.
 package generate
 
 import (
@@ -32,19 +28,19 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Kind of the image services of extensions, as a call names it
+// kind identifies the ImageService extension spec.
 var kind = extensions.KindOf(&protocolv1.ImageService{})
 
-// Longest a whole upscale may take at the extension
+// upscaleLimit caps how long an extension upscale job may run.
 const upscaleLimit = 10 * time.Minute
 
-// Setting of the model an image service draws with, under its own section
+// modelSetting is the config key for an image service's selected model.
 const modelSetting = "model"
 
 type services struct {
 	host *extensions.Extensions
 	told measures
-	// Registry the services are registered in, whose host says which service took a name
+	// Registry tracking registered services by name.
 	registry *generation.Registry
 }
 
@@ -59,12 +55,11 @@ func Register(registry *generation.Registry, cfg *config.Config, kinds *extensio
 	checks.Register(s)
 }
 
-// Image and video services of the extensions of the profile, each started first: a video service whose name an image service of its
-// extension has makes videos as part of that service, one whose name another's has is left out
+// Services returns image and video services from active extensions, merging matching image/video pairs from the same extension.
 func (s services) Services(cfg *config.Config) []generation.Service {
 	guests := s.host.Guests(cfg)
 	var out []generation.Service
-	// Place of each service by name, and the extension it is of
+	// Track service slice index and owning extension by service name.
 	at, of := map[string]int{}, map[string]string{}
 	for _, o := range offers(guests) {
 		o.host, o.told = s.host, s.told
@@ -87,18 +82,18 @@ func (s services) Services(cfg *config.Config) []generation.Service {
 	return out
 }
 
-// One image service an extension registered
+// offer describes an image service registered by an extension.
 type offer struct {
 	guest *extensions.Guest
 	key   string
 	spec  *protocolv1.ImageService
-	// As image_gen.provider names it, and as the key of its section of settings does
+	// Service name used in image_gen.provider and config sections.
 	name string
 	host *extensions.Extensions
 	told measures
 }
 
-// Image services the guests registered, in their order: a name once, and only a name a setting's key can hold
+// offers returns image services from guests in order, skipping invalid or duplicate names.
 func offers(guests []*extensions.Guest) []offer {
 	var out []offer
 	taken := map[string]bool{}
@@ -119,23 +114,22 @@ func (o offer) title() string {
 	return cmp.Or(o.spec.GetTitle(), o.name)
 }
 
-// Section of the settings of what the service draws with, its page under Images
+// section returns the config section key for this image service under Images.
 func (o offer) section() string {
 	return extensionsconfig.Of(o.guest.Extension().Name, extensionsconfig.Images) + "." + o.name
 }
 
-// Setting of the model the service draws with
+// model returns the config key for the service's selected model.
 func (o offer) model() string {
 	return o.section() + "." + modelSetting
 }
 
-// Setting of one argument of the service's own a user sets on its page
+// argument returns the config key for a custom service argument.
 func (o offer) argument(name string) string {
 	return o.section() + "." + name
 }
 
-// What the service takes: the pictures it edits, the high resolution pass, the creative controls of icebath's it takes, its own arguments
-// with what the user set of them, and the factors it upscales by
+// takes returns capabilities and configured default arguments for this image service.
 func (o offer) takes(cfg *config.Config) generation.ImageTakes {
 	out := generation.ImageTakes{Edits: o.spec.GetEdits(), References: int(o.spec.GetReferences()), Upscale: o.spec.GetPass(),
 		Style: o.spec.GetStyle(), Notes: o.spec.GetNotes()}
@@ -156,7 +150,7 @@ func (o offer) takes(cfg *config.Config) generation.ImageTakes {
 	return out
 }
 
-// Values of the service's own arguments a person set on its page, each read as its property takes it
+// defaults reads user-configured argument overrides for this image service.
 func (o offer) defaults(cfg *config.Config, properties map[string]map[string]any) map[string]any {
 	if cfg == nil {
 		return nil
@@ -198,7 +192,7 @@ func (o offer) service() generation.Service {
 		picks = append(picks, generation.Model{ID: model.GetId(), Title: cmp.Or(model.GetTitle(), model.GetId()), Strengths: model.GetAbout()})
 	}
 	images := &generation.Images{
-		About:    cmp.Or(o.spec.GetAbout(), "From the extension "+e.Title()),
+		About:    cmp.Or(o.spec.GetAbout(), "From "+e.Title()+" extension"),
 		Section:  o.section(),
 		Model:    o.model(),
 		Models:   func(context.Context, *config.Config) []generation.Model { return picks },
@@ -214,7 +208,7 @@ func (o offer) service() generation.Service {
 		Images: images}
 }
 
-// Protocol form of values of JSON, nil for none
+// structOf converts a map into a protobuf Struct, returning nil if empty.
 func structOf(values map[string]any) (*structpb.Struct, error) {
 	if len(values) == 0 {
 		return nil, nil
@@ -222,7 +216,7 @@ func structOf(values map[string]any) (*structpb.Struct, error) {
 	return structpb.NewStruct(values)
 }
 
-// Fields of a picture the extension made that the agent reads, with what it cost where it said
+// pictureExtra extracts extra fields and optional cost from a Picture proto.
 func pictureExtra(picture *protocolv1.Picture) map[string]any {
 	extra := map[string]any{}
 	maps.Copy(extra, picture.GetExtra().AsMap())
@@ -232,8 +226,7 @@ func pictureExtra(picture *protocolv1.Picture) map[string]any {
 	return extra
 }
 
-// Draws one picture with the extension's service: the pictures it is handed by address, inline or as a copy in its data folder, its own
-// arguments checked already, and the picture it made kept in the profile's cache of pictures
+// draw generates or edits an image using the extension service and caches the output.
 func (o offer) draw(ctx context.Context, job *generation.Job, request generation.ImageRequest) generation.Result {
 	e := o.guest.Extension()
 	call := generation.Call{Provider: o.name, Model: cmp.Or(request.Model, o.spec.GetDefaultModel()), Prompt: request.Prompt, Aspect: request.Aspect}
@@ -250,21 +243,21 @@ func (o offer) draw(ctx context.Context, job *generation.Job, request generation
 	draw := &protocolv1.Draw{Prompt: request.Prompt, Aspect: request.Aspect, Image: image, Model: request.Model, References: references,
 		Upscale: request.Upscale}
 	if draw.Controls, err = structOf(request.Controls); err != nil {
-		return call.Fail("The creative controls of the call are no JSON object: "+err.Error(), "invalid_request")
+		return call.Fail("Creative controls must be a JSON object: "+err.Error(), "invalid_request")
 	}
 	if draw.Arguments, err = structOf(request.Arguments); err != nil {
-		return call.Fail("The arguments of the call are no JSON object: "+err.Error(), "invalid_request")
+		return call.Fail("Arguments must be a JSON object: "+err.Error(), "invalid_request")
 	}
 	var picture protocolv1.Picture
 	if err := o.guest.Call(ctx, kind, o.key, draw, &picture, 0); err != nil {
 		return call.Fail(err.Error(), "provider_error")
 	}
 	if strings.TrimSpace(picture.GetImage()) == "" {
-		return call.Fail("The extension "+e.Title()+" made no picture.", "empty_response")
+		return call.Fail("Extension "+e.Title()+" returned no image.", "empty_response")
 	}
 	saved, err := keepPicture(ctx, job, o.name, picture.GetImage())
 	if err != nil {
-		return call.Fail("The picture the extension "+e.Title()+" made could not be kept: "+strs.Lower(strs.Full(err.Error())), "download_failed")
+		return call.Fail("Failed to save image from extension "+e.Title()+": "+strs.Lower(strs.Full(err.Error())), "download_failed")
 	}
 	modality := "text"
 	if image != "" || len(references) > 0 {
@@ -275,7 +268,7 @@ func (o offer) draw(ctx context.Context, job *generation.Job, request generation
 	return result
 }
 
-// Upscales one picture with the extension's service, told to monitoring as it ends
+// upscale runs an image upscale job and records metrics.
 func (o offer) upscale(ctx context.Context, job *generation.Job, request generation.UpscaleRequest) generation.Result {
 	began := time.Now()
 	result := o.upscaling(ctx, job, request)
@@ -283,10 +276,7 @@ func (o offer) upscale(ctx context.Context, job *generation.Job, request generat
 	return result
 }
 
-// Upscales one picture as a job of the extension: started there with the picture handed by address, inline or as a copy in its data
-// folder, asked how it stands until it is done, what it says of how far it got told to whoever watches, the picture kept in the profile's
-// cache. The job is cancelled at the extension when the call is stopped or runs out of time. An extension that stops, or is updated, while
-// it upscales fails the call in words
+// upscaling runs an async extension upscale job until completion, cancellation, or timeout.
 func (o offer) upscaling(ctx context.Context, job *generation.Job, request generation.UpscaleRequest) generation.Result {
 	e := o.guest.Extension()
 	title := e.Title()
@@ -302,47 +292,47 @@ func (o offer) upscaling(ctx context.Context, job *generation.Job, request gener
 	case err != nil:
 		return call.Fail("Could not read source image: "+err.Error(), "invalid_image_input")
 	case image == "":
-		return call.Fail("Name the picture to upscale.", "invalid_request")
+		return call.Fail("Specify the image to upscale.", "invalid_request")
 	}
 	bounded, cancel := context.WithTimeout(ctx, upscaleLimit)
 	defer cancel()
 	progress := &protocolv1.UpscaleProgress{}
-	job.Report(-1, "The extension "+title+" is starting the upscale")
+	job.Report(-1, "Extension "+title+" is starting upscale")
 	start := &protocolv1.UpscaleStart{Image: image, Factor: int32(request.Factor), Prompt: request.Prompt, Model: request.Model}
 	if err := started.Call(bounded, kind, o.key, start, progress, startLimit); err != nil {
-		return call.Fail("The extension "+title+" did not start the upscale: "+strs.Lower(strs.Full(err.Error())), "provider_error")
+		return call.Fail("Extension "+title+" failed to start upscale: "+strs.Lower(strs.Full(err.Error())), "provider_error")
 	}
 	handle := progress.GetHandle()
 	for !progress.GetDone() {
 		if handle == "" {
-			return call.Fail("The extension "+title+" started the upscale but gave no handle to ask how it stands by, so it can't be followed.",
+			return call.Fail("Extension "+title+" started upscale without returning a job handle.",
 				"provider_error")
 		}
-		report(job, progress.Percent, progress.GetStatus(), "The extension "+title+" is upscaling the picture")
+		report(job, progress.Percent, progress.GetStatus(), "Extension "+title+" is upscaling image")
 		select {
 		case <-bounded.Done():
 			o.cancel(job.Config, handle)
 			if ctx.Err() != nil {
-				return call.Fail("The upscale was stopped before it was done.", "cancelled")
+				return call.Fail("Upscale was cancelled before completion.", "cancelled")
 			}
-			return call.Fail(fmt.Sprintf("The extension %s did not upscale the picture within %s, so it was stopped.", title, strs.Span(upscaleLimit)),
+			return call.Fail(fmt.Sprintf("Extension %s upscale timed out after %s and was stopped.", title, strs.Span(upscaleLimit)),
 				"timeout")
 		case <-time.After(wait(progress.GetWait())):
 		}
 		guest, ok := o.host.Runs(job.Config.Profile(), e.Name)
 		switch {
 		case !ok:
-			return call.Fail("The extension "+title+" stopped while it upscaled the picture, so the upscale is lost. Ask for it again.",
+			return call.Fail("Extension "+title+" stopped during upscale and the job was lost. Please retry.",
 				"provider_error")
 		case guest != started:
 			o.cancel(job.Config, handle)
-			return call.Fail("The extension "+title+" was updated while it upscaled the picture, so the upscale is lost. Ask for it again.",
+			return call.Fail("Extension "+title+" updated during upscale and the job was lost. Please retry.",
 				"provider_error")
 		}
 		next := &protocolv1.UpscaleProgress{}
 		err := guest.Ask(bounded, kind, o.key, &protocolv1.UpscalePoll{Handle: handle}, next, pollLimit)
 		if answered, coded := errors.AsType[*wire.Error](err); coded && answered.Code == protocolv1.Code_CODE_UNKNOWN {
-			return call.Fail("The extension "+title+" no longer knows the upscale it was making, as its code started again. Ask for it again.",
+			return call.Fail("Extension "+title+" lost upscale job state after restart. Please retry.",
 				"provider_error")
 		}
 		switch {
@@ -350,22 +340,22 @@ func (o offer) upscaling(ctx context.Context, job *generation.Job, request gener
 			continue
 		case err != nil:
 			o.cancel(job.Config, handle)
-			return call.Fail("The extension "+title+" could not say how the upscale stands: "+strs.Lower(strs.Full(err.Error())), "provider_error")
+			return call.Fail("Extension "+title+" failed to report upscale status: "+strs.Lower(strs.Full(err.Error())), "provider_error")
 		}
 		next.Handle = cmp.Or(next.GetHandle(), handle)
 		progress = next
 	}
 	if failure := strings.TrimSpace(progress.GetFailure()); failure != "" {
-		return call.Fail("The extension "+title+" could not upscale the picture: "+strs.Full(failure), cmp.Or(progress.GetKind(), "provider_error"))
+		return call.Fail("Extension "+title+" failed to upscale image: "+strs.Full(failure), cmp.Or(progress.GetKind(), "provider_error"))
 	}
 	picture := progress.GetPicture()
 	if strings.TrimSpace(picture.GetImage()) == "" {
-		return call.Fail("The extension "+title+" ended the upscale without a picture.", "empty_response")
+		return call.Fail("Extension "+title+" finished upscale without returning an image.", "empty_response")
 	}
-	job.Report(100, "The extension "+title+" upscaled the picture")
+	job.Report(100, "Extension "+title+" finished upscaling image")
 	saved, err := keepPicture(bounded, job, o.name+"_upscaled", picture.GetImage())
 	if err != nil {
-		return call.Fail("The picture the extension "+title+" upscaled could not be kept: "+strs.Lower(strs.Full(err.Error())), "download_failed")
+		return call.Fail("Failed to save upscaled image from extension "+title+": "+strs.Lower(strs.Full(err.Error())), "download_failed")
 	}
 	extra := pictureExtra(picture)
 	extra["upscaled"], extra["upscale_factor"], extra["job_id"] = true, request.Factor, handle
@@ -374,16 +364,14 @@ func (o offer) upscaling(ctx context.Context, job *generation.Job, request gener
 	return result
 }
 
-// Lets go of an upscale icebath stopped at the extension, so it does not go on with it, while its code still runs
+// cancel requests cancellation of an active upscale job if the extension is running.
 func (o offer) cancel(cfg *config.Config, handle string) {
 	if guest, ok := o.host.Runs(cfg.Profile(), o.guest.Extension().Name); ok && handle != "" {
 		guest.Ask(context.Background(), kind, o.key, &protocolv1.UpscaleCancel{Handle: handle}, nil, cancelLimit)
 	}
 }
 
-// Sections of what the image and video services of a profile's extensions draw and make videos with, under the settings of each extension
-// that has any: a section of each image service holding its model and the arguments of its own a user sets, and one of the models of its
-// video services. They are made while settings are read, so only the extensions running already are asked
+// models exposes dynamic config sections for running extension image and video services.
 type models struct {
 	host *extensions.Extensions
 }
@@ -404,7 +392,7 @@ func (m models) Sections(values *config.Config) []config.Section {
 			out = append(out, config.Section{Key: parent, Parent: extensionsconfig.Section(e.Name), Title: "Images",
 				About: "Models for " + e.Title() + " image services", Into: extensionsconfig.Key})
 		}
-		settings := []config.Setting{{Key: o.model(), Title: "Model", About: "The model " + o.title() + " draws with.", Default: "",
+		settings := []config.Setting{{Key: o.model(), Title: "Model", About: "Model used by " + o.title() + ".", Default: "",
 			Empty: true, Picks: generationconfig.ImageModelOf(o.name)}}
 		properties := generation.ImageTakes{Arguments: o.spec.GetArguments().AsMap()}.Properties()
 		for _, name := range slices.Sorted(maps.Keys(properties)) {
@@ -412,7 +400,7 @@ func (m models) Sections(values *config.Config) []config.Section {
 				settings = append(settings, setting)
 			}
 		}
-		out = append(out, config.Section{Key: o.section(), Parent: parent, Title: o.title(), About: "What " + o.title() + " draws with",
+		out = append(out, config.Section{Key: o.section(), Parent: parent, Title: o.title(), About: "Settings for " + o.title(),
 			Into: extensionsconfig.Key, Settings: settings})
 	}
 	for _, v := range videos(running) {
@@ -425,7 +413,7 @@ func (m models) Sections(values *config.Config) []config.Section {
 		for i := range out {
 			if out[i].Key == key {
 				out[i].Settings = append(out[i].Settings, config.Setting{Key: v.model(), Title: "Model",
-					About: "The model " + v.title() + " makes videos with.", Default: "", Empty: true,
+					About: "Model used by " + v.title() + ".", Default: "", Empty: true,
 					Picks: generationconfig.VideoModelOf(v.name)})
 			}
 		}
@@ -433,8 +421,7 @@ func (m models) Sections(values *config.Config) []config.Section {
 	return out
 }
 
-// Setting a user sets an argument of a service's own with on its page, as its property describes it. false for a property of a kind no
-// setting holds, such as a list, or a name a key can't hold
+// argumentSetting builds a config.Setting from a JSON schema property, or returns false if unsupported.
 func argumentSetting(key, name string, property map[string]any) (config.Setting, bool) {
 	if !config.Named(name) {
 		return config.Setting{}, false
@@ -462,7 +449,7 @@ func argumentSetting(key, name string, property map[string]any) (config.Setting,
 	case "boolean":
 		setting.Default = cast.ToBool(property["default"])
 	case "string":
-		// Left empty, the service takes its own default, which only it knows
+		// Leave empty so the service applies its own default.
 		setting.Default, setting.Empty = "", true
 		if values, ok := property["enum"].([]any); ok && len(values) > 0 {
 			var options []config.Option
@@ -480,11 +467,10 @@ func argumentSetting(key, name string, property map[string]any) (config.Setting,
 }
 
 func (s services) Checks(*config.Config) []doctor.Check {
-	return []doctor.Check{{Name: "extensions.images", Title: "Image services of extensions", Area: doctor.AreaExtensions, Order: 66, Run: s.check}}
+	return []doctor.Check{{Name: "extensions.images", Title: "Extension image services", Area: doctor.AreaExtensions, Order: 66, Run: s.check}}
 }
 
-// Image services the running extensions of the profile registered that the profile can't take whole: one whose name can't be part of a
-// setting's key or that another service has, which is left out, and an argument of its own a user can't set on its page
+// check reports extension image services or arguments skipped due to invalid names or conflicts.
 func (s services) check(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	host := s.registry.Host()
 	var out []doctor.Finding
@@ -495,25 +481,26 @@ func (s services) check(_ context.Context, cfg *config.Config) ([]doctor.Finding
 			title := cmp.Or(item.Spec.GetTitle(), name)
 			key := e.Name + "/" + name
 			if !config.Named(name) {
-				out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The image service " + title + " of the extension " + e.Title() +
-					" is left out: its name can't be part of a setting's key", Key: key,
-					Fix: "Ask whoever wrote " + e.Title() + " to name the service with lower case letters, digits, - and _."})
+				out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Image service " + title + " from extension " + e.Title() +
+					" was skipped: invalid config key name", Key: key,
+					Fix: "Ask the author of " + e.Title() + " to use only lowercase letters, digits, -, and _ in the service name."})
 				continue
 			}
 			o := offer{guest: guest, key: item.Key, spec: item.Spec, name: name}
 			if host != nil {
 				if taken, ok := host.Service(cfg, generation.Image, name); ok && taken.Images.Section != o.section() {
-					out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The image service " + title + " of the extension " + e.Title() +
-						" is left out: " + taken.Title + " has the name " + name, Key: key,
-						Fix: "Turn off the other in /extensions, or ask whoever wrote " + e.Title() + " to rename the service."})
+					out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Image service " + title + " from extension " + e.Title() +
+						" was skipped: " + taken.Title + " already uses name " + name, Key: key,
+						Fix: "Disable the conflicting extension in /extensions, or ask the author of " + e.Title() + " to rename the service."})
 					continue
 				}
 			}
 			properties := generation.ImageTakes{Arguments: item.Spec.GetArguments().AsMap()}.Properties()
 			for name, property := range properties {
 				if _, ok := argumentSetting(o.argument(name), name, property); !ok {
-					out = append(out, doctor.Finding{Status: doctor.Note, Text: "The argument " + name + " of the image service " + title +
-						" can't be set on its page, only by the agent: its name or its kind holds no setting", Key: key + "/" + name})
+					out = append(out, doctor.Finding{Status: doctor.Note, Text: "Argument " + name + " of image service " + title +
+						" cannot be configured on its settings page (unsupported name or type) and can only be passed by the agent",
+						Key: key + "/" + name})
 				}
 			}
 		}
@@ -521,7 +508,7 @@ func (s services) check(_ context.Context, cfg *config.Config) ([]doctor.Finding
 	return out, nil
 }
 
-// What is wrong with an image service an extension registers that its spec reading does not say
+// imageFaults validates an ImageService spec and returns any configuration warnings.
 func imageFaults(spec proto.Message) []string {
 	s, ok := spec.(*protocolv1.ImageService)
 	if !ok {
@@ -531,25 +518,24 @@ func imageFaults(spec proto.Message) []string {
 	if arguments := s.GetArguments().AsMap(); len(arguments) > 0 {
 		properties, _ := arguments["properties"].(map[string]any)
 		if err := schema.Check(arguments); err != nil {
-			out = append(out, "Its arguments are no JSON schema icebath can read ("+strings.TrimSuffix(err.Error(), ".")+"), so none of them is "+
-				"passed.")
+			out = append(out, "Arguments JSON schema is invalid ("+strings.TrimSuffix(err.Error(), ".")+"), so all arguments are ignored.")
 		} else if arguments["type"] != "object" || len(properties) == 0 {
-			out = append(out, "Its arguments are no schema of an object with properties, so none of them is offered.")
+			out = append(out, "Arguments schema must be an object with properties, so all arguments are ignored.")
 		}
 		for _, name := range slices.Sorted(maps.Keys(properties)) {
 			if generation.Shared(name) {
-				out = append(out, fmt.Sprintf("Its argument %s has the name of one every image service shares, so it is left out.", name))
+				out = append(out, fmt.Sprintf("Argument %s conflicts with a shared image service argument and was skipped.", name))
 			}
 		}
 	}
 	for _, factor := range s.GetFactors() {
 		if factor < 2 {
-			out = append(out, fmt.Sprintf("It enlarges pictures %d times, which enlarges nothing, so that factor is left out.", factor))
+			out = append(out, fmt.Sprintf("Upscale factor %d is less than 2 and was skipped.", factor))
 		}
 	}
 	for _, control := range s.GetControls() {
 		if !slices.Contains(generation.Controls, control) {
-			out = append(out, fmt.Sprintf("It takes the creative control %s, which icebath does not have, so it is left out.", control))
+			out = append(out, fmt.Sprintf("Creative control %s is unsupported by icebath and was skipped.", control))
 		}
 	}
 	var ids []string
@@ -557,7 +543,7 @@ func imageFaults(spec proto.Message) []string {
 		ids = append(ids, model.GetId())
 	}
 	if fallback := s.GetDefaultModel(); fallback != "" && len(ids) > 0 && !slices.Contains(ids, fallback) {
-		out = append(out, fmt.Sprintf("Its default model %s is none of the models it names.", fallback))
+		out = append(out, fmt.Sprintf("Default model %s is not listed in the service models.", fallback))
 	}
 	return out
 }

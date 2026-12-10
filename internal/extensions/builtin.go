@@ -9,22 +9,21 @@ import (
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
-// Name the widgets icebath brings itself are listed under where an extension's name goes, which no extension may take
+// Itself is the reserved extension name used to list built-in widgets.
 const Itself = "icebath"
 
-// A widget icebath brings itself, which the app draws by the very model of an extension's widget: its spec, and what answers the calls of
-// it for a profile, WidgetOpen, WidgetInput, WidgetTick and WidgetRender, as an extension's code answers them
+// Builtin defines a built-in icebath widget using the same spec and request handler model as extension widgets.
 type Builtin struct {
 	Spec  *protocolv1.Widget
 	Serve func(ctx context.Context, cfg *config.Config, request proto.Message) (proto.Message, error)
 }
 
-// Registrant that brings widgets of icebath's own, such as the weather, for the profile of the settings. Read quickly
+// Widgeter is implemented by registrants that provide built-in widgets for a profile.
 type Widgeter interface {
 	Builtins(cfg *config.Config) []Builtin
 }
 
-// Widgets of icebath's own every registrant brings for the profile, those of registries nested in this one among them
+// Builtins returns all built-in widgets provided by registered Widgeters for cfg.
 func (r *Registry) Builtins(cfg *config.Config) []Builtin {
 	var out []Builtin
 	for _, registrant := range r.registrants {
@@ -35,7 +34,7 @@ func (r *Registry) Builtins(cfg *config.Config) []Builtin {
 	return out
 }
 
-// Widget of icebath's own of the id for the profile, false for none
+// Builtin looks up a built-in widget by ID for cfg.
 func (r *Registry) Builtin(cfg *config.Config, id string) (Builtin, bool) {
 	for _, widget := range r.Builtins(cfg) {
 		if widget.Spec.GetId() == id {

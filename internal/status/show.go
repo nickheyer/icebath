@@ -7,7 +7,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 )
 
-// Rows as a report shows them: each secret in the form and out of the row, and every other secret what they say quotes masked
+// shown redacts secrets in rows according to form and masks any remaining sensitive values in text.
 func shown(rows []Row, form Form) []Row {
 	out := make([]Row, len(rows))
 	for i, row := range rows {
@@ -39,13 +39,12 @@ func (r Row) shown(form Form) Row {
 	return r
 }
 
-// Text of a report with every secret it quotes masked whatever the profile says, such as a key in an address a failure names, the value
-// of a secret assignment, or a value any profile keeps as a secret, as a report is shown and pasted where others read it
+// masked force-redacts secrets from report text regardless of profile settings.
 func masked(text string) string {
 	return redact.Text("", text, redact.Mode{Force: true})
 }
 
-// Sign of the mark in text, empty for a plain fact
+// Glyph returns the Unicode symbol for a status mark, or an empty string for Plain.
 func (m Mark) Glyph() string {
 	switch m {
 	case Good:
@@ -60,8 +59,7 @@ func (m Mark) Glyph() string {
 	return ""
 }
 
-// The report as Markdown a session shows: the brief one as one list, every other one with the title of each section over its rows, then what
-// was left out
+// Markdown formats the report into a Markdown list.
 func (r Report) Markdown() string {
 	var out strings.Builder
 	for i, section := range r.Sections {
@@ -81,7 +79,7 @@ func (r Report) Markdown() string {
 	return out.String()
 }
 
-// Writes the row as an item of a Markdown list at the depth, its notes inside the item and its rows a list under it
+// markdown writes a row and its notes and nested rows into a Markdown list item.
 func markdown(out *strings.Builder, row Row, depth int) {
 	indent := strings.Repeat("  ", depth)
 	line := "**" + row.Label + "**"
@@ -100,20 +98,20 @@ func markdown(out *strings.Builder, row Row, depth int) {
 	}
 }
 
-// What the report left out, in sentences. Empty when it left out nothing
+// Left returns a summary of report sections that timed out or failed, or an empty string.
 func (r Report) Left() string {
 	var said []string
 	switch {
 	case r.Late == 1:
-		said = append(said, "1 part of the report was not ready in time and is left out.")
+		said = append(said, "1 part of the report timed out and was omitted.")
 	case r.Late > 1:
-		said = append(said, fmt.Sprintf("%d parts of the report were not ready in time and are left out.", r.Late))
+		said = append(said, fmt.Sprintf("%d parts of the report timed out and were omitted.", r.Late))
 	}
 	switch {
 	case r.Broken == 1:
-		said = append(said, "1 part of the report failed and is left out. See the icebath log.")
+		said = append(said, "1 part of the report failed and was omitted. Check the icebath log.")
 	case r.Broken > 1:
-		said = append(said, fmt.Sprintf("%d parts of the report failed and are left out. See the icebath log.", r.Broken))
+		said = append(said, fmt.Sprintf("%d parts of the report failed and were omitted. Check the icebath log.", r.Broken))
 	}
 	return strings.Join(said, " ")
 }

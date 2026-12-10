@@ -1,5 +1,4 @@
-// Package app is the pet in the terminal app: the companion beside the focused window that reacts to its session's activity, the Pets
-// screen that lists, previews, installs, picks and removes pets, /pet, and /hatch with its page.
+// Package app implements the terminal UI for the pet companion, the /pets manager, and the /hatch workflow.
 package app
 
 import (
@@ -19,13 +18,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/keys"
 )
 
-// Screen is the Pets screen id, and hatchScreen the Hatch screen id.
+// Screen and hatchScreen are the Pets and Hatch screen identifiers.
 const (
 	Screen      = "pets"
 	hatchScreen = "hatch"
 )
 
-// petsContext is the Pets screen's keymap context.
+// petsContext is the keymap context for the Pets screen.
 const petsContext = "pets"
 
 var petKeys = []keys.Action{
@@ -36,8 +35,7 @@ var petKeys = []keys.Action{
 	{ID: "pets.hatch", Context: petsContext, Label: "hatch", Doc: "Create a pet from a description", Default: []string{"h"}},
 }
 
-// screens has the pet screens and each terminal's companion: one companion per connection, which that terminal's screens and windows
-// share.
+// screens manages the per-connection companion instances shared across windows and screens.
 type screens struct {
 	mu   sync.Mutex
 	pets map[*connect.Client]*companion
@@ -49,7 +47,7 @@ func Register(registry *app.Registry, views *toolsapp.Registry) {
 	views.Register(s)
 }
 
-// companion returns the connection's companion, made the first time the screens or the windows ask for it.
+// companion returns the companion instance for conn, creating it on first access.
 func (s *screens) companion(conn *connect.Client) *companion {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -103,7 +101,7 @@ func (s *screens) Screens(conn *connect.Client) []tui.Screen {
 	}
 }
 
-// pick lists the installed pets for choosing the pet in a setting.
+// pick opens a selector listing installed pets for a pet configuration setting.
 func (c *companion) pick(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
 	return tui.Call(hub, func() (*petv1.ListResponse, error) {
 		return c.service.List(kit.Env.Ctx, &petv1.ListRequest{Profile: ask.Profile})

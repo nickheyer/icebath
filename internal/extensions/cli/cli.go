@@ -1,6 +1,4 @@
-// The extensions commands: the installed extensions in the profile and their states, the details for one extension, the catalog, install
-// after review, update checks and reviewed updates, turning an extension on or off, file checks, restarts, removal, the widgets and styles
-// that extensions add, a single widget drawing, and a live watch on extension states
+// Package cli provides the `icebath extensions` subcommands for managing extensions, catalogs, widgets, and styles.
 package cli
 
 import (
@@ -33,9 +31,9 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 		Use:     "extensions",
 		GroupID: cli.GroupAbilities,
 		Short:   "Find, install and manage extensions",
-		Long: "Extensions add tools, commands, hooks, skills, widgets, styles and scheduled jobs. Each profile installs its own, from " +
-			"the catalog, GitHub, a git address or a folder, after you review its permissions. With no subcommand, extensions lists " +
-			"the profile's installed extensions and their status.",
+		Long: "Extensions add tools, commands, hooks, skills, widgets, styles, and scheduled jobs. Each profile installs extensions from " +
+			"the catalog, GitHub, a git URL, or a local folder after permission review. Without a subcommand, lists installed extensions " +
+			"and their status.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error { return list(cmd, service) },
 	}
@@ -46,7 +44,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	return []*cobra.Command{root}
 }
 
-// painted returns the extension state word in the color for its tone
+// painted returns the extension status label colored by severity tone.
 func painted(c *cli.Console, e *extensionsv1.Extension, safe bool) string {
 	word, tone := extensions.Stands(e, safe)
 	switch tone {
@@ -60,7 +58,7 @@ func painted(c *cli.Console, e *extensionsv1.Extension, safe bool) string {
 	return c.Paint(word, cli.Green)
 }
 
-// origin returns the extension source for a table column
+// origin formats the extension source for display.
 func origin(e *extensionsv1.Extension) string {
 	switch e.GetSource() {
 	case extensions.FromCatalog:
@@ -73,11 +71,10 @@ func origin(e *extensionsv1.Extension) string {
 	case extensions.FromFolder:
 		return e.GetUrl()
 	}
-	return "By hand"
+	return "Manual"
 }
 
-// plain puts text that an extension gave, such as widget lines, on one line and removes every terminal escape sequence and control
-// character
+// plain normalizes extension-provided text onto a single line without ANSI sequences or control characters.
 func plain(text string) string {
 	return strs.Line(strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
@@ -87,8 +84,7 @@ func plain(text string) string {
 	}, ansi.Strip(text)))
 }
 
-// find returns the profile extensions and the extension with the given name, or a nil extension when the profile has no extension with
-// that name
+// find fetches the profile's extensions and returns the extension matching name, or nil if absent.
 func find(cmd *cobra.Command, service extensionsv1connect.ExtensionServiceClient, name string) (*extensionsv1.ListResponse,
 	*extensionsv1.Extension, error) {
 	response, err := service.List(cmd.Context(), &extensionsv1.ListRequest{})
@@ -103,7 +99,7 @@ func find(cmd *cobra.Command, service extensionsv1connect.ExtensionServiceClient
 	return response, nil, nil
 }
 
-// list prints the profile extensions and the state for each extension
+// list prints installed extensions and their status for the current profile.
 func list(cmd *cobra.Command, service extensionsv1connect.ExtensionServiceClient) error {
 	response, err := service.List(cmd.Context(), &extensionsv1.ListRequest{})
 	if err != nil {
@@ -111,10 +107,10 @@ func list(cmd *cobra.Command, service extensionsv1connect.ExtensionServiceClient
 	}
 	c := cli.NewConsole(cmd)
 	if response.GetSafe() {
-		c.Warning("Safe mode is on, so no extension loads.")
+		c.Warning("Safe mode is enabled; extensions will not load.")
 	}
 	if len(response.GetExtensions()) == 0 {
-		c.Say("No extensions yet.")
+		c.Say("No extensions installed.")
 		return nil
 	}
 	var rows [][]string
@@ -125,7 +121,7 @@ func list(cmd *cobra.Command, service extensionsv1connect.ExtensionServiceClient
 	return nil
 }
 
-// kindLabel returns the label for one kind that an extension adds, singular for a single item and plural otherwise
+// kindLabel formats a capability category label as singular or plural based on n.
 func kindLabel(noun string, n int) string {
 	if n == 1 {
 		return strs.Capital(noun)
@@ -137,8 +133,8 @@ func show(service extensionsv1connect.ExtensionServiceClient) *cobra.Command {
 	return &cobra.Command{
 		Use:   "show <extension>",
 		Short: "Show extension details",
-		Long: "Shows the extension's description, its status and why it can't run, what it adds, such as tools, commands, widgets and " +
-			"scheduled jobs, what it may do, the variables it still needs, and where it came from.",
+		Long: "Displays the extension's description, status and load errors, provided capabilities (tools, commands, widgets, " +
+			"scheduled jobs), granted permissions, missing configuration keys, and install source.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c := cli.NewConsole(cmd)
@@ -147,7 +143,7 @@ func show(service extensionsv1connect.ExtensionServiceClient) *cobra.Command {
 				return err
 			}
 			if e == nil {
-				return c.Fail("No extension is called " + args[0] + ".")
+				return c.Fail("Extension " + args[0] + " not found.")
 			}
 			pairs := [][2]string{{"State", painted(c, e, response.GetSafe())}}
 			add := func(label, value string) {
@@ -167,9 +163,9 @@ func show(service extensionsv1connect.ExtensionServiceClient) *cobra.Command {
 			}
 			switch e.GetRuntime() {
 			case extensions.Program:
-				add("Runs", "As a program on this computer")
+				add("Runs", "Native executable")
 			case extensions.Wasm:
-				add("Runs", "As WebAssembly inside icebath")
+				add("Runs", "WebAssembly inside icebath")
 			}
 			from := origin(e)
 			if commit := e.GetCommit(); commit != "" {
@@ -183,7 +179,7 @@ func show(service extensionsv1connect.ExtensionServiceClient) *cobra.Command {
 				add("Updated", strs.When(at.AsTime()))
 			}
 			if available := e.GetUpdate(); available != nil {
-				add("Update", "Ready, to "+available.GetTo())
+				add("Update", "Available ("+available.GetTo()+")")
 			}
 			for _, kind := range e.GetAdds() {
 				names := kind.GetNames()
@@ -223,8 +219,8 @@ func catalog(service extensionsv1connect.ExtensionServiceClient) *cobra.Command 
 	command := &cobra.Command{
 		Use:   "catalog",
 		Short: "Browse available extensions",
-		Long: "Lists catalog extensions by tier and name. Each shows if the profile has it installed, or why it can't be installed " +
-			"here, and the extensions the catalog pulled that the profile has. The catalog is read once a day unless --fresh is given.",
+		Long: "Lists catalog extensions by tier and name, showing installed status, compatibility errors, and any installed extensions " +
+			"removed from the catalog. Uses the 24-hour cached copy unless --fresh is passed.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c := cli.NewConsole(cmd)
@@ -236,7 +232,7 @@ func catalog(service extensionsv1connect.ExtensionServiceClient) *cobra.Command 
 				c.Warning(strs.Full(e))
 			}
 			if len(response.GetEntries()) == 0 {
-				c.Say("The catalog offers nothing.")
+				c.Say("The catalog is empty.")
 				return nil
 			}
 			var rows [][]string
@@ -246,7 +242,7 @@ func catalog(service extensionsv1connect.ExtensionServiceClient) *cobra.Command 
 				case entry.GetInstalled():
 					stands = c.Paint("Installed", cli.Green)
 				case entry.GetProblem() != "":
-					stands = c.Paint("Can't install. "+strs.Full(entry.GetProblem()), cli.Red)
+					stands = c.Paint("Unavailable: "+strs.Full(entry.GetProblem()), cli.Red)
 				}
 				rows = append(rows, []string{entry.GetName(), entry.GetVersion(), strs.Capital(entry.GetTier()), strs.Capital(entry.GetCategory()),
 					strs.Opening(entry.GetDescription()), stands})
@@ -257,12 +253,12 @@ func catalog(service extensionsv1connect.ExtensionServiceClient) *cobra.Command 
 				if date := pulled.GetDate(); date != "" {
 					when = " on " + date
 				}
-				c.Warning(pulled.GetName() + " was pulled from the catalog" + when + ". " + strs.Full(pulled.GetReason()))
+				c.Warning(pulled.GetName() + " was removed from the catalog" + when + ". " + strs.Full(pulled.GetReason()))
 			}
 			return nil
 		},
 	}
-	command.Flags().BoolVar(&fresh, "fresh", false, "Read the catalog again rather than the copy kept for a day")
+	command.Flags().BoolVar(&fresh, "fresh", false, "Fetch the latest catalog instead of using the 24-hour cache")
 	return command
 }
 
@@ -272,13 +268,13 @@ func install(service extensionsv1connect.ExtensionServiceClient) *cobra.Command 
 	command := &cobra.Command{
 		Use:   "install <source>",
 		Short: "Review permissions and install an extension",
-		Long: "Fetches an extension by catalog name, owner/repo, git address or absolute folder path. It shows the extension's description " +
-			"and permissions, then installs it once you agree and asks for the values it needs. #folder picks a folder in a repository, and @ref " +
-			"or --ref a branch or tag. Something dangerous the scan finds stops it unless --anyway is given.",
+		Long: "Fetches an extension by catalog name, owner/repo, git URL, or absolute folder path, displays its metadata and " +
+			"permissions, installs it after confirmation, and prompts for required secrets. Use #folder for a subdirectory and @ref " +
+			"or --ref for a branch or tag. Dangerous scan findings abort installation unless --anyway is passed.",
 		Example: "  icebath extensions install clock\n  icebath extensions install owner/repo#extensions/clock --ref v1.0",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			// An empty profile makes the server answer with the profile for the window that sent the command
+			// An empty profile tells the server to infer the active profile from the calling client window.
 			const profile = ""
 			r, err := service.Inspect(cmd.Context(), &extensionsv1.InspectRequest{Profile: profile, Source: args[0], Ref: ref})
 			if err != nil {
@@ -287,13 +283,13 @@ func install(service extensionsv1connect.ExtensionServiceClient) *cobra.Command 
 			return put(cli.NewConsole(cmd), service, profile, r, yes, anyway)
 		},
 	}
-	command.Flags().StringVar(&ref, "ref", "", "Branch or tag to fetch, overriding an @ref in the source")
-	command.Flags().BoolVarP(&yes, "yes", "y", false, "Install without asking first")
-	command.Flags().BoolVar(&anyway, "anyway", false, "Install even though the scan found something dangerous")
+	command.Flags().StringVar(&ref, "ref", "", "Branch or tag to fetch, overriding any @ref in the source")
+	command.Flags().BoolVarP(&yes, "yes", "y", false, "Install without confirmation prompt")
+	command.Flags().BoolVar(&anyway, "anyway", false, "Install even if the scan reports dangerous findings")
 	return command
 }
 
-// Prints what a fetched extension is and may do
+// review displays an extension's metadata, grants, scan result, and warnings.
 func review(c *cli.Console, r *extensionsv1.Review) {
 	var pairs [][2]string
 	add := func(label, value string) {
@@ -314,11 +310,11 @@ func review(c *cli.Console, r *extensionsv1.Review) {
 		from = strings.TrimSpace(from + " at " + commit)
 	}
 	if r.GetSource() == extensions.FromCatalog && from != "" {
-		from = "The catalog, " + from
+		from = "Catalog (" + from + ")"
 	}
 	add("From", from)
 	if r.GetReplaces() {
-		add("Replaces", cmp.Or(r.GetReplacedVersion(), "The installed version"))
+		add("Replaces", cmp.Or(r.GetReplacedVersion(), "Installed version"))
 	}
 	for i, grant := range r.GetGrants() {
 		label := ""
@@ -328,10 +324,10 @@ func review(c *cli.Console, r *extensionsv1.Review) {
 		pairs = append(pairs, [2]string{label, grant})
 	}
 	if r.GetWidened() {
-		add("Changed", c.Paint("It asks for more than the version you have", cli.Yellow))
+		add("Changed", c.Paint("Requests additional permissions compared to the installed version", cli.Yellow))
 	}
 	if r.GetBuilds() {
-		add("Builds", "Go source, built with your Go as it installs")
+		add("Builds", "Built from Go source during installation")
 	}
 	for _, note := range r.GetNotes() {
 		add("Note", c.Paint(note, cli.Yellow))
@@ -350,8 +346,7 @@ func review(c *cli.Console, r *extensionsv1.Review) {
 	}
 }
 
-// put shows a review and, once the user agrees, asks for the values the extension needs and installs the fetched extension. A dangerous
-// scan result without anyway, or a declined review, cancels the review.
+// put displays the review and completes installation once confirmed, or cancels on decline or dangerous scan results.
 func put(c *cli.Console, service extensionsv1connect.ExtensionServiceClient, profile string, r *extensionsv1.Review, yes, anyway bool) error {
 	ctx := c.Context()
 	review(c, r)
@@ -364,17 +359,17 @@ func put(c *cli.Console, service extensionsv1connect.ExtensionServiceClient, pro
 	}
 	if r.GetDangerous() && !anyway {
 		letGo()
-		return c.Fail("The scan found something dangerous in " + r.GetTitle() + ", so nothing was installed. Give --anyway only when you " +
-			"trust where it comes from.")
+		return c.Fail("Security scan found dangerous code in " + r.GetTitle() + "; installation aborted. Pass --anyway only if you " +
+			"trust the source.")
 	}
 	if !yes && !c.Confirm(verb+" "+r.GetTitle()+"?", false) {
 		letGo()
-		c.Say("Nothing was installed.")
+		c.Say("Installation canceled.")
 		return cli.Exit(1)
 	}
 	values := map[string]string{}
 	if missing := r.GetMissing(); len(missing) > 0 && c.Interactive() {
-		c.Say("Values it needs, kept in your keys file. Leave one empty to set it later.")
+		c.Say("Required values are stored in your keys file. Leave blank to configure later.")
 		for _, need := range missing {
 			question := need.GetName()
 			if about := strings.TrimSpace(need.GetDescription() + " " + need.GetUrl()); about != "" {
@@ -391,18 +386,18 @@ func put(c *cli.Console, service extensionsv1connect.ExtensionServiceClient, pro
 	}
 	e := response.GetExtension()
 	named := strings.TrimSpace(e.GetTitle() + " " + e.GetVersion())
-	told := named + " is installed and on."
+	told := named + " installed and enabled."
 	switch {
 	case r.GetReplaces() && e.GetVersion() != "":
-		told = e.GetTitle() + " is updated to " + e.GetVersion() + "."
+		told = e.GetTitle() + " updated to " + e.GetVersion() + "."
 	case r.GetReplaces():
-		told = e.GetTitle() + " is updated."
+		told = e.GetTitle() + " updated."
 	case !e.GetOn():
-		told = named + " is installed. It is still off."
+		told = named + " installed (disabled)."
 	}
 	c.Success(told)
 	if missing := e.GetMissing(); len(missing) > 0 {
-		c.Warning("It still needs " + strs.And(missing) + " set in your keys file.")
+		c.Warning("Still requires " + strs.And(missing) + " in your keys file.")
 	}
 	return nil
 }
@@ -411,8 +406,8 @@ func updates(service extensionsv1connect.ExtensionServiceClient) *cobra.Command 
 	return &cobra.Command{
 		Use:   "updates",
 		Short: "Check for extension updates",
-		Long: "Checks each extension's source for newer files and lists the updates found with their old and new versions. " +
-			"icebath extensions update puts one in after its review.",
+		Long: "Checks each installed extension's source for newer versions and lists available updates. " +
+			"Run `icebath extensions update <extension>` to review and apply one.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c := cli.NewConsole(cmd)
@@ -424,7 +419,7 @@ func updates(service extensionsv1connect.ExtensionServiceClient) *cobra.Command 
 				c.Warning(strs.Full(e) + " Extensions from other sources were still checked.")
 			}
 			if len(response.GetUpdates()) == 0 {
-				c.Say("Every extension is up to date.")
+				c.Say("All extensions are up to date.")
 				return nil
 			}
 			var rows [][]string
@@ -437,7 +432,7 @@ func updates(service extensionsv1connect.ExtensionServiceClient) *cobra.Command 
 			}
 			c.Table([]string{"Extension", "From", "To", "Checked"}, rows)
 			c.Blank()
-			c.Say("Put one in with icebath extensions update <extension>.")
+			c.Say("Run icebath extensions update <extension> to apply an update.")
 			return nil
 		},
 	}
@@ -448,11 +443,11 @@ func update(service extensionsv1connect.ExtensionServiceClient) *cobra.Command {
 	command := &cobra.Command{
 		Use:   "update <extension>",
 		Short: "Review and apply an extension update",
-		Long: "Fetches the extension again from where it came from, shows what it is and may do now, and puts the new files in place of " +
-			"those installed once you agree. Something dangerous the scan finds stops it unless --anyway is given.",
+		Long: "Fetches the latest version from the extension's source, displays updated metadata and permissions, and replaces the " +
+			"installed files after confirmation. Dangerous scan findings abort unless --anyway is passed.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			// An empty profile makes the server answer with the profile for the window that sent the command
+			// An empty profile tells the server to infer the active profile from the calling client window.
 			const profile = ""
 			r, err := service.Update(cmd.Context(), &extensionsv1.UpdateRequest{Profile: profile, Name: args[0]})
 			if err != nil {
@@ -461,12 +456,12 @@ func update(service extensionsv1connect.ExtensionServiceClient) *cobra.Command {
 			return put(cli.NewConsole(cmd), service, profile, r, yes, anyway)
 		},
 	}
-	command.Flags().BoolVarP(&yes, "yes", "y", false, "Update without asking first")
-	command.Flags().BoolVar(&anyway, "anyway", false, "Update even though the scan found something dangerous")
+	command.Flags().BoolVarP(&yes, "yes", "y", false, "Update without confirmation prompt")
+	command.Flags().BoolVar(&anyway, "anyway", false, "Update even if the scan reports dangerous findings")
 	return command
 }
 
-// A command that turns an extension on or off, by on
+// turn returns a command to enable or disable an extension based on on.
 func turn(service extensionsv1connect.ExtensionServiceClient, on bool) *cobra.Command {
 	use, short := "off <extension>", "Turn an extension off for the profile"
 	if on {
@@ -483,15 +478,15 @@ func turn(service extensionsv1connect.ExtensionServiceClient, on bool) *cobra.Co
 				return err
 			}
 			if e == nil {
-				return c.Fail("No extension is called " + args[0] + ".")
+				return c.Fail("Extension " + args[0] + " not found.")
 			}
 			if _, err := service.Turn(cmd.Context(), &extensionsv1.TurnRequest{Name: args[0], On: on}); err != nil {
 				return err
 			}
 			if on {
-				c.Success(e.GetTitle() + " is on. Sessions get what it adds from their next reply.")
+				c.Success(e.GetTitle() + " enabled. Active sessions pick up its additions on the next reply.")
 			} else {
-				c.Success(e.GetTitle() + " is off. Sessions go without what it adds from now on.")
+				c.Success(e.GetTitle() + " disabled. Active sessions will stop using its additions.")
 			}
 			return nil
 		},
@@ -503,8 +498,8 @@ func remove(service extensionsv1connect.ExtensionServiceClient) *cobra.Command {
 	command := &cobra.Command{
 		Use:   "remove <extension>",
 		Short: "Remove an extension from the profile",
-		Long: "Removes the extension and everything it adds from the profile. Its settings and data files stay for a later reinstall " +
-			"unless --purge is given.",
+		Long: "Removes the extension and all capabilities it provides from the profile. Settings and stored files are preserved for " +
+			"reinstallation unless --purge is passed.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c := cli.NewConsole(cmd)
@@ -513,11 +508,11 @@ func remove(service extensionsv1connect.ExtensionServiceClient) *cobra.Command {
 				return err
 			}
 			if e == nil {
-				return c.Fail("No extension is called " + args[0] + ".")
+				return c.Fail("Extension " + args[0] + " not found.")
 			}
-			question := "Remove " + e.GetTitle() + "? Everything it adds is removed too."
+			question := "Remove " + e.GetTitle() + " and all capabilities it provides?"
 			if purge {
-				question = "Remove " + e.GetTitle() + " with its settings and the files it kept?"
+				question = "Remove " + e.GetTitle() + ", including its settings and stored files?"
 			}
 			if !yes && !c.Confirm(question, false) {
 				c.Say("Nothing changed.")
@@ -531,8 +526,8 @@ func remove(service extensionsv1connect.ExtensionServiceClient) *cobra.Command {
 			return nil
 		},
 	}
-	command.Flags().BoolVar(&purge, "purge", false, "Delete its settings and the files it kept too")
-	command.Flags().BoolVarP(&yes, "yes", "y", false, "Remove it without asking first")
+	command.Flags().BoolVar(&purge, "purge", false, "Also delete extension settings and stored data")
+	command.Flags().BoolVarP(&yes, "yes", "y", false, "Remove without confirmation prompt")
 	return command
 }
 
@@ -548,9 +543,9 @@ func verify(service extensionsv1connect.ExtensionServiceClient) *cobra.Command {
 				return err
 			}
 			if !response.GetOk() {
-				return c.Fail(args[0] + ": " + strs.Full(response.GetReason()) + " Update it to install its files again.")
+				return c.Fail(args[0] + ": " + strs.Full(response.GetReason()) + " Update it to reinstall its files.")
 			}
-			c.Success(args[0] + " matches its installed files.")
+			c.Success(args[0] + " files match the installed version.")
 			return nil
 		},
 	}
@@ -560,33 +555,33 @@ func restart(service extensionsv1connect.ExtensionServiceClient) *cobra.Command 
 	return &cobra.Command{
 		Use:   "restart <extension>",
 		Short: "Restart an extension",
-		Long:  "Stops the extension's code, clears its recent failures and starts it again at once.",
+		Long:  "Stops the extension process, clears recent crash counters, and starts it immediately.",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c := cli.NewConsole(cmd)
 			if _, err := service.Restart(cmd.Context(), &extensionsv1.RestartRequest{Name: args[0]}); err != nil {
 				return err
 			}
-			c.Success(args[0] + " started again.")
+			c.Success("Restarted " + args[0] + ".")
 			return nil
 		},
 	}
 }
 
-// shows returns the words for where a widget shows
+// shows returns the display placement label for a widget.
 func shows(spec *protocolv1.Widget) string {
 	if spec.GetMode() == protocolv1.Mode_MODE_MODAL {
-		return "Over the windows"
+		return "Modal overlay"
 	}
-	return "Beside the window"
+	return "Side panel"
 }
 
 func widgets(service extensionsv1connect.ExtensionServiceClient) *cobra.Command {
 	return &cobra.Command{
 		Use:   "widgets",
 		Short: "List built-in and extension widgets",
-		Long: "Lists icebath's built-in widgets, under the extension name icebath, and widgets from enabled extensions, each " +
-			"with the slash command that opens it in the app, the key that icebath extensions widget takes, and where it shows.",
+		Long: "Lists built-in widgets (under extension name icebath) and widgets from enabled extensions, including each slash command, " +
+			"widget key, and display placement.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c := cli.NewConsole(cmd)
@@ -595,7 +590,7 @@ func widgets(service extensionsv1connect.ExtensionServiceClient) *cobra.Command 
 				return err
 			}
 			if len(response.GetWidgets()) == 0 {
-				c.Say("The profile's extensions have no widgets.")
+				c.Say("No widgets registered by built-in or enabled extensions.")
 				return nil
 			}
 			var rows [][]string
@@ -615,13 +610,13 @@ func widget(service extensionsv1connect.ExtensionServiceClient) *cobra.Command {
 	command := &cobra.Command{
 		Use:   "widget <extension> <key> [argument]",
 		Short: "Draw a widget once",
-		Long: "Opens an extension widget by key with the argument, the way its app command does, sends it the keys that --keys " +
-			"names in turn, refreshes it once when it refreshes on its own, and prints its lines at the size given.",
+		Long: "Opens an extension widget by key and optional argument, sends any keys specified by --keys in sequence, triggers one " +
+			"tick if auto-refreshing, and prints the rendered lines.",
 		Example: "  icebath extensions widget clock clock\n  icebath extensions widget notes notes --keys down,enter",
 		Args:    cobra.MinimumNArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c := cli.NewConsole(cmd)
-			// An empty profile makes the server answer with the profile for the window that sent the command
+			// An empty profile tells the server to infer the active profile from the calling client window.
 			const profile = ""
 			ctx, extension, key := cmd.Context(), args[0], args[1]
 			listed, err := service.Widgets(ctx, &extensionsv1.WidgetsRequest{Profile: profile})
@@ -687,9 +682,9 @@ func widget(service extensionsv1connect.ExtensionServiceClient) *cobra.Command {
 			return nil
 		},
 	}
-	command.Flags().IntVar(&cols, "cols", 60, "Columns to draw it in")
-	command.Flags().IntVar(&rows, "rows", 20, "Rows to draw it in")
-	command.Flags().StringSliceVar(&keys, "keys", nil, "Keys to send in order before drawing, by name such as up, enter or q")
+	command.Flags().IntVar(&cols, "cols", 60, "Width in columns")
+	command.Flags().IntVar(&rows, "rows", 20, "Height in rows")
+	command.Flags().StringSliceVar(&keys, "keys", nil, "Comma-separated key names to send before rendering (for example: up, enter, q)")
 	return command
 }
 
@@ -697,7 +692,7 @@ func styles(service extensionsv1connect.ExtensionServiceClient) *cobra.Command {
 	return &cobra.Command{
 		Use:   "styles",
 		Short: "List extension styles",
-		Long:  "Lists color themes from enabled extensions. The app offers them among its styles.",
+		Long:  "Lists color themes from enabled extensions registered with the app.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c := cli.NewConsole(cmd)
@@ -706,7 +701,7 @@ func styles(service extensionsv1connect.ExtensionServiceClient) *cobra.Command {
 				return err
 			}
 			if len(response.GetSkins()) == 0 {
-				c.Say("The profile's extensions have no styles.")
+				c.Say("No styles registered by enabled extensions.")
 				return nil
 			}
 			var rows [][]string
@@ -723,8 +718,8 @@ func watch(service extensionsv1connect.ExtensionServiceClient) *cobra.Command {
 	return &cobra.Command{
 		Use:   "watch",
 		Short: "Watch extension status changes",
-		Long: "Lists the profile's extensions, then prints each change as it happens, such as an extension turned on or off, started, stopped " +
-			"or failing, installed, updated or removed, until you stop it.",
+		Long: "Lists installed extensions, then streams status changes (enabled, disabled, started, stopped, failing, installed, " +
+			"updated, or removed) until canceled.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c := cli.NewConsole(cmd)
@@ -733,7 +728,7 @@ func watch(service extensionsv1connect.ExtensionServiceClient) *cobra.Command {
 				return err
 			}
 			defer stream.Close()
-			// The last printed state for each extension, by name
+			// Last printed status label per extension name.
 			said := map[string]string{}
 			first := true
 			for {
@@ -742,7 +737,7 @@ func watch(service extensionsv1connect.ExtensionServiceClient) *cobra.Command {
 					if cmd.Context().Err() != nil {
 						return nil
 					}
-					return c.Fail("icebath stopped answering, so the watch ended.")
+					return c.Fail("Connection to icebath closed; watch stopped.")
 				}
 				now := map[string]string{}
 				for _, e := range response.GetExtensions() {
@@ -766,7 +761,7 @@ func watch(service extensionsv1connect.ExtensionServiceClient) *cobra.Command {
 					}
 				}
 				if first && len(now) == 0 {
-					c.Say(at + "  The profile has no extensions yet.")
+					c.Say(at + "  No extensions installed.")
 				}
 				said, first = now, false
 			}

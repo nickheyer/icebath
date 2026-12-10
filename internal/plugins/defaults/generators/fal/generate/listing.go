@@ -18,7 +18,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/speech/listing"
 )
 
-// FAL's categories, as its Platform API files endpoints under them and takes them as a filter.
+// FAL Platform API category filters.
 const (
 	textToImage  = "text-to-image"
 	imageToImage = "image-to-image"
@@ -27,25 +27,24 @@ const (
 	videoToVideo = "video-to-video"
 )
 
-// upscaleSearch is the word FAL's model search is given to find the upscalers among a category's endpoints. Each one found is then kept
-// only when its schema takes a picture or a video and a factor.
+// upscaleSearch is the query term used to find upscaler endpoints within a category.
 const upscaleSearch = "upscale"
 
 const (
-	// listWait is the time limit for one read of FAL's Platform API.
+	// listWait is the HTTP timeout for a single FAL Platform API request.
 	listWait = 60 * time.Second
-	// pageSize is how many endpoints one listing page asks for, and maxPages how many pages one listing reads at most.
+	// pageSize and maxPages bound paginated FAL model listing fetches.
 	pageSize = 100
 	maxPages = 60
-	// priceBatch is how many endpoints one pricing read asks about.
+	// priceBatch is the number of endpoints queried per pricing request.
 	priceBatch = 50
-	// upscalerProbes is how many listed upscalers have their schemas read, in FAL's order, to find the first that takes a factor.
+	// upscalerProbes is the maximum number of listed upscalers inspected to find one supporting a factor.
 	upscalerProbes = 8
-	// takesWait is the time limit for reading the current model's request facts, for callers without a context.
+	// takesWait is the timeout for inspecting the active model's capabilities without a caller context.
 	takesWait = 30 * time.Second
 )
 
-// headers returns a Platform API read's headers: the key when it is set. FAL also lists its models without a key, at a lower rate.
+// headers returns Platform API request headers, including Authorization when an API key is configured.
 func headers(cfg *config.Config) map[string]string {
 	out := map[string]string{"Accept": "application/json"}
 	if k := key(cfg); k != "" {
@@ -54,7 +53,7 @@ func headers(cfg *config.Config) map[string]string {
 	return out
 }
 
-// categories returns the kind's category for endpoints that work from text, and its category for endpoints that work from a picture.
+// categories returns the text-to-media and image-to-media FAL category names for kind.
 func categories(kind generation.Kind) (string, string) {
 	if kind == generation.Video {
 		return textToVideo, imageToVideo
@@ -62,7 +61,7 @@ func categories(kind generation.Kind) (string, string) {
 	return textToImage, imageToImage
 }
 
-// modelList returns FAL's endpoint list for the kind.
+// modelList returns the FAL model listing configuration for kind.
 func modelList(cfg *config.Config, kind generation.Kind) generation.Listing {
 	return generation.Listing{Service: falconfig.Name, Name: string(kind), Source: []string{falconfig.Platform, key(cfg)},
 		Read: func(ctx context.Context) ([]generation.Model, error) {
@@ -71,8 +70,7 @@ func modelList(cfg *config.Config, kind generation.Kind) generation.Listing {
 		}}
 }
 
-// upscalerList returns FAL's upscaler list for the kind: the search results for upscale among the endpoints that work on a picture or on
-// a video.
+// upscalerList returns the FAL upscaler listing configuration for kind.
 func upscalerList(cfg *config.Config, kind generation.Kind) generation.Listing {
 	category := imageToImage
 	if kind == generation.Video {
@@ -84,8 +82,7 @@ func upscalerList(cfg *config.Config, kind generation.Kind) generation.Listing {
 		}}
 }
 
-// readModels reads every endpoint the queries list, pairs the ones that work from text with the ones that work from a picture, and adds
-// their prices.
+// readModels fetches endpoints for the given queries, pairs text and image variants, and attaches pricing.
 func readModels(ctx context.Context, cfg *config.Config, kind generation.Kind, queries ...url.Values) ([]generation.Model, error) {
 	var rows []generation.Model
 	for _, query := range queries {
@@ -104,7 +101,7 @@ func readModels(ctx context.Context, cfg *config.Config, kind generation.Kind, q
 	return rows, nil
 }
 
-// pages reads every page for a listing query, following FAL's cursor.
+// pages fetches all paginated results for a FAL model listing query.
 func pages(ctx context.Context, cfg *config.Config, query url.Values) ([]map[string]any, error) {
 	var out []map[string]any
 	cursor := ""
@@ -136,11 +133,11 @@ func pages(ctx context.Context, cfg *config.Config, query url.Values) ([]map[str
 			return out, nil
 		}
 	}
-	log.Debug().Str("query", query.Encode()).Msg("A FAL model listing reached its page limit, so its last endpoints are not listed")
+	log.Debug().Str("query", query.Encode()).Msg("FAL model listing reached page limit, omitting remaining endpoints")
 	return out, nil
 }
 
-// row returns a listing entry's model. It returns false when the entry does not have an endpoint id.
+// row parses a FAL listing entry into a generation.Model, returning false if endpoint_id is missing.
 func row(entry map[string]any, kind generation.Kind) (generation.Model, bool) {
 	id, meta := generation.Text(entry, "endpoint_id"), generation.Object(entry["metadata"])
 	if id == "" || meta == nil {
@@ -171,21 +168,19 @@ func row(entry map[string]any, kind generation.Kind) (generation.Model, bool) {
 	return m, true
 }
 
-// categoryOf returns the model's category in FAL's listing. It is empty when FAL did not list the model.
+// categoryOf returns the model's FAL category, or "" if unset.
 func categoryOf(m generation.Model) string {
 	category, _ := m.Extra["category"].(string)
 	return category
 }
 
-// textOf returns the endpoint that works from text paired with a model that works from a picture, empty when there is none.
+// textOf returns the paired text-to-media endpoint ID for an image-to-media model, or "" if none.
 func textOf(m generation.Model) string {
 	text, _ := m.Extra["text"].(string)
 	return text
 }
 
-// paired links each endpoint that works from text with the endpoint that does the same from a picture, and back, and says what each makes
-// its output from. Two endpoints pair when FAL files them in the same group, or when one's id sits under the other's or beside it, the
-// closest pair in id winning.
+// paired links text-to-media and image-to-media endpoints in the same group or with matching ID prefixes.
 func paired(rows []generation.Model, kind generation.Kind) {
 	text, image := categories(kind)
 	partners := make([]int, len(rows))
@@ -222,7 +217,7 @@ func paired(rows []generation.Model, kind generation.Kind) {
 	}
 }
 
-// partner returns the index of the endpoint in the other category that pairs with the endpoint at i, -1 when none does.
+// partner returns the index of the best-matching partner endpoint in category, or -1 if none match.
 func partner(rows []generation.Model, i int, category string) int {
 	a := rows[i]
 	group, _ := a.Extra["group"].(string)
@@ -255,10 +250,10 @@ func partner(rows []generation.Model, i int, category string) int {
 	return best
 }
 
-// under reports whether the id b sits under the id a.
+// under reports whether id b is a child path of a.
 func under(a, b string) bool { return strings.HasPrefix(b, a+"/") }
 
-// parent returns the id without its last part.
+// parent returns the endpoint ID without its final path segment.
 func parent(id string) string {
 	if i := strings.LastIndex(id, "/"); i >= 0 {
 		return id[:i]
@@ -266,7 +261,7 @@ func parent(id string) string {
 	return ""
 }
 
-// common returns how many leading parts the two ids share.
+// common returns the number of shared leading path segments between two IDs.
 func common(a, b string) int {
 	x, y := strings.Split(a, "/"), strings.Split(b, "/")
 	n := 0
@@ -276,7 +271,7 @@ func common(a, b string) int {
 	return n
 }
 
-// priced adds the prices FAL's pricing endpoint states for the endpoints. Prices need a key, so without one the rows stay unpriced.
+// priced fetches and attaches pricing to rows when a FAL API key is available.
 func priced(ctx context.Context, cfg *config.Config, rows []generation.Model) {
 	if key(cfg) == "" {
 		return
@@ -293,7 +288,7 @@ func priced(ctx context.Context, cfg *config.Config, rows []generation.Model) {
 		address := falconfig.Platform + "/models/pricing?" + query.Encode()
 		reply, err := generation.Get(ctx, cfg.Getenv, address, headers(cfg), listWait)
 		if err != nil {
-			log.Debug().Err(err).Msg("FAL prices could not be read, so its models are shown without prices")
+			log.Debug().Err(err).Msg("Failed to fetch FAL prices, omitting pricing")
 			return
 		}
 		prices, ok := reply["prices"].([]any)
@@ -312,7 +307,7 @@ func priced(ctx context.Context, cfg *config.Config, rows []generation.Model) {
 	}
 }
 
-// priceText writes a price for a person, such as $0.03 per image.
+// priceText formats a unit price for display (for example, "$0.03 per image").
 func priceText(amount float64, unit, currency string) string {
 	value := strconv.FormatFloat(amount, 'f', -1, 64)
 	switch strings.ToUpper(currency) {
@@ -330,15 +325,14 @@ func priceText(amount float64, unit, currency string) string {
 	return value + " per " + unit
 }
 
-// inputOf returns the request schema FAL publishes for the endpoint, kept in the profile's cache folder.
+// inputOf loads and caches the request schema for endpoint id.
 func inputOf(ctx context.Context, cfg *config.Config, id string) shape.Input {
 	return shape.Read(generation.Schema(ctx, cfg, falconfig.Name, id, []string{falconfig.Platform}, func(ctx context.Context) (map[string]any, error) {
 		return readSchema(ctx, cfg, id)
 	}))
 }
 
-// readSchema reads the endpoint's OpenAPI document, from the Platform API and otherwise from FAL's queue documents, and returns its request
-// schema with its references put in place.
+// readSchema fetches the OpenAPI schema from the Platform API or queue OpenAPI endpoint and resolves references.
 func readSchema(ctx context.Context, cfg *config.Config, id string) (map[string]any, error) {
 	address := falconfig.Platform + "/models?" + url.Values{"endpoint_id": {id}, "expand": {"openapi-3.0"}}.Encode()
 	var document map[string]any
@@ -364,8 +358,7 @@ func readSchema(ctx context.Context, cfg *config.Config, id string) (map[string]
 	return input, nil
 }
 
-// requestSchema returns an OpenAPI document's JSON request body schema for the endpoint's submit. It is nil when the document does not
-// have it.
+// requestSchema extracts the JSON request body schema from an OpenAPI document, or returns nil if absent.
 func requestSchema(document map[string]any, id string) map[string]any {
 	paths := generation.Object(document["paths"])
 	candidates := []string{"/" + id}
@@ -384,7 +377,7 @@ func requestSchema(document map[string]any, id string) map[string]any {
 	return nil
 }
 
-// items returns an object's list under the key. It is nil when the key does not hold a list.
+// items returns a slice under key in an object, or nil if absent.
 func items(value any, key string) []any {
 	list, _ := generation.Object(value)[key].([]any)
 	return list
@@ -399,16 +392,14 @@ func sortedKeys(object map[string]any) []string {
 	return out
 }
 
-// kept returns a context that is already done, so a listing or a schema read through it gives the copy in the profile's cache folder and
-// never asks FAL.
+// kept returns an already-canceled context so schema and listing lookups read only from cache.
 func kept() context.Context {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	return ctx
 }
 
-// described fills the request facts for the rows with the given ids from their cached schemas, without asking FAL. Only those rows are
-// read, because each read opens the cache file. The schemas themselves are left out, because the pickers do not show them.
+// described populates schema-derived facts for the specified model IDs from cache without network calls.
 func described(cfg *config.Config, rows []generation.Model, ids ...string) []generation.Model {
 	ctx := kept()
 	for i := range rows {
@@ -420,8 +411,7 @@ func described(cfg *config.Config, rows []generation.Model, ids ...string) []gen
 	return rows
 }
 
-// inUse returns the ids for the setting's model, otherwise the default model, and for its partners. The pickers and the tools describe
-// these rows in full.
+// inUse returns the configured or default model ID and its paired endpoint IDs.
 func inUse(cfg *config.Config, kind generation.Kind, rows []generation.Model) []string {
 	setting := falconfig.Model
 	if kind == generation.Video {
@@ -437,7 +427,7 @@ func inUse(cfg *config.Config, kind generation.Kind, rows []generation.Model) []
 	return slices.DeleteFunc([]string{m.ID, m.Edit, m.Image, textOf(m)}, func(id string) bool { return id == "" })
 }
 
-// lookup returns the listed model with the id. For an unlisted id it returns a model with only the id.
+// lookup returns the matching model in rows, or a minimal model containing only id.
 func lookup(rows []generation.Model, id string) generation.Model {
 	if m, ok := generation.FindModel(rows, id); ok {
 		return m
@@ -445,8 +435,7 @@ func lookup(rows []generation.Model, id string) generation.Model {
 	return generation.Model{ID: id}
 }
 
-// upscalerOf returns the kind's upscaler and its schema: the setting's upscaler, otherwise the first listed endpoint with an upscaler
-// schema. It returns false when FAL does not list an upscaler.
+// upscalerOf returns the configured upscaler or the first listed upscaler with a schema accepting kind and a factor.
 func upscalerOf(ctx context.Context, cfg *config.Config, kind generation.Kind) (generation.Model, shape.Input, bool) {
 	setting := falconfig.UpscaleModel
 	if kind == generation.Video {
@@ -474,7 +463,7 @@ func upscalerOf(ctx context.Context, cfg *config.Config, kind generation.Kind) (
 	return generation.Model{}, shape.Input{}, false
 }
 
-// upscalerNames returns the kind's upscalers from FAL's last saved listing, for the upscale model settings.
+// upscalerNames returns cached upscaler options for kind's upscale model setting.
 func upscalerNames(values *config.Config, kind string) []config.Option {
 	rows, _ := generation.Listed(kept(), values, upscalerList(values, generation.Kind(kind)), false)
 	out := make([]config.Option, 0, len(rows))
@@ -491,8 +480,7 @@ func cmpText(first, second string) string {
 	return second
 }
 
-// chosenModel returns the call's model or the setting's model, otherwise the first listed model that works from text, and the listing.
-// The error explains plainly why a model is unavailable.
+// chosenModel returns the requested or configured model (or default text-to-media model) and the full listing.
 func chosenModel(ctx context.Context, cfg *config.Config, kind generation.Kind, asked string) (generation.Model, []generation.Model, error) {
 	list := modelList(cfg, kind)
 	setting := falconfig.Model
@@ -508,19 +496,18 @@ func chosenModel(ctx context.Context, cfg *config.Config, kind generation.Kind, 
 	}
 	rows, err := generation.Listed(ctx, cfg, list, false)
 	if err != nil {
-		log.Debug().Err(err).Str("kind", string(kind)).Msg("FAL's models could not be listed, so the model is used as set")
+		log.Debug().Err(err).Str("kind", string(kind)).Msg("Failed to list FAL models, using configured model ID")
 	}
 	return lookup(rows, id), rows, nil
 }
 
-// fromText returns a test for listed models that work from text. An empty model setting picks the first model that passes it.
+// fromText returns a predicate matching text-to-media models.
 func fromText(kind generation.Kind) func(generation.Model) bool {
 	text, _ := categories(kind)
 	return func(m generation.Model) bool { return categoryOf(m) == text }
 }
 
-// endpointFor returns the endpoint a call goes to: the model itself when its schema fits the call, otherwise its partner that works from a
-// picture for a call with one, or from text for a call without. The reason a call can't be made when neither fits.
+// endpointFor resolves the target endpoint for the request inputs, or returns a user-facing error explaining the mismatch.
 func endpointFor(ctx context.Context, cfg *config.Config, rows []generation.Model, m generation.Model, kind generation.Kind, pictures bool) (generation.Model, string) {
 	in := inputOf(ctx, cfg, m.ID)
 	partner := m.Edit
@@ -536,11 +523,11 @@ func endpointFor(ctx context.Context, cfg *config.Config, rows []generation.Mode
 			return m, ""
 		}
 		if kind == generation.Video {
-			return generation.Model{}, fmt.Sprintf("%s does not make videos from an image. Leave out image_url for text-to-video, or the user picks a "+
+			return generation.Model{}, fmt.Sprintf("%s does not support image-to-video. Omit image_url for text-to-video, or select a "+
 				"FAL model that animates images with /videos.", title)
 		}
-		return generation.Model{}, fmt.Sprintf("%s does not edit images. Leave out image_url for text-to-image, or the user picks a FAL model "+
-			"that edits with /images.", title)
+		return generation.Model{}, fmt.Sprintf("%s does not support image editing. Omit image_url for text-to-image, or select a FAL model "+
+			"that edits images with /images.", title)
 	}
 	ask := shape.Ask{Prompt: "-", Shape: generation.DefaultAspect}
 	if kind == generation.Video {
@@ -552,6 +539,6 @@ func endpointFor(ctx context.Context, cfg *config.Config, rows []generation.Mode
 	if text := textOf(m); text != "" {
 		return lookup(rows, text), ""
 	}
-	return generation.Model{}, fmt.Sprintf("%s needs a source image. Pass image_url, or the user picks a FAL model that works from text with /%s.",
+	return generation.Model{}, fmt.Sprintf("%s requires a source image. Pass image_url, or select a text-based FAL model with /%s.",
 		title, map[generation.Kind]string{generation.Image: "images", generation.Video: "videos"}[kind])
 }

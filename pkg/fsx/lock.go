@@ -14,23 +14,20 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// lockPoll is the pause between attempts at a lock file that another holder has
+// lockPoll is the polling interval when waiting on a contended lock file.
 const lockPoll = 50 * time.Millisecond
 
-// breakWait is the shortest wait for the fresh lock file after this process broke a dead holder's lock. Only live processes contend for
-// the fresh file, so a short wait is enough even when the caller's timeout passed already
+// breakWait is the minimum wait on a fresh lock file after breaking an orphaned lock, ensuring live contenders resolve quickly.
 const breakWait = 5 * time.Second
 
-// breakEnding ends the name for the file that a process locks while it breaks a dead holder's lock, so two processes never break one
-// lock together
+// breakEnding is the suffix for the sidecar lock file that serializes breaking a dead holder's lock.
 const breakEnding = ".break"
 
-// recordMax is the size limit for the holder record read from a lock file
+// recordMax is the maximum byte length read for a lock holder Record.
 const recordMax = 4096
 
-// TryLock takes the advisory lock on the lock file at path without waiting. The file and its folder are made when missing, and the file
-// is never opened through a link. TryLock returns the release, or false while another process or handle holds the lock. TryLock never
-// removes the file, so a process waiting on it never holds a lock on a file gone from its folder
+// TryLock acquires an advisory lock on path without blocking, creating missing parent directories and refusing symlinks.
+// It returns a release function and true on success, or false if contended. It never deletes the lock file.
 func TryLock(path string) (release func(), ok bool, err error) {
 	f, err := openLock(path)
 	if err != nil {
@@ -43,8 +40,8 @@ func TryLock(path string) (release func(), ok bool, err error) {
 	return hold(f), true, nil
 }
 
-// Lock takes the advisory lock on the lock file at path, made with its folder when missing. Lock waits while another process or handle
-// holds the lock until ctx is done or the timeout passes. A zero timeout tries once, and a negative one waits for as long as it takes
+// Lock acquires an advisory lock on path, polling until acquired, ctx is canceled, or timeout expires.
+// A zero timeout attempts once; a negative timeout waits indefinitely until ctx completes.
 func Lock(ctx context.Context, path string, timeout time.Duration) (release func(), err error) {
 	f, err := openLock(path)
 	if err != nil {
@@ -82,26 +79,22 @@ func Lock(ctx context.Context, path string, timeout time.Duration) (release func
 	}
 }
 
-// Record is the holder record that a recorded lock file keeps: the process, the namespace where its pid is unique, its start time and
-// the moment it took the lock. The holder writes the record under the lock and clears it before a normal release, so a record in a
-// contended file means that its holder ended without a release
+// Record stores metadata for a lock holder inside a recorded lock file.
+// The holder writes it on acquisition and truncates the file on release, so a non-empty contended file indicates an ungraceful exit.
 type Record struct {
-	// At is the moment the holder took the lock, in seconds since 1970
+	// At is the Unix timestamp in seconds when the lock was acquired.
 	At float64 `json:"acquired_at"`
-	// PID is the holder's process id
+	// PID is the holder process ID.
 	PID int `json:"pid"`
-	// Namespace identifies where the pid is unique: the pid namespace and the boot on Linux, the boot on macOS, the computer on Windows
-	// and the host name on other systems. It is empty when the holder could not read it
+	// Namespace identifies the PID scope (PID namespace + boot ID on Linux, boot UUID on macOS, MachineGuid on Windows, hostname elsewhere).
 	Namespace string `json:"pidns,omitempty"`
-	// Ticks is the holder's start time in system units. It is nil when the system does not report a start time
+	// Ticks is the holder process start time in OS units, or nil if unavailable.
 	Ticks *int64 `json:"start_ticks"`
 }
 
-// LockRecorded takes the advisory lock on the lock file at path the way Lock does, and keeps a Record for this process in the file while
-// it holds the lock. A zero timeout tries once, and a negative one waits until ctx is done. When Dead finds the recorded holder ended
-// while the lock stays held, which happens when a child inherited the holder's descriptor, the file moves away and the lock is taken on
-// a fresh file. LockRecorded returns the release, which clears the record before it unlocks. Otherwise it returns false and the record
-// that the holder wrote, nil when that holder recorded nothing. An error reports a failure that waiting cannot fix
+// LockRecorded acquires an advisory lock on path and writes this process's Record into the file.
+// If Dead proves the recorded holder exited (e.g. an inherited descriptor kept the lock open), it breaks and replaces the lock file.
+// On contention or timeout it returns held=false and the active holder's Record (or nil if unrecorded).
 func LockRecorded(ctx context.Context, path string, timeout time.Duration) (release func(), held bool, holder *Record, err error) {
 	f, err := openRecord(path)
 	if err != nil {
@@ -110,11 +103,11 @@ func LockRecorded(ctx context.Context, path string, timeout time.Duration) (rele
 	bounded := timeout >= 0
 	deadline := time.Now().Add(max(timeout, 0))
 	var (
-		// Dead holder records from earlier attempts, which decide when the lock is broken
+		// Previous dead holder records used to require two consecutive matching observations before breaking.
 		seen suspicion
-		// Whether a dead holder found by the deadline still gets one more poll for the second read
+		// Allow one extra poll after the deadline when a dead holder was already observed once.
 		grace = true
-		// Whether the last attempt opened the file again, which the next attempt tries at once
+		// Retry immediately after reopening a replaced lock file.
 		fresh bool
 		poll  *time.Ticker
 	)
@@ -126,7 +119,7 @@ func LockRecorded(ctx context.Context, path string, timeout time.Duration) (rele
 		}
 		switch {
 		case !sameFile(f, path):
-			// Another process moved the file away or removed it, so a lock on this file keeps nobody out
+			// Another process replaced or unlinked path, so this descriptor no longer guards it.
 			if ok {
 				_ = unlock(f)
 			}
@@ -184,17 +177,16 @@ func LockRecorded(ctx context.Context, path string, timeout time.Duration) (rele
 	}
 }
 
-// suspicion keeps the dead holder record that a wait read at its last attempt. A lock is broken only after the same dead record is read
-// twice one poll apart: a holder that took the lock and has not written its record yet has written it by then, so its lock is never
-// broken. One wait breaks a lock once at most
+// suspicion tracks consecutive observations of a dead holder record before allowing a lock break.
+// Requiring two identical reads one poll apart avoids breaking a lock where a new holder has not finished writing its record.
 type suspicion struct {
-	// raw is the dead record from the last attempt, empty when that attempt did not read a dead record
+	// raw is the dead record JSON observed on the previous attempt, or empty if none.
 	raw string
-	// broke is true once the wait broke a lock
+	// broke limits a single LockRecorded wait to breaking at most one lock.
 	broke bool
 }
 
-// weigh takes the record that one attempt read, with its raw text, and reports whether the lock is due to be broken now
+// weigh records the latest observed Record and reports whether the lock should be broken.
 func (s *suspicion) weigh(record *Record, raw string) bool {
 	switch {
 	case s.broke || !Dead(record):
@@ -208,7 +200,7 @@ func (s *suspicion) weigh(record *Record, raw string) bool {
 	return false
 }
 
-// later returns the later of two moments
+// later returns the later of two timestamps.
 func later(a, b time.Time) time.Time {
 	if a.After(b) {
 		return a
@@ -216,10 +208,8 @@ func later(a, b time.Time) time.Time {
 	return b
 }
 
-// Dead reports whether the holder in a record has ended for certain: no process has its pid, the process with the pid is a zombie on
-// Linux, or the process with the pid started at another time than the record says. Every case the system cannot settle gives false, so a live
-// holder never loses its lock. These cases are a missing record, a pid out of range, a pid from another namespace, a process that this
-// process may not inspect, and a record or a system without a start time
+// Dead reports whether the process in r has definitely exited (missing PID, Linux zombie, or mismatched start time).
+// Ambiguous cases (nil record, out-of-range PID, foreign namespace, inaccessible process, or missing start time) return false.
 func Dead(r *Record) bool {
 	if r == nil || r.PID <= 0 || r.PID > math.MaxInt32 || !checkable(r.Namespace) {
 		return false
@@ -234,9 +224,7 @@ func Dead(r *Record) bool {
 	return start != *r.Ticks
 }
 
-// checkable reports whether a pid recorded in the namespace may be looked up here. A system without namespaces looks up every pid, and
-// so does a record without a namespace, because its holder could not read one either. A record from another namespace is never looked
-// up, and neither is a record with a namespace while this process cannot read its own
+// checkable reports whether a PID recorded under stamp belongs to the local PID namespace.
 func checkable(stamp string) bool {
 	local, has := namespace()
 	switch {
@@ -248,22 +236,22 @@ func checkable(stamp string) bool {
 	return stamp == local
 }
 
-// String describes the holder for a log line: the process and how long ago it took the lock
+// String formats the lock holder for diagnostics.
 func (r *Record) String() string {
 	if r == nil {
-		return "an unknown process that recorded nothing"
+		return "an unknown process without a lock record"
 	}
 	text := "process " + strconv.Itoa(r.PID)
 	if r.At <= 0 || r.At >= math.MaxInt64/1e9 {
 		return text
 	}
 	if age := time.Since(time.Unix(0, int64(r.At*1e9))); age >= 0 {
-		text += ", which took the lock " + strs.Rounded(age) + " ago"
+		text += " (acquired " + strs.Rounded(age) + " ago)"
 	}
 	return text
 }
 
-// holdRecorded writes this process's Record into the locked file and returns the release
+// holdRecorded writes the current process's Record into f and returns a release callback.
 func holdRecorded(f *os.File) func() {
 	pid := os.Getpid()
 	r := Record{At: float64(time.Now().UnixNano()) / 1e9, PID: pid}
@@ -275,8 +263,7 @@ func holdRecorded(f *os.File) func() {
 	return stamped(f, string(data))
 }
 
-// recorded reads the holder record in the lock file f past the pad byte, and returns the raw text along with the record. The record is
-// nil when the file has no record that gives a pid
+// recorded reads and unmarshals the holder Record from f past the leading pad byte.
 func recorded(f *os.File) (*Record, string) {
 	buf := make([]byte, recordMax)
 	n, _ := f.ReadAt(buf, 1)
@@ -288,8 +275,7 @@ func recorded(f *os.File) (*Record, string) {
 	return &r, string(raw)
 }
 
-// sameFile reports whether the path still points to the file that f has open, so a lock on f still keeps out every process that opens
-// the path
+// sameFile reports whether path still resolves to the same underlying file as f.
 func sameFile(f *os.File, path string) bool {
 	mine, err := f.Stat()
 	if err != nil {
@@ -299,9 +285,8 @@ func sameFile(f *os.File, path string) bool {
 	return err == nil && os.SameFile(mine, named)
 }
 
-// breakLock moves the lock file at path away when the path still points to the file that f has open and the file still keeps raw, a
-// dead holder's record. breakLock holds a lock file for the break meanwhile, so two processes never break one lock twice and never
-// remove a fresh file that another breaker made. It returns false when another process broke or replaced the file first
+// breakLock removes path under a sidecar break lock if path still matches f and still contains raw.
+// It returns false if another process already broke or replaced the lock file.
 func breakLock(f *os.File, path, raw string) (bool, error) {
 	release, ok, err := TryLock(path + breakEnding)
 	if err != nil || !ok {
@@ -320,28 +305,27 @@ func breakLock(f *os.File, path, raw string) (bool, error) {
 	return true, nil
 }
 
-// lockWait is one wait in the system for a lock, with its result.
+// lockWait tracks an in-flight OS blocking lock request and its result.
 type lockWait struct {
 	f    *os.File
 	done chan struct{}
 	err  error
-	// sys keeps what the system writes into during the wait, here on the heap with the wait
+	// sys stores OS-specific heap memory written asynchronously during the wait.
 	sys lockSys
 }
 
-// idleWaits stores, by path, the waits that callers no longer want.
+// idleWaits parks canceled lockWait instances by path for reuse by subsequent callers.
 var idleWaits = struct {
 	sync.Mutex
 	byPath map[string]*lockWait
 }{byPath: map[string]*lockWait{}}
 
-// shareLook is the pause between attempts at a lock on a share, where no wait is left in the system.
+// shareLook is the polling interval on remote or virtual filesystems where blocking locks may miss server notifications.
 const shareLook = 2 * time.Second
 
-// AwaitLock takes the lock at path, waiting in the system until its holder releases it.
-// On a share a blocking lock waits on a word from the server that can be lost, so there it asks again every shareLook.
+// AwaitLock acquires the lock at path, blocking in the kernel until released or polling every shareLook on remote mounts.
 func AwaitLock(ctx context.Context, path string) (release func(), err error) {
-	// The folder comes first, because statfs needs a folder that exists
+	// Ensure the parent directory exists before statfs/mount checks.
 	if err := os.MkdirAll(filepath.Dir(path), 0o777); err != nil {
 		return nil, err
 	}
@@ -381,7 +365,7 @@ func AwaitLock(ctx context.Context, path string) (release func(), err error) {
 	}
 }
 
-// pollLock takes the lock at path with an attempt every shareLook, until ctx is done.
+// pollLock polls TryLock at shareLook intervals until acquired or ctx is canceled.
 func pollLock(ctx context.Context, path string) (func(), error) {
 	for {
 		release, ok, err := TryLock(path)
@@ -398,7 +382,7 @@ func pollLock(ctx context.Context, path string) (func(), error) {
 	}
 }
 
-// park leaves a wait for the next caller, and releases its lock if none comes.
+// park saves an abandoned lockWait for reuse and unlocks/closes it if no caller claims it.
 func park(path string, w *lockWait) {
 	idleWaits.Lock()
 	parked := idleWaits.byPath[path] == nil
@@ -426,9 +410,8 @@ func park(path string, w *lockWait) {
 	}()
 }
 
-// OpenLocked opens the file at path, made with its folder when missing, and keeps its advisory lock until the file is closed. OpenLocked
-// waits for the lock when wait is true, and otherwise returns false while another process or handle holds the lock. It serves a lock file
-// that keeps its own data, which TryLock and Lock would overwrite
+// OpenLocked opens path (creating it and parent directories if missing) and acquires an advisory lock until closed.
+// Unlike TryLock and Lock, it preserves existing file contents. When wait is false, it returns false immediately on contention.
 func OpenLocked(path string, wait bool) (*os.File, bool, error) {
 	f, err := openLock(path)
 	if err != nil {
@@ -450,10 +433,8 @@ func OpenLocked(path string, wait bool) (*os.File, bool, error) {
 	}
 }
 
-// NewLocked makes the lock file at path with its folder and takes its advisory lock, which lasts until the file is closed. NewLocked
-// returns false, with the file removed again, when another handle took the lock while the file existed. A file already at the path is
-// never opened and gives an error that matches fs.ErrExist: a process that locks a file through one handle never opens a second handle,
-// because on some network file systems closing the second handle also releases the lock that the first handle took
+// NewLocked atomically creates a new lock file at path (failing with fs.ErrExist if it already exists) and acquires its lock.
+// Opening a second descriptor is avoided because closing it on some network filesystems releases the first descriptor's lock.
 func NewLocked(path string) (*os.File, bool, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o777); err != nil {
 		return nil, false, err
@@ -471,7 +452,7 @@ func NewLocked(path string) (*os.File, bool, error) {
 	return f, true, nil
 }
 
-// openLock opens the lock file at path, made with its folder when missing, and refuses a link planted at the path
+// openLock opens or creates path without following symlinks, creating missing parent directories.
 func openLock(path string) (*os.File, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o777); err != nil {
 		return nil, err
@@ -479,11 +460,10 @@ func openLock(path string) (*os.File, error) {
 	return os.OpenFile(path, os.O_RDWR|os.O_CREATE|noFollow, 0o666)
 }
 
-// hold stamps this process's pid in the locked file, so a process waiting on the file can report the holder, and returns the release
+// hold writes the current PID to f and returns an idempotent release function.
 func hold(f *os.File) func() { return stamped(f, strconv.Itoa(os.Getpid())) }
 
-// stamped writes text into the locked file after a pad byte, so a process waiting on the file can read the text while a Windows holder
-// locks the first byte. stamped returns the release, which clears the file before it unlocks and does nothing when called again
+// stamped writes text to f after a leading pad byte (so readers bypass Windows' locked byte 0) and returns an idempotent release function.
 func stamped(f *os.File, text string) func() {
 	if f.Truncate(0) == nil {
 		_, _ = f.WriteAt([]byte(" "+text+"\n"), 0)
@@ -498,8 +478,7 @@ func stamped(f *os.File, text string) func() {
 	}
 }
 
-// holder returns the pid that another live process stamped in a lock file, or zero when there is none. holder reads from offset one,
-// past the first byte, which a Windows holder locks
+// holder reads the PID stamped in path (starting at byte 1) if that process is still alive, or returns 0.
 func holder(path string) int {
 	f, err := os.Open(path)
 	if err != nil {
@@ -519,8 +498,7 @@ func holder(path string) int {
 	return pid
 }
 
-// TimeoutError is a lock wait that gave up once its timeout passed, with the pid that another live process stamped in the lock file,
-// zero when unknown
+// TimeoutError is returned when Lock exceeds its timeout, optionally identifying the holding PID.
 type TimeoutError struct {
 	Path    string
 	Timeout time.Duration
@@ -528,15 +506,15 @@ type TimeoutError struct {
 }
 
 func (e *TimeoutError) Error() string {
-	msg := "The lock file " + e.Path + " is locked by another process"
+	msg := "Lock file " + e.Path + " is in use by another process"
 	if e.Timeout > 0 {
-		msg = "The lock file " + e.Path + " stayed locked by another process for " + strs.About(e.Timeout)
+		msg = "Lock file " + e.Path + " remained locked by another process for " + strs.About(e.Timeout)
 	}
 	if e.Holder > 0 {
-		msg += ", probably process " + strconv.Itoa(e.Holder)
+		msg += " (PID " + strconv.Itoa(e.Holder) + ")"
 	}
-	return msg + ". Try again once that process finishes."
+	return msg + ". Wait for that process to finish and retry."
 }
 
-// Unwrap lets errors.Is match os.ErrDeadlineExceeded
+// Unwrap allows errors.Is to match os.ErrDeadlineExceeded.
 func (e *TimeoutError) Unwrap() error { return os.ErrDeadlineExceeded }

@@ -20,7 +20,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Your instructions of every session and your rules, as the agent's notes. A rule that holds for some files alone said so
+// memory imports CLAUDE.md and global rules as agent notes, noting project-level CLAUDE.md files left in place.
 func (r *reading) memory() {
 	path := filepath.Join(r.root, "CLAUDE.md")
 	if text, err := migrate.ReadText(path); err == nil {
@@ -52,11 +52,11 @@ func (r *reading) memory() {
 		thing := migrate.Thing{Key: "memory/rules/" + filepath.ToSlash(rel), Title: "Rule " + filepath.ToSlash(rel), From: fsx.Tilde(path),
 			Option: optMemory, Value: migrate.Memory{Entries: entries}}
 		if paths := migrate.Texts(fields["paths"]); len(paths) > 0 {
-			thing.Note = "Claude Code kept it for " + strings.Join(paths, ", ") + " alone; here the agent keeps it in mind always."
+			thing.Note = "Scoped to " + strings.Join(paths, ", ") + " in Claude Code; applies globally in icebath."
 		}
 		r.add(thing)
 	}
-	// The instructions of each project stay with it, where the agent reads them as it works there
+	// Project CLAUDE.md files stay in their repositories where the agent reads them automatically.
 	var projects []string
 	for _, project := range slices.Sorted(maps.Keys(migrate.Table(r.state, "projects"))) {
 		if fsx.IsFile(filepath.Join(project, "CLAUDE.md")) || fsx.IsFile(filepath.Join(project, ".claude", "CLAUDE.md")) {
@@ -64,20 +64,19 @@ func (r *reading) memory() {
 		}
 	}
 	if len(projects) > 0 {
-		r.note("CLAUDE.md files stay in their projects, where the agent reads them: " + strings.Join(projects, ", ") + ".")
+		r.note("Project CLAUDE.md files remain in their project directories where the agent reads them: " + strings.Join(projects, ", ") + ".")
 	}
 }
 
-// Name of the provider of an endpoint of its own the settings send Claude Code to
+// Provider name for a custom Claude Code ANTHROPIC_BASE_URL endpoint.
 const endpoint = "claude-code-endpoint"
 
-// The variables of its settings
+// env returns the configured environment variable map from settings.
 func (r *reading) env() map[string]string {
 	return migrate.Strings(r.settings["env"])
 }
 
-// provider returns the provider for Claude Code's model: Bedrock or Vertex when its settings turn them on, its own endpoint when the
-// settings set a base URL, otherwise Anthropic.
+// provider selects the provider implied by Claude Code settings (Bedrock, Vertex, custom endpoint, or Anthropic).
 func (r *reading) provider() string {
 	env := r.env()
 	switch {
@@ -121,9 +120,9 @@ func (r *reading) model() {
 	} else if migrate.Truth(r.settings["alwaysThinkingEnabled"]) {
 		effort = "medium"
 	}
-	// The endpoint comes before the model that goes through it, and before its key, which lands as its account
+	// Add the custom endpoint provider before the model and key entries that reference it.
 	if address := strings.TrimSpace(env["ANTHROPIC_BASE_URL"]); address != "" && r.provider() == endpoint {
-		r.add(migrate.Thing{Key: "provider/" + endpoint, Title: "Endpoint of Claude Code", From: r.from("env", "ANTHROPIC_BASE_URL"),
+		r.add(migrate.Thing{Key: "provider/" + endpoint, Title: "Claude Code endpoint", From: r.from("env", "ANTHROPIC_BASE_URL"),
 			Option: optModel, Value: migrate.Provider{Name: endpoint, Title: "Claude Code endpoint", Address: address, API: "anthropic",
 				KeyHeader: keyHeader(env)}})
 	}
@@ -140,12 +139,12 @@ func (r *reading) model() {
 		Value: migrate.Model{Provider: r.provider(), Name: name, Effort: effort}})
 }
 
-// Its API key, of its state or of its settings, and the keys its settings hold for anything else
+// keys imports API keys and secret environment variables from Claude Code state and settings.
 func (r *reading) keys() {
 	env := r.env()
 	address := strings.TrimSpace(env["ANTHROPIC_BASE_URL"])
 	if key := migrate.Text(r.state["primaryApiKey"]); key != "" {
-		r.add(migrate.Thing{Key: "provider/anthropic/key", Title: "Your Anthropic API key", From: fsx.Tilde(r.statePath) + ", primaryApiKey",
+		r.add(migrate.Thing{Key: "provider/anthropic/key", Title: "Anthropic API key", From: fsx.Tilde(r.statePath) + ", primaryApiKey",
 			Option: optKeys, Secret: true, Value: migrate.Provider{Name: "anthropic", Variable: "ANTHROPIC_API_KEY", Key: key}})
 	}
 	taken := map[string]bool{}
@@ -155,9 +154,9 @@ func (r *reading) keys() {
 			continue
 		}
 		if address != "" && r.provider() == endpoint {
-			// The key the endpoint takes, its token first as Claude Code sends it first
+			// Prefer ANTHROPIC_AUTH_TOKEN over ANTHROPIC_API_KEY, matching Claude Code precedence.
 			if !taken["endpoint"] {
-				r.add(migrate.Thing{Key: "provider/" + endpoint + "/key", Title: "Key of the endpoint of Claude Code", From: r.from("env", variable),
+				r.add(migrate.Thing{Key: "provider/" + endpoint + "/key", Title: "Claude Code endpoint key", From: r.from("env", variable),
 					Option: optKeys, Secret: true, Value: migrate.Provider{Name: endpoint, Address: address, API: "anthropic", Key: key,
 						KeyHeader: keyHeader(env)}})
 			}
@@ -165,7 +164,7 @@ func (r *reading) keys() {
 			continue
 		}
 		if variable == "ANTHROPIC_API_KEY" {
-			r.add(migrate.Thing{Key: "provider/anthropic/env-key", Title: "Anthropic API key of its settings", From: r.from("env", variable),
+			r.add(migrate.Thing{Key: "provider/anthropic/env-key", Title: "Anthropic API key from settings", From: r.from("env", variable),
 				Option: optKeys, Secret: true, Value: migrate.Provider{Name: "anthropic", Variable: variable, Key: key}})
 			taken[variable] = true
 		}
@@ -178,12 +177,11 @@ func (r *reading) keys() {
 			Value: migrate.Variable{Name: name, Value: env[name], Secret: true}})
 	}
 	if helper := migrate.Text(r.settings["apiKeyHelper"]); helper != "" {
-		r.left("Claude Code ran " + helper + " for its key; give the key on the Providers page, or keep it in ANTHROPIC_API_KEY.")
+		r.left("Claude Code used apiKeyHelper (" + helper + "); configure the key on the Providers page or set ANTHROPIC_API_KEY.")
 	}
 }
 
-// Header Claude Code sends the endpoint's key in: a bearer token for ANTHROPIC_AUTH_TOKEN, which it reads first, x-api-key for
-// ANTHROPIC_API_KEY, and empty when neither is set
+// keyHeader returns the HTTP authentication header name matching configured Claude Code env credentials.
 func keyHeader(env map[string]string) string {
 	switch {
 	case strings.TrimSpace(env["ANTHROPIC_AUTH_TOKEN"]) != "":
@@ -194,22 +192,21 @@ func keyHeader(env map[string]string) string {
 	return ""
 }
 
-// Whether a variable holds a key, a token or a password, by its name
+// secretName reports whether name looks like an API key, token, or password variable.
 func secretName(name string) bool {
 	return config.Credential(name) || redact.SecretName(name) || migrate.SecretKey(name)
 }
 
-// Whether a variable of its settings is one this reading takes in its own way
+// handled reports whether name is processed directly by a specialized importer step.
 func handled(name string) bool {
 	return slices.Contains([]string{"ANTHROPIC_MODEL", "ANTHROPIC_BASE_URL", "MAX_THINKING_TOKENS", "CLAUDE_CODE_USE_BEDROCK",
 		"CLAUDE_CODE_USE_VERTEX", "BASH_DEFAULT_TIMEOUT_MS"}, name)
 }
 
-// Variables only Claude Code reads, by how their names start
+// Environment variable prefixes specific to Claude Code.
 var own = []string{"CLAUDE_", "ANTHROPIC_", "DISABLE_", "ENABLE_", "MCP_", "BASH_", "MAX_", "OTEL_", "USE_BUILTIN_RIPGREP", "VERTEX_REGION_"}
 
-// signIn adds a Claude account that uses Claude Code's saved sign-in, when this computer has that sign-in: Claude Code's credentials
-// file, or on macOS the account in Claude Code's state file, with the sign-in in the keychain.
+// signIn adds an Anthropic account backed by Claude Code's existing credentials file or macOS keychain entry.
 func (r *reading) signIn() {
 	credentials := filepath.Join(r.root, ".credentials.json")
 	from := ""
@@ -221,17 +218,16 @@ func (r *reading) signIn() {
 	default:
 		return
 	}
-	r.add(migrate.Thing{Key: "provider/anthropic/claude-code", Title: "Claude sign-in of Claude Code", From: from, Option: optSignIn,
+	r.add(migrate.Thing{Key: "provider/anthropic/claude-code", Title: "Claude Code sign-in", From: from, Option: optSignIn,
 		Value: migrate.Provider{Name: "anthropic", Title: "Claude Code sign-in", SignIn: title},
-		Note:  "The account uses the sign-in where Claude Code keeps it, renewed as Claude Code renews it; nothing of it is copied."})
+		Note:  "Reuses the stored Claude Code sign-in and token refreshes in place without copying credentials."})
 }
 
-// Takes the variables of its settings that hold no key: the time limit of its commands as the one here, those something here reads, and
-// those only Claude Code reads left
+// variables imports non-secret settings env vars and command timeouts, noting Claude Code-only variables skipped.
 func (r *reading) variables() {
 	env := r.env()
 	if ms, ok := migrate.Number(env["BASH_DEFAULT_TIMEOUT_MS"]); ok && ms >= 1000 {
-		r.add(migrate.Thing{Key: "setting/" + terminalconfig.Timeout, Title: "Time a command may take", From: r.from("env", "BASH_DEFAULT_TIMEOUT_MS"),
+		r.add(migrate.Thing{Key: "setting/" + terminalconfig.Timeout, Title: "Command timeout", From: r.from("env", "BASH_DEFAULT_TIMEOUT_MS"),
 			Option: optVariables, Value: migrate.Setting{Key: terminalconfig.Timeout, Value: int(ms / 1000)}})
 	}
 	var only []string
@@ -247,11 +243,11 @@ func (r *reading) variables() {
 			Value: migrate.Variable{Name: name, Value: env[name]}})
 	}
 	if len(only) > 0 {
-		r.left("Variables only Claude Code reads: " + strings.Join(only, ", ") + ".")
+		r.left("Claude Code-only environment variables skipped: " + strings.Join(only, ", ") + ".")
 	}
 }
 
-// Reads the command a rule of Claude Code names: Bash alone for every command, Bash(command) for one, a trailing :* for any arguments
+// command extracts a terminal command allow/deny pattern from a Claude Code Bash(...) permission rule.
 func command(rule string) (string, bool) {
 	rule = strings.TrimSpace(rule)
 	if rule == "Bash" || rule == "Bash(*)" {
@@ -268,7 +264,7 @@ func command(rule string) (string, bool) {
 	return inner, inner != ""
 }
 
-// The site of a rule of Claude Code's web fetches, WebFetch(domain:example.com)
+// domain extracts a domain from a Claude Code WebFetch(domain:...) rule.
 func domain(rule string) (string, bool) {
 	inner, ok := strings.CutPrefix(strings.TrimSpace(rule), "WebFetch(domain:")
 	if !ok || !strings.HasSuffix(inner, ")") {
@@ -278,8 +274,7 @@ func domain(rule string) (string, bool) {
 	return site, site != ""
 }
 
-// Rules of the commands it ran without asking and of those it never ran, the sites it never fetched as the web blocklist, rules of MCP
-// servers and tools with the servers. What it asked before running, which icebath asks too, said
+// permissions imports Bash allow/deny rules, WebFetch domain blocks, and MCP denial rules.
 func (r *reading) permissions() {
 	permissions := migrate.Table(r.settings, "permissions")
 	var other, asked []string
@@ -298,7 +293,7 @@ func (r *reading) permissions() {
 						thing.Title = "Never run " + pattern
 					}
 					if pattern == "*" {
-						thing.Note = "It stands for every command, as Bash alone did in Claude Code."
+						thing.Note = "Matches all commands, equivalent to Bash in Claude Code."
 					}
 					r.add(thing)
 				}
@@ -319,27 +314,24 @@ func (r *reading) permissions() {
 			other = append(other, rule)
 		}
 		if len(sites) > 0 {
-			r.add(migrate.Thing{Key: "setting/" + webconfig.BlocklistDomains, Title: "Sites never opened", From: r.from("permissions", "deny"),
+			r.add(migrate.Thing{Key: "setting/" + webconfig.BlocklistDomains, Title: "Blocked domains", From: r.from("permissions", "deny"),
 				Option: optPermissions, Value: migrate.Setting{Key: webconfig.BlocklistDomains, Value: sites, Add: true}})
-			r.add(migrate.Thing{Key: "setting/" + webconfig.BlocklistEnabled, Title: "Blocklist of sites on", From: r.from("permissions", "deny"),
+			r.add(migrate.Thing{Key: "setting/" + webconfig.BlocklistEnabled, Title: "Enable domain blocklist", From: r.from("permissions", "deny"),
 				Option: optPermissions, Value: migrate.Setting{Key: webconfig.BlocklistEnabled, Value: true}})
 		}
 	}
 	if len(asked) > 0 {
-		r.note("Claude Code asked before " + strings.Join(asked, ", ") + "; icebath asks before every command it is not told to run, so they " +
-			"ask here too.")
+		r.note("Claude Code prompted before " + strings.Join(asked, ", ") + "; icebath prompts before all unapproved commands by default.")
 	}
 	if len(other) > 0 {
-		r.left("Rules of its other tools, such as the files it may read and write, which approvals here do not gate: " +
-			strings.Join(other, ", ") + ".")
+		r.left("Non-shell tool permission rules are not gated by command approvals in icebath: " + strings.Join(other, ", ") + ".")
 	}
 	if dirs := migrate.Texts(permissions["additionalDirectories"]); len(dirs) > 0 {
-		r.left("Folders beyond the project it could work in (" + strings.Join(dirs, ", ") + "): the agent here works in any folder you give it.")
+		r.left("Additional directories (" + strings.Join(dirs, ", ") + ") are unnecessary; the agent can access any directory you specify.")
 	}
 }
 
-// Its permission mode as the approval mode: every command at once when it skipped asking, otherwise asking before risky commands. Its plan
-// mode, which only reads, has no mode here
+// approvals maps Claude Code defaultMode to the icebath approval mode.
 func (r *reading) approvals() {
 	mode := migrate.Text(migrate.Table(r.settings, "permissions")["defaultMode"])
 	mapped := map[string]string{"bypassPermissions": approvalsconfig.Off, "default": approvalsconfig.Manual,
@@ -348,24 +340,24 @@ func (r *reading) approvals() {
 	case mode == "":
 		return
 	case mapped == "":
-		r.left("Its permission mode " + mode + ", which has no approval mode here.")
+		r.left("Permission mode " + mode + " has no matching approval mode in icebath.")
 		return
 	}
-	r.add(migrate.Thing{Key: "setting/" + approvalsconfig.Mode, Title: "Asking before risky commands", From: r.from("permissions", "defaultMode"),
+	r.add(migrate.Thing{Key: "setting/" + approvalsconfig.Mode, Title: "Approval mode", From: r.from("permissions", "defaultMode"),
 		Option: optApprovals, Value: migrate.Setting{Key: approvalsconfig.Mode, Value: mapped}})
 }
 
-// Hook points of the events of Claude Code
+// Mapping from Claude Code hook events to icebath hook points.
 var events = map[string]string{"PreToolUse": hooks.PreToolCall, "PostToolUse": hooks.PostToolCall, "UserPromptSubmit": hooks.PreLLMCall,
 	"Stop": hooks.SessionEnd, "SubagentStop": hooks.SubagentStop, "SubagentStart": hooks.SubagentStart, "SessionStart": hooks.SessionStart,
 	"SessionEnd": hooks.SessionFinalize, "Notification": hooks.HumanInputRequest, "PermissionRequest": hooks.PreApprovalRequest}
 
-// Names of the tools of Claude Code as icebath names its own
+// Mapping from Claude Code tool names to icebath tool names.
 var tools = map[string]string{"Bash": "terminal", "Read": "read_file", "Write": "write_file", "Edit": "patch", "MultiEdit": "patch",
 	"NotebookEdit": "patch", "Glob": "search_files", "Grep": "search_files", "WebFetch": "web_extract", "WebSearch": "web_search",
 	"Task": "delegate_task", "Agent": "delegate_task", "TodoWrite": "todo"}
 
-// Turns a matcher of Claude Code's tools into one of icebath's: each name it lists the tool of icebath it stands for, every tool for none
+// matcher translates a Claude Code tool matcher pattern to icebath tool names.
 func matcher(text string) string {
 	text = strings.TrimSpace(text)
 	if text == "" || text == "*" || text == ".*" {
@@ -384,14 +376,12 @@ func matcher(text string) string {
 	return strings.Join(out, "|")
 }
 
-// Text quoted as one word of a shell
+// quoted wraps text in single quotes for sh -c / bash -c invocation.
 func quoted(text string) string {
 	return "'" + strings.ReplaceAll(text, "'", `'\''`) + "'"
 }
 
-// The command of a hook of Claude Code as a hook here runs it: the folders of its plugin in place of the variables that name them, and one
-// that uses what a shell gives, such as pipes or variables, run by a shell, with CLAUDE_PROJECT_DIR the folder it runs in as Claude Code set
-// it
+// hookCommand wraps Claude Code hook commands that use shell syntax or CLAUDE_PROJECT_DIR in a shell invocation.
 func (r *reading) hookCommand(command string, plugin *installed) string {
 	command = strings.TrimSpace(command)
 	if plugin != nil {
@@ -408,26 +398,25 @@ func (r *reading) hookCommand(command string, plugin *installed) string {
 	}
 	shell := "sh"
 	if runtime.GOOS == "windows" {
-		// Claude Code runs its hooks with the bash of Git for Windows there
+		// Claude Code runs hooks via Git Bash on Windows.
 		shell = "bash"
 	}
 	return shell + " -c " + quoted(script)
 }
 
-// First characters of a digest, which tell things of one kind apart in their keys
+// short returns a 12-character digest prefix for migration item keys.
 func short(digest string) string {
 	return digest[:min(12, len(digest))]
 }
 
-// Reads the hooks of a table of them, as Claude Code's settings and its plugins write them: each event a list of matchers, each with its
-// hooks. For a plugin's, nil for your own, the plugin's folders in place of the variables that name them and its name in the key of each
+// hooks imports command hooks from settings or plugin hook definitions.
 func (r *reading) hooks(holder map[string]any, from, option string, plugin *installed) {
 	table := migrate.Table(holder, "hooks")
 	if len(table) == 0 {
 		return
 	}
 	if migrate.Truth(r.settings["disableAllHooks"]) {
-		r.note("Claude Code had its hooks off, so they stay out.")
+		r.note("Hooks are disabled in Claude Code settings; skipping.")
 		return
 	}
 	for _, event := range slices.Sorted(maps.Keys(table)) {
@@ -443,10 +432,10 @@ func (r *reading) hooks(holder map[string]any, from, option string, plugin *inst
 				text := migrate.Text(hook["command"])
 				switch {
 				case !known:
-					r.left("The " + event + " hook has no matching icebath event: " + text + ".")
+					r.left("Hook event " + event + " has no matching icebath event: " + text + ".")
 					continue
 				case kind != "" && kind != "command":
-					r.left("The " + event + " hook asks the model instead of running a command, and icebath hooks only run commands.")
+					r.left("Skipped prompt-based " + event + " hook; icebath hooks only execute commands.")
 					continue
 				case text == "":
 					continue
@@ -461,17 +450,17 @@ func (r *reading) hooks(holder map[string]any, from, option string, plugin *inst
 				key := "hook/" + point + "/" + short(migrate.Digest(value))
 				name := event + " hook"
 				if plugin != nil {
-					key, name = "hook/"+migrate.Slug(plugin.name, "plugin")+"/"+point+"/"+short(migrate.Digest(value)), name+" from the plugin "+
+					key, name = "hook/"+migrate.Slug(plugin.name, "plugin")+"/"+point+"/"+short(migrate.Digest(value)), name+" from plugin "+
 						plugin.name
 				}
 				r.add(migrate.Thing{Key: key, Title: name, From: from + "." + event, Option: option, Value: value,
-					Note: "It is handed icebath's events in the shape Claude Code's hooks read, the tools by icebath's names."})
+					Note: "Receives icebath events formatted for Claude Code hooks, using icebath tool names."})
 			}
 		}
 	}
 }
 
-// Settings of Claude Code read above, and those that are only its own: everything else of its settings, which has no place here, said
+// unmapped records Claude Code settings keys that have no equivalent in icebath.
 func (r *reading) unmapped() {
 	read := []string{"$schema", "model", "env", "permissions", "hooks", "enabledPlugins", "apiKeyHelper", "alwaysThinkingEnabled",
 		"mcpServers", "enableAllProjectMcpServers", "enabledMcpjsonServers", "disabledMcpjsonServers", "disableAllHooks", "extraKnownMarketplaces"}
@@ -482,6 +471,6 @@ func (r *reading) unmapped() {
 		}
 	}
 	if len(rest) > 0 {
-		r.left(fmt.Sprintf("Settings of Claude Code alone, such as its look and its status line: %s.", strings.Join(rest, ", ")))
+		r.left(fmt.Sprintf("Claude Code-specific settings skipped: %s.", strings.Join(rest, ", ")))
 	}
 }

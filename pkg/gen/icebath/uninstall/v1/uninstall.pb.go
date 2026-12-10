@@ -21,15 +21,14 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// What an uninstall removes
+// Scope of data and binaries to uninstall.
 type Scope struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// program: icebath and what installing it left, the data staying; everything: icebath and the data of the profiles chosen; data: the data
-	// of the profiles chosen, icebath staying
+	// Removal mode: "program" (binaries only), "everything" (binaries and selected profile data), or "data" (selected profile data only).
 	Mode string `protobuf:"bytes,1,opt,name=mode,proto3" json:"mode,omitempty"`
-	// Profiles whose data goes, by name. None with every_profile
+	// Profile names to remove; ignored when every_profile is true.
 	Profiles []string `protobuf:"bytes,2,rep,name=profiles,proto3" json:"profiles,omitempty"`
-	// The data of every profile and what they share
+	// If true, includes all profiles and shared data.
 	EveryProfile  bool `protobuf:"varint,3,opt,name=every_profile,json=everyProfile,proto3" json:"every_profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -86,21 +85,21 @@ func (x *Scope) GetEveryProfile() bool {
 	return false
 }
 
-// One thing of icebath an uninstall finds on the computer
+// Host artifact discovered during uninstall planning.
 type Item struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What it is and where, as a user reads them
+	// Display title and location path.
 	Title string `protobuf:"bytes,1,opt,name=title,proto3" json:"title,omitempty"`
 	Where string `protobuf:"bytes,2,opt,name=where,proto3" json:"where,omitempty"`
-	// Profile it is of, empty for one of the whole installation
+	// Owning profile name, or empty for installation-wide items.
 	Profile string `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
-	// It runs, so it is stopped before anything is removed
+	// True if the item is currently running and must be stopped before removal.
 	Runs bool `protobuf:"varint,4,opt,name=runs,proto3" json:"runs,omitempty"`
-	// It goes in the uninstall planned
+	// True if scheduled for removal under the current plan.
 	Goes bool `protobuf:"varint,5,opt,name=goes,proto3" json:"goes,omitempty"`
-	// Why it stays, empty when it goes
+	// Reason the item is preserved, or empty if scheduled for removal.
 	Kept string `protobuf:"bytes,6,opt,name=kept,proto3" json:"kept,omitempty"`
-	// It belongs to the program, to data, or to both
+	// Classification flags indicating program binary vs. user data ownership.
 	Program       bool `protobuf:"varint,7,opt,name=program,proto3" json:"program,omitempty"`
 	Data          bool `protobuf:"varint,8,opt,name=data,proto3" json:"data,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -196,8 +195,7 @@ func (x *Item) GetData() bool {
 type PlanRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Scope *Scope                 `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
-	// Process of the terminal that asks, with its start time, which the plan leaves out of the processes it ends when it runs on the same
-	// computer
+	// Requesting client PID and process start time, excluded from processes to terminate when running on the same host.
 	Pid           int64 `protobuf:"varint,2,opt,name=pid,proto3" json:"pid,omitempty"`
 	Start         int64 `protobuf:"varint,3,opt,name=start,proto3" json:"start,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -257,14 +255,14 @@ func (x *PlanRequest) GetStart() int64 {
 
 type PlanResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The scope as checked, every profile when each was named
+	// Normalized scope (every_profile is set when all profiles are selected).
 	Scope *Scope `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
-	// Name of the computer the uninstall is of, empty for one that has none, and the word a user types to confirm the uninstall
+	// Hostname of the machine being uninstalled (empty if unavailable) and the required confirmation string.
 	Computer string `protobuf:"bytes,2,opt,name=computer,proto3" json:"computer,omitempty"`
 	Confirm  string `protobuf:"bytes,3,opt,name=confirm,proto3" json:"confirm,omitempty"`
-	// The terminal that asked runs in the server's own process
+	// True if the requesting client runs inside the server process.
 	Here bool `protobuf:"varint,4,opt,name=here,proto3" json:"here,omitempty"`
-	// Every profile, the default one first
+	// Available profile names, with the default profile first.
 	Profiles      []string `protobuf:"bytes,5,rep,name=profiles,proto3" json:"profiles,omitempty"`
 	Items         []*Item  `protobuf:"bytes,6,rep,name=items,proto3" json:"items,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -346,10 +344,9 @@ func (x *PlanResponse) GetItems() []*Item {
 type RunRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Scope *Scope                 `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
-	// The word typed to confirm the uninstall
+	// Confirmation string matching PlanResponse.confirm.
 	Confirm string `protobuf:"bytes,2,opt,name=confirm,proto3" json:"confirm,omitempty"`
-	// Process of the terminal that asks, with its start time, which the uninstall spares until the terminal closed when it runs on the same
-	// computer
+	// Requesting client PID and process start time, deferred from termination until the client exits when on the same host.
 	Pid           int64 `protobuf:"varint,3,opt,name=pid,proto3" json:"pid,omitempty"`
 	Start         int64 `protobuf:"varint,4,opt,name=start,proto3" json:"start,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -414,15 +411,15 @@ func (x *RunRequest) GetStart() int64 {
 	return 0
 }
 
-// What became of one thing in an uninstall
+// Outcome for a single item during uninstallation.
 type Done struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Title   string                 `protobuf:"bytes,1,opt,name=title,proto3" json:"title,omitempty"`
 	Where   string                 `protobuf:"bytes,2,opt,name=where,proto3" json:"where,omitempty"`
 	Profile string                 `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
-	// stopped, removed, later (once icebath closed), kept or failed
+	// Result status: stopped, removed, later (deferred until exit), kept, or failed.
 	Outcome string `protobuf:"bytes,4,opt,name=outcome,proto3" json:"outcome,omitempty"`
-	// Why it stays, what failed, or what happens once icebath closed
+	// Explanation for kept, failed, or deferred items.
 	Why           string `protobuf:"bytes,5,opt,name=why,proto3" json:"why,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -493,18 +490,18 @@ func (x *Done) GetWhy() string {
 	return ""
 }
 
-// What an uninstall did
+// Final summary of the completed uninstall run.
 type Account struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Scope *Scope                 `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
 	Done  []*Done                `protobuf:"bytes,2,rep,name=done,proto3" json:"done,omitempty"`
-	// File the program that finishes once icebath closed writes what it did to, empty when nothing waits for that
+	// Output file path written by the post-exit cleanup helper, or empty if no deferred steps exist.
 	Later string `protobuf:"bytes,3,opt,name=later,proto3" json:"later,omitempty"`
-	// The server ends now that it told the account
+	// True if the server process will shut down immediately after sending this summary.
 	Ends bool `protobuf:"varint,4,opt,name=ends,proto3" json:"ends,omitempty"`
-	// The terminal that asked runs in the server's own process, which ends as the terminal closes
+	// True if the requesting client runs in-process and will exit alongside the server.
 	Here bool `protobuf:"varint,5,opt,name=here,proto3" json:"here,omitempty"`
-	// Words for the user once it ended, such as how to install icebath again
+	// Follow-up notes for the user (such as reinstallation instructions).
 	Notes         []string `protobuf:"bytes,6,rep,name=notes,proto3" json:"notes,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -663,17 +660,17 @@ type isEvent_Kind interface {
 }
 
 type Event_Step struct {
-	// What the uninstall does now
+	// Current uninstallation step description.
 	Step string `protobuf:"bytes,1,opt,name=step,proto3,oneof"`
 }
 
 type Event_Done struct {
-	// What became of one thing
+	// Per-item completion status.
 	Done *Done `protobuf:"bytes,2,opt,name=done,proto3,oneof"`
 }
 
 type Event_Account struct {
-	// The account, once the uninstall ended
+	// Final summary emitted when uninstallation completes.
 	Account *Account `protobuf:"bytes,3,opt,name=account,proto3,oneof"`
 }
 

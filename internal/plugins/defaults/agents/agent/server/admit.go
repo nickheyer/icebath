@@ -28,24 +28,22 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// resumedNote is the user note that resume appends when it runs a turn again that was cut short when its process stopped.
+// resumedNote is appended as a user note when resuming a turn interrupted by shutdown.
 const resumedNote = "[System note: Your previous turn was interrupted mid-run when icebath stopped. Continue it from where it left off.]"
 
-// ledger makes a run's writes to the store in the order they were asked, outside the run's locks, for example its admissions or its
-// notices.
+// ledger serializes store writes for a run (such as admissions and notices) outside the run's locks.
 type ledger struct {
 	mu      sync.Mutex
 	pending []func(ctx context.Context, store sessions.Store)
 	running bool
-	// Closed once the writes asked so far are made, for whoever waits on them. nil while nobody waits
+	// Closed when all writes queued so far complete (nil when no caller is waiting).
 	quiet chan struct{}
-	// The row of the admission ledger each input admitted through these writes got, by the key the run knows the input by, and what the
-	// admission ledger answered an input it did not admit. Both are read and written with mu held
+	// Maps each input key to its admission ledger row ID or admission error, guarded by mu.
 	rows    map[string]string
 	refused map[string]error
 }
 
-// settled waits until every write asked so far in the ledger is made.
+// settled blocks until all writes currently queued in the ledger complete.
 func (l *ledger) settled(ctx context.Context) error {
 	l.mu.Lock()
 	if !l.running {
@@ -65,8 +63,7 @@ func (l *ledger) settled(ctx context.Context) error {
 	}
 }
 
-// kept records what the admission ledger answered the input with the key: the row it admitted the input under, or why it did not. The
-// answer takes the place of the one kept before.
+// kept records the admission ledger outcome for key (either the row ID or error), replacing any prior entry.
 func (l *ledger) kept(key, row string, failure error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -85,15 +82,14 @@ func (l *ledger) kept(key, row string, failure error) {
 	delete(l.refused, key)
 }
 
-// known returns the row the admission ledger admitted the input with the key under, and what it answered an input it did not admit.
-// Both are empty for an input this ledger never admitted.
+// known returns the admission ledger row ID or error recorded for key, or empty and nil if not recorded.
 func (l *ledger) known(key string) (string, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.rows[key], l.refused[key]
 }
 
-// forget drops what the ledger knows of the input with the key, once the input left the queue or its turn settled.
+// forget removes key from the ledger's in-memory admission tracking.
 func (l *ledger) forget(key string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -101,14 +97,12 @@ func (l *ledger) forget(key string) {
 	delete(l.refused, key)
 }
 
-// writeAdmission writes the run's admission change after those asked before it, in the background where Close waits for it.
+// writeAdmission queues a store write on the run's admission ledger.
 func (a *Agent) writeAdmission(r *run, write func(ctx context.Context, store sessions.Store)) {
 	a.writeIn(&r.ledger, write)
 }
 
-// writeIn makes the write after every earlier write in the ledger, where no in-memory lock is held (outside), so the caller may hold the
-// run's locks: in the background where Close waits for it, and while icebath closes at once in a caller that holds none. The writes left
-// once Close waits for none are dropped.
+// writeIn queues write to run sequentially outside in-memory locks. During Close it runs synchronously if unheld or drops writes after drain.
 func (a *Agent) writeIn(l *ledger, write func(ctx context.Context, store sessions.Store)) {
 	l.mu.Lock()
 	l.pending = append(l.pending, write)
@@ -118,7 +112,7 @@ func (a *Agent) writeIn(l *ledger, write func(ctx context.Context, store session
 	if !start {
 		return
 	}
-	// settle ends the writes once the ledger is empty, or drops the writes left, and releases whoever waits on them
+	// Clear remaining writes on drop or finish the active batch and wake any waiters.
 	settle := func(drop bool) bool {
 		l.mu.Lock()
 		defer l.mu.Unlock()
@@ -151,33 +145,30 @@ func (a *Agent) writeIn(l *ledger, write func(ctx context.Context, store session
 	}
 }
 
-// inputKey returns the key a run knows an admitted input by: the principal that sent it and its request id, which name its row of the
-// admission ledger in the session it waits in. A key stays the same when a reset or a summary moves the queued input to the next session
-// of the conversation, and every process that reads the row makes the same key from it.
+// inputKey builds a stable key from principal and request ID that identifies an admitted input across resets and compactions.
 func inputKey(principal authority.Principal, request string) string {
 	return string(principal) + "\x00" + request
 }
 
-// keyed returns the principal and the request id an input key names, and false for a text no admission made.
+// keyed splits an input key into its principal and request ID, returning false if malformed.
 func keyed(key string) (authority.Principal, string, bool) {
 	principal, request, ok := strings.Cut(key, "\x00")
 	return authority.Principal(principal), request, ok && principal != "" && request != ""
 }
 
-// keyOf returns the key of the input a ledger row holds.
+// keyOf returns the input key for an admission ledger row.
 func keyOf(row authority.Admission) string {
 	return inputKey(row.Principal, row.Request)
 }
 
 const (
-	// epochInstance names the runs of this process that write the admission ledger to a reader of the epochs, such as the doctor report
+	// epochInstance identifies this agent process in admission epochs (e.g. for doctor reports).
 	epochInstance = "agent"
-	// epochTries caps the writes one ledger verb makes when another begin of this process retired the epoch it read
+	// epochTries caps retries when another process startup retires the active epoch.
 	epochTries = 3
 )
 
-// ledgerEpoch returns the live epoch of this process on the store, and begins one when the process holds none. Beginning an epoch takes
-// over the work of every process that stopped, so the turns those processes left started read as cut short after it.
+// ledgerEpoch returns the current active epoch for the store, starting a new epoch if none exists.
 func ledgerEpoch(ctx context.Context, store sessions.Store) (authority.Epoch, error) {
 	epochs := store.Epochs()
 	epoch, ok, err := epochs.CurrentEpoch(ctx)
@@ -187,8 +178,7 @@ func ledgerEpoch(ctx context.Context, store sessions.Store) (authority.Epoch, er
 	return epochs.BeginEpoch(ctx, epochInstance)
 }
 
-// fenced runs a ledger verb under the live epoch of this process, and again under the next live epoch when another begin of this
-// process retired the epoch the verb ran under.
+// fenced executes verb under the active epoch and retries if a concurrent epoch start causes ErrStaleEpoch.
 func fenced[T any](ctx context.Context, store sessions.Store, verb func(epoch authority.Epoch) (T, error)) (T, error) {
 	for tries := 1; ; tries++ {
 		epoch, err := ledgerEpoch(ctx, store)
@@ -203,8 +193,7 @@ func fenced[T any](ctx context.Context, store sessions.Store, verb func(epoch au
 	}
 }
 
-// principalOf returns who the run admits an input for that no entrance names: the sender the entrance last took a message from, and this
-// process as a local client while no entrance named one. r.mu held.
+// principalOf returns the run's last surface principal, or the local client principal if none was set. Requires r.mu.
 func (a *Agent) principalOf(r *run) authority.Principal {
 	if r.principal != "" {
 		return r.principal
@@ -212,8 +201,7 @@ func (a *Agent) principalOf(r *run) authority.Principal {
 	return authority.PrincipalLocal.With(a.sessions.Key())
 }
 
-// principalFor returns who sent a message from a surface: a chat app by its name, and a window, an editor or a command client as a local
-// client of this process. It is empty for a message no surface sent, such as one a feature sends, which keeps the sender the run has.
+// principalFor returns the admission principal for a surface message, or empty if the message has no surface.
 func (a *Agent) principalFor(message writing) authority.Principal {
 	surface := strings.ToLower(strings.TrimSpace(message.surface))
 	switch {
@@ -225,25 +213,20 @@ func (a *Agent) principalFor(message writing) authority.Principal {
 	return authority.PrincipalLocal.With(a.sessions.Key())
 }
 
-// byline is who wrote an input and the words they wrote it in besides its text, as the entrance that took it gives them. The input's
-// admission keeps it, so the turn picked up after icebath stopped names, titles and shows the input as before
+// byline captures author metadata and original user text from the source surface so resumed turns preserve attribution and titles.
 type byline struct {
-	// Who wrote it, cleaned, zero for the person at a window
+	// Cleaned author metadata (zero for local window input).
 	author tools.Author
-	// The words a chat app's user typed alone, which the session's title is made from, and the message as they wrote it without what the
-	// chat put above it for the model, such as other members' messages or the room's note, which the transcript shows and the hooks and
-	// memory read (upstream title_user_message and persist_user_message). Empty where the text is those words
+	// typed is raw chat text for session titles, and written is unmodified user text without chat context wrappers.
 	typed, written string
-	// It came from a chat app, so only the words its user typed alone attach what their @ references name
+	// True for chat app messages where @ references are parsed only from typed.
 	chat bool
 }
 
-// payloadOf returns the payload an input is admitted with: the text its turn sends the model, who wrote it and in what words when an
-// entrance named them, and, for the message of a run that asks settings or skills of its turn, those settings and skills, so the turn
-// picked up after icebath stopped runs with them again.
+// payloadOf builds the admission payload containing model text, author byline, and any per-run settings or skills.
 func payloadOf(text string, w *wants, from byline) map[string]any {
 	payload := map[string]any{"text": text}
-	// Who wrote the input, so the turn picked up after icebath stopped names them again
+	// Preserve author attribution for turn resumption after restart.
 	if from.author != (tools.Author{}) {
 		payload["author"] = from.author
 	}
@@ -268,13 +251,13 @@ func payloadOf(text string, w *wants, from byline) map[string]any {
 	return payload
 }
 
-// textIn returns the text an admitted input sends the model, empty when its payload has none.
+// textIn returns the model text from an admitted payload, or empty if absent.
 func textIn(payload *jsonx.Object) string {
 	text, _ := payload.Value("text").(string)
 	return text
 }
 
-// authorIn returns who wrote a stored input, cleaned as every author handed over is, and the zero author when its payload names nobody.
+// authorIn returns the cleaned author from a stored payload, or the zero value if absent.
 func authorIn(payload *jsonx.Object) tools.Author {
 	object, ok := payload.Value("author").(*jsonx.Object)
 	if !ok {
@@ -288,7 +271,7 @@ func authorIn(payload *jsonx.Object) tools.Author {
 	return author
 }
 
-// bylineIn returns who wrote a stored input and the words they wrote it in, zero for a payload that names neither.
+// bylineIn extracts author and original text metadata from a stored payload.
 func bylineIn(payload *jsonx.Object) byline {
 	typed, _ := payload.Value("typed").(string)
 	written, _ := payload.Value("written").(string)
@@ -296,8 +279,7 @@ func bylineIn(payload *jsonx.Object) byline {
 	return byline{author: authorIn(payload), typed: typed, written: written, chat: chat}
 }
 
-// wantsIn returns what a stored input asks of its turn: the settings and the skills its run gave it, and nil when it asks nothing. A run
-// that names a model or a provider routes its turn, as the run's request does.
+// wantsIn extracts per-turn settings and skills from a stored payload, or returns nil if none are set.
 func wantsIn(payload *jsonx.Object) *wants {
 	var settings map[string]any
 	if object, ok := payload.Value("settings").(*jsonx.Object); ok {
@@ -321,10 +303,8 @@ func wantsIn(payload *jsonx.Object) *wants {
 	return &wants{settings: settings, skills: skills, routed: model || provider}
 }
 
-// admitIn admits one input to the admission ledger of the session under the key, with its payload and, for the input of a room member,
-// behind the member check of the room, and keeps in l what the ledger answered: the row, or why it did not admit the input. It returns
-// why. The input of a room member the ledger did not admit for any reason but a refusal is kept as unchecked, so it never runs without
-// its member check.
+// admitIn records an input in the session's admission ledger under key and updates l with the row ID or error.
+// Hosted room inputs failing with a non-refusal error are wrapped as unchecked so they never run without a membership check.
 func admitIn(ctx context.Context, store sessions.Store, l *ledger, session, key string, payload map[string]any,
 	hosted authority.MemberGuard) error {
 	principal, request, _ := keyed(key)
@@ -344,62 +324,50 @@ func admitIn(ctx context.Context, store sessions.Store, l *ledger, session, key 
 	return nil
 }
 
-// admit admits the message sent to the session to the admission ledger for the sender the run has, under a fresh request id, as admitAs
-// does for a message whose run names nobody. r.mu held.
+// admit queues an input in the admission ledger using the run's principal and a fresh request ID. Requires r.mu.
 func (a *Agent) admit(r *run, text string, from byline) string {
 	return a.admitAs(r, text, "", "", nil, from)
 }
 
-// admitAs admits the message sent to the session to the admission ledger, so the process that takes the session up knows about a
-// message that waited its turn or a turn that was cut short when its process stopped: for the principal, under the request id and behind
-// the member check of a room that the run that sent the message gives, which a room member's reply has, and for the sender the run has
-// under a fresh request id where the run gives none. It returns the key the run knows the message by. The write is made after the run's
-// earlier admission writes and outside its locks, and what the ledger answered reaches the message's turn: a refusal is that turn's
-// refusal. r.mu held.
+// admitAs asynchronously records a message in the admission ledger using principal, request ID, and hosted guard, returning its input key. Requires r.mu.
 func (a *Agent) admitAs(r *run, text string, principal authority.Principal, request string, hosted authority.MemberGuard,
 	from byline) string {
 	key := inputKey(cmp.Or(principal, a.principalOf(r)), authority.RequestID(request))
 	payload := payloadOf(text, nil, from)
 	if hosted != nil {
-		// Until the ledger answers, the input of a room member stands unchecked, so a write the store never made never lets it run without
-		// its member check
+		// Keep hosted inputs marked unchecked until the ledger confirms membership.
 		r.ledger.kept(key, "", &unchecked{errUnadmitted})
 	}
 	a.writeAdmission(r, func(ctx context.Context, store sessions.Store) {
 		if err := admitIn(ctx, store, &r.ledger, r.sessionID(), key, payload, hosted); err != nil {
-			log.Warn().Str("session", r.sessionID()).Err(err).Msg("Could not record the message sent to the session")
+			log.Warn().Str("session", r.sessionID()).Err(err).Msg("Could not record session message")
 		}
 	})
 	return key
 }
 
-// errUnadmitted is why an input waits without its row of the admission ledger when the ledger made no write for it.
+// errUnadmitted indicates that an input was not recorded because the session store was unreachable.
 var errUnadmitted = errors.New("The session store could not be reached, so the message was not recorded.")
 
-// unchecked is why the ledger did not admit the input of a room member when it did not refuse it: the member check the admission runs
-// could not run, or the store made no write. Such an input never runs without its member check, so its turn ends with this as the turn of
-// an input the ledger refused ends with the refusal.
+// unchecked wraps an admission error when a hosted room membership check could not run, preventing execution without verification.
 type unchecked struct{ error }
 
 func (u *unchecked) Unwrap() error { return u.error }
 
-// admitNow admits one input to the admission ledger for the principal under the request id, minted with authority.RequestID(request) so
-// an empty one gets a new id, behind the member check hosted of a room when it is set, as for the message of a room member's reply,
-// after every admission write the run asked before it, and waits for the answer. It returns the key the run knows the input by and what
-// the ledger answered, which admitIn also kept for the input's turn. The caller holds none of the run's locks.
+// admitNow synchronously records an input in the admission ledger and waits for the result, returning the input key and any error. Caller must not hold run locks.
 func (a *Agent) admitNow(r *run, principal authority.Principal, request, text string, w *wants, hosted authority.MemberGuard,
 	from byline) (string, error) {
 	key := inputKey(principal, authority.RequestID(request))
 	payload := payloadOf(text, w, from)
 	if hosted != nil {
-		// Until the ledger answers, the input of a room member stands unchecked, as admitAs has it
+		// Keep hosted inputs marked unchecked until the ledger confirms membership.
 		r.ledger.kept(key, "", &unchecked{errUnadmitted})
 	}
 	done := make(chan error, 1)
 	a.writeAdmission(r, func(ctx context.Context, store sessions.Store) {
 		done <- admitIn(ctx, store, &r.ledger, r.sessionID(), key, payload, hosted)
 	})
-	// The process's own lifetime bounds the wait, so a sender that stops waiting never leaves a row behind that its message does not hold
+	// The agent lifetime bounds this wait so a cancelled write does not leak a pending row.
 	if err := r.ledger.settled(a.ctx); err != nil {
 		return key, err
 	}
@@ -407,7 +375,7 @@ func (a *Agent) admitNow(r *run, principal authority.Principal, request, text st
 	case err := <-done:
 		return key, err
 	default:
-		// The ledger made no write, because the store could not be reached
+		// Store unreachable, so nothing was written.
 		_, err := a.store()
 		err = cmp.Or(err, errUnadmitted)
 		if hosted != nil {
@@ -418,9 +386,7 @@ func (a *Agent) admitNow(r *run, principal authority.Principal, request, text st
 	}
 }
 
-// rowOf returns the row of the admission ledger the input with the key holds in the session, and what the ledger answered when it did not
-// admit the input. The row is the one the run's own admission got, otherwise the one the store keeps for the input's sender and request
-// id, which a message carried from another run or a process that stopped holds. Both are empty for an input the ledger does not have.
+// rowOf returns the admission row ID or error for key, checking local state before querying the store.
 func rowOf(ctx context.Context, store sessions.Store, l *ledger, session, key string) (string, error) {
 	row, failure := l.known(key)
 	if row != "" || failure != nil {
@@ -438,20 +404,17 @@ func rowOf(ctx context.Context, store sessions.Store, l *ledger, session, key st
 	return found.ID, nil
 }
 
-// cancelRow withdraws the queued row from the admission ledger. A row that already left the queue stays as it is, and a failure is only
-// logged, because the input left the run either way.
+// cancelRow withdraws a queued row from the admission ledger, logging any failure without failing the caller.
 func cancelRow(ctx context.Context, store sessions.Store, session, row string) {
 	_, err := fenced(ctx, store, func(epoch authority.Epoch) (authority.Admission, error) {
 		return store.Ledger().Cancel(ctx, epoch, row)
 	})
 	if err != nil {
-		log.Debug().Str("session", session).Str("admission", row).Err(err).Msg("Could not withdraw a message from the session queue")
+		log.Debug().Str("session", session).Str("admission", row).Err(err).Msg("Could not withdraw message from session queue")
 	}
 }
 
-// settleAdmission withdraws the message with the key from the admission ledger, for a message that will not run as a turn of its own:
-// one taken out or changed, one the agent read as guidance for the running reply, or one a run that ended no longer waits for. An empty
-// key was never admitted and withdraws nothing.
+// settleAdmission cancels a queued admission row when the message will not run as its own turn.
 func (a *Agent) settleAdmission(r *run, admission string) {
 	if admission == "" {
 		return
@@ -465,26 +428,22 @@ func (a *Agent) settleAdmission(r *run, admission string) {
 	})
 }
 
-// Refusals of the admission ledger as the person who sent the input reads them
+// User-facing admission ledger refusal messages.
 var (
-	errCutOff = lang.Errorf("A reply in this session was cut off when icebath stopped, so the session waits for you. Send /continue to pick " +
-		"the reply up where it stopped, or /discard to drop it.")
-	// The cap of the queue is a count, so its first sentence takes the words each language gives that count
-	errQueueFull = lang.Errorf("%s Send it again once the session catches up.", lang.N(authority.QueueMax,
-		"This session already has %d message waiting for its turn, so this one was not queued.",
-		"This session already has %d messages waiting for their turns, so this one was not queued.", authority.QueueMax))
-	errSessionBusy = lang.Errorf("The session is busy with another turn or a summary, so this message did not run. Send it again once that " +
-		"finishes.")
-	// The words carry the detail of the member refusal, which the room reads from the failure of its member's run
+	errCutOff = lang.Errorf("A reply in this session was interrupted when icebath stopped. Send /continue to resume or /discard to drop it.")
+	// The queue capacity message is pluralized per language rules.
+	errQueueFull = lang.Errorf("%s Try again once the current turn finishes.", lang.N(authority.QueueMax,
+		"This session already has %d queued message, so this message was not queued.",
+		"This session already has %d queued messages, so this message was not queued.", authority.QueueMax))
+	errSessionBusy = lang.Errorf("The session is busy with another turn or summary, so this message did not run. Try again once it finishes.")
+	// Room member refusal details come from the underlying error.
 	errMemberRefused = lang.Errorf("The room refused this message: %s.", authority.MemberDetail)
 )
 
-// refusalOf returns the refusal of the admission ledger in the words a person reads: a full queue, a busy session, a turn cut short that
-// waits to be resolved and a room member the member check of the room refused each in words of their own, the input of a room member
-// whose member check could not run in words that say so and why, and any other refusal or failure as it is.
+// refusalOf maps admission ledger errors to user-facing refusal errors.
 func refusalOf(err error) error {
 	if failed, ok := errors.AsType[*unchecked](err); ok {
-		return lang.Errorf("The room could not check that its member may still answer, so the message did not run. %s",
+		return lang.Errorf("Could not verify whether the room member is still allowed to reply, so the message did not run. %s",
 			strs.Sentence(failed.error.Error()))
 	}
 	refusal, ok := fault.Refused(err)
@@ -506,9 +465,7 @@ func refusalOf(err error) error {
 	return err
 }
 
-// refusedFor reports whether err is a refusal of the admission ledger, which the input's turn ends with, rather than a failure of the
-// store, which leaves the input to run without its row. The input of a room member the ledger did not admit is refused too, as it never
-// runs without the member check its admission makes.
+// refusedFor reports whether err is an admission refusal (ending the turn) rather than a transient store error.
 func refusedFor(err error) bool {
 	if _, ok := errors.AsType[*unchecked](err); ok {
 		return true
@@ -517,7 +474,7 @@ func refusedFor(err error) bool {
 	return ok
 }
 
-// worded is an error said in the language of the session it ended a turn of, which keeps the error it says in its chain.
+// worded wraps an error with a localized message while preserving the underlying error chain.
 type worded struct {
 	said string
 	err  error
@@ -526,21 +483,17 @@ type worded struct {
 func (w *worded) Error() string { return w.said }
 func (w *worded) Unwrap() error { return w.err }
 
-// turnRefusal returns the refusal of the admission ledger for an input in the words its session speaks, the words of the context it was
-// sent in when that names a language, with the refusal kept in its chain. The caller holds none of the run's locks.
+// turnRefusal formats an admission refusal in the session or context language while preserving the error chain. Caller must not hold run locks.
 func (a *Agent) turnRefusal(ctx context.Context, r *run, err error) error {
 	return &worded{said: lang.Of(a.speaking(ctx, r)).Error(refusalOf(err)), err: err}
 }
 
-// cutOff returns the inputs whose turns were cut short in the conversation of the session and wait to be resolved, in their order: the
-// same list the Lost listing, /discard and /continue read, so they agree on which turns hold the session.
+// cutOff returns interrupted admission rows waiting for resolution in the session, matching /continue and /discard.
 func cutOff(ctx context.Context, store sessions.Store, session string) ([]authority.Admission, error) {
 	return sessionsserver.LostTurns(ctx, store, session)
 }
 
-// blocked refuses a message to a session with a turn that was cut short when its process stopped, until that turn is picked up or dropped.
-// The refusal is in the words the session speaks, as turnRefusal gives them, with errCutOff in its chain. The run then waits for that turn
-// to be resolved, and starts what waits in its queue once it is. It reads the store outside the run's lock.
+// blocked returns a localized refusal if the session has an interrupted turn waiting for resolution, and starts a background wait to resume the queue once resolved.
 func (a *Agent) blocked(ctx context.Context, r *run) error {
 	store, err := a.store()
 	if err != nil {
@@ -557,10 +510,7 @@ func (a *Agent) blocked(ctx context.Context, r *run) error {
 	return a.turnRefusal(ctx, r, errCutOff)
 }
 
-// awaitResolved waits in the background for the turns cut short that hold the session's queue to be resolved, by /continue, by /discard
-// or by another process, and then starts the turn of what waits in the queue, so the messages behind a discarded turn run without a new
-// message. Until then the run starts no turn of an admitted input. The wait reads the ledger again each time the store says the session
-// or the session of a turn that holds it changed. One wait runs for a run at a time, and it ends with the run or with icebath.
+// awaitResolved watches store notifications in the background and kicks the run queue once all interrupted turns in the session are resolved.
 func (a *Agent) awaitResolved(r *run) {
 	r.mu.Lock()
 	if r.awaiting {
@@ -574,18 +524,18 @@ func (a *Agent) awaitResolved(r *run) {
 		r.awaiting = false
 		r.mu.Unlock()
 	}
-	// Ends the hold and starts what waits in one hold of the run's lock, so no look between them finds a message nothing starts
+	// Clear awaiting and kick the queue atomically under r.mu.
 	release := func() {
 		r.mu.Lock()
 		r.awaiting = false
 		err := a.kick(r)
 		r.mu.Unlock()
 		if err != nil {
-			log.Debug().Str("session", r.sessionID()).Err(err).Msg("Could not start what waited behind a turn cut short")
+			log.Debug().Str("session", r.sessionID()).Err(err).Msg("Could not start queued input after interrupted turn resolved")
 		}
 	}
 	wait := func() {
-		// A wait that started the queue ended its hold itself, and a later wait may hold the run by then
+		// Only clear awaiting if release did not already clear it.
 		resolved := false
 		defer func() {
 			if !resolved {
@@ -594,12 +544,12 @@ func (a *Agent) awaitResolved(r *run) {
 		}()
 		store, err := a.store()
 		if err != nil {
-			// With no store to watch, what waits starts, and its turn tells why the store can't be had
+			// Without a store to watch, kick waiting inputs so their turn surfaces the store error.
 			resolved = true
 			release()
 			return
 		}
-		// The look comes after the subscription, so a change made between them is never missed
+		// Check after subscribing so no store update between check and subscribe is missed.
 		changes, stop := store.Subscribe()
 		defer stop()
 		for a.holds(r) {
@@ -623,8 +573,7 @@ func (a *Agent) awaitResolved(r *run) {
 	}
 }
 
-// changeOf waits for a store change that names one of the sessions, or may concern any of them, and reports false once icebath closes or
-// the store stops telling changes.
+// changeOf waits for a store notification affecting any session in watched, returning false on shutdown or channel close.
 func (a *Agent) changeOf(changes <-chan []string, watched []string) bool {
 	for {
 		select {
@@ -641,8 +590,7 @@ func (a *Agent) changeOf(changes <-chan []string, watched []string) bool {
 	}
 }
 
-// Continue handles /continue. The reply that was cut off when icebath stopped continues where it stopped, the same way a fresh reply that
-// was cut off continues automatically when its session is taken up.
+// Continue handles /continue by resuming the first interrupted reply in the session.
 func (a *Agent) Continue(ctx context.Context, id string) (string, error) {
 	store, err := a.store()
 	if err != nil {
@@ -652,14 +600,14 @@ func (a *Agent) Continue(ctx context.Context, id string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	// The answers speak the language of the request, or the session language when the request does not carry one
+	// The request language takes precedence over the session language.
 	said := lang.Of(a.speaking(ctx, r))
 	cut, err := cutOff(ctx, store, r.sessionID())
 	if err != nil {
 		return "", err
 	}
 	if len(cut) == 0 {
-		// A turn cut short that the run took again, such as one the run picked up as it took the session, reads as running in the ledger
+		// An interrupted turn already picked up on resume appears as active in the ledger.
 		r.mu.Lock()
 		resuming := r.life.resuming != ""
 		r.mu.Unlock()
@@ -668,23 +616,19 @@ func (a *Agent) Continue(ctx context.Context, id string) (string, error) {
 		}
 		return said.T("This session has no interrupted reply to resume."), nil
 	}
-	// The first turn cut short continues. The ledger continues it only while no other turn of the session waits, which it refuses
+	// Resume only the first interrupted turn because the ledger rejects this if another turn is active.
 	err = a.resume(ctx, store, r, cut[0])
 	switch {
 	case errors.Is(err, errResuming):
 		return said.T("The interrupted reply is already resuming."), nil
 	case err != nil:
-		// The refusal is worded as a sentence of the same language, and keeps the refusal in its chain
+		// Refusal text is formatted as a capitalized sentence while preserving the underlying error.
 		return "", lang.Errorf("Couldn't resume the interrupted reply: %w", &worded{said: strs.Sentence(said.Error(refusalOf(err))), err: err})
 	}
 	return said.T("Resuming the interrupted reply."), nil
 }
 
-// handOn moves the messages waiting in the released run's queue to the session's next run, so each message runs once wherever it runs. Once
-// the run's admission writes are made, a message that the store keeps goes under its stored record, and a message with a record that the
-// store refused, because the session was given up first, is recorded again where it goes. Messages sent after a run was released for lack
-// of work run in their turn in the session taken up again at once. The rest is kept until the session runs again, the same way leave keeps
-// the messages sent to a closed session.
+// handOn transfers queued messages from a released run to the session's next run without duplicating admitted rows.
 func (a *Agent) handOn(r *run) {
 	if err := r.ledger.settled(context.WithoutCancel(a.ctx)); err != nil {
 		return
@@ -704,7 +648,7 @@ func (a *Agent) handOn(r *run) {
 		r.mu.Unlock()
 		return
 	}
-	// Without a store read, every message keeps its record, so no message ever runs twice
+	// Without a store read, preserve admission keys to avoid duplicate execution.
 	if stored != nil {
 		for i := range r.queue {
 			if q := &r.queue[i]; q.admission != "" && !stored[q.admission] {
@@ -719,8 +663,7 @@ func (a *Agent) handOn(r *run) {
 		}
 		return q.idle
 	})
-	// The rest is kept the way a closed session keeps the messages sent to it. The messages that continue at once already left the queue, so
-	// leave does not keep them
+	// Keep remaining queued messages via leave. Messages being transferred are already removed from r.queue.
 	a.leave(r)
 	r.queue = nil
 	r.publishQueue()
@@ -738,13 +681,11 @@ func (a *Agent) handOn(r *run) {
 		return
 	}
 	if _, err := a.run(id); err != nil {
-		log.Warn().Str("session", id).Err(err).Msg("A message sent while the session was being released waits until the session runs again")
+		log.Warn().Str("session", id).Err(err).Msg("Message queued during session release will run on next session activation")
 	}
 }
 
-// serve runs when a server starts and takes up the work that gone processes left behind. Background subagents that those processes left are
-// reported to their sessions, the turns that the retired epochs left started are cut short, and every session with an input of the
-// admission ledger that waits, runs or was cut short is taken over and picked up when no live process runs it.
+// serve recovers background subagents, marks interrupted turns from retired epochs, and resumes sessions with pending or interrupted ledger entries.
 func (a *Agent) serve(ctx context.Context) {
 	a.aside(func() { a.async.recover(ctx) })
 	store, err := a.store()
@@ -756,18 +697,18 @@ func (a *Agent) serve(ctx context.Context) {
 	marked, err := fenced(ctx, store, func(epoch authority.Epoch) (int, error) { return admissions.Recover(ctx, epoch) })
 	switch {
 	case err != nil:
-		log.Warn().Err(err).Msg("Could not take over the turns of icebath processes that stopped")
+		log.Warn().Err(err).Msg("Could not recover turns from stopped icebath processes")
 	case marked > 0:
-		log.Info().Msgf("Found %s that stopped processes cut short", strs.Count(marked, "turn"))
+		log.Info().Msgf("Recovered %s interrupted by stopped processes", strs.Count(marked, "turn"))
 	}
 	targets, err := admissions.PendingTargets(ctx, authority.PendingStatuses(), nil)
 	if err != nil {
-		log.Warn().Err(err).Msg("Could not read the turns cut short when icebath stopped")
+		log.Warn().Err(err).Msg("Could not read interrupted turns after restart")
 		return
 	}
 	seen := map[string]bool{}
 	for _, target := range slices.Sorted(maps.Keys(targets)) {
-		// Each session is taken up in the tip session, where its conversation continues
+		// Resume at the tip session where the conversation continues.
 		tip, err := store.Tip(ctx, target)
 		if err != nil || tip == "" {
 			tip = target
@@ -778,32 +719,29 @@ func (a *Agent) serve(ctx context.Context) {
 		seen[tip] = true
 		session, err := store.Get(ctx, tip)
 		if err != nil {
-			// A session that is gone took what was sent to it with it
+			// A deleted session discards its pending inputs.
 			continue
 		}
-		// Another process starting now may take it first, which leaves it to that process
+		// Another concurrent process may claim the session first.
 		if _, err := a.runOf(store, session); err != nil && !errors.As(err, new(*sessions.Elsewhere)) {
-			log.Warn().Str("session", tip).Err(err).Msg("Could not take up a session whose icebath stopped")
+			log.Warn().Str("session", tip).Err(err).Msg("Could not recover session from stopped process")
 		}
 	}
 }
 
-// pickUp picks up the work waiting for turns in a session that this process just took. Messages that waited their turn queue again and are
-// held when they are no longer fresh. A turn cut short continues when it is fresh and the settings allow it, and otherwise waits for
-// /continue. The input of a room member that no run here holds is left to the room, as letGoHosted does.
+// pickUp restores pending and interrupted inputs when a session starts on this process, holding stale queued inputs and auto-continuing eligible interrupted turns.
 func (a *Agent) pickUp(ctx context.Context, store sessions.Store, r *run) {
 	id := r.sessionID()
-	// The epoch of this process begins before the ledger is read, so the turns a process that stopped left started read as cut short
+	// Starting the epoch before reading the ledger ensures turns from stopped processes appear as interrupted.
 	if _, err := ledgerEpoch(ctx, store); err != nil {
-		log.Debug().Str("session", id).Err(err).Msg("Could not begin the epoch of this process on the session store")
+		log.Debug().Str("session", id).Err(err).Msg("Could not begin process epoch on session store")
 	}
 	pending, err := store.Ledger().List(ctx, id, true)
 	if err != nil {
 		a.restoreLeft(r, nil)
 		return
 	}
-	// The messages this process kept for the session when it released the session come back only while the store still waits on them,
-	// because a process that took the session meanwhile may have sent them
+	// Restore locally held messages only if the store still has them pending, since another process may have sent them.
 	waiting := map[string]bool{}
 	for _, row := range pending {
 		waiting[keyOf(row)] = true
@@ -839,19 +777,18 @@ func (a *Agent) pickUp(ctx context.Context, store sessions.Store, r *run) {
 		}
 		switch row.Status {
 		case authority.AdmissionQueued:
-			// A message that waited its turn is sent again, and held for the user when it is no longer fresh, never dropped
+			// Requeue waiting messages, holding them in the queue if no longer fresh.
 			fresh := enabled && time.Since(row.Created) <= freshness
 			if err := a.requeue(ctx, store, r, row, fresh); err != nil {
-				log.Warn().Str("session", id).Err(err).Msg("Could not queue again a message sent before icebath stopped")
+				log.Warn().Str("session", id).Err(err).Msg("Could not requeue message from before restart")
 			}
 		case authority.AdmissionUnknown:
 			started := row.Created
 			if !row.Started.IsZero() {
 				started = row.Started
 			}
-			// A turn that wrote its answer before its process stopped lost only its settlement, so it never runs again: the chat app that
-			// talks to the session keeps the answer as owed to its chat and settles the turn as the chat comes back
-			// (internal/gateway/obligations.go crashLeft), and the turn of a session no chat app talks to is settled here
+			// Turns that wrote their final answer before stopping only lost settlement. Chat-routed sessions settle via gateway obligations,
+			// while unrouted sessions settle here.
 			if cutAnswered(ctx, store, id, started) {
 				if route, err := store.Routing().RouteFor(ctx, id); err == nil && route == nil {
 					settleCutAnswered(ctx, store, id, row)
@@ -868,13 +805,10 @@ func (a *Agent) pickUp(ctx context.Context, store sessions.Store, r *run) {
 	}
 }
 
-// roomRequests starts the request id of every input a room member's reply sends, which the rooms runtime makes from the reply's try.
+// roomRequests prefixes request IDs for room-member replies created by the rooms runtime.
 const roomRequests = "hosted:"
 
-// letGoHosted leaves to the room the input of a room member that a process which took the session before this one left in the ledger of
-// the session. The member check its admission ran lived in that process, so the input never runs again here: a queued one leaves the
-// queue, and a turn of one that was cut short is resolved with no notice of its own, so it holds the queue of the session for no turn.
-// The room runs the try of the reply again, or takes the run of that try up, through a message of its own.
+// letGoHosted cancels or resolves stale room-member admissions from an earlier process so the room runtime can retry them.
 func letGoHosted(ctx context.Context, store sessions.Store, session string, row authority.Admission) {
 	switch row.Status {
 	case authority.AdmissionQueued:
@@ -884,14 +818,12 @@ func letGoHosted(ctx context.Context, store sessions.Store, session string, row 
 			return store.Ledger().ResolveUnknown(ctx, epoch, row.ID, row.Generation, "", nil)
 		})
 		if err != nil {
-			log.Warn().Str("session", session).Str("admission", row.ID).Err(err).Msg("Could not resolve the turn of a room member that was " +
-				"cut short when icebath stopped")
+			log.Warn().Str("session", session).Str("admission", row.ID).Err(err).Msg("Could not resolve interrupted room member turn after restart")
 		}
 	}
 }
 
-// cutAnswered reports whether the transcript of the session ends with the answer of a turn that last started at the time given: its last
-// message from the user, the assistant or a tool is the assistant's, with text and no tool call, written at or after that time
+// cutAnswered reports whether the transcript ends with a non-empty, tool-free assistant reply written at or after started.
 func cutAnswered(ctx context.Context, store sessions.Store, session string, started time.Time) bool {
 	messages, err := store.Messages(ctx, session, sessions.Model)
 	if err != nil {
@@ -907,30 +839,23 @@ func cutAnswered(ctx context.Context, store sessions.Store, session string, star
 	return false
 }
 
-// settleCutAnswered ends for good a turn cut short after it wrote its answer, so nothing runs it again and the queue of the session can
-// claim again. The transcript ends closed with the answer, so the ledger writes no boundary
+// settleCutAnswered resolves an interrupted turn that already wrote its final answer so the queue can advance.
 func settleCutAnswered(ctx context.Context, store sessions.Store, session string, row authority.Admission) {
 	_, err := fenced(ctx, store, func(epoch authority.Epoch) (authority.Admission, error) {
 		return store.Ledger().ResolveUnknown(ctx, epoch, row.ID, row.Generation, "", nil)
 	})
 	if err != nil {
-		log.Warn().Str("session", session).Str("admission", row.ID).Err(err).Msg("Could not settle a turn that wrote its answer before " +
-			"icebath stopped")
+		log.Warn().Str("session", session).Str("admission", row.ID).Err(err).Msg("Could not settle turn that already wrote its answer before restart")
 	}
 }
 
-// reclaimed is the answer of Reclaim: the row of the turn started again and the fence its writes present.
+// reclaimed stores the ledger row and fence returned by Reclaim.
 type reclaimed struct {
 	row   authority.Admission
 	fence authority.Fence
 }
 
-// resume runs a turn cut short again in the session: the admission ledger starts its row again under this process, tool calls that the turn
-// left without results get results that say what may have become of them, or leave the transcript when they all only read, a note tells
-// the model the turn was interrupted, and the turn continues with what its run asked of it.
-// A turn the ledger can't start again, because another turn of the session runs, is cut short too or belongs to a live process, is refused
-// with the ledger's reason. A turn taken again that no turn of the run will run, because the run was let go of or icebath closes, is cut
-// short again.
+// resume reclaims an interrupted turn, synthesizes any missing tool results, appends an interruption note, and restarts the turn in the session.
 func (a *Agent) resume(ctx context.Context, store sessions.Store, r *run, row authority.Admission) error {
 	key := keyOf(row)
 	r.mu.Lock()
@@ -940,7 +865,7 @@ func (a *Agent) resume(ctx context.Context, store sessions.Store, r *run, row au
 	}
 	r.life.resuming = key
 	r.mu.Unlock()
-	// A turn that could not be picked up may be tried again
+	// Allow retry if setup fails before the turn is queued.
 	picked := false
 	defer func() {
 		if !picked {
@@ -958,10 +883,10 @@ func (a *Agent) resume(ctx context.Context, store sessions.Store, r *run, row au
 	}
 	c := &turnClaim{key: key, admission: again.row.ID, fence: again.fence, seq: again.row.Seq, wants: wantsIn(again.row.Payload),
 		author: authorIn(again.row.Payload)}
-	// A turn taken again that can't go on is cut short again, so /continue can pick it up later
+	// If setup fails before execution starts, mark the turn unknown again.
 	giveBack := func() {
 		if _, err := store.Ledger().MarkUnknown(context.WithoutCancel(ctx), c.fence, c.admission, nil); err != nil {
-			log.Warn().Str("session", r.sessionID()).Err(err).Msg("Could not mark an interrupted turn cut short again")
+			log.Warn().Str("session", r.sessionID()).Err(err).Msg("Could not mark interrupted turn unknown again")
 		}
 	}
 	r.writing.Lock()
@@ -972,15 +897,13 @@ func (a *Agent) resume(ctx context.Context, store sessions.Store, r *run, row au
 		return err
 	}
 	var missing []*sessionsv1.Message
-	// A reply the turn ended on whose calls got no results, which the transcript drops because each only read
+	// Trailing assistant message with unanswered read-only tool calls.
 	var dangling *sessionsv1.Message
 	if n := len(messages); n > 0 {
 		last := messages[n-1]
-		// What the continued turn writes comes after the last message it found, where its boundary replaces one it wrote
+		// The turn boundary is placed after the last existing message.
 		c.mark = last.GetId()
-		// The trailing calls with no results are settled as every replay of the history settles them, so the model never calls them again
-		// unasked: each call gets the result that says what may have become of it while one of them may have changed something, and a
-		// reply whose calls all only read leaves the transcript
+		// Canonicalize trailing unanswered tool calls, synthesizing results for mutating tools or dropping read-only calls.
 		cleaned := contexts.Canonical(messages, a.effectOf, time.Now())
 		switch at := slices.Index(cleaned, last); {
 		case at >= 0:
@@ -1023,7 +946,7 @@ func (a *Agent) resume(ctx context.Context, store sessions.Store, r *run, row au
 		return nil
 	}
 	err = a.start(r)
-	// A run let go of, or icebath closing, starts no turn, so the turn taken again is cut short again and waits for /continue
+	// If the run is released or shutting down, mark the reclaimed turn unknown again for /continue.
 	idle := !r.busy
 	if idle {
 		r.again, r.life.resumed, r.life.resuming = false, "", ""
@@ -1035,11 +958,10 @@ func (a *Agent) resume(ctx context.Context, store sessions.Store, r *run, row au
 	return err
 }
 
-// errResuming refuses a turn cut short that is already being picked up.
-var errResuming = errors.New("The reply that was cut off goes on already.")
+// errResuming rejects a duplicate resume request for an already-resuming turn.
+var errResuming = errors.New("The interrupted reply is already resuming.")
 
-// effectOf returns what running the tool does to the world, as its definition says. A tool no plugin registers may have changed
-// something, as nothing is known of it, and so may every tool of an agent with no tools
+// effectOf returns the declared side-effect classification for tool, defaulting to MayChange if unknown.
 func (a *Agent) effectOf(tool string) tools.Effect {
 	if a.tools == nil {
 		return tools.MayChange
@@ -1050,9 +972,7 @@ func (a *Agent) effectOf(tool string) tools.Effect {
 	return tools.MayChange
 }
 
-// requeue queues a message again that was waiting its turn when its process stopped, shown in the words the user typed, under its row of
-// the admission ledger. The message is sent in its turn when it is fresh, and otherwise held for the user to send or take out. A message
-// a run sent with settings of its own takes them for its turn again. A row with no text to send leaves the queue.
+// requeue restores a queued message from a previous process, holding it if stale and applying any saved per-run settings.
 func (a *Agent) requeue(ctx context.Context, store sessions.Store, r *run, row authority.Admission, fresh bool) error {
 	text, key := textIn(row.Payload), keyOf(row)
 	if strings.TrimSpace(text) == "" {
@@ -1061,7 +981,7 @@ func (a *Agent) requeue(ctx context.Context, store sessions.Store, r *run, row a
 	}
 	r.ledger.kept(key, row.ID, nil)
 	w := wantsIn(row.Payload)
-	// A chat app's message is shown as its user wrote it, without what the chat put above it for the model
+	// Display chat messages as originally written without prompt context wrappers.
 	from := bylineIn(row.Payload)
 	display := cmp.Or(from.written, a.typedOf(a.ctx, r, text))
 	r.mu.Lock()
@@ -1074,9 +994,7 @@ func (a *Agent) requeue(ctx context.Context, store sessions.Store, r *run, row a
 	return a.kick(r)
 }
 
-// typedOf returns the text the user typed for a message that the agent sends the model in other words. The queue, the transcript and the
-// title show this text in place of the sent text: the command for a planning turn or for /init, the words spoken after a reply was cut off,
-// or the goal text for a goal kickoff. It returns an empty string when the agent sends the message unchanged.
+// typedOf returns the original user-typed display text for wrapped prompts (such as /init, planning, or goal kickoffs), or empty if unchanged.
 func (a *Agent) typedOf(ctx context.Context, r *run, text string) string {
 	if typed, ok := planTyped(text); ok {
 		return typed

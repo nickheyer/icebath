@@ -13,26 +13,24 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// skillOpening returns the turn a skill invocation stores: the skill expanded with the instruction the user typed alongside it
+// skillOpening returns an expanded skill-invocation prompt with the user's inline instruction.
 func skillOpening(name, instruction string) string {
 	return sessions.SkillPrefix + `"` + name + `" skill, so follow it. The full skill content is loaded below.]` + "\n\nThe steps of the skill.\n\n" +
 		"The user has provided the following instruction alongside the skill invocation: " + instruction
 }
 
-// autoOpening returns the turn a chat app stores when it loads a skill into a new session by itself: the skill's notes, then what the
-// user wrote
+// autoOpening returns an auto-loaded skill prompt followed by the user's message.
 func autoOpening(name, typed string) string {
 	return sessions.AutoSkillPrefix + name + `" skill is auto-loaded. Follow its instructions for this session.]` + "\n\nThe steps of the skill.\n\n" +
 		"Read its scripts, then run them with the terminal tool using the absolute path.\n\n" + typed
 }
 
-// userSaid returns a message the user sent at the second
+// userSaid returns a user message timestamped at the given Unix second.
 func userSaid(text string, second int64) *sessionsv1.Message {
 	return &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: text, Time: timestamppb.New(time.Unix(second, 0))}
 }
 
-// skillSession stores a session of the profile with the title from the source, none when the title is empty, started at the second, with
-// the messages in the order given, and returns its id
+// skillSession creates a session for profile with the given title, source, start timestamp, and messages, returning its ID.
 func skillSession(t *testing.T, st *store, profile, title, source string, started int64, list ...*sessionsv1.Message) string {
 	t.Helper()
 	id := storedSession(t, st, &sessionsv1.Session{Profile: profile, Title: title, TitleSource: source})
@@ -41,16 +39,12 @@ func skillSession(t *testing.T, st *store, profile, title, source string, starte
 	return id
 }
 
-// The folders the sessions recorded, in the order of their text: each folder once, as the sessions keep it, with how many sessions recorded
-// it, hidden children included, and the newest time one of them ended, a session that did not end counting at its start and a time
-// outside the trust window counting as none. A folder of spaces alone and a session without a folder are left out while a tab is a folder
-// kept as it is, archived sessions count only when asked for, a profile counts its own sessions and an empty profile every one (upstream
-// portability.distinct_session_cwds; test_sessions.py:673-701)
+// Verifies distinct folder counts, last-activity timestamps, trust-window filtering, and profile/archived filters.
 func TestFoldersCountsEachRecordedFolder(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	st, _ := openTestStore(t, t.TempDir())
-	// at stores a session of the profile in the folder with its start, its last activity and its end, a 0 leaving the last two unset
+	// at creates a session in dir with started_at, last_activity_at, and ended_at (0 leaves the last two NULL).
 	at := func(profile, dir string, started, active, ended float64) string {
 		t.Helper()
 		id := storedSession(t, st, &sessionsv1.Session{Profile: profile, Directory: dir})
@@ -70,7 +64,7 @@ func TestFoldersCountsEachRecordedFolder(t *testing.T) {
 	at("default", "\t", 7000, 0, 0)
 	at("default", "", 7600, 0, 0)
 	at("work", "/w/a", 8000, 0, 0)
-	// folderRow is a folder as its path, its count and its time in seconds, -1 for no time
+	// folderRow summarizes a Folder result with -1 representing a zero Last timestamp.
 	type folderRow struct {
 		path     string
 		sessions int64
@@ -108,12 +102,7 @@ func TestFoldersCountsEachRecordedFolder(t *testing.T) {
 	}
 }
 
-// The titled sessions whose conversation opened with a skill, a skill the user invoked or one a chat app loaded by itself: the first
-// message the user sent, by time and then id and never a row only the model reads, starts with the lead of a skill turn exactly, case
-// included. A continuation reads the message its conversation opened with. Each comes with its title, who set it and that message,
-// newest started first, at most the limit, none for a limit of 0 and every one for a negative limit, of the profile or of every profile
-// when it is empty (upstream portability.list_skill_scaffolded_sessions; test_sessions.py:898-927 the first user row rule and :930 the
-// auto-load prefix)
+// Verifies SkillTitled filtering, ordering, continuation inheritance, and limit handling.
 func TestSkillTitledListsSessionsOpenedWithASkill(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -126,12 +115,12 @@ func TestSkillTitledListsSessionsOpenedWithASkill(t *testing.T) {
 	skillSession(t, st, "default", "", "", 2600, userSaid(planned, 100))
 	skillSession(t, st, "default", "Cased", sessions.TitleDerived, 2700, userSaid(strings.ToLower(planned), 100))
 	given := skillSession(t, st, "default", "My plan", sessions.TitleUser, 3000, userSaid(planned, 100))
-	// A reply before the first message the user sent does not count, as the rule reads the first message of the user
+	// An earlier assistant message must not shadow the first user message.
 	answered := skillSession(t, st, "default", "Answered", sessions.TitleDerived, 3500, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT,
 		Text: "hello", Time: timestamppb.New(time.Unix(50, 0))}, userSaid(planned, 100))
-	// The first message by time is the skill, though it was stored after a later one
+	// Ordering by timestamp selects the earliest user message even when inserted later.
 	timed := skillSession(t, st, "default", "Timed", sessions.TitleDerived, 4000, userSaid("later words", 500), userSaid(planned, 100))
-	// A summary only the model reads comes before the skill and does not count as what the user sent
+	// Model-only summaries do not count as the opening user message.
 	summary := userSaid("the turns so far", 50)
 	summary.ModelOnly, summary.Summary = true, true
 	folded := skillSession(t, st, "default", "Folded", sessions.TitleDerived, 4500, summary, userSaid(planned, 100))
@@ -173,7 +162,7 @@ func TestSkillTitledListsSessionsOpenedWithASkill(t *testing.T) {
 	}
 }
 
-// toldIDs drains the changes the watchers were told of so far and returns every session id in them
+// toldIDs drains all pending session IDs from changes into a set.
 func toldIDs(changes <-chan []string) map[string]bool {
 	told := map[string]bool{}
 	for {
@@ -188,12 +177,7 @@ func toldIDs(changes <-chan []string) map[string]bool {
 	}
 }
 
-// The retitle_skills task titles again each session that opened with a skill and whose title icebath made, from what the user typed: the
-// skill's command and its request, or what the user wrote after a skill a chat app loaded, as a derived title. A title the user gave stays,
-// a title that already is that title, or that title numbered, stays, and a dry run lists the changes and writes nothing. The write takes
-// the title from a session that only held it as an empty ended session, takes the next free number when a live session holds it, and
-// leaves a session another icebath runs and a bot's hidden Bot Session as they are. A run with nothing to change is unneeded, whatever
-// the reason (upstream hermes_cli/sessions_cmd.py _cmd_retitle_skills)
+// Verifies the retitle_skills maintenance task across dry runs, title conflicts, user-set titles, live owners, and bot sessions.
 func TestRetitleSkillsTitlesSessionsAgain(t *testing.T) {
 	dir := t.TempDir()
 	ctx := t.Context()
@@ -222,7 +206,7 @@ func TestRetitleSkillsTitlesSessionsAgain(t *testing.T) {
 	storedExec(t, st, `UPDATE sessions SET started_at = 2000 WHERE id = ?`, bot)
 	storedMessages(t, st, bot, userSaid(skillOpening("plan", "for the bot"), 100))
 
-	// run runs the task on the profile and returns the lines it told, the tone of its last line and its error
+	// run executes TASK_RETITLE_SKILLS on profile and returns output lines, final tone, and error.
 	run := func(profile string, dry bool) ([]string, sessions.Tone, error) {
 		t.Helper()
 		var lines []string
@@ -235,21 +219,21 @@ func TestRetitleSkillsTitlesSessionsAgain(t *testing.T) {
 		return lines, last, err
 	}
 	changes := []string{
-		`  ` + bot + `: "` + sessions.BotChat + `" becomes "/plan for the bot".`,
-		`  ` + foreign + `: "Foreign" becomes "/plan elsewhere".`,
-		`  ` + haunted + `: "Haunted" becomes "/plan ghosted".`,
-		`  ` + taken + `: "Old lint" becomes "/lint run it".`,
-		`  ` + modeled + `: "Review checklist" becomes "check the diff".`,
-		`  ` + stale + `: "Plan the steps" becomes "/plan ship it".`,
+		`  ` + bot + `: "` + sessions.BotChat + `" -> "/plan for the bot".`,
+		`  ` + foreign + `: "Foreign" -> "/plan elsewhere".`,
+		`  ` + haunted + `: "Haunted" -> "/plan ghosted".`,
+		`  ` + taken + `: "Old lint" -> "/lint run it".`,
+		`  ` + modeled + `: "Review checklist" -> "check the diff".`,
+		`  ` + stale + `: "Plan the steps" -> "/plan ship it".`,
 	}
 	lines, tone, err := run("default", true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := slices.Concat([]string{"9 titled sessions opened with a skill.", "  1 of them has a title the user gave, which stays."}, changes,
-		[]string{"Would title 6 sessions again. Run the task without a dry run to write the titles."})
+	want := slices.Concat([]string{"9 titled sessions opened with a skill.", "  1 has a user-set title (unchanged)."}, changes,
+		[]string{"Dry run: would retitle 6 sessions. Run without dry run to apply."})
 	if !slices.Equal(lines, want) || tone != sessions.ToneGood {
-		t.Fatalf("the dry run told\n%s\nin the tone %d, want\n%s", strings.Join(lines, "\n"), tone, strings.Join(want, "\n"))
+		t.Fatalf("dry run output:\n%s\ntone=%d, want:\n%s", strings.Join(lines, "\n"), tone, strings.Join(want, "\n"))
 	}
 	labelIs(t, st, stale, "Plan the steps", sessions.TitleDerived, false)
 	labelIs(t, st, ghost, "/plan ghosted", sessions.TitleDerived, false)
@@ -260,14 +244,14 @@ func TestRetitleSkillsTitlesSessionsAgain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want = slices.Concat([]string{"9 titled sessions opened with a skill.", "  1 of them has a title the user gave, which stays."}, changes, []string{
-		`  ` + bot + ` keeps "` + sessions.BotChat + `", because a bot finds its session by that title.`,
-		`  ` + foreign + ` keeps "Foreign", because another icebath runs it.`,
-		`  ` + taken + ` is titled "/lint run it #2", because another session holds "/lint run it".`,
-		"Titled 4 of 6 sessions again.",
+	want = slices.Concat([]string{"9 titled sessions opened with a skill.", "  1 has a user-set title (unchanged)."}, changes, []string{
+		`  ` + bot + ` skipped "` + sessions.BotChat + `": a bot relies on that title.`,
+		`  ` + foreign + ` skipped "Foreign": another icebath process owns it.`,
+		`  ` + taken + ` titled "/lint run it #2" because another session uses "/lint run it".`,
+		"Retitled 4 of 6 sessions.",
 	})
 	if !slices.Equal(lines, want) || tone != sessions.ToneWarn {
-		t.Fatalf("the run told\n%s\nin the tone %d, want\n%s", strings.Join(lines, "\n"), tone, strings.Join(want, "\n"))
+		t.Fatalf("run output:\n%s\ntone=%d, want:\n%s", strings.Join(lines, "\n"), tone, strings.Join(want, "\n"))
 	}
 	labelIs(t, st, stale, "/plan ship it", sessions.TitleDerived, false)
 	labelIs(t, st, modeled, "check the diff", sessions.TitleDerived, false)
@@ -283,34 +267,34 @@ func TestRetitleSkillsTitlesSessionsAgain(t *testing.T) {
 	ids := toldIDs(told)
 	for _, id := range []string{stale, modeled, taken, haunted, ghost} {
 		if !ids[id] {
-			t.Errorf("the watchers were not told of %s, told of %v", id, ids)
+			t.Errorf("watchers missed %s; saw %v", id, ids)
 		}
 	}
 
-	// A run again changes only what the last one could not, so a numbered title stays numbered
+	// Re-running only proposes the remaining skipped sessions, keeping numbered titles intact.
 	lines, _, err = run("default", true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"9 titled sessions opened with a skill.", "  1 of them has a title the user gave, which stays.", changes[0], changes[1],
-		"Would title 2 sessions again. Run the task without a dry run to write the titles."}; !slices.Equal(lines, want) {
-		t.Fatalf("a dry run after the run told\n%s\nwant\n%s", strings.Join(lines, "\n"), strings.Join(want, "\n"))
+	if want := []string{"9 titled sessions opened with a skill.", "  1 has a user-set title (unchanged).", changes[0], changes[1],
+		"Dry run: would retitle 2 sessions. Run without dry run to apply."}; !slices.Equal(lines, want) {
+		t.Fatalf("post-run dry run output:\n%s\nwant:\n%s", strings.Join(lines, "\n"), strings.Join(want, "\n"))
 	}
 
 	skillSession(t, st, "quiet", "/plan calm", sessions.TitleDerived, 3000, userSaid(skillOpening("plan", "calm"), 100))
 	skillSession(t, st, "mine", "Mine", sessions.TitleUser, 3000, userSaid(skillOpening("plan", "mine"), 100))
 	for profile, text := range map[string]string{
-		"quiet":  "Each title icebath made for a session that opened with a skill already says what the user asked.",
-		"mine":   "Each titled session that opened with a skill has a title the user gave, so no title needs making again.",
-		"nobody": "No titled session opened with a skill, so no title needs making again.",
+		"quiet":  "All generated titles for skill-opened sessions already match the user request.",
+		"mine":   "All titled sessions opened with a skill already have user-set titles; nothing to retitle.",
+		"nobody": "No titled sessions opened with a skill; nothing to retitle.",
 	} {
 		lines, _, err := run(profile, false)
 		unneeded, ok := errors.AsType[*sessions.Unneeded](err)
 		if !ok || unneeded.Text != text {
-			t.Errorf("a run on the profile %s gave %v, want the unneeded result %q", profile, err, text)
+			t.Errorf("profile %s returned %v, want Unneeded(%q)", profile, err, text)
 		}
 		if profile != "quiet" && len(lines) > 0 {
-			t.Errorf("a run on the profile %s told %v before it found nothing to do", profile, lines)
+			t.Errorf("profile %s emitted %v before returning Unneeded", profile, lines)
 		}
 	}
 }

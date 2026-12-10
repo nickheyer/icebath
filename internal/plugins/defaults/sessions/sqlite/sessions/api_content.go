@@ -5,11 +5,10 @@ import (
 	"database/sql"
 )
 
-// The text sent to the model for a user row that was stored before that text was put together, such as a row a compaction or an early
-// write stored ahead of the turn, so a reload sends the same bytes and the provider's prompt cache holds (upstream api_content.py). Each
-// write changes one row only while it is the active user row of the session and still holds the text the caller stored, so a row a
-// compaction folded or another writer rewrote is left as it is. A change moves the transcript revision through the row trigger, and the
-// write refuses with *sessions.Elsewhere while another live process runs the session
+// SetSent and SetLatestSent record the model-facing prompt text for a user row stored before prompt assembly (such as compacted or
+// pre-turn writes) so reloads send identical bytes and preserve the provider's prompt cache (upstream api_content.py). Each write updates
+// one active user row only if its text matches, increments the transcript revision via the trigger, and returns *sessions.Elsewhere if
+// another live process owns the session.
 
 func (s *store) SetSent(ctx context.Context, id string, message int64, text, sent string) (bool, error) {
 	if id == "" || message <= 0 {

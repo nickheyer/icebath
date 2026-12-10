@@ -16,8 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/running"
 )
 
-// exited writes the processes to exits.json in a temporary settings folder, in the same shape that the logs host keeps, and returns a
-// logs host for that folder
+// exited writes exits to exits.json in a temporary config directory and returns a Logs instance for it.
 func exited(t *testing.T, exits ...logs.Exit) *logs.Logs {
 	t.Helper()
 	lg := logs.New(config.New(t.TempDir()))
@@ -35,9 +34,8 @@ func exited(t *testing.T, exits ...logs.Exit) *logs.Logs {
 	return lg
 }
 
-// The doctor reports a server start that the startup watchdog ended with the reason that the process recorded, in a separate finding. A
-// process that recorded another reason gets a separate note. Neither one counts with the crashes or with the processes that were killed
-// or lost power, and an exit older than a week is left out
+// TestAWatchdogExitIsReportedWithItsReason verifies startup watchdog and recorded exits appear in distinct findings separate from crashes
+// and unexpected kills, and excludes exits older than one week.
 func TestAWatchdogExitIsReportedWithItsReason(t *testing.T) {
 	now := time.Now()
 	started := now.Add(-time.Hour)
@@ -55,46 +53,46 @@ func TestAWatchdogExitIsReportedWithItsReason(t *testing.T) {
 	}
 	at := started.Local().Format(time.DateTime)
 	want := []doctor.Finding{
-		{Status: doctor.Warn, Text: "icebath crashed once in the last week", Detail: "icebath terminal 1.0.0 that started " + at, Key: "crashed"},
-		{Status: doctor.Warn, Text: "The startup watchdog ended a stalled server start once in the last week",
-			Detail: "icebath server 1.0.0 that started " + at + ". " + stalled.Why(), Key: "stalled"},
-		{Status: doctor.Note, Text: "icebath ended itself once in the last week",
-			Detail: "icebath server 1.0.0 that started " + at + ". " + stopped.Why(), Key: "stopped"},
-		{Status: doctor.Note, Text: "icebath ended without stopping once in the last week", Detail: "icebath command 1.0.0 that started " + at,
+		{Status: doctor.Warn, Text: "icebath crashed once in the last week", Detail: "icebath terminal 1.0.0 started " + at, Key: "crashed"},
+		{Status: doctor.Warn, Text: "Startup watchdog ended a stalled server start once in the last week",
+			Detail: "icebath server 1.0.0 started " + at + ". " + stalled.Why(), Key: "stalled"},
+		{Status: doctor.Note, Text: "icebath exited with a recorded reason once in the last week",
+			Detail: "icebath server 1.0.0 started " + at + ". " + stopped.Why(), Key: "stopped"},
+		{Status: doctor.Note, Text: "icebath exited unexpectedly once in the last week", Detail: "icebath command 1.0.0 started " + at,
 			Key: "ended"},
 	}
 	if len(findings) != len(want) {
-		t.Fatalf("the doctor gave %d findings, want %d: %+v", len(findings), len(want), findings)
+		t.Fatalf("exits() returned %d findings, want %d: %+v", len(findings), len(want), findings)
 	}
 	for i, finding := range findings {
 		if finding.Status != want[i].Status || finding.Text != want[i].Text || finding.Detail != want[i].Detail || finding.Key != want[i].Key {
-			t.Errorf("finding %d is %v %q %q %q, want %v %q %q %q", i, finding.Status, finding.Text, finding.Detail, finding.Key,
+			t.Errorf("finding %d = %v %q %q %q, want %v %q %q %q", i, finding.Status, finding.Text, finding.Detail, finding.Key,
 				want[i].Status, want[i].Text, want[i].Detail, want[i].Key)
 		}
 		if finding.Fix == "" {
-			t.Errorf("the finding %q has no fix", finding.Key)
+			t.Errorf("finding %q missing Fix", finding.Key)
 		}
 	}
-	// The reason that the watchdog recorded reaches the user: its exit code and the file with the goroutine stacks
+	// Verify watchdog details include exit code and stack dump file.
 	for _, word := range []string{"exit code 75", "startup-watchdog.log"} {
 		if !strings.Contains(findings[1].Detail, word) {
-			t.Errorf("the startup watchdog finding %q does not say %q", findings[1].Detail, word)
+			t.Errorf("watchdog finding detail %q missing %q", findings[1].Detail, word)
 		}
 	}
 	if !strings.Contains(findings[1].Fix, "Startup timeout") {
-		t.Errorf("the startup watchdog finding does not point to the Startup timeout setting: %q", findings[1].Fix)
+		t.Errorf("watchdog finding fix %q missing Startup timeout reference", findings[1].Fix)
 	}
-	if !strings.Contains(findings[2].Detail, "exit code 3") || !strings.Contains(findings[2].Detail, "test_reason") {
-		t.Errorf("the finding for another recorded reason does not give the code and the reason: %q", findings[2].Detail)
+	if !strings.Contains(findings[2].Detail, "Exited with code 3") || !strings.Contains(findings[2].Detail, "test_reason") {
+		t.Errorf("recorded exit detail %q missing code or reason", findings[2].Detail)
 	}
 	for _, finding := range slices.Concat(findings[:1], findings[3:]) {
-		if strings.Contains(finding.Detail, "watchdog") || strings.Contains(finding.Detail, "itself") {
-			t.Errorf("the finding %q counts a process that recorded its reason: %q", finding.Key, finding.Detail)
+		if strings.Contains(finding.Detail, "watchdog") || strings.Contains(finding.Detail, "Exited with code") {
+			t.Errorf("finding %q unexpectedly includes recorded exit details: %q", finding.Key, finding.Detail)
 		}
 	}
 }
 
-// With only an exit older than a week, the doctor finds every process well
+// TestAnOldWatchdogExitIsLeftOut verifies exits older than one week result in a healthy status.
 func TestAnOldWatchdogExitIsLeftOut(t *testing.T) {
 	now := time.Now()
 	old := logs.Exit{PID: 15, Purpose: running.AsServer, Version: "1.0.0", Started: now.Add(-30 * 24 * time.Hour),
@@ -104,6 +102,6 @@ func TestAnOldWatchdogExitIsLeftOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(findings) != 1 || findings[0].Status != doctor.Good {
-		t.Errorf("an exit older than a week gave %+v, want one good finding", findings)
+		t.Errorf("exits() with old entry = %+v, want single Good finding", findings)
 	}
 }

@@ -15,22 +15,22 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Kinds of event a follow is told of. Archived and unblocked ones are taken in silence
+// Event kinds delivered to task subscribers; archived and unblocked events only advance the cursor silently.
 var kinds = []string{board.EventCompleted, board.EventBlocked, board.EventGaveUp, board.EventCrashed, board.EventTimedOut, board.EventStatus,
 	board.EventArchived, board.EventUnblocked, board.EventBlockLoop, board.EventReview, board.EventChanges}
 
-// Kinds of event that hand a decision back to the session that follows a task, in the order its wake tells them
+// Event kinds included in session wake notifications, ordered for summary formatting.
 var wakes = []string{board.EventCompleted, board.EventGaveUp, board.EventCrashed, board.EventTimedOut, board.EventBlocked, board.EventReview,
 	board.EventChanges, board.EventBlockLoop}
 
-// What a ping says of one event: its line, and what a wake of the session that follows the task carries of it, empty for nothing
+// told holds a formatted notification line and optional handoff or review text for wake prompts.
 type told struct {
 	line string
-	// The full handoff, and the words from the reviewer who asked for changes
+	// Full handoff summary and redacted reviewer feedback.
 	handoff, review string
 }
 
-// What a follow is pinged with for the event of the task on the board. false for a kind it is told of in silence
+// ping formats a notification line for a task event, returning false for silent event kinds.
 func ping(slug string, task board.Task, event board.Event) (told, bool) {
 	title, named := task.Title, head(slug, task)
 	payload := event.Payload
@@ -42,18 +42,18 @@ func ping(slug string, task board.Task, event board.Event) (told, bool) {
 		} else if task.Result != "" {
 			handoff = strings.TrimSpace(task.Result)
 		}
-		return told{line: "✔ " + named + " done — " + title + below(handoff), handoff: handoff}, true
+		return told{line: "✔ " + named + " done: " + title + below(handoff), handoff: handoff}, true
 	case board.EventReview:
 		handoff := ""
 		if summary := value(payload, "summary"); summary != nil {
 			handoff = strings.TrimSpace(text(summary))
 		}
-		return told{line: "👀 " + named + " ready for review — " + title + below(handoff), handoff: handoff}, true
+		return told{line: "👀 " + named + " ready for review: " + title + below(handoff), handoff: handoff}, true
 	case board.EventChanges:
 		reason := cmp.Or(reviewed(payload["reason"]), "reviewer feedback requires changes")
 		provenance := ""
 		if reviewer := reviewed(payload["reviewer"]); reviewer != "" {
-			provenance = " — reviewer @" + reviewer
+			provenance = ", reviewer @" + reviewer
 		}
 		if implementer := reviewed(payload["implementer"]); implementer != "" {
 			provenance += " → implementer @" + implementer
@@ -66,15 +66,15 @@ func ping(slug string, task board.Task, event board.Event) (told, bool) {
 			why = "needs a human decision"
 		}
 		recurrences := filled(payload, "recurrences", " (blocked %sx for the same cause)")
-		return told{line: "🛑 " + named + " routed to TRIAGE — " + why + recurrences + filled(payload, "reason", ": %s")}, true
+		return told{line: "🛑 " + named + " routed to TRIAGE: " + why + recurrences + filled(payload, "reason", ": %s")}, true
 	case board.EventGaveUp:
 		count := "it kept failing"
 		if times := value(payload, "failures"); times != nil {
 			count = fmt.Sprintf("it failed %d times in a row", whole(times))
 		}
 		last := filled(payload, "error", " (last: %s)")
-		return told{line: "⛔ " + named + " is now blocked: " + count + last + ". Fix the cause, then /kanban unblock " + task.ID +
-			" (or /kanban reassign " + task.ID + " <profile>). Its log: /kanban log " + task.ID + "."}, true
+		return told{line: "⛔ " + named + " is now blocked: " + count + last + ". Fix the cause, then run /kanban unblock " + task.ID +
+			" (or /kanban reassign " + task.ID + " <profile>). Log: /kanban log " + task.ID + "."}, true
 	case board.EventTimedOut:
 		span := "its time limit"
 		if limit := value(payload, "limit_seconds"); limit != nil {
@@ -91,7 +91,7 @@ func ping(slug string, task board.Task, event board.Event) (told, bool) {
 	return told{}, false
 }
 
-// How a ping names the task: the board, the profile it is given to when it is given to one, and its id
+// head formats the board tag, optional assignee handle, and task ID prefix for notification lines.
 func head(slug string, task board.Task) string {
 	given := ""
 	if task.Assignee != "" {
@@ -100,12 +100,12 @@ func head(slug string, task board.Task) string {
 	return tag(slug) + given + "Kanban " + task.ID
 }
 
-// The board a ping is of, before what it names
+// tag formats the bracketed board slug prefix.
 func tag(slug string) string {
 	return "[" + slug + "] "
 }
 
-// The text on a line of its own below what comes before it, nothing for none
+// below prepends a newline when text is non-empty.
 func below(text string) string {
 	if text == "" {
 		return ""
@@ -113,7 +113,7 @@ func below(text string) string {
 	return "\n" + text
 }
 
-// What a wake says of an event of the kind
+// phrase maps a wake event kind to its status summary phrase.
 func phrase(kind string) string {
 	switch kind {
 	case board.EventCompleted:
@@ -136,8 +136,7 @@ func phrase(kind string) string {
 	return "status changed"
 }
 
-// What the session that follows the task is told of the events, so it decides what comes next. Empty when none of them hands it a
-// decision
+// wake builds the prompt sent to a subscribed session when decision-worthy events occur, or empty if none match.
 func wake(slug string, task board.Task, events []board.Event) string {
 	seen := map[string]bool{}
 	handoff, review := "", ""
@@ -180,8 +179,7 @@ func wake(slug string, task board.Task, events []board.Event) string {
 		"before creating follow-up tasks. Do not recreate tasks or graphs that already exist."
 }
 
-// Whether the event tells of trouble rather than of a decision someone made, which a chat that keeps warnings out is not pinged for: a
-// crash, a time out, a task that gave up, a block that waits on no user's answer, and a task put back in blocked or triage
+// trouble reports whether event represents a transient or failure alert suppressed in quiet-warning chats.
 func trouble(event board.Event) bool {
 	switch event.Kind {
 	case board.EventCrashed, board.EventTimedOut, board.EventGaveUp:
@@ -196,17 +194,16 @@ func trouble(event board.Event) bool {
 	return false
 }
 
-// Paths of this computer a reviewer's words may name, from the start of a word
+// Matches local filesystem paths in reviewer feedback for redaction.
 var localPath = regexp.MustCompile(`/(?:Users|home|private|tmp|var|etc|workspace)/[^\s,;]+|[A-Za-z]:\\[^\s,;]+`)
 
-// reviewed gives a reviewer's words for a chat, in full on one line: their secrets masked, including the values of secret named assignments
-// such as password=..., and each local path shown as [local path].
+// reviewed redacts secrets and replaces local filesystem paths with [local path] on a single line.
 func reviewed(said any) string {
 	words := redact.File(text(said), true)
 	var out strings.Builder
 	last := 0
 	for _, at := range localPath.FindAllStringIndex(words, -1) {
-		// A path inside a word or an address, such as https://host/home/x, is no path of this computer
+		// Skip path-like substrings inside identifiers or URLs such as https://host/home/x.
 		if before, _ := utf8.DecodeLastRuneInString(words[:at[0]]); at[0] > 0 && (before == '_' || before == ':' || before == '/' ||
 			unicode.IsLetter(before) || unicode.IsDigit(before)) {
 			continue
@@ -219,7 +216,7 @@ func reviewed(said any) string {
 	return strs.Line(out.String())
 }
 
-// filled gives the form filled with the full value the payload has under the key, and nothing when the payload has no value there.
+// filled formats payload[key] using form, or returns empty if the key is unset or zero.
 func filled(payload map[string]any, key, form string) string {
 	given := value(payload, key)
 	if given == nil {
@@ -228,8 +225,7 @@ func filled(payload map[string]any, key, form string) string {
 	return fmt.Sprintf(form, text(given))
 }
 
-// Value the payload holds under the key when it is set: true, a number other than zero, or text, a list or an object that is not empty;
-// nil otherwise
+// value returns payload[key] if non-empty and non-zero, or nil otherwise.
 func value(payload map[string]any, key string) any {
 	switch v := payload[key].(type) {
 	case bool:
@@ -256,7 +252,7 @@ func value(payload map[string]any, key string) any {
 	return nil
 }
 
-// A value of a payload as words: text as it is, a number without a needless fraction, nothing for none
+// text formats a payload value as a string, avoiding unnecessary decimal fractions on numbers.
 func text(given any) string {
 	switch v := given.(type) {
 	case nil:
@@ -269,7 +265,7 @@ func text(given any) string {
 	return fmt.Sprint(given)
 }
 
-// A number of a payload as a whole one, zero for no number
+// whole parses a payload value as an integer, returning 0 if not numeric.
 func whole(given any) int {
 	switch v := given.(type) {
 	case float64:

@@ -1,7 +1,4 @@
-// What memory does around each turn: the outside service is told the turn begins and recalls for it, keeps each finished exchange and
-// readies the recall of the next, is told of the work of a subagent, and keeps the session's messages as it closes or its context is
-// compacted. The turns and their tool-calling model steps count toward the reviews of the session, and a turn comes before the reviews
-// that share its model server. Each moment is the memory host's, which these hooks hand it
+// Package hooks wires memory recall, exchange persistence, compaction, and review scheduling into session hooks.
 package hooks
 
 import (
@@ -18,7 +15,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// Why a turn ended that a pre_llm_call hook refused, as the turn's end tells it
+// Stop reason reported when a pre_llm_call hook blocks a turn.
 const blocked = "blocked_by_plugin_pre_llm_call"
 
 type hookset struct {
@@ -31,7 +28,7 @@ func Register(registry *hooks.Registry, host *memory.Registry, stores *sessions.
 	registry.Register(hookset{memory: host, sessions: stores, reviews: reviews})
 }
 
-// The moments of a session's life memory is told of, all on the settings of the session the hook fires for
+// Hooks registers memory lifecycle handlers using the session's active config.
 func (h hookset) Hooks(cfg *config.Config) []hooks.Hook {
 	host := h.memory.Host()
 	return []hooks.Hook{
@@ -48,7 +45,7 @@ func (h hookset) Hooks(cfg *config.Config) []hooks.Hook {
 			if p.Sender != nil {
 				author.ID = *p.Sender
 			}
-			// A message a hook blocks never leaves icebath, so the service hears of the turn and recalls for it once every hook passed it
+			// Run recall only after all pre_llm_call hooks allow the message.
 			p.Cleared(func(ctx context.Context) *hooks.Result {
 				host.Begin(ctx, cfg, p.Session, memory.Turn{Number: turnNumber(p.History), Message: p.Message, Author: author, Model: p.Model,
 					Previous: h.previous(ctx, cfg, p.Session)})
@@ -72,7 +69,7 @@ func (h hookset) Hooks(cfg *config.Config) []hooks.Hook {
 			if !ok || !h.reviews.Personal(ctx, cfg, ended.Session) {
 				return nil, nil
 			}
-			// A message a hook refused never left icebath, so memory keeps nothing of its turn and no review starts for it
+			// Skip persistence and reviews if a pre_llm_call hook blocked the message.
 			answered := !ended.Interrupted && !ended.Failed && ended.Reason != blocked
 			if answered {
 				if conversation, err := host.Conversation(context.WithoutCancel(ctx), cfg, ended.Session, sessions.Model); err == nil &&
@@ -83,7 +80,7 @@ func (h hookset) Hooks(cfg *config.Config) []hooks.Hook {
 					}
 				}
 			}
-			// The turn's ask goes with the turn, so a turn memory kept nothing of never has a later turn queue a recall on it
+			// Clear any pending ask so skipped turns do not trigger a queued recall later.
 			host.Unask(ended.Session)
 			h.reviews.Tick(context.WithoutCancel(ctx), cfg, ended.Session, answered)
 			return nil, nil
@@ -139,7 +136,7 @@ func (h hookset) Hooks(cfg *config.Config) []hooks.Hook {
 	}
 }
 
-// Number of the turn among the session's turns: the messages of the user in the session, the message itself last among them
+// turnNumber counts user messages in history to determine the 1-based turn index.
 func turnNumber(history []map[string]any) int {
 	n := 0
 	for _, message := range history {
@@ -150,9 +147,7 @@ func turnNumber(history []map[string]any) int {
 	return max(n, 1)
 }
 
-// What the user last wrote in the session before the turn's message, for a service told of each turn as it begins: read from the rows the
-// session keeps, which the turn's message joins only once its pre_llm_call hooks ran, as the user wrote them, without what the turn added
-// for the model
+// previous returns the user's prior message text for memory.Starter services.
 func (h hookset) previous(ctx context.Context, cfg *config.Config, session string) string {
 	service, ok := h.memory.Host().Service(cfg)
 	if _, starts := service.(memory.Starter); !ok || !starts {
@@ -169,9 +164,7 @@ func (h hookset) previous(ctx context.Context, cfg *config.Config, session strin
 	return previousAsk(messages)
 }
 
-// previousAsk returns the text of the last message the user wrote among the messages, empty for none: rows the session keeps from the
-// transcript, such as nudges, icebath's own prompts, guidance and a message a hook held back, are passed over, a message that carries a
-// summary gives what the user wrote under it and a summary alone is passed over, and memory fences come off
+// previousAsk returns the latest non-synthetic user message with memory fences stripped, unwrapping summaries when needed.
 func previousAsk(messages []*sessionsv1.Message) string {
 	for _, m := range slices.Backward(messages) {
 		if m.GetRole() != sessionsv1.Role_ROLE_USER || m.GetDisplay() != "" || m.GetCategory() != "" || m.GetWithheld() != "" {

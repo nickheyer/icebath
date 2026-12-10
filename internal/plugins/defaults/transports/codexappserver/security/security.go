@@ -14,8 +14,7 @@ type checks struct {
 	codex *codexapptransport.Codex
 }
 
-// What lets the Codex program do more than the user sees: commands it runs with no sandbox or without asking, commands that reach the
-// network unasked, and a program of it others may swap. And the release of it the audit looks up flaws of
+// Register registers Codex app sandbox, binary integrity, and vulnerability checks.
 func Register(registry *security.Registry, codex *codexapptransport.Codex) {
 	registry.Register(checks{codex: codex})
 }
@@ -23,11 +22,11 @@ func Register(registry *security.Registry, codex *codexapptransport.Codex) {
 func (c checks) Checks(*config.Config) []security.Check {
 	return []security.Check{
 		{Name: "codexapp.sandbox", Title: "Codex sandbox", Run: c.sandbox},
-		{Name: "codexapp.program", Title: "The Codex program", Run: c.program},
+		{Name: "codexapp.program", Title: "Codex binary", Run: c.program},
 	}
 }
 
-// Sets a setting of the Codex app and says what it does now
+// set returns a repair callback updating a Codex app configuration key.
 func set(cfg *config.Config, key string, value any, said string) func(context.Context) (string, error) {
 	return func(context.Context) (string, error) {
 		if err := cfg.Set(key, value); err != nil {
@@ -47,32 +46,30 @@ func (c checks) sandbox(_ context.Context, cfg *config.Config) ([]security.Findi
 	switch {
 	case sandbox == codexappconfig.FullAccess && asks == codexappconfig.Never:
 		out = append(out, security.Finding{Key: "unguarded", Severity: security.High,
-			Title: "Codex runs any command with no sandbox and without asking",
-			About: "Sandbox of the Codex app is Full access and Asks is Never, so a command Codex decides on, or one a page or file it reads " +
-				"talks it into, changes or sends anything your user can reach, and nobody sees it first.",
-			Fix:     "Set Sandbox in /codexapp to Workspace, or Asks to On request.",
-			Repairs: "Sets Sandbox of the Codex app to Workspace.",
-			Repair:  set(cfg, codexappconfig.Sandbox, codexappconfig.Workspace, "Codex writes only in the folder of the session now, unless you allow more.")})
+			Title: "Codex runs commands without a sandbox or approval",
+			About: "Codex app Sandbox is set to Full access and Approvals is set to Never, allowing any command or prompt-injected action " +
+				"to modify or exfiltrate any file your user can access without confirmation.",
+			Fix:     "Set Sandbox in /codexapp to Workspace, or Approvals to On request.",
+			Repairs: "Sets Codex app Sandbox to Workspace.",
+			Repair:  set(cfg, codexappconfig.Sandbox, codexappconfig.Workspace, "Codex now restricts writes to the session directory unless approved.")})
 	case sandbox == codexappconfig.FullAccess:
-		out = append(out, security.Finding{Key: "unsandboxed", Severity: security.Medium, Title: "Codex runs commands with no sandbox",
-			About: "Sandbox of the Codex app is Full access, so every command you allow, or one Codex runs without asking as Asks lets it, " +
-				"reaches every file and service your user can.",
-			Fix:     "Set Sandbox in /codexapp to Workspace, so Codex asks before it reaches beyond the folder of the session.",
-			Repairs: "Sets Sandbox of the Codex app to Workspace.",
-			Repair:  set(cfg, codexappconfig.Sandbox, codexappconfig.Workspace, "Codex writes only in the folder of the session now, unless you allow more.")})
+		out = append(out, security.Finding{Key: "unsandboxed", Severity: security.Medium, Title: "Codex runs commands without a sandbox",
+			About:   "Codex app Sandbox is set to Full access, so approved or auto-approved commands can access every file and service available to your user.",
+			Fix:     "Set Sandbox in /codexapp to Workspace so Codex requests approval outside the session directory.",
+			Repairs: "Sets Codex app Sandbox to Workspace.",
+			Repair:  set(cfg, codexappconfig.Sandbox, codexappconfig.Workspace, "Codex now restricts writes to the session directory unless approved.")})
 	}
 	if sandbox == codexappconfig.Workspace && cfg.GetBool(codexappconfig.Network) && asks == codexappconfig.Never {
-		out = append(out, security.Finding{Key: "network", Severity: security.Medium, Title: "Codex's commands reach the network unasked",
-			About: "Network of the Codex app is on and Asks is Never, so a command Codex runs can send what is in the folder of the session " +
-				"anywhere, and nobody sees it first.",
-			Fix:     "Turn Network off in /codexapp, or set Asks to On request.",
-			Repairs: "Turns Network of the Codex app off.",
-			Repair:  set(cfg, codexappconfig.Network, false, "Codex's commands can't reach the network now unless you allow it.")})
+		out = append(out, security.Finding{Key: "network", Severity: security.Medium, Title: "Codex commands have unprompted network access",
+			About:   "Codex app Network is enabled and Approvals is set to Never, allowing commands to send session files over the network without confirmation.",
+			Fix:     "Disable Network in /codexapp, or set Approvals to On request.",
+			Repairs: "Disables Codex app Network access.",
+			Repair:  set(cfg, codexappconfig.Network, false, "Codex commands now require approval for network access.")})
 	}
 	return out, nil
 }
 
-// Whether others can swap the Codex program the providers on the Codex app run, as it runs as the user
+// program checks whether the Codex binary can be replaced by unprivileged users.
 func (c checks) program(ctx context.Context, cfg *config.Config) ([]security.Finding, error) {
 	if len(c.codex.Providers(cfg)) == 0 {
 		return nil, nil
@@ -81,10 +78,10 @@ func (c checks) program(ctx context.Context, cfg *config.Config) ([]security.Fin
 	if strings.TrimSpace(standing.Program) == "" {
 		return nil, nil
 	}
-	return security.Swappable(standing.Program, "", "the Codex program")
+	return security.Swappable(standing.Program, "", "the Codex binary")
 }
 
-// The release of Codex the providers on the Codex app run, as npm names it, which OSV keeps the flaws of
+// Components reports the installed @openai/codex npm package version for OSV vulnerability scanning.
 func (c checks) Components(ctx context.Context, cfg *config.Config) ([]security.Component, error) {
 	if len(c.codex.Providers(cfg)) == 0 {
 		return nil, nil

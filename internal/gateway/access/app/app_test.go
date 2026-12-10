@@ -15,7 +15,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// read returns a page loaded with the people lists for a profile that has one connected chat app and one app that is not connected
+// read returns a page loaded with access data for a profile that has one connected app and one disconnected app.
 func read() *page {
 	now := time.Now()
 	return &page{kit: &tui.Kit{Env: &cards.Env{Theme: theme.Plain()}}, loaded: true, listed: &accessv1.ListResponse{
@@ -39,14 +39,14 @@ func actions(hints []wm.Hint) []string {
 	return out
 }
 
-func TestRowsOfThePeople(t *testing.T) {
+func TestAccessRows(t *testing.T) {
 	p := read()
 	p.rows = p.order()
 	var headings []string
 	for _, r := range p.rows {
 		headings = append(headings, heading(r))
 	}
-	want := []string{"Waiting to be let in", "Let in", "Let in", "Let in", "Blocked", "More", "More", "More", "More"}
+	want := []string{"Pending approval", "Allowed", "Allowed", "Allowed", "Blocked", "More", "More", "More", "More"}
 	if !slices.Equal(headings, want) {
 		t.Fatalf("headings %q", headings)
 	}
@@ -56,19 +56,19 @@ func TestRowsOfThePeople(t *testing.T) {
 			t.Errorf("row %d: cells %q, detail %q", i, cells, detail)
 		}
 	}
-	if cells := p.cells(p.rows[0]); cells[0] != "Ann" || !strings.Contains(cells[1], "Telegram") || !strings.Contains(cells[2], "Asked") {
-		t.Errorf("a stranger shows as %q", cells)
+	if cells := p.cells(p.rows[0]); cells[0] != "Ann" || !strings.Contains(cells[1], "Telegram") || !strings.Contains(cells[2], "Requested") {
+		t.Errorf("pending row cells = %q", cells)
 	}
-	if detail := strings.Join(p.detail(p.rows[0]), "\n"); !strings.Contains(detail, "Ann with the id 111 wrote on Telegram") {
-		t.Errorf("a stranger is described as %q", detail)
+	if detail := strings.Join(p.detail(p.rows[0]), "\n"); !strings.Contains(detail, "Ann (ID: 111) messaged on Telegram") {
+		t.Errorf("pending row detail = %q", detail)
 	}
 	if known := facts(p.rows[0]); len(known) != 2 || !strings.HasPrefix(known[0].Value, "In ") || known[1].Value != "@ann" {
-		t.Errorf("a stranger's facts are %q", known)
+		t.Errorf("pending row facts = %q", known)
 	}
-	if cells := p.cells(p.rows[3]); cells[0] != "555" || !strings.Contains(cells[1], "Every chat app") {
-		t.Errorf("someone listed for every app shows as %q", cells)
+	if cells := p.cells(p.rows[3]); cells[0] != "555" || !strings.Contains(cells[1], "All chat apps") {
+		t.Errorf("shared user row cells = %q", cells)
 	}
-	// Each kind of row offers its own actions. With no row selected, the page offers only the actions for the whole page
+	// Each row type offers specific actions; with no selection, only page-wide actions are available.
 	for i, want := range [][]string{
 		{"pairing.approve", "hub.remove", "pairing.block", "pairing.code", "hub.add"},
 		{"hub.use", "hub.remove", "pairing.block", "pairing.code", "hub.add"},
@@ -78,22 +78,22 @@ func TestRowsOfThePeople(t *testing.T) {
 		{"hub.use", "pairing.code", "hub.add"},
 	} {
 		if got := actions(p.hints(i)); !slices.Equal(got, want) {
-			t.Errorf("row %d offers %q, want %q", i, got, want)
+			t.Errorf("row %d hints = %q, want %q", i, got, want)
 		}
 	}
 	if got := actions(p.hints(-1)); !slices.Equal(got, []string{"pairing.code", "hub.add"}) {
-		t.Errorf("no row offers %q", got)
+		t.Errorf("unselected hints = %q", got)
 	}
 	if access := p.access(); len(access) != 1 || access[0].Label != "Telegram" {
-		t.Errorf("access %q", access)
+		t.Errorf("access = %q", access)
 	}
-	// With no pending codes there is nothing to clear
+	// Clear row is omitted when there are no pending pairing codes.
 	p.listed.Pending = nil
 	if rows := p.order(); slices.ContainsFunc(rows, func(r row) bool { return r.clear }) {
-		t.Error("a row clears codes when none waits")
+		t.Error("unexpected clear row when no pairing codes are pending")
 	}
 	p.loaded = false
 	if rows := p.order(); rows != nil {
-		t.Errorf("rows before the first read: %+v", rows)
+		t.Errorf("rows before initial load = %+v, want nil", rows)
 	}
 }

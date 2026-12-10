@@ -3,27 +3,27 @@ syntax = "proto3";
 package icebath.prompt.v1;
 
 service PromptService {
-  // Size of the system prompt and the tool schemas a new session would be sent, part by part
+  // Returns the byte and character breakdown of the system prompt and tool schemas for a new session.
   rpc Size(SizeRequest) returns (SizeResponse);
 }
 
 message SizeRequest {
-  // Folder the session would work in
+  // Target working directory for the session.
   string directory = 1;
-  // Where the session would be shown, such as "tui" or "cli"
+  // Client platform identifier (for example, "tui" or "cli").
   string platform = 2;
 }
 
-// Part of the prompt and its size
+// Prompt section and its size metrics.
 message Part {
   string name = 1;
-  // Tier the part is in, such as "stable"
+  // Prompt cache tier (for example, "stable").
   string tier = 2;
   int64 chars = 3;
   int64 bytes = 4;
 }
 
-// Tools of one toolset and the size of their schemas
+// Toolset group and total schema size.
 message Toolset {
   string name = 1;
   int64 tools = 2;
@@ -35,27 +35,27 @@ message SizeResponse {
   string model = 2;
   int64 chars = 3;
   int64 bytes = 4;
-  // Sections that say what they are, in the order they are sent
+  // Prompt sections in transmission order.
   repeated Part sections = 5;
-  // Every tier, stable first
+  // Size totals grouped by cache tier, stable first.
   repeated Part tiers = 6;
   int64 tools = 7;
   int64 tool_bytes = 8;
-  // Largest first
+  // Toolsets ordered from largest to smallest.
   repeated Toolset toolsets = 9;
-  // Context files the prompt looks for, in the order it looks, each with what became of it
+  // Context files discovered by the prompt builder, in lookup order.
   repeated ContextFile context_files = 10;
 }
 
-// One context file the prompt looks for, such as AGENTS.md of the folder or SOUL.md of the profile
+// Candidate context file such as AGENTS.md or SOUL.md.
 message ContextFile {
   string label = 1;
   string path = 2;
-  // Characters and tokens of its text
+  // Character and estimated token counts.
   int64 chars = 3;
   int64 tokens = 4;
-  // Its text went into the prompt, as it does for loaded, truncated and flagged
+  // True if included in the prompt (loaded, truncated, or flagged).
   bool loaded = 5;
-  // loaded, truncated, flagged, shadowed, blocked, empty, unreadable or skipped
+  // Resolution status: loaded, truncated, flagged, shadowed, blocked, empty, unreadable, or skipped.
   string status = 6;
 }

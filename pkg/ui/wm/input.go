@@ -15,8 +15,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 )
 
-// region is the part of a frame under the pointer. rPad is inside the border but off the drawn content: the inset around the content, or
-// the inside of a frame too small to draw its content.
+// region identifies which part of a frame is under the pointer. rPad is inside the border outside the content rect.
 type region int
 
 const (
@@ -30,20 +29,16 @@ const (
 	rPad
 )
 
-// closeW is the number of cells the close button takes in the top edge of a frame: the mark with a space either side, so it reads as a
-// button and is easy to hit.
+// closeW is the column width of the top-border close button (glyph plus 1-cell side padding).
 const closeW = 3
 
-// closeX returns the close button's first column. The button is the top edge's last piece, followed by a blank cell, a line cell and the
-// corner.
+// closeX returns the starting column of the close button near the right edge of f.
 func closeX(f Box) int { return f.X + f.W - edgeLead - 1 - closeW }
 
-// closeFits reports whether a top edge w wide fits the close button, a blank cell on each side of it, and the corner and a line cell at
-// each end.
+// closeFits reports whether a w-column top border fits the close button and edge padding.
 func closeFits(w int) bool { return w >= closeW+2+2*edgeLead }
 
-// closeShows reports whether a top edge w wide shows the close button. On a frame with a title the title comes first: the button shows only
-// where it leaves a title piece of minTitleW columns edgeGap line cells before it.
+// closeShows reports whether a w-column top border has room for the close button (after reserving title space if titled).
 func closeShows(w int, titled bool) bool {
 	if titled {
 		return w >= frameTitleW+edgeGap+closeW+2
@@ -51,21 +46,17 @@ func closeShows(w int, titled bool) bool {
 	return closeFits(w)
 }
 
-// closes reports whether the entry's frame paints a close button on a top edge wide enough for it: a closable card on the stage, or a
-// dialog other than the palette, which keeps its button while it shrinks away so its title does not move.
+// closes reports whether e displays a close button (closable stage windows and non-palette overlays).
 func (m *Model) closes(e *entry) bool {
 	_, palette := e.card.(*Palette)
 	return closable(e.card) && (e.ws != nil || (e == m.overlay || e == m.parting) && !palette)
 }
 
-// regionIn returns the part of the entry's frame under the stage point, telling the drawn content from the inset around it, so a press,
-// a release or a pointer moving there reaches the card only where its content is painted. A frame that shows only its glyph chip has no
-// content and no close mark, and an edge shows its close mark only where paintBody paints it.
+// regionIn returns the frame region at stage point (x, y), distinguishing rContent from rPad and hiding rClose when absent.
 func (m *Model) regionIn(e *entry, x, y int) region {
 	f := e.frame()
 	reg := regionOf(f, x, y)
-	// A frame that shows only its glyph chip, a card that can't close, and an edge that keeps its room for the title paint no close mark,
-	// so the top edge is all title there
+	// Treat rClose as rTitle when no close button is rendered.
 	if reg == rClose && (!m.shows(e, f) || !m.closes(e) || !closeShows(f.W, e.card.Title() != "")) {
 		return rTitle
 	}
@@ -78,7 +69,7 @@ func (m *Model) regionIn(e *entry, x, y int) region {
 	return rContent
 }
 
-// regionOf returns the part of the frame box under the stage point, everything inside the border counted as rContent.
+// regionOf returns the raw frame region at (x, y), treating the entire interior as rContent.
 func regionOf(f Box, x, y int) region {
 	switch {
 	case !f.contains(x, y):
@@ -97,14 +88,13 @@ func regionOf(f Box, x, y int) region {
 	return rContent
 }
 
-// handleKey fires the action the keymap binds to the key in the overlay's or the focused card's contexts, and otherwise sends the key on
-// as text.
+// handleKey dispatches bound keymap actions for the overlay or focused card, or forwards unhandled key presses.
 func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 	target := m.overlay
 	if target == nil {
 		target = m.focused()
 	}
-	// Bare modifier presses never clear an active mouse sweep. Raw cards, such as embedded terminals and key recorders, still receive them.
+	// Bare modifier presses preserve active selections and are forwarded only to Raw cards.
 	if keys.IsModifier(msg) {
 		if m.leader.on || target == nil || !raw(target.card) {
 			m.unmoved = true
@@ -135,14 +125,13 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 		m.leader.grip.Drop()
 		return m.beginLeader(target)
 	}
-	// The open tray takes its close key and the list keys without text, and every other key reaches the window
+	// An open notification tray intercepts close and list-scroll keys; other keys pass through.
 	if m.tray.on {
 		if cmd, ok := m.trayKey(msg); ok {
 			return cmd
 		}
 	}
-	// The palette key pressed again in an empty palette closes the palette, and a raw card under it, such as an embedded terminal, also
-	// receives that key.
+	// Pressing the palette key again in an empty palette dismisses it and forwards the key to an underlying Raw card.
 	if p, open := m.Overlay().(*Palette); open && p.Query() == "" && slices.Contains(m.keys.Lookup([]string{keys.Global}, msg), "palette") {
 		under := m.focused()
 		if under != nil && raw(under.card) {
@@ -157,7 +146,7 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 		return nil
 	}
 	var guard tea.Cmd
-	// A sheet that shows only its glyph chip shows nothing to answer, so the keys go on to its card
+	// Route keys to the armed sheet if visible; otherwise forward to the card and extend the burst guard.
 	switch s := m.sheetLive(target); {
 	case target == m.overlay:
 		if held, tick := m.overlayHeld(target); held {
@@ -166,7 +155,7 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 	case s != nil && m.armed(s):
 		target = s
 	case s != nil:
-		// Keys typed while the sheet appears still reach its card, and every key delays the sheet a little longer
+		// Typing into the host card resets the sheet burst guard timer.
 		s.lastKey = m.now()
 		guard = tea.Batch(sheetTick(sheetBurstGap), m.wake())
 	}
@@ -179,12 +168,10 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 	return tea.Batch(guard, m.send(target, msg))
 }
 
-// button handles the button keys on the target's bottom edge. A button's number, or the key its card gave it, presses that button ahead
-// of every keymap action, so nothing else takes those keys while a button shows them. Tab and shift+tab move between the buttons, and
-// left and right move too while the card does not take text. Enter presses the button they moved to. Without a move, enter presses the
-// first button unless the card binds enter itself. Any other key goes back to the first button.
+// button handles bottom-border hint buttons: explicit/numbered keys fire immediately, tab/shift+tab (and left/right outside text
+// contexts) cycle selection, and enter activates the selected button.
 func (m *Model) button(target *entry, msg tea.KeyPressMsg) (tea.Cmd, bool) {
-	// A card that takes every key as typed, like a key recorder, gets enter and tab too
+	// Raw cards handle enter and tab directly.
 	if raw(target.card) {
 		return nil, false
 	}
@@ -229,11 +216,10 @@ func (m *Model) button(target *entry, msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	return m.wake(), true
 }
 
-// binds reports whether the key fires an action that the card binds in its own contexts and answers.
+// binds reports whether msg matches an answered action in target's non-global contexts.
 func (m *Model) binds(target *entry, msg tea.KeyPressMsg) bool { return m.bound(target, msg) != "" }
 
-// bound returns the card action for the key: the first action bound to the key in one of the card's contexts, other than the global
-// context, that the card answers. It is empty when the card's contexts leave the key to the manager, the global keys or the card's text.
+// bound returns the first answered action in target's non-global contexts matching msg, or "".
 func (m *Model) bound(target *entry, msg tea.KeyPressMsg) string {
 	ctxs := contextsOf(target.card)
 	for _, id := range m.keys.Lookup(ctxs, msg) {
@@ -244,7 +230,7 @@ func (m *Model) bound(target *entry, msg tea.KeyPressMsg) string {
 	return ""
 }
 
-// Card standing in for an empty stage so global binds still fire
+// blank is a placeholder card for an empty stage so global keybindings still dispatch.
 type blank struct{}
 
 func (blank) Title() string                  { return "" }
@@ -252,11 +238,10 @@ func (blank) Init() tea.Cmd                  { return nil }
 func (blank) Update(tea.Msg) (Card, tea.Cmd) { return blank{}, nil }
 func (blank) View(int, int) string           { return "" }
 
-// handleMouse routes the mouse to the notification tray and the toasts over everything, then to the overlay, the bar, or the card under
-// the pointer. The notification parts under the pointer light up, and a toast under the pointer waits for it.
+// handleMouse routes mouse events through leader sheet, notifications, overlay, bar, and stage cards.
 func (m *Model) handleMouse(msg tea.MouseMsg) tea.Cmd {
 	msg = m.composedMouse(msg)
-	// The leader sheet takes the wheel and its scrollbar, and any other click closes the keys after the leader with nothing done
+	// Leader sheet handles scrollbar and wheel events; any other click closes leader mode.
 	if m.leader.on {
 		if cmd, done := m.leaderMouse(msg); done {
 			mo := msg.Mouse()
@@ -279,7 +264,7 @@ func (m *Model) handleMouse(msg tea.MouseMsg) tea.Cmd {
 	return cmd
 }
 
-// routeMouse delivers a mouse event to what lies under the pointer, the topmost first.
+// routeMouse dispatches a mouse event to the topmost target under the pointer.
 func (m *Model) routeMouse(msg tea.MouseMsg) tea.Cmd {
 	mo := msg.Mouse()
 	sx, sy := mo.X, mo.Y-barHeight
@@ -350,14 +335,12 @@ func (m *Model) routeMouse(msg tea.MouseMsg) tea.Cmd {
 	return nil
 }
 
-// Overlay that leaves the wheel turned outside its frame to the card under the pointer, so what it asks about can be read behind it
+// WheelPasser lets an overlay pass outside wheel events through to the underlying card.
 type WheelPasser interface {
 	PassesWheel() bool
 }
 
-// overlayMouse routes mouse input to the overlay only, but for the bell, which toggles the tray under the veil too. A click outside the
-// overlay, the field it types into and the bell dismisses it. The pointer moving with no button held over the overlay's content lights
-// the control under it (Hoverer), and a card that lights controls instead of following every move does not get the move itself.
+// overlayMouse updates Hoverer state and routes mouse events to the active overlay (or bell).
 func (m *Model) overlayMouse(msg tea.MouseMsg, sx, sy int) tea.Cmd {
 	mo := msg.Mouse()
 	if _, moved := msg.(tea.MouseMotionMsg); !moved || mo.Button != tea.MouseNone {
@@ -380,10 +363,9 @@ func (m *Model) overlayMouse(msg tea.MouseMsg, sx, sy int) tea.Cmd {
 	return cmd
 }
 
-// overlayRoute routes mouse input to the overlay for overlayMouse. lights is true when the pointer moved with no button held over a card
-// that lights the control under the pointer instead of following every move, and then the card does not get the move itself.
+// overlayRoute dispatches mouse events to the overlay, bar bell, or outside dismiss/wheel targets; lights suppresses bare motion forwarding.
 func (m *Model) overlayRoute(msg tea.MouseMsg, sx, sy int, lights bool) tea.Cmd {
-	// moved is true when the pointer only moved, which changes nothing on screen unless it reaches part of the overlay
+	// Suppress redraws on bare pointer motion unless it affects overlay hover state.
 	_, moved := msg.(tea.MouseMotionMsg)
 	if mo := msg.Mouse(); mo.Y < barHeight && m.barAt(mo.X).kind == barBell {
 		m.hot = barSpot{kind: barBell}
@@ -401,7 +383,7 @@ func (m *Model) overlayRoute(msg tea.MouseMsg, sx, sy int, lights bool) tea.Cmd 
 		return nil
 	}
 	f := m.overlay.frame()
-	// The top edge of an overlay carries its way out: the close mark, and the title that steps back from a view opened over the first
+	// Top border handles close clicks and Backer title clicks.
 	if reg := regionOf(f, sx, sy); reg == rClose || reg == rTitle {
 		closes := m.regionIn(m.overlay, sx, sy) == rClose
 		switch msg := msg.(type) {
@@ -449,7 +431,7 @@ func (m *Model) overlayRoute(msg tea.MouseMsg, sx, sy int, lights bool) tea.Cmd 
 					}
 				}
 			}
-		// A drag the overlay's content took hold of goes on past its frame, and ends wherever the button comes up
+		// Continue grabbed drags and releases even outside the overlay frame.
 		case tea.MouseReleaseMsg:
 			return m.forward(m.overlay, msg)
 		case tea.MouseMotionMsg:
@@ -466,12 +448,11 @@ func (m *Model) overlayRoute(msg tea.MouseMsg, sx, sy int, lights bool) tea.Cmd 
 			return m.fireAt(m.overlay, id)
 		}
 	}
-	// A click as a guarded overlay appears was meant for what was under it
+	// Ignore clicks arriving during the initial guard window of a Guarded overlay.
 	if _, click := msg.(tea.MouseClickMsg); click && m.guards(m.overlay) && m.now().Sub(m.overlay.shownAt) < SheetArmDelay {
 		return nil
 	}
-	// A press or a bare pointer reaches the card only on its drawn content, never on its border or the inset around the content. A wheel
-	// turned anywhere on the frame scrolls it, and a drag or a release reaches it wherever the pointer is
+	// Forward clicks and bare motion only inside rContent; wheel and drag events pass anywhere inside the frame.
 	if reg != rContent {
 		switch msg := msg.(type) {
 		case tea.MouseClickMsg:
@@ -483,7 +464,7 @@ func (m *Model) overlayRoute(msg tea.MouseMsg, sx, sy int, lights bool) tea.Cmd 
 			}
 		}
 	}
-	// A pointer moving over a palette's rows without moving its selection or scrolling it changes nothing on screen
+	// Avoid marking the palette dirty on motion that neither moves selection nor scrolls.
 	if p, palette := m.overlay.card.(*Palette); palette && moved {
 		e, sel, top, dirty := m.overlay, p.sel, p.top, m.overlay.dirty
 		cmd := m.forward(e, msg)
@@ -499,9 +480,7 @@ func (m *Model) overlayRoute(msg tea.MouseMsg, sx, sy int, lights bool) tea.Cmd 
 	return m.forward(m.overlay, msg)
 }
 
-// forward delivers a mouse message to the card in content coordinates: a window's or a dialog's content inside its frame, or a sheet's
-// content inside the sheet's frame. A wheel turned over the border or the inset scrolls the content at its nearest cell, and a wheel over
-// a frame with only its glyph chip is dropped, because that frame has no content.
+// forward translates msg to content coordinates and delivers it to e (clamping wheel events to content bounds).
 func (m *Model) forward(e *entry, msg tea.MouseMsg) tea.Cmd {
 	c, shows := m.contentOf(e)
 	mo := msg.Mouse()
@@ -513,7 +492,7 @@ func (m *Model) forward(e *entry, msg tea.MouseMsg) tea.Cmd {
 		}
 		mo.X, mo.Y = min(max(mo.X, 0), max(c.W-1, 0)), min(max(mo.Y, 0), max(c.H-1, 0))
 	}
-	// A view that draws more rows than its box scrolls under the manager's scrollbar, and the card reads its own rows
+	// Let the overflow scroller handle scrollbar/wheel events before shifting Y by scroll offset.
 	if cmd, took := m.overMouse(e, msg, mo.X, mo.Y); took {
 		return cmd
 	}
@@ -523,8 +502,7 @@ func (m *Model) forward(e *entry, msg tea.MouseMsg) tea.Cmd {
 	return m.send(e, relocate(msg, mo))
 }
 
-// grabsAt reports whether a press at the entry's content cell grabs a control: the thumb on the manager's scrollbar beside a view that
-// draws more rows than its box, or a control that the card grabs, in the card's own rows.
+// grabsAt reports whether content cell (x, y) hits the overflow scrollbar thumb or a card Grabber.
 func (m *Model) grabsAt(e *entry, x, y int) bool {
 	if o := &e.over; o.on {
 		if o.onRail(x, y) {
@@ -535,9 +513,7 @@ func (m *Model) grabsAt(e *entry, x, y int) bool {
 	return grabs(e.card, x, y)
 }
 
-// hoverAt tells the entry where the pointer is, in its content cells, and reports whether its look changed: the manager's scrollbar beside
-// a view that draws more rows than its box lights under the pointer, and the card gets the pointer in its own rows. A cell of -1, -1 means
-// that the pointer left the content.
+// hoverAt updates overflow scrollbar and card Hoverer state at content cell (x, y), returning true if visuals changed.
 func (m *Model) hoverAt(e *entry, x, y int) bool {
 	o := &e.over
 	lit := false
@@ -554,8 +530,7 @@ func (m *Model) hoverAt(e *entry, x, y int) bool {
 	return hover(e.card, x, y) || lit
 }
 
-// contentOf returns the entry's content box on the stage, and whether its frame shows the content: a sheet's content box inside its frame
-// in the card it waits in, otherwise the box inside the entry's own frame.
+// contentOf returns the stage content rect for e (or its host sheet area) and whether content is visible.
 func (m *Model) contentOf(e *entry) (Box, bool) {
 	if e.host != nil {
 		sf, ok := m.sheetAt(e.host)
@@ -565,7 +540,7 @@ func (m *Model) contentOf(e *entry) (Box, bool) {
 	return m.contentRect(f), m.shows(e, f)
 }
 
-// relocate returns msg moved to the position in mo, with the same message kind.
+// relocate returns a copy of msg with updated mouse coordinates from mo.
 func relocate(msg tea.MouseMsg, mo tea.Mouse) tea.Msg {
 	switch msg.(type) {
 	case tea.MouseClickMsg:
@@ -578,7 +553,7 @@ func relocate(msg tea.MouseMsg, mo tea.Mouse) tea.Msg {
 	return tea.MouseMotionMsg(mo)
 }
 
-// motion_ tracks the pointer for drags, resizes, text sweeps and hover.
+// motion_ handles pointer motion for active resizes, drags, selections, and hover states.
 func (m *Model) motion_(mo tea.Mouse, sx, sy int) tea.Cmd {
 	if m.resizer != nil {
 		if mo.Button != tea.MouseLeft {
@@ -596,8 +571,7 @@ func (m *Model) motion_(mo tea.Mouse, sx, sy int) tea.Cmd {
 		m.letGo()
 		released = true
 	}
-	// A drag that a card took hold of follows the pointer wherever it goes, over other windows and past the screen's edges, until the
-	// button comes up
+	// Forward pointer motion to a Grabber card until the left mouse button is released.
 	if h := m.held; h != nil {
 		if mo.Button == tea.MouseLeft {
 			return tea.Batch(m.forward(h, tea.MouseMotionMsg(mo)), m.wake())
@@ -648,17 +622,14 @@ func (m *Model) motion_(mo tea.Mouse, sx, sy int) tea.Cmd {
 	if hit != nil && reg == rContent && !hit.closing && tracks(hit.card) && !m.onSheet(hit, sx, sy) {
 		tracked, forwarded = m.forward(hit, tea.MouseMotionMsg(mo)), true
 	}
-	// The content under the pointer lights what is under the pointer, such as a scrollbar's thumb, and the content the pointer left puts
-	// its light out
+	// Update Hoverer state for the content under the pointer and clear any previous target.
 	pointed, px, py := m.pointedAt(hit, sx, sy)
 	lit := m.pointAt(pointed, px, py)
-	// The content and the inset around it draw the same under the pointer, so moving between them changes nothing on screen
+	// Treat rContent and rPad identically for border hover state.
 	inside := func(r region) bool { return r == rContent || r == rPad }
 	if hit == m.hover && (reg == m.hoverEdge || inside(reg) && inside(m.hoverEdge)) && hot == m.hot && grip == m.hoverGrip &&
 		hintHot == m.hintHot && !slid {
-		// The pointer stayed over the same part of the same card, the bar or the stage, and none of them draws anything new for the
-		// pointer's position. The screen stays the same unless a card that follows the pointer received the motion, a content lit or put
-		// out a light, or a card carried with no button held was released
+		// Skip redraw when pointer region and hover indicators are unchanged.
 		m.hoverEdge = reg
 		if released || lit {
 			return tea.Batch(tracked, m.wake())
@@ -670,7 +641,7 @@ func (m *Model) motion_(mo tea.Mouse, sx, sy int) tea.Cmd {
 	return tea.Batch(tracked, m.wake())
 }
 
-// press focuses the pressed card, starts title drags, edge resizes and text sweeps, and closes a card on a middle click.
+// press handles mouse button presses on the top bar or active workspace.
 func (m *Model) press(msg tea.MouseClickMsg, sx, sy int) tea.Cmd {
 	mo := tea.Mouse(msg)
 	missed := m.letGo()
@@ -692,8 +663,7 @@ func (m *Model) press(msg tea.MouseClickMsg, sx, sy int) tea.Cmd {
 	return tea.Batch(missed, m.pressOn(ws, e, msg, sx, sy))
 }
 
-// pressOn carries out a press on the entry's frame: a button on its bottom edge, its line, its close mark, a title drag, an edge resize, a
-// control that the card grabs, or a text sweep.
+// pressOn handles clicks on frame buttons, title actions, close buttons, title drags, edge resizes, and content.
 func (m *Model) pressOn(ws *Workspace, e *entry, msg tea.MouseClickMsg, sx, sy int) tea.Cmd {
 	mo := tea.Mouse(msg)
 	f := e.frame()
@@ -706,7 +676,7 @@ func (m *Model) pressOn(ws *Workspace, e *entry, msg tea.MouseClickMsg, sx, sy i
 	if reg == rTitle && mo.Button == tea.MouseLeft && e.lineAction != "" && sx >= e.lineX0 && sx < e.lineX1 {
 		return tea.Batch(m.focusEntry(e), m.fireAt(e, e.lineAction))
 	}
-	// A left click on its close mark closes the window (never middle-click, which pastes on Linux)
+	// Close only on left click (middle click pastes on X11/Wayland).
 	if reg == rClose && mo.Button == tea.MouseLeft {
 		if !closable(e.card) {
 			return m.nudge()
@@ -747,7 +717,7 @@ func (m *Model) pressOn(ws *Workspace, e *entry, msg tea.MouseClickMsg, sx, sy i
 			}
 		}
 	case rPad:
-		// A sweep can start in the inset beside the text, at the content's nearest cell
+		// Allow selection drags starting in the padding inset to snap to the nearest content cell.
 		if m.shows(e, f) {
 			m.beginSelection(e, sx, sy)
 			if m.sel != nil {
@@ -758,8 +728,7 @@ func (m *Model) pressOn(ws *Workspace, e *entry, msg tea.MouseClickMsg, sx, sy i
 	return tea.Batch(append(cmds, m.focusEntry(e))...)
 }
 
-// pressBar carries out a bar click: the field serves its waiting item or opens the commands, a dial fires its action, and the bell toggles
-// the notification tray.
+// pressBar executes the action for a clicked bar item.
 func (m *Model) pressBar(at barSpot) tea.Cmd {
 	switch at.kind {
 	case barBell:
@@ -791,7 +760,7 @@ func (m *Model) pressBar(at barSpot) tea.Cmd {
 	return nil
 }
 
-// resizerFor returns the resize that a drag on the entry's edge performs, and nil when that edge is fixed.
+// resizerFor returns a resizer for dragging the given frame edge, or nil if that edge is immovable.
 func (m *Model) resizerFor(ws *Workspace, e *entry, reg region) *resizer {
 	if e.floating {
 		return &resizer{e: e, edge: reg}
@@ -805,8 +774,7 @@ func (m *Model) resizerFor(ws *Workspace, e *entry, reg region) *resizer {
 		}
 		return nil
 	}
-	// The main area is beside the stack when its tiles are narrower than the stage, and above it otherwise. The edges between the two
-	// areas set the main area's share, and the edge between two tiles in one column sets their weights
+	// Master/stack divider is vertical when side-by-side and horizontal when stacked; intra-column borders resize sibling weights.
 	live := ws.live()
 	main := min(ws.MainCount(), len(live))
 	at := slices.Index(live, e)
@@ -828,8 +796,7 @@ func (m *Model) resizerFor(ws *Workspace, e *entry, reg region) *resizer {
 	return nil
 }
 
-// applyResize moves the dragged edge to the pointer, snapping the layout so it follows the hand. The edge stops where a window on either
-// side of it would fall under its minimum size.
+// applyResize updates split ratios, weights, or floating bounds to track the dragged edge within minimum size constraints.
 func (m *Model) applyResize(sx, sy int) {
 	r := m.resizer
 	ws := r.e.ws
@@ -849,8 +816,7 @@ func (m *Model) applyResize(sx, sy int) {
 			b.H = max(sy-b.Y+1, gr.minH)
 		}
 		r.e.fbox = clampIn(b, st)
-	// The edge held lands on the pointer: the right or bottom edge of the box before a cut, or the left edge of the box after it, the gap
-	// between the two boxes kept
+	// Align the split boundary with the pointer while preserving the inter-tile gap.
 	case r.split != nil:
 		box := r.split.box
 		lo, hi := r.split.splitRange(gr)
@@ -866,7 +832,7 @@ func (m *Model) applyResize(sx, sy int) {
 	case r.other != nil:
 		a, b := r.e, r.other
 		top, bottom := a.box.Y, b.box.Y+b.box.H
-		// Two tiles too short together for a minimum frame each keep their weights
+		// Preserve weights if combined height cannot accommodate two minimum frames.
 		if bottom-top-gr.y < 2*gr.minH {
 			break
 		}
@@ -894,7 +860,7 @@ func (m *Model) applyResize(sx, sy int) {
 	}
 }
 
-// Carries the grabbed card with the pointer, trading tiles live as it crosses their slots
+// drag moves a grabbed floating card or swaps a tiled card as it crosses other tile slots.
 func (m *Model) drag(sx, sy int) tea.Cmd {
 	g := m.grab
 	if !g.moved {
@@ -923,7 +889,7 @@ func (m *Model) drag(sx, sy int) tea.Cmd {
 	return m.wake()
 }
 
-// release ends drags, resizes and sweeps, and a carried card springs into its slot.
+// release completes active resizes, grabs, selections, and window drags.
 func (m *Model) release(msg tea.MouseReleaseMsg, sx, sy int) tea.Cmd {
 	if m.resizer != nil {
 		m.resizer = nil
@@ -933,7 +899,7 @@ func (m *Model) release(msg tea.MouseReleaseMsg, sx, sy int) tea.Cmd {
 	if h := m.held; h != nil {
 		m.held = nil
 		cmd := m.forward(h, msg)
-		// The drag's light goes out, and the content now under the pointer lights what is under it
+		// Transfer hover state from the released Grabber card to whatever is now under the pointer.
 		var e *entry
 		if ws := m.Active(); ws != nil {
 			e = ws.at(sx, sy)
@@ -974,18 +940,18 @@ func (m *Model) release(msg tea.MouseReleaseMsg, sx, sy int) tea.Cmd {
 	return nil
 }
 
-// Overlay that only its answer or an explicit dismissal closes, held beneath the palette or a later overlay instead of dropped
+// Sticky prevents an overlay from being discarded when another overlay opens above it.
 type Sticky interface {
 	Sticky() bool
 }
 
-// Whether the entry holds a sticky card
+// sticky reports whether e wraps a Sticky overlay.
 func sticky(e *entry) bool {
 	s, ok := e.card.(Sticky)
 	return ok && s.Sticky()
 }
 
-// Shows a card above everything with first claim on input, replacing any overlay up, a sticky one held beneath until this one closes
+// ShowOverlay displays c as the active modal overlay, pushing any Sticky overlay onto the covered stack.
 func (m *Model) ShowOverlay(c Card) tea.Cmd {
 	if c == nil {
 		return nil
@@ -1002,7 +968,7 @@ func (m *Model) ShowOverlay(c Card) tea.Cmd {
 	}
 	cmds = append(cmds, m.letGo())
 	m.pointAt(nil, 0, 0)
-	// A dialog coming up closes the keys after the leader, which were meant for what was under it
+	// Opening an overlay cancels leader mode, active drags, and selections.
 	m.sel, m.leader.on = nil, false
 	e := m.newEntry(c, nil)
 	e.shownAt = m.now()
@@ -1016,8 +982,7 @@ func (m *Model) ShowOverlay(c Card) tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-// Dismiss drops the overlay and gives input back to the sticky overlay it covered, otherwise to the focused card. The dropped overlay
-// shrinks away, and the veil fades out when no covered overlay comes back.
+// Dismiss closes the active overlay and restores focus to the top sticky overlay or stage window.
 func (m *Model) Dismiss() tea.Cmd {
 	if m.overlay == nil {
 		return nil
@@ -1030,7 +995,7 @@ func (m *Model) Dismiss() tea.Cmd {
 	for n := len(m.covered); n > 0; n = len(m.covered) {
 		back := m.covered[n-1]
 		m.covered = m.covered[:n-1]
-		// One that stopped being sticky while covered was answered meanwhile
+		// Discard covered overlays that ceased to be sticky while hidden.
 		if !sticky(back) {
 			cmds = append(cmds, m.send(back, FocusMsg{}))
 			continue
@@ -1049,7 +1014,7 @@ func (m *Model) Dismiss() tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-// Closes the card wherever it waits, on top, held beneath another overlay or as a sheet in a card's frame
+// DismissCard closes c whether it is the active overlay, a covered overlay, or an attached sheet.
 func (m *Model) DismissCard(c Card) tea.Cmd {
 	if m.overlay != nil && m.overlay.card == c {
 		return m.Dismiss()
@@ -1066,7 +1031,7 @@ func (m *Model) DismissCard(c Card) tea.Cmd {
 	return nil
 }
 
-// Whether the card is the overlay on top or one held beneath it
+// ShowsOverlay reports whether c is the active overlay or on the covered stack.
 func (m *Model) ShowsOverlay(c Card) bool {
 	if m.overlay != nil && m.overlay.card == c {
 		return true
@@ -1074,7 +1039,7 @@ func (m *Model) ShowsOverlay(c Card) bool {
 	return slices.ContainsFunc(m.covered, func(h *entry) bool { return h.card == c })
 }
 
-// Keeps a dropped overlay on screen while it shrinks away, no longer taking input
+// part starts the closing shrink animation for a dismissed overlay.
 func (m *Model) part(e *entry) {
 	if m.motion == 0 {
 		m.parting = nil
@@ -1086,7 +1051,7 @@ func (m *Model) part(e *entry) {
 	m.parting = e
 }
 
-// Card shown above everything, nil when none is
+// Overlay returns the active overlay card, or nil.
 func (m *Model) Overlay() Card {
 	if m.overlay == nil {
 		return nil
@@ -1094,11 +1059,7 @@ func (m *Model) Overlay() Card {
 	return m.overlay.card
 }
 
-// placeOverlay sizes the overlay from its card, with the border and the inset around the content like a tile and never under the minimum
-// frame, and centers it in the stage, an odd leftover column going to the right and an odd leftover row going below, clamped inside the
-// stage. On a stage too small for that size the overlay covers the full stage and keeps its inset. While the leader sheet shows, the
-// stage rows above the sheet are the overlay's stage, so the sheet never covers the overlay's bottom edge and buttons. A palette hangs
-// its sheet under the field it types into instead.
+// placeOverlay sizes and centers the active overlay within the stage (or above the leader sheet), delegating to placeSheet for Palette.
 func (m *Model) placeOverlay() {
 	e := m.overlay
 	if e == nil || m.width == 0 {
@@ -1109,7 +1070,7 @@ func (m *Model) placeOverlay() {
 		return
 	}
 	st := m.stage()
-	// A screen without the rows for a minimum frame above the leader sheet leaves the overlay where it is, under the sheet
+	// Shrink overlay bounds above the leader sheet only if a minimum frame fits above it.
 	if f := m.fitLeader(); f.ok {
 		if above := f.y - barHeight - st.Y; above >= m.grid().minH {
 			st.H = min(st.H, above)
@@ -1129,9 +1090,7 @@ func (m *Model) placeOverlay() {
 	m.aim(e)
 }
 
-// placeSheet places the palette's matches at the top of the stage under the open field, in a frame with its sides one column outside the
-// field. Its content then spans the open field's text columns, inside openPad blanks, so the search mark sits over the rows' mark column
-// and the query over their titles. A prompt without rows has no frame.
+// placeSheet positions the Palette results frame directly below the open bar search field.
 func (m *Model) placeSheet(e *entry, p *Palette) {
 	fx, fw := m.openField()
 	st := m.stage()
@@ -1148,8 +1107,7 @@ func (m *Model) placeSheet(e *entry, p *Palette) {
 	m.aim(e)
 }
 
-// hintAt returns the action for the legend entry that the bottom edge paints under column x, or an empty string when no legend entry
-// covers that column.
+// hintAt returns the action ID of the bottom-border hint at column x, or "".
 func (m *Model) hintAt(e *entry, x int) string {
 	for _, h := range e.hints {
 		if x >= h.x0 && x < h.x1 {
@@ -1159,11 +1117,10 @@ func (m *Model) hintAt(e *entry, x int) string {
 	return ""
 }
 
-// buttonAt is the ID prefix for an arrow in a button row. The rest of the ID is the number for the button that the arrow brings on screen.
+// buttonAt prefixes synthetic action IDs for button-bar scroll arrows followed by the target button index.
 const buttonAt = "wm.button."
 
-// fireAt runs the command with the ID, or fires the action at the entry. An arrow in a button row selects the button with the number in
-// its ID.
+// fireAt handles button scroll arrows, runs matching commands, or sends ActionMsg to e.
 func (m *Model) fireAt(e *entry, id string) tea.Cmd {
 	if at, arrow := strings.CutPrefix(id, buttonAt); arrow {
 		if i, err := strconv.Atoi(at); err == nil && i < len(e.buttons) {
@@ -1180,27 +1137,26 @@ func (m *Model) fireAt(e *entry, id string) tea.Cmd {
 	return m.send(e, ActionMsg{ID: id})
 }
 
-// selection is a text sweep inside one card's content, in content coordinates, with the modifier keys that were held at the press.
+// selection tracks an active mouse text selection inside a card's content area.
 type selection struct {
 	e              *entry
 	x0, y0, x1, y1 int
 	moved          bool
 	mod            tea.KeyMod
-	// px and py are the pointer's stage point at the last motion, and tick identifies the pending scroll step while the pointer rests past
-	// the edge
+	// px and py store the last stage pointer coordinates; tick guards pending auto-scroll ticks.
 	px, py int
 	tick   int
-	// Card text the sweep scrolls, set when the sweep started on it
+	// scroller is set when the selection started inside a SweepScroller.
 	scroller SweepScroller
 }
 
-// sweepRepeatEvery is the pause between scroll steps while a sweep rests past the edge of the card text.
+// sweepRepeatEvery is the interval between auto-scroll steps during an out-of-bounds selection drag.
 const sweepRepeatEvery = 60 * time.Millisecond
 
-// sweepTickMsg asks for one scroll step for the sweep with the matching tick while the sweep rests past the edge.
+// sweepTickMsg triggers one selection auto-scroll step if tick still matches.
 type sweepTickMsg struct{ tick int }
 
-// Next scroll step while the pointer rests past the edge of the text the sweep scrolls, none otherwise
+// sweepRepeat schedules the next auto-scroll tick while the pointer stays outside SweepArea.
 func (m *Model) sweepRepeat() tea.Cmd {
 	s := m.sel
 	if s == nil {
@@ -1220,8 +1176,7 @@ func (m *Model) sweepRepeat() tea.Cmd {
 	return tea.Tick(sweepRepeatEvery, func(time.Time) tea.Msg { return sweepTickMsg{tick: tick} })
 }
 
-// sweepStep scrolls the sweep one step and asks for the next step while the pointer rests past the edge. It skips a stale tick from a
-// sweep that ended or from an earlier step.
+// sweepStep advances selection auto-scroll for matching tick and schedules the next step.
 func (m *Model) sweepStep(t sweepTickMsg) tea.Cmd {
 	if m.sel == nil || m.sel.tick != t.tick {
 		return nil
@@ -1230,15 +1185,14 @@ func (m *Model) sweepStep(t sweepTickMsg) tea.Cmd {
 	return tea.Batch(m.sweepRepeat(), m.wake())
 }
 
-// TapMsg goes to a card with sweepable text when a left press and its release land on one content cell with no sweep between them. X and
-// Y are content coordinates, Mod has the modifier keys held at the press or the release, and Link is the hyperlink painted on that cell.
+// TapMsg is sent to a Selectable card on an unmoved left click at content coordinates (X, Y) with modifiers and any Link URL.
 type TapMsg struct {
 	X, Y int
 	Mod  tea.KeyMod
 	Link string
 }
 
-// Normalized corners with the start before the end in reading order
+// span returns selection endpoints ordered top-to-bottom, left-to-right.
 func (s *selection) span() (x0, y0, x1, y1 int) {
 	x0, y0, x1, y1 = s.x0, s.y0, s.x1, s.y1
 	if y1 < y0 || (y1 == y0 && x1 < x0) {
@@ -1247,7 +1201,7 @@ func (s *selection) span() (x0, y0, x1, y1 int) {
 	return x0, y0, x1, y1
 }
 
-// Reports whether a content cell falls inside the sweep, reading order like a terminal selection
+// covers reports whether content cell (x, y) is within the selection range.
 func (s *selection) covers(x, y int) bool {
 	x0, y0, x1, y1 := s.span()
 	switch {
@@ -1263,7 +1217,7 @@ func (s *selection) covers(x, y int) bool {
 	return true
 }
 
-// Plain text under the sweep, one line per row with trailing blanks trimmed, rows scrolled out of the window read from the card
+// text extracts selected plain text, reading off-screen rows from SweepScroller when available.
 func (s *selection) text() string {
 	raw := s.e.raw
 	if raw.Buffer == nil {
@@ -1280,7 +1234,7 @@ func (s *selection) text() string {
 			if i == len(rows)-1 {
 				to = x1 + 1
 			}
-			// The copy takes each row's swept columns, the way a sweep selects them
+			// Trim each row to the selected columns.
 			rows[i] = strings.TrimRight(ansi.Cut(rows[i], from, to), " ")
 		}
 		return strings.Join(rows, "\n")
@@ -1307,8 +1261,7 @@ func (s *selection) text() string {
 	return strings.Join(lines, "\n")
 }
 
-// beginSelection starts a sweep in the entry at the stage point when the card allows selection, from the content's nearest cell to a point
-// in the inset around it.
+// beginSelection starts a text selection on e at stage coordinates (x, y) if e is Selectable.
 func (m *Model) beginSelection(e *entry, x, y int) {
 	if s, ok := e.card.(Selectable); !ok || !s.Selectable() {
 		m.sel = nil
@@ -1324,8 +1277,7 @@ func (m *Model) beginSelection(e *entry, x, y int) {
 	}
 }
 
-// Extends the sweep to the stage point, clamped to the card content. Past the edge of text that scrolls under a sweep the text scrolls a
-// row per step toward the pointer and the start of the sweep moves with it
+// extendSelection updates the selection endpoint to stage coordinates (x, y), auto-scrolling SweepScroller if past its bounds.
 func (m *Model) extendSelection(x, y int) bool {
 	s := m.sel
 	if s == nil {
@@ -1346,7 +1298,7 @@ func (m *Model) extendSelection(x, y int) bool {
 			step, ny = 1, max(bottom-1, top)
 		}
 		if step != 0 {
-			// The card scrolled its text without a message, so the text under the sweep is drawn again
+			// Mark dirty because SweepScroll mutates card scroll state directly.
 			if moved := sc.SweepScroll(step); moved != 0 {
 				s.y0 -= moved
 				s.moved, s.e.dirty, scrolled = true, true, true
@@ -1363,7 +1315,7 @@ func (m *Model) extendSelection(x, y int) bool {
 	return true
 }
 
-// Ends the sweep, copying its text to the clipboard when it covered anything
+// endSelection finishes the selection and copies non-empty text to the clipboard.
 func (m *Model) endSelection() tea.Cmd {
 	s := m.sel
 	if s == nil || !s.moved {
@@ -1381,7 +1333,7 @@ func (m *Model) endSelection() tea.Cmd {
 	return tea.Batch(clip.Copy(text), m.Toast(label, Success, 0))
 }
 
-// front returns the overlay or the focused window, and the card it shows now.
+// front returns the active entry (overlay or focused window) and its visible leaf card.
 func (m *Model) front() (*entry, Card) {
 	target := m.overlay
 	if target == nil {
@@ -1393,7 +1345,7 @@ func (m *Model) front() (*entry, Card) {
 	return target, inner(target.card)
 }
 
-// CopySelection copies the front window's selection, and reports false when the window has no selection to copy.
+// CopySelection copies the active Copier selection, returning false if none is selected.
 func (m *Model) CopySelection() (tea.Cmd, bool) {
 	e, c := m.front()
 	copier, ok := c.(Copier)
@@ -1407,7 +1359,7 @@ func (m *Model) CopySelection() (tea.Cmd, bool) {
 	return cmd, copied
 }
 
-// selectAll selects all the front window's text, when it has text to select.
+// selectAll invokes SelectAll on the active card if it implements Selector.
 func (m *Model) selectAll() tea.Cmd {
 	e, c := m.front()
 	if s, ok := c.(Selector); ok {
@@ -1417,14 +1369,14 @@ func (m *Model) selectAll() tea.Cmd {
 	return m.wake()
 }
 
-// selects reports whether the front window selects all its text on the select-all command.
+// selects reports whether the active card implements Selector.
 func (m *Model) selects() bool {
 	_, c := m.front()
 	_, ok := c.(Selector)
 	return ok
 }
 
-// Text currently swept with the time now, otherwise the text the last sweep copied with when it ended. Empty when nothing was swept
+// Selected returns the active selection text (or last copied selection) and its timestamp.
 func (m *Model) Selected() (string, time.Time) {
 	if m.sel == nil || !m.sel.moved {
 		return m.lastSel, m.lastSelAt

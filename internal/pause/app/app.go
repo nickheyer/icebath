@@ -19,10 +19,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen is the emergency stop screen ID
+// Screen is the Emergency stop screen ID.
 const Screen = "pause"
 
-// The first and the longest pause before a broken stop stream opens again
+// Retry backoff bounds for the pause state watch stream.
 const (
 	followPause     = time.Second
 	followPauseMost = time.Minute
@@ -47,19 +47,18 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	}}
 }
 
-// watch keeps the stop state from the last read for the window. The bar shows that state while a stop holds the window profile
+// watch maintains the latest pause state and updates the status bar.
 type watch struct {
 	service pausev1connect.PauseServiceClient
 	kit     *tui.Kit
 	state   *pausev1.GetResponse
 	list    *cards.List
 	hub     *cards.Hub
-	// failed is the reason that the screen's last stop read failed, and nil after a read that worked
+	// failed stores the last fetch error, or nil on success
 	failed error
 }
 
-// start follows the server's stream of stops off the UI loop, and shows a stop over the window's profile on the bar.
-// A broken stream opens again after a pause that grows to followPauseMost.
+// start streams pause state updates off the UI loop and updates the status bar indicator.
 func (w *watch) start(kit *tui.Kit) tea.Cmd {
 	w.kit = kit
 	kit.Report(w.report)
@@ -104,7 +103,7 @@ func (w *watch) start(kit *tui.Kit) tea.Cmd {
 	return nil
 }
 
-// take stores the stop state and refreshes the bar when a stop starts or stops holding the window profile
+// take updates cached state and refreshes the status bar when holding status changes.
 func (w *watch) take(response *pausev1.GetResponse) {
 	held := w.state.GetHolding() != nil
 	w.state = response
@@ -113,7 +112,7 @@ func (w *watch) take(response *pausev1.GetResponse) {
 	}
 }
 
-// Dial on the bar while a stop holds the window's profile, which opens the screen
+// report adds a status bar indicator while the active profile is paused.
 func (w *watch) report(status *wm.Status) {
 	if w.state.GetHolding() == nil {
 		return
@@ -121,7 +120,7 @@ func (w *watch) report(status *wm.Status) {
 	status.Dials = append(status.Dials, wm.Segment{Text: "⏸ Paused", Style: wm.Hot, Action: "open." + Screen})
 }
 
-// row is a screen row: an active stop that Enter lifts, an option that starts a stop, or a kind of held work that only informs the user
+// row represents an active stop, a pause action, or a suspended work category.
 type row struct {
 	stop     *pausev1.Stop
 	pause    string
@@ -129,8 +128,7 @@ type row struct {
 	everyone bool
 }
 
-// open shows the screen: the active stops, the two ways to pause when no stop holds the window profile, and each kind of work that waits
-// while paused
+// open builds and displays the Emergency stop list screen.
 func (w *watch) open(kit *tui.Kit, _ string) tea.Cmd {
 	w.kit = kit
 	t := kit.Env.Theme
@@ -156,7 +154,7 @@ func (w *watch) open(kit *tui.Kit, _ string) tea.Cmd {
 		Primary: "hub.use",
 		Columns: []render.Column{{}, {Flex: 1}},
 		Intro: func() []string {
-			return []string{"Pausing holds jobs, webhooks, loops and the board, and drops chat app messages."}
+			return []string{"Pausing suspends jobs, webhooks, loops, and the board, and drops chat app messages."}
 		},
 		IntroFacts: func() []render.Fact { return []render.Fact{{Label: "Commands", Value: "/pause, /unpause"}} },
 		Rows: func() [][]string {
@@ -192,7 +190,7 @@ func (w *watch) open(kit *tui.Kit, _ string) tea.Cmd {
 			return []string{"Only this window's profile, until the stop is lifted."}
 		},
 		Facts: func(i int) []render.Fact {
-			// The count of held items waiting for the stop to be lifted, which /pause status shows too
+			// Show queued item counts when available, matching /pause status.
 			if r := shown[i]; r.held != nil && r.held.GetWaiting() > 0 {
 				return []render.Fact{{Label: "Waiting", Value: strs.Number(float64(r.held.GetWaiting()))}}
 			}
@@ -231,7 +229,7 @@ func (w *watch) open(kit *tui.Kit, _ string) tea.Cmd {
 	return tea.Batch(cmd, w.read())
 }
 
-// read fetches the current stop state for the screen
+// read fetches the current pause state from the server.
 func (w *watch) read() tea.Cmd {
 	ctx := w.kit.Env.Ctx
 	return tui.Async(func() func() tea.Cmd {
@@ -240,7 +238,7 @@ func (w *watch) read() tea.Cmd {
 			w.failed = err
 			if err != nil {
 				w.list.Refresh()
-				return w.hub.Fail("The emergency stop status could not be read. " + lang.Reason(err))
+				return w.hub.Fail("Could not load emergency stop status. " + lang.Reason(err))
 			}
 			w.take(response)
 			w.list.Refresh()
@@ -249,7 +247,7 @@ func (w *watch) read() tea.Cmd {
 	})
 }
 
-// Puts a stop in force over everything or over the window's profile, saying what it did
+// pause activates an emergency stop globally or for the current profile.
 func (w *watch) pause(everyone bool) tea.Cmd {
 	w.hub.Busy("Pausing...")
 	return tui.Call(w.hub, func() (*pausev1.PauseResponse, error) {
@@ -259,9 +257,9 @@ func (w *watch) pause(everyone bool) tea.Cmd {
 	})
 }
 
-// Lifts the stop, saying what runs again
+// lift removes an active emergency stop.
 func (w *watch) lift(stop *pausev1.Stop) tea.Cmd {
-	w.hub.Busy("Lifting the stop...")
+	w.hub.Busy("Lifting stop...")
 	return tui.Call(w.hub, func() (*pausev1.UnpauseResponse, error) {
 		return w.service.Unpause(context.WithoutCancel(w.kit.Env.Ctx), &pausev1.UnpauseRequest{Profile: stop.GetProfile(),
 			Everything: stop.GetProfile() == "", OnlyProfile: stop.GetProfile() != ""})
@@ -270,7 +268,7 @@ func (w *watch) lift(stop *pausev1.Stop) tea.Cmd {
 	})
 }
 
-// since returns the row text for a stop: who started it, since when and why
+// since formats the actor, timestamp, and reason for a stop.
 func since(stop *pausev1.Stop) string {
 	var parts []string
 	if stop.GetBy() != "" {

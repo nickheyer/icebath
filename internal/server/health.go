@@ -14,68 +14,66 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Routes of the server that tell whether icebath is well, which ask no password: a container's health check and an orchestrator ask them.
-// The first says whether the server serves and every service it wants up is up and ready, the second whether it serves at all
+// HealthPath and LivePath are unauthenticated readiness and liveness probe endpoints.
 const (
 	HealthPath = "/healthz"
 	LivePath   = "/livez"
 )
 
-// Header of the answers of health naming the settings folder the server serves, as Folder names it
+// FolderHeader identifies the server's configuration directory hash in health responses.
 const FolderHeader = "Icebath-Folder"
 
-// Short name of a settings folder that tells two folders apart without saying their path: the start of the digest of the folder with
-// its links followed
+// Folder returns a short SHA-256 prefix of the resolved configuration directory path.
 func Folder(dir string) string {
 	sum := sha256.Sum256([]byte(fsx.Resolved(filepath.Clean(dir))))
 	return hex.EncodeToString(sum[:8])
 }
 
-// Something of icebath that is not well
+// Problem describes an unhealthy subsystem reported by a Keeper.
 type Problem struct {
-	// What it is, by the name a user controls it by, and what a user calls it
+	// Subsystem identifier and display title.
 	Name, Title string
-	// Why it is not well, a sentence
+	// Sentence explaining the failure.
 	Why string
 }
 
-// Registrant that keeps something going whose standing the health of icebath counts, such as the services of the runner
+// Keeper is implemented by registrants reporting subsystem health for /healthz readiness.
 type Keeper interface {
-	// What it keeps going that is not well in this icebath now, none when everything is
+	// Unwell returns current problems for the subsystem, or nil when healthy.
 	Unwell(ctx context.Context) []Problem
 }
 
-// Something of icebath its health tells beside whether it is well, such as a stop a person put in force on purpose, which leaves it well
+// Remark describes a non-failing operational note reported in health responses, such as an intentional stop.
 type Remark struct {
-	// What it is of, by a name of the code, and what a user calls it
+	// Subsystem identifier and display title.
 	Name, Title string
-	// What it says, a sentence
+	// Explanatory sentence for the remark.
 	Says string
 }
 
-// Registrant that tells something of this icebath its health answer says beside whether it is well, such as the emergency stop
+// Remarker is implemented by registrants that surface operational remarks in health responses.
 type Remarker interface {
-	// What it tells now, none when nothing
+	// Remarks returns active operational remarks, or nil if none.
 	Remarks(ctx context.Context) []Remark
 }
 
-// How well this icebath is
+// Health summarizes server readiness, start time, active problems, and remarks.
 type Health struct {
-	// Address it serves at and since when, empty while it does not serve
+	// Listening address and start time, or zero values when not serving.
 	At    string
 	Since time.Time
-	// What of it is not well, none when everything is
+	// Active subsystem problems, if any.
 	Problems []Problem
-	// What it tells beside, none when nothing
+	// Active operational remarks, if any.
 	Remarks []Remark
 }
 
-// It serves and nothing of it is unwell
+// Well reports whether the server is listening with no active problems.
 func (h Health) Well() bool {
 	return h.At != "" && len(h.Problems) == 0
 }
 
-// How well this icebath is now: whether it serves, and what every registrant that keeps something going says is not well
+// Health collects current serving status, problems, and remarks from all registrants.
 func (s *Server) Health(ctx context.Context) Health {
 	at, since := s.Serving()
 	health := Health{At: at, Since: since}
@@ -90,12 +88,12 @@ func (s *Server) Health(ctx context.Context) Health {
 	return health
 }
 
-// Answers the routes of health. A stranger learns the status code and one word, nothing more: 200 and ok while it is well (or serves, for
-// the second route), 503 and unwell otherwise. Whoever gives the server's password, as the services take it, reads the whole answer
+// probe handles /healthz and /livez requests.
+// Unauthenticated callers receive only status code and plain text ("ok" or "unwell"). Authenticated callers receive full JSON details.
 func (s *Server) probe(w http.ResponseWriter, r *http.Request, token string) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
-		http.Error(w, "Ask with GET or HEAD.", http.StatusMethodNotAllowed)
+		http.Error(w, "Method not allowed. Use GET or HEAD.", http.StatusMethodNotAllowed)
 		return
 	}
 	health := s.Health(r.Context())

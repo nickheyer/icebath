@@ -21,8 +21,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Summaries of the tasks of the board the filters take, ready tasks moved on first: each with the tasks it waits on and the tasks that
-// wait on it, how many there are, and the profiles of this computer
+// list returns filtered task summaries and available local profiles after recomputing ready tasks.
 func (r registrant) list(ctx context.Context, c *call) (string, error) {
 	if worker(c.Env) {
 		return "", orchestrating(c.tool)
@@ -46,7 +45,7 @@ func (r registrant) list(ctx context.Context, c *call) (string, error) {
 	if status != "" && !slices.Contains(board.Statuses, status) {
 		return "", refused(c.tool + ": status must be one of " + strings.Join(slices.Sorted(slices.Values(board.Statuses)), ", "))
 	}
-	// The project by its slug, id or name, or none for the tasks linked to no project
+	// Resolve project ID/slug/name, or unlink filter when "none" or "-" is passed.
 	project, unlinked := c.text("project"), false
 	switch {
 	case board.NoProject(project):
@@ -69,7 +68,7 @@ func (r registrant) list(ctx context.Context, c *call) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	// The list is cut at the call's row limit, the model's context budget for it, and the result sets truncated and next_limit
+	// Truncate to the requested row limit and expose pagination hints.
 	truncated := len(tasks) > limit
 	if truncated {
 		tasks = tasks[:limit]
@@ -101,17 +100,16 @@ func (r registrant) list(ctx context.Context, c *call) (string, error) {
 		{"promoted", promoted}, {"profiles", strs.List(r.boards.Profiles())}}), nil
 }
 
-// Puts a new task on the board for a profile of this computer: a worker's task takes the tenant, the session and the follows of the
-// worker's own, any other the session it was made in, which follows it when the profile follows the tasks it makes
+// create adds a new task on the board, inheriting tenant/subscription from a worker's parent task or the caller's session.
 func (r registrant) create(ctx context.Context, c *call) (string, error) {
 	title := c.text("title")
 	if title == "" {
 		return "", refused("title is required")
 	}
-	// A profile is named in lower case, so a task given to Coder is one of coder
+	// Normalize profile names to lowercase.
 	assignee := strings.ToLower(c.text("assignee"))
 	if assignee == "" {
-		return "", refused("assignee is required: give the profile that should execute this task (the dispatcher will only spawn tasks " +
+		return "", refused("assignee is required: specify the profile that should execute this task (the dispatcher will only spawn tasks " +
 			"with an assignee)")
 	}
 	model, provider := c.text("model"), c.text("provider")
@@ -119,7 +117,7 @@ func (r registrant) create(ctx context.Context, c *call) (string, error) {
 		return "", refused(`"provider" requires "model" to be set as well`)
 	}
 	if profiles := r.boards.Profiles(); !slices.Contains(profiles, assignee) {
-		return "", refused(fmt.Sprintf("There is no profile named %s. The profiles are %s.", assignee, strs.And(profiles)))
+		return "", refused(fmt.Sprintf("Unknown profile %s. Available profiles: %s.", assignee, strs.And(profiles)))
 	}
 	effort := strings.ToLower(c.text("reasoning_effort"))
 	if effort != "" && !slices.Contains(efforts, effort) {
@@ -128,7 +126,7 @@ func (r registrant) create(ctx context.Context, c *call) (string, error) {
 	spec := board.Spec{Title: title, Body: c.kept("body"), Assignee: assignee, Tenant: c.text("tenant"), Key: c.text("idempotency_key"),
 		Model: model, Provider: provider, Effort: effort, Contract: c.text("completion_contract"), CreatedBy: c.actor,
 		Workspace: board.Workspace{Kind: c.text("workspace_kind"), Path: c.text("workspace_path")}}
-	// The word none in any case, or -, links the task to no project, so neither the worker's own task nor the board gives it one
+	// "none" or "-" explicitly unlinks the task from any parent or board project.
 	if project := c.text("project"); board.NoProject(project) {
 		spec.Unlinked = true
 	} else {
@@ -152,7 +150,7 @@ func (r registrant) create(ctx context.Context, c *call) (string, error) {
 			return "", err
 		}
 	}
-	// Seconds past what a length of time holds would wrap around into a limit nobody asked for
+	// Prevent int64 overflow when converting seconds to time.Duration.
 	if most := int64(time.Duration(math.MaxInt64) / time.Second); int64(runtime) > most {
 		return "", refused(fmt.Sprintf("max_runtime_seconds must be at most %d", most))
 	}
@@ -177,7 +175,7 @@ func (r registrant) create(ctx context.Context, c *call) (string, error) {
 		return "", err
 	}
 	task, gated := created.Task, created.Gated
-	// A task the key found was made before, so what it waits on is read from its parents as they are now
+	// For idempotent reuse, check current parent states rather than creation-time gating.
 	if created.Existing && task.Status == board.Todo {
 		parents, err := store.Parents(ctx, task.ID)
 		if err != nil {
@@ -208,9 +206,7 @@ func (r registrant) create(ctx context.Context, c *call) (string, error) {
 	return succeeded(more...), nil
 }
 
-// Has the session a task was made in follow it, when the profile follows the tasks it makes: a chat of a chat app hears of the task and
-// wakes on it, a session of a window gets notes. A worker's task follows what the worker's own task follows. Whether anything follows the
-// task
+// follow subscribes the creating session or gateway chat to task updates if enabled, or reports inherited worker subscriptions.
 func (r registrant) follow(ctx context.Context, c *call, store *board.Store, id string) bool {
 	if worker(c.Env) {
 		follows, err := store.Subscriptions(ctx, id, nil)
@@ -221,25 +217,24 @@ func (r registrant) follow(ctx context.Context, c *call, store *board.Store, id 
 	}
 	records, err := r.host.Store(c.Env.Config)
 	if err != nil {
-		log.Warn().Str("task", id).Err(err).Msg("A new board task could not be followed because the sessions can't be read")
+		log.Warn().Str("task", id).Err(err).Msg("Failed to subscribe creating session because session store could not be opened")
 		return false
 	}
 	session, err := records.Get(ctx, c.SessionID)
 	switch {
 	case errors.Is(err, sessions.ErrNotFound):
-		// A call made in no session the store keeps has nowhere to be told of the task
+		// Skip subscription when called from an unpersisted session.
 		return false
 	case err != nil:
 		log.Warn().Str("task", id).Str("session", c.SessionID).Err(err).
-			Msg("A new board task could not be followed by its creating session")
+			Msg("Failed to subscribe creating session to new task")
 		return false
 	}
 	profile := cmp.Or(session.GetProfile(), c.actor)
 	sub := board.Subscription{Task: id, Place: board.PlaceSession, Chat: session.GetId(), Profile: profile, Mode: board.ModeNotify}
-	// A session a chat app has now follows in its chat. One the user took back to this computer follows in the session
+	// Follow gateway chat sessions in their chat, and local sessions in the session itself.
 	if peer, surface := session.GetPeer(), sessions.Surface(session); peer.GetChatId() != "" && !access.Local(surface) {
-		// The server or workspace the chat is part of, which an app posts into the chat through, is kept with where the session came
-		// from. An origin that does not read leaves it out
+		// Extract the workspace or guild scope ID from the serialized peer origin JSON when available.
 		var origin struct {
 			Scope string `json:"scope_id"`
 		}
@@ -249,13 +244,13 @@ func (r registrant) follow(ctx context.Context, c *call, store *board.Store, id 
 	}
 	if _, err := store.Subscribe(ctx, sub); err != nil {
 		log.Warn().Str("task", id).Str("place", sub.Place).Err(err).
-			Msg("A new board task could not be followed by its creating session")
+			Msg("Failed to subscribe creating session to new task")
 		return false
 	}
 	return true
 }
 
-// Sends a blocked or scheduled task back to work, to todo while a parent is open
+// unblock moves a blocked or scheduled task back to ready (or todo if parents are open).
 func (r registrant) unblock(ctx context.Context, c *call) (string, error) {
 	if worker(c.Env) {
 		return "", orchestrating(c.tool)
@@ -275,8 +270,7 @@ func (r registrant) unblock(ctx context.Context, c *call) (string, error) {
 	return succeeded(field{"task_id", id}, field{"status", landed.Status}), nil
 }
 
-// Makes the child wait on the parent. A worker linking its own running task as the child passes its run, so the task may then block on
-// the parent
+// link adds a parent-to-child dependency edge, passing the worker's run ID when linking its own running task.
 func (r registrant) link(ctx context.Context, c *call) (string, error) {
 	parent, child := c.text("parent_id"), c.text("child_id")
 	if parent == "" || child == "" {
@@ -318,7 +312,7 @@ func (r registrant) link(ctx context.Context, c *call) (string, error) {
 	return succeeded(more...), nil
 }
 
-// Adds a note to the thread of any task of the board, the caller's profile its author
+// comment appends a comment to any task on the board under the caller's profile.
 func (r registrant) comment(ctx context.Context, c *call) (string, error) {
 	id, err := c.task("task_id is required: comments are per-task and this session has no dispatcher-assigned task to default to. " +
 		"Discover task ids with kanban_list, or pass the task id you mean.")

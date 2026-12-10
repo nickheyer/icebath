@@ -27,15 +27,14 @@ func (s *service) Mount(services *connect.Server) {
 	securityv1connect.RegisterSecurityServiceHandler(services, s)
 }
 
-// Severity of a standing finding that makes a report fail, as a request names it, critical when it names none. A request that names
-// another word is refused, saying the ones it may name
+// Threshold parses fail_on into a Severity, defaulting to Critical when empty.
 func Threshold(word string) (security.Severity, error) {
 	if word == "" {
 		return security.Critical, nil
 	}
 	severity, ok := security.ParseSeverity(word)
 	if !ok || severity == security.Unknown {
-		return 0, connect.NewError(connect.CodeInvalidArgument, "fail_on takes critical, high, medium or low, not "+word+".")
+		return 0, connect.NewError(connect.CodeInvalidArgument, "fail_on must be critical, high, medium, or low, not "+word+".")
 	}
 	return severity, nil
 }
@@ -108,8 +107,7 @@ func (s *service) Dismiss(ctx context.Context, request *securityv1.DismissReques
 	return &securityv1.DismissResponse{Report: Report(lang.Of(ctx), report, threshold)}, nil
 }
 
-// The report as the service answers it, failing when a finding that stands is at least as serious as the threshold, the titles of the
-// checks in the language
+// Report converts a security.Report into a protobuf Report with localized check titles.
 func Report(l *lang.Language, report security.Report, threshold security.Severity) *securityv1.Report {
 	out := &securityv1.Report{Profile: report.Profile, Failed: report.Failed(threshold)}
 	if !report.At.IsZero() {

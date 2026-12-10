@@ -21,8 +21,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Skills the sources a filter selects offer for a query, without repeats, the most trusted first, at most limit. The same search asked
-// again within a short while is answered from the list the registries gave, as a search going on is
+// Search returns deduplicated skill matches ordered by trust level, caching recent queries.
 func (h *Hub) Search(ctx context.Context, scope *skills.Scope, query, filter string, limit int) ([]Meta, error) {
 	r := h.run(scope, nil)
 	sources, err := r.sources()
@@ -38,9 +37,7 @@ func (h *Hub) Search(ctx context.Context, scope *skills.Scope, query, filter str
 	return slices.Clone(head(list.skills, limit)), nil
 }
 
-// One page of every skill the sources a filter selects offer. Done hears of each source as it answers. A screen asks the sources for
-// fewer skills than the command line. Every page of the list the registries gave is cut from it while it holds, done hearing of each
-// source as it answered then
+// Browse returns a paginated list of skills matching filter, invoking done as each source completes.
 func (h *Hub) Browse(ctx context.Context, scope *skills.Scope, page, size int, filter string, screen bool, done func(source string, n int)) (Page, error) {
 	r := h.run(scope, nil)
 	sources, err := r.sources()
@@ -65,7 +62,7 @@ func (h *Hub) Browse(ctx context.Context, scope *skills.Scope, page, size int, f
 	return list.page(page, size), nil
 }
 
-// Identifiers the hub installed in the scope's skills folder, with the catalog card of each ClawHub skill
+// InstalledIDs returns the identifiers of all hub-installed skills in scope, including canonical ClawHub IDs.
 func (h *Hub) InstalledIDs(scope *skills.Scope) map[string]bool {
 	out := map[string]bool{}
 	lock, err := skills.ReadLock(scope.Dir())
@@ -84,7 +81,7 @@ func (h *Hub) InstalledIDs(scope *skills.Scope) map[string]bool {
 	return out
 }
 
-// What a skill of the hub is and the start of its SKILL.md, without installing it. nil when no source has it
+// Inspect returns metadata and the SKILL.md body preview for identifier without installing it.
 func (h *Hub) Inspect(ctx context.Context, scope *skills.Scope, identifier string, say Say) (*Meta, string, error) {
 	r := h.run(scope, say)
 	sources, err := r.sources()
@@ -102,7 +99,7 @@ func (h *Hub) Inspect(ctx context.Context, scope *skills.Scope, identifier strin
 	return meta, preview(bundle), nil
 }
 
-// preview gives the full body of a bundle's SKILL.md, under its front matter. It is empty when the bundle has no SKILL.md.
+// preview returns the SKILL.md body below frontmatter, or empty if unavailable.
 func preview(b *Bundle) string {
 	if b == nil {
 		return ""
@@ -111,26 +108,26 @@ func preview(b *Bundle) string {
 	if !ok {
 		return ""
 	}
-	// The front matter is what the page of the skill says already as its name, description and tags
+	// Front matter fields are already shown on the skill detail header.
 	_, body := skills.Parse(strings.ToValidUTF8(string(data), "\uFFFD"))
 	return strings.Trim(body, "\n")
 }
 
-// How an installed hub skill stands against its source
+// Check describes the update status of an installed hub skill.
 type Check struct {
 	Name, Identifier, Source string
-	// up_to_date, update_available, unavailable, orphaned or invalid_install
+	// up_to_date, update_available, unavailable, orphaned, or invalid_install.
 	Status string
-	// Digest of the installed copy and of the source's now
+	// Content digests for the installed copy and the upstream source.
 	Current, Latest string
 }
 
-// Names of a lock's skills in order
+// names returns sorted skill names from lock.
 func names(lock *skills.Lock) []string {
 	return slices.Sorted(maps.Keys(lock.Installed))
 }
 
-// Checks the installed hub skills, or the one named, against the source each came from only
+// Check checks installed hub skills (or only name if non-empty) against their originating sources.
 func (h *Hub) Check(ctx context.Context, scope *skills.Scope, name string) ([]Check, error) {
 	checks, err := h.run(scope, nil).check(ctx, name)
 	return checks, err
@@ -146,7 +143,7 @@ func (r *run) check(ctx context.Context, name string) ([]Check, error) {
 		return nil, err
 	}
 	var out []Check
-	// Rows whose source is asked, by their place in the answer, with the record each was installed by
+	// Row indices to query against upstream sources, mapped to their lockfile entries.
 	asking := map[int]*skills.Installed{}
 	for _, entryName := range names(lock) {
 		if name != "" && entryName != name {
@@ -168,7 +165,7 @@ func (r *run) check(ctx context.Context, name string) ([]Check, error) {
 		}
 		out = append(out, row)
 	}
-	// The sources are asked of several skills side by side, each answer kept at its skill's place so the order stays that of the names
+	// Query sources concurrently while preserving the sorted row order.
 	slots := make(chan struct{}, checkers)
 	var wg sync.WaitGroup
 	for at, entry := range asking {
@@ -182,11 +179,10 @@ func (r *run) check(ctx context.Context, name string) ([]Check, error) {
 	return out, nil
 }
 
-// Skills of the hub checked against their sources at once, as many as a search asks registries at once
+// checkers limits concurrent update-check queries.
 const checkers = 8
 
-// How one installed skill stands against the source it came from: up to date when the source's revision is the one recorded or its
-// files are the ones installed, an update when they differ, unavailable when no source delivers it
+// checkOne compares an installed skill against its originating source by revision or content digest.
 func (r *run) checkOne(ctx context.Context, row *Check, entry *skills.Installed, sources []Source) {
 	alias := map[string]string{"skills.sh": "skills-sh"}[row.Source]
 	matching := slices.DeleteFunc(slices.Clone(sources), func(s Source) bool { return s.ID() != row.Source && s.ID() != alias })
@@ -215,14 +211,13 @@ func (r *run) checkOne(ctx context.Context, row *Check, entry *skills.Installed,
 	}
 }
 
-// Whether the installed copy no longer is what was installed
+// edited reports whether an installed skill directory has been modified since installation.
 func (r *run) edited(entry *skills.Installed) bool {
 	dir := filepath.Join(r.scope.Dir(), filepath.FromSlash(entry.InstallPath))
 	return entry.ContentHash != "" && fsx.IsDir(dir) && skills.ContentHash(dir) != entry.ContentHash
 }
 
-// Updates the installed hub skills that have a newer version, or the one named, skipping those the user changed unless forced; false
-// when one could not be updated
+// Update updates outdated hub skills (or only name), skipping locally modified skills unless force is true.
 func (h *Hub) Update(ctx context.Context, scope *skills.Scope, name string, force bool, say Say) (bool, error) {
 	r := h.run(scope, say)
 	checks, err := r.check(ctx, name)
@@ -231,7 +226,7 @@ func (h *Hub) Update(ctx context.Context, scope *skills.Scope, name string, forc
 	}
 	updates := slices.DeleteFunc(checks, func(c Check) bool { return c.Status != "update_available" })
 	if len(updates) == 0 {
-		r.line(Good, "Every skill from the hub is up to date.")
+		r.line(Good, "All hub skills are up to date.")
 		return true, nil
 	}
 	lock, err := skills.ReadLock(scope.Dir())
@@ -247,12 +242,12 @@ func (h *Hub) Update(ctx context.Context, scope *skills.Scope, name string, forc
 			}
 			if !force && r.edited(entry) {
 				skipped = append(skipped, c.Name)
-				r.line(Warn, "Skipped %s, because you edited it and an update would replace your changes.", c.Name)
+				r.line(Warn, "Skipped %s because local edits would be overwritten.", c.Name)
 				continue
 			}
 		}
 		r.line(Heading, "Updating %s...", c.Name)
-		// The new version replaces the installed copy only once its scan lets it, as a first install would
+		// Reinstall replaces the existing copy only if the security scan passes.
 		attempt, err := h.Stage(ctx, scope, Install{Identifier: c.Identifier, Category: category, Reinstall: true, Yes: true, Source: c.Source}, say)
 		if err != nil {
 			return false, err
@@ -266,18 +261,18 @@ func (h *Hub) Update(ctx context.Context, scope *skills.Scope, name string, forc
 	}
 	if len(skipped) > 0 {
 		slices.Sort(skipped)
-		r.line(Dim, "Kept your edits in %s: %s.", strs.Count(len(skipped), "skill"), strings.Join(skipped, ", "))
-		r.line(Dim, "To replace them with the update, use Update over your changes in /skills.")
+		r.line(Dim, "Preserved local edits in %s: %s.", strs.Count(len(skipped), "skill"), strings.Join(skipped, ", "))
+		r.line(Dim, "Use Update over local changes in /skills to overwrite them.")
 	}
 	if len(failed) > 0 {
 		slices.Sort(failed)
-		r.line(Bad, "These were not updated, for the reasons above: %s.", strings.Join(failed, ", "))
+		r.line(Bad, "Failed to update: %s.", strings.Join(failed, ", "))
 		return false, nil
 	}
 	return true, nil
 }
 
-// Scans the installed hub skills again, or the one named. Deep adds the scan of their Python for code loaded by computed names
+// Audit re-scans installed hub skills (or only name), optionally running the Python deep scan.
 func (h *Hub) Audit(ctx context.Context, scope *skills.Scope, name string, deep bool, say Say) (bool, error) {
 	r := h.run(scope, say)
 	lock, err := skills.ReadLock(scope.Dir())
@@ -285,31 +280,31 @@ func (h *Hub) Audit(ctx context.Context, scope *skills.Scope, name string, deep 
 		return false, err
 	}
 	if len(lock.Installed) == 0 {
-		r.line(Dim, "You have no hub skills to scan.")
+		r.line(Dim, "No hub skills installed to scan.")
 		return true, nil
 	}
 	targets := slices.DeleteFunc(names(lock), func(n string) bool { return name != "" && n != name || lock.Installed[n] == nil })
 	if len(targets) == 0 {
-		r.fail("%s is not a skill from the hub, so audit does not scan it.", name)
+		r.fail("%s is not a hub-installed skill and cannot be audited.", name)
 		return false, nil
 	}
 	r.line(Heading, "Scanning %s for risks...", strs.Count(len(targets), "skill"))
 	for _, n := range targets {
 		entry := lock.Installed[n]
-		// A record whose folder leaves the skills folder is never scanned, as Check calls it a broken install
+		// Skip paths escaping the skills directory (already flagged by Check).
 		dir, err := r.installDir(entry.InstallPath, n)
 		if err != nil {
 			r.line(Warn, "%s was not scanned. %s", n, strs.Full(err.Error()))
 			continue
 		}
 		if !fsx.Exists(dir) {
-			r.line(Warn, "The folder for %s is missing: %s", n, entry.InstallPath)
+			r.line(Warn, "Directory missing for %s: %s", n, entry.InstallPath)
 			continue
 		}
-		// The identifier is the publisher's word, so it names the source of the scan, never a trust it would raise
+		// Never allow publisher-chosen identifiers to elevate scan trust.
 		result, _, err := r.scan(ctx, skills.ScanRequest{Dir: dir, Source: untrusted(entry.Identifier, entry.Source), Skill: true}, "", "")
 		if err != nil {
-			r.fail("%s could not be scanned: %s", n, strs.Sentence(err.Error()))
+			r.fail("Failed to scan %s: %s", n, strs.Sentence(err.Error()))
 			continue
 		}
 		r.line(Plain, report(result))
@@ -321,7 +316,7 @@ func (h *Hub) Audit(ctx context.Context, scope *skills.Scope, name string, deep 
 	return true, nil
 }
 
-// Removes a skill the hub installed and its record. false with why when it was not installed from the hub or its path is unsafe
+// Uninstall removes a hub-installed skill and its lockfile entry.
 func (h *Hub) Uninstall(ctx context.Context, scope *skills.Scope, name string) (bool, string, error) {
 	r := h.run(scope, nil)
 	lock, err := skills.ReadLock(scope.Dir())
@@ -330,9 +325,9 @@ func (h *Hub) Uninstall(ctx context.Context, scope *skills.Scope, name string) (
 	}
 	entry := lock.Installed[name]
 	if entry == nil {
-		return false, fmt.Sprintf("%s is not a skill from the hub, so there is nothing to uninstall. It may be a built-in skill.", name), nil
+		return false, fmt.Sprintf("%s is not a hub-installed skill (it may be built-in).", name), nil
 	}
-	// A record whose folder is no safe place to delete, such as one outside the skills folder, is removed alone, its files left as they are
+	// If the install path is unsafe, remove only the lockfile entry and leave files intact.
 	dir, invalid := r.installDir(entry.InstallPath, name)
 	if invalid == nil && fsx.Exists(dir) {
 		if err := os.RemoveAll(dir); err != nil {
@@ -349,18 +344,18 @@ func (h *Hub) Uninstall(ctx context.Context, scope *skills.Scope, name string) (
 	r.audit("UNINSTALL", name, entry.Source, entry.Trust, "n/a", "user_request")
 	h.registry.Forget()
 	if invalid != nil {
-		return true, fmt.Sprintf("Removed the record for %s and left its files unchanged. %s", name, strs.Full(invalid.Error())), nil
+		return true, fmt.Sprintf("Removed lockfile record for %s without deleting files. %s", name, strs.Full(invalid.Error())), nil
 	}
 	return true, fmt.Sprintf("Uninstalled %s from %s.", name, entry.InstallPath), nil
 }
 
-// A GitHub repository the user added to those the hub searches
+// Tap identifies a user-configured GitHub skill repository.
 type Tap struct {
 	Repo string
 	Path string
 }
 
-// The user's taps, in the order added
+// Taps returns the user's configured taps in order.
 func (h *Hub) Taps(scope *skills.Scope) ([]Tap, error) {
 	taps, err := h.run(scope, nil).taps()
 	var out []Tap
@@ -370,14 +365,13 @@ func (h *Hub) Taps(scope *skills.Scope) ([]Tap, error) {
 	return out, err
 }
 
-// Tap adds a repository to the taps with its skills folder (default skills/), sets the given folder on a repository already in the taps,
-// or removes the repository. It returns false when nothing changed
+// Tap adds, updates, or removes a GitHub tap repository, returning false if nothing changed.
 func (h *Hub) Tap(ctx context.Context, scope *skills.Scope, repo, path string, remove bool) (bool, error) {
 	r := h.run(scope, nil)
 	if err := r.ensure(); err != nil {
 		return false, err
 	}
-	// The lists the registries gave were for the repositories before, so the next search asks again
+	// Invalidate cached browse/search lists since available taps changed.
 	defer h.forgetLists()
 	if remove {
 		return r.removeTap(ctx, repo)
@@ -389,7 +383,7 @@ func (h *Hub) Tap(ctx context.Context, scope *skills.Scope, repo, path string, r
 	return r.addTap(ctx, repo, folder)
 }
 
-// Trusts a project with its own skills, or stops trusting it, saying what it did. What it did, and false when it could not
+// Trust sets or clears project trust for path and prints the resulting state.
 func (h *Hub) Trust(scope *skills.Scope, path string, trust bool, say Say) (skills.Trust, bool) {
 	r := h.run(scope, say)
 	result, err := scope.SetTrusted(path, trust)
@@ -399,26 +393,26 @@ func (h *Hub) Trust(scope *skills.Scope, path string, trust bool, say Say) (skil
 	}
 	switch {
 	case !trust && !result.Changed:
-		r.line(Plain, "You had not trusted %s, so nothing changed.", result.Root)
+		r.line(Plain, "%s was not trusted; no changes made.", result.Root)
 		return result, true
 	case !trust:
-		r.line(Good, "You no longer trust %s.", result.Root)
-		r.line(Plain, "icebath no longer loads the skills this project keeps in its own folder.")
+		r.line(Good, "Removed trust for %s.", result.Root)
+		r.line(Plain, "icebath will no longer load skills from this project's directory.")
 		return result, true
 	case result.Changed:
-		r.line(Good, "You trust %s now.", result.Root)
+		r.line(Good, "Trusted %s.", result.Root)
 	default:
-		r.line(Plain, "You trust %s already.", result.Root)
+		r.line(Plain, "%s is already trusted.", result.Root)
 	}
 	if result.Skills > 0 {
-		r.line(Plain, "The project's %s load in sessions started inside it, before the profile's skills with the same name.", strs.Count(result.Skills, "skill"))
+		r.line(Plain, "The project's %s load in sessions started there, taking precedence over profile skills.", strs.Count(result.Skills, "skill"))
 	} else {
 		r.line(Plain, "The project has no skills yet. Add them under %s.", strings.Join(skills.ProjectSkillDirs(), " or "))
 	}
 	return result, true
 }
 
-// One skill of a snapshot
+// SnapshotSkill records an installed hub skill in an exported snapshot.
 type SnapshotSkill struct {
 	Name       string `json:"name"`
 	Source     string `json:"source"`
@@ -426,7 +420,7 @@ type SnapshotSkill struct {
 	Category   string `json:"category"`
 }
 
-// The hub's skills and taps of a profile, to install again elsewhere
+// Snapshot captures installed hub skills and taps for re-installation elsewhere.
 type Snapshot struct {
 	Version    string          `json:"icebath_version"`
 	ExportedAt string          `json:"exported_at"`
@@ -439,7 +433,7 @@ type SnapshotTap struct {
 	Path string `json:"path,omitempty"`
 }
 
-// The hub's skills and taps of the scope's profile as a snapshot
+// Export builds a Snapshot of installed hub skills and taps.
 func (h *Hub) Export(scope *skills.Scope) (Snapshot, error) {
 	r := h.run(scope, nil)
 	lock, err := skills.ReadLock(scope.Dir())
@@ -469,7 +463,7 @@ func (h *Hub) Export(scope *skills.Scope) (Snapshot, error) {
 	return out, nil
 }
 
-// A snapshot read from its JSON, an error naming what is wrong with it
+// ReadSnapshot parses a JSON snapshot payload, stripping any UTF-8 BOM.
 func ReadSnapshot(data []byte) (Snapshot, error) {
 	var out Snapshot
 	if err := json.Unmarshal(bytes.TrimPrefix(data, []byte("\uFEFF")), &out); err != nil {

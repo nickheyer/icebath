@@ -26,25 +26,23 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 )
 
-// Toolset of the tools, which a subagent never gets, and the heading the app lists them under
+// Toolset identifier and UI settings group heading for kanban tools.
 const (
 	toolset = "kanban"
 	group   = "Task board"
 )
 
-// Most rows kanban_list gives when it is asked for none, and the most it gives
+// Default and maximum row counts returned by kanban_list.
 const (
 	listRows = 50
 	maxRows  = 200
 )
 
-// What a call is told that names no task and makes none of its own
+// Error message returned when a non-worker caller omits task_id.
 const noTask = "task_id is required: this session has no default task. Pass an explicit task_id. kanban_list shows the " +
 	"ids."
 
-// The tools of the shared task board, for the workers it starts and the profiles that plan on it: the boards, the host whose judge rules
-// on the hand-offs of goal tasks and whose sessions follow the tasks they make, the dispatcher that says why a ready task would wait, and
-// the helper sessions of triage, whose models the warnings of a triage task name
+// registrant exposes kanban board tools to dispatched workers and planner profiles.
 type registrant struct {
 	boards     *board.Boards
 	host       *runner.Runner
@@ -56,34 +54,33 @@ func Register(registry *tools.Registry, boards *board.Boards, host *runner.Runne
 	registry.Register(registrant{boards: boards, host: host, dispatcher: dispatcher, plans: plans})
 }
 
-// A worker of the board: a session the dispatcher started, never a subagent of one
+// worker reports whether the caller is a top-level board-dispatched worker session (not a subagent).
 func worker(env *tools.Env) bool { return env.Platform == board.Source && env.Delegated == nil }
 
-// A profile that opted into the planner tools, never a subagent
+// planner reports whether the caller is a top-level session with planner tools enabled.
 func planner(env *tools.Env) bool {
 	return env.Delegated == nil && env.Config != nil && env.Config.GetBool(kanbanconfig.Tools)
 }
 
-// What a tool of the board lacks for a session that is neither a worker nor a planner
+// lacks explains why board tools are unavailable to a caller that is neither a worker nor a planner.
 func lacks(*tools.Env) string {
-	return "It is for task board workers, and for profiles with Planner tools on under Task board in /settings."
+	return "Requires a task board worker session or a profile with Planner tools enabled under Task board in /settings."
 }
 
-// What a tool only planners have lacks for a session that is no planner, or a worker of the board
+// planners explains why planner-only tools are unavailable to workers or non-planner profiles.
 func planners(*tools.Env) string {
-	return "It is for profiles with Planner tools on under Task board in /settings, and never for the workers the board starts."
+	return "Requires a profile with Planner tools enabled under Task board in /settings, and is unavailable to board workers."
 }
 
-// One tool of the board as Tools lists it: what the model and the app see of it, and what a call of it does
+// spec defines one kanban tool entry and its execution handler.
 type spec struct {
 	name, title, about, icon, subject string
 	schema                            map[string]any
-	// Offered to planners alone, never to a worker
+	// Restrict to planner profiles (excluded from board workers).
 	planning bool
-	// Only reads the board, so a call may be stopped or repeated and runs beside the other calls of its reply
+	// Safe to run concurrently and cancel or retry without mutating board state.
 	reads bool
-	// Longest a call may take when the agent's own limit is shorter, for a tool with a budget of its own: negative for one that watches
-	// its own liveness and ends itself, which the agent gives no limit. The agent's limit for none
+	// Optional per-call timeout override; negative disables the runner tool timeout for self-timed operations.
 	limit time.Duration
 	run   func(ctx context.Context, c *call) (string, error)
 }
@@ -92,33 +89,33 @@ func (r registrant) Tools() []tools.Def {
 	specs := []spec{
 		{name: "kanban_show", title: "Show task", about: "Read a full board task", icon: tools.IconRead, subject: "task_id",
 			schema: showSchema(), reads: true, run: r.show},
-		{name: "kanban_list", title: "List tasks", about: "List the board's tasks", icon: tools.IconFind, subject: "status",
+		{name: "kanban_list", title: "List tasks", about: "List board tasks", icon: tools.IconFind, subject: "status",
 			schema: listSchema(), planning: true, reads: true, run: r.list},
 		{name: "kanban_complete", title: "Complete task", about: "Mark the task done with a handoff", icon: tools.IconRecord,
 			subject: "summary", schema: completeSchema(), run: r.complete},
-		{name: "kanban_block", title: "Block task", about: "Stop work on the task and say why", icon: tools.IconAsk, subject: "reason",
+		{name: "kanban_block", title: "Block task", about: "Stop work on the task and explain why", icon: tools.IconAsk, subject: "reason",
 			schema: blockSchema(), run: r.block},
-		{name: "kanban_schedule", title: "Schedule task", about: "Park the task until a time or an unblock", icon: tools.IconPlan,
+		{name: "kanban_schedule", title: "Schedule task", about: "Defer the task until a time or unblock", icon: tools.IconPlan,
 			subject: "reason", schema: scheduleSchema(), run: r.schedule},
-		{name: "kanban_request_review", title: "Ask for review", about: "Hand the task to a reviewer", icon: tools.IconAsk,
+		{name: "kanban_request_review", title: "Ask for review", about: "Submit the task for review", icon: tools.IconAsk,
 			subject: "summary", schema: reviewSchema(), run: r.review},
-		{name: "kanban_request_changes", title: "Ask for changes", about: "Send a reviewed task back with changes to make",
+		{name: "kanban_request_changes", title: "Ask for changes", about: "Return a reviewed task for changes",
 			icon: tools.IconEdit, subject: "reason", schema: changesSchema(), run: r.changes},
-		{name: "kanban_heartbeat", title: "Heartbeat", about: "Tell the board the work is still running", icon: tools.IconRecord, subject: "note",
+		{name: "kanban_heartbeat", title: "Heartbeat", about: "Report worker progress on the task", icon: tools.IconRecord, subject: "note",
 			schema: heartbeatSchema(), run: r.heartbeat},
-		{name: "kanban_comment", title: "Comment", about: "Add a note to a task", icon: tools.IconWrite, subject: "task_id",
+		{name: "kanban_comment", title: "Comment", about: "Add a comment to a task", icon: tools.IconWrite, subject: "task_id",
 			schema: commentSchema(), run: r.comment},
 		{name: "kanban_attach", title: "Attach file", about: "Attach a file to the task", icon: tools.IconWrite, subject: "filename",
 			schema: attachSchema(), run: r.attach},
-		{name: "kanban_attach_url", title: "Attach link", about: "Attach a file from a link to the task", icon: tools.IconFetch,
+		{name: "kanban_attach_url", title: "Attach link", about: "Attach a file from a URL to the task", icon: tools.IconFetch,
 			subject: "url", schema: attachURLSchema(), limit: -1, run: r.attachURL},
-		{name: "kanban_attachments", title: "Attachments", about: "List the files attached to a task", icon: tools.IconRead,
+		{name: "kanban_attachments", title: "Attachments", about: "List files attached to a task", icon: tools.IconRead,
 			subject: "task_id", schema: attachmentsSchema(), reads: true, run: r.attachments},
-		{name: "kanban_create", title: "Add task", about: "Put a new task on the board", icon: tools.IconPlan, subject: "title",
+		{name: "kanban_create", title: "Add task", about: "Create a new task on the board", icon: tools.IconPlan, subject: "title",
 			schema: createSchema(), run: r.create},
-		{name: "kanban_unblock", title: "Unblock task", about: "Send a blocked task back to work", icon: tools.IconPlan, subject: "task_id",
+		{name: "kanban_unblock", title: "Unblock task", about: "Unblock a blocked or scheduled task", icon: tools.IconPlan, subject: "task_id",
 			schema: unblockSchema(), planning: true, run: r.unblock},
-		{name: "kanban_link", title: "Link tasks", about: "Make one task wait for another", icon: tools.IconPlan, subject: "child_id",
+		{name: "kanban_link", title: "Link tasks", about: "Add a parent-child task dependency", icon: tools.IconPlan, subject: "child_id",
 			schema: linkSchema(), run: r.link},
 	}
 	defs := make([]tools.Def, len(specs))
@@ -138,26 +135,25 @@ func (r registrant) Tools() []tools.Def {
 	return defs
 }
 
-// The tools are listed under Task board, with the settings each profile has for its work on the board as their options
+// Groups registers the Task board tool group and its config sections.
 func (registrant) Groups() []tools.Group {
 	return []tools.Group{{Title: group, Sections: []string{kanbanconfig.Key}, Order: 70}}
 }
 
-// One call of a tool of the board: the call as the tools host hands it, the tool, and who makes it
+// call wraps a tool invocation with resolved actor, worker attempt, and ownership state.
 type call struct {
 	*tools.Call
 	tool string
-	// Profile that makes the call, which the board records as the actor of what it changes
+	// Caller profile recorded as the actor on board mutations.
 	actor string
-	// Attempt of a worker of the board, which its turn carries. The zero attempt for any other caller
+	// Active attempt metadata for board workers, or zero for other callers.
 	attempt board.Attempt
 	worker  bool
-	// unbound marks a board session with no attempt in its turn and no planner tools in its profile, so it can't prove that it owns a run
+	// True for a board-platform session missing both an attempt context and planner tools, preventing unowned run handoffs.
 	unbound bool
 }
 
-// Handler of the calls of the tool: arguments its schema does not name refused, then the call run for who makes it, a failure handed back
-// as the model reads it, a panic of the tool's work too
+// handle validates tool arguments against the schema, recovers panics, and invokes the tool handler.
 func (r registrant) handle(name string, schema map[string]any, run func(ctx context.Context, c *call) (string, error)) tools.Handler {
 	parameters, _ := schema["parameters"].(map[string]any)
 	properties, _ := parameters["properties"].(map[string]any)
@@ -166,13 +162,13 @@ func (r registrant) handle(name string, schema map[string]any, run func(ctx cont
 		defer func() {
 			if p := recover(); p != nil {
 				log.Error().Str("tool", name).Str("panic", fmt.Sprint(p)).Str("stack", string(debug.Stack())).
-					Msg("A task board tool failed")
+					Msg("Task board tool panicked")
 				result = tools.ErrorResult(fmt.Errorf("%s: %v", name, p))
 			}
 		}()
 		var unknown []string
 		for key := range made.Args {
-			// The title of a link names the file kanban_attach_url keeps when no filename is given
+			// Accept legacy "title" fallback on kanban_attach_url when filename is omitted.
 			if _, ok := properties[key]; !ok && !(name == "kanban_attach_url" && key == "title") {
 				unknown = append(unknown, key)
 			}
@@ -198,25 +194,23 @@ func (r registrant) handle(name string, schema map[string]any, run func(ctx cont
 	}
 }
 
-// Refusal a tool hands the model in words of its own, never after the tool's name
+// refused is a domain refusal error returned to the model without prefixing the tool name.
 type refused string
 
 func (r refused) Error() string { return string(r) }
 
-// Result of a call that failed: a refusal in the tool's own words as it is, anything else after the tool's name. A failure that is no
-// refusal of the board and names no board or task that is missing logged
+// failed formats a tool error for the model and logs unexpected non-refusal errors.
 func failed(name string, err error) string {
 	if _, plain := errors.AsType[refused](err); plain {
 		return tools.ErrorResult(err)
 	}
 	if _, ok := errors.AsType[*board.Refusal](err); !ok && !errors.Is(err, board.ErrNoTask) && !errors.Is(err, board.ErrNoBoard) {
-		log.Debug().Str("tool", name).Err(err).Msg("A task board tool failed")
+		log.Debug().Str("tool", name).Err(err).Msg("Task board tool failed")
 	}
 	return tools.ErrorResult(errors.New(name + ": " + err.Error()))
 }
 
-// A refusal of the board in the words the tool gives it, the task's id and the refusal's words filled into them, a task not on the board
-// said so in them too. Any other error as it is
+// wrapped formats board.Refusal and ErrNoTask errors into a refused message using the given printf pattern.
 func wrapped(err error, words, id string) error {
 	if refusal, ok := errors.AsType[*board.Refusal](err); ok {
 		return refused(fmt.Sprintf(words, id, refusal.Message))
@@ -227,7 +221,7 @@ func wrapped(err error, words, id string) error {
 	return err
 }
 
-// The error of a read of the task, a task not on the board said as the tools say it
+// absent converts board.ErrNoTask into a standardized refused error.
 func absent(err error, id string) error {
 	if errors.Is(err, board.ErrNoTask) {
 		return refused("task " + id + " not found")
@@ -235,13 +229,12 @@ func absent(err error, id string) error {
 	return err
 }
 
-// Store of the board the call works on: a worker's own, which a board it names must be. Otherwise the board it names, otherwise the board
-// in use
+// store opens the target board store, enforcing that board workers only access their assigned board.
 func (r registrant) store(c *call) (*board.Store, error) {
 	named := c.text("board")
 	if c.worker {
 		if slug, err := board.Slug(named); named != "" && (err != nil || slug != c.attempt.Board) {
-			return nil, refused(fmt.Sprintf("This worker works on the board %s, so it does not reach the board %s.", c.attempt.Board, named))
+			return nil, refused(fmt.Sprintf("This worker is scoped to board %s and cannot access board %s.", c.attempt.Board, named))
 		}
 		return r.boards.Open(c.attempt.Board)
 	}
@@ -255,7 +248,7 @@ func (r registrant) store(c *call) (*board.Store, error) {
 	return r.boards.Open(slug)
 }
 
-// Task the call names, otherwise a worker's own. false when there is neither
+// target returns the explicit task_id argument, or the worker's assigned task ID if omitted.
 func (c *call) target() (string, bool) {
 	if id := c.text("task_id"); id != "" {
 		return id, true
@@ -263,7 +256,7 @@ func (c *call) target() (string, bool) {
 	return c.attempt.Task, c.worker
 }
 
-// Task the call names, otherwise a worker's own. The refusal given when there is neither
+// task returns the target task ID, or a refused error with missing if none is available.
 func (c *call) task(missing string) (string, error) {
 	if id, ok := c.target(); ok {
 		return id, nil
@@ -271,17 +264,16 @@ func (c *call) task(missing string) (string, error) {
 	return "", refused(missing)
 }
 
-// Refusal of a worker changing a task other than its own, nil for its own task and for a caller that is no worker
+// own refuses attempts by a board worker to mutate a task other than its assigned task.
 func (c *call) own(id string) error {
 	if c.worker && id != c.attempt.Task {
-		return refused(fmt.Sprintf("This worker works on task %s, so it does not change %s. Use kanban_comment to tell another task "+
-			"something, or kanban_create to add follow-up work.", c.attempt.Task, id))
+		return refused(fmt.Sprintf("This worker is assigned to task %s and cannot modify %s. Use kanban_comment to comment on another task, "+
+			"or kanban_create to add follow-up work.", c.attempt.Task, id))
 	}
 	return nil
 }
 
-// run returns the run that a hand-off closes: the worker's own run, or zero for a caller without a run, which changes a task only while no
-// live attempt owns it. It refuses a board session that can't prove that it owns a run
+// run returns the active run ID for a handoff, rejecting unbound board sessions that cannot prove run ownership.
 func (c *call) run() (int64, error) {
 	if c.unbound {
 		return 0, refused(c.tool + " refused: this worker cannot resolve its run id, so it cannot prove that it owns the card's current " +
@@ -291,13 +283,13 @@ func (c *call) run() (int64, error) {
 	return c.attempt.Run, nil
 }
 
-// Refusal of a tool of planners that a worker reached
+// orchestrating returns a refusal when a worker calls a planner-only tool.
 func orchestrating(tool string) error {
 	return refused(tool + " is orchestrator-only. Dispatcher-spawned workers must use kanban_complete, kanban_request_review, " +
 		"kanban_request_changes, kanban_block, kanban_heartbeat, or kanban_comment for their assigned task.")
 }
 
-// Text an argument's value holds: a number as it reads, a list or an object as JSON. Nothing for null
+// textOf converts a JSON argument scalar or value to string, returning empty for nil.
 func textOf(value any) string {
 	switch value := value.(type) {
 	case nil:
@@ -315,7 +307,7 @@ func textOf(value any) string {
 	return string(encoded)
 }
 
-// What kind of value an argument holds, as a refusal names it
+// kind describes a JSON argument's type for validation error messages.
 func kind(value any) string {
 	switch value.(type) {
 	case nil:
@@ -334,21 +326,20 @@ func kind(value any) string {
 	return fmt.Sprintf("%T", value)
 }
 
-// Text the argument holds, trimmed. Empty when it is left out
+// text returns a trimmed string argument, or empty if omitted.
 func (c *call) text(name string) string {
 	return strings.TrimSpace(textOf(c.Args[name]))
 }
 
-// Text the argument holds, trimmed, with the secrets in it masked, for words the board keeps: assignments, JSON fields and the values
-// every profile holds among them, each by a mark that keeps nothing of it
+// kept returns a trimmed string argument with embedded secrets and environment credential values redacted.
 func (c *call) kept(name string) string {
 	return redact.Text("", c.text(name), redact.Mode{Force: true, Read: true, Secret: true})
 }
 
-// Words a boolean argument may be given as
+// Accepted string representations for boolean tool arguments.
 var flags = map[string]bool{"true": true, "1": true, "yes": true, "false": false, "0": false, "no": false}
 
-// Boolean the argument holds as true or false, 0 or 1, or one of the words of flags. false when it is left out
+// flag parses a boolean argument, accepting booleans, 0/1, or string literals in flags.
 func (c *call) flag(name string) (bool, error) {
 	switch value := c.Args[name].(type) {
 	case nil:
@@ -371,7 +362,7 @@ func (c *call) flag(name string) (bool, error) {
 	return false, refused(name + ` must be a boolean or "true"/"false"`)
 }
 
-// Whole number the argument holds, and whether it was given
+// whole parses an integer argument and reports whether it was provided.
 func (c *call) whole(name string) (int, bool, error) {
 	switch value := c.Args[name].(type) {
 	case nil:
@@ -390,7 +381,7 @@ func (c *call) whole(name string) (int, bool, error) {
 	return 0, false, refused(name + " must be an integer")
 }
 
-// Items of a list argument as text, trimmed, blank ones left out, and whether it was given
+// list parses a string-array argument, trimming items and dropping blanks.
 func (c *call) list(name, what string) ([]string, bool, error) {
 	value := c.Args[name]
 	if value == nil {
@@ -409,8 +400,7 @@ func (c *call) list(name, what string) ([]string, bool, error) {
 	return out, true, nil
 }
 
-// Object the metadata argument holds with every text, key and number in it that holds a credential masked as redact.Structured masks
-// it, nil when it is left out
+// metadata parses the metadata object argument and redacts embedded credentials.
 func (c *call) metadata() (map[string]any, error) {
 	value := c.Args["metadata"]
 	if value == nil {
@@ -426,7 +416,7 @@ func (c *call) metadata() (map[string]any, error) {
 	return map[string]any{}, nil
 }
 
-// Copy of the metadata with the artifacts a hand-off declares added to the paths it names as artifacts, each once
+// folded merges declared artifact paths into metadata["artifacts"], deduplicating entries.
 func folded(metadata map[string]any, artifacts []string) map[string]any {
 	out := maps.Clone(metadata)
 	if out == nil {
@@ -454,7 +444,7 @@ func folded(metadata map[string]any, artifacts []string) map[string]any {
 	return out
 }
 
-// Object of a result whose keys are written in the order given
+// ordered marshals tool result fields as a JSON object preserving insertion order.
 type ordered []field
 
 type field struct {
@@ -485,7 +475,7 @@ func (o ordered) MarshalJSON() ([]byte, error) {
 	return out.Bytes(), nil
 }
 
-// Compact JSON of the value, text left unescaped
+// raw encodes value as compact JSON without HTML escaping.
 func raw(value any) ([]byte, error) {
 	var out bytes.Buffer
 	encoder := json.NewEncoder(&out)
@@ -496,18 +486,18 @@ func raw(value any) ([]byte, error) {
 	return bytes.TrimSuffix(out.Bytes(), []byte("\n")), nil
 }
 
-// Result of a call that went through: ok, then the fields in order
+// succeeded encodes a JSON tool response with ok=true followed by fields.
 func succeeded(fields ...field) string {
 	return tools.JSON(append(ordered{{"ok", true}}, fields...))
 }
 
-// Result of a hand-off or a move of a task: where it left the task, the run it closed or else its newest, then the fields of the tool
+// moved encodes a JSON transition response with task_id, run_id, status, and extra fields.
 func moved(ctx context.Context, store *board.Store, landed board.Landed, more ...field) string {
 	return succeeded(append([]field{{"task_id", landed.Task}, {"run_id", number(newest(ctx, store, landed))},
 		{"status", landed.Status}}, more...)...)
 }
 
-// Run a change closed, otherwise the newest run of the task, zero for a task that never ran
+// newest returns landed.Run if non-zero, otherwise the ID of the task's latest run (or 0 if none).
 func newest(ctx context.Context, store *board.Store, landed board.Landed) int64 {
 	if landed.Run != 0 {
 		return landed.Run
@@ -519,7 +509,7 @@ func newest(ctx context.Context, store *board.Store, landed board.Landed) int64 
 	return runs[len(runs)-1].ID
 }
 
-// Seconds of a time as a result gives it, null for none
+// stamp returns Unix seconds for at, or nil when zero.
 func stamp(at time.Time) any {
 	if at.IsZero() {
 		return nil
@@ -527,7 +517,7 @@ func stamp(at time.Time) any {
 	return at.Unix()
 }
 
-// Id of a run as a result gives it, null for none
+// number returns id, or nil when zero.
 func number(id int64) any {
 	if id == 0 {
 		return nil

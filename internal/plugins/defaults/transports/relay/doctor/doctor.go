@@ -21,32 +21,31 @@ func Register(registry *doctor.Registry, relay *relayserver.Relay) {
 func (c checks) Checks(*config.Config) []doctor.Check {
 	return []doctor.Check{
 		{Name: "relay.listen", Title: "Relay", Area: doctor.AreaNetwork, Order: 60, Run: c.listen},
-		{Name: "relay.clients", Title: "Clients of the relay", Area: doctor.AreaNetwork, Order: 61, Run: c.clients},
+		{Name: "relay.clients", Title: "Relay clients", Area: doctor.AreaNetwork, Order: 61, Run: c.clients},
 	}
 }
 
-// Whether the relay the profile turned on takes requests, and what the terms of the providers mean for it
+// listen checks whether an enabled relay is actively listening on an appropriate address.
 func (c checks) listen(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	standing := c.relay.Standing(cfg)
 	if !standing.On {
 		return nil, nil
 	}
-	findings := []doctor.Finding{{Status: doctor.Note, Text: "Other programs use your providers through the relay", Key: "terms",
+	findings := []doctor.Finding{{Status: doctor.Note, Text: "External applications can access your providers through the relay", Key: "terms",
 		Detail: relayconfig.Notice}}
 	if !standing.Listening {
-		return append(findings, doctor.Finding{Status: doctor.Fail, Text: "The relay is on but takes no requests", Key: "down",
-			Detail: strs.Full(standing.Problem), Fix: "Pick another Address under Relay in the settings, or turn Take requests off."}), nil
+		return append(findings, doctor.Finding{Status: doctor.Fail, Text: "Relay is enabled but not listening", Key: "down",
+			Detail: strs.Full(standing.Problem), Fix: "Choose a different Address under Relay in settings, or disable the relay."}), nil
 	}
-	finding := doctor.Finding{Status: doctor.Good, Text: "The relay takes requests", Detail: "http://" + standing.Address + "/v1"}
+	finding := doctor.Finding{Status: doctor.Good, Text: "Relay is listening", Detail: "http://" + standing.Address + "/v1"}
 	if !relayserver.Loopback(standing.Address) {
-		finding = doctor.Finding{Status: doctor.Warn, Text: "Other computers reach the relay, its keys sent without TLS", Key: "remote",
-			Detail: standing.Address, Fix: "Set Address under Relay to " + relayconfig.DefaultAddress + ", and reach it from elsewhere through a " +
-				"tunnel of TLS."}
+		finding = doctor.Finding{Status: doctor.Warn, Text: "Relay is exposed on the network without TLS", Key: "remote",
+			Detail: standing.Address, Fix: "Set Address under Relay to " + relayconfig.DefaultAddress + " and access it remotely over a TLS tunnel."}
 	}
 	return append(findings, finding), nil
 }
 
-// Whether the relay has clients it can read, as it serves nobody else
+// clients checks that the relay client store is readable and has at least one client.
 func (c checks) clients(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	if !cfg.GetBool(relayconfig.Enabled) {
 		return nil, nil
@@ -54,11 +53,11 @@ func (c checks) clients(_ context.Context, cfg *config.Config) ([]doctor.Finding
 	clients, err := c.relay.Clients(cfg)
 	switch {
 	case err != nil:
-		return []doctor.Finding{{Status: doctor.Fail, Text: "The clients of the relay can't be read", Key: "unread", Detail: strs.Full(err.Error()),
-			Fix: "Remove the file it names, then make the clients again on the page of the relay."}}, nil
+		return []doctor.Finding{{Status: doctor.Fail, Text: "Relay clients file could not be read", Key: "unread", Detail: strs.Full(err.Error()),
+			Fix: "Remove the corrupted file and recreate clients on the Relay page."}}, nil
 	case len(clients) == 0:
-		return []doctor.Finding{{Status: doctor.Warn, Text: "The relay has no clients, so it serves nobody", Key: "none",
-			Fix: "Make a key for each program on the page of the relay, or turn Take requests off."}}, nil
+		return []doctor.Finding{{Status: doctor.Warn, Text: "Relay has no configured clients", Key: "none",
+			Fix: "Create a client key on the Relay page, or disable the relay."}}, nil
 	}
-	return []doctor.Finding{{Status: doctor.Good, Text: "The relay serves " + strs.Count(len(clients), "client")}}, nil
+	return []doctor.Finding{{Status: doctor.Good, Text: "Relay has " + strs.Count(len(clients), "client")}}, nil
 }

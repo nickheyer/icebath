@@ -11,15 +11,14 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// A jobs list opens unfolded when it has this many jobs or fewer
+// Maximum number of jobs shown expanded by default in a list tool result.
 const jobsOpen = 10
 
-// acting maps each jobs tool action to the verb shown beside the call
+// acting maps cronjob tool actions to short labels for the tool call header.
 var acting = map[string]string{"create": "new", "list": "list", "update": "change", "pause": "pause", "resume": "resume", "remove": "remove",
 	"run": "run", "cancel": "stop", "note": "note", "suggest": "suggest"}
 
-// results shows calls to the jobs tool: the action and the job it acts on beside the title, the listed jobs with when each runs next, and a
-// short result for a single job. Job IDs are never shown
+// results renders cronjob tool call headers and summaries without exposing internal job IDs.
 type results struct{}
 
 func (results) Views() []toolsapp.View {
@@ -35,7 +34,7 @@ type jobArguments struct {
 	Value  string `json:"value"`
 }
 
-// scheduled is one job in the jobs tool answer
+// scheduled represents a job entry in a cronjob tool result.
 type scheduled struct {
 	Name     string `json:"name"`
 	Schedule string `json:"schedule"`
@@ -53,9 +52,7 @@ type jobAnswer struct {
 	Stopped bool        `json:"stopped"`
 }
 
-// jobLine says what the call does and to which job. A job name in the answer comes first. If there is none, a job the call creates or
-// suggests goes by the name the call gives, and a new job with no name by its prompt. A note also shows its key. The model wrote the
-// arguments and the answer quotes the stored jobs, so every word of them reads safe to draw
+// jobLine formats the header line for a cronjob tool call, sanitizing all user and model strings.
 func jobLine(call toolsapp.Call) string {
 	var args jobArguments
 	call.Args(&args)
@@ -89,7 +86,7 @@ func jobLine(call toolsapp.Call) string {
 	return strings.Join(parts, " · ")
 }
 
-// jobResult shows the listed jobs, or the outcome for the job the call acted on
+// jobResult renders the outcome summary for a cronjob tool call.
 func jobResult(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	var r jobAnswer
 	if !call.Decode(&r) {
@@ -123,12 +120,12 @@ func jobResult(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 		}
 		return &toolsapp.Shown{Head: render.Good("Noted", look)}
 	case "suggest":
-		return &toolsapp.Shown{Head: render.Good("Suggested", look) + render.Dim(" · it waits for you under Jobs", look)}
+		return &toolsapp.Shown{Head: render.Good("Suggested", look) + render.Dim(" · pending approval under Jobs", look)}
 	}
 	return nil
 }
 
-// jobShown shows the job under a head with the outcome, its schedule and next run beside it, and its prompt below, each safe to draw
+// jobShown renders a single-job outcome header with schedule, next run time, and prompt.
 func jobShown(head string, job *scheduled, look theme.Theme) *toolsapp.Shown {
 	shown := &toolsapp.Shown{Head: head, Open: true}
 	if job == nil {
@@ -150,8 +147,7 @@ func jobShown(head string, job *scheduled, look theme.Theme) *toolsapp.Shown {
 	return shown
 }
 
-// jobsListed shows each job with its schedule and its current state, in the order the tool gives them, soonest run first. A name and a
-// schedule read safe to draw
+// jobsListed renders listed jobs with their schedule and status, preserving the tool's order.
 func jobsListed(listed []scheduled, look theme.Theme) *toolsapp.Shown {
 	if len(listed) == 0 {
 		return &toolsapp.Shown{Head: render.Dim("No jobs", look)}
@@ -183,8 +179,7 @@ func jobsListed(listed []scheduled, look theme.Theme) *toolsapp.Shown {
 	return shown
 }
 
-// nextRun says when a job runs next: just the time for a run today, otherwise the date and the time. A stamp that does not parse gives
-// empty text
+// nextRun formats an RFC3339 timestamp for display, returning empty if invalid.
 func nextRun(stamp string) string {
 	at, err := time.Parse(time.RFC3339, stamp)
 	if err != nil {

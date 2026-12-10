@@ -7,10 +7,10 @@ import (
 	"time"
 )
 
-// Pause between two asks for what is left once the audio ended, for a recognizer that answers at once rather than holding the ask
+// fedPause is the polling interval after audio ends when a recognizer returns immediately without blocking.
 const fedPause = 100 * time.Millisecond
 
-// How a fed live transcription ended: its final transcript heard, cancelled, failed, or out of time
+// Outcome codes for a fed live transcription session.
 const (
 	ListenHeard     = "heard"
 	ListenCancelled = "cancelled"
@@ -18,9 +18,7 @@ const (
 	ListenTimeout   = "timeout"
 )
 
-// What one feed of a live transcription heard: the words since the last feed, each interim one replacing the interim words before it and
-// each final one kept. Whether the recognizer heard the speaker stop. And once it finished after the end of the audio, the whole text it
-// heard, empty to take the final words, and whether nothing was said
+// Hearing stores a single feeder response: incremental/final word segments, speech-end flag, completion state, and final text.
 type Hearing struct {
 	Words    []Words
 	Ended    bool
@@ -29,48 +27,45 @@ type Hearing struct {
 	NoSpeech bool
 }
 
-// What a recognizer heard of the speech: interim words stand until others replace them, final ones are kept
+// Words represents an interim or final transcript segment.
 type Words struct {
 	Text  string
 	Final bool
 }
 
-// Hands a recognizer the audio of a live transcription in order, one feed at a time: the audio spoken since the last feed, and whether the
-// audio ended, a feed of none after the end asking for what is left. Answered with what it heard since
+// Feeder sends incremental PCM audio (or empty with end=true after audio stops) and returns recognition updates.
 type Feeder func(ctx context.Context, pcm []byte, end bool) (Hearing, error)
 
-// A live transcription fed to a recognizer that hears in feeds, such as one of an extension: the audio sent in order on one worker, all
-// that came while a feed was out going in the next, so a slow recognizer gets larger feeds and never two at once. The partial text the
-// final words so far and the interim ones after them. The end of the speech said where the recognizer hears it
+// Fed manages a sequential live transcription worker, coalescing audio chunks while feeds are in flight
+// and reporting partial and endpointed updates.
 type Fed struct {
 	provider string
 	partial  func(string)
 	feed     Feeder
-	// Told once the transcription is given up before the recognizer finished, so it lets go of it
+	// Called once if the session is aborted before the recognizer finishes.
 	abandon func()
 	ctx     context.Context
 	cancel  context.CancelFunc
 	began   time.Time
 	mu      sync.Mutex
-	// Audio waiting for the next feed, the audio ended, and the wake of the worker
+	// Buffered PCM audio, stream-end flag, and worker wake signal.
 	audio  []byte
 	closed bool
 	wake   chan struct{}
-	// Final words heard, the interim words after them, and the text last handed out
+	// Accumulated final segments, current interim segment, and last emitted partial text.
 	final   []string
 	interim string
 	last    string
-	// Closed once the recognizer heard the speaker stop
+	// Closed when the recognizer detects end of speech.
 	ended     chan struct{}
 	endedOnce sync.Once
-	// Closed once the transcription ended, with its transcript and how it ended
+	// Closed when the session finishes with a transcript and outcome.
 	done   chan struct{}
 	result Transcript
 	how    string
 }
 
-// Live transcription of the recognizer named provider fed through feed, its partial text handed to partial as it changes; abandon, when
-// given, is told once it is given up. Its worker starts at once on a context of its own, the caller's own ending none of it
+// Feeding starts a fed live transcription worker on an independent context; abandon is called if aborted early.
 func Feeding(ctx context.Context, provider string, partial func(string), feed Feeder, abandon func()) *Fed {
 	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	f := &Fed{provider: provider, partial: partial, feed: feed, abandon: abandon, ctx: ctx, cancel: cancel, began: time.Now(),
@@ -86,7 +81,7 @@ func (f *Fed) nudge() {
 	}
 }
 
-// Queues audio, dropped once the audio ended or the transcription did
+// Push appends PCM audio to the feed buffer unless the stream or session has ended.
 func (f *Fed) Push(pcm []byte) {
 	if len(pcm) == 0 {
 		return
@@ -99,7 +94,7 @@ func (f *Fed) Push(pcm []byte) {
 	f.nudge()
 }
 
-// Whether the transcription ended
+// over reports whether the session has finished.
 func (f *Fed) over() bool {
 	select {
 	case <-f.done:
@@ -109,7 +104,7 @@ func (f *Fed) over() bool {
 	}
 }
 
-// Ends the audio and waits for the final transcript, giving the transcription up after the seconds
+// Finish marks the audio stream ended and waits up to timeout seconds for the final transcript.
 func (f *Fed) Finish(timeout float64) Transcript {
 	f.mu.Lock()
 	f.closed = true
@@ -125,12 +120,12 @@ func (f *Fed) Finish(timeout float64) Transcript {
 	return f.result
 }
 
-// Stops the transcription, which finishes as cancelled
+// Cancel aborts the session with ListenCancelled.
 func (f *Fed) Cancel() {
 	f.give(Transcript{Error: "cancelled", Provider: f.provider}, ListenCancelled)
 }
 
-// Gives the transcription up before the recognizer finished: its worker stopped and the recognizer told to let go of it
+// give finalizes the session early, cancels its worker context, and invokes abandon.
 func (f *Fed) give(t Transcript, how string) {
 	if f.settle(t, how) {
 		f.cancel()
@@ -140,20 +135,20 @@ func (f *Fed) give(t Transcript, how string) {
 	}
 }
 
-// Closed once the recognizer heard the speaker stop, which ends a recording there rather than at the silence the microphone hears
+// Ended returns a channel closed when the recognizer detects the speaker has stopped.
 func (f *Fed) Ended() <-chan struct{} { return f.ended }
 
-// Closed once the transcription ended
+// Done returns a channel closed when the transcription finishes.
 func (f *Fed) Done() <-chan struct{} { return f.done }
 
-// How the transcription ended, once it did: heard, cancelled, failed or timeout. And how long it lasted
+// How returns the final outcome code and total elapsed duration.
 func (f *Fed) How() (string, time.Duration) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.how, time.Since(f.began)
 }
 
-// Keeps the first outcome, false for a later one
+// settle records the first final transcript and outcome and closes Done.
 func (f *Fed) settle(t Transcript, how string) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -165,7 +160,7 @@ func (f *Fed) settle(t Transcript, how string) bool {
 	return true
 }
 
-// Worker: feeds the audio as it comes, in order, until the recognizer finished, failed or the transcription was given up
+// run feeds queued audio chunks sequentially until the recognizer completes, fails, or is cancelled.
 func (f *Fed) run() {
 	defer f.cancel()
 	for {
@@ -204,7 +199,7 @@ func (f *Fed) run() {
 	}
 }
 
-// Takes in what a feed heard, the partial text handed out when it changed
+// hear processes incremental updates from a feed response and invokes partial when text changes.
 func (f *Fed) hear(heard Hearing) {
 	if heard.Ended {
 		f.endedOnce.Do(func() { close(f.ended) })
@@ -232,8 +227,7 @@ func (f *Fed) hear(heard Hearing) {
 	}
 }
 
-// Final transcript of a recognizer that finished: the whole text it said, otherwise the final words it heard and any interim ones after
-// them; nothing said when it says so or heard nothing
+// transcript builds the final Transcript from heard, falling back to accumulated final and interim words.
 func (f *Fed) transcript(heard Hearing) Transcript {
 	f.mu.Lock()
 	defer f.mu.Unlock()

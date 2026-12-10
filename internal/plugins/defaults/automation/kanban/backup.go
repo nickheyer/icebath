@@ -18,8 +18,7 @@ func registerBackup(registry *backup.Registry) {
 	registry.Register(kept{})
 }
 
-// The boards every profile shares, wherever the settings keep them: each board's file of tasks and what it says of itself, which a store
-// opens again once a restore replaced them, and the attachments, logs and workspaces of its tasks
+// Keeps registers shared kanban databases, attachments, logs, and workspaces for backup.
 func (kept) Keeps(cfg *config.Config) []backup.Kept {
 	home := board.Home(cfg)
 	boards := filepath.Join(home, "boards", "*")
@@ -31,8 +30,7 @@ func (kept) Keeps(cfg *config.Config) []backup.Kept {
 	}
 }
 
-// How many tasks and task events the file of a board holds, both read on one connection in one read transaction so they agree. A file
-// that is no board, or that can't be read, is not counted, which never means it holds none
+// Tally counts tasks and task events in a kanban SQLite database using a single read-only transaction.
 func (kept) Tally(ctx context.Context, at backup.Kept, file string) ([]backup.Tally, bool) {
 	if !at.Database || at.Title != "Task boards" || path.Base(filepath.ToSlash(at.Path)) != "kanban.db" {
 		return nil, false

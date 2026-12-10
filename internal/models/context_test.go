@@ -16,8 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// The window of a model on an endpoint that does not answer is looked for at the address the variable gives, and every log of it shows the
-// address as the settings write it, never the address it resolves to.
+// TestTheEndpointIsLoggedAsWritten verifies that context-window warnings log the unexpanded configured address rather than the resolved endpoint.
 func TestTheEndpointIsLoggedAsWritten(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
@@ -49,9 +48,9 @@ func TestTheEndpointIsLoggedAsWritten(t *testing.T) {
 	log.Logger = zerolog.New(&logged)
 	t.Cleanup(func() { log.Logger = was })
 	if n := m.ContextLength(context.Background(), cfg, route); n != DefaultContext {
-		t.Fatalf("a model nothing knows on an endpoint that does not answer has a window of %d", n)
+		t.Fatalf("ContextLength = %d for unknown model on unreachable endpoint, want %d", n, DefaultContext)
 	}
 	if text := logged.String(); !strings.Contains(text, "http://${ICEBATH_TEST_ENDPOINT}/v1") || strings.Contains(text, at) {
-		t.Fatalf("the log says %s", text)
+		t.Fatalf("unexpected log output: %s", text)
 	}
 }

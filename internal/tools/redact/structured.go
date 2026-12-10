@@ -11,35 +11,30 @@ import (
 	"strings"
 )
 
-// How deep a walker of a JSON tree goes before it puts WalkMarker in place of what is deeper, so a tree a page or a peer controls, or one
-// that holds itself, never runs out of stack on the way to the model
+// Maximum JSON tree recursion depth before replacing deeper subtrees with WalkMarker to prevent stack exhaustion.
 const WalkDepth = 320
 
-// What stands in place of the part of a tree deeper than WalkDepth
+// WalkMarker replaces subtrees deeper than WalkDepth.
 const WalkMarker = "[redacted: nesting limit]"
 
-// What Structured gives in place of a payload whose masking never settled, holding nothing of it
+// Unverified replaces a payload if structured redaction fails to stabilize after fallback masking.
 const Unverified = "[redaction-unverified]"
 
-// What a value whose secret can't be masked apart from the rest of it becomes
+// Replacement string for fully masked scalar values.
 const structuredMask = "***"
 
-// Python's default bound on the digits of an int written as text: a longer number has no text form to check, so it is masked
+// Python's default sys.set_int_max_str_digits limit; longer integers are masked directly.
 const numberDigits = 4300
 
-// The payload with every secret masked and its shape kept, failing closed: a payload of the data JSON decodes to, or any value JSON
-// encodes, read as the JSON it encodes to. Masking a serialized document as one text can break its JSON or erase safe fields beside a
-// secret, so each text is masked as a quoted JSON field under its key, a key too, and a number under a key that names a credential, or
-// equal to a value held for the profile, as the text redactor masks it as a field. The result is taken only when the redactor, masking as
-// a boundary that never hands back a secret does, leaves its serialized form as it is; else every text is masked whole, and if even that
-// does not settle, a marker that holds nothing of the payload takes its place, in an object or a list when the payload was one
+// Structured redacts secrets in a JSON-compatible payload while preserving its structure, failing closed.
+// Strings are redacted as JSON fields under their keys, numbers are checked under credential keys or stored secrets,
+// and output is returned only if re-redacting its serialized form leaves it unchanged (falling back to full value masking or Unverified).
 func Structured(profile string, payload any) any {
 	return structured(payload, func(text string) string { return Text(profile, text, Mode{Force: true}) },
 		func(text string) string { return Text(profile, text, Mode{Off: true}) })
 }
 
-// Structured with the redactor and the scrub of held values alone given. A panic of either is not recovered: no raw data is handed back
-// in place of a masked payload
+// structured runs Structured with explicit field-redaction and stored-secret callbacks; panics propagate (fail closed).
 func structured(payload any, redact, held func(text string) string) any {
 	walked := walkValue(payload, nil, nil, false, 0, redact, held)
 	if walkSettled(walked, redact) {
@@ -58,11 +53,8 @@ func structured(payload any, redact, held func(text string) string) any {
 	return Unverified
 }
 
-// A value walked: an object with each key masked as a keyless text and each value walked under that key, a list with each item walked
-// keyless but under the number key of the list, a text masked as a field under its key, or wholly when hard, a number kept unless it is a
-// credential, null and booleans kept, and anything else read as the JSON it encodes to, or as the text it reads as when it encodes to none.
-// A number in a list is weighed under the singular of a plural key that names a credential, api_keys holding api_key values, but never
-// under a key of token ids, such as stop_tokens
+// walkValue recursively redacts objects, lists, strings, numbers, and non-JSON values up to WalkDepth.
+// List items inherit the singular credential key unless the key is a token-ID list like stop_tokens.
 func walkValue(value any, key, numberKey *string, hard bool, depth int, redact, held func(string) string) any {
 	if depth >= WalkDepth {
 		return WalkMarker
@@ -112,11 +104,10 @@ func walkValue(value any, key, numberKey *string, hard bool, depth int, redact, 
 	}
 }
 
-// A value with no JSON form, by the text it reads as
+// unshaped wraps a value without a JSON representation using its fallback text form.
 type unshaped string
 
-// The value as the data JSON decodes to: itself when it is a text, a boolean, null, a number, an object of any values or a list of them;
-// otherwise what its JSON encoding decodes to, numbers kept as written, or, when it has none, the text it reads as
+// jsonShaped normalizes value to JSON primitives, marshaling and re-decoding structs or falling back to unshaped text.
 func jsonShaped(value any) any {
 	switch value.(type) {
 	case nil, bool, string, map[string]any, []any, unshaped:
@@ -138,7 +129,7 @@ func jsonShaped(value any) any {
 	return plain
 }
 
-// Text a value with no JSON form reads as: what its String or Error method says, or else the name of its type, which holds nothing of it
+// unshapedText extracts a fallback string via fmt.Stringer, error, or Go type name.
 func unshapedText(value any) string {
 	switch v := value.(type) {
 	case fmt.Stringer:
@@ -149,12 +140,10 @@ func unshapedText(value any) string {
 	return fmt.Sprintf("%T", value)
 }
 
-// A number as JSON writes it, the whole of it
+// Valid JSON number pattern.
 var jsonNumber = regexp.MustCompile(`^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$`)
 
-// The number as Python's json.dumps writes it, and whether the value is a number at all. A JSON number is read as Python's json.loads
-// reads it, an integer as an int and any other as a float, so -0 is 0, 1E3 is 1000.0 and 1e400 is Infinity, and a float is written as
-// Python's repr writes it, 8080.0 and 1e+16 alike; one that is no valid JSON number is no number
+// numberLiteral formats numeric types to match Python json.dumps / repr (e.g., 8080.0, 1e+16, Infinity, NaN).
 func numberLiteral(value any) (string, bool) {
 	switch v := value.(type) {
 	case json.Number:
@@ -200,9 +189,8 @@ func numberLiteral(value any) (string, bool) {
 	return "", false
 }
 
-// A float of the size it has as Python's repr writes it: the fewest digits that read back as it, in an exponent form once its decimal
-// point would stand more than sixteen places right of the first digit or four places left of it, a two digit exponent at the least,
-// and else in a plain form that always has a fraction. Not a number and the infinities are written as Python's JSON writes them
+// floatLiteral formats float64 matching Python repr (scientific notation for exponents <-4 or >=16, ".0" for whole numbers,
+// and JSON keywords for NaN and infinities).
 func floatLiteral(f float64, bits int) string {
 	switch {
 	case math.IsNaN(f):
@@ -227,8 +215,7 @@ func floatLiteral(f float64, bits int) string {
 	return plain
 }
 
-// A number kept as it is, or masked: an integer too long to write as text is masked whole, and one under a key that names a credential,
-// or equal to a value held for the profile, is masked when the redactor masks it as the field "key": number
+// numberMasked masks oversized integers, numbers under credential keys, and numbers matching profile-stored secrets.
 func numberMasked(value any, literal string, key *string, redact, held func(string) string) any {
 	if integerDigits(literal) > numberDigits {
 		return structuredMask
@@ -246,7 +233,7 @@ func numberMasked(value any, literal string, key *string, redact, held func(stri
 	return structuredMask
 }
 
-// How many digits an integer written as text has, 0 for a number with a fraction or an exponent
+// integerDigits returns the digit count of an integer literal, or 0 for floats/exponents.
 func integerDigits(literal string) int {
 	digits := strings.TrimPrefix(literal, "-")
 	if strings.ContainsAny(digits, ".eE") {
@@ -255,8 +242,8 @@ func integerDigits(literal string) int {
 	return len(digits)
 }
 
-// The key a list under the key weighs its numbers under: the singular of a plural key whose singular names a credential, api_keys giving
-// api_key, else the key itself. A plural of token is a list of token ids, as stop_tokens and input_tokens are, and keeps its key
+// listItemKey returns the singular key name for plural credential lists (e.g., api_keys -> api_key),
+// excluding token-ID lists like stop_tokens.
 func listItemKey(key string) *string {
 	if !strings.HasSuffix(key, "s") && !strings.HasSuffix(key, "S") {
 		return &key
@@ -268,9 +255,7 @@ func listItemKey(key string) *string {
 	return &singular
 }
 
-// A text masked as a quoted JSON field under its key, or alone when it has none, so a closing quote an assignment pattern takes in is
-// seen, and taken out of the field again. The redactor runs up to four times, as a mask one pass leaves, such as the ends of a token, can
-// be masked again by another rule; a field whose key did not survive, or whose value is no longer one JSON text, is masked whole
+// leafMasked redacts a string as a JSON field under key (up to 4 fixpoint passes), returning structuredMask if JSON structure breaks.
 func leafMasked(value string, key *string, redact func(string) string) string {
 	prefix := ""
 	if key != nil {
@@ -298,21 +283,20 @@ func leafMasked(value string, key *string, redact func(string) string) string {
 	return text
 }
 
-// Whether the redactor leaves the walked payload, as Python's JSON writer serializes it, as it is
+// walkSettled reports whether redact leaves the Python-style JSON serialization of payload unchanged.
 func walkSettled(payload any, redact func(string) string) bool {
 	serialized := pyDumps(payload)
 	return redact(serialized) == serialized
 }
 
-// The payload as Python's json.dumps writes it with its text as written: items parted by a comma and a space, a key and its value by a
-// colon and a space, the keys of an object in order, and anything with no JSON form as a text of what it reads as
+// pyDumps serializes payload in Python json.dumps style (", " and ": " separators, sorted keys).
 func pyDumps(payload any) string {
 	var b strings.Builder
 	pyDump(&b, payload)
 	return b.String()
 }
 
-// Writes a value as pyDumps writes it
+// pyDump writes a single value in pyDumps format.
 func pyDump(b *strings.Builder, value any) {
 	switch v := value.(type) {
 	case nil:

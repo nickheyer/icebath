@@ -22,7 +22,7 @@ func asking(t *testing.T) (*Terminal, *config.Config) {
 func TestNobodyListeningIsAskedNothing(t *testing.T) {
 	term, cfg := asking(t)
 	if password := term.AskSudo(context.Background(), cfg, "s1", "apt-get install x", nil); password != "" {
-		t.Fatalf("asked nobody and got %q", password)
+		t.Fatalf("expected empty password with no listeners, got %q", password)
 	}
 }
 
@@ -34,25 +34,25 @@ func TestAWindowAnswersAndThePasswordIsKeptForTheSession(t *testing.T) {
 	go func() { got <- term.AskSudo(context.Background(), cfg, "s1", "apt-get install x", nil) }()
 	event := <-events
 	if event.Ask.Command != "apt-get install x" || event.Ask.Session != "s1" || event.Ask.Profile != "default" {
-		t.Fatalf("the window heard %+v", event)
+		t.Fatalf("unexpected ask event: %+v", event)
 	}
 	if term.AnswerSudo("work", event.Ask.ID, "hunter2") {
-		t.Fatal("a window of another profile answered the ask")
+		t.Fatal("listener from another profile answered the ask")
 	}
 	if !term.AnswerSudo("default", event.Ask.ID, "hunter2") {
-		t.Fatal("the answer found no ask")
+		t.Fatal("AnswerSudo returned false for valid ask")
 	}
 	if password := <-got; password != "hunter2" {
-		t.Fatalf("the work got %q", password)
+		t.Fatalf("AskSudo() = %q, want hunter2", password)
 	}
 	if settled := <-events; settled.Settled != event.Ask.ID {
-		t.Fatalf("the window heard %+v, not that the ask was settled", settled)
+		t.Fatalf("expected Settled event for %s, got %+v", event.Ask.ID, settled)
 	}
 	if known := term.SudoKnown(cfg, "s1"); known != "hunter2" {
-		t.Fatalf("the session keeps %q", known)
+		t.Fatalf("SudoKnown() = %q, want hunter2", known)
 	}
 	if term.AnswerSudo("default", event.Ask.ID, "again") {
-		t.Fatal("an ask settled took a second answer")
+		t.Fatal("AnswerSudo succeeded after ask was resolved")
 	}
 }
 
@@ -66,18 +66,18 @@ func TestAWindowThatComesLateHearsTheAskThatWaits(t *testing.T) {
 	late, stopLate := term.SudoAsks("default", []string{asked.Ask.ID, "gone"})
 	defer stopLate()
 	if event := <-late; event.Ask.ID != asked.Ask.ID {
-		t.Fatalf("the late window heard %+v", event)
+		t.Fatalf("late listener received %+v, want ask %s", event, asked.Ask.ID)
 	}
-	// A prompt the window shows of an ask that waits no more is told settled, one that waits is not
+	// Stale prompt IDs in shown receive Settled events; active prompts do not.
 	if event := <-late; event.Settled != "gone" {
-		t.Fatalf("the late window heard %+v, not that the ask it shows ended", event)
+		t.Fatalf("late listener received %+v, want Settled event for gone", event)
 	}
 	term.AnswerSudo("default", asked.Ask.ID, "")
 	if password := <-got; password != "" {
-		t.Fatalf("a declined ask gave %q", password)
+		t.Fatalf("declined ask returned %q, want empty", password)
 	}
 	if known := term.SudoKnown(cfg, ""); known != "" {
-		t.Fatalf("a declined ask kept %q", known)
+		t.Fatalf("declined ask cached %q", known)
 	}
 }
 
@@ -91,9 +91,9 @@ func TestTheWaitEndsWithTheWork(t *testing.T) {
 	asked := <-events
 	cancel()
 	if password := <-got; password != "" {
-		t.Fatalf("work that ended got %q", password)
+		t.Fatalf("cancelled ask returned %q, want empty", password)
 	}
 	if settled := <-events; settled.Settled != asked.Ask.ID {
-		t.Fatalf("the window heard %+v", settled)
+		t.Fatalf("expected Settled event for %s, got %+v", asked.Ask.ID, settled)
 	}
 }

@@ -12,7 +12,7 @@ import (
 	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 )
 
-// The command of the tools screen whose holes are filled here, and the words of its usage that turn tools on and off
+// Slash command name and subcommands handled for /tools completion.
 const (
 	command = "tools"
 	enable  = "enable"
@@ -23,16 +23,14 @@ type filler struct {
 	tools *tools.Tools
 }
 
-// Registers what fills the holes of /tools as a user completes its line: the tools and toolsets it turns on or off, the groups of tools
-// and the places a user sets the tools of
+// Register adds /tools argument completion to the slash registry.
 func Register(host *slash.Slash, t *tools.Tools) {
 	host.Register(filler{tools: t})
 }
 
 func (filler) Commands(*config.Config) []slash.Command { return nil }
 
-// After enable, the toolsets and the tools that are off, after disable those that are on, none named on the line yet. The groups of tools
-// by their titles, which open the page of one. The places a user sets the tools of, by their names
+// Fill returns completions for tool/group names, group titles, and places in /tools.
 func (f filler) Fill(_ context.Context, ask slash.Ask) ([]slash.Value, bool) {
 	if ask.Command != command || ask.Config == nil {
 		return nil, false
@@ -58,9 +56,9 @@ func (f filler) Fill(_ context.Context, ask slash.Ask) ([]slash.Value, bool) {
 		for _, def := range defs {
 			if def.Toolset != "" && !seen[def.Toolset] && !named(def.Toolset) {
 				seen[def.Toolset] = true
-				sets = append(sets, slash.Value{Text: def.Toolset, About: "every tool in " + cmp.Or(groups[def.Toolset], def.Toolset)})
+				sets = append(sets, slash.Value{Text: def.Toolset, About: "all tools in " + cmp.Or(groups[def.Toolset], def.Toolset)})
 			}
-			// Enable offers the tools that are off, disable those that are on
+			// Offer disabled tools after enable, and enabled tools after disable.
 			if off[def.Name] == on && !named(def.Name) {
 				each = append(each, slash.Value{Text: def.Name, About: def.Label()})
 			}

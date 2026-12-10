@@ -11,8 +11,7 @@ func registerBackup(registry *backup.Registry) {
 	registry.Register(kept{})
 }
 
-// The calls of the profile: transcripts, summaries and how each went are kept as data. The bot's own browser, which holds its Google
-// sign-in, as a secret. The call wanted now, the locks and the calls followed on peers never, as they stand for a moment of this computer
+// Keeps classifies Google Meet profile files for backup: call transcripts as data, browser sign-in state as secrets, and transient state as excluded.
 func (kept) Keeps(*config.Config) []backup.Kept {
 	return []backup.Kept{
 		{Path: "meet/calls", Kind: backup.Data, Title: "Meeting transcripts"},

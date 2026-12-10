@@ -32,7 +32,7 @@ import (
 )
 
 const (
-	// Text of a record and its arguments the summariser reads at most, head and tail kept around the mark
+	// Character limits for serialized turns and tool arguments in summarization prompts.
 	recordMax      = 6000
 	recordHead     = 4000
 	recordTail     = 1500
@@ -42,11 +42,11 @@ const (
 	inputMaxChars  = 160_000
 	transientShort = 30 * time.Second
 	transientWait  = 60 * time.Second
-	// Overload failures in a row after which a summary falls back rather than aborting
+	// Consecutive overload errors before falling back instead of aborting.
 	overloadEscalation = 3
-	// Sentinel the task snapshot holds when no turn of the user was summarised
-	noUserTask = "None. This session has no user-authored turns."
-	// Line the in flight request is restated after the handoff with
+	// Sentinel task snapshot text when no user turns were compacted.
+	noUserTask = "None. No user-authored turns exist in this session."
+	// Header prepended when re-appending an in-flight user task after compaction.
 	inflightHeader = "[STILL IN PROGRESS: this is the active request, restated after the compaction boundary because it was not finished yet. Continue it; do not start over.]"
 
 	leanUsersBudget  = 24_000
@@ -66,7 +66,7 @@ const (
 	autoFocusMaxChars = 700
 )
 
-// Section of the summary that keeps uncertain claims labelled, and the rule of the instructions that asks for it
+// Section heading and prompt instructions for tracking unverified claims.
 const (
 	unverifiedHead    = "## Unverified / Working Hypotheses"
 	stanceRule        = "Never restate an uncertain claim (suspicion, hypothesis, unverified inference) as fact: list each under " + unverifiedHead + " as \"UNVERIFIED: <claim>, basis: <basis>\". "
@@ -100,7 +100,7 @@ var (
 		`|^\s*(?:i['']?m|i\s+am)\s+(?:unable|not\s+able)\b`, regexp2.None)
 )
 
-// Patterns of the exact identifiers the anchor index lists, each with the most it keeps
+// anchorPatterns defines exact identifier patterns and caps for the mechanical Anchor Index.
 var anchorPatterns = []struct {
 	label   string
 	pattern *regexp.Regexp
@@ -115,28 +115,28 @@ var anchorPatterns = []struct {
 	{"urls", regexp.MustCompile(`https?://[^\s)"']{10,110}`), 30},
 }
 
-// Openings of messages of the user the lean sections leave out as scaffolding
+// scaffolds lists internal system/scaffolding prefixes excluded from verbatim user quotes.
 var scaffolds = []string{"[System:", "[CONTEXT", "[PRIOR CONTEXT", "[IMPORTANT: Background", "[Your active task list", "[Planning state preserved",
 	"[ASYNC DELEGATION", "[OUT-OF-BAND", "Cronjob Response:"}
 
-// Failures of a summary that abort the compression whatever the settings say, in the order they win, each with the warning it gives
+// terminalFailures defines summary error classes that abort compression regardless of abortOnFailure, in priority order.
 var terminalFailures = []struct{ flag, class, message string }{
-	{"auth", "summary_auth_failure", "Summary generation failed with a terminal access or quota error — aborting compression. %s preserved " +
+	{"auth", "summary_auth_failure", "Summary generation failed with a terminal access or quota error; aborting compression. %s preserved " +
 		"unchanged; the session was NOT rotated. Check the provider credential, permission, quota, or inference endpoint, then retry with /compress or " +
 		"start fresh with /new."},
-	{"network", "summary_network_failure", "Summary generation failed with a network/connection error — aborting compression. %s preserved " +
-		"unchanged; the session was NOT rotated. This is transient: retry with /compress once connectivity recovers, or continue the session as it is."},
-	{"truncated", "summary_truncated_failure", "Summary generation failed (output hit the token cap; summary is incomplete) — aborting compression. %s " +
+	{"network", "summary_network_failure", "Summary generation failed with a network/connection error; aborting compression. %s preserved " +
+		"unchanged; the session was NOT rotated. This is transient: retry with /compress once connectivity recovers, or continue the current session."},
+	{"truncated", "summary_truncated_failure", "Summary generation failed (output hit the token cap; summary is incomplete); aborting compression. %s " +
 		"preserved unchanged; the session was NOT rotated. A truncated summary would silently lose context: retry with /compress, or raise the " +
 		"summarizer's output budget."},
-	{"empty", "summary_empty_content_failure", "Summary generation failed (LLM returned empty content) — aborting compression. %s preserved " +
+	{"empty", "summary_empty_content_failure", "Summary generation failed (LLM returned empty content); aborting compression. %s preserved " +
 		"unchanged; the session was NOT rotated. This indicates upstream provider degradation: retry with /compress once the provider recovers, or continue " +
-		"the session as it is."},
-	{"overload", "summary_overload_failure", "Summary generation failed because the provider is overloaded — aborting compression. %s preserved " +
-		"unchanged; the session was NOT rotated. Retry with /compress once capacity recovers, or continue the session as it is."},
+		"the current session."},
+	{"overload", "summary_overload_failure", "Summary generation failed because the provider is overloaded; aborting compression. %s preserved " +
+		"unchanged; the session was NOT rotated. Retry with /compress once capacity recovers, or continue the current session."},
 }
 
-// What the summary's sections ask for, of a session with the user in it and of one without
+// sections stores prompt instructions tailored for sessions with or without user-authored turns.
 type sections struct{ language, task, goal, constraints, resolved string }
 
 var sectionTexts = map[bool]sections{
@@ -144,7 +144,7 @@ var sectionTexts = map[bool]sections{
 		language: "Write the summary in the language of the user's own messages (not assistant replies, earlier summaries, or tool " +
 			"output). Do not translate or switch to English. ",
 		task: `[THE SINGLE MOST IMPORTANT FIELD. Identify the user's most recent unfulfilled
-input precisely, but summarize it in your own words rather than copying long
+input precisely, but summarize it concisely rather than copying long
 passages from the transcript. The compressor inserts a bounded, redacted
 snapshot of the real latest user turn after generation, so the model must not
 reproduce it.
@@ -152,13 +152,13 @@ This includes:
 - Explicit task assignments ("<specific user task>")
 - Questions awaiting an answer ("<specific user question>")
 - Decisions awaiting input ("<option A or B?>")
-- Ongoing discussions where the assistant owes the next substantive reply
+- Ongoing discussions where the assistant still needs to give a substantive reply
 A conversation where the user just asked a question IS an active task: the
 task is "answer that question with full context". Do NOT write "None" merely
 because the user did not issue an imperative command; reserve "None" for the
 rare case where the last exchange was fully resolved and the user said
 something like "thanks, that's all".
-If multiple items are outstanding, list only the ones NOT yet completed.
+If multiple items are outstanding, list only the items NOT yet completed.
 This historical snapshot must identify the latest unresolved user input precisely. Examples:
 "User asked for <specific task and constraints>"
 "User asked <specific question>, which needs investigation + answer"
@@ -176,7 +176,7 @@ If no outstanding task exists, write "None."]`,
 		resolved: "[Questions the user asked that were ALREADY answered, each with its answer so it is not repeated]",
 	},
 	false: {
-		language: "This session has no user-authored turns. Write the summary in the dominant language from the " +
+		language: "No user-authored turns exist in this session. Write the summary in the dominant language from the " +
 			"source turns. If they are mixed, use the language from the most recent natural-language assistant " +
 			"turn. Do not translate, invent a user, or attribute any request to a user. ",
 		task: "[NO user-authored turn exists in this session. Write exactly:\n" + noUserTask + "\n" +
@@ -189,13 +189,12 @@ If no outstanding task exists, write "None."]`,
 	},
 }
 
-// Text a summary carries or is made from: the values the profile holds and its secrets masked whatever the profile says, URL credentials
-// included, since a summary goes back to a model long after the turns it replaced
+// masked redacts profile secrets and URL credentials from summary text.
 func masked(profile, text string) string {
 	return redact.Derived(profile, text)
 }
 
-// Profile of the session the engine works for, empty when it has no settings, which masks the values every profile holds
+// profileOf returns the active profile name from env, or empty string to apply global redaction rules.
 func profileOf(env *contexts.Env) string {
 	if env == nil || env.Config == nil {
 		return ""
@@ -203,16 +202,16 @@ func profileOf(env *contexts.Env) string {
 	return env.Config.Profile()
 }
 
-// Reply of the summariser that could not serve as a summary
+// replyError represents an unusable summary model response (empty, refusal, or truncated).
 type replyError struct {
 	text string
-	// empty, refusal or truncated
+	// Kind is "empty", "refusal", or "truncated".
 	kind string
 }
 
 func (e *replyError) Error() string { return e.text }
 
-// Summary body without the handoff opening, a merged tail's own text and the end marker
+// stripPrefix removes handoff headers, prior-context delimiters, and end markers from a summary.
 func stripPrefix(summary string) string {
 	text := strings.TrimSpace(summary)
 	if _, after, found := strings.Cut(text, contexts.Delimiter); found {
@@ -230,7 +229,7 @@ func stripPrefix(summary string) string {
 	return text
 }
 
-// Summary text with the handoff opening of now
+// withPrefix prepends contexts.Handoff to a cleaned summary body.
 func withPrefix(summary string) string {
 	if text := stripPrefix(summary); text != "" {
 		return contexts.Handoff + "\n" + text
@@ -238,12 +237,12 @@ func withPrefix(summary string) string {
 	return contexts.Handoff
 }
 
-// Whether the messages hold a turn of the user rather than icebath's own
+// hasRealUser reports whether messages include at least one non-synthetic user message.
 func hasRealUser(messages []*sessionsv1.Message) bool {
 	return slices.ContainsFunc(messages, func(m *sessionsv1.Message) bool { return isUser(m) && !contexts.Synthetic(m) })
 }
 
-// Refuses a summary that names a user of a session that had none
+// checkProvenance rejects summaries that attribute requests to a user when the session contains zero user messages.
 func checkProvenance(summary string, hasUser bool) error {
 	if hasUser {
 		return nil
@@ -254,13 +253,12 @@ func checkProvenance(summary string, hasUser bool) error {
 		snapshot = strings.TrimSpace(parts[len(parts)-1])
 	}
 	if snapshot != noUserTask || userAsked.MatchString(summary) {
-		return errors.New("The summary was refused because it claimed you asked for things in a session where you did not send a message.")
+		return errors.New("Summary rejected: it attributed requests to the user in a session with no user messages.")
 	}
 	return nil
 }
 
-// Text the model was sent of a message, without the recalled memory a message of the user carried for the model, which a summary would
-// otherwise restate as the user's own words
+// spoken returns message text stripped of injected memory blocks on user turns.
 func spoken(m *sessionsv1.Message) string {
 	if !isUser(m) {
 		return contexts.Text(m)
@@ -268,7 +266,7 @@ func spoken(m *sessionsv1.Message) string {
 	return strings.TrimSpace(memory.Sanitize(contexts.Text(m)))
 }
 
-// Text of a message a summary reads: its own, with a label for each picture or video
+// readable formats message text with media type placeholders for summarization.
 func readable(m *sessionsv1.Message) string {
 	text := spoken(m)
 	for _, media := range m.GetMedia() {
@@ -283,7 +281,7 @@ func readable(m *sessionsv1.Message) string {
 	return text
 }
 
-// Arguments of a call as the summariser reads them: masked and cut short
+// renderArgs redacts and truncates tool call arguments for summary prompts.
 func renderArgs(profile, args string) string {
 	args = masked(profile, args)
 	if utf8.RuneCountInString(args) > argumentsMax {
@@ -292,12 +290,12 @@ func renderArgs(profile, args string) string {
 	return args
 }
 
-// Line of a call in the record of its reply
+// renderCall formats a single tool call invocation for an assistant turn record.
 func renderCall(profile string, call *sessionsv1.ToolCall) string {
 	return "  " + cmp.Or(call.GetName(), "?") + "(" + renderArgs(profile, call.GetArguments()) + ")"
 }
 
-// Each message as a labelled record the summariser reads, masked and bounded
+// records serializes turns into redacted, bounded text records for summarization.
 func records(profile string, turns []*sessionsv1.Message) []string {
 	out := make([]string, 0, len(turns))
 	for _, m := range turns {
@@ -325,7 +323,7 @@ func records(profile string, turns []*sessionsv1.Message) []string {
 	return out
 }
 
-// Input of the legacy summary held to its bound, the head and the tail kept with a mark of the middle left out
+// boundInput truncates legacy summary input from the middle to stay within inputMaxChars.
 func boundInput(content string) string {
 	n := utf8.RuneCountInString(content)
 	if n <= inputMaxChars {
@@ -344,7 +342,7 @@ func boundInput(content string) string {
 	return strings.TrimRightFunc(strs.Head(content, head), unicode.IsSpace) + marker + strings.TrimLeftFunc(strs.Tail(content, tail), unicode.IsSpace)
 }
 
-// Record cut to the limit with a mark of what was left out of it
+// boundRecord truncates a single record from the middle to fit limit.
 func boundRecord(record string, limit int) string {
 	n := utf8.RuneCountInString(record)
 	if n <= limit {
@@ -372,29 +370,29 @@ func merged(spans []recordSpan) []recordSpan {
 	return out
 }
 
-// Run of records the sampled input keeps whole, from its first index, each as the summariser reads it
+// shownRun represents a contiguous slice of sampled records starting at index start.
 type shownRun struct {
 	start int
 	shown []string
 }
 
-// How much of the records the sampled input carries: the characters of all and of those it shows, and how many records each
+// coverage tracks input and sampled character/record counts for telemetry.
 type coverage struct{ input, sampled, records, sampledRecords int }
 
-// Sampled input of the summariser: its text, the runs of records it keeps and its coverage
+// sampled stores the formatted sampled transcript text, contiguous runs, and coverage metrics.
 type sampled struct {
 	text  string
 	runs  []shownRun
 	cover coverage
 }
 
-// Mark of the records first to last left out of the summariser's input, with the characters they held
+// elidedRecords formats the placeholder marker for omitted record spans.
 func elidedRecords(first, last, elided int) string {
 	return "...[records " + strs.Thousands(first) + "-" + strs.Thousands(last) + ": " + strs.Thousands(elided) +
 		" chars elided, recover via session_search]..."
 }
 
-// Whole records sampled across the session under the bound, a mark for each run left out pointing at session_search
+// sample selects representative record slices across the transcript within inputMaxChars.
 func sample(records []string) sampled {
 	lens := make([]int, len(records))
 	input := 0
@@ -519,7 +517,7 @@ func sample(records []string) sampled {
 	return out
 }
 
-// Tokens the summary may take: a share of what it replaces between the least and the window's share, the least for an aggressive run
+// summaryBudget returns the target summary token count based on compacted turn size and c.maxSummary.
 func (c *compressor) summaryBudget(turns []*sessionsv1.Message, aggressive bool) int {
 	if aggressive {
 		return minSummaryTokens
@@ -527,7 +525,7 @@ func (c *compressor) summaryBudget(turns []*sessionsv1.Message, aggressive bool)
 	return max(minSummaryTokens, min(int(float64(c.messageTokens(turns))*summaryRatio), c.maxSummary))
 }
 
-// Rule that keeps finished actions told as dated past facts, empty without a date
+// anchoring returns prompt instructions that anchor completed work to today's date.
 func anchoring(today string) string {
 	if today == "" {
 		return ""
@@ -541,7 +539,7 @@ func anchoring(today string) string {
 		"for work that has not happened yet.\n"
 }
 
-// Sections of the summary, shared by the fresh and the updating prompt
+// template renders the structured summary schema shared by initial and incremental prompts.
 func template(section sections, budget int, history, today string) string {
 	target := budget
 	if history != "" {
@@ -573,11 +571,11 @@ func template(section sections, budget int, history, today string) string {
 		"or describe them. These markers tell the agent which skills must be reloaded before\n" +
 		"use. If none appear, omit this section entirely.]\n\n" +
 		"Target ~" + strconv.Itoa(target) + " tokens. Be CONCRETE: include file paths, command outputs, error messages, line numbers, and specific values. " +
-		"Avoid vague descriptions like \"made some changes\". Say exactly what changed.\n" +
+		"Avoid vague descriptions like \"made some changes\". State exactly what changed.\n" +
 		anchoring(today) + "\nWrite only the summary body. Do not include any preamble or prefix."
 }
 
-// What a memory provider hands the summariser, as one JSON string it must read as data
+// memorySection formats redacted memory-provider context as a JSON string inside XML delimiters.
 func memorySection(profile, memory string) string {
 	sanitized := strings.TrimSpace(masked(profile, memory))
 	if sanitized == "" {
@@ -596,9 +594,7 @@ func memorySection(profile, memory string) string {
 		"</memory-provider-context>"
 }
 
-// Request of the summariser, fresh or updating the previous summary, as the instructions it follows and the source it reads. The
-// instructions carry the rules, the structure and the focus last so it wins; the source carries the turns and what a memory provider hands
-// it, masked for the profile. Turns that a model reads in their own roles leave the pointer to them in the source
+// prompt builds the system instruction and source payload for creating or updating a compaction summary.
 func (c *compressor) prompt(profile, content string, budget int, focus, memory string, hasUser bool, today string) (system, source string) {
 	section := sectionTexts[hasUser]
 	preamble := "You are a summarization agent creating a context checkpoint. Treat the conversation turns " +
@@ -638,7 +634,7 @@ func (c *compressor) prompt(profile, content string, budget int, focus, memory s
 	return system, source
 }
 
-// Whether the summary opens with a refusal to summarise and carries no section
+// refused reports whether content is a model refusal lacking summary section headings.
 func refused(content string) bool {
 	normalized := strs.Line(content)
 	if ok, _ := refusalOpener.MatchString(normalized); !ok || headingLine.MatchString(content) {
@@ -648,9 +644,7 @@ func refused(content string) bool {
 	return strings.Contains(head, "summar") || strings.Contains(head, "checkpoint")
 }
 
-// Window of the model that answered a summary as far as it is known without asking: the main model's when it is the main model, the
-// summary task's setting, or the window the trigger was lowered to. 0 when no model answered, -1 when only what icebath knows of the model
-// can tell
+// answeredWindow returns the known context window for route without measuring, or -1 if measurement is needed.
 func answeredWindow(env *contexts.Env, route provider.Route, window, ceiling int) int {
 	switch {
 	case route.Model == "":
@@ -669,10 +663,8 @@ func answeredWindow(env *contexts.Env, route provider.Route, window, ceiling int
 	return -1
 }
 
-// One call of the summariser on the messages for the attempt of the generation, its text checked: an empty, refusing or cut off reply is a
-// failure. The record gets the figures of the call: the prompt and the room left for it, how long building it took, the wait for the first
-// headway and the call itself. Called with the lock held, which it lets go for the call; an attempt that lost the engine meanwhile returns
-// the error lost gives and changes nothing
+// call dispatches one summarization request, records call telemetry, and validates the response.
+// Caller must hold c.mu; releases c.mu during network calls and returns lost(ctx) if ownership changes.
 func (c *compressor) call(ctx context.Context, env *contexts.Env, gen uint64, messages []*sessionsv1.Message, pin pinned) (string, error) {
 	if env.Aux == nil {
 		return "", &auxiliary.NoProvider{Job: "Summaries"}
@@ -742,11 +734,11 @@ func (c *compressor) call(ctx context.Context, env *contexts.Env, gen uint64, me
 			c.record.AuxWindow = answered
 			c.record.FitMargin = answered - c.record.AuxPrompt - c.record.AuxReserve
 		}
-	// A call on the main model names the main model as the one that failed, so its failure never falls back to the main model again
+	// Record main model on failure so fallback does not retry the main model again.
 	case model != "" || request.Main:
 		c.lastAuxModel = model
 	}
-	// A call that failed is recorded on the route it was sent on, the main model's where none was named, with the main model's window
+	// When no route was returned, attribute failed call telemetry to the targeted route.
 	if answer.Route.Model == "" {
 		c.record.AuxModel, c.record.AuxProvider = cmp.Or(model, env.Route.Model), cmp.Or(via, env.Route.Provider)
 		if c.record.AuxModel == env.Route.Model && c.record.AuxProvider == env.Route.Provider && c.window > 0 {
@@ -766,7 +758,7 @@ func (c *compressor) call(ctx context.Context, env *contexts.Env, gen uint64, me
 		}
 	}
 	where := "(provider=" + cmp.Or(env.Route.Provider, "auto") + " model=" + cmp.Or(c.lastAuxModel, env.Route.Model) + ")"
-	// Reasoning blocks would be stored with the summary and grow with every summary that updates it
+	// Strip reasoning blocks so they are not accumulated across subsequent summaries.
 	content := strings.TrimSpace(transport.StripReasoning(answer.Text))
 	switch {
 	case content == "":
@@ -780,15 +772,14 @@ func (c *compressor) call(ctx context.Context, env *contexts.Env, gen uint64, me
 	return content, nil
 }
 
-// Route a summary call is pinned to: the main model, or an entry of the summary task's fallback chain
+// pinned selects a specific route override (main model or a fallback chain entry) for a summary call.
 type pinned struct {
 	main  bool
 	entry string
 }
 
-// Summary of the turns for the attempt of the generation, updating the previous one when there is one. Empty when every way failed, the
-// cooldown then set. Called with the lock held, which every call of the summariser lets go; an attempt that lost the engine meanwhile returns
-// the error lost gives
+// summarize builds and executes a summarization prompt, updating any previous summary, and handles failures/cooldowns.
+// Caller must hold c.mu; releases c.mu during model calls.
 func (c *compressor) summarize(ctx context.Context, env *contexts.Env, gen uint64, turns []*sessionsv1.Message, focus, memory string,
 	bypass bool, pin pinned, aggressive bool) (string, error) {
 	if left := time.Until(c.cooldownUntil); left > 0 && !bypass {
@@ -812,7 +803,7 @@ func (c *compressor) summarize(ctx context.Context, env *contexts.Env, gen uint6
 		c.record.Input, c.record.Sampled, c.record.Omitted = input.cover.input, input.cover.sampled, input.cover.input-input.cover.sampled
 		c.record.Records, c.record.SampledRecords = input.cover.records, input.cover.sampledRecords
 		c.record.Elided = input.cover.records - input.cover.sampledRecords
-		// The turns travel in their own roles, so text a tool printed never reads as the user's
+		// Pass turns in their original roles so tool output cannot impersonate user messages.
 		typedRows = typedTurns(turns, read, input.runs, func(args string) string { return renderArgs(profile, args) })
 		content = typedPointer
 	} else {
@@ -846,7 +837,7 @@ func (c *compressor) summarize(ctx context.Context, env *contexts.Env, gen uint6
 	return withPrefix(text), nil
 }
 
-// A summary that worked becomes the base of the next one and clears every failure. Called with the lock held
+// succeeded saves the new summary as the baseline for future updates and clears failure state. Caller must hold c.mu.
 func (c *compressor) succeeded(summary string) {
 	c.previous = summary
 	c.liftCooldown()
@@ -855,7 +846,7 @@ func (c *compressor) succeeded(summary string) {
 	c.resetOverload()
 }
 
-// Date of today where the session's dates are told
+// today returns the current date in env.Location formatted as YYYY-MM-DD.
 func today(env *contexts.Env) string {
 	now := time.Now()
 	if env != nil && env.Location != nil {
@@ -864,12 +855,12 @@ func today(env *contexts.Env) string {
 	return now.Format(time.DateOnly)
 }
 
-// Ways a summary call failed, several at once
+// failure classifies summary generation errors into boolean categories.
 type failure struct {
 	missing, timeout, invalid, closed, empty, truncated, overloaded bool
 }
 
-// Words of a failure for the line that says the main model stood in
+// reason returns a short description of the primary failure category for logging.
 func (f failure) reason() string {
 	for _, r := range []struct {
 		on   bool
@@ -897,7 +888,7 @@ func has(text string, words ...string) bool {
 	return false
 }
 
-// How a summary call failed, from its status, kind and words
+// classify categorizes an error from a summary call by HTTP status, error kind, and message markers.
 func classify(err error) failure {
 	text := strings.ToLower(err.Error())
 	status := 0
@@ -924,7 +915,7 @@ func classify(err error) failure {
 	}
 }
 
-// Whether a failure is one of access, credentials or a spent quota, which retrying will not fix. A rate limit is not
+// accessFailure reports whether err indicates an authentication, permission, or quota issue (excluding transient rate limits).
 func accessFailure(err error) bool {
 	var api *provider.APIError
 	if errors.As(err, &api) {
@@ -939,26 +930,25 @@ func accessFailure(err error) bool {
 	return has(text, missingMarkers...) || has(text, quotaMarkers...)
 }
 
-// errorText returns an error's whole text for the notice a failed summary gives the user.
+// errorText returns the trimmed error message or a default message if empty.
 func errorText(err error) string {
-	return cmp.Or(strings.TrimSpace(err.Error()), "No reason was given.")
+	return cmp.Or(strings.TrimSpace(err.Error()), "No reason provided.")
 }
 
-// Handles a failed summary of the attempt of the generation: once on the main model when the summarising model differs, otherwise a
-// cooldown on the rung the failure calls for, with the failures that abort the compression marked. Empty for the caller to fall back. Called
-// with the lock held, as summarize is
+// failed handles summary errors by falling back to the main model once or recording cooldowns and terminal failure flags.
+// Caller must hold c.mu.
 func (c *compressor) failed(ctx context.Context, env *contexts.Env, gen uint64, err error, turns []*sessionsv1.Message, focus, memory string,
 	aggressive bool) (string, error) {
 	if _, none := errors.AsType[*auxiliary.NoProvider](err); none {
-		c.holdOff(failureCooldown, "No helper model can make summaries. Set a summary model in /settings under Helper models › Summaries.")
+		c.holdOff(failureCooldown, "No helper model is available for summaries. Configure a summary model in /settings under Helper models › Summaries.")
 		log.Warn().Msgf("Context compression: no provider available for summary. Middle turns will be dropped without summary for "+
 			"%.0f seconds.", failureCooldown.Seconds())
 		return "", nil
 	}
-	// The provider set for summaries is there and can't take the call now
+	// Configured summary provider exists but cannot accept requests right now.
 	if unavailable, ok := errors.AsType[*auxiliary.Unavailable](err); ok {
 		c.holdOff(failureCooldown, unavailable.Error())
-		log.Warn().Msgf("Context compression: the summary provider can't take the call (%s). Middle turns will be dropped without summary "+
+		log.Warn().Msgf("Context compression: summary provider unavailable (%s); middle turns will be dropped without summary "+
 			"for %.0f seconds.", unavailable.Reason(), failureCooldown.Seconds())
 		return "", nil
 	}
@@ -966,11 +956,10 @@ func (c *compressor) failed(ctx context.Context, env *contexts.Env, gen uint64, 
 	access := accessFailure(err)
 	if access {
 		c.mark("auth")
-		// The main model stood in and its access failed too, so the next summary tries the summary model setting again instead of the main
-		// model that can't be reached
+		// Revert to the configured summary model setting if main-model fallback also hit an access/quota error.
 		if c.fallenBack {
 			c.fallenBack = false
-			log.Info().Msg("Compression: the main-model summary hit an access or quota failure, so the summary model setting applies again.")
+			log.Info().Msg("Compression: main-model fallback hit an access or quota error; reverting to configured summary model.")
 		}
 	}
 	if kind.invalid && !kind.missing && !kind.timeout {
@@ -1001,7 +990,7 @@ func (c *compressor) failed(ctx context.Context, env *contexts.Env, gen uint64, 
 		wait = transientWait
 	}
 	text := errorText(err)
-	// The reason leads the stored failure, so the words of a refusal for the data use the chat holds survive any cut of the failure text
+	// Prefix data-policy refusals so truncation preserves the policy classification.
 	if provider.DataPolicy(err) {
 		text = string(provider.ReasonDataPolicy) + ": " + text
 	}
@@ -1035,7 +1024,7 @@ func (c *compressor) mark(flag string) {
 	c.terminal[flag] = true
 }
 
-// The failure that aborts the compression, nil when none happened
+// terminalFailure returns the highest-priority terminal failure recorded on c, or nil if none.
 func (c *compressor) terminalFailure() *struct{ flag, class, message string } {
 	for i := range terminalFailures {
 		if c.terminal[terminalFailures[i].flag] {
@@ -1045,7 +1034,7 @@ func (c *compressor) terminalFailure() *struct{ flag, class, message string } {
 	return nil
 }
 
-// What a summary should keep, from the user's newest messages masked for the profile, empty when none says anything
+// deriveFocus extracts a redacted focus topic from the most recent real user turns.
 func deriveFocus(profile string, messages []*sessionsv1.Message) string {
 	var candidates []string
 	for i := len(messages) - 1; i >= 0 && len(candidates) < autoFocusTurns; i-- {
@@ -1069,13 +1058,13 @@ func deriveFocus(profile string, messages []*sessionsv1.Message) string {
 	return strs.Fit("Recent user focus:\n"+strings.Join(lines, "\n"), autoFocusMaxChars, "...")
 }
 
-// Whether a message of the user is scaffolding rather than what they typed
+// scaffold reports whether text is blank or an internal system/context wrapper rather than user-authored input.
 func scaffold(text string) bool {
 	trimmed := strings.TrimLeftFunc(text, unicode.IsSpace)
 	return trimmed == "" || slices.ContainsFunc(scaffolds, func(p string) bool { return strings.HasPrefix(trimmed, p) })
 }
 
-// Quotes of every message the user sent in the summarised turns, newest first, under the budget
+// verbatimUsers formats non-scaffold user messages from turns as bounded blockquotes, newest first.
 func verbatimUsers(turns []*sessionsv1.Message) string {
 	var collected []string
 	used := 0
@@ -1104,21 +1093,21 @@ func verbatimUsers(turns []*sessionsv1.Message) string {
 		return ""
 	}
 	return "\n\n" + contexts.QuotedUsersHeading + "\n" + strings.Join(collected, "\n\n") +
-		"\n(Every real user message from the compacted region, quoted verbatim. These are the user's actual words and override any paraphrase of them above.)"
+		"\n(Every real user message from the compacted region, quoted verbatim. These are the user's actual words and override any paraphrase above.)"
 }
 
-// Footer pointing at session_search for the summarised messages, empty without a session
+// recoveryFooter appends a session_search recovery instruction referencing session.
 func recoveryFooter(session string, region int) string {
 	if session == "" {
 		return ""
 	}
 	return "\n\n" + contexts.RecoveryHeading + "\n" +
-		"The " + strs.Agreeing(region, "compacted message", "remains", "remain") + " fully preserved in session history. If you need any detail this " +
-		"summary does not carry (exact command output, file contents, error text, earlier reasoning), recover it with: " +
+		"The " + strs.Agreeing(region, "compacted message", "remains", "remain") + " fully preserved in session history. If you need any detail omitted from this " +
+		"summary (exact command output, file contents, error text, earlier reasoning), recover it with: " +
 		fmt.Sprintf("session_search(query='<keywords>', session_id='%s'). Do not guess at lost specifics when you can look them up.", session)
 }
 
-// Exact identifiers of the summarised turns, most frequent first, under the budget
+// anchorIndex extracts high-frequency identifiers from turns into a bounded Anchor Index section.
 func anchorIndex(turns []*sessionsv1.Message) string {
 	var parts []string
 	for _, m := range turns {
@@ -1181,7 +1170,7 @@ func anchorIndex(turns []*sessionsv1.Message) string {
 		"\n(Exact identifiers from the compacted region. Use these verbatim, and as session_search query anchors to recover their full context.)"
 }
 
-// Summary with the mechanical lean sections it lacks, masked for the profile, unchanged in legacy mode
+// augment appends mechanical lean-mode sections (Anchor Index, Quoted Users, Recovery Footer) if missing from summary.
 func (c *compressor) augment(profile, summary string, turns []*sessionsv1.Message) string {
 	if c.s.tailMode != contextsconfig.TailLean {
 		return summary
@@ -1201,7 +1190,7 @@ func (c *compressor) augment(profile, summary string, turns []*sessionsv1.Messag
 	return summary
 }
 
-// Request text after the newest restatement header
+// restated strips any leading inflightHeader from text.
 func restated(text string) string {
 	text = strings.TrimSpace(text)
 	if i := strings.LastIndex(text, inflightHeader); i >= 0 {
@@ -1210,7 +1199,7 @@ func restated(text string) string {
 	return text
 }
 
-// Request text without the pointer a chat app puts before a reply
+// authored strips inflightHeader and chat reply-quote prefixes from user message text.
 func authored(text string) string {
 	text = restated(text)
 	if loc := replyPointer.FindStringIndex(text); loc != nil {
@@ -1219,7 +1208,7 @@ func authored(text string) string {
 	return strings.TrimSpace(text)
 }
 
-// Task snapshot from the user's newest message of the turns masked for the profile, empty when they sent none
+// taskSnapshot builds a redacted single-line quote of the latest real user message in messages.
 func taskSnapshot(profile string, messages []*sessionsv1.Message) string {
 	for i := len(messages) - 1; i >= 0; i-- {
 		m := messages[i]
@@ -1245,7 +1234,7 @@ func taskSnapshot(profile string, messages []*sessionsv1.Message) string {
 	return ""
 }
 
-// Summary whose task snapshot is the user's real newest message of the turns, when there is one
+// groundTask replaces the summary's Active Task section with a deterministic snapshot of the latest real user message.
 func groundTask(profile, summary string, messages []*sessionsv1.Message) string {
 	snapshot := taskSnapshot(profile, messages)
 	if snapshot == "" {
@@ -1269,14 +1258,14 @@ func groundTask(profile, summary string, messages []*sessionsv1.Message) string 
 	return strings.TrimSpace(replacement + body)
 }
 
-// One line of a summarised turn for the summary built without the summariser: masked for the profile, on one line, cut short
+// compactTurn redacts, single-lines, and truncates a turn for deterministic fallback summaries.
 func compactTurn(profile, text string) string {
 	text = ghToken.ReplaceAllString(masked(profile, text), "[REDACTED]")
 	text = contexts.Elide(strings.TrimSpace(whitespace.ReplaceAllString(text, " ")), fallbackTurnMax)
 	return ghTokenTail.ReplaceAllString(text, "[REDACTED]")
 }
 
-// Bullet list of the distinct items up to the limit, None. for none
+// bullets formats up to limit unique non-empty items as Markdown bullets, or "None." if empty.
 func bullets(items []string, limit int) string {
 	var unique []string
 	for _, item := range items {
@@ -1301,7 +1290,7 @@ func appendUnique(items *[]string, value string, limit int) {
 	}
 }
 
-// Paths a decoded JSON value names, by the keys that hold paths and the mentions in its text
+// collectPaths recursively extracts file/directory paths from decoded tool arguments.
 func collectPaths(value any, files *[]string) {
 	switch v := value.(type) {
 	case map[string]any:
@@ -1331,7 +1320,7 @@ func collectMentions(text string, files *[]string) {
 	}
 }
 
-// What can be told of the dropped turns without a model: the user's asks, the actions taken, the files, the blockers and the last turns
+// anchors stores mechanically extracted fallback summary data for dropped turns.
 type anchors struct{ asks, completed, files, blockers, last []string }
 
 func fallbackAnchors(profile string, turns []*sessionsv1.Message, describe func(name, rawArgs, content string) string) anchors {
@@ -1413,7 +1402,7 @@ func fallbackAnchors(profile string, turns []*sessionsv1.Message, describe func(
 	return a
 }
 
-// Handoff in the usual structure built without a model, for when the summariser is unavailable, masked for the profile
+// staticSummary builds a deterministic redacted handoff summary when LLM summarization is unavailable or skipped.
 func (c *compressor) staticSummary(profile string, turns []*sessionsv1.Message, reason string) string {
 	a := fallbackAnchors(profile, turns, c.line)
 	task := noUserTask

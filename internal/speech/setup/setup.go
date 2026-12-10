@@ -14,19 +14,18 @@ type steps struct {
 	speech *speech.Speech
 }
 
-// Registers the step of voice: the service that reads replies aloud, its key or sign-in, or a voice installed on this computer
+// Register adds the first-run setup check for voice.
 func Register(host *setup.Setup, sp *speech.Speech) {
 	host.Register(steps{speech: sp})
 }
 
 func (s steps) Steps(*config.Config) []setup.Step {
 	return []setup.Step{{Step: firstrun.Step{ID: "voice", Title: "Voice", Order: 50, Area: speechconfig.Voice,
-		About: "The voice that reads replies aloud and what hears you speak, a service with its key or one installed on this computer."},
+		About: "Voice used for spoken replies and speech recognition, configured via an API key or local install."},
 		Look: s.look}}
 }
 
-// Whether the voice of the profile can speak now, installing nothing: a voice that can't lacks something while voice mode or the replies
-// read aloud are on
+// look checks whether the profile's configured voice is ready.
 func (s steps) look(_ context.Context, cfg *config.Config) firstrun.Found {
 	speaking := s.speech.Reading(cfg).Speaking()
 	if speaking.Hindrance == nil {

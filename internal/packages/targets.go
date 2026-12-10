@@ -11,7 +11,7 @@ import (
 	"sync"
 )
 
-// Every platform the package manager pins archives for
+// Supported targets for pinned package archives.
 var Targets = []string{
 	"win32-x64",
 	"win32-arm64",
@@ -24,24 +24,24 @@ var Targets = []string{
 	"darwin-arm64",
 }
 
-// Linux userlands on musl
+// Linux targets using musl libc.
 var Musl = map[string]bool{"linux-x64-musl": true, "linux-arm64-musl": true}
 
-// Android's Termux userland on arm64, the one target of Termux the declared pins carry archives for, such as Python's wheels
+// Termux arm64 target with pre-built Python wheel pins.
 const Bionic = "linux-arm64-bionic"
 
-// Key of a package's gaps standing for every target of Termux
+// Gap key matching all Termux targets.
 const Android = "android"
 
-// Targets of Termux, one for each processor Termux builds for, as detection names them
+// All Termux targets produced by platform detection.
 var AndroidTargets = []string{"linux-arm64-bionic", "linux-arm-bionic", "linux-x64-bionic", "linux-x86-bionic"}
 
-// Whether the target is Termux on Android, whatever its processor
+// OnAndroid reports whether target is an Android Termux target.
 func OnAndroid(target string) bool {
 	return strings.HasSuffix(target, "-bionic")
 }
 
-// Rust target triple of each target
+// Rust target triples keyed by icebath target.
 var RustTriple = map[string]string{
 	"win32-x64":        "x86_64-pc-windows-msvc",
 	"win32-arm64":      "aarch64-pc-windows-msvc",
@@ -55,7 +55,7 @@ var RustTriple = map[string]string{
 
 var current = sync.OnceValue(detect)
 
-// Target of this machine, the libc of its userland deciding the Linux flavour
+// CurrentTarget returns the detected platform target for this machine.
 func CurrentTarget() string {
 	return current()
 }
@@ -65,8 +65,7 @@ func detect() string {
 	switch {
 	case nativeArm64():
 		arch = "arm64"
-	// 32 bit userlands, such as Termux on an armv7 or i686 Android, whose programs no 64 bit pin serves. A 32 bit build on 64 bit Windows
-	// runs the x64 programs beside it
+	// 32-bit userlands (such as 32-bit Termux); 32-bit Windows processes on 64-bit Windows use x64.
 	case runtime.GOARCH == "arm":
 		arch = "arm"
 	case runtime.GOARCH == "386" && os.Getenv("PROCESSOR_ARCHITEW6432") == "":
@@ -87,12 +86,12 @@ func detect() string {
 	return "linux-" + arch
 }
 
-// Whether the machine itself is arm64, even when this binary runs emulated on it under Rosetta or Windows' x64 emulation
+// nativeArm64 reports whether the host hardware is arm64, even under x64 emulation.
 func nativeArm64() bool {
 	return runtime.GOARCH == "arm64" || emulatedOnArm64()
 }
 
-// Termux on Android: a build for Android, or a shell whose loader is Android's unless /bin/sh loads glibc or musl
+// bionic reports whether the host is running under Termux on Android.
 func bionic() bool {
 	if runtime.GOOS == "android" {
 		return true
@@ -108,7 +107,7 @@ func bionic() bool {
 	return false
 }
 
-// Whether the userland's own programs load musl, this binary's loader and a musl loader on disk breaking a tie
+// musl reports whether the host userland uses musl libc.
 func musl() bool {
 	for _, program := range []string{"/bin/sh", "/bin/ls"} {
 		if isMusl, known := loaderMusl(program); known {
@@ -124,7 +123,7 @@ func musl() bool {
 	return len(matches) > 0
 }
 
-// First bytes of an ELF file through links, false when it is no ELF file
+// elfHead reads up to 8 KiB of path and reports whether it is an ELF binary.
 func elfHead(path string) ([]byte, bool) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -137,7 +136,7 @@ func elfHead(path string) ([]byte, bool) {
 	return head, bytes.HasPrefix(head, []byte("\x7fELF"))
 }
 
-// Whether an ELF file's loader is musl's, unknown when it names neither libc
+// loaderMusl inspects an ELF binary's dynamic linker path to detect musl vs. glibc.
 func loaderMusl(path string) (bool, bool) {
 	head, ok := elfHead(path)
 	switch {
@@ -151,7 +150,7 @@ func loaderMusl(path string) (bool, bool) {
 	return false, false
 }
 
-// Whether a binary is built for the target's architecture, unknown for scripts and anything not an executable image
+// archMatches reports whether bin's executable header matches target's CPU architecture.
 func archMatches(bin, target string) (bool, bool) {
 	parts := strings.Split(target, "-")
 	if len(parts) < 2 {

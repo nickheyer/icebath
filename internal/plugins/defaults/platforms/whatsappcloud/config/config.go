@@ -2,33 +2,31 @@ package config
 
 import gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 
-// Name of the app, which its sessions record as their source
+// Name is the platform identifier recorded on WhatsApp Business sessions.
 const Name = "whatsapp_cloud"
 
-// Settings each profile has for its WhatsApp Business number on Meta's Cloud API
+// Configuration keys for WhatsApp Business on Meta Cloud API.
 const (
 	Key = gatewayconfig.Key + "." + Name
-	// Token that lets the profile send from the number, and the id of the number
+	// Access token and phone number ID for Graph API requests.
 	AccessToken   = Key + ".access_token"
 	PhoneNumberID = Key + ".phone_number_id"
-	// Secret of the Meta app, which signs every post of Meta's, and the word Meta proves it is Meta with when the address is set up
+	// Meta app secret for webhook signature verification and verification token for webhook setup.
 	AppSecret   = Key + ".app_secret"
 	VerifyToken = Key + ".verify_token"
-	// Template sent once the user last wrote more than a day ago, the code of its language, and whether the start of the reply that
-	// waits fills its variable
+	// Re-engagement template sent after the 24-hour window expires, its language code, and whether to pass queued reply text as a variable.
 	Template         = Key + ".template_name"
 	TemplateLanguage = Key + ".template_language"
 	TemplateReply    = Key + ".template_reply"
-	// A message shows a preview of the first link in it
+	// Render link previews for URLs in outgoing messages.
 	Previews = Key + ".link_previews"
-	// Address and port of this computer Meta's posts are taken on, the path of the address, and the path that answers whether they are
-	// taken
+	// Local webhook listener address, webhook URL path, and health check URL path.
 	WebhookListen = Key + ".webhook_listen"
 	WebhookPath   = Key + ".webhook_path"
 	HealthPath    = Key + ".health_path"
-	// Id of the WhatsApp Business account the number is of, whose posts alone are taken. Those of any account when empty
+	// Optional WhatsApp Business account ID filter; empty accepts events for any WABA on the app.
 	BusinessID = Key + ".waba_id"
-	// Version of the Graph API, and where it is
+	// Graph API version and base URL.
 	APIVersion = Key + ".api_version"
 	BaseURL    = Key + ".base_url"
 )
@@ -36,7 +34,7 @@ const (
 const (
 	DefaultBaseURL = "https://graph.facebook.com"
 	DefaultVersion = "v23.0"
-	// Where Meta's posts are taken, and where whatever watches the address asks whether they are
+	// Default webhook and health check paths.
 	DefaultPath   = "/whatsapp/webhook"
 	DefaultHealth = "/health"
 )

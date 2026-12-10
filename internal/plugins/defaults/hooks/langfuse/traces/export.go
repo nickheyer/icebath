@@ -32,38 +32,38 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Name of the service, which a user controls it by
+// Name is the runner service name for Langfuse export.
 const Name = "langfuse"
 
-// How often the service looks at what is due, and the longest its stop gives the last sends
+// look is the queue poll interval and lastSend is the shutdown flush budget.
 const (
 	look     = time.Second
 	lastSend = 10 * time.Second
 )
 
-// Wait after a batch Langfuse did not take before it is tried again, twice as long each time up to the longest
+// Retry backoff bounds for failed export batches.
 const (
 	firstWait   = time.Second
 	longestWait = time.Minute
 )
 
-// Batches kept on disk for the next start: most bytes of them for a profile, the oldest dropped past it, and how old one may grow
+// Disk spool limits per profile.
 const (
 	spoolMost = 64 << 20
 	spoolAge  = 7 * 24 * time.Hour
 )
 
-// Ends of the files of a batch kept on disk: its spans as an OTLP request, and the media they name
+// File extensions for spooled OTLP span batches and media sidecars.
 const (
 	spanExt  = ".otlp"
 	mediaExt = ".media"
 )
 
-// One batch of a profile's observations as spans, ready to go, with the media they name and how sending it went so far
+// batch stores serialized export spans, pending media uploads, and retry state.
 type batch struct {
 	spans   []*tracepb.Span
 	uploads []upload
-	// When it was written, how often it was tried, when it may be tried next, and the file it was kept in on disk, empty for none
+	// Creation time, attempt count, next retry time, and spool file path if persisted.
 	made  time.Time
 	tries int
 	next  time.Time
@@ -74,15 +74,13 @@ func (t *Traces) Sources() []runner.Source {
 	return nil
 }
 
-// The traces as a service of this icebath: it stops after the runs did, so what their turns ended with goes out too
+// Service returns runner metadata for the Langfuse exporter, ordered last so final turn events flush.
 func (t *Traces) Service() runner.Service {
-	return runner.Service{Name: Name, Title: "Langfuse", About: "Sends the traces of sessions to the Langfuse projects of the profiles that turned it on",
+	return runner.Service{Name: Name, Title: "Langfuse", About: "Exports session traces to Langfuse for enabled profiles",
 		Limit: lastSend + 5*time.Second, Last: true}
 }
 
-// Sends what is due every second, and a batch as soon as one is full, until the context ends: then everything still open ends, what waits
-// is sent once more within ten seconds and what Langfuse did not take is kept on disk for the next start. Batches kept by the last stop
-// are taken up first
+// Start runs the periodic export loop until ctx cancels, then flushes pending spans and spools leftovers to disk.
 func (t *Traces) Start(ctx context.Context, _ *runner.Runner) error {
 	t.restore()
 	for {
@@ -109,7 +107,7 @@ func (t *Traces) Start(ctx context.Context, _ *runner.Runner) error {
 	}
 }
 
-// Sends what is due of every profile with something waiting, or all of it when now
+// pass exports due batches for all profiles with pending data (or all data when now is true).
 func (t *Traces) pass(ctx context.Context, now bool) {
 	t.mu.Lock()
 	var names []string
@@ -133,14 +131,12 @@ func (t *Traces) pass(ctx context.Context, now bool) {
 	}
 }
 
-// Sends what waits for the profile now, whether it is due or not: how many observations Langfuse took, and why the last try failed
+// Send immediately flushes all queued and retrying observations for profile.
 func (t *Traces) Send(ctx context.Context, profile string) (int, error) {
 	return t.send(ctx, profile, true)
 }
 
-// Sends what is due of the profile: the observations that waited long enough or fill a batch written into batches, then each batch whose
-// wait passed, oldest first, or everything when now. A profile that no longer sends drops what waits for it. How many observations
-// Langfuse took, and why the last try failed
+// send batches waiting observations and posts due batches for profile, discarding queued data if tracing is off.
 func (t *Traces) send(ctx context.Context, profile string, now bool) (int, error) {
 	cfg := t.config.In(profile)
 	target := Of(cfg)
@@ -160,19 +156,18 @@ func (t *Traces) send(ctx context.Context, profile string, now bool) (int, error
 		}
 		last = err
 		if failure, ok := errors.AsType[*refusal](err); ok && failure.status == 0 {
-			// Langfuse can't be reached, so the batches after this one wait for the next try untried
+			// Stop remaining batches on transport failure so they retry together.
 			t.requeue(profile, due[i+1:])
 			break
 		}
 	}
 	if sent > 0 {
-		say(target, profile, "Langfuse took "+strs.Count(sent, "observation"))
+		say(target, profile, "Langfuse accepted "+strs.Count(sent, "observation"))
 	}
 	return sent, last
 }
 
-// Writes the observations of the profile that are due into batches: all of them when now or when they fill a batch, otherwise once the
-// oldest waited as long as the profile says. Their content is made ready to leave here, off the turns that made them
+// write drains waiting observations for profile into OTLP batches when full, stale, or forced.
 func (t *Traces) write(cfg *config.Config, target Target, profile string, now bool) {
 	size := max(cfg.GetInt(langfuseconfig.Batch), 1)
 	t.mu.Lock()
@@ -182,7 +177,7 @@ func (t *Traces) write(cfg *config.Config, target Target, profile string, now bo
 		return
 	}
 	delete(t.waiting, profile)
-	// What the trace says of itself as each observation was taken, so what a hook sets on it later is not read while it changes
+	// Snapshot trace metadata so concurrent hook updates do not race.
 	traces := make([]trace, len(waiting))
 	for i, o := range waiting {
 		traces[i] = *o.trace
@@ -205,8 +200,7 @@ func (t *Traces) write(cfg *config.Config, target Target, profile string, now bo
 	t.mu.Unlock()
 }
 
-// The batches of the profile whose wait passed, or all of them when now, taken out to be tried. Those tried for longer than the profile
-// lets are dropped, and so said
+// due extracts batches ready for export and drops batches that exceeded the retry window.
 func (t *Traces) due(profile string, now bool) []*batch {
 	retry := t.config.In(profile).GetDuration(langfuseconfig.Retry)
 	t.mu.Lock()
@@ -238,7 +232,7 @@ func (t *Traces) due(profile string, now bool) []*batch {
 	return out
 }
 
-// Puts batches that were not tried back among the profile's, after the one a failed try just put first, so the oldest go first again
+// requeue restores unsent batches behind the head batch so oldest batches stay first.
 func (t *Traces) requeue(profile string, batches []*batch) {
 	if len(batches) == 0 {
 		return
@@ -248,7 +242,7 @@ func (t *Traces) requeue(profile string, batches []*batch) {
 	t.mu.Unlock()
 }
 
-// Drops everything that waits for a profile that no longer sends, the batches it kept on disk with it: nothing leaves once sending is off
+// discard drops all queued, retrying, and spooled data when tracing is disabled.
 func (t *Traces) discard(profile string) {
 	t.mu.Lock()
 	dropped := len(t.waiting[profile])
@@ -273,9 +267,7 @@ func (t *Traces) discard(profile string) {
 	}
 }
 
-// Sends one batch and notes how it went: taken, the spans Langfuse refused counted. The keys refused, or the batch refused, dropped. One
-// too large split in two and tried again. One a later try may take put back to wait twice as long as before, unless it was tried for as
-// long as the profile lets. Its media go up once Langfuse took it. How many observations Langfuse took
+// post delivers one batch to Langfuse, updates counters, splits oversized payloads, and schedules retries.
 func (t *Traces) post(ctx context.Context, cfg *config.Config, target Target, profile string, b *batch) (int, error) {
 	rejected, err := deliver(ctx, cfg, target, b.spans)
 	spans := len(b.spans)
@@ -299,7 +291,7 @@ func (t *Traces) post(ctx context.Context, cfg *config.Config, target Target, pr
 					counts.Uploads++
 				} else {
 					counts.UploadFails++
-					log.Warn().Str("profile", profile).Str("problem", uploaded.Error()).Msg("An image of a trace did not go up to Langfuse")
+					log.Warn().Str("profile", profile).Str("problem", uploaded.Error()).Msg("Failed to upload trace media to Langfuse")
 				}
 				t.mu.Unlock()
 			}
@@ -322,7 +314,7 @@ func (t *Traces) post(ctx context.Context, cfg *config.Config, target Target, pr
 		half := spans / 2
 		first := &batch{spans: b.spans[:half], made: b.made}
 		second := &batch{spans: b.spans[half:], made: b.made}
-		// The media go with the spans that name them
+		// Partition media uploads into the split batch that contains their span.
 		for _, u := range b.uploads {
 			if named(first.spans, u.Span) {
 				first.uploads = append(first.uploads, u)
@@ -357,12 +349,12 @@ func (t *Traces) post(ctx context.Context, cfg *config.Config, target Target, pr
 		t.mu.Unlock()
 	}
 	if counts.Failure != was {
-		log.Warn().Str("profile", profile).Str("problem", err.Error()).Msg("Langfuse did not take the traces sent")
+		log.Warn().Str("profile", profile).Str("problem", err.Error()).Msg("Langfuse rejected or failed to accept traces")
 	}
 	return 0, err
 }
 
-// Status a refusal answered, zero when nothing answered
+// statusOf returns the HTTP status from failure, or 0 if nil.
 func statusOf(failure *refusal) int {
 	if failure == nil {
 		return 0
@@ -370,21 +362,20 @@ func statusOf(failure *refusal) int {
 	return failure.status
 }
 
-// Whether one of the spans is the observation of the id, as hex
+// named reports whether any span in spans matches the hex span ID.
 func named(spans []*tracepb.Span, id string) bool {
 	return slices.ContainsFunc(spans, func(span *tracepb.Span) bool { return hex.EncodeToString(span.GetSpanId()) == id })
 }
 
-// Posts the spans to Langfuse's ingestion of traces once, within the time a request has: how many spans it said it refused, or why it took
-// none of them
+// deliver posts an OTLP trace export request and returns rejected span count or a refusal error.
 func deliver(ctx context.Context, cfg *config.Config, target Target, spans []*tracepb.Span) (int64, error) {
 	body, err := proto.Marshal(request(target, spans))
 	if err != nil {
-		return 0, &refusal{status: http.StatusBadRequest, said: "The traces could not be written: " + err.Error() + "."}
+		return 0, &refusal{status: http.StatusBadRequest, said: "Failed to encode traces: " + err.Error() + "."}
 	}
 	post, err := http.NewRequestWithContext(ctx, http.MethodPost, target.Endpoint, bytes.NewReader(body))
 	if err != nil {
-		return 0, &refusal{status: http.StatusBadRequest, said: "The address of Langfuse, " + target.Shown + ", is not one a request can go to."}
+		return 0, &refusal{status: http.StatusBadRequest, said: "Invalid Langfuse address: " + target.Shown + "."}
 	}
 	headers(post, target)
 	post.Header.Set("Content-Type", "application/x-protobuf")
@@ -392,9 +383,9 @@ func deliver(ctx context.Context, cfg *config.Config, target Target, spans []*tr
 	response, err := client(cfg, max(cfg.GetDuration(langfuseconfig.Timeout), time.Second)).Do(post)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
-			return 0, &refusal{said: "Langfuse at " + target.Shown + " did not answer in time."}
+			return 0, &refusal{said: "Langfuse at " + target.Shown + " timed out."}
 		}
-		return 0, &refusal{said: "Langfuse at " + target.Shown + " can't be reached: " + strings.TrimSuffix(httpx.Unaddressed(err).Error(), ".") + "."}
+		return 0, &refusal{said: "Langfuse at " + target.Shown + " is unreachable: " + strings.TrimSuffix(httpx.Unaddressed(err).Error(), ".") + "."}
 	}
 	defer response.Body.Close()
 	data, _ := io.ReadAll(io.LimitReader(response.Body, answerRead))
@@ -408,19 +399,19 @@ func deliver(ctx context.Context, cfg *config.Config, target Target, spans []*tr
 		}
 		return answer.GetPartialSuccess().GetRejectedSpans(), nil
 	case response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden:
-		return 0, &refusal{status: response.StatusCode, said: "Langfuse at " + target.Shown + " refused the keys of the project (" +
-			response.Status + "). Check both keys under Langfuse in the settings."}
+		return 0, &refusal{status: response.StatusCode, said: "Langfuse at " + target.Shown + " rejected project keys (" +
+			response.Status + "). Check both keys in Langfuse settings."}
 	}
 	after, _ := httpx.RetryAfter(response.Header.Get("Retry-After"))
-	return 0, &refusal{status: response.StatusCode, said: "Langfuse at " + target.Shown + " answered " + answered(response, data) + ".", after: after}
+	return 0, &refusal{status: response.StatusCode, said: "Langfuse at " + target.Shown + " returned " + answered(response, data) + ".", after: after}
 }
 
-// Folder of the profile where batches Langfuse did not take by the last stop wait for the next start
+// spoolFolder returns the on-disk directory for unsent trace batches.
 func spoolFolder(cfg *config.Config) string {
 	return filepath.Join(cfg.ProfileDir(cfg.Profile()), "langfuse", "spool")
 }
 
-// Files of the batches the profile keeps on disk, oldest first
+// spooled returns persisted batch files for cfg ordered oldest first.
 func spooled(cfg *config.Config) []string {
 	entries, err := os.ReadDir(spoolFolder(cfg))
 	if err != nil {
@@ -436,7 +427,7 @@ func spooled(cfg *config.Config) []string {
 	return out
 }
 
-// Removes the files a batch was kept in, nothing for one never kept
+// forget removes a spooled batch file and its media sidecar.
 func forget(file string) {
 	if file == "" {
 		return
@@ -445,8 +436,7 @@ func forget(file string) {
 	os.Remove(strings.TrimSuffix(file, spanExt) + mediaExt)
 }
 
-// Keeps on disk what Langfuse did not take by the end of the stop, each batch as the request it would be, owner-only, the oldest of a
-// profile dropped once they come to more than 64 MiB
+// spool writes unsent batches to disk with 0600 permissions and enforces the 64 MiB cap.
 func (t *Traces) spool() {
 	t.mu.Lock()
 	left := t.batches
@@ -471,7 +461,7 @@ func (t *Traces) spool() {
 			rand.Read(mark)
 			base := filepath.Join(spoolFolder(cfg), strconv.FormatInt(b.made.UnixNano(), 10)+"-"+hex.EncodeToString(mark))
 			if err := fsx.Write(base+spanExt, body, 0o600); err != nil {
-				log.Warn().Str("profile", profile).Err(err).Msg("Traces Langfuse did not take could not be kept for the next start")
+				log.Warn().Str("profile", profile).Err(err).Msg("Failed to spool unsent Langfuse traces to disk")
 				continue
 			}
 			if len(b.uploads) > 0 {
@@ -484,7 +474,7 @@ func (t *Traces) spool() {
 	}
 }
 
-// Drops the oldest batches the profile keeps on disk while they come to more than 64 MiB
+// trim deletes oldest spooled batches until total disk usage is within 64 MiB.
 func trim(cfg *config.Config) {
 	files := spooled(cfg)
 	sizes := make([]int64, len(files))
@@ -503,8 +493,7 @@ func trim(cfg *config.Config) {
 	}
 }
 
-// Takes up the batches the last stop kept on disk, for every profile that sends traces: each one younger than a week is tried again from
-// now as if it were new, an older one dropped
+// restore reloads unexpired spooled batches from disk at startup for enabled profiles.
 func (t *Traces) restore() {
 	names, err := profile.Names(t.config)
 	if err != nil {
@@ -551,8 +540,7 @@ func (t *Traces) restore() {
 	}
 }
 
-// Asks the profile's Langfuse whether it takes what is sent with the keys, by a request that carries no span, so nothing shows in the
-// project: how long it took, or why it does not
+// Reach tests Langfuse endpoint connectivity and authentication using an empty OTLP request.
 func (t *Traces) Reach(ctx context.Context, cfg *config.Config) (time.Duration, error) {
 	target := Of(cfg)
 	if len(target.Problems) > 0 {
@@ -563,15 +551,14 @@ func (t *Traces) Reach(ctx context.Context, cfg *config.Config) (time.Duration, 
 	return time.Since(began), err
 }
 
-// Sends one trace of no content to the profile's Langfuse now, as a user asks to see that it takes what is sent: how long it took, or
-// why it did not take it
+// Test exports a synthetic connection-test trace to verify end-to-end ingestion.
 func (t *Traces) Test(ctx context.Context, cfg *config.Config) (time.Duration, error) {
 	target := Of(cfg)
 	if len(target.Problems) > 0 {
 		return 0, errors.New(target.Problems[0])
 	}
 	if target.Public == "" || target.Secret == "" {
-		return 0, errors.New("Both keys of the Langfuse project are needed. Set them under Langfuse in the settings.")
+		return 0, errors.New("Both Langfuse project keys are required. Configure them in Langfuse settings.")
 	}
 	profile := cfg.Profile()
 	tr := trace{id: traceID("test::" + profile + "::" + strconv.FormatInt(time.Now().UnixNano(), 10)), name: "icebath connection test",

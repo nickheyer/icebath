@@ -11,7 +11,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// settingsStore is a store that keeps each change of the session's model settings it is given
+// settingsStore records model config patches applied via PatchAtTip.
 type settingsStore struct {
 	sessions.Store
 	written []map[string]any
@@ -22,13 +22,12 @@ func (s *settingsStore) PatchAtTip(_ context.Context, id string, patch map[strin
 	return id, nil
 }
 
-// pruning returns a compressor of the session s1 that trims old tool output once the session passes 50,000 tokens, the last two messages
-// kept whole
+// pruning returns a compressor for session s1 configured to prune tool outputs past 50,000 tokens, protecting the last 2 messages.
 func pruning(store sessions.Store) *compressor {
 	return &compressor{s: settings{pruneTokens: 50_000, protectLast: 2, pruneMinChars: 200, pruneMinReclaim: 100}, store: store, session: "s1"}
 }
 
-// buildRound returns two stored rounds of long command output, the reply after them and the user's next message
+// buildRound creates two long terminal call/result rounds followed by an assistant reply and user message.
 func buildRound() []*sessionsv1.Message {
 	output := strings.Repeat("a line of build output\n", 400)
 	return []*sessionsv1.Message{
@@ -44,8 +43,7 @@ func buildRound() []*sessionsv1.Message {
 	}
 }
 
-// runwayAfter returns the runway a prune from before to after moves to: the size it leaves, with room to grow by the largest of what it
-// freed, the trim size and the least reclaim, with the pictures it priced and their price
+// runwayAfter calculates the expected pruneRearm threshold after pruning before to after.
 func runwayAfter(c *compressor, before, after []*sessionsv1.Message) contexts.Sized {
 	size := func(messages []*sessionsv1.Message) int {
 		price, total := c.pricer(messages), 0
@@ -62,10 +60,7 @@ func runwayAfter(c *compressor, before, after []*sessionsv1.Message) contexts.Si
 	return contexts.Sized{Tokens: size(after) + margin, Pictures: pictures, Image: c.imageTokens()}
 }
 
-// A prune over the trim size hands its runway to the write that stores its messages and leaves the stored settings alone. The runway moves
-// only once the messages are stored: a prune that was not stored keeps it where it was, so the same prune cuts again, one stored with its
-// settings moves it and writes nothing more, and one stored through the full rewrite moves it and writes it (upstream
-// context_compressor_prune, the model_config_patch of the commit and the rearm moved after it)
+// Verify that Prune returns the rearm patch to the commit writer and advances pruneRearm only after Pruned(true, ...) commits.
 func TestPruneHandsTheRunwayToTheWriteThatStoresIt(t *testing.T) {
 	ctx := t.Context()
 	env := &contexts.Env{Session: "s1", Config: config.New(t.TempDir()).In("default")}
@@ -76,55 +71,55 @@ func TestPruneHandsTheRunwayToTheWriteThatStoresIt(t *testing.T) {
 	pruned, count, patch := c.Prune(ctx, env, history, 60_000, contexts.Pruning{TurnStart: -1})
 	if count != 2 || len(pruned) != len(history) || contexts.Text(pruned[2]) == contexts.Text(history[2]) ||
 		contexts.Text(pruned[4]) == contexts.Text(history[4]) {
-		t.Fatalf("a prune over the trim size cut %d results to %v", count, pruned)
+		t.Fatalf("prune cut %d results -> %v", count, pruned)
 	}
 	want := runwayAfter(c, history, pruned)
 	if len(patch) != 2 || patch[pruneRearmKey] != want || patch[pruneCreditKey] != (contexts.Sized{}) {
-		t.Fatalf("the prune gave the settings %v, not the runway %v", patch, want)
+		t.Fatalf("prune patch = %v, want rearm=%v", patch, want)
 	}
 	if c.pruneRearm != (contexts.Sized{}) || len(store.written) != 0 {
-		t.Errorf("the prune moved the runway to %v and wrote the settings %v before its messages were stored", c.pruneRearm, store.written)
+		t.Errorf("prune advanced pruneRearm=%v or wrote settings=%v before commit", c.pruneRearm, store.written)
 	}
 
 	c.Pruned(false, false)
 	if c.pruneRearm != (contexts.Sized{}) || c.pendingRearm != (contexts.Sized{}) || len(store.written) != 0 {
-		t.Errorf("a prune that was not stored moved the runway to %v, left %v waiting and wrote %v", c.pruneRearm, c.pendingRearm, store.written)
+		t.Errorf("uncommitted Pruned modified pruneRearm=%v pendingRearm=%v written=%v", c.pruneRearm, c.pendingRearm, store.written)
 	}
-	// The same prune archives its originals again, under names of their own, so its runway is weighed on what it gave
+	// Re-pruning after an uncommitted prune archives fresh copies and computes the same rearm.
 	pruned, count, patch = c.Prune(ctx, env, history, 60_000, contexts.Pruning{TurnStart: -1})
 	if want = runwayAfter(c, history, pruned); count != 2 || patch[pruneRearmKey] != want {
-		t.Fatalf("the prune after one that was not stored cut %d results with the settings %v", count, patch)
+		t.Fatalf("retry prune cut %d results with patch=%v", count, patch)
 	}
 
 	c.Pruned(true, true)
 	if c.pruneRearm != want || c.pendingRearm != (contexts.Sized{}) || len(store.written) != 0 {
-		t.Errorf("a prune stored with its settings moved the runway to %v, left %v waiting and wrote %v", c.pruneRearm, c.pendingRearm,
+		t.Errorf("committed-with-patch Pruned left pruneRearm=%v pendingRearm=%v written=%v", c.pruneRearm, c.pendingRearm,
 			store.written)
 	}
 	again, count, patch := c.Prune(ctx, env, history, 60_000, contexts.Pruning{TurnStart: -1})
 	if count != 0 || patch != nil || len(again) != len(history) || again[2] != history[2] {
-		t.Errorf("a prune before the session grew back by the runway cut %d results with the settings %v", count, patch)
+		t.Errorf("prune before rearm threshold cut %d results with patch=%v", count, patch)
 	}
 	c.Pruned(true, false)
 	if c.pruneRearm != want || len(store.written) != 0 {
-		t.Errorf("an outcome with no prune waiting moved the runway to %v and wrote %v", c.pruneRearm, store.written)
+		t.Errorf("no-op Pruned modified pruneRearm=%v written=%v", c.pruneRearm, store.written)
 	}
 
 	rewritten := &settingsStore{}
 	full := pruning(rewritten)
 	pruned, count, _ = full.Prune(ctx, env, history, 60_000, contexts.Pruning{TurnStart: -1})
 	if count != 2 {
-		t.Fatalf("a prune over the trim size cut %d results", count)
+		t.Fatalf("prune cut %d results, want 2", count)
 	}
 	want = runwayAfter(full, history, pruned)
 	full.Pruned(true, false)
 	if full.pruneRearm != want || len(rewritten.written) != 1 || rewritten.written[0][pruneRearmKey] != want ||
 		rewritten.written[0][pruneCreditKey] != nil && rewritten.written[0][pruneCreditKey] != (contexts.Sized{}) {
-		t.Errorf("a prune stored through the full rewrite moved the runway to %v and wrote %v", full.pruneRearm, rewritten.written)
+		t.Errorf("Pruned without config patch left pruneRearm=%v written=%v", full.pruneRearm, rewritten.written)
 	}
 }
 
-// A prune under the trim size, or one that frees less than the least reclaim, cuts nothing and leaves no runway waiting
+// Verify that a prune below pruneTokens or pruneMinReclaim makes no changes and queues no pendingRearm.
 func TestPruneBelowTheTrimSizeLeavesNothingWaiting(t *testing.T) {
 	ctx := t.Context()
 	env := &contexts.Env{Session: "s1", Config: config.New(t.TempDir()).In("default")}
@@ -133,32 +128,32 @@ func TestPruneBelowTheTrimSizeLeavesNothingWaiting(t *testing.T) {
 	c := pruning(store)
 	if got, count, patch := c.Prune(ctx, env, history, 40_000, contexts.Pruning{TurnStart: -1}); count != 0 || patch != nil || got[2] != history[2] ||
 		c.pendingRearm != (contexts.Sized{}) {
-		t.Errorf("a prune under the trim size cut %d results with the settings %v and left %v waiting", count, patch, c.pendingRearm)
+		t.Errorf("below-threshold prune cut %d results patch=%v pendingRearm=%v", count, patch, c.pendingRearm)
 	}
 	c.s.pruneMinReclaim = 1_000_000
 	if _, count, patch := c.Prune(ctx, env, history, 60_000, contexts.Pruning{TurnStart: -1}); count != 0 || patch != nil ||
 		c.pendingRearm != (contexts.Sized{}) {
-		t.Errorf("a prune that frees too little cut %d results with the settings %v and left %v waiting", count, patch, c.pendingRearm)
+		t.Errorf("below-reclaim prune cut %d results patch=%v pendingRearm=%v", count, patch, c.pendingRearm)
 	}
 	c.Pruned(true, false)
 	if c.pruneRearm != (contexts.Sized{}) || len(store.written) != 0 {
-		t.Errorf("an outcome with no prune waiting moved the runway to %v and wrote %v", c.pruneRearm, store.written)
+		t.Errorf("Pruned after skipped prune set pruneRearm=%v written=%v", c.pruneRearm, store.written)
 	}
 }
 
-// The end of the session drops a runway a prune left waiting, so its outcome told later moves nothing
+// Verify that End clears any pendingRearm so a subsequent Pruned call is ignored.
 func TestEndDropsTheWaitingRunway(t *testing.T) {
 	store := &settingsStore{}
 	c := pruning(store)
 	env := &contexts.Env{Session: "s1", Config: config.New(t.TempDir()).In("default")}
 	if _, count, _ := c.Prune(t.Context(), env, buildRound(), 60_000, contexts.Pruning{TurnStart: -1}); count != 2 ||
 		c.pendingRearm == (contexts.Sized{}) {
-		t.Fatalf("a prune over the trim size cut %d results and left %v waiting", count, c.pendingRearm)
+		t.Fatalf("prune cut %d results with pendingRearm=%v", count, c.pendingRearm)
 	}
 	c.End(nil)
 	c.Pruned(true, false)
 	if c.pruneRearm != (contexts.Sized{}) || c.pendingRearm != (contexts.Sized{}) || len(store.written) != 0 {
-		t.Errorf("an outcome told after the session ended moved the runway to %v, left %v waiting and wrote %v", c.pruneRearm, c.pendingRearm,
+		t.Errorf("Pruned after End left pruneRearm=%v pendingRearm=%v written=%v", c.pruneRearm, c.pendingRearm,
 			store.written)
 	}
 }

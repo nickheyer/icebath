@@ -1,5 +1,4 @@
-// The computer-use commands: check cua-driver where the server runs and run its health report, check and ask for its macOS permissions,
-// and start, stop, check and install the agent desktop
+// Package cli registers the computer-use and screen CLI subcommands.
 package cli
 
 import (
@@ -23,14 +22,13 @@ func Register(registry *cli.Registry) {
 	registry.Register(commands{})
 }
 
-// Server stream that every computer-use command returns
+// stream reads events from a computer-use RPC stream.
 type stream interface {
 	Receive() (*computerusev1.Event, error)
 	Close() error
 }
 
-// Prints a command's events while they arrive: each line with the mark and color for its tone, and program output on standard output or
-// standard error. The exit code from the server ends the command, and a stream that ends without one fails
+// follow renders streamed lines, stdout, and stderr, exiting with the server's exit code.
 func follow(cmd *cobra.Command, s stream, err error) error {
 	if err != nil {
 		return err
@@ -55,15 +53,14 @@ func follow(cmd *cobra.Command, s stream, err error) error {
 	case err != nil:
 		return err
 	case code < 0:
-		return errors.New("The command ended without saying whether it worked.")
+		return errors.New("The command ended without reporting an exit status.")
 	case code != 0:
 		return cli.Exit(code)
 	}
 	return nil
 }
 
-// Prints a line in its tone, a mark before what went well, went wrong or warns, kept after the line's own indent. The line can quote
-// cua-driver, so it loses every escape sequence, control character and Unicode TAG character first
+// say prints a sanitized status line with its tone badge, preserving leading indentation.
 func say(c *cli.Console, line *computerusev1.Line) {
 	text := term.StripTags(term.SanitizeDisplay(line.GetText()))
 	body := strings.TrimLeft(text, " ")
@@ -93,18 +90,17 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 		Use:     "computer-use",
 		GroupID: cli.GroupAbilities,
 		Short:   "Set up the computer use driver",
-		Long: "Computer use lets the agent see a screen and use the mouse and keyboard. Computer use runs through cua-driver, a program on the computer " +
-			"where icebath runs, which Programs installs. Use these commands to check cua-driver, grant it the permissions macOS asks for and run " +
-			"the agent desktop.",
+		Long: "Computer use lets the agent view the screen and control the mouse and keyboard via cua-driver (installed from Programs). " +
+			"Use these commands to check cua-driver, manage macOS permissions, and control the agent desktop.",
 		Args: cobra.NoArgs,
 		RunE: help,
 	}
-	// With no --profile, the server acts for this command's window profile, which -p picks
-	root.PersistentFlags().StringVar(&profile, "profile", "", "icebath profile whose settings to read, instead of the one in use")
+	// Default to the active window profile when --profile is omitted.
+	root.PersistentFlags().StringVar(&profile, "profile", "", "icebath profile to read settings from instead of the active profile")
 	status := &cobra.Command{
 		Use:   "status",
-		Short: "Check the cua-driver that icebath uses",
-		Long:  "Checks the cua-driver that icebath picked and whether it works the way icebath needs.",
+		Short: "Check the active cua-driver",
+		Long:  "Checks the active cua-driver binary and verifies that it works as needed.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			s, err := service.Status(cmd.Context(), &computerusev1.StatusRequest{Profile: profile})
@@ -116,15 +112,15 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	doctor := &cobra.Command{
 		Use:   "doctor",
 		Short: "Check cua-driver health",
-		Long:  "Runs the health report of cua-driver and shows the result of each check. --include and --skip pick checks by name.",
+		Long:  "Runs cua-driver health checks and displays each result. Use --include and --skip to filter checks by name.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			s, err := service.Doctor(cmd.Context(), &computerusev1.DoctorRequest{Profile: profile, Include: include, Skip: skip, Json: doctorJSON})
 			return follow(cmd, s, err)
 		},
 	}
-	doctor.Flags().StringArrayVar(&include, "include", nil, "Health check to run, leaving out the others, repeatable")
-	doctor.Flags().StringArrayVar(&skip, "skip", nil, "Health check to leave out, repeatable")
+	doctor.Flags().StringArrayVar(&include, "include", nil, "Health check to run (repeatable; excludes other checks)")
+	doctor.Flags().StringArrayVar(&skip, "skip", nil, "Health check to skip (repeatable)")
 	doctor.Flags().BoolVar(&doctorJSON, "json", false, "Print the report as JSON")
 	permissions := &cobra.Command{
 		Use:   "permissions",

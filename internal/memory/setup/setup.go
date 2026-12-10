@@ -8,7 +8,7 @@ import (
 
 type blank struct{}
 
-// Registers what the blank slate does of memory: the agent's notes and what it keeps of the user, both off
+// Register registers blank-slate defaults that disable built-in memory and user profile notes.
 func Register(host *setup.Setup) {
 	host.Register(blank{})
 }

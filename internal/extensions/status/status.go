@@ -19,8 +19,7 @@ func Register(host *status.Status, ex *extensions.Extensions) {
 	host.Register(projects{extensions: ex})
 }
 
-// The extensions the profile installed: how many are on in the brief report. Each with its version, whether it runs and why not, and the
-// update its last check found in the full one
+// Sections reports installed extension counts in brief status reports, and per-extension status, permissions, updates, and sources in full reports.
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	cfg := ask.Config
 	installed := r.extensions.Installed(cfg)
@@ -55,7 +54,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 			item.Mark = status.Bad
 			item.Notes = append(item.Notes, strs.Full(extension.Problem))
 		case !extension.On:
-			state, item.Mark = "turned off", status.Off
+			state, item.Mark = "disabled", status.Off
 		case runs:
 			state, item.Mark = "running", status.Good
 		case failed != nil:
@@ -64,7 +63,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		default:
 			state = "on"
 		}
-		// An extension that gives no version says how it stands alone
+		// Show only the capitalized state when no version is specified.
 		item.Value = strs.Filled(version, strs.Capital(state))
 		if version != "" && state != "" {
 			item.Value = version + ", " + state
@@ -99,7 +98,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	return []status.Section{{Name: status.Extensions, Rows: []status.Row{row}}}
 }
 
-// Logs of the extensions of the profile, one each, which the debug report carries the end of
+// Logs returns the log file paths for all installed extensions.
 func (r report) Logs(cfg *config.Config) []status.Log {
 	var logs []status.Log
 	for _, extension := range r.extensions.Installed(cfg) {
@@ -108,7 +107,7 @@ func (r report) Logs(cfg *config.Config) []status.Log {
 	return logs
 }
 
-// Where the extension was installed from, a user reads it
+// source formats an extension's install origin for display.
 func source(record extensions.Record) string {
 	switch {
 	case record.URL != "" && record.Ref != "":
@@ -119,7 +118,7 @@ func source(record extensions.Record) string {
 	return strs.Filled(record.Entry, record.Source)
 }
 
-// Why the code of the extension of the profile stopped, nil while it runs or was never started
+// stopped returns the failure error for a stopped extension, or nil if running or never started.
 func stopped(host *extensions.Extensions, profile, name string) error {
 	for _, guest := range host.Known(profile) {
 		if guest.Extension().Name == name && !guest.Running() {

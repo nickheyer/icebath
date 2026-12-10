@@ -1,5 +1,4 @@
-// The doctor: icebath examining this install and saying, finding by finding, what is right, what is wrong and what to do, and repairing
-// what it can when asked. What there is to check is brought by the features themselves, each registering the checks of what it has
+// Package doctor runs installation diagnostics across registered feature checks and applies supported repairs.
 package doctor
 
 import (
@@ -14,61 +13,61 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/registry"
 )
 
-// How a finding stands
+// Status indicates the severity of a finding.
 type Status int
 
 const (
-	// Nothing is wrong
+	// Check passed with no issues.
 	Good Status = iota + 1
-	// A fact worth knowing: a version, a size, where something is, a feature not set up that nobody asked for
+	// Informational finding (version, path, size, or unconfigured optional feature).
 	Note
-	// Something is wrong that icebath works around, or that stops a feature the user turned on only in part
+	// Non-fatal issue or partial feature degradation.
 	Warn
-	// Something is wrong that stops a feature the user uses
+	// Blocking issue that prevents an enabled feature from working.
 	Fail
 )
 
-// Part of the report a check is listed under
+// Area groups checks into report sections.
 type Area string
 
 const (
-	// icebath itself: the program, its version and updates, the command on PATH
+	// icebath binary, version, updates, and PATH.
 	AreaInstall Area = "install"
-	// This computer: the operating system, its permissions, containers, WSL, Termux, certificates, disk
+	// Host OS, permissions, containers, WSL, Termux, certificates, and disk.
 	AreaSystem Area = "system"
-	// AreaSettings covers config files, .env, unused keys and values that do not parse
+	// AreaSettings covers config files, .env, unused keys, and unparseable values.
 	AreaSettings Area = "settings"
-	// Folders and stores: profile folders, session stores, databases, caches, backups
+	// Profile folders, session stores, databases, caches, and backups.
 	AreaStorage Area = "storage"
-	// Providers, keys, sign-ins, the fallback chain, helper models
+	// Providers, API keys, sign-ins, fallback chains, and helper models.
 	AreaModels Area = "models"
-	// Connectivity, proxies, IPv6, peers
+	// Connectivity, proxies, IPv6, and peers.
 	AreaNetwork Area = "network"
-	// The agent's tools and what they need: terminals, sandboxes, the browser, computer use, the web
+	// Agent tools, terminals, sandboxes, browser, computer use, and web access.
 	AreaTools Area = "tools"
-	// Packages and programs icebath installs or needs
+	// Packages and managed external programs.
 	AreaPrograms Area = "programs"
-	// Speech, recognizers, wake words, audio libraries
+	// Speech engines, recognizers, wake words, and audio libraries.
 	AreaVoice Area = "voice"
-	// Chat apps, the bot roster, direct messages
+	// Chat apps, bot roster, and direct messages.
 	AreaChats Area = "chats"
-	// Scheduled jobs, runs, webhooks, deliveries, loops, boards
+	// Scheduled jobs, runs, webhooks, deliveries, loops, and boards.
 	AreaAutomation Area = "automation"
-	// MCP servers, skills, extensions, hooks, memory services
+	// MCP servers, skills, extensions, hooks, and memory services.
 	AreaExtensions Area = "extensions"
-	// Approvals, secret stores, the vault, advisories
+	// Approvals, secret stores, vault, and advisories.
 	AreaSafety Area = "safety"
-	// The other profiles of this computer
+	// Other configured profiles on this host.
 	AreaProfiles Area = "profiles"
 )
 
-// Heading of an area
+// AreaInfo pairs an area identifier with its display title.
 type AreaInfo struct {
 	ID    Area
 	Title string
 }
 
-// Every area in the order the report shows them
+// Areas returns all report areas in display order.
 func Areas() []AreaInfo {
 	return []AreaInfo{
 		{AreaInstall, "icebath"},
@@ -88,7 +87,7 @@ func Areas() []AreaInfo {
 	}
 }
 
-// Place of an area among the areas, past the last for one that is not known
+// place returns the display sort index of a, or len(Areas()) if unknown.
 func (a Area) place() int {
 	for i, area := range Areas() {
 		if area.ID == a {
@@ -98,7 +97,7 @@ func (a Area) place() int {
 	return len(Areas())
 }
 
-// What a user calls the area, its name for one that is not known
+// Title returns the display title of a, or its raw ID if unknown.
 func (a Area) Title() string {
 	for _, area := range Areas() {
 		if area.ID == a {
@@ -108,37 +107,34 @@ func (a Area) Title() string {
 	return string(a)
 }
 
-// How far a check reaches, which decides when it runs
+// Reach specifies the external dependencies and side effects of a check.
 type Reach int
 
 const (
-	// Reads this computer only: files, settings, programs
+	// Reads only local files, settings, and programs.
 	Local Reach = iota
-	// Asks a service over the network something that costs nothing, such as whether a key is accepted
+	// Performs lightweight read-only network checks (such as validating an API key).
 	Online
-	// Makes a real call that may cost or take a while, such as a short reply of a model or a voice spoken and heard back: run only when the
-	// person asks for live checks
+	// Performs real model or speech calls that may incur cost or latency, running only when requested.
 	Live
 )
 
-// What a check found, one row of the report
+// Finding represents a single diagnostic result row.
 type Finding struct {
 	Status Status
-	// What was found, one line a user reads, sentence case and no trailing period
+	// One-line summary in sentence case without a trailing period.
 	Text string
-	// More about it, shown dim beside the line: a path, a version, a count
+	// Secondary metadata shown beside Text (path, version, count).
 	Detail string
-	// What to do about it, whole sentences. Empty when nothing is to be done
+	// Remediation instructions in complete sentences, or empty if none needed.
 	Fix string
-	// Repairs what was found when the user asks for repairs, answering what it did in a sentence. nil when only the user can. Repairs
-	// run one at a time, and the check runs again after those of its findings
+	// Optional automated repair callback returning a summary sentence. Repairs run sequentially, followed by a recheck.
 	Repair func(ctx context.Context) (string, error)
-	// Name of the finding within its check, the same from one run to the next, which a dismissal or a repair of it alone names. The text
-	// when empty
+	// Stable identifier within the check for targeting repairs or dismissals, defaulting to Text.
 	Key string
 }
 
-// Name of the finding within its check
+// Named returns f.Key if set, otherwise f.Text.
 func (f Finding) Named() string {
 	if f.Key != "" {
 		return f.Key
@@ -146,48 +142,45 @@ func (f Finding) Named() string {
 	return f.Text
 }
 
-// Whether the finding says something is wrong
+// Wrong reports whether f is a warning or failure.
 func (f Finding) Wrong() bool {
 	return f.Status == Warn || f.Status == Fail
 }
 
-// One thing a feature checks of this install
+// Check defines a single diagnostic check registered by a feature.
 type Check struct {
-	// Name unique across icebath, the name of the feature first, such as sessions.store: the words after /doctor pick checks by it or by
-	// its start
+	// Unique dot-delimited name prefixed by the feature (e.g., sessions.store).
 	Name string
-	// What is checked, as the report heads its findings
+	// Display heading for findings from this check.
 	Title string
 	Area  Area
-	// Place among the checks of its area, lowest first
+	// Sort order within Area (lowest first).
 	Order int
 	Reach Reach
-	// Longest it may take, the setting of the time checks may take when zero
+	// Per-check timeout, defaulting to the timeout for its Reach when zero.
 	Limit time.Duration
-	// Checks the profile of the settings and says what it found, no findings saying nothing. An error is a failure of the check itself,
-	// shown as a finding of its own. The context ends at the check's deadline and once the user leaves
+	// Executes the check against cfg. Returned errors are reported as check failures.
 	Run func(ctx context.Context, cfg *config.Config) ([]Finding, error)
 }
 
-// Name of a finding of the check across icebath, as a dismissal keeps it and a repair of it alone names it
+// Ref returns the stable "<check>/<finding>" reference for f.
 func (c Check) Ref(f Finding) string {
 	return c.Name + "/" + f.Named()
 }
 
 type Registrant interface {
-	// Checks of the profile of the settings, such as those of the services it set up besides those every profile has, read quickly: what
-	// is slow goes in their Run
+	// Checks returns the checks available for cfg. Expensive work should run inside Check.Run.
 	Checks(cfg *config.Config) []Check
 }
 
-// Checks fixed once they are registered
+// Checks is a static slice of checks implementing Registrant.
 type Checks []Check
 
 func (c Checks) Checks(*config.Config) []Check { return c }
 
 type Registry struct {
 	registrants registry.List[Registrant]
-	// Host the registry is nested in, nil for the host's own
+	// Parent Doctor instance when nested, nil on the root registry.
 	host *Doctor
 }
 
@@ -203,20 +196,19 @@ func (r *Registry) Checks(cfg *config.Config) []Check {
 	return checks
 }
 
-// Host the registry is nested in, through which plugins run the checks of a profile themselves
+// Host returns the parent Doctor instance for this registry.
 func (r *Registry) Host() *Doctor {
 	return r.host
 }
 
-// The checks every feature brings and the runs of them: which run, at most how many at once and for how long, the repairs asked for and
-// the findings the user dismissed
+// Doctor coordinates registered diagnostic checks and sequential repairs.
 type Doctor struct {
 	Registry
-	// Repairs run one at a time across every run, so two never change the same thing at once
+	// Serializes repairs across all concurrent runs.
 	repairing sync.Mutex
 }
 
-// The doctor with its own checks, those of this computer
+// New creates a Doctor with built-in system checks and registers its settings.
 func New(cfg *config.Config) *Doctor {
 	doctorconfig.Register(cfg)
 	d := &Doctor{}
@@ -225,7 +217,7 @@ func New(cfg *config.Config) *Doctor {
 	return d
 }
 
-// Adds a registrant. A registry nested in the host reaches it through Host
+// Register adds a registrant, wiring nested registries to d.
 func (d *Doctor) Register(registrant Registrant) {
 	if nested, ok := registrant.(*Registry); ok {
 		nested.host = d
@@ -233,27 +225,25 @@ func (d *Doctor) Register(registrant Registrant) {
 	d.Registry.Register(registrant)
 }
 
-// What a check's name is made of: parts split by dots, the first the feature's in lower case words, digits, dashes and underscores, the
-// others with no space and no slash, such as the name of a server the user gave
+// checkName matches dot-delimited check names starting with a lowercase feature segment.
 var checkName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*(\.[^\s/.]+)+$`)
 
-// Every check of the profile of the settings, checked as it is read: a name that is not one, one taken twice, one with no title, no area
-// known or nothing to run is a mistake of the code
+// all collects and validates all registered checks for cfg.
 func (d *Doctor) all(cfg *config.Config) []Check {
 	checks := d.Registry.Checks(cfg)
 	seen := map[string]bool{}
 	for _, check := range checks {
 		switch {
 		case !checkName.MatchString(check.Name):
-			panic(fmt.Sprintf("doctor: check name %q is not lower case words split by dots, the feature first", check.Name))
+			panic(fmt.Sprintf("doctor: check name %q must use lowercase feature prefix and dot-separated segments", check.Name))
 		case seen[check.Name]:
-			panic("doctor: check " + check.Name + " is registered twice")
+			panic("doctor: duplicate check name " + check.Name)
 		case check.Title == "":
-			panic("doctor: check " + check.Name + " has no title")
+			panic("doctor: check " + check.Name + " is missing a title")
 		case check.Area.place() == len(Areas()):
 			panic("doctor: check " + check.Name + " has an unknown area")
 		case check.Run == nil:
-			panic("doctor: check " + check.Name + " runs nothing")
+			panic("doctor: check " + check.Name + " has nil Run")
 		}
 		seen[check.Name] = true
 	}

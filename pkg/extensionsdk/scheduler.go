@@ -15,16 +15,15 @@ import (
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
-// Scheduler outside icebath that decides when the jobs of the profile run, such as a service of triggers, which a user picks as
-// Scheduler under Jobs. Deciding when jobs run is a matter of trust, so the manifest grants the kind scheduler, which the user agrees to
-// as the extension installs:
+// JobScheduler registers an external trigger/cron scheduler selectable under Jobs > Scheduler.
+// Requires the scheduler kind grant:
 //
 //	grants:
 //	  kinds: [scheduler]
 //	  net: [triggers.example]
 //
-// icebath claims each fire, so no two icebaths run one occurrence of a job, and fires a job itself once it passed its grace unfired. A
-// whole extension that fires what a service of triggers says is due:
+// icebath claims each trigger firing to prevent duplicate execution and falls back to built-in
+// scheduling if the extension disconnects or misses a grace window.
 //
 //	func init() {
 //		extensionsdk.Register(func(host extensionsdk.Host) error {
@@ -49,47 +48,35 @@ import (
 //
 //	func main() { extensionsdk.Main() }
 type JobScheduler struct {
-	// As Scheduler names it, and as a user knows it
 	Name, Title, About string
-	// Variables it needs set before it can decide
-	Needs []string
-	// Decides for the profile until ctx ends: handed the jobs as they stand and fire, which fires one through icebath and waits for what came
-	// of it. Returning is giving up, which leaves the jobs to icebath's own clock until icebath starts it again
-	Run func(ctx context.Context, jobs []ScheduledJob, fire func(ctx context.Context, f JobFire) (JobFired, error)) error
-	// Told the jobs changed, the whole set again. nil for a scheduler that keeps nothing of them
-	Changed func(ctx context.Context, jobs []ScheduledJob) error
-	// Told a job is about to be saved, an error refusing the save in its words. nil for one that keeps no trigger for each job
-	Register func(ctx context.Context, job ScheduledJob) error
-	// Closes what fires of a process that ended left half done, answering how many. nil for one that keeps none
-	Recover func(ctx context.Context) (int, error)
-	// Whether it can decide now, a check that costs nothing. nil for always
-	Check func(ctx context.Context) bool
+	Needs              []string
+	Run                func(ctx context.Context, jobs []ScheduledJob, fire func(ctx context.Context, f JobFire) (JobFired, error)) error
+	Changed            func(ctx context.Context, jobs []ScheduledJob) error
+	Register           func(ctx context.Context, job ScheduledJob) error
+	Recover            func(ctx context.Context) (int, error)
+	Check              func(ctx context.Context) bool
 }
 
-// A job as a scheduler is told of it: how its schedule is written (cron, interval or once, with the expression, the length between runs or
-// the time of its one run), the schedule as a user reads it, the zone it is read in, when it runs next, zero for none, and whether it
-// runs at all
+// ScheduledJob describes a scheduled job passed to a JobScheduler.
 type ScheduledJob struct {
 	ID, Name, Kind, Expr, Schedule, Zone string
 	Next                                 time.Time
 	On                                   bool
 }
 
-// A fire of a job: the occurrence due now, any time when Manual, and one of a job paused or done too when Force
+// JobFire requests execution of a scheduled job.
 type JobFire struct {
 	Job           string
 	Manual, Force bool
 }
 
-// What came of a fire: claimed and running, with the occurrence it fired, zero for one fired by hand. Or why not, such as another claim
-// holding it or its occurrence fired already
+// JobFired reports whether a job fire was claimed and started, or why it was skipped.
 type JobFired struct {
 	Fired bool
 	Why   string
 	At    time.Time
 }
 
-// How long a poll of icebath waits for fires before it answers none, during which the scheduler runs on in a module too
 const clockHold = 20 * time.Second
 
 func (s JobScheduler) bind() (*binding, error) {
@@ -98,7 +85,7 @@ func (s JobScheduler) bind() (*binding, error) {
 		return nil, err
 	}
 	if s.Run == nil {
-		return nil, fmt.Errorf("job scheduler %s has no run function", name)
+		return nil, fmt.Errorf("job scheduler %s is missing a Run function", name)
 	}
 	spec := &protocolv1.CronScheduler{Name: name, Title: s.Title, About: s.About, Needs: variables(s.Needs), Mirrors: s.Changed != nil,
 		Registers: s.Register != nil, Recovers: s.Recover != nil, Checks: s.Check != nil}
@@ -137,7 +124,6 @@ func (s JobScheduler) bind() (*binding, error) {
 		}}, nil
 }
 
-// Jobs as the protocol carries them, as a scheduler reads them
 func scheduled(jobs []*protocolv1.ClockJob) []ScheduledJob {
 	out := make([]ScheduledJob, len(jobs))
 	for i, job := range jobs {
@@ -150,17 +136,13 @@ func scheduled(jobs []*protocolv1.ClockJob) []ScheduledJob {
 	return out
 }
 
-// Starts of the scheduler deciding now, by handle
 type clockRuns struct {
 	mu      sync.Mutex
 	made    int
 	running map[string]*clockRun
-	// The scheduler was disposed or the extension unloaded, so a start asked for late is refused
-	closed bool
+	closed  bool
 }
 
-// One start of the scheduler deciding: what ends it, the fires it asked for that wait to go, those sent that wait for what came of them,
-// in the order they were sent, and why it ended once it did
 type clockRun struct {
 	cancel context.CancelFunc
 	mu     sync.Mutex
@@ -171,13 +153,11 @@ type clockRun struct {
 	err    error
 }
 
-// A fire the scheduler asked for and the answer it waits on
 type pendingFire struct {
 	fire  JobFire
 	reply chan JobFired
 }
 
-// Starts the scheduler deciding on a context of its own, which icebath's stop ends, and answers the handle of the start
 func (c *clockRuns) start(run func(context.Context, []ScheduledJob, func(context.Context, JobFire) (JobFired, error)) error,
 	jobs []ScheduledJob) (*protocolv1.ClockStarted, error) {
 	ctx, cancel := context.WithCancel(context.Background())
@@ -186,7 +166,7 @@ func (c *clockRuns) start(run func(context.Context, []ScheduledJob, func(context
 	if c.closed {
 		c.mu.Unlock()
 		cancel()
-		return nil, errors.New("the job scheduler was disposed or the extension unloaded")
+		return nil, errors.New("job scheduler was disposed or extension unloaded")
 	}
 	c.made++
 	handle := strconv.Itoa(c.made)
@@ -209,13 +189,12 @@ func (r *clockRun) wake() {
 	}
 }
 
-// Fires one job through icebath: the fire goes with the answer to icebath's next ask, and what came of it comes with the ask after
 func (r *clockRun) fire(ctx context.Context, f JobFire) (JobFired, error) {
 	pending := &pendingFire{fire: f, reply: make(chan JobFired, 1)}
 	r.mu.Lock()
 	if r.ended {
 		r.mu.Unlock()
-		return JobFired{}, errors.New("the scheduler stopped deciding")
+		return JobFired{}, errors.New("scheduler stopped")
 	}
 	r.queued = append(r.queued, pending)
 	r.mu.Unlock()
@@ -228,14 +207,12 @@ func (r *clockRun) fire(ctx context.Context, f JobFire) (JobFired, error) {
 	}
 }
 
-// Answers what came of the fires sent last, then hands icebath the fires asked for since, waiting a while for some when there are none;
-// the end of the scheduler said as lost
 func (c *clockRuns) poll(ctx context.Context, handle string, told []*protocolv1.ClockTold) (*protocolv1.ClockFires, error) {
 	c.mu.Lock()
 	r := c.running[handle]
 	c.mu.Unlock()
 	if r == nil {
-		return nil, wire.Unknown("the job scheduler has no start %s", handle)
+		return nil, wire.Unknown("job scheduler run %s is not active", handle)
 	}
 	r.mu.Lock()
 	for i, answer := range told {
@@ -271,7 +248,7 @@ func (c *clockRuns) poll(ctx context.Context, handle string, told []*protocolv1.
 	}
 	r.sent, r.queued = r.queued, nil
 	if r.ended && len(out.Fires) == 0 {
-		out.Lost = "The scheduler stopped deciding."
+		out.Lost = "The scheduler stopped running."
 		if r.err != nil {
 			out.Lost = r.err.Error()
 		}
@@ -279,7 +256,6 @@ func (c *clockRuns) poll(ctx context.Context, handle string, told []*protocolv1.
 	return out, nil
 }
 
-// Ends a start, the fires waiting on it answered that it stopped
 func (c *clockRuns) stop(handle string) {
 	c.mu.Lock()
 	r := c.running[handle]
@@ -290,7 +266,6 @@ func (c *clockRuns) stop(handle string) {
 	}
 }
 
-// Ends the start and answers every fire waiting on it
 func (r *clockRun) end() {
 	r.cancel()
 	r.mu.Lock()
@@ -298,11 +273,10 @@ func (r *clockRun) end() {
 	r.sent, r.queued, r.ended = nil, nil, true
 	r.mu.Unlock()
 	for _, pending := range waiting {
-		pending.reply <- JobFired{Why: "The scheduler was stopped before icebath reported the result."}
+		pending.reply <- JobFired{Why: "The scheduler stopped before icebath reported the result."}
 	}
 }
 
-// Ends every start, as the scheduler is disposed or the extension unloads
 func (c *clockRuns) close() {
 	c.mu.Lock()
 	running := c.running

@@ -1,5 +1,4 @@
-// Package toggle has the words for the terminal app's switches: the value that each word typed after a switch's slash command sets, the
-// words each switch offers, and the spinner frames for each busy indicator. The values themselves are in pkg/display.
+// Package toggle parses slash-command arguments for UI display switches and returns spinner frames.
 package toggle
 
 import (
@@ -9,8 +8,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/display"
 )
 
-// Flag turns a switch on or off by the word typed after its slash command, the way alpha's switches read it: no word and toggle flip it,
-// and on and off set it. Any other word returns false.
+// Flag parses a boolean switch argument (empty or "toggle" flips now; "on"/"off" synonyms set it).
 func Flag(word string, now bool) (bool, bool) {
 	switch strings.ToLower(strings.TrimSpace(word)) {
 	case "", "toggle":
@@ -23,17 +21,15 @@ func Flag(word string, now bool) (bool, bool) {
 	return now, false
 }
 
-// mouseWords maps the words that alpha's /mouse accepts to mouse tracking modes: on and its synonyms track every move, and the other words
-// track only the clicks and the wheel, which a terminal reports as one mode.
+// mouseWords maps /mouse arguments to display mouse-tracking modes.
 var mouseWords = map[string]string{"all": display.MouseAll, "any": display.MouseAll, "full": display.MouseAll, "on": display.MouseAll,
 	"button": display.MouseClicks, "buttons": display.MouseClicks, "click": display.MouseClicks, "clicks": display.MouseClicks,
 	"scroll": display.MouseClicks, "wheel": display.MouseClicks, "off": display.MouseOff}
 
-// MouseWords has the words that /mouse offers, in its usage order.
+// MouseWords lists the accepted /mouse argument completions.
 var MouseWords = []string{"on", "off", "toggle", "wheel", "buttons", "all"}
 
-// Mouse returns the mouse tracking that the word requests: no word and toggle turn tracking off, or on for every move when it is off. It
-// returns false when /mouse does not accept the word.
+// Mouse parses a /mouse argument, toggling between MouseAll and MouseOff when empty or "toggle".
 func Mouse(word, now string) (string, bool) {
 	word = strings.ToLower(strings.TrimSpace(word))
 	if word == "" || word == "toggle" {
@@ -49,11 +45,10 @@ func Mouse(word, now string) (string, bool) {
 	return next, true
 }
 
-// StatusWords has the words that /statusbar offers.
+// StatusWords lists the accepted /statusbar argument completions.
 var StatusWords = []string{"on", "off", "top", "bottom", "toggle"}
 
-// StatusBar returns the status line's position that the word requests, the way alpha's /statusbar reads it: no word and toggle turn the
-// status line off, or on at the top when it is off, and on means the top. It returns false when /statusbar does not accept the word.
+// StatusBar parses a /statusbar argument, toggling between StatusTop and StatusOff when empty or "toggle".
 func StatusBar(word, now string) (string, bool) {
 	switch strings.ToLower(strings.TrimSpace(word)) {
 	case "", "toggle":
@@ -71,9 +66,7 @@ func StatusBar(word, now string) (string, bool) {
 	return now, false
 }
 
-// Density returns the density that the word requests, the way alpha's /density reads it: no word and toggle go from comfortable to
-// compact and from any other density back to comfortable, on means compact, off means comfortable, and a density's name selects it. It
-// returns false when /density does not accept the word.
+// Density parses a /density argument, toggling between DensityCompact and DensityComfortable.
 func Density(word, now string) (string, bool) {
 	switch word = strings.ToLower(strings.TrimSpace(word)); word {
 	case "", "toggle":
@@ -92,8 +85,7 @@ func Density(word, now string) (string, bool) {
 	return now, false
 }
 
-// Progress returns the tool line setting that the word requests: no word moves to the next setting, and after verbose back to off, like
-// alpha's /verbose, and a setting's name selects it. It returns false when /verbose does not accept the word.
+// Progress parses a /verbose argument, cycling through display.Progresses when empty.
 func Progress(word, now string) (string, bool) {
 	word = strings.ToLower(strings.TrimSpace(word))
 	if word == "" {
@@ -105,11 +97,10 @@ func Progress(word, now string) (string, bool) {
 	return now, false
 }
 
-// SessionScope is the word after /detail that applies the level to the current session instead of the profile's settings.
+// SessionScope is the /detail flag that restricts the setting to the current session.
 const SessionScope = "--session"
 
-// Detail returns the level and the scope that the words after /detail request: a level's name, or no level to show the current level, and
-// --session to apply it only to this session, in either order. Any other word, or a second level, returns false.
+// Detail parses /detail arguments into a level name and --session flag.
 func Detail(words string) (level string, session, ok bool) {
 	for _, word := range strings.Fields(strings.ToLower(words)) {
 		switch {
@@ -124,8 +115,7 @@ func Detail(words string) (level string, session, ok bool) {
 	return level, session, true
 }
 
-// Indicator returns the busy indicator that the word requests: no word moves to the next indicator, and an indicator's name selects it.
-// Any other word returns false.
+// Indicator parses an indicator argument, cycling through display.Indicators when empty.
 func Indicator(word, now string) (string, bool) {
 	word = strings.ToLower(strings.TrimSpace(word))
 	if word == "" {
@@ -137,8 +127,7 @@ func Indicator(word, now string) (string, bool) {
 	return now, false
 }
 
-// Spinner returns the spinner frames for the busy indicator: the moon's phases, each shown for two frames, because alpha turns them at half
-// the pace, or four strokes. It returns nil when the indicator is the current style's wheel.
+// Spinner returns the animation frames for indicator, or nil to use the active theme's spinner.
 func Spinner(indicator string) []string {
 	switch indicator {
 	case display.IndicatorEmoji:

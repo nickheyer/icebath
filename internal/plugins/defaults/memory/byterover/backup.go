@@ -11,7 +11,7 @@ func registerBackup(registry *backup.Registry) {
 	registry.Register(kept{})
 }
 
-// What ByteRover remembers for the profile, kept in its folder
+// Keeps returns the profile's ByteRover state directory for backup.
 func (kept) Keeps(*config.Config) []backup.Kept {
 	return []backup.Kept{{Path: "byterover", Kind: backup.State, Title: "ByteRover memory"}}
 }

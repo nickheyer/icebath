@@ -11,8 +11,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/web"
 )
 
-// The failure of a search the service refused shows the head of its answer: on one line, with a credential in it masked, and cut where
-// every other refusal body is cut
+// TestFailedShowsTheHeadOfARefusedAnswer verifies that failed truncates refused response bodies, collapses newlines, and masks credentials.
 func TestFailedShowsTheHeadOfARefusedAnswer(t *testing.T) {
 	long := "The request was refused.\nAuthorization: Bearer sk-live-0123456789abcdef0123456789abcdef\n" + strings.Repeat("more words ", 80)
 	for name, body := range map[string]string{
@@ -27,20 +26,20 @@ func TestFailedShowsTheHeadOfARefusedAnswer(t *testing.T) {
 			ErrorType string `json:"error_type"`
 		}
 		if err := json.Unmarshal([]byte(failed(&statusError{response: response}, time.Second)), &out); err != nil {
-			t.Fatalf("%s: the failure is not JSON: %v", name, err)
+			t.Fatalf("%s: failure is not valid JSON: %v", name, err)
 		}
 		if out.Success || out.ErrorType != "HTTPError" {
-			t.Errorf("%s: the failure reads success %v and kind %q, want a failed HTTPError", name, out.Success, out.ErrorType)
+			t.Errorf("%s: got success=%v error_type=%q, want success=false error_type=HTTPError", name, out.Success, out.ErrorType)
 		}
 		want := mcp.BodyHead((&statusError{response: response}).message())
 		if out.Error != want {
-			t.Errorf("%s: the failure says %q, want the head %q", name, out.Error, want)
+			t.Errorf("%s: got error %q, want %q", name, out.Error, want)
 		}
 		if strings.ContainsAny(out.Error, "\r\n") || strings.Contains(out.Error, "0123456789abcdef0123456789abcdef") {
-			t.Errorf("%s: the failure %q keeps a line break or the credential", name, out.Error)
+			t.Errorf("%s: error %q retained a line break or raw credential", name, out.Error)
 		}
 		if len([]rune(out.Error)) >= len([]rune(long)) {
-			t.Errorf("%s: the failure has %d characters, want it cut", name, len([]rune(out.Error)))
+			t.Errorf("%s: error length %d was not truncated below %d", name, len([]rune(out.Error)), len([]rune(long)))
 		}
 	}
 }

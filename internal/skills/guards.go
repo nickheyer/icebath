@@ -9,20 +9,19 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Refusal a locked skill's change gets, the same the file and terminal tools give
+// LockRefusal returns the standard refusal message for a user-locked skill.
 func LockRefusal(name string) string {
 	return fmt.Sprintf("Skill '%s' is locked by the user, so the agent cannot change it: skill_manage, write_file, patch and terminal all refuse. Don't retry or work around it, and don't copy it under another name. Tell the user what you would change. They can unlock it on the Curator screen (/curator unlock %s).", name, name)
 }
 
-// Refusal of any change to any skill while the record of the user's skill locks can't be read, the same the file and terminal tools give:
-// nothing says which skills are locked, so every one counts as locked. The detail says what is wrong with the record
+// UnreadableRefusal returns the fail-closed refusal message when .usage.json cannot be parsed.
 func UnreadableRefusal(detail string) string {
-	return strings.TrimSpace("skills/.usage.json holds the user's skill locks but cannot be read right now, so the agent cannot tell which " +
+	return strings.TrimSpace("skills/.usage.json stores the user's skill locks but cannot be read right now, so the agent cannot tell which " +
 		"skills are locked and refuses to change any of them. Don't retry or work around it, and don't copy a skill under another name. Tell " +
 		"the user their lock record is damaged. Repairing or deleting that file restores the guards. " + strs.Full(detail))
 }
 
-// Guards every change runs first: the user's content lock, and for a delete the background review's ownership guard
+// preflight checks the user content lock and, for deletes, the background review ownership guard.
 func (s *Scope) preflight(ctx context.Context, action, name string) Result {
 	if refused := s.lockGuard(name, action); refused != nil {
 		return refused
@@ -36,8 +35,7 @@ func (s *Scope) preflight(ctx context.Context, action, name string) Result {
 	return nil
 }
 
-// Refuses any change to a skill the user locked, found by the name given, its folder's name or the name its SKILL.md declares, as a lock is
-// kept under either. Whoever asks, every change is refused while the lock record can't be read
+// lockGuard blocks edits to a user-locked skill by any alias and fails closed if the lock file is unreadable.
 func (s *Scope) lockGuard(name, action string) Result {
 	if action == "create" || name == "" {
 		return nil
@@ -58,7 +56,7 @@ func (s *Scope) lockGuard(name, action string) Result {
 	return nil
 }
 
-// Refuses a background review's delete of anything but a skill the curator manages
+// reviewDeleteGuard restricts background review deletions to skills managed by the curator.
 func (s *Scope) reviewDeleteGuard(ctx context.Context, name, dir string) Result {
 	if reviewing(ctx) == nil {
 		return nil
@@ -98,7 +96,7 @@ func (s *Scope) reviewDeleteGuard(ctx context.Context, name, dir string) Result 
 	return nil
 }
 
-// Refuses a background review's change of a file it has not read in this review
+// readGuard requires background reviews to read a skill file before modifying or removing it.
 func (s *Scope) readGuard(ctx context.Context, name, target, action, label string) Result {
 	if reviewing(ctx) == nil || readInReview(ctx, target) {
 		return nil
@@ -106,7 +104,7 @@ func (s *Scope) readGuard(ctx context.Context, name, target, action, label strin
 	return failure(fmt.Sprintf("Refusing background curator %s for skill '%s': the current %s content has not been loaded in this review turn. Call skill_view(name) for SKILL.md, or skill_view(name, file_path=...) for a supporting file, then retry the write using the content just returned.", action, name, label), Result{"_read_before_write_required": true})
 }
 
-// Refuses a background review's delete that names no skill the deleted one was merged into
+// consolidationGuard requires background review deletes to specify a non-empty absorbed_into target.
 func (s *Scope) consolidationGuard(ctx context.Context, name string, absorbed *string) Result {
 	if reviewing(ctx) == nil || strings.TrimSpace(strs.Deref(absorbed)) != "" {
 		return nil

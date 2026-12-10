@@ -15,8 +15,7 @@ func Register(registry *models.Registry) {
 	registry.Register(models.Listing{Provider: routerconfig.Name, Read: Read})
 }
 
-// Read adds the reasoning facts Ramp Router's listing states under router.capabilities.reasoning: whether the model reasons and the efforts
-// it takes. An effort off icebath's ladder is logged and left out, and a value of an unexpected shape is logged and gives no fact.
+// Read parses reasoning capability and effort levels from router.capabilities.reasoning, filtering out unknown efforts.
 func Read(item map[string]any, facts *provider.Facts) {
 	router, ok := item["router"].(map[string]any)
 	if !ok {
@@ -34,7 +33,7 @@ func Read(item map[string]any, facts *provider.Facts) {
 	}
 	levels, listed := reasoning["efforts"].([]any)
 	if !stated && !listed {
-		log.Debug().Str("model", facts.ID).Msg("A Ramp Router listing row has reasoning without a supported flag or efforts, so it was left out")
+		log.Debug().Str("model", facts.ID).Msg("ignoring Ramp Router reasoning entry without supported flag or efforts")
 		return
 	}
 	var known, unknown []string
@@ -50,7 +49,7 @@ func Read(item map[string]any, facts *provider.Facts) {
 		}
 	}
 	if len(unknown) > 0 {
-		log.Info().Str("model", facts.ID).Strs("efforts", unknown).Msg("A Ramp Router model lists reasoning efforts icebath doesn't know, so they were left out")
+		log.Info().Str("model", facts.ID).Strs("efforts", unknown).Msg("ignoring unknown Ramp Router reasoning efforts")
 	}
 	facts.Reasoning.Known, facts.Reasoning.Takes = true, true
 	if len(known) > 0 {

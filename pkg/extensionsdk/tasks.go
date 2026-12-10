@@ -13,33 +13,31 @@ import (
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
-// Side job of the extension that runs on a helper model of the profile, its settings under Helper models as icebath's own jobs have them:
-// provider, model, effort, time limit, fallbacks and the rest. The extension runs it with Host.RunTask and never holds a key of a provider;
-// running it spends the tokens of the profile's providers, so the manifest grants the request models, which the user agrees to as the
-// extension installs:
+// AuxiliaryTask registers a configurable helper model task under auxiliary.<name>.
+// Requires the models request grant:
 //
 //	grants:
 //	  requests: [models]
 //
-// The task's settings are listed while the extension runs and kept while it does not. A whole extension whose command sorts an issue:
+// Example auxiliary task:
 //
 //	func init() {
 //		extensionsdk.Register(func(host extensionsdk.Host) error {
 //			if _, err := host.Register(extensionsdk.AuxiliaryTask{Name: "triage", Title: "Issue triage",
-//				About: "Sorts issues into bug, feature or question", Effort: "none", Timeout: 20 * time.Second}); err != nil {
+//				About: "Classifies issues as bug, feature, or question", Effort: "none", Timeout: 20 * time.Second}); err != nil {
 //				return err
 //			}
-//			_, err := host.Register(extensionsdk.Command{Name: "triage", Usage: "<issue>", Help: "Sort an issue",
+//			_, err := host.Register(extensionsdk.Command{Name: "triage", Usage: "<issue>", Help: "Classify an issue",
 //				Handler: func(ctx context.Context, call extensionsdk.CommandCall) (string, error) {
 //					reply, err := host.RunTask(ctx, "triage", extensionsdk.TaskCall{SessionID: call.SessionID,
 //						Messages: []extensionsdk.TaskMessage{
-//							{Role: extensionsdk.TaskSystem, Text: "Answer bug, feature or question, the word alone."},
+//							{Role: extensionsdk.TaskSystem, Text: "Reply with one word: bug, feature, or question."},
 //							{Text: call.Argument},
 //						}, MaxTokens: 8})
 //					if err != nil {
 //						return "", err
 //					}
-//					return "This reads as a " + strings.TrimSpace(reply.Text) + ".", nil
+//					return "Classification: " + strings.TrimSpace(reply.Text) + ".", nil
 //				}})
 //			return err
 //		})
@@ -47,27 +45,22 @@ import (
 //
 //	func main() { extensionsdk.Main() }
 type AuxiliaryTask struct {
-	// Name its settings are kept under, auxiliary.<name>: lower case letters, digits, dashes and underscores, and no name of icebath's own
-	// jobs or of another extension's
-	Name  string
-	Title string
-	About string
-	// Place of its settings among the helper models, lowest first. After icebath's own when zero
-	Order int
-	// How long a call may go without output when its time limit is not set, 30 seconds when zero. And the least a call gets whatever the
-	// limit says
-	Timeout, MinTimeout time.Duration
-	// Job whose settings it takes for those it leaves unset, one of icebath's or another of the extension's
-	Inherit string
-	// It needs a model that sees images. A call that used its whole time falls back at once rather than trying the same provider again
-	Vision, Critical bool
-	// What its settings hold until the user sets them: how hard the model thinks (none, low, medium or high), a provider of the profile by
-	// name, one of its models, and request fields as they are sent
-	Effort, Provider, Model string
-	Extra                   map[string]any
+	Name       string
+	Title      string
+	About      string
+	Order      int
+	Timeout    time.Duration
+	MinTimeout time.Duration
+	Inherit    string
+	Vision     bool
+	// Critical triggers immediate fallback to the next route on timeout rather than retrying.
+	Critical bool
+	Effort   string
+	Provider string
+	Model    string
+	Extra    map[string]any
 }
 
-// Words a helper task is named with
 var taskWord = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 
 func (t AuxiliaryTask) bind() (*binding, error) {
@@ -76,11 +69,11 @@ func (t AuxiliaryTask) bind() (*binding, error) {
 		return nil, err
 	}
 	if !taskWord.MatchString(name) {
-		return nil, fmt.Errorf("helper task %s is not named with lower case letters, digits, dashes and underscores", name)
+		return nil, fmt.Errorf("helper task %s must use lowercase letters, digits, dashes, or underscores", name)
 	}
 	extra, err := structOf(t.Extra)
 	if err != nil {
-		return nil, fmt.Errorf("the extra request fields for helper task %s are not a JSON object: %w", name, err)
+		return nil, fmt.Errorf("extra request fields for helper task %s must be a JSON object: %w", name, err)
 	}
 	spec := &protocolv1.AuxiliaryTask{Name: name, Title: t.Title, About: t.About, Order: count(t.Order), Inherit: t.Inherit, Vision: t.Vision,
 		Critical: t.Critical, Effort: t.Effort, Provider: t.Provider, Model: t.Model, Extra: extra}
@@ -95,55 +88,47 @@ func (t AuxiliaryTask) bind() (*binding, error) {
 	}}, nil
 }
 
-// Who says a message of a call of a helper task
+// Message roles for TaskMessage.
 const (
 	TaskSystem    = "system"
 	TaskUser      = "user"
 	TaskAssistant = "assistant"
 )
 
-// One call of a helper task
+// TaskCall configures a single Host.RunTask invocation.
 type TaskCall struct {
-	// Session of the profile the call is for, whose usage counts it. None for a call of the extension's own
-	SessionID string
-	Messages  []TaskMessage
-	// Most tokens of the answer, the model's own cap when zero
-	MaxTokens int
-	// How varied the answer is, from 0, the model's own when nil
+	SessionID   string
+	Messages    []TaskMessage
+	MaxTokens   int
 	Temperature *float64
-	// JSON schema object the answer follows, a structured answer. Text when nil
-	Schema map[string]any
-	// How hard the model thinks over the task's own effort, such as none for an answer at once. The task's own when nil
-	Effort *string
-	// Longest the call may take, 2 minutes when zero and 10 at most
+	Schema      map[string]any
+	Effort      *string
+	// Timeout limits call duration (default 2m, max 10m).
 	Timeout time.Duration
 }
 
-// One message of a call: who says it, TaskSystem, TaskUser (when empty) or TaskAssistant, what it says, and the pictures it is about
+// TaskMessage represents a single message in a helper task conversation.
 type TaskMessage struct {
 	Role   string
 	Text   string
 	Images []TaskImage
 }
 
-// A picture of a message: its type, such as image/png, and its bytes
+// TaskImage attaches raw image bytes with a MIME type to a TaskMessage.
 type TaskImage struct {
 	Mime string
 	Data []byte
 }
 
-// What a helper task answered: the text, why the model stopped, the provider and model that answered and what the call took
+// TaskReply contains the output, routing details, usage, and cost from Host.RunTask.
 type TaskReply struct {
 	Text, Finish, Provider, Model string
 	Usage                         TaskUsage
-	// Dollars the answer cost, nil where the price of its model is not known
-	Cost *float64
-	// Why the route tried first failed before another answered, empty when the first answered
-	FellBack string
+	Cost                          *float64
+	FellBack                      string
 }
 
-// Tokens a call took: those it was sent, those of them read from or written to the provider's cache, those it answered with, and those of
-// the answer the model thought with
+// TaskUsage tracks token counts for a model invocation.
 type TaskUsage struct {
 	Input, CacheRead, CacheWrite, Output, Reasoning int64
 }
@@ -151,7 +136,7 @@ type TaskUsage struct {
 func (h *host) RunTask(ctx context.Context, task string, call TaskCall) (TaskReply, error) {
 	schema, err := structOf(call.Schema)
 	if err != nil {
-		return TaskReply{}, fmt.Errorf("the answer schema is not a JSON object: %w", err)
+		return TaskReply{}, fmt.Errorf("answer schema must be a JSON object: %w", err)
 	}
 	request := &protocolv1.RunTask{Task: task, Session: call.SessionID, MaxTokens: count(call.MaxTokens), Temperature: call.Temperature,
 		Schema: schema, Effort: call.Effort}

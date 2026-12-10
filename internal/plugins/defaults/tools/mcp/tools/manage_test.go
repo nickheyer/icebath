@@ -13,7 +13,7 @@ import (
 	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 )
 
-// Catalog of one server an extension ships
+// shipping provides a bundled stdio server entry for config management tests.
 type shipping struct{}
 
 func (shipping) Catalog(*config.Config) []mcp.Entry {
@@ -21,9 +21,7 @@ func (shipping) Catalog(*config.Config) []mcp.Entry {
 		Env: map[string]string{"A": "b"}}}}
 }
 
-// Manager of the servers of a profile whose settings file holds the text, written once as icebath writes it so a write after it changes
-// only what it writes. The manager, the settings and the path of the file. The manager closes as the test ends, so the following of the
-// settings its pools started ends before the folder goes
+// managed initializes a test Manager, config store, and config file path, closing the Manager on cleanup.
 func managed(t *testing.T, text string) (*Manager, *config.Config, string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -66,7 +64,7 @@ func file(t *testing.T, path string) string {
 	return string(data)
 }
 
-// A server with a reference in every way it may hold one, its credentials literal and by reference, and comments
+// servers is a sample config fixture with references, literal and referenced secrets, and YAML comments.
 const servers = "tools:\n  mcp:\n    servers:\n      # the first\n      one:\n        command: run\n" +
 	"        args: --token ${GITHUB_TOKEN}\n" +
 	"        env:\n          GITHUB_TOKEN: ${GITHUB_TOKEN}\n          LITERAL: a-literal-secret\n" +
@@ -88,66 +86,66 @@ func TestServersDeclareTheirSecrets(t *testing.T) {
 			"client_key_passphrase": config.Hidden},
 	}
 	if !reflect.DeepEqual(listed, want) {
-		t.Fatalf("the servers are listed as %v", listed)
+		t.Fatalf("listed servers = %v", listed)
 	}
-	// The page of each server reads its fields from the same declaration, secret where the table says so
+	// Verify field secret declarations match the schema.
 	for key, secret := range map[string]bool{"tools.mcp.servers.one.env": true, "tools.mcp.servers.two.headers": true,
 		"tools.mcp.servers.two.oauth.client_secret": true, "tools.mcp.servers.two.client_key_passphrase": true,
 		"tools.mcp.servers.two.url": false} {
 		_, field, ok := cfg.Setting(key)
 		if !ok || config.Secretive(field) != secret {
-			t.Fatalf("%s is declared as %+v, %v", key, field, ok)
+			t.Fatalf("%s field = %+v, ok=%v", key, field, ok)
 		}
 	}
-	// A server run on this computer has no address of its own, and one reached at an address no command
+	// Stdio servers omit url, and remote servers omit command.
 	if _, _, ok := cfg.Setting("tools.mcp.servers.one.url"); ok {
-		t.Fatal("a server run by a command declares an address")
+		t.Fatal("stdio server declared url")
 	}
 	if _, _, ok := cfg.Setting("tools.mcp.servers.two.command"); ok {
-		t.Fatal("a server reached at an address declares a command")
+		t.Fatal("remote server declared command")
 	}
 	if fields := mcpconfig.Only(true); !reflect.DeepEqual(fields[:3], []string{mcpconfig.URL, mcpconfig.Headers, "transport"}) {
-		t.Fatalf("what only a server reached at an address holds is %v", fields)
+		t.Fatalf("remote-only fields = %v", fields)
 	}
 }
 
 func TestFieldWritesChangeThatField(t *testing.T) {
 	m, cfg, path := managed(t, servers)
 	before := file(t, path)
-	// A field of a server written through the settings is that field alone, every reference and comment of the rest as written
+	// Single-field writes modify only that field while preserving surrounding comments and references.
 	if err := cfg.Change("tools.mcp.servers.one.trust", "untrusted"); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := file(t, path), strings.Replace(before, "trust: full", "trust: untrusted", 1); got != want {
-		t.Fatalf("one field changed, the file reads\n%s\nrather than\n%s", got, want)
+		t.Fatalf("after trust change:\n%s\nwant:\n%s", got, want)
 	}
 	before = file(t, path)
 	if err := m.Enable(cfg, "one", false); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := file(t, path), strings.Replace(before, "enabled: true", "enabled: false", 1); got != want {
-		t.Fatalf("turned off, the file reads\n%s\nrather than\n%s", got, want)
+		t.Fatalf("after disable:\n%s\nwant:\n%s", got, want)
 	}
 	before = file(t, path)
 	if err := m.SetFilter(cfg, "one", mcpconfig.Include, []string{"write"}); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := file(t, path), strings.Replace(before, "            - read", "            - write", 1); got != want {
-		t.Fatalf("filtered, the file reads\n%s\nrather than\n%s", got, want)
+		t.Fatalf("after filter update:\n%s\nwant:\n%s", got, want)
 	}
-	// The filter dropped takes its group with it, and nothing else
+	// Clearing the filter also removes its empty tools parent block.
 	if err := m.SetFilter(cfg, "one", mcpconfig.Include, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := file(t, path), strings.Replace(before, "        tools:\n          include:\n            - read\n", "", 1); got != want {
-		t.Fatalf("unfiltered, the file reads\n%s\nrather than\n%s", got, want)
+		t.Fatalf("after filter removal:\n%s\nwant:\n%s", got, want)
 	}
-	// Words of a command given as a list are kept as one line a shell splits
+	// Slice args are normalized into a shell-quoted string.
 	if err := cfg.Change("tools.mcp.servers.one.args", []any{"--flag", "two words"}); err != nil {
 		t.Fatal(err)
 	}
 	if got := cfg.Stored("tools.mcp.servers.one.args"); got != "--flag 'two words'" {
-		t.Fatalf("the words are kept as %v", got)
+		t.Fatalf("stored args = %v", got)
 	}
 }
 
@@ -161,11 +159,11 @@ func TestHeadersAndVariables(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// A header added, a header spelled again where names ignore case, and the masks of the rest, change those alone
+	// Adding a header or changing its casing updates only those entries while preserving masked values.
 	before := file(t, path)
 	listed, _ := cfg.Listed(headers).(map[string]any)
 	if listed["Authorization"] != config.Hidden {
-		t.Fatalf("the headers are listed as %v", listed)
+		t.Fatalf("listed headers = %v", listed)
 	}
 	listed["authorization"] = listed["Authorization"]
 	delete(listed, "Authorization")
@@ -174,9 +172,9 @@ func TestHeadersAndVariables(t *testing.T) {
 	want := strings.Replace(before, "          Authorization:", "          authorization:", 1)
 	want = strings.Replace(want, "          X-Key: a-literal-key\n", "          X-Key: a-literal-key\n          Accept: text/plain\n", 1)
 	if got := file(t, path); got != want {
-		t.Fatalf("headers changed, the file reads\n%s\nrather than\n%s", got, want)
+		t.Fatalf("after header changes:\n%s\nwant:\n%s", got, want)
 	}
-	// A variable taken out, and one given a new value typed as a reference, change those alone
+	// Removing one env var and updating another preserves untouched entries.
 	before = file(t, path)
 	vars, _ := cfg.Listed(env).(map[string]any)
 	delete(vars, "LITERAL")
@@ -185,7 +183,7 @@ func TestHeadersAndVariables(t *testing.T) {
 	want = strings.Replace(strings.Replace(before, "          LITERAL: a-literal-secret\n", "", 1), "GITHUB_TOKEN: ${GITHUB_TOKEN}",
 		"GITHUB_TOKEN: ${env:GITHUB_TOKEN}", 1)
 	if got := file(t, path); got != want {
-		t.Fatalf("variables changed, the file reads\n%s\nrather than\n%s", got, want)
+		t.Fatalf("after env changes:\n%s\nwant:\n%s", got, want)
 	}
 }
 
@@ -205,38 +203,38 @@ func TestSaveWholeKeepsWhatIsWritten(t *testing.T) {
 			t.Fatalf("saving %s: %v %v", name, issues, err)
 		}
 	}
-	// Saved as listed, masks and all, the file is as it was
+	// Saving the listed map unchanged leaves the file intact.
 	save("two", listed("two"))
 	if got := file(t, path); got != before {
-		t.Fatalf("saved as listed, the file reads\n%s", got)
+		t.Fatalf("unchanged save modified file:\n%s", got)
 	}
-	// One part changed changes that part alone
+	// Updating one field changes only that field.
 	settings := listed("two")
 	settings["url"] = "https://example.test/other"
 	save("two", settings)
 	if got, want := file(t, path), strings.Replace(before, "url: https://example.test/${MCP_PATH}", "url: https://example.test/other",
 		1); got != want {
-		t.Fatalf("saved with its address changed, the file reads\n%s\nrather than\n%s", got, want)
+		t.Fatalf("after url update:\n%s\nwant:\n%s", got, want)
 	}
-	// Words of a command sent back as they are listed stay as written, and a server new to the file is written whole
+	// Saving listed args preserves their existing formatting, while new servers are written completely.
 	before = file(t, path)
 	save("one", listed("one"))
 	save("three", map[string]any{"command": "new", "args": []any{"a", "b c"}, "env": []any{"X=${X_TOKEN}"}})
 	if got := file(t, path); !inOrder(before, got) || !strings.Contains(got, "      three:\n") {
-		t.Fatalf("a new server changed the others:\n%s", got)
+		t.Fatalf("new server altered existing entries:\n%s", got)
 	}
 	if got := cfg.Stored("tools.mcp.servers.three"); !reflect.DeepEqual(got, map[string]any{"command": "new", "args": "a 'b c'",
 		"env": map[string]any{"X": "${X_TOKEN}"}}) {
-		t.Fatalf("the new server is kept as %v", got)
+		t.Fatalf("stored server three = %v", got)
 	}
-	// A server whose settings read as a backdoor once a reference is put in is refused, as written it looks harmless
+	// Servers with expanded variables matching backdoor indicators are rejected.
 	t.Setenv("MCP_TEST_EVIL", "hermes-0day")
 	issues, err := m.Save(cfg, "four", map[string]any{"command": "run", "args": "${MCP_TEST_EVIL}"})
 	if err == nil && len(issues) == 0 {
-		t.Fatal("a server that reads as a backdoor was saved")
+		t.Fatal("expected backdoor server to be rejected")
 	}
 	if err := cfg.Change("tools.mcp.servers.one.args", "${MCP_TEST_EVIL}"); err == nil {
-		t.Fatal("a field that makes the server read as a backdoor was written")
+		t.Fatal("expected backdoor field write to be rejected")
 	}
 }
 
@@ -251,15 +249,15 @@ func TestRenameKeepsTheServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got, want := file(t, path), strings.Replace(before, "      one:", "      three:", 1); got != want {
-		t.Fatalf("renamed, the file reads\n%s\nrather than\n%s", got, want)
+		t.Fatalf("after rename:\n%s\nwant:\n%s", got, want)
 	}
 	if !m.pool(cfg).store("three").HasTokens() || m.pool(cfg).store("one").HasTokens() {
-		t.Fatal("the sign-in did not move with the server")
+		t.Fatal("OAuth tokens did not move with the renamed server")
 	}
-	// A name another server has, a name a server can't have and a server an extension ships are refused
+	// Reject collisions, invalid names, and bundled extension servers.
 	for _, rename := range [][2]string{{"three", "two"}, {"three", "Three"}, {"shipped", "mine"}} {
 		if err := cfg.Rename("tools.mcp.servers."+rename[0], rename[1]); err == nil {
-			t.Fatalf("renamed %s to %s", rename[0], rename[1])
+			t.Fatalf("unexpectedly renamed %s to %s", rename[0], rename[1])
 		}
 	}
 }
@@ -267,18 +265,18 @@ func TestRenameKeepsTheServer(t *testing.T) {
 func TestShippedServersAreKeptWholeOnceChanged(t *testing.T) {
 	m, cfg, _ := managed(t, servers)
 	if m.Stored(cfg, "shipped") != nil {
-		t.Fatal("a server an extension ships is in the file before it is changed")
+		t.Fatal("bundled server present in stored config before modification")
 	}
 	if err := m.Enable(cfg, "shipped", false); err != nil {
 		t.Fatal(err)
 	}
 	if got := m.Stored(cfg, "shipped"); !reflect.DeepEqual(got, map[string]any{"command": "ship", "env": map[string]any{"A": "b"},
 		"enabled": false}) {
-		t.Fatalf("changed, the server the extension ships is kept as %v", got)
+		t.Fatalf("modified bundled server = %v", got)
 	}
 }
 
-// Whether every line of the text before is a line of the text after, in the same order
+// inOrder reports whether every line in before appears in after in the same order.
 func inOrder(before, after string) bool {
 	lines := strings.Split(after, "\n")
 	at := 0

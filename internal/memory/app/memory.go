@@ -25,7 +25,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// memoryPage is one profile's Memory page, with the state every view inside it reads.
+// memoryPage manages the Memory screen state and child views for a single profile.
 type memoryPage struct {
 	kit      *tui.Kit
 	service  memoryv1connect.MemoryServiceClient
@@ -38,17 +38,15 @@ type memoryPage struct {
 	state    *memoryv1.StateResponse
 	loaded   bool
 	err      error
-	// asked counts state read requests and heard is the number of the last answer taken. told is the number of the reread request that ends
-	// the busy note on the hub, or zero when no reread note shows
+	// asked/heard track monotonic load requests; told tracks the request ID holding the refresh busy notice.
 	asked, heard, told uint64
-	// note is the number of the busy note that a reread shows until told answers
+	// note is the active hub busy-notice ID cleared when told completes.
 	note int
-	// looking reports whether the next state read comes from a user who opened the waiting writes. That read marks the writes as seen
+	// looking marks the next State request to record that the user viewed pending writes.
 	looking bool
 }
 
-// memoryRow is one row on the first view: a notes file, the waiting writes, the no-service choice, a service, an option, or the advanced
-// options row with its cells
+// memoryRow represents a single row on the root Memory list.
 type memoryRow struct {
 	file     *memoryv1.Target
 	pending  bool
@@ -152,7 +150,7 @@ func (p *memoryPage) open(target string) tea.Cmd {
 	p.hub = hub
 	p.options = configapp.NewRows(p.kit, hub, p.settings, p.profile)
 	p.watch(p.root)
-	// The option rows join the state rows after the options load, and the page then reaches the opening target after both loads
+	// Load options after state so initial navigation runs once both are ready.
 	return tea.Batch(cmd, p.load(func() tea.Cmd { return p.options.Load(func() tea.Cmd { return p.reach(target) }) }))
 }
 
@@ -181,9 +179,7 @@ func (p *memoryPage) rows() []memoryRow {
 	return rows
 }
 
-// ownOptions returns the memory section options without the service options, which stay on the service pages. It also returns the
-// advanced options row and the action that opens that row. While the advanced options are few, they join the list and no advanced row
-// shows
+// ownOptions returns top-level memory settings (excluding per-service settings) and any collapsed advanced-options row.
 func (p *memoryPage) ownOptions() (shown []*configv1.Setting, advanced []string, open func() tea.Cmd) {
 	everyday, rare := p.options.Own(memoryconfig.Key)
 	if cells, open, ok := p.options.OwnAdvanced(memoryconfig.Key); ok {
@@ -204,16 +200,16 @@ func (p *memoryPage) cells(r memoryRow) []string {
 	case r.pending:
 		return []string{"Waiting", render.Dim(t.Glyphs.Forward, t), render.Warm(strs.Count(len(p.state.GetPending()), "change"), t)}
 	case r.none:
-		return []string{"Notes alone", p.kit.Mark(true, p.state.GetService() == ""), "No memory service"}
+		return []string{"Notes only", p.kit.Mark(true, p.state.GetService() == ""), "No memory service"}
 	case r.service != nil:
 		state := "Ready"
 		switch {
 		case r.service.GetName() == p.state.GetService() && r.service.GetLacks() != "":
-			state = render.Warm("Chosen, but it can't run", t)
+			state = render.Warm("Selected, but cannot run", t)
 		case r.service.GetName() == p.state.GetService():
 			state = render.Good("In use", t)
 		case r.service.GetLacks() != "":
-			state = render.Warm("Needs setting up", t)
+			state = render.Warm("Needs setup", t)
 		}
 		return []string{r.service.GetTitle(), p.kit.Mark(true, r.service.GetName() == p.state.GetService()), state}
 	case r.setting != nil:
@@ -263,8 +259,7 @@ func (p *memoryPage) hints(r memoryRow) []wm.Hint {
 	return p.options.Hints(r.setting)
 }
 
-// reach goes to the target given when the page opened: a file, the waiting writes, approving or dropping a waiting write, the approval
-// switch, or a service page
+// reach navigates to the initial subview or runs the action specified by target.
 func (p *memoryPage) reach(target string) tea.Cmd {
 	word, rest, _ := strings.Cut(strings.TrimSpace(target), " ")
 	rest = strings.TrimSpace(rest)
@@ -302,8 +297,7 @@ func (p *memoryPage) reach(target string) tea.Cmd {
 	return nil
 }
 
-// Reads the state, then draws every list again and runs then. An answer that comes after the answer to a read asked later is dropped, then
-// still running once the state is known. The option rows are read on their own, by what changes a setting
+// load fetches memory state asynchronously, ignores stale responses, and invokes then once state is available.
 func (p *memoryPage) load(then func() tea.Cmd) tea.Cmd {
 	p.asked++
 	at := p.asked
@@ -312,7 +306,7 @@ func (p *memoryPage) load(then func() tea.Cmd) tea.Cmd {
 	return tui.Async(func() func() tea.Cmd {
 		response, err := p.service.State(p.kit.Env.Ctx, request)
 		return func() tea.Cmd {
-			// A reread's busy note ends when it answers, and a note for other work started in the meantime stays
+			// Clear the refresh notice once its request completes, preserving notices from newer actions.
 			if p.told > 0 && at >= p.told {
 				p.told = 0
 				p.hub.Over(p.note)
@@ -331,7 +325,7 @@ func (p *memoryPage) load(then func() tea.Cmd) tea.Cmd {
 			p.views.Refresh()
 			switch {
 			case err != nil && p.options.Err() == nil:
-				// One toast says why the read failed, and failed option rows already raised it when they failed too
+				// Avoid a duplicate error toast if option loading already raised one.
 				return p.hub.Fail(lang.Reason(err))
 			case then == nil || err != nil:
 				return nil
@@ -341,9 +335,9 @@ func (p *memoryPage) load(then func() tea.Cmd) tea.Cmd {
 	})
 }
 
-// again reads the state and the option rows again when the user asks, with a busy note on the hub until the state answers.
+// again triggers a user-initiated refresh of memory state and settings.
 func (p *memoryPage) again() tea.Cmd {
-	p.note = p.hub.Busy("Reading memory again...")
+	p.note = p.hub.Busy("Refreshing memory...")
 	cmd := p.load(nil)
 	p.told = p.asked
 	return tea.Batch(cmd, p.options.Load(nil))
@@ -363,8 +357,7 @@ func (p *memoryPage) file(name string) *memoryv1.Target {
 	return nil
 }
 
-// entries shows a notes file's entries: each one whole as a row, changed with enter, removed with ctrl+d, and a new one added from the
-// last row.
+// entries opens the entry list for a built-in notes file.
 func (p *memoryPage) entries(name string) tea.Cmd {
 	t := p.kit.Env.Theme
 	title := memory.Title(name)
@@ -377,8 +370,7 @@ func (p *memoryPage) entries(name string) tea.Cmd {
 			})
 		})
 	}
-	// rows has the entry rows, each a whole entry on one line, made once for each notes read and each style and returned unchanged while
-	// neither changes, so long entries are not painted again while the list is drawn
+	// Cache formatted single-line entry rows per read generation and theme.
 	var rows [][]string
 	var made uint64
 	var look theme.ID
@@ -401,8 +393,7 @@ func (p *memoryPage) entries(name string) tea.Cmd {
 		Key:     Memory + ":" + name,
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		// The intro is the file's static description and the space used sits in the frame's trailer, so no row moves when the notes are
-		// read again
+		// Keep the static description in Intro and usage count in Status so rows never shift on reload.
 		Intro: func() []string { return []string{memory.About(name) + "."} },
 		Status: func() string {
 			file := p.file(name)
@@ -427,7 +418,7 @@ func (p *memoryPage) entries(name string) tea.Cmd {
 		Facts: func(i int) []render.Fact {
 			file := p.file(name)
 			path := render.Fact{Label: "File", Value: filepath.Clean(file.GetPath())}
-			// An entry has a write time only when its write record is kept
+			// Written timestamps are populated only when recorded in written.json.
 			if written := file.GetWritten(); i >= 0 && i < len(written) {
 				return []render.Fact{{Label: "Written", Value: strs.When(written[i].AsTime())}, path}
 			}
@@ -447,8 +438,8 @@ func (p *memoryPage) entries(name string) tea.Cmd {
 					return add()
 				}
 				entry := entries[i]
-				return p.kit.Ask(p.hub, "Change the entry", cards.Field{ID: "text", Label: "Entry", Value: entry, Required: true,
-					Help: "The new text. To drop the entry, remove it from the list instead."}, "Save", func(text string) tea.Cmd {
+				return p.kit.Ask(p.hub, "Edit entry", cards.Field{ID: "text", Label: "Entry", Value: entry, Required: true,
+					Help: "Updated entry text. To delete the entry, remove it from the list instead."}, "Save", func(text string) tea.Cmd {
 					return p.change("Saving...", func() (*memoryv1.ChangeResponse, error) {
 						return p.service.Edit(p.kit.Env.Ctx, &memoryv1.EditRequest{Profile: p.profile, Target: name, Entry: entry, Text: text})
 					})
@@ -475,7 +466,7 @@ func (p *memoryPage) entries(name string) tea.Cmd {
 	return p.hub.Push(view)
 }
 
-// change runs a notes change, shows its result message and reads the page again
+// change executes a note mutation RPC, shows the result message, and refreshes state.
 func (p *memoryPage) change(busy string, call func() (*memoryv1.ChangeResponse, error)) tea.Cmd {
 	p.hub.Busy(busy)
 	return tui.Call(p.hub, call, func(response *memoryv1.ChangeResponse) tea.Cmd {
@@ -483,7 +474,7 @@ func (p *memoryPage) change(busy string, call func() (*memoryv1.ChangeResponse, 
 	})
 }
 
-// The writes waiting for the user: approved on enter, dropped with ctrl+d
+// waiting opens the pending memory changes list for review, approval, or rejection.
 func (p *memoryPage) waiting() tea.Cmd {
 	t := p.kit.Env.Theme
 	view := cards.NewList(p.kit.Env, cards.ListSpec{
@@ -493,12 +484,10 @@ func (p *memoryPage) waiting() tea.Cmd {
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		Intro: func() []string {
-			// Approval decides the waiting changes: every unanswered change while it is on, and otherwise only an unrequested review's change
-			// or removal of an entry
 			if p.state.GetApproval() {
-				return []string{"The agent asks before it saves to memory, and unanswered changes wait here."}
+				return []string{"The agent requests approval before saving to memory; unanswered changes wait here."}
 			}
-			return []string{"The agent saves to memory without asking. Only unrequested reviews that change or remove an entry wait here."}
+			return []string{"The agent saves to memory without asking; only unrequested review edits or removals wait here."}
 		},
 		Columns: []render.Column{{}, {}, {}, {Flex: 1}},
 		Rows: func() [][]string {
@@ -520,7 +509,7 @@ func (p *memoryPage) waiting() tea.Cmd {
 			}
 			return facts
 		},
-		Empty: func() string { return "No waiting changes yet." },
+		Empty: func() string { return "No pending changes." },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 || i >= len(p.state.GetPending()) {
 				return []wm.Hint{}
@@ -540,7 +529,7 @@ func (p *memoryPage) waiting() tea.Cmd {
 					return nil
 				}
 				id := pending[i].GetId()
-				l.Confirm(cards.Question{Text: "Drop this change? Memory stays unchanged.", Verb: "Drop", Deletes: true}, func() tea.Cmd {
+				l.Confirm(cards.Question{Text: "Discard this change? Memory will remain unchanged.", Verb: "Discard", Deletes: true}, func() tea.Cmd {
 					return p.reject(id)
 				})
 				return nil
@@ -549,7 +538,7 @@ func (p *memoryPage) waiting() tea.Cmd {
 	})
 	view.ToggleDetail()
 	p.watch(view)
-	// The state is read again to show the current writes, and that read records for Doctor that the user saw the writes
+	// Refresh state and mark pending writes as seen for Doctor.
 	p.looking = true
 	return tea.Batch(p.hub.Push(view), p.load(nil))
 }
@@ -572,29 +561,29 @@ func (p *memoryPage) reject(id string) tea.Cmd {
 	})
 }
 
-// Turns asking before saving on or off
+// approval toggles memory.write_approval for the profile.
 func (p *memoryPage) approval(on bool) tea.Cmd {
 	p.hub.Busy("Saving...")
 	return tui.Call(p.hub, func() (*configv1.SetResponse, error) {
 		return p.settings.Set(p.kit.Env.Ctx, &configv1.SetRequest{Profile: p.profile, Key: memoryconfig.WriteApproval, Value: strconv.FormatBool(on)})
 	}, func(*configv1.SetResponse) tea.Cmd {
-		note := "The agent saves to memory without asking."
+		note := "The agent will save to memory without asking."
 		if on {
-			note = "The agent asks before it saves to memory."
+			note = "The agent will ask before saving to memory."
 		}
 		return tea.Batch(p.hub.Done(note), p.load(nil), p.options.Load(nil))
 	})
 }
 
-// choose switches to the service, or to the notes only when name is empty, and reports the change.
+// choose updates memory.service to name (or "" for built-in notes only).
 func (p *memoryPage) choose(name string) tea.Cmd {
 	p.hub.Busy("Saving...")
 	return tui.Call(p.hub, func() (*configv1.SetResponse, error) {
 		return p.settings.Set(p.kit.Env.Ctx, &configv1.SetRequest{Profile: p.profile, Key: memoryconfig.Service, Value: strconv.Quote(name)})
 	}, func(*configv1.SetResponse) tea.Cmd {
-		note := "The agent keeps only its notes, starting with the next session."
+		note := "Notes only will be used starting with the next session."
 		if s := p.find(name); s != nil {
-			note = s.GetTitle() + " is the agent's memory service starting with the next session."
+			note = s.GetTitle() + " will be used starting with the next session."
 		}
 		return tea.Batch(p.hub.Done(note), p.load(nil), p.options.Load(nil))
 	})
@@ -609,8 +598,7 @@ func (p *memoryPage) find(name string) *memoryv1.Service {
 	return nil
 }
 
-// serviceRow is one row on a service page: installing the service program, using the service, an option, or the advanced options row
-// with its cells
+// serviceRow represents a row on an external memory service detail page.
 type serviceRow struct {
 	install  bool
 	use      bool
@@ -634,7 +622,7 @@ func (p *memoryPage) servicePage(name string) tea.Cmd {
 		Key:     Memory + ":" + name,
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		// The service's state sits in the frame's trailer, so no row moves when it changes
+		// Keep the dynamic status in the frame footer so rows never shift on update.
 		Intro: func() []string { return []string{strs.Full(s.GetAbout())} },
 		Status: func() string {
 			now := p.find(name)
@@ -642,11 +630,11 @@ func (p *memoryPage) servicePage(name string) tea.Cmd {
 			case now == nil:
 				return ""
 			case now.GetName() == p.state.GetService() && now.GetLacks() != "":
-				return "Chosen, but it can't run"
+				return "Selected, but cannot run"
 			case now.GetName() == p.state.GetService():
 				return "In use"
 			case now.GetLacks() != "":
-				return "Needs setting up"
+				return "Needs setup"
 			}
 			return "Ready"
 		},
@@ -677,9 +665,9 @@ func (p *memoryPage) servicePage(name string) tea.Cmd {
 		Detail: func(i int) []string {
 			switch r := shown[i]; {
 			case r.install:
-				return []string{s.GetTitle() + " runs the program " + s.GetProgram() + ". Programs installs it."}
+				return []string{s.GetTitle() + " requires " + s.GetProgram() + ", which can be installed from Programs."}
 			case r.use:
-				return []string{"Use " + s.GetTitle() + " alongside the agent's notes, starting with the next session."}
+				return []string{"Use " + s.GetTitle() + " alongside local notes, starting with the next session."}
 			case r.setting != nil:
 				return p.options.Detail(r.setting)
 			}
@@ -691,7 +679,7 @@ func (p *memoryPage) servicePage(name string) tea.Cmd {
 			}
 			return p.options.Facts(shown[i].setting)
 		},
-		Empty: func() string { return tui.Waiting(p.loaded, p.err, "There is no memory service "+s.GetTitle()+".") },
+		Empty: func() string { return tui.Waiting(p.loaded, p.err, "Memory service "+s.GetTitle()+" was not found.") },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 || i >= len(shown) {
 				return nil
@@ -756,8 +744,7 @@ func (p *memoryPage) serviceRows(name string) []serviceRow {
 	return rows
 }
 
-// serviceOptions returns the options in the service's own section, the advanced options row and the action that opens that row. While
-// the advanced options are few, they join the list and no advanced row shows
+// serviceOptions returns the service's primary settings and any collapsed advanced-options row.
 func (p *memoryPage) serviceOptions(name string) (shown []*configv1.Setting, advanced []string, open func() tea.Cmd) {
 	section := memoryconfig.Section(name)
 	everyday, rare := p.options.Own(section)
@@ -767,8 +754,7 @@ func (p *memoryPage) serviceOptions(name string) (shown []*configv1.Setting, adv
 	return append(everyday, rare...), nil, nil
 }
 
-// use switches to the service. A service that lacks its API key asks for the key first in a one-step job, which saves the key and the
-// choice only after the user types the key
+// use activates the service, prompting first for a missing API key if required.
 func (p *memoryPage) use(name string) tea.Cmd {
 	s := p.find(name)
 	if s == nil {
@@ -794,7 +780,7 @@ func (p *memoryPage) use(name string) tea.Cmd {
 				}
 				return p.settings.Set(ctx, &configv1.SetRequest{Profile: p.profile, Key: memoryconfig.Service, Value: strconv.Quote(name)})
 			}, func(*configv1.SetResponse) tea.Cmd {
-				return tea.Batch(p.hub.Done(s.GetTitle()+" is the agent's memory service starting with the next session."), f.End(), p.load(nil),
+				return tea.Batch(p.hub.Done(s.GetTitle()+" will be used starting with the next session."), f.End(), p.load(nil),
 					p.options.Load(nil))
 			})
 		})
@@ -810,7 +796,7 @@ func (p *memoryPage) secret(s *memoryv1.Service) *configv1.Setting {
 	return nil
 }
 
-// memoryPages returns the Memory pages that a Settings search finds: the two files, the waiting writes and a page for each service
+// memoryPages returns searchable Settings subpages for notes, pending changes, and registered services.
 func memoryPages(kit *tui.Kit, service memoryv1connect.MemoryServiceClient, name string) []tui.Page {
 	pages := []tui.Page{
 		{Title: memory.Title(memory.Notes), About: memory.About(memory.Notes), Words: "MEMORY.md entries", Argument: "notes"},
@@ -822,13 +808,13 @@ func memoryPages(kit *tui.Kit, service memoryv1connect.MemoryServiceClient, name
 		return pages
 	}
 	for _, s := range state.GetServices() {
-		pages = append(pages, tui.Page{Title: s.GetTitle(), About: "A service that remembers for the agent", Words: s.GetName() + " " + s.GetAbout(),
+		pages = append(pages, tui.Page{Title: s.GetTitle(), About: "External memory service", Words: s.GetName() + " " + s.GetAbout(),
 			Argument: s.GetName(), Keys: []string{memoryconfig.Section(s.GetName()) + "."}})
 	}
 	return pages
 }
 
-// origin returns who asked for a staged write, in words.
+// origin returns the display label for who initiated a staged write.
 func origin(name string) string {
 	if name == memory.OriginReview {
 		return "Review"
@@ -836,8 +822,7 @@ func origin(name string) string {
 	return "Agent"
 }
 
-// headline returns what a waiting write does, in a few words: whether its one change adds, removes or changes an entry, or how many
-// changes it has. The detail pane shows every change whole.
+// headline summarizes a staged write for the pending list; full details appear in the detail pane.
 func headline(changes []*memoryv1.Change) string {
 	switch {
 	case len(changes) == 0:
@@ -852,7 +837,7 @@ func headline(changes []*memoryv1.Change) string {
 	return "Changes an entry"
 }
 
-// changeFacts returns a waiting change's labeled values: the entry it adds or removes, or the entry now and then.
+// changeFacts builds detail-pane facts showing the before and after text of a pending change.
 func changeFacts(change *memoryv1.Change) []render.Fact {
 	switch {
 	case change.GetBefore() == "":

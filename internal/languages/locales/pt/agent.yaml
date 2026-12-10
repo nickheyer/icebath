@@ -1,14 +1,13 @@
-# Portuguese words of the agent server: refused messages, the answers of /continue and the notice of a filtered message
-"A reply in this session was cut off when icebath stopped, so the session waits for you. Send /continue to pick the reply up where it stopped, or /discard to drop it.": "Uma resposta deste chat foi cortada quando o icebath parou, então o chat está esperando por você. Envie /continue para retomar a resposta de onde parou, ou /discard para descartá-la."
-"%s Send it again once the session catches up.": "%s Envie-a de novo quando o chat tiver colocado tudo em dia."
-"This session already has %d message waiting for its turn, so this one was not queued. ⟨plural⟩ This session already has %d messages waiting for their turns, so this one was not queued.":
-  one: "Este chat já tem %d mensagem esperando a vez, então esta não entrou na fila."
-  other: "Este chat já tem %d mensagens esperando a vez, então esta não entrou na fila."
-"The session is busy with another turn or a summary, so this message did not run. Send it again once that finishes.": "O chat está ocupado com outra resposta ou um resumo, então esta mensagem não foi processada. Envie-a de novo quando isso terminar."
+"A reply in this session was interrupted when icebath stopped. Send /continue to resume or /discard to drop it.": "Uma resposta nesta sessão foi interrompida quando o icebath parou. Envie /continue para retomá-la ou /discard para descartá-la."
+"%s Try again once the current turn finishes.": "%s Tente novamente assim que o turno atual terminar."
+"This session already has %d queued message, so this message was not queued. ⟨plural⟩ This session already has %d queued messages, so this message was not queued.":
+  one: "Esta sessão já tem %d mensagem na fila, portanto esta mensagem não foi enfileirada."
+  other: "Esta sessão já tem %d mensagens na fila, portanto esta mensagem não foi enfileirada."
+"The session is busy with another turn or summary, so this message did not run. Try again once it finishes.": "A sessão está ocupada com outro turno ou resumo, portanto esta mensagem não foi processada. Tente novamente assim que terminar."
 "Couldn't resume the interrupted reply: %w": "Não foi possível retomar a resposta interrompida: %w"
 "The interrupted reply is already resuming.": "A resposta interrompida já está sendo retomada."
-"This session has no interrupted reply to resume.": "Este chat não tem nenhuma resposta interrompida para retomar."
+"This session has no interrupted reply to resume.": "Esta sessão não tem nenhuma resposta interrompida para retomar."
 "Resuming the interrupted reply.": "Retomando a resposta interrompida."
 "The room refused this message: %s.": "A sala recusou esta mensagem: %s."
-"The room could not check that its member may still answer, so the message did not run. %s": "A sala não conseguiu verificar se o seu membro ainda pode responder, então a mensagem não foi processada. %s"
-"notice:content_refused:text": "O filtro de segurança do provedor recusou esta mensagem, então o modelo não a vê mais. Tente um pedido diferente."
+"Could not verify whether the room member is still allowed to reply, so the message did not run. %s": "Não foi possível verificar se o membro da sala ainda tem permissão para responder, portanto a mensagem não foi processada. %s"
+"notice:content_refused:text": "O filtro de segurança do provedor recusou esta mensagem, portanto o modelo não a vê mais. Tente uma solicitação diferente."

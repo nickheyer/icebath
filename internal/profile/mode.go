@@ -17,22 +17,19 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// Progress lease a walk handing folders to an owner takes from the startup watchdog before it starts, renewed every handRenew entries it
-// visits, so a walk that moves on keeps its lease and one stuck on a single entry loses it
+// Startup watchdog lease duration and renewal interval for directory ownership walks.
 const (
 	handLease = 15 * time.Minute
 	handRenew = 4096
 )
 
-// Phases of the start those walks lease under, as the watchdog's dump names them: the data volume of the container image handed to its
-// account, and the settings folder given to the owner ICEBATH_UID names
+// Startup watchdog phase names for container volume and home directory ownership transfers.
 const (
 	volumePhase = "container_volume"
 	ownerPhase  = "home_owner"
 )
 
-// What this process and the system say of the home: its variables, the user's folders, the working folder, the system, the container and
-// the image, the package manager that keeps the install, the user it runs as and the owner of the folder as it stands
+// facts collects environment and filesystem metadata needed to resolve the icebath home policy.
 func facts(managed, folder string, imaged bool) home.Facts {
 	user, _ := os.UserHomeDir()
 	configured, _ := os.UserConfigDir()
@@ -47,8 +44,7 @@ func facts(managed, folder string, imaged bool) home.Facts {
 	return f
 }
 
-// How the home stands for the settings, worked out now: the folder of icebath's settings and profiles, the mode its folders are made with
-// and who they are given to, and what of the variables is not taken, in words
+// Settled resolves the active home directory, permissions, and ownership policy for cfg.
 func Settled(cfg *config.Config) home.Home {
 	h, err := home.Resolve(facts(cfg.ManagedSystem(), cfg.Dir(), imaged()))
 	if err != nil {
@@ -57,9 +53,7 @@ func Settled(cfg *config.Config) home.Home {
 	return h
 }
 
-// The folders of the settings folder whose mode and owner the home decides: the settings folder, the folder of the profiles, each
-// profile's folder, and the folders right below each, as alpha made a home and its standard folders. Never what a link at or below the
-// settings folder leads to
+// folders lists the icebath root, profiles directory, profile directories, and their immediate subdirectories, excluding symlinks below root.
 func folders(root string) []string {
 	if operatorLinked(root, root) {
 		return nil
@@ -93,8 +87,7 @@ func folders(root string) []string {
 	return append(out, profiles...)
 }
 
-// Puts the home's mode on the folder and, for a process running as root, gives it to the home's owner: never through a link, nothing for
-// what is no folder. true when it changed anything
+// secure applies the resolved mode and (when running as root) ownership to dir without following symlinks.
 func secure(h home.Home, dir string) (bool, error) {
 	info, err := os.Lstat(dir)
 	if err != nil || !info.IsDir() {
@@ -119,13 +112,13 @@ func secure(h home.Home, dir string) (bool, error) {
 	return changed, nil
 }
 
-// Whether a folder's mode is not the one the home makes folders with: its permission, set-user, set-group and sticky bits
+// Unlike reports whether mode differs from h.Mode in permission, setuid, setgid, or sticky bits.
 func Unlike(h home.Home, mode fs.FileMode) bool {
 	kept := fs.ModePerm | fs.ModeSetuid | fs.ModeSetgid | fs.ModeSticky
 	return mode&kept != h.Mode&kept
 }
 
-// Folders of the settings folder whose mode is not the home's, at most the count given, for the doctor to name
+// Unsettled returns up to most directories under cfg with permissions differing from the resolved home mode.
 func Unsettled(cfg *config.Config, most int) []string {
 	h := Settled(cfg)
 	if h.Kept != "" {
@@ -143,9 +136,7 @@ func Unsettled(cfg *config.Config, most int) []string {
 	return out
 }
 
-// Puts the home in force on the folders of the settings folder: each gets the mode, and a process running as root that the home names an
-// owner for gives them, and what is below them, to it, under a progress lease of the startup watchdog given, nil for none. How many
-// folders changed, and what went wrong, a sentence each
+// Settle applies the resolved directory permissions and ownership across the home tree, returning the count changed and any errors.
 func Settle(cfg *config.Config, lease *launch.Startup) (int, []string) {
 	h := Settled(cfg)
 	changed := 0
@@ -153,7 +144,7 @@ func Settle(cfg *config.Config, lease *launch.Startup) (int, []string) {
 	for _, dir := range folders(cfg.Dir()) {
 		did, err := secure(h, dir)
 		if err != nil {
-			problems = append(problems, "The folder "+dir+" did not take the mode or the owner the home asks: "+err.Error()+".")
+			problems = append(problems, "Failed to update permissions or ownership on "+dir+": "+err.Error()+".")
 			continue
 		}
 		if did {
@@ -164,26 +155,24 @@ func Settle(cfg *config.Config, lease *launch.Startup) (int, []string) {
 		given, left, err := give(cfg.Dir(), h.UID, h.GID, lease)
 		switch {
 		case err != nil:
-			problems = append(problems, "The files in "+cfg.Dir()+" could not be given to their configured owner ("+h.By+"): "+err.Error())
+			problems = append(problems, "Failed to transfer file ownership in "+cfg.Dir()+" to configured owner ("+h.By+"): "+err.Error())
 		case left != "":
 			problems = append(problems, "In "+cfg.Dir()+", "+left)
 		}
 		changed += given
 	}
-	// An elevated run of Windows gives the user back the folders, so what it makes below them, which they pass on, the user unelevated
-	// can still use
+	// When elevated on Windows, grant ownership back so unelevated runs can still access these directories.
 	if fsx.Elevated() {
 		for _, dir := range folders(cfg.Dir()) {
 			if err := fsx.Give(dir); err != nil {
-				problems = append(problems, "The folder "+dir+" was not given back to your user from this run as administrator: "+err.Error())
+				problems = append(problems, "Failed to grant directory ownership for "+dir+" back to your user from administrator run: "+err.Error())
 			}
 		}
 	}
 	return changed, problems
 }
 
-// Works out the home as the settings are loaded and puts it in force on the folders, what of the variables is not taken said in the log.
-// The walk that gives the folder to its owner leases the startup watchdog the context carries
+// settle resolves and applies directory permissions and ownership on load, logging any warnings or changes.
 func (p *Profiles) settle(ctx context.Context) {
 	h := Settled(p.config)
 	for _, refused := range h.Refused {
@@ -194,11 +183,11 @@ func (p *Profiles) settle(ctx context.Context) {
 		log.Warn().Msg(problem)
 	}
 	if changed > 0 {
-		log.Info().Int("entries", changed).Str("mode", home.Octal(h.Mode)).Msg("The icebath folders were set to the configured mode and owner")
+		log.Info().Int("entries", changed).Str("mode", home.Octal(h.Mode)).Msg("Applied configured permissions and ownership to icebath directories")
 	}
 }
 
-// Puts the home in force on the folder of a profile made, imported or installed, and on the folders right below it
+// secureProfile applies home permissions, group sharing, and ownership to a newly created, imported, or installed profile directory.
 func (p *Profiles) secureProfile(name string) {
 	h := Settled(p.config)
 	dir := p.config.ProfileDir(name)
@@ -215,22 +204,22 @@ func (p *Profiles) secureProfile(name string) {
 		if operatorLinked(root, path) {
 			continue
 		}
-		// The profile's own folders are icebath's to make group-shared in a home a package manager keeps, the folder of the profiles is not
+		// Apply group-shared permissions inside managed homes to the profile's own directories, not the parent profiles directory.
 		if path != paths[0] {
 			if err := shareMade(h, path); err != nil {
-				log.Warn().Err(err).Str("folder", path).Msg("A profile folder could not be shared with the group of the managed install")
+				log.Warn().Err(err).Str("folder", path).Msg("Failed to set group-shared permissions on profile directory")
 			}
 		}
 		if _, err := secure(h, path); err != nil {
-			log.Warn().Err(err).Str("folder", path).Msg("A profile folder could not be set to the configured mode or owner")
+			log.Warn().Err(err).Str("folder", path).Msg("Failed to set configured permissions or ownership on profile directory")
 		}
 		if err := fsx.Give(path); err != nil {
-			log.Warn().Err(err).Str("folder", path).Msg("A profile folder created by an administrator run was not given back to the user")
+			log.Warn().Err(err).Str("folder", path).Msg("Failed to grant ownership of administrator-created profile directory to user")
 		}
 	}
 	if !operatorLinked(root, dir) && h.Owned() && os.Geteuid() == 0 {
 		if _, left, err := give(dir, h.UID, h.GID, nil); err != nil || left != "" {
-			log.Warn().Err(err).Str("left", left).Str("folder", dir).Msg("A profile folder's files could not all be given to its owner")
+			log.Warn().Err(err).Str("left", left).Str("folder", dir).Msg("Some files in profile directory could not be transferred to owner")
 		}
 	}
 }

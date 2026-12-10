@@ -7,11 +7,10 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
-// Source a trusted project's skills are scanned as
+// projectSource is the scan source identifier for project-local skills.
 const projectSource = "project-local"
 
-// Whether a trusted project's skill is held back: scanned as dangerous, or the scan failed, which holds it back too. Without a scanner
-// the user's trust in the project is what lets its skills load
+// quarantined reports whether a trusted project skill is blocked by a dangerous verdict or scan failure.
 func (s *Scope) quarantined(skillMD string) bool {
 	scanner, ok := capability[Scanner](s.registry)
 	if !ok {
@@ -22,19 +21,19 @@ func (s *Scope) quarantined(skillMD string) bool {
 	switch {
 	case err != nil:
 		if s.registry.first("scan failed\x00" + dir) {
-			log.Warn().Str("skill", dir).AnErr("err", err).Msg("skills: a project skill could not be scanned, so it is held back")
+			log.Warn().Str("skill", dir).AnErr("err", err).Msg("skills: project skill scan failed, quarantining skill")
 		}
 		return true
 	case verdict.Level == "dangerous":
 		if s.registry.first("quarantined\x00" + dir) {
-			log.Warn().Str("skill", dir).Str("reason", verdict.Reason).Msg("skills: a project skill scanned as dangerous is held back")
+			log.Warn().Str("skill", dir).Str("reason", verdict.Reason).Msg("skills: dangerous project skill quarantined")
 		}
 		return true
 	}
 	return false
 }
 
-// The SKILL.md files of a trusted project that are not held back
+// unquarantined filters files to project skills that pass the security scan.
 func (s *Scope) unquarantined(files []string) []string {
 	var out []string
 	for _, skillMD := range files {

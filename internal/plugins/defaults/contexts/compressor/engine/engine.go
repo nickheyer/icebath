@@ -22,13 +22,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Aux task the summaries run as, and its setting of the context window of its model, when what icebath knows of it is wrong
+// Auxiliary task identifier and context window override setting key for summarization.
 const (
 	Task      = "compression"
 	AuxWindow = "context_length"
 )
 
-// Summaries prepared in the background at once, over every session
+// preparedPasses caps concurrent background summary preparation across all sessions.
 const preparedPasses = 2
 
 type kinds struct {
@@ -46,7 +46,7 @@ func (k kinds) Kinds() []contexts.Kind {
 		New: func() contexts.Engine { return &compressor{slots: k.slots, limits: k.limits} }}}
 }
 
-// Settings the compressor follows, as the session's profile sets them
+// settings stores resolved compression configuration for the bound profile.
 type settings struct {
 	enabled         bool
 	threshold       float64
@@ -96,7 +96,7 @@ func read(cfg *config.Config) settings {
 	if s.tailMode != contextsconfig.TailLegacy {
 		s.tailMode = contextsconfig.TailLean
 	}
-	// The base leaves the shares inside the table as written, so each is held to the declared field's bounds here
+	// Validate per-model thresholds against the setting schema because raw table values are not pre-clamped.
 	var share config.Setting
 	if _, table, _ := cfg.Setting(contextsconfig.ModelThresholds); table.Entry != nil && len(table.Entry.Fields) == 1 {
 		share = table.Entry.Fields[0]
@@ -111,14 +111,13 @@ func read(cfg *config.Config) settings {
 		}
 	}
 	if s.checkpoint && s.micro {
-		log.Warn().Msg("compression.checkpoint_required is enabled: post-turn micro-compaction is disabled for this agent so every lossy " +
-			"rewrite passes through the checkpoint-gated compressor.")
+		log.Warn().Msg("compression.checkpoint_required is enabled: disabling post-turn micro-compaction so lossy rewrites go through checkpoint-gated compression.")
 		s.micro = false
 	}
 	return s
 }
 
-// Built in context engine: prunes old tool results, keeps the head and the tail and summarises the middle
+// compressor is the built-in context engine that prunes tool results, preserves head/tail windows, and summarizes middle turns.
 type compressor struct {
 	contexts.Base
 	mu sync.Mutex
@@ -130,51 +129,50 @@ type compressor struct {
 	bound   bool
 	window  int
 	reserve int
-	// start is the window share that the model's provider declares, which replaces the Start at setting. announced is the Provider start
-	// change that this engine last checked against the profile's notices.
+	// start is the provider-declared compaction threshold fraction; announced tracks the last notified Provider start change.
 	start     float64
 	announced startChange
 
-	// Trigger share after the per model table, then after the floor of small windows, and the trigger and budgets in tokens
+	// Computed compaction threshold and token budgets.
 	basePercent float64
 	percent     float64
 	threshold   int
 	tailBudget  int
 	maxSummary  int
-	// Window of the summarising model when it is below the trigger, which then holds the trigger down
+	// auxCeiling caps threshold when the summary model's context window is smaller.
 	auxCeiling int
 
-	// Prompt and output of the newest call as the provider counted them, -1 for the prompt right after a compaction
+	// Provider-reported token counts from the most recent request (-1 immediately after compaction).
 	lastPrompt     int
 	lastCompletion int
 	lastReal       int
-	// Rough size the transcript had right after the last compaction, and whether the provider's count of it is still awaited
+	// Estimated post-compaction size and whether the next provider usage count is pending.
 	roughAfter   contexts.Sized
 	awaitingReal bool
 	omitsUsage   bool
-	// The next real count is the first after a compaction, which tells whether it cleared the trigger
+	// verify marks that the next real prompt count should be checked against threshold.
 	verify       bool
 	compressions int
 	savings      float64
 
-	// Body of the summary the next one updates, and whether the summarised region held a turn of the user
+	// Previous summary body and whether the compacted region contained user turns.
 	previous string
 	hasUser  *bool
-	// The configured summarising model failed, so summaries run on the main model until one succeeds
+	// fallenBack routes summaries to the main model after an auxiliary model failure.
 	fallenBack bool
 	lastError  string
-	// Summarising model that failed while the main model stood in, and how
+	// Failed auxiliary model and error recorded when falling back to the main model.
 	auxFailedModel string
 	auxFailure     string
 	lastAuxModel   string
-	// When the summary being built started, which the time to its call is counted from
+	// Timestamp when summary prompt construction started.
 	building time.Time
 
 	timeoutFailures    int
 	truncationFailures int
 	overloadAborts     int
 	overloadDegraded   bool
-	// Failures of the summary that abort a compression whatever the settings say
+	// Terminal summary failures that abort compression regardless of abortOnFailure.
 	terminal map[string]bool
 
 	cooldownUntil    time.Time
@@ -187,7 +185,7 @@ type compressor struct {
 	fallbackStreak   int
 	probeAt          time.Time
 
-	// Outcome of the last attempt
+	// Outcome fields for the most recent Compress attempt.
 	aborted         bool
 	feasibilitySkip bool
 	fallbackUsed    bool
@@ -196,38 +194,35 @@ type compressor struct {
 	aggressive      bool
 
 	pruneRearm contexts.Sized
-	// Early trim runway the last prune moves to once its messages are stored, 0 while no prune waits
+	// pendingRearm stores the computed prune rearm threshold until the pruned transcript is persisted.
 	pendingRearm contexts.Sized
-	// Early trim runway before the attempt, put back when its result is not stored
+	// rearmBefore saves pruneRearm for rollback if a compaction fails or is rejected.
 	rearmBefore contexts.Sized
 	reclaimed   string
-	// Whether the summarising model was checked to take what the trigger lets through, and the last thing told of it
+	// Feasibility check state and last deduplicated user notice.
 	feasible bool
 	told     string
-	// The check of the summarising model running, closed once it ended, nil when none runs, and the end of the caller that started it. probe
-	// counts the routes the engine was bound to and the checks given up, so a check of a route the engine left takes no effect
+	// In-flight feasibility check signal, starter cancellation channel, and generation counter.
 	probing chan struct{}
 	prober  <-chan struct{}
 	probe   uint64
 
-	// Generation of the newest compression attempt, which each Compress claims. An attempt whose context ended or that a later one took
-	// the place of writes nothing more
+	// Attempt generation counter incremented on each Compress or End call.
 	attempt uint64
-	// Times the engine took what another engine stored or another session holds, which a snapshot taken before puts back only in part
+	// Rebase counter incremented on session/route switches and external compactions.
 	rebased uint64
-	// Local changes of each value the session keeps in the store, store writes queued in order and whether a caller runs them, and notices
-	// for the user told once the lock is let go
+	// Per-durable mutation counters, queued store effects, drain state, and queued notices.
 	changed  [durables]uint64
 	effects  []*effect
 	draining bool
 	notices  []string
 
 	env *contexts.Env
-	// The counter of the bound session, a counterHolder
+	// Atomic counterHolder for lock-free token and image cost reads.
 	counting atomic.Value
-	// Slots of the summaries prepared in the background, shared by every session
+	// Shared concurrency semaphore for background prepared summaries.
 	slots chan struct{}
-	// Bounds of the engine's waits (bounds)
+	// Timeout and backoff bounds.
 	limits   limits
 	micro    microState
 	prepared *preparedState
@@ -243,7 +238,7 @@ func (c *compressor) Bind(env *contexts.Env) {
 	c.env, c.notify = env, env.Notify
 	c.counting.Store(counterHolder{counter: env.Tokens, image: env.Image})
 	if changed {
-		// A check of the summarising model that runs for the route left takes no effect
+		// Invalidate any in-flight feasibility check for the previous route.
 		c.auxCeiling, c.feasible = 0, false
 		c.probe++
 	}
@@ -253,7 +248,7 @@ func (c *compressor) Bind(env *contexts.Env) {
 		c.rebudget()
 		notice = c.announce()
 	}
-	// What a new route starts over is stored for the session bound now, never for the one left
+	// Switch store and session before resetting route-scoped guards so resets apply to the new session.
 	if sessionChanged {
 		c.store, c.session = env.Store, env.Session
 	}
@@ -308,7 +303,7 @@ func routeKey(route provider.Route) string {
 	return strings.Join([]string{route.Provider, route.Model, strings.TrimRight(route.BaseURL, "/"), string(route.Mode)}, "\x00")
 }
 
-// Derives the trigger and the budgets from the window, the model's share and the caps
+// rebudget recalculates threshold, tailBudget, and maxSummary from the current window and settings.
 func (c *compressor) rebudget() {
 	c.basePercent = c.sharePercent(true)
 	c.percent = effectivePercent(c.window, c.basePercent)
@@ -318,7 +313,7 @@ func (c *compressor) rebudget() {
 	c.logInit()
 }
 
-// Configured cap of the trigger held to the window, 0 for none
+// cap returns the configured token threshold clamped to window, or 0 if unset.
 func (c *compressor) cap() int {
 	if c.s.thresholdTokens <= 0 {
 		return 0
@@ -342,7 +337,7 @@ func orNone(s string) string {
 	return s
 }
 
-// Protected tail budget: a clamped window of the recency in lean mode, a share of the trigger otherwise
+// computeTailBudget returns the protected tail token budget, clamped to tailMaxContextFraction of window.
 func (c *compressor) computeTailBudget() int {
 	budget := int(float64(c.threshold) * c.s.targetRatio)
 	if c.s.tailMode == contextsconfig.TailLean {
@@ -357,8 +352,7 @@ func (c *compressor) computeTailBudget() int {
 func (c *compressor) Observe(usage *provider.Usage) bool {
 	c.mu.Lock()
 	if usage == nil {
-		// No count can judge the compaction before, so its verdict is settled as a reply with usage settles it: later counts are not
-		// charged to it, and the estimate no longer waits on a count
+		// Without usage data, clear pending verification so later estimates do not wait on a missing count.
 		if c.awaitingReal || c.verify {
 			c.lastPrompt, c.lastCompletion = 0, 0
 			c.verify, c.awaitingReal = false, false
@@ -379,8 +373,7 @@ func (c *compressor) Observe(usage *provider.Usage) bool {
 	return cleared
 }
 
-// Pairs the provider's count with the verdict of the last compaction: one that left the request over the trigger strikes the guard
-// against compressions that can't help, one under it clears the strikes
+// realVerdict checks the provider prompt count against threshold and updates the ineffective-compaction counter.
 func (c *compressor) realVerdict() {
 	if c.lastPrompt <= 0 {
 		return
@@ -423,13 +416,13 @@ func (c *compressor) Defer(tokens int) bool {
 }
 
 func (c *compressor) Due(ctx context.Context, tokens int) (bool, string) {
-	// A check that fails here is run again by the compression
+	// If feasibility fails here, the next Compress call will re-run the check.
 	if tokens >= minimumWindow {
 		c.mu.Lock()
 		env := c.env
 		c.mu.Unlock()
 		if err := c.feasibility(ctx, env); err != nil {
-			log.Debug().Err(err).Msg("The check of the summary model's window is left to the next compression")
+			log.Debug().Err(err).Msg("Deferring summary model context window check to next compression")
 		}
 	}
 	c.mu.Lock()
@@ -483,14 +476,14 @@ func (c *compressor) Turn(messages []*sessionsv1.Message) {
 	c.liftBackoff(len(messages))
 }
 
-// Wait after a compression could not be stored, the first rung of the timeout ladder
+// splitFailureCooldown is the cooldown duration after a session split persistence failure.
 const splitFailureCooldown = 60 * time.Second
 
 func (c *compressor) Settled(outcome contexts.Outcome) {
 	c.mu.Lock()
 	elsewhere := false
 	switch {
-	// The rewrite of a micro pass settles that pass alone and is never a summary's
+	// Micro-compaction rewrites settle their own pass only, not full compaction state.
 	case outcome.Finished:
 		c.microSettled(outcome)
 	case outcome.Elsewhere:
@@ -509,23 +502,23 @@ func (c *compressor) Settled(outcome contexts.Outcome) {
 	}
 }
 
-// Settles the result of the last Compress. Called with the lock held
+// settled updates compressor state for the persistence outcome of the last Compress call. Caller must hold c.mu.
 func (c *compressor) settled(outcome contexts.Outcome) {
-	// A summary counts once, so no later settlement counts it again
+	// Consume madeProgress once so repeated Settled calls do not double-count.
 	made := c.madeProgress
 	c.madeProgress = false
 	switch {
 	case outcome.Unchanged:
 		c.structuralNoOp("compaction returned the transcript unchanged (no_progress)", 0)
-	// The runway comes back in memory alone, as the attempt never stored the one it set aside
+	// Restore pruneRearm in memory only since this attempt never persisted its new value.
 	case outcome.Refused:
 		c.rejected()
 		c.pruneRearm = c.rearmBefore
-	// A store the session moved on from fails as any other store does, never as a summary that would grow the transcript
+	// Stale or failed store commits enter failure cooldown rather than tripping the ineffective guard.
 	case outcome.Failure != "" || outcome.Stale:
 		c.pruneRearm = c.rearmBefore
-		c.holdOff(splitFailureCooldown, "The session could not be split after its summary: "+
-			cmp.Or(outcome.Failure, "the session changed while it was summarized"))
+		c.holdOff(splitFailureCooldown, "Failed to persist session split after summary: "+
+			cmp.Or(outcome.Failure, "session modified during summarization"))
 	case outcome.Stored:
 		c.roughAfter = outcome.Size
 		c.lastPrompt, c.lastCompletion = -1, 0
@@ -537,10 +530,7 @@ func (c *compressor) settled(outcome contexts.Outcome) {
 	}
 }
 
-// Takes a compaction of the session another engine made and stored as one of its own would leave it: the provider's count of what is
-// left awaited and checked against the trigger, the backoff of a transcript that could not change lifted, the rolling summary and the trim
-// runway started over, and the summary to build on read back from the transcript. tookElsewhere then reads the wait and streaks that engine
-// stored. Called with the lock held
+// compactedElsewhere synchronizes local state after an external engine persisted a compaction for this session. Caller must hold c.mu.
 func (c *compressor) compactedElsewhere(tokens contexts.Sized) {
 	c.roughAfter = tokens
 	c.lastPrompt, c.lastCompletion = -1, 0
@@ -549,14 +539,13 @@ func (c *compressor) compactedElsewhere(tokens contexts.Sized) {
 	c.compressions++
 	c.micro.resetCursor()
 	c.pruneRearm, c.pendingRearm, c.reclaimed = contexts.Sized{}, contexts.Sized{}, ""
-	// The stored runway and the credit of the trims before the compaction are cleared as a compaction of this engine clears them
+	// Clear persisted prune rearm and cold credit just as a local compaction does.
 	c.clearRunway()
 	c.previous, c.hasUser = "", nil
 	c.rebased++
 }
 
-// Reads the wait and the streaks another engine stored with the compaction it stored, those changed here while the store was read left as
-// they are. Called without the lock
+// tookElsewhere refreshes cooldown and streak counters persisted by an external compaction, preserving newer local mutations.
 func (c *compressor) tookElsewhere(ctx context.Context) {
 	c.mu.Lock()
 	store, session, marks := c.store, c.session, c.changed
@@ -595,7 +584,7 @@ func (c *compressor) Pruned(stored, kept bool) {
 		if rearm.Tokens != 0 {
 			c.pruneRearm = rearm
 			c.touch(keptRunway)
-			// A prune stored without its settings in the same write
+			// Persist rearm directly when the message rewrite did not include model config patches.
 			if !kept {
 				c.storeRunway(c.pruneRearm)
 			}
@@ -620,13 +609,13 @@ func (c *compressor) Start(env *contexts.Env) {
 func (c *compressor) End([]*sessionsv1.Message) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	// A compression still running for the session that ended writes nothing more
+	// Invalidate any in-flight compression attempt for the ended session.
 	c.attempt++
 	c.rebased++
 	c.resetSession()
 }
 
-// Forgets what belongs to the session's conversation: the summary it builds on, the failures, streaks and the prepared summary
+// resetSession clears session-scoped summarization state, guards, and prepared summaries.
 func (c *compressor) resetSession() {
 	if c.prepared != nil {
 		c.prepared.discard("session boundary")
@@ -663,13 +652,13 @@ func (c *compressor) Status() contexts.Status {
 			strs.Thousands(c.micro.saved)))
 	}
 	if c.fallbackStreak >= 2 {
-		status.Lines = append(status.Lines, fmt.Sprintf("The summary model is set aside after %s in a row that fell back to a short stand-in.",
+		status.Lines = append(status.Lines, fmt.Sprintf("Summary model disabled after %s consecutive fallbacks to a deterministic summary.",
 			strs.Count(c.fallbackStreak, "summary")))
 	}
 	return status
 }
 
-// Bookkeeping of the compressor an attempt changes, kept to put back when the attempt is given up before it is stored
+// kept snapshots compressor state before an attempt so Snapshot's rollback function can undo uncommitted changes.
 type kept struct {
 	previous                          string
 	hasUser                           *bool
@@ -689,21 +678,19 @@ type kept struct {
 	lastAuxModel                      string
 	fallenBack                        bool
 	pruneRearm                        contexts.Sized
-	// Times the engine was rebased, and the local changes of the overload count, when the snapshot was taken
+	// Snapshot baseline for rebased and local overload counter mutations.
 	rebased, overload uint64
-	// Store and session the guards were read from
+	// Store and session associated with the snapshotted guards.
 	store   sessions.Store
 	session string
 }
 
-// Puts the attempt's bookkeeping back as it was before, for a compression given up before it was stored. A compaction another engine
-// stored, or another session the engine took, since the snapshot keeps what it set: the summary to build on, the count of compactions, the
-// verdict awaited and the trim runway stay, and the guards come back only on the session they were read from. Of what the session stores,
-// only the failure cooldown and an overload count the attempt moved are written back, as no attempt changes the rest
+// Snapshot captures compressor state and returns a rollback function that restores uncommitted attempt changes without clobbering
+// external compactions or session switches.
 func (c *compressor) Snapshot() func() {
 	ctx, cancel := c.detached()
 	defer cancel()
-	// The stored cooldown and counters are read exactly as they are, so the rollback puts them back as they were
+	// Read stored cooldown and counters before capturing in-memory state.
 	durable, known, counters, counted, store, session := c.storedGuards(ctx)
 	c.mu.Lock()
 	saved := kept{previous: c.previous, hasUser: c.hasUser, compressions: c.compressions, savings: c.savings, cooldownUntil: c.cooldownUntil,
@@ -723,7 +710,7 @@ func (c *compressor) Snapshot() func() {
 			c.cooldownUntil, c.persistFailed = saved.cooldownUntil, saved.persistFailed
 			c.lastError, c.timeoutFailures, c.truncationFailures = saved.lastError, saved.timeoutFailures, saved.truncationFailed
 			c.touch(keptCooldown)
-			// The overload count comes back only when the attempt moved it, as the store counted it before the attempt
+			// Roll back overload count only if this attempt incremented it.
 			if c.changed[keptOverload] != saved.overload {
 				c.overloadAborts = saved.overloadAborts
 				if c.rebased != saved.rebased && counted {
@@ -734,10 +721,10 @@ func (c *compressor) Snapshot() func() {
 			}
 			c.restoreCooldown(durable, known)
 		}
-		// The rolling summary is not put back: a summary that started it over leaves the next pass to read it back from the transcript
+		// Skip restoring rolling-summary and rearm state if rebased by a route change or external compaction.
 		if c.rebased == saved.rebased {
 			c.previous, c.hasUser, c.compressions, c.verify = saved.previous, saved.hasUser, saved.compressions, saved.verify
-			// The attempt set the runway aside in memory alone, so it comes back there
+			// Restore pruneRearm in memory only; the store write was not committed.
 			c.pruneRearm = saved.pruneRearm
 		}
 		c.mu.Unlock()

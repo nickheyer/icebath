@@ -19,7 +19,7 @@ type service struct {
 	verbs  *Verbs
 }
 
-// Serves the peers of each profile to the app and other programs, and gives the verbs /peers runs through
+// Register mounts the PeersService RPC handler and returns a Verbs instance for slash commands.
 func Register(host *server.Server, cfg *config.Config, pe *peers.Peers) *Verbs {
 	verbs := &Verbs{config: cfg, peers: pe}
 	host.Register(&service{config: cfg, verbs: verbs})
@@ -30,8 +30,7 @@ func (s *service) Mount(services *connect.Server) {
 	peersv1connect.RegisterPeersServiceHandler(services, s)
 }
 
-// A failure as the app is told it: a peer that is not there not found, a refusal of the peer with the code its status says, and any
-// other in its own words as a request that can't be met
+// failed maps peer errors to Connect RPC status codes.
 func failed(err error) error {
 	if err == nil {
 		return nil
@@ -56,7 +55,7 @@ func failed(err error) error {
 	return connect.NewError(connect.CodeFailedPrecondition, err.Error())
 }
 
-// The peer as the app shows it
+// told converts a Peer to its protobuf representation.
 func (s *service) told(cfg *config.Config, peer peers.Peer) *peersv1.Peer {
 	return &peersv1.Peer{Name: peer.Name, Url: peer.URL, Profile: peer.Profile, Note: peer.Note, Keyed: peer.Keyed,
 		Variable: peers.KeyVariable(peer.Name), Needs: s.verbs.peers.Needs(cfg, peer.Name)}
@@ -129,7 +128,7 @@ func (s *service) Run(ctx context.Context, request *peersv1.RunRequest) (*peersv
 		Replayed: started.Replayed, Durable: started.Durable}, nil
 }
 
-// The standing as the app shows it
+// standing converts a peer run status to its protobuf representation.
 func standing(of peers.Standing) *peersv1.Standing {
 	return &peersv1.Standing{Run: of.Run, Status: of.Status, Session: of.Session, Output: of.Output, Error: of.Error,
 		Waiting: int32(of.Waiting)}

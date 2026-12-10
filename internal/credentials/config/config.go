@@ -2,6 +2,6 @@ package config
 
 const (
 	Key = "credentials"
-	// Whether a provider may take the sign-in another program keeps on this computer, for a provider with no usable sign-in of its own
+	// Allow providers to reuse sign-ins stored by external programs when no dedicated account is configured.
 	AdoptExternal = Key + ".adopt_external"
 )

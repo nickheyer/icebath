@@ -8,7 +8,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// Creation time of a process in centiseconds
+// StartTime returns the process creation time in centiseconds.
 func StartTime(pid int) (int64, bool) {
 	if pid <= 0 {
 		return 0, false
@@ -25,7 +25,7 @@ func StartTime(pid int) (int64, bool) {
 	return created.Nanoseconds() / 1e7, true
 }
 
-// Whether the process is still running: one this process may not open still runs
+// Running reports whether pid is still active.
 func Running(pid int) bool {
 	if pid <= 0 {
 		return false
@@ -39,10 +39,10 @@ func Running(pid int) bool {
 	return windows.GetExitCodeProcess(h, &code) == nil && code == stillActive
 }
 
-// Windows keeps no process that ended for its parent to reap
+// Zombie always returns false on Windows.
 func Zombie(int) bool { return false }
 
-// Whether the process runs, and its start time with whether that could be read
+// Standing reports whether pid is running, its start time, and whether start time was readable.
 func Standing(pid int) (bool, int64, bool) {
 	if !Running(pid) {
 		return false, 0, false

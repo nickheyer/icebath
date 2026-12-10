@@ -19,11 +19,11 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What Meta posts: what people wrote to the number and what became of the messages it sent, among other things it tells of
+// post represents the top-level Meta WhatsApp Cloud webhook payload.
 type post struct {
 	Object string `json:"object"`
 	Entry  []struct {
-		// Id of the business account the post is of
+		// WhatsApp Business Account ID for this entry.
 		ID      string `json:"id"`
 		Changes []struct {
 			Field string `json:"field"`
@@ -46,7 +46,7 @@ type post struct {
 	} `json:"entry"`
 }
 
-// What Meta says went wrong
+// problem describes a Graph API webhook error object.
 type problem struct {
 	Code    int    `json:"code"`
 	Title   string `json:"title"`
@@ -56,12 +56,12 @@ type problem struct {
 	} `json:"error_data"`
 }
 
-// What Meta says of a problem, as a line for the log
+// said formats a problem into a single log line.
 func (p problem) said() string {
 	return fmt.Sprintf("%d %s", p.Code, strs.Filled(p.Data.Details, p.Message, p.Title))
 }
 
-// What became of a message the number sent: sent, delivered, read or failed
+// status describes a delivery status callback for an outgoing message.
 type status struct {
 	ID        string    `json:"id"`
 	Status    string    `json:"status"`
@@ -69,7 +69,7 @@ type status struct {
 	Errors    []problem `json:"errors"`
 }
 
-// A file as the Cloud API describes it
+// media describes an incoming Cloud API media attachment.
 type media struct {
 	ID       string `json:"id"`
 	MIME     string `json:"mime_type"`
@@ -83,7 +83,7 @@ type incoming struct {
 	ID        string `json:"id"`
 	Timestamp string `json:"timestamp"`
 	Type      string `json:"type"`
-	// The group it was written in, for a message of a group, which WhatsApp names in the one field or the other
+	// Group ID for group webhooks (field name varies across payloads).
 	Group string          `json:"group_id"`
 	Chat  json.RawMessage `json:"chat"`
 	Text  struct {
@@ -119,13 +119,13 @@ type incoming struct {
 	} `json:"context"`
 }
 
-// A button or a row of a list a user picked
+// chosen represents a selected button or list row from an interactive reply.
 type chosen struct {
 	ID    string `json:"id"`
 	Title string `json:"title"`
 }
 
-// A contact card a user shared
+// card represents a shared contact vCard in a Cloud API webhook.
 type card struct {
 	Name struct {
 		Formatted string `json:"formatted_name"`
@@ -143,12 +143,12 @@ type card struct {
 	} `json:"emails"`
 }
 
-// The card as a line the agent reads, with the name, the company and the numbers and addresses the card holds
+// shared formats a shared contact card into a readable summary for the agent.
 func (c card) shared() string {
 	name := strs.Filled(c.Name.Formatted, strings.TrimSpace(c.Name.First+" "+c.Name.Last))
-	shared := "[The user shared the contact " + strs.Filled(name, "without a name")
+	shared := "[Shared contact " + strs.Filled(name, "(unnamed)")
 	if company := strings.TrimSpace(c.Org.Company); company != "" {
-		shared += " of " + company
+		shared += " at " + company
 	}
 	var reached []string
 	for _, phone := range c.Phones {
@@ -163,31 +163,29 @@ func (c card) shared() string {
 	return shared + "]"
 }
 
-// A place a user shared, as a line the agent reads with a link to the map
+// located formats a shared location with coordinates and a Google Maps link.
 func located(name, address string, latitude, longitude float64) string {
 	at := fmt.Sprintf("%g, %g", latitude, longitude)
 	place := strings.Trim(strings.Join([]string{strings.TrimSpace(name), strings.TrimSpace(address)}, ", "), ", ")
-	return fmt.Sprintf("[The user shared %s at %s: https://maps.google.com/?q=%s]", strs.Filled(place, "a place"), at,
+	return fmt.Sprintf("[Shared %s at %s: https://maps.google.com/?q=%s]", strs.Filled(place, "location"), at,
 		url.QueryEscape(at))
 }
 
-// A message kept a while by its id, the number's or a user's: what it said and the files it carried, for a reply that answers it. Of
-// one the number posted, also whom it went to, what was posted and where it stood among what the number posted, so one WhatsApp says
-// later it did not deliver can wait for the user to write again
+// kept caches an incoming or outgoing message for quote resolution and 24-hour window re-engagement queueing.
 type kept struct {
 	text  string
 	files []gateway.File
 	own   bool
-	// The emoji the user set on it last, empty for none, as WhatsApp names none it took off
+	// Last reaction emoji from the user, since Meta sends empty strings when clearing reactions.
 	mark string
-	// A template that told the user a message waits for them
+	// True for template reminder notifications sent when queueing messages.
 	template bool
 	to       string
 	message  map[string]any
 	order    int64
 }
 
-// Keeps the message by its id, the oldest let go once so many are kept. The lock held
+// keep caches a message by ID, evicting the oldest entry once saidKept is reached. Caller must hold n.mu.
 func (n *number) keep(id string, message *kept) {
 	if id == "" {
 		return
@@ -201,37 +199,36 @@ func (n *number) keep(id string, message *kept) {
 	n.said[id] = message
 }
 
-// Takes one request to the address: Meta proving itself as the address is set up, or a post of what people wrote, which must carry the
-// signature of the app's secret. Without a secret nothing can tell Meta's posts from anyone else's, so none is taken
+// Posted handles Meta webhook verification (GET) and signed webhook deliveries (POST).
 func (n *number) Posted(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
 		query := r.URL.Query()
 		if n.verify == "" {
-			http.Error(w, "No verify token is set for this number, so the address can't be set up.", http.StatusServiceUnavailable)
+			http.Error(w, "No verify token is configured for this number.", http.StatusServiceUnavailable)
 			return
 		}
 		if query.Get("hub.mode") != "subscribe" || query.Get("hub.challenge") == "" {
-			http.Error(w, "That is no check of Meta's.", http.StatusBadRequest)
+			http.Error(w, "Invalid Meta webhook verification request.", http.StatusBadRequest)
 			return
 		}
 		if subtle.ConstantTimeCompare([]byte(query.Get("hub.verify_token")), []byte(n.verify)) != 1 {
-			http.Error(w, "The verify token is wrong.", http.StatusForbidden)
+			http.Error(w, "Invalid verify token.", http.StatusForbidden)
 			return
 		}
 		io.WriteString(w, query.Get("hub.challenge"))
 		return
 	}
 	if n.secret == "" {
-		http.Error(w, "No app secret is set for this number, so no post can be checked and none is taken.", http.StatusServiceUnavailable)
+		http.Error(w, "No app secret is configured; webhook requests cannot be verified.", http.StatusServiceUnavailable)
 		return
 	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxPost+1))
 	if err != nil {
-		http.Error(w, "The post could not be read.", http.StatusBadRequest)
+		http.Error(w, "Failed to read webhook request body.", http.StatusBadRequest)
 		return
 	}
 	if len(body) > maxPost {
-		http.Error(w, "The post is larger than any of Meta's.", http.StatusRequestEntityTooLarge)
+		http.Error(w, "Webhook request body exceeds maximum size.", http.StatusRequestEntityTooLarge)
 		return
 	}
 	mac := hmac.New(sha256.New, []byte(n.secret))
@@ -242,27 +239,27 @@ func (n *number) Posted(w http.ResponseWriter, r *http.Request) {
 		n.forged++
 		n.mu.Unlock()
 		n.link.Log().Warn().Int("length", len(body)).
-			Msg("A post to the address of WhatsApp Business was refused, as its signature is wrong")
-		http.Error(w, "The signature is wrong.", http.StatusForbidden)
+			Msg("Rejected WhatsApp Business webhook with invalid signature")
+		http.Error(w, "Invalid webhook signature.", http.StatusForbidden)
 		return
 	}
 	var p post
 	if json.Unmarshal(body, &p) != nil {
-		http.Error(w, "That is no post of WhatsApp's.", http.StatusBadRequest)
+		http.Error(w, "Invalid WhatsApp webhook payload.", http.StatusBadRequest)
 		return
 	}
-	// Meta sends a post again until it is taken, so it is taken before anything is made of it
+	// Acknowledge immediately so Meta does not retry delivery while messages are processed.
 	w.WriteHeader(http.StatusOK)
-	// The app may post of other things it is subscribed to, such as a page
+	// Ignore non-WhatsApp objects (such as Facebook Page subscriptions).
 	if p.Object != "whatsapp_business_account" {
-		n.link.Log().Debug().Str("object", p.Object).Msg("A post of Meta's that is of no WhatsApp Business account was left alone")
+		n.link.Log().Debug().Str("object", p.Object).Msg("Ignored non-WhatsApp Meta webhook event")
 		return
 	}
 	for _, entry := range p.Entry {
-		// A post of another business account of the same app is not this profile's
+		// Ignore events from other WhatsApp Business accounts when WABA ID filtering is configured.
 		if n.business != "" && entry.ID != n.business {
 			n.link.Log().Warn().Str("account", entry.ID).Str("wanted", n.business).
-				Msg("A post of another WhatsApp Business account was left alone")
+				Msg("Ignored webhook for another WhatsApp Business account")
 			continue
 		}
 		for _, change := range entry.Changes {
@@ -270,9 +267,9 @@ func (n *number) Posted(w http.ResponseWriter, r *http.Request) {
 			if change.Field != "messages" {
 				continue
 			}
-			// A post for another number of the same app, or for none, is not this profile's
+			// Ignore events addressed to other phone numbers on the same app.
 			if value.Metadata.ID != n.id {
-				n.link.Log().Debug().Str("number", value.Metadata.ID).Msg("A post of another WhatsApp number was left alone")
+				n.link.Log().Debug().Str("number", value.Metadata.ID).Msg("Ignored webhook for another WhatsApp phone number")
 				continue
 			}
 			if display := digits(value.Metadata.Display); display != "" {
@@ -291,13 +288,13 @@ func (n *number) Posted(w http.ResponseWriter, r *http.Request) {
 				n.delivered(s)
 			}
 			for _, e := range value.Errors {
-				n.link.Log().Warn().Str("problem", e.said()).Msg("WhatsApp told of a problem with the number")
+				n.link.Log().Warn().Str("problem", e.said()).Msg("WhatsApp reported an account problem")
 			}
 		}
 	}
 }
 
-// Whether the message is one not seen before, as Meta sends a post again until it is taken. One seen is counted as come again
+// fresh reports whether message ID id has not been processed recently, recording duplicates.
 func (n *number) fresh(id string) bool {
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -316,9 +313,7 @@ func (n *number) fresh(id string) bool {
 	return true
 }
 
-// Keeps what is known of the user who wrote: the name they wrote under, and the message, none for a mark they set on a message; the
-// person of a number not known yet replaces another once so many are known. The name they are known by, as the post may not
-// tell it
+// wrote updates cached contact metadata and the last message ID for read receipts, evicting an unqueued contact if full.
 func (n *number) wrote(person, name, id string) string {
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -342,7 +337,7 @@ func (n *number) wrote(person, name, id string) string {
 	return known.name
 }
 
-// Hands the message to the host, counted as taken
+// hand increments the accepted counter and delivers a message to the host.
 func (n *number) hand(out gateway.Message) {
 	n.mu.Lock()
 	n.accepted++
@@ -350,13 +345,11 @@ func (n *number) hand(out gateway.Message) {
 	n.link.Receive(out)
 }
 
-// Hands one message to the host: a picked button or row as a press, anything else as what the user wrote and sent, with the message it
-// answers as far as it is known. Messages that waited for the user to write again go first, as WhatsApp takes them now. A message of
-// a group is left out, as the number answers direct chats alone
+// arrived processes an incoming direct message, flushing queued re-engagement replies first. Group messages are skipped.
 func (n *number) arrived(m incoming, name string) {
 	if m.Group != "" || len(m.Chat) > 0 && string(m.Chat) != "null" {
 		n.link.Log().Warn().Str("message", m.ID).Str("group", strs.Filled(m.Group, string(m.Chat))).
-			Msg("A message of a WhatsApp group was left out, as WhatsApp Business answers direct chats alone")
+			Msg("Ignored WhatsApp group message; WhatsApp Business supports direct chats only")
 		return
 	}
 	if m.From == "" || !n.fresh(m.ID) {
@@ -396,7 +389,7 @@ func (n *number) arrived(m incoming, name string) {
 		return
 	}
 	out := gateway.Message{ID: m.ID, Chat: place, From: from, Text: m.Text.Body, Mentioned: true, Time: at}
-	// A quick reply of a template carries no data of icebath's, so it is what the user said
+	// Template quick replies do not carry callback data, so treat them as plain text.
 	if m.Button != nil {
 		out.Text = strs.Filled(m.Button.Text, m.Button.Payload)
 	}
@@ -428,7 +421,7 @@ func (n *number) arrived(m incoming, name string) {
 	if m.Context != nil && m.Context.ID != "" {
 		var files []gateway.File
 		out.Reply, files = n.quote(m.Context.ID, m.Context.From, from)
-		// The files of the message answered come with the reply, as what was answered is read with it
+		// Include attachments from the quoted message so the agent has full context.
 		for _, file := range files {
 			if !slices.ContainsFunc(out.Files, func(f gateway.File) bool { return f.ID == file.ID && f.URL == file.URL }) {
 				out.Files = append(out.Files, file)
@@ -441,8 +434,7 @@ func (n *number) arrived(m incoming, name string) {
 	n.hand(out)
 }
 
-// Hands the host a mark the user set on a message, or took off it: WhatsApp sends one taken off with no emoji, which is the one the
-// person set on the message last as far as it is known
+// reacted processes an incoming reaction, inferring the removed emoji from cached state when WhatsApp sends an empty string.
 func (n *number) reacted(m incoming, place gateway.Chat, from gateway.Person) {
 	if m.Reaction.Message == "" {
 		return
@@ -457,9 +449,7 @@ func (n *number) reacted(m incoming, place gateway.Chat, from gateway.Person) {
 		Removed: strings.TrimSpace(m.Reaction.Emoji) == ""}})
 }
 
-// The message a reply answers, with its files, as far as it is known: its text where it was kept, and whether the number wrote it, which
-// it did where it posted the message or where WhatsApp names the number's own phone number as the writer. A direct chat holds the
-// user's messages besides, so any other is theirs
+// quote resolves quoted message metadata and attachments from the message cache.
 func (n *number) quote(id, by string, person gateway.Person) (*gateway.Quote, []gateway.File) {
 	n.mu.Lock()
 	known := n.said[id]
@@ -477,12 +467,10 @@ func (n *number) quote(id, by string, person gateway.Person) (*gateway.Quote, []
 	return quote, slices.Clone(known.files)
 }
 
-// Takes what became of a message the number sent. One WhatsApp did not deliver as more than a day passed since the user last wrote
-// waits for them to write again, a template telling them so. A template WhatsApp did not take is said to the user, as only the
-// settings mend that. Any other failure is said in the log with what Meta said of it
+// delivered processes delivery status webhooks, queueing failed messages on 24-hour window expiration and notifying on template errors.
 func (n *number) delivered(s status) {
 	if s.Status != "failed" {
-		n.link.Log().Debug().Str("message", s.ID).Str("status", s.Status).Msg("WhatsApp told what became of a message")
+		n.link.Log().Debug().Str("message", s.ID).Str("status", s.Status).Msg("WhatsApp delivery status update")
 		return
 	}
 	n.mu.Lock()
@@ -499,7 +487,7 @@ func (n *number) delivered(s status) {
 			n.untaken(known.to, strs.Filled(p.Data.Details, p.Message, p.Title))
 			return
 		case p.Code == lapsed && !known.template:
-			// Meta may tell of it twice, and the message waits once
+			// Deduplicate webhook retries so a message is queued at most once.
 			n.mu.Lock()
 			message := known.message
 			known.message = nil
@@ -510,13 +498,13 @@ func (n *number) delivered(s status) {
 			if err := n.hold(known.to, pending{Message: message, Text: known.text, Files: known.files, Order: known.order,
 				At: time.Now()}); err != nil {
 				n.link.Log().Warn().Str("chat", known.to).Err(err).
-					Msg("A message WhatsApp did not deliver can't wait for the user to write again")
-				// The host took the message for sent, so the user on the profile hears that it was not
-				n.link.Tell("WhatsApp did not deliver a message. " + strs.Full(err.Error()))
+					Msg("Failed to queue undelivered WhatsApp message")
+				// Notify the user because the host already treated this message as sent.
+				n.link.Tell("WhatsApp failed to deliver a message. " + strs.Full(err.Error()))
 			}
 			return
 		}
 	}
 	n.link.Log().Warn().Str("message", s.ID).Str("chat", s.Recipient).Str("problem", strings.Join(problems, "; ")).
-		Msg("WhatsApp did not deliver a message the number sent")
+		Msg("WhatsApp failed to deliver outgoing message")
 }

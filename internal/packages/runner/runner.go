@@ -9,20 +9,19 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/runner"
 )
 
-// How often the links of the commands and what the image pins are looked at again
+// How often PATH links and image-bundled programs are verified.
 const upkeepEvery = time.Minute
 
 type tending struct {
 	packages *packages.Packages
 }
 
-// Registers what the package manager keeps right while icebath runs, the programs the image carries installed and the commands linked
-// onto PATH, as a service of the runner host
+// Register adds the package upkeep service to the runner host.
 func Register(host *runner.Runner, pk *packages.Packages) {
 	host.Register(tending{packages: pk})
 }
 
-// Runs started: none, keeping links is no run
+// Sources returns nil because upkeep runs as a background service, not tracked jobs.
 func (tending) Sources() []runner.Source {
 	return nil
 }
@@ -32,7 +31,7 @@ func (tending) Service() runner.Service {
 		About: "Links installed program commands onto PATH, and installs the bundled programs in the image"}
 }
 
-// Looks at the links and, in the image, at the programs it carries as the service starts and every minute after
+// Start verifies PATH links and bundled programs immediately and then every upkeepEvery.
 func (t tending) Start(ctx context.Context, _ *runner.Runner) error {
 	t.packages.Upkeep(ctx)
 	return runner.Every(ctx, func() time.Duration { return upkeepEvery }, func(ctx context.Context) error {
@@ -41,7 +40,7 @@ func (t tending) Start(ctx context.Context, _ *runner.Runner) error {
 	})
 }
 
-// What the last look found wrong: commands that could not be linked, programs of the image that are missing
+// Unready returns any unresolved symlink or missing bundled program errors.
 func (t tending) Unready() string {
 	return strings.Join(t.packages.Trouble(), " ")
 }

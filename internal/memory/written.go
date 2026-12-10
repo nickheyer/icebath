@@ -14,13 +14,12 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// File beside the notes that keeps when each entry was written, by its file and fingerprint, so the journey dates each entry by its own
-// writing rather than by the last change of its file
+// writtenPath returns the path to written.json, which stores per-entry creation timestamps.
 func (s *Store) writtenPath() string {
 	return filepath.Join(s.Dir, "written.json")
 }
 
-// When each entry of the notes was written, by its file and fingerprint as target:fingerprint. None for a record that can't be read
+// Written returns a map of "<target>:<fingerprint>" to write timestamps, or an empty map if unreadable.
 func (s *Store) Written() map[string]time.Time {
 	out := map[string]time.Time{}
 	data, err := os.ReadFile(s.writtenPath())
@@ -36,19 +35,18 @@ func (s *Store) Written() map[string]time.Time {
 	return out
 }
 
-// When the entry of the target was written, false for one the record does not hold
+// WrittenAt returns the recorded creation timestamp for an entry in target, or false if unknown.
 func (s *Store) WrittenAt(target, entry string) (time.Time, bool) {
 	at, ok := s.Written()[target+":"+fingerprint(entry)]
 	return at, ok
 }
 
-// Keeps when each entry the target holds after a change was written: those the change wrote now, any other the record lacks at the time
-// its file last changed before, as the journey dated it then. Entries the target no longer holds are dropped. It holds the record's own
-// lock, as the files of both targets write it, and never fails the change, which stands whatever becomes of the record
+// stamp updates written.json under its own lock with timestamps for fresh entries, preserving existing timestamps
+// and backfilling unknown entries with before. Errors are logged and ignored so note writes never fail here.
 func (s *Store) stamp(ctx context.Context, target string, entries, fresh []string, before time.Time) {
 	release, err := fsx.Lock(ctx, s.writtenPath()+".lock", lockWait)
 	if err != nil {
-		log.Debug().Err(err).Msg("memory: when the entries were written was not kept")
+		log.Debug().Err(err).Msg("memory: failed to lock written timestamps")
 		return
 	}
 	defer release()
@@ -75,6 +73,6 @@ func (s *Store) stamp(ctx context.Context, target string, entries, fresh []strin
 		err = fsx.Replace(s.writtenPath(), data, 0o600)
 	}
 	if err != nil {
-		log.Debug().Err(err).Msg("memory: when the entries were written was not kept")
+		log.Debug().Err(err).Msg("memory: failed to save written timestamps")
 	}
 }

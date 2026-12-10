@@ -20,57 +20,57 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// Addresses of a collector on this computer, the standard ones OpenTelemetry names, used when no address is set
+// Default local OpenTelemetry collector endpoints.
 const (
 	localHTTP = "http://localhost:4318"
 	localGRPC = "http://localhost:4317"
 )
 
-// Least time between two sends of the measures
+// leastInterval is the minimum metric export interval.
 const leastInterval = 5 * time.Second
 
-// The export as the settings and the variables of OpenTelemetry say it, read again before each send
+// Plan stores the resolved OpenTelemetry export settings.
 type Plan struct {
-	// The export is on, otherwise why not
+	// Whether export is enabled, and the reason if disabled.
 	On  bool
 	Off string
-	// Of each signal: where it goes, by what protocol, how compressed, and the headers each request carries
+	// Per-signal destination, protocol, compression, and headers.
 	Targets map[string]Target
-	// Longest one request may take, how long a failed batch is tried again, how often the measures are sent
+	// Request timeout, batch retry duration, and metric export interval.
 	Timeout, Retry, Interval time.Duration
-	// What is sent: the measures, the events, the warnings and errors of the log, the events as spans too
+	// Enabled signal categories.
 	Metrics, Events, Logs, Spans bool
-	// Totals as what changed since the last send rather than as they stand
+	// Whether counters and histograms export deltas instead of cumulative totals.
 	Delta bool
-	// Most events that wait to be sent
+	// Maximum queued events before dropping oldest items.
 	Queue int
-	// What keeps the export from being whole, each a sentence: a variable a header names that is not set, a certificate that does not read
+	// Configuration errors such as missing header environment variables or unreadable certificates.
 	Problems []string
 }
 
-// Where one signal goes and how
+// Target describes the resolved export destination and transport options for one signal.
 type Target struct {
 	Signal string
-	// HTTP with protobuf, HTTP with JSON, or gRPC
+	// Transport protocol (http/protobuf, http/json, or grpc).
 	Protocol string
-	// The web address a request over HTTP is posted to. Over gRPC, the address it dials
+	// HTTP endpoint URL or gRPC dial target.
 	Address string
-	// Over gRPC, the connection is not encrypted
+	// Disables TLS for gRPC connections.
 	Plain bool
-	// gzip or none
+	// Payload compression (gzip or none).
 	Compression string
-	// Headers each request carries, by name
+	// Request headers keyed by header name.
 	Headers map[string]string
-	// The address as a user reads it, with no password or query
+	// Redacted endpoint address safe for display.
 	Shown string
-	// The address was not set, so the standard one of this computer is used
+	// True when falling back to the default localhost collector address.
 	Standard bool
-	// Certificates of the requests, nil for those of this computer alone, and the files they were read from, which tell one set from another
+	// Custom TLS configuration and source file key, or nil to use system roots.
 	TLS   *tls.Config
 	certs string
 }
 
-// The export as it stands now
+// Plan resolves the current monitoring configuration and OpenTelemetry environment variables.
 func (m *Monitoring) Plan() Plan {
 	cfg := m.config
 	plan := Plan{On: cfg.GetBool(monitoringconfig.Enabled), Targets: map[string]Target{}, Metrics: cfg.GetBool(monitoringconfig.Metrics),
@@ -80,16 +80,16 @@ func (m *Monitoring) Plan() Plan {
 			strings.EqualFold(cfg.Getenv("OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE"), "lowmemory")}
 	switch {
 	case !plan.On:
-		plan.Off = "The export is off. Turn on Sending in /settings monitoring to send to a collector."
+		plan.Off = "Telemetry export is off. Enable it in /settings monitoring to send to a collector."
 	case config.Yes(cfg.Getenv("OTEL_SDK_DISABLED")):
-		plan.On, plan.Off = false, "OTEL_SDK_DISABLED is set, which turns the export off regardless of the settings."
+		plan.On, plan.Off = false, "Export is disabled because OTEL_SDK_DISABLED is set."
 	}
 	plan.Timeout = cmp.Or(millis(cfg.Getenv("OTEL_EXPORTER_OTLP_TIMEOUT")), cfg.GetDuration(monitoringconfig.Timeout), 10*time.Second)
 	plan.Interval = max(cmp.Or(millis(cfg.Getenv("OTEL_METRIC_EXPORT_INTERVAL")), cfg.GetDuration(monitoringconfig.Interval), time.Minute),
 		leastInterval)
 	headers, missing := m.headers("")
 	for _, name := range missing {
-		plan.Problems = append(plan.Problems, "The header "+name+" is configured, but its environment variable is not set.")
+		plan.Problems = append(plan.Problems, "Header "+name+" is configured, but its environment variable is unset.")
 	}
 	for _, signal := range Signals {
 		target := m.target(signal, headers)
@@ -105,7 +105,7 @@ func (m *Monitoring) Plan() Plan {
 	return plan
 }
 
-// Length of time of a variable that counts milliseconds, as those of OpenTelemetry do. Zero for none or one that is no whole number
+// millis parses a positive integer millisecond string, returning 0 if invalid.
 func millis(text string) time.Duration {
 	n, err := strconv.ParseInt(strings.TrimSpace(text), 10, 64)
 	if err != nil || n <= 0 {
@@ -114,8 +114,7 @@ func millis(text string) time.Duration {
 	return time.Duration(n) * time.Millisecond
 }
 
-// The variable of the signal when it is set, otherwise the one of every signal: OTEL_EXPORTER_OTLP_LOGS_TIMEOUT, then
-// OTEL_EXPORTER_OTLP_TIMEOUT
+// either returns the signal-specific OTEL_EXPORTER_OTLP_<SIGNAL>_<KEY> value or falls back to OTEL_EXPORTER_OTLP_<KEY>.
 func (m *Monitoring) either(signal, what string) string {
 	if value := strings.TrimSpace(m.config.Getenv("OTEL_EXPORTER_OTLP_" + strings.ToUpper(signal) + "_" + what)); value != "" {
 		return value
@@ -123,8 +122,7 @@ func (m *Monitoring) either(signal, what string) string {
 	return strings.TrimSpace(m.config.Getenv("OTEL_EXPORTER_OTLP_" + what))
 }
 
-// Where the signal goes and how: the protocol of the signal's variable or the settings. The address of the signal's variable as it is,
-// otherwise the address of the settings with the signal's path below it over HTTP, otherwise the standard one of this computer
+// target resolves the protocol, compression, headers, and endpoint for one telemetry signal.
 func (m *Monitoring) target(signal string, headers map[string]string) Target {
 	cfg := m.config
 	protocol := strings.ToLower(cmp.Or(strings.TrimSpace(m.config.Getenv("OTEL_EXPORTER_OTLP_"+strings.ToUpper(signal)+"_PROTOCOL")),
@@ -169,8 +167,7 @@ func (m *Monitoring) target(signal string, headers map[string]string) Target {
 	return target
 }
 
-// The host and port a gRPC connection dials of an address, and whether it goes unencrypted: an address of http says so, one of https
-// does not, one of no scheme as the insecure variable says. The port is 4317 when it names none
+// dialed extracts the gRPC host:port (defaulting to 4317) and plaintext flag from an address.
 func dialed(address string, insecure bool) (string, bool) {
 	plain := insecure
 	switch {
@@ -189,7 +186,7 @@ func dialed(address string, insecure bool) (string, bool) {
 	return address, plain
 }
 
-// Host an address names, empty for none
+// hostOf returns the hostname from address, or "" if invalid.
 func hostOf(address string) string {
 	parsed, err := url.Parse(address)
 	if err != nil {
@@ -198,7 +195,7 @@ func hostOf(address string) string {
 	return parsed.Hostname()
 }
 
-// The address as a user reads it: no password and no query
+// Shown strips credentials, query parameters, and fragments from address.
 func Shown(address string) string {
 	parsed, err := url.Parse(address)
 	if err != nil || parsed.Host == "" {
@@ -208,8 +205,7 @@ func Shown(address string) string {
 	return parsed.String()
 }
 
-// Headers every request of the signal carries, of every signal for none: OTEL_EXPORTER_OTLP_HEADERS (or the signal's), then the headers of
-// the settings, each read from the variable it names. And the names of the headers whose variables are not set
+// headers parses OTEL headers from the environment and settings, returning any headers with missing env vars.
 func (m *Monitoring) headers(signal string) (map[string]string, []string) {
 	out := map[string]string{}
 	name := "OTEL_EXPORTER_OTLP_HEADERS"
@@ -246,9 +242,7 @@ func (m *Monitoring) headers(signal string) (map[string]string, []string) {
 	return out, missing
 }
 
-// Certificates the requests of the signal use: the trusted one added to the authorities of the environment, the client's pair when both are
-// given, each of the signal's variable, otherwise the variable of every signal, otherwise the settings. nil when none is given. The files
-// they were read from, and the problems with what is given
+// certificates loads custom CA and mTLS client certificates from environment variables or settings.
 func (m *Monitoring) certificates(signal string) (*tls.Config, string, []string) {
 	cfg := m.config
 	trusted := fsx.ExpandHome(cmp.Or(m.either(signal, "CERTIFICATE"), cfg.GetString(monitoringconfig.Certificate)))
@@ -265,9 +259,9 @@ func (m *Monitoring) certificates(signal string) (*tls.Config, string, []string)
 		data, err := os.ReadFile(trusted)
 		switch {
 		case err != nil:
-			problems = append(problems, "The trusted certificate can't be read: "+err.Error()+".")
+			problems = append(problems, "Cannot read trusted certificate: "+err.Error()+".")
 		case !pool.AppendCertsFromPEM(data):
-			problems = append(problems, "The trusted certificate file has no PEM certificate.")
+			problems = append(problems, "Trusted certificate file contains no valid PEM certificates.")
 		default:
 			out.RootCAs = pool
 		}
@@ -276,12 +270,12 @@ func (m *Monitoring) certificates(signal string) (*tls.Config, string, []string)
 	case client != "" && key != "":
 		pair, err := tls.LoadX509KeyPair(client, key)
 		if err != nil {
-			problems = append(problems, "The client certificate and key can't be used: "+err.Error()+".")
+			problems = append(problems, "Cannot load client certificate and key: "+err.Error()+".")
 		} else {
 			out.Certificates = []tls.Certificate{pair}
 		}
 	case client != "" || key != "":
-		problems = append(problems, "A client certificate needs its key and the key its certificate. Set both, or neither.")
+		problems = append(problems, "Client certificate and client key must both be set or both left empty.")
 	}
 	return out, files, problems
 }

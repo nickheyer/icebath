@@ -31,16 +31,16 @@ func TestPlainSpeaksHTTP1AloneAndOffersNoALPN(t *testing.T) {
 		return proto, alpn
 	}
 	if gotProto, gotALPN := get(base); gotProto != "HTTP/2.0" || gotALPN != "h2" {
-		t.Fatalf("the server is not one HTTP/2 is spoken with: %s over %q", gotProto, gotALPN)
+		t.Fatalf("base transport protocol = %s (%q), want HTTP/2.0 (h2)", gotProto, gotALPN)
 	}
 	plain := Plain(base)
 	if gotProto, gotALPN := get(plain); gotProto != "HTTP/1.1" || gotALPN != "" {
-		t.Errorf("a plain transport spoke %s and offered %q", gotProto, gotALPN)
+		t.Errorf("plain transport protocol = %s (%q), want HTTP/1.1 (empty ALPN)", gotProto, gotALPN)
 	}
 	if Plain(base) != plain || plain.MaxIdleConnsPerHost != 2 {
-		t.Errorf("the plain transport is not the one shared, or keeps %d idle connections", plain.MaxIdleConnsPerHost)
+		t.Errorf("plain transport not shared or MaxIdleConnsPerHost = %d, want 2", plain.MaxIdleConnsPerHost)
 	}
 	if !base.ForceAttemptHTTP2 || base.MaxIdleConnsPerHost == 2 || len(base.TLSNextProto) == 0 && base.TLSNextProto != nil {
-		t.Error("the transport it was made from was changed")
+		t.Error("base transport was modified")
 	}
 }

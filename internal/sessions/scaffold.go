@@ -8,7 +8,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Text icebath puts into messages of its own: the summary compaction leaves, and a skill expanded into the turn that invoked it
+// Synthetic message prefixes injected by icebath for compaction summaries and expanded skill prompts.
 const (
 	SummaryPrefix      = "[CONTEXT COMPACTION"
 	SkillPrefix        = "[IMPORTANT: The user has invoked the "
@@ -21,7 +21,7 @@ const (
 	bundleFirstSkill   = "\n\n[Loaded as part of the "
 	skillDirNoteEnd    = "then run them with the terminal tool using the absolute path."
 	supportingFilesEnd = "/scripts/foo.js`)."
-	// Joins the instruction of a skill turn to an excerpt after it
+	// skillExcerptJoint separates a skill turn's instruction from a trailing excerpt.
 	skillExcerptJoint = "\x1e"
 )
 
@@ -31,12 +31,12 @@ var (
 	trailingBlockEnds = [][2]string{{"[Skill config (", "\n]"}, {"[Skill setup note: ", "]\n\n"}, {"[This skill has supporting files", supportingFilesEnd}}
 )
 
-// Whether the text is the summary compaction left in place of earlier messages
+// IsSummary reports whether text starts with SummaryPrefix after leading whitespace.
 func IsSummary(text string) bool {
 	return strings.HasPrefix(strings.TrimLeftFunc(text, unicode.IsSpace), SummaryPrefix)
 }
 
-// Text of a skill turn after the marker, up to the stop marker
+// cutAfter extracts trimmed text between marker and stop in message.
 func cutAfter(message, marker, stop string, last bool) (string, bool) {
 	at := strings.Index(message, marker)
 	if last {
@@ -50,7 +50,7 @@ func cutAfter(message, marker, stop string, last bool) (string, bool) {
 	return span, span != ""
 }
 
-// What the user typed alongside the skill a turn invoked, the whole text of a turn that invoked none
+// SkillInstruction extracts the user instruction from a skill-expanded message, or returns content unchanged for normal messages.
 func SkillInstruction(content string) (string, bool) {
 	switch {
 	case !strings.HasPrefix(content, SkillPrefix):
@@ -63,8 +63,8 @@ func SkillInstruction(content string) (string, bool) {
 	return "", false
 }
 
-// DescribeSkill returns a skill-expanded turn as the user typed it: the skill's command, then the user's request, joined by the separator.
-// It returns false for a turn that did not invoke a skill
+// DescribeSkill formats a skill-expanded turn as its slash command and user instruction joined by separator.
+// Returns false for non-skill messages.
 func DescribeSkill(content, separator string) (string, bool) {
 	if strings.HasPrefix(content, AutoSkillPrefix) {
 		return describeAutoSkill(content)
@@ -95,7 +95,7 @@ func DescribeSkill(content, separator string) (string, bool) {
 	return "", false
 }
 
-// A turn a skill was loaded into by itself: what the user wrote after the skill's notes, otherwise the skill's command
+// describeAutoSkill extracts the user prompt after auto-loaded skill metadata, or falls back to the skill slash command.
 func describeAutoSkill(content string) (string, bool) {
 	name := ""
 	if match := autoSkillName.FindStringSubmatch(content); match != nil {

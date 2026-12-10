@@ -14,31 +14,30 @@ import (
 )
 
 const (
-	// Failures of the preparation of a room in a row after which the room is left alone until the user has it tried again
+	// StallAfter is the number of consecutive room preparation failures before stalling until user intervention.
 	StallAfter = 3
 )
 
-// An approval the reply of a member waits on, kept in the store so every icebath shows it and any of them answers it: the one that
-// runs the reply reads the answer and gives it to the session that asked
+// Ask represents a pending tool or permission approval requested by a running member reply task.
 type Ask struct {
 	Room   string
 	Member string
-	// Task and try the reply that asked is
+	// Task and Generation identify the running task attempt.
 	Task       string
 	Generation int64
-	// Session of the member the prompt waits in, and the id the prompt is answered by there
+	// Session and Request identify the member session and approval prompt.
 	Session string
 	Request string
-	// What would run or change, what it was flagged as, and the heading of a prompt that is no approval of a command
+	// Command, Reason, and Title describe the requested action for UI display.
 	Command string
 	Reason  string
 	Title   string
-	// Answers it takes
+	// Choices lists valid response options.
 	Choices []string
-	// When it was asked, and when it stops waiting, zero for never
+	// Asked is the creation timestamp, and Deadline is the expiration time (zero when no deadline is set).
 	Asked    time.Time
 	Deadline time.Time
-	// Answer given, empty while it waits, and when
+	// Choice is the selected option once answered (empty while pending) at Answered.
 	Choice   string
 	Answered time.Time
 }
@@ -46,7 +45,7 @@ type Ask struct {
 const askColumns = "room_id, member_id, task_id, generation, session, request, command, reason, title, choices, asked_at, deadline, " +
 	"choice, answered_at"
 
-// The approval a row holds
+// scanAsk scans an approval row matching askColumns.
 func scanAsk(row scanner) (Ask, error) {
 	var ask Ask
 	var choices string
@@ -63,16 +62,14 @@ func scanAsk(row scanner) (Ask, error) {
 	return ask, nil
 }
 
-// Lets go of every approval of the room whose reply no longer runs as the try that asked, so none is shown, or answered, once its reply
-// ended, was stopped or was lost
+// unask removes pending approvals when their owning task is no longer running at that generation.
 func (t *tx) unask(ctx context.Context, room string) error {
 	_, err := t.ExecContext(ctx, `DELETE FROM asks WHERE room_id = ? AND NOT EXISTS (SELECT 1 FROM tasks WHERE tasks.room_id = asks.room_id `+
 		`AND tasks.id = asks.task_id AND tasks.status = 'running' AND tasks.generation = asks.generation)`, room)
 	return err
 }
 
-// Notes that the reply of the member waits on the approval, in place of what it waited on before. The same prompt noted again keeps the
-// answer it was given. ErrStaleTask when the task no longer runs as the try that asks, ErrNoRoom for a room that is gone or disbanded
+// Wait records or updates a pending approval for an active task attempt, preserving any existing answer for the same prompt.
 func (s *Store) Wait(ctx context.Context, ask Ask) error {
 	for _, field := range [][2]string{{ask.Room, "room id"}, {ask.Member, "member id"}, {ask.Task, "task id"}} {
 		if err := exact(field[0], field[1]); err != nil {
@@ -80,7 +77,7 @@ func (s *Store) Wait(ctx context.Context, ask Ask) error {
 		}
 	}
 	if ask.Generation < 1 || strings.TrimSpace(ask.Session) == "" || strings.TrimSpace(ask.Request) == "" || len(ask.Choices) == 0 {
-		return refuse(causeInvalid, "A pending approval needs a try, a session, a prompt and allowed answers.")
+		return refuse(causeInvalid, "Pending approvals require a valid attempt, session, request ID, and non-empty choices.")
 	}
 	choices, err := json.Marshal(ask.Choices)
 	if err != nil {
@@ -114,9 +111,7 @@ func (s *Store) Wait(ctx context.Context, ask Ask) error {
 	})
 }
 
-// Lets go of the approval, answered or not, as the try that asked took its answer up or stopped asking, while it is still the prompt
-// of that try that the reply of the member waits on: what a later try of the member waits on is left alone, so an icebath that fell
-// behind takes nothing away from the one that runs the room by now
+// Unwait deletes the approval matching ask's task, generation, and request ID without disturbing newer prompts.
 func (s *Store) Unwait(ctx context.Context, ask Ask) error {
 	return s.write(ctx, func(t *tx) error {
 		_, err := t.ExecContext(ctx, `DELETE FROM asks WHERE room_id = ? AND member_id = ? AND task_id = ? AND generation = ? AND request = ?`,
@@ -125,7 +120,7 @@ func (s *Store) Unwait(ctx context.Context, ask Ask) error {
 	})
 }
 
-// Approvals the replies of the room wait on, the one asked first first, those answered and not yet given to their session too
+// Waiting lists all pending and unconsumed answered approvals in room ordered by ask timestamp and member ID.
 func (s *Store) Waiting(ctx context.Context, room string) ([]Ask, error) {
 	room, err := ident(room, "room id")
 	if err != nil {
@@ -151,9 +146,8 @@ func (s *Store) Waiting(ctx context.Context, room string) ([]Ask, error) {
 	return out, err
 }
 
-// Answers the approval the reply of the member waits on, as long as it is still the prompt of that try. The approval as answered,
-// which the icebath that runs the reply gives to its session. Answering it the same way again changes nothing. ErrNoAsk when the reply
-// waits on nothing, on another prompt, or was answered another way
+// Answer submits choice for the active approval matching task, generation, and request, returning the updated Ask.
+// Retrying with the same choice is idempotent, while conflicting answers or stale prompts return ErrNoAsk.
 func (s *Store) Answer(ctx context.Context, room, member, task string, generation int64, request, choice string) (Ask, error) {
 	var answered Ask
 	err := s.write(ctx, func(t *tx) error {
@@ -167,7 +161,7 @@ func (s *Store) Answer(ctx context.Context, room, member, task string, generatio
 		case ask.Task != task || ask.Generation != generation || ask.Request != request:
 			return ErrNoAsk
 		case !slices.Contains(ask.Choices, choice):
-			return refuse(causeInvalid, "That approval is answered with %s.", strs.Or(ask.Choices))
+			return refuse(causeInvalid, "Approval choice must be one of %s.", strs.Or(ask.Choices))
 		case ask.Choice == choice:
 			answered = ask
 			return nil
@@ -188,19 +182,18 @@ func (s *Store) Answer(ctx context.Context, room, member, task string, generatio
 	return answered, nil
 }
 
-// How the preparation of a room stands: what the policy does each time the room is looked at, its outcomes written and its next reply
-// queued
+// Stall tracks repeated room preparation failures.
 type Stall struct {
-	// Failures in a row
+	// Failures counts consecutive failures.
 	Failures int
-	// The room is left alone until the user sends a message, lets a discussion go on or has the preparation tried again
+	// Stalled halts automatic room preparation until a user action retries or advances the room.
 	Stalled bool
-	// Why it failed last
+	// Error records the most recent failure summary.
 	Error string
 	At    time.Time
 }
 
-// How the preparation of the room stands, the zero value for one that never failed since it last went well
+// Stalled returns the current stall state for room (zero value when healthy).
 func (s *Store) Stalled(ctx context.Context, room string) (Stall, error) {
 	var stall Stall
 	err := s.read(ctx, func(q sqlitex.Querier) error {
@@ -217,8 +210,7 @@ func (s *Store) Stalled(ctx context.Context, room string) (Stall, error) {
 	return stall, err
 }
 
-// Notes that the preparation of the room failed and why. A failure that counts, one no later try mends by itself, stalls the room once
-// StallAfter of them came in a row: true exactly for the failure that does, so the room is told once
+// Failed records a room preparation failure, returning true when this failure transitions the room into stalled state.
 func (s *Store) Failed(ctx context.Context, room, why string, counts bool) (bool, error) {
 	var stalls bool
 	err := s.write(ctx, func(t *tx) error {
@@ -241,7 +233,7 @@ func (s *Store) Failed(ctx context.Context, room, why string, counts bool) (bool
 	return stalls, err
 }
 
-// Stalls the room at once, as a try the user asked for failed
+// Stall immediately marks room stalled after a failed user-triggered retry.
 func (s *Store) Stall(ctx context.Context, room, why string) error {
 	return s.write(ctx, func(t *tx) error {
 		if _, err := wanted(ctx, t, room, false); err != nil {
@@ -251,7 +243,7 @@ func (s *Store) Stall(ctx context.Context, room, why string) error {
 	})
 }
 
-// Writes how the preparation of the room stands
+// stall inserts or updates the stall row for room.
 func (t *tx) stall(ctx context.Context, room string, failures int, stalled bool, why string) error {
 	_, err := t.ExecContext(ctx, `INSERT INTO stalls (room_id, failures, stalled, error, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT `+
 		`(room_id) DO UPDATE SET failures = excluded.failures, stalled = excluded.stalled, error = excluded.error, updated_at = `+
@@ -259,7 +251,7 @@ func (t *tx) stall(ctx context.Context, room string, failures int, stalled bool,
 	return err
 }
 
-// Forgets the failures of the preparation of the room, as it went well or the user asked for it to be tried again
+// Unstall clears recorded preparation failures for room.
 func (s *Store) Unstall(ctx context.Context, room string) error {
 	return s.write(ctx, func(t *tx) error {
 		_, err := t.ExecContext(ctx, `DELETE FROM stalls WHERE room_id = ?`, room)

@@ -26,24 +26,22 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// How long a key no endpoint took is not probed again, and how long one probe may take
+// probeCooldown is how long failed endpoint detection is cached; probeWait is the detection timeout.
 const (
 	probeCooldown = 5 * time.Minute
 	probeWait     = 8 * time.Second
 )
 
-// A Z.AI key, sent to the endpoint it belongs to: the one a probe of every endpoint found, kept by the key's hash in the cache of its
-// profile, unless the provider is set to an address of its own. The probe sends a request with the key, so it runs only as a request is
-// about to go out with a key no probe looked at yet, the way a sign-in is renewed: a look at the provider sends nothing, and reads the
-// global endpoint until the first request finds the key's own
+// source resolves the matching Z.AI endpoint for an API key and caches it per profile.
+// Detection runs lazily before the first request unless a custom base URL is configured.
 type source struct {
 	keyed  credentials.Keyed
 	config *config.Config
 	mu     sync.Mutex
-	// Endpoints found for the keys, by profile and the key's hash, with the profiles whose file was read
+	// Cached endpoints keyed by profile/keyHash, and profiles loaded from disk.
 	found map[string]string
 	read  map[string]bool
-	// When a probe of each key of each profile found no endpoint
+	// Recent failed probe timestamps keyed by profile/keyHash.
 	failed map[string]time.Time
 }
 
@@ -52,8 +50,7 @@ func Register(registry *credentials.Registry, cfg *config.Config) {
 		zaiconfig.ZDotAIAPIKeyEnv}}, config: cfg, found: map[string]string{}, read: map[string]bool{}, failed: map[string]time.Time{}})
 }
 
-// Key of the account, and the name its endpoint is kept by in its profile when a probe picks the endpoint rather than an address of the
-// provider's own. ok false for no key
+// key returns the account's credential and cache key, or an empty cache key when a custom base URL is set.
 func (s *source) key(account credentials.Account) (credential credentials.Credential, id string, ok bool) {
 	credential, ok = s.keyed.Credential(account)
 	if !ok {
@@ -66,12 +63,12 @@ func (s *source) key(account credentials.Account) (credential credentials.Creden
 	return credential, account.Fields.Profile() + "/" + hex.EncodeToString(sum[:])[:16], true
 }
 
-// File of the profile the endpoints found for its keys are kept in
+// path returns the profile's Z.AI endpoint cache file path.
 func (s *source) path(profile string) string {
 	return filepath.Join(s.config.ProfileDir(profile), "cache", "zai_endpoints.json")
 }
 
-// Endpoints kept in the file, by the hash of each key
+// stored reads cached key-hash-to-endpoint mappings from path.
 func stored(path string) map[string]string {
 	kept := map[string]string{}
 	if raw, err := os.ReadFile(path); err == nil && len(raw) <= 1<<20 {
@@ -80,7 +77,7 @@ func stored(path string) map[string]string {
 	return kept
 }
 
-// Endpoint found for the key of the name, the file of its profile read once. Empty for none. Called with mu held
+// endpoint returns the cached endpoint for id, loading the profile cache once. Caller must hold s.mu.
 func (s *source) endpoint(id string) string {
 	profile, hash, _ := strings.Cut(id, "/")
 	if !s.read[profile] {
@@ -105,7 +102,7 @@ func (s *source) Credential(account credentials.Account) (credentials.Credential
 	return credential, true
 }
 
-// Whether the key has no endpoint found yet and no probe of it found none a moment ago
+// Due reports whether id needs endpoint detection and is past the failure cooldown.
 func (s *source) Due(account credentials.Account) bool {
 	_, id, ok := s.key(account)
 	if !ok || id == "" {
@@ -117,13 +114,13 @@ func (s *source) Due(account credentials.Account) bool {
 	return s.endpoint(id) == "" && (!failed || time.Since(at) >= probeCooldown)
 }
 
-// Probes every endpoint with the key and keeps the one that answers in the cache of the profile. The global one is used while none does
+// Renew probes Z.AI endpoints for the account's API key and persists the matching endpoint.
 func (s *source) Renew(ctx context.Context, account credentials.Account) (bool, error) {
 	if !s.Due(account) {
 		return false, nil
 	}
 	credential, id, _ := s.key(account)
-	// The probes send the key in the header the provider's Key header setting names, as its requests and listing do
+	// Send the key using the provider's configured KeyHeader, matching normal requests and model listing.
 	spec := account.Provider.Spec
 	keyed := provider.Route{Mode: provider.ModeChatCompletions, Auth: spec.Auth, KeyHeader: spec.KeyHeader, Resolved: &spec}
 	found := detect(ctx, account.Fields.Getenv, credential.APIKey, keyed)
@@ -131,21 +128,21 @@ func (s *source) Renew(ctx context.Context, account credentials.Account) (bool, 
 	defer s.mu.Unlock()
 	if found == nil {
 		s.failed[id] = time.Now()
-		return true, errors.New("No endpoint of Z.AI took the key, so it goes to the global one.")
+		return true, errors.New("No Z.AI endpoint accepted the key; defaulting to the global endpoint.")
 	}
 	s.found[id] = found.Base
 	profile, hash, _ := strings.Cut(id, "/")
 	s.keep(profile, hash, found.Base)
-	log.Info().Str("endpoint", found.Label).Str("address", found.Base).Str("profile", profile).Msg("Z.AI found the endpoint of a key")
+	log.Info().Str("endpoint", found.Label).Str("address", found.Base).Str("profile", profile).Msg("Detected Z.AI endpoint for API key")
 	return true, nil
 }
 
-// Keeps the endpoint of the key in the file of the profile, under a lock beside it so two processes keeping theirs at once never lose one
+// keep persists the detected endpoint for hash under a file lock to prevent concurrent overwrites.
 func (s *source) keep(profile, hash, base string) {
 	path := s.path(profile)
 	release, err := fsx.Lock(context.Background(), path+".lock", 5*time.Second)
 	if err != nil {
-		log.Warn().Err(err).Msg("The Z.AI endpoint found for a key could not be kept")
+		log.Warn().Err(err).Msg("Failed to cache detected Z.AI endpoint")
 		return
 	}
 	defer release()
@@ -156,11 +153,11 @@ func (s *source) keep(profile, hash, base string) {
 		err = fsx.Write(path, raw, 0o600)
 	}
 	if err != nil {
-		log.Warn().Err(err).Msg("The Z.AI endpoint found for a key could not be kept")
+		log.Warn().Err(err).Msg("Failed to cache detected Z.AI endpoint")
 	}
 }
 
-// Endpoint of the highest priority that answers the key, every endpoint probed at once through the proxy of the environment
+// detect probes all Z.AI endpoints concurrently and returns the highest-priority match.
 func detect(ctx context.Context, env httpx.Env, key string, keyed provider.Route) *zaiconfig.Endpoint {
 	ctx, cancel := context.WithTimeout(ctx, probeWait)
 	defer cancel()
@@ -194,9 +191,7 @@ func detect(ctx context.Context, env httpx.Env, key string, keyed provider.Route
 	return nil
 }
 
-// probe reports whether the endpoint takes the key: its model listing answers the key, and a one-token request with a model it lists is
-// answered. The models are tried in the listing's order until one answers, and an endpoint that refuses the key itself is not asked
-// further.
+// probe checks whether key can list models and complete a minimal chat request on ep.
 func probe(ctx context.Context, client *http.Client, key string, keyed provider.Route, ep zaiconfig.Endpoint) bool {
 	for _, model := range listed(ctx, client, key, keyed, ep) {
 		body, _ := json.Marshal(map[string]any{"model": model, "stream": false, "max_tokens": 1, "messages": []any{map[string]any{"role": "user",
@@ -209,7 +204,7 @@ func probe(ctx context.Context, client *http.Client, key string, keyed provider.
 		request.Header.Set("Content-Type", "application/json")
 		response, err := client.Do(request)
 		if err != nil {
-			log.Debug().Str("endpoint", ep.ID).Str("model", model).Err(err).Msg("A Z.AI endpoint probe failed")
+			log.Debug().Str("endpoint", ep.ID).Str("model", model).Err(err).Msg("Z.AI endpoint probe request failed")
 			return false
 		}
 		response.Body.Close()
@@ -217,16 +212,15 @@ func probe(ctx context.Context, client *http.Client, key string, keyed provider.
 		case http.StatusOK:
 			return true
 		case http.StatusUnauthorized, http.StatusForbidden:
-			log.Debug().Str("endpoint", ep.ID).Int("status", response.StatusCode).Msg("A Z.AI endpoint refused the key")
+			log.Debug().Str("endpoint", ep.ID).Int("status", response.StatusCode).Msg("Z.AI endpoint rejected API key")
 			return false
 		}
-		log.Debug().Str("endpoint", ep.ID).Str("model", model).Int("status", response.StatusCode).Msg("A Z.AI endpoint refused the probe")
+		log.Debug().Str("endpoint", ep.ID).Str("model", model).Int("status", response.StatusCode).Msg("Z.AI endpoint rejected probe model")
 	}
 	return false
 }
 
-// listed returns the endpoint's model ids for the key, in its order. It is empty when the endpoint refuses the key or its
-// reply has no data array of models.
+// listed returns the model IDs reported by ep's /models endpoint, or nil on error or auth failure.
 func listed(ctx context.Context, client *http.Client, key string, keyed provider.Route, ep zaiconfig.Endpoint) []string {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, ep.Base+"/models", nil)
 	if err != nil {
@@ -236,12 +230,12 @@ func listed(ctx context.Context, client *http.Client, key string, keyed provider
 	request.Header.Set("Accept", "application/json")
 	response, err := client.Do(request)
 	if err != nil {
-		log.Debug().Str("endpoint", ep.ID).Err(err).Msg("A Z.AI endpoint's model listing could not be read")
+		log.Debug().Str("endpoint", ep.ID).Err(err).Msg("Failed to fetch Z.AI model listing during probe")
 		return nil
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		log.Debug().Str("endpoint", ep.ID).Int("status", response.StatusCode).Msg("A Z.AI endpoint's model listing refused the key")
+		log.Debug().Str("endpoint", ep.ID).Int("status", response.StatusCode).Msg("Z.AI model listing rejected API key during probe")
 		return nil
 	}
 	var reply struct {
@@ -250,7 +244,7 @@ func listed(ctx context.Context, client *http.Client, key string, keyed provider
 		} `json:"data"`
 	}
 	if err := json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&reply); err != nil {
-		log.Debug().Str("endpoint", ep.ID).Err(err).Msg("A Z.AI endpoint's model listing is not a data array of models")
+		log.Debug().Str("endpoint", ep.ID).Err(err).Msg("Failed to decode Z.AI model listing during probe")
 		return nil
 	}
 	var ids []string

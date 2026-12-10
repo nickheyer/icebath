@@ -11,7 +11,7 @@ import (
 	"strings"
 )
 
-// Architectures as the wheel tags of each family name them, by the name Go gives them
+// Map GOARCH values to PyPI wheel platform architecture names.
 var (
 	linuxArchs = map[string]string{"amd64": "x86_64", "arm64": "aarch64", "386": "i686", "arm": "armv7l", "ppc64le": "ppc64le",
 		"s390x": "s390x", "riscv64": "riscv64"}
@@ -20,24 +20,23 @@ var (
 	androidABIs = map[string]string{"arm64": "arm64_v8a", "arm": "armeabi_v7a", "amd64": "x86_64", "386": "x86"}
 )
 
-// Architectures the legacy manylinux2014 name was given for, and the majors of macOS PyPI takes wheels of beside 10
+// Architectures eligible for legacy manylinux2014 tags and supported macOS major versions.
 var (
 	legacyLinux = []string{"x86_64", "i686", "aarch64", "armv7l", "ppc64le", "s390x"}
 	macosMajors = []int{11, 12, 13, 14, 15, 26, 27}
 )
 
 const (
-	// Oldest glibc a manylinux wheel of icebath names, the first that aarch64 has
+	// Minimum glibc minor version (2.17, first release supporting aarch64).
 	glibcFloor = 17
-	// Android API level of a program that names none, Termux's floor
+	// Default Android API level when no NDK note is present (Termux minimum).
 	androidFloor = 24
-	// Load commands of a Mach-O program that name the oldest macOS it runs on
+	// Mach-O load commands encoding the minimum macOS version.
 	loadBuildVersion = 0x32
 	loadVersionMin   = 0x24
 )
 
-// Platform tags a wheel of the program carries, read from the program file: the newest glibc it asks for on Linux, the oldest macOS it
-// runs on, the Android API level it was built for. An error for a program PyPI has no tag for
+// platformTags inspects the binary at program and returns the matching PyPI wheel platform tags.
 func platformTags(program, goos, goarch string) ([]string, error) {
 	switch goos {
 	case "linux":
@@ -57,15 +56,14 @@ func platformTags(program, goos, goarch string) ([]string, error) {
 			return androidTags(program, abi)
 		}
 	}
-	return nil, fmt.Errorf("PyPI has no platform tag for a %s/%s program.", goos, goarch)
+	return nil, fmt.Errorf("unsupported PyPI platform %s/%s", goos, goarch)
 }
 
-// manylinux of the newest glibc version the program's imported symbols name, 2.17 at least, with the legacy manylinux2014 name beside it at
-// 2.17; a program that names no loader runs on musl too
+// linuxTags returns manylinux/musllinux wheel tags derived from PT_INTERP and imported GLIBC symbol versions.
 func linuxTags(program, arch string) ([]string, error) {
 	f, err := elf.Open(program)
 	if err != nil {
-		return nil, fmt.Errorf("The program %s is not an ELF file: %v.", program, err)
+		return nil, fmt.Errorf("open ELF binary %s: %v", program, err)
 	}
 	defer f.Close()
 	loader := ""
@@ -73,7 +71,7 @@ func linuxTags(program, arch string) ([]string, error) {
 		if prog.Type == elf.PT_INTERP {
 			data, err := io.ReadAll(prog.Open())
 			if err != nil {
-				return nil, fmt.Errorf("The loader the program %s names can't be read: %v.", program, err)
+				return nil, fmt.Errorf("read ELF interpreter from %s: %v", program, err)
 			}
 			loader = strings.TrimRight(string(data), "\x00")
 		}
@@ -84,7 +82,7 @@ func linuxTags(program, arch string) ([]string, error) {
 	minor := glibcFloor
 	symbols, err := f.ImportedSymbols()
 	if err != nil && !errors.Is(err, elf.ErrNoSymbols) {
-		return nil, fmt.Errorf("The symbols the program %s imports can't be read: %v.", program, err)
+		return nil, fmt.Errorf("read imported ELF symbols from %s: %v", program, err)
 	}
 	for _, symbol := range symbols {
 		version, ok := strings.CutPrefix(symbol.Version, "GLIBC_")
@@ -109,11 +107,11 @@ func linuxTags(program, arch string) ([]string, error) {
 	return tags, nil
 }
 
-// macosx of the oldest macOS the program's load commands name, 11.0 at least on arm64, which macOS ran first
+// macTags returns the macosx wheel tag from Mach-O minimum version load commands (clamped to 11.0 on arm64).
 func macTags(program, arch string) ([]string, error) {
 	f, err := macho.Open(program)
 	if err != nil {
-		return nil, fmt.Errorf("The program %s is not a Mach-O file: %v.", program, err)
+		return nil, fmt.Errorf("open Mach-O binary %s: %v", program, err)
 	}
 	defer f.Close()
 	var oldest uint32
@@ -130,32 +128,32 @@ func macTags(program, arch string) ([]string, error) {
 		}
 	}
 	if oldest == 0 {
-		return nil, fmt.Errorf("The program %s does not declare a minimum macOS version.", program)
+		return nil, fmt.Errorf("%s has no minimum macOS version load command", program)
 	}
 	major, minor := int(oldest>>16), int(oldest>>8&0xff)
 	if arch == "arm64" && major < 11 {
 		major, minor = 11, 0
 	}
 	if !slices.Contains(macosMajors, major) {
-		return nil, fmt.Errorf("The program %s runs on macOS %d.%d and later, which no wheel tag PyPI takes names.", program, major, minor)
+		return nil, fmt.Errorf("%s targets unsupported macOS %d.%d for PyPI wheel tags", program, major, minor)
 	}
 	return []string{fmt.Sprintf("macosx_%d_%d_%s", major, minor, arch)}, nil
 }
 
-// android of the API level the note of the NDK in the program names, Termux's floor for a program built without one
+// androidTags returns the android wheel tag from the ELF .note.android.ident section, defaulting to androidFloor.
 func androidTags(program, abi string) ([]string, error) {
 	f, err := elf.Open(program)
 	if err != nil {
-		return nil, fmt.Errorf("The program %s is not an ELF file: %v.", program, err)
+		return nil, fmt.Errorf("open ELF binary %s: %v", program, err)
 	}
 	defer f.Close()
 	api := androidFloor
 	if section := f.Section(".note.android.ident"); section != nil {
 		data, err := section.Data()
 		if err != nil {
-			return nil, fmt.Errorf("The Android note in the program %s can't be read: %v.", program, err)
+			return nil, fmt.Errorf("read .note.android.ident from %s: %v", program, err)
 		}
-		// The note: the sizes of its name and its description, its type, the name padded to four bytes, then the API level
+		// ELF note layout: namesz (4B), descsz (4B), type (4B), 4-byte-aligned name, then int32 API level.
 		if len(data) >= 12 {
 			names := int(f.ByteOrder.Uint32(data[0:4]))
 			at := 12 + (names+3)&^3

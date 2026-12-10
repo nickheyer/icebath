@@ -121,25 +121,25 @@ var (
 
 // MeetServiceClient is a client for the icebath.plugins.googlemeet.v1.MeetService service.
 type MeetServiceClient interface {
-	// How the profile's call stands, its current one else its last, and how the bot of the profile stands
+	// Returns current or latest call status and bot state for the profile.
 	Status(context.Context, *v1.NodeRequest) (*v1.StatusResponse, error)
-	// Has the bot join a call, here or on a peer
+	// Instructs the bot to join a call locally or on a peer node.
 	Join(context.Context, *v1.JoinRequest) (*v1.CallResponse, error)
-	// Has the bot leave the profile's call
+	// Instructs the bot to leave the active call.
 	Leave(context.Context, *v1.NodeRequest) (*v1.CallResponse, error)
-	// Has the bot say the text aloud in the profile's call
+	// Converts text to speech and plays it in the active call.
 	Say(context.Context, *v1.SayRequest) (*v1.SaidResponse, error)
-	// What was said in a call
+	// Returns the transcript for a call.
 	Transcript(context.Context, *v1.TranscriptRequest) (*v1.TranscriptResponse, error)
-	// Calls the profile keeps, newest first
+	// Lists recorded calls for the profile, newest first.
 	Calls(context.Context, *v1.NodeRequest) (*v1.CallsResponse, error)
-	// Opens the bot's own browser at Google's sign-in page for a person to sign in to the account the bot joins as
+	// Opens the bot browser to the Google sign-in page for manual authentication.
 	SignIn(context.Context, *v1.ProfileRequest) (*v1.SignInResponse, error)
-	// Closes the browser a user signed in with, noting whether it holds a Google sign-in now
+	// Closes the sign-in browser and reports whether Google authentication succeeded.
 	SignedIn(context.Context, *v1.ProfileRequest) (*v1.SignInResponse, error)
-	// Forgets the Google sign-in of the bot, which joins as a guest from then on
+	// Clears the bot's Google credentials so subsequent joins run as a guest.
 	SignOut(context.Context, *v1.ProfileRequest) (*v1.SignInResponse, error)
-	// Runs the words typed after /meet at this computer: what they said
+	// Executes a local /meet slash command and returns its output.
 	Command(context.Context, *v1.CommandRequest) (*v1.CommandResponse, error)
 }
 
@@ -151,25 +151,25 @@ func NewMeetServiceClient(client *connect.Client) MeetServiceClient {
 
 // MeetServiceHandler is an implementation of the icebath.plugins.googlemeet.v1.MeetService service.
 type MeetServiceHandler interface {
-	// How the profile's call stands, its current one else its last, and how the bot of the profile stands
+	// Returns current or latest call status and bot state for the profile.
 	Status(context.Context, *v1.NodeRequest) (*v1.StatusResponse, error)
-	// Has the bot join a call, here or on a peer
+	// Instructs the bot to join a call locally or on a peer node.
 	Join(context.Context, *v1.JoinRequest) (*v1.CallResponse, error)
-	// Has the bot leave the profile's call
+	// Instructs the bot to leave the active call.
 	Leave(context.Context, *v1.NodeRequest) (*v1.CallResponse, error)
-	// Has the bot say the text aloud in the profile's call
+	// Converts text to speech and plays it in the active call.
 	Say(context.Context, *v1.SayRequest) (*v1.SaidResponse, error)
-	// What was said in a call
+	// Returns the transcript for a call.
 	Transcript(context.Context, *v1.TranscriptRequest) (*v1.TranscriptResponse, error)
-	// Calls the profile keeps, newest first
+	// Lists recorded calls for the profile, newest first.
 	Calls(context.Context, *v1.NodeRequest) (*v1.CallsResponse, error)
-	// Opens the bot's own browser at Google's sign-in page for a person to sign in to the account the bot joins as
+	// Opens the bot browser to the Google sign-in page for manual authentication.
 	SignIn(context.Context, *v1.ProfileRequest) (*v1.SignInResponse, error)
-	// Closes the browser a user signed in with, noting whether it holds a Google sign-in now
+	// Closes the sign-in browser and reports whether Google authentication succeeded.
 	SignedIn(context.Context, *v1.ProfileRequest) (*v1.SignInResponse, error)
-	// Forgets the Google sign-in of the bot, which joins as a guest from then on
+	// Clears the bot's Google credentials so subsequent joins run as a guest.
 	SignOut(context.Context, *v1.ProfileRequest) (*v1.SignInResponse, error)
-	// Runs the words typed after /meet at this computer: what they said
+	// Executes a local /meet slash command and returns its output.
 	Command(context.Context, *v1.CommandRequest) (*v1.CommandResponse, error)
 }
 

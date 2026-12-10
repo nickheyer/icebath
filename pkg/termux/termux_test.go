@@ -17,9 +17,8 @@ import (
 	"golang.org/x/crypto/openpgp/clearsign"
 )
 
-// An ELF file of the processor given, 64 bit and little endian as aarch64 and x86_64 are, holding no more than Termux's builds hold for
-// the linker: its section of dynamic entries naming the libraries it needs and, when given, its library path. A tail makes one more needed
-// name read from within the library path, as a linker merging the tails of strings would leave it
+// object builds a minimal 64-bit little-endian ELF shared object for testing DT_NEEDED and DT_RUNPATH handling.
+// If tail is non-empty, an extra DT_NEEDED entry is pointed at the trailing bytes of runpath to simulate string-table suffix sharing.
 func object(machine elf.Machine, needed []string, runpath, tail string) []byte {
 	strtab := []byte{0}
 	var dynamic []elf.Dyn64
@@ -65,7 +64,7 @@ func object(machine elf.Machine, needed []string, runpath, tail string) []byte {
 	return b.Bytes()
 }
 
-// AOSP's list of public libraries as fetched (platform/system/core, rootdir/etc/public.libraries.android.txt), line for line
+// aospPublic is AOSP's public.libraries.android.txt list.
 const aospPublic = `# See https://android.googlesource.com/platform/ndk/+/main/docs/PlatformApis.md
 libandroid.so
 libaaudio.so
@@ -99,7 +98,7 @@ libwebviewchromium_plat_support.so
 libz.so
 `
 
-// The release lines of Termux's InRelease as fetched on 1 Dec 2026, the SHA256 section trimmed to the index and the contents of aarch64
+// fetchedRelease is a trimmed Termux InRelease payload for aarch64.
 const fetchedRelease = `Origin: termux-main stable
 Label: termux-main stable
 Suite: stable
@@ -113,21 +112,17 @@ SHA256:
  388305dd315380229763db9fc8e3bf62f3a1ab74fd3017ce4d33c156834c1562   744117 main/binary-aarch64/Packages.gz
 `
 
-// termux-tools' mirrors/default as fetched
-const fetchedMirror = `# This file is sourced by pkg
-# Termux origin repo. Behind cloudflare cache.
-# Termux | https://packages.termux.dev
-# Termux origin repo behind cloudflare cache.
-WEIGHT=10
-MAIN="https://packages-cf.termux.dev/apt/termux-main"
-ROOT="https://packages-cf.termux.dev/apt/termux-root"
-X11="https://packages-cf.termux.dev/apt/termux-x11"
-`
+// fetchedMirror is a sample termux-tools default mirror file.
+const fetchedMirror = "# This file is sourced by pkg\n" +
+	"# Termux origin repo. Behind cloudflare cache.\n" +
+	"# Termux | https://packages.termux.dev\n" +
+	"# Termux origin repo behind cloudflare cache.\n" +
+	"WEIGHT=10\n" +
+	"MAIN=\"https://packages-cf.termux.dev/apt/termux-main\"\n" +
+	"ROOT=\"https://packages-cf.termux.dev/apt/termux-root\"\n" +
+	"X11=\"https://packages-cf.termux.dev/apt/termux-x11\"\n"
 
-// The closure of Termux's programs from the repository's own metadata (testdata: the index of aarch64 and its contents index, fetched on
-// 1 Dec 2026 and trimmed to whole stanzas and lines): which libraries a program needs, read from its ELF files. Which Android gives; which
-// the phone's Termux has from a current package. Which packages must be fetched, in which order. What the Depends name besides; every
-// refusal in words with the pkg line. Then the readers of the release, the phone and the mirrors, and the rewrite of the library path
+// TestTheClosureOfATermuxProgramComesFromTheRepositoryAndItsELFFiles tests closure resolution, metadata readers, and ELF relocation.
 func TestTheClosureOfATermuxProgramComesFromTheRepositoryAndItsELFFiles(t *testing.T) {
 	read := func(name string) *os.File {
 		t.Helper()
@@ -149,7 +144,7 @@ func TestTheClosureOfATermuxProgramComesFromTheRepositoryAndItsELFFiles(t *testi
 	if len(index.Packages) != 22 || index.Packages["python"].Version != "3.14.10-1" ||
 		index.Packages["python"].SHA256 != "ebb1206a033e314759725f9e006c9a2d6066040c302c1ba7fa2014038e94d673" ||
 		index.Packages["openssl"].Filename != "pool/main/o/openssl/openssl_1:3.6.5_aarch64.deb" {
-		t.Fatalf("the index reads as %d packages, python %+v", len(index.Packages), index.Packages["python"])
+		t.Fatalf("unexpected index contents: %d packages, python %+v", len(index.Packages), index.Packages["python"])
 	}
 	if got := index.Packages["ncurses-ui-libs"].Depends; len(got) != 1 || got[0][0] != (Relation{Name: "ncurses", Op: "=",
 		Version: "6.6.20260307+really6.5.20250830"}) {
@@ -157,7 +152,7 @@ func TestTheClosureOfATermuxProgramComesFromTheRepositoryAndItsELFFiles(t *testi
 	}
 	if !slices.Equal(contents["libz.so.1"], []string{"zlib"}) || !slices.Equal(contents["libpython3.14.so"], []string{"python"}) ||
 		contents["os.py"] != nil || contents["node"] != nil || len(contents["libandroid.so"]) != 1 {
-		t.Fatalf("the contents index reads as %v", contents)
+		t.Fatalf("unexpected contents index: %v", contents)
 	}
 	shipped := map[string][]string{}
 	for _, name := range slices.Sorted(maps.Keys(contents)) {
@@ -166,7 +161,7 @@ func TestTheClosureOfATermuxProgramComesFromTheRepositoryAndItsELFFiles(t *testi
 		}
 	}
 
-	// dpkg's ordering, on versions of the index and the rules of Debian's policy
+	// dpkg version comparison rules
 	for _, c := range []struct {
 		a, b string
 		want int
@@ -185,7 +180,7 @@ func TestTheClosureOfATermuxProgramComesFromTheRepositoryAndItsELFFiles(t *testi
 		t.Fatalf("relations read as %+v, %v", groups, err)
 	}
 	if _, err := Relations("foo (~= 1)"); err == nil {
-		t.Fatal("a relation that is none is read")
+		t.Fatal("expected error for invalid relation operator")
 	}
 
 	system := map[string]bool{}
@@ -194,10 +189,10 @@ func TestTheClosureOfATermuxProgramComesFromTheRepositoryAndItsELFFiles(t *testi
 	}
 	if !system["libc.so"] || !system["libclang_rt.hwasan-aarch64-android.so"] || slices.Contains(ReadPublic(strings.NewReader(aospPublic), 32),
 		"libclang_rt.hwasan-aarch64-android.so") || !slices.Contains(ReadPublic(strings.NewReader(aospPublic), 32), "libneuralnetworks.so") {
-		t.Fatalf("Android's public libraries read as %v", system)
+		t.Fatalf("unexpected Android public libraries: %v", system)
 	}
 
-	// Each package's archive as the opener reads it: what it ships in lib by the contents index, ELF files of the scenario, read back
+	// Fake package archive opener backed by scenario ELF metadata and Contents index libraries.
 	type file struct {
 		path, runpath string
 		machine       elf.Machine
@@ -237,15 +232,14 @@ func TestTheClosureOfATermuxProgramComesFromTheRepositoryAndItsELFFiles(t *testi
 		for _, f := range scenario[p.Name] {
 			o, isELF, err := ReadObject(bytes.NewReader(object(f.machine, f.needed, f.runpath, "")))
 			if err != nil || !isELF {
-				return Files{}, errors.New("the scenario's ELF file for " + f.path + " is unreadable")
+				return Files{}, errors.New("failed to parse scenario ELF for " + f.path)
 			}
 			files.Objects[f.path] = o
 		}
 		return files, nil
 	}
 
-	// python on a phone whose Termux has libandroid-support and libbz2 current, ncurses and openssl older than the repository's, no zlib,
-	// and a library of the user's own
+	// Test python with up-to-date libandroid-support and libbz2, outdated ncurses and openssl, missing zlib, and an unowned device library.
 	phone := Device{
 		Installed: map[string]string{"libandroid-support": "29-1", "libbz2": "1.0.8-8", "liblzma": "5.8.4", "libc++": "30",
 			"ncurses": "6.5.20240831-2", "openssl": "1:3.6.4"},
@@ -272,26 +266,26 @@ func TestTheClosureOfATermuxProgramComesFromTheRepositoryAndItsELFFiles(t *testi
 		t.Fatalf("python takes them for %v", plan.For)
 	}
 	if !slices.Equal(plan.System, []string{"libc.so", "libdl.so", "libm.so"}) {
-		t.Fatalf("Android gives %v", plan.System)
+		t.Fatalf("unexpected system libraries: %v", plan.System)
 	}
 	if !maps.Equal(plan.Linked, map[string]string{"libandroid-support.so": "libandroid-support", "libbz2.so.1.0": "libbz2"}) {
-		t.Fatalf("the phone's Termux gives %v", plan.Linked)
+		t.Fatalf("unexpected linked libraries: %v", plan.Linked)
 	}
 	if want := []string{"gdbm", "libandroid-posix-semaphore", "libcrypt", "libexpat", "libffi", "libsqlite", "ncurses-ui-libs", "readline", "zstd",
 		"ca-certificates"}; !slices.Equal(plan.Wanted, want) {
-		t.Fatalf("the Depends ask besides for %v, want %v", plan.Wanted, want)
+		t.Fatalf("wanted %v, want %v", plan.Wanted, want)
 	}
 	if len(plan.Stranded) != 0 || len(plan.Foreign) != 0 || plan.Take[1].SHA256 != index.Packages["ncurses"].SHA256 {
-		t.Fatalf("python leaves %v stranded and %v foreign", plan.Stranded, plan.Foreign)
+		t.Fatalf("unexpected stranded %v or foreign %v", plan.Stranded, plan.Foreign)
 	}
 
-	// The same through the virtual name the index provides it under
+	// Resolve via virtual package name in Provides.
 	opened = nil
 	if plan, err := Close(index, contents, phone, "python3", opener); err != nil || plan.Take[0].Name != "python" {
 		t.Fatalf("python3 is %v, %v", plan, err)
 	}
 
-	// A library of Android's name that a package ffmpeg's Depends reach ships is that package's, as Termux's own build finds it first
+	// Prefer Termux package library (libandroid-stub) over Android system library when reachable via Depends.
 	opened = nil
 	everything := Device{Installed: map[string]string{}, Libraries: map[string]string{}, System: system}
 	for _, group := range index.Packages["ffmpeg"].Depends {
@@ -305,7 +299,7 @@ func TestTheClosureOfATermuxProgramComesFromTheRepositoryAndItsELFFiles(t *testi
 		t.Fatalf("ffmpeg takes %+v, %v", plan, err)
 	}
 
-	// A program naming no library path of its own is stranded. A file of another processor is left aside
+	// Binaries without RPATH/RUNPATH are marked stranded, and foreign-architecture ELFs are recorded separately.
 	empty := Device{Installed: map[string]string{}, Libraries: map[string]string{}, System: system}
 	scenario["ripgrep"] = append(scenario["ripgrep"], file{"lib/x86_64/helper.so", termuxLib, elf.EM_X86_64, []string{"libnowhere.so.7"}})
 	plan, err = Close(index, contents, empty, "ripgrep", opener)
@@ -314,7 +308,7 @@ func TestTheClosureOfATermuxProgramComesFromTheRepositoryAndItsELFFiles(t *testi
 		t.Fatalf("ripgrep takes %+v, %v", plan, err)
 	}
 
-	// Refusals, each in words with the line a user types instead where Termux's own build would help
+	// Verify refusal errors and Termux install suggestions.
 	refused := func(name string, err error, words, install string) {
 		t.Helper()
 		var refusal *Refusal
@@ -324,65 +318,65 @@ func TestTheClosureOfATermuxProgramComesFromTheRepositoryAndItsELFFiles(t *testi
 	}
 	scenario["ripgrep"][0].needed = []string{"libnowhere.so.1", "libc.so"}
 	_, err = Close(index, contents, empty, "ripgrep", opener)
-	refused("a library no package ships", err, "libnowhere.so.1, needed by bin/rg in ripgrep, is not in any package", Install("ripgrep"))
+	refused("missing library", err, "Library libnowhere.so.1 required by bin/rg in ripgrep is missing", Install("ripgrep"))
 	if Install("ripgrep") != "pkg install -y ripgrep" {
-		t.Fatalf("the line to type is %q", Install("ripgrep"))
+		t.Fatalf("unexpected install command: %q", Install("ripgrep"))
 	}
 	riscv, err := ReadIndex(read("Packages"), "riscv64")
 	if err != nil {
 		t.Fatal(err)
 	}
 	_, err = Close(riscv, contents, empty, "python", opener)
-	refused("an architecture", err, "Termux builds nothing for riscv64 processors.", "")
+	refused("unsupported architecture", err, "Termux does not support riscv64 processors.", "")
 	_, err = Close(index, contents, empty, "notapackage", opener)
-	refused("a missing package", err, "Termux's repository has no package notapackage for aarch64.", "")
+	refused("missing package", err, "Termux's repository is missing package notapackage for aarch64.", "")
 	trimmed := &Index{Arch: index.Arch, Packages: maps.Clone(index.Packages), providers: index.providers}
 	delete(trimmed.Packages, "ncurses")
 	_, err = Close(trimmed, contents, phone, "ncurses-ui-libs", opener)
-	refused("a relation nothing meets", err, "ncurses-ui-libs needs ncurses (= 6.6.20260307+really6.5.20250830), which neither Termux's "+
-		"repository nor this phone's Termux has.", Install("ncurses-ui-libs"))
+	refused("unsatisfied dependency", err, "ncurses-ui-libs requires ncurses (= 6.6.20260307+really6.5.20250830), which is missing from Termux's "+
+		"repository and this device.", Install("ncurses-ui-libs"))
 
-	// The phone, the mirrors and the release, read
+	// Verify dpkg status, pacman database, mirrors, sources, and Release readers.
 	installed, err := ReadStatus(strings.NewReader("Package: ncurses\nStatus: install ok installed\nVersion: 6.5.20240831-2\n\n" +
 		"Package: zlib\nStatus: deinstall ok config-files\nVersion: 1.3.1\n\nPackage: openssl\nStatus: install ok unpacked\nVersion: 1:3.6.4\n"))
 	if err != nil || !maps.Equal(installed, map[string]string{"ncurses": "6.5.20240831-2", "openssl": "1:3.6.4"}) {
-		t.Fatalf("dpkg's status reads as %v, %v", installed, err)
+		t.Fatalf("unexpected dpkg status result: %v, %v", installed, err)
 	}
 	list := "/.\n" + termuxLib + "\n" + termuxLib + "/libz.so.1\n" + termuxLib + "/pkgconfig/zlib.pc\n"
 	if got := LibraryFiles(ReadList(strings.NewReader(list))); !slices.Equal(got, []string{"libz.so.1"}) {
-		t.Fatalf("a dpkg file list gives the libraries %v", got)
+		t.Fatalf("unexpected dpkg library list: %v", got)
 	}
 	name, version := ReadPacmanDesc(strings.NewReader("%NAME%\nzlib\n\n%VERSION%\n1.4-1\n\n%BASE%\nzlib\n"))
 	files := ReadPacmanFiles(strings.NewReader("%FILES%\n" + Root + "/lib/\n" + Root + "/lib/libz.so.1\n\n%BACKUP%\n"))
 	if name != "zlib" || version != "1.4-1" || !slices.Equal(LibraryFiles(files), []string{"libz.so.1"}) {
-		t.Fatalf("pacman's database reads as %s %s %v", name, version, files)
+		t.Fatalf("unexpected pacman database result: %s %s %v", name, version, files)
 	}
 	if main, weight := ReadMirror(strings.NewReader(fetchedMirror)); main != Default || weight != 10 {
-		t.Fatalf("the default mirror reads as %s %d", main, weight)
+		t.Fatalf("unexpected default mirror result: %s %d", main, weight)
 	}
 	sources := ReadSources(strings.NewReader("deb [signed-by=x arch=aarch64] " + Default + " stable main\n" +
 		"Types: deb\nURIs: https://grimler.se/termux/termux-main\n"))
 	if !slices.Equal(sources, []string{Default, "https://grimler.se/termux/termux-main"}) {
-		t.Fatalf("apt's sources read as %v", sources)
+		t.Fatalf("unexpected apt sources: %v", sources)
 	}
 	release, err := ReadRelease([]byte(fetchedRelease))
 	if err != nil || release.Files[PackagesFile("aarch64")] != (File{SHA256: "388305dd315380229763db9fc8e3bf62f3a1ab74fd3017ce4d33c156834c1562",
 		Size: 744117}) || release.Files[ContentsFile("aarch64")].Size != 3763666 || len(release.Arches) != 4 ||
 		!release.Date.Equal(time.Date(2026, 12, 1, 19, 15, 23, 0, time.UTC)) {
-		t.Fatalf("the release reads as %+v, %v", release, err)
+		t.Fatalf("unexpected release result: %+v, %v", release, err)
 	}
 	if _, err := Signed([]byte(fetchedRelease), nil); err == nil {
-		t.Fatal("a release no key signed is taken")
+		t.Fatal("expected error for unsigned release")
 	}
 	if _, err := Keys([]byte("no key")); err == nil {
-		t.Fatal("a keyring that does not read gives keys")
+		t.Fatal("expected error for invalid keyring")
 	}
 	if InRelease(Default+"/") != Default+"/dists/stable/InRelease" || Pool(Default, "pool/main/z/zlib/zlib_1.4_aarch64.deb") !=
 		Default+"/pool/main/z/zlib/zlib_1.4_aarch64.deb" {
-		t.Fatal("the addresses of a mirror are not apt's")
+		t.Fatal("unexpected mirror URL formatting")
 	}
 
-	// The library path rewritten in place to lead from the file's own folder to the entry's lib, refused where it can't be
+	// Verify OriginPath and in-place ELF RUNPATH relocation.
 	for path, want := range map[string]string{"bin/python3": "${ORIGIN}/../lib", "lib/libz.so.1.4": "${ORIGIN}",
 		"lib/python3.14/lib-dynload/zlib.so": "${ORIGIN}/../..", "libexec/git-core/git": "${ORIGIN}/../../lib"} {
 		if got := OriginPath(path); got != want {
@@ -392,30 +386,28 @@ func TestTheClosureOfATermuxProgramComesFromTheRepositoryAndItsELFFiles(t *testi
 	data := object(elf.EM_AARCH64, []string{"libpython3.14.so", "libc.so"}, termuxLib, "")
 	relocated, changed, err := Relocate(data, OriginPath("bin/python3.14"))
 	if err != nil || !changed || len(relocated) != len(data) {
-		t.Fatalf("the library path was not rewritten: %v", err)
+		t.Fatalf("relocation failed: %v", err)
 	}
 	o, isELF, err := ReadObject(bytes.NewReader(relocated))
 	if err != nil || !isELF || !slices.Equal(o.Runpath, []string{"${ORIGIN}/../lib"}) || !slices.Equal(o.Needed, []string{"libpython3.14.so",
 		"libc.so"}) || o.Machine != elf.EM_AARCH64 {
-		t.Fatalf("the rewritten file reads as %+v, %v", o, err)
+		t.Fatalf("unexpected relocated ELF metadata: %+v, %v", o, err)
 	}
 	if _, _, err := Relocate(data, strings.Repeat("x", len(termuxLib)+1)); err == nil {
-		t.Fatal("a library path longer than the room for it is written")
+		t.Fatal("expected error when new runpath exceeds slot length")
 	}
 	if _, _, err := Relocate(object(elf.EM_AARCH64, []string{"libc.so"}, termuxLib, "lib"), Origin); err == nil {
-		t.Fatal("a library path another name is read from is rewritten")
+		t.Fatal("expected error when another string shares runpath suffix")
 	}
 	if same, changed, err := Relocate(object(elf.EM_AARCH64, []string{"libc.so"}, "", ""), Origin); err != nil || changed || len(same) == 0 {
-		t.Fatalf("a file naming no library path changed: %v", err)
+		t.Fatalf("unexpected change on ELF with no runpath: %v", err)
 	}
 	if _, isELF, err := ReadObject(strings.NewReader("#!/data/data/com.termux/files/usr/bin/sh\n")); isELF || err != nil {
-		t.Fatal("a script reads as an ELF file")
+		t.Fatal("expected shell script not to be parsed as ELF")
 	}
 }
 
-// The signed release as apt takes it, two keys made for the test standing for Termux's and a stranger's: Termux's release lines signed by a
-// key of the phone's ring read with their dates. Signed by another key, changed after signing, or not signed at all they are refused;
-// keyrings read binary and armored. A release past its Valid-Until, or dated further ahead of the clock than apt allows, can't be taken
+// TestATermuxReleaseIsTakenOnlyAsAptTakesIt verifies PGP signature checks and expiration/clock validation on Release payloads.
 func TestATermuxReleaseIsTakenOnlyAsAptTakesIt(t *testing.T) {
 	trusted, err := openpgp.NewEntity("Termux", "", "termux@example.org", nil)
 	if err != nil {
@@ -455,7 +447,7 @@ func TestATermuxReleaseIsTakenOnlyAsAptTakesIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	if keys, err := Keys([]byte("no key"), binary.Bytes(), armored.Bytes()); err != nil || len(keys) != 2 {
-		t.Fatalf("a binary and an armored keyring read as %d keys, %v", len(keys), err)
+		t.Fatalf("Keys(binary, armored) returned %d keys, err %v", len(keys), err)
 	}
 	ring, err := Keys(binary.Bytes())
 	if err != nil {
@@ -465,23 +457,23 @@ func TestATermuxReleaseIsTakenOnlyAsAptTakesIt(t *testing.T) {
 	release, err := Signed(sign(trusted, fetchedRelease), ring)
 	if err != nil || release.Files[PackagesFile("aarch64")].Size != 744117 || !release.Date.Equal(time.Date(2026, 12, 1, 19, 15, 23, 0, time.UTC)) ||
 		!release.ValidUntil.IsZero() {
-		t.Fatalf("a release Termux's key signed reads as %+v, %v", release, err)
+		t.Fatalf("unexpected signed release result: %+v, %v", release, err)
 	}
 	if _, err := Signed(sign(stranger, fetchedRelease), ring); err == nil {
-		t.Fatal("a release a key the phone does not trust signed is taken")
+		t.Fatal("expected error for release signed by untrusted key")
 	}
 	changed := bytes.Replace(sign(trusted, fetchedRelease), []byte("744117"), []byte("744118"), 1)
 	if _, err := Signed(changed, ring); err == nil {
-		t.Fatal("a release changed after it was signed is taken")
+		t.Fatal("expected error for tampered release")
 	}
 	if _, err := Signed([]byte(fetchedRelease), ring); err == nil {
-		t.Fatal("a release with no signature is taken")
+		t.Fatal("expected error for unsigned release")
 	}
 
 	dated := strings.Replace(fetchedRelease, "Architectures:", "Valid-Until: Sat, 05 Dec 2026 19:15:23 +0000\nArchitectures:", 1)
 	until, err := ReadRelease([]byte(dated))
 	if err != nil || !until.ValidUntil.Equal(time.Date(2026, 12, 5, 19, 15, 23, 0, time.UTC)) {
-		t.Fatalf("a release valid until a date reads as %+v, %v", until, err)
+		t.Fatalf("unexpected Valid-Until parse result: %+v, %v", until, err)
 	}
 	made := time.Date(2026, 12, 1, 19, 15, 23, 0, time.UTC)
 	for _, c := range []struct {
@@ -492,10 +484,10 @@ func TestATermuxReleaseIsTakenOnlyAsAptTakesIt(t *testing.T) {
 		{until.ValidUntil, true}, {until.ValidUntil.Add(time.Second), false},
 	} {
 		if err := until.Current(c.now); (err == nil) != c.taken || err != nil && !strings.HasSuffix(err.Error(), ".") {
-			t.Fatalf("at %s the release is taken: %v, want %v", c.now, err, c.taken)
+			t.Fatalf("Current(%s) = %v, want valid=%v", c.now, err, c.taken)
 		}
 	}
 	if _, err := ReadRelease([]byte(strings.Replace(fetchedRelease, "Architectures:", "Valid-Until: soon\nArchitectures:", 1))); err == nil {
-		t.Fatal("a release valid until no date reads")
+		t.Fatal("expected error for invalid Valid-Until date")
 	}
 }

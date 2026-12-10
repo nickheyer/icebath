@@ -20,23 +20,22 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What a new project is made of
+// Spec defines parameters for creating a project.
 type Spec struct {
 	Name string
-	// Slug it is named by, made from the name when empty
+	// Slug identifies the project in commands and branches; derived from Name if empty.
 	Slug        string
 	Description string
 	Icon        string
-	// Whole paths of its folders, a leading ~ standing for the home folder, the first its main folder
+	// Folders are absolute paths (leading ~ allowed), with the first entry as the main folder.
 	Folders []string
-	// Board of tasks bound to it once it is made, none when empty
+	// Board is an optional task board slug to bind to the created project.
 	Board string
-	// Asked with the main folder as it is kept, its links resolved, once every check the projects as they are allow passed and before
-	// anything is made, such as for the user's approval: its error is answered as it is and nothing is made. nil asks nothing
+	// Allow runs after validation with the resolved main folder to confirm creation; nil skips confirmation.
 	Allow func(main string) error
 }
 
-// Makes the project, and binds the spec's board to it
+// Create validates spec, creates the project, and binds any requested board.
 func (p *Projects) Create(ctx context.Context, spec Spec) (Project, error) {
 	made := Project{}
 	var err error
@@ -69,13 +68,13 @@ func (p *Projects) Create(ctx context.Context, spec Spec) (Project, error) {
 		}
 	}
 	if len(folders) == 0 {
-		return Project{}, errors.New("A project needs a folder. Give the work folder, such as ~/code/site.")
+		return Project{}, errors.New("A project requires at least one folder, such as ~/code/site.")
 	}
-	// Branches of the repository of the main folder, where the branches of the project's tasks are made
+	// Local git branches in the main folder's repository, which reserve matching branch prefixes.
 	heads := branches(ctx, folders[0])
 	if slug != "" && heads[folded(slug)] {
-		return Project{}, fmt.Errorf("%s can't be this project's slug: its main folder %s is in a repository with a branch %s, so git "+
-			"could not create its task branches, which start with %s/. Choose another.", slug, filepath.Clean(folders[0]), slug, slug)
+		return Project{}, fmt.Errorf("%s cannot be used as the project slug because its main folder %s is in a git repository with a branch named %s, "+
+			"which prevents creating %s/ task branches. Choose another slug.", slug, filepath.Clean(folders[0]), slug, slug)
 	}
 	board := strings.TrimSpace(spec.Board)
 	if board != "" {
@@ -102,24 +101,23 @@ func (p *Projects) Create(ctx context.Context, spec Spec) (Project, error) {
 	var failed error
 	if board != "" {
 		if err := p.Bind(ctx, board, made.ID); err != nil {
-			failed = fmt.Errorf("The board %s was not bound to the project %s: %w", board, made.Title(), err)
+			failed = fmt.Errorf("Failed to bind board %s to project %s: %w", board, made.Title(), err)
 		}
 	}
 	p.after(ctx, Project{}, made)
 	return made, failed
 }
 
-// The project made among the projects of its folders and its slug, the slug made from its name when empty, its id drawn and made now: an
-// error the user reads for a slug taken, a folder another project holds, or two of its folders that nest
+// shape constructs and validates a new Project against existing projects and repository branches.
 func shape(projects []Project, made Project, folders []string, slug string, heads map[string]bool) (Project, error) {
 	made.Slug = slug
 	if made.Slug == "" {
 		made.Slug = unique(projects, slugify(made.Name), heads)
 	} else if at := slugged(projects, made.Slug); at >= 0 && projects[at].Archived {
-		return Project{}, fmt.Errorf("The slug %s is taken by the archived project %s. Choose another, or delete that project first.", made.Slug,
+		return Project{}, fmt.Errorf("The slug %s is already used by archived project %s. Choose another slug or delete that project first.", made.Slug,
 			projects[at].Title())
 	} else if at >= 0 {
-		return Project{}, fmt.Errorf("The slug %s is taken by the project %s. Choose another.", made.Slug, projects[at].Title())
+		return Project{}, fmt.Errorf("The slug %s is already used by project %s. Choose another slug.", made.Slug, projects[at].Title())
 	}
 	now := time.Now().UTC().Truncate(time.Second)
 	made.Created, made.Folders = now, nil
@@ -136,11 +134,7 @@ func shape(projects []Project, made Project, folders []string, slug string, head
 	return made, nil
 }
 
-// allowed asks the spec's question about the main folder before a project is created. It asks outside the projects lock, because the user
-// can take minutes to answer, and only after the project passes every check against the current projects, so nothing refused is asked
-// about. After the answer, each folder is read again so the created project matches what was asked: a folder that disappeared or now
-// leads elsewhere through a link is refused. Changes to the projects in the meantime are checked again under the lock while the project
-// is created.
+// allowed runs spec.Allow outside the project lock after pre-validation, then re-verifies folder resolution.
 func (p *Projects) allowed(made Project, folders []string, slug string, heads map[string]bool,
 	allow func(main string) error) error {
 	projects, err := p.load()
@@ -159,14 +153,14 @@ func (p *Projects) allowed(made Project, folders []string, slug string, heads ma
 		case err != nil:
 			return err
 		case key(again) != key(folder):
-			return fmt.Errorf("The folder %s now resolves to %s, which is a different folder, so no project was created.", filepath.Clean(folder),
+			return fmt.Errorf("Folder %s now resolves to %s, so project creation was canceled.", filepath.Clean(folder),
 				filepath.Clean(again))
 		}
 	}
 	return nil
 }
 
-// Slug of the board of tasks the text names among those features keep: an error the user reads when none is
+// board resolves a task board slug case-insensitively across registered board hooks.
 func (p *Projects) board(text string) (string, error) {
 	boards, err := p.Hooks().Boards()
 	var known []string
@@ -179,8 +173,7 @@ func (p *Projects) board(text string) (string, error) {
 	return "", noBoard(text, known, err)
 }
 
-// admit returns why the folder can't join the project: it already belongs to a project, this project included, or it lies inside or
-// contains one of the project's folders. It is nil when the folder can join.
+// admit checks whether folder can be added to project without overlapping or nesting existing project folders.
 func admit(projects []Project, project Project, folder string) error {
 	for _, other := range projects {
 		for _, kept := range other.Folders {
@@ -194,24 +187,24 @@ func admit(projects []Project, project Project, folder string) error {
 		case key(kept.Path) == key(folder):
 			return &Taken{Folder: kept.Path, Project: project}
 		case holds(kept.Path, folder):
-			return fmt.Errorf("The folder %s is inside %s, which already belongs to %s.", filepath.Clean(folder), filepath.Clean(kept.Path), project.Title())
+			return fmt.Errorf("Folder %s is inside %s, which already belongs to %s.", filepath.Clean(folder), filepath.Clean(kept.Path), project.Title())
 		case holds(folder, kept.Path):
-			return fmt.Errorf("The folder %s contains %s, which already belongs to %s. Remove that folder first.", filepath.Clean(folder),
+			return fmt.Errorf("Folder %s contains %s, which already belongs to %s. Remove that folder first.", filepath.Clean(folder),
 				filepath.Clean(kept.Path), project.Title())
 		}
 	}
 	return nil
 }
 
-// Fields of a project to change, nil keeping what it holds
+// Change specifies project fields to update; nil fields are left unchanged.
 type Change struct {
 	Name, Description, Icon *string
 }
 
-// Changes the fields of the project of the id that the change sets
+// Update applies non-nil fields in change to the project with the given ID.
 func (p *Projects) Update(ctx context.Context, id string, change Change) (Project, error) {
 	if change.Name == nil && change.Description == nil && change.Icon == nil {
-		return Project{}, errors.New("There is nothing to change: give a name, what it is for or a mark.")
+		return Project{}, errors.New("Specify a name, description, or icon to update.")
 	}
 	var name, description, icon string
 	var err error
@@ -255,7 +248,7 @@ func (p *Projects) Update(ctx context.Context, id string, change Change) (Projec
 	return changed, nil
 }
 
-// Adds the folder, a whole path, to the project of the id with its label, as its main folder when asked
+// AddFolder appends path (or prepends it if main is true) with an optional label to the project.
 func (p *Projects) AddFolder(ctx context.Context, id, path, label string, main bool) (Project, error) {
 	folder, err := folderOf(path)
 	if err != nil {
@@ -289,8 +282,7 @@ func (p *Projects) AddFolder(ctx context.Context, id, path, label string, main b
 	return changed, nil
 }
 
-// RemoveFolder removes the folder from the project with the id, and leaves the folder itself unchanged. When it was the main folder, the
-// next folder becomes the main one.
+// RemoveFolder detaches a folder from the project without modifying disk contents.
 func (p *Projects) RemoveFolder(ctx context.Context, id, path string) (Project, error) {
 	var was, changed Project
 	if _, err := p.change(ctx, func(projects []Project) ([]Project, error) {
@@ -305,7 +297,7 @@ func (p *Projects) RemoveFolder(ctx context.Context, id, path string) (Project, 
 		}
 		folders := projects[at].Folders
 		if len(folders) == 1 {
-			return nil, fmt.Errorf("%s is the only folder in %s, and a project needs at least one folder. Archive the project instead.",
+			return nil, fmt.Errorf("%s is the only folder in %s, and a project requires at least one folder. Archive the project instead.",
 				filepath.Clean(folders[place].Path), projects[at].Title())
 		}
 		projects[at].Folders = slices.Delete(folders, place, place+1)
@@ -318,7 +310,7 @@ func (p *Projects) RemoveFolder(ctx context.Context, id, path string) (Project, 
 	return changed, nil
 }
 
-// Makes the folder of the project of the id its main folder
+// SetMain promotes an existing project folder to be the main folder.
 func (p *Projects) SetMain(ctx context.Context, id, path string) (Project, error) {
 	var was, changed Project
 	if _, err := p.change(ctx, func(projects []Project) ([]Project, error) {
@@ -343,7 +335,7 @@ func (p *Projects) SetMain(ctx context.Context, id, path string) (Project, error
 	return changed, nil
 }
 
-// Gives the folder of the project of the id the label, such as web, or none for an empty one
+// Label updates the label on an existing project folder.
 func (p *Projects) Label(ctx context.Context, id, path, label string) (Project, error) {
 	label, err := labelOf(label)
 	if err != nil {
@@ -370,12 +362,11 @@ func (p *Projects) Label(ctx context.Context, id, path, label string) (Project, 
 	return changed, nil
 }
 
-// matched returns the index of the text's folder among the project's folders: the folder as this computer resolves it, otherwise as
-// written, so a folder missing from the disk can still be given.
+// matched locates a folder in project by resolved path or raw cleaned path.
 func matched(project Project, text string) (int, error) {
 	text = strings.TrimSpace(text)
 	if text == "" {
-		return -1, errors.New("Give the folder as an absolute path, such as ~/code/site.")
+		return -1, errors.New("Provide the folder as an absolute path, such as ~/code/site.")
 	}
 	written := filepath.Clean(expanded(text))
 	candidates := []string{written}
@@ -395,16 +386,16 @@ func matched(project Project, text string) (int, error) {
 	if filepath.IsAbs(written) {
 		said = filepath.Clean(written)
 	}
-	return -1, fmt.Errorf("%s is not a folder in %s. Its folders are %s.", said, project.Title(), strs.And(shown))
+	return -1, fmt.Errorf("%s is not a folder in %s. Current folders: %s.", said, project.Title(), strs.And(shown))
 }
 
-// What archiving or restoring a project did: the project as kept, the boards that were bound to it, and the profiles that worked in it
+// Archived summarizes the project state and unbound resources after archiving or restoring.
 type Archived struct {
 	Project          Project
 	Boards, Profiles []string
 }
 
-// Archives the project of the id, its boards bound to no project and no profile working in it any longer, or restores it
+// Archive archives or restores a project, unbinding boards and clearing active profile references when archiving.
 func (p *Projects) Archive(ctx context.Context, id string, archive bool) (Archived, error) {
 	var done Archived
 	var was Project
@@ -415,9 +406,9 @@ func (p *Projects) Archive(ctx context.Context, id string, archive bool) (Archiv
 		}
 		switch {
 		case archive && projects[at].Archived:
-			return nil, fmt.Errorf("The project %s is archived already.", projects[at].Title())
+			return nil, fmt.Errorf("Project %s is already archived.", projects[at].Title())
 		case !archive && !projects[at].Archived:
-			return nil, fmt.Errorf("The project %s is not archived.", projects[at].Title())
+			return nil, fmt.Errorf("Project %s is not archived.", projects[at].Title())
 		}
 		was = copied(projects[at : at+1])[0]
 		projects[at].Archived = archive
@@ -436,7 +427,7 @@ func (p *Projects) Archive(ctx context.Context, id string, archive bool) (Archiv
 	return done, err
 }
 
-// Deletes the archived project of the id for good, its folders and the tasks linked to it left as they are
+// Delete permanently removes an archived project while leaving folders and linked tasks intact.
 func (p *Projects) Delete(ctx context.Context, id string) error {
 	var gone Project
 	if _, err := p.change(ctx, func(projects []Project) ([]Project, error) {
@@ -445,7 +436,7 @@ func (p *Projects) Delete(ctx context.Context, id string) error {
 			return nil, err
 		}
 		if !projects[at].Archived {
-			return nil, fmt.Errorf("The project %s is not archived. Archive it first: only an archived project is deleted.", projects[at].Title())
+			return nil, fmt.Errorf("Project %s is not archived. Archive it before deleting.", projects[at].Title())
 		}
 		gone = projects[at]
 		return slices.Delete(projects, at, at+1), nil
@@ -459,12 +450,12 @@ func (p *Projects) Delete(ctx context.Context, id string) error {
 	return err
 }
 
-// Binds the board of tasks of the slug to the project of the id, which must not be archived, or to none for an empty id
+// Bind associates a task board with an unarchived project, or clears the binding when id is empty.
 func (p *Projects) Bind(ctx context.Context, board, id string) error {
 	if id = strings.TrimSpace(id); id == "" {
 		return p.Hooks().Bind(ctx, board, "")
 	}
-	// Under the lock, so no other window or icebath archives the project before the board is bound to it
+	// Lock projects so the target project cannot be archived concurrently.
 	return p.holding(ctx, func() error {
 		project, err := p.live(id)
 		if err != nil {
@@ -474,9 +465,7 @@ func (p *Projects) Bind(ctx context.Context, board, id string) error {
 	})
 }
 
-// Binds every board of tasks bound to the project of the id to none, each only while it is still bound to it, so a board another window
-// bound to another project since the boards were listed stays bound to that one: the boards let go of, and an error naming those still
-// bound to it, or saying the boards could not all be read, which calls the project as what words it
+// unbind detaches all boards bound to project id and returns unbound slugs plus any errors.
 func (p *Projects) unbind(ctx context.Context, id, what string) ([]string, error) {
 	boards, listed := p.Boards(id)
 	var unbound, stuck []string
@@ -496,21 +485,20 @@ func (p *Projects) unbind(ctx context.Context, id, what string) ([]string, error
 	}
 	switch {
 	case len(stuck) == 1:
-		return unbound, fmt.Errorf("The board %s is still bound to %s: %w", stuck[0], what, cause)
+		return unbound, fmt.Errorf("Board %s is still bound to %s: %w", stuck[0], what, cause)
 	case len(stuck) > 1:
-		return unbound, fmt.Errorf("The boards %s are still bound to %s: %w", strs.And(stuck), what, cause)
+		return unbound, fmt.Errorf("Boards %s are still bound to %s: %w", strs.And(stuck), what, cause)
 	case listed != nil:
-		return unbound, fmt.Errorf("Some task boards could not be read, so some may still be bound to %s: %w", what, listed)
+		return unbound, fmt.Errorf("Some task boards could not be read and may still be bound to %s: %w", what, listed)
 	}
 	return unbound, nil
 }
 
-// Has no profile work in the project any longer, whether its setting names the project by its id or, written by hand, by its slug or name:
-// the profiles that did
+// forget clears active project settings across profiles that reference the archived or deleted project.
 func (p *Projects) forget(project Project) []string {
 	names, err := profile.Names(p.config)
 	if err != nil {
-		log.Debug().Str("project", project.ID).Err(err).Msg("The profiles working in a project were not read as it went")
+		log.Debug().Str("project", project.ID).Err(err).Msg("Failed to list profiles while clearing deleted project references")
 		return nil
 	}
 	var cleared []string
@@ -520,7 +508,7 @@ func (p *Projects) forget(project Project) []string {
 			continue
 		}
 		if err := cfg.Set(projectsconfig.Active, ""); err != nil {
-			log.Debug().Str("profile", name).Str("project", project.ID).Err(err).Msg("A profile still works in a project that went")
+			log.Debug().Str("profile", name).Str("project", project.ID).Err(err).Msg("Failed to clear active project reference from profile")
 			continue
 		}
 		cleared = append(cleared, name)
@@ -528,36 +516,31 @@ func (p *Projects) forget(project Project) []string {
 	return cleared
 }
 
-// What follows a change of a project, as it was and as it is now, the one empty for a project made or deleted: the prompts of the sessions
-// it holds or held built again, and every feature told
+// after refreshes affected session prompts and notifies project hooks after a mutation.
 func (p *Projects) after(ctx context.Context, was, now Project) {
 	ctx = context.WithoutCancel(ctx)
 	p.refresh(ctx, was, now)
 	p.Hooks().Changed(ctx)
 }
 
-// Has every session of every profile whose project the change made a difference to build its prompt again, so it names its project as it
-// stands now: each session in a folder of the project as it was or as it is, whose project, read as Of reads it, was or is this one. The
-// store names the folders the sessions of each profile recorded, archived ones included, each as the sessions keep it, and only the
-// sessions of a folder whose project was or is this one are read, each under its own folder, as the store matches a folder by its text
-// alone. An ended one is built again too, as reopening it brings back the prompt it kept. A failure is only logged
+// refresh rebuilds prompts for sessions affected by the project change.
 func (p *Projects) refresh(ctx context.Context, was, now Project) {
 	store, err := p.sessions.Current()
 	if err != nil {
-		log.Debug().Err(err).Msg("A session's prompt was not built again after its project changed")
+		log.Debug().Err(err).Msg("Failed to refresh session prompts after project update")
 		return
 	}
 	names, err := profile.Names(p.config)
 	if err != nil {
-		log.Debug().Err(err).Msg("A session's prompt was not built again after its project changed")
+		log.Debug().Err(err).Msg("Failed to refresh session prompts after project update")
 		return
 	}
 	projects, err := p.load()
 	if err != nil {
-		log.Debug().Err(err).Msg("A session's prompt was not built again after its project changed")
+		log.Debug().Err(err).Msg("Failed to refresh session prompts after project update")
 		return
 	}
-	// The other projects as they stand, with the project as it was and with it as it is now
+	// Construct before/after project slices for membership comparison.
 	id := cmp.Or(now.ID, was.ID)
 	others := slices.DeleteFunc(projects, func(project Project) bool { return project.ID == id })
 	before, after := slices.Clone(others), slices.Clone(others)
@@ -568,12 +551,12 @@ func (p *Projects) refresh(ctx context.Context, was, now Project) {
 		after = append(after, now)
 	}
 	folders := append(was.paths(), now.paths()...)
-	// Folder of each session with its links resolved, by the folder as the sessions keep it
+	// Cache resolved symlink paths by stored directory string.
 	real := map[string]string{}
 	for _, name := range names {
 		kept, err := store.Folders(ctx, name, true)
 		if err != nil {
-			log.Debug().Str("profile", name).Err(err).Msg("A session's prompt was not built again after its project changed")
+			log.Debug().Str("profile", name).Err(err).Msg("Failed to refresh session prompts after project update")
 			continue
 		}
 		for _, folder := range kept {
@@ -595,16 +578,16 @@ func (p *Projects) refresh(ctx context.Context, was, now Project) {
 			found, _, err := sessions.ListBare(ctx, store, &sessionsv1.Filter{Profile: name, Directory: folder.Path, IncludeArchived: true,
 				IncludeHidden: true, IncludeChildren: true, IncludeEmpty: true, IncludeOwned: true, IncludePinned: true})
 			if err != nil {
-				log.Debug().Str("profile", name).Str("folder", folder.Path).Err(err).Msg("A session's prompt was not built again after its project changed")
+				log.Debug().Str("profile", name).Str("folder", folder.Path).Err(err).Msg("Failed to refresh session prompts after project update")
 				continue
 			}
 			for _, session := range found {
-				// The folders under this one come back too, and each of them is read under its own entry
+				// Child directory sessions are refreshed under their own directory entry.
 				if session.GetDirectory() != folder.Path {
 					continue
 				}
 				if _, _, err := store.RefreshPrompts(ctx, session.GetId()); err != nil {
-					log.Debug().Str("session", session.GetId()).Err(err).Msg("A session's prompt was not built again after its project changed")
+					log.Debug().Str("session", session.GetId()).Err(err).Msg("Failed to refresh session prompts after project update")
 				}
 			}
 		}

@@ -14,18 +14,17 @@ type steps struct {
 	terminal *terminal.Terminal
 }
 
-// Registers the step of where the agent's commands run: this computer, a container, a server over SSH or a sandbox in the cloud
+// Register adds the command execution environment setup step.
 func Register(host *setup.Setup, tm *terminal.Terminal) {
 	host.Register(steps{terminal: tm})
 }
 
 func (s steps) Steps(*config.Config) []setup.Step {
 	return []setup.Step{{Step: firstrun.Step{ID: "terminal", Title: "Where commands run", Order: 60, Slash: "/sandbox",
-		About: "Where the agent runs the commands it writes: this computer, a container that keeps them away from it, a server over SSH " +
-			"or a sandbox in the cloud."}, Look: s.look}}
+		About: "Where the agent runs shell commands: locally, in an isolated container, over SSH, or in a cloud sandbox."}, Look: s.look}}
 }
 
-// Where the profile's commands run and whether that place is one icebath has. A place it does not have lacks what the setting names
+// look reports the configured execution environment and whether its backend is available.
 func (s steps) look(_ context.Context, cfg *config.Config) firstrun.Found {
 	backend, err := s.terminal.Configured(cfg)
 	if err != nil {
@@ -33,7 +32,7 @@ func (s steps) look(_ context.Context, cfg *config.Config) firstrun.Found {
 	}
 	said := "Commands run on " + backend.Title
 	if backend.Isolated {
-		said += ", away from this computer"
+		said += ", isolated from this machine"
 	}
 	return firstrun.Found{Done: true, Said: said + "."}
 }

@@ -8,21 +8,16 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Guarded reports whether the guard can lock on this system, which the BSDs always allow through flock
+// Guarded reports whether WAL guard locking is supported on BSD via flock.
 func Guarded() bool { return true }
 
-// ownNumbers finds the open descriptor numbers by probing every number. The BSDs list only the first three descriptors in /dev/fd unless
-// fdescfs is mounted there, or a fixed set of entries whether open or not, so the folder can miss descriptors SQLite opened
+// ownNumbers enumerates open descriptors by probing because BSD /dev/fd can omit higher descriptors without fdescfs.
 func ownNumbers() ([]int, bool) { return guardProbed() }
 
-// guardTargets lists the database file only. A flock covers a whole file, and the BSDs check it against the record locks SQLite takes,
-// so a flock on the shared memory would refuse the log locks this process takes there for its own writes. The flock on the database
-// still stops a closing process from taking an exclusive lock on the database, which it must take before it removes the log or the
-// shared memory
+// guardTargets locks only the main database file; a whole-file flock on SHM would block SQLite WAL locks.
 func guardTargets() []guardTarget { return []guardTarget{guardDatabase} }
 
-// guardTake takes a shared flock on the file through the open file description behind fd. It returns false without an error when a
-// process has a write lock somewhere in the file
+// guardTake acquires a shared flock on fd, returning (false, nil) if another process has a conflicting write lock.
 func guardTake(fd int, _ guardSpan) (bool, error) {
 	err := guardFlock(fd, unix.LOCK_SH|unix.LOCK_NB)
 	if errors.Is(err, unix.EWOULDBLOCK) {
@@ -31,10 +26,10 @@ func guardTake(fd int, _ guardSpan) (bool, error) {
 	return err == nil, err
 }
 
-// guardGive drops the flock the guard took through the open file description behind fd
+// guardGive releases the flock acquired by guardTake on fd.
 func guardGive(fd int, _ guardSpan) error { return guardFlock(fd, unix.LOCK_UN) }
 
-// guardFlock runs one flock call on the descriptor, again when a signal interrupts it
+// guardFlock invokes flock on fd, retrying on EINTR.
 func guardFlock(fd, how int) error {
 	for {
 		err := unix.Flock(fd, how)

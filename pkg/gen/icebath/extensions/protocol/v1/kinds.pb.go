@@ -24,7 +24,7 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// Part of the system prompt a section goes in
+// Caching tier within the system prompt.
 type Tier int32
 
 const (
@@ -84,9 +84,9 @@ type Mode int32
 
 const (
 	Mode_MODE_UNSPECIFIED Mode = 0
-	// Beside the window
+	// Non-intrusive dock alongside the main view.
 	Mode_MODE_AMBIENT Mode = 1
-	// Over the windows, taking every key
+	// Full-focus overlay capturing all keyboard input.
 	Mode_MODE_MODAL Mode = 2
 )
 
@@ -192,7 +192,7 @@ func (Zone) EnumDescriptor() ([]byte, []int) {
 	return file_icebath_extensions_protocol_v1_kinds_proto_rawDescGZIP(), []int{2}
 }
 
-// Role of the theme a span takes its color from, text when unset
+// Theme color role for a span (defaults to ROLE_TEXT when unset).
 type Role int32
 
 const (
@@ -260,23 +260,23 @@ func (Role) EnumDescriptor() ([]byte, []int) {
 	return file_icebath_extensions_protocol_v1_kinds_proto_rawDescGZIP(), []int{3}
 }
 
-// How a chat app shows text
+// Chat text formatting dialect.
 type ChatFormat int32
 
 const (
-	// Markdown as it is written
+	// Standard Markdown.
 	ChatFormat_CHAT_FORMAT_UNSPECIFIED ChatFormat = 0
-	// Text without marks
+	// Plain unformatted text.
 	ChatFormat_CHAT_FORMAT_PLAIN ChatFormat = 1
-	// The marks of a page
+	// HTML markup.
 	ChatFormat_CHAT_FORMAT_HTML ChatFormat = 2
-	// Stars for bold, underscores for italic and tildes for struck text
+	// Asterisks for bold, underscores for italic, tildes for strikethrough.
 	ChatFormat_CHAT_FORMAT_STARS ChatFormat = 3
-	// Markdown as it is written, but for tables, which go in blocks of code as the app draws none
+	// Markdown with tables wrapped in code blocks.
 	ChatFormat_CHAT_FORMAT_TABLELESS ChatFormat = 4
-	// Slack's marks: stars for bold, underscores for italic, tildes for struck text, and links in angle brackets
+	// Slack mrkdwn syntax.
 	ChatFormat_CHAT_FORMAT_SLACK ChatFormat = 5
-	// Markdown as Discord shows it: tables in blocks of code, and a line of small type after -#
+	// Discord Markdown (tables in code blocks and -# subtext lines).
 	ChatFormat_CHAT_FORMAT_DISCORD ChatFormat = 6
 )
 
@@ -329,15 +329,15 @@ func (ChatFormat) EnumDescriptor() ([]byte, []int) {
 	return file_icebath_extensions_protocol_v1_kinds_proto_rawDescGZIP(), []int{4}
 }
 
-// How a chat app counts the characters of a message
+// Character counting unit for message length limits.
 type ChatCount int32
 
 const (
-	// Each character as one
+	// Unicode code points (runes).
 	ChatCount_CHAT_COUNT_UNSPECIFIED ChatCount = 0
-	// In UTF-16 units, as Telegram does
+	// UTF-16 code units (used by Telegram).
 	ChatCount_CHAT_COUNT_UTF16 ChatCount = 1
-	// In bytes of UTF-8
+	// UTF-8 byte length.
 	ChatCount_CHAT_COUNT_BYTES ChatCount = 2
 )
 
@@ -382,15 +382,15 @@ func (ChatCount) EnumDescriptor() ([]byte, []int) {
 	return file_icebath_extensions_protocol_v1_kinds_proto_rawDescGZIP(), []int{5}
 }
 
-// How far the work on a reply the chat hears got
+// Reply execution stage reported to chat platforms.
 type ChatWork int32
 
 const (
-	// The bot began the reply
+	// Reply started.
 	ChatWork_CHAT_WORK_UNSPECIFIED ChatWork = 0
-	// The reply takes more than writing, such as running a tool
+	// Reply involves extended work such as tool execution.
 	ChatWork_CHAT_WORK_LONG ChatWork = 1
-	// The reply ended
+	// Reply finished.
 	ChatWork_CHAT_WORK_ENDED ChatWork = 2
 )
 
@@ -435,11 +435,11 @@ func (ChatWork) EnumDescriptor() ([]byte, []int) {
 	return file_icebath_extensions_protocol_v1_kinds_proto_rawDescGZIP(), []int{6}
 }
 
-// Whether a model accepts a part of a request, as its provider states it
+// Model capability support state declared by a provider.
 type Support int32
 
 const (
-	// The provider does not state it, so icebath sends the plain request and learns from a refusal
+	// Unspecified by provider; determined dynamically via request behavior.
 	Support_SUPPORT_UNSPECIFIED Support = 0
 	Support_SUPPORT_YES         Support = 1
 	Support_SUPPORT_NO          Support = 2
@@ -486,27 +486,27 @@ func (Support) EnumDescriptor() ([]byte, []int) {
 	return file_icebath_extensions_protocol_v1_kinds_proto_rawDescGZIP(), []int{7}
 }
 
-// Tool the model can call. Asked ToolRun, answered ToolResult, and ToolCheck when check is set, answered Ready
+// Tool callable by the model. Invoked via ToolRun (returns ToolResult); optionally checked via ToolCheck (returns Ready).
 type Tool struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Name    string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Toolset string                 `protobuf:"bytes,2,opt,name=toolset,proto3" json:"toolset,omitempty"`
-	// Name the app shows, and what it lets the agent do for a person
+	// Display name and user-facing capability summary.
 	Title string `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
 	About string `protobuf:"bytes,4,opt,name=about,proto3" json:"about,omitempty"`
-	// What the model reads of it, and the JSON schema of its arguments
+	// Model-facing description and JSON Schema for tool arguments.
 	Description string           `protobuf:"bytes,5,opt,name=description,proto3" json:"description,omitempty"`
 	Parameters  *structpb.Struct `protobuf:"bytes,6,opt,name=parameters,proto3" json:"parameters,omitempty"`
-	// Variables that must be set for it to be offered
+	// Required environment or config variables before offering this tool.
 	Needs []string `protobuf:"bytes,7,rep,name=needs,proto3" json:"needs,omitempty"`
 	Check bool     `protobuf:"varint,8,opt,name=check,proto3" json:"check,omitempty"`
-	// Only reads, so a call stopped or run again changes nothing
+	// True if side-effect-free (safe to cancel or retry).
 	ReadOnly bool `protobuf:"varint,9,opt,name=read_only,json=readOnly,proto3" json:"read_only,omitempty"`
-	// What it returns comes from outside, such as a web page
+	// True if return values originate from untrusted external content (e.g., web pages).
 	Untrusted bool `protobuf:"varint,10,opt,name=untrusted,proto3" json:"untrusted,omitempty"`
-	// Longest a call may take, the extension's call limit when unset
+	// Maximum call duration; defaults to the extension's call timeout when unset.
 	Timeout *durationpb.Duration `protobuf:"bytes,11,opt,name=timeout,proto3" json:"timeout,omitempty"`
-	// It runs commands or code the model writes, such as a script: offered only while the session is offered the terminal
+	// True if the tool executes model-generated commands or code (offered only when terminal access is enabled).
 	RunsCode      bool `protobuf:"varint,12,opt,name=runs_code,json=runsCode,proto3" json:"runs_code,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -631,7 +631,7 @@ type ToolRun struct {
 	Args    *structpb.Struct       `protobuf:"bytes,1,opt,name=args,proto3" json:"args,omitempty"`
 	Call    string                 `protobuf:"bytes,2,opt,name=call,proto3" json:"call,omitempty"`
 	Session string                 `protobuf:"bytes,3,opt,name=session,proto3" json:"session,omitempty"`
-	// Working folder of the session
+	// Session working directory.
 	Cwd           string `protobuf:"bytes,4,opt,name=cwd,proto3" json:"cwd,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -695,8 +695,7 @@ func (x *ToolRun) GetCwd() string {
 	return ""
 }
 
-// What a call of a tool came to: the text the model reads, and the data use limits of what the tool read, such as no_training or
-// zero_retention, which every request that carries the result honours
+// Tool execution output: text returned to the model and data-use restrictions (e.g., "no_training", "zero_retention") enforced on downstream requests.
 type ToolResult struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Text          string                 `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
@@ -829,11 +828,11 @@ func (x *Ready) GetOk() bool {
 	return false
 }
 
-// Callback on a hook point. Asked HookRun, answered HookResult
+// Lifecycle hook callback. Invoked via HookRun (returns HookResult).
 type Hook struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Point string                 `protobuf:"bytes,1,opt,name=point,proto3" json:"point,omitempty"`
-	// On transform_llm_output the reply is held back from the screen while it streams
+	// For transform_llm_output, buffers streaming output from display until transformed.
 	Hold          bool `protobuf:"varint,2,opt,name=hold,proto3" json:"hold,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -887,7 +886,7 @@ type HookRun struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Point   string                 `protobuf:"bytes,1,opt,name=point,proto3" json:"point,omitempty"`
 	Session string                 `protobuf:"bytes,2,opt,name=session,proto3" json:"session,omitempty"`
-	// The event of the point as its observers read it
+	// Hook payload event object.
 	Event         *structpb.Struct `protobuf:"bytes,3,opt,name=event,proto3" json:"event,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -944,10 +943,10 @@ func (x *HookRun) GetEvent() *structpb.Struct {
 	return nil
 }
 
-// What a hook answers, nothing set for no directive
+// Hook directive response; empty fields indicate no modification.
 type HookResult struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// block, modify, approve or continue
+	// Directive: "block", "modify", "approve", or "continue".
 	Action        string            `protobuf:"bytes,1,opt,name=action,proto3" json:"action,omitempty"`
 	Message       string            `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
 	Args          *structpb.Struct  `protobuf:"bytes,3,opt,name=args,proto3" json:"args,omitempty"`
@@ -1038,7 +1037,7 @@ func (x *HookResult) GetSet() map[string]string {
 	return nil
 }
 
-// Slash command of a session. Asked CommandRun, answered Text
+// Session slash command. Invoked via CommandRun (returns Text).
 type Command struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
@@ -1111,7 +1110,7 @@ type CommandRun struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Argument string                 `protobuf:"bytes,1,opt,name=argument,proto3" json:"argument,omitempty"`
 	Session  string                 `protobuf:"bytes,2,opt,name=session,proto3" json:"session,omitempty"`
-	// Working folder of the session
+	// Session working directory.
 	Cwd           string `protobuf:"bytes,3,opt,name=cwd,proto3" json:"cwd,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1168,14 +1167,14 @@ func (x *CommandRun) GetCwd() string {
 	return ""
 }
 
-// Section of the agent's system prompt. Asked SectionBuild when it has no text of its own, answered Text
+// System prompt section. Dynamic sections invoke SectionBuild (returning Text) when text is empty.
 type Section struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Tier  Tier                   `protobuf:"varint,2,opt,name=tier,proto3,enum=icebath.extensions.protocol.v1.Tier" json:"tier,omitempty"`
-	// Text of a section that never changes
+	// Static section content.
 	Text string `protobuf:"bytes,3,opt,name=text,proto3" json:"text,omitempty"`
-	// Longest the text may be, no bound when zero
+	// Maximum character length (0 for unlimited).
 	MaxChars      int32 `protobuf:"varint,4,opt,name=max_chars,json=maxChars,proto3" json:"max_chars,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1315,7 +1314,7 @@ func (x *SectionBuild) GetPlatform() string {
 	return ""
 }
 
-// Folder of skills inside the extension's folder
+// Directory containing skill definitions inside the extension directory.
 type Skills struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Dir           string                 `protobuf:"bytes,1,opt,name=dir,proto3" json:"dir,omitempty"`
@@ -1360,7 +1359,7 @@ func (x *Skills) GetDir() string {
 	return ""
 }
 
-// Event the extension hears, named <extension>:<event>. Asked Delivery, answered with nothing
+// Event subscription formatted as "<extension>:<event>". Delivered via Delivery (no response).
 type Subscription struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Event         string                 `protobuf:"bytes,1,opt,name=event,proto3" json:"event,omitempty"`
@@ -1408,7 +1407,7 @@ func (x *Subscription) GetEvent() string {
 type Delivery struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Event string                 `protobuf:"bytes,1,opt,name=event,proto3" json:"event,omitempty"`
-	// What the event carries, as the extension that emitted it encoded it
+	// Event payload encoded by the emitting extension.
 	Payload       []byte `protobuf:"bytes,2,opt,name=payload,proto3" json:"payload,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1458,21 +1457,21 @@ func (x *Delivery) GetPayload() []byte {
 	return nil
 }
 
-// View the terminal app shows by its slash command. Asked WidgetOpen, WidgetInput, WidgetTick and WidgetRender
+// Terminal UI widget triggered by a slash command. Uses WidgetOpen, WidgetInput, WidgetTick, and WidgetRender.
 type Widget struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Name of its slash command
+	// Slash command name.
 	Id    string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Help  string `protobuf:"bytes,2,opt,name=help,proto3" json:"help,omitempty"`
 	Usage string `protobuf:"bytes,3,opt,name=usage,proto3" json:"usage,omitempty"`
 	Mode  Mode   `protobuf:"varint,4,opt,name=mode,proto3,enum=icebath.extensions.protocol.v1.Mode" json:"mode,omitempty"`
-	// Where an ambient widget sits
+	// Screen placement for ambient widgets.
 	Zone Zone `protobuf:"varint,5,opt,name=zone,proto3,enum=icebath.extensions.protocol.v1.Zone" json:"zone,omitempty"`
-	// Columns of its box, the app's choice when zero
+	// Width in terminal columns (auto-sized when 0).
 	Width int32 `protobuf:"varint,6,opt,name=width,proto3" json:"width,omitempty"`
-	// How often the app refreshes it, never when unset
+	// Refresh interval (disabled when unset).
 	Refresh *durationpb.Duration `protobuf:"bytes,7,opt,name=refresh,proto3" json:"refresh,omitempty"`
-	// It answers WidgetTick, and WidgetInput
+	// Capability flags indicating whether the widget handles WidgetTick and WidgetInput.
 	Tick          bool `protobuf:"varint,8,opt,name=tick,proto3" json:"tick,omitempty"`
 	Input         bool `protobuf:"varint,9,opt,name=input,proto3" json:"input,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1572,7 +1571,7 @@ func (x *Widget) GetInput() bool {
 	return false
 }
 
-// Opens the widget with what followed its command, answered with WidgetState: open false prints its usage
+// Opens the widget with command arguments (returns WidgetState; open=false prints usage).
 type WidgetOpen struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Argument      string                 `protobuf:"bytes,1,opt,name=argument,proto3" json:"argument,omitempty"`
@@ -1617,7 +1616,7 @@ func (x *WidgetOpen) GetArgument() string {
 	return ""
 }
 
-// A key pressed in a modal widget, answered with WidgetState: open false closes it
+// Key press dispatched to a modal widget (returns WidgetState; open=false closes the widget).
 type WidgetInput struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	State         []byte                 `protobuf:"bytes,1,opt,name=state,proto3" json:"state,omitempty"`
@@ -1672,7 +1671,7 @@ func (x *WidgetInput) GetKey() *Key {
 
 type Key struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Text it typed, and its name such as esc, enter or up without its modifiers
+	// Printable text and normalized key name (e.g., "esc", "enter", "up") without modifiers.
 	Text          string `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
 	Name          string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	Ctrl          bool   `protobuf:"varint,3,opt,name=ctrl,proto3" json:"ctrl,omitempty"`
@@ -1747,7 +1746,7 @@ func (x *Key) GetShift() bool {
 	return false
 }
 
-// One refresh of a widget that ticks, answered with WidgetState
+// Periodic refresh tick for ticking widgets (returns WidgetState).
 type WidgetTick struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	State         []byte                 `protobuf:"bytes,1,opt,name=state,proto3" json:"state,omitempty"`
@@ -1792,7 +1791,7 @@ func (x *WidgetTick) GetState() []byte {
 	return nil
 }
 
-// Lines of the widget at a size, answered with WidgetView
+// Render request for the given terminal dimensions (returns WidgetView).
 type WidgetRender struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	State         []byte                 `protobuf:"bytes,1,opt,name=state,proto3" json:"state,omitempty"`
@@ -1853,7 +1852,7 @@ func (x *WidgetRender) GetRows() int32 {
 	return 0
 }
 
-// State of a widget the app keeps between calls, as the extension encodes it, and whether it stays open
+// Opaque extension-encoded widget state persisted by the app between calls, plus open visibility.
 type WidgetState struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	State         []byte                 `protobuf:"bytes,1,opt,name=state,proto3" json:"state,omitempty"`
@@ -1953,8 +1952,7 @@ func (x *WidgetView) GetLines() []*WidgetLine {
 type WidgetLine struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Spans []*Span                `protobuf:"bytes,1,rep,name=spans,proto3" json:"spans,omitempty"`
-	// A picture in place of the spans: the bytes of a PNG, JPEG, GIF, WebP, BMP, TIFF or ICO image, which the app draws from this line on in
-	// as many rows of the box as it needs, as its terminal draws pictures
+	// Inline image bytes (PNG, JPEG, GIF, WebP, BMP, TIFF, or ICO) rendered across required rows instead of spans.
 	Picture       []byte `protobuf:"bytes,2,opt,name=picture,proto3" json:"picture,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2004,7 +2002,7 @@ func (x *WidgetLine) GetPicture() []byte {
 	return nil
 }
 
-// Run of text in one role of the theme and one style
+// Styled text span using a theme color role.
 type Span struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Text          string                 `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
@@ -2097,16 +2095,16 @@ func (x *Span) GetInverse() bool {
 	return false
 }
 
-// Service that answers web searches, reads pages, or both. Asked Search, answered Hits, and Extract, answered Pages
+// Web search and page extraction backend. Handles Search (returns Hits) and Extract (returns Pages).
 type WebBackend struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// As the web search setting names it
+	// Backend identifier used in web search configuration.
 	Name    string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Title   string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	About   string `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
 	Search  bool   `protobuf:"varint,4,opt,name=search,proto3" json:"search,omitempty"`
 	Extract bool   `protobuf:"varint,5,opt,name=extract,proto3" json:"extract,omitempty"`
-	// Variables it needs set before it counts as set up
+	// Required environment or config variables before this backend is ready.
 	Needs         []string `protobuf:"bytes,6,rep,name=needs,proto3" json:"needs,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2504,7 +2502,7 @@ func (x *Page) GetError() string {
 	return ""
 }
 
-// Store the variables of a profile can come from. Asked SecretFetch, answered Secrets
+// External secret store for profile variables. Handles SecretFetch (returns Secrets).
 type SecretStore struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
@@ -2567,7 +2565,7 @@ func (x *SecretStore) GetAbout() string {
 
 type SecretFetch struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Variables the profile asks for, every one the store has when empty
+	// Requested variable names; returns all available secrets when empty.
 	Names         []string `protobuf:"bytes,1,rep,name=names,proto3" json:"names,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2654,35 +2652,30 @@ func (x *Secrets) GetValues() map[string]string {
 	return nil
 }
 
-// Service that draws pictures. Asked Draw, answered Picture. With factors, UpscaleStart, answered UpscaleProgress with the handle of the job;
-// then UpscalePoll of the handle, answered UpscaleProgress, until it is done. And UpscaleCancel of the handle, answered with nothing
+// Image generation and upscaling service. Uses Draw (returns Picture) and async UpscaleStart/UpscalePoll/UpscaleCancel jobs.
 type ImageService struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Title string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	About string                 `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
-	// Variables it needs set before it can draw
+	// Required variables before this service can generate images.
 	Needs []string `protobuf:"bytes,4,rep,name=needs,proto3" json:"needs,omitempty"`
-	// It changes the pictures it is handed besides drawing from text, and takes this many pictures at most, the main one and its references
+	// Whether editing input images is supported, and maximum total input images (primary plus references).
 	Edits      bool  `protobuf:"varint,5,opt,name=edits,proto3" json:"edits,omitempty"`
 	References int32 `protobuf:"varint,6,opt,name=references,proto3" json:"references,omitempty"`
-	// Models a user can pick, and the one it draws with when none is picked
+	// Selectable models and default model ID.
 	Models       []*ImageModel `protobuf:"bytes,7,rep,name=models,proto3" json:"models,omitempty"`
 	DefaultModel string        `protobuf:"bytes,8,opt,name=default_model,json=defaultModel,proto3" json:"default_model,omitempty"`
-	// It takes the high resolution pass of image_generate's upscale, and these of icebath's creative controls: creativity, thinking,
-	// resolution, intensity, complexity, movement
+	// Supports high-resolution upscale pass and named creative controls ("creativity", "thinking", "resolution", "intensity", "complexity", "movement").
 	Pass     bool     `protobuf:"varint,9,opt,name=pass,proto3" json:"pass,omitempty"`
 	Controls []string `protobuf:"bytes,10,rep,name=controls,proto3" json:"controls,omitempty"`
-	// The pictures it is handed give the look only, they are not edited
+	// True if input images act only as style references rather than direct edits.
 	Style bool `protobuf:"varint,11,opt,name=style,proto3" json:"style,omitempty"`
-	// Lines its page and image_generate say of it
+	// Additional UI and image_generate tool documentation lines.
 	Notes []string `protobuf:"bytes,12,rep,name=notes,proto3" json:"notes,omitempty"`
-	// Arguments of its own beyond those every service shares, such as steps, guidance or a style: a JSON schema of an object, whose properties
-	// image_generate offers the model and its page offers a person, a call checked against it before it is asked. A property of a name every
-	// service shares, prompt, aspect_ratio, image_url, reference_image_urls, upscale, model or a creative control, is left out
+	// JSON Schema for service-specific object arguments (excluding standard shared keys); validated before invocation.
 	Arguments *structpb.Struct `protobuf:"bytes,13,opt,name=arguments,proto3" json:"arguments,omitempty"`
-	// Factors it enlarges a picture by, which image_upscale offers, the first taken when a call names none. None for a service that upscales
-	// nothing
+	// Supported upscale factors for image_upscale (first factor is default; empty disables upscaling).
 	Factors       []int32 `protobuf:"varint,14,rep,packed,name=factors,proto3" json:"factors,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2820,7 +2813,7 @@ type ImageModel struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Title string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
-	// What it is good at
+	// Model capability summary.
 	About         string `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2877,22 +2870,21 @@ func (x *ImageModel) GetAbout() string {
 	return ""
 }
 
-// One picture to draw. Each picture it is handed is an address, a data URL of a picture of this computer, or for one larger than 20 MB a
-// path of the extension's data folder icebath copied it to, which the extension reads with ReadFile and icebath removes once it answered
+// Image generation request. Input images (>20 MB) may be passed as temporary paths in the extension data directory for ReadFile access.
 type Draw struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Prompt string                 `protobuf:"bytes,1,opt,name=prompt,proto3" json:"prompt,omitempty"`
-	// landscape, square or portrait
+	// Aspect ratio: "landscape", "square", or "portrait".
 	Aspect string `protobuf:"bytes,2,opt,name=aspect,proto3" json:"aspect,omitempty"`
-	// Picture to change, empty for a new one, and the pictures after it that guide it
+	// Primary input image to edit (empty for text-to-image) and guiding reference images.
 	Image      string   `protobuf:"bytes,3,opt,name=image,proto3" json:"image,omitempty"`
 	Model      string   `protobuf:"bytes,4,opt,name=model,proto3" json:"model,omitempty"`
 	References []string `protobuf:"bytes,5,rep,name=references,proto3" json:"references,omitempty"`
-	// The high resolution pass asked for, unset for its own default
+	// Enables high-resolution upscale pass; unset uses the service default.
 	Upscale *bool `protobuf:"varint,6,opt,name=upscale,proto3,oneof" json:"upscale,omitempty"`
-	// Creative controls the call gave of those it takes, by name
+	// Supported creative control overrides by name.
 	Controls *structpb.Struct `protobuf:"bytes,7,opt,name=controls,proto3" json:"controls,omitempty"`
-	// Its own arguments, the call's over those the user set, checked against its schema
+	// Service-specific arguments (call overrides merged over user settings) validated against arguments schema.
 	Arguments     *structpb.Struct `protobuf:"bytes,8,opt,name=arguments,proto3" json:"arguments,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2984,8 +2976,7 @@ func (x *Draw) GetArguments() *structpb.Struct {
 	return nil
 }
 
-// Picture made: a URL, a data URL or a path of this machine such as a file of the extension's data folder. The model that made it, the
-// dollars it cost when known, and fields the agent reads, such as the prompt as the service revised it
+// Generated image result (URL, data URL, or local path), model used, optional USD cost, and extra metadata (e.g., revised prompt).
 type Picture struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Image         string                 `protobuf:"bytes,1,opt,name=image,proto3" json:"image,omitempty"`
@@ -3054,8 +3045,7 @@ func (x *Picture) GetExtra() *structpb.Struct {
 	return nil
 }
 
-// One picture to enlarge by a factor the service takes, handed as Draw hands pictures. What it shows, which some upscalers sharpen by, and
-// the model the user picked
+// Image upscale job request specifying input image, supported factor, optional prompt hint, and selected model.
 type UpscaleStart struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Image         string                 `protobuf:"bytes,1,opt,name=image,proto3" json:"image,omitempty"`
@@ -3212,19 +3202,19 @@ func (x *UpscaleCancel) GetHandle() string {
 	return ""
 }
 
-// How an upscale stands
+// Upscale job status and result.
 type UpscaleProgress struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Handle string                 `protobuf:"bytes,1,opt,name=handle,proto3" json:"handle,omitempty"`
-	// It ended, with the picture made or why it failed
+	// True when finished (with picture or failure populated).
 	Done bool `protobuf:"varint,2,opt,name=done,proto3" json:"done,omitempty"`
-	// How far it got, from 0 to 100, unset when not known, and what it does now in words
+	// Progress percentage (0-100, unset if unknown) and human-readable status message.
 	Percent *float64 `protobuf:"fixed64,3,opt,name=percent,proto3,oneof" json:"percent,omitempty"`
 	Status  string   `protobuf:"bytes,4,opt,name=status,proto3" json:"status,omitempty"`
-	// How long to wait before asking again, a second or two when unset
+	// Suggested polling delay (defaults to 1-2s when unset).
 	Wait    *durationpb.Duration `protobuf:"bytes,5,opt,name=wait,proto3" json:"wait,omitempty"`
 	Picture *Picture             `protobuf:"bytes,6,opt,name=picture,proto3" json:"picture,omitempty"`
-	// Why it failed, and the kind of failure, such as auth_required, invalid_request or provider_error
+	// Error message and failure category (e.g., "auth_required", "invalid_request", "provider_error").
 	Failure       string `protobuf:"bytes,7,opt,name=failure,proto3" json:"failure,omitempty"`
 	Kind          string `protobuf:"bytes,8,opt,name=kind,proto3" json:"kind,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -3317,18 +3307,17 @@ func (x *UpscaleProgress) GetKind() string {
 	return ""
 }
 
-// Service that makes videos, the sibling of the image service. Asked VideoStart, answered VideoProgress with the handle of the job; then
-// VideoPoll of the handle, answered VideoProgress, until it is done. And VideoCancel of the handle, answered with nothing
+// Video generation service using async VideoStart, VideoPoll, and VideoCancel operations.
 type VideoService struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Title string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	About string                 `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
-	// Variables it needs set before it can make videos
+	// Required variables before this service can generate videos.
 	Needs []string `protobuf:"bytes,4,rep,name=needs,proto3" json:"needs,omitempty"`
-	// What its models take when a model says nothing of its own
+	// Default model capabilities when not overridden per model.
 	Takes *VideoTakes `protobuf:"bytes,5,opt,name=takes,proto3" json:"takes,omitempty"`
-	// Models a user can pick, and the one it makes videos with when none is picked
+	// Selectable models and default model ID.
 	Models        []*VideoModel `protobuf:"bytes,6,rep,name=models,proto3" json:"models,omitempty"`
 	DefaultModel  string        `protobuf:"bytes,7,opt,name=default_model,json=defaultModel,proto3" json:"default_model,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -3414,26 +3403,26 @@ func (x *VideoService) GetDefaultModel() string {
 	return ""
 }
 
-// What a video model takes, which shapes the arguments video_generate offers the model
+// Supported capabilities and parameter constraints for a video model.
 type VideoTakes struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What it makes videos from: text, image, reference
+	// Supported input modalities: "text", "image", "reference".
 	Modalities []string `protobuf:"bytes,1,rep,name=modalities,proto3" json:"modalities,omitempty"`
-	// Aspect ratios such as 16:9 and resolutions such as 720p it makes, those of video_generate when none
+	// Supported aspect ratios (e.g., "16:9") and resolutions (e.g., "720p"); uses video_generate defaults when empty.
 	Aspects     []string `protobuf:"bytes,2,rep,name=aspects,proto3" json:"aspects,omitempty"`
 	Resolutions []string `protobuf:"bytes,3,rep,name=resolutions,proto3" json:"resolutions,omitempty"`
-	// Shortest and longest video in seconds, not known when zero
+	// Minimum and maximum video duration in seconds (0 if unknown).
 	MinDuration int32 `protobuf:"varint,4,opt,name=min_duration,json=minDuration,proto3" json:"min_duration,omitempty"`
 	MaxDuration int32 `protobuf:"varint,5,opt,name=max_duration,json=maxDuration,proto3" json:"max_duration,omitempty"`
-	// It takes the audio switch, makes audio with every video whatever is asked, takes a negative prompt, a seed and the upscale pass
+	// Feature flags: audio toggle, unconditional audio generation, negative prompts, seed, and upscale pass.
 	Audio       bool `protobuf:"varint,6,opt,name=audio,proto3" json:"audio,omitempty"`
 	AudioAlways bool `protobuf:"varint,7,opt,name=audio_always,json=audioAlways,proto3" json:"audio_always,omitempty"`
 	Negative    bool `protobuf:"varint,8,opt,name=negative,proto3" json:"negative,omitempty"`
 	Seed        bool `protobuf:"varint,9,opt,name=seed,proto3" json:"seed,omitempty"`
 	Upscale     bool `protobuf:"varint,10,opt,name=upscale,proto3" json:"upscale,omitempty"`
-	// Most reference pictures it takes
+	// Maximum number of reference images.
 	References int32 `protobuf:"varint,11,opt,name=references,proto3" json:"references,omitempty"`
-	// Lines the description of video_generate and the pickers add for it
+	// Additional UI and video_generate tool documentation lines.
 	Notes         []string `protobuf:"bytes,12,rep,name=notes,proto3" json:"notes,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3557,11 +3546,11 @@ type VideoModel struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Title string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
-	// What it is good at, how fast it is and what it costs, in words
+	// Human-readable capability summary, speed indicator, and pricing note.
 	About string `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
 	Speed string `protobuf:"bytes,4,opt,name=speed,proto3" json:"speed,omitempty"`
 	Price string `protobuf:"bytes,5,opt,name=price,proto3" json:"price,omitempty"`
-	// What it takes, the service's own when unset
+	// Model-specific capabilities; inherits service defaults when unset.
 	Takes         *VideoTakes `protobuf:"bytes,6,opt,name=takes,proto3" json:"takes,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3639,20 +3628,19 @@ func (x *VideoModel) GetTakes() *VideoTakes {
 	return nil
 }
 
-// One video to make: the prompt, the model picked (the default when empty), a still to animate and reference pictures, each an address or
-// a data URL of a picture of this computer, and what the call asked of its length, shape and sound
+// Video generation job request with prompt, model (empty for default), optional start frame/references (URL or data URL), and output parameters.
 type VideoStart struct {
 	state      protoimpl.MessageState `protogen:"open.v1"`
 	Prompt     string                 `protobuf:"bytes,1,opt,name=prompt,proto3" json:"prompt,omitempty"`
 	Model      string                 `protobuf:"bytes,2,opt,name=model,proto3" json:"model,omitempty"`
 	Image      string                 `protobuf:"bytes,3,opt,name=image,proto3" json:"image,omitempty"`
 	References []string               `protobuf:"bytes,4,rep,name=references,proto3" json:"references,omitempty"`
-	// Seconds, the model's own when unset
+	// Duration in seconds; uses model default when unset.
 	Duration *int32 `protobuf:"varint,5,opt,name=duration,proto3,oneof" json:"duration,omitempty"`
-	// Aspect ratio such as 16:9 and resolution such as 720p
+	// Aspect ratio (e.g., "16:9") and resolution (e.g., "720p").
 	Aspect     string `protobuf:"bytes,6,opt,name=aspect,proto3" json:"aspect,omitempty"`
 	Resolution string `protobuf:"bytes,7,opt,name=resolution,proto3" json:"resolution,omitempty"`
-	// What the video must not show
+	// Negative prompt describing elements to exclude.
 	Negative      string `protobuf:"bytes,8,opt,name=negative,proto3" json:"negative,omitempty"`
 	Audio         *bool  `protobuf:"varint,9,opt,name=audio,proto3,oneof" json:"audio,omitempty"`
 	Seed          *int64 `protobuf:"varint,10,opt,name=seed,proto3,oneof" json:"seed,omitempty"`
@@ -3856,19 +3844,19 @@ func (x *VideoCancel) GetHandle() string {
 	return ""
 }
 
-// How a video job stands
+// Video generation job status and result.
 type VideoProgress struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Handle string                 `protobuf:"bytes,1,opt,name=handle,proto3" json:"handle,omitempty"`
-	// It ended, with the video made or why it failed
+	// True when finished (with video or failure populated).
 	Done bool `protobuf:"varint,2,opt,name=done,proto3" json:"done,omitempty"`
-	// How far it got, from 0 to 100, unset when not known, and what it does now in words
+	// Progress percentage (0-100, unset if unknown) and human-readable status message.
 	Percent *float64 `protobuf:"fixed64,3,opt,name=percent,proto3,oneof" json:"percent,omitempty"`
 	Status  string   `protobuf:"bytes,4,opt,name=status,proto3" json:"status,omitempty"`
-	// How long to wait before asking again, a few seconds when unset
+	// Suggested polling delay (defaults to a few seconds when unset).
 	Wait  *durationpb.Duration `protobuf:"bytes,5,opt,name=wait,proto3" json:"wait,omitempty"`
 	Video *VideoMade           `protobuf:"bytes,6,opt,name=video,proto3" json:"video,omitempty"`
-	// Why it failed, and the kind of failure, such as auth_required, invalid_request or provider_error
+	// Error message and failure category (e.g., "auth_required", "invalid_request", "provider_error").
 	Failure       string `protobuf:"bytes,7,opt,name=failure,proto3" json:"failure,omitempty"`
 	Kind          string `protobuf:"bytes,8,opt,name=kind,proto3" json:"kind,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -3961,21 +3949,21 @@ func (x *VideoProgress) GetKind() string {
 	return ""
 }
 
-// The video made: at an address, at a path of this computer or as its bytes, with what made it
+// Generated video asset (URL, local path, or raw bytes) and generation metadata.
 type VideoMade struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Url   string                 `protobuf:"bytes,1,opt,name=url,proto3" json:"url,omitempty"`
 	Path  string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
 	Data  []byte                 `protobuf:"bytes,3,opt,name=data,proto3" json:"data,omitempty"`
-	// Type of its bytes, such as video/mp4
+	// MIME type (e.g., "video/mp4").
 	Mime   string `protobuf:"bytes,4,opt,name=mime,proto3" json:"mime,omitempty"`
 	Model  string `protobuf:"bytes,5,opt,name=model,proto3" json:"model,omitempty"`
 	Aspect string `protobuf:"bytes,6,opt,name=aspect,proto3" json:"aspect,omitempty"`
-	// Seconds
+	// Duration in seconds.
 	Duration int32 `protobuf:"varint,7,opt,name=duration,proto3" json:"duration,omitempty"`
-	// Dollars it cost, unset when not known
+	// USD cost; unset if unknown.
 	Cost *float64 `protobuf:"fixed64,8,opt,name=cost,proto3,oneof" json:"cost,omitempty"`
-	// Fields the service adds that the model reads, such as the prompt as the service revised it
+	// Service-provided extra metadata for the model (e.g., revised prompt).
 	Extra         *structpb.Struct `protobuf:"bytes,9,opt,name=extra,proto3" json:"extra,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4074,31 +4062,27 @@ func (x *VideoMade) GetExtra() *structpb.Struct {
 	return nil
 }
 
-// Voice that reads text aloud. Asked Speak, answered Audio. With streams, SpeechStart, answered SpeechOpened, then SpeechPoll of the handle,
-// answered SpeechPieces, until the last piece, and SpeechCancel of the handle, answered with nothing. With lists, VoiceFind, answered
-// VoiceFound. With warms, VoiceWarm as speech turns on and VoiceRelease once nothing holds it, each answered with nothing
+// Text-to-speech provider. Supports Speak (Audio), streaming via SpeechStart/SpeechPoll/SpeechCancel, VoiceFind, and VoiceWarm/VoiceRelease.
 type Voice struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Title string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	About string                 `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
 	Needs []string               `protobuf:"bytes,4,rep,name=needs,proto3" json:"needs,omitempty"`
-	// Most characters one request takes, which longer text is split under; 4000 when unset
+	// Maximum characters per request before splitting (defaults to 4000 when 0).
 	Limit int32 `protobuf:"varint,5,opt,name=limit,proto3" json:"limit,omitempty"`
-	// Formats of the files it writes, such as mp3, ogg, opus or wav, the first the one it writes when asked for one it does not. Any format
-	// it is asked for when none
+	// Supported output file formats (e.g., "mp3", "ogg", "opus", "wav"); first entry is used as fallback, or any format if empty.
 	Formats []string `protobuf:"bytes,6,rep,name=formats,proto3" json:"formats,omitempty"`
-	// It speaks a sentence as 16 bit little endian mono PCM handed over in pieces as it makes them, at this rate when its stream names none,
-	// so speech starts before the whole sentence is made
+	// True if streaming 16-bit LE mono PCM chunks is supported, with default sample rate.
 	Streams bool  `protobuf:"varint,7,opt,name=streams,proto3" json:"streams,omitempty"`
 	Rate    int32 `protobuf:"varint,8,opt,name=rate,proto3" json:"rate,omitempty"`
-	// lists means a user can pick from the service's voices on its page, and picks means the model can pick a voice for each call.
+	// lists allows UI voice selection; picks allows the model to choose a voice per call.
 	Lists bool `protobuf:"varint,9,opt,name=lists,proto3" json:"lists,omitempty"`
 	Picks bool `protobuf:"varint,10,opt,name=picks,proto3" json:"picks,omitempty"`
-	// Models a user can pick, and the one it speaks with when none is picked
+	// Selectable models and default model ID.
 	Models       []*SpeechModel `protobuf:"bytes,11,rep,name=models,proto3" json:"models,omitempty"`
 	DefaultModel string         `protobuf:"bytes,12,opt,name=default_model,json=defaultModel,proto3" json:"default_model,omitempty"`
-	// It keeps a model loaded between requests, readied as speech turns on and let go of once nothing holds speech
+	// True if models can be preloaded via VoiceWarm and unloaded via VoiceRelease.
 	Warms         bool `protobuf:"varint,13,opt,name=warms,proto3" json:"warms,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4225,7 +4209,7 @@ func (x *Voice) GetWarms() bool {
 	return false
 }
 
-// Model of a voice or a recognizer: its id, the name a user knows it by, and what it is good at
+// Speech synthesis or recognition model metadata.
 type SpeechModel struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
@@ -4289,14 +4273,14 @@ func (x *SpeechModel) GetAbout() string {
 type Speak struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Text  string                 `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
-	// Format asked for by its extension, such as mp3, ogg or wav
+	// Requested output format extension (e.g., "mp3", "ogg", "wav").
 	Format string `protobuf:"bytes,2,opt,name=format,proto3" json:"format,omitempty"`
-	// From 0.25 to 4, the voice's own when zero
+	// Playback speed multiplier (0.25 to 4.0; 0 uses default).
 	Speed float64 `protobuf:"fixed64,3,opt,name=speed,proto3" json:"speed,omitempty"`
-	// How to speak, for a voice that takes directions. The voice the call picked, otherwise the one the user picked, the voice's own when empty
+	// Delivery instructions, selected voice (overrides user setting), and model override.
 	Instructions string `protobuf:"bytes,4,opt,name=instructions,proto3" json:"instructions,omitempty"`
 	Voice        string `protobuf:"bytes,5,opt,name=voice,proto3" json:"voice,omitempty"`
-	// Model the user picked, the voice's own when empty
+	// Selected model ID; uses service default when empty.
 	Model         string `protobuf:"bytes,6,opt,name=model,proto3" json:"model,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4374,7 +4358,7 @@ func (x *Speak) GetModel() string {
 	return ""
 }
 
-// Speech made, in the format it names
+// Synthesized audio payload and format extension.
 type Audio struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Audio         []byte                 `protobuf:"bytes,1,opt,name=audio,proto3" json:"audio,omitempty"`
@@ -4427,7 +4411,7 @@ func (x *Audio) GetFormat() string {
 	return ""
 }
 
-// One sentence to speak as a stream, as Speak asks it
+// Streaming speech synthesis request matching Speak parameters.
 type SpeechStart struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Text          string                 `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
@@ -4504,7 +4488,7 @@ func (x *SpeechStart) GetModel() string {
 	return ""
 }
 
-// Stream begun: the handle it is polled and cancelled by, and the rate of its PCM, the voice's own when unset
+// Opened speech stream handle and PCM sample rate (uses Voice.rate when 0).
 type SpeechOpened struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Handle        string                 `protobuf:"bytes,1,opt,name=handle,proto3" json:"handle,omitempty"`
@@ -4557,8 +4541,7 @@ func (x *SpeechOpened) GetRate() int32 {
 	return 0
 }
 
-// Asks for the pieces of a stream from the number after, the count of those icebath has, which lets go of those before it. The extension
-// answers once it has a piece from there or the stream ended, or after a hold of a second or two with none
+// Polls for PCM chunks after sequence number `after` (acknowledging prior chunks); blocks briefly until data arrives or stream ends.
 type SpeechPoll struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Handle        string                 `protobuf:"bytes,1,opt,name=handle,proto3" json:"handle,omitempty"`
@@ -4611,7 +4594,7 @@ func (x *SpeechPoll) GetAfter() int64 {
 	return 0
 }
 
-// Pieces of a stream in their order, and whether the last of them was made, with why the stream failed when it did
+// Ordered speech stream chunks, completion flag, and optional error message.
 type SpeechPieces struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Pieces        []*SpeechPiece         `protobuf:"bytes,1,rep,name=pieces,proto3" json:"pieces,omitempty"`
@@ -4672,7 +4655,7 @@ func (x *SpeechPieces) GetFailure() string {
 	return ""
 }
 
-// One piece of PCM by its number, from 0
+// Zero-indexed PCM audio chunk.
 type SpeechPiece struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Number        int64                  `protobuf:"varint,1,opt,name=number,proto3" json:"number,omitempty"`
@@ -4725,7 +4708,7 @@ func (x *SpeechPiece) GetPcm() []byte {
 	return nil
 }
 
-// The user cut the speech, or icebath stopped listening: the stream is let go of
+// Cancels an active speech stream (e.g., interrupted by user or stopped playback).
 type SpeechCancel struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Handle        string                 `protobuf:"bytes,1,opt,name=handle,proto3" json:"handle,omitempty"`
@@ -4770,8 +4753,7 @@ func (x *SpeechCancel) GetHandle() string {
 	return ""
 }
 
-// A search of the voices a voice speaks with: words of a voice's name or description, a language as a BCP 47 code, a gender, the cursor
-// of the page asked for, empty for the first, and the most voices the page holds
+// Paginated voice search query with optional keyword, BCP 47 language code, gender, cursor, and page size.
 type VoiceFind struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Query         string                 `protobuf:"bytes,1,opt,name=query,proto3" json:"query,omitempty"`
@@ -4848,7 +4830,7 @@ func (x *VoiceFind) GetSize() int32 {
 	return 0
 }
 
-// One page of voices, the cursor of the next page, empty after the last, and how many voices the search finds in all, 0 when not known
+// Paginated voice search results with next cursor (empty on last page) and total count (0 if unknown).
 type VoiceFound struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Voices        []*VoiceEntry          `protobuf:"bytes,1,rep,name=voices,proto3" json:"voices,omitempty"`
@@ -4909,8 +4891,7 @@ func (x *VoiceFound) GetTotal() int32 {
 	return 0
 }
 
-// One voice: the id Speak names it by, the name a user knows it by, the languages it speaks, its gender, the styles it speaks in, the
-// samples a second of its audio, what it is, and the address of a sample of it
+// Voice catalog entry with Speak ID, display name, languages, gender, styles, sample rate, description, and preview URL.
 type VoiceEntry struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
@@ -5083,28 +5064,25 @@ func (*VoiceRelease) Descriptor() ([]byte, []int) {
 	return file_icebath_extensions_protocol_v1_kinds_proto_rawDescGZIP(), []int{65}
 }
 
-// Service that turns speech into text. Asked Transcribe, answered Transcript. With live, ListenStart, answered ListenOpened, then ListenFeed
-// of the handle in order with the audio spoken since and the end of it, each answered ListenHeard with what it heard since, until one says
-// it is done. And ListenCancel of the handle, answered with nothing
+// Speech-to-text recognition service. Uses Transcribe (Transcript) and optional live streaming via ListenStart/ListenFeed/ListenCancel.
 type Recognizer struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Title string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	About string                 `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
 	Needs []string               `protobuf:"bytes,4,rep,name=needs,proto3" json:"needs,omitempty"`
-	// It hears 16 kHz 16 bit little endian mono PCM as it is spoken, its words coming as they are heard
+	// True if streaming 16 kHz 16-bit LE mono PCM transcription is supported.
 	Live bool `protobuf:"varint,5,opt,name=live,proto3" json:"live,omitempty"`
-	// It hears where the speaker stopped and says so, which ends the recording there rather than at the silence the microphone hears
+	// True if the recognizer performs end-of-speech endpointing instead of relying on microphone silence detection.
 	Endpoints bool `protobuf:"varint,6,opt,name=endpoints,proto3" json:"endpoints,omitempty"`
-	// Languages it hears as BCP 47 codes, any when none, which a user picks from on its page
+	// Supported BCP 47 language codes selectable in the UI; empty allows any language.
 	Languages []string `protobuf:"bytes,7,rep,name=languages,proto3" json:"languages,omitempty"`
-	// Models a user can pick, and the one it hears with when none is picked
+	// Selectable models and default model ID.
 	Models       []*SpeechModel `protobuf:"bytes,8,rep,name=models,proto3" json:"models,omitempty"`
 	DefaultModel string         `protobuf:"bytes,9,opt,name=default_model,json=defaultModel,proto3" json:"default_model,omitempty"`
-	// It runs elsewhere, so silence is trimmed from a recording before it is sent
+	// True if remote/cloud-based (triggers silence trimming before upload).
 	Cloud bool `protobuf:"varint,10,opt,name=cloud,proto3" json:"cloud,omitempty"`
-	// Most bytes and seconds of audio one file it is sent may hold, a longer recording cut at its pauses; 25 MB and no length when unset, and
-	// never more than one frame carries
+	// Maximum file size in bytes and duration in seconds per request (defaults to 25 MB, unlimited seconds when 0; capped at frame limit).
 	MaxBytes      int64   `protobuf:"varint,11,opt,name=max_bytes,json=maxBytes,proto3" json:"max_bytes,omitempty"`
 	MaxSeconds    float64 `protobuf:"fixed64,12,opt,name=max_seconds,json=maxSeconds,proto3" json:"max_seconds,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -5225,7 +5203,7 @@ func (x *Recognizer) GetMaxSeconds() float64 {
 	return 0
 }
 
-// Bytes of an audio file in the format its extension names, and what the transcription is told
+// Batch audio transcription request with format extension, model, language, and prompt hint.
 type Transcribe struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Audio         []byte                 `protobuf:"bytes,1,opt,name=audio,proto3" json:"audio,omitempty"`
@@ -5305,7 +5283,7 @@ func (x *Transcribe) GetPrompt() string {
 type Transcript struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Text  string                 `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
-	// Nothing was said
+	// True if no speech was detected.
 	NoSpeech      bool `protobuf:"varint,2,opt,name=no_speech,json=noSpeech,proto3" json:"no_speech,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -5355,7 +5333,7 @@ func (x *Transcript) GetNoSpeech() bool {
 	return false
 }
 
-// One live transcription to begin: the language, hint text and model it hears with, and the samples a second of the audio fed, 16000
+// Live transcription stream initialization with language, prompt hint, model, and input PCM sample rate (16000 Hz).
 type ListenStart struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Language      string                 `protobuf:"bytes,1,opt,name=language,proto3" json:"language,omitempty"`
@@ -5424,7 +5402,7 @@ func (x *ListenStart) GetRate() int32 {
 	return 0
 }
 
-// Live transcription begun, and the handle it is fed by
+// Live transcription stream handle.
 type ListenOpened struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Handle        string                 `protobuf:"bytes,1,opt,name=handle,proto3" json:"handle,omitempty"`
@@ -5469,8 +5447,7 @@ func (x *ListenOpened) GetHandle() string {
 	return ""
 }
 
-// Audio spoken since the last feed, numbered in order from 0, and whether the audio ended. A feed of no audio after the end asks for what
-// is left, which the extension answers once it heard more or finished, or after a hold of a second or two
+// Zero-indexed audio chunk feed. An empty feed with end=true polls for remaining output until completion or brief timeout.
 type ListenFeed struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Handle        string                 `protobuf:"bytes,1,opt,name=handle,proto3" json:"handle,omitempty"`
@@ -5539,9 +5516,7 @@ func (x *ListenFeed) GetEnd() bool {
 	return false
 }
 
-// What the recognizer heard since the last feed: its words, interim ones replacing the interim words before them and final ones kept;
-// whether it heard the speaker stop. And once it is done, the whole transcript, empty to take its final words, whether nothing was said,
-// or why it failed
+// Incremental live recognition results (interim words replace prior interim words), endpointing signal, and final transcript or failure.
 type ListenHeard struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Words         []*ListenWords         `protobuf:"bytes,1,rep,name=words,proto3" json:"words,omitempty"`
@@ -5678,7 +5653,7 @@ func (x *ListenWords) GetFinal() bool {
 	return false
 }
 
-// icebath stopped listening: the live transcription is let go of
+// Cancels an active live transcription stream.
 type ListenCancel struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Handle        string                 `protobuf:"bytes,1,opt,name=handle,proto3" json:"handle,omitempty"`
@@ -5723,14 +5698,13 @@ func (x *ListenCancel) GetHandle() string {
 	return ""
 }
 
-// Engine that hears a wake word in 16 kHz mono speech. Asked WakeOpen, answered Detector, then WakeFrame, answered WakeHeard, and
-// WakeReset and WakeClose of the detector, answered with nothing
+// Wake-word detector for 16 kHz mono audio. Uses WakeOpen (Detector), WakeFrame (WakeHeard), WakeReset, and WakeClose.
 type WakeEngine struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Title string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	About string                 `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
-	// Hears any phrase it is given, rather than those of its own model files
+	// True if arbitrary phrases are supported rather than fixed model-file wake words.
 	Open          bool     `protobuf:"varint,4,opt,name=open,proto3" json:"open,omitempty"`
 	Needs         []string `protobuf:"bytes,5,rep,name=needs,proto3" json:"needs,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -5802,8 +5776,7 @@ func (x *WakeEngine) GetNeeds() []string {
 	return nil
 }
 
-// A detector of a phrase: how readily it fires from 0 to 1, the frames over threshold in a row that fire, and the phrases of the other
-// profiles that are heard too
+// Wake-word detector configuration: target phrase, sensitivity (0-1), consecutive trigger frames, and additional profile phrases.
 type WakeOpen struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Phrase        string                 `protobuf:"bytes,1,opt,name=phrase,proto3" json:"phrase,omitempty"`
@@ -5924,7 +5897,7 @@ func (x *WakePhrase) GetPhrase() string {
 	return ""
 }
 
-// Detector made, and the samples of each frame it hears
+// Initialized detector handle and expected samples per audio frame.
 type Detector struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Handle        string                 `protobuf:"bytes,1,opt,name=handle,proto3" json:"handle,omitempty"`
@@ -5977,7 +5950,7 @@ func (x *Detector) GetFrameLength() int32 {
 	return 0
 }
 
-// One frame of 16 bit little endian samples
+// Single frame of 16-bit LE PCM samples.
 type WakeFrame struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Handle        string                 `protobuf:"bytes,1,opt,name=handle,proto3" json:"handle,omitempty"`
@@ -6030,7 +6003,7 @@ func (x *WakeFrame) GetPcm() []byte {
 	return nil
 }
 
-// Whether the frame completed the wake word, and the phrase and profile heard when it did
+// Detection result indicating whether the wake word triggered and which phrase/profile matched.
 type WakeHeard struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Fired         bool                   `protobuf:"varint,1,opt,name=fired,proto3" json:"fired,omitempty"`
@@ -6179,125 +6152,111 @@ func (x *WakeClose) GetHandle() string {
 	return ""
 }
 
-// Chat app people write to the agent on. Asked ChatConnect, answered ChatConnected. ChatPoll, answered ChatEvents. ChatSend, answered
-// ChatSent. ChatFetch, answered ChatBytes. ChatTalk, answered ChatTalking. ChatJoin and ChatRoomAsk, answered ChatRoom. ChatLeave,
-// answered ChatLeft. ChatThread, ChatTopic and ChatDescribe, answered ChatPlace. ChatList, answered ChatPlaces. ChatHistory, answered
-// ChatWritten. ChatCommand, answered ChatCommanded. ChatSpeech, answered ChatSpoken. ChatTasks, answered ChatTasksShown. ChatRich and
-// ChatRichDraft, answered ChatRichShown. ChatPost, answered ChatPosted. And ChatEdit, ChatDelete, ChatTyping, ChatReact, ChatFinished,
-// ChatWorking, ChatRename, ChatAcknowledge, ChatSettle, ChatMenu, ChatTasksDone, ChatDraft, ChatStatus and ChatClose, each answered with
-// nothing. What the app asks of icebath goes with the answer to a ChatPoll, and what icebath answers with the next ChatPoll
+// Chat platform integration (ChatConnect, ChatPoll, ChatSend, ChatFetch, ChatTalk, ChatJoin/Leave/RoomAsk, ChatThread/Topic/Describe/List/History, etc.).
 type ChatApp struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Name its sessions record as their source and its settings sit under, and what a user calls it
+	// Platform identifier used for session sources and config keys, plus UI display title and summary.
 	Name  string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	About string `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
-	// Most a message holds, 0 for no limit
+	// Maximum message length (0 for unlimited).
 	Limit int32 `protobuf:"varint,4,opt,name=limit,proto3" json:"limit,omitempty"`
-	// How it shows text
+	// Text markup format.
 	Format ChatFormat `protobuf:"varint,5,opt,name=format,proto3,enum=icebath.extensions.protocol.v1.ChatFormat" json:"format,omitempty"`
-	// People can press choices under its messages
+	// True if interactive message buttons are supported.
 	Buttons bool `protobuf:"varint,6,opt,name=buttons,proto3" json:"buttons,omitempty"`
-	// What the agent is told of writing there
+	// Formatting or platform guidance injected into the agent prompt.
 	Hint string `protobuf:"bytes,7,opt,name=hint,proto3" json:"hint,omitempty"`
-	// Variables it needs set before it connects
+	// Required environment or config variables before connecting.
 	Needs []string `protobuf:"bytes,8,rep,name=needs,proto3" json:"needs,omitempty"`
-	// What of access it has: group chats, names people call the bot by, other bots, what an id of a user looks like, and that whoever
-	// may write there at all is let in
+	// Platform capabilities: group chats, @-mentions, bot messages, user ID format, and trust/open-access flag.
 	Groups   bool   `protobuf:"varint,9,opt,name=groups,proto3" json:"groups,omitempty"`
 	Mentions bool   `protobuf:"varint,10,opt,name=mentions,proto3" json:"mentions,omitempty"`
 	Bots     bool   `protobuf:"varint,11,opt,name=bots,proto3" json:"bots,omitempty"`
 	Id       string `protobuf:"bytes,12,opt,name=id,proto3" json:"id,omitempty"`
 	Trusted  bool   `protobuf:"varint,13,opt,name=trusted,proto3" json:"trusted,omitempty"`
-	// What it can do with a message it posted: change it, and take it back
+	// Message mutation support: editing and deletion.
 	Edits   bool `protobuf:"varint,14,opt,name=edits,proto3" json:"edits,omitempty"`
 	Deletes bool `protobuf:"varint,15,opt,name=deletes,proto3" json:"deletes,omitempty"`
-	// It plays speech aloud to a chat, such as in a room people talk in, and takes a reply as speech while the reply is written
+	// Voice playback support during replies.
 	Talks bool `protobuf:"varint,16,opt,name=talks,proto3" json:"talks,omitempty"`
-	// It has rooms people talk in aloud, which the bot joins and leaves when asked to
+	// Voice channel support allowing the bot to join and leave rooms.
 	Rooms bool `protobuf:"varint,17,opt,name=rooms,proto3" json:"rooms,omitempty"`
-	// Nobody hears a recording there, so no reply is read aloud into a file for it
+	// True if voice messages/TTS audio files should be omitted for this platform.
 	Soundless bool `protobuf:"varint,18,opt,name=soundless,proto3" json:"soundless,omitempty"`
-	// How the name of a file it plays as a voice message ends: ogg for Opus in Ogg, m4a or amr. A voice message of another kind is made
-	// into one of this kind before it is sent. Empty for an app that plays sound of any kind as one, or has no voice messages
+	// Required voice message extension (e.g., "ogg", "m4a", "amr") for transcoding; empty skips transcoding or indicates no voice support.
 	VoiceFormat string `protobuf:"bytes,19,opt,name=voice_format,json=voiceFormat,proto3" json:"voice_format,omitempty"`
-	// The longest voice message it plays, none when unset: a longer recording is sent as the kind it is
+	// Maximum voice message duration; longer clips are sent as regular audio files.
 	VoiceLongest *durationpb.Duration `protobuf:"bytes,20,opt,name=voice_longest,json=voiceLongest,proto3" json:"voice_longest,omitempty"`
-	// It marks messages with an emoji and takes the marks off, so a message can show that the agent works on it
+	// True if emoji reactions can be added/removed on messages to indicate work in progress.
 	Reacts bool `protobuf:"varint,21,opt,name=reacts,proto3" json:"reacts,omitempty"`
-	// It shows that an answer is being written
+	// True if typing indicators are supported.
 	Typing bool `protobuf:"varint,22,opt,name=typing,proto3" json:"typing,omitempty"`
-	// It reads the bytes of a file a user sent that is named by an id
+	// True if user-uploaded file attachments can be downloaded via ChatFetch.
 	Fetches bool `protobuf:"varint,23,opt,name=fetches,proto3" json:"fetches,omitempty"`
-	// It waits for a whole reply, so it hears once the agent has nothing more to write in a chat
+	// True if ChatFinished notifications are expected when the agent completes its response.
 	Finishes bool `protobuf:"varint,24,opt,name=finishes,proto3" json:"finishes,omitempty"`
-	// A message there can be posted without a sound
+	// True if silent notifications are supported.
 	Silent bool `protobuf:"varint,25,opt,name=silent,proto3" json:"silent,omitempty"`
-	// It starts threads in chats of several people, under a message or on their own, and names them. With direct_threads a talk that
-	// begins in a chat of one person goes into a thread made for it too
+	// Thread creation support in group chats, and automatic thread creation in 1:1 DMs.
 	Threads       bool `protobuf:"varint,26,opt,name=threads,proto3" json:"threads,omitempty"`
 	DirectThreads bool `protobuf:"varint,27,opt,name=direct_threads,json=directThreads,proto3" json:"direct_threads,omitempty"`
-	// Its threads are known by name: a name stands for the thread of that name in the chat, made when the chat has none
+	// True if named topics map to persistent chat threads.
 	Topics bool `protobuf:"varint,28,opt,name=topics,proto3" json:"topics,omitempty"`
-	// It tells what it knows of a chat, and lists the chats the account is in
+	// Chat metadata lookup and listing capabilities.
 	Describes bool `protobuf:"varint,29,opt,name=describes,proto3" json:"describes,omitempty"`
 	Lists     bool `protobuf:"varint,30,opt,name=lists,proto3" json:"lists,omitempty"`
-	// It reads the messages written in a chat before
+	// True if historical chat messages can be fetched.
 	History bool `protobuf:"varint,31,opt,name=history,proto3" json:"history,omitempty"`
-	// It shows a message as still being written until it is told the message took its last form
+	// True if in-progress messages require an explicit ChatSettle call when finalized.
 	Settles bool `protobuf:"varint,32,opt,name=settles,proto3" json:"settles,omitempty"`
-	// It answers commands of its own, which are then no message to the agent
+	// True if platform-native commands are intercepted via ChatCommand before reaching the agent.
 	Commands bool `protobuf:"varint,33,opt,name=commands,proto3" json:"commands,omitempty"`
-	// How it counts the characters of a message toward its limit
+	// Character counting unit used against message length limits.
 	Count ChatCount `protobuf:"varint,34,opt,name=count,proto3,enum=icebath.extensions.protocol.v1.ChatCount" json:"count,omitempty"`
-	// Its chats have colons in their ids, so an address names a chat whole, with no thread
+	// True if chat IDs contain colons and represent full addresses without a thread suffix.
 	Colons bool `protobuf:"varint,35,opt,name=colons,proto3" json:"colons,omitempty"`
-	// The marks of reacts are set unless the user turns them off, as the app's people are used to
+	// True if emoji reactions are enabled by default unless turned off by the user.
 	ReactionsOn bool `protobuf:"varint,36,opt,name=reactions_on,json=reactionsOn,proto3" json:"reactions_on,omitempty"`
-	// A message there can quote the message it answers, which a setting of the user's says for which messages of a reply
+	// True if messages support quoting/replying to a target message ID.
 	Quotes bool `protobuf:"varint,37,opt,name=quotes,proto3" json:"quotes,omitempty"`
-	// A message of a chat of several people can be shown to one person there alone, such as the notices of the host to whom they concern
+	// True if ephemeral/private messages visible to a single recipient in a group chat are supported.
 	Private bool `protobuf:"varint,38,opt,name=private,proto3" json:"private,omitempty"`
-	// The tools a reply runs can show as a card of tasks, each marked as it ends, where the user asks for task cards
+	// True if tool progress can be rendered as an interactive task card.
 	Tasks bool `protobuf:"varint,39,opt,name=tasks,proto3" json:"tasks,omitempty"`
-	// It has a menu of commands of its own, handed the commands a user may run in its chats
+	// True if the platform exposes a native command menu populated via ChatMenu.
 	Menu bool `protobuf:"varint,40,opt,name=menu,proto3" json:"menu,omitempty"`
-	// Most buttons one message carries, no limit when zero. With choice_lists, more choices are a list a user picks one of, such as a
-	// select menu
+	// Maximum buttons per message (0 for unlimited) and support for select-menu choice lists.
 	MostButtons int32 `protobuf:"varint,41,opt,name=most_buttons,json=mostButtons,proto3" json:"most_buttons,omitempty"`
 	ChoiceLists bool  `protobuf:"varint,42,opt,name=choice_lists,json=choiceLists,proto3" json:"choice_lists,omitempty"`
-	// Most images one message carries, which the app shows together, such as an album. Every file alone when zero or one
+	// Maximum files grouped in a single message (0 or 1 sends each file separately).
 	MostFiles int32 `protobuf:"varint,43,opt,name=most_files,json=mostFiles,proto3" json:"most_files,omitempty"`
-	// In a chat of one person, the user's sessions are the chat's whatever thread of it, or none, they were written in
+	// True if all 1:1 DM sessions share the same chat regardless of thread.
 	SharedThreads bool `protobuf:"varint,44,opt,name=shared_threads,json=sharedThreads,proto3" json:"shared_threads,omitempty"`
-	// Variable of the profile that sets the most a message holds, which the profile's value of replaces limit where it is set
+	// Profile config variable overriding the default message length limit.
 	LimitVariable string `protobuf:"bytes,45,opt,name=limit_variable,json=limitVariable,proto3" json:"limit_variable,omitempty"`
-	// Tier of the defaults of how its chats show the work on a reply: high, medium, low or minimal, the defaults every app has when empty
+	// Default progress display tier ("high", "medium", "low", "minimal", or empty for global defaults).
 	Tier string `protobuf:"bytes,46,opt,name=tier,proto3" json:"tier,omitempty"`
-	// The only emoji it takes as marks, such as the tapbacks of iMessage. Any emoji when none
+	// Restricted set of allowed reaction emoji (e.g., iMessage tapbacks); empty allows any emoji.
 	Marks []string `protobuf:"bytes,47,rep,name=marks,proto3" json:"marks,omitempty"`
-	// It shows the user a draft of the reply being written, which goes once the reply is posted
+	// True if live reply drafts are supported via ChatDraft.
 	Drafts bool `protobuf:"varint,48,opt,name=drafts,proto3" json:"drafts,omitempty"`
-	// Its own defaults of how its chats show the work on a reply over its tier's, each by the leaf of the setting's key, such as
-	// streaming: false or tool_progress: off
+	// Platform-specific display setting overrides keyed by leaf name (e.g., streaming: false, tool_progress: "off").
 	Display *structpb.Struct `protobuf:"bytes,49,opt,name=display,proto3" json:"display,omitempty"`
-	// It has a line of its own that says what the bot does, such as the status of a thread, which ChatStatus sets
+	// True if a dedicated thread status line is supported via ChatStatus.
 	StatusLine bool `protobuf:"varint,50,opt,name=status_line,json=statusLine,proto3" json:"status_line,omitempty"`
-	// Variable of the profile that, set, lets people press the choices and pick from the lists of buttons and choice_lists there, such as
-	// the address the app posts presses to. Without it set they answer in words. Buttons and lists for every profile when empty
+	// Profile variable gating interactive buttons/choice_lists (e.g., webhook URL); empty enables them for all profiles.
 	ChoicesVariable string `protobuf:"bytes,51,opt,name=choices_variable,json=choicesVariable,proto3" json:"choices_variable,omitempty"`
-	// It shows words of its own while the agent thinks, such as the status of a thread, which the user may set and ChatTyping carries
+	// True if custom thinking status strings can be passed via ChatTyping.
 	Words bool `protobuf:"varint,52,opt,name=words,proto3" json:"words,omitempty"`
-	// It draws the Markdown of a whole reply itself where its markup would lose some of it, such as a table, and of a reply being written in
-	// its draft
+	// Support for platform-native rich Markdown rendering on final replies and drafts.
 	Rich       bool `protobuf:"varint,53,opt,name=rich,proto3" json:"rich,omitempty"`
 	RichDrafts bool `protobuf:"varint,54,opt,name=rich_drafts,json=richDrafts,proto3" json:"rich_drafts,omitempty"`
-	// It takes what its app posts over HTTP, which the HTTP API of icebath hands it from /api/platforms/<name>/events as it arrived
+	// True if inbound HTTP webhooks at /api/platforms/<name>/events are forwarded via ChatPost.
 	Webhook bool `protobuf:"varint,55,opt,name=webhook,proto3" json:"webhook,omitempty"`
-	// Its own sign-in at its provider, which another feature of the same organisation shares. None for an app without one
+	// Dedicated OAuth/app registration sign-in config (e.g., Microsoft Graph for Teams), or unset if none.
 	SignIn *ChatSignIn `protobuf:"bytes,56,opt,name=sign_in,json=signIn,proto3" json:"sign_in,omitempty"`
-	// Key of a setting of the extension holding an address icebath listens at for what the app posts, beside the HTTP API's own, such as
-	// 0.0.0.0:8645; none when empty or the setting holds none
+	// Extension setting key specifying an extra HTTP webhook listen address (e.g., "0.0.0.0:8645").
 	Listen        string `protobuf:"bytes,57,opt,name=listen,proto3" json:"listen,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -6732,9 +6691,7 @@ func (x *ChatApp) GetListen() string {
 	return ""
 }
 
-// Sign-in of a chat app at its provider, such as the app registration of Teams that Microsoft Graph takes: the provider, such as
-// microsoft, the variables of the profile holding the organisation it is registered in, its client id and its secret, each one the
-// manifest names, and the address it signs in at
+// Provider sign-in configuration for a chat app (e.g., Microsoft Graph app registration for Teams).
 type ChatSignIn struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	Provider       string                 `protobuf:"bytes,1,opt,name=provider,proto3" json:"provider,omitempty"`
@@ -6811,7 +6768,7 @@ func (x *ChatSignIn) GetLogin() string {
 	return ""
 }
 
-// Connects the profile's account
+// Connects the profile's chat account.
 type ChatConnect struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -6850,10 +6807,9 @@ func (*ChatConnect) Descriptor() ([]byte, []int) {
 
 type ChatConnected struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Who the account is
+	// Authenticated bot account identity.
 	Identity *ChatPerson `protobuf:"bytes,1,opt,name=identity,proto3" json:"identity,omitempty"`
-	// The app would not connect the account: why, and how long no try mends it, such as an account it banned for a while. The usual wait
-	// before the next try when unset
+	// Rejection reason if connection was refused, plus optional backoff delay before retrying.
 	Refused       string               `protobuf:"bytes,2,opt,name=refused,proto3" json:"refused,omitempty"`
 	Retry         *durationpb.Duration `protobuf:"bytes,3,opt,name=retry,proto3" json:"retry,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -6911,7 +6867,7 @@ func (x *ChatConnected) GetRetry() *durationpb.Duration {
 	return nil
 }
 
-// Asks what arrived since the last ask, with the answers to what the app asked of icebath with it
+// Polls for incoming chat events while returning answers to prior platform queries.
 type ChatPoll struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Answers       []*ChatAnswer          `protobuf:"bytes,1,rep,name=answers,proto3" json:"answers,omitempty"`
@@ -6959,19 +6915,19 @@ func (x *ChatPoll) GetAnswers() []*ChatAnswer {
 type ChatEvents struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Messages []*ChatMessage         `protobuf:"bytes,1,rep,name=messages,proto3" json:"messages,omitempty"`
-	// How long to wait before asking again, none for at once, as after an ask that itself waited for something to arrive
+	// Suggested polling delay (unset/0 polls immediately, e.g., after long-polling).
 	Wait *durationpb.Duration `protobuf:"bytes,2,opt,name=wait,proto3" json:"wait,omitempty"`
-	// The connection fell and does not come back on its own: why
+	// Fatal connection loss reason when automatic reconnection is not possible.
 	Lost string `protobuf:"bytes,3,opt,name=lost,proto3" json:"lost,omitempty"`
-	// What the connection needs of the user, such as a code to type on their phone. Set when it changed, and a space alone for nothing more
+	// User-facing connection prompt (e.g., phone verification code), or single space to clear.
 	Tell string `protobuf:"bytes,4,opt,name=tell,proto3" json:"tell,omitempty"`
-	// Chats whose room closed by itself since the last ask, such as after nobody spoke there for long
+	// Chats with voice rooms that closed automatically (e.g., due to inactivity).
 	Hung []*ChatPlace `protobuf:"bytes,5,rep,name=hung,proto3" json:"hung,omitempty"`
-	// With lost, how long no try mends it, such as an account the app banned for a while. The usual wait before the next try when unset
+	// Optional reconnect delay when lost is set.
 	Retry *durationpb.Duration `protobuf:"bytes,6,opt,name=retry,proto3" json:"retry,omitempty"`
-	// Chats a user opened without writing, whose session is readied for what they write next
+	// Chats opened by a user without sending a message yet, allowing session pre-initialization.
 	Opened []*ChatOpened `protobuf:"bytes,7,rep,name=opened,proto3" json:"opened,omitempty"`
-	// What the app asks of icebath, answered with the next ChatPoll
+	// Platform queries for icebath to answer in the next ChatPoll.
 	Queries       []*ChatQuery `protobuf:"bytes,8,rep,name=queries,proto3" json:"queries,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -7063,7 +7019,7 @@ func (x *ChatEvents) GetQueries() []*ChatQuery {
 	return nil
 }
 
-// A chat a user opened without writing
+// Chat opened by a user prior to sending a message.
 type ChatOpened struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Chat          *ChatPlace             `protobuf:"bytes,1,opt,name=chat,proto3" json:"chat,omitempty"`
@@ -7116,11 +7072,10 @@ func (x *ChatOpened) GetPerson() *ChatPerson {
 	return nil
 }
 
-// What an app asks of icebath while it is connected: whether the profile lets the user in the chat, or, with resumable, the sessions
-// the user may take up in the chat, as /resume would list them there
+// Authorization or session-resumption query from the chat extension to icebath.
 type ChatQuery struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What the answer names it by
+	// Correlation ID for ChatAnswer.
 	Id            string      `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Chat          *ChatPlace  `protobuf:"bytes,2,opt,name=chat,proto3" json:"chat,omitempty"`
 	Person        *ChatPerson `protobuf:"bytes,3,opt,name=person,proto3" json:"person,omitempty"`
@@ -7187,13 +7142,13 @@ func (x *ChatQuery) GetResumable() bool {
 	return false
 }
 
-// What icebath answers a query with
+// Response to a ChatQuery.
 type ChatAnswer struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Id       string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Lets     bool                   `protobuf:"varint,2,opt,name=lets,proto3" json:"lets,omitempty"`
 	Sessions []*ChatResumable       `protobuf:"bytes,3,rep,name=sessions,proto3" json:"sessions,omitempty"`
-	// Why it could not be answered, empty when it was
+	// Error message if evaluation failed, or empty on success.
 	Error         string `protobuf:"bytes,4,opt,name=error,proto3" json:"error,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -7257,15 +7212,15 @@ func (x *ChatAnswer) GetError() string {
 	return ""
 }
 
-// A session a user may take up in a chat, the one written in last first
+// Resumable session summary ordered by most recently active.
 type ChatResumable struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Title string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
-	// How many messages it holds, and the start of the last thing said, on one line
+	// Message count and single-line preview of the latest message.
 	Messages int32  `protobuf:"varint,3,opt,name=messages,proto3" json:"messages,omitempty"`
 	Last     string `protobuf:"bytes,4,opt,name=last,proto3" json:"last,omitempty"`
-	// The chat talks to it now, or another chat does
+	// Active status in this chat or another chat.
 	Current       bool `protobuf:"varint,5,opt,name=current,proto3" json:"current,omitempty"`
 	Held          bool `protobuf:"varint,6,opt,name=held,proto3" json:"held,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -7344,16 +7299,16 @@ func (x *ChatResumable) GetHeld() bool {
 	return false
 }
 
-// A chat people write in
+// Chat conversation target.
 type ChatPlace struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// dm, group or channel
+	// Chat type: "dm", "group", or "channel".
 	Kind   string `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
 	Title  string `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
 	Thread string `protobuf:"bytes,4,opt,name=thread,proto3" json:"thread,omitempty"`
 	Scope  string `protobuf:"bytes,5,opt,name=scope,proto3" json:"scope,omitempty"`
-	// What the app calls the thread, where it has a name
+	// Named thread topic, if applicable.
 	Topic         string `protobuf:"bytes,6,opt,name=topic,proto3" json:"topic,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -7438,7 +7393,7 @@ type ChatPerson struct {
 	Aliases []string               `protobuf:"bytes,3,rep,name=aliases,proto3" json:"aliases,omitempty"`
 	Bot     bool                   `protobuf:"varint,4,opt,name=bot,proto3" json:"bot,omitempty"`
 	Roles   []string               `protobuf:"bytes,5,rep,name=roles,proto3" json:"roles,omitempty"`
-	// Language the app says the user uses, as it names it, such as de or pt-BR. Empty where it says none
+	// BCP 47 language code reported by the platform (e.g., "de", "pt-BR"), or empty if unavailable.
 	Language      string `protobuf:"bytes,6,opt,name=language,proto3" json:"language,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -7516,11 +7471,10 @@ func (x *ChatPerson) GetLanguage() string {
 	return ""
 }
 
-// A file of a message: one a user sent names where its bytes are, by an address, an id ChatFetch is asked with, or a path of this
-// computer. One icebath sends comes by its path, with its bytes beside it when they are few
+// Message file attachment (inbound files specify url, ChatFetch id, or local path; outbound files provide path and optional small data bytes).
 type ChatFile struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// image, audio, video, document, voice, animation or sticker
+	// Media kind: "image", "audio", "video", "document", "voice", "animation", or "sticker".
 	Kind          string  `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
 	Name          string  `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	Mime          string  `protobuf:"bytes,3,opt,name=mime,proto3" json:"mime,omitempty"`
@@ -7640,7 +7594,7 @@ type ChatQuote struct {
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	From  *ChatPerson            `protobuf:"bytes,2,opt,name=from,proto3" json:"from,omitempty"`
 	Text  string                 `protobuf:"bytes,3,opt,name=text,proto3" json:"text,omitempty"`
-	// The bot wrote the message answered
+	// True if the quoted message was authored by the bot.
 	Own           bool `protobuf:"varint,4,opt,name=own,proto3" json:"own,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -7704,7 +7658,7 @@ func (x *ChatQuote) GetOwn() bool {
 	return false
 }
 
-// A choice a user picked under a message of the bot
+// Interactive button selection made by a user.
 type ChatPress struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Data          string                 `protobuf:"bytes,1,opt,name=data,proto3" json:"data,omitempty"`
@@ -7765,7 +7719,7 @@ func (x *ChatPress) GetToken() string {
 	return ""
 }
 
-// What arrived: a message a user wrote, or a choice they pressed
+// Inbound chat event (message, button press, reaction, or control action).
 type ChatMessage struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	Id        string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
@@ -7779,22 +7733,21 @@ type ChatMessage struct {
 	Joined    bool                   `protobuf:"varint,9,opt,name=joined,proto3" json:"joined,omitempty"`
 	Press     *ChatPress             `protobuf:"bytes,10,opt,name=press,proto3" json:"press,omitempty"`
 	Edited    bool                   `protobuf:"varint,11,opt,name=edited,proto3" json:"edited,omitempty"`
-	// When it was written, in milliseconds since 1970, 0 for the moment icebath takes it in
+	// Creation timestamp in Unix milliseconds (0 uses ingestion time).
 	Time int64 `protobuf:"varint,12,opt,name=time,proto3" json:"time,omitempty"`
-	// The user took back the message of this id, which carries nothing else
+	// True if the message with this ID was deleted/unsent (other fields omitted).
 	Withdrawn bool `protobuf:"varint,13,opt,name=withdrawn,proto3" json:"withdrawn,omitempty"`
-	// The user pressed what the app shows to stop the reply being written, which carries nothing else
+	// True if the user triggered a stop-generation action (other fields omitted).
 	Stop bool `protobuf:"varint,14,opt,name=stop,proto3" json:"stop,omitempty"`
-	// The user said it aloud in a room the bot is in: its files are recordings of what was said, which icebath turns into its text
+	// True if spoken in a voice room (files contain audio recordings for transcription).
 	Spoken bool `protobuf:"varint,15,opt,name=spoken,proto3" json:"spoken,omitempty"`
-	// The user said it over a reply the bot was reading aloud, which the app stopped for it
+	// True if the user interrupted active TTS playback.
 	Cut bool `protobuf:"varint,16,opt,name=cut,proto3" json:"cut,omitempty"`
-	// An emoji the user set on a message or took off it, which carries nothing else
+	// Emoji reaction added or removed (other fields omitted).
 	Reaction *ChatReaction `protobuf:"bytes,17,opt,name=reaction,proto3" json:"reaction,omitempty"`
-	// It came the way of the app that shows an answer to the one who wrote alone, such as a slash command: the answer goes back so, as a
-	// private ChatOutgoing that answers its id
+	// True if received via an ephemeral interaction (e.g., slash command) expecting a private reply.
 	Private bool `protobuf:"varint,18,opt,name=private,proto3" json:"private,omitempty"`
-	// It can wait: where the session is at work it is taken up once that work ended, such as a hint that something waits elsewhere
+	// True if low-priority and safe to defer until an active turn finishes.
 	Waits         bool `protobuf:"varint,19,opt,name=waits,proto3" json:"waits,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -7963,10 +7916,10 @@ func (x *ChatMessage) GetWaits() bool {
 	return false
 }
 
-// An emoji a person set on a message, or took off it
+// Emoji reaction event payload.
 type ChatReaction struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Id of the message it is on
+	// Target message ID.
 	Message       string `protobuf:"bytes,1,opt,name=message,proto3" json:"message,omitempty"`
 	Emoji         string `protobuf:"bytes,2,opt,name=emoji,proto3" json:"emoji,omitempty"`
 	Removed       bool   `protobuf:"varint,3,opt,name=removed,proto3" json:"removed,omitempty"`
@@ -8030,7 +7983,7 @@ type ChatButton struct {
 	Label string                 `protobuf:"bytes,1,opt,name=label,proto3" json:"label,omitempty"`
 	Data  string                 `protobuf:"bytes,2,opt,name=data,proto3" json:"data,omitempty"`
 	Url   string                 `protobuf:"bytes,3,opt,name=url,proto3" json:"url,omitempty"`
-	// How it looks where the app colours its buttons: go, main or stop, plain when empty
+	// Button style: "go", "main", "stop", or empty for default.
 	Style         string `protobuf:"bytes,4,opt,name=style,proto3" json:"style,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -8094,7 +8047,7 @@ func (x *ChatButton) GetStyle() string {
 	return ""
 }
 
-// A person a text calls by name, and the words of the text that call them
+// User mention span mapped to a ChatPerson.
 type ChatMention struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Person        *ChatPerson            `protobuf:"bytes,1,opt,name=person,proto3" json:"person,omitempty"`
@@ -8191,7 +8144,7 @@ func (x *ChatRow) GetButtons() []*ChatButton {
 	return nil
 }
 
-// What icebath posts: text as the app shows it, already within its limit, the message it answers, files and rows of choices
+// Outbound message formatted within platform limits.
 type ChatOutgoing struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Text    string                 `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
@@ -8199,19 +8152,16 @@ type ChatOutgoing struct {
 	Files   []*ChatFile            `protobuf:"bytes,3,rep,name=files,proto3" json:"files,omitempty"`
 	Buttons []*ChatRow             `protobuf:"bytes,4,rep,name=buttons,proto3" json:"buttons,omitempty"`
 	Silent  bool                   `protobuf:"varint,5,opt,name=silent,proto3" json:"silent,omitempty"`
-	// It is still being written and is changed as it grows: a reply, or the lines of the tools at work, as role tells
+	// True while streaming/updating in place.
 	Growing bool `protobuf:"varint,6,opt,name=growing,proto3" json:"growing,omitempty"`
-	// What it is of the session's doing: answer for the agent's answer, from the first post of a reply that grows, interim for what it
-	// wrote on the way to one, progress for the lines of the tools at work and a card of tasks shown as text, and empty for something
-	// told beside the reply
+	// Message role: "answer", "interim", "progress", or empty for side notices.
 	Role string `protobuf:"bytes,7,opt,name=role,proto3" json:"role,omitempty"`
-	// People the text calls by name, each where it calls them, so an app with mentions of its own tells them
+	// Structured user mentions embedded in text.
 	Mentions []*ChatMention `protobuf:"bytes,8,rep,name=mentions,proto3" json:"mentions,omitempty"`
-	// It goes to one person alone where the app can, and is posted in the chat otherwise: to the one to names, or else as the answer to
-	// the private message reply names
+	// Send ephemerally to `to` (or to the `reply` sender) where supported, falling back to public chat otherwise.
 	Private bool        `protobuf:"varint,9,opt,name=private,proto3" json:"private,omitempty"`
 	To      *ChatPerson `protobuf:"bytes,10,opt,name=to,proto3" json:"to,omitempty"`
-	// Choices shown as a list a user picks one of, such as a select menu, in the place of buttons, for an app with choice_lists
+	// Select-menu choices used instead of buttons when choice_lists is enabled.
 	List          []*ChatButton `protobuf:"bytes,11,rep,name=list,proto3" json:"list,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -8378,9 +8328,9 @@ func (x *ChatSend) GetMessage() *ChatOutgoing {
 
 type ChatSent struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Ids of what was posted, in order
+	// Sent message IDs in order.
 	Ids []string `protobuf:"bytes,1,rep,name=ids,proto3" json:"ids,omitempty"`
-	// Thread the post started, such as the post of a forum, which the rest of what is posted goes on in. Empty for none
+	// Created thread ID (e.g., forum post), or empty if none.
 	Thread        string `protobuf:"bytes,2,opt,name=thread,proto3" json:"thread,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -8542,11 +8492,11 @@ func (x *ChatDelete) GetTarget() string {
 	return ""
 }
 
-// Shows that an answer is being written
+// Sends a typing or thinking indicator to a chat.
 type ChatTyping struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Chat  *ChatPlace             `protobuf:"bytes,1,opt,name=chat,proto3" json:"chat,omitempty"`
-	// For an app with words, what it shows while the agent thinks as the profile set it. The app's own when empty
+	// Custom status text for platforms with words enabled; uses platform default when empty.
 	Words         string `protobuf:"bytes,2,opt,name=words,proto3" json:"words,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -8596,7 +8546,7 @@ func (x *ChatTyping) GetWords() string {
 	return ""
 }
 
-// Marks a message with an emoji, or takes the mark off
+// Adds or removes an emoji reaction on a message.
 type ChatReact struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Chat          *ChatPlace             `protobuf:"bytes,1,opt,name=chat,proto3" json:"chat,omitempty"`
@@ -8665,7 +8615,7 @@ func (x *ChatReact) GetRemove() bool {
 	return false
 }
 
-// Reads the bytes of a file a user sent
+// Downloads the bytes of an inbound file attachment.
 type ChatFetch struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	File          *ChatFile              `protobuf:"bytes,1,opt,name=file,proto3" json:"file,omitempty"`
@@ -8754,7 +8704,7 @@ func (x *ChatBytes) GetData() []byte {
 	return nil
 }
 
-// The agent has nothing more to write in the chat, so whoever still waits there for an answer gets none
+// Signals that the agent has finished replying in a chat.
 type ChatFinished struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Chat          *ChatPlace             `protobuf:"bytes,1,opt,name=chat,proto3" json:"chat,omitempty"`
@@ -8799,7 +8749,7 @@ func (x *ChatFinished) GetChat() *ChatPlace {
 	return nil
 }
 
-// Opens what plays the speech of one reply aloud to the chat
+// Opens a voice playback stream for a reply.
 type ChatTalk struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Chat          *ChatPlace             `protobuf:"bytes,1,opt,name=chat,proto3" json:"chat,omitempty"`
@@ -8846,7 +8796,7 @@ func (x *ChatTalk) GetChat() *ChatPlace {
 
 type ChatTalking struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What the speech is asked on by, nothing while nothing plays speech for the chat
+	// Talk stream handle, or empty if voice playback is unavailable.
 	Talk          string `protobuf:"bytes,1,opt,name=talk,proto3" json:"talk,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -8889,15 +8839,15 @@ func (x *ChatTalking) GetTalk() string {
 	return ""
 }
 
-// More of the speech of a reply: where a clip begins, bytes of the clip under way, or the end of the speech
+// Audio chunk or end-of-stream marker for voice playback.
 type ChatSpeech struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Talk  string                 `protobuf:"bytes,1,opt,name=talk,proto3" json:"talk,omitempty"`
-	// Set where a clip begins: pcm for 16 bit mono samples at the rate, otherwise the kind of the whole file the clip is, such as mp3
+	// Clip header on first chunk: "pcm" (16-bit mono at rate) or file extension (e.g., "mp3").
 	Clip string `protobuf:"bytes,2,opt,name=clip,proto3" json:"clip,omitempty"`
 	Rate int32  `protobuf:"varint,3,opt,name=rate,proto3" json:"rate,omitempty"`
 	Data []byte `protobuf:"bytes,4,opt,name=data,proto3" json:"data,omitempty"`
-	// No more of the speech comes. Cut says it stops at once, where it otherwise ends once it played
+	// True at end of speech; cut=true aborts playback immediately instead of draining.
 	End           bool `protobuf:"varint,5,opt,name=end,proto3" json:"end,omitempty"`
 	Cut           bool `protobuf:"varint,6,opt,name=cut,proto3" json:"cut,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -8976,7 +8926,7 @@ func (x *ChatSpeech) GetCut() bool {
 	return false
 }
 
-// Joins the room the user is in, with what is said there arriving as messages of the chat
+// Joins the user's active voice room so spoken audio arrives as chat messages.
 type ChatJoin struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Chat          *ChatPlace             `protobuf:"bytes,1,opt,name=chat,proto3" json:"chat,omitempty"`
@@ -9029,7 +8979,7 @@ func (x *ChatJoin) GetPerson() *ChatPerson {
 	return nil
 }
 
-// Leaves the room the bot is in for the chat
+// Leaves the voice room associated with a chat.
 type ChatLeave struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Chat          *ChatPlace             `protobuf:"bytes,1,opt,name=chat,proto3" json:"chat,omitempty"`
@@ -9076,7 +9026,7 @@ func (x *ChatLeave) GetChat() *ChatPlace {
 
 type ChatLeft struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The bot was in a room
+	// True if the bot was in a room and left.
 	Left          bool `protobuf:"varint,1,opt,name=left,proto3" json:"left,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -9119,7 +9069,7 @@ func (x *ChatLeft) GetLeft() bool {
 	return false
 }
 
-// Asks for the room the bot is in for the chat
+// Queries active voice room status for a chat.
 type ChatRoomAsk struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Chat          *ChatPlace             `protobuf:"bytes,1,opt,name=chat,proto3" json:"chat,omitempty"`
@@ -9166,11 +9116,11 @@ func (x *ChatRoomAsk) GetChat() *ChatPlace {
 
 type ChatRoom struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The bot is in a room, which the rest tells of
+	// True if currently in a voice room.
 	In     bool              `protobuf:"varint,1,opt,name=in,proto3" json:"in,omitempty"`
 	Name   string            `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	People []*ChatRoomPerson `protobuf:"bytes,3,rep,name=people,proto3" json:"people,omitempty"`
-	// The chat what is said there goes to
+	// Associated chat receiving transcribed room speech.
 	Chat          *ChatPlace `protobuf:"bytes,4,opt,name=chat,proto3" json:"chat,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -9338,7 +9288,7 @@ func (x *ChatWorking) GetStage() ChatWork {
 	return ChatWork_CHAT_WORK_UNSPECIFIED
 }
 
-// Starts a thread in the chat, under the message of the id or on its own with none, under the name given
+// Creates a named thread in a chat, optionally anchored under a message ID.
 type ChatThread struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Chat          *ChatPlace             `protobuf:"bytes,1,opt,name=chat,proto3" json:"chat,omitempty"`
@@ -9399,8 +9349,7 @@ func (x *ChatThread) GetName() string {
 	return ""
 }
 
-// Gives the thread of the chat another name. From is the name icebath last gave it, empty when it gave none: a thread a user named
-// since is left as it is
+// Renames a chat thread; `from` matches the last name set by icebath (empty if unset) so user-renamed threads are preserved.
 type ChatRename struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Chat          *ChatPlace             `protobuf:"bytes,1,opt,name=chat,proto3" json:"chat,omitempty"`
@@ -9461,7 +9410,7 @@ func (x *ChatRename) GetTo() string {
 	return ""
 }
 
-// Asks for the thread a name stands for in the chat, made when the chat has none of that name
+// Resolves or creates a thread matching a topic name in a chat.
 type ChatTopic struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Chat          *ChatPlace             `protobuf:"bytes,1,opt,name=chat,proto3" json:"chat,omitempty"`
@@ -9514,7 +9463,7 @@ func (x *ChatTopic) GetName() string {
 	return ""
 }
 
-// Asks what the app knows of the chat of the id
+// Requests metadata for a chat ID.
 type ChatDescribe struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
@@ -9559,7 +9508,7 @@ func (x *ChatDescribe) GetId() string {
 	return ""
 }
 
-// Asks for the chats the account is in
+// Lists chats the bot account belongs to.
 type ChatList struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -9640,8 +9589,7 @@ func (x *ChatPlaces) GetChats() []*ChatPlace {
 	return nil
 }
 
-// Asks for the messages written in the chat before, newest last, at most so many and only those before the message of the id, any when
-// empty
+// Fetches up to `limit` historical messages before `before` (empty for latest), ordered oldest first.
 type ChatHistory struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Chat          *ChatPlace             `protobuf:"bytes,1,opt,name=chat,proto3" json:"chat,omitempty"`
@@ -9746,7 +9694,7 @@ func (x *ChatWritten) GetMessages() []*ChatMessage {
 	return nil
 }
 
-// Answers the press of a choice, which the app waits a few seconds for: the text is shown to the one who pressed, empty for none
+// Acknowledges an interactive button press with optional toast text.
 type ChatAcknowledge struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Press         *ChatPress             `protobuf:"bytes,1,opt,name=press,proto3" json:"press,omitempty"`
@@ -9799,7 +9747,7 @@ func (x *ChatAcknowledge) GetText() string {
 	return ""
 }
 
-// A message that showed a reply took its last form, and is changed no more
+// Finalizes a streaming message so no further edits will occur.
 type ChatSettle struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Chat          *ChatPlace             `protobuf:"bytes,1,opt,name=chat,proto3" json:"chat,omitempty"`
@@ -9852,7 +9800,7 @@ func (x *ChatSettle) GetTarget() string {
 	return ""
 }
 
-// Has the app answer a command of its own
+// Dispatches a platform-native command to the extension.
 type ChatCommand struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Message       *ChatMessage           `protobuf:"bytes,1,opt,name=message,proto3" json:"message,omitempty"`
@@ -9899,9 +9847,9 @@ func (x *ChatCommand) GetMessage() *ChatMessage {
 
 type ChatCommanded struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What is posted in answer, empty for nothing
+	// Optional reply text to post.
 	Reply string `protobuf:"bytes,1,opt,name=reply,proto3" json:"reply,omitempty"`
-	// The command was the app's, so nothing more comes of the message
+	// True if handled by the extension without forwarding to the agent.
 	Handled       bool `protobuf:"varint,2,opt,name=handled,proto3" json:"handled,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -9951,10 +9899,10 @@ func (x *ChatCommanded) GetHandled() bool {
 	return false
 }
 
-// What became of a piece of speech
+// Result of a ChatSpeech playback request.
 type ChatSpoken struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Someone talked over the reply, so the rest of it is not read aloud
+	// True if playback was interrupted by a user speaking over it.
 	Cut           bool `protobuf:"varint,1,opt,name=cut,proto3" json:"cut,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -9997,7 +9945,7 @@ func (x *ChatSpoken) GetCut() bool {
 	return false
 }
 
-// The commands a user may run in the chats of the app, for its menu of commands
+// Registers the platform command menu.
 type ChatMenu struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Commands      []*ChatMenuItem        `protobuf:"bytes,1,rep,name=commands,proto3" json:"commands,omitempty"`
@@ -10042,15 +9990,14 @@ func (x *ChatMenu) GetCommands() []*ChatMenuItem {
 	return nil
 }
 
-// A command of the menu: its name without the slash, the other names it answers to, what may follow it and what it does
+// Command menu entry metadata.
 type ChatMenuItem struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Name    string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Aliases []string               `protobuf:"bytes,2,rep,name=aliases,proto3" json:"aliases,omitempty"`
 	Usage   string                 `protobuf:"bytes,3,opt,name=usage,proto3" json:"usage,omitempty"`
 	Help    string                 `protobuf:"bytes,4,opt,name=help,proto3" json:"help,omitempty"`
-	// It steers the work of the session: stops it, takes it back, sends it again, answers what it waits on or sets more beside it, which
-	// an app that keeps the steering of a chat of several people to one person has that one alone run
+	// True if this command steers session execution (stop, undo, retry, approval) and should be restricted to authorized users in group chats.
 	Steers        bool `protobuf:"varint,5,opt,name=steers,proto3" json:"steers,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -10121,8 +10068,7 @@ func (x *ChatMenuItem) GetSteers() bool {
 	return false
 }
 
-// Shows the tool calls of the reply under way in the chat as a card of tasks: the newest few in the order they started, the whole card
-// each time
+// Renders or updates a live tool-call task card in a chat.
 type ChatTasks struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Chat          *ChatPlace             `protobuf:"bytes,1,opt,name=chat,proto3" json:"chat,omitempty"`
@@ -10187,7 +10133,7 @@ type ChatTask struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Title string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
-	// running, done or failed
+	// Task status: "running", "done", or "failed".
 	Status        string `protobuf:"bytes,3,opt,name=status,proto3" json:"status,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -10244,11 +10190,10 @@ func (x *ChatTask) GetStatus() string {
 	return ""
 }
 
-// What became of a card of tasks
+// Outcome of rendering a task card.
 type ChatTasksShown struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The chat has no place for a card, such as a chat outside a thread, so the card shows as text there only where the profile shows
-	// tool progress
+	// True if the chat cannot display task cards (e.g., outside a thread), falling back to text only when tool progress is enabled.
 	Nowhere       bool `protobuf:"varint,1,opt,name=nowhere,proto3" json:"nowhere,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -10291,7 +10236,7 @@ func (x *ChatTasksShown) GetNowhere() bool {
 	return false
 }
 
-// Settles the card of tasks of the reply that ended in the chat
+// Finalizes the active task card for a completed reply.
 type ChatTasksDone struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Chat          *ChatPlace             `protobuf:"bytes,1,opt,name=chat,proto3" json:"chat,omitempty"`
@@ -10336,7 +10281,7 @@ func (x *ChatTasksDone) GetChat() *ChatPlace {
 	return nil
 }
 
-// Shows the reply being written in the draft of the chat, as it stands
+// Updates the live reply draft in a chat.
 type ChatDraft struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Chat          *ChatPlace             `protobuf:"bytes,1,opt,name=chat,proto3" json:"chat,omitempty"`
@@ -10389,7 +10334,7 @@ func (x *ChatDraft) GetText() string {
 	return ""
 }
 
-// Sets the line of the chat that says what the bot does, such as "is using Read file: main.go...". Empty text takes it away
+// Updates the thread status line (e.g., "using Read file: main.go..."); empty text clears it.
 type ChatStatus struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Chat          *ChatPlace             `protobuf:"bytes,1,opt,name=chat,proto3" json:"chat,omitempty"`
@@ -10442,8 +10387,7 @@ func (x *ChatStatus) GetText() string {
 	return ""
 }
 
-// Shows the Markdown of a whole reply as the app draws it, for an app with rich: posted, or in the place of the message of the id into,
-// which showed the reply being written. Message says what goes with it, such as the message it answers, its role and whom it names
+// Renders a full Markdown reply natively (when rich=true), either as a new post or replacing streaming message `into`.
 type ChatRich struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Chat          *ChatPlace             `protobuf:"bytes,1,opt,name=chat,proto3" json:"chat,omitempty"`
@@ -10512,7 +10456,7 @@ func (x *ChatRich) GetMessage() *ChatOutgoing {
 	return nil
 }
 
-// Shows the Markdown of the reply being written in the draft of the chat, for an app with rich_drafts
+// Updates a native Markdown draft (when rich_drafts=true).
 type ChatRichDraft struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Chat          *ChatPlace             `protobuf:"bytes,1,opt,name=chat,proto3" json:"chat,omitempty"`
@@ -10565,12 +10509,10 @@ func (x *ChatRichDraft) GetMarkdown() string {
 	return ""
 }
 
-// What became of Markdown the app was asked to draw. Done with no failure, it shows it. Done with one, it may have, as when the answer to
-// the post was lost, so nothing is shown in its place now and a reply is posted whole again later. Not done with no failure, it is none of
-// the app's to draw. Not done with one, the app refused it and showed nothing. Either not done goes the usual way at once
+// Outcome of a ChatRich render request. When done=false, the standard text fallback path runs immediately.
 type ChatRichShown struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Ids of what was posted, in order, and the thread the post started, empty for none
+	// Posted message IDs in order and created thread ID (empty if none).
 	Ids           []string `protobuf:"bytes,1,rep,name=ids,proto3" json:"ids,omitempty"`
 	Thread        string   `protobuf:"bytes,2,opt,name=thread,proto3" json:"thread,omitempty"`
 	Done          bool     `protobuf:"varint,3,opt,name=done,proto3" json:"done,omitempty"`
@@ -10637,17 +10579,17 @@ func (x *ChatRichShown) GetFailure() string {
 	return ""
 }
 
-// What the app posted over HTTP, as it arrived, for an app with webhook: a signature over the address it was posted to still holds
+// Raw inbound HTTP webhook payload forwarded to extensions with webhook=true (preserving path/headers for signature verification).
 type ChatPost struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Method string                 `protobuf:"bytes,1,opt,name=method,proto3" json:"method,omitempty"`
-	// Path and query as they arrived, such as /api/platforms/pigeon/events and a=1
+	// Request path and query string as received (e.g., "/api/platforms/pigeon/events", "a=1").
 	Path  string `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
 	Query string `protobuf:"bytes,3,opt,name=query,proto3" json:"query,omitempty"`
-	// Each header with its values joined by a comma and a space
+	// HTTP headers with multi-value headers joined by ", ".
 	Headers map[string]string `protobuf:"bytes,4,rep,name=headers,proto3" json:"headers,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	Body    []byte            `protobuf:"bytes,5,opt,name=body,proto3" json:"body,omitempty"`
-	// Address it came from
+	// Remote client address.
 	Remote        string `protobuf:"bytes,6,opt,name=remote,proto3" json:"remote,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -10725,7 +10667,7 @@ func (x *ChatPost) GetRemote() string {
 	return ""
 }
 
-// What icebath answers a post with
+// HTTP response returned for a ChatPost webhook.
 type ChatPosted struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Status        int32                  `protobuf:"varint,1,opt,name=status,proto3" json:"status,omitempty"`
@@ -10786,7 +10728,7 @@ func (x *ChatPosted) GetBody() []byte {
 	return nil
 }
 
-// Ends the connection
+// Closes the chat connection.
 type ChatClose struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -10823,7 +10765,7 @@ func (*ChatClose) Descriptor() ([]byte, []int) {
 	return file_icebath_extensions_protocol_v1_kinds_proto_rawDescGZIP(), []int{149}
 }
 
-// Answers a request that asks for nothing back
+// Empty acknowledgement for fire-and-forget chat requests.
 type ChatDone struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -10860,38 +10802,33 @@ func (*ChatDone) Descriptor() ([]byte, []int) {
 	return file_icebath_extensions_protocol_v1_kinds_proto_rawDescGZIP(), []int{150}
 }
 
-// Outside memory service the agent remembers with beside its notes, picked as the profile's memory service as one of icebath's own is.
-// Asked MemoryOpen as it is picked and before the first call of a process, MemorySync, MemoryEnded, MemoryCompacted, MemoryWrote and
-// MemoryClose, each answered with nothing; MemoryRecall, MemoryCheckpoint when checkpoints is set and MemoryPrompt when prompt_built is
-// set, answered Text. And MemoryToolRun of one of its tools, answered ToolResult, with MemoryToolCheck of one whose check is set, answered
-// Ready
+// External memory provider selectable in profile settings. Uses MemoryOpen/Sync/Ended/Compacted/Wrote/Close, MemoryRecall/Checkpoint/Prompt, and MemoryToolRun/Check.
 type MemoryProvider struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// As the memory service setting names it, and what a user calls it
+	// Config identifier and UI display title/summary.
 	Name  string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	About string `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
-	// Where an account or a key is had
+	// Signup or account portal URL.
 	Site string `protobuf:"bytes,4,opt,name=site,proto3" json:"site,omitempty"`
-	// Variables it needs set before it can remember
+	// Required environment or config variables before use.
 	Needs []string `protobuf:"bytes,5,rep,name=needs,proto3" json:"needs,omitempty"`
-	// Keys of the settings of its extension the Memory screen shows on its page, as the manifest names them
+	// Extension setting keys rendered on the Memory settings page.
 	Settings []string `protobuf:"bytes,6,rep,name=settings,proto3" json:"settings,omitempty"`
-	// Tools it gives the model while it is the profile's memory
+	// Tools exposed to the model while this memory provider is active.
 	Tools []*Tool `protobuf:"bytes,7,rep,name=tools,proto3" json:"tools,omitempty"`
-	// Text of the system prompt about it and its tools, or built for each session as it starts
+	// Static system prompt text, or set prompt_built=true to build per session via MemoryPrompt.
 	Prompt      string `protobuf:"bytes,8,opt,name=prompt,proto3" json:"prompt,omitempty"`
 	PromptBuilt bool   `protobuf:"varint,9,opt,name=prompt_built,json=promptBuilt,proto3" json:"prompt_built,omitempty"`
-	// It keeps a checkpoint of a session before the session's context is compacted, and hands the summary what to keep: kept durably
-	// whenever it answers, so it answers a user's Require a checkpoint
+	// True if durable pre-compaction checkpoints are supported (required when "Require a checkpoint" is enabled).
 	Checkpoints bool `protobuf:"varint,10,opt,name=checkpoints,proto3" json:"checkpoints,omitempty"`
-	// It is handed what a compaction is about to fold away, its answer best effort, which no Require a checkpoint counts on
+	// True if best-effort pre-compaction context snapshots are sent (does not satisfy "Require a checkpoint").
 	PreCompress bool `protobuf:"varint,11,opt,name=pre_compress,json=preCompress,proto3" json:"pre_compress,omitempty"`
-	// It is told each turn of a session as the turn begins
+	// True if notified on each turn start via MemoryTurn.
 	Turns bool `protobuf:"varint,12,opt,name=turns,proto3" json:"turns,omitempty"`
-	// It recalls in the background after a turn for the next one, which its next recall hands out
+	// True if background recall runs after turns via MemoryQueue for the following turn.
 	Queues bool `protobuf:"varint,13,opt,name=queues,proto3" json:"queues,omitempty"`
-	// It is told of the work of a subagent once the subagent ends, in the session that delegated
+	// True if notified on subagent completion via MemoryDelegation.
 	Delegations   bool `protobuf:"varint,14,opt,name=delegations,proto3" json:"delegations,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -11025,7 +10962,7 @@ func (x *MemoryProvider) GetDelegations() bool {
 	return false
 }
 
-// One exchange of a turn: what the user sent and what the agent answered last
+// Single turn exchange consisting of user input and final assistant response.
 type MemoryExchange struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	User          string                 `protobuf:"bytes,1,opt,name=user,proto3" json:"user,omitempty"`
@@ -11078,7 +11015,7 @@ func (x *MemoryExchange) GetAssistant() string {
 	return ""
 }
 
-// The service is picked, or a process of the extension takes it up: it readies what it remembers with
+// Initializes the memory provider when selected or loaded by an extension process.
 type MemoryOpen struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -11115,8 +11052,7 @@ func (*MemoryOpen) Descriptor() ([]byte, []int) {
 	return file_icebath_extensions_protocol_v1_kinds_proto_rawDescGZIP(), []int{153}
 }
 
-// What it recalls for the message the user sent, which the turn's message carries. Empty for nothing. The query is what memory is
-// searched with: the message, or the question a helper model made of it with what came before
+// Recalls relevant memory context for a user message (query is either the raw message or a helper-generated search query).
 type MemoryRecall struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Session       string                 `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
@@ -11177,7 +11113,7 @@ func (x *MemoryRecall) GetMessage() string {
 	return ""
 }
 
-// A turn of the session begins: its number among the session's turns, 1 for the first, the message, and who wrote it
+// Notification emitted at the start of a session turn (1-based turn number).
 type MemoryTurn struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
 	Session         string                 `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
@@ -11278,8 +11214,7 @@ func (x *MemoryTurn) GetPreviousMessage() string {
 	return ""
 }
 
-// A fork of a session the extension started calls one of its tools: the fork by its id, the tool, and the call's arguments as JSON with
-// secrets masked
+// Notification when an extension-initiated session fork invokes a tool (arguments serialized as JSON with secrets redacted).
 type ForkTool struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Fork          string                 `protobuf:"bytes,1,opt,name=fork,proto3" json:"fork,omitempty"`
@@ -11340,7 +11275,7 @@ func (x *ForkTool) GetArguments() string {
 	return ""
 }
 
-// A turn ended: it recalls in the background for the next turn with what memory is searched with now, its next recall handing it out
+// Triggers background memory recall after a completed turn to preload context for the next turn.
 type MemoryQueue struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Session       string                 `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
@@ -11401,7 +11336,7 @@ func (x *MemoryQueue) GetMessage() string {
 	return ""
 }
 
-// A subagent of the session ended: the task it was handed, what it answered, and its own session
+// Notification emitted when a session's subagent completes.
 type MemoryDelegation struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Session       string                 `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
@@ -11470,7 +11405,7 @@ func (x *MemoryDelegation) GetChild() string {
 	return ""
 }
 
-// One finished exchange of the session to keep
+// Persists a single completed turn exchange.
 type MemorySync struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Session       string                 `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
@@ -11523,7 +11458,7 @@ func (x *MemorySync) GetExchange() *MemoryExchange {
 	return nil
 }
 
-// The session closed: the whole conversation, of which it keeps what it wants
+// Persists relevant context from the complete conversation on session end.
 type MemoryEnded struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Session       string                 `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
@@ -11576,7 +11511,7 @@ func (x *MemoryEnded) GetConversation() []*MemoryExchange {
 	return nil
 }
 
-// The session's context was compacted: the conversation before it, which it keeps before it is folded away
+// Persists conversation exchanges immediately after context compaction.
 type MemoryCompacted struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Session       string                 `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
@@ -11629,9 +11564,7 @@ func (x *MemoryCompacted) GetConversation() []*MemoryExchange {
 	return nil
 }
 
-// The session's context is about to be compacted: handed what is about to be folded away, the exchanges of the user and the agent
-// alone, it keeps what matters of it, and answers what the summary is to keep, empty for nothing. With required, the settings ask for a
-// checkpoint before every compaction, so its failure stops the compaction
+// Pre-compaction checkpoint request returning key facts to retain in the summary (failures abort compaction when required=true).
 type MemoryCheckpoint struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Session       string                 `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
@@ -11692,7 +11625,7 @@ func (x *MemoryCheckpoint) GetRequired() bool {
 	return false
 }
 
-// The memory tool changed the agent's own notes: add, replace or remove, of memory or user, with the whole entry it made or removed
+// Notification when the built-in memory tool modifies agent notes ("add", "replace", or "remove" on "memory" or "user").
 type MemoryWrote struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Session       string                 `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
@@ -11761,7 +11694,7 @@ func (x *MemoryWrote) GetContent() string {
 	return ""
 }
 
-// Text of the system prompt about the service for a session about to start
+// Requests dynamic system prompt text for a starting session.
 type MemoryPrompt struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -11798,7 +11731,7 @@ func (*MemoryPrompt) Descriptor() ([]byte, []int) {
 	return file_icebath_extensions_protocol_v1_kinds_proto_rawDescGZIP(), []int{164}
 }
 
-// A call of one of its tools, by the tool's name
+// Executes a memory provider tool by name.
 type MemoryToolRun struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Tool          string                 `protobuf:"bytes,1,opt,name=tool,proto3" json:"tool,omitempty"`
@@ -11851,7 +11784,7 @@ func (x *MemoryToolRun) GetRun() *ToolRun {
 	return nil
 }
 
-// Whether one of its tools can run now
+// Checks readiness of a memory provider tool.
 type MemoryToolCheck struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Tool          string                 `protobuf:"bytes,1,opt,name=tool,proto3" json:"tool,omitempty"`
@@ -11896,7 +11829,7 @@ func (x *MemoryToolCheck) GetTool() string {
 	return ""
 }
 
-// The profile no longer uses the service, or icebath ends: it lets go of what it holds, its writes done
+// Flushes pending writes and releases resources when deselected or shutting down.
 type MemoryClose struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -11933,27 +11866,18 @@ func (*MemoryClose) Descriptor() ([]byte, []int) {
 	return file_icebath_extensions_protocol_v1_kinds_proto_rawDescGZIP(), []int{167}
 }
 
-// Engine that keeps a long session within the model's limit, picked by the context engine setting as icebath's own compressor is. Asked
-// EngineOpen for each session, answered EngineOpened. Then of the engine its handle names EngineBind, EngineTurn, EnginePrepare,
-// EngineSettled, EngineTimedOut, EngineCompressed, EngineRestore and EngineEnd, answered EngineState; EngineObserve, answered
-// EngineObserved; EngineDue, EngineDefer, EngineMaintain and EngineCompressible, answered EngineVerdict. EngineCompress and EngineFinished,
-// answered EngineResult; EnginePrune, answered EnginePruned. EngineSelect and EngineSalvage, answered EngineSelected; EngineSnapshot,
-// answered EngineSnapshotted. EngineAnnounce, answered Text, and EngineToolRun, answered ToolResult. And EngineCommand of one of its
-// commands, answered Text
+// Pluggable context window management engine. Lifecycle uses EngineOpen/Bind/Turn/Observe/Compress/Prune/End and optional hooks.
 type ContextEngine struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// As the context engine setting names it, and what a user calls it
+	// Config identifier and UI display title/summary.
 	Name  string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	About string `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
-	// Tools it gives the model while it is the profile's engine
+	// Tools exposed to the model while this engine is active.
 	Tools []*Tool `protobuf:"bytes,4,rep,name=tools,proto3" json:"tools,omitempty"`
-	// Slash commands offered while it is the profile's engine
+	// Slash commands exposed while this engine is active.
 	Commands []*Command `protobuf:"bytes,5,rep,name=commands,proto3" json:"commands,omitempty"`
-	// What it answers beyond what every engine does, each asked only when set: whether to compress below the trigger as it keeps a budget of
-	// its own, the messages each request carries picked from the whole session, work ahead of a compression, what it folds each finished
-	// turn into, cutting down a compression that came out larger than what it replaces, putting an attempt back as it was, and cutting old
-	// tool results down without a summary
+	// Optional engine capability flags: maintains, selects, prepares, finishes, salvages, snapshots, and prunes.
 	Maintains     bool `protobuf:"varint,6,opt,name=maintains,proto3" json:"maintains,omitempty"`
 	Selects       bool `protobuf:"varint,7,opt,name=selects,proto3" json:"selects,omitempty"`
 	Prepares      bool `protobuf:"varint,8,opt,name=prepares,proto3" json:"prepares,omitempty"`
@@ -12079,21 +12003,21 @@ func (x *ContextEngine) GetPrunes() bool {
 	return false
 }
 
-// What an engine works with: the session, its model and the model's window, told as the session opens it and each time they change
+// Session and model context parameters passed on EngineOpen and updated via EngineBind.
 type EngineEnv struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Session string                 `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
-	// Provider and model of the session's main model
+	// Main model provider and model ID.
 	Provider string `protobuf:"bytes,2,opt,name=provider,proto3" json:"provider,omitempty"`
 	Model    string `protobuf:"bytes,3,opt,name=model,proto3" json:"model,omitempty"`
-	// Tokens the model takes in at once, and those kept for its reply
+	// Model context window size and output token reserve.
 	Window  int32 `protobuf:"varint,4,opt,name=window,proto3" json:"window,omitempty"`
 	Reserve int32 `protobuf:"varint,5,opt,name=reserve,proto3" json:"reserve,omitempty"`
-	// The provider compacts the conversation itself, so nothing is to be prepared for a compaction
+	// True if the provider performs native server-side compaction.
 	Native bool `protobuf:"varint,6,opt,name=native,proto3" json:"native,omitempty"`
-	// The session ends with its turn, such as a scheduled job
+	// True if the session terminates after this turn (e.g., scheduled job).
 	Ending bool `protobuf:"varint,7,opt,name=ending,proto3" json:"ending,omitempty"`
-	// Time zone the dates of a summary are told in, as the IANA database names it
+	// IANA time zone name used for timestamps in summaries.
 	Zone          string  `protobuf:"bytes,8,opt,name=zone,proto3" json:"zone,omitempty"`
 	StartShare    float64 `protobuf:"fixed64,9,opt,name=start_share,json=startShare,proto3" json:"start_share,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -12193,32 +12117,32 @@ func (x *EngineEnv) GetStartShare() float64 {
 	return 0
 }
 
-// Figures of an engine, which every answer of it carries, for the views of a session's context
+// Context usage and compaction metrics returned with engine responses.
 type EngineState struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Tokens the newest request held as the provider counted them, the window and the trigger
+	// Latest provider-reported prompt token count, context window, and compaction threshold.
 	Prompt    int32 `protobuf:"varint,1,opt,name=prompt,proto3" json:"prompt,omitempty"`
 	Window    int32 `protobuf:"varint,2,opt,name=window,proto3" json:"window,omitempty"`
 	Threshold int32 `protobuf:"varint,3,opt,name=threshold,proto3" json:"threshold,omitempty"`
-	// Share of the window the trigger is set at
+	// Compaction threshold as a percentage of the context window.
 	Percent      float64 `protobuf:"fixed64,4,opt,name=percent,proto3" json:"percent,omitempty"`
 	Compressions int32   `protobuf:"varint,5,opt,name=compressions,proto3" json:"compressions,omitempty"`
-	// Share of its size the last compression saved
+	// Token reduction ratio achieved by the last compression.
 	Savings float64 `protobuf:"fixed64,6,opt,name=savings,proto3" json:"savings,omitempty"`
-	// The prompt size is the provider's own count rather than an estimate
+	// True if prompt reflects a measured provider token count rather than an estimate.
 	Measured bool `protobuf:"varint,7,opt,name=measured,proto3" json:"measured,omitempty"`
-	// Why compression is held off now, empty when it isn't
+	// Reason compaction is currently blocked, or empty if unblocked.
 	Blocked string `protobuf:"bytes,8,opt,name=blocked,proto3" json:"blocked,omitempty"`
-	// A compaction was stored whose first real count is still awaited, and the rough size it left
+	// True if awaiting the first measured token count after compaction, plus estimated post-compaction size.
 	Awaiting bool  `protobuf:"varint,11,opt,name=awaiting,proto3" json:"awaiting,omitempty"`
 	After    int32 `protobuf:"varint,12,opt,name=after,proto3" json:"after,omitempty"`
-	// Share of the trigger a compaction aims to leave
+	// Target post-compaction size as a fraction of the threshold.
 	Target float64 `protobuf:"fixed64,13,opt,name=target,proto3" json:"target,omitempty"`
-	// More lines it shows about itself
+	// Additional status lines for context inspection UI.
 	Lines []string `protobuf:"bytes,14,rep,name=lines,proto3" json:"lines,omitempty"`
-	// What the user is told as it works, each said once
+	// One-time user notifications emitted during engine operations.
 	Notices []string `protobuf:"bytes,15,rep,name=notices,proto3" json:"notices,omitempty"`
-	// A failed summary holds compressions off for a while
+	// True if compaction is in cooldown after a failed summary.
 	Cooldown      bool `protobuf:"varint,16,opt,name=cooldown,proto3" json:"cooldown,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -12352,7 +12276,7 @@ func (x *EngineState) GetCooldown() bool {
 	return false
 }
 
-// Opens the engine of a session
+// Initializes a context engine instance for a session.
 type EngineOpen struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Env           *EngineEnv             `protobuf:"bytes,1,opt,name=env,proto3" json:"env,omitempty"`
@@ -12399,7 +12323,7 @@ func (x *EngineOpen) GetEnv() *EngineEnv {
 
 type EngineOpened struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What every call of the engine names it by
+	// Engine instance handle used in subsequent calls.
 	Handle        string       `protobuf:"bytes,1,opt,name=handle,proto3" json:"handle,omitempty"`
 	State         *EngineState `protobuf:"bytes,2,opt,name=state,proto3" json:"state,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -12450,7 +12374,7 @@ func (x *EngineOpened) GetState() *EngineState {
 	return nil
 }
 
-// The session's model, window or settings changed, as a turn starts
+// Updates session environment parameters at the start of a turn.
 type EngineBind struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Handle        string                 `protobuf:"bytes,1,opt,name=handle,proto3" json:"handle,omitempty"`
@@ -12503,7 +12427,7 @@ func (x *EngineBind) GetEnv() *EngineEnv {
 	return nil
 }
 
-// A turn starts with the messages the model is sent
+// Signals turn start with the messages sent to the model.
 type EngineTurn struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Handle        string                 `protobuf:"bytes,1,opt,name=handle,proto3" json:"handle,omitempty"`
@@ -12556,7 +12480,7 @@ func (x *EngineTurn) GetMessages() []*v1.Message {
 	return nil
 }
 
-// Tokens one request of the main model took
+// Token usage from a single main model call.
 type EngineUsage struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Input         int64                  `protobuf:"varint,1,opt,name=input,proto3" json:"input,omitempty"`
@@ -12641,7 +12565,7 @@ func (x *EngineUsage) GetTier() string {
 	return ""
 }
 
-// What the newest call of the main model took, no usage when the provider said nothing of it
+// Reports token usage from the latest main model call (usage is unset if unreported by the provider).
 type EngineObserve struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Handle        string                 `protobuf:"bytes,1,opt,name=handle,proto3" json:"handle,omitempty"`
@@ -12696,7 +12620,7 @@ func (x *EngineObserve) GetUsage() *EngineUsage {
 
 type EngineObserved struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// It confirms a compression of the turn cleared the trigger, so the turn may compress again
+	// True if the observed usage confirms the prior compaction dropped below threshold, re-enabling compaction in this turn.
 	Confirmed     bool         `protobuf:"varint,1,opt,name=confirmed,proto3" json:"confirmed,omitempty"`
 	State         *EngineState `protobuf:"bytes,2,opt,name=state,proto3" json:"state,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -12747,7 +12671,7 @@ func (x *EngineObserved) GetState() *EngineState {
 	return nil
 }
 
-// Whether a request of so many tokens is to be compressed now
+// Checks whether a request of `tokens` should trigger compaction now.
 type EngineDue struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Handle        string                 `protobuf:"bytes,1,opt,name=handle,proto3" json:"handle,omitempty"`
@@ -12800,7 +12724,7 @@ func (x *EngineDue) GetTokens() int32 {
 	return 0
 }
 
-// Whether a rough estimate of so many tokens over the trigger waits for the provider's own count before compressing
+// Checks whether an estimated token count over threshold should wait for a provider-measured count before compacting.
 type EngineDefer struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Handle        string                 `protobuf:"bytes,1,opt,name=handle,proto3" json:"handle,omitempty"`
@@ -12853,7 +12777,7 @@ func (x *EngineDefer) GetTokens() int32 {
 	return 0
 }
 
-// Whether it asks for a compression below the trigger, for the messages a request carries
+// Checks whether background maintenance compaction is warranted below threshold.
 type EngineMaintain struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Handle        string                 `protobuf:"bytes,1,opt,name=handle,proto3" json:"handle,omitempty"`
@@ -12906,7 +12830,7 @@ func (x *EngineMaintain) GetMessages() []*v1.Message {
 	return nil
 }
 
-// Whether the messages hold anything between what is always kept to compress
+// Checks whether removable messages exist between pinned prefix and tail regions.
 type EngineCompressible struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Handle        string                 `protobuf:"bytes,1,opt,name=handle,proto3" json:"handle,omitempty"`
@@ -12959,7 +12883,7 @@ func (x *EngineCompressible) GetMessages() []*v1.Message {
 	return nil
 }
 
-// The answer to a question of yes or no, and when it is held off, why
+// Boolean engine decision with optional deferral reason.
 type EngineVerdict struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Yes           bool                   `protobuf:"varint,1,opt,name=yes,proto3" json:"yes,omitempty"`
@@ -13020,23 +12944,23 @@ func (x *EngineVerdict) GetState() *EngineState {
 	return nil
 }
 
-// One compression of a session's messages, oldest first, the system prompt left out
+// Context compression request (messages ordered oldest first, excluding system prompt).
 type EngineRequest struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Messages []*v1.Message          `protobuf:"bytes,1,rep,name=messages,proto3" json:"messages,omitempty"`
-	// Size of the request in tokens as last measured, 0 when not known
+	// Last measured request token count (0 if unknown).
 	Tokens int32 `protobuf:"varint,2,opt,name=tokens,proto3" json:"tokens,omitempty"`
-	// What the summary should keep above all, as the user asked
+	// User-requested topic focus to prioritize in the summary.
 	Focus string `protobuf:"bytes,3,opt,name=focus,proto3" json:"focus,omitempty"`
-	// Asked for by the user, so the trigger, the backoffs and the guard against useless compressions are not consulted
+	// User-initiated force flag bypassing triggers, backoffs, and no-op guards.
 	Force bool `protobuf:"varint,4,opt,name=force,proto3" json:"force,omitempty"`
-	// The cooldown after a failed summary is not consulted
+	// Bypasses post-failure compaction cooldown.
 	Bypass bool `protobuf:"varint,5,opt,name=bypass,proto3" json:"bypass,omitempty"`
-	// Keeps the smallest tail and summary it allows
+	// Uses minimal tail and summary sizes.
 	Aggressive bool `protobuf:"varint,6,opt,name=aggressive,proto3" json:"aggressive,omitempty"`
-	// What the memory service hands the summary to keep, empty for nothing
+	// Checkpoint text provided by the memory service, or empty if none.
 	Memory string `protobuf:"bytes,7,opt,name=memory,proto3" json:"memory,omitempty"`
-	// The summary runs on the first model of the summary's fallbacks, and a summary built without a model stands in for its own
+	// Uses the primary summary fallback model (entry) and permits deterministic non-LLM fallback summaries.
 	Entry         bool `protobuf:"varint,8,opt,name=entry,proto3" json:"entry,omitempty"`
 	Deterministic bool `protobuf:"varint,9,opt,name=deterministic,proto3" json:"deterministic,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -13196,7 +13120,7 @@ func (x *EngineCompress) GetRequest() *EngineRequest {
 	return nil
 }
 
-// What one compression attempt did, with nothing of what the messages say
+// Telemetry metrics for a single compression attempt (contains no message content).
 type EngineRecord struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	Attempt        string                 `protobuf:"bytes,1,opt,name=attempt,proto3" json:"attempt,omitempty"`
@@ -13561,26 +13485,26 @@ func (x *EngineRecord) GetElided() int32 {
 	return 0
 }
 
-// What a compression came to. With none, nothing is to be stored
+// Outcome of a compression attempt (when none=true, nothing is persisted).
 type EngineResult struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Messages in place of those given, which are kept when there are none
+	// Replacement messages; empty retains the original messages.
 	Messages []*v1.Message `protobuf:"bytes,1,rep,name=messages,proto3" json:"messages,omitempty"`
-	// Every message was kept, the summary failing in a way that must not lose context
+	// True if aborted to avoid losing context after summary failure.
 	Aborted bool `protobuf:"varint,2,opt,name=aborted,proto3" json:"aborted,omitempty"`
-	// A summary built without a model stood in, and the messages it dropped
+	// True if a deterministic fallback summary was used, plus dropped message count.
 	Fallback bool  `protobuf:"varint,3,opt,name=fallback,proto3" json:"fallback,omitempty"`
 	Dropped  int32 `protobuf:"varint,4,opt,name=dropped,proto3" json:"dropped,omitempty"`
-	// No summary was asked for
+	// True if summarization was skipped.
 	Skipped bool `protobuf:"varint,5,opt,name=skipped,proto3" json:"skipped,omitempty"`
-	// Why the summary failed, empty when it did not
+	// Summary error message, or empty on success.
 	Failure string `protobuf:"bytes,6,opt,name=failure,proto3" json:"failure,omitempty"`
-	// Summary model that failed before the main model stood in, and how
+	// Auxiliary summary model and error message when falling back to the main model.
 	AuxModel   string `protobuf:"bytes,7,opt,name=aux_model,json=auxModel,proto3" json:"aux_model,omitempty"`
 	AuxFailure string `protobuf:"bytes,8,opt,name=aux_failure,json=auxFailure,proto3" json:"aux_failure,omitempty"`
-	// Tool results cut before summarizing
+	// Count of tool results pruned prior to summarization.
 	Pruned int32 `protobuf:"varint,9,opt,name=pruned,proto3" json:"pruned,omitempty"`
-	// Seconds before it compresses again after a failure
+	// Cooldown duration in seconds after a failure.
 	Cooldown      float64       `protobuf:"fixed64,10,opt,name=cooldown,proto3" json:"cooldown,omitempty"`
 	Record        *EngineRecord `protobuf:"bytes,11,opt,name=record,proto3" json:"record,omitempty"`
 	State         *EngineState  `protobuf:"bytes,12,opt,name=state,proto3" json:"state,omitempty"`
@@ -13710,16 +13634,16 @@ func (x *EngineResult) GetNone() bool {
 	return false
 }
 
-// The messages with old tool results cut down without summarizing
+// Prunes oversized old tool results without running LLM summarization.
 type EnginePrune struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Handle   string                 `protobuf:"bytes,1,opt,name=handle,proto3" json:"handle,omitempty"`
 	Env      *EngineEnv             `protobuf:"bytes,2,opt,name=env,proto3" json:"env,omitempty"`
 	Messages []*v1.Message          `protobuf:"bytes,3,rep,name=messages,proto3" json:"messages,omitempty"`
 	Tokens   int32                  `protobuf:"varint,4,opt,name=tokens,proto3" json:"tokens,omitempty"`
-	// The provider's cache of the prompt expired, so the prune breaks no cache
+	// True if the provider prompt cache has expired so pruning will not invalidate a warm cache.
 	Cold bool `protobuf:"varint,5,opt,name=cold,proto3" json:"cold,omitempty"`
-	// Index of the user message of the turn in progress, whose messages from it on are kept whole; -1 for none
+	// Index of the active turn's starting user message (messages from this index onward remain intact; -1 if none).
 	TurnStart     int32 `protobuf:"varint,6,opt,name=turn_start,json=turnStart,proto3" json:"turn_start,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -13800,7 +13724,7 @@ func (x *EnginePrune) GetTurnStart() int32 {
 type EnginePruned struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Messages []*v1.Message          `protobuf:"bytes,1,rep,name=messages,proto3" json:"messages,omitempty"`
-	// Tool results cut, 0 for the messages as they were
+	// Number of pruned tool results (0 if messages are unchanged).
 	Pruned        int32        `protobuf:"varint,2,opt,name=pruned,proto3" json:"pruned,omitempty"`
 	State         *EngineState `protobuf:"bytes,3,opt,name=state,proto3" json:"state,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -13858,7 +13782,7 @@ func (x *EnginePruned) GetState() *EngineState {
 	return nil
 }
 
-// Messages the request is to carry in place of those given, picked from the whole session within the budget of tokens
+// Selects a subset of conversation messages fitting within the token budget.
 type EngineSelect struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Handle        string                 `protobuf:"bytes,1,opt,name=handle,proto3" json:"handle,omitempty"`
@@ -13937,7 +13861,7 @@ func (x *EngineSelect) GetBudget() int32 {
 
 type EngineSelected struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The messages given are kept as they are
+	// True to retain the input messages unchanged.
 	Keep          bool          `protobuf:"varint,1,opt,name=keep,proto3" json:"keep,omitempty"`
 	Messages      []*v1.Message `protobuf:"bytes,2,rep,name=messages,proto3" json:"messages,omitempty"`
 	State         *EngineState  `protobuf:"bytes,3,opt,name=state,proto3" json:"state,omitempty"`
@@ -13996,7 +13920,7 @@ func (x *EngineSelected) GetState() *EngineState {
 	return nil
 }
 
-// Starts work ahead of the next compression, as the session nears the trigger
+// Pre-warms or prepares compression work as the session approaches threshold.
 type EnginePrepare struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Handle        string                 `protobuf:"bytes,1,opt,name=handle,proto3" json:"handle,omitempty"`
@@ -14065,7 +13989,7 @@ func (x *EnginePrepare) GetOrigin() string {
 	return ""
 }
 
-// A turn ended with the messages it left, answered with a result to store in their place, or none
+// Post-turn hook allowing the engine to fold completed turns (returns EngineResult or none).
 type EngineFinished struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Handle        string                 `protobuf:"bytes,1,opt,name=handle,proto3" json:"handle,omitempty"`
@@ -14126,7 +14050,7 @@ func (x *EngineFinished) GetMessages() []*v1.Message {
 	return nil
 }
 
-// Status line shown while it compresses in the phase, from the default given. Empty shows none
+// Requests a phase-specific status line override (empty suppresses display).
 type EngineAnnounce struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Handle        string                 `protobuf:"bytes,1,opt,name=handle,proto3" json:"handle,omitempty"`
@@ -14187,7 +14111,7 @@ func (x *EngineAnnounce) GetText() string {
 	return ""
 }
 
-// How the result of the last compression or Finished came to an end, or a compression of the session another engine stored
+// Persistence outcome for a compression or EngineFinished result.
 type EngineOutcome struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	Stored    bool                   `protobuf:"varint,1,opt,name=stored,proto3" json:"stored,omitempty"`
@@ -14195,11 +14119,11 @@ type EngineOutcome struct {
 	Unchanged bool                   `protobuf:"varint,3,opt,name=unchanged,proto3" json:"unchanged,omitempty"`
 	Failure   string                 `protobuf:"bytes,4,opt,name=failure,proto3" json:"failure,omitempty"`
 	Tokens    int32                  `protobuf:"varint,5,opt,name=tokens,proto3" json:"tokens,omitempty"`
-	// Storing it failed because the session's messages changed since they were read
+	// True if storage failed because session messages changed concurrently.
 	Stale bool `protobuf:"varint,6,opt,name=stale,proto3" json:"stale,omitempty"`
-	// It ends the result Finished gave, not a compression's
+	// True if reporting an EngineFinished result rather than a compression.
 	Finished bool `protobuf:"varint,7,opt,name=finished,proto3" json:"finished,omitempty"`
-	// Another engine of the session made the compression, so it ends no result of this one
+	// True if the compression was produced by another engine instance on the session.
 	Elsewhere     bool `protobuf:"varint,8,opt,name=elsewhere,proto3" json:"elsewhere,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -14343,7 +14267,7 @@ func (x *EngineSettled) GetOutcome() *EngineOutcome {
 	return nil
 }
 
-// The last compression was given up for want of progress or time, so the next waits longer
+// Notification that a compression attempt timed out due to lack of progress or deadline.
 type EngineTimedOut struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Handle        string                 `protobuf:"bytes,1,opt,name=handle,proto3" json:"handle,omitempty"`
@@ -14412,7 +14336,7 @@ func (x *EngineTimedOut) GetIdle() *durationpb.Duration {
 	return nil
 }
 
-// A compression was stored, the session going on as next
+// Notification that a compression was committed and the session rotated to `next`.
 type EngineCompressed struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Handle        string                 `protobuf:"bytes,1,opt,name=handle,proto3" json:"handle,omitempty"`
@@ -14473,7 +14397,7 @@ func (x *EngineCompressed) GetNext() string {
 	return ""
 }
 
-// The session ended with the messages it was left with. The engine is closed
+// Closes the engine instance when the session ends.
 type EngineEnd struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Handle        string                 `protobuf:"bytes,1,opt,name=handle,proto3" json:"handle,omitempty"`
@@ -14526,7 +14450,7 @@ func (x *EngineEnd) GetMessages() []*v1.Message {
 	return nil
 }
 
-// A compression that came out larger than what it replaces, shrunk toward the budget. Keep for none
+// Shrinks an oversized compression candidate toward `budget` (keep=true skips modification).
 type EngineSalvage struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Handle        string                 `protobuf:"bytes,1,opt,name=handle,proto3" json:"handle,omitempty"`
@@ -14595,7 +14519,7 @@ func (x *EngineSalvage) GetBudget() int32 {
 	return 0
 }
 
-// Keeps what the engine holds before an attempt, answered with what EngineRestore puts back
+// Captures engine state before an attempt for rollback via EngineRestore.
 type EngineSnapshot struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Handle        string                 `protobuf:"bytes,1,opt,name=handle,proto3" json:"handle,omitempty"`
@@ -14684,7 +14608,7 @@ func (x *EngineSnapshotted) GetSnapshot() string {
 	return ""
 }
 
-// Puts the engine back as the snapshot kept it, for an attempt given up before it was stored
+// Restores engine state from a snapshot after an aborted attempt.
 type EngineRestore struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Handle        string                 `protobuf:"bytes,1,opt,name=handle,proto3" json:"handle,omitempty"`
@@ -14737,7 +14661,7 @@ func (x *EngineRestore) GetSnapshot() string {
 	return ""
 }
 
-// A call of one of its tools by a session it is the engine of
+// Executes a context engine tool for an active session.
 type EngineToolRun struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Handle        string                 `protobuf:"bytes,1,opt,name=handle,proto3" json:"handle,omitempty"`
@@ -14798,13 +14722,13 @@ func (x *EngineToolRun) GetRun() *ToolRun {
 	return nil
 }
 
-// One of its slash commands, run in a session of the profile
+// Executes a context engine slash command in a profile session.
 type EngineCommand struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Command  string                 `protobuf:"bytes,1,opt,name=command,proto3" json:"command,omitempty"`
 	Argument string                 `protobuf:"bytes,2,opt,name=argument,proto3" json:"argument,omitempty"`
 	Session  string                 `protobuf:"bytes,3,opt,name=session,proto3" json:"session,omitempty"`
-	// Working folder of the session
+	// Session working directory.
 	Cwd           string `protobuf:"bytes,4,opt,name=cwd,proto3" json:"cwd,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -14868,27 +14792,26 @@ func (x *EngineCommand) GetCwd() string {
 	return ""
 }
 
-// Prefix a user writes after an @ in a message, such as @jira:PROJ-12, which attaches what the extension gives for it. Asked
-// ReferenceExpand, answered Text. ReferenceComplete when complete is set and ReferenceMatch when matches is set, answered ReferenceOffers
+// Custom @-reference prefix (e.g., @jira:PROJ-12). Uses ReferenceExpand, ReferenceComplete, and ReferenceMatch.
 type Reference struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Word after the @: a lower case letter, then lower case letters, digits, dashes and underscores
+	// Prefix identifier after @ (lowercase letters, digits, dashes, underscores; starts with a letter).
 	Prefix string `protobuf:"bytes,1,opt,name=prefix,proto3" json:"prefix,omitempty"`
-	// What a reference with it attaches, a short phrase completion shows beside it
+	// Short description shown in autocomplete.
 	About string `protobuf:"bytes,2,opt,name=about,proto3" json:"about,omitempty"`
-	// The prefix as a user types it, such as @jira:PROJ-12; @prefix: when empty
+	// Usage example (e.g., "@jira:PROJ-12"); defaults to "@<prefix>:" when empty.
 	Example string `protobuf:"bytes,3,opt,name=example,proto3" json:"example,omitempty"`
-	// Written alone, with no value after a colon
+	// True if usable without a colon-separated value.
 	Bare bool `protobuf:"varint,4,opt,name=bare,proto3" json:"bare,omitempty"`
-	// The extension completes values typed after the prefix
+	// True if value autocompletion is supported via ReferenceComplete.
 	Complete bool `protobuf:"varint,5,opt,name=complete,proto3" json:"complete,omitempty"`
-	// Takes a line range after its value, as @file:main.go:10-20 does
+	// True if trailing line ranges (e.g., @file:main.go:10-20) are supported.
 	Lines bool `protobuf:"varint,6,opt,name=lines,proto3" json:"lines,omitempty"`
-	// The extension offers references a word typed after an @ with no prefix matches, such as the issues whose titles hold it
+	// True if unprefixed @-queries can match entries via ReferenceMatch.
 	Matches bool `protobuf:"varint,7,opt,name=matches,proto3" json:"matches,omitempty"`
-	// Variables it needs set before its references attach anything
+	// Required environment or config variables before resolving references.
 	Needs []string `protobuf:"bytes,8,rep,name=needs,proto3" json:"needs,omitempty"`
-	// What the block it attaches holds, which marks it: file, folder, git or page. Anything else for none of those
+	// Attachment category badge ("file", "folder", "git", "page", or other).
 	Sign          string `protobuf:"bytes,9,opt,name=sign,proto3" json:"sign,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -14987,23 +14910,23 @@ func (x *Reference) GetSign() string {
 	return ""
 }
 
-// What a reference with the prefix names, answered with the text it attaches, empty for nothing
+// Expands an @-reference into text attached to the prompt (empty attaches nothing).
 type ReferenceExpand struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What follows the prefix, its quotes taken off. Empty for a bare prefix
+	// Unquoted reference value after the prefix (empty for bare prefixes).
 	Value   string `protobuf:"bytes,1,opt,name=value,proto3" json:"value,omitempty"`
 	Session string `protobuf:"bytes,2,opt,name=session,proto3" json:"session,omitempty"`
-	// Folder the session works in
+	// Session working directory.
 	Cwd string `protobuf:"bytes,3,opt,name=cwd,proto3" json:"cwd,omitempty"`
-	// Surface the user wrote on, such as tui or telegram
+	// Originating surface (e.g., "tui", "telegram").
 	Surface string `protobuf:"bytes,4,opt,name=surface,proto3" json:"surface,omitempty"`
-	// The reference as the user wrote it, and the first and last line of the range it names, 0 for none
+	// Raw reference text and optional 1-based line range (0 if unset).
 	Raw   string `protobuf:"bytes,5,opt,name=raw,proto3" json:"raw,omitempty"`
 	Start int32  `protobuf:"varint,6,opt,name=start,proto3" json:"start,omitempty"`
 	End   int32  `protobuf:"varint,7,opt,name=end,proto3" json:"end,omitempty"`
-	// A user wrote it in a chat app, so what it attaches is held to what that person may reach
+	// True if invoked from a chat platform (enforces user-level access restrictions).
 	Chat bool `protobuf:"varint,8,opt,name=chat,proto3" json:"chat,omitempty"`
-	// Tokens the session's model takes in at once, and the most the reference may attach, which icebath cuts a longer text to
+	// Session model context window and maximum attachment token budget.
 	Window        int32 `protobuf:"varint,9,opt,name=window,proto3" json:"window,omitempty"`
 	Budget        int32 `protobuf:"varint,10,opt,name=budget,proto3" json:"budget,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -15110,15 +15033,15 @@ func (x *ReferenceExpand) GetBudget() int32 {
 	return 0
 }
 
-// Values that complete what is typed after the prefix, at most limit, answered with ReferenceOffers
+// Autocomplete request for values typed after a reference prefix (capped at `limit`).
 type ReferenceComplete struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Typed string                 `protobuf:"bytes,1,opt,name=typed,proto3" json:"typed,omitempty"`
-	// Folder the session works in
+	// Session working directory.
 	Cwd     string `protobuf:"bytes,2,opt,name=cwd,proto3" json:"cwd,omitempty"`
 	Limit   int32  `protobuf:"varint,3,opt,name=limit,proto3" json:"limit,omitempty"`
 	Session string `protobuf:"bytes,4,opt,name=session,proto3" json:"session,omitempty"`
-	// The user types in a chat app
+	// True if invoked from a chat platform.
 	Chat          bool `protobuf:"varint,5,opt,name=chat,proto3" json:"chat,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -15189,15 +15112,15 @@ func (x *ReferenceComplete) GetChat() bool {
 	return false
 }
 
-// References a word typed after an @ with no prefix matches, at most limit, answered with ReferenceOffers whose values follow the prefix
+// Autocomplete request for unprefixed @-queries (capped at `limit`).
 type ReferenceMatch struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Typed string                 `protobuf:"bytes,1,opt,name=typed,proto3" json:"typed,omitempty"`
-	// Folder the session works in
+	// Session working directory.
 	Cwd     string `protobuf:"bytes,2,opt,name=cwd,proto3" json:"cwd,omitempty"`
 	Limit   int32  `protobuf:"varint,3,opt,name=limit,proto3" json:"limit,omitempty"`
 	Session string `protobuf:"bytes,4,opt,name=session,proto3" json:"session,omitempty"`
-	// The user types in a chat app
+	// True if invoked from a chat platform.
 	Chat          bool `protobuf:"varint,5,opt,name=chat,proto3" json:"chat,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -15312,7 +15235,7 @@ func (x *ReferenceOffers) GetOffers() []*ReferenceOffer {
 	return nil
 }
 
-// One value of a prefix: what is written after its colon, what the row shows, and what is shown beside it
+// Single autocomplete candidate for an @-reference.
 type ReferenceOffer struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Value         string                 `protobuf:"bytes,1,opt,name=value,proto3" json:"value,omitempty"`
@@ -15373,57 +15296,49 @@ func (x *ReferenceOffer) GetMeta() string {
 	return ""
 }
 
-// Kind of model provider a profile can add as it adds one of icebath's own: its requests sent over one of icebath's wires at the address it
-// names with the quirks it declares, or carried by the extension itself. Asked ProviderStream, answered ProviderStreaming, then
-// ProviderNext of the stream, answered ProviderEvents, and ProviderStop, answered with nothing, for a provider whose wire is extension;
-// ProviderModels when lists is set, answered ProviderModelList. ProviderCount when counts is set, answered ProviderCounted; ProviderPrepare
-// when prepares is set, answered ProviderPrepared. ProviderHeaders when asks_headers is set, answered ProviderHeaderSet. ProviderBody when
-// asks_body is set, answered ProviderFields. ProviderMessages when rewrites is set, answered ProviderMessageList
+// Custom LLM provider specification, routed over built-in wire formats or handled directly via ProviderStream/Next/Stop and optional hooks.
 type ModelProvider struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// As a provider's kind names it, in lower case, and what a user calls it
+	// Lowercase provider spec identifier and UI display title/summary.
 	Name  string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	About string `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
-	// Where an account or a key is had
+	// Signup or API key portal URL.
 	Site string `protobuf:"bytes,4,opt,name=site,proto3" json:"site,omitempty"`
-	// Other names a user may give the kind
+	// Alternative spec aliases.
 	Aliases []string `protobuf:"bytes,5,rep,name=aliases,proto3" json:"aliases,omitempty"`
-	// Wire its requests go out over: chat_completions, anthropic_messages, codex_responses, gemini_native or bedrock_converse; extension,
-	// or empty, for requests the extension carries itself
+	// Wire protocol: "chat_completions", "anthropic_messages", "codex_responses", "gemini_native", "bedrock_converse", "extension", or empty.
 	Wire string `protobuf:"bytes,6,opt,name=wire,proto3" json:"wire,omitempty"`
-	// Address a provider of the kind starts with, the variable that sets it for all of them, and the address of its models listing
+	// Default base URL, environment override variable, and model listing endpoint.
 	BaseUrl    string `protobuf:"bytes,7,opt,name=base_url,json=baseUrl,proto3" json:"base_url,omitempty"`
 	BaseUrlEnv string `protobuf:"bytes,8,opt,name=base_url_env,json=baseUrlEnv,proto3" json:"base_url_env,omitempty"`
 	ModelsUrl  string `protobuf:"bytes,9,opt,name=models_url,json=modelsUrl,proto3" json:"models_url,omitempty"`
-	// Variables its API key is read from, the first set winning
+	// Environment variable names checked in order for API keys.
 	KeyEnv []string `protobuf:"bytes,10,rep,name=key_env,json=keyEnv,proto3" json:"key_env,omitempty"`
-	// How its accounts sign in: api_key, none for a provider that takes no credential, or sign_in for one a sign-in of an extension gives
+	// Authentication scheme: "api_key", "none", or "sign_in".
 	Auth string `protobuf:"bytes,11,opt,name=auth,proto3" json:"auth,omitempty"`
-	// Headers every request carries
+	// Static headers included on every request.
 	Headers map[string]string `protobuf:"bytes,12,rep,name=headers,proto3" json:"headers,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	// Header its API keys go in: bearer, x-api-key, api-key or x-goog-api-key. Empty or anything else is bearer
+	// API key header format: "bearer" (default), "x-api-key", "api-key", or "x-goog-api-key".
 	KeyHeader string `protobuf:"bytes,31,opt,name=key_header,json=keyHeader,proto3" json:"key_header,omitempty"`
-	// Every model the provider serves, with the facts the provider states for each, when it does not list them (lists is not set) or its
-	// listing can't be read. The default model is the one marked default
+	// Static model catalog used when lists=false or live discovery fails (default model marked with default=true).
 	Models []*ProviderModel `protobuf:"bytes,15,rep,name=models,proto3" json:"models,omitempty"`
-	// It lists the models a route serves now
+	// True if live model discovery is supported via ProviderModels.
 	Lists bool `protobuf:"varint,16,opt,name=lists,proto3" json:"lists,omitempty"`
-	// It runs on this computer, or routes to the models of several makers
+	// Capability flags for local execution and multi-vendor aggregation.
 	Local      bool `protobuf:"varint,17,opt,name=local,proto3" json:"local,omitempty"`
 	Aggregator bool `protobuf:"varint,18,opt,name=aggregator,proto3" json:"aggregator,omitempty"`
-	// Its models see images unless one says otherwise
+	// Default vision support for models unless overridden per model.
 	Vision bool `protobuf:"varint,19,opt,name=vision,proto3" json:"vision,omitempty"`
-	// Requests are sent with no temperature, and with this many output tokens at most when they ask none
+	// Request parameter defaults: omit temperature and fallback max_tokens limit.
 	OmitTemperature  bool  `protobuf:"varint,20,opt,name=omit_temperature,json=omitTemperature,proto3" json:"omit_temperature,omitempty"`
 	DefaultMaxTokens int32 `protobuf:"varint,21,opt,name=default_max_tokens,json=defaultMaxTokens,proto3" json:"default_max_tokens,omitempty"`
-	// Tool names it keeps for its own tools, and whether it takes only nine character ids of tool calls
+	// Reserved built-in tool names and flag restricting tool call IDs to 9 characters.
 	ReservedTools []string `protobuf:"bytes,23,rep,name=reserved_tools,json=reservedTools,proto3" json:"reserved_tools,omitempty"`
 	ShortToolIds  bool     `protobuf:"varint,24,opt,name=short_tool_ids,json=shortToolIds,proto3" json:"short_tool_ids,omitempty"`
-	// Tokenizers its models count with
+	// Tokenizer configurations for models served by this provider.
 	Tokenizers []*ProviderTokenizer `protobuf:"bytes,25,rep,name=tokenizers,proto3" json:"tokenizers,omitempty"`
-	// What it answers beyond its spec, each asked only when set: its own count of the tokens of a request, readying a request before it goes
-	// out, headers and fields of the body of each request, and the messages of each request rewritten for it
+	// Optional provider hooks: counts, prepares, asks_headers, asks_body, and rewrites.
 	Counts        bool `protobuf:"varint,26,opt,name=counts,proto3" json:"counts,omitempty"`
 	Prepares      bool `protobuf:"varint,27,opt,name=prepares,proto3" json:"prepares,omitempty"`
 	AsksHeaders   bool `protobuf:"varint,28,opt,name=asks_headers,json=asksHeaders,proto3" json:"asks_headers,omitempty"`
@@ -15659,41 +15574,41 @@ func (x *ModelProvider) GetRewrites() bool {
 	return false
 }
 
-// A model a provider serves, with the facts the provider states for it. A fact left at its zero value is not stated
+// Model specification declared by a provider (zero values indicate unspecified fields).
 type ProviderModel struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The id requests send, exactly as the provider lists it, and the name a user reads
+	// Exact API model ID and human-readable title.
 	Id    string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
-	// Tokens it takes in at once and writes at most
+	// Context window and maximum output token limits.
 	Context int32 `protobuf:"varint,3,opt,name=context,proto3" json:"context,omitempty"`
 	Output  int32 `protobuf:"varint,4,opt,name=output,proto3" json:"output,omitempty"`
-	// It sees images
+	// True if image inputs are supported.
 	Vision bool `protobuf:"varint,5,opt,name=vision,proto3" json:"vision,omitempty"`
-	// Efforts of reasoning it takes, none for a model that takes none
+	// Supported reasoning effort levels (empty if unsupported).
 	Efforts []string       `protobuf:"bytes,6,rep,name=efforts,proto3" json:"efforts,omitempty"`
 	Price   *ProviderPrice `protobuf:"bytes,7,opt,name=price,proto3" json:"price,omitempty"`
-	// What it outputs: chat, embedding, image, video, speech, transcription or rerank. Empty counts as chat
+	// Model modality: "chat" (default), "embedding", "image", "video", "speech", "transcription", or "rerank".
 	Kind string `protobuf:"bytes,10,opt,name=kind,proto3" json:"kind,omitempty"`
-	// Its maker, such as the organization the provider lists it under
+	// Upstream model vendor/organization.
 	Vendor string `protobuf:"bytes,11,opt,name=vendor,proto3" json:"vendor,omitempty"`
-	// Tokens of input it takes at most, when the provider states a limit below context
+	// Maximum input token limit when lower than total context.
 	MaxInput int32 `protobuf:"varint,12,opt,name=max_input,json=maxInput,proto3" json:"max_input,omitempty"`
-	// The provider lists it but does not offer it for picking, or retires it soon
+	// Visibility and deprecation flags.
 	Hidden     bool `protobuf:"varint,13,opt,name=hidden,proto3" json:"hidden,omitempty"`
 	Deprecated bool `protobuf:"varint,14,opt,name=deprecated,proto3" json:"deprecated,omitempty"`
-	// The provider's default model, which a provider of the kind starts with when the user picks none
+	// True if selected as the default model for this provider spec.
 	Default bool `protobuf:"varint,15,opt,name=default,proto3" json:"default,omitempty"`
-	// Its place in the provider's own order, 1 first. 0 when the provider gives no order
+	// 1-based display sort rank (0 for unordered).
 	Rank int32 `protobuf:"varint,16,opt,name=rank,proto3" json:"rank,omitempty"`
-	// The provider refuses a request that turns its reasoning off, and the effort it reasons at when a request asks none
+	// True if reasoning cannot be disabled, plus default effort level.
 	ReasoningMandatory bool   `protobuf:"varint,17,opt,name=reasoning_mandatory,json=reasoningMandatory,proto3" json:"reasoning_mandatory,omitempty"`
 	DefaultEffort      string `protobuf:"bytes,18,opt,name=default_effort,json=defaultEffort,proto3" json:"default_effort,omitempty"`
-	// Whether it calls tools, takes a sampling temperature and takes a schema for a structured reply
+	// Support flags for tool calling, sampling temperature, and structured JSON outputs.
 	Tools            Support `protobuf:"varint,19,opt,name=tools,proto3,enum=icebath.extensions.protocol.v1.Support" json:"tools,omitempty"`
 	Temperature      Support `protobuf:"varint,20,opt,name=temperature,proto3,enum=icebath.extensions.protocol.v1.Support" json:"temperature,omitempty"`
 	StructuredOutput Support `protobuf:"varint,21,opt,name=structured_output,json=structuredOutput,proto3,enum=icebath.extensions.protocol.v1.Support" json:"structured_output,omitempty"`
-	// Tokens of a session at which the provider wants the session compacted, 0 when it states none
+	// Provider-recommended compaction threshold in tokens (0 if unspecified).
 	CompactAt     int32 `protobuf:"varint,22,opt,name=compact_at,json=compactAt,proto3" json:"compact_at,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -15869,7 +15784,7 @@ func (x *ProviderModel) GetCompactAt() int32 {
 	return 0
 }
 
-// Price of a model in USD for a million tokens, as decimal text, and of each request. Empty for what is not known
+// Decimal USD pricing per million tokens (and per request); empty fields are unknown.
 type ProviderPrice struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Input         string                 `protobuf:"bytes,1,opt,name=input,proto3" json:"input,omitempty"`
@@ -15946,11 +15861,10 @@ func (x *ProviderPrice) GetRequest() string {
 	return ""
 }
 
-// A tokenizer a model counts with: a tiktoken encoding, or a repository of the Hugging Face hub at a revision, with how messages are framed
-// for it: template, openai or plain
+// Tokenizer specification (tiktoken encoding or Hugging Face repo/revision) with chat framing ("template", "openai", or "plain").
 type ProviderTokenizer struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Model it is of, every model of the kind when empty
+	// Target model ID, or empty to apply to all models of this provider.
 	Model         string `protobuf:"bytes,1,opt,name=model,proto3" json:"model,omitempty"`
 	Encoding      string `protobuf:"bytes,2,opt,name=encoding,proto3" json:"encoding,omitempty"`
 	Repo          string `protobuf:"bytes,3,opt,name=repo,proto3" json:"repo,omitempty"`
@@ -16025,8 +15939,7 @@ func (x *ProviderTokenizer) GetChat() string {
 	return ""
 }
 
-// The provider of a profile a request goes to: its name there, the model, its address, the credential of the account in use and the
-// headers its requests carry
+// Resolved profile provider route, credentials, and headers for a request.
 type ProviderRoute struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Provider      string                 `protobuf:"bytes,1,opt,name=provider,proto3" json:"provider,omitempty"`
@@ -16111,28 +16024,28 @@ func (x *ProviderRoute) GetAccount() string {
 	return ""
 }
 
-// One request to the model, as icebath sends it
+// Outbound LLM completion request.
 type ProviderRequest struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Route    *ProviderRoute         `protobuf:"bytes,1,opt,name=route,proto3" json:"route,omitempty"`
 	Model    string                 `protobuf:"bytes,2,opt,name=model,proto3" json:"model,omitempty"`
 	Messages []*v1.Message          `protobuf:"bytes,3,rep,name=messages,proto3" json:"messages,omitempty"`
-	// Tools the model may call, each as icebath's wires send it: type function and its function
+	// Wire-formatted function tool definitions.
 	Tools     []*structpb.Struct `protobuf:"bytes,4,rep,name=tools,proto3" json:"tools,omitempty"`
 	MaxTokens int32              `protobuf:"varint,5,opt,name=max_tokens,json=maxTokens,proto3" json:"max_tokens,omitempty"`
-	// Effort of reasoning asked for, the model's own when empty
+	// Requested reasoning effort level, or empty for model default.
 	Effort      string   `protobuf:"bytes,6,opt,name=effort,proto3" json:"effort,omitempty"`
 	Temperature *float64 `protobuf:"fixed64,7,opt,name=temperature,proto3,oneof" json:"temperature,omitempty"`
-	// Shape the reply must take, free text when unset
+	// Structured output JSON schema constraint (unset for free-form text).
 	Format *ProviderFormat `protobuf:"bytes,8,opt,name=format,proto3" json:"format,omitempty"`
-	// Fields put at the top of the request body as they are
+	// Extra top-level fields merged into the request body.
 	Extra   *structpb.Struct `protobuf:"bytes,9,opt,name=extra,proto3" json:"extra,omitempty"`
 	Session string           `protobuf:"bytes,10,opt,name=session,proto3" json:"session,omitempty"`
-	// Start of the system prompt that stays the same from session to session
+	// Cacheable static prefix of the system prompt.
 	StaticSystemPrefix string `protobuf:"bytes,11,opt,name=static_system_prefix,json=staticSystemPrefix,proto3" json:"static_system_prefix,omitempty"`
-	// First request of a turn the user started
+	// True on the initial request of a user-initiated turn.
 	UserTurn bool `protobuf:"varint,12,opt,name=user_turn,json=userTurn,proto3" json:"user_turn,omitempty"`
-	// Where the session comes from, such as cli, tui, cron or subagent
+	// Originating session source (e.g., "cli", "tui", "cron", "subagent").
 	Source        string `protobuf:"bytes,13,opt,name=source,proto3" json:"source,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -16259,7 +16172,7 @@ func (x *ProviderRequest) GetSource() string {
 	return ""
 }
 
-// JSON schema a reply must follow
+// JSON Schema constraint for structured model responses.
 type ProviderFormat struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
@@ -16320,7 +16233,7 @@ func (x *ProviderFormat) GetStrict() bool {
 	return false
 }
 
-// Starts a request, answered with the handle the stream of what comes of it is asked by
+// Starts a streaming model request and returns a stream handle.
 type ProviderStream struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Request       *ProviderRequest       `protobuf:"bytes,1,opt,name=request,proto3" json:"request,omitempty"`
@@ -16409,7 +16322,7 @@ func (x *ProviderStreaming) GetHandle() string {
 	return ""
 }
 
-// What came of the stream since the last ask, waiting a little for something to come
+// Polls for the next batch of events from an active stream.
 type ProviderNext struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Handle        string                 `protobuf:"bytes,1,opt,name=handle,proto3" json:"handle,omitempty"`
@@ -16457,7 +16370,7 @@ func (x *ProviderNext) GetHandle() string {
 type ProviderEvents struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Events []*ProviderEvent       `protobuf:"bytes,1,rep,name=events,proto3" json:"events,omitempty"`
-	// The reply ended: its response, or why it failed
+	// True when finished (with response or failure populated).
 	Done          bool              `protobuf:"varint,2,opt,name=done,proto3" json:"done,omitempty"`
 	Response      *ProviderResponse `protobuf:"bytes,3,opt,name=response,proto3" json:"response,omitempty"`
 	Failure       *ProviderFailure  `protobuf:"bytes,4,opt,name=failure,proto3" json:"failure,omitempty"`
@@ -16523,8 +16436,7 @@ func (x *ProviderEvents) GetFailure() *ProviderFailure {
 	return nil
 }
 
-// Part of a reply as it streams: text, reasoning, tool_start with the tool's name, status for a line the user is shown, wait for a line
-// shown in place while the request waits, activity for none shown
+// Streaming response event ("text", "reasoning", "tool_start", "status", "wait", or "activity").
 type ProviderEvent struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Kind          string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
@@ -16577,17 +16489,17 @@ func (x *ProviderEvent) GetText() string {
 	return ""
 }
 
-// The whole reply
+// Complete model response payload.
 type ProviderResponse struct {
 	state        protoimpl.MessageState `protogen:"open.v1"`
 	Message      *v1.Message            `protobuf:"bytes,1,opt,name=message,proto3" json:"message,omitempty"`
 	FinishReason string                 `protobuf:"bytes,2,opt,name=finish_reason,json=finishReason,proto3" json:"finish_reason,omitempty"`
 	Usage        *ProviderUsage         `protobuf:"bytes,3,opt,name=usage,proto3" json:"usage,omitempty"`
-	// Model the provider says served it
+	// Serving model ID reported by the provider.
 	Model string `protobuf:"bytes,4,opt,name=model,proto3" json:"model,omitempty"`
-	// Headers of the provider's answer, such as its rate limits
+	// Response headers (e.g., rate-limit headers).
 	Headers map[string]string `protobuf:"bytes,5,rep,name=headers,proto3" json:"headers,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	// The provider compacted the conversation it keeps on its own while it answered
+	// True if the provider performed server-side conversation compaction during this turn.
 	Compacted     bool `protobuf:"varint,6,opt,name=compacted,proto3" json:"compacted,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -16665,7 +16577,7 @@ func (x *ProviderResponse) GetCompacted() bool {
 	return false
 }
 
-// Tokens a request took
+// Token usage counts for a single model request.
 type ProviderUsage struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Input         int64                  `protobuf:"varint,1,opt,name=input,proto3" json:"input,omitempty"`
@@ -16750,9 +16662,7 @@ func (x *ProviderUsage) GetTier() string {
 	return ""
 }
 
-// Why a request failed as the provider said it: its HTTP status, 0 for none, its words, what kind of failure it is (auth, rate_limit,
-// quota, context_overflow, invalid_request, model_not_found, server, network, content_filter or empty_response), the wait it asked for, and
-// the type and code of its error
+// Structured provider error details (failure kind: "auth", "rate_limit", "quota", "context_overflow", "invalid_request", "model_not_found", "server", "network", "content_filter", or "empty_response").
 type ProviderFailure struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Status        int32                  `protobuf:"varint,1,opt,name=status,proto3" json:"status,omitempty"`
@@ -16837,7 +16747,7 @@ func (x *ProviderFailure) GetCode() string {
 	return ""
 }
 
-// The caller of the stream went away. Answered with nothing
+// Cancels an active provider stream (no response).
 type ProviderStop struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Handle        string                 `protobuf:"bytes,1,opt,name=handle,proto3" json:"handle,omitempty"`
@@ -16882,7 +16792,7 @@ func (x *ProviderStop) GetHandle() string {
 	return ""
 }
 
-// The models a route serves now
+// Requests live model list for a provider route.
 type ProviderModels struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Route         *ProviderRoute         `protobuf:"bytes,1,opt,name=route,proto3" json:"route,omitempty"`
@@ -16971,7 +16881,7 @@ func (x *ProviderModelList) GetModels() []*ProviderModel {
 	return nil
 }
 
-// Tokens of the request as the provider counts them
+// Requests provider-side token counting for a request.
 type ProviderCount struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Request       *ProviderRequest       `protobuf:"bytes,1,opt,name=request,proto3" json:"request,omitempty"`
@@ -17060,8 +16970,7 @@ func (x *ProviderCounted) GetTokens() int32 {
 	return 0
 }
 
-// Readies what answers a request before it goes out, such as a server started or a token renewed: the address and key to send it with,
-// none to keep the route's, and lines the user is shown as it goes
+// Prepares endpoint state before dispatch (e.g., starting a local server or refreshing tokens); empty fields preserve route defaults.
 type ProviderPrepare struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Route         *ProviderRoute         `protobuf:"bytes,1,opt,name=route,proto3" json:"route,omitempty"`
@@ -17174,7 +17083,7 @@ func (x *ProviderPrepared) GetStatus() []string {
 	return nil
 }
 
-// What one request is about, for the headers and fields it carries
+// Request metadata passed to header, body, and message rewrite hooks.
 type ProviderCall struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Route    *ProviderRoute         `protobuf:"bytes,1,opt,name=route,proto3" json:"route,omitempty"`
@@ -17182,7 +17091,7 @@ type ProviderCall struct {
 	Session  string                 `protobuf:"bytes,3,opt,name=session,proto3" json:"session,omitempty"`
 	Source   string                 `protobuf:"bytes,4,opt,name=source,proto3" json:"source,omitempty"`
 	UserTurn bool                   `protobuf:"varint,5,opt,name=user_turn,json=userTurn,proto3" json:"user_turn,omitempty"`
-	// Effort of reasoning asked for
+	// Requested reasoning effort level.
 	Effort        string `protobuf:"bytes,6,opt,name=effort,proto3" json:"effort,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -17260,7 +17169,7 @@ func (x *ProviderCall) GetEffort() string {
 	return ""
 }
 
-// Headers of one request, over the route's
+// Requests dynamic per-request HTTP headers layered over route headers.
 type ProviderHeaders struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Call          *ProviderCall          `protobuf:"bytes,1,opt,name=call,proto3" json:"call,omitempty"`
@@ -17349,7 +17258,7 @@ func (x *ProviderHeaderSet) GetHeaders() map[string]string {
 	return nil
 }
 
-// Fields added to the body of one request
+// Requests additional fields to merge into the request body.
 type ProviderBody struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Call          *ProviderCall          `protobuf:"bytes,1,opt,name=call,proto3" json:"call,omitempty"`
@@ -17438,7 +17347,7 @@ func (x *ProviderFields) GetFields() *structpb.Struct {
 	return nil
 }
 
-// The messages of one request as the wire sends them, rewritten for the provider
+// Requests provider-specific rewriting of wire-formatted request messages.
 type ProviderMessages struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Call          *ProviderCall          `protobuf:"bytes,1,opt,name=call,proto3" json:"call,omitempty"`
@@ -17535,21 +17444,16 @@ func (x *ProviderMessageList) GetMessages() []*structpb.Struct {
 	return nil
 }
 
-// Way to sign the accounts of the providers it names in, offered among their ways to connect in /providers, such as a company's own
-// sign-in that hands out keys. Its flow runs in the extension one step at a time: asked SignInStart, answered SignInStep, then SignInAnswer
-// of the flow with what the step asked for, answered SignInStep, until a step grants the sign-in; SignInCancel, answered with nothing.
-// What it grants is kept in the account by icebath. SignInRenew when renews is set, answered SignInGranted. SignInCheck when checks is
-// set, answered SignInChecked. SignInOut when signs_out is set, answered with nothing
+// Custom provider sign-in flow offered in /providers. Uses SignInStart/Answer/Cancel and optional Renew/Check/Out.
 type SignInMethod struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Name among the sign-ins of the extension, and what a user calls it as a way to connect
+	// Sign-in identifier and UI display title/summary.
 	Name  string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	About string `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
-	// Kinds of provider whose accounts it signs in, by their names
+	// Supported provider spec names.
 	Providers []string `protobuf:"bytes,4,rep,name=providers,proto3" json:"providers,omitempty"`
-	// It renews what it granted before it expires, tells who a sign-in is and whether it still holds, and ends a sign-in at the provider
-	// as its account goes
+	// Optional lifecycle capabilities: token renewal, status verification, and remote sign-out.
 	Renews        bool `protobuf:"varint,5,opt,name=renews,proto3" json:"renews,omitempty"`
 	Checks        bool `protobuf:"varint,6,opt,name=checks,proto3" json:"checks,omitempty"`
 	SignsOut      bool `protobuf:"varint,7,opt,name=signs_out,json=signsOut,proto3" json:"signs_out,omitempty"`
@@ -17636,8 +17540,7 @@ func (x *SignInMethod) GetSignsOut() bool {
 	return false
 }
 
-// Starts a sign-in to an account of a provider of the kind, with the provider's settings by their names below it. Remote when the user
-// is on another computer than the one icebath runs on, so a browser there can't reach it
+// Starts a sign-in flow for a provider spec with configured provider settings; remote=true indicates the browser cannot reach localhost.
 type SignInStart struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Provider      string                 `protobuf:"bytes,1,opt,name=provider,proto3" json:"provider,omitempty"`
@@ -17698,20 +17601,17 @@ func (x *SignInStart) GetRemote() bool {
 	return false
 }
 
-// One step of a sign-in: what it says, the address to open and the code to type there, a question for the user, a loopback address the
-// browser is to come back to with the state it must carry, whether it waits for something outside such as the user approving a device
-// code, and what it granted once it is done
+// Single step in an interactive sign-in flow (message, URL/device code, prompt, local callback listener, polling wait, or final grant).
 type SignInStep struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What every answer of the sign-in names it by
+	// Flow correlation ID for subsequent SignInAnswer/SignInCancel calls.
 	Flow   string   `protobuf:"bytes,1,opt,name=flow,proto3" json:"flow,omitempty"`
 	Say    []string `protobuf:"bytes,2,rep,name=say,proto3" json:"say,omitempty"`
 	Link   string   `protobuf:"bytes,3,opt,name=link,proto3" json:"link,omitempty"`
 	Code   string   `protobuf:"bytes,4,opt,name=code,proto3" json:"code,omitempty"`
 	Ask    string   `protobuf:"bytes,5,opt,name=ask,proto3" json:"ask,omitempty"`
 	Secret bool     `protobuf:"varint,6,opt,name=secret,proto3" json:"secret,omitempty"`
-	// icebath listens at the address, such as http://127.0.0.1:43827/callback or http://127.0.0.1:0/callback for any port, answers with the
-	// address it listens at, then with the code the browser came back with once it does
+	// Loopback callback URL for icebath to bind (e.g., "http://127.0.0.1:0/callback"); returns listening address then callback code.
 	Listen        string         `protobuf:"bytes,7,opt,name=listen,proto3" json:"listen,omitempty"`
 	State         string         `protobuf:"bytes,8,opt,name=state,proto3" json:"state,omitempty"`
 	Waits         bool           `protobuf:"varint,9,opt,name=waits,proto3" json:"waits,omitempty"`
@@ -17820,8 +17720,7 @@ func (x *SignInStep) GetGranted() *SignInGranted {
 	return nil
 }
 
-// What the user or the browser answered the step with: the text the question asked for, the address icebath listens at, or the code
-// the browser came back with. Empty for a step that waits, asked again until it is done
+// User or browser response to a SignInStep (prompt input, bound callback URL, or auth code; empty when polling a waiting step).
 type SignInAnswer struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Flow          string                 `protobuf:"bytes,1,opt,name=flow,proto3" json:"flow,omitempty"`
@@ -17890,7 +17789,7 @@ func (x *SignInAnswer) GetCode() string {
 	return ""
 }
 
-// The user stopped the sign-in
+// Cancels an active sign-in flow.
 type SignInCancel struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Flow          string                 `protobuf:"bytes,1,opt,name=flow,proto3" json:"flow,omitempty"`
@@ -17935,9 +17834,7 @@ func (x *SignInCancel) GetFlow() string {
 	return ""
 }
 
-// What a sign-in granted: the key the account's requests carry, who signed in, when the key stops working in milliseconds since 1970, 0
-// for never, and what the extension keeps of the sign-in to renew it, kept by icebath in the account. Refused is why a renewal could not
-// be made, for a sign-in that must be made again
+// Granted sign-in credentials persisted in the account (expiration in Unix ms, 0 if non-expiring; refused indicates re-auth is required).
 type SignInGranted struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	ApiKey        string                 `protobuf:"bytes,1,opt,name=api_key,json=apiKey,proto3" json:"api_key,omitempty"`
@@ -18014,7 +17911,7 @@ func (x *SignInGranted) GetRefused() string {
 	return ""
 }
 
-// A sign-in an account keeps: its key, what the extension kept of it, the kind of provider and the provider's settings
+// Persisted sign-in credentials and provider context passed to Renew, Check, and Out.
 type SignInHeld struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	ApiKey        string                 `protobuf:"bytes,1,opt,name=api_key,json=apiKey,proto3" json:"api_key,omitempty"`
@@ -18083,7 +17980,7 @@ func (x *SignInHeld) GetSettings() map[string]string {
 	return nil
 }
 
-// Renews the sign-in before its key expires
+// Renews an expiring sign-in session.
 type SignInRenew struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Held          *SignInHeld            `protobuf:"bytes,1,opt,name=held,proto3" json:"held,omitempty"`
@@ -18128,7 +18025,7 @@ func (x *SignInRenew) GetHeld() *SignInHeld {
 	return nil
 }
 
-// Who the sign-in is and whether it still holds, asked as a user checks it
+// Validates whether a stored sign-in session is still active and returns identity details.
 type SignInCheck struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Held          *SignInHeld            `protobuf:"bytes,1,opt,name=held,proto3" json:"held,omitempty"`
@@ -18176,7 +18073,7 @@ func (x *SignInCheck) GetHeld() *SignInHeld {
 type SignInChecked struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Details []*SignInDetail        `protobuf:"bytes,1,rep,name=details,proto3" json:"details,omitempty"`
-	// Why it no longer holds, empty while it does
+	// Reason the session is no longer valid, or empty if active.
 	Ended         string `protobuf:"bytes,2,opt,name=ended,proto3" json:"ended,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -18226,7 +18123,7 @@ func (x *SignInChecked) GetEnded() string {
 	return ""
 }
 
-// One thing said of a sign-in, such as who it signs in as
+// Key-value metadata pair describing an authenticated sign-in session.
 type SignInDetail struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
@@ -18279,7 +18176,7 @@ func (x *SignInDetail) GetValue() string {
 	return ""
 }
 
-// Ends the sign-in at the provider as its account goes
+// Revokes the sign-in session at the provider when removing an account.
 type SignInOut struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Held          *SignInHeld            `protobuf:"bytes,1,opt,name=held,proto3" json:"held,omitempty"`
@@ -18324,18 +18221,16 @@ func (x *SignInOut) GetHeld() *SignInHeld {
 	return nil
 }
 
-// Password manager the autofill vault reads website accounts from beside its own store, turned on in the vault's settings as one of
-// icebath's own. Asked LoginsUnlock when unlocks is set, answered LoginsUnlocked; LoginsItems, answered LoginsList. LoginsPassword and
-// LoginsCode, answered LoginsSecret
+// External password manager integration for the autofill vault. Uses LoginsUnlock (optional), LoginsItems, LoginsPassword, and LoginsCode.
 type PasswordManager struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Name of its settings and of its handles, as vault.<name> and <name>:, and what a user calls it
+	// Identifier used in vault.<name> settings and <name>: handles, plus UI display title/summary.
 	Name  string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	About string `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
-	// Variables it needs set before it counts as installed
+	// Required environment or config variables before this manager is considered available.
 	Needs []string `protobuf:"bytes,4,rep,name=needs,proto3" json:"needs,omitempty"`
-	// It is unlocked with the master password before it is read. Else it works with no unlock
+	// True if unlocking with a master password is required before reading entries.
 	Unlocks       bool `protobuf:"varint,5,opt,name=unlocks,proto3" json:"unlocks,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -18450,7 +18345,7 @@ func (x *LoginsUnlock) GetMaster() string {
 	return ""
 }
 
-// Session token every later call carries
+// Session token passed to subsequent vault queries.
 type LoginsUnlocked struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Session       string                 `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
@@ -18495,7 +18390,7 @@ func (x *LoginsUnlocked) GetSession() string {
 	return ""
 }
 
-// The accounts it holds with a site
+// Lists stored website login entries.
 type LoginsItems struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Session       string                 `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
@@ -18543,7 +18438,7 @@ func (x *LoginsItems) GetSession() string {
 type LoginsList struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Items []*LoginsItem          `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty"`
-	// The session ended or never began, so it is locked again
+	// True if the vault session is locked or expired.
 	Locked        bool `protobuf:"varint,2,opt,name=locked,proto3" json:"locked,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -18593,8 +18488,7 @@ func (x *LoginsList) GetLocked() bool {
 	return false
 }
 
-// One account: its id in the manager, title, when it was made, the name it signs in with, every address saved on it, and whether it keeps
-// an authenticator key
+// Stored website account metadata.
 type LoginsItem struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
@@ -18731,7 +18625,7 @@ func (x *LoginsPassword) GetId() string {
 	return ""
 }
 
-// Current one time code of the account
+// Retrieves the current TOTP/one-time code for an account.
 type LoginsCode struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Session       string                 `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
@@ -18787,7 +18681,7 @@ func (x *LoginsCode) GetId() string {
 type LoginsSecret struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Value string                 `protobuf:"bytes,1,opt,name=value,proto3" json:"value,omitempty"`
-	// The session ended or never began, and the account has none of it
+	// True if the vault is locked or if the requested secret is absent.
 	Locked        bool `protobuf:"varint,2,opt,name=locked,proto3" json:"locked,omitempty"`
 	None          bool `protobuf:"varint,3,opt,name=none,proto3" json:"none,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -18845,46 +18739,37 @@ func (x *LoginsSecret) GetNone() bool {
 	return false
 }
 
-// Place the agent's commands run, such as a sandbox service or a machine of another network: icebath runs each command there through a
-// shell of its own, the snapshot of the login shell, the folder and the exports carried from one command to the next. Asked
-// TerminalCreate, answered TerminalCreated. TerminalRun and TerminalPrepare, answered TerminalProcess. TerminalRead, answered
-// TerminalOutput. TerminalGet, answered TerminalBytes. TerminalDoctor, answered TerminalChecks. TerminalPrefix, answered TerminalArgv.
-// TerminalRecover, answered Ready. TerminalWake, answered TerminalWoke. TerminalSwitch, answered TerminalSwitched. TerminalDecide, answered
-// Text. TerminalLeft, answered TerminalLeftovers. And TerminalKill, TerminalPut, TerminalCleanup, TerminalIdle, TerminalRemove and
-// TerminalSweep, each answered with nothing
+// Command execution backend (e.g., sandbox or remote host). Uses TerminalCreate/Run/Read/Kill/Cleanup and optional file/lifecycle hooks.
 type TerminalBackend struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Value of the place setting that picks it, in lower case, and what a user calls it
+	// Config value for terminal.backend and UI display title/summary.
 	Name  string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	About string `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
-	// Where commands run, as the agent is told it, such as "a Kubernetes pod (Linux)"
+	// Execution environment description injected into the agent prompt (e.g., "a Kubernetes pod (Linux)").
 	Where string `protobuf:"bytes,4,opt,name=where,proto3" json:"where,omitempty"`
-	// remote means commands run on another computer, with files rooted there, and the terminal keeps commands off this computer, so risky
-	// commands there do not need approval.
+	// Isolation flags: remote execution, container, and isolated from host (remote without host mounts skips risky-command approvals).
 	Remote    bool `protobuf:"varint,5,opt,name=remote,proto3" json:"remote,omitempty"`
 	Container bool `protobuf:"varint,6,opt,name=container,proto3" json:"container,omitempty"`
 	Isolated  bool `protobuf:"varint,7,opt,name=isolated,proto3" json:"isolated,omitempty"`
-	// Where the place keeps the files of the profile it is handed, such as ~/.icebath. Empty for a place that sees this computer's paths
+	// Profile config path inside the environment (e.g., "~/.icebath"), or empty if sharing host paths.
 	Home string `protobuf:"bytes,8,opt,name=home,proto3" json:"home,omitempty"`
-	// Folder commands start in when the working folder names none, ~ or an absolute path
+	// Default starting directory when cwd is unset, "~", or an absolute path.
 	Cwd string `protobuf:"bytes,9,opt,name=cwd,proto3" json:"cwd,omitempty"`
-	// Variables holding its own credentials, kept from every command of every place, and those it needs set before it can run
+	// Credential env vars redacted from all backends, and required variables before this backend can run.
 	Secrets []string `protobuf:"bytes,10,rep,name=secrets,proto3" json:"secrets,omitempty"`
 	Needs   []string `protobuf:"bytes,11,rep,name=needs,proto3" json:"needs,omitempty"`
-	// Where the place sees the session's folder mounted from this computer, for a place that runs on this computer. Empty for none. A place
-	// that mounts it keeps commands away from this computer no more
+	// Mount point inside local containers for the host session directory; disables full host isolation when set.
 	Mount string `protobuf:"bytes,12,opt,name=mount,proto3" json:"mount,omitempty"`
-	// The sessions of a profile working in one folder share one environment rather than each having its own
+	// True if sessions in the same profile and working directory share one environment.
 	Shared bool `protobuf:"varint,13,opt,name=shared,proto3" json:"shared,omitempty"`
-	// A folder under the home of this computer stands for the same one under the home there, as over SSH
+	// True if paths under host $HOME map to equivalent paths under remote $HOME (e.g., over SSH).
 	Remaps bool `protobuf:"varint,14,opt,name=remaps,proto3" json:"remaps,omitempty"`
-	// What TerminalPrepare does, a sentence. Empty for a place with nothing to ready
+	// Description of what TerminalPrepare does, or empty if no preparation is needed.
 	Readies string `protobuf:"bytes,15,opt,name=readies,proto3" json:"readies,omitempty"`
-	// Key of a setting of the extension naming the image its sandboxes start from, empty for a place of no image
+	// Extension setting key specifying the sandbox base image, or empty if unused.
 	Image string `protobuf:"bytes,16,opt,name=image,proto3" json:"image,omitempty"`
-	// It answers TerminalPrefix, TerminalDoctor, TerminalSwitch and TerminalDecide, TerminalRecover, TerminalIdle, TerminalWake, TerminalLeft
-	// and TerminalRemove, TerminalSweep, and TerminalPut and TerminalGet
+	// Optional backend capabilities: streams, doctor, switches, recovers, idles, wakes, leftovers, sweeps, and files.
 	Streams   bool `protobuf:"varint,17,opt,name=streams,proto3" json:"streams,omitempty"`
 	Doctor    bool `protobuf:"varint,18,opt,name=doctor,proto3" json:"doctor,omitempty"`
 	Switches  bool `protobuf:"varint,19,opt,name=switches,proto3" json:"switches,omitempty"`
@@ -18894,7 +18779,7 @@ type TerminalBackend struct {
 	Leftovers bool `protobuf:"varint,23,opt,name=leftovers,proto3" json:"leftovers,omitempty"`
 	Sweeps    bool `protobuf:"varint,24,opt,name=sweeps,proto3" json:"sweeps,omitempty"`
 	Files     bool `protobuf:"varint,25,opt,name=files,proto3" json:"files,omitempty"`
-	// It can't hand a process stdin, so stdin goes into the script. And sudo is tried there without a password before one is asked for
+	// Execution quirks: inline stdin via heredoc (when process stdin is unsupported) and passwordless sudo probing.
 	Heredoc       bool `protobuf:"varint,26,opt,name=heredoc,proto3" json:"heredoc,omitempty"`
 	Sudo          bool `protobuf:"varint,27,opt,name=sudo,proto3" json:"sudo,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -19120,26 +19005,26 @@ func (x *TerminalBackend) GetSudo() bool {
 	return false
 }
 
-// Makes an environment
+// Provisions or attaches to a terminal execution environment.
 type TerminalCreate struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Key it is kept under, of a session or of every session of the profile, the same each time it is made for them, and the session
+	// Deterministic scope key (per-session or per-profile) and session ID.
 	Key     string `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
 	Session string `protobuf:"bytes,2,opt,name=session,proto3" json:"session,omitempty"`
-	// Folder commands start in, the folder of this computer mounted into it, and the folder of this computer the session works in
+	// Target environment cwd, host directory mounted into it, and host session directory.
 	Cwd     string `protobuf:"bytes,3,opt,name=cwd,proto3" json:"cwd,omitempty"`
 	HostCwd string `protobuf:"bytes,4,opt,name=host_cwd,json=hostCwd,proto3" json:"host_cwd,omitempty"`
 	Folder  string `protobuf:"bytes,5,opt,name=folder,proto3" json:"folder,omitempty"`
-	// Longest a command runs when it names no time
+	// Default command timeout.
 	Timeout *durationpb.Duration `protobuf:"bytes,6,opt,name=timeout,proto3" json:"timeout,omitempty"`
-	// Made only to see where commands run, removed right after
+	// True if created solely to probe the execution environment and removed immediately after.
 	Probe bool `protobuf:"varint,7,opt,name=probe,proto3" json:"probe,omitempty"`
-	// What the sandbox settings ask for: cores, megabytes of memory and of disk, and files kept from one session to the next
+	// Sandbox resource requests: CPU cores, memory (MB), disk (MB), and cross-session persistence.
 	Cpu        float64 `protobuf:"fixed64,8,opt,name=cpu,proto3" json:"cpu,omitempty"`
 	Memory     int32   `protobuf:"varint,9,opt,name=memory,proto3" json:"memory,omitempty"`
 	Disk       int32   `protobuf:"varint,10,opt,name=disk,proto3" json:"disk,omitempty"`
 	Persistent bool    `protobuf:"varint,11,opt,name=persistent,proto3" json:"persistent,omitempty"`
-	// Image its sandbox starts from as the settings of the run name it, such as a run that names its own. Empty for the place's own
+	// Sandbox base image override, or empty for backend default.
 	Image         string `protobuf:"bytes,12,opt,name=image,proto3" json:"image,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -19261,17 +19146,17 @@ func (x *TerminalCreate) GetImage() string {
 
 type TerminalCreated struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What the environment is asked by
+	// Environment handle for subsequent calls.
 	Environment string `protobuf:"bytes,1,opt,name=environment,proto3" json:"environment,omitempty"`
-	// Folder commands start in, the home of its user, and its folder of temporary files, /tmp when empty
+	// Initial cwd, user home directory, and temp directory (defaults to "/tmp" when empty).
 	Cwd  string `protobuf:"bytes,2,opt,name=cwd,proto3" json:"cwd,omitempty"`
 	Home string `protobuf:"bytes,3,opt,name=home,proto3" json:"home,omitempty"`
 	Temp string `protobuf:"bytes,4,opt,name=temp,proto3" json:"temp,omitempty"`
-	// It keeps its files between sessions, it is the session's own, and the file tools may read and write its files on this computer
+	// Environment behavior flags: cross-session persistence, session scoping, and direct host file-tool access.
 	Persistent    bool `protobuf:"varint,5,opt,name=persistent,proto3" json:"persistent,omitempty"`
 	SessionScoped bool `protobuf:"varint,6,opt,name=session_scoped,json=sessionScoped,proto3" json:"session_scoped,omitempty"`
 	HostFiles     bool `protobuf:"varint,7,opt,name=host_files,json=hostFiles,proto3" json:"host_files,omitempty"`
-	// The argv TerminalPrefix gives joins the rest into one line for a remote login shell
+	// True if TerminalPrefix joins trailing arguments into a single string for a remote login shell.
 	Joined        bool `protobuf:"varint,8,opt,name=joined,proto3" json:"joined,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -19363,16 +19248,16 @@ func (x *TerminalCreated) GetJoined() bool {
 	return false
 }
 
-// Runs bash with the script, as a login shell when login is set
+// Executes a bash script inside an environment (as a login shell when login=true).
 type TerminalRun struct {
 	state       protoimpl.MessageState `protogen:"open.v1"`
 	Environment string                 `protobuf:"bytes,1,opt,name=environment,proto3" json:"environment,omitempty"`
 	Script      string                 `protobuf:"bytes,2,opt,name=script,proto3" json:"script,omitempty"`
 	Login       bool                   `protobuf:"varint,3,opt,name=login,proto3" json:"login,omitempty"`
 	Timeout     *durationpb.Duration   `protobuf:"bytes,4,opt,name=timeout,proto3" json:"timeout,omitempty"`
-	// Text it reads on its standard input, none when empty
+	// Standard input bytes (empty for none).
 	Stdin []byte `protobuf:"bytes,5,opt,name=stdin,proto3" json:"stdin,omitempty"`
-	// Variables handed the command over those of the environment. The script unsets itself those it must not see
+	// Environment variable overrides for the command.
 	Env           map[string]string `protobuf:"bytes,6,rep,name=env,proto3" json:"env,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -19450,7 +19335,7 @@ func (x *TerminalRun) GetEnv() map[string]string {
 	return nil
 }
 
-// A process that runs, which TerminalRead and TerminalKill name
+// Running command process handle for TerminalRead and TerminalKill.
 type TerminalProcess struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Process       string                 `protobuf:"bytes,1,opt,name=process,proto3" json:"process,omitempty"`
@@ -19495,7 +19380,7 @@ func (x *TerminalProcess) GetProcess() string {
 	return ""
 }
 
-// What the process wrote since the last read, standard output and error as one, waiting up to wait for something to come
+// Reads combined stdout/stderr output produced since the previous read, blocking up to `wait`.
 type TerminalRead struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Process       string                 `protobuf:"bytes,1,opt,name=process,proto3" json:"process,omitempty"`
@@ -19551,7 +19436,7 @@ func (x *TerminalRead) GetWait() *durationpb.Duration {
 type TerminalOutput struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Data  []byte                 `protobuf:"bytes,1,opt,name=data,proto3" json:"data,omitempty"`
-	// It ended and all it wrote was read, with its code
+	// True once the process has exited and all output has been drained, with exit code.
 	Exited        bool  `protobuf:"varint,2,opt,name=exited,proto3" json:"exited,omitempty"`
 	Code          int32 `protobuf:"varint,3,opt,name=code,proto3" json:"code,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -19609,7 +19494,7 @@ func (x *TerminalOutput) GetCode() int32 {
 	return 0
 }
 
-// Stops the process and what it started, at once with no grace when force is set
+// Terminates a running process and its child process tree (immediately when force=true).
 type TerminalKill struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Process       string                 `protobuf:"bytes,1,opt,name=process,proto3" json:"process,omitempty"`
@@ -19662,7 +19547,7 @@ func (x *TerminalKill) GetForce() bool {
 	return false
 }
 
-// Writes the bytes into the file of the environment from the offset, the file made with the mode and the folders above it made
+// Writes bytes at `offset` into an environment file, creating parent directories and setting `mode` if new.
 type TerminalPut struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Environment   string                 `protobuf:"bytes,1,opt,name=environment,proto3" json:"environment,omitempty"`
@@ -19739,7 +19624,7 @@ func (x *TerminalPut) GetMode() uint32 {
 	return 0
 }
 
-// Reads at most limit bytes of the file of the environment from the offset
+// Reads up to `limit` bytes from an environment file starting at `offset`.
 type TerminalGet struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Environment   string                 `protobuf:"bytes,1,opt,name=environment,proto3" json:"environment,omitempty"`
@@ -19811,7 +19696,7 @@ func (x *TerminalGet) GetLimit() int64 {
 type TerminalBytes struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Data  []byte                 `protobuf:"bytes,1,opt,name=data,proto3" json:"data,omitempty"`
-	// Size of the whole file, and whether the read reached its end
+	// Total file size in bytes and EOF indicator.
 	Size          int64 `protobuf:"varint,2,opt,name=size,proto3" json:"size,omitempty"`
 	End           bool  `protobuf:"varint,3,opt,name=end,proto3" json:"end,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -19869,7 +19754,7 @@ func (x *TerminalBytes) GetEnd() bool {
 	return false
 }
 
-// Removes what the environment made, a sandbox kept between sessions too when force is set, and stops it otherwise
+// Stops or destroys an environment (force=true also removes persistent sandboxes).
 type TerminalCleanup struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Environment   string                 `protobuf:"bytes,1,opt,name=environment,proto3" json:"environment,omitempty"`
@@ -19922,8 +19807,7 @@ func (x *TerminalCleanup) GetForce() bool {
 	return false
 }
 
-// Readies the place for the profile ahead of its first command, from the folder a window works in: a process whose output says how it
-// goes, line by line
+// Prepares the backend for the profile from `dir`, streaming line-by-line progress as a process.
 type TerminalPrepare struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Dir           string                 `protobuf:"bytes,1,opt,name=dir,proto3" json:"dir,omitempty"`
@@ -19968,7 +19852,7 @@ func (x *TerminalPrepare) GetDir() string {
 	return ""
 }
 
-// What was checked of what the place needs, from the folder a window works in. Recent takes an answer a few seconds old
+// Runs prerequisite diagnostics from `dir` (recent=true allows returning a result cached for a few seconds).
 type TerminalDoctor struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Dir           string                 `protobuf:"bytes,1,opt,name=dir,proto3" json:"dir,omitempty"`
@@ -20024,7 +19908,7 @@ func (x *TerminalDoctor) GetRecent() bool {
 type TerminalChecks struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Checks []*TerminalCheck       `protobuf:"bytes,1,rep,name=checks,proto3" json:"checks,omitempty"`
-	// Why it can't run, a sentence. Empty when it can
+	// Overall blocking error message, or empty if ready.
 	Problem       string `protobuf:"bytes,2,opt,name=problem,proto3" json:"problem,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -20077,7 +19961,7 @@ func (x *TerminalChecks) GetProblem() string {
 type TerminalCheck struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Ok    bool                   `protobuf:"varint,1,opt,name=ok,proto3" json:"ok,omitempty"`
-	// What was checked, how it stands, what was found, what to do about it, and the key of a setting of the extension that fixes it
+	// Check label, short state, diagnostic detail, remediation instructions, and optional fixing setting key.
 	Label         string `protobuf:"bytes,2,opt,name=label,proto3" json:"label,omitempty"`
 	State         string `protobuf:"bytes,3,opt,name=state,proto3" json:"state,omitempty"`
 	Detail        string `protobuf:"bytes,4,opt,name=detail,proto3" json:"detail,omitempty"`
@@ -20159,7 +20043,7 @@ func (x *TerminalCheck) GetSetting() string {
 	return ""
 }
 
-// Argv of this computer that runs the rest inside the environment as the user, standard input kept open when interactive
+// Builds a host command prefix (argv + env) to execute commands inside the environment as `user`.
 type TerminalPrefix struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Environment   string                 `protobuf:"bytes,1,opt,name=environment,proto3" json:"environment,omitempty"`
@@ -20223,8 +20107,7 @@ func (x *TerminalPrefix) GetInteractive() bool {
 type TerminalArgv struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Argv  []string               `protobuf:"bytes,1,rep,name=argv,proto3" json:"argv,omitempty"`
-	// Variables of the profile the argv's program reads beside those every command of the profile gets, such as where it finds its
-	// cluster
+	// Extra profile environment variables needed by the wrapper command (e.g., cluster endpoint).
 	Env           map[string]string `protobuf:"bytes,2,rep,name=env,proto3" json:"env,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -20274,7 +20157,7 @@ func (x *TerminalArgv) GetEnv() map[string]string {
 	return nil
 }
 
-// Whether the output of a command says the sandbox was removed behind the place's back, made again when it does
+// Checks whether command output indicates external sandbox deletion and recreates it if needed.
 type TerminalRecover struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Environment   string                 `protobuf:"bytes,1,opt,name=environment,proto3" json:"environment,omitempty"`
@@ -20327,7 +20210,7 @@ func (x *TerminalRecover) GetOutput() string {
 	return ""
 }
 
-// Stops a sandbox kept between sessions that went idle, rather than removing it
+// Suspends an idle persistent sandbox without deleting it.
 type TerminalIdle struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Environment   string                 `protobuf:"bytes,1,opt,name=environment,proto3" json:"environment,omitempty"`
@@ -20372,7 +20255,7 @@ func (x *TerminalIdle) GetEnvironment() string {
 	return ""
 }
 
-// Readies the environment before a command, such as starting a stopped sandbox again
+// Resumes a suspended environment before running a command.
 type TerminalWake struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Environment   string                 `protobuf:"bytes,1,opt,name=environment,proto3" json:"environment,omitempty"`
@@ -20419,7 +20302,7 @@ func (x *TerminalWake) GetEnvironment() string {
 
 type TerminalWoke struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The sandbox was gone and was made again
+	// True if the sandbox was missing and had to be recreated.
 	Recreated     bool `protobuf:"varint,1,opt,name=recreated,proto3" json:"recreated,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -20462,7 +20345,7 @@ func (x *TerminalWoke) GetRecreated() bool {
 	return false
 }
 
-// Asks for a default image that changed under sandboxes still running the one before
+// Queries whether the default sandbox image changed while sandboxes are still running an older image.
 type TerminalSwitch struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -20501,7 +20384,7 @@ func (*TerminalSwitch) Descriptor() ([]byte, []int) {
 
 type TerminalSwitched struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Image most of them run, the one they would move to, and the sandboxes running another. Empty for no change waiting
+	// Majority current image, target image, and mismatched sandbox IDs (empty if no switch is pending).
 	Current       string   `protobuf:"bytes,1,opt,name=current,proto3" json:"current,omitempty"`
 	Target        string   `protobuf:"bytes,2,opt,name=target,proto3" json:"target,omitempty"`
 	Sandboxes     []string `protobuf:"bytes,3,rep,name=sandboxes,proto3" json:"sandboxes,omitempty"`
@@ -20560,7 +20443,7 @@ func (x *TerminalSwitched) GetSandboxes() []string {
 	return nil
 }
 
-// Keeps the sandboxes on the image they run, or with approve moves them to the new one, answered with the image chosen
+// Confirms whether to keep existing sandboxes on their current image or migrate them (approve=true), returning the chosen image.
 type TerminalDecide struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Change        *TerminalSwitched      `protobuf:"bytes,1,opt,name=change,proto3" json:"change,omitempty"`
@@ -20613,7 +20496,7 @@ func (x *TerminalDecide) GetApprove() bool {
 	return false
 }
 
-// Asks for what the place left on its service that outlives icebath, for an uninstall
+// Lists persistent backend resources outliving icebath for cleanup during uninstall.
 type TerminalLeft struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -20696,13 +20579,13 @@ func (x *TerminalLeftovers) GetLeftovers() []*TerminalLeftover {
 
 type TerminalLeftover struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What TerminalRemove names it by, what it is and where
+	// Resource ID for TerminalRemove, display title, and location.
 	Id    string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	Where string `protobuf:"bytes,3,opt,name=where,proto3" json:"where,omitempty"`
-	// It runs, such as a sandbox started, which TerminalRemove stops. One that does not is removed with its files
+	// True if currently running (TerminalRemove stops running resources or deletes stopped ones and their files).
 	Runs bool `protobuf:"varint,4,opt,name=runs,proto3" json:"runs,omitempty"`
-	// Why it stays whatever the uninstall, empty when it goes
+	// Reason the resource will remain after uninstall, or empty if removable.
 	Kept          string `protobuf:"bytes,5,opt,name=kept,proto3" json:"kept,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -20817,7 +20700,7 @@ func (x *TerminalRemove) GetId() string {
 	return ""
 }
 
-// Work left as icebath stops, once every environment is gone
+// Performs final backend cleanup on icebath shutdown after all environments are closed.
 type TerminalSweep struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -20854,25 +20737,22 @@ func (*TerminalSweep) Descriptor() ([]byte, []int) {
 	return file_icebath_extensions_protocol_v1_kinds_proto_rawDescGZIP(), []int{290}
 }
 
-// Browsers the agent drives that an extension brings: a hosted browser service whose sessions the browser tools drive over the DevTools
-// protocol, picked as the place web pages open, or, with pages set, a browser that holds pages of its own. Asked BrowserCreate, answered
-// BrowserSession. BrowserClose, BrowserHas, answered Ready. BrowserState, answered BrowserStood. BrowserEvaluate, answered BrowserValue.
-// BrowserLeft, answered BrowserLeftovers. And BrowserCleanup and BrowserRemove, each answered with nothing
+// Hosted browser service driven over DevTools (or managing its own pages when pages=true). Uses BrowserCreate/Close/Cleanup/State/Has/Evaluate/Left/Remove.
 type BrowserService struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Value of the browser location setting that picks it, in lower case, what a user calls it, and what it offers, for the picker
+	// Config value for browser location, UI display title, and picker summary.
 	Name  string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	About string `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
-	// Variables it reads its keys from, each with what it is and where it is had
+	// Required API key specifications.
 	Keys []*BrowserKey `protobuf:"bytes,4,rep,name=keys,proto3" json:"keys,omitempty"`
-	// Picked by its keys alone when the profile chose no place for pages, the lowest first. Never when zero
+	// Auto-detection priority when no browser location is configured (lowest positive value wins; 0 disables auto-detection).
 	Detect int32 `protobuf:"varint,5,opt,name=detect,proto3" json:"detect,omitempty"`
-	// What a user pays for its browsers, whole sentences, such as "Browsers cost about $0.10 for each hour they run."
+	// User-facing pricing description sentences (e.g., "Browsers cost about $0.10 for each hour they run.").
 	Cost string `protobuf:"bytes,6,opt,name=cost,proto3" json:"cost,omitempty"`
-	// It holds pages of its own rather than opening sessions driven over DevTools
+	// True if managing pages directly instead of exposing a DevTools WebSocket session.
 	Pages bool `protobuf:"varint,7,opt,name=pages,proto3" json:"pages,omitempty"`
-	// It answers BrowserState, BrowserCleanup, and BrowserLeft with BrowserRemove
+	// Optional capabilities: BrowserState, BrowserCleanup, and BrowserLeft/BrowserRemove.
 	States        bool `protobuf:"varint,8,opt,name=states,proto3" json:"states,omitempty"`
 	Cleans        bool `protobuf:"varint,9,opt,name=cleans,proto3" json:"cleans,omitempty"`
 	Leftovers     bool `protobuf:"varint,10,opt,name=leftovers,proto3" json:"leftovers,omitempty"`
@@ -20980,8 +20860,7 @@ func (x *BrowserService) GetLeftovers() bool {
 	return false
 }
 
-// A key a browser service reads: the variable that holds it, what the user is asked it as, the address it is had at, and the key of a
-// setting of the extension that keeps it, which the variable sets over
+// Credential key required by a browser service, with environment variable, user prompt, portal URL, and extension setting key.
 type BrowserKey struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Variable      string                 `protobuf:"bytes,1,opt,name=variable,proto3" json:"variable,omitempty"`
@@ -21050,7 +20929,7 @@ func (x *BrowserKey) GetSetting() string {
 	return ""
 }
 
-// Opens a browser for the task
+// Creates a browser session for a task.
 type BrowserCreate struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Task          string                 `protobuf:"bytes,1,opt,name=task,proto3" json:"task,omitempty"`
@@ -21097,14 +20976,14 @@ func (x *BrowserCreate) GetTask() string {
 
 type BrowserSession struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Id it is closed by, and its label in the logs
+	// Session ID for BrowserClose and log display name.
 	Id   string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	// DevTools address the browser tools drive it through
+	// DevTools WebSocket URL for browser automation.
 	Devtools string `protobuf:"bytes,3,opt,name=devtools,proto3" json:"devtools,omitempty"`
-	// When the service ends it, in milliseconds since 1970, 0 for no set end
+	// Provider expiration timestamp in Unix ms (0 if unlimited).
 	Expires int64 `protobuf:"varint,4,opt,name=expires,proto3" json:"expires,omitempty"`
-	// What the service turned on for it, such as proxies or stealth
+	// Enabled session features (e.g., "proxies", "stealth").
 	Features      map[string]bool `protobuf:"bytes,5,rep,name=features,proto3" json:"features,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -21175,7 +21054,7 @@ func (x *BrowserSession) GetFeatures() map[string]bool {
 	return nil
 }
 
-// Closes the browser of the id, answered whether it closed
+// Closes a browser session by ID and reports whether it closed.
 type BrowserClose struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
@@ -21220,7 +21099,7 @@ func (x *BrowserClose) GetId() string {
 	return ""
 }
 
-// Closes every browser it opened that is still open
+// Closes all open browser sessions created by this service.
 type BrowserCleanup struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -21257,7 +21136,7 @@ func (*BrowserCleanup) Descriptor() ([]byte, []int) {
 	return file_icebath_extensions_protocol_v1_kinds_proto_rawDescGZIP(), []int{296}
 }
 
-// Asks how it stands
+// Queries browser service readiness and live-view status.
 type BrowserState struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -21296,8 +21175,7 @@ func (*BrowserState) Descriptor() ([]byte, []int) {
 
 type BrowserStood struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// How it stands in a few words, whether browsers can open there now, and the address a user watches its browser at, such as the live
-	// view of the session open now
+	// Short status label, readiness flag, and optional live-view URL.
 	State         string `protobuf:"bytes,1,opt,name=state,proto3" json:"state,omitempty"`
 	Ready         bool   `protobuf:"varint,2,opt,name=ready,proto3" json:"ready,omitempty"`
 	Watch         string `protobuf:"bytes,3,opt,name=watch,proto3" json:"watch,omitempty"`
@@ -21356,7 +21234,7 @@ func (x *BrowserStood) GetWatch() string {
 	return ""
 }
 
-// Whether it holds a live page for the task, never opening one
+// Checks whether a live page exists for the task without opening one.
 type BrowserHas struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Task          string                 `protobuf:"bytes,1,opt,name=task,proto3" json:"task,omitempty"`
@@ -21401,7 +21279,7 @@ func (x *BrowserHas) GetTask() string {
 	return ""
 }
 
-// Runs the script on the task's page. Secret says the script carries a secret, such as a saved password it fills
+// Evaluates JavaScript on the task's page; secret=true indicates the script contains sensitive values such as autofilled passwords.
 type BrowserEvaluate struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Task          string                 `protobuf:"bytes,1,opt,name=task,proto3" json:"task,omitempty"`
@@ -21462,7 +21340,7 @@ func (x *BrowserEvaluate) GetSecret() bool {
 	return false
 }
 
-// Value of a script as JSON
+// Script evaluation result serialized as JSON.
 type BrowserValue struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Json          []byte                 `protobuf:"bytes,1,opt,name=json,proto3" json:"json,omitempty"`
@@ -21507,7 +21385,7 @@ func (x *BrowserValue) GetJson() []byte {
 	return nil
 }
 
-// Asks for what it left open on its service that outlives icebath, for an uninstall
+// Lists orphaned remote browser sessions for cleanup during uninstall.
 type BrowserLeft struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -21588,7 +21466,7 @@ func (x *BrowserLeftovers) GetLeftovers() []*BrowserLeftover {
 	return nil
 }
 
-// One browser left open: what BrowserRemove closes it by, what it is and where
+// Orphaned browser session metadata.
 type BrowserLeftover struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
@@ -21693,21 +21571,17 @@ func (x *BrowserRemove) GetId() string {
 	return ""
 }
 
-// Way the agent's subagents run, picked as the profile's delegation method as icebath's own are: for each task it names where the
-// subagent runs, a model, a provider or a profile of icebath, or it runs the subagent its own way, such as on another agent program or a
-// fleet of machines, its turns carried over these calls. Asked DelegationRoute, answered DelegationPlace. DelegationTurn, answered
-// DelegationStarted. DelegationFollow, answered DelegationEvents. DelegationCompact, answered Text. And DelegationStop, answered with
-// nothing
+// Custom subagent delegation backend. Routes tasks via DelegationRoute or executes turns directly via DelegationTurn/Follow/Compact/Stop.
 type DelegationProvider struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Value of the delegation method setting that picks it, in lower case, what a user calls it, and a line describing it in pickers
+	// Config value for delegation method, UI display title, and picker summary.
 	Name    string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Title   string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	Summary string `protobuf:"bytes,3,opt,name=summary,proto3" json:"summary,omitempty"`
-	// What it adds to the description of delegate_task, and the parameters it adds to each task, each with the JSON schema of its value
+	// Extra guidance and per-task JSON Schema parameters added to delegate_task.
 	Description string                 `protobuf:"bytes,4,opt,name=description,proto3" json:"description,omitempty"`
 	Parameters  []*DelegationParameter `protobuf:"bytes,5,rep,name=parameters,proto3" json:"parameters,omitempty"`
-	// Variables it needs set before it can run
+	// Required environment or config variables before use.
 	Needs         []string `protobuf:"bytes,6,rep,name=needs,proto3" json:"needs,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -21837,8 +21711,7 @@ func (x *DelegationParameter) GetSchema() *structpb.Struct {
 	return nil
 }
 
-// Where the subagent of one task runs: the place of the task in its call, what it is to do, what it is told, and the values the model gave
-// the parameters
+// Routing query for a delegated task specifying zero-based task index, goal, context, and custom parameter values.
 type DelegationRoute struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Index         int32                  `protobuf:"varint,1,opt,name=index,proto3" json:"index,omitempty"`
@@ -21907,11 +21780,10 @@ func (x *DelegationRoute) GetParams() *structpb.Struct {
 	return nil
 }
 
-// Where a subagent runs, every field left empty taking what the agent that delegated runs on
+// Resolved execution target for a delegated task (empty fields inherit from the parent agent).
 type DelegationPlace struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Model and provider of the profile, an address of its own with its key and request format, fields added to every request, how hard it
-	// thinks, its speed tier, and the models it falls back to, each provider:model
+	// Model/provider overrides, endpoint config, body overrides, reasoning effort, speed tier, and fallback list ("provider:model").
 	Model     string           `protobuf:"bytes,1,opt,name=model,proto3" json:"model,omitempty"`
 	Provider  string           `protobuf:"bytes,2,opt,name=provider,proto3" json:"provider,omitempty"`
 	BaseUrl   string           `protobuf:"bytes,3,opt,name=base_url,json=baseUrl,proto3" json:"base_url,omitempty"`
@@ -21921,17 +21793,16 @@ type DelegationPlace struct {
 	Effort    string           `protobuf:"bytes,7,opt,name=effort,proto3" json:"effort,omitempty"`
 	Tier      string           `protobuf:"bytes,8,opt,name=tier,proto3" json:"tier,omitempty"`
 	Fallbacks []string         `protobuf:"bytes,9,rep,name=fallbacks,proto3" json:"fallbacks,omitempty"`
-	// Profile whose own main model, keys and fallbacks it runs on
+	// Target profile supplying primary model, credentials, and fallbacks.
 	Profile string `protobuf:"bytes,10,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Name of the route in the results
+	// Route display label in delegation results.
 	Label string `protobuf:"bytes,11,opt,name=label,proto3" json:"label,omitempty"`
-	// Program of this computer that answers for the subagent over the Agent Client Protocol, and its arguments, taken from an extension that
-	// runs as a program alone
+	// Local ACP executable and arguments for program-backed subagents.
 	Command string   `protobuf:"bytes,12,opt,name=command,proto3" json:"command,omitempty"`
 	Args    []string `protobuf:"bytes,13,rep,name=args,proto3" json:"args,omitempty"`
-	// The extension runs the subagent itself, its turns asked of it with DelegationTurn
+	// True if the extension executes turns directly via DelegationTurn.
 	Runs bool `protobuf:"varint,14,opt,name=runs,proto3" json:"runs,omitempty"`
-	// Why the task was refused, its siblings still started. Empty when it was not
+	// Rejection reason for this task (other tasks still start), or empty if accepted.
 	Refused       string `protobuf:"bytes,15,opt,name=refused,proto3" json:"refused,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -22072,18 +21943,17 @@ func (x *DelegationPlace) GetRefused() string {
 	return ""
 }
 
-// One turn of a subagent the extension runs itself: the conversation of the subagent's session so far, the newest last, which a runner
-// that keeps it by session reads from its last message on
+// Executes one turn of an extension-managed subagent with chronological session messages (stateful runners can read only trailing new messages).
 type DelegationTurn struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Name of the route of the extension's own that the subagent runs on, as DelegationPlace named it by its label
+	// Route label from DelegationPlace.
 	Route    string        `protobuf:"bytes,1,opt,name=route,proto3" json:"route,omitempty"`
 	Session  string        `protobuf:"bytes,2,opt,name=session,proto3" json:"session,omitempty"`
 	Model    string        `protobuf:"bytes,3,opt,name=model,proto3" json:"model,omitempty"`
 	Messages []*v1.Message `protobuf:"bytes,4,rep,name=messages,proto3" json:"messages,omitempty"`
-	// Folder of this computer the subagent works in
+	// Host working directory for the subagent.
 	Folder string `protobuf:"bytes,5,opt,name=folder,proto3" json:"folder,omitempty"`
-	// Most tokens the reply may hold, none when zero
+	// Maximum output tokens (0 for unlimited).
 	MaxTokens     int32 `protobuf:"varint,6,opt,name=max_tokens,json=maxTokens,proto3" json:"max_tokens,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -22205,12 +22075,11 @@ func (x *DelegationStarted) GetTurn() string {
 	return ""
 }
 
-// What the turn did since the last ask, handed what the user said meanwhile and the answers to what the turn asked of them, waiting up to
-// wait for something to happen
+// Polls a running subagent turn for events while delivering user guidance and query answers, waiting up to `wait`.
 type DelegationFollow struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Turn  string                 `protobuf:"bytes,1,opt,name=turn,proto3" json:"turn,omitempty"`
-	// Guidance the user sent since the last ask, each text as the subagent reads it
+	// New user guidance messages sent since the previous poll.
 	Guidance      []string             `protobuf:"bytes,2,rep,name=guidance,proto3" json:"guidance,omitempty"`
 	Answers       []*DelegationAnswer  `protobuf:"bytes,3,rep,name=answers,proto3" json:"answers,omitempty"`
 	Wait          *durationpb.Duration `protobuf:"bytes,4,opt,name=wait,proto3" json:"wait,omitempty"`
@@ -22279,15 +22148,15 @@ func (x *DelegationFollow) GetWait() *durationpb.Duration {
 type DelegationEvents struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Events []*DelegationEvent     `protobuf:"bytes,1,rep,name=events,proto3" json:"events,omitempty"`
-	// What the turn asks of the user, answered with the next DelegationFollow
+	// Interactive approval or question prompts answered in the next DelegationFollow.
 	Queries []*DelegationQuery `protobuf:"bytes,2,rep,name=queries,proto3" json:"queries,omitempty"`
-	// The turn ended: its answer, the tokens it took and the model that served it, or why it failed
+	// Completion flag, final answer, token usage, serving model, and error message.
 	Done    bool             `protobuf:"varint,3,opt,name=done,proto3" json:"done,omitempty"`
 	Answer  string           `protobuf:"bytes,4,opt,name=answer,proto3" json:"answer,omitempty"`
 	Usage   *DelegationUsage `protobuf:"bytes,5,opt,name=usage,proto3" json:"usage,omitempty"`
 	Model   string           `protobuf:"bytes,6,opt,name=model,proto3" json:"model,omitempty"`
 	Failure string           `protobuf:"bytes,7,opt,name=failure,proto3" json:"failure,omitempty"`
-	// The turn's own conversation was compacted on its own while it ran
+	// True if the subagent performed internal compaction during this turn.
 	Compacted     bool `protobuf:"varint,8,opt,name=compacted,proto3" json:"compacted,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -22379,8 +22248,7 @@ func (x *DelegationEvents) GetCompacted() bool {
 	return false
 }
 
-// One thing the turn did: text of its answer as it is written, its thinking, a step it took, such as a command it ran with what came of
-// it, a line of what a step does now, or what it is doing, which shows it is alive
+// Incremental subagent turn event (streamed text, reasoning, tool step, step progress line, or heartbeat activity).
 type DelegationEvent struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Text          string                 `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
@@ -22457,7 +22325,7 @@ func (x *DelegationEvent) GetActivity() string {
 	return ""
 }
 
-// A step: the tool it called with its arguments as JSON, as it began, and its result once it ended, failed or not
+// Subagent tool call lifecycle event (arguments serialized as JSON).
 type DelegationStep struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
@@ -22542,7 +22410,7 @@ func (x *DelegationStep) GetFailed() bool {
 	return false
 }
 
-// What the step of the id does now, such as the last line a command printed
+// Live progress line for an active tool step (e.g., latest command output line).
 type DelegationProgress struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Step          string                 `protobuf:"bytes,1,opt,name=step,proto3" json:"step,omitempty"`
@@ -22603,16 +22471,16 @@ func (x *DelegationProgress) GetText() string {
 	return ""
 }
 
-// What the turn asks of the user: leave for an action, or answers to questions
+// Interactive approval request or user question raised by a subagent turn.
 type DelegationQuery struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// An action: the name a lasting answer is remembered under, what it is, what would run or change, and the changes to files it makes
+	// Approval metadata: persistence key, description, target command/resource, and file diffs.
 	Key         string            `protobuf:"bytes,2,opt,name=key,proto3" json:"key,omitempty"`
 	Description string            `protobuf:"bytes,3,opt,name=description,proto3" json:"description,omitempty"`
 	Target      string            `protobuf:"bytes,4,opt,name=target,proto3" json:"target,omitempty"`
 	Edits       []*DelegationEdit `protobuf:"bytes,5,rep,name=edits,proto3" json:"edits,omitempty"`
-	// Questions, each with its choices, none for an open one
+	// User questions with optional predefined choices (empty choices indicates free-form input).
 	Questions     []*DelegationQuestion `protobuf:"bytes,6,rep,name=questions,proto3" json:"questions,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -22690,7 +22558,7 @@ func (x *DelegationQuery) GetQuestions() []*DelegationQuestion {
 	return nil
 }
 
-// A change to a file an action makes: what it holds before, none for a file not there, and what it would hold, none for one that goes
+// File modification preview (before/after are unset when creating or deleting a file, respectively).
 type DelegationEdit struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
@@ -22838,10 +22706,10 @@ func (x *DelegationQuestion) GetSecret() bool {
 type DelegationAnswer struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// The action may go ahead. Why it may not, as the subagent reads it, when it may not
+	// Approval decision and subagent-facing refusal reason when denied.
 	Allowed bool   `protobuf:"varint,2,opt,name=allowed,proto3" json:"allowed,omitempty"`
 	Refusal string `protobuf:"bytes,3,opt,name=refusal,proto3" json:"refusal,omitempty"`
-	// The answers to the questions by the id of each, none for one skipped
+	// Selected answers keyed by question ID (omitted for skipped questions).
 	Picks         map[string]*DelegationPicks `protobuf:"bytes,4,rep,name=picks,proto3" json:"picks,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -23025,7 +22893,7 @@ func (x *DelegationUsage) GetReasoning() int64 {
 	return 0
 }
 
-// Stops the turn, and the work of the subagent with it
+// Cancels an active subagent turn.
 type DelegationStop struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Turn          string                 `protobuf:"bytes,1,opt,name=turn,proto3" json:"turn,omitempty"`
@@ -23070,7 +22938,7 @@ func (x *DelegationStop) GetTurn() string {
 	return ""
 }
 
-// Compacts the conversation the extension keeps for the subagent's session, answered with what came of it in a sentence
+// Compacts the extension-managed conversation for a subagent session, returning a short summary sentence.
 type DelegationCompact struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Route         string                 `protobuf:"bytes,1,opt,name=route,proto3" json:"route,omitempty"`
@@ -23123,13 +22991,10 @@ func (x *DelegationCompact) GetSession() string {
 	return ""
 }
 
-// Way approval prompts reach a person and their answers come back, such as a push notification, a pager or a company's approval system,
-// picked as the channel of approvals. Asked ApprovalPresent, answered ApprovalAnswer at once, its choice empty while nobody answered;
-// ApprovalPoll until the answer has a choice, the prompt's deadline passes or icebath takes it back. And ApprovalSettled, answered with
-// nothing, as icebath takes back a prompt the extension did not answer
+// External approval prompt transport (e.g., push notification or pager). Uses ApprovalPresent, ApprovalPoll, and ApprovalSettled.
 type ApprovalTransport struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Value of the channel setting that picks it, in lower case, what a user calls it, and what it is, for the picker
+	// Config value for approval channel, UI display title, and picker summary.
 	Name          string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Title         string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	About         string `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
@@ -23188,28 +23053,28 @@ func (x *ApprovalTransport) GetAbout() string {
 	return ""
 }
 
-// A prompt to show a person, with everything the window shows of it. An answer counts only bound to its id and digest
+// Approval prompt payload; submitted answers must match both `id` and `digest`.
 type ApprovalPresent struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Id     string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Digest string                 `protobuf:"bytes,2,opt,name=digest,proto3" json:"digest,omitempty"`
-	// Heading of a prompt that is no approval of a command, empty for the usual one. What would run or change. What it was flagged as
+	// Optional non-command prompt heading, command/action text, and risk reason.
 	Title       string `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
 	Command     string `protobuf:"bytes,4,opt,name=command,proto3" json:"command,omitempty"`
 	Description string `protobuf:"bytes,5,opt,name=description,proto3" json:"description,omitempty"`
-	// Names a lasting answer is remembered under
+	// Keys under which persistent allowlist decisions are stored.
 	Keys []string `protobuf:"bytes,6,rep,name=keys,proto3" json:"keys,omitempty"`
-	// commands, code or actions
+	// Action category: "commands", "code", or "actions".
 	Kind string `protobuf:"bytes,7,opt,name=kind,proto3" json:"kind,omitempty"`
-	// Answers it takes, deny last, each with the words shown for it
+	// Valid choices ordered with deny last.
 	Choices []*ApprovalChoice `protobuf:"bytes,8,rep,name=choices,proto3" json:"choices,omitempty"`
-	// When it stops waiting and counts as denied, in milliseconds since 1970
+	// Expiration timestamp in Unix ms after which the request auto-denies.
 	Deadline int64 `protobuf:"varint,9,opt,name=deadline,proto3" json:"deadline,omitempty"`
-	// The smart reviewer judged it dangerous, so allowing it overrides that verdict
+	// True if flagged by the smart reviewer so allowing overrides that denial.
 	SmartDenied bool `protobuf:"varint,10,opt,name=smart_denied,json=smartDenied,proto3" json:"smart_denied,omitempty"`
-	// edits lists the action's file changes. It is empty when the action does not change any file.
+	// File changes associated with the action; empty if no files are modified.
 	Edits []*ApprovalEdit `protobuf:"bytes,11,rep,name=edits,proto3" json:"edits,omitempty"`
-	// Session it is asked in, its profile, and where the session runs, such as tui or telegram
+	// Originating session ID, profile, and surface (e.g., "tui", "telegram").
 	Session       string `protobuf:"bytes,12,opt,name=session,proto3" json:"session,omitempty"`
 	Profile       string `protobuf:"bytes,13,opt,name=profile,proto3" json:"profile,omitempty"`
 	Source        string `protobuf:"bytes,14,opt,name=source,proto3" json:"source,omitempty"`
@@ -23397,7 +23262,7 @@ func (x *ApprovalChoice) GetLabel() string {
 	return ""
 }
 
-// A change to a file an action makes: what it holds before, none for a file not there, and what it would hold, none for one that goes
+// File modification preview (before/after are unset when creating or deleting a file, respectively).
 type ApprovalEdit struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
@@ -23458,8 +23323,7 @@ func (x *ApprovalEdit) GetAfter() string {
 	return ""
 }
 
-// What a user answered, bound to the prompt by its id and digest: one of its choices, empty while nobody answered, who answered as the
-// extension knows them, and what they said denying it
+// User approval response bound to prompt `id` and `digest` (`choice` is empty while pending).
 type ApprovalAnswer struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
@@ -23536,11 +23400,11 @@ func (x *ApprovalAnswer) GetReason() string {
 	return ""
 }
 
-// Asks for the answer to a prompt the extension shows, answered ApprovalAnswer once a user answered or the wait ran out
+// Polls for a user answer to a presented approval prompt.
 type ApprovalPoll struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// Longest the extension waits for an answer before it answers without one, in milliseconds
+	// Maximum wait duration in milliseconds before returning an empty choice.
 	Wait          int64 `protobuf:"varint,2,opt,name=wait,proto3" json:"wait,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -23590,12 +23454,11 @@ func (x *ApprovalPoll) GetWait() int64 {
 	return 0
 }
 
-// What became of a prompt the extension showed and did not answer, so it takes back what it showed: answered elsewhere first, with the
-// answer and where it was given, expired, or withdrawn as the turn stopped
+// Notification that an approval prompt was resolved externally, expired, or withdrawn so the extension can dismiss its UI.
 type ApprovalSettled struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// elsewhere, expired or withdrawn
+	// Resolution cause: "elsewhere", "expired", or "withdrawn".
 	How           string `protobuf:"bytes,2,opt,name=how,proto3" json:"how,omitempty"`
 	Choice        string `protobuf:"bytes,3,opt,name=choice,proto3" json:"choice,omitempty"`
 	Where         string `protobuf:"bytes,4,opt,name=where,proto3" json:"where,omitempty"`
@@ -23661,29 +23524,25 @@ func (x *ApprovalSettled) GetWhere() string {
 	return ""
 }
 
-// Side job of the extension that runs on a helper model of the profile, its settings under Helper models as icebath's own jobs have them:
-// provider, model, effort, time limit, fallbacks and the rest. Asked nothing: the extension runs it with RunTask
+// Extension-defined auxiliary LLM task configured under auxiliary.<name> settings and invoked via RunTask.
 type AuxiliaryTask struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Name its settings are kept under, auxiliary.<name>: lower case letters, digits, dashes and underscores, and no name of icebath's own
-	// jobs or of another extension's
+	// Unique task key suffix under auxiliary.<name> (lowercase letters, digits, dashes, underscores).
 	Name  string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	About string `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
-	// Place of its settings among the helper models, lowest first. After icebath's own when zero
+	// Sort position in Helper models settings (lowest first; 0 places after built-in tasks).
 	Order int32 `protobuf:"varint,4,opt,name=order,proto3" json:"order,omitempty"`
-	// How long a call may go without output when its time limit is not set, 30 seconds when unset. And the least a call gets whatever the
-	// limit says
+	// Inactivity stream timeout (defaults to 30s) and enforced minimum timeout floor.
 	Timeout    *durationpb.Duration `protobuf:"bytes,5,opt,name=timeout,proto3" json:"timeout,omitempty"`
 	MinTimeout *durationpb.Duration `protobuf:"bytes,6,opt,name=min_timeout,json=minTimeout,proto3" json:"min_timeout,omitempty"`
-	// Helper job whose settings it takes for those it leaves unset, one of icebath's or another of the extension's
+	// Parent auxiliary task name to inherit unset settings from.
 	Inherit string `protobuf:"bytes,7,opt,name=inherit,proto3" json:"inherit,omitempty"`
-	// It needs a model that sees images
+	// True if a vision-capable model is required.
 	Vision bool `protobuf:"varint,8,opt,name=vision,proto3" json:"vision,omitempty"`
-	// A call that used its whole time falls back at once rather than trying the same provider again
+	// True if a timeout triggers immediate fallback instead of retrying the same provider.
 	Critical bool `protobuf:"varint,9,opt,name=critical,proto3" json:"critical,omitempty"`
-	// What its settings hold until the user sets them: how hard the model thinks (none, low, medium or high), a provider of the profile
-	// by name, one of its models, and request fields as they are sent
+	// Default settings until overridden: reasoning effort ("none", "low", "medium", "high"), provider, model, and extra body fields.
 	Effort        string           `protobuf:"bytes,10,opt,name=effort,proto3" json:"effort,omitempty"`
 	Provider      string           `protobuf:"bytes,11,opt,name=provider,proto3" json:"provider,omitempty"`
 	Model         string           `protobuf:"bytes,12,opt,name=model,proto3" json:"model,omitempty"`
@@ -23813,23 +23672,22 @@ func (x *AuxiliaryTask) GetExtra() *structpb.Struct {
 	return nil
 }
 
-// Runs a helper job of the extension: one it registered, by its name or its key, or icebath's job of questions of extensions when empty.
-// For a manifest whose requests name models. Asked as an Ask, answered with TaskAnswer
+// Invokes a registered auxiliary task by name/key (or icebath's default extension helper task when empty), returning TaskAnswer.
 type RunTask struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Task  string                 `protobuf:"bytes,1,opt,name=task,proto3" json:"task,omitempty"`
-	// Session of the profile the call is for, whose usage counts it. None for a call of the extension's own
+	// Target session ID for usage accounting, or empty for extension-level calls.
 	Session  string         `protobuf:"bytes,2,opt,name=session,proto3" json:"session,omitempty"`
 	Messages []*TaskMessage `protobuf:"bytes,3,rep,name=messages,proto3" json:"messages,omitempty"`
-	// Most tokens of the answer, the model's own cap when unset
+	// Output token limit; uses model default when 0.
 	MaxTokens int32 `protobuf:"varint,4,opt,name=max_tokens,json=maxTokens,proto3" json:"max_tokens,omitempty"`
-	// How varied the answer is, from 0, the model's own when unset
+	// Sampling temperature (from 0.0); uses model default when unset.
 	Temperature *float64 `protobuf:"fixed64,5,opt,name=temperature,proto3,oneof" json:"temperature,omitempty"`
-	// JSON schema the answer follows, a structured answer. Text when unset
+	// Optional JSON Schema for structured output; unset returns free-form text.
 	Schema *structpb.Struct `protobuf:"bytes,6,opt,name=schema,proto3" json:"schema,omitempty"`
-	// How hard the model thinks over the job's own effort, such as none for an answer at once
+	// Reasoning effort override (e.g., "none" for immediate output).
 	Effort *string `protobuf:"bytes,7,opt,name=effort,proto3,oneof" json:"effort,omitempty"`
-	// Longest the call may take, 2 minutes when unset and 10 at most
+	// Request timeout (defaults to 2m when unset; capped at 10m).
 	Timeout       *durationpb.Duration `protobuf:"bytes,8,opt,name=timeout,proto3" json:"timeout,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -23921,7 +23779,7 @@ func (x *RunTask) GetTimeout() *durationpb.Duration {
 	return nil
 }
 
-// One message of a call: who says it, system, user or assistant. What it says, and the pictures it is about
+// Chat message in an auxiliary task call ("system", "user", or "assistant") with optional images.
 type TaskMessage struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Role          string                 `protobuf:"bytes,1,opt,name=role,proto3" json:"role,omitempty"`
@@ -23982,7 +23840,7 @@ func (x *TaskMessage) GetImages() []*TaskImage {
 	return nil
 }
 
-// A picture of a message: its type, such as image/png, and its bytes
+// Image attachment with MIME type (e.g., "image/png") and raw bytes.
 type TaskImage struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Mime          string                 `protobuf:"bytes,1,opt,name=mime,proto3" json:"mime,omitempty"`
@@ -24035,18 +23893,18 @@ func (x *TaskImage) GetData() []byte {
 	return nil
 }
 
-// What a helper job answered, the provider and model that answered it, and what it took
+// Auxiliary task completion response with model metadata and usage.
 type TaskAnswer struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Text  string                 `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
-	// Why the model stopped, such as stop, or length for an answer cut at its cap
+	// Stop reason (e.g., "stop", "length").
 	Finish   string     `protobuf:"bytes,2,opt,name=finish,proto3" json:"finish,omitempty"`
 	Provider string     `protobuf:"bytes,3,opt,name=provider,proto3" json:"provider,omitempty"`
 	Model    string     `protobuf:"bytes,4,opt,name=model,proto3" json:"model,omitempty"`
 	Usage    *TaskUsage `protobuf:"bytes,5,opt,name=usage,proto3" json:"usage,omitempty"`
-	// Dollars the answer cost, where the price of its model is known
+	// USD cost when model pricing is known.
 	Cost *float64 `protobuf:"fixed64,6,opt,name=cost,proto3,oneof" json:"cost,omitempty"`
-	// Why the route tried first failed before another answered, empty when the first answered
+	// Primary route failure reason if fallback was used, or empty if primary succeeded.
 	FellBack      string `protobuf:"bytes,7,opt,name=fell_back,json=fellBack,proto3" json:"fell_back,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -24131,8 +23989,7 @@ func (x *TaskAnswer) GetFellBack() string {
 	return ""
 }
 
-// Tokens a call took: those it was sent, those of them read from or written to the provider's cache, those it answered with, and those of
-// the answer the model thought with
+// Token usage counts for an auxiliary task call.
 type TaskUsage struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Input         int64                  `protobuf:"varint,1,opt,name=input,proto3" json:"input,omitempty"`
@@ -24209,18 +24066,14 @@ func (x *TaskUsage) GetReasoning() int64 {
 	return 0
 }
 
-// Scheduler outside icebath that decides when the jobs of the profile run, such as a service of triggers, picked by name as Scheduler
-// under Jobs. Asked ClockStart, answered ClockStarted. Then ClockPoll of the handle, answered ClockFires, over and over while it decides,
-// and ClockStop of the handle as it stops, answered with nothing. With mirrors, ClockJobs each time the jobs changed. With registers,
-// ClockRegister before a job is saved, a refusal refusing the save. With recovers, ClockRecover as it starts, answered ClockRecovered; and
-// with checks, ClockCheck before it starts, answered Ready
+// External cron job scheduler selected under Jobs > Scheduler. Uses ClockStart/Poll/Stop and optional ClockJobs/Register/Recover/Check.
 type CronScheduler struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// As Scheduler names it, and as a user knows it
+	// Config identifier and UI display title/summary.
 	Name  string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	About string `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
-	// Variables it needs set before it can decide
+	// Required environment or config variables before scheduling.
 	Needs         []string `protobuf:"bytes,4,rep,name=needs,proto3" json:"needs,omitempty"`
 	Mirrors       bool     `protobuf:"varint,5,opt,name=mirrors,proto3" json:"mirrors,omitempty"`
 	Registers     bool     `protobuf:"varint,6,opt,name=registers,proto3" json:"registers,omitempty"`
@@ -24316,18 +24169,17 @@ func (x *CronScheduler) GetChecks() bool {
 	return false
 }
 
-// One job as a scheduler is told of it
+// Scheduled job metadata passed to external schedulers.
 type ClockJob struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Name  string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	// How its schedule is written: cron, interval or once, with the expression, the length between runs or the time of its one run; the
-	// schedule as a user reads it, and the zone it is read in, the profile's when empty
+	// Schedule type ("cron", "interval", "once"), raw expression, human-readable schedule, and IANA time zone (defaults to profile zone).
 	Kind     string `protobuf:"bytes,3,opt,name=kind,proto3" json:"kind,omitempty"`
 	Expr     string `protobuf:"bytes,4,opt,name=expr,proto3" json:"expr,omitempty"`
 	Schedule string `protobuf:"bytes,5,opt,name=schedule,proto3" json:"schedule,omitempty"`
 	Zone     string `protobuf:"bytes,6,opt,name=zone,proto3" json:"zone,omitempty"`
-	// When it runs next, in milliseconds since 1970, 0 for none. And whether it runs at all, false for one paused or done
+	// Next scheduled fire time in Unix ms (0 if none) and active enabled flag.
 	Next          int64 `protobuf:"varint,7,opt,name=next,proto3" json:"next,omitempty"`
 	On            bool  `protobuf:"varint,8,opt,name=on,proto3" json:"on,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -24420,7 +24272,7 @@ func (x *ClockJob) GetOn() bool {
 	return false
 }
 
-// Starts deciding for the profile, with its jobs as they stand
+// Starts scheduling for the profile with its current job list.
 type ClockStart struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Jobs          []*ClockJob            `protobuf:"bytes,1,rep,name=jobs,proto3" json:"jobs,omitempty"`
@@ -24509,7 +24361,7 @@ func (x *ClockStarted) GetHandle() string {
 	return ""
 }
 
-// Asks which jobs to fire now, telling what came of the fires asked for since the last ask
+// Polls for jobs due to fire, reporting outcomes of triggers requested since the previous poll.
 type ClockPoll struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Handle        string                 `protobuf:"bytes,1,opt,name=handle,proto3" json:"handle,omitempty"`
@@ -24562,14 +24414,13 @@ func (x *ClockPoll) GetTold() []*ClockTold {
 	return nil
 }
 
-// What came of one fire the scheduler asked for: claimed and running, or why not, such as another claim holding it, its occurrence fired
-// already, it not being due, or it being gone
+// Execution outcome for a requested job trigger (fired or rejection reason).
 type ClockTold struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Job   string                 `protobuf:"bytes,1,opt,name=job,proto3" json:"job,omitempty"`
 	Fired bool                   `protobuf:"varint,2,opt,name=fired,proto3" json:"fired,omitempty"`
 	Why   string                 `protobuf:"bytes,3,opt,name=why,proto3" json:"why,omitempty"`
-	// Occurrence of its schedule it fired, in milliseconds since 1970, 0 for one fired by hand
+	// Scheduled occurrence timestamp in Unix ms (0 for manual triggers).
 	At            int64 `protobuf:"varint,4,opt,name=at,proto3" json:"at,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -24633,7 +24484,7 @@ func (x *ClockTold) GetAt() int64 {
 	return 0
 }
 
-// Jobs to fire now, how long to wait before asking again, at once when unset, and with lost why the scheduler can't go on
+// Batch of job triggers to fire now, polling delay (immediate when unset), and fatal scheduler loss reason.
 type ClockFires struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Fires         []*ClockFire           `protobuf:"bytes,1,rep,name=fires,proto3" json:"fires,omitempty"`
@@ -24694,7 +24545,7 @@ func (x *ClockFires) GetLost() string {
 	return ""
 }
 
-// One fire of a job: the occurrence due now, any time with manual, and a job paused or done too with force
+// Trigger directive for a job (manual allows off-schedule triggers; force includes paused/completed jobs).
 type ClockFire struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Job           string                 `protobuf:"bytes,1,opt,name=job,proto3" json:"job,omitempty"`
@@ -24799,7 +24650,7 @@ func (x *ClockStop) GetHandle() string {
 	return ""
 }
 
-// The jobs changed, the whole set again, for the start of the handle
+// Pushes the complete updated job list to a mirroring scheduler.
 type ClockJobs struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Handle        string                 `protobuf:"bytes,1,opt,name=handle,proto3" json:"handle,omitempty"`
@@ -24852,7 +24703,7 @@ func (x *ClockJobs) GetJobs() []*ClockJob {
 	return nil
 }
 
-// A job about to be saved
+// Pre-save validation hook for a job about to be persisted.
 type ClockRegister struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Job           *ClockJob              `protobuf:"bytes,1,opt,name=job,proto3" json:"job,omitempty"`
@@ -24897,7 +24748,7 @@ func (x *ClockRegister) GetJob() *ClockJob {
 	return nil
 }
 
-// Closes what fires a process that ended left half done
+// Cleans up incomplete trigger state left by an abruptly terminated process.
 type ClockRecover struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -24978,7 +24829,7 @@ func (x *ClockRecovered) GetCount() int32 {
 	return 0
 }
 
-// Whether the scheduler can decide now, a check that costs nothing
+// Lightweight readiness check verifying whether the scheduler can operate.
 type ClockCheck struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -25015,33 +24866,26 @@ func (*ClockCheck) Descriptor() ([]byte, []int) {
 	return file_icebath_extensions_protocol_v1_kinds_proto_rawDescGZIP(), []int{351}
 }
 
-// Middleware that stands in the path of the requests to the model and of the tool calls of the sessions of the profile: it reads each and
-// may change it, refuse it or answer it in its place, and reads and may change what comes back. As what it takes says, asked
-// MiddlewareRequest before a request goes out, answered MiddlewareChange. MiddlewareAnswer with the whole answer of a request that is not
-// streamed, answered MiddlewareChange. MiddlewarePieces with the pieces of a streamed answer as they come, answered MiddlewarePieces with
-// those that go on in their place. MiddlewareTool before a tool call runs, answered MiddlewareToolChange. And MiddlewareResult once it
-// ran, answered MiddlewareResultChange
+// Request/response and tool-call interceptor. Uses MiddlewareRequest, MiddlewareAnswer, MiddlewarePieces, MiddlewareTool, and MiddlewareResult.
 type Middleware struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Title string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	About string                 `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
-	// Place in the chain, lower first. Middlewares of one place go in the order of their extensions' names
+	// Execution priority (ascending; ties break alphabetically by extension name).
 	Order int32 `protobuf:"varint,4,opt,name=order,proto3" json:"order,omitempty"`
-	// It takes the requests to the model, their whole answers, the pieces of their streamed answers, tool calls and their results
+	// Interception hooks enabled by this middleware.
 	Requests bool `protobuf:"varint,5,opt,name=requests,proto3" json:"requests,omitempty"`
 	Answers  bool `protobuf:"varint,6,opt,name=answers,proto3" json:"answers,omitempty"`
 	Streams  bool `protobuf:"varint,7,opt,name=streams,proto3" json:"streams,omitempty"`
 	Tools    bool `protobuf:"varint,8,opt,name=tools,proto3" json:"tools,omitempty"`
 	Results  bool `protobuf:"varint,9,opt,name=results,proto3" json:"results,omitempty"`
-	// Wires of the requests it takes, such as chat_completions or anthropic_messages, every one when none. And the requests of helper
-	// models besides those of the agent's turns
+	// Target wire protocols (e.g., "chat_completions", "anthropic_messages"; empty matches all) and helper-model inclusion flag.
 	Wires   []string `protobuf:"bytes,10,rep,name=wires,proto3" json:"wires,omitempty"`
 	Helpers bool     `protobuf:"varint,11,opt,name=helpers,proto3" json:"helpers,omitempty"`
-	// Longest one ask may take, 5 seconds when unset and 30 at most
+	// Per-call timeout (defaults to 5s when unset; capped at 30s).
 	Timeout *durationpb.Duration `protobuf:"bytes,12,opt,name=timeout,proto3" json:"timeout,omitempty"`
-	// A failure of it, an ask that ran out of time or its extension's code not starting fails the request or the call in words, rather than
-	// letting it go on as the middlewares before it left it
+	// If true, middleware errors or timeouts fail the request/tool call instead of failing open.
 	Closed        bool `protobuf:"varint,13,opt,name=closed,proto3" json:"closed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -25168,17 +25012,17 @@ func (x *Middleware) GetClosed() bool {
 	return false
 }
 
-// One request to the model as it is about to go out
+// Outbound model HTTP request intercepted before dispatch.
 type MiddlewareRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Wire it speaks, the provider and model it goes to, and the session, the turn and the helper task it is for, empty for none
+	// Wire protocol, target provider/model, and originating session/turn/helper task IDs.
 	Wire     string `protobuf:"bytes,1,opt,name=wire,proto3" json:"wire,omitempty"`
 	Provider string `protobuf:"bytes,2,opt,name=provider,proto3" json:"provider,omitempty"`
 	Model    string `protobuf:"bytes,3,opt,name=model,proto3" json:"model,omitempty"`
 	Session  string `protobuf:"bytes,4,opt,name=session,proto3" json:"session,omitempty"`
 	Turn     string `protobuf:"bytes,5,opt,name=turn,proto3" json:"turn,omitempty"`
 	Helper   string `protobuf:"bytes,6,opt,name=helper,proto3" json:"helper,omitempty"`
-	// Headers it goes with, credentials left out, and its body, JSON as the wire writes it
+	// HTTP headers (credentials omitted) and wire-formatted JSON request body.
 	Headers       map[string]string `protobuf:"bytes,7,rep,name=headers,proto3" json:"headers,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	Body          []byte            `protobuf:"bytes,8,opt,name=body,proto3" json:"body,omitempty"`
 	Stream        bool              `protobuf:"varint,9,opt,name=stream,proto3" json:"stream,omitempty"`
@@ -25279,20 +25123,19 @@ func (x *MiddlewareRequest) GetStream() bool {
 	return false
 }
 
-// What a middleware makes of a request or of an answer, nothing set leaving it as it is
+// Middleware mutation or short-circuit response; empty fields leave the payload unchanged.
 type MiddlewareChange struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Body in its place, JSON as the wire writes it
+	// Replacement wire-formatted JSON body.
 	Body []byte `protobuf:"bytes,1,opt,name=body,proto3" json:"body,omitempty"`
-	// Headers set over its own, credentials and those the client sets itself left out
+	// Header overrides (excluding credentials and client-managed headers).
 	Headers map[string]string `protobuf:"bytes,2,rep,name=headers,proto3" json:"headers,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	// Refuses it in these words: a request is not sent, an answer not read
+	// Rejection error message blocking the request or response.
 	Refuse string `protobuf:"bytes,3,opt,name=refuse,proto3" json:"refuse,omitempty"`
-	// Answers a request in its place, which is not sent: the bytes of the answer as the wire writes it, a stream of it for a streamed
-	// request, with its status, 200 when unset
+	// Synthetic wire-formatted response (or stream) bypassing the upstream request, with HTTP status (defaults to 200).
 	Answer []byte `protobuf:"bytes,4,opt,name=answer,proto3" json:"answer,omitempty"`
 	Status int32  `protobuf:"varint,5,opt,name=status,proto3" json:"status,omitempty"`
-	// Why it changed it, said in the log
+	// Audit log reason for the modification.
 	Reason        string `protobuf:"bytes,6,opt,name=reason,proto3" json:"reason,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -25370,13 +25213,12 @@ func (x *MiddlewareChange) GetReason() string {
 	return ""
 }
 
-// The whole answer of a request that is not streamed, as it came back from a provider that took it. An answer of a failure goes back to
-// the client as it came, so its retries and the words of its failure stay the provider's
+// Non-streaming HTTP response from the provider (error responses bypass middleware to preserve provider retries and messages).
 type MiddlewareAnswer struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Request *MiddlewareRequest     `protobuf:"bytes,1,opt,name=request,proto3" json:"request,omitempty"`
 	Status  int32                  `protobuf:"varint,2,opt,name=status,proto3" json:"status,omitempty"`
-	// Headers of the answer, credentials left out, and its body as the wire writes it
+	// Response headers (credentials omitted) and wire-formatted body.
 	Headers       map[string]string `protobuf:"bytes,3,rep,name=headers,proto3" json:"headers,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	Body          []byte            `protobuf:"bytes,4,opt,name=body,proto3" json:"body,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -25441,8 +25283,7 @@ func (x *MiddlewareAnswer) GetBody() []byte {
 	return nil
 }
 
-// Pieces of a streamed answer as they came, each JSON as the wire carries it, in order, with done once the stream ended. And of the
-// session and turn the request was for
+// Batch of raw JSON chunks from a streaming model response in order, with completion flag.
 type MiddlewarePieces struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Wire          string                 `protobuf:"bytes,1,opt,name=wire,proto3" json:"wire,omitempty"`
@@ -25519,7 +25360,7 @@ func (x *MiddlewarePieces) GetDone() bool {
 	return false
 }
 
-// A tool call about to run, with the arguments it runs on
+// Tool call intercepted before execution.
 type MiddlewareTool struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Tool          string                 `protobuf:"bytes,1,opt,name=tool,proto3" json:"tool,omitempty"`
@@ -25598,9 +25439,9 @@ func (x *MiddlewareTool) GetTurn() string {
 
 type MiddlewareToolChange struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Arguments in place of its own, none to keep them
+	// Replacement arguments; unset preserves original arguments.
 	Args *structpb.Struct `protobuf:"bytes,1,opt,name=args,proto3" json:"args,omitempty"`
-	// The call does not run, and the model is told these words
+	// Blocks tool execution and returns this message to the model.
 	Refuse        string `protobuf:"bytes,2,opt,name=refuse,proto3" json:"refuse,omitempty"`
 	Reason        string `protobuf:"bytes,3,opt,name=reason,proto3" json:"reason,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -25658,7 +25499,7 @@ func (x *MiddlewareToolChange) GetReason() string {
 	return ""
 }
 
-// A tool call that ran, with its result as the model is to read it
+// Completed tool call intercepted before returning the result to the model.
 type MiddlewareResult struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Tool          string                 `protobuf:"bytes,1,opt,name=tool,proto3" json:"tool,omitempty"`
@@ -25737,7 +25578,7 @@ func (x *MiddlewareResult) GetResult() string {
 
 type MiddlewareResultChange struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Result in place of its own, as the model reads it. Unset to keep it
+	// Replacement tool output; unset preserves the original result.
 	Result        *string `protobuf:"bytes,1,opt,name=result,proto3,oneof" json:"result,omitempty"`
 	Reason        string  `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -25788,16 +25629,12 @@ func (x *MiddlewareResultChange) GetReason() string {
 	return ""
 }
 
-// Words for languages icebath speaks, of a folder the code keeps, as the locales folder of a manifest holds them: a folder of YAML catalogs
-// for each language, or one YAML file named for the language, as a profile's own catalogs. Words for a language icebath speaks are taken
-// only for texts icebath carries none for, the extension's own. A language icebath does not speak is taken whole, and is spoken once a
-// person picks it. Words that break the rules of icebath's own catalogs leave their language out, said in the doctor
+// Localization catalog pack containing per-language YAML directories or files; invalid catalogs are skipped and reported by doctor.
 type LocalePack struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Folder of the catalogs, inside the extension's folder or its data folder
+	// Directory path inside the extension directory or data directory.
 	Dir string `protobuf:"bytes,1,opt,name=dir,proto3" json:"dir,omitempty"`
-	// What each language of the pack icebath does not speak calls itself, by its id, and the ids of those written right to left; icebath's
-	// language data says when unset
+	// Native language names and right-to-left language codes for locales not built into icebath.
 	Endonyms      map[string]string `protobuf:"bytes,2,rep,name=endonyms,proto3" json:"endonyms,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	Rtl           []string          `protobuf:"bytes,3,rep,name=rtl,proto3" json:"rtl,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -25855,14 +25692,11 @@ func (x *LocalePack) GetRtl() []string {
 	return nil
 }
 
-// A pattern added to what icebath masks in its logs, its debug reports and what leaves this computer, after what it masks itself, so it
-// only ever masks more. A regular expression of Go's syntax whose matches all start with the same 3 characters or more, at most 256
-// characters long. A match is masked only from 8 to 512 bytes and holding no space. It stays in force while the extension is installed and
-// on, from icebath's start on, through restarts of its code
+// Custom Go regex redaction pattern applied additively to logs, debug reports, and outbound payloads (3+ char literal prefix, <=256 chars, matching 8-512 non-space bytes).
 type RedactionPattern struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Expr  string                 `protobuf:"bytes,1,opt,name=expr,proto3" json:"expr,omitempty"`
-	// What it masks, as a user reads it, such as Key of the build service
+	// Human-readable description of the redacted secret (e.g., "Build service key").
 	Title         string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

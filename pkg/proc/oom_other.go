@@ -2,12 +2,12 @@
 
 package proc
 
-// Counts of the processes the kernel killed for lack of memory, which only Linux keeps: -1 for both, and false
+// OOMKills is unsupported on non-Linux platforms.
 func OOMKills() (group, host int64, ok bool) {
 	return -1, -1, false
 }
 
-// What tells apart the control group whose kills OOMKills counts, which only Linux has: false
+// OOMGroup is unsupported on non-Linux platforms.
 func OOMGroup() (uint64, bool) {
 	return 0, false
 }

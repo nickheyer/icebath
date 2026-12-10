@@ -18,22 +18,20 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// infoLines captures what the store logs at the info level and above while the test runs about a database file in the test's own folders
+// infoLines captures store logs at info level and above during the test.
 func infoLines(t *testing.T) *logCapture {
 	t.Helper()
 	return captureLog(t, zerolog.InfoLevel)
 }
 
-// readerOf returns the readers of the file the store has open
+// readerOf returns the store's reader pool.
 func readerOf(st *store) *sql.DB {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	return st.reader
 }
 
-// Searches hold at most half of the readers of a file: with every search permit out another search waits, and it goes once a permit
-// comes back, however long that takes. A release gives its permit back once however often it is called (upstream
-// test_search_burst_leaves_reads_and_writes_available and test_a_search_waits_for_a_permit_with_no_deadline)
+// Verifies that searches are capped at half the reader pool, block until a permit returns, and release permits idempotently.
 func TestAdmitHoldsAFifthSearchUntilAPermitReturns(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "sessions.db")
@@ -41,7 +39,7 @@ func TestAdmitHoldsAFifthSearchUntilAPermitReturns(t *testing.T) {
 	t.Cleanup(func() { leave(path) })
 	ctx := t.Context()
 	if searchPool != readPool/2 || cap(b.searches) != searchPool {
-		t.Fatalf("searches may hold %d of the %d readers, and the budget has %d permits", searchPool, readPool, cap(b.searches))
+		t.Fatalf("searches may use %d of %d readers, budget has %d permits", searchPool, readPool, cap(b.searches))
 	}
 	releases := make([]func(), searchPool)
 	for i := range releases {
@@ -54,7 +52,7 @@ func TestAdmitHoldsAFifthSearchUntilAPermitReturns(t *testing.T) {
 	ended, cancel := context.WithCancel(ctx)
 	cancel()
 	if release, err := b.admit(ended); !errors.Is(err, context.Canceled) || release != nil {
-		t.Fatalf("a search whose context ended while every permit was out answered %v", err)
+		t.Fatalf("canceled search with exhausted permits returned %v", err)
 	}
 	admitted := make(chan func(), 1)
 	go func() {
@@ -67,22 +65,21 @@ func TestAdmitHoldsAFifthSearchUntilAPermitReturns(t *testing.T) {
 	releases[0]()
 	fifth := <-admitted
 	if fifth == nil {
-		t.Fatal("the waiting search was not admitted once a permit came back")
+		t.Fatal("waiting search was not admitted after a permit was released")
 	}
 	releases[0]()
 	if len(b.searches) != searchPool {
-		t.Errorf("a second release of one permit left %d of the %d permits out, want every one", len(b.searches), searchPool)
+		t.Errorf("second release left %d of %d permits in use, want all", len(b.searches), searchPool)
 	}
 	for _, release := range append(releases[1:], fifth) {
 		release()
 	}
 	if len(b.searches) != 0 {
-		t.Errorf("%d permits are out after every search let go", len(b.searches))
+		t.Errorf("%d permits remain in use after releasing all searches", len(b.searches))
 	}
 }
 
-// A search takes a permit of the file the store has open before it reads, and gives it back once it is done: with every permit out a
-// search whose context ends fails with the context's error, and one with a permit free answers
+// Verifies that Search acquires a permit before reading, returns context error on cancellation, and releases permits on completion.
 func TestSearchWaitsForAPermit(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -101,22 +98,21 @@ func TestSearchWaitsForAPermit(t *testing.T) {
 	ended, cancel := context.WithCancel(ctx)
 	cancel()
 	if _, err := st.Search(ended, request); !errors.Is(err, context.Canceled) {
-		t.Fatalf("a search with every permit out answered %v", err)
+		t.Fatalf("search with exhausted permits returned %v", err)
 	}
 	releases[0]()
 	if _, err := st.Search(ctx, request); err != nil {
 		t.Fatal(err)
 	}
 	if len(b.searches) != searchPool-1 {
-		t.Errorf("%d permits are out after the search, want the %d it did not take", len(b.searches), searchPool-1)
+		t.Errorf("%d permits in use after search, want %d", len(b.searches), searchPool-1)
 	}
 	for _, release := range releases[1:] {
 		release()
 	}
 }
 
-// A read counts on the budget of its file from its start to its end: the reads, how many run at once and the most there were at once.
-// The release that ends a read counts it once however often it is called (upstream _PathReadBudget.note_borrow and note_return)
+// Verifies that borrow tracks active reads, total reads, peak concurrency, and idempotent release calls.
 func TestBorrowCountsTheReadsAndTheirPeak(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -125,7 +121,7 @@ func TestBorrowCountsTheReadsAndTheirPeak(t *testing.T) {
 	b := budgetOf(st.path)
 	before := b.stats()
 	if before.Cap != readPool {
-		t.Fatalf("the budget says the file has %d readers, want %d", before.Cap, readPool)
+		t.Fatalf("budget reports %d readers, want %d", before.Cap, readPool)
 	}
 	var ends []func()
 	for range 3 {
@@ -137,14 +133,14 @@ func TestBorrowCountsTheReadsAndTheirPeak(t *testing.T) {
 	}
 	during := b.stats()
 	if during.Reads != before.Reads+3 || during.InUse != before.InUse+3 || during.Peak < during.InUse {
-		t.Errorf("three reads at once count %+v, from %+v", during, before)
+		t.Errorf("three concurrent reads gave %+v, from %+v", during, before)
 	}
 	for _, done := range ends {
 		done()
 	}
 	after := b.stats()
 	if after.InUse != before.InUse || after.Peak != max(before.Peak, before.InUse+3) {
-		t.Errorf("the reads that ended count %+v, from %+v", after, before)
+		t.Errorf("reads after completion gave %+v, from %+v", after, before)
 	}
 	end, err := b.borrow(ctx, readerOf(st))
 	if err != nil {
@@ -153,13 +149,11 @@ func TestBorrowCountsTheReadsAndTheirPeak(t *testing.T) {
 	end()
 	end()
 	if got := b.stats(); got.InUse != before.InUse || got.Reads != before.Reads+4 {
-		t.Errorf("a read ended twice counts %+v, from %+v", got, before)
+		t.Errorf("double-released read gave %+v, from %+v", got, before)
 	}
 }
 
-// A read that finds every reader held waits for one and counts the wait. One whose context ends first counts as unserved and fails with
-// the context's error, and one that a reader given back serves counts as served (upstream test_a_wait_served_by_a_returned_reader_is_counted
-// and test_a_wait_that_runs_out_and_takes_the_writer_is_counted)
+// Verifies that reads blocking on a full pool count served and unserved waits accurately.
 func TestBorrowCountsTheWaitsForAReader(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -184,12 +178,12 @@ func TestBorrowCountsTheWaitsForAReader(t *testing.T) {
 	ended, cancel := context.WithCancel(ctx)
 	cancel()
 	if _, _, err := st.read(ended); !errors.Is(err, context.Canceled) {
-		t.Fatalf("a read whose context ended while every reader was held answered %v", err)
+		t.Fatalf("canceled read while pool full returned %v", err)
 	}
 	unserved := b.stats()
 	if unserved.Waits != before.Waits+1 || unserved.Unserved != before.Unserved+1 || unserved.Reads != before.Reads ||
 		unserved.InUse != before.InUse {
-		t.Errorf("a read that got no reader counts %+v, from %+v", unserved, before)
+		t.Errorf("unserved read gave %+v, from %+v", unserved, before)
 	}
 	type result struct {
 		done func()
@@ -201,7 +195,7 @@ func TestBorrowCountsTheWaitsForAReader(t *testing.T) {
 		_, done, err := st.read(ctx)
 		results <- result{done, err}
 	}()
-	// The pool counts the request of the read once it waits, and the reader given back then serves it
+	// Wait until the pool registers the blocked request before releasing a connection.
 	for len(results) == 0 && reader.Stats().WaitCount == waiting {
 		runtime.Gosched()
 	}
@@ -216,23 +210,21 @@ func TestBorrowCountsTheWaitsForAReader(t *testing.T) {
 	got := b.stats()
 	if got.Waits != before.Waits+2 || got.Unserved != before.Unserved+1 || got.Reads != before.Reads+1 || got.InUse != before.InUse ||
 		got.Waited < got.Longest {
-		t.Errorf("a read a reader given back served counts %+v, from %+v", got, before)
+		t.Errorf("served wait gave %+v, from %+v", got, before)
 	}
 }
 
-// The log tells how the readers of a file did at most once a minute, and never in the first minute of the file. It says that reads waited
-// for a reader at once, then at most once a minute with the waits since its last line (upstream
-// test_the_stats_line_waits_one_window_after_the_first_read and test_pool_exhaustion_warns_once_per_window_with_a_count)
+// Verifies that pool stats and saturation warnings are logged at most once per minute after the initial window.
 func TestReadPoolLogsAtMostOnceAMinute(t *testing.T) {
 	t.Parallel()
 	out := infoLines(t)
 	path := filepath.Join(t.TempDir(), "sessions.db")
 	b := budgetOf(path)
 	t.Cleanup(func() { leave(path) })
-	const statsLine, waitLine = "Session database read pool", "Every reader of the session database was busy"
+	const statsLine, waitLine = "Session database read pool", "Session database read pool saturated"
 	b.maybeLog()
 	if strings.Contains(out.String(), statsLine) {
-		t.Fatalf("the readers of a new file were logged before a minute passed: %s", out.String())
+		t.Fatalf("new file pool logged before first minute: %s", out.String())
 	}
 	b.mu.Lock()
 	b.logged = time.Now().Add(-poolLogEvery - time.Second)
@@ -240,15 +232,15 @@ func TestReadPoolLogsAtMostOnceAMinute(t *testing.T) {
 	b.maybeLog()
 	b.maybeLog()
 	if got := strings.Count(out.String(), statsLine); got != 1 {
-		t.Fatalf("the readers were logged %d times within a minute, want once: %s", got, out.String())
+		t.Fatalf("pool stats logged %d times within a minute, want 1: %s", got, out.String())
 	}
 	if want := fmt.Sprintf(`"cap":%d`, readPool); !strings.Contains(out.String(), want) {
-		t.Errorf("the line about the readers lacks %s: %s", want, out.String())
+		t.Errorf("pool stats line missing %s: %s", want, out.String())
 	}
 	b.waitedFor(time.Millisecond, true)
 	b.waitedFor(2*time.Millisecond, false)
 	if got := strings.Count(out.String(), waitLine); got != 1 {
-		t.Fatalf("two waits within a minute were logged %d times, want once: %s", got, out.String())
+		t.Fatalf("two waits within a minute logged %d times, want 1: %s", got, out.String())
 	}
 	b.mu.Lock()
 	b.busyLogged = time.Now().Add(-poolLogEvery - time.Second)
@@ -261,15 +253,14 @@ func TestReadPoolLogsAtMostOnceAMinute(t *testing.T) {
 		}
 	}
 	if len(lines) != 2 || !strings.Contains(lines[0], `"waits":1`) || !strings.Contains(lines[1], `"waits":2`) {
-		t.Errorf("the lines about waits do not count the waits since the last line: %q", lines)
+		t.Errorf("wait log lines did not count waits since last line: %q", lines)
 	}
 	if got := b.stats(); got.Waits != 3 || got.Unserved != 1 || got.Waited != 4*time.Millisecond || got.Longest != 2*time.Millisecond {
-		t.Errorf("three waits of 1, 2 and 1 ms, one unserved, count %+v", got)
+		t.Errorf("three waits (1ms, 2ms, 1ms; one unserved) gave %+v", got)
 	}
 }
 
-// The stores of this process that have one database file open share its budget, and the budget goes with the last of them (upstream
-// _read_budget_for and its budget map, which keeps a budget only while a handle on the file lives)
+// Verifies that stores opening the same database file share a budget until the last store closes.
 func TestABudgetIsSharedByTheStoresOfAFile(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -278,7 +269,7 @@ func TestABudgetIsSharedByTheStoresOfAFile(t *testing.T) {
 	storeExec(t, first)(`INSERT INTO state_meta (key, value) VALUES ('k13b-first', '1')`)
 	storeExec(t, second)(`INSERT INTO state_meta (key, value) VALUES ('k13b-second', '1')`)
 	if budgetOf(first.path) != budgetOf(second.path) {
-		t.Fatal("two stores of one file count their reads apart")
+		t.Fatal("two stores on the same file do not share a budget")
 	}
 	key := fsx.Resolved(first.path)
 	stores := func() (int, bool) {
@@ -291,24 +282,23 @@ func TestABudgetIsSharedByTheStoresOfAFile(t *testing.T) {
 		return b.stores, true
 	}
 	if n, ok := stores(); !ok || n != 2 {
-		t.Fatalf("the budget counts %d stores (kept %v), want 2", n, ok)
+		t.Fatalf("budget tracks %d stores (present %v), want 2", n, ok)
 	}
 	if err := first.Close(); err != nil {
 		t.Fatal(err)
 	}
 	if n, ok := stores(); !ok || n != 1 {
-		t.Fatalf("after one store let the file go the budget counts %d stores (kept %v), want 1", n, ok)
+		t.Fatalf("after closing first store, budget tracks %d stores (present %v), want 1", n, ok)
 	}
 	if err := second.Close(); err != nil {
 		t.Fatal(err)
 	}
 	if n, ok := stores(); ok {
-		t.Errorf("the budget stays with %d stores after the last store let the file go", n)
+		t.Errorf("budget remained with %d stores after last store closed", n)
 	}
 }
 
-// Two spellings of one file share its budget. While any store has the file open the budget keeps every spelling resolved as it was, and
-// leave drops the budget and the spellings with the last store
+// Verifies that distinct path spellings for one file share a budget and leave cleans up all cached paths when the last store closes.
 func TestLeaveDropsTheBudgetAfterTheLastStore(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -335,20 +325,20 @@ func TestLeaveDropsTheBudgetAfterTheLastStore(t *testing.T) {
 	enroll(other)
 	shared := budgetOf(path)
 	if budgetOf(other) != shared {
-		t.Fatal("two spellings of one file have a budget each")
+		t.Fatal("two path spellings for one file created separate budgets")
 	}
 	if stores, kept, spellings := look(); stores != 2 || !kept || spellings != 2 {
-		t.Fatalf("two stores of the file left %d stores, kept %v, %d spellings", stores, kept, spellings)
+		t.Fatalf("two stores left %d stores, kept %v, %d spellings", stores, kept, spellings)
 	}
 	leave(path)
 	if stores, kept, spellings := look(); stores != 1 || !kept || spellings != 2 {
-		t.Fatalf("one store left of two leaves %d stores, kept %v, %d spellings", stores, kept, spellings)
+		t.Fatalf("one remaining store left %d stores, kept %v, %d spellings", stores, kept, spellings)
 	}
 	if budgetOf(path) != shared {
-		t.Fatal("the store that let the file go took the budget of the one that has it open")
+		t.Fatal("closing one store dropped the budget while another remained open")
 	}
 	leave(other)
 	if stores, kept, spellings := look(); kept || spellings != 0 {
-		t.Errorf("the last store gone leaves %d stores, kept %v, %d spellings", stores, kept, spellings)
+		t.Errorf("closing last store left %d stores, kept %v, %d spellings", stores, kept, spellings)
 	}
 }

@@ -18,18 +18,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// exitsFile is the file in the logs folder that lists the processes that ended without stopping, and exitsKept is the number of entries
-// the file keeps
+// exitsFile stores recent unexpected process exits, capped at exitsKept entries.
 const (
 	exitsFile = "exits.json"
 	exitsKept = 20
 )
 
-// Classes of how a process ended, worst first: the kernel killed a process of its control group for lack of memory, it ended itself as it
-// neared its memory limit or the startup watchdog ended it while the computer was critically short of memory, the startup watchdog ended
-// it, the kernel killed some process of the computer for lack of memory, it died while the computer was critically short of memory, it
-// died without stopping. None for a process that stopped or ended itself for another reason, and for no server before this process.
-// Unknown for a process that keeps no record
+// Exit classifications ordered from most to least severe.
 const (
 	ExitOOMGroup      = "oom_kill_cgroup"
 	ExitMemoryStarved = "watchdog_memory_starved"
@@ -41,21 +36,19 @@ const (
 	ExitUnknown       = "unknown"
 )
 
-// The classes in the order a gauge lists them
+// ExitClasses lists exit classifications in gauge metric order.
 var ExitClasses = []string{ExitOOMGroup, ExitMemoryStarved, ExitWatchdog, ExitOOMHost, ExitSuspectedOOM, ExitUnclean, ExitNone, ExitUnknown}
 
-// The exit reason diagnostics.ReasonMemory and the level monitoring.PressureCritical as a record holds them, spelled here because both
-// packages import this one
+// Exit reason and pressure level strings mirrored from diagnostics and monitoring to avoid import cycles.
 const (
 	memoryReason  = "memory"
 	criticalLevel = "critical"
 )
 
-// How the server before this process ended, one of ExitClasses, worked out once as the logs opened. nil before that
+// previous stores the computed exit classification for the prior server process once logs open.
 var previous atomic.Pointer[string]
 
-// PreviousExit returns how the newest server of the settings folder that ended before this process started ended, one of ExitClasses. It
-// does not change while the process runs, and it is ExitUnknown in a process that keeps no record
+// PreviousExit returns the exit classification for the most recent server process that ended before this process started.
 func PreviousExit() string {
 	if class := previous.Load(); class != nil {
 		return *class
@@ -63,8 +56,7 @@ func PreviousExit() string {
 	return ExitUnknown
 }
 
-// The counts of kills for lack of memory as this process starts, the control group they count in (proc.OOMKills, proc.OOMGroup), and when
-// they were read
+// kills captures OOM kill counters and cgroup identity at process startup.
 type kills struct {
 	group, host int64
 	cgroup      uint64
@@ -78,13 +70,10 @@ func killsNow() kills {
 	return kills{group: group, host: host, cgroup: cgroup, read: read, at: time.Now()}
 }
 
-// Longest time between the last sample of a process that died and the reading of the counts, within which a kill for lack of memory the
-// counts gained is laid to that death. Past it the kill may be of any process long after
+// oomWindow bounds how long after a process sample an OOM counter increase is attributed to that process.
 const oomWindow = 15 * time.Minute
 
-// exitClass says how the process of a record that ended ended, one of ExitClasses before ExitUnknown. A kill for lack of memory counts
-// for a death without a recorded exit whose record holds a sample of this boot taken at most oomWindow before the counts were read: the
-// count of its control group grew when that group is this process's group, else the count of the computer grew
+// exitClass classifies how a process exited using its exit record and OOM counter changes within oomWindow.
 func exitClass(p running.Process, now kills) string {
 	critical := p.Pressure == criticalLevel
 	watchdog := p.ExitReason == launch.StartupStalled || p.ExitReason == memoryReason
@@ -116,44 +105,40 @@ func exitClass(p running.Process, now kills) string {
 	return ExitNone
 }
 
-// What a class of a death without a recorded exit adds to its report, empty for none
+// memoryWords returns a diagnostic suffix describing OOM evidence for unrecorded exits.
 func memoryWords(class string) string {
 	switch class {
 	case ExitOOMGroup:
-		return ". The system killed a process in its control group for lack of memory after its last check, so it was most likely killed " +
-			"for lack of memory"
+		return ". A process in its cgroup was OOM-killed after its last check, indicating an OOM kill"
 	case ExitOOMHost:
-		return ". The system killed a process on this computer for lack of memory after its last check, which may have been this one"
+		return ". A host process was OOM-killed after its last check, which may have been this process"
 	case ExitSuspectedOOM:
-		return ". This computer was critically short of memory at its last check, so it was most likely killed for lack of memory"
+		return ". Host memory was critical at its last check, indicating a likely OOM kill"
 	}
 	return ""
 }
 
-// Exit describes an icebath process that ended without stopping
+// Exit describes an icebath process that terminated unexpectedly.
 type Exit struct {
 	PID int `json:"pid"`
-	// Purpose is server for icebath server, window for a terminal, or command for a command that ran once
+	// Purpose is "server", "window", or "command".
 	Purpose string `json:"purpose"`
 	Version string `json:"version"`
-	// Profile lists the profiles that its windows used. It is empty for icebath server
+	// Profile lists profiles used by windows in this process, or is empty for servers.
 	Profile string    `json:"profile,omitempty"`
 	Started time.Time `json:"started"`
-	// Found is when another process found that the process was gone without having stopped
+	// Found is when another process detected this process missing without a clean shutdown.
 	Found time.Time `json:"found,omitzero"`
-	// Crashed reports whether the runtime wrote crash.log after the process started. crash.log has the last output from the process
-	// before it died
+	// Crashed reports whether crash.log was written after this process started.
 	Crashed bool `json:"crashed,omitempty"`
-	// Code and Reason give the exit code and reason recorded by the process right before it ended itself, such as launch.RestartExit and
-	// launch.StartupStalled when the startup watchdog ended a server start that stalled. A process that ended without recording an exit
-	// leaves them zero and empty
+	// Code and Reason record self-exit details such as launch.RestartExit and launch.StartupStalled; zero and empty otherwise.
 	Code   int    `json:"exit_code,omitempty"`
 	Reason string `json:"exit_reason,omitempty"`
-	// Exited is when the process recorded its exit. It is zero when the process did not record an exit
+	// Exited is when the process recorded its self-exit, or zero if unrecorded.
 	Exited time.Time `json:"exited,omitzero"`
 }
 
-// Kind returns the process kind in user words: terminal, server or command
+// Kind returns the user-facing process type ("terminal", "server", or "command").
 func (e Exit) Kind() string {
 	if e.Purpose == running.AsWindow {
 		return "terminal"
@@ -161,24 +146,22 @@ func (e Exit) Kind() string {
 	return e.Purpose
 }
 
-// Why returns a sentence about the exit that the process recorded right before it ended itself, without a final period. It returns an
-// empty string when the process did not record an exit reason
+// Why returns an explanation of a recorded exit reason without a trailing period, or empty string if unrecorded.
 func (e Exit) Why() string {
 	switch e.Reason {
 	case "":
 		return ""
 	case launch.StartupStalled:
-		return "The startup watchdog ended it with exit code " + strconv.Itoa(e.Code) + " because it did not start serving within the " +
-			"startup timeout, so that a service manager can start it again. The goroutine stacks from that moment are in " +
-			"startup-watchdog.log in the logs folder"
+		return "Ended by startup watchdog with exit code " + strconv.Itoa(e.Code) + " after exceeding startup timeout so the service " +
+			"manager can restart it. Goroutine stacks are in startup-watchdog.log in the logs folder"
 	case memoryReason:
-		return "The memory watch ended it with exit code " + strconv.Itoa(e.Code) + " because it neared its memory limit, so that a " +
-			"service manager can start it again. Its memory dump from that moment, if one could be written, is in the dump folder"
+		return "Ended by memory watch with exit code " + strconv.Itoa(e.Code) + " near the memory limit so the service manager can " +
+			"restart it. Any memory dump is in the dump folder"
 	}
-	return "It ended itself with exit code " + strconv.Itoa(e.Code) + " and gave the reason " + e.Reason
+	return "Exited with code " + strconv.Itoa(e.Code) + " (" + e.Reason + ")"
 }
 
-// begin writes a log line that this process started, then reports each process in the settings folder that ended without stopping
+// begin logs process startup and reports any prior processes that exited unexpectedly.
 func (l *Logs) begin(serving bool) {
 	purpose := running.AsWindow
 	if serving {
@@ -188,16 +171,15 @@ func (l *Logs) begin(serving bool) {
 	l.ended()
 }
 
-// end writes a log line that this process stopped, with its run time
+// end logs process shutdown and elapsed runtime.
 func (l *Logs) end(started time.Time) {
 	log.Info().Int("pid", os.Getpid()).Dur("ran", time.Since(started).Round(time.Second)).Msg("icebath stopped")
 }
 
-// ended finds the processes in the settings folder that ended without closing their record, writes each to the log, reports each to the
-// user and keeps them in exits.json. A process that recorded its exit reason right before it ended itself is reported with that reason,
-// and a death with signs of a kill for lack of memory with those signs. It then works out how the server before this process ended
+// ended detects prior processes that disappeared without closing their records, logs and reports them, persists them to exits.json,
+// and computes the previous server exit class.
 func (l *Logs) ended() {
-	// A process that reports nothing to the user, such as a shell completion, leaves the records to a process that does
+	// Skip reporting in non-interactive runs like shell completion so interactive runs report the exits.
 	if l.tell == nil {
 		return
 	}
@@ -211,25 +193,25 @@ func (l *Logs) ended() {
 	for _, dead := range running.Ended(l.config.Dir()) {
 		exit := Exit{PID: dead.PID, Purpose: dead.Purpose, Version: dead.Version, Profile: strings.Join(dead.Profiles(), ", "),
 			Started: dead.Started, Found: cmp.Or(dead.Found, time.Now()), Code: dead.ExitCode, Reason: dead.ExitReason, Exited: dead.Exited}
-		// A process that recorded its exit ended itself, so a crash.log written after it started comes from another process
+		// Self-exits did not trigger crash.log, so any newer crash.log belongs to another process.
 		exit.Crashed = exit.Reason == "" && crashed.After(dead.Started)
 		found = append(found, exit)
 		class := exitClass(dead, now)
 		started := exit.Started.Local().Format(time.DateTime)
-		said := "An icebath " + exit.Kind() + " that started at " + started + " ended without stopping, as when it is killed or the " +
-			"computer loses power" + memoryWords(class)
+		said := "icebath " + exit.Kind() + " started at " + started + " exited unexpectedly (killed or host shutdown)" +
+			memoryWords(class)
 		switch {
 		case exit.Reason != "":
-			said = "An icebath " + exit.Kind() + " that started at " + started + " ended itself at " +
+			said = "icebath " + exit.Kind() + " started at " + started + " exited at " +
 				cmp.Or(exit.Exited, exit.Found).Local().Format(time.DateTime) + ". " + exit.Why()
 		case exit.Crashed:
-			said = "An icebath " + exit.Kind() + " that started at " + started + " crashed. crash.log has its last output"
+			said = "icebath " + exit.Kind() + " started at " + started + " crashed; see crash.log for output"
 		}
-		// Records that waited for their profile secrets when the process ended were never written
+		// Missing marker means queued records were never flushed before exit.
 		mark := waitingMark(l.Folder(), dead.PID)
 		if info, err := os.Stat(mark); err == nil {
 			if !info.ModTime().Before(dead.Started) {
-				said += ". Its last records are missing from its log because it exited before its secrets were loaded"
+				said += ". Final log records are missing because it exited before profile secrets loaded"
 			}
 			os.Remove(mark)
 		}
@@ -245,13 +227,13 @@ func (l *Logs) ended() {
 	if len(found) > 0 {
 		l.keep(found)
 	}
-	// running.Ended above kept every server it found ended, so LastServer is read after it
+	// Read LastServer after running.Ended records newly finished servers.
 	class := ExitNone
 	if last, ok := running.LastServer(l.config.Dir()); ok && last.Started.Before(l.started) {
 		class = exitClass(last, now)
 	}
 	previous.Store(&class)
-	// The marks for processes that are gone and were reported before, or that will never be reported, are removed
+	// Clean up stale waiting marks for dead processes.
 	marks, _ := filepath.Glob(filepath.Join(l.Folder(), waitingPrefix+"*"))
 	for _, mark := range marks {
 		if pid, err := strconv.Atoi(strings.TrimPrefix(filepath.Base(mark), waitingPrefix)); err == nil && !told[pid] && pid != os.Getpid() &&
@@ -261,16 +243,15 @@ func (l *Logs) ended() {
 	}
 }
 
-// waitingPrefix starts the mark name for a process with records that wait for their profile secrets, and the process pid follows it
+// waitingPrefix prefixes marker files for processes with records queued pending secret loading.
 const waitingPrefix = ".waiting-"
 
-// waitingMark returns the file in the logs folder that exists while records from the process with the pid wait for their profile
-// secrets, so the next start reports a process that ends before it writes them
+// waitingMark returns the marker file path for pid.
 func waitingMark(dir string, pid int) string {
 	return filepath.Join(dir, waitingPrefix+strconv.Itoa(pid))
 }
 
-// keep adds the processes found ended to the processes that exits.json keeps, and drops the oldest entries past exitsKept
+// keep appends newly detected exits to exits.json, retaining the latest exitsKept entries.
 func (l *Logs) keep(found []Exit) {
 	err := fsx.UpdateJSON(l.Path(exitsFile), 0o600, func(kept *[]Exit) error {
 		for _, exit := range found {
@@ -283,11 +264,11 @@ func (l *Logs) keep(found []Exit) {
 		return nil
 	})
 	if err != nil {
-		log.Warn().Err(err).Msg("The processes that ended without stopping could not be kept in exits.json")
+		log.Warn().Err(err).Msg("Failed to update exits.json")
 	}
 }
 
-// Exits returns the icebath processes for this settings folder that ended without stopping, up to exitsKept, with the latest found last
+// Exits returns up to exitsKept recorded unexpected exits, ordered from oldest to newest.
 func (l *Logs) Exits() []Exit {
 	exits, _ := fsx.ReadJSON[[]Exit](l.Path(exitsFile))
 	return exits

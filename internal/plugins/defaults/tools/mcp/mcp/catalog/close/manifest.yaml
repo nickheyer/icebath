@@ -6,7 +6,7 @@ name: close
 description: 'Sales CRM: leads, opportunities, calls, and emails.'
 source: https://help.close.com/docs/mcp-server
 
-# Official vendor-hosted remote MCP (URL-only — icebath never spawns a local
+# Official vendor-hosted remote MCP (URL-only: icebath never spawns a local
 # process for this entry). Native OAuth 2.1 + Dynamic Client Registration
 # (verified live: RFC 9728 protected-resource metadata -> AS metadata with
 # registration_endpoint); icebath's MCP client + mcp_oauth_manager handle
@@ -21,8 +21,8 @@ auth:
 
 # Excluded (107-tool surface): product-help search; generic search/fetch/
 # paginate layer duplicating lead_search/activity_search; AI field
-# enrichment; and the entire voice-agent cluster — schedule_voice_agent_call
-# places REAL outbound AI phone calls to contacts. Re-enable any with
+# enrichment; and the entire voice-agent cluster (schedule_voice_agent_call
+# places real outbound AI phone calls to contacts). Re-enable any with
 # `icebath mcp configure close`.
 tools:
   default_excluded:

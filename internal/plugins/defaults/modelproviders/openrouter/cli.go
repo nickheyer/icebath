@@ -12,7 +12,7 @@ func registerCli(registry *providercli.Registry) {
 	registry.Register(signins{})
 }
 
-// The OpenRouter sign-in auth add --type oauth runs, which gives the account an API key
+// SignIns returns the OpenRouter OAuth sign-in flow used by auth add --type oauth.
 func (signins) SignIns() []credentials.SignIn {
 	return []credentials.SignIn{openroutercredentials.SignIn}
 }

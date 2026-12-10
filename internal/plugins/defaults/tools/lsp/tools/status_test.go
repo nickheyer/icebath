@@ -7,14 +7,12 @@ import (
 	lspconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/lsp/config"
 )
 
-// With Autoinstall on, a missing server icebath knows how to install is installed the first time a file needs it only while Download when
-// needed of /programs is on too, which holds back every download no user asked for. With that off the server's line says it is installed
-// when the user asks, and with Autoinstall off it names the tool that installs it
+// TestDownloadWhenNeededHoldsTheInstallBack verifies auto-install respects the LazyInstalls setting.
 func TestDownloadWhenNeededHoldsTheInstallBack(t *testing.T) {
 	m, cfg, _ := managed(t, "")
 	srv := m.service(cfg).serverFor("main.go")
 	if srv == nil || !automatic(srv) {
-		t.Fatalf("the server of a Go file is %+v, want one icebath installs", srv)
+		t.Fatalf("server for a Go file = %+v, want auto-installable server", srv)
 	}
 	tool := installers[recipes[recipeKey(srv.id)].strategy]
 	for _, c := range []struct {
@@ -34,10 +32,10 @@ func TestDownloadWhenNeededHoldsTheInstallBack(t *testing.T) {
 		}
 		s := m.service(cfg)
 		if got := s.installs(); got != c.installs {
-			t.Errorf("with Autoinstall %v and Download when needed %v, a missing server is installed by itself: %v", c.auto, c.lazy, got)
+			t.Errorf("with Autoinstall=%v and LazyInstalls=%v, installs() = %v, want %v", c.auto, c.lazy, got, c.installs)
 		}
 		if got := s.advice(srv); got != c.advice {
-			t.Errorf("with Autoinstall %v and Download when needed %v, the server's line says %q, want %q", c.auto, c.lazy, got, c.advice)
+			t.Errorf("with Autoinstall=%v and LazyInstalls=%v, advice = %q, want %q", c.auto, c.lazy, got, c.advice)
 		}
 	}
 }

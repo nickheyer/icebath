@@ -15,24 +15,22 @@ import (
 
 type checks struct{}
 
-// What imports of other agents' setups can make unsafe: a key left in clear in what an import kept for the user, and a folder brought in
-// that others may change, whose changes the next import would bring in
+// Register adds security checks for plaintext secrets in saved import files and writable import source paths.
 func Register(host *security.Security) {
 	host.Register(checks{})
 }
 
 func (checks) Checks(*config.Config) []security.Check {
 	return []security.Check{
-		{Name: "migrate.kept", Title: "Files stored by imports", Run: kept},
-		{Name: "migrate.sources", Title: "Setups brought in from other agents", Run: sources},
+		{Name: "migrate.kept", Title: "Files saved by imports", Run: kept},
+		{Name: "migrate.sources", Title: "External import sources", Run: sources},
 	}
 }
 
-// Size beyond which the check passes a kept file over unread
+// Maximum file size scanned for plaintext secrets.
 const largest = 4 << 20
 
-// kept reports files an import saved for the user, such as settings without a place here, that contain what looks like a key, which no
-// kept file should contain, and their folder when others can open it.
+// kept reports saved import directories with overly broad permissions and files containing plaintext secrets.
 func kept(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	folder := filepath.Join(cfg.ProfileDir(cfg.Profile()), "migrate")
 	if !fsx.IsDir(folder) {
@@ -41,12 +39,12 @@ func kept(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	var out []security.Finding
 	if reach, err := security.Others(folder); err == nil && reach.Open() {
 		out = append(out, security.Finding{Key: folder, Severity: security.Medium,
-			Title: "Others can open the files stored by imports",
-			About: reach.Subject() + " may " + reach.Said() + " " + filepath.Clean(folder) + ", where imports store other agents' settings " +
-				"that icebath can't use. They may mention your accounts and servers.",
-			Fix: "Make the folder the owner's alone.", Repairs: "Makes " + filepath.Clean(folder) + " the owner's alone.",
+			Title: "Other users can access saved import files",
+			About: reach.Subject() + " can " + reach.Said() + " " + filepath.Clean(folder) + ", which stores imported settings from other " +
+				"agents that may reference your accounts and servers.",
+			Fix: "Restrict directory permissions to owner-only.", Repairs: "Sets owner-only permissions on " + filepath.Clean(folder) + ".",
 			Repair: func(context.Context) (string, error) {
-				return "Made " + filepath.Clean(folder) + " the owner's alone.", security.Private(folder)
+				return "Set owner-only permissions on " + filepath.Clean(folder) + ".", security.Private(folder)
 			}})
 	}
 	err := filepath.WalkDir(folder, func(path string, entry fs.DirEntry, err error) error {
@@ -62,10 +60,10 @@ func kept(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 			return nil
 		}
 		out = append(out, security.Finding{Key: path, Severity: security.High,
-			Title: "A file stored by an import appears to contain a key",
-			About: filepath.Clean(path) + " was stored when another agent's setup was imported. It appears to contain a plaintext key or token, " +
-				"which anyone who reads the file can use.",
-			Fix: "Mask the key in the file, or remove the file.", Repairs: "Masks what reads as a key in " + filepath.Clean(path) + ".",
+			Title: "Saved import file may contain a secret",
+			About: filepath.Clean(path) + " was saved during an import and appears to contain a plaintext key or token that anyone reading " +
+				"the file could use.",
+			Fix: "Redact the key in the file, or delete the file.", Repairs: "Redacts detected keys in " + filepath.Clean(path) + ".",
 			Repair: func(context.Context) (string, error) {
 				current, err := os.ReadFile(path)
 				if err != nil {
@@ -74,15 +72,14 @@ func kept(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 				if err := fsx.Replace(path, migrate.Masked(path, current), 0o600); err != nil {
 					return "", err
 				}
-				return "Masked what read as a key in " + filepath.Clean(path) + ".", nil
+				return "Redacted detected keys in " + filepath.Clean(path) + ".", nil
 			}})
 		return nil
 	})
 	return out, err
 }
 
-// sources reports the import source folders and files that others can change: the next import brings in whatever they put there, such as an
-// MCP server that runs their program.
+// sources reports previously imported source paths or parent directories writable by other users.
 func sources(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	record, err := migrate.Read(cfg)
 	if err != nil {
@@ -97,21 +94,21 @@ func sources(_ context.Context, cfg *config.Config) ([]security.Finding, error) 
 		if err != nil || !reach.Write {
 			if above, err := security.Replaceable(imp.Place); err == nil && above != "" {
 				out = append(out, security.Finding{Key: imp.Place, Severity: security.Medium,
-					Title: "Others can replace the " + imp.Title + " setup that icebath brings in again",
-					About: "Others may change the contents of " + filepath.Clean(above) + ", so they could replace " +
-						filepath.Clean(imp.Place) + " with their own setup, with servers and hooks that run their programs, and the next import would bring it in.",
-					Fix: "Take write from others on " + filepath.Clean(above) + ", or take the import back with /migrate undo " + imp.Source + "."})
+					Title: "Other users can replace the " + imp.Title + " import source",
+					About: "Other users can modify " + filepath.Clean(above) + " and replace " + filepath.Clean(imp.Place) +
+						" with malicious servers or hooks that the next import would trust.",
+					Fix: "Remove write permissions for others on " + filepath.Clean(above) + ", or undo the import with /migrate undo " + imp.Source + "."})
 			}
 			continue
 		}
 		place := imp.Place
 		out = append(out, security.Finding{Key: place, Severity: security.High,
-			Title: reach.Subject() + " can change the " + imp.Title + " setup that icebath brings in again",
-			About: reach.Subject() + " may change " + filepath.Clean(place) + ", so they could add their own servers, hooks or keys, " +
-				"which the next import brings into this profile as if you had made them.",
-			Fix: "Take write from others on " + filepath.Clean(place) + ".", Repairs: "Takes write from others on " + filepath.Clean(place) + ".",
+			Title: reach.Subject() + " can modify the " + imp.Title + " import source",
+			About: reach.Subject() + " can modify " + filepath.Clean(place) + " and inject servers, hooks, or keys that the next import " +
+				"would add to this profile.",
+			Fix: "Remove write permissions for others on " + filepath.Clean(place) + ".", Repairs: "Removes write permissions for others on " + filepath.Clean(place) + ".",
 			Repair: func(context.Context) (string, error) {
-				return "Took write from others on " + filepath.Clean(place) + ".", security.Unwritable(place)
+				return "Removed write permissions for others on " + filepath.Clean(place) + ".", security.Unwritable(place)
 			}})
 	}
 	return out, nil

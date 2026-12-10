@@ -19,17 +19,17 @@ func TestBothListingsMergeByID(t *testing.T) {
 	})
 	merged := Merge(rows, own)
 	if len(merged) != 3 {
-		t.Fatalf("the rows are %+v", merged)
+		t.Fatalf("Merge returned %+v; want 3 rows", merged)
 	}
 	a := merged[0]
 	if a.Title != "Model A" || a.Kind != "chat" || a.Window != 128000 || a.MaxOutput != 4096 || !a.Takes("image") || !a.Deprecated ||
 		a.Price == nil || a.Price.Input != "0.5" {
-		t.Errorf("the first row is %+v", a)
+		t.Errorf("unexpected merged model-a row: %+v", a)
 	}
 	if b := merged[1]; b.ID != "vendor/model-b" || b.Kind != "" || b.Window != 0 {
-		t.Errorf("metadata of an unknown shape stated %+v", b)
+		t.Errorf("expected unknown metadata to be ignored, got %+v", b)
 	}
 	if c := merged[2]; c.ID != "vendor/model-c" || c.Kind != "image" {
-		t.Errorf("the row only DeepInfra's own listing has is %+v", c)
+		t.Errorf("unexpected native-only row: %+v", c)
 	}
 }

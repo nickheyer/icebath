@@ -5,33 +5,24 @@ import (
 	"strings"
 )
 
-// Kinds of file system, as the system names them, that a folder shared with a virtual machine is on: virtiofs and 9p as Docker Desktop,
-// OrbStack, Podman and WSL mount a folder of the host in a Linux guest, virtiofs as a macOS guest mounts one, and p9fs as a FreeBSD guest
-// mounts one. Their shared memory differs on the two sides of the machine, so a write-ahead log there damages a database without warning
+// VMKinds lists filesystem types used by VM host-shared folders (Docker Desktop, OrbStack, Podman, WSL, macOS, FreeBSD),
+// where mismatched host/guest shared memory corrupts SQLite WAL databases.
 var VMKinds = []string{"virtiofs", "fuse.virtiofs", "9p", "9p2000", "9p2000.l", "9p2000.u", "p9fs"}
 
-// Kinds of network file system, as the system names them, where each lock of a write-ahead log is a trip to the server that can hold a
-// database up for many seconds: those Linux names, smbfs, afpfs and webdav as macOS and the BSDs name theirs, sshfs as FreeBSD names it,
-// and RemoteKind, which Windows gives every network share. A generic FUSE file system is not among them, since it can be local
+// NetworkKinds lists network filesystem types where SQLite WAL locking incurs remote round-trips (excluding generic FUSE, which may be local).
 var NetworkKinds = []string{"nfs", "nfs4", "cifs", "smb", "smb2", "smb3", "sshfs", "fuse.sshfs", "smbfs", "afpfs", "webdav", "fusefs.sshfs",
 	RemoteKind}
 
-// Kind of file system of a folder on a network share of Windows: the system tells a drive is on the network and names the file system the
-// server keeps, such as NTFS, rather than how the share is reached
+// RemoteKind is the synthetic filesystem kind returned for Windows network drives reporting a local type such as NTFS.
 const RemoteKind = "remote"
 
-// MountKind returns the kind of file system that the folder is on, in lower case, with every link in the path followed as far as the path
-// is there, so a folder that is a link into a shared mount is on the kind of that mount. Linux and Android read the longest mount point
-// holding the folder in the mount table of this process, /proc/self/mountinfo, as upstream does. macOS and the BSDs ask the system for the
-// kind of the nearest folder on the path that is there, and Windows asks for the file system of the folder's volume, which is RemoteKind
-// for a network share. Every other system, and a folder none of these can answer for, gives an empty kind
+// MountKind returns the lowercase filesystem type hosting folder after resolving symlinks along existing path prefixes, or empty if unknown.
 func MountKind(folder string) string {
 	return mountKind(Resolved(folder))
 }
 
-// MountKindIn returns the kind of file system of the longest mount point in the mount table that holds the folder, in lower case, and empty
-// when no mount point holds it. A line of the table names its mount point in the fifth field and its kind in the first field after a lone
-// dash. Of two mounts on one mount point the later one lies on top, so it is the one the folder is on
+// MountKindIn returns the lowercase filesystem type of the longest matching mount point for folder in a /proc/self/mountinfo table.
+// For stacked mounts at the same path, the later entry takes precedence.
 func MountKindIn(table, folder string) string {
 	best, kind := -1, ""
 	for line := range strings.Lines(table) {
@@ -47,8 +38,7 @@ func MountKindIn(table, folder string) string {
 	return kind
 }
 
-// unescaped returns a field of the mount table with its escapes undone: the table writes a space, tab, line break or backslash as a
-// backslash and three octal digits
+// unescaped decodes octal escape sequences (\040, \011, \012, \134) in a mountinfo path field.
 func unescaped(field string) string {
 	var out strings.Builder
 	for i := 0; i < len(field); i++ {

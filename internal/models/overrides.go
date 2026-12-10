@@ -14,8 +14,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// section returns the overrides for the route's provider, under its id in the profile only, so a setting for one provider never applies to
-// another of the same kind.
+// section returns the model override map for the route's provider ID.
 func (m *Models) section(cfg *config.Config, route provider.Route) map[string]any {
 	overrides, _ := cfg.Get(modelsconfig.Overrides).(map[string]any)
 	if len(overrides) == 0 || route.Provider == "" {
@@ -25,7 +24,7 @@ func (m *Models) section(cfg *config.Config, route provider.Route) map[string]an
 	return section
 }
 
-// explicit returns the override for the route's model by its id, matched exactly and then regardless of case.
+// explicit returns the model-specific override entry for route.Model, matching exact then case-insensitively.
 func (m *Models) explicit(cfg *config.Config, route provider.Route) map[string]any {
 	section := m.section(cfg, route)
 	if section == nil || strings.TrimSpace(route.Model) == "" {
@@ -44,21 +43,20 @@ func (m *Models) explicit(cfg *config.Config, route provider.Route) map[string]a
 	return nil
 }
 
-// every returns the override for every model of the route's provider, its _default, which the model's own override sets over.
+// every returns the provider-wide _default override entry.
 func (m *Models) every(cfg *config.Config, route provider.Route) map[string]any {
 	entry, _ := m.section(cfg, route)[modelsconfig.EveryModel].(map[string]any)
 	return entry
 }
 
-// fallback returns the _default override for every provider, which fills in for a model that no source knows and its provider's overrides
-// do not mention.
+// fallback returns the global _default override entry used for unknown models without provider overrides.
 func (m *Models) fallback(cfg *config.Config) map[string]any {
 	overrides, _ := cfg.Get(modelsconfig.Overrides).(map[string]any)
 	entry, _ := overrides[modelsconfig.EveryModel].(map[string]any)
 	return entry
 }
 
-// overrideInt returns the positive whole number an override sets, and warns once when it sets something else.
+// overrideInt parses a positive integer override value and warns once on invalid input.
 func (m *Models) overrideInt(cfg *config.Config, override map[string]any, key string) (int, bool) {
 	raw, ok := override[key]
 	if !ok || raw == nil {
@@ -72,7 +70,7 @@ func (m *Models) overrideInt(cfg *config.Config, override map[string]any, key st
 	return 0, false
 }
 
-// overrideSwitch returns the true or false an override sets, and warns once when it sets something else.
+// overrideSwitch parses a boolean override value and warns once on invalid input.
 func (m *Models) overrideSwitch(cfg *config.Config, override map[string]any, key string) (bool, bool) {
 	raw, ok := override[key]
 	if !ok || raw == nil {
@@ -85,7 +83,7 @@ func (m *Models) overrideSwitch(cfg *config.Config, override map[string]any, key
 	return false, false
 }
 
-// overrideFlag returns the ability an override states as Flag reads it, and warns once when it sets something else, which states nothing.
+// overrideFlag parses a flexible boolean capability override and warns once on invalid input.
 func (m *Models) overrideFlag(cfg *config.Config, override map[string]any, key string) (bool, bool) {
 	raw, ok := override[key]
 	if !ok || raw == nil {
@@ -98,8 +96,7 @@ func (m *Models) overrideFlag(cfg *config.Config, override map[string]any, key s
 	return false, false
 }
 
-// Flag returns the true or false an ability override states: a bool, the number 0 or 1, or the text true, yes, on, 1, false, no, off or
-// 0 in any case. ok is false for any other value, which states nothing.
+// Flag parses a boolean, 0/1 integer, or yes/no/on/off/true/false/1/0 string.
 func Flag(raw any) (bool, bool) {
 	switch v := raw.(type) {
 	case bool:
@@ -121,8 +118,7 @@ func Flag(raw any) (bool, bool) {
 	return false, false
 }
 
-// switches sets the facts an override switches for its model: cache markers in its requests, an answer it gives in its reasoning, the
-// instructions sent to it as a developer message, and a reply cut at its output limit that ends with the finish reason stop.
+// switches applies boolean behavior overrides to facts.
 func (m *Models) switches(cfg *config.Config, override map[string]any, facts *provider.Facts) {
 	if on, ok := m.overrideSwitch(cfg, override, modelsconfig.OverrideCaching); ok {
 		facts.Caching = provider.TriOf(on)
@@ -141,17 +137,17 @@ func (m *Models) switches(cfg *config.Config, override map[string]any, facts *pr
 	}
 }
 
-// shape is what entries of the overrides state about a model's requests, each part from the nearest entry that states it validly
+// shape stores request-shaping overrides merged from the nearest matching override entries.
 type shape struct {
 	capField    string
 	role        string
 	cacheKey    *bool
 	streamUsage *bool
-	// unsupported is nil when no entry states it, and empty when the nearest entry that states it leaves nothing out
+	// unsupported is nil when unset and non-nil (possibly empty) when explicitly set.
 	unsupported []string
 }
 
-// shapeOf returns what one entry of the overrides states about its model's requests, a value a key does not take warned of once.
+// shapeOf parses request-shaping overrides from a single override entry.
 func (m *Models) shapeOf(cfg *config.Config, override map[string]any) shape {
 	var s shape
 	if raw := override[modelsconfig.OverrideCapField]; raw != nil {
@@ -182,9 +178,9 @@ func (m *Models) shapeOf(cfg *config.Config, override map[string]any) shape {
 		}
 		s.unsupported = make([]string, 0, len(names))
 		for _, name := range names {
-			// The model and its messages are in every request, so a list that names them keeps the rest
+			// Keep required "model" and "messages" fields even if listed in unsupported_params.
 			if name == "model" || name == "messages" {
-				log.Debug().Str("parameter", name).Msg("A model override lists a parameter every request needs as unsupported, so it is still sent")
+				log.Debug().Str("parameter", name).Msg("Model override lists required request parameter as unsupported, keeping it")
 				continue
 			}
 			s.unsupported = append(s.unsupported, name)
@@ -193,7 +189,7 @@ func (m *Models) shapeOf(cfg *config.Config, override map[string]any) shape {
 	return s
 }
 
-// Params returns the names a list of unsupported request parameters holds, each trimmed. ok is false for anything but a list of names.
+// Params parses and deduplicates a list of parameter names.
 func Params(raw any) ([]string, bool) {
 	var items []any
 	switch list := raw.(type) {
@@ -219,7 +215,7 @@ func Params(raw any) ([]string, bool) {
 	return names, true
 }
 
-// under returns the shape with each part it does not state taken from the shape of an entry farther from the model
+// under fills unset fields in s from a broader fallback shape.
 func (s shape) under(other shape) shape {
 	s.capField = cmp.Or(s.capField, other.capField)
 	s.role = cmp.Or(s.role, other.role)
@@ -235,8 +231,7 @@ func (s shape) under(other shape) shape {
 	return s
 }
 
-// state writes the shape into the facts as remedies. A stated field or role also gets an empty remedy, which changes nothing and keeps a
-// contrary remedy a refusal taught from undoing it; the parameters left out come last and win.
+// state writes request-shaping overrides as Facts remedies so explicit overrides take precedence over learned refusals.
 func (s shape) state(facts *provider.Facts) {
 	switch s.capField {
 	case modelsconfig.CapCompletion:
@@ -273,7 +268,7 @@ func (s shape) state(facts *provider.Facts) {
 	}
 }
 
-// ignored warns once for each value an override sets under a key that the key does not take.
+// ignored logs a one-time warning for an invalid override value.
 func (m *Models) ignored(cfg *config.Config, key string, raw any, expected string) {
 	s := m.of(cfg)
 	shown := fmt.Sprintf("%#v", writtenOverride(cfg, key, raw))
@@ -286,8 +281,7 @@ func (m *Models) ignored(cfg *config.Config, key string, raw any, expected strin
 	}
 }
 
-// Value of a field of the overrides as the user wrote it, every ${NAME} kept: the first field under the key, in the order of the names on
-// the way to it, that reads as the value. The value itself where none does, as for a field a kind declares
+// writtenOverride finds the unexpanded config value matching raw, falling back to raw.
 func writtenOverride(cfg *config.Config, key string, raw any) any {
 	read := fmt.Sprintf("%#v", raw)
 	var walk func(value any) (any, bool)
@@ -312,13 +306,13 @@ func writtenOverride(cfg *config.Config, key string, raw any) any {
 	return raw
 }
 
-// text returns a decoded value's text. It is empty when the value is not text.
+// text extracts a string value, or returns "" otherwise.
 func text(v any) string {
 	s, _ := v.(string)
 	return s
 }
 
-// texts returns the texts of a decoded list. It is nil when the value is not a list.
+// texts converts a []any slice to strings, or returns nil otherwise.
 func texts(v any) []string {
 	list, ok := v.([]any)
 	if !ok {

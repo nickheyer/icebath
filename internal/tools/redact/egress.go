@@ -11,24 +11,23 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What a text that leaves the process for a remote reader becomes when masking it failed, so the raw text never leaves
+// Unavailable is returned instead of raw text if egress redaction panics.
 const Unavailable = "[redaction-unavailable]"
 
-// What a secret the caller knows by its value shows as where it stands in shared text
+// Marker used in shared text for caller-supplied secret values.
 const knownMark = "«redacted-secret»"
 
-// The one scrub of text that leaves the process for a remote reader, such as a chat, a peer agent or telemetry: the values held for the
-// profile and every credential shape masked as a boundary that never hands one back masks them, then every bearer credential with no
-// vendor prefix the shapes left, Bearer <opaque>, made Bearer [redacted]. With urls the credential parameters and user info of addresses
-// are masked too, for a sink where nobody follows a link; with phones phone numbers are kept. It fails closed: when masking panics, the
-// text given back is Unavailable
+// Egress redacts outbound text (chat replies, peer messages, telemetry) using profile secrets,
+// strict shape rules, and a final sweep converting unprefixed Bearer tokens to "Bearer [redacted]".
+// Set urls to strip URL credential parameters/userinfo, and phones to preserve phone numbers.
+// Fails closed by returning Unavailable if redaction panics.
 func Egress(profile, text string, urls, phones bool) string {
 	return failClosed(func() string {
 		return bearerSweep(Text(profile, text, Mode{Force: true, URLs: urls, Phones: phones}))
 	})
 }
 
-// What scrub gives, or Unavailable when it panics
+// failClosed runs scrub and returns Unavailable if it panics.
 func failClosed(scrub func() string) (out string) {
 	defer func() {
 		if recover() != nil {
@@ -38,17 +37,15 @@ func failClosed(scrub func() string) (out string) {
 	return scrub()
 }
 
-// Text derived from stored conversation, such as a summary or search metadata, which can reach prompts the user never meant it for: every
-// secret masked whatever the profile's switch says, the credential parameters and user info of addresses included
+// Derived force-redacts conversation-derived text (summaries, search metadata), including URL credentials and userinfo.
 func Derived(profile, text string) string {
 	return Text(profile, text, Mode{Force: true, URLs: true})
 }
 
-// Text that leaves this computer, such as a report a user pastes or uploads: every secret the caller knows by its value wherever it
-// stands, then the text masked as egress masks it for every profile, with the parameters and user info of addresses, and with a marker
-// that keeps nothing of a token or of the value of a secret named assignment. What icebath masks there besides: secret flags of command
-// lines and their values as written or as items of a list, cookies, credential parameters of addresses as written and percent encoded,
-// bearer and basic credentials standing alone, and email addresses and phone numbers. It fails closed as egress does
+// Shared redacts text leaving the local machine (e.g., pasted or uploaded reports).
+// It replaces known secret values first, applies strict nonreusable redaction across all profiles,
+// masks sensitive CLI flags, cookies, URL parameters (raw and percent-encoded), standalone Bearer/Basic tokens,
+// and PII (emails and phone numbers), failing closed with Unavailable.
 func Shared(text string, known ...string) string {
 	if text == "" {
 		return text
@@ -60,7 +57,7 @@ func Shared(text string, known ...string) string {
 			out = sharedFlagItem.ReplaceAllString(out, `$1$2$3$4$5***$7`)
 			out = sharedFlag.ReplaceAllString(out, `$1$2$3***`)
 		}
-		// The gate holds no i, so a cookie spelled with a dotless or dotted one still reaches the pattern
+		// Omit 'i' from the gate so cookies spelled with Turkish dotted/dotless 'i' still match.
 		if strings.Contains(strings.ToLower(out), "cook") {
 			out = sharedCookie.ReplaceAllString(out, `$1***`)
 		}
@@ -94,8 +91,7 @@ func Shared(text string, known ...string) string {
 	})
 }
 
-// Text that leaves this computer as a user asked for all of it: every secret the caller knows by its value masked wherever it stands,
-// the first step of Shared, and nothing else changed
+// Known replaces only caller-supplied secret values with knownMark, leaving everything else unchanged.
 func Known(text string, known ...string) string {
 	if text == "" {
 		return text
@@ -103,8 +99,7 @@ func Known(text string, known ...string) string {
 	return knownOut(text, known)
 }
 
-// Text with every value given replaced by a marker that keeps nothing of it, the longest first so no part of one is left behind; values
-// shorter than Least characters, too short to be told from words, are left
+// knownOut replaces values of length >= Least (longest first) with knownMark.
 func knownOut(text string, known []string) string {
 	var kept []string
 	for _, value := range known {
@@ -119,10 +114,9 @@ func knownOut(text string, known []string) string {
 	return text
 }
 
-// Every bearer credential with no vendor prefix made Bearer [redacted]: the word bearer in any case standing apart from a word of ASCII
-// letters, digits and _ before it, blanks, then a bracketed residue of an earlier mask, such as [redacted-jwt], or a run of twenty
-// characters of a token or more with its = padding. The floor keeps the bearer of bad news as written. Letters match as Python's case
-// blind match reads them, so the dotless i, the long s, the dotted capital I and the Kelvin sign count as the letters they fold to
+// bearerSweep replaces unprefixed Bearer tokens (or prior bracketed markers) with "Bearer [redacted]".
+// Preserves ordinary prose like "bearer of bad news" via the 20-char minimum length,
+// and matches case-insensitively with Python case-folding rules (including Turkish I variants, long s, and Kelvin sign).
 func bearerSweep(text string) string {
 	var b strings.Builder
 	last := 0
@@ -149,8 +143,7 @@ func bearerSweep(text string) string {
 	return b.String()
 }
 
-// End of the credential after the word bearer that ends at byte i, or -1 when none follows: one blank or more, then a bracketed residue
-// or a token run of twenty characters or more and the = after it
+// bearerEnd returns the end offset of a Bearer token or bracketed marker starting after whitespace at byte i, or -1.
 func bearerEnd(text string, i int) int {
 	j := i
 	for j < len(text) {
@@ -187,49 +180,46 @@ func bearerEnd(text string, i int) int {
 	return k
 }
 
-// Whether a character is one of a bearer token's body, A to Z in either case, digits and ._~+/-, as a case blind match reads the class
+// bearerTokenRune reports whether r is valid in a bearer token body (ASCII alphanumeric, ._~+/-, or Python-folded equivalents).
 func bearerTokenRune(r rune) bool {
 	return r < utf8.RuneSelf && (bearerAlnum(r) || strings.ContainsRune("._~+/-", r)) || bearerFolds(r)
 }
 
-// Whether a character counts as an ASCII letter, a digit or _ before the word bearer, as a case blind match reads the class
+// foldedWordRune reports whether r counts as an ASCII word character before "bearer" under Python case-folding.
 func foldedWordRune(r rune) bool {
 	return r < utf8.RuneSelf && (bearerAlnum(r) || r == '_') || bearerFolds(r)
 }
 
-// Whether a character is an ASCII letter or digit
+// bearerAlnum reports whether r is an ASCII letter or digit.
 func bearerAlnum(r rune) bool {
 	return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9'
 }
 
-// Whether a character outside ASCII matches an ASCII letter in Python's case blind matching: the dotted capital I, the dotless i, the
-// long s and the Kelvin sign
+// bearerFolds reports whether r folds to an ASCII letter under Python case-insensitive matching (İ, ı, ſ, K).
 func bearerFolds(r rune) bool {
 	return r == 0x130 || r == 0x131 || r == 0x17f || r == 0x212a
 }
 
-// Flags of command lines whose value is a secret, icebath's list beside the one every text is masked with
+// Additional CLI flags treated as secret in Shared mode.
 const sharedFlagNames = `--(?:api[-_]?key|access[-_]?token|refresh[-_]?token|id[-_]?token|auth[-_]?token|client[-_]?secret|private[-_]?key|` +
 	`secret[-_]?key|password|passwd|credential|token|secret)`
 
 var (
-	// A secret flag and its value: --api-key VALUE, --token=VALUE, with or without quotes. Case folds as Python's does, as in every other
-	// pass, so a dotless or dotted i spells an i
+	// Secret CLI flag and value (--api-key VALUE, --token=VALUE), with Python case-folding for Turkish I variants.
 	sharedFlag = regexp.MustCompile(pyCase(`(?i)(` + sharedFlagNames + `)(\s*=\s*|\s+)(['"]?)([^\s'",}\]]+)`))
-	// A secret flag and its value as items of a list, such as an argument vector written as JSON: "--api-key", "VALUE"
+	// Secret CLI flag and value as JSON/list items (e.g., "--api-key", "VALUE").
 	sharedFlagItem = regexp.MustCompile(pyCase(`(?i)(["'])(` + sharedFlagNames + `)(["'])(\s*,\s*)(["'])([^"']*)(["'])`))
-	// Cookies, whose whole value is the session they carry
+	// Cookie and Set-Cookie headers containing session credentials.
 	sharedCookie = regexp.MustCompile(pyCase(`(?i)\b((?:set-)?cookie\s*[:=]\s*)([^\r\n]+)`))
-	// A parameter of an address as written, its name and its value
+	// Unencoded URL query/matrix parameter key and value.
 	sharedParam = regexp.MustCompile(`([?&#;])([A-Za-z0-9_.~+%\-]{1,64})=([^&#;\s"'<>]*)`)
-	// A parameter of an address percent encoded, as an address inside another address carries it
+	// Percent-encoded URL parameter key and value (e.g., inside a nested URL).
 	sharedEncodedParam = regexp.MustCompile(pyCase(`(?i)(%(?:25)?(?:3f|26|23|3b))([A-Za-z0-9_.~+\-]{1,64})(%(?:25)?3d)([^%\s"'<>&]*)`))
-	// A bearer or basic credential standing alone, outside a header
+	// Standalone Bearer or Basic credential outside an Authorization header.
 	sharedBare = regexp.MustCompile(`\b(Bearer|Basic|bearer|basic|BEARER|BASIC)(\s+)([A-Za-z0-9._~+/=\-]{8,})`)
 )
 
-// Names of the parameters of addresses whose values are credentials, by their letters and digits alone in lower case: those of the one
-// parameter list every text is masked with, and the names of keys and session tokens icebath adds
+// Normalized lowercase alphanumeric URL parameter names treated as secrets in Shared mode.
 var sharedParams = func() map[string]bool {
 	names := map[string]bool{"authtoken": true, "privatekey": true, "secretkey": true, "xamzsecuritytoken": true, "securitytoken": true,
 		"xamzcredential": true, "password": true, "passwd": true, "credential": true}
@@ -239,8 +229,7 @@ var sharedParams = func() map[string]bool {
 	return names
 }()
 
-// Letters and digits of a name in lower case, as names of parameters are compared. The dotless i is an i, as Python's case blind matching
-// reads it and strings.ToLower already makes the dotted capital I one
+// compactName lowercases name and strips non-alphanumeric runes, mapping dotless 'ı' to 'i' to match Python case-folding.
 func compactName(name string) string {
 	var b strings.Builder
 	for _, r := range strings.ToLower(name) {
@@ -254,7 +243,7 @@ func compactName(name string) string {
 	return b.String()
 }
 
-// A name of a parameter with its percent escapes read, as far as they read
+// percentDecoded decodes valid %HH hex escapes in name.
 func percentDecoded(name string) string {
 	if !strings.Contains(name, "%") {
 		return name
@@ -273,7 +262,7 @@ func percentDecoded(name string) string {
 	return b.String()
 }
 
-// Byte two hex digits stand for
+// hexPair parses two ASCII hex characters into a byte.
 func hexPair(digits string) (byte, bool) {
 	var out byte
 	for _, d := range []byte(digits) {
@@ -291,12 +280,9 @@ func hexPair(digits string) (byte, bool) {
 	return out, true
 }
 
-// Whether the word after the scheme, Bearer or Basic, is a credential rather than a word of a sentence. A full stop that ends the sentence
-// is no part of the word. A basic credential is user:password in base64, so after Basic a word that decodes to text holding a colon is one,
-// whatever letters it is made of. Any word of twenty characters or more is one, as words of prose are shorter, and so is one holding a digit
-// or a mark no word of prose holds, _ ~ + / or =. What is left is letters joined by dots and dashes, which is a credential unless every
-// part of it reads as a word (proseWord): AbCdEfGhIjKl and xkzqwrtp are credentials, JavaScript, understanding and auto-configuration are
-// words
+// bareCredentialWord reports whether a standalone token after Bearer or Basic is a credential rather than prose.
+// Basic tokens decoding to printable "user:pass", tokens >=20 chars, tokens with digits or [_~+/=],
+// and non-prose dot/dash segments are treated as credentials.
 func bareCredentialWord(scheme, word string) bool {
 	core := strings.TrimRight(word, ".")
 	if strings.EqualFold(scheme, "basic") && basicCredential(core) {
@@ -313,8 +299,7 @@ func bareCredentialWord(scheme, word string) bool {
 	return false
 }
 
-// Whether a word is base64, in the standard or the URL alphabet, padded or not, of printable text holding a colon: user:password, which
-// is what a basic credential encodes
+// basicCredential reports whether word is base64 (standard or URL-safe, padded or unpadded) encoding printable "user:password".
 func basicCredential(word string) bool {
 	raw := strings.TrimRight(word, "=")
 	for _, encoding := range []*base64.Encoding{base64.RawStdEncoding, base64.RawURLEncoding} {
@@ -330,10 +315,8 @@ func basicCredential(word string) bool {
 	return false
 }
 
-// Whether ASCII letters read as a word of prose: all lower case, all upper case, or camel case of three humps at most (JavaScript,
-// PostgreSQL, McDonald, iPhone), each hump after the first capitals alone or a capital with two lower case letters or more after it, where
-// a run of capitals before a capitalised hump is an acronym of its own (SQLServer is SQL and Server); and every run of three lower case
-// letters or more holds a vowel or y, as a word does and a random token often does not
+// proseWord reports whether an ASCII alphabetic segment looks like an English word (all lower, all upper,
+// or <=3 CamelCase humps with vowels/y in lowercase runs >=3 chars).
 func proseWord(part string) bool {
 	var humps []string
 	start := 0
@@ -362,17 +345,16 @@ func proseWord(part string) bool {
 	return true
 }
 
-// Whether a byte is an ASCII capital letter
+// bearerUpper reports whether c is an ASCII uppercase letter.
 func bearerUpper(c byte) bool {
 	return c >= 'A' && c <= 'Z'
 }
 
-// Words of the name of a variable that say its value is a secret, such as the KEY of ACME_API_KEY
+// Variable name tokens indicating a secret value (e.g., KEY in ACME_API_KEY).
 var secretWords = map[string]bool{"KEY": true, "APIKEY": true, "TOKEN": true, "SECRET": true, "PASSWORD": true, "PASSWD": true, "PASS": true,
 	"PW": true, "CREDENTIAL": true, "CREDENTIALS": true, "AUTH": true, "PAT": true, "JWT": true, "HEADERS": true, "AUTHORIZATION": true}
 
-// Whether the name of a variable says its value is a secret, by its words split at underscores, such as ACME_API_KEY or DB_PASSWORD;
-// PWD and the like say no such thing
+// SecretName reports whether any underscore-delimited component of name matches secretWords (excluding PWD).
 func SecretName(name string) bool {
 	for word := range strings.SplitSeq(strings.ToUpper(name), "_") {
 		if secretWords[word] {
@@ -382,8 +364,7 @@ func SecretName(name string) bool {
 	return false
 }
 
-// Whether a value of a variable whose name says it is secret reads as one: no path, address or sentence, which such a variable may hold
-// all the same, such as the socket of SSH_AUTH_SOCK
+// SecretValue reports whether value looks like a secret rather than a file path, URL, or prose (e.g., SSH_AUTH_SOCK).
 func SecretValue(value string) bool {
 	value = strings.TrimSpace(value)
 	return value != "" && !strings.ContainsAny(value, " \t\n") && !strings.HasPrefix(value, "/") && !strings.HasPrefix(value, "~") &&

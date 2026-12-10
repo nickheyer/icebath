@@ -21,9 +21,7 @@ func Register(registry *uninstall.Registry, host *terminal.Terminal) {
 	registry.Register(left{host: host})
 }
 
-// Leftovers returns what icebath left on the profiles' container runtimes. Each sandbox container is stopped when the program is removed,
-// and removed with its files when its profile's data is removed. The containers that transfer sandbox files back are removed in either
-// case. The sandbox image icebath builds is removed with the program, unless a container that stays still uses it.
+// Leftovers reports leftover Docker or Podman sandbox containers, transfer helpers, and the default sandbox image.
 func (l left) Leftovers(ctx context.Context, cfg *config.Config) []uninstall.Leftover {
 	names, err := profile.Names(cfg)
 	if err != nil {
@@ -44,12 +42,12 @@ func (l left) Leftovers(ctx context.Context, cfg *config.Config) []uninstall.Lef
 			runtime = "Podman"
 		}
 		if err != nil {
-			log.Warn().Err(err).Str("profile", name).Msg("A container runtime's sandbox containers could not be listed for an uninstall")
+			log.Warn().Err(err).Str("profile", name).Msg("Failed to list container runtime sandboxes for profile during uninstall")
 			out = append(out, uninstall.Leftover{Title: "Sandbox containers", Where: found.Program, Part: uninstall.Program | uninstall.Data,
-				Kept: runtime + " did not answer, so they were not checked."})
+				Kept: runtime + " did not respond, so containers were not checked."})
 			continue
 		}
-		// A container that stays on this runtime still needs the image.
+		// Keep the shared sandbox image if any remaining container still uses it.
 		staying := false
 		for _, c := range found.Containers {
 			if containers[c.ID] {
@@ -79,7 +77,7 @@ func (l left) Leftovers(ctx context.Context, cfg *config.Config) []uninstall.Lef
 			image := uninstall.Leftover{Title: runtime + " sandbox image", Where: sandbox.Image, Part: uninstall.Program,
 				Remove: found.RemoveImage}
 			if staying {
-				image.Kept = "Sandbox containers that stay still use it."
+				image.Kept = "Remaining sandbox containers still use it."
 			}
 			out = append(out, image)
 		}

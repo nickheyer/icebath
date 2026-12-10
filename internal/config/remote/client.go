@@ -21,33 +21,32 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// Variables that point icebath at the config plane and name this agent to it
+// Environment variable names configuring the Remote Config server URL and instance ID.
 const (
 	URLEnv      = "ICEBATH_CONFIG_REMOTE_URL"
 	InstanceEnv = "ICEBATH_CONFIG_INSTANCE_ID"
 )
 
-// Variables that make the deployment, the plane and the instance it knows this agent as. Like the choice of Remote Config they hold for
-// every profile of the instance, so they are read as that choice is and never from a profile's own .env
+// DeploymentEnv lists deployment-wide environment variables that are never loaded from per-profile .env files.
 var DeploymentEnv = []string{URLEnv, InstanceEnv}
 
-// Longest one request to the plane may take
+// requestTimeout bounds a single Remote Config HTTP request.
 const requestTimeout = 15 * time.Second
 
-// Variable of the profile's environment, empty when it has none
+// Env looks up an environment variable by name.
 type Env func(name string) string
 
-// One answer of the plane
+// response holds a parsed HTTP response from the Remote Config server.
 type response struct {
 	status int
 	body   map[string]any
 	etag   string
-	// Wait a Retry-After header asked for, and whether it asked one
+	// retryAfter stores the parsed Retry-After duration when present.
 	retryAfter    time.Duration
 	hasRetryAfter bool
 }
 
-// Error code the body names, http_STATUS when it names none
+// code returns the error code from the response body, falling back to http_<status>.
 func (r response) code() string {
 	if s, _ := r.body["error"].(string); s != "" {
 		return s
@@ -55,7 +54,7 @@ func (r response) code() string {
 	return fmt.Sprintf("http_%d", r.status)
 }
 
-// Message of the body, HTTP STATUS when it has none
+// message returns the error message from the response body, falling back to "HTTP <status>".
 func (r response) message() string {
 	if s, _ := r.body["message"].(string); s != "" {
 		return s
@@ -63,33 +62,33 @@ func (r response) message() string {
 	return fmt.Sprintf("HTTP %d", r.status)
 }
 
-// Request that never got an answer
+// TransportError reports a network or protocol failure before a complete HTTP response was received.
 type TransportError struct{ Message string }
 
 func (e *TransportError) Error() string { return e.Message }
 
-// Address of the plane, trailing slashes taken off, empty when none is set
+// baseURL returns the configured server URL with trailing slashes removed.
 func baseURL(env Env) string {
 	return strings.TrimRight(strings.TrimSpace(env(URLEnv)), "/")
 }
 
-// Address of the plane as messages show it, naming the variable when none is set
+// shownURL formats the Remote Config URL for error messages, naming URLEnv when unset.
 func shownURL(env Env) string {
 	if baseURL(env) == "" {
-		return "the address in " + URLEnv + ", which is not set"
+		return "the URL in " + URLEnv + " (not set)"
 	}
 	return DisplayURL(baseURL(env))
 }
 
-// Address of the plane once it passes the transport policy. Remote Config has no default plane
+// planeURL validates and returns the Remote Config base URL.
 func planeURL(env Env) (string, error) {
 	if baseURL(env) == "" {
-		return "", destinationError(URLEnv + " is not set. Set it to your remote settings server's https:// address.")
+		return "", destinationError(URLEnv + " is not set. Set it to your remote settings server's https:// URL.")
 	}
 	return checkedURL(baseURL(env), URLEnv)
 }
 
-// How far one request got, which says what a failure was
+// phase tracks connection progress for clearer transport error messages.
 type phase struct {
 	tls       atomic.Bool
 	connected atomic.Bool
@@ -102,32 +101,31 @@ func (p *phase) trace(ctx context.Context) context.Context {
 	})
 }
 
-// Why the request failed, by how far it got
+// reason formats a transport error based on how far the request progressed.
 func (p *phase) reason(err error) string {
 	if netErr, ok := errors.AsType[net.Error](err); errors.Is(err, context.DeadlineExceeded) || ok && netErr.Timeout() {
 		switch {
 		case p.connected.Load():
-			return "the server did not finish its answer in time"
+			return "the server timed out before completing its response"
 		case p.tls.Load():
-			return "the secure connection was not set up in time"
+			return "the TLS handshake timed out"
 		}
-		return "the connection was not made in time"
+		return "the connection timed out"
 	}
 	if p.connected.Load() && (errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)) {
-		return "the server closed the connection without an answer"
+		return "the server closed the connection without responding"
 	}
 	if ue, ok := errors.AsType[*url.Error](err); ok && ue.Err != nil {
 		err = ue.Err
 	}
-	// The system's own words, such as connect: connection refused
+	// Preserve low-level syscall details such as "connect: connection refused".
 	if se, ok := errors.AsType[*os.SyscallError](err); ok {
 		return se.Syscall + ": " + se.Err.Error()
 	}
 	return err.Error()
 }
 
-// Mapping of a JSON answer, empty for one that is not strict UTF-8 or not an object. Whole numbers decode as integers, as the values of a
-// config.yaml do
+// decodeBody decodes a strict UTF-8 JSON object into a map, returning integer numbers as int where exact.
 func decodeBody(raw []byte) map[string]any {
 	if len(raw) == 0 || !utf8.Valid(raw) {
 		return map[string]any{}
@@ -145,7 +143,7 @@ func decodeBody(raw []byte) map[string]any {
 	return body
 }
 
-// Value with its JSON numbers as integers when whole, otherwise as floats
+// numbers converts json.Number values in decoded JSON to int when exact or float64 otherwise.
 func numbers(value any) any {
 	switch v := value.(type) {
 	case map[string]any:
@@ -166,7 +164,7 @@ func numbers(value any) any {
 	return value
 }
 
-// One call to the profile's route of the plane with the bearer given, never following a redirect
+// request sends an authenticated HTTP request to the profile's Remote Config endpoint without following redirects.
 func request(ctx context.Context, env Env, method, profile, etag string, body any, token string) (response, error) {
 	plane, err := planeURL(env)
 	if err != nil {
@@ -205,9 +203,9 @@ func request(ctx context.Context, env Env, method, profile, etag string, body an
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(resp.Body)
 	if errors.Is(err, io.ErrUnexpectedEOF) {
-		ended := fmt.Sprintf("the answer ended after %d bytes", len(raw))
+		ended := fmt.Sprintf("response truncated after %d bytes", len(raw))
 		if resp.ContentLength >= 0 {
-			ended += fmt.Sprintf(", %d more expected", resp.ContentLength-int64(len(raw)))
+			ended += fmt.Sprintf(", expected %d more", resp.ContentLength-int64(len(raw)))
 		}
 		return response{}, &TransportError{Message: fmt.Sprintf("%s %s: %s", method, target, ended)}
 	}

@@ -26,8 +26,7 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 	}
 }
 
-// Each tokenizer kept whose files are not the ones that were downloaded and checked against the digests their publishers give, removed
-// on repair so the next count downloads them again
+// files verifies cached tokenizer files against their recorded checksums and removes corrupted caches on repair.
 func (c checks) files(_ context.Context, _ *config.Config) ([]doctor.Finding, error) {
 	kept := c.tokenizers.Kept()
 	var out []doctor.Finding
@@ -36,30 +35,28 @@ func (c checks) files(_ context.Context, _ *config.Config) ([]doctor.Finding, er
 		if len(problems) == 0 {
 			continue
 		}
-		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The " + k.Title() + " tokenizer files do not match the download",
-			Detail: strings.Join(problems, " "), Fix: "Remove them, and they are downloaded and checked again the next time a model counts " +
-				"with this tokenizer. Until then its tokens are estimated.", Key: "files:" + k.Title(),
+		out = append(out, doctor.Finding{Status: doctor.Warn, Text: k.Title() + " tokenizer files failed verification",
+			Detail: strings.Join(problems, " "), Fix: "Remove the corrupted files so they are re-downloaded on next use. Token counts " +
+				"are estimated in the meantime.", Key: "files:" + k.Title(),
 			Repair: func(context.Context) (string, error) {
 				if err := c.tokenizers.Remove(k); err != nil {
 					return "", err
 				}
-				return "Removed the files for " + k.Title() + ". They are downloaded again the next time a model counts tokens with this " +
-					"tokenizer.", nil
+				return "Removed cached files for " + k.Title() + ". They will be re-downloaded on next use.", nil
 			}})
 	}
 	if len(out) > 0 || len(kept) == 0 {
 		return out, nil
 	}
-	return []doctor.Finding{{Status: doctor.Good, Text: "The tokenizers kept are the files that were downloaded",
+	return []doctor.Finding{{Status: doctor.Good, Text: "Cached tokenizers match their download checksums",
 		Detail: strs.Count(len(kept), "tokenizer") + ", " + strs.Size(float64(c.tokenizers.Size()))}}, nil
 }
 
-// Whether a session offers to download a tokenizer a model needs, without which a model whose tokenizer is not here has its tokens estimated
+// fetch checks whether tokenizer download prompts are enabled.
 func fetch(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	if cfg.GetBool(tokenizersconfig.Fetch) {
 		return nil, nil
 	}
-	return []doctor.Finding{{Status: doctor.Note, Text: "Tokenizer downloads are not offered",
-		Fix: "Turn Offer downloads on under Tokenizers in /settings to count every model's tokens exactly. Until then a model " +
-			"whose tokenizer is not on this computer has its tokens estimated."}}, nil
+	return []doctor.Finding{{Status: doctor.Note, Text: "Tokenizer downloads are disabled",
+		Fix: "Enable Offer downloads under Tokenizers in /settings for exact counts. Uncached models estimate tokens from text length."}}, nil
 }

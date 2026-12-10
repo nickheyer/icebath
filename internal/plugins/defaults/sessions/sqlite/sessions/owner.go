@@ -16,36 +16,32 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// ownerLogEvery is how often the log names the write of this process that holds the write lock of one database file. In a real stall every
-// waiting write gives up at about the same time, and one line that names the holder says more than a line for each waiter
+// ownerLogEvery throttles in-process lock-holder warnings per database file so concurrent waiters log once per window.
 const ownerLogEvery = 30 * time.Second
 
-// heldHereText is the sentence for a write that waited its whole patience while another write of this same process held the write lock.
-// It is told apart from a write that another process held up
-const heldHereText = "The session database is busy, because another write of this icebath has held it for more than %s. The database " +
-	"itself is fine, so try again in a moment."
+// heldHereText is returned when a write times out behind another write in the same process.
+const heldHereText = "The session database is busy because another write in this icebath process has owned the lock for more than %s. The database " +
+	"is intact, so try again in a moment."
 
-// ladder has the functions of the store's own write path, and its read entry for a read served on the writer connection, which a site
-// passes over to name the function that asked for the write or the read
+// ladder lists internal store write-path and writer-fallback functions to skip when identifying caller callsites.
 var ladder = func() map[string]bool {
 	pkg := reflect.TypeFor[store]().PkgPath()
 	return map[string]bool{pkg + ".(*store).write": true, pkg + ".(*store).writeWithin": true, pkg + ".(*store).once": true,
 		pkg + ".(*store).read": true}
 }()
 
-// site is where a write was asked for, kept as program counters and turned into function names only when a log line needs them. No
-// statement, argument or value of the write is kept
+// site records caller program counters for a write request, resolving symbols only when logged without storing SQL or values.
 type site struct {
 	callers [8]uintptr
 	depth   int
-	// callback is the function that runs inside the write transaction, zero when the write named none
+	// callback is the transaction callback PC, or 0 if unset.
 	callback uintptr
 }
 
-// writeSite records where the write that runs fn was asked for. The write path calls it once for each write, before the first attempt
+// writeSite captures the caller callsite and callback once before a write's first attempt.
 func writeSite(fn any) site {
 	var at site
-	// The first two frames are runtime.Callers and writeSite
+	// Skip runtime.Callers and writeSite frames.
 	at.depth = runtime.Callers(2, at.callers[:])
 	if value := reflect.ValueOf(fn); value.Kind() == reflect.Func && !value.IsNil() {
 		at.callback = value.Pointer()
@@ -53,8 +49,7 @@ func writeSite(fn any) site {
 	return at
 }
 
-// String names the function that asked for the write, past the store's own write path, and after an arrow the function that ran inside
-// the transaction when it is not a closure of the first. A site that names neither is a question mark
+// String formats the external caller and non-closure callback function names, or "?" if unavailable.
 func (at site) String() string {
 	caller := ""
 	frames := runtime.CallersFrames(at.callers[:at.depth])
@@ -83,37 +78,31 @@ func (at site) String() string {
 	return cmp.Or(caller, "?")
 }
 
-// unpackaged returns a function name without the path of its package, such as sessions.(*store).Create
+// unpackaged strips the package path prefix, returning e.g. sessions.(*store).Create.
 func unpackaged(function string) string {
 	return function[strings.LastIndex(function, "/")+1:]
 }
 
-// owner is the write of this process that holds the write lock of a database file: where it was asked for, and since when it holds the
-// lock
+// owner records the callsite and acquisition timestamp for an in-process write lock holder.
 type owner struct {
 	at    site
 	since time.Time
 }
 
-// holding has the owner of the write lock of each database file this process writes, by path. SQLite lets one connection at a time hold
-// the write lock of a file, so a path has one owner at most, whichever store of the process opened the connection
+// holding tracks the active write lock holder per database path.
 var holding sync.Map
 
-// occupying has the write of this process that holds the writer connection of each store, by the store's writer pool. The one writer
-// connection is the store's writer mutex: a write takes it before it waits for another process's lock, keeps it while its transaction
-// runs and commits, and gives it back after. A write that waits its whole patience for the connection names this record, also while
-// the write that holds the connection still waits for another process's lock and holds no lock of its own yet
+// occupying tracks the active writer-connection holder per store writer pool before and during write lock acquisition.
 var occupying sync.Map
 
-// occupy records that the write asked for at the site holds the writer connection of db from now on. The write path calls it as soon as
-// it took the connection, and calls the release before it gives the connection back. A release removes only its own record
+// occupy marks site as holding the writer connection of db and returns a release function.
 func occupy(db *sql.DB, at site) (release func()) {
 	held := &owner{at: at, since: time.Now()}
 	occupying.Store(db, held)
 	return func() { occupying.CompareAndDelete(db, held) }
 }
 
-// occupantOf returns the write of this process that holds the writer connection of db, and false when none does
+// occupantOf returns the current writer-connection holder for db, if any.
 func occupantOf(db *sql.DB) (*owner, bool) {
 	value, ok := occupying.Load(db)
 	if !ok {
@@ -122,22 +111,20 @@ func occupantOf(db *sql.DB) (*owner, bool) {
 	return value.(*owner), true
 }
 
-// ownerLog has when the log last named the holder of the write lock of each database file, by path
+// ownerLog tracks the last lock-holder warning timestamp per database path.
 var ownerLog = struct {
 	sync.Mutex
 	at map[string]time.Time
 }{at: map[string]time.Time{}}
 
-// hold records that the write asked for at the site holds the write lock of the database at path from now on. The write path calls it as
-// soon as its transaction began, and calls the release as soon as the transaction committed or rolled back. A release removes only its
-// own record
+// hold marks site as owning the write lock on path and returns a release function.
 func hold(path string, at site) (release func()) {
 	held := &owner{at: at, since: time.Now()}
 	holding.Store(path, held)
 	return func() { holding.CompareAndDelete(path, held) }
 }
 
-// ownerOf returns the write of this process that holds the write lock of the database at path, and false when none does
+// ownerOf returns the current write lock holder for path, if any.
 func ownerOf(path string) (*owner, bool) {
 	value, ok := holding.Load(path)
 	if !ok {
@@ -146,8 +133,7 @@ func ownerOf(path string) (*owner, bool) {
 	return value.(*owner), true
 }
 
-// ownerDue reports whether the log may name the holder of the write lock of the database at path at now, and marks the line logged when
-// it may: once in each ownerLogEvery for the file
+// ownerDue reports whether a lock-holder warning is due for path and records now.
 func ownerDue(path string, now time.Time) bool {
 	ownerLog.Lock()
 	defer ownerLog.Unlock()
@@ -158,10 +144,7 @@ func ownerDue(path string, now time.Time) bool {
 	return true
 }
 
-// contended returns the error for a write asked for at the site that waited its whole patience for the write lock of the database at
-// path and gave up: ErrContention with the busy reason and err in its chain, which callers retry or defer and never take for damage. A
-// write of this process that holds the lock is named in the log, at most once each ownerLogEvery for the file, and the sentence says
-// the holder is in this icebath. Otherwise holders describes the processes that hold locks on the file for the log
+// contended returns ErrContention (ReasonBusy) when a write lock times out, logging either the in-process holder or external lock holders.
 func contended(path string, at site, patience time.Duration, holders func() string, err error) error {
 	if held, ok := ownerOf(path); ok {
 		return heldInProcess(path, at, held, patience, err)
@@ -175,16 +158,13 @@ func contended(path string, at site, patience time.Duration, holders func() stri
 	return fault.Contention(fmt.Sprintf(lockedText, strs.Span(patience)), err)
 }
 
-// heldInProcess returns the error for a write asked for at the site that waited its whole patience behind held, a write of this process:
-// ErrContention with the busy reason and err in its chain, with the sentence that says the holder is in this icebath. The log names the
-// holder, where it was asked for and how long it has held on, at most once each ownerLogEvery for the database at path
+// heldInProcess returns ErrContention (ReasonBusy) for in-process contention and logs holder details at most once per ownerLogEvery.
 func heldInProcess(path string, at site, held *owner, patience time.Duration, err error) error {
 	now := time.Now()
 	if ownerDue(path, now) {
 		log.Warn().Str("path", path).Str("waiter", at.String()).Str("holder", held.at.String()).Dur("held", now.Sub(held.since)).
-			Dur("patience", patience).Msg("A session database write waited out its patience for the write lock, which another write " +
-			"of this process holds, not another process. The caller retries or defers the write. The holder of the lock of one file " +
-			"is logged once every " + strs.Span(ownerLogEvery))
+			Dur("patience", patience).Msg("Session database write timed out waiting for another write in this process. Caller " +
+			"will retry or defer (logged every " + strs.Span(ownerLogEvery) + ")")
 	}
 	return fault.Contention(fmt.Sprintf(heldHereText, strs.Span(patience)), err)
 }

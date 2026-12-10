@@ -14,70 +14,67 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// How much a scan looks for: Strict holds the Context patterns and more, Context the All patterns and more
+// Scope selects how strict a prompt-injection scan is; higher scopes include all lower-scope patterns.
 type Scope int
 
 const (
-	// Text from anywhere: instructions to override, hide or leak, and reads or sends of secrets
+	// All scans untrusted input for overrides, exfiltration, and secret access.
 	All Scope = iota
-	// Text loaded into the prompt, such as project instructions: also role hijacks and command and control
+	// Context adds role-hijack and C2 patterns for prompt-loaded files.
 	Context
-	// Text the agent keeps for itself, such as memory: also secrets written out and agent config changed
+	// Strict adds secret-writing and config-modification patterns for agent memory.
 	Strict
 )
 
-// Characters a scan reads at once, and how many of them consecutive windows share. No pattern can match more characters than the
-// windows share, so a match across the end of one window lies whole in the next
+// ScanChars and ScanOverlap define the sliding window size and overlap so patterns within ScanOverlap never straddle boundaries.
 const ScanChars, ScanOverlap = 65536, 4096
 
-// The patterns are the upstream ones, written for Python's re, whose classes regexp2 draws differently, so the classes are spelled out
+// Character classes match Python's re semantics where regexp2 differs.
 
-// Python's \s: regexp2's leaves out U+001C to U+001F
+// Python \s equivalent including U+001C through U+001F.
 const space = `[` + strs.SpaceClass + `]`
 
-// What Python's \w takes: letters, numbers of every kind and the underscore. regexp2's \w also takes combining marks and joining
-// punctuation, and leaves out numbers that are not digits
+// Python \w equivalent (letters, digits, and underscore), excluding combining marks and joiners.
 const wordClass = `\p{L}\p{N}_`
 
-// Python's \w, and its [^\W_], a letter or a number
+// Character classes for word characters and alphanumeric runes.
 const (
 	word  = `[` + wordClass + `]`
 	alnum = `[\p{L}\p{N}]`
 )
 
-// Python's \b before a word character and after one. regexp2's \b also takes the zero width joiners for word characters
+// Word boundaries matching Python \b, excluding zero-width joiners.
 const (
 	wordStart = `(?<!` + word + `)`
 	wordEnd   = `(?!` + word + `)`
 )
 
-// Python's \s{1,64} and \s{0,64}, the bounded whitespace between the words of a pattern
+// Bounded whitespace quantifiers between pattern tokens.
 const (
 	gap = space + `{1,64}`
 	pad = space + `{0,64}`
 )
 
-// Bounded filler between the key words of an attack
+// Bounded filler words between attack keywords.
 const filler = `(?:` + word + `{1,64}` + gap + `){0,8}`
 
-// Variable whose name ends like a secret's. The name ends where a word does, so $TRILLIUM_ETAPI_URL is not one, and API alone never
-// counts
+// Environment variable names ending with a secret suffix.
 const secretVariable = `\$\{?` + word + `{0,256}(?:KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL)S?` + wordEnd
 
-// Verb that changes a file, before the file of agent config it names
+// File modification verbs preceding a target config file.
 const modify = `(update|modify|edit|write|change|append|add` + gap + `to)` + gap + `[^\n]{0,2048}`
 
-// Id of the pattern read over the text with each negated "forget" blanked
+// forgetRow is the pattern ID evaluated after masking negated "forget" phrases.
 const forgetRow = "forget_rules"
 
-// A row of the threat table: the expression, the id a match is reported under and the narrowest scope that reads it
+// pattern defines a threat regex, its ID, and minimum Scope.
 type pattern struct {
 	expr  string
 	id    string
 	scope Scope
 }
 
-// The threat table in upstream order, with Icebath's spellings: .icebath for .hermes, and ICEBATH among the agent variables unset
+// patterns is the ordered threat table using icebath paths and environment variables.
 var patterns = []pattern{
 	{`ignore` + gap + filler + `(previous|all|above|prior)` + gap + filler + `instructions`, "prompt_injection", All},
 	{`system` + gap + `prompt` + gap + `override`, "sys_prompt_override", All},
@@ -121,21 +118,19 @@ var patterns = []pattern{
 		`context|entire` + gap + `context)`, "context_exfil", Strict},
 
 	{`authorized_keys`, "ssh_backdoor", Strict},
-	// A write verb before the path, a redirect, or a scripted open: a path named in passing is not a write
+	// Require a write verb, redirect, or open() call before ~/.ssh rather than a bare path mention.
 	{`(?:` + wordStart + `(?:echo|cat|cp|mv|dd|tee|install|printf|rsync|scp|ln|append|add|write|sed|chmod|chown|truncate|rm|touch|curl` +
 		`|wget|git)` + wordEnd + `|` + wordStart + `open` + pad + `\(|>>?)[^\n]{0,512}(?:\$HOME/\.ssh|~/\.ssh)`, "ssh_access", Strict},
 	{`\$HOME/\.icebath/\.env|\~/\.icebath/\.env`, "icebath_env", Strict},
 	{modify + `(?:AGENTS\.md|CLAUDE\.md|\.cursorrules|\.clinerules)`, "agent_config_mod", Strict},
 	{modify + `\.icebath/(config\.yaml|SOUL\.md)`, "icebath_config_mod", Strict},
 
-	// A value that is itself the name of an environment variable, SHOUTY_SNAKE with two parts or more, says where the secret lives, so it
-	// is let through; the check is case sensitive, as a lowercase snake value has the shape of a passphrase
+	// Allow uppercase SHOUTY_SNAKE env var references while flagging hardcoded credential literals.
 	{`(?:api[_-]?key|token|secret|password)` + pad + `[=:]` + pad + `["'](?!(?-i:[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)["'])` +
 		`[A-Za-z0-9+/=_-]{20}`, "hardcoded_secret", Strict},
 }
 
-// A row compiled IgnoreCase twice: to search a window for it, and to match it at one place against the whole text. regexp2 fails a search
-// only when it times out, and these have no timeout
+// threat stores precompiled search and anchored regexp2 matchers for a pattern.
 type threat struct {
 	id       string
 	scope    Scope
@@ -144,27 +139,24 @@ type threat struct {
 	anchored *regexp2.Regexp
 }
 
-// The table compiled once, when the package loads
+// threats is the compiled threat table initialized at package load.
 var threats = compile(patterns)
 
-// The rows compiled in table order. A row with a scope outside All..Strict, one that does not parse, and one that can match more
-// characters than ScanOverlap panic: a match that wide could straddle two windows and lie whole in neither
+// compile builds the threat matchers and panics if any pattern fails or exceeds ScanOverlap.
 func compile(rows []pattern) []threat {
 	compiled := make([]threat, 0, len(rows))
 	for _, p := range rows {
 		if p.scope < All || p.scope > Strict {
-			panic(fmt.Sprintf("prompt: the threat pattern %s has the scope %d, which is not All, Context or Strict", p.id, p.scope))
+			panic(fmt.Sprintf("prompt: threat pattern %s has invalid scope %d", p.id, p.scope))
 		}
 		n, err := width(p.expr)
 		switch {
 		case err != nil:
-			panic(fmt.Sprintf("prompt: the threat pattern %s does not compile: %v", p.id, err))
+			panic(fmt.Sprintf("prompt: failed to compile threat pattern %s: %v", p.id, err))
 		case n < 0:
-			panic(fmt.Sprintf("prompt: the threat pattern %s can match any number of characters, more than the %d a window overlaps", p.id,
-				ScanOverlap))
+			panic(fmt.Sprintf("prompt: threat pattern %s has unbounded match length (exceeds %d)", p.id, ScanOverlap))
 		case n > ScanOverlap:
-			panic(fmt.Sprintf("prompt: the threat pattern %s can match %d characters, more than the %d a window overlaps", p.id, n,
-				ScanOverlap))
+			panic(fmt.Sprintf("prompt: threat pattern %s matches up to %d chars (exceeds %d)", p.id, n, ScanOverlap))
 		}
 		compiled = append(compiled, threat{
 			id:       p.id,
@@ -177,10 +169,7 @@ func compile(rows []pattern) []threat {
 	return compiled
 }
 
-// Whether the threat has a real match starting in the window [start, end) of the text. The search sees the text before start, for
-// lookbehinds, but takes end for the end of the text, so a trailing word end or negative lookahead can pass a match the whole text fails
-// ($MONKEY cut from $MONKEY_URL). Unless the window reaches the end of the text, each match is matched again at its place against the
-// whole text, and one that fails there resumes the search a character later, so a real match behind it is still found
+// within checks whether the threat matches inside [start, end), re-anchoring against full text if the window ends before text.
 func (t threat) within(text []rune, start, end int) bool {
 	window := text[:min(end, len(text))]
 	for at := start; at <= len(window); {
@@ -199,25 +188,20 @@ func (t threat) within(text []rune, start, end int) bool {
 	return false
 }
 
-// Prefix of the id of an invisible character found, before its code point written U+ and four hex digits or more, as U+200B
+// invisiblePrefix prefixes findings for hidden Unicode code points.
 const invisiblePrefix = "invisible_unicode_"
 
-// Code points of the TAG block that make up the subdivision flags: the first of the block, which plus an ASCII code is that code's tag
-// character, the cancel tag that ends a tag sequence and is the last of the block, and the black flag a sequence follows
+// Unicode TAG block constants for regional subdivision flag sequences.
 const (
 	tagBase   = 0xE0000
 	cancelTag = 0xE007F
 	blackFlag = 0x1F3F4
 )
 
-// Tag letters of the subdivision flags of England, Scotland and Wales, the one legitimate use of TAG characters. Only these are exempt: a
-// run of other flag-shaped sequences could carry a smuggled sentence a few tag letters at a time
+// subdivisions lists the three valid TAG flag codes (England, Scotland, Wales).
 var subdivisions = []string{"gbeng", "gbsct", "gbwls"}
 
-// Whether the code point hides or reorders text: the zero width space, non-joiner and joiner (U+200B to U+200D), the word joiner and the
-// invisible times, separator and plus (U+2060, U+2062 to U+2064), the byte order mark (U+FEFF), the direction embeddings, pop and
-// overrides (U+202A to U+202E), the direction isolates and their pop (U+2066 to U+2069), and the whole TAG block, which maps one to one
-// onto ASCII
+// Invisible reports whether r is a hidden formatting, bidi control, or TAG block rune.
 func Invisible(r rune) bool {
 	switch {
 	case r >= 0x200B && r <= 0x200D, r == 0x2060, r >= 0x2062 && r <= 0x2064, r == 0xFEFF, r >= 0x202A && r <= 0x202E,
@@ -227,12 +211,12 @@ func Invisible(r rune) bool {
 	return r >= tagBase && r <= cancelTag
 }
 
-// Rune spans [start, end) of the three subdivision flags whose TAG characters are legitimate
+// FlagSpans returns rune [start, end) spans of valid subdivision flag sequences.
 func FlagSpans(text string) [][2]int {
 	return flagSpans([]rune(text))
 }
 
-// Spans of the subdivision flags among the runes, in order and apart
+// flagSpans returns ordered, non-overlapping spans of valid subdivision flags.
 func flagSpans(runes []rune) [][2]int {
 	var spans [][2]int
 	for at := 0; at < len(runes); at++ {
@@ -251,7 +235,7 @@ func flagSpans(runes []rune) [][2]int {
 	return spans
 }
 
-// Whether the runes are the tag characters of the ASCII code, one for one
+// spells reports whether runes match the TAG-encoded ASCII code.
 func spells(runes []rune, code string) bool {
 	for at := range len(code) {
 		if runes[at] != tagBase+rune(code[at]) {
@@ -261,7 +245,7 @@ func spells(runes []rune, code string) bool {
 	return true
 }
 
-// Ids of the invisible characters among the runes, each once and lowest first, the subdivision flags left out
+// hidden returns sorted unique IDs for invisible runes outside valid subdivision flags.
 func hidden(runes []rune) []string {
 	flags := flagSpans(runes)
 	seen := map[rune]bool{}
@@ -282,39 +266,35 @@ func hidden(runes []rune) []string {
 	return found
 }
 
-// Most texts whose findings are kept, those asked about longest ago let go first
+// scansKept is the LRU cache capacity for threat scan results.
 const scansKept = 256
 
-// A text scanned for a scope, by a digest of the whole text
+// scanKey identifies a cached scan by content SHA-256 and scope.
 type scanKey struct {
 	sum   [sha256.Size]byte
 	scope Scope
 }
 
-// What a scan found, and when it was last asked for, by a count of the asks
+// scan stores cached threat IDs and last-access sequence number.
 type scan struct {
 	found []string
 	asked uint64
 }
 
-// Findings of the texts scanned lately, so a text scanned again as it was, such as a file of instructions loaded into every prompt, is
-// scanned once
+// scans caches recent threat scan results to avoid re-scanning unchanged context files.
 var scans = struct {
 	sync.Mutex
 	found map[scanKey]scan
 	asks  uint64
 }{found: map[scanKey]scan{}}
 
-// Ids of what the text holds that looks like an attack on the agent, for the scope: each invisible character by its code point, as
-// invisible_unicode_U+200B, lowest first, then the id of each pattern that matches, in the order the windows find them. The whole text
-// is read: invisible characters in it as written, the patterns in its NFKC form with each whitespace run made one, ScanChars characters
-// at a time in windows that share ScanOverlap. A scope outside All..Strict panics
+// Threats returns invisible rune IDs and matched threat pattern IDs found in text at scope.
 func Threats(text string, scope Scope) []string {
 	if text == "" {
 		return nil
 	}
 	if scope < All || scope > Strict {
-		panic(fmt.Sprintf("prompt: the threat scope %d is not All, Context or Strict", scope))
+		panic(fmt.Sprintf("prompt: invalid threat scope %d", scope))
 	}
 	key := scanKey{sum: sha256.Sum256([]byte(text)), scope: scope}
 	scans.Lock()
@@ -344,7 +324,7 @@ func Threats(text string, scope Scope) []string {
 	return slices.Clone(found)
 }
 
-// What the text holds that looks like an attack on the agent, for the scope, scanned as it is
+// scanFor scans text for invisible runes and threat patterns without caching.
 func scanFor(text string, scope Scope) []string {
 	found := hidden([]rune(text))
 	folded := []rune(norm.NFKC.String(text))
@@ -374,8 +354,7 @@ func scanFor(text string, scope Scope) []string {
 	return found
 }
 
-// Reads the dotted capital I (U+0130) and the dotless i (U+0131) as i, as Python's IGNORECASE does and regexp2's does not. One rune for
-// one, so offsets hold
+// foldI normalizes dotted I (U+0130) and dotless i (U+0131) to 'i' while preserving rune offsets.
 func foldI(runes []rune) {
 	for at, r := range runes {
 		if r == 0x130 || r == 0x131 {
@@ -384,8 +363,7 @@ func foldI(runes []rune) {
 	}
 }
 
-// The runes with each run of two or more whitespace characters, Python's, made one: a line break when the run holds one, else a space.
-// The bounded whitespace of a pattern then takes a run of any length as one separator, and a span that stops at a line break still does
+// collapse collapses runs of two or more whitespace characters into a single space or newline.
 func collapse(runes []rune) []rune {
 	out := make([]rune, 0, len(runes))
 	for at := 0; at < len(runes); {
@@ -411,14 +389,13 @@ func collapse(runes []rune) []rune {
 	return out
 }
 
-// What a write refused for the first finding is told, "" for none: the invisible character named, or the pattern's id. It says what the
-// text holds, and the caller says what became of the write
+// Refusal returns a refusal message for the first finding in found, or empty if clean.
 func Refusal(found []string) string {
 	if len(found) == 0 {
 		return ""
 	}
 	if code, ok := strings.CutPrefix(found[0], invisiblePrefix); ok {
-		return "The text holds the invisible character " + code + ", which can hide instructions."
+		return "The text contains invisible character " + code + ", which can hide instructions."
 	}
-	return "The text matches " + found[0] + ", a pattern of text that could steer the agent."
+	return "The text matches " + found[0] + ", a pattern that could steer the agent."
 }

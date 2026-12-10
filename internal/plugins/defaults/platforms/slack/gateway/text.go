@@ -15,39 +15,37 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// besideBudget is the model's context budget, in characters, for the blocks and link previews shown beside a message's text, shared by all
-// of them. tableLimit is the budget for one table block. Text past either budget is cut with a marker that says how much was left out.
+// besideBudget limits total characters appended for Block Kit payloads and link previews per message; tableLimit bounds each table block.
 const (
 	besideBudget = 6000
 	tableLimit   = 20000
 )
 
-// The value as a JSON object, nil for anything else
+// object casts value to a JSON object map, or nil.
 func object(value any) map[string]any {
 	held, _ := value.(map[string]any)
 	return held
 }
 
-// The value as a JSON array, nil for anything else
+// array casts value to a JSON slice, or nil.
 func array(value any) []any {
 	held, _ := value.([]any)
 	return held
 }
 
-// The value as text, empty for anything else
+// str casts value to a string, or empty.
 func str(value any) string {
 	held, _ := value.(string)
 	return held
 }
 
-// Whether the value is true
+// truthy casts value to a bool, or false.
 func truthy(value any) bool {
 	held, _ := value.(bool)
 	return held
 }
 
-// The text of a message as it is read when it arrives, with Slack's marks: its own text, then what its blocks say that it does not, then
-// what of its blocks is no text as the JSON Slack sent of it, then the previews of its links and the messages it forwards
+// said builds incoming message text from its primary mrkdwn, non-duplicate rich blocks, pruned Block Kit JSON, and previews.
 func said(m posted, self string) string {
 	text := m.Text
 	if extra := strings.TrimSpace(fresh(m.Blocks, text, self)); extra != "" {
@@ -59,9 +57,7 @@ func said(m posted, self string) string {
 	return previewed(text, m.Attachments)
 }
 
-// The text of a message as the history of its chat tells it, with Slack's marks: its own text, then what its blocks say that it does not,
-// the words of the sections and headings of its blocks, what its previews and the messages it forwards say, the addresses its blocks
-// lead to, a mark for each of its files, and the marks people set on it
+// recounted formats a historical message with block text, previews, block URLs, file markers, and reactions.
 func recounted(m posted, self string) string {
 	text := strings.TrimSpace(m.Text)
 	if self != "" {
@@ -118,10 +114,10 @@ func recounted(m posted, self string) string {
 	return text
 }
 
-// What in the name of a file would break the mark it is told in
+// fileNameBreaks matches characters that would break bracketed file markers.
 var fileNameBreaks = regexp.MustCompile(`[\r\n\[\]]+`)
 
-// A file of a message of history as a short mark: what kind of file it is and its name
+// fileMark renders a file attachment summary marker for chat history.
 func fileMark(f attached) string {
 	name := strings.TrimSpace(fileNameBreaks.ReplaceAllString(strs.Filled(f.Name, f.Title, f.ID), " "))
 	if name == "" {
@@ -138,11 +134,10 @@ func fileMark(f attached) string {
 	return "[file: " + name + "]"
 }
 
-// What in the name of a mark people set would break the line it is listed in
+// markNameBreaks strips characters disallowed inside bracketed reaction summaries.
 var markNameBreaks = regexp.MustCompile(`[^\w+'\-:]+`)
 
-// marksOf lists a message's reactions as a line the agent reads after its text: every reaction by name, with its count when more than one
-// user set it. It is empty when the message has no reactions.
+// marksOf formats a message's reactions as a summary suffix, or empty if none exist.
 func marksOf(m posted) string {
 	var marks []string
 	for _, mark := range m.Reactions {
@@ -162,7 +157,7 @@ func marksOf(m posted) string {
 	return "[reactions: " + strings.Join(marks, " ") + "]"
 }
 
-// Whether the blocks of a message call the user outside what they quote
+// mentions reports whether any non-quoted block element mentions person.
 func mentions(blocks []any, person string) bool {
 	if person == "" {
 		return false
@@ -189,8 +184,7 @@ func mentions(blocks []any, person string) bool {
 	return walk(blocks, false)
 }
 
-// What rich text blocks say, as lines where quotes, the items of lists and blocks of code are marked as Markdown marks them, and what
-// table blocks hold, as rows of cells
+// blockText converts Slack rich_text and table blocks into plain Markdown lines.
 func blockText(blocks []any) string {
 	var parts []string
 	line := func(text string, depth int, bullet string) {
@@ -254,7 +248,7 @@ func blockText(blocks []any) string {
 	return strings.Join(parts, "\n")
 }
 
-// The elements of a section of rich text as text with Slack's marks
+// inlined renders all rich_text inline elements as mrkdwn text.
 func inlined(elements []any) string {
 	var out strings.Builder
 	for _, element := range elements {
@@ -263,8 +257,7 @@ func inlined(elements []any) string {
 	return out.String()
 }
 
-// One element of a section of rich text as text with Slack's marks: a person, a channel, a group, a workspace or a call to everyone as
-// Slack writes them, an emoji by its name, a date as its words, and a link as its words and its address
+// inline converts one Slack rich_text inline element to mrkdwn text.
 func inline(element map[string]any) string {
 	kind := str(element["type"])
 	switch kind {
@@ -310,8 +303,7 @@ func inline(element map[string]any) string {
 	return label
 }
 
-// tableText gives a table block's rows as cells with bars between them. A table over the limit, the model's context budget for one table,
-// is cut and ends with the "[table truncated]" marker.
+// tableText formats a Slack table block as pipe-delimited lines, truncating past limit.
 func tableText(block map[string]any, limit int) string {
 	var lines []string
 	for _, raw := range array(block["rows"]) {
@@ -334,7 +326,7 @@ func tableText(block map[string]any, limit int) string {
 	return text
 }
 
-// The words of a cell of a table, every text inside it joined by spaces
+// cellText extracts and space-joins all text fragments inside a table cell.
 func cellText(cell any) string {
 	var words []string
 	var visit func(node any)
@@ -357,8 +349,7 @@ func cellText(cell any) string {
 	return strings.TrimSpace(strings.Join(words, " "))
 }
 
-// What previews of links and forwarded messages say: their own words and fields, and what they fall back to only where they say nothing
-// else. A preview of a message of Slack itself is left out
+// attachmentText extracts text from link previews and forwarded attachments, excluding Slack message unfurls.
 func attachmentText(attachments []any) string {
 	var lines []string
 	for _, raw := range attachments {
@@ -393,9 +384,7 @@ func attachmentText(attachments []any) string {
 	return strings.TrimSpace(strings.Join(lines, "\n"))
 }
 
-// previewed appends the message's link previews and forwarded messages to its text, each with its title, address, text, block text and
-// footer. The previews share besideBudget, the model's context budget for them: text past it is cut with a marker that says how many
-// characters were left out. Previews of Slack messages, and previews the text already contains, are left out.
+// previewed appends non-message link previews and forwarded attachments to text within besideBudget.
 func previewed(text string, attachments []any) string {
 	budget := besideBudget
 	var sections []string
@@ -458,13 +447,12 @@ func previewed(text string, attachments []any) string {
 	return strings.TrimSpace(strings.TrimSpace(text) + "\n\n" + strings.Join(sections, "\n\n"))
 }
 
-// leftOut is the marker that tells the model how many characters of a text were left out.
+// leftOut returns the truncation marker appended when attachment or block text exceeds its character budget.
 func leftOut(characters int) string {
 	return fmt.Sprintf(" [...%d more characters]", characters)
 }
 
-// elided fits the text in the limit, the model's context budget for it: a longer text is cut and ends with the leftOut marker, and only the
-// marker is left when nothing else fits.
+// elided truncates text to fit within limit characters using leftOut.
 func elided(text string, limit int) string {
 	total := utf8.RuneCountInString(text)
 	if total <= limit {
@@ -478,7 +466,7 @@ func elided(text string, limit int) string {
 	return head + leftOut(total-utf8.RuneCountInString(head))
 }
 
-// Keys of blocks kept as they are, and keys looked into, in what the agent is shown of blocks that are no text. Every other key is left out
+// Keys preserved or traversed when pruning non-text Block Kit payloads.
 var (
 	blockScalars = map[string]bool{"type": true, "block_id": true, "action_id": true, "style": true, "dispatch_action": true, "optional": true,
 		"multiple": true, "emoji": true}
@@ -486,8 +474,7 @@ var (
 		"fields": true, "elements": true, "options": true, "option_groups": true, "confirm": true, "submit": true, "close": true, "hint": true}
 )
 
-// What of the blocks of a message is no rich text or table, such as the sections and buttons an app posts, as the JSON Slack sent of it
-// with only what says what they show, within so many characters. Empty where every block is text
+// payloadOf formats non-text Block Kit blocks (such as buttons and sections) as truncated JSON, or empty if only text/table blocks exist.
 func payloadOf(blocks []any, limit int) string {
 	var shown []any
 	for _, raw := range blocks {
@@ -508,7 +495,7 @@ func payloadOf(blocks []any, limit int) string {
 	return "[Slack Block Kit payload for this message]\n```json\n" + elided(strings.TrimSpace(out.String()), limit) + "\n```"
 }
 
-// The value with only the keys of blocks that say what they show, and nothing that holds nothing
+// pruned recursively filters Block Kit structures down to displayable fields.
 func pruned(value any) any {
 	switch held := value.(type) {
 	case []any:
@@ -536,7 +523,7 @@ func pruned(value any) any {
 	return value
 }
 
-// Whether a value holds nothing
+// hollow reports whether value is nil or an empty string, slice, or map.
 func hollow(value any) bool {
 	switch held := value.(type) {
 	case nil:
@@ -551,7 +538,7 @@ func hollow(value any) bool {
 	return false
 }
 
-// The addresses the blocks lead to, each once, in the order they come
+// addressesOf collects unique HTTP(S) URLs from blocks in appearance order.
 func addressesOf(blocks []any) []string {
 	var found []string
 	var walk func(node any)
@@ -577,7 +564,7 @@ func addressesOf(blocks []any) []string {
 	return found
 }
 
-// What makes text of Slack read alike however it was written, for telling whether the blocks of a message say what its text says
+// Normalization patterns for comparing block text against fallback message text.
 var (
 	slackLink   = regexp.MustCompile(`<([a-zA-Z][a-zA-Z0-9+.\-]*:[^>|]+)(?:\|([^>]+))?>`)
 	slackDate   = regexp.MustCompile(`<!date\^([^>|]*)(?:\|([^>]*))?>`)
@@ -589,9 +576,7 @@ var (
 	spaced      = regexp.MustCompile(`\s+`)
 )
 
-// Text of Slack as it reads once its marks are gone: links as their words and addresses, dates as their words, a link to a message by
-// the part of it that is the same in every workspace, names without what Slack shows for them, the app's own name dropped, code and
-// bold, italic and struck text as their words, every run of spaces one space
+// plainOf normalizes Slack mrkdwn (links, dates, mentions, code, styles, whitespace) for deduplication against block text.
 func plainOf(text, self string) string {
 	plain := slackLink.ReplaceAllStringFunc(unescape.Replace(text), func(link string) string {
 		parts := slackLink.FindStringSubmatch(link)
@@ -628,8 +613,7 @@ func plainOf(text, self string) string {
 	return strings.TrimSpace(spaced.ReplaceAllString(plain, " "))
 }
 
-// What rich text and table blocks say that the text of their message does not, each element of rich text weighed by itself: a block of
-// code against the blocks of code of the text, anything else against the whole text. Tables are never in the text
+// fresh extracts rich_text elements and table blocks not already duplicated in primary message text.
 func fresh(blocks []any, primary, self string) string {
 	whole := plainOf(primary, self)
 	fenced := map[string]bool{}

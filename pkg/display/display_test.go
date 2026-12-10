@@ -2,19 +2,18 @@ package display
 
 import "testing"
 
-// TestEachDetailLevelSetsItsParts checks the presets: the parts of each level spell that level again, minimal hides the tool lines and the
-// reasoning, and parts that match none of the levels are custom.
+// TestEachDetailLevelSetsItsParts verifies Preset/Level round-tripping, DetailMinimal defaults, and DetailCustom fallback.
 func TestEachDetailLevelSetsItsParts(t *testing.T) {
 	for _, level := range Details {
 		parts, ok := Preset(level)
 		if !ok || Level(parts) != level {
-			t.Errorf("the parts of %s spell %s", level, Level(parts))
+			t.Errorf("Level(Preset(%s)) = %s, want %s", level, Level(parts), level)
 		}
 	}
 	if parts, _ := Preset(DetailMinimal); parts.Progress != ProgressOff || parts.Reasoning != FoldHidden || parts.Open {
-		t.Errorf("minimal sets %+v", parts)
+		t.Errorf("Preset(DetailMinimal) = %+v", parts)
 	}
 	if level := Level(Parts{Progress: ProgressNew, Reasoning: FoldOpen}); level != DetailCustom {
-		t.Errorf("parts that match none of the levels spell %s, want %s", level, DetailCustom)
+		t.Errorf("Level(custom parts) = %s, want %s", level, DetailCustom)
 	}
 }

@@ -10,15 +10,15 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 )
 
-// File of the profile's folder the snapshots of its sandboxes are recorded in
+// Filename storing sandbox snapshot IDs per task inside the profile directory.
 const snapshotsFile = "vercel_sandbox_snapshots.json"
 
-// Snapshots of the sandboxes of the profile kept on Vercel, by the task each one restores, as the profile's folder records them
+// Snapshots returns saved Vercel sandbox snapshot IDs keyed by task name.
 func Snapshots(cfg *config.Config) map[string]string {
 	return terminal.NewSnapshots(cfg, snapshotsFile).All()
 }
 
-// Deletes a snapshot kept on Vercel with the credentials of the profile, one Vercel no longer has being no failure
+// DeleteSnapshot deletes a Vercel sandbox snapshot, ignoring HTTP 404 responses.
 func DeleteSnapshot(ctx context.Context, cfg *config.Config, id string) error {
 	creds, err := credentialsOf(cfg)
 	if err != nil {

@@ -13,42 +13,39 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 )
 
-// Scheme and authority of an address, then its path: the authority (group 1) ends at a /, ? or #, a backslash staying in it as a URL
-// parser reads it, and the path ends at a ? or #. An address of another shape has no path a word slug is excused in
+// urlHead matches the scheme, authority (group 1), and path of a URL.
 var urlHead = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.\-]*://([^/?#]*)[^?#]*`)
 
 var (
-	// One chunk of a word slug: a lowercase word of 2 to 20 letters or a number of 2 to 4 digits
+	// wordChunk matches a lowercase word (2-20 letters) or short number (2-4 digits) in a slug.
 	wordChunk = regexp.MustCompile(`^(?:[a-z]{2,20}|[0-9]{2,4})$`)
-	// The file extension a word slug may end its path segment with
+	// extension matches a trailing file extension on a word slug.
 	extension = regexp.MustCompile(`^[a-z0-9]{1,5}$`)
 )
 
-// The separators of a slug and of a held value, which neither is compared with
+// separators strips slug and secret delimiters before substring comparison.
 var separators = strings.NewReplacer("-", "", "_", "", ".", "")
 
 const (
-	// A held value shorter than this once folded is too common a string to match on
+	// heldLeast is the minimum folded length for matching a stored secret.
 	heldLeast = 8
-	// A longer held value matches on any run of this many of its characters, so a slug carrying only part of a key still refuses
+	// heldWindow is the sliding-window length used to match substrings of longer stored secrets.
 	heldWindow = 12
 )
 
-// Whether the URL, as written or percent decoded, carries what looks like an API key or token. Every token shape the redaction knows, built
-// in or registered, refuses it wherever it matches, scheme, host, query and fragment included. The one match excused is one of the generic
-// sk- shape that is a slug of lowercase words inside one path segment, such as /sk-hynix-to-build-new-fab of a news article, overlaps no
-// match of another shape, glued ones included, and holds no secret the profile has
+// CarriesSecret reports whether url (raw or percent-decoded) contains an API key or token. Generic sk- lowercase word slugs in
+// a single path segment are allowed unless they overlap a strict pattern or match a stored profile secret.
 func CarriesSecret(cfg *config.Config, url string) bool {
 	h := &held{cfg: cfg}
 	if carries(url, h) {
 		return true
 	}
-	// A form that decodes to itself gets the same answer
+	// Skip re-checking if decoding yields the same string.
 	decoded := unquote(url)
 	return decoded != url && carries(decoded, h)
 }
 
-// Whether one form of an address carries a secret: some token shape matches in it and that match is no excused word slug
+// carries reports whether a single URL form contains an unexcused secret match.
 func carries(form string, h *held) bool {
 	matches := redact.Prefixed(form)
 	if len(matches) == 0 {
@@ -65,8 +62,7 @@ func carries(form string, h *held) bool {
 			return true
 		}
 	}
-	// Every other shape in one scan of the whole form, so a match sees the text around it, and the furthest end among the first i+1 of
-	// them, so one search tells whether any overlaps a slug however long a glued match before it is
+	// Scan all strict patterns once and track prefix max-ends to detect overlaps in O(log n).
 	starts, ends := redact.Strict(form)
 	reach := make([]int, len(ends))
 	for i, end := range ends {
@@ -80,7 +76,7 @@ func carries(form string, h *held) bool {
 			return true
 		}
 	}
-	// Read last, so the profile's secrets are only gathered for an address whose every match is a real slug
+	// Load stored profile secrets last so they are checked only when every match looks like a word slug.
 	for _, m := range matches {
 		if h.in(form[m[0]:m[1]]) {
 			return true
@@ -89,8 +85,7 @@ func carries(form string, h *held) bool {
 	return false
 }
 
-// Whether the token is a word slug confined to one path segment: without a dot, or with one file extension of 1 to 5 lowercase letters or
-// digits that ends the segment, which after, the character past the token, tells
+// slug reports whether token is a lowercase word slug confined to one path segment (optionally with one file extension).
 func slug(token, after string) bool {
 	dot := strings.LastIndexByte(token, '.')
 	if dot < 0 {
@@ -101,10 +96,7 @@ func slug(token, after string) bool {
 		extension.MatchString(token[dot+1:]) && wordy(base)
 }
 
-// Whether the body past the first three characters, sk-, reads as words: two or more chunks between the separators - _ and ., each a
-// lowercase word or a short number, one of them a word of 3 or more letters, such as hynix-earnings-2026-12-04. A run without separators, a
-// chunk mixing letters and digits or holding a capital, a body of numbers only and chunks of one character are key material. A key someone
-// chose to spell as words reads as a slug too, which the secrets the profile holds refuse
+// wordy reports whether the body after "sk-" consists of at least two lowercase-word or short-number segments.
 func wordy(token string) bool {
 	runes := []rune(token)
 	if len(runes) <= 3 {
@@ -124,23 +116,22 @@ func wordy(token string) bool {
 	return word
 }
 
-// Text without the separators - _ and ., its case folded the way Unicode folds it, the form a held value and a slug are compared in
+// fold removes delimiters and applies Unicode case folding for secret comparison.
 func fold(text string) string {
 	return cases.Fold().String(separators.Replace(text))
 }
 
-// The secret values the profile holds, folded: those the vault filled, those its secret stores applied, and each variable of the profile the
-// redaction would register as a secret. Gathered the first time a slug is checked, once for both forms of an address
+// held indexes folded profile secrets (vault fills, secret sources, and env vars) on first use.
 type held struct {
 	cfg   *config.Config
 	built bool
-	// Values shorter than heldWindow, each matched whole
+	// Values shorter than heldWindow, matched in full
 	short []string
-	// Every run of heldWindow characters of the longer values
+	// heldWindow-character substrings of longer secret values
 	windows map[string]bool
 }
 
-// Whether the token carries a held value, or a run of heldWindow characters of a longer one
+// in reports whether token contains a stored profile secret or a heldWindow-length slice of one.
 func (h *held) in(token string) bool {
 	if !h.built {
 		h.build()
@@ -163,8 +154,7 @@ func (h *held) in(token string) bool {
 	return false
 }
 
-// Gathers the held values: the vault's fills of the profile, the values its secret stores applied, then every variable of every place the
-// profile reads them that the redaction would register
+// build collects and indexes secrets from the vault, secret stores, and environment layers.
 func (h *held) build() {
 	h.built = true
 	profile := h.cfg.Profile()
@@ -195,17 +185,13 @@ func (h *held) build() {
 	}
 }
 
-// Variables of the profile, one map for each place it reads them and never merged by name: this process's, its .env, the files beside it,
-// the administrator's .env, and all of them as its secret stores leave them. A value one place shadows under a name another sets stays held,
-// since a tool may read either
+// envItems returns each profile environment layer separately so shadowed secrets remain protected.
 func envItems(cfg *config.Config) []map[string]string {
 	over, fill := cfg.Layers()
 	return []map[string]string{config.Process(), cfg.Dotenv(), over, fill, cfg.ManagedEnv(), cfg.Environ()}
 }
 
-// Text with its percent escapes decoded as Python's urllib.parse.unquote decodes them: in each run of ASCII characters the valid escapes
-// become bytes, read as UTF-8 with one replacement character for each piece that is no character. A malformed escape, a + and text outside
-// ASCII stay as written
+// unquote percent-decodes ASCII runs like Python's urllib.parse.unquote, leaving "+" and non-ASCII bytes unchanged.
 func unquote(s string) string {
 	if !strings.Contains(s, "%") {
 		return s
@@ -228,7 +214,7 @@ func unquote(s string) string {
 	return b.String()
 }
 
-// Writes a run of ASCII text with each valid percent escape decoded to its byte, the bytes read as UTF-8
+// unescape percent-decodes an ASCII run and normalizes invalid UTF-8 sequences.
 func unescape(b *strings.Builder, run string) {
 	raw := make([]byte, 0, len(run))
 	for i := 0; i < len(run); i++ {
@@ -255,7 +241,7 @@ func unescape(b *strings.Builder, run string) {
 	}
 }
 
-// Value of a hexadecimal digit, false for another byte
+// hexDigit returns the numeric value of a hexadecimal ASCII byte.
 func hexDigit(c byte) (byte, bool) {
 	switch {
 	case '0' <= c && c <= '9':
@@ -268,8 +254,7 @@ func hexDigit(c byte) (byte, bool) {
 	return 0, false
 }
 
-// Bytes at the start of p that one replacement character stands for, p starting with no UTF-8 character: the longest start of a well formed
-// sequence there, at least one byte, as Python's decoder replaces them
+// subpart returns the byte length of the invalid UTF-8 prefix replaced by a single U+FFFD.
 func subpart(p []byte) int {
 	lo, hi := byte(0x80), byte(0xbf)
 	need := 0

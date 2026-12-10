@@ -8,9 +8,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Facts of the regular file at the path, through links, its version taken first. false for a path that is no regular file or can't be
-// looked at. Windows keeps no time of change of the file apart from that of its bytes, so its version tells a whole write by the file being
-// another
+// factsOf returns metadata for the regular file at path (following symlinks), or false if missing or not a regular file. Windows does not
+// track inode ctime separately from content mtime, so version distinguishes atomic replacements.
 func factsOf(path string) (facts, bool) {
 	version, settled := fsx.Settled(path)
 	info, err := os.Stat(path)

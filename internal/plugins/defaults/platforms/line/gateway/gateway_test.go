@@ -21,11 +21,11 @@ import (
 	lineconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/line/config"
 )
 
-// A LINE of the test's own, which keeps what the account sends
+// Mock LINE Messaging API server for gateway tests.
 type fake struct {
 	mu     sync.Mutex
 	bodies map[string][]map[string]any
-	// Reply tokens it no longer takes
+	// Reply tokens treated as invalid/expired.
 	stale map[string]bool
 }
 
@@ -95,45 +95,45 @@ func TestLINE(t *testing.T) {
 		"message": map[string]any{"id": "m1", "type": "text", "text": "@Ice what now", "quotedMessageId": "m0",
 			"mention": map[string]any{"mentionees": []map[string]any{{"index": 0, "length": 4, "isSelf": true}}}}}
 	if status := post("WRONG", text); status != http.StatusForbidden {
-		t.Errorf("a post signed with another secret was answered %d", status)
+		t.Errorf("invalid signature returned status %d, want 403", status)
 	}
 	image := map[string]any{"type": "message", "replyToken": "r2", "source": map[string]any{"type": "user", "userId": "Uada"},
 		"message": map[string]any{"id": "m2", "type": "image"}}
 	picked := map[string]any{"type": "postback", "replyToken": "r3", "source": map[string]any{"type": "user", "userId": "Uada"},
 		"postback": map[string]any{"data": "ap:x:once"}}
 	if status := post("SECRET", text, image, picked); status != http.StatusOK {
-		t.Fatalf("a signed post was answered %d", status)
+		t.Fatalf("valid signed webhook returned status %d, want 200", status)
 	}
 	first := heard.Next(t)
 	if first.ID != "m1" || first.Chat.ID != "Cgroup" || first.Chat.Kind != gateway.Group || first.Text != "what now" || !first.Mentioned ||
 		first.From.Name != "Ada" || first.Reply == nil || first.Reply.ID != "m0" {
-		t.Errorf("the group message came as %+v", first)
+		t.Errorf("unexpected group message: %+v", first)
 	}
 	second := heard.Next(t)
 	if second.Chat.ID != "Uada" || second.Chat.Kind != gateway.Direct || len(second.Files) != 1 || second.Files[0].Kind != gateway.Image {
-		t.Fatalf("the picture came as %+v", second)
+		t.Fatalf("unexpected image message: %+v", second)
 	}
 	body, err := a.Fetch(context.Background(), second.Files[0])
 	if err != nil {
 		t.Fatal(err)
 	}
 	if data, _ := io.ReadAll(body); string(data) != "jpeg bytes" {
-		t.Errorf("the picture's bytes came as %q", data)
+		t.Errorf("unexpected image content: %q", data)
 	}
 	if press := heard.Next(t); press.Press == nil || press.Press.Data != "ap:x:once" {
-		t.Errorf("the picked choice came as %+v", press.Press)
+		t.Errorf("unexpected postback press: %+v", press.Press)
 	}
-	// A message its writer took back is told to the host as one that is gone
+	// Unsend events arrive as withdrawn messages.
 	unsent := map[string]any{"type": "unsend", "timestamp": 1700000001000, "source": map[string]any{"type": "group", "userId": "Uada", "groupId": "Cgroup"},
 		"unsend": map[string]any{"messageId": "m1"}}
 	if status := post("SECRET", unsent); status != http.StatusOK {
-		t.Fatalf("a signed post was answered %d", status)
+		t.Fatalf("signed unsend webhook returned status %d, want 200", status)
 	}
 	if gone := heard.Next(t); gone.ID != "m1" || !gone.Withdrawn || gone.Chat.ID != "Cgroup" || gone.Chat.Kind != gateway.Group || gone.Text != "" {
-		t.Errorf("the message taken back came as %+v", gone)
+		t.Errorf("unexpected withdrawn message: %+v", gone)
 	}
 
-	// The first answer to a chat is free, the next is pushed, and one whose token LINE no longer takes is pushed too
+	// First reply uses the free reply token; subsequent messages or expired tokens fall back to push.
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "chart.png")
 	os.WriteFile(path, []byte("png"), 0o600)
@@ -144,38 +144,38 @@ func TestLINE(t *testing.T) {
 	}
 	replies := api.sent("/v2/bot/message/reply")
 	if len(replies) != 1 || replies[0]["replyToken"] != "r1" {
-		t.Fatalf("the free answer went as %v", replies)
+		t.Fatalf("unexpected reply requests: %v", replies)
 	}
 	messages := replies[0]["messages"].([]any)
 	if len(messages) != 2 {
-		t.Fatalf("the answer carried %d messages, want the text and the picture", len(messages))
+		t.Fatalf("got %d reply messages, want 2 (text and image)", len(messages))
 	}
 	said := messages[0].(map[string]any)
 	if !strings.HasPrefix(said["text"].(string), "here\nnotes.pdf: https://bot.example.com/line/media/") || said["quickReply"] == nil {
-		t.Errorf("the text went as %v", said)
+		t.Errorf("unexpected text message payload: %v", said)
 	}
 	address := messages[1].(map[string]any)["originalContentUrl"].(string)
 	if !strings.HasPrefix(address, "https://bot.example.com/line/media/") || !strings.HasSuffix(address, "/chart.png") {
-		t.Fatalf("the picture is served at %q", address)
+		t.Fatalf("unexpected media URL: %q", address)
 	}
-	// The picture is served though what the reply named is gone by the time LINE fetches it, as what a reply is read aloud into is
+	// Staged copy stays available even after the original source file is deleted.
 	os.Remove(path)
 	served, err := http.Get("http://" + a.address + strings.TrimPrefix(address, "https://bot.example.com"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if data, _ := io.ReadAll(served.Body); string(data) != "png" {
-		t.Errorf("the picture is served as %q", data)
+		t.Errorf("unexpected served image bytes: %q", data)
 	}
 	served.Body.Close()
 	if kept, _ := os.ReadDir(a.keeping()); len(kept) != 2 {
-		t.Errorf("the account keeps %d files for the two it serves", len(kept))
+		t.Errorf("expected 2 staged files, got %d", len(kept))
 	}
 	if _, err := a.Send(ctx, first.Chat, gateway.Outgoing{Text: "again"}); err != nil {
 		t.Fatal(err)
 	}
 	if pushes := api.sent("/v2/bot/message/push"); len(pushes) != 1 || pushes[0]["to"] != "Cgroup" {
-		t.Errorf("the second answer went as %v", pushes)
+		t.Errorf("unexpected push requests: %v", pushes)
 	}
 	api.mu.Lock()
 	api.stale["r3"] = true
@@ -184,6 +184,6 @@ func TestLINE(t *testing.T) {
 		t.Fatal(err)
 	}
 	if pushes := api.sent("/v2/bot/message/push"); len(pushes) != 2 || pushes[1]["to"] != "Uada" {
-		t.Errorf("an answer whose token went stale went as %v", pushes)
+		t.Errorf("expected push fallback for stale reply token, got %v", pushes)
 	}
 }

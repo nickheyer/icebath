@@ -15,8 +15,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Opens the sources: GitHub repositories the skill hub searches besides its registries, each removed with enter after the question, and the
-// row that adds a source
+// Opens the Sources subpage listing custom GitHub skill repositories.
 func (s *screen) sources() tea.Cmd {
 	t := s.kit.Env.Theme
 	var list *cards.List
@@ -26,7 +25,7 @@ func (s *screen) sources() tea.Cmd {
 		Key:     Screen + ":sources",
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		Intro:   func() []string { return []string{"GitHub repositories the skill hub searches besides its registries."} },
+		Intro:   func() []string { return []string{"Custom GitHub repositories searched by the skills hub."} },
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
 			rows := make([][]string, 0, len(s.taps)+1)
@@ -37,7 +36,7 @@ func (s *screen) sources() tea.Cmd {
 		},
 		Detail: func(i int) []string {
 			if i >= len(s.taps) {
-				return []string{"A GitHub repository that holds skills."}
+				return []string{"Add a GitHub repository containing skills."}
 			}
 			return []string{sourceDetail(s.taps[i])}
 		},
@@ -72,8 +71,7 @@ func (s *screen) sources() tea.Cmd {
 	return s.hub.Push(list)
 }
 
-// addSource asks for the repository and the skills folder for a new source, then adds the source and selects it on the list. When the
-// repository is a source already, it takes the new folder
+// addSource prompts for a GitHub repo and folder, adds or updates the tap, and selects it.
 func (s *screen) addSource(list *cards.List) tea.Cmd {
 	f := s.kit.Flow(s.hub, "Add a source")
 	repository := cards.Field{ID: "repo", Label: "Repository", Required: true, Check: func(typed string) string {
@@ -81,7 +79,7 @@ func (s *screen) addSource(list *cards.List) tea.Cmd {
 			return "owner/name"
 		}
 		return ""
-	}, Help: "A GitHub repository of skills."}
+	}, Help: "GitHub repository containing skills."}
 	folder := cards.Field{ID: "folder", Label: "Folder", Help: "The repository folder that contains its skills."}
 	return f.Ask("", []cards.Field{repository, folder}, "Add", func(values map[string]string) tea.Cmd {
 		repo := strings.TrimSpace(values["repo"])
@@ -91,24 +89,23 @@ func (s *screen) addSource(list *cards.List) tea.Cmd {
 	})
 }
 
-// sourceDetail says which folder of a source holds its skills, safe to draw
+// sourceDetail formats the sanitized skills folder path for a hub source.
 func sourceDetail(tap *skillsv1.SkillTap) string {
-	return "Its skills are in its " + cmp.Or(strings.TrimSuffix(plain(tap.GetPath()), "/"), "skills") + " folder."
+	return "Reads skills from the " + cmp.Or(strings.TrimSuffix(plain(tap.GetPath()), "/"), "skills") + " folder."
 }
 
-// removingSource is the question asked before the source repository goes
+// removingSource builds the confirmation prompt before removing a hub source.
 func removingSource(repo string) cards.Question {
-	return cards.Question{Text: "Remove " + plain(repo) + "? The skill hub stops searching it, and skills installed from it stay.", Verb: "Remove"}
+	return cards.Question{Text: "Remove " + plain(repo) + "? The hub will stop searching it; installed skills remain.", Verb: "Remove"}
 }
 
-// Removes a source after the question
+// Prompts to remove a custom GitHub source.
 func (s *screen) removeSource(l *cards.List, repo string) tea.Cmd {
 	l.Confirm(removingSource(repo), func() tea.Cmd { return s.tap(repo, "", true, nil) })
 	return nil
 }
 
-// tap adds a source with its skills folder, sets the folder on an existing source, or removes the source, and shows a note with the
-// result. After an add or folder change, after runs when the sources are read again
+// tap adds, updates, or removes a GitHub skill source and displays the outcome.
 func (s *screen) tap(repo, folder string, remove bool, after func()) tea.Cmd {
 	s.hub.Busy("Saving...")
 	known := slices.ContainsFunc(s.taps, func(tap *skillsv1.SkillTap) bool { return tap.GetRepo() == repo })
@@ -116,21 +113,21 @@ func (s *screen) tap(repo, folder string, remove bool, after func()) tea.Cmd {
 	return tui.Call(s.hub, func() (*skillsv1.TapResponse, error) {
 		return s.service.Tap(s.kit.Env.Ctx, request)
 	}, func(response *skillsv1.TapResponse) tea.Cmd {
-		// The note about the result appears once the sources are read again and the list shows the change. The busy note stays until then
+		// Wait to show the result until the refreshed list reflects the change.
 		done := func(said string) tea.Cmd { return s.read(func() tea.Cmd { return s.hub.Done(said) }) }
 		switch {
 		case remove && response.GetChanged():
 			return done("Removed " + repo + ".")
 		case remove:
-			return s.hub.Fail(repo + " is not one of your sources.")
+			return s.hub.Fail(repo + " is not in your sources.")
 		case response.GetChanged() && known:
 			s.after = after
 			shown := cmp.Or(strings.Trim(strings.TrimSpace(folder), "/"), "skills")
-			return done("The skill hub now reads skills in " + repo + " from the " + shown + " folder.")
+			return done("Updated " + repo + " to read skills from the " + shown + " folder.")
 		case response.GetChanged():
 			s.after = after
-			return done("Added " + repo + ". The skill hub searches it now.")
+			return done("Added " + repo + " to hub sources.")
 		}
-		return s.hub.Done(repo + " is one of your sources already.")
+		return s.hub.Done(repo + " is already in your sources.")
 	})
 }

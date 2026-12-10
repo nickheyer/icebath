@@ -1,28 +1,24 @@
-// Package display has the values of the display settings that a server keeps and every client reads: where the status line of a session
-// shows, the room a transcript leaves, which tool calls get a line, the detail levels and the parts each level sets, how reasoning and
-// each part of a transcript fold, the busy indicator, how much of the mouse a client follows, and which events send a desktop
-// notification. Each value is the word that a settings file keeps.
+// Package display defines string constants and presets for UI display, density, progress, fold, indicator, mouse, and notification settings.
 package display
 
-// Where the status line of a session shows: on the bar at the top of the screen, on the bottom edge of its window, or nowhere.
+// Status bar placement options.
 const (
 	StatusTop    = "top"
 	StatusBottom = "bottom"
 	StatusOff    = "off"
 )
 
-// A transcript leaves a blank row between its parts and inside them, only between its parts, or nowhere.
+// Transcript line spacing options.
 const (
 	DensityComfortable = "comfortable"
 	DensityCompact     = "compact"
 	DensityDense       = "dense"
 )
 
-// Densities has the densities from the roomiest to the tightest.
+// Densities lists transcript density values from roomiest to tightest.
 var Densities = []string{DensityComfortable, DensityCompact, DensityDense}
 
-// A transcript hides tool calls, shows a line when the tool changes, shows a line per call, or opens every call with its full input and
-// output.
+// Tool call progress display modes.
 const (
 	ProgressOff     = "off"
 	ProgressNew     = "new"
@@ -30,11 +26,10 @@ const (
 	ProgressVerbose = "verbose"
 )
 
-// Progresses has the tool line settings from the fewest lines to the most.
+// Progresses lists tool progress values from least to most verbose.
 var Progresses = []string{ProgressOff, ProgressNew, ProgressAll, ProgressVerbose}
 
-// A detail level sets how much of the agent's work a transcript shows: only replies, each call as a folded line, calls and reasoning open,
-// or every call with its full input and output. The level is custom after its parts were set one by one.
+// Transcript detail presets; DetailCustom applies when individual parts are modified.
 const (
 	DetailMinimal    = "minimal"
 	DetailNormal     = "normal"
@@ -43,25 +38,25 @@ const (
 	DetailCustom     = "custom"
 )
 
-// Details has the detail levels that a preset sets, from the least shown to the most.
+// Details lists selectable detail presets from least to most verbose.
 var Details = []string{DetailMinimal, DetailNormal, DetailDetailed, DetailEverything}
 
-// Reasoning and each part of a transcript show hidden, folded to a line, or open.
+// Visibility states for reasoning and collapsible transcript sections.
 const (
 	FoldHidden = "hidden"
 	FoldFolded = "folded"
 	FoldOpen   = "open"
-	// FoldDetail folds the parts by the detail level.
+	// FoldDetail defers visibility to the active detail preset.
 	FoldDetail = "detail"
 )
 
-// Parts is what a detail level sets: the tool lines, how reasoning shows, and whether calls and their results open.
+// Parts stores the concrete settings expanded from a detail preset.
 type Parts struct {
 	Progress, Reasoning string
 	Open                bool
 }
 
-// presets has the parts that each detail level sets.
+// presets maps each named detail level to its Parts.
 var presets = map[string]Parts{
 	DetailMinimal:    {Progress: ProgressOff, Reasoning: FoldHidden},
 	DetailNormal:     {Progress: ProgressAll, Reasoning: FoldFolded},
@@ -69,13 +64,13 @@ var presets = map[string]Parts{
 	DetailEverything: {Progress: ProgressVerbose, Reasoning: FoldOpen, Open: true},
 }
 
-// Preset returns the parts that the detail level sets, and false when the level is custom or any other word.
+// Preset returns the Parts for level, or false if level is custom or unknown.
 func Preset(level string) (Parts, bool) {
 	parts, ok := presets[level]
 	return parts, ok
 }
 
-// Level returns the detail level that the parts match, and custom when they do not match any level.
+// Level returns the detail preset matching parts, or DetailCustom if none matches.
 func Level(parts Parts) string {
 	for _, level := range Details {
 		if presets[level] == parts {
@@ -85,27 +80,27 @@ func Level(parts Parts) string {
 	return DetailCustom
 }
 
-// A busy indicator is the current style's braille wheel, the moon's phases, or plain strokes.
+// Busy spinner indicator styles.
 const (
 	IndicatorUnicode = "unicode"
 	IndicatorEmoji   = "emoji"
 	IndicatorASCII   = "ascii"
 )
 
-// Indicators has the busy indicators in the order they are offered.
+// Indicators lists busy indicator styles in display order.
 var Indicators = []string{IndicatorUnicode, IndicatorEmoji, IndicatorASCII}
 
-// How much of the mouse a client follows: every move, only clicks, drags and the wheel, or nothing.
+// Mouse event tracking modes.
 const (
-	// Every move: hover, clicks, drags and the wheel
+	// Track hover, clicks, drags, and scroll wheel.
 	MouseAll = "all"
-	// Clicks, drags and the wheel, no hover
+	// Track clicks, drags, and scroll wheel without hover.
 	MouseClicks = "clicks"
-	// Nothing: the terminal keeps the mouse, its selection and its taps to itself
+	// Disable mouse tracking so the terminal handles selection natively.
 	MouseOff = "off"
 )
 
-// Which events send a desktop notification: none, only the agent waiting for the user, or also the end of a reply.
+// Desktop notification trigger modes.
 const (
 	NotifyOff     = "off"
 	NotifyWaiting = "waiting"

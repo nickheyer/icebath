@@ -15,15 +15,14 @@ import (
 
 const (
 	imageCostCache = "image_token_costs.json"
-	// The tokens one image may plausibly cost: an observation outside them is noise of the text estimate, not an image's price
+	// Plausible token count bounds for a single image. Observations outside this range are ignored.
 	leastImageCost = 64
 	mostImageCost  = 32_768
-	// imageCostWeight is the share a new observation takes of the learned price
+	// imageCostWeight is the exponential moving average weight for new image cost observations.
 	imageCostWeight = 0.5
 )
 
-// ImageCost returns the tokens one image costs on the route's model and host, as the provider's own usage taught, and true; 0 and false
-// when nothing was learned, and the caller then prices an image at its default.
+// ImageCost returns the learned per-image token cost for the route's model and host, or false if none is recorded.
 func (m *Models) ImageCost(cfg *config.Config, route provider.Route) (int, bool) {
 	key, ok := imageKey(route)
 	if !ok {
@@ -33,9 +32,7 @@ func (m *Models) ImageCost(cfg *config.Config, route provider.Route) (int, bool)
 	return cost, ok
 }
 
-// LearnImageCost records one image's cost that the provider's usage showed on the route's model and host, half way from the price learned
-// before toward it, and returns the price learned. ok is false for a cost outside the plausible band, which teaches nothing. The prices
-// are kept in the profile's cache, so a new session starts with them.
+// LearnImageCost updates the learned per-image token cost for the route's model and host using an exponential moving average.
 func (m *Models) LearnImageCost(cfg *config.Config, route provider.Route, observed int) (int, bool) {
 	key, ok := imageKey(route)
 	if !ok || observed < leastImageCost || observed > mostImageCost {
@@ -51,12 +48,12 @@ func (m *Models) LearnImageCost(cfg *config.Config, route provider.Route, observ
 		return json.Marshal(costs)
 	})
 	if err != nil {
-		log.Debug().Err(err).Str("model", route.Model).Msg("A learned image token cost could not be saved")
+		log.Debug().Err(err).Str("model", route.Model).Msg("Failed to save learned image token cost")
 	}
 	return learned, true
 }
 
-// imageKey returns the key an image's price is kept under: the model, an at sign and the host of the route's address
+// imageKey returns the cache key combining model ID and base host.
 func imageKey(route provider.Route) (string, bool) {
 	if strings.TrimSpace(route.Model) == "" {
 		return "", false
@@ -64,7 +61,7 @@ func imageKey(route provider.Route) (string, bool) {
 	return route.Model + "@" + httpx.BaseHost(route.BaseURL), true
 }
 
-// imageCosts returns the prices of the cache file's entries that are whole numbers inside the plausible band
+// imageCosts extracts valid integer image costs within the plausible range.
 func imageCosts(data map[string]any) map[string]int {
 	costs := make(map[string]int, len(data))
 	for key, raw := range data {

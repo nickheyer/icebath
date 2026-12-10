@@ -4,7 +4,7 @@ package proc
 
 import "golang.org/x/sys/unix"
 
-// The batteries as the ACPI sysctls of the kernel tell them, every battery together. None when they are not there
+// readBattery queries FreeBSD/DragonFly ACPI sysctls for aggregate battery status.
 func readBattery() (Battery, bool) {
 	value := func(name string) int {
 		n, err := unix.SysctlUint32(name)

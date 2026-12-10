@@ -35,8 +35,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// WhatsApp's limits: 4,096 characters in a message unless the profile sets another limit, 12 options in a poll, 100 characters in a poll
-// option and 1,024 in a caption. The host splits a longer reply into several messages.
+// WhatsApp limits: 4,096 characters per text message (unless configured otherwise), 12 poll options, 100 characters per option, and 1,024 per caption.
 const (
 	messageLimit = 4096
 	mostChoices  = 12
@@ -44,24 +43,20 @@ const (
 	captionLimit = 1024
 )
 
-// How many messages of late the device remembers, and how many of a chat it marks as read at most once an answer is written there
+// Cache sizes for recent message IDs and unread messages marked on reply.
 const (
 	keptMessages = 2048
 	unreadKept   = 100
 )
 
-// How long WhatsApp is waited on to be ready for linking a device, how many of its checks of the connection may go unanswered before
-// the connection is taken for dead, and how often WhatsApp's library may fail to connect again on its own before the host makes the
-// connection again
+// Pairing readiness timeout, missed keepalive threshold, and auto-reconnect retry limit.
 const (
 	openLimit      = 30 * time.Second
 	missedChecks   = 3
 	reconnectTries = 5
 )
 
-// How long the newest build of WhatsApp Web is asked for, the phone of the account is waited on to upload a file again and a moving
-// picture or a video may take to be made into one WhatsApp plays, and how much sooner than WhatsApp's window for changing a message a
-// message is no longer changed
+// Timeouts for version lookup, media re-upload, ffmpeg conversion, and message edit window safety margin.
 const (
 	versionLimit = 15 * time.Second
 	retryLimit   = time.Minute
@@ -69,21 +64,19 @@ const (
 	editMargin   = time.Minute
 )
 
-const hint = "You are on WhatsApp. Standard Markdown is rewritten to WhatsApp's own marks: bold, italic, struck text, code and code " +
-	"blocks show, headings become bold lines, links are written out with their address, and tables are shown as a block of plain text. " +
-	"Keep replies short and conversational, because people read them on a phone. To mention someone, write @ and their name in the " +
-	"chat, or @ and their phone number with its country code and no plus, such as @15551234567. To send a file, put " +
-	"MEDIA:/absolute/path on its own line: images, audio and video show in the chat, a GIF plays as a moving picture, with " +
-	"[[audio_as_voice]] an audio file is sent as a voice message, and other files arrive as documents."
+const hint = "You are on WhatsApp. Standard Markdown is converted to WhatsApp formatting: bold, italic, strikethrough, inline code, " +
+	"and code blocks render; headings become bold lines; links include their URL; tables render as plain text blocks. Keep replies " +
+	"short and conversational for mobile reading. To mention someone, write @ followed by their name or phone number with country code " +
+	"and no plus sign (for example, @15551234567). To send a file, put MEDIA:/absolute/path on its own line: images, audio, and video " +
+	"display inline, GIFs play as animations, [[audio_as_voice]] sends audio as a voice message, and other files are sent as documents."
 
-// Registers WhatsApp with the chat apps. The speech of the computer, when there is any, is what makes a moving picture or a video into
-// one WhatsApp plays
+// Register registers the WhatsApp platform and optionally configures ffmpeg media conversion via speech.
 func Register(registry *gateway.Registry, sounds *speech.Speech) {
 	looked := &builds{}
 	registry.Register(gateway.Platform{
 		Name:         whatsappconfig.Name,
 		Title:        "WhatsApp",
-		About:        "An account linked as a device",
+		About:        "WhatsApp account linked as a device",
 		VoiceFormat:  "ogg",
 		Limit:        messageLimit,
 		LimitOf:      longest,
@@ -99,7 +92,7 @@ func Register(registry *gateway.Registry, sounds *speech.Speech) {
 	})
 }
 
-// The digits of a phone number, which is how WhatsApp names an account
+// digits strips non-digit characters from a phone number.
 func digits(number string) string {
 	return strings.Map(func(r rune) rune {
 		if r >= '0' && r <= '9' {
@@ -109,8 +102,7 @@ func digits(number string) string {
 	}, number)
 }
 
-// The text without the characters WhatsApp shows as stray marks: those of no width are dropped, and spaces of other widths become plain
-// spaces
+// clean strips zero-width characters and normalizes non-ASCII spaces to regular spaces.
 func clean(text string) string {
 	return strings.Map(func(r rune) rune {
 		switch {
@@ -124,59 +116,57 @@ func clean(text string) string {
 	}, text)
 }
 
-// A profile's device on a WhatsApp account
+// device manages a profile's linked WhatsApp session.
 type device struct {
 	link   *gateway.Link
 	client *whatsmeow.Client
 	db     *sql.DB
-	// The speech of the computer, which makes a moving picture or a video into one WhatsApp plays, nil where it has none
+	// Optional speech helper used for ffmpeg media conversion.
 	speech *speech.Speech
-	// The build of WhatsApp Web the device presents, and whether the profile pins it in Web version
+	// WhatsApp Web version presented to the server and whether it was pinned in config.
 	build  store.WAVersionContainer
 	pinned bool
 
 	mu sync.Mutex
-	// Messages of late, those that arrived and those the device sent, by their own ids, and those ids oldest first
+	// Bounded FIFO cache of recent incoming and outgoing messages for quotes, media, and reactions.
 	messages map[types.MessageID]*held
 	order    []types.MessageID
-	// What each chat brought since an answer was last written there, which showing that one is written marks as read
+	// Unread incoming messages per chat, marked read when typing begins.
 	unread map[string][]*held
-	// What waits for the phone to upload a file again, by the id of the message the file came in
+	// Pending media re-upload waiters keyed by message ID.
 	retries map[types.MessageID][]chan *events.MediaRetry
-	// Closed once WhatsApp is ready for a device that is not linked yet to ask for its code
+	// Closed once WhatsApp signals QR readiness for unlinked pairing.
 	opened chan struct{}
 	once   sync.Once
-	// Whether WhatsApp signed the device in, and what connect is told of it until then
+	// Tracks login completion and notifies connect until the client connects.
 	up    atomic.Bool
 	ready chan error
-	// Sends one message at a time, each the gap the profile asks for after the one before, and when the last one went
+	// Serializes outgoing sends with the configured per-message delay.
 	pace sync.Mutex
 	last time.Time
 }
 
-// A message the device remembers: where and from whom it came and what it carried, as an answer that quotes it shows it and a file of it
-// is fetched
+// held caches a WhatsApp message for quote resolution, media fetching, poll tracking, and reaction tracking.
 type held struct {
 	info    types.MessageInfo
 	message *waE2E.Message
-	// The device sent it itself
+	// True when sent by this device.
 	posted bool
-	// For a poll the device posted, what the digest of each choice sends back, and the digest each voter picked last
+	// Option digest -> button data and voter JID -> last selected digest for polls sent by this device.
 	choices map[string]string
 	votes   map[string]string
-	// The emoji each person set on it last, by the user
+	// Last reaction emoji per sender ID.
 	marks map[string]string
 }
 
-// A device of the account whose keys the client holds, kept in the database
+// newDevice wraps an initialized whatsmeow client and key database.
 func newDevice(link *gateway.Link, client *whatsmeow.Client, db *sql.DB, sounds *speech.Speech) *device {
 	return &device{link: link, client: client, db: db, speech: sounds, messages: map[types.MessageID]*held{},
 		unread: map[string][]*held{}, retries: map[types.MessageID][]chan *events.MediaRetry{}, opened: make(chan struct{}),
 		ready: make(chan error, 1)}
 }
 
-// The database of the device's keys, whatsapp.db in the folder, with its tables made or brought up to date by WhatsApp's library. The path
-// is escaped, so a folder of any name opens the file in it
+// keyStore opens and upgrades the SQLite device keystore at whatsapp.db inside folder using a properly escaped URI.
 func keyStore(ctx context.Context, folder string, notes waLog.Logger) (*sql.DB, *sqlstore.Container, error) {
 	uri, err := sqlitex.URI(filepath.Join(folder, "whatsapp.db"), "_pragma=foreign_keys(1)&_pragma=busy_timeout(10000)&"+
 		"_pragma=journal_mode(WAL)")
@@ -190,16 +180,14 @@ func keyStore(ctx context.Context, folder string, notes waLog.Logger) (*sql.DB, 
 	container := sqlstore.NewWithDB(db, "sqlite", notes)
 	if err := container.Upgrade(ctx); err != nil {
 		db.Close()
-		return nil, nil, fmt.Errorf("The WhatsApp device's keys could not be opened: %w", err)
+		return nil, nil, fmt.Errorf("failed to open WhatsApp device keys: %w", err)
 	}
 	return db, container, nil
 }
 
-// Opens the device's keys, connects to WhatsApp with the build of WhatsApp Web that the profile pins or else the newest one and, when the
-// device is not linked yet, asks for the code that links it and tells the person to type it on their phone
+// connect opens the device keystore, connects with the pinned or latest WhatsApp Web build, and initiates phone pairing if unlinked.
 func connect(ctx context.Context, link *gateway.Link, sounds *speech.Speech, looked *builds) (gateway.Connection, error) {
-	// A pin that is no build, as in a settings file edited by hand, ends the try before anything is opened: WhatsApp refuses a guessed
-	// build again on every try
+	// Validate pinned build before opening any local state to avoid repeated server rejections.
 	build, pinned, err := whatsappconfig.Version(link.Config.GetString(whatsappconfig.WebVersion))
 	if err != nil {
 		return nil, err
@@ -215,7 +203,7 @@ func connect(ctx context.Context, link *gateway.Link, sounds *speech.Speech, loo
 	keys, err := container.GetFirstDevice(ctx)
 	if err != nil {
 		db.Close()
-		return nil, fmt.Errorf("The WhatsApp device's keys could not be read: %w", err)
+		return nil, fmt.Errorf("failed to read WhatsApp device keys: %w", err)
 	}
 	prepare()
 	presented := store.WAVersionContainer(build)
@@ -224,14 +212,14 @@ func connect(ctx context.Context, link *gateway.Link, sounds *speech.Speech, loo
 	}
 	d := newDevice(link, whatsmeow.NewClient(keys, notes.Sub("client")), db, sounds)
 	d.present(presented, pinned)
-	link.Log().Info().Str("build", presented.String()).Bool("pinned", pinned).Msg("The WhatsApp device presents this build of WhatsApp Web")
-	// WhatsApp is reached through the profile's proxy and authorities, and a message that could not be decrypted is asked of the phone
+	link.Log().Info().Str("build", presented.String()).Bool("pinned", pinned).Msg("Presenting WhatsApp Web build")
+	// Route connections through the profile HTTP client and enable automatic media re-requests from the phone.
 	d.client.SetWebsocketHTTPClient(link.Client(0))
 	d.client.SetPreLoginHTTPClient(link.Client(0))
 	d.client.SetMediaHTTPClient(link.Client(0))
 	d.client.AutomaticMessageRerequestFromPhone = true
 	d.client.AutoReconnectHook = d.reconnecting
-	// On an account of the agent's own, people see that what they wrote reached it, as they see it of a phone that is online
+	// Send active delivery receipts in bot mode so senders see double ticks.
 	if link.Config.GetString(whatsappconfig.Mode) != whatsappconfig.ModeSelf {
 		d.client.SetForceActiveDeliveryReceipts(true)
 	}
@@ -239,18 +227,18 @@ func connect(ctx context.Context, link *gateway.Link, sounds *speech.Speech, loo
 	unlinked := d.client.Store.ID == nil
 	if err := d.client.Connect(); err != nil {
 		db.Close()
-		return nil, fmt.Errorf("WhatsApp could not be reached: %w", err)
+		return nil, fmt.Errorf("failed to connect to WhatsApp: %w", err)
 	}
 	if unlinked {
 		if err := d.pair(ctx); err != nil {
 			d.Close()
 			return nil, err
 		}
-		// What becomes of the code is told to the host from here on, the connection being the host's while the user types it
+		// Delegate pairing status updates to the host while the user enters the code.
 		d.up.Store(true)
 		return d, nil
 	}
-	// A linked device is connected once WhatsApp signed it in, which it may refuse, as for a device the account unlinked
+	// Wait for login confirmation or rejection (for example, when the device was unlinked remotely).
 	select {
 	case err := <-d.ready:
 		if err != nil {
@@ -262,16 +250,15 @@ func connect(ctx context.Context, link *gateway.Link, sounds *speech.Speech, loo
 		return nil, ctx.Err()
 	case <-time.After(2 * openLimit):
 		d.Close()
-		return nil, errors.New("WhatsApp did not sign the device in. Check that the account's phone is online, then connect again.")
+		return nil, errors.New("WhatsApp did not finish signing in. Check that the phone is online and try again.")
 	}
 	return d, nil
 }
 
-// What makes ready, once for every profile of this icebath, what WhatsApp's library keeps for the whole process
+// prepared ensures process-wide whatsmeow device properties are initialized once.
 var prepared sync.Once
 
-// Sets what every device of this icebath shows WhatsApp, before the first one connects: the name and the kind of browser that the list
-// of linked devices shows. The build of WhatsApp Web is no part of it, as each device presents its own
+// prepare sets the client OS name and browser platform shown in WhatsApp linked devices.
 func prepare() {
 	prepared.Do(func() {
 		store.SetOSInfo("icebath", [3]uint32{1, 0, 0})
@@ -279,31 +266,27 @@ func prepare() {
 	})
 }
 
-// The newest build of WhatsApp Web a lookup found, which the devices whose profile pins none present. WhatsApp refuses a build once it
-// raises the oldest one it takes, so the build is looked up again each time a device connects, and a device WhatsApp refused finds the
-// new build when it connects again
+// builds caches the newest WhatsApp Web version discovered across connects for unpinned profiles.
 type builds struct {
 	mu     sync.Mutex
 	newest store.WAVersionContainer
 }
 
-// The build a device whose profile pins none presents: the newest build WhatsApp Web offers now. Where WhatsApp can't be asked, the
-// newest one found before, and the build WhatsApp's library knows before any lookup found one
+// current fetches the latest WhatsApp Web build, falling back to the latest known or bundled version on error.
 func (b *builds) current(ctx context.Context, link *gateway.Link) store.WAVersionContainer {
 	asking, cancel := context.WithTimeout(ctx, versionLimit)
 	defer cancel()
-	// No build is found where the lookup fails
+	// Failed lookups yield a nil version pointer.
 	found, err := whatsmeow.GetLatestVersion(asking, link.Client(versionLimit))
 	build := b.learn(found)
 	if err != nil && ctx.Err() == nil {
 		link.Log().Warn().Err(err).Str("build", build.String()).
-			Msg("The current WhatsApp Web build could not be looked up, so the device presents the newest build icebath knows")
+			Msg("Failed to fetch current WhatsApp Web build; using latest known build")
 	}
 	return build
 }
 
-// Keeps the build a lookup found, nil for none, where it is newer than the one kept, and returns the build to present: the one kept, and
-// the build WhatsApp's library knows while none is kept
+// learn updates the cached newest version when found is newer and returns the active build.
 func (b *builds) learn(found *store.WAVersionContainer) store.WAVersionContainer {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -316,9 +299,7 @@ func (b *builds) learn(found *store.WAVersionContainer) store.WAVersionContainer
 	return b.newest
 }
 
-// Has the device present the build to WhatsApp, as the version of the app it says it is and, while it registers as a new device, as the
-// hash of the build WhatsApp checks. The build goes on this device's own payload: WhatsApp's library keeps one build for the whole process,
-// and each profile of this icebath presents the build it pins or the newest one
+// present overrides the per-device WhatsApp Web version and pairing build hash without mutating global whatsmeow state.
 func (d *device) present(build store.WAVersionContainer, pinned bool) {
 	d.build, d.pinned = build, pinned
 	d.client.GetClientPayload = func() *waWa6.ClientPayload {
@@ -332,54 +313,50 @@ func (d *device) present(build store.WAVersionContainer, pinned bool) {
 	}
 }
 
-// What WhatsApp's refusal of the build the device presents comes to: a build the profile pins is the profile's to change, and the newest
-// build is looked up again with the next try, which finds a newer one once WhatsApp Web offers it
+// outdated formats an actionable error when WhatsApp rejects the presented client build.
 func (d *device) outdated() error {
 	if d.pinned {
-		return fmt.Errorf("WhatsApp no longer takes the build %s set in Web version. Clear it or set a newer one.", d.build)
+		return fmt.Errorf("WhatsApp rejected the pinned build %s in Web version. Clear it or set a newer one.", d.build)
 	}
-	return fmt.Errorf("WhatsApp no longer takes the build %s. The newest build is looked up again with the next try. If WhatsApp keeps "+
-		"refusing it, update icebath or set a newer build in Web version.", d.build)
+	return fmt.Errorf("WhatsApp rejected the build %s. The next connection will fetch the latest build. If this persists, update icebath "+
+		"or set a newer build in Web version.", d.build)
 }
 
-// Asks WhatsApp for the code that links the device to the account of the profile's number, and tells the user where to type it
+// pair waits for QR readiness, requests a phone-number pairing code, and prompts the user to enter it.
 func (d *device) pair(ctx context.Context) error {
-	// WhatsApp takes the request for a code only once it has offered the device its own way of linking. It may end the connection before
-	// that instead, as for a build it no longer takes, which is said at once
+	// Wait for whatsmeow to emit a QR event or fail early (for example, due to an outdated client build).
 	select {
 	case <-d.opened:
 	case err := <-d.ready:
 		if err == nil {
-			err = errors.New("WhatsApp did not get ready to link a device.")
+			err = errors.New("WhatsApp did not become ready for device linking.")
 		}
 		return err
 	case <-ctx.Done():
 		return ctx.Err()
 	case <-time.After(openLimit):
-		return errors.New("WhatsApp did not get ready to link a device.")
+		return errors.New("WhatsApp did not become ready for device linking.")
 	}
 	number := digits(d.link.Config.GetString(whatsappconfig.PhoneNumber))
 	code, err := d.client.PairPhone(ctx, number, true, whatsmeow.PairClientChrome, "Chrome (Linux)")
 	if err != nil {
-		return fmt.Errorf("WhatsApp did not return a code for linking the device: %w. Check Number in /settings whatsapp.", err)
+		return fmt.Errorf("failed to request WhatsApp linking code: %w. Check Number in /settings whatsapp.", err)
 	}
-	d.link.Tell(fmt.Sprintf("To link WhatsApp, open WhatsApp on the phone of +%s, go to Linked devices, Link a device, Link with phone "+
-		"number instead, and type %s.", number, code))
+	d.link.Tell(fmt.Sprintf("To link WhatsApp, open WhatsApp on the phone for +%s, go to Linked devices > Link a device > Link with phone "+
+		"number instead, and enter %s.", number, code))
 	return nil
 }
 
-// Whether WhatsApp's library tries again to connect on its own after a try failed: a few times, then the host is told the connection
-// fell, which it shows in the status of the app as it makes the connection again, each wait longer than the one before
+// reconnecting controls whatsmeow auto-reconnect attempts before delegating reconnection to the host.
 func (d *device) reconnecting(err error) bool {
 	if d.client.AutoReconnectErrors < reconnectTries {
 		return true
 	}
-	d.lost(fmt.Errorf("WhatsApp could not be reached again: %w", err))
+	d.lost(fmt.Errorf("failed to reconnect to WhatsApp: %w", err))
 	return false
 }
 
-// Says the connection fell. WhatsApp tells of it on the line its events come in on, which closing the connection waits for, so the
-// host hears of it apart from that line. Before the device was signed in, it is connect that hears of it, as the host would not
+// lost reports connection failure asynchronously so whatsmeow's event callback does not block Close.
 func (d *device) lost(err error) {
 	if !d.up.Load() {
 		select {
@@ -391,32 +368,31 @@ func (d *device) lost(err error) {
 	go d.link.Lost(err)
 }
 
-// Why WhatsApp shuts an account out for a while, by the code it gives
+// bans maps WhatsApp temporary ban codes to human-readable reasons.
 var bans = map[events.TempBanReason]string{
-	events.TempBanSentToTooManyPeople:    "it wrote to too many people who do not have it in their contacts",
-	events.TempBanBlockedByUsers:         "too many people blocked it",
-	events.TempBanCreatedTooManyGroups:   "it made too many groups with people who do not have it in their contacts",
-	events.TempBanSentTooManySameMessage: "it sent the same message to too many people",
-	events.TempBanBroadcastList:          "it sent too many messages to a broadcast list",
+	events.TempBanSentToTooManyPeople:    "it messaged too many non-contacts",
+	events.TempBanBlockedByUsers:         "too many users blocked it",
+	events.TempBanCreatedTooManyGroups:   "it created too many groups with non-contacts",
+	events.TempBanSentTooManySameMessage: "it sent the same message to too many recipients",
+	events.TempBanBroadcastList:          "it sent too many broadcast messages",
 }
 
-// Why WhatsApp shut the account out, and until when, as far as WhatsApp tells: the host connects again once the ban ends, as no try
-// before then is let in
+// banned formats a temporary ban error with its expiration time for host backoff.
 func banned(e *events.TemporaryBan) error {
 	why, ok := bans[e.Code]
 	if !ok {
-		why = fmt.Sprintf("it may have broken the terms of WhatsApp, which gave code %d", int(e.Code))
+		why = fmt.Sprintf("WhatsApp returned temporary ban code %d", int(e.Code))
 	}
 	if e.Expire <= 0 {
-		return fmt.Errorf("WhatsApp shut the account out for a while, as %s.", why)
+		return fmt.Errorf("WhatsApp temporarily banned the account because %s.", why)
 	}
 	until := time.Now().Add(e.Expire)
-	err := fmt.Errorf("WhatsApp shut the account out for %s, as %s. It is connected again once the ban ends, at %s.", strs.About(e.Expire),
+	err := fmt.Errorf("WhatsApp temporarily banned the account for %s because %s. Reconnecting when the ban expires at %s.", strs.About(e.Expire),
 		why, until.Format("Jan 2 15:04"))
 	return &gateway.Later{Err: err, Until: until}
 }
 
-// One thing WhatsApp tells the device of
+// event handles incoming whatsmeow client events.
 func (d *device) event(raw any) {
 	switch e := raw.(type) {
 	case *events.Connected:
@@ -429,29 +405,28 @@ func (d *device) event(raw any) {
 		d.once.Do(func() { close(d.opened) })
 	case *events.PairSuccess:
 		d.link.Tell("")
-		d.link.Log().Info().Str("account", e.ID.User).Msg("The WhatsApp device is linked")
+		d.link.Log().Info().Str("account", e.ID.User).Msg("WhatsApp device linked")
 	case *events.PairError:
-		d.lost(fmt.Errorf("WhatsApp linked the device, and its keys could not be kept: %w. A new code comes with the next try.", e.Error))
+		d.lost(fmt.Errorf("WhatsApp linked the device, but failed to save keys: %w. Reconnecting to generate a new code.", e.Error))
 	case *events.Disconnected:
-		// A linked device connects again on its own, and so does one that is not linked before WhatsApp offered it a way to link. One
-		// that is not linked once its code was told was waiting for the code, which WhatsApp gives a few minutes to type
+		// Linked devices auto-reconnect, and unlinked devices reconnect before pairing starts. Once a pairing code is shown, disconnect means the pairing window expired.
 		if d.client.Store.ID == nil && d.up.Load() {
 			d.link.Tell("")
-			d.lost(errors.New("The code that links WhatsApp was not typed in time. A new one comes with the next try."))
+			d.lost(errors.New("The WhatsApp linking code expired before it was entered. Reconnecting to generate a new one."))
 		}
 	case *events.ConnectFailure:
 		if !e.Reason.IsLoggedOut() {
-			d.lost(fmt.Errorf("WhatsApp would not open the connection: %s.", strs.Filled(e.Message, e.Reason.String())))
+			d.lost(fmt.Errorf("WhatsApp connection failed: %s.", strs.Filled(e.Message, e.Reason.String())))
 		}
 	case *events.KeepAliveTimeout:
 		if e.ErrorCount >= missedChecks {
-			d.lost(errors.New("WhatsApp stopped answering."))
+			d.lost(errors.New("WhatsApp keepalive timed out."))
 		}
 	case *events.LoggedOut:
-		// WhatsApp's library lets go of the keys of a device the account unlinked, so the next connection links a new one
-		d.lost(errors.New("WhatsApp unlinked the device. A new code to link it comes with the next try."))
+		// whatsmeow clears device keys on logout, so the next connection initiates re-pairing.
+		d.lost(errors.New("WhatsApp unlinked the device. Reconnecting to generate a new linking code."))
 	case *events.StreamReplaced:
-		d.lost(errors.New("Another program took over this WhatsApp device. Stop it, because a device can be open in only one place."))
+		d.lost(errors.New("Another client replaced this WhatsApp session. Stop the other client because only one session can be active."))
 	case *events.TemporaryBan:
 		d.lost(banned(e))
 	case *events.ClientOutdated:
@@ -465,12 +440,11 @@ func (d *device) event(raw any) {
 	}
 }
 
-// What became of messages the device sent, as WhatsApp tells it, a line of the connection's log for each word of it: delivered, read or
-// played, and a warning for one WhatsApp's server could not take
+// receipt logs delivery, read, played, and server-error receipts for messages sent by this device.
 func (d *device) receipt(e *events.Receipt) {
-	became := map[types.ReceiptType]string{types.ReceiptTypeDelivered: "delivered", types.ReceiptTypeRead: "read",
-		types.ReceiptTypePlayed: "played", types.ReceiptTypeServerError: "refused by the server"}[e.Type]
-	if became == "" || e.IsFromMe {
+	statusText := map[types.ReceiptType]string{types.ReceiptTypeDelivered: "delivered", types.ReceiptTypeRead: "read",
+		types.ReceiptTypePlayed: "played", types.ReceiptTypeServerError: "rejected by server"}[e.Type]
+	if statusText == "" || e.IsFromMe {
 		return
 	}
 	var ours []string
@@ -487,13 +461,13 @@ func (d *device) receipt(e *events.Receipt) {
 	logger := d.link.Log().With().Str("chat", e.Chat.String()).Strs("messages", ours).Str("by", e.Sender.ToNonAD().String()).
 		Time("at", e.Timestamp).Logger()
 	if e.Type == types.ReceiptTypeServerError {
-		logger.Warn().Msg("WhatsApp could not deliver a message the device sent")
+		logger.Warn().Msg("WhatsApp failed to deliver sent message")
 		return
 	}
-	logger.Info().Msg("A sent message was " + became)
+	logger.Info().Msg("Sent message " + statusText)
 }
 
-// The account the device is linked to, empty before it is
+// self returns the account JID without device suffix, or an empty JID if unlinked.
 func (d *device) self() types.JID {
 	if id := d.client.Store.ID; id != nil {
 		return id.ToNonAD()
@@ -501,7 +475,7 @@ func (d *device) self() types.JID {
 	return types.JID{}
 }
 
-// The ids the account goes by: its phone number, and the id WhatsApp gave it where WhatsApp told the device
+// names returns the account phone number and LID user parts.
 func (d *device) names() []string {
 	var names []string
 	if account := d.self(); account.User != "" {
@@ -513,13 +487,12 @@ func (d *device) names() []string {
 	return names
 }
 
-// Whether the id is the account's own
+// mine reports whether jid belongs to the linked account.
 func (d *device) mine(jid types.JID) bool {
 	return jid.User != "" && slices.Contains(d.names(), jid.User)
 }
 
-// The heading of answers as the profile has it, in the chat with oneself alone, where it tells the agent's words from the user's own;
-// empty for none. The setting writes a line break as \n
+// heading returns the configured self-chat reply prefix with \n unescaped, or empty outside self-chat mode.
 func heading(cfg *config.Config) string {
 	if cfg.GetString(whatsappconfig.Mode) != whatsappconfig.ModeSelf {
 		return ""
@@ -527,7 +500,7 @@ func heading(cfg *config.Config) string {
 	return strings.TrimSpace(strings.ReplaceAll(cfg.GetString(whatsappconfig.ReplyPrefix), `\n`, "\n"))
 }
 
-// The most one message holds as the profile has it, with room kept for the heading put before each answer, as WhatsApp counts it
+// longest returns the configured character limit per message, reserving space for the self-chat heading.
 func longest(cfg *config.Config) int {
 	most := cfg.GetInt(whatsappconfig.Longest)
 	if above := heading(cfg); above != "" {
@@ -536,20 +509,19 @@ func longest(cfg *config.Config) int {
 	return most
 }
 
-// The id the host knows a message by: its own id and who sent it, which WhatsApp names a message by together
+// messageID combines a WhatsApp stanza ID and sender JID into a composite message ID.
 func messageID(id types.MessageID, sender types.JID) string {
 	return string(id) + "|" + sender.ToNonAD().String()
 }
 
-// A message's own id and who sent it, from the id the host knows it by
+// parseID splits a composite message ID into its WhatsApp stanza ID and sender JID.
 func parseID(id string) (types.MessageID, types.JID) {
 	own, sender, _ := strings.Cut(id, "|")
 	jid, _ := types.ParseJID(sender)
 	return types.MessageID(own), jid
 }
 
-// The id the host knows a message by that arrived or was sent before: the one it was handed over with where the device remembers it,
-// otherwise its own id with the writer given
+// known returns the composite message ID using the cached sender JID or falling back to writer.
 func (d *device) known(id types.MessageID, writer types.JID) string {
 	d.mu.Lock()
 	kept := d.messages[id]
@@ -560,7 +532,7 @@ func (d *device) known(id types.MessageID, writer types.JID) string {
 	return messageID(id, writer)
 }
 
-// Remembers a message by its own id, the oldest forgotten once more are remembered than keptMessages. The lock held
+// keep stores a message in the bounded cache, evicting the oldest entry once full. Caller must hold d.mu.
 func (d *device) keep(id types.MessageID, message *held) {
 	if _, known := d.messages[id]; !known {
 		d.order = append(d.order, id)
@@ -572,13 +544,13 @@ func (d *device) keep(id types.MessageID, message *held) {
 	}
 }
 
-// Forgets a message, such as one that could not be sent. The lock held
+// forget removes a message from the cache. Caller must hold d.mu.
 func (d *device) forget(id types.MessageID) {
 	delete(d.messages, id)
 	d.order = slices.DeleteFunc(d.order, func(kept types.MessageID) bool { return kept == id })
 }
 
-// What WhatsApp tells of a chat: a group's subject, or the name a user goes by as the device knows it
+// Describe returns the group subject or contact display name for a WhatsApp chat ID.
 func (d *device) Describe(ctx context.Context, chat string) (gateway.Chat, error) {
 	jid, err := target(gateway.Chat{ID: chat})
 	if err != nil {
@@ -603,7 +575,7 @@ func (d *device) Describe(ctx context.Context, chat string) (gateway.Chat, error
 	return place, nil
 }
 
-// The groups the account is in
+// Chats returns all joined WhatsApp groups.
 func (d *device) Chats(ctx context.Context) ([]gateway.Chat, error) {
 	groups, err := d.client.GetJoinedGroups(ctx)
 	if err != nil {
@@ -616,7 +588,7 @@ func (d *device) Chats(ctx context.Context) ([]gateway.Chat, error) {
 	return out, nil
 }
 
-// The account the device is linked to, by its push name, and a bot where the account is the agent's own rather than the user's
+// Identity returns the linked WhatsApp account identity.
 func (d *device) Identity() gateway.Person {
 	account := d.self()
 	if account.User == "" {
@@ -630,17 +602,16 @@ func (d *device) Identity() gateway.Person {
 	return who
 }
 
-// Closes the connection and the device's keys, which stay linked for the next time
+// Close disconnects the WhatsApp client and closes the key database while preserving pairing credentials.
 func (d *device) Close() error {
 	d.client.Disconnect()
 	return d.db.Close()
 }
 
-// What WhatsApp's library says of its work, as lines of the connection's log: its warnings and errors, and its notes where the log is
-// detailed
+// logged adapts whatsmeow log output to zerolog.
 type logged struct {
 	log *zerolog.Logger
-	// Part of the library that speaks, such as its client or the store of its keys
+	// Subsystem name such as client or store.
 	part string
 }
 

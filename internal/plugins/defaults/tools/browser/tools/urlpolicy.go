@@ -21,7 +21,7 @@ var privateSuffixes = []string{".localhost", ".local", ".lan", ".internal"}
 
 var cgnat = netip.MustParsePrefix("100.64.0.0/10")
 
-// Body of a URL literal in code, up to the quote, bracket or space that ends it
+// urlBody matches the remainder of a URL literal up to its terminating quote, bracket, or whitespace.
 const urlBody = "(?=[^\\s'\"`)\\]<>])(?:[^\\s'\"`)\\[\\]<>]*\\[[^\\s'\"`)\\[\\]<>]*\\])?[^\\s'\"`)\\]<>]*"
 
 var (
@@ -32,7 +32,7 @@ var (
 	literalHead    = regexp.MustCompile(`^(?i:(?:https?:)?[/\\]+)`)
 )
 
-// Error result of a refused URL, the keys given after it
+// policyError constructs a blocked URL error result with optional metadata.
 func policyError(message string, extra map[string]any) map[string]any {
 	out := map[string]any{"success": false, "error": message}
 	for k, v := range extra {
@@ -41,8 +41,7 @@ func policyError(message string, extra map[string]any) map[string]any {
 	return out
 }
 
-// Whether an address host is private, loopback, link local or carrier NAT space, one a local DNS proxy answers with excepted; false
-// when the host is no address
+// privateIP reports whether host is a private, loopback, link-local, or CGNAT IP address, excluding local DNS proxy fake IPs.
 func privateIP(cfg *config.Config, host string) (private, ok bool) {
 	ip, err := netip.ParseAddr(strings.Trim(host, "[]"))
 	if err != nil {
@@ -55,7 +54,7 @@ func privateIP(cfg *config.Config, host string) (private, ok bool) {
 	return ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.Is4() && cgnat.Contains(ip), true
 }
 
-// Whether the URL's host is or resolves to a private, LAN, loopback or carrier NAT address. A name that does not resolve is not private
+// urlPrivate reports whether raw's host is or resolves to a private, LAN, loopback, or CGNAT address.
 func urlPrivate(cfg *config.Config, raw string) bool {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil {
@@ -91,7 +90,7 @@ func urlPrivate(cfg *config.Config, raw string) bool {
 	return false
 }
 
-// Whether the browser and the terminal both run on this machine: no attached endpoint, no cloud service, a local terminal backend
+// localBackend reports whether both the browser and terminal run locally without an attached CDP endpoint.
 func (r *registrant) localBackend(cfg *config.Config) bool {
 	if r.overrideRaw(cfg) != "" {
 		return false
@@ -103,7 +102,7 @@ func (r *registrant) localBackend(cfg *config.Config) bool {
 	return backend == "local" || backend == ""
 }
 
-// Whether a private URL goes to the local browser beside the cloud one: a cloud service chosen, private routing on, no endpoint attached
+// routesLocally reports whether a private URL should route to the local sidecar browser alongside a cloud browser.
 func (r *registrant) routesLocally(cfg *config.Config, raw string) (bool, error) {
 	if r.overrideRaw(cfg) != "" {
 		return false, nil
@@ -115,7 +114,7 @@ func (r *registrant) routesLocally(cfg *config.Config, raw string) (bool, error)
 	return cloud != nil && localForPrivate(cfg) && urlPrivate(cfg, raw), nil
 }
 
-// Refusal of a URL that carries an API key or token, plain or percent decoded, or a secret the profile holds
+// secretURL blocks URLs containing an API key, token, or stored profile secret.
 func secretURL(cfg *config.Config, raw string) map[string]any {
 	if web.CarriesSecret(cfg, raw) {
 		return policyError("Blocked: URL contains what appears to be an API key or token. Secrets must not be sent in URLs.", nil)
@@ -123,7 +122,7 @@ func secretURL(cfg *config.Config, raw string) map[string]any {
 	return nil
 }
 
-// The cloud metadata floor, then the private address floor outside a local backend, then the website policy
+// policyError checks cloud metadata, private address restrictions, and configured website policies for raw.
 func (r *registrant) policyError(cfg *config.Config, raw string, local bool) map[string]any {
 	if web.AlwaysBlocked(raw) {
 		return policyError("Blocked: URL targets a cloud metadata endpoint", nil)
@@ -137,7 +136,7 @@ func (r *registrant) policyError(cfg *config.Config, raw string, local bool) map
 	return nil
 }
 
-// Refusal of a URL the browser may not open, nil when it may. Local relaxes only the private address floor
+// urlSafety validates raw against secret and URL policies, relaxing only private-address checks when local is true.
 func (r *registrant) urlSafety(cfg *config.Config, raw string, local bool) map[string]any {
 	refused := secretURL(cfg, raw)
 	if refused == nil {
@@ -150,17 +149,17 @@ func (r *registrant) urlSafety(cfg *config.Config, raw string, local bool) map[s
 	return r.policyError(cfg, raw, local)
 }
 
-// Whether a page could reach private networks the profile keeps it from: a backend off this machine without private addresses allowed
+// guardActive reports whether the private-network CDP guard applies (remote/cloud backend with private URLs disallowed).
 func (r *registrant) guardActive(cfg *config.Config) bool {
 	return !r.localBackend(cfg) && !privateURLs(cfg)
 }
 
-// Whether the URL hits the metadata floor or fails the private address guard
+// blocked reports whether raw targets cloud metadata or fails the private-address check.
 func blocked(cfg *config.Config, raw string) bool {
 	return web.AlwaysBlocked(raw) || !web.SafeFor(cfg, raw, privateURLs(cfg))
 }
 
-// Every http or https literal of the text, scheme relative ones too when asked, and the host read past a userinfo cut
+// urlLiterals extracts HTTP/HTTPS literals (and optionally scheme-relative ones) from text, stripping userinfo when present.
 func urlLiterals(text string, relative bool) []string {
 	re := jsURLLiteral
 	if relative {
@@ -190,7 +189,7 @@ func urlLiterals(text string, relative bool) []string {
 	return out
 }
 
-// Whether a literal reaches cloud metadata, a scheme relative one judged by its literal host without DNS
+// metadataLiteral reports whether literal targets a cloud metadata endpoint.
 func metadataLiteral(literal string) bool {
 	if !strings.HasPrefix(literal, "/") && !strings.HasPrefix(literal, `\`) {
 		return web.AlwaysBlocked(literal)
@@ -198,7 +197,7 @@ func metadataLiteral(literal string) bool {
 	return web.MetadataLiteral(literal)
 }
 
-// First http or https literal of a script that blocked refuses, empty for none
+// scriptTargets returns the first HTTP/HTTPS literal in expression rejected by refused, or "".
 func scriptTargets(expression string, refused func(string) bool) string {
 	for _, candidate := range urlLiterals(expression, false) {
 		if refused(candidate) {

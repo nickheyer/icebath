@@ -27,16 +27,16 @@ func TestRow(t *testing.T) {
 		t.Fatalf("model-c facts are wrong: %+v", deployed)
 	}
 	if _, ok := Row(map[string]any{"name": "models/model-d"}); ok {
-		t.Fatal("a row with a name of another form was read")
+		t.Fatal("expected Row to reject invalid resource name")
 	}
 }
 
 func TestTarget(t *testing.T) {
 	origin, project, ok := target("https://region-a-aiplatform.googleapis.com/v1beta1/projects/project-a/locations/region-a/endpoints/openapi")
 	if !ok || origin != "https://region-a-aiplatform.googleapis.com" || project != "project-a" {
-		t.Fatalf("the address gave %q %q %v", origin, project, ok)
+		t.Fatalf("target returned (%q, %q, %v)", origin, project, ok)
 	}
 	if _, _, ok := target("https://aiplatform.googleapis.com"); ok {
-		t.Fatal("an address without a project was read")
+		t.Fatal("expected target to reject URL without project")
 	}
 }

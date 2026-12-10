@@ -13,31 +13,27 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
 )
 
-// The lifetimes of the compression lock and the turn lease
+// Lock and lease TTL constants.
 const (
-	// CompressionLockTTL is how long a compression lock lasts from its last take or refresh
+	// CompressionLockTTL is the compression lock duration from the last acquire or refresh.
 	CompressionLockTTL = 5 * time.Minute
-	// TurnLeaseTTL is how long a turn lease lasts from its last take or refresh
+	// TurnLeaseTTL is the turn lease duration from the last acquire or refresh.
 	TurnLeaseTTL = 5 * time.Minute
-	// TurnLeaseMinTTL is the shortest turn lease: a take or refresh asking for less lasts this long
+	// TurnLeaseMinTTL is the minimum TTL enforced on turn lease acquires and refreshes.
 	TurnLeaseMinTTL = 100 * time.Millisecond
-	// TurnLeaseSweepGrace is how long an expired turn lease stays before the next take deletes it, so a live holder whose refresh
-	// stalled can still revive its lease, while the lease of a holder that stopped and that no one takes again does not stay for good
+	// TurnLeaseSweepGrace is how long an expired turn lease remains before the next acquire deletes it, allowing stalled holders
+	// to refresh while eventually reaping abandoned leases.
 	TurnLeaseSweepGrace = 24 * time.Hour
 )
 
-// StorePatience asks a lease write for the usual write patience of the store. A patience of zero tries the write once without waiting
-// for the store.
+// StorePatience requests the store's default write patience; zero attempts one non-blocking write.
 const StorePatience time.Duration = -1
 
-// LeaseHolder returns the holder text for a lock or lease that the work with the id takes for the process with the key: the key, a
-// colon and the id. A store judges the holder by the process the key names, so a lock or lease of a process that stopped is reclaimed
-// before it expires.
+// LeaseHolder formats a lock or lease holder identifier as "<process>:<work>".
+// Stores verify the process prefix against the running registry so leases from stopped processes can be reclaimed early.
 func LeaseHolder(process, work string) string { return process + ":" + work }
 
-// HolderProcess returns the process key that a lock or lease holder names, and false for a holder in another form: text without a
-// colon, or text before the first colon that is not a key the running registry makes. Such a holder waits for its expiry, because no
-// process can be asked about it.
+// HolderProcess extracts the process key from a formatted holder string, returning false if the prefix is not a registry key.
 func HolderProcess(holder string) (string, bool) {
 	key, _, found := strings.Cut(holder, ":")
 	if !found || !leaseKeyShaped(key) {
@@ -46,9 +42,7 @@ func HolderProcess(holder string) (string, bool) {
 	return key, true
 }
 
-// leaseKeyShaped reports whether key has the form of a key the running registry makes: five parts joined by dashes, the pid above
-// zero, the time the key was made, eight random hex digits, the process start time in base 36 and the 16 characters of the place, at
-// most 64 characters and no path character
+// leaseKeyShaped reports whether key matches the 5-segment running registry key format within 64 chars and no path characters.
 func leaseKeyShaped(key string) bool {
 	if key == "" || len(key) > 64 || strings.ContainsAny(key, `/\.`) {
 		return false
@@ -64,38 +58,27 @@ func leaseKeyShaped(key string) bool {
 	return err == nil && start >= 0
 }
 
-// LeaseWait is how AcquireTurnLease waits for a turn lease that another holder has. TTL is the lifetime of each take. Wait is the
-// longest wait: zero makes exactly one take. Poll is the time between two takes after a miss, at least ten milliseconds. NoticeEvery is
-// the time between two calls of OnWait, and zero calls it after every miss. Patience is how long each take waits for the store, and
-// StorePatience asks for its usual patience.
+// LeaseWait configures how AcquireTurnLease polls for a contested turn lease.
 type LeaseWait struct {
 	TTL         time.Duration
 	Wait        time.Duration
 	Poll        time.Duration
 	NoticeEvery time.Duration
 	Patience    time.Duration
-	// OnWait is told how long the caller has waited since the first miss, at the first miss and then at most every NoticeEvery, so the
-	// caller can say that the turn waits for another one. Nil tells nothing
+	// OnWait receives elapsed wait time on the first miss and at most once per NoticeEvery afterward.
 	OnWait func(waited time.Duration)
-	// OnContended is called when a take waited past its patience for another writer of the store, which is no holder. Nil calls nothing
+	// OnContended is invoked when a lease attempt times out on store write contention rather than another holder.
 	OnContended func()
 }
 
-// DefaultLeaseWait returns the usual wait for a turn lease: leases of TurnLeaseTTL, a wait of up to 30 minutes, a take every second, a
-// notice every 15 seconds and takes that wait half a second for the store.
+// DefaultLeaseWait returns the standard turn lease polling configuration (5m TTL, 30m timeout, 1s poll, 15s notice, 500ms patience).
 func DefaultLeaseWait() LeaseWait {
 	return LeaseWait{TTL: TurnLeaseTTL, Wait: 30 * time.Minute, Poll: time.Second, NoticeEvery: 15 * time.Second,
 		Patience: 500 * time.Millisecond}
 }
 
-// AcquireTurnLease waits for the turn lease on the conversation of the session without holding the store between takes, and reports
-// whether holder took it. Each take is one TryTurnLease. A take that misses because another holder has the lease tells OnWait how long
-// the wait lasts so far, at most every NoticeEvery, and sleeps Poll, the last sleep cut to the end of the wait. A take that waited past
-// its patience for another writer of the store is no holder: OnContended is called, the next take may wait Patience plus Poll for that
-// writer, never past the end of the wait, and it follows after one short random pause of 20 to 150 milliseconds, without a notice. Any
-// other error of a take returns at once. Past the end of the wait it returns false. When ctx ends, before a take or during a sleep, it
-// returns false with no error at once, and so does an empty session or holder, which no take can ever win. A panic in OnWait or
-// OnContended is logged and the wait goes on.
+// AcquireTurnLease polls TryTurnLease until holder acquires the lease, Wait elapses, ctx is canceled, or a non-contention error occurs.
+// Contention errors trigger OnContended and jittered backoff (20-150ms); holder conflicts trigger OnWait and Poll-spaced retries.
 func AcquireTurnLease(ctx context.Context, c Coordination, session, holder string, wait LeaseWait) (bool, error) {
 	if session == "" || holder == "" {
 		return false, nil
@@ -154,12 +137,12 @@ func AcquireTurnLease(ctx context.Context, c Coordination, session, holder strin
 	}
 }
 
-// leaseJitter returns a random pause from 20 to 150 milliseconds, which spreads out the takes of waiters that met one writer
+// leaseJitter returns a random 20-150ms backoff to stagger waiters after store contention.
 func leaseJitter() time.Duration {
 	return 20*time.Millisecond + rand.N(130*time.Millisecond+1)
 }
 
-// leaseSleep waits d and reports true, or reports false at once when ctx ends first
+// leaseSleep sleeps for d or returns false immediately if ctx is canceled.
 func leaseSleep(ctx context.Context, d time.Duration) bool {
 	timer := time.NewTimer(d)
 	defer timer.Stop()
@@ -171,11 +154,11 @@ func leaseSleep(ctx context.Context, d time.Duration) bool {
 	}
 }
 
-// leaseNotify runs a callback of the wait and logs a panic in it, so a failing notice never ends the wait
+// leaseNotify invokes a wait callback and logs any panic without aborting the lease wait.
 func leaseNotify(what string, call func()) {
 	defer func() {
 		if failure := recover(); failure != nil {
-			log.Debug().Str("callback", what).Interface("panic", failure).Msg("A turn lease wait callback failed, and the wait goes on")
+			log.Debug().Str("callback", what).Interface("panic", failure).Msg("Turn lease wait callback panicked; continuing wait")
 		}
 	}()
 	call()

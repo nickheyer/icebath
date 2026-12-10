@@ -22,60 +22,56 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// converseCarrier is the carrier name for replies that the Bedrock Converse wire stores. Turns that the same provider made through that
-// wire replay from this carrier.
+// converseCarrier identifies stored replies produced by the Bedrock Converse transport.
 const converseCarrier = string(provider.ModeBedrockConverse)
 
-// issuerRecord is the type of the turn detail that records which provider made a Bedrock Converse turn
+// issuerRecord marks the detail entry recording which provider created a Bedrock Converse turn.
 const issuerRecord = "bedrock.native_assistant"
 
-// carried lists the parts of a reply, beside its text and calls, that replay with the reply: its thinking blocks, and every block in its
-// order when signed thinking came with a tool call
+// carried stores thinking blocks and ordered content blocks alongside the issuing provider.
 type carried struct {
 	Details []any `json:"details,omitempty"`
 	Blocks  []any `json:"blocks,omitempty"`
-	// Provider that returned the blocks. The blocks replay only to that provider
+	// Provider that returned the blocks; blocks replay only to that provider.
 	Issuer string `json:"issuer,omitempty"`
 }
 
-// One request shaped for the endpoint
+// prepared stores a built Anthropic Messages request and its runtime metadata.
 type prepared struct {
 	request *provider.Request
 	route   provider.Route
 	call    *provider.Call
 	spec    provider.Spec
-	// Kind that claims the route's address, the route's own kind when none other does
+	// Spec of the host claiming the route's BaseURL, or the route's own spec.
 	hosted provider.Spec
 	where  string
 	model  string
 	body   map[string]any
 	header http.Header
 	betas  []string
-	// The request signs in with an Anthropic subscription and sends its tools under their wire names
+	// True when authenticating with a Claude subscription.
 	subscription bool
-	// Tool names that the request offers. Tool calls in a subscription reply map back onto these names
+	// Offered tool names for mapping subscription wire names back.
 	known map[string]bool
-	// Tools sent under other names, by the name sent
+	// Reserved tool aliases keyed by sent name.
 	aliases map[string]string
-	// Thinking blocks the request replays, by their fingerprints
+	// Fingerprints of replayed signed thinking blocks.
 	thinking    []string
 	bedrockBase string
 	tokens      int
-	// Requests the provider may spread the output budget of the request's extra_body over, which a request that isn't streamed waits
-	// through
+	// Expected request hops for output-budget scaling on non-streaming calls.
 	hops     int
 	limits   transport.Limits
 	refused  transport.Refused
 	settings config.View
-	// The facts known about the model, which the request replies and refusals update
+	// Learned model capabilities and limits.
 	knowledge *transport.Model
 	fast      bool
-	// The request goes to the fast deployment for its model, the way Microsoft Foundry serves fast mode
+	// True when targeting a separate fast-mode deployment (for example, Microsoft Foundry).
 	deployed bool
 }
 
-// kind returns the provider spec for the route: the spec from the configured provider instance with its settings resolved, otherwise the
-// spec that the route plugin registers
+// kind returns the resolved provider spec for the route.
 func (c *client) kind(cfg *config.Config) provider.Spec {
 	if instance, ok := c.r.providers.Instance(cfg, c.route.Provider); ok && instance.ID == c.route.Provider && instance.Spec.Name == c.route.Spec {
 		return instance.Spec
@@ -84,8 +80,7 @@ func (c *client) kind(cfg *config.Config) provider.Spec {
 	return spec
 }
 
-// claim returns the kind that claims the route's address, the route's own for the address its kind gives when the route names none, and
-// whether one claims it
+// claim returns the provider spec claiming the route's BaseURL and whether one was found.
 func (c *client) claim(spec provider.Spec) (provider.Spec, bool) {
 	owner, claims := spec, strings.TrimSpace(c.route.BaseURL) == ""
 	if claimed := c.r.models.Kind(c.route.BaseURL); claimed != "" {
@@ -96,7 +91,7 @@ func (c *client) claim(spec provider.Spec) (provider.Spec, bool) {
 	return owner, claims
 }
 
-// hostedBy returns the kind whose facts hold for the route's address: the kind that claims it when that is another kind, else the route's
+// hostedBy returns owner when a distinct provider claims the address, or spec otherwise.
 func hostedBy(spec, owner provider.Spec, claims bool) provider.Spec {
 	if claims && owner.Name != spec.Name {
 		return owner
@@ -104,25 +99,22 @@ func hostedBy(spec, owner provider.Spec, claims bool) provider.Spec {
 	return spec
 }
 
-// kinds returns the route's kind, as kind does, and the kind whose facts hold for the route's address
+// kinds returns the route spec and the effective host spec.
 func (c *client) kinds(cfg *config.Config) (spec, hosted provider.Spec) {
 	spec = c.kind(cfg)
 	owner, claims := c.claim(spec)
 	return spec, hostedBy(spec, owner, claims)
 }
 
-// prepare builds the body and headers for one request from the model knowledge: known when the request is built again after a refusal
-// taught icebath something, otherwise the current knowledge from the models host
+// prepare builds a request using known model facts (or fetches them if known is nil).
 func (c *client) prepare(ctx context.Context, request *provider.Request, known *transport.Model) (*prepared, error) {
 	return c.build(ctx, request, known, false)
 }
 
-// build builds the request as prepare does. A request sent again at standard speed passes usual, and then the fields that the provider's
-// settings add ask for no tier either
+// build constructs the Anthropic Messages request body and headers, stripping service tiers when usual is true.
 func (c *client) build(ctx context.Context, request *provider.Request, known *transport.Model, usual bool) (*prepared, error) {
 	cfg := cmp.Or(request.Config, c.r.config)
 	spec := c.kind(cfg)
-	// The kind that claims the address, the route's own for the address its kind gives when the route names none
 	owner, claims := c.claim(spec)
 	hosted := hostedBy(spec, owner, claims)
 	settings := cfg.View(providerconfig.Key).View(c.route.Provider)
@@ -209,13 +201,13 @@ func (c *client) build(ctx context.Context, request *provider.Request, known *tr
 	overlay(body, fields)
 	p.deployed = deployment(known.Facts, fields)
 	if speed, _ := body["speed"].(string); speed == "fast" {
-		// Fast mode goes until the provider refused it for the model, which its refusal or its limit of 0 teaches
+		// Enable fast mode only when the model facts allow priority tier fields.
 		p.fast = provider.TierFields(known.Facts, provider.ModeAnthropicMessages, "priority") != nil
 		if !p.fast {
 			delete(body, "speed")
 		}
 	}
-	// An endpoint that refuses the field teaches the model's facts to drop it, which ApplyRefused below then does
+	// Server-side fallbacks are omitted automatically once learned as refused.
 	if where == direct && !p.subscription && cfg.GetBool(anthropicconfig.Fallbacks) {
 		body["fallbacks"] = "default"
 	}
@@ -227,7 +219,7 @@ func (c *client) build(ctx context.Context, request *provider.Request, known *tr
 		}
 	}
 	if len(leaked) > 0 {
-		log.Warn().Msgf("Stripped %s %v from an Anthropic Messages call. The request continues without them.",
+		log.Warn().Msgf("Stripped %s %v from Anthropic Messages request.",
 			strs.Count(len(leaked), "Responses-only field"), leaked)
 	}
 	body = known.Facts.ApplyRefused(body)
@@ -245,9 +237,7 @@ func (c *client) build(ctx context.Context, request *provider.Request, known *tr
 	return p, nil
 }
 
-// outputHops returns the requests a provider may spread the max_output_tokens budget of the request's extra_body over: the fields the
-// provider's settings add, with the ones the request nests in extra_body over them, at each level the deeper ones first. Never the output
-// cap of the body itself
+// outputHops merges extra_body layers from provider settings and the request to compute output budget hops.
 func outputHops(provided, extra map[string]any) int {
 	table := maps.Clone(provided)
 	if table == nil {
@@ -270,8 +260,7 @@ func outputHops(provided, extra map[string]any) int {
 	return transport.OutputHops(table)
 }
 
-// deployment reports whether the request fields ask for a tier that a source lists with a separate deployment, the way Microsoft Foundry
-// serves fast mode from a deployment apart from the usual model deployment.
+// deployment reports whether extra selects a tier-specific model deployment.
 func deployment(facts provider.Facts, extra map[string]any) bool {
 	mode, ok := facts.TierMode(facts.AskedTier(extra))
 	if !ok {
@@ -302,7 +291,7 @@ func outputConfig(body map[string]any) map[string]any {
 	return settings
 }
 
-// call returns what a provider hook is told of a request to the model on the route
+// call builds the provider.Call metadata passed to provider hooks.
 func (c *client) call(ctx context.Context, request *provider.Request, cfg *config.Config, settings config.View, model string,
 	known *transport.Model) *provider.Call {
 	return &provider.Call{Context: ctx, Route: c.route, Model: model, Settings: settings, Config: cfg, SessionID: request.SessionID,
@@ -310,8 +299,7 @@ func (c *client) call(ctx context.Context, request *provider.Request, cfg *confi
 		UserTurn: request.UserTurn, Kind: c.r.providers.Spec, Facts: known.Facts, Fresh: request.Fresh, DataUse: request.DataUse}
 }
 
-// extraBody returns the extra_body fields a request to the model gets before its own: the fields the kind adds for the request, then the
-// provider's and its model's over them
+// extraBody merges spec-level and provider/model-level extra_body fields.
 func extraBody(spec provider.Spec, call *provider.Call, settings config.View, model string) map[string]any {
 	out := map[string]any{}
 	if spec.ExtraBody != nil {
@@ -321,9 +309,7 @@ func extraBody(spec provider.Spec, call *provider.Call, settings config.View, mo
 	return out
 }
 
-// requestFields returns the fields of the request as one table, with the headers it adds: the fields that the provider's settings add, the
-// fields that the request nests in extra_body over them, at each level the deeper ones first, and its own fields over those. Only the
-// request's own extra_headers add headers, so a field of the provider's settings is a body field whatever its name
+// requestFields flattens extra_body layers over provided and extracts request-level extra_headers.
 func requestFields(provided, extra map[string]any) (map[string]any, map[string]string) {
 	fields, headers := maps.Clone(provided), map[string]string{}
 	if fields == nil {
@@ -348,7 +334,7 @@ func requestFields(provided, extra map[string]any) (map[string]any, map[string]s
 	return fields, headers
 }
 
-// headerTable returns the headers that an extra_headers field holds, by name, leaving out a header without a value
+// headerTable converts an extra_headers map to string key-value pairs.
 func headerTable(value any) map[string]string {
 	out := map[string]string{}
 	switch table := value.(type) {
@@ -364,8 +350,7 @@ func headerTable(value any) map[string]string {
 	return out
 }
 
-// overlay puts the request fields over the body: a response_format converted to the output format, and every other field unchanged but
-// tool_choice, which build reads with the tools
+// overlay applies request fields onto body, converting response_format and skipping tool_choice (handled earlier).
 func overlay(body map[string]any, fields map[string]any) {
 	for key, value := range fields {
 		switch key {
@@ -374,14 +359,14 @@ func overlay(body map[string]any, fields map[string]any) {
 				responseFormat(body, format)
 			}
 		case "tool_choice":
-			// build reads the tool choice before the messages, since a request without tools carries its tool history as text
+			// tool_choice is processed before messages because toolless requests serialize tool history as text.
 		default:
 			body[key] = value
 		}
 	}
 }
 
-// responseFormat sets the output format in the body from an OpenAI response format
+// responseFormat translates an OpenAI response_format object into Anthropic output_config.format.
 func responseFormat(body map[string]any, format map[string]any) {
 	var schema any
 	switch format["type"] {
@@ -401,16 +386,13 @@ func responseFormat(body map[string]any, format map[string]any) {
 	outputConfig(body)["format"] = map[string]any{"type": "json_schema", "schema": schema}
 }
 
-// choice is a tool choice in the terms of the API: auto, any, none, or tool with the name of the tool it forces. Its kind is empty when the
-// request asks none. serial asks for one tool call at most
+// choice represents an Anthropic tool_choice setting.
 type choice struct {
 	kind, name string
 	serial     bool
 }
 
-// choiceOf reads a tool choice in the OpenAI shape or the API's own: auto, required or any, none, a forced function or tool by its name, or
-// a bare tool name. A choice in the API's shape keeps its disable_parallel_tool_use. Nothing given reads as no choice, and a choice that
-// names no tool as auto
+// choiceOf parses an OpenAI or Anthropic tool_choice value into a normalized choice.
 func choiceOf(value any) choice {
 	text := ""
 	switch v := value.(type) {
@@ -445,9 +427,7 @@ func choiceOf(value any) choice {
 	return choice{kind: "tool", name: text}
 }
 
-// wireChoice returns the tool_choice of a request that sends tools: auto when the request makes no choice, any for required, none, or the
-// forced tool under the name the request sends it by, a reserved name's alias and the subscription wire name, with the choice's
-// disable_parallel_tool_use
+// wireChoice builds the Anthropic tool_choice payload, applying reserved aliases and subscription wire names.
 func wireChoice(chosen choice, aliases map[string]string, toWire func(string) string) map[string]any {
 	out := map[string]any{"type": cmp.Or(chosen.kind, "auto")}
 	if chosen.kind == "tool" {
@@ -469,20 +449,14 @@ func wireChoice(chosen choice, aliases map[string]string, toWire func(string) st
 	return out
 }
 
-// takesNone reports whether the endpoint takes the API's none choice for the model: true until a refusal it taught would change or drop a
-// none choice, after which a request that chooses none goes without tools
+// takesNone reports whether the model accepts tool_choice.type="none".
 func takesNone(facts provider.Facts) bool {
 	probe := facts.ApplyRefused(map[string]any{"tool_choice": map[string]any{"type": "none"}})
 	kept, _ := probe["tool_choice"].(map[string]any)
 	return len(kept) == 1 && kept["type"] == "none"
 }
 
-// toolless returns the messages of a request that sends no tools with their tool history as text, as upstream tool_history_for_request
-// writes it, since the API refuses tool_use and tool_result blocks in a request without tools. A tool result goes as an assistant message,
-// never a user one, so text a tool printed never reads as the user's. A turn with tool calls keeps its text and names the calls after it,
-// without the blocks its reply kept in order, which would bring the calls back as blocks. Messages that end in tool history get an empty
-// user message after it, since the API reads a request that ends in an assistant message as a reply to continue, which recent models
-// refuse. Messages without tool history come back as they are
+// toolless converts tool calls and results to assistant text blocks when no tools are sent, appending an empty user turn if needed.
 func toolless(messages []map[string]any) []map[string]any {
 	history := func(m map[string]any) bool { return m["role"] == "tool" || m["tool_calls"] != nil }
 	if !slices.ContainsFunc(messages, history) {
@@ -521,8 +495,7 @@ func toolless(messages []map[string]any) []map[string]any {
 	return out
 }
 
-// textOf returns a message content as text: the text itself, or the text of each part on a line of its own, with a note for a part that
-// holds no text
+// textOf flattens message content into plain text, noting non-text parts.
 func textOf(content any) string {
 	switch c := content.(type) {
 	case nil:
@@ -550,9 +523,7 @@ func textOf(content any) string {
 	return fmt.Sprint(content)
 }
 
-// betas returns the request betas: the platform betas, the subscription betas, the fast mode beta and the server side fallback beta, then
-// the betas from an anthropic-beta header that the provider adds to the route, such as a header from ANTHROPIC_CUSTOM_HEADERS. The route
-// betas join the list and do not replace it.
+// betas combines platform, subscription, fast-mode, fallback, and route-level anthropic-beta flags.
 func (c *client) betas(p *prepared) []string {
 	_, drop := c.r.drop1M.Load(c.key())
 	list := betas(p.where, p.spec, p.hosted, drop)
@@ -578,11 +549,7 @@ func (c *client) betas(p *prepared) []string {
 	return list
 }
 
-// headers builds the request headers: the icebath user agent, the headers of the kind that claims the route's address when the route is of
-// another kind, the route headers, the request headers from the provider kind and from the kind claiming the address, the extra headers
-// that the request and the provider set, the betas, and the credential in the form the provider's Key header setting names, a
-// subscription's token as a bearer token. It returns an error that explains the problem when the provider adds a header that cannot be
-// sent.
+// headers assembles the HTTP headers for the request, merging host, route, provider, and auth headers.
 func (c *client) headers(p *prepared, cfg *config.Config, settings config.View, extra map[string]string) (http.Header, error) {
 	h := http.Header{}
 	h.Set("User-Agent", provider.UserAgent("IcebathAgent"))
@@ -618,10 +585,10 @@ func (c *client) headers(p *prepared, cfg *config.Config, settings config.View, 
 	}
 	switch {
 	case p.where == onBedrock:
-		// Bedrock takes the betas only in the body
+		// Bedrock expects betas in the request body rather than headers.
 		h.Del(provider.Betas)
 	case len(p.betas) > 0:
-		// The betas in a header set above, such as a header that the provider adds to the route, join the icebath betas
+		// Merge any anthropic-beta header values with the computed beta list.
 		list := slices.Clone(p.betas)
 		for _, value := range h.Values(provider.Betas) {
 			for _, beta := range strings.Split(value, ",") {
@@ -636,7 +603,7 @@ func (c *client) headers(p *prepared, cfg *config.Config, settings config.View, 
 	if p.subscription {
 		h.Set("User-Agent", c.r.claude.userAgent())
 		h.Set("x-app", "cli")
-		// A subscription's token is a sign-in's token, never an API key, whatever form the provider's keys take
+		// Subscription credentials always use Bearer authentication.
 		form = provider.KeyBearer
 	}
 	if c.route.Sign == nil {
@@ -645,20 +612,14 @@ func (c *client) headers(p *prepared, cfg *config.Config, settings config.View, 
 	return h, nil
 }
 
-// subscription reports whether the route signs in with a subscription on the direct API: a credential its provider plugin names a sign-in's
-// token, from a sign-in or given as the key, at an address whose kind speaks this API and signs its accounts in with a subscription, which
-// its billing names a plan page for. Any other address takes its own keys and never a subscription token. Bedrock and Vertex sign in their
-// own way
+// subscription reports whether the request uses a Claude subscription token on the direct API.
 func subscription(route provider.Route, where string, owner provider.Spec) bool {
 	planned := slices.ContainsFunc(owner.Billing, func(billing provider.Billing) bool { return billing.Plan != "" })
 	return where == direct && owner.SignIn && planned && owner.Mode == provider.ModeAnthropicMessages &&
 		(route.Auth == provider.AuthOAuth || owner.SignInKey != nil && owner.SignInKey(strings.TrimSpace(route.APIKey)))
 }
 
-// history returns the request messages in the OpenAI shape the conversion reads, each with the index of the request message it came from
-// (-1 for one the wire adds), and the tools the request offers. The tools go unless the model takes none, or the request chooses none where
-// the endpoint refused the API's none choice, which then keeps the model from tools the way upstream does: no tools at all. A request
-// without tools carries its tool history as text
+// history builds the intermediate message list and effective tool list, converting tool history to text if no tools are sent.
 func (c *client) history(request *provider.Request, chosen choice, facts provider.Facts) ([]map[string]any, []int, []map[string]any) {
 	offered := request.Tools
 	if facts.Tools == provider.No || chosen.kind == "none" && !takesNone(facts) {
@@ -674,8 +635,7 @@ func (c *client) history(request *provider.Request, chosen choice, facts provide
 	return dicts, rows, offered
 }
 
-// echoes reports whether every replayed assistant turn carries its reasoning, which the conversion sends as a thinking block: the route's
-// kind or the kind claiming its address states the provider refuses a turn without it, or a refusal of a turn without it taught so
+// echoes reports whether replayed assistant turns must include reasoning content.
 func (c *client) echoes(request *provider.Request, facts provider.Facts) bool {
 	cfg := cmp.Or(request.Config, c.r.config)
 	spec, hosted := c.kinds(cfg)
@@ -690,8 +650,7 @@ func (c *client) echoes(request *provider.Request, facts provider.Facts) bool {
 	return false
 }
 
-// dicts converts the request messages to OpenAI shaped messages, and gives assistant turns the extra content that their replies carried.
-// Each comes with the index of the request message it converts. echo gives every assistant turn its reasoning as assistantDict says
+// dicts converts request messages to intermediate maps and records their original indices.
 func (c *client) dicts(request *provider.Request, echo bool) ([]map[string]any, []int) {
 	out := make([]map[string]any, 0, len(request.Messages))
 	rows := make([]int, 0, len(request.Messages))
@@ -713,7 +672,7 @@ func (c *client) dicts(request *provider.Request, echo bool) ([]map[string]any, 
 	return out, rows
 }
 
-// content returns the message text, or the text and the pictures as parts, with a note in place of media that the API cannot read
+// content returns text directly or builds multimodal parts with notes for unsupported media types.
 func content(text string, media []*sessionsv1.Media) any {
 	if len(media) == 0 {
 		return text
@@ -732,8 +691,7 @@ func content(text string, media []*sessionsv1.Media) any {
 	return parts
 }
 
-// conversed returns the provider that a Bedrock Converse turn records in its issuer record, or an empty string when the turn has no issuer
-// record.
+// conversed returns the provider ID recorded in a Bedrock Converse issuer detail entry.
 func conversed(details []any) string {
 	for _, d := range details {
 		if detail, ok := d.(map[string]any); ok && detail["type"] == issuerRecord {
@@ -743,10 +701,7 @@ func conversed(details []any) string {
 	return ""
 }
 
-// assistantDict builds a replayed assistant turn: its text and calls, then its reasoning and the blocks its reply carried when issuer
-// returned them, through this wire or through Bedrock Converse. A turn from another issuer gets the foreign_issuer flag instead of the
-// reasoning and blocks. With echo every turn carries its readable reasoning, a single space for a turn with none, and never another
-// issuer's blocks
+// assistantDict converts an assistant message, preserving reasoning and ordered blocks only when issued by the same provider.
 func assistantDict(m *sessionsv1.Message, issuer string, echo bool) map[string]any {
 	out := map[string]any{"role": "assistant", "content": m.GetText()}
 	var calls []any

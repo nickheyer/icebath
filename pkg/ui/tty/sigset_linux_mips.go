@@ -2,5 +2,5 @@
 
 package tty
 
-// Bytes of the kernel signal set, 128 signals on MIPS
+// sigsetSize is the kernel sigset_t size in bytes (128 signals on MIPS).
 const sigsetSize = 16

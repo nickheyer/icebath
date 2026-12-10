@@ -121,25 +121,25 @@ var (
 
 // DesktopServiceClient is a client for the icebath.botdesktop.v1.DesktopService service.
 type DesktopServiceClient interface {
-	// What the screen is and who holds it
+	// Returns the current screen state and lease holder.
 	Status(context.Context, *v1.StatusRequest) (*v1.Screen, error)
-	// Starts the screen, one already up kept
+	// Starts the screen if it is not already running.
 	Start(context.Context, *v1.StartRequest) (*v1.Screen, error)
-	// Stops the screen, handing control back to the agent first. Refused while a user holds it unless forced
+	// Releases control to the agent and stops the screen. Fails while a user owns the lease unless force is true.
 	Stop(context.Context, *v1.StopRequest) (*v1.StopReply, error)
-	// A picture of the screen saved into the image cache, withheld while a user holds it
+	// Captures a screen thumbnail into the image cache unless a user owns the lease.
 	Thumbnail(context.Context, *v1.ThumbnailRequest) (*v1.ThumbnailReply, error)
-	// A user takes the screen under the viewer id of their client
+	// Acquires the screen control lease for a user viewer ID.
 	Take(context.Context, *v1.TakeRequest) (*v1.Lease, error)
-	// Hands the screen back to the agent, by the viewer that took it or with force by anyone
+	// Releases the screen control lease back to the agent for the owning viewer, or unconditionally when force is true.
 	Release(context.Context, *v1.ReleaseRequest) (*v1.Lease, error)
-	// Installs the screen's packages with the machine's package manager, streaming its lines, a sudo password asked for, and how it ended
+	// Installs desktop packages using the system package manager, streaming output lines, sudo password prompts, and the final result.
 	Install(context.Context, *v1.InstallRequest) (DesktopServiceInstallClientStream, error)
-	// Answers the sudo password an install asked for, empty to cancel it
+	// Submits the sudo password requested by an active install, or an empty password to cancel.
 	Password(context.Context, *v1.PasswordRequest) (*v1.PasswordReply, error)
-	// Moves the sandbox to the image with the desktop, or keeps the one it runs
+	// Approves switching the sandbox to the desktop image, or retains the current image.
 	Switch(context.Context, *v1.SwitchRequest) (*v1.SwitchReply, error)
-	// Changes of the screen as they happen: started or stopped, or taken or handed back
+	// Streams screen lifecycle and lease changes.
 	Watch(context.Context, *v1.WatchRequest) (DesktopServiceWatchClientStream, error)
 }
 
@@ -191,25 +191,25 @@ func (s DesktopServiceWatchClientStream) Close() error {
 
 // DesktopServiceHandler is an implementation of the icebath.botdesktop.v1.DesktopService service.
 type DesktopServiceHandler interface {
-	// What the screen is and who holds it
+	// Returns the current screen state and lease holder.
 	Status(context.Context, *v1.StatusRequest) (*v1.Screen, error)
-	// Starts the screen, one already up kept
+	// Starts the screen if it is not already running.
 	Start(context.Context, *v1.StartRequest) (*v1.Screen, error)
-	// Stops the screen, handing control back to the agent first. Refused while a user holds it unless forced
+	// Releases control to the agent and stops the screen. Fails while a user owns the lease unless force is true.
 	Stop(context.Context, *v1.StopRequest) (*v1.StopReply, error)
-	// A picture of the screen saved into the image cache, withheld while a user holds it
+	// Captures a screen thumbnail into the image cache unless a user owns the lease.
 	Thumbnail(context.Context, *v1.ThumbnailRequest) (*v1.ThumbnailReply, error)
-	// A user takes the screen under the viewer id of their client
+	// Acquires the screen control lease for a user viewer ID.
 	Take(context.Context, *v1.TakeRequest) (*v1.Lease, error)
-	// Hands the screen back to the agent, by the viewer that took it or with force by anyone
+	// Releases the screen control lease back to the agent for the owning viewer, or unconditionally when force is true.
 	Release(context.Context, *v1.ReleaseRequest) (*v1.Lease, error)
-	// Installs the screen's packages with the machine's package manager, streaming its lines, a sudo password asked for, and how it ended
+	// Installs desktop packages using the system package manager, streaming output lines, sudo password prompts, and the final result.
 	Install(context.Context, *v1.InstallRequest, DesktopServiceInstallServerStream) error
-	// Answers the sudo password an install asked for, empty to cancel it
+	// Submits the sudo password requested by an active install, or an empty password to cancel.
 	Password(context.Context, *v1.PasswordRequest) (*v1.PasswordReply, error)
-	// Moves the sandbox to the image with the desktop, or keeps the one it runs
+	// Approves switching the sandbox to the desktop image, or retains the current image.
 	Switch(context.Context, *v1.SwitchRequest) (*v1.SwitchReply, error)
-	// Changes of the screen as they happen: started or stopped, or taken or handed back
+	// Streams screen lifecycle and lease changes.
 	Watch(context.Context, *v1.WatchRequest, DesktopServiceWatchServerStream) error
 }
 

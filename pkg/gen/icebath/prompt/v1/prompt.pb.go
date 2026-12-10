@@ -23,9 +23,9 @@ const (
 
 type SizeRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Folder the session would work in
+	// Target working directory for the session.
 	Directory string `protobuf:"bytes,1,opt,name=directory,proto3" json:"directory,omitempty"`
-	// Where the session would be shown, such as "tui" or "cli"
+	// Client platform identifier (for example, "tui" or "cli").
 	Platform      string `protobuf:"bytes,2,opt,name=platform,proto3" json:"platform,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -75,11 +75,11 @@ func (x *SizeRequest) GetPlatform() string {
 	return ""
 }
 
-// Part of the prompt and its size
+// Prompt section and its size metrics.
 type Part struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	// Tier the part is in, such as "stable"
+	// Prompt cache tier (for example, "stable").
 	Tier          string `protobuf:"bytes,2,opt,name=tier,proto3" json:"tier,omitempty"`
 	Chars         int64  `protobuf:"varint,3,opt,name=chars,proto3" json:"chars,omitempty"`
 	Bytes         int64  `protobuf:"varint,4,opt,name=bytes,proto3" json:"bytes,omitempty"`
@@ -145,7 +145,7 @@ func (x *Part) GetBytes() int64 {
 	return 0
 }
 
-// Tools of one toolset and the size of their schemas
+// Toolset group and total schema size.
 type Toolset struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
@@ -212,15 +212,15 @@ type SizeResponse struct {
 	Model    string                 `protobuf:"bytes,2,opt,name=model,proto3" json:"model,omitempty"`
 	Chars    int64                  `protobuf:"varint,3,opt,name=chars,proto3" json:"chars,omitempty"`
 	Bytes    int64                  `protobuf:"varint,4,opt,name=bytes,proto3" json:"bytes,omitempty"`
-	// Sections that say what they are, in the order they are sent
+	// Prompt sections in transmission order.
 	Sections []*Part `protobuf:"bytes,5,rep,name=sections,proto3" json:"sections,omitempty"`
-	// Every tier, stable first
+	// Size totals grouped by cache tier, stable first.
 	Tiers     []*Part `protobuf:"bytes,6,rep,name=tiers,proto3" json:"tiers,omitempty"`
 	Tools     int64   `protobuf:"varint,7,opt,name=tools,proto3" json:"tools,omitempty"`
 	ToolBytes int64   `protobuf:"varint,8,opt,name=tool_bytes,json=toolBytes,proto3" json:"tool_bytes,omitempty"`
-	// Largest first
+	// Toolsets ordered from largest to smallest.
 	Toolsets []*Toolset `protobuf:"bytes,9,rep,name=toolsets,proto3" json:"toolsets,omitempty"`
-	// Context files the prompt looks for, in the order it looks, each with what became of it
+	// Context files discovered by the prompt builder, in lookup order.
 	ContextFiles  []*ContextFile `protobuf:"bytes,10,rep,name=context_files,json=contextFiles,proto3" json:"context_files,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -326,17 +326,17 @@ func (x *SizeResponse) GetContextFiles() []*ContextFile {
 	return nil
 }
 
-// One context file the prompt looks for, such as AGENTS.md of the folder or SOUL.md of the profile
+// Candidate context file such as AGENTS.md or SOUL.md.
 type ContextFile struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Label string                 `protobuf:"bytes,1,opt,name=label,proto3" json:"label,omitempty"`
 	Path  string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
-	// Characters and tokens of its text
+	// Character and estimated token counts.
 	Chars  int64 `protobuf:"varint,3,opt,name=chars,proto3" json:"chars,omitempty"`
 	Tokens int64 `protobuf:"varint,4,opt,name=tokens,proto3" json:"tokens,omitempty"`
-	// Its text went into the prompt, as it does for loaded, truncated and flagged
+	// True if included in the prompt (loaded, truncated, or flagged).
 	Loaded bool `protobuf:"varint,5,opt,name=loaded,proto3" json:"loaded,omitempty"`
-	// loaded, truncated, flagged, shadowed, blocked, empty, unreadable or skipped
+	// Resolution status: loaded, truncated, flagged, shadowed, blocked, empty, unreadable, or skipped.
 	Status        string `protobuf:"bytes,6,opt,name=status,proto3" json:"status,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

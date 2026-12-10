@@ -18,9 +18,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Checks once per model that the summarising model takes what the trigger lets through: the trigger is lowered to its window, and one
-// below the smallest window icebath runs on is refused. The lock is let go while the route and the window are asked for, and a caller that
-// finds a check running waits for it. Called without the lock
+// feasibility verifies that the summary model's context window can handle the compression threshold, lowering threshold if needed.
+// Releases c.mu while resolving the auxiliary route and measuring its context window.
 func (c *compressor) feasibility(ctx context.Context, env *contexts.Env) error {
 	c.mu.Lock()
 	for c.probing != nil {
@@ -29,8 +28,7 @@ func (c *compressor) feasibility(ctx context.Context, env *contexts.Env) error {
 		select {
 		case <-running:
 		case <-started:
-			// A check whose caller was stopped, such as a try the watchdog gave up, may never return, so it is left to end without effect
-			// and the check runs again here
+			// If the check's starter was cancelled, abandon that probe so this caller can run a fresh check.
 			c.mu.Lock()
 			if c.probing == running {
 				c.probing, c.prober, c.feasible = nil, nil, false
@@ -71,31 +69,31 @@ func (c *compressor) feasibility(ctx context.Context, env *contexts.Env) error {
 		c.probing, c.prober = nil, nil
 	}
 	close(running)
-	// A route the engine was bound to since, or a caller that took the check over, starts a check of its own
+	// Ignore stale probe results if the route changed or another caller took over.
 	if c.probe != probe {
 		return nil
 	}
-	// A check the caller stopped is no verdict on the summarising model, which the next check judges
+	// Do not record a feasibility verdict if the caller cancelled.
 	if ctx.Err() != nil {
 		c.feasible = false
 		return ctx.Err()
 	}
 	if err != nil {
 		configured := strings.TrimSpace(env.Config.GetString("auxiliary." + Task + ".provider"))
-		message := "⚠ No helper model can summarize long sessions, so their older messages are cut without a summary. Connect a provider " +
-			"with /providers, or set a summary model in /settings under Helper models › Summaries."
+		message := "⚠ No helper model is available to summarize long sessions; older messages will be dropped without a summary. Connect a provider " +
+			"with /providers or configure a summary model in /settings under Helper models › Summaries."
 		if unavailable, ok := errors.AsType[*auxiliary.Unavailable](err); ok {
-			// The provider set for summaries can't take a call now, and its own reason says what to do
-			message = "⚠ Older messages of long sessions are cut without a summary while the summary provider can't take calls. " +
+			// Surface the unavailable provider's error directly to the user.
+			message = "⚠ Older messages in long sessions will be dropped without a summary while the summary provider is unavailable. " +
 				unavailable.Error()
 		} else if configured != "" && configured != "auto" {
-			// The provider is named as the settings write it, never with the value of a variable it names
+			// Show the configured literal provider setting rather than any expanded env variable value.
 			named := strings.TrimSpace(cast.ToString(env.Config.Written("auxiliary." + Task + ".provider")))
-			message = fmt.Sprintf("⚠ The summary provider %s can't be used, so older messages of long sessions are cut without a summary. Sign "+
-				"in to %s again, or pick another provider in /settings under Helper models › Summaries.", named, named)
+			message = fmt.Sprintf("⚠ Summary provider %s is unavailable; older messages in long sessions will be dropped without a summary. Re-authenticate "+
+				"%s or select another provider in /settings under Helper models › Summaries.", named, named)
 		}
 		c.say(message)
-		log.Warn().Msg("No auxiliary LLM provider for compression — summaries will be unavailable.")
+		log.Warn().Msg("No auxiliary LLM provider available for compression; summaries disabled.")
 		return nil
 	}
 	if window <= 0 {
@@ -104,8 +102,8 @@ func (c *compressor) feasibility(ctx context.Context, env *contexts.Env) error {
 	}
 	if window < minimumWindow {
 		c.feasible = false
-		return fmt.Errorf("The summary model %s reads at most %s tokens, fewer than the %s that summaries need. Pick a model that reads at "+
-			"least %s tokens in /settings under Helper models › Summaries, or set Context window there if icebath has its size wrong.", route.Model,
+		return fmt.Errorf("Summary model %s supports at most %s tokens, below the %s minimum required for summarization. Select a model with at "+
+			"least %s tokens in /settings under Helper models › Summaries, or override Context window there.", route.Model,
 			strs.Thousands(window), strs.Thousands(minimumWindow), strs.Thousands(minimumWindow))
 	}
 	if window < c.threshold {
@@ -114,7 +112,7 @@ func (c *compressor) feasibility(ctx context.Context, env *contexts.Env) error {
 	return nil
 }
 
-// Lowers the trigger to the summarising model's window and tells the user how to make it last
+// lower reduces threshold to the summary model's context window and notifies the user.
 func (c *compressor) lower(model, provider, base string, window int) {
 	old := c.threshold
 	c.auxCeiling, c.threshold = window, window
@@ -137,27 +135,27 @@ func (c *compressor) lower(model, provider, base string, window int) {
 	if c.route.Provider != "" {
 		main = fmt.Sprintf("%s on %s", main, c.route.Provider)
 	}
-	message := fmt.Sprintf("⚠ The summary model %s on %s reads at most %s tokens, but %s was summarized at %s, so this session is now summarized "+
-		"at %s tokens.", model, label, strs.Thousands(window), main, strs.Thousands(old), strs.Thousands(window))
+	message := fmt.Sprintf("⚠ Summary model %s on %s has a %s-token limit, below %s's %s threshold; lowered session threshold to %s tokens.",
+		model, label, strs.Thousands(window), main, strs.Thousands(old), strs.Thousands(window))
 	if c.window == 0 || recomputed <= window {
-		message += fmt.Sprintf("\nTo keep it that way, pick a summary model that reads at least %s tokens in /settings under Helper models › "+
+		message += fmt.Sprintf("\nTo restore it, select a summary model with at least %s tokens in /settings under Helper models › "+
 			"Summaries, or set Start at to %d%% in /settings under Long sessions › Summaries.", strs.Thousands(old), safe)
 	} else {
-		message += fmt.Sprintf("\nTo keep it that way, pick a summary model that reads at least %s tokens in /settings under Helper models › "+
-			"Summaries. Lowering Start at won't help, because with the %s-token window of %s icebath would still summarize at %s tokens, more "+
-			"than the summary model's %s.", strs.Thousands(old), strs.Thousands(c.window), main, strs.Thousands(recomputed), strs.Thousands(window))
+		message += fmt.Sprintf("\nTo restore it, select a summary model with at least %s tokens in /settings under Helper models › "+
+			"Summaries. Lowering Start at will not help because %s's %s-token window still triggers at %s tokens (above the summary model's %s).",
+			strs.Thousands(old), main, strs.Thousands(c.window), strs.Thousands(recomputed), strs.Thousands(window))
 	}
 	c.say(message)
-	log.Warn().Msgf("Auxiliary compression model %s has %d token context, below the main model's compression threshold of %d tokens — "+
-		"auto-lowered session threshold to %d to keep compression working.", model, window, old, window)
+	log.Warn().Msgf("Auxiliary compression model %s has %d-token context, below main model threshold %d; lowered session threshold to %d.",
+		model, window, old, window)
 }
 
-// Whether the provider's count of the request puts it at or over the trigger
+// over reports whether tokens meets or exceeds the compression threshold.
 func (c *compressor) over(tokens int) bool {
 	return c.threshold > 0 && tokens >= c.threshold
 }
 
-// Warns once for each reason and runway that a session over the trigger declined every way to shrink
+// warnNoReclaim logs a deduplicated warning when context exceeds threshold without shrinking.
 func (c *compressor) warnNoReclaim(reason string, tokens, before int) {
 	if !c.over(tokens) {
 		c.reclaimed = ""
@@ -173,15 +171,15 @@ func (c *compressor) warnNoReclaim(reason string, tokens, before int) {
 	if before > 0 {
 		estimate = strs.Thousands(before)
 	}
-	log.Warn().Msgf("Context is over the compression threshold (~%s of %s tokens) but reclamation did not run: %s (message-token estimate "+
-		"%s, prune rearm mark %s). The session may keep growing until the provider rejects the request — /compact to compress history now.",
+	log.Warn().Msgf("Context exceeds compression threshold (~%s of %s tokens) but reclamation did not run: %s (message estimate "+
+		"%s, prune rearm %s). Run /compact to compress history.",
 		strs.Thousands(tokens), strs.Thousands(c.threshold), reason, estimate, strs.Thousands(rearm))
 }
 
-// Least a trim on an expired cache must free: it breaks no cache, so it has no rewrite to make worth its while
+// coldPruneReclaim is the minimum tokens a cold-cache prune must free.
 const coldPruneReclaim = 16_000
 
-// Rough size of the messages, as the trim weighs what it frees, each picture at the image price
+// weigh returns the total token estimate across messages using the given image token price.
 func (c *compressor) weigh(messages []*sessionsv1.Message, image int) int {
 	price, total := c.pricerAt(messages, image), 0
 	for i := range messages {
@@ -190,9 +188,7 @@ func (c *compressor) weigh(messages []*sessionsv1.Message, image int) int {
 	return total
 }
 
-// Old tool results cut to summaries without a summary call: on a live cache once the session passes the early trim size, kept from doing it
-// again until the transcript grows back by what it freed; on an expired cache whenever it frees enough, as there is no cache to break.
-// The running turn the prune is told of is kept whole, and every result cut down has its original archived first, the line pointing at it
+// Prune demotes old tool outputs to one-line summaries (archiving originals first) when warm/cold cache thresholds are met.
 func (c *compressor) Prune(ctx context.Context, env *contexts.Env, messages []*sessionsv1.Message, tokens int, how contexts.Pruning) (
 	[]*sessionsv1.Message, int, map[string]any) {
 	c.mu.Lock()
@@ -209,15 +205,14 @@ func (c *compressor) Prune(ctx context.Context, env *contexts.Env, messages []*s
 		c.warnNoReclaim("prune:tail_only", tokens, 0)
 		return messages, 0, nil
 	}
-	// The runway, its credit and every weight of the trim price a picture alike, at what an image costs as the trim starts
+	// Price all prune weights and thresholds using the current image token cost.
 	image := c.imageTokens()
 	before := c.weigh(messages, image)
-	// Under the runway the trim waits silently, unless the provider's count already puts the request over the trigger
+	// Skip silently below rearm threshold unless prompt size already exceeds the compaction trigger.
 	if !how.Cold && before < c.pruneRearm.At(image) && !c.over(tokens) {
 		return messages, 0, nil
 	}
-	// The originals of what the trim cuts down are archived in the profile's folder and the trim is stored with the session, so a session
-	// with neither is never trimmed
+	// Require store and config to persist prune state and archive originals.
 	if c.store == nil {
 		return messages, 0, nil
 	}
@@ -225,7 +220,7 @@ func (c *compressor) Prune(ctx context.Context, env *contexts.Env, messages []*s
 		c.warnNoReclaim("prune:store_cannot_persist", tokens, 0)
 		return messages, 0, nil
 	}
-	// The protected tail never starts inside the results of one reply: a boundary on a result moves back to the reply that called it
+	// Align the protected tail boundary backward to avoid splitting tool call/result groups.
 	boundary := len(messages) - c.s.protectLast
 	if boundary > 0 && boundary < len(messages) && isTool(messages[boundary]) {
 		boundary = alignBackward(messages, boundary)
@@ -240,15 +235,12 @@ func (c *compressor) Prune(ctx context.Context, env *contexts.Env, messages []*s
 		c.warnNoReclaim("prune:nothing_eligible", tokens, 0)
 		return messages, 0, nil
 	}
-	// A trim on a live cache breaks the cached prompt, so it must free the least reclaim, less what trims on an expired cache freed since
-	// the last one, and never less than a trim on an expired cache. That one needs the smaller of the least reclaim and its own floor when
-	// the trim on a live cache is on, and its own floor otherwise
+	// Warm prunes break prompt cache and must clear pruneMinReclaim (offset by cold credit), floored at coldPruneReclaim.
 	gate, minimum := c.s.pruneMinReclaim, coldPruneReclaim
 	if c.s.pruneTokens > 0 {
 		minimum = min(gate, coldPruneReclaim)
 	}
-	// Whether a trim that frees that much needs the credit to clear its gate. The credit decides only between the floor and the least
-	// reclaim, so the store is read for it only then, once, and always for a trim on an expired cache, which adds to it
+	// Read stored cold credit only when freed falls between minimum and gate, or for cold prunes.
 	needs := func(freed int) bool { return !(how.Cold || freed < minimum || freed >= gate) }
 	clears := func(freed int, credit contexts.Sized) bool {
 		if !needs(freed) {
@@ -257,10 +249,10 @@ func (c *compressor) Prune(ctx context.Context, env *contexts.Env, messages []*s
 		return freed >= max(minimum, gate-credit.At(image))
 	}
 	store, session := c.store, c.session
-	// A compaction stored while the lock was let go rewrote the messages this trim read, so the trim is left for the next turn
+	// Snapshot engine generation counters to abort if a compaction or rebind happens while unlocked.
 	compressions, rebased := c.compressions, c.rebased
 	freed := before - c.weigh(pruned, image)
-	// The store is read and the originals are written without the lock
+	// Release c.mu during store reads and archive writes.
 	c.mu.Unlock()
 	locked = false
 	credit, read := contexts.Sized{}, false
@@ -273,8 +265,7 @@ func (c *compressor) Prune(ctx context.Context, env *contexts.Env, messages []*s
 		c.warnNoReclaim("prune:reclaim_below_minimum", tokens, before)
 		return messages, 0, nil
 	}
-	// Each original is written to disk before its line stands in the messages, and a result whose original could not be written is kept
-	// whole, so the reclaim is weighed again on what is left
+	// Archive originals on disk before replacing them with archive-pointer summaries.
 	pruned, written, whole := tools.ArchivePruned(env.Config, session, messages, pruned)
 	pruned = withPrunedSkillSafety(messages, pruned)
 	count -= whole
@@ -282,14 +273,14 @@ func (c *compressor) Prune(ctx context.Context, env *contexts.Env, messages []*s
 	after := c.weigh(pruned, image)
 	c.mu.Unlock()
 	reclaimed := max(0, before-after)
-	// Pictures the trim took out of tool results, part of what it freed
+	// Track stripped images separately so cold credit reprices with image cost.
 	gone := max(0, contexts.Pictures(messages)-contexts.Pictures(pruned))
 	if !read && (how.Cold || needs(reclaimed)) {
 		credit = c.coldCredit(ctx, store, session)
 	}
 	c.mu.Lock()
 	locked = true
-	// A compaction stored meanwhile, or another session bound, leaves the trim for the next turn
+	// Abort if a compaction or session change occurred while unlocked.
 	moved := c.compressions != compressions || c.rebased != rebased || c.store != store || c.session != session
 	if moved || count <= 0 || !clears(reclaimed, credit) {
 		if !moved {
@@ -299,21 +290,19 @@ func (c *compressor) Prune(ctx context.Context, env *contexts.Env, messages []*s
 			}
 			c.warnNoReclaim(reason, tokens, before)
 		}
-		// The originals written for a trim that is not made are removed without the lock
+		// Discard archived files for aborted prunes without holding c.mu.
 		c.mu.Unlock()
 		locked = false
 		tools.DiscardArchives(written)
 		return messages, 0, nil
 	}
-	// A trim on an expired cache keeps the runway where it is and credits what it freed to the next trim on a live one, which needs a whole
-	// runway of growth before the next rewrite and spends the credit. The runway moves once the messages are stored (Pruned), in the write
-	// that stores them, so a trim that was not stored is tried again while the session stays over the trim size
+	// Cold prunes credit freed tokens toward the next warm prune without advancing pruneRearm; warm prunes advance rearm on commit.
 	if how.Cold {
 		c.pendingRearm = contexts.Sized{}
 		credit = credit.Plus(contexts.Sized{Tokens: reclaimed, Pictures: gone, Image: image}, image)
 		return pruned, count, map[string]any{pruneRearmKey: c.pruneRearm, pruneCreditKey: credit}
 	}
-	// The growth the runway waits for is what the trim freed, pictures and all, where that is more than the trim size and the least reclaim
+	// Require growth of max(reclaimed, pruneTokens, gate) before the next warm prune.
 	margin, pictures := max(reclaimed, c.s.pruneTokens, gate), contexts.Pictures(pruned)
 	if margin == reclaimed {
 		pictures += gone

@@ -18,7 +18,7 @@ func TestWhenATurnIsSentBackToCheck(t *testing.T) {
 	}
 	for _, c := range cases {
 		if got := Checking(c.mode, c.chatApp); got != c.want {
-			t.Errorf("Check %q in a chat app %v: %v, want %v", c.mode, c.chatApp, got, c.want)
+			t.Errorf("Checking(%q, chatApp=%v) = %v, want %v", c.mode, c.chatApp, got, c.want)
 		}
 	}
 }
@@ -30,20 +30,20 @@ func TestWhichChangedFilesAskForACheck(t *testing.T) {
 		kinds []string
 		want  []string
 	}{
-		{"code and configuration, the default", []string{Code, Config}, []string{"Dockerfile", "app.ts", "config.yaml", "main.go"}},
-		{"code alone", []string{Code}, []string{"app.ts", "main.go"}},
-		{"prose too", []string{Code, Config, Prose}, []string{"Dockerfile", "LICENSE", "README.md", "app.ts", "config.yaml",
+		{"code and config (default)", []string{Code, Config}, []string{"Dockerfile", "app.ts", "config.yaml", "main.go"}},
+		{"code only", []string{Code}, []string{"app.ts", "main.go"}},
+		{"all kinds including prose", []string{Code, Config, Prose}, []string{"Dockerfile", "LICENSE", "README.md", "app.ts", "config.yaml",
 			"docs/guide.rst", "main.go"}},
-		{"none, so nothing is ever checked", nil, nil},
+		{"empty kinds", nil, nil},
 	}
 	for _, c := range cases {
 		if got := Due(changed, c.kinds); !slices.Equal(got, c.want) {
 			t.Errorf("%s: %v, want %v", c.name, got, c.want)
 		}
 	}
-	// A turn that changed only prose asks for no check while prose is not among the kinds
+	// Prose-only edits should not trigger checks when Prose is disabled.
 	if got := Due([]string{"CHANGELOG", "notes.txt"}, []string{Code, Config}); len(got) != 0 {
-		t.Fatalf("a prose-only change asked for checks %v", got)
+		t.Fatalf("prose-only change unexpectedly triggered checks: %v", got)
 	}
 }
 
@@ -52,10 +52,10 @@ func TestWhichWordsTheAgentIsTold(t *testing.T) {
 	for _, c := range []struct {
 		name, project, own, want string
 	}{
-		{"the built-in words", "", "", builtIn},
-		{"the user's", "", "Run make test and say what failed.", "Run make test and say what failed."},
-		{"the project's over the user's", "Run ./check.sh first.", "Run make test.", "Run ./check.sh first."},
-		{"a project file of blanks", "  \n ", "Run make test.", "Run make test."},
+		{"built-in default", "", "", builtIn},
+		{"user custom setting", "", "Run make test and report any failures.", "Run make test and report any failures."},
+		{"project override over user", "Run ./check.sh first.", "Run make test.", "Run ./check.sh first."},
+		{"whitespace-only project file", "  \n ", "Run make test.", "Run make test."},
 	} {
 		if got := Words(c.project, c.own, builtIn); got != c.want {
 			t.Errorf("%s: %q, want %q", c.name, got, c.want)

@@ -10,25 +10,24 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// A program whose setup is on this computer, with the places it keeps it and what the profile did with each
+// Found pairs a registered Source with its discovered or previously imported locations.
 type Found struct {
 	Source Source
 	Places []Spot
 }
 
-// A place a program keeps its setup, and the newest import of it into the profile, if any
+// Spot pairs a source Place with its latest active import, if any.
 type Spot struct {
 	Place Place
-	// Newest import of it not taken back, zero for none
+	// Latest non-undone import, or zero if never imported.
 	Last Import
 }
 
-// Programs whose setup is on this computer as the environment of the profile names it, in the order they were registered, each with the
-// imports the profile made of it. A program none of whose places is there and that the profile never imported is left out
+// Found returns sources detected in cfg's environment or present in the profile's import history.
 func (m *Migrate) Found(cfg *config.Config) []Found {
 	record, err := Read(cfg)
 	if err != nil {
-		log.Warn().Err(err).Msg("The record of imports could not be read")
+		log.Warn().Err(err).Msg("Failed to read import record")
 	}
 	var out []Found
 	for _, source := range m.Sources() {
@@ -46,7 +45,7 @@ func (m *Migrate) Found(cfg *config.Config) []Found {
 				there = there || samePlace(spot.Place.Path, earlier.Place)
 			}
 			if !there {
-				found.Places = append(found.Places, Spot{Place: Place{Path: earlier.Place, Label: "the earlier import source"}, Last: earlier})
+				found.Places = append(found.Places, Spot{Place: Place{Path: earlier.Place, Label: "previous import source"}, Last: earlier})
 			}
 		}
 		if len(found.Places) > 0 {
@@ -56,17 +55,16 @@ func (m *Migrate) Found(cfg *config.Config) []Found {
 	return out
 }
 
-// Offers the profile in use, once, to bring in the setups of other agent programs found on this computer, unless the settings turn
-// the offer off. At its first start, in the background
+// Start checks asynchronously for other agent setups and notifies the user once if enabled.
 func (m *Migrate) Start() {
 	go m.offer(m.config)
 }
 
-// Tells the user on the profile of the settings which setups were found and how to bring them in, the first time any is found
+// Sends a one-time notification listing detected agent setups if enabled and not yet offered.
 func (m *Migrate) offer(cfg *config.Config) {
 	defer func() {
 		if r := recover(); r != nil {
-			log.Error().Any("panic", r).Msg("The search for other agents' setups failed")
+			log.Error().Any("panic", r).Msg("Agent setup discovery failed")
 		}
 	}()
 	m.mu.Lock()
@@ -98,9 +96,9 @@ func (m *Migrate) offer(cfg *config.Config) {
 	}
 	record.Offered = time.Now().UTC()
 	if err := write(cfg, record); err != nil {
-		log.Warn().Err(err).Msg("The record of imports could not be written")
+		log.Warn().Err(err).Msg("Failed to write import record")
 		return
 	}
-	tell(cfg.Profile(), "icebath found a setup for "+strs.And(named)+" on this computer. /migrate shows what can be imported into this "+
-		"profile, such as settings, memory, skills and MCP servers, and imports it after you confirm.")
+	tell(cfg.Profile(), "icebath found configurations for "+strs.And(named)+". Run /migrate to preview and import settings, memory, "+
+		"skills, and MCP servers into this profile.")
 }

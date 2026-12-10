@@ -22,15 +22,14 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/jsonx"
 )
 
-// How long each check may take, as the hooks of Impeccable and Hallmark give them
+// Timeouts matching Impeccable and Hallmark hook limits.
 const (
 	editLimit = 5 * time.Second
 	stopLimit = 30 * time.Second
 	lintLimit = 10 * time.Second
 )
 
-// The edit-time checks of the design packs: Impeccable's on each file the agent writes and before a reply ends, Hallmark's lint on each
-// file it writes where its lint is on, their findings handed to the agent with the write's result
+// points registers edit-time and pre-verify hooks for Impeccable and Hallmark, attaching findings to tool results.
 type points struct {
 	packs *packs.Packs
 	tools *tools.Registry
@@ -48,14 +47,14 @@ func (p *points) Hooks(cfg *config.Config) []hooks.Hook {
 			Run: func(ctx context.Context, event hooks.Event) (result *hooks.Result, err error) {
 				defer func() {
 					if fault := recover(); fault != nil {
-						log.Warn().Str("point", point).Interface("panic", fault).Msg("The checks of the design skills could not run")
+						log.Warn().Str("point", point).Interface("panic", fault).Msg("design skills hook panicked")
 						result, err = nil, nil
 					}
 				}()
 				return run(ctx, event), nil
 			}}
 	}
-	// What a session's edits ran is forgotten as it ends, also once both packs were switched off while it ran
+	// Clear per-session launcher tracking when a session finishes.
 	out := []hooks.Hook{on(hooks.SessionFinalize, func(_ context.Context, event hooks.Event) *hooks.Result {
 		if e, ok := event.(hooks.Finalized); ok {
 			p.packs.Forget(e.Session)
@@ -82,7 +81,7 @@ func (p *points) Hooks(cfg *config.Config) []hooks.Hook {
 	return out
 }
 
-// Context bounded below the time the hooks host gives a callback, so a check that runs long is cut short before the callback is
+// bounded creates a context bounded just below the hook callback timeout.
 func bounded(ctx context.Context, cfg *config.Config) (context.Context, context.CancelFunc) {
 	if limit := cfg.GetDuration(hooksconfig.CallbackTimeout); limit > 2*time.Second {
 		return context.WithTimeout(ctx, limit-time.Second)
@@ -90,9 +89,7 @@ func bounded(ctx context.Context, cfg *config.Config) (context.Context, context.
 	return context.WithCancel(ctx)
 }
 
-// Files a call that went well wrote and that are still there, as its tool says of itself and its result says it landed, made whole against
-// the folder the session works in. And the name Claude Code's hooks give such a tool, Write for one that writes whole files and Edit for one
-// that changes them
+// landed resolves existing files written by a successful tool call and maps the tool icon to Claude Code's Write or Edit hook name.
 func (p *points) landed(cfg *config.Config, o hooks.Outcome, cwd string) ([]string, string) {
 	if o.Status != "" && o.Status != "ok" {
 		return nil, ""
@@ -120,8 +117,7 @@ func (p *points) landed(cfg *config.Config, o hooks.Outcome, cwd string) ([]stri
 	return out, name
 }
 
-// After a write that went well: Impeccable's findings on each file it wrote and Hallmark's lint failures, each under its pack's name in the
-// result when that is an object of JSON, otherwise after it
+// written runs Impeccable and Hallmark checks on written files and attaches any findings to the tool result.
 func (p *points) written(ctx context.Context, cfg *config.Config, o hooks.Outcome, impeccable, hallmark bool) *hooks.Result {
 	cwd := hooks.TurnOf(ctx).Cwd
 	paths, tool := p.landed(cfg, o, cwd)
@@ -164,7 +160,7 @@ func (p *points) written(ctx context.Context, cfg *config.Config, o hooks.Outcom
 	return &hooks.Result{Replace: &result}
 }
 
-// What Claude Code's hook of an edit is told of the write of one file
+// editEvent builds a Claude Code PostToolUse payload for a written file.
 func editEvent(o hooks.Outcome, cwd, tool, path string) *jsonx.Object {
 	event := jsonx.NewObject("hook_event_name", "PostToolUse", "cwd", cwd, "tool_name", tool, "tool_input", jsonx.NewObject("file_path", path))
 	if o.Session != "" {
@@ -173,7 +169,7 @@ func editEvent(o hooks.Outcome, cwd, tool, path string) *jsonx.Object {
 	return event
 }
 
-// Impeccable's findings on one file, empty for none or when its check could not run
+// edit runs Impeccable's edit hook on path and returns any additionalContext.
 func (p *points) edit(ctx context.Context, cfg *config.Config, o hooks.Outcome, cwd, tool, path string) string {
 	launcher, ours := p.packs.Launcher(cfg, filepath.Dir(path))
 	if launcher == "" {
@@ -190,7 +186,7 @@ func (p *points) edit(ctx context.Context, cfg *config.Config, o hooks.Outcome, 
 	answer, err := run(ctx, cmd, workdir(cwd, path), editEvent(o, cwd, tool, path))
 	if err != nil {
 		p.packs.Count(packs.ImpeccableEdit, packs.Failed)
-		log.Debug().Err(err).Str("path", path).Msg("design skills: Impeccable's check of an edit failed")
+		log.Debug().Err(err).Str("path", path).Msg("design skills: Impeccable edit check failed")
 		return ""
 	}
 	text := extra(answer)
@@ -198,7 +194,7 @@ func (p *points) edit(ctx context.Context, cfg *config.Config, o hooks.Outcome, 
 	return text
 }
 
-// Hallmark's lint failures of one file, empty for none or when the lint could not run. Never installs Node, which the lint's install does
+// lint runs Hallmark's lint hook on path without auto-installing Node.
 func (p *points) lint(ctx context.Context, cfg *config.Config, o hooks.Outcome, cwd, tool, path string) string {
 	if _, ok := p.packs.Node(); !ok {
 		p.packs.Count(packs.HallmarkLint, packs.Failed)
@@ -209,13 +205,13 @@ func (p *points) lint(ctx context.Context, cfg *config.Config, o hooks.Outcome, 
 	cmd, err := p.packs.Hallmark(ctx, cfg, false, "lint-hook")
 	if err != nil {
 		p.packs.Count(packs.HallmarkLint, packs.Failed)
-		log.Debug().Err(err).Str("path", path).Msg("design skills: Hallmark's lint did not run")
+		log.Debug().Err(err).Str("path", path).Msg("design skills: Hallmark lint did not run")
 		return ""
 	}
 	answer, err := run(ctx, cmd, workdir(cwd, path), editEvent(o, cwd, tool, path))
 	if err != nil {
 		p.packs.Count(packs.HallmarkLint, packs.Failed)
-		log.Debug().Err(err).Str("path", path).Msg("design skills: Hallmark's lint failed")
+		log.Debug().Err(err).Str("path", path).Msg("design skills: Hallmark lint failed")
 		return ""
 	}
 	text := extra(answer)
@@ -223,7 +219,7 @@ func (p *points) lint(ctx context.Context, cfg *config.Config, o hooks.Outcome, 
 	return text
 }
 
-// Before a reply ends: Impeccable's deep pass over what the session changed, its findings keeping the turn going until they are dealt with
+// stop runs Impeccable's pre-verify Stop hook on session changes.
 func (p *points) stop(ctx context.Context, cfg *config.Config, v hooks.Verify) *hooks.Result {
 	cwd := hooks.TurnOf(ctx).Cwd
 	launcher, ours := p.packs.Remembered(v.Session)
@@ -249,7 +245,7 @@ func (p *points) stop(ctx context.Context, cfg *config.Config, v hooks.Verify) *
 	answer, err := run(ctx, cmd, cwd, event)
 	if err != nil {
 		p.packs.Count(packs.ImpeccableStop, packs.Failed)
-		log.Debug().Err(err).Msg("design skills: Impeccable's check before a reply ends failed")
+		log.Debug().Err(err).Msg("design skills: Impeccable stop check failed")
 		return nil
 	}
 	if answer == nil || answer.Len() == 0 {
@@ -268,14 +264,14 @@ func (p *points) stop(ctx context.Context, cfg *config.Config, v hooks.Verify) *
 	return nil
 }
 
-// Counts a check that could not start as failed, unless the engine is not on this computer yet, which is no failure: the checks wait for it
+// missing records a check failure unless the engine is simply not installed.
 func missing(err error, check string, p *packs.Packs) {
 	var absent *engine.Error
 	if errors.As(err, &absent) {
 		return
 	}
 	p.Count(check, packs.Failed)
-	log.Debug().Err(err).Str("check", check).Msg("design skills: a check of Impeccable did not start")
+	log.Debug().Err(err).Str("check", check).Msg("design skills: Impeccable check failed to start")
 }
 
 func outcome(found bool) string {
@@ -285,7 +281,7 @@ func outcome(found bool) string {
 	return packs.Clean
 }
 
-// Folder a check runs in: the session's, otherwise that of the file
+// workdir returns cwd if non-empty, or the file's parent folder.
 func workdir(cwd, path string) string {
 	if cwd != "" {
 		return cwd
@@ -293,8 +289,7 @@ func workdir(cwd, path string) string {
 	return filepath.Dir(path)
 }
 
-// Runs a hook program in the folder with the event as JSON on its input, the answer it prints as an object of JSON. nil when it prints
-// nothing. Its exit code is its own to give, as Claude Code's hooks take it
+// run executes a hook command with event JSON on stdin and parses its stdout JSON.
 func run(ctx context.Context, cmd *exec.Cmd, dir string, event *jsonx.Object) (*jsonx.Object, error) {
 	data, err := jsonx.Encode(event)
 	if err != nil {
@@ -326,7 +321,7 @@ func run(ctx context.Context, cmd *exec.Cmd, dir string, event *jsonx.Object) (*
 	return answer, nil
 }
 
-// The additionalContext of the answer of a Claude Code hook, empty when it has none
+// extra extracts hookSpecificOutput.additionalContext from a hook response.
 func extra(answer *jsonx.Object) string {
 	if answer == nil {
 		return ""
@@ -339,7 +334,7 @@ func extra(answer *jsonx.Object) string {
 	return strings.TrimSpace(text)
 }
 
-// The result with the findings under the key when it is an object of JSON, otherwise after it past a blank line
+// findings injects text under key when result is a JSON object, or appends it after a blank line.
 func findings(result, key, text string) string {
 	if value, err := jsonx.Decode([]byte(result)); err == nil {
 		if object, ok := value.(*jsonx.Object); ok {

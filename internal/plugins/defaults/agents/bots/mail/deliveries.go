@@ -11,17 +11,17 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
-// Most deliveries one list gives, and as many as it gives when it names none
+// Maximum and default page sizes for List.
 const (
 	pageLimit   = 500
 	pageDefault = 100
 )
 
-// Columns of a delivery in the order scan reads them
+// Delivery column list matching the scan order.
 const columns = `id, target, peer, bot, session, kind, author, handle, name, origin, reply_to, hops, category, message, text, status,
 	reason, error, reply, silent, tries, cuts, run, process, expires_at, stop, wait_until, answered, created_at, updated_at, started_at, ended_at`
 
-// Reads one delivery from a row of columns
+// scan reads a single Delivery row.
 func scan(row scanner) (Delivery, error) {
 	var d Delivery
 	var silent int
@@ -41,7 +41,7 @@ func scan(row scanner) (Delivery, error) {
 	return d, nil
 }
 
-// The delivery of the id as the query sees it. ErrNoDelivery when there is none
+// fetch loads a Delivery by ID, returning ErrNoDelivery if missing.
 func fetch(ctx context.Context, q sqlitex.Querier, id string) (Delivery, error) {
 	d, err := scan(q.QueryRowContext(ctx, `SELECT `+columns+` FROM deliveries WHERE id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -50,7 +50,7 @@ func fetch(ctx context.Context, q sqlitex.Querier, id string) (Delivery, error) 
 	return d, err
 }
 
-// Deliveries a query gives, read whole
+// gather reads all Delivery rows from a query result.
 func gather(rows *sql.Rows, err error) ([]Delivery, error) {
 	if err != nil {
 		return nil, err
@@ -67,40 +67,37 @@ func gather(rows *sql.Rows, err error) ([]Delivery, error) {
 	return out, rows.Err()
 }
 
-// What is wrong with a delivery as it is admitted, nil when nothing is
+// check validates a Mail payload before admission.
 func (m Mail) check() error {
 	switch {
 	case !Shaped(m.ID):
-		return refuse(causeInvalid, "A message id is 32 to 64 lower case hex digits.")
+		return refuse(causeInvalid, "Message ID must be 32 to 64 lowercase hex digits.")
 	case m.Target == "" && (m.Peer == "" || m.Bot == ""):
-		return refuse(causeInvalid, "A message needs a target: a local bot or a peer bot.")
+		return refuse(causeInvalid, "Message requires a target: a local bot or a peer bot.")
 	case m.Target != "" && m.Peer != "":
-		return refuse(causeInvalid, "A message goes to either a local bot or a peer bot, never both.")
+		return refuse(causeInvalid, "Message must target either a local bot or a peer bot, not both.")
 	case strings.TrimSpace(m.Message) == "" || strings.TrimSpace(m.Text) == "":
-		return refuse(causeInvalid, "A message has something to say.")
+		return refuse(causeInvalid, "Message body cannot be empty.")
 	case len(m.Text) > MaxText || len(m.Message) > MaxText:
-		return refuse(causeInvalid, "A message is 1 MiB at most. Share larger content as a file and send its path.")
+		return refuse(causeInvalid, "Message exceeds the 1 MiB limit. Share larger content as a file and send its path.")
 	case (m.Author.Kind == FromBot || m.Author.Kind == FromPeer) && m.Category == Message &&
 		utf8.RuneCountInString(m.Message) > MaxMessage:
-		return refuse(causeInvalid, "A bot message has %d characters at most. Send the essentials, and share larger content as a "+
-			"file with its path.", MaxMessage)
+		return refuse(causeInvalid, "Bot message exceeds %d characters. Send the essentials and share larger content via a file path.", MaxMessage)
 	}
 	switch m.Author.Kind {
 	case FromBot, FromPerson, FromJob, FromPeer:
 	default:
-		return refuse(causeInvalid, "A message needs a sender: a bot, a user, a job or a peer bot.")
+		return refuse(causeInvalid, "Message requires a sender: a bot, user, job, or peer bot.")
 	}
 	switch m.Category {
 	case Message, Result, Failure, Answer, Note:
 	default:
-		return refuse(causeInvalid, "A message is a message, the result of a run, its failure, or an answer.")
+		return refuse(causeInvalid, "Message category must be message, result, failure, answer, or note.")
 	}
 	return nil
 }
 
-// Admits the delivery under its id, which a sender that got no answer sends again: the one kept already when the id came with the same
-// payload, replayed, and ErrTaken for another. A message of a bot into a Bot Session whose loop guard refuses them now is kept as refused,
-// and one that brings more messages of bots within the window than the guard lets in pauses that Bot Session and is refused too
+// Admit inserts a delivery by ID (replaying identical payloads, rejecting conflicting ones with ErrTaken) and enforces the loop guard.
 func (s *Store) Admit(ctx context.Context, mail Mail, guard Guard) (Delivery, bool, error) {
 	if err := mail.check(); err != nil {
 		return Delivery{}, false, err
@@ -115,7 +112,7 @@ func (s *Store) Admit(ctx context.Context, mail Mail, guard Guard) (Delivery, bo
 	return kept, replayed, err
 }
 
-// Admits the delivery within the transaction, as Admit does
+// admit executes Admit inside an active transaction.
 func (t *tx) admit(ctx context.Context, mail Mail, guard Guard) (Delivery, bool, error) {
 	var digest string
 	err := t.QueryRowContext(ctx, `SELECT digest FROM deliveries WHERE id = ?`, mail.ID).Scan(&digest)
@@ -155,22 +152,19 @@ func (t *tx) admit(ctx context.Context, mail Mail, guard Guard) (Delivery, bool,
 	return kept, false, err
 }
 
-// Whether the loop guard of the Bot Session counts the delivery: a message or an answer of a bot, of this icebath or another, into a Bot
-// Session of this icebath whose guard is on
+// guarded reports whether the loop guard applies to this local bot delivery.
 func guarded(mail Mail, guard Guard) bool {
 	return guard.On && mail.Target != "" && (mail.Author.Kind == FromBot || mail.Author.Kind == FromPeer) &&
 		(mail.Category == Message || mail.Category == Answer)
 }
 
-// Why the loop guard of the Bot Session of the target refuses one more message of a bot now, empty when it lets it in: a pause holds, or
-// this one brings more messages of bots within the window than the guard lets in, which starts the pause
+// guard checks active cooldowns and rate limits for target, starting a pause if the window limit is exceeded.
 func (t *tx) guard(ctx context.Context, target string, guard Guard) (string, error) {
 	var until int64
 	err := t.QueryRowContext(ctx, `SELECT until FROM pauses WHERE target = ?`, target).Scan(&until)
 	switch {
 	case err == nil && until > t.stamp():
-		return "Bots kept messaging this bot back and forth, so its loop guard is refusing messages from bots until " +
-			time.UnixMilli(until).Format("15:04") + ". Send it again after that.", nil
+		return "Loop guard is rejecting bot messages until " + time.UnixMilli(until).Format("15:04") + ". Try again after that.", nil
 	case err != nil && !errors.Is(err, sql.ErrNoRows):
 		return "", err
 	}
@@ -189,11 +183,11 @@ func (t *tx) guard(ctx context.Context, target string, guard Guard) (string, err
 		ON CONFLICT (target) DO UPDATE SET until = excluded.until, at = excluded.at`, target, resume.UnixMilli(), t.stamp()); err != nil {
 		return "", err
 	}
-	return "Bots sent this bot more messages than its loop guard allows, so it is refusing messages from bots until " + resume.Format("15:04") +
-		". Send it again after that, or say what the bots should do in its Bot Session.", nil
+	return "Bot messages exceeded the loop guard limit, so bot messages are paused until " + resume.Format("15:04") +
+		". Try again later or adjust instructions in its Bot Session.", nil
 }
 
-// The delivery of the id as it stands. ErrNoDelivery when there is none
+// Delivery returns the delivery for id, or ErrNoDelivery if not found.
 func (s *Store) Delivery(ctx context.Context, id string) (Delivery, error) {
 	var found Delivery
 	err := s.read(ctx, func(q sqlitex.Querier) error {
@@ -204,7 +198,7 @@ func (s *Store) Delivery(ctx context.Context, id string) (Delivery, error) {
 	return found, err
 }
 
-// Deliveries the filter names, the newest first
+// List returns deliveries matching filter, ordered newest first.
 func (s *Store) List(ctx context.Context, filter Filter) ([]Delivery, error) {
 	limit := filter.Limit
 	if limit <= 0 {
@@ -247,8 +241,7 @@ func (s *Store) List(ctx context.Context, filter Filter) ([]Delivery, error) {
 	return out, err
 }
 
-// How the deliveries into the Bot Session of the profile stand: how many wait and are being answered, the pause of its loop guard, and the
-// newest delivery sent to it or by it
+// Standing returns queue counts, active cooldown time, and the latest delivery for profile.
 func (s *Store) Standing(ctx context.Context, profile string) (Standing, error) {
 	var out Standing
 	err := s.read(ctx, func(q sqlitex.Querier) error {
@@ -295,7 +288,7 @@ func (s *Store) Standing(ctx context.Context, profile string) (Standing, error) 
 	return out, err
 }
 
-// Lifts the pause of the loop guard of the Bot Session of the profile, so the messages of bots are let in again. Whether one held
+// Unpause clears any active loop guard cooldown for profile and reports whether one was active.
 func (s *Store) Unpause(ctx context.Context, profile string) (bool, error) {
 	var lifted bool
 	err := s.write(ctx, func(t *tx) error {
@@ -306,9 +299,7 @@ func (s *Store) Unpause(ctx context.Context, profile string) (bool, error) {
 	return lifted, err
 }
 
-// Settles an id under which nothing was admitted as never sent, so the same id admitted later is refused rather than delivered: what a
-// sender does that could not tell whether its message got through and gave up on it. The delivery as it stands when one was admitted
-// under the id already. ErrTaken when it carries something else
+// Unsent records an unconfirmed message ID as refused/not_sent, or returns the existing delivery if already admitted with matching payload.
 func (s *Store) Unsent(ctx context.Context, mail Mail) (Delivery, error) {
 	if err := mail.check(); err != nil {
 		return Delivery{}, err
@@ -335,7 +326,7 @@ func (s *Store) Unsent(ctx context.Context, mail Mail) (Delivery, error) {
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, mail.ID, mail.lane(), mail.Target, mail.Peer, mail.Bot,
 			mail.Session, mail.Author.Kind, mail.Author.Profile, mail.Author.Handle, mail.Author.Name, mail.Author.Origin, mail.Author.Session,
 			mail.Author.Hops, mail.Category, mail.Message, mail.Text, mail.digest(), Refused, NotSent,
-			"The sender settled it as never sent, so it was not delivered.", t.stamp(), t.stamp(), t.stamp())
+			"The sender marked this message as not sent, so it was not delivered.", t.stamp(), t.stamp(), t.stamp())
 		if err != nil {
 			return err
 		}
@@ -345,7 +336,7 @@ func (s *Store) Unsent(ctx context.Context, mail Mail) (Delivery, error) {
 	return kept, err
 }
 
-// How many messages the profile sent to the bots of the peer are on their way or being answered there
+// Pending returns the number of queued or running messages sent from profile to peer.
 func (s *Store) Pending(ctx context.Context, profile, peer string) (int, error) {
 	var n int
 	err := s.read(ctx, func(q sqlitex.Querier) error {
@@ -355,7 +346,7 @@ func (s *Store) Pending(ctx context.Context, profile, peer string) (int, error) 
 	return n, err
 }
 
-// Keeps the id a peer of the profile told of its icebath, which names a message that icebath sends as from that peer
+// Kin records the remote icebath instance ID reported by a peer for profile.
 func (s *Store) Kin(ctx context.Context, profile, peer, icebath string) error {
 	if icebath == "" {
 		return nil
@@ -367,7 +358,7 @@ func (s *Store) Kin(ctx context.Context, profile, peer, icebath string) error {
 	})
 }
 
-// The peer of the profile whose icebath told the id, false when none did
+// Kinsman looks up the peer name associated with a remote icebath instance ID.
 func (s *Store) Kinsman(ctx context.Context, profile, icebath string) (string, bool, error) {
 	var peer string
 	err := s.read(ctx, func(q sqlitex.Querier) error {

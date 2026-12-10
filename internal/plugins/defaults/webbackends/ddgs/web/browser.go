@@ -26,28 +26,23 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// patience is the time limit for one request, and the wait for one round of engines.
+// patience is the per-request timeout and the wait limit for one batch of engines.
 const patience = 10 * time.Second
 
-// Most bytes of a page read
+// maxBody is the maximum number of response bytes read per page.
 const maxBody = 64 << 20
 
 var errSlow = fmt.Errorf("timed out after %s", patience)
 
-// browser is an engine's web client: a browser that primp impersonates, with its own cookies.
+// browser is an HTTP client for one search engine, using an impersonated browser profile and cookie jar.
 type browser struct {
 	client *http.Client
 	header http.Header
 }
 
-// newBrowser returns an engine's browser for one search on the search's connections. It follows a redirect the way a browser does,
-// under the shared redirect rule: the browser headers go to every hop, and the jar adds the cookies of each address the browser reaches,
-// but once a hop leaves the engine's origin it loses the credential headers and the Referer, and a request body bound for another
-// origin is not sent again. A hop to another origin must pass web.SafeURL, so a search engine never sends the browser into a private
-// or internal network unless the web settings allow it. Without a proxy for the search, the connections serve the engine's own origin
-// and a hop to another origin goes through the web.Configured transport, which checks every address it dials. With a proxy for the
-// search, every request goes through that proxy, which resolves each name itself, and the proxy is dialed without a check, the way
-// web.Client dials the profile proxy
+// newBrowser returns a browser client for one search using the given transport.
+// Cross-origin redirects strip credentials, Referer, and request bodies, and must pass web.SafeURL.
+// Unproxied cross-origin hops use web.Configured to validate dialed addresses; proxied searches route all hops through the proxy.
 func newBrowser(cfg *config.Config, connections *http.Transport, proxied bool) *browser {
 	jar, _ := cookiejar.New(nil)
 	var client *http.Client
@@ -59,7 +54,7 @@ func newBrowser(cfg *config.Config, connections *http.Transport, proxied bool) *
 	client.Jar = jar
 	follow := httpx.Redirecting(func(string) bool { return true })
 	client.CheckRedirect = func(next *http.Request, via []*http.Request) error {
-		// SafeURL reads the address that the engine sent, before the shared rule drops the parts of the first address it repeats
+		// Validate the redirect target URL before httpx.Redirecting strips cross-origin headers.
 		target := next.URL.String()
 		if err := follow(next, via); err != nil {
 			return err
@@ -67,13 +62,13 @@ func newBrowser(cfg *config.Config, connections *http.Transport, proxied bool) *
 		if httpx.SameBaseOrigin(via[0].URL.String(), target) || web.SafeURL(cfg, target) {
 			return nil
 		}
-		return &web.BlockedError{Message: "The search engine redirected the request to " + next.URL.Host +
-			", which is a private or internal address or one icebath cannot check, so icebath did not follow the redirect."}
+		return &web.BlockedError{Message: "Blocked redirect to " + next.URL.Host +
+			", which is a private, internal, or unverifiable address."}
 	}
 	return &browser{client: client, header: impersonate()}
 }
 
-// cookies sets the cookies that the site receives after this call.
+// cookies stores cookie pairs in the client jar for site.
 func (b *browser) cookies(site string, pairs [][2]string) {
 	address, _ := url.Parse(site)
 	cookies := make([]*http.Cookie, len(pairs))
@@ -83,7 +78,7 @@ func (b *browser) cookies(site string, pairs [][2]string) {
 	b.client.Jar.SetCookies(address, cookies)
 }
 
-// page returns the page text when it answers 200, and an empty string for any other status.
+// page fetches address and returns the response body for HTTP 200, or an empty string for other status codes.
 func (b *browser) page(ctx context.Context, method, address string, params, form [][2]string) (string, error) {
 	status, text, err := b.send(ctx, method, address, params, form)
 	if err != nil || status != http.StatusOK {
@@ -92,7 +87,7 @@ func (b *browser) page(ctx context.Context, method, address string, params, form
 	return text, nil
 }
 
-// Status and text of the answer, the params added to the address and the form sent as the body, redirects followed
+// send executes an HTTP request with optional query params and form body, following redirects and returning the status and decoded text.
 func (b *browser) send(ctx context.Context, method, address string, params, form [][2]string) (int, string, error) {
 	ctx, cancel := context.WithTimeoutCause(ctx, patience, errSlow)
 	defer cancel()
@@ -131,7 +126,7 @@ func (b *browser) send(ctx context.Context, method, address string, params, form
 	return response.StatusCode, strings.ToValidUTF8(string(web.Decoded(response.Header.Get("Content-Type"), data)), "\uFFFD"), nil
 }
 
-// failed returns the request's failure. A request that ran out of time fails with a timeout.
+// failed wraps a request error as a *url.Error, reporting errSlow if the per-request timeout expired.
 func failed(ctx context.Context, method, address string, err error) error {
 	_, wrapped := errors.AsType[*url.Error](err)
 	switch {
@@ -143,7 +138,7 @@ func failed(ctx context.Context, method, address string, err error) error {
 	return &url.Error{Op: strs.Capital(strings.ToLower(method)), URL: address, Err: err}
 }
 
-// Body with its content codings undone, the last applied first, up to one there is no decoder for
+// decode reverses Content-Encoding layers in reverse order until an unsupported encoding is reached.
 func decode(header http.Header, body []byte) ([]byte, error) {
 	var codings []string
 	for _, value := range header.Values("Content-Encoding") {
@@ -164,13 +159,13 @@ func decode(header http.Header, body []byte) ([]byte, error) {
 			reader.Close()
 		}
 		if err != nil {
-			return nil, fmt.Errorf("the search reply could not be decoded from %s: %w", coding, err)
+			return nil, fmt.Errorf("failed to decode %s search response: %w", coding, err)
 		}
 	}
 	return body, nil
 }
 
-// Readers undoing the content codings the browsers accept
+// decoders maps supported Content-Encoding names to reader constructors.
 var decoders = map[string]func(io.Reader) (io.ReadCloser, error){
 	"gzip":    gunzip,
 	"x-gzip":  gunzip,
@@ -191,7 +186,7 @@ func gunzip(r io.Reader) (io.ReadCloser, error) {
 	return gzip.NewReader(r)
 }
 
-// Deflate data in a zlib stream when it starts like one, raw otherwise
+// inflate decodes zlib-wrapped deflate streams when a valid zlib header is present, or raw deflate otherwise.
 func inflate(r io.Reader) (io.ReadCloser, error) {
 	buffered := bufio.NewReader(r)
 	if head, err := buffered.Peek(2); err == nil && head[0]&0x0f == 8 && head[0]>>4 <= 7 && (uint16(head[0])<<8|uint16(head[1]))%31 == 0 {
@@ -200,7 +195,7 @@ func inflate(r io.Reader) (io.ReadCloser, error) {
 	return flate.NewReader(buffered), nil
 }
 
-// Pairs in their order as a query string or form body, encoded the way browsers do
+// encode serializes key-value pairs in order as application/x-www-form-urlencoded data.
 func encode(pairs [][2]string) string {
 	parts := make([]string, len(pairs))
 	for i, pair := range pairs {
@@ -209,12 +204,12 @@ func encode(pairs [][2]string) string {
 	return strings.Join(parts, "&")
 }
 
-// Text percent-encoded but for slashes and what Python's quote keeps
+// quote percent-encodes text while preserving slashes and unreserved characters.
 func quote(text string) string {
 	return escape(text, "_.-~/", false)
 }
 
-// Bytes percent-encoded but for ASCII letters, digits and those kept, a space as a plus sign when plus is set
+// escape percent-encodes bytes except ASCII alphanumerics and characters in keep, encoding spaces as '+' when plus is true.
 func escape(text, keep string, plus bool) string {
 	var b strings.Builder
 	for i := 0; i < len(text); i++ {

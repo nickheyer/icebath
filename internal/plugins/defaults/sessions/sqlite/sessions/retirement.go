@@ -16,22 +16,19 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/jsonx"
 )
 
-// The steps below are the write side of the deletion fence. Every delete runs retire inside the write that removes the rows, before the
-// rows go: it refuses live work, keeps a settled copy of each input and ended execution of the removed sessions, takes the user's words out
-// of the change receipts that name them, marks their ids retired, drops the routes and the local receipts that lead to them, and records
-// the media their inputs named. A sweep runs retirePrunable, which skips what it can't remove whole. The tombstone reaper runs inside the
-// prune's write and deletes what aged past the retry horizon. The read side is in retired.go
+// Write side of the deletion fence. Before removing session rows, retire rejects
+// live work, archives settled admissions and ended executions, redacts user text
+// from mutation receipts, records retirement markers and media candidates, and
+// deletes routes and local receipts. The reaper removes expired tombstones.
 
 const (
-	// markDeleted writes the marker of a user's delete, which stays for good, over any marker the id had
+	// markDeleted records a permanent user-delete retirement marker.
 	markDeleted = `INSERT INTO retired_sessions (session_id, retired_at, expires) VALUES (?, ?, 0)
 		ON CONFLICT(session_id) DO UPDATE SET retired_at = excluded.retired_at, expires = 0`
-	// markSwept writes the marker of a sweep, which ages out at the retry horizon. It starts the horizon of a sweep's marker that is there
-	// again, and never shortens the marker of a user's delete
+	// markSwept records an expiring sweep marker without shortening an existing permanent delete marker.
 	markSwept = `INSERT INTO retired_sessions (session_id, retired_at, expires) VALUES (?, ?, 1)
 		ON CONFLICT(session_id) DO UPDATE SET retired_at = excluded.retired_at WHERE retired_sessions.expires = 1`
-	// changesNaming selects the change receipts that name one of the sessions in ?1, a JSON list: by the session the change was made to,
-	// or by a session its result names as the change's session, the session of the message it targeted, its target or its target before
+	// changesNaming selects mutation receipts referencing any session ID in the JSON array ?1.
 	changesNaming = `SELECT fingerprint, receipt_json FROM mutation_receipts WHERE session_id IN (SELECT value FROM json_each(?1))
 		OR CASE WHEN json_valid(receipt_json) THEN json_extract(receipt_json, '$.result.session_id') IN (SELECT value FROM json_each(?1))
 		OR json_extract(receipt_json, '$.result.target_message.session_id') IN (SELECT value FROM json_each(?1))
@@ -40,27 +37,18 @@ const (
 		ORDER BY fingerprint`
 )
 
-// changeTranscript holds the keys of a change result that carry what the user wrote or read: the message a rewind targeted, a summary and
-// a title. The receipt of a change that names a removed session keeps every other key, so an exact retry still answers, and these read
-// null
+// changeTranscript lists result fields redacted to null in mutation receipts when a referenced session is deleted.
 var changeTranscript = []string{"target_message", "summary", "title"}
 
-// derivedRequests begin the request ids of the local conversations whose ids a door derives: a bot's Bot Session and the context of an
-// agent that called over A2A. Such a conversation resumes on the next generation of its id, so a sweep's marker of one stays for good
+// derivedRequests lists request ID prefixes for conversations with derived IDs that retain permanent retirement markers.
 var derivedRequests = []string{"bot-chat:", "a2a:"}
 
-// derivedAPI holds for a session whose id a door derived: a hosted room member, or an API session whose id is api- and 16 lowercase hex
-// digits, the form APIGeneration gives a later generation. Its two arguments are authority.RoomSource and authority.APISource
+// derivedAPI matches sessions with derived IDs (hosted rooms or 16-hex API generations); binds RoomSource and APISource.
 var derivedAPI = `(source = ? OR (source = ? AND id GLOB 'api-` + strings.Repeat("[0-9a-f]", 16) + `'))`
 
-// retire fences the sessions with the ids inside the caller's write, before their rows go. Live work on any of them refuses the whole
-// delete, unknown_execution when any work has an unknown outcome and session_busy otherwise. Then, in this order: each settled input of a
-// session moves to retired_admissions without its payload and lineage and with its result compacted, after the media its payload named
-// are recorded as retirement candidates; each ended execution moves to retired_workers with the digests of its receipts and only the
-// result of its finish; the change receipts that name a session lose the user's words; each id gets its marker, a sweep's for the ids in
-// expiring and a user's delete for the rest, and the records kept under the id in state_meta and every route naming it go; last the
-// local receipts that route to a session or were created as one go, with the adoption binding of each id. mediaRoot is the folder whose
-// hosted documents count as media of an input, none when it is empty
+// retire fences ids inside tx before their rows are deleted. It rejects live
+// work, archives settled admissions and ended workers, redacts mutation
+// receipts, records markers, and removes routes and local receipts.
 func retire(ctx context.Context, tx *sql.Tx, ids []string, expiring map[string]bool, mediaRoot string) error {
 	if len(ids) == 0 {
 		return nil
@@ -86,10 +74,8 @@ func retire(ctx context.Context, tx *sql.Tx, ids []string, expiring map[string]b
 	return retireReceipts(ctx, tx, ids)
 }
 
-// retireAdmissions moves the settled inputs of the session to retired_admissions at the time and deletes them from the ledger. A copy keeps
-// what an exact retry compares and answers: the sender, the request id, the payload digest, the intent, the outcome, the fence of its turn
-// and the result, compacted the way the settled result compaction compacts it. A result that does not decode is kept as stored, and its
-// replay refuses it as a live one would. The binding a replacing input kept to the input it retired goes too
+// retireAdmissions moves settled admissions for session into retired_admissions
+// with payloads stripped and results compacted, and deletes the live rows.
 func retireAdmissions(ctx context.Context, tx *sql.Tx, session string, at float64, mediaRoot string) error {
 	rows, err := tx.QueryContext(ctx, `SELECT `+ledgerColumns+` FROM admissions WHERE session_id = ? ORDER BY seq`, session)
 	if err != nil {
@@ -112,7 +98,7 @@ func retireAdmissions(ctx context.Context, tx *sql.Tx, session string, at float6
 		if err := retireMedia(ctx, tx, inputMedia(row.Payload, row.Request, mediaRoot)); err != nil {
 			return err
 		}
-		// A key that can't be formed was never written, so only a key that forms is deleted
+		// Skip invalid replacement keys because they could never have been written.
 		if key, err := replacementKey(row.Principal, row.Session, row.Request); err == nil {
 			if _, err := tx.ExecContext(ctx, `DELETE FROM state_meta WHERE key = ?`, key); err != nil {
 				return err
@@ -120,8 +106,8 @@ func retireAdmissions(ctx context.Context, tx *sql.Tx, session string, at float6
 		}
 		identity := []any{row.ID, string(row.Principal), row.Session, row.Request}
 		if err := freeTombstone(ctx, tx, `retired_admissions WHERE (admission_id = ? OR (principal_id = ? AND session_id = ? AND request_id = ?))`,
-			identity, "The input "+row.ID+" of session "+row.Session+" has the id or the sender and request id of an input whose record an "+
-				"earlier delete of the session kept, so nothing was deleted. Delete the session again once that record is a week old."); err != nil {
+			identity, "Admission "+row.ID+" in session "+row.Session+" conflicts with a retained tombstone from an earlier delete; "+
+				"wait until the 7-day retention window expires to delete again."); err != nil {
 			return err
 		}
 		result := row.Result
@@ -141,18 +127,15 @@ func retireAdmissions(ctx context.Context, tx *sql.Tx, session string, at float6
 	return err
 }
 
-// keptReceipt is one receipt of an ended execution as its tombstone keeps it: its place in the stream, the digest of its payload, and its
-// result only for the finish of the execution
+// keptReceipt stores a retired worker receipt's sequence, payload digest, and finish result.
 type keptReceipt struct {
 	Sequence int64   `json:"sequence"`
 	Digest   string  `json:"payload_digest"`
 	Result   *string `json:"result_json"`
 }
 
-// retireWorkers moves the ended executions of the session to retired_workers at the time and deletes them with their receipts. A copy
-// keeps the digest of every receipt, so a late duplicate with other content is still known as a conflict, and the result of the finish
-// receipt only: every other result is a read of the user's history or context, which must not outlive the delete, also when it is the last
-// receipt of an execution that settled without a finish
+// retireWorkers moves ended executions for session into retired_workers,
+// preserving all receipt digests and only finish receipt results.
 func retireWorkers(ctx context.Context, tx *sql.Tx, session string, at float64) error {
 	rows, err := tx.QueryContext(ctx, `SELECT execution_id, kind, owner_epoch, generation, last_sequence FROM worker_executions WHERE session_id = ?
 		ORDER BY execution_id`, session)
@@ -188,9 +171,9 @@ func retireWorkers(ctx context.Context, tx *sql.Tx, session string, at float64) 
 		if err != nil {
 			return err
 		}
-		if err := freeTombstone(ctx, tx, `retired_workers WHERE execution_id = ?`, []any{e.id}, "The execution "+e.id+" of session "+session+
-			" has the id of an execution whose record an earlier delete kept, so nothing was deleted. Delete the session again once that "+
-			"record is a week old."); err != nil {
+		if err := freeTombstone(ctx, tx, `retired_workers WHERE execution_id = ?`, []any{e.id}, "Execution "+e.id+" in session "+session+
+			" conflicts with a retained tombstone from an earlier delete; wait until the 7-day retention window expires to "+
+			"delete again."); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO retired_workers (execution_id, session_id, kind, owner_epoch, generation, last_sequence,
@@ -206,8 +189,7 @@ func retireWorkers(ctx context.Context, tx *sql.Tx, session string, at float64) 
 	return err
 }
 
-// keptReceipts returns the receipts of the execution as its tombstone keeps them, in stream order, as a JSON list: the result stays only
-// on a receipt whose payload digest is closing, the digest of the finish
+// keptReceipts returns execution receipts as a JSON array, preserving result_json only on the finish receipt.
 func keptReceipts(ctx context.Context, q querier, execution, closing string) (string, error) {
 	rows, err := q.QueryContext(ctx, `SELECT sequence, payload_digest, result_json FROM worker_receipts WHERE execution_id = ? ORDER BY sequence`,
 		execution)
@@ -234,10 +216,8 @@ func keptReceipts(ctx context.Context, q querier, execution, closing string) (st
 	return string(listed), err
 }
 
-// freeTombstone makes room for the tombstone of an input or an execution, which the condition over a tombstone table matches with its
-// arguments. A matching tombstone past the retry horizon is deleted, as the reaper deletes it. One within the horizon is the record of an
-// earlier delete that an exact retry still reads, so it is refused as a permanent store error with the sentence taken, and the delete
-// changes nothing
+// freeTombstone deletes expired tombstones matching condition, or returns a
+// permanent StoreError with taken if an unexpired tombstone exists.
 func freeTombstone(ctx context.Context, tx *sql.Tx, condition string, args []any, taken string) error {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM `+condition+` AND retired_at <= ?`, append(slices.Clone(args), fenceHorizon())...); err != nil {
 		return err
@@ -252,9 +232,8 @@ func freeTombstone(ctx context.Context, tx *sql.Tx, condition string, args []any
 	return &fault.StoreError{Kind: fault.ErrPermanent, Text: taken}
 }
 
-// inputMedia returns the media references the stored payload of an input names: its attachments, its native text media, the documents a
-// hosted prompt names under mediaRoot, and the media of an API turn, in that order. A payload that is not a JSON object names none, and an
-// item of a media list that is not an object is left out, so a damaged payload never stops a delete
+// inputMedia extracts media references from an input payload (attachments,
+// native text, hosted documents under mediaRoot, and API turns).
 func inputMedia(payload, request, mediaRoot string) []*jsonx.Object {
 	value, err := jsonx.DecodeLoose([]byte(payload))
 	object, ok := value.(*jsonx.Object)
@@ -279,8 +258,7 @@ func inputMedia(payload, request, mediaRoot string) []*jsonx.Object {
 	return append(refs, listed("api_turn_v1")...)
 }
 
-// retireMedia records the references as media retirement candidates inside the caller's write, the first record of a path winning. A
-// reference without a text path can't name a file to collect and is left out
+// retireMedia records media references as retirement candidates, skipping entries without a string path.
 func retireMedia(ctx context.Context, tx *sql.Tx, refs []*jsonx.Object) error {
 	for _, reference := range refs {
 		key, value, err := mediaCandidate(reference)
@@ -294,10 +272,8 @@ func retireMedia(ctx context.Context, tx *sql.Tx, refs []*jsonx.Object) error {
 	return nil
 }
 
-// mediaCandidate returns the retired_media key and value of a media reference: the SHA-256 digest in lowercase hex over its path, and the
-// reference as json.dumps writes it with its defaults, keys in their order and text past ASCII escaped, so a lone surrogate in a path is
-// kept and the text is valid UTF-8, and a number JSON has no form for is written as NaN, Infinity or -Infinity, which jsonx.DecodeLoose
-// reads back. A reference without a text path is a permanent store error
+// mediaCandidate computes the SHA-256 hex path key and JSON value for
+// reference, escaping non-ASCII characters and preserving non-finite numbers.
 func mediaCandidate(reference *jsonx.Object) (string, string, error) {
 	path, err := refPath(reference)
 	if err != nil {
@@ -311,17 +287,14 @@ func mediaCandidate(reference *jsonx.Object) (string, string, error) {
 	return hex.EncodeToString(sum[:]), string(data), nil
 }
 
-// insertMedia records one media retirement candidate under the key inside the caller's write, unless the key is recorded already
+// insertMedia inserts a media retirement candidate if its key is not already present.
 func insertMedia(ctx context.Context, q querier, key, value string) error {
 	_, err := q.ExecContext(ctx, `INSERT OR IGNORE INTO retired_media (key, kind, value_json) VALUES (?, ?, ?)`, key,
 		string(authority.CandidateMedia), value)
 	return err
 }
 
-// retireChanges takes the user's words out of every change receipt that names one of the sessions: the target message, the summary and
-// the title its result carries read null, and every other key, the digest and the ids stay, so an exact retry of the change still
-// answers. A receipt that is not a JSON object, or whose result is not one, keeps what it has. A receipt that holds a number JSON has no
-// form for has no canonical text, so it is written as json.dumps writes it, which jsonx.DecodeLoose reads back, and its words go too
+// retireChanges blanks target_message, summary, and title in mutation receipts referencing any session in ids.
 func retireChanges(ctx context.Context, tx *sql.Tx, ids []string) error {
 	listed, err := json.Marshal(ids)
 	if err != nil {
@@ -380,8 +353,7 @@ func retireChanges(ctx context.Context, tx *sql.Tx, ids []string) error {
 	return nil
 }
 
-// retireRoutes marks each id retired at the time, a sweep's marker for an id in expiring and a user's delete for the rest, deletes the
-// viewer close and the deferred pick kept under the id, and then deletes every route, in any scope, whose entry names one of the ids
+// retireRoutes writes retirement markers for ids, clears viewer-close and deferred-pick state, and removes matching routes.
 func retireRoutes(ctx context.Context, tx *sql.Tx, ids []string, expiring map[string]bool, at float64) error {
 	for _, id := range ids {
 		mark := markDeleted
@@ -401,9 +373,7 @@ func retireRoutes(ctx context.Context, tx *sql.Tx, ids []string, expiring map[st
 	return err
 }
 
-// retireReceipts deletes the local receipts that route to one of the sessions or whose creation id is one of them, with their segments,
-// and the adoption binding of each id. A receipt carries the launch request of its conversation, so it goes exactly when its route does.
-// The API bindings, the declared conversation keys and the history controls of a session go with its row
+// retireReceipts deletes local session receipts and adoption bindings targeting or created for ids.
 func retireReceipts(ctx context.Context, tx *sql.Tx, ids []string) error {
 	listed, err := json.Marshal(ids)
 	if err != nil {
@@ -421,10 +391,8 @@ func retireReceipts(ctx context.Context, tx *sql.Tx, ids []string) error {
 	return nil
 }
 
-// localConversation returns the sessions of every local conversation that holds the session, sorted, and whether one of them is derived.
-// A conversation holds the session when its receipt was created as the session, routes to it or lists it as a segment, and it holds its
-// creation id, its target and every segment of its stored lineage. The session alone is returned when no receipt holds it. A stored
-// lineage that is not a list names no segment, so a damaged receipt never stops the reads of another session
+// localConversation returns all sorted session IDs in local conversations
+// connected to id and whether any uses a derived request prefix.
 func localConversation(ctx context.Context, q querier, id string) ([]string, bool, error) {
 	rows, err := q.QueryContext(ctx, `SELECT session_id, request_id, target_id, COALESCE(lineage_json, '') FROM session_receipts
 		WHERE session_id = ?1 OR target_id = ?1 OR session_id IN (SELECT owner_id FROM session_receipt_segments WHERE segment_id = ?1)`, id)
@@ -458,13 +426,8 @@ func localConversation(ctx context.Context, q querier, id string) ([]string, boo
 	return lineageIDs(members), derived, nil
 }
 
-// retirePrunable is the sweep form of retire: it fences only the sessions among ids that it can remove now, inside the caller's write,
-// and returns them in the order of ids, each once. A session is skipped while any session of its local conversation has live work, so one busy
-// conversation never stops a whole sweep, and while its conversation is not swept whole, so a sweep never strands the other segments of a
-// conversation. keep, when set, narrows the sessions further, and is asked again on what is left until it keeps every session it is
-// given, each conversation still whole. The marker of a fenced session ages out at the retry horizon, unless a door derived its id: a
-// session of a derived local conversation, a hosted room member, or an API session of a later generation, whose next turn moves to the
-// next generation and must never come back to the swept one
+// retirePrunable fences the subset of ids safe to clean up now, skipping sessions
+// with live work or incomplete local conversations and applying the keep filter until stable.
 func retirePrunable(ctx context.Context, tx *sql.Tx, ids []string, mediaRoot string, keep func(ids []string) ([]string, error)) ([]string,
 	error) {
 	swept := map[string]bool{}
@@ -553,10 +516,8 @@ func retirePrunable(ctx context.Context, tx *sql.Tx, ids []string, mediaRoot str
 	return quiet, nil
 }
 
-// pruneTombstones deletes, inside the prune's write, the tombstones older than the retry horizon, the cutoff retiredIn reads: the retired
-// copies of inputs and executions, the markers of sweeps, the epochs of processes retired before it, and the change receipts of sessions
-// that are gone and whose retirement is past it too. A user's delete keeps its marker for good, because without it a deleted id could be
-// created, admitted to or handed out as a generation again
+// pruneTombstones deletes expired retired admissions, retired workers, expiration
+// markers, retired epochs, and orphaned mutation receipts past the retry horizon.
 func pruneTombstones(ctx context.Context, tx *sql.Tx) error {
 	cutoff := fenceHorizon()
 	for _, query := range tombstoneReaps {
@@ -567,8 +528,7 @@ func pruneTombstones(ctx context.Context, tx *sql.Tx) error {
 	return nil
 }
 
-// tombstoneReaps are the statements of pruneTombstones, each bound to the cutoff as ?1. The retired copies and the sweep markers are found
-// through their indexes on the retirement time, so a reap reads only what aged out; a live epoch has no retirement time and stays
+// tombstoneReaps deletes tombstones older than cutoff (?1) using the retirement-time indexes.
 var tombstoneReaps = []string{
 	`DELETE FROM retired_admissions WHERE retired_at <= ?1`,
 	`DELETE FROM retired_workers WHERE retired_at <= ?1`,

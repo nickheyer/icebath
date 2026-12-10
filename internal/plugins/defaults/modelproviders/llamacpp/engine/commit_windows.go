@@ -10,15 +10,14 @@ import (
 
 var memoryStatus = windows.NewLazySystemDLL("kernel32.dll").NewProc("GlobalMemoryStatusEx")
 
-// MEMORYSTATUSEX as Windows lays it out
+// memoryStatusEx mirrors the Win32 MEMORYSTATUSEX structure.
 type memoryStatusEx struct {
 	length, load                       uint32
 	total, available, pageFile, commit uint64
 	virtual, virtualFree, extended     uint64
 }
 
-// Bytes Windows lets a program commit now, less the margin left to the system: on shared memory, what the server may still take; false
-// where Windows does not say
+// commitRoom returns available Windows commit charge minus the system margin, or false if unavailable.
 func commitRoom() (int64, bool) {
 	if memoryStatus.Find() != nil {
 		return 0, false

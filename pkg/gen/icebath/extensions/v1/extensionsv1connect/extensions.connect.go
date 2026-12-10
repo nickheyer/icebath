@@ -314,68 +314,65 @@ var (
 
 // ExtensionServiceClient is a client for the icebath.extensions.v1.ExtensionService service.
 type ExtensionServiceClient interface {
-	// Every extension of the profile's extensions folder, how it stands and what it adds
+	// Lists all extensions installed in the profile directory with their status and registered capabilities.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// What the catalog offers the profile, and the extensions it pulled
+	// Lists catalog entries available to the profile and recently removed entries.
 	Catalog(context.Context, *v1.CatalogRequest) (*v1.CatalogResponse, error)
-	// Fetches a source without installing it, saying what it holds and what it may do
+	// Fetches an extension source for inspection without installing it, returning its contents and requested permissions.
 	Inspect(context.Context, *v1.InspectRequest) (*v1.Review, error)
-	// Fetches an installed extension again from where it came from, as Inspect does
+	// Re-fetches an installed extension from its origin for an update review.
 	Update(context.Context, *v1.UpdateRequest) (*v1.Review, error)
-	// Installs what a review fetched
+	// Installs a previously inspected extension by its review token.
 	Install(context.Context, *v1.InstallRequest) (*v1.InstallResponse, error)
-	// Lets go of a review the user turned down
+	// Discards a pending extension review.
 	Cancel(context.Context, *v1.CancelRequest) (*v1.CancelResponse, error)
-	// Turns an extension on or off for the profile
+	// Enables or disables an extension for the profile.
 	Turn(context.Context, *v1.TurnRequest) (*v1.TurnResponse, error)
-	// Removes an extension, its data and settings too when purge is set
+	// Uninstalls an extension, optionally deleting its data and settings when purge is true.
 	Remove(context.Context, *v1.RemoveRequest) (*v1.RemoveResponse, error)
-	// Checks that an extension's files are those it was installed with
+	// Verifies that an extension's files match its installed checksums.
 	Verify(context.Context, *v1.VerifyRequest) (*v1.VerifyResponse, error)
-	// Looks for newer files of every installed extension
+	// Checks for available updates across all installed extensions.
 	CheckUpdates(context.Context, *v1.CheckUpdatesRequest) (*v1.CheckUpdatesResponse, error)
-	// Stops an extension's code and starts it again
+	// Restarts a running extension process.
 	Restart(context.Context, *v1.RestartRequest) (*v1.RestartResponse, error)
-	// Widgets of the extensions of the profile that are on
+	// Lists widgets registered by enabled profile extensions.
 	Widgets(context.Context, *v1.WidgetsRequest) (*v1.WidgetsResponse, error)
-	// Opens a widget with what followed its command
+	// Opens a widget with an optional command argument.
 	OpenWidget(context.Context, *v1.OpenWidgetRequest) (*v1.OpenWidgetResponse, error)
-	// Hands a key to a modal widget
+	// Forwards a key press event to a modal widget.
 	PressWidget(context.Context, *v1.PressWidgetRequest) (*v1.PressWidgetResponse, error)
-	// Refreshes a widget that ticks
+	// Advances a periodic tick-based widget.
 	TickWidget(context.Context, *v1.TickWidgetRequest) (*v1.TickWidgetResponse, error)
-	// Lines of a widget at a size
+	// Renders a widget view at the given terminal dimensions.
 	RenderWidget(context.Context, *v1.RenderWidgetRequest) (*v1.RenderWidgetResponse, error)
-	// Color themes of the extensions of the profile that are on
+	// Lists color themes provided by enabled profile extensions.
 	Skins(context.Context, *v1.SkinsRequest) (*v1.SkinsResponse, error)
-	// The extensions of the profile as List reads them, at once and again each time how they stand changes: one turned on or off, installed,
-	// updated or removed, started, stopped or failing to start, what one registers, or an update found
+	// Streams initial extension state and subsequent updates whenever extensions are toggled, installed, updated, removed, or change runtime state.
 	Watch(context.Context, *v1.WatchRequest) (ExtensionServiceWatchClientStream, error)
-	// Reads a pack from a file of the server's computer or an https address and fetches what it names at its pins, saying what installing it
-	// does part by part before anything is installed
+	// Loads an extension pack from a local file or HTTPS URL, fetches pinned sources, and returns a per-item installation preview.
 	ShowPack(context.Context, *v1.ShowPackRequest) (*v1.PackReview, error)
-	// Installs a pack the user agreed to, each part by the rules of its own install
+	// Installs an approved extension pack.
 	InstallPack(context.Context, *v1.InstallPackRequest) (*v1.InstallPackResponse, error)
-	// Lets go of a pack the user turned down, with what its parts fetched
+	// Discards a pending pack review and its staged artifacts.
 	CancelPack(context.Context, *v1.CancelPackRequest) (*v1.CancelPackResponse, error)
-	// A pack of the profile's extensions at their pins, the settings of each that differ from their defaults and the skills of the hub
+	// Exports the profile's pinned extensions, non-default settings, and hub skills as a pack.
 	ExportPack(context.Context, *v1.ExportPackRequest) (*v1.ExportPackResponse, error)
-	// The packs the profile installed and what each brought
+	// Lists packs installed in the profile and the items each installed.
 	Packs(context.Context, *v1.PacksRequest) (*v1.PacksResponse, error)
-	// Forgets a pack the profile installed, and removes what only it brought when asked
+	// Removes a pack record and optionally uninstalls extensions and skills exclusive to that pack.
 	RemovePack(context.Context, *v1.RemovePackRequest) (*v1.RemovePackResponse, error)
-	// Checks an extension's folder or a pack's file of the server's computer against everything an install refuses or warns of, a trial run
-	// of an extension's code among it, for the user writing it
+	// Validates a local extension directory or pack file against install rules, including a trial load for extensions.
 	Validate(context.Context, *v1.ValidateRequest) (*v1.ValidateResponse, error)
-	// The extensions of the project a folder is in, as a session working there finds them, and what the user said of those of every project
+	// Lists project-local extensions for a directory and saved approval decisions across projects.
 	Projects(context.Context, *v1.ProjectsRequest) (*v1.ProjectsResponse, error)
-	// Allows an extension of a project, or keeps it off, for its files as they are now, after the user read what it may do
+	// Approves or denies a project extension for its current file state.
 	AllowProject(context.Context, *v1.ProjectExtensionRequest) (*v1.ProjectExtensionResponse, error)
-	// Turns an extension of a project the user allowed on or off
+	// Enables or disables an already approved project extension.
 	TurnProject(context.Context, *v1.TurnProjectRequest) (*v1.ProjectExtensionResponse, error)
-	// Forgets what the user said of an extension of a project, so a session working there asks again
+	// Clears the stored approval decision for a project extension so the next session prompts again.
 	ForgetProject(context.Context, *v1.ProjectExtensionRequest) (*v1.ProjectExtensionResponse, error)
-	// Sets a setting of an extension of a project, which is kept with what the user said of it
+	// Updates a setting for a project extension alongside its stored approval state.
 	SetProjectSetting(context.Context, *v1.SetProjectSettingRequest) (*v1.ProjectExtensionResponse, error)
 }
 
@@ -408,68 +405,65 @@ func (s ExtensionServiceWatchClientStream) Close() error {
 // ExtensionServiceHandler is an implementation of the icebath.extensions.v1.ExtensionService
 // service.
 type ExtensionServiceHandler interface {
-	// Every extension of the profile's extensions folder, how it stands and what it adds
+	// Lists all extensions installed in the profile directory with their status and registered capabilities.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// What the catalog offers the profile, and the extensions it pulled
+	// Lists catalog entries available to the profile and recently removed entries.
 	Catalog(context.Context, *v1.CatalogRequest) (*v1.CatalogResponse, error)
-	// Fetches a source without installing it, saying what it holds and what it may do
+	// Fetches an extension source for inspection without installing it, returning its contents and requested permissions.
 	Inspect(context.Context, *v1.InspectRequest) (*v1.Review, error)
-	// Fetches an installed extension again from where it came from, as Inspect does
+	// Re-fetches an installed extension from its origin for an update review.
 	Update(context.Context, *v1.UpdateRequest) (*v1.Review, error)
-	// Installs what a review fetched
+	// Installs a previously inspected extension by its review token.
 	Install(context.Context, *v1.InstallRequest) (*v1.InstallResponse, error)
-	// Lets go of a review the user turned down
+	// Discards a pending extension review.
 	Cancel(context.Context, *v1.CancelRequest) (*v1.CancelResponse, error)
-	// Turns an extension on or off for the profile
+	// Enables or disables an extension for the profile.
 	Turn(context.Context, *v1.TurnRequest) (*v1.TurnResponse, error)
-	// Removes an extension, its data and settings too when purge is set
+	// Uninstalls an extension, optionally deleting its data and settings when purge is true.
 	Remove(context.Context, *v1.RemoveRequest) (*v1.RemoveResponse, error)
-	// Checks that an extension's files are those it was installed with
+	// Verifies that an extension's files match its installed checksums.
 	Verify(context.Context, *v1.VerifyRequest) (*v1.VerifyResponse, error)
-	// Looks for newer files of every installed extension
+	// Checks for available updates across all installed extensions.
 	CheckUpdates(context.Context, *v1.CheckUpdatesRequest) (*v1.CheckUpdatesResponse, error)
-	// Stops an extension's code and starts it again
+	// Restarts a running extension process.
 	Restart(context.Context, *v1.RestartRequest) (*v1.RestartResponse, error)
-	// Widgets of the extensions of the profile that are on
+	// Lists widgets registered by enabled profile extensions.
 	Widgets(context.Context, *v1.WidgetsRequest) (*v1.WidgetsResponse, error)
-	// Opens a widget with what followed its command
+	// Opens a widget with an optional command argument.
 	OpenWidget(context.Context, *v1.OpenWidgetRequest) (*v1.OpenWidgetResponse, error)
-	// Hands a key to a modal widget
+	// Forwards a key press event to a modal widget.
 	PressWidget(context.Context, *v1.PressWidgetRequest) (*v1.PressWidgetResponse, error)
-	// Refreshes a widget that ticks
+	// Advances a periodic tick-based widget.
 	TickWidget(context.Context, *v1.TickWidgetRequest) (*v1.TickWidgetResponse, error)
-	// Lines of a widget at a size
+	// Renders a widget view at the given terminal dimensions.
 	RenderWidget(context.Context, *v1.RenderWidgetRequest) (*v1.RenderWidgetResponse, error)
-	// Color themes of the extensions of the profile that are on
+	// Lists color themes provided by enabled profile extensions.
 	Skins(context.Context, *v1.SkinsRequest) (*v1.SkinsResponse, error)
-	// The extensions of the profile as List reads them, at once and again each time how they stand changes: one turned on or off, installed,
-	// updated or removed, started, stopped or failing to start, what one registers, or an update found
+	// Streams initial extension state and subsequent updates whenever extensions are toggled, installed, updated, removed, or change runtime state.
 	Watch(context.Context, *v1.WatchRequest, ExtensionServiceWatchServerStream) error
-	// Reads a pack from a file of the server's computer or an https address and fetches what it names at its pins, saying what installing it
-	// does part by part before anything is installed
+	// Loads an extension pack from a local file or HTTPS URL, fetches pinned sources, and returns a per-item installation preview.
 	ShowPack(context.Context, *v1.ShowPackRequest) (*v1.PackReview, error)
-	// Installs a pack the user agreed to, each part by the rules of its own install
+	// Installs an approved extension pack.
 	InstallPack(context.Context, *v1.InstallPackRequest) (*v1.InstallPackResponse, error)
-	// Lets go of a pack the user turned down, with what its parts fetched
+	// Discards a pending pack review and its staged artifacts.
 	CancelPack(context.Context, *v1.CancelPackRequest) (*v1.CancelPackResponse, error)
-	// A pack of the profile's extensions at their pins, the settings of each that differ from their defaults and the skills of the hub
+	// Exports the profile's pinned extensions, non-default settings, and hub skills as a pack.
 	ExportPack(context.Context, *v1.ExportPackRequest) (*v1.ExportPackResponse, error)
-	// The packs the profile installed and what each brought
+	// Lists packs installed in the profile and the items each installed.
 	Packs(context.Context, *v1.PacksRequest) (*v1.PacksResponse, error)
-	// Forgets a pack the profile installed, and removes what only it brought when asked
+	// Removes a pack record and optionally uninstalls extensions and skills exclusive to that pack.
 	RemovePack(context.Context, *v1.RemovePackRequest) (*v1.RemovePackResponse, error)
-	// Checks an extension's folder or a pack's file of the server's computer against everything an install refuses or warns of, a trial run
-	// of an extension's code among it, for the user writing it
+	// Validates a local extension directory or pack file against install rules, including a trial load for extensions.
 	Validate(context.Context, *v1.ValidateRequest) (*v1.ValidateResponse, error)
-	// The extensions of the project a folder is in, as a session working there finds them, and what the user said of those of every project
+	// Lists project-local extensions for a directory and saved approval decisions across projects.
 	Projects(context.Context, *v1.ProjectsRequest) (*v1.ProjectsResponse, error)
-	// Allows an extension of a project, or keeps it off, for its files as they are now, after the user read what it may do
+	// Approves or denies a project extension for its current file state.
 	AllowProject(context.Context, *v1.ProjectExtensionRequest) (*v1.ProjectExtensionResponse, error)
-	// Turns an extension of a project the user allowed on or off
+	// Enables or disables an already approved project extension.
 	TurnProject(context.Context, *v1.TurnProjectRequest) (*v1.ProjectExtensionResponse, error)
-	// Forgets what the user said of an extension of a project, so a session working there asks again
+	// Clears the stored approval decision for a project extension so the next session prompts again.
 	ForgetProject(context.Context, *v1.ProjectExtensionRequest) (*v1.ProjectExtensionResponse, error)
-	// Sets a setting of an extension of a project, which is kept with what the user said of it
+	// Updates a setting for a project extension alongside its stored approval state.
 	SetProjectSetting(context.Context, *v1.SetProjectSettingRequest) (*v1.ProjectExtensionResponse, error)
 }
 

@@ -3,118 +3,117 @@ syntax = "proto3";
 package icebath.plugins.web.v1;
 
 service WebService {
-  // Web backends of a profile and how each of them stands
+  // Lists available web backends and their current configuration status for a profile.
   rpc List(ListRequest) returns (ListResponse);
-  // Chooses what a backend is used for and its plan, clearing what the choice replaces, and says what is in use for what now. No backend
-  // leaves every choice to Automatic
+  // Selects a backend and plan for web search/extract, clearing superseded selections, or resets to Automatic if backend is empty.
   rpc Choose(ChooseRequest) returns (ChooseResponse);
 }
 
-// One way of using a backend
+// Usage plan option for a web backend.
 message Plan {
   string title = 1;
-  // Price and needs in a few words, such as "free · no key"
+  // Short pricing and credential summary, such as "free · no key".
   string badge = 2;
   string description = 3;
-  // Plan it pins in web.provider_tier, free or paid, empty for none
+  // Tier value pinned in web.provider_tier ("free" or "paid"), or empty if none.
   string tier = 4;
-  // Setting of the key it asks for, empty when it asks for none
+  // Configuration key name for the required API key, or empty if none.
   string key = 5;
-  // What to ask for the key, and where to get one
+  // Input prompt for the API key and URL to obtain one.
   string prompt = 6;
   string link = 7;
-  // What a user gives before the plan works
+  // Prerequisite required from the user before this plan works.
   Needs needs = 8;
-  // Kind of provider whose sign-in the plan runs on, empty for none
+  // Provider kind used for sign-in authentication, or empty if none.
   string sign_in = 9;
 }
 
-// What a plan asks a person for
+// Prerequisite required to activate a plan.
 enum Needs {
   NEEDS_UNSPECIFIED = 0;
-  // Nothing: it answers as it is
+  // Ready to use without configuration.
   NEEDS_NOTHING = 1;
   NEEDS_API_KEY = 2;
-  // The address of a server of the user's own
+  // Base URL of a self-hosted server.
   NEEDS_ADDRESS = 3;
-  // A sign-in at a provider
+  // Provider account authentication.
   NEEDS_SIGN_IN = 4;
 }
 
 message Backend {
-  // As web.backend names it
+  // Backend identifier used in web.backend.
   string name = 1;
   string title = 2;
   string description = 3;
-  // Answers searches, reads pages
+  // Supported capabilities: web search and page extraction.
   bool search = 4;
   bool extract = 5;
-  // Set up: its key or address set, or chosen where choosing is enough
+  // Configured with a key/address or explicitly selected when no credential is needed.
   bool ready = 6;
-  // Can answer on a free plan now
+  // Currently available on a free plan.
   bool free = 7;
-  // Plan pinned in web.provider_tier: free, paid or auto
+  // Plan tier pinned in web.provider_tier: "free", "paid", or "auto".
   string tier = 8;
-  // Answers web_search, reads the pages of web_extract
+  // Indicates whether this backend currently handles web_search or web_extract.
   bool searching = 9;
   bool reading = 10;
-  // Takes turns with the other free backends answering, nothing being set up
+  // Participates in automatic free-backend rotation when nothing is explicitly configured.
   bool rotating = 11;
-  // Used only once chosen by name
+  // Used only when explicitly selected by name.
   bool explicit = 12;
-  // Settings a user sets to use it
+  // Configuration keys required to use this backend.
   repeated string settings = 13;
   repeated Plan plans = 14;
-  // How it stands in the state words, such as In use, Ready, Free or Needs an API key
+  // Human-readable status label, such as "In use", "Ready", "Free", or "Needs an API key".
   string state = 15;
-  // Can answer as it is: set up, or free
+  // Indicates whether the backend is ready to serve requests (configured or free).
   bool usable = 16;
-  // Key of the section of its own settings, empty when it has none
+  // Settings section key for backend-specific options, or empty if none.
   string section = 17;
 }
 
 message ListRequest {
-  // Profile to read, the one in use when empty
+  // Target profile name; defaults to the active profile if empty.
   string profile = 1;
 }
 
 message ListResponse {
   repeated Backend backends = 1;
-  // Backend chosen in web.backend, web.search_backend and web.extract_backend, empty for none
+  // Explicitly selected backend IDs from web.backend, web.search_backend, and web.extract_backend, or empty if unset.
   string backend = 2;
   string search_backend = 3;
   string extract_backend = 4;
-  // Whether web_search and web_extract are offered
+  // Indicates whether web_search and web_extract tools are available.
   bool available = 5;
-  // Whether free plans may answer
+  // Indicates whether free plans are permitted.
   bool free = 6;
-  // Plans pinned per backend in web.provider_tier
+  // Per-backend pinned tiers from web.provider_tier.
   map<string, string> tiers = 7;
-  // What answers searches and reads pages now, a sentence
+  // One-sentence summary of which backends currently serve search and page extraction.
   string serving = 8;
 }
 
-// What a backend is chosen for
+// Target capability scope for a backend selection.
 enum Use {
-  // Left as it is, when only the plan changes
+  // Keeps the current usage scope unchanged (used when updating only the plan).
   USE_UNSPECIFIED = 0;
-  // Searches and pages
+  // Both web search and page extraction.
   USE_BOTH = 1;
   USE_SEARCH = 2;
   USE_PAGES = 3;
 }
 
 message ChooseRequest {
-  // Profile to change, the one in use when empty
+  // Target profile name; defaults to the active profile if empty.
   string profile = 1;
-  // Backend chosen, empty for Automatic
+  // Selected backend ID, or empty to reset to Automatic.
   string backend = 2;
   Use use = 3;
-  // Plan of the backend: free, paid or auto. Empty leaves it as it is
+  // Target plan ("free", "paid", or "auto"), or empty to leave unchanged.
   string plan = 4;
 }
 
 message ChooseResponse {
-  // What is in use for what now, one sentence
+  // One-sentence summary of the active backend assignments.
   string note = 1;
 }

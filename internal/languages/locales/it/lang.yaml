@@ -1,10 +1,9 @@
-# Italian words of pkg/lang: what a catalog that does not read says, and the forms of numbers, lengths of time, sizes, lists and dates
-"The catalog is not YAML that reads: %w": "Il catalogo non è un YAML leggibile: %w"
-"A catalog is one mapping of texts to their words, and line %d holds something else.": "Un catalogo associa a ogni testo le sue parole, e la riga %d contiene altro."
-"%q is in the catalog twice, the second time on line %d.": "%q compare due volte nel catalogo, la seconda alla riga %d."
-"Line %d gives %q a form named %q, and a plural has only zero, one, two, few, many and other, each with its words.": "La riga %d dà a %q una forma chiamata %q, e un plurale ha solo zero, one, two, few, many e other, ciascuna con le sue parole."
-"%q on line %d has no words for other, which every plural needs.": "%q alla riga %d non ha parole per other, che serve a ogni plurale."
-"%q on line %d holds neither words nor the forms of a plural.": "%q alla riga %d non contiene né parole né forme di un plurale."
+"The catalog is not valid YAML: %w": "Il catalogo non è YAML valido: %w"
+"A catalog must be a YAML mapping, but line %d is not.": "Un catalogo deve essere una mappa YAML, ma la riga %d non lo è."
+"Duplicate catalog key %q on line %d.": "Chiave del catalogo %q duplicata alla riga %d."
+"Line %d gives entry %q invalid plural form %q. Valid forms are zero, one, two, few, many, and other.": "La riga %d assegna alla voce %q la forma plurale non valida %q. Le forme valide sono zero, one, two, few, many e other."
+"Plural entry %q on line %d is missing the required 'other' form.": "Alla voce plurale %q alla riga %d manca la forma obbligatoria 'other'."
+"Entry %q on line %d must be a string or a plural-form mapping.": "La voce %q alla riga %d deve essere una stringa o una mappa di forme plurali."
 "%s day ⟨plural⟩ %s days":
   one: "%s giorno"
   other: "%s giorni"
@@ -30,7 +29,7 @@
 "%s GB": "%s GB"
 "%s TB": "%s TB"
 "%s more ⟨plural⟩ %s more":
-  one: "altro %s"
+  one: "%s altro"
   other: "altri %s"
 "%[1]s, %[2]s ⟨list⟩": "%[1]s, %[2]s"
 "%[1]s or %[2]s ⟨list⟩": "%[1]s o %[2]s"

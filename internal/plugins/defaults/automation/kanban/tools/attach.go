@@ -28,21 +28,20 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most redirects a download of kanban_attach_url follows, the longest a hop of it may go with the server sending nothing, and the longest
-// the whole download may take, so a server that sends a little now and then never holds the call for good
+// Redirect limit, per-hop idle timeout, and total download timeout for kanban_attach_url.
 const (
 	redirects  = 5
 	hopIdle    = 30 * time.Second
 	fetchLimit = 10 * time.Minute
 )
 
-// Why a download that went on past fetchLimit was stopped
+// Error returned when a download exceeds fetchLimit.
 var errSlow = fmt.Errorf("the download took longer than %d minutes", int(fetchLimit.Minutes()))
 
-// Names of a board's file and of the two files beside it that SQLite keeps while it is open
+// SQLite files for a board database that must not be read or written directly by other plugins.
 var boardFiles = []string{"kanban.db", "kanban.db-wal", "kanban.db-shm"}
 
-// Keeps the bytes a call hands over inline, as base64, as an attachment of the task
+// attach decodes base64 file bytes and stores them as a task attachment.
 func (r registrant) attach(ctx context.Context, c *call) (string, error) {
 	id, err := c.task(noTask)
 	if err != nil {
@@ -64,7 +63,7 @@ func (r registrant) attach(ctx context.Context, c *call) (string, error) {
 		return "", err
 	}
 	if err != nil {
-		log.Debug().Str("task", id).Err(err).Msg("The content of an attachment is not base64")
+		log.Debug().Str("task", id).Err(err).Msg("Invalid base64 in attachment payload")
 		return "", refused("content_base64 is not valid base64")
 	}
 	if len(data) > board.AttachmentLimit {
@@ -77,8 +76,7 @@ func (r registrant) attach(ctx context.Context, c *call) (string, error) {
 	return keep(ctx, c, store, id, name, c.text("content_type"), data)
 }
 
-// Bytes of base64 text written loosely: either alphabet, space anywhere, padding left out, in excess or closing a quantum so texts joined
-// end to end read as one. Text that holds more than AttachmentLimit is refused before it is decoded
+// decoded decodes standard or URL-safe base64 ignoring whitespace and padding, rejecting inputs larger than AttachmentLimit before decoding.
 func decoded(text string) ([]byte, error) {
 	clean := strings.Map(func(r rune) rune {
 		switch {
@@ -105,8 +103,7 @@ func decoded(text string) ([]byte, error) {
 	return out, nil
 }
 
-// Downloads the file a link serves and keeps it as an attachment of the task, under the name given, otherwise the title, otherwise the last
-// part of the link's path
+// attachURL downloads a file over HTTP(S) and stores it as a task attachment.
 func (r registrant) attachURL(ctx context.Context, c *call) (string, error) {
 	id, err := c.task(noTask)
 	if err != nil {
@@ -140,7 +137,7 @@ func (r registrant) attachURL(ctx context.Context, c *call) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	// A task that is not on the board is told before the download, which may take long, rather than after it
+	// Verify the task exists before starting a potentially slow download.
 	if _, err := store.Task(ctx, id); err != nil {
 		return "", absent(err, id)
 	}
@@ -155,7 +152,7 @@ func (r registrant) attachURL(ctx context.Context, c *call) (string, error) {
 	return keep(ctx, c, store, id, name, kind, data)
 }
 
-// Keeps the bytes as an attachment of the task on the board, the caller's profile its uploader
+// keep writes attachment bytes to the board store under the caller's profile.
 func keep(ctx context.Context, c *call, store *board.Store, id, name, kind string, data []byte) (string, error) {
 	kept, err := store.Attach(ctx, id, name, kind, bytes.NewReader(data), c.actor)
 	if err != nil {
@@ -164,9 +161,7 @@ func keep(ctx context.Context, c *call, store *board.Store, id, name, kind strin
 	return succeeded(field{"task_id", id}, field{"attachment_id", kept.ID}, field{"size", kept.Size}), nil
 }
 
-// The file the link serves and the type the server gives it, at most AttachmentLimit within fetchLimit: redirects followed by hand, the
-// address of each hop checked against private and internal addresses first, every connection checked again as it is made. A refusal the
-// model reads for anything that stops it
+// download fetches up to AttachmentLimit bytes from address within fetchLimit, checking SSRF rules on each redirect hop.
 func download(ctx context.Context, cfg *config.Config, address string) ([]byte, string, error) {
 	ctx, cancel := context.WithTimeoutCause(ctx, fetchLimit, errSlow)
 	defer cancel()
@@ -180,9 +175,9 @@ func download(ctx context.Context, cfg *config.Config, address string) ([]byte, 
 		}
 		switch scheme := strings.ToLower(parsed.Scheme); {
 		case scheme == "":
-			return nil, "", refused("kanban_attach_url: the URL has no scheme, and only http/https are allowed")
+			return nil, "", refused("kanban_attach_url: missing URL scheme; only http and https are allowed")
 		case scheme != "http" && scheme != "https":
-			return nil, "", refused(fmt.Sprintf("kanban_attach_url: unsupported URL scheme %s, only http/https are allowed", scheme))
+			return nil, "", refused(fmt.Sprintf("kanban_attach_url: unsupported URL scheme %s; only http and https are allowed", scheme))
 		case !web.SafeURL(cfg, current):
 			return nil, "", refused("kanban_attach_url: URL blocked by SSRF protection (private/internal address): " + current)
 		}
@@ -194,8 +189,8 @@ func download(ctx context.Context, cfg *config.Config, address string) ([]byte, 
 			if _, plain := errors.AsType[refused](err); plain {
 				return nil, "", err
 			}
-			// The host alone is logged, as the rest of a link may carry a key
-			log.Warn().Str("host", parsed.Host).Err(err).Msg("A linked file could not be downloaded for a task")
+			// Log only the host because the URL path or query may contain credentials.
+			log.Warn().Str("host", parsed.Host).Err(err).Msg("Failed to download linked attachment for task")
 			return nil, "", refused(fmt.Sprintf("kanban_attach_url: failed to fetch %s: %s", address, err.Error()))
 		}
 		if next == "" {
@@ -206,8 +201,7 @@ func download(ctx context.Context, cfg *config.Config, address string) ([]byte, 
 	return nil, "", refused("kanban_attach_url: too many redirects fetching " + address)
 }
 
-// One request of a download: the body and the type the server gives it, or the address a redirect points at. Each phase may go 30 seconds
-// with the server sending nothing. An error that is no refusal says in plain words why the hop failed
+// hop performs a single HTTP GET request with per-read idle timeouts, returning either body bytes and MIME type or a redirect target.
 func hop(ctx context.Context, client *http.Client, address string) ([]byte, string, string, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -220,7 +214,7 @@ func hop(ctx context.Context, client *http.Client, address string) ([]byte, stri
 	why := func(err error) error {
 		switch {
 		case idle.Load():
-			return fmt.Errorf("the server sent nothing for %d seconds", int(hopIdle.Seconds()))
+			return fmt.Errorf("the server sent no data for %d seconds", int(hopIdle.Seconds()))
 		case errors.Is(context.Cause(ctx), errSlow):
 			return errSlow
 		}
@@ -255,14 +249,14 @@ func hop(ctx context.Context, client *http.Client, address string) ([]byte, stri
 		}
 	}
 	if response.StatusCode < 200 || response.StatusCode > 299 {
-		answer := "the server answered " + cmp.Or(response.Status, fmt.Sprintf("%d %s", response.StatusCode,
+		answer := "server returned HTTP " + cmp.Or(response.Status, fmt.Sprintf("%d %s", response.StatusCode,
 			http.StatusText(response.StatusCode)))
 		if response.StatusCode >= 300 && response.StatusCode <= 399 {
 			answer += " without a Location header"
 		}
 		return nil, "", "", errors.New(answer)
 	}
-	// A body the server says is larger than an attachment holds is refused before any of it is read
+	// Reject oversized payloads early when Content-Length is provided.
 	if response.ContentLength > board.AttachmentLimit {
 		return nil, "", "", refused(fmt.Sprintf("kanban_attach_url: attachment exceeds %d MB limit", board.AttachmentLimit>>20))
 	}
@@ -286,11 +280,10 @@ func hop(ctx context.Context, client *http.Client, address string) ([]byte, stri
 	return data, strings.TrimSpace(served), "", nil
 }
 
-// Why a hop could not reach the server or read its answer, in plain words: a name that does not resolve, what the system said, otherwise
-// the error itself
+// unreached extracts a concise DNS, errno, or underlying transport error from a failed HTTP call.
 func unreached(err error) error {
 	if dns, ok := errors.AsType[*net.DNSError](err); ok {
-		return errors.New("the host name " + dns.Name + " does not resolve")
+		return errors.New("host name " + dns.Name + " failed to resolve")
 	}
 	if errno, ok := errors.AsType[syscall.Errno](err); ok {
 		return errors.New(errno.Error())
@@ -301,7 +294,7 @@ func unreached(err error) error {
 	return err
 }
 
-// The files kept with a task, each as kanban_attachments lists it
+// attachments lists stored attachments for a task.
 func (r registrant) attachments(ctx context.Context, c *call) (string, error) {
 	id, err := c.task(noTask)
 	if err != nil {
@@ -321,7 +314,7 @@ func (r registrant) attachments(ctx context.Context, c *call) (string, error) {
 	return succeeded(field{"task_id", id}, field{"attachments", files(kept)}), nil
 }
 
-// Attachments as a result lists them
+// files formats stored attachments into ordered JSON output entries.
 func files(kept []board.Attachment) []ordered {
 	out := make([]ordered, len(kept))
 	for i, attachment := range kept {
@@ -332,25 +325,24 @@ func files(kept []board.Attachment) []ordered {
 	return out
 }
 
-// Refusal of a write to a board's file by a tool of another plugin, which only the kanban tools and /kanban change
+// Unwritable blocks direct writes to board SQLite files from other tool plugins.
 func (r registrant) Unwritable(cfg *config.Config, path string) string {
 	return r.guarded(cfg, path)
 }
 
-// Refusal of a read of a board's file by a tool of another plugin, which only the kanban tools and /kanban read
+// Unreadable blocks direct reads of board SQLite files from other tool plugins.
 func (r registrant) Unreadable(cfg *config.Config, path string) string {
 	return r.guarded(cfg, path)
 }
 
-// Refusal of a path that is the file of a board, or one of the two SQLite keeps beside it, in the folder of a board under the folder of
-// the boards in use or the one the settings name, links followed and names compared as a file system that ignores case compares them;
-// empty for any other path, such as a file of that name a worker makes in its workspace, which lies in the board's folder too
+// guarded checks whether path resolves to a board's kanban.db (or WAL/SHM sidecar) directly under the boards root.
+// Files of the same name inside task scratch workspaces are permitted.
 func (r registrant) guarded(cfg *config.Config, path string) string {
 	place := fsx.ExpandHome(strings.TrimSpace(path))
 	if abs, err := filepath.Abs(place); err == nil {
 		place = abs
 	}
-	// A file SQLite has not made yet, such as its log while the board is closed, is reached through the links of its folder
+	// Resolve parent symlinks so not-yet-created WAL/SHM files are also caught.
 	places := []string{place, fsx.Resolved(place)}
 	var roots []string
 	for _, root := range []string{filepath.Dir(r.boards.Folder(board.Default)), filepath.Join(board.Home(cfg), "boards")} {
@@ -367,7 +359,7 @@ func (r registrant) guarded(cfg *config.Config, path string) string {
 		if !slices.ContainsFunc(boardFiles, func(file string) bool { return strings.EqualFold(file, name) }) {
 			continue
 		}
-		// The file of a board lies right in the board's folder, boards/<slug>/kanban.db
+		// Board databases live directly at boards/<slug>/kanban.db.
 		above := filepath.Dir(filepath.Dir(candidate))
 		for _, root := range roots {
 			if strings.EqualFold(above, root) {

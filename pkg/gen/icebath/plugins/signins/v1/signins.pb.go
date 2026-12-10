@@ -24,7 +24,7 @@ const (
 
 type MethodsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile whose extensions bring them, the terminal's when empty
+	// Target profile name; defaults to the terminal's active profile when empty.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -111,8 +111,7 @@ func (x *MethodsResponse) GetMethods() []*Method {
 	return nil
 }
 
-// A way to sign in an extension brings: the extension, its name there, what a user calls it and what it is, and the kinds of provider
-// whose accounts it signs in
+// Sign-in method exposed by an extension and the provider types it supports.
 type Method struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Extension     string                 `protobuf:"bytes,1,opt,name=extension,proto3" json:"extension,omitempty"`
@@ -194,10 +193,10 @@ type StartRequest struct {
 	Profile   string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Extension string                 `protobuf:"bytes,2,opt,name=extension,proto3" json:"extension,omitempty"`
 	Method    string                 `protobuf:"bytes,3,opt,name=method,proto3" json:"method,omitempty"`
-	// Kind of provider the account is of, and the provider's settings by their names below it
+	// Target provider type and provider settings keyed by setting name.
 	Provider string            `protobuf:"bytes,4,opt,name=provider,proto3" json:"provider,omitempty"`
 	Settings map[string]string `protobuf:"bytes,5,rep,name=settings,proto3" json:"settings,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	// The user is on another computer than the server, so a browser there can't reach it
+	// True when the user's browser runs on a remote host that cannot reach the server directly.
 	Remote        bool `protobuf:"varint,6,opt,name=remote,proto3" json:"remote,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -275,26 +274,26 @@ func (x *StartRequest) GetRemote() bool {
 	return false
 }
 
-// One step of a sign-in
+// Single step event in a sign-in flow.
 type Step struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What the answers and the stop of the sign-in name it by
+	// Sign-in flow ID referenced by Answer and Cancel.
 	Id  string   `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Say []string `protobuf:"bytes,2,rep,name=say,proto3" json:"say,omitempty"`
-	// Address to open and the code to type there
+	// Verification URL and optional user code.
 	Link string `protobuf:"bytes,3,opt,name=link,proto3" json:"link,omitempty"`
 	Code string `protobuf:"bytes,4,opt,name=code,proto3" json:"code,omitempty"`
-	// Question for the user, a secret one masked
+	// Prompt text for the user; input is masked when secret is true.
 	Ask    string `protobuf:"bytes,5,opt,name=ask,proto3" json:"ask,omitempty"`
 	Secret bool   `protobuf:"varint,6,opt,name=secret,proto3" json:"secret,omitempty"`
-	// Address the server waits for the browser at, which a person whose browser can't reach it pastes the address it ended on in place of
+	// Local callback URL expected by the server; remote users paste the final browser URL instead.
 	Redirect string `protobuf:"bytes,7,opt,name=redirect,proto3" json:"redirect,omitempty"`
-	// The sign-in ended: what the account keeps and who signed in, or why it failed
+	// Completion state, stored account fields, signed-in identity, or failure reason.
 	Done     bool             `protobuf:"varint,8,opt,name=done,proto3" json:"done,omitempty"`
 	Error    string           `protobuf:"bytes,9,opt,name=error,proto3" json:"error,omitempty"`
 	Fields   *structpb.Struct `protobuf:"bytes,10,opt,name=fields,proto3" json:"fields,omitempty"`
 	Identity string           `protobuf:"bytes,11,opt,name=identity,proto3" json:"identity,omitempty"`
-	// Number of the question asked, which its answer names, so an answer to one no longer asked is let go of
+	// Sequence number of the current prompt so stale answers can be discarded.
 	Question      int32 `protobuf:"varint,12,opt,name=question,proto3" json:"question,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -418,11 +417,11 @@ type AnswerRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Id      string                 `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
-	// What the question asked for
+	// User's text answer to the prompt.
 	Text string `protobuf:"bytes,3,opt,name=text,proto3" json:"text,omitempty"`
-	// The address the browser ended on
+	// Final redirect URL pasted by a remote user.
 	Pasted string `protobuf:"bytes,4,opt,name=pasted,proto3" json:"pasted,omitempty"`
-	// Number of the question answered
+	// Sequence number of the prompt being answered.
 	Question      int32 `protobuf:"varint,5,opt,name=question,proto3" json:"question,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

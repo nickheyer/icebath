@@ -25,17 +25,15 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Mark before what the owner of an account kept for the agent typed on its phone, so the agent tells it from what the user wrote
-const ownerMark = "[The owner of the account wrote this] "
+// Prefix added to owner phone messages forwarded to the agent in bot mode.
+const ownerMark = "[Sent by account owner] "
 
-// Words for the file a message answered holds, by its kind, where it says nothing itself
+// Descriptions for quoted media attachments that have no text or filename.
 var sentKinds = map[string]string{gateway.Image: "sent an image", gateway.Video: "sent a video", gateway.Animation: "sent a GIF",
 	gateway.Audio: "sent an audio file", gateway.Voice: "sent a voice message", gateway.Document: "sent a document",
 	gateway.Sticker: "sent a sticker"}
 
-// Hands a message to the host. On an account of the agent's own what anyone else writes is taken, with what its owner types on its
-// phone where the profile asks for that, and on the user's own account what they write in the chat with themselves. What the device
-// sent itself never comes back
+// arrived processes an incoming WhatsApp message event, skipping echoes, broadcasts, and disallowed modes.
 func (d *device) arrived(e *events.Message) {
 	info, m := e.Info, unwrapped(e.Message)
 	if m == nil || info.Chat.Server == types.BroadcastServer || info.Chat.Server == types.NewsletterServer {
@@ -48,15 +46,14 @@ func (d *device) arrived(e *events.Message) {
 	if echo || !owner && !d.answered(info) {
 		return
 	}
-	// Who wrote the message, which names it with its own id, and the user it is handed under
+	// Resolve the message author and routing sender.
 	writer := info.Sender.ToNonAD()
 	sender, alternate := writer, info.SenderAlt.ToNonAD()
 	if owner {
-		// What the owner types goes to the session of the user they write to, whose chat it is
+		// Route owner messages from the phone to the recipient's direct chat session.
 		sender, alternate = info.Chat.ToNonAD(), info.RecipientAlt.ToNonAD()
 	}
-	// A person WhatsApp names by an id of its own is known by their phone number where WhatsApp told it, with the message or before, so
-	// the rules and the chats of the profile find them by the number they know
+	// Resolve WhatsApp LIDs to phone numbers when available so access rules and chat lookup match.
 	number := d.number(sender, alternate)
 	name := info.PushName
 	if owner {
@@ -69,7 +66,7 @@ func (d *device) arrived(e *events.Message) {
 	} else if info.Chat.Server == types.HiddenUserServer && number.User != "" && info.Chat.User == sender.User {
 		place.ID = number.String()
 	}
-	// The owner's words reach the agent only in a chat with someone the profile lets in, and nothing of the owner but their words does
+	// Forward owner phone messages only in allowed direct chats (excluding polls and reactions).
 	if owner && (!d.link.Lets(place, from) || m.GetPollUpdateMessage() != nil || m.GetReactionMessage() != nil ||
 		m.GetEncReactionMessage() != nil) {
 		return
@@ -83,8 +80,7 @@ func (d *device) arrived(e *events.Message) {
 		return
 	}
 	id, key, edited := messageID(info.ID, writer), info.ID, false
-	// Word of a message sent earlier names that message: one taken back is gone, and one its writer changed comes as it stands now
-	// under the id it had
+	// Handle message revocations and edits by updating or withdrawing the original message ID.
 	if change := m.GetProtocolMessage(); change != nil {
 		target := types.MessageID(change.GetKey().GetID())
 		switch change.GetType() {
@@ -92,7 +88,7 @@ func (d *device) arrived(e *events.Message) {
 			if target == "" {
 				return
 			}
-			// In a group someone who looks after it may take out what another member wrote, who is then named beside the message
+			// Group admins may revoke another member's message; Participant identifies the author.
 			author := writer
 			if named, err := types.ParseJID(change.GetKey().GetParticipant()); err == nil && !named.IsEmpty() {
 				author = named.ToNonAD()
@@ -119,12 +115,12 @@ func (d *device) arrived(e *events.Message) {
 			out.Mentioned = true
 		}
 	}
-	// The account's number written in the text names it as well, as WhatsApp writes a mention of it, and is no part of what is asked
+	// Plain phone-number mentions in text also count as mentioning the account and are stripped from the prompt.
 	names := d.names()
 	for _, name := range names {
 		out.Mentioned = out.Mentioned || writes(out.Text, name)
 	}
-	// In the chat with themselves, a message under the heading of answers is one of the agent's that came back, not the user's
+	// Ignore self-chat messages prefixed with the agent reply heading so bot replies do not loop.
 	if above := heading(d.link.Config); above != "" && strings.HasPrefix(strings.TrimSpace(out.Text), above) {
 		return
 	}
@@ -144,7 +140,7 @@ func (d *device) arrived(e *events.Message) {
 	}
 	d.mu.Lock()
 	kept := d.store(key, info, m)
-	// What the user wrote is marked as read once an answer is written in the chat, where the profile asks for that
+	// Queue unread incoming messages to be marked read/played when typing begins.
 	if !edited && !info.IsFromMe && d.link.Config.GetBool(whatsappconfig.ReadReceipts) {
 		unread := append(d.unread[place.ID], kept)
 		d.unread[place.ID] = unread[max(0, len(unread)-unreadKept):]
@@ -153,8 +149,7 @@ func (d *device) arrived(e *events.Message) {
 	d.link.Receive(out)
 }
 
-// Remembers a message that arrived under its own id, the lock held. A message changed after it was remembered keeps where it came from,
-// and the file it carried where the change carries none
+// store caches an incoming message by ID, preserving sender metadata and media on edits without media. Caller must hold d.mu.
 func (d *device) store(id types.MessageID, info types.MessageInfo, m *waE2E.Message) *held {
 	kept := &held{info: info, message: m}
 	if old := d.messages[id]; old != nil {
@@ -170,8 +165,7 @@ func (d *device) store(id types.MessageID, info types.MessageInfo, m *waE2E.Mess
 	return kept
 }
 
-// The message inside the wrappings WhatsApp may put around one, such as around a message that disappears, one that is seen once or one
-// hidden until it is tapped
+// unwrapped extracts the inner message from ephemeral, view-once, or spoiler wrappers.
 func unwrapped(m *waE2E.Message) *waE2E.Message {
 	m = (&events.Message{RawMessage: m}).UnwrapRaw().Message
 	if hidden := m.GetSpoilerMessage().GetMessage(); hidden != nil {
@@ -180,8 +174,7 @@ func unwrapped(m *waE2E.Message) *waE2E.Message {
 	return m
 }
 
-// A user as the host knows them: by their phone number where it is known, otherwise by the id WhatsApp gave them, with every other id they
-// go by among their aliases
+// person builds a gateway.Person using the phone number as ID when known, falling back to the WhatsApp JID.
 func person(sender, number types.JID, name string) gateway.Person {
 	from := gateway.Person{ID: strs.Filled(number.User, sender.User), Name: strs.Filled(name, number.User, sender.User),
 		Aliases: []string{sender.String()}}
@@ -194,8 +187,7 @@ func person(sender, number types.JID, name string) gateway.Person {
 	return from
 }
 
-// What a message says as the agent reads it: its text or the caption of its file, a line for what holds no text of its own, such as a
-// place, a contact or a poll, and for what a business sent, its text with the choices it offers. Empty for a message that says nothing
+// said extracts readable text from a WhatsApp message, including captions, locations, contacts, polls, and interactive payloads.
 func said(m *waE2E.Message) string {
 	switch {
 	case m.GetConversation() != "":
@@ -236,7 +228,7 @@ func said(m *waE2E.Message) string {
 		return listed(m.GetListMessage())
 	case m.GetInteractiveMessage() != nil:
 		return interactive(m.GetInteractiveMessage())
-	// A choice a user picked under what a business sent says what they picked
+	// Interactive replies from business messages carry the selected option text or ID.
 	case m.GetButtonsResponseMessage() != nil:
 		return strs.Filled(m.GetButtonsResponseMessage().GetSelectedDisplayText(), m.GetButtonsResponseMessage().GetSelectedButtonID())
 	case m.GetListResponseMessage() != nil:
@@ -250,7 +242,7 @@ func said(m *waE2E.Message) string {
 	return ""
 }
 
-// The poll a message starts, of whichever version of polls WhatsApp sent, nil for none
+// pollOf returns the poll creation message from any supported WhatsApp poll version.
 func pollOf(m *waE2E.Message) *waE2E.PollCreationMessage {
 	for _, poll := range []*waE2E.PollCreationMessage{m.GetPollCreationMessage(), m.GetPollCreationMessageV2(), m.GetPollCreationMessageV3(),
 		m.GetPollCreationMessageV5(), m.GetPollCreationMessageV6()} {
@@ -264,7 +256,7 @@ func pollOf(m *waE2E.Message) *waE2E.PollCreationMessage {
 	return nil
 }
 
-// A poll a user started, as a line the agent reads with its question and its choices
+// polled formats a poll creation message into a readable summary for the agent.
 func polled(poll *waE2E.PollCreationMessage) string {
 	var choices []string
 	for _, option := range poll.GetOptions() {
@@ -272,17 +264,17 @@ func polled(poll *waE2E.PollCreationMessage) string {
 			choices = append(choices, name)
 		}
 	}
-	line := fmt.Sprintf("[The user started the poll %q", strs.Filled(poll.GetName(), "with no question"))
+	line := fmt.Sprintf("[Poll %q", strs.Filled(poll.GetName(), "untitled"))
 	if len(choices) > 0 {
-		line += " with the choices " + strs.And(choices)
+		line += " with options " + strs.And(choices)
 	}
 	if most := int(poll.GetSelectableOptionsCount()); most > 1 {
-		line += fmt.Sprintf(", up to %d of them picked", most)
+		line += fmt.Sprintf(", select up to %d", most)
 	}
 	return line + "]"
 }
 
-// What a business sent with choices under it, as the agent reads it: its lines that say something, then the choices it offers
+// offered joins non-empty message lines with an optional summary of interactive choices.
 func offered(lines []string, choices []string) string {
 	var kept []string
 	for _, line := range lines {
@@ -291,12 +283,12 @@ func offered(lines []string, choices []string) string {
 		}
 	}
 	if len(choices) > 0 {
-		kept = append(kept, "[The message offers the choices "+strs.And(choices)+"]")
+		kept = append(kept, "[Options: "+strs.And(choices)+"]")
 	}
 	return strings.Join(kept, "\n")
 }
 
-// A choice of a business's message as the agent reads it: its words, with the address it opens or the number it calls
+// choice formats an interactive button label together with its target URL or phone number.
 func choice(label, opens string) string {
 	label, opens = strings.TrimSpace(label), strings.TrimSpace(opens)
 	if opens == "" || opens == label {
@@ -305,7 +297,7 @@ func choice(label, opens string) string {
 	return strs.Filled(label, opens) + " (" + opens + ")"
 }
 
-// What a business sent with buttons under it
+// buttoned formats a legacy WhatsApp ButtonsMessage into text and options.
 func buttoned(message *waE2E.ButtonsMessage) string {
 	var choices []string
 	for _, button := range message.GetButtons() {
@@ -316,7 +308,7 @@ func buttoned(message *waE2E.ButtonsMessage) string {
 	return offered([]string{message.GetText(), message.GetContentText(), message.GetFooterText()}, choices)
 }
 
-// What a business sent from one of its templates, with the buttons under it
+// templated formats a WhatsApp TemplateMessage into text and action buttons.
 func templated(message *waE2E.TemplateMessage) string {
 	if hydrated := message.GetHydratedTemplate(); hydrated != nil {
 		var choices []string
@@ -336,7 +328,7 @@ func templated(message *waE2E.TemplateMessage) string {
 	return interactive(message.GetInteractiveMessageTemplate())
 }
 
-// What a business sent with a list of choices that opens under it
+// listed formats a WhatsApp ListMessage into text and selectable rows.
 func listed(message *waE2E.ListMessage) string {
 	var choices []string
 	for _, section := range message.GetSections() {
@@ -356,8 +348,7 @@ func listed(message *waE2E.ListMessage) string {
 	return offered([]string{message.GetTitle(), message.GetDescription(), message.GetFooterText()}, choices)
 }
 
-// What a business sent with the buttons of its newer messages under it, each button saying what it shows and what it opens in its own
-// words
+// interactive formats a WhatsApp InteractiveMessage into text and native flow buttons.
 func interactive(message *waE2E.InteractiveMessage) string {
 	var choices []string
 	for _, button := range message.GetNativeFlowMessage().GetButtons() {
@@ -377,8 +368,7 @@ func interactive(message *waE2E.InteractiveMessage) string {
 	return offered([]string{head.GetTitle(), head.GetSubtitle(), message.GetBody().GetText(), message.GetFooter().GetText()}, choices)
 }
 
-// The part of a message that holds its file, with the kind of file it is, nil for a message that carries none: what a user sent, or
-// the image, video or document at the head of what a business sent
+// media extracts the downloadable attachment and gateway media kind from a message or interactive header.
 func media(m *waE2E.Message) (whatsmeow.DownloadableMessage, string) {
 	switch {
 	case m.GetImageMessage() != nil:
@@ -423,7 +413,7 @@ func media(m *waE2E.Message) (whatsmeow.DownloadableMessage, string) {
 	return nil, ""
 }
 
-// The file a message carries as the host takes it, by the id the host fetches its bytes with. nil for a message that carries none
+// fileOf builds a gateway.File descriptor from a message's downloadable media attachment.
 func fileOf(m *waE2E.Message, id string) *gateway.File {
 	part, kind := media(m)
 	if part == nil {
@@ -452,7 +442,7 @@ func fileOf(m *waE2E.Message, id string) *gateway.File {
 	return file
 }
 
-// What a message says of its place in the chat, whatever kind of message it is: whom it names and the message it answers. nil for none
+// contextOf returns the first ContextInfo found on a message, containing mentions and quote metadata.
 func contextOf(m *waE2E.Message) *waE2E.ContextInfo {
 	if m == nil {
 		return nil
@@ -471,7 +461,7 @@ func contextOf(m *waE2E.Message) *waE2E.ContextInfo {
 	return found
 }
 
-// The field of a part of a message that tells whom the part names and what it answers, nil for a part that tells neither
+// contextField returns the contextInfo field descriptor on a message part if present.
 func contextField(part protoreflect.Message) protoreflect.FieldDescriptor {
 	about := part.Descriptor().Fields().ByName("contextInfo")
 	if about == nil || about.Kind() != protoreflect.MessageKind || !part.Has(about) {
@@ -480,13 +470,12 @@ func contextField(part protoreflect.Message) protoreflect.FieldDescriptor {
 	return about
 }
 
-// Whether the text holds the number, not as part of a longer one, as a user writes a number to call whoever has it
+// writes reports whether text contains number as a standalone digit sequence.
 func writes(text, number string) bool {
 	return number != "" && regexp.MustCompile(`(^|\D)`+regexp.QuoteMeta(number)+`(\D|$)`).MatchString(text)
 }
 
-// The text without the at signs and the numbers that call the account, each with the commas, colons and dashes and the space after it;
-// the text as it is when nothing else remains
+// uncalled strips @mention tokens matching names from text unless nothing else remains.
 func uncalled(text string, names []string) string {
 	cut := text
 	for _, name := range names {
@@ -498,8 +487,7 @@ func uncalled(text string, names []string) string {
 	return text
 }
 
-// The message one answers, as far as WhatsApp sent it along: who wrote it, what it says or what kind of file it holds, and whether the
-// agent wrote it. With the file it holds, which the device keeps for the host to fetch, nil for none
+// quoted resolves the quoted message metadata and optional media attachment from ContextInfo, caching media if not already cached.
 func (d *device) quoted(info types.MessageInfo, about *waE2E.ContextInfo) (*gateway.Quote, *gateway.File) {
 	stanza := types.MessageID(about.GetStanzaID())
 	author, _ := types.ParseJID(about.GetParticipant())
@@ -515,20 +503,19 @@ func (d *device) quoted(info types.MessageInfo, about *waE2E.ContextInfo) (*gate
 	name := ""
 	if kept != nil {
 		author, name = kept.info.Sender.ToNonAD(), kept.info.PushName
-		// The message as it arrived or was sent holds what is needed to fetch its file, which the copy in the answer may lack
+		// Prefer the cached original message for media fetching, since quoted copies often lack download metadata.
 		if part, _ := media(remembered); part != nil {
 			message = remembered
 		}
 	}
-	// On the user's own account their notes are the account's as much as the agent's answers, so only what the device sent, or what
-	// stands under the heading of answers, is the agent's
+	// In self-chat mode, distinguish agent replies (prefixed by heading) from the user's own notes.
 	own := kept != nil && kept.posted
 	if !own && d.mine(author) {
 		above := heading(d.link.Config)
 		own = d.link.Config.GetString(whatsappconfig.Mode) != whatsappconfig.ModeSelf || above != "" &&
 			strings.HasPrefix(strings.TrimSpace(said(message)), above)
 	}
-	// The message is known by the id the host was handed it with, the account's own by the id of the device's messages
+	// Match the message ID format used when delivering messages to the host.
 	quote := &gateway.Quote{ID: messageID(stanza, author), Text: quotedText(message), Own: own}
 	if kept == nil && d.mine(author) {
 		quote.ID = messageID(stanza, d.self())
@@ -540,8 +527,7 @@ func (d *device) quoted(info types.MessageInfo, about *waE2E.ContextInfo) (*gate
 	if file == nil {
 		return quote, nil
 	}
-	// The file is fetched from the copy in the answer where the device holds nothing of the message itself, such as one it only saw
-	// marked with an emoji. A message of another chat, as a user answers in private what was said in a group, is that chat's
+	// Cache the embedded quoted message for media downloads when the original message is not cached (for example, cross-chat replies).
 	chat := info.Chat
 	if remote, err := types.ParseJID(about.GetRemoteJID()); err == nil && !remote.IsEmpty() {
 		chat = remote.ToNonAD()
@@ -559,8 +545,7 @@ func (d *device) quoted(info types.MessageInfo, about *waE2E.ContextInfo) (*gate
 	return quote, file
 }
 
-// What a message one answers says as the agent reads it: what it says, otherwise the name of the document it holds, otherwise what kind of
-// file it holds. Empty for none of these
+// quotedText returns readable text, document filename, or media type description for a quoted message.
 func quotedText(m *waE2E.Message) string {
 	if text := said(m); text != "" {
 		return text
@@ -572,15 +557,15 @@ func quotedText(m *waE2E.Message) string {
 	return sentKinds[kind]
 }
 
-// A place a user shared, as a line the agent reads with a link to the map
+// located formats a shared location with coordinates and a Google Maps link.
 func located(name, address string, latitude, longitude float64) string {
 	at := fmt.Sprintf("%g, %g", latitude, longitude)
 	place := strings.Trim(strings.Join([]string{strings.TrimSpace(name), strings.TrimSpace(address)}, ", "), ", ")
-	return fmt.Sprintf("[The user shared %s at %s: https://maps.google.com/?q=%s]", strs.Filled(place, "a place"), at,
+	return fmt.Sprintf("[Shared %s at %s: https://maps.google.com/?q=%s]", strs.Filled(place, "location"), at,
 		url.QueryEscape(at))
 }
 
-// A contact card a user shared, as a line the agent reads with the name and the numbers the card holds
+// contact formats a shared vCard into a readable summary with name and phone numbers.
 func contact(name, card string) string {
 	var numbers []string
 	for _, line := range strings.Split(strings.ReplaceAll(card, "\r\n", "\n"), "\n") {
@@ -592,15 +577,14 @@ func contact(name, card string) string {
 			name = strings.TrimSpace(value)
 		}
 	}
-	shared := "[The user shared the contact " + strs.Filled(strings.TrimSpace(name), "without a name")
+	shared := "[Shared contact " + strs.Filled(strings.TrimSpace(name), "(unnamed)")
 	if len(numbers) > 0 {
 		shared += ", " + strs.And(numbers)
 	}
 	return shared + "]"
 }
 
-// The phone number of a person: the id itself when it is one, the other id WhatsApp sent with it when that is, otherwise the number the
-// device's store has kept for WhatsApp's own id. Empty when none is known
+// number resolves the phone JID for a WhatsApp user, looking up LID mappings if needed.
 func (d *device) number(sender, alternate types.JID) types.JID {
 	for _, jid := range []types.JID{sender, alternate} {
 		if jid.Server == types.DefaultUserServer && jid.User != "" {
@@ -617,8 +601,7 @@ func (d *device) number(sender, alternate types.JID) types.JID {
 	return found.ToNonAD()
 }
 
-// Whether a message is one the profile answers: on an account of the agent's own, what anyone else wrote, and on the user's own
-// account, only what they wrote in the chat with themselves
+// answered reports whether an incoming message should be processed under the configured mode.
 func (d *device) answered(info types.MessageInfo) bool {
 	if d.link.Config.GetString(whatsappconfig.Mode) != whatsappconfig.ModeSelf {
 		return !info.IsFromMe
@@ -626,16 +609,14 @@ func (d *device) answered(info types.MessageInfo) bool {
 	return info.IsFromMe && !info.IsGroup && d.mine(info.Chat)
 }
 
-// Whether a message is one the owner of an account kept for the agent typed on its phone, in a chat with one person, that the profile
-// hands the agent
+// owned reports whether an outgoing message from the linked phone should be forwarded to the agent.
 func (d *device) owned(info types.MessageInfo) bool {
 	return info.IsFromMe && !info.IsGroup && !d.mine(info.Chat) &&
 		(info.Chat.Server == types.DefaultUserServer || info.Chat.Server == types.HiddenUserServer) &&
 		d.link.Config.GetString(whatsappconfig.Mode) != whatsappconfig.ModeSelf && d.link.Config.GetBool(whatsappconfig.Owner)
 }
 
-// Hands a vote in a poll the device posted to the host as the press of the choice voted for. WhatsApp may send a vote again, which is
-// taken once, and a vote taken back lets the same choice be voted for again
+// voted decrypts a poll vote update and delivers a deduplicated button press to the host.
 func (d *device) voted(e *events.Message, place gateway.Chat, from gateway.Person) {
 	poll := types.MessageID(e.Message.GetPollUpdateMessage().GetPollCreationMessageKey().GetID())
 	d.mu.Lock()
@@ -646,7 +627,7 @@ func (d *device) voted(e *events.Message, place gateway.Chat, from gateway.Perso
 	}
 	vote, err := d.client.DecryptPollVote(d.link.Context(), e)
 	if err != nil {
-		d.link.Log().Warn().Err(err).Msg("A vote in a poll could not be read")
+		d.link.Log().Warn().Err(err).Msg("Failed to decrypt poll vote")
 		return
 	}
 	voter, picked := e.Info.Sender.ToNonAD().String(), ""
@@ -670,15 +651,13 @@ func (d *device) voted(e *events.Message, place gateway.Chat, from gateway.Perso
 		Press: &gateway.Press{Data: kept.choices[picked], Message: messageID(poll, kept.info.Sender)}})
 }
 
-// Hands the host an emoji a person set on a message, or took off it. WhatsApp keeps one emoji of a person on a message, so a new one
-// replaces the one before, which the host hears was taken off, and it tells of one taken off without naming it, which the
-// device remembers
+// reacted handles incoming reactions, emitting removal events when a previous reaction is replaced or cleared.
 func (d *device) reacted(e *events.Message, place gateway.Chat, from gateway.Person) {
 	reaction := e.Message.GetReactionMessage()
 	if reaction == nil {
 		decrypted, err := d.client.DecryptReaction(d.link.Context(), e)
 		if err != nil {
-			d.link.Log().Warn().Err(err).Msg("A reaction could not be read")
+			d.link.Log().Warn().Err(err).Msg("Failed to decrypt reaction")
 			return
 		}
 		reaction = decrypted
@@ -688,8 +667,7 @@ func (d *device) reacted(e *events.Message, place gateway.Chat, from gateway.Per
 	if target == "" {
 		return
 	}
-	// The message marked was written by whoever marked it where the key says so, otherwise by whom the key names in a group, and by the
-	// account in a chat of two
+	// Identify the target message author from key metadata.
 	writer := e.Info.Sender.ToNonAD()
 	if !key.GetFromMe() {
 		writer = d.self()
@@ -722,8 +700,7 @@ func (d *device) reacted(e *events.Message, place gateway.Chat, from gateway.Per
 	}
 }
 
-// Reads the bytes of a file a user sent. WhatsApp keeps a file a while only, so one it no longer holds is asked of the phone it came
-// from, which uploads it again
+// Fetch downloads a media attachment from a cached message, requesting a phone re-upload if expired (404/410).
 func (d *device) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, error) {
 	id, _ := parseID(file.ID)
 	d.mu.Lock()
@@ -735,19 +712,19 @@ func (d *device) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, e
 	d.mu.Unlock()
 	part, _ := media(message)
 	if part == nil {
-		return nil, errors.New("The message the file came in is no longer known.")
+		return nil, errors.New("The source message for this file is no longer cached.")
 	}
 	data, err := d.client.Download(ctx, part)
 	if errors.Is(err, whatsmeow.ErrMediaDownloadFailedWith404) || errors.Is(err, whatsmeow.ErrMediaDownloadFailedWith410) {
 		data, err = d.reupload(ctx, kept.info, part)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("WhatsApp refused the file download: %w", err)
+		return nil, fmt.Errorf("failed to download WhatsApp file: %w", err)
 	}
 	return io.NopCloser(bytes.NewReader(data)), nil
 }
 
-// The bytes of a file WhatsApp no longer holds, which the phone the message came from is asked to upload again
+// reupload asks the sender's phone to re-upload expired media and downloads it once received.
 func (d *device) reupload(ctx context.Context, info types.MessageInfo, part whatsmeow.DownloadableMessage) ([]byte, error) {
 	answer := make(chan *events.MediaRetry, 1)
 	d.mu.Lock()
@@ -772,22 +749,22 @@ func (d *device) reupload(ctx context.Context, info types.MessageInfo, part what
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	case <-time.After(retryLimit):
-		return nil, errors.New("the phone it came from did not upload it again in time")
+		return nil, errors.New("the sender's phone did not re-upload the file in time")
 	}
 	notice, err := whatsmeow.DecryptMediaRetryNotification(retry, part.GetMediaKey())
 	if err != nil {
 		return nil, err
 	}
 	if result := notice.GetResult(); result != waMmsRetry.MediaRetryNotification_SUCCESS {
-		why := map[waMmsRetry.MediaRetryNotification_ResultType]string{waMmsRetry.MediaRetryNotification_NOT_FOUND: "no longer has it",
-			waMmsRetry.MediaRetryNotification_DECRYPTION_ERROR: "could not decrypt it"}[result]
-		return nil, fmt.Errorf("the phone it came from %s", strs.Filled(why, "could not upload it again"))
+		why := map[waMmsRetry.MediaRetryNotification_ResultType]string{waMmsRetry.MediaRetryNotification_NOT_FOUND: "no longer has the file",
+			waMmsRetry.MediaRetryNotification_DECRYPTION_ERROR: "could not decrypt the file"}[result]
+		return nil, fmt.Errorf("the sender's phone %s", strs.Filled(why, "could not re-upload the file"))
 	}
 	return d.client.DownloadMediaWithPath(ctx, notice.GetDirectPath(), part.GetFileEncSHA256(), part.GetFileSHA256(), part.GetMediaKey(),
 		whatsmeow.GetMediaType(part), "", false)
 }
 
-// Hands the phone's answer about a file it was asked to upload again to whatever waits for it
+// retried delivers a media retry response to any callers waiting on the message ID.
 func (d *device) retried(e *events.MediaRetry) {
 	d.mu.Lock()
 	waiting := d.retries[e.MessageID]

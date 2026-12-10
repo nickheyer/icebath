@@ -31,8 +31,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Files of a compression in its folder: what it does and how it stands, each trajectory it finished, its log, the lock the icebath that
-// runs it holds, and the inputs it took a sample of or made of one file
+// Job directory file and lock names.
 const (
 	jobFile   = "job.json"
 	doneFile  = "done.jsonl"
@@ -42,44 +41,44 @@ const (
 	inputFile = "trajectories.jsonl"
 )
 
-// Seed a sample is drawn with when the compression names none
+// DefaultSeed is the default random seed used when sampling trajectories.
 const DefaultSeed = 42
 
-// Time as a compression stamps its metrics, to the microsecond with the offset of the zone
+// microStamp is the RFC3339 microsecond timestamp format used in metrics output.
 const microStamp = "2006-01-02T15:04:05.000000Z07:00"
 
-// Longest the compressions take to stop once icebath stops
+// jobStop is the grace period for running jobs to stop during shutdown.
 const jobStop = 30 * time.Second
 
-// States of a compression
+// Compression job states.
 const (
 	Running = "running"
 	Stopped = "stopped"
 	Done    = "done"
 	Failed  = "failed"
-	// It was running when the icebath that ran it ended
+	// Job was running when its icebath process exited.
 	Cut = "cut"
 )
 
-// What a compression shrinks and how, as it was asked
+// Options configures a trajectory compression job.
 type Options struct {
-	// File or folder of JSONL files of trajectories, and where the compressed ones go, beside it with the ending of the settings when empty
+	// Input file or directory of JSONL files, and optional output path.
 	Input  string `json:"input"`
 	Output string `json:"output,omitempty"`
-	// Tokenizer, budget and size of a summary over the settings', none for theirs
+	// Optional overrides for profile compression settings.
 	Tokenizer string `json:"tokenizer,omitempty"`
 	Target    int    `json:"target_max_tokens,omitempty"`
 	Summary   int    `json:"summary_target_tokens,omitempty"`
-	// Percent of the trajectories compressed, chosen with the seed. Every one when zero
+	// Percentage of trajectories to sample (0 compresses all).
 	Sample float64 `json:"sample_percent,omitempty"`
 	Seed   int64   `json:"seed"`
-	// Counts and plans alone, asking for no summary and writing nothing
+	// Plan and count tokens without generating summaries or writing output.
 	Dry bool `json:"dry_run,omitempty"`
-	// Provider and model of the profile, provider:model, every summary is asked of. The helper models of Trajectory summaries when empty
+	// Optional provider:model override for summary generation; empty uses the Trajectory summaries task.
 	Model string `json:"model,omitempty"`
 }
 
-// A compression as its folder keeps it
+// Job records the state and progress of a trajectory compression job.
 type Job struct {
 	ID string `json:"id"`
 	Options
@@ -87,36 +86,36 @@ type Job struct {
 	Reason  string    `json:"reason,omitempty"`
 	Started time.Time `json:"started"`
 	Ended   time.Time `json:"ended,omitzero"`
-	// The input is a folder, and the file or folder the compressed trajectories go to with the file of the metrics
+	// Whether input is a folder, plus resolved output and metrics paths.
 	Folder      bool   `json:"folder"`
 	Output      string `json:"output_path"`
 	MetricsFile string `json:"metrics_path,omitempty"`
-	// Trajectories in all and those that ended, and how
+	// Trajectory counts by completion status.
 	Total      int `json:"total"`
 	Done       int `json:"done"`
 	Compressed int `json:"compressed"`
 	Skipped    int `json:"skipped"`
 	Failed     int `json:"failed"`
 	Timeouts   int `json:"timeouts"`
-	// Trajectories being compressed now, and the summaries asked for
+	// Active workers and total summary requests made.
 	Flight int `json:"in_flight"`
 	Calls  int `json:"summaries"`
-	// What it came to over every trajectory, once it ended
+	// Aggregate metrics computed when the job finishes.
 	Totals *Aggregate `json:"aggregate,omitempty"`
-	// Process of this computer that runs it while it does
+	// OS process ID running the job.
 	PID int `json:"pid,omitempty"`
-	// It stopped because icebath stopped, not because a user stopped it, so it goes on once icebath runs again
+	// Set on shutdown so the job resumes automatically on next startup.
 	Resume bool `json:"resume,omitempty"`
-	// Folder of its files, not kept in them
+	// Job directory path (not persisted).
 	Dir string `json:"-"`
 }
 
-// Folder the compressions of the profile keep their files in
+// jobsFolder returns the directory storing compression jobs for the profile.
 func jobsFolder(cfg *config.Config) string {
 	return filepath.Join(Folder(cfg), "jobs")
 }
 
-// Reads the compression in the folder
+// readJob loads a job record from dir, marking stale running jobs as Cut.
 func readJob(dir string) (*Job, error) {
 	data, err := os.ReadFile(filepath.Join(dir, jobFile))
 	if err != nil {
@@ -124,17 +123,17 @@ func readJob(dir string) (*Job, error) {
 	}
 	var job Job
 	if err := json.Unmarshal(data, &job); err != nil {
-		return nil, fmt.Errorf("The compression record in %s is unreadable: %v. Remove its folder.", dir, err)
+		return nil, fmt.Errorf("Unreadable compression record in %s: %v. Remove its folder.", dir, err)
 	}
 	job.Dir = dir
 	if job.State == Running && !lockHeld(filepath.Join(dir, jobLock)) {
 		job.State, job.Flight = Cut, 0
-		job.Reason = cmp.Or(job.Reason, "The icebath that ran it ended before the compression did.")
+		job.Reason = cmp.Or(job.Reason, "The icebath process exited before the compression finished.")
 	}
 	return &job, nil
 }
 
-// Whether an icebath holds the lock at the path
+// lockHeld reports whether the lock file at path is currently acquired.
 func lockHeld(path string) bool {
 	release, ok, err := fsx.TryLock(path)
 	if err != nil {
@@ -147,7 +146,7 @@ func lockHeld(path string) bool {
 	return true
 }
 
-// Keeps the record of the compression in its folder, replaced whole
+// writeJob atomically writes the job record to disk.
 func writeJob(job *Job) error {
 	data, err := json.MarshalIndent(job, "", "  ")
 	if err != nil {
@@ -156,7 +155,7 @@ func writeJob(job *Job) error {
 	return fsx.Replace(filepath.Join(job.Dir, jobFile), append(data, '\n'), 0o600)
 }
 
-// One compression going on in this icebath
+// job tracks a live in-process compression job.
 type job struct {
 	cfg    *config.Config
 	record *Job
@@ -180,7 +179,7 @@ func (j *job) save() {
 	record := *j.record
 	j.mu.Unlock()
 	if err := writeJob(&record); err != nil {
-		j.say("The compression record could not be saved: " + err.Error())
+		j.say("Failed to save compression record: " + err.Error())
 	}
 }
 
@@ -193,7 +192,7 @@ func (j *job) stop(why string) {
 	j.cancel()
 }
 
-// Stops the compression as icebath stops, to go on once icebath runs again, unless a user stopped it first
+// halt stops the job during shutdown and marks it to resume on next startup.
 func (j *job) halt(why string) {
 	j.mu.Lock()
 	if j.why == "" {
@@ -204,15 +203,14 @@ func (j *job) halt(why string) {
 }
 
 var (
-	ErrDown  = errors.New("The trajectories service is down here, so the compression did not start. Bring it up on the Services screen, /services.")
-	ErrNoJob = errors.New("There is no compression with that id. The profile's compressions are on the Trajectories screen.")
+	ErrDown  = errors.New("The trajectories service is not running. Start it on the Services screen (/services).")
+	ErrNoJob = errors.New("No compression job found with that ID. View jobs on the Trajectories screen.")
 )
 
-// Longest the compressions take to stop once icebath stops, which the service of the runner that holds them waits
+// Stopping is the maximum wait time for active compression jobs during shutdown.
 const Stopping = jobStop
 
-// Takes compressions while icebath runs, until the context ends. Then stops those going on, the trajectories they finished kept, and waits
-// for them
+// Hold runs the trajectories service until ctx is canceled, resuming interrupted jobs and stopping active ones cleanly.
 func (t *Trajectories) Hold(ctx context.Context) error {
 	t.mu.Lock()
 	t.ctx = ctx
@@ -230,17 +228,17 @@ func (t *Trajectories) Hold(ctx context.Context) error {
 	}
 	t.mu.Unlock()
 	for _, j := range live {
-		j.halt("icebath stopped, so the compression stopped. It resumes when icebath runs again.")
+		j.halt("Stopped because icebath exited. The job will resume on next startup.")
 	}
 	t.group.Wait()
 	return nil
 }
 
-// Goes on with the compressions of every profile that stopped because icebath stopped, as the service starts again
+// resume restarts jobs across all profiles that were marked for auto-resume on shutdown.
 func (t *Trajectories) resume() {
 	names, err := profile.Names(t.config)
 	if err != nil {
-		log.Warn().Err(err).Msg("The profiles could not be read, so interrupted compressions do not resume")
+		log.Warn().Err(err).Msg("Failed to read profiles; skipping auto-resume of interrupted compressions")
 		return
 	}
 	for _, name := range names {
@@ -250,20 +248,19 @@ func (t *Trajectories) resume() {
 				continue
 			}
 			if _, err := t.Continue(cfg, stopped.ID); err != nil {
-				log.Warn().Str("profile", name).Str("compression", stopped.ID).Err(err).Msg("A compression interrupted by an icebath stop could not resume")
+				log.Warn().Str("profile", name).Str("compression", stopped.ID).Err(err).Msg("Failed to resume interrupted compression")
 			}
 		}
 	}
 }
 
-// What a compression takes that it leaves empty, as the settings of the profile say
+// Defaults returns default compression options from the profile configuration.
 func Defaults(cfg *config.Config) Options {
 	return Options{Tokenizer: cfg.GetString(trajectoriesconfig.Tokenizer), Target: cfg.GetInt(trajectoriesconfig.Target),
 		Summary: cfg.GetInt(trajectoriesconfig.Summary), Seed: DefaultSeed}
 }
 
-// File or folder the compressed trajectories of the input go to, as the options name it, otherwise beside the input with the ending of the
-// settings: a file's stem with the ending and .jsonl, a folder's name with the ending
+// outputOf resolves the output file or folder path for a compression job.
 func outputOf(input string, folder bool, o Options, suffix string) string {
 	if out := strings.TrimSpace(o.Output); out != "" {
 		return filepath.Clean(fsx.ExpandHome(out))
@@ -278,24 +275,24 @@ func outputOf(input string, folder bool, o Options, suffix string) string {
 	return filepath.Join(parent, name+suffix+".jsonl")
 }
 
-// Helper models of the profile, through which the summaries are asked for
+// helpers returns an auxiliary model client for the given profile.
 func (t *Trajectories) helpers(cfg *config.Config) *auxiliary.Client {
 	return &auxiliary.Client{Tasks: t.tasks, Config: cfg, Providers: t.providers, Transports: t.transports, Credentials: t.credentials}
 }
 
-// Starts a compression of a file or a folder of trajectories. What it is kept as
+// Compress validates options and starts a background trajectory compression job.
 func (t *Trajectories) Compress(cfg *config.Config, o Options) (*Job, error) {
 	o.Input = filepath.Clean(fsx.ExpandHome(strings.TrimSpace(o.Input)))
 	info, err := os.Stat(o.Input)
 	switch {
 	case strings.TrimSpace(o.Input) == "" || o.Input == ".":
-		return nil, errors.New("Give the trajectory file or folder to compress.")
+		return nil, errors.New("Specify a trajectory file or folder to compress.")
 	case err != nil:
-		return nil, fmt.Errorf("There is no file or folder %s.", o.Input)
+		return nil, fmt.Errorf("File or folder not found: %s.", o.Input)
 	case o.Sample < 0 || o.Sample > 100:
-		return nil, errors.New("The sample is a percent of the trajectories, from more than 0 up to 100.")
+		return nil, errors.New("Sample percentage must be greater than 0 and at most 100.")
 	case o.Target < 0 || o.Summary < 0:
-		return nil, errors.New("The budget and the size of a summary can't be fewer than none.")
+		return nil, errors.New("Target and summary token counts cannot be negative.")
 	}
 	if o.Seed == 0 {
 		o.Seed = DefaultSeed
@@ -308,21 +305,21 @@ func (t *Trajectories) Compress(cfg *config.Config, o Options) (*Job, error) {
 	}
 	folder := info.IsDir()
 	if folder && len(jsonl(o.Input)) == 0 {
-		return nil, fmt.Errorf("The folder %s has no trajectory JSONL files.", o.Input)
+		return nil, fmt.Errorf("No trajectory JSONL files found in %s.", o.Input)
 	}
 	s := settingsOf(cfg, o)
-	// Tokens are counted as the model that is trained counts them, which only the user can name
+	// Token counting requires the training model's tokenizer.
 	if strings.TrimSpace(s.Tokenizer) == "" {
-		return nil, errors.New("Give the tokenizer for the model you train: a Hugging Face repository or a local tokenizer folder.")
+		return nil, errors.New("Specify a tokenizer for the model being trained (Hugging Face repository or local tokenizer folder).")
 	}
 	record := &Job{ID: strs.Random(10), Options: o, State: Running, Started: time.Now(), Folder: folder,
 		Output: outputOf(o.Input, folder, o, s.Suffix), PID: os.Getpid()}
 	record.Dir = filepath.Join(jobsFolder(cfg), record.ID)
 	if fsx.Within(record.Output, o.Input) && folder {
-		return nil, errors.New("The output can't be inside the input folder. Give another output.")
+		return nil, errors.New("Output cannot be inside the input folder. Choose a different output path.")
 	}
 	if err := os.MkdirAll(record.Dir, 0o700); err != nil {
-		return nil, fmt.Errorf("The compression folder could not be created: %v.", err)
+		return nil, fmt.Errorf("Failed to create compression folder: %v.", err)
 	}
 	if err := t.spawn(cfg, record); err != nil {
 		os.RemoveAll(record.Dir)
@@ -331,7 +328,7 @@ func (t *Trajectories) Compress(cfg *config.Config, o Options) (*Job, error) {
 	return t.Job(cfg, record.ID)
 }
 
-// Goes on with a compression that stopped, failed or was cut short: the trajectories it finished are not compressed again
+// Continue resumes a stopped, failed, or cut compression job from its last checkpoint.
 func (t *Trajectories) Continue(cfg *config.Config, id string) (*Job, error) {
 	record, err := readJob(filepath.Join(jobsFolder(cfg), filepath.Base(strings.TrimSpace(id))))
 	if err != nil {
@@ -339,9 +336,9 @@ func (t *Trajectories) Continue(cfg *config.Config, id string) (*Job, error) {
 	}
 	switch record.State {
 	case Running:
-		return nil, errors.New("The compression is already running.")
+		return nil, errors.New("Compression job is already running.")
 	case Done:
-		return nil, errors.New("The compression is done. Start another to compress again.")
+		return nil, errors.New("Compression job is already complete. Start a new job to compress again.")
 	}
 	record.State, record.Reason, record.Ended, record.PID, record.Flight, record.Resume = Running, "", time.Time{}, os.Getpid(), 0, false
 	if err := t.spawn(cfg, record); err != nil {
@@ -350,7 +347,7 @@ func (t *Trajectories) Continue(cfg *config.Config, id string) (*Job, error) {
 	return t.Job(cfg, record.ID)
 }
 
-// Starts the compression going here: its lock taken, its record kept, and its trajectories compressed in the background
+// spawn acquires the job lock, writes the record, and launches the background compression worker.
 func (t *Trajectories) spawn(cfg *config.Config, record *Job) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -359,18 +356,18 @@ func (t *Trajectories) spawn(cfg *config.Config, record *Job) error {
 	}
 	k := cfg.Profile() + "/" + record.ID
 	if t.live[k] != nil {
-		return errors.New("The compression is already running.")
+		return errors.New("Compression job is already running.")
 	}
 	release, ok, err := fsx.TryLock(filepath.Join(record.Dir, jobLock))
 	if err != nil {
-		return fmt.Errorf("The compression could not lock its folder: %v.", err)
+		return fmt.Errorf("Failed to acquire compression lock: %v.", err)
 	}
 	if !ok {
-		return errors.New("Another icebath on this computer is running the compression.")
+		return errors.New("Another icebath instance is already running this compression job.")
 	}
 	if err := writeJob(record); err != nil {
 		release()
-		return fmt.Errorf("The compression record could not be saved: %v.", err)
+		return fmt.Errorf("Failed to save compression record: %v.", err)
 	}
 	ctx, cancel := context.WithCancel(t.ctx)
 	j := &job{cfg: cfg, record: record, cancel: cancel, over: make(chan struct{}), log: logs.Lines(cfg, filepath.Join(record.Dir, jobLog), true)}
@@ -394,25 +391,25 @@ func (t *Trajectories) spawn(cfg *config.Config, record *Job) error {
 	return nil
 }
 
-// The compression going on here of the profile and the id, nil for none
+// going returns the active in-process job for profile name and id, or nil.
 func (t *Trajectories) going(name, id string) *job {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.live[name+"/"+id]
 }
 
-// Whether the profile keeps a compression of the id
+// Exists reports whether a job record exists for id in cfg.
 func (t *Trajectories) Exists(cfg *config.Config, id string) bool {
 	id = strings.TrimSpace(id)
 	return id != "" && id == filepath.Base(id) && fsx.IsFile(filepath.Join(jobsFolder(cfg), id, jobFile))
 }
 
-// Whether the compression of the profile of the id runs in this icebath
+// Here reports whether the job id is running in this process.
 func (t *Trajectories) Here(cfg *config.Config, id string) bool {
 	return t.going(cfg.Profile(), id) != nil
 }
 
-// The compression of the profile of the id as it stands. ErrNoJob for none
+// Job returns the current job record for id, or ErrNoJob if not found.
 func (t *Trajectories) Job(cfg *config.Config, id string) (*Job, error) {
 	id = filepath.Base(strings.TrimSpace(id))
 	if j := t.going(cfg.Profile(), id); j != nil {
@@ -428,7 +425,7 @@ func (t *Trajectories) Job(cfg *config.Config, id string) (*Job, error) {
 	return record, nil
 }
 
-// Compressions of the profile, newest first
+// Jobs returns all compression jobs for cfg, newest first.
 func (t *Trajectories) Jobs(cfg *config.Config) []*Job {
 	entries, _ := os.ReadDir(jobsFolder(cfg))
 	var out []*Job
@@ -445,7 +442,7 @@ func (t *Trajectories) Jobs(cfg *config.Config) []*Job {
 	return out
 }
 
-// Stops the compression going on here, the trajectories it finished kept
+// Stop cancels a running compression job while preserving completed trajectories.
 func (t *Trajectories) Stop(cfg *config.Config, id string) (string, error) {
 	j := t.going(cfg.Profile(), filepath.Base(strings.TrimSpace(id)))
 	if j == nil {
@@ -454,35 +451,35 @@ func (t *Trajectories) Stop(cfg *config.Config, id string) (string, error) {
 			return "", err
 		}
 		if record.State == Running {
-			return "", errors.New("The compression runs in another icebath on this computer. Stop it there.")
+			return "", errors.New("Compression job is running in another icebath process. Stop it there.")
 		}
-		return "The compression is not running.", nil
+		return "Compression job is not running.", nil
 	}
-	j.stop("You stopped the compression.")
+	j.stop("Stopped by user.")
 	select {
 	case <-j.over:
 	case <-time.After(jobStop):
-		return "The compression is stopping after its current trajectories finish.", nil
+		return "Stopping compression after in-flight trajectories finish.", nil
 	}
-	return "Stopped the compression. Continue it to compress the trajectories left.", nil
+	return "Compression stopped. Resume it to process remaining trajectories.", nil
 }
 
-// Forgets a compression that is not going on, what it wrote kept
+// Remove deletes a non-running job directory while keeping its output files.
 func (t *Trajectories) Remove(cfg *config.Config, id string) (string, error) {
 	record, err := t.Job(cfg, id)
 	if err != nil {
 		return "", err
 	}
 	if record.State == Running {
-		return "", errors.New("The compression is running. Stop it first.")
+		return "", errors.New("Compression job is running. Stop it first.")
 	}
 	if err := os.RemoveAll(record.Dir); err != nil {
-		return "", fmt.Errorf("The compression folder could not be removed: %v.", err)
+		return "", fmt.Errorf("Failed to remove compression folder: %v.", err)
 	}
-	return "Forgot the compression. Its output stays at " + record.Output + ".", nil
+	return "Removed compression job. Output remains at " + record.Output + ".", nil
 }
 
-// Compresses the trajectories and waits for the compression to end, stopping it when the context ends first. How it ended
+// Run starts a compression job and waits for it to finish, stopping it if ctx is canceled.
 func (t *Trajectories) Run(ctx context.Context, cfg *config.Config, o Options) (*Job, error) {
 	record, err := t.Begin(ctx, cfg, o)
 	if err != nil {
@@ -491,7 +488,7 @@ func (t *Trajectories) Run(ctx context.Context, cfg *config.Config, o Options) (
 	return t.Follow(ctx, cfg, record.ID)
 }
 
-// Starts a compression as Compress does once the service of the compressions runs here, for what asks as icebath starts
+// Begin starts a compression job after waiting for the trajectories service to come up.
 func (t *Trajectories) Begin(ctx context.Context, cfg *config.Config, o Options) (*Job, error) {
 	if err := t.awaitUp(ctx); err != nil {
 		return nil, err
@@ -499,8 +496,7 @@ func (t *Trajectories) Begin(ctx context.Context, cfg *config.Config, o Options)
 	return t.Compress(cfg, o)
 }
 
-// Waits a minute at most for the service of the compressions to run here and to have gone on with those icebath's stop interrupted, as it
-// starts with icebath beside what may ask it, such as a batch going on again
+// awaitUp waits up to one minute for the trajectories service to start and resume interrupted jobs.
 func (t *Trajectories) awaitUp(ctx context.Context) error {
 	deadline := time.NewTimer(time.Minute)
 	defer deadline.Stop()
@@ -523,8 +519,7 @@ func (t *Trajectories) awaitUp(ctx context.Context) error {
 	}
 }
 
-// Waits for the compression of the id to end, going on with it first when it stopped, failed or was cut short, and stopping it when the
-// context ends first. How it ended. One going on in another icebath can't be waited for here
+// Follow waits for job id to complete, resuming it first if stopped, failed, or cut.
 func (t *Trajectories) Follow(ctx context.Context, cfg *config.Config, id string) (*Job, error) {
 	record, err := t.Job(cfg, id)
 	if err != nil {
@@ -534,7 +529,7 @@ func (t *Trajectories) Follow(ctx context.Context, cfg *config.Config, id string
 		if err := t.awaitUp(ctx); err != nil {
 			return nil, err
 		}
-		// The service may have gone on with it by itself as it came up, and even ended it since
+		// The service may have resumed and completed the job during startup.
 		if record, err = t.Job(cfg, id); err != nil {
 			return nil, err
 		}
@@ -551,20 +546,20 @@ func (t *Trajectories) Follow(ctx context.Context, cfg *config.Config, id string
 	if j == nil {
 		now, err := t.Job(cfg, record.ID)
 		if err == nil && now.State == Running {
-			return nil, fmt.Errorf("The compression %s is running in another icebath, so it can't be followed here.", record.ID)
+			return nil, fmt.Errorf("Compression %s is running in another icebath process and cannot be followed here.", record.ID)
 		}
 		return now, err
 	}
 	select {
 	case <-j.over:
 	case <-ctx.Done():
-		j.stop("What asked for the compression stopped, so the compression stopped.")
+		j.stop("Canceled by caller.")
 		<-j.over
 	}
 	return t.Job(cfg, record.ID)
 }
 
-// Files of trajectories the compressions of the profile wrote that are there
+// compressed returns output files produced by completed non-dry compression jobs.
 func (t *Trajectories) compressed(cfg *config.Config) []File {
 	var out []File
 	for _, record := range t.Jobs(cfg) {
@@ -585,7 +580,7 @@ func (t *Trajectories) compressed(cfg *config.Config) []File {
 	return out
 }
 
-// The JSONL files of a folder, by name
+// jsonl returns sorted .jsonl file paths inside dir.
 func jsonl(dir string) []string {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -601,14 +596,14 @@ func jsonl(dir string) []string {
 	return out
 }
 
-// One line of a file of trajectories and its number
+// line stores a decoded JSONL line and its line number.
 type line struct {
 	file  string
 	n     int
 	value any
 }
 
-// Lines of a file of trajectories as Python reads lines, numbered from start: a blank one skipped, one that is no JSON told and skipped
+// readLines reads non-empty JSONL lines starting at line number start, skipping malformed lines.
 func readLines(path string, start int, warn func(n int, err error)) ([]line, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -633,7 +628,7 @@ func readLines(path string, start int, warn func(n int, err error)) ([]line, err
 	return out, nil
 }
 
-// Writes one JSON line for each value, the file the owner's alone
+// writeLines atomically writes values as JSONL with owner-only permissions.
 func writeLines(path string, values []any) error {
 	var b bytes.Buffer
 	for _, value := range values {
@@ -650,7 +645,7 @@ func writeLines(path string, values []any) error {
 	return fsx.Replace(path, b.Bytes(), 0o600)
 }
 
-// About percent of the values in an order chance gives, at least one and at most all, as the compressor of the training sets samples them
+// sample deterministically selects percent of values using rng.
 func sample(rng *rand.Rand, values []any, percent float64) []any {
 	k := min(max(1, int(float64(len(values))*percent/100)), len(values))
 	picked := slices.Clone(values)
@@ -661,13 +656,12 @@ func sample(rng *rand.Rand, values []any, percent float64) []any {
 	return picked[:k]
 }
 
-// The files the compression works on, made the first time it runs: a file's lines, sampled when asked, written in its folder as one file;
-// a folder's files as they are, or sampled each into its folder
+// inputs prepares and returns the input JSONL files for a job, applying optional sampling.
 func (t *Trajectories) inputs(j *job) ([]string, error) {
 	r, dir := j.record, filepath.Join(j.record.Dir, inputDir)
 	warn := func(name string) func(int, error) {
 		return func(n int, err error) {
-			j.say(fmt.Sprintf("Skipped line %[2]d in %[1]s because it is not JSON: %[3]v.", name, n, err))
+			j.say(fmt.Sprintf("Skipped line %[2]d in %[1]s: invalid JSON (%[3]v).", name, n, err))
 		}
 	}
 	switch {
@@ -684,11 +678,11 @@ func (t *Trajectories) inputs(j *job) ([]string, error) {
 		for i, l := range lines {
 			values[i] = l.value
 		}
-		j.say(fmt.Sprintf("Read %s from %s.", strs.Count(len(values), "trajectory"), filepath.Base(r.Input)))
+		j.say(fmt.Sprintf("Loaded %s from %s.", strs.Count(len(values), "trajectory"), filepath.Base(r.Input)))
 		if r.Sample > 0 {
 			total := len(values)
 			values = sample(rand.New(rand.NewPCG(uint64(r.Seed), 0)), values, r.Sample)
-			j.say(fmt.Sprintf("Sampled %s, %s%% of %d.", strs.Count(len(values), "trajectory"), strs.Number(r.Sample), total))
+			j.say(fmt.Sprintf("Sampled %s (%s%% of %d).", strs.Count(len(values), "trajectory"), strs.Number(r.Sample), total))
 		}
 		return []string{made}, writeLines(made, values)
 	case r.Sample <= 0:
@@ -720,11 +714,11 @@ func (t *Trajectories) inputs(j *job) ([]string, error) {
 		}
 		out = append(out, made)
 	}
-	j.say(fmt.Sprintf("Sampled %s of %d, %s%% of each file.", strs.Count(sampled, "trajectory"), original, strs.Number(r.Sample)))
+	j.say(fmt.Sprintf("Sampled %s of %d (%s%% of each file).", strs.Count(sampled, "trajectory"), original, strs.Number(r.Sample)))
 	return out, nil
 }
 
-// A trajectory the compression finished, as its record of them keeps it
+// outcome stores the checkpointed result of compressing a single trajectory.
 type outcome struct {
 	File    string          `json:"file"`
 	Line    int             `json:"line"`
@@ -735,7 +729,7 @@ type outcome struct {
 	Metrics *Metrics        `json:"metrics,omitempty"`
 }
 
-// What the compression finished before, by file and line
+// readFinished loads previously checkpointed outcomes keyed by filename and line number.
 func readFinished(dir string) map[string]map[int]outcome {
 	out := map[string]map[int]outcome{}
 	f, err := os.Open(filepath.Join(dir, doneFile))
@@ -758,28 +752,27 @@ func readFinished(dir string) map[string]map[int]outcome {
 	return out
 }
 
-// Runs the compression: its inputs made, the tokenizer and the helper models readied, every trajectory not finished before compressed by
-// as many at once as the settings say, each kept as it ends, then the compressed files and the metrics written
+// run executes a compression job: prepares inputs, loads tokenizer and helpers, processes pending trajectories, and writes output.
 func (t *Trajectories) run(ctx context.Context, j *job) {
 	cfg, r := j.cfg, j.record
 	s := settingsOf(cfg, r.Options)
 	started := time.Now()
 	if r.Dry {
-		j.say("Planning to compress " + r.Input + " without requesting summaries or writing files.")
+		j.say("Dry run: planning compression for " + r.Input + " without generating summaries or writing files.")
 	} else {
 		j.say("Compressing " + r.Input + " into " + r.Output + ".")
 	}
 	files, err := t.inputs(j)
 	if err != nil {
-		t.end(j, Failed, "The trajectories could not be read: "+err.Error())
+		t.end(j, Failed, "Failed to read trajectories: "+err.Error())
 		return
 	}
 	model, err := t.tokenizers.Named(ctx, cfg, s.Tokenizer)
 	if err != nil {
-		t.end(j, Failed, fmt.Sprintf("The tokenizer %s could not be loaded: %s", s.Tokenizer, strs.Full(err.Error())))
+		t.end(j, Failed, fmt.Sprintf("Failed to load tokenizer %s: %s", s.Tokenizer, strs.Full(err.Error())))
 		return
 	}
-	j.say("Counting tokens with the tokenizer " + s.Tokenizer + ".")
+	j.say("Counting tokens with tokenizer " + s.Tokenizer + ".")
 	c := &compressor{s: s, count: model.Text}
 	if !r.Dry {
 		c.helpers, c.pinned = t.helpers(cfg), r.Model
@@ -789,20 +782,20 @@ func (t *Trajectories) run(ctx context.Context, j *job) {
 				t.end(j, Failed, err.Error())
 				return
 			}
-			j.say("Summaries are written by " + route.Model + " on " + route.Provider + ".")
+			j.say("Generating summaries with " + route.Model + " via " + route.Provider + ".")
 		} else if !c.helpers.Resolves(ctx, trajectoriesconfig.Task) {
-			t.end(j, Failed, "No helper model can write the summaries. Connect a provider with /providers, or pick a model for "+
-				"Trajectory summaries under Helper models in /settings.")
+			t.end(j, Failed, "No helper model configured for summaries. Connect a provider with /providers, or set Trajectory summaries under "+
+				"Helper models in /settings.")
 			return
 		}
 	}
 	var all []line
 	for _, file := range files {
 		lines, err := readLines(file, 0, func(n int, err error) {
-			j.say(fmt.Sprintf("Skipped line %[2]d in %[1]s because it is not JSON: %[3]v.", filepath.Base(file), n, err))
+			j.say(fmt.Sprintf("Skipped line %[2]d in %[1]s: invalid JSON (%[3]v).", filepath.Base(file), n, err))
 		})
 		if err != nil {
-			t.end(j, Failed, "The trajectories could not be read: "+err.Error())
+			t.end(j, Failed, "Failed to read trajectories: "+err.Error())
 			return
 		}
 		all = append(all, lines...)
@@ -823,14 +816,14 @@ func (t *Trajectories) run(ctx context.Context, j *job) {
 	j.mu.Unlock()
 	j.save()
 	if len(pending) < len(all) {
-		j.say(fmt.Sprintf("%s of %d were finished before and are not compressed again.", strs.Count(len(all)-len(pending), "trajectory"),
+		j.say(fmt.Sprintf("%s of %d already completed and skipped.", strs.Count(len(all)-len(pending), "trajectory"),
 			len(all)))
 	}
-	j.say(fmt.Sprintf("%s to go, %d at a time, to a budget of %s tokens with summaries of about %d.", strs.Count(len(pending), "trajectory"),
+	j.say(fmt.Sprintf("%s queued (%d concurrent, target %s tokens, summary ~%d tokens).", strs.Count(len(pending), "trajectory"),
 		s.Concurrency, strs.Thousands(s.Target), s.Summary))
 	record, err := os.OpenFile(filepath.Join(r.Dir, doneFile), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
 	if err != nil {
-		t.end(j, Failed, "The finished trajectories record could not be opened: "+err.Error())
+		t.end(j, Failed, "Failed to open checkpoint file: "+err.Error())
 		return
 	}
 	queue := make(chan line)
@@ -853,8 +846,7 @@ func (t *Trajectories) run(ctx context.Context, j *job) {
 			}
 		}()
 	}
-	// The record is kept every little while as the trajectories end, so the screens of other icebaths follow it. A keeping under way when
-	// they all ended is waited for, so it never lands over the record of how the compression ended
+	// Periodically flush job progress so other processes see updates; wait for the ticker goroutine before writing final state.
 	saving := time.NewTicker(2 * time.Second)
 	quit, saved := make(chan struct{}), make(chan struct{})
 	go func() {
@@ -885,7 +877,7 @@ func (t *Trajectories) run(ctx context.Context, j *job) {
 	record.Close()
 	if ctx.Err() != nil {
 		j.mu.Lock()
-		why := cmp.Or(j.why, "The compression was stopped.")
+		why := cmp.Or(j.why, "Compression stopped.")
 		r.Flight = 0
 		j.mu.Unlock()
 		t.end(j, Stopped, why)
@@ -897,7 +889,7 @@ func (t *Trajectories) run(ctx context.Context, j *job) {
 	j.mu.Unlock()
 	if !r.Dry {
 		if err := t.write(j, files, s, totals); err != nil {
-			t.end(j, Failed, "The compressed trajectories could not be written: "+err.Error())
+			t.end(j, Failed, "Failed to write compressed trajectories: "+err.Error())
 			return
 		}
 	}
@@ -905,7 +897,7 @@ func (t *Trajectories) run(ctx context.Context, j *job) {
 	t.end(j, Done, "")
 }
 
-// Counts a trajectory that ended in the record of the compression and its totals, the record of the compression held
+// count updates job and aggregate counters for a completed trajectory outcome.
 func (t *Trajectories) count(r *Job, totals *Aggregate, done outcome) {
 	r.Done++
 	switch {
@@ -928,8 +920,7 @@ func (t *Trajectories) count(r *Job, totals *Aggregate, done outcome) {
 	}
 }
 
-// Compresses one trajectory within the time the settings give it: what it came to, false when the compression stopped first so it is done
-// again when it goes on. One that took too long is dropped, one that failed kept as it was
+// one compresses a single trajectory with per-trajectory timeout; returns false if the job was canceled.
 func (t *Trajectories) one(ctx context.Context, j *job, c *compressor, s Settings, l line) (outcome, bool) {
 	j.mu.Lock()
 	j.record.Flight++
@@ -964,10 +955,10 @@ func (t *Trajectories) one(ctx context.Context, j *job, c *compressor, s Setting
 		j.mu.Unlock()
 		return out, false
 	case errors.Is(res.err, context.DeadlineExceeded):
-		j.say(fmt.Sprintf("Skipped the trajectory at %s, line %d: it took longer than %s.", out.File, out.Line, strs.Span(limit)))
+		j.say(fmt.Sprintf("Dropped %s line %d: timed out after %s.", out.File, out.Line, strs.Span(limit)))
 		out.Dropped, out.Timeout = true, true
 	case res.err != nil:
-		j.say(fmt.Sprintf("The trajectory in %s, line %d, was not changed: %v.", out.File, out.Line, res.err))
+		j.say(fmt.Sprintf("Left %s line %d unchanged: %v.", out.File, out.Line, res.err))
 		out.Failed = true
 		out.Entry, _ = jsonx.Encode(l.value)
 	default:
@@ -979,8 +970,7 @@ func (t *Trajectories) one(ctx context.Context, j *job, c *compressor, s Setting
 	return out, true
 }
 
-// Writes the compressed trajectories: each input file's in the order they came, those dropped left out, into the output folder under its
-// name or for one file into the output file. Then the metrics, as the settings ask
+// write writes compressed JSONL output files and aggregate metrics.
 func (t *Trajectories) write(j *job, files []string, s Settings, totals *Aggregate) error {
 	r := j.record
 	done := readFinished(r.Dir)
@@ -1034,29 +1024,29 @@ func (t *Trajectories) write(j *job, files []string, s Settings, totals *Aggrega
 	j.mu.Lock()
 	r.MetricsFile = metrics
 	j.mu.Unlock()
-	j.say("Wrote the metrics to " + metrics + ".")
+	j.say("Wrote metrics to " + metrics + ".")
 	return nil
 }
 
-// Says what the compression came to, as the report of the compressor of the training sets says it
+// report logs the final compression summary statistics.
 func (t *Trajectories) report(j *job, a *Aggregate) {
 	total := max(a.Total, 1)
 	percent := func(n int) string { return strs.Number(rounded(float64(n)/float64(total)*100, 1)) + "%" }
 	lines := []string{
-		fmt.Sprintf("Trajectories: %d, compressed %d (%s), under the budget %d (%s), still over it %d (%s), failed %d.", a.Total, a.Compressed,
+		fmt.Sprintf("Trajectories: %d total, %d compressed (%s), %d under budget (%s), %d still over (%s), %d failed.", a.Total, a.Compressed,
 			percent(a.Compressed), a.Skipped, percent(a.Skipped), a.OverLimit, percent(a.OverLimit), a.Failed),
-		fmt.Sprintf("Tokens: %s before, %s after, %s saved, %s of what they were.", strs.Thousands(a.TokensBefore),
+		fmt.Sprintf("Tokens: %s before, %s after, %s saved (%s remaining).", strs.Thousands(a.TokensBefore),
 			strs.Thousands(a.TokensAfter), strs.Thousands(a.TokensSaved), strs.Number(rounded(share(a.TokensAfter, a.TokensBefore)*100, 1))+"%"),
 		fmt.Sprintf("Turns: %s before, %s after, %s removed.", strs.Thousands(a.TurnsBefore), strs.Thousands(a.TurnsAfter),
 			strs.Thousands(a.TurnsRemoved)),
-		fmt.Sprintf("Summaries: %d asked, %d failed.", a.Calls, a.Errors),
-		"It took " + strs.Span(time.Duration(a.Seconds*float64(time.Second)).Round(time.Second)) + ".",
+		fmt.Sprintf("Summaries: %d requested, %d failed.", a.Calls, a.Errors),
+		"Duration: " + strs.Span(time.Duration(a.Seconds*float64(time.Second)).Round(time.Second)) + ".",
 	}
 	if len(a.Ratios) > 0 {
 		ratios, saved := a.Spread()
 		ratio := func(f float64) string { return strconv.FormatFloat(f*100, 'f', 2, 64) + "%" }
-		lines = append(lines, fmt.Sprintf("Ratios: least %s, most %s, middle %s.", ratio(ratios[0]), ratio(ratios[1]), ratio(ratios[2])),
-			fmt.Sprintf("Tokens saved: least %s, most %s, middle %s.", strs.Thousands(saved[0]), strs.Thousands(saved[1]),
+		lines = append(lines, fmt.Sprintf("Ratios: min %s, max %s, median %s.", ratio(ratios[0]), ratio(ratios[1]), ratio(ratios[2])),
+			fmt.Sprintf("Tokens saved: min %s, max %s, median %s.", strs.Thousands(saved[0]), strs.Thousands(saved[1]),
 				strs.Thousands(saved[2])))
 	}
 	for _, line := range lines {
@@ -1064,7 +1054,7 @@ func (t *Trajectories) report(j *job, a *Aggregate) {
 	}
 }
 
-// Ends the compression in the state, saying why when it did not end done
+// end finalizes the job record, logs the final status, and notifies listeners.
 func (t *Trajectories) end(j *job, state, why string) {
 	j.mu.Lock()
 	j.record.State, j.record.Reason, j.record.Ended, j.record.PID = state, why, time.Now(), 0
@@ -1075,7 +1065,7 @@ func (t *Trajectories) end(j *job, state, why string) {
 	}
 	j.mu.Unlock()
 	if state == Done {
-		j.say("The compression ended.")
+		j.say("Compression finished.")
 	} else {
 		j.say(why)
 	}

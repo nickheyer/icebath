@@ -15,11 +15,11 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// A memory service of the test's own that writes down every call it is handed, in order, with what it was handed
+// recorder is a mock memory Service that logs all lifecycle calls in order.
 type recorder struct {
 	mu    sync.Mutex
 	calls []string
-	// Recalls wait on it when set, so a recall runs past its bound
+	// hold blocks Recall when non-nil to simulate slow/timed-out service calls.
 	hold chan struct{}
 }
 
@@ -88,7 +88,7 @@ func (r *recorder) Close() error {
 	return nil
 }
 
-// The registrant that brings the recorder as a kind of service, its checkpoints durable when said
+// recording registers recorder as a memory Kind with configurable checkpoint support.
 type recording struct {
 	service *recorder
 	durable bool
@@ -99,7 +99,7 @@ func (r recording) Kinds() []Kind {
 		Open: func(*config.Config) (Service, error) { return r.service, nil }}}
 }
 
-// Memory in a folder of the test's own whose default profile uses the recorder, and the settings of that profile
+// house creates an isolated Memory and profile config configured to use the recorder service.
 func house(t *testing.T, service *recorder, durable bool) (*Memory, *config.Config) {
 	t.Helper()
 	dir := t.TempDir()
@@ -119,7 +119,7 @@ func house(t *testing.T, service *recorder, durable bool) (*Memory, *config.Conf
 	return m, own
 }
 
-// Messages a compaction is about to fold away: the user's, a tool call of the agent's, and the agent's answer
+// folded returns sample messages representing a conversation segment about to be compacted.
 func folded() []*sessionsv1.Message {
 	return []*sessionsv1.Message{
 		{Role: sessionsv1.Role_ROLE_USER, Text: "Where do we deploy?"},
@@ -130,9 +130,7 @@ func folded() []*sessionsv1.Message {
 	}
 }
 
-// Every call of a session's life, in the order the moments come, each with what it was handed, the secrets in it masked: the turn begins,
-// its recall, the exchange it ended with and the recall readied for the next, what a compaction is about to fold away, the conversation
-// compacted, a subagent's work, the session closed, then memory closed
+// TestEveryMomentInOrder verifies the full sequence of session lifecycle calls and secret redaction.
 func TestEveryMomentInOrder(t *testing.T) {
 	service := &recorder{}
 	m, cfg := house(t, service, true)
@@ -147,22 +145,22 @@ func TestEveryMomentInOrder(t *testing.T) {
 	secret := "sk-ant-api03-" + strings.Repeat("A1b2C3d4", 8)
 	m.Begin(ctx, cfg, "s1", Turn{Number: 1, Message: "deploy with key " + secret, Author: Author{ID: "u1"}})
 	if got := m.Recall(ctx, cfg, "s1", "ok"); got != "" {
-		t.Errorf("a bare acknowledgement was recalled for: %q", got)
+		t.Errorf("trivial message produced recall %q, want empty", got)
 	}
 	if got := m.Recall(ctx, cfg, "s1", "/help"); got != "" {
-		t.Errorf("a slash command was recalled for: %q", got)
+		t.Errorf("slash command produced recall %q, want empty", got)
 	}
 	recalled := m.Recall(ctx, cfg, "s1", "Where do we deploy on Fridays?")
 	if recalled != "the user deploys on Fridays" {
-		t.Errorf("the recall came back as %q", recalled)
+		t.Errorf("Recall = %q", recalled)
 	}
 	m.Keep(cfg, "s1", Exchange{User: "Where do we deploy on Fridays?", Assistant: "To the cluster."})
 	if !m.Settle(cfg, 5*time.Second) {
-		t.Fatal("the work queued for the service did not run")
+		t.Fatal("queued service work did not complete before timeout")
 	}
 	kept, err := m.PreCompress(ctx, cfg, "s1", folded(), true)
 	if err != nil || kept != "kept: deploys on Fridays" {
-		t.Fatalf("the checkpoint: %q %v", kept, err)
+		t.Fatalf("PreCompress = %q, err=%v", kept, err)
 	}
 	m.Compact(cfg, "s1", []Exchange{{User: "a", Assistant: "b"}})
 	m.Delegated(cfg, "s1", Delegation{Task: "find the deploy script", Result: "scripts/deploy.sh", Child: "s2"})
@@ -172,10 +170,10 @@ func TestEveryMomentInOrder(t *testing.T) {
 	}
 	heard := service.heard()
 	if len(heard) != 9 {
-		t.Fatalf("the service heard %d calls: %q", len(heard), heard)
+		t.Fatalf("recorded %d calls, want 9: %q", len(heard), heard)
 	}
 	if strings.Contains(heard[0], secret) || !strings.HasPrefix(heard[0], "started s1 1 deploy with key ") || !strings.HasSuffix(heard[0], " by u1") {
-		t.Errorf("the turn began as %q", heard[0])
+		t.Errorf("Begin call = %q", heard[0])
 	}
 	want := []string{
 		"recall s1 Where do we deploy on Fridays? | Where do we deploy on Fridays?",
@@ -188,10 +186,10 @@ func TestEveryMomentInOrder(t *testing.T) {
 		"close",
 	}
 	if !slices.Equal(heard[1:], want) {
-		t.Errorf("the calls came in as\n%q\nwant\n%q", heard[1:], want)
+		t.Errorf("recorded calls = %q, want %q", heard[1:], want)
 	}
 	if state := m.Drained(); state.Status != "drained" || state.Writes+state.Prefetches+state.Running != 0 {
-		t.Errorf("memory closed as %+v", state)
+		t.Errorf("Drained = %+v", state)
 	}
 	mu.Lock()
 	defer mu.Unlock()
@@ -201,31 +199,29 @@ func TestEveryMomentInOrder(t *testing.T) {
 	}
 	if want := []string{"turn ok", "recall ok", "sync ok", "queue ok", "checkpoint ok", "compacted ok", "delegated ok", "ended ok"}; !slices.Equal(
 		calls, want) {
-		t.Errorf("the calls were told as %q, want %q", calls, want)
+		t.Errorf("telemetry calls = %q, want %q", calls, want)
 	}
 }
 
-// A durable checkpoint the settings ask for is refused in words where the service keeps none. One asked as best it can goes, its answer
-// taken
+// TestPreCompressAsAlpha verifies required vs optional pre-compaction checkpoints on a non-checkpoint service.
 func TestPreCompressAsAlpha(t *testing.T) {
 	service := &recorder{}
 	m, cfg := house(t, service, false)
 	if _, err := m.PreCompress(context.Background(), cfg, "s1", folded(), true); err == nil || !strings.Contains(err.Error(),
 		"Recorder does not save session checkpoints") {
-		t.Errorf("a required checkpoint of a service that keeps none: %v", err)
+		t.Errorf("required checkpoint error = %v", err)
 	}
 	kept, err := m.PreCompress(context.Background(), cfg, "s1", folded(), false)
 	if err != nil || kept != "kept: deploys on Fridays" {
-		t.Errorf("a checkpoint as best it can: %q %v", kept, err)
+		t.Errorf("optional checkpoint = %q, err=%v", kept, err)
 	}
 	if heard := service.heard(); !slices.Equal(heard, []string{"checkpoint s1 2 exchanges, first Where do we deploy?, required false"}) {
-		t.Errorf("the service heard %q", heard)
+		t.Errorf("recorded calls = %q", heard)
 	}
 	m.Close()
 }
 
-// A recall past its bound lets the turn go on without it, the call left running. Once four calls are late the service is not asked, the
-// turn told it was skipped, until one answers
+// TestLateRecallsShutTheGate verifies that repeated recall timeouts open the circuit breaker and skip subsequent calls.
 func TestLateRecallsShutTheGate(t *testing.T) {
 	service := &recorder{hold: make(chan struct{})}
 	m, cfg := house(t, service, true)
@@ -241,17 +237,17 @@ func TestLateRecallsShutTheGate(t *testing.T) {
 	})
 	for range mostStuck {
 		if got := m.Recall(context.Background(), cfg, "s1", "Where do we deploy on Fridays?"); got != "" {
-			t.Fatalf("a late recall came back as %q", got)
+			t.Fatalf("timed-out recall returned %q, want empty", got)
 		}
 	}
 	m.Recall(context.Background(), cfg, "s1", "Where do we deploy on Fridays?")
 	if stuck, skipped := m.Stuck(cfg); stuck != mostStuck || skipped != 1 {
-		t.Errorf("%d calls stuck and %d skipped", stuck, skipped)
+		t.Errorf("Stuck = (%d, %d), want (%d, 1)", stuck, skipped, mostStuck)
 	}
 	close(service.hold)
 	mu.Lock()
 	defer mu.Unlock()
 	if want := []string{"late", "late", "late", "late", "skipped"}; !slices.Equal(outcomes, want) {
-		t.Errorf("the recalls went %q, want %q", outcomes, want)
+		t.Errorf("outcomes = %q, want %q", outcomes, want)
 	}
 }

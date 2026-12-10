@@ -52,7 +52,7 @@ func (specs) Specs() []provider.Spec {
 		Shape:              shape,
 		Carriers:           []string{"reasoning_content", "reasoning_details"},
 		DisplayName:        minimaxconfig.OAuthTitle,
-		Description:        "MiniMax models through your MiniMax account, with no API key",
+		Description:        "MiniMax models via your MiniMax account",
 		SignupURL:          "https://api.minimax.io/",
 		BaseURL:            minimaxconfig.OAuthBaseURL,
 		ModelsURL:          minimaxconfig.OAuthModelsURL,
@@ -66,14 +66,14 @@ func (specs) Specs() []provider.Spec {
 		Extra:              map[string]any{"region": "global", "cn_portal_base_url": minimaxconfig.OAuthCNPortal, "cn_inference_base_url": minimaxconfig.OAuthCNBaseURL},
 		Account: []config.Setting{
 			{Key: minimaxconfig.AccessToken, Title: "Access token", About: "Your MiniMax sign-in token.", Default: "", Secret: true, Internal: true},
-			{Key: minimaxconfig.RefreshToken, Title: "Refresh token", About: "Your token that renews the sign-in before it expires.", Default: "", Secret: true,
+			{Key: minimaxconfig.RefreshToken, Title: "Refresh token", About: "Token used to refresh the sign-in before it expires.", Default: "", Secret: true,
 				Internal: true},
-			{Key: minimaxconfig.Expiry, Title: "Sign-in expiry", About: "When the access token expires.", Help: "A time in Unix milliseconds.", Default: 0,
+			{Key: minimaxconfig.Expiry, Title: "Sign-in expiry", About: "When the access token expires.", Help: "Expiration timestamp in Unix milliseconds.", Default: 0,
 				Internal: true},
-			{Key: minimaxconfig.Portal, Title: "Portal", About: "The address where the sign-in was made and is renewed.", Default: "", Internal: true},
+			{Key: minimaxconfig.Portal, Title: "Portal", About: "OAuth portal URL used for sign-in and token refresh.", Default: "", Internal: true},
 			{Key: minimaxconfig.Client, Title: "Client", About: "Client ID used for the sign-in.", Default: "", Internal: true},
-			{Key: minimaxconfig.Region, Title: "Region", About: "The sign-in's MiniMax region: global or cn.", Default: "", Internal: true},
-			{Key: minimaxconfig.Endpoint, Title: "Model address", About: "Model address for the sign-in's region.", Default: "", Internal: true},
+			{Key: minimaxconfig.Region, Title: "Region", About: "MiniMax account region, global or cn.", Default: "", Internal: true},
+			{Key: minimaxconfig.Endpoint, Title: "Model address", About: "Base API URL for the account region.", Default: "", Internal: true},
 		},
 	}}
 }

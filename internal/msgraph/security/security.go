@@ -12,15 +12,14 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/security"
 )
 
-// Shortest Notification secret set by hand that is no guess: the secrets icebath makes are 43 characters
+// shortest is the minimum safe length for a user-supplied ClientState secret.
 const shortest = 32
 
 type checks struct {
 	graph *msgraph.Graph
 }
 
-// What the subscriptions of Microsoft Graph expose: their secrets and the keys of the resource data in files others read, a secret set by
-// hand that can be guessed, and the content of what changes reaching this computer
+// Register adds Microsoft Graph security checks.
 func Register(host *security.Security, graph *msgraph.Graph) {
 	host.Register(checks{graph: graph})
 }
@@ -33,8 +32,7 @@ func (c checks) Checks(*config.Config) []security.Check {
 	}
 }
 
-// The folder of the profile's Microsoft Graph, and the files in it, that others may read or change: the secret of every subscription,
-// which lets whoever holds it post notifications as Microsoft, and the private keys that decrypt resource data
+// files checks that subscription secrets and decryption keys are not readable or writable by other users.
 func (c checks) files(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	folder := msgraph.Folder(cfg)
 	paths := []string{folder}
@@ -61,19 +59,19 @@ func (c checks) files(_ context.Context, cfg *config.Config) ([]security.Finding
 				if err := security.Private(path); err != nil {
 					return "", err
 				}
-				return path + " is its owner's alone.", nil
+				return path + " is now readable only by its owner.", nil
 			}})
 	}
 	return out, nil
 }
 
-// A Notification secret set by hand that is short enough to guess
+// secret warns when a manual Notification secret is shorter than shortest.
 func secret(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	value := strings.TrimSpace(cfg.GetString(msgraphconfig.ClientState))
 	if value == "" || len(value) >= shortest {
 		return nil, nil
 	}
-	return []security.Finding{{Severity: security.Medium, Title: "The Microsoft Graph Notification secret is short",
+	return []security.Finding{{Severity: security.Medium, Title: "Microsoft Graph Notification secret is too short",
 		About:   "Every subscription uses it, and anyone who guesses it can post notifications as Microsoft to the receiver.",
 		Fix:     "Clear Notification secret under Microsoft Graph, so each subscription gets its own long secret.",
 		Repairs: "Clears Notification secret, so new subscriptions get their own secret.",
@@ -85,7 +83,7 @@ func secret(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 		}}}, nil
 }
 
-// Subscriptions whose notifications carry the changed resource itself, such as the text of a chat message
+// data warns when active Graph subscriptions include encrypted resource payloads.
 func (c checks) data(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	var titles []string
 	for _, want := range c.graph.Wants(cfg) {
@@ -96,8 +94,8 @@ func (c checks) data(_ context.Context, cfg *config.Config) ([]security.Finding,
 	if len(titles) == 0 {
 		return nil, nil
 	}
-	return []security.Finding{{Severity: security.Low, Title: "Microsoft Graph sends what changes to this computer",
-		About: "The subscriptions for " + strings.Join(titles, ", ") + " include the changed resource itself, which is decrypted here and " +
-			"given to the agent, so its contents reach the profile's model.",
+	return []security.Finding{{Severity: security.Low, Title: "Microsoft Graph sends resource payloads to this host",
+		About: "Subscriptions for " + strings.Join(titles, ", ") + " include full resource payloads, which are decrypted locally " +
+			"and may reach the profile's model.",
 		Fix: "Turn Resource data off for subscriptions that only need a change notice."}}, nil
 }

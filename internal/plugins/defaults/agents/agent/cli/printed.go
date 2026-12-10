@@ -18,30 +18,28 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Width of the bars in the layout with bars, which matches alpha
+// barWidth is the separator bar width in the modern CLI layout.
 const barWidth = 40
 
-// Width of the transcript when the output is not a terminal, or is a terminal that does not give its width
+// unsizedWidth is the fallback transcript width when stdout is not a terminal or has no reported size.
 const unsizedWidth = 80
 
-// printer prints a run's replies and tool calls. Reply markup decides how the markdown in a reply shows on a terminal, and anywhere else a
-// reply prints as written. Transcript layout decides the frame around each reply, in color on a terminal that shows color.
+// printer formats CLI replies and tool calls using the configured markup and layout settings.
 type printer struct {
 	out, errs io.Writer
 	markup    string
 	layout    string
-	// The output is a terminal, which shows color unless NO_COLOR is set, and how wide it is
+	// terminal and color report whether stdout is a color-capable TTY; width is its column width.
 	terminal, color bool
 	width           int
-	// The drawing of markdown in the style the profile uses, set only when replies print drawn
+	// draw renders styled markdown blocks when markup is MarkupRender.
 	draw func(markdown string, width int) string
-	// Text of the current reply that no closed block covers yet, and whether a reply's frame is open
+	// pending buffers incomplete markdown blocks; open tracks whether a reply frame is active.
 	pending string
 	open    bool
 }
 
-// printing reads how to print from the profile's settings and returns the printer for a run. A setting that can't be read takes its
-// default.
+// printing creates a printer configured from profile CLI settings, falling back to defaults on read errors.
 func printing(ctx context.Context, conn *connect.Client, profile string, out, errs io.Writer) *printer {
 	settings := configv1connect.NewConfigServiceClient(conn)
 	p := &printer{out: out, errs: errs, width: unsizedWidth,
@@ -54,15 +52,14 @@ func printing(ctx context.Context, conn *connect.Client, profile string, out, er
 			p.width = width
 		}
 	}
-	// Only replies that print drawn need the style, so it is read only for them. A frontend draws in the profile's style, and the host
-	// draws plain text without a frontend
+	// Resolve the markdown renderer only when formatted output is active.
 	if p.shown() == agentconfig.MarkupRender {
 		p.draw = cli.MarkdownOf(ctx).Styled(ctx, conn, profile)
 	}
 	return p
 }
 
-// A setting of words as it is read for use, the fallback when it can't be read or is empty
+// valueOf reads an evaluated string setting, returning fallback if missing or empty.
 func valueOf(ctx context.Context, settings configv1connect.ConfigServiceClient, key, profile, fallback string) string {
 	setting, err := settings.Value(ctx, &configv1.ValueRequest{Key: key, Profile: profile, Raw: true})
 	if err != nil || !setting.GetFound() {
@@ -76,7 +73,7 @@ func valueOf(ctx context.Context, settings configv1connect.ConfigServiceClient, 
 	return strs.Filled(text, fallback)
 }
 
-// shown returns the markup the printer shows: raw markup when the output is not a terminal, and the Reply markup setting on a terminal
+// shown returns the effective markup mode (raw when stdout is not a terminal).
 func (p *printer) shown() string {
 	if !p.terminal {
 		return agentconfig.MarkupRaw
@@ -84,7 +81,7 @@ func (p *printer) shown() string {
 	return p.markup
 }
 
-// Text in the colors given where the output shows them
+// paint applies ANSI color codes when color output is enabled.
 func (p *printer) paint(text string, codes ...string) string {
 	if !p.color {
 		return text
@@ -92,7 +89,7 @@ func (p *printer) paint(text string, codes ...string) string {
 	return cli.Painted(text, codes...)
 }
 
-// shape returns a complete piece of markdown the way the markup shows it: without its marks, drawn at the width, or as written
+// shape formats a complete markdown block according to the active markup mode.
 func (p *printer) shape(markdown string) string {
 	switch p.shown() {
 	case agentconfig.MarkupStrip:
@@ -101,14 +98,13 @@ func (p *printer) shape(markdown string) string {
 		if strings.TrimSpace(markdown) == "" {
 			return markdown
 		}
-		// The blank lines that end a block stay, because the next block follows them
+		// Preserve trailing newlines separating consecutive blocks.
 		return p.draw(markdown, p.width) + markdown[len(strings.TrimRight(markdown, "\n")):]
 	}
 	return markdown
 }
 
-// opening opens a reply's frame in the transcript layout: a bar with the title under it, or the rule at the top of a box with the title in
-// it
+// opening prints the reply header if a frame is not already open.
 func (p *printer) opening() {
 	if p.open {
 		return
@@ -124,8 +120,7 @@ func (p *printer) opening() {
 	fmt.Fprintln(p.out, p.paint("icebath", cli.Bold, cli.Cyan))
 }
 
-// grew takes more text of the current reply. Raw markup prints it at once, and any other markup prints block by block once later text can
-// no longer change a block
+// grew prints streamed reply text immediately in raw mode or per completed markdown block otherwise.
 func (p *printer) grew(text string) {
 	if text == "" {
 		return
@@ -142,7 +137,7 @@ func (p *printer) grew(text string) {
 	}
 }
 
-// ended prints the rest of the current reply and closes its frame: a bar under it, or the rule at the bottom of its box
+// ended flushes any buffered markdown text and closes the reply frame.
 func (p *printer) ended() {
 	if !p.open {
 		return
@@ -160,13 +155,13 @@ func (p *printer) ended() {
 	fmt.Fprintln(p.out, p.paint(strings.Repeat("─", barWidth), cli.Cyan))
 }
 
-// whole prints a reply that came complete instead of streamed, in the same frame as a streamed reply
+// whole prints an unstreamed reply inside the standard reply frame.
 func (p *printer) whole(text string) {
 	p.grew(text)
 	p.ended()
 }
 
-// A tool the agent calls, on the errors' stream: a mark before its name in the layout with bars, in the margin in the layout of boxes
+// tool prints a formatted tool invocation line to stderr.
 func (p *printer) tool(name, arguments string) {
 	if p.layout == agentconfig.LayoutClassic {
 		fmt.Fprintf(p.errs, "  ┊ %s %s\n", name, strs.Clip(arguments, 120))
@@ -175,7 +170,7 @@ func (p *printer) tool(name, arguments string) {
 	fmt.Fprintf(p.errs, "%s %s %s\n", p.paint("●", cli.Cyan), p.paint(name, cli.Bold), strs.Clip(arguments, 120))
 }
 
-// final prints only the final reply, for a quiet run: in the markup the printer shows, and without a frame
+// final prints the unframed final reply in quiet or one-shot mode.
 func (p *printer) final(text string) {
 	fmt.Fprintln(p.out, strings.TrimRight(p.shape(text), "\n"))
 }

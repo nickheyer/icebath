@@ -29,41 +29,39 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// The task a keep-alive of a session's prompt cache is counted and reported under
+// cacheWarmTask is the billing and reporting task name for prompt cache keep-alives.
 const cacheWarmTask = "cache_warm"
 
-// Longest the booking of a keep-alive's usage may take, its price looked up and its counters stored, whatever stopped the session
+// accountWait bounds how long recording a keep-alive's usage and pricing may take.
 var accountWait = 10 * time.Second
 
 var (
-	// A keep-alive for a session this process no longer runs
-	errCacheReleased = errors.New("The session is no longer open here, so its prompt cache isn't kept warm.")
-	// A keep-alive whose session's route left the one its request was sent on, such as after a credential renewal moved it
-	errCacheMoved = errors.New("The renewed credential moved the route off the cached prefix, so the prompt cache isn't kept warm.")
+	// errCacheReleased indicates the session is no longer active in this process.
+	errCacheReleased = errors.New("Session is no longer open here, so its prompt cache keep-alive stopped.")
+	// errCacheMoved indicates a route change (such as credential renewal) moved off the cached prefix.
+	errCacheMoved = errors.New("Renewed credential changed the route off the cached prefix, so the prompt cache keep-alive stopped.")
 )
 
-// cacheOwner is the agent as the owner of its sessions' prompt caches: it sends a keep-alive on the session's live route, books its usage,
-// names the session's prompt and route, runs a cache edge action and publishes the session's state. The host calls it on its own
-// goroutines and never under a chat's lock
+// cacheOwner implements prompt cache ownership for Agent sessions: replaying keep-alives, billing usage,
+// reporting prompt/route state, running cache-edge actions, and publishing updates.
 type cacheOwner struct{ a *Agent }
 
-// Replay sends the keep-alive again on the session's route as a request sent now would carry it, its credential renewed when due, between
-// the auxiliary hooks of the cache_warm task. A route that left the one the request was armed on is refused, and transport.ErrUnbounded
-// comes back as the transport gave it, so the host gives back what it reserved
+// Replay resends a keep-alive on the live session route under cache_warm auxiliary hooks, renewing credentials if due.
+// Returns errCacheMoved on route mismatch and preserves transport.ErrUnbounded so the host can release its reservation.
 func (o cacheOwner) Replay(ctx context.Context, session string, sent *provider.Sent, cap int) (*provider.Response, provider.Route, error) {
 	a := o.a
 	r := a.here(session)
 	if r == nil {
 		return nil, provider.Route{}, errors.Join(promptcache.ErrHeld, errCacheReleased)
 	}
-	// A stopped turn holds its keep-alives back, as upstream's interrupt makes the run no longer current
+	// Suppress keep-alives after a turn interrupt because the upstream run is no longer current.
 	r.mu.Lock()
 	refused := r.cacheRefused()
 	r.mu.Unlock()
 	if refused != "" {
 		return nil, provider.Route{}, promptcache.ErrHeld
 	}
-	// Only the process that runs the session keeps its prompt cache warm
+	// Only the process owning the session keeps its prompt cache warm.
 	var other *sessions.Elsewhere
 	if err := a.elsewhere(session); errors.As(err, &other) {
 		return nil, provider.Route{}, errors.Join(promptcache.ErrHeld, err)
@@ -76,7 +74,7 @@ func (o cacheOwner) Replay(ctx context.Context, session string, sent *provider.S
 	if promptcache.RouteOf(live) != promptcache.RouteOf(sent.Route) {
 		return nil, live, errCacheMoved
 	}
-	// A refused sign-in is renewed and the keep-alive sent again only while its run still admits it, asked before and after the renewal
+	// Only renew an unauthorized credential and retry the keep-alive while the run still admits it.
 	if keeper := live.Keeper; keeper != nil && keeper.Replace != nil {
 		admitted := *keeper
 		admitted.Replace = func(ctx context.Context) (string, bool) {
@@ -88,7 +86,7 @@ func (o cacheOwner) Replay(ctx context.Context, session string, sent *provider.S
 		}
 		live.Keeper = &admitted
 	}
-	// The keep-alive sends again what one of the run's requests sent, so it carries the data use limits of what those requests carried
+	// Replayed keep-alives preserve the run's data-use restrictions.
 	r.mu.Lock()
 	turn := hooks.TurnOf(ctx)
 	turn.DataUse = slices.Clone(r.uses)
@@ -100,9 +98,8 @@ func (o cacheOwner) Replay(ctx context.Context, session string, sent *provider.S
 	return response, live, err
 }
 
-// Account books a keep-alive's usage in the session's counters under the cache_warm task, beside the turns' own counters and never in them,
-// priced at the tier its writes went to, with the clock event it folded, nil for one that changed nothing. It returns what it was billed
-// and whether the price is known
+// Account records keep-alive token usage and cost under cache_warm (separate from turn counters) along with the folded clock event.
+// Returns the billed amount and whether pricing was known.
 func (o cacheOwner) Account(session string, route provider.Route, usage provider.Usage, tier string, event *promptcache.Event) (float64, bool) {
 	a := o.a
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(a.ctx), accountWait)
@@ -149,8 +146,7 @@ func (o cacheOwner) Account(session string, route provider.Route, usage provider
 	return cost.Amount(), cost.USD != nil
 }
 
-// Witness names the prompt and route of the session's next request: its context generation as the store counts it, StorageUnavailable when
-// the store can't be read, the compressions its engine counted here, and the session's own route
+// Witness returns the session's current context generation, compression count, and route for prompt cache tracking.
 func (o cacheOwner) Witness(session string) promptcache.Witness {
 	a := o.a
 	generation := promptcache.StorageUnavailable
@@ -174,15 +170,14 @@ func (o cacheOwner) Witness(session string) promptcache.Witness {
 	return witness
 }
 
-// Act is the moment a cache edge opens. The host can't read the size of the session's context, so the agent claims the edge itself with it
-// and runs the action the claim returns. A session whose turn runs is left alone: the turn's end offers the edge again
+// Act runs a claimed cache-edge action (compaction or offload) for an idle session, skipping sessions with an active turn.
 func (o cacheOwner) Act(session, _ string) {
 	a := o.a
 	r := a.here(session)
 	if r == nil {
 		return
 	}
-	// A session another process runs is that process's to compact or offload
+	// Skip sessions owned by another process.
 	var other *sessions.Elsewhere
 	if err := a.elsewhere(session); errors.As(err, &other) {
 		return
@@ -202,26 +197,24 @@ func (o cacheOwner) Act(session, _ string) {
 	}
 }
 
-// Changed publishes the session's state, whose prompt cache a keep-alive moved
+// Changed publishes the updated state of a session after a keep-alive.
 func (o cacheOwner) Changed(session string) {
 	if r := o.a.here(session); r != nil {
 		o.a.changed(r)
 	}
 }
 
-// Diverged is where a reply's request stopped extending the request answered before it: none while it extended it, unknown with none to
-// compare with, truncated when it was shorter, and otherwise the kind of the first piece it no longer carried, such as tools or user
+// Diverged identifies where a request stopped extending the previous request's prefix (e.g., unknown, truncated, or the changed piece kind).
 type Diverged struct {
 	Profile, Piece string
 }
 
-// Hands over what hears where each reply's request stopped extending the one answered before it, such as what measures the agent
+// Diverging registers a callback invoked when a reply's request diverges from the previous prefix.
 func (a *Agent) Diverging(tell func(Diverged)) {
 	a.diverging.Store(&tell)
 }
 
-// cacheChat returns the prompt cache of the run's session, its stored clock restored the first time the run takes it, nil for an agent
-// with no prompt caches. The caller holds no lock of the run
+// cacheChat returns the session's prompt cache entry, restoring its stored clock on first access. Caller must not hold r.mu.
 func (a *Agent) cacheChat(r *run) *promptcache.Chat {
 	session := r.sessionID()
 	if a.cache == nil || session == "" {
@@ -238,8 +231,7 @@ func (a *Agent) cacheChat(r *run) *promptcache.Chat {
 	return chat
 }
 
-// restoreClock gives the chat the session's stored clock, or with none the window the session's route assumes from its newest reply. A
-// store that can't be read restores nothing, and the next taker tries again
+// restoreClock loads the stored cache clock for the session or initializes the fallback window from its route. Store read errors are retried on the next access.
 func (a *Agent) restoreClock(r *run, chat *promptcache.Chat, session string) {
 	store, err := a.store()
 	if err != nil {
@@ -254,7 +246,7 @@ func (a *Agent) restoreClock(r *run, chat *promptcache.Chat, session string) {
 	source := a.cachePace(r).Source
 	marked := a.transports.CachesPrompts(a.ctx, a.models.Host(), settings, route, source)
 	tier := a.transports.CacheTime(settings, &provider.Request{Model: route.Model, Source: source, CacheTier: chat.Tier(), Config: settings}, route)
-	// A model whose provider refused the longer lifetime is cached for the shorter one, as its requests are
+	// When the provider previously rejected the longer TTL, use the shorter cache TTL.
 	if _, refused := a.facts(a.ctx, settings, route).Remedy(transport.FieldCacheTTL); refused && tier != "" {
 		tier = transportconfig.CacheShort
 	}
@@ -265,9 +257,8 @@ func (a *Agent) restoreClock(r *run, chat *promptcache.Chat, session string) {
 	r.mu.Unlock()
 }
 
-// cacheReply folds a reply of the session's turn into its prompt cache clock, keeps the event for the reply's usage, tells where the request
-// stopped extending the one answered before it, and arms keep-alives for the request. A route whose runtime builds its own requests only
-// marks the cache moved. The caller holds no lock of the run
+// cacheReply folds a turn's response into the session's cache clock, emits divergence events, and arms keep-alives.
+// Caller must not hold r.mu.
 func (a *Agent) cacheReply(r *run, route provider.Route, request *provider.Request, response *provider.Response) {
 	chat := a.cacheChat(r)
 	if chat == nil || response == nil {
@@ -307,8 +298,7 @@ func (a *Agent) cacheReply(r *run, route provider.Route, request *provider.Reque
 	}
 }
 
-// cacheRefused returns why no request of the session's turn is kept warm now, r.mu held, empty while one is: a mixture's acting model
-// answers it, whose cache no keep-alive of the session's route reaches, or something stopped the turn
+// cacheRefused reports why keep-alives are currently suppressed (caller locks r.mu), or "" if allowed.
 func (r *run) cacheRefused() string {
 	switch {
 	case r.mix != nil:
@@ -319,8 +309,7 @@ func (r *run) cacheRefused() string {
 	return ""
 }
 
-// cacheTier returns the prompt cache lifetime the session's requests ask for under the automatic duration, empty for the transport's own
-// rule
+// cacheTier returns the active automatic prompt cache TTL tier for the session, or "" to use the transport default.
 func (a *Agent) cacheTier(r *run) string {
 	if chat := a.cacheChat(r); chat != nil {
 		return chat.Tier()
@@ -328,8 +317,7 @@ func (a *Agent) cacheTier(r *run) string {
 	return ""
 }
 
-// sending returns what a request of the session's turn tells as each attempt goes out on the route: the attempt is kept warm while its
-// reply generates. nil on a route whose runtime builds its own requests, and for an agent with no prompt caches
+// sending returns a callback that arms in-flight keep-alives as each request attempt goes out, or nil for provider-managed routes.
 func (a *Agent) sending(r *run, route provider.Route) func(provider.Sent) {
 	chat := a.cacheChat(r)
 	if chat == nil || a.transports.Holds(route) {
@@ -340,7 +328,7 @@ func (a *Agent) sending(r *run, route provider.Route) func(provider.Sent) {
 		turn, refused := r.userTurns, r.cacheRefused()
 		r.mu.Unlock()
 		if refused != "" {
-			// The request going out ends the keep-alives armed before it all the same
+			// Cancel previously armed keep-alives even if a new attempt starts.
 			chat.Cancel(refused)
 			return
 		}
@@ -348,8 +336,7 @@ func (a *Agent) sending(r *run, route provider.Route) func(provider.Sent) {
 	}
 }
 
-// cacheTurnStart is the start of a turn of the session: the turn holds the cache edge off until it ends, the chat asks for the lifetime the
-// session's source picks, and a person's chat on the shorter lifetime moves to the longer one when it paused past its entry
+// cacheTurnStart blocks cache-edge actions during a turn, initializes the turn's cache tier, and upgrades short-TTL chats after a pause.
 func (a *Agent) cacheTurnStart(r *run) {
 	r.mu.Lock()
 	r.cacheTurn = true
@@ -369,8 +356,7 @@ func (a *Agent) cacheTurnStart(r *run) {
 	chat.Upgrade(time.Now(), pace)
 }
 
-// cacheTurnEnd is the end of a turn of the session, however it ended: the cache edge is free again before the chat hears the end, so an
-// edge the end offers again is not skipped, and a turn something stopped ends its keep-alives
+// cacheTurnEnd unblocks cache-edge actions after a turn ends and cancels keep-alives if the turn was interrupted.
 func (a *Agent) cacheTurnEnd(r *run) {
 	r.mu.Lock()
 	r.cacheTurn = false
@@ -386,16 +372,15 @@ func (a *Agent) cacheTurnEnd(r *run) {
 	chat.EndTurn()
 }
 
-// cacheTools tells the session's prompt cache that a batch of tool calls started or ended, so keep-alives meanwhile draw on the turn's wait
+// cacheTools notifies the prompt cache whether tool calls are currently running so keep-alives can account for turn wait time.
 func (a *Agent) cacheTools(r *run, running bool) {
 	if chat := a.cacheChat(r); chat != nil {
 		chat.Tools(running)
 	}
 }
 
-// cacheRelease is the release of the session's run while its conversation goes on: the cache edge due at the release, compaction first and
-// at once, then the offload of a cold cache, runs in the background, and the chat is let go once it ran. A session that ended or is gone
-// lets its chat go at once. The chat stays for a run of the session made again meanwhile
+// cacheRelease claims and runs any due cache-edge action (compaction or cold-cache offload) in the background before dropping the
+// in-memory cache entry. Closed or transferred sessions drop immediately.
 func (a *Agent) cacheRelease(r *run) {
 	chat := a.cacheChat(r)
 	if chat == nil {
@@ -430,29 +415,27 @@ func (a *Agent) cacheRelease(r *run) {
 	}
 }
 
-// cacheDrop lets the session's prompt cache go with no edge action, for a run released as its conversation ends
+// cacheDrop removes the session's prompt cache entry without running an edge action when the conversation ends.
 func (a *Agent) cacheDrop(r *run) {
 	if session := r.sessionID(); a.cache != nil && session != "" && a.here(session) == nil {
 		a.cache.Drop(session)
 	}
 }
 
-// cacheCarry moves the prompt cache of a session to the session a compaction continued it in
+// cacheCarry transfers a session's prompt cache state to the continuation session created by compaction.
 func (a *Agent) cacheCarry(previous, next string) {
 	if a.cache != nil {
 		a.cache.Carry(previous, next)
 	}
 }
 
-// cacheCold reports whether a rewrite of the session's history breaks no prompt cache: its route changed, or its proven or declared window
-// is past its end and no keep-alive awaits its reply
+// cacheCold reports whether rewriting session history would not break an active prompt cache.
 func (a *Agent) cacheCold(r *run) bool {
 	chat := a.cacheChat(r)
 	return chat != nil && promptcache.IsCold(chat, time.Now())
 }
 
-// Whether the session's route changed since the newest reply that read or wrote the provider's cache (upstream cache_window reason
-// route_changed), which the offload before a request reads
+// cacheMoved reports whether the session route changed since the last reply that accessed the prompt cache.
 func (a *Agent) cacheMoved(r *run) bool {
 	chat := a.cacheChat(r)
 	if chat == nil {
@@ -462,7 +445,7 @@ func (a *Agent) cacheMoved(r *run) bool {
 	return promptcache.Moved(window)
 }
 
-// promptCacheState returns the session's prompt cache as its state shows it, nil for a session that never touched a cache
+// promptCacheState builds the protobuf PromptCache view for the session, or nil if no cache was used.
 func (a *Agent) promptCacheState(r *run) *agentv1.PromptCache {
 	shown := a.cacheShown(r)
 	w := shown.window
@@ -486,8 +469,7 @@ func (a *Agent) promptCacheState(r *run) *agentv1.PromptCache {
 	return out
 }
 
-// contextLine returns the prompt cache line of /context: until when the session's cache is warm, maybe warm or expired, with the tier still
-// pending, the rule learned of its route and keep-alives stopped after misses. Empty for a session that never touched a cache
+// contextLine formats the prompt cache status line for /context, or "" if no cache was used.
 func (a *Agent) contextLine(r *run) string {
 	shown := a.cacheShown(r)
 	if shown.window == nil {
@@ -497,24 +479,21 @@ func (a *Agent) contextLine(r *run) string {
 		WarmingOff: shown.off}, time.Now())
 }
 
-// usageLine returns the prompt cache line of /usage: live and for how long, or cold. Empty while nothing is known
+// usageLine formats the prompt cache status line for /usage, or "" if unknown.
 func (a *Agent) usageLine(r *run) string {
 	shown := a.cacheShown(r)
 	until, state := promptcache.WarmUntil(shown.window, shown.inFlight)
 	return promptcache.UsageLine(until, state, time.Now())
 }
 
-// The prompt cache of a session as its state and lines show it: the window of its next request, nil for a session that never touched a
-// cache, the send time of a keep-alive still waiting for its reply, the lifetime still pending its move to 1h, and keep-alives off after
-// they missed
+// cacheShown stores the current prompt cache snapshot, in-flight keep-alive timestamp, pending 1h upgrade flag, and disabled state.
 type cacheShown struct {
 	window       *promptcache.Window
 	inFlight     time.Time
 	pending, off bool
 }
 
-// cacheShown reads the session's prompt cache: from its chat while this process runs the session, otherwise from its stored clock against
-// its saved route
+// cacheShown reads the session's prompt cache from the active entry if running locally, or from the stored clock otherwise.
 func (a *Agent) cacheShown(r *run) cacheShown {
 	var shown cacheShown
 	if !r.reading && a.here(r.sessionID()) == r {
@@ -541,8 +520,7 @@ func (a *Agent) cacheShown(r *run) cacheShown {
 	return shown
 }
 
-// learnedRule returns the one word the route store learned of how the session's route caches, against the tier of the window: no-cache,
-// write-on-hit or short-lived, empty for nothing learned
+// learnedRule returns the learned caching behavior label (no-cache, write-on-hit, or short-lived) for the session route.
 func (a *Agent) learnedRule(r *run, w *promptcache.Window) string {
 	if a.cache == nil || w == nil {
 		return ""
@@ -555,15 +533,13 @@ func (a *Agent) learnedRule(r *run, w *promptcache.Window) string {
 	return promptcache.DisplayRule(a.cache.Routes().In(r.profileName()).Rule(route, explicit, promptcache.Tiers[w.Tier], time.Now()))
 }
 
-// cacheRoute returns the session's own route as its prompt cache is keyed by it: the one /model and a fallback leave it on, never the
-// acting route of a mixture or the voice mode model a turn takes
+// cacheRoute returns the session's own base route (excluding mixture acting models or voice-mode models).
 func (a *Agent) cacheRoute(r *run) provider.Route {
 	route, _ := a.ownBy(r, a.viewing(r))
 	return route
 }
 
-// cachePace returns who paces the session, as its prompt cache reads it: a subagent, a background task of /bg, a fork an extension started,
-// which shares the prefix its parent keeps warm, a run of one message nobody comes back to, and the session's source
+// cachePace returns the pacing metadata for the session's prompt cache.
 func (a *Agent) cachePace(r *run) promptcache.Pace {
 	finite := r.finite.Load()
 	r.mu.Lock()
@@ -572,9 +548,7 @@ func (a *Agent) cachePace(r *run) promptcache.Pace {
 		Finite: finite || r.oneshot, Source: surfaceOf(r.known)}
 }
 
-// cacheSize returns what the cache edge reads of the session's context, from its context engine: whether compression is on, whether a
-// runtime keeps the context itself, the trigger, the provider's count of the newest request, the rough size of the session now and what
-// its last compaction left, with the growth past that a new compaction needs, and why the compressor holds compaction off
+// cacheSize collects the session's context-engine thresholds, token counts, baseline, and block status for cache-edge decisions.
 func (a *Agent) cacheSize(r *run) promptcache.Size {
 	settings := a.settings(r)
 	size := promptcache.Size{Enabled: settings.GetBool(contextsconfig.Enabled), Blocked: "no_compressor"}
@@ -609,8 +583,7 @@ func (a *Agent) cacheSize(r *run) promptcache.Size {
 	p, shown := r.pricing(), sent(history)
 	size.Rough = requestTokens(p, nil, shown, nil)
 	if size.Baseline == 0 {
-		// An engine that made no compaction here takes the size the newest one left from the transcript: the messages through its summary,
-		// and the tail a compaction keeps whole after it
+		// If no compaction ran in this process, derive the baseline from the latest summary message plus the floor.
 		for i := len(shown) - 1; i >= 0; i-- {
 			if contexts.IsSummary(shown[i]) {
 				size.Baseline = requestTokens(p, nil, shown[:i+1], nil) + status.Floor
@@ -621,8 +594,7 @@ func (a *Agent) cacheSize(r *run) promptcache.Size {
 	return size
 }
 
-// cacheEdge runs the action the cache edge claimed for the idle session: the compaction beside the session's own work, or the offload of
-// its old tool output while its cache is certainly cold. A session too short to summarize is left as it is
+// cacheEdge runs the claimed cache-edge compaction or cold-cache offload for an idle session with at least manualMinimum messages.
 func (a *Agent) cacheEdge(r *run, action string) {
 	ctx := a.ctx
 	session := r.sessionID()
@@ -634,7 +606,7 @@ func (a *Agent) cacheEdge(r *run, action string) {
 	if err != nil || len(history) < manualMinimum {
 		return
 	}
-	// A turn that started while the history was read is left alone, as upstream's claimed job checks again
+	// Skip if a turn started while reading history.
 	r.mu.Lock()
 	busy := r.cacheTurn || r.cx.running
 	r.mu.Unlock()
@@ -645,23 +617,21 @@ func (a *Agent) cacheEdge(r *run, action string) {
 	switch action {
 	case promptcache.Compact:
 		if stored, err = a.edgeCompact(ctx, r, history); err != nil && ctx.Err() == nil {
-			log.Warn().Str("session", session).Err(err).Msg("The compaction before the session's prompt cache expired failed")
+			log.Warn().Str("session", session).Err(err).Msg("Pre-expiry prompt cache compaction failed")
 		}
 	case promptcache.Offload:
 		if a.cacheCold(r) {
 			if stored, err = a.offloadCold(ctx, r, a.settings(r)); err != nil {
-				log.Debug().Str("session", session).Err(err).Msg("The offload of the idle session's history could not read the session")
+				log.Debug().Str("session", session).Err(err).Msg("Idle session offload could not read session history")
 			}
 		}
 	}
-	// The compaction and the offload each told the windows of the context they left
 	if stored {
-		log.Info().Str("session", session).Str("action", action).Msg("The idle session's history was shortened at its prompt cache's edge")
+		log.Info().Str("session", session).Str("action", action).Msg("Shortened idle session history at prompt cache boundary")
 	}
 }
 
-// edgeCompact summarizes the session's older messages beside its own work, on an engine of its own, under the trigger of the cache edge and
-// within the limits of the compression settings. Whether it stored a summary
+// edgeCompact summarizes older messages in the background using an isolated engine within configured timeout bounds.
 func (a *Agent) edgeCompact(ctx context.Context, r *run, history []*sessionsv1.Message) (bool, error) {
 	settings := a.settings(r)
 	instance, route, err := a.current(r)
@@ -692,8 +662,7 @@ func (a *Agent) edgeCompact(ctx context.Context, r *run, history []*sessionsv1.M
 	return true, nil
 }
 
-// edgeLimits returns how long a compaction at the cache edge may go without headway and in all: the compression settings' stall and time
-// limits, stretched to the time a summary call of the session's engine may take, the time limit alone where no stall limit is set
+// edgeLimits computes the idle and total timeout limits for cache-edge compaction, expanding them to cover summaryBudget.
 func edgeLimits(settings *config.Config, budget time.Duration) (time.Duration, time.Duration) {
 	idle := max(settings.GetDuration(contextsconfig.IdleTimeout), 0)
 	ceiling := settings.GetDuration(contextsconfig.TotalCeiling)
@@ -707,8 +676,7 @@ func edgeLimits(settings *config.Config, budget time.Duration) (time.Duration, t
 	return idle, max(ceiling, idle)
 }
 
-// cacheHooks fires pre_auxiliary_call for a keep-alive about to go out on the route, under the cache_warm task, and returns what fires
-// post_auxiliary_call once it answered or failed
+// cacheHooks fires pre_auxiliary_call for a cache_warm keep-alive and returns a callback to fire post_auxiliary_call on completion.
 func (a *Agent) cacheHooks(ctx context.Context, r *run, settings *config.Config, route provider.Route, attempt *provider.Sent, cap int) func(
 	*provider.Response, error) {
 	h := a.hooks
@@ -780,7 +748,7 @@ func (a *Agent) cacheHooks(ctx context.Context, r *run, settings *config.Config,
 	}
 }
 
-// The kind of a keep-alive's failure as the auxiliary hooks name it
+// hookFailure maps a keep-alive error to the auxiliary hook error type string.
 func hookFailure(err error) string {
 	failure, refused := errors.AsType[*provider.APIError](err)
 	switch {

@@ -25,7 +25,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/tools/v1/toolsv1connect"
 )
 
-// Settings service that holds values as they are written, ${NAME} and all, and answers them raw as what they come to for use
+// held is a test settings service returning written values by default and resolved values when Raw is true.
 type held struct {
 	configv1connect.ConfigServiceClient
 	written, used map[string]string
@@ -40,34 +40,32 @@ func (h held) Value(_ context.Context, request *configv1.ValueRequest) (*configv
 	return &configv1.ValueResponse{Found: ok, Json: json}, nil
 }
 
-// A launch waits out the signal grace and hands the session the variables of this shell as the settings are read for use
+// TestLaunchesReadValuesInUse verifies that signal grace and passthrough env vars use evaluated settings.
 func TestLaunchesReadValuesInUse(t *testing.T) {
 	settings := held{
 		written: map[string]string{launchconfig.SignalGrace: `"${GRACE}"`, terminalconfig.ClientEnvPassthrough: `["${PASS}"]`},
 		used:    map[string]string{launchconfig.SignalGrace: "3", terminalconfig.ClientEnvPassthrough: `["AWS_PROFILE","KUBECONFIG"]`},
 	}
 	if grace := graceOf(t.Context(), settings, "work"); grace != 3*time.Second {
-		t.Fatalf("the grace is %v", grace)
+		t.Fatalf("graceOf() = %v, want 3s", grace)
 	}
 	if names := passthrough(t.Context(), settings, "work"); !slices.Equal(names, []string{"AWS_PROFILE", "KUBECONFIG"}) {
-		t.Fatalf("the names passed through are %v", names)
+		t.Fatalf("passthrough() = %v, want [AWS_PROFILE KUBECONFIG]", names)
 	}
-	// A list written as one ${NAME} reads as the names its variable holds
+	// Verify a space-delimited variable expands into a slice.
 	settings.used[terminalconfig.ClientEnvPassthrough] = `"AWS_PROFILE KUBECONFIG"`
 	if names := passthrough(t.Context(), settings, "work"); !slices.Equal(names, []string{"AWS_PROFILE", "KUBECONFIG"}) {
-		t.Fatalf("the names passed through are %v", names)
+		t.Fatalf("passthrough() = %v, want [AWS_PROFILE KUBECONFIG]", names)
 	}
 	if grace := graceOf(t.Context(), held{}, "work"); grace != 0 {
-		t.Fatalf("with no setting the grace is %v", grace)
+		t.Fatalf("graceOf() with missing setting = %v, want 0", grace)
 	}
 }
 
-// hostile is text from the model, a tool or the server with a color and a window title escape sequence, a carriage return, a bell, a
-// bidi override and a hidden TAG character in it
+// hostile embeds ANSI escapes, carriage returns, bells, bidi overrides, and TAG characters.
 const hostile = "Plan\x1b[31m\x1b]0;x\x07 the\rrelease\x07\U0000202E\U000E0041"
 
-// risky reports whether printed text has an escape sequence, a carriage return, another control character than a tab or a line break, a
-// bidi control or a TAG character
+// risky reports whether text contains terminal escapes, unsafe controls, bidi overrides, or TAG characters.
 func risky(text string) bool {
 	return strings.ContainsFunc(text, func(r rune) bool {
 		return r < 0x20 && r != '\t' && r != '\n' || r >= 0x7f && r <= 0x9f || r >= 0x202a && r <= 0x202e || r >= 0x2066 && r <= 0x2069 ||
@@ -75,17 +73,14 @@ func risky(text string) bool {
 	})
 }
 
-// printingRun returns a run that prints its replies raw to out and its tool lines and notices to errs, as on a terminal when terminal is
-// set and as into a pipe otherwise
+// printingRun creates a test runner capturing stdout and stderr buffers.
 func printingRun(o options, terminal bool) (*runner, *bytes.Buffer, *bytes.Buffer) {
 	var out, errs bytes.Buffer
 	return &runner{o: o, id: "abc", out: &out, errs: &errs, print: &printer{out: &out, errs: &errs, width: unsizedWidth,
 		markup: agentconfig.MarkupRaw, layout: agentconfig.LayoutModern, terminal: terminal}}, &out, &errs
 }
 
-// Everything a run prints from the model, a tool or the server shows on a terminal without escape sequences, carriage returns, bells,
-// bidi controls or TAG characters: the message, a reply that streams in pieces, even with a sequence or a CR LF split between two pieces,
-// a reply that comes whole, the tool calls and results, the notices, and each subagent's thinking, tool, preview, goal and failure
+// TestRunPrintsModelTextSafely verifies that terminal output strips unsafe escapes and controls across all run messages.
 func TestRunPrintsModelTextSafely(t *testing.T) {
 	r, out, errs := printingRun(options{verbose: true}, true)
 	r.echo(hostile)
@@ -102,52 +97,52 @@ func TestRunPrintsModelTextSafely(t *testing.T) {
 	r.subagent(&agentv1.Subagent{Kind: "tool", Tool: hostile, Preview: hostile})
 	r.subagent(&agentv1.Subagent{Kind: "complete", Status: "failed", Goal: hostile, Summary: hostile})
 	r.subagent(&agentv1.Subagent{Kind: "complete", Status: "timeout", Goal: hostile})
-	for name, printed := range map[string]string{"standard output": out.String(), "stderr": errs.String()} {
+	for name, printed := range map[string]string{"stdout": out.String(), "stderr": errs.String()} {
 		if risky(printed) {
-			t.Errorf("the run printed %q on its %s", printed, name)
+			t.Errorf("%s contains unsafe characters: %q", name, printed)
 		}
 	}
 	for _, want := range []string{"Message: Plan the\nrelease\n", "Plan the\nrelease", "31m the\nrelease", " one\ntwo"} {
 		if !strings.Contains(out.String(), want) {
-			t.Errorf("the run printed %q on its standard output, without %q", out.String(), want)
+			t.Errorf("stdout = %q, missing %q", out.String(), want)
 		}
 	}
 	for _, want := range []string{"Plan the release {\"path\": \"Plan the release\"}", "  ┊ Plan the release → Plan the\nrelease",
 		"Plan the\nrelease\n", "Thinking: “Plan the release”", "Tool: Plan the release  “Plan the release”",
 		"The subagent working on “Plan the release” failed: Plan the release.", "The subagent working on “Plan the release” stopped"} {
 		if !strings.Contains(errs.String(), want) {
-			t.Errorf("the run printed %q on stderr, without %q", errs.String(), want)
+			t.Errorf("stderr = %q, missing %q", errs.String(), want)
 		}
 	}
 }
 
-// A reply printed into a pipe is data for a script, so it comes out as the agent wrote it, while the tool lines on stderr stay safe
+// TestRunPrintsTheReplyAsWrittenIntoAPipe verifies that piped stdout preserves raw reply text while stderr stays sanitized.
 func TestRunPrintsTheReplyAsWrittenIntoAPipe(t *testing.T) {
 	r, out, errs := printingRun(options{}, false)
 	r.echo(hostile)
 	r.delta(hostile)
 	r.message(&sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: hostile, ToolCalls: []*sessionsv1.ToolCall{{Id: "c1", Name: hostile}}})
 	if got := r.onScreen(hostile); got != hostile {
-		t.Errorf("a reply for a pipe comes out as %q", got)
+		t.Errorf("onScreen() = %q, want %q", got, hostile)
 	}
 	if strings.Count(out.String(), hostile) != 2 {
-		t.Errorf("the run printed %q into a pipe, want the message and the reply as written", out.String())
+		t.Errorf("stdout = %q, want raw prompt and reply", out.String())
 	}
 	if risky(errs.String()) {
-		t.Errorf("the run printed %q on stderr", errs.String())
+		t.Errorf("stderr contains unsafe characters: %q", errs.String())
 	}
 }
 
-// unresolved is a session service that can't find the run's session
+// unresolved is a stub session service returning not-found errors.
 type unresolved struct {
 	sessionsv1connect.SessionServiceClient
 }
 
 func (unresolved) Resolve(context.Context, *sessionsv1.ResolveRequest) (*sessionsv1.ResolveResponse, error) {
-	return nil, errors.New("there is no such session")
+	return nil, errors.New("session not found")
 }
 
-// chained is a session service that answers each session of a compression chain by its id, and can't find any other
+// chained is a stub session service returning sessions from a continuation map.
 type chained struct {
 	sessionsv1connect.SessionServiceClient
 	by map[string]*sessionsv1.Session
@@ -157,12 +152,10 @@ func (c chained) Resolve(_ context.Context, request *sessionsv1.ResolveRequest) 
 	if session, ok := c.by[request.GetRef()]; ok {
 		return &sessionsv1.ResolveResponse{Session: session}, nil
 	}
-	return nil, errors.New("there is no such session")
+	return nil, errors.New("session not found")
 }
 
-// The run's usage sums the sessions it went through when a compression continued it in a new session: the session it began on less its
-// usage before the run, and each continuation in full, the main loop and each helper task alike. A chain that does not reach the session
-// the run began on counts the last session alone, in full
+// TestRunUsageSumsTheSessionsACompressionContinuedItIn verifies usage aggregation across compression continuation chains.
 func TestRunUsageSumsTheSessionsACompressionContinuedItIn(t *testing.T) {
 	began := &sessionsv1.Session{Id: "s1", Usage: &sessionsv1.Usage{Input: 100, Output: 10, ApiCalls: 3},
 		Helpers: map[string]*sessionsv1.Usage{"title": {Input: 20, ApiCalls: 2}}}
@@ -174,64 +167,64 @@ func TestRunUsageSumsTheSessionsACompressionContinuedItIn(t *testing.T) {
 		spent: &sessionsv1.Usage{Input: 60, Output: 6, ApiCalls: 1}, helped: map[string]*sessionsv1.Usage{"title": {Input: 15, ApiCalls: 1}}}
 	chain := r.segments(t.Context(), last)
 	if len(chain) != 3 || chain[0] != last || chain[1] != middle || chain[2] != began {
-		t.Fatalf("the run went through %v, want s3, s2 and s1", chain)
+		t.Fatalf("segments() = %v, want [s3 s2 s1]", chain)
 	}
 	own, byTask, aux := r.usage(chain)
 	if own.GetInput() != 85 || own.GetOutput() != 9 || own.GetApiCalls() != 4 {
-		t.Errorf("the run's own usage is %v, want 85 input, 9 output and 4 calls", own)
+		t.Errorf("own usage = %v, want 85 input, 9 output, 4 calls", own)
 	}
 	if title := byTask["title"]; title.GetInput() != 8 || title.GetApiCalls() != 2 {
-		t.Errorf("the titles took %v, want 8 input and 2 calls", title)
+		t.Errorf("title usage = %v, want 8 input, 2 calls", title)
 	}
 	if compression := byTask["compression"]; compression.GetInput() != 7 || compression.GetApiCalls() != 1 {
-		t.Errorf("the compressions took %v, want 7 input and 1 call", compression)
+		t.Errorf("compression usage = %v, want 7 input, 1 call", compression)
 	}
 	if aux.GetInput() != 15 || aux.GetApiCalls() != 3 {
-		t.Errorf("the helpers together took %v, want 15 input and 3 calls", aux)
+		t.Errorf("aux usage = %v, want 15 input, 3 calls", aux)
 	}
-	// A run that ended on the session it began on counts what that session took since the run began
+	// Single-segment usage subtracts pre-run counters.
 	if own := r.whole(r.segments(t.Context(), began)); own.GetInput() != 40 || own.GetOutput() != 4 || own.GetApiCalls() != 2 {
-		t.Errorf("a run without a compression took %v, want 40 input, 4 output and 2 calls", own)
+		t.Errorf("single-segment usage = %v, want 40 input, 4 output, 2 calls", own)
 	}
-	// A session on the way that can't be read leaves the last session alone, counted in full
+	// Broken chains fall back to only the final segment.
 	broken := &runner{sessions: chained{by: map[string]*sessionsv1.Session{"s3": last}}, spentOn: "s1", spent: r.spent, helped: r.helped}
 	chain = broken.segments(t.Context(), last)
 	if len(chain) != 1 || chain[0] != last {
-		t.Fatalf("a chain that breaks went through %v, want s3 alone", chain)
+		t.Fatalf("broken segments() = %v, want [s3]", chain)
 	}
 	if own := broken.whole(chain); own.GetInput() != 5 || own.GetOutput() != 1 || own.GetApiCalls() != 1 {
-		t.Errorf("a chain that breaks took %v, want 5 input, 1 output and 1 call", own)
+		t.Errorf("broken usage = %v, want 5 input, 1 output, 1 call", own)
 	}
-	// A run whose final read failed counts nothing
+	// Nil session reports zero usage.
 	if own := broken.whole(broken.segments(t.Context(), nil)); own.GetInput() != 0 || own.GetApiCalls() != 0 {
-		t.Errorf("a run without its session took %v", own)
+		t.Errorf("nil-session usage = %v, want zero", own)
 	}
 }
 
-// The end of a run prints why its turn failed, its final reply and its session safely, and a message that ends the run early does too
+// TestRunEndsWithSafeText verifies that finish and exit.with sanitize reply, failure, and session ID text.
 func TestRunEndsWithSafeText(t *testing.T) {
 	r, out, errs := printingRun(options{quiet: true}, true)
 	r.sessions, r.reply, r.failure, r.id = unresolved{}, hostile, hostile, "abc"+hostile
 	var ended exit
 	if err := r.finish(t.Context()); !errors.As(err, &ended) || ended.ExitCode() != exitEmpty {
-		t.Fatalf("a run whose turn failed ended with %v", err)
+		t.Fatalf("finish() = %v, want exitEmpty", err)
 	}
 	if risky(out.String()) || !strings.Contains(out.String(), "Plan the\nrelease") {
-		t.Errorf("the final reply printed as %q", out.String())
+		t.Errorf("final reply stdout = %q", out.String())
 	}
 	if risky(errs.String()) || !strings.Contains(errs.String(), "✗ Plan the\nrelease") || !strings.Contains(errs.String(), "Session: abcPlan the release") {
-		t.Errorf("the end of the run printed %q on stderr", errs.String())
+		t.Errorf("finish() stderr = %q", errs.String())
 	}
 	var said bytes.Buffer
 	cmd := &cobra.Command{}
 	cmd.SetErr(&said)
-	if err := (exit{code: exitFailed}).with(cmd, "✗ The model run failed: "+hostile); err == nil || risky(said.String()) ||
-		said.String() != "✗ The model run failed: Plan the\nrelease\n" {
-		t.Errorf("the run ended early with %v and printed %q", err, said.String())
+	if err := (exit{code: exitFailed}).with(cmd, "✗ Model run failed: "+hostile); err == nil || risky(said.String()) ||
+		said.String() != "✗ Model run failed: Plan the\nrelease\n" {
+		t.Errorf("exit.with() = (%v, %q)", err, said.String())
 	}
 }
 
-// listing is a tool service with one tool that an MCP server named
+// listing is a stub tool service returning a tool and toolset with hostile characters.
 type listing struct {
 	toolsv1connect.UnimplementedToolServiceHandler
 }
@@ -240,7 +233,7 @@ func (listing) List(context.Context, *toolsv1.ListRequest) (*toolsv1.ListRespons
 	return &toolsv1.ListResponse{Tools: []*toolsv1.Tool{{Name: hostile, Toolset: hostile, Available: true}}}, nil
 }
 
-// The tool and toolset names the run lists print as one safe line each
+// TestToolListPrintsSafely verifies that list sanitizes tool and toolset names onto single lines.
 func TestToolListPrintsSafely(t *testing.T) {
 	services := connect.NewServer()
 	toolsv1connect.RegisterToolServiceHandler(services, listing{})
@@ -248,7 +241,7 @@ func TestToolListPrintsSafely(t *testing.T) {
 	for sets, want := range map[bool]string{false: "Plan the release\tPlan the release\n", true: "Plan the release\t1 tool\n"} {
 		var out bytes.Buffer
 		if err := list(t.Context(), conn, &out, sets); err != nil || out.String() != want {
-			t.Errorf("the list printed %q and %v, want %q", out.String(), err, want)
+			t.Errorf("list(sets=%v) = (%q, %v), want %q", sets, out.String(), err, want)
 		}
 	}
 }

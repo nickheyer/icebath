@@ -1,5 +1,4 @@
-// Voice input on the machine the app runs on: recordings from its microphone turned into text by the server, replies the server speaks played
-// on its speakers, talking over a reply to cut it off, and the wake word
+// Package voice manages local microphone recording, audio playback, barge-in detection, and wake-word listening.
 package voice
 
 import (
@@ -17,34 +16,33 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/speech/v1/speechv1connect"
 )
 
-// Silent recordings in a row that end voice mode
+// Consecutive silent recordings before voice mode exits automatically.
 const silentLimit = 3
 
-// Runes of spoken text kept to tell the speaker's own sound from a person talking over it
+// Maximum runes of spoken text retained to filter speaker echo during barge-in.
 const spokenKeep = 3000
 
-// What voice input tells the app, each called off the app's own goroutine
+// Events defines callbacks invoked from voice mode goroutines.
 type Events struct {
-	// listening, transcribing or idle
+	// Current state: listening, transcribing, or idle
 	Status func(state string)
-	// Words heard so far of a recording a live transcription follows
+	// Interim text from live streaming transcription
 	Partial func(text string)
-	// What a recording said, to send or put in the prompt
+	// Final transcribed user speech
 	Transcript func(text string)
-	// A stop phrase ended voice input
+	// Voice mode ended by a stop phrase
 	Stopped func(text string)
-	// Recordings came back silent three times, which ended voice input
+	// Voice mode ended after three consecutive silent recordings
 	Silent func()
-	// Talking over a reply that was still being written, which the app stops
+	// User interrupted an active response by speaking over it
 	Interrupted func()
-	// The wake phrase was heard: of the profile, which names the session it is for when the phrases of the profiles are told apart, and whether
-	// Start a new session is on
+	// Wake phrase detected; routed indicates per-profile matching and fresh indicates starting a new session
 	Woke func(phrase, profile string, routed, fresh bool)
-	// Refused gets a refused program install, which turns voice off
+	// Program installation declined by user, disabling voice mode
 	Refused func(program string)
 }
 
-// Voice input of the app
+// Mode coordinates voice recording, playback, barge-in detection, and wake-word monitoring.
 type Mode struct {
 	speech  *speech.Speech
 	backend *backend
@@ -53,27 +51,26 @@ type Mode struct {
 
 	mu       sync.Mutex
 	settings *speechv1.VoiceReply
-	// Continuous recording: running, stopping while the last capture transcribes, rearmed after each transcript
+	// Continuous recording state: active, stopping during transcription, rearming after transcript
 	active   bool
 	stopping bool
 	restart  bool
 	rec      recorder
 	silent   int
 	gen      int
-	// Agent busy probe: a silent recording during a reply doesn't count
+	// Probe reporting whether the agent is busy so silent cycles during a reply do not count
 	busy func() bool
-	// Reply being written, its speech, and the listener for talking over them
+	// Active response turn, speech synthesizer, and full-duplex barge-in listener
 	reply  *Turn
 	turn   *speaker
 	duplex bool
 	spoken []rune
-	// Speech that sounded was cut, which the next message is told
+	// True if active speech was cut off and the next message should note the interruption
 	interrupted bool
 	wake        *listener
 }
 
-// Voice input over the speech service, of the profile the app is on, and the speech host of this machine for what runs here; the
-// recordings a capture that died left behind are removed
+// New creates a voice Mode backed by the speech service and cleans up stale temporary recordings.
 func New(sp *speech.Speech, client speechv1connect.SpeechServiceClient, profile func() string, events Events) *Mode {
 	m := &Mode{speech: sp, backend: &backend{client: client, profile: profile}, events: events}
 	m.backend.refused = func(program string) {
@@ -86,7 +83,7 @@ func New(sp *speech.Speech, client speechv1connect.SpeechServiceClient, profile 
 	return m
 }
 
-// SessionOf sets the function that names a voice action's session, which asks before a program installs.
+// SessionOf sets the callback that returns the active session ID for install prompts.
 func (m *Mode) SessionOf(session func() string) {
 	m.backend.session = session
 }
@@ -103,7 +100,7 @@ func (m *Mode) mode() *speechv1.Mode {
 	return m.settings.GetMode()
 }
 
-// Settings of the profile the app is on, read again from the server
+// Refresh reloads voice settings for the active profile from the speech service.
 func (m *Mode) Refresh(ctx context.Context) (*speechv1.VoiceReply, error) {
 	reply, err := m.backend.voice(ctx)
 	if err != nil {
@@ -115,26 +112,26 @@ func (m *Mode) Refresh(ctx context.Context) (*speechv1.VoiceReply, error) {
 	return reply, nil
 }
 
-// Settings last read
+// Settings returns the most recently fetched voice settings.
 func (m *Mode) Settings() *speechv1.VoiceReply {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.settings
 }
 
-// Whether the text alone is one of the stop phrases
+// StopPhrase reports whether text matches any configured stop phrase.
 func (m *Mode) StopPhrase(text string) bool {
 	return speech.StopPhrase(m.mode().GetStopPhrases(), text)
 }
 
-// Probe of the agent working on a reply
+// Busy sets a callback that reports whether the agent is currently generating a response.
 func (m *Mode) Busy(probe func() bool) {
 	m.mu.Lock()
 	m.busy = probe
 	m.mu.Unlock()
 }
 
-// Step of recording and recognition kept in the log while Debug is on, never written over the screen the app draws
+// debug logs voice diagnostics when debug logging is enabled in voice settings.
 func (m *Mode) debug(text string) {
 	if m.mode().GetDebug() {
 		log.Info().Msg("Voice: " + text)
@@ -163,7 +160,7 @@ func (m *Mode) status(state string) {
 	}
 }
 
-// Opens the live transcription of a recording when the recognizer streams
+// live opens a streaming transcription session when live STT is enabled.
 func (m *Mode) live(ctx context.Context, rate int) *liveSession {
 	if !m.Settings().GetRecognition().GetLive() {
 		return nil
@@ -189,22 +186,21 @@ func (m *Mode) live(ctx context.Context, rate int) *liveSession {
 	return session
 }
 
-// Whether a recording runs
+// Recording reports whether audio capture is currently active.
 func (m *Mode) Recording() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.active
 }
 
-// Whether a recording that stopped is still being transcribed
+// Transcribing reports whether a stopped recording is awaiting transcription.
 func (m *Mode) Transcribing() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.stopping
 }
 
-// Starts recording until the speaker falls silent, the transcript sent to the app. Rearmed after each one when restart is set. False while
-// the last recording still transcribes
+// Record starts capturing audio until silence or Stop, returning false if a previous recording is still transcribing.
 func (m *Mode) Record(ctx context.Context, restart bool) (bool, error) {
 	m.mu.Lock()
 	if m.active {
@@ -214,7 +210,7 @@ func (m *Mode) Record(ctx context.Context, restart bool) (bool, error) {
 	}
 	if m.stopping {
 		m.mu.Unlock()
-		m.debug("start_continuous: busy, as a stop or transcription is in progress")
+		m.debug("start_continuous: busy; stop or transcription is in progress")
 		return false, nil
 	}
 	m.active, m.restart = true, restart
@@ -228,7 +224,7 @@ func (m *Mode) Record(ctx context.Context, restart bool) (bool, error) {
 	rec := m.rec
 	mode := m.settings.GetMode()
 	m.mu.Unlock()
-	// A recording starts over speech still playing, and the listener for talking over the reply gives up the microphone
+	// Interrupt active playback and pause wake-word listening before opening the microphone
 	m.drop()
 	m.pauseWake()
 	rec.tune(float64(mode.GetSilenceThreshold()), mode.GetSilenceDuration(), mode.GetMaxRecording())
@@ -247,7 +243,7 @@ func (m *Mode) Record(ctx context.Context, restart bool) (bool, error) {
 	return true, nil
 }
 
-// Ends recording, the recording made so far transcribed when asked
+// Stop ends active recording and optionally transcribes the captured audio.
 func (m *Mode) Stop(ctx context.Context, transcribe bool) {
 	m.mu.Lock()
 	if !m.active {
@@ -274,7 +270,7 @@ func (m *Mode) Stop(ctx context.Context, transcribe bool) {
 			rec.cancel()
 			got = capture{}
 		}
-		// The microphone is free again while the recording transcribes
+		// Release the microphone for wake-word detection while transcription runs
 		m.resumeWake()
 		go func() {
 			text, stop, said := m.heard(ctx, got, heardStop)
@@ -301,7 +297,7 @@ func (m *Mode) Stop(ctx context.Context, transcribe bool) {
 	m.stopped()
 }
 
-// Clears the stopping mark, plays the stopped cue and hands the microphone back to the wake word
+// stopped clears the stopping flag, plays the stop tone, and resumes wake-word listening.
 func (m *Mode) stopped() {
 	m.mu.Lock()
 	m.stopping = false
@@ -311,7 +307,7 @@ func (m *Mode) stopped() {
 	m.resumeWake()
 }
 
-// Whether a silent recording doesn't count: speech playing or the agent working
+// held reports whether silent cycles should be ignored because speech is playing or the agent is busy.
 func (m *Mode) held() (held bool) {
 	if m.speaking() {
 		return true
@@ -327,7 +323,7 @@ func (m *Mode) held() (held bool) {
 	return probe != nil && probe()
 }
 
-// Counts a silent recording, the lock held: whether it reached the limit
+// tally updates the consecutive silence counter under m.mu and returns true if the limit is reached.
 func (m *Mode) tally(spoke, held bool, where string) (bool, int) {
 	if spoke {
 		m.silent = 0
@@ -345,7 +341,7 @@ func (m *Mode) tally(spoke, held bool, where string) (bool, int) {
 	return false, m.silent
 }
 
-// Tells the app voice mode ended: by a stop phrase, otherwise by silence
+// halt notifies the app that voice mode stopped due to a stop phrase or repeated silence.
 func (m *Mode) halt(stop bool, said string) {
 	switch {
 	case stop && m.events.Stopped != nil:
@@ -355,7 +351,7 @@ func (m *Mode) halt(stop bool, said string) {
 	}
 }
 
-// Where a recording ended, how its transcription failing is logged, what a stop phrase does and whether the transcript is traced
+// ending configures logging for how a recording stopped.
 type ending struct {
 	where, failed, halts string
 	trace                bool
@@ -366,8 +362,7 @@ var (
 	heardSilence = ending{where: "_continuous_on_silence", failed: "continuous transcription failed: %s", halts: "ending loop", trace: true}
 )
 
-// Transcript of a finished recording, whether it was only a stop phrase, and that phrase. The file removed. A live transcription that heard
-// nothing gives way to transcribing the file
+// heard transcribes a finished recording, removes its temp file, and falls back to file transcription if live STT yields nothing.
 func (m *Mode) heard(ctx context.Context, got capture, e ending) (string, bool, string) {
 	if got.path == "" {
 		if got.live != nil {
@@ -411,19 +406,19 @@ func (m *Mode) heard(ctx context.Context, got capture, e ending) (string, bool, 
 	return text, false, ""
 }
 
-// The recorder fell silent: the recording transcribed and sent, then recording rearmed or ended
+// silenced handles the silence callback by stopping capture, transcribing audio, and rearming or halting.
 func (m *Mode) silenced(ctx context.Context) {
 	m.debug("_continuous_on_silence: fired")
 	m.mu.Lock()
 	if !m.active {
 		m.mu.Unlock()
-		m.debug("_continuous_on_silence: the loop is inactive, so it stops")
+		m.debug("_continuous_on_silence: loop is inactive, stopping")
 		return
 	}
 	rec := m.rec
 	m.mu.Unlock()
 	if rec == nil {
-		m.debug("_continuous_on_silence: there is no recorder, so it stops")
+		m.debug("_continuous_on_silence: no recorder active, stopping")
 		return
 	}
 	m.status("transcribing")
@@ -439,7 +434,7 @@ func (m *Mode) silenced(ctx context.Context) {
 	m.mu.Lock()
 	if !m.active {
 		m.mu.Unlock()
-		m.debug("_continuous_on_silence: stopped during the transcription, so it does not start again")
+		m.debug("_continuous_on_silence: stopped during transcription, skipping restart")
 		return
 	}
 	limit, silent := m.tally(text != "" || stop, held, "_continuous_on_silence")
@@ -465,7 +460,7 @@ func (m *Mode) silenced(ctx context.Context) {
 	m.rearm(ctx, rec, silent)
 }
 
-// Waits out speech that plays, then records again, or ends a one shot recording
+// rearm waits for active playback to finish, then restarts recording or exits if auto-restart is disabled.
 func (m *Mode) rearm(ctx context.Context, rec recorder, silent int) {
 	if m.speaking() {
 		m.debug("_continuous_on_silence: waiting for TTS to finish")
@@ -506,7 +501,7 @@ func (m *Mode) rearm(ctx context.Context, rec recorder, silent int) {
 	m.status("listening")
 }
 
-// Adds text handed to speech to what the reply said aloud
+// noteSpoken appends spoken text to the echo-cancellation buffer.
 func (m *Mode) noteSpoken(text string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -516,10 +511,10 @@ func (m *Mode) noteSpoken(text string) {
 	}
 }
 
-// Whether speech of a reply is still to say or sounding
+// Speaking reports whether speech audio is queued or playing.
 func (m *Mode) Speaking() bool { return m.speaking() }
 
-// Whether speech is still to say or sounding
+// speaking reports whether speech audio is queued or playing.
 func (m *Mode) speaking() bool {
 	m.mu.Lock()
 	turn := m.turn
@@ -527,24 +522,21 @@ func (m *Mode) speaking() bool {
 	return turn != nil && turn.pending() || m.player.sounding()
 }
 
-// Speech of one reply as it is written, which the app feeds and ends. Its words wait while the settings of its profile are read
+// Turn streams speech audio for a single agent response as text arrives.
 type Turn struct {
 	mode    *Mode
 	profile string
 	mu      sync.Mutex
 	speaker *speaker
-	// The settings were read, and the words that came before
+	// True once profile settings are loaded; text arriving beforehand is buffered in held
 	opened bool
 	held   []string
 	ended  bool
-	// Its speech was cut, so none of it is read any more
+	// True after speech has been canceled
 	cut bool
 }
 
-// Opens the speech of a reply now being written in a session on the profile, as the profile's own settings say, read as the reply starts:
-// its words read aloud as they arrive while Speak replies is on and a voice can read them, whether the message was typed or spoken and
-// whether voice input is on or off. The thinking sound meanwhile, which belongs to reading a reply aloud. And talking over it heard while
-// voice input is on with Interrupt by talking. Speech that sounds is cut first
+// Reply starts streaming speech output for a response using profile, cutting off any active speech first.
 func (m *Mode) Reply(ctx context.Context, profile string) *Turn {
 	m.Cut()
 	turn := &Turn{mode: m, profile: profile}
@@ -555,12 +547,12 @@ func (m *Mode) Reply(ctx context.Context, profile string) *Turn {
 	return turn
 }
 
-// Reads the settings of the reply's profile and starts what they ask for, the words that came meanwhile handed on
+// open loads the profile's voice settings, initializes speech synthesis, and starts thinking/barge-in monitors if configured.
 func (t *Turn) open(ctx context.Context) {
 	m := t.mode
 	settings, err := m.backend.client.Voice(ctx, &speechv1.VoiceRequest{Profile: t.profile})
 	if err != nil {
-		log.Debug().Msgf("voice: the reply's profile settings could not be read, so it is not read aloud: %s", err)
+		log.Debug().Msgf("voice: could not read profile settings for reply; skipping TTS: %s", err)
 	}
 	mode, speaking := settings.GetMode(), settings.GetSpeaking()
 	t.mu.Lock()
@@ -598,7 +590,7 @@ func (t *Turn) open(ctx context.Context) {
 	}
 }
 
-// Cuts the speech of the reply for good: nothing more of it is read, and its speech, when it has started, stops
+// stop cancels speech output for this turn and clears any buffered text.
 func (t *Turn) stop() {
 	if t == nil {
 		return
@@ -612,14 +604,14 @@ func (t *Turn) stop() {
 	}
 }
 
-// Whether the reply's text ended or its speech was cut
+// over reports whether the turn has finished or been cut off.
 func (t *Turn) over() bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.ended || t.cut
 }
 
-// Adds reply text
+// Delta appends generated response text to the speech stream.
 func (t *Turn) Delta(text string) {
 	if t == nil || text == "" {
 		return
@@ -635,7 +627,7 @@ func (t *Turn) Delta(text string) {
 	}
 }
 
-// The reply text ended: the blips stop, what is queued is still said
+// Finish marks the response text complete, stops thinking tones, and flushes queued speech.
 func (t *Turn) Finish() {
 	if t == nil {
 		return
@@ -654,14 +646,14 @@ func (t *Turn) Finish() {
 	}
 }
 
-// Whether the reply is still written or said
+// live reports whether the turn is still generating or playing speech.
 func (t *Turn) live() bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return !t.ended || t.speaker != nil && t.speaker.pending()
 }
 
-// Whether the reply is read aloud, or its settings are still read to tell
+// Spoken reports whether the turn is or may be spoken aloud.
 func (t *Turn) Spoken() bool {
 	if t == nil {
 		return false
@@ -671,10 +663,8 @@ func (t *Turn) Spoken() bool {
 	return !t.cut && (!t.opened || t.speaker != nil)
 }
 
-// Cuts the speech of the reply: what is queued dropped, what sounds silenced and nothing more of it read, speech that sounded or waited
-// to latched for the next message. The thinking blips go on until the reply ends. Nothing in it waits on the sound system, so it runs on
-// the loop that draws an app, as Hush, Speaking and TakeInterrupted do; Stop, Record, StartWake, StopWake, ResumeWake and Close wait
-// on devices and run elsewhere
+// Cut stops queued and active speech, marking an interruption for the next message if audio was audible.
+// Safe to call without blocking on audio devices; Stop, Record, StartWake, StopWake, ResumeWake, and Close may block.
 func (m *Mode) Cut() {
 	m.mu.Lock()
 	turn := m.turn
@@ -695,8 +685,7 @@ func (m *Mode) Cut() {
 	m.mu.Unlock()
 }
 
-// Silences the speech of the reply, what sounds and what is still to come of it, with the next message not told of it: for Speak replies
-// turned off, the stop key, or the session of the reply closing
+// Hush silences active and queued speech without recording an interruption.
 func (m *Mode) Hush() {
 	m.mu.Lock()
 	turn := m.turn
@@ -710,7 +699,7 @@ func (m *Mode) Hush() {
 	m.player.Stop()
 }
 
-// Cuts the speech and lets go of the reply, so nothing listens for talking over it any more
+// drop cuts active speech and clears the active turn so barge-in stops listening.
 func (m *Mode) drop() {
 	m.Cut()
 	m.mu.Lock()
@@ -718,8 +707,7 @@ func (m *Mode) drop() {
 	m.mu.Unlock()
 }
 
-// Whether the next message cuts a spoken reply off or follows one that was, the latch cleared. The speech of the reply before cut first,
-// what plays and what was still to come of it
+// TakeInterrupted cuts any active speech and returns whether speech was interrupted since the last call.
 func (m *Mode) TakeInterrupted() bool {
 	m.Cut()
 	m.mu.Lock()
@@ -729,14 +717,14 @@ func (m *Mode) TakeInterrupted() bool {
 	return interrupted
 }
 
-// Recording stopped, speech cut, listening for talking over the reply ended, the blips silenced
+// Off stops recording, silences speech, and stops thinking tones.
 func (m *Mode) Off(ctx context.Context) {
 	m.Stop(ctx, false)
 	m.drop()
 	m.player.quiet()
 }
 
-// Frees the microphone and speakers
+// Close releases microphone and speaker resources.
 func (m *Mode) Close() {
 	m.Off(context.Background())
 	m.mu.Lock()

@@ -10,10 +10,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// create makes the file at path that a copy is written into, readable and writable by its owner alone. It refuses a path that is taken
-// already, a symbolic link included, so a copy never writes through a link planted at its name and never removes a file it did not make.
-// The mode is set once more through the new descriptor, because a umask that takes the owner's own bits away would leave a copy SQLite
-// can't write. Closing that descriptor releases no lock, as nothing else in this process has the new file open
+// create creates a private (0600) file at path, refusing existing files and symlinks.
+// Mode 0600 is enforced via Chmod after open so umask cannot strip owner write permission.
 func create(path string) error {
 	made, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|unix.O_NOFOLLOW, 0o600)
 	if err != nil {
@@ -29,11 +27,8 @@ func create(path string) error {
 	return err
 }
 
-// headerOf reads the first n bytes of the file at path, fewer when the file is shorter, and keeps every POSIX lock this process holds on
-// the file. The system releases all of those locks as soon as any descriptor of this process on the file closes, so the read goes with
-// pread through a descriptor of this process already open on the file when there is one, and opens and closes a descriptor of its own
-// only when there is none, as this process then holds no lock on the file to lose. False when the file is not a regular file or can't be
-// read, and when the descriptors of this process can't be listed
+// headerOf reads up to n bytes from path without dropping POSIX locks held by this process.
+// It uses pread on an already-open descriptor if one exists, or opens and closes a new descriptor otherwise.
 func headerOf(path string, n int) ([]byte, bool) {
 	info, err := os.Stat(path)
 	if err != nil || !info.Mode().IsRegular() {
@@ -64,8 +59,7 @@ func headerOf(path string, n int) ([]byte, bool) {
 	return readOnce(path, 0, n)
 }
 
-// preadOn reads the first n bytes of a file through the descriptor fd, which must refer to the file with the device and inode numbers
-// before the read and after it, because the number may have been closed and handed to another file since the descriptors were listed
+// preadOn reads up to n bytes from fd after verifying before and after that fd still refers to (dev, ino).
 func preadOn(fd int, dev, ino uint64, n int) ([]byte, bool) {
 	if !refers(fd, dev, ino) {
 		return nil, false
@@ -81,7 +75,7 @@ func preadOn(fd int, dev, ino uint64, n int) ([]byte, bool) {
 	return buf[:got], true
 }
 
-// refers reports whether the descriptor fd refers to the file with the device and inode numbers at this moment
+// refers reports whether fd currently refers to (dev, ino).
 func refers(fd int, dev, ino uint64) bool {
 	var st unix.Stat_t
 	err := unix.Fstat(fd, &st)
@@ -91,9 +85,8 @@ func refers(fd int, dev, ino uint64) bool {
 	return err == nil && uint64(st.Dev) == dev && uint64(st.Ino) == ino
 }
 
-// heldHere reports whether a descriptor of this process is open on the database at path, its links followed, or on a journal beside it,
-// such as a connection of a store this process keeps. known is false when the descriptors of this process can't be listed, or a file of
-// the database is there and can't be identified
+// heldHere reports whether this process has path (resolved past symlinks) or any of its sidecars open.
+// known is false if open descriptors cannot be enumerated or an existing file cannot be stat'd.
 func heldHere(path string) (held, known bool) {
 	own, listed := OwnDescriptors()
 	if !listed {

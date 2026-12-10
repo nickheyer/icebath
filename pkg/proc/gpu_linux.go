@@ -10,10 +10,8 @@ import (
 	"strings"
 )
 
-// systemGPUs lists the graphics processors from the kernel's DRM devices: each maker and PCI device, the dedicated memory that amdgpu
-// counts, a name when the device gives a name, and the kernel module that drives each processor with the module version (for NVIDIA, the
-// version that its driver writes). A processor without counted dedicated memory is treated as using the computer's memory, like an
-// integrated processor.
+// systemGPUs enumerates GPUs from /sys/class/drm, reading VRAM, utilization, and kernel driver metadata.
+// Devices without dedicated VRAM are treated as shared-memory GPUs.
 func systemGPUs() []GPU {
 	cards, _ := filepath.Glob("/sys/class/drm/card[0-9]*")
 	slices.Sort(cards)
@@ -64,13 +62,13 @@ func systemGPUs() []GPU {
 		found = append(found, gpu)
 	}
 	if len(found) == 0 && fileThere("/usr/lib/wsl/lib/libcuda.so.1") {
-		// WSL shows no DRM device of the NVIDIA processor its driver serves, which nvidia-smi reads instead
+		// WSL exposes no DRM device for the NVIDIA GPU; emit a placeholder for nvidia-smi enrichment.
 		found = append(found, GPU{Vendor: NVIDIA, Busy: -1})
 	}
 	return found
 }
 
-// Name the device's own files give it, empty when none does
+// deviceName reads the device product_name or label from sysfs.
 func deviceName(device string) string {
 	for _, name := range []string{"product_name", "label"} {
 		if text := read(filepath.Join(device, name)); text != "" {
@@ -80,7 +78,7 @@ func deviceName(device string) string {
 	return ""
 }
 
-// Text of a small file of the kernel, trimmed. Empty when it can't be read
+// read reads and trims a small sysfs/procfs file, returning "" on error.
 func read(path string) string {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -89,13 +87,13 @@ func read(path string) string {
 	return strings.TrimSpace(string(data))
 }
 
-// Whole number a file of the kernel holds. false when it can't be read
+// count parses a base-10 integer from a sysfs/procfs file.
 func count(path string) (int64, bool) {
 	n, err := strconv.ParseInt(read(path), 10, 64)
 	return n, err == nil
 }
 
-// Whether a regular file is at the path
+// fileThere reports whether path exists and is a regular file.
 func fileThere(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && info.Mode().IsRegular()

@@ -1,10 +1,9 @@
-# Portuguese words of pkg/lang: what a catalog that does not read says, and the forms of numbers, lengths of time, sizes, lists and dates
-"The catalog is not YAML that reads: %w": "O catálogo não é um YAML legível: %w"
-"A catalog is one mapping of texts to their words, and line %d holds something else.": "Um catálogo associa a cada texto as suas palavras, e a linha %d contém outra coisa."
-"%q is in the catalog twice, the second time on line %d.": "%q aparece duas vezes no catálogo, a segunda na linha %d."
-"Line %d gives %q a form named %q, and a plural has only zero, one, two, few, many and other, each with its words.": "A linha %d dá a %q uma forma chamada %q, e um plural só tem zero, one, two, few, many e other, cada uma com as suas palavras."
-"%q on line %d has no words for other, which every plural needs.": "%q na linha %d não tem palavras para other, de que todo plural precisa."
-"%q on line %d holds neither words nor the forms of a plural.": "%q na linha %d não contém palavras nem formas de plural."
+"The catalog is not valid YAML: %w": "O catálogo não é um YAML válido: %w"
+"A catalog must be a YAML mapping, but line %d is not.": "Um catálogo deve ser um mapeamento YAML, mas a linha %d não é."
+"Duplicate catalog key %q on line %d.": "Chave de catálogo duplicada %q na linha %d."
+"Line %d gives entry %q invalid plural form %q. Valid forms are zero, one, two, few, many, and other.": "A linha %d define para a entrada %q uma forma de plural inválida %q. As formas válidas são zero, one, two, few, many e other."
+"Plural entry %q on line %d is missing the required 'other' form.": "A entrada de plural %q na linha %d não tem a forma obrigatória 'other'."
+"Entry %q on line %d must be a string or a plural-form mapping.": "A entrada %q na linha %d deve ser uma string ou um mapeamento de formas de plural."
 "%s day ⟨plural⟩ %s days":
   one: "%s dia"
   other: "%s dias"

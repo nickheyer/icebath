@@ -18,8 +18,7 @@ func Register(registry *status.Registry, manager *tools.Manager) {
 	registry.Register(report{manager: manager})
 }
 
-// The MCP servers of the profile: how many are connected of those on at every depth. Each server with how it stands in the words of
-// /mcp, its tools, the values it lacks and why it failed in the full report. Nothing connects for the report
+// Sections reports MCP server and event subscription status without opening new connections.
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	servers := r.manager.Status(ask.Config)
 	if len(servers) == 0 {
@@ -70,7 +69,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 			item.Notes = append(item.Notes, strs.Full(server.Error))
 		}
 		if len(server.Missing) > 0 {
-			item.Notes = append(item.Notes, "It lacks "+strs.And(server.Missing)+".")
+			item.Notes = append(item.Notes, "Missing required values: "+strs.And(server.Missing)+".")
 		}
 		if server.Extension != "" {
 			item.Rows = append(item.Rows, status.Row{Label: "Extension", Value: server.Extension})
@@ -84,8 +83,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	return []status.Section{{Name: status.Extensions, Rows: rows}}
 }
 
-// The subscriptions to events of the servers: how many there are and how many run, paused or failing, with why servers can't deliver; each
-// with how it stands and its last delivery in the full report. False while there are none
+// events builds the MCP event subscription summary and per-subscription detail rows, returning false if none exist.
 func (r report) events(ask status.Ask) (status.Row, bool) {
 	subs := r.manager.EventsOf(ask.Config)
 	if len(subs) == 0 {
@@ -103,7 +101,7 @@ func (r report) events(ask status.Ask) (status.Row, bool) {
 		if ask.Depth == status.Brief {
 			continue
 		}
-		item := status.Row{Label: sub.Event + " of " + sub.Server, Value: state + ", results to " + sub.Deliver}
+		item := status.Row{Label: sub.Event + " on " + sub.Server, Value: state + ", delivers to " + sub.Deliver}
 		if !sub.Delivered.IsZero() {
 			item.Value += ", last delivered " + sub.Delivered.Local().Format(time.DateTime)
 		}
@@ -124,7 +122,7 @@ func (r report) events(ask status.Ask) (status.Row, bool) {
 	return row, true
 }
 
-// What the MCP servers of the profile said on their error stream, which the debug report carries the end of, while it has any
+// Logs returns the MCP server stderr log entry for the debug report when servers are configured.
 func (r report) Logs(cfg *config.Config) []status.Log {
 	if len(r.manager.Status(cfg)) == 0 {
 		return nil

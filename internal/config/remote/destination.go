@@ -15,7 +15,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// Credential that would go somewhere the transport policy forbids, never worth a retry
+// DestinationError reports a disallowed credential destination URL (non-retryable).
 type DestinationError struct{ *CredentialError }
 
 func (e *DestinationError) Unwrap() error { return e.CredentialError }
@@ -24,7 +24,7 @@ func destinationError(message string) *DestinationError {
 	return &DestinationError{&CredentialError{Message: message}}
 }
 
-// Address for messages with any user info taken out
+// DisplayURL returns raw with any embedded userinfo stripped for safe error display.
 func DisplayURL(raw string) string {
 	parsed, err := url.Parse(raw)
 	if err != nil {
@@ -40,38 +40,35 @@ func DisplayURL(raw string) string {
 	return parsed.String()
 }
 
-// The address when a credential may be sent to it: https, or plain http to this machine, with no user info, query or fragment
+// checkedURL validates that raw is an HTTPS URL (or HTTP on localhost/loopback) without userinfo, query, or fragment.
 func checkedURL(raw, variable string) (string, error) {
 	parsed, err := url.Parse(raw)
 	if err == nil && parsed.Port() != "" {
 		if port, perr := strconv.Atoi(parsed.Port()); perr != nil || port > 65535 {
-			err = errors.New("the port must be from 0 to 65535")
+			err = errors.New("port must be between 0 and 65535")
 		}
 	}
 	if err != nil {
-		return "", destinationError(fmt.Sprintf("%s is set to %s, which is not a valid address: %v.", variable, strconv.Quote(DisplayURL(raw)), err))
+		return "", destinationError(fmt.Sprintf("%s is set to %s, which is not a valid URL: %v.", variable, strconv.Quote(DisplayURL(raw)), err))
 	}
 	host := strings.ToLower(parsed.Hostname())
 	if host == "" {
-		return "", destinationError(fmt.Sprintf("%s is set to %s, which is not a server address.", variable, strconv.Quote(DisplayURL(raw))))
+		return "", destinationError(fmt.Sprintf("%s is set to %s, which is missing a host.", variable, strconv.Quote(DisplayURL(raw))))
 	}
 	if parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" || parsed.ForceQuery {
-		return "", destinationError(variable + " must be an address with no user name, no ? and no # part. icebath does not send its sign-in to an " +
-			"address that can be read two ways.")
+		return "", destinationError(variable + " must not include userinfo, a query string (?), or a fragment (#).")
 	}
 	scheme := strings.ToLower(parsed.Scheme)
 	if scheme == "https" || scheme == "http" && loopback(host) {
 		return raw, nil
 	}
 	if scheme == "" {
-		scheme = "no"
+		scheme = "none"
 	}
-	return "", destinationError(fmt.Sprintf("%s must start with https://. Plain http is taken only for localhost, 127.0.0.1 and ::1, so icebath does "+
-		"not send its sign-in to %s://%s.", variable, scheme, host))
+	return "", destinationError(fmt.Sprintf("%s must use https:// (plain http:// is allowed only for localhost, 127.0.0.1, or ::1), got %s://%s.", variable, scheme, host))
 }
 
-// Whether plain http may carry a credential to the host: localhost or a loopback address, one with a zone left out, as a name under
-// .localhost is only as safe as the resolver that maps it
+// loopback reports whether host is "localhost" or a zone-less loopback IP address.
 func loopback(host string) bool {
 	if host == "localhost" {
 		return true
@@ -80,8 +77,7 @@ func loopback(host string) bool {
 	return ip != nil && !strings.Contains(host, "%") && ip.IsLoopback()
 }
 
-// Client of the profile whose environment is given, through its proxy and with its authorities, that hands back a redirect instead of
-// following it, so a credential never goes on to where it points
+// credentialed returns an HTTP client configured with env's proxy/TLS settings that does not follow redirects.
 func credentialed(env Env) *http.Client {
 	return &http.Client{
 		Transport:     httpx.Transport(httpx.Env(env)),
@@ -89,7 +85,7 @@ func credentialed(env Env) *http.Client {
 	}
 }
 
-// Body that ends the request's deadline once it is closed
+// deadlineBody cancels the request timeout context once the response body is closed.
 type deadlineBody struct {
 	io.ReadCloser
 	cancel context.CancelFunc
@@ -101,8 +97,7 @@ func (b *deadlineBody) Close() error {
 	return err
 }
 
-// Sends a request carrying a credential for the profile whose environment is given within the time, refusing every redirect it is
-// answered with
+// send executes an authenticated request within timeout, rejecting HTTP redirects to protect credentials.
 func send(req *http.Request, env Env, timeout time.Duration) (*http.Response, error) {
 	lease(req.Context(), timeout)
 	ctx, cancel := context.WithTimeout(req.Context(), timeout)
@@ -115,8 +110,8 @@ func send(req *http.Request, env Env, timeout time.Duration) (*http.Response, er
 	case http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther, http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
 		resp.Body.Close()
 		cancel()
-		return nil, destinationError(fmt.Sprintf("%s answered HTTP %d and sent icebath on to %s. icebath does not follow a redirect with its sign-in, so "+
-			"set the address to where it ends up.", req.URL.String(), resp.StatusCode, strconv.Quote(DisplayURL(resp.Header.Get("Location")))))
+		return nil, destinationError(fmt.Sprintf("%s returned HTTP %d redirecting to %s. icebath does not follow redirects with credentials; "+
+			"configure the final URL directly.", req.URL.String(), resp.StatusCode, strconv.Quote(DisplayURL(resp.Header.Get("Location")))))
 	}
 	resp.Body = &deadlineBody{ReadCloser: resp.Body, cancel: cancel}
 	return resp, nil

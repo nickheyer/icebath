@@ -2,8 +2,8 @@ package turns
 
 import "github.com/nickheyer/icebath/v2/internal/hooks"
 
-// The moments of the rooms the hook points hear of, which the hooks screen and Doctor say of each point
+// Fires lists room hook sites exposed to hook management and Doctor checks.
 var Fires = []hooks.Site{
-	{Point: hooks.RoomMemberActivity, By: "the rooms",
-		When: "on what a member of a room does while it answers: a tool call, a piece of its reply, a question, a notice or a failure"},
+	{Point: hooks.RoomMemberActivity, By: "rooms",
+		When: "when a room member streams output, calls a tool, asks a question, emits a notice, or fails while replying"},
 }

@@ -22,20 +22,17 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// File of the profile's webhooks folder the secrets of declared routes of kinds icebath carries are made from, never written into the routes
+// declaredKeyFile stores the profile key used to derive HMAC secrets for internal declared routes.
 const declaredKeyFile = "declared.key"
 
-// The routes the settings of the profile declare, read as they stand now so a change of the settings holds at once: each a webhook marked
-// declared with the key it is declared at, why it can't be changed here when an administrator declares it, and why it does not read, which
-// names its key. One that does not read is kept, so the screens and the doctor say why. A route of a kind whose events icebath carries gets
-// its secret from the profile's key. A name a feature's route holds is refused, the feature's route kept
+// declared loads routes configured in settings, preserving invalid routes so status and doctor checks can report them.
 func (s *Service) declared(ctx context.Context, cfg *config.Config, made map[string]*Hook) []*Hook {
 	table, _ := cfg.Get(webhooksconfig.Routes).(map[string]any)
 	if len(table) == 0 {
 		return nil
 	}
 	posted := func(kind string) bool { return s.of(&Hook{Kind: kind}).Posted }
-	// A shared secret that names an unset variable gives no secret, so each route that takes it says why
+	// Flag routes that reference a shared secret pointing to an unset environment variable.
 	unshared := tools.Unusable(cfg, webhooksconfig.Secret)
 	var out []*Hook
 	for _, r := range hookroutes.Parse(webhooksconfig.Routes, table, cfg.GetString(webhooksconfig.Secret), posted) {
@@ -73,12 +70,12 @@ func (s *Service) declared(ctx context.Context, cfg *config.Config, made map[str
 		if !s.of(hook).Posted && len(problems) == 0 {
 			secret, err := declaredSecret(ctx, cfg, hook.Name)
 			if err != nil {
-				problems = append(problems, r.Key+": its secret could not be made: "+strs.Full(err.Error()))
+				problems = append(problems, r.Key+": failed to derive secret: "+strs.Full(err.Error()))
 			}
 			hook.Secret = secret
 		}
 		if len(problems) == 0 {
-			// Checked as a webhook made on the screen is, the job it names found by its name
+			// Validate using the same rules as UI-created webhooks, resolving cron jobs by name.
 			if err := (service{hooks: s}).check(ctx, cfg, hook); err != nil {
 				problems = append(problems, r.Key+": "+strs.Full(err.Error()))
 			}
@@ -89,8 +86,7 @@ func (s *Service) declared(ctx context.Context, cfg *config.Config, made map[str
 	return out
 }
 
-// The webhooks of the profile: those made on the screen and by features, and the routes the settings declare over them, as alpha's static
-// names win. A declared route is never written to the file of the webhooks
+// routes returns all webhooks for the profile, overlaying declared settings routes on user-created hooks while preserving plugin-owned routes.
 func (s *Service) routes(ctx context.Context, cfg *config.Config) (map[string]*Hook, error) {
 	hooks, err := storeOf(cfg).Load()
 	if err != nil {
@@ -105,8 +101,7 @@ func (s *Service) routes(ctx context.Context, cfg *config.Config) (map[string]*H
 	return hooks, nil
 }
 
-// The routes the settings of the profile declare, in the order of their names, and the names of webhooks made on the screen that a
-// declared route of the same name hides
+// Declared returns all routes declared in settings and the names of any user-created webhooks they shadow.
 func (s *Service) Declared(ctx context.Context, cfg *config.Config) ([]*Hook, []string, error) {
 	made, err := storeOf(cfg).Load()
 	if err != nil {
@@ -122,7 +117,7 @@ func (s *Service) Declared(ctx context.Context, cfg *config.Config) ([]*Hook, []
 	return declared, hidden, nil
 }
 
-// The route of the name the settings declare, nil for none
+// declaredAs returns the declared route matching name, or nil if none exists.
 func (s *Service) declaredAs(ctx context.Context, cfg *config.Config, name string) *Hook {
 	declared, _, err := s.Declared(ctx, cfg)
 	if err != nil {
@@ -136,8 +131,7 @@ func (s *Service) declaredAs(ctx context.Context, cfg *config.Config, name strin
 	return nil
 }
 
-// Why the webhook of the name can't be changed on the screen, as the settings declare it and no webhook of the name was made, empty when
-// it can: a webhook made here that a declared route hides is still changed, renamed or removed here, which ends the clash
+// unchangeable explains why a declared route cannot be edited in the UI, or returns "" if an editable local hook exists or no declared route matches.
 func (s *Service) unchangeable(ctx context.Context, cfg *config.Config, name string) string {
 	if made, err := storeOf(cfg).Load(); err == nil && made[name] != nil {
 		return ""
@@ -149,12 +143,10 @@ func (s *Service) unchangeable(ctx context.Context, cfg *config.Config, name str
 	case hook.Managed != "":
 		return "The webhook " + name + " is declared by your administrator, so it can't be changed or removed here. " + hook.Managed
 	}
-	return "The webhook " + name + " is declared in the settings at " + hook.Setting + ", so it changes there: open Settings, Webhooks, " +
-		"Declared routes."
+	return "The webhook " + name + " is configured in settings at " + hook.Setting + ". Edit it under Settings, Webhooks, Declared routes."
 }
 
-// Secret of a declared route of a kind whose events icebath carries: the HMAC of its name under the key of the profile's webhooks folder,
-// made once under the lock of the webhooks, so every icebath of this computer signs and checks with the same
+// declaredSecret derives the deterministic HMAC secret for an internal declared route from the profile key.
 func declaredSecret(ctx context.Context, cfg *config.Config, name string) (string, error) {
 	key, err := declaredKey(ctx, cfg)
 	if err != nil {
@@ -165,7 +157,7 @@ func declaredSecret(ctx context.Context, cfg *config.Config, name string) (strin
 	return hex.EncodeToString(mac.Sum(nil)), nil
 }
 
-// The key of the profile's declared routes, made with 32 random bytes the first time it is asked for
+// declaredKey reads or creates the 32-byte profile key for declared routes.
 func declaredKey(ctx context.Context, cfg *config.Config) ([]byte, error) {
 	path := filepath.Join(folder(cfg), declaredKeyFile)
 	if key, err := readKey(path); err == nil {
@@ -189,7 +181,7 @@ func declaredKey(ctx context.Context, cfg *config.Config) ([]byte, error) {
 	return key, nil
 }
 
-// The key a file holds as hex, an error for a file missing or holding no key of 32 bytes
+// readKey decodes a 32-byte hex key from path.
 func readKey(path string) ([]byte, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -197,7 +189,7 @@ func readKey(path string) ([]byte, error) {
 	}
 	key, err := hex.DecodeString(strings.TrimSpace(string(data)))
 	if err != nil || len(key) != 32 {
-		return nil, errors.New("The declared routes key in " + path + " is damaged. Remove it, and a new key is created.")
+		return nil, errors.New("The declared routes key in " + path + " is invalid. Remove it to generate a new key.")
 	}
 	return key, nil
 }

@@ -1,5 +1,4 @@
-// Consent to the shell hooks a launch runs with: --accept-hooks allows every hook of the profile, otherwise each hook not allowed yet is
-// asked about at the terminal before the app starts
+// Package launch handles shell hook approval during startup.
 package launch
 
 import (
@@ -25,22 +24,22 @@ func Register(registry *launch.Registry) {
 }
 
 func (flags) Flags() []launch.Flag {
-	return []launch.Flag{{Names: []string{"--accept-hooks"}, Help: "Allow new shell hooks without asking, for runs with no terminal to ask in"}}
+	return []launch.Flag{{Names: []string{"--accept-hooks"}, Help: "Approve new shell hooks automatically for non-interactive runs"}}
 }
 
-// Takes consent for the profile's hooks, then runs the app. A launch that leaves the profile's config out has no hooks to consent to
+// Around prompts for hook approvals before launching unless running in safe mode or ignoring user config.
 func (flags) Around(ctx context.Context, conn *connect.Client, given launch.Given, run launch.Run) error {
 	bare := given.Has("--safe-mode") || given.Has("--ignore-user-config") || config.Yes(os.Getenv("ICEBATH_SAFE_MODE")) ||
 		config.Yes(os.Getenv("ICEBATH_IGNORE_USER_CONFIG"))
 	if !bare {
 		if err := consent(ctx, hooksv1connect.NewHooksServiceClient(conn), given.Has("--accept-hooks")); err != nil {
-			log.Debug().Err(err).Msg("Could not take consent for the shell hooks as the launch started")
+			log.Debug().Err(err).Msg("Failed to collect shell hook approvals at startup")
 		}
 	}
 	return run(ctx)
 }
 
-// Allows every hook when the launch or the profile accepts them all, otherwise asks at the terminal about each hook not allowed yet
+// consent applies auto-approval or prompts interactively for unapproved shell hooks and hook folders.
 func consent(ctx context.Context, service hooksv1connect.HooksServiceClient, accept bool) error {
 	listing, err := service.List(ctx, &hooksv1.ListRequest{})
 	if err != nil {
@@ -58,9 +57,9 @@ func consent(ctx context.Context, service hooksv1connect.HooksServiceClient, acc
 		if hook.GetAllowed() || !console.Interactive() {
 			continue
 		}
-		fmt.Fprintf(console.Out(), "\n⚠ A shell hook wants to run a command for you each time its event happens.\n\n    Event:   %s\n    Command: %s\n\n"+
-			"  The command runs with all the rights of your user account. Allow only commands you trust.\n", hook.GetEvent(), hook.GetCommand())
-		line, ok := console.Input(fmt.Sprintf("Allow %s to run on %s from now on? [y/N]: ", hook.GetCommand(), hook.GetEvent()))
+		fmt.Fprintf(console.Out(), "\n⚠ A shell hook is configured to run whenever its event fires.\n\n    Event:   %s\n    Command: %s\n\n"+
+			"  The command runs with your user account privileges. Approve only commands you trust.\n", hook.GetEvent(), hook.GetCommand())
+		line, ok := console.Input(fmt.Sprintf("Approve %s to run on %s? [y/N]: ", hook.GetCommand(), hook.GetEvent()))
 		if !ok {
 			fmt.Fprintln(console.Out())
 			continue
@@ -76,14 +75,14 @@ func consent(ctx context.Context, service hooksv1connect.HooksServiceClient, acc
 		if folder.GetProblem() != "" || folder.GetAllowed() || folder.GetOff() || !console.Interactive() {
 			continue
 		}
-		said := "wants to run a command for you each time its events happen"
+		said := "is configured to run when its events fire"
 		if folder.GetChanged() {
-			said = "changed since you allowed it, and wants to run a command for you each time its events happen"
+			said = "changed after approval and is configured to run when its events fire"
 		}
-		fmt.Fprintf(console.Out(), "\n⚠ A hook folder %s.\n\n    Folder:  %s\n    Events:  %s\n    Command: %s\n\n"+
-			"  The command runs with all the rights of your user account. Allow only commands you trust.\n", said, folder.GetPath(),
+		fmt.Fprintf(console.Out(), "\n⚠ Hook folder %s.\n\n    Folder:  %s\n    Events:  %s\n    Command: %s\n\n"+
+			"  The command runs with your user account privileges. Approve only commands you trust.\n", said, folder.GetPath(),
 			strings.Join(folder.GetEvents(), ", "), folder.GetCommand())
-		line, ok := console.Input(fmt.Sprintf("Allow the hook folder %s to run from now on? [y/N]: ", folder.GetName()))
+		line, ok := console.Input(fmt.Sprintf("Approve hook folder %s to run? [y/N]: ", folder.GetName()))
 		if !ok {
 			fmt.Fprintln(console.Out())
 			continue

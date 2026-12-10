@@ -12,34 +12,34 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// How the pipeline of a profile stands
+// Standing describes the current configuration and health of a profile's Teams pipeline.
 type Standing struct {
 	Enabled bool
-	// The app registration of Microsoft Graph and whose it is, and what it lacks
+	// Microsoft Graph app credentials and any missing configuration fields.
 	Creds   msgraph.Credentials
 	Missing string
-	// Where Microsoft posts, and whether the subscriptions kept carry their secrets
+	// Webhook notification URL and whether stored subscriptions include client secrets.
 	Notify    string
 	Secret    bool
 	Resources []string
 	Deliver   string
-	// The subscriptions the keeper of Microsoft Graph keeps of the meetings, the soonest to end first
+	// Active or tracked Graph subscriptions, ordered soonest-to-expire first.
 	Subscriptions []msgraph.Subscription
-	// Jobs by status, and the newest
+	// Job counts by status and the most recently updated job.
 	Jobs   map[string]int
 	Newest *Job
-	// What keeps it from working, and what may
+	// Blocking configuration errors and non-fatal operational warnings.
 	Problems, Warnings []string
-	// The service that runs the jobs runs somewhere on this computer
+	// True if the Teams pipeline service is running locally.
 	Running bool
 }
 
-// Whether the profile ever set the pipeline up
+// Used reports whether the profile has enabled the pipeline or created state on disk.
 func Used(cfg *config.Config) bool {
 	return cfg.GetBool(pipelineconfig.Enabled) || fsx.IsFile(statePath(cfg))
 }
 
-// How the pipeline of the profile stands, with what keeps it from working
+// Standing inspects configuration, Graph subscriptions, and persisted jobs for cfg.
 func (p *Pipeline) Standing(cfg *config.Config) Standing {
 	host := p.Graph()
 	out := Standing{Enabled: cfg.GetBool(pipelineconfig.Enabled), Resources: cfg.GetStringSlice(pipelineconfig.Resources),
@@ -67,8 +67,7 @@ func (p *Pipeline) Standing(cfg *config.Config) Standing {
 	return out
 }
 
-// What keeps the pipeline from working, alpha's checks among them: the app, the address, what is subscribed to and Microsoft refused,
-// and the places a summary goes
+// problems returns blocking configuration, Graph, or delivery errors.
 func (p *Pipeline) problems(cfg *config.Config, s Standing) []string {
 	if !s.Enabled {
 		return nil
@@ -84,11 +83,11 @@ func (p *Pipeline) problems(cfg *config.Config, s Standing) []string {
 		out = append(out, closed)
 	}
 	if len(s.Resources) == 0 {
-		out = append(out, "There are no subscriptions because Resources under Teams meetings is empty.")
+		out = append(out, "No subscriptions are configured because Resources under Teams meetings is empty.")
 	}
 	refusals, _ := p.Graph().Refusals(cfg, feature+":")
 	for _, refusal := range refusals {
-		out = append(out, "Microsoft refused the subscription for "+refusal.Resource+": "+refusal.Problem)
+		out = append(out, "Microsoft rejected the subscription for "+refusal.Resource+": "+refusal.Problem)
 	}
 	if s.Deliver != "" && p.host != nil {
 		if err := p.host.Check(cfg, s.Deliver); err != nil {
@@ -98,8 +97,7 @@ func (p *Pipeline) problems(cfg *config.Config, s Standing) []string {
 	return out
 }
 
-// What may keep summaries from arriving: notifications Microsoft could not deliver, no live subscription, one Microsoft lost or ended, the
-// service not running, jobs failed
+// warnings returns non-fatal warnings about missed notifications, inactive subscriptions, service state, or failed jobs.
 func (p *Pipeline) warnings(_ *config.Config, s Standing) []string {
 	if !s.Enabled {
 		return nil
@@ -108,35 +106,33 @@ func (p *Pipeline) warnings(_ *config.Config, s Standing) []string {
 	live := 0
 	for _, sub := range s.Subscriptions {
 		if sub.Missed() {
-			out = append(out, "Microsoft could not deliver some notifications for "+sub.Resource+" around "+
-				sub.MissedAt.Local().Format(time.DateTime)+", so a meeting from that time may have no summary. /teams-pipeline ask summarizes "+
-				"a meeting by its id or join address.")
+			out = append(out, "Microsoft missed delivering some notifications for "+sub.Resource+" around "+
+				sub.MissedAt.Local().Format(time.DateTime)+", so a meeting from that window may lack a summary. Run /teams-pipeline ask "+
+				"with a meeting ID or join URL to summarize it manually.")
 		}
 		switch {
 		case sub.Status == msgraph.Missing || sub.Status == msgraph.Removed:
-			out = append(out, "Microsoft no longer has the subscription "+sub.ID+". It is recreated within minutes.")
+			out = append(out, "Microsoft removed subscription "+sub.ID+". It will be recreated within minutes.")
 		case !sub.Expires.After(time.Now()):
-			out = append(out, "The subscription "+sub.ID+" ended. It is recreated within minutes.")
+			out = append(out, "Subscription "+sub.ID+" expired. It will be recreated within minutes.")
 		default:
 			live++
 		}
 	}
 	if live == 0 && len(out) == 0 {
-		out = append(out, "No subscription is active, so Microsoft is not reporting meetings yet. One is created within minutes, or now with "+
-			"/teams-pipeline maintain.")
+		out = append(out, "No active subscription; Microsoft is not reporting meetings yet. One will be created within minutes, or run "+
+			"/teams-pipeline maintain now.")
 	}
 	if !s.Running {
-		out = append(out, "The Teams meetings service is not running in any icebath on this computer. Start icebath server, or "+
-			"start it with /services up teams-pipeline.")
+		out = append(out, "The Teams meetings service is not running locally. Start icebath server or run /services up teams-pipeline.")
 	}
 	if failed := s.Jobs[Failed]; failed > 0 {
-		out = append(out, "Some meetings failed. /teams-pipeline jobs failed lists them, and /teams-pipeline run tries one again.")
+		out = append(out, "Some meeting jobs failed. Run /teams-pipeline jobs failed to list them, or /teams-pipeline run <id> to retry.")
 	}
 	return out
 }
 
-// How many meetings stand each way, as a user reads it: done, under way now, waiting to be tried again, failed, and waiting for their
-// first run. Empty for none
+// Tally formats job counts by status as a comma-separated summary, or "" if empty.
 func Tally(jobs map[string]int) string {
 	underway := 0
 	for _, status := range running {
@@ -155,7 +151,7 @@ func Tally(jobs map[string]int) string {
 	return strings.Join(counts, ", ")
 }
 
-// How the token of the app stands, fetched again first when asked
+// Token returns the app's Graph token health, refreshing the token first if fresh is true.
 func (p *Pipeline) Token(ctx context.Context, cfg *config.Config, fresh bool) (msgraph.Health, error) {
 	client, err := p.Client(cfg)
 	if err != nil {
@@ -169,7 +165,7 @@ func (p *Pipeline) Token(ctx context.Context, cfg *config.Config, fresh bool) (m
 	return client.Health(), nil
 }
 
-// The jobs of the profile of the status, every one for none, the most recently changed first, as many as the limit at most
+// Jobs returns up to limit jobs for cfg (matching status if non-empty), ordered most recently updated first.
 func Jobs(cfg *config.Config, status string, limit int) ([]Job, error) {
 	state, err := Load(cfg)
 	if err != nil {
@@ -188,7 +184,7 @@ func Jobs(cfg *config.Config, status string, limit int) ([]Job, error) {
 	return out, nil
 }
 
-// The job of the id, or of a meeting id, false for none
+// Find looks up a job by job ID or meeting ID.
 func Find(cfg *config.Config, id string) (Job, bool) {
 	state, err := Load(cfg)
 	if err != nil {

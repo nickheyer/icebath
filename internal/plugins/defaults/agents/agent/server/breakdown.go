@@ -20,15 +20,14 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// Where the size of the session's context comes from, as ContextViewResponse.Source names it: the provider's count of the newest request,
-// that count with the messages stored since counted here, or a count made here alone
+// Context size source labels returned in ContextViewResponse.Source.
 const (
 	sourceProvider     = "provider_usage"
 	sourceProviderPlus = "provider_usage_plus_estimate"
 	sourceLocal        = "local_estimate"
 )
 
-// Where a size of the context the messages make comes from, on the provider's count of the newest request
+// contextSource returns whether context size comes from provider usage, provider usage plus new messages, or a local estimate.
 func contextSource(anchor *contexts.Anchor, history []*sessionsv1.Message) string {
 	delta, held := anchor.Delta(history)
 	switch {
@@ -40,8 +39,7 @@ func contextSource(anchor *contexts.Anchor, history []*sessionsv1.Message) strin
 	return sourceProvider
 }
 
-// windowMarker labels a window shown for the route as models.MarkerOf does, from what this computer keeps. It is empty without a models
-// host or a model
+// windowMarker returns the context window source marker from local model metadata, or empty if unavailable.
 func (a *Agent) windowMarker(ctx context.Context, settings *config.Config, route provider.Route, window int) string {
 	if host := a.models.Host(); host != nil && route.Model != "" {
 		return host.MarkerOf(models.Offline(ctx), settings, route, window)
@@ -49,10 +47,7 @@ func (a *Agent) windowMarker(ctx context.Context, settings *config.Config, route
 	return ""
 }
 
-// ContextView is the session's context window as numbers and as /context writes it: what fills it by category, how full it is and where
-// that size comes from, the model and how its window is known, and with all what each toolset and skill costs. The sizes are priced as the
-// pressure that triggers a compression prices a request, with the tools the session's pin holds. A session this process does not run is
-// read from its record and what the store keeps of it, and is never taken for the look
+// ContextView computes the context usage breakdown and formatted /context text without claiming unowned sessions.
 func (a *Agent) ContextView(ctx context.Context, id string, all bool) (*agentv1.ContextViewResponse, error) {
 	store, err := a.store()
 	if err != nil {
@@ -71,7 +66,7 @@ func (a *Agent) ContextView(ctx context.Context, id string, all bool) (*agentv1.
 		return nil, err
 	}
 	settings := a.settings(r)
-	// A view reads the session's own route as the routing reads it, renewing nothing for it
+	// Read the session's current route without renewing credentials.
 	instance, route, routeErr := a.currentBy(r, a.viewing(r))
 	if routeErr != nil && len(history) == 0 {
 		return &agentv1.ContextViewResponse{Categories: []*agentv1.ContextCategory{viewCategory(conversationCategory, 0)},
@@ -80,7 +75,7 @@ func (a *Agent) ContextView(ctx context.Context, id string, all bool) (*agentv1.
 	env := a.contextEnv(ctx, r, settings, instance, route, a.helpers(r, settings, route))
 	var engine contexts.Engine
 	var status contexts.Status
-	// A run made only to read the session by opens no engine for it
+	// Skip opening an engine for read-only inspection runs.
 	if !r.reading {
 		engine = a.engine(r, env)
 	}
@@ -95,9 +90,9 @@ func (a *Agent) ContextView(ctx context.Context, id string, all bool) (*agentv1.
 		toolEnv.Platform, toolEnv.Delegated = c.platform, c.delegated()
 	}
 	focus, coding := agentprompt.Focusing(settings, surface, toolEnv.Cwd)
-	// What the session's requests carry of its tools, as its turns assemble them
+	// Assemble tools and definitions matching the session's active turns.
 	assembly := a.assemble(ctx, r, toolEnv, settings, route, a.offered(toolEnv, focus, c))
-	// The tools as the session's requests carry them, its pin's order and bytes
+	// Apply pinned tool ordering and byte layout.
 	a.pinnedView(ctx, r, store, toolEnv, &assembly)
 	offered, definitions := assembly.Defs, assembly.Definitions
 	a.restoreAnchor(ctx, r, history)
@@ -111,7 +106,7 @@ func (a *Agent) ContextView(ctx context.Context, id string, all bool) (*agentv1.
 	switch tokens, held, more := p.anchored(history); {
 	case held:
 		used, source, estimated = tokens, contextSource(p.anchor, history), more
-	// A run that built its prompt or sent a request here is sized as the dial and /usage size it, from that prompt and request
+	// Existing prompt or request state reuses the same measurement as the status dial and /usage.
 	case framed:
 		used, estimated = r.measured(history, transcriptMark{})
 	}
@@ -120,7 +115,7 @@ func (a *Agent) ContextView(ctx context.Context, id string, all bool) (*agentv1.
 		view.Categories = append(view.Categories, viewCategory(part.id, part.tokens))
 	}
 	if window > 0 {
-		// A single request never holds more than the window, so what a size gives past it is the drift of its estimate
+		// Clamp used tokens to the context window.
 		used = min(used, window)
 		view.Max, view.Percent = int64(window), int32(min(max(math.RoundToEven(float64(used)/float64(window)*100), 0), 100))
 		view.WindowMarker = a.windowMarker(ctx, settings, route, window)
@@ -148,7 +143,7 @@ func (a *Agent) ContextView(ctx context.Context, id string, all bool) (*agentv1.
 	return view, nil
 }
 
-// The category of the view of that id with its label and its tokens
+// viewCategory builds a ContextCategory with its display label and token count.
 func viewCategory(id string, tokens int) *agentv1.ContextCategory {
 	label := id
 	if at := slices.IndexFunc(categories, func(c categoryKind) bool { return c.id == id }); at >= 0 {
@@ -157,8 +152,7 @@ func viewCategory(id string, tokens int) *agentv1.ContextCategory {
 	return &agentv1.ContextCategory{Id: id, Label: label, Tokens: int64(tokens)}
 }
 
-// What fills a request of the session: the categories in their order, the messages always and the others where they hold tokens, the
-// whole request, whether every part was counted with the model's own tokenizer, and what the system prompt is built for
+// filling stores categorized context token counts, total tokens, tokenizer coverage, and the prompt env.
 type filling struct {
 	parts   []category
 	total   int
@@ -166,10 +160,7 @@ type filling struct {
 	prompt  *prompt.Env
 }
 
-// What fills a request of the session by category, priced as the pressure that triggers a compression prices the request: the system
-// messages the session's requests start with, its stored messages and the tool definitions given, each part the request less it, so the
-// parts add up to the whole. The system prompt is shared among its kinds by what its sections are, the tool definitions among theirs by
-// their schemas
+// fill computes context token usage by category using marginal request sizing across system prompt, tool definitions, and conversation.
 func (a *Agent) fill(ctx context.Context, r *run, store sessions.Store, settings *config.Config, session *sessionsv1.Session,
 	instance provider.Instance, route provider.Route, offered []tools.Def, definitions []map[string]any, history []*sessionsv1.Message,
 	shape shaping, p pricing) filling {
@@ -180,7 +171,7 @@ func (a *Agent) fill(ctx context.Context, r *run, store sessions.Store, settings
 	env.Skills = slices.Clone(r.skills)
 	built := r.system
 	r.mu.Unlock()
-	// The view reads what the session keeps of its prompt and keeps nothing of its own
+	// Read cached prompt sections without mutating run state.
 	env.Keep = func(name string, make func() string) string {
 		r.mu.Lock()
 		text, ok := r.kept[name]
@@ -202,8 +193,7 @@ func (a *Agent) fill(ctx context.Context, r *run, store sessions.Store, settings
 		}
 		shares[sectionCategory(section)] += tokens
 	}
-	// The system messages as the session's requests carry them: the prompt a turn of the run built, otherwise the one the store keeps from
-	// the session's last turn, otherwise the one its sections make now
+	// Resolve system prompt text from the active run, persisted store, or rendered sections.
 	var head system
 	if built != nil {
 		head = *built
@@ -289,8 +279,7 @@ func (a *Agent) fill(ctx context.Context, r *run, store sessions.Store, settings
 	return out
 }
 
-// What each toolset's schemas and each skill the session shown on the surface can load cost, largest first. A skill whose SKILL.md can't
-// be read costs nothing loaded
+// costs returns per-toolset schema token costs and per-skill index/file token costs, sorted descending.
 func (a *Agent) costs(settings *config.Config, session *sessionsv1.Session, surface string, offered []tools.Def,
 	definitions []map[string]any) ([]*agentv1.ContextToolsetCost, []*agentv1.ContextSkillCost) {
 	byName := map[string]*agentv1.ContextToolsetCost{}

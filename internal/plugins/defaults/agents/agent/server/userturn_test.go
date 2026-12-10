@@ -13,11 +13,10 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// The message the user sends in these tests
+// Test prompt text sent in user-turn tests.
 const userTurnText = "Say done."
 
-// Wire of the session's requests that keeps whether each attempt of the user's request said it was the user's, fails the first attempt
-// as a busy server asking for a wait of a millisecond, and answers every later one
+// userTurnWire records request.UserTurn per attempt, failing the first call with a 503 RetryAfter so retries can be verified.
 type userTurnWire struct {
 	mu    sync.Mutex
 	turns []bool
@@ -61,8 +60,7 @@ func (c userTurnClient) Stream(_ context.Context, request *provider.Request, _ p
 	return answer("Done."), nil
 }
 
-// The first attempt of the user's request says it is the user's turn, and the retry of it after a busy server does not (upstream
-// _apply_user_turn_request_headers): a provider that counts the user's turns counts the message once
+// Only the initial attempt of a user turn sets UserTurn=true (subsequent retries after transient server errors set UserTurn=false).
 func TestOnlyTheFirstAttemptOfTheUsersRequestIsTheirTurn(t *testing.T) {
 	rig := ledgered(t, false)
 	wire := &userTurnWire{}
@@ -70,11 +68,11 @@ func TestOnlyTheFirstAttemptOfTheUsersRequestIsTheirTurn(t *testing.T) {
 	if err := rig.a.wrote(context.Background(), rig.id, writing{text: userTurnText, surface: "tui"}); err != nil {
 		t.Fatal(err)
 	}
-	rig.until(t, "the user's turn completed", settled(userTurnText, authority.OutcomeCompleted))
+	rig.until(t, "user turn completed", settled(userTurnText, authority.OutcomeCompleted))
 	wire.mu.Lock()
 	turns := slices.Clone(wire.turns)
 	wire.mu.Unlock()
 	if !slices.Equal(turns, []bool{true, false}) {
-		t.Errorf("the attempts of the user's request said it was the user's turn %v, want [true false]", turns)
+		t.Errorf("got UserTurn sequence %v, want [true false]", turns)
 	}
 }

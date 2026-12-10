@@ -17,23 +17,23 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// How often the bot looks at the page, the captions and what it is asked
+// Interval for polling the call page, captions, and control state.
 const tick = time.Second
 
-// How long a caption that stopped growing waits before it is written down
+// Delay after a caption stops updating before writing it to the transcript.
 const settled = 4 * time.Second
 
-// Longest the browser takes to start, the page to load and the bot to find how to join
+// Timeouts for browser launch, page load, and joining a call.
 const (
 	startLimit = time.Minute
 	loadLimit  = 30 * time.Second
 	joinLimit  = 30 * time.Second
 )
 
-// Most bytes one message of the browser may be
+// Maximum DevTools message size in bytes.
 const messageLimit = 64 << 20
 
-// One call driven in this process: the browser, the page, the voice, how the call stands and the captions not written down yet
+// Active Google Meet call driven by this process.
 type bot struct {
 	m      *Meet
 	cfg    *config.Config
@@ -45,40 +45,39 @@ type bot struct {
 	bridge *bridge
 	mu     sync.Mutex
 	st     Status
-	// Lines written down, by speaker and text, so a caption Meet shows again is written once
+	// Recorded "speaker: text" lines for deduplicating repeated captions.
 	seen map[string]bool
-	// The caption of each speaker that still grows, and when it began and last grew
+	// Active in-progress caption per speaker with first and last update timestamps.
 	growing map[string]*caption
-	// What is being said now, waited for as the call is left
+	// Tracks in-flight speech playback before leaving the call.
 	speaking sync.WaitGroup
 }
 
-// A caption that still grows as the speaker goes on
+// In-progress caption buffer for a speaker.
 type caption struct {
 	text        string
 	first, last time.Time
 }
 
-// How the call stands now
+// Returns a snapshot of the call status.
 func (b *bot) status() Status {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.st
 }
 
-// Changes how the call stands and writes it down
+// Updates the call status and persists it to disk.
 func (b *bot) set(change func(st *Status)) {
 	b.mu.Lock()
 	change(&b.st)
 	st := b.st
 	b.mu.Unlock()
 	if err := writeJSON(statusPath(b.cfg, st.ID), st); err != nil {
-		log.Warn().Err(err).Str("call", st.ID).Msg("A Google Meet call's status could not be saved")
+		log.Warn().Err(err).Str("call", st.ID).Msg("Failed to save Google Meet call status")
 	}
 }
 
-// Drives the call until it ends or this icebath stops, and says why it ended. A call another icebath ran before is taken up where it
-// stood, its transcript going on
+// Runs the call lifecycle until it ends or the context is canceled, resuming any existing transcript.
 func (b *bot) run(ctx context.Context, server bool) string {
 	previous, known := status(b.cfg, b.ask.ID)
 	resumed := previous.Resumed
@@ -105,13 +104,13 @@ func (b *bot) run(ctx context.Context, server bool) string {
 	return reason
 }
 
-// The call ended for a failure, which the status says
+// Records the failure message on the call status and returns ReasonFailed.
 func (b *bot) fail(err error) string {
 	b.set(func(st *Status) { st.Error = strs.Full(err.Error()) })
 	return ReasonFailed
 }
 
-// Opens the call and stays in it until it ends: the browser started, the voice set up, the page opened and joined, captions turned on
+// Launches the browser, sets up audio, joins the call, enables captions, and watches until exit.
 func (b *bot) drive(ctx context.Context) string {
 	cfg := b.cfg
 	speaking := b.ask.Mode == meetconfig.Speak
@@ -126,7 +125,7 @@ func (b *bot) drive(ctx context.Context) string {
 		bridged, err := setUp(ctx, cfg.Profile())
 		if err != nil {
 			b.set(func(st *Status) {
-				st.Error = "The virtual microphone could not be set up, so the bot speaks through the call page: " + strs.Full(err.Error())
+				st.Error = "Virtual microphone setup failed; falling back to call page audio: " + strs.Full(err.Error())
 			})
 			route = meetconfig.Page
 		} else {
@@ -139,7 +138,7 @@ func (b *bot) drive(ctx context.Context) string {
 	if route != meetconfig.Device {
 		args = append(args, "--use-fake-device-for-media-stream")
 	}
-	// A guest's browser keeps nothing. A signed-in one opens the bot's own profile, which holds its sign-in
+	// Guest sessions use an ephemeral browser; signed-in sessions reuse the saved profile directory.
 	ownProfile := ""
 	if cfg.GetString(meetconfig.Identity) == meetconfig.SignedIn {
 		ownProfile = BrowserFolder(cfg)
@@ -173,15 +172,14 @@ func (b *bot) drive(ctx context.Context) string {
 	if err := b.page.navigate(b.ask.URL, loadLimit); err != nil {
 		return b.fail(err)
 	}
-	// The bot joins muted with its camera off, and turns its microphone on once let in when it speaks
+	// Join muted with camera off; unmute after admission if speech mode is enabled.
 	b.microphone(false)
 	b.join(ctx)
 	b.captionsOn()
 	return b.watch(ctx)
 }
 
-// Puts the name in and asks to join, as alpha's bot did and the other ways Meet offers: Join now, Ask to join, Switch here. Tried until
-// one went, the time ran out or this icebath stops
+// Fills the guest name if prompted and clicks the join button until admitted, timed out, or canceled.
 func (b *bot) join(ctx context.Context) {
 	deadline := time.Now().Add(joinLimit)
 	for {
@@ -210,7 +208,7 @@ func (b *bot) join(ctx context.Context) {
 	}
 }
 
-// Turns the microphone on or off and the camera off, saying how the microphone stands
+// Sets the microphone state, ensures the camera is off, and records the microphone status.
 func (b *bot) microphone(on bool) {
 	turnOn, turnOff := b.page.css(`button[aria-label*="Turn on microphone" i]`), b.page.css(`button[aria-label*="Turn off microphone" i]`)
 	mic := "unknown"
@@ -226,7 +224,7 @@ func (b *bot) microphone(on bool) {
 	b.set(func(st *Status) { st.Mic = mic })
 }
 
-// Turns captions on, by the key Meet gives them and by their button, and watches them
+// Enables live captions and installs the caption DOM observer.
 func (b *bot) captionsOn() {
 	b.page.probe(enableCaptionsJS)
 	if button := b.page.role("button", "Turn on captions"); button.visible() {
@@ -234,14 +232,14 @@ func (b *bot) captionsOn() {
 	}
 	if _, err := b.page.evaluate(captionObserverJS); err != nil {
 		b.set(func(st *Status) {
-			st.Error = "The call's captions could not be read: " + strs.Full(err.Error())
+			st.Error = "Failed to read call captions: " + strs.Full(err.Error())
 		})
 		return
 	}
 	b.set(func(st *Status) { st.Captioning = true })
 }
 
-// Stays in the call, looking every second at what the bot is asked and how the page stands, until it ends: why it ended
+// Polls control state, page status, captions, and speech queue until the call ends.
 func (b *bot) watch(ctx context.Context) string {
 	started := time.Now()
 	lobby := b.cfg.GetDuration(meetconfig.LobbyTimeout)
@@ -297,7 +295,7 @@ func (b *bot) watch(ctx context.Context) string {
 	}
 }
 
-// The bot was let in: the microphone as its mode wants it, the captions on again, and who it is said in the chat once
+// Transitions the call to InCall, configures audio and captions, and posts the chat announcement.
 func (b *bot) admitted() {
 	b.set(func(st *Status) {
 		st.State = InCall
@@ -313,7 +311,7 @@ func (b *bot) admitted() {
 	b.m.tell(Happened{Kind: HappenedJoined, Profile: b.cfg.Profile()})
 }
 
-// Says in the chat of the call who the bot is and that it takes notes, as the profile words it, and writes it into the transcript
+// Posts the configured announcement message in the call chat and logs it to the transcript.
 func (b *bot) announce() {
 	text := strings.ReplaceAll(strings.TrimSpace(b.cfg.GetString(meetconfig.Announcement)), "{name}", b.ask.Name)
 	for range 6 {
@@ -330,12 +328,11 @@ func (b *bot) announce() {
 		time.Sleep(time.Second)
 	}
 	b.set(func(st *Status) {
-		st.Error = "The bot could not introduce itself in the call's chat. Tell the people in the call that it takes notes."
+		st.Error = "Could not post the introduction in the call chat. Inform participants that the bot is taking notes."
 	})
 }
 
-// Writes down the captions queued since the last look: each speaker's caption once it stopped growing, the bot's speech cut short when a
-// person speaks over it
+// Drains queued captions, commits finished lines, and interrupts bot speech if a participant talks.
 func (b *bot) captions() {
 	value, err := b.page.evaluate(drainJS)
 	if err != nil {
@@ -375,15 +372,15 @@ func (b *bot) captions() {
 	}
 }
 
-// Whether a speaker of a caption is a person rather than the bot's own voice or one Meet does not name, as alpha told them apart
+// Reports whether speaker is an identified human participant rather than the bot or an unnamed speaker.
 func human(speaker, name string) bool {
 	lowered := strings.ToLower(strings.TrimSpace(speaker))
 	return lowered != "" && lowered != "unknown" && lowered != "you" && lowered != strings.ToLower(strings.TrimSpace(name))
 }
 
-// Writes one line of the transcript, once: when it was said, who said it and what
+// Appends a single deduplicated caption line to the transcript.
 func (b *bot) write(speaker, text string, at time.Time) {
-	// A caption without a speaker is written as it was said
+	// Omit speaker prefix when the speaker name is empty.
 	said := text
 	if speaker != "" {
 		said = speaker + ": " + text
@@ -393,14 +390,14 @@ func (b *bot) write(speaker, text string, at time.Time) {
 	}
 	b.seen[said] = true
 	if err := appendLine(TranscriptPath(b.cfg, b.ask.ID), fmt.Sprintf("[%s] %s", at.Format("15:04:05"), said)); err != nil {
-		b.set(func(st *Status) { st.Error = "The transcript could not be written: " + strs.Full(err.Error()) })
+		b.set(func(st *Status) { st.Error = "Failed to write transcript: " + strs.Full(err.Error()) })
 		return
 	}
 	b.set(func(st *Status) { st.Lines, st.LastCaption = st.Lines+1, at })
 	b.m.tell(Happened{Kind: HappenedCaption, Profile: b.cfg.Profile()})
 }
 
-// Speaks the next thing the bot was asked to say, while it says nothing else and is in the call
+// Dequeues and plays the next queued utterance when idle and in the call.
 func (b *bot) speak(ctx context.Context) {
 	if b.voice == nil || b.voice.busy.Load() || b.status().State != InCall {
 		return
@@ -416,14 +413,13 @@ func (b *bot) speak(ctx context.Context) {
 		b.set(func(st *Status) {
 			st.Spoken, st.LastSpoke = st.Spoken+1, time.Now()
 			if err != nil {
-				st.Error = "The bot could not say what it was asked: " + strs.Full(err.Error())
+				st.Error = "Failed to speak queued message: " + strs.Full(err.Error())
 			}
 		})
 	})
 }
 
-// Leaves the call and lets go of everything it held: the captions still growing written down, the speech stopped, the leave clicked, the
-// page and the browser closed, the virtual microphone unloaded
+// Flushes pending captions, stops speech, leaves the call, closes the browser, and tears down audio.
 func (b *bot) leave() {
 	for speaker, grown := range b.growing {
 		b.write(speaker, grown.text, grown.first)
@@ -435,7 +431,7 @@ func (b *bot) leave() {
 	b.speaking.Wait()
 	if b.page != nil {
 		if !b.page.gone() && b.page.probe(leaveJS) {
-			// Meet may ask whether to leave or end the call for everyone: the bot only leaves
+			// Click leave again if Meet shows a confirmation dialog.
 			time.Sleep(time.Second)
 			b.page.probe(leaveJS)
 		}

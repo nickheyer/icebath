@@ -1,5 +1,4 @@
-// Loops screen: every loop and heartbeat in the profile's sessions with its state, adding a loop or heartbeat to the front session,
-// pausing, resuming and stopping each, and opening its session
+// Package app implements the Loops TUI screen for viewing, creating, pausing, resuming, and stopping session loops and heartbeats.
 package app
 
 import (
@@ -31,15 +30,15 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen ID for the loops
+// Screen is the TUI screen identifier for Loops.
 const Screen = "loops"
 
 const loopsContext = "loops"
 
-// How often the loops are read again while the screen is shown
+// Polling interval while the Loops screen is visible.
 const refresh = 3 * time.Second
 
-// Kinds of what comes back to a session
+// Loop kind identifiers matching the RPC schema.
 const (
 	kindLoop      = "loop"
 	kindHeartbeat = "heartbeat"
@@ -74,32 +73,30 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	}}
 }
 
-// Loops list for one profile, read again while it is shown
+// page manages state for the Loops list screen for a single profile.
 type page struct {
 	kit     *tui.Kit
 	service loopsv1connect.LoopsServiceClient
-	// Profile chosen when the list opened. Empty means the profile in use
+	// Target profile when opened; empty uses the active profile.
 	profile string
 	hub     *cards.Hub
 	list    *cards.List
-	// The loops as last read, and each of them
+	// Most recent response and slice of loops shown in the list.
 	listed *loopsv1.ListResponse
 	loops  []*loopsv1.Loop
 	loaded bool
 	err    error
-	// Count of the reads asked, and the newest one shown, so a read that answers after a later one is dropped
+	// Monotonic request counter and latest applied response ID to discard stale responses.
 	asked, heard int
-	// How many times the loops read changed, and the list rows as last made from them
+	// Incremented when listed loops change, paired with the cached row table.
 	gen      int
 	table    table
 	watching bool
-	// The note along the bottom says the loops are being read, which it stops saying once they are
+	// True while a user-initiated read is in progress so footer errors surface on demand.
 	reading bool
 }
 
-// Last rows made for a list and their sources: the generation they show and the look. Rows that tell how long ago something was are made
-// again once a second. Rows made again that read the same as before are returned as the earlier slice, so the list finds nothing changed,
-// until the minute turns, when the new rows go out so the lines under the list that tell the time are asked for again
+// table caches rendered list rows by generation and theme, refreshing time-based rows once per second and reusing the slice until minute boundaries or text changes.
 type table struct {
 	ok   bool
 	gen  int
@@ -108,8 +105,7 @@ type table struct {
 	rows [][]string
 }
 
-// The rows, made by build only once the generation or the look changed since they were last made or, for rows that follow the clock, a
-// second went by
+// of returns cached rows when generation, theme, and optional 1-second clock tick match, rebuilding otherwise.
 func (t *table) of(gen int, look theme.ID, clocked bool, build func() [][]string) [][]string {
 	now := time.Now()
 	same := t.ok && t.gen == gen && t.look == look
@@ -136,8 +132,7 @@ func (p *page) open(argument string) tea.Cmd {
 		Shared:  []string{loopsContext},
 		Primary: "hub.use",
 		Columns: []render.Column{{}, {Flex: 1}, {}, {}},
-		// The rows are made again only once the loops or the look changed, and once a second for when each comes back next. Rows that read
-		// the same as before come back as the very same slice
+		// Rebuild rows only when loops or theme change, or once per second for relative timestamps.
 		Rows: func() [][]string {
 			return p.table.of(p.gen, p.kit.Env.Theme.ID(), true, func() [][]string {
 				rows := make([][]string, len(p.loops))
@@ -164,7 +159,7 @@ func (p *page) open(argument string) tea.Cmd {
 		},
 		Empty: func() string {
 			if !p.loaded {
-				// The hub's foot shows the first read's spinner.
+				// The hub footer displays the initial loading spinner.
 				return ""
 			}
 			return tui.Waiting(p.loaded, p.err, "No loops yet.")
@@ -201,12 +196,12 @@ func (p *page) open(argument string) tea.Cmd {
 			},
 			"hub.remove": func(l *cards.List, i int) tea.Cmd {
 				loop := p.loops[i]
-				l.Confirm(cards.Question{Text: "Stop the " + loop.GetKind() + " of " + named(loop) + "?", Verb: "Stop", Deletes: true},
+				l.Confirm(cards.Question{Text: "Stop the " + loop.GetKind() + " for " + named(loop) + "?", Verb: "Stop", Deletes: true},
 					func() tea.Cmd { return p.change(loop, "Stopping...", p.service.Stop) })
 				return nil
 			},
 			"hub.refresh": func(*cards.List, int) tea.Cmd {
-				p.hub.Busy("Reading the loops...")
+				p.hub.Busy("Loading loops...")
 				p.reading = true
 				return p.load(nil)
 			},
@@ -215,7 +210,7 @@ func (p *page) open(argument string) tea.Cmd {
 	p.list.ToggleDetail()
 	hub, cmd := p.kit.Show(Screen, p.list)
 	p.hub = hub
-	p.hub.Busy("Reading the loops...")
+	p.hub.Busy("Loading loops...")
 	p.reading = true
 	var then func() tea.Cmd
 	if strings.TrimSpace(argument) == "add" {
@@ -224,12 +219,12 @@ func (p *page) open(argument string) tea.Cmd {
 	return tea.Batch(cmd, p.load(then), p.watch())
 }
 
-// A loop's session in a user's words
+// named returns a human-readable session label for a loop confirmation prompt.
 func named(loop *loopsv1.Loop) string {
-	return cmp.Or(loop.GetTitle(), "the session "+loop.GetSession())
+	return cmp.Or(loop.GetTitle(), "session "+loop.GetSession())
 }
 
-// Time of a stamp, zero when the stamp is nil
+// timeOf converts a protobuf timestamp to time.Time, returning zero when nil.
 func timeOf(stamp *timestamppb.Timestamp) time.Time {
 	if stamp == nil {
 		return time.Time{}
@@ -237,7 +232,7 @@ func timeOf(stamp *timestamppb.Timestamp) time.Time {
 	return stamp.AsTime()
 }
 
-// Cells for a row: the kind, the prompt, the cadence and the state
+// cells formats the table columns for one loop row: kind, prompt, cadence, and state.
 func (p *page) cells(loop *loopsv1.Loop) []string {
 	t := p.kit.Env.Theme
 	kind := "Loop"
@@ -260,7 +255,7 @@ func (p *page) cells(loop *loopsv1.Loop) []string {
 	return []string{kind, strs.Line(loop.GetPrompt()), render.Dim(loop.GetCadence(), t), state}
 }
 
-// detail returns the lines under the list about a loop: why it stopped, then its full prompt a block apart. Its facts follow.
+// detail formats the expanded detail lines for a loop: stop reason (if any) followed by the full prompt.
 func (p *page) detail(loop *loopsv1.Loop) []string {
 	var reason []string
 	if loop.GetReason() != "" {
@@ -269,7 +264,7 @@ func (p *page) detail(loop *loopsv1.Loop) []string {
 	return render.Blocks(reason, strings.Split(render.Untab(loop.GetPrompt()), "\n"))
 }
 
-// loopFacts returns a loop's labeled values: its wakeups, its last wakeup and the condition that ends it.
+// loopFacts formats the wakeup count, last run time, and stop condition facts for a loop.
 func loopFacts(loop *loopsv1.Loop) []render.Fact {
 	runs := strs.Count(int(loop.GetRuns()), "wakeup")
 	if loop.GetTimes() > 0 {
@@ -282,16 +277,15 @@ func loopFacts(loop *loopsv1.Loop) []render.Fact {
 	return []render.Fact{{Label: "Wakeups", Value: runs}, {Label: "Last", Value: last}, {Label: "Ends when", Value: loop.GetUntil()}}
 }
 
-// load reads the loops again, then runs then. A read that answers after a later read was asked is dropped, and a read that returns
-// unchanged loops changes nothing. A failed read raises its reason once as a toast: a read the user asked for, or the first
-// failure after a good read, so the watch's reads do not repeat it.
+// load fetches loops asynchronously, ignores out-of-order replies, and runs then afterward.
+// Errors surface as toasts only for explicit refreshes or on the first failure after a healthy read.
 func (p *page) load(then func() tea.Cmd) tea.Cmd {
 	p.asked++
 	at := p.asked
 	before := p.listed
 	return tui.AsyncTo(p.hub, func() func() tea.Cmd {
 		listed, err := p.service.List(p.kit.Env.Ctx, &loopsv1.ListRequest{Profile: p.profile})
-		// Whether the loops read equal the loops shown when the read was asked, compared here, off the UI loop
+		// Compare responses off the UI goroutine to avoid unnecessary list refreshes.
 		same := err == nil && before != nil && proto.Equal(listed, before)
 		return func() tea.Cmd {
 			var cmds []tea.Cmd
@@ -323,9 +317,7 @@ func (p *page) load(then func() tea.Cmd) tea.Cmd {
 	})
 }
 
-// Reads the loops again every little while, while the screen is shown. It stops once the list left the screen, and the list coming back
-// into view starts it again. Only the tick ends the chain and clears the flag, so a list that leaves and comes back before the tick wakes
-// keeps a single chain
+// watch starts periodic polling while the screen is visible, maintaining a single active tick chain.
 func (p *page) watch() tea.Cmd {
 	if p.watching {
 		return nil
@@ -350,7 +342,7 @@ func (p *page) tick() tea.Cmd {
 	})
 }
 
-// Pauses, resumes or stops a loop through the given call, showing busy meanwhile and then the outcome
+// change applies a pause, resume, or stop RPC to loop and reloads the list.
 func (p *page) change(loop *loopsv1.Loop, busy string,
 	call func(context.Context, *loopsv1.LoopRequest) (*loopsv1.ChangeResponse, error)) tea.Cmd {
 	p.hub.Busy(busy)
@@ -361,7 +353,7 @@ func (p *page) change(loop *loopsv1.Loop, busy string,
 	})
 }
 
-// Adds a loop or a heartbeat to the front session
+// add opens the creation form for a loop or heartbeat on the focused session.
 func (p *page) add() tea.Cmd {
 	sessions := p.kit.Sessions()
 	if len(sessions) == 0 {
@@ -389,11 +381,11 @@ func (p *page) add() tea.Cmd {
 		Fields: fields,
 		Submit: "Set",
 		Done: func(f *cards.Form, values map[string]string) tea.Cmd {
-			// The field's check passed, so the text is empty or a whole number.
+			// Field validation already confirmed times is empty or a non-negative integer.
 			times, _ := strconv.Atoi(strings.TrimSpace(values["times"]))
 			every, prompt := strings.TrimSpace(values["every"]), strings.TrimSpace(values["prompt"])
 			p.hub.Busy("Scheduling task...")
-			// The form refuses a second send until the answer comes, and keeps the typed values when the loop is refused
+			// Prevent duplicate submissions while keeping entered values if creation fails.
 			f.SetBusy(true)
 			return tui.Async(func() func() tea.Cmd {
 				set, err := p.setLoop(session, values, every, prompt, times)
@@ -410,7 +402,7 @@ func (p *page) add() tea.Cmd {
 	return p.hub.Push(form)
 }
 
-// wholeNumber returns a field's problem when its text is neither empty nor a whole number.
+// wholeNumber validates that text is empty or a non-negative integer.
 func wholeNumber(text string) string {
 	if text = strings.TrimSpace(text); text == "" {
 		return ""
@@ -421,7 +413,7 @@ func wholeNumber(text string) string {
 	return ""
 }
 
-// Sets the loop or the heartbeat the form of a new one asks for on the session, off the UI loop
+// setLoop submits a SetLoop or SetHeartbeat RPC off the UI goroutine.
 func (p *page) setLoop(session string, values map[string]string, every, prompt string, times int) (*loopsv1.ChangeResponse, error) {
 	if values["kind"] == kindHeartbeat {
 		return p.service.SetHeartbeat(p.kit.Env.Ctx, &loopsv1.SetHeartbeatRequest{Profile: p.profile, Session: session, Every: every,

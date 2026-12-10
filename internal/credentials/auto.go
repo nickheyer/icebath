@@ -16,11 +16,11 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// No provider of the profile can run a session: none is added, or none of those added is ready. Text is the whole sentence. Profile
-// names the profile when it is not the default one, Broken the settings file that failed to read
+// NotConfigured reports that no provider in the profile can run a session.
+// Profile is set when non-default, and Broken is the settings file path that failed to load.
 type NotConfigured struct {
 	Text, Profile, Broken string
-	// Why the first provider of the profile is not ready, and why its settings are not what their file holds, those that apply
+	// Underlying errors explaining why the first provider is unready or why settings failed to load.
 	causes []error
 }
 
@@ -28,9 +28,8 @@ func (e *NotConfigured) Error() string { return e.Text }
 
 func (e *NotConfigured) Unwrap() []error { return e.causes }
 
-// First chooses which configured provider of the profile a new session uses when settings name none.
-// It inspects only providers explicitly added to the profile, in the profile's own order, without preferring any vendor or silently
-// adopting unadded providers.
+// First selects the first ready provider in the profile when settings do not specify one.
+// It inspects explicitly configured providers in profile order without silently adopting unadded providers.
 func (r *Registry) First(cfg *config.Config, providers *provider.Registry, wires map[provider.APIMode]provider.Factory) (provider.Instance,
 	string, error) {
 	instances := providers.Instances(cfg)
@@ -38,8 +37,7 @@ func (r *Registry) First(cfg *config.Config, providers *provider.Registry, wires
 	for i, instance := range instances {
 		views[i], failures[i] = r.View(instance, "", "", wires)
 	}
-	// Whether the provider can take a new session's requests now: one that needs no credential once a request can go to it, any other with
-	// a credential that does not come from the environment of this process alone
+	// Ready when the provider needs no credential or has a credential not solely from process env.
 	ready := func(i int) bool {
 		if failures[i] != nil {
 			return false
@@ -68,21 +66,20 @@ func (r *Registry) First(cfg *config.Config, providers *provider.Registry, wires
 		}
 		if signedIn >= 0 && instances[signedIn].ID != instance.ID {
 			log.Warn().Str("variable", variable).Str("provider", instance.ID).Str("signed_in", instances[signedIn].ID).
-				Msg("A key in the profile's environment selected the new session's provider over a signed-in provider")
+				Msg("Selected session provider from profile environment key over signed-in provider")
 		}
 		return instance, "", nil
 	}
 	if signedIn >= 0 {
-		// A model the settings name for new sessions without a provider is said, so a session that starts on the signed-in provider is
-		// not taken for a choice the settings made
+		// Warn when settings specify a model without a provider so using the signed-in provider is explicit.
 		if providerKey, modelKey, ok := providers.Primary(); ok && modelKey != "" && strings.TrimSpace(cfg.GetString(modelKey)) != "" &&
 			(providerKey == "" || strings.TrimSpace(cfg.GetString(providerKey)) == "") {
 			log.Warn().Str("provider", instances[signedIn].ID).Str("setting", modelKey).
-				Msg("New sessions take the signed-in provider, as the settings name a model for them but no provider")
+				Msg("New sessions use the signed-in provider because settings specify a model without a provider")
 		}
 		return instances[signedIn], "", nil
 	}
-	// Any ready configured provider (including local or custom endpoints) in profile order
+	// Fall back to any ready configured provider (including local or custom endpoints) in profile order.
 	for i, instance := range instances {
 		if ready(i) {
 			return instance, "", nil
@@ -91,13 +88,12 @@ func (r *Registry) First(cfg *config.Config, providers *provider.Registry, wires
 	return provider.Instance{}, "", unconfigured(cfg, providers, instances, views, failures)
 }
 
-// Whether the provider takes requests with no credential: a server on this computer, or one that asks for none
+// unkeyed reports whether the provider requires no credential (local server or AuthNone).
 func unkeyed(instance provider.Instance) bool {
 	return instance.Spec.Local || instance.Spec.Auth == provider.AuthNone
 }
 
-// Why no provider of the profile can run a new session, in words a user acts on: why the first provider is not ready, the providers
-// turned off, or that the profile has none, with the settings file that failed to read when one did
+// unconfigured builds an actionable error explaining why no provider in the profile can start a session.
 func unconfigured(cfg *config.Config, providers *provider.Registry, instances []provider.Instance, views []Viewed,
 	failures []error) *NotConfigured {
 	failure := &NotConfigured{}
@@ -128,9 +124,9 @@ func unconfigured(cfg *config.Config, providers *provider.Registry, instances []
 	case len(off) > 1:
 		failure.Text = fmt.Sprintf("Your providers %s are all turned off. Turn one on in /providers.", strs.And(off))
 	case broken != nil && held:
-		failure.Text = "icebath sees none of your providers."
+		failure.Text = "icebath could not load your providers."
 	case failure.Profile != "":
-		failure.Text = fmt.Sprintf("The profile %s has no provider yet. Each profile picks its own; add one in /providers on this profile",
+		failure.Text = fmt.Sprintf("Profile %s does not have a provider yet. Each profile configures its own; add a provider in /providers on this profile",
 			failure.Profile)
 		if len(providers.Instances(cfg.In(profile.Default))) > 0 {
 			failure.Text += ", or start icebath on the default profile"
@@ -146,8 +142,7 @@ func unconfigured(cfg *config.Config, providers *provider.Registry, instances []
 	return failure
 }
 
-// Why the providers can't take a new session: the reason of the first that a request can't go to, with its error, otherwise why the first
-// is left out whose credential comes from the environment of this process alone or is empty. Empty when every one is ready or there is none
+// notReady returns the first provider failure or missing/process-only credential reason.
 func notReady(cfg *config.Config, instances []provider.Instance, views []Viewed, failures []error) (string, error) {
 	for _, err := range failures {
 		if err != nil {
@@ -159,22 +154,21 @@ func notReady(cfg *config.Config, instances []provider.Instance, views []Viewed,
 		switch {
 		case unkeyed(instance):
 		case !credential.held():
-			return fmt.Sprintf("%s has no API key or sign-in to use. Add an account to it in /providers.", instance.Label()), nil
+			return fmt.Sprintf("%s is missing an API key or sign-in. Add an account in /providers.", instance.Label()), nil
 		case !own(cfg, credential):
 			name := SourceName(credential.Source)
-			return fmt.Sprintf("%s reads its API key from %s, which only the environment icebath started in sets, so new sessions don't "+
-				"take it. Set %s in the profile's .env.", instance.Label(), name, name), nil
+			return fmt.Sprintf("%s reads its API key from %s, which is only set in the startup environment and not inherited by new sessions. "+
+				"Set %s in the profile's .env.", instance.Label(), name, name), nil
 		}
 	}
 	return "", nil
 }
 
-// Whether the failure is of the settings that keep the providers, and why the settings the profile reads are served from a fallback
-// rather than from their file, those that keep the providers first. nil while every one reads and parses
+// misread reports whether provider settings failed to load and returns the first config read error.
 func misread(cfg *config.Config) (bool, error) {
 	global := cfg.Global(providerconfig.Key)
 	for i, scope := range []bool{global, !global} {
-		// The profile's own settings are read only for settings of a profile
+		// Profile-local settings are only loaded when a profile is active.
 		if !scope && cfg.Profile() == "" {
 			continue
 		}
@@ -185,7 +179,7 @@ func misread(cfg *config.Config) (bool, error) {
 	return false, nil
 }
 
-// Variable of the kind's keys the profile's own environment sets with a usable key, empty when it sets none
+// keyed returns the first environment variable name for spec that has a usable value in the profile environment.
 func keyed(cfg *config.Config, spec provider.Spec) string {
 	if i := slices.IndexFunc(spec.KeyEnvNames(), func(name string) bool { value, ok := profileEnv(cfg, name); return ok && Usable(value) }); i >= 0 {
 		return spec.KeyEnvNames()[i]
@@ -193,7 +187,7 @@ func keyed(cfg *config.Config, spec provider.Spec) string {
 	return ""
 }
 
-// Whether the credential comes from what the profile keeps or from this computer, rather than from the environment of this process alone
+// own reports whether credential comes from profile config or the system rather than only the process environment.
 func own(cfg *config.Config, credential Credential) bool {
 	if credential.Origin != Environment {
 		return true
@@ -202,8 +196,7 @@ func own(cfg *config.Config, credential Credential) bool {
 	return ok
 }
 
-// Value of the variable as the profile keeps it: what its secret stores or the administrator supply, its .env, and the files beside them;
-// false for a variable only the environment of this process sets
+// profileEnv returns the value of name from profile sources (secret stores, .env, or layered config), excluding process-only env vars.
 func profileEnv(cfg *config.Config, name string) (string, bool) {
 	value, ok := cfg.LookupEnv(name)
 	if !ok {

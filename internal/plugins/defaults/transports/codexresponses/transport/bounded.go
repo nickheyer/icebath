@@ -17,11 +17,10 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// Field a Responses request caps its output in
+// fieldOutputCap is the Responses request field that caps output tokens.
 const fieldOutputCap = "max_output_tokens"
 
-// Bounds reports whether the attempt can go again with its output held to the cap: an attempt of this wire's API at an address other than
-// ChatGPT's Codex backend, which refuses an output cap
+// Bounds reports whether the request can be retried with an output token cap. It excludes ChatGPT's Codex backend, which rejects max_output_tokens.
 func (c *client) Bounds(sent *provider.Sent, cap int) bool {
 	if sent == nil || sent.Mode != c.route.Mode || cap < 1 {
 		return false
@@ -33,9 +32,7 @@ func (c *client) Bounds(sent *provider.Sent, cap int) bool {
 	return !c.backend(spec, hosted)
 }
 
-// Replay sends the attempt again as it went, not streamed and with its output held to the cap, and reads the answer as a reply that came
-// whole is read. A refusal teaches what it says of the model and is returned as it is, never sent again. ErrUnbounded for a model whose
-// provider refused the cap field
+// Replay resends the recorded request non-streaming with max_output_tokens set to cap and parses the full response. Returns ErrUnbounded if the model refuses max_output_tokens.
 func (c *client) Replay(ctx context.Context, sent *provider.Sent, cap int) (*provider.Response, error) {
 	body, ok := asSent(sent.Body)
 	if !ok {
@@ -61,8 +58,7 @@ func (c *client) Replay(ctx context.Context, sent *provider.Sent, cap int) (*pro
 	return response, nil
 }
 
-// resend sends the bounded body once to where the attempt went, with the headers it carried, the credential the route holds now and the
-// headers that keep it out of the kind's response cache, and reads the answer
+// resend sends the capped request once using the original headers, current credentials, and cache-bypass headers.
 func (c *client) resend(ctx context.Context, sent *provider.Sent, body map[string]any, model string, known *transport.Model) (*provider.Response,
 	error) {
 	p := c.shape(ctx, &provider.Request{Model: model, Config: c.r.config, DataUse: sent.DataUse}, known)
@@ -70,7 +66,7 @@ func (c *client) resend(ctx context.Context, sent *provider.Sent, body map[strin
 	p.refused = transport.Refused{Route: c.route, Model: model, Spec: p.spec, Sent: body, Known: known}
 	payload, err := json.Marshal(body)
 	if err != nil {
-		return nil, fmt.Errorf("The request to the provider could not be built: %w", err)
+		return nil, fmt.Errorf("failed to build provider request: %w", err)
 	}
 	payload = transport.Resent(sent.Body, payload)
 	fresh, err := c.headers(p, nil)
@@ -96,7 +92,7 @@ func (c *client) resend(ctx context.Context, sent *provider.Sent, body map[strin
 	call.Header = header
 	if c.route.Sign != nil {
 		if err := c.route.Sign(call, payload); err != nil {
-			return nil, fmt.Errorf("The request to %s could not be signed: %w", c.route.Provider, err)
+			return nil, fmt.Errorf("failed to sign request to %s: %w", c.route.Provider, err)
 		}
 	}
 	timeouts := transport.Limits{Config: p.cfg, Settings: p.settings, Model: model, Local: c.route.Local}.Stream(ctx)
@@ -116,7 +112,7 @@ func (c *client) resend(ctx context.Context, sent *provider.Sent, body map[strin
 	}
 	reply, whole, err := c.answer(p, response, data)
 	if err != nil && capEnded(whole) {
-		// A reply the cap ended before it wrote anything still read the prompt, which is all a replay asks of it
+		// A response truncated by the token cap before emitting text still consumed the prompt, which satisfies a bounded replay.
 		reply = &provider.Response{Message: &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, FinishReason: "length"},
 			FinishReason: "length", Header: response.Header, Exhausted: true}
 		identified(p, reply, whole, response.Header)
@@ -128,8 +124,7 @@ func (c *client) resend(ctx context.Context, sent *provider.Sent, body map[strin
 	return reply, nil
 }
 
-// capEnded reports whether a Responses object the provider sent whole is one the output cap ended: it counts the tokens it used, and it
-// neither failed nor carries an error
+// capEnded reports whether a non-streaming response stopped due to the output token cap without failing or returning an error.
 func capEnded(whole map[string]any) bool {
 	if _, used := whole["usage"].(map[string]any); !used {
 		return false
@@ -137,8 +132,7 @@ func capEnded(whole map[string]any) bool {
 	return softFailure(whole, lower(whole["status"])) == nil && !truthy(whole["error"])
 }
 
-// sentAddress returns where the attempt went: the wire's own address of the route when the attempt went there, which keeps any value of
-// its query the record masked, else the address it went to
+// sentAddress returns the target URL for a replay: the route's unmasked /responses URL if it matches the recorded base URL, or went otherwise.
 func (c *client) sentAddress(went string) (string, error) {
 	own, err := transport.Endpoint(c.route.BaseURL, "/responses")
 	if err != nil {
@@ -150,7 +144,7 @@ func (c *client) sentAddress(went string) (string, error) {
 	return went, nil
 }
 
-// bareAddress returns the address without its credential and its query
+// bareAddress returns address without userinfo or query parameters.
 func bareAddress(address string) string {
 	parsed, err := url.Parse(address)
 	if err != nil {
@@ -160,8 +154,7 @@ func bareAddress(address string) string {
 	return parsed.String()
 }
 
-// asSent decodes the body of a recorded attempt with each number kept as written, so it goes again as it went. false for a body that is
-// no JSON object
+// asSent decodes a recorded JSON object body while preserving numeric literals.
 func asSent(data []byte) (map[string]any, bool) {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.UseNumber()
@@ -172,22 +165,19 @@ func asSent(data []byte) (map[string]any, bool) {
 	return body, true
 }
 
-// sentModel returns the model a recorded attempt asked, as transport.Registry.Replay reads it: the body's model, else the model of the
-// route it went on
+// sentModel returns the model from the recorded request body, or falls back to the recorded or current route model.
 func sentModel(sent *provider.Sent, body map[string]any, route provider.Route) string {
 	model, _ := body["model"].(string)
 	return cmp.Or(strings.TrimSpace(model), sent.Route.Model, route.Model)
 }
 
-// capHeld reports whether the facts let a request carry its output cap in the field: no refusal of the field, or one that sends its value
-// under another field
+// capHeld reports whether the model accepts the output cap field directly or via a rename remedy.
 func capHeld(facts provider.Facts, field string) bool {
 	remedy, refused := facts.Remedy(field)
 	return !refused || remedy.Kind == provider.RemedyRename
 }
 
-// resentHeader returns the headers an attempt goes again with: those it carried as the record keeps them, and those the record withholds,
-// such as its credential and a header whose name says it holds a secret, as the wire gives them now
+// resentHeader merges recorded headers with fresh credentials and redacted secret headers.
 func resentHeader(carried, fresh http.Header) http.Header {
 	header := carried.Clone()
 	if header == nil {

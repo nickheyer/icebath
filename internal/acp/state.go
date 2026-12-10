@@ -9,7 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// An option as an editor is told it
+// told converts an Option into its ACP SessionConfigOption representation.
 func told(option Option) acp.SessionConfigOption {
 	out := acp.SessionConfigOption{ID: option.ID, Name: option.Title, Category: option.Kind, Value: option.Value}
 	for _, choice := range option.Choices {
@@ -18,7 +18,7 @@ func told(option Option) acp.SessionConfigOption {
 	return out
 }
 
-// The options as an editor is told them
+// tellable converts a slice of Options to ACP SessionConfigOptions.
 func tellable(options []Option) []acp.SessionConfigOption {
 	out := make([]acp.SessionConfigOption, len(options))
 	for i, option := range options {
@@ -27,7 +27,7 @@ func tellable(options []Option) []acp.SessionConfigOption {
 	return out
 }
 
-// The first option of the kind, false when the session has none
+// of returns the first option matching kind.
 func of(options []Option, kind string) (Option, bool) {
 	at := slices.IndexFunc(options, func(option Option) bool { return option.Kind == kind })
 	if at < 0 {
@@ -36,8 +36,7 @@ func of(options []Option, kind string) (Option, bool) {
 	return options[at], true
 }
 
-// What an editor is told it can set on a session: every option, with the one that says how the session works as its modes too and the
-// one that picks its model as its models, which editors that know no options read
+// state builds the ACP SessionState from options, populating legacy Modes and Models fields alongside ConfigOptions.
 func state(options []Option) *acp.SessionState {
 	out := &acp.SessionState{ConfigOptions: tellable(options)}
 	if mode, ok := of(options, Mode); ok {
@@ -55,11 +54,10 @@ func state(options []Option) *acp.SessionState {
 	return out
 }
 
-// Has the session take a value for the option, refused for one that is none of its choices. What the user is told of it beside, empty
-// for nothing
+// take validates and applies an option value, returning an optional confirmation notice.
 func take(ctx context.Context, option Option, value string) (string, error) {
 	if !slices.ContainsFunc(option.Choices, func(choice Choice) bool { return choice.Value == value }) {
-		return "", acp.InvalidParams(option.Title + " can't be set to " + strconv.Quote(value) + ".")
+		return "", acp.InvalidParams(option.Title + " cannot be set to " + strconv.Quote(value) + ".")
 	}
 	note, err := option.Set(ctx, value)
 	if err != nil {

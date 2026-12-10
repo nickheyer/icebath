@@ -15,46 +15,40 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// Sessions read for the tools they called, the newest ones, so a long history stays quick
+// insightTools caps how many recent sessions are scanned for tool-call and tool-result breakdowns.
 const insightTools = 300
 
-// Sessions the filter matches as List finds them, and whether more do than its limit let through, none read for its preview
+// ListBare lists sessions matching filter without loading message previews.
 func ListBare(ctx context.Context, store Store, filter *sessionsv1.Filter) ([]*sessionsv1.Session, bool, error) {
 	return store.Bare(ctx, filter)
 }
 
-// One call of a tool among the messages a user sees of a session, with its arguments as the model wrote them
+// Called records a single visible tool call from a session transcript.
 type Called struct {
 	Session, Tool, Arguments string
 	At                       time.Time
 }
 
-// What other hosts hand insights: what the skills host knows of each profile's skills, and what each place sessions come from is called;
-// nil until they are handed over
+// insighting stores optional callbacks for skill metadata and source display names.
 type insighting struct {
 	skilled func(cfg *config.Config) (insights.Skills, error)
 	named   func() []tools.Place
 }
 
-// Hands insights what the skills host knows of the skills of each profile: the tools that load and change one, and every skill with its
-// use. The skills are said to be unknown where it answers an error
+// Skilling registers the callback that provides per-profile skill tool metadata for Insights.
 func (s *Sessions) Skilling(skilled func(cfg *config.Config) (insights.Skills, error)) {
 	s.insight.skilled = skilled
 }
 
-// Hands insights what each place sessions come from is called, such as each chat app, scheduled jobs and the API, the names the Tools screen
-// gives them
+// Naming registers the callback that maps session source identifiers to display titles.
 func (s *Sessions) Naming(places func() []tools.Place) {
 	s.insight.named = places
 }
 
-// What the sessions of the profile of the settings that started over the last days, today one of them, came to, those of the source alone
-// when one is named: their use and cost by model and provider, their places, tools, folders and skills, the days and hours they started
-// on, and those that stood out
+// Insights aggregates usage, cost, tool, skill, and timing statistics for profile sessions started within the last days (optionally filtered by source).
 func (s *Sessions) Insights(ctx context.Context, store Store, cfg *config.Config, days int, source string) (insights.Report, error) {
 	days, source = max(days, 1), s.placeOf(source)
-	// The usage deltas queued before the report land first, so the counters it reads are exact. A drain that runs out of time reads what is
-	// committed
+	// Flush queued usage deltas first so session counters reflect recent writes.
 	store.FlushUsage(ctx, UsageFlushWait)
 	now := time.Now().Local()
 	year, month, day := now.Date()
@@ -80,8 +74,7 @@ func (s *Sessions) Insights(ctx context.Context, store Store, cfg *config.Config
 		known, err = s.insight.skilled(cfg)
 		in.Skills, in.Known = known.Known, err == nil
 	}
-	// What a session took of each model is read for every session of the stretch, so each place it may be filtered to says what its own
-	// sessions took. The rest of the sessions counted alone
+	// Load usage rows for all sessions in the window before applying source filtering.
 	if rows, err := store.Usages(ctx, every); err == nil {
 		in.Rows = rows
 	}
@@ -113,8 +106,7 @@ func (s *Sessions) Insights(ctx context.Context, store Store, cfg *config.Config
 	return report, nil
 }
 
-// Name of the place a user names by its name or by what it is called, such as telegram for Telegram, in any case. The word itself for a
-// place of no such name, as a session's source may be one no place lists
+// placeOf resolves a source identifier or display title (case-insensitively) to its canonical source name.
 func (s *Sessions) placeOf(word string) string {
 	word = strings.TrimSpace(word)
 	if word == "" || s.insight.named == nil {
@@ -128,7 +120,7 @@ func (s *Sessions) placeOf(word string) string {
 	return word
 }
 
-// A session's record as insights read it
+// recordOf converts a protobuf Session into an insights.Session.
 func recordOf(session *sessionsv1.Session) insights.Session {
 	usage := session.GetUsage()
 	record := insights.Session{ID: session.GetId(), Title: session.GetTitle(), Source: cmp.Or(session.GetSurface(), session.GetSource()),
@@ -143,9 +135,7 @@ func recordOf(session *sessionsv1.Session) insights.Session {
 	return record
 }
 
-// What insights read of the messages of the sessions counted: the calls of each tool, of the newest sessions. The calls of the skill tools
-// and the messages by who wrote them, of every session. And of how many sessions each. Every message of every session stored, and the
-// tool results stored of the newest sessions
+// heard stores message-derived tool and role counts gathered for Insights.
 type heard struct {
 	tools     map[string]int64
 	toolsRead int
@@ -156,9 +146,7 @@ type heard struct {
 	results   map[string]int64
 }
 
-// Reads what the sessions of the ids hold that insights count, the calls of the tools of the names among it. What the store could not count
-// is left empty. What is stored is read only once what is shown of the same sessions was, so both count the sessions the report says
-// they were read from
+// listen queries tool calls, tool results, skill calls, and stored message stats for the target sessions.
 func listen(ctx context.Context, store Store, ids, names []string) heard {
 	newest := ids[:min(insightTools, len(ids))]
 	out := heard{tools: map[string]int64{}, results: map[string]int64{}}
@@ -181,7 +169,7 @@ func listen(ctx context.Context, store Store, ids, names []string) heard {
 	return out
 }
 
-// A count by role of MessageStats as a number, zero where no message was stored
+// storedCount dereferences an optional MessageStats counter, returning 0 when nil.
 func storedCount(n *int64) int64 {
 	if n == nil {
 		return 0

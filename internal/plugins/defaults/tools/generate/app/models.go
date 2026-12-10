@@ -17,22 +17,21 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 )
 
-// Model titles for each service as last read, keyed by model kind, service and model, so a row can show a model by name. It also caches
-// the model name parsed from each YAML value, read once per value, since a row shows its model each time it is drawn
+// titles caches model display titles per service and parsed YAML model IDs across redraws.
 type titles struct {
 	mu   sync.Mutex
 	seen map[string]string
 	read map[string]string
 }
 
-// The most values with a cached model, after which the cache is cleared and each value is parsed again when it comes
+// Maximum cached YAML-to-model-ID entries before clearing.
 const readKept = 64
 
 func newTitles() *titles {
 	return &titles{seen: map[string]string{}, read: map[string]string{}}
 }
 
-// The model name in a YAML value, or empty when there is no model, parsed once while the cache keeps it
+// model parses and caches the model ID from a YAML setting value.
 func (t *titles) model(value string) string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -47,7 +46,7 @@ func (t *titles) model(value string) string {
 	return model
 }
 
-// Keeps the titles of the models a service listed
+// keep caches display titles from a ModelsResponse.
 func (t *titles) keep(kind, service string, response *generatev1.ModelsResponse) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -58,18 +57,17 @@ func (t *titles) keep(kind, service string, response *generatev1.ModelsResponse)
 	}
 }
 
-// Title of a model, empty while none was read
+// of returns the cached display title for a model, or "" if unknown.
 func (t *titles) of(kind, service, model string) string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.seen[kind+"\x00"+service+"\x00"+model]
 }
 
-// The ID for the choice that types a model in place of picking one
+// Sentinel choice ID for entering a custom model name manually.
 const typeOwn = "\x00"
 
-// The model picker for a kind, for the service named after the kind in the setting's Picks. It lists the models that service offers with
-// each model's strengths, tags the default, and adds a row that types a model the list lacks. The picked model is kept
+// modelPicker returns a tui.Picker that lists available models for the configured service.
 func modelPicker(service generatev1connect.GenerateServiceClient, k kind, names *titles) tui.Picker {
 	return tui.Picker{
 		Open: func(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
@@ -81,12 +79,12 @@ func modelPicker(service generatev1connect.GenerateServiceClient, k kind, names 
 	}
 }
 
-// The model name in the asked setting value, or empty when there is no model
+// held returns the parsed model ID from ask's current value.
 func held(ask tui.Ask) string {
 	return modelOf(ask.Values[ask.Key])
 }
 
-// The model name in a YAML value, or empty when the value does not parse as a string or is blank
+// modelOf unmarshals a YAML string model ID, returning "" if invalid or blank.
 func modelOf(value string) string {
 	var model string
 	if yaml.Unmarshal([]byte(value), &model) != nil {
@@ -95,9 +93,9 @@ func modelOf(value string) string {
 	return strings.TrimSpace(model)
 }
 
-// pickModel lists the asked service's models for picking, reading them when the list opens
+// pickModel fetches models for the target service and opens the selection picker.
 func pickModel(kit *tui.Kit, hub *cards.Hub, service generatev1connect.GenerateServiceClient, k kind, names *titles, ask tui.Ask) tea.Cmd {
-	hub.Busy("Reading the models...")
+	hub.Busy("Loading models...")
 	return tui.Async(func() func() tea.Cmd {
 		response, err := service.Models(kit.Env.Ctx, &generatev1.ModelsRequest{Profile: ask.Profile, Kind: k.proto, Service: ask.Of})
 		return func() tea.Cmd {
@@ -108,7 +106,7 @@ func pickModel(kit *tui.Kit, hub *cards.Hub, service generatev1connect.GenerateS
 			keep := func(model string) tea.Cmd {
 				return ask.Done(map[string]string{ask.Key: strconv.Quote(strings.TrimSpace(model))})
 			}
-			// The current model is marked: the saved model, otherwise the service's default. Only a saved model can be cleared
+			// Highlight the saved model or service default; only explicit overrides can be cleared.
 			current := cmp.Or(held(ask), response.GetDefault())
 			if held(ask) == "" {
 				ask.Empty = nil
@@ -123,28 +121,28 @@ func pickModel(kit *tui.Kit, hub *cards.Hub, service generatev1connect.GenerateS
 					m.GetPrice())
 				choices = append(choices, tui.Choice{ID: m.GetId(), Title: cmp.Or(m.GetTitle(), m.GetId()), Detail: strings.Join(filled(facts...), " · ")})
 			}
-			// A failed read raises its reason as a toast, and the picker still offers a model typed by hand
+			// Show fetch errors via toast while still allowing manual model entry.
 			var failed tea.Cmd
 			why := ""
 			switch {
 			case err != nil:
 				failed = hub.Fail(lang.Reason(err))
 			case len(choices) == 0:
-				why = "The service has no models listed now"
+				why = "No models listed by this service"
 			}
 			choices = append(choices, tui.Choice{ID: typeOwn, Title: "Other model", Detail: why})
 			return tea.Batch(failed, kit.PickAsked(hub, ask, ask.Title, ask.Intro, "choose", choices, current, func(choice tui.Choice) tea.Cmd {
 				if choice.ID != typeOwn {
 					return keep(choice.ID)
 				}
-				field := cards.Field{Label: "Model", Value: held(ask), Select: true, Help: "The service's name for the model."}
+				field := cards.Field{Label: "Model", Value: held(ask), Select: true, Help: "Model ID recognized by the service."}
 				return kit.Ask(hub, ask.Title, field, "Save", keep)
 			}))
 		}
 	})
 }
 
-// made describes a model's input types from the service's listing. It is empty when the listing does not state them.
+// made summarizes supported input modalities, or "" if unspecified.
 func made(k kind, modalities []string) string {
 	text, image := slices.Contains(modalities, "text"), slices.Contains(modalities, "image")
 	switch {
@@ -162,7 +160,7 @@ func made(k kind, modalities []string) string {
 	return ""
 }
 
-// lengths words the lengths a video model makes, in seconds. Empty when they are not known.
+// lengths formats a video model's supported duration range in seconds.
 func lengths(least, most int32) string {
 	switch {
 	case most <= 0:
@@ -175,7 +173,7 @@ func lengths(least, most int32) string {
 	return strconv.Itoa(int(least)) + " to " + strconv.Itoa(int(most)) + " seconds"
 }
 
-// Texts that are not empty
+// filled returns all non-blank trimmed strings.
 func filled(texts ...string) []string {
 	var out []string
 	for _, text := range texts {

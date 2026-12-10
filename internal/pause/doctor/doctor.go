@@ -13,7 +13,7 @@ type checks struct {
 	pause *pause.Pause
 }
 
-// Registers the check of the emergency stop: a stop in force holds every job, webhook, loop and message, which its repair lifts
+// Register adds the emergency stop check to the doctor.
 func Register(host *doctor.Doctor, ps *pause.Pause) {
 	host.Register(checks{pause: ps})
 }
@@ -22,7 +22,7 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 	return []doctor.Check{{Name: "pause.stop", Title: "Emergency stop", Area: doctor.AreaAutomation, Order: 5, Run: c.stop}}
 }
 
-// Each stop in force that holds the profile: nothing of it starts on its own while it does
+// stop reports any active emergency stop affecting the current profile.
 func (c checks) stop(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	var out []doctor.Finding
 	for _, stop := range c.pause.Stops() {
@@ -30,9 +30,9 @@ func (c checks) stop(_ context.Context, cfg *config.Config) ([]doctor.Finding, e
 			continue
 		}
 		scope := stop.Profile
-		out = append(out, doctor.Finding{Status: doctor.Warn, Text: strs.Capital(stop.Scope()) + " is paused, so nothing starts on its own",
+		out = append(out, doctor.Finding{Status: doctor.Warn, Text: strs.Capital(stop.Scope()) + " is paused and automatic work is disabled",
 			Detail: stop.Since(), Key: "stop:" + stop.Profile,
-			Fix: "Lift it with /unpause once what made you pause it is settled. Jobs, webhooks and loops held meanwhile are taken up then.",
+			Fix: "Run /unpause when ready to resume held jobs, webhooks, and loops.",
 			Repair: func(ctx context.Context) (string, error) {
 				lifted, err := c.pause.Lift(ctx, scope)
 				still, held := c.pause.Paused(cfg.Profile())

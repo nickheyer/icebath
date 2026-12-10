@@ -7,12 +7,10 @@ import (
 	"strings"
 )
 
-// Packages shipping each file of the prefix's lib folder, by the file's name: what the contents index of the repository says of the
-// libraries
+// Contents maps each library filename directly under the prefix's lib directory to the packages providing it.
 type Contents map[string][]string
 
-// Libraries of a contents index ("FILE LOCATION" first, then a path and the packages shipping it, comma separated, each perhaps after its
-// section and a slash): the files directly in the prefix's lib folder
+// ReadContents parses a Termux Contents index and extracts library files directly inside Root/lib.
 func ReadContents(r io.Reader) (Contents, error) {
 	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, 64*1024), longestLine)

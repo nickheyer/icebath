@@ -8,7 +8,7 @@ import (
 	"golang.org/x/text/language/display"
 )
 
-// A language: its id, what it calls itself, what English calls it (which the model is told) and whether it is written right to left
+// Known describes a language by its ID, endonym, English name, and text direction.
 type Known struct {
 	ID      string
 	Endonym string
@@ -16,7 +16,7 @@ type Known struct {
 	RTL     bool
 }
 
-// The languages icebath ships catalogs for, English first
+// bundled lists the languages with built-in catalogs, starting with English.
 var bundled = []Known{
 	{"en", "English", "English", false},
 	{"af", "Afrikaans", "Afrikaans", false},
@@ -37,11 +37,10 @@ var bundled = []Known{
 	{"zh-hant", "繁體中文", "Traditional Chinese", false},
 }
 
-// The languages icebath ships catalogs for, English first: English is said at the sites, the sixteen others from bundled catalogs
+// Bundled returns the built-in languages, with English first followed by the sixteen cataloged locales.
 func Bundled() []Known { return slices.Clone(bundled) }
 
-// The language of the id, as a bundled one names it, otherwise what the language data of the program knows of it. false for an id that
-// names no language
+// Describe returns metadata for id from bundled languages or BCP 47 tag data, returning false if id is invalid.
 func Describe(id string) (Known, bool) {
 	if i := slices.IndexFunc(bundled, func(k Known) bool { return k.ID == id }); i >= 0 {
 		return bundled[i], true
@@ -61,7 +60,7 @@ func Describe(id string) (Known, bool) {
 	return known, true
 }
 
-// Whether the script of the language is written right to left
+// rightToLeft reports whether tag uses a right-to-left script.
 func rightToLeft(tag language.Tag) bool {
 	script, _ := tag.Script()
 	switch script.String() {
@@ -71,7 +70,7 @@ func rightToLeft(tag language.Tag) bool {
 	return false
 }
 
-// Other ways people write the ids, by name in English and in the language, and the regional tags that mean one of them
+// aliases maps common language names, endonyms, and regional tags to canonical bundled language IDs.
 var aliases = map[string]string{
 	"english": "en", "en-us": "en", "en-gb": "en",
 	"chinese": "zh", "mandarin": "zh", "zh-cn": "zh", "zh-hans": "zh", "zh-sg": "zh", "zh-hans-cn": "zh", "简体中文": "zh", "中文": "zh",
@@ -93,7 +92,7 @@ var aliases = map[string]string{
 	"arabic": "ar", "العربية": "ar", "ar-sa": "ar", "ar-eg": "ar", "ar-ae": "ar", "ar-ma": "ar", "ar-dz": "ar",
 }
 
-// Id as it is compared: lower case, trimmed, underscores as dashes, without the encoding or the modifier a locale names
+// Normalize converts a locale or language tag to lowercase hyphenated form without encoding or modifier suffixes.
 func Normalize(value string) string {
 	value = strings.TrimSpace(value)
 	if cut := strings.IndexAny(value, ".@"); cut >= 0 {
@@ -102,8 +101,7 @@ func Normalize(value string) string {
 	return strings.ReplaceAll(strings.ToLower(value), "_", "-")
 }
 
-// The language a value stands for among those have holds: an id, a name of a language, a regional tag or a locale such as pt_BR.UTF-8,
-// a regional tag standing for its base and a tag of Traditional Chinese for zh-hant. False when it stands for none of them
+// Resolve matches an input tag, language name, or locale (such as pt_BR.UTF-8) to a supported ID using have, falling back to parent tags.
 func Resolve(value string, have func(id string) bool) (string, bool) {
 	key := Normalize(value)
 	if key == "" || key == "c" || key == "posix" {
@@ -136,8 +134,8 @@ func Resolve(value string, have func(id string) bool) (string, bool) {
 	return "", false
 }
 
-// Ids the words of the language are looked for under, the language first and then each shorter tag it falls back to; Traditional
-// Chinese never falls to Simplified
+// Fallbacks returns the ordered lookup chain of language IDs from id to its parent tags.
+// Traditional Chinese never falls back to Simplified Chinese.
 func Fallbacks(id string) []string {
 	out := []string{id}
 	if id == "zh-hant" || strings.HasPrefix(id, "zh-hant-") {
@@ -152,13 +150,13 @@ func Fallbacks(id string) []string {
 	return out
 }
 
-// Whether the value can be the id of a language: a tag the language data of the program reads
+// Valid reports whether value normalizes to a valid BCP 47 language tag.
 func Valid(value string) bool {
 	_, err := language.Parse(Normalize(value))
 	return err == nil && Normalize(value) != ""
 }
 
-// Tag of the id for the language data of the program
+// tagOf returns the BCP 47 language.Tag for id, defaulting to English.
 func tagOf(id string) language.Tag {
 	if id == "zh-hant" {
 		return language.TraditionalChinese

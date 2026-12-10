@@ -15,28 +15,27 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// Facts.Extra keys a listed Antigravity model carries for the kind's hooks
+// Facts.Extra keys populated for Antigravity models.
 const (
-	// Ids the backend serves the model's variants under, by the effort each is
+	// Variant model IDs keyed by reasoning effort.
 	ExtraVariants = "variants"
-	// Enum names of the backend's models, by the id it serves them under, which a request's labels name
+	// Backend model enum names keyed by variant model ID.
 	ExtraEnums = "model_enums"
-	// Share of the model's quota left and when it resets, as RFC 3339
+	// Remaining quota fraction and RFC 3339 reset timestamp.
 	ExtraRemaining = "remaining"
 	ExtraResets    = "resets"
 )
 
-// Efforts of thinking, weakest first, as the backend names its variants and levels
+// Reasoning effort levels ordered from lowest to highest.
 var ladder = []string{"minimal", "low", "medium", "high", "xhigh", "max"}
 
-// Levels of thinking a model that thinks takes when no variant of its own names them
+// Default thinking levels for models without explicit variants.
 var thinkingLevels = []string{"minimal", "low", "medium", "high"}
 
-// Fields of a listed model that state its maker, the first that states one winning: the maker itself, then the API the backend serves the
-// model over, each an enum name whose first word after its prefix is the maker
+// Model fields identifying the vendor, in priority order.
 var makers = []struct{ key, prefix string }{{"modelProvider", "MODEL_PROVIDER_"}, {"apiProvider", "API_PROVIDER_"}}
 
-// Fields of a listed model that state what it answers with
+// Model fields listing output modalities.
 var outputKeys = []string{"outputModalities", "output_modalities"}
 
 type lister struct{}
@@ -47,8 +46,7 @@ func Register(registry *models.Registry) {
 
 func (lister) Kinds() []string { return []string{antigravityconfig.Name} }
 
-// List gives the models the account may use as Antigravity lists them. ok is false for a route with no sign-in, and when the listing can't
-// be read or holds no model the account may use, so the host serves the listing it kept
+// List fetches usable Antigravity models, returning false if unauthenticated or if the request fails.
 func (lister) List(ctx context.Context, env *models.Env) ([]provider.Facts, bool) {
 	route := env.Route
 	if strings.TrimSpace(route.APIKey) == "" {
@@ -57,14 +55,14 @@ func (lister) List(ctx context.Context, env *models.Env) ([]provider.Facts, bool
 	api := antigravitycredentials.API(route.BaseURL, antigravitycredentials.Agent(route.Headers))
 	payload, err := api.AvailableModels(models.Routed(ctx, env.Config, route), env.Config.Getenv, route.APIKey, route.Project)
 	if err != nil {
-		log.Debug().Err(err).Msg("Antigravity's model list could not be read")
+		log.Debug().Err(err).Msg("Failed to fetch Antigravity model list")
 		return nil, false
 	}
 	rows := Catalog(payload, kinds(env.Host))
 	return rows, len(rows) > 0
 }
 
-// kinds returns how the host finds a kind by its name or alias, nil without a host
+// kinds returns a lookup helper for provider specs by name or alias.
 func kinds(host *models.Models) func(name string) (provider.Spec, bool) {
 	if host == nil {
 		return nil
@@ -75,9 +73,7 @@ func kinds(host *models.Models) func(name string) (provider.Spec, bool) {
 	}
 }
 
-// Signs reports whether a model of the maker takes its thinking back as the maker's own thought parts, each with its signature: a maker
-// whose own kind, as kind finds it by the maker's name, speaks the Anthropic Messages API. A model of a maker no source states, or of one
-// with no such kind, takes the thinking of the API it is sent over
+// Signs reports whether vendor's native provider uses the Anthropic Messages API and requires signed thought blocks.
 func Signs(vendor string, kind func(name string) (provider.Spec, bool)) bool {
 	if vendor = strings.TrimSpace(vendor); vendor == "" || kind == nil {
 		return false
@@ -86,7 +82,7 @@ func Signs(vendor string, kind func(name string) (provider.Spec, bool)) bool {
 	return ok && spec.Mode == provider.ModeAnthropicMessages
 }
 
-// Whether the backend lets the account use a model of its listing
+// usable reports whether a listed model is enabled and accessible to the account.
 func usable(model map[string]any) bool {
 	for _, key := range []string{"disabled", "isInternal", "internal", "internalOnly"} {
 		if on, _ := model[key].(bool); on {
@@ -114,9 +110,7 @@ func text(v any) string {
 	return strings.TrimSpace(s)
 }
 
-// Catalog reads fetchAvailableModels' answer: each group of variants as one model whose efforts pick them, each other model as it is, in
-// the order the backend sorts them for an agent, with its sizes, its quota, its maker and what it takes. kind finds a kind by its name, so
-// a model whose maker signs its thinking thinks with a budget; nil leaves every model that thinks with the levels of thinking
+// Catalog converts a fetchAvailableModels response into sorted provider.Facts entries, grouping effort variants under one model.
 func Catalog(payload map[string]any, kind func(name string) (provider.Spec, bool)) []provider.Facts {
 	modelsOf, _ := payload["models"].(map[string]any)
 	if len(modelsOf) == 0 {
@@ -207,8 +201,7 @@ func Catalog(payload map[string]any, kind func(name string) (provider.Spec, bool
 	return rows
 }
 
-// Facts of a model of the listing under the id given: its sizes, the inputs and outputs it states, the maker it states and how it thinks,
-// with a budget when its maker signs its thinking and with the levels of thinking otherwise
+// row builds a provider.Facts entry for a model, configuring input/output modalities and reasoning capabilities.
 func row(id string, entry map[string]any, kind func(name string) (provider.Spec, bool)) provider.Facts {
 	facts := provider.Facts{ID: id, Title: cmp.Or(text(entry["displayName"]), id), Kind: "chat", Vendor: maker(entry),
 		Window: number(entry["maxTokens"]), MaxOutput: number(entry["maxOutputTokens"]), Inputs: []string{"text"}, Outputs: []string{"text"},
@@ -235,7 +228,7 @@ func row(id string, entry map[string]any, kind func(name string) (provider.Spec,
 	return facts
 }
 
-// maker returns the maker a listed model states, in lower case, such as anthropic of MODEL_PROVIDER_ANTHROPIC; empty when it states none
+// maker extracts the lowercase vendor name from modelProvider or apiProvider.
 func maker(entry map[string]any) string {
 	for _, field := range makers {
 		name := strings.TrimPrefix(strings.ToUpper(text(entry[field.key])), field.prefix)
@@ -246,7 +239,7 @@ func maker(entry map[string]any) string {
 	return ""
 }
 
-// outputs returns what a listed model states it answers with, in lower case, nil when it states nothing
+// outputs extracts lowercase output modalities from entry, or nil if absent.
 func outputs(entry map[string]any) []string {
 	for _, key := range outputKeys {
 		list, _ := entry[key].([]any)
@@ -263,7 +256,7 @@ func outputs(entry map[string]any) []string {
 	return nil
 }
 
-// quota keeps the share left of the model's quota, the least of its variants', and when it resets
+// quota records the minimum remaining quota fraction and its reset time across variants.
 func quota(facts *provider.Facts, entries func(yield func(map[string]any) bool)) {
 	least, resets, stated := 1.0, "", false
 	for entry := range entries {
@@ -281,8 +274,7 @@ func quota(facts *provider.Facts, entries func(yield func(map[string]any) bool))
 	}
 }
 
-// order ranks the rows as the backend sorts its models for an agent, each group where its first variant is, the rest after by id, the
-// first the default
+// order sorts models using agentModelSorts and marks the first model as default.
 func order(rows []provider.Facts, byID map[string]int, member map[string]string, payload map[string]any) {
 	var sorted []string
 	sorts, _ := payload["agentModelSorts"].([]any)
@@ -318,8 +310,7 @@ func order(rows []provider.Facts, byID map[string]int, member map[string]string,
 	}
 }
 
-// Variant returns the id the backend serves the model under at the effort: the variant of that effort, else of the model's default effort,
-// else its only one, else the model's own id
+// Variant resolves the backend model ID for effort, falling back to the model default or a single variant.
 func Variant(facts provider.Facts, id, effort string) string {
 	variants, _ := facts.Extra[ExtraVariants].(map[string]any)
 	if len(variants) == 0 {
@@ -340,13 +331,13 @@ func Variant(facts provider.Facts, id, effort string) string {
 	return id
 }
 
-// Enum returns the enum name of the model the backend serves under the id, empty when the listing gave none
+// Enum returns the backend model enum name for id, or "" if unavailable.
 func Enum(facts provider.Facts, id string) string {
 	enums, _ := facts.Extra[ExtraEnums].(map[string]any)
 	return text(enums[id])
 }
 
-// Remaining returns the share of the model's quota left and when it resets, false when the listing gave none
+// Remaining returns the remaining quota fraction and reset time, or false if unset.
 func Remaining(facts provider.Facts) (float64, time.Time, bool) {
 	left, stated := facts.Extra[ExtraRemaining].(float64)
 	if !stated {

@@ -5,7 +5,7 @@ import (
 	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
 )
 
-// Register registers Porcupine's settings. keywords lists the installed Porcupine's built-in keywords.
+// Register adds Porcupine settings. keywords returns options for built-in wake keywords.
 func Register(cfg *config.Config, keywords func(values *config.Config) []config.Option) {
 	cfg.Register(config.Sections{{Key: Key, Parent: speechconfig.Wake, Title: "Porcupine", About: "Wake-word detection with a free Picovoice key",
 		Order: 30, Settings: []config.Setting{

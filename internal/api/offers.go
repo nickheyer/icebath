@@ -26,7 +26,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/toolsearch"
 )
 
-// What a program learns of what the profile offers the agent, and of how this icebath stands
+// offers returns discovery and health endpoints for skills, toolsets, model options, and detailed health.
 func (a *API) offers() []Route {
 	return []Route{
 		{Name: "skills", Method: http.MethodGet, Path: "/v1/skills", Handle: a.listSkills},
@@ -36,7 +36,7 @@ func (a *API) offers() []Route {
 	}
 }
 
-// Lists the skills of the profile, each with whether the agent of the API is offered it
+// listSkills lists all available skills for the profile and whether each is enabled for API sessions.
 func (a *API) listSkills(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 	data := []any{}
 	if a.skills != nil {
@@ -44,7 +44,7 @@ func (a *API) listSkills(w http.ResponseWriter, r *http.Request, cfg *config.Con
 		if err := scope.Seed(r.Context()); err != nil {
 			return err
 		}
-		// How the skills stand is read from the settings once for the listing, not once for each skill
+		// Compute skill availability once for the listing.
 		standing := scope.Standing(Source)
 		told := func(load, name, description, category string) {
 			state := standing.State(load, name)
@@ -68,18 +68,17 @@ func (a *API) listSkills(w http.ResponseWriter, r *http.Request, cfg *config.Con
 	return nil
 }
 
-// Lists the toolsets of the profile: the tools of each, whether any of them is on for the API's sessions, and whether those that are on
-// have what they need. Then the composites, each with what it is made of and the tools it comes to
+// listToolsets lists profile toolsets and composite toolsets with availability and configuration status.
 func (a *API) listToolsets(w http.ResponseWriter, _ *http.Request, cfg *config.Config) error {
 	data := []any{}
 	if a.tools != nil {
 		defs, lacking := a.tools.Lacks(cfg)
 		headings, disabled := tools.Groups(defs), cfg.GetStringSlice(toolsconfig.Disabled)
-		// What the sessions of the API get, as the tools host gives every place its tools
+		// Determine which tools are enabled for API sessions.
 		place := a.tools.Select(cfg, Source)
 		sets, lacked := map[string][]tools.Def{}, map[string]string{}
 		for i, def := range defs {
-			// The tools of tool search are no tool of a toolset, as the tools host makes its toolsets
+			// Exclude tool-search bridge tools from normal toolset listings.
 			if toolsearch.Bridge(def.Name) {
 				continue
 			}
@@ -127,26 +126,24 @@ func (a *API) listToolsets(w http.ResponseWriter, _ *http.Request, cfg *config.C
 	return nil
 }
 
-// The providers of the profile as a program is told them, each with the models it offers: those that are ready, and those that are
-// not when every one is asked for, each of which says what it needs. And the provider and the model the agent of the profile answers
-// with. What it failed for where nothing lists the providers of this icebath, or the listing failed
+// offered queries configured providers and their models concurrently, returning provider rows and the profile's default provider/model.
 func (a *API) offered(ctx context.Context, cfg *config.Config, refresh, every bool) ([]map[string]any, string, string, error) {
 	listing := a.listing
 	if listing == nil {
 		return nil, "", "", &failure{Status: http.StatusInternalServerError, Kind: serverError, Code: "model_options_failed",
-			Message: "Providers are unavailable in this icebath, so no models are listed."}
+			Message: "Provider listing is unavailable, so no models can be returned."}
 	}
 	listed, err := listing.List(ctx, &providerv1.ListRequest{Profile: cfg.Profile()})
 	if err != nil {
-		log.Error().Str("profile", cfg.Profile()).Err(err).Msg("The providers could not be listed for the API")
+		log.Error().Str("profile", cfg.Profile()).Err(err).Msg("Failed to list providers for API")
 		return nil, "", "", &failure{Status: http.StatusInternalServerError, Kind: serverError, Code: "model_options_failed",
-			Message: "The providers could not be listed. " + strs.Full(err.Error())}
+			Message: "Failed to list providers. " + strs.Full(err.Error())}
 	}
 	var current, main string
 	if agent, ok := capability[Agent](&a.Registry); ok {
 		current, main = agent.Main(cfg)
 	}
-	// The providers that are ready are asked for their models side by side, as each may have to ask over the network
+	// Query ready providers concurrently since model discovery may make network requests.
 	var rows []map[string]any
 	var asking sync.WaitGroup
 	for _, one := range listed.GetProviders() {
@@ -170,7 +167,7 @@ func (a *API) offered(ctx context.Context, cfg *config.Config, refresh, every bo
 				return
 			}
 			row["models"], row["total_models"] = append([]string{}, offered.GetModels()...), len(offered.GetModels())
-			// Models the provider could not list are the models.dev registry's models for the kind
+			// Mark fallback listings from models.dev when the provider did not return live models.
 			if offered.GetFallback() {
 				row["source"] = "models.dev"
 			}
@@ -200,7 +197,7 @@ func (a *API) offered(ctx context.Context, cfg *config.Config, refresh, every bo
 	return rows, current, main, nil
 }
 
-// Lists the providers of the profile with the models each offers, for a program that lets a person pick one
+// modelOptions lists configured providers, models, and aliases for model selection UIs.
 func (a *API) modelOptions(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 	query := r.URL.Query()
 	rows, current, main, err := a.offered(r.Context(), cfg, Flag(query.Get("refresh"), false), Flag(query.Get("include_unconfigured"), true))
@@ -222,7 +219,7 @@ func (a *API) modelOptions(w http.ResponseWriter, r *http.Request, cfg *config.C
 	return nil
 }
 
-// Tells how this icebath stands for the profile: the chat apps it keeps, what the API does now, and the runs that go on
+// healthDetailed returns profile readiness, gateway connection status, active runs, and service health.
 func (a *API) healthDetailed(w http.ResponseWriter, _ *http.Request, cfg *config.Config) error {
 	profile := cfg.Profile()
 	platforms, problems := map[string]any{}, []string{}
@@ -255,7 +252,7 @@ func (a *API) healthDetailed(w http.ResponseWriter, _ *http.Request, cfg *config
 				app["identity"] = map[string]any{"id": status.Identity.ID, "name": status.Identity.Name}
 			}
 			if state == gateway.Failed {
-				problems = append(problems, status.Platform.Title+" is not connected: "+strs.Filled(status.Problem, "the last try failed")+".")
+				problems = append(problems, status.Platform.Title+" is not connected: "+strs.Filled(status.Problem, "the last connection attempt failed")+".")
 			}
 			platforms[status.Platform.Name] = app
 		}
@@ -273,20 +270,20 @@ func (a *API) healthDetailed(w http.ResponseWriter, _ *http.Request, cfg *config
 		"tracked_runs": tracked, "model": modelName(cfg), "started_at": a.started.UTC().Format(time.RFC3339),
 		"uptime_seconds": int64(time.Since(a.started).Seconds())}
 	platforms[Source] = map[string]any{"title": "API", "state": "connected", "metrics": served}
-	// A run an icebath left cut off waits to be taken up and is no agent at work
+	// Exclude abandoned runs left by exited processes; they are waiting for recovery rather than actively running.
 	live := slices.DeleteFunc(a.runner.Live(profile), func(record runner.Record) bool { return record.State == runner.Left })
 	sources := map[string]int{}
 	for _, record := range live {
 		sources[record.Source]++
 	}
-	// The services this icebath keeps going, each that is not well a problem of its readiness
+	// Collect service statuses and flag any unhealthy services in readiness problems.
 	services := []any{}
 	for _, standing := range a.runner.Here() {
 		service := map[string]any{"name": standing.Name, "title": standing.Title, "wanted": standing.Wanted, "up": standing.Up,
 			"ready": standing.Ready, "state": standing.Said(), "starts": standing.Starts, "deaths": standing.Deaths}
 		if why := standing.Unwell(); why != "" {
 			service["problem"] = why
-			problems = append(problems, standing.Title+" is not well: "+why)
+			problems = append(problems, standing.Title+" is unhealthy: "+why)
 		}
 		services = append(services, service)
 	}
@@ -302,12 +299,12 @@ func (a *API) healthDetailed(w http.ResponseWriter, _ *http.Request, cfg *config
 	return nil
 }
 
-// The name of a chat app as an address spells it, where the marks between the words of a name do not count
+// spelled normalizes platform names for URL matching by removing punctuation and spaces.
 func spelled(name string) string {
 	return strings.ToLower(strings.NewReplacer("_", "", "-", "", " ", "").Replace(strings.TrimSpace(name)))
 }
 
-// What chat apps post to the API: the route takes any app that posts what happens to it over HTTP, for the profile the address names
+// posts returns unauthenticated webhook routes for external messaging platforms.
 func (a *API) posts() []Route {
 	var out []Route
 	for _, method := range []string{http.MethodPost, http.MethodGet} {
@@ -319,12 +316,11 @@ func (a *API) posts() []Route {
 	return out
 }
 
-// Hands what a chat app posted to the connection the profile keeps to the app, which checks itself that the post is the app's: the key
-// of the API is nothing an app can carry, so the route asks for none
+// posted forwards incoming platform webhook requests to the matching gateway connection, which verifies signatures directly.
 func (a *API) posted(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 	name := r.PathValue("platform")
 	unknown := &failure{Status: http.StatusBadRequest, Kind: invalidRequest, Code: "invalid_platform",
-		Message: "There is no chat app named " + name + " in this icebath."}
+		Message: "Unknown platform " + name + "."}
 	wanted := spelled(name)
 	if wanted == "" || a.apps == nil {
 		return unknown
@@ -342,12 +338,12 @@ func (a *API) posted(w http.ResponseWriter, r *http.Request, cfg *config.Config)
 	conn, err := a.apps.Connection(cfg.Profile(), app.Name)
 	if err != nil {
 		return &failure{Status: http.StatusServiceUnavailable, Kind: serverError, Code: "platform_unavailable",
-			Message: "The profile is not connected to " + app.Title + " in this icebath. " + strs.Full(err.Error())}
+			Message: "Profile is not connected to " + app.Title + ". " + strs.Full(err.Error())}
 	}
 	taking, ok := conn.(gateway.Webhook)
 	if !ok {
 		return &failure{Status: http.StatusServiceUnavailable, Kind: serverError, Code: "platform_http_events_unsupported",
-			Message: app.Title + " does not accept HTTP posts, so the post was dropped."}
+			Message: app.Title + " does not accept HTTP webhook events."}
 	}
 	taking.Posted(w, r)
 	return nil

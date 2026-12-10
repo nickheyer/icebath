@@ -22,18 +22,18 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// How a thing fits the profile
+// Conflict status of an import item relative to the target profile.
 type State int32
 
 const (
 	State_STATE_UNSPECIFIED State = 0
-	// Nothing of it is here
+	// Item does not exist in the target profile.
 	State_STATE_NEW State = 1
-	// It is here as it is there
+	// Item matches the existing value in the target profile.
 	State_STATE_SAME State = 2
-	// Something of its name is here and differs: a conflict
+	// Item exists in the target profile with a different value.
 	State_STATE_DIFFERS State = 3
-	// It can't come
+	// Item cannot be imported.
 	State_STATE_REFUSED State = 4
 )
 
@@ -82,19 +82,19 @@ func (State) EnumDescriptor() ([]byte, []int) {
 	return file_icebath_migrate_v1_migrate_proto_rawDescGZIP(), []int{0}
 }
 
-// What an earlier import of the same setup did with a thing
+// Drift status relative to an earlier import of the same source.
 type Again int32
 
 const (
-	// Never seen
+	// Not present in any prior import.
 	Again_AGAIN_UNSPECIFIED Again = 0
-	// Came, the same at its source since
+	// Imported previously and unchanged at the source.
 	Again_AGAIN_UNCHANGED Again = 1
-	// Came, changed at its source since and untouched here
+	// Imported previously, modified at the source, and unmodified locally.
 	Again_AGAIN_CHANGED Again = 2
-	// Came, changed at its source and here since
+	// Imported previously and modified both at the source and locally.
 	Again_AGAIN_EDITED Again = 3
-	// The user left it
+	// Previously skipped by the user.
 	Again_AGAIN_DROPPED Again = 4
 )
 
@@ -143,15 +143,15 @@ func (Again) EnumDescriptor() ([]byte, []int) {
 	return file_icebath_migrate_v1_migrate_proto_rawDescGZIP(), []int{1}
 }
 
-// A group of things of a program a user takes or leaves as a whole
+// Toggleable group of importable items for a source tool.
 type Option struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Title string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	About string                 `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
-	// Left unless the user takes it
+	// Disabled by default unless explicitly opted in.
 	Off bool `protobuf:"varint,4,opt,name=off,proto3" json:"off,omitempty"`
-	// It moves keys, tokens or passwords
+	// True if this option imports API keys, tokens, or passwords.
 	Keys          bool `protobuf:"varint,5,opt,name=keys,proto3" json:"keys,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -222,7 +222,7 @@ func (x *Option) GetKeys() bool {
 	return false
 }
 
-// A named set of the options of a program
+// Named preset selecting a group of options.
 type Preset struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
@@ -283,13 +283,13 @@ func (x *Preset) GetOptions() []string {
 	return nil
 }
 
-// A value a user may give a program, such as a folder
+// User-supplied input parameter for a source tool (e.g. a directory path).
 type Field struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Title string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	About string                 `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
-	// It names a folder of this computer
+	// True if the field expects a local directory path.
 	Folder        bool `protobuf:"varint,4,opt,name=folder,proto3" json:"folder,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -353,28 +353,28 @@ func (x *Field) GetFolder() bool {
 	return false
 }
 
-// An import into a profile as its record keeps it
+// Stored record of a profile import.
 type Imported struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// Program, by name and as a user calls it
+	// Source tool identifier and display title.
 	Source string `protobuf:"bytes,2,opt,name=source,proto3" json:"source,omitempty"`
 	Title  string `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
-	// Where its setup was read, empty for a reply pasted
+	// Source config path; empty for pasted text imports.
 	Place string                 `protobuf:"bytes,4,opt,name=place,proto3" json:"place,omitempty"`
 	At    *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=at,proto3" json:"at,omitempty"`
-	// Which snapshot was taken before it, empty for none
+	// Pre-import snapshot ID; empty if no snapshot was taken.
 	Snapshot string `protobuf:"bytes,6,opt,name=snapshot,proto3" json:"snapshot,omitempty"`
-	// running, done or undone
+	// Import state: "running", "done", or "undone".
 	State string `protobuf:"bytes,7,opt,name=state,proto3" json:"state,omitempty"`
-	// Things it brought in, left and failed
+	// Item counts: imported, skipped, and failed.
 	Landed int32                  `protobuf:"varint,8,opt,name=landed,proto3" json:"landed,omitempty"`
 	Left   int32                  `protobuf:"varint,9,opt,name=left,proto3" json:"left,omitempty"`
 	Failed int32                  `protobuf:"varint,10,opt,name=failed,proto3" json:"failed,omitempty"`
 	Undone *timestamppb.Timestamp `protobuf:"bytes,11,opt,name=undone,proto3" json:"undone,omitempty"`
-	// Where it kept files for the user
+	// Directory where auxiliary import files were saved.
 	Folder string `protobuf:"bytes,12,opt,name=folder,proto3" json:"folder,omitempty"`
-	// It brought keys, tokens and passwords
+	// True if the import included credentials.
 	Keys          bool `protobuf:"varint,13,opt,name=keys,proto3" json:"keys,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -501,12 +501,12 @@ func (x *Imported) GetKeys() bool {
 	return false
 }
 
-// Where a program keeps its setup
+// Discovered source location for an external tool.
 type Place struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Path  string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
 	Label string                 `protobuf:"bytes,2,opt,name=label,proto3" json:"label,omitempty"`
-	// Newest import of it into the profile that was not taken back, unset for none
+	// Most recent non-reverted import from this location; unset if none.
 	Last          *Imported `protobuf:"bytes,3,opt,name=last,proto3" json:"last,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -563,22 +563,22 @@ func (x *Place) GetLast() *Imported {
 	return nil
 }
 
-// A program whose setup a profile can bring in
+// Supported external tool source definition.
 type Source struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Title string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
-	// What of its setup comes, a phrase
+	// Short summary of importable configuration.
 	About   string    `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
 	Places  []*Place  `protobuf:"bytes,4,rep,name=places,proto3" json:"places,omitempty"`
 	Options []*Option `protobuf:"bytes,5,rep,name=options,proto3" json:"options,omitempty"`
 	Presets []*Preset `protobuf:"bytes,6,rep,name=presets,proto3" json:"presets,omitempty"`
 	Fields  []*Field  `protobuf:"bytes,7,rep,name=fields,proto3" json:"fields,omitempty"`
-	// What the user sends the program so it writes the export icebath reads, empty for a program whose files are read as they are
+	// Prompt for the user to send to the external tool to generate an export; empty when files are read directly.
 	Prompt string `protobuf:"bytes,8,opt,name=prompt,proto3" json:"prompt,omitempty"`
-	// It takes a reply pasted
+	// True if the source accepts pasted export text.
 	Pasted bool `protobuf:"varint,9,opt,name=pasted,proto3" json:"pasted,omitempty"`
-	// Its folder can be put aside once its setup came in
+	// True if the source directory can be archived after import.
 	Cleans        bool `protobuf:"varint,10,opt,name=cleans,proto3" json:"cleans,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -686,7 +686,7 @@ func (x *Source) GetCleans() bool {
 
 type SourcesRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Which profile is asked about, the terminal's, otherwise the one in use, when empty
+	// Target profile name; defaults to the terminal's or active profile when empty.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -773,11 +773,11 @@ func (x *SourcesResponse) GetSources() []*Source {
 	return nil
 }
 
-// What the user said of one thing of a plan
+// Per-item import decision and conflict resolution.
 type Choice struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Take  bool                   `protobuf:"varint,1,opt,name=take,proto3" json:"take,omitempty"`
-	// keep, replace, rename or merge
+	// Conflict resolution strategy: "keep", "replace", "rename", or "merge".
 	Settle        string `protobuf:"bytes,2,opt,name=settle,proto3" json:"settle,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -827,30 +827,30 @@ func (x *Choice) GetSettle() string {
 	return ""
 }
 
-// What a user asks of a program
+// Migration parameters for planning or applying an import.
 type Ask struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Source string                 `protobuf:"bytes,1,opt,name=source,proto3" json:"source,omitempty"`
-	// Where to read, the first place found when empty
+	// Source path to read; defaults to the first discovered location when empty.
 	Place string `protobuf:"bytes,2,opt,name=place,proto3" json:"place,omitempty"`
-	// Reply pasted
+	// Pasted export text.
 	Text string `protobuf:"bytes,3,opt,name=text,proto3" json:"text,omitempty"`
-	// Options taken that are off unless taken, and options left
+	// Opt-in options to include and default options to exclude.
 	With    []string          `protobuf:"bytes,4,rep,name=with,proto3" json:"with,omitempty"`
 	Without []string          `protobuf:"bytes,5,rep,name=without,proto3" json:"without,omitempty"`
 	Preset  string            `protobuf:"bytes,6,opt,name=preset,proto3" json:"preset,omitempty"`
 	Values  map[string]string `protobuf:"bytes,7,rep,name=values,proto3" json:"values,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	// Which pieces of the setup are taken, every one when none
+	// Specific part IDs to import; imports all parts when empty.
 	Parts []string `protobuf:"bytes,8,rep,name=parts,proto3" json:"parts,omitempty"`
-	// Whether keys, tokens and passwords come too
+	// Include API keys, tokens, and passwords.
 	Keys bool `protobuf:"varint,9,opt,name=keys,proto3" json:"keys,omitempty"`
-	// How a conflict is settled unless the thing is settled on its own: keep, replace or rename
+	// Default conflict strategy when no per-item choice is set ("keep", "replace", or "rename").
 	Settle string `protobuf:"bytes,10,opt,name=settle,proto3" json:"settle,omitempty"`
-	// Things taken or left and their conflicts settled, by key
+	// Per-item overrides keyed by item key.
 	Choices map[string]*Choice `protobuf:"bytes,11,rep,name=choices,proto3" json:"choices,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	// Profile made for the setup, which it all comes into
+	// Target profile name to create and import into.
 	Into string `protobuf:"bytes,12,opt,name=into,proto3" json:"into,omitempty"`
-	// Goes on while the program runs
+	// Proceed even if the external tool is currently running.
 	Anyway        bool `protobuf:"varint,13,opt,name=anyway,proto3" json:"anyway,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -977,38 +977,38 @@ func (x *Ask) GetAnyway() bool {
 	return false
 }
 
-// One thing of a plan
+// Single item in a migration plan.
 type Item struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Key   string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
-	// What sort of thing it is, by the id of its kind
+	// Item category ID.
 	Kind  string `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
 	Title string `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
-	// Where it comes from
+	// Source path or origin description.
 	From string `protobuf:"bytes,4,opt,name=from,proto3" json:"from,omitempty"`
-	// Option and part it belongs to
+	// Owning option ID and part name.
 	OptionId string `protobuf:"bytes,5,opt,name=option_id,json=optionId,proto3" json:"option_id,omitempty"`
 	Part     string `protobuf:"bytes,6,opt,name=part,proto3" json:"part,omitempty"`
-	// It holds a key, a token or a password
+	// True if the item contains a secret.
 	Secret bool `protobuf:"varint,7,opt,name=secret,proto3" json:"secret,omitempty"`
-	// What it is, a line, its secret masked
+	// Single-line display summary with secrets masked.
 	Shown string `protobuf:"bytes,8,opt,name=shown,proto3" json:"shown,omitempty"`
-	// Something to know of it
+	// Additional informational note.
 	Note  string `protobuf:"bytes,9,opt,name=note,proto3" json:"note,omitempty"`
 	State State  `protobuf:"varint,10,opt,name=state,proto3,enum=icebath.migrate.v1.State" json:"state,omitempty"`
-	// What taking it in does, what the profile holds of it, why it can't come and where it lands
+	// Action summary, existing profile value, refusal reason, and destination path.
 	Does string `protobuf:"bytes,11,opt,name=does,proto3" json:"does,omitempty"`
 	Held string `protobuf:"bytes,12,opt,name=held,proto3" json:"held,omitempty"`
 	Why  string `protobuf:"bytes,13,opt,name=why,proto3" json:"why,omitempty"`
 	To   string `protobuf:"bytes,14,opt,name=to,proto3" json:"to,omitempty"`
-	// Ways besides keeping what is held its conflict may be settled
+	// Supported conflict resolution strategies other than keeping the existing value.
 	Settles []string `protobuf:"bytes,15,rep,name=settles,proto3" json:"settles,omitempty"`
 	Again   Again    `protobuf:"varint,16,opt,name=again,proto3,enum=icebath.migrate.v1.Again" json:"again,omitempty"`
-	// It is taken, it is settled so, and so it comes
+	// Selection flag, chosen conflict resolution, and whether the item will be imported.
 	Take   bool   `protobuf:"varint,17,opt,name=take,proto3" json:"take,omitempty"`
 	Settle string `protobuf:"bytes,18,opt,name=settle,proto3" json:"settle,omitempty"`
 	Comes  bool   `protobuf:"varint,19,opt,name=comes,proto3" json:"comes,omitempty"`
-	// Why it comes only when the user takes it themselves, such as risky patterns a scan found in it
+	// Reason explicit user confirmation is required (e.g. risky patterns found during scanning).
 	Ask           string `protobuf:"bytes,20,opt,name=ask,proto3" json:"ask,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1184,7 +1184,7 @@ func (x *Item) GetAsk() string {
 	return ""
 }
 
-// A heading a plan lists the things of one sort under
+// Category header for grouping plan items.
 type Kind struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
@@ -1294,20 +1294,20 @@ type PlanResponse struct {
 	Source string                 `protobuf:"bytes,1,opt,name=source,proto3" json:"source,omitempty"`
 	Title  string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	Place  *Place                 `protobuf:"bytes,3,opt,name=place,proto3" json:"place,omitempty"`
-	// Which profile it comes into, and whether it is made for it
+	// Destination profile name and whether it will be newly created.
 	Profile string  `protobuf:"bytes,4,opt,name=profile,proto3" json:"profile,omitempty"`
 	Made    bool    `protobuf:"varint,5,opt,name=made,proto3" json:"made,omitempty"`
 	Items   []*Item `protobuf:"bytes,6,rep,name=items,proto3" json:"items,omitempty"`
-	// Sentences said above the things, and what of the setup has no place here
+	// Top-level plan notes and unsupported source items.
 	Notes []string `protobuf:"bytes,7,rep,name=notes,proto3" json:"notes,omitempty"`
 	Left  []string `protobuf:"bytes,8,rep,name=left,proto3" json:"left,omitempty"`
-	// Processes of the program running now
+	// Running processes belonging to the source tool.
 	Running []string `protobuf:"bytes,9,rep,name=running,proto3" json:"running,omitempty"`
-	// Import this one follows, empty for the first
+	// Preceding import ID; empty for an initial import.
 	After string `protobuf:"bytes,10,opt,name=after,proto3" json:"after,omitempty"`
-	// What an import of this plan checks is still the plan
+	// Plan digest passed to Apply to verify the plan has not changed.
 	Digest string `protobuf:"bytes,11,opt,name=digest,proto3" json:"digest,omitempty"`
-	// Every sort of thing, in the order the items are listed
+	// Item categories in display order.
 	Kinds         []*Kind `protobuf:"bytes,12,rep,name=kinds,proto3" json:"kinds,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1431,7 +1431,7 @@ type ApplyRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Ask     *Ask                   `protobuf:"bytes,2,opt,name=ask,proto3" json:"ask,omitempty"`
-	// The plan the user saw, summed up as Plan answered it, unchecked when empty
+	// Plan digest returned by Plan; skips staleness verification when empty.
 	Digest        string `protobuf:"bytes,3,opt,name=digest,proto3" json:"digest,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1493,7 +1493,7 @@ type AgainRequest struct {
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Source  string                 `protobuf:"bytes,2,opt,name=source,proto3" json:"source,omitempty"`
 	Place   string                 `protobuf:"bytes,3,opt,name=place,proto3" json:"place,omitempty"`
-	// Goes on while the program runs
+	// Proceed even if the external tool is currently running.
 	Anyway        bool `protobuf:"varint,4,opt,name=anyway,proto3" json:"anyway,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1560,7 +1560,7 @@ func (x *AgainRequest) GetAnyway() bool {
 type UndoRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Newest import of the program and place, or the import of the id
+	// Source tool and place to look up the latest import, or a specific import ID.
 	Source        string `protobuf:"bytes,2,opt,name=source,proto3" json:"source,omitempty"`
 	Place         string `protobuf:"bytes,3,opt,name=place,proto3" json:"place,omitempty"`
 	Id            string `protobuf:"bytes,4,opt,name=id,proto3" json:"id,omitempty"`
@@ -1626,7 +1626,7 @@ func (x *UndoRequest) GetId() string {
 	return ""
 }
 
-// What came of one thing
+// Outcome for a single migrated item.
 type Outcome struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Key           string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
@@ -1703,7 +1703,7 @@ func (x *Outcome) GetFailed() bool {
 	return false
 }
 
-// What came of an import or an undo
+// Final summary of an import or undo operation.
 type Result struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
@@ -1869,7 +1869,7 @@ type isApplyResponse_Kind interface {
 }
 
 type ApplyResponse_Line struct {
-	// Something a user reads as it goes, one line
+	// Single streaming log line.
 	Line string `protobuf:"bytes,1,opt,name=line,proto3,oneof"`
 }
 
@@ -1892,9 +1892,9 @@ type CleanRequest struct {
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Source  string                 `protobuf:"bytes,2,opt,name=source,proto3" json:"source,omitempty"`
 	Place   string                 `protobuf:"bytes,3,opt,name=place,proto3" json:"place,omitempty"`
-	// Says where it would go and what it holds, moving nothing
+	// Preview mode; returns the target archive path and contents without moving files.
 	Dry bool `protobuf:"varint,4,opt,name=dry,proto3" json:"dry,omitempty"`
-	// Goes on while the program runs
+	// Proceed even if the external tool is currently running.
 	Anyway        bool `protobuf:"varint,5,opt,name=anyway,proto3" json:"anyway,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1967,9 +1967,9 @@ func (x *CleanRequest) GetAnyway() bool {
 
 type CleanResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Where the folder went, or would go
+	// Destination archive path.
 	To string `protobuf:"bytes,1,opt,name=to,proto3" json:"to,omitempty"`
-	// What the folder holds that the program works with
+	// Source artifacts found in the directory.
 	Held          []string `protobuf:"bytes,2,rep,name=held,proto3" json:"held,omitempty"`
 	Dry           bool     `protobuf:"varint,3,opt,name=dry,proto3" json:"dry,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -2030,7 +2030,7 @@ func (x *CleanResponse) GetDry() bool {
 type ImportsRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Reads every source again to say whether it changed since
+	// Re-scan sources to detect changes since each import.
 	Look          bool `protobuf:"varint,2,opt,name=look,proto3" json:"look,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2080,13 +2080,13 @@ func (x *ImportsRequest) GetLook() bool {
 	return false
 }
 
-// How a setup brought in stands against its source
+// Drift status of an imported setup compared with its source.
 type Standing struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Last  *Imported              `protobuf:"bytes,1,opt,name=last,proto3" json:"last,omitempty"`
-	// Why its source can't be read again, empty when it can
+	// Reason the source is unreadable; empty when readable.
 	Gone string `protobuf:"bytes,2,opt,name=gone,proto3" json:"gone,omitempty"`
-	// Things changed there since and untouched here, new there since, and changed there and here
+	// Counts of source-only changes, new source items, and conflicting local+source changes.
 	Changed       int32 `protobuf:"varint,3,opt,name=changed,proto3" json:"changed,omitempty"`
 	Fresh         int32 `protobuf:"varint,4,opt,name=fresh,proto3" json:"fresh,omitempty"`
 	Edited        int32 `protobuf:"varint,5,opt,name=edited,proto3" json:"edited,omitempty"`
@@ -2159,7 +2159,7 @@ func (x *Standing) GetEdited() int32 {
 	return 0
 }
 
-// A folder of a program put aside at the user's ask
+// Archived source directory record.
 type Aside struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Source        string                 `protobuf:"bytes,1,opt,name=source,proto3" json:"source,omitempty"`

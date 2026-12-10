@@ -14,18 +14,17 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Runs in a row a service may die young before it counts as one that keeps dying
+// dying is the consecutive short-lived crash threshold before flagging a service as crash-looping.
 const dying = 3
 
-// How long a service may be up and not ready before it counts as stuck
+// unreadyFor is how long a running service may remain unready before Doctor flags it.
 const unreadyFor = 2 * time.Minute
 
 type checks struct {
 	runner *runner.Runner
 }
 
-// Registers the checks of the runs nobody types into and of the services that keep icebath going: results given up on, runs going on far
-// past the time they may take, and services that keep dying, stay down, did not stop or are not ready
+// Register registers Doctor checks for background services, stalled runs, delivery failures, and attempt streaks.
 func Register(host *doctor.Doctor, rn *runner.Runner) {
 	host.Register(checks{runner: rn})
 }
@@ -39,14 +38,13 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 	}
 }
 
-// How far back the checks of the ledger look
+// lookBack limits how far back Doctor checks completed delivery failures and unrecovered interruptions.
 const lookBack = 3 * 24 * time.Hour
 
-// Attempts in a row of one thing that failed before it counts as one that keeps failing
+// failing is the consecutive failure count before Doctor warns on a job or source origin.
 const failing = 3
 
-// Results of the last days given up on at a place or of unknown arrival, each sent again by its repair, and results waiting to be delivered
-// for more than an hour
+// deliveries reports pending deliveries stuck over an hour and recent failed or unconfirmed deliveries.
 func (c checks) deliveries(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	queued, err := c.runner.Deliveries(cfg, "", 500, runner.DeliveryWaiting, runner.DeliveryFailed, runner.DeliveryUnknown)
 	if err != nil {
@@ -58,17 +56,17 @@ func (c checks) deliveries(_ context.Context, cfg *config.Config) ([]doctor.Find
 		resend := func(context.Context) (string, error) { return c.runner.Resend(cfg, id) }
 		switch {
 		case q.State == runner.DeliveryWaiting && time.Since(q.Created) > time.Hour:
-			finding := doctor.Finding{Status: doctor.Note, Text: "A result of " + title + " has waited " + strs.Rounded(time.Since(q.Created)) +
-				" to be delivered to " + q.Address, Detail: strs.Line(cmp.Or(q.Held, q.Err)), Key: "waiting:" + id,
+			finding := doctor.Finding{Status: doctor.Note, Text: "Delivery for " + title + " to " + q.Address + " has waited " +
+				strs.Rounded(time.Since(q.Created)), Detail: strs.Line(cmp.Or(q.Held, q.Err)), Key: "waiting:" + id,
 				Fix: "Delivery retries automatically. Check that " + q.Address + " is configured, or discard the result in /runs."}
 			out = append(out, finding)
 		case time.Since(q.Updated) > lookBack:
 		case q.State == runner.DeliveryFailed:
-			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "A result of " + title + " could not be delivered to " + q.Address,
+			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Delivery for " + title + " to " + q.Address + " failed",
 				Detail: strs.Line(q.Err), Key: "given:" + id, Repair: resend,
 				Fix: "Resolve the delivery error at " + q.Address + ", then resend from /runs."})
 		case q.State == runner.DeliveryUnknown:
-			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "A result of " + title + " may not have reached " + q.Address,
+			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Delivery for " + title + " to " + q.Address + " may not have arrived",
 				Detail: strs.Line(q.Err), Key: "unknown:" + id, Repair: resend,
 				Fix: "Check whether " + q.Address + " received the result. Resend from /runs only if it did not, to avoid duplicates."})
 		}
@@ -76,8 +74,7 @@ func (c checks) deliveries(_ context.Context, cfg *config.Config) ([]doctor.Find
 	return out, nil
 }
 
-// Runs of one job or other origin whose last attempts all failed, and runs of the last days cut off as an icebath ended and not taken up,
-// but for those a stop was asked of, which nobody wants run again
+// attempts reports origins with consecutive recent failures and unrecovered interrupted runs.
 func (c checks) attempts(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	attempts, err := c.runner.Attempts(cfg, runner.Query{Kind: runner.KindRun, Limit: 500})
 	if err != nil {
@@ -112,9 +109,7 @@ func (c checks) attempts(_ context.Context, cfg *config.Config) ([]doctor.Findin
 	return out, nil
 }
 
-// The services of this icebath and of the other icebaths of this computer: one that stays down for good, keeps dying, went past its time
-// to stop or is not ready for long is wrong, and one a user took down is a fact worth knowing. Each that icebath can start is started
-// by its repair
+// services checks local and peer icebath services for fatal stops, crash loops, shutdown timeouts, unreadiness, and manual stops.
 func (c checks) services(context.Context, *config.Config) ([]doctor.Finding, error) {
 	var out []doctor.Finding
 	for _, standing := range c.runner.Services() {
@@ -156,14 +151,14 @@ func (c checks) services(context.Context, *config.Config) ([]doctor.Finding, err
 	return out, nil
 }
 
-// Repair that asks the service the verb, answering what was done
+// repair returns a repair callback that executes verb on service name in process pid.
 func (c checks) repair(name, verb string, pid int) func(ctx context.Context) (string, error) {
 	return func(context.Context) (string, error) {
 		return c.runner.Control(name, verb, pid)
 	}
 }
 
-// Runs that went on without progress past the idle limit. What their results came to is the check of the deliveries
+// runs flags active runs exceeding four times the profile idle limit.
 func (c checks) runs(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	var out []doctor.Finding
 	idle := cfg.GetDuration(runnerconfig.Idle)

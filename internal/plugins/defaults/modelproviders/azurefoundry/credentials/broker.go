@@ -33,44 +33,43 @@ import (
 )
 
 const (
-	// Client of the VS Code Azure Resources extension
+	// VS Code Azure Resources extension client ID.
 	vscodeClient    = "aebc6443-996d-45c2-90f0-388ff96faa56"
 	vscodeMaxRecord = 10 * 1024
 	brokerRedirect  = "https://login.microsoftonline.com/common/oauth2/nativeclient"
-	// Redirect of a broker sign-in on macOS
+	// Broker redirect URI on macOS.
 	brokerRedirectMac    = "msauth.com.msauth.unsignedapp://auth"
 	brokerGrant          = "broker"
 	ciamSuffix           = ".ciamlogin.com"
-	brokerDefaultFailure = "The sign-in broker could not sign in with its default account."
+	brokerDefaultFailure = "The sign-in broker could not sign in with the default account."
 	brokerFailure        = "The sign-in broker could not sign in."
-	noUsableAccount      = "The sign-in broker found no account to sign in with."
+	noUsableAccount      = "The sign-in broker found no usable account."
 	brokerPlatformOnly   = "The sign-in broker works only on Windows and WSL."
-	interactionRequired  = "Getting a token needs you to sign in with Microsoft Entra ID first."
+	interactionRequired  = "Interactive Microsoft Entra ID sign-in is required to acquire a token."
 )
 
-// Where the VS Code Azure Resources extension keeps the account it signed in, below the home folder
+// Relative paths under the home directory where VS Code Azure Resources stores authRecord.json.
 var vscodeRecords = []string{
 	filepath.Join(".azure", "ms-azuretools.vscode-azureresourcegroups", "authRecord.json"),
 	filepath.Join(".Azure", "ms-azuretools.vscode-azureresourcegroups", "authRecord.json"),
 }
 
-// Path of the broker's library, msalruntime, as its package gives it, installed on first use when the profile allows installs on demand; a
-// chain with no package host to ask, such as the check of a sign-in before its account is kept, has none, which leaves the broker out of it
+// msal resolves the msalruntime shared library path on demand, or is nil when broker fallback is disabled.
 type msal func(ctx context.Context) (string, error)
 
-// Path of the library, a reason the chain goes on without the broker when there is none
+// path resolves the msalruntime library path or returns an unavailable error.
 func (l msal) path(ctx context.Context, what string) (string, error) {
 	if l == nil {
-		return "", &unavailable{what + " is tried once the provider is connected, with Microsoft's msalruntime library from /programs."}
+		return "", &unavailable{what + " requires Microsoft's msalruntime library after the provider is connected."}
 	}
 	found, err := l(ctx)
 	if err != nil {
-		return "", &unavailable{what + " needs Microsoft's msalruntime library, which could not be had: " + strs.Sentence(err.Error())}
+		return "", &unavailable{what + " requires Microsoft's msalruntime library, which failed to load: " + strs.Sentence(err.Error())}
 	}
 	return found, nil
 }
 
-// Whether this Linux runs under WSL, by its kernel release naming Microsoft
+// wsl reports whether the process is running inside Windows Subsystem for Linux.
 func wsl() bool {
 	if runtime.GOOS != "linux" {
 		return false
@@ -79,7 +78,7 @@ func wsl() bool {
 	return err == nil && strings.Contains(strings.ToLower(string(raw)), "microsoft")
 }
 
-// A value that fails validation, which a broker member reports as unavailable
+// valueError indicates a validation failure reported as unavailable by broker credentials.
 type valueError struct{ message string }
 
 func (e *valueError) Error() string { return e.message }
@@ -96,12 +95,12 @@ func whole64(v any) (int64, bool) {
 
 // ---- the VS Code sign-in record ----
 
-// Account a sign-in is of, as the VS Code Azure Resources extension and the broker keep it
+// record stores account metadata persisted by the VS Code Azure Resources extension or broker.
 type record struct {
 	authority, client, homeAccount, tenant, username string
 }
 
-// Python's name of a JSON value's type, as the record's errors name it
+// kind returns the Python-style JSON type name for validation error messages.
 func kind(v any) string {
 	switch v.(type) {
 	case nil:
@@ -118,7 +117,7 @@ func kind(v any) string {
 	return "dict"
 }
 
-// JSON text of the record: UTF-8, otherwise UTF-16 by its byte order mark
+// recordText decodes authRecord.json content from UTF-8 or BOM-prefixed UTF-16.
 func recordText(raw []byte) (string, error) {
 	if utf8.Valid(raw) {
 		return strings.TrimPrefix(string(raw), "\uFEFF"), nil
@@ -134,7 +133,7 @@ func recordText(raw []byte) (string, error) {
 	}
 	body := raw[2:]
 	if len(body)%2 != 0 {
-		return "", errors.New("The VS Code sign-in record is cut short.")
+		return "", errors.New("The VS Code sign-in record is truncated.")
 	}
 	units := make([]uint16, len(body)/2)
 	for i := range units {
@@ -143,7 +142,7 @@ func recordText(raw []byte) (string, error) {
 	return string(utf16.Decode(units)), nil
 }
 
-// vscodeRecord reads the VS Code auth record from the first vscodeRecords path that exists. It returns nil when no path has a record
+// vscodeRecord reads the first existing VS Code authRecord.json, returning nil if none exists.
 func vscodeRecord() (*record, error) {
 	home, _ := os.UserHomeDir()
 	for _, rel := range vscodeRecords {
@@ -169,7 +168,7 @@ func vscodeRecord() (*record, error) {
 		}
 		data, ok := parsed.(map[string]any)
 		if !ok {
-			return nil, fmt.Errorf("The VS Code sign-in record holds %s where a set of fields belongs.", kind(parsed))
+			return nil, fmt.Errorf("The VS Code sign-in record is a %s; expected a JSON object.", kind(parsed))
 		}
 		if err := validRecord(data); err != nil {
 			return nil, err
@@ -180,7 +179,7 @@ func vscodeRecord() (*record, error) {
 	return nil, nil
 }
 
-// Checks of the record's fields, every failure joined into one
+// validRecord validates required fields in authRecord.json.
 func validRecord(data map[string]any) error {
 	var errs []string
 	field := func(k string) (string, bool, bool) {
@@ -217,12 +216,12 @@ func validRecord(data map[string]any) error {
 
 // ---- VisualStudioCodeCredential ----
 
-// Sign-in of the VS Code Azure Resources extension, served by the platform's broker from the extension's record
+// vscode authenticates via the VS Code Azure Resources sign-in record and the platform broker.
 type vscode struct {
 	env     environment
 	library msal
 	record  *record
-	// Why it can't sign in, empty while it may
+	// why stores the reason this credential is unavailable, or "" when usable.
 	why    string
 	mu     sync.Mutex
 	broker *brokered
@@ -230,7 +229,7 @@ type vscode struct {
 
 func (*vscode) name() string { return "VisualStudioCodeCredential" }
 
-// The credential of the record, unavailable without a sign-in or a readable record
+// vscodeCredential loads the VS Code auth record and builds a vscode credential.
 func vscodeCredential(env environment, lib msal) (*vscode, error) {
 	c := &vscode{env: env, library: lib}
 	found, err := vscodeRecord()
@@ -250,14 +249,14 @@ func vscodeCredential(env environment, lib msal) (*vscode, error) {
 	return c, nil
 }
 
-// Token through the broker, whose library is installed on first use. A failure lets the chain go on
+// token acquires an access token via the broker, loading msalruntime on first use.
 func (c *vscode) token(ctx context.Context, scopes []string) (token, error) {
 	if c.why != "" {
 		return token{}, &unavailable{c.why}
 	}
 	c.mu.Lock()
 	if c.broker == nil {
-		found, err := c.library.path(ctx, "The VS Code sign-in")
+		found, err := c.library.path(ctx, "VS Code sign-in")
 		if err != nil {
 			c.mu.Unlock()
 			return token{}, err
@@ -267,8 +266,8 @@ func (c *vscode) token(ctx context.Context, scopes []string) (token, error) {
 		if err != nil {
 			c.mu.Unlock()
 			if ve, ok := errors.AsType[*valueError](err); ok {
-				return token{}, &unavailable{"The VS Code sign-in record can't be read: " + ve.message + ". Install the Azure Resources " +
-					"extension in VS Code and sign in there."}
+				return token{}, &unavailable{"The VS Code sign-in record cannot be read: " + ve.message + ". Install the Azure Resources " +
+					"extension in VS Code and sign in."}
 			}
 			return token{}, err
 		}
@@ -295,7 +294,7 @@ func (c *vscode) forget() {
 
 // ---- BrokerCredential ----
 
-// The broker's default account, on Windows and WSL
+// defaultBroker authenticates using the platform broker's default account on Windows and WSL.
 type defaultBroker struct {
 	env     environment
 	library msal
@@ -340,20 +339,20 @@ func (c *defaultBroker) forget() {
 
 // ---- InteractiveBrowserBrokerCredential ----
 
-// How a broker sign-in goes
+// brokerOptions configures a brokered sign-in.
 type brokerOptions struct {
 	tenant, client string
 	record         *record
-	// Tries the broker's default account first
+	// defaultAccount tries the broker's default account first.
 	defaultAccount bool
-	// Never shows the account picker
+	// noInteraction disables the account picker.
 	noInteraction bool
 	timeout       time.Duration
-	// Run by the default chain, where a failure lets it go on
+	// inChain marks execution inside DefaultAzureCredential so failures continue the chain.
 	inChain bool
 }
 
-// Broker sign-in: the token the application keeps for the record's account, otherwise the broker's
+// brokered authenticates using cached tokens or the platform broker.
 type brokered struct {
 	opts      brokerOptions
 	env       environment
@@ -386,7 +385,7 @@ func newBrokered(env environment, library string, opts brokerOptions) (*brokered
 	return &brokered{opts: opts, env: env, library: library, authority: authority, tenant: tenant, record: opts.record}, nil
 }
 
-// An authority as an https origin, refusing any other scheme
+// normalAuthority ensures authority uses an https scheme.
 func normalAuthority(authority string) (string, error) {
 	u, err := url.Parse(authority)
 	if err != nil || u.Scheme == "" {
@@ -400,7 +399,7 @@ func normalAuthority(authority string) (string, error) {
 
 func (c *brokered) name() string { return "InteractiveBrowserBrokerCredential" }
 
-// Application of the credential's tenant with the broker on, made on first use
+// application lazily creates a public client with the broker enabled.
 func (c *brokered) application(ctx context.Context) (*public, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -415,7 +414,7 @@ func (c *brokered) application(ctx context.Context) (*public, error) {
 	return app, nil
 }
 
-// Application made again with the broker off, where a broker sign-in that fails falls back to the browser outside Windows
+// withoutBroker recreates the public client without the broker for browser fallback outside Windows.
 func (c *brokered) withoutBroker(ctx context.Context) (*public, error) {
 	app, err := newPublic(ctx, c.env, c.authority+"/"+c.tenant, c.opts.client, c.library, false)
 	if err != nil {
@@ -427,7 +426,7 @@ func (c *brokered) withoutBroker(ctx context.Context) (*public, error) {
 	return app, nil
 }
 
-// Drops the application and its tokens, the record's account kept so the broker signs it in again
+// forget clears the cached client and tokens while retaining the account record for re-authentication.
 func (c *brokered) forget() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -450,7 +449,7 @@ func (c *brokered) token(ctx context.Context, scopes []string) (token, error) {
 	result, err := c.request(ctx, scopes)
 	if err == nil {
 		if _, ok := result["access_token"]; !ok {
-			err = fmt.Errorf("Microsoft Entra ID refused the sign-in: %v", firstNonEmpty(result["error_description"], result["error"], "no reason given"))
+			err = fmt.Errorf("Microsoft Entra ID rejected the sign-in: %v", firstNonEmpty(result["error_description"], result["error"], "no reason given"))
 		} else {
 			var built *record
 			if built, err = recordOf(result); err == nil {
@@ -473,10 +472,10 @@ func (c *brokered) token(ctx context.Context, scopes []string) (token, error) {
 	return out, nil
 }
 
-// Silent sign-in found no token, which lets the credential ask the broker
+// errInteraction indicates silent acquisition failed and interactive broker sign-in is required.
 var errInteraction = errors.New(interactionRequired)
 
-// Token the application keeps or the broker renews for the record's account
+// silent attempts cached or broker-backed silent token acquisition for the saved account.
 func (c *brokered) silent(ctx context.Context, scopes []string) (token, error) {
 	c.mu.Lock()
 	current := c.record
@@ -486,7 +485,7 @@ func (c *brokered) silent(ctx context.Context, scopes []string) (token, error) {
 	}
 	app, err := c.application(ctx)
 	if err != nil {
-		return token{}, errors.New("Microsoft Entra ID refused the sign-in: " + err.Error())
+		return token{}, errors.New("Microsoft Entra ID rejected the sign-in: " + err.Error())
 	}
 	for _, account := range app.accountsOf(current.username) {
 		if account.homeAccount != current.homeAccount {
@@ -495,7 +494,7 @@ func (c *brokered) silent(ctx context.Context, scopes []string) (token, error) {
 		now := time.Now().Unix()
 		result, err := app.silent(ctx, scopes, account)
 		if err != nil {
-			return token{}, errors.New("Microsoft Entra ID refused the sign-in: " + err.Error())
+			return token{}, errors.New("Microsoft Entra ID rejected the sign-in: " + err.Error())
 		}
 		_, hasToken := result["access_token"]
 		expiresIn, hasExpiry := whole64(result["expires_in"])
@@ -511,11 +510,11 @@ func (c *brokered) silent(ctx context.Context, scopes []string) (token, error) {
 	return token{}, errInteraction
 }
 
-// Broker request: the default account first when asked, then the account picker unless the credential may not show it
+// request runs interactive broker sign-in, trying the default account first if configured.
 func (c *brokered) request(ctx context.Context, scopes []string) (map[string]any, error) {
 	app, err := c.application(ctx)
 	if err != nil {
-		return nil, errors.New("Microsoft Entra ID refused the sign-in: " + err.Error())
+		return nil, errors.New("Microsoft Entra ID rejected the sign-in: " + err.Error())
 	}
 	result := map[string]any{}
 	if c.opts.defaultAccount {
@@ -536,14 +535,14 @@ func (c *brokered) request(ctx context.Context, scopes []string) (map[string]any
 	_, unbound := errors.AsType[*bindError](err)
 	switch {
 	case unbound:
-		return nil, &unavailable{"icebath could not start the local server that a browser sign-in returns to."}
+		return nil, &unavailable{"icebath could not start the local callback server for browser sign-in."}
 	case err != nil && runtime.GOOS != "windows" && !wsl():
 		fallback, ferr := c.withoutBroker(ctx)
 		if ferr != nil {
-			return nil, errors.New("Microsoft Entra ID refused the sign-in: " + ferr.Error())
+			return nil, errors.New("Microsoft Entra ID rejected the sign-in: " + ferr.Error())
 		}
 		if r, err = c.attempt(ctx, fallback, scopes, "select_account"); err != nil {
-			return nil, errors.New("Microsoft Entra ID refused the sign-in: " + err.Error())
+			return nil, errors.New("Microsoft Entra ID rejected the sign-in: " + err.Error())
 		}
 	case err != nil:
 		return nil, &unavailable{brokerFailure}
@@ -555,7 +554,7 @@ func (c *brokered) attempt(ctx context.Context, app *public, scopes []string, pr
 	return app.interactive(ctx, interactiveRequest{scopes: scopes, prompt: prompt, timeout: c.opts.timeout})
 }
 
-// Why a result holds no token: unavailable in the chain, a failure outside it
+// check converts a missing access token into an unavailable error in a chain, or a standard error otherwise.
 func (c *brokered) check(result map[string]any) error {
 	if _, ok := result["access_token"]; ok {
 		return nil
@@ -570,9 +569,9 @@ func (c *brokered) check(result map[string]any) error {
 	return errors.New(message)
 }
 
-// Account of a token answer, from its client_info or its id token's subject
+// recordOf extracts account metadata from a token response's client_info or ID token claims.
 func recordOf(result map[string]any) (*record, error) {
-	fail := errors.New("The sign-in's identity token can't be read, so the account can't be kept.")
+	fail := errors.New("The sign-in identity token cannot be parsed, so the account cannot be saved.")
 	claims, ok := result["id_token_claims"].(map[string]any)
 	if !ok {
 		return nil, fail
@@ -613,7 +612,7 @@ func recordOf(result map[string]any) (*record, error) {
 		username: username}, nil
 }
 
-// JSON of an unpadded URL safe base64 client_info or JWT segment
+// clientInfo decodes an unpadded URL-safe base64 JSON payload.
 func clientInfo(raw string) (map[string]any, error) {
 	raw += strings.Repeat("=", (4-len(raw)%4)%4)
 	b, err := base64.URLEncoding.DecodeString(raw)
@@ -626,9 +625,9 @@ func clientInfo(raw string) (map[string]any, error) {
 
 // ---- public client ----
 
-// Public client of a user sign-in: its validated authority, the broker when on, and the tokens it got
+// public is an OAuth public client with authority discovery, optional broker support, and token caching.
 type public struct {
-	// Environment of the profile it signs in for, whose proxy its calls go through
+	// env provides profile environment variables and HTTP proxy settings.
 	env                   environment
 	client                string
 	instance, tenant      string
@@ -655,8 +654,7 @@ type cachedRefresh struct {
 	secret, homeAccount, environment, client, family string
 }
 
-// The application of the environment, its authority validated by discovery, the broker on when asked and the platform and authority
-// allow it
+// newPublic creates a public client after authority discovery and optional broker initialization.
 func newPublic(ctx context.Context, env environment, authority, client, library string, broker bool) (*public, error) {
 	app := &public{env: env, client: client, accounts: map[string]cachedAccount{}, accessTokens: map[string]cachedToken{}, refreshTokens: map[string]cachedRefresh{}}
 	if err := app.discover(ctx, authority); err != nil {
@@ -666,14 +664,14 @@ func newPublic(ctx context.Context, env environment, authority, client, library 
 	broker = broker && !adfs && !app.b2c(authority)
 	if broker && runtime.GOOS == "darwin" && runtime.GOARCH != "arm64" {
 		broker = false
-		log.Warn().Msg("Broker on macOS is supported only on Apple Silicon (arm64). We will fallback to non-broker.")
+		log.Warn().Msg("Broker on macOS is supported only on Apple Silicon (arm64); falling back to browser sign-in.")
 	}
 	if broker {
 		rt, err := msalruntime.Load(library)
 		_, startup := errors.AsType[*msalruntime.StartupError](err)
 		switch {
 		case startup:
-			log.Warn().Msg("Broker is unavailable on this platform. We will fallback to non-broker.")
+			log.Warn().Msg("Broker is unavailable on this platform; falling back to browser sign-in.")
 		case err != nil:
 			return nil, err
 		default:
@@ -684,7 +682,7 @@ func newPublic(ctx context.Context, env environment, authority, client, library 
 	return app, nil
 }
 
-// Host and first path segment of an authority or endpoint
+// canonical parses an authority URL into its parsed URL, lowercase host, and tenant.
 func canonical(raw string) (*url.URL, string, string, error) {
 	u, err := url.Parse(raw)
 	if err == nil && u.Scheme == "https" && u.Hostname() != "" {
@@ -716,7 +714,7 @@ func (app *public) b2c(authority string) bool {
 	return len(parts) == 3 && strings.HasPrefix(strings.ToLower(parts[2]), "b2c_")
 }
 
-// Instance discovery for a host Microsoft doesn't list, then the tenant's OpenID configuration
+// discover resolves the OpenID configuration and token endpoint for authority.
 func (app *public) discover(ctx context.Context, authority string) error {
 	u, instance, tenant, err := canonical(authority)
 	if err != nil {
@@ -760,7 +758,7 @@ func (app *public) discover(ctx context.Context, authority string) error {
 			"https://login.microsoftonline.com/your_tenant or https://tenant_name.ciamlogin.com or "+
 			"https://tenant_name.b2clogin.com/tenant.onmicrosoft.com/policy.  Also please double check your tenant name or GUID is correct.", authority)}
 	case status != http.StatusOK:
-		return fmt.Errorf("Microsoft's sign-in service answered %s with HTTP status %d, %s.", discovery, status, http.StatusText(status))
+		return fmt.Errorf("Microsoft's sign-in service at %s returned HTTP status %d (%s).", discovery, status, http.StatusText(status))
 	}
 	app.authorizationEndpoint = str(configuration["authorization_endpoint"])
 	app.tokenEndpoint = str(configuration["token_endpoint"])
@@ -768,7 +766,7 @@ func (app *public) discover(ctx context.Context, authority string) error {
 	return err
 }
 
-// Accounts the application keeps for its authority's host, of the user name when one is given
+// accountsOf returns cached accounts matching the client's host and optional username.
 func (app *public) accountsOf(username string) []cachedAccount {
 	app.mu.Lock()
 	defer app.mu.Unlock()
@@ -793,12 +791,12 @@ func (app *public) accountsOf(username string) []cachedAccount {
 	return out
 }
 
-// Scopes with the OpenID scopes every user sign-in asks for
+// decorated appends standard OpenID scopes to scopes.
 func decorated(scopes []string) []string {
 	return append(append([]string{}, scopes...), "offline_access", "openid", "profile")
 }
 
-// A token kept for the account that is fresh, otherwise the broker's renewal for a broker account, otherwise the account's refresh token
+// silent returns a fresh cached token or refreshes via the broker or a refresh token.
 func (app *public) silent(ctx context.Context, scopes []string, account cachedAccount) (map[string]any, error) {
 	now := time.Now().Unix()
 	var kept map[string]any
@@ -850,7 +848,7 @@ func (app *public) silent(ctx context.Context, scopes []string, account cachedAc
 	return result, nil
 }
 
-// Whether a kept token's scopes hold every one asked for
+// covers reports whether target contains all requested scopes.
 func covers(target string, scopes []string) bool {
 	have := map[string]bool{}
 	for _, s := range strings.Fields(target) {
@@ -864,7 +862,7 @@ func covers(target string, scopes []string) bool {
 	return true
 }
 
-// Refresh token grant with the account's family or own refresh tokens, nil when none is kept
+// refresh acquires a new access token using a cached family or client refresh token.
 func (app *public) refresh(ctx context.Context, scopes []string, account cachedAccount) (map[string]any, error) {
 	app.mu.Lock()
 	var candidates []cachedRefresh
@@ -894,21 +892,21 @@ func (app *public) refresh(ctx context.Context, scopes []string, account cachedA
 	return last, nil
 }
 
-// Posts to the token endpoint, the answer decoded
+// post sends a form-encoded POST request to the token endpoint.
 func (app *public) post(ctx context.Context, form url.Values, headers map[string]string) (map[string]any, error) {
 	_, data, err := call(ctx, app.env.client(callWait), http.MethodPost, app.tokenEndpoint, mergeHeaders(map[string]string{"Content-Type": "application/x-www-form-urlencoded"},
 		headers), strings.NewReader(form.Encode()))
 	return data, err
 }
 
-// One interactive sign-in: its prompt and how long it may wait for the user
+// interactiveRequest configures an interactive browser or broker sign-in.
 type interactiveRequest struct {
 	scopes  []string
 	prompt  string
 	timeout time.Duration
 }
 
-// Interactive sign-in through the broker when it is on, otherwise the browser on a loopback redirect
+// interactive signs in via the broker when enabled, or via a loopback browser redirect.
 func (app *public) interactive(ctx context.Context, req interactiveRequest) (map[string]any, error) {
 	if app.broker != nil {
 		response, err := app.viaBroker(ctx, req)
@@ -920,7 +918,7 @@ func (app *public) interactive(ctx context.Context, req interactiveRequest) (map
 	return app.viaBrowser(ctx, req)
 }
 
-// Broker sign-in in the order the OIDC prompt values ask: silently for none, otherwise with the account picker
+// viaBroker performs broker sign-in according to the OIDC prompt value.
 func (app *public) viaBroker(ctx context.Context, req interactiveRequest) (map[string]any, error) {
 	authority := "https://" + app.instance + "/" + app.tenant
 	if req.prompt == "none" || req.prompt == "" {
@@ -940,7 +938,7 @@ func (app *public) viaBroker(ctx context.Context, req interactiveRequest) (map[s
 	return app.brokerSignIn(ctx, authority, req, true)
 }
 
-// Parameters every broker call carries: the redirect and the scopes
+// brokerParams constructs MSALRuntime auth parameters for authority and scopes.
 func (app *public) brokerParams(authority string, scopes []string) (*msalruntime.AuthParameters, error) {
 	params, err := app.broker.NewAuthParameters(app.client, authority)
 	if err != nil {
@@ -969,7 +967,7 @@ func (app *public) brokerParams(authority string, scopes []string) (*msalruntime
 	return params, nil
 }
 
-// Broker sign-in, silent or parented on the console window, otherwise the desktop's
+// brokerSignIn runs a silent or interactive broker sign-in.
 func (app *public) brokerSignIn(ctx context.Context, authority string, req interactiveRequest, interactively bool) (map[string]any, error) {
 	params, err := app.brokerParams(authority, req.scopes)
 	if err != nil {
@@ -999,7 +997,7 @@ func (app *public) brokerSignIn(ctx context.Context, authority string, req inter
 	return app.convert(result)
 }
 
-// Silent token of a broker account read by its id, nil when the broker holds no such account
+// brokerSilent acquires a broker token silently for accountID, or returns nil if not found.
 func (app *public) brokerSilent(ctx context.Context, accountID string, scopes []string, correlation string) (map[string]any, error) {
 	read, err := app.broker.ReadAccountByID(ctx, accountID, correlation)
 	if err != nil {
@@ -1035,14 +1033,14 @@ func (app *public) brokerSilent(ctx context.Context, accountID string, scopes []
 	return app.convert(result)
 }
 
-// A broker failure as the answer of a token endpoint
+// brokerError converts an msalruntime error into a token endpoint error map.
 func brokerError(e *msalruntime.Error) map[string]any {
 	return map[string]any{"error": "broker_error",
 		"error_description": fmt.Sprintf("%s. Status: %s, Error code: %d, Tag: %d", e.Context, e.Status, e.Code, e.Tag),
 		"_broker_status":    e.Status}
 }
 
-// Failure of a broker that names a redirect the application doesn't register, nil for any other
+// redirectError returns a valueError if the broker error indicates an unregistered redirect URI.
 func redirectError(e *msalruntime.Error, client string) error {
 	if strings.Contains(e.Context, "AADSTS50011") || strings.Contains(e.Context, "AADSTS7000218") {
 		return &valueError{fmt.Sprintf("MsalRuntime needs the current app to register these redirect_uri\n"+
@@ -1051,7 +1049,7 @@ func redirectError(e *msalruntime.Error, client string) error {
 	return nil
 }
 
-// A broker result as the answer of a token endpoint
+// convert extracts tokens and account metadata from an msalruntime AuthResult.
 func (app *public) convert(result *msalruntime.AuthResult) (map[string]any, error) {
 	if _, err := result.Telemetry(); err != nil {
 		return nil, err
@@ -1140,7 +1138,7 @@ func (app *public) convert(result *msalruntime.AuthResult) (map[string]any, erro
 	return out, nil
 }
 
-// Keeps a broker answer's token as a broker account's
+// fromBroker stores the broker result in the public client cache and strips internal fields.
 func (app *public) fromBroker(response map[string]any, scopes []string) map[string]any {
 	if _, failed := response["error"]; failed {
 		return cleaned(response)
@@ -1153,7 +1151,7 @@ func (app *public) fromBroker(response map[string]any, scopes []string) map[stri
 	return cleaned(response)
 }
 
-// An answer without the private keys
+// cleaned returns a copy of response without refresh_in or underscore-prefixed fields.
 func cleaned(response map[string]any) map[string]any {
 	out := map[string]any{}
 	for k, v := range response {
@@ -1164,7 +1162,7 @@ func cleaned(response map[string]any) map[string]any {
 	return out
 }
 
-// Keeps a token answer: its access token, its account unless skipped, and its refresh token
+// keep caches the access token, account metadata, and refresh token from a token response.
 func (app *public) keep(response map[string]any, scopes []string, grant, accountID string, skipAccount bool) {
 	claims, _ := response["id_token_claims"].(map[string]any)
 	if claims == nil {
@@ -1223,7 +1221,7 @@ func (app *public) keep(response map[string]any, scopes []string, grant, account
 	}
 }
 
-// Unverified claims of an id token
+// idClaims decodes unverified claims from a JWT ID token.
 func idClaims(idToken string) map[string]any {
 	parts := strings.Split(idToken, ".")
 	if len(parts) < 2 {
@@ -1236,7 +1234,7 @@ func idClaims(idToken string) map[string]any {
 	return claims
 }
 
-// Authorization code sign-in with PKCE in the browser on a loopback redirect, the sign-in with the broker off
+// viaBrowser performs PKCE authorization code sign-in using a loopback browser redirect.
 func (app *public) viaBrowser(ctx context.Context, req interactiveRequest) (map[string]any, error) {
 	callback, err := credentials.Listen("localhost", 0, "/", "Microsoft Entra ID", "entra_bind_failed")
 	if err != nil {
@@ -1277,7 +1275,7 @@ func (app *public) viaBrowser(ctx context.Context, req interactiveRequest) (map[
 		case ok && failure.Code == "state_mismatch":
 			return map[string]any{"error": "state_mismatch", "error_description": "state mismatch"}, nil
 		}
-		return nil, errors.New("The sign-in in the browser did not finish in time.")
+		return nil, errors.New("The browser sign-in did not finish in time.")
 	}
 	response, err := app.post(ctx, url.Values{"client_id": {app.client}, "grant_type": {"authorization_code"}, "code": {code},
 		"redirect_uri": {redirect}, "code_verifier": {verifier}, "scope": {scope}}, nil)
@@ -1289,7 +1287,7 @@ func (app *public) viaBrowser(ctx context.Context, req interactiveRequest) (map[
 			claims := idClaims(s)
 			response["id_token_claims"] = claims
 			if got := claims["nonce"]; got != nonce {
-				return nil, fmt.Errorf("The sign-in's identity token did not come from this sign-in, so it was refused.")
+				return nil, fmt.Errorf("The sign-in identity token nonce did not match, so it was rejected.")
 			}
 		}
 		app.keep(response, req.scopes, "authorization_code", "", false)
@@ -1298,7 +1296,7 @@ func (app *public) viaBrowser(ctx context.Context, req interactiveRequest) (map[
 	return cleaned(response), nil
 }
 
-// The loopback server could not listen, which the chain takes as unavailable
+// bindError reports that the loopback callback server failed to bind.
 type bindError struct{ message string }
 
 func (e *bindError) Error() string { return e.message }

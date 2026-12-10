@@ -6,13 +6,11 @@ import (
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 )
 
-// Settings every chat app's section lists for who may talk to it, keyed under the section, shaped by what the app has. Each is set by an
-// environment variable too when the shape names the start of the app's variables, such as TELEGRAM_ALLOWED_USERS, and every such
-// variable is icebath's alone, so no command the agent runs gets it
+// Settings returns access control settings for a chat app section, tailored to its Shape.
+// When Shape provides an env var prefix, each setting binds to a corresponding prefix-based variable that is kept private to icebath.
 func Settings(section string, shape Shape) []config.Setting {
 	settings := shaped(section, shape)
-	// Only icebath talks to the app, and each variable is named from the start the shape gives, so no list of names could hold them: each
-	// setting says so itself
+	// Prefix-based env vars cannot be enumerated statically; each setting documents its own variable name.
 	for i := range settings {
 		if len(settings[i].Env) > 0 {
 			settings[i].Private = true
@@ -21,8 +19,7 @@ func Settings(section string, shape Shape) []config.Setting {
 	return settings
 }
 
-// Settings of who may talk to the app, in the order its section lists them, each with the variable that sets it when the shape names
-// the start of the app's variables
+// shaped builds the ordered access settings for a chat app, attaching any prefix-derived env var names.
 func shaped(section string, shape Shape) []config.Setting {
 	key := func(name string) string { return accessconfig.Of(section, name) }
 	env := func(name string) []string {
@@ -49,7 +46,7 @@ func shaped(section string, shape Shape) []config.Setting {
 		About:   "Settings for individual chats, keyed by chat ID.",
 		Help:    "Use * for all chats or chat:topic for a specific topic.",
 		Default: map[string]any{}, Advanced: true, Entry: &config.Entry{Noun: "chat", Name: "Chat", Fields: rules(shape, id)}}
-	// An app that itself lets in only who may write lists no people to let in, only whom and where the bot does not answer
+	// Apps that enforce their own access control omit allowlists and configure only blocks and ignored senders.
 	if shape.Trusted {
 		settings := append(append([]config.Setting{blocked}, where(key, env, shape, id)...), chats)
 		if shape.Bots {
@@ -110,11 +107,10 @@ func shaped(section string, shape Shape) []config.Setting {
 	return append(settings, commanding(key, env, shape, id)...)
 }
 
-// Longest help of a setting
+// helpLimit is the maximum length for a setting help string.
 const helpLimit = 200
 
-// The sentences as one help text, the first always and each one after it only while the text stays within what a help may hold, so a long
-// description of an app's ids crowds out what is said of every app
+// helpText joins sentences up to helpLimit, always keeping the first sentence so app-specific details truncate gracefully.
 func fit(sentences ...string) string {
 	text := sentences[0]
 	for _, sentence := range sentences[1:] {
@@ -126,8 +122,7 @@ func fit(sentences ...string) string {
 	return text
 }
 
-// Settings of where an app answers and when a message must name the bot, for an app with chats of several people: the chats and topics
-// answered in and never read, the rules of single chats, and on an app where the bot can be named what frees a chat of it
+// groupSettings returns settings controlling where and how the app responds in group chats.
 func where(key func(name string) string, env func(name string) []string, shape Shape, id string) []config.Setting {
 	if !shape.Groups {
 		return nil
@@ -181,7 +176,7 @@ func where(key func(name string) string, env func(name string) []string, shape S
 	)
 }
 
-// Settings of who may run which commands, in a chat of one's own with the bot and, on an app with chats of several people, in those
+// commandSettings returns settings controlling which commands users can run in direct and group chats.
 func commanding(key func(name string) string, env func(name string) []string, shape Shape, id string) []config.Setting {
 	person, command := &config.Entry{Noun: "person"}, &config.Entry{Noun: "command"}
 	settings := []config.Setting{
@@ -208,9 +203,7 @@ func commanding(key func(name string) string, env func(name string) []string, sh
 	)
 }
 
-// Fields of the rules of one chat: what the agent is told there, the skills it loads, the model that answers and whether it may stay
-// silent, and on an app with chats of several people who may write there and the people let in there, unless the app itself lets in
-// only who may write, the people never answered there, and whether the chat needs the bot named, where it can be
+// ruleFields returns the config fields supported inside each per-chat rule entry.
 func rules(shape Shape, id string) []config.Setting {
 	fields := []config.Setting{
 		{Key: accessconfig.RuleInstructions, Title: "Instructions",

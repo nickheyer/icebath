@@ -14,8 +14,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions/workers"
 )
 
-// TestIdentCheckRefusesSequencesBelowOne checks the pre-store check of the receipt coordinates: a sequence below 1 is invalid_params
-// for sequence, any sequence from 1 passes whatever the ids hold, and Fence carries the epoch and the generation.
+// TestIdentCheckRefusesSequencesBelowOne verifies Ident.Check sequence validation and Ident.Fence.
 func TestIdentCheckRefusesSequencesBelowOne(t *testing.T) {
 	for _, sequence := range []int64{0, -1, math.MinInt64} {
 		err := workers.Ident{Epoch: 1, Execution: "e", Session: "s", Sequence: sequence}.Check()
@@ -34,8 +33,7 @@ func TestIdentCheckRefusesSequencesBelowOne(t *testing.T) {
 	}
 }
 
-// TestEncodeGivesTheCanonicalObject checks the payload text of a receipt: sorted compact JSON from a map or from raw text, invalid_params
-// for anything that is not an object or holds NaN, and the size bound counted in UTF-8 bytes up to MaxPayload exactly.
+// TestEncodeGivesTheCanonicalObject checks Encode canonicalization, object enforcement, and UTF-8 MaxPayload limits.
 func TestEncodeGivesTheCanonicalObject(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -61,20 +59,19 @@ func TestEncodeGivesTheCanonicalObject(t *testing.T) {
 	frame := len(`{"a":""}`)
 	if text, err := workers.Encode(map[string]any{"a": strings.Repeat("x", workers.MaxPayload-frame)}); err != nil ||
 		len(text) != workers.MaxPayload {
-		t.Errorf("a payload of exactly MaxPayload bytes: Encode gave %d bytes, %v", len(text), err)
+		t.Errorf("exact MaxPayload Encode = %d bytes (err=%v), want %d", len(text), err, workers.MaxPayload)
 	}
 	if _, err := workers.Encode(map[string]any{"a": strings.Repeat("x", workers.MaxPayload-frame+1)}); !errors.Is(err,
 		fault.Refuse(fault.ReasonInvalidParams, "payload", "")) {
-		t.Errorf("a payload one byte past MaxPayload: Encode = %v, want invalid_params for payload", err)
+		t.Errorf("MaxPayload+1 Encode = %v, want invalid_params for payload", err)
 	}
 	if _, err := workers.Encode(map[string]any{"a": strings.Repeat("é", (workers.MaxPayload-frame)/2+1)}); !errors.Is(err,
 		fault.Refuse(fault.ReasonInvalidParams, "payload", "")) {
-		t.Errorf("a payload past MaxPayload in UTF-8 bytes but not in characters: Encode = %v, want invalid_params", err)
+		t.Errorf("multi-byte overflow Encode = %v, want invalid_params", err)
 	}
 }
 
-// TestDigestPinsTheReceiptFingerprint checks the receipt digest byte for byte, that it covers the session, the operation and every key
-// as sent, that key order and spacing do not move it, and that an astral character and its split surrogate pair are two payloads.
+// TestDigestPinsTheReceiptFingerprint checks Digest stability, key-order invariance, and distinct surrogate handling.
 func TestDigestPinsTheReceiptFingerprint(t *testing.T) {
 	digest := func(session, operation string, payload any) string {
 		t.Helper()
@@ -94,36 +91,36 @@ func TestDigestPinsTheReceiptFingerprint(t *testing.T) {
 	}
 	base := digest("s", "usage.main", map[string]any{})
 	for name, other := range map[string]string{
-		"another session":           digest("t", "usage.main", map[string]any{}),
-		"another operation":         digest("s", "usage.auxiliary", map[string]any{}),
-		"a key holding its default": digest("s", "usage.main", map[string]any{"absolute": false}),
-		"a key holding null":        digest("s", "usage.main", map[string]any{"model": nil}),
+		"different session":   digest("t", "usage.main", map[string]any{}),
+		"different operation": digest("s", "usage.auxiliary", map[string]any{}),
+		"explicit false":      digest("s", "usage.main", map[string]any{"absolute": false}),
+		"explicit null":       digest("s", "usage.main", map[string]any{"model": nil}),
 	} {
 		if other == base {
-			t.Errorf("%s has the digest of the empty payload", name)
+			t.Errorf("%s matched empty payload digest", name)
 		}
 	}
 	if digest("s", "o", json.RawMessage(`{"n":1}`)) == digest("s", "o", json.RawMessage(`{"n":1.0}`)) {
-		t.Error("1 and 1.0 have one digest")
+		t.Error("1 and 1.0 produced identical digests")
 	}
 	if digest("s", "o", json.RawMessage(`{ "b": 1, "a": [2, 3] }`)) != digest("s", "o", map[string]any{"a": []any{2, 3}, "b": 1}) {
-		t.Error("key order or spacing moved the digest")
+		t.Error("key order or whitespace changed the digest")
 	}
 	astral := digest("s", "o", map[string]any{"t": "😀"})
-	// The JSON text of the pair as two escapes, with rune 92 for each backslash
+	// Escaped UTF-16 surrogate pair in JSON text (rune 92 is backslash).
 	pair := strings.ReplaceAll(`{"t":"%ud83d%ude00"}`, "%", string(rune(92)))
 	if escaped := digest("s", "o", json.RawMessage(pair)); escaped != astral {
-		t.Error("an escaped surrogate pair in JSON text did not read as its astral character")
+		t.Error("escaped surrogate pair did not decode to astral scalar")
 	}
 	if split := digest("s", "o", map[string]any{"t": "\xed\xa0\xbd\xed\xb8\x80"}); split == astral {
-		t.Error("a split surrogate pair has the digest of its astral character")
+		t.Error("split surrogate pair produced same digest as astral scalar")
 	}
 	if _, err := workers.Digest("s", "o", `{"a":`); !errors.Is(err, fault.Refuse(fault.ReasonInvalidParams, "payload", "")) {
-		t.Errorf("Digest of text that is not JSON = %v, want invalid_params for payload", err)
+		t.Errorf("invalid JSON Digest = %v, want invalid_params for payload", err)
 	}
 }
 
-// TestAssignmentKey pins the key a publication receipt records its move under.
+// TestAssignmentKey pins AssignmentKey to worker_assignment.
 func TestAssignmentKey(t *testing.T) {
 	if workers.AssignmentKey != "worker_assignment" {
 		t.Errorf("AssignmentKey = %q, want worker_assignment", workers.AssignmentKey)

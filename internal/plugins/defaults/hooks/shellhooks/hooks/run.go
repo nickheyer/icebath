@@ -29,43 +29,41 @@ import (
 )
 
 const (
-	// Exit code with which a hook blocks the action it was asked about
+	// BlockExit is the exit code a hook returns to block the action.
 	BlockExit = 2
-	// Said when a hook blocks without saying why
+	// defaultBlock is the fallback message when a hook blocks without a reason.
 	defaultBlock = "A shell hook blocked this call."
-	// Characters of a hook's error output kept for the log
+	// stderrLimit caps the hook stderr characters kept in logs.
 	stderrLimit = 400
 	notDirect   = "can't run on its own on Windows. Start it with its interpreter, such as bash"
 )
 
-// Fields of an event written at the top of a hook's input rather than under extra
+// topLevel lists event fields placed at the root of a hook's input rather than under extra.
 var topLevel = strs.Set("tool_name", "args", "session_id", "parent_session_id")
 
-// The two ways a hook may phrase its answer to pre_tool_call: action, message, then the other key a block's message may be under, and the
-// key of the arguments of a modify
+// dialects lists the two pre_tool_call response schemas: verb key, primary message key, fallback message key, and modified-args key.
 var dialects = [][4]string{{"action", "message", "reason", "args"}, {"decision", "reason", "message", "tool_input"}}
 
-// How one run of a hook's command ended
+// Run records the outcome of a single hook command execution.
 type Run struct {
-	// Exit code, nil when the command never ran to its end
+	// Exit code, or nil if the command did not finish.
 	Code           *int
 	Stdout, Stderr string
 	TimedOut       bool
-	// How long it ran, to the millisecond
+	// Execution duration, rounded to the millisecond.
 	Took time.Duration
-	// Why the command could not run, empty when it ran
+	// Startup or execution error, or empty if the command ran.
 	Error string
-	// What it answered in the shape icebath acts on, nil when it answered nothing
+	// Parsed directive returned by the hook, or nil if none.
 	Directive map[string]any
 }
 
-// Input of a run on standard input: the event's name, the tool and its arguments, the session, the folder, the profile, and every other
-// field of the event under extra
+// input builds the ordered JSON payload passed on standard input, with top-level event metadata and remaining fields under extra.
 func input(ctx context.Context, cfg *config.Config, event string, fields map[string]any) ordered {
 	return append(ordered{{"hook_event_name", event}}, common(ctx, cfg, fields)...)
 }
 
-// Fields every hook's input and every posted event carry, in the order they are written
+// common builds the shared ordered fields included in every hook input and outbound webhook event.
 func common(ctx context.Context, cfg *config.Config, fields map[string]any) ordered {
 	extra := ordered{}
 	for _, key := range slices.Sorted(maps.Keys(fields)) {
@@ -73,7 +71,7 @@ func common(ctx context.Context, cfg *config.Config, fields map[string]any) orde
 			extra = append(extra, field{key, fields[key]})
 		}
 	}
-	// The board task a worker works on, which the firing names when its event names none, nil outside a worker's turns
+	// Populate kanban_task_id from the active worker context when omitted from the event payload, or nil outside worker turns.
 	if _, set := fields["kanban_task_id"]; !set {
 		var task any
 		if owned := hooks.BoardTaskOf(ctx); owned != "" {
@@ -96,8 +94,7 @@ func common(ctx context.Context, cfg *config.Config, fields map[string]any) orde
 		{"profile", cfg.Profile()}, {"extra", extra}}
 }
 
-// Folder of the turn the event fires in, the profile's own outside one, never the folder the server process started in, which no window
-// of a shared server works in
+// folder returns the working directory for the active turn, or the profile directory outside a turn (never the shared server's startup directory).
 func folder(ctx context.Context, cfg *config.Config) string {
 	if cwd := hooks.TurnOf(ctx).Cwd; cwd != "" {
 		return cwd
@@ -105,7 +102,7 @@ func folder(ctx context.Context, cfg *config.Config) string {
 	return cfg.ProfileDir(cfg.Profile())
 }
 
-// Runs the hook's command once with the event as its input, the answer it gave read as its directive
+// once executes the hook command with the serialized event on stdin and parses its output into Run.Directive.
 func (r *Registrant) once(ctx context.Context, cfg *config.Config, spec Spec, fields map[string]any) (*Run, error) {
 	stdin, err := encode(input(ctx, cfg, spec.Event, fields), false)
 	if err != nil {
@@ -119,7 +116,7 @@ func (r *Registrant) once(ctx context.Context, cfg *config.Config, spec Spec, fi
 	return run, nil
 }
 
-// Runs the hook's command with the input on standard input, its whole tree ended when it runs out of time or the context ends
+// spawn runs the hook command with stdin input, killing its process tree on timeout or context cancellation.
 func (r *Registrant) spawn(ctx context.Context, cfg *config.Config, spec Spec, stdin string) (*Run, error) {
 	argv, err := strs.Shell(fsx.ExpandHome(spec.Command))
 	if err != nil {
@@ -132,8 +129,7 @@ func (r *Registrant) spawn(ctx context.Context, cfg *config.Config, spec Spec, s
 	return r.exec(ctx, cfg, argv, program(spec, argv[0]), folder(ctx, cfg), spec.Timeout, stdin)
 }
 
-// Program of the hook's command as a user is shown it: the first word of the command as the settings write it, every ${NAME} in its
-// place. The program as it runs when the command as written reads as words otherwise
+// program returns the command's first token with ${NAME} placeholders preserved for display, falling back to runs if unparseable.
 func program(spec Spec, runs string) string {
 	words, err := strs.Shell(spec.Written)
 	if err != nil || len(words) == 0 {
@@ -142,20 +138,19 @@ func program(spec Spec, runs string) string {
 	return words[0]
 }
 
-// Runs the words as a hook's process in the folder with the input on standard input for at most the seconds given. Shown is its first word
-// as a user is shown it
+// exec spawns argv in dir with stdin up to timeout seconds, using shown for display in error messages.
 func (r *Registrant) exec(ctx context.Context, cfg *config.Config, argv []string, shown, dir string, timeout int,
 	stdin string) (*Run, error) {
 	run := &Run{}
 	started := time.Now()
-	// The profile's environment as its commands get it, so a command of icebath the hook runs works on the hook's own profile
+	// Build the profile's command environment so nested icebath commands target the hook's profile.
 	env := r.terminal.ChildEnv(cfg, map[string]string{profileconfig.ActiveEnv: cfg.Profile()})
 	prefix, err := r.interpreter(ctx, argv, shown, env)
 	if err != nil {
 		run.Error = err.Error()
 		return run, nil
 	}
-	// A failure to start names the program as a user is shown it, the interpreter put before a script by its own name
+	// Report startup errors using the display name, or the prepended interpreter name when applicable.
 	name, runs := shown, argv[0]
 	if len(prefix) > 0 {
 		name, runs = prefix[0], prefix[0]
@@ -208,7 +203,7 @@ func (r *Registrant) exec(ctx context.Context, cfg *config.Config, argv []string
 		select {
 		case <-done:
 		case <-time.After(time.Second):
-			// Pipes a descendant still holds are let go of
+			// Close pipes if a descendant process leaves them open.
 			fsx.CloseAll(outR, errR)
 		}
 	}
@@ -229,29 +224,28 @@ func (r *Registrant) exec(ctx context.Context, cfg *config.Config, argv []string
 	return run, nil
 }
 
-// Output of a command as text: bytes that are no UTF-8 replaced, line ends made \n
+// text normalizes raw command output to valid UTF-8 with LF line endings.
 func text(data []byte) string {
 	out := strings.ToValidUTF8(string(data), "�")
 	return strings.ReplaceAll(strings.ReplaceAll(out, "\r\n", "\n"), "\r", "\n")
 }
 
-// Why a command could not start, in a few words, its program named as a user is shown it: the path a failure names said only where it is
-// not the program as it runs, which may hold what a variable the command names holds
+// startFailure formats a startup error using name without leaking expanded env values from runs.
 func startFailure(name, runs string, err error) string {
 	switch {
 	case errors.Is(err, fs.ErrNotExist) || errors.Is(err, exec.ErrNotFound):
-		return "The command " + name + " was not found."
+		return "Command " + name + " was not found."
 	case errors.Is(err, fs.ErrPermission):
-		return "The command " + name + " may not run. Make the file runnable with chmod +x."
+		return "Command " + name + " is not executable. Run chmod +x on the file."
 	case badFormat(err):
-		return name + " " + notDirect + " " + name + "."
+		return name + " " + notDirect + " (for example, bash " + name + ")."
 	}
 	var failure *fs.PathError
 	if errors.As(err, &failure) {
 		if failure.Path == runs {
-			return fmt.Sprintf("The command %s could not start: %s.", name, failure.Err)
+			return fmt.Sprintf("Command %s failed to start: %s.", name, failure.Err)
 		}
-		return fmt.Sprintf("The command %s could not start: %s at %s.", name, failure.Err, failure.Path)
+		return fmt.Sprintf("Command %s failed to start: %s at %s.", name, failure.Err, failure.Path)
 	}
 	if runs == "" {
 		return err.Error()
@@ -259,14 +253,13 @@ func startFailure(name, runs string, err error) string {
 	return strings.ReplaceAll(err.Error(), runs, name)
 }
 
-// Block naming the hook that failed closed and why
+// failedClosed builds a block directive for a fail-closed hook that errored or timed out.
 func failedClosed(spec Spec, reason string) map[string]any {
-	return map[string]any{"action": hooks.Block, "message": fmt.Sprintf("The hook %s blocks the call when it fails, and it failed. %s",
+	return map[string]any{"action": hooks.Block, "message": fmt.Sprintf("Fail-closed hook %s failed and blocked the call. %s",
 		spec.Written, reason)}
 }
 
-// What a run contributes to the point it fired on: its answer, nothing when it failed, ran out of time or answered nothing, unless it fails
-// closed on a point that can be blocked, where every such failure blocks
+// evaluate interprets a completed hook run into a directive, returning a block directive on failure if fail_closed is enabled.
 func evaluate(spec Spec, run *Run) map[string]any {
 	point, _ := hooks.PointOf(spec.Event)
 	closed := spec.FailClosed && point.Blocking
@@ -282,7 +275,7 @@ func evaluate(spec Spec, run *Run) map[string]any {
 		}
 		reason := run.Error
 		if reason == "" {
-			reason = "It did not finish within " + strs.Span(time.Duration(spec.Timeout)*time.Second) + "."
+			reason = "Timed out after " + strs.Span(time.Duration(spec.Timeout)*time.Second) + "."
 		}
 		return failedClosed(spec, reason)
 	}
@@ -299,12 +292,12 @@ func evaluate(spec Spec, run *Run) map[string]any {
 		if parsed := parse(spec.Event, run.Stdout); parsed != nil && parsed["action"] == hooks.Block {
 			return parsed
 		}
-		// The block's message is the hook's full error output, which the agent and the user read
+		// Return full stderr as the block reason for the agent and user.
 		message := stderr
 		if message == "" {
 			message = defaultBlock
 		}
-		log.Info().Msgf("shell hook exited %d, so it blocks (event=%s command=%s): %s", BlockExit, spec.Event, spec.Written, strs.Head(message,
+		log.Info().Msgf("shell hook exited %d and blocked (event=%s command=%s): %s", BlockExit, spec.Event, spec.Written, strs.Head(message,
 			stderrLimit))
 		return map[string]any{"action": hooks.Block, "message": message}
 	}
@@ -314,21 +307,21 @@ func evaluate(spec Spec, run *Run) map[string]any {
 	stdout := strings.TrimSpace(run.Stdout)
 	parsed := parse(spec.Event, stdout)
 	if parsed == nil && closed && code != 0 {
-		return failedClosed(spec, fmt.Sprintf("It ended with exit code %d and did not answer.", code))
+		return failedClosed(spec, fmt.Sprintf("Exited with code %d without returning a directive.", code))
 	}
 	if parsed == nil && closed && stdout != "" && !object(stdout) {
-		return failedClosed(spec, "Its answer is not a JSON object.")
+		return failedClosed(spec, "Output is not a JSON object.")
 	}
 	return parsed
 }
 
-// Whether the text is a JSON object
+// object reports whether text decodes to a non-nil JSON object.
 func object(text string) bool {
 	var value map[string]any
 	return json.Unmarshal([]byte(text), &value) == nil && value != nil
 }
 
-// Message of a block: the first key's text, otherwise the second's, otherwise the default
+// blockMessage picks the first non-empty message string from primary or secondary, falling back to defaultBlock.
 func blockMessage(primary, secondary any) string {
 	value := primary
 	if !config.Truthy(value) {
@@ -340,7 +333,7 @@ func blockMessage(primary, secondary any) string {
 	return defaultBlock
 }
 
-// Block, or modify, in either dialect, or the approval a pre_tool_call answer asks for
+// preToolCall parses block, modify, or approve directives from a pre_tool_call hook response.
 func preToolCall(data map[string]any) map[string]any {
 	for _, d := range dialects {
 		if data[d[0]] == hooks.Block {
@@ -364,7 +357,7 @@ func preToolCall(data map[string]any) map[string]any {
 	return nil
 }
 
-// The nudge a pre_verify answer sends the agent back with, nil without a message
+// preVerify parses a pre_verify response into a continue directive, or nil if no message is provided.
 func preVerify(data map[string]any) map[string]any {
 	action := data["action"]
 	if !config.Truthy(action) {
@@ -384,7 +377,7 @@ func preVerify(data map[string]any) map[string]any {
 	return nil
 }
 
-// Context an answer gives the turn, nil without one
+// contextOf extracts a non-empty context directive from data, or nil if absent.
 func contextOf(data map[string]any) map[string]any {
 	if text, ok := data["context"].(string); ok && strings.TrimSpace(text) != "" {
 		return map[string]any{"context": text}
@@ -392,7 +385,7 @@ func contextOf(data map[string]any) map[string]any {
 	return nil
 }
 
-// Veto of the turn in either dialect, otherwise the context a pre_llm_call answer gives it
+// preLLMCall parses a block directive or context injection from a pre_llm_call hook response.
 func preLLMCall(data map[string]any) map[string]any {
 	for _, d := range dialects {
 		if data[d[0]] == hooks.Block {
@@ -402,7 +395,7 @@ func preLLMCall(data map[string]any) map[string]any {
 	return contextOf(data)
 }
 
-// Directive of what a hook printed, nil when it printed nothing, no JSON or no object
+// parse decodes JSON stdout from a hook into a normalized directive map, or nil if empty or invalid.
 func parse(event, stdout string) map[string]any {
 	stdout = strings.TrimSpace(stdout)
 	if stdout == "" {
@@ -440,7 +433,7 @@ func parse(event, stdout string) map[string]any {
 	return contextOf(data)
 }
 
-// Text an answer puts in place of what a transform point was given, nil when it names none
+// replacing extracts a replacement text directive from transform hook output.
 func replacing(data map[string]any) map[string]any {
 	if text, ok := data["replace"].(string); ok {
 		return map[string]any{"replace": text}
@@ -448,7 +441,7 @@ func replacing(data map[string]any) map[string]any {
 	return nil
 }
 
-// What an answer has the user told as a session closes, nil when it says nothing
+// telling extracts a final user-facing message from a session finalize hook response.
 func telling(data map[string]any) map[string]any {
 	if text, ok := data["message"].(string); ok && strings.TrimSpace(text) != "" {
 		return map[string]any{"message": strings.TrimSpace(text)}
@@ -456,7 +449,7 @@ func telling(data map[string]any) map[string]any {
 	return nil
 }
 
-// Model, language and prompt a pre_transcription answer sets, nil when it sets none of them
+// preTranscription extracts model, language, and prompt overrides from a pre_transcription hook response.
 func preTranscription(data map[string]any) map[string]any {
 	set := map[string]string{}
 	for _, key := range []string{"model", "language", "prompt"} {
@@ -470,7 +463,7 @@ func preTranscription(data map[string]any) map[string]any {
 	return map[string]any{"set": set}
 }
 
-// Word an answer decides with, under action or under decision, in lower case. Empty when it names none
+// verb returns the lowercase action or decision field from data.
 func verb(data map[string]any) string {
 	word := data["action"]
 	if !config.Truthy(word) {
@@ -482,7 +475,7 @@ func verb(data map[string]any) string {
 	return strings.ToLower(strings.TrimSpace(fmt.Sprint(word)))
 }
 
-// Text of an answer under the first key that holds some, then the second, trimmed
+// worded returns the first non-empty trimmed string under primary or fallback key.
 func worded(data map[string]any, first, second string) string {
 	text, _ := data[first].(string)
 	if strings.TrimSpace(text) == "" {
@@ -491,8 +484,7 @@ func worded(data map[string]any, first, second string) string {
 	return strings.TrimSpace(text)
 }
 
-// What a pre_gateway_dispatch answer makes of a message of a chat app: dropped with why, its words put in place, or let on as it is; nil
-// for one that decides nothing, as a rewrite with no words does
+// preDispatch parses skip, rewrite, or allow decisions for incoming chat messages.
 func preDispatch(data map[string]any) map[string]any {
 	switch verb(data) {
 	case hooks.Skip:
@@ -507,8 +499,7 @@ func preDispatch(data map[string]any) map[string]any {
 	return nil
 }
 
-// What a post_gateway_admission answer makes of a message let in: taken over, with what the chat is told in place of a reply. nil for one
-// that leaves the message to its session
+// postAdmission parses a handled response indicating the hook took over replying to an admitted message.
 func postAdmission(data map[string]any) map[string]any {
 	if verb(data) != hooks.Handled {
 		return nil
@@ -516,8 +507,7 @@ func postAdmission(data map[string]any) map[string]any {
 	return map[string]any{"action": hooks.Handled, "message": worded(data, "reply", "message")}
 }
 
-// What a pre_command answer decides of the slash command: a block in either dialect, otherwise a decision as hook folders give it, deny,
-// handled or rewrite. nil for one that decides nothing
+// preCommand parses block, deny, handled, or rewrite directives for slash command hooks.
 func preCommand(data map[string]any) map[string]any {
 	for _, d := range dialects {
 		if data[d[0]] == hooks.Block {
@@ -531,7 +521,7 @@ func preCommand(data map[string]any) map[string]any {
 	return decided(folders.Decide(data))
 }
 
-// Directive of what the hook of a slash command decided, nil for nothing
+// decided converts a folder decision into a normalized directive map.
 func decided(d folders.Decision) map[string]any {
 	switch d.Verb {
 	case folders.Deny:
@@ -544,7 +534,7 @@ func decided(d folders.Decision) map[string]any {
 	return nil
 }
 
-// Result the host acts on of a directive, nil for none
+// result converts a directive map into a *hooks.Result.
 func result(directive map[string]any) *hooks.Result {
 	if directive == nil {
 		return nil
@@ -562,7 +552,7 @@ func result(directive map[string]any) *hooks.Result {
 	return out
 }
 
-// Directive as the wire shape a test or a check shows, empty for none
+// Wire formats directive as an ASCII-escaped JSON string for test and check display.
 func Wire(directive map[string]any) string {
 	if len(directive) == 0 {
 		return ""

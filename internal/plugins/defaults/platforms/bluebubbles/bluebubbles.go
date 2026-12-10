@@ -6,7 +6,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/bluebubbles/gateway"
 )
 
-// BlueBubbles: iMessage through a BlueBubbles server on a Mac of the user's own, which posts what people write and sends the answers
+// Register registers the BlueBubbles (iMessage) platform and its configuration.
 func Register(registries *plugins.Registries) {
 	config.Register(registries.Config)
 	gateway.Register(registries.Gateway)

@@ -17,25 +17,24 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// The system ignores the case of names, so an entry names a file in any case
+// foldedNames reports whether the host filesystem matches filenames case-insensitively.
 var foldedNames = runtime.GOOS == "windows" || runtime.GOOS == "darwin"
 
-// What a backup is taken for, which decides what of each kind it holds
+// purpose determines which file kinds are included in a backup plan.
 type purpose int
 
 const (
-	// An archive: data, state, and secrets while Keys and passwords is on, less what the settings leave out
+	// archive includes Data, State, and optionally Secrets (unless excluded via settings).
 	archive purpose = iota
-	// An archive that stays on this computer, such as the one before an update: as an archive, its secrets always
+	// local is an on-machine archive that always includes Secrets.
 	local
-	// A quick snapshot: state and secrets, files over the size limit left out
+	// quick is a lightweight snapshot of State and Secrets, skipping files above the size limit.
 	quick
-	// Everything a backup could hold, for a look at the databases the features keep
+	// whole includes all non-Never files (used to enumerate feature databases).
 	whole
 )
 
-// Names of the parts of a backup: what every profile shares, a profile's folder, and a place outside icebath's folder under the user's
-// home or elsewhere
+// Top-level directory prefixes inside a backup archive or snapshot.
 const (
 	sharedPart   = "shared"
 	profilesPart = "profiles"
@@ -43,7 +42,7 @@ const (
 	rootPart     = "outside/root"
 )
 
-// An entry of a part, its path split into its names
+// rule is a compiled Kept path entry matched segment-by-segment.
 type rule struct {
 	names    []string
 	kind     Kind
@@ -52,7 +51,7 @@ type rule struct {
 	title    string
 }
 
-// Whether the rule covers the path of the names: its own names lead the path's, each a name or a pattern of one
+// covers reports whether r matches a prefix of path segments names.
 func (r rule) covers(names []string) bool {
 	if len(r.names) > len(names) {
 		return false
@@ -65,7 +64,7 @@ func (r rule) covers(names []string) bool {
 	return true
 }
 
-// Whether the rule lies below the folder of the names, so the folder holds something it decides
+// below reports whether r applies to a descendant path under directory segments names.
 func (r rule) below(names []string) bool {
 	if len(r.names) <= len(names) {
 		return false
@@ -78,7 +77,7 @@ func (r rule) below(names []string) bool {
 	return true
 }
 
-// Patterns the rule's names hold, which make it less specific than one that names each
+// patterns counts wildcard segments in r so exact matches take precedence over globs.
 func (r rule) patterns() int {
 	n := 0
 	for _, name := range r.names {
@@ -89,7 +88,7 @@ func (r rule) patterns() int {
 	return n
 }
 
-// Whether a name of a path is the name or pattern of a rule, in any case where the system ignores case
+// matches compares a rule segment pattern against a filename, honoring OS case-folding rules.
 func matches(pattern, name string) bool {
 	if pattern == name || foldedNames && strings.EqualFold(pattern, name) {
 		return true
@@ -98,18 +97,18 @@ func matches(pattern, name string) bool {
 	return err == nil && ok
 }
 
-// One part of an installation as a backup holds it
+// part represents a root directory or external path included in a backup along with its classification rules.
 type part struct {
-	// Name in a backup: shared, profiles/<name>, or a place outside under outside/home or outside/root
+	// name is the backup root prefix: shared, profiles/<name>, outside/home/..., or outside/root/....
 	name string
-	// Profile the part is of, empty for the others
+	// profile is the profile name for profile parts, or empty for shared/external parts.
 	profile string
-	// Folder, or file of a part outside, on this computer
+	// dir is the filesystem path on the local host.
 	dir   string
 	rules []rule
 }
 
-// The most specific rule covering the path of the names, false when none does
+// decide returns the most specific matching rule for names, or false if none matches.
 func (p *part) decide(names []string) (rule, bool) {
 	var found rule
 	ok := false
@@ -124,8 +123,7 @@ func (p *part) decide(names []string) (rule, bool) {
 	return found, ok
 }
 
-// Whether a folder of the part holds nothing a backup takes, so the walk need not go in: what decides it is Never and no rule below it is
-// anything else
+// barren reports whether directory names is excluded (Never) with no non-Never rules beneath it.
 func (p *part) barren(names []string) bool {
 	decided, ok := p.decide(names)
 	if !ok || decided.kind != Never {
@@ -134,16 +132,15 @@ func (p *part) barren(names []string) bool {
 	return !slices.ContainsFunc(p.rules, func(r rule) bool { return r.kind != Never && r.below(names) })
 }
 
-// Whether a rule of the part names the file of the names as a SQLite database
+// databaseFile reports whether names matches an exact Database rule.
 func (p *part) databaseFile(names []string) bool {
 	decided, ok := p.decide(names)
 	return ok && decided.database && len(decided.names) == len(names)
 }
 
-// Whether the folder of the names is one sqlitex.CaptureRetired made beside a database to keep a retired write-ahead log, finished or still
-// being filled: its name is the name of a database file followed by sqlitex.RetiredSuffix. No backup holds such a folder or any file in
-// it, because a snapshot of the live database restored beside the captured log is the torn restore that leaving journals out prevents,
-// and the capture moves only as a whole
+// retired reports whether names is a retired-WAL capture directory created by sqlitex.CaptureRetired.
+// These directories are excluded from backups because restoring a live database alongside a captured WAL
+// risks torn state, and captures are only managed as complete units.
 func (p *part) retired(names []string) bool {
 	if len(names) == 0 {
 		return false
@@ -162,7 +159,7 @@ func (p *part) retired(names []string) bool {
 	}
 }
 
-// Adds an entry below the part's folder
+// add registers a Kept rule relative to the part's root directory.
 func (p *part) add(rel string, kept Kept) {
 	var names []string
 	for _, name := range strings.Split(strings.Trim(path.Clean("/"+filepath.ToSlash(rel)), "/"), "/") {
@@ -173,9 +170,8 @@ func (p *part) add(rel string, kept Kept) {
 	p.rules = append(p.rules, rule{names: names, kind: kept.Kind, database: kept.Database, mixed: kept.Mixed, title: kept.Title})
 }
 
-// Names of files that are no file of any feature but of the moment, never in a backup and never written over: lock files of pkg/fsx, which
-// hold a pid at most, pid files, sockets, files half written, the copies of databases a restore writes beside them, the emergency copies
-// of databases made before an update, and compiled Python
+// passing reports whether name is an ephemeral lock, PID, socket, partial, temp, restore,
+// pre-update emergency backup, or compiled Python file that should never be backed up or overwritten.
 func passing(name string, size int64) bool {
 	switch {
 	case strings.HasSuffix(name, ".lock") && size <= 64:
@@ -190,26 +186,25 @@ func passing(name string, size int64) bool {
 	return false
 }
 
-// Folders of what is fetched or built again wherever they lie, such as the packages of a Node or Python project, which no backup holds
+// fetched lists reproducible dependency and cache directory names excluded from backups.
 var fetched = strs.Set("node_modules", "__pycache__", ".venv", "venv", "site-packages", ".tox", ".nox", ".pytest_cache", ".mypy_cache",
 	".ruff_cache")
 
-// Whether a file of the name, by its name alone, is a SQLite database
+// databaseName reports whether name has a standard SQLite database extension.
 func databaseName(name string) bool {
 	lower := strings.ToLower(name)
 	return strings.HasSuffix(lower, ".db") || strings.HasSuffix(lower, ".sqlite") || strings.HasSuffix(lower, ".sqlite3") ||
 		strings.HasSuffix(lower, ".db3")
 }
 
-// Journals SQLite keeps beside a database of a name, never copied with a copy of it
+// journals lists SQLite sidecar suffixes omitted from backups because databases are copied via online backup.
 var journals = []string{"-wal", "-shm", "-journal"}
 
-// credentialNames lists credential stores that features do not register. A backup treats them as credentials at any depth, and a profile
-// export leaves them out.
+// credentialNames lists well-known credential files and directories treated as Secret at any depth.
 var credentialNames = [][]string{{"auth.json"}, {".env"}, {".envrc"}, {".ssh"}, {".aws"}, {".gnupg"}, {".kube"}, {".docker"}, {".azure"},
 	{".config", "gh"}, {".config", "gcloud"}}
 
-// Whether the path of the names lies in a store of credentials, at any depth
+// credential reports whether names matches a known credential store subpath at any depth.
 func credential(names []string) bool {
 	for _, store := range credentialNames {
 		for at := 0; at+len(store) <= len(names); at++ {
@@ -221,37 +216,37 @@ func credential(names []string) bool {
 	return false
 }
 
-// One file a backup holds, or one a restore writes
+// member describes a planned file or symlink to copy into a backup.
 type member struct {
-	// Name in the backup, slash separated
+	// name is the slash-separated entry path inside the backup.
 	name string
-	// Where it lies on this computer
+	// path is the local filesystem source path.
 	path     string
 	kind     Kind
 	database bool
 	title    string
-	// It holds credentials among what is no credential, which a backup without keys scrubs
+	// mixed marks files scrubbed when creating a secret-free archive.
 	mixed bool
-	// Text of a link, empty for a file
+	// link holds the symlink target, or "" for regular files.
 	link string
 	size int64
 	mode fs.FileMode
 }
 
-// What a backup holds and what it left out
+// plan holds the resolved file list and exclusions for a backup run.
 type plan struct {
 	members []member
-	// Profiles whose folders it holds, and whether it holds what every profile shares
+	// Included profile names, shared state flag, and secrets flag.
 	profiles []string
 	shared   bool
 	secrets  bool
-	// Titles of what the settings left out, files over the size limit of a snapshot, and whether one of those was a database
+	// Excluded titles, size-skipped file paths, and whether any database was skipped for size.
 	left      []string
 	skipped   []string
 	oversized bool
 }
 
-// Every profile of the installation, the names asked for when there are some
+// named returns deduplicated asked profile names, or all profiles when asked is empty.
 func (b *Backup) named(asked []string) ([]string, error) {
 	if len(asked) > 0 {
 		return strs.Unique(asked), nil
@@ -259,7 +254,7 @@ func (b *Backup) named(asked []string) ([]string, error) {
 	return b.profiles.Names()
 }
 
-// The profiles of the names this installation has
+// present filters names to profiles that currently exist in this installation.
 func (b *Backup) present(names []string) []string {
 	var out []string
 	for _, name := range names {
@@ -270,17 +265,16 @@ func (b *Backup) present(names []string) []string {
 	return out
 }
 
-// The parts of the installation for the profiles, with what every profile shares when shared: each with the entries every registrant
-// names for it. Entries outside icebath's folder make parts of their own, kept with what every profile shares
+// parts builds backup parts and classification rules for profiles (and shared/external roots when shared is true).
 func (b *Backup) parts(profiles []string, shared bool) ([]*part, error) {
 	for _, name := range profiles {
 		if !b.profiles.Exists(name) {
-			return nil, fmt.Errorf("There is no profile named %s. Your profiles are in /profiles.", name)
+			return nil, fmt.Errorf("Profile %s does not exist. Manage profiles in /profiles.", name)
 		}
 	}
 	root := fsx.Resolved(b.root())
 	common := &part{name: sharedPart, dir: b.root()}
-	// What the settings and profile folders hold is never part of what every profile shares, nor are the backups themselves
+	// Exclude profile directories and backup/snapshot storage from the shared root.
 	for _, never := range []string{profilesPart, "backups", "state-snapshots"} {
 		common.add(never, Kept{Kind: Never})
 	}
@@ -334,7 +328,7 @@ func (b *Backup) parts(profiles []string, shared bool) ([]*part, error) {
 	return out, nil
 }
 
-// Puts an entry outside icebath's folder into the part of the outside place holding it, a part of its own when none does
+// place adds an external path rule into an existing enclosing outside part, or creates a new one.
 func place(outside map[string]*part, at string, kept Kept) {
 	for dir, p := range outside {
 		if fsx.Within(at, dir) {
@@ -345,7 +339,7 @@ func place(outside map[string]*part, at string, kept Kept) {
 	}
 	p := &part{name: outsideName(at), dir: at}
 	p.add(".", kept)
-	// Places already found inside this one become entries of it
+	// Merge any existing child outside parts into the new parent part.
 	for dir, inner := range outside {
 		if fsx.Below(dir, at) {
 			rel, _ := filepath.Rel(at, dir)
@@ -359,8 +353,7 @@ func place(outside map[string]*part, at string, kept Kept) {
 	outside[at] = p
 }
 
-// Name of a part outside icebath's folder: below the user's home by where it lies there, so it is restored under the home of whoever
-// restores it, otherwise by its whole path
+// outsideName maps an external path to a portable backup prefix under outside/home or outside/root.
 func outsideName(at string) string {
 	if home, err := os.UserHomeDir(); err == nil && fsx.Below(at, fsx.Resolved(home)) {
 		rel, _ := filepath.Rel(fsx.Resolved(home), at)
@@ -370,7 +363,7 @@ func outsideName(at string) string {
 	return rootPart + "/" + strings.Trim(path.Join(volume, filepath.ToSlash(strings.TrimPrefix(at, filepath.VolumeName(at)))), "/")
 }
 
-// Where the part outside icebath's folder of the name lies on this computer, false for a name of no such part
+// outsidePath maps an external backup prefix back to a local host path.
 func outsidePath(name string) (string, bool) {
 	if rel, ok := strings.CutPrefix(name, homePart+"/"); ok {
 		home, err := os.UserHomeDir()
@@ -388,7 +381,7 @@ func outsidePath(name string) (string, bool) {
 	return "", false
 }
 
-// What a backup of the parts holds for the purpose: every file each part's rules take, links recorded as links
+// plan walks parts and filters files according to purpose and exclusion settings.
 func (b *Backup) plan(parts []*part, why purpose) plan {
 	p := plan{shared: slices.ContainsFunc(parts, func(x *part) bool { return x.name == sharedPart })}
 	for _, x := range parts {
@@ -445,7 +438,7 @@ func (b *Backup) plan(parts []*part, why purpose) plan {
 	return p
 }
 
-// Whether a backup for the purpose takes the file at the path, of the names below its part, and as what
+// take evaluates a single file or symlink against part rules and backup filters.
 func (p *plan) take(x *part, names []string, at string, info fs.FileInfo, why purpose, skip []string, limit int64,
 	left map[string]bool) (member, bool) {
 	name := filepath.Base(at)
@@ -460,9 +453,9 @@ func (p *plan) take(x *part, names []string, at string, info fs.FileInfo, why pu
 	if decided.kind == Never {
 		return member{}, false
 	}
-	// A rule of a database names its file, or a folder whose databases are named as SQLite names them
+	// Mark regular files matching database extensions or explicit database rules as databases.
 	database := !link && (databaseName(name) || decided.database && len(decided.names) == len(names))
-	// A journal of a database is the database's, never a file of its own
+	// Skip SQLite journal sidecars because databases are copied via online backup.
 	for _, journal := range journals {
 		if stem, cut := strings.CutSuffix(name, journal); cut && (decided.database || databaseName(stem) || sqlitex.Sidecar(name)) {
 			return member{}, false

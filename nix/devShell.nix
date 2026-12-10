@@ -1,4 +1,4 @@
-# A shell to work on icebath in: the Go toolchain icebath builds with and its language server, buf for make gen, goreleaser for releases
+# Development shell with Go toolchain, gopls, buf, and goreleaser.
 { ... }:
 {
   perSystem =

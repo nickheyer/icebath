@@ -14,13 +14,13 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// Limit on the pages read from one account's model list, and the models each page asks for
+// Pagination limits for Fireworks control-plane model queries.
 const (
 	maxPages = 25
 	pageSize = 200
 )
 
-// catalog lists Fireworks' models from the OpenAI compatible models listing and fills each model from Fireworks' control plane.
+// catalog lists Fireworks models and enriches them with control-plane metadata.
 type catalog struct{}
 
 func Register(registry *models.Registry) {
@@ -31,8 +31,7 @@ func (catalog) Kinds() []string {
 	return []string{fireworksconfig.Name}
 }
 
-// List reads the OpenAI compatible listing at the provider's base URL, then the model list of every account the listed ids name, and
-// fills each listed model with the control plane's facts for it. The listing's own facts win.
+// List fetches the OpenAI-compatible model list and fills missing metadata from Fireworks control-plane account listings.
 func (catalog) List(ctx context.Context, env *models.Env) ([]provider.Facts, bool) {
 	route := env.Route
 	items, ok := models.Fetch(ctx, env.Config, route, "")
@@ -49,8 +48,7 @@ func (catalog) List(ctx context.Context, env *models.Env) ([]provider.Facts, boo
 	return rows, true
 }
 
-// Read takes the facts that only Fireworks' OpenAI compatible listing states for a model: whether it chats, sees images and calls
-// tools. The host reads the id, owner, creation time and window.
+// Read extracts chat, image input, and tool-calling flags from a Fireworks model entry.
 func Read(item map[string]any, facts *provider.Facts) {
 	if chat, ok := item["supports_chat"].(bool); ok && chat && facts.Kind == "" {
 		facts.Kind = "chat"
@@ -63,7 +61,7 @@ func Read(item map[string]any, facts *provider.Facts) {
 	}
 }
 
-// inputs returns the inputs with text, and with image when the model sees images.
+// inputs ensures text is included in inputs, adding image when supported.
 func inputs(have []string, images bool) []string {
 	out := append([]string{}, have...)
 	add := func(input string) {
@@ -81,8 +79,7 @@ func inputs(have []string, images bool) []string {
 	return out
 }
 
-// plane reads the control plane's model list for every account that the listed ids name, page by page, until it finds every listed model
-// in the account or the pages run out. A list that can't be read or has an unknown shape is logged and gives nothing.
+// plane paginates Fireworks control-plane model listings for each account referenced in rows.
 func plane(ctx context.Context, env *models.Env, route provider.Route, rows []provider.Facts) []provider.Facts {
 	base, err := url.Parse(strings.TrimSpace(route.BaseURL))
 	if err != nil || base.Scheme == "" || base.Host == "" {
@@ -113,13 +110,13 @@ func plane(ctx context.Context, env *models.Env, route provider.Route, rows []pr
 			target := base.Scheme + "://" + base.Host + "/v1/accounts/" + url.PathEscape(account) + "/models?" + query.Encode()
 			data, err := models.GetJSON(ctx, env.Config, target, 8*time.Second, headers)
 			if err != nil {
-				log.Debug().Err(err).Str("address", target).Msg("Fireworks' control plane model list could not be read")
+				log.Debug().Err(err).Str("address", target).Msg("Failed to fetch Fireworks control-plane model list")
 				break
 			}
 			page, _ := data.(map[string]any)
 			items, ok := page["models"].([]any)
 			if !ok {
-				log.Debug().Str("address", target).Msg("Fireworks' control plane answered in an unknown shape, so its model list was not read")
+				log.Debug().Str("address", target).Msg("Unexpected shape in Fireworks control-plane model list")
 				break
 			}
 			for _, facts := range Control(items) {
@@ -135,8 +132,7 @@ func plane(ctx context.Context, env *models.Env, route provider.Route, rows []pr
 	return out
 }
 
-// Control returns what each item on a page from Fireworks' control plane states: the id from name, the title, window, image input, tool
-// calling, the Hugging Face repository, and whether the model is deprecated or its deprecation date passed.
+// Control parses a page of Fireworks control-plane model objects into provider.Facts.
 func Control(items []any) []provider.Facts {
 	rows := make([]provider.Facts, 0, len(items))
 	for _, raw := range items {

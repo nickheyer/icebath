@@ -1,6 +1,5 @@
-// Signatures of the events services post to webhooks: the schemes services sign with, a table the verifier reads in its order, alpha's
-// generic one among them (X-Webhook-Signature-V2 over a timestamp and the body, X-Webhook-Signature over the body alone). The secret of a
-// webhook and the one before it while a rotation overlaps. And the lines a person writing a sender follows
+// Package hooksig verifies and signs inbound webhook requests across supported signature schemes,
+// supporting rotating secrets and custom-sender instructions.
 package hooksig
 
 import (
@@ -15,13 +14,12 @@ import (
 	"time"
 )
 
-// How far a signed timestamp may be from the listener's clock before the event counts as sent again by someone who saw it: alpha's 300
-// seconds, either way
+// Window is the maximum allowed clock skew (5 minutes) for timestamped webhook signatures.
 const Window = 5 * time.Minute
 
-// Names a webhook picks its scheme by
+// Supported webhook signature scheme identifiers.
 const (
-	// Whatever scheme the event comes signed in, as alpha checks: the first of the table whose headers it carries decides
+	// Auto detects the scheme from the first matching entry in Schemes.
 	Auto      = "auto"
 	Standard  = "standard"
 	Icebath   = "icebath"
@@ -32,7 +30,7 @@ const (
 	GenericV1 = "generic-v1"
 )
 
-// Headers of the generic scheme and of icebath's own events
+// Signature and timestamp header names for generic and icebath schemes.
 const (
 	SignatureV2Header = "X-Webhook-Signature-V2"
 	TimestampHeader   = "X-Webhook-Timestamp"
@@ -40,28 +38,27 @@ const (
 	IcebathHeader     = "X-Icebath-Signature-256"
 )
 
-// One event posted to a webhook: its headers and its body as they came, and the time it is judged at
+// Request stores the incoming HTTP headers, raw body, and verification timestamp for signature checking.
 type Request struct {
 	Header http.Header
 	Body   []byte
 	Now    time.Time
 }
 
-// Secrets a webhook takes: its own, and the one it had before a rotation, taken too until the overlap ends
+// Secrets stores the active webhook secret and an optional expiring previous secret for rotation.
 type Secrets struct {
 	Current, Previous string
 	PreviousUntil     time.Time
 }
 
-// What a signature that matched proved: the scheme it came in, that it was signed with the secret before a rotation, and that the scheme
-// signs the body alone, so whoever saw the event could send it again
+// Verdict describes a verified webhook signature, including the matched scheme and whether it used the previous secret or is replayable.
 type Verdict struct {
 	Scheme     string
 	Previous   bool
 	Replayable bool
 }
 
-// Why an event's signature was refused, a sentence a sender reads, and the scheme it was checked in, empty when none
+// Refusal is the user-facing error returned when webhook signature verification fails.
 type Refusal struct {
 	Reason string
 	Scheme string
@@ -71,34 +68,33 @@ func (r *Refusal) Error() string { return r.Reason }
 
 func refused(scheme, reason string) error { return &Refusal{Scheme: scheme, Reason: reason} }
 
-// One way services sign what they post
+// Scheme defines how a webhook signature format is detected, verified, signed, and documented for senders.
 type Scheme struct {
-	// Word a webhook names it by, and what a user calls it and what signs that way
+	// Name is the scheme identifier; Title and About are display strings for users.
 	Name, Title, About string
-	// It signs the body alone, with no time, so an event seen once can be sent again and still match
+	// Replayable is true when the scheme signs only the body without a timestamp.
 	Replayable bool
-	// The scheme is icebath's own, for senders a user writes: a webhook of it is shown the lines such a sender follows
+	// Written is true for icebath-defined schemes intended for custom user senders.
 	Written bool
-	// Whether the event carries the headers of the scheme
+	// carries reports whether the request includes headers for this scheme.
 	carries func(header http.Header) bool
-	// Nil when the signature of the event matches the secret
+	// check verifies the request signature against secret.
 	check func(r Request, secret string) error
-	// Sets the headers a sender of the scheme sets for the body
+	// sign sets signature headers on header for body using secret and now.
 	sign func(header http.Header, body []byte, secret string, now time.Time)
-	// Lines a sender of the scheme follows to post to the address
+	// lines returns sender setup instructions for address.
 	lines func(address string) []string
 }
 
-// The schemes, in the order the verifier asks whether an event carries each, as alpha does: Svix and Standard Webhooks, icebath's own,
-// Linear, GitHub, GitLab, then the generic one with a timestamp, then the generic one of the body alone
+// Schemes lists all supported signature schemes in auto-detection priority order.
 var Schemes = []Scheme{
-	{Name: Standard, Title: "Svix and Standard Webhooks", About: "webhook-id, webhook-timestamp and webhook-signature, or svix- ones",
+	{Name: Standard, Title: "Svix and Standard Webhooks", About: "webhook-id, webhook-timestamp, and webhook-signature (or svix-* headers)",
 		carries: func(h http.Header) bool { return len(standardHeaders(h)) > 0 }, check: standardCheck, sign: standardSign,
 		lines: func(string) []string {
-			return []string{"The service signs each event with webhook-id, webhook-timestamp and webhook-signature, or the svix- headers. Give it " +
-				"the address, and the secret as its signing secret, either as whsec_ plus base64 or as plain text."}
+			return []string{"Configure the service to send webhook-id, webhook-timestamp, and webhook-signature (or svix-* headers) to this URL, " +
+				"using the secret as the signing secret (either whsec_ base64 or plain text)."}
 		}},
-	{Name: Icebath, Title: "icebath", About: "X-Icebath-Signature-256, used by icebath's shell hooks and tests", Written: true,
+	{Name: Icebath, Title: "icebath", About: "X-Icebath-Signature-256, used by icebath shell hooks and tests", Written: true,
 		Replayable: true, carries: func(h http.Header) bool { return h.Get(IcebathHeader) != "" },
 		check: func(r Request, secret string) error {
 			return matches(Icebath, r.Header.Get(IcebathHeader), "sha256=", hexHMAC(secret, r.Body))
@@ -108,11 +104,11 @@ var Schemes = []Scheme{
 		},
 		lines: func(address string) []string {
 			return []string{"POST the event to " + address + ".",
-				IcebathHeader + ": sha256= and the lower case hex of HMAC-SHA256 keyed with the secret over the body exactly as sent.",
-				"It proves who sent the event, not when, so whoever saw one can send it again. icebath's shell hooks sign each post with " +
-					SignatureV2Header + " and " + TimestampHeader + " as well, and a generic-scheme webhook with a timestamp checks them."}
+				IcebathHeader + ": sha256= followed by lowercase hex HMAC-SHA256 of the exact request body using the secret.",
+				"This signs only the body without a timestamp, so captured requests can be replayed. icebath shell hooks also include " +
+					SignatureV2Header + " and " + TimestampHeader + ", which are verified by the timestamped generic scheme."}
 		}},
-	{Name: Linear, Title: "Linear", About: "linear-signature, the body's hex HMAC",
+	{Name: Linear, Title: "Linear", About: "linear-signature (hex HMAC-SHA256 of the body)",
 		carries: func(h http.Header) bool { return h.Get("linear-signature") != "" },
 		check: func(r Request, secret string) error {
 			return matches(Linear, r.Header.Get("linear-signature"), "", hexHMAC(secret, r.Body))
@@ -121,9 +117,9 @@ var Schemes = []Scheme{
 			h.Set("linear-signature", hexHMAC(secret, body))
 		},
 		lines: func(string) []string {
-			return []string{"Linear signs each event with linear-signature. Give it the address, and the secret as the webhook's signing secret."}
+			return []string{"Configure Linear with this URL and the webhook signing secret; it signs requests with linear-signature."}
 		}},
-	{Name: GitHub, Title: "GitHub", About: "X-Hub-Signature-256, sha256= and the body's hex HMAC",
+	{Name: GitHub, Title: "GitHub", About: "X-Hub-Signature-256 (sha256= plus hex HMAC-SHA256 of the body)",
 		carries: func(h http.Header) bool { return h.Get("X-Hub-Signature-256") != "" },
 		check: func(r Request, secret string) error {
 			return matches(GitHub, r.Header.Get("X-Hub-Signature-256"), "sha256=", hexHMAC(secret, r.Body))
@@ -132,25 +128,25 @@ var Schemes = []Scheme{
 			h.Set("X-Hub-Signature-256", "sha256="+hexHMAC(secret, body))
 		},
 		lines: func(string) []string {
-			return []string{"GitHub signs each event with X-Hub-Signature-256. Give it the address as the payload address, the content type " +
-				"application/json, and the secret as the webhook's secret."}
+			return []string{"Configure GitHub with this payload URL, content type application/json, and the webhook secret; it signs requests " +
+				"with X-Hub-Signature-256."}
 		}},
-	{Name: GitLab, Title: "GitLab", About: "X-Gitlab-Token, the secret itself", Replayable: true,
+	{Name: GitLab, Title: "GitLab", About: "X-Gitlab-Token (shared secret header)", Replayable: true,
 		carries: func(h http.Header) bool { return h.Get("X-Gitlab-Token") != "" },
 		check: func(r Request, secret string) error {
 			if !hmac.Equal([]byte(r.Header.Get("X-Gitlab-Token")), []byte(secret)) {
-				return refused(GitLab, "The event's X-Gitlab-Token does not match the webhook's secret.")
+				return refused(GitLab, "The X-Gitlab-Token header does not match the webhook secret.")
 			}
 			return nil
 		},
 		sign: func(h http.Header, _ []byte, secret string, _ time.Time) { h.Set("X-Gitlab-Token", secret) },
 		lines: func(string) []string {
-			return []string{"GitLab sends the secret itself as X-Gitlab-Token. Give it the address, and the secret as the webhook's secret token."}
+			return []string{"Configure GitLab with this URL and the webhook secret token; it sends the secret in X-Gitlab-Token."}
 		}},
 	{Name: Generic, Title: "Generic, with a timestamp", About: "X-Webhook-Signature-V2 over X-Webhook-Timestamp and the body", Written: true,
 		carries: func(h http.Header) bool { return h.Get(SignatureV2Header) != "" }, check: genericCheck, sign: genericSign,
 		lines: genericLines},
-	{Name: GenericV1, Title: "Generic, the body alone", About: "X-Webhook-Signature over the body, open to being sent again",
+	{Name: GenericV1, Title: "Generic, body only", About: "X-Webhook-Signature over the body (vulnerable to replay)",
 		Replayable: true, Written: true,
 		carries: func(h http.Header) bool { return h.Get(SignatureV1Header) != "" },
 		check: func(r Request, secret string) error {
@@ -162,11 +158,11 @@ var Schemes = []Scheme{
 		lines: genericV1Lines},
 }
 
-// The scheme of the name, Auto among them. false for a name no scheme has
+// Named looks up a signature scheme by name (including Auto or empty string), returning false if unknown.
 func Named(name string) (Scheme, bool) {
 	name = strings.ToLower(strings.TrimSpace(name))
 	if name == "" || name == Auto {
-		return Scheme{Name: Auto, Title: "Any of them", About: "Whatever scheme the event comes signed in"}, true
+		return Scheme{Name: Auto, Title: "Any supported scheme", About: "Accepts whichever supported signature headers the request includes"}, true
 	}
 	for _, scheme := range Schemes {
 		if scheme.Name == name {
@@ -176,7 +172,7 @@ func Named(name string) (Scheme, bool) {
 	return Scheme{}, false
 }
 
-// Every name a webhook may pick, Auto first
+// Names returns all valid scheme names in configuration order, starting with Auto.
 func Names() []string {
 	out := []string{Auto}
 	for _, scheme := range Schemes {
@@ -185,13 +181,11 @@ func Names() []string {
 	return out
 }
 
-// Whether the event's signature matches one of the secrets in the scheme the webhook takes, Auto taking the first of the table whose
-// headers the event carries and no other, as alpha does: a timestamped generic signature with no timestamp is refused, never checked
-// as one of the body alone. A scheme the webhook names takes events signed that way alone. The secret before a rotation is taken until the
-// overlap ends. Refused with a Refusal saying why
+// Verify checks r against scheme (or auto-detects from Schemes when Auto) using Current and unexpired Previous secrets.
+// Failures return a *Refusal describing why verification failed.
 func Verify(r Request, scheme string, secrets Secrets) (Verdict, error) {
 	if strings.TrimSpace(secrets.Current) == "" {
-		return Verdict{}, refused("", "The webhook has no secret, so no signature can be checked.")
+		return Verdict{}, refused("", "The webhook has no secret configured, so signatures cannot be verified.")
 	}
 	if r.Now.IsZero() {
 		r.Now = time.Now()
@@ -206,14 +200,14 @@ func Verify(r Request, scheme string, secrets Secrets) (Verdict, error) {
 	wanted, known := Named(scheme)
 	switch {
 	case !known:
-		return Verdict{}, refused("", "The webhook uses the unknown signature scheme "+scheme+".")
+		return Verdict{}, refused("", "Unknown webhook signature scheme "+scheme+".")
 	case carried == "" && wanted.Name == Auto:
-		return Verdict{}, refused("", "The event has no signature in a supported scheme.")
+		return Verdict{}, refused("", "The request does not include a supported signature header.")
 	case carried == "":
-		return Verdict{}, refused(wanted.Name, "The event has no signature, and the webhook requires "+wanted.Title+" signatures.")
+		return Verdict{}, refused(wanted.Name, "The request has no signature, and the webhook requires "+wanted.Title+" signatures.")
 	case wanted.Name != Auto && !wanted.carries(r.Header):
 		got, _ := Named(carried)
-		return Verdict{}, refused(wanted.Name, "The event is signed as "+got.Title+", and the webhook takes "+wanted.Title+" signatures alone.")
+		return Verdict{}, refused(wanted.Name, "The request uses "+got.Title+" signatures, but the webhook requires "+wanted.Title+".")
 	}
 	used := wanted
 	if wanted.Name == Auto {
@@ -236,8 +230,7 @@ func Verify(r Request, scheme string, secrets Secrets) (Verdict, error) {
 	return Verdict{Scheme: used.Name}, first
 }
 
-// Sets the headers a sender of the scheme sets for the body at the time, as icebath signs its tests and what it carries. false for a name
-// no scheme has, Auto signing as the generic scheme with a timestamp, which no one who saw the event can send again
+// Sign writes signature headers for body onto header using scheme (Auto defaults to Generic), returning false if scheme is unknown.
 func Sign(scheme string, header http.Header, body []byte, secret string, now time.Time) bool {
 	s, known := Named(scheme)
 	if !known {
@@ -253,8 +246,7 @@ func Sign(scheme string, header http.Header, body []byte, secret string, now tim
 	return true
 }
 
-// Lines a user follows to post to the address signed in the scheme: the exact headers and what each holds for a scheme a user writes a
-// sender of, where to give the secret for a service's own. None for Auto
+// Sender returns setup or signing instructions for posting to address with this scheme, or nil for Auto.
 func (s Scheme) Sender(address string) []string {
 	if s.lines == nil {
 		return nil
@@ -262,15 +254,14 @@ func (s Scheme) Sender(address string) []string {
 	return s.lines(address)
 }
 
-// Lower case hex of HMAC-SHA256 of the data keyed with the secret
+// hexHMAC computes the lowercase hex HMAC-SHA256 digest of data keyed by secret.
 func hexHMAC(secret string, data []byte) string {
 	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write(data)
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
-// Whether the header, after its prefix, holds the expected hex digest, compared in constant time as bytes so hex in either case is taken;
-// several digests split by commas or spaces may be given, as a sender signing with a new secret and the old one does
+// matches compares comma- or whitespace-separated signatures in header against expected in constant time.
 func matches(scheme, header, prefix, expected string) error {
 	want, _ := hex.DecodeString(expected)
 	for _, given := range strings.FieldsFunc(header, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' }) {
@@ -286,25 +277,24 @@ func matches(scheme, header, prefix, expected string) error {
 		}
 	}
 	if strings.TrimSpace(header) == "" {
-		return refused(scheme, "The event's signature is empty.")
+		return refused(scheme, "The signature header is empty.")
 	}
-	return refused(scheme, "The signature does not match the webhook's secret.")
+	return refused(scheme, "The signature does not match the webhook secret.")
 }
 
-// Whether a timestamp in whole seconds since 1970 lies within the window of now. The refusal when it does not
+// fresh validates that stamp is a Unix timestamp in seconds within Window of now.
 func fresh(scheme, stamp string, now time.Time) error {
 	seconds, err := strconv.ParseInt(strings.TrimSpace(stamp), 10, 64)
 	if err != nil {
-		return refused(scheme, "The event's timestamp, "+strconv.Quote(stamp)+", is not whole seconds since 1970.")
+		return refused(scheme, "The event timestamp "+strconv.Quote(stamp)+" is not a valid Unix timestamp in seconds.")
 	}
 	if d := now.Sub(time.Unix(seconds, 0)); d > Window || d < -Window {
-		return refused(scheme, "The event's timestamp is more than 5 minutes from now, so it counts as sent again by someone who saw it.")
+		return refused(scheme, "The event timestamp is more than 5 minutes from the current time and may be a replay.")
 	}
 	return nil
 }
 
-// The three headers of Svix, otherwise of Standard Webhooks where the event carries a webhook-signature, as alpha reads them. nil when it
-// carries neither
+// standardHeaders extracts the Svix or Standard Webhooks (id, timestamp, signature) headers, or returns nil if absent.
 func standardHeaders(h http.Header) []string {
 	svix := []string{h.Get("svix-id"), h.Get("svix-timestamp"), h.Get("svix-signature")}
 	if svix[0] != "" || svix[1] != "" || svix[2] != "" {
@@ -316,8 +306,7 @@ func standardHeaders(h http.Header) []string {
 	return nil
 }
 
-// The key of a Svix or Standard Webhooks secret: whsec_ and base64 decoded, otherwise the secret as it is. false for a whsec_ that decodes
-// to nothing but blanks
+// standardKey decodes a whsec_ base64 key or returns secret directly, returning false for empty or invalid base64 keys.
 func standardKey(secret string) ([]byte, bool) {
 	encoded, ok := strings.CutPrefix(secret, "whsec_")
 	if !ok {
@@ -330,18 +319,18 @@ func standardKey(secret string) ([]byte, bool) {
 	return decoded, true
 }
 
-// Base64 HMAC-SHA256 of the id, the timestamp and the body joined by full stops, matched against any v1 entry of the signature header
+// standardCheck verifies a Svix or Standard Webhooks signature over "<id>.<timestamp>.<body>".
 func standardCheck(r Request, secret string) error {
 	headers := standardHeaders(r.Header)
 	if len(headers) < 3 || headers[0] == "" || headers[1] == "" || headers[2] == "" {
-		return refused(Standard, "The event carries some of the id, timestamp and signature of Svix or Standard Webhooks, not all three.")
+		return refused(Standard, "The request includes partial Svix or Standard Webhooks headers (id, timestamp, and signature are all required).")
 	}
 	if err := fresh(Standard, headers[1], r.Now); err != nil {
 		return err
 	}
 	key, ok := standardKey(secret)
 	if !ok {
-		return refused(Standard, "The webhook's secret starts with whsec_ but is not a base64 key.")
+		return refused(Standard, "The webhook secret starts with whsec_ but is not valid base64.")
 	}
 	mac := hmac.New(sha256.New, key)
 	mac.Write([]byte(headers[0] + "." + headers[1] + "."))
@@ -352,7 +341,7 @@ func standardCheck(r Request, secret string) error {
 			return nil
 		}
 	}
-	return refused(Standard, "The signature does not match the webhook's secret.")
+	return refused(Standard, "The signature does not match the webhook secret.")
 }
 
 func standardSign(h http.Header, body []byte, secret string, now time.Time) {
@@ -366,12 +355,11 @@ func standardSign(h http.Header, body []byte, secret string, now time.Time) {
 	h.Set("webhook-signature", "v1,"+base64.StdEncoding.EncodeToString(mac.Sum(nil)))
 }
 
-// The generic signature with a timestamp: its timestamp within the window, and the hex HMAC of the timestamp, a full stop and the body
+// genericCheck verifies X-Webhook-Signature-V2 over "<timestamp>.<body>" and ensures the timestamp is within Window.
 func genericCheck(r Request, secret string) error {
 	stamp := r.Header.Get(TimestampHeader)
 	if strings.TrimSpace(stamp) == "" {
-		return refused(Generic, "The event has "+SignatureV2Header+" without "+TimestampHeader+", so it is refused rather than checked "+
-			"as a body-only signature.")
+		return refused(Generic, "The request includes "+SignatureV2Header+" without "+TimestampHeader+" and cannot be verified.")
 	}
 	if err := fresh(Generic, stamp, r.Now); err != nil {
 		return err
@@ -385,30 +373,29 @@ func genericSign(h http.Header, body []byte, secret string, now time.Time) {
 	h.Set(SignatureV2Header, hexHMAC(secret, append([]byte(stamp+"."), body...)))
 }
 
-// What a sender of the generic scheme with a timestamp does, line by line
+// genericLines returns custom-sender signing instructions for the timestamped generic scheme.
 func genericLines(address string) []string {
 	return []string{
 		"POST the event to " + address + " with the exact signed body.",
-		TimestampHeader + ": the time of sending in whole seconds since 1970-01-01 UTC, such as 1767225600.",
-		SignatureV2Header + ": the lower case hex of HMAC-SHA256 keyed with the webhook's secret over the timestamp, a full stop and the " +
-			"body: hex(hmac_sha256(secret, timestamp + \".\" + body)).",
-		"The event is refused when the timestamp is more than 5 minutes from the listener's clock, or the signature matches neither the " +
-			"secret nor, while a rotation overlaps, the one before it. Several signatures may go in the one header, split by commas.",
-		"From a shell: ts=$(date +%s) && sig=$(printf '%s.%s' \"$ts\" \"$body\" | openssl dgst -sha256 -hmac \"$secret\" -r | cut -d' ' -f1) && " +
+		TimestampHeader + ": Unix timestamp in integer seconds since 1970-01-01 UTC (for example, 1767225600).",
+		SignatureV2Header + ": lowercase hex HMAC-SHA256 over the timestamp, '.', and body: " +
+			"hex(hmac_sha256(secret, timestamp + \".\" + body)).",
+		"Requests are rejected if the timestamp differs from the server clock by more than 5 minutes, or if the signature matches neither " +
+			"the current secret nor an active previous secret during rotation. Multiple comma-separated signatures are supported.",
+		"Example: ts=$(date +%s) && sig=$(printf '%s.%s' \"$ts\" \"$body\" | openssl dgst -sha256 -hmac \"$secret\" -r | cut -d' ' -f1) && " +
 			"curl -X POST -H \"" + TimestampHeader + ": $ts\" -H \"" + SignatureV2Header + ": $sig\" -H 'Content-Type: application/json' " +
 			"--data-binary \"$body\" " + address,
 	}
 }
 
-// What a sender of the generic scheme of the body alone does, line by line
+// genericV1Lines returns custom-sender signing instructions for the body-only generic scheme.
 func genericV1Lines(address string) []string {
 	return []string{
 		"POST the event to " + address + " with the exact signed body.",
-		SignatureV1Header + ": the lower case hex HMAC-SHA256 over the body, keyed with the webhook's secret: hex(hmac_sha256(secret, " +
-			"body)).",
-		"It proves who sent the event, not when, so whoever saw one can send it again. Where the sender can add a timestamp, sign with " +
-			SignatureV2Header + " instead.",
-		"From a shell: sig=$(printf '%s' \"$body\" | openssl dgst -sha256 -hmac \"$secret\" -r | cut -d' ' -f1) && curl -X POST -H \"" +
+		SignatureV1Header + ": lowercase hex HMAC-SHA256 over the body using the webhook secret: hex(hmac_sha256(secret, body)).",
+		"This signs only the body without a timestamp, so captured requests can be replayed. Use " + SignatureV2Header + " when the " +
+			"sender can include a timestamp.",
+		"Example: sig=$(printf '%s' \"$body\" | openssl dgst -sha256 -hmac \"$secret\" -r | cut -d' ' -f1) && curl -X POST -H \"" +
 			SignatureV1Header + ": $sig\" -H 'Content-Type: application/json' --data-binary \"$body\" " + address,
 	}
 }

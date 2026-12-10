@@ -20,30 +20,30 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
-// File of OpenBot's database in its folder
+// OpenBot SQLite database filename.
 const database = "openbot.db"
 
-// Folders of an agent's workspace OpenBot lists skills in
+// Workspace skill subdirectories searched per OpenBot agent.
 var skillFolders = []string{".agents/skills", ".claude/skills", ".opencode/skills", ".gemini/skills", ".cursor/skills", ".cline/skills",
 	".clinerules/skills"}
 
-// Marker of a skill OpenBot ships itself, which stays with it
+// Marker file identifying built-in skills shipped with OpenBot.
 const managed = ".openbot-managed.json"
 
-// Longest the copy of the database waits for OpenBot writing it
+// Maximum duration to wait for SQLite backup copy while OpenBot writes to the database.
 const copyWait = 10 * time.Second
 
-// What OpenBot's database holds: its agents as bots, the MCP servers every agent shares, and the rows that did not read
+// held stores bots, shared MCP servers, and warnings extracted from the OpenBot database.
 type held struct {
 	bots     []migrate.Bot
 	servers  []migrate.Server
 	problems []string
 }
 
-// What a query gives of one row, by column
+// row represents one scanned SQL result row keyed by column name.
 type row map[string]any
 
-// Runs a query for its rows. None for a table or a column this OpenBot does not have
+// rows executes query and returns all rows, returning nil if the table or column does not exist.
 func rows(ctx context.Context, db *sql.DB, query string, args ...any) ([]row, error) {
 	found, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -80,7 +80,7 @@ func rows(ctx context.Context, db *sql.DB, query string, args ...any) ([]row, er
 	return out, found.Err()
 }
 
-// Reads a column as text
+// text returns a trimmed string representation of column.
 func (r row) text(column string) string {
 	switch v := r[column].(type) {
 	case string:
@@ -93,7 +93,7 @@ func (r row) text(column string) string {
 	return ""
 }
 
-// Decodes the JSON a column holds, nil for none or for text that is no JSON
+// json decodes the JSON value stored in column, returning nil if empty or invalid.
 func (r row) json(column string) any {
 	text := r.text(column)
 	if text == "" {
@@ -106,7 +106,7 @@ func (r row) json(column string) any {
 	return value
 }
 
-// Joins the pairs of names and values OpenBot keeps for the variables and headers of a server into one table
+// pairs converts a JSON array of {key, value} objects into a string map.
 func pairs(value any) map[string]string {
 	list, _ := value.([]any)
 	out := map[string]string{}
@@ -119,8 +119,7 @@ func pairs(value any) map[string]string {
 	return out
 }
 
-// Reads OpenBot's database from a private copy of it, so OpenBot writing it goes on and nothing of it changes: every agent with its
-// routines, memories and the skills of its workspace, and the MCP servers it turned on. Refused for a database of no OpenBot this knows
+// readDatabase copies openbot.db to a temporary file and reads agents, routines, memories, skills, and enabled MCP servers in read-only mode.
 func readDatabase(ctx context.Context, folder, home string) (held, error) {
 	scratch, err := os.MkdirTemp("", "icebath-openbot-")
 	if err != nil {
@@ -129,7 +128,7 @@ func readDatabase(ctx context.Context, folder, home string) (held, error) {
 	defer os.RemoveAll(scratch)
 	copied := filepath.Join(scratch, database)
 	if err := sqlitex.Copy(ctx, filepath.Join(folder, database), copied, copyWait); err != nil {
-		return held{}, fmt.Errorf("OpenBot's database could not be read: %w", err)
+		return held{}, fmt.Errorf("failed to read OpenBot database: %w", err)
 	}
 	uri, err := sqlitex.URI(copied, "mode=ro")
 	if err != nil {
@@ -143,7 +142,7 @@ func readDatabase(ctx context.Context, folder, home string) (held, error) {
 	var one int
 	if err := db.QueryRowContext(ctx, "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'projection_agents'").Scan(&one); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return held{}, errors.New("It holds no agents table, so it is no database of OpenBot, or one of a version icebath does not read yet.")
+			return held{}, errors.New("Missing projection_agents table; not a supported OpenBot database.")
 		}
 		return held{}, err
 	}
@@ -156,7 +155,7 @@ func readDatabase(ctx context.Context, folder, home string) (held, error) {
 		id := agent.text("agent_id")
 		settings, _ := agent.json("agent_json").(map[string]any)
 		if settings == nil {
-			out.problems = append(out.problems, "The settings of the agent "+migrate.Text(id)+" do not read, so it stays out.")
+			out.problems = append(out.problems, "Could not parse settings for agent "+migrate.Text(id)+"; skipping.")
 			continue
 		}
 		workspace := migrate.Text(settings["workspacePath"])
@@ -207,14 +206,14 @@ func readDatabase(ctx context.Context, folder, home string) (held, error) {
 			server.Env, server.Secrets = split(pairs(r.json("env_json")))
 		}
 		if server.URL == "" && server.Command == "" {
-			out.problems = append(out.problems, "The MCP server "+name+" has no command and no address, so it stays out.")
+			out.problems = append(out.problems, "MCP server "+name+" has neither a command nor a URL; skipping.")
 			continue
 		}
 		switch passed := r.json("env_passthrough_json").(type) {
 		case []any:
 			server.Passed = migrate.Texts(passed)
 		case map[string]any:
-			// In the order of their names, so each reading of the server sums up the same
+			// Sort keys so migration digests stay deterministic across runs.
 			server.Passed = slices.Sorted(maps.Keys(passed))
 		}
 		out.servers = append(out.servers, server)
@@ -222,7 +221,7 @@ func readDatabase(ctx context.Context, folder, home string) (held, error) {
 	return out, nil
 }
 
-// Values of a table split into those that hold no secret and those whose names say they hold one
+// split partitions values into plain and secret maps based on key naming.
 func split(values map[string]string) (plain, secret map[string]string) {
 	plain, secret = map[string]string{}, map[string]string{}
 	for name, value := range values {
@@ -235,8 +234,7 @@ func split(values map[string]string) (plain, secret map[string]string) {
 	return plain, secret
 }
 
-// Reads a routine of OpenBot as the routines of every program of bots are read: on its schedule when one fits a scheduled job, an interval
-// in UTC as its anchor is, on an event otherwise with what its schedule said
+// routine converts an OpenBot routine row into a migrate.Routine, normalizing interval schedules to UTC.
 func routine(r row) migrate.Routine {
 	out := migrate.Routine{Name: r.text("name"), Instruction: r.text("instruction"), Zone: r.text("timezone")}
 	if out.Name == "" {
@@ -262,11 +260,11 @@ func routine(r row) migrate.Routine {
 		out.Trigger, out.Details = "other", "OpenBot schedule "+string(text)
 		return out
 	}
-	out.Trigger, out.Details = "other", "No schedule: run by hand, a script or a webhook in OpenBot"
+	out.Trigger, out.Details = "other", "No schedule (triggered manually, by script, or by webhook in OpenBot)"
 	return out
 }
 
-// The agent's own skill folders of its workspace, one a name, those OpenBot ships left with it
+// skills discovers custom skill folders in workspace, skipping OpenBot-managed skills.
 func skills(workspace string) []migrate.BotSkill {
 	var out []migrate.BotSkill
 	seen := map[string]bool{}

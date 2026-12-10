@@ -7,10 +7,10 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
 )
 
-// What every explanation of a reply that ended with no answer starts with
+// noReply prefixes explanations appended when a turn ends without an answer.
 const noReply = "⚠ No reply: "
 
-// The explanation of each exit, matched whole, by the model the reply was asked of
+// Exact-match exit explainers keyed by turn exit reason.
 var explained = map[string]func(model string) string{
 	ExitEmpty: func(model string) string {
 		return model + " did not produce a reply this time, even after retries. Send “continue” to try again, or pick another model with /model."
@@ -19,7 +19,7 @@ var explained = map[string]func(model string) string{
 		return "the provider did not answer after every retry. Send /retry, or pick another model with /model."
 	},
 	ExitPartial: func(string) string {
-		return "the stream stopped early and only part of the reply was recovered. Send “continue” to go on from where it stopped."
+		return "the stream stopped early and only part of the reply was recovered. Send “continue” to resume from where it stopped."
 	},
 	ExitPrior: func(string) string {
 		return "no new content was written in this reply, so what was recovered from before is shown. Send “continue” to try again."
@@ -44,7 +44,7 @@ var explained = map[string]func(model string) string{
 	},
 }
 
-// The explanation of each exit that ends in a detail of its own, matched by its start
+// Prefix-matched exit explainers for exits with trailing details.
 var prefixed = []struct {
 	prefix string
 	words  string
@@ -56,43 +56,41 @@ var prefixed = []struct {
 		"send “continue” to try again."},
 }
 
-// The explanation of a session that could not be saved, by what the store says went wrong
+// Persistence failure explanations keyed by storage fault cause.
 var unsaved = map[fault.Cause]string{
 	fault.CauseCompression: "the reply stopped because another icebath process was summarizing this session. Your message should " +
 		"already be saved, so send it again once the summary is done.",
-	fault.CauseCompressionClosed: "the reply stopped because a summary moved this session to a new one, and its continuation could not " +
-		"be taken over. Storage is healthy: open the session again so it picks up the new one, then send your message again.",
+	fault.CauseCompressionClosed: "the reply stopped because a summary moved this session to a new session, and its continuation could not " +
+		"be taken over. Storage is healthy: open the session again so it picks up the new session, then send your message again.",
 	fault.CauseTurnLease: "the reply stopped because another icebath process took over this session. Your reply was not saved: wait for " +
 		"that process to finish, then send your message again.",
-	fault.CauseRowMissing: "this session was deleted from storage while it was open, and icebath could not make it again, so this " +
+	fault.CauseRowMissing: "this session was deleted from storage while it was open, and icebath could not recreate it, so this " +
 		"message was not saved. Send your message again, and if it keeps failing, run /doctor.",
 	fault.CauseLocked: "the reply stopped because the session database was busy with another icebath process. Your message should " +
 		"already be saved, so send it again in a moment.",
-	fault.CauseReplaced: "the session database file was replaced while icebath was running, so this message was not saved. The messages " +
-		"icebath could not save are kept in the file it named when it stopped saving. Restart icebath so it opens the file that is there " +
-		"now, run /doctor, then send your message once more.",
-	fault.CauseDeletedWAL: "another icebath process still holds an old copy of the session database's write-ahead log, so icebath stopped " +
-		"writing to keep the file safe and this message was not saved. Nothing is lost: the messages icebath could not save are kept in " +
-		"the file it named when it stopped saving. Quit every icebath process of this profile and run /doctor, then start icebath again " +
-		"and send your message once more. Do not delete any database file while they run.",
+	fault.CauseReplaced: "the session database file was replaced while icebath was running, so this message was not saved. Unsaved " +
+		"messages were written to the recovery file reported when saving stopped. Restart icebath to open the current file, run /doctor, " +
+		"and send your message again.",
+	fault.CauseDeletedWAL: "another icebath process still references an old copy of the session database's write-ahead log, so icebath stopped " +
+		"writing to protect the file and this message was not saved. Unsaved messages were written to the recovery file reported when saving " +
+		"stopped. Quit all icebath processes for this profile, run /doctor, then restart icebath and send your message again. Do not delete " +
+		"any database files while processes are running.",
 	fault.CauseCorrupt: "the reply stopped because the session database reported damage, and the session would be lost at the next " +
 		"start. Freeing disk space will not help. Repair the database in /storage, or restore a backup in /backups, then send your " +
 		"message again.",
-	fault.CauseIndex: "the reply stopped because the session search index is damaged and could not be set aside, so this message was " +
+	fault.CauseIndex: "the reply stopped because the session search index is damaged and could not be quarantined, so this message was " +
 		"not saved. The messages themselves are intact, so do not restore a backup. Rebuild the index with Repair in /storage, or " +
 		"restart icebath, which rebuilds it when it opens the store, then send your message again.",
 	fault.CauseDisk: "icebath couldn't save this session to disk, so it stopped rather than lose your messages. The disk is probably full: " +
-		"free some space, or fix the permissions of the icebath data folder, then send your message again.",
+		"free some space, or fix permissions on the icebath data folder, then send your message again.",
 }
 
-// What a session that could not be saved is explained with when the store names no cause it has words for
-const unsavedDefault = "icebath couldn't save this session, so it stopped rather than lose your messages. The drive may be out of room, " +
-	"or another icebath process may hold the database. Close other icebath windows and run /doctor to check storage, then send your " +
+// Default persistence failure explanation when no specific fault cause is known.
+const unsavedDefault = "icebath couldn't save this session, so it stopped rather than lose your messages. The drive may be out of space, " +
+	"or another icebath process may lock the database. Close other icebath windows and run /doctor to check storage, then send your " +
 	"message again."
 
-// Explain returns the explanation added to a reply that ended with no answer, by the turn's exit, the store's cause for an exit of a
-// session that could not be saved, and the model the reply was asked of. Empty for a reply that ended well and for an exit that tells
-// its own words, such as a guardrail's halt
+// Explain returns an explanatory note for an incomplete or failed turn, or "" for normal text responses or self-explanatory exits.
 func Explain(exit string, cause fault.Cause, model string) string {
 	exit = strings.TrimSpace(exit)
 	if exit == "" || strings.HasPrefix(exit, "text_response") {
@@ -113,9 +111,7 @@ func Explain(exit string, cause fault.Cause, model string) string {
 	return ""
 }
 
-// Told returns the words of a turn that its own exit failed with no error to tell, for every reader of its end alike: the explanation of
-// the exit for the model the turn asked, otherwise the words of the code its card carries with the provider's label, otherwise the words of
-// a failure of icebath's own
+// Told returns the fallback error message for a turn that failed by exit reason without a recorded error.
 func Told(exit, code, label, model string) string {
 	if words := strings.TrimSpace(Explain(exit, fault.CauseUnknown, model)); words != "" {
 		return words

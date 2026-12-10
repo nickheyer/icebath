@@ -4,10 +4,10 @@ package native
 
 import "github.com/ebitengine/purego"
 
-// Whether this build can load shared libraries
+// Supported reports whether this build can load shared libraries.
 const Supported = true
 
-// Library opened with every symbol bound at once, its symbols visible to libraries loaded later when global
+// Open loads a shared library immediately, optionally exporting symbols globally.
 func Open(name string, global bool) (*Library, error) {
 	if name == "" {
 		return nil, &LoadError{Err: ErrNotFound}
@@ -34,7 +34,7 @@ func (l *Library) Symbol(name string) (uintptr, error) {
 	return addr, nil
 }
 
-// Address of a symbol in any library already loaded into the process
+// Lookup returns the address of a symbol in any already-loaded library.
 func Lookup(name string) (uintptr, error) {
 	addr, err := purego.Dlsym(purego.RTLD_DEFAULT, name)
 	if err != nil {

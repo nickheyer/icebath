@@ -11,7 +11,7 @@ func Register(host *backup.Backup) {
 	host.Register(kept{})
 }
 
-// The record of the trees sessions of the profile work in, and the untracked files of trees pruned, kept to bring back
+// Keeps returns the profile worktree state and pruned untracked archives to back up.
 func (kept) Keeps(*config.Config) []backup.Kept {
 	return []backup.Kept{
 		{Path: "worktrees.json", Kind: backup.State, Title: "Worktrees"},

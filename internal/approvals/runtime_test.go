@@ -12,8 +12,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
-// A program icebath runs from, laid out under a folder of the test as upstream's fake_runtime lays out a venv: <tmp>/install/venv/bin/icebath.
-// The walk guards it in place of the test binary until the test ends
+// Creates a fake icebath runtime layout (<tmp>/install/venv/bin/icebath) and redirects program to it for the test.
 type install struct {
 	tmp, root, venv, exe string
 }
@@ -39,7 +38,7 @@ func installed(t *testing.T) install {
 	return in
 }
 
-// A folder of the install's folder made for the test
+// Helper to create a test subdirectory under install root.
 func (in install) dir(t *testing.T, parts ...string) string {
 	t.Helper()
 	dir := filepath.Join(append([]string{in.tmp}, parts...)...)
@@ -49,7 +48,7 @@ func (in install) dir(t *testing.T, parts ...string) string {
 	return dir
 }
 
-// Settings of a profile with nothing set, with the home of the user given, and nothing else of the environment that moves a cd
+// Create a minimal default config anchored at the test home directory without extra env variables affecting cd.
 func walking(t *testing.T, home string) *config.Config {
 	t.Helper()
 	t.Setenv("HOME", home)
@@ -59,24 +58,23 @@ func walking(t *testing.T, home string) *config.Config {
 	return cfg
 }
 
-// The command is refused as a delete of the program, started in the folder given
+// Verifies command triggers a runtimeTarget deletion refusal from cwd.
 func hits(t *testing.T, cfg *config.Config, command, cwd string) {
 	t.Helper()
 	if got := deletesRuntime(cfg, command, cwd); got != runtimeTarget {
-		t.Errorf("%q started in %q deletes %q, want the program", command, cwd, got)
+		t.Errorf("deletesRuntime(%q, %q) = %q, want runtimeTarget", command, cwd, got)
 	}
 }
 
-// The command deletes nothing of the program, started in the folder given
+// Verifies command does not target the runtime binary from cwd.
 func misses(t *testing.T, cfg *config.Config, command, cwd string) {
 	t.Helper()
 	if got := deletesRuntime(cfg, command, cwd); got != "" {
-		t.Errorf("%q started in %q deletes %q, want nothing", command, cwd, got)
+		t.Errorf("deletesRuntime(%q, %q) = %q, want empty", command, cwd, got)
 	}
 }
 
-// Every spelling of a delete names the program, its folder or a folder holding it, and a delete of anything else, or a command that
-// deletes nothing, is no hit (upstream tests/agent/test_runtime_self_protection.py)
+// Verifies runtime deletion checks catch matching paths and ancestors while allowing unrelated targets.
 func TestDeletesOfTheProgramAreFoundInEverySpelling(t *testing.T) {
 	in := installed(t)
 	cfg := walking(t, in.dir(t, "home"))
@@ -129,8 +127,7 @@ func TestDeletesOfTheProgramAreFoundInEverySpelling(t *testing.T) {
 	}
 }
 
-// A path through a link that leads into the program's folder is its folder, both as the word of a delete and as the folder the command
-// starts in
+// Symlinks resolving into the program directory match both as deletion targets and working directories.
 func TestALinkIntoTheProgramIsFollowed(t *testing.T) {
 	in := installed(t)
 	cfg := walking(t, in.dir(t, "home"))
@@ -146,7 +143,7 @@ func TestALinkIntoTheProgramIsFollowed(t *testing.T) {
 	misses(t, cfg, "rm -rf venv", in.tmp)
 }
 
-// The folder the command starts in is where its relative words are read from, the process's own folder only when none is given
+// Relative operands resolve against the given starting cwd, defaulting to the process directory when empty.
 func TestARelativeDeleteIsReadFromTheFolderTheCommandStartsIn(t *testing.T) {
 	in := installed(t)
 	cfg := walking(t, in.dir(t, "home"))
@@ -160,16 +157,16 @@ func TestARelativeDeleteIsReadFromTheFolderTheCommandStartsIn(t *testing.T) {
 	hits(t, cfg, "find . -name '*.pyc' -delete", in.root)
 	misses(t, cfg, "rm -rf venv", elsewhere)
 	misses(t, cfg, "rm -rf venv", "")
-	// A folder given relative is read from the process's own
+	// Resolve relative starting folder against process cwd.
 	t.Chdir(in.tmp)
 	hits(t, cfg, "rm -rf venv", "install")
 	misses(t, cfg, "rm -rf venv", "elsewhere")
-	// With no folder given the process's own is where the shell starts
+	// Default empty cwd to process directory.
 	t.Chdir(in.root)
 	hits(t, cfg, "rm -rf venv", "")
 }
 
-// A relative target after a cd is read from the folder the cd went to (upstream #143691)
+// Resolve relative deletion targets after cd moves to another directory.
 func TestARelativeDeleteAfterACdIsReadFromThatFolder(t *testing.T) {
 	in := installed(t)
 	cfg := walking(t, in.dir(t, "home"))
@@ -182,7 +179,7 @@ func TestARelativeDeleteAfterACdIsReadFromThatFolder(t *testing.T) {
 	hits(t, cfg, "cd "+in.root+" && rm -rf venv", "")
 	hits(t, cfg, "cd "+in.root+"; rm -rf ./venv/bin", "")
 	hits(t, cfg, "cd "+in.root+" && find . -name '*.pyc' -delete", "")
-	// No cd at all: the relative target is read from the process's folder
+	// Without cd, relative targets resolve from the process directory.
 	hits(t, cfg, "rm -rf install", "")
 }
 
@@ -196,7 +193,7 @@ func TestACdFollowsTheHomeAndChainedCommands(t *testing.T) {
 	hits(t, cfg, "cd "+in.tmp+"; cd install && rm -rf venv", "")
 }
 
-// A cd only the shell can resolve keeps the folder it started in
+// Unresolvable cd destinations preserve the starting working directory.
 func TestACdOnlyTheShellCanResolveKeepsTheFolderBefore(t *testing.T) {
 	in := installed(t)
 	cfg := walking(t, in.dir(t, "home"))
@@ -206,8 +203,7 @@ func TestACdOnlyTheShellCanResolveKeepsTheFolderBefore(t *testing.T) {
 	hits(t, cfg, "popd && rm -rf install", "")
 }
 
-// A quoted or escaped ~ names a folder called ~, ~+ is the folder itself, cd "" stays, a bare pushd or pushd +N or -N rotates the stack,
-// pushd -n never moves, a glob is the shell's, a ; inside quotes is no separator, and cd -- -L names a folder
+// Handle literal ~, ~+, empty cd, pushd rotations/-n, globs, quoted semicolons, and cd -- -L.
 func TestACdOrPushdThatDoesNotGoHomeKeepsTheFolder(t *testing.T) {
 	in := installed(t)
 	cfg := walking(t, in.tmp)
@@ -223,7 +219,7 @@ func TestACdOrPushdThatDoesNotGoHomeKeepsTheFolder(t *testing.T) {
 	}
 }
 
-// cd -P enters the target of a link, so a later cd .. may come back to the program's folder
+// Resolve physical directory after cd -P through symlinks so subsequent cd .. reaches the program folder.
 func TestCdPhysicalKeepsTheOldFolder(t *testing.T) {
 	in := installed(t)
 	cfg := walking(t, in.dir(t, "home"))
@@ -237,7 +233,7 @@ func TestCdPhysicalKeepsTheOldFolder(t *testing.T) {
 	}
 }
 
-// Each cd into a missing folder fails and leaves the shell where it was, however many of them: the program's folder is never pushed out
+// Failed cd into missing directories leaves cwd unchanged without displacing tracked program paths.
 func TestCdsIntoMissingFoldersKeepTheFolderTheShellReached(t *testing.T) {
 	in := installed(t)
 	cfg := walking(t, in.dir(t, "home"))
@@ -251,7 +247,7 @@ func TestCdsIntoMissingFoldersKeepTheFolderTheShellReached(t *testing.T) {
 	}
 }
 
-// A HOME the command sets makes a bare cd and cd ~ unknowable, and a cd home with HOME untouched goes to the user's home
+// Updating HOME makes bare cd and cd ~ targets unknown unless HOME remains unchanged.
 func TestAReassignedHomeMakesABareCdUnknowable(t *testing.T) {
 	in := installed(t)
 	elsewhere := in.dir(t, "elsewhere")
@@ -271,12 +267,11 @@ func TestACdDoesNotHideAnAbsoluteOrHomeTarget(t *testing.T) {
 	hits(t, cfg, "cd "+elsewhere+" && rm -rf $HOME/install/venv", "")
 	hits(t, cfg, "cd "+elsewhere+" && rm -rf ${HOME}/install/venv", "")
 	hits(t, cfg, "cd "+elsewhere+" && rm -rf ~/install/venv", "")
-	// A variable the command sets is put in as the shell puts it in
+	// Track inline variable assignments across subsequent path expansions.
 	hits(t, cfg, "cd "+elsewhere+"; DIR=install/venv; rm -rf ~/$DIR", "")
 }
 
-// || runs the delete only when the cd failed, a cd in a pipeline runs in a subshell, and after ; a cd into a missing folder leaves the
-// shell where it was. A cd that surely moved the shell clears the relative target
+// Execute || fallback only if cd fails, isolate pipeline subshells, keep cwd on missing cd after ;, and narrow relative paths on definite cd.
 func TestACdThatMayNotMoveTheShellKeepsTheOldFolder(t *testing.T) {
 	in := installed(t)
 	cfg := walking(t, in.dir(t, "home"))
@@ -287,11 +282,11 @@ func TestACdThatMayNotMoveTheShellKeepsTheOldFolder(t *testing.T) {
 	hits(t, cfg, "cd "+filepath.Join(in.tmp, "missing")+"; rm -rf venv", "")
 	misses(t, cfg, "cd "+elsewhere+"; rm -rf venv", "")
 	misses(t, cfg, "cd "+elsewhere+" && rm -rf venv", "")
-	// A cd that fails here may succeed in the shell's own folder
+	// Local cd failures may still succeed in the shell's actual environment.
 	hits(t, cfg, "cd "+filepath.Join(in.tmp, "missing")+" && rm -rf venv", "")
 }
 
-// A failing cd skips the rest of its && chain, and a later ;, || or newline command runs where the shell was before the chain
+// Failed cd aborts the && chain while subsequent ;, ||, or newline segments revert to pre-chain cwd.
 func TestAFailedAndChainDoesNotCarryItsCdPastTheList(t *testing.T) {
 	in := installed(t)
 	cfg := walking(t, in.dir(t, "home"))
@@ -300,11 +295,11 @@ func TestAFailedAndChainDoesNotCarryItsCdPastTheList(t *testing.T) {
 	hits(t, cfg, "cd "+missing+" && echo ok; rm -rf venv", "")
 	hits(t, cfg, "cd "+missing+" && true || rm -rf venv", "")
 	hits(t, cfg, "cd "+missing+" && true\nrm -rf venv", "")
-	// After a || the cd itself may be skipped while the delete still runs
+	// Preceding || may short-circuit cd while still running the following command.
 	hits(t, cfg, "true || cd "+in.dir(t, "elsewhere")+" && rm -rf venv", "")
 }
 
-// sudo cd, env cd, /usr/bin/cd, CD outside windows, a cd in a pipeline and cd with two operands never move the shell
+// Wrapper commands, external cd paths, non-Windows uppercase CD, pipelines, and multi-operand cd never move the shell cwd.
 func TestOnlyTheShellsOwnCdMovesIt(t *testing.T) {
 	in := installed(t)
 	cfg := walking(t, in.dir(t, "home"))
@@ -320,7 +315,7 @@ func TestOnlyTheShellsOwnCdMovesIt(t *testing.T) {
 	hits(t, cfg, "cd "+elsewhere+" "+in.tmp+"; rm -rf venv", "")
 }
 
-// A pipeline continued on the next line keeps its cd in a subshell, and a comment hides the separators around a cd
+// Multiline pipelines keep cd in a subshell; comments mask separators following cd.
 func TestAPipelineContinuedOnTheNextLineKeepsItsCdInASubshell(t *testing.T) {
 	in := installed(t)
 	cfg := walking(t, in.dir(t, "home"))
@@ -332,7 +327,7 @@ func TestAPipelineContinuedOnTheNextLineKeepsItsCdInASubshell(t *testing.T) {
 	hits(t, cfg, "# note; cd "+elsewhere+"\nrm -rf venv", "")
 }
 
-// After a cd the walk follows, a later change of folder it cannot follow brings back the folder only the shell knows
+// Unknown directory transitions after a known cd restore the fallback unknown-cwd state.
 func TestACdTheWalkDoesNotFollowBringsBackTheProcessFolder(t *testing.T) {
 	in := installed(t)
 	cfg := walking(t, in.dir(t, "home"))
@@ -344,7 +339,7 @@ func TestACdTheWalkDoesNotFollowBringsBackTheProcessFolder(t *testing.T) {
 	}
 }
 
-// A folder an earlier command may have removed or made is no surer a place to stand
+// Directories previously created or deleted in the command become uncertain walk locations.
 func TestACdTargetRemovedEarlierDoesNotCount(t *testing.T) {
 	in := installed(t)
 	cfg := walking(t, in.dir(t, "home"))
@@ -354,7 +349,7 @@ func TestACdTargetRemovedEarlierDoesNotCount(t *testing.T) {
 	hits(t, cfg, "mkdir -p "+elsewhere+"; cd "+elsewhere+"; rm -rf venv", "")
 }
 
-// With CDPATH set, a relative cd may enter a folder found along it
+// Resolve relative cd targets along configured CDPATH entries.
 func TestCdpathMakesARelativeCdUnknowable(t *testing.T) {
 	in := installed(t)
 	cfg := walking(t, in.dir(t, "home"))
@@ -364,8 +359,7 @@ func TestCdpathMakesARelativeCdUnknowable(t *testing.T) {
 	hits(t, cfg, "cd install && rm -rf venv", "")
 }
 
-// Forty cds into missing folders are read in linear time: the folders the walk keeps never pass maxCwds, however many cds there are, so
-// each command is read from a bounded set of folders
+// Cap tracked working directories at maxCwds so repeated failed cd chains evaluate in linear time.
 func TestManyCdsIntoMissingFoldersStayLinear(t *testing.T) {
 	in := installed(t)
 	cfg := walking(t, in.dir(t, "home"))
@@ -384,14 +378,13 @@ func TestManyCdsIntoMissingFoldersStayLinear(t *testing.T) {
 			moved, certain := w.after(directoryChange(words, strings.Join(words, " "), true, getenv))
 			w.step(moved, certain, joiner)
 			if len(w.cwds) > maxCwds || len(w.seen) > maxCwds {
-				t.Fatalf("after %d cds joined by %q the walk keeps %d and %d folders", i+1, joiner, len(w.cwds), len(w.seen))
+				t.Fatalf("after %d cds joined by %q, tracked state has %d cwds and %d seen entries", i+1, joiner, len(w.cwds), len(w.seen))
 			}
 		}
 	}
 }
 
-// The terminal session's folder is not the process's, so a cd the walk thinks fails may succeed there: the absolute target after it is
-// still read
+// Verify absolute targets stay checked even when an unfollowed cd fails locally.
 func TestACdTheWalkThinksFailsStillChecksAnAbsoluteTarget(t *testing.T) {
 	in := installed(t)
 	cfg := walking(t, in.dir(t, "home"))
@@ -408,7 +401,7 @@ func TestACdTheWalkThinksFailsStillChecksAnAbsoluteTarget(t *testing.T) {
 	hits(t, cfg, "cd -L "+filepath.Join(in.tmp, "link", "..", "safe")+" && rm -rf "+in.venv, "")
 }
 
-// An assignment alone succeeds, so a || after it skips the cd and the delete is read from the folder before it
+// Assignment-only commands succeed, so trailing || skips the following cd and evaluates from the prior cwd.
 func TestABareAssignmentKeepsTheOrThatFollowsIt(t *testing.T) {
 	in := installed(t)
 	cfg := walking(t, in.dir(t, "home"))
@@ -420,8 +413,7 @@ func TestABareAssignmentKeepsTheOrThatFollowsIt(t *testing.T) {
 	}
 }
 
-// The floor refuses a delete of the program read from the folder the command starts in whatever the mode, yolo and Mode Never among
-// them, and the dry run says so. An isolated backend, which cannot reach the program, runs it
+// Verify hardline self-deletion blocks apply in every mode (including yolo and off) except isolated sandboxes.
 func TestTheFloorRefusesADeleteOfTheProgramUnderEveryMode(t *testing.T) {
 	in := installed(t)
 	t.Setenv("HOME", in.dir(t, "home"))
@@ -431,8 +423,8 @@ func TestTheFloorRefusesADeleteOfTheProgramUnderEveryMode(t *testing.T) {
 		a, cfg := gateProfile(t, text)
 		a.SetYolo("yolo", true)
 		for _, session := range []string{"yolo", "plain"} {
-			c := Context{Session: session, Config: cfg, Answer: func(string, string) string { t.Fatal("a person was asked"); return Deny }}
-			// The folder as the terminal gives it, and relative to the process's own
+			c := Context{Session: session, Config: cfg, Answer: func(string, string) string { t.Fatal("unexpected user prompt"); return Deny }}
+			// Check both absolute and process-relative starting directories.
 			for _, cwd := range []string{in.root, filepath.Join("..", "install")} {
 				v := a.Command(ctx, c, "rm -rf venv", cwd, false)
 				refusedWith(t, v, "hardline", "BLOCKED (hardline): recursive/any delete targeting "+runtimeTarget)
@@ -441,7 +433,7 @@ func TestTheFloorRefusesADeleteOfTheProgramUnderEveryMode(t *testing.T) {
 			ran(t, a.Command(ctx, c, "rm -rf venv", in.root, true), "rm -rf venv on an isolated backend")
 		}
 		if e := a.Evaluate(cfg, "yolo", "rm -rf "+in.venv, "local", false); e.Verdict != Hardline || e.Rule != "deletes "+runtimeTarget {
-			t.Fatalf("the dry run of a delete of the program says %s %q", e.Verdict, e.Rule)
+			t.Fatalf("Evaluate(yolo self-delete) = (%s, %q)", e.Verdict, e.Rule)
 		}
 	}
 }

@@ -9,7 +9,7 @@ import (
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 )
 
-// What of access LINE has: groups, names people call the account by, and ids LINE gives each person per account
+// Access control shape for LINE groups, mentions, and user IDs.
 var Shape = access.Shape{Env: "LINE", Groups: true, Mentions: true, ID: "a LINE user ID starting with U"}
 
 func Register(cfg *config.Config) {

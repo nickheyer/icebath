@@ -11,8 +11,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// TestSanitize checks the cleaning every search route reads: the special characters, the percent rule, stars, operators at the ends,
-// joined words and kept phrases, with the cases upstream's sanitizer tests pin
+// TestSanitize verifies special character stripping, wildcard normalization, operator trimming, compound quoting, and phrase preservation.
 func TestSanitize(t *testing.T) {
 	for _, c := range []struct{ query, want string }{
 		{"hello world", "hello world"},
@@ -64,7 +63,7 @@ func TestSanitize(t *testing.T) {
 	}
 }
 
-// TestSanitizeCutsAtTheQueryLimit checks that only the first MaxSearchQuery characters are read, counted as characters and not bytes
+// TestSanitizeCutsAtTheQueryLimit verifies Sanitize truncates at MaxSearchQuery runes rather than bytes.
 func TestSanitizeCutsAtTheQueryLimit(t *testing.T) {
 	got := Sanitize(strings.Repeat("é", MaxSearchQuery+500))
 	if n := utf8.RuneCountInString(got); n != MaxSearchQuery {
@@ -72,8 +71,7 @@ func TestSanitizeCutsAtTheQueryLimit(t *testing.T) {
 	}
 }
 
-// TestAnyTerm checks the any term retry with upstream's vectors: implicit AND and explicit AND become OR, a quoted phrase is one unit, and
-// one unit or an explicit OR or NOT gives no retry
+// TestAnyTerm verifies implicit/explicit AND expansion to OR and rejection of single-unit or OR/NOT queries.
 func TestAnyTerm(t *testing.T) {
 	for _, c := range []struct {
 		query, want string
@@ -97,8 +95,7 @@ func TestAnyTerm(t *testing.T) {
 	}
 }
 
-// TestQueryTokens checks that a quoted phrase with text between its quotes is one token, that any other run up to whitespace is one
-// token, and that Unicode whitespace splits tokens
+// TestQueryTokens verifies quoted phrase, whitespace, and Unicode separator tokenization.
 func TestQueryTokens(t *testing.T) {
 	for _, c := range []struct {
 		query string
@@ -118,7 +115,7 @@ func TestQueryTokens(t *testing.T) {
 	}
 }
 
-// TestIsCJK checks the CJK ranges at their ends and outside them
+// TestIsCJK verifies CJK Unicode range boundaries.
 func TestIsCJK(t *testing.T) {
 	for _, r := range []rune{'中', 0x4E00, 0x9FFF, 0x3400, 0x20000, 0x2A6DF, 0x3000, 'あ', 'ア', '가', 0xD7AF} {
 		if !IsCJK(r) {
@@ -132,8 +129,7 @@ func TestIsCJK(t *testing.T) {
 	}
 }
 
-// TestSearchProjection checks that the named fields come back in hit order without repeats, that no names keep every field, and that an
-// unknown name refuses the request with invalid_params listing the unknown names in order
+// TestSearchProjection verifies field ordering, deduplication, and invalid_params errors for unknown fields.
 func TestSearchProjection(t *testing.T) {
 	if got, err := SearchProjection(nil); got != nil || err != nil {
 		t.Fatalf("SearchProjection(nil) = %q, %v", got, err)
@@ -152,11 +148,11 @@ func TestSearchProjection(t *testing.T) {
 		t.Fatalf("SearchProjection with unknown names = %v, %+v", err, refusal)
 	}
 	if !errors.Is(err, fault.ErrRefusal) {
-		t.Fatalf("the refusal %v is not a fault.ErrRefusal", err)
+		t.Fatalf("error %v is not a fault.ErrRefusal", err)
 	}
 }
 
-// TestSearchContext checks that named fields decide whether context is read, and the context switch decides otherwise
+// TestSearchContext verifies context loading is controlled by Fields when non-empty and Context otherwise.
 func TestSearchContext(t *testing.T) {
 	for _, c := range []struct {
 		request *sessionsv1.SearchRequest
@@ -174,7 +170,7 @@ func TestSearchContext(t *testing.T) {
 	}
 }
 
-// TestSearchPage checks the default limit, every hit for a negative limit or the unlimited switch, and a negative offset read as zero
+// TestSearchPage verifies default limit, unlimited/negative limit handling, and negative offset clamping.
 func TestSearchPage(t *testing.T) {
 	for _, c := range []struct {
 		request       *sessionsv1.SearchRequest
@@ -192,19 +188,18 @@ func TestSearchPage(t *testing.T) {
 	}
 }
 
-// TestNeighbour checks that a context row keeps its role and the first NeighbourChars characters of its text
+// TestNeighbour verifies role preservation and NeighbourChars truncation.
 func TestNeighbour(t *testing.T) {
 	row := Neighbour(sessionsv1.Role_ROLE_TOOL, strings.Repeat("é", NeighbourChars+50))
 	if row.GetRole() != sessionsv1.Role_ROLE_TOOL || utf8.RuneCountInString(row.GetText()) != NeighbourChars {
-		t.Fatalf("Neighbour gave role %v and %d characters", row.GetRole(), utf8.RuneCountInString(row.GetText()))
+		t.Fatalf("Neighbour returned role %v and %d chars", row.GetRole(), utf8.RuneCountInString(row.GetText()))
 	}
 	if short := Neighbour(sessionsv1.Role_ROLE_USER, "hi"); short.GetText() != "hi" {
-		t.Fatalf("Neighbour cut a short text to %q", short.GetText())
+		t.Fatalf("Neighbour truncated short text to %q", short.GetText())
 	}
 }
 
-// TestRebuildProgress checks that no positive total means no pending rebuild, that indexed is kept as read, and that the percent is
-// truncated toward zero and 100 at most
+// TestRebuildProgress verifies nil return for non-positive totals and percentage truncation capped at 100.
 func TestRebuildProgress(t *testing.T) {
 	for _, total := range []int64{0, -1} {
 		if got := RebuildProgress(5, total); got != nil {

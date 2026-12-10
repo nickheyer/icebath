@@ -1,6 +1,4 @@
-// Package known reads the sets a form's list field picks items from.
-// Those are an installation's toolsets, skills, providers and profiles.
-// A set that can't be read gives an empty list, and the field takes typed items.
+// Package known fetches sanitized choice lists (toolsets, skills, providers, profiles) for UI form fields.
 package known
 
 import (
@@ -20,19 +18,17 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 )
 
-// words returns what a service said about an item, safe for any card to draw: without escape sequences, control characters,
-// bidirectional controls and Unicode TAG characters. An item's value is never changed, since it is what the form sends back.
+// words strips terminal escape sequences, control chars, bidi overrides, and Unicode TAG characters for safe display.
 func words(text string) string {
 	return term.StripToolMetadata(term.SanitizeDisplay(text))
 }
 
-// label returns a name a service gave an item as one line that is safe to draw.
+// label sanitizes text into a single display-safe line.
 func label(text string) string {
 	return strs.Line(words(text))
 }
 
-// Toolsets returns the profile's toolsets by name, with their titles and what they are.
-// It reads them off the UI loop.
+// Toolsets fetches available toolsets for profile.
 func Toolsets(ctx context.Context, service toolsv1connect.ToolServiceClient, profile string) []cards.Choice {
 	listed, err := service.List(ctx, &toolsv1.ListRequest{Profile: profile})
 	if err != nil {
@@ -45,9 +41,7 @@ func Toolsets(ctx context.Context, service toolsv1connect.ToolServiceClient, pro
 	return choices
 }
 
-// Skills returns the profile's skills by the names the agent loads them by.
-// Each has what it does.
-// It reads them off the UI loop.
+// Skills fetches available skills for profile.
 func Skills(ctx context.Context, service skillsv1connect.SkillsServiceClient, profile string) []cards.Choice {
 	listed, err := service.List(ctx, &skillsv1.ListRequest{Scope: &skillsv1.Scope{Profile: profile}})
 	if err != nil {
@@ -60,8 +54,7 @@ func Skills(ctx context.Context, service skillsv1connect.SkillsServiceClient, pr
 	return choices
 }
 
-// Providers returns the profile's providers by name, shown by their display names.
-// It reads them off the UI loop.
+// Providers fetches configured providers for profile.
 func Providers(ctx context.Context, service providerv1connect.ProviderServiceClient, profile string) []cards.Choice {
 	listed, err := service.List(ctx, &providerv1.ListRequest{Profile: profile})
 	if err != nil {
@@ -74,8 +67,7 @@ func Providers(ctx context.Context, service providerv1connect.ProviderServiceCli
 	return choices
 }
 
-// Profiles returns this installation's profiles by name.
-// It reads them off the UI loop.
+// Profiles fetches available profiles.
 func Profiles(ctx context.Context, service profilev1connect.ProfileServiceClient) []cards.Choice {
 	listed, err := service.List(ctx, &profilev1.ListRequest{})
 	if err != nil {

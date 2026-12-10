@@ -16,8 +16,7 @@ func Register(host *status.Status, gn *generation.Generation) {
 	host.Register(report{generation: gn})
 }
 
-// The services that make images and videos: the one that makes each now in the brief report, and every service with how it stands in the
-// full one
+// Sections returns the media generation status section.
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	cfg := ask.Config
 	var rows []status.Row
@@ -26,10 +25,10 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		label string
 	}{{generation.Image, "Images"}, {generation.Video, "Videos"}} {
 		standing := r.generation.Standing(cfg, kind.kind)
-		row := status.Row{Label: kind.label, Value: "Made by " + title(standing, standing.Serving()), Mark: status.Good}
+		row := status.Row{Label: kind.label, Value: "Using " + title(standing, standing.Serving()), Mark: status.Good}
 		switch {
 		case !generation.On(cfg, kind.kind):
-			row.Value, row.Mark = "Turned off", status.Off
+			row.Value, row.Mark = "Disabled", status.Off
 		case standing.Serving() == "":
 			row.Value, row.Mark = "No service available", status.Warn
 			if hindrance := standing.Hindrance(); hindrance != "" {
@@ -54,12 +53,12 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	return []status.Section{{Name: status.Media, Rows: rows}}
 }
 
-// Title of the service of the name among those that make the kind, the name itself for one not among them
+// title returns the display title for service name, or "none" if empty.
 func title(standing generation.Standing, name string) string {
 	for _, service := range standing.Services {
 		if service.Name == name {
 			return service.Title
 		}
 	}
-	return strs.Filled(name, "nothing")
+	return strs.Filled(name, "none")
 }

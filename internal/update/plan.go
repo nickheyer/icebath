@@ -17,66 +17,64 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// What one update is asked to do beyond what the settings say, the words alpha's icebath update took as flags
+// Options overrides update configuration for a single update run.
 type Options struct {
-	// Channel to follow for this update alone, empty for the install's
+	// Channel overrides the configured update channel for this run.
 	Channel string
-	// Branch whose newest build to take for this update alone, of a checkout the branch to bring in
+	// Branch overrides the target branch (or source checkout branch) for this run.
 	Branch string
-	// What the backup before it takes, empty for what the settings of backups say: off, snapshot or full
+	// Backup selects the pre-update backup mode (off, snapshot, or full).
 	Backup string
-	// Go ahead without asking first, though windows close, a server stops or the install moves back
+	// Yes skips interactive confirmation prompts.
 	Yes bool
-	// Leave the servers a service manager runs on the old program
+	// NoRestart skips restarting supervised servers.
 	NoRestart bool
-	// A checkout on another branch switches to the branch of its channel this time, whatever the settings say
+	// SwitchBranch switches the source checkout to the channel branch.
 	SwitchBranch bool
-	// Changes set aside in a checkout stay set aside, for the user to put back
+	// KeepStash leaves stashed checkout changes in git stash after the update.
 	KeepStash bool
-	// How it was asked for: screen, slash, chat or service. And the profile of who asked
+	// By records the trigger source (screen, slash, chat, or service); Profile records the caller profile.
 	By, Profile string
 }
 
-// A release or a commit an update would put in place
+// Target describes the release or commit to install.
 type Target struct {
-	// Version as a user reads it, the tag, the commit, and the branch a checkout brings in
+	// Target version, tag, commit, and branch metadata.
 	Version, Tag, Commit, Branch string
 	Published                    time.Time
-	// Page of the release, where its notes are, and whether it is a prerelease
+	// Page is the release notes URL; Prerelease indicates a pre-release build.
 	Page       string
 	Prerelease bool
 	release    *release
 }
 
-// What an update would do, decided without changing anything
+// Plan describes what an update would do without modifying disk state.
 type Plan struct {
 	Install install.Install
-	// The running build
+	// Running build metadata.
 	Build install.Build
 	Route string
-	// Why the install does not update itself, empty when it does
+	// Refusal explains why self-update is unavailable, if blocked.
 	Refusal   string
 	Following following
-	// Channel the target is of, and the one asked for when that one is retired into it
+	// Channel is the target channel; Retired is the original channel if redirected.
 	Channel, Retired string
-	// Repository its releases come from
+	// Repository is the release repository URL.
 	Repository string
 	Target     Target
-	// Order of the target against the running build: 1 newer, 0 the same, -1 older. Commits it has that the running build lacks, -1 when
-	// not known
+	// Order compares target to the running build (1 newer, 0 equal, -1 older); Ahead is commits ahead (-1 if unknown).
 	Order, Ahead int
-	// The update puts the target in place, and moves back to an older one doing so
+	// Moves is true when the update would change the binary; Back is true on a downgrade.
 	Moves, Back bool
-	// Why it stays on this build when it does not move, empty when it moves or there is nothing newer
+	// Waits explains why an update is skipped when not moving.
 	Waits string
-	// How the new program is checked
+	// Checked describes how the new binary is verified.
 	Checked string
-	// Head of a channel of the archive it read, which a later read may never name older
+	// Sequence is the archive channel sequence number to prevent rollbacks.
 	Sequence int64
 }
 
-// What an update would do now, changing nothing. A plan with a refusal for an install that does not update itself, an error a person
-// reads when what the channel delivers can't be found
+// Plan computes an update plan without modifying disk state. Self-update blocks are returned in Plan.Refusal.
 func (u *Updater) Plan(ctx context.Context, opts Options) (*Plan, error) {
 	in := install.Current()
 	p := &Plan{Install: in, Build: install.Running(), Route: route(in), Checked: install.Checked(), Ahead: -1}
@@ -123,7 +121,7 @@ func (u *Updater) Plan(ctx context.Context, opts Options) (*Plan, error) {
 			branch = got.Branch
 		}
 		if install.Keyed() && !got.Signed {
-			return nil, errors.New("The channel " + follow.Channel + " was not signed by a key this build trusts, so it was not followed.")
+			return nil, errors.New("Channel " + follow.Channel + " is not signed by a trusted key and was rejected.")
 		}
 	}
 	if p.Route == routeCheckout {
@@ -141,20 +139,20 @@ func (u *Updater) Plan(ctx context.Context, opts Options) (*Plan, error) {
 	case p.Order < 0 && pinned && follow.Chosen:
 		p.Moves, p.Back = true, true
 	case p.Order < 0:
-		p.Waits = fmt.Sprintf("This build is newer than %s %s and waits for the next release. /update channel main follows every build "+
-			"of main.", p.Channel, p.Target.Version)
+		p.Waits = fmt.Sprintf("Running build is newer than %s %s, so updates wait for the next release. Run /update channel main to follow "+
+			"main-branch builds.", p.Channel, p.Target.Version)
 	}
 	return p, nil
 }
 
-// The release of the plan's channel and its order against the running build
+// planRelease resolves the target release and its order relative to the running build.
 func (u *Updater) planRelease(ctx context.Context, p *Plan, gh *github, branch string) error {
 	var r *release
 	var err error
 	switch {
 	case p.Target.Tag != "":
 		if r, err = gh.tagged(ctx, p.Target.Tag); err == nil && r.Commit != p.Target.Commit {
-			err = fmt.Errorf("The release %s and the channel %s point to different commits, so the release was not trusted.", r.Tag, p.Channel)
+			err = fmt.Errorf("Release %s and channel %s point to different commits, so the release was rejected.", r.Tag, p.Channel)
 		}
 	case branch != "":
 		r, err = gh.branched(ctx, branch)
@@ -168,14 +166,13 @@ func (u *Updater) planRelease(ctx context.Context, p *Plan, gh *github, branch s
 		release: r}
 	p.Order, p.Ahead = order(ctx, gh, p.Build.Commit, p.Build.Version, r.Commit, r.Tag)
 	if p.Build.Modified && p.Order == 0 {
-		// A build of a tree with changes is not the release of its commit
+		// Treat dirty source builds as update targets relative to the same commit.
 		p.Order = 1
 	}
 	return nil
 }
 
-// Order of the target against the running build, by their commits as GitHub compares them, otherwise by their versions. Commits the target
-// has that the running build lacks, -1 when not known
+// order compares target commit or version against the running build, returning (-1..1, commits ahead).
 func order(ctx context.Context, gh *github, commit, version, targetCommit, targetVersion string) (int, int) {
 	if commit != "" && commit == targetCommit {
 		return 0, 0
@@ -196,7 +193,7 @@ func order(ctx context.Context, gh *github, commit, version, targetCommit, targe
 	return cmp.Compare(install.Compare(targetVersion, version), 0), -1
 }
 
-// Heads of the channels of the archive this install read, newest by channel
+// seenHeads loads the highest observed channel archive sequence per channel.
 func seenHeads() map[string]int64 {
 	seen := map[string]int64{}
 	data, err := os.ReadFile(filepath.Join(shared(install.ID()), "channels.json"))
@@ -206,7 +203,7 @@ func seenHeads() map[string]int64 {
 	return seen
 }
 
-// Keeps the head of the channel the plan read, so a later read never takes an older one for the newest
+// saw persists the observed channel sequence to prevent future rollbacks.
 func (p *Plan) saw() {
 	if p.Sequence == 0 || p.Following.Channel == "" {
 		return
@@ -221,30 +218,30 @@ func (p *Plan) saw() {
 	}
 }
 
-// What the plan says, a line each
+// Said formats the update plan as summary lines.
 func (p *Plan) Said() []string {
 	if p.Refusal != "" {
 		return []string{p.Refusal}
 	}
-	lines := []string{"This icebath: " + p.Build.Line() + ".", "Channel: " + p.channelSaid() + "."}
+	lines := []string{"Current build: " + p.Build.Line() + ".", "Channel: " + p.channelSaid() + "."}
 	target := p.Channel + " " + cmp.Or(p.Target.Version, p.Target.Branch)
 	if p.Target.Commit != "" {
 		target += " (" + p.Target.Commit[:7] + ")"
 	}
 	switch {
 	case p.Back:
-		lines = append(lines, "The update moves back to "+target+", older than this build, because the channel was chosen.")
+		lines = append(lines, "This update will downgrade to "+target+" because the channel was explicitly selected.")
 	case p.Moves && p.Ahead > 0:
-		lines = append(lines, fmt.Sprintf("The update brings %s, %d commits newer.", target, p.Ahead))
+		lines = append(lines, fmt.Sprintf("Update available: %s (%d commits ahead).", target, p.Ahead))
 	case p.Moves:
-		lines = append(lines, "The update brings "+target+".")
+		lines = append(lines, "Update available: "+target+".")
 	case p.Waits != "":
 		lines = append(lines, p.Waits)
 	default:
-		lines = append(lines, "This is the newest build of "+p.Channel+": "+target+".")
+		lines = append(lines, "Already on the latest build of "+p.Channel+": "+target+".")
 	}
 	if p.Moves && p.Route == routeCheckout {
-		lines = append(lines, "It is built in the checkout at "+p.Install.Checkout+".")
+		lines = append(lines, "Build location: "+p.Install.Checkout+".")
 	}
 	if p.Moves && p.Route == routeRelease {
 		lines = append(lines, p.Checked)
@@ -252,7 +249,7 @@ func (p *Plan) Said() []string {
 	return lines
 }
 
-// The channel as a user reads it, with why the install follows it
+// channelSaid formats the channel name and its selection source.
 func (p *Plan) channelSaid() string {
 	said := p.Following.Channel
 	switch {

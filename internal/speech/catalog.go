@@ -14,52 +14,45 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// The catalog sizes: the voice limit for a catalog setting's list, the voice limit for one search page, and the page size find_voices uses
-// when the model does not give a page size.
+// Catalog paging and size limits for settings lists and model find_voices searches.
 const (
 	catalogList = 200
 	catalogPage = 100
 	catalogSize = 20
 )
 
-// voiceIDChars is the voice id length limit. describedChars is the context budget for one voice's description in a catalog for the model: a
-// longer one is cut and ends with "...".
+// Voice ID and catalog description length limits.
 const (
 	voiceIDChars   = 256
 	describedChars = 240
 )
 
-// Catalog lists the voices for a speech service, and the host offers the catalog twice: as the voice list on the service page in Voice,
-// where a user picks the voice that the setting stores, and to the model, which can pick a voice for each call with voice_id after
-// searching with find_voices.
+// Catalog lists voices for a speech service, populating both the settings picker and the model's find_voices tool.
 type Catalog struct {
-	// Setting that keeps the voice a user picked
+	// Setting stores the selected voice ID.
 	Setting string
-	// The model may pick a voice for each call
+	// Picks enables per-call voice selection by the model.
 	Picks bool
-	// What the voices are of, as the model is told it, such as Narrator of the extension acme
+	// Title describes the voice group in tool prompts (for example, "Narrator from extension acme").
 	Title string
-	// One page of the voices a search finds
+	// Find returns a page of voices matching Search.
 	Find func(ctx context.Context, job *Job, search Search) (Page, error)
 }
 
-// What a search of a catalog asks: words of a voice's name or description, a language, a gender, the cursor of the page asked for, empty
-// for the first, and the most voices the page holds
+// Search defines filter and pagination parameters for a catalog query.
 type Search struct {
 	Query, Language, Gender, Cursor string
 	Size                            int
 }
 
-// One page of a catalog: its voices, the cursor of the next page, empty after the last, and how many voices the search finds in all, 0
-// when not known
+// Page stores a single page of catalog results and an optional next-page cursor.
 type Page struct {
 	Voices []Persona
 	Next   string
 	Total  int
 }
 
-// One voice of a catalog: the id a call or the setting names it by, the name a user knows it by, the languages it speaks as BCP 47 codes,
-// its gender, the styles it speaks in, the samples a second of its audio, what it is, and the address of a sample of it
+// Persona describes a catalog voice entry.
 type Persona struct {
 	ID, Name  string
 	Languages []string
@@ -70,8 +63,7 @@ type Persona struct {
 	Preview   string
 }
 
-// The voice as the host offers it: the voices of its catalog as the list of the catalog's setting and, where the model may pick, as
-// voice_id and find_voices, unless the voice gives either of its own
+// cataloged attaches Choices and Picker entries derived from Catalog when not explicitly provided.
 func (v Voice) cataloged() Voice {
 	c := v.Catalog
 	if c == nil || c.Find == nil {
@@ -86,8 +78,7 @@ func (v Voice) cataloged() Voice {
 	return v
 }
 
-// Voices of the catalog a user picks from, page after page until the list holds its most or the catalog has no more. What the pages
-// before a failure gave, otherwise the failure
+// list fetches catalog pages up to catalogList entries for the settings UI picker.
 func (c *Catalog) list(ctx context.Context, job *Job) ([]Pick, error) {
 	var picks []Pick
 	seen := map[string]bool{}
@@ -116,8 +107,7 @@ func (c *Catalog) list(ctx context.Context, job *Job) ([]Pick, error) {
 	return picks, nil
 }
 
-// What a picker says of a voice beside its name, as the pickers of the built in voices say it: its languages, gender, styles and rate, then
-// what it is
+// about formats language, gender, style, sample rate, and description into a picker summary string.
 func (p Persona) about() string {
 	var parts []string
 	if len(p.Languages) > 0 {
@@ -138,7 +128,7 @@ func (p Persona) about() string {
 	return strings.Join(parts, " · ")
 }
 
-// Picking a voice for each call from the catalog, of the service with the title
+// picker builds a Picker configuration for per-call model selection.
 func (c *Catalog) picker(title string) *Picker {
 	return &Picker{
 		Sentence: "The provider is user-configured (" + title + "). Pick a voice per call with voice_id, found with find_voices.",
@@ -149,13 +139,13 @@ func (c *Catalog) picker(title string) *Picker {
 	}
 }
 
-// Schema of the find_voices argument of a catalog
+// searchSchema returns the JSON Schema for the find_voices parameter.
 func searchSchema() map[string]any {
 	text := func(about string) map[string]any { return map[string]any{"type": "string", "description": about} }
 	return map[string]any{
 		"type": "object",
 		"description": "Search voices instead of speaking (text is then not needed). Returns a page of voices with voice_id, name, languages, " +
-			"gender, styles and description. Pass next_page back as page. You can't hear voices: choose from what each says of itself.",
+			"gender, styles, and description. Pass next_page back as page. Choose based on the voice metadata descriptions.",
 		"properties": map[string]any{
 			"query":     text("Words from the voice's name or description, e.g. 'calm narrator'."),
 			"language":  text("Language code, e.g. en or en-GB."),
@@ -166,15 +156,15 @@ func searchSchema() map[string]any {
 	}
 }
 
-// validVoice refuses a voice id that no catalog returns: an empty id, a too long id, or one with characters an id can't have.
+// validVoice rejects empty, oversized, or control-character voice IDs.
 func validVoice(id string) error {
 	if id == "" || len(id) > voiceIDChars || strings.ContainsFunc(id, unicode.IsControl) {
-		return fmt.Errorf("%q is not a voice id: use a voice_id that find_voices returned.", id)
+		return fmt.Errorf("%q is not a valid voice_id: use a voice_id returned by find_voices.", id)
 	}
 	return nil
 }
 
-// One page of the catalog for a find_voices argument, as the model reads it
+// find executes a find_voices query and formats the response payload for the model.
 func (c *Catalog) find(ctx context.Context, job *Job, query map[string]any) (map[string]any, error) {
 	asked := func(name string) string {
 		if !Held(query[name]) {

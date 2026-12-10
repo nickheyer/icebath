@@ -22,14 +22,14 @@ func Register(cfg *config.Config) {
 			{Key: Direction, Title: "Direction", About: "Use a right-to-left layout for supported languages.",
 				Help: "Use left-to-right if your terminal already reorders right-to-left text.", Default: DirectionAuto,
 				Options: config.Options(
-					config.Option{Value: DirectionAuto, Title: "Automatic", About: "Match the language's writing direction"},
+					config.Option{Value: DirectionAuto, Title: "Automatic", About: "Match the language writing direction"},
 					config.Option{Value: LeftToRight, Title: "Left to right", About: "Use for every language"},
 				)},
 			{Key: Indicator, Title: "Busy indicator", About: "Spinner symbols shown during activity.",
 				Default: display.IndicatorUnicode, Slash: "indicator", Options: config.Options(
-					config.Option{Value: display.IndicatorUnicode, Title: "Unicode", About: "Current style's spinner"},
-					config.Option{Value: display.IndicatorEmoji, Title: "Emoji", About: "The phases of the moon"},
-					config.Option{Value: display.IndicatorASCII, Title: "ASCII", About: "Plain strokes, for any terminal"},
+					config.Option{Value: display.IndicatorUnicode, Title: "Unicode", About: "Current style spinner"},
+					config.Option{Value: display.IndicatorEmoji, Title: "Emoji", About: "Moon phases"},
+					config.Option{Value: display.IndicatorASCII, Title: "ASCII", About: "Plain strokes for any terminal"},
 				)},
 			{Key: Mode, Title: "Color mode", About: "Use a light or dark theme.", Default: ModeAuto,
 				Help: "Automatic checks the terminal background at startup and whenever it regains " +
@@ -44,7 +44,7 @@ func Register(cfg *config.Config) {
 			{Key: Motion, Title: "Animations", About: "Animate window opening, movement, and closing.",
 				Help: "Disable for reduced motion or better performance on slow terminals.", Default: true,
 				Advanced: true},
-			{Key: Comet, Title: "Focus comet", About: "Animate a light around the active window's border.",
+			{Key: Comet, Title: "Focus comet", About: "Animate a light around the active window border.",
 				Help: "Requires Animations and a style other than plain.", Default: false, Advanced: true},
 		},
 	}, {
@@ -57,7 +57,7 @@ func Register(cfg *config.Config) {
 			{Key: Option, Title: "Option as Alt", About: "Use the Mac Option key as Alt for shortcuts.",
 				Help: "Enable if Alt shortcuts do not work in your Mac terminal.", Default: false, Slash: "keys"},
 			{Key: Vim, Title: "Vi keys", About: "Edit the message box with vi keys.",
-				Help: "Esc goes to normal mode and i goes back to typing. The mode shows above the message box.", Default: false,
+				Help: "Esc enters normal mode and i returns to insert mode. Mode shows above the message box.", Default: false,
 				Slash: "keys"},
 			{Key: LeaderWait, Title: "Leader timeout", About: "Time allowed to complete a leader shortcut.",
 				Help:    "The default leader is ctrl+x. Change it in Shortcuts. Esc closes the shortcut menu.",
@@ -79,13 +79,13 @@ func Register(cfg *config.Config) {
 		Settings: []config.Setting{
 			{Key: FrameRate, Title: "Readout", About: "Show frames per second on the bar.", Default: false,
 				Advanced: true, Apply: config.Restart, Env: []string{"ICEBATH_TUI_FPS"}},
-			{Key: FrameLog, Title: "Log", About: "Log the duration of slow frames.", Default: false, Advanced: true,
+			{Key: FrameLog, Title: "Log", About: "Log slow frame durations.", Default: false, Advanced: true,
 				Apply: config.Restart, Env: []string{"ICEBATH_TUI_FRAME_LOG"}},
 			{Key: FrameLogFloor, Title: "Threshold", About: "Log frames slower than this threshold.", Help: "Zero logs every frame.",
 				Default: 2 * time.Millisecond, Unit: time.Millisecond, Min: config.Bound(0), Advanced: true,
 				Apply: config.Restart, Env: []string{"ICEBATH_TUI_FRAME_THRESHOLD"}},
 			{Key: FrameLogFile, Title: "File", About: "Frame log file.", Empty: true,
-				Help:    "Leave empty to create a new file in the profile's logs folder for each run.",
+				Help:    "Leave blank to create a new file in the profile logs folder for each run.",
 				Default: "", Path: &config.Path{Kind: config.PathFile}, Advanced: true,
 				Apply: config.Restart, Env: []string{"ICEBATH_TUI_FRAME_FILE"}},
 		},
@@ -98,11 +98,11 @@ func Register(cfg *config.Config) {
 		Into:   config.GeneralKey,
 		Settings: []config.Setting{
 			{Key: Tracking, Title: "Tracking", About: "Mouse events handled by the app.",
-				Help: "Disable to use your terminal's mouse selection and copying.", Default: display.MouseClicks,
+				Help: "Disable to use terminal mouse selection and copying.", Default: display.MouseClicks,
 				Options: func() []config.Option {
 					return []config.Option{
-						{Value: display.MouseAll, Title: "All events", About: "Hover, clicks, drags and the wheel"},
-						{Value: display.MouseClicks, Title: "Clicks and wheel", About: "Clicks, drags and the wheel, no hover"},
+						{Value: display.MouseAll, Title: "All events", About: "Hover, clicks, drags, and wheel"},
+						{Value: display.MouseClicks, Title: "Clicks and wheel", About: "Clicks, drags, and wheel without hover"},
 						{Value: display.MouseOff, Title: "Off", About: "Let the terminal handle mouse input"},
 					}
 				},

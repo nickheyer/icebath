@@ -16,7 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// setupContext is the key context for the plan page that /terminal-setup shows, and setupWrite is the action that applies the changes
+// Key context and apply action ID for the /terminal-setup plan view.
 const (
 	setupContext = "terminalsetup"
 	setupWrite   = "terminalsetup.write"
@@ -27,8 +27,7 @@ var setupKeys = []keys.Action{
 		Default: []string{"enter"}},
 }
 
-// terminalSetupScreen is the /terminal-setup screen. It shows the changes that the terminal running the app needs to send every key to the
-// app, as a plan before anything is written, and applies them only when the user confirms. Undo removes the changes that the setup added
+// terminalSetupScreen builds the /terminal-setup screen, previewing terminal config changes (or undo steps) before applying them.
 func terminalSetupScreen() tui.Screen {
 	return tui.Screen{
 		ID:      "terminal-setup",
@@ -44,7 +43,7 @@ func terminalSetupScreen() tui.Screen {
 	}
 }
 
-// terminalIDs returns the IDs for the terminals that the setup knows, in the form that /terminal-setup accepts
+// terminalIDs returns supported terminal IDs accepted by /terminal-setup.
 func terminalIDs() []string {
 	var ids []string
 	for _, t := range termsetup.Terminals {
@@ -53,8 +52,7 @@ func terminalIDs() []string {
 	return ids
 }
 
-// openSetup works out, off the UI loop, the changes that the setup or its undo would make for the named terminal, or for each terminal that
-// termsetup.Detect finds when the argument has no terminal name, and shows them as a plan
+// openSetup computes setup or undo plans off the UI loop for the target or auto-detected terminals.
 func openSetup(kit *tui.Kit, argument string) tea.Cmd {
 	words := strings.Fields(strings.ToLower(argument))
 	undo := len(words) > 0 && words[0] == "undo"
@@ -67,11 +65,11 @@ func openSetup(kit *tui.Kit, argument string) tea.Cmd {
 	case len(words) == 1:
 		t, ok := termsetup.Find(words[0])
 		if !ok {
-			return kit.WM.Toast("There is no terminal "+words[0]+". The terminals are "+strs.And(terminalIDs())+".", wm.Warn, wm.DefaultToastTTL)
+			return kit.WM.Toast("Unknown terminal "+words[0]+". Supported terminals: "+strs.And(terminalIDs())+".", wm.Warn, wm.DefaultToastTTL)
 		}
 		named = []termsetup.Terminal{t}
 	default:
-		return kit.WM.Toast("Give at most one terminal to set up or undo.", wm.Warn, wm.DefaultToastTTL)
+		return kit.WM.Toast("Specify at most one terminal to configure or undo.", wm.Warn, wm.DefaultToastTTL)
 	}
 	return tui.Async(func() func() tea.Cmd {
 		sys := termsetup.Here(kit.Env.Ctx)
@@ -94,7 +92,7 @@ func openSetup(kit *tui.Kit, argument string) tea.Cmd {
 	})
 }
 
-// changing reports whether any plan has something to change
+// changing reports whether any plan has pending, unblocked changes.
 func changing(plans []termsetup.Plan) bool {
 	for _, plan := range plans {
 		if plan.Refused == "" && len(plan.Changes) > 0 {
@@ -104,9 +102,7 @@ func changing(plans []termsetup.Plan) bool {
 	return false
 }
 
-// showSetup shows the plans on a page: for each terminal, the keys it misses, each file to write with the lines that go into it and the
-// backup path, and each program to run. The apply key makes the changes while there are changes to make, and a toast then reports the
-// result and the plan notes
+// showSetup renders the terminal setup plan page and handles applying changes.
 func showSetup(kit *tui.Kit, plans []termsetup.Plan, undo bool) tea.Cmd {
 	var hub *cards.Hub
 	var page *cards.Page
@@ -121,7 +117,7 @@ func showSetup(kit *tui.Kit, plans []termsetup.Plan, undo bool) tea.Cmd {
 				return nil
 			}
 			busy = true
-			note := hub.Busy("Applying the setup...")
+			note := hub.Busy("Applying terminal setup...")
 			made := plans
 			return tui.Async(func() func() tea.Cmd {
 				var done, notes, failed []string
@@ -136,8 +132,7 @@ func showSetup(kit *tui.Kit, plans []termsetup.Plan, undo bool) tea.Cmd {
 					done = append(done, plan.Terminal.Name)
 					notes = append(notes, plan.Notes...)
 				}
-				// When a change fails, the page stays open and reads its plans again, so the page shows the completed changes as done and a
-				// second try makes only the remaining changes
+				// Recompute plans on partial failure so completed steps do not re-run on retry.
 				var fresh []termsetup.Plan
 				if len(failed) > 0 {
 					sys := termsetup.Here(kit.Env.Ctx)
@@ -159,9 +154,9 @@ func showSetup(kit *tui.Kit, plans []termsetup.Plan, undo bool) tea.Cmd {
 					switch {
 					case len(done) == 0:
 					case undo:
-						said = append(said, "Removed the /terminal-setup changes from "+strs.And(done)+".")
+						said = append(said, "Removed /terminal-setup changes from "+strs.And(done)+".")
 					default:
-						said = append(said, strs.And(done)+" is set up.")
+						said = append(said, "Configured "+strs.And(done)+".")
 					}
 					said = append(said, notes...)
 					if len(failed) > 0 {
@@ -184,8 +179,7 @@ func showSetup(kit *tui.Kit, plans []termsetup.Plan, undo bool) tea.Cmd {
 	return cmd
 }
 
-// setupLines returns the plan page's lines: a section for each terminal that says what the terminal misses, each program the setup runs and
-// each file it writes with the lines it adds, or the plan's notes when it changes nothing.
+// setupLines formats each terminal's missing capabilities, planned commands or file edits, and notes.
 func setupLines(kit *tui.Kit, plans []termsetup.Plan, undo bool) []string {
 	t := kit.Env.Theme
 	var sections [][]string
@@ -195,7 +189,7 @@ func setupLines(kit *tui.Kit, plans []termsetup.Plan, undo bool) []string {
 			lines = append(lines, render.Dim("Known here as "+plan.Terminal.Known+".", t))
 		}
 		if len(plan.Missing) > 0 && !undo {
-			lines = append(lines, "It does not send "+strs.And(plan.Missing)+".")
+			lines = append(lines, "Terminal does not send "+strs.And(plan.Missing)+".")
 		}
 		if plan.Refused != "" {
 			sections = append(sections, append(lines, plan.Refused))
@@ -212,9 +206,9 @@ func setupLines(kit *tui.Kit, plans []termsetup.Plan, undo bool) []string {
 				lines = append(lines, "Creates "+change.Path+":")
 				lines = append(lines, added(change, t)...)
 			case undo:
-				lines = append(lines, "Removes the /terminal-setup changes from "+change.Path+" and saves a backup as "+change.Backup+".")
+				lines = append(lines, "Removes /terminal-setup changes from "+change.Path+" (backup: "+change.Backup+").")
 			default:
-				lines = append(lines, "Adds to "+change.Path+" and saves a backup as "+change.Backup+":")
+				lines = append(lines, "Updates "+change.Path+" (backup: "+change.Backup+"):")
 				lines = append(lines, added(change, t)...)
 			}
 		}
@@ -226,7 +220,7 @@ func setupLines(kit *tui.Kit, plans []termsetup.Plan, undo bool) []string {
 	return render.Blocks(sections...)
 }
 
-// added returns the lines that a change adds to its file, dim like other quoted file content, leaving out the lines the file has already.
+// added returns dimmed lines newly added by change, excluding lines already in the file.
 func added(change termsetup.Change, t theme.Theme) []string {
 	before := map[string]int{}
 	for _, line := range strings.Split(string(change.Before), "\n") {

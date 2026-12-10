@@ -16,20 +16,19 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// The words of /trajectory as the chat apps run them: the files of trajectories of the profile, saving sessions on and off, an upload,
-// and the compressions, answered in text a user reads
+// Verbs handles /trajectory subcommands across chat channels.
 type Verbs struct {
 	trajectories *trajectories.Trajectories
 }
 
-// Who runs words of /trajectory: the settings of the profile they act as, and whether a chat app limits them to the verbs that read
+// From identifies the caller's profile config and whether write commands are restricted.
 type From struct {
 	Config  *config.Config
 	Limited bool
 }
 
-// What /trajectory help answers
-const guide = "**/trajectory** — export session trajectories for training and compress them to a token budget.\n" +
+// Help text for /trajectory.
+const guide = "**/trajectory** - export session trajectories for training and compress them to a token budget.\n" +
 	"\n" +
 	"  `list`                     List this profile's trajectory files\n" +
 	"  `save on|off`              Enable or disable saving after every reply\n" +
@@ -56,24 +55,24 @@ type call struct {
 
 func (v *Verbs) verbs() []verb {
 	return []verb{
-		{name: "list", usage: "list", help: "The profile's trajectory files", reads: true, run: v.list},
-		{name: "save", usage: "save on|off", help: "Save every session's trajectory as each reply ends, or stop", run: v.save},
+		{name: "list", usage: "list", help: "List the profile's trajectory files", reads: true, run: v.list},
+		{name: "save", usage: "save on|off", help: "Enable or disable saving session trajectories after each reply", run: v.save},
 		{name: "upload", usage: "upload <file> [--public]", help: "Upload a trajectory file to your Hugging Face trajectory dataset",
 			flags: "public", run: v.upload},
 		{name: "compress", usage: "compress <file or folder> [--output P] [--target N] [--summary N] [--tokenizer T] " +
 			"[--model provider:model] [--sample PERCENT] [--seed N] [--dry]",
-			help: "Shrink trajectories to the token budget. A helper model summarizes the middle part when a trajectory is over budget: the given model, " +
-				"or the Trajectory summaries model under Helper models",
+			help: "Compress trajectories to the token budget using a helper model for middle turns (the given model, " +
+				"or the Trajectory summaries model under Helper models)",
 			flags: "dry", values: "output target summary tokenizer model sample seed", run: v.compress},
-		{name: "jobs", usage: "jobs", help: "The compressions and their status", reads: true, run: v.jobs},
-		{name: "show", usage: "show <id>", help: "A compression with its metrics", reads: true, run: v.show},
-		{name: "stop", usage: "stop <id>", help: "Stop a compression, the trajectories it finished kept", run: v.stop},
-		{name: "continue", usage: "continue <id>", help: "Go on with a compression, those it finished not compressed again", run: v.resume},
-		{name: "remove", usage: "remove <id>", help: "Forget a compression that ended, what it wrote kept", run: v.remove},
+		{name: "jobs", usage: "jobs", help: "List compression jobs and their status", reads: true, run: v.jobs},
+		{name: "show", usage: "show <id>", help: "Show compression job details and metrics", reads: true, run: v.show},
+		{name: "stop", usage: "stop <id>", help: "Stop a compression job while keeping finished trajectories", run: v.stop},
+		{name: "continue", usage: "continue <id>", help: "Resume a compression job without reprocessing finished trajectories", run: v.resume},
+		{name: "remove", usage: "remove <id>", help: "Remove a finished compression job while keeping its output files", run: v.remove},
 	}
 }
 
-// Runs the line as words of /trajectory: what they answered, or an error the user reads
+// Run parses and executes a /trajectory subcommand.
 func (v *Verbs) Run(ctx context.Context, from From, line string) (string, error) {
 	words, err := strs.Chat(line)
 	if err != nil {
@@ -95,11 +94,11 @@ func (v *Verbs) Run(ctx context.Context, from From, line string) (string, error)
 	}
 	i := slices.IndexFunc(v.verbs(), func(verb verb) bool { return verb.name == name })
 	if i < 0 {
-		return "", fmt.Errorf("/trajectory has no verb %s. /trajectory help lists those it has.", strs.Typed(name))
+		return "", fmt.Errorf("Unknown /trajectory subcommand %s. Run /trajectory help to list subcommands.", strs.Typed(name))
 	}
 	verb := v.verbs()[i]
 	if from.Limited && !verb.reads {
-		return "", errors.New("This chat may only read the trajectories here, not change them.")
+		return "", errors.New("This chat only has read-only access to trajectories.")
 	}
 	if slash.Asked(words[1:], 0) {
 		return "/trajectory " + verb.usage + "\n" + verb.help + ".", nil
@@ -113,9 +112,9 @@ func (v *Verbs) Run(ctx context.Context, from From, line string) (string, error)
 
 func (v *Verbs) list(c *call) (string, error) {
 	cfg := c.from.Config
-	saving := "Sessions are not saved as trajectories. /trajectory save on saves them."
+	saving := "Trajectory saving is off. Run /trajectory save on to enable it."
 	if trajectories.Saving(cfg) {
-		saving = "Every session's trajectory is saved as each reply ends, in " + filepath.Clean(trajectories.Folder(cfg)) + "."
+		saving = "Trajectory saving is on; replies are saved in " + filepath.Clean(trajectories.Folder(cfg)) + "."
 	}
 	lines := []string{saving}
 	files := v.trajectories.Kept(cfg)
@@ -134,7 +133,7 @@ func (v *Verbs) list(c *call) (string, error) {
 }
 
 func (v *Verbs) save(c *call) (string, error) {
-	word, err := c.One("Say on or off.")
+	word, err := c.One("Specify on or off.")
 	if err != nil {
 		return "", err
 	}
@@ -144,11 +143,11 @@ func (v *Verbs) save(c *call) (string, error) {
 	case "off":
 		return save(c.from.Config, false)
 	}
-	return "", c.Wrong("Say on or off.")
+	return "", c.Wrong("Specify on or off.")
 }
 
 func (v *Verbs) upload(c *call) (string, error) {
-	path, err := c.One("Give the trajectory file to upload.")
+	path, err := c.One("Specify the trajectory file to upload.")
 	if err != nil {
 		return "", err
 	}
@@ -156,20 +155,20 @@ func (v *Verbs) upload(c *call) (string, error) {
 	return said, err
 }
 
-// Whole number of an option, none when it was not given. A usage error for one that is no whole number
+// number parses an integer option value, returning 0 if omitted.
 func (c *call) number(name string) (int64, error) {
 	if !c.Has(name) {
 		return 0, nil
 	}
 	n, err := strconv.ParseInt(strings.ReplaceAll(c.Value(name), "_", ""), 10, 64)
 	if err != nil {
-		return 0, c.Wrong("--" + name + " takes a whole number.")
+		return 0, c.Wrong("--" + name + " must be an integer.")
 	}
 	return n, nil
 }
 
 func (v *Verbs) compress(c *call) (string, error) {
-	input, err := c.One("Give the trajectory file or folder to compress.")
+	input, err := c.One("Specify the trajectory file or folder to compress.")
 	if err != nil {
 		return "", err
 	}
@@ -191,7 +190,7 @@ func (v *Verbs) compress(c *call) (string, error) {
 	if c.Has("sample") {
 		percent, err := strconv.ParseFloat(strings.TrimSuffix(c.Value("sample"), "%"), 64)
 		if err != nil {
-			return "", c.Wrong("--sample takes a percent, such as 10.")
+			return "", c.Wrong("--sample must be a percentage (for example, 10).")
 		}
 		o.Sample = percent
 	}
@@ -201,21 +200,21 @@ func (v *Verbs) compress(c *call) (string, error) {
 	}
 	verb := "Compressing"
 	if job.Dry {
-		verb = "Planning to compress"
+		verb = "Planning compression for"
 	}
-	return fmt.Sprintf("%s %s as %s. Follow it with /trajectory show %s, or on the Trajectories screen.", verb, filepath.Clean(job.Input),
+	return fmt.Sprintf("%s %s (job %s). Check progress with /trajectory show %s or on the Trajectories screen.", verb, filepath.Clean(job.Input),
 		job.ID, job.ID), nil
 }
 
-// line returns one line with a compression job's status and its full input path.
+// line formats a one-line summary for a compression job.
 func line(job *trajectories.Job) string {
-	out := fmt.Sprintf("**%s** %s: %d of %d done, %d compressed, %d under the budget", job.ID, job.State, job.Done, job.Total,
+	out := fmt.Sprintf("**%s** %s: %d of %d done, %d compressed, %d under budget", job.ID, job.State, job.Done, job.Total,
 		job.Compressed, job.Skipped)
 	if job.Failed > 0 {
 		out += fmt.Sprintf(", %d failed", job.Failed)
 	}
 	if job.Dry {
-		out += ", planned only"
+		out += ", dry run"
 	}
 	return out + ". " + filepath.Clean(job.Input)
 }
@@ -223,7 +222,7 @@ func line(job *trajectories.Job) string {
 func (v *Verbs) jobs(c *call) (string, error) {
 	jobs := v.trajectories.Jobs(c.from.Config)
 	if len(jobs) == 0 {
-		return "No compressions yet.", nil
+		return "No compression jobs yet.", nil
 	}
 	lines := make([]string, len(jobs))
 	for i, job := range jobs {
@@ -233,7 +232,7 @@ func (v *Verbs) jobs(c *call) (string, error) {
 }
 
 func (v *Verbs) show(c *call) (string, error) {
-	id, err := c.One("Give the compression id.")
+	id, err := c.One("Specify the compression job ID.")
 	if err != nil {
 		return "", err
 	}
@@ -248,14 +247,14 @@ func (v *Verbs) show(c *call) (string, error) {
 	if !job.Dry {
 		lines = append(lines, "Output: "+filepath.Clean(job.Output))
 		if job.Model != "" {
-			lines = append(lines, "Summaries by "+job.Model+".")
+			lines = append(lines, "Summary model: "+job.Model)
 		}
 	}
 	if a := job.Totals; a != nil {
 		lines = append(lines, fmt.Sprintf("Tokens: %s before, %s after, %s saved.", strs.Thousands(a.TokensBefore), strs.Thousands(a.TokensAfter),
 			strs.Thousands(a.TokensSaved)),
 			fmt.Sprintf("Turns: %s before, %s after.", strs.Thousands(a.TurnsBefore), strs.Thousands(a.TurnsAfter)),
-			fmt.Sprintf("Summaries: %d asked, %d failed.", a.Calls, a.Errors))
+			fmt.Sprintf("Summaries: %d requested, %d failed.", a.Calls, a.Errors))
 	}
 	if job.MetricsFile != "" {
 		lines = append(lines, "Metrics: "+filepath.Clean(job.MetricsFile))
@@ -264,7 +263,7 @@ func (v *Verbs) show(c *call) (string, error) {
 }
 
 func (v *Verbs) stop(c *call) (string, error) {
-	id, err := c.One("Give the compression id.")
+	id, err := c.One("Specify the compression job ID.")
 	if err != nil {
 		return "", err
 	}
@@ -272,7 +271,7 @@ func (v *Verbs) stop(c *call) (string, error) {
 }
 
 func (v *Verbs) resume(c *call) (string, error) {
-	id, err := c.One("Give the compression id.")
+	id, err := c.One("Specify the compression job ID.")
 	if err != nil {
 		return "", err
 	}
@@ -280,11 +279,11 @@ func (v *Verbs) resume(c *call) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return "Going on with the compression " + job.ID + ". The trajectories it finished are not compressed again.", nil
+	return "Resumed compression " + job.ID + ". Already completed trajectories are skipped.", nil
 }
 
 func (v *Verbs) remove(c *call) (string, error) {
-	id, err := c.One("Give the compression id.")
+	id, err := c.One("Specify the compression job ID.")
 	if err != nil {
 		return "", err
 	}

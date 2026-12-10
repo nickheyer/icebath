@@ -20,28 +20,25 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Ids of the widgets, their slash commands
+// Widget IDs (also used as slash command names).
 const (
 	WeatherID = "weather"
 	TickerID  = "ticker"
 )
 
-// Longest a service may take to answer, and the most of an answer read: CNBC's chart of two days is some 210 KB
+// HTTP client timeout and response size limit (CNBC's 2-day chart is ~210 KB).
 const (
 	wait = 10 * time.Second
 	most = 1 << 20
 )
 
-// How long an answer that brought nothing, a refusal, a failure or no answer at all, is kept before it is asked again, so a service that
-// is down or turns icebath away is not asked at every refresh
+// failedFor caps how long failed or refused responses are cached so transient errors retry within a minute.
 const failedFor = time.Minute
 
-// How long an answer no widget asked for again is kept
+// forgetAfter is the eviction age for unused cache entries.
 const forgetAfter = time.Hour
 
-// What the weather and the ticker fetch, through the web's client and its checks of every address and redirect and the profile's
-// blocklist, each answer kept for as long as the refresh of its widget and the allowance of its source say. The calls each source with an
-// allowance was made, by profile. And how the last fetch of each widget of a profile went
+// Service fetches and caches weather and ticker data through the profile's blocklist-checked web client, enforcing per-source rate limits.
 type Service struct {
 	mu    sync.Mutex
 	kept  map[string]fetched
@@ -49,14 +46,14 @@ type Service struct {
 	last  map[string]Outcome
 }
 
-// An answer as it was fetched, or why none came, and when
+// fetched stores a cached response or error and its fetch timestamp.
 type fetched struct {
 	answer feeds.Answer
 	err    error
 	at     time.Time
 }
 
-// How the last fetch of a widget went: when, what it showed, or why it could not
+// Outcome records the timestamp, summary, and error from a widget's most recent fetch.
 type Outcome struct {
 	At    time.Time
 	Shown string
@@ -67,23 +64,20 @@ func New() *Service {
 	return &Service{kept: map[string]fetched{}, calls: map[string][]time.Time{}, last: map[string]Outcome{}}
 }
 
-// Why the widget of the id may not ask its services for the profile, nil where it is turned on: the service it would tell what, and where
-// it is turned on
+// Off returns an error explaining why the widget is disabled, or nil if it is enabled.
 func (s *Service) Off(cfg *config.Config, id string) error {
 	switch {
 	case id == WeatherID && !cfg.GetBool(widgetsconfig.WeatherOn):
-		return errors.New("The weather widget is off, as it asks Open-Meteo for the weather of the place you name. Turn on Weather in " +
-			"/settings, under Widgets.")
+		return errors.New("The weather widget is disabled (it queries Open-Meteo for the requested location). Enable Weather in " +
+			"/settings under Widgets.")
 	case id == TickerID && !cfg.GetBool(widgetsconfig.TickerOn):
-		return errors.New("The ticker widget is off, as it asks services for the prices of the symbols you name. Turn on Ticker in " +
-			"/settings, under Widgets.")
+		return errors.New("The ticker widget is disabled (it queries configured sources for symbol prices). Enable Ticker in " +
+			"/settings under Widgets.")
 	}
 	return nil
 }
 
-// The weather of the place named, otherwise of Weather place, otherwise of where ipwho.is says this computer is once Locate by address is
-// on, never the address of the computer told without that. Fetched again where asked, otherwise as kept within Weather refresh and never
-// more often than the floor that keeps under Open-Meteo's limits. With a key of a paid plan set, Open-Meteo is asked as its customer
+// Weather fetches current weather for named, falling back to Weather location or IP geolocation if enabled, and records the outcome.
 func (s *Service) Weather(ctx context.Context, cfg *config.Config, named string, anew bool) (feeds.Weather, error) {
 	weather, err := s.weather(ctx, cfg, named, anew)
 	s.record(cfg, WeatherID, weather.Place, err)
@@ -120,7 +114,7 @@ func (s *Service) weather(ctx context.Context, cfg *config.Config, named string,
 			return feeds.Weather{}, err
 		}
 	default:
-		return feeds.Weather{}, errors.New("Name a place: /weather Paris, or set Weather place in /settings, under Widgets.")
+		return feeds.Weather{}, errors.New("Specify a location with /weather Paris, or set Weather location in /settings under Widgets.")
 	}
 	body, err := s.body(ctx, cfg, "Open-Meteo", feeds.Customer(feeds.Forecast+"?"+feeds.ForecastQuery(place, imperial).Encode(), key), fresh)
 	if err != nil {
@@ -129,15 +123,14 @@ func (s *Service) weather(ctx context.Context, cfg *config.Config, named string,
 	return feeds.ParseWeather(body, place.Name, imperial)
 }
 
-// Body of the answer of a service of the weather, a refusal or a failure of it said as such. A refusal that explains itself in its body,
-// as Open-Meteo's of a question it can't answer, is handed on to be read
+// body fetches a weather endpoint, turning HTTP 401/403/429/5xx statuses into structured errors.
 func (s *Service) body(ctx context.Context, cfg *config.Config, service, address string, fresh time.Duration) ([]byte, error) {
 	answer, err := s.get(ctx, cfg, feeds.Ask{URL: address}, fresh, "", feeds.Budget{})
 	if err != nil {
 		return nil, err
 	}
 	if service == "Open-Meteo" && answer.Status == http.StatusUnauthorized {
-		return nil, feeds.BadKey{Said: "Open-Meteo does not take the key set as Open-Meteo key. Set it again in /settings, under Widgets."}
+		return nil, feeds.BadKey{Said: "Open-Meteo rejected the configured API key. Update Open-Meteo key in /settings under Widgets."}
 	}
 	if err := feeds.Turned(service, answer.Status); err != nil {
 		return nil, err
@@ -145,7 +138,7 @@ func (s *Service) body(ctx context.Context, cfg *config.Config, service, address
 	return answer.Body, nil
 }
 
-// What the ticker shows: the symbols named, split at spaces and commas and in upper case, otherwise those of Ticker symbols
+// Symbols parses space- or comma-separated symbols from named, or falls back to configured Ticker symbols.
 func Symbols(cfg *config.Config, named string) []string {
 	symbols := strings.Fields(strings.ReplaceAll(named, ",", " "))
 	if len(symbols) == 0 {
@@ -159,7 +152,7 @@ func Symbols(cfg *config.Config, named string) []string {
 	return symbols
 }
 
-// Listed returns the sources Ticker sources lists, in its order.
+// Listed returns configured ticker sources in priority order.
 func Listed(cfg *config.Config) []feeds.Source {
 	var out []feeds.Source
 	for _, name := range cfg.GetStringSlice(widgetsconfig.Sources) {
@@ -172,13 +165,13 @@ func Listed(cfg *config.Config) []feeds.Source {
 	return out
 }
 
-// Why a listed source is passed over: switched off, its terms forbidding programs. Or needing a key that is not set
+// Reasons a configured source is skipped for a profile.
 const (
 	SwitchedOff = "switched off"
 	NeedsKey    = "needs a key"
 )
 
-// Why a listed source is not asked for the profile, empty for one that is
+// Passed returns the skip reason for source under cfg, or empty string if active.
 func Passed(cfg *config.Config, source feeds.Source) string {
 	switch {
 	case !source.Terms.Allowed && !cfg.GetBool(widgetsconfig.SourceOn(source.Name)):
@@ -189,13 +182,12 @@ func Passed(cfg *config.Config, source feeds.Source) string {
 	return ""
 }
 
-// The sources the ticker asks for the profile, in turn: those listed that are not passed over
+// Sources returns active ticker sources in priority order.
 func Sources(cfg *config.Config) []feeds.Source {
 	return slices.DeleteFunc(slices.Clone(Listed(cfg)), func(source feeds.Source) bool { return Passed(cfg, source) != "" })
 }
 
-// What the sources said of one symbol: the quote of the first that had it, what each asked before it said, and the sources listed that
-// cover it but were passed over, with why
+// Asked summarizes the quote lookup outcome for a single symbol across tried and skipped sources.
 type Asked struct {
 	Symbol string
 	Quote  *feeds.Quote
@@ -203,15 +195,13 @@ type Asked struct {
 	Passed []Tried
 }
 
-// A source that gave no quote of a symbol, or was not asked, and why
+// Tried records a source attempt or skip reason for a symbol.
 type Tried struct {
 	Source string
 	Err    error
 }
 
-// Why no source gave the symbol. Where none switched on covers it: a stock needs a key of a source that gives stocks, which /settings
-// sets under Widgets, or a source whose terms forbid programs switched on there. Where every one asked does not know it: no source knows
-// it. Else what each said
+// Why returns an aggregate error explaining why no source produced a quote for this symbol.
 func (a Asked) Why() error {
 	if len(a.Tried) == 0 {
 		var keyed, off []string
@@ -222,12 +212,12 @@ func (a Asked) Why() error {
 				off = append(off, passed.Source)
 			}
 		}
-		said := "No source switched on covers " + a.Symbol + "."
+		said := "No enabled source covers " + a.Symbol + "."
 		if len(keyed) > 0 {
-			said = a.Symbol + " needs an API key from " + strs.Or(keyed) + ". Set the key in /settings, under Widgets."
+			said = a.Symbol + " requires an API key from " + strs.Or(keyed) + ". Set it in /settings under Widgets."
 		}
 		if len(off) > 0 {
-			said += " " + strs.And(off) + " would cover it once switched on there, though the terms of each forbid programs."
+			said += " " + strs.And(off) + " would cover it if enabled there, though their terms prohibit automation."
 		}
 		return feeds.Uncovered{Said: said}
 	}
@@ -245,11 +235,10 @@ func (a Asked) Why() error {
 	return errors.New(strings.Join(said, " "))
 }
 
-// The prices of each symbol from the first of the sources asked that has it, fetched again where asked, otherwise as kept within Ticker
-// refresh and the time a source's allowance asks for the symbols. An error where there is nothing to ask
+// Quotes fetches quotes for each symbol from the highest-priority active source that supports it, respecting refresh and rate limits.
 func (s *Service) Quotes(ctx context.Context, cfg *config.Config, symbols []string, anew bool) ([]Asked, error) {
 	if len(symbols) == 0 {
-		err := errors.New("Name a symbol: /ticker AAPL, or set Ticker symbols in /settings, under Widgets.")
+		err := errors.New("Specify a symbol with /ticker AAPL, or set Ticker symbols in /settings under Widgets.")
 		s.record(cfg, TickerID, "", err)
 		return nil, err
 	}
@@ -290,8 +279,7 @@ func (s *Service) Quotes(ctx context.Context, cfg *config.Config, symbols []stri
 	return out, nil
 }
 
-// The quote of one source, with the key set for it, its prices of the day fetched apart where it keeps them apart and kept at least as long
-// as it asks. A failure of those leaves the quote without its sparkline
+// quote fetches a symbol's price and optional intraday series from source; series failures omit the sparkline without failing the quote.
 func (s *Service) quote(ctx context.Context, cfg *config.Config, source feeds.Source, symbol, spelled string,
 	fresh time.Duration) (feeds.Quote, error) {
 	key := strings.TrimSpace(cfg.GetString(widgetsconfig.SourceKey(source.Name)))
@@ -313,7 +301,7 @@ func (s *Service) quote(ctx context.Context, cfg *config.Config, source feeds.So
 	return quote, nil
 }
 
-// The errors as one, their sentences one after another. A lone one as it is, and nil for none
+// Joined combines multiple errors into a single sentence-separated error, returning nil for empty and the sole error for length 1.
 func Joined(errs []error) error {
 	switch len(errs) {
 	case 0:
@@ -328,7 +316,7 @@ func Joined(errs []error) error {
 	return errors.New(strings.Join(said, " "))
 }
 
-// How the last fetch of the widget of the id went for the profile, false before the first
+// Last returns the most recent fetch outcome for profile and widget id.
 func (s *Service) Last(profile, id string) (Outcome, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -342,10 +330,7 @@ func (s *Service) record(cfg *config.Config, id, shown string, err error) {
 	s.last[cfg.Profile()+" "+id] = Outcome{At: time.Now(), Shown: shown, Err: err}
 }
 
-// The answer of the question for the profile: as it was fetched within fresh, otherwise fetched again. A refusal or a failure of the
-// service, or no answer at all, is kept a minute at most before it is asked again. A 404, a symbol the source does not know, as long as an
-// answer. A source with an allowance is asked only while the calls of the last minute and the last day leave room, what was kept answering
-// meanwhile. An address the profile's blocklist refuses is never asked, whatever was kept
+// get returns a cached response within fresh (capped at failedFor for errors) or performs a rate-limited fetch, enforcing the blocklist.
 func (s *Service) get(ctx context.Context, cfg *config.Config, ask feeds.Ask, fresh time.Duration, source string,
 	budget feeds.Budget) (feeds.Answer, error) {
 	if block := web.Blocked(cfg, ask.URL); block != nil {
@@ -372,8 +357,7 @@ func (s *Service) get(ctx context.Context, cfg *config.Config, ask feeds.Ask, fr
 		if ok {
 			return kept.answer, kept.err
 		}
-		return feeds.Answer{}, feeds.Refused{Said: source + "'s free allowance of calls is spent for now. The ticker asks again once it " +
-			"has room."}
+		return feeds.Answer{}, feeds.Refused{Said: source + "'s free request quota is exhausted. The ticker will retry when quota resets."}
 	}
 	answer, err := fetch(ctx, cfg, ask)
 	s.mu.Lock()
@@ -387,8 +371,7 @@ func (s *Service) get(ctx context.Context, cfg *config.Config, ask feeds.Ask, fr
 	return answer, err
 }
 
-// Whether a call of the source fits its allowance now, counted when it does: the calls of the last minute and of the last day kept by
-// profile and source. A source with no allowance always fits
+// spend checks and records a request against per-minute and per-day budget windows for a profile+source key.
 func (s *Service) spend(who string, budget feeds.Budget) bool {
 	if budget.PerMinute <= 0 && budget.PerDay <= 0 {
 		return true
@@ -411,8 +394,7 @@ func (s *Service) spend(who string, budget feeds.Budget) bool {
 	return true
 }
 
-// Fetches the question through the web's client, its answer read to a megabyte whatever its status, which the reader of the service
-// weighs. An error only where no answer came, said without the address, which may carry a key
+// fetch performs an HTTP GET via web.Client, reading up to most bytes and omitting the full URL (which may contain an API key) from errors.
 func fetch(ctx context.Context, cfg *config.Config, ask feeds.Ask) (feeds.Answer, error) {
 	site := "the service"
 	if parsed, err := url.Parse(ask.URL); err == nil {
@@ -422,7 +404,7 @@ func fetch(ctx context.Context, cfg *config.Config, ask feeds.Ask) (feeds.Answer
 	defer cancel()
 	call, err := http.NewRequestWithContext(ctx, http.MethodGet, ask.URL, nil)
 	if err != nil {
-		return feeds.Answer{}, fmt.Errorf("The request to %s could not be created.", site)
+		return feeds.Answer{}, fmt.Errorf("Failed to build request for %s.", site)
 	}
 	call.Header.Set("Accept", "application/json")
 	call.Header.Set("User-Agent", "icebath")
@@ -434,12 +416,12 @@ func fetch(ctx context.Context, cfg *config.Config, ask feeds.Ask) (feeds.Answer
 		if bare, ok := errors.AsType[*url.Error](err); ok {
 			err = bare.Err
 		}
-		return feeds.Answer{}, fmt.Errorf("%s did not answer: %s.", site, strings.TrimSuffix(err.Error(), "."))
+		return feeds.Answer{}, fmt.Errorf("%s did not respond: %s.", site, strings.TrimSuffix(err.Error(), "."))
 	}
 	defer answer.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(answer.Body, most))
 	if err != nil {
-		return feeds.Answer{}, fmt.Errorf("The response from %s was cut off: %s.", site, strings.TrimSuffix(err.Error(), "."))
+		return feeds.Answer{}, fmt.Errorf("Response from %s was interrupted: %s.", site, strings.TrimSuffix(err.Error(), "."))
 	}
 	return feeds.Answer{Status: answer.StatusCode, Body: body}, nil
 }

@@ -8,7 +8,7 @@ import (
 	worktreesconfig "github.com/nickheyer/icebath/v2/internal/worktrees/config"
 )
 
-// How long archives are kept reads the variable the settings name, and is said as the settings write it
+// TestRetentionIsSaidAsWritten verifies that env-var archive retention parses to days while preserving the unexpanded variable for display.
 func TestRetentionIsSaidAsWritten(t *testing.T) {
 	cfg := config.New(t.TempDir())
 	cfg.Register(config.Sections{{Key: toolsconfig.Key, Title: "Tools"}})
@@ -26,12 +26,12 @@ func TestRetentionIsSaidAsWritten(t *testing.T) {
 	}
 	settings := (&Worktrees{}).Settings(cfg)
 	if settings.ArchiveRetentionDays != 3 || settings.ArchiveRetention != "${ICEBATH_TEST_KEEP}" {
-		t.Fatalf("archives are kept %v days, said as %q", settings.ArchiveRetentionDays, settings.ArchiveRetention)
+		t.Fatalf("ArchiveRetention = (%v days, %q), want (3, ${ICEBATH_TEST_KEEP})", settings.ArchiveRetentionDays, settings.ArchiveRetention)
 	}
 	if err := cfg.Set(worktreesconfig.ArchiveRetention, "48h"); err != nil {
 		t.Fatal(err)
 	}
 	if settings := (&Worktrees{}).Settings(cfg); settings.ArchiveRetention != "2 days" {
-		t.Fatalf("archives kept as written are said as %q", settings.ArchiveRetention)
+		t.Fatalf("ArchiveRetention = %q, want \"2 days\"", settings.ArchiveRetention)
 	}
 }

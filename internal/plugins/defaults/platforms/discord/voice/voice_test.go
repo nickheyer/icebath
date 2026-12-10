@@ -20,13 +20,13 @@ var plainCodec = &Codec{
 	Decoder: func() (Decoder, error) { return voicetest.Codec{}, nil },
 }
 
-// The bot's own gateway as a test has it: Discord answers what it is told with where the bot is and which voice server takes the call
+// exchange mocks Discord gateway voice state/server signaling for tests.
 type exchange struct {
 	server *voicetest.Server
 	mu     sync.Mutex
 	call   *Call
 	asked  []string
-	// Discord answers nothing
+	// Suppresses state/server responses to simulate join timeouts.
 	mute bool
 }
 
@@ -38,7 +38,7 @@ func (e *exchange) Voice(server, channel string, mute, deaf bool) error {
 	if call == nil || silent {
 		return nil
 	}
-	// Discord may answer before the telling returns, which a call has to be ready for
+	// Deliver events synchronously to verify race-free handshake handling.
 	call.State(channel, "session-1")
 	if channel != "" {
 		call.Server("token-1", e.server.Endpoint())
@@ -52,7 +52,7 @@ func (e *exchange) channels() []string {
 	return slices.Clone(e.asked)
 }
 
-// A call joined to the stand-in voice server, and how often it ended
+// calling connects a test Call to server and returns it with the mock gateway and ended counter.
 func calling(t *testing.T, server *voicetest.Server, e2ee E2EE, lead time.Duration) (*Call, *exchange, *int) {
 	t.Helper()
 	main := &exchange{server: server}
@@ -79,7 +79,7 @@ func calling(t *testing.T, server *voicetest.Server, e2ee E2EE, lead time.Durati
 	return call, main, ended
 }
 
-// Frames of sound that hold one sample throughout
+// tone generates frames of constant 16-bit PCM sample values.
 func tone(sample int16, frames int) []byte {
 	out := make([]byte, frames*frameBytes)
 	for i := 0; i < len(out); i += 2 {
@@ -88,25 +88,25 @@ func tone(sample int16, frames int) []byte {
 	return out
 }
 
-// What a packet of sound carried, past its header
+// carried strips the 12-byte RTP header from packet.
 func carried(packet []byte) []byte { return packet[12:] }
 
 func TestCallsSpeak(t *testing.T) {
 	server := voicetest.Start(t)
 	call, main, ended := calling(t, server, nil, 40*time.Millisecond)
 	if !call.Connected() || call.Channel() != "300" {
-		t.Fatalf("the call stands at %v in %q", call.Connected(), call.Channel())
+		t.Fatalf("unexpected call state: connected=%v, channel=%q", call.Connected(), call.Channel())
 	}
-	// The bot said who it is, with the session and the token Discord gave it, and that it speaks no end to end encryption
+	// Identify payload carries server/user/session/token and max DAVE protocol version 0.
 	said := server.Opened(0)
 	if said["server_id"] != "200" || said["user_id"] != "100" || said["session_id"] != "session-1" || said["token"] != "token-1" ||
 		said["max_dave_protocol_version"] != float64(0) {
-		t.Fatalf("the bot said of itself %v", said)
+		t.Fatalf("unexpected identify payload: %v", said)
 	}
 	if picked := server.Frame(5); picked.D["speaking"] != float64(0) || picked.D["ssrc"] != float64(voicetest.Own) {
-		t.Fatalf("the bot began with %v", picked.D)
+		t.Fatalf("unexpected initial speaking frame: %v", picked.D)
 	}
-	// A line of speech is played after the silence that warms the call up, and ended with the silence that closes a stream
+	// Mixer lines play after lead-in silence and end with trailing silence frames.
 	line := call.Mixer().Line()
 	line.Write(tone(1000, 3))
 	line.End()
@@ -120,52 +120,52 @@ func TestCallsSpeak(t *testing.T) {
 			want = silence
 		}
 		if !bytes.Equal(carried(packet), want) {
-			t.Fatalf("packet %d carried %v, not %v", i, carried(packet), want)
+			t.Fatalf("packet %d = %v, want %v", i, carried(packet), want)
 		}
 		if sequence := binary.BigEndian.Uint16(packet[2:]); sequence != uint16(i+1) {
-			t.Fatalf("packet %d is numbered %d", i, sequence)
+			t.Fatalf("packet %d sequence = %d, want %d", i, sequence, i+1)
 		}
 		if stamp := binary.BigEndian.Uint32(packet[4:]); stamp != uint32(i*frameSamples) {
-			t.Fatalf("packet %d is stamped %d", i, stamp)
+			t.Fatalf("packet %d timestamp = %d, want %d", i, stamp, i*frameSamples)
 		}
 		if source := binary.BigEndian.Uint32(packet[8:]); source != voicetest.Own {
-			t.Fatalf("packet %d is of source %d", i, source)
+			t.Fatalf("packet %d ssrc = %d, want %d", i, source, voicetest.Own)
 		}
 	}
 	select {
 	case <-line.Done():
 	case <-time.After(voicetest.Patience):
-		t.Fatal("a line that played never ended")
+		t.Fatal("line.Done() did not close after playback")
 	}
 	if on := server.Frame(5); on.D["speaking"] != float64(1) {
-		t.Fatalf("the bot spoke under %v", on.D)
+		t.Fatalf("expected speaking=1, got %v", on.D)
 	}
 	if off := server.Frame(5); off.D["speaking"] != float64(0) {
-		t.Fatalf("the bot went quiet under %v", off.D)
+		t.Fatalf("expected speaking=0, got %v", off.D)
 	}
 	if !server.Quiet(200 * time.Millisecond) {
-		t.Fatal("a bot with nothing to say sends sound")
+		t.Fatal("call sent audio while idle")
 	}
-	// The path to the voice server is kept open by a packet that is no sound
+	// Keep sends a UDP keepalive packet.
 	if err := call.Keep(); err != nil {
 		t.Fatal(err)
 	}
-	// Leaving tells Discord, ends the call once, and plays nothing more
+	// Leave notifies Discord, invokes Ended once, and closes the mixer.
 	call.Leave(context.Background())
 	select {
 	case <-call.Done():
 	default:
-		t.Fatal("a call that was left is not over")
+		t.Fatal("call.Done() did not close after Leave")
 	}
 	if asked := main.channels(); !slices.Equal(asked, []string{"300", ""}) || *ended != 1 || call.Connected() {
-		t.Fatalf("Discord was told %q, the call ended %d times and stands at %v", asked, *ended, call.Connected())
+		t.Fatalf("unexpected leave state: channels=%q, ended=%d, connected=%v", asked, *ended, call.Connected())
 	}
 	late := call.Mixer().Line()
 	late.Write(tone(5, 1))
 	select {
 	case <-late.Done():
 	default:
-		t.Fatal("a call that is over takes speech")
+		t.Fatal("mixer accepted writes after Leave")
 	}
 }
 
@@ -198,14 +198,14 @@ func TestCallsHear(t *testing.T) {
 		defer receiver.mu.Unlock()
 		return len(receiver.buffers[ssrc])
 	}
-	// Someone Discord announced speaks: nothing is handed on while they go on, and their piece is once they paused
+	// Announced speaker buffers audio while speaking and emits an utterance after pause.
 	server.Say(42, "900", frames(500, 30)...)
-	wait("what was said never arrived", func() bool { return buffered(42) == 30*frameBytes })
+	wait("buffered audio never arrived", func() bool { return buffered(42) == 30*frameBytes })
 	if speaking := receiver.Speaking(time.Minute); !speaking["900"] || len(speaking) != 1 {
-		t.Fatalf("speaking now: %v", speaking)
+		t.Fatalf("unexpected speaking set: %v", speaking)
 	}
 	if heard := receiver.Heard(); len(heard) != 0 {
-		t.Fatalf("a person still speaking was handed on: %d pieces", len(heard))
+		t.Fatalf("Heard returned %d utterances before pause", len(heard))
 	}
 	receiver.mu.Lock()
 	receiver.last[42] = time.Now().Add(-2 * pause)
@@ -213,57 +213,57 @@ func TestCallsHear(t *testing.T) {
 	heard := receiver.Heard()
 	if len(heard) != 1 || heard[0].User != "900" || len(heard[0].PCM) != 30*frameBytes ||
 		int16(binary.LittleEndian.Uint16(heard[0].PCM)) != 500 {
-		t.Fatalf("heard %d pieces: %+v", len(heard), heard)
+		t.Fatalf("unexpected heard utterances: %+v", heard)
 	}
 	if again := receiver.Heard(); len(again) != 0 || buffered(42) != 0 {
-		t.Fatal("a piece was handed on twice")
+		t.Fatal("utterance was returned twice")
 	}
-	// Someone nobody announced is the one other person there, and a blip is no speech
+	// Unannounced SSRC attributes to the sole permitted speaker, and short blips below minimum duration are dropped.
 	server.Say(43, "", frames(7, 30)...)
 	server.Say(44, "902", frames(9, 3)...)
-	wait("what was said never arrived", func() bool { return buffered(43) == 30*frameBytes && buffered(44) == 3*frameBytes })
+	wait("unannounced audio never arrived", func() bool { return buffered(43) == 30*frameBytes && buffered(44) == 3*frameBytes })
 	flushed := receiver.Flush()
 	if len(flushed) != 1 || flushed[0].User != "901" {
-		t.Fatalf("flushed %+v", flushed)
+		t.Fatalf("unexpected flushed utterances: %+v", flushed)
 	}
-	// Nothing is heard while the listening rests, nor of the bot's own source, and a packet that will not open is dropped
+	// Paused receiver and bot's own SSRC are ignored.
 	receiver.Pause()
 	server.Say(42, "", frames(1, 30)...)
 	time.Sleep(200 * time.Millisecond)
 	receiver.Resume()
 	server.Say(voicetest.Own, "", frames(1, 30)...)
 	server.Say(42, "", frames(2, 26)...)
-	wait("what was said after the rest never arrived", func() bool { return buffered(42) == 26*frameBytes })
+	wait("post-resume audio never arrived", func() bool { return buffered(42) == 26*frameBytes })
 	if buffered(voicetest.Own) != 0 {
-		t.Fatal("the bot heard itself")
+		t.Fatal("receiver buffered bot's own SSRC")
 	}
 	receiver.Discard()
 	if len(receiver.Flush()) != 0 {
-		t.Fatal("what was let go was handed on")
+		t.Fatal("Flush returned audio after Discard")
 	}
-	// A piece that goes on too long is handed on in parts
+	// Utterances exceeding max duration flush immediately without waiting for a pause.
 	receiver.mu.Lock()
 	receiver.buffers[42], receiver.last[42] = make([]byte, int(longest*rate*channels*2)), time.Now()
 	receiver.mu.Unlock()
 	if parts := receiver.Heard(); len(parts) != 1 || parts[0].User != "900" {
-		t.Fatalf("a long piece was handed on as %d parts", len(parts))
+		t.Fatalf("unexpected long-utterance chunk count: %d", len(parts))
 	}
 	receiver.Stop()
 	if receiver.Running() {
-		t.Fatal("a receiver that stopped still runs")
+		t.Fatal("Running returned true after Stop")
 	}
 	server.Say(42, "", frames(3, 30)...)
 	time.Sleep(100 * time.Millisecond)
 	if buffered(42) != 0 {
-		t.Fatal("a receiver that stopped still hears")
+		t.Fatal("receiver buffered audio after Stop")
 	}
-	// What people said becomes the 16 kHz mono sound recognizers take
+	// Speech downsamples 48 kHz stereo to 16 kHz mono.
 	if speech := Speech(tone(1200, 50)); len(speech) != 50*frameSamples/3*2 || int16(binary.LittleEndian.Uint16(speech[len(speech)/2:])) != 1200 {
-		t.Fatalf("a second of sound became %d bytes that begin its middle with %d", len(speech), int16(binary.LittleEndian.Uint16(speech[len(speech)/2:])))
+		t.Fatalf("unexpected Speech output: len=%d, mid=%d", len(speech), int16(binary.LittleEndian.Uint16(speech[len(speech)/2:])))
 	}
 }
 
-// Keys of a call that mark what they encrypt, and keep what they were told
+// marking is a mock E2EE provider that prefixes frames with "E" and records lifecycle calls.
 type marking struct {
 	mu    sync.Mutex
 	told  []string
@@ -332,50 +332,50 @@ func TestCallsKeepTheirKeys(t *testing.T) {
 	keys := &marking{}
 	call, _, _ := calling(t, server, keys, 0)
 	if said := server.Opened(0); said["max_dave_protocol_version"] != float64(1) {
-		t.Fatalf("the bot said of itself %v", said)
+		t.Fatalf("unexpected identify payload: %v", said)
 	}
-	// The bot tells the group of its keys, takes what the server signs with, and commits what is proposed
+	// Bot sends key package, accepts external sender, and commits incoming proposals.
 	if op, payload := server.Bytes(); op != opKeyPackage || string(payload) != "keys of the bot" {
-		t.Fatalf("the bot sent %d %q", op, payload)
+		t.Fatalf("unexpected binary frame: op=%d, payload=%q", op, payload)
 	}
 	server.Send(opClientsConnect, map[string]any{"user_ids": []string{"900"}})
 	server.SendBytes(opExternalSender, []byte("the server"))
 	server.SendBytes(opProposals, []byte("a proposal"))
 	if op, payload := server.Bytes(); op != opCommitWelcome || string(payload) != "commit of a proposal" {
-		t.Fatalf("the bot answered proposals with %d %q", op, payload)
+		t.Fatalf("unexpected proposal response: op=%d, payload=%q", op, payload)
 	}
-	// Sound is not encrypted from end to end until the group stands
+	// Frames stay unencrypted until the MLS group becomes ready.
 	line := call.Mixer().Line()
 	line.Write(tone(300, 1))
 	line.End()
 	if packet := server.Played(1)[0]; !bytes.Equal(carried(packet), voicetest.Packed(300)) {
-		t.Fatalf("before the group stood the bot sent %q", carried(packet))
+		t.Fatalf("expected unencrypted frame before ready, got %q", carried(packet))
 	}
 	server.Played(5)
-	// A commit the keys take moves the call on, which the bot says it is ready for and then carries out
+	// Valid commit triggers opTransitionReady and opExecuteTransition activates E2EE encryption.
 	server.SendBytes(opAnnounceCommit, append([]byte{0, 5}, []byte("a commit")...))
 	if ready := server.Frame(opTransitionReady); ready.D["transition_id"] != float64(5) {
-		t.Fatalf("the bot is ready for %v", ready.D)
+		t.Fatalf("unexpected ready frame: %v", ready.D)
 	}
 	server.Send(opExecuteTransition, map[string]any{"transition_id": 5})
 	deadline := time.Now().Add(voicetest.Patience)
 	for !strings.Contains(keys.heard(), "execute") {
 		if time.Now().After(deadline) {
-			t.Fatalf("the transition was never carried out: %s", keys.heard())
+			t.Fatalf("transition was not executed: %s", keys.heard())
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
 	if told := keys.heard(); !strings.Contains(told, "open 100 300") || !strings.Contains(told, "recognize 900") ||
 		!strings.Contains(told, "sender the server") || !strings.Contains(told, "commit a commit") {
-		t.Fatalf("the keys were told: %s", told)
+		t.Fatalf("unexpected E2EE calls: %s", told)
 	}
 	line = call.Mixer().Line()
 	line.Write(tone(300, 1))
 	line.End()
 	if packet := server.Played(1)[0]; !bytes.Equal(carried(packet), append([]byte("E"), voicetest.Packed(300)...)) {
-		t.Fatalf("once the group stood the bot sent %q", carried(packet))
+		t.Fatalf("expected encrypted frame after ready, got %q", carried(packet))
 	}
-	// What people say is decrypted with the keys of each, and what arrives plain is taken as it is
+	// Incoming encrypted packets are decrypted with the speaker's session.
 	receiver, err := call.Listen(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -393,26 +393,26 @@ func TestCallsKeepTheirKeys(t *testing.T) {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("%d bytes of what was said arrived", got)
+			t.Fatalf("expected %d buffered bytes, got %d", 30*frameBytes, got)
 		}
 	}
-	// A commit the keys refuse is said to be invalid, and the group starts over
+	// Rejected commit sends opInvalidCommit and restarts the MLS group.
 	server.SendBytes(opAnnounceCommit, append([]byte{0, 6}, []byte("bad")...))
 	if invalid := server.Frame(opInvalidCommit); invalid.D["transition_id"] != float64(6) {
-		t.Fatalf("the bot called invalid %v", invalid.D)
+		t.Fatalf("unexpected invalid commit frame: %v", invalid.D)
 	}
 	if op, _ := server.Bytes(); op != opKeyPackage {
-		t.Fatalf("the bot started the group over with %d", op)
+		t.Fatalf("expected key package after recovery, got op %d", op)
 	}
 	server.Send(opClientDisconnect, map[string]any{"user_id": "900"})
 	for deadline = time.Now().Add(voicetest.Patience); !strings.Contains(keys.heard(), "forget 900"); time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(deadline) {
-			t.Fatalf("someone who left was never let go of: %s", keys.heard())
+			t.Fatalf("disconnect did not trigger Forget: %s", keys.heard())
 		}
 	}
 	call.Leave(context.Background())
 	if told := keys.heard(); !strings.Contains(told, "forget 900") || !strings.HasSuffix(told, "close") {
-		t.Fatalf("the keys were told: %s", told)
+		t.Fatalf("unexpected E2EE teardown sequence: %s", told)
 	}
 }
 
@@ -420,32 +420,32 @@ func TestCallsComeBack(t *testing.T) {
 	server := voicetest.Start(t)
 	call, main, ended := calling(t, server, nil, 0)
 	server.Frame(5)
-	// A voice server that fell and came back has the session taken up again, from the last frame the bot saw
+	// Voice gateway close 4015 resumes the existing session using seq_ack.
 	server.Hang(4015)
 	if again := server.Opened(1); again["session_id"] != "session-1" || again["seq_ack"] == nil || again["user_id"] != nil {
-		t.Fatalf("the bot took the session up with %v", again)
+		t.Fatalf("unexpected resume payload: %v", again)
 	}
 	line := call.Mixer().Line()
 	line.Write(tone(40, 1))
 	line.End()
 	if packet := server.Played(1)[0]; !bytes.Equal(carried(packet), voicetest.Packed(40)) {
-		t.Fatalf("after the session was taken up the bot sent %q", carried(packet))
+		t.Fatalf("unexpected frame after resume: %q", carried(packet))
 	}
 	if *ended != 0 || !call.Connected() {
-		t.Fatal("a session taken up again ended the call")
+		t.Fatal("session resume unexpectedly ended the call")
 	}
-	// A bot taken out of the channel is out of the call for good
+	// Channel disconnect (empty channel ID) terminates the call permanently.
 	call.State("", "")
 	select {
 	case <-call.Done():
 	case <-time.After(voicetest.Patience):
-		t.Fatal("a bot taken out of its channel stays in the call")
+		t.Fatal("call.Done() did not close after disconnect")
 	}
 	if *ended != 1 || call.Connected() {
-		t.Fatalf("the call ended %d times", *ended)
+		t.Fatalf("unexpected state after disconnect: ended=%d, connected=%v", *ended, call.Connected())
 	}
 	if asked := main.channels(); asked[len(asked)-1] != "" {
-		t.Fatalf("Discord was told %q", asked)
+		t.Fatalf("unexpected channel updates: %q", asked)
 	}
 }
 
@@ -461,21 +461,21 @@ func TestCallsThatNeverJoin(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
 	if err := call.Connect(ctx); err == nil {
-		t.Fatal("a call Discord never answered was joined")
+		t.Fatal("expected Connect timeout error when Discord never answers")
 	}
 	select {
 	case <-call.Done():
 	case <-time.After(voicetest.Patience):
-		t.Fatal("a call that was never joined is not over")
+		t.Fatal("call.Done() did not close after failed Connect")
 	}
 	if ended != 1 || call.Connected() {
-		t.Fatalf("the call ended %d times", ended)
+		t.Fatalf("unexpected state after failed Connect: ended=%d, connected=%v", ended, call.Connected())
 	}
-	// A computer without the codec can't join a call
+	// Join fails if the codec cannot be initialized.
 	if _, err := Join(context.Background(), Options{Main: main, Codec: &Codec{Encoder: func() (Encoder, error) {
-		return nil, &Missing{Library: "libopus", Detail: "it is not installed"}
+		return nil, &Missing{Library: "libopus", Detail: "not installed"}
 	}}}, "300"); err == nil || !strings.Contains(err.Error(), "libopus") {
-		t.Fatalf("joined without a codec: %v", err)
+		t.Fatalf("expected libopus error, got %v", err)
 	}
 }
 
@@ -483,51 +483,51 @@ func TestMixing(t *testing.T) {
 	first := func(pcm []byte) int16 { return int16(binary.LittleEndian.Uint16(pcm)) }
 	m := newMixer()
 	if _, ok := m.frame(); ok || m.sounding() {
-		t.Fatal("a mixer with nothing plays")
+		t.Fatal("empty mixer should not produce frames")
 	}
-	// Lines play one after another in the order they were opened, the last frame of one filled with silence
+	// Lines play sequentially in creation order, zero-padding the final partial frame.
 	one, two := m.Line(), m.Line()
 	two.Write(tone(200, 1))
 	two.End()
 	one.Write(tone(100, 1))
 	one.Write(tone(100, 1)[:frameBytes/2])
 	if !m.Speaking() || !m.Voicing() || one.Held() != frameLength*time.Millisecond || two.Held() != frameLength*time.Millisecond {
-		t.Fatalf("a mixer with speech is quiet, or holds %s and %s", one.Held(), two.Held())
+		t.Fatalf("unexpected mixer state: speaking=%v, voicing=%v, held=%s/%s", m.Speaking(), m.Voicing(), one.Held(), two.Held())
 	}
 	if pcm, ok := m.frame(); !ok || first(pcm) != 100 {
-		t.Fatalf("the first frame holds %d", first(pcm))
+		t.Fatalf("first frame sample = %d, want 100", first(pcm))
 	}
-	// A line that waits for more of itself holds the call open with silence, and gives way once it is patient no more
+	// A waiting incomplete line emits silence frames up to linePatient before stopping.
 	if pcm, ok := m.frame(); !ok || first(pcm) != 0 || m.Voicing() {
-		t.Fatalf("a waiting line gave %d", first(pcm))
+		t.Fatalf("waiting line emitted sample %d (voicing=%v)", first(pcm), m.Voicing())
 	}
 	one.End()
 	if pcm, ok := m.frame(); !ok || first(pcm) != 100 || int16(binary.LittleEndian.Uint16(pcm[frameBytes-2:])) != 0 {
-		t.Fatalf("the end of a line holds %d", first(pcm))
+		t.Fatalf("padded end frame sample = %d", first(pcm))
 	}
 	if pcm, ok := m.frame(); !ok || first(pcm) != 200 {
-		t.Fatalf("the second line holds %d", first(pcm))
+		t.Fatalf("second line sample = %d, want 200", first(pcm))
 	}
 	if _, ok := m.frame(); ok || m.Speaking() {
-		t.Fatal("a mixer that played everything plays on")
+		t.Fatal("mixer should be idle after all lines finish")
 	}
 	for _, line := range []*Line{one, two} {
 		select {
 		case <-line.Done():
 		default:
-			t.Fatal("a line that played is not done")
+			t.Fatal("finished line did not close Done()")
 		}
 	}
 	waiting := m.Line()
 	for range linePatient {
 		if _, ok := m.frame(); !ok {
-			t.Fatal("a line was not waited for")
+			t.Fatal("waiting line stopped before linePatient")
 		}
 	}
 	if _, ok := m.frame(); ok || m.sounding() {
-		t.Fatal("a line is waited for without end")
+		t.Fatal("waiting line did not time out after linePatient")
 	}
-	// A line that gave nothing for long gives way to the one behind it, and one alone is left to wait
+	// Unstick drops a stalled head line when another line is waiting behind it.
 	m.Unstick(time.Nanosecond)
 	behind := m.Line()
 	behind.Write(tone(300, 1))
@@ -538,41 +538,41 @@ func TestMixing(t *testing.T) {
 	select {
 	case <-waiting.Done():
 	default:
-		t.Fatal("a stuck line holds up the one behind it")
+		t.Fatal("stalled head line was not dropped by Unstick")
 	}
 	if pcm, ok := m.frame(); !ok || first(pcm) != 300 {
-		t.Fatalf("the line behind holds %d", first(pcm))
+		t.Fatalf("next line sample = %d, want 300", first(pcm))
 	}
-	// A clip is laid over what plays, coming in over its first frames, and speech is as loud as the mixer is tuned
+	// Overlay clips fade in over speech, and Tune scales speech gain.
 	m.Tune(0.5, 0.25, 2)
 	behind.Write(tone(100, 2))
 	m.Layer(tone(50, 2), 2*frameLength*time.Millisecond)
 	if pcm, _ := m.frame(); first(pcm) != 200+50 {
-		t.Fatalf("a clip coming in over speech holds %d", first(pcm))
+		t.Fatalf("first layered frame sample = %d, want 250", first(pcm))
 	}
 	if pcm, _ := m.frame(); first(pcm) != 200+100 {
-		t.Fatalf("a clip over speech holds %d", first(pcm))
+		t.Fatalf("second layered frame sample = %d, want 300", first(pcm))
 	}
-	// The background comes in while nothing is said, gives way at once to speech, comes back up after it, and goes when it is off
+	// Ambient bed fades in, ducks during speech, releases afterward, and fades out when disabled.
 	m.Ambient(tone(1000, 2))
 	m.Bed(true)
 	var levels []int16
 	for range 12 {
 		pcm, ok := m.frame()
 		if !ok {
-			t.Fatal("a background that is on does not play")
+			t.Fatal("enabled ambient bed stopped")
 		}
 		levels = append(levels, first(pcm))
 	}
 	if levels[0] != 50 || levels[9] != 500 || levels[11] != 500 {
-		t.Fatalf("the background came in as %v", levels)
+		t.Fatalf("unexpected ambient fade-in levels: %v", levels)
 	}
 	behind.Write(tone(10, 1))
 	if pcm, _ := m.frame(); first(pcm) != 20+250 {
-		t.Fatalf("the background under speech holds %d", first(pcm))
+		t.Fatalf("ducked ambient + speech sample = %d, want 270", first(pcm))
 	}
 	if pcm, _ := m.frame(); first(pcm) <= 250 || first(pcm) >= 500 {
-		t.Fatalf("the background after speech holds %d", first(pcm))
+		t.Fatalf("released ambient sample = %d, expected between 250 and 500", first(pcm))
 	}
 	m.Bed(false)
 	faded := 0
@@ -581,42 +581,42 @@ func TestMixing(t *testing.T) {
 			break
 		}
 		if faded++; faded > 50 {
-			t.Fatal("a background that is off plays on")
+			t.Fatal("disabled ambient bed did not fade out")
 		}
 	}
-	// Everything said is dropped at once when the mixer is hushed, and nothing is taken once it closed
+	// Hush and close immediately clear queued speech and stop playback.
 	behind.Write(tone(10, 5))
 	m.Hush()
 	select {
 	case <-behind.Done():
 	default:
-		t.Fatal("a hushed line is not done")
+		t.Fatal("Hush did not close queued line")
 	}
 	if m.Speaking() {
-		t.Fatal("a hushed mixer speaks")
+		t.Fatal("Speaking returned true after Hush")
 	}
 	cut := m.Line()
 	cut.Write(tone(10, 5))
 	cut.Cut()
 	if m.Speaking() {
-		t.Fatal("a line that was cut plays")
+		t.Fatal("Speaking returned true after Cut")
 	}
 	m.close()
 	m.Bed(true)
 	if m.sounding() {
-		t.Fatal("a closed mixer plays")
+		t.Fatal("closed mixer should not sound")
 	}
-	// The hum loops without a seam: it is whole frames, and ends where it begins
+	// Hum produces frame-aligned non-silent PCM.
 	hum := Hum(time.Second)
 	if len(hum) != rate*channels*2 || len(hum)%frameBytes != 0 {
-		t.Fatalf("a second of hum is %d bytes", len(hum))
+		t.Fatalf("unexpected Hum length: %d", len(hum))
 	}
 	loud := false
 	for i := 0; i < len(hum); i += 2 {
 		loud = loud || first(hum[i:]) > 8000 || first(hum[i:]) < -8000
 	}
 	if !loud {
-		t.Fatal("the hum makes no sound")
+		t.Fatal("Hum produced silent audio")
 	}
 }
 
@@ -628,35 +628,35 @@ func TestUpsampling(t *testing.T) {
 		}
 		return out
 	}
-	// Sound at half the rate of a call gives two samples for each of its own, on both sides, however it is cut into pieces
+	// 24 kHz mono doubles each sample to 48 kHz stereo identically across split Write calls.
 	whole := NewUpsampler(24000).Write(samples(0, 100, 200, 300))
 	pieces := NewUpsampler(24000)
 	cutUp := append(pieces.Write(samples(0, 100)[:3]), pieces.Write(append(samples(0, 100)[3:], samples(200, 300)...))...)
 	if !bytes.Equal(whole, cutUp) {
-		t.Fatalf("pieces gave %v, not %v", cutUp, whole)
+		t.Fatalf("split Write = %v, want %v", cutUp, whole)
 	}
 	var left []int16
 	for i := 0; i+3 < len(whole); i += 4 {
 		if whole[i] != whole[i+2] || whole[i+1] != whole[i+3] {
-			t.Fatal("the two sides differ")
+			t.Fatal("left and right stereo channels differ")
 		}
 		left = append(left, int16(binary.LittleEndian.Uint16(whole[i:])))
 	}
 	if !slices.Equal(left, []int16{0, 0, 0, 50, 100, 150, 200, 250}) {
-		t.Fatalf("upsampled to %v", left)
+		t.Fatalf("upsampled = %v", left)
 	}
-	// Sound already at the rate of a call goes through as it is, a sample late
+	// 48 kHz input passes through 1:1 (delayed by one sample for interpolation state).
 	if same := NewUpsampler(0).Write(samples(5, 6, 7)); len(same) != 12 || int16(binary.LittleEndian.Uint16(same[8:])) != 6 {
-		t.Fatalf("sound at 48 kHz became %v", same)
+		t.Fatalf("48 kHz pass-through = %v", same)
 	}
 }
 
 func TestTransport(t *testing.T) {
 	if mode, err := pick([]string{"xsalsa20_poly1305", modeChaCha, modeAES}); err != nil || mode != modeAES {
-		t.Fatalf("picked %q, %v", mode, err)
+		t.Fatalf("pick = %q, err=%v", mode, err)
 	}
 	if _, err := pick([]string{"xsalsa20_poly1305"}); err == nil {
-		t.Fatal("picked a way of encrypting nobody knows")
+		t.Fatal("expected error when no supported encryption mode is offered")
 	}
 	key := bytes.Repeat([]byte{9}, 32)
 	for _, mode := range modes {
@@ -667,36 +667,36 @@ func TestTransport(t *testing.T) {
 		head := header(513, 960, 7)
 		packet := seal(aead, head, []byte("sound"), 3)
 		if !bytes.Equal(packet[:12], head) || !bytes.Equal(packet[len(packet)-4:], []byte{0, 0, 0, 3}) {
-			t.Fatalf("%s sealed a packet as %v", mode, packet)
+			t.Fatalf("%s sealed packet = %v", mode, packet)
 		}
 		opened, err := aead.Open(nil, nonce(aead, packet[len(packet)-4:]), packet[12:len(packet)-4], head)
 		if err != nil || string(opened) != "sound" {
-			t.Fatalf("%s opened %q, %v", mode, opened, err)
+			t.Fatalf("%s decrypted %q, err=%v", mode, opened, err)
 		}
 	}
 	if _, err := sealer("plain", key); err == nil {
-		t.Fatal("sealed with a way of encrypting nobody knows")
+		t.Fatal("expected error for unsupported encryption mode")
 	}
 	if head := header(513, 960, 7); !bytes.Equal(head, []byte{0x80, 0x78, 2, 1, 0, 0, 3, 192, 0, 0, 0, 7}) {
-		t.Fatalf("the header is %v", head)
+		t.Fatalf("header = %v", head)
 	}
 	ask := discovery(7)
 	if len(ask) != 74 || !bytes.Equal(ask[:8], []byte{0, 1, 0, 70, 0, 0, 0, 7}) {
-		t.Fatalf("the address check is %v", ask)
+		t.Fatalf("discovery = %v", ask)
 	}
 	reply := make([]byte, 74)
 	copy(reply[8:], "203.0.113.9")
 	binary.BigEndian.PutUint16(reply[72:], 50000)
 	if ip, port, err := discovered(reply); err != nil || ip != "203.0.113.9" || port != 50000 {
-		t.Fatalf("discovered %q %d, %v", ip, port, err)
+		t.Fatalf("discovered = %q, %d, err=%v", ip, port, err)
 	}
 	if _, _, err := discovered(bytes.Repeat([]byte{1}, 74)); err == nil {
-		t.Fatal("an address without an end was taken")
+		t.Fatal("expected error for unterminated IP discovery response")
 	}
 	wait := &backoff{}
 	for range 20 {
 		if delay := wait.delay(); delay < 0 || delay > 1024*time.Second {
-			t.Fatalf("waits %s", delay)
+			t.Fatalf("backoff delay out of range: %s", delay)
 		}
 	}
 }

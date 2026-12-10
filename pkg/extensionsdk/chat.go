@@ -16,9 +16,7 @@ import (
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
-// What a chat app and icebath tell each other of: where people write, who they are, what they wrote and what icebath posts, the marks
-// people set, the chats they open, the sessions they may take up, the commands of a menu, the tasks of a reply, what the app posts over
-// HTTP with icebath's answer, and the app's sign-in at its provider
+// Chat protocol message aliases exchanged between chat apps and icebath.
 type (
 	ChatPlace     = protocolv1.ChatPlace
 	ChatPerson    = protocolv1.ChatPerson
@@ -42,23 +40,21 @@ type (
 	ChatSignIn    = protocolv1.ChatSignIn
 )
 
-// How a button looks where the app colours its buttons: an answer that lets something go ahead, one that goes further than the others,
-// and one that refuses or ends something. A button of none of them is plain
+// Button styling hints for chat apps that support colored buttons.
 const (
 	ChatButtonGo   = "go"
 	ChatButtonMain = "main"
 	ChatButtonStop = "stop"
 )
 
-// How a task of a card of tasks stands
+// Task card item statuses.
 const (
 	ChatTaskRunning = "running"
 	ChatTaskDone    = "done"
 	ChatTaskFailed  = "failed"
 )
 
-// What the chats of an app are shown of the tools a reply runs: nothing, a line each time the agent goes on to another tool, a line for
-// every call, each call with its arguments, or nothing in the chat and every call in the log of the profile
+// Tool progress verbosity modes for chat apps.
 const (
 	ChatProgressOff     = "off"
 	ChatProgressNew     = "new"
@@ -67,7 +63,7 @@ const (
 	ChatProgressLog     = "log"
 )
 
-// The ChatTier constants are the default tiers for how an app's chats show work on a reply, from the most shown to the least.
+// ChatTier constants define default reply-display verbosity presets, from highest to lowest.
 const (
 	ChatTierHigh    = "high"
 	ChatTierMedium  = "medium"
@@ -75,14 +71,7 @@ const (
 	ChatTierMinimal = "minimal"
 )
 
-// The ChatDisplay constants are the setting leaves that control how an app's chats show work on a reply. A ChatApp's Display sets their
-// defaults: the tool progress (one of the ChatProgress values), whether its lines build up in one message (accumulate) or go in
-// separate messages (separate), whether they are deleted after the reply, whether replies stream, whether the agent's interim messages
-// show, the long reply notice (on, generic or off), the busy reply's detail, whether a steering message is acknowledged, whether the
-// model's thinking shows above an answer and how (code, blockquote or subtext), whether its thinking shows among the tool lines, whether
-// tools show by their titles, the status line (full, verb or off), whether warnings stay out of the chat, the footer under each answer
-// and its fields (model, served_model, context_pct, latency and cwd), the typing indicator, and the words an app with Words shows while
-// the agent thinks.
+// ChatDisplay constants identify display configuration keys overridden via ChatApp.Display.
 const (
 	ChatDisplayProgress       = "tool_progress"
 	ChatDisplayGrouping       = "tool_progress_grouping"
@@ -104,23 +93,20 @@ const (
 	ChatDisplayTypingText     = "typing_status_text"
 )
 
-// What a message icebath posts is of the session's doing, as the Role of a ChatOutgoing says: the agent's answer, from the first post
-// of a reply that grows, what it wrote on the way to one, the lines of the tools at work and a card of tasks shown as text, and something
-// told beside the reply when empty
+// ChatOutgoing message roles.
 const (
 	ChatRoleAnswer   = "answer"
 	ChatRoleInterim  = "interim"
 	ChatRoleProgress = "progress"
 )
 
-// What the Write of a ChatTalk returns once someone talked over the reply, so icebath reads the rest of it aloud no more
-var ErrChatTalkCut = errors.New("Someone talked over the reply, so the rest of it was not read aloud.")
+// ErrChatTalkCut indicates speech playback was interrupted because someone spoke over the reply.
+var ErrChatTalkCut = errors.New("Speech interrupted by barge-in.")
 
-// What Tasks returns for a chat it has no place for a card of tasks in, such as a chat outside a thread
-var ErrChatNoCard = errors.New("This chat can't show a task card.")
+// ErrChatNoCard indicates the target chat cannot display a task card (for example outside a thread).
+var ErrChatNoCard = errors.New("This chat does not support task cards.")
 
-// A failure of a chat app that no try mends for a while, such as an account the app banned for some hours: Connect returns it for a
-// connection the app refused, and Poll for one that fell, and icebath tries again once the wait is over
+// ChatLater indicates a temporary chat app failure and specifies how long to wait before retrying.
 type ChatLater struct {
 	Err  error
 	Wait time.Duration
@@ -130,25 +116,22 @@ func (l *ChatLater) Error() string { return l.Err.Error() }
 
 func (l *ChatLater) Unwrap() error { return l.Err }
 
-// How far the work on a reply a chat hears got: the bot began it, it takes more than writing, or it ended
+// Reply processing stages reported to voice rooms via ChatApp.Working.
 const (
 	ChatWorkBegan = protocolv1.ChatWork_CHAT_WORK_UNSPECIFIED
 	ChatWorkLong  = protocolv1.ChatWork_CHAT_WORK_LONG
 	ChatWorkEnded = protocolv1.ChatWork_CHAT_WORK_ENDED
 )
 
-// What plays the speech of one reply aloud to a chat: each clip begins with its format, pcm at a rate for 16 bit mono samples or the
-// kind of a whole file such as mp3, then its bytes
+// ChatTalk streams audio playback for a single reply in a chat or voice room.
 type ChatTalk interface {
 	Clip(format string, rate int) error
 	Write(data []byte) error
-	// Ends the speech once it played, or at once when cut
+	// Close ends playback after buffered audio finishes, or immediately when cut is true.
 	Close(cut bool) error
 }
 
-// How a chat app shows text: Markdown as it is written, text without marks, the marks of a page, stars for bold with underscores for
-// italic, Markdown with its tables set in blocks of code, Slack's marks, or Markdown as Discord shows it, with a line of small type
-// after -#
+// Text formatting modes supported by chat apps.
 const (
 	ChatMarkdown  = protocolv1.ChatFormat_CHAT_FORMAT_UNSPECIFIED
 	ChatPlain     = protocolv1.ChatFormat_CHAT_FORMAT_PLAIN
@@ -159,46 +142,40 @@ const (
 	ChatDiscord   = protocolv1.ChatFormat_CHAT_FORMAT_DISCORD
 )
 
-// How a chat app counts the characters of a message toward its limit: each as one, in UTF-16 units as Telegram does, or in bytes
+// Message length measurement units for chat app limits.
 const (
 	ChatCountCharacters = protocolv1.ChatCount_CHAT_COUNT_UNSPECIFIED
 	ChatCountUTF16      = protocolv1.ChatCount_CHAT_COUNT_UTF16
 	ChatCountBytes      = protocolv1.ChatCount_CHAT_COUNT_BYTES
 )
 
-// What arrived on a chat app since icebath last asked
+// ChatEvents contains incoming events and connection state returned by ChatApp.Poll.
 type ChatEvents struct {
 	Messages []*ChatMessage
-	// How long icebath waits before it asks again, none for at once, as after an ask that itself waited for something to arrive
+	// Wait specifies how long to pause before the next Poll (zero polls immediately).
 	Wait time.Duration
-	// The connection fell and does not come back on its own: why, and how long no try mends it, icebath's usual wait when zero
+	// Lost reports an unrecoverable disconnect reason and optional retry backoff.
 	Lost  string
 	Retry time.Duration
-	// What the connection needs of the user, such as a code to type on their phone. A space alone for nothing more
+	// Tell displays a connection prompt to the user (a single space clears it).
 	Tell string
-	// Chats whose room closed by itself since the last ask, such as after nobody spoke there for long
+	// Hung lists voice rooms that closed automatically.
 	Hung []*ChatPlace
-	// Chats a user opened without writing, such as a thread of the app's own they started with the bot, whose session icebath readies
-	// for what they write next
+	// Opened lists newly created empty threads to initialize sessions for.
 	Opened []*ChatOpened
 }
 
-// What a chat app asks of icebath while it is connected: whether the profile lets a person in a chat, and the sessions a user may
-// take up in a chat as /resume would list them there. A ChatApp with Asks set takes each question with the answer to icebath's next ask
-// of what arrived, ending a Poll that waits for something early for it, and hands the answer over with the ask after. Ask from any
-// goroutine while the app is connected
+// ChatAsks lets a connected chat app query icebath asynchronously during Poll cycles.
+// Calling Lets or Resumable from any goroutine wakes an active Poll to deliver the query.
 type ChatAsks struct {
-	mu     sync.Mutex
-	next   int
-	queued []*protocolv1.ChatQuery
-	// Who waits for the answer to each question asked, by its id
+	mu      sync.Mutex
+	next    int
+	queued  []*protocolv1.ChatQuery
 	waiting map[string]chan *protocolv1.ChatAnswer
-	// Says a question was queued, which ends the wait of the Poll under way
-	nudge chan struct{}
+	nudge   chan struct{}
 }
 
-// Whether the profile lets the user talk to the agent in the chat, as icebath weighs a message of theirs there, with nothing kept,
-// counted or said: what an app asks before it does something for a person outside a message, such as taking up an invitation
+// Lets checks whether the profile permits person to message the agent in chat without recording a message.
 func (q *ChatAsks) Lets(ctx context.Context, chat *ChatPlace, person *ChatPerson) (bool, error) {
 	answer, err := q.ask(ctx, &protocolv1.ChatQuery{Chat: chat, Person: person})
 	if err != nil {
@@ -207,8 +184,7 @@ func (q *ChatAsks) Lets(ctx context.Context, chat *ChatPlace, person *ChatPerson
 	return answer.GetLets(), nil
 }
 
-// The sessions the user may take up in the chat, the one written in last first, as /resume would list them there, for an app that
-// lists them its own way
+// Resumable lists recent sessions in chat that person can resume via /resume.
 func (q *ChatAsks) Resumable(ctx context.Context, chat *ChatPlace, person *ChatPerson) ([]*ChatResumable, error) {
 	answer, err := q.ask(ctx, &protocolv1.ChatQuery{Chat: chat, Person: person, Resumable: true})
 	if err != nil {
@@ -217,14 +193,12 @@ func (q *ChatAsks) Resumable(ctx context.Context, chat *ChatPlace, person *ChatP
 	return answer.GetSessions(), nil
 }
 
-// Readies the questions and the way a Poll hears of one, the first time
 func (q *ChatAsks) ready() {
 	if q.waiting == nil {
 		q.waiting, q.nudge = map[string]chan *protocolv1.ChatAnswer{}, make(chan struct{}, 1)
 	}
 }
 
-// Queues the question for icebath and waits for its answer
 func (q *ChatAsks) ask(ctx context.Context, query *protocolv1.ChatQuery) (*protocolv1.ChatAnswer, error) {
 	got := make(chan *protocolv1.ChatAnswer, 1)
 	q.mu.Lock()
@@ -254,8 +228,6 @@ func (q *ChatAsks) ask(ctx context.Context, query *protocolv1.ChatQuery) (*proto
 	}
 }
 
-// Hands each answer of icebath's to whoever waits for it, and gives the questions that wait to be asked with what the way a Poll hears
-// of a new one, none for an app that asks nothing
 func (q *ChatAsks) settle(answers []*protocolv1.ChatAnswer) ([]*protocolv1.ChatQuery, chan struct{}) {
 	if q == nil {
 		return nil, nil
@@ -271,7 +243,6 @@ func (q *ChatAsks) settle(answers []*protocolv1.ChatAnswer) ([]*protocolv1.ChatQ
 	}
 	queued := q.queued
 	q.queued = nil
-	// What said those were queued is spent
 	if len(queued) > 0 {
 		select {
 		case <-q.nudge:
@@ -281,7 +252,6 @@ func (q *ChatAsks) settle(answers []*protocolv1.ChatAnswer) ([]*protocolv1.ChatQ
 	return queued, q.nudge
 }
 
-// The questions queued while a Poll ran, taken out of the queue
 func (q *ChatAsks) taken() []*protocolv1.ChatQuery {
 	if q == nil {
 		return nil
@@ -293,18 +263,15 @@ func (q *ChatAsks) taken() []*protocolv1.ChatQuery {
 	return queued
 }
 
-// Chat app people write to the agent on, for an app icebath has no adapter of its own for. icebath connects it once for each profile
-// that turns it on, asks it over and over what arrived, and has it post what the agent answers. A chat app reads every reply the agent
-// writes there and says who wrote each message, which decides who the agent answers, so the manifest grants the kind chats, which the
-// person agrees to as the extension installs:
+// ChatApp integrates an external messaging platform with icebath.
+// Requires the chats kind grant:
 //
 //	grants:
 //	  kinds: [chats]
 //	  net: [api.pigeonpost.example]
 //	needs: [PIGEON_TOKEN]
 //
-// A connection that fails, or whose extension stops, is made again after a wait, by a new process of the extension where the old one
-// ended. A whole extension, which waits for what arrives for up to a minute at a time and posts the agent's answers:
+// Example long-polling chat app:
 //
 //	func init() {
 //		extensionsdk.Register(func(host extensionsdk.Host) error {
@@ -323,12 +290,12 @@ func (q *ChatAsks) taken() []*protocolv1.ChatQuery {
 //					return err
 //				}
 //				if response.Status >= 300 {
-//					return fmt.Errorf("Pigeon Post answered %d: %s", response.Status, response.Body)
+//					return fmt.Errorf("Pigeon Post returned %d: %s", response.Status, response.Body)
 //				}
 //				return json.Unmarshal(response.Body, out)
 //			}
 //			_, err := host.Register(extensionsdk.ChatApp{
-//				Name: "pigeonpost", Title: "Pigeon Post", About: "Letters carried by pigeons", Limit: 4000, Groups: true,
+//				Name: "pigeonpost", Title: "Pigeon Post", About: "Messaging via carrier pigeon", Limit: 4000, Groups: true,
 //				Needs: []string{"PIGEON_TOKEN"},
 //				Connect: func(ctx context.Context) (*extensionsdk.ChatPerson, error) {
 //					var me struct{ ID, Name string }
@@ -363,155 +330,78 @@ func (q *ChatAsks) taken() []*protocolv1.ChatQuery {
 //
 //	func main() { extensionsdk.Main() }
 type ChatApp struct {
-	// Name its sessions record as their source and its settings sit under, in lower case, and what a user calls it
-	Name  string
-	Title string
-	About string
-	// Most a message holds, 0 for no limit, how the app counts the characters of a message toward it, and how the app shows text
-	Limit  int
-	Count  ChatCount
-	Format ChatFormat
-	// People can press choices under its messages
+	Name    string
+	Title   string
+	About   string
+	Limit   int
+	Count   ChatCount
+	Format  ChatFormat
 	Buttons bool
-	// What the agent is told of writing there
-	Hint string
-	// Variables it needs set before it connects. An app that needs none stays off until the user turns it on, as turning it on is what
-	// sets it up
+	Hint    string
+	// Needs lists required environment variables. Apps without Needs stay disabled until manually enabled.
 	Needs []string
-	// The ids of its chats hold colons, so an address names a chat whole, with no thread
-	Colons bool
-	// What of access it has: group chats, names people call the bot by, other bots, what an id of a user looks like, and that whoever
-	// may write there at all is let in
-	Groups   bool
-	Mentions bool
-	Bots     bool
-	ID       string
-	Trusted  bool
-	// Connects the account and says who it is
-	Connect func(ctx context.Context) (*ChatPerson, error)
-	// What arrived since the last ask. It may wait for something to arrive where the extension can wait, and says how long icebath
-	// waits before the next ask where it can't
-	Poll func(ctx context.Context) (ChatEvents, error)
-	// Posts a message and gives the ids of what was posted, and the thread the post started where it started one, such as the post of a
-	// forum, which the rest of what is posted goes on in
-	Send func(ctx context.Context, chat *ChatPlace, message *ChatOutgoing) (*ChatSent, error)
-	// Changes a message it posted, and takes one back. nil for an app that can't
-	Edit   func(ctx context.Context, chat *ChatPlace, target string, message *ChatOutgoing) error
-	Delete func(ctx context.Context, chat *ChatPlace, target string) error
-	// Shows that an answer is being written, with the words the profile set for an app with Words, its own when empty, and marks a
-	// message with an emoji or takes the mark off. nil for an app without
-	Typing func(ctx context.Context, chat *ChatPlace, words string) error
-	React  func(ctx context.Context, chat *ChatPlace, target, emoji string, remove bool) error
-	// Reads the bytes of a file a user sent that is named by an id. nil for an app whose files all have addresses or paths
-	Fetch func(ctx context.Context, file *ChatFile) ([]byte, error)
-	// Hears that the agent has nothing more to write in a chat. nil for an app that waits on no whole reply
-	Finished func(ctx context.Context, chat *ChatPlace) error
-	// A message there can be posted without a sound, as the silent of ChatOutgoing asks
-	Silent bool
-	// Starts a thread in a chat of several people, under the message of the id or on its own with none, and gives a thread another name,
-	// From being the name icebath last gave it. nil for an app without threads. DirectThreads has a talk that begins in a chat of one
-	// person go into a thread made for it too
+	// Colons indicates chat IDs contain colons so addresses do not split on thread suffixes.
+	Colons        bool
+	Groups        bool
+	Mentions      bool
+	Bots          bool
+	ID            string
+	Trusted       bool
+	Connect       func(ctx context.Context) (*ChatPerson, error)
+	Poll          func(ctx context.Context) (ChatEvents, error)
+	Send          func(ctx context.Context, chat *ChatPlace, message *ChatOutgoing) (*ChatSent, error)
+	Edit          func(ctx context.Context, chat *ChatPlace, target string, message *ChatOutgoing) error
+	Delete        func(ctx context.Context, chat *ChatPlace, target string) error
+	Typing        func(ctx context.Context, chat *ChatPlace, words string) error
+	React         func(ctx context.Context, chat *ChatPlace, target, emoji string, remove bool) error
+	Fetch         func(ctx context.Context, file *ChatFile) ([]byte, error)
+	Finished      func(ctx context.Context, chat *ChatPlace) error
+	Silent        bool
 	Thread        func(ctx context.Context, chat *ChatPlace, under, name string) (*ChatPlace, error)
 	Rename        func(ctx context.Context, chat *ChatPlace, from, to string) error
 	DirectThreads bool
-	// The thread a name stands for in a chat, made when the chat has none of that name. nil for an app whose threads have no names
-	Topic func(ctx context.Context, chat *ChatPlace, name string) (*ChatPlace, error)
-	// What the app knows of the chat of an id, and the chats the account is in. nil for an app that tells neither
-	Describe func(ctx context.Context, id string) (*ChatPlace, error)
-	Chats    func(ctx context.Context) ([]*ChatPlace, error)
-	// Messages written in a chat before, newest last, at most so many and only those before the message of the id, any when it is
-	// empty. nil for an app that reads none
-	History func(ctx context.Context, chat *ChatPlace, limit int, before string) ([]*ChatMessage, error)
-	// Answers the press of a choice, the text shown to the one who pressed, empty for none. nil for an app that waits for no answer
-	Acknowledge func(ctx context.Context, press *ChatPress, text string) error
-	// Hears that a message that showed a reply took its last form. nil for an app that shows no message as still being written
-	Settle func(ctx context.Context, chat *ChatPlace, target string) error
-	// Answers a command of the app's own: what is posted in answer, and whether the command was the app's, which is then no message to
-	// the agent. nil for an app without commands
-	Command func(ctx context.Context, message *ChatMessage) (reply string, handled bool, err error)
-	// Nobody hears a recording there, so no reply is read aloud into a file for it
-	Soundless bool
-	// How the name of a file the app plays as a voice message ends, ogg for Opus in Ogg, m4a or amr: icebath makes a voice message of
-	// another kind into one of this kind before it is sent, where it is no longer than the longest the app plays, any length when
-	// zero. Empty for an app that plays sound of any kind as a voice message, or has none
-	VoiceFormat  string
-	VoiceLongest time.Duration
-	// Opens what plays the speech of one reply aloud to a chat, such as in a room people talk in. false while nothing plays speech for
-	// the chat. Nil for an app that plays none
-	Talk func(ctx context.Context, chat *ChatPlace) (ChatTalk, bool)
-	// Rooms people talk in aloud, all three nil for an app without: joins the room the user is in, with what is said there arriving
-	// as spoken messages of the chat, leaves the room of the chat and says whether the bot was in one, and tells of the room the bot is
-	// in for the chat, nil for none
-	Join  func(ctx context.Context, chat *ChatPlace, person *ChatPerson) (*ChatRoom, error)
-	Leave func(ctx context.Context, chat *ChatPlace) (bool, error)
-	Room  func(ctx context.Context, chat *ChatPlace) (*ChatRoom, error)
-	// Hears how far the work on a reply the chat hears got, so the people listening can be let know. nil for an app that lets nobody know
-	Working func(ctx context.Context, chat *ChatPlace, stage ChatWork) error
-	// The marks of React are set unless the user turns them off, as the app's people are used to
-	ReactionsOn bool
-	// A message there can quote the message it answers, which a setting of the user's says for which messages of a reply
-	Quotes bool
-	// A message of a chat of several people can be shown to one person there alone: a private ChatOutgoing goes to the one its To names,
-	// or as the answer to the private message its Reply names, and is posted in the chat where the app can't do either
-	Private bool
-	// Most buttons one message carries, no limit when zero. With Lists, more choices come as the List of a ChatOutgoing, a list a person
-	// picks one of such as a select menu, whose pick comes back as a press
-	MostButtons int
-	Lists       bool
-	// Most images one message carries, which the app shows together such as an album. Every file goes alone when zero or one
-	MostFiles int
-	// In a chat of one person, the user's sessions are the chat's whatever thread of it, or none, they were written in
+	Topic         func(ctx context.Context, chat *ChatPlace, name string) (*ChatPlace, error)
+	Describe      func(ctx context.Context, id string) (*ChatPlace, error)
+	Chats         func(ctx context.Context) ([]*ChatPlace, error)
+	History       func(ctx context.Context, chat *ChatPlace, limit int, before string) ([]*ChatMessage, error)
+	Acknowledge   func(ctx context.Context, press *ChatPress, text string) error
+	Settle        func(ctx context.Context, chat *ChatPlace, target string) error
+	Command       func(ctx context.Context, message *ChatMessage) (reply string, handled bool, err error)
+	Soundless     bool
+	VoiceFormat   string
+	VoiceLongest  time.Duration
+	Talk          func(ctx context.Context, chat *ChatPlace) (ChatTalk, bool)
+	Join          func(ctx context.Context, chat *ChatPlace, person *ChatPerson) (*ChatRoom, error)
+	Leave         func(ctx context.Context, chat *ChatPlace) (bool, error)
+	Room          func(ctx context.Context, chat *ChatPlace) (*ChatRoom, error)
+	Working       func(ctx context.Context, chat *ChatPlace, stage ChatWork) error
+	ReactionsOn   bool
+	Quotes        bool
+	Private       bool
+	MostButtons   int
+	Lists         bool
+	MostFiles     int
 	SharedThreads bool
-	// Variable of the profile that sets the most a message holds, which goes before Limit where the profile sets it
 	LimitVariable string
-	// Hears the commands a user may run in its chats, for its menu of commands, whenever they change. nil for an app without one. A
-	// command picked there arrives as a message whose text is the command with its slash
-	Menu func(ctx context.Context, commands []*ChatMenuItem) error
-	// Shows the tool calls of the reply under way in a chat as a card of tasks, the whole card each time, and settles the card once the
-	// reply ended. nil for an app without cards of tasks, which a user turns on in its settings
-	Tasks     func(ctx context.Context, chat *ChatPlace, title string, tasks []*ChatTask) error
-	TasksDone func(ctx context.Context, chat *ChatPlace) error
-	// What the app asks of icebath while it is connected. nil for an app that asks nothing
-	Asks *ChatAsks
-	// The only emoji it takes as marks, such as the tapbacks of iMessage, which are all icebath sets and names under its prompts; any
-	// emoji when none
-	Marks []string
-	// Tier of the defaults of how its chats show the work on a reply, one of the ChatTier values, the defaults every app has when empty;
-	// and its own defaults over the tier's, each by the leaf of the setting's key, one of the ChatDisplay values, such as
-	// ChatDisplayStreaming: false or ChatDisplayProgress: ChatProgressOff
-	Tier    string
-	Display map[string]any
-	// Sets the line of a chat that says what the bot does, such as the status of a thread, as the profile's status line asks: empty text
-	// takes it away. nil for an app without such a line
-	Status func(ctx context.Context, chat *ChatPlace, text string) error
-	// Variable of the profile that, set, lets people press the choices and pick from the lists there, such as the address the app posts
-	// presses to. Without it set they answer in words. Buttons and Lists for every profile when empty
+	Menu          func(ctx context.Context, commands []*ChatMenuItem) error
+	Tasks         func(ctx context.Context, chat *ChatPlace, title string, tasks []*ChatTask) error
+	TasksDone     func(ctx context.Context, chat *ChatPlace) error
+	Asks          *ChatAsks
+	// Marks restricts emoji reactions to a fixed set (empty allows any emoji).
+	Marks           []string
+	Tier            string
+	Display         map[string]any
+	Status          func(ctx context.Context, chat *ChatPlace, text string) error
 	ChoicesVariable string
-	// It shows words of its own while the agent thinks, such as the status of a thread: a user sets them in its settings, with a
-	// default the Display gives under ChatDisplayTypingText, and Typing is handed them
-	Words bool
-	// Shows the user a draft of the reply being written, as it stands each time, which goes once the reply is posted. nil for an app
-	// without drafts of its own
-	Draft func(ctx context.Context, chat *ChatPlace, text string) error
-	// Draws the Markdown of a whole reply itself where the app's markup would lose some of it, such as a table: posted, or in the place of
-	// the message into, which showed the reply being written. Message says what goes with it, such as the message it answers. Done and no
-	// error: the app shows it. Done with an error: it may have, as when the answer to the post was lost, so nothing is shown in its place
-	// now and the reply is posted whole later. Not done and no error: none of the app's to draw. Not done with an error: refused, nothing
-	// shown. Nil for an app that draws no Markdown itself
-	Rich func(ctx context.Context, chat *ChatPlace, into, markdown string, message *ChatOutgoing) (sent *ChatSent, done bool, err error)
-	// Draws the Markdown of the reply being written in the chat's draft, whether it did. nil for an app whose drafts take text alone
+	Words           bool
+	Draft           func(ctx context.Context, chat *ChatPlace, text string) error
+	// Rich renders full Markdown replies natively when platform markup would lose formatting.
+	Rich      func(ctx context.Context, chat *ChatPlace, into, markdown string, message *ChatOutgoing) (sent *ChatSent, done bool, err error)
 	RichDraft func(ctx context.Context, chat *ChatPlace, markdown string) (bool, error)
-	// Takes what the app posted over HTTP, as it arrived at the HTTP API of icebath (/api/platforms/<name>/events) or at the address of
-	// Listen, and gives what icebath answers it with. nil for an app that posts nothing
-	Posted func(ctx context.Context, post *ChatPost) (*ChatPosted, error)
-	// Key of a setting of the extension holding an address icebath listens at for what the app posts, beside the HTTP API's own, such as
-	// 0.0.0.0:8645; empty for none
-	Listen string
-	// The app's own sign-in at its provider, which another feature of the same organisation shares rather than keeping a second one, such
-	// as the app registration of Microsoft that Microsoft Graph takes. Its variables are read only when the manifest names them
-	SignIn *ChatSignIn
-	// Ends the connection. nil for one that holds nothing
-	Close func(ctx context.Context) error
+	Posted    func(ctx context.Context, post *ChatPost) (*ChatPosted, error)
+	Listen    string
+	SignIn    *ChatSignIn
+	Close     func(ctx context.Context) error
 }
 
 func (a ChatApp) bind() (*binding, error) {
@@ -520,28 +410,28 @@ func (a ChatApp) bind() (*binding, error) {
 		return nil, err
 	}
 	if a.Connect == nil || a.Poll == nil || a.Send == nil {
-		return nil, fmt.Errorf("chat app %s needs to connect, to say what arrived and to send", name)
+		return nil, fmt.Errorf("chat app %s requires Connect, Poll, and Send functions", name)
 	}
 	if rooms := a.Join != nil; rooms != (a.Leave != nil) || rooms != (a.Room != nil) {
-		return nil, fmt.Errorf("chat app %s with rooms needs join, leave and room status functions", name)
+		return nil, fmt.Errorf("chat app %s with voice rooms requires Join, Leave, and Room functions", name)
 	}
 	if a.Thread == nil && (a.Rename != nil || a.DirectThreads) {
-		return nil, fmt.Errorf("chat app %s with threads needs to start one", name)
+		return nil, fmt.Errorf("chat app %s with threads requires a Thread function", name)
 	}
 	if a.Tasks == nil && a.TasksDone != nil {
-		return nil, fmt.Errorf("chat app %s that settles task cards needs a function to show them", name)
+		return nil, fmt.Errorf("chat app %s with TasksDone requires a Tasks function", name)
 	}
 	if a.React == nil && (a.ReactionsOn || len(a.Marks) > 0) {
-		return nil, fmt.Errorf("chat app %s with marks needs to set them", name)
+		return nil, fmt.Errorf("chat app %s with reactions requires a React function", name)
 	}
 	if a.Typing == nil && a.Words {
-		return nil, fmt.Errorf("chat app %s with custom typing text needs a typing indicator function", name)
+		return nil, fmt.Errorf("chat app %s with custom typing text requires a Typing function", name)
 	}
 	if a.Posted == nil && strings.TrimSpace(a.Listen) != "" {
-		return nil, fmt.Errorf("chat app %s that listens for what its app posts needs to take the posts", name)
+		return nil, fmt.Errorf("chat app %s with Listen requires a Posted function", name)
 	}
 	if a.SignIn != nil && (strings.TrimSpace(a.SignIn.GetProvider()) == "" || strings.TrimSpace(a.SignIn.GetClientVariable()) == "") {
-		return nil, fmt.Errorf("chat app %s with a sign-in needs its provider and its client id variable", name)
+		return nil, fmt.Errorf("chat app %s with SignIn requires Provider and ClientVariable", name)
 	}
 	spec := &protocolv1.ChatApp{Name: name, Title: a.Title, About: a.About, Limit: int32(a.Limit), Count: a.Count, Format: a.Format,
 		Buttons: a.Buttons, Hint: a.Hint, Needs: variables(a.Needs), Colons: a.Colons, Groups: a.Groups, Mentions: a.Mentions, Bots: a.Bots,
@@ -560,11 +450,10 @@ func (a ChatApp) bind() (*binding, error) {
 	if len(a.Display) > 0 {
 		display, err := structOf(a.Display)
 		if err != nil {
-			return nil, fmt.Errorf("chat app %s has a display default that is not a string, number, boolean or list: %w", name, err)
+			return nil, fmt.Errorf("chat app %s display default must be a string, number, boolean, or list: %w", name, err)
 		}
 		spec.Display = display
 	}
-	// The speech of the replies being read aloud, by what icebath asks on each by
 	var talking sync.Mutex
 	talks, opened := map[string]ChatTalk{}, 0
 	done := func(err error) (proto.Message, error) {
@@ -573,7 +462,6 @@ func (a ChatApp) bind() (*binding, error) {
 		}
 		return &protocolv1.ChatDone{}, nil
 	}
-	// A chat the app tells of, none for one it told nothing of
 	told := func(chat *ChatPlace, err error) (proto.Message, error) {
 		if err != nil {
 			return nil, err
@@ -587,7 +475,6 @@ func (a ChatApp) bind() (*binding, error) {
 		switch asked := request.(type) {
 		case *protocolv1.ChatConnect:
 			identity, err := a.Connect(ctx)
-			// A connection the app refused for a while says so, and when to try again
 			if later := (*ChatLater)(nil); errors.As(err, &later) {
 				return &protocolv1.ChatConnected{Refused: later.Error(), Retry: durationpb.New(later.Wait)}, nil
 			}
@@ -597,7 +484,7 @@ func (a ChatApp) bind() (*binding, error) {
 			return &protocolv1.ChatConnected{Identity: identity}, nil
 		case *protocolv1.ChatPoll:
 			queued, nudge := a.Asks.settle(asked.GetAnswers())
-			// Questions that wait go at once, what arrived meanwhile going with the next ask
+			// Flush pending queries immediately. Incoming events will be collected on the next poll.
 			if len(queued) > 0 {
 				return &protocolv1.ChatEvents{Queries: queued}, nil
 			}
@@ -616,7 +503,7 @@ func (a ChatApp) bind() (*binding, error) {
 			if later := (*ChatLater)(nil); errors.As(err, &later) {
 				events, err = ChatEvents{Lost: later.Error(), Retry: later.Wait}, nil
 			}
-			// A Poll ended for a question queued meanwhile brought nothing more
+			// Suppress cancellation errors when Poll was interrupted by a new ChatAsks query.
 			if err != nil && (ctx.Err() != nil || polling.Err() == nil) {
 				return nil, err
 			}
@@ -688,7 +575,6 @@ func (a ChatApp) bind() (*binding, error) {
 				delete(talks, asked.GetTalk())
 			}
 			talking.Unlock()
-			// Speech that ended already takes nothing more, which is no failure
 			if talk == nil {
 				return &protocolv1.ChatSpoken{}, nil
 			}
@@ -704,7 +590,6 @@ func (a ChatApp) bind() (*binding, error) {
 					err = closing
 				}
 			}
-			// Someone talked over the reply, which is no failure: icebath reads the rest of it aloud no more
 			if errors.Is(err, ErrChatTalkCut) {
 				return &protocolv1.ChatSpoken{Cut: true}, nil
 			}
@@ -752,7 +637,6 @@ func (a ChatApp) bind() (*binding, error) {
 				return told(a.Thread(ctx, asked.GetChat(), asked.GetUnder(), asked.GetName()))
 			}
 		case *protocolv1.ChatRename:
-			// A thread the app gives no other name keeps the one it has, which is no failure
 			if a.Rename != nil {
 				return done(a.Rename(ctx, asked.GetChat(), asked.GetFrom(), asked.GetTo()))
 			}
@@ -782,7 +666,6 @@ func (a ChatApp) bind() (*binding, error) {
 				return &protocolv1.ChatWritten{Messages: messages}, nil
 			}
 		case *protocolv1.ChatAcknowledge:
-			// A press the app waits for no answer to needs none
 			if a.Acknowledge != nil {
 				return done(a.Acknowledge(ctx, asked.GetPress(), asked.GetText()))
 			}
@@ -793,7 +676,6 @@ func (a ChatApp) bind() (*binding, error) {
 			}
 			return &protocolv1.ChatDone{}, nil
 		case *protocolv1.ChatCommand:
-			// An app without commands of its own leaves every one to the agent
 			if a.Command == nil {
 				return &protocolv1.ChatCommanded{}, nil
 			}
@@ -803,7 +685,6 @@ func (a ChatApp) bind() (*binding, error) {
 			}
 			return &protocolv1.ChatCommanded{Reply: reply, Handled: handled}, nil
 		case *protocolv1.ChatMenu:
-			// An app without a menu of commands lists none, which is no failure
 			if a.Menu != nil {
 				return done(a.Menu(ctx, asked.GetCommands()))
 			}
@@ -811,7 +692,6 @@ func (a ChatApp) bind() (*binding, error) {
 		case *protocolv1.ChatTasks:
 			if a.Tasks != nil {
 				err := a.Tasks(ctx, asked.GetChat(), asked.GetTitle(), asked.GetTasks())
-				// A chat with no place for a card is no failure: icebath shows the card as text there where the profile asks for it
 				if errors.Is(err, ErrChatNoCard) {
 					return &protocolv1.ChatTasksShown{Nowhere: true}, nil
 				}
@@ -830,7 +710,7 @@ func (a ChatApp) bind() (*binding, error) {
 				return done(a.Draft(ctx, asked.GetChat(), asked.GetText()))
 			}
 		case *protocolv1.ChatRich:
-			// What came of it goes back whatever it was, a failure among it, so icebath knows whether the reply may have been shown
+			// Return the outcome even on error so icebath knows whether a message may have been posted.
 			if a.Rich == nil {
 				return &protocolv1.ChatRichShown{}, nil
 			}
@@ -861,7 +741,6 @@ func (a ChatApp) bind() (*binding, error) {
 				return answer, nil
 			}
 		case *protocolv1.ChatStatus:
-			// An app without a line of what the bot does shows none, which is no failure
 			if a.Status != nil {
 				return done(a.Status(ctx, asked.GetChat(), asked.GetText()))
 			}

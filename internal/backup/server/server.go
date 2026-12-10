@@ -21,7 +21,7 @@ type service struct {
 	backup *backup.Backup
 }
 
-// Serves the backups and hands back the words of /backup and /snapshot, which the slash commands run
+// Register registers the backup service and returns the slash command verb handler.
 func Register(host *server.Server, cfg *config.Config, bk *backup.Backup) *Verbs {
 	host.Register(&service{config: cfg, backup: bk})
 	return &Verbs{config: cfg, backup: bk}
@@ -31,7 +31,7 @@ func (s *service) Mount(services *connect.Server) {
 	backupv1connect.RegisterBackupServiceHandler(services, s)
 }
 
-// Word of who signed a backup, as the service names it
+// signer converts a backup Signer enum to its API string label.
 func signer(s backup.Signer) string {
 	switch s {
 	case backup.Own:
@@ -46,7 +46,7 @@ func signer(s backup.Signer) string {
 	return "unsigned"
 }
 
-// The archive as the service sends it
+// archive converts a backup Archive to its protobuf representation.
 func archive(a backup.Archive) *backupv1.Archive {
 	out := &backupv1.Archive{Path: a.Path, Name: a.Name(), Size: a.Size, Made: timestamppb.New(a.Modified), Reason: a.Reason(),
 		Signer: signer(a.Signer), Problem: a.Problem}
@@ -57,7 +57,7 @@ func archive(a backup.Archive) *backupv1.Archive {
 	return out
 }
 
-// The snapshot as the service sends it
+// snapshot converts a backup Snapshot to its protobuf representation.
 func snapshot(s backup.Snapshot) *backupv1.Snapshot {
 	out := &backupv1.Snapshot{Id: s.ID, Label: s.Label(), Signer: signer(s.Signer), Problem: s.Problem}
 	if m := s.Manifest; m != nil {
@@ -86,7 +86,7 @@ func (s *service) Archives(context.Context, *backupv1.ArchivesRequest) (*backupv
 	return response, nil
 }
 
-// Sends the events of a long task one at a time, none once the caller left
+// sender streams task progress events until the caller disconnects.
 type sender struct {
 	mu   sync.Mutex
 	ctx  context.Context
@@ -101,7 +101,7 @@ func (s *sender) event(event *backupv1.Event) {
 	}
 }
 
-// What the backup says as it goes, as events
+// progress emits line and progress percentage events.
 func (s *sender) progress(line string, done, total int) {
 	if line != "" {
 		s.event(&backupv1.Event{Kind: &backupv1.Event_Line{Line: line}})
@@ -130,7 +130,7 @@ func (s *service) Create(ctx context.Context, request *backupv1.CreateRequest, o
 	return nil
 }
 
-// Path of the backup a request names: a snapshot by its id, otherwise an archive by its path or name
+// source resolves a snapshot ID or archive path/name to its filesystem path.
 func (s *service) source(path, id string) (string, error) {
 	if id != "" {
 		return s.backup.FindSnapshot(id)
@@ -284,7 +284,7 @@ func (s *service) Check(ctx context.Context, request *backupv1.CheckRequest, out
 	return nil
 }
 
-// A refusal of the backups said as it is, as a failed precondition, the busy lock as unavailable
+// refusal maps backup errors to Connect error codes.
 func refusal(err error) error {
 	if _, ok := errors.AsType[*connect.Error](err); ok {
 		return err
@@ -293,7 +293,7 @@ func refusal(err error) error {
 		return connect.NewError(connect.CodeUnavailable, err.Error())
 	}
 	if errors.Is(err, context.Canceled) {
-		return connect.NewError(connect.CodeCanceled, "The backup task was stopped.")
+		return connect.NewError(connect.CodeCanceled, "Backup task cancelled.")
 	}
 	return connect.NewError(connect.CodeFailedPrecondition, err.Error())
 }

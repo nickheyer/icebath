@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// Number writes n in digits grouped in thousands, with the decimals that n has, up to three
+// Number formats n with thousands separators and up to three decimal places.
 func Number(n float64) string {
 	text := strconv.FormatFloat(math.Round(n*1000)/1000, 'f', -1, 64)
 	sign := ""
@@ -31,7 +31,7 @@ func Number(n float64) string {
 	return text
 }
 
-// Number and the word for what it counts, given in the plural and said in the singular for exactly one: 1 call, 50,000 characters
+// Counted formats n with the plural noun what, singularizing what when n == 1.
 func Counted(n float64, what string) string {
 	if n == 1 {
 		what = Singular(what)
@@ -39,7 +39,7 @@ func Counted(n float64, what string) string {
 	return Number(n) + " " + what
 }
 
-// Count of things named in the singular: 1 session, 2 sessions
+// Count formats n with the singular noun, pluralizing it unless n == 1.
 func Count(n int, noun string) string {
 	if n == 1 {
 		return "1 " + noun
@@ -47,7 +47,7 @@ func Count(n int, noun string) string {
 	return Number(float64(n)) + " " + Plural(noun)
 }
 
-// Place in an order as a number with its ending: 1st, 2nd, 3rd, 4th, 11th, 21st
+// Ordinal formats n with its English ordinal suffix (1st, 2nd, 3rd, 4th, 11th, 21st).
 func Ordinal(n int) string {
 	suffix := "th"
 	if n%100 < 11 || n%100 > 13 {
@@ -63,8 +63,7 @@ func Ordinal(n int) string {
 	return strconv.Itoa(n) + suffix
 }
 
-// Place returns a list position in the words a user uses inside a sentence: first, second and third, then the Ordinal form, such as 4th
-// or 21st
+// Place returns "first", "second", or "third" for 1-3, and Ordinal(n) for other values.
 func Place(n int) string {
 	switch n {
 	case 1:
@@ -77,8 +76,7 @@ func Place(n int) string {
 	return Ordinal(n)
 }
 
-// Count of things named in the singular with the verb after it agreeing, the verb given for one and for several: 1 session matches, 2
-// sessions match
+// Agreeing formats Count(n, noun) followed by one when n == 1 or many otherwise.
 func Agreeing(n int, noun, one, many string) string {
 	if n == 1 {
 		return Count(n, noun) + " " + one
@@ -86,7 +84,7 @@ func Agreeing(n int, noun, one, many string) string {
 	return Count(n, noun) + " " + many
 }
 
-// Singular returns the singular form for a plural word. A short unit such as MB or ms stays unchanged
+// Singular converts a plural English noun to singular form, leaving short units (<= 3 bytes) such as MB or ms unchanged.
 func Singular(word string) string {
 	if first, rest, ok := strings.Cut(word, " or "); ok {
 		return Singular(first) + " or " + Singular(rest)
@@ -104,9 +102,9 @@ func Singular(word string) string {
 	return word
 }
 
-// Word for several of what the singular names
+// Plural returns the English plural form of a singular noun.
 func Plural(word string) string {
-	// Each of two nouns a phrase offers, such as commands or patterns
+	// Pluralize both sides of "a or b" phrases such as "command or pattern".
 	if first, rest, ok := strings.Cut(word, " or "); ok {
 		return Plural(first) + " or " + Plural(rest)
 	}
@@ -119,7 +117,7 @@ func Plural(word string) string {
 	return word + "s"
 }
 
-// Count of bytes in the largest unit that fits, the units of 1024 for a count they divide and of 1000 for any other: 512 bytes, 1.5 KB, 5 MB
+// Size formats a byte count in the largest fitting unit (1024-based for exact multiples of 1024, 1000-based otherwise).
 func Size(n float64) string {
 	base := 1000.0
 	if n >= 1024 && math.Mod(n, 1024) == 0 {
@@ -137,7 +135,7 @@ func Size(n float64) string {
 	return Number(math.Round(n*10)/10) + " " + units[at]
 }
 
-// Length of time in words, in the largest unit that divides it: 1 hour, 90 minutes, 1.5 seconds
+// Span formats length in the largest unit that divides it evenly, or in milliseconds/seconds otherwise.
 func Span(length time.Duration) string {
 	for _, unit := range []struct {
 		length time.Duration
@@ -156,8 +154,7 @@ func Span(length time.Duration) string {
 	return Counted(length.Seconds(), "seconds")
 }
 
-// Rounded writes a length of time in words, rounded down to its largest whole unit, such as how long ago something happened: 45 seconds,
-// 3 minutes, 2 days. A length below one second gives "under a second"
+// Rounded formats length truncated to its largest unit (days, hours, minutes, or seconds), or "under a second" below one second.
 func Rounded(length time.Duration) string {
 	for _, unit := range []time.Duration{24 * time.Hour, time.Hour, time.Minute} {
 		if length >= unit {
@@ -170,12 +167,11 @@ func Rounded(length time.Duration) string {
 	return Span(length.Truncate(time.Second))
 }
 
-// About writes a length of time in words, rounded to a whole number in the unit that suits a reader, such as the length or the remaining
-// time for a wait: seconds under two minutes, minutes under two hours, hours under two days and days after that, and at least one second
+// About formats length rounded to an approximate human-readable unit (at least one second).
 func About(length time.Duration) string {
 	for _, unit := range []time.Duration{24 * time.Hour, time.Hour, time.Minute} {
 		if length >= 2*unit {
-			// Round gives the longest duration, no whole count of the unit, for a length within half a unit of it
+			// Round can return a value not divisible by unit near half-unit boundaries; fall back to Truncate.
 			if rounded := length.Round(unit); rounded%unit == 0 {
 				return Span(rounded)
 			}
@@ -185,7 +181,7 @@ func About(length time.Duration) string {
 	return Span(max(length.Round(time.Second), time.Second))
 }
 
-// Length of time in the short form a tally reads in, in its largest two units: 250ms, 1.5s, 3m05s, 2h07m
+// Elapsed formats d in compact two-unit notation (250ms, 1.5s, 3m05s, 2h07m).
 func Elapsed(d time.Duration) string {
 	switch {
 	case d < 0:
@@ -200,8 +196,7 @@ func Elapsed(d time.Duration) string {
 	return fmt.Sprintf("%dh%02dm", int(d.Hours()), int(d.Minutes())%60)
 }
 
-// When writes a moment in the local time zone: the time for today, the day for this year, otherwise the day and the year. A zero time
-// gives an empty string
+// When formats at in the local time zone as time today, month/day this year, or month/day/year otherwise (empty for zero times).
 func When(at time.Time) string {
 	if at.IsZero() || at.Unix() == 0 {
 		return ""
@@ -217,8 +212,7 @@ func When(at time.Time) string {
 	return at.Format("Jan 2 2006")
 }
 
-// On writes a moment the way a sentence puts it after a verb, in the local time zone: at the time for today, on the day for this year,
-// otherwise on the day and the year. A zero time gives an empty string
+// On formats at as a prepositional phrase ("at 15:04" or "on Jan 2"), returning "" for zero times.
 func On(at time.Time) string {
 	switch text := When(at); {
 	case text == "":
@@ -230,7 +224,7 @@ func On(at time.Time) string {
 	}
 }
 
-// Future or past time in words: now, in 5 minutes, 3 hours ago, or the day and time beyond a day either way, and no text for a zero time
+// Relative formats at relative to now ("now", "in 5 minutes", "3 hours ago", or date/time beyond 24 hours, or "" for zero times).
 func Relative(at time.Time) string {
 	if at.IsZero() {
 		return ""
@@ -244,14 +238,14 @@ func Relative(at time.Time) string {
 	case d < 0:
 		return Span(-d.Truncate(time.Minute)) + " ago"
 	}
-	// A part of a minute left counts as a minute, so a time a minute away reads in 1 minute
+	// Round positive sub-day durations up to the next minute.
 	return "in " + Span((d + time.Minute - 1).Truncate(time.Minute))
 }
 
-// Bytes writes a whole byte count in the largest unit that fits and treats a negative count as zero: 512 bytes, 1.5 KB, 5 MB
+// Bytes formats a non-negative byte count using Size, clamping negative values to zero.
 func Bytes(n int64) string { return Size(float64(max(n, 0))) }
 
-// Money writes an amount in dollars with cents, or with four decimals for an amount under one cent
+// Money formats f in dollars with two decimal places, or four places when positive and under one cent.
 func Money(f float64) string {
 	switch {
 	case f <= 0:

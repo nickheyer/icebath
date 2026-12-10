@@ -19,10 +19,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// finishScript is the cleanup's Windows PowerShell script, which runs after the lines that set $log, $wait, $paths and $prune. It reads
-// standard input until icebath exits, then waits at most an hour for the window that asked. It removes each path, trying a locked one again
-// each second for half a minute, removes each folder in $prune while it is empty, and writes what it did to the log. .NET removes a link
-// or junction itself, never what it points to.
+// finishScript is the PowerShell cleanup body appended after $log, $wait, $paths, and $prune assignments. It waits for stdin EOF
+// (icebath exit) and up to one hour for $wait, retries locked paths for 30s, prunes empty directories, and writes the log.
 const finishScript = `
 [void][Console]::In.ReadToEnd()
 if ($wait -gt 0) { Wait-Process -Id $wait -Timeout 3600 -ErrorAction SilentlyContinue }
@@ -61,12 +59,12 @@ foreach ($dir in $prune) {
 Add-Content -LiteralPath $log -Value $lines
 `
 
-// quoted returns the value as a PowerShell single-quoted literal.
+// quoted returns value as a PowerShell single-quoted literal.
 func quoted(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", "''") + "'"
 }
 
-// array returns the values as a PowerShell array of single-quoted literals.
+// array returns values as a PowerShell array of single-quoted literals.
 func array(values []string) string {
 	words := make([]string, len(values))
 	for i, value := range values {
@@ -75,9 +73,8 @@ func array(values []string) string {
 	return "@(" + strings.Join(words, ", ") + ")"
 }
 
-// launch starts Windows PowerShell running the cleanup script, with no window and in its own process group, so closing the console icebath
-// ran in does not end it. It first asks to leave the job object icebath runs in, because a job that ends its processes when it closes
-// would end the cleanup with icebath. A job that does not allow leaving refuses that, and then the cleanup starts inside it.
+// launch starts a hidden PowerShell process in a new process group to run the cleanup script, breaking away from the current job object
+// when permitted.
 func launch(work finish, stdin *os.File) error {
 	shell, err := exec.LookPath("powershell.exe")
 	if err != nil {

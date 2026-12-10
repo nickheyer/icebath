@@ -10,12 +10,12 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// Whether icebath runs as an administrator whose rights Windows raised, named so
+// superuser reports whether the process token is elevated on Windows.
 func superuser() (string, bool) {
-	return "an administrator with raised rights", windows.GetCurrentProcessToken().IsElevated()
+	return "an elevated administrator", windows.GetCurrentProcessToken().IsElevated()
 }
 
-// Settings file of the OpenSSH server of Windows
+// sshdConfig returns the Windows OpenSSH server configuration path.
 func sshdConfig() string {
 	return filepath.Join(cmp.Or(os.Getenv("ProgramData"), `C:\ProgramData`), "ssh", "sshd_config")
 }

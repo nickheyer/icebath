@@ -8,15 +8,13 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 )
 
-// trigramExcluded lists the session sources that the trigram index leaves out. These sources are automation, and users rarely search their
-// text in other scripts
+// trigramExcluded lists automated session sources omitted from the trigram search index.
 var trigramExcluded = []string{"cron", "subagent"}
 
-// ftsSchema makes the word index over the message text. The index reads through a view that cuts tool output to the indexed start, and
-// triggers keep the index in step with the messages
+// ftsSchema defines the FTS5 word index view, virtual table (with truncated tool output), and sync triggers.
 var ftsSchema = ftsBody + ftsTriggers
 
-// ftsBody makes the view and the table for the word index
+// ftsBody defines the backing view and FTS5 table for word search.
 var ftsBody = `
 CREATE VIEW IF NOT EXISTS messages_fts_src AS
 	SELECT id,
@@ -33,15 +31,14 @@ CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
 );
 `
 
-// untouched returns the SQL condition that reports whether the index triggers keep the message with the given id in step. The condition
-// matches an id past the range that a running backfill indexes, and an id that the backfill already indexed. With no backfill running,
-// the condition matches every message
+// untouched returns a SQL predicate matching message IDs handled by index triggers
+// (above any active backfill high-water mark or already at or below its progress).
 func untouched(prefix, id string) string {
 	return "(" + id + " > COALESCE((SELECT CAST(value AS INTEGER) FROM state_meta WHERE key = '" + prefix + "_high_water'), -1) OR " + id +
 		" <= COALESCE((SELECT CAST(value AS INTEGER) FROM state_meta WHERE key = '" + prefix + "_progress'), -1))"
 }
 
-// ftsTriggers makes the triggers that keep the word index in step with the messages
+// ftsTriggers defines triggers synchronizing messages with messages_fts.
 var ftsTriggers = `
 CREATE TRIGGER IF NOT EXISTS messages_fts_insert AFTER INSERT ON messages WHEN ` + untouched(wordBackfill, "new.id") + ` BEGIN
 	INSERT INTO messages_fts(rowid, content, tool_name, tool_calls) VALUES (new.id,
@@ -64,15 +61,15 @@ BEGIN
 END;
 `
 
-// trigramSessions returns the SQL condition for the sessions with messages in the trigram index, over the given sessions alias
+// trigramSessions returns a SQL predicate matching sessions included in the trigram index.
 func trigramSessions(alias string) string {
 	return alias + ".source NOT IN ('" + strings.Join(trigramExcluded, "', '") + "')"
 }
 
-// trigramSchema makes the index over three-character runs, which finds Chinese, Japanese and Korean words that the word index cannot split
+// trigramSchema defines the FTS5 trigram index for CJK and substring matching.
 var trigramSchema = trigramBody + trigramTriggers
 
-// trigramBody makes the view and the table for the trigram index
+// trigramBody defines the backing view and FTS5 table for trigram search.
 var trigramBody = `
 CREATE VIEW IF NOT EXISTS messages_fts_trigram_src AS
 	SELECT m.id, m.content, m.tool_name
@@ -88,7 +85,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts_trigram USING fts5(
 );
 `
 
-// trigramTriggers makes the triggers that keep the trigram index in step with the messages and with the source of their sessions
+// trigramTriggers defines triggers synchronizing messages and session source changes with messages_fts_trigram.
 var trigramTriggers = `
 CREATE TRIGGER IF NOT EXISTS messages_fts_trigram_insert AFTER INSERT ON messages
 WHEN new.role <> 'tool' AND EXISTS (SELECT 1 FROM sessions s WHERE s.id = new.session_id AND ` + trigramSessions("s") + `)
@@ -115,10 +112,7 @@ BEGIN
 		WHERE new.role <> 'tool' AND EXISTS (SELECT 1 FROM sessions s WHERE s.id = new.session_id AND ` + trigramSessions("s") + `);
 END;
 ` +
-	// The source trigger moves the rows of a session whose source moves into or out of trigramExcluded, which the view then reads the
-	// other way: the rows the index holds leave it, or the rows of a session that joins the indexed sessions enter it. A usage report
-	// fills the source of a session that had none, and of its compression ancestors (stampSource), so a session with stored messages can
-	// cross the line. A row a running backfill has yet to reach is left to the backfill, which reads the view as it is then
+	// Sync trigram index entries when a session's source crosses the trigramExcluded boundary (skipping rows pending backfill).
 	`
 CREATE TRIGGER IF NOT EXISTS ` + trigramSourceTrigger + ` AFTER UPDATE OF source ON sessions
 WHEN (` + trigramSessions("old") + `) IS NOT (` + trigramSessions("new") + `)
@@ -132,17 +126,13 @@ BEGIN
 END;
 `
 
-// trigramSourceTrigger is the trigger on sessions that keeps the trigram index in step with a session whose source moves into or out of
-// trigramExcluded. It is the one search index trigger that is not on messages, so the trigram index names it among its triggers beside
-// the three that every index has
+// trigramSourceTrigger updates messages_fts_trigram when a session's source enters or leaves trigramExcluded.
 const trigramSourceTrigger = "messages_fts_trigram_source"
 
-// bigramSchema makes the bigram index over the overlapping letter pairs in Chinese, Japanese and Korean words, like the bigram index in
-// alpha. The index covers the message text outside tool output, and the store's own function splits each Chinese, Japanese or Korean run
-// in that text into its pairs. A search then finds a word with two or more letters at any place in a run, in every session
+// bigramSchema defines the FTS5 bigram index over overlapping CJK character pairs for non-tool messages.
 var bigramSchema = bigramBody + bigramTriggers
 
-// bigramBody makes the view and the table for the bigram index
+// bigramBody defines the backing view and FTS5 table for bigram search.
 var bigramBody = `
 CREATE VIEW IF NOT EXISTS messages_fts_cjk_src AS
 	SELECT id, ` + bigramFunction + `(content) AS content, tool_name, ` + bigramFunction + `(tool_calls) AS tool_calls
@@ -158,7 +148,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts_cjk USING fts5(
 );
 `
 
-// bigramTriggers makes the triggers that keep the bigram index in step with the messages
+// bigramTriggers defines triggers synchronizing non-tool messages with messages_fts_cjk.
 var bigramTriggers = `
 CREATE TRIGGER IF NOT EXISTS messages_fts_cjk_insert AFTER INSERT ON messages
 WHEN new.role <> 'tool' AND ` + untouched(bigramBackfill, "new.id") + `
@@ -187,6 +177,5 @@ BEGIN
 END;
 `
 
-// indexTriggers lists the triggers that keep the search indexes in step. The store drops them when it finds an index damaged, so writes
-// continue while search scans instead
+// indexTriggers lists all search-index triggers, dropped on index corruption so writes continue while search falls back to scans.
 var indexTriggers = slices.Concat(wordIndex.triggerNames(), trigramIndex.triggerNames(), bigramIndex.triggerNames())

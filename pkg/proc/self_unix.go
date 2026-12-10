@@ -8,10 +8,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// ReadSelf reads the figures the BSDs, illumos, Solaris and AIX report about this process. getrusage gives the processor time and the
-// most memory ever resident, which AIX and the BSDs count in kilobytes and illumos and Solaris count in pages. The peak stays unknown
-// while that count is zero, because a running process always has pages resident. kernelSelf reads the memory resident now and the
-// descriptors open the way each kernel reports them
+// ReadSelf gathers CPU time and peak RSS via getrusage, then populates resident memory and open fds via kernelSelf.
 func ReadSelf() Self {
 	s := unknown()
 	var r unix.Rusage
@@ -26,7 +23,7 @@ func ReadSelf() Self {
 	return s
 }
 
-// peakUnit returns the bytes per unit in the peak getrusage reports: a page on illumos and Solaris, and a kilobyte on AIX and the BSDs
+// peakUnit returns the multiplier to convert rusage.Maxrss to bytes on this Unix OS.
 func peakUnit() int64 {
 	if runtime.GOOS == "illumos" || runtime.GOOS == "solaris" {
 		return int64(unix.Getpagesize())

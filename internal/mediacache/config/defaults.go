@@ -14,7 +14,7 @@ func Register(cfg *config.Config) {
 		About: "Received files and agent screenshots",
 		Into:  sessionsconfig.Key,
 		Settings: []config.Setting{
-			{Key: Retention, Title: "Media file retention", About: "How long to keep unused media files.",
+			{Key: Retention, Title: "Retention period", About: "Duration to retain unused media files.",
 				Help:    "Hourly cleanup deletes unused media not accessed within this period.",
 				Default: 24 * time.Hour, Empty: true, Min: config.Bound(0), Advanced: true},
 		},

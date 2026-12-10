@@ -14,10 +14,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// Takes every write a user asks for of the settings of the agent that must be kept whole or name a provider: the provider of new
-// sessions with its model, the provider of subagents, the fallback models of both, a model shortcut, which is nothing without its model, a
-// mixture, and a personality, which is nothing without what it tells the agent. A provider a user types by its kind or an alias is kept
-// by its id. The pages, the settings search and icebath config all write through it
+// guard registers validation and normalization guards on agent settings keys.
 func (a *Agent) guard(cfg *config.Config) {
 	resolver := providertarget.Resolver{Providers: a.providers}
 	cfg.Guard(agentconfig.Provider, config.Guard{Check: a.checkProvider, Write: a.writeProvider})
@@ -29,13 +26,12 @@ func (a *Agent) guard(cfg *config.Config) {
 	cfg.Guard(agentconfig.Personalities, config.Guard{Check: checkPersonality})
 }
 
-// Refusal of a provider the profile has not got
+// checkProvider validates that value resolves to a configured provider in the profile.
 func (a *Agent) checkProvider(cfg *config.Config, _ string, value any) error {
 	return providertarget.Resolver{Providers: a.providers}.CheckProvider(cfg, value)
 }
 
-// A provider changed alone takes its own default model: the model kept beside it was one of the provider before, so both go in one write.
-// The provider a user types by its kind or an alias is kept by its id
+// writeProvider normalizes the provider ID and clears any unlocked model when switching providers.
 func (a *Agent) writeProvider(cfg *config.Config, key string, value any) (bool, error) {
 	value = providertarget.Resolver{Providers: a.providers}.ProviderValue(cfg, value)
 	if err := a.checkProvider(cfg, key, value); err != nil {
@@ -52,8 +48,7 @@ func (a *Agent) writeProvider(cfg *config.Config, key string, value any) (bool, 
 	return true, cfg.SetAll(map[string]any{key: value, agentconfig.Model: nil})
 }
 
-// Refusal of a model shortcut a write would leave without its model, with a name a key can't hold, a provider the profile has not got, an
-// address that is no web address, a key variable that names no variable, or a field a shortcut has not got
+// checkShortcut validates model shortcut names, models, providers, base URLs, and API key variable names.
 func (a *Agent) checkShortcut(cfg *config.Config, key string, value any) error {
 	for name, entry := range written(cfg, agentconfig.Aliases, key, value) {
 		if entry == nil {
@@ -61,19 +56,18 @@ func (a *Agent) checkShortcut(cfg *config.Config, key string, value any) error {
 		}
 		fields, ok := entry.(map[string]any)
 		if !ok {
-			return fmt.Errorf("The shortcut %s must be a set of named values: a model, and the provider it runs on.", name)
+			return fmt.Errorf("Shortcut %s must be an object containing a model and its provider.", name)
 		}
-		// An entry is kept as it is written, a reference to a variable in it standing for what the variable holds when it is read: it is
-		// judged by what it comes to then, so a provider given by a variable is taken as the provider it names
+		// Expand variable references during validation while storing the unexpanded entry.
 		raw := fields
 		if read, ok := cfg.Expanded(fields).(map[string]any); ok {
 			fields = read
 		}
 		if !config.Named(name) {
-			return fmt.Errorf("A shortcut name can only contain lower case letters, digits, - and _, such as fast, not %s.", name)
+			return fmt.Errorf("A shortcut name may contain only lowercase letters, digits, hyphens, and underscores (for example, fast), not %s.", name)
 		}
 		if aliasField(fields[providertarget.ShortcutModel]) == "" {
-			return fmt.Errorf("The shortcut %s needs a model.", name)
+			return fmt.Errorf("Shortcut %s requires a model.", name)
 		}
 		for field, value := range fields {
 			text := aliasField(value)
@@ -82,16 +76,16 @@ func (a *Agent) checkShortcut(cfg *config.Config, key string, value any) error {
 			case providertarget.ShortcutBase:
 				origin := httpx.BaseOrigin(text)
 				if text != "" && !config.Referencing(text) && (origin.Host == "" || origin.Scheme != "http" && origin.Scheme != "https") {
-					return fmt.Errorf("The shortcut %s needs an address that starts with http:// or https://, not %s.", name,
+					return fmt.Errorf("Shortcut %s requires a URL starting with http:// or https://, not %s.", name,
 						aliasField(raw[field]))
 				}
 			case providertarget.ShortcutKeyEnv:
 				if text != "" && !config.Referencing(text) && !config.EnvName(text) {
-					return fmt.Errorf("The key variable of the shortcut %s must be the name of a variable, such as BOX_API_KEY, not %s.",
+					return fmt.Errorf("The key variable for shortcut %s must be an environment variable name such as BOX_API_KEY, not %s.",
 						name, aliasField(raw[field]))
 				}
 			default:
-				return fmt.Errorf("A shortcut has a model, its provider, an address, an API key and a key variable, not %s.", field)
+				return fmt.Errorf("A shortcut supports only model, provider, base URL, API key, and key variable fields, not %s.", field)
 			}
 		}
 		if err := a.checkProvider(cfg, key, fields[providertarget.ShortcutProvider]); err != nil {
@@ -101,8 +95,7 @@ func (a *Agent) checkShortcut(cfg *config.Config, key string, value any) error {
 	return nil
 }
 
-// Keeps a model shortcut with the provider a user typed by its kind or an alias kept by its id. A shortcut moved to another route
-// leaves behind the address and key that belonged to the old one, which the note says
+// writeShortcut canonicalizes the shortcut provider ID and clears stale route overrides when the provider changes.
 func (a *Agent) writeShortcut(cfg *config.Config, key string, value any) (string, bool, error) {
 	resolver := providertarget.Resolver{Providers: a.providers}
 	value = rewritten(agentconfig.Aliases, key, value, func(field string, v any) any {
@@ -114,12 +107,12 @@ func (a *Agent) writeShortcut(cfg *config.Config, key string, value any) (string
 	if err := a.checkShortcut(cfg, key, value); err != nil {
 		return "", false, err
 	}
-	// A shortcut moved to another route leaves the old route's address and key behind: the one rule of the route guard
+	// Clear stale route-specific base URL and key when moving a shortcut to a new route.
 	writes, note := providerserver.Rerouted(cfg, a.providers, agentconfig.Aliases, key, value)
 	return note, true, cfg.SetAll(writes)
 }
 
-// Refusal of a mixture whose acting provider the profile has not got, or one of whose advisers names no provider of the profile
+// checkMixture validates that mixture presets reference configured acting and adviser providers.
 func (a *Agent) checkMixture(cfg *config.Config, key string, value any) error {
 	resolver := providertarget.Resolver{Providers: a.providers}
 	for _, entry := range written(cfg, agentconfig.MixturePresets, key, value) {
@@ -140,7 +133,7 @@ func (a *Agent) checkMixture(cfg *config.Config, key string, value any) error {
 	return nil
 }
 
-// Keeps a mixture with its acting provider by its id and each adviser as "<provider id>:<model>", whatever a user typed for them
+// writeMixture normalizes provider IDs and adviser targets in mixture presets before writing.
 func (a *Agent) writeMixture(cfg *config.Config, key string, value any) (bool, error) {
 	resolver := providertarget.Resolver{Providers: a.providers}
 	var failed error
@@ -167,8 +160,7 @@ func (a *Agent) writeMixture(cfg *config.Config, key string, value any) (bool, e
 	return true, cfg.Set(key, value)
 }
 
-// The value a write of the key into the table of named entries carries, each field of each entry it holds passed through change: the
-// whole table, one entry, or one field of an entry
+// rewritten applies change to each field in a full table, single entry, or single field write.
 func rewritten(table, key string, value any, change func(field string, value any) any) any {
 	rest, _ := strings.CutPrefix(key, table)
 	rest = strings.TrimPrefix(rest, ".")
@@ -200,27 +192,26 @@ func rewritten(table, key string, value any, change func(field string, value any
 	return fields(value)
 }
 
-// Refusal of a personality a write would leave telling the agent nothing, or with a name that means no personality or that a key can't hold
+// checkPersonality validates custom personality names and ensures each defines instructions, tone, or style.
 func checkPersonality(cfg *config.Config, key string, value any) error {
 	for name, entry := range written(cfg, agentconfig.Personalities, key, value) {
 		if entry == nil {
 			continue
 		}
 		if agentprompt.Neutral(name) {
-			return fmt.Errorf("%s is reserved, so a custom personality can't use that name.", name)
+			return fmt.Errorf("%s is reserved and cannot be used as a custom personality name.", name)
 		}
 		if !config.Named(name) {
-			return fmt.Errorf("A personality name can only contain lower case letters, digits, - and _, such as calm, not %s.", name)
+			return fmt.Errorf("A personality name may contain only lowercase letters, digits, hyphens, and underscores (for example, calm), not %s.", name)
 		}
 		if (agentprompt.Personality{Name: name, Definition: entry}).Instructions() == "" {
-			return fmt.Errorf("The personality %s needs instructions, a tone or a style.", name)
+			return fmt.Errorf("Personality %s requires instructions, a tone, or a style.", name)
 		}
 	}
 	return nil
 }
 
-// Entries of a table that a write of the key leaves changed, by name, nil for one removed: every entry of the whole table written, the one
-// entry written, or the entry one field of it is written into
+// written returns the map of affected table entries after applying a table, entry, or field write.
 func written(cfg *config.Config, table, key string, value any) map[string]any {
 	rest, _ := strings.CutPrefix(key, table)
 	rest = strings.TrimPrefix(rest, ".")

@@ -23,8 +23,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// job is a task in steps over the hub, with one title for every step: a list with headings, a form or a sign-in page. Esc returns to the
-// previous step unchanged, and from the first step it leaves the job.
+// job wraps a multi-step wizard flow over the hub dialog.
 type job struct {
 	*tui.Flow
 	title string
@@ -34,8 +33,7 @@ func newJob(kit *tui.Kit, hub *cards.Hub, title string) *job {
 	return &job{Flow: kit.Flow(hub, title), title: title}
 }
 
-// detected reports whether a credential for the provider type was found on this computer: an API key in the environment, another
-// program's sign-in, or a saved credential. A type that does not need a credential is not detected.
+// detected reports whether a saved, environment, or external credential exists locally for spec.
 func detected(spec *providerv1.Spec) bool {
 	switch spec.GetDetectedOrigin() {
 	case providerv1.Origin_ORIGIN_SAVED, providerv1.Origin_ORIGIN_ENVIRONMENT, providerv1.Origin_ORIGIN_EXTERNAL:
@@ -44,8 +42,7 @@ func detected(spec *providerv1.Spec) bool {
 	return false
 }
 
-// kindGroup returns a provider type's place among the add list's groups, and the group heading. A type its plugin ranks among the
-// well-known types goes under Popular.
+// kindGroup returns the sort order and group heading for spec in the add-provider list.
 func kindGroup(spec *providerv1.Spec) (int, string) {
 	switch {
 	case detected(spec) && len(spec.GetProviders()) == 0:
@@ -60,8 +57,7 @@ func kindGroup(spec *providerv1.Spec) (int, string) {
 	return 2, "Online"
 }
 
-// sortSpecs orders provider specs by group: found on this computer, then Popular by the rank each plugin gives its type, then Online,
-// Gateways and Self-hosted by name.
+// sortSpecs orders specs by group, then rank within Popular, then display name.
 func sortSpecs(specs []*providerv1.Spec) {
 	slices.SortStableFunc(specs, func(a, b *providerv1.Spec) int {
 		ra, _ := kindGroup(a)
@@ -76,16 +72,14 @@ func sortSpecs(specs []*providerv1.Spec) {
 	})
 }
 
-// adding is the state of a provider being added: its type, its address, and the provider after it is written.
+// adding tracks state across the add-provider wizard steps.
 type adding struct {
 	spec    *providerv1.Spec
 	address string
 	made    *providerv1.Provider
 }
 
-// add adds a provider as a job. The first step is the provider type, sorted under the group headings. The address step follows when the
-// type needs an address, and the connection step follows unless a detected credential connects the provider or the type does not need an
-// account. The provider is written when the last step succeeds.
+// add starts the multi-step wizard to add a new provider.
 func (p *providers) add() tea.Cmd {
 	j := newJob(p.kit, p.hub, "Add a provider")
 	p.hub.Busy("Loading provider types...")
@@ -99,8 +93,7 @@ func (p *providers) add() tea.Cmd {
 	})
 }
 
-// addOf adds a provider with the given type as a job that starts after the type step, for a list that asks for that type. An unknown type
-// opens the full list of types.
+// addOf starts adding a specific provider kind directly, or falls back to the full list if unknown.
 func (p *providers) addOf(kind string) tea.Cmd {
 	p.hub.Busy("Loading provider types...")
 	return tui.Call(p.hub, func() (*providerv1.SpecsResponse, error) {
@@ -116,8 +109,7 @@ func (p *providers) addOf(kind string) tea.Cmd {
 	})
 }
 
-// kinds returns the list of provider types to add, grouped under headings. Each row shows the type's description and whether the profile
-// already has it.
+// kinds builds the grouped list of available provider types to add.
 func (p *providers) kinds(specs []*providerv1.Spec, pick func(spec *providerv1.Spec) tea.Cmd) *cards.List {
 	t := p.kit.Env.Theme
 	var list *cards.List
@@ -131,8 +123,7 @@ func (p *providers) kinds(specs []*providerv1.Spec, pick func(spec *providerv1.S
 		Primary: "hub.use",
 		Pick:    true,
 		Columns: []render.Column{{}, {}, {Flex: 1}},
-		// The types never change, so the rows are built once per theme and the same slice is returned until the theme changes. The list
-		// treats the same slice as unchanged rows.
+		// Cache rows per theme so the list treats unchanged slices as static.
 		Rows: func() [][]string {
 			if now := p.kit.Env.Theme; rows == nil || look != now.ID() {
 				look, rows = now.ID(), make([][]string, len(specs))
@@ -180,8 +171,7 @@ func (p *providers) kinds(specs []*providerv1.Spec, pick func(spec *providerv1.S
 	return list
 }
 
-// kindFacts returns the detail lines for a provider type in the add list: the detected credential that connects it, and the profile's
-// providers with that type.
+// kindFacts returns detail lines for a provider type showing detected credentials and existing providers.
 func (p *providers) kindFacts(spec *providerv1.Spec) []string {
 	t := p.kit.Env.Theme
 	var lines []string
@@ -206,7 +196,7 @@ func (p *providers) kindFacts(spec *providerv1.Spec) []string {
 	return lines
 }
 
-// kindPicked starts the step after the type: the address when the type needs an address, otherwise the connection method.
+// kindPicked advances from type selection to address entry (if required) or credential setup.
 func (p *providers) kindPicked(j *job, a *adding) tea.Cmd {
 	if !a.spec.GetNeedsAddress() {
 		return p.connectStep(j, a)
@@ -218,8 +208,7 @@ func (p *providers) kindPicked(j *job, a *adding) tea.Cmd {
 	})
 }
 
-// checkAddress returns the refusal for text that is not an address, and an empty string for a valid address. The server judges an address
-// that starts with a reference, such as ${MY_SERVER}/v1, after it expands the reference.
+// checkAddress validates basic URL syntax or leading ${VAR} reference before server-side expansion.
 func checkAddress(value string) string {
 	value = strings.TrimSpace(value)
 	switch {
@@ -231,8 +220,7 @@ func checkAddress(value string) string {
 	return ""
 }
 
-// connectStep asks how to connect the provider being added. A detected credential, a type that does not need a credential, a self-hosted
-// type or a type without connection methods skips the step and adds the provider immediately.
+// connectStep prompts for account credentials unless auto-detected, local, or no connection methods exist.
 func (p *providers) connectStep(j *job, a *adding) tea.Cmd {
 	stand := &providerv1.Provider{Name: a.spec.GetName(), Spec: a.spec.GetName(), DisplayName: a.spec.GetDisplayName(), Keyed: a.spec.GetKeyed(),
 		SignupUrl: a.spec.GetSignupUrl(), KeyEnv: a.spec.GetKeyEnv(), SignsIn: a.spec.GetSignsIn()}
@@ -249,8 +237,7 @@ func (p *providers) connectStep(j *job, a *adding) tea.Cmd {
 	return p.wayStep(j, "How do you want to connect "+a.spec.GetDisplayName()+"?", ways, target)
 }
 
-// keepNew writes the provider being added once, with its address, and saves the credential in its first account. When the account can't
-// be saved, the provider is removed again, so no half-added provider stays.
+// keepNew creates the provider and attaches the first account, rolling back the provider if account creation fails.
 func (p *providers) keepNew(ctx context.Context, a *adding, fields map[string]any, identity string) (*providerv1.Account, error) {
 	if a.made == nil {
 		added, err := p.service.Add(ctx, &providerv1.AddRequest{Profile: p.profile, Spec: a.spec.GetName(), BaseUrl: a.address})
@@ -268,7 +255,7 @@ func (p *providers) keepNew(ctx context.Context, a *adding, fields map[string]an
 	return account, nil
 }
 
-// finishAdd ends the add job: it writes the provider when no account step wrote it, selects the provider in the list and reports the result.
+// finishAdd completes the add-provider wizard and refreshes provider lists.
 func (p *providers) finishAdd(j *job, a *adding, account *providerv1.Account) tea.Cmd {
 	p.hub.Busy("Adding " + a.spec.GetDisplayName() + "...")
 	return tui.Call(p.hub, func() (*providerv1.Provider, error) {
@@ -280,7 +267,7 @@ func (p *providers) finishAdd(j *job, a *adding, account *providerv1.Account) te
 	}, func(made *providerv1.Provider) tea.Cmd {
 		done := "Added " + made.GetDisplayName() + "."
 		if account != nil {
-			done = "Added " + made.GetDisplayName() + " with the account " + account.GetTitle() + "."
+			done = "Added " + made.GetDisplayName() + " with account " + account.GetTitle() + "."
 		}
 		if p.returnAfterAdd {
 			p.returnAfterAdd = false
@@ -292,8 +279,7 @@ func (p *providers) finishAdd(j *job, a *adding, account *providerv1.Account) te
 	})
 }
 
-// addAccount adds an account to the provider as a job: the connection method, then a name when another account uses the same method,
-// then the method's own step. The account exists only after it connects.
+// addAccount launches the wizard to connect an additional account to entry.
 func (p *providers) addAccount(entry *providerv1.Provider) tea.Cmd {
 	ways := p.ways(entry)
 	if len(ways) == 0 {
@@ -302,7 +288,7 @@ func (p *providers) addAccount(entry *providerv1.Provider) tea.Cmd {
 	j := newJob(p.kit, p.hub, "Add an account")
 	target := Target{Profile: p.profile, Provider: entry, Hub: p.hub, Next: j.Show, Getenv: p.env}
 	target.Done = func(account *providerv1.Account) tea.Cmd {
-		return tea.Batch(j.End(), p.hub.Done("Added the account "+account.GetTitle()+" to "+entry.GetDisplayName()+"."),
+		return tea.Batch(j.End(), p.hub.Done("Added account "+account.GetTitle()+" to "+entry.GetDisplayName()+"."),
 			p.reload(entry.GetName(), func() tea.Cmd {
 				return tea.Batch(p.inHand(entry.GetName(), account.GetName()), p.offer(entry.GetName()))
 			}))
@@ -310,20 +296,20 @@ func (p *providers) addAccount(entry *providerv1.Provider) tea.Cmd {
 	return p.wayStep(j, "How do you want to connect the account?", ways, target)
 }
 
-// offer opens the models of a provider just connected to pick the model new sessions start on, and leaving the list keeps the current one
+// offer opens the model picker for a newly connected provider so the user can choose a default session model.
 func (p *providers) offer(name string) tea.Cmd {
 	entry := p.find(name)
 	if entry == nil || entry.GetDisabled() || !Ready(entry) {
 		return nil
 	}
-	intro := "Pick the model new sessions start on, or leave the list to pick one later."
+	intro := "Pick the default model for new sessions, or dismiss to pick later."
 	if p.primaryModel != "" {
 		now := p.primaryModel
 		if p.primary != "" {
 			shown, _ := p.names.of(p.profile, p.primary)
-			now += " on " + shown
+			now += " via " + shown
 		}
-		intro = "Pick the model new sessions start on, or leave the list to keep " + now + "."
+		intro = "Pick the default model for new sessions, or dismiss to keep " + now + "."
 	}
 	ask := tui.Ask{Title: "Default model", Intro: []string{intro}, Profile: p.profile,
 		Values: map[string]string{providerconfig.AskProvider: quoted(p.primary), providerconfig.AskModel: quoted(p.primaryModel)}}
@@ -331,7 +317,7 @@ func (p *providers) offer(name string) tea.Cmd {
 	return (&picker{kit: p.kit, service: p.service, ask: ask, hub: p.hub, names: p.names, alone: name}).open()
 }
 
-// setPrimary saves the picked model as the one new sessions start on, with the token of the guards' confirmation when they asked
+// setPrimary persists the selected primary session provider and model.
 func (p *providers) setPrimary(values map[string]string) tea.Cmd {
 	provider, model := decode(values[providerconfig.AskProvider]), decode(values[providerconfig.AskModel])
 	token := decode(values[providerconfig.AskConfirmed])
@@ -344,13 +330,12 @@ func (p *providers) setPrimary(values map[string]string) tea.Cmd {
 	}, func(set *providerv1.SetPrimaryResponse) tea.Cmd {
 		p.primary, p.primaryModel = provider, model
 		shown, _ := p.names.of(p.profile, provider)
-		said := cmp.Or(set.GetSaid(), "New sessions start on "+model+" on "+shown+".")
+		said := cmp.Or(set.GetSaid(), "New sessions start on "+model+" via "+shown+".")
 		return tea.Batch(p.hub.Done(said), p.kit.Set(providerconfig.Key, "primary:"+providerconfig.Pair(provider, model)), p.options.Load(nil))
 	})
 }
 
-// wayStep asks for the connection method, and skips the question when there is only one method. When another provider account already
-// uses the chosen method, it asks for the account name. Then it opens the method's own step.
+// wayStep selects a connection method (skipping the menu if only one exists) and prompts for an account name if needed.
 func (p *providers) wayStep(j *job, intro string, ways []way, target Target) tea.Cmd {
 	take := func(w way) tea.Cmd {
 		if target.Account != nil || !sameWay(target.Provider, w) {
@@ -362,7 +347,7 @@ func (p *providers) wayStep(j *job, intro string, ways []way, target Target) tea
 			}
 			return "required"
 		}}}
-		return j.Ask(target.Provider.GetDisplayName()+" already has an account that signs in this way.", fields, "",
+		return j.Ask(target.Provider.GetDisplayName()+" already has an account using this sign-in method.", fields, "",
 			func(values map[string]string) tea.Cmd {
 				return w.Open(p.kit, p.kept(target, strings.TrimSpace(values["name"])))
 			})
@@ -406,8 +391,7 @@ func (p *providers) wayStep(j *job, intro string, ways []way, target Target) tea
 	return j.Show(list)
 }
 
-// kept returns the target with the user's account name. Unless the job saves the credential itself, the target saves it in a provider
-// account.
+// kept sets the target display title and default Keep callback if unset.
 func (p *providers) kept(target Target, title string) Target {
 	target.Title = title
 	if target.Keep == nil {
@@ -422,8 +406,7 @@ func (p *providers) kept(target Target, title string) Target {
 	return target
 }
 
-// sameWay reports whether a provider account already connects with the method, so a new account needs a name. The methods are a
-// saved key, a key from an environment variable, and a sign-in.
+// sameWay reports whether entry already has an account using method w.
 func sameWay(entry *providerv1.Provider, w way) bool {
 	return slices.ContainsFunc(entry.GetAccounts(), func(account *providerv1.Account) bool {
 		switch {
@@ -436,8 +419,7 @@ func sameWay(entry *providerv1.Provider, w way) bool {
 	})
 }
 
-// ways returns the connection methods for the provider's accounts: every method a connector registered for its type, then a pasted API
-// key and an environment variable when its accounts use a key.
+// ways returns available connection methods for entry (connector sign-in methods, API key, and environment variable).
 func (p *providers) ways(entry *providerv1.Provider) []way {
 	var ways []way
 	for _, connector := range p.connectors {
@@ -460,14 +442,14 @@ func (p *providers) ways(entry *providerv1.Provider) []way {
 	return ways
 }
 
-// way is a connection method for an account, its description, and whether it is the API key or the environment variable method.
+// way wraps Way with a description and kind flags.
 type way struct {
 	Way
 	about         string
 	key, variable bool
 }
 
-// key opens the account's API key form as a step. The key is saved when the form is sent.
+// key prompts for a pasted API key and saves it to target.
 func (p *providers) key(target Target) tea.Cmd {
 	var help []string
 	if url := target.Provider.GetSignupUrl(); url != "" {
@@ -487,7 +469,7 @@ func (p *providers) key(target Target) tea.Cmd {
 	})
 }
 
-// linked opens the form for the environment variable with the account's key as a step. The variable is saved when the form is sent.
+// linked prompts for an environment variable name holding the API key.
 func (p *providers) linked(target Target) tea.Cmd {
 	field := cards.Field{ID: "key", Label: "Variable", Check: func(value string) string {
 		if !config.EnvName(strings.TrimSpace(value)) {
@@ -495,7 +477,7 @@ func (p *providers) linked(target Target) tea.Cmd {
 		}
 		return ""
 	}}
-	// The field starts with the provider's own variable
+	// Pre-fill with the provider's default key variable name.
 	if names := target.Provider.GetKeyEnv(); len(names) > 0 {
 		field.Value = names[0]
 	}
@@ -503,7 +485,7 @@ func (p *providers) linked(target Target) tea.Cmd {
 		func(value string) map[string]any { return map[string]any{providerconfig.KeyEnv: value} })
 }
 
-// keepStep opens a step with one text field, saves its value through the target, and shows a save error under the field.
+// keepStep displays a single-field form and persists the submitted value via target.Keep.
 func (p *providers) keepStep(target Target, intro string, field cards.Field, fields func(value string) map[string]any) tea.Cmd {
 	var form *cards.Form
 	form = cards.NewForm(p.kit.Env, cards.FormSpec{
@@ -533,8 +515,7 @@ func (p *providers) keepStep(target Target, intro string, field cards.Field, fie
 	return target.Next(form)
 }
 
-// connectAccount saves a credential in a provider account: the named account, or a new account named by the server from the title, the
-// signed-in identity or the sign-in method. Each field is sent as YAML, and nil fields are skipped.
+// connectAccount sends a Connect RPC with YAML-encoded credential fields.
 func connectAccount(ctx context.Context, p *providers, provider, name, title, identity string, fields map[string]any) (*providerv1.Account, error) {
 	request := &providerv1.ConnectRequest{Profile: p.profile, Provider: provider, Account: name, Title: title, Identity: identity,
 		Fields: map[string]string{}}

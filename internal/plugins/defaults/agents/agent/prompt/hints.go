@@ -11,14 +11,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Characters of a folder's instruction file a hint keeps at most, fewer where the project file limit is lower
+// Maximum character budget for a directory instruction hint.
 const hintChars = 32000
 
-// The hint of a folder the agent's work first entered: the first of its instruction files with text, by the one list the prompt reads,
-// read as the prompt reads one within its wait, the front matter of an icebath file left out, scanned for what looks like instructions
-// slipped in by someone else and cut to what a hint keeps. The file's path, its text before it was scanned and cut, which tells two
-// copies apart, and what the model reads of it. false when the folder holds none with text. Admit says whether a file, its links followed,
-// may be read for the folder
+// Hint returns the first non-empty instruction file in folder admitted by admit, along with its raw text and scanned/truncated display text. Returns false if no admitted instruction file contains text.
 func Hint(ctx context.Context, cfg *config.Config, folder string, admit func(path string) bool) (string, string, string, bool) {
 	env := &prompt.Env{Config: cfg}
 	var candidates []string

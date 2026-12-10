@@ -9,13 +9,13 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// sidecarMoreData is ERROR_MORE_DATA, which RmGetList returns when the process list it was given is too short
+// sidecarMoreData is Win32 ERROR_MORE_DATA returned by RmGetList when the buffer is too small.
 const sidecarMoreData = 234
 
-// sidecarListTries is how many times sidecarCount asks Restart Manager for the list again after the list outgrew the space it gave
+// sidecarListTries caps Restart Manager list retries when the process count grows between calls.
 const sidecarListTries = 4
 
-// The Restart Manager calls, which name every process that has a file open
+// Windows Restart Manager API entry points.
 var (
 	sidecarManager  = windows.NewLazySystemDLL("rstrtmgr.dll")
 	sidecarStart    = sidecarManager.NewProc("RmStartSession")
@@ -24,9 +24,7 @@ var (
 	sidecarEnd      = sidecarManager.NewProc("RmEndSession")
 )
 
-// sidecarProcess mirrors RM_PROCESS_INFO: the RM_UNIQUE_PROCESS pair of process id and start time, the application name of
-// CCH_RM_MAX_APP_NAME+1 UTF-16 units, the service name of CCH_RM_MAX_SVC_NAME+1 units, then the application type, its status, its
-// terminal session and whether it can restart
+// sidecarProcess mirrors Win32 RM_PROCESS_INFO.
 type sidecarProcess struct {
 	PID         uint32
 	Started     windows.Filetime
@@ -38,8 +36,7 @@ type sidecarProcess struct {
 	Restartable int32
 }
 
-// sidecarIdentity returns the identity of the file at path, following links, through a handle that asks for no access and shares
-// everything, so it refuses nothing SQLite or another process does with the file. False when the file can't be opened
+// sidecarIdentity returns the volume serial and file index for path using a zero-access fully shared handle.
 func sidecarIdentity(path string) (Identity, bool) {
 	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {
@@ -58,15 +55,12 @@ func sidecarIdentity(path string) (Identity, bool) {
 	return Identity{Dev: uint64(info.VolumeSerialNumber), Ino: uint64(info.FileIndexHigh)<<32 | uint64(info.FileIndexLow)}, true
 }
 
-// sidecarScan finds no holder on Windows. SQLite opens its files there without delete sharing, so Windows refuses to remove or rename a
-// log file while SQLite holds it, and no generation of the log ever outlives its name
+// sidecarScan returns empty on Windows because SQLite opens files without FILE_SHARE_DELETE, preventing unlinked WAL generations.
 func sidecarScan(string, bool) ([]SidecarHolder, error) {
 	return nil, nil
 }
 
-// sidecarCount asks Restart Manager which processes have the database file, its links followed, open, and counts them once each. It asks
-// again with a longer list while the list keeps outgrowing the space given, sidecarListTries times at most. False when Restart Manager is
-// missing or refuses
+// sidecarCount queries Windows Restart Manager for the number of distinct processes holding path open.
 func sidecarCount(path string) (int, bool) {
 	for _, proc := range []*windows.LazyProc{sidecarStart, sidecarRegister, sidecarList, sidecarEnd} {
 		if proc.Find() != nil {
@@ -78,7 +72,7 @@ func sidecarCount(path string) (int, bool) {
 		return 0, false
 	}
 	var session uint32
-	// The session key is CCH_RM_SESSION_KEY+1 UTF-16 units
+	// Session key buffer is CCH_RM_SESSION_KEY + 1 UTF-16 code units.
 	key := make([]uint16, 33)
 	if r, _, _ := sidecarStart.Call(uintptr(unsafe.Pointer(&session)), 0, uintptr(unsafe.Pointer(&key[0]))); r != 0 {
 		return 0, false
@@ -110,8 +104,7 @@ func sidecarCount(path string) (int, bool) {
 	return 0, false
 }
 
-// sidecarStat returns the identity and the size of the file behind a handle of this process, passed as an int the way the guard passes
-// handles
+// sidecarStat returns the volume serial, file index, and size for handle fd (passed as int).
 func sidecarStat(fd int) (Identity, int64, error) {
 	var info windows.ByHandleFileInformation
 	if err := windows.GetFileInformationByHandle(windows.Handle(fd), &info); err != nil {
@@ -121,8 +114,7 @@ func sidecarStat(fd int) (Identity, int64, error) {
 	return id, int64(info.FileSizeHigh)<<32 | int64(info.FileSizeLow), nil
 }
 
-// sidecarRead reads into p from offset off of the file behind a handle of this process, passed as an int. The offset goes in the
-// Overlapped, so the read never depends on where the handle's own file position is, and nothing here closes the handle
+// sidecarRead performs a positioned read at off via Overlapped on handle fd without modifying the handle's file pointer or closing fd.
 func sidecarRead(fd int, p []byte, off int64) (int, error) {
 	var n uint32
 	err := windows.ReadFile(windows.Handle(fd), p, &n, guardOverlapped(off))

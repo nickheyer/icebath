@@ -1,5 +1,4 @@
-// The browser tools as a plugin: Chromium declared to the package host, browser_exec, browser_cdp, browser_dialog and browser_vault, /browser
-// and `icebath browser`
+// Package browser registers the Chromium package, browser tools (browser_exec, browser_cdp, browser_dialog, browser_vault), /browser UI, and CLI.
 package browser
 
 import (

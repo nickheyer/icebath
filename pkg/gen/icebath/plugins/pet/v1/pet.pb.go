@@ -25,9 +25,9 @@ const (
 type QuoteRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// First looks to draw, the setting's when zero
+	// Number of initial looks to generate; defaults to the configured setting when zero.
 	Looks int32 `protobuf:"varint,2,opt,name=looks,proto3" json:"looks,omitempty"`
-	// Draw the ways the pet looks too, the setting's when not given
+	// Whether to generate 16-direction gaze frames; defaults to the configured setting when unset.
 	Looking       *bool `protobuf:"varint,3,opt,name=looking,proto3,oneof" json:"looking,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -86,15 +86,15 @@ func (x *QuoteRequest) GetLooking() bool {
 
 type QuoteResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Name and title of the image service, the model it draws with, and the price of a picture as it lists it, empty when it lists none
+	// Image service identifier, title, model, and per-image price label (empty if unlisted).
 	Service string `protobuf:"bytes,1,opt,name=service,proto3" json:"service,omitempty"`
 	Title   string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	Model   string `protobuf:"bytes,3,opt,name=model,proto3" json:"model,omitempty"`
 	Price   string `protobuf:"bytes,4,opt,name=price,proto3" json:"price,omitempty"`
-	// Pictures the hatch draws at least and at most
+	// Minimum and maximum number of generated images for the hatch.
 	Least int32 `protobuf:"varint,5,opt,name=least,proto3" json:"least,omitempty"`
 	Most  int32 `protobuf:"varint,6,opt,name=most,proto3" json:"most,omitempty"`
-	// Why it can't draw with the settings, empty when it can
+	// Configuration issue preventing hatching, or empty if ready.
 	Problem       string `protobuf:"bytes,7,opt,name=problem,proto3" json:"problem,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -179,40 +179,40 @@ func (x *QuoteResponse) GetProblem() string {
 	return ""
 }
 
-// One hatch of a pet as it stands
+// Current state of a pet hatch job.
 type Hatching struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// The words that describe the pet, the style, the first looks asked for and the title the pet gets
+	// Concept prompt, art style, requested candidate look count, and target pet title.
 	Concept string `protobuf:"bytes,2,opt,name=concept,proto3" json:"concept,omitempty"`
 	Style   string `protobuf:"bytes,3,opt,name=style,proto3" json:"style,omitempty"`
 	Looks   int32  `protobuf:"varint,4,opt,name=looks,proto3" json:"looks,omitempty"`
 	Title   string `protobuf:"bytes,5,opt,name=title,proto3" json:"title,omitempty"`
-	// Image service and model it draws with, and the price of a picture as the service lists it
+	// Image service identifier, model, and per-image price label.
 	Service string `protobuf:"bytes,6,opt,name=service,proto3" json:"service,omitempty"`
 	Model   string `protobuf:"bytes,7,opt,name=model,proto3" json:"model,omitempty"`
 	Price   string `protobuf:"bytes,8,opt,name=price,proto3" json:"price,omitempty"`
-	// drawing, picking, hatching, ready, stopped, failed, cancelled, kept or discarded
+	// Hatch state: drawing, picking, hatching, ready, stopped, failed, cancelled, kept, or discarded.
 	State string `protobuf:"bytes,9,opt,name=state,proto3" json:"state,omitempty"`
-	// First looks drawn, by their place, and the one picked, -1 before one is
+	// Generated look indices and the selected look index (-1 before selection).
 	Drawn  []int32 `protobuf:"varint,10,rep,packed,name=drawn,proto3" json:"drawn,omitempty"`
 	Picked int32   `protobuf:"varint,11,opt,name=picked,proto3" json:"picked,omitempty"`
-	// Rows drawn and how far the rows went
+	// Completed animation row names and overall progress counters.
 	Rows  []string `protobuf:"bytes,12,rep,name=rows,proto3" json:"rows,omitempty"`
 	Done  int32    `protobuf:"varint,13,opt,name=done,proto3" json:"done,omitempty"`
 	Total int32    `protobuf:"varint,14,opt,name=total,proto3" json:"total,omitempty"`
-	// What goes on now, in words, and why it failed
+	// Human-readable current step and failure reason if failed.
 	Step  string `protobuf:"bytes,15,opt,name=step,proto3" json:"step,omitempty"`
 	Error string `protobuf:"bytes,16,opt,name=error,proto3" json:"error,omitempty"`
-	// What the check of the sheet found worth knowing
+	// Validation warnings discovered when checking the sprite sheet.
 	Warnings []string `protobuf:"bytes,17,rep,name=warnings,proto3" json:"warnings,omitempty"`
-	// Pictures drawn so far, which the service charges for
+	// Total billable images generated so far.
 	Images int32 `protobuf:"varint,18,opt,name=images,proto3" json:"images,omitempty"`
-	// Name of the pet once it is kept
+	// Installed pet slug once kept.
 	Pet     string                 `protobuf:"bytes,19,opt,name=pet,proto3" json:"pet,omitempty"`
 	Created *timestamppb.Timestamp `protobuf:"bytes,20,opt,name=created,proto3" json:"created,omitempty"`
 	Updated *timestamppb.Timestamp `protobuf:"bytes,21,opt,name=updated,proto3" json:"updated,omitempty"`
-	// It draws the ways the pet looks too, so the pet it makes looks around
+	// True if generating 16-direction gaze frames.
 	Looking       bool `protobuf:"varint,22,opt,name=looking,proto3" json:"looking,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -406,11 +406,11 @@ type HatchRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Concept string                 `protobuf:"bytes,2,opt,name=concept,proto3" json:"concept,omitempty"`
-	// Style and first looks, the settings' when empty or zero, and the title of the pet, made of the words when empty
+	// Art style, candidate look count, and pet title (defaults to settings or concept-derived title when empty/zero).
 	Style string `protobuf:"bytes,3,opt,name=style,proto3" json:"style,omitempty"`
 	Looks int32  `protobuf:"varint,4,opt,name=looks,proto3" json:"looks,omitempty"`
 	Title string `protobuf:"bytes,5,opt,name=title,proto3" json:"title,omitempty"`
-	// Draw the ways the pet looks too, the setting's when not given
+	// Whether to generate 16-direction gaze frames; defaults to the configured setting when unset.
 	Looking       *bool `protobuf:"varint,6,opt,name=looking,proto3,oneof" json:"looking,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -676,7 +676,7 @@ type LookRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Id      string                 `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
-	// Place of the look, ignored for the sheet
+	// Candidate look index (ignored when sheet is true).
 	Look          int32 `protobuf:"varint,3,opt,name=look,proto3" json:"look,omitempty"`
 	Sheet         bool  `protobuf:"varint,4,opt,name=sheet,proto3" json:"sheet,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -849,9 +849,9 @@ type KeepRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Id      string                 `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
-	// Title of the pet, the hatch's own when empty
+	// Pet title override; defaults to the hatch's title when empty.
 	Title string `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
-	// Show the pet once it is kept
+	// If true, selects the pet immediately after keeping it.
 	Choose        bool `protobuf:"varint,4,opt,name=choose,proto3" json:"choose,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -967,26 +967,26 @@ func (x *KeepResponse) GetPet() *Pet {
 	return nil
 }
 
-// One installed pet
+// Installed pet metadata.
 type Pet struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Name of its folder, which names it everywhere
+	// Directory name used as the unique pet identifier.
 	Name        string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Title       string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	Description string `protobuf:"bytes,3,opt,name=description,proto3" json:"description,omitempty"`
-	// Hatched with /hatch
+	// True if created via /hatch.
 	Hatched bool `protobuf:"varint,4,opt,name=hatched,proto3" json:"hatched,omitempty"`
-	// Downloaded, from the index or from an address, which can be had again. false for the user's own
+	// True if downloaded from an index or URL and eligible for re-fetching; false for local user pets.
 	Downloaded bool `protobuf:"varint,5,opt,name=downloaded,proto3" json:"downloaded,omitempty"`
-	// Address it came from, and its name in the index for a pet of the index
+	// Source URL and index entry name (for index-installed pets).
 	From  string `protobuf:"bytes,6,opt,name=from,proto3" json:"from,omitempty"`
 	Entry string `protobuf:"bytes,7,opt,name=entry,proto3" json:"entry,omitempty"`
-	// Mark that changes whenever its sheet changes
+	// Revision identifier updated whenever the sprite sheet changes.
 	Revision string `protobuf:"bytes,8,opt,name=revision,proto3" json:"revision,omitempty"`
-	// Frames of each row of its sheet, by the row's name, and the rows of its sheet in their order
+	// Frame count per animation row and ordered animation row names.
 	Frames map[string]int32 `protobuf:"bytes,9,rep,name=frames,proto3" json:"frames,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
 	Rows   []string         `protobuf:"bytes,10,rep,name=rows,proto3" json:"rows,omitempty"`
-	// Its sheet holds the sixteen ways it looks, so it can look around
+	// True if the sprite sheet includes 16-direction gaze frames.
 	Looks         bool `protobuf:"varint,11,opt,name=looks,proto3" json:"looks,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1101,7 +1101,7 @@ func (x *Pet) GetLooks() bool {
 
 type ListRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile whose choice of pet is told, the terminal's when empty
+	// Target profile name; defaults to the active profile when empty.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1147,12 +1147,12 @@ func (x *ListRequest) GetProfile() string {
 type ListResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Pets  []*Pet                 `protobuf:"bytes,1,rep,name=pets,proto3" json:"pets,omitempty"`
-	// Name of the pet the profile shows, empty for none installed, and whether it shows it
+	// Active pet identifier (empty if none installed) and whether it is currently shown.
 	Chosen string `protobuf:"bytes,2,opt,name=chosen,proto3" json:"chosen,omitempty"`
 	Shown  bool   `protobuf:"varint,3,opt,name=shown,proto3" json:"shown,omitempty"`
-	// Pet folders that hold no pet that can be used, each with why
+	// Unusable pet directories with failure reasons.
 	Broken []*Broken `protobuf:"bytes,4,rep,name=broken,proto3" json:"broken,omitempty"`
-	// Folder the pets are kept in, on the computer of the server
+	// Server-side directory storing installed pets.
 	Folder        string `protobuf:"bytes,5,opt,name=folder,proto3" json:"folder,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1278,7 +1278,7 @@ func (x *Broken) GetWhy() string {
 type IndexRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Read the index again rather than as it was read last, within five minutes
+	// If true, bypasses the 5-minute cache and fetches the index fresh.
 	Fresh         bool `protobuf:"varint,2,opt,name=fresh,proto3" json:"fresh,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1328,15 +1328,15 @@ func (x *IndexRequest) GetFresh() bool {
 	return false
 }
 
-// One pet of the index
+// Pet catalog entry in the remote index.
 type Entry struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Title string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
-	// Kind of thing it is and who sent it in
+	// Pet category and author attribution.
 	Kind string `protobuf:"bytes,3,opt,name=kind,proto3" json:"kind,omitempty"`
 	By   string `protobuf:"bytes,4,opt,name=by,proto3" json:"by,omitempty"`
-	// Picked by petdex itself
+	// True if curated by petdex.
 	Curated       bool `protobuf:"varint,5,opt,name=curated,proto3" json:"curated,omitempty"`
 	Installed     bool `protobuf:"varint,6,opt,name=installed,proto3" json:"installed,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1418,7 +1418,7 @@ func (x *Entry) GetInstalled() bool {
 type IndexResponse struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Entries []*Entry               `protobuf:"bytes,1,rep,name=entries,proto3" json:"entries,omitempty"`
-	// Address of the index read
+	// URL of the fetched index.
 	Index         string `protobuf:"bytes,2,opt,name=index,proto3" json:"index,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1471,15 +1471,15 @@ func (x *IndexResponse) GetIndex() string {
 type InstallRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// One of: the name of a pet of the index, an address to download a pet from (a zip, a pet.json or a sheet), the bytes of a file
+	// Source input: index entry name, download URL (zip, pet.json, or sprite sheet), or uploaded file bytes.
 	Entry   string `protobuf:"bytes,2,opt,name=entry,proto3" json:"entry,omitempty"`
 	Address string `protobuf:"bytes,3,opt,name=address,proto3" json:"address,omitempty"`
 	Data    []byte `protobuf:"bytes,4,opt,name=data,proto3" json:"data,omitempty"`
-	// Name of the file the bytes are of, whose extension says what it holds
+	// Filename for uploaded bytes (extension determines format).
 	File string `protobuf:"bytes,5,opt,name=file,proto3" json:"file,omitempty"`
-	// Install again a pet of the index that is installed already
+	// If true, reinstalls an already-installed index pet.
 	Force bool `protobuf:"varint,6,opt,name=force,proto3" json:"force,omitempty"`
-	// Show the pet once it is installed
+	// If true, selects the pet immediately after installation.
 	Choose        bool `protobuf:"varint,7,opt,name=choose,proto3" json:"choose,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1714,7 +1714,7 @@ func (x *ShowRequest) GetShown() bool {
 
 type ShowResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The pet shown now, empty when it was put away or none is installed
+	// Currently visible pet name, or empty if hidden or none installed.
 	Name          string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1759,7 +1759,7 @@ func (x *ShowResponse) GetName() string {
 
 type RemoveResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// A pet of the name was installed and is gone
+	// True if a matching installed pet existed and was removed.
 	Removed       bool `protobuf:"varint,1,opt,name=removed,proto3" json:"removed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1864,7 +1864,7 @@ func (x *RenameRequest) GetTitle() string {
 
 type ExportResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Name the zip is saved under, and its bytes
+	// Suggested zip filename and archive bytes.
 	File          string `protobuf:"bytes,1,opt,name=file,proto3" json:"file,omitempty"`
 	Data          []byte `protobuf:"bytes,2,opt,name=data,proto3" json:"data,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1918,9 +1918,9 @@ func (x *ExportResponse) GetData() []byte {
 type SheetRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Pet of the sheet, the one the profile shows when empty
+	// Target pet name; defaults to the profile's selected pet when empty.
 	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	// Revision of the sheet the terminal holds, empty for none
+	// Client's cached sheet revision, or empty if uncached.
 	Known         string `protobuf:"bytes,3,opt,name=known,proto3" json:"known,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1980,7 +1980,7 @@ func (x *SheetRequest) GetKnown() string {
 type SheetResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Pet   *Pet                   `protobuf:"bytes,1,opt,name=pet,proto3" json:"pet,omitempty"`
-	// Bytes of the sheet, empty when the terminal holds its revision already
+	// Sprite sheet bytes; empty if the client already matches the current revision.
 	Data          []byte `protobuf:"bytes,2,opt,name=data,proto3" json:"data,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2033,12 +2033,12 @@ func (x *SheetResponse) GetData() []byte {
 type DrawnRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Pet drawn, how the settings ask for it to be drawn, how the terminal draws it, and what its terminal program is found to draw
+	// Rendered pet name, configured rendering mode, active rendering mode, and detected terminal capabilities.
 	Name  string   `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	Asked string   `protobuf:"bytes,3,opt,name=asked,proto3" json:"asked,omitempty"`
 	Drawn string   `protobuf:"bytes,4,opt,name=drawn,proto3" json:"drawn,omitempty"`
 	Draws []string `protobuf:"bytes,5,rep,name=draws,proto3" json:"draws,omitempty"`
-	// Terminal program it runs in, as it is named
+	// Detected terminal emulator name.
 	Terminal      string `protobuf:"bytes,6,opt,name=terminal,proto3" json:"terminal,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2198,7 +2198,7 @@ func (x *RefetchRequest) GetProfile() string {
 
 type RefetchResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Pets downloaded again, and those that could not be, each with why
+	// Re-downloaded pet names and per-pet failure details.
 	Fetched       []string  `protobuf:"bytes,1,rep,name=fetched,proto3" json:"fetched,omitempty"`
 	Failed        []*Broken `protobuf:"bytes,2,rep,name=failed,proto3" json:"failed,omitempty"`
 	unknownFields protoimpl.UnknownFields

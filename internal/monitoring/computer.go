@@ -7,11 +7,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// Makers of graphics processors, as a label of their measures
+// makers lists supported GPU vendor label values.
 var makers = []string{proc.NVIDIA, proc.AMD, proc.Intel, proc.Apple, proc.Qualcomm}
 
-// computerMetrics returns this computer's metrics from pkg/proc, recorded beside the process metrics: the battery if present, and each
-// graphics processor by index and maker
+// computerMetrics returns host battery and per-GPU metrics from pkg/proc.
 func computerMetrics() []Metric {
 	battery := func(read func(proc.Battery) (float64, bool)) func(ctx context.Context) []Point {
 		return func(ctx context.Context) []Point {
@@ -44,19 +43,19 @@ func computerMetrics() []Metric {
 		}
 	}
 	return []Metric{
-		{Name: "icebath.computer.battery.charge", About: "This computer's battery charge", Unit: "1", Kind: Gauge,
+		{Name: "icebath.computer.battery.charge", About: "Current battery charge fraction", Unit: "1", Kind: Gauge,
 			Read: battery(func(b proc.Battery) (float64, bool) { return float64(b.Percent) / 100, b.Percent >= 0 })},
-		{Name: "icebath.computer.battery.draining", About: "Whether this computer runs on its battery", Unit: "1", Kind: Gauge,
+		{Name: "icebath.computer.battery.draining", About: "Whether the computer is running on battery", Unit: "1", Kind: Gauge,
 			Read: battery(func(b proc.Battery) (float64, bool) { return flag(b.Draining), b.Draining || b.Plugged })},
-		{Name: "icebath.computer.battery.saver", About: "Whether this computer is in power saving mode", Unit: "1", Kind: Gauge,
+		{Name: "icebath.computer.battery.saver", About: "Whether power saving mode is enabled", Unit: "1", Kind: Gauge,
 			Read: battery(func(b proc.Battery) (float64, bool) { return flag(b.Saver), true })},
-		{Name: "icebath.computer.battery.left", About: "How long the battery lasts at the rate it drains now", Unit: "s", Kind: Gauge,
+		{Name: "icebath.computer.battery.left", About: "Estimated remaining battery runtime", Unit: "s", Kind: Gauge,
 			Read: battery(func(b proc.Battery) (float64, bool) { return b.Left.Seconds(), b.Left > 0 })},
 		{Name: "icebath.computer.gpu.memory", About: "Total memory for each GPU, or system memory for an integrated GPU", Unit: "By",
 			Kind: Gauge, Labels: gpu, Read: graphics(func(g proc.GPU) (float64, bool) { return float64(g.Memory), g.Memory > 0 })},
 		{Name: "icebath.computer.gpu.memory.free", About: "Free memory for each GPU", Unit: "By", Kind: Gauge,
 			Labels: gpu, Read: graphics(func(g proc.GPU) (float64, bool) { return float64(g.Free), g.Memory > 0 })},
-		{Name: "icebath.computer.gpu.busy", About: "Share of the last moment each graphics processor was busy", Unit: "1", Kind: Gauge,
+		{Name: "icebath.computer.gpu.busy", About: "Recent GPU busy utilization fraction", Unit: "1", Kind: Gauge,
 			Labels: gpu, Read: graphics(func(g proc.GPU) (float64, bool) { return float64(g.Busy) / 100, g.Busy >= 0 })},
 	}
 }

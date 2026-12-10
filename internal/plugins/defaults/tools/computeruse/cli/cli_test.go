@@ -13,7 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/computeruse/v1/computerusev1connect"
 )
 
-// The text in Unicode TAG characters, one for each of its characters: no terminal shows them, and a model reads them as the text
+// hide encodes text as Unicode TAG characters so terminals ignore it while models might still read it.
 func hide(text string) string {
 	var b strings.Builder
 	for _, c := range text {
@@ -22,8 +22,7 @@ func hide(text string) string {
 	return b.String()
 }
 
-// A server whose status check fails with a line quoting cua-driver, an instruction hidden in Unicode TAG characters, a window title escape
-// sequence and a bell in it, and what cua-driver printed on its error stream with an instruction hidden the same way
+// refusing stubs ComputerUseService with tainted status lines and stderr output.
 type refusing struct {
 	computerusev1connect.UnimplementedComputerUseServiceHandler
 }
@@ -42,8 +41,7 @@ func (refusing) Status(_ context.Context, _ *computerusev1.StatusRequest, stream
 	return nil
 }
 
-// A failed check prints the server's line in its tone and what cua-driver printed on its error stream, without what a terminal would
-// hide or act on
+// TestStatusPrintsDriverTextSafely verifies that status strips Unicode TAG characters and terminal escapes from driver output.
 func TestStatusPrintsDriverTextSafely(t *testing.T) {
 	services := connect.NewServer()
 	computerusev1connect.RegisterComputerUseServiceHandler(services, refusing{})
@@ -55,9 +53,9 @@ func TestStatusPrintsDriverTextSafely(t *testing.T) {
 	root.SilenceErrors, root.SilenceUsage = true, true
 	root.ExecuteContext(context.Background())
 	if want := "  ✗ The driver refused the request.\n"; out.String() != want {
-		t.Errorf("computer-use status printed %q, want %q", out.String(), want)
+		t.Errorf("computer-use status stdout = %q, want %q", out.String(), want)
 	}
 	if want := "cua-driver: permission denied\n"; errs.String() != want {
-		t.Errorf("computer-use status printed %q on its error stream, want %q", errs.String(), want)
+		t.Errorf("computer-use status stderr = %q, want %q", errs.String(), want)
 	}
 }

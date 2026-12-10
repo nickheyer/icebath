@@ -17,69 +17,64 @@ import (
 	"time"
 )
 
-// Package of the program of icebath and the module it is built from, which the build info of a program file names
+// Main package and module paths expected in icebath binary build metadata.
 const (
 	mainPackage = "github.com/nickheyer/icebath/v2/cmd/icebath"
 	mainModule  = "github.com/nickheyer/icebath/v2"
 )
 
-// What a program of icebath was built from, read from the build info of the program file without running it
+// Build stores metadata extracted from an icebath binary without executing it.
 type Build struct {
-	// As the build names it: v1.4.2, a prerelease such as v1.5.0-main.4, a pseudo version such as v1.4.3-0.20261201120000-abcdef123456,
-	// empty for a build that names none
+	// Version string (for example v1.4.2, v1.5.0-main.4, or a pseudo-version), or empty if unspecified.
 	Version string
-	// Commit it was built from, 40 hex digits, empty when the build names none
+	// Git commit hash (40 hex digits), or empty if unknown.
 	Commit string
-	// Time of that commit, zero when unknown
+	// Commit timestamp, or zero if unknown.
 	Time time.Time
-	// Built from a tree with changes not committed
+	// True if built from a dirty working tree.
 	Modified bool
 	OS, Arch string
-	// Go toolchain it was built with
+	// Go toolchain version used to compile the binary.
 	Go string
-	// Tags, Flags and CGO are the build tags, linker flags and CGO_ENABLED given to go build, which a checkout rebuild passes again. A
-	// build with -trimpath does not record linker flags, so Flags is empty for that build and Trimmed is true
+	// Build tags, linker flags, and CGO_ENABLED setting used during compilation (Flags is empty when Trimmed is true).
 	Tags, Flags, CGO string
 	Trimmed          bool
-	// State its stores write, 0 for a program that carries no mark of it
+	// State format epoch written by this build, or 0 if unmarked.
 	Epoch int
 }
 
-// Mark of the state the stores of this build write, found in a program file without running it: raise the number when a build writes
-// state an older build can't read, so an update never moves back across it unasked
+// Marker embedded in the binary indicating the state format epoch; increment when making incompatible state changes.
 const epochMark = "\x00icebath state epoch 1\x00"
 
-// Start of the mark as Read looks for it, put together while the program runs, so the program holds it whole only inside the mark
+// Prefix constructed at runtime so the full marker string appears only once in the binary.
 var epochStart = sync.OnceValue(func() []byte { return []byte(strings.Join([]string{"\x00icebath state", "epoch "}, " ")) })
 
-// Version of a stable release tag
+// Pattern for a stable release tag.
 var stableTag = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
 
-// Pseudo version go stamps a build of a commit no tag names with: vX.Y.Z-0.yyyymmddhhmmss-abcdef123456 and its other two forms
+// Pattern for Go pseudo-versions.
 var pseudo = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+-(?:[0-9A-Za-z.-]+\.)?(?:0\.)?[0-9]{14}-[0-9a-f]{12}$`)
 
-// Version, commit and commit time a build with no stamp of version control is given, in one value set with -X of its -ldflags, such as a
-// build in the image's build stage, by Nix or from a source archive:
+// Version, commit, and commit time injected via -ldflags:
 //
 //	-X github.com/nickheyer/icebath/v2/internal/install.built=icebath-build,v1.4.2,<40 hex>,<RFC 3339>,
 //
-// the three in that order, any of them empty, each followed by its comma. A build with -trimpath does not record linker flags in its
-// build info, so the value starts with a marker word: Read finds it in a program file by that word
+// Used for builds without VCS metadata (such as Nix or source archives); prefixed so Read can locate it even with -trimpath.
 var built string
 
-// Start of that value as Read looks for it, put together while the program runs, so the program holds it whole only inside the value
+// Prefix constructed at runtime so the full prefix appears only once in the binary.
 var builtStart = sync.OnceValue(func() []byte { return []byte(strings.Join([]string{"icebath", "build,"}, "-")) })
 
-// The most bytes one of its three takes, the comma left out: the longest is a version with a long prerelease
+// Maximum byte length of each field inside built (excluding trailing comma).
 const builtValue = 128
 
-// What a build with no stamp of version control was given
+// Metadata injected via -ldflags when VCS info is absent.
 type given struct {
 	version, commit string
 	at              time.Time
 }
 
-// Build of this process
+// Build metadata for the running process.
 var running = sync.OnceValue(func() Build {
 	b := Build{OS: runtime.GOOS, Arch: runtime.GOARCH, Go: runtime.Version()}
 	if info, ok := debug.ReadBuildInfo(); ok {
@@ -94,19 +89,19 @@ var running = sync.OnceValue(func() Build {
 	return b
 })
 
-// Build of this process
+// Running returns the build metadata for the current process.
 func Running() Build {
 	return running()
 }
 
-// Build of a program file, read without running it. An error a user reads for a file that is no program of icebath
+// Read extracts build metadata from the binary at program without executing it.
 func Read(program string) (Build, error) {
 	info, err := buildinfo.ReadFile(program)
 	if err != nil {
-		return Build{}, fmt.Errorf("The file %s is not a readable program: %v.", program, err)
+		return Build{}, fmt.Errorf("%s is not a readable binary: %v.", program, err)
 	}
 	if info.Path != mainPackage || info.Main.Path != mainModule {
-		return Build{}, fmt.Errorf("The file %s is not an icebath program. It is %s.", program, cmp.Or(info.Path, "from another module"))
+		return Build{}, fmt.Errorf("%s is not an icebath binary (found %s).", program, cmp.Or(info.Path, "another module"))
 	}
 	b := fromInfo(info)
 	f, err := os.Open(program)
@@ -116,7 +111,7 @@ func Read(program string) (Build, error) {
 	defer f.Close()
 	found, err := scanMarks(f)
 	if err != nil {
-		return Build{}, fmt.Errorf("The file %s could not be read: %w", program, err)
+		return Build{}, fmt.Errorf("Could not read %s: %w", program, err)
 	}
 	if found.built != nil {
 		b.give(*found.built)
@@ -125,7 +120,7 @@ func Read(program string) (Build, error) {
 	return b, nil
 }
 
-// Build as the build info says it
+// fromInfo populates a Build from Go buildinfo metadata.
 func fromInfo(info *debug.BuildInfo) Build {
 	b := Build{Version: strings.TrimSuffix(info.Main.Version, "+dirty"), Go: info.GoVersion}
 	if b.Version == "(devel)" {
@@ -159,8 +154,7 @@ func fromInfo(info *debug.BuildInfo) Build {
 	return b
 }
 
-// What the bytes after the start of the value a build was given hold: the version, the commit and the commit time, each ended by its
-// comma. Not ok for bytes that are no such value, such as the start met in other text
+// givenOf parses three comma-terminated fields (version, commit, timestamp) from rest, returning false if malformed.
 func givenOf(rest []byte) (given, bool) {
 	var values [3]string
 	for i := range values {
@@ -192,10 +186,10 @@ func givenOf(rest []byte) (given, bool) {
 	return g, true
 }
 
-// Commit as a build is given one: hex digits in lower case, the 40 of SHA-1, the 64 of SHA-256, or the first seven or more of either
+// Pattern matching lowercase hex commit hashes (7 to 64 digits).
 var commitID = regexp.MustCompile(`^[0-9a-f]{7,64}$`)
 
-// Fills in the version, commit and commit time a build with no stamp of version control was given, where its build info names none
+// give fills in missing Version, Commit, and Time fields from injected ldflags metadata.
 func (b *Build) give(g given) {
 	if b.Version == "" {
 		b.Version = g.version
@@ -208,24 +202,22 @@ func (b *Build) give(g given) {
 	}
 }
 
-// What the bytes of a program hold beside its build info: the state its stores write, 0 when they hold no mark of it, and what a build
-// with no stamp of version control was given, nil when they hold no such value
+// Embedded binary markers scanned from raw executable bytes.
 type marks struct {
 	epoch int
 	built *given
 }
 
-// Marks the bytes hold
+// markOf scans embedded markers from an in-memory byte slice.
 func markOf(data []byte) marks {
 	m, _ := scanMarks(bytes.NewReader(data))
 	return m
 }
 
-// Marks found in the bytes, the first of each kind that reads as one. Read a piece at a time with the end of the last piece kept, so a
-// mark split between two pieces is found
+// scanMarks reads r in 1 MiB chunks, keeping an overlap window so markers spanning chunk boundaries are detected.
 func scanMarks(r io.Reader) (marks, error) {
 	epoch, builtAt := epochStart(), builtStart()
-	// The most bytes a mark takes from its start on: the three a build was given and their commas, which is more than an epoch's digits
+	// Maximum byte span of any embedded marker from its prefix.
 	longest := max(len(epoch)+8, len(builtAt)+3*(builtValue+1))
 	reader := bufio.NewReaderSize(r, 1<<20)
 	piece := make([]byte, 1<<20)
@@ -238,7 +230,7 @@ func scanMarks(r io.Reader) (marks, error) {
 		if err != nil && !last {
 			return marks{}, err
 		}
-		// A mark that starts where the piece may have cut it is read with the next piece, which begins with those bytes
+		// Keep trailing bytes that could start a marker split across the chunk boundary.
 		whole := len(data)
 		if !last {
 			whole = max(0, len(data)-longest)
@@ -273,23 +265,22 @@ func scanMarks(r io.Reader) (marks, error) {
 	}
 }
 
-// A clean build of a stable release tag vX.Y.Z
+// Release reports whether b is a clean build from a stable vX.Y.Z tag.
 func (b Build) Release() bool {
 	return stableTag.MatchString(b.Version) && !b.Modified
 }
 
-// A clean build of a tag a release was published under, a stable or a prerelease one, never a pseudo version
+// Published reports whether b is a clean build from a published stable or prerelease tag.
 func (b Build) Published() bool {
 	return b.Version != "" && !pseudo.MatchString(b.Version) && !b.Modified && semver(b.Version).ok
 }
 
-// Commit cut to the seven digits a user reads, empty when the build names none
+// Short returns the 7-character abbreviated commit hash, or empty if unknown.
 func (b Build) Short() string {
 	return b.Commit[:min(len(b.Commit), 7)]
 }
 
-// Version as a user reads it: 1.4.2, 1.5.0-main.4, 1.4.3-dev.abcdef1 for a build of a commit no tag names, dev.abcdef1 for one that
-// names no version, with +changes for a build of a tree with changes not committed
+// Shown formats the version for display (for example 1.4.2, 1.4.3-dev.abcdef1, or dev.abcdef1, with +changes if dirty).
 func (b Build) Shown() string {
 	shown := strings.TrimPrefix(b.Version, "v")
 	switch {
@@ -308,7 +299,7 @@ func (b Build) Shown() string {
 	return shown
 }
 
-// One line naming the build whole: version, commit, OS and architecture, toolchain
+// Line returns a single-line summary of the build version, commit, platform, and Go toolchain.
 func (b Build) Line() string {
 	parts := []string{"icebath " + b.Shown()}
 	if b.Commit != "" && b.Published() {
@@ -317,14 +308,14 @@ func (b Build) Line() string {
 	return strings.Join(append(parts, b.OS+"/"+b.Arch, b.Go), " · ")
 }
 
-// A version taken apart by the rules of semantic versioning
+// version stores parsed semantic version components.
 type version struct {
 	ok                  bool
 	major, minor, patch uint64
 	pre                 []string
 }
 
-// Version of the text, a leading v optional and build metadata after + dropped. Not ok for text that is no version
+// semver parses a semantic version string with an optional leading v and ignores +metadata.
 func semver(text string) version {
 	text = strings.TrimPrefix(strings.TrimSpace(text), "v")
 	text, _, _ = strings.Cut(text, "+")
@@ -354,8 +345,7 @@ func semver(text string) version {
 	return v
 }
 
-// Order of two versions by the precedence of semantic versioning, a leading v optional: negative when a comes first, positive when b
-// does, zero for the same precedence. Text that is no version comes before every version, and two such by their text
+// Compare orders two semantic versions (-1 if a < b, 1 if a > b, 0 if equal). Invalid versions sort before valid ones.
 func Compare(a, b string) int {
 	x, y := semver(a), semver(b)
 	switch {
@@ -369,7 +359,7 @@ func Compare(a, b string) int {
 	if c := cmp.Or(cmp.Compare(x.major, y.major), cmp.Compare(x.minor, y.minor), cmp.Compare(x.patch, y.patch)); c != 0 {
 		return c
 	}
-	// A version with a prerelease comes before the same version without one
+	// Prerelease versions sort before the corresponding release version.
 	switch {
 	case len(x.pre) == 0 && len(y.pre) == 0:
 		return 0
@@ -386,7 +376,7 @@ func Compare(a, b string) int {
 	return cmp.Compare(len(x.pre), len(y.pre))
 }
 
-// Order of two identifiers of a prerelease: numbers by value and before words, words by their bytes
+// comparePre compares two prerelease identifiers; numeric identifiers sort numerically before lexical ones.
 func comparePre(a, b string) int {
 	n, errA := strconv.ParseUint(a, 10, 64)
 	m, errB := strconv.ParseUint(b, 10, 64)
@@ -401,12 +391,12 @@ func comparePre(a, b string) int {
 	return strings.Compare(a, b)
 }
 
-// Whether the text is a stable release tag vX.Y.Z
+// Stable reports whether tag is a stable vX.Y.Z release tag.
 func Stable(tag string) bool {
 	return stableTag.MatchString(tag)
 }
 
-// Whether the text is a version by the rules of semantic versioning, a leading v optional
+// Valid reports whether version is a valid semantic version.
 func Valid(version string) bool {
 	return semver(version).ok
 }

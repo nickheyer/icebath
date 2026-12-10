@@ -18,57 +18,57 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// File of the profile's folder that keeps the last run and failure of every shell hook and hook folder
+// RunsFile is the profile filename that stores recent hook run outcomes.
 const RunsFile = "shell-hook-runs.json"
 
 const (
-	// How long the runs of a profile wait in memory before they are kept, so a hook on every piece of a reply writes no file each time
+	// keepEvery debounces disk writes for hook run records.
 	keepEvery = 5 * time.Second
-	// Times in a row a hook ran out of time after which it keeps timing out
+	// Late is the consecutive timeout threshold for flagging a hook as repeatedly timing out.
 	Late = 3
 )
 
-// How a run of a hook ended
+// Hook run outcome values.
 const (
 	RanWell = "ok"
-	// It could not start, or ended with a failure
+	// Command failed to start or exited with a non-zero status.
 	RanFailed = "failed"
 	RanLate   = "timed_out"
 )
 
-// The last run and the last failure of one hook
+// Ran records the latest execution and failure metadata for a hook.
 type Ran struct {
 	At   time.Time     `json:"at"`
 	Took time.Duration `json:"took"`
-	// RanWell, RanFailed or RanLate
+	// RanWell, RanFailed, or RanLate.
 	Outcome string `json:"outcome"`
-	// When it last failed or ran out of time, and why, in a line. Empty while it never did
+	// Timestamp and single-line summary of the most recent failure or timeout.
 	FailedAt time.Time `json:"failed_at,omitzero"`
 	Failure  string    `json:"failure,omitempty"`
-	// Runs up to the last that failed, and that ran out of time, each in a row
+	// Consecutive failures and timeouts up to the latest run.
 	Failures int `json:"failures,omitempty"`
 	Lates    int `json:"lates,omitempty"`
-	// Runs so far
+	// Total execution count.
 	Runs int `json:"runs"`
 }
 
-// Key of the runs of a hook of the settings
+// HookKey returns the run-history key for a configured shell hook.
 func HookKey(spec Spec) string {
 	return "hook " + spec.Event + " " + spec.Written
 }
 
-// Key of the runs of a hook folder
+// FolderKey returns the run-history key for a hook folder.
 func FolderKey(dir string) string {
 	return "folder " + dir
 }
 
-// The runs of the hooks of every profile this process ran: those of each file kept in memory and kept on disk a while after they changed
+// book buffers hook run records in memory per profile and flushes them to disk periodically.
 type book struct {
 	mu    sync.Mutex
 	pages map[string]*page
 }
 
-// The runs of one profile's file, those changed since they were last kept, and the wait before they are
+// page stores in-memory run records and pending writes for one profile file.
 type page struct {
 	path    string
 	runs    map[string]Ran
@@ -80,12 +80,12 @@ func newBook() *book {
 	return &book{pages: map[string]*page{}}
 }
 
-// File the runs of the profile's hooks are kept in
+// runsFile returns the path to the profile hook runs file.
 func runsFile(cfg *config.Config) string {
 	return filepath.Join(cfg.ProfileDir(cfg.Profile()), RunsFile)
 }
 
-// The runs a file keeps, none for one that is not there or does not read
+// readRuns loads hook run records from path, returning an empty map if missing or invalid.
 func readRuns(path string) map[string]Ran {
 	out := map[string]Ran{}
 	data, err := os.ReadFile(path)
@@ -98,16 +98,15 @@ func readRuns(path string) map[string]Ran {
 	return out
 }
 
-// How a run ended, and what went wrong in a line: it could not start, ran out of time, or ended with an exit code other than 0 or, on a point
-// a hook can block, the exit code that blocks
+// outcome classifies a run as RanWell, RanFailed, or RanLate and formats a one-line error summary.
 func outcome(run *Run, timeout int, blocking bool) (string, string) {
 	switch {
 	case run.Error != "":
 		return RanFailed, run.Error
 	case run.TimedOut:
-		return RanLate, "It did not finish within " + strs.Span(time.Duration(timeout)*time.Second) + "."
+		return RanLate, "Timed out after " + strs.Span(time.Duration(timeout)*time.Second) + "."
 	case run.Code != nil && *run.Code != 0 && !(blocking && *run.Code == BlockExit):
-		said := fmt.Sprintf("It ended with exit code %d.", *run.Code)
+		said := fmt.Sprintf("Exited with code %d.", *run.Code)
 		if stderr := strings.TrimSpace(run.Stderr); stderr != "" {
 			said += " " + strs.Line(stderr)
 		}
@@ -116,7 +115,7 @@ func outcome(run *Run, timeout int, blocking bool) (string, string) {
 	return RanWell, ""
 }
 
-// Notes a run of the hook of the key on the profile's book, kept on disk a while after
+// ran records a hook execution in memory and schedules a debounced flush to disk.
 func (r *Registrant) ran(cfg *config.Config, key string, run *Run, timeout int, blocking bool) {
 	if run == nil {
 		return
@@ -154,8 +153,7 @@ func (r *Registrant) ran(cfg *config.Config, key string, run *Run, timeout int, 
 	}
 }
 
-// Keeps the runs of the page that changed, laid over those the file holds, which another process may have written since, under the lock of
-// the file. The runs the file holds of other hooks are taken into the page. A profile whose folder is gone gets no file made again
+// keep merges dirty run records into the runs file under a file lock if the profile directory exists.
 func (b *book) keep(p *page, profile string) {
 	b.mu.Lock()
 	p.timer = nil
@@ -166,9 +164,9 @@ func (b *book) keep(p *page, profile string) {
 	if len(changed) == 0 || !fsx.IsDir(profile) {
 		return
 	}
-	// What could not be kept is kept at the next change
+	// Re-mark failed writes so the next update retries them.
 	again := func(err error) {
-		log.Warn().Err(err).Msg("A shell hook run record could not be saved")
+		log.Warn().Err(err).Msg("Failed to save shell hook run record")
 		b.mu.Lock()
 		for key := range changed {
 			p.changed[key] = true
@@ -204,7 +202,7 @@ func (b *book) keep(p *page, profile string) {
 	b.mu.Unlock()
 }
 
-// Keeps every run not kept yet, as icebath exits
+// close flushes all pending hook run records to disk on shutdown.
 func (b *book) close() error {
 	b.mu.Lock()
 	var due []*page
@@ -223,7 +221,7 @@ func (b *book) close() error {
 	return nil
 }
 
-// The last run and failure of every hook of the profile: those the file keeps, with those of this process not kept yet over them
+// Runs returns the latest run records for the active profile, combining disk and unsaved in-memory entries.
 func (r *Registrant) Runs(cfg *config.Config) map[string]Ran {
 	path := runsFile(cfg)
 	out := readRuns(path)

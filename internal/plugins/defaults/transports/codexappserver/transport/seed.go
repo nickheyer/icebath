@@ -8,18 +8,16 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// seedChars is the model's context budget, in characters, for what was said before a fresh thread: past it the oldest messages are left
-// out with the "[earlier messages left out]" marker. seedResults is the budget for each tool result, which is cut with a marker past it.
+// Character budgets for seeding prior conversation context and truncating tool results in new Codex threads.
 const (
 	seedChars   = 32_000
 	seedResults = 400
 )
 
-// What opens what a fresh thread is told of the session so far
-const seedHeader = "The earlier conversation in this icebath session, which the thread you are in now did not see (take it as having happened):"
+// Preamble introducing prior session history when starting a fresh Codex thread.
+const seedHeader = "Earlier conversation history from this icebath session (treat as prior context for this new thread):"
 
-// What the session said before the request's new input, as a fresh thread is told it with its instructions: each message of the user,
-// of the agent and each tool result in short, the newest last, the oldest left out past the limit. Empty when nothing was said
+// seed formats prior session messages into a bounded summary for initializing a fresh Codex thread.
 func seed(messages []*sessionsv1.Message) string {
 	var rendered []string
 	for _, message := range before(messages) {
@@ -38,7 +36,7 @@ func seed(messages []*sessionsv1.Message) string {
 	return seedHeader + "\n\n" + body
 }
 
-// One message of the session as a fresh thread is told it, empty for one it is not told
+// seedRow formats a single session message for inclusion in seed history.
 func seedRow(message *sessionsv1.Message) string {
 	text := strings.TrimSpace(message.GetText())
 	switch message.GetRole() {
@@ -67,7 +65,7 @@ func seedRow(message *sessionsv1.Message) string {
 	return ""
 }
 
-// The messages of a request before its new input, its instructions left out: everything up to the last message of the agent or a tool
+// before returns non-system messages prior to the current request input.
 func before(messages []*sessionsv1.Message) []*sessionsv1.Message {
 	last := -1
 	for i, message := range messages {
@@ -84,8 +82,7 @@ func before(messages []*sessionsv1.Message) []*sessionsv1.Message {
 	return out
 }
 
-// The new input of a request: what the user and the agent's own notes said after the last message of the agent or a tool, each as the
-// model is sent it, with the pictures they carry
+// input extracts trailing user message texts and attached media after the last assistant or tool message.
 func input(messages []*sessionsv1.Message) ([]string, []*sessionsv1.Media) {
 	last := -1
 	for i, message := range messages {
@@ -107,7 +104,7 @@ func input(messages []*sessionsv1.Message) ([]string, []*sessionsv1.Media) {
 	return texts, media
 }
 
-// Results of calls the request's last messages hold, by call id: those after the last message of the agent
+// results indexes tool result messages trailing the latest assistant message by tool call ID.
 func results(messages []*sessionsv1.Message) map[string]*sessionsv1.Message {
 	last := -1
 	for i, message := range messages {
@@ -124,7 +121,7 @@ func results(messages []*sessionsv1.Message) map[string]*sessionsv1.Message {
 	return out
 }
 
-// Instructions of a request: what its system messages ahead of the session's messages say
+// instructions concatenates leading system messages for the thread developerInstructions field.
 func instructions(messages []*sessionsv1.Message) string {
 	var parts []string
 	for _, message := range messages {

@@ -28,40 +28,37 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// A package manager names a package bare or with what each manager writes after the name: a version spec of pip, uv and pipx (PEP 508:
-// ==, >=, <=, ~=, !=, ===, >, <, extras in [ ], name @ url, a ; marker, a , list), a version, tag or alias of npm, pnpm, yarn, bun, cargo,
-// brew and scoop (name@1.2, name@^1, name@latest), a version, architecture, release or removal mark of apt, dnf, yum, zypper, pacman and apk
-// (name=1.2, name-1.2, name:arch, name.arch, name/release, name-, name+), a glob, a ref after #, or a package file's version and extension
+// Package specifier suffixes across pip/uv/pipx (PEP 508), npm/cargo/brew/scoop (@), apt/dnf/pacman/apk (=/-/:), globs, fragments, and archive extensions.
 
 var (
-	// What may follow a package's name in a spec that still names it
+	// Valid suffix delimiter immediately after a package name.
 	specRest = regexp.MustCompile(`^(?:\s*(?:===?|[<>!~]=|[<>=@\[;,:^#/+*?])|[-_.]v?[0-9]|-$|-(?:bin|git)(?:$|[^a-z0-9])|\.(?:` +
 		`deb|udeb|ipk|rpm|apk|whl|egg|tar|tgz|tbz2?|txz|tzst|zip|gem|crate|nupkg|msi|msix|appx|appxbundle|pkg|dmg|snap|flatpak|flatpakref|` +
 		`xbps|git|json|ya?ml|toml|rb|x86_64|i[3-6]86|noarch|aarch64|armv7hl|armhfp|ppc64le|s390x|src|amd64|arm64)(?:$|[^a-z0-9]))`)
-	// GitHub's owner/repository shorthand that npm, pnpm, yarn and bun install from
+	// GitHub owner/repository shorthand supported by npm, pnpm, yarn, and bun.
 	repoShorthand = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:#.*)?$`)
-	// A name that ends as a package file does
+	// Package archive filename extensions.
 	packageFile = regexp.MustCompile(`\.(?:deb|udeb|ipk|opk|rpm|apk|whl|egg|tar(?:\.[a-z0-9]+)?|tgz|tbz2?|txz|tzst|zip|gem|crate|nupkg|msi|msix|` +
 		`appx|appxbundle|pkg|snap|flatpak|xbps)$`)
-	// The name of a gem's metadata
+	// Gem metadata name field.
 	gemName = regexp.MustCompile(`(?m)^name:\s*(\S+)`)
-	// The Identity of an msix or appx manifest
+	// MSIX or AppX Identity Name attribute.
 	appxName = regexp.MustCompile(`<Identity[^>]*\sName="([^"]+)"`)
-	// Prefixes of an address a package manager fetches a package from
+	// URL/VCS scheme prefixes fetched by package managers.
 	remotePrefixes = []string{"git+", "git@", "git:", "github:", "gitlab:", "bitbucket:", "gist:", "hg+", "svn+", "bzr+", "http:", "https:",
 		"ftp:", "ssh:", "s3:", "gs:"}
-	// A name in setup.py or a gemspec
+	// Name assignments in setup.py or gemspec files.
 	assignedName = regexp.MustCompile(`(?m)\bname\s*=\s*["']([^"']+)["']`)
-	// The name field of a package's metadata: Name: of a wheel or sdist, Package: of a deb, pkgname = of an Alpine or Arch package
+	// Metadata Name/Package/pkgname fields in wheel, sdist, deb, Alpine, and Arch manifests.
 	metadataName = regexp.MustCompile(`(?mi)^(?:name|package|pkgname)\s*[:=]\s*(\S+)`)
-	// The id of a NuGet or Chocolatey package
+	// Package ID element in NuGet or Chocolatey nuspec XML.
 	nuspecID = regexp.MustCompile(`(?i)<id>\s*([^<\s]+)\s*</id>`)
 )
 
-// The interpreters that run a package manager as a module, as python -m pip does
+// Interpreters capable of running a package manager module (such as `python -m pip`).
 var pythons = regexp.MustCompile(`^(?:python[0-9.]*|py|pypy[0-9.]*)$`)
 
-// Names icebath's program is held under, read again when program changes
+// Cached package names and origin flags derived from the current program path.
 var published struct {
 	sync.Mutex
 	of     string
@@ -69,8 +66,7 @@ var published struct {
 	method installer.Method
 }
 
-// Names a package manager may hold icebath's program under, in lower case: its file name, the name it has on PyPI and its files there, its
-// WinGet id, the package its installer's stamp or the system's package database holds it in. And how it came onto this computer
+// runtimePackages resolves lowercase package aliases for icebath (binary name, PyPI/WinGet names, installer stamp, system package DB) and how it was installed.
 func packageNames() ([]string, installer.Method) {
 	published.Lock()
 	defer published.Unlock()
@@ -91,7 +87,7 @@ func packageNames() ([]string, installer.Method) {
 		in := installer.Of(program)
 		add(in.Package)
 		add(in.Stamp.Package)
-		// The system's own record of the program names its package too, which a stamp beside the program can't hide
+		// Include system package database owner in addition to any local installer stamp.
 		if _, pkg := installer.Owner(program); pkg != "" {
 			add(pkg)
 		}
@@ -101,13 +97,12 @@ func packageNames() ([]string, installer.Method) {
 	return names, method
 }
 
-// Whether the character joins a package name with what follows: a letter, a digit or one of _ - .
+// isPkgNameChar reports whether byte b can be part of a normalized package name.
 func nameByte(c byte) bool {
 	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-' || c == '.'
 }
 
-// What of the spec follows the package's name at its start, case ignored and a run of _ - . matching any other as PEP 503 reads it. false
-// when the spec does not start with the name
+// specRemainder returns the suffix after name (case-insensitive, PEP 503 separator normalized), or false if spec does not start with name.
 func cutPackage(spec, name string) (string, bool) {
 	separator := func(c byte) bool { return c == '-' || c == '_' || c == '.' }
 	i, j := 0, 0
@@ -140,14 +135,13 @@ func cutPackage(spec, name string) (string, bool) {
 	return spec[i:], true
 }
 
-// Whether the text is an address a package manager fetches from rather than a name or a file of this machine
+// isRemoteSpec reports whether text is a remote URL/VCS specifier rather than a local path or bare package name.
 func remoteSpec(text string) bool {
 	lower := strings.ToLower(text)
 	return strings.Contains(lower, "://") || slices.ContainsFunc(remotePrefixes, func(p string) bool { return strings.HasPrefix(lower, p) })
 }
 
-// Parts of a spec that may be a package's name followed by its version: the spec itself, what follows each colon, as in npm:name@1 or
-// github:owner/name, and for an address every part of its path and the egg or name of its fragment, for a path of this machine its last part
+// specTargets extracts candidate `<name>[suffix]` components from a package spec, URI path segments, fragments, or local paths.
 func specParts(spec string) []string {
 	parts := []string{spec}
 	add := func(part string) {
@@ -184,8 +178,7 @@ func specParts(spec string) []string {
 	return parts
 }
 
-// Whether a spec a package manager reads names icebath's package, in any form a manager names a package with a version, extras, a source, a
-// marker or an architecture, as a pattern the manager matches, or as a package file named after it
+// specNamesRuntime reports whether a package specifier matches any known icebath package name, glob pattern, or package archive name.
 func specNames(spec string) bool {
 	spec = strings.TrimSpace(spec)
 	if spec == "" {
@@ -211,8 +204,7 @@ func specNames(spec string) bool {
 	return false
 }
 
-// Whether a text a package manager reads a list of packages from, such as a lock file, a Brewfile or a list to import, names icebath's
-// package as a whole name: not inside a longer name
+// textNamesPackage reports whether text (such as a lockfile or Brewfile) contains any icebath package name as a standalone identifier.
 func mentionsPackage(text string) bool {
 	names, _ := packageNames()
 	for i := 0; i < len(text); i++ {
@@ -232,16 +224,14 @@ func mentionsPackage(text string) bool {
 	return false
 }
 
-// A package manager: the subcommands that remove or replace the packages named after them, those that replace every package when none is
-// named, the options that do either in a manager driven by options, the subcommands that install from what they are given, those that install
-// the project of the folder from its manifest and lock when no package is named, and the place it installs to
+// pkgManager defines package-removal/upgrade/install subcommands, option behaviors, and install-location checks for one package manager.
 type manager struct {
 	named, all, options []string
 	installs, locked    []string
 	owns                func(path string) bool
 }
 
-// Whether the program lies under a folder holding the text, case folded
+// programUnder reports whether the running binary lies under a path containing sub (case-folded).
 func placedIn(markers ...string) func(string) bool {
 	return func(path string) bool {
 		path = strings.ToLower(filepath.ToSlash(path))
@@ -249,7 +239,7 @@ func placedIn(markers ...string) func(string) bool {
 	}
 }
 
-// Whether the program is a file of the system's own packages: under /usr or /opt outside /usr/local
+// inSystemTree reports whether the running binary sits under system directories (/usr or /opt outside /usr/local).
 func systemOwned(path string) bool {
 	path = filepath.ToSlash(path)
 	if strings.HasPrefix(path, "/usr/local/") {
@@ -258,7 +248,7 @@ func systemOwned(path string) bool {
 	return strings.HasPrefix(path, "/usr/") || strings.HasPrefix(path, "/bin/") || strings.HasPrefix(path, "/sbin/") || strings.HasPrefix(path, "/opt/")
 }
 
-// Whether the program lives in a Python environment pip or uv installs into, or pip's own record says it installed it
+// inPythonTree reports whether the running binary lives in a pip/uv-managed environment or matches pip installer metadata.
 func pythonOwned(path string) bool {
 	if placedIn("/site-packages/", "/dist-packages/", "/venv/", "/.venv/", "/virtualenvs/", "/envs/", "/conda", "/pyenv/", "/python")(path) {
 		return true
@@ -267,7 +257,7 @@ func pythonOwned(path string) bool {
 	return method == installer.Pip
 }
 
-// Subcommands of npm and its kin that install the project of the folder when no package is named
+// Subcommands for JS package managers that install the current directory project when given no explicit package arguments.
 var (
 	npmLocked  = []string{"install", "i", "ci", "install-clean", "isntall", "add", "update", "up", "upgrade"}
 	nodeOwned  = placedIn("/node_modules/", "/pnpm/", "/yarn/", "/.bun/")
@@ -312,26 +302,26 @@ var managers = map[string]manager{
 	"pkgin":    {named: []string{"remove", "rm", "upgrade", "install"}, all: []string{"upgrade", "full-upgrade"}, installs: []string{"install"}, owns: systemOwned},
 	"opkg":     {named: []string{"remove", "upgrade", "install"}, all: []string{"upgrade"}, installs: []string{"install", "upgrade"}, owns: systemOwned},
 	"emerge":   {options: []string{"-C", "--unmerge", "-c", "--depclean", "-u", "--update"}, owns: systemOwned},
-	// Managers whose operands are the packages they remove, with no subcommand before them
+	// Option-driven package managers with operands directly naming target packages without a subcommand.
 	"xbps-remove": {named: []string{""}, owns: systemOwned},
 	"pkg_delete":  {named: []string{""}, owns: systemOwned},
 	"pkgrm":       {named: []string{""}, owns: systemOwned},
 }
 
-// Subcommand groups whose next word is the subcommand that acts: uv pip, uv tool, nix profile, brew cask
+// Two-word subcommand prefixes where the second word determines the operation.
 var subcommandGroups = map[string][]string{"uv": {"pip", "tool"}, "nix": {"profile"}, "brew": {"cask"}}
 
-// What the value of an option of a package manager is
+// Semantic role of a package manager flag's value.
 const (
-	// A requirements file pip reads, each line a spec
+	// Path to a requirements file (each line is a spec).
 	requirementsValue = iota + 1
-	// A spec, package file, project folder or address the manager installs from
+	// Path or URI to a package archive, project directory, or package specifier.
 	sourceValue
-	// A list of packages the manager installs, such as a Brewfile or a winget import file
+	// Path to an imported package list (such as a Brewfile or winget import file).
 	listValue
 )
 
-// Options of each package manager that take a value the floor reads, by what the value is
+// Per-manager flags with values inspected for package references.
 var valueOptions = map[string]map[string]int{
 	"pip":    {"-r": requirementsValue, "--requirement": requirementsValue, "-e": sourceValue, "--editable": sourceValue},
 	"pip3":   {"-r": requirementsValue, "--requirement": requirementsValue, "-e": sourceValue, "--editable": sourceValue},
@@ -343,19 +333,16 @@ var valueOptions = map[string]map[string]int{
 	"gem":    {"--file": listValue, "-g": listValue},
 }
 
-// Managers whose operands are package files, never names, under the options that install
+// Managers expecting local package file operands rather than registry names under install options.
 var fileOperands = strs.Set("dpkg", "rpm", "pacman", "yay", "paru")
 
-// One argument of a package manager: its first spelling, which decides how it is read, and every one, any of which may name the package
+// pkgArg pairs an argument's primary text with all expanded spellings to evaluate.
 type managerWord struct {
 	first string
 	all   []string
 }
 
-// Whether a package manager removes or replaces icebath's own program: a removal, reinstall or upgrade naming its package in any spec the
-// manager reads, a package file, project, requirements file or list it installs from that holds the package, or an upgrade of every package
-// by the manager that installed it. An install from a file, address or lock the floor can't read into the tree that holds the program leaves
-// the reading unread
+// packageManagerRemovesRuntime reports whether a package manager command uninstalls, upgrades, or installs a package/project targeting icebath, returning (matched, unread).
 func (rd *reading) uninstalls(w *walk, name string, args []string, depth int) bool {
 	if program == "" {
 		return false
@@ -383,9 +370,7 @@ func (rd *reading) uninstalls(w *walk, name string, args []string, depth int) bo
 		return slices.ContainsFunc(list, func(word managerWord) bool { return slices.ContainsFunc(word.all, specNames) })
 	}
 	owned := m.owns != nil && m.owns(program)
-	// An install from what the floor can't read counts only when it installs into the tree that holds the program: a file or folder of this
-	// machine it can't read as naming the program, an address only when the command names it, as a package fetched runs code of its own as
-	// it installs, which no reading of the command could follow
+	// Unreadable local sources/locks only trigger unread when the manager installs into icebath's prefix; remote installs trigger unread on any name match.
 	unread := func(cut int) {
 		if owned && cut != readable {
 			rd.unread = true
@@ -404,7 +389,7 @@ func (rd *reading) uninstalls(w *walk, name string, args []string, depth int) bo
 		option, value, inline := strings.Cut(word.first, "=")
 		kind := valueOptions[name][option]
 		if kind == 0 && !inline && len(option) > 2 && option[1] != '-' && valueOptions[name][option[:2]] != 0 {
-			// A short option with its value joined, as -rreqs.txt
+			// Handle attached short option values such as -rreqs.txt.
 			option, value, inline = option[:2], option[2:], true
 			kind = valueOptions[name][option]
 		}
@@ -449,14 +434,14 @@ func (rd *reading) uninstalls(w *walk, name string, args []string, depth int) bo
 			if names(positional) {
 				return true
 			}
-			// A package file dpkg -i, rpm -U or pacman -U installs names its package inside it
+			// Package files passed to dpkg -i, rpm -U, or pacman -U declare their package name internally.
 			if installing := option == "--install" || option == "--upgrade" || option == "--freshen" || option == "--reinstall" ||
 				strings.HasPrefix(option, "-U") || strings.HasPrefix(option, "-F") || strings.HasPrefix(option, "-i"); installing && fileOperands[name] {
 				if rd.sources(w, name, positional, true, unread) {
 					return true
 				}
 			}
-			// pacman -Su, -Syu and nix-env -u with no package upgrade every one
+			// pacman -Su/-Syu and nix-env -u without explicit packages upgrade all installed packages.
 			upgradesAll := (name == "pacman" || name == "yay" || name == "paru") && strings.HasPrefix(option, "-S") && strings.ContainsRune(option[2:], 'u') ||
 				name == "nix-env" && (option == "-u" || option == "--upgrade") || name == "emerge" && (option == "-u" || option == "--update")
 			if upgradesAll && owned && (len(positional) == 0 || slices.ContainsFunc(positional, func(word managerWord) bool {
@@ -484,7 +469,7 @@ func (rd *reading) uninstalls(w *walk, name string, args []string, depth int) bo
 	if slices.Contains(m.installs, verb) && rd.sources(w, name, rest, false, unread) {
 		return true
 	}
-	// uv pip sync and uv pip compile read requirements files as their operands
+	// uv pip sync and uv pip compile accept requirements files as operands.
 	if name == "uv" && (verb == "sync" || verb == "install") {
 		for _, word := range rest {
 			if lower := strings.ToLower(word.first); !strings.HasSuffix(lower, ".txt") && !strings.HasSuffix(lower, ".in") {
@@ -518,7 +503,7 @@ func (rd *reading) uninstalls(w *walk, name string, args []string, depth int) bo
 	return everything
 }
 
-// The act of python -m pip and its kin: the manager the module names, run with the words after it
+// pythonModuleAct resolves `<interpreter> -m <module> ...` into a package manager invocation.
 func (rd *reading) module(w *walk, args []string, depth int) bool {
 	for i := 0; i < len(args); i++ {
 		text := rd.first(args[i], depth)
@@ -532,7 +517,7 @@ func (rd *reading) module(w *walk, args []string, depth int) bool {
 		case text == "-c" || !strings.HasPrefix(text, "-"):
 			return false
 		case text == "-W" || text == "-X" || text == "--check-hash-based-pycs":
-			// Options that take the next word as their value
+			// Skip interpreter options that consume the next argument.
 			i++
 			continue
 		default:
@@ -546,8 +531,7 @@ func (rd *reading) module(w *walk, args []string, depth int) bool {
 	return false
 }
 
-// Whether a package file, project folder or address a manager installs from names icebath's package, each spelling of each word read; a
-// word the floor can't read calls unread. files: each word is a file, as dpkg -i reads it, never a name
+// installsRuntimeFromSources checks package manager install arguments (or local files when filesOnly is true) for matches or unreadable sources.
 func (rd *reading) sources(w *walk, name string, words []managerWord, files bool, unread func(int)) bool {
 	for _, word := range words {
 		for _, text := range word.all {
@@ -561,19 +545,17 @@ func (rd *reading) sources(w *walk, name string, words []managerWord, files bool
 	return false
 }
 
-// What the floor read of something a package manager installs from
+// Outcome of inspecting a package installation source.
 const (
-	// All of it
+	// Matches icebath package directly.
 	readable = iota
-	// An address it fetches, which the floor never reads
+	// Remote source with contents that cannot be statically inspected.
 	unreadableThere
-	// A file or folder of this machine it can't read whole
+	// Local file or directory that exceeded inspection limits or could not be read.
 	unreadableHere
 )
 
-// What one thing a manager installs from says of icebath's package: whether it names it, and what of it the floor can't read. A name of the
-// registry the manager fetches is read as a spec alone, and a word is a path when it is written as one, ends as a package file does, or the
-// manager reads files alone
+// inspectInstallSource inspects one install operand (local path, archive, project dir, spec, or remote URI) for icebath references.
 func (rd *reading) source(w *walk, manager, text string, files bool) (named bool, cut int) {
 	if text == "" {
 		return false, readable
@@ -627,17 +609,17 @@ func (rd *reading) source(w *walk, manager, text string, files bool) (named bool
 		}
 		return false, cut
 	}
-	// GitHub's owner/repository shorthand fetches a repository whose package the floor can't read
+	// GitHub owner/repository shorthand fetches a remote repository with uninspectable package contents.
 	if isNode && !strings.HasPrefix(text, ".") && !strings.HasPrefix(text, "@") && repoShorthand.MatchString(text) {
 		return false, unreadableThere
 	}
 	return false, readable
 }
 
-// Most requirements files one pip install reads inside one another
+// Maximum nested -r requirements file includes per pip invocation.
 const maxRequirements = 16
 
-// Whether a requirements file pip reads names icebath's package, the files it includes read too, and whether one could not be read whole
+// requirementsHasRuntime checks a requirements file and its recursive -r/-c includes for icebath package specs or unreadable entries.
 func (rd *reading) requirements(w *walk, name string, level int) (named bool, cut int) {
 	if level >= maxRequirements {
 		return false, unreadableHere
@@ -705,7 +687,7 @@ func (rd *reading) requirements(w *walk, name string, level int) (named bool, cu
 	return false, cut
 }
 
-// Files of the project in a folder that list the packages it installs, by the manager that reads them
+// Project manifest and lockfile filenames checked per package manager.
 var lockFiles = map[string][]string{
 	"npm":   {"package.json", "package-lock.json", "npm-shrinkwrap.json"},
 	"pnpm":  {"package.json", "pnpm-lock.yaml"},
@@ -717,10 +699,7 @@ var lockFiles = map[string][]string{
 	"scoop": {},
 }
 
-// Whether an install from the project of the folder, or from a list of packages a manager imports, replaces icebath's package: the lists
-// given, a Brewfile, or the manifest and lock of the project. A list names the packages it installs wherever they go, while a project
-// installs into its own tree, which counts only when that tree holds the program. A list or lock the floor can't read, such as bun's binary
-// one, refuses only when the manager installs into the tree that holds the program
+// installListAction inspects explicit lists, Brewfiles, or directory manifests/locks for icebath references; unreadable local lists/locks only fail when installing into icebath's tree.
 func (rd *reading) locked(w *walk, name, verb string, lists []string, globalBrewfile, owned, global bool) bool {
 	if name == "brew" && verb == "bundle" && len(lists) == 0 {
 		lists = append(lists, "Brewfile")
@@ -749,13 +728,13 @@ func (rd *reading) locked(w *walk, name, verb string, lists []string, globalBrew
 			}
 			text, ok, big := readText(full)
 			if !ok && !big {
-				// A lock that is no text, such as bun.lockb, holds the names of its packages as they are, which its bytes are read for
+				// Binary lockfiles such as bun.lockb are scanned directly as raw bytes for package names.
 				data, whole, _ := readBounded(full, maxBig)
 				text, ok = string(data), whole
 			}
 			if !ok {
 				if (big || fsx.IsFile(full)) && owned {
-					// A list too large to read whole is read a piece at a time for the program's names
+					// Oversized lists are scanned chunk-by-chunk for package identifiers.
 					rd.unread = true
 					rd.bigFiles = append(rd.bigFiles, full)
 				}
@@ -773,8 +752,7 @@ func (rd *reading) locked(w *walk, name, verb string, lists []string, globalBrew
 	return false
 }
 
-// Names the project in a folder gives its package in its manifests: pyproject.toml, setup.cfg and setup.py of Python, package.json of node,
-// Cargo.toml of Rust, a gemspec of Ruby. false when it has none the floor reads
+// projectManifestsRuntime checks pyproject.toml, setup.cfg, setup.py, package.json, Cargo.toml, and gemspec files in dir (recursing into workspace members); returns false if any file is unreadable.
 func projectNames(dir string) ([]string, bool) {
 	var names []string
 	found := false
@@ -822,7 +800,7 @@ func projectNames(dir string) ([]string, bool) {
 			names = append(names, doc.Package.Name)
 		}
 		if workspace := strings.Contains(text, "[workspace]"); workspace && doc.Package.Name == "" {
-			// A workspace installs one of its members, which the floor reads by their manifests
+			// Inspect workspace member manifests when declared.
 			found = false
 		}
 	}
@@ -839,7 +817,7 @@ func projectNames(dir string) ([]string, bool) {
 	return names, whole && found && len(names) > 0
 }
 
-// Names a setup.py or gemspec assigns
+// Matches package name assignments in setup.py or gemspec.
 func assignedNames(text string) []string {
 	var out []string
 	for _, m := range assignedName.FindAllStringSubmatch(text, -1) {
@@ -848,13 +826,10 @@ func assignedNames(text string) []string {
 	return out
 }
 
-// Most bytes of one member of a package file the floor reads its name from
+// Maximum bytes read from a single package archive metadata member.
 const maxMember = 1 << 20
 
-// Names a package file holds its package under, read from its own metadata: the control file of a deb or ipk, the header of an rpm, the
-// .PKGINFO of an Alpine or Arch package, the METADATA of a wheel, the PKG-INFO, package.json, pyproject.toml or Cargo.toml of a source
-// archive, the nuspec of a nupkg, the metadata of a gem, a manifest's text. false when the floor can't read it, for a file too large, too
-// many members, too many bytes to read through or archives nested too deep among them; a file is never opened that is no regular file
+// packageFileRuntime extracts and scans package metadata from deb/ipk, rpm, Alpine/Arch tar, wheel/egg, source tar/zip, nupkg, gem, and manifest files; returns false if oversized or unreadable.
 func packageFileNames(file string) ([]string, bool) {
 	lower := strings.ToLower(filepath.Base(file))
 	has := func(suffixes ...string) bool {
@@ -870,7 +845,7 @@ func packageFileNames(file string) ([]string, bool) {
 	case has(".gem"):
 		return gemNames(file)
 	case has(".json", ".yaml", ".yml", ".rb", ".flatpakref", ".config", ".txt", ".toml", ".lock", ".nuspec", ".xml"):
-		// A manifest or list of text: it holds the package when it names it
+		// Check plain-text manifest or list files directly for runtime package names.
 		text, ok, _ := readText(file)
 		if !ok {
 			return nil, false
@@ -883,7 +858,7 @@ func packageFileNames(file string) ([]string, bool) {
 	return tarNames(file)
 }
 
-// Reader of a compressed stream by the magic bytes it starts with: gzip, xz, zstd or bzip2, the stream as it is otherwise
+// openDecompressed inspects magic bytes to wrap r in gzip, xz, zstd, or bzip2 decompression (or passes through raw streams).
 func decompress(src io.ReaderAt, size int64) (io.Reader, func(), error) {
 	head := make([]byte, 6)
 	n, _ := src.ReadAt(head, 0)
@@ -895,7 +870,7 @@ func decompress(src io.ReaderAt, size int64) (io.Reader, func(), error) {
 		g, err := gzip.NewReader(r)
 		return g, none, err
 	case bytes.HasPrefix(head, []byte{0xfd, '7', 'z', 'X', 'Z', 0}):
-		// xz takes the size of its dictionary from each block's header, so a stream whose blocks ask more than the floor gives is never read
+		// Reject xz streams with block headers requesting a dictionary larger than maxWindow.
 		if !xzBounded(src, size) {
 			return nil, none, errBig
 		}
@@ -914,14 +889,13 @@ func decompress(src io.ReaderAt, size int64) (io.Reader, func(), error) {
 	return r, none, nil
 }
 
-// Most bytes of the window or dictionary a compressed stream of a package file may ask the floor to keep
+// Maximum window or dictionary size permitted when decompressing package archives.
 const maxWindow = 64 << 20
 
-// A compressed stream asks more of the floor than it gives
+// errBigWindow indicates a compressed archive requested a dictionary larger than maxWindow.
 var errBig = errors.New("the stream asks for more memory than the floor gives it")
 
-// Whether every block of a single xz stream asks for a dictionary of at most maxWindow: the stream's index, found from its footer, gives
-// where each block starts, and the LZMA2 filter of each block's header its dictionary. false for anything the floor can't read so
+// safeXZ verifies every block in a single xz stream requests at most maxWindow bytes using the index and LZMA2 header properties.
 func xzBounded(src io.ReaderAt, size int64) bool {
 	if size < 32 {
 		return false
@@ -969,7 +943,7 @@ func xzBounded(src io.ReaderAt, size int64) bool {
 		offset += (int64(unpadded) + 3) &^ 3
 	}
 	if offset != start {
-		// Stream padding or a second stream, which the floor doesn't read
+		// Reject trailing padding or concatenated xz streams.
 		return false
 	}
 	for _, block := range offsets {
@@ -1014,14 +988,12 @@ func xzBounded(src io.ReaderAt, size int64) bool {
 	return true
 }
 
-// Names in the metadata files of a tar stream, compressed or not: .PKGINFO, PKG-INFO, control, package.json, pyproject.toml, Cargo.toml,
-// +COMPACT_MANIFEST and +MANIFEST, the metadata.gz of a gem, and the control.tar of a deb or ipk inside it. false when it is no tar the floor
-// reads, holds none, or holds more members than maxMembers, more bytes than maxArchiveBytes, or a control.tar inside a control.tar
+// tarPackageRuntime inspects metadata members inside a tar archive (within maxMembers, maxArchiveBytes, and nesting limits).
 func tarStreamNames(src io.ReaderAt, size int64) ([]string, bool) {
 	return tarStream(src, size, 0)
 }
 
-// The names of a tar stream, nested this many control archives deep
+// tarPackageRuntimeDepth implements bounded nested control-archive inspection for tar streams.
 func tarStream(src io.ReaderAt, size int64, level int) ([]string, bool) {
 	if level > 1 {
 		return nil, false
@@ -1081,13 +1053,13 @@ func tarStream(src io.ReaderAt, size int64, level int) ([]string, bool) {
 	}
 }
 
-// The bytes of a member of a package file, false when it is larger than maxMember, which the floor never reads part of
+// readMember reads up to maxMember bytes from a reader, returning false if the member exceeds the limit.
 func member(r io.Reader) ([]byte, bool) {
 	data, err := io.ReadAll(io.LimitReader(r, maxMember+1))
 	return data, err == nil && len(data) <= maxMember
 }
 
-// Names a metadata file of a package gives
+// metadataNamesRuntime checks whether a parsed metadata file names any icebath package.
 func metadataNames(base string, data []byte) []string {
 	switch base {
 	case "package.json", "+COMPACT_MANIFEST", "+MANIFEST":
@@ -1117,7 +1089,7 @@ func metadataNames(base string, data []byte) []string {
 	return out
 }
 
-// Names of a tar package file
+// tarFileRuntime checks metadata inside a compressed or uncompressed tar package archive.
 func tarNames(file string) ([]string, bool) {
 	f, info, err := openRegular(file)
 	if err != nil {
@@ -1127,13 +1099,12 @@ func tarNames(file string) ([]string, bool) {
 	return tarStreamNames(f, info.Size())
 }
 
-// Names of a gem: a tar holding metadata.gz
+// gemRuntime inspects metadata.gz inside a Ruby gem tar archive.
 func gemNames(file string) ([]string, bool) {
 	return tarNames(file)
 }
 
-// Names of a zip package file: the METADATA or PKG-INFO of a wheel or egg, the id of a nuspec, the PKG-INFO, package.json, pyproject.toml or
-// Cargo.toml of a zipped source, the Identity of an msix
+// zipPackageRuntime checks metadata manifests inside a zip package (wheel, egg, nupkg, source zip, msix).
 func zipNames(file string) ([]string, bool) {
 	f, info, err := openRegular(file)
 	if err != nil {
@@ -1187,8 +1158,7 @@ func zipNames(file string) ([]string, bool) {
 	return names, found
 }
 
-// Whether a zip archive lists at most maxMembers members, read from its end of central directory record, and its zip64 record when it has
-// one, before any member is read
+// zipWithinLimit reads the EOCD/Zip64 headers to ensure the entry count does not exceed maxMembers before reading entries.
 func zipBounded(f io.ReaderAt, size int64) bool {
 	tail := min(size, 22+65535)
 	end := make([]byte, tail)
@@ -1214,7 +1184,7 @@ func zipBounded(f io.ReaderAt, size int64) bool {
 	return count <= maxMembers
 }
 
-// Names of a deb or ipk: the Package of the control file in its control.tar, an ar archive, or a tar for some ipk
+// debPackageRuntime reads the Package field from control.tar inside a deb/ipk ar or tar archive.
 func debNames(file string) ([]string, bool) {
 	f, info, err := openRegular(file)
 	if err != nil {
@@ -1248,8 +1218,7 @@ func debNames(file string) ([]string, bool) {
 	return nil, false
 }
 
-// Name of an rpm: the NAME tag of its main header, after the lead and the signature header, each header read as far as the file holds it
-// rather than as far as it says
+// rpmPackageRuntime reads the NAME tag from an RPM header after the lead and signature headers.
 func rpmNames(file string) ([]string, bool) {
 	f, _, err := openRegular(file)
 	if err != nil {

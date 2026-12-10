@@ -7,12 +7,12 @@ import (
 
 type held struct{}
 
-// Registers what the dispatcher of the boards holds while icebath is paused: it starts no task of a profile a stop holds
+// registerPause registers the pause hold description for the kanban task dispatcher.
 func registerPause(registry *pause.Registry) {
 	registry.Register(held{})
 }
 
 func (held) Holds(*config.Config) []pause.Hold {
 	return []pause.Hold{{Title: "Task boards", Waiting: -1,
-		Resume: "Ready tasks keep their lanes and start when the stop is lifted, and interrupted attempts are queued again."}}
+		Resume: "Ready tasks keep their lanes and start when the pause is lifted, and interrupted attempts are requeued."}}
 }

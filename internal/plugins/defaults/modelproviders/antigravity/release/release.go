@@ -142,7 +142,7 @@ func (c *cache) latest(ctx context.Context, env httpx.Env, path, manifest string
 				log.Debug().Err(writeErr).Msg("Antigravity's discovered release could not be cached on disk")
 			}
 		} else if ctx.Err() == nil {
-			log.Warn().Err(err).Str("version", previous.Version).Msg("Antigravity's release could not be refreshed; keeping its last known identity")
+			log.Warn().Err(err).Str("version", previous.Version).Msg("Failed to refresh Antigravity release, retaining last known identity")
 		}
 		c.mu.Lock()
 		if err == nil {
@@ -192,7 +192,7 @@ func discover(ctx context.Context, client *http.Client, address string, previous
 		return snapshot{}, err
 	}
 	if !versionPattern.MatchString(manifest.Version) {
-		return snapshot{}, errors.New("Antigravity manifest has no valid version")
+		return snapshot{}, errors.New("Antigravity manifest is missing a valid version")
 	}
 	if older(manifest.Version, previous.Version) {
 		return previous, nil
@@ -219,7 +219,7 @@ func discover(ctx context.Context, client *http.Client, address string, previous
 		}
 		return snapshot{Identity: identity, Artifact: file.URL}, nil
 	}
-	return snapshot{}, errors.New("Antigravity manifest has no official Hub ZIP")
+	return snapshot{}, errors.New("Antigravity manifest is missing an official Hub ZIP")
 }
 
 // Read the language server itself: smaller helper binaries are not necessarily built at the same changelist.
@@ -262,9 +262,9 @@ func archiveChangelist(ctx context.Context, client *http.Client, file manifestFi
 			}
 			tail = append(tail[:0], window[max(0, len(window)-512):]...)
 		}
-		return "", errors.New("Antigravity language server has no recognized build stamp")
+		return "", errors.New("Antigravity language server is missing a recognized build stamp")
 	}
-	return "", errors.New("Antigravity ZIP has no language server")
+	return "", errors.New("Antigravity ZIP is missing the language server binary")
 }
 
 type remoteArchive struct {

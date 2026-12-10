@@ -24,18 +24,17 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// File of the profile's folder that holds the hooks the user allowed
+// AllowlistFile is the profile filename that stores approved shell hooks.
 const AllowlistFile = "shell-hooks-allowlist.json"
 
-// Script suffixes a command's script is found by
+// scripts lists file extensions recognized as hook scripts.
 var scripts = []string{".sh", ".bash", ".zsh", ".fish", ".py", ".pyw", ".rb", ".pl", ".lua", ".js", ".mjs", ".cjs", ".ts"}
 
-// Event and command of a hook, which consent is given to: the command as the settings write it, and where it names variables the digest
-// of what it runs once they are put in, after a zero byte, so a consent holds only while the hook runs what was allowed and the allowlist
-// never keeps what a variable holds
+// pair identifies a hook approval by event and command. When the command references env vars, the expanded command digest follows a null
+// byte so approvals never store expanded secret values.
 type pair struct{ event, command string }
 
-// Command a consent is given to of a hook written so that runs what runs, as a pair holds it
+// consentOf encodes the configured command and optional expanded-command digest for an approval pair.
 func consentOf(written, runs string) string {
 	if written == runs {
 		return written
@@ -43,20 +42,19 @@ func consentOf(written, runs string) string {
 	return written + "\x00" + digest(runs)
 }
 
-// Digest of what a command runs, as an approval of the allowlist keeps it beside the command as written
+// digest returns the SHA-256 hex digest of the expanded command.
 func digest(runs string) string {
 	sum := sha256.Sum256([]byte(runs))
 	return hex.EncodeToString(sum[:])
 }
 
-// The command of the pair as the settings write it
+// written returns the configured command without any trailing digest.
 func (p pair) written() string {
 	command, _, _ := strings.Cut(p.command, "\x00")
 	return command
 }
 
-// approval reads an allowlist approval as a pair: its event, and its command joined with the digest of the script it runs, when the
-// approval has a digest. It returns false for a malformed approval
+// approval parses an allowlist entry into a pair, returning false if malformed.
 func approval(item any) (pair, bool) {
 	entry, _ := item.(map[string]any)
 	event, ok := entry["event"].(string)
@@ -70,12 +68,12 @@ func approval(item any) (pair, bool) {
 	return pair{event, command}, true
 }
 
-// Allowlist of the profile
+// Allowlist returns the path to the active profile shell hook allowlist file.
 func Allowlist(cfg *config.Config) string {
 	return filepath.Join(cfg.ProfileDir(cfg.Profile()), AllowlistFile)
 }
 
-// The allowlist read, and whether it can be trusted: a missing file can and a broken one cannot. Either way its approvals are a list
+// read loads the allowlist JSON from path and reports whether the file is valid (missing files are valid and empty).
 func read(path string) (map[string]any, bool) {
 	empty := map[string]any{"approvals": []any{}}
 	data, err := os.ReadFile(path)
@@ -97,7 +95,7 @@ func read(path string) (map[string]any, bool) {
 	return doc, true
 }
 
-// Pairs the well formed approvals of the allowlist hold, and the approval of each hook: the first of the pair in the allowlist's order
+// approved indexes valid allowlist entries by pair, keeping the first entry for duplicates.
 func approved(doc map[string]any) (map[pair]bool, map[pair]map[string]any) {
 	out, first := map[pair]bool{}, map[pair]map[string]any{}
 	list, _ := doc["approvals"].([]any)
@@ -114,14 +112,13 @@ func approved(doc map[string]any) (map[pair]bool, map[pair]map[string]any) {
 	return out, first
 }
 
-// Whether an approval is of the command as a pair holds it, and of the event when one is given
+// matches reports whether item is an approval for command and optional event.
 func matches(item any, event *string, command string) bool {
 	consent, ok := approval(item)
 	return ok && (event == nil || consent.event == *event) && consent.command == command
 }
 
-// Writes the allowlist whole, readable by the user alone. A write the system refuses is warned about and the approval holds for this
-// process only
+// save writes the allowlist file with mode 0600, logging a warning if the filesystem is read-only.
 func save(path string, doc map[string]any) error {
 	data, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
@@ -131,15 +128,14 @@ func save(path string, doc map[string]any) error {
 	var failure *fs.PathError
 	var link *os.LinkError
 	if errors.As(err, &failure) || errors.As(err, &link) {
-		log.Warn().Msgf("Failed to persist shell hook allowlist to %s: %v. The approval holds for this process only (a server keeps a "+
-			"launch's --accept-hooks until it restarts); other processes skip the hook, and the next run asks again.", path, err)
+		log.Warn().Msgf("Failed to persist shell hook allowlist to %s: %v. The approval applies to this process only (a server retains "+
+			"--accept-hooks until restart); other processes will skip the hook, and the next run will prompt again.", path, err)
 		return nil
 	}
 	return err
 }
 
-// The profile's allowlist as last read, known by its path and its version just before it was read (fsx.Settled), kept only from a settled
-// file. With its pairs and the first approval of each
+// listed caches a parsed allowlist snapshot keyed by file path and fsx.Settled version.
 type listed struct {
 	path     string
 	version  string
@@ -147,12 +143,11 @@ type listed struct {
 	pairs    map[pair]bool
 	entries  map[pair]map[string]any
 	readable bool
-	// Approval of each hook folder, by the folder, the last one given
+	// Latest approval entry for each hook folder, keyed by folder path.
 	folders map[string]map[string]any
 }
 
-// Whether the allowlist file as it stands now is the one read: the same version, the file settled, as one changed a moment ago may change
-// again without its version moving, and an approval taken out must never stand on a read from before
+// current reports whether the cached allowlist matches the current settled file state.
 func (l *listed) current(path, version string, settled bool, err error) bool {
 	switch {
 	case l == nil || l.path != path:
@@ -164,15 +159,13 @@ func (l *listed) current(path, version string, settled bool, err error) bool {
 	}
 }
 
-// Pairs of the profile's allowlist and whether it could be read, the file read again only when it changed, so asking on every stream delta
-// costs one stat
+// allowlist returns the approved hook pairs and whether the allowlist file was readable.
 func (r *Registrant) allowlist(cfg *config.Config) (map[pair]bool, bool) {
 	list := r.list(cfg)
 	return list.pairs, list.readable
 }
 
-// The profile's allowlist as it stands, read again only when it changed: its pairs and the first approval of each, shared by every caller,
-// which changes neither
+// list returns the cached allowlist for the active profile, reloading it only when the file changes.
 func (r *Registrant) list(cfg *config.Config) *listed {
 	path := Allowlist(cfg)
 	version, settled := fsx.Settled(path)
@@ -201,8 +194,7 @@ func (r *Registrant) list(cfg *config.Config) *listed {
 	return fresh
 }
 
-// Changes the allowlist under its lock file, so writes of several processes never lose one another's approvals. The profile's cached
-// allowlist is let go, so a write never hides behind a time of change the file system did not move
+// update mutates the allowlist file under a file lock and invalidates the in-memory cache.
 func (r *Registrant) update(cfg *config.Config, change func(doc map[string]any)) error {
 	path := Allowlist(cfg)
 	defer func() {
@@ -220,8 +212,7 @@ func (r *Registrant) update(cfg *config.Config, change func(doc map[string]any))
 	return save(path, doc)
 }
 
-// Puts the hook of the event written so that runs what runs on the allowlist, in place of any approval of it, with the time of its script
-// now: its command as written, and where that names variables the digest of what it runs
+// record writes or replaces an allowlist approval for event and written, storing the expanded command digest and current script metadata.
 func (r *Registrant) record(cfg *config.Config, event, written, runs string) error {
 	entry := map[string]any{"event": event, "command": written, "approved_at": stamp(time.Now()), "script_mtime_at_approval": nil}
 	if runs != written {
@@ -246,7 +237,7 @@ func (r *Registrant) record(cfg *config.Config, event, written, runs string) err
 	})
 }
 
-// Takes every approval of the command as the settings write it off the allowlist, whatever it ran, how many went
+// Revoke removes all allowlist approvals matching the configured command string and returns the count removed.
 func (r *Registrant) Revoke(cfg *config.Config, command string) (int, error) {
 	removed := 0
 	err := r.update(cfg, func(doc map[string]any) {
@@ -263,9 +254,7 @@ func (r *Registrant) Revoke(cfg *config.Config, command string) (int, error) {
 	return removed, err
 }
 
-// Moves the consent given to the hooks of the event from of the commands, as pairs hold them, to the event to, where those hooks went: each
-// approval kept as it was given, its time and the time its script had then, in place of any approval of the same command there. And the
-// approvals a launch or Run without asking gave in this process alone
+// moveConsent updates in-memory and allowlist approvals for commands moved from event from to event to.
 func (r *Registrant) moveConsent(cfg *config.Config, from, to string, commands []string) error {
 	if len(commands) == 0 {
 		return nil
@@ -301,7 +290,7 @@ func (r *Registrant) moveConsent(cfg *config.Config, from, to string, commands [
 	})
 }
 
-// Instant in UTC as the allowlist writes it, its microseconds only when it has some
+// stamp formats t in UTC RFC3339 with optional microseconds.
 func stamp(t time.Time) string {
 	t = t.UTC()
 	out := t.Format("2006-01-02T15:04:05")
@@ -311,7 +300,7 @@ func stamp(t time.Time) string {
 	return out + "Z"
 }
 
-// Script a command runs: its first word with a script's suffix, otherwise its first word that looks like a path, otherwise its first word
+// script extracts the primary script path or command token from command.
 func script(command string) string {
 	words, err := strs.Shell(command)
 	if err != nil {
@@ -336,7 +325,7 @@ func script(command string) string {
 	return words[0]
 }
 
-// Time the command's script was last changed as the allowlist writes it, false when the script is missing
+// Mtime returns the formatted modification time of the command script, or false if missing.
 func Mtime(command string) (string, bool) {
 	path := script(command)
 	if path == "" {
@@ -349,8 +338,7 @@ func Mtime(command string) (string, bool) {
 	return stamp(info.ModTime()), true
 }
 
-// Digest of the bytes of the command's script, which tells any change of it since it was allowed whatever its time says. Empty when the
-// script is missing or can't be read
+// ScriptDigest returns the SHA-256 hex digest of the command script file, or "" if unreadable.
 func ScriptDigest(command string) string {
 	path := script(command)
 	if path == "" {
@@ -363,7 +351,7 @@ func ScriptDigest(command string) string {
 	return sum
 }
 
-// File of the script the command runs, as Mtime and Runnable find it, its ~ written out. Empty when it names no file that is there
+// Script returns the expanded path to the command script file if it exists, or "".
 func Script(command string) string {
 	path := fsx.ExpandHome(script(command))
 	if path == "" || !fsx.IsFile(path) {
@@ -372,7 +360,7 @@ func Script(command string) string {
 	return path
 }
 
-// Whether the command can run as it is set: a script it runs directly must be executable, one an interpreter runs readable
+// Runnable reports whether the command target file exists and has the required execute or read permissions.
 func Runnable(command string) bool {
 	path := script(command)
 	expanded := fsx.ExpandHome(path)

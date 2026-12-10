@@ -13,10 +13,10 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/room"
 )
 
-// What starts the name the preparation of a stalled room is tried again by, before the newest seq of its log as it was shown
+// preparation is the synthetic task prefix used to retry stalled room preparation.
 const preparation = "prepare:"
 
-// A refusal of the runtime in words of its own, which errors.Is tells as the refusal of the rooms it is a kind of
+// refusal wraps a room.Refusal category with a specific error message.
 type refusal struct {
 	kind *room.Refusal
 	text string
@@ -24,19 +24,16 @@ type refusal struct {
 
 func (r *refusal) Error() string { return r.text }
 
-// Whether the target is the refusal of the rooms this one is a kind of, or what that is a kind of
+// Is reports whether target matches the underlying room refusal category.
 func (r *refusal) Is(target error) bool { return errors.Is(r.kind, target) }
 
-// A refusal of the kind in the words given
+// refuse constructs a formatted refusal error under kind.
 func refuse(kind *room.Refusal, format string, args ...any) error {
 	return &refusal{kind: kind, text: fmt.Sprintf(format, args...)}
 }
 
-// Stops the work of the room under the id of the stop: the stop is written to the log, which ends every discussion started before
-// it. Every reply that waits or was put off is cancelled, the run of one put off asked to stop wherever it may still go on. And every one
-// that runs or was lost is noted as being stopped and its run asked to stop wherever it goes on, the worker of the room cancelling it
-// once the run ended. The event of the stop, how many replies it reached, and whether the stop was written under that id before. Safe
-// from an icebath that does not run the replies of the room
+// Halt stops all active and pending work in the room under cancel, ending active discussions and interrupting running tasks.
+// Returns the stop event, count of affected replies, and whether cancel was replayed.
 func (r *Runtime) Halt(ctx context.Context, binding room.Binding, cancel string) (room.Event, int, bool, error) {
 	event, replayed, err := r.store.Stop(ctx, binding, cancel)
 	if err != nil {
@@ -63,8 +60,7 @@ func (r *Runtime) Halt(ctx context.Context, binding room.Binding, cancel string)
 	return event, reached, replayed, nil
 }
 
-// Stops one reply under the id of the stop as it stands, read again when it changed first, a few times. false for one that was over
-// before the stop reached it
+// stop transitions a single task to cancelled or stopping and interrupts any running execution, returning false if already finished.
 func (r *Runtime) stop(ctx context.Context, found room.Room, identity room.Identity, cancel string) (bool, error) {
 	var err error
 	for range stopTries {
@@ -79,8 +75,7 @@ func (r *Runtime) stop(ctx context.Context, found room.Room, identity room.Ident
 		case room.Queued:
 			_, err = r.store.Cancel(ctx, identity, cancel, task.Cancels)
 		case room.Deferred:
-			// A try put off while its run could not be looked at or did not stop may still go on where it ran, so that run is asked to
-			// stop as the try is cancelled
+			// A deferred task may still have a live run if a prior stop did not complete.
 			if _, err = r.store.Cancel(ctx, identity, cancel, task.Cancels); err == nil {
 				r.interrupt(found, task, stopWhy)
 			}
@@ -89,7 +84,7 @@ func (r *Runtime) stop(ctx context.Context, found room.Room, identity room.Ident
 				r.interrupt(found, task, stopWhy)
 			}
 		case room.Stopping:
-			// A stop asked before is the one the reply is stopped under, and its run is asked again
+			// Re-interrupt an already-stopping task without rewriting its cancel ID.
 			r.interrupt(found, task, stopWhy)
 			return true, nil
 		default:
@@ -105,8 +100,7 @@ func (r *Runtime) stop(ctx context.Context, found room.Room, identity room.Ident
 	return false, err
 }
 
-// Asks the run of the try the task is at to stop, saying why, wherever it goes on: at once in this icebath, within a few seconds in
-// another
+// interrupt cancels a local or remote run for the given task attempt.
 func (r *Runtime) interrupt(found room.Room, task room.Task, why string) {
 	member, seated := found.Member(task.Work.Member)
 	switch {
@@ -118,7 +112,7 @@ func (r *Runtime) interrupt(found room.Room, task room.Task, why string) {
 	}
 }
 
-// The task of the id in the room, however it stands. ErrNoTask when the room has none
+// pending looks up a task by ID in the room, returning room.ErrNoTask if absent.
 func (r *Runtime) pending(ctx context.Context, binding room.Binding, id string) (room.Task, error) {
 	tasks, err := r.store.Tasks(ctx, binding.Room)
 	if err != nil {
@@ -132,7 +126,7 @@ func (r *Runtime) pending(ctx context.Context, binding room.Binding, id string) 
 	return room.Task{}, room.ErrNoTask
 }
 
-// The tries and the stops a change of the task is fenced on: those given, those the task stands at when none is given
+// fence returns the supplied generation and cancels, or the task's current values if both are zero.
 func fence(task room.Task, generation, cancels int64) (int64, int64) {
 	if generation == 0 && cancels == 0 {
 		return task.Generation, task.Cancels
@@ -140,21 +134,18 @@ func fence(task room.Task, generation, cancels int64) (int64, int64) {
 	return generation, cancels
 }
 
-// Has a reply that was put off tried again, back in the queue, fenced on the try and the stops given, as it stands for 0 and 0; or,
-// for prepare: and a seq, has the preparation of a stalled room tried again now, the room stalled at once when it fails again, and
-// gives no task. Safe from an icebath that does not run the replies of the room
+// Retry requeues a deferred reply task or retries stalled room preparation (when task is "prepare:<seq>").
 func (r *Runtime) Retry(ctx context.Context, binding room.Binding, task string, generation, cancels int64) (*room.Task, error) {
 	if seq, named := strings.CutPrefix(task, preparation); named {
 		if _, err := strconv.ParseUint(seq, 10, 63); err != nil {
-			return nil, refuse(room.ErrInvalid, "%s is not a room preparation. Retry it as prepare: followed by the latest event in "+
-				"the log, such as prepare:12.", task)
+			return nil, refuse(room.ErrInvalid, "%s is not a valid preparation target. Use prepare:<latest_seq>, e.g. prepare:12.", task)
 		}
 		stall, err := r.store.Stalled(ctx, binding.Room)
 		if err != nil {
 			return nil, err
 		}
 		if !stall.Stalled {
-			return nil, refuse(room.ErrTransition, "The room is not stalled, so there is nothing to try again.")
+			return nil, refuse(room.ErrTransition, "The room is not stalled, so there is nothing to retry.")
 		}
 		return nil, r.Prepare(ctx, binding, true)
 	}
@@ -169,13 +160,11 @@ func (r *Runtime) Retry(ctx context.Context, binding room.Binding, task string, 
 	member, _ := found.Member(current.Work.Member)
 	switch {
 	case current.Status == room.Indeterminate:
-		return nil, refuse(room.ErrTransition, "It is not known yet whether that reply ended, so it can't be tried again. Wait for it "+
-			"to be found, or discard it.")
+		return nil, refuse(room.ErrTransition, "It is not known yet whether that reply finished, so it cannot be retried. Wait for recovery or discard it.")
 	case current.Status != room.Deferred:
-		return nil, refuse(room.ErrTransition, "That reply is %s, so there is nothing to try again.", current.Status)
+		return nil, refuse(room.ErrTransition, "That reply is %s and cannot be retried.", current.Status)
 	case current.Generation > 0 && r.live(member.Profile, room.Origin(current.Identity, current.Generation)):
-		return nil, refuse(room.ErrTransition, "The member is still on its deferred try. Stop the room's work, or wait "+
-			"for it to end, then try again.")
+		return nil, refuse(room.ErrTransition, "The member is still running its deferred attempt. Stop room work or wait for it to finish, then retry.")
 	}
 	generation, cancels = fence(current, generation, cancels)
 	retried, err := r.store.RequeueDeferred(ctx, current.Identity, binding, generation, cancels)
@@ -185,9 +174,7 @@ func (r *Runtime) Retry(ctx context.Context, binding room.Binding, task string, 
 	return &retried, nil
 }
 
-// Lets go of a reply so the discussion goes on without it: one that was put off or lost is cancelled, its run asked to stop wherever it
-// may still go on. Fenced on the try and the stops given, as the reply stands for 0 and 0; the reply
-// as it stands after, which letting it go again gives too. Safe from an icebath that does not run the replies of the room
+// Discard cancels a deferred or indeterminate reply so the discussion can continue without it.
 func (r *Runtime) Discard(ctx context.Context, binding room.Binding, task string, generation, cancels int64) (room.Task, error) {
 	found, err := r.store.Room(ctx, binding.Room, false)
 	if err != nil {
@@ -202,12 +189,12 @@ func (r *Runtime) Discard(ctx context.Context, binding room.Binding, task string
 	if asked != 0 && asked != current.Generation {
 		return room.Task{}, room.ErrStaleTask
 	}
-	// The stop a reply is let go under names its try, so letting the same try go again finds it gone under the same stop
+	// Include the generation in the cancel ID so repeated discards on the same attempt remain idempotent.
 	cancel := "discard:" + strconv.FormatInt(current.Generation, 10)
 	var discarded room.Task
 	switch current.Status {
 	case room.Deferred:
-		// A try put off while its run could not be looked at or did not stop may still go on where it ran, so that run is asked to stop
+		// A deferred attempt may still have a live run; interrupt it when discarding.
 		r.interrupt(found, current, goneWhy)
 		discarded, err = r.store.Cancel(ctx, current.Identity, cancel, cancels)
 	case room.Indeterminate:
@@ -215,18 +202,18 @@ func (r *Runtime) Discard(ctx context.Context, binding room.Binding, task string
 		discarded, err = r.store.ResolveCancel(ctx, current.Identity, binding, generation, cancels, cancel)
 	case room.Cancelled:
 		if current.Cancel != cancel {
-			return room.Task{}, refuse(room.ErrTransition, "That reply was already stopped, so there is nothing to discard.")
+			return room.Task{}, refuse(room.ErrTransition, "That reply was already stopped and cannot be discarded.")
 		}
 		return current, nil
 	default:
-		return room.Task{}, refuse(room.ErrTransition, "That reply is %s, so it can't be discarded. Stop the room's work to stop it.",
+		return room.Task{}, refuse(room.ErrTransition, "That reply is %s and cannot be discarded. Stop room work to cancel it.",
 			current.Status)
 	}
 	if err != nil {
 		return room.Task{}, err
 	}
 	if err := files.Clear(r.config, current); err != nil {
-		log.Warn().Str("room", found.ID).Str("task", current.Task).Err(err).Msg("A discarded reply's input files were not cleaned up")
+		log.Warn().Str("room", found.ID).Str("task", current.Task).Err(err).Msg("Failed to remove input files for discarded reply")
 	}
 	return discarded, nil
 }

@@ -23,30 +23,24 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// lineCap caps the bytes of one backup line. A session holds at most sessions.ImportMaxSessionBytes without its timings, and the timings
-// of the most messages a session holds stay far below the rest of this cap, so a longer line is no session of a backup and is never read
-// into memory whole
+// lineCap caps the byte length of a single JSONL backup line.
 const lineCap = sessions.ImportMaxTotalBytes
 
-// byteOrderMark is the UTF-8 byte order mark, which an editor may put before the first line of a text file
+// byteOrderMark is the optional UTF-8 BOM prefix on text files.
 var byteOrderMark = []byte{0xEF, 0xBB, 0xBF}
 
-// Roles of messages by the name exports give them
+// roleOf maps export role strings to proto Role enums.
 var roleOf = map[string]sessionsv1.Role{"user": sessionsv1.Role_ROLE_USER, "assistant": sessionsv1.Role_ROLE_ASSISTANT, "tool": sessionsv1.Role_ROLE_TOOL,
 	"system": sessionsv1.Role_ROLE_SYSTEM}
 
-// Backup is a JSONL backup read through once: where the line of each session that can be restored is, and the problem of each line that
-// can't. A restore reads it in two passes, so the file is never in memory whole: ReadBackup checks every line, and Batches reads the lines
-// again in the order they are imported
+// Backup indexes a JSONL backup in two streaming passes so the file is never loaded into memory at once.
 type Backup struct {
 	source io.ReaderAt
 	lines  []backupLine
-	// Problems lists each line that can't be restored as it is, in file order. A restore writes nothing while it holds any
+	// Problems lists lines that failed validation in file order; restore aborts if non-empty.
 	Problems []LineProblem
 }
 
-// backupLine is where a session line of a backup is and what places it: its session id, the id of the session it came from and how it
-// came from it
 type backupLine struct {
 	offset               int64
 	length               int
@@ -54,15 +48,14 @@ type backupLine struct {
 	id, parent, relation string
 }
 
-// LineProblem is a backup line that can't be restored as it is. Line counts from one, Session is the line's session id, empty when the
-// line names none, and Error is the sentence for what is wrong
+// LineProblem describes a validation error on a 1-based line in a backup file.
 type LineProblem struct {
 	Line    int
 	Session string
 	Error   string
 }
 
-// String returns the problem as the line a restore shows for it.
+// String formats the line problem for display.
 func (p LineProblem) String() string {
 	if p.Session != "" {
 		return fmt.Sprintf("Line %d, session %s: %s", p.Line, p.Session, p.Error)
@@ -70,10 +63,8 @@ func (p LineProblem) String() string {
 	return fmt.Sprintf("Line %d: %s", p.Line, p.Error)
 }
 
-// ReadBackup reads a JSONL backup of size bytes from source and checks every line as an import payload entry: each run of at most
-// sessions.ImportMaxSessions sessions is one payload, with its own totals and ids, as sessions.ImportCheck counts them. A blank line is
-// skipped. A line that is no JSON, a line longer than any session line, an entry the payload checks refuse and an entry with a value the
-// store can't keep each give a problem of their own, so the problems name every line to fix. The error is for a source that can't be read
+// ReadBackup streams a JSONL backup of size bytes from source, validating lines in batches of sessions.ImportMaxSessions.
+// Blank lines are skipped; invalid JSON, oversized lines, and import-rule failures are recorded in Problems.
 func ReadBackup(source io.ReaderAt, size int64) (*Backup, error) {
 	b := &Backup{source: source}
 	reader := bufio.NewReaderSize(io.NewSectionReader(source, 0, size), 64<<10)
@@ -94,19 +85,19 @@ func ReadBackup(source io.ReaderAt, size int64) (*Backup, error) {
 		if fits && len(text) == 0 {
 			continue
 		}
-		// Every line that holds something is one entry of its payload, so the payloads of a file are the same whatever its lines hold
+		// Group every non-empty line into fixed-size import batches for validation.
 		if held%sessions.ImportMaxSessions == 0 {
 			check = sessions.ImportCheck{}
 		}
 		held++
 		if !fits {
-			b.Problems = append(b.Problems, LineProblem{Line: number, Error: fmt.Sprintf("The line is longer than %s, more than a session "+
-				"line of a backup holds.", strs.Bytes(lineCap))})
+			b.Problems = append(b.Problems, LineProblem{Line: number, Error: fmt.Sprintf("Line exceeds the %s maximum size for a backup record.",
+				strs.Bytes(lineCap))})
 			continue
 		}
 		decoded, err := jsonx.DecodeLoose(text)
 		if err != nil {
-			b.Problems = append(b.Problems, LineProblem{Line: number, Error: "The line can't be read as JSON. " + strs.Sentence(err.Error())})
+			b.Problems = append(b.Problems, LineProblem{Line: number, Error: "Invalid JSON. " + strs.Sentence(err.Error())})
 			continue
 		}
 		item, problem := check.Check(decoded)
@@ -127,9 +118,8 @@ func ReadBackup(source io.ReaderAt, size int64) (*Backup, error) {
 	return b, nil
 }
 
-// readLine reads one line through its line feed. It returns the line without the feed, the bytes the line took in the file with the feed,
-// and false with no line for a line longer than lineCap, which it reads past without keeping it. io.EOF comes back only when nothing was
-// left to read
+// readLine reads one newline-delimited line, returning it without '\n', the total byte count consumed,
+// and false if the line exceeded lineCap (discarding its bytes). Returns io.EOF only when at EOF with 0 bytes read.
 func readLine(r *bufio.Reader) ([]byte, int64, bool, error) {
 	var line []byte
 	var taken int64
@@ -155,15 +145,13 @@ func readLine(r *bufio.Reader) ([]byte, int64, bool, error) {
 	}
 }
 
-// Sessions returns how many sessions the backup holds that can be restored.
+// Sessions returns the number of valid restorable sessions in the backup.
 func (b *Backup) Sessions() int {
 	return len(b.lines)
 }
 
-// Batches reads the sessions of the backup again and hands them to each, at least size at a time where the backup has that many left,
-// as transcripts the store imports. A session comes after the session it continues or came from, so the store finds the parent of each
-// session it imports, and the sessions of one compression chain go in one batch, so the store never sees a chain end without the
-// continuation that follows it. Batches stops at the first error each returns, and at a line that changed since ReadBackup checked it
+// Batches streams validated transcripts in topological dependency order, keeping each compaction chain
+// in a single batch of at least size (when available). Stops on callback error or file modification.
 func (b *Backup) Batches(size int, each func([]*sessionsv1.Transcript) error) error {
 	order, group := b.order()
 	var batch []*sessionsv1.Transcript
@@ -171,7 +159,7 @@ func (b *Backup) Batches(size int, each func([]*sessionsv1.Transcript) error) er
 		line := b.lines[i]
 		raw := make([]byte, line.length)
 		if n, err := b.source.ReadAt(raw, line.offset); n < line.length {
-			return fmt.Errorf("Line %d of the backup could not be read again, so the restore stopped there. %s", line.number,
+			return fmt.Errorf("Failed to re-read line %d of the backup; restore stopped. %s", line.number,
 				strs.Sentence(cmp.Or(err, io.ErrUnexpectedEOF).Error()))
 		}
 		decoded, err := jsonx.DecodeLoose(bytes.TrimSpace(bytes.TrimPrefix(raw, byteOrderMark)))
@@ -182,7 +170,7 @@ func (b *Backup) Batches(size int, each func([]*sessionsv1.Transcript) error) er
 			item, problem = check.Check(decoded)
 		}
 		if err != nil || problem != nil || unstorable(item) != "" {
-			return fmt.Errorf("Line %d of the backup changed while it was restored, so the restore stopped there.", line.number)
+			return fmt.Errorf("Line %d of the backup changed during restore; restore stopped.", line.number)
 		}
 		batch = append(batch, TranscriptOf(item))
 		if len(batch) < size || at+1 < len(order) && group[order[at+1]] == group[i] {
@@ -199,10 +187,7 @@ func (b *Backup) Batches(size int, each func([]*sessionsv1.Transcript) error) er
 	return each(batch)
 }
 
-// order returns the lines in the order a restore imports them, and the group of each line: the line of the session that starts its
-// compression chain. A line comes after the line of the session it came from, and the lines of one group come together in that order. A
-// loop of parents keeps the order the lines come in. Where several lines hold one session id, the first of them is the one sessions find
-// as their parent
+// order returns line indices sorted so parents precede children and compaction chains stay grouped together.
 func (b *Backup) order() ([]int, []int) {
 	first := map[string]int{}
 	for i, line := range b.lines {
@@ -261,11 +246,8 @@ func (b *Backup) order() ([]int, []int) {
 	return out, group
 }
 
-// TranscriptOf returns the transcript of an import entry that passed the checks. The values the checks leave open are read as upstream's
-// import writes them: an integer column takes 0 for a value int() can't read inside the signed 64-bit range, a cost takes 0 for a value
-// float() can't read as a finite number, a flag is on for a value int() reads as anything but 0, and a time is kept only inside the trust
-// window. A billed cost the line holds as null stays missing, and a project id given as empty text is a session the user took out of every
-// project. A lenient read keeps the rest of a line where one value has the wrong shape, as the store reads its own columns
+// TranscriptOf converts a validated import entry into a Transcript proto, coercing numeric,
+// boolean, cost, and timestamp fields leniently to match store import behavior.
 func TranscriptOf(item sessions.ImportItem) *sessionsv1.Transcript {
 	o := item.Session
 	id := textOf(o, "id")
@@ -299,9 +281,8 @@ func TranscriptOf(item sessions.ImportItem) *sessionsv1.Transcript {
 	return &sessionsv1.Transcript{Session: session, SystemPrompt: textOf(o, "system_prompt"), Tools: tools, Messages: messages}
 }
 
-// endOf returns when the session ended: its ended_at when the store trusts it, nil when it has none or none float() reads as a finite
-// number, and for a finite end outside the trust window the latest time the session shows, its start or a message, else now, so a session
-// that ended still reads as ended
+// endOf returns the session end timestamp if trusted, or falls back to the latest session/message timestamp
+// (or now) so an ended session remains marked as ended.
 func endOf(o *jsonx.Object, started *timestamppb.Timestamp, messages []*sessionsv1.Message) *timestamppb.Timestamp {
 	value := o.Value("ended_at")
 	if value == nil {
@@ -326,7 +307,7 @@ func endOf(o *jsonx.Object, started *timestamppb.Timestamp, messages []*sessions
 	return latest
 }
 
-// usageOf returns the tokens and costs the object holds under the column names a backup writes them with
+// usageOf parses token and cost fields from a backup object.
 func usageOf(o *jsonx.Object) *sessionsv1.Usage {
 	return &sessionsv1.Usage{Input: whole(o, "input_tokens"), Output: whole(o, "output_tokens"), CacheRead: whole(o, "cache_read_tokens"),
 		CacheWrite: whole(o, "cache_write_tokens"), Reasoning: whole(o, "reasoning_tokens"), ApiCalls: whole(o, "api_call_count"),
@@ -334,7 +315,7 @@ func usageOf(o *jsonx.Object) *sessionsv1.Usage {
 		CostSource: textOf(o, "cost_source"), PricingVersion: textOf(o, "pricing_version"), Tier: textOf(o, "tier"), Mode: textOf(o, "billing_mode")}
 }
 
-// messageOf returns the message at index of the session's normalized messages
+// messageOf parses a single message object from a normalized import entry.
 func messageOf(o *jsonx.Object, session string, index int) *sessionsv1.Message {
 	role, _ := o.Value("role").(string)
 	m := &sessionsv1.Message{Id: whole(o, "id"), Role: roleOf[role], ToolCallId: textOf(o, "tool_call_id"), ToolName: textOf(o, "tool_name"),
@@ -345,7 +326,7 @@ func messageOf(o *jsonx.Object, session string, index int) *sessionsv1.Message {
 		ModelOnly: flag(o, "model_only", false), Summary: flag(o, "_compressed_summary", false), Shown: textOf(o, "shown"),
 		ToolCallUid: keptText(o.Value("tool_call_uid")), Observed: flag(o, "observed", false), Once: textOf(o, "once_key"),
 		Admission: textOf(o, "admission"), EffectDisposition: textOf(o, "effect_disposition")}
-	// A row a backup kept out of the model context stays out: folded by a compaction when it says so, taken back otherwise
+	// Inactive messages are either compacted or removed by rewind.
 	if !flag(o, "active", true) {
 		m.Compacted = flag(o, "compacted", false)
 		m.Removed = !m.Compacted
@@ -358,9 +339,7 @@ func messageOf(o *jsonx.Object, session string, index int) *sessionsv1.Message {
 		}
 		m.ToolCalls = append(m.ToolCalls, call)
 	}
-	// The fields the display metadata keeps are read as the store reads them back: the typed text of a withheld message and the category
-	// are text, the reasoning tokens a whole number above 0, the excerpt mark true, and a list gives its texts (upstream withheld_prompt_text,
-	// stamped_reasoning_tokens, is_unread_excerpt, lift_data_use)
+	// Parse display_metadata fields matching the store's column decoding rules.
 	if held := objectOf(o.Value("display_metadata")); held != nil {
 		if refused := objectOf(held.Value("content_refused")); refused != nil {
 			m.Refused = textOf(refused, "notice")
@@ -380,8 +359,7 @@ func messageOf(o *jsonx.Object, session string, index int) *sessionsv1.Message {
 			}
 		}
 	}
-	// A data use beside the display metadata goes into it over the one it holds, while the display metadata is an object or null (upstream
-	// _message_row_params)
+	// Top-level data_use overrides display_metadata.data_use when display_metadata is an object or nil.
 	switch o.Value("display_metadata").(type) {
 	case nil, *jsonx.Object:
 		if use := listTexts(o.Value("data_use")); len(use) > 0 {
@@ -428,9 +406,7 @@ func messageOf(o *jsonx.Object, session string, index int) *sessionsv1.Message {
 	return m
 }
 
-// contentOf returns the text and the media of a message content. Text is the text. A list of parts, the shape model APIs send, gives the
-// text of its text parts on lines of their own and the media of its inline images, and every other part as its JSON. Any other value is
-// its JSON
+// contentOf extracts text and inline data-URL images from a string or multipart content array.
 func contentOf(content any) (string, []*sessionsv1.Media) {
 	switch v := content.(type) {
 	case nil:
@@ -465,8 +441,7 @@ func contentOf(content any) (string, []*sessionsv1.Media) {
 	return jsonText(content), nil
 }
 
-// inlineImage returns the image a part's image_url holds inline, as a data URL given as text or as the url of an object, and false for an
-// image the part only links to
+// inlineImage decodes an inline base64 data URL from an image_url string or {url: ...} object.
 func inlineImage(value any) (*sessionsv1.Media, bool) {
 	address, ok := value.(string)
 	if object := objectOf(value); object != nil {
@@ -487,8 +462,7 @@ func inlineImage(value any) (*sessionsv1.Media, bool) {
 	return &sessionsv1.Media{MimeType: mime, Data: data}, true
 }
 
-// jsonText returns a value as compact JSON, the way json.dumps writes it with the non-ASCII text kept, and empty text for a value it can't
-// write
+// jsonText marshals value as compact JSON preserving non-ASCII characters, returning "" on error.
 func jsonText(value any) string {
 	data, err := jsonx.Dumps(value, jsonx.Style{Compact: true, Unicode: true})
 	if err != nil {
@@ -497,9 +471,7 @@ func jsonText(value any) string {
 	return string(data)
 }
 
-// toolCalls returns the tool calls a value names: a JSON list of calls, or the JSON text of one, as an import payload carries it. Each call
-// is an object, or null for an empty call, with an id, and a function with a name and arguments, each text or null. A value of another
-// shape, a call of another shape and a text that holds no such list name no calls, so the message is restored without them
+// toolCalls parses a tool_calls array (or JSON string encoding one), returning nil if malformed.
 func toolCalls(value any) []*sessionsv1.ToolCall {
 	items, ok := listOrText(value)
 	if !ok {
@@ -535,8 +507,7 @@ func toolCalls(value any) []*sessionsv1.ToolCall {
 	return calls
 }
 
-// entries returns the entries of a JSON list, or of the JSON text of one, as text: an entry that is no text is empty text at its place.
-// Nil for a value of another shape and for a text that holds no list
+// entries parses a JSON string array (or JSON-encoded array string), substituting "" for non-string items.
 func entries(value any) []string {
 	items, ok := listOrText(value)
 	if !ok {
@@ -549,7 +520,7 @@ func entries(value any) []string {
 	return out
 }
 
-// listOrText returns the items of a list, or of the list the JSON text of a string holds, and false for any other value
+// listOrText decodes a JSON array or a JSON string containing an array.
 func listOrText(value any) ([]any, bool) {
 	if text, ok := value.(string); ok {
 		decoded, err := jsonx.DecodeLoose([]byte(text))
@@ -562,7 +533,7 @@ func listOrText(value any) ([]any, bool) {
 	return items, ok
 }
 
-// listTexts returns the texts of a list in order, nil for any other value
+// listTexts extracts string elements from a slice in order.
 func listTexts(value any) []string {
 	var out []string
 	for _, item := range listOf(value) {
@@ -573,13 +544,13 @@ func listTexts(value any) []string {
 	return out
 }
 
-// listOf returns the items of a list, nil for any other value
+// listOf returns value as []any, or nil otherwise.
 func listOf(value any) []any {
 	items, _ := value.([]any)
 	return items
 }
 
-// objectOf returns an object, or the object the JSON text of a string holds, and nil for any other value
+// objectOf decodes a *jsonx.Object or a JSON string encoding one.
 func objectOf(value any) *jsonx.Object {
 	if text, ok := value.(string); ok {
 		decoded, err := jsonx.DecodeLoose([]byte(text))
@@ -592,7 +563,7 @@ func objectOf(value any) *jsonx.Object {
 	return object
 }
 
-// bytesOf returns the bytes base64 text holds, as encoding/json writes bytes, and false for any other value
+// bytesOf decodes a base64-encoded string into bytes.
 func bytesOf(value any) ([]byte, bool) {
 	text, ok := value.(string)
 	if !ok {
@@ -602,15 +573,13 @@ func bytesOf(value any) ([]byte, bool) {
 	return data, err == nil
 }
 
-// keptText returns a uid of a message, its message_uid or its tool_call_uid: the text, and no uid for a value that is no text, so the store
-// gives the message a uid of its own and the result pairs with the call that names its id
+// keptText returns value as a string, or "" if it is not a string so the store assigns a fresh UID.
 func keptText(value any) string {
 	text, _ := value.(string)
 	return text
 }
 
-// textOf returns the text under the key: text as it is, a whole number as its digits, the form a column of text keeps an id given as a
-// number in, and empty text for any other value
+// textOf extracts a string or integer ID as text, returning "" for other types.
 func textOf(o *jsonx.Object, key string) string {
 	switch v := o.Value(key).(type) {
 	case string:
@@ -623,8 +592,7 @@ func textOf(o *jsonx.Object, key string) string {
 	return ""
 }
 
-// whole returns an integer column as upstream's _import_int_or_bounded reads it: a value that int() reads inside the signed 64-bit range,
-// and 0 for none, for a value int() can't read, and for one outside that range
+// whole parses an integer field within the signed 64-bit range, returning 0 if missing, invalid, or out of range.
 func whole(o *jsonx.Object, key string) int64 {
 	value := o.Value(key)
 	if value == nil {
@@ -637,8 +605,7 @@ func whole(o *jsonx.Object, key string) int64 {
 	return n.Int64()
 }
 
-// cost returns a float column as upstream's _import_float_or_finite reads it: a value that float() reads as a finite number, and 0, which
-// the store keeps as no cost, for none, for a value float() can't read and for one that is no finite number
+// cost parses a finite float field, returning 0 if missing or non-finite.
 func cost(o *jsonx.Object, key string) float64 {
 	value := o.Value(key)
 	if value == nil {
@@ -651,8 +618,7 @@ func cost(o *jsonx.Object, key string) float64 {
 	return f
 }
 
-// billed reports whether a backup line holds a billed cost under the key: a value float() reads as a finite number, where upstream's
-// _import_float_or_finite keeps a cost and stores none for every other value
+// billed reports whether key contains a finite float value representing an explicit billed cost.
 func billed(o *jsonx.Object, key string) bool {
 	value := o.Value(key)
 	if value == nil {
@@ -662,8 +628,7 @@ func billed(o *jsonx.Object, key string) bool {
 	return err == nil && !math.IsNaN(f) && !math.IsInf(f, 0)
 }
 
-// flag returns a flag as upstream's import reads one: on for a value that int() reads as anything but 0, and fallback for none and for a
-// value int() can't read
+// flag parses a boolean integer flag, returning fallback if missing or unparseable.
 func flag(o *jsonx.Object, key string, fallback bool) bool {
 	value := o.Value(key)
 	if value == nil {
@@ -676,8 +641,7 @@ func flag(o *jsonx.Object, key string, fallback bool) bool {
 	return n.Sign() != 0
 }
 
-// instant returns the time under the key when sessions.StoredInstant trusts it, and nil otherwise. The field and the session name an
-// untrusted value in the warning StoredInstant logs
+// instant parses a timestamp within the import trust window, logging warnings with session and field context.
 func instant(o *jsonx.Object, key, session, field string) *timestamppb.Timestamp {
 	value := o.Value(key)
 	if value == nil {
@@ -690,13 +654,13 @@ func instant(o *jsonx.Object, key, session, field string) *timestamppb.Timestamp
 	return timestamppb.New(unix(at))
 }
 
-// unix returns the time of a count of Unix seconds, to the nearest nanosecond
+// unix converts fractional Unix seconds to time.Time rounded to the nearest nanosecond.
 func unix(seconds float64) time.Time {
 	whole, fraction := math.Modf(seconds)
 	return time.Unix(int64(whole), int64(math.Round(fraction*1e9)))
 }
 
-// uidList returns the uids of a list in their order, each once and none empty, so a merged message stands for each message it absorbed once
+// uidList deduplicates UIDs while preserving order and dropping empty strings.
 func uidList(uids []string) []string {
 	var out []string
 	for _, uid := range uids {

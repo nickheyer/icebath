@@ -5,7 +5,7 @@ import (
 	terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
 )
 
-// Names of the runtimes as people know them, the runtime's own name for one not here
+// runtimeTitles maps runtime IDs to display labels.
 var runtimeTitles = map[string]string{"node24": "Node.js 24", "node22": "Node.js 22", "python3.13": "Python 3.13"}
 
 func Register(cfg *config.Config) {

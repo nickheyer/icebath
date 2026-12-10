@@ -10,7 +10,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tokenizers/pattern"
 )
 
-// One split of the input, fixed once it is an added token with its id
+// piece is a segment of input text, either fixed to an added-token ID or open for further splitting.
 type piece struct {
 	text
 	id      int
@@ -20,7 +20,7 @@ type piece struct {
 
 type preTokenizer func([]piece) ([]piece, error)
 
-// Every open piece replaced by the non-empty texts f cuts it into
+// splitPieces applies f to each non-fixed piece and drops empty results.
 func splitPieces(pieces []piece, f func(text) ([]text, error)) ([]piece, error) {
 	out := make([]piece, 0, len(pieces))
 	for _, p := range pieces {
@@ -62,7 +62,7 @@ func chainPreTokenizers(parts []preTokenizer) preTokenizer {
 	}
 }
 
-// Runs of word runes and runs of runes that are neither word nor whitespace, as the pattern \w+|[^\w\s]+ cuts them
+// whitespace splits on word and non-whitespace punctuation runs (matching \w+|[^\w\s]+).
 func whitespace(t text) ([]text, error) {
 	var out []text
 	start, kind := 0, 0
@@ -88,11 +88,10 @@ func whitespace(t text) ([]text, error) {
 	return out, nil
 }
 
-// ByteLevelSplit is the regular expression that the tokenizer.json format's ByteLevel pre-tokenizer cuts text by when it uses its regex.
+// ByteLevelSplit is the regex used by tokenizer.json ByteLevel pre-tokenizers when use_regex is enabled.
 const ByteLevelSplit = `'s|'t|'re|'ve|'m|'ll|'d| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+`
 
-// The ByteLevel pre-tokenizer in tokenizer.json 1.0: a space put first where asked, ByteLevelSplit where asked, each byte as its byte
-// level character
+// byteLevelPre builds a ByteLevel pre-tokenizer for tokenizer.json 1.0.
 func byteLevelPre(prefixSpace, useRegex bool) (preTokenizer, error) {
 	re, err := compileRegex(ByteLevelSplit, pattern.Oniguruma)
 	if err != nil {
@@ -118,8 +117,7 @@ func byteLevelPre(prefixSpace, useRegex bool) (preTokenizer, error) {
 	}, nil
 }
 
-// The Metaspace pre-tokenizer of tokenizer.json 1.0: spaces become the replacement, which the scheme puts first, and the text is cut
-// before each replacement when it splits
+// metaspacePre builds a Metaspace pre-tokenizer that replaces spaces with replacement and optionally splits on it.
 func metaspacePre(replacement rune, scheme prepend, split bool) preTokenizer {
 	mark := string(replacement)
 	return func(pieces []piece) ([]piece, error) {
@@ -141,7 +139,7 @@ func metaspacePre(replacement rune, scheme prepend, split bool) preTokenizer {
 	}
 }
 
-// The prepend scheme of a 1.0 Metaspace: "always" when it names none, add_prefix_space false meaning "never" only beside it
+// metaspaceScheme resolves the Metaspace prepend scheme, defaulting to "always" unless add_prefix_space is false.
 func metaspaceScheme(f map[string]json.RawMessage) (prepend, error) {
 	scheme := "always"
 	var prefixSpace *bool
@@ -154,7 +152,7 @@ func metaspaceScheme(f map[string]json.RawMessage) (prepend, error) {
 	return prependOf(scheme)
 }
 
-// The Unicode script of a rune as the format reads it: kana counted as Han, a space as no script
+// scriptOf returns the Unicode script name for r, grouping Hiragana and Katakana under Han and ignoring spaces.
 func scriptOf(r rune, hint string) string {
 	switch {
 	case r == 0x30FC:
@@ -179,7 +177,7 @@ func scriptOf(r rune, hint string) string {
 	return name
 }
 
-// Cuts wherever the script changes, a space joining either side. What comes before the first rune of a script is left out
+// unicodeScripts splits text at Unicode script transitions, grouping spaces with neighboring scripts.
 func unicodeScripts(t text) ([]text, error) {
 	var cuts []int
 	last, seen, hint := "", false, "Latin"
@@ -205,7 +203,7 @@ func unicodeScripts(t text) ([]text, error) {
 	return out, nil
 }
 
-// Pieces of length runes each, the last one shorter
+// fixedLength splits text into chunks of length runes (the final chunk may be shorter).
 func fixedLength(length int) preTokenizer {
 	return func(pieces []piece) ([]piece, error) {
 		return splitPieces(pieces, func(t text) ([]text, error) {
@@ -247,7 +245,7 @@ func (p parser) preTokenizer(raw json.RawMessage) (preTokenizer, error) {
 		}
 		d, size := utf8.DecodeRuneInString(delimiter)
 		if size != len(delimiter) || size == 0 {
-			return nil, fmt.Errorf("tokenizers: delimiter %q is not one character", delimiter)
+			return nil, fmt.Errorf("tokenizers: delimiter %q must be a single character", delimiter)
 		}
 		return splitter(runePattern(func(r rune) bool { return r == d }), false, removed), nil
 	case "Digits":
@@ -265,7 +263,7 @@ func (p parser) preTokenizer(raw json.RawMessage) (preTokenizer, error) {
 			return nil, err
 		}
 		if length < 1 {
-			return nil, fmt.Errorf("tokenizers: FixedLength of %d characters", length)
+			return nil, fmt.Errorf("tokenizers: FixedLength %d must be at least 1", length)
 		}
 		return fixedLength(length), nil
 	case "Metaspace":
@@ -319,5 +317,5 @@ func (p parser) preTokenizer(raw json.RawMessage) (preTokenizer, error) {
 	case "WhitespaceSplit":
 		return splitter(runePattern(isSpace), false, removed), nil
 	}
-	return nil, fmt.Errorf("tokenizers: pre-tokenizer %q is not one the format defines", kind)
+	return nil, fmt.Errorf("tokenizers: unsupported pre-tokenizer %q", kind)
 }

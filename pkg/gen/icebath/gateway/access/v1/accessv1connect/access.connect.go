@@ -103,21 +103,21 @@ var (
 
 // AccessServiceClient is a client for the icebath.gateway.access.v1.AccessService service.
 type AccessServiceClient interface {
-	// Every chat app of the profile with who may write to it, the pairing codes that wait, the people let in and those shut out
+	// Lists configured messaging apps with access policies, pending pairing codes, approved users, and blocked users.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Approves a pairing request: the one listed under the id on the app, or the one the code proves on whichever app it was given
+	// Approves a pending pairing request by ID on a platform or by verification code across platforms.
 	Approve(context.Context, *v1.ApproveRequest) (*v1.PersonResponse, error)
-	// Takes a pairing request out of those that wait, and shuts its sender out for good when asked to
+	// Dismisses a pending pairing request and optionally blocks the sender permanently.
 	Deny(context.Context, *v1.DenyRequest) (*v1.DenyResponse, error)
-	// Lets a person in on an app by their id there, without a pairing code
+	// Grants direct platform access to a user by platform user ID without a pairing code.
 	Add(context.Context, *v1.PersonRequest) (*v1.PersonResponse, error)
-	// Takes a user's leave to write on an app away, out of the people approved and out of the app's own lists in the settings
+	// Revokes a user's platform access from approved lists and platform-specific configuration lists.
 	Revoke(context.Context, *v1.PersonRequest) (*v1.RevokeResponse, error)
-	// Shuts a person out on an app, whatever else lets them in
+	// Permanently blocks a user on a platform, overriding any allowlist entries.
 	Block(context.Context, *v1.PersonRequest) (*v1.PersonResponse, error)
-	// Takes a person out of those shut out on an app
+	// Removes a user from the platform blocklist.
 	Unblock(context.Context, *v1.PersonRequest) (*v1.PersonResponse, error)
-	// Lets the pairing codes that wait go, those of one app or of every app
+	// Clears pending pairing codes for a specific platform or all platforms.
 	Clear(context.Context, *v1.ClearRequest) (*v1.ClearResponse, error)
 }
 
@@ -129,21 +129,21 @@ func NewAccessServiceClient(client *connect.Client) AccessServiceClient {
 
 // AccessServiceHandler is an implementation of the icebath.gateway.access.v1.AccessService service.
 type AccessServiceHandler interface {
-	// Every chat app of the profile with who may write to it, the pairing codes that wait, the people let in and those shut out
+	// Lists configured messaging apps with access policies, pending pairing codes, approved users, and blocked users.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Approves a pairing request: the one listed under the id on the app, or the one the code proves on whichever app it was given
+	// Approves a pending pairing request by ID on a platform or by verification code across platforms.
 	Approve(context.Context, *v1.ApproveRequest) (*v1.PersonResponse, error)
-	// Takes a pairing request out of those that wait, and shuts its sender out for good when asked to
+	// Dismisses a pending pairing request and optionally blocks the sender permanently.
 	Deny(context.Context, *v1.DenyRequest) (*v1.DenyResponse, error)
-	// Lets a person in on an app by their id there, without a pairing code
+	// Grants direct platform access to a user by platform user ID without a pairing code.
 	Add(context.Context, *v1.PersonRequest) (*v1.PersonResponse, error)
-	// Takes a user's leave to write on an app away, out of the people approved and out of the app's own lists in the settings
+	// Revokes a user's platform access from approved lists and platform-specific configuration lists.
 	Revoke(context.Context, *v1.PersonRequest) (*v1.RevokeResponse, error)
-	// Shuts a person out on an app, whatever else lets them in
+	// Permanently blocks a user on a platform, overriding any allowlist entries.
 	Block(context.Context, *v1.PersonRequest) (*v1.PersonResponse, error)
-	// Takes a person out of those shut out on an app
+	// Removes a user from the platform blocklist.
 	Unblock(context.Context, *v1.PersonRequest) (*v1.PersonResponse, error)
-	// Lets the pairing codes that wait go, those of one app or of every app
+	// Clears pending pairing codes for a specific platform or all platforms.
 	Clear(context.Context, *v1.ClearRequest) (*v1.ClearResponse, error)
 }
 

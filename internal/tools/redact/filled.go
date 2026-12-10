@@ -8,20 +8,19 @@ import (
 	"unicode/utf8"
 )
 
-// What a value filled from the vault shows as
+// Marker replacing vault-autofilled secret values.
 const filledMark = "«redacted-vault-secret»"
 
-// Most filled values a profile keeps, the oldest dropped first
+// Maximum number of vault-filled values retained per profile (oldest evicted first).
 const filledKept = 64
 
-// Values the autofill vault wrote into web pages, by profile, scrubbed from every text a tool of that profile hands the model whatever
-// its settings say, so a password a page echoes never reaches the session
+// Tracks vault-autofilled values per profile so tool outputs never leak echoed passwords.
 var filled = struct {
 	mu     sync.Mutex
 	values map[string][]string
 }{values: map[string][]string{}}
 
-// Remembers a value the vault filled for the profile, and its form with line breaks taken out
+// Fill records a vault-filled value for profile along with its newline-stripped variant.
 func Fill(profile, value string) {
 	if value == "" {
 		return
@@ -42,8 +41,7 @@ func Fill(profile, value string) {
 	filled.values[profile] = kept
 }
 
-// Text with every value held for the profile replaced: those the vault filled, then those its secret sources applied, each set the
-// longest first so no part of one is left behind
+// Filled replaces all vault-filled and secret-source values recorded for profile, longest first.
 func Filled(profile, text string) string {
 	if text == "" {
 		return text
@@ -51,7 +49,7 @@ func Filled(profile, text string) string {
 	return scrubbed(scrubbed(text, FilledOf(profile), filledMark), Sources(profile), SourceMark)
 }
 
-// Values the vault filled for the profile, the longest first
+// FilledOf returns the vault-filled values recorded for profile, ordered longest first.
 func FilledOf(profile string) []string {
 	filled.mu.Lock()
 	values := slices.Clone(filled.values[profile])
@@ -60,8 +58,7 @@ func FilledOf(profile string) []string {
 	return values
 }
 
-// Text with every value held for any profile replaced, those the vault filled and then those secret sources applied: a text that belongs
-// to no profile, such as a record of icebath server
+// FilledAny replaces vault-filled and secret-source values from all profiles for unattributed text (e.g., server logs).
 func FilledAny(text string) string {
 	if text == "" {
 		return text
@@ -76,7 +73,7 @@ func FilledAny(text string) string {
 	return scrubbed(scrubbed(text, values, filledMark), sourcesAny(), SourceMark)
 }
 
-// Text with each value given replaced by the mark, in the order given
+// scrubbed replaces each value in text with mark in slice order.
 func scrubbed(text string, values []string, mark string) string {
 	for _, v := range values {
 		if v != "" && strings.Contains(text, v) {
@@ -86,19 +83,18 @@ func scrubbed(text string, values []string, mark string) string {
 	return text
 }
 
-// Most secrets of one profile kept of those the process got at run time, the oldest dropped first
+// Maximum runtime secrets retained per profile (oldest evicted first).
 const gotKept = 256
 
-// Secrets the process got at run time rather than from the settings, by profile, empty for every profile, such as a key a sign-in
-// returned, a token a renewal replaced or one a request carries. And what hears of a profile that got one it did not have
+// Stores runtime-acquired secrets per profile (empty key applies globally) and notifies the registered listener on new additions.
 var got = struct {
 	mu     sync.Mutex
 	values map[string][]string
 	heard  func(profile string)
 }{values: map[string][]string{}}
 
-// Remembers secrets the process got at run time for the profile, empty for every profile, and tells what hears of a new one before it
-// returns, so a log record that holds it waits until the logs mask it. A value too short to be told from a word is left
+// Got records runtime secrets for profile (empty for all profiles) and notifies the listener before returning
+// if any new value of length >= Least was added.
 func Got(profile string, values ...string) {
 	got.mu.Lock()
 	kept, added := got.values[profile], false
@@ -118,8 +114,8 @@ func Got(profile string, values ...string) {
 	}
 }
 
-// Secrets the headers of a request carry: the credential of an Authorization header, but not one that signs each request again, the values
-// of its cookies, and the value of each header whose name says it holds a secret, such as x-api-key or X-Amz-Security-Token
+// Carried extracts secret values from HTTP headers: Authorization/Proxy-Authorization credentials
+// (excluding per-request AWS4 signatures), Cookie values, and headers with secret-indicating names.
 func Carried(header map[string][]string) []string {
 	var out []string
 	for name, values := range header {
@@ -148,21 +144,21 @@ func Carried(header map[string][]string) []string {
 	return out
 }
 
-// Secrets the process got at run time for the profile, and those it got for every profile
+// GotOf returns runtime secrets recorded for profile plus global runtime secrets.
 func GotOf(profile string) []string {
 	got.mu.Lock()
 	defer got.mu.Unlock()
 	return slices.Concat(got.values[profile], got.values[""])
 }
 
-// Has heard called with the profile, empty for every profile, each time the process gets a secret of it at run time that it did not have
+// Hearing registers a callback invoked whenever Got records a new runtime secret for a profile.
 func Hearing(heard func(profile string)) {
 	got.mu.Lock()
 	defer got.mu.Unlock()
 	got.heard = heard
 }
 
-// Drops the values the vault filled for the profile and those its secret sources applied, as it is deleted
+// Forget removes all vault-filled and secret-source values stored for a deleted profile.
 func Forget(profile string) {
 	filled.mu.Lock()
 	delete(filled.values, profile)
@@ -170,7 +166,7 @@ func Forget(profile string) {
 	forgetSources(profile)
 }
 
-// Moves the values the vault filled for a profile and those its secret sources applied to its new name, as it is renamed
+// Rename transfers vault-filled and secret-source values from old to renamed when a profile is renamed.
 func Rename(old, renamed string) {
 	if old == renamed {
 		return

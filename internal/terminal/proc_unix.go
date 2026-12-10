@@ -16,12 +16,12 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
-// Processes of this host have groups a whole tree is signalled through
+// Unix processes can be signaled via process groups.
 const groups = true
 
 const noFollow = syscall.O_NOFOLLOW
 
-// Signal that ended the process, zero when it exited
+// signalOf returns the terminating signal number, or 0 if the process exited normally.
 func signalOf(state *os.ProcessState) int {
 	if status, ok := state.Sys().(syscall.WaitStatus); ok && status.Signaled() {
 		return int(status.Signal())
@@ -31,7 +31,7 @@ func signalOf(state *os.ProcessState) int {
 
 func brokenPipe(err error) bool { return errors.Is(err, syscall.EPIPE) }
 
-// One chunk read within the timeout: ready false on an idle pipe, an error at its end
+// readChunk reads from f within timeout, returning ready=false on deadline expiration.
 func readChunk(f *os.File, buf []byte, timeout time.Duration) (int, bool, error) {
 	if err := f.SetReadDeadline(time.Now().Add(timeout)); err != nil {
 		n, err := f.Read(buf)
@@ -50,7 +50,7 @@ func readChunk(f *os.File, buf []byte, timeout time.Duration) (int, bool, error)
 	return 0, false, cmp.Or(err, io.EOF)
 }
 
-// Starts the command as the leader of a session and group of its own
+// NewSession configures cmd to start in a new session and process group.
 func NewSession(cmd *exec.Cmd) {
 	if cmd.SysProcAttr == nil {
 		cmd.SysProcAttr = &syscall.SysProcAttr{}
@@ -58,10 +58,10 @@ func NewSession(cmd *exec.Cmd) {
 	cmd.SysProcAttr.Setsid = true
 }
 
-// Starts the command, a root of its own leading its group from its first instruction
+// launch starts cmd as its own process group leader.
 func launch(cmd *exec.Cmd) error { return cmd.Start() }
 
-// A group holds every process of a root of its own from its start, so a watched one needs nothing more
+// enter is a no-op on Unix because NewSession already assigns the process group.
 func enter(*exec.Cmd) {}
 
 func groupOf(pid int) (int, error) { return syscall.Getpgid(pid) }
@@ -75,7 +75,7 @@ func signal(pid int, sig syscall.Signal) {
 	}
 }
 
-// Whether no member of the group is left, an unclear answer keeping it covered. No pid or this process's own group is never one to wait on
+// GroupGone reports whether no processes remain in pgid.
 func GroupGone(pgid int) bool {
 	if pgid <= 0 || pgid == syscall.Getpgrp() {
 		return true
@@ -83,7 +83,7 @@ func GroupGone(pgid int) bool {
 	return errors.Is(syscall.Kill(-pgid, 0), syscall.ESRCH)
 }
 
-// TERM, or KILL when forced, to the whole group. ErrGone when none of it is left, this process's own group never signalled
+// SignalGroup sends SIGTERM (or SIGKILL if force) to pgid, returning ErrGone when empty.
 func SignalGroup(pgid int, force bool) error {
 	if pgid <= 0 || pgid == syscall.Getpgrp() {
 		return ErrGone
@@ -99,16 +99,16 @@ func SignalGroup(pgid int, force bool) error {
 	}
 }
 
-// No process of the group or pid is left
+// ErrGone is returned when the target process or group is no longer running.
 var ErrGone = errors.New("The process is no longer running.")
 
-// Whether pid leads a group of its own, never this process's
+// leadsGroup reports whether pid is the leader of a distinct process group.
 func leadsGroup(pid int) bool {
 	pgid, err := syscall.Getpgid(pid)
 	return err == nil && pgid == pid && pgid != syscall.Getpgrp()
 }
 
-// Descendant and the start time it had when seen, so a recycled pid is never signalled
+// descendant records a child PID and its start timestamp to guard against PID reuse.
 type descendant struct {
 	pid   int
 	start int64
@@ -135,7 +135,7 @@ func (d descendant) running() bool {
 	return !ok || SameStart(d.start, current)
 }
 
-// Waits until the group is gone, polling the leader so a dead one is reaped
+// waitGroupExit polls pgid until it empties or timeout expires.
 func waitGroupExit(p *HostProc, pgid int, timeout time.Duration) bool {
 	deadline := time.Now().Add(timeout)
 	for {
@@ -150,7 +150,7 @@ func waitGroupExit(p *HostProc, pgid int, timeout time.Duration) bool {
 	}
 }
 
-// KILLs descendants seen before the kill that left the group through setsid
+// sweep sends SIGKILL to recorded descendants that moved to another process group.
 func sweep(descendants []descendant, pgid int) {
 	for _, d := range descendants {
 		if !d.running() {
@@ -163,7 +163,7 @@ func sweep(descendants []descendant, pgid int) {
 	}
 }
 
-// Whether the group's leader is still the process that was started, before the whole group is signalled
+// leaderIsOurs reports whether pgid still belongs to the original leader process.
 func leaderIsOurs(pgid int, start int64) bool {
 	if pgid <= 0 {
 		return false
@@ -175,7 +175,7 @@ func leaderIsOurs(pgid int, start int64) bool {
 	return !ok || SameStart(start, current)
 }
 
-// TERM to the group, then KILL after a second while its leader is still ours. nil once it was signalled or is gone
+// signalGroup sends SIGTERM to pgid, escalating to SIGKILL after 1s while the leader matches.
 func signalGroup(p *HostProc, pgid int) error {
 	switch err := syscall.Kill(-pgid, syscall.SIGTERM); {
 	case err == nil:
@@ -201,13 +201,11 @@ func killKnown(p *HostProc, descendants []descendant) {
 	}
 }
 
-// TERM to the group, a second, KILL, then a sweep of setsid escapees, a recycled pid never signalled
+// killTree terminates the process group (SIGTERM then SIGKILL) and sweeps setsid escapees without signaling reused PIDs.
 func killTree(p *HostProc) error {
 	pid := p.Pid()
 	if _, exited := p.Poll(); exited {
-		// Once the process was reaped the system may hand its pid to a stranger, so neither that pid's group nor its children are read.
-		// What lives on of the group recorded for it, whose id the system hands out to no one while a member lives, is still ended when
-		// the start of its leader was recorded too, so a group a stranger leads under that id is told apart
+		// Once reaped, pid may be reused; only signal the recorded group if its leader start time still matches.
 		if p.pgid > 0 && p.pgidStart != 0 && p.pgid != syscall.Getpgrp() && leaderIsOurs(p.pgid, p.pgidStart) {
 			signalGroup(p, p.pgid)
 		}
@@ -220,10 +218,10 @@ func killTree(p *HostProc) error {
 		}
 		pgid = p.pgid
 	}
-	// The process runs, so its pid and children are ours
+	// Process is still running, so its PID and children belong to us.
 	descendants := snapshot(pid)
 	if !leaderIsOurs(pgid, p.pgidStart) {
-		// A group led by another process is none of ours to signal, so the process and its children are ended one by one
+		// Never signal a group led by an unrelated process; kill tracked processes individually.
 		killKnown(p, descendants)
 		return nil
 	}
@@ -241,7 +239,7 @@ func killTree(p *HostProc) error {
 	return nil
 }
 
-// KILL to the whole group with no grace and no wait
+// forceKillTree immediately sends SIGKILL to the process group and process.
 func forceKillTree(p *HostProc) {
 	pgid := p.pgid
 	if pgid == 0 {
@@ -262,13 +260,13 @@ func linkCount(st os.FileInfo) uint64 {
 	return 1
 }
 
-// Whether this process may enter the folder
+// Searchable reports whether the directory at path has execute permission.
 func Searchable(path string) bool { return unix.Access(path, unix.X_OK) == nil }
 
-// Whether this process may write in and enter the folder
+// Writable reports whether the directory at path has write and execute permissions.
 func Writable(path string) bool { return unix.Access(path, unix.W_OK|unix.X_OK) == nil }
 
-// Whether this host has pseudo terminals
+// ptyAvailable reports whether /dev/ptmx is present on this host.
 func ptyAvailable() bool {
 	_, err := os.Stat("/dev/ptmx")
 	return err == nil

@@ -81,28 +81,25 @@ type Task int32
 
 const (
 	Task_TASK_UNSPECIFIED Task = 0
-	// Merges the search index and compacts the file
+	// Merges the search index and compacts the database file.
 	Task_TASK_OPTIMIZE Task = 1
-	// Rebuilds the search index in its compact layout
+	// Rebuilds the search index in a compact layout.
 	Task_TASK_OPTIMIZE_STORAGE Task = 2
-	// Checks and repairs the store's schema and search index
+	// Checks and repairs store schema and search index.
 	Task_TASK_REPAIR Task = 4
-	// Rebuilds a damaged store into a new file
+	// Recovers data from a damaged store into a new file.
 	Task_TASK_RECOVER Task = 5
-	// Switches the store between WAL and DELETE journal modes
+	// Switches SQLite journal mode between WAL and DELETE.
 	Task_TASK_JOURNAL_MODE Task = 6
-	// Gives each chat app session that lost its chat identity the identity of the session it continued, or only lists them on a dry run
+	// Restores missing chat identities on continuation sessions, or lists candidates on a dry run.
 	Task_TASK_ORPHANS Task = 7
-	// Titles again, from what the user typed, the sessions that took their title from the skill they opened with, or only lists them on a
-	// dry run
+	// Re-derives titles from user prompts for sessions titled after their opening skill, or lists candidates on a dry run.
 	Task_TASK_RETITLE_SKILLS Task = 8
-	// Deletes the sessions that ended with no message, leaving archived sessions and pinned conversations alone, or only counts them on a dry
-	// run
+	// Deletes ended empty sessions (preserving archived and pinned), or counts candidates on a dry run.
 	Task_TASK_DELETE_EMPTY Task = 9
-	// Deletes the terminal app sessions that ended with no message and the open sessions with no message that schedules, boards,
-	// subagents, tools or rescues left, a day after they were last active, or only lists them on a dry run
+	// Deletes empty ended terminal sessions and day-old empty open sessions from automated sources, or lists candidates on a dry run.
 	Task_TASK_SWEEP_EMPTY Task = 10
-	// Clears the text of replies that call tools and whose text is only a tool call marker
+	// Clears redundant tool-call marker text from replies that invoke tools.
 	Task_TASK_BARE_MARKERS Task = 11
 )
 
@@ -163,15 +160,15 @@ func (Task) EnumDescriptor() ([]byte, []int) {
 	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{1}
 }
 
-// A task line's tone, which sets how a client marks the line
+// Severity tone for maintenance output lines.
 type Tone int32
 
 const (
 	Tone_TONE_UNSPECIFIED Tone = 0
-	// What went well
+	// Success or positive outcome.
 	Tone_TONE_GOOD Tone = 1
 	Tone_TONE_WARN Tone = 2
-	// What went wrong
+	// Error or failure outcome.
 	Tone_TONE_BAD Tone = 3
 )
 
@@ -218,7 +215,7 @@ func (Tone) EnumDescriptor() ([]byte, []int) {
 	return file_icebath_sessions_v1_sessions_proto_rawDescGZIP(), []int{2}
 }
 
-// Tokens and money a session spent
+// Token and cost metrics for a session.
 type Usage struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	Input          int64                  `protobuf:"varint,1,opt,name=input,proto3" json:"input,omitempty"`
@@ -232,12 +229,11 @@ type Usage struct {
 	CostStatus     string                 `protobuf:"bytes,9,opt,name=cost_status,json=costStatus,proto3" json:"cost_status,omitempty"`
 	CostSource     string                 `protobuf:"bytes,10,opt,name=cost_source,json=costSource,proto3" json:"cost_source,omitempty"`
 	PricingVersion string                 `protobuf:"bytes,11,opt,name=pricing_version,json=pricingVersion,proto3" json:"pricing_version,omitempty"`
-	// Faster tier the calls ran at, which bills at its own prices: fast (OpenAI's Priority Processing, Anthropic's fast mode) or ultrafast,
-	// the fastest named for calls counted together. Empty where they ran at the usual one
+	// Speed tier used for calls ("fast", "ultrafast", or empty for standard); fastest tier wins when aggregating mixed calls.
 	Tier string `protobuf:"bytes,12,opt,name=tier,proto3" json:"tier,omitempty"`
-	// How the route billed the calls, such as subscription_included when a subscription covers them. Empty when it is unknown
+	// Provider billing mode (e.g., "subscription_included"), or empty if unknown.
 	Mode string `protobuf:"bytes,13,opt,name=mode,proto3" json:"mode,omitempty"`
-	// The calls carried a billed cost, so actual_cost is the provider's figure, also when it is 0. False while no call carried one
+	// True if actual_cost reflects provider-reported billing (including 0).
 	Billed        bool `protobuf:"varint,14,opt,name=billed,proto3" json:"billed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -371,17 +367,17 @@ func (x *Usage) GetBilled() bool {
 	return false
 }
 
-// Where a messaging gateway session talks: the chat and the user
+// Chat and user metadata for a messaging gateway session.
 type Peer struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	UserId string                 `protobuf:"bytes,1,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
-	// The key that the gateway uses to route the chat's messages
+	// Gateway routing key for the chat.
 	SessionKey  string `protobuf:"bytes,2,opt,name=session_key,json=sessionKey,proto3" json:"session_key,omitempty"`
 	ChatId      string `protobuf:"bytes,3,opt,name=chat_id,json=chatId,proto3" json:"chat_id,omitempty"`
 	ChatType    string `protobuf:"bytes,4,opt,name=chat_type,json=chatType,proto3" json:"chat_type,omitempty"`
 	ThreadId    string `protobuf:"bytes,5,opt,name=thread_id,json=threadId,proto3" json:"thread_id,omitempty"`
 	DisplayName string `protobuf:"bytes,6,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
-	// JSON of where the session came from
+	// Origin metadata serialized as JSON.
 	Origin        string `protobuf:"bytes,7,opt,name=origin,proto3" json:"origin,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -470,21 +466,21 @@ type Session struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Title string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
-	// Working directory
+	// Working directory.
 	Directory string                 `protobuf:"bytes,3,opt,name=directory,proto3" json:"directory,omitempty"`
 	Created   *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=created,proto3" json:"created,omitempty"`
-	// Last activity
+	// Last activity timestamp.
 	Updated *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=updated,proto3" json:"updated,omitempty"`
-	// The session's profile, which sets its providers, accounts and settings
+	// Owning profile configuring providers, accounts, and settings.
 	Profile string `protobuf:"bytes,6,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Surface that made it, such as "tui", "cli", "cron", "subagent" or a chat app. It never changes
+	// Immutable originating surface (e.g., "tui", "cli", "cron", "subagent", or chat platform).
 	Source string `protobuf:"bytes,7,opt,name=source,proto3" json:"source,omitempty"`
-	// Session this one came from, as relation says
+	// Parent session ID, interpreted according to relation.
 	ParentId string `protobuf:"bytes,8,opt,name=parent_id,json=parentId,proto3" json:"parent_id,omitempty"`
-	// Who set the title: "derived", "llm" or "user"
+	// Title origin: "derived", "llm", or "user".
 	TitleSource string                 `protobuf:"bytes,9,opt,name=title_source,json=titleSource,proto3" json:"title_source,omitempty"`
 	Ended       *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=ended,proto3" json:"ended,omitempty"`
-	// Why the conversation ended there, such as "new_session", "compression" or "session_reset"
+	// Reason the session ended (e.g., "new_session", "compression", "session_reset").
 	EndReason string `protobuf:"bytes,11,opt,name=end_reason,json=endReason,proto3" json:"end_reason,omitempty"`
 	Messages  int64  `protobuf:"varint,12,opt,name=messages,proto3" json:"messages,omitempty"`
 	ToolCalls int64  `protobuf:"varint,13,opt,name=tool_calls,json=toolCalls,proto3" json:"tool_calls,omitempty"`
@@ -497,71 +493,63 @@ type Session struct {
 	Pinned    bool   `protobuf:"varint,20,opt,name=pinned,proto3" json:"pinned,omitempty"`
 	Archived  bool   `protobuf:"varint,21,opt,name=archived,proto3" json:"archived,omitempty"`
 	Hidden    bool   `protobuf:"varint,22,opt,name=hidden,proto3" json:"hidden,omitempty"`
-	// Archived by the idle sweep rather than by hand
+	// True if archived automatically by idle cleanup rather than manually.
 	AutoArchived bool `protobuf:"varint,23,opt,name=auto_archived,json=autoArchived,proto3" json:"auto_archived,omitempty"`
-	// Start of the first message the user sent, filled by listings
+	// Snippet of the first user message (populated by List).
 	Preview string                 `protobuf:"bytes,24,opt,name=preview,proto3" json:"preview,omitempty"`
 	Read    *timestamppb.Timestamp `protobuf:"bytes,25,opt,name=read,proto3" json:"read,omitempty"`
 	Rewinds int64                  `protobuf:"varint,26,opt,name=rewinds,proto3" json:"rewinds,omitempty"`
 	Peer    *Peer                  `protobuf:"bytes,27,opt,name=peer,proto3" json:"peer,omitempty"`
-	// The session's current activity, such as a tool running
+	// Current live activity status (e.g., executing tool name).
 	Activity string `protobuf:"bytes,28,opt,name=activity,proto3" json:"activity,omitempty"`
-	// How its last turn went: "complete", "interrupted", "error" or "empty", filled by listings that ask
+	// Outcome of the last turn: "complete", "interrupted", "error", or "empty" (populated on request in List).
 	Status string `protobuf:"bytes,29,opt,name=status,proto3" json:"status,omitempty"`
-	// Approvals are off for the session
+	// True if approval prompts are disabled for this session.
 	Yolo bool `protobuf:"varint,32,opt,name=yolo,proto3" json:"yolo,omitempty"`
-	// The session's own settings, as JSON
+	// Session-specific configuration overrides as JSON.
 	ModelConfig string `protobuf:"bytes,33,opt,name=model_config,json=modelConfig,proto3" json:"model_config,omitempty"`
-	// Spending by each task with usage rows of its own, keyed by task. Usage leaves out the calls of the helper models and counts those of a
-	// route of the turn, such as the voice mode model, and what other sessions cost the session, such as its subagents. Get fills it in
+	// Usage breakdown for helper tasks, voice routing, and subagent costs not included in top-level usage (populated by Get).
 	Helpers map[string]*Usage `protobuf:"bytes,35,rep,name=helpers,proto3" json:"helpers,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	// Process that runs it now
+	// Live process currently owning the session.
 	Owner *Owner `protobuf:"bytes,36,opt,name=owner,proto3" json:"owner,omitempty"`
-	// How it came from its parent: continuation, branch, subagent, fork or spawned. Empty when it has no parent
+	// Relationship to parent_id: "continuation", "branch", "subagent", "fork", "spawned", or empty.
 	Relation string `protobuf:"bytes,37,opt,name=relation,proto3" json:"relation,omitempty"`
-	// The id for the first session in its compression chain. It is the session's own id when the session starts the chain
+	// Root session ID for the compression chain (equals id for the initial session).
 	ConversationId string `protobuf:"bytes,38,opt,name=conversation_id,json=conversationId,proto3" json:"conversation_id,omitempty"`
-	// Surface that has it now, such as "tui" or a chat app
+	// Current active surface (e.g., "tui" or chat platform).
 	Surface string `protobuf:"bytes,39,opt,name=surface,proto3" json:"surface,omitempty"`
-	// The provider account the session uses, empty before its first request
+	// Provider account name used by the session, or empty before the first request.
 	Account string `protobuf:"bytes,40,opt,name=account,proto3" json:"account,omitempty"`
-	// The subagent id among its parent's subagents. It is empty when the session is not a subagent
+	// Subagent identifier within the parent session, or empty if not a subagent.
 	SubagentId string `protobuf:"bytes,41,opt,name=subagent_id,json=subagentId,proto3" json:"subagent_id,omitempty"`
-	// The file that receives a subagent's live transcript
+	// File path for a subagent's live transcript.
 	TranscriptPath string `protobuf:"bytes,42,opt,name=transcript_path,json=transcriptPath,proto3" json:"transcript_path,omitempty"`
-	// Reasoning effort and speed requested by its last model call. Both are empty when the call used the model defaults
+	// Reasoning effort and speed from the last model call; empty if defaults were used.
 	Effort string `protobuf:"bytes,43,opt,name=effort,proto3" json:"effort,omitempty"`
 	Speed  string `protobuf:"bytes,44,opt,name=speed,proto3" json:"speed,omitempty"`
-	// Why its calls run where model and provider say: fallback, mixture or voice. Empty for its own model
+	// Reason for active model/provider routing: "fallback", "mixture", "voice", or empty for primary model.
 	RouteFrom string `protobuf:"bytes,45,opt,name=route_from,json=routeFrom,proto3" json:"route_from,omitempty"`
-	// Count of committed changes to the session's runtime record. A change sent with an older count is refused
+	// Optimistic concurrency revision counter for runtime metadata updates.
 	RuntimeRevision int64 `protobuf:"varint,46,opt,name=runtime_revision,json=runtimeRevision,proto3" json:"runtime_revision,omitempty"`
-	// Turn counter, which moves each time a turn starts. A write from an earlier turn carries an older count and is refused
+	// Turn counter incremented on each turn start to fence stale turn writes.
 	RuntimeGeneration int64 `protobuf:"varint,47,opt,name=runtime_generation,json=runtimeGeneration,proto3" json:"runtime_generation,omitempty"`
-	// Highest id among the messages a branch copied from its source, 0 when it copied nothing. Messages above that id are new in the branch
+	// Highest message ID copied from the parent during branching (0 if none); higher IDs are branch-local.
 	ForkAfterRowId int64 `protobuf:"varint,48,opt,name=fork_after_row_id,json=forkAfterRowId,proto3" json:"fork_after_row_id,omitempty"`
-	// Source that stamped activity: agent.compression while compression runs, agent.compression_timeout when compression gave up,
-	// agent.compression_cooldown when compression was blocked, agent.compression_turnhold when a chat app turn waited on compression,
-	// otherwise unknown
+	// Provenance of the last activity status (e.g., "agent.compression", "agent.compression_timeout", "agent.compression_cooldown", "agent.compression_turnhold").
 	LastActivityProvenance string `protobuf:"bytes,49,opt,name=last_activity_provenance,json=lastActivityProvenance,proto3" json:"last_activity_provenance,omitempty"`
-	// How the session's current provider route bills its calls, such as subscription_included when a subscription covers them. Empty when it
-	// is unknown
+	// Current provider billing mode (e.g., "subscription_included"), or empty if unknown.
 	BillingMode string `protobuf:"bytes,50,opt,name=billing_mode,json=billingMode,proto3" json:"billing_mode,omitempty"`
-	// The project the session belongs to, by its id. It is empty when the session is in no project
+	// Associated project ID, or empty if unlinked.
 	ProjectId string `protobuf:"bytes,51,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
-	// The profile with the chat app bot that received the session's messages and sends its replies. It differs from profile when a route runs
-	// the chat on another profile. It is empty outside chat apps
+	// Profile owning the chat bot transport when routed to a different execution profile; empty outside chat apps.
 	TransportProfile string `protobuf:"bytes,52,opt,name=transport_profile,json=transportProfile,proto3" json:"transport_profile,omitempty"`
-	// Start of the first message the user sent in a branch after the messages it copied, filled by listings. Empty for other sessions
+	// Snippet of the first user message after branched history (populated by List for branches).
 	FirstBranchMessage string `protobuf:"bytes,53,opt,name=first_branch_message,json=firstBranchMessage,proto3" json:"first_branch_message,omitempty"`
-	// Activity the user has not seen: the session's newest activity or stored message, or its start when neither time is trusted, came after
-	// the time it was last marked read, so a session marked unread reads so until it is marked read again. A session never marked read or
-	// unread is read
+	// True if new activity occurred after the last read timestamp or if explicitly marked unread.
 	Unread bool `protobuf:"varint,54,opt,name=unread,proto3" json:"unread,omitempty"`
-	// The user took the session out of every project, so it is never filed under the project of its folder. False for a session in a
-	// project and for one filed by its folder
+	// True if the user explicitly detached the session from automatic directory-based project grouping.
 	ProjectDetached bool `protobuf:"varint,55,opt,name=project_detached,json=projectDetached,proto3" json:"project_detached,omitempty"`
-	// A turn of a live process, this one or another, runs in the session's conversation now, filled by listings
+	// True if any process is actively running a turn in this conversation (populated by List).
 	TurnRunning   bool `protobuf:"varint,56,opt,name=turn_running,json=turnRunning,proto3" json:"turn_running,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -973,10 +961,9 @@ type ToolCall struct {
 	Id        string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Name      string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	Arguments string                 `protobuf:"bytes,3,opt,name=arguments,proto3" json:"arguments,omitempty"`
-	// Durable id for the call, kept across copies, branches and compaction. Calls in one reply with the same provider id share a uid, while
-	// a call in a later reply gets its own uid even when the provider repeats the id
+	// Durable call ID preserved across copies, branches, and compaction (unique per call across turns even if provider IDs repeat).
 	Uid string `protobuf:"bytes,4,opt,name=uid,proto3" json:"uid,omitempty"`
-	// The arguments as a person sees them, set only for a tool whose arguments carry what no one may see. Never stored, never sent to a model
+	// Redacted or formatted arguments for UI display; never persisted or sent to the model.
 	Shown         string `protobuf:"bytes,5,opt,name=shown,proto3" json:"shown,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1056,107 +1043,88 @@ type Message struct {
 	ToolCallId string                 `protobuf:"bytes,5,opt,name=tool_call_id,json=toolCallId,proto3" json:"tool_call_id,omitempty"`
 	Failed     bool                   `protobuf:"varint,6,opt,name=failed,proto3" json:"failed,omitempty"`
 	Carriers   map[string][]byte      `protobuf:"bytes,7,rep,name=carriers,proto3" json:"carriers,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	// Images or videos the message carries, such as a picture a tool loaded for the model to see
+	// Attached images or videos sent to or loaded for the model.
 	Media []*Media `protobuf:"bytes,8,rep,name=media,proto3" json:"media,omitempty"`
-	// The message row id in the store, 0 before the message is stored
+	// Database row ID (0 before persistence).
 	Id   int64                  `protobuf:"varint,9,opt,name=id,proto3" json:"id,omitempty"`
 	Time *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=time,proto3" json:"time,omitempty"`
-	// The tool that produced a result
+	// Tool name for tool result messages.
 	ToolName     string `protobuf:"bytes,11,opt,name=tool_name,json=toolName,proto3" json:"tool_name,omitempty"`
 	FinishReason string `protobuf:"bytes,12,opt,name=finish_reason,json=finishReason,proto3" json:"finish_reason,omitempty"`
 	Tokens       int64  `protobuf:"varint,13,opt,name=tokens,proto3" json:"tokens,omitempty"`
-	// Durable id kept across copies, branches and compaction
+	// Durable message ID preserved across copies, branches, and compaction.
 	Uid string `protobuf:"bytes,14,opt,name=uid,proto3" json:"uid,omitempty"`
-	// Summarized away: still shown, no longer sent to the model
+	// True if summarized by compaction (still displayed, omitted from model context).
 	Compacted bool `protobuf:"varint,15,opt,name=compacted,proto3" json:"compacted,omitempty"`
-	// Summary of the messages compaction folded away
+	// True if this message is a compaction summary.
 	Summary bool `protobuf:"varint,16,opt,name=summary,proto3" json:"summary,omitempty"`
-	// How the transcript shows it, such as "hidden" or "steer". Empty for the usual way
+	// Display mode override (e.g., "hidden", "steer"), or empty for normal rendering.
 	Display string `protobuf:"bytes,17,opt,name=display,proto3" json:"display,omitempty"`
-	// Exact text sent to the model when it differed from text
+	// Exact text sent to the model when different from text.
 	Sent string `protobuf:"bytes,18,opt,name=sent,proto3" json:"sent,omitempty"`
-	// The uids for the messages a summary replaced
+	// Message UIDs replaced by this compaction summary.
 	Absorbed []string `protobuf:"bytes,19,rep,name=absorbed,proto3" json:"absorbed,omitempty"`
-	// The message id on the messaging platform where it came from or went
+	// External messaging platform message ID.
 	PlatformId string `protobuf:"bytes,20,opt,name=platform_id,json=platformId,proto3" json:"platform_id,omitempty"`
-	// The message belongs to a tool call that only the model sees. The user never sees it
+	// True if belonging to a model-only tool call hidden from the user.
 	ModelOnly bool `protobuf:"varint,21,opt,name=model_only,json=modelOnly,proto3" json:"model_only,omitempty"`
-	// Taken back by an undo or a rewind: kept in the store, sent to no model and shown to no one
+	// True if reverted by undo/rewind (retained in storage, hidden from model and UI).
 	Removed bool `protobuf:"varint,22,opt,name=removed,proto3" json:"removed,omitempty"`
-	// The text the user sees in place of a tool result's own text, such as the change a write made. For a message the user wrote with long
-	// pastes folded into chips, it is the message as typed. It is never sent to a model
+	// UI display override text (e.g., diff view for edits or original input with collapsed paste chips); never sent to the model.
 	Shown string `protobuf:"bytes,23,opt,name=shown,proto3" json:"shown,omitempty"`
-	// For each @ reference in a message the user wrote, what it attached for the model or why it attached nothing, in the order written
+	// Resolved @-reference attachments in order of appearance.
 	Attachments []*Attachment `protobuf:"bytes,24,rep,name=attachments,proto3" json:"attachments,omitempty"`
-	// Tokens and cost spent by the session's own model calls that led to an agent reply, since the reply before it. It is unset on every
-	// other message. The line that closes a reply sums the spending for its whole turn
+	// Aggregated token and cost usage for the turn ending at this reply; unset on other messages.
 	Spent *Usage `protobuf:"bytes,25,opt,name=spent,proto3" json:"spent,omitempty"`
-	// Findings from the attack scanner in a tool result, which icebath shows the user beside the result. They are never sent to a model
+	// Prompt injection scanner findings for tool results; displayed to the user and never sent to the model.
 	Injections []*Injection `protobuf:"bytes,26,rep,name=injections,proto3" json:"injections,omitempty"`
-	// The uid for the call that a tool result answers. It is empty on other messages
+	// UID of the tool call answered by this tool result, or empty on other messages.
 	ToolCallUid string `protobuf:"bytes,27,opt,name=tool_call_uid,json=toolCallUid,proto3" json:"tool_call_uid,omitempty"`
-	// A user message from a group chat that did not mention the agent. The agent reads it as context for later turns and never starts a
-	// turn for it
+	// True for ambient group chat messages stored as context without triggering a turn.
 	Observed bool `protobuf:"varint,28,opt,name=observed,proto3" json:"observed,omitempty"`
-	// Reactions to the message, one for each author, in the order the authors last reacted
+	// Emoji reactions on this message, one per author in reaction order.
 	Reactions []*Reaction `protobuf:"bytes,29,rep,name=reactions,proto3" json:"reactions,omitempty"`
-	// Key that stores a result from outside a turn once per conversation: delegation:<id>:<notice> for a background task delivery, or
-	// completion:<admission id> for the note about a finished job. It is empty on other messages
+	// Idempotency key for out-of-band injections ("delegation:<id>:<notice>" or "completion:<admission id>").
 	Once string `protobuf:"bytes,30,opt,name=once,proto3" json:"once,omitempty"`
-	// Hash over the fields the message owns, such as its text, tool calls and reasoning, computed from the stored row on each read and
-	// never stored. A prune that rewrites the message in place refuses when the hash no longer matches the stored row
+	// Ephemeral content hash computed on read for optimistic concurrency during in-place pruning; never persisted.
 	Version string `protobuf:"bytes,31,opt,name=version,proto3" json:"version,omitempty"`
-	// The notice shown with a user message after the model refused its turn for safety. The refused turn leaves the model context and the
-	// message stays on screen. It is empty on other messages
+	// Safety refusal notice attached to a user message after its turn was removed from model context.
 	Refused string `protobuf:"bytes,32,opt,name=refused,proto3" json:"refused,omitempty"`
-	// The admission id for the input that this user message records. The chat gateway checks it to learn whether the store accepted an
-	// input. It is empty on other messages
+	// Input admission ID for gateway deduplication and status checks; empty on non-user messages.
 	Admission string `protobuf:"bytes,33,opt,name=admission,proto3" json:"admission,omitempty"`
-	// A tool result whose text a read cut to its preview length. Reading the message on its own returns the whole text
+	// True if a tool result's text was truncated to preview length during read.
 	Truncated bool `protobuf:"varint,34,opt,name=truncated,proto3" json:"truncated,omitempty"`
-	// Size of the whole text in bytes, set when truncated is
+	// Full byte length when truncated is true.
 	ContentBytes int64 `protobuf:"varint,35,opt,name=content_bytes,json=contentBytes,proto3" json:"content_bytes,omitempty"`
-	// Length of the whole text in characters, set when truncated is
+	// Full character length when truncated is true.
 	ContentChars int64 `protobuf:"varint,36,opt,name=content_chars,json=contentChars,proto3" json:"content_chars,omitempty"`
-	// The writer saw this message stored in the session before, so its uid came from a stored message. An append of it with no id and no
-	// version stores nothing when the session's active message with that uid replays the same way. It is never stored
+	// Ephemeral flag indicating the message originated from storage so idempotent appends can skip duplicate writes; never persisted.
 	Restored bool `protobuf:"varint,37,opt,name=restored,proto3" json:"restored,omitempty"`
-	// Stored user messages that the repair which makes user and agent messages alternate merged into this one: two or more, 0 for none.
-	// It is never stored
+	// Ephemeral count of consecutive stored user messages merged into this message during history normalization (0 if none).
 	Merged int32 `protobuf:"varint,38,opt,name=merged,proto3" json:"merged,omitempty"`
-	// Further stored messages this one stands for when the history was read without message ids: messages the repair dropped behind it,
-	// such as a tool call with no result, or folded into it. It is never stored
+	// Ephemeral count of additional dropped or folded stored messages represented by this message when IDs are absent.
 	Unnamed int32 `protobuf:"varint,39,opt,name=unnamed,proto3" json:"unnamed,omitempty"`
-	// The stored messages behind this one, each by role, text and tool call ids, so a compaction matches each to its stored message when the
-	// history has no message ids. It is never stored
+	// Ephemeral list of original stored messages merged or dropped behind this message for compaction matching.
 	Retired []*Retired `protobuf:"bytes,40,rep,name=retired,proto3" json:"retired,omitempty"`
-	// The ids for the stored messages that the repair merged into this one or dropped behind it. It is never stored
+	// Ephemeral list of stored row IDs merged or dropped behind this message.
 	AbsorbedIds []int64 `protobuf:"varint,41,rep,packed,name=absorbed_ids,json=absorbedIds,proto3" json:"absorbed_ids,omitempty"`
-	// What a tool result says of the side effect of its call: unknown when the call was given up after it started, so its effect may have
-	// happened, and none when a guard blocked the call before it ran. It is empty on other messages
+	// Tool call side-effect status ("unknown" if aborted mid-call, "none" if blocked before execution, or empty).
 	EffectDisposition string `protobuf:"bytes,42,opt,name=effect_disposition,json=effectDisposition,proto3" json:"effect_disposition,omitempty"`
-	// On a compaction handoff row of a stored read: how many messages the handoff summarized, as its recovery footer names them, 0 when it
-	// names none. It is never stored
+	// Ephemeral count of messages summarized in a compaction handoff row (0 if unspecified).
 	CompactedMessages int32 `protobuf:"varint,43,opt,name=compacted_messages,json=compactedMessages,proto3" json:"compacted_messages,omitempty"`
-	// What a model that receives the message must guarantee for the data it holds, such as the requirements of a connector's tool result. It
-	// is never sent to a model. A write keeps it in the display metadata of the stored message, and a read gives it back
+	// Data-use restrictions required for models receiving this message (e.g., connector constraints); persisted in display metadata, never sent to models.
 	DataUse []string `protobuf:"bytes,44,rep,name=data_use,json=dataUse,proto3" json:"data_use,omitempty"`
-	// What the user typed of a message a pre_llm_call hook withheld. It is never sent to a model. A write keeps it in the display
-	// metadata of the stored message, and a read gives it back
+	// User input withheld by a pre_llm_call hook; persisted in display metadata, never sent to models.
 	Withheld string `protobuf:"bytes,45,opt,name=withheld,proto3" json:"withheld,omitempty"`
-	// Reasoning tokens the provider reported for an agent reply, 0 when not known. A write keeps it in the display metadata of the stored
-	// message, and a read gives it back
+	// Provider-reported reasoning tokens for an assistant reply (0 if unknown); persisted in display metadata.
 	ReasoningTokens int64 `protobuf:"varint,46,opt,name=reasoning_tokens,json=reasoningTokens,proto3" json:"reasoning_tokens,omitempty"`
-	// A tool result the compressor cut to an excerpt before the model read it. A write keeps it in the display metadata of the stored
-	// message, and a read gives it back
+	// True if a tool result was trimmed to an excerpt by context compression; persisted in display metadata.
 	UnreadExcerpt bool `protobuf:"varint,47,opt,name=unread_excerpt,json=unreadExcerpt,proto3" json:"unread_excerpt,omitempty"`
-	// Messages the model wrote while it worked, as the transport read them. They are never sent to a model. A write keeps them in the
-	// display metadata of the stored message, and a read gives them back
+	// Intermediate commentary strings emitted by the model during tool work; persisted in display metadata, never sent to models.
 	Commentary []string `protobuf:"bytes,48,rep,name=commentary,proto3" json:"commentary,omitempty"`
-	// The reasoning without the commentary lines, made when the message is read and never stored
+	// Ephemeral reasoning text stripped of commentary lines on read; never persisted.
 	ShownReasoning string `protobuf:"bytes,49,opt,name=shown_reasoning,json=shownReasoning,proto3" json:"shown_reasoning,omitempty"`
-	// What kind of row it is where the display alone does not say: diagnostic for a hidden early warning about background work, scaffold
-	// for a nudge that lives within its turn, promoted for an answer taken from the model's reasoning. Empty for any other message
+	// Sub-classification when display alone is insufficient ("diagnostic", "scaffold", "promoted", or empty).
 	Category      string `protobuf:"bytes,50,opt,name=category,proto3" json:"category,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1542,14 +1510,14 @@ func (x *Message) GetCategory() string {
 	return ""
 }
 
-// Text that looks like instructions slipped in by someone else, found by the scanner in what the agent read
+// Prompt injection finding detected in external content.
 type Injection struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Where the text came from, in words a user reads, such as the Web search result
+	// Human-readable content source (e.g., "Web search result").
 	From string `protobuf:"bytes,1,opt,name=from,proto3" json:"from,omitempty"`
-	// The pattern ids it matched, such as prompt_injection
+	// Matched pattern IDs (e.g., "prompt_injection").
 	Threats []string `protobuf:"bytes,2,rep,name=threats,proto3" json:"threats,omitempty"`
-	// What icebath did with it: fenced, removed, refused or kept
+	// Action taken: "fenced", "removed", "refused", or "kept".
 	Did           string `protobuf:"bytes,3,opt,name=did,proto3" json:"did,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1606,7 +1574,7 @@ func (x *Injection) GetDid() string {
 	return ""
 }
 
-// Image or video sent to a model with a message
+// Image or video payload sent to a model.
 type Media struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	MimeType      string                 `protobuf:"bytes,1,opt,name=mime_type,json=mimeType,proto3" json:"mime_type,omitempty"`
@@ -1659,14 +1627,14 @@ func (x *Media) GetData() []byte {
 	return nil
 }
 
-// The attachment from one @ reference in a message, such as @file:main.go
+// Resolved @-reference attachment in a user message.
 type Attachment struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The reference text the user typed
+	// Raw reference text typed by the user.
 	Reference string `protobuf:"bytes,1,opt,name=reference,proto3" json:"reference,omitempty"`
-	// Tokens in what it attached, 0 when it attached nothing
+	// Token count of the attached content (0 on failure).
 	Tokens int64 `protobuf:"varint,2,opt,name=tokens,proto3" json:"tokens,omitempty"`
-	// Why it attached nothing, a sentence. It is empty when the reference attached something
+	// Error explanation if attachment failed, or empty on success.
 	Failure       string `protobuf:"bytes,3,opt,name=failure,proto3" json:"failure,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1723,16 +1691,16 @@ func (x *Attachment) GetFailure() string {
 	return ""
 }
 
-// A reaction to a message. Each author has one reaction on a message: a different emoji replaces it, and the same emoji again removes it
+// Emoji reaction on a message (at most one per author).
 type Reaction struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The emoji the author picked
+	// Selected emoji.
 	Emoji string `protobuf:"bytes,1,opt,name=emoji,proto3" json:"emoji,omitempty"`
-	// Who reacted, such as user
+	// Author identifier (e.g., "user").
 	Author string `protobuf:"bytes,2,opt,name=author,proto3" json:"author,omitempty"`
-	// When the author set the reaction
+	// Reaction timestamp.
 	At *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=at,proto3" json:"at,omitempty"`
-	// The agent saw the reaction. Each reaction reaches the agent once, at the start of the next user turn
+	// True once delivered to the agent at the start of a subsequent turn.
 	Seen          bool `protobuf:"varint,4,opt,name=seen,proto3" json:"seen,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1796,16 +1764,16 @@ func (x *Reaction) GetSeen() bool {
 	return false
 }
 
-// A reaction that the agent has not seen, with the message that received it. Reading the reactions marks them seen
+// Unseen reaction paired with its target message metadata; reading marks it seen.
 type Reacted struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The row id for the message that received the reaction
+	// Target message row ID.
 	Message int64 `protobuf:"varint,1,opt,name=message,proto3" json:"message,omitempty"`
-	// The role for that message
+	// Target message role.
 	Role Role `protobuf:"varint,2,opt,name=role,proto3,enum=icebath.sessions.v1.Role" json:"role,omitempty"`
-	// The emoji the author picked
+	// Selected emoji.
 	Emoji string `protobuf:"bytes,3,opt,name=emoji,proto3" json:"emoji,omitempty"`
-	// The text for that message, empty when it has no text
+	// Target message text, or empty if none.
 	Text          string `protobuf:"bytes,4,opt,name=text,proto3" json:"text,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1869,20 +1837,18 @@ func (x *Reacted) GetText() string {
 	return ""
 }
 
-// A stored message that the repair which makes user and agent messages alternate merged or dropped behind another message, kept by the
-// fields a compaction matches it to its stored message with
+// Original stored message folded or dropped during history alternation repair, retained for compaction matching.
 type Retired struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The role for the stored message
+	// Stored message role.
 	Role Role `protobuf:"varint,1,opt,name=role,proto3,enum=icebath.sessions.v1.Role" json:"role,omitempty"`
-	// Its text as the store gave it
+	// Stored message text.
 	Text string `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
-	// The call id that a tool result answers. It is empty on other messages
+	// Tool call ID answered by a tool result, or empty on other messages.
 	CallId string `protobuf:"bytes,3,opt,name=call_id,json=callId,proto3" json:"call_id,omitempty"`
-	// The ids for the tool calls that an agent message made
+	// Tool call IDs issued by an assistant message.
 	CallIds []string `protobuf:"bytes,4,rep,name=call_ids,json=callIds,proto3" json:"call_ids,omitempty"`
-	// The record of the carrying message's own stored message, taken before a fold rewrote its text. It is not one of the messages that
-	// unnamed counts
+	// True if this records the carrier message's own pre-fold text (excluded from unnamed count).
 	Own           bool `protobuf:"varint,5,opt,name=own,proto3" json:"own,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1953,13 +1919,13 @@ func (x *Retired) GetOwn() bool {
 	return false
 }
 
-// Who wrote the user side of a turn when it is not the person at the window, such as another bot whose message a relay passes on
+// External user-turn author (e.g., a relayed bot message).
 type Author struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Their id and name as the sender gives them, cleaned
+	// Sanitized sender ID and display name.
 	Id   string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	// A bot wrote it, and its place in a chain of bots writing to each other, from 1 to 1000. 0 outside a chain
+	// Whether the author is a bot and its hop count in a bot-to-bot chain (1-1000, or 0 outside a chain).
 	Bot           bool  `protobuf:"varint,3,opt,name=bot,proto3" json:"bot,omitempty"`
 	Hops          int32 `protobuf:"varint,4,opt,name=hops,proto3" json:"hops,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -2024,35 +1990,34 @@ func (x *Author) GetHops() int32 {
 	return 0
 }
 
-// Which sessions a listing, prune, archive or export takes. Unset fields match every session
+// Filter criteria for listing, pruning, archiving, or exporting sessions.
 type Filter struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Limit  int32                  `protobuf:"varint,1,opt,name=limit,proto3" json:"limit,omitempty"`
 	Offset int32                  `protobuf:"varint,2,opt,name=offset,proto3" json:"offset,omitempty"`
 	Source string                 `protobuf:"bytes,3,opt,name=source,proto3" json:"source,omitempty"`
-	// Sources left out
+	// Excluded session sources.
 	ExcludeSources []string `protobuf:"bytes,4,rep,name=exclude_sources,json=excludeSources,proto3" json:"exclude_sources,omitempty"`
-	// Working directory at or under this one
+	// Working directory prefix filter.
 	Directory string `protobuf:"bytes,5,opt,name=directory,proto3" json:"directory,omitempty"`
-	// Git repo root or directory that contains these words or ends with them
+	// Substring or suffix match against git repo root or working directory.
 	Workspace string `protobuf:"bytes,6,opt,name=workspace,proto3" json:"workspace,omitempty"`
-	// Words in the id, title or first message
+	// Substring query matched against session ID, title, or first message.
 	Search string `protobuf:"bytes,7,opt,name=search,proto3" json:"search,omitempty"`
-	// The sessions' profile. Empty means the profile in use: the profile for the terminal that sent the request, otherwise the server
-	// profile. Ids for sessions on another profile match nothing
+	// Target profile. Defaults to the terminal or server active profile when empty.
 	Profile         string `protobuf:"bytes,8,opt,name=profile,proto3" json:"profile,omitempty"`
 	IncludeArchived bool   `protobuf:"varint,9,opt,name=include_archived,json=includeArchived,proto3" json:"include_archived,omitempty"`
 	IncludeHidden   bool   `protobuf:"varint,10,opt,name=include_hidden,json=includeHidden,proto3" json:"include_hidden,omitempty"`
-	// Subagents too
+	// Includes subagent sessions.
 	IncludeChildren bool `protobuf:"varint,11,opt,name=include_children,json=includeChildren,proto3" json:"include_children,omitempty"`
-	// Sessions with no messages
+	// Includes sessions with zero messages.
 	IncludeEmpty bool `protobuf:"varint,12,opt,name=include_empty,json=includeEmpty,proto3" json:"include_empty,omitempty"`
 	OnlyPinned   bool `protobuf:"varint,13,opt,name=only_pinned,json=onlyPinned,proto3" json:"only_pinned,omitempty"`
 	OnlyArchived bool `protobuf:"varint,14,opt,name=only_archived,json=onlyArchived,proto3" json:"only_archived,omitempty"`
-	// Sessions that a live process runs, for archive. Prune never deletes a running session
+	// Includes sessions owned by a live process (applies to Archive; Prune never deletes owned sessions).
 	IncludeOwned  bool `protobuf:"varint,15,opt,name=include_owned,json=includeOwned,proto3" json:"include_owned,omitempty"`
 	IncludePinned bool `protobuf:"varint,16,opt,name=include_pinned,json=includePinned,proto3" json:"include_pinned,omitempty"`
-	// Last active before or at and after these
+	// Timestamp bounds on last activity and start time.
 	ActiveBefore  *timestamppb.Timestamp `protobuf:"bytes,17,opt,name=active_before,json=activeBefore,proto3" json:"active_before,omitempty"`
 	ActiveAfter   *timestamppb.Timestamp `protobuf:"bytes,18,opt,name=active_after,json=activeAfter,proto3" json:"active_after,omitempty"`
 	StartedBefore *timestamppb.Timestamp `protobuf:"bytes,19,opt,name=started_before,json=startedBefore,proto3" json:"started_before,omitempty"`
@@ -2074,19 +2039,17 @@ type Filter struct {
 	MinToolCalls  *int64                 `protobuf:"varint,35,opt,name=min_tool_calls,json=minToolCalls,proto3,oneof" json:"min_tool_calls,omitempty"`
 	MaxToolCalls  *int64                 `protobuf:"varint,36,opt,name=max_tool_calls,json=maxToolCalls,proto3,oneof" json:"max_tool_calls,omitempty"`
 	Ids           []string               `protobuf:"bytes,37,rep,name=ids,proto3" json:"ids,omitempty"`
-	// Fills each session's status from its last message
+	// Populates each session's status field from its final message.
 	Status bool `protobuf:"varint,38,opt,name=status,proto3" json:"status,omitempty"`
-	// Newest first by start rather than by last activity
+	// Sorts newest first by creation time instead of last activity.
 	ByStart bool `protobuf:"varint,40,opt,name=by_start,json=byStart,proto3" json:"by_start,omitempty"`
-	// Only sessions with these relations, such as subagent. Empty takes every relation
+	// Restricts results to specific parent relations (e.g., "subagent"); empty matches all.
 	Relations []string `protobuf:"bytes,41,rep,name=relations,proto3" json:"relations,omitempty"`
-	// Only sessions that a live process runs
+	// Matches only sessions currently owned by a live process.
 	OnlyOwned bool `protobuf:"varint,42,opt,name=only_owned,json=onlyOwned,proto3" json:"only_owned,omitempty"`
-	// A listing also gives every pinned session that the other filters match and the page left out, archived ones too, so a pin stays in
-	// reach
+	// Appends matching pinned sessions (including archived) omitted by pagination limits.
 	KeepPins bool `protobuf:"varint,43,opt,name=keep_pins,json=keepPins,proto3" json:"keep_pins,omitempty"`
-	// Only sessions in this workspace: the sessions whose git repo root is this folder, and the sessions with no repo root whose working
-	// directory is at or under it
+	// Restricts results to sessions with matching git_root, or matching directory prefix when git_root is empty.
 	WorkspaceKey  string `protobuf:"bytes,44,opt,name=workspace_key,json=workspaceKey,proto3" json:"workspace_key,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2426,27 +2389,22 @@ func (x *Filter) GetWorkspaceKey() string {
 type CreateRequest struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	Directory string                 `protobuf:"bytes,1,opt,name=directory,proto3" json:"directory,omitempty"`
-	// The session's profile, the profile in use when empty
+	// Target profile. Defaults to the active profile when empty.
 	Profile string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Surface that starts it, "tui" when empty
+	// Originating surface. Defaults to "tui" when empty.
 	Source   string `protobuf:"bytes,3,opt,name=source,proto3" json:"source,omitempty"`
 	Title    string `protobuf:"bytes,4,opt,name=title,proto3" json:"title,omitempty"`
 	ParentId string `protobuf:"bytes,5,opt,name=parent_id,json=parentId,proto3" json:"parent_id,omitempty"`
-	// How it comes from the parent: fork or spawned. Required with parent_id
+	// Parent relationship ("fork" or "spawned"). Required when parent_id is set.
 	Relation string `protobuf:"bytes,6,opt,name=relation,proto3" json:"relation,omitempty"`
-	// The client's id for the create, which makes the session a local conversation with a receipt whose id comes from this id. The same
-	// create sent again answers the session it made, and a create under the same id that differs in its request or its client environment
-	// is refused. A session made from a parent takes no request id
+	// Idempotency key for top-level local sessions; mismatched retries are rejected. Disallowed when parent_id is set.
 	RequestId string `protobuf:"bytes,7,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
-	// A create reads neither fence, since the session it makes has no revision or generation before it
+	// Unused on Create (no prior state exists to fence).
 	ExpectedRevision   *int64 `protobuf:"varint,8,opt,name=expected_revision,json=expectedRevision,proto3,oneof" json:"expected_revision,omitempty"`
 	ExpectedGeneration *int64 `protobuf:"varint,9,opt,name=expected_generation,json=expectedGeneration,proto3,oneof" json:"expected_generation,omitempty"`
-	// The environment variables of the client's shell, frozen with the session as the rules of the client's machine keep them and lent to
-	// its tools. Set and empty is a client with no variables, unlike unset, which is no client. It makes the session a local conversation
-	// with a receipt, like request_id
+	// Filtered client shell environment variables bound to the session; empty map indicates a client with no variables, unset indicates no client.
 	ClientEnv *ClientEnv `protobuf:"bytes,10,opt,name=client_env,json=clientEnv,proto3,oneof" json:"client_env,omitempty"`
-	// The name of the computer the client runs on. A client in the server's process, or one that connects over the server's loopback and
-	// gives the server's own name, shares the server's machine and lends the session its programs
+	// Client hostname; local or matching loopback clients inherit server host tools.
 	ClientHost    string `protobuf:"bytes,11,opt,name=client_host,json=clientHost,proto3" json:"client_host,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2559,7 +2517,7 @@ func (x *CreateRequest) GetClientHost() string {
 	return ""
 }
 
-// The environment variables of a client's shell, by name
+// Client shell environment variables keyed by variable name.
 type ClientEnv struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Values        map[string]string      `protobuf:"bytes,1,rep,name=values,proto3" json:"values,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
@@ -2695,13 +2653,13 @@ func (x *ListRequest) GetFilter() *Filter {
 type ListResponse struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Sessions []*Session             `protobuf:"bytes,1,rep,name=sessions,proto3" json:"sessions,omitempty"`
-	// More match than the limit let through
+	// True if additional matching sessions exceed the limit.
 	More bool `protobuf:"varint,2,opt,name=more,proto3" json:"more,omitempty"`
-	// The digest of the listed columns over every session, for a store that keeps no list revision
+	// Digest of listed columns across all sessions for stores without a list revision counter.
 	Digest []byte `protobuf:"bytes,3,opt,name=digest,proto3" json:"digest,omitempty"`
-	// The store's list revision, which moves with every change to a listed column, 0 when the store keeps none
+	// Monotonic store revision incremented on listed column changes (0 if unsupported).
 	Revision int64 `protobuf:"varint,4,opt,name=revision,proto3" json:"revision,omitempty"`
-	// The schema cookie of the store's file, read with the revision. A list is current while both are unchanged
+	// Store schema cookie paired with revision to detect schema changes.
 	Cookie        int64 `protobuf:"varint,5,opt,name=cookie,proto3" json:"cookie,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2775,7 +2733,7 @@ func (x *ListResponse) GetCookie() int64 {
 type GetRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// The session's profile, the profile in use when empty. A session on another profile is not found
+	// Target profile. Defaults to the active profile when empty.
 	Profile       string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2880,9 +2838,9 @@ func (x *GetResponse) GetMessages() []*Message {
 type ResolveRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Ref   string                 `protobuf:"bytes,1,opt,name=ref,proto3" json:"ref,omitempty"`
-	// The profile for the sessions that the ref identifies, the profile in use when empty. A session on another profile is not found
+	// Target profile. Defaults to the active profile when empty.
 	Profile string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Follows compression to the newest session that continues the named session, the session a resume picks up
+	// Follows compaction continuations to the latest session in the chain.
 	Tip           bool `protobuf:"varint,3,opt,name=tip,proto3" json:"tip,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2987,15 +2945,13 @@ type RenameRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Title string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
-	// The session's profile, the profile in use when empty. A session on another profile is not found
+	// Target profile. Defaults to the active profile when empty.
 	Profile string `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
-	// The client's id for the change, a new one when empty. Sent again for the same session, it answers with the stored result of the first
-	// change, and a different change under the same id is refused
+	// Idempotency key for deduplicating retries; mismatched requests under the same ID are rejected.
 	RequestId string `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
-	// The session's runtime_revision that the client read, the session's count now when unset. A change sent with an older count is refused
+	// Expected runtime_revision for optimistic concurrency; defaults to current revision when unset.
 	ExpectedRevision *int64 `protobuf:"varint,5,opt,name=expected_revision,json=expectedRevision,proto3,oneof" json:"expected_revision,omitempty"`
-	// The session's runtime_generation that the client read, so a change from an earlier turn is refused. Unset sends none, unless the
-	// change must carry one, which then carries the session's count now
+	// Expected runtime_generation to fence stale turns; defaults to current generation if required.
 	ExpectedGeneration *int64 `protobuf:"varint,6,opt,name=expected_generation,json=expectedGeneration,proto3,oneof" json:"expected_generation,omitempty"`
 	unknownFields      protoimpl.UnknownFields
 	sizeCache          protoimpl.SizeCache
@@ -3120,17 +3076,15 @@ func (x *RenameResponse) GetTitle() string {
 type DeleteRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// The session's profile, the profile in use when empty. A session on another profile is not found
+	// Target profile. Defaults to the active profile when empty.
 	Profile string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
-	// The client's id for the change, a new one when empty. Sent again for the same session, it answers with the stored result of the first
-	// change, and a different change under the same id is refused
+	// Idempotency key for deduplicating retries; mismatched requests under the same ID are rejected.
 	RequestId string `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
-	// The session's runtime_revision that the client read, the session's count now when unset. A change sent with an older count is refused
+	// Expected runtime_revision for optimistic concurrency; defaults to current revision when unset.
 	ExpectedRevision *int64 `protobuf:"varint,4,opt,name=expected_revision,json=expectedRevision,proto3,oneof" json:"expected_revision,omitempty"`
-	// The session's runtime_generation that the client read, so a change from an earlier turn is refused. Unset sends none, unless the
-	// change must carry one, which then carries the session's count now
+	// Expected runtime_generation to fence stale turns; defaults to current generation if required.
 	ExpectedGeneration *int64 `protobuf:"varint,5,opt,name=expected_generation,json=expectedGeneration,proto3,oneof" json:"expected_generation,omitempty"`
-	// Refuses with session_pinned, and deletes nothing, when any session the delete would remove is pinned, also one the client never listed
+	// Fails with session_pinned without deleting anything if any descendant or continuation in the deletion tree is pinned.
 	KeepPinned    bool `protobuf:"varint,6,opt,name=keep_pinned,json=keepPinned,proto3" json:"keep_pinned,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3210,7 +3164,7 @@ func (x *DeleteRequest) GetKeepPinned() bool {
 
 type DeleteResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Every session deleted: the requested session, the sessions it continued and its subagent sessions
+	// All deleted session IDs, including continuations and subagents.
 	Ids           []string `protobuf:"bytes,1,rep,name=ids,proto3" json:"ids,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3259,22 +3213,19 @@ type MarkRequest struct {
 	Pinned   *bool                  `protobuf:"varint,2,opt,name=pinned,proto3,oneof" json:"pinned,omitempty"`
 	Archived *bool                  `protobuf:"varint,3,opt,name=archived,proto3,oneof" json:"archived,omitempty"`
 	Hidden   *bool                  `protobuf:"varint,4,opt,name=hidden,proto3,oneof" json:"hidden,omitempty"`
-	// Marks it read now
+	// Marks the session as read now.
 	Read bool `protobuf:"varint,5,opt,name=read,proto3" json:"read,omitempty"`
-	// The session's profile, the profile in use when empty. A session on another profile is not found
+	// Target profile. Defaults to the active profile when empty.
 	Profile string `protobuf:"bytes,6,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Marks it unread, so it shows activity the user has not seen until it is marked read again. A request that sets read and unread
-	// together is refused
+	// Marks the session as unread; rejected if combined with read=true.
 	Unread bool `protobuf:"varint,7,opt,name=unread,proto3" json:"unread,omitempty"`
-	// The client's id for the change, a new one when empty. Sent again for the same session, it answers with the stored result of the first
-	// change, and a different change under the same id is refused
+	// Idempotency key for deduplicating retries; mismatched requests under the same ID are rejected.
 	RequestId string `protobuf:"bytes,8,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
-	// The session's runtime_revision that the client read, the session's count now when unset. A change sent with an older count is refused
+	// Expected runtime_revision for optimistic concurrency; defaults to current revision when unset.
 	ExpectedRevision *int64 `protobuf:"varint,9,opt,name=expected_revision,json=expectedRevision,proto3,oneof" json:"expected_revision,omitempty"`
-	// The session's runtime_generation that the client read, so a change from an earlier turn is refused. Unset sends none, unless the
-	// change must carry one, which then carries the session's count now
+	// Expected runtime_generation to fence stale turns; defaults to current generation if required.
 	ExpectedGeneration *int64 `protobuf:"varint,10,opt,name=expected_generation,json=expectedGeneration,proto3,oneof" json:"expected_generation,omitempty"`
-	// The title the session takes in the same receipted change as the marks, written the way Rename writes it. Unset leaves the title as it is
+	// Optional title update applied atomically with the marks; unset leaves title unchanged.
 	Title         *string `protobuf:"bytes,11,opt,name=title,proto3,oneof" json:"title,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3434,21 +3385,19 @@ func (x *MarkResponse) GetSession() *Session {
 type BranchRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// Title of the branch, the next numbered one of the session's when empty
+	// Branch title; auto-numbered from the source session title when empty.
 	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
-	// Copies the messages before this one, every message for 0
+	// Copies messages strictly before this message ID (0 copies all messages).
 	Before int64 `protobuf:"varint,3,opt,name=before,proto3" json:"before,omitempty"`
-	// The session's profile, also used by the branch. Empty means the profile in use. A session on another profile is not found
+	// Source and target profile. Defaults to the active profile when empty.
 	Profile string `protobuf:"bytes,4,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Surface that makes the branch, "tui" when empty: the branch's source and surface
+	// Originating surface for the branch ("tui" when empty).
 	Source string `protobuf:"bytes,5,opt,name=source,proto3" json:"source,omitempty"`
-	// The client's id for the branch, which makes it a change with a receipt: sent again for the same session, it answers the branch the
-	// first one made, and a different change under the same id is refused. Empty makes a branch without a receipt
+	// Idempotency key for deduplicating branch creation; empty creates an unreceipted branch.
 	RequestId string `protobuf:"bytes,6,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
-	// The session's runtime_revision that the client read, the session's count now when unset. A change sent with an older count is refused
+	// Expected runtime_revision for optimistic concurrency; defaults to current revision when unset.
 	ExpectedRevision *int64 `protobuf:"varint,7,opt,name=expected_revision,json=expectedRevision,proto3,oneof" json:"expected_revision,omitempty"`
-	// The session's runtime_generation that the client read, so a change from an earlier turn is refused. Unset sends none, unless the
-	// change must carry one, which then carries the session's count now
+	// Expected runtime_generation to fence stale turns; defaults to current generation if required.
 	ExpectedGeneration *int64 `protobuf:"varint,8,opt,name=expected_generation,json=expectedGeneration,proto3,oneof" json:"expected_generation,omitempty"`
 	unknownFields      protoimpl.UnknownFields
 	sizeCache          protoimpl.SizeCache
@@ -3592,28 +3541,25 @@ type SearchRequest struct {
 	ExcludeSources []string               `protobuf:"bytes,4,rep,name=exclude_sources,json=excludeSources,proto3" json:"exclude_sources,omitempty"`
 	Limit          int32                  `protobuf:"varint,5,opt,name=limit,proto3" json:"limit,omitempty"`
 	Offset         int32                  `protobuf:"varint,6,opt,name=offset,proto3" json:"offset,omitempty"`
-	// "newest", "oldest", or empty for relevance
+	// Sort order: "newest", "oldest", or empty for relevance.
 	Sort   string                 `protobuf:"bytes,7,opt,name=sort,proto3" json:"sort,omitempty"`
 	After  *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=after,proto3" json:"after,omitempty"`
 	Before *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=before,proto3" json:"before,omitempty"`
-	// The profile to search, the profile in use when empty
+	// Target profile. Defaults to the active profile when empty.
 	Profile string `protobuf:"bytes,10,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Only messages in these sessions. Unset searches every session, and a scope with no ids matches nothing
+	// Optional session ID whitelist; empty scope matches nothing, unset matches all.
 	Sessions *SessionScope `protobuf:"bytes,11,opt,name=sessions,proto3" json:"sessions,omitempty"`
-	// Only messages in sessions from these sources, on top of sources and exclude_sources. Unset filters nothing, and a scope with no names
-	// matches nothing
+	// Optional session source whitelist layered over sources/exclude_sources; empty scope matches nothing.
 	SourceScope *SourceScope `protobuf:"bytes,12,opt,name=source_scope,json=sourceScope,proto3" json:"source_scope,omitempty"`
-	// Messages that an undo or a rewind took back match too
+	// Includes messages reverted by undo or rewind.
 	IncludeInactive bool `protobuf:"varint,13,opt,name=include_inactive,json=includeInactive,proto3" json:"include_inactive,omitempty"`
-	// Only the messages of this session that left its live transcript, in place of include_inactive: the messages compaction folded away,
-	// and originals that a copy with the same uid and different text replaced, such as a tool result cut down at compaction
+	// Restricts search to messages removed from this session's active transcript via compaction or UID replacement, overriding include_inactive.
 	CompactedIn string `protobuf:"bytes,14,opt,name=compacted_in,json=compactedIn,proto3" json:"compacted_in,omitempty"`
-	// The hit fields to fill, by their names, the other fields left empty. Empty fills every field except context, which is filled when
-	// context is set or this names it. A name the search does not know is refused before the search runs
+	// Subset of hit fields to populate (always includes context if requested); unknown field names are rejected.
 	Fields []string `protobuf:"bytes,15,rep,name=fields,proto3" json:"fields,omitempty"`
-	// Every hit after offset, with limit left out
+	// Returns all matches after offset, ignoring limit.
 	Unlimited bool `protobuf:"varint,16,opt,name=unlimited,proto3" json:"unlimited,omitempty"`
-	// Fills the context of each hit
+	// Includes surrounding messages in each hit.
 	Context       bool `protobuf:"varint,17,opt,name=context,proto3" json:"context,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3768,10 +3714,10 @@ func (x *SearchRequest) GetContext() bool {
 	return false
 }
 
-// Sessions a search keeps to
+// Session ID whitelist for search.
 type SessionScope struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The session ids. A scope with no ids matches no session
+	// Allowed session IDs; empty matches no sessions.
 	Ids           []string `protobuf:"bytes,1,rep,name=ids,proto3" json:"ids,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3814,10 +3760,10 @@ func (x *SessionScope) GetIds() []string {
 	return nil
 }
 
-// Session sources a search keeps to
+// Session source whitelist for search.
 type SourceScope struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The source names, such as cron or telegram. A scope with no names matches no session
+	// Allowed source names (e.g., "cron", "telegram"); empty matches no sessions.
 	Names         []string `protobuf:"bytes,1,rep,name=names,proto3" json:"names,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3860,26 +3806,24 @@ func (x *SourceScope) GetNames() []string {
 	return nil
 }
 
-// Message matching a search
+// Search result hit.
 type Hit struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	Id        int64                  `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
 	SessionId string                 `protobuf:"bytes,2,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
 	Role      Role                   `protobuf:"varint,3,opt,name=role,proto3,enum=icebath.sessions.v1.Role" json:"role,omitempty"`
-	// Words around the match, the match between >>> and <<<
+	// Excerpt around the match, delimited by >>> and <<<.
 	Snippet        string                 `protobuf:"bytes,4,opt,name=snippet,proto3" json:"snippet,omitempty"`
 	Time           *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=time,proto3" json:"time,omitempty"`
 	ToolName       string                 `protobuf:"bytes,6,opt,name=tool_name,json=toolName,proto3" json:"tool_name,omitempty"`
 	Source         string                 `protobuf:"bytes,7,opt,name=source,proto3" json:"source,omitempty"`
 	Model          string                 `protobuf:"bytes,8,opt,name=model,proto3" json:"model,omitempty"`
 	SessionStarted *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=session_started,json=sessionStarted,proto3" json:"session_started,omitempty"`
-	// The title for the session that contains the match. It is empty when the session has no title
+	// Parent session title, or empty if untitled.
 	Title string `protobuf:"bytes,10,opt,name=title,proto3" json:"title,omitempty"`
-	// The context of the hit: the message shown before it in its session, the hit itself and the message shown after it. It is empty unless
-	// the search asked for context
+	// Preceding, matching, and following messages; empty unless context was requested.
 	Context []*Neighbour `protobuf:"bytes,11,rep,name=context,proto3" json:"context,omitempty"`
-	// The hit is an original that left the transcript while a copy with the same uid and different text stays, such as a tool result cut
-	// down at compaction
+	// True if the hit was replaced in the active transcript by a newer message with the same UID (e.g., pruned tool result).
 	Superseded    bool `protobuf:"varint,12,opt,name=superseded,proto3" json:"superseded,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3999,12 +3943,12 @@ func (x *Hit) GetSuperseded() bool {
 	return false
 }
 
-// One message in the context of a search hit
+// Surrounding message in a search hit's context.
 type Neighbour struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The role for the message
+	// Message role.
 	Role Role `protobuf:"varint,1,opt,name=role,proto3,enum=icebath.sessions.v1.Role" json:"role,omitempty"`
-	// Its text, cut to 200 characters
+	// Message text truncated to 200 characters.
 	Text          string `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4057,7 +4001,7 @@ func (x *Neighbour) GetText() string {
 type SearchResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Hits  []*Hit                 `protobuf:"bytes,1,rep,name=hits,proto3" json:"hits,omitempty"`
-	// The profile that was searched
+	// Searched profile name.
 	Profile       string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4111,7 +4055,7 @@ type PromptsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Limit int32                  `protobuf:"varint,2,opt,name=limit,proto3" json:"limit,omitempty"`
-	// The session's profile, the profile in use when empty. A session on another profile is not found
+	// Target profile. Defaults to the active profile when empty.
 	Profile       string `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4173,12 +4117,11 @@ type Prompt struct {
 	Id      int64                  `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
 	Time    *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=time,proto3" json:"time,omitempty"`
 	Preview string                 `protobuf:"bytes,3,opt,name=preview,proto3" json:"preview,omitempty"`
-	// Whole text the user sent
+	// Complete user prompt text.
 	Text string `protobuf:"bytes,4,opt,name=text,proto3" json:"text,omitempty"`
-	// Carries images or other media besides its text, so it can't be sent again as text
+	// True if the prompt includes non-text media and cannot be re-sent as plain text.
 	Media bool `protobuf:"varint,5,opt,name=media,proto3" json:"media,omitempty"`
-	// The id for the last message the model saw before this prompt, which a branch from before the prompt copies through. It is 0 when the
-	// prompt comes first
+	// Last model-visible message ID prior to this prompt (used as branch cutoff), or 0 if first.
 	Through       int64 `protobuf:"varint,6,opt,name=through,proto3" json:"through,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4303,27 +4246,23 @@ func (x *PromptsResponse) GetPrompts() []*Prompt {
 type PageRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// The session's profile, the profile in use when empty. A session on another profile is not found
+	// Target profile. Defaults to the active profile when empty.
 	Profile string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Which messages: active for the messages sent to the model, display for one shown row of each message a person sees, all for every
-	// stored message, rewound ones included. Any other word is refused
+	// Message view: "active" (model context), "display" (UI rows), or "all" (every stored message including rewound).
 	View string `protobuf:"bytes,3,opt,name=view,proto3" json:"view,omitempty"`
-	// Most messages on the page, every message to the end when unset, and an empty page when 0
+	// Maximum messages to return; returns all remaining when unset, or empty when 0.
 	Limit *int32 `protobuf:"varint,4,opt,name=limit,proto3,oneof" json:"limit,omitempty"`
-	// Messages skipped from the start, or from the newest end with latest
+	// Number of messages to skip from the start (or from the newest end when latest is true).
 	Offset int32 `protobuf:"varint,5,opt,name=offset,proto3" json:"offset,omitempty"`
-	// Pages back from the newest end, the page itself still oldest first
+	// Pages backward from the newest messages while returning results oldest first.
 	Latest bool `protobuf:"varint,6,opt,name=latest,proto3" json:"latest,omitempty"`
-	// Pages forward past this message id, 0 for none. It goes with neither latest nor offset, and with neither the display view nor
-	// include_lineage
+	// Forward cursor message ID (0 for none); incompatible with latest, offset, "display" view, and include_lineage.
 	After int64 `protobuf:"varint,7,opt,name=after,proto3" json:"after,omitempty"`
-	// Pages back from a cursor that a page of the same view and conversation gave as next_cursor. It needs latest, and goes with neither
-	// offset nor after
+	// Backward pagination cursor from next_cursor; requires latest=true and is incompatible with offset or after.
 	Before string `protobuf:"bytes,8,opt,name=before,proto3" json:"before,omitempty"`
-	// Reads the compression lineage from its root to this session, each message once across its sessions
+	// Reads across the full compression lineage from root to this session, deduplicating messages.
 	IncludeLineage bool `protobuf:"varint,9,opt,name=include_lineage,json=includeLineage,proto3" json:"include_lineage,omitempty"`
-	// Cuts each long tool result to this many characters, marked truncated, where the result's tool allows it. Results stay whole when 0,
-	// and a negative length is refused
+	// Truncates eligible tool results to this character count (0 disables truncation; negative values are rejected).
 	ToolPreviewChars int32 `protobuf:"varint,10,opt,name=tool_preview_chars,json=toolPreviewChars,proto3" json:"tool_preview_chars,omitempty"`
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
@@ -4431,11 +4370,11 @@ func (x *PageRequest) GetToolPreviewChars() int32 {
 
 type PageResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Oldest first
+	// Messages in chronological order (oldest first).
 	Messages []*Message `protobuf:"bytes,1,rep,name=messages,proto3" json:"messages,omitempty"`
-	// Messages remain past the page in the direction it was read
+	// True if additional messages exist in the pagination direction.
 	HasMore bool `protobuf:"varint,2,opt,name=has_more,json=hasMore,proto3" json:"has_more,omitempty"`
-	// The cursor for the page before this one, set for a page read from the newest end that left older messages
+	// Backward pagination cursor for older pages when reading from the newest end.
 	NextCursor    string `protobuf:"bytes,3,opt,name=next_cursor,json=nextCursor,proto3" json:"next_cursor,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4495,11 +4434,11 @@ func (x *PageResponse) GetNextCursor() string {
 type ExpandRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// The session's profile, the profile in use when empty. A session on another profile is not found
+	// Target profile. Defaults to the active profile when empty.
 	Profile string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
-	// The message id
+	// Target message ID.
 	Message int64 `protobuf:"varint,3,opt,name=message,proto3" json:"message,omitempty"`
-	// Finds the message in the compression lineage of the session too
+	// Searches across the session's compression lineage.
 	Lineage       bool `protobuf:"varint,4,opt,name=lineage,proto3" json:"lineage,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4565,8 +4504,7 @@ func (x *ExpandRequest) GetLineage() bool {
 
 type ExpandResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The message with its whole content. Unset when no such message is shown, such as one rewound, one only the model reads, or one of
-	// another conversation
+	// Full message content; unset if not visible (e.g., rewound, model-only, or in another conversation).
 	Message       *Message `protobuf:"bytes,1,opt,name=message,proto3" json:"message,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4612,11 +4550,11 @@ func (x *ExpandResponse) GetMessage() *Message {
 type TimelineRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// The session's profile, the profile in use when empty. A session on another profile is not found
+	// Target profile. Defaults to the active profile when empty.
 	Profile string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Most prompts on the page, 1 to 500, and 500 when 0. A limit past 500 is refused
+	// Maximum entries to return (1-500; 0 defaults to 500, >500 is rejected).
 	Limit int32 `protobuf:"varint,3,opt,name=limit,proto3" json:"limit,omitempty"`
-	// Starts after the prompt at this place, the next of an earlier page, and at the first prompt when 0. A negative place is refused
+	// Exclusive slot cursor from a prior page's next field (0 starts at the beginning; negative is rejected).
 	After         int64 `protobuf:"varint,4,opt,name=after,proto3" json:"after,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4680,22 +4618,22 @@ func (x *TimelineRequest) GetAfter() int64 {
 	return 0
 }
 
-// A prompt a person sent, as a timeline lists it
+// User prompt entry in a conversation timeline.
 type TimelineEntry struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The id for its shown message
+	// Display message ID.
 	Message int64 `protobuf:"varint,1,opt,name=message,proto3" json:"message,omitempty"`
-	// The session that stores that message
+	// Storing session ID.
 	SessionId string `protobuf:"bytes,2,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
 	Role      Role   `protobuf:"varint,3,opt,name=role,proto3,enum=icebath.sessions.v1.Role" json:"role,omitempty"`
-	// The start of the prompt, at most 120 characters, the last an ellipsis when the prompt was cut
+	// Prompt preview capped at 120 characters (ending with "..." if truncated).
 	Preview string                 `protobuf:"bytes,4,opt,name=preview,proto3" json:"preview,omitempty"`
 	Time    *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=time,proto3" json:"time,omitempty"`
-	// How the transcript shows it, empty for the usual way
+	// Display override mode, or empty for default rendering.
 	Display string `protobuf:"bytes,6,opt,name=display,proto3" json:"display,omitempty"`
-	// The message is a summary
+	// True if this entry is a compaction summary.
 	Summary bool `protobuf:"varint,7,opt,name=summary,proto3" json:"summary,omitempty"`
-	// Its place in the display order, which no compaction, prune or continuation moves
+	// Stable display-order index invariant across compaction, pruning, and continuations.
 	Slot          int64 `protobuf:"varint,8,opt,name=slot,proto3" json:"slot,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4789,17 +4727,17 @@ func (x *TimelineEntry) GetSlot() int64 {
 
 type TimelineResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Oldest first
+	// Entries in chronological order (oldest first).
 	Entries []*TimelineEntry `protobuf:"bytes,1,rep,name=entries,proto3" json:"entries,omitempty"`
-	// The limit and the place read after, as read
+	// Effective limit and after cursor.
 	Limit int32 `protobuf:"varint,2,opt,name=limit,proto3" json:"limit,omitempty"`
 	After int64 `protobuf:"varint,3,opt,name=after,proto3" json:"after,omitempty"`
-	// Entries on the page, and every prompt of the conversation
+	// Returned entry count and total prompt count across the conversation.
 	Returned int32 `protobuf:"varint,4,opt,name=returned,proto3" json:"returned,omitempty"`
 	Total    int32 `protobuf:"varint,5,opt,name=total,proto3" json:"total,omitempty"`
-	// Prompts follow the page
+	// True if more entries exist after this page.
 	More bool `protobuf:"varint,6,opt,name=more,proto3" json:"more,omitempty"`
-	// The after of the next page, 0 when no prompts follow
+	// Cursor value for the next page, or 0 if no entries remain.
 	Next          int64 `protobuf:"varint,7,opt,name=next,proto3" json:"next,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4887,14 +4825,13 @@ func (x *TimelineResponse) GetNext() int64 {
 type JumpRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// The session's profile, the profile in use when empty. A session on another profile is not found
+	// Target profile. Defaults to the active profile when empty.
 	Profile string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
-	// The id for the prompt's shown message, a message of a timeline entry
+	// Target prompt message ID from TimelineEntry.
 	Message int64 `protobuf:"varint,3,opt,name=message,proto3" json:"message,omitempty"`
-	// Most messages on the page, 1 to 120, and 120 when 0
+	// Maximum messages to return (1-120; 0 defaults to 120).
 	Limit int32 `protobuf:"varint,4,opt,name=limit,proto3" json:"limit,omitempty"`
-	// Cuts each long tool result to this many characters, marked truncated, where the result's tool allows it. Results stay whole when 0,
-	// and a negative length is refused
+	// Truncates eligible tool results to this character count (0 disables truncation; negative values are rejected).
 	ToolPreviewChars int32 `protobuf:"varint,5,opt,name=tool_preview_chars,json=toolPreviewChars,proto3" json:"tool_preview_chars,omitempty"`
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
@@ -4967,20 +4904,19 @@ func (x *JumpRequest) GetToolPreviewChars() int32 {
 
 type JumpResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The message is a prompt the session or its lineage shows. Every other field is empty when it is not
+	// True if the prompt exists in the session or its lineage; all other fields are empty when false.
 	Found bool `protobuf:"varint,1,opt,name=found,proto3" json:"found,omitempty"`
-	// The page, oldest first, starting at the prompt
+	// Display messages starting at the target prompt, oldest first.
 	Messages []*Message `protobuf:"bytes,2,rep,name=messages,proto3" json:"messages,omitempty"`
-	// Shown messages lie before the page, and after it
+	// Flags indicating whether display messages exist before or after this page.
 	HasOlder bool `protobuf:"varint,3,opt,name=has_older,json=hasOlder,proto3" json:"has_older,omitempty"`
 	HasNewer bool `protobuf:"varint,4,opt,name=has_newer,json=hasNewer,proto3" json:"has_newer,omitempty"`
-	// The cursor for the display page right before the prompt, set when has_older is: a Page of the display view with latest, before set to
-	// it, and include_lineage when the session continues others
+	// Cursor for paging backward before this prompt via Page(view="display", latest=true, before=next_cursor, include_lineage=...).
 	NextCursor string `protobuf:"bytes,5,opt,name=next_cursor,json=nextCursor,proto3" json:"next_cursor,omitempty"`
-	// The prompt's message id, and the limit as read
+	// Target prompt message ID and effective limit.
 	Message int64 `protobuf:"varint,6,opt,name=message,proto3" json:"message,omitempty"`
 	Limit   int32 `protobuf:"varint,7,opt,name=limit,proto3" json:"limit,omitempty"`
-	// Messages on the page, the shown messages before the prompt, and every shown message
+	// Returned count, zero-based offset before the prompt, and total display message count.
 	Returned      int32 `protobuf:"varint,8,opt,name=returned,proto3" json:"returned,omitempty"`
 	Offset        int32 `protobuf:"varint,9,opt,name=offset,proto3" json:"offset,omitempty"`
 	Total         int32 `protobuf:"varint,10,opt,name=total,proto3" json:"total,omitempty"`
@@ -5091,16 +5027,15 @@ func (x *JumpResponse) GetTotal() int32 {
 type StoredRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// The session's profile, the profile in use when empty. A session on another profile is not found
+	// Target profile. Defaults to the active profile when empty.
 	Profile string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
-	// The next_cursor of the read before, of the same session and direction. Empty reads the first page
+	// Pagination cursor from a prior StoredResponse; empty reads the first page.
 	Cursor string `protobuf:"bytes,3,opt,name=cursor,proto3" json:"cursor,omitempty"`
-	// Most rows on the page, compaction handoffs among them, 1 to 500 and 100 when 0. Up to 64 tool results stay past it with the call that
-	// made them, and the page stays under 2 MiB
+	// Maximum rows per page (1-500; 0 defaults to 100); up to 64 trailing tool results stay paired with their call, capped at 2 MiB.
 	Limit int32 `protobuf:"varint,4,opt,name=limit,proto3" json:"limit,omitempty"`
-	// Pages back from the newest message, so each next_cursor reads the page before. Otherwise the read polls forward from the oldest message
+	// Pages backward from the newest message instead of polling forward from the oldest.
 	Latest bool `protobuf:"varint,5,opt,name=latest,proto3" json:"latest,omitempty"`
-	// Keeps the bytes of each image on the page. Otherwise an image keeps its type and drops its bytes, which Expand reads
+	// Includes image bytes inline instead of metadata-only placeholders (retrievable via Expand).
 	InlineImages  bool `protobuf:"varint,6,opt,name=inline_images,json=inlineImages,proto3" json:"inline_images,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -5180,18 +5115,15 @@ func (x *StoredRequest) GetInlineImages() bool {
 
 type StoredResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Oldest first, with the compaction handoffs among them as rows of their own
+	// Messages oldest first, including compaction handoff rows.
 	Messages []*Message `protobuf:"bytes,1,rep,name=messages,proto3" json:"messages,omitempty"`
-	// The cursor for the next read. Polling forward always gives one, so a reader that caught up polls again from it, while paging back
-	// gives none past the oldest page
+	// Cursor for subsequent reads (always populated when polling forward; empty when reverse paging reaches the start).
 	NextCursor string `protobuf:"bytes,2,opt,name=next_cursor,json=nextCursor,proto3" json:"next_cursor,omitempty"`
-	// Rows remain past the page in the direction it was read
+	// True if additional rows exist in the read direction.
 	HasMore bool `protobuf:"varint,3,opt,name=has_more,json=hasMore,proto3" json:"has_more,omitempty"`
-	// The revisions of the messages read, summed over the session and the sessions it continues: an edit in place or a reaction moves it,
-	// a new message does not
+	// Sum of message revisions across the session and continuations (changes on in-place edits or reactions, not appends).
 	Revision int64 `protobuf:"varint,4,opt,name=revision,proto3" json:"revision,omitempty"`
-	// The page starts the read over, so the reader drops what it read before: the request had no cursor, or its cursor no longer holds since
-	// the session was compacted, rewound or continued in a new session, or a message the cursor covered changed or went away
+	// True if the client must reset state (no cursor provided, or cursor invalidated by compaction, rewind, continuation, or edit).
 	Restarted     bool `protobuf:"varint,5,opt,name=restarted,proto3" json:"restarted,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -5265,12 +5197,11 @@ func (x *StoredResponse) GetRestarted() bool {
 type ExportRequest struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Filter *Filter                `protobuf:"bytes,1,opt,name=filter,proto3" json:"filter,omitempty"`
-	// The full compression lineage for each session rather than one row
+	// Exports full compression lineage per session instead of a single session row.
 	Lineage bool `protobuf:"varint,2,opt,name=lineage,proto3" json:"lineage,omitempty"`
-	// Refuses a session longer than the export size limit, for formats built whole in memory
+	// Rejects sessions exceeding the in-memory export size limit.
 	Capped bool `protobuf:"varint,3,opt,name=capped,proto3" json:"capped,omitempty"`
-	// One transcript for each compression lineage that a matching session is in, whether lineage is set or not: the newest session in the
-	// lineage with its prompt and tools, the messages of every session in the lineage from the oldest session on, and their ids in segments
+	// Merges each matching compression lineage into one transcript (using the newest session's prompt/tools and ordered lineage messages).
 	Merged        bool `protobuf:"varint,4,opt,name=merged,proto3" json:"merged,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -5334,20 +5265,18 @@ func (x *ExportRequest) GetMerged() bool {
 	return false
 }
 
-// A session with every message in it
+// Complete exported session transcript.
 type Transcript struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Session  *Session               `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
 	Messages []*Message             `protobuf:"bytes,2,rep,name=messages,proto3" json:"messages,omitempty"`
-	// System prompt it last sent
+	// Last sent system prompt.
 	SystemPrompt string `protobuf:"bytes,3,opt,name=system_prompt,json=systemPrompt,proto3" json:"system_prompt,omitempty"`
-	// Names of the tools it was offered with that prompt, which head its trajectory
+	// Tool names offered with the system prompt.
 	Tools []string `protobuf:"bytes,4,rep,name=tools,proto3" json:"tools,omitempty"`
-	// For a merged export, the ids of the sessions whose messages it joins, oldest first: just the session itself when its lineage has no
-	// other session. Empty on every other transcript
+	// Ordered session IDs combined in a merged export; empty for non-merged transcripts.
 	Segments []string `protobuf:"bytes,5,rep,name=segments,proto3" json:"segments,omitempty"`
-	// Every column of the session's stored row as one JSON object keyed by column name, which an export fills and a backup line writes
-	// beside the fields above. An import reads none of it
+	// Complete database row serialized as JSON for exports/backups (ignored on import).
 	Row           string `protobuf:"bytes,6,opt,name=row,proto3" json:"row,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -5471,9 +5400,9 @@ func (x *ExportResponse) GetTranscripts() []*Transcript {
 
 type ImportRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Each goes to the profile it identifies, otherwise the profile in use. The store gives an id to a transcript without one
+	// Transcripts imported into their specified profile (or the active profile if empty); missing IDs are generated.
 	Transcripts []*Transcript `protobuf:"bytes,1,rep,name=transcripts,proto3" json:"transcripts,omitempty"`
-	// Leaves out another agent's session that its profile already has, imported before from the same file or the same agent session
+	// Skips external agent sessions already imported into the target profile.
 	Once          bool `protobuf:"varint,2,opt,name=once,proto3" json:"once,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -5526,12 +5455,11 @@ func (x *ImportRequest) GetOnce() bool {
 type ImportResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Ids   []string               `protobuf:"bytes,1,rep,name=ids,proto3" json:"ids,omitempty"`
-	// Sessions left out because one with the same id is already stored
+	// Session IDs skipped because they already exist in the store.
 	Skipped []string `protobuf:"bytes,2,rep,name=skipped,proto3" json:"skipped,omitempty"`
-	// For an import with once set, the stored sessions that already contain the skipped sessions from another agent, in the same order
+	// Existing session IDs matching skipped external sessions when once is true.
 	Existing []string `protobuf:"bytes,3,rep,name=existing,proto3" json:"existing,omitempty"`
-	// Imported sessions stored without the parent they named, because the session's profile has no such parent, stored or imported, or
-	// because the link would make a session its own ancestor
+	// Count of imported sessions with parent_id cleared because it was missing or would create a cycle.
 	Detached      int32 `protobuf:"varint,4,opt,name=detached,proto3" json:"detached,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -5595,14 +5523,14 @@ func (x *ImportResponse) GetDetached() int32 {
 	return 0
 }
 
-// An import entry that failed a check. One failed entry refuses the whole import, so nothing is stored
+// Validation failure for a single import entry (any failure aborts the entire import).
 type ImportProblem struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The entry's place in the import, from 0
+	// Zero-based index of the entry in the import batch.
 	Index int32 `protobuf:"varint,1,opt,name=index,proto3" json:"index,omitempty"`
-	// The sentence that says which check failed, naming the field
+	// Validation error message naming the failing field.
 	Error string `protobuf:"bytes,2,opt,name=error,proto3" json:"error,omitempty"`
-	// The entry's session id, empty when the entry has no usable id
+	// Entry session ID, or empty if invalid/missing.
 	SessionId     string `protobuf:"bytes,3,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -5659,7 +5587,7 @@ func (x *ImportProblem) GetSessionId() string {
 	return ""
 }
 
-// Every import entry that failed a check, sent as a detail on the error of a refused import
+// Error detail listing all validation failures from a rejected import.
 type ImportErrors struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Problems      []*ImportProblem       `protobuf:"bytes,1,rep,name=problems,proto3" json:"problems,omitempty"`
@@ -5706,36 +5634,33 @@ func (x *ImportErrors) GetProblems() []*ImportProblem {
 
 type SaveRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// jsonl, md, qmd, html or trace
+	// Output format: "jsonl", "md", "qmd", "html", or "trace".
 	Format string `protobuf:"bytes,1,opt,name=format,proto3" json:"format,omitempty"`
-	// One session by its id, the unique start of an id or its title, otherwise the sessions the filter matches, otherwise every profile
-	// session
+	// Target session (ID, unique prefix, or title); falls back to filter or all profile sessions.
 	Session string  `protobuf:"bytes,2,opt,name=session,proto3" json:"session,omitempty"`
 	Filter  *Filter `protobuf:"bytes,3,opt,name=filter,proto3" json:"filter,omitempty"`
-	// The profile to save, the profile in use when empty
+	// Target profile. Defaults to the active profile when empty.
 	Profile string `protobuf:"bytes,4,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Only the messages the user wrote, for jsonl and md
+	// Saves only user prompts (applies to "jsonl" and "md").
 	Prompts bool `protobuf:"varint,5,opt,name=prompts,proto3" json:"prompts,omitempty"`
-	// API keys, tokens and passwords hidden, which a trace does unless raw is set
+	// Redacts API keys, tokens, and passwords (enabled by default for "trace" unless raw is true).
 	Redact bool `protobuf:"varint,6,opt,name=redact,proto3" json:"redact,omitempty"`
 	Raw    bool `protobuf:"varint,7,opt,name=raw,proto3" json:"raw,omitempty"`
-	// With md and qmd, the sessions each one continues written into its file
+	// Includes continuation sessions in the same file (applies to "md" and "qmd").
 	Lineage bool `protobuf:"varint,8,opt,name=lineage,proto3" json:"lineage,omitempty"`
-	// With trace, the newest requested session is uploaded to the user's Hugging Face dataset instead of a file, public when asked, with the
-	// given token, otherwise with the profile token
+	// Uploads the newest matching trace to Hugging Face instead of writing a file (using token or profile default).
 	Upload bool   `protobuf:"varint,9,opt,name=upload,proto3" json:"upload,omitempty"`
 	Public bool   `protobuf:"varint,10,opt,name=public,proto3" json:"public,omitempty"`
 	Token  string `protobuf:"bytes,11,opt,name=token,proto3" json:"token,omitempty"`
-	// With md and qmd for one session, the session is deleted once its file checks out
+	// Deletes a single saved session after verifying its "md" or "qmd" output.
 	DeleteAfter bool `protobuf:"varint,12,opt,name=delete_after,json=deleteAfter,proto3" json:"delete_after,omitempty"`
-	// With md and qmd, a file there already replaced
+	// Overwrites existing "md" or "qmd" output files.
 	Force bool `protobuf:"varint,13,opt,name=force,proto3" json:"force,omitempty"`
-	// File or folder to write. A dash sends the bytes back, and empty writes to the profile exports folder
+	// Destination file or directory ("-" returns bytes in response; empty uses the profile exports directory).
 	Output string `protobuf:"bytes,14,opt,name=output,proto3" json:"output,omitempty"`
-	// Only lists the sessions it would write
+	// Lists matching sessions without writing files.
 	DryRun bool `protobuf:"varint,15,opt,name=dry_run,json=dryRun,proto3" json:"dry_run,omitempty"`
-	// Base folder for a relative output when the named session has no working folder, such as the terminal folder. When the session has a
-	// working folder, a relative output goes under that folder
+	// Base directory for relative output paths when the session has no working directory.
 	Base          string `protobuf:"bytes,16,opt,name=base,proto3" json:"base,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -5883,14 +5808,14 @@ func (x *SaveRequest) GetBase() string {
 	return ""
 }
 
-// One progress line for a save, output bytes for a dash output, or the matching sessions on a dry run, then the outcome
+// Streaming progress, inline data bytes, dry-run matches, or completion status for Save.
 type SaveResponse struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Line    string                 `protobuf:"bytes,1,opt,name=line,proto3" json:"line,omitempty"`
 	Tone    Tone                   `protobuf:"varint,6,opt,name=tone,proto3,enum=icebath.sessions.v1.Tone" json:"tone,omitempty"`
 	Data    []byte                 `protobuf:"bytes,2,opt,name=data,proto3" json:"data,omitempty"`
 	Matches []*Session             `protobuf:"bytes,3,rep,name=matches,proto3" json:"matches,omitempty"`
-	// Last message: the save finished, and failed when failed is set
+	// True on the final stream event; failed indicates an error.
 	Done          bool `protobuf:"varint,4,opt,name=done,proto3" json:"done,omitempty"`
 	Failed        bool `protobuf:"varint,5,opt,name=failed,proto3" json:"failed,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -5971,9 +5896,9 @@ func (x *SaveResponse) GetFailed() bool {
 
 type RestoreRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// JSONL export on the server's computer
+	// Path to a JSONL export file on the server host.
 	Path string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
-	// The target profile, the profile in use when empty
+	// Target profile. Defaults to the active profile when empty.
 	Profile       string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -6023,13 +5948,13 @@ func (x *RestoreRequest) GetProfile() string {
 	return ""
 }
 
-// The current restore step, a line about a finished step, then the outcome
+// Streaming progress and completion status for Restore.
 type RestoreResponse struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Status string                 `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
 	Line   string                 `protobuf:"bytes,2,opt,name=line,proto3" json:"line,omitempty"`
 	Tone   Tone                   `protobuf:"varint,5,opt,name=tone,proto3,enum=icebath.sessions.v1.Tone" json:"tone,omitempty"`
-	// Last message: the restore finished, and failed when failed is set
+	// True on the final stream event; failed indicates an error.
 	Done          bool `protobuf:"varint,3,opt,name=done,proto3" json:"done,omitempty"`
 	Failed        bool `protobuf:"varint,4,opt,name=failed,proto3" json:"failed,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -6103,7 +6028,7 @@ func (x *RestoreResponse) GetFailed() bool {
 
 type ImportersRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The profile with the variables that set the agent folders, the profile in use when empty
+	// Profile providing agent directory overrides. Defaults to the active profile when empty.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -6146,13 +6071,13 @@ func (x *ImportersRequest) GetProfile() string {
 	return ""
 }
 
-// Another coding agent with conversations that icebath imports
+// External coding agent with importable local session files.
 type Importer struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The source name that an imported conversation keeps
+	// Source identifier assigned to imported sessions.
 	Name  string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
-	// The folder on the server's computer where the agent keeps its sessions
+	// Host directory where the external agent stores sessions.
 	Folder        string `protobuf:"bytes,3,opt,name=folder,proto3" json:"folder,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -6255,11 +6180,11 @@ func (x *ImportersResponse) GetImporters() []*Importer {
 
 type ImportableRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Name of the importer
+	// Importer name.
 	Importer string `protobuf:"bytes,1,opt,name=importer,proto3" json:"importer,omitempty"`
-	// Most conversations listed, 50 when 0
+	// Maximum conversations to list (0 defaults to 50).
 	Limit int32 `protobuf:"varint,2,opt,name=limit,proto3" json:"limit,omitempty"`
-	// The profile with the variables that set the agent folder, the profile in use when empty
+	// Profile providing agent directory overrides. Defaults to the active profile when empty.
 	Profile       string `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -6316,15 +6241,15 @@ func (x *ImportableRequest) GetProfile() string {
 	return ""
 }
 
-// Another agent's conversation in its file, in the form a list shows
+// Summary of an importable external agent conversation file.
 type Importable struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Path  string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
 	Title string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
-	// Folder it worked in
+	// Session working directory.
 	Directory string                 `protobuf:"bytes,3,opt,name=directory,proto3" json:"directory,omitempty"`
 	Modified  *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=modified,proto3" json:"modified,omitempty"`
-	// Messages between the user and the agent
+	// Number of user and assistant messages.
 	Messages      int32 `protobuf:"varint,5,opt,name=messages,proto3" json:"messages,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -6398,7 +6323,7 @@ func (x *Importable) GetMessages() int32 {
 type ImportableResponse struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Sessions []*Importable          `protobuf:"bytes,1,rep,name=sessions,proto3" json:"sessions,omitempty"`
-	// The folder that was searched for the conversations
+	// Directory scanned for session files.
 	Folder        string `protobuf:"bytes,2,opt,name=folder,proto3" json:"folder,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -6450,11 +6375,11 @@ func (x *ImportableResponse) GetFolder() string {
 
 type AdoptRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Session file on the server's computer
+	// Path to the session file on the server host.
 	Path string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
-	// Name of the importer that reads it. Empty picks the importer from its path
+	// Importer name; auto-detected from path when empty.
 	Importer string `protobuf:"bytes,2,opt,name=importer,proto3" json:"importer,omitempty"`
-	// The target profile, the profile in use when empty
+	// Target profile. Defaults to the active profile when empty.
 	Profile       string `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -6514,13 +6439,13 @@ func (x *AdoptRequest) GetProfile() string {
 type AdoptResponse struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	SessionId string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	// The profile imported it before, so the session is the one it was imported as
+	// True if the file was already imported into this profile.
 	Before bool `protobuf:"varint,2,opt,name=before,proto3" json:"before,omitempty"`
-	// Title of the agent that made it
+	// Display title of the originating agent.
 	Title string `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
-	// Candidate importers for the file when its path matches several or no importer, for the user to pick from. Nothing is imported then
+	// Candidate importers returned when path detection is ambiguous or unmatched (no import performed).
 	Choices []*Importer `protobuf:"bytes,4,rep,name=choices,proto3" json:"choices,omitempty"`
-	// The session's profile
+	// Target session profile.
 	Profile       string `protobuf:"bytes,5,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -6593,20 +6518,16 @@ func (x *AdoptResponse) GetProfile() string {
 
 type PruneRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Sessions in the filter's profile, the profile in use when the filter has no profile
+	// Target filter; defaults to the active profile when filter.profile is empty.
 	Filter *Filter `protobuf:"bytes,1,opt,name=filter,proto3" json:"filter,omitempty"`
 	DryRun bool    `protobuf:"varint,2,opt,name=dry_run,json=dryRun,proto3" json:"dry_run,omitempty"`
-	// Go ahead while other processes hold the store
+	// Proceeds even while other processes hold the store open.
 	Force bool `protobuf:"varint,3,opt,name=force,proto3" json:"force,omitempty"`
-	// Takes, in place of what the filter selects, the chat app sessions of the filter's profile that never ran a turn and started more
-	// than this many days ago, where 0 takes every such session. Such a session has a chat key and is still open, with no title, message,
-	// tool call, model call, token or activity, and is neither pinned nor archived. A filter that sets anything besides its profile, and a
-	// count that is negative or not a number, are refused
+	// Targets unpinned, unarchived, open chat sessions older than this many days (0 matches all) that never ran a turn; incompatible with other filter fields.
 	NeverActiveDays *float64 `protobuf:"fixed64,4,opt,name=never_active_days,json=neverActiveDays,proto3,oneof" json:"never_active_days,omitempty"`
-	// Answers, with the counts, the estimate of what the prune would delete and free, and deletes nothing
+	// Returns deletion size and count estimates without modifying the store.
 	Estimate bool `protobuf:"varint,5,opt,name=estimate,proto3" json:"estimate,omitempty"`
-	// With estimate, counts every session of each conversation the prune takes, as the prune deletes them, in place of the newest
-	// session of each alone
+	// With estimate, counts every session in each matched conversation rather than only the newest session.
 	Whole         bool `protobuf:"varint,6,opt,name=whole,proto3" json:"whole,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -6686,13 +6607,13 @@ func (x *PruneRequest) GetWhole() bool {
 
 type PruneEstimate struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Sessions the prune would delete
+	// Number of sessions eligible for deletion.
 	Prunable int64 `protobuf:"varint,1,opt,name=prunable,proto3" json:"prunable,omitempty"`
-	// Sessions in the store, of every profile
+	// Total sessions in the store across all profiles.
 	Total int64 `protobuf:"varint,2,opt,name=total,proto3" json:"total,omitempty"`
-	// Stored bytes of the messages of the prunable sessions
+	// Message bytes belonging to prunable sessions.
 	PrunableBytes int64 `protobuf:"varint,3,opt,name=prunable_bytes,json=prunableBytes,proto3" json:"prunable_bytes,omitempty"`
-	// Stored bytes of every message in the store, unset when the prune would delete nothing
+	// Total message bytes in the store; unset when prunable is 0.
 	TotalBytes    *int64 `protobuf:"varint,4,opt,name=total_bytes,json=totalBytes,proto3,oneof" json:"total_bytes,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -6758,11 +6679,11 @@ func (x *PruneEstimate) GetTotalBytes() int64 {
 
 type PruneCounts struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Conversations the prune takes, by their newest session
+	// Matched conversations counted by their newest session.
 	Matches int64 `protobuf:"varint,1,opt,name=matches,proto3" json:"matches,omitempty"`
-	// Matching conversations the prune leaves because a live process runs them, 0 when the filter takes those
+	// Matched conversations skipped because they are owned by a live process.
 	Open int64 `protobuf:"varint,2,opt,name=open,proto3" json:"open,omitempty"`
-	// Matching conversations that a pin on one of their sessions keeps from the prune, counted also when the filter takes pinned ones
+	// Matched conversations protected by a pinned session.
 	Pinned        int64 `protobuf:"varint,3,opt,name=pinned,proto3" json:"pinned,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -6821,7 +6742,7 @@ func (x *PruneCounts) GetPinned() int64 {
 
 type SweepRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The profile to sweep, every profile when empty
+	// Target profile, or all profiles when empty.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	DryRun        bool   `protobuf:"varint,2,opt,name=dry_run,json=dryRun,proto3" json:"dry_run,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -6874,12 +6795,11 @@ func (x *SweepRequest) GetDryRun() bool {
 
 type SweepResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Terminal app sessions that ended with no title and no message, deleted or on a dry run to delete
+	// Ended terminal sessions with no title and no messages (deleted or dry-run candidates).
 	Ghosts []string `protobuf:"bytes,1,rep,name=ghosts,proto3" json:"ghosts,omitempty"`
-	// Open sessions with no title and no message that a schedule, a board, a subagent run, a tool or a rescue left a day or more
-	// ago, deleted or on a dry run to delete
+	// Abandoned open empty sessions older than one day from cron, kanban, subagent, tool, or rescue sources.
 	StaleOpen []string `protobuf:"bytes,2,rep,name=stale_open,json=staleOpen,proto3" json:"stale_open,omitempty"`
-	// Another writer kept the store busy after some deletes committed, so it stopped there and its next run deletes the rest
+	// True if stopped early due to write contention from another process.
 	StoppedEarly  bool `protobuf:"varint,3,opt,name=stopped_early,json=stoppedEarly,proto3" json:"stopped_early,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -6938,26 +6858,25 @@ func (x *SweepResponse) GetStoppedEarly() bool {
 
 type PruneResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Sessions deleted, or on a dry run the sessions to delete
+	// Deleted sessions (or candidates on a dry run).
 	Sessions []*Session `protobuf:"bytes,1,rep,name=sessions,proto3" json:"sessions,omitempty"`
 	Deleted  int32      `protobuf:"varint,2,opt,name=deleted,proto3" json:"deleted,omitempty"`
-	// Matching sessions left alone because a live process runs them
+	// Matched sessions skipped because a live process owns them.
 	Owned    int32 `protobuf:"varint,3,opt,name=owned,proto3" json:"owned,omitempty"`
 	Vacuumed bool  `protobuf:"varint,5,opt,name=vacuumed,proto3" json:"vacuumed,omitempty"`
-	// Matching sessions left alone because they are pinned
+	// Matched sessions skipped because they are pinned.
 	Pinned int32 `protobuf:"varint,6,opt,name=pinned,proto3" json:"pinned,omitempty"`
-	// Matching conversations that the prune left whole because they have live work, such as a running turn, a compression or an input
-	// still queued or running in them or in their subagents, each by the id for its newest session
+	// Matched conversations skipped entirely due to active work (e.g., running turn, compaction, or queued input), identified by newest session ID.
 	Skipped []string `protobuf:"bytes,7,rep,name=skipped,proto3" json:"skipped,omitempty"`
-	// For a prune of sessions that never ran a turn, the chat routes that named the deleted sessions and went with them
+	// Chat routes deleted alongside never-active sessions.
 	Routes int32 `protobuf:"varint,8,opt,name=routes,proto3" json:"routes,omitempty"`
-	// Set when the request asked for the estimate
+	// Deletion estimate when requested.
 	Estimate *PruneEstimate `protobuf:"bytes,9,opt,name=estimate,proto3" json:"estimate,omitempty"`
-	// What the filter matched before anything was deleted, unset for a prune of the sessions that never ran a turn
+	// Pre-deletion match breakdown (unset for never_active_days prunes).
 	Counts *PruneCounts `protobuf:"bytes,10,opt,name=counts,proto3" json:"counts,omitempty"`
-	// The ids of every session deleted, each session of every deleted conversation
+	// All deleted session IDs across every deleted conversation.
 	DeletedIds []string `protobuf:"bytes,11,rep,name=deleted_ids,json=deletedIds,proto3" json:"deleted_ids,omitempty"`
-	// Another writer kept the store busy after some deletes committed, so it stopped there and its next run deletes the rest
+	// True if stopped early due to write contention from another process.
 	StoppedEarly  bool `protobuf:"varint,12,opt,name=stopped_early,json=stoppedEarly,proto3" json:"stopped_early,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -7072,15 +6991,12 @@ func (x *PruneResponse) GetStoppedEarly() bool {
 
 type ArchiveRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Sessions in the filter's profile, the profile in use when the filter has no profile
+	// Target filter; defaults to the active profile when filter.profile is empty.
 	Filter *Filter `protobuf:"bytes,1,opt,name=filter,proto3" json:"filter,omitempty"`
 	DryRun bool    `protobuf:"varint,2,opt,name=dry_run,json=dryRun,proto3" json:"dry_run,omitempty"`
-	// The client's id for the archive, which archives each matching session as a change with a receipt under this id, so the same archive
-	// sent again changes no session twice. Empty archives without receipts
+	// Idempotency key for receipted archiving; empty archives without receipts.
 	RequestId string `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
-	// The runtime_revision and runtime_generation that the client read of the one session the archive matches, with request_id. Unset takes
-	// each session's count now. A change sent with an older count is refused, and so is either fence when the filter matches more than one
-	// session
+	// Optimistic concurrency fences for single-session receipted archives; rejected if stale or if multiple sessions match.
 	ExpectedRevision   *int64 `protobuf:"varint,4,opt,name=expected_revision,json=expectedRevision,proto3,oneof" json:"expected_revision,omitempty"`
 	ExpectedGeneration *int64 `protobuf:"varint,5,opt,name=expected_generation,json=expectedGeneration,proto3,oneof" json:"expected_generation,omitempty"`
 	unknownFields      protoimpl.UnknownFields
@@ -7156,7 +7072,7 @@ type ArchiveResponse struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Sessions []*Session             `protobuf:"bytes,1,rep,name=sessions,proto3" json:"sessions,omitempty"`
 	Archived int32                  `protobuf:"varint,2,opt,name=archived,proto3" json:"archived,omitempty"`
-	// Matching sessions left alone because a live process runs them
+	// Matched sessions skipped because a live process owns them.
 	Owned         int32 `protobuf:"varint,3,opt,name=owned,proto3" json:"owned,omitempty"`
 	Pinned        int32 `protobuf:"varint,4,opt,name=pinned,proto3" json:"pinned,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -7223,7 +7139,7 @@ func (x *ArchiveResponse) GetPinned() int32 {
 
 type StatsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The profile to count, the profile in use when empty
+	// Target profile. Defaults to the active profile when empty.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -7320,39 +7236,37 @@ func (x *SourceCount) GetSessions() int64 {
 
 type StatsResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile sessions, their messages and their sources
+	// Profile session count, message count, and breakdown by source.
 	Sessions int64          `protobuf:"varint,1,opt,name=sessions,proto3" json:"sessions,omitempty"`
 	Messages int64          `protobuf:"varint,2,opt,name=messages,proto3" json:"messages,omitempty"`
 	Sources  []*SourceCount `protobuf:"bytes,3,rep,name=sources,proto3" json:"sources,omitempty"`
-	// The whole store, with the sessions for every profile: its size, its file and its journal mode
+	// Global store size, file path, and SQLite journal mode across all profiles.
 	Bytes       int64  `protobuf:"varint,4,opt,name=bytes,proto3" json:"bytes,omitempty"`
 	Path        string `protobuf:"bytes,5,opt,name=path,proto3" json:"path,omitempty"`
 	JournalMode string `protobuf:"bytes,6,opt,name=journal_mode,json=journalMode,proto3" json:"journal_mode,omitempty"`
-	// The active search index rebuild, unset when the index is complete
+	// Active search index rebuild progress; unset when complete.
 	Indexing *Indexing `protobuf:"bytes,7,opt,name=indexing,proto3" json:"indexing,omitempty"`
-	// The profile for the counts
+	// Profile evaluated for counts.
 	Profile string `protobuf:"bytes,8,opt,name=profile,proto3" json:"profile,omitempty"`
-	// The default folder for profile exports
+	// Default profile exports directory.
 	Exports string `protobuf:"bytes,9,opt,name=exports,proto3" json:"exports,omitempty"`
-	// The capabilities the store declares
+	// Declared store capabilities.
 	Capabilities *Capabilities `protobuf:"bytes,10,opt,name=capabilities,proto3" json:"capabilities,omitempty"`
-	// Whether the store can be read now, from a check that never creates, changes or repairs the store
+	// Non-mutating store readability probe result.
 	Health *Probe `protobuf:"bytes,11,opt,name=health,proto3" json:"health,omitempty"`
-	// Facts of the store file, each read on its own connection that can't write and unset when its read failed: its pages and their size,
-	// its free pages, its size from the pages, and the size of its write-ahead log, 0 when there is no log
+	// SQLite file metrics read via a read-only connection (unset if unread): page count, page size, free pages, logical size, and WAL size.
 	PageCount        *int64 `protobuf:"varint,12,opt,name=page_count,json=pageCount,proto3,oneof" json:"page_count,omitempty"`
 	PageSize         *int64 `protobuf:"varint,13,opt,name=page_size,json=pageSize,proto3,oneof" json:"page_size,omitempty"`
 	FreelistCount    *int64 `protobuf:"varint,14,opt,name=freelist_count,json=freelistCount,proto3,oneof" json:"freelist_count,omitempty"`
 	LogicalSizeBytes *int64 `protobuf:"varint,15,opt,name=logical_size_bytes,json=logicalSizeBytes,proto3,oneof" json:"logical_size_bytes,omitempty"`
 	WalSizeBytes     *int64 `protobuf:"varint,16,opt,name=wal_size_bytes,json=walSizeBytes,proto3,oneof" json:"wal_size_bytes,omitempty"`
-	// The search index tables the file holds, by name, read from the schema without reading the tables themselves
+	// Search index table names present in the schema.
 	SearchTables []string `protobuf:"bytes,17,rep,name=search_tables,json=searchTables,proto3" json:"search_tables,omitempty"`
-	// The state of the search index rebuild that the file records
+	// Recorded search index rebuild state.
 	Rebuild *Rebuild `protobuf:"bytes,18,opt,name=rebuild,proto3" json:"rebuild,omitempty"`
-	// The read of the search tables failed, so search_tables names none whether the file holds them or not
+	// True if reading search index schema metadata failed.
 	SearchTablesUnknown bool `protobuf:"varint,19,opt,name=search_tables_unknown,json=searchTablesUnknown,proto3" json:"search_tables_unknown,omitempty"`
-	// Data tables of a replaced search index still wait to be cleared, which Rebuild search in /storage finishes. False also when the read
-	// failed
+	// True if old search index tables are awaiting cleanup (completed by Rebuild search in /storage); false on read failure.
 	SearchTeardownPending bool `protobuf:"varint,20,opt,name=search_teardown_pending,json=searchTeardownPending,proto3" json:"search_teardown_pending,omitempty"`
 	unknownFields         protoimpl.UnknownFields
 	sizeCache             protoimpl.SizeCache
@@ -7528,18 +7442,15 @@ func (x *StatsResponse) GetSearchTeardownPending() bool {
 	return false
 }
 
-// What the store file records of a rebuild of its search index
+// Persisted search index rebuild checkpoint.
 type Rebuild struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Message id the rebuild indexed up to, and the highest message id it indexes. Each is unset when the file records none or its read
-	// failed
+	// Last indexed message ID and target high-water mark; unset if unrecorded or unread.
 	Progress  *int64 `protobuf:"varint,1,opt,name=progress,proto3,oneof" json:"progress,omitempty"`
 	HighWater *int64 `protobuf:"varint,2,opt,name=high_water,json=highWater,proto3,oneof" json:"high_water,omitempty"`
-	// The rebuild has messages left: a high water is recorded and the progress is below it
+	// True if high_water is set and progress has not reached it.
 	Pending bool `protobuf:"varint,3,opt,name=pending,proto3" json:"pending,omitempty"`
-	// The JSON record of a rebuild that other processes keep waiting: how many times it waited, when the first and the latest wait were, the
-	// processes that held the file at the latest, since when and for how many waits that same set held it, and whether waiting for them is
-	// futile. Empty when no rebuild waits or the record does not read as a JSON object
+	// JSON metadata describing rebuild deferrals due to concurrent store holders, or empty if none/invalid.
 	Deferral      string `protobuf:"bytes,4,opt,name=deferral,proto3" json:"deferral,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -7603,10 +7514,10 @@ func (x *Rebuild) GetDeferral() string {
 	return ""
 }
 
-// Search index rebuild progress. The rebuild fills the index while searches scan the messages it has not reached yet
+// Active search index rebuild progress.
 type Indexing struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Message id indexed up to, and the highest the rebuild indexes
+	// Last indexed message ID and target high-water ID.
 	Indexed       int64 `protobuf:"varint,1,opt,name=indexed,proto3" json:"indexed,omitempty"`
 	Total         int64 `protobuf:"varint,2,opt,name=total,proto3" json:"total,omitempty"`
 	Percent       int32 `protobuf:"varint,3,opt,name=percent,proto3" json:"percent,omitempty"`
@@ -7665,31 +7576,28 @@ func (x *Indexing) GetPercent() int32 {
 	return 0
 }
 
-// The store declares these facts about itself, and a client checks a flag here instead of the store's name. A flag is true only once the
-// store does that work
+// Store feature flags exposed to clients.
 type Capabilities struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Search finds messages by whole words
+	// Supports full-text word search.
 	FullText bool `protobuf:"varint,1,opt,name=full_text,json=fullText,proto3" json:"full_text,omitempty"`
-	// Search finds messages by any part of a word
+	// Supports substring search.
 	Substring bool `protobuf:"varint,2,opt,name=substring,proto3" json:"substring,omitempty"`
-	// The store takes compression locks, turn leases and other claims inside one transaction, so two processes never win the same claim
+	// Supports atomic transactional claims for compression locks and turn leases.
 	Claims bool `protobuf:"varint,3,opt,name=claims,proto3" json:"claims,omitempty"`
-	// Processes on one computer share the store at the same time
+	// Supports concurrent multi-process access on the same host.
 	CrossProcess bool `protobuf:"varint,4,opt,name=cross_process,json=crossProcess,proto3" json:"cross_process,omitempty"`
-	// The store runs on another computer and is reached over the network
+	// Store is hosted remotely over the network.
 	Remote bool `protobuf:"varint,5,opt,name=remote,proto3" json:"remote,omitempty"`
-	// Committed writes survive closing and opening the store again
+	// Persists committed writes across store reopens.
 	Reopen bool `protobuf:"varint,6,opt,name=reopen,proto3" json:"reopen,omitempty"`
-	// The store refuses a write stamped with an epoch, revision or generation that it has moved past
+	// Enforces epoch, revision, and generation concurrency fences.
 	Fences bool `protobuf:"varint,7,opt,name=fences,proto3" json:"fences,omitempty"`
-	// The store records each input sent to a session in a durable ledger and runs a session's inputs in order, each exactly once. A turn
-	// that a crash cut off blocks its session until the user resolves that turn
+	// Tracks session inputs in a durable ordered admission ledger and blocks sessions on unresolved crash turns.
 	Admissions bool `protobuf:"varint,8,opt,name=admissions,proto3" json:"admissions,omitempty"`
-	// A change commits its receipt with the change itself, so a repeated request gets the stored result back instead of running again
+	// Persists idempotency receipts atomically with mutations.
 	Receipts bool `protobuf:"varint,9,opt,name=receipts,proto3" json:"receipts,omitempty"`
-	// The store answers the admin tasks on its file: integrity checks, journal mode, schema repair, index upkeep, compaction, backup and
-	// restore
+	// Supports file administration tasks (integrity checks, journal mode, repair, indexing, compaction, backup/restore).
 	Admin         bool `protobuf:"varint,10,opt,name=admin,proto3" json:"admin,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -7795,15 +7703,14 @@ func (x *Capabilities) GetAdmin() bool {
 	return false
 }
 
-// One check of whether the store can be read now, which never creates, changes or repairs the store
+// Non-mutating store readability check result.
 type Probe struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Either ok or degraded
+	// Status: "ok" or "degraded".
 	Status string `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
-	// More about the status: not initialized while the store has no file yet, corrupt once damage was found, otherwise the kind of error
-	// that failed the read. It is empty when the read succeeded
+	// Diagnostic detail ("not initialized", "corrupt", or read error kind); empty when healthy.
 	Detail string `protobuf:"bytes,2,opt,name=detail,proto3" json:"detail,omitempty"`
-	// Either ok or corrupt. Corrupt stays until the process restarts, once any reader or writer in the process found structural damage
+	// Sticky process-wide health state ("ok" or "corrupt").
 	State         string `protobuf:"bytes,3,opt,name=state,proto3" json:"state,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -7860,15 +7767,14 @@ func (x *Probe) GetState() string {
 	return ""
 }
 
-// A refusal by the store, sent as a detail on the call's error. A client compares its reason, and field and detail say which check refused
-// and why
+// Structured store rejection detail attached to RPC errors.
 type Refusal struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The code a client compares, such as session_busy, stale_epoch, stale_generation, revision_conflict or unknown_execution
+	// Machine-readable error code (e.g., "session_busy", "stale_epoch", "stale_generation", "revision_conflict", "unknown_execution").
 	Reason string `protobuf:"bytes,1,opt,name=reason,proto3" json:"reason,omitempty"`
-	// The check that refused, cut to one line of up to 80 characters, or empty
+	// Failing check or field name (truncated to 80 characters), or empty.
 	Field string `protobuf:"bytes,2,opt,name=field,proto3" json:"field,omitempty"`
-	// Why the check refused, cut to one line of up to 160 characters, or empty
+	// Concise refusal explanation (truncated to 160 characters), or empty.
 	Detail        string `protobuf:"bytes,3,opt,name=detail,proto3" json:"detail,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -7928,30 +7834,27 @@ func (x *Refusal) GetDetail() string {
 type MaintainRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Task  Task                   `protobuf:"varint,1,opt,name=task,proto3,enum=icebath.sessions.v1.Task" json:"task,omitempty"`
-	// Go ahead while other processes hold the store
+	// Proceeds even while other processes hold the store open.
 	Force  bool `protobuf:"varint,2,opt,name=force,proto3" json:"force,omitempty"`
 	DryRun bool `protobuf:"varint,3,opt,name=dry_run,json=dryRun,proto3" json:"dry_run,omitempty"`
 	Backup bool `protobuf:"varint,4,opt,name=backup,proto3" json:"backup,omitempty"`
-	// Leave out the final VACUUM of optimize-storage
+	// Skips the trailing VACUUM during optimize-storage.
 	NoVacuum bool `protobuf:"varint,5,opt,name=no_vacuum,json=noVacuum,proto3" json:"no_vacuum,omitempty"`
-	// Only report, for repair and recover
+	// Reports issues without modifying data (for repair and recover).
 	CheckOnly bool `protobuf:"varint,6,opt,name=check_only,json=checkOnly,proto3" json:"check_only,omitempty"`
-	// Journal mode to switch to: "wal" or "delete"
+	// Target SQLite journal mode: "wal" or "delete".
 	Mode string `protobuf:"bytes,7,opt,name=mode,proto3" json:"mode,omitempty"`
-	// Store file to work on, the store in use when empty
+	// Store file path override; uses the active store when empty.
 	Path string `protobuf:"bytes,8,opt,name=path,proto3" json:"path,omitempty"`
-	// Recover: new store to write, working copy folder, rows a batch commits, salvage past damaged rows, report file
+	// Recovery options: output path, temporary work directory, batch commit size, partial salvage flag, and report path.
 	Output       string `protobuf:"bytes,9,opt,name=output,proto3" json:"output,omitempty"`
 	WorkDir      string `protobuf:"bytes,10,opt,name=work_dir,json=workDir,proto3" json:"work_dir,omitempty"`
 	ChunkSize    int32  `protobuf:"varint,11,opt,name=chunk_size,json=chunkSize,proto3" json:"chunk_size,omitempty"`
 	AllowPartial bool   `protobuf:"varint,12,opt,name=allow_partial,json=allowPartial,proto3" json:"allow_partial,omitempty"`
 	Report       string `protobuf:"bytes,13,opt,name=report,proto3" json:"report,omitempty"`
-	// The profile with the replies that a marker clearing changes, the sessions that an orphan repair reads, the sessions that a retitle
-	// of skill sessions titles again and the sessions that the delete of empty sessions takes, the profile in use when empty
+	// Target profile for bare-marker cleanup, orphan repair, skill retitling, and empty-session deletion; defaults to active profile.
 	Profile string `protobuf:"bytes,14,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Orphans: the window in seconds around the start of a session without a chat identity in which a session of the same chat app with
-	// one must have gone quiet to count as the session it continued. Not set reads the default of 900. A window of 0 admits only a session
-	// that went quiet at that start, and a negative one admits none
+	// Orphan matching window in seconds around session start (default 900; 0 requires exact timestamp match; negative matches none).
 	GapSeconds    *int32 `protobuf:"varint,15,opt,name=gap_seconds,json=gapSeconds,proto3,oneof" json:"gap_seconds,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -8092,17 +7995,17 @@ func (x *MaintainRequest) GetGapSeconds() int32 {
 	return 0
 }
 
-// One line of progress, then the outcome
+// Streaming progress line or final status for Maintain.
 type MaintainResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Line  string                 `protobuf:"bytes,1,opt,name=line,proto3" json:"line,omitempty"`
 	Tone  Tone                   `protobuf:"varint,5,opt,name=tone,proto3,enum=icebath.sessions.v1.Tone" json:"tone,omitempty"`
-	// Last message: the task finished, and failed when failed is set
+	// True on the final stream event; failed indicates an error.
 	Done   bool `protobuf:"varint,2,opt,name=done,proto3" json:"done,omitempty"`
 	Failed bool `protobuf:"varint,3,opt,name=failed,proto3" json:"failed,omitempty"`
-	// It failed because other processes hold the store, which force goes past
+	// True if blocked by other processes holding the store (bypassable with force).
 	Held bool `protobuf:"varint,4,opt,name=held,proto3" json:"held,omitempty"`
-	// Last message: the task found nothing to do, so running it would change nothing. Its line says what it found
+	// True on the final message if no action was required; line explains why.
 	Unneeded      bool `protobuf:"varint,6,opt,name=unneeded,proto3" json:"unneeded,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -8180,15 +8083,14 @@ func (x *MaintainResponse) GetUnneeded() bool {
 	return false
 }
 
-// What the doctor asks the store to check on its file. The store answers in process with a Diagnosis, and no service call carries either
+// In-process diagnostic request for store health checks (not exposed via RPC).
 type DiagnoseRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The doctor fixes what it finds, so the write probe also runs on a store larger than 1 GB that another process writes to
+	// Enables repair mode, running the write probe even on >1 GB stores with concurrent writers.
 	ShouldFix bool `protobuf:"varint,1,opt,name=should_fix,json=shouldFix,proto3" json:"should_fix,omitempty"`
-	// Seconds the quick integrity check may run before it stops, with no limit when 0
+	// Maximum seconds for quick integrity check (0 for unlimited).
 	DeadlineSeconds int32 `protobuf:"varint,2,opt,name=deadline_seconds,json=deadlineSeconds,proto3" json:"deadline_seconds,omitempty"`
-	// The profile that runs the doctor, the profile in use when empty. The checks cover the whole store file, which holds the sessions for
-	// every profile
+	// Requesting profile (checks still cover the shared store file across all profiles).
 	Profile       string `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -8245,14 +8147,14 @@ func (x *DiagnoseRequest) GetProfile() string {
 	return ""
 }
 
-// A process that has the store file or one of its sidecar files open, or an unsure entry for something the holder scan could not inspect
+// Process holding the store or sidecar file open, or an uncertain scan entry.
 type StoreHolder struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The process id, 0 for an unsure entry without a process
+	// Process ID, or 0 for an uncertain entry.
 	Pid int32 `protobuf:"varint,1,opt,name=pid,proto3" json:"pid,omitempty"`
-	// The file that the process has open, or why the scan could not inspect it when the entry is unsure
+	// Open file path, or failure reason when unsure is true.
 	Target string `protobuf:"bytes,2,opt,name=target,proto3" json:"target,omitempty"`
-	// The scan could not inspect a process or a file, so a process may have the store open
+	// True if a process or file could not be inspected reliably.
 	Unsure        bool `protobuf:"varint,3,opt,name=unsure,proto3" json:"unsure,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -8309,34 +8211,29 @@ func (x *StoreHolder) GetUnsure() bool {
 	return false
 }
 
-// What the doctor checks found on the store file
+// Store diagnostic findings.
 type Diagnosis struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Every other process that has the store file or one of its sidecar files open. An unsure holder stands for a process or a file that
-	// the scan could not inspect, so the list fails closed
+	// Other processes holding the store or sidecar files (includes unsure entries for fail-closed checks).
 	Holders []*StoreHolder `protobuf:"bytes,1,rep,name=holders,proto3" json:"holders,omitempty"`
-	// Every process, this one included, that has a deleted write-ahead log or shared memory file for the store open. While any process
-	// does, the checks that open the store file do not run, so quick_check, journal_mode, the write fields and structural_damage stay empty
+	// Processes (including self) holding deleted WAL or SHM sidecars; skips file-opening checks when non-empty.
 	DeletedSidecars []*StoreHolder `protobuf:"bytes,2,rep,name=deleted_sidecars,json=deletedSidecars,proto3" json:"deleted_sidecars,omitempty"`
-	// How many processes have the store file open, this one included, and whether the scan could count them
+	// Total processes holding the store open (including self) and whether the count is exact.
 	HolderCount      int32 `protobuf:"varint,3,opt,name=holder_count,json=holderCount,proto3" json:"holder_count,omitempty"`
 	HolderCountKnown bool  `protobuf:"varint,4,opt,name=holder_count_known,json=holderCountKnown,proto3" json:"holder_count_known,omitempty"`
-	// The answer from the quick integrity check: ok, absent when the store file does not exist, check-incomplete: exceeded and the
-	// deadline in seconds when the check ran past its deadline, check-failed: and the error when the check could not run, or the first
-	// problem that the check found
+	// Quick integrity check result: "ok", "absent", "check-incomplete: exceeded <n>s", "check-failed: <err>", or first problem.
 	QuickCheck string `protobuf:"bytes,5,opt,name=quick_check,json=quickCheck,proto3" json:"quick_check,omitempty"`
-	// The journal mode that the store file reports, such as wal or delete. Empty when the mode can't be read
+	// Reported SQLite journal mode ("wal", "delete", or empty if unreadable).
 	JournalMode string `protobuf:"bytes,6,opt,name=journal_mode,json=journalMode,proto3" json:"journal_mode,omitempty"`
-	// Why a write to the store failed the write probe, why the probe could not run, or the notice that the probe was skipped. Empty when
-	// the store passed
+	// Write probe failure or skip notice; empty if healthy.
 	WriteHealth string `protobuf:"bytes,7,opt,name=write_health,json=writeHealth,proto3" json:"write_health,omitempty"`
-	// The write probe ran and the store passed it
+	// True if the write probe ran and succeeded.
 	WriteHealthy bool `protobuf:"varint,8,opt,name=write_healthy,json=writeHealthy,proto3" json:"write_healthy,omitempty"`
-	// The write probe itself could not run, so the store is neither healthy nor due for a repair, and write_health says why
+	// True if the write probe could not execute (status indeterminate; see write_health).
 	WriteUnavailable bool `protobuf:"varint,9,opt,name=write_unavailable,json=writeUnavailable,proto3" json:"write_unavailable,omitempty"`
-	// The store file has damage outside its search index, which rebuilding the search index can't mend
+	// True if structural damage exists outside the search index.
 	StructuralDamage bool `protobuf:"varint,10,opt,name=structural_damage,json=structuralDamage,proto3" json:"structural_damage,omitempty"`
-	// A value that changes whenever the store content changes, and whether it could be read
+	// Store data version counter and whether it was readable.
 	ChangeStamp      int64 `protobuf:"varint,11,opt,name=change_stamp,json=changeStamp,proto3" json:"change_stamp,omitempty"`
 	ChangeStampKnown bool  `protobuf:"varint,12,opt,name=change_stamp_known,json=changeStampKnown,proto3" json:"change_stamp_known,omitempty"`
 	unknownFields    protoimpl.UnknownFields
@@ -8459,9 +8356,9 @@ func (x *Diagnosis) GetChangeStampKnown() bool {
 
 type RefreshPromptsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// One session by its id or the start of an id, every profile session when empty
+	// Target session ID or prefix; refreshes all sessions in the profile when empty.
 	SessionId string `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	// The profile with the sessions to refresh, the profile in use when empty
+	// Target profile. Defaults to the active profile when empty.
 	Profile       string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -8515,8 +8412,7 @@ type RefreshPromptsResponse struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	SessionId string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
 	Sessions  int64                  `protobuf:"varint,2,opt,name=sessions,proto3" json:"sessions,omitempty"`
-	// The prompt refresh count that the request raised, which only goes up. A session whose prompt was built at a lower count builds it
-	// again at its next message
+	// Incremented prompt refresh epoch; sessions built below this epoch rebuild on their next message.
 	Epoch         int64 `protobuf:"varint,3,opt,name=epoch,proto3" json:"epoch,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -8635,10 +8531,10 @@ func (x *PromptFinding) GetReason() string {
 
 type RepairPromptsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// One session by its id or the start of an id, every profile session when empty
+	// Target session ID or prefix; checks all sessions in the profile when empty.
 	SessionId string `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
 	Apply     bool   `protobuf:"varint,2,opt,name=apply,proto3" json:"apply,omitempty"`
-	// The profile to read, the profile in use when empty
+	// Target profile. Defaults to the active profile when empty.
 	Profile       string `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -8700,7 +8596,7 @@ type RepairPromptsResponse struct {
 	Findings     []*PromptFinding       `protobuf:"bytes,1,rep,name=findings,proto3" json:"findings,omitempty"`
 	Unverifiable []*PromptFinding       `protobuf:"bytes,2,rep,name=unverifiable,proto3" json:"unverifiable,omitempty"`
 	Cleared      []string               `protobuf:"bytes,3,rep,name=cleared,proto3" json:"cleared,omitempty"`
-	// The session asked for has no stored prompt
+	// True if the requested session has no stored system prompt.
 	Empty         bool   `protobuf:"varint,4,opt,name=empty,proto3" json:"empty,omitempty"`
 	SessionId     string `protobuf:"bytes,5,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -8772,34 +8668,30 @@ func (x *RepairPromptsResponse) GetSessionId() string {
 	return ""
 }
 
-// A message sent to a session and its outcome
+// Durable input admission record for a session turn.
 type Admission struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	Id        string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	SessionId string                 `protobuf:"bytes,2,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
 	Text      string                 `protobuf:"bytes,3,opt,name=text,proto3" json:"text,omitempty"`
-	// "queued", "started", "unknown" or "terminal"
+	// Admission state: "queued", "started", "unknown", or "terminal".
 	Status   string                 `protobuf:"bytes,4,opt,name=status,proto3" json:"status,omitempty"`
 	Created  *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=created,proto3" json:"created,omitempty"`
 	Started  *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=started,proto3" json:"started,omitempty"`
 	Attempts int32                  `protobuf:"varint,7,opt,name=attempts,proto3" json:"attempts,omitempty"`
-	// Who sent the input, such as local:<process key> for a terminal app or command client, messaging:<platform>, api:<key id>,
-	// cron-owner for a schedule, kanban:<board>, webhook:<route> or subagent:<parent session>
+	// Sender principal (e.g., "local:<key>", "messaging:<platform>", "api:<key>", "cron-owner", "kanban:<board>", "webhook:<route>", "subagent:<parent>").
 	PrincipalId string `protobuf:"bytes,8,opt,name=principal_id,json=principalId,proto3" json:"principal_id,omitempty"`
-	// The client's id for the input, or a random id when the request came without an id. The sender, the session and this id identify
-	// the input, so sending it again returns this admission
+	// Client or generated request ID used with sender and session for deduplication.
 	RequestId string `protobuf:"bytes,9,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
-	// How the input joins the session: queue, steer or redirect
+	// Scheduling intent: "queue", "steer", or "redirect".
 	Intent string `protobuf:"bytes,10,opt,name=intent,proto3" json:"intent,omitempty"`
-	// How the admission ended once it became terminal: completed, interrupted, rejected, failed, cancelled, steering or steered. It is
-	// empty while the admission is queued, started or unknown
+	// Terminal outcome ("completed", "interrupted", "rejected", "failed", "cancelled", "steering", "steered"), or empty while active.
 	Outcome string `protobuf:"bytes,11,opt,name=outcome,proto3" json:"outcome,omitempty"`
-	// The epoch stamped by the process that admitted the input, then by the process that started its turn. 0 when the admission has no
-	// epoch
+	// Owner epoch stamped on admission and turn start (0 if none).
 	OwnerEpoch int64 `protobuf:"varint,12,opt,name=owner_epoch,json=ownerEpoch,proto3" json:"owner_epoch,omitempty"`
-	// The session turn counter when the admission's turn started, which fences the turn's writes. 0 while the admission is queued
+	// Turn generation counter fencing writes (0 while queued).
 	Generation int64 `protobuf:"varint,13,opt,name=generation,proto3" json:"generation,omitempty"`
-	// The stored input in JSON
+	// Serialized input payload as JSON.
 	Payload       string `protobuf:"bytes,14,opt,name=payload,proto3" json:"payload,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -8936,7 +8828,7 @@ func (x *Admission) GetPayload() string {
 type LostRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Session string                 `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
-	// The profile that has the session, the profile in use when empty. A session on another profile is not found
+	// Target profile. Defaults to the active profile when empty.
 	Profile       string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -9041,9 +8933,9 @@ func (x *LostResponse) GetAdmissions() []*Admission {
 type DiscardRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Session string                 `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
-	// Admissions to discard, every lost one when empty
+	// Specific admission IDs to discard; discards all lost admissions when empty.
 	Admissions []string `protobuf:"bytes,2,rep,name=admissions,proto3" json:"admissions,omitempty"`
-	// The profile that has the session, the profile in use when empty. A session on another profile is not found
+	// Target profile. Defaults to the active profile when empty.
 	Profile       string `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -9190,11 +9082,11 @@ func (*WatchRequest) Descriptor() ([]byte, []int) {
 
 type WatchResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Sessions made, changed or deleted, every session when empty
+	// Created, updated, or deleted session IDs (empty indicates global refresh).
 	Ids []string `protobuf:"bytes,1,rep,name=ids,proto3" json:"ids,omitempty"`
-	// The store's list revision as the change left it, 0 when the store keeps none or the read failed
+	// Updated store list revision (0 if unsupported or unreadable).
 	ListRevision int64 `protobuf:"varint,2,opt,name=list_revision,json=listRevision,proto3" json:"list_revision,omitempty"`
-	// The schema cookie read with the revision
+	// Store schema cookie paired with list_revision.
 	ListCookie    int64 `protobuf:"varint,3,opt,name=list_cookie,json=listCookie,proto3" json:"list_cookie,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -9253,7 +9145,7 @@ func (x *WatchResponse) GetListCookie() int64 {
 
 type NoticesRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The profile with its own notices to give out along with the notices for every profile, the profile in use when empty
+	// Target profile for profile-specific and global notices. Defaults to the active profile when empty.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -9298,7 +9190,7 @@ func (x *NoticesRequest) GetProfile() string {
 
 type NoticesResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Full sentences, oldest first
+	// Complete notice sentences, oldest first.
 	Notices       []string `protobuf:"bytes,1,rep,name=notices,proto3" json:"notices,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -9343,12 +9235,11 @@ func (x *NoticesResponse) GetNotices() []string {
 
 type InsightsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The profile to read, the profile in use when empty
+	// Target profile. Defaults to the active profile when empty.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Days of the stretch the sessions started in, today one of them, 30 when 0
+	// Lookback window in days including today (0 defaults to 30).
 	Days int32 `protobuf:"varint,2,opt,name=days,proto3" json:"days,omitempty"`
-	// The only place to count sessions from, such as telegram or cron, matched against a session's source or the surface that made it. Empty
-	// counts every place
+	// Optional source or surface filter (e.g., "telegram", "cron"); empty includes all sources.
 	Source        string `protobuf:"bytes,3,opt,name=source,proto3" json:"source,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -9405,18 +9296,18 @@ func (x *InsightsRequest) GetSource() string {
 	return ""
 }
 
-// One name and its counts: sessions, tool calls or stored tool results, with their messages, tokens, tool calls and cost
+// Aggregated usage count and share for a single dimension (source, tool, directory, or day).
 type Tally struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Name   string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Count  int64                  `protobuf:"varint,2,opt,name=count,proto3" json:"count,omitempty"`
 	Tokens int64                  `protobuf:"varint,3,opt,name=tokens,proto3" json:"tokens,omitempty"`
 	Cost   float64                `protobuf:"fixed64,4,opt,name=cost,proto3" json:"cost,omitempty"`
-	// The display name for a session source, such as Telegram for telegram. Empty means the name itself
+	// Display label for session sources (e.g., "Telegram"); empty uses name.
 	Title     string `protobuf:"bytes,5,opt,name=title,proto3" json:"title,omitempty"`
 	Messages  int64  `protobuf:"varint,6,opt,name=messages,proto3" json:"messages,omitempty"`
 	ToolCalls int64  `protobuf:"varint,7,opt,name=tool_calls,json=toolCalls,proto3" json:"tool_calls,omitempty"`
-	// Share of every count, in percent
+	// Percentage share of total count.
 	Share         float64 `protobuf:"fixed64,8,opt,name=share,proto3" json:"share,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -9508,13 +9399,13 @@ func (x *Tally) GetShare() float64 {
 	return 0
 }
 
-// The usage by one model from one provider over the stretch
+// Aggregated model usage within a lookback window.
 type ModelInsight struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Model string                 `protobuf:"bytes,1,opt,name=model,proto3" json:"model,omitempty"`
-	// The provider that billed its calls, by the profile's name for that provider. Empty when no record identifies a provider
+	// Billing provider name in the profile, or empty if unrecorded.
 	Provider string `protobuf:"bytes,2,opt,name=provider,proto3" json:"provider,omitempty"`
-	// Sessions it ran calls in, and those calls
+	// Distinct sessions and API call counts.
 	Sessions   int64 `protobuf:"varint,3,opt,name=sessions,proto3" json:"sessions,omitempty"`
 	Calls      int64 `protobuf:"varint,4,opt,name=calls,proto3" json:"calls,omitempty"`
 	Input      int64 `protobuf:"varint,5,opt,name=input,proto3" json:"input,omitempty"`
@@ -9522,16 +9413,16 @@ type ModelInsight struct {
 	CacheRead  int64 `protobuf:"varint,7,opt,name=cache_read,json=cacheRead,proto3" json:"cache_read,omitempty"`
 	CacheWrite int64 `protobuf:"varint,8,opt,name=cache_write,json=cacheWrite,proto3" json:"cache_write,omitempty"`
 	Reasoning  int64 `protobuf:"varint,9,opt,name=reasoning,proto3" json:"reasoning,omitempty"`
-	// Estimated USD for its priced calls, at the models host prices when each call was made
+	// Estimated USD cost for priced calls using catalog pricing at call time.
 	Cost float64 `protobuf:"fixed64,10,opt,name=cost,proto3" json:"cost,omitempty"`
-	// USD the provider billed, where it said
+	// Provider-billed USD cost where reported.
 	Actual float64 `protobuf:"fixed64,11,opt,name=actual,proto3" json:"actual,omitempty"`
-	// Calls with an unknown cost, left out of cost, and calls that a subscription covers
+	// Calls with unknown cost (excluded from cost) and subscription-covered calls.
 	Unpriced int64 `protobuf:"varint,12,opt,name=unpriced,proto3" json:"unpriced,omitempty"`
 	Included int64 `protobuf:"varint,13,opt,name=included,proto3" json:"included,omitempty"`
-	// Helper tasks it ran calls for, such as compression, besides session turns
+	// Helper task names served besides main turns (e.g., "compression").
 	Tasks []string `protobuf:"bytes,14,rep,name=tasks,proto3" json:"tasks,omitempty"`
-	// Tool calls in the sessions where it ran the last turn
+	// Tool calls in sessions where this model ran the final turn.
 	ToolCalls     int64 `protobuf:"varint,15,opt,name=tool_calls,json=toolCalls,proto3" json:"tool_calls,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -9672,20 +9563,20 @@ func (x *ModelInsight) GetToolCalls() int64 {
 	return 0
 }
 
-// The agent's use of one skill over the stretch through the skill tools
+// Usage metrics for a single skill within the lookback window.
 type SkillInsight struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Name     string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Category string                 `protobuf:"bytes,2,opt,name=category,proto3" json:"category,omitempty"`
 	Loads    int64                  `protobuf:"varint,3,opt,name=loads,proto3" json:"loads,omitempty"`
 	Edits    int64                  `protobuf:"varint,4,opt,name=edits,proto3" json:"edits,omitempty"`
-	// Share of every load and change in the stretch, in percent
+	// Percentage share of all skill loads and edits in the window.
 	Share float64                `protobuf:"fixed64,5,opt,name=share,proto3" json:"share,omitempty"`
 	Last  *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=last,proto3" json:"last,omitempty"`
-	// Sessions that loaded or changed it, the one that did so latest first, at most ten, and how many there were
+	// Up to 10 most recent session IDs that used or edited the skill, plus total session count.
 	Sessions     []string `protobuf:"bytes,7,rep,name=sessions,proto3" json:"sessions,omitempty"`
 	SessionCount int64    `protobuf:"varint,8,opt,name=session_count,json=sessionCount,proto3" json:"session_count,omitempty"`
-	// Loads and changes in each stretch of SkillsInsight.step days, oldest first
+	// Bucketed usage counts per SkillsInsight.step days, oldest first.
 	Trend         []int64 `protobuf:"varint,9,rep,packed,name=trend,proto3" json:"trend,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -9784,12 +9675,12 @@ func (x *SkillInsight) GetTrend() []int64 {
 	return nil
 }
 
-// A profile skill that nothing loaded or changed in the stretch
+// Profile skill with zero loads or edits during the lookback window.
 type UnusedSkill struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Name     string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Category string                 `protobuf:"bytes,2,opt,name=category,proto3" json:"category,omitempty"`
-	// Last time anything loaded, viewed or changed it, unset when nothing ever did, and how many times in all
+	// Timestamp of last recorded load/view/edit (unset if never used) and lifetime use count.
 	Last          *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=last,proto3" json:"last,omitempty"`
 	Uses          int64                  `protobuf:"varint,4,opt,name=uses,proto3" json:"uses,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -9854,19 +9745,19 @@ func (x *UnusedSkill) GetUses() int64 {
 	return 0
 }
 
-// The agent's skill use over the stretch
+// Aggregated skill usage analytics over the lookback window.
 type SkillsInsight struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Loads int64                  `protobuf:"varint,1,opt,name=loads,proto3" json:"loads,omitempty"`
 	Edits int64                  `protobuf:"varint,2,opt,name=edits,proto3" json:"edits,omitempty"`
-	// Skills loaded or changed, the most first
+	// Used skills sorted by total activity descending.
 	Used []*SkillInsight `protobuf:"bytes,3,rep,name=used,proto3" json:"used,omitempty"`
-	// Profile skills that nothing loaded or changed: never used skills first, then by their last use, oldest first
+	// Unused profile skills sorted with never-used first, then oldest last-used.
 	Unused []*UnusedSkill `protobuf:"bytes,4,rep,name=unused,proto3" json:"unused,omitempty"`
-	// Profile skills, and whether icebath could read them. No skill is reported unused when icebath could not read them
+	// Total profile skills discovered and whether discovery succeeded (unused is omitted when false).
 	Known int64 `protobuf:"varint,5,opt,name=known,proto3" json:"known,omitempty"`
 	Read  bool  `protobuf:"varint,6,opt,name=read,proto3" json:"read,omitempty"`
-	// Days in each trend stretch
+	// Number of days per trend bucket.
 	Step          int32 `protobuf:"varint,7,opt,name=step,proto3" json:"step,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -9951,14 +9842,13 @@ func (x *SkillsInsight) GetStep() int32 {
 	return 0
 }
 
-// A session that stood out
+// Highlighted outlier session.
 type NotableSession struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// longest, messages, tokens or tools: the longest finished session, or the session with the most messages, tokens in and out, or tool
-	// calls
+	// Metric category: "longest", "messages", "tokens", or "tools".
 	Kind    string   `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
 	Session *Session `protobuf:"bytes,2,opt,name=session,proto3" json:"session,omitempty"`
-	// Seconds the longest ran, the count of any other
+	// Duration in seconds for "longest", or item count for other categories.
 	Value         float64 `protobuf:"fixed64,3,opt,name=value,proto3" json:"value,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -10018,7 +9908,7 @@ func (x *NotableSession) GetValue() float64 {
 type InsightsResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Days  int32                  `protobuf:"varint,1,opt,name=days,proto3" json:"days,omitempty"`
-	// The sessions' profile
+	// Evaluated profile name.
 	Profile   string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
 	Sessions  int64  `protobuf:"varint,3,opt,name=sessions,proto3" json:"sessions,omitempty"`
 	Messages  int64  `protobuf:"varint,4,opt,name=messages,proto3" json:"messages,omitempty"`
@@ -10026,59 +9916,58 @@ type InsightsResponse struct {
 	Input     int64  `protobuf:"varint,6,opt,name=input,proto3" json:"input,omitempty"`
 	Output    int64  `protobuf:"varint,7,opt,name=output,proto3" json:"output,omitempty"`
 	Cached    int64  `protobuf:"varint,8,opt,name=cached,proto3" json:"cached,omitempty"`
-	// Estimated USD for the priced calls
+	// Estimated USD cost for priced calls.
 	Cost float64 `protobuf:"fixed64,9,opt,name=cost,proto3" json:"cost,omitempty"`
-	// Days with a session start
+	// Distinct days with at least one session start.
 	ActiveDays int32 `protobuf:"varint,10,opt,name=active_days,json=activeDays,proto3" json:"active_days,omitempty"`
-	// Usage by each model from each provider, the most tokens first
+	// Per-model and provider usage sorted by total tokens descending.
 	Models []*ModelInsight `protobuf:"bytes,11,rep,name=models,proto3" json:"models,omitempty"`
-	// Every source for sessions in the stretch, whether asked for or not, each with its title
+	// Breakdown across all sources in the window with display titles.
 	Sources []*Tally `protobuf:"bytes,12,rep,name=sources,proto3" json:"sources,omitempty"`
-	// Calls to each tool, read from the newest sessions
+	// Tool call counts sampled from the most recent sessions.
 	Tools       []*Tally `protobuf:"bytes,13,rep,name=tools,proto3" json:"tools,omitempty"`
 	Directories []*Tally `protobuf:"bytes,14,rep,name=directories,proto3" json:"directories,omitempty"`
-	// Sessions started on each day of the stretch, oldest first, each named by its date
+	// Daily session start counts ordered chronologically by date.
 	PerDay []*Tally `protobuf:"bytes,15,rep,name=per_day,json=perDay,proto3" json:"per_day,omitempty"`
-	// Sessions started at each hour of the day, and on each day of the week from Sunday
+	// Session start histograms by hour of day (0-23) and weekday (Sunday-Saturday).
 	Hours    []int64 `protobuf:"varint,16,rep,packed,name=hours,proto3" json:"hours,omitempty"`
 	Weekdays []int64 `protobuf:"varint,17,rep,packed,name=weekdays,proto3" json:"weekdays,omitempty"`
-	// Session with the most messages
+	// Session with the highest message count.
 	Longest *Session `protobuf:"bytes,18,opt,name=longest,proto3" json:"longest,omitempty"`
-	// Sessions used to read the tools, fewer than sessions when there were many
+	// Number of sessions sampled for tool statistics.
 	ToolsRead int64 `protobuf:"varint,19,opt,name=tools_read,json=toolsRead,proto3" json:"tools_read,omitempty"`
-	// The only place counted. It is empty when every place counts
+	// Applied source filter, or empty if unfiltered.
 	Source     string `protobuf:"bytes,20,opt,name=source,proto3" json:"source,omitempty"`
 	CacheWrite int64  `protobuf:"varint,21,opt,name=cache_write,json=cacheWrite,proto3" json:"cache_write,omitempty"`
 	Reasoning  int64  `protobuf:"varint,22,opt,name=reasoning,proto3" json:"reasoning,omitempty"`
-	// Model calls in the sessions, the calls with an unknown cost, left out of cost, and the calls that a subscription covers
+	// Total model calls, unpriced calls (excluded from cost), and subscription-covered calls.
 	Calls    int64 `protobuf:"varint,23,opt,name=calls,proto3" json:"calls,omitempty"`
 	Unpriced int64 `protobuf:"varint,24,opt,name=unpriced,proto3" json:"unpriced,omitempty"`
 	Included int64 `protobuf:"varint,25,opt,name=included,proto3" json:"included,omitempty"`
-	// Sessions with a call that has an unknown cost, and sessions with a call that a subscription covers
+	// Session counts containing unpriced or subscription-covered calls.
 	UnpricedSessions int64 `protobuf:"varint,26,opt,name=unpriced_sessions,json=unpricedSessions,proto3" json:"unpriced_sessions,omitempty"`
 	IncludedSessions int64 `protobuf:"varint,27,opt,name=included_sessions,json=includedSessions,proto3" json:"included_sessions,omitempty"`
-	// USD the providers billed, where they said
+	// Provider-billed USD cost where reported.
 	Actual float64 `protobuf:"fixed64,28,opt,name=actual,proto3" json:"actual,omitempty"`
-	// Messages shown to a user, by author
+	// Display message counts by author role.
 	UserMessages      int64 `protobuf:"varint,29,opt,name=user_messages,json=userMessages,proto3" json:"user_messages,omitempty"`
 	AssistantMessages int64 `protobuf:"varint,30,opt,name=assistant_messages,json=assistantMessages,proto3" json:"assistant_messages,omitempty"`
 	ToolMessages      int64 `protobuf:"varint,31,opt,name=tool_messages,json=toolMessages,proto3" json:"tool_messages,omitempty"`
-	// Hours the sessions that ended ran in all, and the most days in a row a session started on
+	// Total duration in hours across finished sessions and longest consecutive active-day streak.
 	ActiveHours float64           `protobuf:"fixed64,32,opt,name=active_hours,json=activeHours,proto3" json:"active_hours,omitempty"`
 	Streak      int32             `protobuf:"varint,33,opt,name=streak,proto3" json:"streak,omitempty"`
 	Notable     []*NotableSession `protobuf:"bytes,34,rep,name=notable,proto3" json:"notable,omitempty"`
 	Skills      *SkillsInsight    `protobuf:"bytes,35,opt,name=skills,proto3" json:"skills,omitempty"`
-	// Sessions used to read the skills and the messages by author, fewer than sessions when there were many
+	// Number of sessions sampled for skill and message-role breakdowns.
 	SkillsRead int64 `protobuf:"varint,36,opt,name=skills_read,json=skillsRead,proto3" json:"skills_read,omitempty"`
-	// Sessions that ended, with their total time in active_hours
+	// Count of finished sessions contributing to active_hours.
 	Finished int64 `protobuf:"varint,37,opt,name=finished,proto3" json:"finished,omitempty"`
-	// Every message the counted sessions store, rewound and folded ones and those only the model reads among them, and those by author,
-	// beside the messages shown to a user in user_messages, assistant_messages and tool_messages. Read from skills_read sessions
+	// Total stored message counts (including rewound, compacted, and model-only) sampled from skills_read sessions.
 	StoredMessages          int64 `protobuf:"varint,38,opt,name=stored_messages,json=storedMessages,proto3" json:"stored_messages,omitempty"`
 	StoredUserMessages      int64 `protobuf:"varint,39,opt,name=stored_user_messages,json=storedUserMessages,proto3" json:"stored_user_messages,omitempty"`
 	StoredAssistantMessages int64 `protobuf:"varint,40,opt,name=stored_assistant_messages,json=storedAssistantMessages,proto3" json:"stored_assistant_messages,omitempty"`
 	StoredToolMessages      int64 `protobuf:"varint,41,opt,name=stored_tool_messages,json=storedToolMessages,proto3" json:"stored_tool_messages,omitempty"`
-	// Tool results the sessions store, every one counted, by tool name, the most first. Read from tools_read sessions
+	// Stored tool result counts grouped by tool name descending, sampled from tools_read sessions.
 	ToolResults   []*Tally `protobuf:"bytes,42,rep,name=tool_results,json=toolResults,proto3" json:"tool_results,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -10410,11 +10299,11 @@ func (x *InsightsResponse) GetToolResults() []*Tally {
 
 type AnalyticsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The profile to read, the profile in use when empty
+	// Target profile. Defaults to the active profile when empty.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Only the sessions that started after this moment. Unset takes every session
+	// Lower bound on session start timestamp; unset includes all sessions.
 	After *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=after,proto3" json:"after,omitempty"`
-	// Totals count only the sessions whose model is not empty
+	// Excludes sessions with an empty model field from totals.
 	ModelRowsOnly bool `protobuf:"varint,3,opt,name=model_rows_only,json=modelRowsOnly,proto3" json:"model_rows_only,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -10471,34 +10360,33 @@ func (x *AnalyticsRequest) GetModelRowsOnly() bool {
 	return false
 }
 
-// One row of a usage read. Each read sets the keys it groups by and leaves the other keys empty. A token, call, tool call or average
-// field is unset when the read does not give it or when it sums or averages no value
+// Grouped usage aggregation row; non-grouping keys remain empty and unsupported metrics remain unset.
 type UsageRow struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The day the sessions started on, as YYYY-MM-DD in the server's time zone
+	// Session start date (YYYY-MM-DD in server time zone).
 	Day string `protobuf:"bytes,1,opt,name=day,proto3" json:"day,omitempty"`
-	// The model, the provider that billed the calls and the helper task that the row groups by
+	// Grouping keys: model, billing provider, and helper task.
 	Model    string `protobuf:"bytes,2,opt,name=model,proto3" json:"model,omitempty"`
 	Provider string `protobuf:"bytes,3,opt,name=provider,proto3" json:"provider,omitempty"`
 	Task     string `protobuf:"bytes,4,opt,name=task,proto3" json:"task,omitempty"`
-	// Token sums
+	// Aggregated token counts.
 	Input      *int64 `protobuf:"varint,5,opt,name=input,proto3,oneof" json:"input,omitempty"`
 	Output     *int64 `protobuf:"varint,6,opt,name=output,proto3,oneof" json:"output,omitempty"`
 	CacheRead  *int64 `protobuf:"varint,7,opt,name=cache_read,json=cacheRead,proto3,oneof" json:"cache_read,omitempty"`
 	CacheWrite *int64 `protobuf:"varint,8,opt,name=cache_write,json=cacheWrite,proto3,oneof" json:"cache_write,omitempty"`
 	Reasoning  *int64 `protobuf:"varint,9,opt,name=reasoning,proto3,oneof" json:"reasoning,omitempty"`
-	// Estimated and billed USD, 0 where no cost is known
+	// Estimated and provider-billed USD costs (0 if unknown).
 	EstimatedCost float64 `protobuf:"fixed64,10,opt,name=estimated_cost,json=estimatedCost,proto3" json:"estimated_cost,omitempty"`
 	ActualCost    float64 `protobuf:"fixed64,11,opt,name=actual_cost,json=actualCost,proto3" json:"actual_cost,omitempty"`
-	// Sessions counted, each once
+	// Distinct session count.
 	Sessions int64 `protobuf:"varint,12,opt,name=sessions,proto3" json:"sessions,omitempty"`
-	// Model calls
+	// Model API call count.
 	ApiCalls *int64 `protobuf:"varint,13,opt,name=api_calls,json=apiCalls,proto3,oneof" json:"api_calls,omitempty"`
-	// Tool calls the sessions made
+	// Tool call count.
 	ToolCalls *int64 `protobuf:"varint,14,opt,name=tool_calls,json=toolCalls,proto3,oneof" json:"tool_calls,omitempty"`
-	// The latest session start or the latest write of a model call record, as the read says
+	// Latest session start or model call write timestamp depending on grouping.
 	LastUsed *timestamppb.Timestamp `protobuf:"bytes,15,opt,name=last_used,json=lastUsed,proto3" json:"last_used,omitempty"`
-	// Mean of input plus output tokens for each session or for each model call record, as the read says
+	// Mean (input + output) tokens per session or per call record depending on grouping.
 	AverageTokens *float64 `protobuf:"fixed64,16,opt,name=average_tokens,json=averageTokens,proto3,oneof" json:"average_tokens,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -10646,34 +10534,24 @@ func (x *UsageRow) GetAverageTokens() float64 {
 	return 0
 }
 
-// The usage of a profile's sessions that started after the asked moment. A model call record sums the calls that one session made to
-// one model and provider, either for the main agent loop or for one helper task. Each list puts the most input plus output tokens first
-// unless it says otherwise
+// Usage analytics grouped across multiple dimensions, sorted by (input + output) tokens descending unless noted.
 type AnalyticsResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The profile that was read
+	// Evaluated profile name.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// By the day the sessions started, oldest first: day, input, output, cache_read, reasoning, estimated_cost, actual_cost, sessions and
-	// api_calls
+	// Daily totals sorted chronologically (populates day, tokens, costs, sessions, api_calls).
 	Daily []*UsageRow `protobuf:"bytes,2,rep,name=daily,proto3" json:"daily,omitempty"`
-	// By the model of the sessions that have one, where an empty model makes a group of its own: model, input, output, estimated_cost,
-	// sessions and api_calls
+	// Usage grouped by session model, including an empty-model bucket (populates model, input, output, estimated_cost, sessions, api_calls).
 	Models []*UsageRow `protobuf:"bytes,3,rep,name=models,proto3" json:"models,omitempty"`
-	// Every session in one row, or with model_rows_only every session whose model is not empty: input, output, cache_read, reasoning,
-	// estimated_cost, actual_cost, sessions and api_calls
+	// Overall totals across all matching sessions (or non-empty model sessions when model_rows_only is true).
 	Totals *UsageRow `protobuf:"bytes,4,opt,name=totals,proto3" json:"totals,omitempty"`
-	// From the session counters, by the model and billing provider of the sessions whose model is not empty: model, provider, input,
-	// output, cache_read, reasoning, estimated_cost, actual_cost, sessions, api_calls, tool_calls, last_used as the latest start, and
-	// average_tokens for each session
+	// Session-level metrics grouped by non-empty model and billing provider.
 	Routes []*UsageRow `protobuf:"bytes,5,rep,name=routes,proto3" json:"routes,omitempty"`
-	// The tool calls in the groups of routes, in no set order: model, provider and tool_calls
+	// Tool call counts matching route groups in arbitrary order (populates model, provider, tool_calls).
 	RouteToolCalls []*UsageRow `protobuf:"bytes,6,rep,name=route_tool_calls,json=routeToolCalls,proto3" json:"route_tool_calls,omitempty"`
-	// From the main agent loop's model call records whose model is not empty, by model and billing provider: model, provider, input,
-	// output, cache_read, reasoning, estimated_cost, actual_cost, sessions, api_calls, last_used as the latest write, and average_tokens for
-	// each record
+	// Main agent loop metrics from model call records grouped by non-empty model and billing provider.
 	CallRoutes []*UsageRow `protobuf:"bytes,7,rep,name=call_routes,json=callRoutes,proto3" json:"call_routes,omitempty"`
-	// From the helper tasks' model call records, by model, task and billing provider: model, task, provider, input, output, cache_read,
-	// reasoning, estimated_cost, sessions, api_calls, and last_used as the latest write
+	// Helper task metrics from model call records grouped by model, task, and billing provider.
 	Tasks         []*UsageRow `protobuf:"bytes,8,rep,name=tasks,proto3" json:"tasks,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -10765,16 +10643,16 @@ func (x *AnalyticsResponse) GetTasks() []*UsageRow {
 	return nil
 }
 
-// Process that runs a session now
+// Live process currently owning a session.
 type Owner struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The process key, empty while no process runs the session
+	// Process key, or empty if unowned.
 	Process string `protobuf:"bytes,1,opt,name=process,proto3" json:"process,omitempty"`
 	Pid     int32  `protobuf:"varint,2,opt,name=pid,proto3" json:"pid,omitempty"`
-	// window, server or command
+	// Process role: "window", "server", or "command".
 	Purpose string `protobuf:"bytes,3,opt,name=purpose,proto3" json:"purpose,omitempty"`
 	Host    string `protobuf:"bytes,4,opt,name=host,proto3" json:"host,omitempty"`
-	// The process that answers is the one that runs it
+	// True if the responding server process owns the session.
 	Here          bool                   `protobuf:"varint,5,opt,name=here,proto3" json:"here,omitempty"`
 	Since         *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=since,proto3" json:"since,omitempty"`
 	unknownFields protoimpl.UnknownFields

@@ -16,28 +16,26 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// One model of the folder the server serves
+// Model describes a GGUF model in the local models directory.
 type Model struct {
 	ID string
-	// Its file, the first part of a split, and every part it needs, those missing too
+	// Primary file path (first part for split models) and all expected part paths.
 	Path  string
 	Parts []string
-	// Bytes of its parts on disk
+	// Total size on disk across existing parts in bytes.
 	Size  int64
 	Facts gguf.Facts
-	// Why it can't be loaded, a sentence: a part missing, a header that does not read, a file not the size it was downloaded at. Empty when
-	// it can
+	// Load problem description (missing part, invalid GGUF, size mismatch), or empty if valid.
 	Problem string
-	// Needs is the engine build its architecture needs, newer than the build that refused it. It is empty when the build in use runs it.
+	// Minimum engine build required if the active engine rejected this architecture.
 	Needs string
-	// Repo is the Hugging Face repository it was downloaded from, and Quant its quantization. Repo is empty for a model icebath did not
-	// download.
+	// Source Hugging Face repository and quantization label.
 	Repo, Quant string
-	// Projector and Draft are the projector of images and the draft model kept beside it. Each is empty when there is none.
+	// Paths to companion image projector and draft model files, if present.
 	Projector, Draft string
 }
 
-// Facts of a model file as last read, kept while the versions of the file and its parts stay what they were just before (fsx.Settled)
+// facts caches parsed GGUF header and memory profile for a model path.
 type facts struct {
 	versions string
 	header   *gguf.Header
@@ -45,8 +43,7 @@ type facts struct {
 	err      error
 }
 
-// Header and profile of a model file, read again only once it or one of its parts changed, and on each read while one changed a moment
-// ago, as a change right after it may keep its version
+// read returns the GGUF header and memory profile for path, using the cache while file versions remain settled.
 func (e *Engine) read(path string) (*gguf.Header, Profile, error) {
 	if _, err := os.Stat(path); err != nil {
 		return nil, Profile{}, err
@@ -78,7 +75,7 @@ func (e *Engine) read(path string) (*gguf.Header, Profile, error) {
 	return header, withArch(profile, e.Architectures()), err
 }
 
-// Every model of the folder in the order of its files: each split once by its first part, companions and what is no model left out
+// Models returns all models in ModelsDir, skipping secondary split parts and standalone projectors.
 func (e *Engine) Models() []Model {
 	dir := e.ModelsDir()
 	entries, err := os.ReadDir(dir)
@@ -117,9 +114,9 @@ func (e *Engine) Models() []Model {
 		header, _, err := e.read(path)
 		switch {
 		case len(missing) > 0:
-			model.Problem = fmt.Sprintf("%s of its %d parts are missing: %s.", count(len(missing)), len(model.Parts), strings.Join(missing, ", "))
+			model.Problem = fmt.Sprintf("%s of %d parts missing: %s.", count(len(missing)), len(model.Parts), strings.Join(missing, ", "))
 		case err != nil:
-			model.Problem = "Its file is not a valid model: " + err.Error() + "."
+			model.Problem = "Invalid model file: " + err.Error() + "."
 		case header.Projector():
 			continue
 		default:
@@ -153,13 +150,13 @@ func (e *Engine) Models() []Model {
 	return out
 }
 
-// projectorPath and draftPath return where the projector of images and the draft model of a model are kept.
+// projectorPath and draftPath return companion asset paths under assets.
 func projectorPath(assets, model string) string {
 	return filepath.Join(assets, "mmproj-"+model+".gguf")
 }
 func draftPath(assets, model string) string { return filepath.Join(assets, "draft-"+model+".gguf") }
 
-// Words of a count of parts that starts a sentence
+// count formats a part count at the start of a sentence.
 func count(n int) string {
 	if n == 1 {
 		return "One"
@@ -167,19 +164,19 @@ func count(n int) string {
 	return fmt.Sprint(n)
 }
 
-// sized returns why a downloaded model's files in the folder are not the sizes they were downloaded at. It is empty when they are.
+// sized checks whether downloaded files match their expected sizes on disk.
 func sized(record Downloaded) string {
 	for _, f := range record.Files {
 		info, err := os.Stat(f.Path)
 		if err == nil && info.Size() != f.Size {
-			return fmt.Sprintf("%s has %s where it was downloaded at %s, so it is damaged or cut short.", filepath.Base(f.Path),
+			return fmt.Sprintf("%s is %s on disk (expected %s) and may be incomplete or corrupted.", filepath.Base(f.Path),
 				Size(info.Size()), Size(f.Size))
 		}
 	}
 	return ""
 }
 
-// The model of the folder with the id, false for one it does not hold
+// Model returns the local model matching id.
 func (e *Engine) Model(id string) (Model, bool) {
 	models := e.Models()
 	if i := slices.IndexFunc(models, func(m Model) bool { return m.ID == id }); i >= 0 {
@@ -188,7 +185,7 @@ func (e *Engine) Model(id string) (Model, bool) {
 	return Model{}, false
 }
 
-// Bytes the folder of the models holds, companions included
+// FolderSize returns total bytes used across ModelsDir, including companion assets.
 func (e *Engine) FolderSize() int64 {
 	var total int64
 	filepath.WalkDir(e.ModelsDir(), func(path string, d os.DirEntry, err error) error {
@@ -202,9 +199,7 @@ func (e *Engine) FolderSize() int64 {
 	return total
 }
 
-// Downloaded is what a download saved of the files it brought, which a check of a model reads and a backup saves as the record of what
-// was chosen: the repository, quantization and revision, the files, the projector and draft model kept beside the model, and the sampling
-// defaults the hub states for the model.
+// Downloaded records metadata and sampling defaults for a downloaded model.
 type Downloaded struct {
 	Repo      string         `json:"repo"`
 	Quant     string         `json:"quant,omitempty"`
@@ -217,19 +212,19 @@ type Downloaded struct {
 	At        time.Time      `json:"at"`
 }
 
-// One file a download brought: where it is kept, and the size and sha256 Hugging Face gave it
+// Fetched records the path, byte size, and SHA-256 digest of a downloaded file.
 type Fetched struct {
 	Path   string `json:"path"`
 	Size   int64  `json:"size"`
 	SHA256 string `json:"sha256"`
 }
 
-// File of the record of the downloads, by model id
+// DownloadsPath returns the path to models.json.
 func (e *Engine) DownloadsPath() string {
 	return filepath.Join(e.Dir(), "models.json")
 }
 
-// Record of the downloads, by model id
+// Downloads returns download metadata keyed by model ID.
 func (e *Engine) Downloads() map[string]Downloaded {
 	out := map[string]Downloaded{}
 	if data, err := os.ReadFile(e.DownloadsPath()); err == nil {
@@ -238,7 +233,7 @@ func (e *Engine) Downloads() map[string]Downloaded {
 	return out
 }
 
-// Keeps what a download of the model brought, or forgets the model with nothing
+// keepDownload saves or removes a model's entry in models.json.
 func (e *Engine) keepDownload(model string, d *Downloaded) error {
 	unlock, err := fsx.Lock(context.Background(), e.DownloadsPath()+".lock", 5*time.Second)
 	if err != nil {
@@ -258,12 +253,11 @@ func (e *Engine) keepDownload(model string, d *Downloaded) error {
 	return fsx.Write(e.DownloadsPath(), data, 0o644)
 }
 
-// Delete removes a model from the folder: it unloads the model first when the server has it loaded, then removes every part, its
-// projector of images and its draft model, the context window it grew to and its download record.
+// Delete unloads the model if loaded, removes its files, companion assets, context window override, and download record.
 func (e *Engine) Delete(ctx context.Context, cfg *config.Config, id string) error {
 	model, ok := e.Model(id)
 	if !ok {
-		return fmt.Errorf("There is no local model %s on this computer.", id)
+		return fmt.Errorf("Local model %s not found.", id)
 	}
 	if r, running := e.Running(); running {
 		if listed, err := e.Listed(ctx, r); err == nil && (resident[status(listed, id)] || status(listed, id) == "loading") {
@@ -286,7 +280,7 @@ func (e *Engine) Delete(ctx context.Context, cfg *config.Config, id string) erro
 	e.setWindow(id, 0)
 	failed = append(failed, e.keepDownload(id, nil))
 	if err := errors.Join(failed...); err != nil {
-		return fmt.Errorf("Some %s files could not be removed: %w", id, err)
+		return fmt.Errorf("Failed to delete some files for %s: %w", id, err)
 	}
 	if r, running := e.Running(); running {
 		e.refit(ctx, r)

@@ -20,7 +20,7 @@ import (
 	dingconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/dingtalk/config"
 )
 
-// A DingTalk of the test's own: it signs the robot in, hands out a socket, sends what the test queues over it and keeps what is called
+// fake simulates the DingTalk API and Stream WebSocket server and records requests.
 type fake struct {
 	url string
 
@@ -56,7 +56,7 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer conn.Close()
-		// What the test queues goes out on the socket that is open, and on no socket that closed
+		// Forward queued frames only to the currently active WebSocket connection.
 		closed := make(chan struct{})
 		defer close(closed)
 		f.mu.Lock()
@@ -92,7 +92,7 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.URL.Path == "/v1.0/oauth2/accessToken":
 		if body["appSecret"] != "SECRET" {
 			w.WriteHeader(http.StatusBadRequest)
-			io.WriteString(w, `{"code":"invalidClientIdOrSecret","message":"the secret is wrong"}`)
+			io.WriteString(w, `{"code":"invalidClientIdOrSecret","message":"invalid secret"}`)
 			return
 		}
 		io.WriteString(w, `{"accessToken":"TOKEN","expireIn":7200}`)
@@ -153,7 +153,7 @@ func TestDingTalk(t *testing.T) {
 	api.send("SYSTEM", "ping", map[string]string{"opaque": "x"})
 	if answer := <-api.answers; answer["code"] != float64(200) || answer["data"] != `{"opaque":"x"}` ||
 		answer["headers"].(map[string]any)["messageId"] != "id-ping" {
-		t.Errorf("the check of the socket was answered %v", answer)
+		t.Errorf("ping ack = %v", answer)
 	}
 	api.send("CALLBACK", messagesTopic, map[string]any{"msgId": "m1", "msgtype": "text", "conversationId": "cidGROUP", "conversationType": "2",
 		"conversationTitle": "Lab", "senderId": "$:LWCP_v1:$abc", "senderStaffId": "staff1", "senderNick": "Ada", "isInAtList": true,
@@ -161,17 +161,17 @@ func TestDingTalk(t *testing.T) {
 	got := heard.Next(t)
 	if got.ID != "m1" || got.Chat.ID != "cidGROUP" || got.Chat.Kind != gateway.Group || got.Chat.Title != "Lab" || got.Text != "what is new" ||
 		!got.Mentioned || got.From.ID != "staff1" || got.From.Name != "Ada" || got.From.Aliases[0] != "$:LWCP_v1:$abc" {
-		t.Errorf("the group's message came as %+v", got)
+		t.Errorf("group message = %+v", got)
 	}
 	if answer := <-api.answers; answer["data"] != `{"response":{}}` {
-		t.Errorf("the message was answered %v", answer)
+		t.Errorf("callback ack = %v", answer)
 	}
 	api.send("CALLBACK", messagesTopic, map[string]any{"msgId": "m2", "msgtype": "audio", "conversationId": "cidDM", "conversationType": "1",
 		"senderStaffId": "staff1", "senderNick": "Ada", "content": map[string]any{"downloadCode": "CODE", "duration": 3000, "recognition": "call me"}})
 	voice := heard.Next(t)
 	if voice.Chat.Kind != gateway.Direct || !voice.Mentioned || voice.Text != "call me" || len(voice.Files) != 1 || voice.Files[0].Kind != gateway.Voice ||
 		voice.Files[0].Seconds != 3 {
-		t.Fatalf("the voice message came as %+v", voice)
+		t.Fatalf("voice message = %+v", voice)
 	}
 	<-api.answers
 	body, err := r.Fetch(context.Background(), voice.Files[0])
@@ -179,10 +179,10 @@ func TestDingTalk(t *testing.T) {
 		t.Fatal(err)
 	}
 	if data, _ := io.ReadAll(body); string(data) != "amr bytes" {
-		t.Errorf("the voice message's bytes came as %q", data)
+		t.Errorf("voice bytes = %q", data)
 	}
 
-	// Choices go out as links that write their label into the chat, and the label coming back is the tap of the choice
+	// Verify button links and single-use choice matching on echoed text.
 	ctx := context.Background()
 	asked, err := r.Send(ctx, voice.Chat, gateway.Outgoing{Text: "# Run it?\n\nIt deletes files.", Buttons: [][]gateway.Button{{{Label: "Allow once", Data: "ap:1:once"},
 		{Label: "Docs", URL: "https://example.com"}}}})
@@ -192,20 +192,20 @@ func TestDingTalk(t *testing.T) {
 	api.send("CALLBACK", messagesTopic, map[string]any{"msgId": "m3", "msgtype": "text", "conversationId": "cidDM", "conversationType": "1",
 		"senderStaffId": "staff1", "senderNick": "Ada", "text": map[string]string{"content": "Allow once"}})
 	if press := heard.Next(t); press.Press == nil || press.Press.Data != "ap:1:once" || press.Press.Message != asked.ID() {
-		t.Errorf("the tapped choice came as %+v, %+v", press, press.Press)
+		t.Errorf("button press = %+v, %+v", press, press.Press)
 	}
 	api.send("CALLBACK", messagesTopic, map[string]any{"msgId": "m4", "msgtype": "text", "conversationId": "cidDM", "conversationType": "1",
 		"senderStaffId": "staff1", "senderNick": "Ada", "text": map[string]string{"content": "Allow once"}})
 	if again := heard.Next(t); again.Press != nil || again.Text != "Allow once" {
-		t.Errorf("the label of a choice already tapped came as %+v", again)
+		t.Errorf("repeated button text = %+v", again)
 	}
 	if _, err := r.Send(ctx, got.Chat, gateway.Outgoing{Text: "hello all"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := r.Send(ctx, gateway.Chat{ID: "nobody"}, gateway.Outgoing{Text: "hi"}); err == nil {
-		t.Error("a message for a staff id DingTalk does not know was sent")
+		t.Error("expected unknown staff ID to fail")
 	} else if _, ok := err.(*gateway.Refusal); !ok {
-		t.Errorf("a message for a staff id DingTalk does not know gave %v, want a refusal for good", err)
+		t.Errorf("unknown staff ID error = %v, want *gateway.Refusal", err)
 	}
 	folder := t.TempDir()
 	picture, report := filepath.Join(folder, "chart.png"), filepath.Join(folder, "report.pdf")
@@ -222,7 +222,7 @@ func TestDingTalk(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, edits := conn.(gateway.Editor); edits {
-		t.Error("a robot without a card template says it can change its messages")
+		t.Error("expected robot without card template not to implement gateway.Editor")
 	}
 
 	direct := api.made("/oToMessages/batchSend")
@@ -230,31 +230,31 @@ func TestDingTalk(t *testing.T) {
 	json.Unmarshal([]byte(direct[0].body["msgParam"].(string)), &param)
 	if direct[0].body["msgKey"] != "sampleMarkdown" || direct[0].body["userIds"].([]any)[0] != "staff1" || param["title"] != "Run it?" ||
 		!strings.Contains(param["text"], "[Allow once](dtmd://dingtalkclient/sendMessage?content=Allow%20once) | [Docs](https://example.com)") {
-		t.Errorf("the question went as %v with %v", direct[0].body, param)
+		t.Errorf("direct message = %v, param %v", direct[0].body, param)
 	}
 	group := api.made("/groupMessages/send")
 	if len(group) != 3 || group[0].body["openConversationId"] != "cidGROUP" || group[1].body["msgKey"] != "sampleImageMsg" ||
 		group[1].body["msgParam"] != `{"photoURL":"@media"}` || group[2].body["msgKey"] != "sampleFile" ||
 		group[2].body["msgParam"] != `{"fileName":"report.pdf","fileType":"pdf","mediaId":"@media"}` {
-		t.Errorf("the group's messages went as %+v", group)
+		t.Errorf("group messages = %+v", group)
 	}
 	api.mu.Lock()
 	uploads := api.uploads
 	api.mu.Unlock()
 	if len(uploads) != 2 || !strings.HasPrefix(uploads[0], "image TOKEN ") || !strings.HasPrefix(uploads[1], "file TOKEN ") {
-		t.Errorf("the uploads went as %q", uploads)
+		t.Errorf("uploads = %q", uploads)
 	}
 	if recalled := api.made("/otoMessages/batchRecall"); len(recalled) != 1 ||
 		recalled[0].body["processQueryKeys"].([]any)[0] != strings.TrimPrefix(asked.ID(), toPerson) {
-		t.Errorf("the message was taken back as %+v", recalled)
+		t.Errorf("recall request = %+v", recalled)
 	}
 	if marks := api.made("/emotion/reply"); len(marks) != 1 || marks[0].body["openMsgId"] != "m1" || marks[0].body["emotionName"] != "👀" {
-		t.Errorf("the mark was set as %+v", marks)
+		t.Errorf("reaction request = %+v", marks)
 	}
 	if kept, err := os.ReadFile(r.chatsPath()); err != nil || !strings.Contains(string(kept), `"staff": "staff1"`) {
-		t.Errorf("the chats are kept as %s, %v", kept, err)
+		t.Errorf("persisted chats = %s, err %v", kept, err)
 	}
-	// DingTalk asking for the socket to be opened again gets a new one
+	// Verify reconnection on server-requested disconnect.
 	api.send("SYSTEM", "disconnect", map[string]string{})
 	<-api.answers
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
@@ -265,13 +265,13 @@ func TestDingTalk(t *testing.T) {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatal("no new socket was opened after DingTalk asked for one")
+			t.Fatal("timed out waiting for Stream reconnect")
 		}
 	}
 	api.send("CALLBACK", messagesTopic, map[string]any{"msgId": "m5", "msgtype": "text", "conversationId": "cidDM", "conversationType": "1",
 		"senderStaffId": "staff1", "text": map[string]string{"content": "still there?"}})
 	if after := heard.Next(t); after.ID != "m5" {
-		t.Errorf("after the socket was opened again came %+v", after)
+		t.Errorf("post-reconnect message = %+v", after)
 	}
 }
 
@@ -279,13 +279,13 @@ func TestDingTalkCards(t *testing.T) {
 	api, conn, _ := connected(t, map[string]any{dingconfig.CardTemplate: "TEMPLATE"})
 	editor, ok := conn.(gateway.Editor)
 	if !ok {
-		t.Fatal("a robot with a card template can't change its messages")
+		t.Fatal("expected robot with card template to implement gateway.Editor")
 	}
 	ctx := context.Background()
-	// A message that is whole when it is posted is no card
+	// Non-growing messages bypass streaming cards.
 	if whole, err := conn.Send(ctx, gateway.Chat{ID: "cidGROUP", Kind: gateway.Group}, gateway.Outgoing{Text: "All done."}); err != nil ||
 		!strings.HasPrefix(whole.ID(), toGroup) {
-		t.Errorf("a message that is whole = %v, %v", whole, err)
+		t.Errorf("non-growing Send = %v, %v", whole, err)
 	}
 	sent, err := conn.Send(ctx, gateway.Chat{ID: "cidGROUP", Kind: gateway.Group}, gateway.Outgoing{Text: "Thinking", Growing: true})
 	if err != nil || !strings.HasPrefix(sent.ID(), asCard) {
@@ -297,17 +297,17 @@ func TestDingTalkCards(t *testing.T) {
 	created, delivered, written := api.made("/v1.0/card/instances"), api.made("/card/instances/deliver"), api.made("/card/streaming")
 	if len(created) != 1 || created[0].body["cardTemplateId"] != "TEMPLATE" || len(delivered) != 1 ||
 		delivered[0].body["openSpaceId"] != "dtv1.card//IM_GROUP.cidGROUP" {
-		t.Errorf("the card was made as %+v and put as %+v", created, delivered)
+		t.Errorf("card create/deliver = %+v, %+v", created, delivered)
 	}
 	if len(written) != 2 || written[1].body["content"] != "Thinking about it" || written[1].body["isFinalize"] != false || written[1].body["isFull"] != true {
-		t.Errorf("the card was written on as %+v", written)
+		t.Errorf("card streaming updates = %+v", written)
 	}
-	// A card whose reply took its last form is closed, and changed as a whole from then on
+	// Settling finalizes the card; subsequent edits use PUT /v1.0/card/instances.
 	if err := conn.(gateway.Settler).Settle(ctx, gateway.Chat{ID: "cidGROUP"}, sent.ID()); err != nil {
 		t.Fatal(err)
 	}
 	if written = api.made("/card/streaming"); len(written) != 3 || written[2].body["isFinalize"] != true || written[2].body["content"] != "Thinking about it" {
-		t.Errorf("the card was closed as %+v", written)
+		t.Errorf("card finalize = %+v", written)
 	}
 	if err := editor.Edit(ctx, gateway.Chat{ID: "cidGROUP"}, sent.ID(), gateway.Outgoing{Text: "Done."}); err != nil {
 		t.Fatal(err)
@@ -319,15 +319,15 @@ func TestDingTalkCards(t *testing.T) {
 		}
 	}
 	if len(whole) != 1 || !strings.Contains(mustJSON(whole[0].body), `"content":"Done."`) {
-		t.Errorf("the closed card was changed as %+v", whole)
+		t.Errorf("finalized card edit = %+v", whole)
 	}
 	if err := editor.Edit(ctx, gateway.Chat{ID: "cidGROUP"}, toGroup+"key", gateway.Outgoing{Text: "x"}); err == nil {
-		t.Error("a message that is no card was changed")
+		t.Error("expected editing a non-card message to fail")
 	}
-	// A message with choices is no card, as a card of the template has none
+	// Messages with buttons bypass streaming cards.
 	if asked, err := conn.Send(ctx, gateway.Chat{ID: "cidGROUP", Kind: gateway.Group}, gateway.Outgoing{Text: "Pick", Buttons: [][]gateway.Button{{{Label: "Yes", Data: "y"}}}}); err != nil ||
 		!strings.HasPrefix(asked.ID(), toGroup) {
-		t.Errorf("a message with choices = %v, %v", asked, err)
+		t.Errorf("button Send = %v, %v", asked, err)
 	}
 }
 
@@ -343,7 +343,7 @@ func TestDingTalkSecretRefused(t *testing.T) {
 	cfg := gatewaytest.Config(t, dingconfig.Register, map[string]any{dingconfig.ClientID: "APP", dingconfig.ClientSecret: "WRONG", dingconfig.APIURL: server.URL})
 	platform := gatewaytest.Platform(t, Register)
 	link, _ := gatewaytest.Link(t, cfg, platform)
-	if _, err := platform.Connect(context.Background(), link); err == nil || !strings.Contains(err.Error(), "the secret is wrong") {
-		t.Errorf("a secret DingTalk does not take gave %v", err)
+	if _, err := platform.Connect(context.Background(), link); err == nil || !strings.Contains(err.Error(), "invalid secret") {
+		t.Errorf("wrong secret error = %v", err)
 	}
 }

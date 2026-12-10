@@ -16,9 +16,7 @@ func Register(host *uninstall.Uninstall) {
 	host.Register(left{})
 }
 
-// Leftovers returns the other agent programs' folders a profile renamed at the user's request, and the project instruction files an import
-// wrote. An uninstall never removes them: each folder belongs to its program and works again when renamed back, and any agent program can
-// read an instruction file.
+// Leftovers reports renamed source directories and imported project instruction files, which uninstall preserves.
 func (left) Leftovers(_ context.Context, cfg *config.Config) []uninstall.Leftover {
 	names, err := profile.Names(cfg)
 	if err != nil {
@@ -37,7 +35,7 @@ func (left) Leftovers(_ context.Context, cfg *config.Config) []uninstall.Leftove
 			}
 			seen[aside.To] = true
 			out = append(out, uninstall.Leftover{Title: "Renamed " + aside.Title + " folder", Where: aside.To, Part: uninstall.Data,
-				Profile: name, Kept: "Its program owns it, so rename it back to " + aside.From + "."})
+				Profile: name, Kept: "Owned by its application; rename it back to " + aside.From + " to restore."})
 		}
 		for _, imp := range record.Imports {
 			if imp.State == migrate.Undone {
@@ -49,7 +47,7 @@ func (left) Leftovers(_ context.Context, cfg *config.Config) []uninstall.Leftove
 				}
 				seen[held.Landed.Name] = true
 				out = append(out, uninstall.Leftover{Title: "Imported instruction file", Where: held.Landed.Name, Part: uninstall.Data,
-					Profile: name, Kept: "Other agent programs may read this project file."})
+					Profile: name, Kept: "Project file that other agent applications can also read."})
 			}
 		}
 	}

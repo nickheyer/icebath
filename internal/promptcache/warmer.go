@@ -20,32 +20,29 @@ import (
 )
 
 const (
-	// realMisses is how many real misses in a row, nothing read back from the same upstream, end keep-alives for the session: the first is
-	// sent again, since one stray miss is routing noise more often than a cache that dies early. anyMisses in a row of any kind end them too
+	// realMisses is the consecutive same-upstream miss limit before disabling keep-alives, and anyMisses caps total consecutive misses.
 	realMisses = 2
 	anyMisses  = 3
-	// partialShare is the share of the stable prefix a miss still read back that shows the route's cache alive, served by another upstream
+	// partialShare is the minimum fraction of the stable prefix read back that classifies a miss as partial routing drift
 	partialShare = 0.5
-	// replayTimeout bounds one keep-alive's round trip
+	// replayTimeout limits the duration of a single keep-alive replay request
 	replayTimeout   = 60 * time.Second
 	warmingDisabled = "prompt cache warming disabled for session: keep-alive missed"
-	keepWarmOff     = "keep-alives are off in settings"
+	keepWarmOff     = "keep-alives disabled in settings"
 	missedPrefix    = "cache refresh missed"
 )
 
-// run is one armed keep-alive: the request it sends again, the entry it keeps alive and what its keep-alives cost
+// run stores state for one armed keep-alive schedule.
 type run struct {
 	sent    *provider.Sent
 	session string
-	// witness is the prompt and route the run was armed on, and calls and resets the chat's counts then
+	// witness is the prompt and route when armed, while calls and resets snapshot the chat counters.
 	witness       Witness
 	calls, resets int
-	// cached and uncached split the prompt into the tokens its cache holds and the ones billed as input on every replay, stable is the
-	// rough size of the prefix every request of the session shares, and marked reports cache markers
+	// cached and uncached estimate prefix and tail tokens, stable is the shared prefix token count, and marked records whether cache markers were used.
 	cached, uncached, stable int64
 	marked                   bool
-	// until, life and tier are the entry's guaranteed end, its lifetime and the tier it was written for; next is when the keep-alive goes
-	// and refresh the latest it may still go
+	// until, life, and tier describe the cache entry, next is the scheduled send time, and refresh is the hard deadline.
 	until         time.Time
 	life          time.Duration
 	tier          string
@@ -53,31 +50,28 @@ type run struct {
 	ticket        *ticket
 	refreshing    bool
 	cancelled     bool
-	// budget is the user message's budget the run draws on while no tool runs and no reply is awaited; idle reports a run that keeps
-	// warming after its turn ends
+	// budget tracks the current user turn's idle keep-alive quota, and idle enables warming after the turn ends.
 	budget *budget
 	idle   bool
-	// toolWarms and toolSpent are the keep-alives sent, and their cost, while tools ran or the reply was awaited; inflightTool reports the
-	// keep-alive on the wire booked so
+	// toolWarms and toolSpent track keep-alives sent during tool execution or response generation, and inflightTool marks the current replay as wait-funded.
 	toolWarms    int
 	toolSpent    float64
 	inflightTool bool
-	// awaiting reports a run armed as its request went out, settled that request's reply folded, and renewed the send time a keep-alive
-	// moved that request's entry on to
+	// awaiting marks a run armed at request send, settled marks reply receipt, and renewed records the last keep-alive send time.
 	awaiting, settled bool
 	renewed           time.Time
-	// upstream is who served the reply that last cached the prefix behind a router
+	// upstream is the upstream identifier from the last cached reply
 	upstream string
-	// billed is what the last keep-alive was billed, when priced reports it was
+	// billed is the cost of the last keep-alive when priced is true
 	billed float64
 	priced bool
-	// ceiling, local and evicts are what the route tells the clock of a keep-alive's reply
+	// ceiling, local, and evicts store route parameters for clock folding.
 	ceiling string
 	local   bool
 	evicts  time.Duration
 }
 
-// budget is one user message's idle keep-alives, shared by every run of its turn
+// budget tracks idle keep-alive count and USD spend for one user message.
 type budget struct {
 	turn        int64
 	used        int
@@ -85,8 +79,7 @@ type budget struct {
 	ended       bool
 }
 
-// Status is what a chat's keep-alives are doing: inactive and why, or scheduled or refreshing with the next send, the keep-alives sent and
-// the decision on the next one
+// Status describes the current state of a chat's prompt cache keep-alives.
 type Status struct {
 	State    string
 	Reason   string
@@ -95,8 +88,7 @@ type Status struct {
 	Decision *Decision
 }
 
-// Arm arms keep-alives for the request that produced the response. A new user message, a turn other than the budget's, opens a budget and
-// an idle stretch; a request of the same turn draws on the budget the turn already used
+// Arm schedules keep-alives for a completed request, opening a new idle budget when turn advances.
 func (c *Chat) Arm(sent *provider.Sent, response *provider.Response, turn int64, pace Pace) {
 	live := c.host.owner.Witness(c.id())
 	now := time.Now()
@@ -126,7 +118,7 @@ func (c *Chat) Arm(sent *provider.Sent, response *provider.Response, turn int64,
 		ended = "warm budget spent this turn"
 	}
 	if ended != "" {
-		// The edge still decides on this prompt at the moment its first keep-alive would have gone out
+		// Schedules the edge check at the time the first keep-alive would have fired.
 		b.ended = true
 		c.carry(live, now)
 		c.stop(ended, false)
@@ -185,9 +177,7 @@ func (c *Chat) Arm(sent *provider.Sent, response *provider.Response, turn int64,
 	c.arm(r, live, time.Now())
 }
 
-// ArmInFlight arms keep-alives for the request going out now, sending it again while its reply generates, so a reply that takes longer
-// than the entry lives still finds its prompt cached. Each request the turn loop sends ends the keep-alives armed before it. The
-// keep-alives are booked like a tool wait, bounded by the rewrite they prevent; the reply arms anew and the turn's end ends them
+// ArmInFlight schedules keep-alives while an outgoing request is generating so long responses do not expire the prefix cache.
 func (c *Chat) ArmInFlight(sent *provider.Sent, turn int64) {
 	live := c.host.owner.Witness(c.id())
 	now := time.Now()
@@ -256,9 +246,7 @@ func (c *Chat) ArmInFlight(sent *provider.Sent, turn int64) {
 	c.arm(r, live, time.Now())
 }
 
-// FoldReply folds the turn loop's own reply into the clock, under the lock a keep-alive's fold takes: a keep-alive of the request awaiting
-// this reply either moved its entry on before, and the reply counts from there, or folds after it. It returns the new event and where the
-// sent request stopped extending the one answered before
+// FoldReply updates the cache clock from a turn reply and returns the new Event and divergence kind.
 func (c *Chat) FoldReply(f Fold) (*Event, string) {
 	live := c.host.owner.Witness(c.id())
 	c.mu.Lock()
@@ -281,7 +269,7 @@ func (c *Chat) FoldReply(f Fold) (*Event, string) {
 	return event, kind
 }
 
-// Unobserved records a reply of a runtime that builds its own requests on the route: the cache moved, and its window can not be known
+// Unobserved records cache activity from an external runtime with an unobservable cache window.
 func (c *Chat) Unobserved(usage provider.Usage, route provider.Route, reason string) *Event {
 	live := c.host.owner.Witness(c.id())
 	live.Route = RouteOf(route)
@@ -293,8 +281,7 @@ func (c *Chat) Unobserved(usage provider.Usage, route provider.Route, reason str
 	return event
 }
 
-// Restore takes the session's stored clock once per chat, or with none an assumed window from the fallback. A chat whose store could not
-// be read is not restored, and its window stays unknown
+// Restore initializes the chat clock once from persisted state or a fallback estimate.
 func (c *Chat) Restore(clock *sessions.CacheClock, fallback Fallback) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -302,15 +289,14 @@ func (c *Chat) Restore(clock *sessions.CacheClock, fallback Fallback) {
 	c.plan()
 }
 
-// Window returns the window of the session's next request, given the session's prompt and route now
+// Window returns the cache Window for live at now.
 func (c *Chat) Window(now time.Time, live Witness) *Window {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.clock.window(live)
 }
 
-// Snapshot returns the window of the session's next request and the send time of a keep-alive still awaiting its reply, zero when none
-// is, read together so the fold of that reply never falls between the two
+// Snapshot atomically returns the current cache Window and any in-flight keep-alive send timestamp.
 func (c *Chat) Snapshot() (*Window, time.Time) {
 	live := c.host.owner.Witness(c.id())
 	c.mu.Lock()
@@ -319,7 +305,7 @@ func (c *Chat) Snapshot() (*Window, time.Time) {
 	return c.clock.window(live), c.inFlight
 }
 
-// Disabled reports keep-alives that missed on the session's live route, so the session sends no more
+// Disabled reports whether keep-alives are disabled due to misses on the current route.
 func (c *Chat) Disabled() bool {
 	live := c.host.owner.Witness(c.id())
 	c.mu.Lock()
@@ -327,7 +313,7 @@ func (c *Chat) Disabled() bool {
 	return c.disabled(live)
 }
 
-// Status returns what the chat's keep-alives are doing
+// Status returns the current keep-alive status and cost decision.
 func (c *Chat) Status() Status {
 	live := c.host.owner.Witness(c.id())
 	c.mu.Lock()
@@ -353,8 +339,7 @@ func (c *Chat) Status() Status {
 	return status
 }
 
-// EndTurn is the end of a turn: a session at a machine's pace stops its keep-alives, a person's chat keeps its budget and warms while
-// idle. Edge moments offered while the turn ran are offered again
+// EndTurn stops keep-alives for non-interactive runs, preserves idle warming for human chats, and resets edge triggers.
 func (c *Chat) EndTurn() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -365,22 +350,21 @@ func (c *Chat) EndTurn() {
 	c.plan()
 }
 
-// Cancel ends the chat's keep-alives for the reason
+// Cancel stops active keep-alives with reason.
 func (c *Chat) Cancel(reason string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.stop(reason, true)
 }
 
-// Tools tells the chat a batch of tool calls started or ended: keep-alives while one runs draw on the run's wait, not on the idle budget
+// Tools updates whether tool calls are running so keep-alives charge wait cost instead of the idle budget.
 func (c *Chat) Tools(running bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.tools = running
 }
 
-// Reset starts the session afresh: its keep-alive miss, budget and edge latches no longer apply, an adaptive tier starts on 5m again, and
-// a keep-alive from before stays out of the session's totals
+// Reset clears miss streaks, budgets, edge latches, and adaptive tier upgrades for the session.
 func (c *Chat) Reset() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -394,17 +378,17 @@ func (c *Chat) Reset() {
 	c.plan()
 }
 
-// refusal returns why the request can never be kept warm, empty when it can, and records whether it carries cache markers
+// refusal checks whether sent is eligible for keep-alives and records whether it uses cache markers.
 func (c *Chat) refusal(sent *provider.Sent) string {
 	switch {
 	case sent == nil || len(sent.Body) == 0:
-		return "the wire keeps no copy of the request to send again"
+		return "request body unavailable for replay"
 	case c.pace.Skip:
-		return "the parent agent keeps this prefix warm"
+		return "parent agent manages prefix warming"
 	case (*transport.Registry)(nil).CacheTime(c.settings(), nil, sent.Route) == "":
 		return "prompt caching disabled"
 	case markersOnly(sent.Mode) && !sent.Attempt.Marked:
-		return "request carries no cache markers"
+		return "request has no cache markers"
 	case sent.Attempt.Budget:
 		return "request cannot be replayed safely (budget thinking)"
 	}
@@ -412,19 +396,19 @@ func (c *Chat) refusal(sent *provider.Sent) string {
 	return ""
 }
 
-// markersOnly reports an API whose prompt cache holds only what cache markers ask for
+// markersOnly reports whether mode caches only explicitly marked content.
 func markersOnly(mode provider.APIMode) bool {
 	return mode == provider.ModeAnthropicMessages || mode == provider.ModeBedrockConverse
 }
 
-// arm makes the run the chat's keep-alive and schedules it
+// arm activates r for the current keep-alive run and schedules its next refresh.
 func (c *Chat) arm(r *run, live Witness, now time.Time) {
 	c.run = r
 	c.schedule(r, live, now)
 	c.plan()
 }
 
-// clearRun takes the armed run away and cancels it, so a keep-alive it did not admit before is never sent
+// clearRun detaches and cancels the active keep-alive run.
 func (c *Chat) clearRun() *run {
 	r := c.run
 	c.run = nil
@@ -436,8 +420,7 @@ func (c *Chat) clearRun() *run {
 	return r
 }
 
-// stop ends the armed keep-alives for the reason, logged once per change of reason. A lifecycle stop, the turn loop's own next step,
-// logs only when its run sent keep-alives
+// stop cancels active keep-alives with reason, logging lifecycle stops at Debug when idle and Info on state changes.
 func (c *Chat) stop(reason string, lifecycle bool) {
 	r := c.clearRun()
 	sent, paid := 0, 0.0
@@ -456,7 +439,7 @@ func (c *Chat) stop(reason string, lifecycle bool) {
 	c.plan()
 }
 
-// stopAs stops for the reason only while nothing replaced the state a decision started from
+// stopAs stops keep-alives if calls, resets, and run state have not changed since the decision began.
 func (c *Chat) stopAs(calls, resets int, reason string, lifecycle bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -465,8 +448,7 @@ func (c *Chat) stopAs(calls, resets int, reason string, lifecycle bool) {
 	}
 }
 
-// schedule queues the run's next keep-alive at 5/6 of its entry's lifetime, with half the margin left before expiry as the latest it may
-// still go. A run whose idle budget is over ends it at the moment the keep-alive would have gone, which the edge decides at
+// schedule queues the next keep-alive at 5/6 of TTL (with a hard deadline halfway through the remaining margin), or ends an exhausted idle budget.
 func (c *Chat) schedule(r *run, live Witness, now time.Time) {
 	margin := time.Duration(0)
 	if delay, ok := Delay(r.life); ok {
@@ -488,8 +470,7 @@ func (c *Chat) schedule(r *run, live Witness, now time.Time) {
 	}
 }
 
-// endBudget ends the user message's budget and records the moment the edge decides at. A run that was replaced hands the end to its
-// successor on the same budget, or with no run the edge decides on the prompt the clock holds
+// endBudget marks the idle budget as exhausted and schedules the cache-edge check at due.
 func (c *Chat) endBudget(r *run, reason string, due time.Time, live Witness, now time.Time) {
 	r.budget.ended = true
 	if c.run != r {
@@ -508,7 +489,7 @@ func (c *Chat) endBudget(r *run, reason string, due time.Time, live Witness, now
 	c.plan()
 }
 
-// carry records the ended budget on the prompt the clock holds now: the edge decides when its next keep-alive would have gone out
+// carry records an ended budget timestamp from the current clock window for edge scheduling.
 func (c *Chat) carry(live Witness, now time.Time) {
 	window, ok := c.guaranteed(live, now)
 	if !ok {
@@ -522,7 +503,7 @@ func (c *Chat) carry(live Witness, now time.Time) {
 	c.plan()
 }
 
-// refresh sends the run's keep-alive when it is due, on a goroutine of the host
+// refresh executes a scheduled keep-alive replay on a host goroutine.
 func (c *Chat) refresh(ctx context.Context, r *run) {
 	c.mu.Lock()
 	if c.run != r || r.cancelled || c.dropped {
@@ -542,7 +523,7 @@ func (c *Chat) refresh(ctx context.Context, r *run) {
 	c.decision = &decision
 	if decision.Action != warmAction {
 		if decision.Available && !decision.Within && !c.booked(r) {
-			// The idle budget's money is spent: the edge decides now, as when its count is
+			// Idle budget cost limit reached, so schedule the edge check at r.next.
 			if c.run == r {
 				c.endBudget(r, decision.Reason(), r.next, live, now)
 			}
@@ -570,7 +551,7 @@ func (c *Chat) refresh(ctx context.Context, r *run) {
 		r.refreshing = false
 		c.inFlight = time.Time{}
 		if errors.Is(err, transport.ErrUnbounded) || errors.Is(err, ErrHeld) {
-			// Nothing went out, so the keep-alive spent nothing of what it reserved
+			// Unsent replays incur no cost, so refund the reservation.
 			c.unreserve(r, reserved)
 		}
 		if c.run == r {
@@ -578,7 +559,7 @@ func (c *Chat) refresh(ctx context.Context, r *run) {
 		}
 		session, dropped := c.session, c.dropped
 		c.mu.Unlock()
-		log.Info().Err(err).Str("session", r.session).Msg("A prompt cache keep-alive failed")
+		log.Info().Err(err).Str("session", r.session).Msg("Prompt cache keep-alive failed")
 		if !dropped {
 			host.owner.Changed(session)
 		}
@@ -593,17 +574,14 @@ func (c *Chat) refresh(ctx context.Context, r *run) {
 	if !dropped {
 		host.owner.Changed(session)
 	}
-	// The route store is a file: its rule is read before the chat's lock is taken again
+	// Read the learned route rule from disk outside the chat lock.
 	rule := host.routes.In(live.Profile).WarmingRule(r.sent.Route, r.marked, window.life, time.Now())
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.settle(r, response, miss, sentAt, live, rule)
 }
 
-// admit is the one send admission, in one step under the lock Cancel takes: the run checked still live, current and inside its deadline,
-// and the keep-alive reserved, count and estimated cost. While a tool runs or the reply is awaited it draws on the run's wait, whose
-// keep-alives together cost no more than the rewrite they prevent; otherwise on the user message's idle budget of Budget keep-alives. It
-// returns the reserved cost, false when refused
+// admit validates the run under c.mu, checks wait or idle budget limits, and reserves the estimated refresh cost.
 func (c *Chat) admit(r *run, d Decision, live Witness, now time.Time) (float64, bool) {
 	if !c.maySend(r, live, now) {
 		return 0, false
@@ -633,8 +611,7 @@ func (c *Chat) admit(r *run, d Decision, live Witness, now time.Time) (float64, 
 	return d.Warm, true
 }
 
-// maySend reports whether the run may put a keep-alive on the wire now: still the armed run, not cancelled, still the live prompt, inside
-// its deadline, its route not missed and keep-alives on. A refusal other than a cancel or a replacement stops the run
+// maySend checks whether r is still active, current, within its deadline, and enabled, stopping r on failure.
 func (c *Chat) maySend(r *run, live Witness, now time.Time) bool {
 	if c.run != r || r.cancelled {
 		return false
@@ -657,22 +634,19 @@ func (c *Chat) maySend(r *run, live Witness, now time.Time) bool {
 	return true
 }
 
-// ErrHeld is what an owner's Replay wraps for a keep-alive it held back before anything went out, such as one for a session whose turn was
-// stopped or that another process runs: the keep-alive spent nothing, and its run stops
-var ErrHeld = errors.New("The prompt cache keep-alive was held back before it went out.")
+// ErrHeld is returned or wrapped by Owner.Replay when a keep-alive is suppressed before transmission.
+var ErrHeld = errors.New("prompt cache keep-alive suppressed before sending")
 
-// admission is the key of what tells a keep-alive's replay whether its run still admits it
+// admission is the context key for checking whether an in-flight keep-alive run is still valid.
 type admission struct{}
 
-// Admitted reports whether the keep-alive the context sends may still renew its credential and go out again after its sign-in was refused,
-// asked before the renewal and again before the resend: never once its run was cancelled, replaced, dropped, its prompt changed or its
-// deadline passed, since a late refusal is the turn's to answer. True for a context that sends no keep-alive
+// Admitted reports whether an in-flight keep-alive context is still valid for auth renewal or retry.
 func Admitted(ctx context.Context) bool {
 	admitted, _ := ctx.Value(admission{}).(func() bool)
 	return admitted == nil || admitted()
 }
 
-// admitted reports whether the run's keep-alive on the wire is still admitted, as admit judged it, stopping the run when not
+// admitted checks whether r is still eligible to send.
 func (c *Chat) admitted(r *run) bool {
 	live := c.host.owner.Witness(c.id())
 	c.mu.Lock()
@@ -680,15 +654,14 @@ func (c *Chat) admitted(r *run) bool {
 	return !c.dropped && c.maySend(r, live, time.Now())
 }
 
-// failed names why a keep-alive's request failed in icebath's own words, never in the provider's: the reason the failure was read as, else
-// its kind
+// failed maps a keep-alive error to a concise, sanitized reason string.
 func failed(err error) string {
 	failure, refused := errors.AsType[*provider.APIError](err)
 	switch {
 	case errors.Is(err, transport.ErrUnbounded):
-		return "the client cannot bound the replay's output cap"
+		return "client cannot bound replay output tokens"
 	case errors.Is(err, ErrHeld):
-		return "held back by the session's owner"
+		return "suppressed by session owner"
 	case errors.Is(err, context.DeadlineExceeded):
 		return "timed out"
 	case errors.Is(err, context.Canceled):
@@ -703,9 +676,7 @@ func failed(err error) string {
 	return "request error"
 }
 
-// record books the keep-alive's usage with the owner at the tier its request declared, folds it into the clock while the run still holds
-// the live prompt, and reconciles the reservation with what it was billed, even for a run replaced meanwhile. It returns why keep-alives
-// must stop when the reply did not prove a read at a known price, empty when it did
+// record updates the clock, accounts usage via Owner.Account, reconciles reserved cost, and returns a stop/miss reason if warming should not continue.
 func (c *Chat) record(r *run, response *provider.Response, route provider.Route, decision Decision, sentAt time.Time, reserved float64,
 	live Witness) string {
 	c.mu.Lock()
@@ -713,7 +684,7 @@ func (c *Chat) record(r *run, response *provider.Response, route provider.Route,
 	if response == nil || response.Usage == nil {
 		c.inFlight = time.Time{}
 		c.mu.Unlock()
-		return "cache refresh returned no usage"
+		return "cache refresh missing usage"
 	}
 	usage := *response.Usage
 	event, lesson := c.foldKeepAlive(r, usage, route, response.Upstream, sentAt, live)
@@ -744,9 +715,8 @@ func (c *Chat) record(r *run, response *provider.Response, route provider.Route,
 		cost = fmt.Sprintf("$%.4f", amount)
 	}
 	log.Info().Str("session", r.session).Int("refresh", warms).Int64("read", usage.CacheRead).Int64("write", usage.CacheWrite).
-		Str("cost", cost).Float64("savings_usd", decision.Expected).Time("warm_until", until).Msg("A prompt cache keep-alive was sent")
-	// A hit reads the prefix, and an automatic cache's hit also writes the few tokens past its last cached block: only a reply that wrote
-	// more than it read, or read nothing, missed
+		Str("cost", cost).Float64("savings_usd", decision.Expected).Time("warm_until", until).Msg("Prompt cache keep-alive sent")
+	// Marks a reply as missed when zero cached tokens were read or more tokens were written than read.
 	if usage.CacheRead <= 0 || usage.CacheWrite > usage.CacheRead {
 		return fmt.Sprintf("%s (read=%d, write=%d, cost=%s)", missedPrefix, usage.CacheRead, usage.CacheWrite, cost)
 	}
@@ -756,10 +726,7 @@ func (c *Chat) record(r *run, response *provider.Response, route provider.Route,
 	return ""
 }
 
-// foldKeepAlive folds a keep-alive's reply into the clock while its run still holds the live prompt, stamped with the prompt it was armed
-// on. A run whose request's own reply folded already folds only as the latest send of the same prompt. A keep-alive of a request still
-// awaiting its reply moves that request's entry on to its own send. It returns the event and what the fold teaches the route store, which
-// the caller writes once the chat's lock is let go
+// foldKeepAlive updates the clock with a keep-alive reply using its arm-time witness and returns any route observation.
 func (c *Chat) foldKeepAlive(r *run, usage provider.Usage, route provider.Route, upstream string, sentAt time.Time, live Witness) (*Event,
 	*Observation) {
 	if c.dropped {
@@ -784,9 +751,7 @@ func (c *Chat) foldKeepAlive(r *run, usage provider.Usage, route provider.Route,
 	return event, c.clock.taught()
 }
 
-// settle acts on a keep-alive's reply: a stop reason other than a miss stops the run, a miss that ends keep-alives for the session ends
-// the budget now so the edge decides, and a hit or a survivable miss schedules the next keep-alive on the window the reply left, a miss
-// counting the entry from its own send. rule is what the route store learned of the route, read before the chat's lock was taken
+// settle processes a keep-alive reply, stopping on hard errors, disabling after repeated misses, or scheduling the next refresh.
 func (c *Chat) settle(r *run, response *provider.Response, miss string, sentAt time.Time, live Witness, rule string) {
 	now := time.Now()
 	if miss != "" && !strings.HasPrefix(miss, missedPrefix) {
@@ -826,8 +791,7 @@ func (c *Chat) settle(r *run, response *provider.Response, miss string, sentAt t
 		window = span{until: window.until.Add(-(window.life - life)), life: life, tier: window.tier}
 	}
 	if miss != "" {
-		// The miss wrote the whole prompt again at its send, so the entry lives from then for the lifetime just learned. An automatic cache
-		// that reports no write left the clock where it was, so the send is the floor
+		// After a survivable miss, anchor the new cache entry at sentAt using the learned lifetime.
 		life := r.life
 		if ok {
 			life = window.life
@@ -846,8 +810,7 @@ func (c *Chat) settle(r *run, response *provider.Response, miss string, sentAt t
 	c.schedule(r, live, now)
 }
 
-// missEnds counts a keep-alive's miss and reports whether it ends keep-alives for the session. A reply of another upstream than the one
-// that cached the prefix, or one that still read the stable prefix, is routing and not a cache that died: it is no real miss
+// missEnds updates the miss streak and reports whether keep-alives should be disabled for the session.
 func (c *Chat) missEnds(r *run, read int64, upstream string) bool {
 	switched := r.upstream != "" && upstream != "" && r.upstream != upstream
 	r.upstream = cmp.Or(upstream, r.upstream)
@@ -863,12 +826,11 @@ func (c *Chat) missEnds(r *run, read int64, upstream string) bool {
 		c.streak[0]++
 	}
 	c.streak[1]++
-	log.Info().Str("session", r.session).Str("kind", kind).Int("real_in_a_row", c.streak[0]).Msg("A prompt cache keep-alive missed")
+	log.Info().Str("session", r.session).Str("kind", kind).Int("real_in_a_row", c.streak[0]).Msg("Prompt cache keep-alive missed")
 	return c.streak[0] >= realMisses || c.streak[1] >= anyMisses
 }
 
-// uncharge takes a survivable miss's cost back off the money limit: the rewrite it paid for is what the keep-alives are bounded by, not
-// one of them
+// uncharge refunds a survivable miss from the spend limit since it already paid for the rewrite.
 func (c *Chat) uncharge(r *run) {
 	amount := 0.0
 	if r.priced {
@@ -883,7 +845,7 @@ func (c *Chat) uncharge(r *run) {
 	r.budget.last = 0
 }
 
-// unreserve gives back a keep-alive's reservation that never went out
+// unreserve refunds a reservation for a keep-alive that was not sent.
 func (c *Chat) unreserve(r *run, reserved float64) {
 	if r.inflightTool {
 		r.toolWarms--
@@ -894,8 +856,7 @@ func (c *Chat) unreserve(r *run, reserved float64) {
 	r.budget.spent -= reserved
 }
 
-// disable ends keep-alives for the session on the route the run was armed on, remembered for a chat made again for the session. A miss of
-// a session reset since warms the new one afresh
+// disable disables keep-alives for the session on the run's route and records it on the host.
 func (c *Chat) disable(r *run) {
 	if r.resets != c.resets {
 		return
@@ -903,20 +864,20 @@ func (c *Chat) disable(r *run) {
 	route := r.witness.Route
 	c.missed = &route
 	c.host.missed.put(r.session, route)
-	log.Info().Str("session", r.session).Msg("Prompt cache keep-alives are off for the session, since they missed")
+	log.Info().Str("session", r.session).Msg("Prompt cache keep-alives disabled for session after misses")
 }
 
-// disabled reports keep-alives that missed on the live route
+// disabled reports whether keep-alives were disabled due to misses on live.Route.
 func (c *Chat) disabled(live Witness) bool {
 	return c.missed != nil && *c.missed == live.Route
 }
 
-// current reports a run armed on the request the turn loop sent last, before no reset, on the live route
+// current reports whether r matches the latest request, reset generation, and live route.
 func (c *Chat) current(r *run, live Witness) bool {
 	return r.calls == c.calls && r.resets == c.resets && r.witness.Route == live.Route
 }
 
-// stale returns why the run no longer sends the live prompt again, empty while it does
+// stale returns a reason if r no longer matches the live session context, or empty if valid.
 func (c *Chat) stale(r *run, live Witness) string {
 	if !c.current(r, live) || live != r.witness {
 		return "conversation context changed"
@@ -924,12 +885,12 @@ func (c *Chat) stale(r *run, live Witness) string {
 	return ""
 }
 
-// booked reports a keep-alive that spends the run's wait now, a tool running or the reply generating, and not the idle budget
+// booked reports whether the keep-alive is charged to wait budget (in-flight request or running tools) rather than idle budget.
 func (c *Chat) booked(r *run) bool {
 	return r.awaiting || c.tools
 }
 
-// quote returns what the keep-alives the next one draws on spent, and what the last one was billed
+// quote returns the cumulative spend for the active budget (wait or idle) and the last observed refresh cost.
 func (c *Chat) quote(r *run) (float64, float64) {
 	if c.booked(r) {
 		return r.toolSpent, r.budget.last
@@ -937,7 +898,7 @@ func (c *Chat) quote(r *run) (float64, float64) {
 	return r.budget.spent, r.budget.last
 }
 
-// guaranteed returns the entry the clock guarantees warm now, with a known tier
+// guaranteed returns the currently guaranteed warm cache span for live.
 func (c *Chat) guaranteed(live Witness, now time.Time) (span, bool) {
 	w := c.clock.window(live)
 	if !Warm(w, now) {
@@ -950,8 +911,7 @@ func (c *Chat) guaranteed(live Witness, now time.Time) (span, bool) {
 	return span{until: w.Guaranteed, life: life, tier: w.Tier}, true
 }
 
-// ceilingOf returns the longest tier the route keeps: the one the clock's newest reply on the route was folded with, else the one the
-// route's provider settings and kind declare
+// ceilingOf returns the maximum cache tier supported by route from the latest event or transport configuration.
 func (c *Chat) ceilingOf(route provider.Route) string {
 	if e := c.clock.event; e != nil && e.Destination == RouteOf(route) {
 		return e.Ceiling
@@ -959,7 +919,7 @@ func (c *Chat) ceilingOf(route provider.Route) string {
 	return (*transport.Registry)(nil).Ceiling(c.settings(), route)
 }
 
-// settings returns the session's settings the owner gave, else the host's. Callers hold the chat's lock
+// settings returns the session config override or the host config. Callers must hold c.mu.
 func (c *Chat) settings() *config.Config {
 	if c.cfg != nil {
 		return c.cfg
@@ -967,34 +927,34 @@ func (c *Chat) settings() *config.Config {
 	return c.host.cfg
 }
 
-// Use gives the chat the settings of its session, which its keep-alives, their prices and its cache times are read under
+// Use assigns session-specific settings for keep-alive configuration and pricing.
 func (c *Chat) Use(settings *config.Config) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.cfg = settings
 }
 
-// sameAttempt reports two records of one attempt
+// sameAttempt reports whether a and b represent the same sent request attempt.
 func sameAttempt(a, b *provider.Sent) bool {
 	return a != nil && b != nil && a.At.Equal(b.At) && a.URL == b.URL && bytes.Equal(a.Body, b.Body)
 }
 
-// keepWarm reports keep-alives on in the settings
+// keepWarm reports whether keep-alives are enabled in cfg.
 func keepWarm(cfg *config.Config) bool {
 	return cfg == nil || cfg.GetBool(promptcacheconfig.KeepWarm)
 }
 
-// cap returns the smallest output cap a keep-alive on the route carries: 1, or the least the model is known to take
+// cap returns the minimum output token limit for keep-alive replays on route.
 func (h *Host) cap(cfg *config.Config, route provider.Route) int {
 	return max(1, transport.Know(h.ctx, h.knower, cfg, route, "").Facts.MinOutput)
 }
 
-// image returns the tokens one image costs on the route under the settings given, as transport.ImagePrice gives it
+// image returns the per-image token cost for route under cfg.
 func (h *Host) image(cfg *config.Config, route provider.Route) int {
 	return transport.ImagePrice(h.knower, cfg, route)
 }
 
-// evicts returns how long after its last request the route's server unloads the model, zero for no unload on a timer
+// evicts returns the idle model eviction duration for route, or 0 if not configured.
 func (h *Host) evicts(cfg *config.Config, route provider.Route) time.Duration {
 	if spec := h.models.Spec(route); spec.Evicts != nil {
 		return spec.Evicts(cfg, route)
@@ -1002,13 +962,12 @@ func (h *Host) evicts(cfg *config.Config, route provider.Route) time.Duration {
 	return 0
 }
 
-// learned returns the entry as the route store learned the route really keeps it: false with the rule when keep-alives can not pay on
-// it, the entry shortened to a learned lifetime, never past its tier, or the entry as it is
+// learned adjusts window using the host's route store, returning false if warming is ineffective.
 func (h *Host) learned(route provider.Route, marked bool, window span, now time.Time) (span, string, bool) {
 	return learnedBy(h.routes, route, marked, window, now)
 }
 
-// learnedBy is learned against the store given, the store of the session's profile for a chat
+// learnedBy adjusts window using routes, shortening TTL to any learned route lifetime or disabling warming.
 func learnedBy(routes *Routes, route provider.Route, marked bool, window span, now time.Time) (span, string, bool) {
 	rule := routes.WarmingRule(route, marked, window.life, now)
 	if rule == "" {
@@ -1022,8 +981,7 @@ func learnedBy(routes *Routes, route provider.Route, marked bool, window span, n
 	return span{until: window.until.Add(-(window.life - life)), life: life, tier: window.tier}, rule, true
 }
 
-// decide prices one keep-alive of the prompt on the route against the rewrite at tier it prevents. It refuses when the estimator that
-// bills a keep-alive can not price its read or the write it prevents: a missing cache price never reads as free
+// decide evaluates keep-alive economics against the prevented cache write and verifies cost estimator coverage.
 func (h *Host) decide(cfg *config.Config, route provider.Route, tier string, marked bool, cached, uncached int64, paid, observed float64,
 	output int) Decision {
 	price, ok := h.models.ShownPrice(cfg, route)
@@ -1040,8 +998,7 @@ func (h *Host) decide(cfg *config.Config, route provider.Route, tier string, mar
 	return decision
 }
 
-// priced reports whether the route's estimator prices both a keep-alive and the miss it prevents: a write of the prefix behind cache
-// markers at the tier it would be written for, or the whole prompt again as input on an automatic cache
+// priced reports whether the model cost estimator can price both a keep-alive hit and the prevented cache miss.
 func (h *Host) priced(cfg *config.Config, route provider.Route, tier string, marked bool, cached, uncached int64, output int) bool {
 	refresh := provider.Usage{Input: uncached, Output: int64(output), CacheRead: cached}
 	miss := provider.Usage{Input: uncached, Output: int64(output), CacheWrite: cached}.WithWriteTier(tier)
@@ -1051,7 +1008,7 @@ func (h *Host) priced(cfg *config.Config, route provider.Route, tier string, mar
 	return h.models.Cost(h.ctx, cfg, route, refresh).USD != nil && h.models.Cost(h.ctx, cfg, route, miss).USD != nil
 }
 
-// longWrites prices cache writes at the rate of writes kept an hour or longer: the stated one, else twice the input rate
+// longWrites applies the >=1h cache write rate (CacheWriteLong or 2x Input) to price and its Above tier.
 func longWrites(price provider.Price) provider.Price {
 	long := price.CacheWriteLong
 	if long == "" && strings.TrimSpace(price.Input) != "" {

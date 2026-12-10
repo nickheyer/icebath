@@ -10,8 +10,8 @@ import (
 
 type held struct{}
 
-// Registers what the chat apps hold while icebath is paused, and hands the gateway the stop: a message that is no command and answers
-// nothing is not passed on, and its chat is told so once for each stop
+// Register registers the chat message pause hold and wires pause state checks into the gateway.
+// While paused, non-command messages are dropped and each chat receives one notice per pause.
 func Register(host *pause.Pause, gw *gateway.Gateway) {
 	host.Register(held{})
 	gw.Holding(func(profile string) (string, time.Time) {
@@ -24,6 +24,6 @@ func Register(host *pause.Pause, gw *gateway.Gateway) {
 
 func (held) Holds(*config.Config) []pause.Hold {
 	return []pause.Hold{{Title: "Chat app messages", Waiting: -1,
-		Resume: "Regular messages are dropped, and each chat gets one notice. Commands such as " +
-			"/unpause and answers to the agent's questions still work."}}
+		Resume: "Regular messages are dropped and each chat receives one notice. Commands such as " +
+			"/unpause and replies to agent prompts still work."}}
 }

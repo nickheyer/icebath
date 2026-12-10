@@ -17,56 +17,54 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// Port IMAP is encrypted on from the start
+// Standard IMAPS port using implicit TLS.
 const imapsPort = 993
 
-// Longest one command of the mailbox's server may take
+// Timeout per IMAP command.
 const commandLimit = 2 * time.Minute
 
-// Most bytes of the headers read to decide whether a mail is read whole, one more asked for so headers that are longer are told apart
+// Maximum header bytes read for pre-screening, requesting 1 extra byte to detect truncated headers.
 const (
 	headLimit = 64 << 10
 	headAsked = "(BODY.PEEK[HEADER.FIELDS (FROM AUTHENTICATION-RESULTS AUTO-SUBMITTED PRECEDENCE X-AUTO-RESPONSE-SUPPRESS LIST-ID " +
 		"LIST-UNSUBSCRIBE)]<0.65537>)"
 )
 
-// A mail of more bytes than one may be, which was read past and left out
-var errTooLarge = errors.New("the mail is over the file size limit for chat app messages")
+// errTooLarge indicates an email exceeds the configured inbound size limit and was skipped.
+var errTooLarge = errors.New("email exceeds the inbound message size limit")
 
-// A connection to the server mail is read from, signed in with the inbox selected. It speaks only what reading new mail takes
+// imap is a minimal IMAP client connected to and selected on INBOX.
 type imap struct {
 	conn   net.Conn
 	reader *bufio.Reader
 	tag    int
-	// Most bytes one mail may be, none when zero
+	// Maximum message literal size to buffer, or 0 for unlimited.
 	most int64
-	// What the server numbers the mail of the inbox by, zero when it does not say: a number means another mail once this changes
+	// Server-assigned INBOX UIDVALIDITY. A change indicates UIDs were reassigned.
 	validity uint32
 }
 
-// What the server answered one command with, beside whether it went well
+// imapAnswer holds untagged response lines and literal payloads from a single IMAP command.
 type imapAnswer struct {
-	// Lines the server sent before the command's own answer, each without the star it starts with
+	// Untagged response lines (with leading "* " stripped).
 	lines []string
-	// Bytes the server sent as they are, in the order they came, such as a mail it was asked for
+	// Literal byte payloads in arrival order.
 	literals [][]byte
-	// The server sent more bytes at once than a mail may be, which were read past
+	// True if any literal exceeded imap.most and was discarded.
 	dropped bool
 }
 
-// A text as the server takes it in a command
+// quoted formats text as an escaped IMAP quoted string.
 func quoted(text string) string {
 	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(text) + `"`
 }
 
-// Whether the host is this computer itself
+// local reports whether host resolves to loopback or localhost.
 func local(host string) bool {
 	return net.ParseIP(host).IsLoopback() || strings.EqualFold(host, "localhost")
 }
 
-// Opens a connection to the server, encrypted as the security says: from the start or once connected, and by the port for Automatic,
-// from the start on the port that is and once connected on any other unless the server is this computer. Then it signs in, tells the
-// server what program reads where the server asks programs to say, and selects the inbox
+// dialIMAP connects to the IMAP server, negotiates TLS/STARTTLS, authenticates, identifies the client, and selects INBOX.
 func dialIMAP(ctx context.Context, host string, port int, security string, secure *tls.Config, user, password string,
 	most int64) (*imap, error) {
 	address := net.JoinHostPort(host, strconv.Itoa(port))
@@ -86,12 +84,12 @@ func dialIMAP(ctx context.Context, host string, port int, security string, secur
 	conn.SetDeadline(time.Now().Add(commandLimit))
 	if greeting, err := c.reader.ReadString('\n'); err != nil || !strings.HasPrefix(greeting, "* OK") {
 		conn.Close()
-		return nil, fmt.Errorf("the server did not send a mail server greeting: %s", strings.TrimSpace(greeting))
+		return nil, fmt.Errorf("unexpected IMAP greeting: %s", strings.TrimSpace(greeting))
 	}
 	if !encrypted && (security == emailconfig.StartTLS || security != emailconfig.Unencrypted && !local(host)) {
 		if _, err := c.command("STARTTLS"); err != nil {
 			conn.Close()
-			return nil, fmt.Errorf("the server would not encrypt the connection: %w", err)
+			return nil, fmt.Errorf("STARTTLS failed: %w", err)
 		}
 		c.conn = tls.Client(conn, secure)
 		c.reader = bufio.NewReaderSize(c.conn, 64<<10)
@@ -100,7 +98,7 @@ func dialIMAP(ctx context.Context, host string, port int, security string, secur
 		c.conn.Close()
 		return nil, &refusedLogin{err}
 	}
-	// Some servers, such as those of NetEase, read no inbox for a program that does not say what it is
+	// Some providers (e.g. NetEase) reject mailbox access unless IMAP ID is sent.
 	abilities, _ := c.command("CAPABILITY")
 	if strings.Contains(" "+strings.ToUpper(strings.Join(abilities.lines, " "))+" ", " ID ") {
 		c.command(`ID ("name" "icebath" "version" ` + quoted(provider.Version()) + ` "vendor" "icebath")`)
@@ -119,10 +117,10 @@ func dialIMAP(ctx context.Context, host string, port int, security string, secur
 	return c, nil
 }
 
-// The server would not sign the mailbox in
+// refusedLogin wraps an IMAP authentication error.
 type refusedLogin struct{ error }
 
-// Sends one command and reads what the server answers until the command's own answer, a failure when that is no success
+// command sends a tagged IMAP command and reads untagged responses and literals until the tagged completion line.
 func (c *imap) command(text string) (imapAnswer, error) {
 	c.tag++
 	tag := "a" + strconv.Itoa(c.tag)
@@ -137,7 +135,7 @@ func (c *imap) command(text string) (imapAnswer, error) {
 			return answer, err
 		}
 		line = strings.TrimRight(line, "\r\n")
-		// A line that ends in a count in braces is followed by that many bytes as they are, and then goes on
+		// Read literal byte blocks indicated by trailing {N} or {N+} markers before continuing the line.
 		for strings.HasSuffix(line, "}") {
 			open := strings.LastIndexByte(line, '{')
 			if open < 0 {
@@ -177,7 +175,7 @@ func (c *imap) command(text string) (imapAnswer, error) {
 	}
 }
 
-// The number the server gives the next mail that arrives, so only mail from then on is read
+// next returns the server's predicted UIDNEXT for INBOX.
 func (c *imap) next() (uint32, error) {
 	answer, err := c.command("STATUS INBOX (UIDNEXT)")
 	if err != nil {
@@ -189,12 +187,12 @@ func (c *imap) next() (uint32, error) {
 			return uint32(number), err
 		}
 	}
-	return 0, errors.New("the server did not say where its inbox ends")
+	return 0, errors.New("IMAP server did not report UIDNEXT for INBOX")
 }
 
-// Numbers of the mail in the inbox from the number given on, lowest first
+// since returns INBOX UIDs >= from in ascending order.
 func (c *imap) since(from uint32) ([]uint32, error) {
-	// Asking so the inbox is looked at again, as some servers tell of new mail only then
+	// Issue NOOP so servers flush new mail notifications before UID SEARCH.
 	if _, err := c.command("NOOP"); err != nil {
 		return nil, err
 	}
@@ -208,7 +206,7 @@ func (c *imap) since(from uint32) ([]uint32, error) {
 		if len(fields) == 0 || !strings.EqualFold(fields[0], "SEARCH") {
 			continue
 		}
-		// A range that starts past the last mail still names the last one, which is no new mail
+		// UID SEARCH n:* returns the highest UID even if it is below n, so filter it out.
 		for _, field := range fields[1:] {
 			if number, err := strconv.ParseUint(field, 10, 32); err == nil && uint32(number) >= from {
 				out = append(out, uint32(number))
@@ -218,8 +216,7 @@ func (c *imap) since(from uint32) ([]uint32, error) {
 	return out, nil
 }
 
-// The headers of the mail of the number that say who sent it and whether a program did, read without marking it as read: false when
-// the server sends none or more than are read
+// headers peeks screening headers for UID number without setting \Seen, returning false if missing or over headLimit.
 func (c *imap) headers(number uint32) ([]byte, bool, error) {
 	answer, err := c.command(fmt.Sprintf("UID FETCH %d %s", number, headAsked))
 	if err != nil {
@@ -231,8 +228,7 @@ func (c *imap) headers(number uint32) ([]byte, bool, error) {
 	return answer.literals[0], true, nil
 }
 
-// The whole mail of the number as the server keeps it, read without marking it as read. errTooLarge for one of more bytes than a mail
-// may be
+// fetch peeks the full RFC 5322 message for UID number without setting \Seen, returning errTooLarge if oversized.
 func (c *imap) fetch(number uint32) ([]byte, error) {
 	answer, err := c.command(fmt.Sprintf("UID FETCH %d (BODY.PEEK[])", number))
 	if err != nil {
@@ -242,18 +238,18 @@ func (c *imap) fetch(number uint32) ([]byte, error) {
 		return nil, errTooLarge
 	}
 	if len(answer.literals) == 0 {
-		return nil, fmt.Errorf("the server did not send a mail for number %d", number)
+		return nil, fmt.Errorf("IMAP server returned no body for UID %d", number)
 	}
 	return answer.literals[0], nil
 }
 
-// Marks the mail of the number as read
+// seen marks UID number as \Seen in INBOX.
 func (c *imap) seen(number uint32) error {
 	_, err := c.command(fmt.Sprintf(`UID STORE %d +FLAGS.SILENT (\Seen)`, number))
 	return err
 }
 
-// Signs off and closes the connection
+// close logs out and closes the IMAP TCP connection.
 func (c *imap) close() {
 	c.conn.SetDeadline(time.Now().Add(5 * time.Second))
 	c.conn.Write([]byte("a0 LOGOUT\r\n"))

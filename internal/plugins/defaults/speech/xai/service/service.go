@@ -1,4 +1,4 @@
-// xAI's voices and transcription, through the xAI key or the Grok sign-in
+// Package service implements xAI text-to-speech and speech-to-text services.
 package service
 
 import (
@@ -27,23 +27,22 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// noCredentials is the message for missing xAI credentials.
-const noCredentials = "xAI needs an API key or a Grok sign-in. Give it one in Settings › Voice, on its page under Speech to text or Text to speech."
+// Message displayed when xAI credentials are missing.
+const noCredentials = "xAI requires an API key or Grok sign-in. Configure credentials in Settings › Voice under Speech to text or Text to speech."
 
-// Speeds xAI takes
+// Supported xAI playback speed bounds.
 const (
 	slowest = 0.7
 	fastest = 1.5
 )
 
-// textCap is the per-request text limit in xAI's text to speech documentation. The endpoint does not take a model, so the limit is the
-// same for every request until a refusal teaches a lower limit.
+// textCap is the default per-request character limit for xAI TTS before a refusal teaches a lower limit.
 const textCap = 60000
 
-// uploadCap is the per-upload limit in xAI's transcription documentation, the same for every request.
+// uploadCap is the per-upload byte limit for xAI transcription.
 const uploadCap = 500 << 20
 
-// agent is the User-Agent header sent to xAI.
+// User-Agent header sent to xAI.
 var agent = provider.UserAgent("Icebath-Agent")
 
 func Register(registry *speech.Registry) {
@@ -91,18 +90,15 @@ func Register(registry *speech.Registry) {
 	})
 }
 
-// transcribers lists the transcription models that xAI's refusals listed as accepted. xAI does not publish a model list, and a request
-// without a model uses xAI's default model.
+// transcribers caches transcription models learned from xAI 4xx model-refusal responses.
 var transcribers = speech.List{Service: config.Name, Name: "transcription taught"}
 
-// catalog returns the record for reading and saving xAI speech refusals. The text to speech endpoint does not take a model, so the
-// refusals are saved for the service.
+// catalog returns the refusal cache for xAI TTS requests.
 func catalog(job *speech.Job) openaiservice.Catalog {
 	return openaiservice.Catalog{Service: config.Name, Base: speakBase(job)}
 }
 
-// taught saves the facts in a transcription refusal for the model: the accepted models, and the upload limits, so the recording is cut
-// under the limits and sent again.
+// taught records accepted models and duration/byte limits from xAI 4xx refusal responses.
 func taught(job *speech.Job, model string, refusal listing.Refusal) {
 	if refusal.Status < 400 || refusal.Status >= 500 {
 		return
@@ -117,8 +113,7 @@ func taught(job *speech.Job, model string, refusal listing.Refusal) {
 	}
 }
 
-// voices lists xAI's voices at GET {base}/tts/voices, then the account's own voices at GET {base}/custom-voices, following its page
-// tokens.
+// voices lists built-in xAI TTS voices and paginated custom account voices.
 func voices(job *speech.Job) speech.List {
 	base := speakBase(job)
 	bearer, _ := job.XAI(true)
@@ -147,7 +142,7 @@ func voices(job *speech.Job) speech.List {
 				address := base + "/custom-voices?" + query.Encode()
 				reply, err := listing.Get(ctx, job.Config.Getenv, address, headers)
 				if err != nil {
-					log.Debug().Err(err).Msg("The xAI account's own voices could not be read, so only xAI's voices are listed")
+					log.Debug().Err(err).Msg("Could not list custom xAI voices; returning built-in voices only")
 					break
 				}
 				own, ok := voiceRows(reply)
@@ -165,7 +160,7 @@ func voices(job *speech.Job) speech.List {
 		}}
 }
 
-// voiceRows reads an xAI voice listing: voices[], each with voice_id and name. ok is false for another reply shape.
+// voiceRows parses xAI voice entries from a /tts/voices or /custom-voices response.
 func voiceRows(reply any) ([]speech.Row, bool) {
 	object, _ := reply.(map[string]any)
 	items, ok := object["voices"].([]any)
@@ -192,7 +187,7 @@ func voiceRows(reply any) ([]speech.Row, bool) {
 	return rows, true
 }
 
-// xAI speech tags: inline tags, and wrapping tags that go around words.
+// xAI speech tags: inline tags and wrapping tags.
 var (
 	inline   = []string{"pause", "long-pause", "hum-tune", "laugh", "chuckle", "giggle", "cry", "tsk", "tongue-click", "lip-smack", "breath", "inhale", "exhale", "sigh"}
 	wrapping = []string{"soft", "whisper", "loud", "build-intensity", "decrease-intensity", "higher-pitch", "lower-pitch", "slow", "fast", "sing-song", "singing",
@@ -207,8 +202,7 @@ var (
 	multiSpace     = regexp.MustCompile(`\s{2,}`)
 )
 
-// Text with pauses tagged where paragraphs break and after the first sentence, then rewritten by the speech tags model with expressive
-// tags when it carried none of its own
+// tagged inserts pause tags at paragraph breaks and after the first sentence, then applies expressive tags via the speech tags model if none exist.
 func tagged(ctx context.Context, job *speech.Job, text string) string {
 	clean := strings.TrimSpace(text)
 	if clean == "" {
@@ -234,8 +228,7 @@ func tagged(ctx context.Context, job *speech.Job, text string) string {
 	return job.Tagged(ctx, system, "TRANSCRIPT TO TAG:\n"+local, local, "xAI TTS", "locally-tagged text", zerolog.DebugLevel)
 }
 
-// speakBase returns the address for xAI speech: the sign-in's address, otherwise tts.xai.base_url, otherwise the key's address, otherwise
-// the xAI default.
+// speakBase resolves the xAI TTS base URL from OAuth credentials, config, or XAI_BASE_URL.
 func speakBase(job *speech.Job) string {
 	bearer, _ := job.XAI(true)
 	var base string
@@ -250,7 +243,7 @@ func speakBase(job *speech.Job) string {
 	return strings.TrimRight(strs.Filled(strings.TrimSpace(base), config.DefaultBase), "/")
 }
 
-// Speech through xAI's tts endpoint, MP3 unless the path asks for WAV. Without a voice set, xAI speaks with its own default voice
+// synthesize calls the xAI TTS endpoint to generate MP3 or WAV audio.
 func synthesize(ctx context.Context, job *speech.Job, request speech.Request) (string, error) {
 	bearer, ok := job.XAI(true)
 	if !ok || bearer.Key == "" {
@@ -306,14 +299,13 @@ func synthesize(ctx context.Context, job *speech.Job, request speech.Request) (s
 	return request.Path, err
 }
 
-// latency returns the xAI latency boost, 1 or 2, and false while it is off.
+// latency returns the configured xAI streaming latency boost level.
 func latency(job *speech.Job) (int, bool) {
 	boost := job.Config.GetInt(config.Latency)
 	return boost, boost > 0
 }
 
-// listener returns the bearer and address for xAI transcription: XAI_API_KEY from the environment at XAI_BASE_URL, otherwise the Grok
-// sign-in.
+// listener resolves the xAI STT credentials and base URL from XAI_API_KEY or Grok OAuth.
 func listener(job *speech.Job) (web.XAI, string, bool) {
 	if key := job.Getenv(config.KeyEnv); key != "" {
 		base := strings.TrimRight(strs.Filled(job.Getenv("XAI_BASE_URL"), config.DefaultBase), "/")
@@ -323,8 +315,7 @@ func listener(job *speech.Job) (web.XAI, string, bool) {
 	return bearer, bearer.BaseURL, ok && bearer.Key != ""
 }
 
-// address returns the transcription address: the sign-in's address, otherwise stt.xai.base_url, otherwise the bearer's address, otherwise
-// the xAI default.
+// address resolves the xAI STT base URL from OAuth credentials or config.
 func address(job *speech.Job, bearer web.XAI) string {
 	base := bearer.BaseURL
 	if !bearer.OAuth {
@@ -362,7 +353,7 @@ func transcribe(ctx context.Context, job *speech.Job, path string, hints speech.
 	response, err := send(bearer)
 	if err == nil && (response.StatusCode == 401 || response.StatusCode == 403) && bearer.OAuth {
 		status := response.StatusCode
-		log.Info().Msgf("xAI STT got HTTP %d, so the OAuth credentials are renewed and the request is tried once more", status)
+		log.Info().Msgf("xAI STT received HTTP %d; refreshing OAuth credentials and retrying once", status)
 		if rerr := job.RenewXAI(ctx); rerr != nil {
 			log.Warn().Msgf("xAI STT OAuth refresh-and-retry after HTTP %d failed: %v", status, rerr)
 		} else if renewed, ok := job.XAI(false); ok && renewed.Key != "" && renewed.Key != bearer.Key {
@@ -388,7 +379,7 @@ func transcribe(ctx context.Context, job *speech.Job, path string, hints speech.
 		}
 		s, isText := value.(string)
 		if !isText {
-			return "", fmt.Errorf("xAI transcription text is %s instead of text", speech.Kind(value))
+			return "", fmt.Errorf("xAI transcription text is %s instead of string", speech.Kind(value))
 		}
 		return strings.TrimSpace(s), nil
 	}

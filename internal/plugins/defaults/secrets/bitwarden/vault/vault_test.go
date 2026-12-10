@@ -8,12 +8,11 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/vault"
 )
 
-// TestRunErrorScrubsTheTextBwWrites checks the failed call error: lock and session words mean a locked vault, and the rest of the text
-// loses its CSI and OSC sequences, including an OSC that bw left open together with the text after it.
+// Verify runError maps lock/session messages to vault.ErrLocked and strips CSI/OSC ANSI sequences.
 func TestRunErrorScrubsTheTextBwWrites(t *testing.T) {
 	for _, text := range []string{"Vault is locked.", "\x1b[31mYour session has expired.\x1b[0m", "Session key is invalid."} {
 		if err := runError(text); !errors.Is(err, vault.ErrLocked) {
-			t.Errorf("%q gives %v, want the locked vault error", text, err)
+			t.Errorf("runError(%q) = %v, want vault.ErrLocked", text, err)
 		}
 	}
 	for text, want := range map[string]string{
@@ -23,14 +22,12 @@ func TestRunErrorScrubsTheTextBwWrites(t *testing.T) {
 		"":                                    "bw stopped with an error: ",
 	} {
 		if err := runError(text); err == nil || err.Error() != want {
-			t.Errorf("%q gives %v, want %q", text, err, want)
+			t.Errorf("runError(%q) = %v, want %q", text, err, want)
 		}
 	}
 }
 
-// TestErrorsQuoteTheStartOfTheTextBwWrites checks the cut of the upstream errors: a failed call quotes the first 200 characters of the
-// scrubbed text and still reads a lock or a session past them, and a failed unlock quotes the first 200 characters of the trimmed text
-// and looks for the sign-in failure in those characters only.
+// Verify error truncation at 200 runes while still detecting lock/session keywords beyond the truncation limit in runError.
 func TestErrorsQuoteTheStartOfTheTextBwWrites(t *testing.T) {
 	long := strings.Repeat("é", 199) + "xy"
 	for text, want := range map[string]string{
@@ -39,11 +36,11 @@ func TestErrorsQuoteTheStartOfTheTextBwWrites(t *testing.T) {
 		strings.Repeat("c", 200):      "bw stopped with an error: " + strings.Repeat("c", 200) + ".",
 	} {
 		if err := runError(text); err == nil || err.Error() != want {
-			t.Errorf("%q gives %v, want %q", text, err, want)
+			t.Errorf("runError(%q) = %v, want %q", text, err, want)
 		}
 	}
 	if err := runError(long + " Vault is locked."); !errors.Is(err, vault.ErrLocked) {
-		t.Errorf("a lock named past the quoted text gives %v, want the locked vault error", err)
+		t.Errorf("runError with trailing lock = %v, want vault.ErrLocked", err)
 	}
 	for text, want := range map[string]string{
 		long:                                 "Bitwarden did not unlock: " + strings.Repeat("é", 199) + "x.",
@@ -52,13 +49,12 @@ func TestErrorsQuoteTheStartOfTheTextBwWrites(t *testing.T) {
 		strings.Repeat("d", 170) + " You are not logged in.": "Bitwarden did not unlock: bw is not signed in. Run bw login in a terminal once, then unlock again.",
 	} {
 		if err := unlockError(text); err == nil || err.Error() != want {
-			t.Errorf("%q gives %v, want %q", text, err, want)
+			t.Errorf("unlockError(%q) = %v, want %q", text, err, want)
 		}
 	}
 }
 
-// TestUnlockErrorScrubsTheTextBwWrites checks the failed unlock error: the text loses its CSI and OSC sequences and the whitespace that
-// Python trims at both ends, a sign-in failure gets the bw login hint, and empty text gets a fixed sentence.
+// Verify unlockError scrubs ANSI sequences and whitespace, adds a bw login hint when unauthenticated, and handles empty output.
 func TestUnlockErrorScrubsTheTextBwWrites(t *testing.T) {
 	for text, want := range map[string]string{
 		"\x1b[1mYou are not logged in.\x1b[22m": "Bitwarden did not unlock: bw is not signed in. Run bw login in a terminal once, then unlock again.",
@@ -68,7 +64,7 @@ func TestUnlockErrorScrubsTheTextBwWrites(t *testing.T) {
 		"\x1b]2;unterminated":                   "Bitwarden did not unlock: bw did not return a session key.",
 	} {
 		if err := unlockError(text); err == nil || err.Error() != want {
-			t.Errorf("%q gives %v, want %q", text, err, want)
+			t.Errorf("unlockError(%q) = %v, want %q", text, err, want)
 		}
 	}
 }

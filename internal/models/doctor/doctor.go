@@ -18,8 +18,7 @@ type checks struct {
 	models *models.Models
 }
 
-// Register registers the checks of the models.dev registry the profile reads, and of the models its settings pick that the guards warn
-// of.
+// Register registers doctor checks for models.dev connectivity and model guard warnings.
 func Register(host *doctor.Doctor, m *models.Models) {
 	host.Register(checks{models: m})
 }
@@ -31,21 +30,20 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 			Run: c.guards}}
 }
 
-// dev asks the models.dev registry now. When it can't be read, models that their provider's listing does not describe have no window,
-// price or abilities except the profile's overrides.
+// dev checks models.dev reachability and reports when details fetching is disabled.
 func (c checks) dev(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	if !cfg.GetBool(modelsconfig.DevEnabled) {
 		return []doctor.Finding{{Status: doctor.Note, Text: "Model details are not fetched from models.dev", Key: "off",
-			Fix: "Turn on Fetch details in Model list in /settings, so models that their provider's list does not describe get windows, " +
-				"prices and abilities."}}, nil
+			Fix: "Enable Fetch details under Model list in /settings so models missing from provider listings get context limits, prices, and " +
+				"capabilities."}}, nil
 	}
-	// The address is shown as the settings write it, every ${NAME} kept
+	// Display the configured unexpanded address.
 	address := cmp.Or(strings.TrimSpace(cast.ToString(cfg.Written(modelsconfig.DevURL))), strings.TrimSpace(cfg.GetString(modelsconfig.DevURL)))
 	if err := c.models.RefreshDev(cfg); err != nil {
-		return []doctor.Finding{{Status: doctor.Warn, Text: "The models.dev registry at " + address + " is unreachable, so models that their " +
-			"provider's list does not describe use the default window and have no price", Detail: doctor.Said(err), Key: "unreachable",
-			Fix: "Check that this computer can reach " + address + ", through the profile's proxy if it is set, or correct Details address " +
-				"in Model list in /settings."}}, nil
+		return []doctor.Finding{{Status: doctor.Warn, Text: "The models.dev registry at " + address + " is unreachable. Models missing from " +
+			"provider listings will use default context limits and have no pricing", Detail: doctor.Said(err), Key: "unreachable",
+			Fix: "Verify connectivity to " + address + " (through the profile proxy if configured) or update Details address under Model list " +
+				"in /settings."}}, nil
 	}
-	return []doctor.Finding{{Status: doctor.Good, Text: "The models.dev registry answers"}}, nil
+	return []doctor.Finding{{Status: doctor.Good, Text: "The models.dev registry is reachable"}}, nil
 }

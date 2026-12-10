@@ -13,9 +13,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/diskcleanup/status"
 )
 
-// Disk cleanup: the throwaway files the agent makes, test and scratch scripts, temporary output and caches, tracked as the tools that write
-// files and run commands make them, and deleted safely once due: after the reply that made them, on a schedule, or on demand with
-// /disk-cleanup and its screen, never what a user changed since, what a git repository tracks or what icebath keeps
+// Register enables disk cleanup tracking and scheduled deletion of temporary agent-created files while preserving user-modified,
+// Git-tracked, and protected files.
 func Register(registries *plugins.Registries) {
 	config.Register(registries.Config)
 	tidy := cleanup.New(registries.Config, registries.Backup.Host())

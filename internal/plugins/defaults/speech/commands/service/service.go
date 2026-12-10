@@ -1,4 +1,4 @@
-// Your own speech and recognition programs, declared under tts.providers and stt.providers, or under tts and stt by their names
+// Package service implements user-configured local CLI commands for TTS and STT.
 package service
 
 import (
@@ -24,13 +24,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Formats a speech program may write, and a recognition program
+// Supported audio and transcript output extensions for custom command providers.
 var (
 	audioFormats = strs.Set("mp3", "wav", "ogg", "flac", "m4a", "aac", "amr", "opus")
 	textFormats  = strs.Set("txt", "json", "srt", "vtt")
 )
 
-// Names of the built in services, and the recognizer of none, which no program of yours takes
+// Reserved built-in provider names that custom commands cannot shadow.
 var (
 	builtinVoices      = []string{"edge", "elevenlabs", "openai", "minimax", "xai", "mistral", "gemini", "neutts", "kittentts", "piper", "deepinfra"}
 	builtinRecognizers = []string{"local", "local_command", "groq", "openai", "mistral", "xai", "elevenlabs", "deepinfra", speech.None}
@@ -40,10 +40,10 @@ func Register(registry *speech.Registry) {
 	registry.Register(programs{})
 }
 
-// Programs of the profile's settings, read each time they are asked for
+// programs reads custom TTS and STT command definitions dynamically from config.
 type programs struct{}
 
-// One program of yours
+// program holds the parsed command configuration for a single custom provider.
 type program struct {
 	name, command, format, voice, model, language string
 	speed                                         float64
@@ -54,8 +54,9 @@ type program struct {
 	warm, release                                 string
 }
 
-// Program of one entry over the defaults, false when the entry runs no command. A format not among those given keeps the default, a time
-// limit under a second is ignored
+// parse extracts a command provider from raw config using the given defaults,
+// returning false when command is empty or type is not a command. Unrecognized formats keep the default,
+// and timeouts shorter than 1s are ignored.
 func parse(name string, raw any, format string, formats map[string]bool, timeout time.Duration) (program, bool) {
 	entry := cast.ToStringMap(raw)
 	command := strings.TrimSpace(cast.ToString(entry["command"]))
@@ -94,8 +95,7 @@ func parse(name string, raw any, format string, formats map[string]bool, timeout
 	return p, true
 }
 
-// Programs of a section by lower case name: those of its providers map, then those sitting directly under it, which the section's own
-// settings never are as they run no command. The reserved names left out
+// declared collects custom command providers under providers and section, skipping reserved names.
 func declared(cfg *config.Config, section, providers, format string, formats map[string]bool, timeout time.Duration, every map[string]any,
 	reserved ...string) []program {
 	found := map[string]program{}
@@ -114,7 +114,7 @@ func declared(cfg *config.Config, section, providers, format string, formats map
 			}
 		}
 	}
-	// The getter fills a record's unset fields with every program's values, as their declarations follow those
+	// Direct section entries inherit global defaults before parsing.
 	add(cast.ToStringMap(cfg.Get(providers)), false)
 	add(cast.ToStringMap(cfg.Get(section)), true)
 	out := make([]program, 0, len(found))
@@ -124,7 +124,7 @@ func declared(cfg *config.Config, section, providers, format string, formats map
 	return out
 }
 
-// filled returns a program written directly under its section with each empty field set to every program's value.
+// filled merges missing or blank entry fields from shared defaults.
 func filled(raw any, every map[string]any) map[string]any {
 	entry := maps.Clone(cast.ToStringMap(raw))
 	if entry == nil {
@@ -147,10 +147,10 @@ func filled(raw any, every map[string]any) map[string]any {
 	return entry
 }
 
-// Voices returns the profile's speech programs.
+// Voices returns configured local TTS command providers.
 func (programs) Voices(cfg *config.Config) []speech.Voice {
 	format := strings.ToLower(strings.TrimSpace(cfg.GetString(speechconfig.OutputFormat)))
-	// A format the file holds that no program can write counts as not set
+	// Fall back to the default setting if the configured format is unsupported by command providers.
 	if _, setting, _ := cfg.Setting(speechconfig.OutputFormat); !audioFormats[format] {
 		format = cast.ToString(setting.DefaultValue())
 	}
@@ -159,7 +159,7 @@ func (programs) Voices(cfg *config.Config) []speech.Voice {
 	var out []speech.Voice
 	for _, p := range declared(cfg, speechconfig.TTS, speechconfig.TTSCommands, format, audioFormats, speechconfig.SpeakWait, every,
 		builtinVoices...) {
-		v := speech.Voice{Name: p.name, Title: p.name, About: "A speech program of yours, run on this computer", Label: "command TTS provider '" + p.name + "'",
+		v := speech.Voice{Name: p.name, Title: p.name, About: "Custom local TTS command", Label: "command TTS provider '" + p.name + "'",
 			Local: true, Program: true, Limit: func(*speech.Job) int { return p.limit }, Format: p.format,
 			Synthesize: func(ctx context.Context, job *speech.Job, request speech.Request) (string, error) {
 				return p.synthesize(ctx, job, request)
@@ -190,7 +190,7 @@ func (programs) Recognizers(cfg *config.Config) []speech.Recognizer {
 	every := map[string]any{"language": strings.TrimSpace(cfg.GetString(speechconfig.Language))}
 	for _, p := range declared(cfg, speechconfig.STT, speechconfig.STTCommands, "txt", textFormats, speechconfig.HearWait, every,
 		builtinRecognizers...) {
-		out = append(out, speech.Recognizer{Name: p.name, Title: p.name, About: "A speech to text program of yours, run on this computer", Label: "command: " + p.name,
+		out = append(out, speech.Recognizer{Name: p.name, Title: p.name, About: "Custom local STT command", Label: "command: " + p.name,
 			Program:  true,
 			Model:    func(job *speech.Job, model string) string { return strs.Filled(model, p.model) },
 			Language: func(*speech.Job) string { return p.language },
@@ -204,7 +204,7 @@ func (programs) Recognizers(cfg *config.Config) []speech.Recognizer {
 
 func (programs) Engines(*config.Config) []speech.Engine { return nil }
 
-// Text of a float as Python writes it, a whole number keeping its .0
+// pythonFloat formats v matching Python str(float), keeping ".0" for whole numbers.
 func pythonFloat(v float64) string {
 	text := strconv.FormatFloat(v, 'g', -1, 64)
 	if !strings.ContainsAny(text, ".eE") && !strings.Contains(text, "Inf") && !strings.Contains(text, "NaN") {
@@ -213,7 +213,7 @@ func pythonFloat(v float64) string {
 	return text
 }
 
-// speedText returns the call's speed, otherwise the program's speed, as the program gets it.
+// speedText returns the request speed if positive, otherwise the configured provider speed.
 func (p program) speedText(request speech.Request) string {
 	if request.Speed > 0 {
 		return pythonFloat(request.Speed)
@@ -224,7 +224,7 @@ func (p program) speedText(request speech.Request) string {
 	return ""
 }
 
-// Format the program writes: that of the path when it can write it, otherwise its own
+// formatFor returns the audio format matching path's extension if supported, otherwise the provider default.
 func (p program) formatFor(path string) string {
 	if suffix := strings.TrimLeft(strings.ToLower(filepath.Ext(path)), "."); audioFormats[suffix] {
 		return suffix
@@ -263,12 +263,12 @@ func (p program) synthesize(ctx context.Context, job *speech.Job, request speech
 		return "", err
 	}
 	if info, err := os.Stat(output); err != nil || info.Size() <= 0 {
-		return "", fmt.Errorf("TTS provider '%s' produced no output at %s", p.name, output)
+		return "", fmt.Errorf("TTS provider '%s' did not write output at %s", p.name, output)
 	}
 	return output, nil
 }
 
-// Runs the program's warm or release command in the background, its failure only logged
+// signal runs a lifecycle hook command asynchronously and logs any failure.
 func (p program) signal(ctx context.Context, job *speech.Job, hook, template string, request speech.Request) {
 	command := speech.Render(strings.TrimSpace(template), map[string]string{"voice": p.voice, "model": p.model, "speed": p.speedText(request)})
 	bound := context.WithoutCancel(ctx)
@@ -327,7 +327,7 @@ func (p program) transcribe(ctx context.Context, job *speech.Job, path string, h
 		text = strings.TrimSpace(stdout)
 	}
 	if text == "" {
-		return r.Failure(fmt.Sprintf("The command STT provider did not write an output file at %s or print anything to stdout", output))
+		return r.Failure(fmt.Sprintf("Command STT provider wrote neither an output file at %s nor stdout output", output))
 	}
 	log.Info().Msgf("Transcribed %s via command STT provider '%s' (%d chars)", filepath.Base(audio), p.name, utf8.RuneCountInString(text))
 	return r.Heard(text)

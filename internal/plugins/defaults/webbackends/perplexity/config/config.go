@@ -7,6 +7,6 @@ const (
 	APIKey  = Key + ".api_key"
 	BaseURL = Key + ".base_url"
 
-	// Perplexity's API, called when no other address is set
+	// DefaultBaseURL is the default Perplexity API base URL.
 	DefaultBaseURL = "https://api.perplexity.ai"
 )

@@ -49,9 +49,9 @@ var (
 
 // ShellPathServiceClient is a client for the icebath.shellpath.v1.ShellPathService service.
 type ShellPathServiceClient interface {
-	// How the shells of the computer find icebath, the commands of the profiles and the completions, changing nothing
+	// Audits host shell PATH configuration, profile commands, and completions without making changes.
 	Report(context.Context, *v1.ReportRequest) (*v1.ReportResponse, error)
-	// Puts right what the report finds wrong, then says what it did and what to do for the shell the user is in
+	// Applies shell PATH and completion repairs and returns action logs and reload instructions.
 	SetUp(context.Context, *v1.SetUpRequest) (*v1.SetUpResponse, error)
 }
 
@@ -64,9 +64,9 @@ func NewShellPathServiceClient(client *connect.Client) ShellPathServiceClient {
 // ShellPathServiceHandler is an implementation of the icebath.shellpath.v1.ShellPathService
 // service.
 type ShellPathServiceHandler interface {
-	// How the shells of the computer find icebath, the commands of the profiles and the completions, changing nothing
+	// Audits host shell PATH configuration, profile commands, and completions without making changes.
 	Report(context.Context, *v1.ReportRequest) (*v1.ReportResponse, error)
-	// Puts right what the report finds wrong, then says what it did and what to do for the shell the user is in
+	// Applies shell PATH and completion repairs and returns action logs and reload instructions.
 	SetUp(context.Context, *v1.SetUpRequest) (*v1.SetUpResponse, error)
 }
 

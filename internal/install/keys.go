@@ -6,18 +6,16 @@ import (
 	"time"
 )
 
-// A public key the releases of icebath are signed with
+// Key represents a release-signing public key.
 type Key struct {
-	// Day it was added, and the day after which a release signed by it alone is refused, zero while it is in use
+	// Added is when the key was introduced; Retired is the cutoff date after which signatures from it are rejected (zero while active).
 	Added, Retired time.Time
-	// The key as PKIX PEM, as cosign public-key prints it: ECDSA P-256 or Ed25519
+	// PKIX PEM-encoded public key (ECDSA P-256 or Ed25519) as output by cosign public-key.
 	PEM string
 }
 
-// Keys this build trusts to have signed a release and the channel archive. The release pipeline signs with the owner's key, whose public
-// half is added here. Rotating it adds the new key and sets Retired of the old one. The install scripts check a release with the same
-// list, written again in each: TRUSTED_KEYS of scripts/install.sh and $TrustedKeys of scripts/install.ps1, which only checks an Ed25519
-// key where openssl is on PATH, so the key is best ECDSA P-256, the kind cosign makes
+// Trusted release-signing public keys. When rotating keys, add the new key and set Retired on the old one.
+// Keep in sync with TRUSTED_KEYS in scripts/install.sh and $TrustedKeys in scripts/install.ps1 (prefer ECDSA P-256 for OpenSSL compatibility).
 var trusted = []Key{
 	{Added: time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC), PEM: `-----BEGIN PUBLIC KEY-----
 MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEB0FbRI6v8AkU97VfEzjV9ZL0GzHO
@@ -26,13 +24,12 @@ Gu2U0jbZgXOTyoh08BHB7gOExFpQGHlt6LBF2fvVFASqJD/ROTqzFoXWAw==
 `},
 }
 
-// Keys this build trusts, the oldest first, which icebath.app publishes for a person to check a download with. An error names a key that
-// does not read as one a release can be checked with
+// Trusted returns the release-signing keys sorted oldest first, returning an error if any embedded key is invalid.
 func Trusted() ([]Key, error) {
 	keys := slices.Clone(trusted)
 	for _, key := range keys {
 		if _, err := parseKey(key.PEM); err != nil {
-			return nil, fmt.Errorf("The key added %s is not a valid release signing key: %v.", key.Added.Format(time.DateOnly),
+			return nil, fmt.Errorf("Invalid release signing key added %s: %v.", key.Added.Format(time.DateOnly),
 				err)
 		}
 	}

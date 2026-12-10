@@ -15,7 +15,7 @@ import (
 	ntfyconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/ntfy/config"
 )
 
-// An ntfy server of the test's own: what is published to a topic is streamed to whoever reads it
+// fake is a test ntfy server that streams published messages to subscribers.
 type fake struct {
 	mu        sync.Mutex
 	next      int
@@ -75,7 +75,7 @@ func TestNtfy(t *testing.T) {
 	}
 	t.Cleanup(func() { conn.Close() })
 
-	// What someone else publishes arrives as a message of the topic
+	// External publishes arrive as inbound messages.
 	request, _ := http.NewRequest(http.MethodPost, server.URL+"/secret-topic", strings.NewReader("what is up"))
 	request.Header.Set("Authorization", "Bearer tk_1")
 	if _, err := http.DefaultClient.Do(request); err != nil {
@@ -83,10 +83,10 @@ func TestNtfy(t *testing.T) {
 	}
 	got := heard.Next(t)
 	if got.Text != "what is up" || got.Chat.ID != "secret-topic" || got.Chat.Kind != gateway.Direct || got.From.ID != "secret-topic" || !got.Mentioned {
-		t.Errorf("the message came as %+v", got)
+		t.Errorf("unexpected inbound message: %+v", got)
 	}
 
-	// What the topic publishes itself goes out with Markdown turned on and never comes back as a message
+	// Outbound replies send Markdown and do not echo back.
 	sent, err := conn.Send(context.Background(), got.Chat, gateway.Outgoing{Text: "**all good**", Silent: true})
 	if err != nil || sent.ID() == "" {
 		t.Fatalf("Send = %v, %v", sent, err)
@@ -95,13 +95,13 @@ func TestNtfy(t *testing.T) {
 	last, body := api.published[len(api.published)-1], api.bodies[len(api.bodies)-1]
 	api.mu.Unlock()
 	if body != "**all good**" || last.Header.Get("Markdown") != "yes" || last.Header.Get("Priority") != "low" || last.URL.Path != "/secret-topic" {
-		t.Errorf("the answer was published as %q with %v at %s", body, last.Header, last.URL.Path)
+		t.Errorf("unexpected publish: body=%q headers=%v path=%s", body, last.Header, last.URL.Path)
 	}
 	request, _ = http.NewRequest(http.MethodPost, server.URL+"/secret-topic", strings.NewReader("second"))
 	request.Header.Set("Authorization", "Bearer tk_1")
 	http.DefaultClient.Do(request)
 	if next := heard.Next(t); next.Text != "second" {
-		t.Errorf("after the topic's own answer came %q, want the next message of a person", next.Text)
+		t.Errorf("got %q after own publish, want %q", next.Text, "second")
 	}
 }
 
@@ -112,6 +112,6 @@ func TestNtfyRefused(t *testing.T) {
 	platform := gatewaytest.Platform(t, Register)
 	link, _ := gatewaytest.Link(t, cfg, platform)
 	if _, err := platform.Connect(context.Background(), link); err == nil {
-		t.Error("a topic the server protects was read with no token")
+		t.Error("expected error reading protected topic without token")
 	}
 }

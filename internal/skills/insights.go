@@ -7,9 +7,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions/insights"
 )
 
-// What insights count of the skills of the profile of the settings: the tools that load a skill and change one, and every skill the profile
-// has with the last time anything loaded, viewed or changed it and the loads and changes its record counts. Records that can't be read are
-// the error, the skills and the tools given all the same
+// Insights returns skill usage and edit counts for the configured profile, returning any usage read error alongside known skills.
 func (s *Skills) Insights(cfg *config.Config) (insights.Skills, error) {
 	scope := s.Scope(cfg, "")
 	out := insights.Skills{Loads: []string{ViewTool}, Edits: []string{ManageTool}}

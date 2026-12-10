@@ -4,12 +4,12 @@ import "context"
 
 type byKey struct{}
 
-// The context of a command typed by the user named, as a user reads who: "Alice on Telegram"
+// WithBy attaches a display label for the command caller (for example, "Alice on Telegram") to ctx.
 func WithBy(ctx context.Context, by string) context.Context {
 	return context.WithValue(ctx, byKey{}, by)
 }
 
-// Who typed the command run on the context, as a user reads it. Empty where it is not known, as in a window of the app
+// By returns the caller label from ctx, or empty when unknown (such as from a local app window).
 func By(ctx context.Context) string {
 	by, _ := ctx.Value(byKey{}).(string)
 	return by

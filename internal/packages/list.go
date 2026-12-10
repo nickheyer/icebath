@@ -8,54 +8,52 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Where a package or a Python set stands on this machine
+// Standing represents the installation state of a package or Python set.
 type Standing int
 
 const (
-	// Not installed
+	// Package or set is not installed.
 	Absent Standing = iota
-	// Installed as this build pins it
+	// Installed at the currently pinned version.
 	Current
-	// Installed at another version than its pin, or a Python set built with older pins
+	// Installed at an older version or outdated extra pins.
 	Outdated
-	// Recorded as installed, but its files are gone or no longer run
+	// Recorded as installed, but files are missing or failed health checks.
 	Broken
-	// No build of it for this machine
+	// Not supported on the current platform.
 	Unsupported
 )
 
-// Whether something stands installed, at its pin or not, broken or not
+// installed reports whether s represents an installed (possibly outdated or broken) state.
 func (s Standing) installed() bool {
 	return s == Current || s == Outdated || s == Broken
 }
 
-// A program a user can install: a package, or a Python set a feature runs in, with how it stands on this computer, the feature that needs
-// it and what the profile chose of it
+// Program summarizes an installable program or Python set and its status for the active profile.
 type Program struct {
 	Name, Title, About, Feature string
 	Standing                    Standing
-	// Why it can't be installed on this machine, empty when it can
+	// Platform incompatibility reason, empty if supported.
 	Unsupported string
-	// A Python set rather than a program of its own: installed, updated and removed, never pinned to a version
+	// True for Python dependency sets rather than standalone tools.
 	Python bool
-	// Version installed, empty when none is. The one pinned, empty when there is none. And the one this build pins
+	// Installed version, active pinned version, and default build version.
 	Version, Pinned, Build string
-	// Installed only when asked for, and installed with the others though optional
+	// Optional indicates on-demand tools; Default indicates tools installed automatically unless removed.
 	Optional, Default bool
-	// A default the profile removed, which its installs skip
+	// True if this default package was explicitly removed by the profile.
 	Removed bool
-	// The profile uses it: icebath needs it, it is a default the profile kept, or the profile installed it or a feature of it ran it
+	// True if required, an active default, or used by this profile.
 	Used bool
-	// Another profile uses it, so removing it from this one keeps it on this computer
+	// True if another profile uses this package, preventing disk removal.
 	Shared bool
-	// A Python set worked out again for newer packages than this build pins
+	// True if a Python set was re-resolved to newer versions than built-in pins.
 	Updated bool
-	// What is installed that needs it, as a user calls each, which keeps it from being removed
+	// Installed programs or sets that depend on this package.
 	NeededBy []string
 }
 
-// Every program and Python set a user can install with how each stands and what the profile of the settings chose of it, read once without
-// running, hashing or changing anything
+// List returns all non-internal programs, Python sets, and Keepings with their status and profile choices.
 func (h *Packages) List(cfg *config.Config) ([]Program, error) {
 	l := h.lock()
 	target := CurrentTarget()
@@ -94,7 +92,7 @@ func (h *Packages) List(cfg *config.Config) ([]Program, error) {
 			Optional: p.Optional, Default: p.Default, Removed: own.removed[name], Used: h.usedWith(own, name), Shared: shared(name), Build: p.Pin.Version,
 			NeededBy: needing(name, dependents, sets)}
 		program.Pinned, _ = l.version(name)
-		// What Termux's repository serves is the build a phone installs, never the version the declaration pins
+		// On Termux, packages track the repository version rather than a built-in pin.
 		if p.termux(target) {
 			program.Build = ""
 		}
@@ -110,8 +108,7 @@ func (h *Packages) List(cfg *config.Config) ([]Program, error) {
 	return append(out, keepingPrograms(h.Keepings(cfg))...), nil
 }
 
-// Where a package stands from facts read once, never writing: none for this machine, not installed, installed at its pin or at another, or
-// recorded with files that are gone or no longer run
+// standing evaluates a package's Standing from facts.json and disk state without mutating anything.
 func (h *Packages) standing(p *Package, l *lockfile, f *facts, s *store, target string) Standing {
 	if p.Missing(target) != "" {
 		return Unsupported
@@ -139,7 +136,7 @@ func (h *Packages) standing(p *Package, l *lockfile, f *facts, s *store, target 
 	return Outdated
 }
 
-// Programs installed that go after each package on the target, by the package, each in the order of the names given
+// dependents maps each dependency package name to installed packages that require it.
 func (h *Packages) dependents(names []string, standings map[string]Standing, target string) map[string][]string {
 	byName, _ := h.index()
 	out := map[string][]string{}
@@ -157,8 +154,7 @@ func (h *Packages) dependents(names []string, standings map[string]Standing, tar
 	return out
 }
 
-// What is installed that needs a package, as a user calls each: the programs it goes before, and every Python set for the Python and
-// uv they run on
+// needing returns installed programs and Python sets that depend on name.
 func needing(name string, dependents map[string][]string, sets []ExtraState) []string {
 	out := slices.Clone(dependents[name])
 	if name == Python || name == UV {

@@ -20,10 +20,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Longest wait Spotify may ask for that a call waits out by itself before it tries once more. A longer one is said to the caller
+// Maximum Retry-After delay awaited automatically before returning a rate-limit error
 const shortWait = 10 * time.Second
 
-// One request of the Web API: the method, GET when empty, the path below the API's address, its query and the body sent as JSON
+// Parameters for a Spotify Web API request
 type Call struct {
 	Method string
 	Path   string
@@ -31,16 +31,16 @@ type Call struct {
 	Body   any
 }
 
-// What Spotify answered a request that went through
+// Response payload from a successful Spotify Web API call
 type Answer struct {
 	Status int
-	// The body, nil for an answer with nothing in it
+	// Raw response body, or nil when empty
 	Body []byte
-	// It is JSON
+	// True if Content-Type indicates JSON
 	JSON bool
 }
 
-// The answer as the tools hand it on: its JSON as it came, a mark of success for an answer with nothing in it, its text for any other
+// Converts the response body into a JSON-serializable tool result value
 func (a Answer) Value() any {
 	switch {
 	case len(bytes.TrimSpace(a.Body)) == 0:
@@ -51,7 +51,7 @@ func (a Answer) Value() any {
 	return map[string]any{"success": true, "text": strings.ToValidUTF8(string(a.Body), "�")}
 }
 
-// Reads the answer's JSON into out. An answer with nothing in it leaves out as it was
+// Unmarshals a JSON response body into out, leaving out untouched when empty
 func (a Answer) Decode(out any) error {
 	if len(bytes.TrimSpace(a.Body)) == 0 {
 		return nil
@@ -59,29 +59,28 @@ func (a Answer) Decode(out any) error {
 	return json.Unmarshal(a.Body, out)
 }
 
-// A request of the Web API that Spotify refused, in words a user reads
+// Error returned when the Spotify Web API rejects or fails a request
 type Failure struct {
 	Status int
-	// What went wrong and what to do, sentences
+	// User-facing summary and remediation message
 	Message string
-	// What Spotify said, as it said it, and the word it named the failure by, empty when it named none
+	// Raw Spotify error message and reason code, if provided
 	Detail, Reason string
 	Path           string
-	// Wait Spotify asked for before the next request, zero for none
+	// Retry delay requested by Spotify, or zero
 	Wait time.Duration
-	// How the call ended, one of Outcomes
+	// Canonical outcome label from Outcomes
 	Outcome string
 }
 
 func (f *Failure) Error() string { return f.Message }
 
-// Address the settings say the Web API answers at
+// Returns the configured Spotify Web API base URL
 func apiBase(cfg *config.Config) string {
 	return strings.TrimRight(cmp.Or(strings.TrimSpace(cfg.GetString(spotifyconfig.APIBase)), spotifyconfig.DefaultAPI), "/")
 }
 
-// What Spotify said in a failed answer: the message and reason of its error object, the text of an error that is only text, otherwise the
-// answer as text when it is short and no page
+// Extracts the error message and reason from a Spotify error response body
 func said(body []byte) (detail, reason string) {
 	var payload struct {
 		Error json.RawMessage `json:"error"`
@@ -106,9 +105,7 @@ func said(body []byte) (detail, reason string) {
 	return text, ""
 }
 
-// Calls the Web API on the sign-in of the profile: renewed first when it is about to expire, renewed and tried once more when Spotify refuses
-// the token, tried once more after a short wait Spotify asks for and after an answer of a gateway in trouble. A refusal is a *Failure, a
-// profile with no sign-in a *credentials.AuthError
+// Executes a Spotify Web API call, refreshing stale tokens and retrying transient errors once
 func (a *Accounts) Raw(ctx context.Context, cfg *config.Config, call Call) (Answer, error) {
 	answer, err := a.raw(ctx, cfg, call)
 	if err != nil {
@@ -155,7 +152,7 @@ func (a *Accounts) raw(ctx context.Context, cfg *config.Config, call Call) (Answ
 	return Answer{Status: response.Status, Body: response.Body, JSON: strings.Contains(response.Header.Get("Content-Type"), "json")}, nil
 }
 
-// Sends one request with the access token of the sign-in, through the proxy of the profile
+// Sends an authenticated Web API request using cfg's proxy settings
 func send(ctx context.Context, cfg *config.Config, signin Signin, call Call) (*web.Response, error) {
 	base, shown := web.Address(cfg, spotifyconfig.APIBase, spotifyconfig.DefaultAPI)
 	return web.Send(ctx, cfg, web.Request{Method: cmp.Or(call.Method, http.MethodGet), URL: base + call.Path, Query: call.Query,
@@ -163,7 +160,7 @@ func send(ctx context.Context, cfg *config.Config, signin Signin, call Call) (*w
 		Timeout: cfg.GetDuration(spotifyconfig.Timeout), Base: base, Shown: shown})
 }
 
-// What a refused request comes to in words a user reads, by its status, what Spotify said and whether it was one of the player
+// Translates a failed Spotify HTTP response into a user-facing Failure
 func failure(path string, response *web.Response) *Failure {
 	detail, reason := said(response.Body)
 	f := &Failure{Status: response.Status, Detail: detail, Reason: reason, Path: path, Outcome: Refusal}
@@ -171,11 +168,11 @@ func failure(path string, response *web.Response) *Failure {
 	lower := strings.ToLower(detail)
 	saying := ""
 	if detail != "" {
-		saying = " Spotify said: " + strs.Full(detail)
+		saying = " Spotify error: " + strs.Full(detail)
 	}
 	switch {
 	case response.Status == http.StatusUnauthorized:
-		f.Message, f.Outcome = "Spotify refused this profile's sign-in. Sign in to Spotify again in /spotify.", SignedOut
+		f.Message, f.Outcome = "Spotify rejected this profile's sign-in. Sign in to Spotify again in /spotify.", SignedOut
 	case reason == "PREMIUM_REQUIRED" || response.Status == http.StatusForbidden && player && !strings.Contains(lower, "scope"):
 		f.Message = "Spotify refused to control playback. Playing music from icebath needs Spotify Premium and an active Spotify Connect " +
 			"device: open Spotify on a phone, computer or speaker." + saying
@@ -185,48 +182,48 @@ func failure(path string, response *web.Response) *Failure {
 			"move playback to one of the account's devices."
 		f.Outcome = NoDevice
 	case response.Status == http.StatusForbidden && (strings.Contains(lower, "scope") || strings.Contains(lower, "permission")):
-		f.Message = "Spotify refused the request because the sign-in does not allow it. Sign in to Spotify again in /spotify so icebath " +
-			"gets the permissions it asks for." + saying
+		f.Message = "Spotify rejected the request because the sign-in is missing permissions. Sign in to Spotify again in /spotify to grant " +
+			"the requested permissions." + saying
 	case response.Status == http.StatusForbidden && (strings.Contains(lower, "registered") || strings.Contains(lower, "developer")):
-		f.Message = "Spotify refused the request because this account is not allowed to use the Client ID's app. Add the account under User " +
+		f.Message = "Spotify rejected the request because this account is not allowlisted for the Client ID's app. Add the account under User " +
 			"Management for the app at " + spotifyconfig.Dashboard + "." + saying
 	case response.Status == http.StatusForbidden:
-		f.Message = "Spotify refused the request. The account may not be allowed to do this." + saying
+		f.Message = "Spotify rejected the request. The account may not be allowed to do this." + saying
 	case response.Status == http.StatusNotFound:
-		f.Message = "Spotify found nothing there. Check the id, URI or address." + saying
+		f.Message = "Spotify returned not found. Check the ID, URI, or URL." + saying
 	case response.Status == http.StatusTooManyRequests:
 		f.Outcome = Limited
 		wait, _ := httpx.RetryAfter(response.Header.Get("Retry-After"))
 		f.Wait = wait
 		if shown := wait.Round(time.Second); shown > 0 {
-			f.Message = "Spotify is limiting how often icebath may ask. Try again in " + strs.Span(shown) + "."
+			f.Message = "Spotify rate-limited icebath. Try again in " + strs.Span(shown) + "."
 		} else {
-			f.Message = "Spotify is limiting how often icebath may ask. Try again in a little while."
+			f.Message = "Spotify rate-limited icebath. Try again shortly."
 		}
 	case response.Status >= http.StatusInternalServerError:
-		f.Message = fmt.Sprintf("Spotify could not answer just now, with HTTP status %d. Try again in a little while.", response.Status)
+		f.Message = fmt.Sprintf("Spotify is temporarily unavailable (HTTP %d). Try again shortly.", response.Status)
 		f.Outcome = Unreached
 	case detail != "":
-		f.Message = "Spotify refused the request: " + strs.Full(detail)
+		f.Message = "Spotify rejected the request: " + strs.Full(detail)
 	default:
-		f.Message = fmt.Sprintf("Spotify refused the request, with HTTP status %d.", response.Status)
+		f.Message = fmt.Sprintf("Spotify rejected the request (HTTP %d).", response.Status)
 	}
 	return f
 }
 
-// Calls the Web API and reads its JSON into out
+// Calls the Web API and unmarshals the JSON response into out
 func (a *Accounts) Get(ctx context.Context, cfg *config.Config, call Call, out any) error {
 	answer, err := a.Raw(ctx, cfg, call)
 	if err != nil {
 		return err
 	}
 	if err := answer.Decode(out); err != nil {
-		return fmt.Errorf("Spotify's answer to %s is unreadable: %w", call.Path, err)
+		return fmt.Errorf("Could not parse Spotify response for %s: %w", call.Path, err)
 	}
 	return nil
 }
 
-// Parameters of a request from pairs of name and value, those whose value is empty left out
+// Builds URL query parameters from key-value pairs, omitting empty values
 func Query(pairs ...string) url.Values {
 	out := url.Values{}
 	for i := 0; i+1 < len(pairs); i += 2 {
@@ -237,13 +234,13 @@ func Query(pairs ...string) url.Values {
 	return out
 }
 
-// Something Spotify names, such as an artist or a show
+// Named Spotify entity with a display name and URI
 type Named struct {
 	Name string `json:"name"`
 	URI  string `json:"uri"`
 }
 
-// A track or an episode, or anything else Spotify lists, as far as icebath shows it
+// Spotify catalog item such as a track, album, episode, show, or playlist
 type Item struct {
 	Kind     string  `json:"type"`
 	ID       string  `json:"id"`
@@ -258,7 +255,7 @@ type Item struct {
 	} `json:"owner"`
 }
 
-// Who made it: the artists of a track or an album, the show of an episode, the owner of a playlist
+// Returns the item's creator name (artists, show, or playlist owner)
 func (i Item) By() string {
 	var names []string
 	for _, artist := range i.Artists {
@@ -277,7 +274,7 @@ func (i Item) By() string {
 	return ""
 }
 
-// The item as a user reads it: its name and who made it
+// Formats the item as "<name> by <creator>" when creator info is available
 func (i Item) Line() string {
 	if by := i.By(); by != "" {
 		return i.Name + " by " + by
@@ -285,7 +282,7 @@ func (i Item) Line() string {
 	return i.Name
 }
 
-// A Spotify Connect device of the account
+// Spotify Connect playback device
 type Device struct {
 	ID         string `json:"id"`
 	Name       string `json:"name"`
@@ -293,14 +290,14 @@ type Device struct {
 	Active     bool   `json:"is_active"`
 	Private    bool   `json:"is_private_session"`
 	Restricted bool   `json:"is_restricted"`
-	// Volume in percent, nil for a device that does not say
+	// Volume percentage, or nil when the device does not report volume
 	Volume  *int `json:"volume_percent"`
 	Volumed bool `json:"supports_volume"`
 }
 
-// What plays on the account
+// Current Spotify playback state
 type Player struct {
-	// A player session exists: Spotify is open on a device
+	// True when an active Spotify Connect player session exists
 	Active   bool   `json:"-"`
 	Playing  bool   `json:"is_playing"`
 	Progress int    `json:"progress_ms"`
@@ -309,11 +306,11 @@ type Player struct {
 	Device   Device `json:"device"`
 	Item     *Item  `json:"item"`
 	Context  *Named `json:"context"`
-	// track, episode, ad or unknown
+	// track, episode, ad, or unknown
 	Kind string `json:"currently_playing_type"`
 }
 
-// What plays on the account now, an inactive player when Spotify is open nowhere
+// Fetches the current playback state, returning an inactive Player when nothing is active
 func (a *Accounts) Player(ctx context.Context, cfg *config.Config) (Player, error) {
 	answer, err := a.Raw(ctx, cfg, Call{Path: "/me/player", Query: Query("additional_types", "track,episode")})
 	if err != nil {
@@ -330,7 +327,7 @@ func (a *Accounts) Player(ctx context.Context, cfg *config.Config) (Player, erro
 	return player, nil
 }
 
-// The Spotify Connect devices of the account
+// Lists available Spotify Connect devices for the account
 func (a *Accounts) Devices(ctx context.Context, cfg *config.Config) ([]Device, error) {
 	var listed struct {
 		Devices []Device `json:"devices"`
@@ -339,7 +336,7 @@ func (a *Accounts) Devices(ctx context.Context, cfg *config.Config) ([]Device, e
 	return listed.Devices, err
 }
 
-// What plays and what is queued after it
+// Fetches the currently playing item and queued items
 func (a *Accounts) Queue(ctx context.Context, cfg *config.Config) (*Item, []Item, error) {
 	var queued struct {
 		Current *Item  `json:"currently_playing"`
@@ -349,13 +346,13 @@ func (a *Accounts) Queue(ctx context.Context, cfg *config.Config) (*Item, []Item
 	return queued.Current, queued.Queue, err
 }
 
-// A track played lately and when
+// Recently played track entry and playback timestamp
 type Played struct {
 	Item Item      `json:"track"`
 	At   time.Time `json:"played_at"`
 }
 
-// The tracks played lately, newest first, at most limit of them
+// Lists recently played tracks, newest first, up to limit entries
 func (a *Accounts) Recent(ctx context.Context, cfg *config.Config, limit int) ([]Played, error) {
 	var recent struct {
 		Items []Played `json:"items"`
@@ -364,13 +361,13 @@ func (a *Accounts) Recent(ctx context.Context, cfg *config.Config, limit int) ([
 	return recent.Items, err
 }
 
-// Kinds the catalog is searched for, as Spotify names them
+// Supported Spotify catalog search types
 var SearchKinds = []string{"track", "album", "artist", "playlist", "show", "episode", "audiobook"}
 
-// Most results one search gives of each kind, as Spotify allows apps in Development Mode
+// Maximum results per search type allowed in Spotify Development Mode
 const SearchMost = 10
 
-// What a search found, of each kind asked for in order
+// Searches the Spotify catalog across kinds up to limit items per kind
 func (a *Accounts) Search(ctx context.Context, cfg *config.Config, words string, kinds []string, limit int) ([]Item, error) {
 	var found map[string]struct {
 		Items []*Item `json:"items"`
@@ -391,17 +388,17 @@ func (a *Accounts) Search(ctx context.Context, cfg *config.Config, words string,
 	return out, nil
 }
 
-// A playlist of the account as a list shows it
+// Playlist summary returned by Spotify playlist listings
 type Playlist struct {
 	Item
 	Public bool `json:"public"`
-	// Count of what is in it, as Spotify says under items, or under tracks as it said before
+	// Item count reported under "items", or under "tracks" in older API responses
 	Items, Tracks *struct {
 		Total int `json:"total"`
 	}
 }
 
-// Count of what is in the playlist
+// Returns the number of items in the playlist
 func (p Playlist) Total() int {
 	switch {
 	case p.Items != nil:
@@ -412,7 +409,7 @@ func (p Playlist) Total() int {
 	return 0
 }
 
-// Reads a playlist from its JSON, its count under items or under tracks
+// Unmarshals a playlist entry, capturing item counts from either "items" or "tracks"
 func (p *Playlist) UnmarshalJSON(data []byte) error {
 	var item Item
 	if err := json.Unmarshal(data, &item); err != nil {
@@ -434,7 +431,7 @@ func (p *Playlist) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// The playlists of the account, at most limit of them from the first at offset
+// Lists the user's playlists starting at offset up to limit entries
 func (a *Accounts) Playlists(ctx context.Context, cfg *config.Config, limit, offset int) ([]Playlist, error) {
 	var listed struct {
 		Items []*Playlist `json:"items"`
@@ -450,7 +447,7 @@ func (a *Accounts) Playlists(ctx context.Context, cfg *config.Config, limit, off
 	return out, err
 }
 
-// A limit within 1 and most, the default for none
+// Clamps limit to [1, most], substituting def when limit is not positive
 func Limit(limit, def, most int) int {
 	if limit <= 0 {
 		limit = def
@@ -458,8 +455,7 @@ func Limit(limit, def, most int) int {
 	return min(max(limit, 1), most)
 }
 
-// What starts playback: the URIs of tracks to play, or the URI of an album, a playlist, an artist or a show, the item of it to start at and
-// where in the first item, on the device named, the active one when empty
+// Playback start or resume request options
 type Play struct {
 	URIs     []string
 	Context  string
@@ -468,8 +464,7 @@ type Play struct {
 	Device   string
 }
 
-// Starts or resumes playback. Tracks named alone play in their album: the first started there, the rest queued after it, so playback goes
-// on past them as it does in the album, with what was started and queued said beside the answer
+// Starts or resumes playback. Standalone track URIs play in their album context with additional tracks queued
 func (a *Accounts) Play(ctx context.Context, cfg *config.Config, play Play) (Answer, map[string]any, error) {
 	device := Query("device_id", play.Device)
 	if len(play.URIs) > 0 && play.Context == "" && strings.HasPrefix(play.URIs[0], "spotify:track:") {
@@ -482,7 +477,7 @@ func (a *Accounts) Play(ctx context.Context, cfg *config.Config, play Play) (Ans
 			return Answer{}, nil, err
 		}
 		if track.Album == nil || track.Album.URI == "" || track.URI == "" {
-			return Answer{}, nil, fmt.Errorf("Spotify did not say which album the track %s is on, so it can't be played.", play.URIs[0])
+			return Answer{}, nil, fmt.Errorf("Spotify did not return an album for track %s, so it cannot be played.", play.URIs[0])
 		}
 		body := map[string]any{"context_uri": track.Album.URI, "offset": map[string]any{"uri": track.URI}}
 		if play.Position != nil {
@@ -520,7 +515,7 @@ func (a *Accounts) Play(ctx context.Context, cfg *config.Config, play Play) (Ans
 	return answer, nil, err
 }
 
-// Pauses playback on the device, the active one when empty
+// Pauses playback on device (or the active device when empty)
 func (a *Accounts) Pause(ctx context.Context, cfg *config.Config, device string) (Answer, error) {
 	return a.Raw(ctx, cfg, Call{Method: http.MethodPut, Path: "/me/player/pause", Query: Query("device_id", device)})
 }
@@ -530,42 +525,42 @@ func (a *Accounts) Next(ctx context.Context, cfg *config.Config, device string) 
 	return a.Raw(ctx, cfg, Call{Method: http.MethodPost, Path: "/me/player/next", Query: Query("device_id", device)})
 }
 
-// Goes back to the item before
+// Skips to the previous item
 func (a *Accounts) Previous(ctx context.Context, cfg *config.Config, device string) (Answer, error) {
 	return a.Raw(ctx, cfg, Call{Method: http.MethodPost, Path: "/me/player/previous", Query: Query("device_id", device)})
 }
 
-// Moves to a point of the item playing, in milliseconds from its start
+// Seeks to position milliseconds in the active item
 func (a *Accounts) Seek(ctx context.Context, cfg *config.Config, position int, device string) (Answer, error) {
 	return a.Raw(ctx, cfg, Call{Method: http.MethodPut, Path: "/me/player/seek", Query: Query("position_ms", fmt.Sprint(max(position, 0)),
 		"device_id", device)})
 }
 
-// Sets the volume, in percent from 0 to 100
+// Sets device volume between 0 and 100 percent
 func (a *Accounts) Volume(ctx context.Context, cfg *config.Config, percent int, device string) (Answer, error) {
 	return a.Raw(ctx, cfg, Call{Method: http.MethodPut, Path: "/me/player/volume", Query: Query("volume_percent", fmt.Sprint(min(max(percent, 0), 100)),
 		"device_id", device)})
 }
 
-// Turns shuffle on or off
+// Enables or disables shuffle playback
 func (a *Accounts) Shuffle(ctx context.Context, cfg *config.Config, on bool, device string) (Answer, error) {
 	return a.Raw(ctx, cfg, Call{Method: http.MethodPut, Path: "/me/player/shuffle", Query: Query("state", fmt.Sprint(on), "device_id", device)})
 }
 
-// Ways playback repeats, as Spotify names them
+// Supported Spotify repeat modes
 var RepeatStates = []string{"off", "track", "context"}
 
-// Sets how playback repeats: off, the track, or the album or playlist
+// Sets repeat mode to off, track, or context
 func (a *Accounts) Repeat(ctx context.Context, cfg *config.Config, state, device string) (Answer, error) {
 	return a.Raw(ctx, cfg, Call{Method: http.MethodPut, Path: "/me/player/repeat", Query: Query("state", state, "device_id", device)})
 }
 
-// Moves playback to the device, playing there at once when play says so
+// Transfers playback to device and optionally starts playing immediately
 func (a *Accounts) Transfer(ctx context.Context, cfg *config.Config, device string, play bool) (Answer, error) {
 	return a.Raw(ctx, cfg, Call{Method: http.MethodPut, Path: "/me/player", Body: map[string]any{"device_ids": []string{device}, "play": play}})
 }
 
-// Adds an item to the queue
+// Appends uri to the playback queue
 func (a *Accounts) Enqueue(ctx context.Context, cfg *config.Config, uri, device string) (Answer, error) {
 	return a.Raw(ctx, cfg, Call{Method: http.MethodPost, Path: "/me/player/queue", Query: Query("uri", uri, "device_id", device)})
 }

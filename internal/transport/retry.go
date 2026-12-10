@@ -19,10 +19,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Request size from which an endpoint that can't be reached may be refusing its size
+// Request byte threshold above which unreachable-endpoint errors may indicate payload rejection.
 const largeRequest = 256 * 1024
 
-// Request a wire sent, which an error of it carries for the notices of its failure: where it went and how large it was
+// SentError records the target URL and payload size for a failed wire request.
 type SentError struct {
 	URL   string
 	Bytes int
@@ -33,7 +33,7 @@ func (e *SentError) Error() string { return e.Err.Error() }
 
 func (e *SentError) Unwrap() error { return e.Err }
 
-// Stalled streams in a row of each session, which past the setting fail its requests at once
+// stalls tracks consecutive stream stall counts per session route key.
 type stalls struct {
 	mu       sync.Mutex
 	sessions map[string]int
@@ -58,7 +58,7 @@ func (s *stalls) clear(session string) {
 	delete(s.sessions, session)
 }
 
-// Drops the streaks of the session's requests on every route
+// forget clears all stall streaks for session across every route.
 func (s *stalls) forget(session string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -69,8 +69,7 @@ func (s *stalls) forget(session string) {
 	}
 }
 
-// Forgets the stalled streams in a row of the session's requests on every route, so its next request goes out whatever stalled before, as
-// once the session waited for its provider to recover
+// Rested clears consecutive stall streaks for session across all routes so subsequent requests are not circuit-broken.
 func (r *Registry) Rested(session string) {
 	if r.host == nil || r.host.stalls == nil || session == "" {
 		return
@@ -78,8 +77,7 @@ func (r *Registry) Rested(session string) {
 	r.host.stalls.forget(session)
 }
 
-// Client whose streams that broke before they delivered anything are asked again, as often as transports.stream_retries allows, and
-// whose session's requests fail at once after too many stalls in a row
+// retried retries pre-delivery transient stream failures up to transports.stream_retries and trips a circuit breaker on repeated stalls.
 type retried struct {
 	client provider.Client
 	config *config.Config
@@ -97,7 +95,7 @@ func (r *retried) Stream(ctx context.Context, request *provider.Request, fn prov
 	}
 	retries := cfg.GetInt(transportconfig.StreamRetries)
 	giveup := cfg.GetInt(transportconfig.StaleGiveup)
-	// Stalls count for a session on one route, a fallback or another model starting again. Requests of no session aren't counted
+	// Track stalls per session and route so fallbacks or other models start with a fresh streak; skip sessionless requests.
 	route := r.client.Route()
 	session := ""
 	if request.SessionID != "" {
@@ -107,8 +105,8 @@ func (r *retried) Stream(ctx context.Context, request *provider.Request, fn prov
 		if streak := r.stalls.count(session); session != "" && giveup > 0 && streak >= giveup {
 			return nil, &provider.APIError{Provider: r.client.Route().Provider, Model: request.Model, Kind: provider.ErrNetwork,
 				Reason: provider.ReasonTimeout, Hints: provider.Hints{Fallback: true},
-				Message: fmt.Sprintf("The provider sent nothing back %s in a row, so icebath stopped asking. Switch models or start a new "+
-					"session, then try again.", strs.Count(streak, "time")), Own: true}
+				Message: fmt.Sprintf("The provider returned no response %s in a row, so icebath stopped retrying. Switch models or start a new "+
+					"session and try again.", strs.Count(streak, "time")), Own: true}
 		}
 		delivered, tool := false, false
 		started := time.Now()
@@ -127,7 +125,7 @@ func (r *retried) Stream(ctx context.Context, request *provider.Request, fn prov
 		if _, stalled := errors.AsType[*StallError](err); stalled && session != "" {
 			r.stalls.bump(session)
 		} else if waited, ok := errors.AsType[*WaitedError](err); ok && waited.Waited > 0 && session != "" {
-			log.Warn().Msgf("Interrupted provider wait counted as stale, consecutive stale attempts=%d.", r.stalls.bump(session))
+			log.Warn().Msgf("Interrupted provider wait counted as stale; consecutive stale attempts=%d", r.stalls.bump(session))
 		}
 		if ctx.Err() != nil {
 			return nil, err
@@ -157,12 +155,12 @@ func (r *retried) Stream(ctx context.Context, request *provider.Request, fn prov
 	}
 }
 
-// Lines of a stream dropped before it delivered anything, which is asked again
+// dropped emits status and warning logs when retrying a stream that dropped before delivering output.
 func (r *retried) dropped(fn provider.StreamFunc, err error, attempt, attempts int, tool bool, after time.Duration) {
 	kind := "drop"
 	if tool {
 		kind = "drop mid tool-call"
-		Say(fn, provider.EventStatus, "The connection dropped while the model was writing a tool call. Connecting again.")
+		Say(fn, provider.EventStatus, "Connection dropped while the model was writing a tool call; reconnecting.")
 	}
 	route := r.client.Route()
 	name := route.Provider
@@ -170,32 +168,32 @@ func (r *retried) dropped(fn provider.StreamFunc, err error, attempt, attempts i
 	reason := dropReason(err)
 	log.Warn().Bool("mid_tool_call", tool).Msgf("Stream %s on attempt %d/%d, retrying. provider=%s base_url=%s error=%s", kind, attempt,
 		attempts, name, route.Shown(), strs.Head(err.Error(), 240))
-	Say(fn, provider.EventStatus, fmt.Sprintf("The reply from %s dropped after %s: %s. Connecting again, try %d of %d.", name,
+	Say(fn, provider.EventStatus, fmt.Sprintf("Response from %s dropped after %s: %s. Reconnecting (attempt %d of %d).", name,
 		strs.Span(max(after.Round(100*time.Millisecond), 100*time.Millisecond)), reason, attempt, attempts))
-	Say(fn, provider.EventActivity, fmt.Sprintf("connecting again, try %d of %d, after %s", attempt, attempts, reason))
+	Say(fn, provider.EventActivity, fmt.Sprintf("reconnecting (attempt %d of %d): %s", attempt, attempts, reason))
 }
 
-// dropReason returns the reason a stream dropped, for the status line.
+// dropReason returns a concise user-facing reason for a stream drop.
 func dropReason(err error) string {
 	switch {
 	case Phase(err) != "":
-		return "it took too long"
+		return "timed out"
 	case unreached(err):
-		return "the connection was lost"
+		return "connection lost"
 	}
 	return strs.Line(err.Error())
 }
 
-// Line once every retry of a stream failed: an empty stream, the lifetime cut, or the endpoint that couldn't be reached and why
+// exhausted emits a final status notice when all stream retries fail.
 func (r *retried) exhausted(fn provider.StreamFunc, failure *provider.APIError, err error, attempts int) {
 	tries := strs.Count(attempts, "try")
 	if failure.Kind == provider.ErrEmptyResponse {
-		Say(fn, provider.EventStatus, fmt.Sprintf("⚠ The provider sent back empty replies %s, so it may be having trouble. Try again in a "+
+		Say(fn, provider.EventStatus, fmt.Sprintf("⚠ The provider returned empty responses %s and may be having trouble. Please try again in a "+
 			"moment.", map[bool]string{true: "once", false: strs.Count(attempts, "time")}[attempts == 1]))
 		return
 	}
 	if cutoff, ok := errors.AsType[*LifetimeError](err); ok {
-		Say(fn, provider.EventStatus, fmt.Sprintf("⚠ %s That happened on each of %s.", cutoff.Error(), tries))
+		Say(fn, provider.EventStatus, fmt.Sprintf("⚠ %s Occurred on all %s.", cutoff.Error(), tries))
 		return
 	}
 	raw, size := r.client.Route().BaseURL, -1
@@ -206,14 +204,14 @@ func (r *retried) exhausted(fn provider.StreamFunc, failure *provider.APIError, 
 	if u, perr := url.Parse(raw); perr == nil && u.Hostname() != "" {
 		host = strings.ToLower(u.Hostname())
 	}
-	line := fmt.Sprintf("⚠ icebath could not get a reply from %s in %s", host, tries)
+	line := fmt.Sprintf("⚠ icebath received no response from %s in %s", host, tries)
 	switch {
 	case size < 0:
-		line += ", and it looks unreachable. Try again in a moment."
+		line += ", and it appears unreachable. Please try again in a moment."
 	case size >= largeRequest:
-		line += fmt.Sprintf(". The request was %s, and the provider or a proxy in front of it may refuse requests that large.", strs.Size(float64(size)))
+		line += fmt.Sprintf(". The request was %s, and the provider or an upstream proxy may reject requests that large.", strs.Size(float64(size)))
 	default:
-		line += fmt.Sprintf(", and it looks unreachable with a %s request. Try again in a moment.", strs.Size(float64(size)))
+		line += fmt.Sprintf(", and it appears unreachable with a %s request. Please try again in a moment.", strs.Size(float64(size)))
 	}
 	Say(fn, provider.EventStatus, line)
 }

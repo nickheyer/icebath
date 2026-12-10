@@ -11,13 +11,12 @@ import (
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 )
 
-// A rule that has chats of a profile's accounts answered by another profile: the app, chat, thread and person it is for, each empty for
-// every one, and the profile that answers
+// profileRoute routes messages from an account to another profile. Empty fields match any value.
 type profileRoute struct {
 	app, chat, thread, user, profile string
 }
 
-// The rules of the profile of the settings that name a profile to answer, in the order they are written
+// profileRoutes returns the configured profile routing rules in declaration order.
 func profileRoutes(cfg *config.Config) []profileRoute {
 	records, _ := cfg.Get(gatewayconfig.ProfileRoutes).([]any)
 	var out []profileRoute
@@ -36,7 +35,7 @@ func profileRoutes(cfg *config.Config) []profileRoute {
 	return out
 }
 
-// How much of the message the rule names, -1 when it names something the message is not: a rule that names more is more for the message
+// fits returns how many fields match the message, or -1 if any non-empty field differs.
 func (r profileRoute) fits(app string, message Message) int {
 	score := 0
 	for _, pair := range [][2]string{{r.app, app}, {r.chat, message.Chat.ID}, {r.thread, message.Chat.Thread}, {r.user, message.From.ID}} {
@@ -51,8 +50,7 @@ func (r profileRoute) fits(app string, message Message) int {
 	return score
 }
 
-// The connection a message is handled through: the one it arrived on, or the connection the profile its rules name answers through it
-// with. Of the rules that fit, the one that names the most of the message wins, the first written among equals
+// routed returns the link that handles message, preferring the most specific matching profile route (first on ties).
 func (g *Gateway) routed(link *Link, message Message) *Link {
 	best, target := -1, ""
 	for _, rule := range profileRoutes(link.Config) {
@@ -66,16 +64,15 @@ func (g *Gateway) routed(link *Link, message Message) *Link {
 	return link
 }
 
-// The connection the profile answers chats through the given one with: it writes through the same account, and keeps the chats, their
-// sessions and its settings as the profile's own. Nil for no profile, the connection's own, one that is not there, and a connection that
-// is itself lent
+// lend returns a child link for profile that shares link's transport while using profile's settings and sessions.
+// It returns nil if profile is empty, matches link's profile, does not exist, or link is already a child link.
 func (g *Gateway) lend(link *Link, profile string) *Link {
 	if profile == "" || link.parent != nil || profile == link.Profile() {
 		return nil
 	}
 	if !link.Config.Exists(profile) {
-		log.Warn().Str("app", link.Platform.Name).Str("profile", link.Profile()).Str("names", profile).
-			Msg("A rule routes chats to a missing profile, so the account's own profile answers them")
+		log.Warn().Str("app", link.Platform.Name).Str("profile", link.Profile()).Str("target", profile).
+			Msg("Profile route targets a missing profile; using account profile")
 		return nil
 	}
 	link.mu.Lock()
@@ -84,7 +81,7 @@ func (g *Gateway) lend(link *Link, profile string) *Link {
 		return lent
 	}
 	cfg := link.Config.In(profile)
-	// A message put into one of its chats as if its person had sent it arrives on it, and waits its turn in its own lanes (errand.go)
+	// Synthetic messages for this chat arrive on the child link and queue in its lanes (errand.go).
 	lent := &Link{Config: cfg, Settings: cfg.View(gatewayconfig.Platform(link.Platform.Name)), Platform: link.Platform, host: link.host,
 		ctx: link.ctx, cancel: func() {}, state: Connected, since: link.since, parent: link, lanes: map[string][]Message{}}
 	if link.lent == nil {
@@ -94,7 +91,7 @@ func (g *Gateway) lend(link *Link, profile string) *Link {
 	return lent
 }
 
-// The connections other profiles answer chats through the given one with, one for each profile its rules name for the app
+// lends returns all unique child links routed from link for link.Platform.Name.
 func (g *Gateway) lends(link *Link) []*Link {
 	var out []*Link
 	for _, rule := range profileRoutes(link.Config) {

@@ -16,24 +16,19 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// works has what the terminal windows do while the agent works, following the Notifications settings: the terminal bell when a reply
-// ends or fails and when the agent waits on the user, the bell threshold, the progress messages between tool calls, and the subagent hint.
-// noInterim and noAgentsHint are true when Progress messages and Subagent hint are off, so the zero value for each field matches the
-// setting default
+// works tracks notification and progress display preferences; zero values match the defaults.
 type works struct {
 	bellDone, bellQuestion  bool
 	noInterim, noAgentsHint bool
-	// bellFailed reports whether the bell rings when a reply fails. bellAfter is the minimum reply duration for a reply bell or an error
-	// bell, and zero rings for every reply
+	// bellFailed rings the bell on reply failure; bellAfter sets the minimum reply duration before ringing (0 rings for any duration).
 	bellFailed bool
 	bellAfter  time.Duration
 }
 
-// hintFor is how long the agents view hint stays on screen
+// hintFor is how long the subagent view hint toast stays visible.
 const hintFor = 6 * time.Second
 
-// worksFollows returns the followers for the Notifications settings. A change to Progress messages moves the shown settings count, so
-// every window draws its transcript again
+// worksFollows returns setting watchers for notification and progress options, bumping shownRead when interim visibility changes.
 func (d *desk) worksFollows() map[string]func(*tui.Kit, string) tea.Cmd {
 	return map[string]func(*tui.Kit, string) tea.Cmd{
 		agentconfig.BellDone:     func(_ *tui.Kit, value string) tea.Cmd { d.works.bellDone = app.On(value); return nil },
@@ -59,9 +54,7 @@ func (d *desk) worksFollows() map[string]func(*tui.Kit, string) tea.Cmd {
 	}
 }
 
-// worked returns what one session stream event triggers while the agent works: an attention request when the reply ends or fails or when
-// the agent starts to wait on an approval or answers, and a toast with the agents view key when the reply starts its first subagent. It
-// returns nil when the event comes from a replay
+// worked dispatches attention notifications and the subagent-view toast for live stream events (ignored during replay).
 func (c *chat) worked(response *agentv1.WatchResponse, replay, busy, waited bool) tea.Cmd {
 	if replay {
 		return nil
@@ -72,7 +65,7 @@ func (c *chat) worked(response *agentv1.WatchResponse, replay, busy, waited bool
 	var cmds []tea.Cmd
 	w := c.desk.works
 	waits := len(c.log.approvals) > 0 || c.log.questions != nil
-	// A single kit rule decides whether each event deserves the bell, a desktop notification or both (heed.go)
+	// Kit rules decide whether an event triggers a bell, desktop notification, or both (heed.go).
 	switch {
 	case busy && !c.log.busy && c.did.failed.After(c.did.began):
 		cmds = append(cmds, c.kit.Attend(c.attention(tui.ReplyFailed, w.bellFailed)))
@@ -81,7 +74,7 @@ func (c *chat) worked(response *agentv1.WatchResponse, replay, busy, waited bool
 	case waits && !waited && c.freshWait():
 		cmds = append(cmds, c.kit.Attend(c.attention(tui.WaitsOnYou, w.bellQuestion)))
 	}
-	// The hint comes as a subagent starts or waits to start, and an open agents view keeps it for a later start of the same reply
+	// Show the subagent view hint once per reply when the first subagent starts and the tree drawer is closed.
 	if kind := response.GetSubagent().GetKind(); (kind == "spawn_requested" || kind == "start") && !w.noAgentsHint && !c.agentsTold &&
 		c.tree == nil {
 		c.agentsTold = true
@@ -91,7 +84,7 @@ func (c *chat) worked(response *agentv1.WatchResponse, replay, busy, waited bool
 	return tea.Batch(cmds...)
 }
 
-// tokenFlow returns the tokens a running reply wrote as ↓ 123 tok, ↓ 1.2k tok or ↓ 1.2M tok, and empty for none
+// tokenFlow formats the output token count (e.g. "↓ 123 tok", "↓ 1.2k tok"), returning "" when n <= 0.
 func tokenFlow(n int64) string {
 	switch {
 	case n <= 0:
@@ -104,8 +97,7 @@ func tokenFlow(n int64) string {
 	return "↓ " + strconv.FormatFloat(float64(n)/1_000_000, 'f', 1, 64) + "M tok"
 }
 
-// freshWait reports whether the session waits on an approval or a question set that the window has not announced to the user, and
-// remembers each wait. A reopened stream replays the waits that the window already announced, and those must not ring a second time
+// freshWait reports whether any pending approval or question has not yet been announced in this window, recording newly seen IDs.
 func (c *chat) freshWait() bool {
 	if c.callers == nil {
 		c.callers = map[string]bool{}
@@ -122,8 +114,7 @@ func (c *chat) freshWait() bool {
 	return fresh
 }
 
-// said reports whether the text of an assistant message shows. Text from a message without tool calls always shows, and text from a
-// message with tool calls shows while Progress messages is on
+// said reports whether assistant message text should be shown: always when there are no tool calls, or when progress messages are enabled.
 func (c *chat) said(calls int) bool {
 	return calls == 0 || !c.desk.works.noInterim
 }

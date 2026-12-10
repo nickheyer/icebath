@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// Templates written for the test, each with one way of taking what a request hands it.
+// Test chat templates exercising different reasoning and tool-calling patterns.
 const (
 	switched = `{% for m in messages %}{{ m.role }}:{{ m.content }}{% if m.reasoning_content %}[{{ m.reasoning_content }}]{% endif %}
 {% endfor %}{% if tools %}{% for t in tools %}{{ t.function.name }}{% endfor %}{% endif %}{% if add_generation_prompt %}assistant:` +
@@ -18,25 +18,25 @@ const (
 func TestProbeFindsASwitchToolsAndReasoning(t *testing.T) {
 	a := Probe(switched)
 	if !a.Known || !a.Tools || !a.Toggle || !a.Thinks || len(a.Efforts) != 0 {
-		t.Fatalf("the switched template probes as %+v", a)
+		t.Fatalf("unexpected switched Probe() = %+v", a)
 	}
 }
 
 func TestProbeKeepsTheEffortsThatChangeTheText(t *testing.T) {
 	a := Probe(effortful)
 	if !a.Known || a.Tools || a.Toggle || !a.Thinks || !slices.Equal(a.Efforts, []string{"low", "high"}) {
-		t.Fatalf("the effort template probes as %+v", a)
+		t.Fatalf("unexpected effort Probe() = %+v", a)
 	}
 }
 
 func TestProbeOfAPlainTemplate(t *testing.T) {
 	if a := Probe(plainTemplate); !a.Known || a.Tools || a.Thinks || a.Toggle || len(a.Efforts) != 0 {
-		t.Fatalf("the plain template probes as %+v", a)
+		t.Fatalf("unexpected plain Probe() = %+v", a)
 	}
 	if a := Probe("{% for %}"); a.Known {
-		t.Fatal("a template that does not parse probes as known")
+		t.Fatal("invalid template probed as Known")
 	}
 	if a := Probe(""); a.Known {
-		t.Fatal("a missing template probes as known")
+		t.Fatal("empty template probed as Known")
 	}
 }

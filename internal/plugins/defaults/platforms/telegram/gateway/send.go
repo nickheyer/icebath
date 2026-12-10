@@ -25,32 +25,31 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// A tag of the HTML the bot writes, which a message Telegram could not read as HTML is sent again without, and a link of it, whose
-// address the text keeps
+// Patterns for stripping Telegram HTML tags and unwrapping anchor hrefs on plain-text fallback.
 var (
 	tag    = regexp.MustCompile(`</?(?:b|i|s|u|a|code|pre|blockquote|tg-spoiler)(?:\s[^>]*)?>`)
 	anchor = regexp.MustCompile(`<a\s+href="([^"]*)"[^>]*>(.*?)</a>`)
 )
 
-// Most bytes a button carries back when pressed, and how many of the longer things buttons stand for are kept
+// Telegram callback_data byte limit and max stored long-payload entries.
 const (
 	carryLimit = 64
 	carriedMax = 1024
 )
 
-// Emoji Telegram marks messages with in place of those the host marks with that Telegram has no mark for
+// nearest maps unsupported reaction emoji to the closest emoji in Telegram's built-in set.
 var nearest = map[string]string{"✅": "👍", "✔️": "👍", "❌": "👎", "🚫": "👎", "⚠️": "🤔", "⏳": "👀", "🤖": "👾"}
 
-// The emoji a bot may mark a message with on Telegram, which has a set of its own. A chat may allow fewer of them
+// markable lists Telegram's supported standard bot reaction emoji.
 var markable = []string{"👍", "👎", "❤", "🔥", "🥰", "👏", "😁", "🤔", "🤯", "😱", "🤬", "😢", "🎉", "🤩", "🤮", "💩", "🙏", "👌", "🕊", "🤡", "🥱",
 	"🥴", "😍", "🐳", "❤‍🔥", "🌚", "🌭", "💯", "🤣", "⚡", "🍌", "🏆", "💔", "🤨", "😐", "🍓", "🍾", "💋", "🖕", "😈", "😴", "😭", "🤓", "👻",
 	"👨‍💻", "👀", "🎃", "🙈", "😇", "😨", "🤝", "✍", "🤗", "🫡", "🎅", "🎄", "☃", "💅", "🤪", "🗿", "🆒", "💘", "🙉", "🦄", "😘", "💊", "🙊",
 	"😎", "👾", "🤷‍♂", "🤷", "🤷‍♀", "😡"}
 
-// Least time between two showings of the bot writing that follow a message it posted while the reply goes on
+// retypeEvery throttles re-sending typing indicators after interim/streaming messages.
 const retypeEvery = 2 * time.Second
 
-// The chat as the Bot API names it: its number, the number of the supergroup a group became, or the handle of a public chat
+// target resolves a chat ID to an integer ID, migrated supergroup ID, or @username.
 func (b *bot) target(id string) any {
 	b.mu.Lock()
 	if moved, ok := b.moved[id]; ok {
@@ -66,8 +65,8 @@ func (b *bot) target(id string) any {
 	return "@" + id
 }
 
-// within adds the call's destination in the chat to its parameters: the business account to write as, a user's topic in a channel's
-// direct messages chat, or the topic. Telegram requires calls to a forum's first topic, which is the chat itself, to omit the topic id
+// within adds thread routing parameters (business connection, channel DM topic, or forum topic > 1) to params.
+// Telegram requires omitting message_thread_id for General topic 1.
 func within(params map[string]any, thread string) {
 	if connection, ok := business(thread); ok {
 		params["business_connection_id"] = connection
@@ -78,7 +77,7 @@ func within(params map[string]any, thread string) {
 	}
 }
 
-// The parameters every post in the chat carries: the chat and where in it, the message answered, and no sound when asked
+// addressed builds common Bot API parameters for chat target, thread, reply target, notification setting, and inline buttons.
 func (b *bot) addressed(place gateway.Chat, out gateway.Outgoing) map[string]any {
 	params := map[string]any{"chat_id": b.target(place.ID)}
 	within(params, place.Thread)
@@ -94,8 +93,7 @@ func (b *bot) addressed(place gateway.Chat, out gateway.Outgoing) map[string]any
 	return params
 }
 
-// Rows of buttons as Telegram takes them under a message. What a button carries past what Telegram lets it carry is kept here, the
-// button carrying a short word that stands for it
+// keyboard encodes button rows as a Telegram inline_keyboard, substituting short tokens for payloads exceeding 64 bytes.
 func (b *bot) keyboard(rows [][]gateway.Button) map[string]any {
 	if len(rows) == 0 {
 		return nil
@@ -117,7 +115,7 @@ func (b *bot) keyboard(rows [][]gateway.Button) map[string]any {
 	return map[string]any{"inline_keyboard": out}
 }
 
-// What a button carries: the data itself when it fits, otherwise a short word kept for it
+// carry returns data directly if within carryLimit, or stores it under a short generated token.
 func (b *bot) carry(data string) string {
 	if len(data) <= carryLimit {
 		return data
@@ -134,7 +132,7 @@ func (b *bot) carry(data string) string {
 	return word
 }
 
-// The data a pressed button stands for, the data itself when it carried it whole
+// uncarried resolves a callback token back to its full payload data, or returns data as-is.
 func (b *bot) uncarried(data string) string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -144,13 +142,13 @@ func (b *bot) uncarried(data string) string {
 	return data
 }
 
-// Whether Telegram refused the text for its markup, which the same text without markup mends
+// unreadable reports whether Telegram rejected a message due to invalid HTML entities.
 func unreadable(err error) bool {
 	refused, ok := errors.AsType[*failure](err)
 	return ok && refused.Code == 400 && strings.Contains(strings.ToLower(refused.Description), "can't parse entities")
 }
 
-// The HTML as the text it shows, each link with its address after its words, and a mention of a user as the words that call them
+// bare strips HTML tags from text while preserving link URLs in parentheses (except tg://user mention links).
 func bare(text string) string {
 	text = anchor.ReplaceAllStringFunc(text, func(found string) string {
 		parts := anchor.FindStringSubmatch(found)
@@ -166,8 +164,8 @@ func bare(text string) string {
 	return html.UnescapeString(tag.ReplaceAllString(text, ""))
 }
 
-// Whether Telegram tells the user a text calls of it only when the words that call them are made a mention: a person of Telegram whom
-// the words do not call by a handle of theirs, which Telegram tells of by itself
+// mentionable reports whether called needs a tg://user link to trigger a Telegram notification
+// (numeric user ID with non-empty text that is not already the user's @username).
 func mentionable(called gateway.Mention) bool {
 	words := strings.TrimSpace(called.Text)
 	if number, err := strconv.ParseInt(called.Person.ID, 10, 64); err != nil || number <= 0 || words == "" {
@@ -178,8 +176,7 @@ func mentionable(called gateway.Mention) bool {
 	})
 }
 
-// The HTML with the first words that call each person the text mentions, outside its links and code, made a mention Telegram tells them
-// of, where it would not tell them otherwise
+// mentioned wraps the first standalone occurrence of each mentionable name outside links/code in a tg://user HTML link.
 func mentioned(text string, mentions []gateway.Mention) string {
 	for _, called := range mentions {
 		if !mentionable(called) {
@@ -217,8 +214,7 @@ func mentioned(text string, mentions []gateway.Mention) string {
 	return text
 }
 
-// The Markdown with the first words that call each person the text mentions, outside its code and links, made a link to them that
-// Telegram tells them of, where it would not tell them otherwise
+// mentionedMarkdown wraps the first standalone occurrence of each mentionable name outside Markdown code/links in a tg://user link.
 func mentionedMarkdown(markdown string, mentions []gateway.Mention) string {
 	for _, called := range mentions {
 		if !mentionable(called) {
@@ -262,18 +258,17 @@ func mentionedMarkdown(markdown string, mentions []gateway.Mention) string {
 	return markdown
 }
 
-// Where in the text, from the place given on, the words first stand as words of their own, nothing of a word running into them before
-// or after; -1 for nowhere
-func alone(text, words string, from int) int {
-	if words == "" {
+// alone finds the first whole-word match of target in text at or after from, or -1 if none.
+func alone(text, target string, from int) int {
+	if target == "" {
 		return -1
 	}
 	for from <= len(text) {
-		found := strings.Index(text[from:], words)
+		found := strings.Index(text[from:], target)
 		if found < 0 {
 			return -1
 		}
-		start, end := from+found, from+found+len(words)
+		start, end := from+found, from+found+len(target)
 		if !wordy(text[:start], true) && !wordy(text[end:], false) {
 			return start
 		}
@@ -282,7 +277,7 @@ func alone(text, words string, from int) int {
 	return -1
 }
 
-// Whether the text beside words runs into them: a letter, a digit or an underscore at its end, before the words, or at its start, after
+// wordy reports whether the boundary rune of side (last if before, first otherwise) is a word character.
 func wordy(side string, before bool) bool {
 	r, _ := utf8.DecodeRuneInString(side)
 	if before {
@@ -291,7 +286,7 @@ func wordy(side string, before bool) bool {
 	return r != utf8.RuneError && (unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_')
 }
 
-// Wraps a failure no later try mends so the host gives the message up
+// settled wraps non-retryable Bot API failures as *gateway.Refusal.
 func settled(err error) error {
 	if refused, ok := errors.AsType[*failure](err); ok && refused.final() {
 		return gateway.Refuse(err)
@@ -299,10 +294,8 @@ func settled(err error) error {
 	return err
 }
 
-// Posts the message in the chat's turn: its text as HTML, as plain text when Telegram could not read the markup, and each of its files by
-// its kind with the text as the caption of the first where it fits. A group that became a supergroup is written to under its new number
-// from then on, and a topic that is gone has the message posted in its chat instead, the topic forgotten so one of its name is made again
-// when asked for
+// Send posts text (falling back to plain text on HTML parse errors) and attached media/files,
+// handling supergroup migrations and deleted forum topics automatically.
 func (b *bot) Send(ctx context.Context, place gateway.Chat, out gateway.Outgoing) (gateway.Sent, error) {
 	var sent gateway.Sent
 	err := b.paced(ctx, place.ID, func() error {
@@ -315,7 +308,7 @@ func (b *bot) Send(ctx context.Context, place gateway.Chat, out gateway.Outgoing
 			sent, err = b.send(ctx, place, out)
 		}
 		if refused, ok := errors.AsType[*failure](err); ok && refused.topicless() && place.Thread != "" && !marked(place.Thread) {
-			b.link.Log().Warn().Str("chat", place.ID).Str("topic", place.Thread).Msg("A topic is gone, so the message goes into its chat")
+			b.link.Log().Warn().Str("chat", place.ID).Str("topic", place.Thread).Msg("Forum topic missing, sending message to main chat")
 			b.topics.forget(place.ID, place.Thread)
 			place.Thread, place.Topic = "", ""
 			more, retried := b.send(ctx, place, out)
@@ -323,14 +316,14 @@ func (b *bot) Send(ctx context.Context, place gateway.Chat, out gateway.Outgoing
 		}
 		return err
 	})
-	// Telegram stops showing the bot writing once it posts, so a reply that goes on after what was posted shows it again
+	// Sending a message clears Telegram's typing indicator, so refresh it while a reply continues.
 	if err == nil && (out.Role == gateway.Interim || out.Growing && out.Role == gateway.Answer) {
 		b.retype(place)
 	}
 	return sent, settled(err)
 }
 
-// Shows the bot writing in the chat again, at once and without waiting for it, at most once in a while for each chat and place in it
+// retype triggers a throttled asynchronous typing indicator for place.
 func (b *bot) retype(place gateway.Chat) {
 	key := place.ID + ":" + place.Thread
 	b.mu.Lock()
@@ -349,7 +342,7 @@ func (b *bot) retype(place gateway.Chat) {
 	}
 }
 
-// Telegram marks messages with emoji of a set of its own, so the host sets no other under its prompts and questions
+// Marks returns Telegram's supported reaction emoji set.
 func (b *bot) Marks() []string {
 	return markable
 }
@@ -362,7 +355,7 @@ func (b *bot) send(ctx context.Context, place gateway.Chat, out gateway.Outgoing
 		}
 	}
 	text := mentioned(out.Text, out.Mentions)
-	// Pictures sent together go as an album, which carries no buttons, so a text with buttons goes as a message of its own before it
+	// Media groups do not support inline keyboards, so send text with buttons as a separate message first.
 	together := len(out.Files) > 1 && !slices.ContainsFunc(out.Files, func(file gateway.File) bool { return file.Kind != gateway.Image })
 	captioned := len(out.Files) > 0 && text != "" && markup.UTF16(text) <= captionLimit && !(together && len(out.Buttons) > 0)
 	if text != "" && !captioned {
@@ -380,7 +373,7 @@ func (b *bot) send(ctx context.Context, place gateway.Chat, out gateway.Outgoing
 			return sent, err
 		}
 		posted(&m)
-		// The buttons and the message answered belong to the text alone
+		// Attach buttons and reply reference only to the first message.
 		out.Buttons, out.Reply = nil, ""
 	}
 	if together {
@@ -409,8 +402,7 @@ func (b *bot) send(ctx context.Context, place gateway.Chat, out gateway.Outgoing
 	return sent, nil
 }
 
-// The picture as Telegram would rather take it as a photo: one of this computer as a JPEG of the size of Telegram's photos where it is
-// large or of a kind Telegram shows no photo of, with what removes that JPEG once it was sent
+// photo converts oversized or unsupported local images to JPEG and returns a cleanup callback.
 func (b *bot) photo(file gateway.File) (gateway.File, func()) {
 	if file.Path == "" {
 		return file, func() {}
@@ -427,7 +419,7 @@ func (b *bot) photo(file gateway.File) (gateway.File, func()) {
 	return file, func() { os.Remove(small) }
 }
 
-// Why a file is larger than Telegram takes from bots, which is refused before anything is sent. nil for one it takes
+// oversized returns a permanent refusal if file exceeds the Bot API upload limit.
 func (b *bot) oversized(file gateway.File) error {
 	limit := int64(sendLimit)
 	if b.local {
@@ -436,14 +428,14 @@ func (b *bot) oversized(file gateway.File) error {
 	if file.Size <= limit {
 		return nil
 	}
-	said := fmt.Sprintf("%s is larger than the %s a bot may send on Telegram.", strs.Filled(file.Name, "The file"), strs.Size(float64(limit)))
+	said := fmt.Sprintf("%s exceeds Telegram's %s bot upload limit.", strs.Filled(file.Name, "The file"), strs.Size(float64(limit)))
 	if !b.local {
-		said += " Your own Bot API server, set as Address in /settings telegram, sends files up to 2 GB."
+		said += " A self-hosted Bot API server (Address in /settings telegram) supports files up to 2 GB."
 	}
 	return gateway.Refuse(errors.New(said))
 }
 
-// The parameters of a call as the fields of a form, those that are no plain value as JSON
+// form converts call parameters into multipart form fields, JSON-encoding non-primitive values.
 func form(params map[string]any) map[string]string {
 	fields := map[string]string{}
 	for name, value := range params {
@@ -461,9 +453,7 @@ func form(params map[string]any) map[string]string {
 	return fields
 }
 
-// album posts pictures as a single album with the caption on the first picture. Each picture is sent by its address when it has an
-// address, otherwise by its bytes, and a large picture is sent as a JPEG at Telegram's photo size. When Telegram refuses the album, the
-// host sends each picture separately
+// album sends multiple images together via sendMediaGroup with an optional caption on the first item.
 func (b *bot) album(ctx context.Context, place gateway.Chat, out gateway.Outgoing, caption string) ([]message, error) {
 	params := b.addressed(place, out)
 	delete(params, "reply_markup")
@@ -507,7 +497,7 @@ func (b *bot) album(ctx context.Context, place gateway.Chat, out gateway.Outgoin
 	return messages, err
 }
 
-// Method of the Bot API that posts a file of the kind, and the field of its form the file goes in
+// method maps a gateway file kind to the Telegram Bot API upload method and form field name.
 func method(kind string) (string, string) {
 	switch kind {
 	case gateway.Image, gateway.Sticker:
@@ -524,11 +514,8 @@ func method(kind string) (string, string) {
 	return "sendDocument", "document"
 }
 
-// file posts a single file: by its address when it has an address, which Telegram fetches itself, otherwise by its bytes, which are also
-// sent when Telegram could not fetch the address. A large local picture is sent as a JPEG at Telegram's photo size. A video includes its
-// dimensions, duration and a thumbnail, and a recording its duration, when this computer can read them. A picture that Telegram will not
-// show as a photo, because of its size or shape, is sent as a document. A file over Telegram's bot upload limit is refused before
-// anything is sent
+// file sends a single attachment by URL (falling back to upload if Telegram cannot fetch it) or multipart upload,
+// falling back to sendDocument if Telegram rejects the media format or dimensions.
 func (b *bot) file(ctx context.Context, place gateway.Chat, out gateway.Outgoing, file gateway.File, caption string) (*message, error) {
 	call, field := method(file.Kind)
 	if call == "sendPhoto" {
@@ -543,7 +530,7 @@ func (b *bot) file(ctx context.Context, place gateway.Chat, out gateway.Outgoing
 	if caption != "" {
 		params["caption"], params["parse_mode"] = caption, "HTML"
 	}
-	// What Telegram shows on a video before it plays and on a recording, kept off a document the file goes as instead
+	// Track media-specific fields to strip if falling back to sendDocument.
 	var shown []string
 	var covers []enclosure
 	if file.Path != "" {
@@ -585,7 +572,7 @@ func (b *bot) file(ctx context.Context, place gateway.Chat, out gateway.Outgoing
 			if !ok || !unfetched(refused) {
 				return err
 			}
-			// Telegram could not read the address, so its bytes are read here and sent
+			// Telegram could not fetch the URL directly, so stream and upload the bytes instead.
 			delete(params, field)
 		}
 		body := enclosure{part: wire.Part{Field: field, Name: strs.Filled(file.Name, "file"), Type: file.MIME},
@@ -614,24 +601,24 @@ func (b *bot) file(ctx context.Context, place gateway.Chat, out gateway.Outgoing
 	return &m, nil
 }
 
-// Whether Telegram could not read the file at the address it was given
+// unfetched reports whether Telegram failed to fetch a remote media URL.
 func unfetched(refused *failure) bool {
 	said := strings.ToLower(refused.Description)
 	return refused.Code == http.StatusBadRequest && (strings.Contains(said, "failed to get http url content") ||
 		strings.Contains(said, "wrong type of the web page content") || strings.Contains(said, "wrong file identifier/http url"))
 }
 
-// A parameter that is no plain value, as the JSON a field of a form carries it in
+// encoded serializes a complex form parameter to JSON.
 func encoded(value any) []byte {
 	data, _ := json.Marshal(value)
 	return data
 }
 
-// Changes the text of a message the bot posted, in the chat's turn. Text that is the same as before is no failure
+// Edit updates a posted message's text and inline buttons, ignoring no-op "message is not modified" errors.
 func (b *bot) Edit(ctx context.Context, place gateway.Chat, id string, out gateway.Outgoing) error {
 	number, err := strconv.ParseInt(id, 10, 64)
 	if err != nil {
-		return gateway.Refuse(errors.New("Telegram names messages by numbers."))
+		return gateway.Refuse(errors.New("Telegram message IDs must be numeric."))
 	}
 	text := mentioned(out.Text, out.Mentions)
 	params := map[string]any{"chat_id": b.target(place.ID), "message_id": number, "text": text, "parse_mode": "HTML",
@@ -657,11 +644,11 @@ func (b *bot) Edit(ctx context.Context, place gateway.Chat, id string, out gatew
 	return settled(err)
 }
 
-// Takes back a message the bot posted, one of a business account's chat as the account
+// Delete deletes a message in a regular or business-account chat.
 func (b *bot) Delete(ctx context.Context, place gateway.Chat, id string) error {
 	number, err := strconv.ParseInt(id, 10, 64)
 	if err != nil {
-		return gateway.Refuse(errors.New("Telegram names messages by numbers."))
+		return gateway.Refuse(errors.New("Telegram message IDs must be numeric."))
 	}
 	if connection, ok := business(place.Thread); ok {
 		params := map[string]any{"business_connection_id": connection, "message_ids": []int64{number}}
@@ -670,8 +657,7 @@ func (b *bot) Delete(ctx context.Context, place gateway.Chat, id string) error {
 	return settled(b.call(ctx, "deleteMessage", map[string]any{"chat_id": b.target(place.ID), "message_id": number}, nil))
 }
 
-// Shows that the bot is writing, which Telegram keeps showing for five seconds. A chat where that failed lately in a way that passes is
-// shown nothing for a while, and a user's topic of the direct messages of a channel has no typing to show
+// Typing sends a typing chat action unless suppressed or targeting a channel DM topic.
 func (b *bot) Typing(ctx context.Context, place gateway.Chat) error {
 	if _, direct := directTopic(place.Thread); direct || b.resting(place.ID) {
 		return nil
@@ -687,25 +673,23 @@ func (b *bot) Typing(ctx context.Context, place gateway.Chat) error {
 	return err
 }
 
-// React adds the emoji as the bot's reaction to a message, replacing any earlier reaction from the bot. Telegram allows only its own
-// emoji set: a host emoji missing from that set is replaced with the nearest emoji in it, and any other refused emoji is refused with the
-// emoji to use instead. A bot can't react in a business account's chat
+// React sets the bot's reaction emoji on a message, mapping unsupported emoji to the closest Telegram option.
 func (b *bot) React(ctx context.Context, place gateway.Chat, id, emoji string) error {
 	if _, ok := business(place.Thread); ok {
-		return gateway.Refuse(errors.New("Telegram does not let a bot react to messages in a chat it answers for a business account."))
+		return gateway.Refuse(errors.New("Telegram bots cannot react to messages in business-account chats."))
 	}
 	if near, ok := nearest[emoji]; ok {
 		emoji = near
 	}
 	err := b.reaction(ctx, place, id, []map[string]any{{"type": "emoji", "emoji": emoji}})
 	if refused, ok := errors.AsType[*failure](err); ok && strings.Contains(strings.ToLower(refused.Description), "reaction_invalid") {
-		return gateway.Refuse(fmt.Errorf("Telegram has no mark %s. It marks messages with its own emoji, such as 👍, 👎, ❤, 🔥, 🎉, 🤔 or 👀.",
+		return gateway.Refuse(fmt.Errorf("Telegram does not support reaction %s. Supported emoji include 👍, 👎, ❤, 🔥, 🎉, 🤔, and 👀.",
 			emoji))
 	}
 	return err
 }
 
-// Takes the bot's mark off a message
+// Unreact removes the bot's reaction from a message.
 func (b *bot) Unreact(ctx context.Context, place gateway.Chat, id, _ string) error {
 	if _, ok := business(place.Thread); ok {
 		return nil
@@ -713,24 +697,24 @@ func (b *bot) Unreact(ctx context.Context, place gateway.Chat, id, _ string) err
 	return b.reaction(ctx, place, id, []map[string]any{})
 }
 
-// Pin pins a message at the top of its chat without notifying the chat's members. A bot can't pin messages in a business account's chat
+// Pin silently pins a message in a chat (unsupported in business-account chats).
 func (b *bot) Pin(ctx context.Context, place gateway.Chat, id string) error {
 	return b.pinning(ctx, "pinChatMessage", place, id)
 }
 
-// Unpins a message of its chat
+// Unpin unpins a message in a chat.
 func (b *bot) Unpin(ctx context.Context, place gateway.Chat, id string) error {
 	return b.pinning(ctx, "unpinChatMessage", place, id)
 }
 
-// Pins or unpins a message, as the method names
+// pinning calls pinChatMessage or unpinChatMessage for a numeric message ID.
 func (b *bot) pinning(ctx context.Context, method string, place gateway.Chat, id string) error {
 	if _, ok := business(place.Thread); ok {
-		return gateway.Refuse(errors.New("Telegram does not let a bot pin messages in a chat it answers for a business account."))
+		return gateway.Refuse(errors.New("Telegram bots cannot pin messages in business-account chats."))
 	}
 	number, err := strconv.ParseInt(id, 10, 64)
 	if err != nil {
-		return gateway.Refuse(fmt.Errorf("%q is not a Telegram message id, which is a number.", id))
+		return gateway.Refuse(fmt.Errorf("Invalid Telegram message ID %q: expected a number.", id))
 	}
 	params := map[string]any{"chat_id": b.target(place.ID), "message_id": number}
 	if method == "pinChatMessage" {
@@ -742,23 +726,22 @@ func (b *bot) pinning(ctx context.Context, method string, place gateway.Chat, id
 func (b *bot) reaction(ctx context.Context, place gateway.Chat, id string, marks []map[string]any) error {
 	number, err := strconv.ParseInt(id, 10, 64)
 	if err != nil {
-		return gateway.Refuse(fmt.Errorf("%q is not a Telegram message id, which is a number.", id))
+		return gateway.Refuse(fmt.Errorf("Invalid Telegram message ID %q: expected a number.", id))
 	}
 	return b.call(ctx, "setMessageReaction", map[string]any{"chat_id": b.target(place.ID), "message_id": number, "reaction": marks}, nil)
 }
 
-// pressKept is how long a pressed button's chat is remembered for its answer. Telegram refuses answers to older presses.
+// pressKept bounds how long callback query chat targets are cached for long acknowledgement replies.
 const pressKept = 15 * time.Minute
 
-// pressed is where a button was pressed: the chat, the message the button is under, and when.
+// pressed tracks the origin chat and message for an active callback query.
 type pressed struct {
 	place   gateway.Chat
 	message string
 	at      time.Time
 }
 
-// remember records where a button was pressed, so an answer too long for Telegram's toast can be posted in that chat. Presses older than
-// pressKept are forgotten.
+// remember caches press chat metadata and prunes entries older than pressKept.
 func (b *bot) remember(press gateway.Message) {
 	now := time.Now()
 	b.mu.Lock()
@@ -774,9 +757,7 @@ func (b *bot) remember(press gateway.Message) {
 	b.presses[press.Press.Token] = pressed{place: press.Chat, message: press.Press.Message, at: now}
 }
 
-// Acknowledge answers a button press, which Telegram shows as waiting until it is answered. A text that fits Telegram's 200 character
-// limit for an answer shows to the user who pressed: a short line as a toast, a longer one in a box they close. A longer text is posted in
-// full in the chat, in reply to the button's message, split into several messages when it is over the message limit.
+// Acknowledge answers a Telegram callback query via toast/alert, and posts the full text in a reply when it exceeds 200 characters.
 func (b *bot) Acknowledge(ctx context.Context, press gateway.Press, text string) error {
 	b.mu.Lock()
 	where, known := b.presses[press.Token]
@@ -800,7 +781,7 @@ func (b *bot) Acknowledge(ctx context.Context, press gateway.Press, text string)
 	return err
 }
 
-// Answers a press nothing can be made of, so the button stops showing as waiting
+// answerPress dismisses an invalid or unactionable callback query so Telegram clears its loading spinner.
 func (b *bot) answerPress(id, text string) {
 	b.Acknowledge(b.link.Context(), gateway.Press{Token: id}, text)
 }

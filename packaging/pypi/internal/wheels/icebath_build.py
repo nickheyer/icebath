@@ -1,8 +1,4 @@
-"""Build backend of the sdist of icebath-cli.
-
-It builds the program of icebath from the source this sdist holds with the Go on PATH, and writes a wheel of it for the platform of the
-Python that asked: the program as the script pip puts on PATH, as the wheels on PyPI hold it. Only the standard library is used.
-"""
+# PEP 517 build backend for icebath-cli sdist (stdlib only).
 
 import base64
 import hashlib
@@ -20,13 +16,12 @@ NAME = "icebath_cli"
 BUILT = "github.com/nickheyer/icebath/v2/internal/install.built"
 EPOCH = (1980, 1, 1, 0, 0, 0)
 MISSING_GO = (
-    "Building icebath-cli from its source needs Go 1.27 or newer on PATH: https://go.dev/dl, or pkg install golang in Termux. "
-    "A ready program for most computers installs with: curl -fsSL https://icebath.app | sh"
+    "Building icebath-cli from source requires Go 1.27+ on PATH (https://go.dev/dl, or `pkg install golang` on Termux). "
+    "Prebuilt binaries: curl -fsSL https://icebath.app | sh"
 )
 
 
 def _facts():
-    """Version of the release, and the commit and commit time of its tag."""
     with open(os.path.join(HERE, "icebath_build.json"), encoding="utf-8") as f:
         return json.load(f)
 
@@ -37,7 +32,6 @@ def _read(name):
 
 
 def _platform():
-    """Platform tag of this Python, such as linux_x86_64, macosx_14_0_arm64, win_amd64 or android_24_arm64_v8a."""
     return sysconfig.get_platform().replace("-", "_").replace(".", "_")
 
 
@@ -79,7 +73,7 @@ def _build_program(facts, path):
     go = shutil.which("go")
     if go is None:
         raise RuntimeError(MISSING_GO)
-    # The version, the commit and the commit's time as install.built takes them, each followed by its comma
+    # Format: source,tag,commit,timestamp, (trailing comma required by internal/install.built).
     flags = f"-s -w -X {BUILT}=icebath-build,v{facts['version']},{facts['commit']},{facts['committed']},"
     try:
         subprocess.run(
@@ -88,7 +82,7 @@ def _build_program(facts, path):
             check=True,
         )
     except subprocess.CalledProcessError as failed:
-        raise RuntimeError(f"go build of icebath ended with status {failed.returncode}. {MISSING_GO}") from failed
+        raise RuntimeError(f"go build failed with exit code {failed.returncode}. {MISSING_GO}") from failed
     with open(path, "rb") as f:
         return f.read()
 

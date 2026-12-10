@@ -9,7 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
-// schema makes the core session database tables with their indexes and triggers
+// schema defines the core session database tables, indexes, and triggers.
 const schema = `
 CREATE TABLE IF NOT EXISTS state_meta (
 	key TEXT PRIMARY KEY,
@@ -21,12 +21,10 @@ CREATE TABLE IF NOT EXISTS system_prompts (
 	prompt TEXT NOT NULL
 );
 ` +
-	// In sessions, runtime_revision counts the committed changes to the session runtime record, and the store refuses a change that
-	// carries an older revision, because another change came first. runtime_generation counts the turns the session started, and the
-	// store refuses a write from an earlier turn, which carries an older generation. fork_after_row_id is the highest message id that a
-	// branch copied from its source session, or 0 when the branch copied nothing, so the store finds the first message the branch wrote.
-	// handoff_claimer is the process key for the icebath that claimed the session's move to a chat app, so the store recognizes a claim
-	// from a process that stopped. tools_hash keys the system_prompts row with the JSON tool list that the session prompt used
+	// runtime_revision tracks committed session-record updates for optimistic concurrency.
+	// runtime_generation tracks started turns so stale turn writes are rejected.
+	// fork_after_row_id marks the highest source message ID copied into a branch (0 if none).
+	// handoff_claimer identifies the process claiming a chat handoff; tools_hash references system_prompts.
 	`
 CREATE TABLE IF NOT EXISTS sessions (
 	id TEXT PRIMARY KEY,
@@ -114,12 +112,9 @@ CREATE TABLE IF NOT EXISTS sessions (
 	stored_messages INTEGER NOT NULL DEFAULT 0
 );
 ` +
-	// In messages, display_slot is the row id where the session first stored a message with the same message_uid, and NULL on that first
-	// row. The statement that inserts a row sets the slot, and no later write changes it, so every copy of a message shows at the place
-	// where the session first stored the message. display_metadata is a JSON object for the client to draw beside the text:
-	// $.content_refused.notice and $.error_surface. admission is the input id for the turn that appended a user row, so the gateway can
-	// ask whether the store accepted an input. once_key keys a result that lands once in a conversation: delegation:<id>:<notice> or
-	// completion:<admission id>
+	// display_slot records the first row ID stored for a message_uid in a session (NULL on the original row) so copies align in display order.
+	// display_metadata stores JSON UI hints ($.content_refused.notice, $.error_surface); admission records the turn input ID.
+	// once_key deduplicates one-time conversation entries (delegation:<id>:<notice> or completion:<admission_id>).
 	`
 CREATE TABLE IF NOT EXISTS messages (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -154,9 +149,8 @@ CREATE TABLE IF NOT EXISTS messages (
 	once_key TEXT
 );
 ` +
-	// In session_model_usage, unpriced_calls counts the calls with an unknown cost, which estimated_cost_usd leaves out, and included_calls
-	// counts the calls that a subscription covers. billing_mode is part of the key, so the calls for one route under two billing modes stay
-	// apart. cost_status and cost_source keep the latest status and source that a usage report gave
+	// unpriced_calls counts calls with unknown cost omitted from estimated_cost_usd; included_calls counts subscription-covered calls.
+	// billing_mode separates calls on the same route across billing modes; cost_status and cost_source store the latest report values.
 	`
 CREATE TABLE IF NOT EXISTS session_model_usage (
 	session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
@@ -199,8 +193,7 @@ CREATE TABLE IF NOT EXISTS session_notes (
 	created_at REAL NOT NULL
 );
 ` +
-	// The changes table records the session that each write changed and the process that made the write. Watchers in other processes read
-	// these rows
+	// changes logs each modified session and writing process so other processes' watchers are notified.
 	`
 CREATE TABLE IF NOT EXISTS changes (
 	seq INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -215,8 +208,7 @@ CREATE INDEX IF NOT EXISTS idx_sessions_parent ON sessions(parent_session_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_started ON sessions(started_at DESC);
 CREATE INDEX IF NOT EXISTS idx_sessions_activity ON sessions(COALESCE(last_activity_at, started_at) DESC, started_at DESC);
 ` +
-	// idx_sessions_profile_activity and idx_sessions_profile_started keep the sessions for each profile in both list orders, so a listing
-	// page reads the sessions in order and stops once the page is full
+	// idx_sessions_profile_activity and idx_sessions_profile_started cover paginated session listings in both sort orders.
 	`CREATE INDEX IF NOT EXISTS idx_sessions_profile_activity ON sessions(profile, COALESCE(last_activity_at, started_at) DESC, started_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS idx_sessions_profile_started ON sessions(profile, started_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS idx_sessions_session_key ON sessions(session_key, started_at DESC);
@@ -225,56 +217,48 @@ CREATE INDEX IF NOT EXISTS idx_sessions_handoff ON sessions(handoff_state, start
 CREATE INDEX IF NOT EXISTS idx_sessions_prompt ON sessions(system_prompt_hash);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_title_unique ON sessions(profile, title) WHERE title IS NOT NULL;
 ` +
-	// idx_sessions_project_id finds the sessions in each project, and idx_sessions_tool_names finds the sessions with the same tool names
+	// idx_sessions_project_id indexes project sessions; idx_sessions_tool_names indexes tool-set signatures.
 	`CREATE INDEX IF NOT EXISTS idx_sessions_project_id ON sessions(project_id) WHERE project_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_sessions_tool_names ON sessions(tool_names);
 ` +
-	// idx_sessions_relation keys the sessions on their parent session and their relation, so the store finds the subagents for a few
-	// sessions without reading every session
+	// idx_sessions_relation indexes child sessions by parent ID and relation.
 	`CREATE INDEX IF NOT EXISTS ` + relationIndex + ` ON sessions(parent_session_id, relation);
 ` +
-	// idx_sessions_conversation orders the sessions in a conversation the way compression continued that conversation
+	// idx_sessions_conversation orders sessions within a compression conversation.
 	`CREATE INDEX IF NOT EXISTS idx_sessions_conversation ON sessions(conversation_id, started_at);
 ` +
-	// idx_sessions_owner finds the sessions that each process runs
+	// idx_sessions_owner indexes active process ownership.
 	`CREATE INDEX IF NOT EXISTS idx_sessions_owner ON sessions(owner) WHERE owner <> '';
 ` +
 	`CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id, id);
 CREATE INDEX IF NOT EXISTS idx_messages_session_active ON messages(session_id, active, id);
 CREATE INDEX IF NOT EXISTS idx_messages_session_uid ON messages(session_id, message_uid);
 ` +
-	// idx_messages_session_shown keeps the messages for each session in display order, by display slot and then id, with the columns that
-	// decide which messages the user sees, so a count of the shown messages reads only the index
+	// idx_messages_session_shown covers visible message counts in display order without reading message rows.
 	`CREATE INDEX IF NOT EXISTS idx_messages_session_shown ON messages(session_id, COALESCE(display_slot, id), id, model_only, active, compacted);
 ` +
-	// idx_messages_time orders the messages by time. A search scan walks the index newest first or oldest first, so the scan stops once it
-	// has found enough messages
+	// idx_messages_time orders messages chronologically for bounded time-ordered search scans.
 	`CREATE INDEX IF NOT EXISTS ` + timeIndex + ` ON messages(timestamp, id);
 ` +
-	// idx_messages_session_time orders the rows in a session by time, and idx_messages_session_state_time orders them by state and then
-	// time
+	// idx_messages_session_time and idx_messages_session_state_time index per-session message timestamps.
 	`CREATE INDEX IF NOT EXISTS idx_messages_session_time ON messages(session_id, timestamp);
 CREATE INDEX IF NOT EXISTS idx_messages_session_state_time ON messages(session_id, active, timestamp);
 ` +
-	// idx_messages_once finds the result rows that must land once. idx_messages_session_call_uid finds a tool call row by its stable uid in
-	// a session. idx_messages_session_archived finds the rows that a compaction or a prune archived.
-	// idx_messages_assistant_calls_by_session finds the assistant rows with tool calls. idx_messages_platform_msg_id finds a row by the
-	// message id from a chat app
+	// Partial and sparse message indexes for once keys, tool calls, compacted rows, and platform message IDs.
 	`CREATE INDEX IF NOT EXISTS idx_messages_once ON messages(once_key) WHERE once_key IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_messages_session_call_uid ON messages(session_id, tool_call_uid) WHERE tool_call_uid IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_messages_session_archived ON messages(session_id) WHERE active = 0 AND compacted = 1;
 CREATE INDEX IF NOT EXISTS idx_messages_assistant_calls_by_session ON messages(session_id) WHERE role = 'assistant' AND tool_calls IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_messages_platform_msg_id ON messages(session_id, platform_message_id) WHERE platform_message_id IS NOT NULL;
 ` +
-	// idx_session_model_usage_session and idx_session_model_usage_model find the usage rows for a session and for a model
+	// idx_session_model_usage_session and idx_session_model_usage_model index usage rows by session and model.
 	`CREATE INDEX IF NOT EXISTS idx_session_model_usage_session ON session_model_usage(session_id);
 CREATE INDEX IF NOT EXISTS idx_session_model_usage_model ON session_model_usage(model);
 CREATE INDEX IF NOT EXISTS idx_notes_session ON session_notes(session_id, seq);
 CREATE INDEX IF NOT EXISTS idx_delegations_session ON session_delegations(session_id, completed_at);
 CREATE INDEX IF NOT EXISTS idx_changes_at ON changes(at);
 ` +
-	// sessions_changed_insert, sessions_changed_update, sessions_changed_delete and session_notes_changed record every write to a session
-	// row or a session note in changes with the writing process, so watchers in other processes hear which sessions changed
+	// Change-feed triggers notify other processes when sessions or session_notes are modified.
 	`
 CREATE TRIGGER IF NOT EXISTS sessions_changed_insert AFTER INSERT ON sessions
 BEGIN
@@ -296,16 +280,14 @@ BEGIN
 	INSERT INTO changes (writer, session_id, at) VALUES (` + writerFunction + `(), new.session_id, (julianday('now') - 2440587.5) * 86400.0);
 END;
 ` +
-	// messages_revision moves transcript_revision for the message's old session and new session, because an in-place edit to any message
-	// column moves neither the message count nor the highest id. Kept transcript copies key on those three values
+	// messages_revision increments transcript_revision on in-place message updates that leave message counts and max IDs unchanged.
 	`
 CREATE TRIGGER IF NOT EXISTS messages_revision AFTER UPDATE ON messages
 BEGIN
 	UPDATE sessions SET transcript_revision = transcript_revision + 1 WHERE id IN (old.session_id, new.session_id);
 END;
 ` +
-	// messages_stored_insert, messages_stored_delete and messages_stored_move count every message that a session stores, including
-	// rewound and folded messages, so the store reports its size without counting the messages
+	// Triggers maintaining stored_messages (all messages including rewound and compacted rows) for each session.
 	`
 CREATE TRIGGER IF NOT EXISTS ` + storedInsert + ` AFTER INSERT ON messages
 BEGIN
@@ -324,36 +306,32 @@ BEGIN
 END;
 `
 
-// goalKey is the model settings key for the goal that a session keeps. keyIndexes makes the index of the sessions holding it first among the
-// key indexes, and continueTx hands the goal over under it
+// goalKey is the model_config key for a session's goal, indexed first by keyIndexes and propagated on continuation.
 const goalKey = "_goal"
 
-// relationIndex is the name for the session index by parent session
+// relationIndex is the parent-session relation index name.
 const relationIndex = "idx_sessions_relation"
 
-// timeIndex is the name for the message index by time
+// timeIndex is the message timestamp index name.
 const timeIndex = "idx_messages_time"
 
-// storedInsert, storedDelete and storedMove are the triggers that count the messages each session stores. When a file lacks any of these
-// triggers, the store counts the stored messages again after it makes the triggers
+// Triggers maintaining stored_messages counts per session; missing triggers trigger a recount after recreation.
 const (
 	storedInsert = "messages_stored_insert"
 	storedDelete = "messages_stored_delete"
 	storedMove   = "messages_stored_move"
 )
 
-// recountStored counts the stored messages for every session again, including a session with no messages
+// recountStored recomputes stored_messages for every session.
 const recountStored = `UPDATE sessions SET stored_messages = (SELECT COUNT(*) FROM messages m WHERE m.session_id = sessions.id)`
 
-// tableFragments lists, in run order, the schema fragments that make the session database tables with their indexes and triggers
+// tableFragments lists schema DDL fragments for tables, indexes, and triggers in creation order.
 var tableFragments = []string{schema, authoritySchema, coordinationSchema, workersSchema, gatewaySchema, displaySchema, housekeepingSchema}
 
-// searchFragments lists, in run order, the schema fragments that make the word, trigram and bigram search indexes
+// searchFragments lists schema DDL fragments for the FTS5 word, trigram, and bigram indexes.
 var searchFragments = []string{ftsSchema, trigramSchema, bigramSchema}
 
-// declare reads the session database shape from the statements in every schema fragment, the index of each model settings key that
-// keyIndexes makes for keys, the goal's first, and the search indexes. It registers the bigram index function with the driver first,
-// because the bigram index statements call that function
+// declare parses the full database schema including keyIndexes and searchFragments after registering custom SQL functions.
 func declare(ctx context.Context, keys ...string) (*sqlitex.Schema, error) {
 	if err := registerFunctions(); err != nil {
 		return nil, err
@@ -361,14 +339,11 @@ func declare(ctx context.Context, keys ...string) (*sqlitex.Schema, error) {
 	return sqlitex.Declare(ctx, slices.Concat(tableFragments, keyIndexes(keys...), searchFragments)...)
 }
 
-// shadowSuffixes lists the FTS5 data table suffixes, which follow the index name and an underscore
+// shadowSuffixes lists FTS5 shadow table suffixes.
 var shadowSuffixes = []string{"content", "data", "docsize", "idx", "config"}
 
-// dropOrphanShadows drops the leftover FTS5 data tables for every given search index that has lost its index table, and returns the
-// repaired indexes in the given order. The sqlite3 .recover command copies the FTS5 data tables but not the index table, and a later CREATE
-// VIRTUAL TABLE then fails because its data tables already exist. The store drops only the exact data table names for an index, so the
-// word index never reaches the trigram tables, and an index with a live index table keeps its data tables. The caller makes each repaired
-// index again and fills it from the stored messages
+// dropOrphanShadows removes leftover FTS5 shadow tables when their virtual table
+// is missing (for example after sqlite3 .recover), returning the repaired index names.
 func dropOrphanShadows(ctx context.Context, q querier, families ...string) ([]string, error) {
 	var repaired []string
 	for _, family := range families {
@@ -401,7 +376,7 @@ func dropOrphanShadows(ctx context.Context, q querier, families ...string) ([]st
 			}
 		}
 		log.Warn().Str("index", family).Strs("tables", orphans).
-			Msg("Dropped leftover search index tables without their index table. The store makes the index again from the stored messages")
+			Msg("Dropped orphaned search index shadow tables; rebuilding index from stored messages")
 		repaired = append(repaired, family)
 	}
 	return repaired, nil

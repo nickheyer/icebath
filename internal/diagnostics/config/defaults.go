@@ -19,7 +19,7 @@ func Register(cfg *config.Config) {
 				Help: "At 70% of the memory limit, or at Cache limit when set, clear caches and save a dump. At 88%, or about a quarter " +
 					"above a higher Cache limit, save a dump and shut down cleanly.", Default: true},
 			{Key: MemoryHigh, Title: "Cache limit", About: "Live memory at which caches are cleared and a dump is saved.",
-				Help: "Leave empty to use 70% of the memory limit.", Default: int64(0), Empty: true, Counts: config.Bytes,
+				Help: "Leave blank to use 70% of the memory limit.", Default: int64(0), Empty: true, Counts: config.Bytes,
 				Least: config.Num(64 << 20), Advanced: true},
 			{Key: DumpFolder, Title: "Dump folder", About: "Folder for memory dumps.", Default: Heapdumps,
 				Env: []string{DumpFolderVariable}, Path: &config.Path{Kind: config.PathFolder, InSettings: true}, Advanced: true},
@@ -27,7 +27,7 @@ func Register(cfg *config.Config) {
 				Help: "Full profiles can be large. /heapdump always includes one.", Default: false,
 				Env: []string{DumpProfilesVariable}, Advanced: true},
 			{Key: DumpSpace, Title: "Storage limit", About: "Maximum dump storage before the oldest files are deleted.",
-				Help: "The newest dump is always kept.", Default: int64(2 << 30), Counts: config.Bytes, Least: config.Num(1),
+				Help: "The newest dump is always preserved.", Default: int64(2 << 30), Counts: config.Bytes, Least: config.Num(1),
 				Env: []string{DumpSpaceVariable}, Advanced: true},
 			{Key: DumpPause, Title: "Dump interval", About: "Minimum time between automatic memory dumps.",
 				Help: "Does not delay the final dump before an out-of-memory shutdown.", Default: 10 * time.Minute,

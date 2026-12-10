@@ -19,20 +19,16 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Seconds a server being added gets to answer before it is stored unchecked
+// Probe timeout in seconds when adding an HTTP MCP server.
 const probeWait = 15
 
-// The values and the sign-in that adding a server stored before the server itself. When the server is not stored in the end, adding takes
-// both back, so a server that was not added leaves nothing behind
+// made tracks secrets and sign-ins created during an add flow for rollback on cancel or failure.
 type made struct {
 	values []string
 	signed bool
 }
 
-// Adds a server in steps, picked from the catalog or set up by hand. A custom server asks for a name and a connection method, then for the
-// command that runs it or for its address, and for a token only when the server refuses to answer without a token. A catalog server asks
-// only for the values it can't run without. Nothing is stored until the last step succeeds, and a server that signs in is stored once the
-// sign-in succeeds
+// add starts the interactive flow to add a custom or catalog MCP server.
 func (s *servers) add() tea.Cmd {
 	s.hub.Busy("Reading the catalog...")
 	return tui.Call(s.hub, func() (*mcpv1.CatalogResponse, error) {
@@ -46,7 +42,7 @@ func (s *servers) add() tea.Cmd {
 				continue
 			}
 			entries[entry.GetName()] = entry
-			// A catalog entry's name and description are another party's words, so each is made safe to draw
+			// Sanitize untrusted catalog entry names and descriptions before display.
 			choices = append(choices, tui.Choice{ID: entry.GetName(), Title: plain(entry.GetName()), Detail: plain(entry.GetDescription())})
 		}
 		f := s.kit.Flow(s.hub, "Add")
@@ -59,7 +55,7 @@ func (s *servers) add() tea.Cmd {
 	})
 }
 
-// Steps for a custom server: a name, a connection method, then the fields that method needs
+// own prompts for a custom server name, connection type, and required fields.
 func (s *servers) own(f *tui.Flow) tea.Cmd {
 	name := cards.Field{ID: "name", Label: "Name", Help: "Lowercase letters, digits, - and _.",
 		Check: s.free}
@@ -88,7 +84,7 @@ func (s *servers) own(f *tui.Flow) tea.Cmd {
 	})
 }
 
-// Checks a name typed for a new server and returns the problem with it, or an empty string when the name is usable
+// free validates a new server name and returns an error message if invalid or taken.
 func (s *servers) free(typed string) string {
 	typed = strings.TrimSpace(typed)
 	switch {
@@ -97,13 +93,12 @@ func (s *servers) free(typed string) string {
 	case !config.Named(typed):
 		return "Use only lowercase letters, digits, - and _."
 	case s.find(typed) != nil:
-		return "There is a server called " + typed + " already. Give this one another name."
+		return "A server named " + typed + " already exists. Choose another name."
 	}
 	return ""
 }
 
-// Tries a server reached at an address before storing it. A server that answers is stored, a server that refuses without a token asks for
-// the token as the last step, and a server that can't be reached yet is stored unchanged with a note giving the reason
+// reach probes an HTTP server URL before saving, prompting for a bearer token if auth is required.
 func (s *servers) reach(f *tui.Flow, name, url string) tea.Cmd {
 	settings := map[string]any{"enabled": true, "url": url}
 	data, _ := json.Marshal(settings)
@@ -122,11 +117,11 @@ func (s *servers) reach(f *tui.Flow, name, url string) tea.Cmd {
 				return s.bearer(f, name, settings, strings.TrimSpace(values["token"]))
 			})
 		}
-		return s.added(f, name, settings, "It couldn't be reached yet: "+strs.Full(r.GetError()), "", made{})
+		return s.added(f, name, settings, "Could not connect yet: "+strs.Full(r.GetError()), "", made{})
 	})
 }
 
-// Keeps a server's token among the values and the server with the header that sends it
+// bearer saves an API token and attaches its Authorization header to settings.
 func (s *servers) bearer(f *tui.Flow, name string, settings map[string]any, token string) tea.Cmd {
 	s.hub.Busy("Saving the token...")
 	return tui.Call(s.hub, func() (*mcpv1.SaveBearerResponse, error) {
@@ -139,12 +134,11 @@ func (s *servers) bearer(f *tui.Flow, name string, settings map[string]any, toke
 	})
 }
 
-// Signs in to a server not stored yet. Once the sign-in succeeds, it sets the given values and stores the server. The catalog notice goes
-// at the top of the sign-in page
+// signFirst runs OAuth sign-in before saving a new server, rolling back on failure or cancellation.
 func (s *servers) signFirst(f *tui.Flow, name string, settings map[string]any, values map[string]string, notice string) tea.Cmd {
 	data, _ := json.Marshal(settings)
 	request := &mcpv1.LoginRequest{Profile: s.profile, Name: name, Settings: string(data)}
-	// Removes everything a failed sign-in stored, including the client it registered, then shows the failure. The server is not added
+	// Roll back any stored sign-in or client registration before showing the error.
 	forget := func(said string) tea.Cmd {
 		s.hub.Busy("Undoing the sign-in...")
 		return tui.Async(func() func() tea.Cmd {
@@ -161,7 +155,7 @@ func (s *servers) signFirst(f *tui.Flow, name string, settings map[string]any, v
 		}
 		return s.keepValues(f, name, settings, values, "", made{signed: true})
 	}, func() tea.Cmd {
-		// The page closed before the sign-in ended: the server is not added, and everything the sign-in started is undone
+		// Roll back partial sign-in state if the user closes the page early.
 		return tui.Async(func() func() tea.Cmd {
 			s.undo(name, made{signed: true})
 			return func() tea.Cmd { return nil }
@@ -169,8 +163,7 @@ func (s *servers) signFirst(f *tui.Flow, name string, settings map[string]any, v
 	})
 }
 
-// Steps for a catalog server: a form for the required values it lacks, if any, shown below the catalog notice for the installing user,
-// which explains how to get them
+// fromCatalog prompts for required catalog values before installing the server.
 func (s *servers) fromCatalog(f *tui.Flow, entry *mcpv1.Entry) tea.Cmd {
 	notice := strings.TrimSpace(entry.GetPostInstall())
 	var fields []cards.Field
@@ -182,7 +175,7 @@ func (s *servers) fromCatalog(f *tui.Flow, entry *mcpv1.Entry) tea.Cmd {
 		if spec.GetSecret() {
 			kind = cards.FieldSecret
 		}
-		// The catalog entry words the prompt, the label and the default, so each is made safe to draw
+		// Sanitize untrusted catalog field prompts, names, and defaults before display.
 		help := cmp.Or(strs.Full(plain(spec.GetPrompt())), "The value "+plain(entry.GetName())+" asks for.")
 		fields = append(fields, cards.Field{ID: spec.GetName(), Label: plain(spec.GetName()), Kind: kind, Value: plain(spec.GetDefault()), Help: help,
 			Check: func(typed string) string {
@@ -201,9 +194,7 @@ func (s *servers) fromCatalog(f *tui.Flow, entry *mcpv1.Entry) tea.Cmd {
 	})
 }
 
-// Installs a catalog server. It clones the repository when the server runs from source, then stores the settings with the given values,
-// after a sign-in for a server that signs in. A catalog notice not shown yet goes on the sign-in page, otherwise in a toast beside the
-// note that the server was added
+// install clones source-based servers, builds initial config, and completes sign-in or saving.
 func (s *servers) install(f *tui.Flow, entry *mcpv1.Entry, values map[string]string, notice string) tea.Cmd {
 	name := entry.GetName()
 	s.hub.Busy("Adding " + plain(name) + "...")
@@ -245,8 +236,7 @@ func (s *servers) install(f *tui.Flow, entry *mcpv1.Entry, values map[string]str
 	})
 }
 
-// Sets the values a new server reads, then stores the server. A value that can't be set ends the adding and takes back everything stored
-// for the server so far
+// keepValues saves required secret values before storing the server config, rolling back on error.
 func (s *servers) keepValues(f *tui.Flow, name string, settings map[string]any, values map[string]string, notice string, kept made) tea.Cmd {
 	if len(values) == 0 {
 		return s.added(f, name, settings, "", notice, kept)
@@ -273,7 +263,7 @@ func (s *servers) keepValues(f *tui.Flow, name string, settings map[string]any, 
 	})
 }
 
-// Takes back what adding a server kept on the way, once the server is not kept: the values set for it, and its sign-in
+// undo rolls back secrets and sign-ins created during an aborted add flow.
 func (s *servers) undo(name string, kept made) {
 	ctx := s.kit.Env.Ctx
 	for _, key := range kept.values {
@@ -284,9 +274,7 @@ func (s *servers) undo(name string, kept made) {
 	}
 }
 
-// Stores a new server through the one call that checks the name and the settings, then ends the flow with the list reloaded on the server
-// and a note saying it was added, plus any extra text the caller passed. A catalog notice for the installing user shows in a separate toast.
-// When the server is refused, everything stored for it so far is taken back
+// added validates and saves the new server config, rolling back created values on rejection.
 func (s *servers) added(f *tui.Flow, name string, settings map[string]any, after, notice string, kept made) tea.Cmd {
 	data, err := json.Marshal(settings)
 	if err != nil {

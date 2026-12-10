@@ -23,11 +23,9 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// modelList is the Model list area page: the limits and abilities set for models, then the everyday model list options, then an
-// Advanced row for the rarely changed model list settings
+// modelList manages the Model list screen showing per-model overrides, everyday options, and Advanced settings.
 type modelList struct {
-	// focus and model select the provider and model for a limits page that opens over this page once the options load. Empty focus
-	// skips that page
+	// focus and model open a specific model's limits page once options finish loading.
 	focus, model string
 	kit          *tui.Kit
 	service      providerv1connect.ProviderServiceClient
@@ -40,18 +38,15 @@ type modelList struct {
 	limits       []*providerv1.Limit
 	loaded       bool
 	err          error
-	// had reports whether a limits reading has succeeded. After that, a failed reading keeps the earlier limits listed
+	// had retains prior limits if a subsequent refresh fails.
 	had   bool
 	views cards.Watched
-	// asked and answered count the limits readings requested and answered so far, so the page drops an answer that arrives after the
-	// answer to a later reading. gen counts the changes to the read limits, and the rows rebuild when it changes
+	// asked and answered sequence async limit fetches, and gen triggers row rebuilds.
 	asked, answered int
 	gen             uint64
 }
 
-// listKey records the inputs that built the rows on a model list page: the gen counter for the read limits, the theme, the count of
-// provider name listings kept so far and the setting count on the Advanced row. The page keeps the everyday settings that it lists
-// beside the key
+// listKey caches inputs for rendered modelList rows.
 type listKey struct {
 	gen   uint64
 	look  theme.ID
@@ -59,7 +54,7 @@ type listKey struct {
 	rare  int
 }
 
-// modelRow is a Model list page row: a limit, the row that adds a limit, an option, or the row that opens the advanced settings.
+// modelRow represents an entry on the Model list screen.
 type modelRow struct {
 	limit    *providerv1.Limit
 	adds     bool
@@ -70,7 +65,7 @@ type modelRow struct {
 func (m *modelList) open() tea.Cmd {
 	t := m.kit.Env.Theme
 	var rows []modelRow
-	// Rows returns the last built cells again while the inputs recorded in made and madeOf stay the same
+	// Cached cells and inputs to avoid redundant rebuilds while unchanged.
 	var cells [][]string
 	var made listKey
 	var madeOf []*configv1.Setting
@@ -82,8 +77,7 @@ func (m *modelList) open() tea.Cmd {
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		Columns: pageColumns,
-		// Rows returns nil during the first limits reading and after readings that all failed, so the page shows the reading state or the
-		// error instead
+		// Return nil until the first load completes or when initial loads fail so Empty renders loading/error state.
 		Rows: func() [][]string {
 			if !m.loaded || m.err != nil && !m.had {
 				rows, cells, madeOK = nil, nil, false
@@ -171,13 +165,13 @@ func (m *modelList) open() tea.Cmd {
 	}))
 }
 
-// settingsOf returns the model list's everyday settings, and how many it keeps behind Advanced.
+// settingsOf returns everyday model list settings and the count of rare settings under Advanced.
 func (m *modelList) settingsOf() ([]*configv1.Setting, int) {
 	own, ownRare := m.options.Section(modelsconfig.Key)
 	return own, len(ownRare)
 }
 
-// rows returns the page rows: the limits and the row that adds a limit, the everyday model list options, and Advanced.
+// rows builds the modelRow slice for everyday settings, limits, and Advanced.
 func (m *modelList) rows(everyday []*configv1.Setting) []modelRow {
 	rows := make([]modelRow, 0, len(m.limits)+len(everyday)+2)
 	for _, limit := range m.limits {
@@ -190,7 +184,7 @@ func (m *modelList) rows(everyday []*configv1.Setting) []modelRow {
 	return append(rows, modelRow{advanced: true})
 }
 
-// limitName returns a sentence phrase for a limit's models: a model on its provider, or all the provider's models.
+// limitName formats a limit's target model or provider scope for prompts.
 func limitName(limit *providerv1.Limit) string {
 	if limit.GetModel() == "" {
 		return "all " + limit.GetProviderTitle() + " models"
@@ -213,7 +207,7 @@ func (m *modelList) cells(row modelRow) []string {
 	return []string{"Advanced", opens, render.Dim(strs.Count(m.rare(), "setting"), t)}
 }
 
-// limitParts returns each value a limit sets in a few words, its context window first.
+// limitParts formats configured overrides on limit as concise labels.
 func limitParts(limit *providerv1.Limit) []string {
 	var said []string
 	if n := limit.GetContextWindow(); n > 0 {
@@ -235,21 +229,20 @@ func limitParts(limit *providerv1.Limit) []string {
 	return said
 }
 
-// rare returns how many model list settings sit behind Advanced.
+// rare returns the count of rare model list settings under Advanced.
 func (m *modelList) rare() int {
 	_, own := m.options.Section(modelsconfig.Key)
 	return len(own)
 }
 
-// load reads the limits again. While no reading has succeeded, a failed reading shows its reason in place of the rows. After a
-// successful reading, a failed reading shows its reason under the rows and keeps the earlier limits listed.
+// load fetches current model limits, retaining earlier results on subsequent refresh failures.
 func (m *modelList) load() tea.Cmd {
 	m.asked++
 	asked := m.asked
 	return tui.Async(func() func() tea.Cmd {
 		limits, err := m.service.Limits(m.kit.Env.Ctx, &providerv1.LimitsRequest{Profile: m.profile})
 		return func() tea.Cmd {
-			// A later reading answered first, and its answer is newer
+			// Discard stale responses if a newer request already completed.
 			if asked < m.answered {
 				return nil
 			}
@@ -269,7 +262,7 @@ func (m *modelList) load() tea.Cmd {
 	})
 }
 
-// limit returns the limit for the provider model from the last reading, or a new limit that sets nothing when no such limit exists
+// limit returns the matching Limit from m.limits, or a blank Limit for that provider/model.
 func (m *modelList) limit(provider, model string) *providerv1.Limit {
 	for _, limit := range m.limits {
 		if limit.GetProvider() == provider && limit.GetModel() == model {
@@ -280,24 +273,23 @@ func (m *modelList) limit(provider, model string) *providerv1.Limit {
 	return &providerv1.Limit{Provider: provider, Model: model, ProviderTitle: title}
 }
 
-// Asks before a limit is removed, then removes it
+// removeLimit confirms and deletes a model or provider limit override.
 func (m *modelList) removeLimit(l *cards.List, limit *providerv1.Limit) tea.Cmd {
-	l.Confirm(cards.Question{Text: "Remove the limits for " + limitName(limit) + "? icebath uses the detected values again.", Verb: "Remove"}, func() tea.Cmd {
+	l.Confirm(cards.Question{Text: "Remove limits for " + limitName(limit) + "? icebath will use detected values again.", Verb: "Remove"}, func() tea.Cmd {
 		m.hub.Busy("Removing...")
 		return tui.Call(m.hub, func() (*providerv1.RemoveLimitResponse, error) {
 			return m.service.RemoveLimit(m.kit.Env.Ctx, &providerv1.RemoveLimitRequest{Profile: m.profile, Provider: limit.GetProvider(), Model: limit.GetModel()})
 		}, func(*providerv1.RemoveLimitResponse) tea.Cmd {
-			return tea.Batch(m.hub.PopTo(m.list), m.hub.Done("Removed the limits for "+limitName(limit)+"."), m.load())
+			return tea.Batch(m.hub.PopTo(m.list), m.hub.Done("Removed limits for "+limitName(limit)+"."), m.load())
 		})
 	})
 	return nil
 }
 
-// addLimit adds a limit as a job: first the provider, then one of its models or all of them. The limit's page opens with nothing set, and
-// the limit is saved when one of its values is set.
+// addLimit launches the wizard to choose a provider and model for a new limit override.
 func (m *modelList) addLimit() tea.Cmd {
 	j := newJob(m.kit, m.hub, "Add a limit")
-	m.hub.Busy("Reading the providers...")
+	m.hub.Busy("Loading providers...")
 	return tui.Call(m.hub, func() (*providerv1.ListResponse, error) {
 		return m.service.List(m.kit.Env.Ctx, &providerv1.ListRequest{Profile: m.profile})
 	}, func(response *providerv1.ListResponse) tea.Cmd {
@@ -312,7 +304,7 @@ func (m *modelList) addLimit() tea.Cmd {
 	})
 }
 
-// choices returns a pick list for one job step
+// choices builds a selection list for a wizard step.
 func (m *modelList) choices(title, intro string, choices []tui.Choice, pick func(choice tui.Choice) tea.Cmd) *cards.List {
 	t := m.kit.Env.Theme
 	var rows [][]string
@@ -326,8 +318,7 @@ func (m *modelList) choices(title, intro string, choices []tui.Choice, pick func
 		Pick:    true,
 		Intro:   func() []string { return []string{intro} },
 		Columns: []render.Column{{Flex: 1}},
-		// The choices never change, so Rows builds the rows once per theme and returns the same rows while that theme stays active. The
-		// list treats the same rows as unchanged
+		// Cache rows per theme so the list treats unchanged slices as static.
 		Rows: func() [][]string {
 			if now := m.kit.Env.Theme; rows == nil || look != now.ID() {
 				look, rows = now.ID(), make([][]string, len(choices))
@@ -357,10 +348,9 @@ func (m *modelList) choices(title, intro string, choices []tui.Choice, pick func
 	return list
 }
 
-// pickModel is the job step that picks one of the provider's models or all of them. A model name is typed when the provider's model list
-// can't be read.
+// pickModel prompts for a model from entry (or all models), falling back to manual entry if unlisted.
 func (m *modelList) pickModel(j *job, entry tui.Choice) tea.Cmd {
-	m.hub.Busy("Fetching the models...")
+	m.hub.Busy("Fetching models...")
 	return tui.Async(func() func() tea.Cmd {
 		response, err := m.service.Models(m.kit.Env.Ctx, &providerv1.ModelsRequest{Profile: m.profile, Provider: entry.ID})
 		return func() tea.Cmd {
@@ -390,7 +380,7 @@ func (m *modelList) pickModel(j *job, entry tui.Choice) tea.Cmd {
 	})
 }
 
-// fieldContext and the other field constants identify the rows on a limit page
+// Limit page row field identifiers.
 const (
 	fieldContext   = "context"
 	fieldTools     = "tools"
@@ -402,21 +392,21 @@ const (
 	fieldRemove    = "remove"
 )
 
-// abilityTitles are the row titles of the abilities a limit sets, by field
+// abilityTitles maps limit ability fields to row titles.
 var abilityTitles = map[string]string{fieldTools: "Tools", fieldVision: "Images", fieldReasoning: "Reasoning", fieldCaching: "Prompt caching",
 	fieldAnswer: "Answers in reasoning", fieldDeveloper: "Developer instructions"}
 
-// abilityAbout says what each ability a limit sets does when it is on, by field
+// abilityAbout describes each configurable model capability override.
 var abilityAbout = map[string]string{
-	fieldTools:     "Whether the model takes tools in its requests.",
-	fieldVision:    "Whether the model reads images.",
-	fieldReasoning: "Whether the model takes a reasoning effort.",
-	fieldCaching:   "Whether requests mark the prompt for the provider to cache.",
-	fieldAnswer:    "Whether an answer the model gives only in its reasoning is shown as its answer.",
-	fieldDeveloper: "Whether the instructions go to the model as a developer message rather than a system message.",
+	fieldTools:     "Whether the model supports tool calling.",
+	fieldVision:    "Whether the model accepts image inputs.",
+	fieldReasoning: "Whether the model accepts a reasoning effort setting.",
+	fieldCaching:   "Whether requests mark prompts for provider caching.",
+	fieldAnswer:    "Whether replies returned only in reasoning fields become the final answer.",
+	fieldDeveloper: "Whether instructions use the developer role instead of system.",
 }
 
-// abilityOf returns the place a limit keeps an ability's setting, by field
+// abilityOf returns a pointer to the boolean capability field on limit.
 func abilityOf(limit *providerv1.Limit, field string) **bool {
 	switch field {
 	case fieldTools:
@@ -435,7 +425,7 @@ func abilityOf(limit *providerv1.Limit, field string) **bool {
 	return nil
 }
 
-// limitPage opens a limit's page: its context window, each ability it sets, and the row that removes the limit.
+// limitPage opens the detail editor for a provider or model limit.
 func (m *modelList) limitPage(provider, model string) tea.Cmd {
 	t := m.kit.Env.Theme
 	fields := []string{fieldContext, fieldTools, fieldVision, fieldReasoning, fieldCaching, fieldAnswer, fieldDeveloper, fieldRemove}
@@ -467,7 +457,7 @@ func (m *modelList) limitPage(provider, model string) tea.Cmd {
 			case i < 0 || i >= len(fields):
 				return nil
 			case fields[i] == fieldContext:
-				return []string{"Tokens the model reads at once."}
+				return []string{"Context window size in tokens."}
 			case abilityAbout[fields[i]] != "":
 				return []string{abilityAbout[fields[i]]}
 			}
@@ -490,7 +480,7 @@ func (m *modelList) limitPage(provider, model string) tea.Cmd {
 	return m.hub.Push(list)
 }
 
-// windowWords returns in words the context window that a limit sets, or an empty string when the limit leaves the context window unset.
+// windowWords formats a context window token count, or empty if unset.
 func windowWords(n int64) string {
 	if n <= 0 {
 		return ""
@@ -498,7 +488,7 @@ func windowWords(n int64) string {
 	return strs.Count(int(n), "token")
 }
 
-// ability says whether a limit grants an ability, and nothing while it leaves it unset.
+// ability formats an optional capability boolean as Yes, No, or empty.
 func ability(on *bool) string {
 	switch {
 	case on == nil:
@@ -509,7 +499,7 @@ func ability(on *bool) string {
 	return "No"
 }
 
-// changeLimit changes a limit field with the field's control: a typed context window or a picked ability.
+// changeLimit prompts to edit a context window or boolean capability override.
 func (m *modelList) changeLimit(l *cards.List, limit *providerv1.Limit, field string) tea.Cmd {
 	next := &providerv1.Limit{Provider: limit.GetProvider(), Model: limit.GetModel(), ContextWindow: limit.GetContextWindow(), Tools: limit.Tools,
 		Vision: limit.Vision, Reasoning: limit.Reasoning, PromptCaching: limit.PromptCaching, AnswerInReasoning: limit.AnswerInReasoning,
@@ -525,7 +515,7 @@ func (m *modelList) changeLimit(l *cards.List, limit *providerv1.Limit, field st
 				}
 				return ""
 			}}
-		// An empty answer clears the context window
+		// Empty input clears the custom context window.
 		return m.kit.AskAny(m.hub, "Context", input, "Save", func(text string) tea.Cmd {
 			next.ContextWindow, _ = strconv.ParseInt(strings.ReplaceAll(text, ",", ""), 10, 64)
 			return m.keep(next)
@@ -542,7 +532,7 @@ func (m *modelList) changeLimit(l *cards.List, limit *providerv1.Limit, field st
 	}
 	choices := []tui.Choice{{ID: "yes", Title: "Yes"}, {ID: "no", Title: "No"}}
 	title := abilityTitles[field]
-	// The empty key gives the choice back to what icebath finds
+	// Clearing the selection reverts the capability to auto-detection.
 	ask := tui.Ask{Empty: func() tea.Cmd {
 		*target = nil
 		return m.keep(next)
@@ -554,26 +544,26 @@ func (m *modelList) changeLimit(l *cards.List, limit *providerv1.Limit, field st
 	})
 }
 
-// Keeps a limit, checked by the server on the way in, and says what it is now
+// keep saves updated model limits via the provider service.
 func (m *modelList) keep(limit *providerv1.Limit) tea.Cmd {
 	m.hub.Busy("Saving...")
 	return tui.Call(m.hub, func() (*providerv1.SetLimitResponse, error) {
 		return m.service.SetLimit(m.kit.Env.Ctx, &providerv1.SetLimitRequest{Profile: m.profile, Limit: limit})
 	}, func(set *providerv1.SetLimitResponse) tea.Cmd {
 		name := limitName(m.limit(limit.GetProvider(), limit.GetModel()))
-		done := "Cleared the limits for " + name + "."
+		done := "Cleared limits for " + name + "."
 		if parts := limitParts(set.GetLimit()); len(parts) > 0 {
-			done = "The limits for " + name + " are now " + strings.Join(parts, ", ") + "."
+			done = "Limits for " + name + " set to " + strings.Join(parts, ", ") + "."
 		}
 		return tea.Batch(m.hub.Done(done), m.load())
 	})
 }
 
-// advanced opens the Model list's Advanced page: the model list settings that are rarely changed.
+// advanced opens the Advanced page for rarely changed model list settings.
 func (m *modelList) advanced() tea.Cmd {
 	t := m.kit.Env.Theme
 	var rows []*configv1.Setting
-	// Rows returns the last built cells again while the inputs recorded in made stay the same
+	// Cached cells and inputs to avoid redundant rebuilds while unchanged.
 	var cells [][]string
 	var made listKey
 	madeOK := false

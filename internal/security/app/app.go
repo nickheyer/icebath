@@ -52,7 +52,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 				Default: []string{"F"}},
 			{ID: "security.dismiss", Context: context, Label: "dismiss", Doc: "Dismiss or restore the selected finding",
 				Default: []string{"x"}},
-			{ID: "security.passed", Context: context, Label: "show passed", Doc: "Show or hide checks that found nothing unsafe",
+			{ID: "security.passed", Context: context, Label: "show passed", Doc: "Show or hide passing checks",
 				Default: []string{"tab"}},
 		},
 		Open: func(kit *tui.Kit, argument string) tea.Cmd {
@@ -76,14 +76,13 @@ type screen struct {
 	profile string
 	hub     *cards.Hub
 	list    *cards.List
-	// The report as last read, and its rows in the order the page lists them
+	// Latest loaded report and its flattened display rows.
 	report  *securityv1.Report
 	rows    []row
 	showAll bool
 	loaded  bool
 	err     error
-	// gen counts the reports shown. cells has the row cells from the last build, made is the gen value for that build, and look is the
-	// theme that the build used
+	// gen, made, look, and cells cache formatted table cells per report generation and theme.
 	gen   int
 	made  int
 	look  theme.ID
@@ -100,7 +99,7 @@ func (s *screen) open(audit bool) tea.Cmd {
 		Shared:  []string{cards.HubContext},
 		Primary: "hub.use",
 		Columns: []render.Column{{}, {Flex: 1}},
-		// When the report was made and what it found sit in the frame's trailer, so no row moves when a report arrives
+		// Render report timestamp and summary counts in the frame status bar so rows stay stationary.
 		Status: s.status,
 		Rows:   s.table,
 		Group: func(i int) string {
@@ -225,12 +224,12 @@ func (s *screen) status() string {
 			}
 		}
 		if failed > 0 {
-			return at + " · Nothing unsafe found · " + strs.Count(failed, "check") + " could not run"
+			return at + " · No issues found · " + strs.Count(failed, "check") + " failed"
 		}
 		if passed > 0 {
-			return at + " · Nothing unsafe found · " + strs.Count(passed, "check") + " passed"
+			return at + " · No issues found · " + strs.Count(passed, "check") + " passed"
 		}
-		return at + " · Nothing unsafe found"
+		return at + " · No issues found"
 	}
 	return at + " · " + strings.Join(tally, ", ")
 }
@@ -254,7 +253,7 @@ func (s *screen) table() [][]string {
 		case r.check.GetSkipped() != "":
 			cells[i] = []string{render.Dim(r.check.GetTitle(), t), render.Dim(r.check.GetSkipped(), t)}
 		default:
-			cells[i] = []string{r.check.GetTitle(), render.Good(cmp.Or(strings.TrimSuffix(r.check.GetLooked(), "."), "Nothing unsafe found"), t)}
+			cells[i] = []string{r.check.GetTitle(), render.Good(cmp.Or(strings.TrimSuffix(r.check.GetLooked(), "."), "No issues found"), t)}
 		}
 	}
 	s.cells, s.made, s.look = cells, s.gen, t.ID()
@@ -283,13 +282,12 @@ func group(r row) string {
 	case r.check.GetFailure() != "":
 		return "Could not check"
 	case r.check.GetSkipped() != "":
-		return "Left out"
+		return "Skipped"
 	}
-	return "Nothing found"
+	return "Passed"
 }
 
-// detail returns the lines under the list about a row: why the finding is unsafe, what to do, and whether it is dismissed. A check row
-// says what it looked at, or why it could not check.
+// detail returns lines describing the selected finding or check.
 func (s *screen) detail(r row) []string {
 	t := s.kit.Env.Theme
 	if r.finding == nil {
@@ -314,7 +312,7 @@ func (s *screen) detail(r row) []string {
 		fix = []string{text}
 	}
 	if f.GetDismissed() {
-		dismissed = []string{render.Dim("Dismissed. It doesn't count.", t)}
+		dismissed = []string{render.Dim("Dismissed (excluded from counts).", t)}
 	}
 	return render.Blocks(about, fix, dismissed)
 }
@@ -334,7 +332,7 @@ func facts(r row) []render.Fact {
 		{Label: "Fix does", Value: repairs}, {Label: "ID", Value: f.GetId()}}
 }
 
-// repairable counts the open findings that icebath can fix automatically
+// repairable counts open findings with automatic fixes.
 func (s *screen) repairable() int {
 	n := 0
 	for _, finding := range s.report.GetFindings() {
@@ -345,7 +343,7 @@ func (s *screen) repairable() int {
 	return n
 }
 
-// show shows the report: the findings in report order, then checks that could not run, plus skipped and passing checks when showAll is on
+// show updates the list rows from report.
 func (s *screen) show(report *securityv1.Report) {
 	if report == nil {
 		return
@@ -396,15 +394,15 @@ func (s *screen) audit() tea.Cmd {
 		if standing == 0 {
 			if failed > 0 {
 				s.hub.Quiet()
-				return s.kit.WM.Toast("Audited: nothing unsafe found, but "+strs.Count(failed, "check")+" could not run.", wm.Warn, wm.DefaultToastTTL)
+				return s.kit.WM.Toast("Audited: no issues found, but "+strs.Count(failed, "check")+" could not run.", wm.Warn, wm.DefaultToastTTL)
 			}
-			return s.hub.Done("Audited, and nothing unsafe was found.")
+			return s.hub.Done("Audited: no issues found.")
 		}
-		return s.hub.Done("Audited, and " + strs.Agreeing(standing, "finding", "is open", "are open") + ".")
+		return s.hub.Done("Audited: " + strs.Agreeing(standing, "finding", "is open", "are open") + ".")
 	})
 }
 
-// fix asks before icebath fixes the finding in row i, and the question explains what the repair does
+// fix prompts for confirmation before applying the automatic fix for row i.
 func (s *screen) fix(l *cards.List, i int) tea.Cmd {
 	if i < 0 || i >= len(s.rows) || s.rows[i].finding == nil {
 		return nil
@@ -418,7 +416,7 @@ func (s *screen) fix(l *cards.List, i int) tea.Cmd {
 	return nil
 }
 
-// repair asks icebath to fix the findings with the given IDs, or every fixable finding when ids is empty, then shows the updated audit
+// repair applies automatic fixes for ids (or all fixable findings if empty) and refreshes the report.
 func (s *screen) repair(ids []string) tea.Cmd {
 	s.hub.Busy("Fixing...")
 	return tui.Call(s.hub, func() (*securityv1.RepairResponse, error) {
@@ -443,7 +441,7 @@ func (s *screen) repair(ids []string) tea.Cmd {
 	})
 }
 
-// dismiss dismisses the finding, or restores it to the totals when it was dismissed
+// dismiss toggles the dismissed state of finding.
 func (s *screen) dismiss(finding *securityv1.Finding) tea.Cmd {
 	restore := finding.GetDismissed()
 	return tui.Call(s.hub, func() (*securityv1.DismissResponse, error) {
@@ -453,6 +451,6 @@ func (s *screen) dismiss(finding *securityv1.Finding) tea.Cmd {
 		if restore {
 			return s.hub.Done("Finding restored.")
 		}
-		return s.hub.Done("Dismissed the finding, which no longer counts in the totals.")
+		return s.hub.Done("Dismissed finding (excluded from totals).")
 	})
 }

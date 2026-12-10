@@ -6,9 +6,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
-// servicePages lists the Browser pages that a Settings search finds: a page for each service that opens pages. Listing the services asks
-// every browser with its own pages for its state, which takes time, so servicePages returns the pages from the last reading and reads them
-// again in the background.
+// servicePages returns cached search pages for browser services and refreshes them in the background.
 func servicePages(kit *tui.Kit, service browserv1connect.BrowserServiceClient, name string) []tui.Page {
 	return tui.Remembered(Screen+":"+name, func() []tui.Page {
 		response, err := service.Services(kit.Env.Ctx, &browserv1.ServicesRequest{Profile: name})

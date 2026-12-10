@@ -34,7 +34,7 @@ func Register(cfg *config.Config) {
 			{Key: ReloadConfirm, Title: "Confirm", About: "Confirm before reconnecting servers.",
 				Help: "Applies to Reconnect and /reload-mcp. Use /reload-mcp now to skip confirmation.", Default: true},
 			{Key: AutoReload, Title: "Follow settings", About: "Reconnect MCP servers when their settings change.",
-				Help: "When off, changes wait for Reconnect or /reload-mcp, which keeps the model's prompt cache.", Default: true},
+				Help: "When off, changes wait for Reconnect or /reload-mcp, which preserves the model's prompt cache.", Default: true},
 			{Key: ToolTimeout, Title: "Timeout", About: "Default MCP tool timeout.",
 				Help: "Server-specific timeouts override this value.", Default: 5 * time.Minute, Min: config.Bound(time.Second),
 				Advanced: true},
@@ -50,8 +50,7 @@ func Register(cfg *config.Config) {
 	}})
 }
 
-// OAuth, Sampling, Elicitation, Identity and Filter are the keys for the server field groups. Each group is a table inside the server
-// entry and has a separate page inside the server Advanced page
+// Field group keys inside a server entry, each mapped to a subpage under Advanced.
 const (
 	OAuth       = "oauth"
 	Sampling    = "sampling"
@@ -60,8 +59,7 @@ const (
 	Filter      = "tools"
 )
 
-// Server entry field keys that other code reads and writes by name: the on switch, the sign-in and the agent tool lists, which the
-// server page changes in separate views, and the address, command, arguments, variables and headers that set how the server connects
+// Server entry field keys accessed across packages.
 const (
 	Enabled = "enabled"
 	Auth    = "auth"
@@ -74,13 +72,10 @@ const (
 	Headers = "headers"
 )
 
-// Context lists the ${NAME} variables in server settings that come from the session that uses the server, never from a saved value: the
-// home folder, the session folder and the base name for that folder, the path separator under two names, and the download folder for a
-// catalog server
+// Context lists ${NAME} session variables injected at runtime rather than stored in Values.
 var Context = []string{"userHome", "workspaceFolder", "workspaceFolderBasename", "pathSeparator", "/", "INSTALL_DIR"}
 
-// supply reports which ${NAME} values server settings can use beyond the profile variables: the session values in Context and the
-// values saved under Values. A profile variable wins over a saved value with the same name
+// supply reports whether ${NAME} is satisfied by Context variables or saved profile values.
 var supply = &config.Supply{
 	Has: func(values *config.Config, name string) bool {
 		if slices.Contains(Context, name) {
@@ -93,7 +88,7 @@ var supply = &config.Supply{
 	Where: "Values in /mcp",
 }
 
-// way is the connection type for a server field: either type, a command on this computer, or an address
+// way indicates whether a field applies to local stdio servers, remote HTTP servers, or both.
 type way int
 
 const (
@@ -102,43 +97,35 @@ const (
 	reached
 )
 
-// of reports whether a field with this way belongs to a server reached at an address when remote is true, or to a server that runs on
-// this computer when remote is false
+// Reports whether this field applies to the selected server connection mode.
 func (w way) of(remote bool) bool {
 	return w == either || w == reached && remote || w == local && !remote
 }
 
-// field is one field in a server entry, with the connection way for the field. A field outside a group is keyed inside the entry. A
-// field in a group is keyed inside that group, and group is the group key
+// field pairs a config setting with its connection mode and optional subgroup key.
 type field struct {
 	way     way
 	group   string
 	setting config.Setting
 }
 
-// group is a server field group with a separate page inside the server Advanced page: the table key, the title, the description, the
-// connection way for the group and the group fields
+// group defines a field subgroup rendered as a subpage under Advanced.
 type group struct {
 	key, title, about string
 	way               way
 	fields            []config.Setting
 }
 
-// Part is a server field group with a separate page inside the server Advanced page: the table key, the title and the description.
-// Fields returns the group fields, keyed under the given prefix
+// Part describes a server field subgroup and builds its prefixed settings.
 type Part struct {
 	Key, Title, About string
 	Fields            func(prefix string) []config.Setting
 }
 
-// declared returns every server entry field from declare, built only once. Each server section that icebath builds starts from these
-// fields, and the builders copy the fields and never change them
+// declared caches the canonical list of server entry fields.
 var declared = sync.OnceValue(declare)
 
-// declare returns every field in a server entry, in the order the server page shows them: the fields for the connection way, then the
-// fields for every server, then the redirect and TLS fields for a server at an address, and then the field groups. It is the single
-// declaration for server settings, which the servers table, each server page and each group page all read. Every credential field is
-// secret: the variable values, the header values, the OAuth client secret and the client key passphrase
+// declare defines all server entry fields and subgroups in display order.
 func declare() []field {
 	var out []field
 	add := func(w way, name string, settings ...config.Setting) {
@@ -208,7 +195,7 @@ func declare() []field {
 			Default:  map[string]any{},
 			Advanced: true, Entry: &config.Entry{Noun: "tool cost", Fields: []config.Setting{
 				{Key: "credits", Title: "Cost", About: "Cost per call.", Default: 0.0, Need: true},
-				{Key: "note", Title: "Note", About: "A few words about the cost.", Default: ""},
+				{Key: "note", Title: "Note", About: "Short note about the cost.", Default: ""},
 			}}},
 		config.Setting{Key: "spend_limit", Title: "Budget", About: "Maximum cost for this server per session.", Default: 0.0,
 			Empty: true, Advanced: true},
@@ -238,7 +225,7 @@ func declare() []field {
 	return out
 }
 
-// groups returns the server field groups in Advanced page order. The sign-in group applies only to a server reached at an address
+// groups returns the server field subgroups in Advanced page order.
 func groups() []group {
 	return []group{
 		{Filter, "Resources and prompts", "Access to server resources and prompts", either, []config.Setting{
@@ -262,8 +249,8 @@ func groups() []group {
 				Min: config.Bound(time.Second)},
 			{Key: "max_tokens_cap", Title: "Length", About: "Maximum response length in tokens.", Default: 4096, Counts: "tokens",
 				Least: config.Num(1)},
-			{Key: "max_tool_rounds", Title: "Rounds", About: "Tool call answers in a row before the model must answer in text.",
-				Help:    "A text answer starts the count again, and 0 allows no tool calls. A server that asks for more tool calls in a row gets an error.",
+			{Key: "max_tool_rounds", Title: "Rounds", About: "Maximum consecutive tool calls before requiring a text reply.",
+				Help:    "Resets on any text reply; 0 disables tool calls. Exceeding this limit returns an error to the server.",
 				Default: 5, Counts: "rounds", Least: config.Num(0)},
 			{Key: "expose_client_tools", Title: "Tools", About: "Let model requests from the server offer the model tools.",
 				Help: "The server runs each tool the model calls and sends the results back, within the Rounds limit.", Default: false},
@@ -280,7 +267,7 @@ func groups() []group {
 			{Key: "timeout", Title: "Timeout", About: "How long the server waits for your answer.", Default: 5 * time.Minute,
 				Min: config.Bound(time.Second)},
 		}},
-		{Identity, "Identity", "A header that tells the server who is calling", either, []config.Setting{
+		{Identity, "Identity", "Header identifying the caller to the server", either, []config.Setting{
 			{Key: "name", Title: "Name", Default: ""},
 			{Key: "value_from", Title: "Source", About: "Source of the header value.", Default: "static", Options: config.Options(
 				config.Option{Value: "static", Title: "Value", About: "The text given below"},
@@ -320,14 +307,13 @@ func groups() []group {
 			{Key: "client_metadata_url", Title: "Metadata", About: "Client metadata document URL.",
 				Default: mcp.CIMDURL},
 			{Key: "cimd", Title: "Use metadata", About: "Register using the client metadata document.", Default: true},
-			{Key: "timeout", Title: "Timeout", About: "How long icebath waits for you to approve.", Default: 5 * time.Minute,
+			{Key: "timeout", Title: "Timeout", About: "Approval prompt timeout.", Default: 5 * time.Minute,
 				Min: config.Bound(time.Second)},
 		}},
 	}
 }
 
-// ServerField returns the declared server field for a key in the ServerFields form, such as sampling.timeout. When an entry has no value
-// for the field, a reader uses the field Default and the field bounds. For an unknown key, it returns a setting with only the key set
+// ServerField returns the field definition for key (e.g. "sampling.timeout"), or a bare setting if unknown.
 func ServerField(key string) config.Setting {
 	for _, f := range declared() {
 		if f.setting.Key == key && f.group == "" || f.group != "" && f.group+"."+f.setting.Key == key {
@@ -337,8 +323,7 @@ func ServerField(key string) config.Setting {
 	return config.Setting{Key: key}
 }
 
-// ServerFields returns every server entry field in the servers table declaration, for both connection ways. Each field is keyed inside
-// the entry, and a group field is keyed under the group key, such as oauth.client_secret
+// ServerFields returns all server entry fields across both connection modes with subgroup prefixes applied.
 func ServerFields() []config.Setting {
 	fields := declared()
 	out := make([]config.Setting, len(fields))
@@ -351,10 +336,7 @@ func ServerFields() []config.Setting {
 	return out
 }
 
-// Fields returns the settings for one server. Each setting is a field in the server entry under Servers, keyed under the prefix, and the
-// server page shows each setting as an option row with the control for the setting type. The list has the fields for the connection way
-// that remote selects, then the fields for every server, then the redirect and TLS fields for a server at an address, and leaves out the
-// field groups. The server page changes the on switch, the sign-in and the agent tools in separate views
+// Fields returns top-level server settings for the selected connection mode, prefixed by prefix.
 func Fields(prefix string, remote bool) []config.Setting {
 	var out []config.Setting
 	for _, f := range declared() {
@@ -367,8 +349,7 @@ func Fields(prefix string, remote bool) []config.Setting {
 	return out
 }
 
-// Parts returns the server field groups for the connection way that remote selects, so the sign-in group appears only for a server
-// reached at an address. Each part reads its fields from the server field declaration
+// Parts returns the field subgroups applicable to the selected connection mode.
 func Parts(remote bool) []Part {
 	fields := declared()
 	var parts []Part
@@ -392,8 +373,7 @@ func Parts(remote bool) []Part {
 	return parts
 }
 
-// Only returns the keys for the server entry fields and field groups that belong only to one connection way: to an address when remote is
-// true, otherwise to a command on this computer. The server page removes these keys when a server switches away from that connection way
+// Only returns field and subgroup keys exclusive to the selected connection mode.
 func Only(remote bool) []string {
 	var out []string
 	for _, f := range declared() {

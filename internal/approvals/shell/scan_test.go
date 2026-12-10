@@ -7,12 +7,12 @@ import (
 	"testing"
 )
 
-// A $( nest depth levels deep around x
+// substNest builds a nested $(...) expression of the given depth.
 func substNest(depth int) string {
 	return strings.Repeat("$(", depth) + "x" + strings.Repeat(")", depth)
 }
 
-// Scans the whole text under l's Run, its answer
+// scanWhole scans all steps of text inside l.Run.
 func scanWhole(l Lexer, text string) error {
 	return l.Run(func() {
 		for range l.Scan(text, 0, -1, Options{}) {
@@ -20,31 +20,31 @@ func scanWhole(l Lexer, text string) error {
 	})
 }
 
-// A detection call may take MaxScanUnits steps plus UnitsPerChar for each character of its command, and once spent it stays spent
+// Verify scan budgets enforce MaxScanUnits plus UnitsPerChar per rune and remain exhausted once spent.
 func TestBudgetBoundsTheScan(t *testing.T) {
 	if err := scanWhole(New(""), strings.Repeat("a", MaxScanUnits)); err != nil {
-		t.Fatalf("a scan of %d characters under New(\"\") answers %v", MaxScanUnits, err)
+		t.Fatalf("scan of %d chars under New(\"\") returned %v", MaxScanUnits, err)
 	}
 	l := New("")
 	if err := scanWhole(l, strings.Repeat("a", MaxScanUnits+1)); !errors.Is(err, ErrSpent) {
-		t.Fatalf("a scan of %d characters under New(\"\") answers %v, want ErrSpent", MaxScanUnits+1, err)
+		t.Fatalf("scan of %d chars under New(\"\") returned %v, want ErrSpent", MaxScanUnits+1, err)
 	}
 	if err := scanWhole(l, "a"); !errors.Is(err, ErrSpent) {
-		t.Fatalf("a spent budget scans again with %v, want ErrSpent", err)
+		t.Fatalf("spent budget returned %v, want ErrSpent", err)
 	}
 	command := strings.Repeat("é", 3)
 	if err := scanWhole(New(command), strings.Repeat("a", MaxScanUnits+3*UnitsPerChar)); err != nil {
-		t.Fatalf("three characters of command add %d units, a scan of them answers %v", 3*UnitsPerChar, err)
+		t.Fatalf("scan within %d extra units returned %v", 3*UnitsPerChar, err)
 	}
 	if err := scanWhole(New(command), strings.Repeat("a", MaxScanUnits+3*UnitsPerChar+1)); !errors.Is(err, ErrSpent) {
-		t.Fatalf("one step past the units of a three-character command answers %v, want ErrSpent", err)
+		t.Fatalf("scan 1 step past 3-rune budget returned %v, want ErrSpent", err)
 	}
 	if err := scanWhole(Lexer{}, strings.Repeat("a", MaxScanUnits+1)); err != nil {
-		t.Fatalf("the zero Lexer answers %v, want no bound", err)
+		t.Fatalf("zero Lexer returned %v, want unbounded", err)
 	}
 }
 
-// Every step of a scan costs one unit, inside quotes and escapes too
+// Verify each scan step charges one unit, including inside quotes and escapes.
 func TestScanStepsCostOneUnitEach(t *testing.T) {
 	l := New("")
 	left := l.b.left
@@ -53,22 +53,21 @@ func TestScanStepsCostOneUnitEach(t *testing.T) {
 		steps++
 	}
 	if steps != 6 || left-l.b.left != 6 {
-		t.Fatalf("six steps cost %d units over %d steps", left-l.b.left, steps)
+		t.Fatalf("6 steps cost %d units (%d steps)", left-l.b.left, steps)
 	}
 }
 
-// A substitution end is found once per detection call: the fresh search costs its steps and one more, a repeat one unit, an equal text
-// built apart included
+// Verify substitution end offsets are memoized by content and identity across repeated lookups.
 func TestSubstitutionEndsAreRemembered(t *testing.T) {
 	l := New("")
 	text := "$(ab)"
 	left := l.b.left
 	if end := l.parenEnd(text, 0); end != 5 || left-l.b.left != 4 {
-		t.Fatalf("$(ab) ends at %d for %d units, want 5 for 4", end, left-l.b.left)
+		t.Fatalf("$(ab) ended at %d (%d units), want 5 (4)", end, left-l.b.left)
 	}
 	left = l.b.left
 	if end := l.parenEnd(strings.Clone(text), 0); end != 5 || left-l.b.left != 1 {
-		t.Fatalf("a repeat of $(ab) ends at %d for %d units, want 5 for 1", end, left-l.b.left)
+		t.Fatalf("repeat $(ab) ended at %d (%d units), want 5 (1)", end, left-l.b.left)
 	}
 	for text, want := range map[string][2]int{
 		"`a\\`b`": {6, 7},
@@ -78,39 +77,39 @@ func TestSubstitutionEndsAreRemembered(t *testing.T) {
 	} {
 		left = l.b.left
 		if end := l.backtickEnd(text, 0); end != want[0] || left-l.b.left != want[1] {
-			t.Errorf("the backtick of %q ends at %d for %d units, want %v", text, end, left-l.b.left, want)
+			t.Errorf("backtickEnd(%q) = %d (%d units), want %v", text, end, left-l.b.left, want)
 		}
 		left = l.b.left
 		if end := l.backtickEnd(text, 0); end != want[0] || left-l.b.left != 1 {
-			t.Errorf("a repeat of %q ends at %d for %d units, want %d for 1", text, end, left-l.b.left, want[0])
+			t.Errorf("repeat backtickEnd(%q) = %d (%d units), want %d (1)", text, end, left-l.b.left, want[0])
 		}
 	}
 	var zero Lexer
 	if end := zero.parenEnd("$(a $(b) c) d", 0); end != 11 {
-		t.Fatalf("the zero Lexer ends the nest at %d, want 11", end)
+		t.Fatalf("zero Lexer parenEnd = %d, want 11", end)
 	}
 	if end := zero.backtickEnd("`a`", 0); end != 3 {
-		t.Fatalf("the zero Lexer ends the backtick at %d, want 3", end)
+		t.Fatalf("zero Lexer backtickEnd = %d, want 3", end)
 	}
 }
 
-// Deobfuscate's answer is remembered: a repeat costs one unit
+// Verify Deobfuscate memoizes results so repeats cost 1 unit.
 func TestDeobfuscateIsRemembered(t *testing.T) {
 	l := New("")
 	left := l.b.left
 	if plain := l.Deobfuscate("'r'm"); plain != "rm" || left-l.b.left != 7 {
-		t.Fatalf("'r'm reads %q for %d units, want rm for 7", plain, left-l.b.left)
+		t.Fatalf("Deobfuscate(\"'r'm\") = %q (%d units), want \"rm\" (7)", plain, left-l.b.left)
 	}
 	left = l.b.left
 	if plain := l.Deobfuscate("'r'm"); plain != "rm" || left-l.b.left != 1 {
-		t.Fatalf("a repeat of 'r'm reads %q for %d units, want rm for 1", plain, left-l.b.left)
+		t.Fatalf("repeat Deobfuscate(\"'r'm\") = %q (%d units), want \"rm\" (1)", plain, left-l.b.left)
 	}
 	if plain := (Lexer{}).Deobfuscate("'r'm"); plain != "rm" {
-		t.Fatalf("the zero Lexer reads 'r'm as %q", plain)
+		t.Fatalf("zero Lexer Deobfuscate(\"'r'm\") = %q", plain)
 	}
 }
 
-// Run tells running out of steps from nesting too deep, answers an inner Run first, and lets every other panic go on
+// Verify Run distinguishes ErrSpent from ErrDeep, handles nested Run calls, and re-panics unrelated panics.
 func TestRunTellsTheBoundsApart(t *testing.T) {
 	l := New("")
 	if err := l.Run(func() {
@@ -118,7 +117,7 @@ func TestRunTellsTheBoundsApart(t *testing.T) {
 			l.Enter()
 		}
 	}); err != nil {
-		t.Fatalf("%d levels answer %v", MaxNesting, err)
+		t.Fatalf("%d levels returned %v", MaxNesting, err)
 	}
 	l = New("")
 	if err := l.Run(func() {
@@ -126,10 +125,10 @@ func TestRunTellsTheBoundsApart(t *testing.T) {
 			l.Enter()
 		}
 	}); !errors.Is(err, ErrDeep) {
-		t.Fatalf("%d levels answer %v, want ErrDeep", MaxNesting+1, err)
+		t.Fatalf("%d levels returned %v, want ErrDeep", MaxNesting+1, err)
 	}
 	if l.b.depth != 0 {
-		t.Fatalf("Run left the depth at %d after ErrDeep", l.b.depth)
+		t.Fatalf("depth after ErrDeep = %d, want 0", l.b.depth)
 	}
 	if err := l.Run(func() {
 		for range 3 * MaxNesting {
@@ -137,14 +136,14 @@ func TestRunTellsTheBoundsApart(t *testing.T) {
 			l.Leave()
 		}
 	}); err != nil {
-		t.Fatalf("balanced levels answer %v", err)
+		t.Fatalf("balanced levels returned %v", err)
 	}
 	var inner error
 	l = New("")
 	if outer := l.Run(func() {
 		inner = l.Run(func() { l.spend(MaxScanUnits + 1) })
 	}); outer != nil || !errors.Is(inner, ErrSpent) {
-		t.Fatalf("an inner Run answers %v and the outer %v, want ErrSpent and nil", inner, outer)
+		t.Fatalf("nested Run returned inner=%v outer=%v, want ErrSpent, nil", inner, outer)
 	}
 	var zero Lexer
 	if err := zero.Run(func() {
@@ -152,19 +151,19 @@ func TestRunTellsTheBoundsApart(t *testing.T) {
 			zero.Enter()
 		}
 	}); err != nil {
-		t.Fatalf("the zero Lexer nests with %v", err)
+		t.Fatalf("zero Lexer nested Run returned %v", err)
 	}
 	func() {
 		defer func() {
 			if r := recover(); r != "boom" {
-				t.Errorf("Run passed the panic of its fn on as %v, want boom", r)
+				t.Errorf("Run propagated panic %v, want \"boom\"", r)
 			}
 		}()
 		_ = New("").Run(func() { panic("boom") })
 	}()
 }
 
-// Every walker of a substitution nests one level per substitution, so a nest deeper than MaxNesting ends the walk with ErrDeep
+// Verify Starts enforces MaxNesting across nested command substitutions.
 func TestStartsNestUnderTheBound(t *testing.T) {
 	for depth, want := range map[int]error{MaxNesting - 1: nil, MaxNesting: ErrDeep} {
 		text := substNest(depth)
@@ -172,15 +171,15 @@ func TestStartsNestUnderTheBound(t *testing.T) {
 		var starts []int
 		err := l.Run(func() { starts = slices.Collect(l.Starts(text)) })
 		if !errors.Is(err, want) {
-			t.Fatalf("a nest %d deep answers %v, want %v", depth, err, want)
+			t.Fatalf("depth %d returned %v, want %v", depth, err, want)
 		}
 		if want == nil && len(starts) != depth+1 {
-			t.Fatalf("a nest %d deep has %d starts", depth, len(starts))
+			t.Fatalf("depth %d yielded %d starts", depth, len(starts))
 		}
 	}
 }
 
-// The steps a scan takes under each option
+// Verify Scan steps under each Options combination.
 func TestScanSteps(t *testing.T) {
 	for _, c := range []struct {
 		text string
@@ -212,11 +211,11 @@ func TestScanSteps(t *testing.T) {
 		}
 	}
 	if got := slices.Collect((Lexer{}).Scan("ab$(c)d", 1, 3, Options{Unquoted: true})); !slices.Equal(got, []Step{{Char, 1, 2, 0}, {Subst, 2, 6, 0}}) {
-		t.Errorf("a bounded scan steps %v", got)
+		t.Errorf("bounded Scan = %v", got)
 	}
 }
 
-// A # starts a comment at the start of the text or after whitespace or a separator that no backslash escapes
+// Verify CommentAt detects # comments after whitespace or unescaped separators.
 func TestCommentAt(t *testing.T) {
 	for text, want := range map[string]bool{
 		"#x":                 true,
@@ -238,16 +237,15 @@ func TestCommentAt(t *testing.T) {
 		"echo $'\\x41' #  y": true,
 	} {
 		if got := CommentAt(text, strings.LastIndexByte(text, '#')); got != want {
-			t.Errorf("the # of %q starts a comment: %v, want %v", text, got, want)
+			t.Errorf("CommentAt(%q) = %v, want %v", text, got, want)
 		}
 	}
 	if CommentAt("a b", 1) {
-		t.Error("a space starts a comment")
+		t.Error("CommentAt returned true for a space")
 	}
 }
 
-// The real $( nesting under shell quoting: comments, quoted heredoc bodies, quoted parens and escapes are data, and a single-quoted
-// stretch is measured as a script of its own on top of its level
+// Verify SubstitutionDepth treats comments and quoted heredoc bodies as data while counting unquoted heredocs and single-quoted payloads.
 func TestSubstitutionDepth(t *testing.T) {
 	notes := make([]string, 33)
 	for i := range notes {

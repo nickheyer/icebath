@@ -9,18 +9,18 @@ import (
 	auxiliaryconfig "github.com/nickheyer/icebath/v2/internal/auxiliary/config"
 )
 
-// Settings of a task as they apply to a call, each read for use
+// settings holds resolved task configuration values for a call.
 type settings struct {
 	provider, model, effort string
-	// Word of the speed tier the job asks for, empty for normal
+	// Speed tier requested for the task, or empty for normal.
 	speed string
-	// How long a call may go without output, the task's floor applied, and once the reply started
+	// Response and stream-stall timeouts after applying task minimums.
 	timeout, stall time.Duration
 	extra          map[string]any
 	chain          []string
 }
 
-// Settings of the task, those it leaves unset taken from the task it inherits
+// settings resolves the effective settings for task, inheriting unset fields from its parent task.
 func (c *Client) settings(task Task) settings {
 	return c.resolve(task, 0)
 }
@@ -51,7 +51,7 @@ func (c *Client) resolve(task Task, depth int) settings {
 	provider, _ := stored(auxiliaryconfig.Provider)
 	_, pinnedModel := stored(auxiliaryconfig.Model)
 	pinned := pinnedModel || provider != nil && cast.ToString(provider) != "" && cast.ToString(provider) != auxiliaryconfig.Auto
-	// route returns the task's own setting, otherwise the inherited one, otherwise the declared default.
+	// route returns the task's setting, falling back to the inherited value when unpinned, or the declared default.
 	route := func(name, from string) string {
 		if value, ok := stored(name); ok {
 			return strings.TrimSpace(cast.ToString(c.Config.Expanded(value)))
@@ -61,7 +61,7 @@ func (c *Client) resolve(task Task, depth int) settings {
 		}
 		return strings.TrimSpace(c.Config.GetString(task.Key(name)))
 	}
-	// The other settings follow the base task's by their declarations, so the getters give them in force
+	// Remaining fields follow the parent task automatically via config declaration Follows links.
 	s := settings{
 		provider: route(auxiliaryconfig.Provider, inherited.provider),
 		model:    route(auxiliaryconfig.Model, inherited.model),
@@ -72,25 +72,24 @@ func (c *Client) resolve(task Task, depth int) settings {
 		extra:    cast.ToStringMap(c.Config.Get(task.Key(auxiliaryconfig.ExtraBody))),
 		chain:    c.Config.GetStringSlice(task.Key(auxiliaryconfig.FallbackChain)),
 	}
-	// An undeclared task has no settings, so it gets the default limits
+	// Apply default limits for unregistered tasks without declared config settings.
 	if _, _, declared := c.Config.Setting(task.Key(auxiliaryconfig.Timeout)); !declared {
 		s.timeout, s.stall = task.limit(), unsetStall
 	}
 	s.timeout = max(s.timeout, task.Least)
-	// A time limit that follows the base task's setting keeps the base's floor too
+	// Inheriting tasks also inherit their parent task's timeout floor when Timeout is unset.
 	if _, own := stored(auxiliaryconfig.Timeout); inherits && !own {
 		s.timeout = max(s.timeout, inherited.timeout)
 	}
 	return s
 }
 
-// Timeout returns how long a call of the task may go without output when the caller names no time of its own: the task's setting, never
-// below the floor the task declares
+// Timeout returns the effective response timeout for task, enforcing the task's minimum floor.
 func (c *Client) Timeout(task string) time.Duration {
 	return c.settings(c.task(task)).timeout
 }
 
-// Whether the task names its own route rather than leaving the choice to icebath
+// explicit reports whether the task specifies a provider or model instead of automatic selection.
 func (s settings) explicit() bool {
 	return s.provider != "" && s.provider != auxiliaryconfig.Auto || s.model != ""
 }

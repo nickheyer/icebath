@@ -18,13 +18,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
-// Wake channels of the refresh loops of event subscriptions running, by profile and server
+// wakers tracks active subscription refresh loop wake channels keyed by (profile, server).
 type wakers struct {
 	mu   sync.Mutex
 	held map[[2]string]map[chan struct{}]bool
 }
 
-// Wakes the refresh loops of the server of the profile, so a new or resumed subscription is kept up at once
+// wake signals any active refresh loops for the given profile and server.
 func (m *Manager) wake(profile, server string) {
 	m.wakers.mu.Lock()
 	defer m.wakers.mu.Unlock()
@@ -36,19 +36,17 @@ func (m *Manager) wake(profile, server string) {
 	}
 }
 
-// Logs a failure of the event subscriptions of a server
+// warnEvents logs a server event subscription warning.
 func (p *pool) warnEvents(server, what string, err error) {
 	p.m.logEvents(server, what, err)
 }
 
-// logEvents logs a failure of the event subscriptions of a server. A failure may carry what the server said, so it shows through
-// mcp.Redact
+// logEvents logs an event subscription error with credentials redacted.
 func (m *Manager) logEvents(server, what string, err error) {
 	log.Warn().Str("server", server).Str("error", mcp.Redact(err.Error())).Msg("MCP events: " + what)
 }
 
-// Starts keeping up the event subscriptions of a server whose settings opt in for as long as its session lives: every one subscribed again
-// at once, then each as its grant comes due, a failure tried again later. What stops it, which waits for it to end
+// refreshing starts the background subscription renewal loop for an opt-in server session and returns a stop function.
 func (p *pool) refreshing(ctx context.Context, srv *server, session *mcp.Session) func() {
 	if srv.probe || p.loan != nil || !srv.currentSpec().Events {
 		return func() {}
@@ -102,7 +100,7 @@ func (p *pool) refreshing(ctx context.Context, srv *server, session *mcp.Session
 	}
 }
 
-// One pass over the subscriptions of the server: those due, every one when forced, subscribed again. When the next comes due
+// refresh renews due (or all, when forced) subscriptions for srv and returns the next renewal deadline.
 func (p *pool) refresh(ctx context.Context, srv *server, session *mcp.Session, force bool) time.Time {
 	router, err := p.m.router()
 	if err != nil {
@@ -132,8 +130,7 @@ func earlier(a, b time.Time) time.Time {
 	return a
 }
 
-// Subscribes the route again under the server's lock, reading it again: a route a user removed released at the server and forgotten, one
-// turned off left to lapse. A refusal for good ends it and tells its places, another failure is tried again later. When it comes due next
+// renew refreshes a single subscription under the server lock, releasing deleted routes and removing terminal refusals.
 func (p *pool) renew(ctx context.Context, srv *server, session *mcp.Session, router runner.Router, route string) time.Time {
 	if err := srv.lock(ctx); err != nil {
 		return time.Now().Add(events.MinWait)
@@ -148,7 +145,7 @@ func (p *pool) renew(ctx context.Context, srv *server, session *mcp.Session, rou
 	case kept == nil:
 		p.releaseAt(ctx, srv, session, sub, sub.URL)
 		if err := p.m.forget(ctx, p.cfg, route); err != nil {
-			p.warnEvents(srv.name, "forgetting the subscription "+route+" whose webhook was removed failed", err)
+			p.warnEvents(srv.name, "failed to remove subscription "+route+" after webhook removal", err)
 		}
 		return events.Never
 	case kept.Disabled:
@@ -164,11 +161,11 @@ func (p *pool) renew(ctx context.Context, srv *server, session *mcp.Session, rou
 	result, err := session.EventCall(callCtx, mcp.MethodEventsSubscribe, events.Params(sub, address, kept.Secret))
 	if err != nil {
 		if failed, ok := errors.AsType[*mcp.RPCError](err); ok && events.Terminal(failed.Code) {
-			p.warnEvents(srv.name, "event subscription "+route+" refused by the server, so it is removed", err)
-			p.m.tell(p.cfg, sub, fmt.Sprintf("MCP server '%s' refused the subscription to '%s' (%s), so it ended. Subscribe again to keep "+
+			p.warnEvents(srv.name, "subscription "+route+" rejected by server, removing", err)
+			p.m.tell(p.cfg, sub, fmt.Sprintf("MCP server '%s' rejected the subscription to '%s' (%s), so it ended. Subscribe again to keep "+
 				"receiving these events.", sub.Server, sub.Event, mcp.Redact(strs.Line(failed.Message))))
 			if err := p.m.forget(ctx, p.cfg, route); err != nil {
-				p.warnEvents(srv.name, "removing the refused subscription "+route+" failed", err)
+				p.warnEvents(srv.name, "failed to remove rejected subscription "+route, err)
 			}
 			return events.Never
 		}
@@ -195,8 +192,7 @@ func (p *pool) renew(ctx context.Context, srv *server, session *mcp.Session, rou
 	return due
 }
 
-// failedRefresh notes a refresh of the route that failed, backs off its next try and returns when that try comes. The failure may carry
-// what the server said, so /mcp-events, the status rows and the doctor get it through mcp.Redact
+// failedRefresh records a redacted single-line failure for the subscription, applies backoff, and returns the next retry time.
 func (p *pool) failedRefresh(ctx context.Context, server, route string, err error, now time.Time) time.Time {
 	retry := now.Add(events.MinWait)
 	tries := 0
@@ -208,13 +204,13 @@ func (p *pool) failedRefresh(ctx context.Context, server, route string, err erro
 		}
 		return nil
 	}); cerr != nil {
-		p.warnEvents(server, "saving the failed refresh for "+route+" failed", cerr)
+		p.warnEvents(server, "failed to save refresh error for "+route, cerr)
 	}
 	p.warnEvents(server, fmt.Sprintf("refreshing event subscription %s failed (attempt %d, next in %s)", route, tries, strs.Span(wait)), err)
 	return retry
 }
 
-// Asks the server to end a subscription delivered to the address, as its route went while it was kept up
+// releaseAt sends events/unsubscribe for a subscription after its webhook route was removed.
 func (p *pool) releaseAt(ctx context.Context, srv *server, session *mcp.Session, sub *events.Subscription, address string) {
 	if address == "" {
 		return
@@ -223,13 +219,12 @@ func (p *pool) releaseAt(ctx context.Context, srv *server, session *mcp.Session,
 	defer cancel()
 	if _, err := session.EventCall(callCtx, mcp.MethodEventsUnsubscribe, events.Release(sub, address)); err != nil {
 		if failed, ok := errors.AsType[*mcp.RPCError](err); !ok || failed.Code != events.CodeNotFound {
-			p.warnEvents(srv.name, "releasing the subscription "+sub.Route+" after its route was removed failed", err)
+			p.warnEvents(srv.name, "failed to release subscription "+sub.Route+" after route removal", err)
 		}
 	}
 }
 
-// Delivers a notice of a subscription to the places its runs deliver to, through a run so a place that failed is tried again. Logged alone
-// for a subscription whose runs stay in their sessions
+// tell logs a subscription notice and dispatches it to the subscription's delivery target if non-local.
 func (m *Manager) tell(cfg *config.Config, sub *events.Subscription, words string) {
 	log.Info().Str("server", sub.Server).Str("event", sub.Event).Msg(words)
 	if m.helpers.Runner == nil || sub.Deliver == "" || sub.Deliver == runner.Local {
@@ -241,16 +236,16 @@ func (m *Manager) tell(cfg *config.Config, sub *events.Subscription, words strin
 			return "", &runner.Reply{Text: words}, nil
 		}}
 	if _, err := m.helpers.Runner.Dispatch(m.helpers.Runner.Context(), request, nil); err != nil {
-		m.logEvents(sub.Server, "a notice for the subscription "+sub.Route+" could not be delivered", err)
+		m.logEvents(sub.Server, "failed to deliver notice for subscription "+sub.Route, err)
 	}
 }
 
-// What takes the deliveries of event subscriptions and hears how their runs went: a registrant of the runner host
+// Subscribing handles incoming MCP event webhook payloads and run completion callbacks.
 type Subscribing struct {
 	m *Manager
 }
 
-// The registrant that takes the deliveries of the event subscriptions of every profile
+// Subscribing returns the runner registrant for MCP event subscriptions.
 func (m *Manager) Subscribing() *Subscribing {
 	return &Subscribing{m: m}
 }
@@ -261,13 +256,11 @@ func (s *Subscribing) Sources() []runner.Source {
 
 func (s *Subscribing) Owns() string { return Owner }
 
-// What to make of what a server posted to the route of a subscription: the challenge of a check echoed, an end taken as the end of the
-// subscription and told, a gap's fresh cursor kept, an envelope of no known kind left. An occurrence's cursor kept and the run of it made,
-// its data fenced as data
+// Take processes an incoming webhook payload for an event subscription route (verification, termination, gap, or event occurrence).
 func (s *Subscribing) Take(ctx context.Context, cfg *config.Config, route runner.Route, payload any) runner.Taken {
 	body, ok := payload.(map[string]any)
 	if !ok {
-		return runner.Taken{Code: 400, Answer: map[string]any{"error": "The event is not a JSON object."}, Display: "Refused a post that is not a JSON object."}
+		return runner.Taken{Code: 400, Answer: map[string]any{"error": "The event payload must be a JSON object."}, Display: "Rejected non-object event payload."}
 	}
 	m := s.m
 	sub := m.Subscriptions(cfg).Subscriptions[route.Name]
@@ -277,56 +270,55 @@ func (s *Subscribing) Take(ctx context.Context, cfg *config.Config, route runner
 		challenge, ok := events.Challenge(body)
 		if !ok {
 			return runner.Taken{Code: 400, Answer: map[string]any{"error": "Invalid verification challenge"},
-				Display: "Refused a route check with a missing or oversized challenge."}
+				Display: "Rejected route check with missing or oversized challenge."}
 		}
-		log.Info().Str("route", route.Name).Msg("MCP event route answered the server's verification challenge")
-		return runner.Taken{Code: 200, Answer: map[string]any{"challenge": challenge}, Display: "Answered the server's route check."}
+		log.Info().Str("route", route.Name).Msg("MCP event route answered verification challenge")
+		return runner.Taken{Code: 200, Answer: map[string]any{"challenge": challenge}, Display: "Answered route verification challenge."}
 	case events.Terminated:
-		// The reason is the server's own message, which the user, the places the runs deliver to and the log read
+		// Redact and collapse the server-provided termination reason to one line.
 		reason := mcp.Redact(strs.Line(events.Ending(body)))
-		taken := runner.Taken{Code: 200, Answer: map[string]any{"status": "terminated"}, Ended: true, Display: "The server ended the subscription: " +
+		taken := runner.Taken{Code: 200, Answer: map[string]any{"status": "terminated"}, Ended: true, Display: "Server ended subscription: " +
 			reason}
 		if sub != nil {
 			taken.Tell = fmt.Sprintf("MCP server '%s' ended the subscription to '%s': %s. Subscribe again to keep receiving these events.", sub.Server,
 				sub.Event, reason)
-			log.Warn().Str("server", sub.Server).Str("route", route.Name).Str("event", sub.Event).Msg("MCP server ended an event subscription: " + reason)
+			log.Warn().Str("server", sub.Server).Str("route", route.Name).Str("event", sub.Event).Msg("MCP server ended event subscription: " + reason)
 		}
 		if err := m.changeEvents(ctx, cfg, func(state *events.State) error {
 			delete(state.Subscriptions, route.Name)
 			return nil
 		}); err != nil {
-			m.logEvents(route.Name, "forgetting a subscription the server ended failed", err)
+			m.logEvents(route.Name, "failed to remove terminated subscription", err)
 		}
 		return taken
 	case events.Gap:
 		if cursor := events.CursorOf(body); cursor != "" {
 			m.arrived(ctx, cfg, route.Name, map[string]any{"cursor": cursor}, false)
 		}
-		log.Warn().Str("route", route.Name).Msg("MCP event route: the server skipped events (gap), so it resumes from a fresh cursor")
-		return runner.Taken{Code: 200, Answer: map[string]any{"status": "gap"}, Display: "The server skipped events and resumes from a fresh cursor."}
+		log.Warn().Str("route", route.Name).Msg("MCP event route: server reported an event gap, resuming from new cursor")
+		return runner.Taken{Code: 200, Answer: map[string]any{"status": "gap"}, Display: "Server skipped events and resumed from a new cursor."}
 	case events.Unknown:
 		answer := map[string]any{"status": "ignored", "type": nil}
 		if named != "" {
 			answer["type"] = named
 		}
-		return runner.Taken{Code: 200, Answer: answer, Display: "Ignored a server message with an unknown kind."}
+		return runner.Taken{Code: 200, Answer: answer, Display: "Ignored server message with unknown type."}
 	}
 	switch {
 	case sub == nil:
 		return runner.Taken{Code: 410, Answer: map[string]any{"status": "gone"}, Ended: true,
-			Display: "The subscription this route was made for is gone, so the route is taken out."}
+			Display: "Subscription no longer exists, removing route."}
 	case sub.Paused != "":
 		return runner.Taken{Code: 200, Answer: map[string]any{"status": "ignored", "reason": "The subscription is paused."},
-			Display: "The subscription is paused, so the event runs nothing."}
+			Display: "Subscription is paused, ignoring event."}
 	}
 	m.arrived(ctx, cfg, route.Name, body, true)
-	// The run reads the event's id, time and data without Unicode TAG characters, as it reads the result of a server tool. The cursor and
-	// the id that makes a resent event the same come from the body as the server sent it
+	// Strip TAG characters from event display fields while keeping the raw cursor and delivery ID intact.
 	text, display := events.Text(sub, term.StripTagsDeep(body).(map[string]any))
 	return runner.Taken{ID: events.DeliveryID(body), Text: text, Display: display}
 }
 
-// Notes what came to the route of a subscription: its cursor, and for an occurrence its delivery
+// arrived updates the subscription's stored cursor and delivery count on event arrival.
 func (m *Manager) arrived(ctx context.Context, cfg *config.Config, route string, body map[string]any, occurrence bool) {
 	if err := m.changeEvents(ctx, cfg, func(state *events.State) error {
 		held := state.Subscriptions[route]
@@ -341,12 +333,11 @@ func (m *Manager) arrived(ctx context.Context, cfg *config.Config, route string,
 		}
 		return nil
 	}); err != nil {
-		m.logEvents(route, "keeping what came to the route failed", err)
+		m.logEvents(route, "failed to update subscription delivery state", err)
 	}
 }
 
-// Hears how the run of an occurrence went: a run that went well clears the failures of its subscription, one that failed counts, and the
-// fifth failure in a row pauses the subscription and tells its places. A run the host stopped, as icebath paused or stopped, counts not
+// Ended updates consecutive failure counts after an event run completes, pausing the subscription after five consecutive failures.
 func (s *Subscribing) Ended(record runner.Record) {
 	if record.Source == Source || !strings.HasPrefix(record.Origin, "mcp-") || record.Reply.Halt != "" {
 		return
@@ -364,7 +355,7 @@ func (s *Subscribing) Ended(record runner.Record) {
 		}
 		return nil
 	}); err != nil {
-		s.m.logEvents(record.Origin, "saving a subscription run's result failed", err)
+		s.m.logEvents(record.Origin, "failed to record subscription run outcome", err)
 		return
 	}
 	if paused == nil {
@@ -373,10 +364,10 @@ func (s *Subscribing) Ended(record runner.Record) {
 	s.m.release(context.Background(), cfg, paused)
 	why := strs.Line(record.Reply.Failure)
 	if why == "" {
-		why = "it did not end"
+		why = "run did not finish"
 	}
-	s.m.tell(cfg, paused, fmt.Sprintf("The runs of MCP event '%s' of server '%s' failed %d times in a row, so the subscription is paused; the "+
-		"last one: %s. Resume it with /mcp-events resume once the problem is fixed.", paused.Event, paused.Server, paused.Failures, why))
+	s.m.tell(cfg, paused, fmt.Sprintf("MCP event '%s' on server '%s' failed %d consecutive runs and was paused (last error: %s). "+
+		"Resume it with /mcp-events resume after resolving the issue.", paused.Event, paused.Server, paused.Failures, why))
 }
 
 func (s *Subscribing) Delivered(string, runner.Sending) {}

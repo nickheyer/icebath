@@ -1,5 +1,4 @@
-// How a window shows the ByteRover tools: a search answer under its line count, folded when long, a save as a short confirmation, and the
-// brv status with its first line as the head
+// Package app renders ByteRover tool results in the chat view.
 package app
 
 import (
@@ -12,7 +11,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// answerOpen is the number of lines of an answer that show without being unfolded.
+// answerOpen is the maximum number of answer lines shown expanded by default.
 const answerOpen = 12
 
 func Register(registry *toolsapp.Registry) {
@@ -29,8 +28,7 @@ func (views) Views() []toolsapp.View {
 	}
 }
 
-// found shows a search answer under its line count, open when it fits in answerOpen lines and folded otherwise. The head marks an answer
-// cut to the model's context budget as cut short, and a search that found nothing shows a dim note.
+// found renders a search result with its line count, expanded when within answerOpen lines.
 func found(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	var r struct {
 		Result string `json:"result"`
@@ -57,7 +55,7 @@ func saved(_ toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	return &toolsapp.Shown{Head: render.Good("Saved to the knowledge tree", look)}
 }
 
-// status shows the status that brv reports, with its first line as the head and the rest below it. An empty status shows a dim note.
+// status renders brv status output with the first line as the header.
 func status(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	var r struct {
 		Status string `json:"status"`

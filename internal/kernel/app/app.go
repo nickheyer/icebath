@@ -56,17 +56,15 @@ import (
 	uilang "github.com/nickheyer/icebath/v2/pkg/ui/lang"
 )
 
-// Module is a kernel module that also brings facets for the terminal app. New finds it by type assertion among the program's modules, and
-// calls it after the built-in plugins registered their facets.
+// Module is a kernel module that also provides terminal app facets. New finds it via type assertion after built-in plugins register.
 type Module interface {
 	RegisterApp(registries *pluginsapp.Registries) error
 }
 
-// Frontend is the terminal app behind the kernel's Frontend contract. It passes the kernel's calls to the app and returns the app's
-// answers in kernel types.
+// Frontend adapts the terminal app to kernel.Frontend.
 type Frontend struct {
 	app *app.App
-	// The server, profile and fallback address last passed to the app, so a later state changes only its new part. Guarded by mu
+	// mu protects the last server, profile, and fallback state sent to the app so updates apply only changed fields.
 	mu              sync.Mutex
 	joined          bool
 	profile, server string
@@ -74,9 +72,8 @@ type Frontend struct {
 	answers         bool
 }
 
-// New builds the terminal app over a headless program and registers every terminal app facet: the plugin facets first, in the order
-// the headless plugin registration uses, then the facets modules bring, then the core facets. It also gives the command line host the
-// app's markdown drawing and gives the session commands the app's picker.
+// New constructs the terminal app around a headless program, registers plugin, module, and core facets, and attaches markdown rendering
+// and the session picker.
 func New(prog *kernel.Program) *Frontend {
 	cfg, srv := prog.Config, prog.Server
 	a := app.New(cfg)
@@ -130,15 +127,14 @@ func New(prog *kernel.Program) *Frontend {
 	botdesktopapp.Register(a)
 	extensionsapp.Register(a, tv)
 
-	// Commands draw markdown in the profile's app style
+	// Render CLI markdown output using the profile's app theme.
 	prog.CLI().Draw(printed.New())
-	// The sessions browse command opens the app's full screen picker
+	// Attach the interactive full-screen session picker for CLI browse.
 	prog.SessionCommands().Picking(sessionsbrowse.Picker{})
 	return &Frontend{app: a}
 }
 
-// Run runs the app's screens on the connection until the user quits. A run that ends for a move to another profile's server returns a
-// *kernel.Rejoin.
+// Run executes the terminal app until exit, converting app.Reconnect into *kernel.Rejoin.
 func (f *Frontend) Run(ctx context.Context, conn *connect.Client) error {
 	err := f.app.Run(ctx, conn)
 	if again, ok := errors.AsType[*app.Reconnect](err); ok {
@@ -147,16 +143,15 @@ func (f *Frontend) Run(ctx context.Context, conn *connect.Client) error {
 	return err
 }
 
-// Seat gives the app its window and the kernel's answers about moving to another server.
+// Seat wires the kernel's Terminal handle and server-switch checks into the app.
 func (f *Frontend) Seat(terminal *kernel.Terminal) {
 	f.app.Window(terminal.Window())
 	f.app.Refusing(terminal.Refuses)
 	f.app.Connecting(terminal.Connects)
 }
 
-// Reached tells the app where its connection goes. The app hears about the server only when the server or the profile changed,
-// because the app reads both while it runs and they change only between runs. A state that differs only in its answer marks the fallback
-// as answering and keeps the app's move function.
+// Reached updates the app with server and profile connection changes, deduplicating unchanged server/profile pairs and handling fallback
+// recovery.
 func (f *Frontend) Reached(reach kernel.Reach) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -187,22 +182,22 @@ func (f *Frontend) Reached(reach kernel.Reach) {
 	}
 }
 
-// Say shows a line in the app at once, or when the app opens.
+// Say displays a line in the app immediately or on startup.
 func (f *Frontend) Say(text string) {
 	f.app.Say(text)
 }
 
-// Shed makes the app's cards drop cached drawings.
+// Shed instructs the app's cards to drop cached rendered output.
 func (f *Frontend) Shed(all bool) {
 	f.app.Shed(all)
 }
 
-// Move ends the running app after it saved its layout, so the kernel connects again for the profile.
+// Move triggers an app layout save and reconnect for profile.
 func (f *Frontend) Move(profile string) {
 	f.app.Reconnect(profile)
 }
 
-// Speak makes the kit draw its own texts in the language.
+// Speak sets the UI toolkit language.
 func (f *Frontend) Speak(language *lang.Language) {
 	uilang.Use(language)
 }

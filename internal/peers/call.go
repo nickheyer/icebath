@@ -20,48 +20,45 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
-// How an exchange with another icebath is bounded
+// Default limits for peer HTTP requests.
 const (
-	// callTimeout bounds a call when the call has no timeout
+	// callTimeout is the default timeout per request
 	callTimeout = 30 * time.Second
-	// answerLimit caps the bytes read from an answer when the call has no limit, and refusalLimit caps the bytes read from a refusal
+	// answerLimit and refusalLimit cap response body reads for success and error responses
 	answerLimit  = 16 << 20
 	refusalLimit = 16 << 10
 )
 
-// One request to another icebath
+// Call configures an HTTP request to a peer.
 type Call struct {
 	Method, Path string
-	// Auth is the Authorization header value, for example Bearer and a key. The request has no Authorization header when Auth is empty
+	// Auth sets the Authorization header value, omitted when empty
 	Auth string
-	// Sent as JSON, nothing for nil
+	// Body is marshaled as JSON when non-nil
 	Body any
-	// More headers, each one line
+	// Header adds extra request headers
 	Header map[string]string
-	// Timeout bounds the exchange, 30 s when zero
+	// Timeout overrides callTimeout when positive
 	Timeout time.Duration
-	// Most bytes of the answer read, 16 MiB when zero
+	// Limit overrides answerLimit when positive
 	Limit int64
-	// Env looks up the environment variables for the request, which set its proxy and the certificate authorities it trusts. This process
-	// environment applies when Env is nil
+	// Env resolves proxy and CA environment variables, defaulting to os.Getenv
 	Env httpx.Env
-	// Name is the name for the other icebath in a failure message. A failure message uses the base address when Name is empty
+	// Name identifies the peer in error messages, defaulting to the base URL
 	Name string
 }
 
-// A call that did not get the answer it wanted: what the other icebath answered, when it answered, and whether the request may have
-// reached it. Every text in it that the other icebath sent is safe to print in a terminal, because term.SanitizeDisplay removes the
-// escape sequences and control characters from it first.
+// Failure describes a failed peer HTTP exchange. Remote error text is sanitized with term.SanitizeDisplay before storage.
 type Failure struct {
-	// Name identifies the other icebath
+	// Name identifies the peer
 	Name string
-	// HTTP status of its answer, 0 when nothing answered
+	// Status is the HTTP status code, or 0 if no response was received
 	Status int
-	// Code and Message are the refusal code and words from the answer body
+	// Code and Message contain the sanitized error code and message from the response body
 	Code, Message string
-	// The request was written to the connection, so the other icebath may have acted on it
+	// Sent reports whether the request was written to the connection
 	Sent bool
-	// The exchange ran out of time
+	// Timeout reports whether the request timed out
 	Timeout bool
 	Err     error
 }
@@ -71,7 +68,7 @@ func (f *Failure) Error() string {
 	case f.Status != 0 && f.Message != "":
 		return fmt.Sprintf("%s refused the request: %s", f.Name, strs.Full(f.Message))
 	case f.Status != 0:
-		return fmt.Sprintf("%s answered with %d %s.", f.Name, f.Status, http.StatusText(f.Status))
+		return fmt.Sprintf("%s returned HTTP %d %s.", f.Name, f.Status, http.StatusText(f.Status))
 	case f.Timeout:
 		return fmt.Sprintf("%s did not answer in time.", f.Name)
 	case f.Err != nil:
@@ -82,14 +79,13 @@ func (f *Failure) Error() string {
 
 func (f *Failure) Unwrap() error { return f.Err }
 
-// Whether the same call made again may get through: nothing answered, or the other icebath was busy or failed on its side
+// Retryable reports whether the failed request may succeed on retry.
 func (f *Failure) Retryable() bool {
 	return f.Status == 0 || f.Status == http.StatusRequestTimeout || f.Status == http.StatusTooEarly ||
 		f.Status == http.StatusTooManyRequests || f.Status >= 500
 }
 
-// Exchange calls the server at the base address and decodes its JSON answer into out, which nil leaves unread. A redirect is not followed,
-// because the call's credentials are only for the given address.
+// Exchange sends an HTTP request to base and decodes its JSON response into out (if non-nil) without following redirects.
 func Exchange(ctx context.Context, base string, call Call, out any) error {
 	name := strs.Filled(call.Name, base)
 	timeout := call.Timeout
@@ -132,7 +128,7 @@ func Exchange(ctx context.Context, base string, call Call, out any) error {
 	}
 	for key, value := range headers {
 		if strings.ContainsAny(value, "\r\n") {
-			return &Failure{Name: name, Err: fmt.Errorf("the %s header holds a line break", key)}
+			return &Failure{Name: name, Err: fmt.Errorf("%s header contains a newline", key)}
 		}
 		request.Header.Set(key, value)
 	}
@@ -157,24 +153,22 @@ func Exchange(ctx context.Context, base string, call Call, out any) error {
 	case err != nil:
 		return &Failure{Name: name, Sent: true, Timeout: timedOut(err), Err: err}
 	case int64(len(raw)) > limit:
-		return &Failure{Name: name, Sent: true, Err: fmt.Errorf("its answer was longer than the %d bytes taken", limit)}
+		return &Failure{Name: name, Sent: true, Err: fmt.Errorf("response exceeded %d byte limit", limit)}
 	case out == nil:
 		return nil
 	}
 	if err := json.Unmarshal(raw, out); err != nil {
-		return &Failure{Name: name, Sent: true, Err: fmt.Errorf("its answer was not JSON in the requested shape: %s",
+		return &Failure{Name: name, Sent: true, Err: fmt.Errorf("response was not valid JSON: %s",
 			strs.Line(term.SanitizeDisplay(string(raw))))}
 	}
 	return nil
 }
 
-// refusal returns the failure for an answer that refused the request, with the code and the whole message from its body. A JSON body
-// with no message, or a body that is not JSON, gives its text on one line, unless it is a web page. Every text from the answer goes
-// through term.SanitizeDisplay first.
+// refusal constructs a sanitized Failure from a non-2xx HTTP response.
 func refusal(name string, answer *http.Response, raw []byte) *Failure {
 	failure := &Failure{Name: name, Status: answer.StatusCode, Sent: true}
 	if answer.StatusCode >= 300 && answer.StatusCode < 400 {
-		failure.Message = fmt.Sprintf("It sends requests on to %s. Give that as its address.",
+		failure.Message = fmt.Sprintf("Peer redirects to %s. Configure that URL directly.",
 			strs.Filled(strs.Line(term.SanitizeDisplay(answer.Header.Get("Location"))), "another address"))
 		return failure
 	}
@@ -195,7 +189,7 @@ func refusal(name string, answer *http.Response, raw []byte) *Failure {
 	return failure
 }
 
-// Whether the failure is the exchange running out of time
+// timedOut reports whether err represents a request timeout.
 func timedOut(err error) bool {
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, os.ErrDeadlineExceeded) {
 		return true
@@ -204,10 +198,10 @@ func timedOut(err error) bool {
 	return ok && failed.Timeout()
 }
 
-// Call makes the call to the peer bot with the key that its profile there takes, in the environment for the profile here
+// Call sends an authenticated request to the target peer using the profile's stored key and environment.
 func (t Target) Call(ctx context.Context, call Call, out any) error {
 	call.Auth = "Bearer " + t.key
 	call.Env = t.cfg.Getenv
-	call.Name = "The peer " + t.String()
+	call.Name = "Peer " + t.String()
 	return Exchange(ctx, t.Base, call, out)
 }

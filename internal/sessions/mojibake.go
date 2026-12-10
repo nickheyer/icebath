@@ -11,17 +11,15 @@ import (
 	"golang.org/x/text/language"
 )
 
-// Code pages a model's UTF-8 bytes have come back through, in the order a repair tries them: à is C3 A0, which cp1250 reads as Ă and a
-// no-break space that collapsing whitespace would then make for good
+// Code pages tried when repairing UTF-8 bytes decoded as single-byte encodings.
+// Windows-1250 is tried after Windows-1252 because "à" (0xC3 0xA0) decodes in Windows-1250 as "Ă" + NBSP, which whitespace collapse would corrupt.
 var mojibakePages = []*charmap.Charmap{charmap.Windows1252, charmap.Windows1250, charmap.ISO8859_1}
 
-// Code pages whose glyphs a model spells UTF-8 bytes with, one glyph a byte: those above, then Greek and Turkish, as a reply can mix the
-// glyphs of several
+// Code pages used to reverse per-glyph UTF-8 byte spelling, including Greek and Turkish for mixed-script replies.
 var spellingPages = slices.Concat(mojibakePages, []*charmap.Charmap{charmap.Windows1253, charmap.Windows1254})
 
-// repairMojibake returns the text with its UTF-8 restored when it is UTF-8 read through one of the code pages, the text as it is otherwise.
-// Both ways are strict, so ordinary accented text never turns into something else. With typed, the non-ASCII characters of the text the
-// title was made from, a repair must give only characters the user typed: clean Romanian Ăş also reads as cp1250 bytes of ú
+// repairMojibake restores UTF-8 bytes that were misdecoded through one of mojibakePages.
+// If typed is non-nil, repairs are accepted only when every resulting non-ASCII rune exists in typed (preventing valid text like Romanian "Ăş" from turning into "ú").
 func repairMojibake(text string, typed map[rune]bool) string {
 	for _, page := range mojibakePages {
 		raw, ok := encoded(text, page)
@@ -35,7 +33,7 @@ func repairMojibake(text string, typed map[rune]bool) string {
 	return text
 }
 
-// The bytes of the text in the code page, false when a character of it has no byte there
+// encoded returns text encoded in page, or false if any rune cannot be represented.
 func encoded(text string, page *charmap.Charmap) ([]byte, bool) {
 	raw := make([]byte, 0, len(text))
 	for _, r := range text {
@@ -48,7 +46,7 @@ func encoded(text string, page *charmap.Charmap) ([]byte, bool) {
 	return raw, true
 }
 
-// Whether every non-ASCII character of the text is one the user typed, always true without typed
+// onlyTyped reports whether every non-ASCII rune in text is present in typed (always true if typed is nil).
 func onlyTyped(text string, typed map[rune]bool) bool {
 	if typed == nil {
 		return true
@@ -61,8 +59,7 @@ func onlyTyped(text string, typed map[rune]bool) bool {
 	return true
 }
 
-// typedRunes returns the non-ASCII characters of the source with their upper and lower case forms in full, since a title may capitalize
-// what the user typed
+// typedRunes returns the non-ASCII runes in source along with their upper- and lowercase forms for title case matching.
 func typedRunes(source string) map[rune]bool {
 	typed := map[rune]bool{}
 	upper, lower := cases.Upper(language.Und), cases.Lower(language.Und)
@@ -80,8 +77,7 @@ func typedRunes(source string) map[rune]bool {
 	return typed
 }
 
-// spellings maps each glyph a UTF-8 byte from 0x80 up shows as in the spelling code pages to the bytes it spells, in the order first seen.
-// A byte a code page leaves undefined spells nothing there
+// spellings maps each high-byte glyph (0x80-0xFF) across spellingPages to its candidate byte values in priority order.
 var spellings = sync.OnceValue(func() map[rune][]byte {
 	table := map[rune][]byte{}
 	for _, page := range spellingPages {
@@ -98,8 +94,7 @@ var spellings = sync.OnceValue(func() map[rune][]byte {
 	return table
 })
 
-// decodeSpelled returns the one character whose UTF-8 bytes the glyphs spell, a glyph a byte, trying the bytes each glyph may spell in
-// order, the last glyph's first. False when no combination makes exactly one character
+// decodeSpelled decodes glyphs into a single UTF-8 rune by trying candidate byte combinations in order.
 func decodeSpelled(glyphs []rune) (rune, bool) {
 	table := spellings()
 	options := make([][]byte, len(glyphs))
@@ -131,10 +126,8 @@ func decodeSpelled(glyphs []rune) (rune, bool) {
 	}
 }
 
-// repairSpelled returns the text with each character the user typed put back where the model spelled out its UTF-8 bytes, which a model
-// can do beside words it wrote whole, so a round trip of the whole text can't undo it. Only a character of typed counts as a repair, so
-// text whose letters happen to spell UTF-8, such as Turkish İş, stays as it is. Once a repair shows the reply's bytes were damaged, a
-// letter or symbol left that the user never typed is residue no repair reads, and false says to keep the title made from the user's words
+// repairSpelled restores typed characters where a model spelled out individual UTF-8 bytes as glyphs alongside valid text.
+// Returns false if any remaining non-ASCII letter or symbol outside typed indicates unrecoverable corruption.
 func repairSpelled(text string, typed map[rune]bool) (string, bool) {
 	runes := []rune(text)
 	out := make([]rune, 0, len(runes))

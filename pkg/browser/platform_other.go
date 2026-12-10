@@ -4,8 +4,8 @@ package browser
 
 import "errors"
 
-// No platform opener on this system, only BROWSER entries
+// platformLaunchers returns nil on unsupported platforms; only BROWSER entries are used.
 func platformLaunchers() []Launcher { return nil }
 
-// No operating system URL handler on this system
+// systemOpen is unsupported on this platform.
 func systemOpen(string) error { return errors.ErrUnsupported }

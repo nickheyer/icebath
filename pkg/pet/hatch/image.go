@@ -13,16 +13,16 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/pet"
 )
 
-// A box of pixels as its left, top, right and bottom edges, the right and bottom ones past it
+// Box represents a pixel rectangle [left, top, right, bottom) with exclusive right and bottom bounds.
 type Box [4]int
 
-// boxArea returns the pixels a box covers.
+// boxArea returns the pixel area of b.
 func boxArea(b Box) int { return max(b[2]-b[0], 0) * max(b[3]-b[1], 0) }
 
-// Transparent picture of the size
+// blank allocates a transparent w-by-h NRGBA image.
 func blank(w, h int) *image.NRGBA { return image.NewNRGBA(image.Rect(0, 0, w, h)) }
 
-// Picture of the bytes of a PNG, WebP, GIF or JPEG file as straight alpha pixels, a copy whatever it was
+// decode decodes PNG, WebP, GIF, or JPEG bytes into a fresh zero-origin NRGBA copy.
 func decode(data []byte) (*image.NRGBA, error) {
 	img, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
@@ -31,16 +31,16 @@ func decode(data []byte) (*image.NRGBA, error) {
 	return copyImage(pet.NRGBA(img)), nil
 }
 
-// Offset of the pixel x, y among the pixels of a picture whose first is at 0,0
+// pixOff returns the byte offset of pixel (x, y) in a zero-origin NRGBA image.
 func pixOff(img *image.NRGBA, x, y int) int { return y*img.Stride + x*4 }
 
-// Width and height of a picture
+// size returns the width and height of img.
 func size(img *image.NRGBA) (int, int) { return img.Rect.Dx(), img.Rect.Dy() }
 
-// Division by 255 of a number with its rounding added, as Pillow divides
+// shiftForDiv255 approximates division by 255 matching Pillow's rounding.
 func shiftForDiv255(a uint32) uint32 { return ((a >> 8) + a) >> 8 }
 
-// Lays src over dst at the offset in place, mixed by alpha the way Pillow's alpha_composite mixes, to the same integer
+// alphaComposite blends src over dst at (dx, dy) in place using Pillow-compatible integer alpha compositing.
 func alphaComposite(dst, src *image.NRGBA, dx, dy int) {
 	dw, dh := size(dst)
 	sw, sh := size(src)
@@ -74,14 +74,14 @@ func alphaComposite(dst, src *image.NRGBA, dx, dy int) {
 	}
 }
 
-// The sprite laid at the offset on a new transparent picture of the size
+// place composites sprite onto a new transparent w-by-h canvas at (ox, oy).
 func place(sprite *image.NRGBA, w, h, ox, oy int) *image.NRGBA {
 	canvas := blank(w, h)
 	alphaComposite(canvas, sprite, ox, oy)
 	return canvas
 }
 
-// The box of a picture as a new picture, transparent where the box reaches past it
+// crop extracts region b from img into a new image, leaving out-of-bounds pixels transparent.
 func crop(img *image.NRGBA, b Box) *image.NRGBA {
 	out := blank(b[2]-b[0], b[3]-b[1])
 	w, h := size(img)
@@ -95,7 +95,7 @@ func crop(img *image.NRGBA, b Box) *image.NRGBA {
 	return out
 }
 
-// Makes the box of a picture transparent in place, what of the box lies past the picture left alone
+// clearRegion zeroes pixels inside the clamped intersection of b and img in place.
 func clearRegion(img *image.NRGBA, b Box) {
 	w, h := size(img)
 	for y := max(0, b[1]); y < min(h, b[3]); y++ {
@@ -106,7 +106,7 @@ func clearRegion(img *image.NRGBA, b Box) {
 	}
 }
 
-// Box of the pixels of a picture whose alpha is not zero, false for a picture with none, as Pillow's getbbox of the alpha
+// getbbox returns the bounding box of non-zero alpha pixels, matching Pillow's Image.getbbox.
 func getbbox(img *image.NRGBA) (Box, bool) {
 	w, h := size(img)
 	l, t, r, b := w, h, 0, 0
@@ -122,7 +122,7 @@ func getbbox(img *image.NRGBA) (Box, bool) {
 	return Box{l, t, r, b}, found
 }
 
-// Copy of a picture whose first pixel is at 0,0
+// copyImage returns a deep copy of img.
 func copyImage(img *image.NRGBA) *image.NRGBA {
 	w, h := size(img)
 	out := blank(w, h)
@@ -132,7 +132,7 @@ func copyImage(img *image.NRGBA) *image.NRGBA {
 	return out
 }
 
-// Coordinate of a sample as Pillow takes it: minus one for one before the picture, otherwise the whole part
+// pilCoord truncates v to an integer sample index, mapping negative values to -1 to match Pillow.
 func pilCoord(v float64) int {
 	if v < 0 {
 		return -1
@@ -140,7 +140,7 @@ func pilCoord(v float64) int {
 	return int(v)
 }
 
-// Picture resized to ow by oh taking the nearest pixel, sampled at the centres Pillow samples at
+// resizeNearest resizes img to ow by oh using nearest-neighbor sampling aligned to Pillow pixel centers.
 func resizeNearest(img *image.NRGBA, ow, oh int) *image.NRGBA {
 	iw, ih := size(img)
 	if ow == iw && oh == ih {
@@ -171,7 +171,7 @@ func resizeNearest(img *image.NRGBA, ow, oh int) *image.NRGBA {
 	return out
 }
 
-// Picture mirrored left to right
+// flipLeftRight returns a horizontally mirrored copy of img.
 func flipLeftRight(img *image.NRGBA) *image.NRGBA {
 	w, h := size(img)
 	out := blank(w, h)
@@ -183,7 +183,7 @@ func flipLeftRight(img *image.NRGBA) *image.NRGBA {
 	return out
 }
 
-// Alpha of each column of a picture, its alpha channel reduced to one row by the bilinear filter as Pillow resamples it
+// columnProfile computes per-column alpha averages via Pillow-compatible vertical bilinear resampling.
 func columnProfile(img *image.NRGBA) []int {
 	w, h := size(img)
 	out := make([]int, w)
@@ -240,8 +240,7 @@ func columnProfile(img *image.NRGBA) []int {
 	return out
 }
 
-// Alpha of a picture worn away by one pixel in place: each the least of the three by three around it, the edges repeated, as Pillow's
-// MinFilter(3) of the alpha
+// erodeAlpha3 applies a 3x3 minimum filter to the alpha channel in place, matching Pillow's MinFilter(3).
 func erodeAlpha3(img *image.NRGBA) {
 	w, h := size(img)
 	src := make([]uint8, w*h)
@@ -264,10 +263,10 @@ func erodeAlpha3(img *image.NRGBA) {
 	}
 }
 
-// Number rounded to the nearest whole one, a half to the even one, as Python rounds
+// roundHalfEven rounds v to the nearest integer with ties to even, matching Python's round.
 func roundHalfEven(v float64) int { return int(math.RoundToEven(v)) }
 
-// Whole division rounding down, as Python divides
+// floorDiv performs integer floor division matching Python's // operator.
 func floorDiv(a, b int) int {
 	q := a / b
 	if a%b != 0 && (a < 0) != (b < 0) {

@@ -1,6 +1,5 @@
-// Package shellpath is what a user types in the shells of this computer: the command icebath and the shell commands of the profiles on
-// the PATH of every shell they use, with the completions of icebath, looked at and put right from inside the program. And what an install
-// script leaves the program to finish the first time it starts
+// Package shellpath inspects and configures shell PATH entries, launchers,
+// profile commands, completions, and post-install startup tasks.
 package shellpath
 
 import (
@@ -17,23 +16,23 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Parts of icebath that settle what an install owes at the first start after it, as the record of the settings folder names them
+// Post-install task identifiers recorded in the install completion log.
 const (
-	// partPrograms drops the programs left out at the install from the profile.
+	// partPrograms removes excluded install programs from the profile.
 	partPrograms = "programs"
 )
 
-// The shells of the user as icebath sets them up, and what the first start after an install finishes
+// ShellPath manages shell PATH inspection, repair, and first-start post-install tasks.
 type ShellPath struct {
 	config   *config.Config
 	packages *packages.Packages
 
 	mu sync.Mutex
-	// Tells the user on a profile something once, nil until Telling names how
+	// tell delivers a one-time notice to sessions in the active profile.
 	tell func(profile, text string)
-	// What the first start after an install does now, empty when nothing
+	// settling describes the active first-start task, or empty when idle.
 	settling string
-	// Changes to the shells made in this process one at a time
+	// changing serializes shell configuration writes in this process.
 	changing sync.Mutex
 
 	ctx    context.Context
@@ -48,15 +47,15 @@ func New(cfg *config.Config, pk *packages.Packages) *ShellPath {
 	return s
 }
 
-// Names how the user is told what the first start after an install did, in the sessions of the profile in use
+// Telling registers a callback to notify the active profile after first-start tasks complete.
 func (s *ShellPath) Telling(tell func(profile, text string)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.tell = tell
 }
 
-// Start drops any programs the install left out from the profile.
-// Shell rc files and completions are never modified automatically at startup; they are changed only on explicit user action via /path.
+// Start runs pending post-install profile cleanup in the background.
+// Shell rc files and completions are never modified automatically at startup; they change only via /path.
 func (s *ShellPath) Start() {
 	in := install.Current()
 	if in.Method == install.Image {
@@ -69,28 +68,28 @@ func (s *ShellPath) Start() {
 	s.group.Go(func() { s.settle(s.ctx, in, programs) })
 }
 
-// Stops what the first start does, waiting for it. What it did not finish is owed again at the next start
+// Close cancels pending post-install tasks and waits for them to finish.
 func (s *ShellPath) Close() error {
 	s.cancel()
 	s.group.Wait()
 	return nil
 }
 
-// What the first start after an install does now, empty when it does nothing
+// Settling returns the description of the active first-start task, or "" when idle.
 func (s *ShellPath) Settling() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.settling
 }
 
-// Says what the first start does now, empty once it is done
+// doing sets the active first-start status text.
 func (s *ShellPath) doing(what string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.settling = what
 }
 
-// Settles what the install owes this settings folder, one process of the install at a time: another one doing it leaves it to that one
+// settle runs pending post-install tasks for this configuration directory under an install lock.
 func (s *ShellPath) settle(ctx context.Context, in install.Install, programs bool) {
 	release, free, err := fsx.TryLock(filepath.Join(install.Cache(), "installs", in.ID, "settle.lock"))
 	if err != nil || !free {
@@ -99,17 +98,17 @@ func (s *ShellPath) settle(ctx context.Context, in install.Install, programs boo
 	defer release()
 	defer s.doing("")
 	cfg := s.config
-	// The first start downloads nothing and never modifies shell rc files. A feature installs its program on first use.
+	// First startup never downloads programs or edits shell rc files; features install tools on demand.
 	if programs && ctx.Err() == nil {
 		if err := s.leaveOut(ctx, in); err != nil {
-			log.Warn().Err(err).Msg("The programs left out at the install could not be removed from the profile")
+			log.Warn().Err(err).Msg("Failed to remove excluded install programs from profile")
 		} else if err := in.Settle(ctx, cfg.Dir(), partPrograms); err != nil {
-			log.Warn().Err(err).Msg("The first-start record could not be written")
+			log.Warn().Err(err).Msg("Failed to record first-start completion")
 		}
 	}
 }
 
-// leaveOut drops the install's left-out programs from the profile.
+// leaveOut removes programs excluded during installation from the profile.
 func (s *ShellPath) leaveOut(ctx context.Context, in install.Install) error {
 	if len(in.Stamp.Without) == 0 {
 		return nil
@@ -118,7 +117,7 @@ func (s *ShellPath) leaveOut(ctx context.Context, in install.Install) error {
 	return err
 }
 
-// Reporter of the package manager that writes its lines to the log of the process, for the first start that nobody watches
+// logged forwards package manager output from background first-start tasks to the logger.
 type logged struct{}
 
 func (logged) Line(text string, tone packages.Tone) {

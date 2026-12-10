@@ -19,14 +19,13 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// Who wrote a turn, as a chat app tells it. Empty where nobody says
+// Author identifies the sender of a turn as reported by a chat integration.
 type Author struct {
 	ID, Name string
 	Bot      bool
 }
 
-// A turn of a session as it begins: its number among the session's turns, 1 for the first, the message, who wrote it, the model that
-// answers it, and the last message the user sent before it, empty for none
+// Turn describes the start of a session turn: 1-based number, message text, author, responding model, and prior user message.
 type Turn struct {
 	Number   int
 	Message  string
@@ -35,75 +34,73 @@ type Turn struct {
 	Previous string
 }
 
-// What memory is searched with for a turn: the message the user sent, and the question a helper model made of it with what memory
-// knows to look for, the message itself when none was made
+// Ask carries the user's message and the query used to search memory (rewritten by an auxiliary model, or the message itself).
 type Ask struct {
 	Message, Query string
 }
 
-// The work of a subagent of a session once it ended: the task it was handed, what it answered, and its own session
+// Delegation describes a completed subagent task, its result, and its child session ID.
 type Delegation struct {
 	Task, Result, Child string
 }
 
-// Service told of each turn of a session as the turn begins, with who wrote it
+// Starter is implemented by memory services that observe turn-start events with author metadata.
 type Starter interface {
 	Started(ctx context.Context, session string, turn Turn) error
 }
 
-// Service that recalls in the background after a turn for the next one, which its next Recall hands out at once
+// Queuer is implemented by memory services that prefetch recall in the background after a turn for the next turn.
 type Queuer interface {
 	Queue(ctx context.Context, session string, ask Ask) error
 }
 
-// Service told of the work of a subagent of a session once the subagent ended. A subagent runs without the memory of the session that
-// delegated, as alpha's do: nothing is recalled for its turns and nothing of them is kept. What it did reaches memory through this alone
+// Delegator is implemented by memory services that record subagent outcomes.
+// Subagents do not perform memory recall or sync during their own turns.
 type Delegator interface {
 	Delegated(ctx context.Context, session string, delegation Delegation) error
 }
 
-// One call of a service as memory tells of it: the moment, how it went and how long it took
+// Told records telemetry for a single memory service lifecycle call.
 type Told struct {
-	// turn, rewrite, recall, sync, queue, checkpoint, compacted, ended, wrote, delegated
+	// Call is one of Calls (turn, rewrite, recall, sync, queue, checkpoint, compacted, ended, wrote, delegated).
 	Call string
-	// ok, failed, late (past its bound, left running) or skipped (the service kept being late, so it was not asked)
+	// Outcome is "ok", "failed", "late" (exceeded timeout), or "skipped" (circuit-breaker open).
 	Outcome string
 	Took    time.Duration
 }
 
-// Calls a service is told of, as Told names them
+// Calls lists the lifecycle call names reported via Telling.
 var Calls = []string{"turn", "rewrite", "recall", "sync", "queue", "checkpoint", "compacted", "ended", "wrote", "delegated"}
 
-// Hands memory what is told each call of a service, such as monitoring's counter
+// Telling registers a callback invoked after each memory service lifecycle call.
 func (m *Memory) Telling(tell func(Told)) {
 	m.telling.Store(&tell)
 }
 
-// Tells of one call
+// tell emits a Told telemetry event if a callback is registered.
 func (m *Memory) tell(call, outcome string, began time.Time) {
 	if tell := m.telling.Load(); tell != nil {
 		(*tell)(Told{Call: call, Outcome: outcome, Took: time.Since(began)})
 	}
 }
 
-// Prompts with nothing to search memory with: bare greetings, thanks and go-aheads, followed by nothing but spaces and punctuation
+// trivial matches bare greetings, acknowledgments, and go-aheads that do not merit a memory search.
 var trivial = regexp.MustCompile(`(?i)^(yes|no|ok|okay|sure|thanks|thank you|y|n|yep|nope|yeah|nah|hi|hey|hello|yo|sup|continue|go ahead|` +
 	`do it|proceed|got it|cool|nice|great|done|next|lgtm|k)[\s!?.:;,"'~\x{2018}\x{2019}\x{201c}\x{201d}\x{2014}\x{2013}\x{2026}()\[\]{}<>*&^%$#@+=` +
 	"`" + `\x{a0}]*$`)
 
-// Whether a message gives memory nothing to search with: nothing, a slash command, or a bare greeting or acknowledgement, which no recall is
-// asked for nor rewritten
+// Trivial reports whether message is blank, a slash command, or a bare greeting/acknowledgment that skips recall and rewriting.
 func Trivial(message string) bool {
 	text := strings.TrimSpace(message)
 	return text == "" || strings.HasPrefix(text, "/") || trivial.MatchString(text)
 }
 
-// Text as it leaves for an outside service: its secrets masked by a marker that keeps nothing of them
+// masked redacts secrets before sending text to an external memory service.
 func masked(text string) string {
 	return redact.File(text, false)
 }
 
-// The service the profile uses and the name of its kind. false when it uses none
+// serving returns the active Service and its kind name for cfg's profile, or false if none is active.
 func (m *Memory) serving(cfg *config.Config) (Service, string, bool) {
 	service, ok := m.Service(cfg)
 	if !ok {
@@ -113,7 +110,7 @@ func (m *Memory) serving(cfg *config.Config) (Service, string, bool) {
 	return service, kind.Name, true
 }
 
-// Longest a service is waited for to recall, as the settings of the profile say
+// limit returns the configured recall timeout for cfg's profile.
 func (m *Memory) limit(cfg *config.Config) time.Duration {
 	if bound := m.Own(cfg).GetDuration(memoryconfig.RecallTimeout); bound > 0 {
 		return bound
@@ -121,23 +118,21 @@ func (m *Memory) limit(cfg *config.Config) time.Duration {
 	return memoryconfig.DefaultRecallTimeout
 }
 
-// What a bounded call came back with
+// answered holds the result of an asynchronous bounded service call.
 type answered struct {
 	text string
 	err  error
 }
 
-// One call a turn waits for, run in the background and waited for up to the profile's bound: its answer and whether it came in time. A
-// call past the bound keeps running, its answer let go when it comes, and counts toward the gate, which stops asking a service whose
-// calls keep running late until one answers again
+// bounded executes a foreground service call with a timeout and circuit-breaker gate.
+// Calls that time out continue running in the background with their result discarded and count toward the gate limit.
 func (m *Memory) bounded(ctx context.Context, cfg *config.Config, service, call string, run func(ctx context.Context) (string, error)) (string,
 	bool, error) {
 	began := time.Now()
 	key, token, bound := gateKey{profile: cfg.Profile(), service: service}, m.tokens.Add(1), m.limit(cfg)
 	if admitted, stuck, skipped := m.recalls.enter(key, token, bound); !admitted {
 		if skipped == 1 || skipped%100 == 0 {
-			log.Warn().Str("service", service).Str("profile", key.profile).Msgf("The memory service has %d calls running past their time "+
-				"limit, so it is not asked until it answers again (%d skipped)", stuck, skipped)
+			log.Warn().Str("service", service).Str("profile", key.profile).Msgf("Memory service has %d calls past the timeout; skipping requests until a probe succeeds (%d skipped)", stuck, skipped)
 		}
 		m.tell(call, "skipped", began)
 		return "", false, nil
@@ -160,8 +155,7 @@ func (m *Memory) bounded(ctx context.Context, cfg *config.Config, service, call 
 		m.tell(call, outcome, began)
 		return got.text, true, got.err
 	case <-timer.C:
-		log.Warn().Str("service", service).Str("profile", key.profile).Msgf("The memory service took longer than %s to %s, so the turn "+
-			"continues without it. The call keeps running, and its result is discarded", bound, call)
+		log.Warn().Str("service", service).Str("profile", key.profile).Msgf("Memory service took longer than %s for %s; continuing without it and discarding the result", bound, call)
 		m.tell(call, "late", began)
 		return "", false, nil
 	case <-ctx.Done():
@@ -169,14 +163,13 @@ func (m *Memory) bounded(ctx context.Context, cfg *config.Config, service, call 
 	}
 }
 
-// One call in the background, asked unless the service's calls keep running past the stall: whether it was asked, and how it went
+// gated runs a background service call unless the circuit breaker is open due to stalled calls.
 func (m *Memory) gated(cfg *config.Config, service, call string, run func() error) {
 	began := time.Now()
 	key, token := gateKey{profile: cfg.Profile(), service: service}, m.tokens.Add(1)
 	if admitted, stuck, skipped := m.calls.enter(key, token, stall); !admitted {
 		if skipped == 1 || skipped%100 == 0 {
-			log.Warn().Str("service", service).Str("profile", key.profile).Msgf("The memory service has %d calls stuck for over %s, so session "+
-				"events are not sent to it until it responds again (%d skipped)", stuck, stall, skipped)
+			log.Warn().Str("service", service).Str("profile", key.profile).Msgf("Memory service has %d calls stuck over %s; skipping session events until it responds (%d skipped)", stuck, stall, skipped)
 		}
 		m.tell(call, "skipped", began)
 		return
@@ -185,20 +178,20 @@ func (m *Memory) gated(cfg *config.Config, service, call string, run func() erro
 	recovered(func() { err = run() })
 	m.calls.leave(key, token, err == nil)
 	if err != nil {
-		log.Debug().Str("service", service).Err(err).Msg("The memory service did not take " + call)
+		log.Debug().Str("service", service).Err(err).Msg("memory service " + call + " failed")
 		m.tell(call, "failed", began)
 		return
 	}
 	m.tell(call, "ok", began)
 }
 
-// Queues the work on the worker of the profile, which runs its tasks one at a time in order. false once memory closed
+// later enqueues work onto cfg's per-profile serial worker, returning false if Memory is shutting down.
 func (m *Memory) later(cfg *config.Config, kind string, work func(ctx context.Context)) bool {
 	profile := cfg.Profile()
 	m.wmu.Lock()
 	if m.shut {
 		m.wmu.Unlock()
-		log.Debug().Str("profile", profile).Msg("Memory is closing, so pending service work is dropped")
+		log.Debug().Str("profile", profile).Msg("memory is closing; dropping pending service work")
 		return false
 	}
 	w := m.workers[profile]
@@ -211,12 +204,12 @@ func (m *Memory) later(cfg *config.Config, kind string, work func(ctx context.Co
 	return ok
 }
 
-// Waits until the work queued for the profile's service before now ran, up to the wait. false when it did not in time
+// Settle blocks until all previously queued work for cfg's profile finishes or wait expires.
 func (m *Memory) Settle(cfg *config.Config, wait time.Duration) bool {
 	return m.settle(cfg.Profile(), wait)
 }
 
-// Waits until the work queued for the service of the profile of the name before now ran, up to the wait. false when it did not in time
+// settle blocks until all previously queued work for profile finishes or wait expires.
 func (m *Memory) settle(profile string, wait time.Duration) bool {
 	m.wmu.Lock()
 	w := m.workers[profile]
@@ -238,8 +231,7 @@ func (m *Memory) settle(profile string, wait time.Duration) bool {
 	}
 }
 
-// Tells the service of the profile a turn of the session begins, waited for up to the bound of a recall: alpha's on_turn_start. The
-// message and the one before it leave with their secrets masked, who wrote it and the model as they are
+// Begin notifies a Starter memory service that a turn started, with secrets redacted from Message and Previous.
 func (m *Memory) Begin(ctx context.Context, cfg *config.Config, session string, turn Turn) {
 	service, name, ok := m.serving(cfg)
 	if !ok {
@@ -253,14 +245,12 @@ func (m *Memory) Begin(ctx context.Context, cfg *config.Config, session string, 
 	if _, _, err := m.bounded(ctx, cfg, name, "turn", func(ctx context.Context) (string, error) {
 		return "", starter.Started(ctx, session, turn)
 	}); err != nil {
-		log.Debug().Str("service", name).Err(err).Msg("The memory service was not notified about the turn")
+		log.Debug().Str("service", name).Err(err).Msg("failed to notify memory service of turn start")
 	}
 }
 
-// What the service of the profile recalls for the turn's message, the one recall of a turn: none for a message that gives nothing to
-// search with. Else searched with the question a helper model makes of it, as the session's helper models on the context make it, and
-// waited for up to the profile's bound. A long recall is saved to a file the model reads when the settings say so. The turn's ask is kept
-// for the recall queued once the turn ends, and a message with nothing to search with leaves none, so no ask of an earlier turn is queued
+// Recall queries the profile's memory service for message, using query rewriting when enabled and storing the ask for post-turn prefetch.
+// Trivial messages clear any prior ask and return "". Large recalls may spill to a file if PrefetchSpill is enabled.
 func (m *Memory) Recall(ctx context.Context, cfg *config.Config, session, message string) string {
 	if Trivial(message) {
 		m.amu.Lock()
@@ -278,7 +268,7 @@ func (m *Memory) Recall(ctx context.Context, cfg *config.Config, session, messag
 		return service.Recall(ctx, session, ask)
 	})
 	if err != nil {
-		log.Debug().Str("service", name).Err(err).Msg("The memory service recalled nothing")
+		log.Debug().Str("service", name).Err(err).Msg("memory service recall failed")
 		return ""
 	}
 	recalled = strings.TrimSpace(recalled)
@@ -289,7 +279,7 @@ func (m *Memory) Recall(ctx context.Context, cfg *config.Config, session, messag
 	return recalled
 }
 
-// Keeps the ask of the session's turn for the recall queued once it ends
+// remember saves the turn's Ask so Keep can enqueue a background prefetch after the turn finishes.
 func (m *Memory) remember(session string, ask Ask) {
 	m.amu.Lock()
 	defer m.amu.Unlock()
@@ -299,20 +289,17 @@ func (m *Memory) remember(session string, ask Ask) {
 	m.asked[session] = ask
 }
 
-// Most sessions whose last ask is kept at once
+// mostAsked caps the number of per-session Ask entries retained simultaneously.
 const mostAsked = 1024
 
-// Unask forgets the ask of the session's turn that ended with nothing to keep, such as one stopped or failed, so no later turn queues a
-// recall on it
+// Unask discards the stored Ask for a cancelled or failed turn so subsequent turns do not prefetch on it.
 func (m *Memory) Unask(session string) {
 	m.amu.Lock()
 	defer m.amu.Unlock()
 	delete(m.asked, session)
 }
 
-// Keep sends the service the exchange that ended a session turn, then makes it recall in the background for the next turn using this
-// turn's request, both in order on the profile's worker. A turn without searchable text in its message does not queue a recall, and the
-// ask is taken once, so a turn that recalled nothing never queues the ask of an earlier one.
+// Keep syncs the completed exchange to the profile's service and queues background prefetch for the next turn when applicable.
 func (m *Memory) Keep(cfg *config.Config, session string, turn Exchange) {
 	m.amu.Lock()
 	ask, asked := m.asked[session]
@@ -335,7 +322,7 @@ func (m *Memory) Keep(cfg *config.Config, session string, turn Exchange) {
 	})
 }
 
-// Hands the service the messages of a session whose context was compacted, on the profile's worker
+// Compact notifies the profile's memory service of compacted conversation exchanges on the profile worker.
 func (m *Memory) Compact(cfg *config.Config, session string, conversation []Exchange) {
 	service, name, ok := m.serving(cfg)
 	if !ok || len(conversation) == 0 {
@@ -347,7 +334,7 @@ func (m *Memory) Compact(cfg *config.Config, session string, conversation []Exch
 	})
 }
 
-// Hands the service every message of a session that closed, on the profile's worker, and forgets the session's ask
+// End notifies the profile's memory service that session closed and clears any stored Ask for that session.
 func (m *Memory) End(cfg *config.Config, session string, conversation []Exchange) {
 	m.amu.Lock()
 	delete(m.asked, session)
@@ -362,7 +349,7 @@ func (m *Memory) End(cfg *config.Config, session string, conversation []Exchange
 	})
 }
 
-// Tells the service of the profile of the work of a subagent of the session once it ended, on the profile's worker: alpha's on_delegation
+// Delegated notifies a Delegator memory service of a completed subagent task on the profile worker.
 func (m *Memory) Delegated(cfg *config.Config, session string, delegation Delegation) {
 	service, name, ok := m.serving(cfg)
 	if !ok {
@@ -378,7 +365,7 @@ func (m *Memory) Delegated(cfg *config.Config, session string, delegation Delega
 	})
 }
 
-// Exchanges with their secrets masked
+// maskedAll returns a copy of conversation with secrets redacted from each exchange.
 func maskedAll(conversation []Exchange) []Exchange {
 	out := make([]Exchange, len(conversation))
 	for i, exchange := range conversation {
@@ -387,24 +374,20 @@ func maskedAll(conversation []Exchange) []Exchange {
 	return out
 }
 
-// What the service of the profile keeps of what a compaction of the session is about to fold away, handed the exchanges of the user and
-// the agent of those messages alone (alpha's evidence), after what was queued for it ran: what it hands the summary to keep, empty for
-// nothing. With required, as the settings ask for a durable checkpoint before every compaction, a profile whose service keeps none, or
-// one that failed to, is refused in words, which stops the compaction. Otherwise a service that fails is let be
+// PreCompress requests a pre-compaction checkpoint from a Checkpointer service after draining queued work.
+// When required is true, missing checkpoint support or checkpoint errors abort compaction.
 func (m *Memory) PreCompress(ctx context.Context, cfg *config.Config, session string, folded []*sessionsv1.Message, required bool) (string, error) {
 	service, name, ok := m.serving(cfg)
 	if !ok {
 		if required {
-			return "", errors.New("This profile has no memory service that saves session checkpoints, so the session is not summarized while Require " +
-				"a checkpoint is on. Pick a memory service that saves checkpoints in /memory, or turn Require a checkpoint off in /settings.")
+			return "", errors.New("This profile does not have a checkpoint-capable memory service, so summarization is blocked while Require a checkpoint is enabled. Select a checkpoint-capable service in /memory, or disable Require a checkpoint in /settings.")
 		}
 		return "", nil
 	}
 	kind, _ := m.Uses(cfg)
 	checkpointer, has := service.(Checkpointer)
 	if required && (!has || !kind.Checkpoints) {
-		return "", errors.New(kind.Title + " does not save session checkpoints, so the session is not summarized while Require a checkpoint is on. " +
-			"Pick a memory service that saves checkpoints in /memory, or turn Require a checkpoint off in /settings.")
+		return "", errors.New(kind.Title + " does not save session checkpoints, so summarization is blocked while Require a checkpoint is enabled. Select a checkpoint-capable service in /memory, or disable Require a checkpoint in /settings.")
 	}
 	if !has {
 		return "", nil
@@ -417,30 +400,30 @@ func (m *Memory) PreCompress(ctx context.Context, cfg *config.Config, session st
 	if err != nil {
 		m.tell("checkpoint", "failed", began)
 		if required {
-			return "", fmt.Errorf("The memory service %s did not save a session checkpoint, so the session was not summarized: %w", kind.Title, err)
+			return "", fmt.Errorf("memory service %s failed to save a session checkpoint, blocking summarization: %w", kind.Title, err)
 		}
-		log.Debug().Str("service", name).Err(err).Msg("The memory service kept nothing before the compaction")
+		log.Debug().Str("service", name).Err(err).Msg("memory service pre-compaction checkpoint failed")
 		return "", nil
 	}
 	m.tell("checkpoint", "ok", began)
 	return strings.TrimSpace(kept), nil
 }
 
-// Calls of the profile's service running past their bound now, and those skipped in a row as it kept being late
+// Stuck returns the count of overdue in-flight calls and consecutively skipped calls for cfg's profile.
 func (m *Memory) Stuck(cfg *config.Config) (stuck, skipped int) {
 	recallStuck, recallSkipped := m.recalls.standing(cfg.Profile())
 	callStuck, callSkipped := m.calls.standing(cfg.Profile())
 	return recallStuck + callStuck, recallSkipped + callSkipped
 }
 
-// How the last close let go of the work queued for the services
+// Drained reports the Drain outcome from the most recent Close call.
 func (m *Memory) Drained() Drain {
 	m.wmu.Lock()
 	defer m.wmu.Unlock()
 	return m.drained
 }
 
-// Shuts every worker, gives the work queued a bounded while to run in order, then lets go of what has not started, telling how much
+// drain shuts down all workers, waits up to drainBound for queued tasks, and cancels remaining pending tasks.
 func (m *Memory) drain() {
 	m.wmu.Lock()
 	m.shut = true
@@ -490,24 +473,24 @@ func (m *Memory) drain() {
 	m.drained = state
 	m.wmu.Unlock()
 	if state.Status != "drained" {
-		log.Warn().Msgf("Memory closed after %s and dropped pending service work: %d writes and %d recalls never ran, %d calls still running",
+		log.Warn().Msgf("Memory shutdown timed out after %s: dropped %d pending writes and %d recalls, %d calls still running",
 			drainBound, state.Writes, state.Prefetches, state.Running)
 	}
 }
 
-// Parts of the host the moments keep, made by New
+// moments holds the synchronization and gating state initialized by New.
 type moments struct {
-	// Calls a turn waits for and calls in the background, each gated apart, and the tokens of the calls
+	// recalls and calls enforce separate circuit breakers for foreground vs background calls.
 	recalls, calls *gate
 	tokens         atomic.Uint64
-	// Workers of the profiles, whether memory closed for good, and how the last close drained
+	// Per-profile serial workers and shutdown state.
 	wmu     sync.Mutex
 	workers map[string]*worker
 	shut    bool
 	drained Drain
-	// Ask of the last turn of each session, for the recall queued as it ends
+	// asked retains each session's most recent Ask for post-turn background prefetching.
 	amu   sync.Mutex
 	asked map[string]Ask
-	// What is told each call of a service, nil until one is handed over
+	// telling holds the optional lifecycle telemetry callback.
 	telling atomic.Pointer[func(Told)]
 }

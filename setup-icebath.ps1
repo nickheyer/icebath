@@ -1,7 +1,7 @@
-# Builds icebath.exe in this source checkout and publishes it
+# Builds and installs icebath.exe from this source checkout
 [CmdletBinding(PositionalBinding = $false)]
 param(
-    # Build, publish nothing
+    # Build only without installing
     [switch]$BuildOnly,
     [Parameter(ValueFromRemainingArguments = $true)]
     [string[]]$Rest = @()
@@ -11,7 +11,7 @@ $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 
 if (-not (Get-Command go -CommandType Application -ErrorAction SilentlyContinue)) {
-    Write-Host 'x  Building icebath needs Go v1.27 or later: https://go.dev/dl' -ForegroundColor Red
+    Write-Host 'x  Go v1.27 or later is required to build icebath: https://go.dev/dl' -ForegroundColor Red
     exit 1
 }
 
@@ -27,7 +27,7 @@ try {
         try {
             [IO.File]::Delete($program)
         } catch {
-            # Windows keeps a running program's file: it goes aside as swap_windows.go names it, swept once nothing runs it
+            # Move locked running binary aside using the swap_windows.go naming convention for later cleanup
             [IO.File]::Move($program, "$program.old-$([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() * 1000000)")
         }
     }

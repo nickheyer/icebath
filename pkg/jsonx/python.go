@@ -14,27 +14,24 @@ import (
 )
 
 const (
-	// maxDigits caps the decimal digits Python converts between an int and text, sys.int_info.default_max_str_digits
+	// maxDigits is Python's default sys.int_info.default_max_str_digits limit.
 	maxDigits = 4300
-	// maxDepth caps how deep lists and objects nest, the same cap encoding/json and Decode apply
+	// maxDepth is the maximum container nesting depth matching encoding/json and Decode.
 	maxDepth = 10000
 )
 
 var (
-	// ErrValue matches every failure Python raises as ValueError: JSON text that does not parse, an int with more than 4300 digits,
-	// text that is not a number, and text with a lone surrogate on its way to UTF-8
-	ErrValue = errors.New("The value does not convert.")
-	// ErrType matches every failure Python raises as TypeError: a conversion given a value of a type it does not take
-	ErrType = errors.New("The conversion does not take a value of this type.")
-	// ErrOverflow matches every failure Python raises as OverflowError: an infinity converted to an int, and an int past the float
-	// range converted to a float
-	ErrOverflow = errors.New("The number is out of range for the conversion.")
-	// ErrDepth reports lists and objects nested more than 10000 levels deep, where Python raises RecursionError
-	ErrDepth = errors.New("Lists and objects nest deeper than 10000 levels.")
+	// ErrValue corresponds to Python ValueError (invalid JSON syntax, digit-limit overflow, invalid number strings, or lone surrogates).
+	ErrValue = errors.New("invalid value for conversion")
+	// ErrType corresponds to Python TypeError for unsupported value types.
+	ErrType = errors.New("unsupported type for conversion")
+	// ErrOverflow corresponds to Python OverflowError (infinity to int, or out-of-range int to float).
+	ErrOverflow = errors.New("number out of range for conversion")
+	// ErrDepth corresponds to Python RecursionError when nesting exceeds 10000 levels.
+	ErrDepth = errors.New("nesting depth exceeds 10000 levels")
 )
 
-// failure is an error with its own sentence. errors.Is matches it against its kind, one of the errors above, and errors.As reaches the
-// error behind it when there is one.
+// failure wraps a sentinel error kind with a formatted message and optional underlying cause.
 type failure struct {
 	kind  error
 	text  string
@@ -43,7 +40,7 @@ type failure struct {
 
 func (f *failure) Error() string { return f.text }
 
-// Unwrap returns the kind, and the error behind the failure when there is one.
+// Unwrap returns the sentinel error kind and optional underlying cause.
 func (f *failure) Unwrap() []error {
 	if f.cause == nil {
 		return []error{f.kind}
@@ -51,53 +48,51 @@ func (f *failure) Unwrap() []error {
 	return []error{f.kind, f.cause}
 }
 
-// DecodeError reports JSON text that DecodeLoose cannot parse, where Python raises JSONDecodeError. errors.Is matches it against
-// ErrValue, because JSONDecodeError is a ValueError.
+// DecodeError reports invalid JSON encountered by DecodeLoose (corresponding to Python JSONDecodeError / ErrValue).
 type DecodeError struct {
-	Problem string // what the text has at Offset, worded to follow "has"
-	Offset  int    // byte offset into the text
+	Problem string // syntax error description at Offset
+	Offset  int    // byte offset in the input
 }
 
-// Error returns the problem and its offset as a sentence.
+// Error returns the formatted decode error message.
 func (e *DecodeError) Error() string {
-	return "The JSON text has " + e.Problem + " at byte " + strconv.Itoa(e.Offset) + "."
+	return "invalid JSON: " + e.Problem + " at byte " + strconv.Itoa(e.Offset)
 }
 
 // Unwrap returns ErrValue.
 func (e *DecodeError) Unwrap() error { return ErrValue }
 
-// Kind identifies the Python type that KindOf finds for a Go value.
+// Kind identifies the Python type corresponding to a Go value.
 type Kind uint8
 
-// KindOther covers every Go value with no Python JSON type, and each kind after it covers one Python type that json.loads returns.
+// KindOther covers Go values without a Python JSON type. Subsequent constants correspond to json.loads result types.
 const (
-	KindOther Kind = iota // a Go value with no Python JSON type: bytes, a struct, a channel or a function
-	KindNone              // nil and a nil pointer
+	KindOther Kind = iota // Go value with no Python JSON type (bytes, struct, channel, or func)
+	KindNone              // nil or typed nil pointer
 	KindBool              // bool
-	KindInt               // every Go integer type, *big.Int, and a json.Number without a fraction or an exponent
-	KindFloat             // float32, float64, and a json.Number with a fraction or an exponent
+	KindInt               // Go integer types, *big.Int, and integer json.Number
+	KindFloat             // float32, float64, and non-integer json.Number
 	KindStr               // string
-	KindList              // a slice or an array of anything but bytes
-	KindDict              // *Object, and a map with string keys
+	KindList              // slice or array of non-byte elements
+	KindDict              // *Object or string-keyed map
 )
 
-// KindOf returns the Python type for v. A named Go type reads as its underlying type, and a pointer or an interface reads as its
-// target value.
+// KindOf returns the Python type for v, unwrapping pointers, interfaces, and named types.
 func KindOf(v any) Kind {
 	return classify(v).kind
 }
 
-// pyValue is a Go value read as a Python value.
+// pyValue normalizes a Go value into its Python representation.
 type pyValue struct {
 	kind  Kind
-	whole int64    // a bool as 0 or 1, or an int inside the int64 range
-	large *big.Int // an int past the int64 range, nil otherwise
-	float float64  // a float
-	text  string   // a str
-	inner any      // a list, a dict, or a value with no Python type, read through pointers and interfaces
+	whole int64    // bool (0 or 1) or int64 integer
+	large *big.Int // integer outside int64 range
+	float float64  // float value
+	text  string   // string value
+	inner any      // underlying list, dict, or unsupported value
 }
 
-// exact returns a bool or an int as a big integer.
+// exact returns a bool or int as a *big.Int.
 func (p pyValue) exact() *big.Int {
 	if p.large != nil {
 		return p.large
@@ -105,12 +100,12 @@ func (p pyValue) exact() *big.Int {
 	return big.NewInt(p.whole)
 }
 
-// numeric reports whether p is a bool, an int or a float, the three types Python compares by value.
+// numeric reports whether p is a bool, int, or float.
 func (p pyValue) numeric() bool {
 	return p.kind == KindBool || p.kind == KindInt || p.kind == KindFloat
 }
 
-// classify reads v as a Python value. It follows Go pointers and interfaces, and reads a named Go type like its underlying type.
+// classify normalizes v into a pyValue, following pointers, interfaces, and named types.
 func classify(v any) pyValue {
 	for range maxDepth {
 		switch x := v.(type) {
@@ -203,7 +198,7 @@ func classify(v any) pyValue {
 	return pyValue{kind: KindOther, inner: v}
 }
 
-// unsigned reads a Go unsigned integer as a Python int.
+// unsigned converts a uint64 to a pyValue integer.
 func unsigned(u uint64) pyValue {
 	if u <= math.MaxInt64 {
 		return pyValue{kind: KindInt, whole: int64(u)}
@@ -211,8 +206,7 @@ func unsigned(u uint64) pyValue {
 	return pyValue{kind: KindInt, large: new(big.Int).SetUint64(u)}
 }
 
-// number reads a json.Number like json.loads reads its text: an int without a fraction or an exponent, a float with either, and a
-// value with no Python type when the text is not a JSON number.
+// number parses a json.Number as an int, float, or KindOther if invalid.
 func number(s string) pyValue {
 	end, fraction, ok := literal(s, 0)
 	switch {
@@ -229,7 +223,7 @@ func number(s string) pyValue {
 	return pyValue{kind: KindInt, large: n}
 }
 
-// items returns the items in a value that classify reads as a list.
+// items extracts the elements of a list value.
 func items(v any) []any {
 	switch x := v.(type) {
 	case []any:
@@ -261,8 +255,7 @@ func items(v any) []any {
 	return out
 }
 
-// entries returns the keys in a value that classify reads as a dict, in the dict order, and a lookup for the value at a key. A Go map
-// has no order, so its keys come sorted.
+// entries extracts the ordered keys and lookup function for a dict value (sorting Go map keys).
 func entries(v any) ([]string, func(string) (any, bool)) {
 	switch x := v.(type) {
 	case *Object:
@@ -293,7 +286,7 @@ func entries(v any) ([]string, func(string) (any, bool)) {
 	}
 }
 
-// sorted returns the map keys in code point order.
+// sorted returns map keys sorted by Python code point order.
 func sorted[V any](m map[string]V) []string {
 	keys := make([]string, 0, len(m))
 	for key := range m {
@@ -303,13 +296,12 @@ func sorted[V any](m map[string]V) []string {
 	return keys
 }
 
-// order sorts keys in code point order, which matches the Python str order.
+// order sorts keys in Python code point order.
 func order(keys []string) {
 	slices.SortStableFunc(keys, func(a, b string) int { return strings.Compare(canonical(a), canonical(b)) })
 }
 
-// pyRune decodes the first code point in s: a UTF-8 character, a lone surrogate in its three-byte form, or U+DC00 plus a byte that is
-// neither, like the Python surrogateescape decoding.
+// pyRune decodes the next UTF-8 rune, three-byte lone surrogate, or surrogateescape byte (U+DC00 + byte).
 func pyRune(s string) (rune, int) {
 	r, n := utf8.DecodeRuneInString(s)
 	if r != utf8.RuneError || n != 1 {
@@ -321,7 +313,7 @@ func pyRune(s string) (rune, int) {
 	return 0xdc00 + rune(s[0]), 1
 }
 
-// appendCode appends r in UTF-8, and a lone surrogate in the same three-byte form.
+// appendCode appends r in UTF-8, preserving lone surrogates in their three-byte encoding.
 func appendCode(b []byte, r rune) []byte {
 	if r >= 0xd800 && r <= 0xdfff {
 		return append(b, 0xed, byte(0x80|r>>6&0x3f), byte(0x80|r&0x3f))
@@ -329,8 +321,7 @@ func appendCode(b []byte, r rune) []byte {
 	return utf8.AppendRune(b, r)
 }
 
-// canonical returns s with each byte that is neither UTF-8 nor part of a three-byte lone surrogate replaced by the three-byte form for
-// U+DC00 plus the byte. Two strings with the same Python code points then have the same bytes.
+// canonical normalizes invalid UTF-8 bytes in s to three-byte surrogateescape form so equal Python code points share the same bytes.
 func canonical(s string) string {
 	if utf8.ValidString(s) {
 		return s
@@ -344,17 +335,13 @@ func canonical(s string) string {
 	return string(b)
 }
 
-// DecodeLoose reads JSON text the way Python's json.loads reads a str. An object comes back as an *Object, with each key in the place
-// it first had and with its last value. A list comes back as []any, an int as int64 or, past the int64 range, as *big.Int, a float as
-// float64 and text as a string. The NaN, Infinity and -Infinity literals give their float values, and a float literal past the float
-// range gives an infinity. A \u escape for a lone surrogate gives the three bytes UTF-8 would use for that code point, and a byte in a
-// string literal that is not UTF-8 gives U+DC00 plus the byte, like the Python surrogateescape decoding. Text that does not parse
-// fails with a *DecodeError, an int literal with more than 4300 digits fails with ErrValue, and lists and objects nested more than
-// 10000 levels deep fail with ErrDepth.
+// DecodeLoose decodes JSON matching Python's json.loads, supporting NaN, Infinity, -Infinity, arbitrary-precision integers (up to 4300
+// digits), and surrogate-escaped strings. Returns *DecodeError on syntax errors, ErrValue on digit-limit overflow, and ErrDepth when
+// nesting exceeds 10000 levels.
 func DecodeLoose(data []byte) (any, error) {
 	d := &decoder{s: string(data)}
 	if strings.HasPrefix(d.s, "\xef\xbb\xbf") {
-		return nil, d.fail("a byte order mark")
+		return nil, d.fail("unexpected byte order mark")
 	}
 	d.space()
 	v, err := d.value(0)
@@ -363,35 +350,35 @@ func DecodeLoose(data []byte) (any, error) {
 	}
 	d.space()
 	if d.i < len(d.s) {
-		return nil, d.fail("extra data after the value")
+		return nil, d.fail("extra data after value")
 	}
 	return v, nil
 }
 
-// decoder reads one JSON text from its start.
+// decoder parses JSON input.
 type decoder struct {
-	s string // the text
-	i int    // offset into s for the next character
+	s string // JSON input
+	i int    // current byte offset
 }
 
-// fail returns a *DecodeError for the problem at the current offset.
+// fail returns a *DecodeError for the syntax error at the current offset.
 func (d *decoder) fail(problem string) error {
 	return &DecodeError{Problem: problem, Offset: d.i}
 }
 
-// space skips the JSON whitespace at the current offset: spaces, tabs, newlines and carriage returns.
+// space skips JSON whitespace at the current offset.
 func (d *decoder) space() {
 	for d.i < len(d.s) && (d.s[d.i] == ' ' || d.s[d.i] == '\t' || d.s[d.i] == '\n' || d.s[d.i] == '\r') {
 		d.i++
 	}
 }
 
-// value reads the value at the current offset, inside depth lists and objects.
+// value parses the JSON value at the current offset.
 func (d *decoder) value(depth int) (any, error) {
 	rest := d.s[d.i:]
 	switch {
 	case rest == "":
-		return nil, d.fail("no value")
+		return nil, d.fail("expected value")
 	case rest[0] == '"':
 		d.i++
 		return d.text()
@@ -420,11 +407,11 @@ func (d *decoder) value(depth int) (any, error) {
 	}
 	end, fraction, ok := literal(d.s, d.i)
 	if !ok {
-		return nil, d.fail("no value")
+		return nil, d.fail("expected value")
 	}
 	text := d.s[d.i:end]
 	if fraction {
-		// A literal past the float range gives an infinity, the value Python's float() returns for it
+		// Float literals exceeding float64 range produce +/-Infinity, matching Python float().
 		f, _ := strconv.ParseFloat(text, 64)
 		d.i = end
 		return f, nil
@@ -437,7 +424,7 @@ func (d *decoder) value(depth int) (any, error) {
 	return n, nil
 }
 
-// text reads the rest of a string literal after its opening quote.
+// text parses the remainder of a string literal after its opening quote.
 func (d *decoder) text() (string, error) {
 	start := d.i - 1
 	var b []byte
@@ -453,7 +440,7 @@ func (d *decoder) text() (string, error) {
 			d.i++
 			return canonical(out), nil
 		case c < 0x20:
-			return "", d.fail("a control character in a string")
+			return "", d.fail("unescaped control character in string")
 		case c != '\\':
 			d.i++
 			continue
@@ -466,16 +453,15 @@ func (d *decoder) text() (string, error) {
 		b = appendCode(b, r)
 		from = d.i
 	}
-	return "", &DecodeError{Problem: "an unterminated string", Offset: start}
+	return "", &DecodeError{Problem: "unterminated string", Offset: start}
 }
 
-// escape reads an escape after its backslash and returns the code point. A \u escape for a high surrogate joins the \u escape for a
-// low surrogate right after it into one code point, and stays a lone surrogate before anything else.
+// escape parses a backslash escape sequence, combining valid high/low surrogate pairs.
 func (d *decoder) escape(start int) (rune, error) {
 	at := d.i
 	d.i++
 	if d.i >= len(d.s) {
-		return 0, &DecodeError{Problem: "an unterminated string", Offset: start}
+		return 0, &DecodeError{Problem: "unterminated string", Offset: start}
 	}
 	c := d.s[d.i]
 	switch c {
@@ -499,11 +485,11 @@ func (d *decoder) escape(start int) (rune, error) {
 		return '\t', nil
 	case 'u':
 	default:
-		return 0, d.fail("an invalid escape")
+		return 0, d.fail("invalid escape sequence")
 	}
 	r, ok := hex4(d.s, d.i+1)
 	if !ok {
-		return 0, &DecodeError{Problem: `an invalid \u escape`, Offset: at}
+		return 0, &DecodeError{Problem: `invalid \u escape`, Offset: at}
 	}
 	d.i += 5
 	if r >= 0xd800 && r <= 0xdbff && strings.HasPrefix(d.s[d.i:], `\u`) {
@@ -515,7 +501,7 @@ func (d *decoder) escape(start int) (rune, error) {
 	return r, nil
 }
 
-// hex4 reads the four hex digits at i.
+// hex4 parses four hexadecimal digits at offset i.
 func hex4(s string, i int) (rune, bool) {
 	if i+4 > len(s) {
 		return 0, false
@@ -537,7 +523,7 @@ func hex4(s string, i int) (rune, bool) {
 	return r, true
 }
 
-// object reads the object with its opening brace at the current offset, nested depth levels deep.
+// object parses a JSON object starting at the opening brace.
 func (d *decoder) object(depth int) (any, error) {
 	if depth > maxDepth {
 		return nil, ErrDepth
@@ -551,7 +537,7 @@ func (d *decoder) object(depth int) (any, error) {
 	}
 	for {
 		if d.i >= len(d.s) || d.s[d.i] != '"' {
-			return nil, d.fail("no quoted key")
+			return nil, d.fail("expected quoted key")
 		}
 		d.i++
 		key, err := d.text()
@@ -560,7 +546,7 @@ func (d *decoder) object(depth int) (any, error) {
 		}
 		d.space()
 		if d.i >= len(d.s) || d.s[d.i] != ':' {
-			return nil, d.fail("no colon after a key")
+			return nil, d.fail("expected colon after key")
 		}
 		d.i++
 		d.space()
@@ -579,7 +565,7 @@ func (d *decoder) object(depth int) (any, error) {
 	}
 }
 
-// list reads the list with its opening bracket at the current offset, nested depth levels deep.
+// list parses a JSON array starting at the opening bracket.
 func (d *decoder) list(depth int) (any, error) {
 	if depth > maxDepth {
 		return nil, ErrDepth
@@ -607,8 +593,7 @@ func (d *decoder) list(depth int) (any, error) {
 	}
 }
 
-// next reads what follows an item in a list or an object: the closing bracket end, and then it reports true, or a comma and the space
-// after the comma. A comma right before end is the trailing comma json.loads refuses.
+// next checks for the closing delimiter end or consumes a comma separator, rejecting trailing commas.
 func (d *decoder) next(end byte) (bool, error) {
 	d.space()
 	if d.i < len(d.s) && d.s[d.i] == end {
@@ -616,19 +601,18 @@ func (d *decoder) next(end byte) (bool, error) {
 		return true, nil
 	}
 	if d.i >= len(d.s) || d.s[d.i] != ',' {
-		return false, d.fail("no comma between items")
+		return false, d.fail("expected comma between items")
 	}
 	comma := d.i
 	d.i++
 	d.space()
 	if d.i < len(d.s) && d.s[d.i] == end {
-		return false, &DecodeError{Problem: "a trailing comma", Offset: comma}
+		return false, &DecodeError{Problem: "trailing comma", Offset: comma}
 	}
 	return false, nil
 }
 
-// literal matches the JSON number at i. It returns where the number ends, whether a fraction or an exponent makes it a float, and
-// whether a number starts at i at all.
+// literal scans a JSON number starting at i, returning its end offset, whether it has a fraction or exponent, and validity.
 func literal(s string, i int) (int, bool, bool) {
 	if i < len(s) && s[i] == '-' {
 		i++
@@ -659,7 +643,7 @@ func literal(s string, i int) (int, bool, bool) {
 	return i, fraction, true
 }
 
-// digitsEnd returns where the run of ASCII digits at i ends.
+// digitsEnd advances past consecutive ASCII digits starting at i.
 func digitsEnd(s string, i int) int {
 	for i < len(s) && isDigit(s[i]) {
 		i++
@@ -672,7 +656,7 @@ func isDigit(c byte) bool {
 	return c >= '0' && c <= '9'
 }
 
-// intLiteral reads an int literal as int64, or as *big.Int past the int64 range.
+// intLiteral parses an integer literal as int64 or *big.Int.
 func intLiteral(text string) (any, error) {
 	if digits := len(strings.TrimPrefix(text, "-")); digits > maxDigits {
 		return nil, tooLong(digits)
@@ -684,25 +668,20 @@ func intLiteral(text string) (any, error) {
 	return n, nil
 }
 
-// tooLong returns the failure for an int with more than 4300 digits.
+// tooLong returns an ErrValue error when an integer exceeds 4300 digits.
 func tooLong(digits int) error {
-	return &failure{kind: ErrValue, text: "An integer has " + strconv.Itoa(digits) + " digits, past the limit of 4300."}
+	return &failure{kind: ErrValue, text: "integer has " + strconv.Itoa(digits) + " digits, exceeding the 4300-digit limit"}
 }
 
-// Style sets the json.dumps arguments for Dumps. The zero Style matches json.dumps with no arguments.
+// Style configures formatting for Dumps. The zero Style matches json.dumps with no arguments.
 type Style struct {
-	Compact bool // separators=(",", ":") in place of the default ", " and ": "
-	Unicode bool // ensure_ascii=False, which writes text past ASCII in UTF-8 in place of \u escapes
-	Sorted  bool // sort_keys=True, which writes object keys in code point order
+	Compact bool // use separators=(",", ":") instead of ", " and ": "
+	Unicode bool // emit non-ASCII runes directly (ensure_ascii=False)
+	Sorted  bool // sort object keys by code point (sort_keys=True)
 }
 
-// Dumps writes v the way Python's json.dumps writes it, with the arguments that style sets. An int comes out exact at any size, a
-// finite float in its Python repr, and NaN and the infinities as NaN, Infinity and -Infinity. A json.Number comes out as the value
-// json.loads reads from its text, so 1.50 becomes 1.5 and 1E5 becomes 100000.0. An *Object keeps its key order unless style sorts
-// the keys, and a Go map always comes out with sorted keys. With Unicode set, a lone surrogate comes out in its three-byte form, and
-// the result is then not valid UTF-8, where Python returns a str that fails to encode. Any other Go value passes through encoding/json
-// first. Bytes fail with ErrType, an int with more than 4300 digits fails with ErrValue, and lists and objects nested more than 10000
-// levels deep fail with ErrDepth.
+// Dumps formats v matching Python's json.dumps with style. Returns ErrType for bytes or unsupported types, ErrValue when integers exceed
+// 4300 digits, and ErrDepth when nesting exceeds 10000 levels.
 func Dumps(v any, style Style) ([]byte, error) {
 	d := &dumper{style: style}
 	if err := d.value(v, 0); err != nil {
@@ -711,26 +690,25 @@ func Dumps(v any, style Style) ([]byte, error) {
 	return d.b, nil
 }
 
-// CompactSize returns the UTF-8 byte length for json.dumps(v, ensure_ascii=False, separators=(",", ":")), the size measure for an
-// import entry. Text with a lone surrogate fails with ErrValue, like the encode step in Python, and any other failure comes from Dumps.
+// CompactSize returns the UTF-8 byte length of compact Unicode Dumps output, failing with ErrValue on lone surrogates.
 func CompactSize(v any) (int, error) {
 	data, err := Dumps(v, Style{Compact: true, Unicode: true})
 	if err != nil {
 		return 0, err
 	}
 	if !utf8.Valid(data) {
-		return 0, &failure{kind: ErrValue, text: "The text has a lone surrogate, which UTF-8 cannot encode."}
+		return 0, &failure{kind: ErrValue, text: "text contains a lone surrogate that cannot be encoded as UTF-8"}
 	}
 	return len(data), nil
 }
 
-// dumper builds the text that Dumps returns.
+// dumper accumulates formatted JSON output for Dumps.
 type dumper struct {
 	b     []byte
 	style Style
 }
 
-// value writes v nested depth levels deep.
+// value encodes v at nesting depth.
 func (d *dumper) value(v any, depth int) error {
 	if depth > maxDepth {
 		return ErrDepth
@@ -761,7 +739,7 @@ func (d *dumper) value(v any, depth int) error {
 	return nil
 }
 
-// text writes s quoted the way json.dumps quotes a str, with the style deciding whether text past ASCII comes out escaped.
+// text encodes s as a JSON string according to style.
 func (d *dumper) text(s string) {
 	d.b = append(d.b, '"')
 	for i := 0; i < len(s); {
@@ -795,12 +773,12 @@ func (d *dumper) text(s string) {
 	d.b = append(d.b, '"')
 }
 
-// escape writes r as a \u escape with four lowercase hex digits.
+// escape writes r as a lowercase four-digit \u escape.
 func (d *dumper) escape(r rune) {
 	d.b = append(d.b, '\\', 'u', hex[r>>12&0xf], hex[r>>8&0xf], hex[r>>4&0xf], hex[r&0xf])
 }
 
-// comma writes the separator between two items.
+// comma writes an element separator.
 func (d *dumper) comma() {
 	d.b = append(d.b, ',')
 	if !d.style.Compact {
@@ -808,7 +786,7 @@ func (d *dumper) comma() {
 	}
 }
 
-// colon writes the separator between a key and its value.
+// colon writes a key/value separator.
 func (d *dumper) colon() {
 	d.b = append(d.b, ':')
 	if !d.style.Compact {
@@ -816,7 +794,7 @@ func (d *dumper) colon() {
 	}
 }
 
-// list writes the values as a list nested depth levels deep.
+// list encodes values as a JSON array at depth.
 func (d *dumper) list(values []any, depth int) error {
 	if len(values) == 0 {
 		d.b = append(d.b, "[]"...)
@@ -835,7 +813,7 @@ func (d *dumper) list(values []any, depth int) error {
 	return nil
 }
 
-// dict writes a value that classify reads as a dict, nested depth levels deep.
+// dict encodes a dictionary value at depth.
 func (d *dumper) dict(v any, depth int) error {
 	keys, get := entries(v)
 	if len(keys) == 0 {
@@ -862,12 +840,11 @@ func (d *dumper) dict(v any, depth int) error {
 	return nil
 }
 
-// other writes a Go value with no Python type. Bytes fail the way json.dumps fails on bytes, and any other value comes out as the
-// value json.loads reads from its encoding/json text.
+// other encodes Go values without a Python type via encoding/json, rejecting byte slices and arrays.
 func (d *dumper) other(v, inner any, depth int) error {
 	if _, ok := v.(json.Marshaler); !ok {
 		if _, ok := raw(inner); ok {
-			return &failure{kind: ErrType, text: "Bytes have no JSON form."}
+			return &failure{kind: ErrType, text: "bytes are not JSON serializable"}
 		}
 	}
 	plain, err := viaJSON(v)
@@ -877,16 +854,16 @@ func (d *dumper) other(v, inner any, depth int) error {
 	return d.value(plain, depth+1)
 }
 
-// viaJSON returns a Go value with no Python type as the value json.loads reads from its encoding/json text.
+// viaJSON round-trips a Go value through encoding/json and DecodeLoose.
 func viaJSON(v any) (any, error) {
 	data, err := json.Marshal(v)
 	if err != nil {
-		return nil, &failure{kind: ErrType, text: "The value has no JSON form.", cause: err}
+		return nil, &failure{kind: ErrType, text: "value is not JSON serializable", cause: err}
 	}
 	return DecodeLoose(data)
 }
 
-// raw returns the bytes in v and reports whether v is a byte slice or a byte array.
+// raw returns the byte contents of a byte slice or byte array.
 func raw(v any) ([]byte, bool) {
 	r := reflect.ValueOf(v)
 	if r.Kind() != reflect.Slice && r.Kind() != reflect.Array || r.Type().Elem().Kind() != reflect.Uint8 {
@@ -899,7 +876,7 @@ func raw(v any) ([]byte, bool) {
 	return out, true
 }
 
-// intRepr writes a bool or an int in decimal, and fails with ErrValue past 4300 digits like Python.
+// intRepr formats a bool or int in decimal, enforcing the 4300-digit limit.
 func intRepr(p pyValue) (string, error) {
 	if p.large == nil {
 		return strconv.FormatInt(p.whole, 10), nil
@@ -911,7 +888,7 @@ func intRepr(p pyValue) (string, error) {
 	return text, nil
 }
 
-// floatJSON writes f the way json.dumps writes a float: NaN, Infinity and -Infinity, and the Python repr for a finite value.
+// floatJSON formats f for json.dumps (handling NaN and +/-Infinity).
 func floatJSON(f float64) string {
 	switch {
 	case math.IsNaN(f):
@@ -924,9 +901,7 @@ func floatJSON(f float64) string {
 	return floatRepr(f)
 }
 
-// floatRepr writes f the way Python's repr writes a float: with the minimal digits that read back to f, in fixed notation with at
-// least one fraction digit from 1e-4 up to below 1e16, and in exponent notation with a sign and at least two exponent digits outside
-// that range. NaN and the infinities come out as nan, inf and -inf.
+// floatRepr formats f matching Python repr(), using fixed notation for [1e-4, 1e16) and exponent notation outside that range.
 func floatRepr(f float64) string {
 	switch {
 	case math.IsNaN(f):
@@ -948,10 +923,8 @@ func floatRepr(f float64) string {
 	return text
 }
 
-// PyInt converts v the way Python's int() converts a value json.loads returns. A bool gives 0 or 1, and a float gives its value cut
-// toward zero. Text gives the decimal int it spells out, with spaces allowed at both ends, an optional sign, single underscores between
-// digits and any Unicode decimal digits. A NaN and text that is not an int fail with ErrValue, an infinity fails with ErrOverflow, and
-// None, a list or an object fails with ErrType. Text with more than 4300 digits fails with ErrValue, like Python.
+// PyInt converts v to *big.Int matching Python's int() on JSON-decoded values, returning ErrValue, ErrOverflow, or ErrType on invalid
+// inputs.
 func PyInt(v any) (*big.Int, error) {
 	p := classify(v)
 	switch p.kind {
@@ -960,19 +933,19 @@ func PyInt(v any) (*big.Int, error) {
 	case KindFloat:
 		switch {
 		case math.IsNaN(p.float):
-			return nil, &failure{kind: ErrValue, text: "NaN has no integer value."}
+			return nil, &failure{kind: ErrValue, text: "cannot convert NaN to integer"}
 		case math.IsInf(p.float, 0):
-			return nil, &failure{kind: ErrOverflow, text: "An infinity has no integer value."}
+			return nil, &failure{kind: ErrOverflow, text: "cannot convert infinity to integer"}
 		}
 		n, _ := new(big.Float).SetFloat64(math.Trunc(p.float)).Int(nil)
 		return n, nil
 	case KindStr:
 		return intText(p.text)
 	}
-	return nil, &failure{kind: ErrType, text: "Only a number or text converts to an integer."}
+	return nil, &failure{kind: ErrType, text: "int() argument must be a number or string"}
 }
 
-// intText reads text the way int() reads a str in base 10.
+// intText parses a base-10 integer string using Python int() rules.
 func intText(s string) (*big.Int, error) {
 	t, ok := numeral(s)
 	sign := ""
@@ -983,7 +956,7 @@ func intText(s string) (*big.Int, error) {
 		t, ok = unscored(t)
 	}
 	if !ok || t == "" || strings.ContainsFunc(t, func(r rune) bool { return r < '0' || r > '9' }) {
-		return nil, &failure{kind: ErrValue, text: "The text is not an integer."}
+		return nil, &failure{kind: ErrValue, text: "invalid integer string"}
 	}
 	if len(t) > maxDigits {
 		return nil, tooLong(len(t))
@@ -992,11 +965,7 @@ func intText(s string) (*big.Int, error) {
 	return n, nil
 }
 
-// PyFloat converts v the way Python's float() converts a value json.loads returns. A bool gives 0 or 1, and an int gives its nearest
-// float, with a tie going to the even float. Text gives the decimal number it spells out, with spaces allowed at both ends, an
-// optional sign, single underscores between digits and any Unicode decimal digits, or inf, infinity or nan in any letter case with an
-// optional sign. A number in text past the float range gives an infinity. An int past the float range fails with ErrOverflow, text
-// that is not a number fails with ErrValue, and None, a list or an object fails with ErrType.
+// PyFloat converts v to float64 matching Python's float() on JSON-decoded values.
 func PyFloat(v any) (float64, error) {
 	p := classify(v)
 	switch p.kind {
@@ -1008,16 +977,16 @@ func PyFloat(v any) (float64, error) {
 		}
 		f, _ := new(big.Float).SetInt(p.large).Float64()
 		if math.IsInf(f, 0) {
-			return 0, &failure{kind: ErrOverflow, text: "The integer is too large for a float."}
+			return 0, &failure{kind: ErrOverflow, text: "integer too large to convert to float"}
 		}
 		return f, nil
 	case KindStr:
 		return floatText(p.text)
 	}
-	return 0, &failure{kind: ErrType, text: "Only a number or text converts to a float."}
+	return 0, &failure{kind: ErrType, text: "float() argument must be a number or string"}
 }
 
-// floatText reads text the way float() reads a str.
+// floatText parses a float string using Python float() rules.
 func floatText(s string) (float64, error) {
 	t, ok := numeral(s)
 	if ok {
@@ -1037,15 +1006,14 @@ func floatText(s string) (float64, error) {
 		t, ok = unscored(t)
 	}
 	if !ok || !decimalText(t) {
-		return 0, &failure{kind: ErrValue, text: "The text is not a number."}
+		return 0, &failure{kind: ErrValue, text: "invalid float string"}
 	}
-	// A number past the float range gives an infinity, like Python
+	// Numbers exceeding float64 range evaluate to +/-Infinity, matching Python.
 	f, _ := strconv.ParseFloat(t, 64)
 	return f, nil
 }
 
-// decimalText reports whether t is a decimal number float() reads: an optional sign, digits with an optional point, at least one
-// digit, and an optional exponent with an optional sign and at least one digit.
+// decimalText reports whether t is a valid decimal float literal.
 func decimalText(t string) bool {
 	i := 0
 	if i < len(t) && (t[i] == '+' || t[i] == '-') {
@@ -1073,9 +1041,7 @@ func decimalText(t string) bool {
 	return i == len(t)
 }
 
-// numeral returns s the way int() and float() see it before they parse. Each Unicode decimal digit becomes its ASCII digit, each
-// Unicode space past ASCII becomes a space, and numeral then cuts the ASCII spaces at both ends. The second result is false when s has
-// any other character past ASCII or a byte that is not UTF-8.
+// numeral normalizes Unicode decimal digits and whitespace in s to ASCII before integer or float parsing.
 func numeral(s string) (string, bool) {
 	var b strings.Builder
 	for _, r := range s {
@@ -1095,7 +1061,7 @@ func numeral(s string) (string, bool) {
 	return strings.Trim(b.String(), " \t\n\v\f\r"), true
 }
 
-// decimal returns the value for a Unicode decimal digit. Unicode places each set of ten decimal digits in a run from zero to nine.
+// decimal returns the numeric value (0-9) of a Unicode decimal digit rune.
 func decimal(r rune) (int, bool) {
 	for _, g := range unicode.Nd.R16 {
 		if lo, hi, step := rune(g.Lo), rune(g.Hi), rune(g.Stride); r >= lo && r <= hi && (r-lo)%step == 0 {
@@ -1110,7 +1076,7 @@ func decimal(r rune) (int, bool) {
 	return 0, false
 }
 
-// unscored returns s without its underscores, and false unless each underscore sits between two digits.
+// unscored strips valid single underscores between digits in s.
 func unscored(s string) (string, bool) {
 	if !strings.Contains(s, "_") {
 		return s, true
@@ -1137,10 +1103,7 @@ func unscored(s string) (string, bool) {
 	return b.String(), true
 }
 
-// PyStr converts v the way Python's str() converts a value json.loads returns. Text comes back unchanged and any other value as its
-// Python repr: None, True and False, an int in decimal, a float in repr digits, text in quotes, and lists and objects in brackets and
-// braces. A Go value with no Python type goes through encoding/json first, and bytes come back in the b'...' form. An int with more
-// than 4300 digits fails with ErrValue, and lists and objects nested more than 10000 levels deep fail with ErrDepth.
+// PyStr formats v matching Python's str() on JSON-decoded values.
 func PyStr(v any) (string, error) {
 	p := classify(v)
 	if p.kind == KindStr {
@@ -1153,13 +1116,12 @@ func PyStr(v any) (string, error) {
 	return b.String(), nil
 }
 
-// PyStrip returns s without the whitespace that Python's str.strip() cuts at both ends: every Unicode space, and the separators
-// U+001C to U+001F.
+// PyStrip trims leading and trailing whitespace matching Python's str.strip().
 func PyStrip(s string) string {
 	return strings.TrimFunc(s, func(r rune) bool { return unicode.IsSpace(r) || r >= 0x1c && r <= 0x1f })
 }
 
-// pyRepr writes v the way Python's repr writes it, nested depth levels deep.
+// pyRepr formats v in Python repr() notation at depth.
 func pyRepr(b *strings.Builder, v any, depth int) error {
 	if depth > maxDepth {
 		return ErrDepth
@@ -1226,8 +1188,7 @@ func pyRepr(b *strings.Builder, v any, depth int) error {
 	return nil
 }
 
-// pyQuote writes s the way Python's repr quotes a str: in single quotes unless s has a single quote and no double quote, with the
-// quote, the backslash, tab, newline and return escaped, and with every character Python does not print as a \x, \u or \U escape.
+// pyQuote formats s using Python str repr() quoting rules.
 func pyQuote(b *strings.Builder, s string) {
 	quote := rune('\'')
 	if strings.Contains(s, "'") && !strings.Contains(s, `"`) {
@@ -1262,8 +1223,7 @@ func pyQuote(b *strings.Builder, s string) {
 	b.WriteRune(quote)
 }
 
-// bytesRepr writes data the way Python's repr writes bytes: b and a quote, the quote and the backslash escaped, tab, newline and
-// return escaped, and every byte outside printable ASCII as a \x escape.
+// bytesRepr formats data using Python bytes repr() (b'...') rules.
 func bytesRepr(b *strings.Builder, data []byte) {
 	quote := byte('\'')
 	if slices.Contains(data, '\'') && !slices.Contains(data, '"') {
@@ -1291,7 +1251,7 @@ func bytesRepr(b *strings.Builder, data []byte) {
 	b.WriteByte(quote)
 }
 
-// hexEscape writes prefix and then r in the given count of lowercase hex digits.
+// hexEscape writes prefix followed by r in the specified number of lowercase hex digits.
 func hexEscape(b *strings.Builder, prefix string, r rune, digits int) {
 	b.WriteString(prefix)
 	for shift := (digits - 1) * 4; shift >= 0; shift -= 4 {

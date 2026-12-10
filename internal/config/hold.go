@@ -17,38 +17,29 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Name of the profile that is always there, the first Profiles lists
+// defaultProfileName is the built-in default profile, listed first by Profiles.
 const defaultProfileName = "default"
 
-// Where Hold keeps a key written to a setting: the variable of the .env that holds it, what the setting keeps in its place, and the
-// profiles whose .env holds it
+// Held describes where Hold stored a secret and what value the caller should write to config.yaml.
 type Held struct {
-	// Variable of the .env that holds the key
+	// Variable is the .env variable name storing the secret.
 	Variable string
-	// What the setting keeps in place of the key: ${Variable}, or nil when the setting reads Variable itself, so its copy in the file goes
+	// Kept is the ${Variable} reference to store in config.yaml, or nil if the setting reads Variable directly.
 	Kept any
-	// Profiles whose .env holds it: the profile of the settings, or every profile for a key they share
+	// Profiles lists the profiles with .env files that received the secret.
 	Profiles []string
-	// What was taken out of the key as the .env keeps a credential, empty when nothing was
+	// Warning stores any credential sanitization warning.
 	Warning string
 }
 
-// Hold keeps a key written for the setting or the part under the key out of config.yaml: it saves the key, spaces around it dropped, in
-// the .env of the profile, or of every profile for a key they share, and says what the setting keeps in its place, which the caller then
-// writes. A whole setting that declares a variable keeps the key in its first variable and drops its copy in the file, as the variable
-// decides the setting first. Any other part keeps it in the variable credential.Variable names for its key and refers to it, or, when
-// another key reads that variable while it holds another key, in the first of NAME_2, NAME_3 and on that no other key reads and no .env
-// holds another value in, so no key is ever written over a variable another place reads. A key the part reads already through one of its
-// own variables stays in that variable, so a new key replaces the old one there. A value that holds a reference to a variable is kept as
-// written and saves nothing, as a .env does not read references. Nothing is saved when the write of the setting would be refused, when a
-// .env refuses the variable, or when a secret store or the administrator sets the variable over the .env: every .env written before the
-// refusal is put back as it was
+// Hold stores a credential for key in .env instead of config.yaml and returns the reference or nil to write to config.
+// For global settings, it updates all eligible profiles and rolls back on failure.
 func (c *Config) Hold(key, value string) (Held, error) {
 	own := c.Key(key)
 	value = strings.TrimFunc(value, strs.Space)
 	switch {
 	case value == "":
-		return Held{}, fmt.Errorf("There is no key in the value for %s, so nothing was saved.", own)
+		return Held{}, fmt.Errorf("No key value provided for %s, nothing saved.", own)
 	case Reference(value):
 		return Held{Variable: value[2 : len(value)-1], Kept: value}, nil
 	case Referencing(value):
@@ -59,8 +50,7 @@ func (c *Config) Hold(key, value string) (Held, error) {
 	}
 	_, setting, whole := c.Setting(key)
 	reads := whole && len(setting.Env) > 0 && EnvName(setting.Env[0])
-	// The key is the credential of the part, whatever the variable it goes to is named: a masked copy of the key kept there, or in the
-	// variable the setting reads, is refused, and it is cleaned as the .env keeps a credential
+	// Reject masked copies of stored credentials and sanitize invalid characters.
 	var stored []string
 	if reads {
 		stored = append(stored, c.Getenv(setting.Env[0]))
@@ -78,13 +68,12 @@ func (c *Config) Hold(key, value string) (Held, error) {
 	}
 	value, warning := credential.EnvValue(own, value, true)
 	if strings.TrimFunc(value, strs.Space) == "" {
-		return Held{}, fmt.Errorf("There is no key in the value for %s once the characters a key can't have are taken out, so nothing was "+
-			"saved.", own)
+		return Held{}, fmt.Errorf("No valid characters remain in the key value for %s, nothing saved.", own)
 	}
 	if warning != "" {
 		log.Warn().Msg(strings.TrimSpace(warning))
 	}
-	// The write the caller makes next is refused before any .env is written, so a refused key leaves no variable behind
+	// Validates the config write before modifying any .env files.
 	var probe any
 	if !reads {
 		probe = "${" + credential.Variable(own) + "}"
@@ -96,15 +85,14 @@ func (c *Config) Hold(key, value string) (Held, error) {
 	if c.Global(key) {
 		names, err := c.profileNames()
 		if err != nil {
-			return Held{}, fmt.Errorf("The key was not saved, because %s is kept for every profile and the folder of the profiles can't be "+
-				"read: %v.", own, err)
+			return Held{}, fmt.Errorf("Failed to save key because %s applies to all profiles and the profiles directory is unreadable: %v.", own, err)
 		}
 		profiles = names
 	}
 	targets := make([]*Config, len(profiles))
 	for i, profile := range profiles {
 		targets[i] = c.In(profile)
-		// The settings of this profile keep what a session laid over them, so its keys count among the readers
+		// Uses the caller's Config for the active profile so session overlays are included in reader checks.
 		if profile == c.Profile() {
 			targets[i] = c
 		}
@@ -112,7 +100,7 @@ func (c *Config) Hold(key, value string) (Held, error) {
 	held := Held{Profiles: profiles, Warning: warning}
 	if reads {
 		held.Variable = setting.Env[0]
-		// Another profile that a variable of the setting decides for never reads the copy in the file, so its own variable is not written over
+		// Skip profiles already sourcing this setting from another environment variable.
 		targets, held.Profiles = fileReaders(c, targets, profiles, setting)
 	} else {
 		held.Variable = c.variableFor(targets, own, value)
@@ -125,18 +113,16 @@ func (c *Config) Hold(key, value string) (Held, error) {
 			return Held{}, putBack(err, held.Variable, saved)
 		}
 		saved = append(saved, saving{target: target, was: was, had: had})
-		// A store or the administrator that sets the variable stands over the .env, so the key saved there would never be read
+		// Fail if a higher-priority source overrides the .env variable.
 		if origin := target.EnvOrigin(held.Variable); origin != "" {
-			return Held{}, putBack(fmt.Errorf("%s is set by %s, which icebath reads before %s, so the key was not saved. Change %s there "+
-				"instead.", held.Variable, origin, filepath.Clean(target.EnvPath()), held.Variable), held.Variable, saved)
+			return Held{}, putBack(fmt.Errorf("%s is set by %s, which overrides %s, so nothing was saved. Update %s there instead.",
+				held.Variable, origin, filepath.Clean(target.EnvPath()), held.Variable), held.Variable, saved)
 		}
 	}
 	return held, nil
 }
 
-// The targets, with their profiles, that read the setting from the file: the settings the write is made through, and every other profile
-// for which no variable of the setting is set, or whose .env holds the copy of the key an earlier Hold wrote there, the value the .env of
-// the settings the write is made through holds, so a new key reaches every profile the old one did
+// fileReaders filters targets to profiles that read the setting from config.yaml or share the same .env variable value.
 func fileReaders(c *Config, targets []*Config, profiles []string, setting Setting) ([]*Config, []string) {
 	name := setting.Env[0]
 	shared, sharing := c.Dotenv()[name]
@@ -154,21 +140,20 @@ func fileReaders(c *Config, targets []*Config, profiles []string, setting Settin
 	return kept, names
 }
 
-// Whether the profile's .env holds the value given under the variable, and no store and no administrator sets the variable over it
+// heldAlike reports whether target's .env defines name with value and no higher-priority source overrides it.
 func heldAlike(target *Config, name, value string) bool {
 	held, ok := target.Dotenv()[name]
 	return ok && held == value && target.EnvOrigin(name) == ""
 }
 
-// One profile's .env that Hold wrote a variable to, and what it held under that variable before
+// saving records a profile's prior .env state for rollback.
 type saving struct {
 	target *Config
 	was    string
 	had    bool
 }
 
-// The refusal of a Hold with the variable put back as it was in every .env it was written to, the latest first, and each .env that could
-// not be put back said beside the refusal
+// putBack restores all modified .env files in reverse order and joins any rollback errors with err.
 func putBack(err error, name string, saved []saving) error {
 	var undone []error
 	for _, s := range slices.Backward(saved) {
@@ -182,8 +167,7 @@ func putBack(err error, name string, saved []saving) error {
 	return errors.Join(append([]error{err}, undone...)...)
 }
 
-// Variable the key written for the part under own is kept in, as Hold picks it: the one of the part's own names it reads already, else the
-// name credential.Variable gives it, else the first of that name with _2, _3 and on after it that every profile it is written for can take
+// variableFor chooses a .env variable name for key, reusing an existing reference or finding an unused _N suffix.
 func (c *Config) variableFor(targets []*Config, own, value string) string {
 	name := credential.Variable(own)
 	if current, ok := c.Stored(own).(string); ok && Reference(current) {
@@ -201,8 +185,7 @@ func (c *Config) variableFor(targets []*Config, own, value string) string {
 	}
 }
 
-// Whether the variable is one of the names a part whose variable credential.Variable names as name may be kept in: that name, or that
-// name with _2, _3 or a later number after it
+// ownVariable reports whether variable matches name or name with a numeric suffix (_2, _3, ...).
 func ownVariable(name, variable string) bool {
 	if variable == name {
 		return true
@@ -212,9 +195,7 @@ func ownVariable(name, variable string) bool {
 	return ok && err == nil && n >= 2 && strconv.Itoa(n) == number
 }
 
-// Whether the variable can keep the value written for the part under own in the .env of every one of the targets: no store and no
-// administrator sets it over the .env, and no other key reads it while it holds another value. A fresh name, one past the name the part
-// derives, must be read by no other key at all, and held by no .env for anything but this part's own reading of it or the value itself
+// holdable reports whether variable can store value across all targets without overriding another reader or higher-priority source.
 func holdable(targets []*Config, own, variable, value string, fresh bool) bool {
 	for _, target := range targets {
 		if target.EnvOrigin(variable) != "" {
@@ -236,10 +217,7 @@ func holdable(targets []*Config, own, variable, value string, fresh bool) bool {
 	return true
 }
 
-// Readers returns every key whose value as the settings keep it refers to the variable as ${name} or ${env:name}, sorted: the keys of the
-// profile's own file and of the file every profile shares, each only from the file that decides it, those of the entries of a table among
-// them, and the keys a session lays over the settings. On Windows, where variables are named in any case, a reference in another case
-// counts too
+// Readers returns sorted config keys referencing variable name via ${name} or ${env:name}.
 func (c *Config) Readers(name string) []string {
 	seen := map[string]bool{}
 	var keys []string
@@ -274,7 +252,7 @@ func (c *Config) Readers(name string) []string {
 	return keys
 }
 
-// Whether the value is text that holds a reference to the variable
+// refers reports whether value is a string referencing env var name.
 func refers(value any, name string) bool {
 	text, ok := value.(string)
 	if !ok || !strings.Contains(text, "${") {
@@ -288,18 +266,16 @@ func refers(value any, name string) bool {
 	return false
 }
 
-// Profiles returns every profile the settings know, by name: the default one first, then every folder of the profiles whose name Named
-// takes, sorted. Only the default one when the folder of the profiles can't be read, which is told once
+// Profiles returns all profile names, starting with "default" followed by sorted valid profile directories.
 func (c *Config) Profiles() []string {
 	names, err := c.profileNames()
 	if err != nil && c.once("profiles", err.Error()) {
-		log.Warn().Err(err).Msg("The folder of the profiles could not be read, so only the default profile is listed")
+		log.Warn().Err(err).Msg("Failed to read profiles directory, listing only the default profile")
 	}
 	return names
 }
 
-// Every profile the settings know, as Profiles lists them, with the error of a folder of the profiles that can't be read, when only the
-// default one is listed
+// profileNames returns profile directory names and any error from reading the profiles directory.
 func (c *Config) profileNames() ([]string, error) {
 	names := []string{defaultProfileName}
 	entries, err := os.ReadDir(filepath.Join(c.Dir(), profiles))

@@ -11,10 +11,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/jsonx"
 )
 
-// Calls of one tool, and how many of those judged succeeded and failed
+// toolStat records call, success, and failure counts for a single tool.
 type toolStat struct{ count, success, failure int }
 
-// Calls of each tool, the tools in the order they were first called
+// toolStats tracks per-tool call statistics in first-seen order.
 type toolStats struct {
 	names  []string
 	byTool map[string]*toolStat
@@ -22,7 +22,7 @@ type toolStats struct {
 
 func newToolStats() *toolStats { return &toolStats{byTool: map[string]*toolStat{}} }
 
-// Calls of the tool, counted from nothing the first time it is named
+// of returns or initializes the toolStat entry for name.
 func (t *toolStats) of(name string) *toolStat {
 	stat, ok := t.byTool[name]
 	if !ok {
@@ -33,7 +33,7 @@ func (t *toolStats) of(name string) *toolStat {
 	return stat
 }
 
-// Adds every count of other to these
+// merge adds counts from other into t.
 func (t *toolStats) merge(other *toolStats) {
 	if other == nil {
 		return
@@ -46,7 +46,7 @@ func (t *toolStats) merge(other *toolStats) {
 	}
 }
 
-// Calls made in all
+// calls returns the total number of tool calls across all tools.
 func (t *toolStats) calls() int {
 	total := 0
 	for _, stat := range t.byTool {
@@ -55,7 +55,7 @@ func (t *toolStats) calls() int {
 	return total
 }
 
-// Replies of the agent, and how many held reasoning and how many did not
+// reasoningStats tracks assistant replies with and without reasoning content.
 type reasoningStats struct{ total, with, without int }
 
 func (r *reasoningStats) merge(other reasoningStats) {
@@ -64,13 +64,12 @@ func (r *reasoningStats) merge(other reasoningStats) {
 	r.without += other.without
 }
 
-// The counts as the statistics file writes them
+// object serializes reasoningStats for statistics.json.
 func (r reasoningStats) object() *jsonx.Object {
 	return jsonx.NewObject("total_assistant_turns", r.total, "turns_with_reasoning", r.with, "turns_without_reasoning", r.without)
 }
 
-// Whether a result of a tool counts as a success: one that reads as JSON fails with an error, an error in its content or success false, and
-// one that does not fails when it is empty or starts with error:
+// succeeded judges whether a tool result string indicates success.
 func succeeded(text string) bool {
 	decoded, err := jsonx.Decode([]byte(text))
 	if err != nil {
@@ -89,7 +88,7 @@ func succeeded(text string) bool {
 	return object.Value("success") != false
 }
 
-// Calls of each tool among the messages, each result judged against the call it answers
+// toolsOf aggregates call and success/failure counts for each tool across messages.
 func toolsOf(messages []*sessionsv1.Message) *toolStats {
 	stats := newToolStats()
 	names := map[string]string{}
@@ -123,7 +122,7 @@ func toolsOf(messages []*sessionsv1.Message) *toolStats {
 	return stats
 }
 
-// Replies of the agent among the messages, those that hold reasoning in a scratchpad or as the model's own, and whether any does
+// reasoningOf counts assistant replies with scratchpad or native reasoning and reports whether any included reasoning.
 func reasoningOf(messages []*sessionsv1.Message) (reasoningStats, bool) {
 	var stats reasoningStats
 	for _, m := range messages {
@@ -139,12 +138,12 @@ func reasoningOf(messages []*sessionsv1.Message) (reasoningStats, bool) {
 	return stats, stats.with > 0
 }
 
-// The counts of a tool as a row writes them
+// object serializes toolStat counts for row output.
 func (s *toolStat) object() *jsonx.Object {
 	return jsonx.NewObject("count", s.count, "success", s.success, "failure", s.failure)
 }
 
-// Counts of every tool there is, nothing for one not called, so every row has the same fields. Then those of a tool not among them
+// normalized builds a tool_stats object with entries for every known tool so all rows share a consistent schema.
 func normalized(stats *toolStats, all []string) *jsonx.Object {
 	out := jsonx.NewObject()
 	for _, name := range all {
@@ -162,7 +161,7 @@ func normalized(stats *toolStats, all []string) *jsonx.Object {
 	return out
 }
 
-// Failures of every tool there is, none for one not called. Then those of a tool not among them
+// errorCounts builds a tool_error_counts object covering every known tool.
 func errorCounts(stats *toolStats, all []string) *jsonx.Object {
 	out := jsonx.NewObject()
 	for _, name := range all {
@@ -180,7 +179,7 @@ func errorCounts(stats *toolStats, all []string) *jsonx.Object {
 	return out
 }
 
-// Value rounded to the digits after the point, as Python's round does
+// roundTo rounds value to digits decimal places.
 func roundTo(value float64, digits int) float64 {
 	rounded, err := strconv.ParseFloat(strconv.FormatFloat(value, 'f', digits, 64), 64)
 	if err != nil {
@@ -189,7 +188,7 @@ func roundTo(value float64, digits int) float64 {
 	return rounded
 }
 
-// Percent of the judged calls that succeeded and failed, none when none was judged
+// rates returns the success and failure percentages over judged tool calls.
 func (s *toolStat) rates() (float64, float64) {
 	judged := s.success + s.failure
 	if judged == 0 {
@@ -198,7 +197,7 @@ func (s *toolStat) rates() (float64, float64) {
 	return roundTo(float64(s.success)/float64(judged)*100, 2), roundTo(float64(s.failure)/float64(judged)*100, 2)
 }
 
-// Every tool's counts with its rates, in the order the tools were first called, as the statistics file writes them
+// statistics serializes per-tool counts and rates in first-called order.
 func (t *toolStats) statistics() *jsonx.Object {
 	out := jsonx.NewObject()
 	for _, name := range t.names {
@@ -212,18 +211,18 @@ func (t *toolStats) statistics() *jsonx.Object {
 	return out
 }
 
-// Tools by how often they were called, most first, those called as often in the order they were first called
+// byCount returns tool names sorted descending by call count, preserving first-called order on ties.
 func (t *toolStats) byCount() []string {
 	names := append([]string{}, t.names...)
 	sort.SliceStable(names, func(i, j int) bool { return t.byTool[names[i]].count > t.byTool[names[j]].count })
 	return names
 }
 
-// Statistics of a run of a batch as its page shows them
+// Stats holds aggregated statistics for a batch run.
 type Stats struct {
-	// Busiest first
+	// Sorted descending by call count.
 	Tools []ToolStat `json:"tools"`
-	// Replies of the agent, those that held reasoning and those that did not, and rows discarded for holding none
+	// Assistant reply reasoning counts and discarded row count.
 	Turns     int     `json:"assistant_turns"`
 	With      int     `json:"with_reasoning"`
 	Without   int     `json:"without_reasoning"`
@@ -232,7 +231,7 @@ type Stats struct {
 	Usage     Usage   `json:"usage"`
 }
 
-// Calls of one tool across the rows, and the percent of those judged that succeeded and failed
+// ToolStat holds call, outcome, and rate metrics for a single tool across a batch.
 type ToolStat struct {
 	Name        string  `json:"name"`
 	Count       int     `json:"count"`
@@ -242,7 +241,7 @@ type ToolStat struct {
 	FailureRate float64 `json:"failure_rate"`
 }
 
-// The statistics as they stand of the counts of the tools and the reasoning
+// statsOf builds a Stats summary from accumulated tool and reasoning counts.
 func statsOf(tools *toolStats, reasoning reasoningStats) Stats {
 	out := Stats{Turns: reasoning.total, With: reasoning.with, Without: reasoning.without}
 	for _, name := range tools.byCount() {
@@ -254,7 +253,7 @@ func statsOf(tools *toolStats, reasoning reasoningStats) Stats {
 	return out
 }
 
-// The statistics file of the batch in the folder as its page shows it, false when there is none or it does not read
+// readStatistics loads statisticsFile from dir, returning false if missing or unreadable.
 func readStatistics(dir string) (Stats, bool) {
 	data, err := os.ReadFile(filepath.Join(dir, statisticsFile))
 	if err != nil {
@@ -293,7 +292,7 @@ func readStatistics(dir string) (Stats, bool) {
 	return out, true
 }
 
-// Messages a row's statistics are counted from, the same its trajectory is made of
+// counted filters out removed, summary, and system messages before computing trajectory statistics.
 func counted(t *sessionsv1.Transcript) []*sessionsv1.Message {
 	var out []*sessionsv1.Message
 	for _, m := range t.GetMessages() {

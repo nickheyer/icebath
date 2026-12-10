@@ -9,11 +9,10 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/skills"
 )
 
-// Asks the agent to keep the workflows it works out as skills
+// System prompt instruction encouraging reusable skill creation
 const guidance = "When you work out a non-trivial workflow, record it with skill_manage for future reuse."
 
-// The skills parts of the system prompt: the guidance to keep skills, the skills loaded into every session and those the session
-// started with, and the index of the skills the agent can load
+// Registers prompt sections for skill guidance, auto-loaded or preloaded skills, and the skill index.
 type sections struct {
 	skills *skills.Registry
 }
@@ -39,7 +38,7 @@ func (s sections) Sections(ctx context.Context, env *prompt.Env) ([]prompt.Secti
 			text, names, missing := s.skills.Turn(env).AutoLoaded(ctx)
 			loaded = names
 			if len(missing) > 0 {
-				env.Notify("These preloaded skills are missing or off, so they were left out: " + strings.Join(missing, ", ") + ".")
+				env.Notify("Skipped missing or disabled preloaded skills: " + strings.Join(missing, ", ") + ".")
 			}
 			return text
 		})
@@ -54,9 +53,9 @@ func (s sections) Sections(ctx context.Context, env *prompt.Env) ([]prompt.Secti
 			text, names, missing := s.skills.Turn(env).Preload(ctx, env.Skills, already)
 			switch {
 			case len(missing) > 0 && len(names) == 0:
-				env.Notify("No skill was loaded, because " + skills.Missing(missing) + ".")
+				env.Notify("No skills were loaded because " + skills.Missing(missing) + ".")
 			case len(missing) > 0:
-				env.Notify("Some skills were left out, because " + skills.Missing(missing) + ". Loaded: " + strings.Join(names, ", ") + ". Your skills are in /skills.")
+				env.Notify("Skipped some skills because " + skills.Missing(missing) + ". Loaded: " + strings.Join(names, ", ") + ". Manage skills with /skills.")
 			}
 			return text
 		})

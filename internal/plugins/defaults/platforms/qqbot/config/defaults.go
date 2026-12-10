@@ -8,7 +8,7 @@ import (
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 )
 
-// What of access QQ has: groups and channels, where the bot is sent what names it, and the ids QQ gives each person per bot
+// Shape defines QQ bot access capabilities.
 var Shape = access.Shape{Env: "QQ", Groups: true, Mentions: true, ID: "a QQ open ID for this bot"}
 
 func Register(cfg *config.Config) {

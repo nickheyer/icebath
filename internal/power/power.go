@@ -1,5 +1,4 @@
-// Background work that waits while the computer runs on its battery: whether the settings hold a kind of work now and why, a wait until
-// they let it go, and what waits now. Any feature asks with its settings and the kind of its work. Nothing here names a feature
+// Package power coordinates background work deferral while on battery power or in power-saver mode.
 package power
 
 import (
@@ -22,50 +21,46 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// Kinds of background work, as the settings name them
+// Background work categories recognized by power settings.
 const (
 	Downloads = powerconfig.Downloads
 	Indexing  = powerconfig.Indexing
 	Upkeep    = powerconfig.Upkeep
 )
 
-// How often work that waits asks the battery again, as alpha polls it for the status line
+// recheck is the polling interval while waiting for AC power or power-saver exit
 const recheck = 30 * time.Second
 
-// How long work held stays among what waits after it was last asked about, longer than the longest gap of a feature that asks again
-// every so often
+// forgotten is the staleness threshold for recorded waiter entries
 const forgotten = 2 * time.Hour
 
-// One piece of work held now
+// Waiter describes a background task currently deferred due to power policy.
 type Waiter struct {
-	// Its kind, and what it is, as the feature that asked says it
+	// Kind and What identify the task category and description
 	Kind string `json:"kind"`
 	What string `json:"what"`
-	// Since when it waits, and why, in a sentence
+	// Since and Why record when deferral started and the user-facing reason
 	Since time.Time `json:"since"`
 	Why   string    `json:"why"`
-	// When it was last asked about
+	// Asked records the last time the task checked in
 	Asked time.Time `json:"asked"`
-	// The process of icebath it waits in
+	// Process is the owning icebath process ID
 	Process int `json:"process"`
 }
 
-// What this process holds, by kind and what, and the folder it tells the other processes of the install in, known from the first
-// settings asked with
+// held tracks active deferred tasks in this process and the shared state directory.
 var held struct {
 	mu     sync.Mutex
 	by     map[string]*Waiter
 	folder string
 }
 
-// Where each process of icebath keeps the work it holds, a file of its pid, so Status and the doctor of any of them see it all
+// folder returns the per-process power-waiter state directory.
 func folder(cfg *config.Config) string {
 	return filepath.Join(cfg.Dir(), "cache", "power")
 }
 
-// Why the settings hold work of the kind now, a sentence. Empty when they let it run. Work waits while the computer runs on its battery
-// and the settings name its kind, unless its charge is above the one Runs anyway above gives. And while the system saves power, plugged in
-// or not, as Wait in power saving says. A computer with no battery, or whose battery the system does not tell, never holds work
+// Holds returns the reason work of kind must wait under current battery and power-saver state, or empty if allowed.
 func Holds(cfg *config.Config, kind string) string {
 	if !slices.Contains(cfg.GetStringSlice(powerconfig.Waits), kind) {
 		return ""
@@ -75,7 +70,7 @@ func Holds(cfg *config.Config, kind string) string {
 		return ""
 	}
 	if b.Saver && cfg.GetBool(powerconfig.Saver) {
-		return "The computer saves power, so this waits until it no longer does."
+		return "Waiting because power-saver mode is active."
 	}
 	if !b.Draining {
 		return ""
@@ -85,25 +80,24 @@ func Holds(cfg *config.Config, kind string) string {
 		return ""
 	}
 	if b.Percent >= 0 {
-		return "The computer runs on its battery, at " + strconv.Itoa(b.Percent) + "%, so this waits until it is plugged in."
+		return "Running on battery at " + strconv.Itoa(b.Percent) + "%, waiting for AC power."
 	}
-	return "The computer runs on its battery, so this waits until it is plugged in."
+	return "Running on battery, waiting for AC power."
 }
 
-// Whether the settings hold the work now, as Holds says. Work held is among what waits until a later ask lets it go
+// Held reports whether work of kind must wait and records it as a waiter.
 func Held(cfg *config.Config, kind, what string) bool {
 	return Waits(cfg, kind, what) != ""
 }
 
-// Why the settings hold the work now, as Holds says, empty when it may run. Work held is among what waits until a later ask lets it go
+// Waits checks Holds, records the waiter if blocked, and returns the wait reason.
 func Waits(cfg *config.Config, kind, what string) string {
 	why := Holds(cfg, kind)
 	note(cfg, kind, what, why)
 	return why
 }
 
-// Returns once the settings let the work run, asking again every half a minute and counting it among what waits meanwhile: nil once it
-// may run, the context's error when the context ends first
+// Wait blocks until power policy allows work of kind to run, or returns ctx.Err() if canceled.
 func Wait(ctx context.Context, cfg *config.Config, kind, what string) error {
 	defer note(cfg, kind, what, "")
 	for Held(cfg, kind, what) {
@@ -116,13 +110,12 @@ func Wait(ctx context.Context, cfg *config.Config, kind, what string) error {
 	return nil
 }
 
-// Takes work out of what waits, as it went on without what the wall was waited for, such as files already on this computer
+// Release removes a recorded waiter when work proceeds without waiting for AC power.
 func Release(kind, what string) {
 	note(nil, kind, what, "")
 }
 
-// Records work held, or lets it go when nothing holds it. What this process holds is written for the others whenever it changes, and
-// every while it is asked about again
+// note updates the local waiter map and writes state to disk on changes or periodic heartbeats.
 func note(cfg *config.Config, kind, what, why string) {
 	held.mu.Lock()
 	defer held.mu.Unlock()
@@ -151,7 +144,7 @@ func note(cfg *config.Config, kind, what, why string) {
 	}
 }
 
-// Writes what this process holds to its file, removing the file once it holds nothing. A write that fails leaves the others without it
+// tell writes this process's active waiters to its PID file, or deletes it when empty.
 func tell() {
 	if held.folder == "" {
 		return
@@ -170,8 +163,7 @@ func tell() {
 	}
 }
 
-// The work held now in every process of icebath that shares the settings folder, the longest waiting first: each asked about lately and
-// still held by the settings as they read now. The file of a process that ended is removed
+// Waiting returns all active waiters across live icebath processes, oldest first, pruning dead PIDs.
 func Waiting(cfg *config.Config) []Waiter {
 	held.mu.Lock()
 	var out []Waiter
@@ -211,7 +203,7 @@ func Waiting(cfg *config.Config) []Waiter {
 	return out
 }
 
-// What a user calls the kind, as the settings list it
+// Title returns the display label for a power work kind.
 func Title(kind string) string {
 	for _, k := range powerconfig.Kinds {
 		if k.Value == kind {

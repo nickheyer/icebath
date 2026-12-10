@@ -15,22 +15,22 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// File is one downloadable file that a Hugging Face repository or a GitHub release lists, with what checks it.
+// File describes a downloadable file listed in a Hugging Face repository or GitHub release.
 type File struct {
-	// Name is the file's path in the repository, or the asset's name.
+	// Name is the file path in the repository or asset name.
 	Name string `json:"name"`
 	Size int64  `json:"size,omitempty"`
-	// SHA256 is the file's digest as the listing states it, in lower case hex. Empty when the listing states none.
+	// SHA256 is the lowercase hex digest if provided, or empty.
 	SHA256 string `json:"sha256,omitempty"`
-	// URL downloads the file at the revision listed.
+	// URL is the download URL for the listed revision.
 	URL string `json:"url"`
-	// Repo and Revision are the repository and the commit or tag the file was listed at.
+	// Repo and Revision identify the source repository and commit or tag.
 	Repo     string    `json:"repo,omitempty"`
 	Revision string    `json:"revision,omitempty"`
 	Updated  time.Time `json:"updated,omitzero"`
 }
 
-// Repo is one model repository that a Hugging Face search lists.
+// Repo describes a model repository returned by a Hugging Face search.
 type Repo struct {
 	ID        string    `json:"id"`
 	Tags      []string  `json:"tags,omitempty"`
@@ -42,7 +42,7 @@ type Repo struct {
 	Updated   time.Time `json:"updated,omitzero"`
 }
 
-// hubBase returns the Hugging Face address of the environment: HF_ENDPOINT when it is set, otherwise huggingface.co.
+// hubBase returns the Hugging Face base URL from HF_ENDPOINT, defaulting to huggingface.co.
 func hubBase(env httpx.Env) string {
 	if env != nil {
 		if base := strings.TrimSpace(env("HF_ENDPOINT")); base != "" {
@@ -62,7 +62,7 @@ func hubHeaders(env httpx.Env) map[string]string {
 	return headers
 }
 
-// get reads a JSON reply through the environment's proxy and certificate authorities.
+// get fetches and decodes a JSON response using the environment proxy and CA settings.
 func get(ctx context.Context, env httpx.Env, address string, headers map[string]string) (any, http.Header, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -87,17 +87,16 @@ func get(ctx context.Context, env httpx.Env, address string, headers map[string]
 		return nil, nil, err
 	}
 	if response.StatusCode >= 400 {
-		return nil, nil, fmt.Errorf("%s answered HTTP %d: %s", address, response.StatusCode, strings.TrimSpace(string(raw)))
+		return nil, nil, fmt.Errorf("%s returned HTTP %d: %s", address, response.StatusCode, strings.TrimSpace(string(raw)))
 	}
 	var reply any
 	if err := json.Unmarshal(raw, &reply); err != nil {
-		return nil, nil, fmt.Errorf("%s did not answer JSON: %w", address, err)
+		return nil, nil, fmt.Errorf("%s returned invalid JSON: %w", address, err)
 	}
 	return reply, response.Header, nil
 }
 
-// HubFiles returns the files of a Hugging Face model repository at its newest commit, each with its size, its sha256 when the file is
-// stored with one, and the address that downloads it at that commit.
+// HubFiles returns the files in a Hugging Face model repository at its latest commit.
 func HubFiles(ctx context.Context, env httpx.Env, repo string) ([]File, error) {
 	base := hubBase(env)
 	address := base + "/api/models/" + repo + "?blobs=true"
@@ -130,8 +129,7 @@ func HubFiles(ctx context.Context, env httpx.Env, repo string) ([]File, error) {
 	return files, nil
 }
 
-// HubRepos returns the model repositories that a Hugging Face search finds, in the order the Hub gives them. search holds the Hub's own
-// query fields, such as author, search, library, pipeline_tag and sort.
+// HubRepos searches Hugging Face model repositories using the Hub query parameters.
 func HubRepos(ctx context.Context, env httpx.Env, search url.Values) ([]Repo, error) {
 	query := url.Values{}
 	for name, values := range search {
@@ -175,7 +173,7 @@ func HubRepos(ctx context.Context, env httpx.Env, search url.Values) ([]Repo, er
 	return repos, nil
 }
 
-// HubFile reads one file of a Hugging Face repository at the revision, such as the config.json that names a model's voices.
+// HubFile downloads a single file from a Hugging Face repository at revision.
 func HubFile(ctx context.Context, env httpx.Env, repo, revision, name string) ([]byte, error) {
 	address := hubBase(env) + "/" + repo + "/resolve/" + cmp.Or(revision, "main") + "/" + pathEscape(name)
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
@@ -201,7 +199,7 @@ func HubFile(ctx context.Context, env httpx.Env, repo, revision, name string) ([
 		return nil, err
 	}
 	if response.StatusCode >= 400 {
-		return nil, fmt.Errorf("%s answered HTTP %d", address, response.StatusCode)
+		return nil, fmt.Errorf("%s returned HTTP %d", address, response.StatusCode)
 	}
 	return raw, nil
 }
@@ -216,8 +214,7 @@ func githubHeaders(env httpx.Env) map[string]string {
 	return headers
 }
 
-// ReleaseAssets returns every asset of a GitHub repository's release with the tag, each with its size, the sha256 digest GitHub states for
-// it, and its download address. An asset GitHub states no digest for has an empty SHA256.
+// ReleaseAssets returns all assets for a GitHub release tag, including sizes and SHA256 digests when present.
 func ReleaseAssets(ctx context.Context, env httpx.Env, repo, tag string) ([]File, error) {
 	address := "https://api.github.com/repos/" + repo + "/releases/tags/" + url.PathEscape(tag)
 	reply, _, err := get(ctx, env, address, githubHeaders(env))
@@ -259,7 +256,7 @@ func ReleaseAssets(ctx context.Context, env httpx.Env, repo, tag string) ([]File
 	}
 }
 
-// Releases returns the tags of a GitHub repository's releases, newest first, drafts left out.
+// Releases returns non-draft release tags for a GitHub repository, newest first.
 func Releases(ctx context.Context, env httpx.Env, repo string) ([]string, error) {
 	address := "https://api.github.com/repos/" + repo + "/releases?per_page=100"
 	reply, _, err := get(ctx, env, address, githubHeaders(env))
@@ -323,13 +320,13 @@ func moment(value any) time.Time {
 	return time.Time{}
 }
 
-// Text returns a JSON value's text, trimmed, empty for anything that is not text.
+// Text returns a trimmed string from a JSON value, or empty if not a string.
 func Text(value any) string { return text(value) }
 
-// Whole returns a JSON value's whole number, from a number or a text of digits, 0 for anything else.
+// Whole returns an int64 from a JSON number or numeric string, or 0 otherwise.
 func Whole(value any) int64 { return whole(value) }
 
-// Texts returns the texts of a JSON list, empty entries left out.
+// Texts returns non-empty trimmed strings from a JSON array.
 func Texts(value any) []string {
 	var out []string
 	for _, item := range anyList(value) {
@@ -340,7 +337,7 @@ func Texts(value any) []string {
 	return out
 }
 
-// Get reads a JSON reply with a GET through the environment's proxy and certificate authorities, with the headers.
+// Get fetches and decodes a JSON response using the environment proxy and CA settings.
 func Get(ctx context.Context, env httpx.Env, address string, headers map[string]string) (any, error) {
 	reply, _, err := get(ctx, env, address, headers)
 	return reply, err

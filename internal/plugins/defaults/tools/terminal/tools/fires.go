@@ -2,7 +2,7 @@ package tools
 
 import "github.com/nickheyer/icebath/v2/internal/hooks"
 
-// The moments of the terminal tool the hook points hear of, which the hooks screen and Doctor say of each point
+// Fires lists the hook sites invoked by the terminal tool.
 var Fires = []hooks.Site{
 	{Point: hooks.TransformTerminalOutput, By: "the terminal tool", When: "before an agent command's output is truncated to fit"},
 }

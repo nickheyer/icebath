@@ -24,24 +24,24 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Reasons that the file tools send to the approval prompt.
+// Approval prompt risk keys for protected file writes.
 const (
 	sshConfigRisk    = "writes the SSH client config"
 	shellStartupRisk = "writes a shell startup file"
 	instructionsRisk = "protected_instruction_file"
 )
 
-// blockedDevices has device and descriptor paths with reads that hang or never end.
+// Device and descriptor paths that block or never terminate on read.
 var blockedDevices = strs.Set("/dev/zero", "/dev/random", "/dev/urandom", "/dev/full", "/dev/stdin", "/dev/tty", "/dev/console", "/dev/stdout", "/dev/stderr",
 	"/dev/fd/0", "/dev/fd/1", "/dev/fd/2")
 
-// Proc files that leak secrets, arguments, memory layout or memory
+// Procfs path suffixes that expose process secrets, arguments, or memory.
 var blockedProc = []string{"/fd/0", "/fd/1", "/fd/2", "/environ", "/cmdline", "/maps", "/smaps", "/smaps_rollup", "/numa_maps", "/mem", "/auxv", "/pagemap"}
 
-// credentialDirs has a home's credential folders, which the file tools never write.
+// Home subdirectories containing credentials that file tools must never modify.
 var credentialDirs = []string{".ssh", ".aws", ".gnupg", ".kube", ".docker", ".azure", ".config/gh", ".config/gcloud"}
 
-// readDenied has the icebath subfolders that the file tools never read, with the messages for a folder read and for a file read in it.
+// Protected icebath subdirectories and their denial messages for directory and file reads.
 var readDenied = []struct{ dir, folder, file string }{
 	{"mcp-tokens", "is the icebath MCP token directory and cannot be read directly.", "is an icebath MCP token file and cannot be read directly."},
 	{"browser-profile", "is the icebath real-profile browser snapshot directory (copied cookies and sign-ins) and cannot be read directly.",
@@ -54,16 +54,16 @@ var readDenied = []struct{ dir, folder, file string }{
 
 const defenseInDepth = " (A defense in depth, not a security boundary, because the terminal tool can still get around it.)"
 
-// Path prefixes and exact paths writes to which are refused as system paths
+// Sensitive system paths and prefixes blocked from writes.
 var (
 	sensitivePrefixes = []string{"/etc/", "/boot/", "/usr/lib/systemd/", "/private/etc/", "/private/var/db/", "/private/var/root/"}
 	sensitiveExact    = strs.Set("/var/run/docker.sock", "/run/docker.sock")
 )
 
-// Base names of files that steer agents, in any folder
+// Filenames of agent instruction files protected across all directories.
 var instructionNames = strs.Set("agents.md", "claude.md", "soul.md", ".cursorrules")
 
-// canonical returns the absolute, clean path that the guards compare: with links resolved locally, and lexically in a sandbox.
+// canonical normalizes p for guard checks, resolving symlinks on host backends and cleaning paths lexically in sandboxes.
 func (o *ops) canonical(p string) string {
 	if o.host {
 		return fsx.Resolved(o.hostTilde(p))
@@ -74,13 +74,13 @@ func (o *ops) canonical(p string) string {
 	return p
 }
 
-// icebath returns the icebath folders that the guards cover: the profile's folder, the folder for all profiles and every profile's folder.
+// icebath returns all protected icebath root directories across the active profile and sibling profiles.
 func (o *ops) icebath() []string {
 	dirs := []string{fsx.Resolved(o.cfg.ProfileDir(o.cfg.Profile()))}
 	if root := fsx.Resolved(o.cfg.Dir()); root != dirs[0] {
 		dirs = append(dirs, root)
 	}
-	// Every other profile's folder too: its credential stores are no more this profile's to read or rewrite
+	// Protect sibling profiles' directories so this profile cannot read or overwrite their credential stores.
 	folder := filepath.Dir(o.cfg.ProfileDir(o.cfg.Profile()))
 	entries, _ := os.ReadDir(folder)
 	for _, entry := range entries {
@@ -92,7 +92,7 @@ func (o *ops) icebath() []string {
 	return dirs
 }
 
-// blockedDevice reports whether a path is a device or descriptor with a hanging read, or a proc file that leaks a process's state.
+// blockedDevice reports whether p is a blocking device path or a sensitive /proc entry.
 func blockedDevice(p string) bool {
 	if blockedDevices[p] {
 		return true
@@ -108,7 +108,7 @@ func blockedDevice(p string) bool {
 	return false
 }
 
-// Whether the path, any link it goes through, or where it ends up is a blocked device. Links followed on this machine only
+// device reports whether raw or any symlink target along its host resolution chain is a blocked device.
 func (o *ops) device(raw string) bool {
 	text := o.hostTilde(raw)
 	if !o.host {
@@ -147,7 +147,7 @@ func (o *ops) device(raw string) bool {
 	return blockedDevice(posixClean(fsx.Resolved(text)))
 }
 
-// specialKind returns a host path's special file kind when a read would hang. A regular file, a folder or a missing path returns "".
+// specialKind returns a description if p is a non-regular host file (FIFO, socket, device), or "" for regular files, directories, or missing paths.
 func specialKind(p string) string {
 	st, err := os.Stat(p)
 	if err != nil {
@@ -168,8 +168,7 @@ func specialKind(p string) string {
 	return "a special (non-regular) file"
 }
 
-// readBlock returns the reason that a resolved path's read is refused: icebath's credential stores, token folders and skills hub cache,
-// and project env files.
+// readBlock returns a denial message if raw or resolved targets protected icebath stores, caches, or secret env files.
 func (o *ops) readBlock(raw, resolved string) string {
 	if refusal := ntRefusal(raw, "Read"); refusal != "" {
 		return refusal
@@ -211,8 +210,7 @@ func (o *ops) readBlock(raw, resolved string) string {
 	return "Access denied: " + raw + " " + reason
 }
 
-// unreadable returns the reason that the file tools must not read the resolved path: their own refusal, otherwise, for a local file,
-// another guarding plugin's refusal, such as for a task board file.
+// unreadable returns a denial message if reading resolved is blocked by file guards or another plugin's checker.
 func (o *ops) unreadable(raw, resolved string) string {
 	if block := o.readBlock(raw, resolved); block != "" || !o.host {
 		return block
@@ -220,8 +218,7 @@ func (o *ops) unreadable(raw, resolved string) string {
 	return o.r.checkers.Guarded(o.r, o.cfg, resolved, false)
 }
 
-// unwritable returns the reason that the file tools must not write, delete or move the path: their own refusal, otherwise, for a local
-// file, another guarding plugin's refusal, such as for a task board file.
+// unwritable returns a denial message if modifying p is blocked by file guards or another plugin's checker.
 func (o *ops) unwritable(p, verb string, entry bool) string {
 	if denied := o.denied(p, verb, entry); denied != "" || !o.host {
 		return denied
@@ -229,8 +226,7 @@ func (o *ops) unwritable(p, verb string, entry bool) string {
 	return o.r.checkers.Guarded(o.r, o.cfg, o.full(p), true)
 }
 
-// secretFile reports whether the resolved path's reads need the secret masking passes, and whether they need them regardless of the hide
-// secrets setting, because icebath's own config files contain its keys.
+// secretFile reports whether resolved requires secret redaction, and whether redaction is mandatory (e.g., icebath config.yaml).
 func (o *ops) secretFile(resolved string) (secret, forced bool) {
 	p := o.canonical(resolved)
 	inside := func(path, root string) bool { return fsx.Within(o.canonical(path), root) }
@@ -246,8 +242,7 @@ func (o *ops) secretFile(resolved string) (secret, forced bool) {
 	return true, false
 }
 
-// homes returns every home that the write guards cover: the user's home, the command home, the profile's home folder, and the home for
-// a ~name in the path.
+// homes returns all resolved home directories covered by credential and startup-file write guards.
 func (o *ops) homes(raw string) []string {
 	homes := map[string]bool{}
 	if home, err := os.UserHomeDir(); err == nil {
@@ -281,8 +276,7 @@ func (o *ops) homes(raw string) []string {
 	return slices.Compact(out)
 }
 
-// bounded reports whether the Writable setting has any text, an unset variable included.
-// Entries that are not full paths still bound writes, to the session's folder and scratch alone.
+// bounded reports whether WriteSafeRoot is configured (including invalid or relative entries, which still restrict writes to workspace and scratch).
 func (o *ops) bounded() bool {
 	if o.writableText() != "" {
 		return true
@@ -291,8 +285,7 @@ func (o *ops) bounded() bool {
 	return ok && o.cfg.Invalid(setting)
 }
 
-// writableText returns the Writable setting's text, a variable's first, with its references read.
-// The base reads a list with a misshapen entry as empty, so the text comes from where it is written.
+// writableText returns the raw WriteSafeRoot value, checking environment overrides before expanding the stored config string.
 func (o *ops) writableText() string {
 	if text := strings.TrimSpace(o.cfg.GetString(filesconfig.WriteSafeRoot)); text != "" {
 		return text
@@ -307,12 +300,12 @@ func (o *ops) writableText() string {
 	return strings.TrimSpace(text)
 }
 
-// safeRoots returns the folders the writable setting lists that are full paths.
+// safeRoots returns all resolved absolute directories configured in WriteSafeRoot.
 func (o *ops) safeRoots() []string {
 	var roots []string
 	for _, p := range strings.Split(o.writableText(), string(os.PathListSeparator)) {
 		p = o.hostTilde(strings.TrimSpace(p))
-		// A folder that is not a full path would widen the fence to the folder icebath started in
+		// Ignore relative entries so they cannot widen the boundary to the process startup directory.
 		if filepath.IsAbs(p) || strings.HasPrefix(p, "/") {
 			roots = append(roots, fsx.Resolved(p))
 		}
@@ -321,7 +314,7 @@ func (o *ops) safeRoots() []string {
 	return roots
 }
 
-// scratchDir returns the profile's scratch folder when the files are local, and "" for a remote backend.
+// scratchDir returns the profile scratch directory on host backends, or "" for remote sandboxes.
 func (o *ops) scratchDir() string {
 	if !o.host {
 		return ""
@@ -329,10 +322,9 @@ func (o *ops) scratchDir() string {
 	return terminal.Scratch(o.cfg.ProfileDir(o.cfg.Profile()))
 }
 
-// unbounded refuses a change outside a set Writable list and the session's folder, unless Edit approval asks about it.
-// Other plugins' writes have no call and cannot ask, so the list always bounds them.
+// unbounded rejects writes outside writableRoots when WriteSafeRoot is set and interactive approval is not configured.
 func (o *ops) unbounded(p, verb string) string {
-	// An Edit approval the settings can't read refuses every change, because its default may ask less than what was written
+	// Reject all writes if EditApproval is unreadable so a permissive default cannot bypass a stricter setting.
 	if err := tools.Unusable(o.cfg, toolsconfig.EditApproval); err != nil {
 		return verb + " denied: " + err.Error()
 	}
@@ -350,7 +342,7 @@ func (o *ops) unbounded(p, verb string) string {
 		return ""
 	}
 	said := verb + " denied: " + p + " is outside the Writable folders."
-	// The fence leaves out an entry that is not a full path, and the refusal names that entry
+	// Surface any invalid WriteSafeRoot entry that was excluded from writable roots.
 	if _, setting, ok := o.cfg.Setting(filesconfig.WriteSafeRoot); ok {
 		if words := o.cfg.Unusable(setting); words != "" {
 			said += " " + strings.TrimSuffix(words, ".") + "."
@@ -359,8 +351,7 @@ func (o *ops) unbounded(p, verb string) string {
 	return said
 }
 
-// Whether a path of this machine is the running icebath binary, the unit file of the service that runs it, or a folder above one, read
-// through its links, its case and any hard link, and as the entry itself with its last link kept, the form a delete or a move acts on
+// protectedBinary reports whether host path p refers to the running icebath binary, its service unit, or a parent directory.
 func protectedBinary(p string) bool {
 	if p == "" {
 		return false
@@ -375,8 +366,7 @@ func protectedBinary(p string) bool {
 	return approvals.Protects(filepath.Join(fsx.Resolved(parent), leaf))
 }
 
-// Path of this machine a path of the file tools stands for: made whole against the call's folder for this machine's files, and for a
-// sandbox the host path under the folder the session's mount hands it. Empty for a sandbox path that reaches no file of this machine
+// hostPath maps a tool path to its host filesystem path, or "" if a sandbox path is not mounted from the host.
 func (o *ops) hostPath(p string) string {
 	if o.host {
 		return o.full(o.hostTilde(p))
@@ -388,8 +378,7 @@ func (o *ops) hostPath(p string) string {
 	return terminal.Unmounted(p, host, mount)
 }
 
-// denial returns "credential" for a protected resolved path and "" for any other path. Paths compare as the system compares them, so
-// ~/.SSH meets the rule for ~/.ssh where the file system ignores case
+// denial returns "credential" if resolved path p matches a protected credential file or directory using platform case folding.
 func (o *ops) denial(homes []string, p string) string {
 	p = fsx.Fold(p)
 	key := func(path string) string { return fsx.Fold(fsx.Resolved(path)) }
@@ -443,8 +432,7 @@ func (o *ops) denial(homes []string, p string) string {
 	return ""
 }
 
-// denied refuses changes to icebath's binary, credential files and NT namespace paths.
-// With entry set, a link is checked as itself because delete and move act on the link.
+// denied checks whether modifying p is forbidden (NT namespaces, binaries, credentials, or outside writable roots); entry checks symlink parents.
 func (o *ops) denied(p, verb string, entry bool) string {
 	if refusal := ntRefusal(p, verb); refusal != "" {
 		return refusal
@@ -470,7 +458,7 @@ func (o *ops) denied(p, verb string, entry bool) string {
 	return verb + " denied: '" + p + "' is a protected system/credential file."
 }
 
-// sensitive refuses a write to a system path, to icebath's settings, or to a path that climbs above an unknown sandbox home.
+// sensitive blocks writes to system paths, icebath config files, locked skills, or unresolvable sandbox home traversals.
 func (o *ops) sensitive(raw, resolved string) string {
 	if refusal := ntRefusal(raw, "Write"); refusal != "" {
 		return refusal
@@ -489,7 +477,7 @@ func (o *ops) sensitive(raw, resolved string) string {
 	if o.host {
 		for _, file := range []string{filepath.Join(o.cfg.ProfileDir(o.cfg.Profile()), "config.yaml"), filepath.Join(o.cfg.Dir(), "config.yaml")} {
 			key := fsx.Fold(fsx.Resolved(file))
-			// A hard link or another spelling of the file is the file too
+			// Match by path normalization and inode identity to catch hard links.
 			if slices.ContainsFunc(candidates, func(c string) bool { return fsx.Fold(c) == key }) || sameFile(resolved, file) {
 				return "Refusing to write to icebath config file: " + raw + "\nAgent cannot modify security-sensitive configuration. Edit " + file +
 					" directly or use /settings instead."
@@ -502,7 +490,7 @@ func (o *ops) sensitive(raw, resolved string) string {
 	return ""
 }
 
-// Whether two paths of this machine name one existing file
+// sameFile reports whether two host paths refer to the same underlying file.
 func sameFile(a, b string) bool {
 	first, err := os.Stat(a)
 	if err != nil {
@@ -512,7 +500,7 @@ func sameFile(a, b string) bool {
 	return err == nil && os.SameFile(first, second)
 }
 
-// Why a write may not land in a skill the user locked, or in the record that keeps the locks. Empty when no skill is locked
+// skillLock returns a denial reason if any path targets a locked skill or lock record.
 func (o *ops) skillLock(paths []string) string {
 	if o.r.skills == nil {
 		return ""
@@ -524,8 +512,7 @@ func (o *ops) skillLock(paths []string) string {
 	return approvals.SkillPaths(o.r.skills.Scope(o.cfg, cwd), paths)
 }
 
-// instructionFile returns the label for an agent instruction file at the path, by its written form or resolved location: a name of one
-// in any folder, icebath's own included, or a file right inside a project's .icebath folder. Other files return "".
+// instructionFile returns a display label if raw or resolved is a protected agent instruction file or inside a project .icebath directory.
 func (o *ops) instructionFile(raw, resolved string) string {
 	if !o.cfg.GetBool(filesconfig.ProtectInstructions) {
 		return ""
@@ -541,7 +528,7 @@ func (o *ops) instructionFile(raw, resolved string) string {
 	candidates := []string{normalized, target}
 	for _, candidate := range candidates {
 		base := basename(candidate)
-		// The folded key only adds matches: the lower case one stays, which a pattern's ? or [ß] matches where the folded ss does not
+		// Check both strings.ToLower and full Unicode case folding so glob wildcards like ? or [ß] still match.
 		keys := []string{strings.ToLower(base), nameKey(base)}
 		if instructionNames[keys[1]] {
 			return base
@@ -554,8 +541,7 @@ func (o *ops) instructionFile(raw, resolved string) string {
 			}
 		}
 	}
-	// icebath's own folders are commonly named .icebath, and the files right inside them are the agent's own store, which their own
-	// guards cover
+	// Skip icebath's own profile directories, which have dedicated credential and config guards.
 	for _, dir := range o.icebath() {
 		if fsx.Within(target, dir) {
 			return ""
@@ -570,12 +556,12 @@ func (o *ops) instructionFile(raw, resolved string) string {
 	return ""
 }
 
-// Name of a file as a file system that ignores case compares it: composed, then folded in full, so AGENTſ.md is AGENTS.md as it opens it
+// nameKey normalizes a filename to NFC and applies full Unicode case folding.
 func nameKey(name string) string {
 	return norm.NFC.String(cases.Fold().String(norm.NFC.String(name)))
 }
 
-// Refusal after an approval prompt the user did not answer yes to, naming what was asked
+// blocked formats a denial message when a write approval prompt is denied, timed out, or unavailable.
 func blocked(what, targets string, err error, after string) string {
 	why := "requires approval but the approval request could not be answered (" + err.Error() + ")."
 	if refusal, ok := errors.AsType[*tools.Refusal](err); ok {
@@ -591,8 +577,7 @@ func blocked(what, targets string, err error, after string) string {
 	return "BLOCKED: write to " + what + " (" + targets + ") " + why + after
 }
 
-// approveInstructions asks once before a write to agent instruction files, with every such path in the call in one prompt. It returns
-// "" when approved.
+// approveInstructions prompts once for all protected agent instruction files in a call, returning "" if approved.
 func (o *ops) approveInstructions(raws, resolved []string) string {
 	var labels []string
 	for i, raw := range raws {
@@ -610,7 +595,7 @@ func (o *ops) approveInstructions(raws, resolved []string) string {
 	}
 	description := "The agent wants to write to the " + noun + " " + targets + ", which " + steer + " what agents do. You are always asked " +
 		"before such a write, whatever your approval settings."
-	err := errors.New("no one can approve it in this session")
+	err := errors.New("no approval handler is available in this session")
 	if o.call.Env.Gate != nil {
 		err = o.call.Env.Gate(o.ctx, tools.Gate{Key: instructionsRisk, Description: description, Target: "Write to " + targets, Strict: true})
 	}
@@ -621,8 +606,7 @@ func (o *ops) approveInstructions(raws, resolved []string) string {
 	return ""
 }
 
-// Files of a home that hold no secret but run commands, so a write to one asks first: what each kind is called and the reason its answer
-// is kept under, one for each kind so an always for one never lets the other through
+// Home files that execute commands rather than store secrets; each category uses a distinct approval risk key.
 var askedWrites = []struct {
 	noun, risk string
 	names      []string
@@ -631,7 +615,7 @@ var askedWrites = []struct {
 	{"shell startup file", shellStartupRisk, []string{".bashrc", ".zshrc", ".profile", ".bash_profile", ".zprofile"}},
 }
 
-// Kind of asked write a write to the path is, its place in askedWrites, compared as the system compares paths. -1 when it asks nothing
+// asked returns the askedWrites index matching raw or resolved, or -1 if no interactive approval category applies.
 func (o *ops) asked(raw, resolved string) int {
 	p := fsx.Fold(o.canonical(resolved))
 	for at, kind := range askedWrites {
@@ -646,9 +630,7 @@ func (o *ops) asked(raw, resolved string) int {
 	return -1
 }
 
-// approveAsked asks before a write to the SSH client config, whose directives can run commands, or to a shell startup file, which runs in
-// every new login shell: once for each kind, with every such path of the call in one prompt. A call the write guards refuse anyway is
-// refused before anyone is asked. It returns "" when approved or when the call writes none of them.
+// approveAsked prompts once per category for SSH config or shell startup file writes after running standard write guards.
 func (o *ops) approveAsked(raws, resolved []string) string {
 	targets := make([][]string, len(askedWrites))
 	found := false
@@ -674,7 +656,7 @@ func (o *ops) approveAsked(raws, resolved []string) string {
 		if len(targets[at]) > 1 {
 			what = strs.Plural(what)
 		}
-		err := errors.New("no one can approve it in this session")
+		err := errors.New("no approval handler is available in this session")
 		if o.call.Env.Approve != nil {
 			err = o.call.Env.Approve(o.ctx, "Write to "+joined, kind.risk)
 		}
@@ -685,11 +667,11 @@ func (o *ops) approveAsked(raws, resolved []string) string {
 	return ""
 }
 
-const mirrorWarning = "Sandbox-mirror write blocked by soft guard: %s sits under '%s', which is %s Use the host-side tool for authoritative state " +
+const mirrorWarning = "Sandbox-mirror write blocked by soft guard: %s is under '%s', which is %s Use the host-side tool for authoritative state " +
 	"(e.g. ``memory`` for memories), or address the host path directly. To bypass %s with ``cross_profile=True``. (A defense in depth, not a " +
 	"security boundary, because the terminal tool can still get around it.)"
 
-// mirror softly refuses a write to a sandbox's copy of icebath's folder, which icebath never reads back. Other paths return "".
+// mirror blocks writes to a sandbox mirror of the icebath directory unless bypassed.
 func (o *ops) mirror(resolved string) string {
 	if o.host {
 		target := o.canonical(resolved)
@@ -728,7 +710,7 @@ func (o *ops) mirror(resolved string) string {
 		"The authoritative file is '"+inner+"' under the real icebath folder.", "after explicit user direction, retry")
 }
 
-// sandboxHomePath returns the backend's icebath folder, with ~ expanded to the sandbox home.
+// sandboxHomePath expands a leading ~ in the backend's home path using the sandbox home directory.
 func (o *ops) sandboxHomePath(home string) string {
 	if strings.HasPrefix(home, "~") {
 		return fsx.Expand(home, o.sandboxHome())
@@ -736,7 +718,7 @@ func (o *ops) sandboxHomePath(home string) string {
 	return home
 }
 
-// binaryWrite refuses a text write that would corrupt a document, a SQLite sidecar or an existing binary file.
+// binaryWrite blocks plain-text writes to container documents, SQLite sidecars, or existing binary files.
 func (o *ops) binaryWrite(raw, resolved string) string {
 	extension := ext(raw)
 	switch {
@@ -745,7 +727,7 @@ func (o *ops) binaryWrite(raw, resolved string) string {
 			"container and would corrupt the file (read_file showed you EXTRACTED text, not the real bytes). Use the microsoft-office skill or a " +
 			"library like python-docx/openpyxl/python-pptx via the terminal to create or edit this document."
 	case sqliteSidecar(raw):
-		return "Refusing to write plain text to binary SQLite sidecar '" + raw + "' (" + extension + "). A -wal/-shm/-journal file holds raw " +
+		return "Refusing to write plain text to binary SQLite sidecar '" + raw + "' (" + extension + "). A -wal/-shm/-journal file contains raw " +
 			"database pages that SQLite reads on the next open, so text there corrupts the database. Use the sqlite3 CLI or a SQLite library via the " +
 			"terminal to modify the database instead."
 	case !pdf(raw) && !binaryExtension(raw):
@@ -777,11 +759,11 @@ func (o *ops) binaryWrite(raw, resolved string) string {
 		"databases, the sqlite3 CLI or a SQLite library). (Creating a NEW file with this extension is allowed.)"
 }
 
-// Status text read_file gives for an unchanged reread, never real file content
+// unchangedMessage is returned by read_file when a file region has not changed since the last read.
 const unchangedMessage = "File unchanged since last read. The content from the earlier read_file result in this conversation is still current, so " +
 	"refer to that instead of re-reading."
 
-// Whether content is the file tools' own display text rather than bytes meant for a file: the unchanged message, or numbered read_file rows
+// displayText reports whether content looks like read_file output (unchangedMessage or line-numbered rows) rather than raw file text.
 func displayText(content string) bool {
 	if stripped := strings.TrimSpace(content); stripped != "" && strings.Contains(stripped, unchangedMessage) && runes(stripped) <= 2*runes(unchangedMessage) {
 		return true
@@ -817,7 +799,7 @@ func displayText(content string) bool {
 	return pairs >= len(numbers)-1
 }
 
-// Warning when a relative path resolved outside the folder the session works in
+// outside returns a warning if a relative path resolved outside the active workspace directory.
 func (o *ops) outside(raw, resolved string) string {
 	if o.host && filepath.IsAbs(o.hostTilde(raw)) || !o.host && (strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, "~")) {
 		return ""

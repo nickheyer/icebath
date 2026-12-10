@@ -6,34 +6,30 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-// ColorAnswerMsg carries the full terminal reply to a background color query, OSC 11, or a foreground color query, OSC 10, verbatim. The
-// model reads it instead of the Bubble Tea color messages, which scale one digit and three digit hex parts wrongly and read a part that
-// is not a number as nothing. The program drops those Bubble Tea messages wherever it reads the answers itself
+// ColorAnswerMsg wraps a verbatim OSC 10 or OSC 11 color reply from the terminal.
+// The model uses this instead of Bubble Tea's parsed color messages, which mis-scale 1- and 3-digit hex parts.
 type ColorAnswerMsg struct {
 	Reply      string
 	Foreground bool
 }
 
-// maxAnswer is the maximum length, in bytes, that the scan keeps for an unfinished color answer. A longer unfinished sequence is not a
-// color answer
+// maxAnswer caps the buffered byte length of an incomplete OSC 10/11 reply.
 const maxAnswer = 256
 
-// colorScan watches the terminal input for color answers and sends each full answer to the program while the bytes pass. An answer split
-// between two reads waits until its end arrives, and the scan stops waiting on an answer with no end within maxAnswer bytes
+// colorScan scans terminal input for complete OSC 10/11 replies, buffering partial replies across reads.
 type colorScan struct {
 	send func(tea.Msg)
 	held []byte
 }
 
-// scan looks through chunk, after any bytes kept from the last read, for color answers. It keeps the start of an answer that has no end
-// in the data so far
+// scan inspects chunk after any buffered bytes and dispatches complete color replies.
 func (s *colorScan) scan(chunk []byte) {
 	data := append(s.held, chunk...)
 	s.held = nil
 	for len(data) > 0 {
 		start := bytes.Index(data, []byte("\x1b]1"))
 		if start < 0 {
-			// The start of an answer cut off by the end of the read waits for the rest
+			// Buffer a trailing partial ESC sequence until the next read.
 			if at := bytes.LastIndexByte(data, 0x1b); at >= 0 && len(data)-at < 3 {
 				s.held = append([]byte(nil), data[at:]...)
 			}

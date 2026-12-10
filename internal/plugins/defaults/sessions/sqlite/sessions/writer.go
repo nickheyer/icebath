@@ -8,18 +8,18 @@ import (
 	"modernc.org/sqlite"
 )
 
-// SQL function the triggers of the changes table call for the key of the process that writes
+// SQLite scalar function name used by triggers on the changes table to tag the current writer process.
 const writerFunction = "icebath_writer"
 
-// Key of this process among the processes of the settings folder, which every change it writes is noted with
+// Unique key identifying this process within the shared settings directory.
 var writerKey atomic.Pointer[string]
 
-// Notes the key of this process for the changes it writes
+// setWriter records the active process key for subsequent SQLite change triggers.
 func setWriter(key string) {
 	writerKey.Store(&key)
 }
 
-// Key of this process, empty while it has none
+// writer returns the active process key, or an empty string if unset.
 func writer() string {
 	if key := writerKey.Load(); key != nil {
 		return *key
@@ -27,7 +27,7 @@ func writer() string {
 	return ""
 }
 
-// Makes every SQL function of the store known to the driver, before it opens a connection whose views, triggers and reads call them
+// registerFunctions registers all custom SQLite scalar functions required by views, triggers, and queries.
 func registerFunctions() error {
 	if err := registerBigrams(); err != nil {
 		return err
@@ -38,7 +38,7 @@ func registerFunctions() error {
 	return registerWriter()
 }
 
-// The SQL function of the changes table, made known to the driver once before the store opens a connection
+// registerWriter registers writerFunction once with the modernc SQLite driver.
 var registerWriter = sync.OnceValue(func() error {
 	return sqlite.RegisterScalarFunction(writerFunction, 0, func(*sqlite.FunctionContext, []driver.Value) (driver.Value, error) {
 		return writer(), nil

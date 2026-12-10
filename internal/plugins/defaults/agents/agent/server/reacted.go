@@ -9,17 +9,16 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most notes kept for the next reply of one session, the oldest let go past it
+// notesKept caps pending per-session turn notes.
 const notesKept = 20
 
-// The author the store keeps a person's reactions under, and the characters of a reacted message's text that the note about a reaction
-// quotes
+// Reaction author and max quoted message length for reaction notes.
 const (
 	reactionAuthor = "user"
 	reactedQuote   = 120
 )
 
-// Keeps a note the agent is told with the next reply of the session, which starts none, such as the switch to another model
+// noteNext queues a one-shot note for the next turn in session.
 func (a *Agent) noteNext(session, text string) {
 	if text = strings.TrimSpace(text); session == "" || text == "" {
 		return
@@ -36,9 +35,7 @@ func (a *Agent) noteNext(session, text string) {
 	a.nextNotes[session] = notes
 }
 
-// The notes for the next reply of the session, each told once, as one text: the notes kept for it, then the reactions a person put on the
-// messages of the session since they were last told, which the store marks seen as it reads them. A reaction is told with the next user
-// turn and never by changing the message it is on, so the transcript the model has read stays as it was. Empty for none
+// takeNotes returns and clears pending turn notes and unseen user reactions for session without mutating stored messages.
 func (a *Agent) takeNotes(session string) string {
 	a.mu.Lock()
 	notes := a.nextNotes[session]
@@ -50,9 +47,7 @@ func (a *Agent) takeNotes(session string) string {
 	return strings.Join(notes, "\n")
 }
 
-// The reactions a person put on the messages of the session and its earlier segments that the agent was not told yet, one note on a line
-// for each, quoting the start of the message it is on. The store reads them in the order of their messages and marks them seen in the
-// same write, so each reaction is told once, in this process or in any other. Empty for none, and when the store can't be read
+// reactionNotes fetches and formats unseen user reactions for session, marking them seen atomically.
 func (a *Agent) reactionNotes(session string) string {
 	store, err := a.store()
 	if err != nil {
@@ -60,7 +55,7 @@ func (a *Agent) reactionNotes(session string) string {
 	}
 	pending, err := store.UnseenReactions(a.ctx, session, reactionAuthor)
 	if err != nil {
-		log.Warn().Str("session", session).Err(err).Msg("Could not read the reactions to tell the agent")
+		log.Warn().Str("session", session).Err(err).Msg("Failed to read unseen reactions for session")
 		return ""
 	}
 	lines := make([]string, 0, len(pending))
@@ -69,7 +64,7 @@ func (a *Agent) reactionNotes(session string) string {
 		if reaction.GetRole() == sessionsv1.Role_ROLE_USER {
 			whose = "their own"
 		}
-		// A message with no text, such as one with only tool calls or an attachment, is named without a quote
+		// Omit quote when the target message has no text (e.g., attachments or tool calls).
 		if quote := strs.Clip(strs.Line(reaction.GetText()), reactedQuote); quote != "" {
 			lines = append(lines, "[The user reacted "+reaction.GetEmoji()+" to "+whose+" message: \""+quote+"\"]")
 		} else {

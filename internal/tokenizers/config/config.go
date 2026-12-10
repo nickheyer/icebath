@@ -2,13 +2,13 @@ package config
 
 const (
 	Key = "tokenizers"
-	// The session asks before a model's tokenizer is downloaded, the first time its tokens are counted
+	// Fetch prompts before downloading a model's tokenizer on first token count.
 	Fetch = Key + ".fetch"
-	// The Hugging Face hub, or a mirror of it, tokenizers of open models are downloaded from
+	// Hub sets the Hugging Face hub or mirror URL for open-model tokenizer downloads.
 	Hub = Key + ".hub"
-	// The provider counts a request before a local tokenizer does, when a decision needs the exact number
+	// AskProvider queries the provider's token-counting API before falling back to a local tokenizer.
 	AskProvider = Key + ".ask_provider"
 )
 
-// The hub tokenizers are fetched from when the settings name none
+// HubURL is the default Hugging Face hub URL.
 const HubURL = "https://huggingface.co"

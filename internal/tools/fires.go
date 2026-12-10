@@ -2,7 +2,7 @@ package tools
 
 import "github.com/nickheyer/icebath/v2/internal/hooks"
 
-// The moments of the tools the hook points hear of, which the hooks screen and Doctor say of each point
+// Fires lists the tool hook sites displayed on the Hooks screen and in Doctor diagnostics.
 var Fires = []hooks.Site{
 	{Point: hooks.PreToolCall, By: "the tools", When: "before each tool call runs"},
 	{Point: hooks.PostToolCall, By: "the tools", When: "after each tool call, with its result"},

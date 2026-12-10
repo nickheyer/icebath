@@ -7,7 +7,7 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
-// Tells every registrant that follows the runs, outside the host's lock, a panic of one said in the log and the others told all the same
+// followed invokes tell on every registered Follower outside r.mu, logging and isolating any panic.
 func (r *Runner) followed(tell func(follower Follower)) {
 	for _, registrant := range r.all() {
 		follower, ok := registrant.(Follower)
@@ -25,15 +25,14 @@ func (r *Runner) followed(tell func(follower Follower)) {
 	}
 }
 
-// What this icebath has going on now: its runs, and by profile the work in the background and the results waiting to be delivered of the
-// profiles whose schedules it runs, as its keeper last counted them in their queues
+// Load summarizes active work in this runner: live runs, background tasks per profile, and pending deliveries.
 type Load struct {
 	Runs     []Record
 	Busy     map[string]int
 	Retrying map[string]int
 }
 
-// What this icebath has going on now, read from memory alone: the runs of this process, not those of another icebath
+// Load returns an in-memory snapshot of active work in this process.
 func (r *Runner) Load() Load {
 	r.mu.Lock()
 	runs := make([]*Run, 0, len(r.live))

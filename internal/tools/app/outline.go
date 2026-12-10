@@ -20,25 +20,20 @@ import (
 )
 
 const (
-	// outlineDepth is how deep an outline nests before it shows a value nested deeper as its compact JSON, whole and wrapped at that depth,
-	// so deep values keep room to read
+	// outlineDepth is the maximum nesting depth before rendering deeper values as compact JSON.
 	outlineDepth = 6
-	// tableColumns is the maximum number of columns for a list of objects laid out as a table
+	// tableColumns is the maximum column count for rendering a list of objects as a table.
 	tableColumns = 6
 )
 
-// Outline returns readable rows for a structured value with a shape that icebath does not know, such as the structured content from an MCP
-// tool. An object becomes a row for each field with the field name and value, a list of objects that share plain fields becomes a table, a
-// short list of plain values fits on one row, and nested values sit indented under their name.
+// Outline formats an arbitrary structured value (such as MCP structured content) into readable key-value rows, tables, and indented lists.
 func Outline(value any, width int, look theme.Theme) []string {
 	o := &outliner{width: max(width, 20), look: look}
 	o.value(value, 0)
 	return o.rows
 }
 
-// Arguments returns readable rows for the call arguments in raw, unfolded under the call title: a row with the name and value for each
-// argument, and a long text as its lines under its name. The rows are laid out once for each width and look, and a window that draws the
-// call again reads them from the cache.
+// Arguments formats raw JSON tool arguments into readable rows, caching the layout by width and theme.
 func Arguments(raw string, width int, look theme.Theme) []string {
 	key := basis{kind: kindArguments, width: width, look: look.ID(), text: maphash.String(seed, raw), sizes: [3]int{len(raw)}}
 	if rows, ok := arguments.get(key); ok {
@@ -49,7 +44,7 @@ func Arguments(raw string, width int, look theme.Theme) []string {
 	return rows
 }
 
-// laidOut returns the arguments in raw as an outline, or as plain text rows when raw is not valid JSON.
+// laidOut formats raw JSON arguments as an outline, falling back to plain text rows if invalid.
 func laidOut(raw string, width int, look theme.Theme) []string {
 	decoder := json.NewDecoder(strings.NewReader(raw))
 	decoder.UseNumber()
@@ -66,12 +61,12 @@ type outliner struct {
 	rows  []string
 }
 
-// add adds a row set in by depth tree levels.
+// add appends a row indented by depth levels.
 func (o *outliner) add(depth int, row string) {
 	o.rows = append(o.rows, render.Nested(depth, row))
 }
 
-// deep adds a value nested past outlineDepth as its compact JSON, every line of it, set in by depth tree levels.
+// deep renders a deeply nested value as compact JSON indented by depth levels.
 func (o *outliner) deep(depth int, value any) {
 	encoded, err := json.Marshal(value)
 	if err != nil {
@@ -82,10 +77,10 @@ func (o *outliner) deep(depth int, value any) {
 	}
 }
 
-// room returns the width left for a row set in by depth tree levels.
+// room returns the remaining column width at the given nesting depth.
 func (o *outliner) room(depth int) int { return max(o.width-space.Lead*depth, 1) }
 
-// value adds the rows for a value at depth: a plain value as its text, an object as its fields, and a list as its items.
+// value appends formatted rows for a scalar, object, or array at depth.
 func (o *outliner) value(value any, depth int) {
 	if text, ok := scalar(value); ok {
 		for _, line := range lines(text) {
@@ -101,10 +96,9 @@ func (o *outliner) value(value any, depth int) {
 	}
 }
 
-// object adds an object's fields: each run of fields with a value on one line laid out as kit facts, so their values line up like every
-// other labeled value, and each other field as its name with its value nested under it.
+// object formats object fields, aligning consecutive single-line values as facts and nesting complex values under their keys.
 func (o *outliner) object(object map[string]any, depth int) {
-	// An empty object adds nothing. The outline does not show a word in place of the value
+	// Omit empty objects.
 	if len(object) == 0 {
 		return
 	}
@@ -132,8 +126,7 @@ func (o *outliner) object(object map[string]any, depth int) {
 	flush()
 }
 
-// oneLine returns a field's value on one line when the value fits on a line: a plain value without line breaks, or a short list of plain
-// values that fits beside the name. An empty value never shows, so it is written as a dash.
+// oneLine formats a scalar or short array on a single line if it fits beside name, using "-" for empty values.
 func (o *outliner) oneLine(name string, value any, depth int) (string, bool) {
 	if text, ok := scalar(value); ok {
 		if parts := lines(text); len(parts) == 1 {
@@ -176,8 +169,7 @@ func (o *outliner) list(items []any, depth int) {
 	}
 }
 
-// inline joins a list of plain values on one row, separated by commas. The bool is false when the list is empty, when an item is not plain
-// or has a line break, or when the row is wider than width.
+// inline formats a non-empty list of single-line scalars as comma-separated text if it fits within width.
 func (o *outliner) inline(items []any, width int) (string, bool) {
 	texts := make([]string, len(items))
 	for i, item := range items {
@@ -191,8 +183,7 @@ func (o *outliner) inline(items []any, width int) (string, bool) {
 	return line, len(items) > 0 && ansi.StringWidth(line) <= width
 }
 
-// table lays out a list as a table and returns true when the list has two or more items, every item is an object with the same field set
-// of one to tableColumns fields, and every value is plain. Otherwise it returns false without adding rows.
+// table renders items as a table if there are at least two objects sharing 1 to tableColumns scalar fields.
 func (o *outliner) table(items []any, depth int) bool {
 	if len(items) < 2 {
 		return false
@@ -229,8 +220,7 @@ func (o *outliner) table(items []any, depth int) bool {
 	return true
 }
 
-// scalar returns a plain value as text: a string unchanged, a number in its written form, a bool as yes or no, and a null as an empty
-// string. The bool is false when value is an object or a list.
+// scalar formats a primitive JSON value as text and reports false for objects and arrays.
 func scalar(value any) (string, bool) {
 	switch v := value.(type) {
 	case nil:
@@ -252,7 +242,7 @@ func scalar(value any) (string, bool) {
 	return "", false
 }
 
-// lines splits the text for a plain value into the rows that Text returns, or one empty row when the text is blank.
+// lines splits scalar text into sanitized rows, returning a single empty string if blank.
 func lines(text string) []string {
 	if rows := Text(text); len(rows) > 0 {
 		return rows
@@ -260,8 +250,7 @@ func lines(text string) []string {
 	return []string{""}
 }
 
-// label turns a field key into a readable name. It splits the key into words at underscores, dashes, spaces, dots and case changes,
-// lowercases each mixed-case word, keeps all-caps words, and capitalizes the first word, for example Created at for created_at or createdAt.
+// label converts a snake_case or camelCase field key into a capitalized phrase (e.g., "Created at").
 func label(key string) string {
 	key = ansi.Strip(key)
 	var words []string

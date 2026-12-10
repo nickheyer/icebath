@@ -9,8 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 )
 
-// The last part of a key names a credential by the names keys are kept under and how they end; a variable of the .env is one unless its
-// name says it is an address, a host, a user, an id, a domain or a scheme; an item of a list is named by its list
+// Secret and EnvKey classify credential paths and .env variable names, excluding address/user/id suffixes and index segments.
 func TestSecretNames(t *testing.T) {
 	for key, want := range map[string]bool{"api_key": true, "providers.x.accounts.a.api_key": true, "mcp.servers.s.headers.X-API-Key": true,
 		"Authorization": true, "client_secret": true, "x.private_key": true, "AWS_SECRET_ACCESS_KEY": true, "OPENAI_API_KEY": true,
@@ -30,9 +29,7 @@ func TestSecretNames(t *testing.T) {
 	}
 }
 
-// The credentials of a document are found at every depth, the names of a table sorted, a header and a variable of a table judged by name,
-// a part holding a table walked into whatever its name; an item of a list is named by its place and found by its name, id or key, and a
-// dot inside a name is written \.
+// Leaves finds nested credentials in sorted map order, identifies list items stably, and escapes literal dots in keys.
 func TestLeavesOfADocument(t *testing.T) {
 	doc := map[string]any{
 		"api_key":   map[string]any{"nested": "x"},
@@ -66,7 +63,7 @@ func TestLeavesOfADocument(t *testing.T) {
 	}
 }
 
-// A list of tables of every kind a program writes is walked as YAML's is, and items of text under a credential name are credentials
+// Leaves handles typed slices, typed maps, and raw byte slices without recursing into []byte.
 func TestLeavesOfTypedValues(t *testing.T) {
 	doc := map[string]any{"token": []string{"a", "b"}, "rows": []map[string]string{{"name": "n", "api_key": "k"}},
 		"loose": map[any]any{"secret": "s", 1: "one"}, "blob": map[string]any{"api_key": []byte("raw")}}
@@ -82,28 +79,27 @@ func TestLeavesOfTypedValues(t *testing.T) {
 	}
 }
 
-// A value written at a key is walked below the key's parts; a value that is no list or table is itself a credential when the key names
-// one, and is none at no key at all
+// Leaves walks values relative to a key prefix and treats scalars as credentials when the prefix itself is a credential.
 func TestLeavesBelowAKey(t *testing.T) {
 	prefix := []string{"providers", "x", "accounts", "a", "api_key"}
 	want := []Leaf{{Path: "providers.x.accounts.a.api_key", Where: prefix, Value: "sk-x"}}
 	if got := Leaves("sk-x", prefix, nil); !reflect.DeepEqual(got, want) {
-		t.Errorf("Leaves of a key gave %#v", got)
+		t.Errorf("Leaves for a credential key returned %#v", got)
 	}
 	if got := Leaves("v", []string{"display", "personality"}, nil); len(got) != 0 {
-		t.Errorf("Leaves of a setting that is no credential gave %#v", got)
+		t.Errorf("Leaves for a non-credential setting returned %#v", got)
 	}
 	if got := Leaves("sk-x", nil, nil); len(got) != 0 {
-		t.Errorf("Leaves of a value at no key gave %#v", got)
+		t.Errorf("Leaves without a key prefix returned %#v", got)
 	}
 	got := Leaves(map[string]any{"username": "op", "password": "p"}, []string{"dashboard", "basic_auth"}, nil)
 	want = []Leaf{{Path: "dashboard.basic_auth.password", Where: []string{"dashboard", "basic_auth", "password"}, Value: "p"}}
 	if !reflect.DeepEqual(got, want) {
-		t.Errorf("Leaves below a key gave %#v", got)
+		t.Errorf("Leaves below a key returned %#v", got)
 	}
 }
 
-// A test given in place of the names is asked of the whole key of each part, an item of a list by its place, and decides alone
+// A custom secret predicate receives full path segments with list items identified by index and overrides default name matching.
 func TestLeavesByADeclaredTest(t *testing.T) {
 	var asked [][]string
 	secret := func(path []string) bool {
@@ -120,23 +116,22 @@ func TestLeavesByADeclaredTest(t *testing.T) {
 		t.Errorf("Leaves gave %#v", got)
 	}
 	if !slices.ContainsFunc(asked, func(path []string) bool { return slices.Equal(path, []string{"kit", "servers", "one", "api_key"}) }) {
-		t.Errorf("The test was not asked of every part: %q", asked)
+		t.Errorf("Secret predicate was not called for every part: %q", asked)
 	}
 }
 
-// A mask that is already held at the same place stays when an entry beside it is removed or the entries are moved; a new mask in a new
-// entry is refused by its key
+// Existing masks at the same stable list identity survive reordering or sibling deletion, while masks in new entries are rejected.
 func TestAMaskHeldBesideAMovedEntryIsKept(t *testing.T) {
 	held := func() any {
 		return map[string]any{"custom_providers": []any{map[string]any{"name": "a", "api_key": live}, map[string]any{"name": "b", "api_key": "***"}}}
 	}
 	removed := map[string]any{"custom_providers": []any{map[string]any{"name": "b", "api_key": "***"}}}
 	if err := Refuse(removed, held, nil, nil); err != nil {
-		t.Errorf("Removing the entry beside a held mask was refused: %v", err)
+		t.Errorf("Removing the entry beside an existing mask was refused: %v", err)
 	}
 	moved := map[string]any{"custom_providers": []any{map[string]any{"name": "b", "api_key": "***"}, map[string]any{"name": "a", "api_key": live}}}
 	if err := Refuse(moved, held, nil, nil); err != nil {
-		t.Errorf("Moving the entries beside a held mask was refused: %v", err)
+		t.Errorf("Moving entries beside an existing mask was refused: %v", err)
 	}
 	added := map[string]any{"custom_providers": []any{map[string]any{"name": "b", "api_key": "***"},
 		map[string]any{"name": "c", "api_key": "sk-pro...aaaa"}}}
@@ -146,7 +141,7 @@ func TestAMaskHeldBesideAMovedEntryIsKept(t *testing.T) {
 	}
 }
 
-// A mask held at one place lets no mask in at another, in a section, a nested section or another entry, and nothing is refused twice
+// A mask stored at one path does not permit masks at other paths.
 func TestAMaskHeldElsewhereExemptsNothing(t *testing.T) {
 	held := func() any {
 		return map[string]any{"model": map[string]any{"api_key": live}, "auxiliary": map[string]any{"vision": map[string]any{"api_key": live}},
@@ -164,11 +159,10 @@ func TestAMaskHeldElsewhereExemptsNothing(t *testing.T) {
 	}
 }
 
-// What is held is read only when a credential of the value may be a mask: a reference and a real key never read it, and an unrelated
-// write beside a mask on disk passes
+// Refuse invokes the stored-value callback only when the incoming value contains a suspect mask.
 func TestWhatIsHeldIsReadOnlyForAMask(t *testing.T) {
 	never := func() any {
-		t.Fatalf("What is held was read for a value with no mask in it")
+		t.Fatalf("stored-value callback was called for a value without masks")
 		return nil
 	}
 	for _, doc := range []any{map[string]any{"auxiliary": map[string]any{"vision": map[string]any{"api_key": "${AUXILIARY_VISION_API_KEY}"}}},
@@ -183,15 +177,14 @@ func TestWhatIsHeldIsReadOnlyForAMask(t *testing.T) {
 		return map[string]any{"model": map[string]any{"api_key": "sk-...", "default": "a"}}
 	}
 	if err := Refuse(map[string]any{"model": map[string]any{"api_key": "sk-...", "default": "b"}}, held, nil, nil); err != nil || read != 1 {
-		t.Errorf("A write beside a held mask gave %v after %d reads", err, read)
+		t.Errorf("Write beside an existing mask returned %v after %d reads", err, read)
 	}
 	if err := Refuse(map[string]any{"model": map[string]any{"api_key": "sk-..."}}, nil, nil, nil); err == nil {
-		t.Errorf("A mask with nothing held was kept")
+		t.Errorf("Mask with no stored value was accepted")
 	}
 }
 
-// A password at a place is refused only a masked copy of the password held there, and a marker; a value that only looks like a mask is
-// saved. A spaced password and a key written alone or in its table are refused the same way
+// Password fields reject only redaction markers or masks of their stored value, allowing arbitrary mask-shaped literals.
 func TestAPasswordLeafRefusesOnlyItsOwnMask(t *testing.T) {
 	stored := "correct-horse-" + "battery9"
 	held := func() any {
@@ -219,13 +212,12 @@ func TestAPasswordLeafRefusesOnlyItsOwnMask(t *testing.T) {
 		}
 		alone := func() any { return spaced }
 		if err := Refuse(mask, alone, []string{"dashboard", "basic_auth", "password"}, nil); err == nil {
-			t.Errorf("The spaced password took its own mask %q alone", mask)
+			t.Errorf("The spaced password accepted its own mask %q when written directly", mask)
 		}
 	}
 }
 
-// A key written alone refuses every mask by its key, the marker of a private key included, and a setting that is no credential takes any
-// value
+// Scalar credential writes reject all masks, while non-credential settings accept any value.
 func TestAKeyWrittenAloneRefusesMasks(t *testing.T) {
 	held := func() any { return live }
 	for _, mask := range []string{"***", "*** ***", "sk-pro...WXYZ", "[REDACTED PRIVATE KEY]", "sk-pro...aaaa"} {
@@ -238,11 +230,11 @@ func TestAKeyWrittenAloneRefusesMasks(t *testing.T) {
 		t.Errorf("A real key was refused: %v", err)
 	}
 	if err := Refuse("***", func() any { return "kawaii" }, []string{"display", "personality"}, nil); err != nil {
-		t.Errorf("A setting that is no credential refused ***: %v", err)
+		t.Errorf("non-credential setting rejected ***: %v", err)
 	}
 }
 
-// A refusal names at most five keys and counts the rest, says one key in the singular, and joins a few
+// MaskError lists up to five keys individually and summarizes the remainder, using singular phrasing for a single key.
 func TestMaskErrorNamesFiveKeys(t *testing.T) {
 	doc := map[string]any{}
 	for _, name := range []string{"a", "b", "c", "d", "e", "f", "g"} {
@@ -251,21 +243,21 @@ func TestMaskErrorNamesFiveKeys(t *testing.T) {
 	err := Refuse(doc, func() any { return nil }, nil, nil)
 	masked, ok := errors.AsType[*MaskError](err)
 	if !ok || len(masked.Paths) != 7 {
-		t.Fatalf("Seven masks gave %v", err)
+		t.Fatalf("seven masks returned %v", err)
 	}
-	want := "a.api_key, b.api_key, c.api_key, d.api_key, e.api_key and 2 more hold masked copies of keys, not the keys themselves, so " +
-		"nothing was saved. Enter the real keys, or ${NAME} references to variables that hold them."
+	want := "a.api_key, b.api_key, c.api_key, d.api_key, e.api_key and 2 more contain masked copies of keys, not the actual keys, so " +
+		"nothing was saved. Enter the real keys or ${NAME} variable references."
 	if got := err.Error(); got != want {
-		t.Errorf("Seven masks said %q, not %q", got, want)
+		t.Errorf("seven masks error = %q, want %q", got, want)
 	}
 	five := &MaskError{Paths: []string{"a", "b", "c", "d", "e"}}
-	if got, want := five.Error(), "a, b, c, d and e hold masked copies of keys, not the keys themselves, so nothing was saved. Enter the "+
-		"real keys, or ${NAME} references to variables that hold them."; got != want {
-		t.Errorf("Five masks said %q, not %q", got, want)
+	if got, want := five.Error(), "a, b, c, d and e contain masked copies of keys, not the actual keys, so nothing was saved. Enter the "+
+		"real keys or ${NAME} variable references."; got != want {
+		t.Errorf("five masks error = %q, want %q", got, want)
 	}
 	one := &MaskError{Paths: []string{"model.api_key"}}
-	if got, want := one.Error(), "model.api_key holds a masked copy of a key, not the key itself, so nothing was saved. Enter the real key, "+
-		"or a ${NAME} reference to a variable that holds it."; got != want {
-		t.Errorf("One mask said %q, not %q", got, want)
+	if got, want := one.Error(), "model.api_key contains a masked copy of a key, not the actual key, so nothing was saved. Enter the real key "+
+		"or a ${NAME} variable reference."; got != want {
+		t.Errorf("one mask error = %q, want %q", got, want)
 	}
 }

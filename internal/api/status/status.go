@@ -17,8 +17,7 @@ func Register(host *status.Status, ah *api.API) {
 	host.Register(report{api: ah})
 }
 
-// The HTTP API other programs reach the agent through, in the full report: whether the profile answers it, the name the agent goes by
-// there, how many requests it answers at once, the websites whose pages may call it, and the routes it serves
+// Sections reports HTTP API status, model name, concurrency limit, CORS origins, and route count.
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	if ask.Depth == status.Brief {
 		return nil

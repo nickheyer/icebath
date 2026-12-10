@@ -13,7 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Finds the markdown files below a folder at any depth, sorted
+// markdown returns sorted markdown file paths beneath dir at any depth.
 func markdown(dir string) []string {
 	var out []string
 	filepath.WalkDir(dir, func(path string, entry os.DirEntry, err error) error {
@@ -26,35 +26,31 @@ func markdown(dir string) []string {
 	return out
 }
 
-// What a markdown file of Claude Code turns into as a skill: a slash command, a subagent or an output style
+// form configures how a Claude Code markdown artifact is converted into an icebath skill.
 type form struct {
-	// Which option it comes with, and what one is called
 	option, noun string
-	// What the skill opens with, before the text of the file, %s its name
+	// Intro template formatted with the item name before the markdown body.
 	lead string
 }
 
 var (
-	commandForm = form{optCommands, "Command", "Do as the slash command /%s of Claude Code did. The user's input to it stands for " +
-		"$ARGUMENTS below, and its words one by one for $1, $2 and on."}
-	agentForm = form{optAgents, "Subagent", "Take on the role of the subagent %s of Claude Code for the task at hand, as it is " +
-		"written below."}
-	styleForm = form{optOutputStyles, "Output style", "Answer in the style %s of Claude Code, as it is written below, while the " +
-		"task asks for it."}
+	commandForm = form{optCommands, "Command", "Run the instructions for Claude Code slash command /%s. " +
+		"Treat user input as $ARGUMENTS and positional words as $1, $2, and so on."}
+	agentForm = form{optAgents, "Subagent", "Follow the instructions for the Claude Code %s subagent below for the current task."}
+	styleForm = form{optOutputStyles, "Output style", "Respond using the Claude Code %s output style below when requested by the task."}
 )
 
-// A markdown file of Claude Code as a skill of the name: its description the one given, otherwise that of its front matter, otherwise its
-// first line, and what it is said at its top
+// skillOf imports a Claude Code markdown file as an icebath skill.
 func (r *reading) skillOf(path, name, described, from string, kind form, plugin string) {
 	text, err := migrate.ReadText(path)
 	if err != nil {
-		r.note("icebath could not read " + fsx.Tilde(path) + ", so it stays out.")
+		r.note("Could not read " + fsx.Tilde(path) + "; skipping.")
 		return
 	}
 	r.skillText(text, name, described, from, kind, plugin)
 }
 
-// The text of a command, a subagent or a style of Claude Code as a skill of the name, as skillOf makes one of a file
+// skillText parses markdown text into a skill entry under kind and adds it to the migration plan.
 func (r *reading) skillText(text, name, described, from string, kind form, plugin string) {
 	fields, body := migrate.Frontmatter(text)
 	if strings.TrimSpace(body) == "" {
@@ -74,30 +70,29 @@ func (r *reading) skillText(text, name, described, from string, kind form, plugi
 	thing := migrate.Thing{Key: "skill/" + slug, Title: kind.noun + " " + name, From: from, Option: kind.option,
 		Value: migrate.Skill{Name: slug, Description: description, Files: files, Category: category}, Digest: migrate.FilesDigest(files)}
 	if plugin != "" {
-		thing.Option, thing.Title = optPlugins, thing.Title+" from the plugin "+plugin
+		thing.Option, thing.Title = optPlugins, thing.Title+" from plugin "+plugin
 	}
 	if len(migrate.Texts(fields["allowed-tools"]))+len(migrate.Texts(fields["tools"])) > 0 {
-		thing.Note = "Claude Code let it use only some tools; here it may use every tool the agent has."
+		thing.Note = "Claude Code restricted this entry to specific tools; in icebath it can access all available tools."
 	}
 	r.add(thing)
 }
 
-// The name of a file of a folder of commands, subagents or styles: its path inside without .md, a folder's name joined to it
+// named derives a skill name from path relative to dir by replacing path separators with hyphens.
 func named(dir, path string) string {
 	rel, _ := filepath.Rel(dir, path)
 	rel = strings.TrimSuffix(filepath.ToSlash(rel), filepath.Ext(rel))
 	return strings.ReplaceAll(rel, "/", "-")
 }
 
-// Skills of a folder of skills, each a folder holding SKILL.md
+// skillFolders registers every skill directory containing SKILL.md under root.
 func (r *reading) skillFolders(root, option, plugin string) {
 	for _, dir := range migrate.SkillFolders(root, false) {
 		r.skillFolder(dir, filepath.Base(dir), option, plugin)
 	}
 }
 
-// The skill of a folder holding SKILL.md, by the name given. One of a plugin named for it, and the plugin's name alone for a plugin that is
-// one skill
+// skillFolder adds a single skill directory entry, prefixing plugin names when distinct from name.
 func (r *reading) skillFolder(dir, name, option, plugin string) {
 	slug := migrate.Slug(name, "skill")
 	title := "Skill " + name
@@ -105,14 +100,14 @@ func (r *reading) skillFolder(dir, name, option, plugin string) {
 		if name != plugin {
 			slug = migrate.Slug(plugin+"-"+name, "skill")
 		}
-		title += " from the plugin " + plugin
+		title += " from plugin " + plugin
 	}
 	r.add(migrate.Thing{Key: "skill/" + slug, Title: title, From: fsx.Tilde(dir), Option: option,
 		Value: migrate.Skill{Name: slug, Folder: dir, Category: category}, Digest: migrate.TreeDigest(dir, ".git", "node_modules", "__pycache__",
 			".venv")})
 }
 
-// Your skills, slash commands, subagents and output styles
+// skills imports user skills, slash commands, subagents, and output styles.
 func (r *reading) skills() {
 	r.skillFolders(filepath.Join(r.root, "skills"), optSkills, "")
 	for _, set := range []struct {
@@ -126,7 +121,7 @@ func (r *reading) skills() {
 	}
 }
 
-// What a field of a plugin's manifest holds: its one value, or each value of its list, in order
+// listed normalizes a manifest field that may be nil, a single item, or a slice into a slice.
 func listed(value any) []any {
 	switch v := value.(type) {
 	case nil:
@@ -137,8 +132,7 @@ func listed(value any) []any {
 	return []any{value}
 }
 
-// A path a plugin's manifest gives, as Claude Code reads it inside the plugin's folder. Empty for none and for one that leads out of it,
-// which Claude Code does not load
+// inside resolves rel within root, returning "" if empty or escaping root.
 func inside(root, rel string) string {
 	rel = strings.TrimSpace(rel)
 	if rel == "" {
@@ -151,17 +145,17 @@ func inside(root, rel string) string {
 	return path
 }
 
-// A plugin Claude Code installed: its name and marketplace, and its folder
+// installed describes an installed Claude Code plugin.
 type installed struct {
 	id, name, dir string
 }
 
-// The plugins Claude Code installed, of the first and the second form of its list, those it has on in its settings apart
+// installed returns installed plugins partitioned into enabled and disabled lists.
 func (r *reading) installed() (on, off []installed) {
 	path := filepath.Join(r.root, "plugins", "installed_plugins.json")
 	list, err := migrate.ReadJSON(path)
 	if err != nil {
-		r.note(err.Error() + ", so its plugins stay out.")
+		r.note(err.Error() + "; skipping plugins.")
 		return nil, nil
 	}
 	enabled := migrate.Table(r.settings, "enabledPlugins")
@@ -172,7 +166,7 @@ func (r *reading) installed() (on, off []installed) {
 		case map[string]any:
 			dir = migrate.Text(entry["installPath"])
 		case []any:
-			// The second form lists an install of each scope, the user's first
+			// V2 format stores a list of scope entries; prefer user scope.
 			for _, item := range entry {
 				install, _ := item.(map[string]any)
 				if path := migrate.Text(install["installPath"]); path != "" && (dir == "" || migrate.Text(install["scope"]) == "user") {
@@ -193,21 +187,20 @@ func (r *reading) installed() (on, off []installed) {
 	}
 	for _, id := range slices.Sorted(maps.Keys(enabled)) {
 		if migrate.Truth(enabled[id]) && !slices.ContainsFunc(on, func(p installed) bool { return p.id == id }) {
-			r.left("The plugin " + id + " is on in its settings but not installed, so nothing of it comes.")
+			r.left("Plugin " + id + " is enabled in settings but not installed; skipping.")
 		}
 	}
 	return on, off
 }
 
-// Skills, commands, subagents, output styles, hooks and servers of each plugin Claude Code has on, where its manifest puts them as well
-// as in their folders, those off said
+// plugins imports skills, commands, subagents, output styles, hooks, and MCP servers from enabled plugins.
 func (r *reading) plugins() {
 	on, off := r.installed()
 	for _, plugin := range on {
 		path := filepath.Join(plugin.dir, ".claude-plugin", "plugin.json")
 		manifest, err := migrate.ReadJSON(path)
 		if err != nil {
-			r.note(err.Error() + ", so of the plugin " + plugin.id + " only what its usual folders hold comes.")
+			r.note(err.Error() + "; loading plugin " + plugin.id + " from standard directories only.")
 		}
 		from := fsx.Tilde(path)
 		r.pluginSkills(plugin, manifest)
@@ -225,12 +218,11 @@ func (r *reading) plugins() {
 		for _, plugin := range off {
 			ids = append(ids, plugin.id)
 		}
-		r.note("Plugins Claude Code has installed but off stay out: " + strings.Join(ids, ", ") + ".")
+		r.note("Skipping disabled Claude Code plugins: " + strings.Join(ids, ", ") + ".")
 	}
 }
 
-// Skills of a plugin, as Claude Code loads them: those of its skills folder and of each folder its manifest adds, a folder of skills or
-// one skill's folder, "." its own folder. The plugin itself as one skill when it holds SKILL.md with neither
+// pluginSkills loads skills from a plugin skills directory and manifest declarations.
 func (r *reading) pluginSkills(plugin installed, manifest map[string]any) {
 	folder := filepath.Join(plugin.dir, "skills")
 	declared := listed(manifest["skills"])
@@ -256,8 +248,7 @@ func (r *reading) pluginSkills(plugin installed, manifest map[string]any) {
 	}
 }
 
-// Commands, subagents or output styles of a plugin as skills: those its manifest names under the key in place of its folder of them, each a
-// file, a folder of files or, for commands, an entry holding its file or its text. Otherwise those of the folder
+// pluginFiles loads commands, subagents, or output styles from manifest entries or default directories.
 func (r *reading) pluginFiles(plugin installed, manifest map[string]any, from, key, folder string, kind form) {
 	value, keyed := manifest[key]
 	if !keyed {
@@ -295,8 +286,7 @@ func (r *reading) pluginFiles(plugin installed, manifest map[string]any, from, k
 	}
 }
 
-// Hooks of a plugin, as Claude Code merges them: those of its hooks/hooks.json, then those its manifest gives, a file of them or the
-// hooks themselves, or a list of both
+// pluginHooks merges hooks from hooks/hooks.json and manifest hook declarations.
 func (r *reading) pluginHooks(plugin installed, manifest map[string]any, from string) {
 	files := []string{filepath.Join(plugin.dir, "hooks", "hooks.json")}
 	var inline []map[string]any
@@ -314,7 +304,7 @@ func (r *reading) pluginHooks(plugin installed, manifest map[string]any, from st
 		file, err := migrate.ReadJSON(path)
 		switch {
 		case err != nil:
-			r.note(err.Error() + ", so the hooks of the plugin " + plugin.id + " it holds stay out.")
+			r.note(err.Error() + "; skipping hooks for plugin " + plugin.id + ".")
 		case file != nil:
 			r.hooks(file, fsx.Tilde(path)+", hooks", optPlugins, &plugin)
 		}

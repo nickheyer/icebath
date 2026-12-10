@@ -17,7 +17,7 @@ func Register(cfg *config.Config) {
 			{Key: MaxTicks, Title: "Run limit", About: "Default number of loop runs before pausing.",
 				Help: "Loops with an explicit run count end after that many runs.", Default: 100, Empty: true, Counts: "wakeups",
 				Least: config.Num(1)},
-			{Key: MinInterval, Title: "Minimum interval", About: "Loops can't run more often than this.",
+			{Key: MinInterval, Title: "Minimum interval", About: "Minimum allowed interval between loop runs.",
 				Help: "Shorter requested intervals are raised to this minimum.", Default: 30 * time.Second, Min: config.Bound(5 * time.Second),
 				Advanced: true},
 			{Key: Floor, Title: "Active interval", About: "Minimum delay for loops without a fixed interval.",

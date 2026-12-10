@@ -10,11 +10,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// DiffShown is the number of a diff's lines that show while the fold over them is folded, followed by a row that counts the rest and opens
-// the fold. The open fold shows every line.
+// DiffShown is the maximum number of diff lines shown when collapsed.
 const DiffShown = 80
 
-// Changed counts the lines that a diff adds and removes, and returns the counts as +3 -1 with each count in its tone.
+// Changed summarizes added and removed line counts in a diff (e.g. "+3 -1").
 func Changed(text string, look theme.Theme) string {
 	added, removed := 0, 0
 	for _, file := range diff.Parse(text) {
@@ -32,8 +31,7 @@ func Changed(text string, look theme.Theme) string {
 	return render.Good(fmt.Sprintf("+%d", added), look) + " " + render.Bad(fmt.Sprintf("-%d", removed), look)
 }
 
-// Diff returns every diff line as a row, width columns wide: a long line's wrapped rows are joined by line breaks under its text, so a fold
-// counts the diff's lines. Each row is painted once.
+// Diff formats unified diff text into styled rows wrapped to width columns.
 func Diff(text string, width int, look theme.Theme) []string {
 	var out []string
 	for _, file := range diff.Parse(text) {
@@ -42,11 +40,10 @@ func Diff(text string, width int, look theme.Theme) []string {
 	return out
 }
 
-// signGap is the number of blank columns between a diff line's sign and its text: the blank after a mark in the mark column.
+// signGap is the column padding between a diff sign (+/-) and the line text.
 const signGap = space.Lead - space.Mark
 
-// signed returns a diff line's rows width columns wide: its sign, signGap blanks and its text, wrapped under the text, each row painted in
-// the line's tone. A width too narrow for a column of text past the sign and its blank wraps the line whole from its first column.
+// signed formats and wraps a single diff line with its leading sign to fit width columns.
 func signed(line string, width int, paint func(string, theme.Theme) string, look theme.Theme) []string {
 	sign, text := line[:1], render.Untab(strings.Join(diff.Split(line[1:]), ""))
 	room := width - space.Mark - signGap
@@ -69,9 +66,7 @@ func signed(line string, width int, paint func(string, theme.Theme) string, look
 	return rows
 }
 
-// fileRows returns one file's diff rows, width columns wide, one for each line: the file names as one arrow line, the file's notes, hunk
-// heads in the accent, added and removed lines in their tones with each line's sign in its own column, and a mark after a line that ends
-// its file without a line end.
+// fileRows formats the header, notes, and hunks of a single parsed diff file into styled rows.
 func fileRows(file diff.File, width int, look theme.Theme) []string {
 	var out []string
 	add := func(rows ...string) {

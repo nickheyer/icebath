@@ -14,7 +14,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Commands that make sudo read its password from stdin, in every spelling a shell runs
+// Commands that pass sudo passwords via stdin across wrappers, carriers, and shell syntax.
 var sudoStdinRefused = []string{
 	"sudo -S whoami",
 	"echo hunter2 | sudo -S whoami",
@@ -22,7 +22,7 @@ var sudoStdinRefused = []string{
 	"sudo -S apt-get install foo",
 	"echo password | sudo -S systemctl restart nginx",
 	"sudo -k && sudo -S whoami",
-	// sudo reached through another command still reads stdin
+	// sudo invoked behind wrapper commands.
 	"env sudo -S whoami",
 	"env FOO=1 sudo -S whoami",
 	"time sudo -S whoami",
@@ -31,25 +31,25 @@ var sudoStdinRefused = []string{
 	"timeout 60 sudo -S whoami",
 	"command sudo -S whoami",
 	"sudo sudo -S whoami",
-	// Command positions no separator marks
+	// Command positions not delimited by ; or |.
 	"(sudo -S whoami)",
 	"{ sudo -S whoami; }",
 	"if true; then sudo -S whoami; fi",
 	"x=$(sudo -S whoami)",
-	// Options between sudo and -S
+	// Options appearing between sudo and -S.
 	"sudo -E -S whoami",
 	"sudo -u root -S whoami",
 	"sudo --user=root -S whoami",
 	"sudo -p 'pw: ' -S whoami",
 	"sudo -ES whoami",
 	"sudo --stdin whoami",
-	// Code a shell carrier runs
+	// Payloads inside shell carriers.
 	"bash -c 'sudo -S whoami'",
 	"sh -c 'echo pw | sudo -S whoami'",
 	"env -S 'sudo -S whoami'",
 	"eval 'sudo -S whoami'",
 	"builtin eval 'sudo -S whoami'",
-	// Redirections before and among the options still reach sudo's argv
+	// Redirections interspersed with sudo options.
 	"sudo </tmp/in -S whoami",
 	"sudo 2>/dev/null -S whoami",
 	"sudo -S </tmp/in whoami",
@@ -58,13 +58,13 @@ var sudoStdinRefused = []string{
 	"sudo &>>/dev/null -S whoami",
 	"sudo <&0 -S whoami",
 	"sudo >/dev/null 2>&1 -S whoami",
-	// sudoedit is the sudo program too
+	// sudoedit shares sudo's option parsing.
 	"sudoedit -S /etc/hosts",
 	"/usr/bin/sudoedit -S /etc/hosts",
 	"sudo -u >/dev/null root -S whoami",
-	// sudo reads its options through NAME=value words
+	// Assignments among sudo options.
 	"sudo FOO=1 -S whoami",
-	// Options that take a value, ahead of -S
+	// Value-taking options preceding -S.
 	"sudo -C 3 -S whoami",
 	"sudo -D /tmp -S whoami",
 	"sudo -R /tmp -S whoami",
@@ -81,46 +81,46 @@ var sudoStdinRefused = []string{
 	"sudo --other-user root -S whoami",
 	"sudo --login-class cls -S whoami",
 	"sudo --auth-type a -S whoami",
-	// getopt_long takes an unambiguous prefix of a long option
+	// getopt_long accepts unambiguous long-option prefixes.
 	"sudo --st whoami",
 	"sudo --stdi whoami",
 	"sudo --u root -S whoami",
-	// -l is a plain flag: list mode still reads the password from stdin
+	// -l still reads a password from stdin when combined with -S.
 	"sudo -l -S whoami",
 	"sudo -lS whoami",
 	// Carriers inside env and eval code
 	`eval 'bash -c "sudo -S whoami"'`,
 	`env -S 'bash -c "sudo -S whoami"'`,
-	// An expansion env -S cannot resolve fails closed; bundles work
+	// Unresolved env -S expansions fail closed, and flag clusters also match.
 	"env -S 'F=-S sudo ${F} whoami'",
 	"env -S 'sudo -S ${DUMMY}x'",
 	"env -iS'sudo -S whoami'",
-	// ANSI-C quoting is decoded first
+	// ANSI-C quoting is expanded before inspection.
 	"eval $'sudo -S whoami'",
 	"bash -c $'sudo -S whoami'",
 	`$'s\165do' -S whoami`,
 	"sudo $'-S' whoami",
-	// case bodies are command positions
+	// case arm bodies are valid command positions.
 	"case a in a) sudo -S whoami;; esac",
 	"case a in (a) sudo -S whoami;; esac",
 	"(case a in a) sudo -S whoami;; esac)",
 	"bash -c 'case a in a) sudo -S whoami;; esac'",
-	// env -S splits at \_ around an expansion it cannot resolve
+	// env -S splits at \_ around unresolved expansions.
 	`env -S 'sudo\_-S whoami${V}'`,
-	// Spellings of the sudo word or its flag
+	// Alternative spellings of sudo and -S.
 	`s\udo -S whoami`,
 	`"sudo" -S whoami`,
 	"/usr/bin/sudo -S whoami",
 	"sudo -''S whoami",
 	"sudo -u root sudo -S whoami",
 	"chroot /tmp sudo -S whoami",
-	// Wrappers the command word walk has no grammar for still run sudo
+	// Wrappers without dedicated command-word grammars.
 	"xargs sudo -S whoami",
 	"nice -n 5 xargs -n1 sudo -S whoami",
 	"coproc sudo -S whoami",
 }
 
-// Commands whose sudo reads no password from stdin, or that only mention sudo
+// Safe sudo commands and non-executing mentions of sudo -S.
 var sudoStdinAllowed = []string{
 	"sudo whoami",
 	"sudo apt-get update",
@@ -131,26 +131,26 @@ var sudoStdinAllowed = []string{
 	"echo sudo -S hello",
 	"git commit -m 'ran sudo -S yesterday'",
 	"echo '$(sudo -S whoami)'",
-	// -s starts a root shell; -S reads stdin
+	// -s starts a root shell; -S reads stdin.
 	"sudo -s",
 	"sudo -s whoami",
-	// -uS is -u with the value S; -p takes its value
+	// -uS passes "S" as the -u value; -p takes a prompt argument.
 	"sudo -uS whoami",
 	"sudo -p 'pw: ' whoami",
 	"sudo --verbose -s whoami",
 	"eval 'echo sudo -S'",
 	"env -S 'echo hi'",
-	// -u takes -S as its value here
+	// -u consumes -S as its argument here.
 	"sudo -u >/dev/null -S whoami",
 	"env -S 'echo sudo $V'",
-	// A remote sudo is the remote host's own
+	// Remote sudo runs on the SSH target host.
 	"ssh host sudo -S whoami",
-	// A wrapper's option value is no program
+	// Wrapper option values are not executed commands.
 	"/usr/bin/time -o sudo -f -S true",
 	"xargs -E sudo -I -S echo",
 }
 
-// A reader of commands as the gate builds one for a guard pass
+// reader constructs a default-profile Reader for guard tests.
 func reader() *Reader {
 	return New(Options{Profile: "default"})
 }
@@ -168,26 +168,25 @@ func TestSudoThatReadsNoPasswordFromStdinGoesThrough(t *testing.T) {
 	r := reader()
 	for _, command := range sudoStdinAllowed {
 		if got := r.SudoStdin(command, false); got != "" {
-			t.Errorf("SudoStdin(%q) = %q, want nothing", command, got)
+			t.Errorf("SudoStdin(%q) = %q, want empty", command, got)
 		}
 	}
 }
 
-// With a sudo password set for the profile, icebath hands sudo the password itself and the guard stays out of the way
+// Verify configured sudo passwords disable the stdin guard.
 func TestASudoPasswordSetForTheProfileTurnsTheGuardOff(t *testing.T) {
 	r := reader()
 	if got := r.SudoStdin("time sudo -S whoami", false); got != StdinPassword {
-		t.Fatalf("with no password set, SudoStdin = %q, want %q", got, StdinPassword)
+		t.Fatalf("without password set, SudoStdin = %q, want %q", got, StdinPassword)
 	}
 	for _, command := range sudoStdinRefused {
 		if got := r.SudoStdin(command, true); got != "" {
-			t.Errorf("with a password set, SudoStdin(%q) = %q, want nothing", command, got)
+			t.Errorf("with password set, SudoStdin(%q) = %q, want empty", command, got)
 		}
 	}
 }
 
-// The linear re-read of a command too complex to scan whole: a sudo word, then in its simple command a blank and a bundle with S or a
-// --st... option
+// Verify linear fallback detection for sudo -S/--st when the full scan exceeds budget.
 func TestTheSudoReReadOfAnUnreadCommandFindsTheFlagInItsSimpleCommand(t *testing.T) {
 	for command, want := range map[string]bool{
 		"sudo -S x":                          true,
@@ -250,7 +249,7 @@ func TestTheEnvSplitOperandIsReadAsEnvReadsItsOptions(t *testing.T) {
 	}
 }
 
-// Whether name matches the glob whole, as Python's fnmatch.fnmatchcase reads * and ?
+// fnmatch reports whether name matches glob using Python fnmatchcase * and ? wildcards.
 func fnmatch(name, glob string) bool {
 	var b strings.Builder
 	b.WriteString(`(?s)\A`)
@@ -268,8 +267,7 @@ func fnmatch(name, glob string) bool {
 	return regexp.MustCompile(b.String()).MatchString(name)
 }
 
-// The always-deny glob the command matches under a spelling ReadDeny hands over, read as approvals.deny reads it (the spelling lowered
-// and trimmed, the glob lowered, matched whole), ParserLimit when the command could not be read through, empty when no glob matches
+// denied returns the first matching deny glob for command via ReadDeny, ParserLimit if incomplete, or empty if none matches.
 func denied(r *Reader, command string, globs ...string) string {
 	matched := ""
 	complete := r.ReadDeny(command, func(variant string) bool {
@@ -294,17 +292,17 @@ func denied(r *Reader, command string, globs ...string) string {
 func TestDenyRulesMeetTheCommandWithItsQuotesRemoved(t *testing.T) {
 	r := reader()
 	if got := denied(r, `git pu""sh --force origin main`, "git push --force*"); got == "" {
-		t.Error(`git pu""sh --force escaped a git push --force* rule`)
+		t.Error(`git pu""sh --force bypassed git push --force* rule`)
 	}
 	for _, command := range []string{`git "status"`, "git 'status'", `git \status`, "git \"sta\\\ntus\"", `rm -rf "/important/data"`} {
 		if got := denied(r, command, "git status", "rm -rf /important*"); got == "" {
-			t.Errorf("%q escaped the deny rules", command)
+			t.Errorf("%q bypassed deny rules", command)
 		}
 	}
-	// Quoted bytes stay data: a quoted space is no argument boundary, and a backslash inside double quotes stays
+	// Quoted spaces and double-quoted backslashes stay literal and do not split tokens.
 	for _, command := range []string{`git "sta tus"`, `git "st\atus"`} {
 		if got := denied(r, command, "git status", "rm -rf /important*"); got != "" {
-			t.Errorf("%q met the rule %q", command, got)
+			t.Errorf("%q unexpectedly matched rule %q", command, got)
 		}
 	}
 }
@@ -349,7 +347,7 @@ func TestDenyRulesFollowTheProgramThroughPathsWrappersAndCarriers(t *testing.T) 
 		"if true; then /usr/bin/sudo -n id -u; fi",
 	} {
 		if got := denied(r, command, "sudo *", "printf SAFE"); got == "" || got == ParserLimit {
-			t.Errorf("%q: the deny rules gave %q, want a rule", command, got)
+			t.Errorf("denied(%q) = %q, want matched rule", command, got)
 		}
 	}
 }
@@ -357,10 +355,10 @@ func TestDenyRulesFollowTheProgramThroughPathsWrappersAndCarriers(t *testing.T) 
 func TestDenyRulesProjectOnlyWhatRunsAndKeepPathsAndDataAsWritten(t *testing.T) {
 	r := reader()
 	if got := denied(r, "env /usr/bin/sudo -n id -u; true", "/usr/bin/sudo -n id -u"); got == "" {
-		t.Error("a path rule missed its program behind env")
+		t.Error("path rule missed program behind env")
 	}
 	if got := denied(r, "/opt/bin/sudo -n id -u", "/usr/bin/sudo -n id -u"); got != "" {
-		t.Errorf("a path rule met another path: %q", got)
+		t.Errorf("path rule matched different path: %q", got)
 	}
 	for _, command := range []string{
 		`echo "sudo -n id -u"`, "printf 'ok && sudo -n id -u'",
@@ -384,29 +382,29 @@ func TestDenyRulesProjectOnlyWhatRunsAndKeepPathsAndDataAsWritten(t *testing.T) 
 		"git log --grep='git status'", `printf "%s" "a\"; sudo -n id -u"`,
 	} {
 		if got := denied(r, command, "sudo", "sudo *", "git status"); got != "" {
-			t.Errorf("%q met the rule %q", command, got)
+			t.Errorf("%q unexpectedly matched rule %q", command, got)
 		}
 	}
 	for _, command := range []string{"env git status; echo ok", "(git status)", "git\tstatus # comment", "env -S git status",
 		"env -S 'git' status", "env -Sgit status", "env --split-string=git status", `env git st""atus`} {
 		if got := denied(r, command, "sudo", "sudo *", "git status"); got != "git status" {
-			t.Errorf("%q gave %q, want the rule git status", command, got)
+			t.Errorf("denied(%q) = %q, want \"git status\"", command, got)
 		}
 	}
 	if got := denied(r, `env printf "a  b"`, `printf "a  b"`); got == "" {
-		t.Error("quoted blanks kept as written missed their rule")
+		t.Error("quoted spacing missed matching rule")
 	}
 	if got := denied(r, `env printf "a b"`, `printf "a  b"`); got != "" {
-		t.Errorf("one quoted blank met a rule written with two: %q", got)
+		t.Errorf("single quoted space matched double-space rule: %q", got)
 	}
-	// The argv env -S projects keeps env's escapes as data, never as shell syntax
+	// Escapes inside env -S projections remain passive data rather than shell syntax.
 	for _, literal := range []string{
 		`a\_b`, `"a\_b"`, `'a\_b'`, `a\cb ignored`, "a # ignored", "a#b", `\#a`, `\${NAME}`, "'${NAME}'", `'a\'b'`, `'a\\b'`, `a\"b`,
 		`"" a`, `a\fb`, `a\nb`, `a\rb`, `a\tb`, `a\vb`,
 	} {
 		command := "env -S " + shell.Join("printf %s "+literal)
 		if got := denied(r, command, "sudo *"); got != "" {
-			t.Errorf("%q met the rule %q", command, got)
+			t.Errorf("%q unexpectedly matched rule %q", command, got)
 		}
 	}
 }
@@ -420,23 +418,23 @@ func TestDenyRulesReachEvalCodeAndEnvSplitStringsHoldingExpansions(t *testing.T)
 		"env -S '${SYNTHETIC}' sudo -n id -u",
 		"env -S '${SYNTHETIC}sudo -n id -u'",
 		"env -S '${SYNTHETIC}${OTHER}sudo -n id -u'",
-		// env ignores a comment word and everything after \c, so a bare $ there does not stop it
+		// env ignores comments and text after \c, so a bare $ there does not abort splitting.
 		"env -S '${SYNTHETIC} sudo -n id -u # $IGNORED'", `env -S '${SYNTHETIC} sudo -n id -u \c $IGNORED'`,
 		"env -S 'su${SYNTHETIC}do -n id -u'",
-		// env reads on past an assignment, so the empty expansion after it leaves sudo the command
+		// env skips leading assignments and empty expansions before finding the command.
 		"env -S 'A=${SYNTHETIC} ${OTHER} sudo -n id -u'",
 		`env -S '"${SYNTHETIC}sudo" -n id -u'`,
-		// zsh and dash run the rest after a missing first command such as -x
+		// zsh and dash continue after a failing first command like -x.
 		"eval '-x; sudo -n id -u'", "eval -- '-x; sudo -n id -u'",
 		`env -S '${SYNTHETIC}""sudo -n id -u'`,
-		// A NUL, digit, NUL written in the string is data and indexes no expansion
+		// Literal NUL-delimited digits remain data and do not index expansions.
 		"env -S '${SYNTHETIC} sudo \x009\x00'",
 		"env " + strings.Repeat("-S '${SYNTHETIC}' ", 8) + "-S 'sudo -n id -u'",
-		// Eight eval levels behind a carrier are still read
+		// Eight eval levels behind a carrier remain within the nesting limit.
 		`env -S '${SYNTHETIC} bash -c "` + strings.Repeat("eval ", 8) + `sudo -n id -u"'`,
 	} {
 		if got := denied(r, command, "sudo", "sudo *"); got != "sudo *" {
-			t.Errorf("%q gave %q, want the rule sudo *", command, got)
+			t.Errorf("denied(%q) = %q, want \"sudo *\"", command, got)
 		}
 	}
 }
@@ -447,36 +445,36 @@ func TestDenyRulesLeaveTheDataOfEvalAndEnvSplitArgumentsAlone(t *testing.T) {
 		"echo eval sudo -n id", "eval 'printf %s sudo'", "eval echo sudo",
 		`printf '%s' "eval 'sudo -n id'"`, `"$HOME/bin/tool" sudo`,
 		`env -S 'printf %s \${IGNORED} sudo'`,
-		// env -S splits an argv: a separator after an expansion is data
+		// env -S splits an argv, so semicolons after expansions stay data.
 		"env -S 'true ${SYNTHETIC}; sudo -n id'", "env -S '$SYNTHETIC sudo -n id'",
 		`env -S '"${SYNTHETIC}" sudo -n id'`,
 		`env -S '${SYNTHETIC}"" sudo -n id -u'`, `env -S "''${SYNTHETIC} sudo -n id -u"`,
 		`env -S '${SYNTHETIC}""${OTHER} sudo -n id -u'`,
 	} {
 		if got := denied(r, command, "sudo", "sudo *"); got != "" {
-			t.Errorf("%q met the rule %q", command, got)
+			t.Errorf("%q unexpectedly matched rule %q", command, got)
 		}
 	}
 }
 
-// A command the deny walk could not read through is refused as such, never taken for matching no rule
+// Verify incomplete deny scans fail closed rather than returning no match.
 func TestDenyRulesRefuseACommandTheyCouldNotReadThrough(t *testing.T) {
 	r := reader()
 	for _, command := range []string{
-		// Nine eval levels behind a carrier are past the nesting limit
+		// Nine eval levels exceed maxEvalNesting.
 		`env -S '${SYNTHETIC} bash -c "` + strings.Repeat("eval ", 9) + `sudo -n id -u"'`,
-		// A chain of carriers env cannot resolve reads the whole tail again per link, until the work bound is spent
+		// Long unresolved env -S chain exhausts the per-command work budget.
 		strings.Repeat("env -S '${SYNTHETIC}' ", 60) + "ls",
-		// env -S options split again past the splitter's limit
+		// Exceeds env -S recursive split limit.
 		"env " + strings.Repeat("-S '${SYNTHETIC}' ", 9) + "-S 'sudo -n id -u'",
 	} {
 		if got := denied(r, command, "sudo", "sudo *"); got != ParserLimit {
-			t.Errorf("%.60q gave %q, want %q", command, got, ParserLimit)
+			t.Errorf("denied(%.60q) = %q, want %q", command, got, ParserLimit)
 		}
 	}
 }
 
-// Bash -c carriers of the payload, depth deep
+// carriedBy wraps payload in depth layers of bash -c.
 func carriedBy(depth int, payload string) string {
 	for range depth {
 		payload = "bash -c " + shell.Join(payload)
@@ -484,7 +482,7 @@ func carriedBy(depth int, payload string) string {
 	return payload
 }
 
-// Each of the two reads has its own budget, scaled to the nesting the walk follows, so long benign nested commands read through
+// Verify long benign nested commands complete within the scaled budget.
 func TestDenyRulesReadLongBenignNestedCommandsThrough(t *testing.T) {
 	r := reader()
 	script := strings.Join(slices.Repeat([]string{"printf %s " + strings.Repeat("x", 90) + "; true"}, 400), "\n")
@@ -496,7 +494,7 @@ func TestDenyRulesReadLongBenignNestedCommandsThrough(t *testing.T) {
 		"bash <<'EOF'\n" + script + "\n" + script[:20000] + "\nEOF",
 	} {
 		if got := denied(r, command, "sudo", "sudo *"); got != "" {
-			t.Errorf("a benign command of %d characters gave %q", len(command), got)
+			t.Errorf("benign %d-char command returned %q", len(command), got)
 		}
 	}
 }
@@ -505,14 +503,14 @@ func TestTheDenyWalkStopsAtTheFirstSpellingTheCallerTakes(t *testing.T) {
 	r := reader()
 	calls := 0
 	if complete := r.ReadDeny("git status", func(string) bool { calls++; return false }); !complete || calls != 1 {
-		t.Fatalf("ReadDeny = %v after %d spellings, want true after one", complete, calls)
+		t.Fatalf("ReadDeny = %v after %d calls, want true after 1", complete, calls)
 	}
 	var seen []string
 	if complete := r.ReadDeny("git status", func(variant string) bool { seen = append(seen, variant); return true }); !complete {
-		t.Fatal("a plain command was not read through")
+		t.Fatal("ReadDeny failed on plain command")
 	}
 	if !slices.Contains(seen, "git status") {
-		t.Fatalf("the spellings %q lack git status", seen)
+		t.Fatalf("seen variants %q missing git status", seen)
 	}
 }
 
@@ -535,7 +533,7 @@ func TestDequotedEscapesAndProjectedArguments(t *testing.T) {
 	}
 }
 
-// Remote repository writes
+// Remote repository writes.
 var remoteWritesFound = []string{
 	"gh pr merge 60 --squash --delete-branch", "gh -R o/r pr merge 5", "timeout 30 gh pr merge 1",
 	"sh -c 'cd repo && gh pr merge 1'", "gh release create v1.0", "gh release delete v1 -y",
@@ -545,7 +543,7 @@ var remoteWritesFound = []string{
 	`gh api graphql -f query='mutation { resolveReviewThread(input:{threadId:"x"}) { thread { id } } }'`,
 	"git push origin main", "git push -u origin HEAD:main", "git push origin :master", "git push origin --delete main",
 	"git -C /repo push origin refs/heads/main", "git push --all origin", "git push --mirror",
-	// Text that only looks like an exemption: a field value, a comment, a push option's value
+	// Non-exemptions: field values, comments, and push option values.
 	"gh api repos/o/r/issues -f title=graphql", "git push origin main # --dry-run", "git push -o -n origin main",
 	"git push origin main -o 'ci --dry-run'", "gh api repos/o/r/issues -f title=x # -X GET",
 	"git push origin HEAD:main>/dev/null", "git push origin main 2>&1", "git push --repo=origin main",
@@ -553,13 +551,13 @@ var remoteWritesFound = []string{
 	"git push origin>/dev/null main",
 }
 
-// Reads, and pushes of other branches
+// Read-only commands and pushes to non-default branches.
 var remoteWritesNone = []string{
 	"gh pr view 60", "gh pr list --search merge", "gh release list", "gh release view v1", "gh api repos/o/r/pulls",
 	"gh api -X GET repos/o/r/issues -f state=open", "gh api graphql -f query='query { viewer { login } }'",
 	"echo 'gh pr merge 5'", "git push origin feature-x", "git push -u origin fix/main-menu", "git push origin main-fix",
 	"git push --dry-run origin main", "git pull origin main", "git checkout main", "grep -r 'git push origin main' docs",
-	// A quoted graphql endpoint is still a read; a remote or option value named main is no branch
+	// Quoted graphql endpoint is still a read, and a remote or option value named "main" is not the target branch.
 	"gh api 'graphql' -f query='query { viewer { login } }'", "git push main feature-x",
 	"git push --push-option main origin feature-x", "git push origin -o main feature-x",
 }
@@ -568,7 +566,7 @@ func TestRemoteRepositoryWritesAreFound(t *testing.T) {
 	r := reader()
 	for _, command := range remoteWritesFound {
 		if got := r.RemoteWrites(command); len(got) == 0 || slices.Contains(got, ScanIncomplete) {
-			t.Errorf("RemoteWrites(%q) = %q, want a write", command, got)
+			t.Errorf("RemoteWrites(%q) = %q, want remote write finding", command, got)
 		}
 	}
 	for command, want := range map[string][]string{
@@ -592,24 +590,24 @@ func TestReadsAndPushesOfOtherBranchesAreNoRemoteWrites(t *testing.T) {
 	r := reader()
 	for _, command := range remoteWritesNone {
 		if got := r.RemoteWrites(command); len(got) != 0 {
-			t.Errorf("RemoteWrites(%q) = %q, want none", command, got)
+			t.Errorf("RemoteWrites(%q) = %q, want empty", command, got)
 		}
 	}
 }
 
-// Each 2>x has one reading, so a long run of them is read in one pass
+// Verify repeated redirections are parsed in a single pass.
 func TestALongRunOfRedirectionsIsReadInOnePass(t *testing.T) {
 	r := reader()
 	run := strings.Repeat("2>x ", 200)
 	if got := r.RemoteWrites("git push " + run + "origin feature-x"); len(got) != 0 {
-		t.Errorf("a feature push behind redirections gave %q", got)
+		t.Errorf("feature push with redirections = %q, want empty", got)
 	}
 	if got := r.RemoteWrites("git push " + run + "origin main"); !slices.Equal(got, []string{GitPushDefault}) {
-		t.Errorf("a default branch push behind redirections gave %q", got)
+		t.Errorf("default-branch push with redirections = %q, want %q", got, GitPushDefault)
 	}
 }
 
-// Every spelling of git's global options reaches the same subcommand
+// Verify git global option forms reach the same subcommand verdict.
 func TestEveryGitOptionSpellingGetsThePlainPushesVerdict(t *testing.T) {
 	r := reader()
 	const repo = "/home/user/scratch/repo"
@@ -642,54 +640,54 @@ func TestEveryGitOptionSpellingGetsThePlainPushesVerdict(t *testing.T) {
 		"git -C ~/git --git-dir=" + repo + "/.git push origin HEAD:main", "git -C a/git -C b/git -C c/git push origin main",
 		"git -C a/git -C b/git -C c/git push --mirror"} {
 		if got := r.RemoteWrites(command); len(got) == 0 {
-			t.Errorf("the push past the option words of %q was not seen", command)
+			t.Errorf("RemoteWrites(%q) missed push past option tokens", command)
 		}
 	}
 	if got := r.RemoteWrites("git --git-dir=" + repo + "/.git push origin feature-x"); len(got) != 0 {
-		t.Errorf("a feature push past --git-dir gave %q", got)
+		t.Errorf("feature push past --git-dir = %q, want empty", got)
 	}
-	// Option words ending in a git word start searches of their own, each reading a few words only
+	// Option values ending in "git" trigger bounded independent searches.
 	for _, unit := range []string{"-C a/git ", "-c git ", "--git-dir=" + repo + "/.git ", "--opt a/.git -q ", "-C a/git -c a -c a "} {
 		command := "git " + strings.Repeat(unit, 3900/len(unit)) + "log"
 		if got := r.RemoteWrites(command); len(got) != 0 {
-			t.Errorf("a run of %q gave %q", unit, got)
+			t.Errorf("repeated %q returned %q, want empty", unit, got)
 		}
 	}
 }
 
-// Scripts that run the scan out of its budget, although bash nests none of their lines
+// Scripts that exceed the scan budget without deep bash nesting.
 var unreadScripts = []string{
 	strings.Join(slices.Repeat([]string{`v=$(grep -o "[^\"]*" f)`}, 600), "\n"),
 	strings.Join(slices.Repeat([]string{`if [ -f "$f" ]; then v=$(grep -o "name=\"[^\"]*\"" "$f" | head -1); echo "$(date) $v" >> log.txt; fi`},
 		300), "\n"),
 }
 
-// A command too complex to read to the end counts as a remote write, and the sudo guard refuses it only when its re-read finds sudo
+// Verify incomplete scans count as remote writes while SudoStdin triggers only if fallback matching finds sudo -S.
 func TestACommandTooComplexToReadCountsAsARemoteWrite(t *testing.T) {
 	r := reader()
 	for _, command := range unreadScripts {
 		if got := r.RemoteWrites(command); !slices.Contains(got, ScanIncomplete) {
-			t.Errorf("RemoteWrites of an unread script = %q, want %q in it", got, ScanIncomplete)
+			t.Errorf("RemoteWrites(unread) = %q, want %q included", got, ScanIncomplete)
 		}
 		if got := r.SudoStdin(command, false); got != "" {
-			t.Errorf("SudoStdin of an unread script without sudo = %q", got)
+			t.Errorf("SudoStdin(unread without sudo) = %q, want empty", got)
 		}
 		if got := r.SudoStdin(command+"\necho pw | sudo -S id", false); got != StdinPassword {
-			t.Errorf("SudoStdin of an unread script ending in sudo -S = %q, want %q", got, StdinPassword)
+			t.Errorf("SudoStdin(unread with sudo -S) = %q, want %q", got, StdinPassword)
 		}
 	}
 	if got := r.SudoStdin("echo pw | sudo -S apt-get update", false); got != StdinPassword {
-		t.Errorf("SudoStdin of the sudo representative = %q", got)
+		t.Errorf("SudoStdin(sudo -S) = %q", got)
 	}
 	if got := r.RemoteWrites("echo pw | sudo -S apt-get update"); len(got) != 0 {
-		t.Errorf("RemoteWrites of the sudo representative = %q", got)
+		t.Errorf("RemoteWrites(sudo -S) = %q", got)
 	}
 	if got := r.SudoStdin("git push origin main", false); got != "" {
-		t.Errorf("SudoStdin of a push = %q", got)
+		t.Errorf("SudoStdin(git push) = %q", got)
 	}
 }
 
-// A checkout standing in for the one icebath runs from
+// checkout creates a temporary git checkout for SelfRepo tests.
 func checkout(t *testing.T) string {
 	t.Helper()
 	root := filepath.Join(t.TempDir(), "icebath")
@@ -701,12 +699,12 @@ func checkout(t *testing.T) string {
 	return repoResolve(root, string(filepath.Separator))
 }
 
-// The rewrite of root the command makes when run in cwd, as SelfRepo reads it, with no session variables
+// rewrite runs findRewrite without session environment variables.
 func rewrite(command, cwd, root string) string {
 	return findRewrite(shell.Lexer{}, command, repoResolve(cwd, string(filepath.Separator)), root, 0, func() map[string]string { return nil })
 }
 
-// A folder outside the checkout
+// outside creates a temporary directory outside the checkout.
 func outside(t *testing.T) string {
 	t.Helper()
 	return repoResolve(t.TempDir(), string(filepath.Separator))
@@ -743,7 +741,7 @@ func TestCommandsThatRewriteTheCheckoutAreFound(t *testing.T) {
 		{"gh pr checkout 51020", repo},
 		{"hub pr checkout 51020", repo},
 		{"git --git-dir=" + slashed + "/.git --work-tree=" + slashed + " checkout main", other},
-		// The value of a global option is no subcommand, whichever of git's nine it is
+		// Global option values are not treated as subcommands.
 		{"git --config-env a.b=X checkout main", repo},
 		{"git --config-env a.b=HOME checkout main", repo},
 		{"git --attr-source HEAD checkout main", repo},
@@ -769,7 +767,7 @@ func TestCommandsThatRewriteTheCheckoutAreFound(t *testing.T) {
 		{"cat <<'EOF' | bash 2>/dev/null\ngit checkout main\nEOF\n", repo},
 		{"cat <<'EOF' | bash 2>&1\ngit checkout main\nEOF\n", repo},
 		{"cat <<'EOF' | bash >/dev/null\ngit checkout main\nEOF\n", repo},
-		// A heredoc whose body holds characters of several bytes leaves the heredocs after it where they are
+		// Multi-byte UTF-8 characters inside an earlier heredoc must not shift subsequent heredoc offsets.
 		{"cat <<'A' | grep x\nn\xc3\xa9\xe2\x80\xa8\nA\nbash <<'B'\ngit checkout main\nB\n", repo},
 		{`git checkout "unterminated`, repo},
 		{"VAL=$(git rev-parse HEAD) git checkout main", repo},
@@ -848,12 +846,12 @@ func TestCommandsThatLeaveTheCheckoutAloneGoThrough(t *testing.T) {
 		{"git worktree", repo}, {"git worktree remove", repo}, {"git worktree move", repo}, {"git worktree -f", repo},
 	} {
 		if op := rewrite(c.command, c.cwd, repo); op != "" {
-			t.Errorf("%q run in %s was taken for %q", c.command, c.cwd, op)
+			t.Errorf("%q in %s unexpectedly matched %q", c.command, c.cwd, op)
 		}
 	}
 }
 
-// An alias the user's git config holds is read with the git of the session's search path
+// Verify git aliases configured in the user's git config are expanded via the session PATH.
 func TestAGitAliasTheUserConfiguredIsFollowed(t *testing.T) {
 	repo := checkout(t)
 	bin := t.TempDir()
@@ -866,7 +864,7 @@ func TestAGitAliasTheUserConfiguredIsFollowed(t *testing.T) {
 	}
 	session := func() map[string]string { return map[string]string{"PATH": bin} }
 	if op := findRewrite(shell.Lexer{}, "git co main", repo, repo, 0, session); op != "git checkout" {
-		t.Fatalf("git co main with co configured as checkout gave %q", op)
+		t.Fatalf("findRewrite(git co main) = %q, want \"git checkout\"", op)
 	}
 }
 
@@ -874,7 +872,7 @@ func TestTheRefusalNamesTheCheckoutAndADiskBackedScratchClone(t *testing.T) {
 	text := rewriteRefusal("git rebase", "/src/icebath", "/home/me/.icebath/profiles/default/scratch")
 	for _, want := range []string{"`git rebase`", "(/src/icebath)", "git clone --shared /src/icebath /home/me/.icebath/profiles/default/scratch/<task>"} {
 		if !strings.Contains(text, want) {
-			t.Errorf("the refusal %q lacks %q", text, want)
+			t.Errorf("refusal %q missing %q", text, want)
 		}
 	}
 }
@@ -883,25 +881,25 @@ func TestHeredocBodiesAreBlankedWithEveryOffsetKept(t *testing.T) {
 	command := "cat <<'A' | grep x\nn\xc3\xa9 \xe2\x80\xa8 b\nA\nbash <<-B\n\tgit checkout main\n\tB\n"
 	masked, heredocs := maskHeredocs(command)
 	if len(masked) != len(command) {
-		t.Fatalf("the masked command has %d bytes, the command %d", len(masked), len(command))
+		t.Fatalf("masked length = %d, want %d", len(masked), len(command))
 	}
 	if len(heredocs) != 2 {
-		t.Fatalf("found %d heredocs, want 2", len(heredocs))
+		t.Fatalf("heredoc count = %d, want 2", len(heredocs))
 	}
 	for _, h := range heredocs {
 		if masked[h.opener:h.opener+2] != "<<" {
-			t.Errorf("the heredoc %q opens at %d, where the masked command holds %q", h.delimiter, h.opener, masked[h.opener:])
+			t.Errorf("heredoc %q opener at %d has %q in masked output", h.delimiter, h.opener, masked[h.opener:])
 		}
 	}
 	if !heredocs[1].tabs || heredocs[1].delimiter != "B" || strings.Join(heredocs[1].body, "") != "\tgit checkout main\n" {
-		t.Errorf("the second heredoc read as %+v", heredocs[1])
+		t.Errorf("second heredoc = %+v", heredocs[1])
 	}
 	if strings.Contains(masked, "git checkout") || strings.Contains(masked, "\xc3\xa9") {
-		t.Errorf("a body stayed in %q", masked)
+		t.Errorf("body text remained in %q", masked)
 	}
 }
 
-// The opener of a heredoc reads as its pattern does in a backtracking engine
+// Verify heredocOpener matches backtracking regex semantics.
 func TestHeredocOpenersReadAsTheirPatternBacktracks(t *testing.T) {
 	for _, c := range []struct {
 		rest      string
@@ -915,10 +913,10 @@ func TestHeredocOpenersReadAsTheirPatternBacktracks(t *testing.T) {
 		{"<<-'E F'x", 8, true, "E F", true},
 		{`<<"a"b`, 5, false, "a", true},
 		{"<< \tEND |", 7, false, "END", true},
-		// Before a quote that never closes, a blank reads as an empty word
+		// Before an unclosed quote, whitespace matches as an empty delimiter.
 		{"<< 'x", 2, false, "", true},
 		{"<<- 'x", 3, true, "", true},
-		// Right after the operator nothing else reads, and with a dash the dash starts a bare word
+		// Immediately after << no blank exists; after <<- the dash starts a bare delimiter.
 		{"<<'x", 0, false, "", false},
 		{"<<-'x", 5, false, "-'x", true},
 		{"<<'x\n'", 0, false, "", false},
@@ -939,11 +937,11 @@ func TestPhysicalLinesSplitWherePythonSplitsLines(t *testing.T) {
 	}
 }
 
-// The checkout found is the folder holding this package four folders down
+// Verify sourceRoot resolves to the repository root four levels above this package.
 func TestTheSourceCheckoutIsTheFolderThisPackageSitsIn(t *testing.T) {
 	root := sourceRoot()
 	if root != "" && !fsx.IsFile(filepath.Join(root, "internal", "approvals", "detect", "selfrepo.go")) {
-		t.Fatalf("the checkout found, %s, does not hold this package", root)
+		t.Fatalf("sourceRoot() = %s, missing selfrepo.go", root)
 	}
 	_, file, _, ok := runtime.Caller(0)
 	if !ok || !filepath.IsAbs(file) {
@@ -951,6 +949,6 @@ func TestTheSourceCheckoutIsTheFolderThisPackageSitsIn(t *testing.T) {
 	}
 	want := fsx.Resolved(filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(file)))))
 	if fsx.Exists(filepath.Join(want, ".git")) && root != want {
-		t.Fatalf("the checkout found is %q, want %q", root, want)
+		t.Fatalf("sourceRoot() = %q, want %q", root, want)
 	}
 }

@@ -21,27 +21,26 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Memory bandwidth in GB a second of discrete graphics, of shared memory, and of the computer's memory a spilled model reads from
+// Approximate memory bandwidth in GB/s for discrete GPU, unified memory, and spilled system RAM.
 const (
 	discreteBandwidth = 1000.0
 	sharedBandwidth   = 210.0
 	hostBandwidth     = 80.0
 )
 
-// pleasant is the tokens a second below which a model stops being pleasant to work with, which the pick for a computer stays above.
+// pleasant is the minimum tokens/sec threshold for recommending a model.
 const pleasant = 20.0
 
 const (
-	// offersWanted is how many repositories of the hub's GGUF listing the catalog offers.
+	// offersWanted is the maximum number of catalog entries to keep.
 	offersWanted = 16
-	// offersFresh is how long the offers are used before the hub is read again.
+	// offersFresh is the cache TTL for the Hugging Face catalog.
 	offersFresh = 6 * time.Hour
-	// offerReaders is how many repositories are read at a time.
+	// offerReaders limits concurrent repository header inspections.
 	offerReaders = 4
 )
 
-// Offer is one repository of Hugging Face's GGUF listing as the catalog offers it: its place in the hub's own order, its builds, its
-// projector of images, and what a header of its network says.
+// Offer represents a Hugging Face GGUF repository in the catalog with its rank, builds, projector, and cached network sketch.
 type Offer struct {
 	Repo      Repo         `json:"repo"`
 	Rank      int          `json:"rank"`
@@ -51,7 +50,7 @@ type Offer struct {
 	Sketch    *Sketch      `json:"sketch,omitempty"`
 }
 
-// Title returns the name the offer's header gives its model, otherwise its repository.
+// Title returns the model display name from its sketch, or the repository ID.
 func (o Offer) Title() string {
 	if o.Sketch != nil && o.Sketch.Facts.Name != "" {
 		return o.Sketch.Facts.Name
@@ -59,7 +58,7 @@ func (o Offer) Title() string {
 	return o.Repo.ID
 }
 
-// keptOffers is the offers as the profile's cache file has them.
+// keptOffers is the on-disk catalog cache structure.
 type keptOffers struct {
 	At     time.Time `json:"at"`
 	Offers []Offer   `json:"offers"`
@@ -77,16 +76,14 @@ func readOffers(cfg *config.Config) keptOffers {
 	return kept
 }
 
-// chatTask reports whether a repository's task on Hugging Face is one a chat model has. An unstated task counts as one.
+// chatTask reports whether a Hugging Face pipeline tag corresponds to a chat-capable model.
 func chatTask(task string) bool {
 	task = strings.ToLower(task)
 	return task == "" || strings.Contains(task, "text-generation") || strings.Contains(task, "image-text-to-text") ||
 		strings.Contains(task, "conversational") || strings.Contains(task, "any-to-any")
 }
 
-// RefreshOffers reads the catalog from Hugging Face now: the GGUF repositories of chat models in the hub's own order, most downloaded
-// first, each with its builds told apart by their headers and the header of its network read for its memory. They are kept in the
-// profile's cache folder.
+// RefreshOffers fetches the top GGUF chat repositories from Hugging Face, inspects their headers, and caches the catalog.
 func (e *Engine) RefreshOffers(ctx context.Context, cfg *config.Config) error {
 	listing, err := ggufListing(ctx, cfg, url.Values{}, 4)
 	if err != nil {
@@ -128,7 +125,7 @@ func (e *Engine) RefreshOffers(ctx context.Context, cfg *config.Config) error {
 		}
 	}
 	if len(kept.Offers) == 0 {
-		return errors.New("Hugging Face did not list any GGUF chat model that icebath could read.")
+		return errors.New("No readable GGUF chat models found on Hugging Face.")
 	}
 	data, err := json.MarshalIndent(kept, "", "  ")
 	if err != nil {
@@ -137,8 +134,7 @@ func (e *Engine) RefreshOffers(ctx context.Context, cfg *config.Config) error {
 	return fsx.Write(offersPath(cfg), data, 0o644)
 }
 
-// offers returns the catalog kept in the profile's cache folder. With network allowed, a catalog older than its freshness is read again
-// in the background, and a profile with no catalog yet waits for its first read.
+// offers returns cached catalog entries, refreshing in the background when stale (or blocking on initial fetch).
 func (e *Engine) offers(ctx context.Context, cfg *config.Config, network bool) []Offer {
 	kept := readOffers(cfg)
 	if !network || time.Since(kept.At) < offersFresh {
@@ -161,7 +157,7 @@ func (e *Engine) offers(ctx context.Context, cfg *config.Config, network bool) [
 			e.mu.Unlock()
 		}()
 		if err := e.RefreshOffers(ctx, cfg); err != nil {
-			log.Debug().Err(err).Msg("The local models catalog could not be read from Hugging Face")
+			log.Debug().Err(err).Msg("Failed to refresh local models catalog from Hugging Face")
 		}
 	}
 	if len(kept.Offers) > 0 {
@@ -172,32 +168,31 @@ func (e *Engine) offers(ctx context.Context, cfg *config.Config, network bool) [
 	return readOffers(cfg).Offers
 }
 
-// Fit is what one offer of the catalog is on this computer.
+// Fit evaluates how an Offer fits the current hardware.
 type Fit struct {
 	Offer Offer
-	// Build is the build that fits, otherwise the smallest, and Size the bytes its download brings with its projector.
+	// Selected build (or smallest if none fit) and total download size including projector.
 	Build remoteFile
 	Size  int64
 	Fits  bool
-	// Spilled, Window and Speed are whether its weights spill to the computer's memory, the window it starts at, and the tokens a second
-	// it is expected to write.
+	// Whether weights spill to RAM, launch context window, and estimated decode speed in tok/s.
 	Spilled bool
 	Window  int
 	Speed   float64
-	// Why says in a sentence the window it gets and how it runs, or why it does not fit.
+	// Human-readable summary of fit and context behavior.
 	Why string
-	// Recommended marks the pick for this computer, and Reason says why.
+	// True if this model is recommended for the hardware, with Reason explaining why.
 	Recommended bool
 	Reason      string
-	// Downloaded is the model id of its build on disk. It is empty while no build is downloaded.
+	// Local model ID if already downloaded, or empty.
 	Downloaded string
-	// Needs is the engine build it needs, when the one in use refused its architecture. It is empty when the build in use runs it.
+	// Minimum engine build required if the current engine rejected this architecture.
 	Needs string
-	// Sees reports that the repository ships a projector of images for it.
+	// True if the repository includes an image projector.
 	Sees bool
 }
 
-// Speeds returns the tokens a second each model of the folder wrote as the server measured them, by model id.
+// Speeds returns measured tok/s per local model ID.
 func (e *Engine) Speeds() map[string]float64 {
 	out := map[string]float64{}
 	if data, err := os.ReadFile(filepath.Join(e.Dir(), "speeds.json")); err == nil {
@@ -206,7 +201,7 @@ func (e *Engine) Speeds() map[string]float64 {
 	return out
 }
 
-// noteSpeed keeps the tokens a second a model wrote as the server measured them.
+// noteSpeed persists a model's measured decode speed.
 func (e *Engine) noteSpeed(model string, speed float64) {
 	if speed <= 0 || math.IsNaN(speed) || math.IsInf(speed, 0) {
 		return
@@ -222,11 +217,11 @@ func (e *Engine) noteSpeed(model string, speed float64) {
 		return nil
 	})
 	if err != nil {
-		log.Debug().Err(err).Str("model", model).Msg("A local model's measured speed could not be saved")
+		log.Debug().Err(err).Str("model", model).Msg("Failed to save measured model speed")
 	}
 }
 
-// estimated returns the tokens a second a build is expected to write here: the memory's bandwidth over the bytes each token reads.
+// estimated predicts decode speed in tok/s from memory bandwidth and active bytes per token.
 func estimated(p Profile, size int64, b Budget, spilled bool) float64 {
 	bandwidth := discreteBandwidth
 	switch {
@@ -242,7 +237,7 @@ func estimated(p Profile, size int64, b Budget, spilled bool) float64 {
 	return bandwidth * 1e9 / math.Max(1, float64(size)*decode)
 }
 
-// choice is one build of an offer priced on this computer.
+// choice pairs a candidate build with its profile and launch plan.
 type choice struct {
 	build   remoteFile
 	profile Profile
@@ -250,8 +245,7 @@ type choice struct {
 	rough   bool
 }
 
-// choose returns the build of an offer this computer takes: the largest that runs wholly on the graphics, otherwise the largest that fits
-// with the computer's memory, otherwise the smallest, which does not fit.
+// choose picks the largest build that fits entirely on GPU, otherwise the largest that fits with RAM spill, or the smallest build.
 func (e *Engine) choose(o Offer, read map[string]Sketch, b Budget, archs map[string]Arch, mtp bool) (choice, bool) {
 	network, known := Sketch{}, o.Sketch != nil
 	if known {
@@ -294,9 +288,7 @@ func (e *Engine) choose(o Offer, read map[string]Sketch, b Budget, archs map[str
 	return slices.MinFunc(prices, func(x, y choice) int { return cmp.Compare(x.build.Size, y.build.Size) }), true
 }
 
-// Fits returns every offer of the catalog priced for this computer, in the hub's order, the pick for it marked: the most downloaded that
-// runs wholly on its graphics at a pleasant speed with the engine in use. network lets a catalog that is old or missing be read from
-// Hugging Face.
+// Fits evaluates all catalog offers against the current hardware and marks the best GPU-resident model above the speed threshold.
 func (e *Engine) Fits(ctx context.Context, cfg *config.Config, network bool) []Fit {
 	offers := e.offers(ctx, cfg, network)
 	b := e.Budget(true)
@@ -325,8 +317,8 @@ func (e *Engine) Fits(ctx context.Context, cfg *config.Config, network bool) []F
 			f.Needs = archs[o.Sketch.Head.Architecture].Needs(build)
 		}
 		if c.plan.Decision == nil {
-			f.Why = fmt.Sprintf("Needs more memory than this computer has: even its smallest build, %s, needs more than the graphics and the "+
-				"computer's memory together.", c.build.Head.Quant)
+			f.Why = fmt.Sprintf("Exceeds available memory: even the smallest build (%s) requires more than GPU and system memory combined.",
+				c.build.Head.Quant)
 			out = append(out, f)
 			continue
 		}
@@ -338,21 +330,21 @@ func (e *Engine) Fits(ctx context.Context, cfg *config.Config, network bool) []F
 		trained := c.profile.Trained
 		switch {
 		case c.rough:
-			f.Why = fmt.Sprintf("Fits by its size, %s, until its header is read", Size(c.build.Size))
+			f.Why = fmt.Sprintf("Estimated fit from file size (%s) before reading header", Size(c.build.Size))
 		case trained > 0 && f.Window >= trained:
-			f.Why = fmt.Sprintf("Runs at its full trained window, %dK", trained/1024)
+			f.Why = fmt.Sprintf("Runs at full %dK context", trained/1024)
 		case trained > 0:
-			f.Why = fmt.Sprintf("Starts at a window of %dK and grows toward %dK as a session needs", f.Window/1024, trained/1024)
+			f.Why = fmt.Sprintf("Starts at %dK context and grows up to %dK as needed", f.Window/1024, trained/1024)
 		default:
-			f.Why = fmt.Sprintf("Starts at a window of %dK", f.Window/1024)
+			f.Why = fmt.Sprintf("Starts at %dK context", f.Window/1024)
 		}
 		if f.Spilled {
-			f.Why += ", larger than the graphics' memory, so it runs slower."
+			f.Why += ", spilling into system RAM (slower)."
 		} else {
-			f.Why += ", entirely on the graphics."
+			f.Why += ", fully on GPU."
 		}
 		if !c.rough && !c.profile.ComputeMeasured {
-			f.Why += " The estimate leaves out its compute buffers until a first load measures them."
+			f.Why += " Compute buffers are not included until measured on first load."
 		}
 		out = append(out, f)
 	}
@@ -360,8 +352,7 @@ func (e *Engine) Fits(ctx context.Context, cfg *config.Config, network bool) []F
 	return out
 }
 
-// recommend marks the pick of the fits: the first in the hub's order that runs entirely on the graphics at a pleasant speed with the
-// engine in use.
+// recommend marks the highest-ranked model that fits fully on GPU without architecture errors and meets the speed threshold.
 func recommend(fits []Fit) {
 	skipped := false
 	for i := range fits {
@@ -374,17 +365,15 @@ func recommend(fits []Fit) {
 			continue
 		}
 		f.Recommended = true
-		f.Reason = "It is the most downloaded model on Hugging Face that runs entirely on this computer's graphics."
+		f.Reason = "Most downloaded Hugging Face model that fits fully on this GPU."
 		if skipped {
-			f.Reason = fmt.Sprintf("It is the most downloaded model on Hugging Face that runs fast enough here. More downloaded models write "+
-				"fewer than %.0f tokens a second.", pleasant)
+			f.Reason = fmt.Sprintf("Most downloaded Hugging Face model above %.0f tok/s on this hardware.", pleasant)
 		}
 		return
 	}
 }
 
-// build returns the build number of the engine in use, otherwise of the one a start would take, otherwise of the first of the ladder as
-// it is pinned. It is 0 when there is no engine.
+// build returns the llama.cpp build number for the active, selected, or pinned engine, or 0 if unavailable.
 func (e *Engine) build() int {
 	if r, ok := e.Running(); ok {
 		return buildOf(r.Version)

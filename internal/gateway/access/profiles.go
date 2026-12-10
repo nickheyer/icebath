@@ -10,8 +10,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// What the engine holds in memory of a profile goes as the profile's folder moves or goes: the files as they were last read, the chats bots
-// wrote in and the strangers the user was told of. The files themselves are in the profile's folder and move or go with it
+// Memory state for a profile tracks its directory changes: cached files, active bot chats, and notified strangers.
+// On-disk files inside the profile directory move or get deleted with it.
 func (a *Access) forget(name string) {
 	dir := filepath.Join(a.config.ProfileDir(name), folder)
 	a.mu.Lock()
@@ -31,22 +31,22 @@ func (a *Access) forget(name string) {
 	a.told = kept
 }
 
-// A profile deleted takes the people it let in with its folder
+// Delete discards in-memory access state for a deleted profile; its directory is removed separately.
 func (a *Access) Delete(name string) error {
 	a.forget(name)
 	return nil
 }
 
-// A profile renamed takes the people it let in with its folder
+// Move updates in-memory access state when a profile is renamed.
 func (a *Access) Move(old, renamed string) ([]string, error) {
 	a.forget(old)
 	a.forget(renamed)
 	return nil, nil
 }
 
-// A profile made from another takes the people the other let in when it took the other's chat apps, and none of them when it did not: a
-// copy of every file drops the ones it came with, since the people were let in to write to the other profile's accounts. The pairing codes
-// that wait and the threads the bot takes part in never carry over, as they are of chats the other profile is in
+// Made copies approved chat app users only when the new profile copies the source profile's chat apps,
+// dropping copied allowlists otherwise because users were approved for the source profile's accounts.
+// Pending pairing codes and bot loop state never carry over to a new profile.
 func (a *Access) Made(making profile.Making) ([]string, error) {
 	if making.Source == "" {
 		return nil, nil
@@ -75,5 +75,5 @@ func (a *Access) Made(making profile.Making) ([]string, error) {
 	if err := fsx.Write(filepath.Join(target, peopleFile), data, 0o600); err != nil {
 		return nil, errors.Join(append(errs, err)...)
 	}
-	return []string{"Copied approved chat app users from the profile " + making.Source + "."}, errors.Join(errs...)
+	return []string{"Copied approved chat app users from profile " + making.Source + "."}, errors.Join(errs...)
 }

@@ -21,7 +21,7 @@ func Register(cfg *config.Config) {
 				Default: 30 * time.Second, Min: config.Bound(time.Second), Max: config.Bound(10 * time.Minute), Advanced: true},
 			{Key: RepairTimeout, Title: "Repair time", About: "How long one repair may take.",
 				Default: 10 * time.Minute, Min: config.Bound(10 * time.Second), Max: config.Bound(2 * time.Hour), Advanced: true},
-			{Key: Parallel, Title: "Checks at once", About: "How many checks run at the same time.", Default: 8, Counts: "checks",
+			{Key: Parallel, Title: "Checks at once", About: "Maximum number of checks to run concurrently.", Default: 8, Counts: "checks",
 				Least: config.Num(1), Most: config.Num(64), Advanced: true},
 			{Key: Dismissed, Title: "Dismissed findings", About: "Dismissed findings excluded from diagnostic totals.",
 				Help: "Dismiss in Doctor or with /doctor dismiss. Restore with /doctor restore.", Default: []string{},

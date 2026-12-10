@@ -8,9 +8,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/web"
 )
 
-// A page that Parallel could not read gives the page's own status, with the page's body whole as its content, when Parallel names that
-// status. Otherwise what Parallel said is the page's error in the form a failed answer gives it: its words, then its error type, and a
-// failed extraction when it said neither
+// TestRefusalShowsAHead verifies that refusal.page preserves origin HTTP status errors with raw content and sanitizes other failures.
 func TestRefusalShowsAHead(t *testing.T) {
 	const address = "https://example.test/a"
 	for _, c := range []struct {
@@ -27,7 +25,7 @@ func TestRefusalShowsAHead(t *testing.T) {
 	} {
 		page := c.refusal.page()
 		if page.URL != address || page.Source != address || page.Error != c.error || page.Content != c.content || shown(page.Error) {
-			t.Errorf("%s: the page came back as %+v, want the error %q", c.name, page, c.error)
+			t.Errorf("%s: page = %+v, want error %q", c.name, page, c.error)
 		}
 	}
 }

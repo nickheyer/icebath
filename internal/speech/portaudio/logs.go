@@ -14,13 +14,12 @@ import (
 
 var (
 	hooksOnce sync.Once
-	// PortAudio's own diagnostics reach the log through its print hook, no call needing stderr redirected
+	// ownHooked is true when PortAudio's native debug print hook is active.
 	ownHooked    atomic.Bool
 	alsaStrerror func(code int32) uintptr
 )
 
-// Routes what PortAudio and the libraries under it print into the debug log at its source: PortAudio's print hook where exported, ALSA's
-// log and error handlers, JACK's error and info functions. A hook whose setter or callback is unavailable skipped
+// hookLogs redirects PortAudio, ALSA, and JACK log callbacks into zerolog.
 func hookLogs(lib *native.Library) {
 	hooksOnce.Do(func() {
 		ownHooked.Store(hook(lib, "PaUtil_SetDebugPrintFunction", portaudioMessage))
@@ -49,7 +48,7 @@ func hook(lib *native.Library, setter string, handler any) bool {
 	return true
 }
 
-// PaUtilLogCallback. Every handler returns a uintptr the caller ignores, Windows making callbacks only of one pointer sized result
+// Every callback returns a uintptr for Windows ABI compatibility.
 func portaudioMessage(text uintptr) uintptr {
 	logNative("portaudio", native.GoString(text))
 	return 0
@@ -60,20 +59,19 @@ func jackMessage(text uintptr) uintptr {
 	return 0
 }
 
-// snd_lib_log_handler_t: priority, interface, file, line, function, error code, format and its va_list
+// snd_lib_log_handler_t callback signature.
 func alsaLog(_, _, file, line, function, code, format, args uintptr) uintptr {
 	logALSA(file, line, function, code, vformat(format, args))
 	return 0
 }
 
-// snd_lib_error_handler_t, variadic: the integer and pointer arguments after the format arrive in the slots that follow, in order, on every
-// 64 bit ABI ALSA runs on
+// snd_lib_error_handler_t variadic callback; integer and pointer args arrive in slots on 64-bit ABIs.
 func alsaError(file, line, function, code, format, a0, a1, a2, a3, a4, a5 uintptr) uintptr {
 	logALSA(file, line, function, code, cformat(native.GoString(format), []uintptr{a0, a1, a2, a3, a4, a5}))
 	return 0
 }
 
-// ALSA message as ALSA prints it: ALSA lib file:line:(function) text, then the error's own text
+// logALSA formats and logs an ALSA error message.
 func logALSA(file, line, function, code uintptr, text string) {
 	msg := "ALSA lib " + native.GoString(file) + ":" + strconv.Itoa(int(int32(line))) + ":(" + native.GoString(function) + ") " + text
 	if errno := int32(code); errno != 0 && alsaStrerror != nil {
@@ -88,7 +86,7 @@ func logNative(source, text string) {
 	}
 }
 
-// The C library's vsnprintf, nil where missing
+// vsnprintf binds libc vsnprintf if available.
 var vsnprintf = sync.OnceValue(func() func(buf *byte, size uintptr, format, args uintptr) int32 {
 	addr, err := native.Lookup("vsnprintf")
 	if err != nil {
@@ -99,7 +97,7 @@ var vsnprintf = sync.OnceValue(func() func(buf *byte, size uintptr, format, args
 	return fn
 })
 
-// C format rendered with its va_list, at most 1 KiB. The bare format where vsnprintf is missing
+// vformat formats a C format string with a va_list up to 1 KiB.
 func vformat(format, args uintptr) string {
 	fn := vsnprintf()
 	if fn == nil || format == 0 {
@@ -116,8 +114,7 @@ func vformat(format, args uintptr) string {
 	return string(buf[:n])
 }
 
-// C format rendered with integer, character, pointer and string arguments from the slots in order. From the first conversion not in an
-// integer slot, or once the slots run out, the rest kept as written
+// cformat renders simple C printf conversions from integer and pointer slots, stopping at unsupported specifiers.
 func cformat(format string, slots []uintptr) string {
 	var b strings.Builder
 	take := func() (uintptr, bool) {
@@ -247,7 +244,7 @@ func unsigned(v uintptr, size int) uint64 {
 	return uint64(v)
 }
 
-// C string at p up to its NUL or its first n bytes, a precision bounding how far printf reads
+// bounded reads at most n bytes or until NUL from C string p.
 func bounded(p uintptr, n int) string {
 	base := *(*unsafe.Pointer)(unsafe.Pointer(&p))
 	end := 0

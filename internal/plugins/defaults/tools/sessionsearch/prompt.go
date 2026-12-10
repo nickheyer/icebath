@@ -7,7 +7,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/prompt"
 )
 
-// Asks the agent to recall past sessions before asking the user to repeat them
+// Instructs the agent to search past sessions before asking the user to repeat context
 const guidance = "When the user references something from a past conversation or you suspect relevant cross-session context exists, use " +
 	"session_search to recall it before asking them to repeat themselves."
 

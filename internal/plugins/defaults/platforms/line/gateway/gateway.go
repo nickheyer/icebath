@@ -27,16 +27,15 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// LINE's documented Messaging API limits: 5,000 characters in a text message, 5 messages in one call, and 13 quick reply buttons under a
-// message. The host splits a longer reply into several messages, and text the account adds to a reply is split the same way.
+// LINE Messaging API limits: 5,000 characters per text message, 5 messages per request, and 13 quick reply items.
+// Longer replies are split into multiple messages by the gateway.
 const (
 	messageLimit = 5000
 	mostMessages = 5
 	mostChoices  = 13
 )
 
-// LINE's documented limits for fields that can't be split, each cut at its limit with "...": 20 characters in an action label, 300 in a
-// postback's display text, 400 in a template message's alternative text, and 160 in a buttons template's text.
+// LINE field length limits truncated with "...".
 const (
 	labelLimit   = 20
 	displayLimit = 300
@@ -44,37 +43,37 @@ const (
 	templateText = 160
 )
 
-// Largest picture LINE shows, and largest recording or video
+// Maximum attachment sizes supported by LINE for images and audio/video.
 const (
 	pictureLimit = 10 << 20
 	playedLimit  = 200 << 20
 )
 
-// Longest a call of LINE's API may take
+// Timeout for LINE Messaging API requests.
 const callLimit = 30 * time.Second
 
-// Largest post of LINE's that is read
+// Maximum incoming webhook request body size.
 const maxPost = 4 << 20
 
-// How long the token of a message stays good for answering it free of charge, a little under the minute LINE gives
+// Safety margin under LINE's 1-minute reply token expiration.
 const replyFor = 50 * time.Second
 
-// How long a file of a reply is served for LINE and the people's phones to fetch, and what what people call names knows them for
+// Retention lifetimes for served reply attachments and cached display names.
 const (
 	servedFor = 30 * time.Minute
 	knownFor  = time.Hour
 )
 
-// How long a slow reply waits for a press of its button
+// Retention lifetime for delayed-reply retrieval state.
 const slowKept = 24 * time.Hour
 
-// Path the files of replies are served under
+// URL path prefix under which reply attachments are served.
 const mediaPath = "/line/media/"
 
-// What the button of a slow reply carries, which a press of it hands back
+// Postback action identifier used by slow-reply retrieval buttons.
 const fetchAction = "show_response"
 
-// The picture a video shows before it plays, which LINE asks for: one pixel that shows nothing
+// 1x1 transparent PNG used as the required preview image for outgoing video messages.
 var preview = []byte{
 	0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
 	0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
@@ -83,9 +82,9 @@ var preview = []byte{
 	0x44, 0xae, 0x42, 0x60, 0x82,
 }
 
-const hint = "You are on LINE, in plain text: no Markdown, because its markup would show literally. Keep replies short and " +
-	"conversational. To send a file, put MEDIA:/absolute/path on its own line: images, audio and video show in the chat when the " +
-	"account has a public address, and other files are sent as a link."
+const hint = "You are on LINE, using plain text (do not use Markdown, as markup renders literally). Keep replies short and " +
+	"conversational. To send a file, put MEDIA:/absolute/path on its own line: images, audio, and video render inline when a public " +
+	"URL is configured; other files are sent as links."
 
 func Register(registry *gateway.Registry) {
 	registry.Register(gateway.Platform{
@@ -108,31 +107,31 @@ func Register(registry *gateway.Registry) {
 	})
 }
 
-// A profile's official account on LINE
+// account manages a LINE Official Account connection.
 type account struct {
 	link                              *gateway.Link
 	base, data, token, secret, public string
 	client                            *http.Client
-	// Who the account is, and the address of this computer LINE's posts are taken on
+	// Bot user ID, display name, and local webhook listen address.
 	id, name, address string
-	// How long a reply may take before the button that fetches it is sent, never when zero, and the texts of that button
+	// Slow-reply button delay (0 disables) and customizable button copy.
 	wait                                            time.Duration
 	pending, label, delivered, interrupted, expired string
 
 	mu sync.Mutex
-	// Token of the last message of each chat, good for one free answer until its time is up
+	// Latest free reply token per chat.
 	replies map[string]reply
-	// Files of replies served for LINE to fetch, by the word their address carries
+	// Temporary reply media files keyed by URL token.
 	served map[string]string
 	names  map[string]known
-	// Slow replies by the id their button carries, and the one each chat waits on
+	// Delayed replies keyed by request ID, and active request ID per chat.
 	slow    map[string]*slow
 	waiting map[string]string
 }
 
 type reply struct {
 	token string
-	// When the message arrived, and until when its token is good
+	// Arrival timestamp and reply token expiration deadline.
 	at, until time.Time
 }
 
@@ -141,17 +140,16 @@ type known struct {
 	at   time.Time
 }
 
-// A reply that took longer than the profile waits: the free answer to its message went to a button that fetches it, and what it comes
-// to waits for a press of the button, which LINE answers for free again
+// slow buffers a delayed reply so a free postback reply token can fetch it later.
 type slow struct {
-	// The reply as the messages LINE takes, nil while it is written
+	// Formatted LINE messages; nil while still generating.
 	messages []map[string]any
-	// It ended with no answer, and its answer was given to a press of the button
+	// Flags tracking run termination or button delivery.
 	stopped, given bool
 	at             time.Time
 }
 
-// Checks the token and takes LINE's posts on the address the settings name
+// connect verifies credentials and starts the LINE webhook and media server.
 func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error) {
 	cfg := link.Config
 	a := &account{link: link, base: strings.TrimRight(cfg.GetString(lineconfig.BaseURL), "/"),
@@ -169,17 +167,17 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 	}
 	if err := a.call(ctx, http.MethodGet, "/v2/bot/info", nil, &info); err != nil {
 		if failed, ok := errors.AsType[*wire.Error](err); ok && failed.Status == http.StatusUnauthorized {
-			return nil, errors.New("LINE does not take the channel access token. Issue a new one and put it into Access token in /settings line.")
+			return nil, errors.New("LINE rejected the channel access token. Issue a new token and update Access token in /settings line.")
 		}
-		return nil, fmt.Errorf("LINE can't be reached: %w. Check that this computer reaches the internet.", err)
+		return nil, fmt.Errorf("Unable to reach LINE: %w. Check your internet connection.", err)
 	}
 	a.id, a.name = info.ID, info.Name
-	// What an earlier connection kept to serve is served by nobody now
+	// Clear temporary served files left by an earlier run.
 	os.RemoveAll(a.keeping())
 	path := cfg.GetString(lineconfig.WebhookPath)
 	mux := http.NewServeMux()
 	mux.HandleFunc(path, a.posted)
-	// What watches the tunnel or the proxy in front of the address asks here whether LINE's posts are taken
+	// Health endpoint for reverse proxies and tunnels.
 	mux.HandleFunc("GET "+strings.TrimRight(path, "/")+"/health", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		io.WriteString(w, `{"status":"ok","platform":"line"}`)
@@ -196,20 +194,20 @@ func (a *account) Identity() gateway.Person {
 	return gateway.Person{ID: a.id, Name: a.name, Bot: true}
 }
 
-// The files kept to be served go with the connection that served them
+// Close removes temporary served reply files.
 func (a *account) Close() error {
 	os.RemoveAll(a.keeping())
 	return nil
 }
 
-// Calls LINE's API with a JSON body, none for nil, the answer read into out
+// call sends an authenticated JSON request to the LINE Messaging API.
 func (a *account) call(ctx context.Context, method, path string, body, out any) error {
 	ctx, cancel := context.WithTimeout(ctx, callLimit)
 	defer cancel()
 	return wire.JSON(ctx, a.client, method, a.base+path, http.Header{"Authorization": {"Bearer " + a.token}}, body, out)
 }
 
-// One thing LINE tells the account of
+// Incoming LINE webhook event payload.
 type event struct {
 	Type       string `json:"type"`
 	ReplyToken string `json:"replyToken"`
@@ -243,14 +241,13 @@ type event struct {
 	Postback *struct {
 		Data string `json:"data"`
 	} `json:"postback"`
-	// The message its writer took back
+	// Unsent (withdrawn) message reference.
 	Unsend *struct {
 		ID string `json:"messageId"`
 	} `json:"unsend"`
 }
 
-// Takes what arrives for the account at an address other than its own, such as that of the HTTP API: a post of LINE's, or the fetch
-// of a file of a reply, which the path tells apart
+// Posted dispatches mounted HTTP API requests between media downloads and webhook events.
 func (a *account) Posted(w http.ResponseWriter, r *http.Request) {
 	if strings.Contains(r.URL.Path, mediaPath) {
 		a.serve(w, r)
@@ -259,24 +256,24 @@ func (a *account) Posted(w http.ResponseWriter, r *http.Request) {
 	a.posted(w, r)
 }
 
-// Takes one post of LINE's, which must carry the signature of the channel's secret
+// posted verifies the X-Line-Signature HMAC and dispatches webhook events.
 func (a *account) posted(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxPost))
 	if err != nil || r.Method != http.MethodPost {
-		http.Error(w, "LINE posts here.", http.StatusBadRequest)
+		http.Error(w, "Method not allowed; send a POST request.", http.StatusBadRequest)
 		return
 	}
 	mac := hmac.New(sha256.New, []byte(a.secret))
 	mac.Write(body)
 	if subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Line-Signature")), []byte(base64.StdEncoding.EncodeToString(mac.Sum(nil)))) != 1 {
-		http.Error(w, "The signature is wrong.", http.StatusForbidden)
+		http.Error(w, "Invalid LINE webhook signature.", http.StatusForbidden)
 		return
 	}
 	var post struct {
 		Events []event `json:"events"`
 	}
 	if json.Unmarshal(body, &post) != nil {
-		http.Error(w, "That is not a LINE post.", http.StatusBadRequest)
+		http.Error(w, "Invalid LINE webhook payload.", http.StatusBadRequest)
 		return
 	}
 	w.WriteHeader(http.StatusOK)
@@ -285,8 +282,7 @@ func (a *account) posted(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// Hands one event to the host: a message as what the user wrote and sent, a picked choice as a press, and a message its writer
-// took back as one that is gone. A press of the button of a slow reply is answered here, and what the account wrote itself is left out
+// arrived handles one LINE event: message, postback, unsend, or membership notification.
 func (a *account) arrived(e event) {
 	place := gateway.Chat{ID: e.Source.User, Kind: gateway.Direct}
 	if group := strs.Filled(e.Source.Group, e.Source.Room); group != "" {
@@ -299,7 +295,7 @@ func (a *account) arrived(e event) {
 		}
 		return
 	case "follow", "unfollow", "join", "leave":
-		a.link.Log().Info().Str("event", e.Type).Str("chat", place.ID).Msg("LINE reported that the account joined or left a chat")
+		a.link.Log().Info().Str("event", e.Type).Str("chat", place.ID).Msg("LINE membership event received")
 		return
 	case "message", "postback":
 	default:
@@ -335,7 +331,7 @@ func (a *account) arrived(e event) {
 	switch m.Type {
 	case "text":
 		text := m.Text
-		// The name that calls the account is no part of what the user asks. It is cut out last name first so the places of the others hold
+		// Strip self-mentions from back to front so earlier rune indices remain valid.
 		if m.Mention != nil {
 			units := []rune(text)
 			for i := len(m.Mention.Mentionees) - 1; i >= 0; i-- {
@@ -357,14 +353,14 @@ func (a *account) arrived(e event) {
 	case "file":
 		out.Files = []gateway.File{{Kind: gateway.KindOf(m.FileName), ID: m.ID, Name: m.FileName, Size: m.FileSize}}
 	case "location":
-		out.Text = strings.TrimSpace(fmt.Sprintf("[The user shared a place: %s %s]", m.Title, m.Address))
+		out.Text = strings.TrimSpace(fmt.Sprintf("[The user shared a location: %s %s]", m.Title, m.Address))
 	case "sticker":
 		out.Text = "[The user sent a sticker]"
 		if len(m.Keywords) > 0 {
 			out.Text = "[The user sent a sticker: " + strings.Join(m.Keywords, ", ") + "]"
 		}
 	default:
-		out.Text = "[The user sent a LINE " + m.Type + " message, which can't be read here]"
+		out.Text = "[The user sent an unsupported LINE " + m.Type + " message]"
 	}
 	if out.Text == "" && len(out.Files) == 0 {
 		return
@@ -372,8 +368,7 @@ func (a *account) arrived(e event) {
 	a.link.Receive(out)
 }
 
-// What a user is called on LINE, asked of LINE once in a while. Empty when LINE does not tell, as for someone who is no friend of
-// the account
+// called fetches and caches a user's display name (returns "" if unavailable).
 func (a *account) called(user, group string) string {
 	a.mu.Lock()
 	found, ok := a.names[user]
@@ -395,7 +390,7 @@ func (a *account) called(user, group string) string {
 	return profile.Name
 }
 
-// What LINE tells of a chat: a group by the name LINE gives it, a room of several people, or the user of a chat with one
+// Describe fetches metadata for a LINE group, room, or user chat.
 func (a *account) Describe(ctx context.Context, id string) (gateway.Chat, error) {
 	switch {
 	case strings.HasPrefix(id, "C"):
@@ -412,7 +407,7 @@ func (a *account) Describe(ctx context.Context, id string) (gateway.Chat, error)
 	return gateway.Chat{ID: id, Kind: gateway.Direct, Title: a.called(id, "")}, nil
 }
 
-// Reads the bytes of a file a user sent
+// Fetch downloads an incoming attachment from LINE's data API.
 func (a *account) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, a.data+"/v2/bot/message/"+url.PathEscape(file.ID)+"/content", nil)
 	if err != nil {
@@ -425,14 +420,14 @@ func (a *account) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, 
 	}
 	if response.StatusCode/100 != 2 {
 		response.Body.Close()
-		return nil, fmt.Errorf("LINE answered %s for the file.", response.Status)
+		return nil, fmt.Errorf("LINE returned %s while downloading the file.", response.Status)
 	}
 	return response.Body, nil
 }
 
-// Serves a file of a reply to whoever knows the word its address carries, which LINE and the people's phones fetch it by
+// serve delivers temporary reply media files by token.
 func (a *account) serve(w http.ResponseWriter, r *http.Request) {
-	// The word follows the path of the files wherever that path starts, as it starts later at the address of the HTTP API
+	// Extract the token immediately following mediaPath, even when mounted under an API prefix.
 	_, named, _ := strings.Cut(r.URL.Path, mediaPath)
 	word, _, _ := strings.Cut(named, "/")
 	a.mu.Lock()
@@ -445,8 +440,7 @@ func (a *account) serve(w http.ResponseWriter, r *http.Request) {
 	http.ServeFile(w, r, path)
 }
 
-// reachable returns a reply file's public address: the file's own URL when it has a URL, otherwise a temporary address under the
-// account's public address. It is empty when the account has no public address
+// reachable returns a public URL for file, staging local files under the public webhook URL when configured.
 func (a *account) reachable(file gateway.File) string {
 	if file.URL != "" && file.Path == "" {
 		return file.URL
@@ -455,8 +449,7 @@ func (a *account) reachable(file gateway.File) string {
 		return ""
 	}
 	word := strs.Token(24)
-	// LINE and the phones fetch the file after the reply was sent, when what the reply named may be gone, as what a reply was read
-	// aloud into is, so what is served is a file the account keeps for as long
+	// Stage a link or copy because LINE fetches media asynchronously after the source file may be cleaned up.
 	path, own := a.keep(word, file.Path)
 	a.mu.Lock()
 	a.served[word] = path
@@ -472,13 +465,12 @@ func (a *account) reachable(file gateway.File) string {
 	return a.public + mediaPath + word + "/" + url.PathEscape(strs.Filled(file.Name, filepath.Base(file.Path)))
 }
 
-// Folder of the account the files of replies are kept in while they are served
+// keeping returns the directory used to stage temporary reply media files.
 func (a *account) keeping() string {
 	return filepath.Join(a.link.Folder(), "served")
 }
 
-// Keeps the bytes of a file under the word in the account's own folder, as another name of the same file where the disk lets one be
-// given and a copy where it does not. Gives the path kept and that it is the account's own, the file itself where neither could be made
+// keep hard-links or copies from into the temporary served directory, returning the path and whether it is owned by this account.
 func (a *account) keep(word, from string) (string, bool) {
 	dir := a.keeping()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -505,7 +497,7 @@ func (a *account) keep(word, from string) (string, bool) {
 	return path, true
 }
 
-// Public address of the picture a video shows before it plays, served for as long as the video
+// cover returns the public URL for the 1x1 video preview thumbnail.
 func (a *account) cover() string {
 	path := filepath.Join(a.link.Folder(), "preview.png")
 	if !fsx.IsFile(path) && fsx.Write(path, preview, 0o600) != nil {
@@ -514,7 +506,7 @@ func (a *account) cover() string {
 	return a.reachable(gateway.File{Path: path, Name: "preview.png"})
 }
 
-// Bytes of a file of this computer, zero for one at an address or one that can't be read
+// size returns the byte size of file from disk or its metadata.
 func size(file gateway.File) int64 {
 	if file.Path == "" {
 		return file.Size
@@ -525,8 +517,7 @@ func size(file gateway.File) int64 {
 	return 0
 }
 
-// The message as the messages LINE takes: its text with the choices under it, then each file by its kind where LINE can fetch it, a
-// link to it where LINE shows no such kind, and a line saying so for one LINE can't reach at all or that is larger than LINE shows
+// messages converts an outgoing reply into LINE Messaging API message objects.
 func (a *account) messages(out gateway.Outgoing) []map[string]any {
 	var messages []map[string]any
 	var notes []string
@@ -538,16 +529,16 @@ func (a *account) messages(out gateway.Outgoing) []map[string]any {
 		pictured := file.Kind == gateway.Image || file.Kind == gateway.Sticker
 		switch bytes := size(file); {
 		case pictured && bytes > pictureLimit:
-			notes = append(notes, name+" was not sent: LINE shows pictures of up to 10 MB.")
+			notes = append(notes, name+" was not sent: LINE images are limited to 10 MB.")
 			continue
 		case played && bytes > playedLimit:
-			notes = append(notes, name+" was not sent: LINE plays recordings and videos of up to 200 MB.")
+			notes = append(notes, name+" was not sent: LINE audio and video files are limited to 200 MB.")
 			continue
 		}
 		address := a.reachable(file)
 		switch {
 		case address == "":
-			notes = append(notes, name+" could not be sent: LINE fetches files from a public address, and the account has no public address.")
+			notes = append(notes, name+" could not be sent: LINE requires a configured Public address to fetch files.")
 		case pictured:
 			messages = append(messages, map[string]any{"type": "image", "originalContentUrl": address, "previewImageUrl": address})
 		case played && (file.Kind == gateway.Video || file.Kind == gateway.Animation):
@@ -559,8 +550,7 @@ func (a *account) messages(out gateway.Outgoing) []map[string]any {
 			notes = append(notes, name+": "+address)
 		}
 	}
-	// The notes about files can push the text past LINE's limit, so it is split into several text messages, and the quick replies go
-	// under the last one
+	// File link notes can push text over LINE's limit, so split first and attach quick replies to the final text message.
 	text := strings.TrimSpace(strings.Join(append([]string{out.Text}, notes...), "\n"))
 	var texts []map[string]any
 	for _, part := range gateway.Split(text, messageLimit, func(part string) string { return part }, markup.UTF16) {
@@ -588,9 +578,7 @@ func (a *account) messages(out gateway.Outgoing) []map[string]any {
 	return append(texts, messages...)
 }
 
-// Sends the message into the chat: as the free answer to the chat's last message while its token is good, otherwise pushed, which LINE
-// counts against the account's monthly allowance. The answer of a reply whose button was sent for being slow waits for a press of it
-// instead
+// Send delivers a reply using an active free reply token when valid, falling back to paid push messages or a pending slow-reply buffer.
 func (a *account) Send(ctx context.Context, place gateway.Chat, out gateway.Outgoing) (gateway.Sent, error) {
 	messages := a.messages(out)
 	if out.Role == gateway.Answer && a.hold(place.ID, messages) {
@@ -603,8 +591,7 @@ func (a *account) Send(ctx context.Context, place gateway.Chat, out gateway.Outg
 	return a.post(ctx, place.ID, free, messages)
 }
 
-// Sends messages into the chat five to a call: the first five as the free answer of the token while it is good, the rest pushed, as
-// are those LINE no longer takes the token for
+// post sends messages in batches of 5, using replyToken for the first batch if still valid and push for any remainder.
 func (a *account) post(ctx context.Context, chat string, free reply, messages []map[string]any) (gateway.Sent, error) {
 	var sent gateway.Sent
 	for len(messages) > 0 {
@@ -620,13 +607,13 @@ func (a *account) post(ctx context.Context, chat string, free reply, messages []
 			err = a.call(ctx, http.MethodPost, "/v2/bot/message/reply", map[string]any{"replyToken": free.token, "messages": batch}, &posted)
 			free = reply{}
 		}
-		// A token LINE no longer takes is no reason to lose the answer
+		// Fall back to push if the reply token was already spent or expired.
 		if err != nil {
 			err = a.call(ctx, http.MethodPost, "/v2/bot/message/push", map[string]any{"to": chat, "messages": batch}, &posted)
 		}
 		if err != nil {
 			if failed, ok := errors.AsType[*wire.Error](err); ok && (failed.Status == http.StatusBadRequest || failed.Status == http.StatusForbidden) {
-				return sent, gateway.Refuse(fmt.Errorf("LINE refused it: %s", strs.Line(failed.Body)))
+				return sent, gateway.Refuse(fmt.Errorf("LINE rejected the request: %s", strs.Line(failed.Body)))
 			}
 			return sent, err
 		}
@@ -637,7 +624,7 @@ func (a *account) post(ctx context.Context, chat string, free reply, messages []
 	return sent, nil
 }
 
-// Keeps the answer of the chat's slow reply for a press of its button, false where the chat waits on no slow reply that still takes one
+// hold buffers answer messages for a slow-reply retrieval button if the chat is waiting on one.
 func (a *account) hold(chat string, messages []map[string]any) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -649,8 +636,7 @@ func (a *account) hold(chat string, messages []map[string]any) bool {
 	return true
 }
 
-// Shows that an answer is being written, which LINE shows in a chat with one person alone. A reply that has taken longer than the
-// profile waits first has the button that fetches it sent
+// Typing shows the LINE loading indicator in 1-to-1 chats and triggers the slow-reply button if the reply token nears expiry.
 func (a *account) Typing(ctx context.Context, place gateway.Chat) error {
 	a.button(ctx, place.ID)
 	if place.Kind != gateway.Direct && !strings.HasPrefix(place.ID, "U") {
@@ -659,13 +645,13 @@ func (a *account) Typing(ctx context.Context, place gateway.Chat) error {
 	return a.call(ctx, http.MethodPost, "/v2/bot/chat/loading/start", map[string]any{"chatId": place.ID, "loadingSeconds": 10}, nil)
 }
 
-// What the button of a slow reply carries, which names the reply
+// carried encodes the postback payload for a slow-reply retrieval button.
 func carried(id string) string {
 	encoded, _ := json.Marshal(map[string]string{"action": fetchAction, "request_id": id})
 	return string(encoded)
 }
 
-// The slow reply a press names, false for the press of any other button
+// fetching extracts the slow-reply request ID from a retrieval button postback payload.
 func fetching(pressed string) (string, bool) {
 	var named struct {
 		Action string `json:"action"`
@@ -677,8 +663,7 @@ func fetching(pressed string) (string, bool) {
 	return named.ID, true
 }
 
-// Spends the free answer to the chat's last message on the button that fetches the reply, once the reply has taken longer than the
-// profile waits and while the token of the message is still good. A chat already waiting on a slow reply gets no second button
+// button spends the free reply token on a retrieval button when a reply exceeds SlowReply before completion.
 func (a *account) button(ctx context.Context, chat string) {
 	if a.wait <= 0 {
 		return
@@ -706,7 +691,7 @@ func (a *account) button(ctx context.Context, chat string) {
 			"data": carried(id), "displayText": strs.Fit(label, displayLimit, "...")}}}}
 	if err := a.call(ctx, http.MethodPost, "/v2/bot/message/reply", map[string]any{"replyToken": free.token,
 		"messages": []map[string]any{message}}, nil); err != nil {
-		a.link.Log().Warn().Str("chat", chat).Err(err).Msg("The button that fetches a slow reply could not be sent")
+		a.link.Log().Warn().Str("chat", chat).Err(err).Msg("Failed to send slow-reply retrieval button")
 		a.mu.Lock()
 		delete(a.slow, id)
 		delete(a.waiting, chat)
@@ -714,8 +699,7 @@ func (a *account) button(ctx context.Context, chat string) {
 	}
 }
 
-// Answers a press of the button of a slow reply for free, with the token of the press: with the reply where it came, otherwise with what
-// became of it, that it was given already, stopped with no answer, is still being written, or is no longer kept
+// fetched responds to a slow-reply retrieval button tap using the postback's free reply token.
 func (a *account) fetched(chat, id, token string) {
 	ctx, cancel := context.WithTimeout(a.link.Context(), callLimit)
 	defer cancel()
@@ -738,7 +722,7 @@ func (a *account) fetched(chat, id, token string) {
 	}
 	a.mu.Unlock()
 	if _, err := a.post(ctx, chat, reply{token: token, until: time.Now().Add(replyFor)}, messages); err != nil {
-		a.link.Log().Warn().Str("chat", chat).Err(err).Msg("A slow reply could not be given")
+		a.link.Log().Warn().Str("chat", chat).Err(err).Msg("Failed to deliver delayed reply")
 		return
 	}
 	if settles {
@@ -748,8 +732,7 @@ func (a *account) fetched(chat, id, token string) {
 	}
 }
 
-// Settles the slow reply of the chat once the agent has nothing more to write there: one that came to no answer says so to a press of
-// its button, and the chat waits on it no longer
+// Finished marks any pending slow reply as stopped if no answer was produced before the run ended.
 func (a *account) Finished(_ context.Context, chat gateway.Chat) {
 	a.mu.Lock()
 	defer a.mu.Unlock()

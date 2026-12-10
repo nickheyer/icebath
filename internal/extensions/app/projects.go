@@ -16,24 +16,21 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Group headings on the project extensions page: the window project, other projects with a user decision, and left-out extension folders
+// Group headings on the project extensions page.
 const (
 	projectGroup = "This project"
 	agreedGroup  = "Other projects"
-	refusedGroup = "Left out"
+	refusedGroup = "Skipped"
 )
 
-// placeRow is a row on the project extensions page: an extension in the window project, an extension in another project, or a
-// left-out extension folder
+// placeRow represents a project extension in the current project, an approved extension in another project, or a skipped folder.
 type placeRow struct {
 	extension *extensionsv1.ProjectExtension
 	here      bool
 	refused   *extensionsv1.ProjectRefused
 }
 
-// projectsPage opens the project extensions page. It lists the extensions in the window project with their state and what each may do, and
-// lets the user allow, enable, disable or forget each extension in place and change its settings. It also lists the user decisions on
-// extensions in other projects, which the user can forget in place, and the left-out extension folders with the reason for each folder.
+// projectsPage opens the project extensions screen for managing local project extensions and saved approvals.
 func (s *extensions) projectsPage() tea.Cmd {
 	folder := s.kit.Env.WorkDir()
 	var response *extensionsv1.ProjectsResponse
@@ -79,7 +76,7 @@ func (s *extensions) projectsPage() tea.Cmd {
 		Context: cards.HubContext,
 		Shared:  []string{extensionsContext},
 		Primary: "hub.use",
-		// The window project sits in the frame trailer, so learning the project does not move any row
+		// Show the project root in the frame status bar so resolving it does not shift rows.
 		Status:  func() string { return response.GetRoot() },
 		Columns: configapp.Columns,
 		Rows: func() [][]string {
@@ -87,7 +84,7 @@ func (s *extensions) projectsPage() tea.Cmd {
 			cells := make([][]string, len(rows))
 			for i, r := range rows {
 				if r.refused != nil {
-					cells[i] = []string{r.refused.GetDir(), "", render.Bad("Left out", t)}
+					cells[i] = []string{r.refused.GetDir(), "", render.Bad("Skipped", t)}
 					continue
 				}
 				cells[i] = []string{strs.Filled(r.extension.GetTitle(), r.extension.GetName()), "",
@@ -184,10 +181,12 @@ func (s *extensions) projectsPage() tea.Cmd {
 					return nil
 				}
 				word := "off"
+				busy := "Disabling "
 				if on {
 					word = "on"
+					busy = "Enabling "
 				}
-				return act("Turning "+e.GetName()+" "+word+"...", "Turned "+e.GetName()+" "+word+" in its project.", func() error {
+				return act(busy+e.GetName()+"...", "Updated "+e.GetName()+" ("+word+") in project.", func() error {
 					_, err := s.service.TurnProject(s.kit.Env.Ctx, &extensionsv1.TurnProjectRequest{Profile: s.profile, Dir: e.GetDir(), On: on})
 					return err
 				})
@@ -197,7 +196,7 @@ func (s *extensions) projectsPage() tea.Cmd {
 					return nil
 				}
 				e := rows[i].extension
-				return act("Forgetting "+e.GetName()+"...", "Forgot your decision for "+e.GetName()+", so its project's sessions ask again.",
+				return act("Forgetting "+e.GetName()+"...", "Forgot approval for "+e.GetName()+"; sessions in this project will prompt again.",
 					func() error {
 						_, err := s.service.ForgetProject(s.kit.Env.Ctx, &extensionsv1.ProjectExtensionRequest{Profile: s.profile, Folder: folder,
 							Dir: e.GetDir()})
@@ -211,7 +210,7 @@ func (s *extensions) projectsPage() tea.Cmd {
 	return tea.Batch(expanded, s.hub.Push(view), reload())
 }
 
-// placeWord returns the state word for a project extension, in a color that matches the state
+// placeWord formats the project extension state label in its corresponding color.
 func placeWord(e *extensionsv1.ProjectExtension, t theme.Theme) string {
 	switch e.GetState() {
 	case "on":
@@ -222,40 +221,38 @@ func placeWord(e *extensionsv1.ProjectExtension, t theme.Theme) string {
 	case "off":
 		return render.Dim("Off", t)
 	case "waiting":
-		return render.Warm("Asks you", t)
+		return render.Warm("Needs approval", t)
 	case "changed":
 		return render.Warm("Changed", t)
 	}
 	return render.Bad("Broken", t)
 }
 
-// allowPlace shows what a project extension may do, the way an install shows it, and then allows the extension or keeps it off by the
-// user's choice
+// allowPlace presents project extension permissions and records the user's allow/disable decision.
 func (s *extensions) allowPlace(folder string, e *extensionsv1.ProjectExtension, reload func() tea.Cmd) tea.Cmd {
 	f := s.kit.Flow(s.hub, "Allow "+strs.Filled(e.GetTitle(), e.GetName()))
 	choices := []tui.Choice{
-		{ID: "allow", Title: "Allow it", Detail: "For its current files. It asks again when they change", Verb: "Allow"},
-		{ID: "off", Title: "Disable", Detail: "It stays off until you turn it on here", Verb: "Disable"},
+		{ID: "allow", Title: "Allow", Detail: "Allow for current files; prompts again if files change", Verb: "Allow"},
+		{ID: "off", Title: "Disable", Detail: "Keep disabled until enabled here", Verb: "Disable"},
 	}
-	question := strings.Join(append([]string{"The project at " + e.GetRoot() + " contains this extension."}, e.GetReview()...), "\n")
+	question := strings.Join(append([]string{"Project at " + e.GetRoot() + " contains this extension."}, e.GetReview()...), "\n")
 	return f.PickVerb(question, choices, "off", "Allow", func(choice tui.Choice) tea.Cmd {
 		on := choice.ID == "allow"
-		s.hub.Busy("Saving your decision...")
+		s.hub.Busy("Saving decision...")
 		return tui.Call(s.hub, func() (*extensionsv1.ProjectExtensionResponse, error) {
 			return s.service.AllowProject(s.kit.Env.Ctx, &extensionsv1.ProjectExtensionRequest{Profile: s.profile, Folder: folder, Dir: e.GetDir(),
 				On: on})
 		}, func(*extensionsv1.ProjectExtensionResponse) tea.Cmd {
-			told := e.GetName() + " stays off in its project."
+			told := e.GetName() + " remains disabled in this project."
 			if on {
-				told = e.GetName() + " runs in its project's sessions from their next reply."
+				told = e.GetName() + " enabled in this project (active on next session reply)."
 			}
 			return tea.Batch(f.End(), s.hub.Done(told), reload())
 		})
 	})
 }
 
-// placeSettings asks for the project extension settings, each filled with its stored value if any, and stores every changed value
-// with the user decision for the extension
+// placeSettings opens a form to edit and persist project extension settings in the agreement record.
 func (s *extensions) placeSettings(folder string, e *extensionsv1.ProjectExtension, reload func() tea.Cmd) tea.Cmd {
 	f := s.kit.Flow(s.hub, strs.Filled(e.GetTitle(), e.GetName())+" settings")
 	var fields []cards.Field
@@ -266,13 +263,13 @@ func (s *extensions) placeSettings(folder string, e *extensionsv1.ProjectExtensi
 		}
 		fields = append(fields, cards.Field{ID: setting.GetKey(), Label: setting.GetTitle(), Value: value, Help: setting.GetAbout()})
 	}
-	return f.Ask("Stored with your decision for this extension, not in your settings.", fields, "Save",
+	return f.Ask("Saved with your project extension approval, separate from profile settings.", fields, "Save",
 		func(values map[string]string) tea.Cmd {
-			s.hub.Busy("Saving the settings...")
+			s.hub.Busy("Saving settings...")
 			return tui.Call(s.hub, func() (struct{}, error) {
 				for _, setting := range e.GetSettings() {
 					typed := strings.TrimSpace(values[setting.GetKey()])
-					// The loop skips an unchanged value, and an empty value for a setting that still uses its default
+					// Skip unchanged values and empty inputs for settings still at their default.
 					if setting.GetKept() && typed == setting.GetTyped() || !setting.GetKept() && typed == "" {
 						continue
 					}
@@ -283,7 +280,7 @@ func (s *extensions) placeSettings(folder string, e *extensionsv1.ProjectExtensi
 				}
 				return struct{}{}, nil
 			}, func(struct{}) tea.Cmd {
-				return tea.Batch(f.End(), s.hub.Done("Saved "+e.GetName()+"'s settings."), reload())
+				return tea.Batch(f.End(), s.hub.Done("Saved settings for "+e.GetName()+"."), reload())
 			})
 		})
 }

@@ -22,7 +22,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// journeyPage is one profile's journey: what the agent learned, newest first. Each item opens to read, change or remove.
+// journeyPage displays one profile's learned skills and notes, ordered newest first.
 type journeyPage struct {
 	kit     *tui.Kit
 	service memoryv1connect.MemoryServiceClient
@@ -30,7 +30,7 @@ type journeyPage struct {
 	hub     *cards.Hub
 	root    *cards.List
 	views   cards.Watched
-	// chart draws the event timeline, and marks caches its marks with marked set to the read that built them
+	// chart renders the event timeline; marks caches built moments for read generation marked.
 	chart    *cards.Chart
 	marks    []render.Moment
 	marked   uint64
@@ -38,21 +38,18 @@ type journeyPage struct {
 	loaded   bool
 	err      error
 	markdown *render.Markdown
-	// only limits the list to one node kind. Empty shows every kind
+	// only filters the list to one node kind, or shows all kinds when empty.
 	only string
-	// asked counts journey read requests and heard is the number of the last answer taken. told is the number of the reread request that
-	// ends the busy note on the hub, or zero when no reread note shows
+	// asked/heard track monotonic load requests; told tracks the request ID holding the refresh busy notice.
 	asked, heard, told uint64
-	// note is the number of the busy note that a reread shows until told answers
+	// note is the active hub busy-notice ID cleared when told completes.
 	note int
 }
 
 func (p *journeyPage) open(target string) tea.Cmd {
 	t := p.kit.Env.Theme
 	p.markdown = render.NewMarkdown()
-	// fresh fills these list contents once for each journey read and each style, and again when the clock moves a node into another period
-	// or day: the shown nodes, their rows and headings, and on first request the search words and detail lines for each node. While none of
-	// that changes, the list gets the same rows back, so a long journey is not dated, grouped or painted again on every draw
+	// Cache formatted list rows per read generation, theme, and date boundary to avoid recomputing on every redraw.
 	var (
 		shown         []*memoryv1.Node
 		cells         [][]string
@@ -96,7 +93,7 @@ func (p *journeyPage) open(target string) tea.Cmd {
 			return cells
 		},
 		Group: func(i int) string { return groups[i] },
-		// The words are in lower case already because the search reads lower case text
+		// Pre-lowercased for case-insensitive search filtering.
 		Words: func(i int) string {
 			if words[i] == "" {
 				node := shown[i]
@@ -130,7 +127,7 @@ func (p *journeyPage) open(target string) tea.Cmd {
 	})
 	p.root.ToggleDetail()
 	p.chart = p.timeline()
-	// The journey opens on its timeline, and on its list for a word that asks for the list or narrows it
+	// Default to the timeline view unless the target argument selects the list or a filter.
 	var first wm.Card = p.root
 	switch word := strings.ToLower(strings.TrimSpace(target)); word {
 	case "", "timeline":
@@ -149,14 +146,12 @@ func (p *journeyPage) open(target string) tea.Cmd {
 	return tea.Batch(cmd, p.load())
 }
 
-// intro returns the line over the journey's list and its timeline, the same in every state, because the timeline keeps the row count its
-// intro first took and the list's rows must never move.
+// intro returns a constant header line across all states so row positions never shift.
 func (p *journeyPage) intro() []string {
-	return []string{"The skills and notes the agent learned, and when it learned them."}
+	return []string{"Skills and notes learned by the agent over time."}
 }
 
-// status returns the list's frame trailer: how many skills and notes the agent learned and how they link, the main skill topics, and the
-// list's chosen kind. The trailer sits in the frame, so it changes without moving a row.
+// status formats the frame footer with item counts, top skill categories, and active filter.
 func (p *journeyPage) status() string {
 	if p.state == nil {
 		return ""
@@ -186,7 +181,7 @@ func (p *journeyPage) status() string {
 	return strings.Join(parts, " · ")
 }
 
-// nodes returns the nodes for the list, limited to the chosen kind when only is set
+// nodes returns the loaded nodes filtered by p.only.
 func (p *journeyPage) nodes() []*memoryv1.Node {
 	if !p.loaded || p.err != nil {
 		return nil
@@ -200,14 +195,14 @@ func (p *journeyPage) nodes() []*memoryv1.Node {
 	return out
 }
 
-// Reads the journey, then draws every list again. An answer that comes after the answer to a read asked later is dropped
+// load fetches journey data asynchronously and ignores stale out-of-order responses.
 func (p *journeyPage) load() tea.Cmd {
 	p.asked++
 	at := p.asked
 	return tui.Async(func() func() tea.Cmd {
 		response, err := p.service.Journey(p.kit.Env.Ctx, &memoryv1.JourneyRequest{Profile: p.profile})
 		return func() tea.Cmd {
-			// A reread's busy note ends when it answers, and a note for other work started in the meantime stays
+			// Clear the refresh notice once its request completes, preserving notices from newer actions.
 			if p.told > 0 && at >= p.told {
 				p.told = 0
 				p.hub.Over(p.note)
@@ -229,15 +224,15 @@ func (p *journeyPage) load() tea.Cmd {
 	})
 }
 
-// again reads the journey again when the user asks, with a busy note on the hub until it answers.
+// again triggers a user-initiated journey refresh with a busy indicator.
 func (p *journeyPage) again() tea.Cmd {
-	p.note = p.hub.Busy("Reading the journey again...")
+	p.note = p.hub.Busy("Refreshing journey...")
 	cmd := p.load()
 	p.told = p.asked
 	return cmd
 }
 
-// kindTitle returns the node kind title for the user: Skill, or the title for the entry file
+// kindTitle returns the display label for node ("Skill" or the target file title).
 func kindTitle(node *memoryv1.Node) string {
 	if node.GetKind() == memory.NodeSkill {
 		return "Skill"
@@ -245,7 +240,7 @@ func kindTitle(node *memoryv1.Node) string {
 	return memory.Title(node.GetCategory())
 }
 
-// Word for taking a node away: a skill goes to the archive, an entry is removed
+// removeWord returns the action label for removing node ("archive" for skills, "remove" for entries).
 func removeWord(node *memoryv1.Node) string {
 	if node.GetKind() == memory.NodeSkill {
 		return "archive"
@@ -253,8 +248,7 @@ func removeWord(node *memoryv1.Node) string {
 	return "remove"
 }
 
-// turns returns the time when the row dates and headings change next: the next midnight, or earlier when a node learned in the last
-// week leaves that week
+// turns returns the next time boundary when relative dates or group headings change (midnight or 7-day rollover).
 func turns(nodes []*memoryv1.Node, now time.Time) time.Time {
 	year, month, day := now.Date()
 	until := time.Date(year, month, day+1, 0, 0, 0, 0, now.Location())
@@ -266,7 +260,7 @@ func turns(nodes []*memoryv1.Node, now time.Time) time.Time {
 	return until
 }
 
-// period returns the heading for the time period when a node was learned.
+// period returns the time-group heading for at.
 func period(at *timestamppb.Timestamp) string {
 	if at == nil {
 		return "Earlier"
@@ -284,7 +278,7 @@ func period(at *timestamppb.Timestamp) string {
 	return "Earlier"
 }
 
-// nodeDetail returns the lines under a node: its text.
+// nodeDetail splits the node's detail text into display lines.
 func nodeDetail(node *memoryv1.Node) []string {
 	if detail := node.GetDetail(); detail != "" {
 		return strings.Split(render.Untab(detail), "\n")
@@ -292,7 +286,7 @@ func nodeDetail(node *memoryv1.Node) []string {
 	return nil
 }
 
-// nodeFacts returns a node's labeled values: a skill's state, category, use count and pin, then the node's links and file.
+// nodeFacts builds the detail-pane metadata facts for node.
 func nodeFacts(node *memoryv1.Node) []render.Fact {
 	var facts []render.Fact
 	if node.GetKind() == memory.NodeSkill {
@@ -311,7 +305,7 @@ func nodeFacts(node *memoryv1.Node) []render.Fact {
 		render.Fact{Label: "File", Value: filepath.Clean(node.GetPath())})
 }
 
-// read reads a whole node and shows it as a page: the skill's SKILL.md, or the entry.
+// read loads a node's full text and pushes a detail page for it.
 func (p *journeyPage) read(node *memoryv1.Node) tea.Cmd {
 	p.hub.Busy("Reading...")
 	return tui.Call(p.hub, func() (*memoryv1.NodeResponse, error) {
@@ -319,8 +313,7 @@ func (p *journeyPage) read(node *memoryv1.Node) tea.Cmd {
 	}, func(response *memoryv1.NodeResponse) tea.Cmd {
 		p.hub.Quiet()
 		text := response.GetText()
-		// rendered caches the drawn text. For a skill, width and look record the width and style from the last markdown draw, and a change
-		// to either draws the markdown again
+		// Cache rendered text; re-render markdown when width or theme changes.
 		width, look, rendered := 0, theme.ID{}, []string(nil)
 		page := cards.NewPage(p.kit.Env, cards.PageSpec{
 			Title:   node.GetName(),
@@ -348,7 +341,7 @@ func (p *journeyPage) read(node *memoryv1.Node) tea.Cmd {
 	})
 }
 
-// Changes a node: reads its whole text first, then opens it to edit
+// edit loads a node's full text and opens the appropriate editor.
 func (p *journeyPage) edit(node *memoryv1.Node) tea.Cmd {
 	p.hub.Busy("Reading...")
 	return tui.Call(p.hub, func() (*memoryv1.NodeResponse, error) {
@@ -359,8 +352,7 @@ func (p *journeyPage) edit(node *memoryv1.Node) tea.Cmd {
 	})
 }
 
-// change opens a node's text for editing: a skill's SKILL.md in the user's editor, an entry in a field. It saves the edited text and
-// then closes page when page is set
+// change opens an external editor for skills or an inline field for note entries, closing page after saving if non-nil.
 func (p *journeyPage) change(node *memoryv1.Node, text string, skill bool, page *cards.Page) tea.Cmd {
 	save := func(edited string) tea.Cmd {
 		return p.call("Saving...", func() (*memoryv1.ChangeResponse, error) {
@@ -368,8 +360,8 @@ func (p *journeyPage) change(node *memoryv1.Node, text string, skill bool, page 
 		}, page)
 	}
 	if !skill {
-		return p.kit.Ask(p.hub, "Change the entry", cards.Field{ID: "text", Label: "Entry", Value: text, Required: true,
-			Help: "The new text. To drop the entry, remove it instead."}, "Save", save)
+		return p.kit.Ask(p.hub, "Edit entry", cards.Field{ID: "text", Label: "Entry", Value: text, Required: true,
+			Help: "Updated entry text. To delete the entry, remove it instead."}, "Save", save)
 	}
 	return tui.EditText(p.kit.Env.Ctx, node.GetName()+".md", text, func(edited string, err error) tea.Cmd {
 		switch {
@@ -382,7 +374,7 @@ func (p *journeyPage) change(node *memoryv1.Node, text string, skill bool, page 
 	})
 }
 
-// removing returns the busy note for the hub while a node is removed or archived
+// removing returns the busy indicator text while deleting or archiving node.
 func removing(node *memoryv1.Node) string {
 	if node.GetKind() == memory.NodeSkill {
 		return "Archiving..."
@@ -390,12 +382,12 @@ func removing(node *memoryv1.Node) string {
 	return "Removing..."
 }
 
-// asker is the card that asks before a node goes: the list, or the page that shows the node
+// asker abstracts confirmation prompting across list and page cards.
 type asker interface {
 	Confirm(q cards.Question, yes func() tea.Cmd)
 }
 
-// remove asks before a node goes, then removes or archives the node and closes page when page is set
+// remove prompts for confirmation before removing a note entry or archiving a skill.
 func (p *journeyPage) remove(on asker, node *memoryv1.Node, page *cards.Page) tea.Cmd {
 	text := "Remove “" + node.GetName() + "” from " + memory.Title(node.GetCategory()) + "?"
 	verb := "Remove"
@@ -410,7 +402,7 @@ func (p *journeyPage) remove(on asker, node *memoryv1.Node, page *cards.Page) te
 	return nil
 }
 
-// call runs a change, shows its result message and reads the journey again. It also closes page when page is set
+// call executes a mutation RPC, displays its status message, and refreshes the journey.
 func (p *journeyPage) call(busy string, call func() (*memoryv1.ChangeResponse, error), page *cards.Page) tea.Cmd {
 	p.hub.Busy(busy)
 	return tui.Call(p.hub, call, func(response *memoryv1.ChangeResponse) tea.Cmd {

@@ -13,8 +13,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// Turn a firing happens in: the session and the task it runs as, the turn and the model request it is at, the surface it is shown on and the
-// folder it works in. The agent puts it on the context of each turn, so whatever fires inside the turn names it
+// Turn identifies the active session, task, turn, API request, platform, and working directory for hook invocations.
 type Turn struct {
 	Session  string
 	Task     string
@@ -22,9 +21,9 @@ type Turn struct {
 	Request  string
 	Platform string
 	Cwd      string
-	// Task of the helper model the model request is for, such as title_generation. Empty for a request of the agent's own
+	// Helper task name for auxiliary model requests (such as title_generation), or empty for primary turns.
 	Helper string
-	// Data use limits of the content the turn handed its model so far, such as zero_retention
+	// Data use restrictions applied to content sent to the model so far, such as zero_retention.
 	DataUse []string
 }
 
@@ -32,23 +31,23 @@ type turnKey struct{}
 
 type callKey struct{}
 
-// Context carrying the turn
+// WithTurn attaches turn metadata to ctx.
 func WithTurn(ctx context.Context, turn Turn) context.Context {
 	return context.WithValue(ctx, turnKey{}, turn)
 }
 
-// Turn the context carries, empty outside one
+// TurnOf returns the Turn attached to ctx, or a zero value outside a turn.
 func TurnOf(ctx context.Context) Turn {
 	turn, _ := ctx.Value(turnKey{}).(Turn)
 	return turn
 }
 
-// Context carrying the tool call that runs, so what fires inside it names the call
+// WithCall attaches the active tool call ID to ctx.
 func WithCall(ctx context.Context, id string) context.Context {
 	return context.WithValue(ctx, callKey{}, id)
 }
 
-// Tool call the context carries, empty outside one
+// CallOf returns the active tool call ID from ctx, or empty outside a tool call.
 func CallOf(ctx context.Context) string {
 	id, _ := ctx.Value(callKey{}).(string)
 	return id
@@ -56,18 +55,18 @@ func CallOf(ctx context.Context) string {
 
 type boardTaskKey struct{}
 
-// Context carrying the board task a worker works on, which every firing inside its turns names
+// WithBoardTask attaches the active kanban task ID to ctx.
 func WithBoardTask(ctx context.Context, task string) context.Context {
 	return context.WithValue(ctx, boardTaskKey{}, task)
 }
 
-// Board task the context carries, empty outside a worker's turns
+// BoardTaskOf returns the active kanban task ID from ctx, or empty outside a board worker.
 func BoardTaskOf(ctx context.Context) string {
 	task, _ := ctx.Value(boardTaskKey{}).(string)
 	return task
 }
 
-// Tool call a point fires for
+// Call identifies a tool invocation for tool hook payloads.
 type Call struct {
 	Tool    string         `json:"tool_name"`
 	Args    map[string]any `json:"args"`
@@ -76,13 +75,13 @@ type Call struct {
 	ID      string         `json:"tool_call_id"`
 	Turn    string         `json:"turn_id"`
 	Request string         `json:"api_request_id"`
-	// Data use limits the content asks of whoever receives it, such as zero_retention. Empty for content that asks none
+	// Data use restrictions requested for this payload, such as zero_retention.
 	DataUse []string `json:"data_use,omitempty"`
 }
 
 func (c Call) call() string { return cmp.Or(c.ID, c.Turn) }
 
-// A tool call about to run, which a hook may block, rewrite or hold for the user's approval
+// ToolCall is emitted before a tool executes, allowing hooks to block, modify, or request approval.
 type ToolCall struct {
 	Call
 	Trace []any `json:"middleware_trace"`
@@ -90,20 +89,20 @@ type ToolCall struct {
 
 func (ToolCall) Point() string { return PreToolCall }
 
-// What came of a tool call
+// Outcome summarizes a completed tool call.
 type Outcome struct {
 	Call
 	Result string `json:"result"`
-	// Milliseconds it took
+	// Execution duration in milliseconds.
 	Duration int64 `json:"duration_ms"`
-	// ok, error or blocked
+	// Outcome status: "ok", "error", or "blocked".
 	Status string `json:"status"`
-	// tool_error or plugin_block, and what went wrong. nil for a call that went well
+	// Error category ("tool_error" or "plugin_block") and message, or nil on success.
 	ErrorType    *string `json:"error_type"`
 	ErrorMessage *string `json:"error_message"`
 }
 
-// A tool call that finished
+// ToolDone is emitted after a tool call finishes.
 type ToolDone struct {
 	Outcome
 	Trace []any `json:"middleware_trace"`
@@ -111,24 +110,24 @@ type ToolDone struct {
 
 func (ToolDone) Point() string { return PostToolCall }
 
-// The result of a finished tool call, which a hook may replace before the model reads it
+// ToolResult allows hooks to replace a tool's output before the model sees it.
 type ToolResult struct {
 	Outcome
 }
 
 func (ToolResult) Point() string { return TransformToolResult }
 
-// Output of a terminal command, which a hook may replace before it is cut to fit and the model reads it
+// TerminalOutput allows hooks to replace command output before truncation and model delivery.
 type TerminalOutput struct {
 	Command string `json:"command"`
 	Output  string `json:"output"`
-	// Exit code, nil while a background process still runs
+	// Exit code, or nil while a background process is still running.
 	ReturnCode *int   `json:"returncode"`
 	Task       string `json:"task_id"`
-	// Backend the command ran on, empty for a background process
+	// Execution environment type, or empty for background processes.
 	Backend string `json:"env_type"`
 	ID      string `json:"tool_call_id"`
-	// Data use limits the content asks of whoever receives it, such as zero_retention. Empty for content that asks none
+	// Data use restrictions requested for this payload, such as zero_retention.
 	DataUse []string `json:"data_use,omitempty"`
 }
 
@@ -136,29 +135,29 @@ func (TerminalOutput) Point() string { return TransformTerminalOutput }
 
 func (t TerminalOutput) call() string { return t.ID }
 
-// A user message about to start a turn, which a hook may refuse or give context to
+// Prompt is emitted before a user message starts a turn, allowing hooks to block it or inject context.
 type Prompt struct {
 	Session string `json:"session_id"`
 	Task    string `json:"task_id"`
 	Turn    string `json:"turn_id"`
-	// What the user sent
+	// Raw user message text.
 	Message string `json:"user_message"`
-	// The session's messages, the message last
+	// Conversation messages ending with the current user message.
 	History []map[string]any `json:"conversation_history"`
 	First   bool             `json:"is_first_turn"`
 	Model   string           `json:"model"`
-	// Surface the session is shown on
+	// Surface hosting the session.
 	Platform string `json:"platform"`
-	// Session of the agent that delegated, nil for a session of its own
+	// Parent session ID for delegated subagents, or nil for top-level sessions.
 	Parent *string `json:"parent_session_id"`
-	// Who sent it on a messaging platform, nil elsewhere
+	// Platform sender ID on messaging platforms, or nil elsewhere.
 	Sender *string `json:"sender_id"`
-	// What the sender is called there, and whether the sender is another bot
+	// Sender display name and whether the sender is another bot.
 	SenderName string `json:"sender_name,omitempty"`
 	SenderBot  bool   `json:"sender_is_bot,omitempty"`
-	// Data use limits the content asks of whoever receives it, such as zero_retention. Empty for content that asks none
+	// Data use restrictions requested for this payload, such as zero_retention.
 	DataUse []string `json:"data_use,omitempty"`
-	// Work the hooks hold until every hook passed the message, nil outside PreLLMCall
+	// Deferred callbacks queued via Cleared until all pre_llm_call hooks pass; nil outside PreLLMCall.
 	cleared *clearance
 }
 
@@ -166,10 +165,8 @@ func (Prompt) Point() string { return PreLLMCall }
 
 func (p Prompt) call() string { return p.Turn }
 
-// Cleared holds the work until every pre_llm_call hook passed the message and drops it when one blocked it, so nothing the work sends out,
-// such as a turn begun and a recall asked of an outside memory service, carries a message a hook held back. The context and the notice
-// the work gives lead those the hooks gave at once, taken as the work gives them. Work held once the hooks ran, such as by a hook still
-// running past its time limit, is dropped, and so is the work of a prompt fired outside a turn's start
+// Cleared queues work to run only after all pre_llm_call hooks allow the message, dropping it if any hook blocks.
+// Callbacks added after hook dispatch finishes (such as by a timed-out hook) or outside PreLLMCall are ignored.
 func (p Prompt) Cleared(work func(ctx context.Context) *Result) {
 	c := p.cleared
 	if c == nil {
@@ -182,14 +179,14 @@ func (p Prompt) Cleared(work func(ctx context.Context) *Result) {
 	}
 }
 
-// The work the pre_llm_call hooks of one turn's start held until the message was cleared, in the order they held it
+// clearance stores deferred pre_llm_call callbacks in registration order.
 type clearance struct {
 	mu     sync.Mutex
 	closed bool
 	work   []func(ctx context.Context) *Result
 }
 
-// close ends the holding once the hooks ran and returns the work held
+// close seals the queue after hook dispatch and returns queued callbacks.
 func (c *clearance) close() []func(ctx context.Context) *Result {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -197,14 +194,14 @@ func (c *clearance) close() []func(ctx context.Context) *Result {
 	return c.work
 }
 
-// The reply a turn ends with, which a hook may rewrite
+// Reply is emitted before delivering a turn's response, allowing hooks to replace it.
 type Reply struct {
 	Text     string `json:"response_text"`
 	Session  string `json:"session_id"`
 	Model    string `json:"model"`
 	Platform string `json:"platform"`
 	Turn     string `json:"turn_id"`
-	// Data use limits the content asks of whoever receives it, such as zero_retention. Empty for content that asks none
+	// Data use restrictions requested for this payload, such as zero_retention.
 	DataUse []string `json:"data_use,omitempty"`
 }
 
@@ -212,7 +209,7 @@ func (Reply) Point() string { return TransformLLMOutput }
 
 func (r Reply) call() string { return r.Turn }
 
-// A turn that answered
+// Answered is emitted after a turn completes with the user message and assistant response.
 type Answered struct {
 	Session  string           `json:"session_id"`
 	Task     string           `json:"task_id"`
@@ -221,14 +218,14 @@ type Answered struct {
 	Response string           `json:"assistant_response"`
 	History  []map[string]any `json:"conversation_history"`
 	Model    string           `json:"model"`
-	// Provider the model that answered last is of
+	// Provider backing the model that produced the final response.
 	Provider string `json:"provider"`
 	Platform string `json:"platform"`
-	// Lease a consented user plugin redeems to ask a side question of the turn, nil while no such plugin is loaded
+	// Side-question lease token available to consented plugins, or nil when unavailable.
 	Token *string `json:"side_question_token"`
-	// Cadence of the reviews of memory and skills the turn ended on, nil while nothing keeps it
+	// Self-learning review cadence counters at turn end, or nil when untracked.
 	Review *ReviewSignals `json:"review_signals"`
-	// Data use limits the content asks of whoever receives it, such as zero_retention. Empty for content that asks none
+	// Data use restrictions requested for this payload, such as zero_retention.
 	DataUse []string `json:"data_use,omitempty"`
 }
 
@@ -236,7 +233,7 @@ func (Answered) Point() string { return PostLLMCall }
 
 func (a Answered) call() string { return a.Turn }
 
-// Each callback gets the review signals as a copy of its own, so none changes what the next one reads
+// apart clones mutable pointer fields so each callback receives an isolated copy.
 func (a Answered) apart() Event {
 	if a.Review != nil {
 		review := *a.Review
@@ -245,14 +242,12 @@ func (a Answered) apart() Event {
 	return a
 }
 
-// Event whose callbacks each get a copy of their own of what it points to
+// parted is implemented by events that clone pointer fields per callback.
 type parted interface {
 	apart() Event
 }
 
-// The cadence of the self-learning reviews a turn ended on: tool-calling model steps since the last skill review and user turns since the
-// last memory review, whether each review is due by the very decision the agent makes on it, whether a due review would run in the
-// background for the session, and the two intervals the settings give
+// ReviewSignals tracks tool-iteration and user-turn counters for skill and memory reviews.
 type ReviewSignals struct {
 	SkillIterations int  `json:"tool_iterations_since_skill_review"`
 	MemoryTurns     int  `json:"user_turns_since_memory_review"`
@@ -263,8 +258,7 @@ type ReviewSignals struct {
 	MemoryEvery     int  `json:"memory_nudge_interval"`
 }
 
-// Something a chat app tells of beside the messages people write, such as a reaction set on a message, from someone the profile lets
-// in there: the app, what kind of thing happened, and what the app told of it
+// PlatformEvent is emitted for non-message gateway events (such as reactions) from admitted senders.
 type PlatformEvent struct {
 	Platform string         `json:"platform"`
 	Kind     string         `json:"event_type"`
@@ -273,8 +267,7 @@ type PlatformEvent struct {
 
 func (PlatformEvent) Point() string { return GatewayPlatformEvent }
 
-// The chat apps of a profile starting, as the service that keeps their connections starts: the apps the profile turned on and set up,
-// by name, each connecting
+// GatewayStarted is emitted when the gateway begins connecting configured platforms for a profile.
 type GatewayStarted struct {
 	Platforms []string `json:"platforms"`
 	Profile   string   `json:"profile_name"`
@@ -282,76 +275,76 @@ type GatewayStarted struct {
 
 func (GatewayStarted) Point() string { return GatewayStartup }
 
-// Where a reply streams, which every stream event names
+// Stream identifies an active streamed response.
 type Stream struct {
 	Turn string `json:"turn_id"`
-	// Model calls of the turn so far
+	// Number of model calls in this turn so far.
 	Iteration int    `json:"iteration"`
 	Session   string `json:"session_id"`
 	Model     string `json:"model"`
 	Provider  string `json:"provider"`
 	Surface   string `json:"surface"`
-	// Data use limits the content asks of whoever receives it, such as zero_retention. Empty for content that asks none
+	// Data use restrictions requested for this payload, such as zero_retention.
 	DataUse []string `json:"data_use,omitempty"`
 }
 
-// A reply that began to stream
+// Started is emitted when a response begins streaming.
 type Started struct {
 	Stream
 }
 
 func (Started) Point() string { return StreamStart }
 
-// A piece of a streaming reply: its text, or its reasoning when hooks.stream_reasoning lets hooks see it
+// Delta is emitted for each streamed text or reasoning chunk (when hooks.stream_reasoning is enabled).
 type Delta struct {
 	Stream
 	Text string `json:"delta"`
-	// text or reasoning
+	// Chunk kind: "text" or "reasoning".
 	Kind string `json:"kind"`
 }
 
 func (Delta) Point() string { return StreamDelta }
 
-// A reply that ended streaming
+// Ended is emitted when a streamed response finishes.
 type Ended struct {
 	Stream
 	Text     string `json:"final_text"`
 	Finished bool   `json:"finished"`
-	// Why it ended early, nil when it did not
+	// Error reason if streaming ended early, or nil on normal completion.
 	Error *string `json:"error"`
 }
 
 func (Ended) Point() string { return StreamEnd }
 
-// Text the agent said while it went on working, such as before its tool calls
+// Interim is emitted for intermediate assistant text sent between tool calls.
 type Interim struct {
 	Stream
 	Text string `json:"text"`
-	// The user saw it stream already
+	// Whether this text was already delivered via streaming.
 	Streamed bool `json:"already_streamed"`
 }
 
 func (Interim) Point() string { return InterimMessage }
 
-// A turn that changed code about to end, which a hook may send back to check its work
+// Verify is emitted before a coding turn completes, allowing hooks to request additional checks.
 type Verify struct {
 	Session  string `json:"session_id"`
 	Platform string `json:"platform"`
 	Model    string `json:"model"`
-	// The session works on code
+	// Whether the session is actively working on code.
 	Coding bool `json:"coding"`
-	// Times hooks sent this turn back so far
+	// Number of verification follow-ups requested by hooks so far.
 	Attempt int    `json:"attempt"`
 	Final   string `json:"final_response"`
-	// Files the turn's writes landed in
+	// File paths modified during the turn.
 	Changed []string `json:"changed_paths"`
-	// Data use limits the content asks of whoever receives it, such as zero_retention. Empty for content that asks none
+	// Data use restrictions requested for this payload, such as zero_retention.
 	DataUse []string `json:"data_use,omitempty"`
 }
 
 func (Verify) Point() string { return PreVerify }
 
-// The model request a point fires for
+// Request identifies a model API request.
 type Request struct {
 	Task     string `json:"task_id"`
 	Turn     string `json:"turn_id"`
@@ -360,20 +353,20 @@ type Request struct {
 	Platform string `json:"platform"`
 	Model    string `json:"model"`
 	Provider string `json:"provider"`
-	// Address of the provider as the settings it was read from write it, every ${NAME} kept
+	// Provider base URL as configured, preserving ${NAME} placeholders.
 	BaseURL string `json:"base_url"`
 	Mode    string `json:"api_mode"`
-	// Model calls of the turn, this one counted
+	// Cumulative model call count in this turn, including this call.
 	Count int `json:"api_call_count"`
-	// When it was sent, in seconds since the epoch
+	// Request start timestamp in Unix seconds.
 	Started float64 `json:"started_at"`
-	// Data use limits the content asks of whoever receives it, such as zero_retention. Empty for content that asks none
+	// Data use restrictions requested for this payload, such as zero_retention.
 	DataUse []string `json:"data_use,omitempty"`
 }
 
 func (r Request) call() string { return r.Turn }
 
-// A model request about to be sent
+// APIRequest is emitted before sending a model API request.
 type APIRequest struct {
 	Request
 	Message  string           `json:"user_message"`
@@ -381,38 +374,36 @@ type APIRequest struct {
 	Retries  int              `json:"retry_count"`
 	Messages []map[string]any `json:"request_messages"`
 	System   string           `json:"system_prompt"`
-	// Messages, tools, rough tokens and characters of the request
+	// Request message, tool, approximate input token, and character counts.
 	MessageCount int `json:"message_count"`
 	ToolCount    int `json:"tool_count"`
 	Tokens       int `json:"approx_input_tokens"`
 	Chars        int `json:"request_char_count"`
-	// Most tokens the reply may take, nil for the provider's limit
+	// Configured output token limit, or nil to use the provider default.
 	MaxTokens *int  `json:"max_tokens"`
 	Trace     []any `json:"middleware_trace"`
-	// Body is the sent request, with secrets masked and cut only past the hooks.payload_max_chars limit the user set.
+	// Body is the sanitized request payload, bounded by hooks.payload_max_chars.
 	Body any `json:"request"`
-	// What the request asks the model with as it sets them, such as temperature, max_tokens, reasoning_effort and response_format, and the
-	// fields it puts at the top of the body
+	// Request parameters such as temperature, max_tokens, reasoning_effort, response_format, and extra body fields.
 	Parameters map[string]any `json:"model_parameters"`
-	// The messages as they are sent, the images and videos they carry among them, for the callbacks of this process alone
+	// In-process message slice including media parts; excluded from JSON serialization.
 	Sent []*sessionsv1.Message `json:"-"`
 }
 
 func (APIRequest) Point() string { return PreAPIRequest }
 
-// What a model call cost by the prices of its model
+// Cost records itemized USD pricing for a model API call.
 type Cost struct {
-	// USD of the whole call, nil when its price is not known
+	// Total call cost in USD, or nil when pricing is unknown.
 	Total *float64 `json:"total_usd"`
-	// USD of each part the price prices: input, output, cache_read, cache_write and request
+	// Per-component USD costs: input, output, cache_read, cache_write, and request.
 	Parts map[string]float64 `json:"parts,omitempty"`
-	// estimated, included or unknown, and where the price came from
+	// Pricing status ("estimated", "included", or "unknown") and price source.
 	Status string `json:"status"`
 	Source string `json:"source"`
 }
 
-// Cost of a call as the hooks read it: the whole and each part in USD, nil for an amount not known, with its standing and where its
-// price came from
+// Priced converts rational USD cost values into a Cost struct.
 func Priced(total *big.Rat, parts map[string]*big.Rat, status, source string) *Cost {
 	out := &Cost{Status: status, Source: source}
 	if total != nil {
@@ -431,7 +422,7 @@ func Priced(total *big.Rat, parts map[string]*big.Rat, status, source string) *C
 	return out
 }
 
-// Tokens a model call took
+// Usage records token counts reported for a model call.
 type Usage struct {
 	Input      int64 `json:"input_tokens"`
 	Output     int64 `json:"output_tokens"`
@@ -443,46 +434,46 @@ type Usage struct {
 	Total      int64 `json:"total_tokens"`
 }
 
-// A model request that was answered
+// APIResponse is emitted after a model API request succeeds.
 type APIResponse struct {
 	Request
-	// Seconds it took, and when it ended and its first piece came, in seconds since the epoch
+	// Request duration in seconds, plus end and first-chunk timestamps in Unix seconds.
 	Duration  float64  `json:"api_duration"`
 	Finished  float64  `json:"ended_at"`
 	FirstAt   *float64 `json:"first_chunk_at"`
 	Finish    *string  `json:"finish_reason"`
 	Messages  int      `json:"message_count"`
 	Answering string   `json:"response_model"`
-	// Body is the received reply, with secrets masked and cut only past the hooks.payload_max_chars limit the user set.
+	// Body is the sanitized response payload, bounded by hooks.payload_max_chars.
 	Body  any    `json:"response"`
 	Usage *Usage `json:"usage"`
-	// Tokens the model takes in at once, nil when not known
+	// Model context window size in tokens, or nil when unknown.
 	Window    *int           `json:"context_length"`
 	Assistant map[string]any `json:"assistant_message"`
 	Chars     int            `json:"assistant_content_chars"`
 	ToolCalls int            `json:"assistant_tool_call_count"`
-	// What the reference models of a mixture of agents answered, nil for a request of one model
+	// Mixture-of-agents reference model outputs, or nil for single-model requests.
 	References any `json:"moa_references"`
-	// What the call cost by the prices of the model that answered it, nil when the provider said nothing of the tokens it took
+	// Estimated call cost, or nil when token usage is unavailable.
 	Cost *Cost `json:"cost"`
 }
 
 func (APIResponse) Point() string { return PostAPIRequest }
 
-// What went wrong with a request
+// Failure describes a model API error.
 type Failure struct {
 	Type    string `json:"type"`
 	Message string `json:"message"`
 }
 
-// A model request that failed
+// APIError is emitted when a model API request fails.
 type APIError struct {
 	Request
 	Duration float64 `json:"api_duration"`
 	Finished float64 `json:"ended_at"`
 	Status   *int    `json:"status_code"`
 	Retries  int     `json:"retry_count"`
-	// Retries the request may take, whether this failure is one to retry, and why it failed as the agent reads it
+	// Retry budget, retryability flag, and classified failure reason.
 	MaxRetries int     `json:"max_retries"`
 	Retryable  bool    `json:"retryable"`
 	Reason     *string `json:"reason"`
@@ -492,32 +483,32 @@ type APIError struct {
 
 func (APIError) Point() string { return APIRequestError }
 
-// A request of a helper model's task, one per attempt of a route
+// Auxiliary identifies an auxiliary model request.
 type Auxiliary struct {
 	Session  string `json:"session_id"`
 	Task     string `json:"task_id"`
 	Turn     string `json:"turn_id"`
 	Platform string `json:"platform"`
-	// Task of the helper model, such as title_generation
+	// Auxiliary task name, such as title_generation.
 	Job      string `json:"aux_task"`
 	ID       string `json:"api_request_id"`
 	Retries  int    `json:"retry_count"`
 	Count    int    `json:"api_call_count"`
 	Model    string `json:"model"`
 	Provider string `json:"provider"`
-	// Address of the provider as the settings it was read from write it, every ${NAME} kept
+	// Provider base URL as configured, preserving ${NAME} placeholders.
 	BaseURL  string  `json:"base_url"`
 	Mode     string  `json:"api_mode"`
 	Streamed bool    `json:"streaming"`
 	Started  float64 `json:"started_at"`
 	Messages int     `json:"message_count"`
-	// Data use limits the content asks of whoever receives it, such as zero_retention. Empty for content that asks none
+	// Data use restrictions requested for this payload, such as zero_retention.
 	DataUse []string `json:"data_use,omitempty"`
 }
 
 func (a Auxiliary) call() string { return a.Turn }
 
-// A helper model's request about to be sent
+// AuxRequest is emitted before sending an auxiliary model request.
 type AuxRequest struct {
 	Auxiliary
 	Sent      []map[string]any `json:"request_messages"`
@@ -531,12 +522,12 @@ type AuxRequest struct {
 
 func (AuxRequest) Point() string { return PreAuxiliaryCall }
 
-// A helper model's request that was answered or failed
+// AuxResponse is emitted after an auxiliary model request succeeds or fails.
 type AuxResponse struct {
 	Auxiliary
 	Finished float64 `json:"ended_at"`
 	Duration float64 `json:"api_duration"`
-	// What failed, kind and message, and its kind. nil for an answer
+	// Error message and category, or nil on success.
 	Error     *string `json:"error"`
 	ErrorType *string `json:"error_type"`
 	Finish    *string `json:"finish_reason"`
@@ -545,13 +536,13 @@ type AuxResponse struct {
 	Body      any     `json:"response"`
 	Chars     int     `json:"assistant_content_chars"`
 	ToolCalls int     `json:"assistant_tool_call_count"`
-	// What the call cost by the prices of the model that answered it, nil for a failure or a reply that told no tokens
+	// Estimated call cost, or nil on failure or missing token usage.
 	Cost *Cost `json:"cost"`
 }
 
 func (AuxResponse) Point() string { return PostAuxiliaryCall }
 
-// A failed model request, which a plugin may classify in place of the agent
+// Classify is emitted on API failure so plugins can override error classification.
 type Classify struct {
 	Provider string         `json:"provider"`
 	Model    string         `json:"model"`
@@ -564,24 +555,24 @@ type Classify struct {
 	Tokens   int            `json:"approx_tokens"`
 	Window   int            `json:"context_length"`
 	Count    int            `json:"num_messages"`
-	// Data use limits the content asks of whoever receives it, such as zero_retention. Empty for content that asks none
+	// Data use restrictions requested for this payload, such as zero_retention.
 	DataUse []string `json:"data_use,omitempty"`
 }
 
 func (Classify) Point() string { return TransformAPIErrorClassification }
 
-// How a plugin classified a failed request
+// Classification contains a plugin's error classification override.
 type Classification struct {
-	// Why it failed, one of the reasons the agent knows
+	// Canonical failure reason.
 	Reason string
-	// What the agent does about it, each nil to leave it to the agent
+	// Recovery action overrides, or nil to use default agent behavior.
 	Retryable, Compress, Rotate, Fallback *bool
 	// Message is the text shown to the user.
 	Message string
 	Context map[string]any
 }
 
-// A session that starts, its prompt built for the first time
+// SessionStarted is emitted when a session initializes its first system prompt.
 type SessionStarted struct {
 	Session  string `json:"session_id"`
 	Model    string `json:"model"`
@@ -590,7 +581,7 @@ type SessionStarted struct {
 
 func (SessionStarted) Point() string { return SessionStart }
 
-// A turn of a session that ended, however it ended
+// TurnEnded is emitted when a session turn finishes, fails, or is interrupted.
 type TurnEnded struct {
 	Session     string `json:"session_id"`
 	Task        string `json:"task_id"`
@@ -598,7 +589,7 @@ type TurnEnded struct {
 	Completed   bool   `json:"completed"`
 	Failed      bool   `json:"failed"`
 	Interrupted bool   `json:"interrupted"`
-	// How it ended, such as text_response(stop)
+	// Turn exit reason, such as text_response(stop).
 	Reason   string `json:"turn_exit_reason"`
 	Model    string `json:"model"`
 	Platform string `json:"platform"`
@@ -608,20 +599,20 @@ func (TurnEnded) Point() string { return SessionEnd }
 
 func (t TurnEnded) call() string { return t.Turn }
 
-// A session closed for good, whose hooks may have something to tell the user
+// Finalized is emitted when a session is permanently closed; hooks may return user messages.
 type Finalized struct {
 	Session  string `json:"session_id"`
 	Platform string `json:"platform"`
-	// Why it closed: shutdown, new_session, or as the session store ends it
+	// Closure reason: "shutdown", "new_session", or store eviction.
 	Reason string `json:"reason"`
-	// For a session a window left for a new one, the two of them
+	// Previous and replacement session IDs when resetting a session.
 	Old *string `json:"old_session_id,omitempty"`
 	New *string `json:"new_session_id,omitempty"`
 }
 
 func (Finalized) Point() string { return SessionFinalize }
 
-// A window that left its session for a new one
+// Reset is emitted when a client switches from an old session to a new one.
 type Reset struct {
 	Session  *string `json:"session_id"`
 	Reason   string  `json:"reason"`
@@ -632,12 +623,12 @@ type Reset struct {
 
 func (Reset) Point() string { return SessionReset }
 
-// A session that moved to work in another folder: by a user's /cd, into a project or a worktree, or at an extension's request
+// SessionMoved is emitted when a session changes its working directory (via /cd, project switch, worktree, or extension).
 type SessionMoved struct {
 	Session string `json:"session_id"`
 	From    string `json:"from"`
 	To      string `json:"cwd"`
-	// Git branch and repository root of the folder it works in now, and the project the folder lies in, by its id and name. Empty for none
+	// Current git branch, repository root, and project ID/title, or empty if unavailable.
 	Branch  string `json:"git_branch,omitempty"`
 	Root    string `json:"git_root,omitempty"`
 	Project string `json:"project_id,omitempty"`
@@ -646,24 +637,24 @@ type SessionMoved struct {
 
 func (SessionMoved) Point() string { return SessionMove }
 
-// Sessions taken out of the store
+// Deleted is emitted when one or more sessions are removed from storage.
 type Deleted struct {
 	Session string `json:"session_id"`
-	// delete, prune, archive or empty_sweep
+	// Deletion reason: "delete", "prune", "archive", or "empty_sweep".
 	Reason  string  `json:"reason"`
 	Profile *string `json:"profile"`
-	// Every session it took out, when more than one
+	// All deleted session IDs when multiple sessions were removed.
 	IDs []string `json:"deleted_ids,omitempty"`
 }
 
 func (Deleted) Point() string { return SessionDelete }
 
-// A change of a skill's state its usage records
+// Skill is emitted on skill usage and lifecycle state transitions.
 type Skill struct {
-	// loaded, viewed, patched, created, installed, archived and the like
+	// Lifecycle action such as loaded, viewed, patched, created, installed, or archived.
 	Action string `json:"action"`
 	Name   string `json:"skill_name"`
-	// Where it comes from: bundled, installed, agent_created, external, local or unknown
+	// Skill origin: "bundled", "installed", "agent_created", "external", "local", or "unknown".
 	Provenance string `json:"provenance"`
 	Task       string `json:"task_id"`
 	Session    string `json:"session_id"`
@@ -674,7 +665,7 @@ type Skill struct {
 
 func (Skill) Point() string { return SkillLifecycle }
 
-// A subagent the agent delegated a task to, about to start
+// SubagentStarted is emitted before a delegated subagent begins running.
 type SubagentStarted struct {
 	Parent       *string `json:"parent_session_id"`
 	ParentTurn   string  `json:"parent_turn_id"`
@@ -683,113 +674,113 @@ type SubagentStarted struct {
 	ChildAgent   string  `json:"child_subagent_id"`
 	Role         string  `json:"child_role"`
 	Goal         string  `json:"child_goal"`
-	// Data use limits the content asks of whoever receives it, such as zero_retention. Empty for content that asks none
+	// Data use restrictions requested for this payload, such as zero_retention.
 	DataUse []string `json:"data_use,omitempty"`
 }
 
 func (SubagentStarted) Point() string { return SubagentStart }
 
-// A tool call of a subagent, as its stop tells it
+// Step summarizes a single tool call executed by a subagent.
 type Step struct {
 	Tool string `json:"tool_name"`
-	// Names of its arguments and the paths and addresses it acted on
+	// Tool input argument names, paths, and target addresses.
 	Input  map[string]any `json:"tool_input"`
 	In     int            `json:"input_bytes"`
 	Out    *int           `json:"output_bytes"`
 	Status string         `json:"status"`
 }
 
-// A subagent at work: one of its tool calls starting
+// SubagentProgressed is emitted as a subagent starts each tool call.
 type SubagentProgressed struct {
 	Parent       *string `json:"parent_session_id"`
 	ChildSession *string `json:"child_session_id"`
 	ChildAgent   string  `json:"child_subagent_id"`
-	// Title of the tool, and what the call works on as the window names it beside the title
+	// Display tool title and target subject shown in the UI.
 	Tool    string `json:"tool_name"`
 	Subject string `json:"subject"`
-	// Tool calls it started so far
+	// Number of tool calls started so far.
 	Calls int `json:"tool_calls"`
-	// Data use limits the content asks of whoever receives it, such as zero_retention. Empty for content that asks none
+	// Data use restrictions requested for this payload, such as zero_retention.
 	DataUse []string `json:"data_use,omitempty"`
 }
 
 func (SubagentProgressed) Point() string { return SubagentProgress }
 
-// A subagent that finished its task: completed, or failed, timed out or stopped (interrupted), as its status says
+// SubagentStopped is emitted when a subagent completes, fails, times out, or is interrupted.
 type SubagentStopped struct {
 	Parent       *string `json:"parent_session_id"`
 	ParentTurn   string  `json:"parent_turn_id"`
 	ChildSession *string `json:"child_session_id"`
 	ChildAgent   string  `json:"child_subagent_id"`
 	Role         *string `json:"child_role"`
-	// Task the subagent was handed, as its start told it
+	// Goal prompt assigned to the subagent.
 	Goal     string  `json:"child_goal"`
 	Summary  *string `json:"child_summary"`
 	Status   string  `json:"child_status"`
 	Steps    []Step  `json:"tool_call_history"`
 	Duration int64   `json:"duration_ms"`
-	// Data use limits the content asks of whoever receives it, such as zero_retention. Empty for content that asks none
+	// Data use restrictions requested for this payload, such as zero_retention.
 	DataUse []string `json:"data_use,omitempty"`
 }
 
 func (SubagentStopped) Point() string { return SubagentStop }
 
-// An approval about to be asked
+// Approval is emitted before requesting command approval from a user or reviewer.
 type Approval struct {
 	Command     string   `json:"command"`
 	Description string   `json:"description"`
 	Key         string   `json:"pattern_key"`
 	Keys        []string `json:"pattern_keys"`
 	SessionKey  string   `json:"session_key"`
-	// Where it is asked: the session, smart for the helper model's review, transport:<name> for an approval transport
+	// Approval surface: session name, "smart" for auxiliary review, or "transport:<name>".
 	Surface string `json:"surface"`
-	// Request a transport is handed and its digest, for an approval through one
+	// Transport request ID and digest for external approval transports.
 	RequestID string `json:"request_id,omitempty"`
 	Digest    string `json:"request_digest,omitempty"`
-	// It waits on an identical prompt already asked
+	// Whether this request coalesced onto an existing identical prompt.
 	Coalesced bool   `json:"coalesced,omitempty"`
 	Session   string `json:"session_id"`
 	Turn      string `json:"turn_id"`
 	Call      string `json:"tool_call_id"`
-	// Data use limits the content asks of whoever receives it, such as zero_retention. Empty for content that asks none
+	// Data use restrictions requested for this payload, such as zero_retention.
 	DataUse []string `json:"data_use,omitempty"`
 }
 
 func (Approval) Point() string { return PreApprovalRequest }
 
-// An approval that was answered, refused or not answered in time
+// Approved is emitted when an approval request is resolved, denied, or timed out.
 type Approved struct {
 	Approval
-	// once, session, always, deny, timeout, cancelled, smart_approve, smart_deny or transport_<failure>
+	// Resolution choice: once, session, always, deny, timeout, cancelled, smart_approve, smart_deny, or transport_<failure>.
 	Choice    string `json:"choice"`
 	Cancelled string `json:"cancelled,omitempty"`
-	// Who decided it when the user did not, aux_llm for the smart reviewer and transport:<name> for a transport in place of the session
+	// Automated decider when not resolved by a user ("aux_llm" or "transport:<name>").
 	DecidedBy string `json:"decided_by,omitempty"`
-	// Who answered through a transport, the transport and the user it says answered. Empty for the user in the session or the app
+	// Transport responder identifier, or empty for in-session user responses.
 	By string `json:"answered_by,omitempty"`
 }
 
 func (Approved) Point() string { return PostApprovalResponse }
 
-// The user asked for something, an approval, an answer or a password
+// HumanInput is emitted when the agent prompts the user for approval, clarification, or credentials.
 type HumanInput struct {
-	// approval, clarify, sudo, or extension for questions an extension asks
+	// Prompt kind: "approval", "clarify", "sudo", or "extension".
 	Kind       string `json:"kind"`
 	ID         string `json:"request_id"`
 	Session    string `json:"session_id"`
 	SessionKey string `json:"session_key"`
 	Platform   string `json:"platform"`
-	// What the user is asked, secrets masked
+	// Redacted prompt text shown to the user.
 	Prompt string `json:"prompt"`
 	Turn   string `json:"turn_id"`
 	Call   string `json:"tool_call_id"`
-	// Data use limits the content asks of whoever receives it, such as zero_retention. Empty for content that asks none
+	// Data use restrictions requested for this payload, such as zero_retention.
 	DataUse []string `json:"data_use,omitempty"`
 }
 
 func (HumanInput) Point() string { return HumanInputRequest }
 
-// What became of asking the user
+// HumanAnswered is emitted after a human input prompt resolves.
 type HumanAnswered struct {
 	HumanInput
 	Outcome string `json:"outcome"`
@@ -797,7 +788,7 @@ type HumanAnswered struct {
 
 func (HumanAnswered) Point() string { return HumanInputResolved }
 
-// Something a member of a room does while it answers
+// RoomActivity is emitted for room member execution events during a turn.
 type RoomActivity struct {
 	Room       string `json:"room_id"`
 	Thread     string `json:"thread_id"`
@@ -805,36 +796,34 @@ type RoomActivity struct {
 	Turn       string `json:"turn_id"`
 	Task       string `json:"task_id"`
 	Generation int64  `json:"execution_generation"`
-	// tool.started, tool.progress, tool.completed, message.delta, message.interim, reasoning.delta, request.opened, turn.notice or
-	// turn.error
+	// Event kind: tool.started, tool.progress, tool.completed, message.delta, message.interim, reasoning.delta, request.opened, turn.notice, or turn.error.
 	Kind string `json:"kind"`
-	// Count of the events of this try so far, from 1
+	// 1-based sequence number within this execution attempt.
 	Seq int64 `json:"seq"`
-	// What was said, asked or told: the text of a delta or of what the member said between its steps, what a tool was called with or
-	// gave back, what an approval would run or a question asks, the notice, or why the reply failed
+	// Event text payload (stream delta, interim text, tool args/result, prompt, notice, or error).
 	Text string `json:"text,omitempty"`
-	// Tool the event is of, by its name, for the events of tools
+	// Tool name for tool-related events.
 	Tool string `json:"tool,omitempty"`
-	// Data use limits the content asks of whoever receives it, such as zero_retention. Empty for content that asks none
+	// Data use restrictions requested for this payload, such as zero_retention.
 	DataUse []string `json:"data_use,omitempty"`
 }
 
 func (RoomActivity) Point() string { return RoomMemberActivity }
 
-// Where a slash command was typed, as pre_command names it
+// Command surfaces reported in pre_command events.
 const (
-	// The app and the command line
+	// Interactive app and CLI.
 	SurfaceApp = "cli"
-	// A chat of a chat app
+	// Messaging gateway.
 	SurfaceChats = "gateway"
 )
 
-// A slash command about to run
+// Command is emitted before executing a slash command.
 type Command struct {
-	// Where it was typed: cli for the app and the command line, gateway for a chat of a chat app
+	// Command origin: "cli" or "gateway".
 	Surface string `json:"surface"`
 	Name    string `json:"command"`
-	// Name it was typed as
+	// Invoked command alias.
 	Alias      string  `json:"alias_used"`
 	Args       string  `json:"args_raw"`
 	SessionKey *string `json:"session_key"`
@@ -850,19 +839,19 @@ func (c Command) call() string {
 	return *c.SessionKey
 }
 
-// A compaction of a session's context that was stored
+// Compacted is emitted after session context compaction is persisted.
 type Compacted struct {
 	Session string `json:"session_id"`
-	// Session it came from when the conversation went on in a new one, empty when it did not
+	// Source session ID when history rotated to a new session, or empty.
 	Old string `json:"old_session_id"`
-	// summarize, micro_summarize, prune_tool_results or provider_native
+	// Compaction kind: "summarize", "micro_summarize", "prune_tool_results", or "provider_native".
 	Kind   string `json:"kind"`
 	Reason string `json:"reason"`
 	Before *int   `json:"before_tokens"`
 	After  *int   `json:"after_tokens"`
-	// Messages it folded away
+	// Number of messages removed by compaction.
 	Removed *int `json:"messages_removed"`
-	// Summaries the session's context took so far, this one counted. nil for a compaction that is no summary
+	// Cumulative summary count for the session, or nil for non-summary compactions.
 	Count *int `json:"compression_count"`
 }
 
@@ -870,8 +859,7 @@ func (Compacted) Point() string { return PostCompaction }
 
 func (c Compacted) call() string { return c.Session }
 
-// An account of a provider benched as it reached a limit or its sign-in was refused: the provider, the account, when the limit lifts as
-// the provider said (seconds since the epoch, nil when it said nothing), why, and the other accounts of the provider ready to take its place
+// Benched is emitted when a provider account hits a limit or auth failure and is benched.
 type Benched struct {
 	Provider string    `json:"provider"`
 	Account  Account   `json:"account"`
@@ -880,7 +868,7 @@ type Benched struct {
 	Ready    []Account `json:"ready"`
 }
 
-// An account of a provider, by the name it is kept under and its title
+// Account identifies a provider credential entry.
 type Account struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
@@ -888,17 +876,17 @@ type Account struct {
 
 func (Benched) Point() string { return AccountExhausted }
 
-// An incident of a scheduled job that keeps failing as it opens, is told, closes as a run went well, or a user acknowledges it
+// JobIncident is emitted when a scheduled cron job incident opens, alerts, resolves, or closes.
 type JobIncident struct {
 	Profile string `json:"profile_name"`
 	Job     string `json:"job_id"`
 	Name    string `json:"job_name"`
 	ID      string `json:"incident_id"`
-	// detected, alerted, resolved or closed
+	// Incident state: "detected", "alerted", "resolved", or "closed".
 	State string `json:"state"`
-	// Kind of failure: rate_limit, timeout, auth, delivery, config, script, agent or unknown
+	// Failure category: rate_limit, timeout, auth, delivery, config, script, agent, or unknown.
 	Kind string `json:"failure_type"`
-	// Error of its last failure, its secrets masked
+	// Redacted error text from the latest failure.
 	Error    string  `json:"error"`
 	Failures int     `json:"failures"`
 	First    float64 `json:"first_seen_at"`
@@ -907,7 +895,7 @@ type JobIncident struct {
 
 func (JobIncident) Point() string { return CronIncident }
 
-// Audio about to be transcribed, whose model, language and prompt a hook may set
+// Transcription is emitted before audio transcription, allowing hooks to override model, language, or prompt.
 type Transcription struct {
 	File     string  `json:"file_path"`
 	Provider string  `json:"provider"`
@@ -919,14 +907,14 @@ type Transcription struct {
 
 func (Transcription) Point() string { return PreTranscription }
 
-// Board and task a firing of the shared task board is about, and the profile whose hooks run it
+// Board identifies a kanban board, task, and profile.
 type Board struct {
 	Board   string `json:"board"`
 	Task    string `json:"task_id"`
 	Profile string `json:"profile_name"`
 }
 
-// A task of the board taken by a worker
+// BoardTaskClaimed is emitted when a worker claims a kanban task.
 type BoardTaskClaimed struct {
 	Board
 	Assignee string `json:"assignee"`
@@ -935,31 +923,31 @@ type BoardTaskClaimed struct {
 
 func (BoardTaskClaimed) Point() string { return KanbanTaskClaimed }
 
-// A task of the board marked done
+// BoardTaskCompleted is emitted when a kanban task is marked completed.
 type BoardTaskCompleted struct {
 	Board
 	Assignee string `json:"assignee"`
 	Run      int64  `json:"run_id"`
 	Summary  string `json:"summary"`
-	// Data use limits of what the worker read, which its summary may carry
+	// Data use restrictions from worker inputs that may apply to the summary.
 	DataUse []string `json:"data_use,omitempty"`
 }
 
 func (BoardTaskCompleted) Point() string { return KanbanTaskCompleted }
 
-// A task of the board blocked
+// BoardTaskBlocked is emitted when a kanban task is marked blocked.
 type BoardTaskBlocked struct {
 	Board
 	Assignee string `json:"assignee"`
 	Run      int64  `json:"run_id"`
 	Reason   string `json:"reason"`
-	// Data use limits of what the worker read, which its reason may carry
+	// Data use restrictions from worker inputs that may apply to the reason.
 	DataUse []string `json:"data_use,omitempty"`
 }
 
 func (BoardTaskBlocked) Point() string { return KanbanTaskBlocked }
 
-// A task of the board changed: given to another profile, held to another model, or edited
+// BoardTaskUpdated is emitted when a kanban task's profile, model, or fields are updated.
 type BoardTaskUpdated struct {
 	Board
 	Assignee string   `json:"assignee"`
@@ -969,7 +957,7 @@ type BoardTaskUpdated struct {
 
 func (BoardTaskUpdated) Point() string { return KanbanTaskUpdated }
 
-// A worker of the board started on a task, in its session and workspace
+// BoardWorkerSpawned is emitted when a kanban worker starts on a task.
 type BoardWorkerSpawned struct {
 	Board
 	Assignee  string `json:"assignee"`
@@ -980,7 +968,7 @@ type BoardWorkerSpawned struct {
 
 func (BoardWorkerSpawned) Point() string { return KanbanWorkerSpawned }
 
-// A task of the board whose worker went away or stopped making progress, put back to be started again
+// BoardWorkerStale is emitted when a kanban worker's lease goes stale and the task is requeued.
 type BoardWorkerStale struct {
 	Board
 	Assignee string `json:"assignee"`
@@ -992,7 +980,7 @@ type BoardWorkerStale struct {
 
 func (BoardWorkerStale) Point() string { return KanbanWorkerStaleClaim }
 
-// A worker of the board that ended without handing its task back, and what became of the task
+// BoardWorkerExited is emitted when a kanban worker exits without releasing its task.
 type BoardWorkerExited struct {
 	Board
 	Assignee string `json:"assignee"`
@@ -1005,7 +993,7 @@ type BoardWorkerExited struct {
 
 func (BoardWorkerExited) Point() string { return KanbanWorkerExited }
 
-// A pass of the board's dispatcher, and what it did
+// BoardDispatched is emitted after a kanban dispatcher pass completes.
 type BoardDispatched struct {
 	Board   string         `json:"board"`
 	Profile string         `json:"profile_name"`
@@ -1016,7 +1004,7 @@ type BoardDispatched struct {
 
 func (BoardDispatched) Point() string { return KanbanDispatchTick }
 
-// Messages of a session as hooks read them: role, content, the tool calls an answer made and the call a result is of
+// Messages converts session messages into hook-compatible role/content maps.
 func Messages(list []*sessionsv1.Message) []map[string]any {
 	out := make([]map[string]any, 0, len(list))
 	for _, m := range list {
@@ -1043,7 +1031,7 @@ func Messages(list []*sessionsv1.Message) []map[string]any {
 	return out
 }
 
-// Text as a nullable value, nil for empty
+// Optional returns &text, or nil when text is empty.
 func Optional(text string) *string {
 	if text == "" {
 		return nil
@@ -1051,7 +1039,7 @@ func Optional(text string) *string {
 	return &text
 }
 
-// Tokens a model call took as hooks read them, nil when the provider said nothing of them
+// UsageOf converts provider usage to hook Usage, or nil when unavailable.
 func UsageOf(u *provider.Usage) *Usage {
 	if u == nil {
 		return nil
@@ -1060,7 +1048,7 @@ func UsageOf(u *provider.Usage) *Usage {
 		Prompt: u.Prompt(), Total: u.Prompt() + u.Output}
 }
 
-// Characters of the text of the messages, which a rough count of their tokens divides by four
+// Chars returns total rune length across message contents.
 func Chars(list []*sessionsv1.Message) int {
 	total := 0
 	for _, m := range list {
@@ -1069,7 +1057,7 @@ func Chars(list []*sessionsv1.Message) int {
 	return total
 }
 
-// Text of the first system message, empty when there is none
+// System returns the first system message text, or empty if none.
 func System(list []*sessionsv1.Message) string {
 	for _, m := range list {
 		if m.GetRole() == sessionsv1.Role_ROLE_SYSTEM {
@@ -1079,8 +1067,7 @@ func System(list []*sessionsv1.Message) string {
 	return ""
 }
 
-// Parameters returns the request's model parameters for hooks: the token limit, the temperature, the reasoning effort, the reply format,
-// the offered tools, and the fields at the top of its body, except those that contain a credential.
+// Parameters extracts non-sensitive model parameters and extra request fields for hook payloads.
 func Parameters(request *provider.Request) map[string]any {
 	out := map[string]any{}
 	if request.MaxTokens > 0 {
@@ -1106,8 +1093,7 @@ func Parameters(request *provider.Request) map[string]any {
 	return out
 }
 
-// RequestView returns the request for hooks: the sent body, with secrets masked and cut only past the hooks.payload_max_chars limit the
-// user set.
+// RequestView returns a sanitized, size-bounded request payload for hooks.
 func RequestView(cfg *config.Config, request *provider.Request) any {
 	body := map[string]any{"model": request.Model, "messages": Messages(request.Messages)}
 	if len(request.Tools) > 0 {
@@ -1131,8 +1117,7 @@ func RequestView(cfg *config.Config, request *provider.Request) any {
 	return Sanitize(cfg, map[string]any{"method": "POST", "body": body})
 }
 
-// ResponseView returns the reply for hooks: the model, the finish reason, the assistant's message and the tokens, with secrets masked and
-// cut only past the hooks.payload_max_chars limit the user set.
+// ResponseView returns a sanitized, size-bounded response payload for hooks.
 func ResponseView(cfg *config.Config, model string, response *provider.Response) any {
 	message := response.Message
 	calls := []any{}

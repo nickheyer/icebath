@@ -10,7 +10,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/config/v1/configv1connect"
 )
 
-// heldValues is a settings service that shows each value in its written form and answers a raw value request with the resolved value
+// heldValues is a test settings service returning written values by default and resolved values when Raw is true.
 type heldValues struct {
 	configv1connect.ConfigServiceClient
 	written, used map[string]string
@@ -29,8 +29,7 @@ func (h heldValues) Value(_ context.Context, request *configv1.ValueRequest) (*c
 	return &configv1.ValueResponse{Found: ok, Json: json}, nil
 }
 
-// TestSettingsAreReadForUse checks that modelAt looks up the model for the effort list from the resolved settings, and shows the model
-// name in its written form
+// TestSettingsAreReadForUse verifies that modelAt resolves the effort-list model from evaluated settings while preserving the written model name.
 func TestSettingsAreReadForUse(t *testing.T) {
 	d := &desk{settings: heldValues{
 		written: map[string]string{agentconfig.Provider: `"${PROVIDER}"`, agentconfig.Model: `"${MODEL}"`},
@@ -38,33 +37,32 @@ func TestSettingsAreReadForUse(t *testing.T) {
 	}}
 	name, model, shown := d.modelAt(t.Context(), "work", agentconfig.ReasoningEffort)
 	if name != "acme" || model != "a1" || shown != "${MODEL}" {
-		t.Fatalf("the model is %s %s, named %s", name, model, shown)
+		t.Fatalf("modelAt() = (%s, %s, %s), want (acme, a1, ${MODEL})", name, model, shown)
 	}
-	// follow reads the breadcrumb toggle. A toggle written as ${NAME} arrives as the text in its variable, and an empty or null value means on
+	// follow reads the breadcrumb toggle; an empty or null value enables breadcrumbs.
 	for value, want := range map[string]bool{`"false"`: false, "false": false, `"true"`: true, "true": true, "null": true, "": true} {
 		d.follow(nil, value)
 		if d.crumbs != want {
-			t.Errorf("with %q the terminal's sessions are followed: %v", value, d.crumbs)
+			t.Errorf("follow(%q) set crumbs = %v, want %v", value, d.crumbs, want)
 		}
 	}
 }
 
-// TestPersonalitiesAreToldAsWritten checks the personality page sentences: a personality setting written as ${NAME} shows in its written
-// form, and removing the personality leaves such a setting unchanged
+// TestPersonalitiesAreToldAsWritten verifies that ${NAME} personality references display verbatim and are preserved on personality removal.
 func TestPersonalitiesAreToldAsWritten(t *testing.T) {
 	if said := personaState("${PERSONA}", "calm"); !strings.Contains(said, "${PERSONA}") {
-		t.Errorf("the page says %q", said)
+		t.Errorf("personaState() = %q, want ${PERSONA} preserved", said)
 	}
 	if said := personaState("calm", "calm"); said != "New sessions use this personality." {
-		t.Errorf("the page says %q", said)
+		t.Errorf("personaState() = %q, want active message", said)
 	}
 	if said := personaState("", "calm"); said != "New sessions don't use this personality." {
-		t.Errorf("the page says %q", said)
+		t.Errorf("personaState() = %q, want inactive message", said)
 	}
 	if text, inUse := personaRemoval("${PERSONA}", "calm"); inUse || !strings.Contains(text, "${PERSONA}") {
-		t.Errorf("removing asks %q and puts the setting back: %v", text, inUse)
+		t.Errorf("personaRemoval() = (%q, %v), want inUse=false and ${PERSONA} preserved", text, inUse)
 	}
 	if _, inUse := personaRemoval("calm", "calm"); !inUse {
-		t.Error("removing the personality in use leaves new chats on it")
+		t.Error("personaRemoval() returned inUse=false for active personality")
 	}
 }

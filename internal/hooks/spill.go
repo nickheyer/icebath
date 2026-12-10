@@ -15,9 +15,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Spill keeps a hook's text for the turn within the model's context budget, the hook output limit the profile sets. Longer text is saved to
-// a file in the session's hook output folder, and the model gets a marker that says the text was truncated and gives the file's path, with
-// the text's start and end. Source identifies what produced the text.
+// Spill enforces the profile's hook output character limit by saving oversized text to a session file
+// and returning a truncation marker with head and tail previews.
 func Spill(cfg *config.Config, text, session, source string) string {
 	if !cfg.GetBool(hooksconfig.SpillEnabled) {
 		return text
@@ -48,7 +47,7 @@ func Spill(cfg *config.Config, text, session, source string) string {
 	return strings.Join(parts, "\n")
 }
 
-// Writes the text to a new file of the session's folder of hook output, the folder private and never a link
+// spill writes text to a new file inside a private, non-symlink session subdirectory.
 func spill(cfg *config.Config, text, session string) (string, error) {
 	base := cfg.GetPath(hooksconfig.SpillDirectory)
 	segment := strings.NewReplacer("/", "_", `\`, "_", "..", "_").Replace(session)

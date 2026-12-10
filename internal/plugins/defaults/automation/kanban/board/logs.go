@@ -14,13 +14,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/logx"
 )
 
-// File the log of the task is written to
+// LogPath returns the log file path for task.
 func (s *Store) LogPath(task string) string {
-	// The last part of the id alone, so no id reaches outside the folder of the logs
+	// Use filepath.Base so task IDs cannot escape the logs directory.
 	return filepath.Join(s.logs(), filepath.Base(task)+".log")
 }
 
-// Log of the task whole, or its last bytes from the next line on. Empty for none
+// Log returns the full task log or the last tail bytes aligned to a line boundary, or empty if missing.
 func (s *Store) Log(task string, tail int) (string, error) {
 	f, err := os.Open(s.LogPath(task))
 	if errors.Is(err, fs.ErrNotExist) {
@@ -40,13 +40,13 @@ func (s *Store) Log(task string, tail int) (string, error) {
 	}
 	data := make([]byte, info.Size()-offset)
 	read, err := f.ReadAt(data, offset)
-	// A log cut short since it was measured is read up to where it ends now
+	// Handle logs truncated after Stat.
 	if err != nil && !errors.Is(err, io.EOF) {
 		return "", err
 	}
 	data = data[:read]
 	if offset > 0 {
-		// A cut line is left out, unless the bytes kept hold no line break at all
+		// Drop a partial leading line when tailing, if a newline exists.
 		if at := bytes.IndexByte(data, '\n'); at >= 0 {
 			data = data[at+1:]
 		}
@@ -57,8 +57,7 @@ func (s *Store) Log(task string, tail int) (string, error) {
 	return strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(text), nil
 }
 
-// Adds lines to the log of the task, each masked as every log line is, written as every log of icebath is: turned over at the size the
-// settings give with the copies they keep, or started again empty with none kept, several processes writing it safely
+// Append redacts and appends lines to the task's rotating log file safely across processes.
 func (s *Store) Append(task string, lines ...string) error {
 	if len(lines) == 0 {
 		return nil

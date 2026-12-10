@@ -14,7 +14,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// Whether the goal has a barrier set, met or not
+// parked reports whether the goal has an active wait condition.
 func (g *goalState) parked() bool {
 	return g.WaitPID != 0 || g.WaitProcess != "" || !g.WaitUntil.IsZero()
 }
@@ -23,17 +23,15 @@ func (g *goalState) clearWait() {
 	g.WaitPID, g.WaitProcess, g.WaitUntil, g.WaitDelegations, g.WaitReason, g.WaitSince = 0, "", time.Time{}, 0, "", time.Time{}
 }
 
-// Longest a look at whether a process runs takes on the backend the session's commands run on
+// pidCheck bounds how long a remote process liveness check may take.
 const pidCheck = 10 * time.Second
 
-// Whether the program of the pid on this computer is there, such as a background process of a session, signal zero asking without
-// sending anything
+// processAlive reports whether pid exists on the local host.
 func processAlive(pid int) bool {
 	return !proc.Gone(pid)
 }
 
-// Whether the process of the pid runs where the session's commands run: on this computer for a session whose commands run here, otherwise
-// asked of the container or machine they run on
+// pidAlive reports whether pid is running on the session's execution environment.
 func (a *Agent) pidAlive(ctx context.Context, r *run, pid int) bool {
 	if pid <= 0 {
 		return false
@@ -48,7 +46,7 @@ func (a *Agent) pidAlive(ctx context.Context, r *run, pid int) bool {
 	return err == nil && !ran.TimedOut && ran.Code == 0
 }
 
-// The background process of the session running as the pid where its commands run, by the id its record has. Empty when none of them is
+// processOf returns the background job ID for pid if running, or empty.
 func (a *Agent) processOf(r *run, pid int) string {
 	if a.terminal == nil || a.terminal.Jobs == nil || pid <= 0 {
 		return ""
@@ -61,7 +59,7 @@ func (a *Agent) processOf(r *run, pid int) string {
 	return ""
 }
 
-// Whether the background process is still running and its watch patterns have not matched
+// processWaiting reports whether a background job is still running without a watch-pattern hit.
 func (a *Agent) processWaiting(settings *config.Config, session, id string) bool {
 	if a.terminal == nil || a.terminal.Jobs == nil || id == "" {
 		return false
@@ -73,7 +71,7 @@ func (a *Agent) processWaiting(settings *config.Config, session, id string) bool
 	return report.WatchHit == nil || !*report.WatchHit
 }
 
-// Whether the goal still waits on its barrier. A barrier that lifted, or that held past the longest wait, is cleared on the way
+// goalWaiting reports whether the goal's wait condition is still active, clearing expired or met conditions.
 func (a *Agent) goalWaiting(r *run, g *goalState) bool {
 	if g == nil || !g.parked() {
 		return false
@@ -91,7 +89,7 @@ func (a *Agent) goalWaiting(r *run, g *goalState) bool {
 		}
 	}
 	if still && g.WaitUntil.IsZero() && !g.WaitSince.IsZero() && time.Since(g.WaitSince) > goalBarrierLongest {
-		log.Info().Str("session", r.sessionID()).Msg("A goal's wait lasted too long, judging again")
+		log.Info().Str("session", r.sessionID()).Msg("Goal wait timed out; re-evaluating")
 		still = false
 	}
 	if !still {
@@ -100,7 +98,7 @@ func (a *Agent) goalWaiting(r *run, g *goalState) bool {
 	return still
 }
 
-// What a parked goal waits on, in words
+// goalWaitWords renders the active wait condition for user display.
 func goalWaitWords(g *goalState) string {
 	target := ""
 	switch {
@@ -117,8 +115,7 @@ func goalWaitWords(g *goalState) string {
 	return target
 }
 
-// Parks the session's goal until the process of the pid exits where the session's commands run, for the reason given: one of its
-// background processes is waited on by its record, so a watch pattern that fires ends the wait too
+// WaitGoal parks the active goal until pid exits (or a matching background job triggers a watch pattern).
 func (a *Agent) WaitGoal(ctx context.Context, id string, pid int, reason string) (string, error) {
 	r, err := a.run(id)
 	if err != nil {
@@ -126,7 +123,7 @@ func (a *Agent) WaitGoal(ctx context.Context, id string, pid int, reason string)
 	}
 	process := a.processOf(r, pid)
 	if process == "" && !a.pidAlive(ctx, r, pid) {
-		return "", fmt.Errorf("No process %d runs where this session's commands run.", pid)
+		return "", fmt.Errorf("Process %d is not running in this session's environment.", pid)
 	}
 	r.goalMu.Lock()
 	defer r.goalMu.Unlock()
@@ -135,7 +132,7 @@ func (a *Agent) WaitGoal(ctx context.Context, id string, pid int, reason string)
 		return "", err
 	}
 	if g == nil || g.Status != agentconfig.GoalActive {
-		return "", errors.New("No goal is active, so there is nothing to park.")
+		return "", errors.New("No goal is active to park.")
 	}
 	g.clearWait()
 	g.WaitReason, g.WaitSince = strings.TrimSpace(reason), time.Now()
@@ -151,7 +148,7 @@ func (a *Agent) WaitGoal(ctx context.Context, id string, pid int, reason string)
 	return fmt.Sprintf("The agent will resume the goal when process %d exits. Use /goal unwait to resume now.", pid), nil
 }
 
-// Has the agent go on toward the session's parked goal now, without waiting on what it was parked on
+// unwaitGoal resumes a parked goal immediately without waiting for its condition.
 func (a *Agent) unwaitGoal(ctx context.Context, r *run) (string, goalNext, error) {
 	return a.changeGoal(ctx, r, func(g *goalState) (string, goalNext, error) {
 		if !g.parked() {
@@ -162,8 +159,7 @@ func (a *Agent) unwaitGoal(ctx context.Context, r *run) (string, goalNext, error
 	})
 }
 
-// Parks the goal on what the judge's wait names, a pid of one of the session's background processes waited on by its record. false when
-// the wait can't be seen to lift, such as a pid that runs nowhere the session's commands run
+// parkGoal applies a judge-requested wait condition to the goal, returning false if the target process is not running.
 func (a *Agent) parkGoal(ctx context.Context, r *run, g *goalState, judged judgement) (goalStep, bool) {
 	g.clearWait()
 	g.WaitReason, g.WaitSince = strings.TrimSuffix(judged.reason, "."), time.Now()
@@ -177,13 +173,13 @@ func (a *Agent) parkGoal(ctx context.Context, r *run, g *goalState, judged judge
 		}
 		if !a.pidAlive(ctx, r, judged.pid) {
 			log.Info().Str("session", r.sessionID()).Int("pid", judged.pid).
-				Msg("The goal judge named a process that runs nowhere the session's commands run; continuing")
+				Msg("Goal judge specified a process that is not running; continuing")
 			g.clearWait()
 			return goalStep{}, false
 		}
 		g.WaitPID = judged.pid
 	default:
-		// A pause holds the longest wait at most, after which the judge looks again
+		// Cap timed waits at goalBarrierLongest before re-evaluating.
 		g.WaitUntil = time.Now().Add(min(time.Duration(judged.seconds)*time.Second, goalBarrierLongest))
 		g.WaitDelegations = a.async.liveFor(r.sessionID())
 	}
@@ -191,14 +187,14 @@ func (a *Agent) parkGoal(ctx context.Context, r *run, g *goalState, judged judge
 		if errors.Is(err, errGoalChanged) {
 			return goalStep{}, true
 		}
-		log.Warn().Str("session", r.sessionID()).Err(err).Msg("Could not keep the parked goal")
+		log.Warn().Str("session", r.sessionID()).Err(err).Msg("Failed to save parked goal")
 		return goalStep{note: goalNotKept(err)}, true
 	}
 	a.watchGoal(r)
 	return goalStep{note: "The goal waits on " + goalWaitWords(g) + ". The agent continues after that."}, true
 }
 
-// Watches the session's parked goal and has the agent go on once its barrier lifts, while this process holds the session
+// watchGoal polls a parked goal's wait condition and resumes work once it clears.
 func (a *Agent) watchGoal(r *run) {
 	r.mu.Lock()
 	if r.goalWatch {
@@ -236,7 +232,7 @@ func (a *Agent) watchGoal(r *run) {
 	}
 }
 
-// Whether the watch of the parked goal is over: the goal no longer waits, and when its barrier lifted the agent was sent on toward it
+// barrierLifted checks a parked goal's wait condition and resumes the goal if cleared.
 func (a *Agent) barrierLifted(r *run) bool {
 	r.goalMu.Lock()
 	g, err := a.loadGoal(a.ctx, r.sessionID())
@@ -251,7 +247,7 @@ func (a *Agent) barrierLifted(r *run) bool {
 	saved := a.saveGoal(a.ctx, r, g)
 	r.goalMu.Unlock()
 	if saved != nil {
-		log.Warn().Str("session", r.sessionID()).Err(saved).Msg("Could not keep the goal whose wait ended")
+		log.Warn().Str("session", r.sessionID()).Err(saved).Msg("Failed to save goal after wait ended")
 		r.mu.Lock()
 		a.notify(r, goalNotKept(saved))
 		r.mu.Unlock()
@@ -259,7 +255,7 @@ func (a *Agent) barrierLifted(r *run) bool {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	a.notify(r, "The wait is over, so the agent goes on toward the goal.")
+	a.notify(r, "The wait is over; resuming work on the goal.")
 	a.continueGoal(r, goalPrompt(g))
 	return true
 }

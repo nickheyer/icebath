@@ -6,9 +6,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// Alternate returns the messages with every run of adjacent user messages merged into one, once a refusal taught that the model's template
-// takes no two user messages in a row. Without that lesson, and when no two user messages merge, it returns the messages given. A merged
-// message is a new map with the keys of the first message of its run; every other message is shared.
+// Alternate merges adjacent user messages into one when facts enable FieldAlternation.
+// Merged messages copy the first message's keys; untouched messages are shared.
 func Alternate(messages []map[string]any, facts provider.Facts) []map[string]any {
 	if remedy, ok := facts.Remedy(provider.FieldAlternation); !ok || remedy.Kind != provider.RemedyOn {
 		return messages
@@ -16,8 +15,7 @@ func Alternate(messages []map[string]any, facts provider.Facts) []map[string]any
 	return mergedUsers(messages)
 }
 
-// mergedUsers returns the messages with each user message folded into the user message before it when their contents merge, or the
-// messages given when nothing merged.
+// mergedUsers folds adjacent user messages together when their contents can merge.
 func mergedUsers(messages []map[string]any) []map[string]any {
 	out := make([]map[string]any, 0, len(messages))
 	changed := false
@@ -39,7 +37,7 @@ func mergedUsers(messages []map[string]any) []map[string]any {
 	return out
 }
 
-// adjacentUsers reports whether the body's messages hold two user messages in a row whose contents merge into one.
+// adjacentUsers reports whether body["messages"] contains adjacent user messages that can merge.
 func adjacentUsers(body map[string]any) bool {
 	rows := messageRows(body["messages"])
 	for i := 1; i < len(rows); i++ {
@@ -53,9 +51,8 @@ func adjacentUsers(body map[string]any) bool {
 	return false
 }
 
-// mergedContent returns the content of two messages sent as one: two texts joined by a blank line when both have text, two part lists one
-// after the other, and a text beside a part list as a text part on that side of it, left out when the text is empty. ok is false for any
-// other pair of shapes, which stay apart.
+// mergedContent merges two message contents: strings join with a blank line, part slices
+// concatenate, and text beside a part slice becomes a text part unless empty.
 func mergedContent(first, second any) (any, bool) {
 	firstText, firstIsText := first.(string)
 	secondText, secondIsText := second.(string)
@@ -83,7 +80,7 @@ func mergedContent(first, second any) (any, bool) {
 	return nil, false
 }
 
-// listParts returns a new list of the parts of a content list, in either shape a wire builds one. ok is false for content that is no list.
+// listParts copies a content slice ([]any or []map[string]any) into a new []any.
 func listParts(content any) ([]any, bool) {
 	switch typed := content.(type) {
 	case []any:
@@ -98,7 +95,7 @@ func listParts(content any) ([]any, bool) {
 	return nil, false
 }
 
-// messageRows returns the messages of a body's list, in either shape a wire builds it; an item that is no message is a nil map in its place.
+// messageRows normalizes a messages list into []map[string]any, leaving non-map items nil.
 func messageRows(list any) []map[string]any {
 	switch typed := list.(type) {
 	case []map[string]any:
@@ -119,7 +116,7 @@ func userRow(message map[string]any) bool {
 	return role == "user"
 }
 
-// rowContent returns a message's content, the empty text when the message has none.
+// rowContent returns message["content"], or an empty string if absent.
 func rowContent(message map[string]any) any {
 	content, ok := message["content"]
 	if !ok {

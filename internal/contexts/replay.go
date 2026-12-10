@@ -16,10 +16,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// How long a high-risk confirmation the user typed stays one the model may act on
+// ConfirmationExpiry bounds how long a destructive confirmation remains valid for model replay.
 const ConfirmationExpiry = 60 * time.Second
 
-// Answers on replay for a call whose run was stopped or that has no result, by whether its tool may change something
+// Replay placeholders replacing interrupted or orphaned tool calls based on side-effect classification.
 const (
 	interruptedChanging = "[Orphan recovery: interrupted side-effecting tool may have executed; its effect is UNKNOWN. Inspect state before retrying.]"
 	interruptedReading  = "[Orphan recovery: interrupted read-only tool did not complete.]"
@@ -34,14 +34,13 @@ const expiredConfirmation = "[A high-risk confirmation previously given here has
 var confirmationPhrases = []string{"confirm forced restart", "confirm forced reboot", "confirm shutdown", "confirm reboot", "confirm power off",
 	"yes, delete everything", "confirm wipe", "confirm factory reset", "確認強制重開機", "確認強制重開", "確認重啟"}
 
-// The group holds what follows the word, whose first character must not continue it
+// interruptMarker matches trailing command/execution interruption markers.
 var interruptMarker = regexp.MustCompile(`(?i)^\[(?:command|execution) interrupted([^\n]*)\]$`)
 
-// A JSON result can only hold the marker in its output with the word written out or escaped, so one with neither is not decoded
+// interruptWord quickly pre-filters JSON envelopes that might contain an interruption marker.
 var interruptWord = regexp.MustCompile(`(?i)interrupted|\\u`)
 
-// Interrupted reports whether a tool result is the output of a stopped run: the marker ends a bare text, or the output of a JSON result whose
-// exit code is not 0
+// Interrupted reports whether a tool result ends with an interruption marker (plain text or JSON envelope with non-zero exit_code).
 func Interrupted(content string) bool {
 	output := content
 	if strings.HasPrefix(strings.TrimLeftFunc(content, strs.Space), "{") {
@@ -70,7 +69,7 @@ func Interrupted(content string) bool {
 	return match[1] == "" || !unicode.IsLetter(next) && !unicode.IsNumber(next) && next != '_'
 }
 
-// Missing, null, false and every number equal to 0 count as an exit code of 0
+// zeroExit reports whether exit_code represents success (missing, null, false, or numeric 0).
 func zeroExit(code any) bool {
 	switch code := code.(type) {
 	case nil:
@@ -84,8 +83,8 @@ func zeroExit(code any) bool {
 	return false
 }
 
-// Canonical is the history replayed to a model, the same for one now on every request and resume; a zero now reads the clock. The input is
-// never changed, and comes back itself when nothing changed
+// Canonical normalizes history for deterministic model replay: stripping interrupted read-only blocks, recovering interrupted or dangling side-effecting calls, and expiring stale confirmations.
+// Returns history unchanged without mutation when no normalization is needed.
 func Canonical(history []*sessionsv1.Message, effect func(tool string) tools.Effect, now time.Time) []*sessionsv1.Message {
 	if len(history) == 0 {
 		return history
@@ -113,7 +112,7 @@ func stripInterrupted(history []*sessionsv1.Message, changing func(string) bool)
 			if slices.ContainsFunc(block, stopped) {
 				changed = true
 				calls := m.GetToolCalls()
-				// A block of read-only calls goes whole
+				// Drop the entire assistant+tool block when all calls are read-only.
 				if slices.ContainsFunc(calls, func(call *sessionsv1.ToolCall) bool { return changing(call.GetName()) }) {
 					out = append(out, m)
 					for _, result := range block {
@@ -141,7 +140,7 @@ func stripInterrupted(history []*sessionsv1.Message, changing func(string) bool)
 	return out
 }
 
-// A trailing reply answered in part is left to resume
+// answerDangling drops trailing read-only tool-call batches or synthesizes orphan recovery results for side-effecting calls.
 func answerDangling(history []*sessionsv1.Message, changing func(string) bool) []*sessionsv1.Message {
 	n := len(history)
 	if n == 0 {
@@ -166,7 +165,7 @@ func answerDangling(history []*sessionsv1.Message, changing func(string) bool) [
 	return out
 }
 
-// A stamp that can't be read or lies after now expires, and a message with no stamp is left alone
+// expireConfirmations replaces destructive confirmation messages older than ConfirmationExpiry (or with invalid/future timestamps), leaving unstamped messages unchanged.
 func expireConfirmations(history []*sessionsv1.Message, now time.Time) []*sessionsv1.Message {
 	var out []*sessionsv1.Message
 	for i, m := range history {
@@ -207,8 +206,7 @@ func orphanRecovery(tool string, changing func(string) bool, mayChange, readOnly
 	return "none", readOnly
 }
 
-// The tool of the last call the result answers, by uid where both have one and by id otherwise. Empty for a result that answers none of
-// them, whose tool counts as one that may have changed something, as nothing tells which call it was
+// answeredTool matches result to its invoking tool call by UID or ID, returning "" if unmatched so unknown tools are treated as side-effecting.
 func answeredTool(calls []*sessionsv1.ToolCall, result *sessionsv1.Message) string {
 	for _, call := range slices.Backward(calls) {
 		if uid := result.GetToolCallUid(); uid != "" && call.GetUid() != "" {

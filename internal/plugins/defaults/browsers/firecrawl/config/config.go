@@ -4,12 +4,11 @@ import browserconfig "github.com/nickheyer/icebath/v2/internal/browser/config"
 
 const (
 	Key = browserconfig.Key + ".firecrawl"
-	// Seconds a Firecrawl browser session lives, one at the least
+	// TTL is the Firecrawl browser session lifetime duration (minimum 1 second).
 	TTL = Key + ".ttl"
 )
 
-// Variables of the Firecrawl key and of the address of a self-hosted Firecrawl, which the Firecrawl account's settings read, shared with
-// Firecrawl web search
+// APIKeyEnv and APIURLEnv are environment variables shared with Firecrawl web search.
 const (
 	APIKeyEnv = "FIRECRAWL_API_KEY"
 	APIURLEnv = "FIRECRAWL_API_URL"

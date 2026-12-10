@@ -17,43 +17,41 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Shows the sessions browse loads so the user can pick a session to open, and can offer to delete each session through remove. Pick
-// gives the id picked, or an empty id when the user picks nothing. It gives false when it can't draw in the console's terminal, and
-// browse then lists the sessions by number. The numbered list is the default picker, and a frontend gives its own through Picking
+// Picker displays loaded sessions so the user can select a session to open or delete it via remove.
+// Pick returns the selected session ID, or "" if cancelled. It returns false when it cannot draw in the console terminal, falling back to a numbered list.
+// A frontend can register a custom Picker via Picking.
 type Picker interface {
 	Pick(console *cli.Console, sessions []*sessionsv1.Session, remove func(session *sessionsv1.Session) error) (string, bool)
 }
 
 var statusTags = map[string]string{"complete": "Done", "interrupted": "Stopped", "error": "Failed", "empty": "Empty"}
 
-// How the last reply in a session went, in a word: Done, Stopped, Failed or Empty
+// Status returns a short status label for the session's last reply: Done, Stopped, Failed, or Empty.
 func Status(s *sessionsv1.Session) string {
 	return statusTags[s.GetStatus()]
 }
 
-// Label returns the name for a session in a list: its title, otherwise the start of its first message, otherwise the start of its id.
-// Each comes from Title, Preview and ID, so it is safe to print in a terminal.
+// Label returns the session's display label: Title, then Preview, then the prefix of ID. All values are sanitized for terminal output.
 func Label(s *sessionsv1.Session) string {
 	return cmp.Or(Title(s), Preview(s), strs.Head(ID(s), 18))
 }
 
-// Title returns the session title as one line that is safe to print in a terminal, empty when the session has no title
+// Title returns the sanitized single-line session title, or "" if unset.
 func Title(s *sessionsv1.Session) string {
 	return plain(s.GetTitle())
 }
 
-// Preview returns the start of the first message in the session as one line that is safe to print in a terminal
+// Preview returns the sanitized single-line start of the session's first message.
 func Preview(s *sessionsv1.Session) string {
 	return plain(s.GetPreview())
 }
 
-// From returns where the session came from, such as cli or telegram, as one line that is safe to print in a terminal
+// From returns the sanitized single-line session source, such as cli or telegram.
 func From(s *sessionsv1.Session) string {
 	return plain(s.GetSource())
 }
 
-// ID returns the session id as one line that is safe to print in a terminal. A session imported from another agent keeps the id that
-// agent gave it.
+// ID returns the sanitized single-line session ID. Imported sessions retain their original ID.
 func ID(s *sessionsv1.Session) string {
 	return plain(s.GetId())
 }
@@ -62,8 +60,7 @@ func addBrowse(parent *cobra.Command, at func(*cobra.Command) *run) {
 	var sourceFlag string
 	var limit int
 	command := &cobra.Command{Use: "browse", Short: "Pick a session from a list and resume it",
-		Long: "Opens a list of your sessions in this terminal, where you search them, pick one and resume it in the app. Without a " +
-			"terminal, browse asks for a number instead.",
+		Long: "Opens an interactive list of your sessions to search, pick, and resume in the app. Without a terminal, browse prompts for a session number instead.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			r := at(cmd)
@@ -80,8 +77,7 @@ func addBrowse(parent *cobra.Command, at func(*cobra.Command) *run) {
 				r.print("No sessions yet.")
 				return nil
 			}
-			// The picker records each session it deletes here. When the picker gives up, the numbered list skips those sessions. A failed
-			// delete comes back in the words sessions.Told gives it, which the picker shows as the service error's own
+			// Track deleted sessions so the numbered fallback skips them. Failed deletes return the formatted error from sessions.Tell.
 			var mu sync.Mutex
 			deleted := map[string]bool{}
 			remove := func(session *sessionsv1.Session) error {
@@ -113,7 +109,7 @@ func addBrowse(parent *cobra.Command, at func(*cobra.Command) *run) {
 				r.print("No session was opened.")
 				return nil
 			}
-			r.print("Opening the session " + plain(chosen) + "...")
+			r.print("Opening session " + plain(chosen) + "...")
 			return openApp(r.ctx(), r.conn, r.app, chosen)
 		}}
 	command.Flags().StringVar(&sourceFlag, "source", "", "Only sessions from this source, such as cli or telegram")
@@ -121,12 +117,11 @@ func addBrowse(parent *cobra.Command, at func(*cobra.Command) *run) {
 	parent.AddCommand(command)
 }
 
-// Picker for a plain terminal: the sessions as numbered rows in a table, then a prompt for the number to open. q, an empty line or the
-// end of the input picks nothing
+// numbered implements Picker using a plain numbered table and prompt. Entering q, an empty line, or EOF cancels.
 type numbered struct{}
 
 func (numbered) Pick(console *cli.Console, sessions []*sessionsv1.Session, _ func(session *sessionsv1.Session) error) (string, bool) {
-	console.Say("\n  Your sessions. Type a session number to open it, or q to cancel.\n")
+	console.Say("\n  Your sessions. Enter a session number to open it, or q to cancel.\n")
 	table := make([][]string, len(sessions))
 	for i, s := range sessions {
 		table[i] = []string{strs.Number(float64(i + 1)), strs.Clip(Label(s), 50), Status(s), strs.Number(float64(s.GetMessages())), Used(s),

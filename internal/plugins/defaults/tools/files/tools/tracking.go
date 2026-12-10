@@ -14,7 +14,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Limits for one session's records.
+// Per-session tracking limits and repeat thresholds.
 const (
 	dedupCap     = 1000
 	stampsCap    = 1000
@@ -29,7 +29,7 @@ const (
 	repeatsWarn  = 3
 )
 
-// ordered is a map that drops its oldest entries first when it is over its limit.
+// ordered is an insertion-ordered bounded map that evicts oldest entries first.
 type ordered[K comparable, V any] struct {
 	m   map[K]*slot[V]
 	seq uint64
@@ -54,7 +54,7 @@ func (o *ordered[K, V]) get(k K) (V, bool) {
 
 func (o *ordered[K, V]) has(k K) bool { _, ok := o.m[k]; return ok }
 
-// Stores the value, an existing key keeping its place
+// set stores v under k while preserving insertion order for existing keys.
 func (o *ordered[K, V]) set(k K, v V) {
 	if s, ok := o.m[k]; ok {
 		s.v = v
@@ -68,7 +68,7 @@ func (o *ordered[K, V]) del(k K) { delete(o.m, k) }
 
 func (o *ordered[K, V]) clear() { o.m = map[K]*slot[V]{} }
 
-// Drops the oldest entries until no more than limit are left
+// cap evicts the oldest entries until at most limit remain.
 func (o *ordered[K, V]) cap(limit int) {
 	for len(o.m) > limit {
 		var oldest K
@@ -90,14 +90,13 @@ func (o *ordered[K, V]) keys() []K {
 	return out
 }
 
-// fileMeta is the stat identity that shows whether a file changed between two looks: its version (fsx.Version), made from its time,
-// size, file and change time, and its mode.
+// fileMeta captures a file's stat version (fsx.Version) and permission mode.
 type fileMeta struct {
 	version string
 	mode    os.FileMode
 }
 
-// Bytes of a regular file at one moment: its stat identity and digest
+// fileVersion pairs a file's stat metadata with its SHA-256 content digest.
 type fileVersion struct {
 	meta   fileMeta
 	digest [32]byte
@@ -105,14 +104,13 @@ type fileVersion struct {
 
 func (v fileVersion) sha() string { return hex.EncodeToString(v.digest[:]) }
 
-// metadata returns the path's current file identity, and false when the file is missing.
+// metadata returns the current fileMeta for path, or false if missing.
 func metadata(path string) (fileMeta, bool) {
 	meta, ok, _ := metadataSettled(path)
 	return meta, ok
 }
 
-// metadataSettled returns the path's file identity, false when the file is missing, and whether the file settled
-// (fsx.Settled). A file that changed a moment ago can change again without a new version, so its reads never get the unchanged answer.
+// metadataSettled returns fileMeta for path and whether its mtime has settled (fsx.Settled) for safe deduplication.
 func metadataSettled(path string) (fileMeta, bool, bool) {
 	version, settled := fsx.Settled(path)
 	fi, err := os.Stat(path)
@@ -122,13 +120,13 @@ func metadataSettled(path string) (fileMeta, bool, bool) {
 	return fileMeta{version: version, mode: fi.Mode()}, true, settled
 }
 
-// Version of the file at the path (fsx.Version), false when it is not there
+// versionOf returns fsx.Version for path, or false if unavailable.
 func versionOf(path string) (string, bool) {
 	version := fsx.Version(path)
 	return version, version != ""
 }
 
-// Opens a regular file without blocking on a FIFO, nil and no error for a missing one
+// openRegular opens a regular file non-blockingly, returning (nil, nil) if missing.
 func openRegular(path string) (*os.File, error) {
 	flags := os.O_RDONLY
 	if !windows {
@@ -153,8 +151,7 @@ func openRegular(path string) (*os.File, error) {
 	return f, nil
 }
 
-// readVersion returns a regular file's version when its stat identity did not change during hashing, checked before the open and after
-// the read.
+// readVersion hashes a regular file and returns its fileVersion only if metadata remained unchanged throughout.
 func readVersion(path string) (fileVersion, bool) {
 	before, ok := metadata(path)
 	if !ok {
@@ -189,43 +186,42 @@ type missingEntry struct {
 	result string
 }
 
-// coverage has the line ranges that a session read in one file version, and whether any range was shown redacted.
+// coverage tracks read line ranges and redaction status for a single fileVersion.
 type coverage struct {
 	version  fileVersion
 	ranges   [][2]int
 	redacted bool
 }
 
-// When a session last read a path, the version it saw (fsx.Version), and whether it saw only part of it
+// stamp records when a session last read a path, its version, and whether the read was partial.
 type stamp struct {
 	version string
 	at      time.Time
 	partial bool
 }
 
-// Session that last wrote a path and when
+// writer identifies the session that most recently wrote a path.
 type writer struct {
 	session string
 	at      time.Time
 	seq     uint64
 }
 
-// track has the file tools' records for one session.
+// track stores per-session read, write, and deduplication state.
 type track struct {
 	cfg     *config.Config
 	session string
-	// The last read or search shape, and its consecutive count
+	// Most recent read or search key and its consecutive repeat count.
 	lastKey     string
 	consecutive int
-	// Reads that may be answered with the unchanged stub: the version each read saw, those served since the context was last compacted,
-	// and how many stubs each got
+	// Deduplication state: cached metadata, post-compaction served flags, and stub counts.
 	dedup  *ordered[dedupKey, fileMeta]
 	served *ordered[dedupKey, struct{}]
 	hits   *ordered[dedupKey, int]
-	// Each path's version at its last read or write
+	// Last observed file version per path.
 	stamps   *ordered[string, string]
 	coverage *ordered[string, *coverage]
-	// Versions the session saw whole, which write_file may replace, and the sha256 a patch left a file at without one
+	// Full-file read baselines for write_file and SHA-256 digests from blind patches.
 	baselines *ordered[string, fileVersion]
 	blind     *ordered[string, string]
 	missing   *ordered[missingKey, missingEntry]
@@ -243,7 +239,7 @@ func newTrack(cfg *config.Config, session string) *track {
 	}
 }
 
-// Keeps every container within its cap
+// trim enforces size caps across all per-session maps.
 func (t *track) trim() {
 	t.dedup.cap(dedupCap)
 	t.hits.cap(dedupCap)
@@ -256,7 +252,7 @@ func (t *track) trim() {
 	t.reads.cap(readsCap)
 }
 
-// Counts one more read or search of the same shape in a row
+// repeat increments the consecutive repeat count for key, resetting on a different key.
 func (t *track) repeat(key string) int {
 	if t.lastKey == key {
 		t.consecutive++
@@ -266,7 +262,7 @@ func (t *track) repeat(key string) int {
 	return t.consecutive
 }
 
-// memory has the file tools' records for every session, and the shared path writers and locks.
+// memory coordinates per-session file trackers, cross-session writers, and path locks.
 type memory struct {
 	mu       sync.Mutex
 	sessions map[string]*track
@@ -292,7 +288,7 @@ func sessionKey(cfg *config.Config, session string) string {
 	return cfg.Profile() + "/" + session
 }
 
-// track returns the session's tracker, created when missing. The caller must hold the lock.
+// track returns or creates the tracker for cfg and session. Caller must hold m.mu.
 func (m *memory) track(cfg *config.Config, session string) *track {
 	key := sessionKey(cfg, session)
 	t := m.sessions[key]
@@ -303,7 +299,7 @@ func (m *memory) track(cfg *config.Config, session string) *track {
 	return t
 }
 
-// Forgets what the session read and the writes it claimed
+// forget removes a session tracker and its recorded writer entries.
 func (m *memory) forget(key string) {
 	t := m.sessions[key]
 	delete(m.sessions, key)
@@ -317,8 +313,7 @@ func (m *memory) forget(key string) {
 	}
 }
 
-// sweep forgets sessions with a removed environment, which happens when an environment goes idle or its session ends. kept reports the
-// sessions that still have an environment.
+// sweep removes trackers for sessions with closed terminal environments.
 func (m *memory) sweep(kept func(cfg *config.Config, session string) bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -329,7 +324,7 @@ func (m *memory) sweep(kept func(cfg *config.Config, session string) bool) {
 	}
 }
 
-// drop forgets a deleted profile's sessions.
+// drop removes all session trackers belonging to profile.
 func (m *memory) drop(profile string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -340,7 +335,7 @@ func (m *memory) drop(profile string) {
 	}
 }
 
-// Holds the path's lock until the release it returns runs
+// lock acquires a per-path mutex and returns an unlock function.
 func (m *memory) lock(path string) func() {
 	m.lockMu.Lock()
 	l := m.locks[path]
@@ -361,7 +356,7 @@ func (m *memory) lock(path string) func() {
 	}
 }
 
-// lockAll locks every path in a fixed order, so two edits never wait on each other, until its returned release function runs.
+// lockAll acquires path locks in sorted order to avoid deadlocks and returns a release function.
 func (m *memory) lockAll(paths []string) func() {
 	sorted := slices.Clone(paths)
 	slices.Sort(sorted)
@@ -379,7 +374,7 @@ func (m *memory) lockAll(paths []string) func() {
 	}
 }
 
-// Error result the session got for an op on a path that was not there, while it is fresh and the path still missing
+// cachedMissing returns a cached missing-path error while within TTL and the path remains absent.
 func (m *memory) cachedMissing(t *track, op, path string) (string, bool) {
 	m.mu.Lock()
 	entry, ok := t.missing.get(missingKey{op, path})
@@ -400,7 +395,7 @@ func (m *memory) cachedMissing(t *track, op, path string) (string, bool) {
 	return entry.result, true
 }
 
-// Remembers the error result of an op on a missing path, so the next call for it answers without looking
+// rememberMissing caches a missing-path error result for subsequent calls within missingTTL.
 func (m *memory) rememberMissing(t *track, op, path, result string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -408,7 +403,7 @@ func (m *memory) rememberMissing(t *track, op, path, result string) {
 	t.trim()
 }
 
-// Another tool ran: reads and searches in a row start counting again, and the stubs and missing paths are forgotten
+// other resets consecutive repeat counters, stub counts, and missing-path caches.
 func (m *memory) other(t *track) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -417,8 +412,7 @@ func (m *memory) other(t *track) {
 	t.missing.clear()
 }
 
-// compacted handles a compacted session context, where the model no longer has earlier reads: the unchanged stub does not answer them
-// again, and the complete file views for changed files are dropped.
+// compacted clears stub eligibility after context compaction and drops baselines for files changed on disk.
 func (m *memory) compacted(t *track) {
 	m.mu.Lock()
 	t.hits.clear()
@@ -440,7 +434,7 @@ func (m *memory) compacted(t *track) {
 	}
 }
 
-// invalidate drops a written path's stubs and missing entries, so the next read is fresh. The caller must hold the lock.
+// invalidate clears dedup and missing-path entries for path. Caller must hold m.mu.
 func (t *track) invalidate(path string) {
 	for _, k := range t.dedup.keys() {
 		if k.path == path {
@@ -451,9 +445,7 @@ func (t *track) invalidate(path string) {
 	t.missing.del(missingKey{"search", path})
 }
 
-// outdated forgets the session's reads for the paths after they changed from outside the session. When paths is empty, it forgets the
-// reads for every path under the folder. Their reads no longer get the unchanged answer, and writes no longer treat their content as
-// known.
+// outdated invalidates dedup, baseline, and coverage state for externally modified paths or everything under folder.
 func (m *memory) outdated(t *track, folder string, paths []string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -480,7 +472,7 @@ func (m *memory) outdated(t *track, folder string, paths []string) {
 	}
 }
 
-// Notes the version of a path the session just wrote or failed to, so its own edits never look stale
+// stamp invalidates caches for path and records its current version.
 func (m *memory) stamp(t *track, path string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -491,7 +483,7 @@ func (m *memory) stamp(t *track, path string) {
 	}
 }
 
-// Whether the path changed on disk since the session last read or wrote it
+// drifted reports whether path on disk differs from the version last observed by this session.
 func (m *memory) drifted(t *track, path string) bool {
 	m.mu.Lock()
 	seen, ok := t.stamps.get(path)
@@ -503,7 +495,7 @@ func (m *memory) drifted(t *track, path string) bool {
 	return exists && current != seen
 }
 
-// Records that the session holds the whole current content of a path, when the bytes are what it expected
+// markBaseline records a full-file baseline for path if its current SHA-256 matches expected.
 func (m *memory) markBaseline(t *track, path, expected string) {
 	v, ok := readVersion(path)
 	if !ok || expected != "" && v.sha() != expected {
@@ -516,7 +508,7 @@ func (m *memory) markBaseline(t *track, path, expected string) {
 	t.trim()
 }
 
-// Whether the session holds the whole content of the path as it is on disk now
+// hasBaseline reports whether the session has an up-to-date full-file baseline for path.
 func (m *memory) hasBaseline(t *track, path string) bool {
 	m.mu.Lock()
 	baseline, ok := t.baselines.get(path)
@@ -528,7 +520,7 @@ func (m *memory) hasBaseline(t *track, path string) bool {
 	return ok && v == baseline
 }
 
-// known returns the sha256 for each path with complete content in the session that matches the disk now.
+// known returns current SHA-256 digests for paths matching the session baseline on disk.
 func (m *memory) known(t *track, paths []string) map[string]string {
 	m.mu.Lock()
 	baselines := map[string]fileVersion{}
@@ -552,7 +544,7 @@ func (m *memory) known(t *track, paths []string) map[string]string {
 	return out
 }
 
-// Carries the whole file views across a patch the session could vouch for, and marks a file a patch wrote without one as patched blind
+// carry updates baselines across patch writes when pre-edit hashes match, marking unverified writes as blind.
 func (m *memory) carry(t *track, known map[string]string, writes []patchWrite, resolved map[string]string) {
 	lookup := map[string]string{}
 	for raw, path := range resolved {
@@ -603,7 +595,7 @@ func (m *memory) carry(t *track, known map[string]string, writes []patchWrite, r
 	}
 }
 
-// Whether the bytes on disk are exactly what the session's own patch left without its having seen the whole file
+// ownBlind reports whether path on disk matches the digest written by this session's blind patch.
 func (m *memory) ownBlind(t *track, path string) bool {
 	m.mu.Lock()
 	sha, ok := t.blind.get(path)
@@ -615,8 +607,7 @@ func (m *memory) ownBlind(t *track, path string) bool {
 	return ok && v.sha() == sha
 }
 
-// cover merges a version's page into the session's reads, and reports whether they now cover the complete file and whether any page was
-// shown redacted. The caller must hold the lock.
+// cover merges a read range [start, end] and reports whether the full file is covered without redaction. Caller must hold m.mu.
 func (t *track) cover(path string, version fileVersion, start, end, total int, redacted bool) (bool, bool) {
 	entry, ok := t.coverage.get(path)
 	if !ok || entry.version != version || len(entry.ranges) > coverageCap {
@@ -643,7 +634,7 @@ func (t *track) cover(path string, version fileVersion, start, end, total int, r
 	return total > 0 && merged[0][0] <= 1 && merged[0][1] >= total, entry.redacted
 }
 
-// failed counts another consecutive failed patch for the path.
+// failed increments and returns the consecutive failed-patch count for path.
 func (m *memory) failed(t *track, path string) int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -655,7 +646,7 @@ func (m *memory) failed(t *track, path string) int {
 	return n + 1
 }
 
-// Clears the failed patch counts of the paths
+// succeeded clears failed-patch counters for paths.
 func (m *memory) succeeded(t *track, paths []string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -664,8 +655,7 @@ func (m *memory) succeeded(t *track, paths []string) {
 	}
 }
 
-// recordRead records that the session read the file content at the version. version is empty when the file changed during the read,
-// and partial marks a windowed view.
+// recordRead records a session read timestamp, version, and whether the view was partial.
 func (m *memory) recordRead(t *track, path, version string, partial bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -673,7 +663,7 @@ func (m *memory) recordRead(t *track, path, version string, partial bool) {
 	t.reads.cap(readsCap)
 }
 
-// noteWrite records that the session wrote the path last, and that the session fully read the written content.
+// noteWrite records this session as the latest writer of path and updates its read stamp.
 func (m *memory) noteWrite(t *track, path string) {
 	at, ok := versionOf(path)
 	if !ok {
@@ -697,7 +687,7 @@ func (m *memory) noteWrite(t *track, path string) {
 	t.reads.cap(readsCap)
 }
 
-// Paths the session read, sorted
+// knownReads returns sorted paths read or written by the session.
 func (m *memory) knownReads(cfg *config.Config, session string) []string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -708,8 +698,7 @@ func (m *memory) knownReads(cfg *config.Config, session string) []string {
 	return slices.Sorted(slices.Values(t.reads.keys()))
 }
 
-// writesSince returns the given paths, or every path when paths is nil, that a session other than exclude wrote last since the time, by
-// that session, sorted.
+// writesSince returns paths written since the given time by sessions other than exclude, grouped by session.
 func (m *memory) writesSince(exclude string, since time.Time, paths []string) map[string][]string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -730,8 +719,7 @@ func (m *memory) writesSince(exclude string, since time.Time, paths []string) ma
 	return out
 }
 
-// stale returns the reason that the session's write would overwrite another session's change or an outside change to the path. It
-// returns "" when the write is safe.
+// stale returns an error message if writing path would overwrite concurrent or external edits, or "" if safe.
 func (m *memory) stale(t *track, path string) string {
 	m.mu.Lock()
 	seen, read := t.reads.get(path)

@@ -16,10 +16,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Hard ceiling of one spill file
+// Maximum bytes written to a single spill file.
 const spillCap = 5_000_000
 
-// Marker between the kept head and tail of output that was cut
+// TruncationNotice formats the marker inserted between retained head and tail segments.
 func TruncationNotice(omitted, total int, label, unit string) string {
 	if label == "" {
 		label = "OUTPUT"
@@ -30,14 +30,13 @@ func TruncationNotice(omitted, total int, label, unit string) string {
 	return "\n\n... [" + label + " TRUNCATED: " + strs.Thousands(omitted) + " " + unit + " omitted out of " + strs.Thousands(total) + " total] ...\n\n"
 }
 
-// Head and tail budgets of a total budget, 40 percent head
+// HeadTail splits budget into 40% head and 60% tail.
 func HeadTail(budget int) (int, int) {
 	head := int(float64(budget) * 0.4)
 	return head, budget - head
 }
 
-// Head and tail of text around a truncation notice once it passes max characters. Text over max has the values held for the profile masked
-// first, as a cut through one would leave a piece no later scrub matches, and is kept whole when it fits then
+// Truncate masks profile secrets before cutting text exceeding max into head and tail segments.
 func Truncate(profile, text string, max int, label string) string {
 	head, tail := HeadTail(max)
 	if utf8.RuneCountInString(text) <= head+tail {
@@ -46,7 +45,7 @@ func Truncate(profile, text string, max int, label string) string {
 	return strs.Middle(Exact(profile, text), head, tail, func(omitted, total int) string { return TruncationNotice(omitted, total, label, "chars") })
 }
 
-// Bytes as text, one replacement character per invalid byte
+// Decode converts data to valid UTF-8, replacing invalid bytes with U+FFFD.
 func Decode(data []byte) string {
 	if utf8.Valid(data) {
 		return string(data)
@@ -60,7 +59,7 @@ func Decode(data []byte) string {
 	return b.String()
 }
 
-// Creates a folder for spill files, refusing a symlinked leaf and keeping a private one to its owner
+// SpillDir creates the spillover directory, rejecting symlink leaves and enforcing 0700 when private.
 func SpillDir(path string, private bool) error {
 	mode := os.FileMode(0o777)
 	if private {
@@ -82,7 +81,7 @@ func SpillDir(path string, private bool) error {
 	return nil
 }
 
-// Creates the file for writing, never following a link, replacing what is there when overwrite is set
+// OpenExclusive creates a file without following symlinks, replacing existing files when overwrite is true.
 func OpenExclusive(path string, private, overwrite bool) (*os.File, error) {
 	if overwrite {
 		st, err := os.Lstat(path)
@@ -104,7 +103,7 @@ func OpenExclusive(path string, private, overwrite bool) (*os.File, error) {
 	return os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|noFollow, mode)
 }
 
-// Writes text through OpenExclusive
+// WriteExclusive writes text to path via OpenExclusive.
 func WriteExclusive(path, text string, private, overwrite bool) error {
 	f, err := OpenExclusive(path, private, overwrite)
 	if err != nil {
@@ -117,20 +116,19 @@ func WriteExclusive(path, text string, private, overwrite bool) error {
 	return f.Close()
 }
 
-// Longest closing line a kept window holds back raw, a path: past it the held text is the command's own output
+// Maximum trailing bytes buffered while scanning for closing marker lines.
 const controlScan = 4096
 
-// Longest open line the raw watch keeps, far past any line of sudo's own
+// Maximum incomplete line length buffered by rawWatch.
 const watchLineMax = 4096
 
-// Messages looked for line by line in the raw output, before it is masked. Every match holds one of the cues, so a line that holds none
-// is never searched
+// rawWatch scans raw output lines for diagnostic patterns using cheap substring cues first.
 type rawWatch struct {
 	pattern *regexp.Regexp
 	cues    []string
 }
 
-// Whether the text holds a cue, which every match of the pattern holds
+// cued reports whether text contains any cue required by pattern.
 func (w *rawWatch) cued(text string) bool {
 	for _, cue := range w.cues {
 		if strings.Contains(text, cue) {
@@ -140,9 +138,8 @@ func (w *rawWatch) cued(text string) bool {
 	return false
 }
 
-// Head and tail window of streamed output, the whole of it copied to a spill file once it overflows. A kept window masks the values held
-// for its profile on the way in, so neither its cuts nor the spill file split one, and reads what the shell printed for icebath out of
-// the raw stream: the closing marker lines, held back raw and cut out at the end, and the watch's messages, which masking may hide
+// collector maintains a 40/60 head/tail output window, spills overflow to disk, masks tracked secrets,
+// and extracts closing marker lines and rawWatch diagnostics.
 type collector struct {
 	mu        sync.Mutex
 	max       int
@@ -157,29 +154,28 @@ type collector struct {
 	spill     *os.File
 	spilled   int
 	capped    bool
-	// Masks the values held for the profile as they arrive, nil for a collector that keeps everything
+	// Secret scrubber for streamed output; nil disables masking and control parsing.
 	scrub *scrubber
-	// A line break and a marker the wrapper opens each closing line with, and the raw end held back while it may be those lines
+	// Line-prefixed closing markers and trailing raw bytes buffered across chunks.
 	openers []string
 	trail   string
-	// Value of each closing line cut out of the raw stream at its end by its marker, nil for a line with none
+	// Extracted closing marker values keyed by marker, or nil if empty.
 	controls map[string]*string
-	// Messages looked for in the raw stream, nil for none
+	// Diagnostic pattern matcher on raw output, or nil if disabled.
 	watch *rawWatch
-	// The raw line still open at the end of the last piece, and whether the watch skips to its end as too long to search
+	// Incomplete trailing raw line and flag indicating it exceeded watchLineMax.
 	watchLine string
 	skipping  bool
-	// Each phrase the watch matched, with the first and the last offset in the stored output it was found at
+	// Matched phrases mapped to [firstOffset, lastOffset] in stored output.
 	hits map[string][2]int
-	// Raw bytes seen, and raw bytes fed to the scrubber
+	// Total raw bytes received and raw bytes passed to the scrubber.
 	raw, fed int
-	// Phrases matched wholly inside the part of the output the last final render showed, sorted
+	// Sorted diagnostic phrases wholly within the visible output window.
 	seen []string
 }
 
-// Collector keeping a 40/60 head and tail window of at most max characters, everything when max is zero. A kept window masks the values
-// held for the profile, holds back the closing lines of the markers to cut them out raw, and looks for the watch's messages in the raw
-// output
+// newCollector creates a 40/60 head/tail collector (unbounded when max <= 0) with optional spillover,
+// secret masking, closing markers, and rawWatch.
 func newCollector(max int, spill, profile string, markers []string, watch *rawWatch) *collector {
 	if max <= 0 {
 		max = int(^uint(0) >> 1)
@@ -196,7 +192,7 @@ func newCollector(max int, spill, profile string, markers []string, watch *rawWa
 	return c
 }
 
-// Copies text to the spill file, opened on the first overflow with what came before
+// toSpill initializes and appends text to the spill file up to spillCap.
 func (c *collector) toSpill(text string) {
 	if c.spillPath == "" || c.capped {
 		return
@@ -237,8 +233,7 @@ func (c *collector) toSpill(text string) {
 	c.spilled += len(text)
 }
 
-// Takes a piece of the output. A kept window looks for the watch's messages in it raw, holds back what may be the closing lines, and
-// stores what the scrubber releases of the rest
+// add ingests a raw output chunk, running rawWatch, buffering potential closing markers, and storing scrubbed output.
 func (c *collector) add(text string) {
 	if text == "" {
 		return
@@ -261,7 +256,7 @@ func (c *collector) add(text string) {
 	}
 }
 
-// Searches the lines the text completes, all of it when final, for the watch's messages, recording where each falls in the stored output
+// watchRaw scans completed lines (all remaining text when final) for rawWatch matches and records stored offsets.
 func (c *collector) watchRaw(text string, final bool) {
 	start := c.raw - len(c.watchLine)
 	c.raw += len(text)
@@ -286,7 +281,7 @@ func (c *collector) watchRaw(text string, final bool) {
 	if !c.watch.cued(lines) {
 		return
 	}
-	// The raw text up to what the scrubber still holds is stored, and masks change lengths only behind that
+	// Map match offsets to stored output; masking changes lengths only behind the scrubber buffer.
 	stored := start + c.total - (c.fed - len(c.scrub.held()))
 	for _, match := range c.watch.pattern.FindAllStringIndex(lines, -1) {
 		phrase, at := strings.Clone(lines[match[0]:match[1]]), stored+match[0]
@@ -301,7 +296,7 @@ func (c *collector) watchRaw(text string, final bool) {
 	}
 }
 
-// Keeps the phrases the watch matched wholly inside the stored output's [0, headEnd) or from tailStart on
+// settle records rawWatch matches wholly within [0, headEnd) or [tailStart, total).
 func (c *collector) settle(headEnd, tailStart int) {
 	var seen []string
 	for phrase, hit := range c.hits {
@@ -313,7 +308,7 @@ func (c *collector) settle(headEnd, tailStart int) {
 	c.seen = seen
 }
 
-// First opener in the text at or after from, -1 when there is none
+// nextOpener returns the earliest index of any opener at or after from, or -1.
 func (c *collector) nextOpener(text string, from int) int {
 	found := -1
 	for _, opener := range c.openers {
@@ -324,8 +319,7 @@ func (c *collector) nextOpener(text string, from int) int {
 	return found
 }
 
-// Where the closing lines may begin in raw: at an opener, one farther than the bound from the end being the command's own output, else at
-// the longest end that starts a line and is the start of an opener
+// trailStart returns the split index in raw before any potential closing marker or trailing partial opener.
 func (c *collector) trailStart(raw string) int {
 	if len(c.openers) == 0 {
 		return len(raw)
@@ -360,9 +354,7 @@ func (c *collector) trailStart(raw string) int {
 	return len(raw) - held
 }
 
-// The stream ended: cuts each marker's closing line out of the held text, then stores the rest masked. As the output is read for a marker,
-// only its last line counts, and only a whole line of it with its value between two markers: any other marker text is the command's own
-// output. The pieces on either side of a cut line are masked apart, so no value is completed across it
+// releaseTrail extracts final closing marker lines from c.trail and scrubs the surrounding segments independently.
 func (c *collector) releaseTrail() {
 	segments := []string{c.trail}
 	c.trail = ""
@@ -378,8 +370,7 @@ func (c *collector) releaseTrail() {
 	}
 }
 
-// The segments with the last closing line of the opener's marker cut out, its value recorded raw, nil when empty, as a folder name may
-// end in a space
+// cutControl extracts the last closing marker line matching opener from segments, preserving trailing whitespace in values.
 func (c *collector) cutControl(segments []string, opener string) []string {
 	marker := opener[1:]
 	for index := len(segments) - 1; index >= 0; index-- {
@@ -407,7 +398,7 @@ func (c *collector) cutControl(segments []string, opener string) []string {
 	return segments
 }
 
-// Keeps text in the window, copying it to the spill file once the output overflowed
+// store appends text to the head/tail window and copies overflow to the spill file.
 func (c *collector) store(text string) {
 	if text == "" {
 		return
@@ -451,9 +442,8 @@ func (c *collector) count() int {
 	return c.total
 }
 
-// Output within the window with a status suffix kept whole. A final render ends the stream: the closing lines are cut out, what the
-// scrubber held is released, and the watch's phrases are kept to those inside the part shown. A render that is not final, a snapshot of a
-// stream that goes on, leaves the held end out, so a value completed by a later piece is still masked whole
+// render formats the windowed output with suffix; when final is true, it strips closing markers, flushes the scrubber,
+// and settles rawWatch hits. Non-final renders omit buffered trailing bytes.
 func (c *collector) render(suffix string, final bool) string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -487,7 +477,7 @@ func (c *collector) render(suffix string, final bool) string {
 		notice = updated
 	}
 	headBytes, tailBytes := HeadTail(max(available-len(notice), 0))
-	// Both cuts fall between characters, never inside one
+	// Align head and tail cuts to UTF-8 rune boundaries.
 	headBytes = min(headBytes, len(head))
 	for headBytes < len(head) && headBytes > 0 && !utf8.RuneStart(head[headBytes]) {
 		headBytes--
@@ -502,8 +492,7 @@ func (c *collector) render(suffix string, final bool) string {
 	return head[:headBytes] + notice[:min(len(notice), available)] + tail[from:] + suffix
 }
 
-// The raw end a render that is not final left out: what the scrubber holds and the held closing lines. It seeds the job that reads the
-// stream on and is never a result
+// held returns unmasked trailing bytes from the scrubber and closing-marker buffer for background job handoff.
 func (c *collector) held() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -513,7 +502,7 @@ func (c *collector) held() string {
 	return c.scrub.held() + c.trail
 }
 
-// Closes the spill file, its path when it was written
+// closeSpill closes the spill file and returns its path if written.
 func (c *collector) closeSpill() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -525,8 +514,7 @@ func (c *collector) closeSpill() string {
 	return c.spillPath
 }
 
-// Result of a finished wait, with the watch's phrases in the part shown, the closing lines cut out of the raw stream, and the spill file
-// when the output overflowed
+// result builds a Result with captured rawWatch signals, closing markers, and spillover metadata.
 func (c *collector) result(output string, code int) *Result {
 	result := &Result{Output: output, Code: code}
 	c.mu.Lock()
@@ -541,7 +529,7 @@ func (c *collector) result(output string, code int) *Result {
 	return result
 }
 
-// Incremental UTF-8 decoding, an incomplete trailing sequence kept for the next chunk
+// decoder incrementally decodes UTF-8 bytes, buffering incomplete trailing sequences.
 type decoder struct {
 	pending []byte
 }
@@ -570,14 +558,14 @@ func (d *decoder) decode(chunk []byte) string {
 	return b.String()
 }
 
-// Replacement characters for a dangling incomplete sequence
+// finish flushes any incomplete trailing UTF-8 sequence as replacement characters.
 func (d *decoder) finish() string {
 	n := len(d.pending)
 	d.pending = nil
 	return strings.Repeat(string(utf8.RuneError), n)
 }
 
-// Goroutine reading a process's output into a collector
+// drain coordinates asynchronous reading of a process's output pipe.
 type drain struct {
 	done chan struct{}
 }
@@ -589,7 +577,7 @@ func (d *drain) join(timeout time.Duration) {
 	}
 }
 
-// Reads output until it closes, stop is set, or about 300ms after the process exited with nothing more coming
+// startDrain reads process output until EOF, stop, or 300ms of idle time after process exit.
 func startDrain(p Proc, output *collector, stop *atomic.Bool) *drain {
 	d := &drain{done: make(chan struct{})}
 	go func() {

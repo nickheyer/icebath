@@ -1,4 +1,4 @@
-// Python set faster-whisper runs in: faster-whisper and av, which decodes the recordings
+// Package packages declares the Python dependencies for faster-whisper.
 package packages
 
 import (

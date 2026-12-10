@@ -11,7 +11,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/status"
 )
 
-// Whether a row of the label is among the rows, or among the rows under them
+// holds reports whether any row or nested row has the given label.
 func holds(rows []status.Row, label string) bool {
 	for _, row := range rows {
 		if row.Label == label || holds(row.Rows, label) {
@@ -21,8 +21,7 @@ func holds(rows []status.Row, label string) bool {
 	return false
 }
 
-// The full report shows the changes waiting for approval, none waiting as it is here, exactly where the memory gate holds writes:
-// memory.write_approval as a bool, or as text that reads on, true, yes, 1 or enabled trimmed in any case
+// TestPendingApprovalsShowWhereTheGateHoldsWrites verifies the Pending approvals row appears when memory.write_approval is enabled.
 func TestPendingApprovalsShowWhereTheGateHoldsWrites(t *testing.T) {
 	for _, c := range []struct {
 		written string
@@ -49,7 +48,7 @@ func TestPendingApprovalsShowWhereTheGateHoldsWrites(t *testing.T) {
 			rows = append(rows, section.Rows...)
 		}
 		if got := holds(rows, "Pending approvals"); got != c.shown {
-			t.Errorf("write_approval %s shows the changes waiting for approval %t, want %t: %+v", c.written, got, c.shown, rows)
+			t.Errorf("write_approval %s: Pending approvals shown = %t, want %t: %+v", c.written, got, c.shown, rows)
 		}
 	}
 }

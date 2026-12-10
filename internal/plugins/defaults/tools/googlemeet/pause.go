@@ -13,18 +13,17 @@ type held struct {
 	config *config.Config
 }
 
-// Registers what the calls of Google Meet hold while icebath is paused: no call is taken up, and the bot leaves the calls it is in as a
-// stop comes into force
+// registerPause registers Google Meet pause handling so active calls exit when paused.
 func registerPause(registry *pause.Registry, cfg *config.Config, calls *meet.Meet) {
 	registry.Register(held{calls: calls, config: cfg})
 }
 
 func (held) Holds(*config.Config) []pause.Hold {
 	return []pause.Hold{{Title: "Google Meet calls", Waiting: -1,
-		Resume: "The bot leaves the calls it is in, and a call asked for meanwhile is taken up once the stop is lifted."}}
+		Resume: "The bot leaves active calls, and pending join requests resume once the pause is lifted."}}
 }
 
-// Has the bot leave the calls this icebath drives of the scope of the stop. How many it left
+// Halt exits active calls driven by this instance within stop's scope and returns the count.
 func (h held) Halt(_ context.Context, stop pause.Stop) int {
 	left := 0
 	for _, profile := range h.calls.Driving() {

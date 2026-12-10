@@ -2,120 +2,117 @@ package speech
 
 import "context"
 
-// A service that turns speech into text, what a speech plugin registers as a recognizer
+// Recognizer describes a registered speech-to-text service.
 type Recognizer struct {
-	// As stt.provider names it
+	// Provider ID used in stt.provider.
 	Name  string
 	Title string
 	About string
-	// Short name the voice requirements show it by, such as Groq or command: name. The title when empty
+	// Short display label shown in voice requirements (for example, Groq or "command: name"); defaults to Title.
 	Label string
-	// What the log names it by when no local engine is installed and it transcribes in their place, such as Groq API
+	// Label logged when auto-selecting a cloud fallback because no local engine is installed.
 	Detected string
-	// Warning logged when stt.provider names it and neither it nor its fallback can transcribe. Empty logs its reason after the name
+	// Custom warning logged when stt.provider selects this recognizer and neither it nor its fallback is ready.
 	Warning string
-	// Info logged when its fallback transcribes in its place, nothing logged when empty
+	// Info message logged when Fallback handles transcription instead.
 	Instead string
-	// Runs on this machine: no upload cap applies and Apple's CAF is read as it is
+	// Local indicates on-device execution without upload size limits or CAF conversion.
 	Local bool
-	// A program of yours, which the settings hold
+	// Program indicates a user-configured CLI command.
 	Program bool
-	// A cloud service, whose uploads have their silence trimmed
+	// Cloud indicates a remote service eligible for pre-upload silence trimming.
 	Cloud bool
-	// Place among the cloud services stt.provider falls back to when no local engine is installed, lower first; 0 for none
+	// Automatic selection priority when no local engine is available (lower wins; 0 disables auto-selection).
 	Rank int
-	// Why it can't transcribe with the profile's settings now, empty when it can, never installing anything
+	// Missing returns why the recognizer cannot run with current settings, or empty if ready (must not install anything).
 	Missing func(ctx context.Context, job *Job) string
-	// Service tried in its place when it is chosen but missing, such as the other local engine
+	// Fallback recognizer name tried when this recognizer is selected but unavailable.
 	Fallback string
-	// Model it transcribes with, the call's own first, then its setting
+	// Model resolves the transcription model from call hints and settings.
 	Model func(job *Job, model string) string
-	// Language its own setting gives, empty to leave it to stt.language
+	// Language returns a recognizer-specific language override, or empty to fall back to stt.language.
 	Language func(job *Job) string
-	// Hint text its own setting gives, empty to leave it to stt.prompt
+	// Prompt returns a recognizer-specific prompt hint override, or empty to fall back to stt.prompt.
 	Prompt func(job *Job) string
-	// Limit returns the caps of one upload with the model, as the service states them in its listing or its schema. What the service's
-	// refusals taught wins over it. nil for a local engine, or for a service that states none
+	// Limit returns upload caps for model from provider metadata (overridden by learned refusals); nil if unrestricted.
 	Limit      func(ctx context.Context, job *Job, model string) Limit
 	Transcribe func(ctx context.Context, job *Job, path string, hints Hints) Transcript
-	// Live session of the speech as it is spoken, nil for a recognizer that only transcribes whole files
+	// Live opens a streaming transcription session, or nil for file-only recognizers.
 	Live func(ctx context.Context, job *Job, hints Hints, partial func(string)) (Live, error)
-	// What a user sets up to use it
+	// Setup defines required keys, sign-in, packages, and system tools.
 	Setup Setup
-	// Settings of it a user picks from a list on its page in Voice, such as its model
+	// Choices defines selectable settings rendered on the Voice settings page.
 	Choices []Choices
 }
 
-// What one transcription is told besides the audio
+// Hints carries optional model, language, and prompt context for transcription.
 type Hints struct {
 	Model    string
 	Language string
 	Prompt   string
 }
 
-// Most one upload request may carry
+// Limit defines per-request upload caps for a transcription service.
 type Limit struct {
 	Bytes int64
-	// Seconds of audio, 0 for no cap
+	// Maximum audio duration in seconds (0 means unlimited).
 	Seconds float64
-	// Prompt is the part of a prompt the model reads, in characters from its end, 0 for no cap
+	// Maximum trailing prompt characters accepted by the model (0 means unlimited).
 	Prompt int
 }
 
-// What a transcription came back with
+// Transcript represents the result of a transcription request.
 type Transcript struct {
 	Success bool   `json:"success"`
 	Text    string `json:"transcript"`
 	Error   string `json:"error,omitempty"`
-	// Recognizer that answered
+	// Provider ID that handled the request.
 	Provider string `json:"provider,omitempty"`
-	// Nothing was said
+	// Indicates no speech was detected.
 	NoSpeech bool `json:"no_speech,omitempty"`
-	// The reply's own scores mark every piece of what was heard as silence, so it reads as nothing
+	// Indicates all segments were filtered out by confidence/silence thresholds.
 	Filtered bool `json:"filtered,omitempty"`
-	// Pieces an upload too large for one request was cut into
+	// Count of chunks produced when splitting an oversized upload.
 	Segments int `json:"segments,omitempty"`
-	// Why nothing claimed the configured service
+	// Machine-readable error category when provider resolution failed.
 	Kind string `json:"error_type,omitempty"`
 }
 
-// Transcript of a failure
+// Failure constructs an unattributed error Transcript.
 func Failure(message string) Transcript {
 	return Transcript{Error: message}
 }
 
-// Transcript of a failure of a recognizer, named
+// Failure constructs an error Transcript attributed to r.Name.
 func (r Recognizer) Failure(message string) Transcript {
 	return Transcript{Error: message, Provider: r.Name}
 }
 
-// Transcript of a success of a recognizer
+// Heard constructs a successful Transcript attributed to r.Name.
 func (r Recognizer) Heard(text string) Transcript {
 	return Transcript{Success: true, Text: text, Provider: r.Name}
 }
 
-// One live transcription session: 16 kHz mono PCM in, partial text out through the callback it was opened with, the final transcript once
-// the audio ends
+// Live represents a streaming transcription session accepting 16 kHz mono PCM and returning a final Transcript on Finish.
 type Live interface {
 	Push(pcm []byte)
-	// Ends the audio and waits for the final transcript, giving up after the seconds
+	// Finish signals end of audio and waits up to timeout seconds for the final transcript.
 	Finish(timeout float64) Transcript
 	Cancel()
 }
 
-// A live session whose recognizer hears where the speaker stopped, which ends a recording there rather than at the silence the microphone
-// hears. A recognizer that does not leaves the end to the recording. Ended is closed once it heard the speaker stop
+// Endpointed is implemented by Live sessions that detect speaker end-of-speech via Ended.
 type Endpointed interface {
 	Live
 	Ended() <-chan struct{}
 }
 
-// Why the recognizer can't transcribe with the profile's settings now, empty when it can
+// Missing returns why recognizer r cannot run with current job settings, or empty if ready.
 func (j *Job) Missing(ctx context.Context, r Recognizer) string {
 	return r.missing(ctx, j)
 }
 
-// Whether the recognizer can transcribe now
+// missing checks whether recognizer r can run now.
 func (r Recognizer) missing(ctx context.Context, job *Job) string {
 	if r.Missing == nil {
 		return ""

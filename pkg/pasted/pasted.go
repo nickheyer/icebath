@@ -1,7 +1,5 @@
-// Package pasted keeps the rules for text pasted into a typed message. A long paste folds into a chip: the typed message shows a short
-// label where the paste went, and the message goes out with every label replaced by the text it stands for. This package decides when
-// a paste folds, writes each label, reads the pastes back out of a sent message, and gives the default folder for pasted images. It
-// draws nothing, so a server and every client read the pastes in a message the same way.
+// Package pasted handles folding long text pastes into inline chip labels, expanding them back, and recovering folded pastes from sent
+// messages.
 package pasted
 
 import (
@@ -13,28 +11,24 @@ import (
 	"unicode/utf8"
 )
 
-// DefaultFoldLines and DefaultFoldCharacters are the line and character counts at which a paste folds into a chip when no setting gives
-// other counts, the same as alpha.
+// DefaultFoldLines and DefaultFoldCharacters are the default thresholds for folding a paste into a chip.
 const (
 	DefaultFoldLines      = 5
 	DefaultFoldCharacters = 2000
 )
 
-// foldWhole is the character limit for a paste to appear in full in its chip, next to the line count. The chip for a longer paste shows
-// only the counts.
+// foldWhole is the maximum single-line length shown inline inside a chip label.
 const foldWhole = 48
 
-// labelPattern matches a chip label that Label writes: the brackets around the line count, and a number after the count when two pastes
-// would otherwise get the same label. The text before and after the count is optional and matched as short as possible, so a match ends
-// at the first ]] after the count and never runs into the next label.
+// labelPattern matches chip labels produced by Label, matching as short as possible to end at the first "]]".
 var labelPattern = regexp.MustCompile(`\[\[ (?:[^\n]*? )??\[[0-9][0-9.]*[kM]? lines?(?: · [0-9]+ characters?)?(?: #[0-9]+)?\](?: [^\n]*?)?? \]\]`)
 
-// Folded is one paste in a sent message: Label is the chip label in the message as typed, and Text is the pasted text behind that label.
+// Folded pairs a chip label in the typed message with the original pasted text.
 type Folded struct {
 	Label, Text string
 }
 
-// Clean returns pasted text with the line breaks at its end removed. A paste of nothing but line breaks comes back unchanged.
+// Clean strips trailing newlines from text unless the entire paste consists of newlines.
 func Clean(text string) string {
 	if strings.Trim(text, "\n") == "" {
 		return text
@@ -42,18 +36,13 @@ func Clean(text string) string {
 	return strings.TrimRight(text, "\n")
 }
 
-// Folds reports whether a paste of text folds into a chip: it has at least lines lines or at least chars characters. A limit of 0 is
-// ignored.
+// Folds reports whether text meets or exceeds the line or character threshold (ignoring thresholds <= 0).
 func Folds(text string, lines, chars int) bool {
 	count := strings.Count(text, "\n") + 1
 	return (lines > 0 && count >= lines) || (chars > 0 && utf8.RuneCountInString(text) >= chars)
 }
 
-// Label returns the chip label for a paste of text. A short paste shows its text on one line before the line count, as in
-// [[ one two three four five [5 lines] ]]. A longer paste, or one of only white space, shows the counts alone, as in
-// [[ [12 lines · 840 characters] ]]. A number n above 1 goes after the counts, as in [[ [5 lines · 105 characters #2] ]], and tells
-// the label apart from another paste that would read the same. A label never shows part of a paste, and its exact character count lets
-// Unfolded find each paste in a sent message.
+// Label formats a chip label for text, showing short text inline or line/character counts with an optional #n suffix for disambiguation.
 func Label(text string, n int) string {
 	lines := strings.Count(text, "\n") + 1
 	count := "[" + compact(lines) + " line"
@@ -79,8 +68,7 @@ func Label(text string, n int) string {
 	return "[[ " + count + " ]]"
 }
 
-// Expand returns text with every label from pastes replaced by its paste, in one pass, so a paste that contains a label is never
-// expanded again. A label that is missing from pastes stays unchanged.
+// Expand replaces each chip label in text with its pasted text in a single pass.
 func Expand(text string, pastes []Folded) string {
 	var pairs []string
 	for _, paste := range pastes {
@@ -94,16 +82,14 @@ func Expand(text string, pastes []Folded) string {
 	return strings.NewReplacer(pairs...).Replace(text)
 }
 
-// Unfolded reads the pastes back out of a message sent with its chips expanded. The message as typed is shown, and the message as it
-// went out is sent. Each run of text between two labels in shown is found in sent in order, and the text between those runs is a paste,
-// taken only where its own label matches it. Unfolded returns false when sent does not match shown with the pastes put back, or when
-// shown has no paste label.
+// Unfolded recovers the Folded pastes from shown (typed message with chips) and sent (expanded message), returning false if they do not
+// match or if shown contains no paste labels.
 func Unfolded(shown, sent string) ([]Folded, bool) {
 	at := labelPattern.FindAllStringIndex(shown, -1)
 	if len(at) == 0 {
 		return nil, false
 	}
-	// The text before, between and after the labels
+	// Literal text segments before, between, and after chip labels.
 	parts := make([]string, 0, len(at)+1)
 	from := 0
 	for _, span := range at {
@@ -121,7 +107,7 @@ func Unfolded(shown, sent string) ([]Folded, bool) {
 	var out []Folded
 	for i, span := range at {
 		label := shown[span[0]:span[1]]
-		// A label with a character count takes exactly that many characters, and the text after the label must follow them
+		// Long-paste labels include an exact character count.
 		if n, counted := labelChars(label); counted {
 			k := rest
 			for range n {
@@ -142,7 +128,7 @@ func Unfolded(shown, sent string) ([]Folded, bool) {
 			rest = k + len(next)
 			continue
 		}
-		// The last paste runs up to the text after the last label
+		// The final paste extends to the trailing literal text.
 		if i == len(at)-1 {
 			paste := sent[rest:end]
 			if !reads(label, paste) {
@@ -151,9 +137,7 @@ func Unfolded(shown, sent string) ([]Folded, bool) {
 			out = append(out, Folded{Label: label, Text: paste})
 			break
 		}
-		// Any other paste ends at the first place where the text after its label begins and the label matches the text up to there.
-		// Lines are counted while the places are tried, so a place where the line count differs from the count in the label is skipped
-		// without writing a label for all the text before it
+		// Match intermediate short pastes up to the next literal segment where line count and label match.
 		next, found := parts[i+1], false
 		lines, counted := 1, rest
 		for from := rest; from <= end; {
@@ -177,13 +161,12 @@ func Unfolded(shown, sent string) ([]Folded, bool) {
 	return out, true
 }
 
-// Fallback returns the folder in the system's temporary folder where pasted images are kept when a client does not choose a folder for
-// them.
+// Fallback returns the default temporary directory for pasted images.
 func Fallback() string {
 	return filepath.Join(os.TempDir(), "icebath-attached")
 }
 
-// compact writes a count in a few characters: thousands as k and millions as M, with one decimal place unless that place is zero.
+// compact formats large counts using k and M suffixes.
 func compact(n int) string {
 	scaled := func(v float64, suffix string) string {
 		return strings.TrimSuffix(strconv.FormatFloat(v, 'f', 1, 64), ".0") + suffix
@@ -197,14 +180,13 @@ func compact(n int) string {
 	return strconv.Itoa(n)
 }
 
-// shortLine returns text on one line, with each run of white space made a single space and every ]] broken apart so a label never
-// contains one. It also reports whether that line is short enough for a chip to show in full.
+// shortLine collapses whitespace to single spaces, breaks "]]" tokens, and reports whether the line fits within foldWhole.
 func shortLine(text string) (string, bool) {
 	one := strings.ReplaceAll(strings.Join(strings.Fields(text), " "), "]]", "] ]")
 	return one, utf8.RuneCountInString(one) <= foldWhole
 }
 
-// reads reports whether label is the chip label for a paste of text, under any number that tells two such labels apart.
+// reads reports whether label matches Label(text, n) for any disambiguation index.
 func reads(label, text string) bool {
 	if label == Label(text, 0) {
 		return true
@@ -218,9 +200,7 @@ func reads(label, text string) bool {
 	return false
 }
 
-// labelChars returns the character count that a long paste's label gives, and false when the label shows the whole paste. It reads
-// only the last bracket in the label, where Label puts the counts after any text, so a short paste that quotes a long paste's label is
-// never taken for a long paste.
+// labelChars extracts the character count from a long-paste label, returning false for inline labels.
 func labelChars(label string) (int, bool) {
 	_, rest, ok := strings.Cut(label[strings.LastIndexByte(label, '[')+1:], " · ")
 	if !ok {

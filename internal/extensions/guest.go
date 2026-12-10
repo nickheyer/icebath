@@ -28,21 +28,17 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// Starts an extension may make inside the window before it is left stopped, and the window
+// Crash-loop backoff limit, unload grace timeout, and max buffered stderr line size.
 const (
 	maxStarts   = 3
 	startWindow = 5 * time.Minute
-	// Time an extension gets to run its unload before it is ended
 	unloadGrace = 3 * time.Second
-	// Most of a line an extension writes that is held before it is written as a line of its own
-	logLine = 64 << 10
+	logLine     = 64 << 10
 )
 
-// Why an extension stopped on purpose does not run
-var errStopped = errors.New("the extension was stopped")
+var errStopped = errors.New("extension stopped")
 
-// Code of one extension of one profile: started the first time it is needed, started again after it ended on its own unless it keeps
-// ending, and what it registered
+// Guest manages a running extension process for one profile, restarting on crashes up to maxStarts within startWindow.
 type Guest struct {
 	host      *Extensions
 	profile   string
@@ -51,47 +47,45 @@ type Guest struct {
 	process   Process
 	conn      *wire.Conn
 	regs      []*protocolv1.Registration
-	// Sets of registrations the extension sent since it started, so a set sent while it loads is not replaced by the one load answered
+	// Incremented on Changed frames so an in-flight Load response does not overwrite newer registrations.
 	changes int
-	// Closed once the start under way ended, and what ends that start before it is done
+	// Closed when the current launch attempt finishes; abort cancels it early.
 	starting chan struct{}
 	abort    context.CancelFunc
-	// Calls of icebath to the extension under way that are part of a load, its own load among them: a request it asks naming no cause while
-	// any of them runs is taken as part of a load, so it never waits on an extension still starting that may be waiting on that load
+	// Active host-to-guest calls originated during Load; untagged guest requests during this time are treated as part of loading to avoid deadlocks.
 	loadCalls atomic.Int32
-	// Why its last start failed or it ended, and when it started lately
+	// Most recent startup or exit error and recent start timestamps.
 	failed error
 	starts []time.Time
-	// Stopped on purpose, so it is not started again
+	// True after Stop so the guest does not auto-restart.
 	stopped bool
-	// Fetches of its secret stores under way, while which what it asks of the profile's settings and variables is read without the stores
+	// Active secret store fetches; while > 0, guest reads config without secret stores to avoid recursion.
 	fetching atomic.Int32
-	// Log of what it writes, closed as it stops
+	// Stderr log writer, closed on stop.
 	log *logWriter
 }
 
-// Extension the guest runs
+// Extension returns the Extension metadata for this guest.
 func (g *Guest) Extension() *Extension { return g.extension }
 
-// Profile the guest runs for
+// Profile returns the profile name for this guest.
 func (g *Guest) Profile() string { return g.profile }
 
-// What the extension registered, nothing before it started
+// Registrations returns the capabilities registered by this guest.
 func (g *Guest) Registrations() []*protocolv1.Registration {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return g.regs
 }
 
-// Why the extension is not running, nil while it runs or has not started
+// Failed returns the most recent start or exit error, or nil if running or not yet started.
 func (g *Guest) Failed() error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return g.failed
 }
 
-// Why the extension is not started again when it is needed, nil when it is: it was stopped, or it ended too often of late, until a person
-// starts it again
+// Held returns an error if the guest is intentionally stopped or crash-looping, or nil if it can be started.
 func (g *Guest) Held() error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -113,29 +107,26 @@ func (g *Guest) Held() error {
 	return g.failed
 }
 
-// Whether its code runs now
+// Running reports whether the guest currently has an active connection.
 func (g *Guest) Running() bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return g.conn != nil
 }
 
-// Marks a fetch of the extension's secret stores under way until the function it answers runs
+// Fetching marks an active secret-store fetch for this guest until the returned callback runs.
 func (g *Guest) Fetching() func() {
 	g.fetching.Add(1)
 	return func() { g.fetching.Add(-1) }
 }
 
-// Guests of the extensions of the profile that are on and run code, each started, those that fail to start left with why. None in safe
-// mode. Asked through the settings of a request some extension asks as part of its load, those still starting are left starting rather
-// than waited for, as they may be waiting on that load. The profile is looked after in the background from then on
+// Guests ensures all enabled code extensions for cfg's profile are started, or returns nil in safe mode.
 func (h *Extensions) Guests(cfg *config.Config) []*Guest {
 	return h.started(h.ctx, cfg)
 }
 
-// Guests of the profile as Guests answers them, those still starting waited for no longer than the start limit of the profile, the default
-// one when it sets none, and not past the context: one still starting then is answered as it stands, and the listeners are told once its
-// start ended, as after every start
+// Settled starts all enabled code extensions for cfg's profile, waiting up to the profile's LoadLimit (or ctx cancellation).
+// Extensions still starting when the timeout expires are returned as-is; listeners are notified when they finish starting.
 func (h *Extensions) Settled(ctx context.Context, cfg *config.Config) []*Guest {
 	limit := cfg.GetDuration(extensionsconfig.LoadLimit)
 	if limit <= 0 {
@@ -147,7 +138,7 @@ func (h *Extensions) Settled(ctx context.Context, cfg *config.Config) []*Guest {
 	return h.started(ctx, cfg)
 }
 
-// Guests of the profile that are on and run code, each started side by side and waited for until the context ends
+// started launches all enabled code extensions for cfg's profile concurrently and waits until ctx completes.
 func (h *Extensions) started(ctx context.Context, cfg *config.Config) []*Guest {
 	h.attend(cfg.Profile())
 	wait := !h.asked(cfg)
@@ -165,23 +156,20 @@ func (h *Extensions) started(ctx context.Context, cfg *config.Config) []*Guest {
 	return out
 }
 
-// Key of the context of a request an extension asks as part of a load: one it asks while its own load runs, or one asked as part of a
-// call made under such a context, so the extensions it reaches that are still starting, which may be waiting on that load, are not waited
-// for
+// loadKey marks contexts belonging to an extension Load call chain so dependent lookups do not deadlock waiting on starting guests.
 type loadKey struct{}
 
-// Context of a request asked as part of a load
+// inLoad marks ctx as executing inside an extension load call chain.
 func inLoad(ctx context.Context) context.Context {
 	return context.WithValue(ctx, loadKey{}, true)
 }
 
-// Whether the context is of a request asked as part of a load
+// loading reports whether ctx is inside an extension load call chain.
 func loading(ctx context.Context) bool {
 	return ctx != nil && ctx.Value(loadKey{}) != nil
 }
 
-// Marks the settings a request asked as part of a load reads, which reach the guests through registrants that take no context, such as
-// those of tools and hooks, until the function it answers runs
+// asking increments the active load-request count for cfg until the returned callback runs.
 func (h *Extensions) asking(cfg *config.Config) func() {
 	h.mu.Lock()
 	h.askers[cfg]++
@@ -195,21 +183,21 @@ func (h *Extensions) asking(cfg *config.Config) func() {
 	}
 }
 
-// Whether the settings are those of a request asked as part of a load
+// asked reports whether cfg is currently used by an in-flight extension load request.
 func (h *Extensions) asked(cfg *config.Config) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.askers[cfg] > 0
 }
 
-// Guests of the profile whose code runs now, by name. None of them is started
+// Running returns currently running guests for profile sorted by extension name, without starting stopped extensions.
 func (h *Extensions) Running(profile string) []*Guest {
 	out := slices.DeleteFunc(h.Known(profile), func(g *Guest) bool { return !g.Running() })
 	slices.SortFunc(out, func(a, b *Guest) int { return strings.Compare(a.extension.Name, b.extension.Name) })
 	return out
 }
 
-// Guest of the extension of the profile when its code runs now
+// Runs returns the guest for profile and name if it is currently running.
 func (h *Extensions) Runs(profile, name string) (*Guest, bool) {
 	h.mu.Lock()
 	guest := h.guests[guestKey{profile, name}]
@@ -220,7 +208,7 @@ func (h *Extensions) Runs(profile, name string) (*Guest, bool) {
 	return guest, true
 }
 
-// Guests of the profile the host made, running or not, which keep why they stopped
+// Known returns all guest handles tracked for profile, whether running or stopped.
 func (h *Extensions) Known(profile string) []*Guest {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -233,7 +221,7 @@ func (h *Extensions) Known(profile string) []*Guest {
 	return out
 }
 
-// Guest of an extension of the profile, made the first time. One whose folder changed since is made again
+// guest returns the Guest for profile and e, replacing any existing guest if the extension install digest or timestamp changed.
 func (h *Extensions) guest(profile string, e *Extension) *Guest {
 	key := guestKey{profile, e.Name}
 	h.mu.Lock()
@@ -252,7 +240,7 @@ func (h *Extensions) guest(profile string, e *Extension) *Guest {
 	return guest
 }
 
-// Guest of an extension of the profile that is on, started, false when the profile has no such extension running code
+// Guest returns a running Guest for the named enabled extension in cfg's profile, starting it if needed.
 func (h *Extensions) Guest(cfg *config.Config, name string) (*Guest, bool) {
 	h.attend(cfg.Profile())
 	e, ok := h.Extension(cfg, name)
@@ -263,8 +251,7 @@ func (h *Extensions) Guest(cfg *config.Config, name string) (*Guest, bool) {
 	return guest, guest.ensure(h.ctx, !h.asked(cfg)) == nil
 }
 
-// Guest of an extension of the profile that is on, started when its code does not run, or why it can't be in a sentence a user reads:
-// it is off or gone, safe mode leaves extensions out, or its code did not start
+// Up returns a running Guest for name or a user-facing error explaining why it cannot run.
 func (h *Extensions) Up(cfg *config.Config, name string) (*Guest, error) {
 	if guest, ok := h.Guest(cfg, name); ok {
 		return guest, nil
@@ -272,25 +259,23 @@ func (h *Extensions) Up(cfg *config.Config, name string) (*Guest, error) {
 	e, found := h.Extension(cfg, name)
 	switch {
 	case !found:
-		return nil, fmt.Errorf("The extension %s is not installed in this profile.", name)
+		return nil, fmt.Errorf("Extension %s is not installed in this profile.", name)
 	case Safe(cfg):
-		return nil, fmt.Errorf("The extension %s does not run in safe mode.", e.Title())
+		return nil, fmt.Errorf("Extension %s does not run in safe mode.", e.Title())
 	case !e.On:
-		return nil, fmt.Errorf("The extension %s is off. Turn it on in /extensions.", e.Title())
+		return nil, fmt.Errorf("Extension %s is disabled. Enable it in /extensions.", e.Title())
 	case e.Problem != "":
-		return nil, fmt.Errorf("The extension %s can't load: %s", e.Title(), e.Problem)
+		return nil, fmt.Errorf("Extension %s cannot load: %s", e.Title(), e.Problem)
 	}
 	for _, known := range h.Known(cfg.Profile()) {
 		if known.extension.Name == name && known.Failed() != nil {
-			return nil, fmt.Errorf("The extension %s did not start: %w", e.Title(), known.Failed())
+			return nil, fmt.Errorf("Extension %s failed to start: %w", e.Title(), known.Failed())
 		}
 	}
-	return nil, fmt.Errorf("The extension %s did not start. Its log in /extensions says why.", e.Title())
+	return nil, fmt.Errorf("Extension %s failed to start. Check its log in /extensions.", e.Title())
 }
 
-// Starts the extension unless it runs, refusing while it ended too often of late. One start runs at a time, on the host's own context so a
-// caller that stops waiting never fails it, and every caller waiting on a start is answered how that start went. Without wait, for a
-// request asked as part of a load that the start may be waiting on, a start under way is answered that it is still starting
+// ensure starts the guest if not running, coalescing concurrent start attempts and blocking until started unless wait is false.
 func (g *Guest) ensure(ctx context.Context, wait bool) error {
 	g.mu.Lock()
 	switch {
@@ -316,7 +301,7 @@ func (g *Guest) ensure(ctx context.Context, wait bool) error {
 	starting := g.starting
 	g.mu.Unlock()
 	if !wait {
-		return fmt.Errorf("The extension %s is still starting, so it can't answer yet. Ask again once it has started.", g.extension.Name)
+		return fmt.Errorf("extension %s is still starting; try again after startup completes", g.extension.Name)
 	}
 	select {
 	case <-starting:
@@ -331,7 +316,7 @@ func (g *Guest) ensure(ctx context.Context, wait bool) error {
 	return cmp.Or(g.failed, errStopped)
 }
 
-// Runs one start, then tells those waiting on it how it went
+// launch runs start and broadcasts the result to waiters.
 func (g *Guest) launch(ctx context.Context, abort context.CancelFunc, done chan struct{}) {
 	err := g.start(ctx)
 	abort()
@@ -340,24 +325,22 @@ func (g *Guest) launch(ctx context.Context, abort context.CancelFunc, done chan 
 	close(done)
 	g.mu.Unlock()
 	if err != nil && !errors.Is(err, errStopped) {
-		log.Warn().Str("extension", g.extension.Name).Str("profile", g.profile).Err(err).Msg("An extension did not start")
+		log.Warn().Str("extension", g.extension.Name).Str("profile", g.profile).Err(err).Msg("Failed to start extension")
 		g.host.changed(g.profile)
 	}
 }
 
-// Starts the extension's code and loads it. What it asks as part of a load is served as asked as part of a load: a request naming as its
-// cause a call made under a load, its own load among them, or one naming no cause while any call of icebath to it that is part of a load
-// runs, which is as close as such a request is told
+// start launches the extension process and sends the Load handshake, propagating load-chain context to prevent startup deadlocks.
 func (g *Guest) start(ctx context.Context) error {
 	if ctx.Err() != nil {
-		// Ended before it began, by a stop or by the host closing, so no code of it is started for nothing
+		// Aborted before process launch by Stop or host shutdown.
 		return errStopped
 	}
 	cfg := g.host.Config(g.profile)
 	m := g.extension.Manifest
 	runtime, ok := g.host.Runtime(m.Runtime)
 	if !ok {
-		return fmt.Errorf("this icebath build can't run %s extensions", m.Runtime)
+		return fmt.Errorf("this icebath build does not support %s extensions", m.Runtime)
 	}
 	data := g.extension.DataDir(cfg)
 	if err := os.MkdirAll(data, 0o700); err != nil {
@@ -372,7 +355,7 @@ func (g *Guest) start(ctx context.Context) error {
 		CallLimit: time.Duration(m.Limits.CallSeconds) * time.Second, Cache: g.host.cache(cfg), Log: logs})
 	if err != nil {
 		logs.Close()
-		return fmt.Errorf("%s did not start: %w", m.Name, err)
+		return fmt.Errorf("%s failed to start: %w", m.Name, err)
 	}
 	conn := wire.NewConn(process, process, func(ctx context.Context, frame *protocolv1.Frame) (proto.Message, error) {
 		if loading(wire.Cause(ctx)) || frame.GetCause() == 0 && g.loadCalls.Load() > 0 {
@@ -385,7 +368,7 @@ func (g *Guest) start(ctx context.Context) error {
 		process.Stop()
 		g.ended(conn, process)
 	}()
-	// The load is a load, so what the extension asks as part of it, naming it as the cause, is too
+	// Tag the Load context so requests made during Load propagate the load chain.
 	load, cancel := context.WithCancel(inLoad(ctx))
 	if limit := cfg.GetDuration(extensionsconfig.LoadLimit); limit > 0 {
 		cancel()
@@ -401,7 +384,7 @@ func (g *Guest) start(ctx context.Context) error {
 		Version: m.Version, Dir: g.extension.Dir, Data: data, Profile: g.profile}}}, &regs)
 	g.loadCalls.Add(-1)
 	if err == nil && regs.GetProtocol() != wire.Version {
-		err = fmt.Errorf("it speaks protocol version %d and this icebath speaks %d. Rebuild it with this icebath's extensionsdk",
+		err = fmt.Errorf("uses protocol version %d, but this icebath requires %d; rebuild with this version's extensionsdk",
 			regs.GetProtocol(), wire.Version)
 	}
 	if err != nil {
@@ -412,27 +395,27 @@ func (g *Guest) start(ctx context.Context) error {
 		case g.isStopped():
 			return errStopped
 		case errors.Is(err, context.DeadlineExceeded):
-			return fmt.Errorf("%s took longer than %s to start", m.Name, limitText(cfg, extensionsconfig.LoadLimit))
+			return fmt.Errorf("%s exceeded the %s startup timeout", m.Name, limitText(cfg, extensionsconfig.LoadLimit))
 		case coded && answered.Code == protocolv1.Code_CODE_UNKNOWN:
-			return fmt.Errorf("%s is not compatible with this icebath's loader: %w. Rebuild it with this icebath's extensionsdk", m.Name, err)
+			return fmt.Errorf("%s is incompatible with this icebath loader: %w; rebuild with this version's extensionsdk", m.Name, err)
 		case coded && answered.Code == protocolv1.Code_CODE_DENIED:
 			return fmt.Errorf("%s refused to load: %w", m.Name, err)
 		}
-		return fmt.Errorf("%s failed as it loaded: %w", m.Name, err)
+		return fmt.Errorf("%s failed to load: %w", m.Name, err)
 	}
 	g.mu.Lock()
 	if g.stopped {
-		// Stopped while it loaded, so it ends at once rather than run with nothing that ever stops it
+		// Stopped mid-load; unload immediately instead of leaking a running process.
 		g.mu.Unlock()
 		unload(conn, process, logs)
 		return errStopped
 	}
 	select {
 	case <-conn.Done():
-		// Ended right after it loaded, before it was held, so what lets go of its code once it ends found nothing to let go of
+		// Exited immediately after Load before registration completed.
 		g.mu.Unlock()
 		logs.Close()
-		return fmt.Errorf("%s stopped as it started: %w", m.Name, cmp.Or(process.Err(), errors.New("it ended on its own")))
+		return fmt.Errorf("%s exited during startup: %w", m.Name, cmp.Or(process.Err(), errors.New("unexpected exit")))
 	default:
 	}
 	g.process, g.conn, g.log = process, conn, logs
@@ -450,21 +433,20 @@ func (g *Guest) isStopped() bool {
 	return g.stopped
 }
 
-// Variables the host sets for an extension's program: the extension it runs as, its folder and its own data folder
+// Extension environment variables injected into extension child processes.
 const (
 	nameVariable = "ICEBATH_EXTENSION_NAME"
 	dirVariable  = "ICEBATH_EXTENSION_DIR"
 	dataVariable = "ICEBATH_EXTENSION_DATA"
 )
 
-// Environment of an extension's program: what a command of the profile gets, none of its credentials, with what keeps an icebath it runs
-// on its profile and what says which extension it runs as
+// environ builds the child process environment without credentials, adding extension identity and directory variables.
 func (g *Guest) environ(cfg *config.Config, data string) []string {
 	return proc.Environ(g.host.terminal.ChildEnv(cfg, map[string]string{nameVariable: g.extension.Name, dirVariable: g.extension.Dir,
 		dataVariable: data}))
 }
 
-// Lets go of an extension's code that ended, so the next need starts it again
+// ended cleans up after an unexpected extension exit so the next call can restart it.
 func (g *Guest) ended(conn *wire.Conn, process Process) {
 	g.mu.Lock()
 	if g.conn != conn {
@@ -476,20 +458,19 @@ func (g *Guest) ended(conn *wire.Conn, process Process) {
 	g.log = nil
 	stopped := g.stopped
 	if !stopped {
-		g.failed = fmt.Errorf("%s stopped: %w", g.extension.Name, cmp.Or(process.Err(), errors.New("it ended on its own")))
+		g.failed = fmt.Errorf("%s exited: %w", g.extension.Name, cmp.Or(process.Err(), errors.New("unexpected exit")))
 	}
 	g.mu.Unlock()
 	if logs != nil {
 		logs.Close()
 	}
 	if !stopped {
-		log.Warn().Str("extension", g.extension.Name).Str("profile", g.profile).Err(process.Err()).Msg("An extension stopped")
+		log.Warn().Str("extension", g.extension.Name).Str("profile", g.profile).Err(process.Err()).Msg("Extension exited unexpectedly")
 		g.host.changed(g.profile)
 	}
 }
 
-// Ends the extension's code after its unload, never to start it again. A start under way is ended first and waited for, so nothing of it
-// runs once this returns
+// Stop sends an unload notification and stops the extension process, preventing future auto-restarts.
 func (g *Guest) Stop() error {
 	g.mu.Lock()
 	g.stopped = true
@@ -509,7 +490,7 @@ func (g *Guest) Stop() error {
 	return unload(conn, process, logs)
 }
 
-// Ends an extension's code after its unload, given the time it gets for it, and closes its log
+// unload sends an unload frame with a grace timeout, stops the process, and closes the log file.
 func unload(conn *wire.Conn, process Process, logs *logWriter) error {
 	ctx, cancel := context.WithTimeout(context.Background(), unloadGrace)
 	defer cancel()
@@ -521,9 +502,7 @@ func unload(conn *wire.Conn, process Process, logs *logWriter) error {
 	return err
 }
 
-// Asks a registration of the extension, starting it first when it does not run, the answer read into result unless it is nil. The call
-// ends once the limit given runs out, the extension's call limit for none. Asked as part of a load, an extension still starting is answered
-// that it is rather than waited for
+// Call invokes a registered handler on the extension, starting it first if needed unless ctx is inside a load chain.
 func (g *Guest) Call(ctx context.Context, kind, key string, request, result proto.Message, limit time.Duration) error {
 	if err := g.ensure(ctx, !loading(ctx)); err != nil {
 		return err
@@ -531,7 +510,7 @@ func (g *Guest) Call(ctx context.Context, kind, key string, request, result prot
 	return g.Ask(ctx, kind, key, request, result, limit)
 }
 
-// Asks a registration of the extension while it runs, never starting it, as Call does otherwise
+// Ask invokes a registered handler on an already-running extension without starting it.
 func (g *Guest) Ask(ctx context.Context, kind, key string, request, result proto.Message, limit time.Duration) error {
 	g.mu.Lock()
 	conn := g.conn
@@ -555,24 +534,22 @@ func (g *Guest) Ask(ctx context.Context, kind, key string, request, result proto
 	err = conn.Call(call, &protocolv1.Frame{Body: &protocolv1.Frame_Call{Call: &protocolv1.Call{Kind: kind, Key: key, Request: asked}}}, result)
 	if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
 		g.host.silence(g, kind)
-		return fmt.Errorf("%s did not answer within %s", g.extension.Name, limit)
+		return fmt.Errorf("%s timed out after %s", g.extension.Name, limit)
 	}
-	// What the extension answered of the call, by its code, the code kept for whoever reads the failure
+	// Preserve the wire.Error while adding user-facing context for the error code.
 	if answered, ok := errors.AsType[*wire.Error](err); ok {
 		switch answered.Code {
 		case protocolv1.Code_CODE_DENIED:
-			return fmt.Errorf("%s refused it: %w", g.extension.Name, err)
+			return fmt.Errorf("%s denied the request: %w", g.extension.Name, err)
 		case protocolv1.Code_CODE_UNKNOWN:
-			return fmt.Errorf("%s has nothing that answers it: %w", g.extension.Name, err)
+			return fmt.Errorf("%s does not handle that request: %w", g.extension.Name, err)
 		}
 		return fmt.Errorf("%s failed: %w", g.extension.Name, err)
 	}
 	return err
 }
 
-// What an extension writes to its standard error, a whole line at a time: masked into its file of the profile's logs folder, which is
-// written as every log of icebath is and has each start marked in it, and said in the log of icebath at debug level, or as warnings while
-// extensions.debug is on
+// logWriter streams extension stderr lines to a redacted log file and forwards them to the main log.
 type logWriter struct {
 	extension string
 	debug     bool
@@ -581,12 +558,12 @@ type logWriter struct {
 	rest      []byte
 }
 
-// File of the log of an extension's starts, in the logs folder of the profile
+// LogPath returns the default extension log file path for name in cfg's profile.
 func LogPath(cfg *config.Config, name string) string {
 	return filepath.Join(cfg.ProfileDir(cfg.Profile()), "logs", "extensions", name+".log")
 }
 
-// Log of an extension's start, in the logs folder of the profile or its own, the start marked in it
+// openLog opens the extension's stderr log file and writes a startup timestamp header.
 func openLog(cfg *config.Config, e *Extension, debug bool) (*logWriter, error) {
 	file := logs.File(cfg, e.LogFile(cfg)).Within(cfg.ProfileDir(cfg.Profile()))
 	if _, err := file.Write(fmt.Appendf(nil, "Started %s\n", time.Now().Format(time.RFC3339))); err != nil {
@@ -595,7 +572,7 @@ func openLog(cfg *config.Config, e *Extension, debug bool) (*logWriter, error) {
 	return &logWriter{extension: e.Name, debug: debug, file: file}, nil
 }
 
-// One line the extension wrote: masked into its file, and said in the log of icebath
+// line writes one redacted line to the extension log file and emits it to the main logger.
 func (w *logWriter) line(line string) {
 	line = strings.TrimRight(line, "\r")
 	w.file.Write([]byte(redact.Logged(line) + "\n"))
@@ -626,7 +603,7 @@ func (w *logWriter) Write(data []byte) (int, error) {
 		taken += at + 1
 	}
 	if len(w.rest)-taken > logLine {
-		// A line that never ends is written in parts, so what the extension writes is never held whole
+		// Flush oversized lines without waiting for a newline to bound buffer memory.
 		w.line(string(w.rest[taken:]))
 		taken = len(w.rest)
 	}
@@ -634,7 +611,7 @@ func (w *logWriter) Write(data []byte) (int, error) {
 	return len(data), nil
 }
 
-// Writes what the extension left without a line break as a line, and closes the file
+// Close flushes any trailing partial line and closes the log file.
 func (w *logWriter) Close() error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -650,7 +627,7 @@ func (w *logWriter) Close() error {
 	return err
 }
 
-// Stops an extension's code and starts it again at once, its failures of late forgotten
+// Restart stops an extension, clears its crash history, and immediately starts it again.
 func (h *Extensions) Restart(cfg *config.Config, name string) error {
 	if err := h.stopOne(cfg.Profile(), name); err != nil {
 		return err
@@ -662,18 +639,18 @@ func (h *Extensions) Restart(cfg *config.Config, name string) error {
 	e, found := h.Extension(cfg, name)
 	switch {
 	case !found:
-		return fmt.Errorf("No extension is called %s.", name)
+		return fmt.Errorf("Extension %s is not installed.", name)
 	case !e.On:
-		return fmt.Errorf("%s is off.", name)
+		return fmt.Errorf("%s is disabled.", name)
 	case e.Problem != "":
 		return errors.New(e.Problem)
 	case !e.Manifest.Code():
-		return fmt.Errorf("%s has no code to run.", name)
+		return fmt.Errorf("%s does not have executable code.", name)
 	}
 	for _, guest := range h.Known(cfg.Profile()) {
 		if guest.extension.Name == name && guest.Failed() != nil {
 			return guest.Failed()
 		}
 	}
-	return fmt.Errorf("%s did not start.", name)
+	return fmt.Errorf("%s failed to start.", name)
 }

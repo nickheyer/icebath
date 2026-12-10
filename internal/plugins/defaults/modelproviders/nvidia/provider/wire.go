@@ -7,10 +7,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// Host of NVIDIA's cloud, which bills requests to the application that sent them
+// cloudHost is NVIDIA's hosted API domain that tracks application billing headers.
 const cloudHost = "integrate.api.nvidia.com"
 
-// Tool messages without the name and tool_name fields NIM's schema refuses
+// messages strips name and tool_name from tool messages, which NIM's schema rejects.
 func messages(_ *provider.Call, messages []map[string]any) []map[string]any {
 	out := make([]map[string]any, len(messages))
 	for i, m := range messages {
@@ -26,7 +26,7 @@ func messages(_ *provider.Call, messages []map[string]any) []map[string]any {
 	return out
 }
 
-// Attribution NVIDIA's cloud bills icebath's requests under
+// headers adds the billing attribution header for requests to NVIDIA's hosted API.
 func headers(call *provider.Call) map[string]string {
 	if httpx.BaseHostMatches(call.Route.BaseURL, cloudHost) {
 		return map[string]string{"X-BILLING-INVOKE-ORIGIN": "IcebathAgent"}

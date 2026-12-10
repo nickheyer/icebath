@@ -7,7 +7,7 @@ connector_slug: neon_mcp
 description: 'Neon serverless Postgres: projects, branches, and SQL.'
 source: https://neon.com/docs/ai/neon-mcp-server
 
-# Official vendor-hosted remote MCP (URL-only — icebath never spawns a local
+# Official vendor-hosted remote MCP (URL-only: icebath never spawns a local
 # process for this entry). Native OAuth 2.1 + Dynamic Client Registration
 # (verified live: RFC 9728 protected-resource metadata -> AS metadata with
 # registration_endpoint); icebath's MCP client + mcp_oauth_manager handle

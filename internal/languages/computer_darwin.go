@@ -7,10 +7,10 @@ import (
 	"time"
 )
 
-// A language of the list macOS keeps of the user's languages
+// appleLanguage matches a language tag in macOS AppleLanguages output.
 var appleLanguage = regexp.MustCompile(`"?([A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*)"?`)
 
-// The first language of the user's preferred languages of macOS, as the defaults of the global domain list them
+// system returns the user's primary macOS language from global defaults.
 func system() string {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
@@ -24,5 +24,5 @@ func system() string {
 	return ""
 }
 
-// macOS tells its languages through a program alone
+// direct returns "" on macOS because reading AppleLanguages requires running defaults.
 func direct() string { return "" }

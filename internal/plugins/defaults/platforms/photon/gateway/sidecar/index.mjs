@@ -1,8 +1,8 @@
-// icebath — Photon Spectrum sidecar
+// icebath: Photon Spectrum sidecar
 //
 // Spawned by icebath's Photon chat app plugin to bridge BOTH directions
 // of messaging to Photon's Spectrum platform via the `spectrum-ts` SDK (the
-// SDK is TypeScript-only, so a Node sidecar is unavoidable — there is no
+// SDK is TypeScript-only, so a Node sidecar is unavoidable; there is no
 // Go SDK and no public HTTP message API).
 //
 // Inbound  (gRPC -> icebath): the SDK's `app.messages` async iterator is a
@@ -46,21 +46,21 @@
 // On SIGINT/SIGTERM the sidecar calls `app.stop()` (3s graceful) before
 // exiting. Logs go to stderr; icebath supervises restart.
 //
-// Requires a pinned spectrum-ts version — the SDK ships breaking majors; the
+// Requires a pinned spectrum-ts version; the SDK ships breaking majors, so the
 // pin lives in package.json and package-lock.json.
 //
 // Env vars (required):
 //   PHOTON_PROJECT_ID      (== the project's spectrumProjectId)
 //   PHOTON_PROJECT_SECRET
-//   PHOTON_SIDECAR_PORT    (0 binds a free port, named in the "listening on" line)
+//   PHOTON_SIDECAR_PORT    (0 binds a free port, printed in the "listening on" line)
 //   PHOTON_SIDECAR_TOKEN
 // Optional:
 //   PHOTON_SIDECAR_BIND    (default 127.0.0.1)
 //   PHOTON_SIDECAR_WATCH_STDIN  "1" = exit when stdin hits EOF (set by the
-//                          adapter, which holds our stdin pipe — parent-death
-//                          detection so a dead gateway can't orphan us)
+//                          adapter, which leaves stdin open for parent-death
+//                          detection so a dead gateway can't orphan this process)
 //   PHOTON_TELEMETRY       enable Spectrum SDK telemetry ("true"/"1"/"on"/"yes";
-//                          default off — set by the chat app's Telemetry setting)
+//                          default off; set by the chat app's Telemetry setting)
 
 import http from "node:http";
 import crypto from "node:crypto";
@@ -85,7 +85,7 @@ const telemetry = /^(1|true|yes|on)$/i.test(
 
 // Inbound binary content is read into memory and base64-inlined on the NDJSON
 // event so icebath can cache the real bytes (and the agent can see
-// images / transcribe voice). Cap the size we inline — above it we forward
+// images / transcribe voice). Cap the inline size; above it we forward
 // metadata only and the adapter surfaces a text marker, so one large clip can't
 // balloon a single NDJSON line. Override via PHOTON_MAX_INLINE_ATTACHMENT_BYTES.
 const MAX_INLINE_ATTACHMENT_BYTES =
@@ -103,7 +103,7 @@ const STREAM_INTERRUPTED_DEGRADE_COUNT =
 // forever without erroring; we track when it last yielded and, once it has
 // been silent past this threshold, drive a cheap authenticated probe. Silence
 // alone NEVER degrades the stream (shared lines can be quiet for hours) and a
-// rejected probe is INCONCLUSIVE, never proof either way — degradation
+// rejected probe is INCONCLUSIVE, never proof either way; degradation
 // requires silence past the threshold plus a probe-proven live channel.
 // A non-positive threshold disables the watchdog.
 const STREAM_SILENCE_PROBE_MS = (() => {
@@ -195,7 +195,7 @@ function scheduleStreamRestart() {
     }
     console.error(
       `photon-sidecar: upstream stream degraded for ${degradedForMs}ms; ` +
-        "exiting so icebath can start the sidecar anew"
+        "exiting so icebath can restart the sidecar"
     );
     process.exit(75);
   }, STREAM_DEGRADED_RESTART_MS + 1000);
@@ -264,8 +264,8 @@ console.log = (...args) => {
 
 // Upstream liveness probe (see `/probe` handler). A synthetic DM space id +
 // a unique-per-probe bogus message id drive a cheap unary read over the same
-// gRPC channel the inbound stream uses, so we can tell a live channel from a
-// half-open ("zombie") one. `space.get` is purely local in shared/dedicated
+// gRPC channel the inbound stream uses, so we can distinguish a live channel from
+// a half-open ("zombie") channel. `space.get` is purely local in shared/dedicated
 // mode (no chat is created or messaged); only the message read hits the wire.
 const PROBE_SPACE_ID = process.env.PHOTON_PROBE_SPACE_ID || "any;-;+10000000000";
 
@@ -337,9 +337,9 @@ const app = await Spectrum({
   telemetry,
 });
 
-// Effect-name → native effect id map. Optional chaining: an SDK build
+// Effect-name -> native effect id map. Optional chaining: an SDK build
 // without the iMessage effect surface (or a test stub) must not crash the
-// sidecar at import — /send-effect then rejects with "unsupported effect".
+// sidecar at import; /send-effect then rejects with "unsupported effect".
 const MESSAGE_EFFECTS = imessage?.effect?.message || {};
 
 // ---------------------------------------------------------------------------
@@ -353,9 +353,9 @@ const knownSpaces = new Map();
 // `space.getMessage` round trip when tapping back on a recent message.
 const knownMessages = new Map();
 // One reaction handle per reacted-to message (key `${spaceId}\0${messageId}`,
-// value {emoji, handle}) — mirrors iMessage's one-tapback-per-sender
+// value {emoji, handle}), mirroring iMessage's one-tapback-per-sender
 // semantics; a new /react on the same target overwrites the slot. The handle
-// is the outbound reaction Message returned by `target.react()`, kept so
+// is the outbound reaction Message returned by `target.react()`, saved so
 // /unreact can `unsend()` it later.
 const reactionHandles = new Map();
 
@@ -485,7 +485,7 @@ async function normalizeBinaryContent(content) {
 // adapter can populate the gateway's `reply_to_text` (context: WHAT was
 // tapped back). The SDK only emits a reaction once it has resolved the full
 // target Message (toReactionMessages bails otherwise), so `target.content` is
-// hydrated here — no extra round trip. Handles plain text and our patched mixed
+// hydrated here with no extra round trip. Handles plain text and our patched mixed
 // text+attachment groups (first text child); null for attachment/voice-only
 // targets. Capped so one long bubble can't balloon the NDJSON line.
 const REACTION_TARGET_TEXT_CAP = 2000;
@@ -548,9 +548,9 @@ async function normalizeContent(content) {
   }
   if (content.type === "read") {
     // spectrum-ts v12.5+ surfaces an inbound read receipt only after it has
-    // verified that the target is one of our outbound messages. Keep the
-    // receipt lightweight: icebath records it as telemetry, never as an agent
-    // prompt.
+    // verified that the target is one of our outbound messages. Return only
+    // lightweight receipt fields: icebath records it as telemetry, never as an
+    // agent prompt.
     return {
       type: "read",
       targetMessageId: content.target?.id ?? null,
@@ -565,7 +565,7 @@ async function normalizeContent(content) {
       targetMessageId: target?.id ?? null,
       // Lets icebath gate "is this a reaction to one of MY messages" without
       // tracking every outbound id. May be null if the provider doesn't
-      // hydrate the target — icebath falls back to its own sent-id cache.
+      // hydrate the target; in that case, icebath falls back to its own sent-id cache.
       targetDirection: target?.direction ?? null,
       // Text of the reacted-to message, so icebath can correlate the tapback to
       // the gateway's reply_to_text. Null for attachment/voice-only targets.
@@ -573,10 +573,10 @@ async function normalizeContent(content) {
     };
   }
   // iMessage threaded (swipe) reply: spectrum 12.x wraps it as
-  // {type: "reply", content: <inner Content>, target: <Message>}. Normalise the
-  // inner content with the normal ladder and carry a light pointer to the
+  // {type: "reply", content: <inner Content>, target: <Message>}. Normalize the
+  // inner content with the normal ladder and include a light pointer to the
   // quoted message, so icebath can unwrap it instead of dropping the user's
-  // words as "content type not handled" (#100663).
+  // text as "content type not handled" (#100663).
   if (content.type === "reply") {
     const target = content.target;
     return {
@@ -590,9 +590,9 @@ async function normalizeContent(content) {
       targetText: reactionTargetText(target),
     };
   }
-  // A user tapping a poll choice arrives as `poll_option` carrying the chosen
-  // option title + whether it was selected (true) or deselected (false). This
-  // is how a native iMessage poll's vote streams back — icebath turns a
+  // A user tapping a poll choice arrives as `poll_option` with the chosen
+  // option title and whether it was selected (true) or deselected (false). This
+  // is how a native iMessage poll vote streams back; icebath turns a
   // selection into the answer that resolves a pending `clarify`.
   if (content.type === "poll_option") {
     return {
@@ -602,8 +602,8 @@ async function normalizeContent(content) {
       pollTitle: content.poll?.title ?? null,
     };
   }
-  // The poll message itself (its creation) — surfaced for completeness so the
-  // agent isn't told "content type not handled" if it sees the echo.
+  // The poll message itself (its creation), surfaced for completeness so the
+  // agent does not receive "content type not handled" if it sees the echo.
   if (content.type === "poll") {
     return {
       type: "poll",
@@ -648,7 +648,7 @@ async function normalizeEvent(space, message) {
       platform: message.platform || space.__platform || "iMessage",
       space: {
         id: space.id ?? msgSpace.id ?? null,
-        // iMessage spaces carry `type` ("dm"|"group") and `phone` directly.
+        // iMessage spaces include `type` ("dm"|"group") and `phone` directly.
         type: space.type ?? msgSpace.type ?? "dm",
         phone: space.phone ?? msgSpace.phone ?? null,
       },
@@ -667,7 +667,7 @@ async function normalizeEvent(space, message) {
 
 function inboundStreamErrorMessage(e) {
   const msg = e && e.message ? e.message : String(e);
-  let out = "photon-sidecar: inbound stream errored — restarting: " + msg;
+  let out = "photon-sidecar: inbound stream errored, restarting: " + msg;
 
   // The Spectrum SDK surfaces Photon cloud CatchUpEvents failures as an
   // iMessage internal error. Local icebath allowlists cannot cause or fix this:
@@ -699,9 +699,9 @@ function inboundStreamErrorMessage(e) {
   for (;;) {
     try {
       for await (const [space, message] of app.messages) {
-        backoff = 1000; // healthy traffic — reset
+        backoff = 1000; // healthy traffic: reset
         markStreamHealthy();
-        // Every yield — any direction — proves the inbound stream is live.
+        // Every yield (in any direction) proves the inbound stream is live.
         noteInboundYield();
         // Only forward inbound messages (ignore our own outbound echoes).
         if (message && message.direction && message.direction !== "inbound") {
@@ -714,7 +714,7 @@ function inboundStreamErrorMessage(e) {
         await deliver(JSON.stringify(event));
         await acknowledgeInboundRead(message);
       }
-      console.error("photon-sidecar: inbound stream ended — re-subscribing");
+      console.error("photon-sidecar: inbound stream ended, re-subscribing");
       markStreamRecovering("inbound stream ended");
     } catch (e) {
       const reason = e && e.message ? e.message : String(e);
@@ -731,8 +731,8 @@ function inboundStreamErrorMessage(e) {
 // ---------------------------------------------------------------------------
 // Zombie-stream watchdog: detect a half-open gRPC stream the SDK can't see.
 //
-// The inbound iterator above can hang forever on a half-open socket — no
-// error, no end — so the re-subscribe loop never fires and classifyStreamLog
+// The inbound iterator above can hang forever on a half-open socket (no
+// error, no end), so the re-subscribe loop never fires and classifyStreamLog
 // never sees a "[spectrum.stream]" line. We track the iterator's last yield
 // (noteInboundYield) and, once it has been silent past
 // STREAM_SILENCE_PROBE_MS, drive a cheap unary read (space.getMessage on a
@@ -742,7 +742,7 @@ function inboundStreamErrorMessage(e) {
 //     is the dead part -> markStreamDegraded -> existing exit-75 restart path.
 //   probe inconclusive (rejected/hung) -> do NOTHING: the network may just be
 //     down, and in that case the iterator eventually throws and the
-//     re-subscribe loop recovers on its own. Never restart on silence alone —
+//     re-subscribe loop recovers automatically. Never restart based only on silence:
 //     shared lines can be legitimately quiet for hours.
 
 async function probeUpstream() {
@@ -800,7 +800,7 @@ async function zombieWatchdogTick() {
       staleness.zombieSuspected = true;
       const reason =
         `inbound stream silent for ${silentForMs}ms while an upstream probe ` +
-        "succeeded — half-open (zombie) gRPC stream suspected";
+        "succeeded; half-open (zombie) gRPC stream suspected";
       console.error("photon-sidecar: " + reason);
       markStreamDegraded(reason);
     }
@@ -866,7 +866,7 @@ function classifySidecarError(err) {
   // Spectrum raises AuthenticationError("Target not allowed for this
   // project") from space.send when a shared/free-tier line tries to
   // initiate an outbound conversation with a new target. That is a plan
-  // limitation, not a transient fault — surface a dedicated class so the
+  // limitation, not a transient fault; surface a dedicated class so the
   // adapter can explain it instead of retrying (issues #50971/#51897).
   if (lowered.includes("target not allowed")) {
     return { errorClass: "target_not_allowed", retryable: false };
@@ -909,7 +909,7 @@ function serverError(res, err) {
   res.statusCode = 500;
   res.setHeader("Content-Type", "application/json");
   const classified = classifySidecarError(err);
-  // Don't leak stack traces or raw exception text to the caller — even
+  // Don't leak stack traces or raw exception text to the caller: even
   // though we listen on loopback, the supervisor logs the real error. The
   // adapter only needs a safe class plus retryability.
   res.end(JSON.stringify({
@@ -931,7 +931,7 @@ function handleInbound(req, res) {
   res.setHeader("Content-Type", "application/x-ndjson");
   res.setHeader("Cache-Control", "no-store");
   res.setHeader("Connection", "keep-alive");
-  // One consumer at a time — a fresh connection (e.g. after a reconnect)
+  // One consumer at a time; a fresh connection (e.g. after a reconnect)
   // supersedes the previous one.
   if (consumerRes && consumerRes !== res) {
     try {
@@ -941,8 +941,8 @@ function handleInbound(req, res) {
     }
   }
   setConsumer(res);
-  // Heartbeat keeps the socket warm through idle periods and lets the
-  // side detect a dead pipe promptly.
+  // Heartbeat prevents idle socket timeouts and lets this side detect a dead
+  // pipe promptly.
   const heartbeat = setInterval(() => {
     try {
       res.write("\n");
@@ -982,7 +982,7 @@ async function resolveSpace(spaceId) {
       );
     }
   }
-  // Anything else — typically an opaque group GUID — is rehydrated from the
+  // Anything else (typically an opaque group GUID) is rehydrated from the
   // persisted id via `space.get`, so group spaces stay reachable after a
   // sidecar restart even before any fresh inbound message in that group.
   if (!space) {
@@ -1003,7 +1003,7 @@ async function resolveSpace(spaceId) {
   return space;
 }
 
-// Constant-time token comparison — don't leak the token via `!==` timing.
+// Constant-time token comparison: don't leak the token via `!==` timing.
 const _tokenBuf = Buffer.from(sharedToken);
 function tokenOk(header) {
   if (typeof header !== "string") return false;
@@ -1042,7 +1042,7 @@ const server = http.createServer(async (req, res) => {
       // channel the inbound stream uses. STRICT semantics: only a completed
       // round-trip (resolution, or a not-found rejection for our synthetic
       // id) counts as alive; any other rejection or a timeout is
-      // INCONCLUSIVE — never reported as alive.
+      // INCONCLUSIVE, never reported as alive.
       const outcome = await probeUpstream();
       if (outcome.alive) {
         return ok(res, { alive: true, outcome: "alive" });
@@ -1169,7 +1169,7 @@ const server = http.createServer(async (req, res) => {
       }
       // Restart-recovery: the live handle is gone, so try rehydrating the
       // reaction message by id and retracting it. Only outbound messages can
-      // be unsent — if the provider rehydrates it as inbound (or not at all)
+      // be unsent; if the provider rehydrates it as inbound (or not at all)
       // this throws, and that's an expected soft failure, not a sidecar bug:
       // a stale tapback self-heals when the next /react replaces it.
       if (reactionId) {
@@ -1239,14 +1239,14 @@ const server = http.createServer(async (req, res) => {
       "photon-sidecar: handler error: " +
         (e && e.stack ? e.stack : String(e))
     );
-    // serverError() intentionally returns a generic message — see its
+    // serverError() intentionally returns a generic message; see its
     // body for the rationale.
     return serverError(res, e);
   }
 });
 
-// Port 0 has the system pick a free port; the line below names the port that
-// was really bound, which is how icebath learns where to reach the sidecar.
+// Port 0 lets the system pick a free port; the line below prints the port that
+// was bound, which is how icebath learns where to reach the sidecar.
 server.listen(port, bind, () => {
   const bound = server.address();
   const actual = bound && typeof bound === "object" ? bound.port : port;
@@ -1275,11 +1275,11 @@ async function shutdown(signal) {
 process.on("SIGINT", () => shutdown("SIGINT"));
 process.on("SIGTERM", () => shutdown("SIGTERM"));
 
-// Lifetime binding to the parent. The adapter spawns us with stdin as a pipe
-// it holds open; EOF means the gateway process is gone — including hard
+// Lifetime binding to the parent. The adapter spawns us with stdin as an open
+// pipe; EOF means the gateway process exited, including hard
 // deaths (crash, SIGKILL) where no signal and no /shutdown ever reaches us.
-// Without this, an orphaned sidecar squats the port and keeps consuming the
-// inbound gRPC stream, and every replacement spawn dies on EADDRINUSE.
+// Without this, an orphaned sidecar squats the port and continues consuming the
+// inbound gRPC stream, and every replacement spawn fails with EADDRINUSE.
 // Opt-in via env so manual `node index.mjs` runs aren't affected.
 if (process.env.PHOTON_SIDECAR_WATCH_STDIN === "1") {
   process.stdin.resume();
@@ -1287,8 +1287,8 @@ if (process.env.PHOTON_SIDECAR_WATCH_STDIN === "1") {
   process.stdin.on("error", () => shutdown("stdin error (parent exited)"));
 }
 
-// Don't let a stray promise rejection take the process down silently — handlers
-// catch their own errors, so log and keep serving (icebath supervises restart on
+// Don't let a stray promise rejection take the process down silently; handlers
+// catch their own errors, so log and continue serving (icebath supervises restart on
 // a real fatal exit).
 process.on("unhandledRejection", (reason) => {
   console.error(

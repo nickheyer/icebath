@@ -5,11 +5,10 @@ import (
 	"slices"
 )
 
-// How many of the messages a chat's session was last sent are kept by their ids
+// takenKept is the maximum number of processed message IDs retained per route.
 const takenKept = 64
 
-// Notes that a message was answered or sent to a session, so its writer changing it later changes nothing: on the connection, and
-// with the chat when it went to the chat's session, where it outlasts the connection
+// reached records a processed message ID on link and r so subsequent edits are ignored.
 func (g *Gateway) reached(link *Link, r *route, chat Chat, id string) {
 	if id == "" {
 		return
@@ -34,9 +33,7 @@ func (g *Gateway) reached(link *Link, r *route, chat Chat, id string) {
 	r.mu.Unlock()
 }
 
-// Whether a message its writer changed is read as it stands now. One that was answered or sent to a session stays as it was read:
-// the agent has taken it up, and a second wording is no second question. One no session read, such as one that did not name the bot
-// until it was changed, is read as any message is, and what the chat kept of its first wording goes
+// reworded reports whether an edited message should be processed as new and removes unforwarded edits from group context.
 func (g *Gateway) reworded(ctx context.Context, link *Link, message Message) bool {
 	if message.ID == "" {
 		return false
@@ -66,7 +63,7 @@ func (g *Gateway) reworded(ctx context.Context, link *Link, message Message) boo
 		if said.Own || !slices.Contains(said.IDs, message.ID) {
 			return false
 		}
-		// A session was sent it, which the chat remembers longer than the connection does
+		// Preserve messages already forwarded to a session; route persists longer than link.taken.
 		if said.Route != "" {
 			heard = true
 			return false

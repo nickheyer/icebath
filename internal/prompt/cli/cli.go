@@ -33,19 +33,19 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 		Use:     "prompt-size",
 		GroupID: cli.GroupSessions,
 		Short:   "Show system prompt and tool definition sizes",
-		Long: "Shows, part by part, how many bytes the system prompt and the tool descriptions take for a session started in this folder. " +
-			"Use prompt-size to see what fills the model's context window before you send anything.",
+		Long: "Shows the byte breakdown of the system prompt and tool definitions for a session started in this directory. " +
+			"Use prompt-size to inspect initial context usage.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			out := cmd.OutOrStdout()
 			directory, err := os.Getwd()
 			if err != nil {
-				fmt.Fprintln(out, "✗ The size of the system prompt could not be worked out. The current folder can't be read.")
+				fmt.Fprintln(out, "✗ Could not calculate system prompt size: failed to read current directory.")
 				return cli.Exit(1)
 			}
 			response, err := service.Size(cmd.Context(), &promptv1.SizeRequest{Directory: directory, Platform: platform})
 			if err != nil {
-				fmt.Fprintln(out, "✗ The size of the system prompt could not be worked out. "+strs.Full(rpcerr.Reason(cmd.Context(), err)))
+				fmt.Fprintln(out, "✗ Could not calculate system prompt size: "+strs.Full(rpcerr.Reason(cmd.Context(), err)))
 				return cli.Exit(1)
 			}
 			if sizeJSON {
@@ -55,12 +55,12 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 			return err
 		},
 	}
-	size.Flags().StringVar(&platform, "platform", "tui", "Where the session runs: tui for this app, cli, cron and so on")
+	size.Flags().StringVar(&platform, "platform", "tui", "Target surface: tui, cli, cron, etc.")
 	size.Flags().BoolVar(&sizeJSON, "json", false, "Print the breakdown as JSON")
 	return []*cobra.Command{size}
 }
 
-// Size in words, right aligned in ten columns
+// sized10 formats a byte count right-aligned in 10 columns.
 func sized10(n int64) string {
 	return fmt.Sprintf("%10s", strs.Size(float64(n)))
 }
@@ -68,8 +68,8 @@ func sized10(n int64) string {
 func breakdown(size *promptv1.SizeResponse) string {
 	model := cmp.Or(size.GetModel(), "no model set")
 	lines := []string{
-		"System prompt for a session in this folder, shown in " + strings.ToLower(prompt.SurfaceTitle(size.GetPlatform())) + ", with " + model, "",
-		"  Whole prompt   " + sized10(size.GetBytes()) + ", " + strs.Counted(float64(size.GetChars()), "characters"),
+		"System prompt for this directory, " + strings.ToLower(prompt.SurfaceTitle(size.GetPlatform())) + ", " + model, "",
+		"  Total prompt   " + sized10(size.GetBytes()) + ", " + strs.Counted(float64(size.GetChars()), "characters"),
 	}
 	if sections := size.GetSections(); len(sections) > 0 {
 		lines = append(lines, "", "  Parts")

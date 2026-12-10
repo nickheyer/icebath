@@ -11,8 +11,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
-// The tasks and task events of a board's file restored into a folder whose name holds ?, # or an escape are counted in that file, not in
-// one cut short at the first of those characters, tasks first (upstream hermes_cli/backup_restore.py, _count_kanban_rows)
+// TestTallyReadsABoardInAFolderOfAnyName verifies that Tally reads kanban databases in directories containing ?, #, or percent-encoded characters.
 func TestTallyReadsABoardInAFolderOfAnyName(t *testing.T) {
 	name := "a#b%20c"
 	if runtime.GOOS != "windows" {
@@ -48,17 +47,17 @@ func TestTallyReadsABoardInAFolderOfAnyName(t *testing.T) {
 	at := backup.Kept{Path: "boards/main/kanban.db", Shared: true, Kind: backup.State, Database: true, Title: "Task boards"}
 	found, ok := (kept{}).Tally(t.Context(), at, file)
 	if !ok || len(found) != 2 || found[0].N != 2 || found[0].What != "tasks" || found[1].N != events || found[1].What != "events" {
-		t.Fatalf("Tally of the board at %s = %+v %v; want 2 tasks and %d events", file, found, ok, events)
+		t.Fatalf("Tally(%s) = (%+v, %v), want 2 tasks and %d events", file, found, ok, events)
 	}
-	// Another file of the boards' folder is no board, so it is not counted
+	// Non-board database files in the boards directory must be skipped.
 	other := at
 	other.Path = "boards/main/notes.db"
 	if found, ok := (kept{}).Tally(t.Context(), other, file); ok || found != nil {
-		t.Fatalf("Tally of a file that is no board = %+v %v; want none", found, ok)
+		t.Fatalf("Tally(non-board) = (%+v, %v), want nil, false", found, ok)
 	}
 }
 
-// A board whose file lacks the events table is not counted at all, which never reads as a board that holds no tasks
+// TestTallySkipsAFileWithoutEvents verifies that Tally skips databases missing the task_events table.
 func TestTallySkipsAFileWithoutEvents(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "kanban.db")
 	uri, err := sqlitex.URI(file, "")
@@ -78,6 +77,6 @@ func TestTallySkipsAFileWithoutEvents(t *testing.T) {
 	db.Close()
 	at := backup.Kept{Path: "boards/main/kanban.db", Shared: true, Kind: backup.State, Database: true, Title: "Task boards"}
 	if found, ok := (kept{}).Tally(t.Context(), at, file); ok || found != nil {
-		t.Fatalf("Tally of a board without events = %+v %v; want none", found, ok)
+		t.Fatalf("Tally(missing task_events) = (%+v, %v), want nil, false", found, ok)
 	}
 }

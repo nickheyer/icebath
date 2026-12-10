@@ -15,20 +15,19 @@ import (
 
 type checks struct{}
 
-// Who can read the trajectories of a profile, which hold everything the agent saw and did, and the datasets they and the traces of its
-// sessions went to that anyone can read
+// Register adds trajectory file permission and public dataset upload checks.
 func Register(host *security.Security) {
 	host.Register(checks{})
 }
 
 func (checks) Checks(*config.Config) []security.Check {
 	return []security.Check{
-		{Name: "trajectories.readable", Title: "Who can read the trajectories", Run: readable},
-		{Name: "trajectories.upload", Title: "Trajectories anyone can read", Online: true, Run: public},
+		{Name: "trajectories.readable", Title: "Trajectory file permissions", Run: readable},
+		{Name: "trajectories.upload", Title: "Public trajectory datasets", Online: true, Run: public},
 	}
 }
 
-// Whether people other than its owner may read or change the folder of the trajectories or anything in it
+// readable checks whether other users can read or modify the trajectories folder or its contents.
 func readable(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	root := trajectories.Folder(cfg)
 	var open []string
@@ -48,10 +47,9 @@ func readable(_ context.Context, cfg *config.Config) ([]security.Finding, error)
 	if len(open) == 0 {
 		return nil, nil
 	}
-	return []security.Finding{{Severity: security.High, Title: "Others can " + reach.Said() + " the profile's trajectories",
-		About: reach.Subject() + " can " + reach.Said() + " " + open[0] + ", where the trajectories store every prompt, every agent " +
-			"reply and every tool result.",
-		Fix:     "Restrict the trajectories folder to your user, or choose a private Folder under Trajectories in /settings.",
+	return []security.Finding{{Severity: security.High, Title: "Others can " + reach.Said() + " profile trajectories",
+		About:   reach.Subject() + " can " + reach.Said() + " " + open[0] + ", which stores prompts, agent replies, and tool results.",
+		Fix:     "Restrict the trajectories folder to your user, or set a private Folder under Trajectories in /settings.",
 		Repairs: "Makes the trajectories folder and its contents readable only by you.",
 		Repair: func(context.Context) (string, error) {
 			for _, path := range open {
@@ -59,11 +57,11 @@ func readable(_ context.Context, cfg *config.Config) ([]security.Finding, error)
 					return "", err
 				}
 			}
-			return "The trajectories are yours alone now.", nil
+			return "Restricted trajectories to owner-only access.", nil
 		}}}, nil
 }
 
-// Datasets of the user's Hugging Face account that the trajectories and the traces of the profile's sessions went to and anyone can read
+// public flags public Hugging Face datasets that received profile trajectories or traces.
 func public(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	folder := export.Exports(cfg.ProfileDir(cfg.Profile()))
 	seen := map[string]bool{}
@@ -75,18 +73,18 @@ func public(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 		seen[upload.Repo] = true
 		repo, endpoint := upload.Repo, upload.Endpoint
 		out = append(out, security.Finding{Key: repo, Severity: security.Medium,
-			Title: "The profile's sessions were uploaded to the dataset " + repo + ", which is public",
-			About: "Its trajectories or traces contain the agent's prompts and actions. Known secrets are masked, but everything else " +
-				"from its sessions, such as the files it read, is public.",
-			Fix:     "Make the dataset private in its settings on Hugging Face, or remove what you did not mean to share.",
-			Repairs: "Makes the dataset " + repo + " private, with the profile's Hugging Face token.",
+			Title: "Profile sessions were uploaded to public dataset " + repo,
+			About: "Uploaded trajectories or traces contain agent prompts and actions. Known secrets are masked, but other session " +
+				"content (such as read files) is public.",
+			Fix:     "Make the dataset private in Hugging Face settings, or delete data you did not intend to share.",
+			Repairs: "Makes dataset " + repo + " private using the profile's Hugging Face token.",
 			Repair: func(ctx context.Context) (string, error) {
 				ctx, cancel := context.WithTimeout(ctx, time.Minute)
 				defer cancel()
 				if err := export.Private(ctx, web.Client(cfg, 0, true), folder, repo, export.Token(cfg.Getenv), endpoint); err != nil {
 					return "", err
 				}
-				return "The dataset " + repo + " is private now.", nil
+				return "Dataset " + repo + " is now private.", nil
 			}})
 	}
 	return out, nil

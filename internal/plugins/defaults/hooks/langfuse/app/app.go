@@ -30,13 +30,13 @@ const Screen = "langfuse"
 
 const pageContext = "langfuse"
 
-// How often the page reads the trace status while it is shown
+// refresh is the polling interval while the Langfuse screen is open.
 const refresh = 3 * time.Second
 
 var pageKeys = []keys.Action{
-	{ID: "langfuse.switch", Context: pageContext, Label: "toggle", Doc: "Turn sending the traces to Langfuse on or off", Default: []string{"o"}},
+	{ID: "langfuse.switch", Context: pageContext, Label: "toggle", Doc: "Enable or disable Langfuse trace export", Default: []string{"o"}},
 	{ID: "langfuse.test", Context: pageContext, Label: "test", Doc: "Send a test trace to Langfuse", Default: []string{"t"}},
-	{ID: "langfuse.flush", Context: pageContext, Label: "send", Doc: "Send the traces that wait now", Default: []string{"f"}},
+	{ID: "langfuse.flush", Context: pageContext, Label: "send", Doc: "Flush queued traces now", Default: []string{"f"}},
 	{ID: "langfuse.settings", Context: pageContext, Label: "settings", Doc: "Open the Langfuse settings", Default: []string{"s"}},
 }
 
@@ -65,15 +65,15 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	}}
 }
 
-// Trace status page for one profile, read again while it is shown
+// page renders Langfuse status for a single profile and polls for updates.
 type page struct {
 	kit     *tui.Kit
 	service langfusev1connect.LangfuseServiceClient
-	// Profile shown on the page, or the profile in use when empty
+	// Target profile name, or empty to use the active profile.
 	profile string
 	hub     *cards.Hub
 	card    *cards.Page
-	// Trace status from the last good read, and the last read error
+	// Latest fetched status and read error.
 	standing *langfusev1.Standing
 	err      error
 	loaded   bool
@@ -103,11 +103,11 @@ func (p *page) open() tea.Cmd {
 	})
 	hub, cmd := p.kit.Show(Screen, p.card)
 	p.hub = hub
-	p.hub.Busy("Reading the trace status...")
+	p.hub.Busy("Loading Langfuse status...")
 	return tea.Batch(cmd, p.load(), p.watch())
 }
 
-// Converts a stamp to a time, giving the zero time for a nil stamp
+// timeOf converts a protobuf timestamp to time.Time, returning the zero time if nil.
 func timeOf(at *timestamppb.Timestamp) time.Time {
 	if at == nil {
 		return time.Time{}
@@ -115,7 +115,7 @@ func timeOf(at *timestamppb.Timestamp) time.Time {
 	return at.AsTime()
 }
 
-// Yes or no
+// yes formats a boolean as Yes or No.
 func yes(on bool) string {
 	if on {
 		return "Yes"
@@ -123,9 +123,7 @@ func yes(on bool) string {
 	return "No"
 }
 
-// Page lines at width w: the sending state on one line, what leaves and its destination, the settings, the sending counts and what keeps
-// sending from working, each a block of text or kit facts. The page is blank while the hub's foot shows the first read's spinner, and
-// shows the kit's static failed text when no read has succeeded
+// lines builds the Langfuse screen content blocks for width w.
 func (p *page) lines(w int) []string {
 	t := p.kit.Env.Theme
 	switch {
@@ -138,13 +136,13 @@ func (p *page) lines(w int) []string {
 	state := ""
 	switch {
 	case s.GetOn() && s.GetKeysRefused():
-		state = render.Bad(t.Glyphs.Fail+" On, and Langfuse refused the keys", t)
+		state = render.Bad(t.Glyphs.Fail+" On (keys rejected)", t)
 	case s.GetOn() && s.GetFailure() != "":
-		state = render.Warm(t.Glyphs.Warn+" On, and sending fails", t)
+		state = render.Warm(t.Glyphs.Warn+" On (export failing)", t)
 	case s.GetOn():
-		state = render.Good(t.Glyphs.Live+" On, sending to "+s.GetAddress(), t)
+		state = render.Good(t.Glyphs.Live+" On, exporting to "+s.GetAddress(), t)
 	case s.GetEnabled():
-		state = render.Warm(t.Glyphs.Warn+" On, and nothing is sent", t)
+		state = render.Warm(t.Glyphs.Warn+" On (export paused)", t)
 	default:
 		state = render.Dim(t.Glyphs.Hollow+" Off", t)
 	}
@@ -154,10 +152,10 @@ func (p *page) lines(w int) []string {
 	lines := []string{state}
 	leaves := s.GetLeaves()
 	if !s.GetEnabled() {
-		leaves = "Once it is on, this profile's session prompts, replies, tool calls and tool results leave this computer for " +
-			s.GetAddress() + ", with " + s.GetCarried() + "."
+		leaves = "When enabled, session prompts, replies, tool calls, and results are sent to " +
+			s.GetAddress() + " (" + s.GetCarried() + ")."
 	}
-	// A stored secret shows dots, like every secret
+	// Mask configured secret keys.
 	secret := ""
 	if s.GetSecretKeySet() {
 		secret = "••••••••"
@@ -165,8 +163,8 @@ func (p *page) lines(w int) []string {
 	settings := render.Facts([]render.Fact{{Label: "Address", Value: s.GetAddress()},
 		{Label: "Public key", Value: strings.TrimSpace(s.GetPublicKey())}, {Label: "Secret key", Value: secret},
 		{Label: "Content", Value: strs.Full(s.GetCarried())},
-		{Label: "Share traced", Value: strconv.FormatFloat(s.GetSampleRate()*100, 'f', -1, 64) + "%"},
-		{Label: "Sender named", Value: yes(s.GetEndUser())}, {Label: "Images", Value: yes(s.GetMedia())},
+		{Label: "Sample rate", Value: strconv.FormatFloat(s.GetSampleRate()*100, 'f', -1, 64) + "%"},
+		{Label: "Include user IDs", Value: yes(s.GetEndUser())}, {Label: "Images", Value: yes(s.GetMedia())},
 		{Label: "Environment", Value: s.GetEnvironment()}, {Label: "Release", Value: s.GetRelease()}}, w, t)
 	last, waiting, spooled := "", "", ""
 	if at := timeOf(s.GetLast()); !at.IsZero() {
@@ -178,13 +176,13 @@ func (p *page) lines(w int) []string {
 	if s.GetSpooled() > 0 {
 		spooled = render.Warm(strs.Count(int(s.GetSpooled()), "batch"), t)
 	}
-	// The counts run from icebath's start
-	counts := render.Facts([]render.Fact{{Label: "Taken", Value: strs.Count(int(s.GetSent()), "observation")},
-		{Label: "Refused", Value: strs.Number(float64(s.GetRefused()))}, {Label: "Dropped unsent", Value: strs.Number(float64(s.GetDropped()))},
-		{Label: "Last taken", Value: last}, {Label: "Waiting", Value: waiting}, {Label: "Stored for the next start", Value: spooled}}, w, t)
+	// Counters reflect activity since icebath started.
+	counts := render.Facts([]render.Fact{{Label: "Accepted", Value: strs.Count(int(s.GetSent()), "observation")},
+		{Label: "Rejected", Value: strs.Number(float64(s.GetRefused()))}, {Label: "Dropped", Value: strs.Number(float64(s.GetDropped()))},
+		{Label: "Last accepted", Value: last}, {Label: "Queued", Value: waiting}, {Label: "Spooled on disk", Value: spooled}}, w, t)
 	var trouble []string
 	if s.GetFailure() != "" {
-		trouble = append(trouble, render.Warm("The last try failed: "+s.GetFailure(), t))
+		trouble = append(trouble, render.Warm("Last export error: "+s.GetFailure(), t))
 	}
 	for _, problem := range s.GetProblems() {
 		trouble = append(trouble, render.Bad(problem, t))
@@ -193,14 +191,12 @@ func (p *page) lines(w int) []string {
 		trouble = append(trouble, render.Warm(warning, t))
 	}
 	if s.GetOn() && !s.GetRunning() {
-		trouble = append(trouble, render.Warm("The service that sends the traces does not run in this icebath. Bring it up with /services up "+
-			"langfuse.", t))
+		trouble = append(trouble, render.Warm("The Langfuse export service is stopped. Start it with /services up langfuse.", t))
 	}
 	return render.Blocks(lines, []string{leaves}, settings, counts, trouble)
 }
 
-// Reads the trace status. A failed read raises its reason as a toast on the first read and on the first failure after a good read, so
-// the watch's reads do not repeat it
+// load fetches trace status and shows an error toast only on initial or newly failing reads.
 func (p *page) load() tea.Cmd {
 	return tui.AsyncTo(p.hub, func() func() tea.Cmd {
 		got, err := p.service.Status(p.kit.Env.Ctx, &langfusev1.ProfileRequest{Profile: p.profile})
@@ -221,7 +217,7 @@ func (p *page) load() tea.Cmd {
 	})
 }
 
-// Reads the trace status every three seconds while the page is shown
+// watch starts periodic status polling while the page remains visible.
 func (p *page) watch() tea.Cmd {
 	if p.watching {
 		return nil
@@ -246,18 +242,18 @@ func (p *page) tick() tea.Cmd {
 	})
 }
 
-// Turns sending on or off, asking first: turning it on says what leaves this computer and to where
+// toggle prompts for confirmation and enables or disables trace export.
 func (p *page) toggle(card *cards.Page) tea.Cmd {
 	if p.standing == nil || p.hub.Waiting() {
 		return nil
 	}
 	on := !p.standing.GetEnabled()
-	question := cards.Question{Text: "Stop sending the traces of this profile to " + p.standing.GetAddress() + "?", Verb: "Disable"}
-	busy := "Turning it off..."
+	question := cards.Question{Text: "Stop exporting traces for this profile to " + p.standing.GetAddress() + "?", Verb: "Disable"}
+	busy := "Disabling Langfuse..."
 	if on {
-		question = cards.Question{Text: "Send the prompts, replies, tool calls and results of this profile's sessions to " + p.standing.GetAddress() +
-			", carrying " + p.standing.GetCarried() + "?", Verb: "Enable"}
-		busy = "Turning it on..."
+		question = cards.Question{Text: "Send session prompts, replies, tool calls, and results for this profile to " + p.standing.GetAddress() +
+			" (" + p.standing.GetCarried() + ")?", Verb: "Enable"}
+		busy = "Enabling Langfuse..."
 	}
 	card.Confirm(question, func() tea.Cmd {
 		p.hub.Busy(busy)
@@ -271,7 +267,7 @@ func (p *page) toggle(card *cards.Page) tea.Cmd {
 	return nil
 }
 
-// Sends a test trace and reports the outcome in a toast
+// test sends a test trace and reports the result in a toast.
 func (p *page) test(*cards.Page) tea.Cmd {
 	p.hub.Busy("Sending a test trace...")
 	return tui.Call(p.hub, func() (*langfusev1.TestResponse, error) {
@@ -284,9 +280,9 @@ func (p *page) test(*cards.Page) tea.Cmd {
 	})
 }
 
-// Sends the traces that wait now
+// flush triggers immediate export of queued traces.
 func (p *page) flush(*cards.Page) tea.Cmd {
-	p.hub.Busy("Sending the traces that wait...")
+	p.hub.Busy("Flushing queued traces...")
 	return tui.Call(p.hub, func() (*langfusev1.ChangeResponse, error) {
 		return p.service.Flush(p.kit.Env.Ctx, &langfusev1.ProfileRequest{Profile: p.profile})
 	}, func(flushed *langfusev1.ChangeResponse) tea.Cmd {
@@ -298,7 +294,7 @@ func (p *page) flush(*cards.Page) tea.Cmd {
 	})
 }
 
-// Opens the Langfuse settings for the page profile
+// settings opens Langfuse configuration for the current profile.
 func (p *page) settings() tea.Cmd {
 	return tea.Batch(p.hub.Leave(), p.kit.Open(configapp.Settings, profile.Join(p.profile, langfuseconfig.Key)))
 }

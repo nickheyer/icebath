@@ -24,29 +24,29 @@ import (
 
 const toolset = "web"
 
-// Names of the web tools, which the views in a window name too
+// Tool names registered by the web package.
 const (
 	Search  = "web_search"
 	Extract = "web_extract"
 )
 
-// Most URLs one web_extract call reads
+// maxURLs limits the number of URLs per web_extract call.
 const maxURLs = 5
 
 type registrant struct {
 	backends *web.Registry
 	memo     *memo
-	// Held while the index of the page cache is read and written
+	// index serializes reads and writes to the page cache index.
 	index sync.Mutex
-	// Record of the calls while the debug log is on, in each profile's logs folder
+	// debug records tool telemetry when tools.web.debug is enabled.
 	debug *tools.Journal
-	// Reads PDF and office documents a page turns out to be
+	// documents extracts text from PDF and office document responses.
 	documents *document.Reader
-	// Where the agent's commands run, which may see a saved page at a path of their own
+	// terminal translates saved cache file paths for the session's command environment.
 	terminal *terminal.Terminal
 }
 
-// Registers the web tools, and gives what reads pages the way their page reading tool does, for every feature that reads one
+// Register registers web_search and web_extract and returns a web.Reader.
 func Register(registry *tools.Registry, backends *web.Registry, host *terminal.Terminal) web.Reader {
 	r := &registrant{backends: backends, memo: newMemo(), debug: &tools.Journal{Name: "web_tools"}, documents: document.New(), terminal: host}
 	registry.Register(r)
@@ -75,15 +75,15 @@ func (r *registrant) Tools() []tools.Def {
 			Check:          r.available,
 			Lacks:          lacksService,
 			MaxResultChars: 100_000,
-			// Reads pages of the web, which hold what anyone wrote, and keeps no state of the session
+			// Public web content is untrusted and read-only.
 			Effect:    tools.ReadOnly,
 			Parallel:  true,
 			Untrusted: true,
 			Search:    tools.Listed,
 			Basic:     true,
-			// Every call is one search of the turn's cap
+			// Count each call toward the per-turn search cap.
 			Counted: func(map[string]any) (string, int) { return tools.CapSearches, 1 },
-			// The results draw a card of every page found, so they are never cut
+			// Preserve full output for UI card rendering.
 			Preview: tools.Preview{Whole: true},
 			Summary: searchSummary,
 		},
@@ -100,26 +100,26 @@ func (r *registrant) Tools() []tools.Def {
 			Check:          r.available,
 			Lacks:          lacksService,
 			MaxResultChars: 100_000,
-			// A page that won't load is ordinary output
+			// Per-URL failures are returned inside the JSON result.
 			Effect:    tools.ReadOnly,
 			Parallel:  true,
 			Untrusted: true,
 			Fallible:  true,
 			Search:    tools.Listed,
-			// The text of pages read is long, so a cut keeps its start
+			// Truncate long page results in transcript previews.
 			Preview: tools.Preview{Long: true},
 			Summary: extractSummary,
 		},
 	}
 }
 
-// Line a pruned result of a search is kept as: the query and the size of what came back
+// searchSummary formats the one-line summary for a pruned web_search result.
 func searchSummary(args map[string]any, content string, length, _ int) string {
 	return fmt.Sprintf("[web_search] query='%s' (%s chars result)", tools.SummaryText(args, "query", "?"), strs.Thousands(length)) +
 		tools.SummaryFailure(content)
 }
 
-// Line a pruned result of a page read is kept as: the first address asked for, how many more there were and the size of what came back
+// extractSummary formats the one-line summary for a pruned web_extract result.
 func extractSummary(args map[string]any, content string, length, _ int) string {
 	urls, _ := args["urls"].([]any)
 	first := "?"
@@ -137,7 +137,7 @@ func extractSummary(args map[string]any, content string, length, _ int) string {
 	return "[web_extract] " + first + " (" + strs.Thousands(length) + " chars)" + tools.SummaryFailure(content)
 }
 
-// web_extract as the session's settings describe it, the character budget of a page its profile keeps quoted
+// extractSchema builds the web_extract schema using the profile's configured character limit.
 func extractSchema(env *tools.Env) map[string]any {
 	budget := webconfig.CharLimit
 	if env != nil && env.Config != nil {
@@ -154,7 +154,7 @@ func extractSchema(env *tools.Env) map[string]any {
 	)
 }
 
-// Whether some backend can answer for the session's profile, each backend asked whether it is set up once for the check
+// available reports whether at least one web backend is ready for env.Config.
 func (r *registrant) available(env *tools.Env) bool {
 	return r.backends.Read(env.Config).Available(env.Config)
 }
@@ -198,10 +198,10 @@ func (r *registrant) search(ctx context.Context, call *tools.Call) string {
 func (r *registrant) extract(ctx context.Context, call *tools.Call) string {
 	cfg := call.Env.Config
 	items, _ := call.Args["urls"].([]any)
-	// A call past the most URLs is refused with the count rather than reading some of them unsaid
+	// Reject oversized batches up front instead of silently dropping URLs.
 	if len(items) > maxURLs {
-		return tools.JSON(map[string]any{"success": false, "error": fmt.Sprintf("None of the URLs were read because this call gave %d, over the "+
-			"limit of %d per call. Split them over several calls.", len(items), maxURLs)})
+		return tools.JSON(map[string]any{"success": false, "error": fmt.Sprintf("Too many URLs (%d provided; maximum is %d per call). "+
+			"Split them across multiple calls.", len(items), maxURLs)})
 	}
 	asked, blocked := validate(cfg, items)
 	if blocked {
@@ -252,14 +252,14 @@ func (r *registrant) extract(ctx context.Context, call *tools.Call) string {
 	return result
 }
 
-// URLs of the items in the form a request sends, with the position each came at and an error page for each item that is no URL
+// wanted holds normalized request URLs, their original indices, and per-index errors for invalid items.
 type wanted struct {
 	urls      []string
 	positions []int
 	invalid   map[int]*web.Page
 }
 
-// Reads the items as URLs, refusing the whole call when one carries what looks like a secret, as written or as a request sends it
+// validate parses URL items and rejects the entire batch if any URL appears to contain a secret.
 func validate(cfg *config.Config, items []any) (wanted, bool) {
 	out := wanted{invalid: map[int]*web.Page{}}
 	for i, item := range items {
@@ -278,7 +278,7 @@ func validate(cfg *config.Config, items []any) (wanted, bool) {
 	return out, false
 }
 
-// URL of an item: a string, or an object with a url or else an href
+// itemURL extracts a URL string from a string item or an object's url/href field.
 func itemURL(item any) string {
 	if object, ok := item.(map[string]any); ok {
 		item = object["url"]
@@ -290,8 +290,7 @@ func itemURL(item any) string {
 	return strings.TrimSpace(url)
 }
 
-// Pages in the order asked: the fixed ones by position, the read ones at the positions they were asked from, a page the backend gave
-// nothing for marked so
+// merge combines fixed error pages and fetched pages in original request order.
 func merge(total int, fixed map[int]*web.Page, positions []int, urls []string, read []*web.Page) []*web.Page {
 	out := make([]*web.Page, total)
 	for position, page := range fixed {
@@ -307,7 +306,7 @@ func merge(total int, fixed map[int]*web.Page, positions []int, urls []string, r
 	return out
 }
 
-// Rows of the pages as the model reads them
+// rows formats extracted pages into JSON-serializable result entries.
 func rows(pages []*web.Page) []any {
 	out := make([]any, 0, len(pages))
 	for _, page := range pages {
@@ -326,8 +325,7 @@ func rows(pages []*web.Page) []any {
 	return out
 }
 
-// Per page character budget: the argument within the setting's bounds when it is a whole number, otherwise the setting, which holds itself
-// within them
+// charLimit resolves the per-page character limit from the tool argument or profile config.
 func (r *registrant) charLimit(cfg *config.Config, value any) int {
 	if n, ok := whole(value); ok {
 		return min(max(n, webconfig.MinCharLimit), webconfig.MaxCharLimit)
@@ -337,7 +335,7 @@ func (r *registrant) charLimit(cfg *config.Config, value any) int {
 
 var wholeText = regexp.MustCompile(`^[+-]?\d+$`)
 
-// Whole number of an argument: an integer, a number cut to one, a boolean as 0 or 1, or decimal text. false for anything else
+// whole parses an integer from a float64, bool, or numeric string.
 func whole(value any) (int, bool) {
 	switch v := value.(type) {
 	case float64:
@@ -359,7 +357,7 @@ func whole(value any) (int, bool) {
 	return 0, false
 }
 
-// Text of an argument: a string as it is, a number or boolean as written, anything else empty
+// text converts a string, bool, or float64 argument to string.
 func text(value any) string {
 	switch v := value.(type) {
 	case string:
@@ -372,7 +370,7 @@ func text(value any) string {
 	return ""
 }
 
-// Error result the model reads, the message cut to its bound, then the other fields
+// failure formats a bounded JSON error response.
 func failure(message string, extra map[string]any) string {
 	fields := map[string]any{"error": tools.BoundError(message)}
 	for key, value := range extra {
@@ -381,7 +379,7 @@ func failure(message string, extra map[string]any) string {
 	return tools.JSON(fields)
 }
 
-// JSON indented by two spaces, text left unescaped
+// indented encodes value as two-space indented JSON without HTML escaping.
 func indented(value any) string {
 	var out bytes.Buffer
 	encoder := json.NewEncoder(&out)
@@ -393,10 +391,10 @@ func indented(value any) string {
 	return strings.TrimSuffix(out.String(), "\n")
 }
 
-// What the web tools lack to run
-func lacksService(*tools.Env) string { return "It needs a web search service that is ready." }
+// lacksService explains why web tools are unavailable.
+func lacksService(*tools.Env) string { return "Requires a configured web search service." }
 
-// The group of the web tools, whose options are the area of web search
+// Groups registers the Web tool group and its settings area.
 func (r *registrant) Groups() []tools.Group {
 	return []tools.Group{{Title: "Web", Area: webareaconfig.Key, Order: 30}}
 }

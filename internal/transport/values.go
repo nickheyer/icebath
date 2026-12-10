@@ -9,13 +9,13 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// Text a decoded JSON value holds, empty for anything but a string
+// Text returns v as a string, or empty if v is not a string.
 func Text(v any) string {
 	s, _ := v.(string)
 	return s
 }
 
-// Copy of JSON shaped data that shares nothing with it. Values of other Go types in it come back as JSON decodes them
+// DeepCopy returns an independent deep clone of JSON-shaped data, round-tripping other Go types through JSON.
 func DeepCopy(v any) any {
 	switch t := v.(type) {
 	case nil, string, bool, float64, float32, int, int64, int32, uint, uint64, uint32, json.Number:
@@ -44,7 +44,7 @@ func DeepCopy(v any) any {
 	return out
 }
 
-// What a wire kept of a message under its carrier key, the zero value when it kept nothing there
+// Carried decodes a message carrier value under key into T, returning the zero value if absent or invalid.
 func Carried[T any](m *sessionsv1.Message, key string) T {
 	var kept T
 	if raw := m.GetCarriers()[key]; len(raw) > 0 {
@@ -53,14 +53,14 @@ func Carried[T any](m *sessionsv1.Message, key string) T {
 	return kept
 }
 
-// Address of a path under the base URL, the query the base carries, such as Azure's api-version, kept on it
+// Endpoint appends path to base while preserving query parameters (such as Azure api-version) and stripping fragments.
 func Endpoint(base, path string) (string, error) {
 	parsed, err := url.Parse(strings.TrimSpace(base))
 	if err != nil {
-		return "", fmt.Errorf("The Base URL %s can't be read: %w", base, err)
+		return "", fmt.Errorf("invalid Base URL %s: %w", base, err)
 	}
 	if parsed.Scheme == "" || parsed.Host == "" {
-		return "", fmt.Errorf("The Base URL %s must be a full address, such as https://host/v1.", base)
+		return "", fmt.Errorf("Base URL %s must include a scheme and host (such as https://host/v1).", base)
 	}
 	parsed.Fragment = ""
 	parsed.Path = strings.TrimRight(parsed.Path, "/") + path

@@ -17,11 +17,10 @@ import (
 
 func (s *store) Mark(ctx context.Context, mark *sessionsv1.MarkRequest) (*sessionsv1.Session, error) {
 	if mark.GetRead() && mark.GetUnread() {
-		return nil, fault.Refuse(fault.ReasonInvalidParams, "unread", "a request can't mark a session read and unread at once")
+		return nil, fault.Refuse(fault.ReasonInvalidParams, "unread", "cannot mark a session read and unread in the same request")
 	}
 	id := mark.GetId()
-	// scope is the conversation the marks applied to, and hidden has it by profile when the marks archived a conversation that was not
-	// archived, so the session hooks hear of the archive as they hear of the archive by filter
+	// scope holds the affected conversation lineage; hidden groups newly archived sessions by profile for delete hooks.
 	var scope []string
 	var hidden map[string][]string
 	err := s.write(ctx, func(tx *sql.Tx) error {
@@ -29,8 +28,7 @@ func (s *store) Mark(ctx context.Context, mark *sessionsv1.MarkRequest) (*sessio
 		if err := s.check(ctx, tx, id, false); err != nil {
 			return err
 		}
-		// Marks apply to the whole conversation, so a session looks the same whichever part of it a list shows. The store checks each
-		// part because another live process may run the conversation tip while a list shows an older part.
+		// Apply marks across the whole lineage and check ownership on each segment in case another process owns the tip.
 		var err error
 		if scope, err = lineage(ctx, tx, id); err != nil {
 			return err
@@ -48,7 +46,7 @@ func (s *store) Mark(ctx context.Context, mark *sessionsv1.MarkRequest) (*sessio
 			if err := set(`pinned = ?`, boolInt(mark.GetPinned())); err != nil {
 				return err
 			}
-			// Pinning brings a hidden session back into the lists, save a Bot Session, which stays hidden
+			// Pinning unhides ordinary sessions while keeping Bot Sessions hidden.
 			var botChat bool
 			if err := tx.QueryRowContext(ctx, `SELECT hidden <> 0 AND COALESCE(title, '') = ? FROM sessions WHERE id = ?`, sessions.BotChat, id).Scan(&botChat); err != nil {
 				return err
@@ -60,7 +58,7 @@ func (s *store) Mark(ctx context.Context, mark *sessionsv1.MarkRequest) (*sessio
 			}
 		}
 		if mark.Archived != nil {
-			// Only a session that was not archived makes the archive a real one, which the session hooks hear of
+			// Record newly archived sessions for delete hooks only when transitioning from unarchived.
 			var was int
 			if err := tx.QueryRowContext(ctx, `SELECT archived FROM sessions WHERE id = ?`, id).Scan(&was); err != nil {
 				return err
@@ -68,8 +66,7 @@ func (s *store) Mark(ctx context.Context, mark *sessionsv1.MarkRequest) (*sessio
 			if err := set(`archived = ?, auto_archived = 0`, boolInt(mark.GetArchived())); err != nil {
 				return err
 			}
-			// A deliberate archive retires the Bot Session title, so the conversation is an ordinary archived one, shown among the archived
-			// sessions, and the bot makes a fresh Bot Session at its next message
+			// Explicit archiving retires the Bot Session title so the next message starts a fresh Bot Session.
 			if mark.GetArchived() {
 				if _, err := retireBotChat(ctx, tx, id); err != nil {
 					return err
@@ -91,8 +88,7 @@ func (s *store) Mark(ctx context.Context, mark *sessionsv1.MarkRequest) (*sessio
 				return err
 			}
 		}
-		// The read watermark 0 lies before every activity, so the conversation reads as unread. NULL is a watermark never set, which reads
-		// as read
+		// Mark unread with 0 (older than all activity); NULL means read (never set).
 		if mark.GetUnread() {
 			if err := set(`last_read_at = 0`); err != nil {
 				return err
@@ -103,15 +99,14 @@ func (s *store) Mark(ctx context.Context, mark *sessionsv1.MarkRequest) (*sessio
 	if err != nil {
 		return nil, err
 	}
-	// Every part of the conversation changed, so a watcher that shows any part of it hears of the marks
+	// Notify watchers for every segment in the conversation.
 	s.changed(append([]string{id}, slices.DeleteFunc(scope, func(member string) bool { return member == id })...)...)
 	s.deleted(ctx, hidden, "archive", "")
 	return s.Get(ctx, id)
 }
 
 func (s *store) Update(ctx context.Context, id string, change sessions.Change) error {
-	// A change of the model or of the billing route replaces what the first accounted call sets, so the usage deltas queued before it land
-	// first. A drain that runs out of time lets the change go on
+	// Flush queued usage deltas before changing model or billing route so prior usage accounts against previous settings.
 	if change.Model != nil || change.Provider != nil || change.BaseURL != nil {
 		s.FlushUsage(ctx, sessions.UsageFlushWait)
 	}
@@ -133,7 +128,7 @@ func (s *store) Update(ctx context.Context, id string, change sessions.Change) e
 		sets = append(sets, "surface = ?")
 		args = append(args, surfaceName(*change.Surface))
 	}
-	// These columns keep an empty value unchanged, because none of them is ever unknown
+	// Write empty string verbatim for fields where empty string is meaningful rather than SQL NULL.
 	plain := func(column string, value *string) {
 		if value != nil {
 			sets = append(sets, column+" = ?")
@@ -175,9 +170,8 @@ func (s *store) Update(ctx context.Context, id string, change sessions.Change) e
 	return err
 }
 
-// mergeConfig merges patch into the session model settings in the transaction, each key as setSetting stores it: a nil value removes its
-// key and every other value is kept as its JSON. The keys the patch leaves alone keep their written form, and a session the store does not
-// have is sessions.ErrNotFound. A change of the store's own Update and the receipt operations session.sidecars and session.create share it
+// mergeConfig patches model_config in place within tx: nil removes a key, non-nil overwrites it,
+// and untouched keys stay intact (shared by Update, session.sidecars, and session.create).
 func mergeConfig(ctx context.Context, tx *sql.Tx, id string, patch map[string]any) error {
 	return reconfigure(ctx, tx, id, func(merged map[string]json.RawMessage) error {
 		for _, key := range slices.Sorted(maps.Keys(patch)) {
@@ -189,8 +183,7 @@ func mergeConfig(ctx context.Context, tx *sql.Tx, id string, patch map[string]an
 	})
 }
 
-// activityPatience is how long an activity stamp or clear retries a store that another writer holds. A stamp only observes what a session
-// does, so it gives up much sooner than other writes and never holds up the turn that makes it
+// activityPatience bounds lock retries for activity timestamps/clears so observer updates never stall active turns.
 const activityPatience = 500 * time.Millisecond
 
 func (s *store) Touch(ctx context.Context, id string, at time.Time, description, provenance string) error {
@@ -199,9 +192,9 @@ func (s *store) Touch(ctx context.Context, id string, at time.Time, description,
 	}
 	when := now()
 	if !at.IsZero() {
-		// Unix seconds from the whole seconds and the nanoseconds apart, which never overflow for a time far from now
+		// Compute Unix seconds separately from nanoseconds to avoid int64 nanosecond overflow on extreme timestamps.
 		if when = float64(at.Unix()) + float64(at.Nanosecond())/1e9; !sessions.Trusted(when) {
-			return fault.Refuse(fault.ReasonInvalidParams, "at", "The activity time lies outside the range of times the store keeps.")
+			return fault.Refuse(fault.ReasonInvalidParams, "at", "Activity timestamp is outside the trusted time range.")
 		}
 	}
 	landed := false
@@ -220,8 +213,7 @@ func (s *store) ClearActivity(ctx context.Context, id string) error {
 	if id == "" {
 		return nil
 	}
-	// A clear runs where a turn ends, so a session whose activity is clear already costs one read and no write. When the read fails, the
-	// write decides
+	// Fast-path skip via read connection when activity is already clear; fall back to write transaction if the read fails.
 	if db, done, err := s.read(ctx); err == nil {
 		already, err := clearAlready(ctx, db, id)
 		done()
@@ -241,10 +233,8 @@ func (s *store) ClearActivity(ctx context.Context, id string) error {
 	return err
 }
 
-// touchActivity stamps the session activity at when, in Unix seconds: the description as sessions.BoundActivity gives it and the
-// provenance as sessions.NormalizeProvenance gives it, all three in one statement, and only when when is later than the last activity of
-// the session or the session has none. It reports whether the stamp landed. A session that does not exist takes no stamp and gives no
-// error
+// touchActivity updates last_activity_at, bounded description, and normalized provenance if when is newer than existing activity.
+// Missing sessions are ignored without error.
 func touchActivity(ctx context.Context, q querier, id string, when float64, description, provenance string) (bool, error) {
 	result, err := q.ExecContext(ctx, `UPDATE sessions SET last_activity_at = ?, last_activity_description = ?, last_activity_provenance = ?
 		WHERE id = ? AND (last_activity_at IS NULL OR last_activity_at < ?)`,
@@ -256,8 +246,7 @@ func touchActivity(ctx context.Context, q querier, id string, when float64, desc
 	return n > 0, err
 }
 
-// clearActivity empties the session activity description and sets its provenance to unknown, keeping the last activity time. It reports
-// whether it changed the session: a session whose activity is clear already, and a session that does not exist, stay as they are
+// clearActivity clears activity description and sets provenance to unknown while preserving last_activity_at.
 func clearActivity(ctx context.Context, q querier, id string) (bool, error) {
 	result, err := q.ExecContext(ctx, `UPDATE sessions SET last_activity_description = '', last_activity_provenance = ?1
 		WHERE id = ?2 AND (COALESCE(last_activity_description, '') <> '' OR COALESCE(last_activity_provenance, '') NOT IN ('', ?1))`,
@@ -269,8 +258,7 @@ func clearActivity(ctx context.Context, q querier, id string) (bool, error) {
 	return n > 0, err
 }
 
-// clearAlready reports whether the session activity is clear: no description, and no provenance or the unknown one. A session that does
-// not exist counts as clear, since there is nothing to clear
+// clearAlready reports whether session activity is already clear (or the session does not exist).
 func clearAlready(ctx context.Context, q querier, id string) (bool, error) {
 	var already bool
 	err := q.QueryRowContext(ctx, `SELECT COALESCE(last_activity_description, '') = '' AND COALESCE(last_activity_provenance, '') IN ('', ?1)
@@ -281,8 +269,7 @@ func clearAlready(ctx context.Context, q querier, id string) (bool, error) {
 	return already, err
 }
 
-// reconfigure rewrites the session model settings in the transaction with the edit. Every key that the edit leaves alone keeps its written
-// form, and settings that hold no JSON object, a JSON null among them, start over from an empty object.
+// reconfigure applies edit to the decoded model_config JSON object, resetting non-object JSON to {} and preserving untouched keys.
 func reconfigure(ctx context.Context, tx *sql.Tx, id string, edit func(merged map[string]json.RawMessage) error) error {
 	var raw sql.NullString
 	if err := tx.QueryRowContext(ctx, `SELECT model_config FROM sessions WHERE id = ?`, id).Scan(&raw); errors.Is(err, sql.ErrNoRows) {
@@ -341,18 +328,13 @@ func (s *store) Configure(ctx context.Context, id string, values map[string]any,
 	return stored, nil
 }
 
-// Move moves the whole conversation and every subagent conversation below it to the profile. A title that the profile already uses gets
-// the next free number in its lineage there. The chat keys of the moved sessions, the routes that lead into them and the records that
-// name those routes move into the chat namespace of the profile in the same write, so no chat of a profile they left routes into them,
-// and each parent link that the move leaves between two profiles is detached (rehome, severCrossed). A move to the profile the sessions
-// are on already keeps them there and brings into its namespace a chat key or a route of another profile that leads into them. Once the
-// move commits, the files and folders that the moved sessions keep beside the store follow them from the profile that each session left.
-// A write of one of those files waits for the move, so it lands on the profile that has the session.
+// Move transfers a conversation and all descendant subagent trees to profile, disambiguating colliding titles,
+// rehoming chat keys and routes into profile's namespace, severing cross-profile parent links, and moving sidecar artifacts.
 func (s *store) Move(ctx context.Context, id, profile string) error {
-	// The files beside the store stay still from before the profile changes until they followed the moved sessions
+	// Hold artifact move lock until database move and sidecar file transfers finish.
 	defer s.registry.Moving()()
 	var touched []string
-	// left has the moved sessions by the profile that each one was on before the move
+	// left groups moved session IDs by their previous profile.
 	var left map[string][]string
 	err := s.write(ctx, func(tx *sql.Tx) error {
 		moved, gone, err := s.moveFamily(ctx, tx, id, profile)
@@ -372,11 +354,8 @@ func (s *store) Move(ctx context.Context, id, profile string) error {
 	return err
 }
 
-// moveFamily moves the session, its whole conversation and every subagent conversation below it to the profile in the caller's write, and
-// returns the moved sessions and, by the profile that each one was on before, those whose profile changed. A title that the profile
-// already uses gets the next free number in its lineage there, and what names the moved sessions follows them into the chat namespace of
-// the profile (rehome). A session another live process runs refuses the move, and a session the store does not have is
-// sessions.ErrNotFound
+// moveFamily moves the session, its lineage, and descendant subagent sessions to profile within tx,
+// returning all moved IDs and a map of prior profile -> IDs that changed profile.
 func (s *store) moveFamily(ctx context.Context, tx *sql.Tx, id, profile string) ([]string, map[string][]string, error) {
 	if _, err := get(ctx, tx, id); err != nil {
 		return nil, nil, err
@@ -424,8 +403,7 @@ func (s *store) moveFamily(ctx context.Context, tx *sql.Tx, id, profile string) 
 	return moved, left, nil
 }
 
-// change runs one statement that must change the session and is refused while another live process runs the session. When the statement
-// changes zero rows, the session counts as not found.
+// change executes a single-session update under ownership checks, returning sessions.ErrNotFound if zero rows matched.
 func (s *store) change(ctx context.Context, id, query string, args ...any) error {
 	err := s.write(ctx, func(tx *sql.Tx) error {
 		if err := s.check(ctx, tx, id, false); err != nil {

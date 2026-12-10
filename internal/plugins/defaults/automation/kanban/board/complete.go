@@ -19,30 +19,27 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// A completion: the run it closes, zero for a person. And the handoff
+// Completion describes a task completion handoff and optional active run ID.
 type Completion struct {
 	Run             int64
 	Force           bool
 	Summary, Result string
 	Metadata        map[string]any
-	// Ids the worker says it made, nil for no check
+	// Task IDs the worker claims to have created; nil skips verification.
 	Cards     []string
 	Artifacts []string
-	// Session of the worker, kept on the run as worker_session_id
+	// Worker session ID stored in run metadata as worker_session_id.
 	Session string
 	Actor   string
 }
 
-// Summary a review approved with no words of its own closes with
+// Default summary recorded when approving a review without an explicit note.
 const completedNote = "Review approved without additional evidence."
 
-// Id of a task as a summary or a result names one
+// Pattern matching task IDs referenced in completion text.
 var taskRef = regexp.MustCompile(`\bt_[a-f0-9]{8,}\b`)
 
-// Marks a running, ready, blocked or review task done with its handoff, the attachments it kept of the files it declares given back. It is
-// refused, the task left as it was, while a parent is open, when cards the worker says it made are not its own, outside review when no
-// words say what was done, when a verifier did not pass the gate, when a declared file can't be kept, or when the pull request its contract
-// names fails acceptance. The tasks that waited on it move on, and its workspace goes once nothing needs it
+// Complete marks a task done after verifying dependencies, card creation, evidence, gate metadata, artifacts, and PR acceptance.
 func (s *Store) Complete(ctx context.Context, id string, done Completion) (Landed, []Attachment, error) {
 	summary := strings.TrimSpace(redact.Text("", done.Summary, redact.Mode{Force: true, Read: true, Secret: true}))
 	result := strings.TrimSpace(redact.Text("", done.Result, redact.Mode{Force: true, Read: true, Secret: true}))
@@ -55,7 +52,7 @@ func (s *Store) Complete(ctx context.Context, id string, done Completion) (Lande
 		return Landed{}, nil, err
 	}
 	if !slices.Contains([]string{Running, Ready, Blocked, Review}, task.Status) || done.Run != 0 && task.Run != done.Run {
-		return Landed{}, nil, moved(task, done.Run, "be completed")
+		return Landed{}, nil, moved(task, done.Run, "complete")
 	}
 	if err := s.busy(task, done.Run, done.Force); err != nil {
 		return Landed{}, nil, err
@@ -75,7 +72,7 @@ func (s *Store) Complete(ctx context.Context, id string, done Completion) (Lande
 		var refused error
 		err := s.write(ctx, func(t *tx) error {
 			refused = &Refusal{Kind: RefusedAcceptance, Message: words}
-			// The receipt is kept only on the task as it was read, so a task that moved on meanwhile is refused as moved
+			// Guard the failure update against concurrent status or run changes.
 			marked, err := t.Exec(`UPDATE tasks SET last_failure = ? WHERE id = ? AND status = ? AND current_run IS ?`, words, id, task.Status,
 				orNull(task.Run))
 			if err != nil {
@@ -86,7 +83,7 @@ func (s *Store) Complete(ctx context.Context, id string, done Completion) (Lande
 				if err != nil {
 					return err
 				}
-				refused = moved(now, done.Run, "be completed")
+				refused = moved(now, done.Run, "complete")
 				return nil
 			}
 			if accepted.Contract != "" && accepted.Contract != task.Contract {
@@ -117,7 +114,7 @@ func (s *Store) Complete(ctx context.Context, id string, done Completion) (Lande
 			return err
 		}
 		if !slices.Contains([]string{Running, Ready, Blocked, Review}, now.Status) || done.Run != 0 && now.Run != done.Run {
-			return moved(now, done.Run, "be completed")
+			return moved(now, done.Run, "complete")
 		}
 		if err := s.busy(now, done.Run, done.Force); err != nil {
 			return err
@@ -129,7 +126,7 @@ func (s *Store) Complete(ctx context.Context, id string, done Completion) (Lande
 		if len(open) > 0 {
 			return waiting(id, open)
 		}
-		// A task that left review since the gates read it needs the words a completion outside review needs
+		// Re-check evidence if the task moved out of review since gate validation.
 		if now.Status != Review && summary == "" && result == "" && strings.TrimSpace(now.Result) == "" {
 			refused = &Refusal{Kind: RefusedEvidence, Message: fmt.Sprintf("completion blocked: %s has no result or summary evidence", id)}
 			return t.event(id, 0, EventEmptyResult, map[string]any{"result": nil, "summary": nil})
@@ -151,7 +148,7 @@ func (s *Store) Complete(ctx context.Context, id string, done Completion) (Lande
 			return err
 		}
 		if n, _ := updated.RowsAffected(); n == 0 {
-			return moved(now, done.Run, "be completed")
+			return moved(now, done.Run, "complete")
 		}
 		handoff, review := cmp.Or(summary, result), now.Status == Review
 		closed := now.Run
@@ -202,9 +199,9 @@ func (s *Store) Complete(ctx context.Context, id string, done Completion) (Lande
 		t.fire(now.Assignee, id, hooks.BoardTaskCompleted{Board: t.about(now), Assignee: now.Assignee, Run: closed, Summary: handoff,
 			DataUse: hooks.TurnOf(ctx).DataUse})
 		if done.Run == 0 && now.Status == Running {
-			t.later(func() { s.stop(now, now.Run, "The task was completed on the task board.") })
+			t.later(func() { s.stop(now, now.Run, "Task completed on the board.") })
 		}
-		// The workspace goes even when the caller stops waiting once the task is done
+		// Clean up the workspace even if the caller cancels after commit.
 		t.later(func() { s.cleanup(context.WithoutCancel(ctx), id) })
 		landed = Landed{Task: id, Run: closed, Status: Done}
 		return nil
@@ -219,8 +216,7 @@ func (s *Store) Complete(ctx context.Context, id string, done Completion) (Lande
 	return landed, kept, nil
 }
 
-// Checks a completion before anything of it is kept: no parent open, the cards the worker says it made its own, words of what was done
-// outside review, and a verifier's pass of the gate, each refusal recording its event. The cards that are the worker's
+// gate validates parent completion, created cards, result/summary evidence, and verifier gate metadata before preserving artifacts.
 func (s *Store) gate(ctx context.Context, task Task, cards []string, summary, result string, metadata map[string]any) ([]string, error) {
 	var verified []string
 	var refused error
@@ -266,8 +262,7 @@ func (s *Store) gate(ctx context.Context, task Task, cards []string, summary, re
 	return verified, err
 }
 
-// The cards a worker says it made, split into those that are its own, made by its profile or its task or linked as children of its task,
-// and the rest
+// verify partitions cards into verified task IDs created by this worker/task and unverified phantom IDs.
 func (t *tx) verify(task Task, cards []string) ([]string, []string, error) {
 	own, phantom := []string{}, []string{}
 	for _, card := range trimmed(cards) {
@@ -294,7 +289,7 @@ func (t *tx) verify(task Task, cards []string) ([]string, []string, error) {
 	return own, phantom, nil
 }
 
-// Ids of tasks the words name that no task of the board has, the cards the worker made left out
+// phantoms returns task IDs referenced in text that do not exist on the board.
 func (t *tx) phantoms(text string, verified []string) ([]string, error) {
 	var found []string
 	for _, ref := range strs.Unique(taskRef.FindAllString(text, -1)) {
@@ -314,8 +309,7 @@ func (t *tx) phantoms(text string, verified []string) ([]string, error) {
 	return found, nil
 }
 
-// The files a hand-off declares, each once: those it names, those its metadata names, and the files inside the task's scratch workspace its
-// words name, which the workspace's cleanup would erase
+// declared collects unique artifact paths from parameters, metadata, and scratch workspace references in handoff text.
 func (s *Store) declared(task Task, given []string, metadata map[string]any, texts ...string) []string {
 	artifacts := slices.Clone(given)
 	switch paths := metadata["artifacts"].(type) {
@@ -351,7 +345,7 @@ func (s *Store) declared(task Task, given []string, metadata map[string]any, tex
 	return artifacts
 }
 
-// The artifacts with each one inside the scratch workspace swapped, in turn, for the attachment preserve kept of it
+// swapped replaces scratch workspace artifact paths with their preserved attachment paths.
 func (s *Store) swapped(task Task, artifacts []string, kept []Attachment) []string {
 	out := slices.Clone(artifacts)
 	if len(kept) == 0 {
@@ -373,19 +367,18 @@ func (s *Store) swapped(task Task, artifacts []string, kept []Attachment) []stri
 	return out
 }
 
-// Removes the attachments a hand-off kept once its change was refused, even when the caller stopped waiting
+// discard removes preserved attachments if the completion transaction fails.
 func (s *Store) discard(ctx context.Context, kept []Attachment) {
 	ctx = context.WithoutCancel(ctx)
 	for _, attachment := range kept {
 		if _, err := s.Detach(ctx, attachment.ID); err != nil {
 			log.Debug().Str("task", attachment.Task).Int64("attachment", attachment.ID).Err(err).
-				Msg("A stored artifact from a refused handoff was not removed")
+				Msg("Failed to remove preserved artifact from rejected handoff")
 		}
 	}
 }
 
-// Copy of the metadata with every text, key and number in it that holds a credential masked as redact.Structured masks it, the values
-// every profile holds among them, its shape kept. Never nil
+// scrubbed returns a copy of metadata with credentials redacted, never nil.
 func scrubbed(metadata map[string]any) map[string]any {
 	if masked, ok := redact.Structured("", metadata).(map[string]any); ok && masked != nil {
 		return masked

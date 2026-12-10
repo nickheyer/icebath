@@ -11,77 +11,74 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
 )
 
-// refusedField reports whether err is an invalid_params refusal for field
+// refusedField reports whether err is an invalid_params refusal for field.
 func refusedField(err error, field string) bool {
 	return errors.Is(err, fault.Refuse(fault.ReasonInvalidParams, field, ""))
 }
 
-// TestDelegationRecordCheck checks the upstream record validation: an empty id and attempts below zero are refused, and a row with both
-// in range passes.
+// TestDelegationRecordCheck verifies validation of Delegation ID and non-negative Attempts.
 func TestDelegationRecordCheck(t *testing.T) {
 	if err := (&Delegation{ID: "", State: DelegationRunning}).Check(); !refusedField(err, "delegation_id") {
-		t.Fatalf("a row with an empty id: %v, want invalid_params for delegation_id", err)
+		t.Fatalf("empty id = %v, want invalid_params for delegation_id", err)
 	}
 	if err := (&Delegation{ID: "d", State: DelegationRunning, Attempts: -1}).Check(); !refusedField(err, "delivery_attempts") {
-		t.Fatalf("a row with attempts below zero: %v, want invalid_params for delivery_attempts", err)
+		t.Fatalf("negative attempts = %v, want invalid_params for delivery_attempts", err)
 	}
 	if err := (&Delegation{ID: "d", State: DelegationRunning, Delivery: DeliveryPending}).Check(); err != nil {
-		t.Fatalf("a valid row: %v", err)
+		t.Fatalf("valid row Check() = %v", err)
 	}
 }
 
-// TestDelegationInputChecks checks the refusals that the ledger verbs give before their write: the identity of the unit, a state outside
-// the vocabulary, and a delivery a completion or a recovery may not record, where an empty delivery is pending.
+// TestDelegationInputChecks verifies validation of dispatch, completion, and recovery inputs.
 func TestDelegationInputChecks(t *testing.T) {
 	long := strings.Repeat("d", IdentityMax+1)
 	for _, id := range []string{"", long, "bad \xff"} {
 		if err := (DelegationDispatch{ID: id}).Check(); !refusedField(err, "delegation_id") {
-			t.Errorf("a dispatch with the id %.20q: %v, want invalid_params for delegation_id", id, err)
+			t.Errorf("dispatch id %.20q = %v, want invalid_params for delegation_id", id, err)
 		}
 		if err := (DelegationCompletion{ID: id, State: DelegationCompleted}).Check(); !refusedField(err, "delegation_id") {
-			t.Errorf("a completion with the id %.20q: %v, want invalid_params for delegation_id", id, err)
+			t.Errorf("completion id %.20q = %v, want invalid_params for delegation_id", id, err)
 		}
 		if err := (DelegationRecovery{ID: id}).Check(); !refusedField(err, "delegation_id") {
-			t.Errorf("a recovery with the id %.20q: %v, want invalid_params for delegation_id", id, err)
+			t.Errorf("recovery id %.20q = %v, want invalid_params for delegation_id", id, err)
 		}
 	}
 	if err := (DelegationDispatch{ID: "d-1"}).Check(); err != nil {
-		t.Fatalf("a valid dispatch: %v", err)
+		t.Fatalf("valid dispatch Check() = %v", err)
 	}
 	for _, delivery := range []DeliveryState{"", DeliveryPending, DeliveryDelivered} {
 		completion := DelegationCompletion{ID: "d-1", State: DelegationCompleted, Delivery: delivery}
 		recovery := DelegationRecovery{ID: "d-1", ExpectedState: DelegationRunning, Delivery: delivery}
 		if err := completion.Check(); err != nil {
-			t.Errorf("a completion recorded as %q: %v", delivery, err)
+			t.Errorf("completion delivery %q Check() = %v", delivery, err)
 		}
 		if err := recovery.Check(); err != nil {
-			t.Errorf("a recovery recorded as %q: %v", delivery, err)
+			t.Errorf("recovery delivery %q Check() = %v", delivery, err)
 		}
 		want := delivery
 		if want == "" {
 			want = DeliveryPending
 		}
 		if completion.Deliver() != want || recovery.Deliver() != want {
-			t.Errorf("a delivery of %q records %q and %q, want %q", delivery, completion.Deliver(), recovery.Deliver(), want)
+			t.Errorf("Deliver(%q) = %q, %q; want %q", delivery, completion.Deliver(), recovery.Deliver(), want)
 		}
 	}
 	for _, delivery := range []DeliveryState{DeliveryDropped, "bogus"} {
 		if err := (DelegationCompletion{ID: "d-1", State: DelegationCompleted, Delivery: delivery}).Check(); !refusedField(err, "delivery") {
-			t.Errorf("a completion recorded as %q: %v, want invalid_params for delivery", delivery, err)
+			t.Errorf("completion delivery %q = %v, want invalid_params for delivery", delivery, err)
 		}
 		if err := (DelegationRecovery{ID: "d-1", Delivery: delivery}).Check(); !refusedField(err, "delivery") {
-			t.Errorf("a recovery recorded as %q: %v, want invalid_params for delivery", delivery, err)
+			t.Errorf("recovery delivery %q = %v, want invalid_params for delivery", delivery, err)
 		}
 	}
 	for _, state := range []DelegationState{"", "finalizing"} {
 		if err := (DelegationCompletion{ID: "d-1", State: state}).Check(); !refusedField(err, "state") {
-			t.Errorf("a completion in the state %q: %v, want invalid_params for state", state, err)
+			t.Errorf("completion state %q = %v, want invalid_params for state", state, err)
 		}
 	}
 }
 
-// TestDelegationVocabulary pins the ledger states and deliveries in the order of the schema, the states a completion may carry, the one
-// state in flight, and the refusals for a value outside each vocabulary.
+// TestDelegationVocabulary pins delegation and delivery state sets and completion helpers.
 func TestDelegationVocabulary(t *testing.T) {
 	states := []DelegationState{"running", "stalling", "completed", "error", "failed", "failure", "timeout", "interrupted", "stalled",
 		"unknown"}
@@ -95,11 +92,11 @@ func TestDelegationVocabulary(t *testing.T) {
 	for _, state := range states {
 		if !state.Valid() || state.Check("state") != nil || state.Finished() != (state != "running") ||
 			state.Completion() != slices.Contains(completions, state) {
-			t.Errorf("%s: valid %v, finished %v, completion %v", state, state.Valid(), state.Finished(), state.Completion())
+			t.Errorf("%s: Valid=%v Finished=%v Completion=%v", state, state.Valid(), state.Finished(), state.Completion())
 		}
 	}
 	if DelegationState("finalizing").Valid() || !refusedField(DelegationState("finalizing").Check("state"), "state") {
-		t.Fatal("a state outside the vocabulary passes")
+		t.Fatal("invalid delegation state unexpectedly accepted")
 	}
 	deliveries := []DeliveryState{"pending", "delivered", "dropped"}
 	if !slices.Equal(DeliveryStates(), deliveries) {
@@ -110,18 +107,18 @@ func TestDelegationVocabulary(t *testing.T) {
 	}
 	for _, delivery := range deliveries {
 		if !delivery.Valid() || delivery.Check("delivery") != nil {
-			t.Errorf("the delivery %s does not pass", delivery)
+			t.Errorf("delivery %s validation failed", delivery)
 		}
 	}
 	if DeliveryState("sent").Valid() || !refusedField(DeliveryState("sent").Check("delivery"), "delivery") {
-		t.Fatal("a delivery outside the vocabulary passes")
+		t.Fatal("invalid delivery state unexpectedly accepted")
 	}
 }
 
-// TestDelegationLimits pins the limits of the delegation ledger to the upstream values.
+// TestDelegationLimits pins delegation ledger count and duration constants.
 func TestDelegationLimits(t *testing.T) {
 	if DelegationMaxDeliveries != 8 || DelegationMaxTerminal != 50 || DelegationMaxPending != 1000 || DelegationFinishedLimit != 20 {
-		t.Fatalf("counts %d, %d, %d, %d; want 8, 50, 1000 and 20", DelegationMaxDeliveries, DelegationMaxTerminal, DelegationMaxPending,
+		t.Fatalf("counts=%d,%d,%d,%d; want 8,50,1000,20", DelegationMaxDeliveries, DelegationMaxTerminal, DelegationMaxPending,
 			DelegationFinishedLimit)
 	}
 	durations := map[string][2]time.Duration{
@@ -139,7 +136,7 @@ func TestDelegationLimits(t *testing.T) {
 	}
 }
 
-// TestDelegationKeys pins the task, route and event keys a worker's dispatch and completion may carry.
+// TestDelegationKeys pins allowed task, route, and event keys for delegation dispatches and completions.
 func TestDelegationKeys(t *testing.T) {
 	task := []string{"goal", "goals", "context", "toolsets", "role", "model", "is_batch", "task_indexes"}
 	if !slices.Equal(DelegationTaskKeys(), task) {
@@ -156,15 +153,15 @@ func TestDelegationKeys(t *testing.T) {
 		"stalled_after_quiet_seconds", "stall_threshold_seconds", "stall_phase", "stall_grace_seconds"}
 	for _, key := range slices.Concat(task, slices.Collect(maps.Keys(route)), own) {
 		if !slices.Contains(events, key) {
-			t.Errorf("the event keys lack %q", key)
+			t.Errorf("DelegationEventKeys missing %q", key)
 		}
 	}
 	if sorted := slices.Sorted(slices.Values(events)); len(slices.Compact(sorted)) != len(events) || len(events) != 30 {
-		t.Fatalf("%d event keys, want 30 keys with none twice", len(events))
+		t.Fatalf("got %d event keys, want 30 unique keys", len(events))
 	}
 }
 
-// TestHandoffVocabulary pins the handoff states, which of them may request a new handoff, and the cut of a handoff error.
+// TestHandoffVocabulary pins handoff states, Requestable transitions, and HandoffError truncation.
 func TestHandoffVocabulary(t *testing.T) {
 	if want := []HandoffStatus{"pending", "running", "completed", "failed"}; !slices.Equal(HandoffStatuses(), want) {
 		t.Fatalf("HandoffStatuses() = %v, want %v", HandoffStatuses(), want)
@@ -173,30 +170,29 @@ func TestHandoffVocabulary(t *testing.T) {
 		HandoffFailed: true}
 	for state, want := range requestable {
 		if state.Requestable() != want {
-			t.Errorf("%q requestable %v, want %v", state, state.Requestable(), want)
+			t.Errorf("%q Requestable() = %v, want %v", state, state.Requestable(), want)
 		}
 	}
 	for _, state := range HandoffStatuses() {
 		if !state.Valid() || state.Check("only") != nil {
-			t.Errorf("the state %s does not pass", state)
+			t.Errorf("state %s validation failed", state)
 		}
 	}
 	if HandoffStatus("moving").Valid() || !refusedField(HandoffStatus("moving").Check("only"), "only") {
-		t.Fatal("a handoff state outside the vocabulary passes")
+		t.Fatal("invalid handoff state unexpectedly accepted")
 	}
 	if got := HandoffError(strings.Repeat("e", 600)); got != strings.Repeat("e", 500) || HandoffErrorMax != 500 {
-		t.Fatalf("a long handoff error kept %d characters, want 500", len(got))
+		t.Fatalf("HandoffError length = %d, want 500", len(got))
 	}
 	if got := HandoffError(strings.Repeat("ü", 501)); got != strings.Repeat("ü", 500) {
-		t.Fatalf("a long handoff error of two-byte characters kept %d bytes, want 500 characters", len(got))
+		t.Fatalf("multi-byte HandoffError bytes = %d, want 500 runes", len(got))
 	}
 	if got := HandoffError("lost \xff"); got != "lost �" {
 		t.Fatalf("HandoffError of a bad byte = %q", got)
 	}
 }
 
-// TestOrphanSweepSelected checks the upstream rule of the orphan sweep: a lost unit is taken up whoever owns it, an excluded unit is
-// skipped, and any other unit is taken up when its owner is gone, an empty owner standing for a row that no process owns.
+// TestOrphanSweepSelected verifies OrphanSweep.Selected selection rules for Lost, Exclude, and Dead owners.
 func TestOrphanSweepSelected(t *testing.T) {
 	sweep := OrphanSweep{Exclude: []string{"d-mine", "d-lost"}, Dead: []string{"gone", ""}, Lost: []string{"d-lost"}}
 	cases := []struct {
@@ -215,15 +211,15 @@ func TestOrphanSweepSelected(t *testing.T) {
 		}
 	}
 	if (OrphanSweep{}).Selected("d", "") {
-		t.Fatal("a sweep with no dead owner takes up a row")
+		t.Fatal("empty OrphanSweep selected unowned row")
 	}
 }
 
-// TestFinishedQueryMost checks the limit of a finished read: the query's own, and 20 when it sets none.
+// TestFinishedQueryMost verifies FinishedQuery.Most default and explicit limits.
 func TestFinishedQueryMost(t *testing.T) {
 	for limit, want := range map[int]int{0: 20, -1: 20, 1: 1, 5: 5, 200: 200} {
 		if got := (FinishedQuery{Limit: limit}).Most(); got != want {
-			t.Errorf("a limit of %d reads %d rows, want %d", limit, got, want)
+			t.Errorf("Most(%d) = %d, want %d", limit, got, want)
 		}
 	}
 }

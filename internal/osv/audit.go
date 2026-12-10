@@ -27,52 +27,49 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// One package of an ecosystem OSV knows, at the version installed, each as that ecosystem writes it: Go, npm, PyPI, crates.io
+// Package identifies an installed package using its ecosystem naming (Go, npm, PyPI, crates.io).
 type Package struct {
 	Ecosystem, Name, Version string
 }
 
-// One advisory OSV holds of a package
+// Advisory represents an OSV vulnerability or malware record for a package.
 type Advisory struct {
 	ID string `json:"id"`
-	// Other names of it, such as its CVE
+	// Alternate identifiers such as CVE IDs.
 	Aliases []string `json:"aliases,omitempty"`
-	// How serious its record grades it: CRITICAL, HIGH, MODERATE or LOW, empty when it grades it nowhere
+	// Severity rating: CRITICAL, HIGH, MODERATE, LOW, or empty if unspecified.
 	Severity string `json:"severity,omitempty"`
 	Summary  string `json:"summary,omitempty"`
-	// Versions that fix it, in the order the record names them
+	// Versions that fix the issue, in the order listed by the advisory.
 	Fixed []string `json:"fixed,omitempty"`
-	// Malware rather than a flaw: a record of the MAL series
+	// True if this is a MAL-series malware advisory rather than a vulnerability.
 	Malware bool `json:"malware,omitempty"`
 }
 
-// Page of the advisory a user reads
+// Page returns the web URL for an OSV advisory.
 func Page(id string) string {
 	return "https://osv.dev/vulnerability/" + url.PathEscape(id)
 }
 
 const (
-	// Most packages one batch asks about, as OSV takes them
+	// Maximum packages per OSV batch query.
 	batchMost = 1000
-	// Advisories read at the same time
+	// Maximum concurrent advisory record fetches.
 	readers = 8
-	// Longest one request to OSV takes
+	// Timeout per OSV HTTP request.
 	asking = 20 * time.Second
-	// Most bytes of one answer of OSV read
+	// Maximum response body size read from OSV.
 	answerMost = 32 << 20
 )
 
-// Start of the addresses of OSV's API, as the service address of the malware check names its query: the batch query and the records
-// are beside it
+// base returns the OSV API root URL derived from the configured query endpoint.
 func base(cfg *config.Config) string {
 	endpoint := strings.TrimRight(strings.TrimSpace(cfg.GetString(osvconfig.Endpoint)), "/")
 	return strings.TrimSuffix(endpoint, "/query")
 }
 
-// Advisories OSV holds of each package at its version, by the place of the package in the list, a package of none left out: asked in
-// batches through the proxy and authorities of the profile's environment, each advisory read at most once and kept in the profile's cache
-// for as long as the answers of the malware check are. An advisory whose record could not be read is told by its id alone. A batch that
-// could not be asked fails the whole
+// Audit queries OSV in batches for advisories matching each package and returns them keyed by input slice index.
+// Advisories are fetched once and cached per profile. Unreadable records fall back to ID-only entries.
 func Audit(ctx context.Context, cfg *config.Config, packages []Package) (map[int][]Advisory, error) {
 	ids := map[int][]string{}
 	for start := 0; start < len(packages); start += batchMost {
@@ -101,7 +98,7 @@ func Audit(ctx context.Context, cfg *config.Config, packages []Package) (map[int
 	return out, nil
 }
 
-// One question of a batch as OSV takes it, the page of its answer to go on from when OSV split it
+// question represents a single entry in an OSV batch query request.
 type question struct {
 	Package struct {
 		Name      string `json:"name"`
@@ -111,7 +108,7 @@ type question struct {
 	PageToken string `json:"page_token,omitempty"`
 }
 
-// Ids of the advisories of each package of one batch, by its place in the batch, every page of an answer OSV split read
+// batch queries OSV for a chunk of packages, following pagination tokens, and returns advisory IDs per input index.
 func batch(ctx context.Context, cfg *config.Config, packages []Package) ([][]string, error) {
 	out := make([][]string, len(packages))
 	queries := make([]question, len(packages))
@@ -154,7 +151,7 @@ func batch(ctx context.Context, cfg *config.Config, packages []Package) ([][]str
 	return out, nil
 }
 
-// Posts the payload to OSV as JSON and reads its answer into the value
+// post marshals payload to JSON and sends an HTTP POST request to OSV.
 func post(ctx context.Context, cfg *config.Config, address string, payload, into any) error {
 	body, err := json.Marshal(payload)
 	if err != nil {
@@ -163,8 +160,7 @@ func post(ctx context.Context, cfg *config.Config, address string, payload, into
 	return ask(ctx, cfg, http.MethodPost, address, body, into)
 }
 
-// Asks OSV once and reads its JSON answer into the value: a failure says what went wrong without the address, which a setting may write
-// with a reference
+// ask sends a single OSV HTTP request and decodes the JSON response, stripping the URL from transport errors.
 func ask(ctx context.Context, cfg *config.Config, method, address string, body []byte, into any) error {
 	ctx, cancel := context.WithTimeout(ctx, asking)
 	defer cancel()
@@ -182,23 +178,23 @@ func ask(ctx context.Context, cfg *config.Config, method, address string, body [
 	req.Header.Set("User-Agent", "icebath-agent-osv-check/1.0")
 	resp, err := httpx.Client(cfg.Getenv, asking).Do(req)
 	if err != nil {
-		return fmt.Errorf("OSV could not be reached: %w.", httpx.Unaddressed(err))
+		return fmt.Errorf("could not reach OSV: %w", httpx.Unaddressed(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("OSV answered %d %s.", resp.StatusCode, http.StatusText(resp.StatusCode))
+		return fmt.Errorf("OSV returned %d %s", resp.StatusCode, http.StatusText(resp.StatusCode))
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, answerMost))
 	if err != nil {
-		return fmt.Errorf("The answer of OSV could not be read: %w.", err)
+		return fmt.Errorf("could not read OSV response: %w", err)
 	}
 	if err := json.Unmarshal(raw, into); err != nil {
-		return errors.New("OSV returned a response that does not match its API.")
+		return errors.New("OSV returned an unexpected JSON response format")
 	}
 	return nil
 }
 
-// One advisory kept on disk, and when it expires
+// shelved stores a cached advisory with its expiration timestamp.
 type shelved struct {
 	Expiry   float64  `json:"expiry"`
 	Advisory Advisory `json:"advisory"`
@@ -213,7 +209,7 @@ func shelfPath(cfg *config.Config) string {
 	return filepath.Join(cfg.ProfileDir(cfg.Profile()), "cache", "osv_advisories.json")
 }
 
-// Advisories kept on disk, none when the file is missing or unreadable
+// loadRecords reads cached advisories from disk, returning an empty map if missing or invalid.
 func loadRecords(path string) map[string]shelved {
 	data, err := os.ReadFile(path)
 	var disk shelf
@@ -223,8 +219,7 @@ func loadRecords(path string) map[string]shelved {
 	return disk.Entries
 }
 
-// The advisories of the ids, each read from the profile's cache while it is kept there and otherwise from OSV, eight at a time, those read
-// kept for the lifetime of the answers of the malware check. One whose record could not be read stands as its id alone
+// recorded returns advisories for ids from the profile cache or by fetching missing ones concurrently from OSV.
 func recorded(ctx context.Context, cfg *config.Config, ids []string) map[string]Advisory {
 	ids = slices.Compact(slices.Sorted(slices.Values(ids)))
 	out := map[string]Advisory{}
@@ -256,7 +251,7 @@ func recorded(ctx context.Context, cfg *config.Config, ids []string) map[string]
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
-				log.Debug().Str("advisory", id).Err(err).Msg("An OSV advisory could not be read, so only its id is shown")
+				log.Debug().Str("advisory", id).Err(err).Msg("Could not fetch OSV advisory, falling back to ID only")
 				out[id] = Advisory{ID: id, Malware: strings.HasPrefix(id, "MAL-")}
 				return
 			}
@@ -270,7 +265,7 @@ func recorded(ctx context.Context, cfg *config.Config, ids []string) map[string]
 	return out
 }
 
-// Keeps the advisories read, read again from disk first so another process's stay, the expired ones and the oldest beyond the cap dropped
+// keepRecords merges newly fetched advisories into the disk cache, pruning expired entries and enforcing keptRecords.
 func keepRecords(path string, read map[string]Advisory, now, expiry float64) {
 	entries := loadRecords(path)
 	for id, advisory := range read {
@@ -290,14 +285,14 @@ func keepRecords(path string, read map[string]Advisory, now, expiry float64) {
 		err = fsx.Write(path, data, 0o600)
 	}
 	if err != nil {
-		log.Debug().Str("path", path).Err(err).Msg("Failed to save the OSV advisories")
+		log.Debug().Str("path", path).Err(err).Msg("Failed to save OSV advisory cache")
 	}
 }
 
-// Most advisories the cache keeps
+// Maximum cached advisories stored on disk.
 const keptRecords = 2048
 
-// The record of one advisory as OSV writes it, the parts of it the audit reads
+// osvRecord models the subset of OSV vulnerability JSON fields used by Audit.
 type osvRecord struct {
 	ID               string           `json:"id"`
 	Summary          string           `json:"summary"`
@@ -322,7 +317,7 @@ type affectedRecord struct {
 	} `json:"ranges"`
 }
 
-// record returns the advisory with the id, from OSV's record.
+// record fetches a single OSV advisory by ID.
 func record(ctx context.Context, cfg *config.Config, id string) (Advisory, error) {
 	var r osvRecord
 	if err := ask(ctx, cfg, http.MethodGet, base(cfg)+"/vulns/"+url.PathEscape(id), nil, &r); err != nil {
@@ -332,7 +327,7 @@ func record(ctx context.Context, cfg *config.Config, id string) (Advisory, error
 	named := cmp.Or(r.ID, id)
 	advisory := Advisory{ID: named, Aliases: r.Aliases, Severity: graded(r), Summary: strings.TrimSpace(summary), Fixed: fixed(r),
 		Malware: strings.HasPrefix(named, "MAL-")}
-	// A record that grades nothing, as those of the Go database, takes the grade of the GitHub advisory it is also known as
+	// Records without a severity (such as Go advisories) inherit severity from their GHSA alias.
 	for _, alias := range r.Aliases {
 		if advisory.Severity != "" || !strings.HasPrefix(alias, "GHSA-") {
 			continue
@@ -345,11 +340,10 @@ func record(ctx context.Context, cfg *config.Config, id string) (Advisory, error
 	return advisory, nil
 }
 
-// Grades of a record OSV's databases write
+// Recognized OSV severity grade strings.
 var grades = []string{"CRITICAL", "HIGH", "MODERATE", "MEDIUM", "LOW"}
 
-// How serious the record grades the advisory: the grade of its database, then the one of an ecosystem it affects, then the grade the
-// base score of its CVSS 3 vector comes to. MEDIUM written as MODERATE, empty when nothing grades it
+// graded determines severity from database or ecosystem fields or CVSS v3 base scores, normalizing MEDIUM to MODERATE.
 func graded(r osvRecord) string {
 	candidates := []any{r.DatabaseSpecific["severity"]}
 	for _, a := range r.Affected {
@@ -390,7 +384,7 @@ func graded(r osvRecord) string {
 	return ""
 }
 
-// Versions that fix the advisory, as the ranges of the record name them, each once in the order they come
+// fixed extracts unique fix versions from affected ranges in declaration order.
 func fixed(r osvRecord) []string {
 	var out []string
 	for _, a := range r.Affected {
@@ -405,7 +399,7 @@ func fixed(r osvRecord) []string {
 	return out
 }
 
-// Weights of the values of the metrics of a CVSS 3 vector that the base score takes
+// CVSS v3 base metric weights.
 var weights = map[string]map[string]float64{
 	"AV": {"N": 0.85, "A": 0.62, "L": 0.55, "P": 0.2},
 	"AC": {"L": 0.77, "H": 0.44},
@@ -415,7 +409,7 @@ var weights = map[string]map[string]float64{
 	"A":  {"H": 0.56, "L": 0.22, "N": 0},
 }
 
-// Base score of a CVSS 3.0 or 3.1 vector, as the specification computes it. false for a vector that is not one
+// cvss3 computes the CVSS 3.0 or 3.1 base score for vector, returning false if invalid.
 func cvss3(vector string) (float64, bool) {
 	parts := strings.Split(strings.TrimSpace(vector), "/")
 	if len(parts) == 0 || !strings.HasPrefix(parts[0], "CVSS:3") {
@@ -462,7 +456,7 @@ func cvss3(vector string) (float64, bool) {
 	return roundUp(math.Min(impact+exploitability, 10)), true
 }
 
-// The smallest number of one decimal at or above the score, as CVSS 3.1 rounds it so that floating point never rounds a score up wrongly
+// roundUp implements CVSS 3.1 roundup to one decimal place without floating-point drift.
 func roundUp(score float64) float64 {
 	whole := math.Round(score * 100000)
 	if math.Mod(whole, 10000) == 0 {

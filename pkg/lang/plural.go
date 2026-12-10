@@ -11,8 +11,7 @@ import (
 	"golang.org/x/text/feature/plural"
 )
 
-// Form of the words that follow the count in the language, by its CLDR cardinal rules. Other for a text whose words follow no count and
-// for a count that is no number
+// form returns the CLDR cardinal plural form for count in l, defaulting to plural.Other.
 func (l *Language) form(count any, isPlural bool) plural.Form {
 	if !isPlural {
 		return plural.Other
@@ -24,13 +23,12 @@ func (l *Language) form(count any, isPlural bool) plural.Form {
 	return plural.Cardinal.MatchPlural(l.tag, i, v, w, f, t)
 }
 
-// Form a place in an order takes in the language, by its CLDR ordinal rules: 1st, 2nd, 3rd, 4th in English
+// ordinal returns the CLDR ordinal plural form for n in l.
 func (l *Language) ordinal(n int) plural.Form {
 	return plural.Ordinal.MatchPlural(l.tag, int(math.Abs(float64(n)))%10_000_000, 0, 0, 0, 0)
 }
 
-// Operands the plural rules read of a count: its whole part, the count of its visible fraction digits with and without trailing zeros,
-// and those digits with and without them, each kept below ten million as the rules allow
+// operands extracts CLDR plural operands (i, v, w, f, t) from a numeric value, capped below 10 million.
 func operands(count any) (i, v, w, f, t int, ok bool) {
 	value := reflect.ValueOf(count)
 	switch value.Kind() {
@@ -63,12 +61,10 @@ func operands(count any) (i, v, w, f, t int, ok bool) {
 	return 0, 0, 0, 0, 0, false
 }
 
-// Forms each language's words take for whole counts, by its id
+// needed caches required plural forms per language ID.
 var needed sync.Map
 
-// Forms the words of the language take by its CLDR cardinal rules, in the order of CLDR: those of the whole counts, and other always, the
-// form every plural falls back to and, in a language whose whole counts all take another (Russian, Ukrainian), the form of a count with a
-// fraction, such as the 1.5 seconds of a length of time. What a plural entry of its catalog must hold
+// Needed returns the CLDR cardinal plural forms required for language id, always including plural.Other for fallback and fractional values.
 func Needed(id string) []plural.Form {
 	if forms, ok := needed.Load(id); ok {
 		return forms.([]plural.Form)

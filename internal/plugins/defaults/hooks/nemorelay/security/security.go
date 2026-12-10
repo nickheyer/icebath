@@ -16,21 +16,19 @@ type checks struct {
 	runtimes *runtimes.Runtimes
 }
 
-// Who may change what NeMo Relay runs: its plugins see every prompt, reply and tool call of the profile and can change them, so the files
-// that say which plugins run, and the runtime and bridge that run them, must be the user's alone
+// Register adds security checks verifying that NeMo Relay config files, Python runtime, and bridge script are user-owned.
 func Register(registry *security.Registry, rt *runtimes.Runtimes) {
 	registry.Register(checks{runtimes: rt})
 }
 
 func (c checks) Checks(*config.Config) []security.Check {
 	return []security.Check{
-		{Name: "nemorelay.plugins", Title: "Who decides the NeMo Relay plugins", Run: c.plugins},
-		{Name: "nemorelay.folder", Title: "Who may change the NeMo Relay runtime", Global: true, Run: c.folder},
+		{Name: "nemorelay.plugins", Title: "NeMo Relay plugin permissions", Run: c.plugins},
+		{Name: "nemorelay.folder", Title: "NeMo Relay runtime permissions", Global: true, Run: c.folder},
 	}
 }
 
-// The plugins files of a profile with Relay on that others may change, or put another in place of: its own file, and every file the runtime
-// last read the plugins from, the system's among them. Whoever changes one decides code that sees and changes all the sessions do
+// plugins flags profile plugin config files or parent folders that other users can modify or replace.
 func (c checks) plugins(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	if !runtimes.On(cfg) {
 		return nil, nil
@@ -47,7 +45,7 @@ func (c checks) plugins(_ context.Context, cfg *config.Config) ([]security.Findi
 	for _, file := range files {
 		if !fsx.IsFile(file) {
 			if dir := filepath.Dir(file); fsx.IsDir(dir) {
-				found, err := security.Swappable(dir, file+":", "the folder of the NeMo Relay plugins file")
+				found, err := security.Swappable(dir, file+":", "the NeMo Relay plugins folder")
 				if err != nil {
 					return nil, err
 				}
@@ -55,8 +53,8 @@ func (c checks) plugins(_ context.Context, cfg *config.Config) ([]security.Findi
 			}
 			continue
 		}
-		found, err := security.Swappable(file, file+":", "the NeMo Relay plugins file "+file+", which decides code that sees and changes "+
-			"every prompt, reply and tool call")
+		found, err := security.Swappable(file, file+":", "the NeMo Relay plugins file "+file+", which controls code that can read and modify "+
+			"every prompt, reply, and tool call")
 		if err != nil {
 			return nil, err
 		}
@@ -65,19 +63,18 @@ func (c checks) plugins(_ context.Context, cfg *config.Config) ([]security.Findi
 	return out, nil
 }
 
-// The runtime others may change: the interpreter of its environment and the bridge icebath writes into it, each run as the user with
-// every prompt, reply and tool call of the profiles with Relay on
+// folder flags the NeMo Relay Python interpreter or bridge script if modifiable by other users.
 func (c checks) folder(_ context.Context, _ *config.Config) ([]security.Finding, error) {
 	python, ok := c.runtimes.Python()
 	if !ok {
 		return nil, nil
 	}
-	out, err := security.Swappable(python, "python:", "the interpreter of the NeMo Relay runtime")
+	out, err := security.Swappable(python, "python:", "the NeMo Relay Python interpreter")
 	if err != nil {
 		return nil, err
 	}
 	if script := bridge.Place(python); fsx.IsFile(script) {
-		found, err := security.Swappable(script, "bridge:", "the bridge of the NeMo Relay runtime")
+		found, err := security.Swappable(script, "bridge:", "the NeMo Relay bridge script")
 		if err != nil {
 			return nil, err
 		}

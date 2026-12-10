@@ -1,8 +1,8 @@
 manifest_version: 1
 
-# A distinct name keeps the retired n8n stdio bridge's saved configuration intact.
+# A distinct name preserves the retired n8n stdio bridge's saved configuration.
 name: n8n-official
-description: Workflows of your own n8n instance, through its official MCP server.
+description: Manage workflows on your n8n instance through its official MCP server.
 source: https://docs.n8n.io/connect/connect-to-n8n-mcp-server/
 
 transport:
@@ -18,16 +18,16 @@ auth:
       secret: false
 
 post_install: >-
-  In n8n, an owner or admin turns on MCP access in Settings > Instance-level
-  MCP. Under Connect there, copy the whole Server URL, not the address of
-  your editor. icebath has to be able to reach it. Older n8n versions show it
+  In n8n, an owner or admin enables MCP access in Settings > Instance-level
+  MCP. Under Connect, copy the full Server URL rather than your editor URL;
+  the Server URL must be reachable from icebath. Older n8n versions show it
   on the MCP settings page.
 
-  You then approve access in n8n, with no n8n API key. If your instance
-  limits where a sign-in may return to, allow the address the sign-in page
-  shows.
+  Approve access in n8n without an n8n API key. If your instance restricts
+  OAuth redirect URLs, allow the redirect URL shown on the sign-in page.
 
-  Your n8n account and its MCP settings decide what the agent reaches.
-  Search can preview the workflows you can see. Turn on Available in MCP for
-  each workflow it should read in full, run or change. Some of its tools
-  change or run workflows, so review them under Tools on its page in /mcp.
+  Your n8n account permissions and MCP settings control what the agent can
+  access. Search previews workflows visible to your account. Enable
+  "Available in MCP" on each workflow the agent should read in full, run, or
+  modify. Some tools modify or execute workflows, so review enabled tools
+  under Tools on this server's page in /mcp.

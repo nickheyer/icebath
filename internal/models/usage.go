@@ -15,39 +15,37 @@ import (
 )
 
 const (
-	// Least time between two refreshes of one account's reading, failed ones included
+	// usageRefreshGap is the minimum interval between background usage refreshes per account.
 	usageRefreshGap = 2 * time.Minute
-	// Age past which a reading no longer shows as live
+	// usageStale is the age after which a usage reading is no longer considered live.
 	usageStale = 15 * time.Minute
-	// Longest a provider's account usage hook takes
+	// usageDeadline caps a single provider account usage fetch.
 	usageDeadline = 10 * time.Second
 )
 
-// Slot of one account's reading: the provider of the profile, the account and the address
-// Slot of a reading: the provider, the account it is of, the credential outside the accounts for none, and the address
+// usageKey identifies an account usage cache slot by provider, account, and base URL.
 type usageKey struct{ provider, account, base string }
 
 type usageSlot struct {
 	reading *provider.AccountUsage
-	// When the fetch that landed the reading started
+	// started is when the fetch for reading began.
 	started time.Time
-	// When a refresh was last tried, and whether one runs
+	// tried tracks the last refresh attempt and whether one is in flight.
 	tried    time.Time
 	inflight bool
 }
 
-// Slot of the readings of the route's account
+// usageSlot returns the cache key for the route's account.
 func (m *Models) usageSlot(route provider.Route) usageKey {
 	return usageKey{strings.ToLower(strings.TrimSpace(route.Provider)), strings.TrimSpace(route.Account), strings.TrimRight(strings.TrimSpace(route.BaseURL), "/")}
 }
 
-// Whether the route's kind can say what its accounts may still spend
+// HasUsage reports whether the route's provider supports account usage queries.
 func (m *Models) HasUsage(route provider.Route) bool {
 	return m.Spec(route).AccountUsage != nil
 }
 
-// What the provider of the route says of the limits of its account, remembered for the route and its account. nil when the kind can't say,
-// no account is signed in or the fetch failed
+// Usage fetches and caches current account usage limits for route, or returns nil on failure.
 func (m *Models) Usage(ctx context.Context, cfg *config.Config, route provider.Route) *provider.AccountUsage {
 	fetch := m.Spec(route).AccountUsage
 	if fetch == nil {
@@ -58,17 +56,16 @@ func (m *Models) Usage(ctx context.Context, cfg *config.Config, route provider.R
 	defer cancel()
 	reading, err := func() (reading *provider.AccountUsage, err error) {
 		defer func() {
-			// What the reader panicked with is free text that can carry a credential, so the failure is named by a sentence of icebath's own
+			// Replace panic values with a fixed message to avoid leaking credentials.
 			if failure := recover(); failure != nil {
 				err = &provider.APIError{Provider: route.Provider, Kind: provider.ErrUnknown, Own: true,
-					Message: "The account usage reader of " + route.Provider + " stopped on a fault of its own."}
+					Message: "Account usage fetch failed unexpectedly for " + route.Provider + "."}
 			}
 		}()
 		return fetch(ctx, cfg, route)
 	}()
 	if err != nil {
-		// An account the credentials pool holds back is expected to fail while it waits, so the background refreshes don't warn of it, and
-		// the pool words its refusal itself
+		// Rate-limited pool credentials are expected to fail while cooling down, so log only at debug.
 		if failure, held := errors.AsType[pooled](err); held {
 			log.Debug().Str("provider", route.Provider).Str("error", failure.Error()).Msg("Account usage fetch failed")
 			return nil
@@ -80,13 +77,13 @@ func (m *Models) Usage(ctx context.Context, cfg *config.Config, route provider.R
 	return reading
 }
 
-// pooled is a refusal of the credentials pool, which holds an account back while it waits out a limit or can't sign in
+// pooled identifies credential pool errors that indicate rate-limited cooldown.
 type pooled interface {
 	error
 	RateLimited() bool
 }
 
-// Lands a reading in the slot of its route's account, never over a fresher one nor with one that says nothing of the account
+// remember stores reading in the route's usage slot if valid and not older than the current entry.
 func (m *Models) remember(cfg *config.Config, route provider.Route, reading *provider.AccountUsage, started time.Time) {
 	if !reading.Available() {
 		return
@@ -106,7 +103,7 @@ func (m *Models) remember(cfg *config.Config, route provider.Route, reading *pro
 	slot.reading, slot.started = reading, started
 }
 
-// Reading remembered for the route, nil when none landed
+// CachedUsage returns the last stored usage reading for route, or nil.
 func (m *Models) CachedUsage(cfg *config.Config, route provider.Route) *provider.AccountUsage {
 	s := m.of(cfg)
 	s.mu.Lock()
@@ -117,7 +114,7 @@ func (m *Models) CachedUsage(cfg *config.Config, route provider.Route) *provider
 	return nil
 }
 
-// Whether a reading is too old, or from the future, to show as live
+// StaleUsage reports whether reading is nil, un-timestamped, in the future, or older than usageStale.
 func StaleUsage(reading *provider.AccountUsage) bool {
 	if reading == nil || reading.Fetched.IsZero() {
 		return true
@@ -126,7 +123,7 @@ func StaleUsage(reading *provider.AccountUsage) bool {
 	return age < 0 || age > usageStale
 }
 
-// Refreshes the reading of each route in the background, unless one runs for it or was tried in the last two minutes
+// RefreshUsage asynchronously refreshes usage for routes not recently attempted.
 func (m *Models) RefreshUsage(ctx context.Context, cfg *config.Config, routes []provider.Route) {
 	s := m.of(cfg)
 	detached := context.WithoutCancel(ctx)
@@ -160,7 +157,7 @@ func (m *Models) RefreshUsage(ctx context.Context, cfg *config.Config, routes []
 	}
 }
 
-// Stable non secret id of a credential, for telling accounts apart
+// Identity returns a stable non-secret fingerprint for an API key.
 func Identity(key string) string {
 	if key = strings.TrimSpace(key); key == "" {
 		return ""

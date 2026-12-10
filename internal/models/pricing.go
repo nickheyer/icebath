@@ -17,28 +17,28 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// IncludedNote is the note for a cost that a subscription covers.
+// IncludedNote explains cost reporting for subscription-included routes.
 const IncludedNote = "subscription-included, no provider invoice for usage"
 
-// The sources a price comes from.
+// Pricing source identifiers.
 const (
-	// FromProvider is a price the provider's own listing states.
+	// FromProvider indicates pricing from the provider's own model listing.
 	FromProvider = "provider_models_api"
-	// FromEndpoint is a price the models listing at an address no plugin lists for states. A guard does not trust it.
+	// FromEndpoint indicates pricing from an unclaimed endpoint's /models listing (not trusted by guards).
 	FromEndpoint = "endpoint_models_api"
-	// FromDev is a price the models.dev registry states.
+	// FromDev indicates pricing from models.dev.
 	FromDev = "models.dev"
-	// FromNowhere is the source of a price no source states.
+	// FromNowhere indicates no pricing source is available.
 	FromNowhere = "none"
 )
 
-// Cost is what a request cost, or the reason that is not known.
+// Cost contains the estimated request cost or why it could not be computed.
 type Cost struct {
-	// USD is nil when the cost is not known.
+	// USD is nil when cost is unknown.
 	USD *big.Rat
-	// Parts has the USD for each priced part: input, output, cache_read, cache_write and request. It is nil when not known.
+	// Parts breaks down USD by component (input, output, cache_read, cache_write, request).
 	Parts map[string]*big.Rat
-	// Status is estimated, included or unknown.
+	// Status is "estimated", "included", or "unknown".
 	Status  string
 	Source  string
 	Label   string
@@ -47,7 +47,7 @@ type Cost struct {
 	Notes   []string
 }
 
-// Amount returns the cost in USD. It is 0 when the cost is not known.
+// Amount returns the cost in USD, or 0 if unknown.
 func (c Cost) Amount() float64 {
 	if c.USD == nil {
 		return 0
@@ -56,7 +56,7 @@ func (c Cost) Amount() float64 {
 	return f
 }
 
-// pricing is the price of a route's model with its source, and the speed and service tiers the sources state for the model.
+// pricing stores resolved per-million-token pricing, source metadata, and tier modes.
 type pricing struct {
 	price   provider.Price
 	source  string
@@ -66,12 +66,10 @@ type pricing struct {
 	modes   map[string]provider.Mode
 }
 
-// unpublished is the note for a cost when no source publishes the price.
+// unpublished is the cost note when neither the provider nor models.dev publishes pricing.
 const unpublished = "This model's price is not published by its provider or by models.dev."
 
-// pricing returns the route model's price: an empty price for a subscription, the price the provider's listing states, otherwise the
-// models.dev registry's price. network reads the listing when none is cached. ok is false when no source states a price, and the
-// pricing still has the tiers the sources state.
+// pricing resolves model pricing from subscription status, provider listing, or models.dev.
 func (m *Models) pricing(ctx context.Context, cfg *config.Config, route provider.Route, network bool) (pricing, bool) {
 	spec := m.Spec(route)
 	if spec.Included {
@@ -118,9 +116,7 @@ func (m *Models) pricing(ctx context.Context, cfg *config.Config, route provider
 	return found, false
 }
 
-// listPriced reports whether the models.dev registry's prices apply to the route: always, unless the route's kind bills at list prices
-// only on its own domain and the route's address is not on that domain or a subdomain over https on port 443. The address origin comes
-// from httpx.BaseOrigin, so an address without a scheme, with an unusable port or with no host is never on the domain.
+// listPriced reports whether models.dev list pricing applies to route, enforcing HTTPS port 443 domain matching when Spec.ListPrices is set.
 func listPriced(route provider.Route, spec provider.Spec) bool {
 	domain := strings.ToLower(strings.TrimSpace(spec.ListPrices))
 	if domain == "" || route.BaseURL == "" {
@@ -133,15 +129,14 @@ func listPriced(route provider.Route, spec provider.Spec) bool {
 	return origin.Host == domain || strings.HasSuffix(origin.Host, "."+domain)
 }
 
-// ShownPrice returns the route model's price for showing beside it, at this moment, the same price Cost bills at the standard tier.
-// Nothing is fetched. ok is false when no source states a price.
+// ShownPrice returns the standard-tier display price for route without making network requests.
 func (m *Models) ShownPrice(cfg *config.Config, route provider.Route) (provider.Price, bool) {
 	if m.Spec(route).Included {
 		return provider.Price{}, false
 	}
 	found, ok := m.pricing(context.Background(), cfg, route, false)
 	price := found.price.At(time.Now())
-	// The long write price is the one Cost bills, so a keep-alive is weighed against the miss as it would be billed
+	// Populate CacheWriteLong using the same rate rules as Cost.
 	listed := (found.source == FromProvider || found.source == FromEndpoint) && price.Version != FromDev
 	price.CacheWriteLong = longWrite(price, listed)
 	if price.Above != nil {
@@ -152,8 +147,7 @@ func (m *Models) ShownPrice(cfg *config.Config, route provider.Route) (provider.
 	return price, ok
 }
 
-// scaledPrice returns the price scaled by a share, the way a vendor prices a tier. It scales every rate, including the rates above the
-// threshold. It returns false when the share or a rate is not a number
+// scaledPrice multiplies all rates in price (including long-context rates) by share.
 func scaledPrice(price provider.Price, share string) (provider.Price, bool) {
 	by, ok := new(big.Rat).SetString(strings.TrimSpace(share))
 	if !ok {
@@ -188,12 +182,10 @@ func unknownCost(source string, notes ...string) Cost {
 	return Cost{Status: "unknown", Source: source, Notes: notes}
 }
 
-// standardTiers are the names an answer gives the standard service tier.
+// standardTiers lists tier names treated as the standard pricing tier.
 var standardTiers = []string{"", "default", "standard", "auto", "on_demand"}
 
-// tierPricing returns the price of a request that the tier served on the route, given the standard price found: the tier's own price when
-// a source states one, otherwise the standard price scaled by the share the route's kind states for the tier. It returns false when the
-// price is not known, with the reason when the tier's price is not published.
+// tierPricing resolves pricing for tier using model modes or provider TierShares.
 func (m *Models) tierPricing(route provider.Route, tier string, found pricing, ok bool) (pricing, bool, string) {
 	tier = strings.ToLower(strings.TrimSpace(tier))
 	if slices.Contains(standardTiers, tier) {
@@ -220,8 +212,7 @@ func (m *Models) tierPricing(route provider.Route, tier string, found pricing, o
 	return pricing{}, false, tier + " tier pricing is not published for this model"
 }
 
-// TierPrice returns the price Cost bills for a request that the tier served on the route, at this moment, for showing beside the tier.
-// Nothing is fetched. The empty tier, and the standard tier's names (default, standard, auto, on_demand), give the standard price.
+// TierPrice returns the current display price for tier without making network requests.
 func (m *Models) TierPrice(cfg *config.Config, route provider.Route, tier string) (provider.Price, bool) {
 	if m.Spec(route).Included {
 		return provider.Price{}, false
@@ -231,9 +222,7 @@ func (m *Models) TierPrice(cfg *config.Config, route provider.Route, tier string
 	return found.price.At(time.Now()), ok
 }
 
-// Cost returns the cost of one request on the route: its tokens at the model's prices, at the serving tier's prices when the tier has its
-// own, and at the higher prices past the price's threshold. Cache writes kept an hour or longer take the long write price. A part without
-// a stated price makes the cost unknown.
+// Cost computes the USD cost of usage on route, applying tier pricing, long-context thresholds, and 1h+ cache write rates.
 func (m *Models) Cost(ctx context.Context, cfg *config.Config, route provider.Route, usage provider.Usage) Cost {
 	spec := m.Spec(route)
 	if spec.Included {
@@ -249,7 +238,7 @@ func (m *Models) Cost(ctx context.Context, cfg *config.Config, route provider.Ro
 	}
 	price := found.price.At(time.Now())
 	above := price.Above != nil && price.Threshold > 0 && usage.Prompt() > int64(price.Threshold)
-	// A listing's price, and not a models.dev price of a speed or service tier that a listed model takes
+	// Use provider-listed cache write semantics unless pricing came from a models.dev tier mode.
 	listed := (found.source == FromProvider || found.source == FromEndpoint) && price.Version != FromDev
 	long := min(longWrites(usage.Writes), max(usage.CacheWrite, 0))
 	amount := new(big.Rat)
@@ -307,10 +296,10 @@ func aboveOf(price provider.Price, field func(*provider.Price) string) string {
 	return field(price.Above)
 }
 
-// longTier is the shortest prompt cache lifetime whose writes take the long write price
+// longTier is the minimum prompt-cache lifetime billed at the long cache-write rate.
 const longTier = "1h"
 
-// longWrites returns the cache write tokens of one response that the reply or the request's declared lifetime puts at an hour or longer
+// longWrites sums cache write tokens with a lifetime of 1h or longer.
 func longWrites(writes provider.Writes) int64 {
 	var long int64
 	for _, tokens := range writes[slices.Index(provider.WriteTiers[:], longTier):] {
@@ -319,9 +308,7 @@ func longWrites(writes provider.Writes) int64 {
 	return long
 }
 
-// longWrite returns the price of cache writes kept an hour or longer: the price the source states for them, otherwise the one write price
-// of a provider's own listing, which bills a write the same whatever it is kept for, otherwise twice the input price, which the vendors'
-// list prices bill a write kept an hour at. Empty when the price it needs is not known.
+// longWrite returns the rate for 1h+ cache writes: explicit rate, provider listing single rate, or 2x input rate.
 func longWrite(price provider.Price, listed bool) string {
 	switch {
 	case strings.TrimSpace(price.CacheWriteLong) != "":
@@ -336,7 +323,7 @@ func longWrite(price provider.Price, listed bool) string {
 	return input.Mul(input, big.NewRat(2, 1)).RatString()
 }
 
-// Amount as $0.00 for nothing, at four places below a cent and two above
+// CostLabel formats an amount as "$0.00" or "~$..." with 4 decimals below one cent and 2 above.
 func CostLabel(amount *big.Rat) string {
 	if amount == nil || amount.Sign() == 0 {
 		return "$0.00"
@@ -350,7 +337,7 @@ func CostLabel(amount *big.Rat) string {
 	return "~$" + fixed(amount, 2)
 }
 
-// fixed returns the amount as a decimal with the given places, rounding halves to even
+// fixed formats r to places decimal places using round-half-to-even.
 func fixed(r *big.Rat, places int) string {
 	scale := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(places)), nil)
 	scaled := new(big.Rat).Mul(r, new(big.Rat).SetInt(scale))
@@ -375,7 +362,7 @@ func fixed(r *big.Rat, places int) string {
 	return digits
 }
 
-// Count of tokens in digits grouped in thousands, empty when not known
+// Tokens formats a positive token count with thousands separators, or "" otherwise.
 func Tokens(n int64) string {
 	if n <= 0 {
 		return ""
@@ -383,7 +370,7 @@ func Tokens(n int64) string {
 	return strs.Thousands(n)
 }
 
-// PerMillion returns a price for a million tokens in dollars, or an empty string when the price is not a number.
+// PerMillion formats a per-million price string as "$...", "free", or "".
 func PerMillion(price string) string {
 	value, err := strconv.ParseFloat(strings.TrimSpace(price), 64)
 	if err != nil {

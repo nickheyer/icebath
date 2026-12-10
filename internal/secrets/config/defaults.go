@@ -2,8 +2,7 @@ package config
 
 import "github.com/nickheyer/icebath/v2/internal/config"
 
-// Registers the settings every profile has for its stores. A change to any setting of the stores fetches them again at once, so none waits
-// for icebath to start again
+// Register adds secret store settings to cfg.
 func Register(cfg *config.Config) {
 	cfg.Register(config.Sections{{
 		Key:   Key,

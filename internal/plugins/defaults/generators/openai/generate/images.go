@@ -20,8 +20,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// endpoint returns the address and key for OpenAI image requests: the provider in the Provider setting, otherwise the profile's OpenAI
-// provider, which is added when an OpenAI key is first found for it. The request's account is used, and its sign-in is renewed when due.
+// endpoint resolves the OpenAI API route from the Provider setting or the profile's API-key OpenAI provider.
 func (s *Services) endpoint(ctx context.Context, cfg *config.Config) provider.Route {
 	if name := strings.TrimSpace(cfg.GetString(openaiconfig.Provider)); name != "" {
 		if instance, ok := s.providers.Instance(cfg, name); ok {
@@ -34,7 +33,7 @@ func (s *Services) endpoint(ctx context.Context, cfg *config.Config) provider.Ro
 	return openAIRoute(route)
 }
 
-// view returns endpoint's stored route for the pickers, with nothing renewed or added.
+// view reads the stored OpenAI provider route for pickers without refreshing credentials.
 func (s *Services) view(cfg *config.Config) provider.Route {
 	if name := strings.TrimSpace(cfg.GetString(openaiconfig.Provider)); name != "" {
 		if instance, ok := s.providers.Instance(cfg, name); ok {
@@ -47,7 +46,7 @@ func (s *Services) view(cfg *config.Config) provider.Route {
 	return openAIRoute(route)
 }
 
-// ready reports whether OpenAI images can be made now via API key.
+// ready reports whether an OpenAI API key route is available.
 func (s *Services) ready(cfg *config.Config) bool {
 	if name := strings.TrimSpace(cfg.GetString(openaiconfig.Provider)); name != "" {
 		if instance, ok := s.providers.Instance(cfg, name); ok {
@@ -59,7 +58,7 @@ func (s *Services) ready(cfg *config.Config) bool {
 	return s.creds.OffersAuth(s.providers, cfg, openaiprovider.Name, provider.AuthAPIKey)
 }
 
-// anyReady reports whether OpenAI images can be made via API key or ChatGPT OAuth.
+// anyReady reports whether OpenAI image generation is available via API key or ChatGPT OAuth.
 func (s *Services) anyReady(cfg *config.Config) bool {
 	return s.ready(cfg) || s.creds.OffersAuth(s.providers, cfg, openaiprovider.Name, provider.AuthOAuth)
 }
@@ -72,25 +71,24 @@ func (s *Services) generate(ctx context.Context, job *generation.Job, request ge
 	return s.draw(ctx, job, request)
 }
 
-// openAIRoute returns the route, with OpenAI's own address when the route has no address.
+// openAIRoute normalizes an OpenAI route and applies generation.OpenAIBase if empty.
 func openAIRoute(route provider.Route) provider.Route {
 	route.Spec = openaiprovider.Name
 	route.BaseURL = strings.TrimRight(cmp.Or(route.BaseURL, generation.OpenAIBase), "/")
 	return route
 }
 
-// quality returns the quality setting's value to send for the model, and a note when the model's refusals listed it as not accepted.
+// quality returns the configured quality if supported by known, or drops it with a note.
 func quality(cfg *config.Config, setting string, known generation.Model) (string, string) {
 	asked := strings.TrimSpace(cfg.GetString(setting))
 	if asked == "" || len(known.Qualities) == 0 || slices.Contains(known.Qualities, asked) {
 		return asked, ""
 	}
-	return "", fmt.Sprintf("quality '%s' is not accepted by this model (it accepts %s), so the model's default was used", asked,
+	return "", fmt.Sprintf("quality '%s' is not accepted by this model (it accepts %s), so the model default was used", asked,
 		strings.Join(known.Qualities, ", "))
 }
 
-// draw draws or edits through the OpenAI images API and keeps the picture in the cache. The request is sent the plain way, and a refusal
-// that says how to shape it is kept for the model and the request sent once more.
+// draw generates or edits an image via the OpenAI Images API, retrying once if an API error yields a learned parameter fix.
 func (s *Services) draw(ctx context.Context, job *generation.Job, request generation.ImageRequest) generation.Result {
 	cfg := job.Config
 	prompt, aspect := strings.TrimSpace(request.Prompt), generation.Aspect(request.Aspect)
@@ -99,13 +97,13 @@ func (s *Services) draw(ctx context.Context, job *generation.Job, request genera
 	}
 	if name := strings.TrimSpace(cfg.GetString(openaiconfig.Provider)); name != "" {
 		if _, ok := s.providers.Instance(cfg, name); !ok {
-			log.Warn().Msgf("The image_gen.openai.provider setting '%s' does not match any of the profile's providers", name)
+			log.Warn().Msgf("Configured image_gen.openai.provider %q does not match any profile provider", name)
 		}
 	}
 	route := s.endpoint(ctx, cfg)
 	if route.APIKey == "" {
-		return generation.Call{Provider: openaiconfig.Name, Aspect: aspect}.Fail("No OpenAI key is set. The user connects OpenAI in /providers, "+
-			"or picks another image service with /images.", "auth_required")
+		return generation.Call{Provider: openaiconfig.Name, Aspect: aspect}.Fail("No OpenAI API key is set. Connect OpenAI in /providers "+
+			"or select another image service with /images.", "auth_required")
 	}
 	list := s.list(cfg, route)
 	fits := shaping.Fits(cfg, openaiconfig.Name, generation.Image)
@@ -118,8 +116,7 @@ func (s *Services) draw(ctx context.Context, job *generation.Job, request genera
 		}
 	}
 	call := generation.Call{Provider: openaiconfig.Name, Model: model, Prompt: prompt, Aspect: aspect}
-	// The OpenAI provider's organization and project settings, otherwise OPENAI_ORG_ID and OPENAI_PROJECT_ID for OpenAI's own host, with
-	// the provider's own Headers, the same headers that its model requests send
+	// Apply provider org, project, and custom headers matching chat model requests.
 	spec := provider.Spec{HeaderSources: openaiprovider.Headers}
 	if found, ok := s.providers.Spec(openaiprovider.Name); ok {
 		spec = found
@@ -170,7 +167,7 @@ func (s *Services) draw(ctx context.Context, job *generation.Job, request genera
 		if most := shaping.LargestImage(cfg, openaiconfig.Name, model); most > 0 {
 			for _, upload := range used {
 				if int64(len(upload.Data)) > most {
-					return call.Fail(fmt.Sprintf("Source image %s is over the %s limit OpenAI accepts for this model.", upload.Name, strs.Size(float64(most))),
+					return call.Fail(fmt.Sprintf("Source image %s exceeds the %s limit accepted by OpenAI for this model.", upload.Name, strs.Size(float64(most))),
 						"invalid_image_input")
 				}
 			}
@@ -241,7 +238,7 @@ func (s *Services) draw(ctx context.Context, job *generation.Job, request genera
 	return call.Made(path, modality, extra)
 }
 
-// text returns a request field's value as text, empty when it was not sent.
+// text formats a request field value as a string, or empty if nil.
 func text(value any) string {
 	if value == nil {
 		return ""

@@ -8,8 +8,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// Client whose reply text has the reasoning blocks a model writes into it taken out, as it streams and as it is kept, through one Scrubber
-// a response. What a block hides streams on as reasoning while the wire streams no reasoning of its own
+// scrubbed wraps a client to strip inline reasoning blocks from streamed text and final messages.
+// Stripped reasoning is emitted as EventReasoningDelta when the wire does not emit native reasoning.
 type scrubbed struct {
 	client provider.Client
 }
@@ -20,7 +20,7 @@ func (s *scrubbed) Route() provider.Route {
 
 func (s *scrubbed) Stream(ctx context.Context, request *provider.Request, fn provider.StreamFunc) (*provider.Response, error) {
 	scrub := NewScrubber()
-	// The wire streamed reasoning of its own, visible text went on, and the consumer refused an event
+	// Track native reasoning events, emitted visible text, and consumer callback errors.
 	native, shown, refused := false, false, false
 	send := func(event provider.StreamEvent) error {
 		if err := fn(event); err != nil {
@@ -55,8 +55,7 @@ func (s *scrubbed) Stream(ctx context.Context, request *provider.Request, fn pro
 		}
 	}
 	response, err := s.client.Stream(ctx, request, watch)
-	// Prose held back as the start of a tag goes on once the reply ended, and once a stream broke after visible text went on, so a stream
-	// that broke before is asked again
+	// Flush buffered partial tag prefixes at stream end, or after a mid-stream error once visible text has been emitted.
 	if tail := scrub.Flush(); tail != "" && fn != nil && !refused && ctx.Err() == nil && (err == nil || shown) {
 		if sent := send(provider.StreamEvent{Kind: provider.EventTextDelta, Text: tail}); sent != nil && err == nil {
 			err = sent

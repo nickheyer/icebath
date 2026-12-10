@@ -6,23 +6,22 @@ import (
 	"maps"
 )
 
-// How far a pick of a model reaches: the session, the profile (its new sessions and this session), the user's next reply alone
+// Model switch scopes: current session, profile-wide default, or next reply only.
 const (
 	Session = "session"
 	Global  = "global"
 	Once    = "once"
 )
 
-// Reach the words of /model ask for, the default where they name none: --once and --global together, and --once or --global with no model
-// or provider to pick, are refused in alpha's words
+// Resolves the switch scope from /model flags, rejecting incompatible flag combinations.
 func Of(global, session, once, target bool, fallback string) (string, error) {
 	switch {
 	case once && global:
-		return "", errors.New("/model --once can't be combined with --global. Pick the model for the next reply or for the profile.")
+		return "", errors.New("/model --once cannot be combined with --global. Pick the model for the next reply or for the profile.")
 	case once && !target:
-		return "", errors.New("/model --once needs a model or a provider to use for the next reply.")
+		return "", errors.New("/model --once requires a model or provider for the next reply.")
 	case global && !target:
-		return "", errors.New("/model --global needs a model or a provider to set as the profile's default.")
+		return "", errors.New("/model --global requires a model or provider to set as the profile default.")
 	case once:
 		return Once, nil
 	case session:
@@ -33,8 +32,7 @@ func Of(global, session, once, target bool, fallback string) (string, error) {
 	return fallback, nil
 }
 
-// Reach of a pick that names none: the profile's where Save model switches is on, or where the profile has no model and no provider yet,
-// so its first pick is the model of new sessions. Otherwise the session's
+// Default returns the default switch scope: Global when saves is true or the profile has no model/provider, otherwise Session.
 func Default(saves, unset bool) string {
 	if saves || unset {
 		return Global
@@ -42,16 +40,13 @@ func Default(saves, unset bool) string {
 	return Session
 }
 
-// What a pick changes: the session's own settings, each key's value or nil to let it go, and the profile's settings, each key's value
+// Change stores session-level and profile-level setting updates. Setting a key to nil deletes it from session settings.
 type Change struct {
 	Own     map[string]any
 	Profile map[string]any
 }
 
-// What a pick of the values, the settings that hold a session to a model with its provider and effort, changes at its reach. In the chat
-// they become the session's own. For the profile they become the profile's, and the session lets go of its own of the same keys so the
-// chat takes them too. For the next reply they wait in the record of the key once, the session's own settings left as they are until that
-// reply takes them up. Every pick but a pick for the next reply drops one waiting
+// Pick builds the setting changes for values at the given scope. Session updates own settings and clears any pending once override. Global updates profile settings and clears matching own overrides. Once stores the override in once until the next reply consumes it.
 func Pick(reach string, values map[string]any, once string) Change {
 	change := Change{Own: map[string]any{}, Profile: map[string]any{}}
 	switch reach {
@@ -70,15 +65,14 @@ func Pick(reach string, values map[string]any, once string) Change {
 	return change
 }
 
-// The record of a pick for the user's next reply: the session's own settings the reply takes up, and once it took them up what the
-// session held of the same keys before, a key absent where it held none
+// Kept records a pending or active --once model override along with the prior session values to restore.
 type Kept struct {
 	Values map[string]any `json:"values"`
 	Before map[string]any `json:"before,omitempty"`
 	Taken  bool           `json:"taken,omitempty"`
 }
 
-// The record as the session keeps it
+// String marshals Kept to JSON for storage in session settings.
 func (k Kept) String() string {
 	text, err := json.Marshal(k)
 	if err != nil {
@@ -87,7 +81,7 @@ func (k Kept) String() string {
 	return string(text)
 }
 
-// The record the session keeps, false for none or one that does not read
+// Read unmarshals a stored Kept override, returning false if empty, invalid, or missing values.
 func Read(text string) (Kept, bool) {
 	var k Kept
 	if text == "" || json.Unmarshal([]byte(text), &k) != nil || len(k.Values) == 0 {
@@ -96,8 +90,7 @@ func Read(text string) (Kept, bool) {
 	return k, true
 }
 
-// The user's next reply takes the pick up: the session's own settings to keep, the values of the pick and the record marked taken with
-// what the session held of their keys before, from its own settings as they stand
+// Take activates a pending --once override by capturing prior session values in Before and returning the updated session settings.
 func (k Kept) Take(own map[string]any, once string) map[string]any {
 	before := map[string]any{}
 	for key := range k.Values {
@@ -111,8 +104,7 @@ func (k Kept) Take(own map[string]any, once string) map[string]any {
 	return out
 }
 
-// The session's own settings that put it back as it was before the reply took the pick up: each key it held as it held it, each it held
-// none of let go of, and the record dropped
+// Restore returns the session setting updates that revert a --once override and clear once.
 func (k Kept) Restore(once string) map[string]any {
 	out := map[string]any{once: nil}
 	for key := range k.Values {

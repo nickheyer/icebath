@@ -25,7 +25,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Keymap context for the spawn tree
+// spawnContext is the keymap context for the spawn tree overlay.
 const spawnContext = "agent.spawntree"
 
 var spawnKeys = []keys.Action{
@@ -44,47 +44,44 @@ var spawnKeys = []keys.Action{
 }
 
 var (
-	// Sort orders and filters for the tree, worded the way the note and the status say them, in the order the keys step through them
-	spawnSorts   = []string{"the order they started", "status", "time, slowest first", "tool calls, most first"}
-	spawnFilters = []string{"all subagents", "only working subagents", "only failed subagents", "subagents without children"}
-	// Status ranks for the status sort, which puts the subagents that need a look first
+	// Cycle options for spawn tree sorting and filtering.
+	spawnSorts   = []string{"start order", "status", "duration, slowest first", "tool calls, most first"}
+	spawnFilters = []string{"all subagents", "running subagents", "failed subagents", "leaf subagents"}
+	// Status sort priority, placing active and failed subagents first.
 	spawnRank = map[string]int{"running": 0, "queued": 1, "failed": 2, "error": 2, subagentWaiting: 2, "timeout": 3, "interrupted": 3,
 		"completed": 4}
 )
 
-// A window's spawn tree screen: the live fan-out in its session or a finished tree, with its controls
+// spawnScreen renders the overlay for the live or historical subagent spawn tree.
 type spawnScreen struct {
 	chat *chat
 	hub  *cards.Hub
 	list *cards.List
-	// Which tree shows: 0 is the live turn and k is the window's kth newest finished tree. A tree loaded from disk replaces both
+	// Tree selection: 0 is live and k is the k-th most recent finished tree. loaded replaces both.
 	index  int
 	loaded *agentv1.SpawnTree
 	sort   int
 	filter int
-	// Delegation state for the session, from the server's last answer
+	// Latest session delegation state and limits from the server.
 	status *agentv1.SubagentsResponse
 	nodes  []*spawnNode
 	closed bool
-	// Count that moves whenever what the tree shows changes, and the rows last made together with the inputs they were made from, kept
-	// while none of those inputs moved
+	// Monotonic counter and cached inputs to avoid rebuilding rows unnecessarily.
 	drawn int
 	made  spawnMade
 	rows  [][]string
-	// A row last made counts a running time, so the rows are made again each second while it runs. counting keeps the same answer for
-	// tick, which has the rows drawn again each second meanwhile
+	// ticking tracks whether any visible subagent has an active timer requiring 1s updates.
 	ticking  bool
 	counting atomic.Bool
-	// Detail pane lines for each row as last said, matching the rows as last made
+	// Cached detail lines per visible row.
 	details []spawnDetail
-	// summary has the whole tree's totals as the rows were last made, which the frame's trailer shows
+	// Cached aggregate totals displayed in the footer status line.
 	summary string
-	// reading reports whether a tree is being read from a file, while the screen shows the loading spinner in place of its rows
+	// reading indicates a tree file load is in progress.
 	reading bool
 }
 
-// Inputs to the last build of the tree's rows: the count of its changes, the order and the part shown, the tree, the look, and the second
-// running times were counted at while one runs
+// spawnMade captures the inputs that produced the current spawnScreen rows cache.
 type spawnMade struct {
 	ok           bool
 	drawn        int
@@ -95,15 +92,13 @@ type spawnMade struct {
 	tick         int64
 }
 
-// spawnDetail has a row's detail pane lines as last said, and whether the row showed the subagent's model and time, which the lines give
-// when the row does not.
+// spawnDetail caches rendered detail pane lines and column-visibility flags for a row.
 type spawnDetail struct {
 	ok, model, took bool
 	lines           []string
 }
 
-// Notes that what the tree shows changed. Subagent events come fast, so nothing is made here: the tree's rows are made again once, when
-// the list next reads them, and every card reads what it shows again at the next frame
+// refresh marks the spawn tree dirty and schedules a UI redraw without blocking callers.
 func (s *spawnScreen) refresh() {
 	if s != nil && s.list != nil && !s.closed {
 		s.drawn++
@@ -111,7 +106,7 @@ func (s *spawnScreen) refresh() {
 	}
 }
 
-// The tree shown: the live one has no snapshot
+// snapshot returns the loaded or historical SpawnTree snapshot (nil when viewing the live tree).
 func (s *spawnScreen) snapshot() *agentv1.SpawnTree {
 	if s.loaded != nil {
 		return s.loaded
@@ -124,7 +119,7 @@ func (s *spawnScreen) snapshot() *agentv1.SpawnTree {
 
 func (s *spawnScreen) replay() bool { return s.snapshot() != nil }
 
-// Subagents shown: the snapshot's subagents, otherwise the session's one list of them (subagents.go)
+// agents returns the subagents for the current view (snapshot or live session list from subagents.go).
 func (s *spawnScreen) agents() []*agentv1.Subagent {
 	if snap := s.snapshot(); snap != nil {
 		return snap.GetSubagents()
@@ -132,7 +127,7 @@ func (s *spawnScreen) agents() []*agentv1.Subagent {
 	return s.chat.subagents()
 }
 
-// Nodes for the tree shown, sorted and filtered as asked
+// prepare filters and sorts flattened spawn nodes according to the active view options.
 func (s *spawnScreen) prepare(tree []*spawnNode) []*spawnNode {
 	nodes := flatten(tree)
 	now := time.Now()
@@ -164,7 +159,7 @@ func (s *spawnScreen) prepare(tree []*spawnNode) []*spawnNode {
 	return nodes
 }
 
-// Whether the subagent with the id still runs, going by the session's list of subagents
+// active reports whether the subagent with id is currently running in this session.
 func (s *spawnScreen) active(id string) bool {
 	return slices.ContainsFunc(s.chat.subagents(), func(a *agentv1.Subagent) bool { return a.GetId() == id && inFlight(a.GetStatus()) })
 }
@@ -176,17 +171,16 @@ func rankOf(status string) int {
 	return 5
 }
 
-// Tree columns: the subagent's task, what it is doing, its model, its tool calls, how long it ran and the tokens it used
+// spawnColumns defines the table columns for the spawn tree list.
 var spawnColumns = []render.Column{{Title: "Subagent", Flex: 3}, {Title: "Status"}, {Title: "Model", Flex: 1, Rank: -3}, {Title: "Tools", Right: true, Rank: -1},
 	{Title: "Time", Right: true}, {Title: "Tokens", Right: true, Rank: -2}}
 
-// Opens the window's spawn tree: the live reply, or the kth newest finished tree, or a tree read from disk
+// openTree opens the spawn tree overlay for the live turn (index 0), a saved snapshot index, or a file-loaded tree.
 func (c *chat) openTree(index int, loaded *agentv1.SpawnTree) tea.Cmd {
 	return c.showTree(&spawnScreen{chat: c, index: index, loaded: loaded})
 }
 
-// build makes the tree's rows again: the full tree's totals for the lines above it, the visible nodes sorted and filtered, and each node's
-// cells, with their details forgotten.
+// build recomputes the tree summary, filtered/sorted node rows, and clears cached details.
 func (s *spawnScreen) build() {
 	t := s.chat.kit.Env.Theme
 	tree := spawnTree(s.agents())
@@ -213,7 +207,7 @@ func (s *spawnScreen) build() {
 	s.counting.Store(s.ticking)
 }
 
-// Shows the session's subagents over its window
+// showTree initializes and opens the spawn tree overlay on the chat window.
 func (c *chat) showTree(s *spawnScreen) tea.Cmd {
 	kit := c.kit
 	t := kit.Env.Theme
@@ -221,12 +215,12 @@ func (c *chat) showTree(s *spawnScreen) tea.Cmd {
 		Title: "Subagents",
 		Glyph: t.Glyphs.Agent,
 		Key:   "tui:agents",
-		// The tree's keys are shared rather than its own, so each works while the footer shows only the five most used
+		// Share action bindings on HubContext so all shortcuts work even when footer shows top hints.
 		Context: cards.HubContext,
 		Shared:  []string{spawnContext},
 		Primary: "agent.spawntree.tail",
 		Columns: spawnColumns,
-		// The very rows of before while nothing they show moved, so a frame that reads them costs nothing
+		// Reuse cached rows unless inputs, theme, or elapsed tick changed.
 		Rows: func() [][]string {
 			made := spawnMade{ok: true, drawn: s.drawn, sort: s.sort, filter: s.filter, index: s.index, loaded: s.loaded, look: kit.Env.Theme.ID()}
 			if s.ticking {
@@ -261,7 +255,7 @@ func (c *chat) showTree(s *spawnScreen) tea.Cmd {
 			"agent.spawntree.newer": true, "agent.spawntree.more": true},
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			more := wm.Hint{Action: "agent.spawntree.more"}
-			// Subagents in a session this terminal may not write are read and opened, never changed
+			// Replay snapshots and read-only sessions only allow read/open actions.
 			fixed := s.replay() || c.readOnly()
 			switch {
 			case i < 0 && fixed:
@@ -311,7 +305,7 @@ func (c *chat) showTree(s *spawnScreen) tea.Cmd {
 	})
 	s.list.ToggleDetail()
 	s.hub = kit.Hub("tui:agents", s.list)
-	// The list follows the subagents the server runs while it shows, and stops with the screen
+	// Watch live registry changes while the overlay is open.
 	unwatch := c.desk.registry.watch(func() tea.Cmd {
 		s.refresh()
 		return kit.WM.Touch(s.hub)
@@ -328,7 +322,7 @@ func (c *chat) showTree(s *spawnScreen) tea.Cmd {
 	return tea.Batch(kit.WM.ShowOverlay(s.hub), s.limits(), s.tick())
 }
 
-// Reads the session's delegation state once: its caps, whether new subagents are held back, and those that failed in the background
+// limits fetches session delegation limits, pause state, and failure counts once on open.
 func (s *spawnScreen) limits() tea.Cmd {
 	c := s.chat
 	if c.id == "" {
@@ -349,7 +343,7 @@ func (s *spawnScreen) limits() tea.Cmd {
 	})
 }
 
-// Draws the rows again each second while one of them counts a running time, until the screen closes
+// tick triggers 1-second redraws while any subagent elapsed timer is active.
 func (s *spawnScreen) tick() tea.Cmd {
 	return tui.After(s.chat.kit.Env.Ctx, time.Second, func() tea.Cmd {
 		if s.closed {
@@ -357,7 +351,7 @@ func (s *spawnScreen) tick() tea.Cmd {
 		}
 		var cmd tea.Cmd
 		if s.counting.Load() {
-			// The rows count the second that passed when the list reads them again
+			// Advance the clock display on the next render pass.
 			cards.Stir()
 			cmd = s.chat.kit.WM.Touch(s.hub)
 		}
@@ -365,7 +359,7 @@ func (s *spawnScreen) tick() tea.Cmd {
 	})
 }
 
-// Button that holds new subagents back, or lets them start again
+// pauseHint returns the hint for pausing or resuming new subagent launches.
 func (s *spawnScreen) pauseHint() wm.Hint {
 	if s.status.GetPaused() {
 		return wm.Hint{Action: "agent.spawntree.pause", Label: "resume"}
@@ -373,26 +367,25 @@ func (s *spawnScreen) pauseHint() wm.Hint {
 	return wm.Hint{Action: "agent.spawntree.pause"}
 }
 
-// Sorts the tree the next way and says which
+// resort cycles the sort order and displays the new sort mode.
 func (s *spawnScreen) resort() tea.Cmd {
 	s.sort = (s.sort + 1) % len(spawnSorts)
 	s.refresh()
 	return s.hub.Say("Sorted by "+spawnSorts[s.sort]+".", cards.NoteInfo)
 }
 
-// Shows the next part of the tree and says which
+// refilter cycles the active filter and displays the new filter mode.
 func (s *spawnScreen) refilter() tea.Cmd {
 	s.filter = (s.filter + 1) % len(spawnFilters)
 	s.refresh()
 	return s.hub.Say("Showing "+spawnFilters[s.filter]+".", cards.NoteInfo)
 }
 
-// Everything the view does, with the highlighted subagent and with all of them, in a separate view, each row with the key that does it
-// straight from the list
+// more opens a secondary overlay listing all subagent actions with their shortcuts.
 func (s *spawnScreen) more(n *spawnNode) tea.Cmd {
 	var deeds []deed
 	title := "Subagents"
-	// Subagents in a session this terminal may not write are read and opened, never changed
+	// Replay snapshots and read-only sessions only allow read/open actions.
 	fixed := s.replay() || s.chat.readOnly()
 	if n != nil {
 		a := n.agent
@@ -439,7 +432,7 @@ func (s *spawnScreen) more(n *spawnNode) tea.Cmd {
 	return showDeeds(s.chat.kit, s.hub, title, deeds)
 }
 
-// Answer to the question asked on the loop that paints, false once the app stops
+// onUI runs ask synchronously on the UI loop, returning false if the app exits first.
 func (s *spawnScreen) onUI(ask func() bool) bool {
 	kit := s.chat.kit
 	answer := make(chan bool, 1)
@@ -452,19 +445,18 @@ func (s *spawnScreen) onUI(ask func() bool) bool {
 	}
 }
 
-// Runs the control on the running reply's subagents. Subagents from a reply that ended can't be controlled, and neither can subagents in
-// a session this terminal may not write
+// live runs action only on active, writable sessions.
 func (s *spawnScreen) live(action func() tea.Cmd) tea.Cmd {
 	switch {
 	case s.replay():
-		return s.hub.Fail("These subagents finished, so they can't be changed.")
+		return s.hub.Fail("Completed subagents cannot be modified.")
 	case s.chat.readOnly():
 		return s.hub.Fail(s.chat.runBy())
 	}
 	return action()
 }
 
-// Opens the session the subagent runs in beside the parent session window
+// open opens the subagent's own session beside the parent session window.
 func (s *spawnScreen) open(a *agentv1.Subagent) tea.Cmd {
 	if a.GetSessionId() == "" {
 		return s.hub.Fail("This subagent has no separate session.")
@@ -472,7 +464,7 @@ func (s *spawnScreen) open(a *agentv1.Subagent) tea.Cmd {
 	return tea.Batch(s.hub.Leave(), s.chat.desk.openSessionBeside(s.chat.on(), a.GetSessionId()))
 }
 
-// The subagent and every subagent under it, the deepest first
+// subtree collects all running subagents under node in bottom-up (children-first) order.
 func subtree(node *spawnNode) []*agentv1.Subagent {
 	var out []*agentv1.Subagent
 	var walk func(n *spawnNode)
@@ -488,11 +480,10 @@ func subtree(node *spawnNode) []*agentv1.Subagent {
 	return out
 }
 
-// Stops the subagents after a question, because their runs cannot be started again. A subagent that waits to resume by itself never
-// resumes after its stop, and its worktree is no longer kept. The listing of the session's subagents is read again after the stop
+// kill prompts to confirm stopping subagents (canceling auto-resume and removing worktrees if waiting) and refreshes limits afterward.
 func (s *spawnScreen) kill(agents []*agentv1.Subagent) tea.Cmd {
 	if len(agents) == 0 {
-		return s.hub.Fail("Nothing is running there to stop.")
+		return s.hub.Fail("No running subagents to stop.")
 	}
 	name := "“" + cmp.Or(safeLine(agents[0].GetGoal()), agents[0].GetId()) + "”"
 	stop := func() tea.Cmd {
@@ -503,8 +494,7 @@ func (s *spawnScreen) kill(agents []*agentv1.Subagent) tea.Cmd {
 		}
 		kit, id, on := s.chat.kit, s.chat.id, s.chat.on()
 		return tui.Async(func() func() tea.Cmd {
-			// How many stopped, how many waited to resume and never will, how many have their continue starting, how many had finished
-			// before the stop came, and why one did not stop
+			// Track outcomes across all targeted subagents.
 			var failed error
 			stopped, dismissed, recorded, finished := 0, 0, 0, 0
 			for _, a := range agents {
@@ -528,19 +518,19 @@ func (s *spawnScreen) kill(agents []*agentv1.Subagent) tea.Cmd {
 				var told tea.Cmd
 				switch {
 				case failed != nil && !many:
-					told = s.hub.Fail("The subagent did not stop. " + lang.Reason(failed))
+					told = s.hub.Fail("Could not stop subagent. " + lang.Reason(failed))
 				case failed != nil:
-					told = s.hub.Fail(fmt.Sprintf("Stopped %d of %s. The others did not stop. %s", done, strs.Count(len(agents), "subagent"),
+					told = s.hub.Fail(fmt.Sprintf("Stopped %d of %s. Could not stop the rest. %s", done, strs.Count(len(agents), "subagent"),
 						lang.Reason(failed)))
 				case !many && dismissed > 0:
-					told = s.hub.Done(name + " will not resume by itself, and its worktree is no longer kept.")
+					told = s.hub.Done(name + " will not auto-resume, and its worktree was removed.")
 				case !many && recorded > 0:
-					told = s.hub.Done("Your continue of " + name + " is starting. If it is refused, it ends stopped and never resumes by itself. " +
+					told = s.hub.Done("Resume for " + name + " is starting. If rejected, it stops without auto-resuming. " +
 						"If it starts, stop it again.")
 				case !many && finished > 0:
 					told = s.hub.Fail(name + " had already finished.")
 				case many && done == 0:
-					told = s.hub.Fail("Every one of the " + strs.Count(len(agents), "subagent") + " had already finished.")
+					told = s.hub.Fail("All " + strs.Count(len(agents), "subagent") + " had already finished.")
 				case many && finished > 0:
 					told = s.hub.Done(fmt.Sprintf("Stopped %d of %s. The others had already finished.", done, strs.Count(len(agents), "subagent")))
 				case many:
@@ -552,12 +542,12 @@ func (s *spawnScreen) kill(agents []*agentv1.Subagent) tea.Cmd {
 			}
 		})
 	}
-	q := cards.Question{Text: "Stop " + strs.Count(len(agents), "subagent") + "? Their work so far still returns to the agent.", Verb: "Stop"}
+	q := cards.Question{Text: "Stop " + strs.Count(len(agents), "subagent") + "? Their partial work still returns to the agent.", Verb: "Stop"}
 	switch {
 	case len(agents) == 1 && agents[0].GetStatus() == subagentWaiting:
-		q.Text = "Stop " + name + " from resuming by itself? Its worktree is no longer kept."
+		q.Text = "Stop " + name + " from auto-resuming? Its worktree will be removed."
 	case len(agents) == 1:
-		q.Text = "Stop " + name + "? Its work so far still returns to the agent."
+		q.Text = "Stop " + name + "? Its partial work still returns to the agent."
 	}
 	s.list.Confirm(q, stop)
 	return nil
@@ -586,7 +576,7 @@ func (s *spawnScreen) pause() tea.Cmd {
 	})
 }
 
-// Asks for the note to steer the subagent with and sends it
+// steer prompts for guidance text and queues it for the subagent's next step.
 func (s *spawnScreen) steer(a *agentv1.Subagent) tea.Cmd {
 	kit := s.chat.kit
 	var form *cards.Form
@@ -614,7 +604,7 @@ func (s *spawnScreen) steer(a *agentv1.Subagent) tea.Cmd {
 	return s.hub.Push(form)
 }
 
-// Steps through the finished trees: older away from the live reply, newer back to it
+// step moves between stored spawn trees from recent turns (delta > 0 is older).
 func (s *spawnScreen) step(delta int) tea.Cmd {
 	if s.loaded != nil {
 		return s.hub.Fail("Subagents loaded from file have no adjacent turns.")
@@ -634,8 +624,7 @@ func (s *spawnScreen) step(delta int) tea.Cmd {
 	return s.hub.Say(fmt.Sprintf("Showing turn %d of %d.", next, len(s.chat.spawn.trees)), cards.NoteInfo)
 }
 
-// head returns the part of the trailer that says which reply the subagents are from, how far delegation may go, and whether new subagents
-// are paused.
+// head returns the turn, limits, and pause state portion of the footer trailer.
 func (s *spawnScreen) head() string {
 	snap := s.snapshot()
 	if snap == nil {
@@ -664,8 +653,7 @@ func (s *spawnScreen) head() string {
 	return head
 }
 
-// trailer returns the frame's trailer: the reply the tree shows, the totals as the rows were last made, then the sort and the part of the
-// tree shown, each only when it is not the first one. These change as the tree runs, so they show here and move no row.
+// trailer returns the combined footer status text for the spawn tree screen.
 func (s *spawnScreen) trailer() string {
 	parts := []string{s.head()}
 	if s.summary != "" {
@@ -680,8 +668,7 @@ func (s *spawnScreen) trailer() string {
 	return strings.Join(parts, " · ")
 }
 
-// detail returns the subagent's details: complete for its own page, for a row below zero, and otherwise the form for the detail pane, which
-// scrolls beside its own scrollbar, leaves out the facts the selected row already shows, and leaves the reasoning to the page.
+// detail builds detail lines for a subagent node (full view when row < 0, compact pane view otherwise).
 func (s *spawnScreen) detail(n *spawnNode, row int) []string {
 	t := s.chat.kit.Env.Theme
 	a := n.agent
@@ -720,17 +707,17 @@ func (s *spawnScreen) detail(n *spawnNode, row int) []string {
 	}
 	tools := "Tools: " + strs.Count(int(a.GetToolCount()), "call")
 	if n.agg.tools != int(a.GetToolCount()) {
-		tools += fmt.Sprintf(", %d with the subagents under it", n.agg.tools)
+		tools += fmt.Sprintf(", %d including child subagents", n.agg.tools)
 	}
 	lines = append(lines, render.Dim(tokens+" · "+tools, t))
 	if n.agg.descendants > 0 {
-		under := "Under it: " + strs.Count(n.agg.descendants, "subagent") + ", " + strs.Count(n.agg.depth, "level") + " deep"
+		under := "Children: " + strs.Count(n.agg.descendants, "subagent") + ", " + strs.Count(n.agg.depth, "level") + " deep"
 		if n.agg.active > 0 {
 			under += fmt.Sprintf(", %d working", n.agg.active)
 		}
 		lines = append(lines, render.Dim(under+", "+render.Tokens(int(n.agg.input+n.agg.output))+" tokens", t))
 	}
-	// The paths, the steps, the output and the report are a subagent's and its tools' words, so each goes through safe or safeLine
+	// Sanitize subagent paths, steps, output, and reports before rendering.
 	files := func(title string, paths []string) {
 		if len(paths) == 0 {
 			return
@@ -782,8 +769,7 @@ func (s *spawnScreen) detail(n *spawnNode, row int) []string {
 	return lines
 }
 
-// A page with everything known about the subagent, following it as it changes: its lines are made again only once what the tree shows
-// moved, the width or the look changed, and each second while the subagent runs, since they count its time
+// page pushes a scrollable full-detail page for subagent n that refreshes live while it runs.
 func (s *spawnScreen) page(n *spawnNode) tea.Cmd {
 	kit := s.chat.kit
 	id := n.agent.GetId()
@@ -804,7 +790,7 @@ func (s *spawnScreen) page(n *spawnNode) tea.Cmd {
 			if lines != nil && drawn == s.drawn && width == w && look == t.ID() && second == now {
 				return lines
 			}
-			// The tree's current copy of the subagent, otherwise the copy from when the page opened
+			// Look up the latest node snapshot if present, falling back to the node from open time.
 			node := n
 			for _, each := range flatten(spawnTree(s.agents())) {
 				if each.agent.GetId() == id {
@@ -826,11 +812,11 @@ func (s *spawnScreen) page(n *spawnNode) tea.Cmd {
 	return s.hub.Push(page)
 }
 
-// tail opens a page that follows the subagent's full live transcript, read again while it runs.
+// tail opens a page that follows the subagent's full live transcript, refreshed while running.
 func (s *spawnScreen) tail(a *agentv1.Subagent) tea.Cmd {
 	kit := s.chat.kit
 	text, session, on := "", s.chat.id, s.chat.on()
-	// The transcript is being read for the first time, since when, which the page says beside a turning spinner
+	// Track initial transcript fetch state for the loading spinner.
 	reading, since := true, time.Now()
 	var page *cards.Page
 	read := func() {
@@ -839,18 +825,17 @@ func (s *spawnScreen) tail(a *agentv1.Subagent) tea.Cmd {
 			reading = false
 			switch {
 			case err != nil:
-				text = "The transcript could not be read. " + safeLine(lang.Reason(err))
+				text = "Could not read transcript. " + safeLine(lang.Reason(err))
 			case !response.GetAvailable():
 				text = "This subagent has no transcript."
 			default:
-				// The transcript is a subagent's and its tools' words
+				// Sanitize transcript text produced by the subagent and its tools.
 				text = safe(response.GetText())
 			}
 			return nil
 		})
 	}
-	// The transcript grows only at its end, so the complete lines wrapped before are kept with their width and look, and a frame wraps only
-	// the newer lines. Done is the length of the text behind the kept lines
+	// Cache wrapped completed lines up to offset done, wrapping only newly appended transcript text.
 	var head, body []string
 	done, wrappedWidth := 0, 0
 	var wrappedLook theme.ID
@@ -887,7 +872,7 @@ func (s *spawnScreen) tail(a *agentv1.Subagent) tea.Cmd {
 			shownText, wrappedWidth, wrappedLook = text, w, t.ID()
 			return shown
 		},
-		// The spinner turns while the transcript is read for the first time
+		// Advance the spinner frame during the initial transcript read.
 		Frame: func() (int, bool) {
 			if !reading {
 				return -1, false
@@ -904,8 +889,7 @@ func (s *spawnScreen) tail(a *agentv1.Subagent) tea.Cmd {
 						return
 					case <-time.After(1500 * time.Millisecond):
 					}
-					// Read again while the page shows a subagent that still runs, and once more for the transcript's end when the subagent
-					// finished meanwhile. Nothing once the page closed
+					// Poll while the page stays open for a running subagent, then do one final fetch when it finishes.
 					shows := false
 					if !s.onUI(func() bool {
 						shows = !s.closed && s.hub.Holds(page)
@@ -924,7 +908,7 @@ func (s *spawnScreen) tail(a *agentv1.Subagent) tea.Cmd {
 	return s.hub.Push(page)
 }
 
-// Keeps the finished tree on disk for /replay list and notes its path once saved
+// saveTree persists a finished spawn tree to disk for /replay list and records its file path.
 func (c *chat) saveTree(tree *agentv1.SpawnTree) tea.Cmd {
 	if c.id == "" {
 		return nil
@@ -942,7 +926,7 @@ func (c *chat) saveTree(tree *agentv1.SpawnTree) tea.Cmd {
 	})
 }
 
-// /agents or /subagents: the session's subagents, bare. With words they go to the server as /agents
+// agents handles /agents and /subagents, opening the live tree overlay or forwarding arguments to the server.
 func (c *chat) agents(argument string) (tea.Cmd, bool) {
 	if words := strings.TrimSpace(argument); words != "" {
 		return c.send("/agents " + words), true
@@ -950,24 +934,24 @@ func (c *chat) agents(argument string) (tea.Cmd, bool) {
 	return c.openTree(0, nil), true
 }
 
-// /replay: a finished tree from this window by its place, the trees kept on disk for the session, or one read from a file
+// replayTree handles /replay to view finished spawn trees from memory, saved files, or a file path.
 func (c *chat) replayTree(argument string) (tea.Cmd, bool) {
 	raw := strings.TrimSpace(argument)
 	lower := strings.ToLower(raw)
 	switch {
 	case lower == "list" || lower == "ls":
 		return c.savedTrees(false), true
-	// The trees saved for every session on the profile, not only for this session
+	// Include saved trees across all sessions in the profile.
 	case lower == "all" || lower == "list all" || lower == "ls all":
 		return c.savedTrees(true), true
 	case strings.HasPrefix(lower, "load"):
-		// With no file named, the saved trees are where one is picked
+		// Without a path argument, open the saved-trees picker.
 		if path := strings.TrimSpace(raw[len("load"):]); path != "" {
 			return c.loadTree(path), true
 		}
 		return c.savedTrees(false), true
 	}
-	// With no tree finished in this window, the trees saved for the session are the only ones to show
+	// Fall back to saved trees when this window has no finished trees in memory.
 	if len(c.spawn.trees) == 0 {
 		return c.savedTrees(false), true
 	}
@@ -982,7 +966,7 @@ func (c *chat) replayTree(argument string) (tea.Cmd, bool) {
 	return c.openTree(index, nil), true
 }
 
-// The spawn trees kept on disk for the session, or for every session on its profile, newest first, each opened on enter
+// savedTrees opens a picker for persisted spawn trees in the current session or across the profile.
 func (c *chat) savedTrees(every bool) tea.Cmd {
 	none := "No subagents are saved for this session yet. They are saved when their reply ends."
 	if every {
@@ -994,12 +978,11 @@ func (c *chat) savedTrees(every bool) tea.Cmd {
 	kit := c.kit
 	t := kit.Env.Theme
 	id, on := c.id, c.on()
-	// The trees read, the subagent count for each, and each file path worded for the detail. Whether they were read, or why not
 	var trees []*agentv1.SpawnTree
 	var counts, files []string
 	loaded := false
 	var failed error
-	// Rows as last made, with the look they were made in, so a frame that reads them makes nothing
+	// Cached rows keyed by theme ID to avoid rebuilding on every frame.
 	var rows [][]string
 	var look theme.ID
 	var hub *cards.Hub
@@ -1024,7 +1007,7 @@ func (c *chat) savedTrees(every bool) tea.Cmd {
 			return rows
 		},
 		Words: func(i int) string { return trees[i].GetPath() },
-		// The detail has the selected tree's file, which its row leaves out
+		// Show the saved file path in the detail pane.
 		Detail: func(i int) []string { return []string{render.Dim(files[i], kit.Env.Theme)} },
 		Empty:  func() string { return tui.Waiting(loaded, failed, none) },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
@@ -1041,9 +1024,9 @@ func (c *chat) savedTrees(every bool) tea.Cmd {
 	})
 	list.ToggleDetail()
 	hub = kit.Hub("tui:agents:saved", list)
-	// The list shows at once, saying the trees are being read beside a spinner until they come
+	// Show the picker overlay immediately with a spinner while loading trees from disk.
 	return tea.Batch(kit.WM.ShowOverlay(hub), tui.Async(func() func() tea.Cmd {
-		// Every saved tree is listed, because a long session's oldest subagents are its details too
+		// Fetch all saved trees so older turns remain accessible.
 		response, err := c.desk.agents.Trees(kit.Env.Ctx, &agentv1.TreesRequest{SessionId: id, Every: every, Limit: math.MaxInt32, Profile: on})
 		read := response.GetTrees()
 		said, named := make([]string, len(read)), make([]string, len(read))
@@ -1066,8 +1049,7 @@ func (c *chat) savedTrees(every bool) tea.Cmd {
 	}))
 }
 
-// loadTree opens the spawn tree saved in a file, with the loading spinner until it is read. A file that can't be read, or has no readable
-// subagents, raises a toast, and the tree shows its static empty text.
+// loadTree opens a spawn tree file from disk, showing a spinner until loaded and notifying on read or empty errors.
 func (c *chat) loadTree(path string) tea.Cmd {
 	kit, on := c.kit, c.on()
 	s := &spawnScreen{chat: c, loaded: &agentv1.SpawnTree{}, reading: true}
@@ -1090,7 +1072,7 @@ func (c *chat) loadTree(path string) tea.Cmd {
 	}))
 }
 
-// replayDiff answers /replay-diff: it shows two finished trees from this window side by side, picked by their places.
+// replayDiff handles /replay-diff, displaying two finished spawn trees from this window side by side.
 func (c *chat) replayDiff(argument string) (tea.Cmd, bool) {
 	words := strings.Fields(argument)
 	usage := "Usage: /replay-diff " + replayDiffUsage + ". Each is a reply's place, and 1 is the last reply."
@@ -1106,7 +1088,7 @@ func (c *chat) replayDiff(argument string) (tea.Cmd, bool) {
 	baseline, candidate := pick(words[0]), pick(words[1])
 	switch {
 	case len(c.spawn.trees) < 2:
-		return wm.Notify("This session has "+strs.Count(len(c.spawn.trees), "reply")+" with subagents. Comparing needs two.", wm.Warn), true
+		return wm.Notify("This session has "+strs.Count(len(c.spawn.trees), "reply")+" with subagents. Comparing requires two.", wm.Warn), true
 	case baseline == nil || candidate == nil:
 		return wm.Notify(fmt.Sprintf("Pick two replies from 1 to %d, where 1 is the last. %s", len(c.spawn.trees), usage), wm.Warn), true
 	}
@@ -1137,8 +1119,7 @@ func (c *chat) replayDiff(argument string) (tea.Cmd, bool) {
 	number := func(f float64) string { return strconv.Itoa(int(f)) }
 	tokens := func(f float64) string { return render.Tokens(int(f)) }
 	length := func(f float64) string { return strs.Elapsed(time.Duration(f)) }
-	// Each tree under its heading, a block apart from the block above it, every level of it setting its subagents' marks where the text of
-	// the level above starts
+	// Render each tree below its header block, aligned to its nesting depth.
 	pane := func(title string, tree *agentv1.SpawnTree, nodes []*spawnNode) []string {
 		lines := append(make([]string, space.Gap), render.Heading(title+": "+safeLine(tree.GetLabel()), t), render.Dim(spawnSummary(spawnTotals(nodes)), t))
 		lines = append(lines, make([]string, space.Gap)...)
@@ -1157,7 +1138,7 @@ func (c *chat) replayDiff(argument string) (tea.Cmd, bool) {
 		metric("Time", took(baseline), took(candidate), length),
 		metric("Tokens", float64(ta.input+ta.output), float64(tb.input+tb.output), tokens)}
 	trees := append(pane(first, baseline, a), pane(second, candidate, b)...)
-	// The comparison table is laid out again at each new page width. The trees under it stay unchanged
+	// Re-layout the comparison table only when the page width changes.
 	var lines []string
 	width := 0
 	page := cards.NewPage(c.kit.Env, cards.PageSpec{

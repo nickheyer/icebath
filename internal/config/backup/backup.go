@@ -12,8 +12,7 @@ func Register(host *backup.Backup) {
 	host.Register(kept{})
 }
 
-// The settings of the profile and those every profile shares, each holding the keys a setting keeps among the rest, the variables of
-// the profile, and the record of the defaults of the container image that went in, so a restore never brings back one a user removed
+// Keeps returns the profile and shared files included in backups.
 func (kept) Keeps(*config.Config) []backup.Kept {
 	return []backup.Kept{
 		{Path: "config.yaml", Kind: backup.State, Title: "Settings", Mixed: true},
@@ -23,7 +22,7 @@ func (kept) Keeps(*config.Config) []backup.Kept {
 	}
 }
 
-// A config.yaml without the keys and passwords its settings keep, as an export of a profile writes it
+// Scrub strips credentials from config.yaml during profile export.
 func (kept) Scrub(cfg *config.Config, at backup.Kept, data []byte) []byte {
 	if at.Path != "config.yaml" {
 		return data
@@ -31,7 +30,7 @@ func (kept) Scrub(cfg *config.Config, at backup.Kept, data []byte) []byte {
 	return profile.Unkeyed(cfg, data)
 }
 
-// A config.yaml of an archive without keys, with those of the settings in use put back, so a restore keeps the keys this computer has
+// Rekey restores active machine credentials into an imported config.yaml.
 func (kept) Rekey(cfg *config.Config, at backup.Kept, data, live []byte) []byte {
 	if at.Path != "config.yaml" {
 		return data

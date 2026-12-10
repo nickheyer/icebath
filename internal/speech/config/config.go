@@ -2,7 +2,7 @@ package config
 
 import "time"
 
-// Talking to the agent and hearing its replies
+// Voice input and spoken reply settings.
 const (
 	Voice              = "voice"
 	Input              = Voice + ".input_enabled"
@@ -45,7 +45,7 @@ const (
 	StreamingMinLen   = TTS + ".streaming.min_len"
 	StreamingProvider = TTS + ".streaming.provider"
 	DefaultVoice      = "edge"
-	// tts.streaming.provider value that tries every service that streams, in their order
+	// AutoStreaming tries each streaming TTS service in order.
 	AutoStreaming = "auto"
 )
 
@@ -65,9 +65,9 @@ const (
 	LocalCommand    = STT + ".local_command"
 	LanguageEnv     = "ICEBATH_LOCAL_STT_LANGUAGE"
 	LocalCommandEnv = "ICEBATH_LOCAL_STT_COMMAND"
-	// Name of the engine of this machine, which a launch may ask for
+	// LocalRecognizer identifies the on-device speech recognition engine.
 	LocalRecognizer = "local"
-	// AutoRecognizer picks the first recognizer that is ready, those on this computer first.
+	// AutoRecognizer selects the first ready recognizer, preferring local engines.
 	AutoRecognizer = "auto"
 )
 
@@ -85,35 +85,35 @@ const (
 	WakeProfileRouting     = Wake + ".profile_routing"
 	DefaultPhrase          = "hey icebath"
 	AutoWake               = "auto"
-	// Variable of the keys file that holds the Picovoice access key Porcupine needs
+	// AccessKeyEnv is the environment variable for the Picovoice Porcupine access key.
 	AccessKeyEnv = "PORCUPINE_ACCESS_KEY"
 )
 
-// Kinds of thing a setting of speech names, by which a screen of speech registers the picker of each
+// Speech setting picker identifiers.
 const (
-	// A microphone of this computer
+	// Microphone identifies the local audio input device picker.
 	Microphone = "speech.microphone"
 )
 
-// Helper model tasks of speech
+// Speech helper model task identifiers.
 const (
-	// Adds tone and speech tags to text before a voice reads it
+	// AudioTags adds tone and speech tags to text before synthesis.
 	AudioTags = "tts_audio_tags"
-	// Answers a turn the user spoke, faster than the session's model
+	// VoiceChat runs a faster model for spoken voice turns.
 	VoiceChat = "voice_chat"
 )
 
-// SpeakWait, HearWait and SpeakLimit are a speech program's default limits.
+// Default timeouts and character limits for speech programs.
 const (
 	SpeakWait  = 2 * time.Minute
 	HearWait   = 5 * time.Minute
 	SpeakLimit = 5000
 )
 
-// DefaultFill is the share of a chat app's largest file that a speech file fills.
+// DefaultFill is the target fraction of a chat app's maximum upload size per audio file.
 const DefaultFill = 0.85
 
-// Keys every service keeps under its own section
+// Common setting keys shared across speech service sections.
 const (
 	MaxTextLength = "max_text_length"
 	ServiceSpeed  = "speed"

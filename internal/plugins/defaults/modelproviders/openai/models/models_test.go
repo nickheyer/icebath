@@ -10,7 +10,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// listing is a Codex listing reply written for the tests, with models no provider has.
+// listing is a synthetic Codex model listing response for tests.
 const listing = `{"models": [
   {"slug": "model-b", "display_name": "Model B", "description": "The second model.", "visibility": "list", "priority": 2,
    "context_window": 300000, "max_context_window": 600000, "effective_context_window_percent": 95, "auto_compact_token_limit": 250000,
@@ -62,7 +62,7 @@ func TestRows(t *testing.T) {
 	for _, key := range []string{ExtraDescription, ExtraShellType, ExtraApplyPatchTool, ExtraToolMode, ExtraWebSearchTool, ExtraSupportedInAPI,
 		ExtraSupportVerbosity, ExtraDefaultVerbosity, ExtraTruncationPolicy, ExtraUpgrade, ExtraReasoningLevels} {
 		if _, ok := b.Extra[key]; !ok {
-			t.Fatalf("model-b lacks %s in Extra: %v", key, b.Extra)
+			t.Fatalf("model-b missing %s in Extra: %v", key, b.Extra)
 		}
 	}
 	a := rows[0]
@@ -70,7 +70,7 @@ func TestRows(t *testing.T) {
 		t.Fatalf("model-a facts are wrong: %+v", a)
 	}
 	if tiers, stated := StatedTiers(a); !stated || len(tiers) != 0 {
-		t.Fatalf("model-a states an empty tier list: %v %v", tiers, stated)
+		t.Fatalf("model-a should have an empty tier list: %v %v", tiers, stated)
 	}
 	if c := rows[2]; !c.Hidden || c.Largest != 0 {
 		t.Fatalf("model-c facts are wrong: %+v", c)
@@ -87,11 +87,11 @@ func TestCLIRows(t *testing.T) {
 	}
 	rows := cliRows(home)
 	if len(rows) != 3 {
-		t.Fatalf("the cached listing gave %d rows", len(rows))
+		t.Fatalf("cached listing returned %d rows, want 3", len(rows))
 	}
 	for _, row := range rows {
 		if row.Extra[FromCLI] != true {
-			t.Fatalf("%s is not marked as read from the Codex CLI", row.ID)
+			t.Fatalf("%s not marked FromCLI", row.ID)
 		}
 		if row.Default != (row.ID == "model-b") {
 			t.Fatalf("%s default is %v", row.ID, row.Default)
@@ -102,6 +102,6 @@ func TestCLIRows(t *testing.T) {
 	}
 	rows = cliRows(home)
 	if last := rows[len(rows)-1]; last.ID != "model-d" || !last.Default {
-		t.Fatalf("the pinned model is not added: %+v", last)
+		t.Fatalf("pinned model not added: %+v", last)
 	}
 }

@@ -23,10 +23,10 @@ const (
 
 type TestRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile whose rules decide, the one in use when empty
+	// Target profile. Defaults to the active profile when empty.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Command string `protobuf:"bytes,2,opt,name=command,proto3" json:"command,omitempty"`
-	// Terminal backend the command would run on, the profile's own when empty
+	// Terminal backend for rule evaluation. Defaults to the profile backend when empty.
 	Backend       string `protobuf:"bytes,3,opt,name=backend,proto3" json:"backend,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -87,14 +87,14 @@ type TestResponse struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Command string                 `protobuf:"bytes,1,opt,name=command,proto3" json:"command,omitempty"`
 	Backend string                 `protobuf:"bytes,2,opt,name=backend,proto3" json:"backend,omitempty"`
-	// allow, ask-approval, hardline-deny or user-deny
+	// Verdict: "allow", "ask-approval", "hardline-deny", or "user-deny".
 	Verdict string `protobuf:"bytes,3,opt,name=verdict,proto3" json:"verdict,omitempty"`
-	// 0 allow, 2 ask, 3 deny
+	// Exit code: 0 (allow), 2 (ask), or 3 (deny).
 	ExitCode int32 `protobuf:"varint,4,opt,name=exit_code,json=exitCode,proto3" json:"exit_code,omitempty"`
-	// Rule that decided
+	// Matched rule name.
 	Rule   string `protobuf:"bytes,5,opt,name=rule,proto3" json:"rule,omitempty"`
 	Detail string `protobuf:"bytes,6,opt,name=detail,proto3" json:"detail,omitempty"`
-	// Spellings of the command the rules read
+	// Normalized command variants evaluated by the rules.
 	Variants      []string `protobuf:"bytes,7,rep,name=variants,proto3" json:"variants,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -182,13 +182,13 @@ func (x *TestResponse) GetVariants() []string {
 type SuggestRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Days of history read, 90 when unset, every day when 0
+	// Number of history days to scan. Defaults to 90 when unset; 0 scans all history.
 	Days *int32 `protobuf:"varint,2,opt,name=days,proto3,oneof" json:"days,omitempty"`
-	// Approvals a pattern needs to be proposed, 2 when 0
+	// Minimum approval count required to propose a pattern. Defaults to 2 when 0.
 	MinCount int32 `protobuf:"varint,3,opt,name=min_count,json=minCount,proto3" json:"min_count,omitempty"`
-	// Most proposals, 20 when 0
+	// Maximum proposals to return. Defaults to 20 when 0.
 	Limit int32 `protobuf:"varint,4,opt,name=limit,proto3" json:"limit,omitempty"`
-	// Session store read, the profile's own when empty
+	// Session store path. Defaults to the profile store when empty.
 	Store         string `protobuf:"bytes,5,opt,name=store,proto3" json:"store,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -259,16 +259,16 @@ func (x *SuggestRequest) GetStore() string {
 	return ""
 }
 
-// Entry the allowlist could hold
+// Proposed allowlist entry.
 type Proposal struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Pattern string                 `protobuf:"bytes,1,opt,name=pattern,proto3" json:"pattern,omitempty"`
-	// glob for a command pattern, class for a kind of risky action
+	// Entry type: "glob" for a command pattern or "class" for a risky action class.
 	Kind  string `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
 	Count int32  `protobuf:"varint,3,opt,name=count,proto3" json:"count,omitempty"`
-	// Kinds of risky action the commands were flagged as
+	// Risky action classes associated with the matched commands.
 	Classes []string `protobuf:"bytes,4,rep,name=classes,proto3" json:"classes,omitempty"`
-	// Some of the commands approved
+	// Sample approved commands matching this pattern.
 	Examples      []string `protobuf:"bytes,5,rep,name=examples,proto3" json:"examples,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -342,9 +342,9 @@ func (x *Proposal) GetExamples() []string {
 type SuggestResponse struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	Proposals []*Proposal            `protobuf:"bytes,1,rep,name=proposals,proto3" json:"proposals,omitempty"`
-	// Days of history read, 0 for all of it
+	// History days scanned (0 means all history).
 	Days int32 `protobuf:"varint,2,opt,name=days,proto3" json:"days,omitempty"`
-	// Entries the allowlist holds
+	// Current number of entries in the allowlist.
 	Allowed       int32 `protobuf:"varint,3,opt,name=allowed,proto3" json:"allowed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -404,7 +404,7 @@ func (x *SuggestResponse) GetAllowed() int32 {
 type ListRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Session asked whether it skips asking, none when empty
+	// Session ID to check for skip status, or empty if not checking.
 	Session       string `protobuf:"bytes,2,opt,name=session,proto3" json:"session,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -454,7 +454,7 @@ func (x *ListRequest) GetSession() string {
 	return ""
 }
 
-// Kind of risky action the allowlist can hold, and the tool or rule that asks about it
+// Risky action class and its associated tool or rule description.
 type Kind struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Value         string                 `protobuf:"bytes,1,opt,name=value,proto3" json:"value,omitempty"`
@@ -507,17 +507,17 @@ func (x *Kind) GetAbout() string {
 	return ""
 }
 
-// One entry of the allowlist as every page shows it
+// Formatted allowlist entry.
 type Entry struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Value string                 `protobuf:"bytes,1,opt,name=value,proto3" json:"value,omitempty"`
-	// kind for a kind of risky action, pattern for a pattern of commands, command for one command exactly
+	// Entry type: "kind", "pattern", or "command".
 	Kind string `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
-	// How a user reads it
+	// Human-readable title.
 	Title string `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
-	// What it lets through, in a few words
+	// Concise summary of what the entry permits.
 	Through string `protobuf:"bytes,4,opt,name=through,proto3" json:"through,omitempty"`
-	// What asks about it, for a kind of risky action
+	// Description of the associated prompt trigger for "kind" entries.
 	About         string `protobuf:"bytes,5,opt,name=about,proto3" json:"about,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -590,15 +590,15 @@ func (x *Entry) GetAbout() string {
 
 type ListResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Entries in the order the allowlist keeps them: kinds of risky action, then patterns, then commands
+	// Allowlist entries ordered by kinds, then patterns, then commands.
 	Allowed []string `protobuf:"bytes,1,rep,name=allowed,proto3" json:"allowed,omitempty"`
 	Kinds   []*Kind  `protobuf:"bytes,2,rep,name=kinds,proto3" json:"kinds,omitempty"`
 	Entries []*Entry `protobuf:"bytes,3,rep,name=entries,proto3" json:"entries,omitempty"`
-	// The session asked about skips asking
+	// True if prompts are skipped for the queried session.
 	Skipped bool `protobuf:"varint,4,opt,name=skipped,proto3" json:"skipped,omitempty"`
-	// What wins over Mode now, as a sentence, empty while nothing does
+	// Active override taking precedence over the configured mode, or empty if none.
 	Winning string `protobuf:"bytes,5,opt,name=winning,proto3" json:"winning,omitempty"`
-	// Every session runs without asking since icebath started with ICEBATH_YOLO_MODE set
+	// True if ICEBATH_YOLO_MODE is set globally, bypassing all prompts.
 	Launched      bool `protobuf:"varint,6,opt,name=launched,proto3" json:"launched,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -730,9 +730,9 @@ func (x *AllowRequest) GetPatterns() []string {
 
 type AllowResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Patterns that were new
+	// Newly added patterns.
 	Added []string `protobuf:"bytes,1,rep,name=added,proto3" json:"added,omitempty"`
-	// Entries the allowlist holds now
+	// Total entries in the allowlist after addition.
 	Size          int32 `protobuf:"varint,2,opt,name=size,proto3" json:"size,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -969,7 +969,7 @@ func (*ChangeResponse) Descriptor() ([]byte, []int) {
 type ModeRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// manual, smart or off
+	// Approval mode: "manual", "smart", or "off".
 	Mode          string `protobuf:"bytes,2,opt,name=mode,proto3" json:"mode,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1021,7 +1021,7 @@ func (x *ModeRequest) GetMode() string {
 
 type ModeResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What the row of Mode says once it changed, and what wins over it
+	// Status summary of the updated mode and any active override.
 	Note          string `protobuf:"bytes,1,opt,name=note,proto3" json:"note,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1068,7 +1068,7 @@ type SkipRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Session string                 `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
 	On      bool                   `protobuf:"varint,2,opt,name=on,proto3" json:"on,omitempty"`
-	// Profile the session is of, the terminal's when empty, otherwise the one in use
+	// Session profile. Defaults to the terminal profile or active profile when empty.
 	Profile       string `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

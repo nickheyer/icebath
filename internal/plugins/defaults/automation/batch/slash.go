@@ -23,8 +23,7 @@ func (c commands) Commands(*config.Config) []slash.Command {
 	}
 }
 
-// Runs the words after /batch on the batches of the profile of the session they were typed in. A person a chat app limits to some of its
-// commands runs only the verbs that read. A usage error is the answer itself, so the session shows it as it is
+// batch executes /batch commands for the active profile, restricting limited chat callers to read-only operations.
 func (c commands) batch(ctx context.Context, call *slash.Call) (string, error) {
 	return slash.Answered(c.verbs.Run(ctx, server.From{Config: call.Config, Limited: call.Commands != nil}, call.Argument))
 }

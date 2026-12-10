@@ -7,27 +7,27 @@ import (
 	"os"
 )
 
-// Whether this process runs elevated, which only Windows tells apart from running as its user: never here
+// Elevated reports whether the current process has elevated Windows privileges (always false on non-Windows).
 func Elevated() bool {
 	return false
 }
 
-// Looks at a tree as the repair of Windows access needs, which only Windows has
+// Survey inspects a directory tree for Windows ACL repair (unsupported on non-Windows).
 func Survey(string, int) (string, []Seen, error) {
-	return "", nil, errors.New("Only Windows keeps who may use a file in access lists the repair looks at.")
+	return "", nil, errors.New("ACL inspection is only supported on Windows.")
 }
 
-// Gives the entry back to the user of this process, which only an elevated run of Windows takes away: nothing here
+// Give grants the current user full control of path on Windows (no-op on non-Windows).
 func Give(string) error {
 	return nil
 }
 
-// Makes the folder and those missing above it with the mode, which belong to the user of this process here
+// MakeUserDir creates path and any missing parent directories with mode.
 func MakeUserDir(path string, mode os.FileMode) error {
 	return os.MkdirAll(path, mode)
 }
 
-// Repairs the access to a tree an elevated run of Windows took, which no run here takes: nothing to do
+// RepairTree repairs Windows ACLs under root (no-op on non-Windows).
 func RepairTree(string) (Repair, error) {
 	return Repair{}, nil
 }

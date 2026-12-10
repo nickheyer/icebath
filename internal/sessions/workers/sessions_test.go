@@ -19,13 +19,12 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// producedWrite is one write a producerLog took: the operation and its payload as sent.
+// producedWrite records a write operation and canonical payload sent to producerLog.
 type producedWrite struct {
 	operation, payload string
 }
 
-// producerLog is a Producer that keeps every write it takes and answers each with the next stored result in answers, or with refusal
-// when it is set.
+// producerLog is a test Producer that records writes and returns queued answers or a refusal.
 type producerLog struct {
 	writes  []producedWrite
 	answers []string
@@ -38,7 +37,7 @@ func (l *producerLog) Persist(_ context.Context, operation string, payload json.
 		return nil, l.refusal
 	}
 	if len(l.answers) == 0 {
-		return nil, errors.New("the log has no stored result left to answer with")
+		return nil, errors.New("no queued answer remaining in producerLog")
 	}
 	answer := l.answers[0]
 	l.answers = l.answers[1:]
@@ -50,8 +49,7 @@ func pointTo[T any](v T) *T {
 	return &v
 }
 
-// producedCase is one typed verb call, the stored result its producer answers with, the write the call must send and the value it
-// must answer.
+// producedCase defines a single verb invocation, mock answer, expected write, and expected result.
 type producedCase struct {
 	name      string
 	call      func(p Producer) (any, error)
@@ -61,7 +59,7 @@ type producedCase struct {
 	want      any
 }
 
-// checkProduced runs each case on its own producerLog and checks the one write it sends, byte for byte, and the value it answers.
+// checkProduced runs each case against a fresh producerLog and asserts the emitted write and return value.
 func checkProduced(t *testing.T, cases []producedCase) {
 	t.Helper()
 	for _, c := range cases {
@@ -69,22 +67,20 @@ func checkProduced(t *testing.T, cases []producedCase) {
 			log := &producerLog{answers: []string{c.answer}}
 			got, err := c.call(log)
 			if err != nil {
-				t.Fatalf("the verb failed: %v", err)
+				t.Fatalf("verb failed: %v", err)
 			}
 			want := producedWrite{operation: c.operation, payload: c.payload}
 			if len(log.writes) != 1 || log.writes[0] != want {
-				t.Fatalf("the verb sent %q, want one write %q", log.writes, want)
+				t.Fatalf("wrote %q, want %q", log.writes, want)
 			}
 			if !reflect.DeepEqual(got, c.want) {
-				t.Errorf("the verb answered %#v, want %#v", got, c.want)
+				t.Errorf("returned %#v, want %#v", got, c.want)
 			}
 		})
 	}
 }
 
-// TestSessionVerbsSendTheProducerPayload checks that each session verb sends its operation with the payload the wire carries, key for
-// key in the canonical encoding: keys that are always present go out as null when unset, keys that are present only when given stay
-// out, and numbers keep their Python form, so a resend digests the same as the first write. Each verb also reads its answer back.
+// TestSessionVerbsSendTheProducerPayload checks canonical JSON payloads and decoded answers for session verbs.
 func TestSessionVerbsSendTheProducerPayload(t *testing.T) {
 	ctx := t.Context()
 	versioned := &ToolPin{Version: "v", Tools: []any{map[string]any{"name": "t"}}, Backend: "local"}
@@ -104,7 +100,7 @@ func TestSessionVerbsSendTheProducerPayload(t *testing.T) {
 			activity := Activity{At: pointTo(1758801600.0), Description: pointTo("tool: x"), Provenance: pointTo("tool")}
 			return nil, TouchActivity(ctx, p, activity)
 		}, `{"value":null}`, OpActivity, `{"description":"tool: x","provenance":"tool","ts":1758801600.0}`, nil},
-		{"activity at the store clock", func(p Producer) (any, error) { return nil, TouchActivity(ctx, p, Activity{}) },
+		{"activity with store clock", func(p Producer) (any, error) { return nil, TouchActivity(ctx, p, Activity{}) },
 			`{"value":null}`, OpActivity, `{"description":null,"provenance":null,"ts":null}`, nil},
 		{"activity clear", func(p Producer) (any, error) { return nil, ClearActivity(ctx, p) },
 			`{"value":null}`, OpActivityClear, `{}`, nil},
@@ -129,7 +125,7 @@ func TestSessionVerbsSendTheProducerPayload(t *testing.T) {
 				Config: map[string]any{"max_tokens": 5}})
 		}, `{"value":"sess-a"}`, OpCreate,
 			`{"model":"model-a","model_config":{"max_tokens":5},"session_key":"peer","source":"contract"}`, "sess-a"},
-		{"create with every facet", func(p Producer) (any, error) {
+		{"create with all facets", func(p Producer) (any, error) {
 			return CreateSession(ctx, p, Create{Source: "s", Model: pointTo("m"), SystemPrompt: pointTo("sp"), User: pointTo("u"),
 				Key: pointTo("k"), Chat: pointTo("c"), ChatType: pointTo("ct"), Thread: pointTo("th"), Parent: pointTo("pa"),
 				Directory: pointTo("d"), Profile: pointTo("pr"), GitRoot: pointTo("g"), Origin: pointTo("o"), Name: pointTo("n"),
@@ -137,7 +133,7 @@ func TestSessionVerbsSendTheProducerPayload(t *testing.T) {
 		}, `{"value":"sess-b"}`, OpCreate, `{"chat_id":"c","chat_type":"ct","cwd":"d","display_name":"n","git_repo_root":"g",` +
 			`"model":"m","model_config":{},"origin_json":"o","parent_session_id":"pa","profile_name":"pr","session_key":"k",` +
 			`"source":"s","system_prompt":"sp","thread_id":"th","user_id":"u"}`, "sess-b"},
-		{"create with source alone", func(p Producer) (any, error) { return CreateSession(ctx, p, Create{Source: "cli"}) },
+		{"create with source only", func(p Producer) (any, error) { return CreateSession(ctx, p, Create{Source: "cli"}) },
 			`{"value":"sess-c"}`, OpCreate, `{"source":"cli"}`, "sess-c"},
 		{"end", func(p Producer) (any, error) { return nil, EndSession(ctx, p, "user_exit") },
 			`{"value":null}`, OpEnd, `{"end_reason":"user_exit"}`, nil},
@@ -151,33 +147,31 @@ func TestSessionVerbsSendTheProducerPayload(t *testing.T) {
 			patch := map[string]any{"_usage_anchor": map[string]any{"input": 3}, "_proactive_prune_rearm_tokens": nil}
 			return nil, PatchSidecars(ctx, p, patch)
 		}, `{"value":null}`, OpSidecars, `{"patch":{"_proactive_prune_rearm_tokens":null,"_usage_anchor":{"input":3}}}`, nil},
-		{"sidecars without a patch", func(p Producer) (any, error) { return nil, PatchSidecars(ctx, p, nil) },
+		{"sidecars without patch", func(p Producer) (any, error) { return nil, PatchSidecars(ctx, p, nil) },
 			`{"value":null}`, OpSidecars, `{"patch":{}}`, nil},
 		{"tool pin cleared", func(p Producer) (any, error) { return nil, SetToolPin(ctx, p, nil) },
 			`{"value":null}`, OpTools, `{"tool_names":null}`, nil},
 		{"tool pin as names", func(p Producer) (any, error) { return nil, SetToolPin(ctx, p, &ToolPin{Names: []string{"a", "b"}}) },
 			`{"value":null}`, OpTools, `{"tool_names":["a","b"]}`, nil},
-		{"tool pin with no names", func(p Producer) (any, error) { return nil, SetToolPin(ctx, p, &ToolPin{}) },
+		{"tool pin empty", func(p Producer) (any, error) { return nil, SetToolPin(ctx, p, &ToolPin{}) },
 			`{"value":null}`, OpTools, `{"tool_names":[]}`, nil},
 		{"tool pin versioned", func(p Producer) (any, error) { return nil, SetToolPin(ctx, p, versioned) },
 			`{"value":null}`, OpTools, `{"tool_names":{"delegation_backend":"local","tools":[{"name":"t"}],"version":"v"}}`, nil},
-		{"tool pin versioned with no tools", func(p Producer) (any, error) {
+		{"tool pin versioned without tools", func(p Producer) (any, error) {
 			return nil, SetToolPin(ctx, p, &ToolPin{Names: []string{"ignored"}, Version: "v1", Tools: []any{}})
 		}, `{"value":null}`, OpTools, `{"tool_names":{"tools":[],"version":"v1"}}`, nil},
 		{"tail role", func(p Producer) (any, error) { return TailRole(ctx, p) },
 			`{"value":"user"}`, OpTailRole, `{}`, "user"},
-		{"tail role of no message", func(p Producer) (any, error) { return TailRole(ctx, p) },
+		{"tail role when empty", func(p Producer) (any, error) { return TailRole(ctx, p) },
 			`{"value":null}`, OpTailRole, `{}`, ""},
 		{"row role", func(p Producer) (any, error) { return RowRole(ctx, p, 3) },
 			`{"value":"assistant"}`, OpRowRole, `{"row_id":3}`, "assistant"},
-		{"row role of no message", func(p Producer) (any, error) { return RowRole(ctx, p, 999) },
+		{"row role when missing", func(p Producer) (any, error) { return RowRole(ctx, p, 999) },
 			`{"value":null}`, OpRowRole, `{"row_id":999}`, ""},
 	})
 }
 
-// TestAppendTranscriptSendsProtoRows checks the transcript.append payload: each message goes out as its protojson object with the
-// proto field names, which reads back to the same message and refuses a field the message model lacks, the holder key is there only
-// when a holder is given, and the answer gives the count and one annotation for each message sent.
+// TestAppendTranscriptSendsProtoRows verifies protojson row encoding, optional holder field, and decoded AppendResult.
 func TestAppendTranscriptSendsProtoRows(t *testing.T) {
 	ctx := t.Context()
 	messages := []*sessionsv1.Message{
@@ -193,51 +187,49 @@ func TestAppendTranscriptSendsProtoRows(t *testing.T) {
 		t.Fatalf("AppendTranscript failed: %v", err)
 	}
 	if result.Count != 1 || len(result.Annotations) != 2 {
-		t.Fatalf("AppendTranscript answered %d rows with %d annotations, want 1 row with 2 annotations", result.Count,
-			len(result.Annotations))
+		t.Fatalf("AppendTranscript = %d rows, %d annotations, want 1 row, 2 annotations", result.Count, len(result.Annotations))
 	}
 	for i, want := range []struct {
 		row int64
 		uid string
 	}{{8, "u8"}, {7, "u7"}} {
 		if note := result.Annotations[i]; note.Row == nil || *note.Row != want.row || note.UID != want.uid {
-			t.Errorf("annotation %d reads as %+v, want row %d with uid %s", i, note, want.row, want.uid)
+			t.Errorf("annotation %d = %+v, want row %d uid %s", i, note, want.row, want.uid)
 		}
 	}
 	want := `{"messages":[{"role":"ROLE_USER","text":"q"},` +
 		`{"id":"7","role":"ROLE_ASSISTANT","text":"a","tool_call_id":"call-1","uid":"u7"}]}`
 	if log.writes[0] != (producedWrite{operation: OpTranscriptAppend, payload: want}) {
-		t.Fatalf("AppendTranscript sent %q, want %s with %s", log.writes[0], OpTranscriptAppend, want)
+		t.Fatalf("AppendTranscript wrote %q, want %s with %s", log.writes[0], OpTranscriptAppend, want)
 	}
 	var sent struct {
 		Messages []json.RawMessage `json:"messages"`
 	}
 	if err := json.Unmarshal([]byte(log.writes[0].payload), &sent); err != nil {
-		t.Fatalf("the payload does not decode: %v", err)
+		t.Fatalf("unmarshal payload: %v", err)
 	}
 	for i, row := range sent.Messages {
 		read := &sessionsv1.Message{}
 		if err := protojson.Unmarshal(row, read); err != nil || !proto.Equal(read, messages[i]) {
-			t.Errorf("row %d reads back as %v (%v), want %v", i, read, err, messages[i])
+			t.Errorf("row %d decoded as %v (err=%v), want %v", i, read, err, messages[i])
 		}
 	}
 	if err := protojson.Unmarshal([]byte(`{"role":"ROLE_USER","text":"q","unknown":1}`), &sessionsv1.Message{}); err == nil {
-		t.Error("a row with a field the message model lacks reads back, want a failure")
+		t.Error("unmarshaling unknown message field succeeded, want error")
 	}
 	empty, err := AppendTranscript(ctx, log, nil, pointTo("live"))
 	if err != nil {
-		t.Fatalf("AppendTranscript with a holder failed: %v", err)
+		t.Fatalf("AppendTranscript with holder failed: %v", err)
 	}
 	if empty.Count != 0 || len(empty.Annotations) != 0 {
-		t.Errorf("an empty append answered %d rows with %d annotations, want none", empty.Count, len(empty.Annotations))
+		t.Errorf("empty AppendTranscript = %d rows, %d annotations, want 0, 0", empty.Count, len(empty.Annotations))
 	}
 	if want := `{"messages":[],"turn_lease_holder":"live"}`; log.writes[1].payload != want {
-		t.Errorf("AppendTranscript with a holder sent %s, want %s", log.writes[1].payload, want)
+		t.Errorf("AppendTranscript with holder wrote %s, want %s", log.writes[1].payload, want)
 	}
 }
 
-// TestSessionVerbsRefuseUnreadableAnswers checks that a stored result without the key its operation answers with, or with a value of
-// another type, is a permanent store failure and never a zero value.
+// TestSessionVerbsRefuseUnreadableAnswers checks that malformed stored responses return fault.ErrPermanent.
 func TestSessionVerbsRefuseUnreadableAnswers(t *testing.T) {
 	ctx := t.Context()
 	calls := map[string]func(p Producer) error{
@@ -261,69 +253,63 @@ func TestSessionVerbsRefuseUnreadableAnswers(t *testing.T) {
 	for _, c := range cases {
 		err := calls[c.call](&producerLog{answers: []string{c.answer}})
 		if !errors.Is(err, fault.ErrPermanent) {
-			t.Errorf("%s with the answer %s = %v, want a permanent store failure", c.call, c.answer, err)
+			t.Errorf("%s(%s) = %v, want ErrPermanent", c.call, c.answer, err)
 		}
 	}
 }
 
-// TestSessionVerbsPassRefusalsOn checks that a refusal from the stream comes back unchanged, so a caller tells a stale epoch or
-// generation and a refused proof apart with errors.Is.
+// TestSessionVerbsPassRefusalsOn checks that stream refusals propagate unchanged.
 func TestSessionVerbsPassRefusalsOn(t *testing.T) {
 	ctx := t.Context()
 	stale := &fault.Stale{Kind: fault.StaleGeneration, Entity: "worker_execution", ID: "e1"}
 	log := &producerLog{refusal: stale}
 	if _, err := NextTitle(ctx, log, "Held"); !errors.Is(err, fault.ErrStaleGeneration) {
-		t.Errorf("NextTitle on a stale stream = %v, want stale_generation", err)
+		t.Errorf("NextTitle stale = %v, want stale_generation", err)
 	}
 	denied := fault.Refuse(fault.ReasonPermissionDenied, "", "")
 	log = &producerLog{refusal: denied}
 	_, err := AppendTranscript(ctx, log, []*sessionsv1.Message{{Role: sessionsv1.Role_ROLE_USER}}, nil)
 	if !errors.Is(err, fault.ErrProofRejected) {
-		t.Errorf("AppendTranscript on a refused proof = %v, want permission_denied", err)
+		t.Errorf("AppendTranscript denied = %v, want permission_denied", err)
 	}
 }
 
-// TestSessionPayloadWithoutJSONFormIsRefusedUnsent checks that a payload with NaN or an infinity, which JSON has no form for, a message
-// with a time past the year 9999, which protojson has no form for, and a payload one byte past MaxPayload are invalid_params refusals
-// before anything is sent, so the stream keeps its next sequence free, while a payload of exactly MaxPayload bytes goes out.
+// TestSessionPayloadWithoutJSONFormIsRefusedUnsent checks invalid_params rejections before sending and exact MaxPayload boundaries.
 func TestSessionPayloadWithoutJSONFormIsRefusedUnsent(t *testing.T) {
 	ctx := t.Context()
 	log := &producerLog{}
 	invalid := fault.Refuse(fault.ReasonInvalidParams, "", "")
 	if err := TouchActivity(ctx, log, Activity{At: pointTo(math.NaN())}); !errors.Is(err, invalid) {
-		t.Errorf("TouchActivity at NaN = %v, want invalid_params", err)
+		t.Errorf("TouchActivity(NaN) = %v, want invalid_params", err)
 	}
 	if _, err := SetLatestAPIContent(ctx, log, math.Inf(1), "x"); !errors.Is(err, invalid) {
-		t.Errorf("SetLatestAPIContent with an infinity = %v, want invalid_params", err)
+		t.Errorf("SetLatestAPIContent(+Inf) = %v, want invalid_params", err)
 	}
 	if err := PatchSidecars(ctx, log, map[string]any{"_usage_anchor": math.Inf(-1)}); !errors.Is(err, invalid) {
-		t.Errorf("PatchSidecars with an infinity = %v, want invalid_params", err)
+		t.Errorf("PatchSidecars(-Inf) = %v, want invalid_params", err)
 	}
 	broken := []*sessionsv1.Message{{Role: sessionsv1.Role_ROLE_USER, Text: "q"},
 		{Role: sessionsv1.Role_ROLE_USER, Text: "\xff", Time: &timestamppb.Timestamp{Seconds: 1 << 40}}}
 	if _, err := AppendTranscript(ctx, log, broken, nil); !errors.Is(err, invalid) {
-		t.Errorf("AppendTranscript of a time past the year 9999 = %v, want invalid_params", err)
+		t.Errorf("AppendTranscript out-of-range timestamp = %v, want invalid_params", err)
 	}
 	room := MaxPayload - len(`{"system_prompt":""}`)
 	if err := SetSystemPrompt(ctx, log, pointTo(strings.Repeat("x", room+1))); !errors.Is(err, invalid) {
-		t.Errorf("SetSystemPrompt one byte past MaxPayload = %v, want invalid_params", err)
+		t.Errorf("SetSystemPrompt(MaxPayload+1) = %v, want invalid_params", err)
 	}
 	if len(log.writes) != 0 {
-		t.Errorf("the refused payloads sent %d writes, want nothing sent", len(log.writes))
+		t.Errorf("refused payloads sent %d writes, want 0", len(log.writes))
 	}
 	log.answers = []string{`{"value":null}`}
 	if err := SetSystemPrompt(ctx, log, pointTo(strings.Repeat("x", room))); err != nil {
-		t.Errorf("SetSystemPrompt at exactly MaxPayload = %v, want it sent", err)
+		t.Errorf("SetSystemPrompt(MaxPayload) = %v, want nil", err)
 	}
 	if len(log.writes) != 1 || len(log.writes[0].payload) != MaxPayload {
-		t.Errorf("the payload at the bound sent %d writes, want one write of %d bytes", len(log.writes), MaxPayload)
+		t.Errorf("exact MaxPayload sent %d writes, want 1 write of %d bytes", len(log.writes), MaxPayload)
 	}
 }
 
-// TestAppendTranscriptSendsTextThatIsNotUTF8Replaced ports upstream's transcript_rows_keep_the_stored_content_encoding: a message with
-// text that is not UTF-8, here a lone surrogate in the three bytes WTF-8 gives it, at the top, in a tool call and in a map key, goes out
-// with each run of such bytes replaced by U+FFFD, the way the store keeps the text, and is not refused. The caller's message keeps its
-// text, a key that is UTF-8 keeps its entry over a key that becomes the same, and the resend sends the same bytes.
+// TestAppendTranscriptSendsTextThatIsNotUTF8Replaced verifies invalid UTF-8 scrubbing without mutating caller messages.
 func TestAppendTranscriptSendsTextThatIsNotUTF8Replaced(t *testing.T) {
 	ctx := t.Context()
 	replaced := string(utf8.RuneError)
@@ -334,53 +320,51 @@ func TestAppendTranscriptSendsTextThatIsNotUTF8Replaced(t *testing.T) {
 	log := &producerLog{answers: []string{`{"count":1,"annotations":[{}]}`, `{"count":1,"annotations":[{}]}`}}
 	for range 2 {
 		if _, err := AppendTranscript(ctx, log, []*sessionsv1.Message{sent}, nil); err != nil {
-			t.Fatalf("AppendTranscript of text that is not UTF-8 failed: %v", err)
+			t.Fatalf("AppendTranscript non-UTF-8 failed: %v", err)
 		}
 	}
 	if len(log.writes) != 2 || log.writes[0] != log.writes[1] {
-		t.Fatalf("the two sends of the message differ: %q", log.writes)
+		t.Fatalf("repeated writes differ: %q", log.writes)
 	}
 	if !proto.Equal(sent, original) {
-		t.Errorf("the send changed the caller's message to %v", sent)
+		t.Errorf("AppendTranscript mutated caller message to %v", sent)
 	}
 	var payload struct {
 		Messages []json.RawMessage `json:"messages"`
 	}
 	if err := json.Unmarshal([]byte(log.writes[0].payload), &payload); err != nil || len(payload.Messages) != 1 {
-		t.Fatalf("the payload %s does not decode to one row: %v", log.writes[0].payload, err)
+		t.Fatalf("unmarshal payload %s: %v", log.writes[0].payload, err)
 	}
 	row := &sessionsv1.Message{}
 	if err := protojson.Unmarshal(payload.Messages[0], row); err != nil {
-		t.Fatalf("the row %s does not read back: %v", payload.Messages[0], err)
+		t.Fatalf("unmarshal row %s: %v", payload.Messages[0], err)
 	}
 	want := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: "before" + replaced + "after",
 		ToolCalls: []*sessionsv1.ToolCall{{Id: "call-1", Name: "terminal", Arguments: `{"q":"a` + replaced + `"}`}},
 		Carriers:  map[string][]byte{"z" + replaced: []byte("kept"), "a" + replaced: []byte("moved")}}
 	if !proto.Equal(row, want) {
-		t.Errorf("the row reads back as %v, want %v", row, want)
+		t.Errorf("decoded row = %v, want %v", row, want)
 	}
 }
 
-// TestTitleUnavailableRecordsTheCandidate checks the refused title result the store records: false, the error text and the candidate,
-// in the keys the next title check reads, and an empty candidate left out.
+// TestTitleUnavailableRecordsTheCandidate checks TitleUnavailable JSON encoding and TitleUnavailableText formatting.
 func TestTitleUnavailableRecordsTheCandidate(t *testing.T) {
 	data, err := json.Marshal(TitleUnavailable("Taken"))
 	if err != nil {
-		t.Fatalf("the result does not encode: %v", err)
+		t.Fatalf("marshal TitleUnavailable: %v", err)
 	}
 	if want := `{"value":false,"error":"` + TitleUnavailableText + `","title_candidate":"Taken"}`; string(data) != want {
-		t.Errorf("TitleUnavailable encodes as %s, want %s", data, want)
+		t.Errorf("TitleUnavailable = %s, want %s", data, want)
 	}
 	if data, _ := json.Marshal(TitleResult{Value: true}); string(data) != `{"value":true}` {
-		t.Errorf("an applied title encodes as %s, want {\"value\":true}", data)
+		t.Errorf("applied TitleResult = %s, want {\"value\":true}", data)
 	}
 	if !strings.HasSuffix(TitleUnavailableText, ".") {
-		t.Errorf("TitleUnavailableText %q is not a sentence", TitleUnavailableText)
+		t.Errorf("TitleUnavailableText %q must end with a period", TitleUnavailableText)
 	}
 }
 
-// TestSessionOperationsAreOneClosedFamily checks that the session family names each operation once, that every name is a session or
-// transcript operation, and that it shares no name with the compression family.
+// TestSessionOperationsAreOneClosedFamily checks SessionOperations entries and disjointness from CompressionOperations.
 func TestSessionOperationsAreOneClosedFamily(t *testing.T) {
 	ops := SessionOperations()
 	if len(ops) != 18 {
@@ -389,14 +373,14 @@ func TestSessionOperationsAreOneClosedFamily(t *testing.T) {
 	seen := map[string]bool{}
 	for _, op := range ops {
 		if seen[op] {
-			t.Errorf("SessionOperations names %s twice", op)
+			t.Errorf("SessionOperations lists %s twice", op)
 		}
 		seen[op] = true
 		if !strings.HasPrefix(op, "session.") && op != OpTranscriptAppend {
-			t.Errorf("SessionOperations names %s, which is not a session operation", op)
+			t.Errorf("SessionOperations includes unexpected operation %s", op)
 		}
 		if slices.Contains(CompressionOperations(), op) {
-			t.Errorf("%s is in both the session and the compression family", op)
+			t.Errorf("%s appears in both SessionOperations and CompressionOperations", op)
 		}
 	}
 }

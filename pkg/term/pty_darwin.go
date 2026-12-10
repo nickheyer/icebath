@@ -7,7 +7,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Opens a pseudo terminal pair through the multiplexer: its master and slave ends
+// OpenPty opens a PTY master and slave file pair via /dev/ptmx.
 func OpenPty() (*os.File, *os.File, error) {
 	master, err := os.OpenFile("/dev/ptmx", os.O_RDWR|unix.O_NOCTTY|unix.O_CLOEXEC, 0)
 	if err != nil {

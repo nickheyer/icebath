@@ -14,14 +14,14 @@ import (
 	"time"
 )
 
-// The fire of one job as the jobs file of a folder keeps it
+// slot mimics a persisted job schedule and claim record.
 type slot struct {
 	Next  time.Time `json:"next"`
 	Fired time.Time `json:"fired"`
 	Claim *Claim    `json:"claim"`
 }
 
-// One scheduler on a folder of jobs: what its claims are made by, and the processes it knows to have ended
+// scheduler simulates an independent scheduler process operating on a shared jobs directory.
 type scheduler struct {
 	dir, by string
 	gone    map[string]bool
@@ -44,7 +44,7 @@ func (s scheduler) write(st slot) error {
 	return os.WriteFile(filepath.Join(s.dir, "jobs.json"), data, 0o600)
 }
 
-// Changes the job in the folder under the folder's lock, as the scheduler's store does
+// change updates the test slot file under an exclusive directory lock.
 func (s scheduler) change(change func(st *slot) error) error {
 	lock := filepath.Join(s.dir, ".jobs.lock")
 	for {
@@ -66,8 +66,7 @@ func (s scheduler) change(change func(st *slot) error) error {
 	return s.write(st)
 }
 
-// Claims the next fire of the job as the scheduler's store does: refused while a live claim holds it, otherwise as Fire says, an occurrence
-// fired already moving the next run past it. The occurrence it fires and whether it won
+// claim attempts to acquire a claim on the next due run, advancing Next past an already-fired occurrence.
 func (s scheduler) claim(period time.Duration) (time.Time, bool, error) {
 	var at time.Time
 	won := false
@@ -92,7 +91,7 @@ func (s scheduler) claim(period time.Duration) (time.Time, bool, error) {
 	return at, won, err
 }
 
-// Claims as claim does from the test's goroutine, failing the test where the folder could not be read
+// must invokes claim and fails the test immediately on I/O errors.
 func (s scheduler) must(t *testing.T, period time.Duration) (time.Time, bool) {
 	t.Helper()
 	at, won, err := s.claim(period)
@@ -102,7 +101,7 @@ func (s scheduler) must(t *testing.T, period time.Duration) (time.Time, bool) {
 	return at, won
 }
 
-// Lets go of the claim once the run of its fire ended, as the run's end does
+// release clears the claim owned by s.by after a run finishes.
 func (s scheduler) release(t *testing.T) {
 	t.Helper()
 	if err := s.change(func(st *slot) error {
@@ -115,7 +114,7 @@ func (s scheduler) release(t *testing.T) {
 	}
 }
 
-// Sets the job's next run, as an edit of its schedule does
+// reschedule updates Next on disk to simulate editing a job's schedule.
 func (s scheduler) reschedule(t *testing.T, next time.Time) {
 	t.Helper()
 	if err := s.change(func(st *slot) error {
@@ -130,25 +129,25 @@ func TestTheClockTheSettingPicks(t *testing.T) {
 	builtin := Clock{Name: Builtin, Title: "Built in", Inside: true, Runs: true}
 	own := Clock{Name: "triggers", Title: "Trigger service", Runs: true}
 	here := []Clock{builtin, own}
-	// The test's own clock registered beside the built-in one is chosen by the setting, in any case and spacing
+	// Registered external clock is selected regardless of case or whitespace.
 	if chosen, why := Choose(Named(" Triggers "), builtin, Find(here, Named(" Triggers "))); chosen.Name != "triggers" || why != "" {
-		t.Fatalf("the named clock: %q, %q", chosen.Name, why)
+		t.Fatalf("named clock returned %q, %q", chosen.Name, why)
 	}
-	// The built-in one under every name alpha takes for it
+	// Empty and in-process aliases resolve to the built-in clock.
 	for _, name := range []string{"", "builtin", "In-Process", "inprocess"} {
 		if chosen, why := Choose(Named(name), builtin, Find(here, Named(name))); !chosen.Inside || why != "" {
-			t.Fatalf("%q chose %q, %q", name, chosen.Name, why)
+			t.Fatalf("%q selected %q, %q", name, chosen.Name, why)
 		}
 	}
-	// A clock that is not here, decides nothing, is not available or stopped falls back to the built-in, saying why in words
+	// Missing, non-scheduling, unavailable, or failing external clocks fall back to built-in with a reason.
 	cases := map[string]struct {
 		found *Clock
 		want  string
 	}{
-		"missing": {nil, "The scheduler triggers is not available"},
+		"missing": {nil, "The scheduler triggers is unavailable"},
 		"no run":  {&Clock{Name: "triggers", Title: "Trigger service"}, "The scheduler Trigger service does not schedule jobs itself"},
-		"unavailable": {&Clock{Name: "triggers", Runs: true, Lacks: "the trigger service can't be reached"},
-			"The trigger service can't be reached. icebath's built-in clock"},
+		"unavailable": {&Clock{Name: "triggers", Runs: true, Lacks: "the trigger service is unreachable"},
+			"The trigger service is unreachable. icebath's built-in clock"},
 		"stopped": {&Clock{Name: "triggers", Runs: true, Failing: "Its connection closed"}, "stopped: its connection closed."},
 	}
 	for name, c := range cases {
@@ -158,7 +157,7 @@ func TestTheClockTheSettingPicks(t *testing.T) {
 		}
 	}
 	if Find(here, Builtin) != nil {
-		t.Fatal("the built-in clock was found as an outside one")
+		t.Fatal("builtin clock should not be returned as an external clock")
 	}
 }
 
@@ -173,7 +172,7 @@ func TestOneFireOfTwoSchedulersOnOneFolder(t *testing.T) {
 		a := scheduler{dir: dir, by: Claimant("box", 101, "a1"), gone: map[string]bool{}}
 		b := scheduler{dir: dir, by: Claimant("box", 202, "b2"), gone: map[string]bool{}}
 		time.Sleep(time.Minute)
-		// Both claim the occurrence at once: one wins it, the other is refused
+		// Two schedulers race for the same occurrence: exactly one wins.
 		var mu sync.Mutex
 		won := map[string]time.Time{}
 		var failed []error
@@ -196,42 +195,42 @@ func TestOneFireOfTwoSchedulersOnOneFolder(t *testing.T) {
 			t.Fatal(failed)
 		}
 		if len(won) != 1 {
-			t.Fatalf("%d schedulers won the fire, want 1: %v", len(won), won)
+			t.Fatalf("%d schedulers won claim, want 1: %v", len(won), won)
 		}
 		for _, at := range won {
 			if !at.Equal(due) {
-				t.Fatalf("the fire claimed %v, want the occurrence %v", at, due)
+				t.Fatalf("claimed occurrence %v, want %v", at, due)
 			}
 		}
-		// The run ended: the outside clock firing that occurrence again is refused, and the next run moves past it
+		// Re-scheduling an already-fired occurrence advances Next instead of firing twice.
 		a.release(t)
 		b.release(t)
 		b.reschedule(t, due)
 		if _, ok := b.must(t, period); ok {
-			t.Fatal("an occurrence fired already was fired again")
+			t.Fatal("already-fired occurrence was claimed again")
 		}
-		// The next occurrence fires once, at its time
+		// The next scheduled occurrence fires once at its scheduled time.
 		time.Sleep(period)
 		if at, ok := b.must(t, period); !ok || !at.Equal(due.Add(period)) {
-			t.Fatalf("the next occurrence: %v, %v", at, ok)
+			t.Fatalf("next occurrence: %v, %v", at, ok)
 		}
 		if _, ok := a.must(t, period); ok {
-			t.Fatal("the other scheduler fired the occurrence its claim holds")
+			t.Fatal("second scheduler claimed while first claim was active")
 		}
-		// A fire a minute or more early fires off its time, owning no occurrence and leaving the schedule as it is
+		// Fires earlier than Skew before Next do not claim an occurrence.
 		b.release(t)
 		if at, ok := a.must(t, period); !ok || !at.IsZero() {
-			t.Fatalf("an early fire: %v, %v; want one off its time", at, ok)
+			t.Fatalf("early fire: %v, %v; want zero occurrence", at, ok)
 		}
-		// By hand and forced, no occurrence. A job with no next run only by hand
+		// Manual and forced fires omit occurrences; zero Next only fires manually or when forced.
 		if at, ok := Fire(time.Now(), time.Time{}, time.Now(), false, true); !ok || !at.IsZero() {
-			t.Fatal("a fire by hand stamped an occurrence")
+			t.Fatal("manual fire stamped an occurrence")
 		}
 		if at, ok := Fire(time.Now(), time.Time{}, time.Now(), true, false); !ok || !at.IsZero() {
-			t.Fatal("a forced fire stamped an occurrence")
+			t.Fatal("forced fire stamped an occurrence")
 		}
 		if _, ok := Fire(time.Time{}, time.Time{}, time.Now(), false, false); ok {
-			t.Fatal("a job with no next run was fired by its clock")
+			t.Fatal("unscheduled job fired automatically")
 		}
 	})
 }
@@ -246,38 +245,37 @@ func TestAClaimWhoseOwnerDied(t *testing.T) {
 		}
 		a := scheduler{dir: dir, by: Claimant("box", 101, "a1"), gone: map[string]bool{}}
 		if _, ok := a.must(t, period); !ok {
-			t.Fatal("the first claim lost")
+			t.Fatal("initial claim failed")
 		}
-		// Another occurrence comes due while the claim holds the job: its process lives, so the claim holds its whole life, then is taken
-		// over
+		// Live process claims block takeover until Life expires.
 		b := scheduler{dir: dir, by: Claimant("box", 202, "b2"), gone: map[string]bool{}}
 		b.reschedule(t, start.Add(30*time.Second))
 		if _, ok := b.must(t, period); ok {
-			t.Fatal("a live claim was taken")
+			t.Fatal("took over an active claim")
 		}
 		time.Sleep(Life - time.Second)
 		if _, ok := b.must(t, period); ok {
-			t.Fatal("a claim was taken before its life ended")
+			t.Fatal("took over claim before TTL expired")
 		}
 		time.Sleep(time.Second)
 		if at, ok := b.must(t, period); !ok || !at.Equal(start.Add(30*time.Second)) {
-			t.Fatalf("a claim whose life ended was not taken over: %v, %v", at, ok)
+			t.Fatalf("expired claim was not taken over: %v, %v", at, ok)
 		}
-		// A fresh claim of a process that ended is taken over at once
+		// Claims from a dead process can be taken over immediately.
 		b.reschedule(t, time.Now().Add(30*time.Second))
 		host, pid, ok := Owner(b.by)
 		if !ok || host != "box" || pid != 202 {
-			t.Fatalf("owner of %q: %q %d %v", b.by, host, pid, ok)
+			t.Fatalf("Owner(%q) = %q %d %v", b.by, host, pid, ok)
 		}
 		c := scheduler{dir: dir, by: Claimant("box", 303, "c3"), gone: map[string]bool{b.by: true}}
 		if _, ok := c.must(t, period); !ok {
-			t.Fatal("the fresh claim of a process that ended held its fire")
+			t.Fatal("dead process claim blocked takeover")
 		}
 		if _, _, ok := Owner("someone"); ok {
-			t.Fatal("a claim naming no process had an owner")
+			t.Fatal("malformed claimant returned an owner")
 		}
 		if (*Claim)(nil).Live(time.Now(), false) {
-			t.Fatal("no claim held a fire")
+			t.Fatal("nil claim reported as live")
 		}
 	})
 }
@@ -288,24 +286,24 @@ func TestMisfireInsideAndOutsideTheGrace(t *testing.T) {
 		grace := 10 * time.Minute
 		time.Sleep(grace - time.Second)
 		if Misfired(due, time.Now(), grace, true) {
-			t.Fatal("a run inside the grace was fired here")
+			t.Fatal("fired before grace window elapsed")
 		}
 		time.Sleep(time.Second)
 		if !Misfired(due, time.Now(), grace, true) {
-			t.Fatal("a run at the grace was not fired here")
+			t.Fatal("did not fire after grace window elapsed")
 		}
 		if Misfired(due, time.Now(), 0, true) || Misfired(time.Time{}, time.Now(), grace, true) {
-			t.Fatal("a grace of zero, or no next run, fired a run")
+			t.Fatal("zero grace or zero Next triggered misfire")
 		}
-		// A job that runs once: only while no more than two minutes late
+		// One-time jobs only trigger misfire within Once (2 minutes).
 		once := time.Now()
 		time.Sleep(90 * time.Second)
 		if !Misfired(once, time.Now(), time.Minute, false) {
-			t.Fatal("a one-time job 90 s late past a grace of 1 min was not fired")
+			t.Fatal("one-time job 90s late past 1m grace did not trigger misfire")
 		}
 		time.Sleep(31 * time.Second)
 		if Misfired(once, time.Now(), time.Minute, false) || Misfired(due, time.Now(), grace, false) {
-			t.Fatal("a one-time job more than 2 min late was fired")
+			t.Fatal("one-time job more than 2m late triggered misfire")
 		}
 	})
 }
@@ -321,23 +319,23 @@ func TestAJobChangedWhileTheOutsideClockHoldsIt(t *testing.T) {
 		outside := scheduler{dir: dir, by: Claimant("box", 101, "o1"), gone: map[string]bool{}}
 		inside := scheduler{dir: dir, by: Claimant("box", 202, "i2"), gone: map[string]bool{}}
 		if _, ok := outside.must(t, period); !ok {
-			t.Fatal("the outside clock's claim lost")
+			t.Fatal("external claim failed")
 		}
-		// The job is edited while the claim holds it: its claim and the occurrence fired stay, its next run is what the edit gives
+		// Editing Next while claimed preserves both the claim and Fired timestamp.
 		inside.reschedule(t, due)
 		if _, ok := inside.must(t, period); ok {
-			t.Fatal("a changed job held by a claim was fired again")
+			t.Fatal("claimed job was fired concurrently")
 		}
 		outside.release(t)
 		if _, ok := inside.must(t, period); ok {
-			t.Fatal("the changed job's occurrence fired already was fired again")
+			t.Fatal("already-fired occurrence fired again after release")
 		}
 		st, err := inside.read()
 		if err != nil {
 			t.Fatal(err)
 		}
 		if !st.Next.After(due) || !st.Fired.Equal(due) {
-			t.Fatalf("after the edit: next %v, fired %v; want the next run past the occurrence fired", st.Next, st.Fired)
+			t.Fatalf("after edit: next=%v fired=%v; want next past %v", st.Next, st.Fired, due)
 		}
 	})
 }
@@ -351,19 +349,19 @@ func TestTheTickerKeepsItsRate(t *testing.T) {
 				t.Fatalf("%d failures: wait %v, want %v", failures, got, want)
 			}
 		}
-		// A tick that takes 20 s does not push the next one later. One that runs past it starts the rate again from now
+		// Short ticks keep fixed-rate alignment; overruns reset from current time.
 		last := time.Now()
 		time.Sleep(20 * time.Second)
 		if next := Next(last, time.Now(), period); !next.Equal(last.Add(period)) {
-			t.Fatalf("next tick %v after a short tick, want %v", next.Sub(last), period)
+			t.Fatalf("next tick %v after short tick, want %v", next.Sub(last), period)
 		}
 		time.Sleep(3 * time.Minute)
 		if next := Next(last, time.Now(), period); !next.Equal(time.Now().Add(period)) {
-			t.Fatalf("next tick after an overrun is %v from now, want %v", time.Until(next), period)
+			t.Fatalf("next tick after overrun is %v from now, want %v", time.Until(next), period)
 		}
 		if !Exhausted(syscall.EMFILE) || !Exhausted(fmt.Errorf("open jobs.json: %w", syscall.ENFILE)) ||
 			!Exhausted(errors.New("open x: too many open files")) || Exhausted(errors.New("no such file")) || Exhausted(nil) {
-			t.Fatal("the open files running out was read wrong")
+			t.Fatal("Exhausted classification mismatch")
 		}
 	})
 }

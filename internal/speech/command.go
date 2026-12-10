@@ -22,13 +22,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// A program of yours that went quiet past its timeout
+// TimeoutError is returned when a user-configured command produces no output within Timeout.
 type TimeoutError struct {
 	Command string
 	Timeout time.Duration
 }
 
-// The seconds written as a fraction, a whole number keeping its .0
+// Format seconds with a decimal point (keeping .0 for whole numbers).
 func (e *TimeoutError) Error() string {
 	seconds := strconv.FormatFloat(e.Timeout.Seconds(), 'f', -1, 64)
 	if !strings.Contains(seconds, ".") {
@@ -37,7 +37,7 @@ func (e *TimeoutError) Error() string {
 	return fmt.Sprintf("Command '%s' timed out after %s seconds", e.Command, seconds)
 }
 
-// A program of yours that exited with a failure
+// ExitError is returned when a user-configured command exits with a non-zero status.
 type ExitError struct {
 	Command        string
 	Code           int
@@ -48,7 +48,7 @@ func (e *ExitError) Error() string {
 	return fmt.Sprintf("Command '%s' returned non-zero exit status %d.", e.Command, e.Code)
 }
 
-// What a failed program said, its error output and output labelled, otherwise that it said nothing
+// Detail formats captured stderr and stdout, or returns "no command output" if both are empty.
 func (e *ExitError) Detail() string {
 	var parts []string
 	for _, s := range [][2]string{{"stderr", e.Stderr}, {"stdout", e.Stdout}} {
@@ -62,7 +62,7 @@ func (e *ExitError) Detail() string {
 	return strings.Join(parts, "; ")
 }
 
-// The quote a template is inside at a byte position: ' or ", empty outside quotes
+// quoteAt returns the active quote character (' or ") at byte offset position, or empty if unquoted.
 func quoteAt(template string, position int) string {
 	quote, escaped := "", false
 	for i := 0; i < position && i < len(template); i++ {
@@ -90,7 +90,7 @@ func quoteAt(template string, position int) string {
 	return quote
 }
 
-// Windows command line quoting of one argument
+// windowsArg quotes a single argument for Windows command-line parsing.
 func windowsArg(s string) string {
 	if s != "" && !strings.ContainsAny(s, " \t\n\v\"") {
 		return s
@@ -119,7 +119,7 @@ func windowsArg(s string) string {
 	return b.String()
 }
 
-// A value quoted for where it sits in a command: escaped inside quotes, quoted for the shell outside them
+// quoteValue escapes value for placement inside quote, or quotes it for the platform shell if unquoted.
 func quoteValue(value, quote string) string {
 	switch quote {
 	case "'":
@@ -133,8 +133,8 @@ func quoteValue(value, quote string) string {
 	return strs.Quote(value)
 }
 
-// A command template with each {name} or {{name}} placeholder put in quoted for where it sits, ${name} left to the shell, and the
-// other doubled braces made single
+// Render substitutes {name} and {{name}} placeholders with shell-quoted values,
+// preserving ${name} env vars and unescaping remaining doubled braces.
 func Render(template string, values map[string]string) string {
 	names := make([]string, 0, len(values))
 	for name := range values {
@@ -168,7 +168,7 @@ func Render(template string, values map[string]string) string {
 	return rendered
 }
 
-// The shell of this machine running a command line
+// shell builds an exec.Cmd that runs command through the platform shell.
 func shell(command string) *exec.Cmd {
 	if runtime.GOOS == "windows" {
 		cmd := exec.Command(cmp.Or(os.Getenv("COMSPEC"), "cmd.exe"))
@@ -178,7 +178,7 @@ func shell(command string) *exec.Cmd {
 	return exec.Command(proc.Shell(), "-c", command)
 }
 
-// Output written so far, its arrival resetting the idle clock
+// output buffers command output and signals poke whenever new bytes arrive.
 type output struct {
 	mu   sync.Mutex
 	buf  bytes.Buffer
@@ -202,8 +202,8 @@ func (o *output) text() string {
 	return strings.ToValidUTF8(o.buf.String(), "�")
 }
 
-// Runs a command line of yours through the shell, in a group of its own that dies with icebath, without the credentials programs may not
-// see but with the variables it passes through. Its whole tree killed once it writes nothing for the timeout
+// Shell runs command in a tracked process group with filtered credentials and passthrough env vars,
+// killing the process tree if idle past timeout.
 func (j *Job) Shell(ctx context.Context, command string, timeout time.Duration, passthrough []string, purpose string) (string, string, error) {
 	extra := map[string]string{}
 	for _, name := range passthrough {

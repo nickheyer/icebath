@@ -25,7 +25,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// Facts.Extra keys that a Codex listing row fills. Each has the same-named listing field, unchanged, except FromCLI.
+// Facts.Extra keys populated from a Codex listing row. Key names match the listing fields except FromCLI.
 const (
 	ExtraDescription      = "description"
 	ExtraSupportedInAPI   = "supported_in_api"
@@ -59,7 +59,7 @@ var toolTypes = []string{ExtraApplyPatchTool, ExtraShellType, ExtraToolMode, Ext
 
 type lister struct{}
 
-// apiListing is OpenAI's API listing, read the way every OpenAI-style listing is
+// apiListing reads OpenAI's standard API model listing.
 type apiListing struct {
 	models.Listing
 }
@@ -86,13 +86,13 @@ func (lister) List(ctx context.Context, env *models.Env) ([]provider.Facts, bool
 	base := openaiconfig.CodexBase(route.BaseURL, getenv)
 	token, err := route.Key(ctx)
 	if err != nil {
-		log.Debug().Err(err).Msg("The key for the Codex model listing could not be had, so the listing was not read")
+		log.Debug().Err(err).Msg("failed to get key for Codex model listing; skipping remote fetch")
 		token = ""
 	}
 	if probeable(token, base) {
 		listed, err := entries(ctx, env.Config, route.ModelsKeyForm(), token, base)
 		if err != nil {
-			log.Debug().Err(err).Msg("The Codex model listing could not be read")
+			log.Debug().Err(err).Msg("failed to fetch Codex model listing")
 		}
 		if rows := Rows(listed); len(rows) > 0 {
 			return rows, true
@@ -102,8 +102,8 @@ func (lister) List(ctx context.Context, env *models.Env) ([]provider.Facts, bool
 	return rows, len(rows) > 0
 }
 
-// List reads OpenAI's API listing. At OpenAI's own host, a model the account owns itself, such as a fine-tuned one, is gated: only the
-// account's own listing offers it, so a kept listing OpenAI has not confirmed leaves it out
+// List reads OpenAI's API listing. On api.openai.com, account-owned models (such as fine-tunes) are marked gated
+// because they are specific to that account and omitted from shared cached listings.
 func (a apiListing) List(ctx context.Context, env *models.Env) ([]provider.Facts, bool) {
 	rows, ok := a.Listing.List(ctx, env)
 	if !ok || !openaiconfig.IsAPIHost(env.Route.BaseURL) {
@@ -170,7 +170,7 @@ func read(item map[string]any, facts *provider.Facts) {
 	if modes := tierModes(item); len(modes) > 0 {
 		facts.Modes = modes
 	}
-	// A model the listing states is not offered through the public API is one only the plans that open it get
+	// Models not supported on the public API are gated to eligible ChatGPT plans.
 	if public, stated := item[ExtraSupportedInAPI].(bool); stated && !public {
 		facts.Gated = true
 	}
@@ -181,7 +181,7 @@ func read(item map[string]any, facts *provider.Facts) {
 			facts.Deprecated = true
 		}
 	} else if raw, stated := item[ExtraUpgrade]; stated && raw != nil {
-		log.Debug().Str("model", facts.ID).Msg("A Codex listing row has an upgrade that is not an object, so it was left out")
+		log.Debug().Str("model", facts.ID).Msg("ignoring non-object upgrade field in Codex listing row")
 	}
 }
 
@@ -192,7 +192,7 @@ func tierModes(item map[string]any) map[string]provider.Mode {
 			tier, _ := raw.(map[string]any)
 			id, _ := tier["id"].(string)
 			if id = strings.TrimSpace(id); id == "" {
-				log.Debug().Msg("A Codex listing row has a service tier without an id, so it was left out")
+				log.Debug().Msg("ignoring Codex service tier without id")
 				continue
 			}
 			modes[id] = provider.Mode{Body: map[string]any{"service_tier": id}}
@@ -202,7 +202,7 @@ func tierModes(item map[string]any) map[string]provider.Mode {
 		for _, raw := range speeds {
 			speed, _ := raw.(string)
 			if speed = strings.TrimSpace(speed); speed == "" {
-				log.Debug().Msg("A Codex listing row has a speed tier that is not a word, so it was left out")
+				log.Debug().Msg("ignoring empty or non-string speed tier in Codex listing row")
 				continue
 			}
 			asked := speed
@@ -220,14 +220,14 @@ func tierModes(item map[string]any) map[string]provider.Mode {
 	return modes
 }
 
-// StatedTiers returns the tiers the listing states for the model, and whether any tier list was stated.
+// StatedTiers returns the tiers listed for the model and whether any tier list was present.
 func StatedTiers(facts provider.Facts) ([]string, bool) {
 	_, services := facts.Extra[ExtraServiceTiers]
 	_, speeds := facts.Extra[ExtraSpeedTiers]
 	return facts.Tiers(), services || speeds
 }
 
-// Programs returns the access programs stated for the model under kind.
+// Programs returns the access programs listed for the model under kind.
 func Programs(facts provider.Facts, kind string) []string {
 	var listed []any
 	switch programs := facts.Extra[ExtraAccessPrograms].(type) {
@@ -236,7 +236,7 @@ func Programs(facts provider.Facts, kind string) []string {
 	case nil:
 		return nil
 	default:
-		log.Debug().Str("model", facts.ID).Msg("A Codex listing row has access programs that are not an object, so it was left out")
+		log.Debug().Str("model", facts.ID).Msg("ignoring non-object access programs in Codex listing row")
 		return nil
 	}
 	out := make([]string, 0, len(listed))
@@ -274,7 +274,7 @@ func entries(ctx context.Context, cfg *config.Config, form provider.KeyHeader, t
 		}
 		listed, ok := payload["models"].([]any)
 		if !ok {
-			log.Debug().Str("address", endpoint).Msg("A Codex model listing reply has no models array, so it was not read")
+			log.Debug().Str("address", endpoint).Msg("Codex model listing response missing models array")
 			continue
 		}
 		if len(listed) > 0 {
@@ -291,18 +291,18 @@ func codexHome(cfg *config.Config) string {
 	return fsx.ExpandHome(filepath.Join("~", ".codex"))
 }
 
-// cliRows returns the Codex CLI's own cached listing, with the model its settings pin as the default. The cache was not confirmed for the
-// route's account, which may not be the CLI's, so a gated model is left out of it, pinned or not
+// cliRows reads the Codex CLI's cached model listing and marks the configured default model.
+// Gated models are excluded because the cache may belong to a different account.
 func cliRows(home string) []provider.Facts {
 	var rows []provider.Facts
 	if raw, err := os.ReadFile(filepath.Join(home, "models_cache.json")); err == nil {
 		var cache map[string]any
 		if err := json.Unmarshal([]byte(strings.TrimPrefix(string(raw), "\xef\xbb\xbf")), &cache); err != nil {
-			log.Debug().Err(err).Msg("The Codex CLI's cached model listing is not JSON, so it was not read")
+			log.Debug().Err(err).Msg("Codex CLI cached model listing is not valid JSON")
 		} else if listed, ok := cache["models"].([]any); ok {
 			rows = Rows(listed)
 		} else {
-			log.Debug().Msg("The Codex CLI's cached model listing has no models array, so it was not read")
+			log.Debug().Msg("Codex CLI cached model listing missing models array")
 		}
 	}
 	var gated []string
@@ -359,14 +359,14 @@ func pinnedModel(home string) string {
 	return ""
 }
 
-// authClaim is the claim of a ChatGPT token that holds the account
+// authClaim is the JWT claim key containing ChatGPT account metadata.
 const authClaim = "https://api.openai.com/auth"
 
-// AccountHeader is the header the Codex backend reads the ChatGPT account's id from
+// AccountHeader is the HTTP header carrying the ChatGPT account ID for Codex backend requests.
 const AccountHeader = "ChatGPT-Account-ID"
 
-// payload returns the claims of any token with two or more parts, read the way the Codex backend's own client reads them: padding added
-// where it is missing, either base64 alphabet taken, and any other character skipped. Empty when the second part holds no JSON object
+// payload decodes JWT claims from the second dot-separated segment, normalizing standard/URL base64 and stripping invalid characters.
+// Returns an empty map if the payload is missing or not a JSON object.
 func payload(token string) map[string]any {
 	parts := strings.Split(strings.TrimSpace(token), ".")
 	if len(parts) < 2 {
@@ -394,7 +394,7 @@ func payload(token string) map[string]any {
 	return claims
 }
 
-// AccountHeaders returns the headers the Codex backend reads the account's id and residency from.
+// AccountHeaders extracts ChatGPT account ID and data residency headers from token claims.
 func AccountHeaders(token string) map[string]string {
 	headers := map[string]string{}
 	auth, _ := payload(token)[authClaim].(map[string]any)
@@ -421,8 +421,7 @@ func Headers(token, base string) map[string]string {
 	return h
 }
 
-// Identity returns the non-secret id for the ChatGPT account and member that a token signs in. The member is the ChatGPT user id, which
-// stays the same when the member signs in again through another identity provider, otherwise the token's subject.
+// Identity returns a stable non-secret identifier for the ChatGPT account and user (preferring chatgpt_user_id over sub).
 func Identity(token string) string {
 	claims := credentials.Claims(token)
 	auth, _ := claims[authClaim].(map[string]any)

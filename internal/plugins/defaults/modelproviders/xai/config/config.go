@@ -15,20 +15,20 @@ const (
 	BaseURLEnv = "XAI_BASE_URL"
 )
 
-// Address of direct calls to xAI that wins over the provider's base URL
+// IcebathBaseURLEnv overrides the provider base URL for direct xAI requests.
 const IcebathBaseURLEnv = "ICEBATH_XAI_BASE_URL"
 
-// Fields of a xAI sign-in's account, below its name
+// Account field keys for xAI OAuth credentials.
 const (
 	AccessToken  = "access_token"
 	RefreshToken = "refresh_token"
 	IDToken      = "id_token"
-	// Token endpoint discovery gave, renewals post to
+	// TokenEndpoint stores the discovered OAuth token refresh endpoint.
 	TokenEndpoint = "token_endpoint"
 	LastRefresh   = "last_refresh"
 )
 
-// Seconds a renewal of an xAI sign-in may take, and the variable that sets them
+// Refresh timeout setting key and env override.
 const (
 	RefreshTimeout    = "refresh_timeout"
 	RefreshTimeoutEnv = "ICEBATH_XAI_REFRESH_TIMEOUT_SECONDS"

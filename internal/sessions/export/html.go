@@ -32,7 +32,7 @@ type htmlMessage struct {
 	Pre                                      bool
 	Delay                                    string
 	Calls                                    []htmlCall
-	// What the @ references of a message the user wrote attached, then the message as the model was sent it
+	// Rendered summary of @-referenced attachments followed by the prompt text sent to the model.
 	Attached string
 }
 
@@ -41,8 +41,7 @@ type htmlSession struct {
 	Messages                                                     []htmlMessage
 }
 
-// Page that shows the sessions, one view each with a sidebar to pick and search them when there are several. Works offline, its script
-// allowed only by the nonce the page carries
+// HTML renders transcripts as a self-contained offline HTML page with a nonce-protected inline script.
 func HTML(transcripts []*sessionsv1.Transcript) ([]byte, error) {
 	if len(transcripts) == 0 {
 		return []byte("<html><body><h1>No sessions to export.</h1></body></html>"), nil
@@ -58,7 +57,7 @@ func HTML(transcripts []*sessionsv1.Transcript) ([]byte, error) {
 	}
 	for _, t := range transcripts {
 		s := t.GetSession()
-		// A link needs words to click, so a session with no title or message is linked by its id
+		// Fall back to preview or ID so every sidebar link has visible text.
 		link := cmp.Or(s.GetTitle(), s.GetPreview(), s.GetId())
 		view := htmlSession{ID: s.GetId(), Anchor: url.PathEscape(s.GetId()), Title: s.GetTitle(), Link: link,
 			Short: s.GetId(), Model: s.GetModel(), Prompt: t.GetSystemPrompt()}
@@ -94,8 +93,7 @@ func HTML(transcripts []*sessionsv1.Transcript) ([]byte, error) {
 	return b.Bytes(), nil
 }
 
-// What the @ references of a message attached, a line each with the tokens it took or why it attached nothing, then the message as the
-// model was sent it with what they attached. Empty for a message with none
+// attached formats @-reference attachment metadata and the sent prompt text, or "" if none.
 func attached(m *sessionsv1.Message) string {
 	if len(m.GetAttachments()) == 0 {
 		return ""

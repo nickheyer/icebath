@@ -11,21 +11,21 @@ type measures struct {
 	loader *loader.Loader
 }
 
-// What the loads of LM Studio's models measure: the loads icebath asked for and what came of them, and the models it unloaded and why
+// registerMonitoring exposes LM Studio load and unload counters.
 func registerMonitoring(registry *monitoring.Registry, l *loader.Loader) {
 	registry.Register(measures{loader: l})
 }
 
 func (m measures) Metrics() []monitoring.Metric {
 	return []monitoring.Metric{
-		{Name: "icebath.lmstudio.loads", About: "Loads of models icebath asked of LM Studio, by what came of them", Unit: "{load}",
+		{Name: "icebath.lmstudio.loads", About: "Model load requests sent to LM Studio, by outcome", Unit: "{load}",
 			Kind: monitoring.Counter, Labels: []monitoring.Label{{Name: "outcome", Values: []string{loader.Loaded, loader.Room, loader.Failed,
 				loader.Clamped}}},
 			Read: func(context.Context) []monitoring.Point {
 				loads, _ := m.loader.Tallies()
 				return points("outcome", loads)
 			}},
-		{Name: "icebath.lmstudio.unloads", About: "Models icebath had LM Studio unload, by why", Unit: "{unload}", Kind: monitoring.Counter,
+		{Name: "icebath.lmstudio.unloads", About: "Models unloaded from LM Studio by icebath, by reason", Unit: "{unload}", Kind: monitoring.Counter,
 			Labels: []monitoring.Label{{Name: "reason", Values: []string{loader.Idle, loader.Room, loader.Released}}},
 			Read: func(context.Context) []monitoring.Point {
 				_, unloads := m.loader.Tallies()
@@ -34,7 +34,7 @@ func (m measures) Metrics() []monitoring.Metric {
 	}
 }
 
-// The counts as points, each under the label of the name
+// points converts a label-to-count map into monitoring points.
 func points(label string, counts map[string]int) []monitoring.Point {
 	var out []monitoring.Point
 	for value, n := range counts {

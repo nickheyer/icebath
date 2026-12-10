@@ -51,7 +51,7 @@ func TestRange(t *testing.T) {
 func TestPdfinfo(t *testing.T) {
 	info := "Title:          Report\nProducer:       LaTeX\nPages:          12\nEncrypted:      no\n"
 	if Count(info) != 12 || Count("Title: x\n") != 0 {
-		t.Fatal("pages read wrong")
+		t.Fatal("failed to parse page count from pdfinfo output")
 	}
 	for stderr, says := range map[string]string{
 		"Command Line Error: Incorrect password\n": "password-protected",
@@ -64,7 +64,7 @@ func TestPdfinfo(t *testing.T) {
 		}
 	}
 	if !Header([]byte("garbage\n%PDF-1.7\n")) || Header([]byte("not a pdf")) {
-		t.Fatal("header told wrong")
+		t.Fatal("failed to detect PDF header")
 	}
 }
 
@@ -124,7 +124,7 @@ func TestRenderEachPageInTurn(t *testing.T) {
 
 func TestLacks(t *testing.T) {
 	if Lacks(func(string) bool { return true }) != nil {
-		t.Fatal("poppler is there")
+		t.Fatal("expected nil when all poppler binaries are present")
 	}
 	missing := Lacks(func(program string) bool { return program == "pdfinfo" })
 	if missing == nil || !slices.Equal(missing.Programs, []string{"pdftoppm"}) || !strings.Contains(missing.Error(), "pdftoppm from poppler") ||

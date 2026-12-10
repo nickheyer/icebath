@@ -15,18 +15,13 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// sessionValues returns the values a session saves as its own from the given settings, for a session about to run on them permanently.
-// Every key keeps its written value, and an empty key stays empty so a later profile value never shows through. An empty Provider
-// resolves to the first provider with credentials, and that search never runs again. The provider's default model from its settings fills
-// an unset model, and the provider's account choice comes with its behavior when an account runs out. While no provider can be found,
-// the provider, model and account choice are left out and fixed at the first turn that finds a provider. The second result is the
-// sentence reporting that a provider found on this computer was added to the profile, or empty when no provider was added.
+// sessionValues snapshots the session-scoped settings keys for a new session, resolving its initial provider, default model, and account choices.
 func (a *Agent) sessionValues(settings *config.Config) (map[string]any, string) {
 	values := map[string]any{}
 	for _, key := range agentconfig.SessionKeys() {
 		values[key] = fixedValue(settings, key)
 	}
-	// The mixtures as the profile defines them go with the mixture fixed, so a later change of one reaches new sessions alone
+	// Snapshot mixture presets so later profile edits affect only new sessions.
 	values[agentconfig.MixturePresets] = fixedValue(settings, agentconfig.MixturePresets)
 	values[agentconfig.MixtureDefault] = fixedValue(settings, agentconfig.MixtureDefault)
 	named, model, said, err := a.firstProvider(settings)
@@ -35,8 +30,7 @@ func (a *Agent) sessionValues(settings *config.Config) (map[string]any, string) 
 		delete(values, agentconfig.Model)
 		return values, ""
 	}
-	// A model named by one of the profile's shortcuts is kept as the model and provider the shortcut names now, so a later change of the
-	// shortcut reaches new sessions alone
+	// Resolve model aliases to their target model and provider so later alias edits affect only new sessions.
 	if written, _ := values[agentconfig.Model].(string); written != "" {
 		if found, ok := lookupAlias(settings, written); ok {
 			if !found.direct {
@@ -47,7 +41,7 @@ func (a *Agent) sessionValues(settings *config.Config) (map[string]any, string) 
 	}
 	values[agentconfig.Provider] = named
 	if blank(values[agentconfig.Model]) && model != "" {
-		// The provider's default model is kept as its settings write it, ${NAME} and all, as a model named in the settings is
+		// This preserves the provider's default model string verbatim, including ${VAR} references.
 		values[agentconfig.Model] = model
 		if instance, ok := a.providers.Instance(settings, named); ok {
 			values[agentconfig.Model] = instance.Model.Put(model)
@@ -58,8 +52,7 @@ func (a *Agent) sessionValues(settings *config.Config) (map[string]any, string) 
 	return values, said
 }
 
-// Value of a key as the settings write it, for a session to keep for good: an empty text for one they hold nothing for, so the key is
-// decided by the session and not by what its profile takes later
+// fixedValue returns the explicitly configured value for key, or an empty string if unset so profile changes do not bleed through.
 func fixedValue(settings *config.Config, key string) any {
 	if value := settings.Written(key); value != nil {
 		return value
@@ -67,7 +60,7 @@ func fixedValue(settings *config.Config, key string) any {
 	return ""
 }
 
-// Whether a value of the settings says nothing: none, empty text or an empty list
+// blank reports whether a setting value is nil, empty text, or an empty collection.
 func blank(value any) bool {
 	switch v := value.(type) {
 	case nil:
@@ -84,11 +77,7 @@ func blank(value any) bool {
 	return false
 }
 
-// Fixes the session's settings as it first runs: each key a session holds of its own, as its profile gives it now, kept in one change as
-// the base under what was chosen for the session, and marked fixed, so the profile's later changes reach new sessions alone and a value
-// chosen for the session stays tellable from one it started with. A session fixed while no provider could be found has its provider fixed
-// once one is. The record as it stands after, nil when there was nothing to fix, and the sentence that says a provider was added to the
-// profile, empty for none
+// fix writes the initial base settings for an unsettled session (or resolves a missing provider) and returns the updated session.
 func (a *Agent) fix(ctx context.Context, store sessions.Store, session *sessionsv1.Session) (*sessionsv1.Session, string, error) {
 	base, said := a.fixing(session.GetProfile(), sessions.OverridesOf(session))
 	if base == nil {
@@ -104,8 +93,7 @@ func (a *Agent) fix(ctx context.Context, store sessions.Store, session *sessions
 	return read, said, nil
 }
 
-// Fixes the provider of a session at its turn when it was fixed while no provider could be found, once one is, with its model and account
-// choice. The run takes up what the store keeps. Called outside the run's lock
+// fixLate resolves and saves the initial provider for a settled session without an available provider.
 func (a *Agent) fixLate(ctx context.Context, r *run) {
 	r.mu.Lock()
 	overrides := r.overrides
@@ -123,7 +111,7 @@ func (a *Agent) fixLate(ctx context.Context, r *run) {
 	}
 	stored, err := store.Configure(ctx, r.sessionID(), base, nil, true)
 	if err != nil {
-		log.Warn().Str("session", r.sessionID()).Err(err).Msg("The session's detected provider could not be saved")
+		log.Warn().Str("session", r.sessionID()).Err(err).Msg("Could not save detected session provider")
 		return
 	}
 	r.mu.Lock()
@@ -135,15 +123,12 @@ func (a *Agent) fixLate(ctx context.Context, r *run) {
 	a.changed(r)
 }
 
-// The base a session is fixed with now: every key a session holds of its own as its profile gives it, for one not fixed yet. Its provider,
-// model and account choice alone, for one fixed while no provider could be found, once one is. nil for nothing to fix. With the sentence
-// that says a provider was added to the profile, told in the session the provider is fixed for
+// fixing computes the base settings to persist for an unsettled session, or the provider/model/account keys if a provider was missing.
 func (a *Agent) fixing(profile string, overrides *sessions.Overrides) (map[string]any, string) {
 	if overrides.Settled() && overrides.Based(agentconfig.Provider) {
 		return nil, ""
 	}
-	// Read with what was chosen for the session over its profile's, so a provider chosen without a model takes that provider's default
-	// model. A key chosen keeps its choice over the base, and takes the profile's value again once let go of
+	// Layer session overrides over profile settings so a chosen provider without a model uses that provider's default.
 	base, said := a.sessionValues(a.config.In(profile).With(overrides.Layer()))
 	named, found := base[agentconfig.Provider].(string)
 	if overrides.Settled() {
@@ -153,7 +138,7 @@ func (a *Agent) fixing(profile string, overrides *sessions.Overrides) (map[strin
 		base = map[string]any{agentconfig.Provider: named, agentconfig.Model: base[agentconfig.Model], accountKey(named): base[accountKey(named)],
 			exhaustedKey(named): base[exhaustedKey(named)]}
 	}
-	// A provider added while a window without a session read what a new session takes is told in the session it is fixed for
+	// Surface any adoption notice recorded before a session existed.
 	if found {
 		a.mu.Lock()
 		if said == "" {
@@ -165,8 +150,7 @@ func (a *Agent) fixing(profile string, overrides *sessions.Overrides) (map[strin
 	return base, said
 }
 
-// Settings of the profile a session's base is taken from: the profile's own, or their defaults alone where the session leaves the profile's
-// config files out
+// profileSettings returns the profile config for refixing, stripping profile files when the session is bare.
 func (a *Agent) profileSettings(profile string, overrides *sessions.Overrides) *config.Config {
 	settings := a.config.In(profile)
 	if overrides.Bared() {
@@ -175,9 +159,7 @@ func (a *Agent) profileSettings(profile string, overrides *sessions.Overrides) *
 	return settings
 }
 
-// The base a session takes again for the keys of its own given, as new sessions of its profile take them now, for values chosen for the
-// session that were let go of: what the session runs with from then on, kept for good as its profile's later changes are not. With the
-// sentence that says a provider was added to the profile, empty for none
+// refixed recomputes base values from profile settings for session-scoped keys after clearing their session overrides.
 func (a *Agent) refixed(profile string, overrides *sessions.Overrides, dropped []string) (map[string]any, string) {
 	var keys []string
 	for _, key := range dropped {
@@ -196,14 +178,13 @@ func (a *Agent) refixed(profile string, overrides *sessions.Overrides, dropped [
 		if !ok && isAccountKey(key) {
 			value, ok = fixedValue(settings, key), true
 		}
-		// A provider no longer found is fixed again at the next turn that finds one
+		// Clear missing providers so the next turn re-resolves them once available.
 		base[key] = value
 		if !ok {
 			base[key] = nil
 		}
 	}
-	// The provider and its model go together, so a provider taken again takes its model with it. A mixture taken again takes the mixtures
-	// as the profile defines them now
+	// Re-snapshotting the provider also refreshes its default model, and re-snapshotting the active mixture refreshes presets.
 	if _, provider := base[agentconfig.Provider]; provider {
 		base[agentconfig.Model] = fresh[agentconfig.Model]
 	}
@@ -213,8 +194,7 @@ func (a *Agent) refixed(profile string, overrides *sessions.Overrides, dropped [
 	return base, said
 }
 
-// Takes the mixtures as the session's profile defines them now into the session's base, for a mixture the user picks for it, so the one
-// picked runs as it is defined at the pick and a later change of it reaches new sessions alone
+// retakeMixtures updates the session's base mixture presets to match the profile's current definitions.
 func (a *Agent) retakeMixtures(ctx context.Context, r *run) error {
 	r.mu.Lock()
 	overrides := r.overrides
@@ -238,8 +218,7 @@ func (a *Agent) retakeMixtures(ctx context.Context, r *run) error {
 	return nil
 }
 
-// Whether the key is the account choice of a provider, or what the provider does once an account runs out, which a session keeps of its
-// own for the provider it runs on
+// isAccountKey reports whether key is a provider account or exhaustion-handling setting.
 func isAccountKey(key string) bool {
 	return strings.HasPrefix(key, providerconfig.Key+".") && (strings.HasSuffix(key, "."+providerconfig.Account) ||
 		strings.HasSuffix(key, "."+providerconfig.OnExhausted))

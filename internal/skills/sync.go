@@ -21,19 +21,19 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// File in a profile's folder that keeps its skills folder to the essential skills of the seeded sources
+// optOutMarker is the profile file that limits seeded skill syncing to essential skills.
 const optOutMarker = ".no-bundled-skills"
 
-// One skill of a seeded or offered source: its name and its folder in the source's tree
+// packaged represents a skill from a seeded or offered source tree.
 type packaged struct {
 	name string
 	dir  string
 	tree fs.FS
-	// Where the tree is, for messages
+	// Source providing this skill, used for diagnostics.
 	source Source
 }
 
-// Path of a tree's folder for messages
+// display formats a tree-relative path for display.
 func (p packaged) display(rel string) string {
 	if p.source.Dir != "" {
 		return filepath.Join(p.source.Dir, filepath.FromSlash(rel))
@@ -41,7 +41,7 @@ func (p packaged) display(rel string) string {
 	return p.source.Name + "/" + rel
 }
 
-// Whether a path of a tree has an excluded folder or lies in a support folder of a skill of the tree
+// treeExcluded reports whether rel passes through an excluded or skill support directory.
 func treeExcluded(tree fs.FS, rel string) bool {
 	parts := strings.Split(rel, "/")
 	for _, part := range parts {
@@ -62,7 +62,7 @@ func treeFile(tree fs.FS, p string) bool {
 	return err == nil && info.Mode().IsRegular()
 }
 
-// Every path of a tree under a folder, in path order part by part
+// treePaths returns all paths under dir in tree sorted component-wise.
 func treePaths(tree fs.FS, dir string) []string {
 	var out []string
 	fs.WalkDir(tree, dir, func(p string, d fs.DirEntry, err error) error {
@@ -75,7 +75,7 @@ func treePaths(tree fs.FS, dir string) []string {
 	return out
 }
 
-// Skills of the sources of a kind, the first of a name winning
+// shipped returns deduplicated skills from registered sources of kind, keeping the first per name.
 func (s *Scope) shipped(kind Kind) []packaged {
 	var out []packaged
 	seen := map[string]bool{}
@@ -90,13 +90,13 @@ func (s *Scope) shipped(kind Kind) []packaged {
 	return out
 }
 
-// Digest of a folder of a tree: its files' paths and bytes, runtime state left out unless asked for
+// treeHash computes an MD5 digest of files under dir in tree, excluding runtime caches unless runtime is true.
 func treeHash(tree fs.FS, dir string, runtime bool) string {
 	digest, _ := treeDigest(tree, dir, runtime)
 	return digest
 }
 
-// Digest of a folder of a tree as treeHash reads it, and whether every file of it could be read
+// treeDigest computes the MD5 digest of dir and reports whether every file was readable.
 func treeDigest(tree fs.FS, dir string, runtime bool) (string, bool) {
 	h := md5.New()
 	whole := true
@@ -119,15 +119,13 @@ func treeDigest(tree fs.FS, dir string, runtime bool) (string, bool) {
 	return hex.EncodeToString(h.Sum(nil)), whole
 }
 
-// Digest of a skill folder on disk, read again only once the folder's fingerprint moved, and on each look while a file of it changed a
-// moment ago
+// dirHash computes the cached content digest for an on-disk skill directory.
 func dirHash(dir string) string {
 	mark, settled := fingerprint(dir)
 	return digestUnder(dir, mark, settled, false)
 }
 
-// Whether a folder is still as it was copied: the same digest, or the same with the runtime state an older copy counted. Each digest is
-// read again only once the folder's fingerprint moved, and on each look while a file of it changed a moment ago
+// pristine reports whether dir matches origin, either directly or including runtime caches from older copies.
 func pristine(dir, origin string) bool {
 	if origin == "" {
 		return false
@@ -136,7 +134,7 @@ func pristine(dir, origin string) bool {
 	return digestUnder(dir, mark, settled, false) == origin || digestUnder(dir, mark, settled, true) == origin
 }
 
-// Files of a tree's folder by path within it, runtime state left out
+// treeFiles returns relative file paths under dir in tree, excluding runtime caches.
 func treeFiles(tree fs.FS, dir string) []string {
 	out := []string{}
 	for _, p := range treePaths(tree, dir) {
@@ -153,7 +151,7 @@ func treeFiles(tree fs.FS, dir string) []string {
 
 func (s *Scope) manifestPath() string { return filepath.Join(s.Dir(), ".bundled_manifest") }
 
-// The seeded skills the profile's folder tracks, by name, with the digest of each as it was copied. Empty for an old entry without one
+// manifest reads .bundled_manifest mapping tracked built-in skill names to their installed digests.
 func (s *Scope) manifest() (map[string]string, error) {
 	out := map[string]string{}
 	entries, err := lines(s.manifestPath())
@@ -178,40 +176,40 @@ func (s *Scope) writeManifest(entries map[string]string) error {
 	return fsx.Replace(s.manifestPath(), []byte(b.String()), 0o644)
 }
 
-// What a sync did
+// Synced summarizes the results of syncing built-in skills into a profile.
 type Synced struct {
-	// Copied for the first time
+	// Newly copied skills.
 	Copied []string
-	// Replaced by a newer copy, the user's copy being untouched
+	// Unmodified tracked skills updated to a newer bundled version.
 	Updated []string
-	// Unchanged, or left alone
+	// Skills left unchanged or skipped.
 	Skipped int
-	// Changed by the user, so kept as they are
+	// User-modified skills preserved as-is.
 	Modified []string
-	// No longer shipped, so no longer tracked
+	// Removed upstream skills pruned from the manifest.
 	Cleaned []string
-	// Archived by the curator, so not copied again
+	// Skills suppressed by the curator and skipped.
 	Suppressed []string
-	// Moved to where they are shipped now
+	// Unmodified skills moved to match new bundled paths.
 	Relocated []string
-	// Provided by an extra skill folder, so not copied
+	// Skills deferred to external directories.
 	Deferred []string
-	// Official optional skills found installed by hand, recorded as installed from the hub
+	// Hand-installed optional skills recorded in the hub lock.
 	Backfilled []string
-	// Skills shipped
+	// Total bundled skills evaluated.
 	Total int
-	// Whether the profile opted out, so only the essential skills were synced
+	// True if the profile opted out of non-essential bundled skills.
 	OptedOut bool
-	// What went wrong or is left for the user to do, a sentence each
+	// User-facing errors or action items encountered during sync.
 	Problems []string
 }
 
-// Tells the user of something that went wrong or that is left for them to do
+// problem appends a formatted notice to Problems.
 func (st *Synced) problem(format string, args ...any) {
 	st.Problems = append(st.Problems, fmt.Sprintf(format, args...))
 }
 
-// Names of the skills the extra folders hold, by folder and declared name
+// externalIndex returns folder and declared names of skills present in external directories.
 func (s *Scope) externalIndex() map[string]bool {
 	out := map[string]bool{}
 	for _, dir := range s.External() {
@@ -224,7 +222,7 @@ func (s *Scope) externalIndex() map[string]bool {
 	return out
 }
 
-// Syncs the seeded skills of the profile once per process, before the profile's skills are first used
+// Seed runs Sync once per process for the active profile.
 func (s *Scope) Seed(ctx context.Context) error {
 	st := s.registry.shared()
 	st.mu.Lock()
@@ -245,8 +243,7 @@ func (s *Scope) Seed(ctx context.Context) error {
 	return nil
 }
 
-// Brings the seeded skills into the profile's skills folder: new ones copied, unchanged copies updated, the user's changes and deletions
-// kept, skills an extra folder provides left to it. Only the essential ones when the profile opted out
+// Sync synchronizes seeded built-in skills into the profile skills directory while preserving user modifications and deletions.
 func (s *Scope) Sync(ctx context.Context) (*Synced, error) {
 	result := &Synced{OptedOut: fsx.Exists(filepath.Join(s.Home(), optOutMarker))}
 	if len(s.registry.kind(s.Config, Seeded)) == 0 {
@@ -325,7 +322,7 @@ func (s *Scope) Sync(ctx context.Context) (*Synced, error) {
 	return result, nil
 }
 
-// Skill folders of the profile's own folder by declared name
+// installedByName maps declared skill names in Dir to their directory paths.
 func (s *Scope) installedByName() map[string][]string {
 	out := map[string][]string{}
 	for _, skillMD := range skillFiles(s.Dir()) {
@@ -336,7 +333,7 @@ func (s *Scope) installedByName() map[string][]string {
 	return out
 }
 
-// Install paths of the hub's lock, without slashes at their ends
+// hubPaths returns relative install paths from .hub/lock.json without surrounding slashes.
 func (s *Scope) hubPaths() map[string]bool {
 	out := map[string]bool{}
 	lock, err := ReadLock(s.Dir())
@@ -351,7 +348,7 @@ func (s *Scope) hubPaths() map[string]bool {
 	return out
 }
 
-// Path of a folder of the skills folder, with slashes, false outside it
+// rel returns p relative to Dir using forward slashes, or false if outside Dir.
 func (s *Scope) rel(p string) (string, bool) {
 	rel, err := filepath.Rel(s.Dir(), p)
 	if err != nil || !filepath.IsLocal(rel) {
@@ -360,7 +357,7 @@ func (s *Scope) rel(p string) (string, bool) {
 	return filepath.ToSlash(rel), true
 }
 
-// Moves an unchanged copy of a seeded skill that moved in its source to where it is now, true when it did
+// follow moves an unmodified seeded skill from a previous location to dest if its source path moved.
 func (s *Scope) follow(result *Synced, manifest map[string]string, index map[string][]string, hubPaths map[string]bool, name, dest string) bool {
 	origin := manifest[name]
 	if origin == "" {
@@ -385,19 +382,19 @@ func (s *Scope) follow(result *Synced, manifest map[string]string, index map[str
 	return false
 }
 
-// Path with its last extension replaced by .bak
+// backupOf returns dest with its extension replaced by .bak.
 func backupOf(dest string) string {
 	return withExt(dest, ".bak")
 }
 
-// Puts back a copy an interrupted update left aside
+// recoverBackup restores an orphaned .bak directory left behind by an interrupted update.
 func recoverBackup(dest string) {
 	if orphan := backupOf(dest); fsx.Exists(orphan) && !fsx.Exists(dest) {
 		move(orphan, dest)
 	}
 }
 
-// Leaves a skill an extra folder provides to it, removing an unchanged copy that would hide it
+// deferTo removes an unmodified bundled copy when an external directory provides the same skill.
 func (s *Scope) deferTo(result *Synced, manifest map[string]string, name, dest, digest string) error {
 	result.Deferred = append(result.Deferred, name)
 	result.Skipped++
@@ -410,7 +407,7 @@ func (s *Scope) deferTo(result *Synced, manifest map[string]string, name, dest, 
 	return nil
 }
 
-// Copies a skill never offered before, never over a skill of the user of the same name
+// install copies a new built-in skill to dest unless a user skill already occupies that path.
 func (s *Scope) install(result *Synced, manifest map[string]string, p packaged, dest, digest string) {
 	if fsx.Exists(dest) {
 		result.Skipped++
@@ -429,7 +426,7 @@ func (s *Scope) install(result *Synced, manifest map[string]string, p packaged, 
 	manifest[p.name] = digest
 }
 
-// Replaces a tracked copy with the shipped one when that changed and the copy did not
+// refresh updates an unmodified tracked built-in skill when the shipped version changes.
 func (s *Scope) refresh(result *Synced, manifest map[string]string, p packaged, dest, digest string) {
 	origin := manifest[p.name]
 	if origin != "" && digest == origin {
@@ -453,7 +450,7 @@ func (s *Scope) refresh(result *Synced, manifest map[string]string, p packaged, 
 	result.Updated = append(result.Updated, p.name)
 }
 
-// Replaces a folder with a fresh copy, the old one kept aside until the copy is whole and put back when it fails
+// replace atomically swaps dest with a fresh copy of p, restoring the backup if copying fails.
 func (s *Scope) replace(p packaged, dest string) error {
 	aside := backupOf(dest)
 	if fsx.Exists(aside) {
@@ -476,7 +473,7 @@ func (s *Scope) replace(p packaged, dest string) error {
 	return s.removeTree(aside)
 }
 
-// Stops tracking skills no longer shipped that are gone from the profile
+// clean drops manifest entries for removed built-in skills that are no longer on disk or archived.
 func (s *Scope) clean(result *Synced, manifest map[string]string, shipped []packaged) {
 	var gone []string
 	for name := range manifest {
@@ -507,7 +504,7 @@ func (s *Scope) clean(result *Synced, manifest map[string]string, shipped []pack
 	}
 }
 
-// Copies the category descriptions of the seeded sources that are missing, only those of the essential skills' categories when opted out
+// describeCategories copies missing DESCRIPTION.md files for shipped skill categories.
 func (s *Scope) describeCategories(shipped []packaged, essential bool) {
 	var only map[string]bool
 	if essential {
@@ -532,11 +529,11 @@ func (s *Scope) describeCategories(shipped []packaged, essential bool) {
 	}
 }
 
-// Removes a tree strictly inside the skills folder, making read only entries writable when that is what stops it
+// removeTree deletes p inside Dir, making read-only entries writable if needed.
 func (s *Scope) removeTree(p string) error {
 	target, root := fsx.Resolved(p), fsx.Resolved(s.Dir())
 	if target == root || !fsx.Within(target, root) {
-		return fmt.Errorf("icebath does not remove %s, because it is not inside %s.", target, root)
+		return fmt.Errorf("Refusing to remove %s outside %s.", target, root)
 	}
 	if err := os.RemoveAll(p); err == nil {
 		return nil
@@ -548,13 +545,13 @@ func (s *Scope) removeTree(p string) error {
 	return os.RemoveAll(p)
 }
 
-// An offered skill: its folder in the source's tree and its path in a skills folder
+// offered pairs a packaged offered skill with its relative install path.
 type offered struct {
 	packaged
 	installPath string
 }
 
-// Skills of the offered sources in path order, those whose path is unsafe left out
+// offers returns skills from Offered sources in path order, excluding unsafe paths.
 func (s *Scope) offers() []offered {
 	var out []offered
 	for _, source := range s.registry.kind(s.Config, Offered) {
@@ -568,7 +565,7 @@ func (s *Scope) offers() []offered {
 	return out
 }
 
-// Official optional skills that were put in the profile by hand, recorded in the hub's lock as installed from the official source
+// backfill records matching hand-installed official optional skills in .hub/lock.json.
 func (s *Scope) backfill(result *Synced) ([]string, error) {
 	all := s.offers()
 	if len(all) == 0 {
@@ -631,7 +628,7 @@ func (s *Scope) backfill(result *Synced) ([]string, error) {
 	return backfilled, nil
 }
 
-// Skill folders of the profile's own folder inside it, by folder name
+// foldersByName maps directory base names to skill paths strictly inside Dir.
 func (s *Scope) foldersByName() map[string][]string {
 	out := map[string][]string{}
 	root := fsx.Resolved(s.Dir())
@@ -643,18 +640,17 @@ func (s *Scope) foldersByName() map[string][]string {
 	return out
 }
 
-// What a repair of official optional skills did
+// Repaired summarizes an optional skill repair operation.
 type Repaired struct {
 	Restored   []string
 	Backfilled []string
-	// Copies moved aside to put the official one in place, by their path in the skills folder
+	// Relative paths of conflicting copies moved aside to backups.
 	BackedUp []string
-	// Folder they were moved to, none when nothing was
+	// Backup directory path, or empty if no backups were created.
 	BackupDir string
 }
 
-// Records official optional skills found in the profile as installed from the hub, and with restore puts the official copy of one, or
-// of all, in place, moving aside any copy in the way
+// Repair records matching optional skills in the hub lock and optionally restores clean official copies after backing up conflicts.
 func (s *Scope) Repair(name string, restore bool) (*Repaired, error) {
 	all := s.offers()
 	var targets []offered
@@ -670,9 +666,9 @@ func (s *Scope) Repair(name string, restore bool) (*Repaired, error) {
 		}
 		if len(targets) == 0 {
 			if len(all) == 0 {
-				return nil, errors.New("The optional skills folder is missing. Set Optional under Skills, or ICEBATH_OPTIONAL_SKILLS, to its path.")
+				return nil, errors.New("Optional skills directory is missing. Set Optional under Skills or ICEBATH_OPTIONAL_SKILLS.")
 			}
-			return nil, errors.New("There is no optional skill named " + name + ".")
+			return nil, errors.New("Unknown optional skill: " + name + ".")
 		}
 	}
 	result := &Repaired{Restored: []string{}, BackedUp: []string{}}
@@ -719,7 +715,7 @@ func (s *Scope) Repair(name string, restore bool) (*Repaired, error) {
 	return result, nil
 }
 
-// Moves a skill folder into the backup folder under its path in the skills folder, numbered when that is taken
+// moveAside moves dir into backupRoot under its relative path, disambiguating collisions numerically.
 func (s *Scope) moveAside(dir, backupRoot string) (string, error) {
 	rel, err := filepath.Rel(s.Dir(), dir)
 	if err != nil {
@@ -732,7 +728,7 @@ func (s *Scope) moveAside(dir, backupRoot string) (string, error) {
 	return filepath.ToSlash(rel), move(dir, target)
 }
 
-// The seeded skill of the name
+// seeded returns the packaged Seeded skill matching name.
 func (s *Scope) seeded(name string) (packaged, bool) {
 	for _, p := range s.shipped(Seeded) {
 		if p.name == name {
@@ -742,8 +738,7 @@ func (s *Scope) seeded(name string) (packaged, bool) {
 	return packaged{}, false
 }
 
-// Stops tracking a built in skill so it follows its source again from the profile's copy. With restore the copy is replaced by the
-// source's first. The sync after it
+// Reset re-enables automatic updates for a built-in skill, optionally replacing the local copy with the shipped version first.
 func (s *Scope) Reset(ctx context.Context, name string, restore bool) (string, *Synced, error) {
 	manifest, err := s.manifest()
 	if err != nil {
@@ -752,17 +747,17 @@ func (s *Scope) Reset(ctx context.Context, name string, restore bool) (string, *
 	_, tracked := manifest[name]
 	p, shipped := s.seeded(name)
 	if !tracked && !shipped {
-		return "", nil, fmt.Errorf("%s is not a built-in skill, so there is nothing to reset. Remove a skill from the hub in /skills.", name)
+		return "", nil, fmt.Errorf("%s is not a built-in skill. Manage hub skills in /skills.", name)
 	}
 	deleted := false
 	if restore {
 		if !shipped {
-			return "", nil, fmt.Errorf("%s is no longer a built-in skill, so there is no built-in version to restore. Its record was kept.", name)
+			return "", nil, fmt.Errorf("%s is no longer a built-in skill; kept existing copy.", name)
 		}
 		dest := filepath.Join(s.Dir(), filepath.FromSlash(p.dir))
 		if deleted = fsx.Exists(dest); deleted {
 			if err := s.removeTree(dest); err != nil {
-				return "", nil, fmt.Errorf("Your copy in %s could not be deleted: %s. Nothing changed.", dest, pathError(err))
+				return "", nil, fmt.Errorf("Failed to delete %s: %s. Nothing changed.", dest, pathError(err))
 			}
 		}
 	}
@@ -778,14 +773,14 @@ func (s *Scope) Reset(ctx context.Context, name string, restore bool) (string, *
 	}
 	switch {
 	case !restore:
-		return fmt.Sprintf("%s gets updates again, starting from your current copy.", name), synced, nil
+		return fmt.Sprintf("%s will receive updates again from your current copy.", name), synced, nil
 	case deleted:
-		return fmt.Sprintf("Replaced your copy of %s with the built-in version.", name), synced, nil
+		return fmt.Sprintf("Replaced %s with the built-in version.", name), synced, nil
 	}
-	return fmt.Sprintf("Copied the built-in version of %s because you did not have a copy.", name), synced, nil
+	return fmt.Sprintf("Installed built-in skill %s.", name), synced, nil
 }
 
-// Built in skill an install identifier names: a bare name, or a path of this project's own bundled skills. None otherwise
+// BundledFor returns the built-in skill name for a bare name or bundled repo path, or empty if unmatched.
 func (s *Scope) BundledFor(identifier string) string {
 	ident := strings.Trim(strings.TrimSpace(identifier), "/")
 	lowered := strings.ToLower(ident)
@@ -799,24 +794,23 @@ func (s *Scope) BundledFor(identifier string) string {
 	return ""
 }
 
-// What making a built in skill active did: restored it, found it present, or found the hub's skill of its name in its place
+// Ensured describes the outcome of ensuring a built-in skill is active.
 type Ensured struct {
 	Action string
-	// Where the skill is, none when an extra folder provides it or the hub's shadows it
+	// Installed skill directory path, or empty if external or shadowed.
 	Path string
-	// What the user should know, none when nothing
+	// Advisory message for the user, if any.
 	Message string
 }
 
-// Makes a built in skill active: a copy present, or one an extra folder provides, is left as it is. One the hub shadows is reported;
-// else it is copied in again and taken off the curator's suppressed list
+// Ensure ensures a built-in skill is active, restoring it and clearing curator suppression if missing.
 func (s *Scope) Ensure(ctx context.Context, name string) (Ensured, error) {
 	p, ok := s.seeded(name)
 	if !ok {
-		return Ensured{}, fmt.Errorf("There is no built-in skill named %s.", name)
+		return Ensured{}, fmt.Errorf("Unknown built-in skill: %s.", name)
 	}
 	if s.HubInstalled(name) {
-		return Ensured{Action: "hub_shadowed", Message: fmt.Sprintf("%s is a built-in skill, but a skill from the hub has the same name and hides it. To get the built-in one back, remove the one from the hub in /skills.", name)}, nil
+		return Ensured{Action: "hub_shadowed", Message: fmt.Sprintf("%s is a built-in skill, but a hub skill with the same name shadows it. Remove the hub skill in /skills to restore the built-in version.", name)}, nil
 	}
 	dest := filepath.Join(s.Dir(), filepath.FromSlash(p.dir))
 	skillMD := filepath.Join(dest, "SKILL.md")
@@ -827,15 +821,15 @@ func (s *Scope) Ensure(ctx context.Context, name string) (Ensured, error) {
 		return Ensured{Action: "present"}, nil
 	}
 	refuse := func(reason string) (Ensured, error) {
-		return Ensured{}, fmt.Errorf("The built-in skill %s could not be copied to %s: %s.", name, dest, strings.TrimSuffix(reason, "."))
+		return Ensured{}, fmt.Errorf("Failed to copy built-in skill %s to %s: %s.", name, dest, strings.TrimSuffix(reason, "."))
 	}
 	for at := dest; fsx.Within(at, s.Dir()) && at != filepath.Clean(s.Dir()); at = filepath.Dir(at) {
 		if redirect(at) {
-			return refuse("the way to it passes through a link")
+			return refuse("destination traverses a symlink")
 		}
 	}
 	if fsx.Lexists(skillMD) {
-		return refuse("the folder contains another skill's SKILL.md")
+		return refuse("directory already contains another SKILL.md")
 	}
 	if fsx.Exists(dest) {
 		linked := false
@@ -844,7 +838,7 @@ func (s *Scope) Ensure(ctx context.Context, name string) (Ensured, error) {
 			return nil
 		})
 		if linked {
-			return refuse("the folder left there holds a link")
+			return refuse("existing directory contains a symlink")
 		}
 	}
 	if err := copyTree(p.tree, p.dir, dest, true, true); err != nil {
@@ -868,7 +862,7 @@ func (s *Scope) Ensure(ctx context.Context, name string) (Ensured, error) {
 	return Ensured{Action: "restored", Path: dest}, nil
 }
 
-// Built in skills the user changed, sorted by name
+// Modified returns sorted names of tracked built-in skills modified by the user.
 func (s *Scope) Modified() ([]string, error) {
 	manifest, err := s.manifest()
 	if err != nil {
@@ -877,7 +871,7 @@ func (s *Scope) Modified() ([]string, error) {
 	return s.modifiedOf(manifest), nil
 }
 
-// Names of the built in skills the profile's folder tracks, and those of them the user changed sorted by name, the manifest read once
+// Tracked returns all tracked built-in skill names and sorted names of user-modified skills.
 func (s *Scope) Tracked() (map[string]bool, []string, error) {
 	manifest, err := s.manifest()
 	if err != nil {
@@ -890,7 +884,7 @@ func (s *Scope) Tracked() (map[string]bool, []string, error) {
 	return builtin, s.modifiedOf(manifest), nil
 }
 
-// Built in skills of the manifest the user changed, sorted by name: each copy's digest read again only once its folder's fingerprint moved
+// modifiedOf returns sorted names of manifest-tracked skills with on-disk contents differing from origin.
 func (s *Scope) modifiedOf(manifest map[string]string) []string {
 	out := []string{}
 	for _, p := range s.shipped(Seeded) {
@@ -903,24 +897,24 @@ func (s *Scope) modifiedOf(manifest map[string]string) []string {
 	return out
 }
 
-// One file of the difference between the user's copy of a built in skill and the shipped one
+// FileDiff describes a file-level difference between a local built-in skill copy and the shipped version.
 type FileDiff struct {
 	Path string
-	// added, removed, modified or binary
+	// Status is added, removed, modified, or binary.
 	Status string
-	// The unified diff of a modified file
+	// Unified diff for modified text files.
 	Diff string
 }
 
-// How the profile's copy of a built in skill differs from the shipped one, file by file
+// Diff compares the profile copy of built-in skill name against the shipped version file by file.
 func (s *Scope) Diff(name string) ([]FileDiff, error) {
 	p, ok := s.seeded(name)
 	if !ok {
-		return nil, fmt.Errorf("%s is not a built-in skill, so there is no built-in version to compare it with. Read a skill from the hub in /skills.", name)
+		return nil, fmt.Errorf("%s is not a built-in skill. View hub skills in /skills.", name)
 	}
 	dest := filepath.Join(s.Dir(), filepath.FromSlash(p.dir))
 	if !fsx.Exists(dest) {
-		return nil, fmt.Errorf("You have no copy of %s in %s.", name, dest)
+		return nil, fmt.Errorf("No local copy of %s found at %s.", name, dest)
 	}
 	yours, stock := treeFiles(os.DirFS(dest), "."), treeFiles(p.tree, p.dir)
 	all := strs.Unique(slices.Concat(yours, stock))
@@ -948,7 +942,7 @@ func (s *Scope) Diff(name string) ([]FileDiff, error) {
 	return out, nil
 }
 
-// Lines of a text, each with its own ending
+// textLines splits text into lines, preserving trailing newlines on each line.
 func textLines(text string) []string {
 	var out []string
 	for line := range strings.Lines(text) {
@@ -957,45 +951,45 @@ func textLines(text string) []string {
 	return out
 }
 
-// Opts the profile out of the seeded skills, or back in: what changed, as the user reads it, and whether anything did
+// OptOut enables or disables built-in skill syncing for the profile, returning a status message and whether state changed.
 func (s *Scope) OptOut(on bool) (string, bool, error) {
 	marker := filepath.Join(s.Home(), optOutMarker)
 	had := fsx.Exists(marker)
 	var err error
 	switch {
 	case on && !had:
-		err = fsx.Write(marker, []byte("This profile stopped copying icebath's built-in skills.\nDelete this file to copy them again.\n"), 0o644)
+		err = fsx.Write(marker, []byte("Built-in skill syncing is disabled for this profile.\nDelete this file to re-enable it.\n"), 0o644)
 	case !on && had:
 		err = os.Remove(marker)
 	}
 	if err != nil {
-		return "", false, fmt.Errorf("The marker file %s could not be changed: %s.", marker, pathError(err))
+		return "", false, fmt.Errorf("Failed to update marker file %s: %s.", marker, pathError(err))
 	}
 	switch {
 	case on && !had:
-		return "icebath no longer copies built-in skills into this profile.", true, nil
+		return "Built-in skill syncing is now disabled for this profile.", true, nil
 	case on:
-		return "icebath already does not copy built-in skills into this profile.", false, nil
+		return "Built-in skill syncing is already disabled for this profile.", false, nil
 	case had:
-		return "icebath copies built-in skills into this profile again, from the next time it starts.", true, nil
+		return "Built-in skill syncing is enabled for this profile on next startup.", true, nil
 	}
-	return "icebath already copies built-in skills into this profile.", false, nil
+	return "Built-in skill syncing is already enabled for this profile.", false, nil
 }
 
-// One built in skill a removal kept, and why
+// Kept describes a tracked built-in skill retained during RemovePristine and why.
 type Kept struct {
 	Name   string
 	Reason string
 }
 
-// Deletes the built in skills still as they were copied, the user's changed ones kept. Dry only says which
+// RemovePristine deletes unmodified tracked built-in skills while preserving user-modified copies.
 func (s *Scope) RemovePristine(dry bool) ([]string, []Kept, error) {
 	manifest, err := s.manifest()
 	if err != nil {
 		return nil, nil, err
 	}
 	removed, kept := []string{}, []Kept{}
-	// A copy already gone stops being tracked as well, so the manifest is written whenever an entry left it
+	// Also prune manifest entries for already-deleted directories.
 	forgotten := false
 	for _, name := range slices.Sorted(maps.Keys(manifest)) {
 		p, ok := s.seeded(name)
@@ -1012,7 +1006,7 @@ func (s *Scope) RemovePristine(dry bool) ([]string, []Kept, error) {
 			continue
 		}
 		if !pristine(dest, manifest[name]) {
-			kept = append(kept, Kept{name, "user-modified (kept)"})
+			kept = append(kept, Kept{name, "user-modified (preserved)"})
 			continue
 		}
 		if !dry {
@@ -1033,7 +1027,7 @@ func (s *Scope) RemovePristine(dry bool) ([]string, []Kept, error) {
 	return removed, kept, nil
 }
 
-// Names of the built in skills the profile's folder tracks
+// Builtin returns the set of built-in skill names tracked in the manifest.
 func (s *Scope) Builtin() (map[string]bool, error) {
 	manifest, err := s.manifest()
 	if err != nil {
@@ -1046,7 +1040,7 @@ func (s *Scope) Builtin() (map[string]bool, error) {
 	return out, nil
 }
 
-// File whose presence opts the profile out of the seeded skills
+// OptOutMarker returns the path to the profile's built-in opt-out marker file.
 func (s *Scope) OptOutMarker() string {
 	return filepath.Join(s.Home(), optOutMarker)
 }

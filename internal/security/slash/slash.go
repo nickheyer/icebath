@@ -1,6 +1,4 @@
-// /security: the security audit for any client that runs the server commands. At this computer anyone may use it, on any profile. From a
-// chat app only an approver in a direct chat with the bot may use it, and only on the profile for that chat, because the report shows where
-// the installation is weak
+// Package slash implements the /security slash command for running audits, repairing findings, and managing dismissals.
 package slash
 
 import (
@@ -49,7 +47,7 @@ func (c commands) allowed(ctx context.Context, call *slash.Call, named string) (
 		return nil, err
 	}
 	cfg := c.config.In(session.GetProfile())
-	// Where the command was typed is the surface that has the session now, which a message typed there takes up first
+	// Check permissions against the session's active surface.
 	source := sessions.Surface(session)
 	if access.Local(source) {
 		if named == "" {

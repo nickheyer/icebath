@@ -19,7 +19,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What a program asks of the agent the way the responses API of OpenAI has it, and the answers kept of it
+// responses returns the OpenAI Responses API routes.
 func (a *API) responses() []Route {
 	return []Route{
 		{Name: "responses", Method: http.MethodPost, Path: "/v1/responses", Handle: a.respond},
@@ -28,7 +28,7 @@ func (a *API) responses() []Route {
 	}
 }
 
-// A request of the responses API
+// responsesRequest is the JSON request body for /v1/responses.
 type responsesRequest struct {
 	Model        string          `json:"model"`
 	Provider     string          `json:"provider"`
@@ -41,15 +41,14 @@ type responsesRequest struct {
 	Stream       any             `json:"stream"`
 }
 
-// The messages a request gives as what was said before: each names who wrote it and what it said. Given ones stand in place of
-// everything else that tells what was said before, so of the input only the last message counts, the one to answer
+// withHistory replaces prior input conversation turns with explicit conversation_history entries, preserving system messages and the final user input.
 func withHistory(raw json.RawMessage, messages []chatMessage) ([]chatMessage, bool, error) {
 	if trimmed := bytes.TrimSpace(raw); len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) || bytes.Equal(trimmed, []byte("[]")) {
 		return messages, false, nil
 	}
 	var entries []map[string]json.RawMessage
 	if json.Unmarshal(raw, &entries) != nil {
-		return nil, false, invalid("conversation_history must be a list of message objects.")
+		return nil, false, invalid("conversation_history must be an array of message objects.")
 	}
 	var out, input []chatMessage
 	for _, message := range messages {
@@ -62,7 +61,7 @@ func withHistory(raw json.RawMessage, messages []chatMessage) ([]chatMessage, bo
 	for i, entry := range entries {
 		var role string
 		if json.Unmarshal(entry["role"], &role) != nil || strings.TrimSpace(role) == "" || len(entry["content"]) == 0 {
-			return nil, false, invalid("Message %d of the conversation_history has no role or no content. Give each message both.", i)
+			return nil, false, invalid("Message %d in conversation_history must include both role and content.", i)
 		}
 		out = append(out, chatMessage{Role: role, Content: entry["content"]})
 	}
@@ -72,8 +71,7 @@ func withHistory(raw json.RawMessage, messages []chatMessage) ([]chatMessage, bo
 	return out, true, nil
 }
 
-// The messages the input of a request tells: text is one message of the user, and of a list each item that is a message counts, what
-// it tells of tools and reasoning being the agent's own to keep
+// inputMessages parses instructions and input string or item list into chat messages.
 func inputMessages(raw json.RawMessage, instructions string) ([]chatMessage, error) {
 	var out []chatMessage
 	if text := strings.TrimSpace(instructions); text != "" {
@@ -90,7 +88,7 @@ func inputMessages(raw json.RawMessage, instructions string) ([]chatMessage, err
 		Content json.RawMessage `json:"content"`
 	}
 	if err := json.Unmarshal(raw, &items); err != nil {
-		return nil, invalid("input must be text or a list of items.")
+		return nil, invalid("input must be a string or an array of items.")
 	}
 	for _, item := range items {
 		if kind := strings.ToLower(strings.TrimSpace(item.Type)); (kind == "" || kind == "message") && item.Role != "" {
@@ -100,7 +98,7 @@ func inputMessages(raw json.RawMessage, instructions string) ([]chatMessage, err
 	return out, nil
 }
 
-// The name of the conversation a request goes on in, which clients write as a word or as a thing with an id
+// conversationName extracts the conversation ID from either a string or an object with an id field.
 func conversationName(raw json.RawMessage) string {
 	var name string
 	if json.Unmarshal(raw, &name) == nil {
@@ -113,26 +111,25 @@ func conversationName(raw json.RawMessage) string {
 	return strings.TrimSpace(held.ID)
 }
 
-// clipped returns a tool result within the "Tool result length" limit, the context budget for tool results that a client sends back to
-// its model as history. A longer result ends with a line saying how many characters were left out. A limit of 0 keeps it whole.
+// clipped truncates tool output to limit runes when limit is positive, appending an omission count.
 func clipped(text string, limit int) string {
 	if limit <= 0 || utf8.RuneCountInString(text) <= limit {
 		return text
 	}
 	runes := []rune(text)
-	return string(runes[:limit]) + fmt.Sprintf("\n[%d more characters were left out]", len(runes)-limit)
+	return string(runes[:limit]) + fmt.Sprintf("\n[%d characters omitted]", len(runes)-limit)
 }
 
-// An answer of the responses API as it is put together while the agent works: the things it did, in order, and what it wrote
+// responding accumulates output items and optionally emits streaming Responses API SSE events.
 type responding struct {
 	id, model string
 	created   int64
 	limit     int
-	// What goes out as events while the answer is made, nil for an answer sent whole
+	// SSE stream writer, or nil for synchronous responses.
 	out      *stream
 	sequence int
 	items    []map[string]any
-	// Places of the calls that have not ended, by their ids, and of the message and the reasoning being written; -1 for none
+	// Output indices for in-flight tool calls, active message, and active reasoning item (-1 when inactive).
 	calls              map[string]int
 	message, reasoning int
 	text, thought      strings.Builder
@@ -142,7 +139,7 @@ func (r *responding) envelope(status string) map[string]any {
 	return map[string]any{"id": r.id, "object": "response", "status": status, "created_at": r.created, "model": r.model}
 }
 
-// Sends one event of the stream, numbered in order
+// emit sends a sequentially numbered SSE event when streaming.
 func (r *responding) emit(kind string, data map[string]any) {
 	if r.out == nil {
 		return
@@ -152,7 +149,7 @@ func (r *responding) emit(kind string, data map[string]any) {
 	r.out.send(kind, data)
 }
 
-// Adds a thing the answer holds and gives its place
+// add appends an output item and emits response.output_item.added.
 func (r *responding) add(item map[string]any) int {
 	r.items = append(r.items, item)
 	index := len(r.items) - 1
@@ -160,13 +157,13 @@ func (r *responding) add(item map[string]any) int {
 	return index
 }
 
-// Says the thing at the place is whole
+// done marks an output item completed and emits response.output_item.done.
 func (r *responding) done(index int) {
 	r.items[index]["status"] = "completed"
 	r.emit("response.output_item.done", map[string]any{"output_index": index, "item": r.items[index]})
 }
 
-// Ends the reasoning being written, when some is
+// settle closes any active reasoning summary item.
 func (r *responding) settle() {
 	if r.reasoning < 0 {
 		return
@@ -182,11 +179,11 @@ func (r *responding) settle() {
 	r.done(index)
 }
 
-// Takes one thing the session did into the answer
+// take applies a single runner step to the accumulated response items and SSE stream.
 func (r *responding) take(step runner.Step) {
 	switch {
 	case step.Restart:
-		// What was written so far was dropped: the message starts over where it stands
+		// Discard buffered message text on turn restart.
 		r.text.Reset()
 	case step.Reasoning != "":
 		if r.reasoning < 0 {
@@ -214,7 +211,7 @@ func (r *responding) take(step runner.Step) {
 				"status": "in_progress", "name": call.GetName(), "call_id": call.GetId(),
 				"arguments": cmp.Or(call.GetShown(), call.GetArguments())})
 		}
-		// What the agent wrote on the way to its tools is no part of the answer it ends with
+		// Close intermediate assistant message text before emitting tool calls.
 		if len(step.Message.GetToolCalls()) > 0 && r.message >= 0 {
 			r.close()
 		}
@@ -232,7 +229,7 @@ func (r *responding) take(step runner.Step) {
 	}
 }
 
-// Ends the message being written with what it holds, or with the text given when that is the whole of it
+// close finalizes the active assistant message item.
 func (r *responding) close() {
 	if r.message < 0 {
 		return
@@ -246,7 +243,7 @@ func (r *responding) close() {
 	r.done(index)
 }
 
-// Ends the answer: the message it closes with holds what the reply ended with, and the calls nothing came back for are left as they are
+// finish finalizes the response envelope, status, output message, and usage.
 func (r *responding) finish(reply runner.Reply, final string, used usage) (map[string]any, string) {
 	r.settle()
 	status := "completed"
@@ -259,7 +256,7 @@ func (r *responding) finish(reply runner.Reply, final string, used usage) (map[s
 	if strings.TrimSpace(final) == "" {
 		final = strs.Filled(reply.Failure, noAnswer)
 	}
-	// What streamed is what the answer says, unless the reply ended with other words than were written piece by piece
+	// Replace streamed text if post-processing altered the final reply, or create a message item if nothing streamed.
 	if r.message >= 0 && r.text.String() != final {
 		r.text.Reset()
 		r.text.WriteString(final)
@@ -286,7 +283,7 @@ func (r *responding) finish(reply runner.Reply, final string, used usage) (map[s
 	return answer, status
 }
 
-// Keeps an answer so a later request can go on from it, the oldest kept going once more are kept than the profile keeps
+// store persists a response for follow-up requests, pruning the oldest beyond StoredResponses.
 func (a *API) store(cfg *config.Config, id string, answer map[string]any, session string) {
 	body, err := json.Marshal(answer)
 	if err != nil {
@@ -298,8 +295,7 @@ func (a *API) store(cfg *config.Config, id string, answer map[string]any, sessio
 	})
 }
 
-// respond answers a responses API request: the agent answers the end of the input, continuing from a saved answer, in a conversation the
-// program specifies, or in the conversation the input gives.
+// respond handles POST /v1/responses, continuing from a previous response or conversation session.
 func (a *API) respond(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 	var raw json.RawMessage
 	if err := Decode(w, r, &raw); err != nil {
@@ -310,7 +306,7 @@ func (a *API) respond(w http.ResponseWriter, r *http.Request, cfg *config.Config
 		return unshaped()
 	}
 	if input := bytes.TrimSpace(body.Input); len(input) == 0 || bytes.Equal(input, []byte("null")) {
-		return invalid("The request has no input. Send what the agent answers as input.")
+		return invalid("Request is missing input.")
 	}
 	tuning, err := tuned(raw)
 	if err != nil {
@@ -319,7 +315,7 @@ func (a *API) respond(w http.ResponseWriter, r *http.Request, cfg *config.Config
 	name := conversationName(body.Conversation)
 	previous := strings.TrimSpace(body.Previous)
 	if name != "" && previous != "" {
-		return invalid("The request has both a conversation and a previous_response_id. Send only one.")
+		return invalid("Cannot specify both conversation and previous_response_id. Provide only one.")
 	}
 	ctx := r.Context()
 	messages, err := inputMessages(body.Input, body.Instructions)
@@ -345,8 +341,7 @@ func (a *API) respond(w http.ResponseWriter, r *http.Request, cfg *config.Config
 	var session string
 	switch {
 	case explicit:
-		// What was said before is what the request says it was, whatever an answer or a conversation it names holds: the answer is
-		// written in a session that starts with it, which a conversation the request names goes on in from here
+		// Seed a new session from explicit conversation_history, updating the named conversation if specified.
 		if name != "" {
 			session, err = a.retold(ctx, cfg, store, "conversation:"+name, key, sessions.DeriveTitle(asked.first, ""), asked.history)
 		} else {
@@ -358,7 +353,7 @@ func (a *API) respond(w http.ResponseWriter, r *http.Request, cfg *config.Config
 	case previous != "":
 		before, ok := a.kept(cfg).Responses[previous]
 		if !ok || before.Session == "" {
-			return missing("response_not_found", "The previous response %s was not found.", previous)
+			return missing("response_not_found", "Previous response %s was not found.", previous)
 		}
 		found, err := a.resolve(ctx, cfg, store, before.Session)
 		if err != nil {
@@ -384,7 +379,7 @@ func (a *API) respond(w http.ResponseWriter, r *http.Request, cfg *config.Config
 		headers[keyHeader] = key
 	}
 	keeps := Flag(body.Store, true)
-	// Takes what the agent does into the answer as it answers, and keeps the answer where the request has it kept
+	// Execute the turn, stream or accumulate steps, and store the finished response when requested.
 	work := func(ctx context.Context, t *turn) (map[string]any, error) {
 		if answering.out != nil {
 			started := answering.envelope("in_progress")
@@ -417,8 +412,7 @@ func (a *API) respond(w http.ResponseWriter, r *http.Request, cfg *config.Config
 		return answer, nil
 	}
 	if Flag(body.Stream, false) {
-		// A stream carries its prompts to the program, so somebody may answer them. A request the agent can't take, such as one past the
-		// most the profile answers at once, is refused before the stream begins, with the status that says why
+		// Validate and start the turn before beginning the SSE stream so errors return HTTP status codes.
 		t, err := a.begin(ctx, cfg, ask)
 		if err != nil {
 			return err
@@ -438,12 +432,12 @@ func (a *API) respond(w http.ResponseWriter, r *http.Request, cfg *config.Config
 	})
 }
 
-// Tells an answer kept before
+// response returns a previously stored response by ID.
 func (a *API) response(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 	id := r.PathValue("response_id")
 	kept, ok := a.stored(cfg, id)
 	if !ok {
-		return missing("response_not_found", "There is no response %s.", id)
+		return missing("response_not_found", "Response %s was not found.", id)
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
@@ -451,7 +445,7 @@ func (a *API) response(w http.ResponseWriter, r *http.Request, cfg *config.Confi
 	return nil
 }
 
-// Lets go of an answer kept before
+// forget deletes a stored response by ID.
 func (a *API) forget(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 	id := r.PathValue("response_id")
 	found := false
@@ -462,7 +456,7 @@ func (a *API) forget(w http.ResponseWriter, r *http.Request, cfg *config.Config)
 		return err
 	}
 	if !found {
-		return missing("response_not_found", "There is no response %s.", id)
+		return missing("response_not_found", "Response %s was not found.", id)
 	}
 	Write(w, http.StatusOK, map[string]any{"id": id, "object": "response", "deleted": true})
 	return nil

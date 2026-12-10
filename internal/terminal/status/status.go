@@ -20,8 +20,7 @@ func Register(host *status.Status, tm *terminal.Terminal) {
 	host.Register(report{terminal: tm})
 }
 
-// Sections returns where the agent's commands run: the environment in the brief report, its readiness, its own checks, the commands' start
-// folder and the sudo password in the full report, and the remote machine's details in the deep report.
+// Sections reports the configured command environment, working folder, sudo password status, and running background processes.
 func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	cfg := ask.Config
 	backend, err := r.terminal.Configured(cfg)
@@ -39,18 +38,18 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	}
 	place.Value = backend.Title + ", " + place.Value
 	if variable := r.terminal.Holder(cfg); variable != "" {
-		place.Notes = append(place.Notes, "Chosen by "+variable+" in the environment, over the setting.")
+		place.Notes = append(place.Notes, "Overridden by environment variable "+variable+".")
 	}
 	switch {
 	case backend.Isolated:
-		place.Notes = append(place.Notes, "Kept away from this computer, so risky commands run without asking.")
+		place.Notes = append(place.Notes, "Isolated from this machine, so risky commands run without confirmation.")
 	case backend.Exposed != nil && backend.Exposed(cfg):
-		place.Notes = append(place.Notes, "Its settings mount folders from this computer, so risky commands ask first.")
+		place.Notes = append(place.Notes, "Mounts local folders, so risky commands require confirmation.")
 	}
 	if backend.Doctor != nil {
 		checks, err := backend.Doctor(cfg, "", true)
 		if err != nil {
-			place.Rows = append(place.Rows, status.Row{Label: "Checks", Value: "Can't be read", Mark: status.Bad,
+			place.Rows = append(place.Rows, status.Row{Label: "Checks", Value: "Unavailable", Mark: status.Bad,
 				Notes: []string{strs.Full(err.Error())}})
 		}
 		for _, check := range checks {
@@ -81,11 +80,11 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	}
 	rows = append(rows, start)
 	sudo := status.Row{Label: "Sudo password", Mark: status.Off}
-	// The password the commands are given, from the environment or kept in the settings, as the terminal reads it
+	// Read the sudo password from environment or settings as configured.
 	if password := cfg.GetString(terminalconfig.SudoPassword); password != "" {
-		where := "Kept in the settings"
+		where := "Configured in settings"
 		if cfg.Getenv("SUDO_PASSWORD") == password {
-			where = "in SUDO_PASSWORD"
+			where = "Set via SUDO_PASSWORD"
 		}
 		sudo = status.Row{Label: "Sudo password", Value: where, Secret: password}
 	}
@@ -97,7 +96,7 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 			continue
 		}
 		running++
-		item := status.Row{Label: strs.Line(job.Command), Value: "Process " + strconv.Itoa(job.Pid)}
+		item := status.Row{Label: strs.Line(job.Command), Value: "PID " + strconv.Itoa(job.Pid)}
 		if job.Uptime != nil {
 			item.Value += ", running for " + strs.Rounded(time.Duration(*job.Uptime)*time.Second)
 		}

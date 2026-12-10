@@ -23,7 +23,7 @@ type service struct {
 	verbs    *Verbs
 }
 
-// Mounts the Spotify service and gives the words of /spotify, which the slash commands run too
+// Registers the Spotify Connect service and returns the /spotify verb runner
 func Register(registry *server.Registry, cfg *config.Config, accounts *account.Accounts) *Verbs {
 	verbs := &Verbs{config: cfg, accounts: accounts}
 	registry.Register(&service{config: cfg, accounts: accounts, verbs: verbs})
@@ -60,7 +60,7 @@ func (s *service) Status(ctx context.Context, request *spotifyv1.StatusRequest) 
 	return response, nil
 }
 
-// A device as the service tells of it
+// Converts an account device to its protobuf representation
 func device(d account.Device) *spotifyv1.Device {
 	volume := int32(-1)
 	if d.Volume != nil {
@@ -69,7 +69,7 @@ func device(d account.Device) *spotifyv1.Device {
 	return &spotifyv1.Device{Id: d.ID, Name: d.Name, Type: d.Type, Active: d.Active, Restricted: d.Restricted, Private: d.Private, Volume: volume}
 }
 
-// Failure of a call to Spotify as the service answers it: a profile not signed in as a failed precondition, a limit as resource exhausted
+// Maps account errors to Connect status codes
 func refused(err error) error {
 	if failure, ok := errors.AsType[*account.Failure](err); ok {
 		switch failure.Outcome {
@@ -127,7 +127,7 @@ func (s *service) Devices(ctx context.Context, request *spotifyv1.DevicesRequest
 	return response, nil
 }
 
-// Verbs a window may run through Control
+// Supported playback control verbs for the Control RPC
 var controls = []string{"play", "pause", "toggle", "next", "previous", "volume", "shuffle", "repeat", "seek", "transfer"}
 
 func (s *service) Control(ctx context.Context, request *spotifyv1.ControlRequest) (*spotifyv1.ControlResponse, error) {
@@ -136,7 +136,7 @@ func (s *service) Control(ctx context.Context, request *spotifyv1.ControlRequest
 		return nil, err
 	}
 	if !slices.Contains(controls, request.GetVerb()) {
-		return nil, server.Refuse(connect.CodeInvalidArgument, errors.New("Spotify has no control "+request.GetVerb()+"."))
+		return nil, server.Refuse(connect.CodeInvalidArgument, errors.New("Unsupported Spotify control: "+request.GetVerb()+"."))
 	}
 	said, err := s.verbs.Control(ctx, cfg, request.GetVerb(), request.GetValue(), request.GetDevice())
 	if err != nil {
@@ -145,7 +145,7 @@ func (s *service) Control(ctx context.Context, request *spotifyv1.ControlRequest
 	return &spotifyv1.ControlResponse{Said: said}, nil
 }
 
-// Starts a sign-in and sends its link, then waits for it to end and sends how it ended. The window leaving stops it
+// Streams OAuth sign-in progress and completion events, canceling if the client disconnects
 func (s *service) SignIn(ctx context.Context, request *spotifyv1.SignInRequest, stream spotifyv1connect.SpotifyServiceSignInServerStream) error {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -180,7 +180,7 @@ func (s *service) Paste(ctx context.Context, request *spotifyv1.PasteRequest) (*
 	}
 	signing, ok := s.accounts.Signing(cfg.Profile(), request.GetId())
 	if !ok {
-		return nil, server.Refuse(connect.CodeNotFound, errors.New("That sign-in to Spotify is no longer running. Start it again."))
+		return nil, server.Refuse(connect.CodeNotFound, errors.New("That Spotify sign-in session is no longer active. Start a new one."))
 	}
 	if err := signing.Deliver(request.GetPasted()); err != nil {
 		return nil, server.Refuse(connect.CodeInvalidArgument, err)
@@ -211,7 +211,7 @@ func (s *service) SignOut(ctx context.Context, request *spotifyv1.SignOutRequest
 	return &spotifyv1.SignOutResponse{Removed: removed}, nil
 }
 
-// Runs words of /spotify typed on the screen, by the user at the window, who may run every verb
+// Runs a /spotify command for the requested profile without chat permission limits
 func (s *service) Command(ctx context.Context, request *spotifyv1.CommandRequest) (*spotifyv1.CommandResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {

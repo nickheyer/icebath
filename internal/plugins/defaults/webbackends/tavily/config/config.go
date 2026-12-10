@@ -7,6 +7,6 @@ const (
 	APIKey  = Key + ".api_key"
 	BaseURL = Key + ".base_url"
 
-	// Tavily's API, called when no other address is set
+	// Default Tavily API base URL.
 	DefaultBaseURL = "https://api.tavily.com"
 )

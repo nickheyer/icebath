@@ -11,70 +11,67 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Name of the account the container image of icebath runs as, whose home is the data volume
+// Service account name in the icebath container image; its home directory is the data volume.
 const imageAccount = "icebath"
 
-// Folder of the defaults the container image of icebath carries, laid out as the data volume is, which go into a volume that never had them
+// Default files directory in the container image, copied into a fresh data volume on first boot.
 const imageDefaults = "/opt/icebath/defaults"
 
-// Variables that give the account of the image the ids it takes, each before the name NAS images use for it
+// Environment variables configuring the container image account UID/GID (standard icebath vars, then NAS PUID/PGID).
 var (
 	uidVariables = []string{"ICEBATH_UID", "PUID"}
 	gidVariables = []string{"ICEBATH_GID", "PGID"}
 )
 
-// Least and most id the account of the image takes
+// Valid UID/GID range for container image account remapping.
 const (
 	leastID = 1
 	mostID  = 65534
 )
 
-// What a process found as it started from the container image of icebath, and what its start made of the container
+// Boot records the container environment and initialization results at startup.
 type Boot struct {
-	// It runs from the container image, as the image's marker says of its program. Nothing else holds outside the image
+	// True when running from the icebath container image.
 	Marked bool
-	// It started as root, and stays root as server.StayRoot asks
+	// Started as root, and staying root per server.StayRoot.
 	Root, Stays bool
-	// It prepares the container for the account: the first process of the container, or a server
+	// True for the container entrypoint or server process responsible for initializing the volume.
 	Prepares bool
-	// The account of the image as the start left it, its runtime folder among it once handed. Zero when the image has none
+	// Image account details after startup remapping and runtime directory setup, or zero if missing.
 	Account server.Account
-	// Ids the variables asked the account to take, zero for one not asked
+	// Requested UID/GID from environment variables (0 if unset).
 	UID, GID int
-	// Folder of the defaults the image carries
+	// Path to container image default files.
 	Defaults string
-	// When it started, and the start of the first process of the container, which tells the start of this container from that of an
-	// earlier one
+	// Startup timestamp and PID 1 start tick to distinguish container restarts.
 	At    time.Time
 	First string
-	// What the start did, each a sentence a user reads, and what went wrong
+	// User-facing descriptions of actions taken and any problems encountered during boot.
 	Done     []string
 	Problems []Problem
-	// Ids the account had before the start changed them
+	// Original UID/GID before startup remapping.
 	before server.Account
 }
 
-// What went wrong as a process started in the image, under a name that stays the same from one start to the next
+// Problem describes a non-fatal startup issue with a stable key across restarts.
 type Problem struct {
-	Key string
-	// Whole sentences a user reads
+	Key  string
 	Text string
 }
 
-// Notes what the start did, said in the log too
+// did records a completed startup action and logs it.
 func (b *Boot) did(text string) {
 	b.Done = append(b.Done, text)
 	log.Info().Msg(text)
 }
 
-// Notes what went wrong under the key, the text said in the log too
+// problem records a startup warning under key and logs it.
 func (b *Boot) problem(key, text string) {
 	b.Problems = append(b.Problems, Problem{Key: key, Text: text})
 	log.Warn().Msg(text)
 }
 
-// Whether this process runs from the container image of icebath: its marker is there and describes this program, or does not read, which
-// still marks the image
+// imaged reports whether this process is running from the icebath container image.
 func imaged() bool {
 	marker, marked, err := install.Marker()
 	if !marked {
@@ -87,7 +84,7 @@ func imaged() bool {
 	return marker.Describes(fsx.Resolved(exe))
 }
 
-// What the start of this process found of the container image and made of it, the zero Boot outside the image
+// Boot returns the container startup state for this process, or zero outside the container image.
 func (p *Profiles) Boot() Boot {
 	p.mu.Lock()
 	defer p.mu.Unlock()

@@ -1,5 +1,4 @@
-// Package wire is the link between icebath and the code of an extension: frames of the protocol, each the size of its message as a varint
-// and the message in binary on a program's standard input and output, both sides asking and answering the other at once
+// Package wire implements the length-prefixed protobuf framing protocol between icebath and extensions.
 package wire
 
 import (
@@ -17,16 +16,16 @@ import (
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
-// Version of the protocol this package speaks, which icebath and the extension tell each other on load
+// Version is the extension wire protocol version.
 const Version int32 = 2
 
-// Largest frame either side sends or reads, room for a body of 64 MB and what goes with it
+// MaxFrame is the maximum serialized frame size in bytes (128 MB).
 const MaxFrame = 128 << 20
 
-// Failure of a frame larger than MaxFrame, which is never sent
-var ErrTooLarge = fmt.Errorf("a frame may be at most %d MB", MaxFrame>>20)
+// ErrTooLarge indicates a serialized frame exceeds MaxFrame.
+var ErrTooLarge = fmt.Errorf("frame exceeds %d MB limit", MaxFrame>>20)
 
-// Failure of a request, as the side that served it said it
+// Error represents a structured error returned over the wire protocol.
 type Error struct {
 	Message string
 	Code    protocolv1.Code
@@ -34,27 +33,26 @@ type Error struct {
 
 func (e *Error) Error() string { return e.Message }
 
-// Refusal of what the grants of the manifest do not allow
+// Denied constructs a permission-denied wire error.
 func Denied(format string, args ...any) error {
 	return &Error{Message: fmt.Sprintf(format, args...), Code: protocolv1.Code_CODE_DENIED}
 }
 
-// Failure of a request for a registration or a kind of request the side does not have
+// Unknown constructs a not-found or unsupported wire error.
 func Unknown(format string, args ...any) error {
 	return &Error{Message: fmt.Sprintf(format, args...), Code: protocolv1.Code_CODE_UNKNOWN}
 }
 
-// Refusal of a request asked more often than the side answers it
+// Limited constructs a rate-limit or quota wire error.
 func Limited(format string, args ...any) error {
 	return &Error{Message: fmt.Sprintf(format, args...), Code: protocolv1.Code_CODE_LIMITED}
 }
 
-// Refusal of a request nothing can answer now, such as a question in a session nobody watches
+// Unavailable constructs a temporary-unavailability wire error.
 func Unavailable(format string, args ...any) error {
 	return &Error{Message: fmt.Sprintf(format, args...), Code: protocolv1.Code_CODE_UNAVAILABLE}
 }
 
-// Wire form of a failure, its code kept when it has one and failed otherwise
 func failure(err error) *protocolv1.Error {
 	if known, ok := errors.AsType[*Error](err); ok {
 		return &protocolv1.Error{Message: known.Message, Code: known.Code}
@@ -62,7 +60,7 @@ func failure(err error) *protocolv1.Error {
 	return &protocolv1.Error{Message: err.Error(), Code: protocolv1.Code_CODE_FAILED}
 }
 
-// Reply of the request with the id: its error, or its result, nothing answering with google.protobuf.Empty
+// Reply builds a response frame for the given request ID, encoding nil results as google.protobuf.Empty.
 func Reply(id int64, result proto.Message, err error) *protocolv1.Frame {
 	reply := &protocolv1.Reply{}
 	if err == nil {
@@ -77,7 +75,7 @@ func Reply(id int64, result proto.Message, err error) *protocolv1.Frame {
 	return &protocolv1.Frame{Id: id, Body: &protocolv1.Frame_Reply{Reply: reply}}
 }
 
-// Reads the result of a reply into result unless it is nil, an answer of nothing leaving it as it is, and a failure as an *Error
+// Answer decodes a reply into result, or returns an *Error if the reply failed.
 func Answer(reply *protocolv1.Reply, result proto.Message) error {
 	if failed := reply.GetError(); failed != nil {
 		return &Error{Message: failed.GetMessage(), Code: failed.GetCode()}
@@ -89,7 +87,7 @@ func Answer(reply *protocolv1.Reply, result proto.Message) error {
 	return got.UnmarshalTo(result)
 }
 
-// Writes one frame, its size first, in a single write
+// Write serializes and writes a varint-length-delimited frame in a single write call.
 func Write(w io.Writer, frame *protocolv1.Frame) error {
 	size := proto.Size(frame)
 	if size > MaxFrame {
@@ -104,7 +102,7 @@ func Write(w io.Writer, frame *protocolv1.Frame) error {
 	return err
 }
 
-// Reads one frame, io.EOF when the stream ended before it began
+// Read reads one length-delimited frame, returning io.EOF at a clean stream boundary.
 func Read(r *bufio.Reader, frame *protocolv1.Frame) error {
 	return protodelim.UnmarshalOptions{MaxSize: MaxFrame}.UnmarshalFrom(r, frame)
 }

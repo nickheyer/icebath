@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 
@@ -20,18 +21,18 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1/sessionsv1connect"
 )
 
-// insightDays is how many days insights cover when a request asks for zero days.
+// insightDays is the default day window when InsightsRequest.Days is 0.
 const insightDays = 30
 
 type service struct {
 	config   *config.Config
 	sessions *sessions.Sessions
 	prompts  *prompt.Prompt
-	// tools defines the tools listed at the head of a session trajectory
+	// tools provides tool definitions for trajectory headers.
 	tools *tools.Registry
-	// transports name the carriers that keep checkpoints of a provider's own compaction, which an import sheds from older live replies
+	// transports provides checkpoint pruners for imported sessions.
 	transports *transport.Registry
-	// watching guards hubs: one shared store watch per store
+	// watching guards hubs so each store has at most one shared subscription.
 	watching sync.Mutex
 	hubs     map[sessions.Store]*hub
 }
@@ -69,10 +70,7 @@ func (s *service) showMessages(cfg *config.Config, messages []*sessionsv1.Messag
 	return out
 }
 
-// failure turns a store error into the error a caller reads. A service error passes through unchanged, with its code and its details.
-// Every fault error carries one, and so do the host errors that join the fault family: a *sessions.HeldError answers with the aborted
-// code, and the caller may retry the task with force. Any other error becomes a failed precondition instead of an internal error. The
-// failed precondition wraps the store error, so the server can word its messages in the request's language.
+// failure passes Connect errors through unchanged and wraps other errors as FailedPrecondition.
 func failure(err error) error {
 	if err == nil {
 		return nil
@@ -83,8 +81,7 @@ func failure(err error) error {
 	return server.Refuse(connect.CodeFailedPrecondition, err)
 }
 
-// profile returns the name of the profile a request asks for. An empty name means the profile in use: the window's profile, otherwise the
-// profile the process started on. A profile that does not exist is not found.
+// profile resolves name to the active profile if empty, returning NotFound for unknown profiles.
 func (s *service) profile(ctx context.Context, name string) (string, error) {
 	cfg, err := server.Profile(ctx, s.config, name)
 	if err != nil {
@@ -93,8 +90,7 @@ func (s *service) profile(ctx context.Context, name string) (string, error) {
 	return cfg.Profile(), nil
 }
 
-// own returns the session with the id when it runs on the named profile, or on the profile in use when the name is empty. A session on
-// another profile is not found, the same as an unknown id, so a request never learns that it exists.
+// own fetches session id and verifies it belongs to the resolved profile, returning NotFound otherwise.
 func (s *service) own(ctx context.Context, store sessions.Store, name, id string) (*sessionsv1.Session, error) {
 	profile, err := s.profile(ctx, name)
 	if err != nil {
@@ -110,8 +106,7 @@ func (s *service) own(ctx context.Context, store sessions.Store, name, id string
 	return session, nil
 }
 
-// resolved returns the session that a ref picks out in the named profile, or in the profile in use when the name is empty. A ref is an id,
-// the start of an id or a title. A ref to a session on another profile matches nothing, and a ref that matches nothing is not found.
+// resolved resolves ref (ID, unique ID prefix, or title) within the target profile.
 func (s *service) resolved(ctx context.Context, store sessions.Store, name, ref string) (*sessionsv1.Session, error) {
 	profile, err := s.profile(ctx, name)
 	if err != nil {
@@ -119,13 +114,12 @@ func (s *service) resolved(ctx context.Context, store sessions.Store, name, ref 
 	}
 	session, err := store.Resolve(ctx, profile, ref)
 	if errors.Is(err, sessions.ErrNotFound) {
-		return nil, connect.NewError(connect.CodeNotFound, "No session in "+profile+" matches “"+strings.TrimSpace(ref)+"”. Your sessions are in /sessions.")
+		return nil, connect.NewError(connect.CodeNotFound, fmt.Sprintf("No session in %s matches %q. View sessions in /sessions.", profile, strings.TrimSpace(ref)))
 	}
 	return session, failure(err)
 }
 
-// scoped returns a copy of the filter set to the profile it asks for, or to the profile in use when it leaves the profile empty. A nil
-// filter gives a new filter with only the profile set.
+// scoped clones filter (or creates a new one) with Profile resolved to the target profile.
 func (s *service) scoped(ctx context.Context, filter *sessionsv1.Filter) (*sessionsv1.Filter, error) {
 	profile, err := s.profile(ctx, filter.GetProfile())
 	if err != nil {
@@ -139,7 +133,7 @@ func (s *service) scoped(ctx context.Context, filter *sessionsv1.Filter) (*sessi
 	return copied, nil
 }
 
-// tone converts a line tone from the store into the tone the stream sends.
+// tone maps a store line tone to its protobuf enum.
 func tone(said sessions.Tone) sessionsv1.Tone {
 	switch said {
 	case sessions.ToneGood:
@@ -152,9 +146,7 @@ func tone(said sessions.Tone) sessionsv1.Tone {
 	return sessionsv1.Tone_TONE_UNSPECIFIED
 }
 
-// Notices returns the unread notices for the requesting window: those for every profile and those for the requested profile, or for the
-// profile in use when the request leaves it empty, never those for another profile. Each window reads each notice once. A command has no
-// window, so it reads them all.
+// Notices returns unread notices scoped to the requesting window and profile.
 func (s *service) Notices(ctx context.Context, request *sessionsv1.NoticesRequest) (*sessionsv1.NoticesResponse, error) {
 	profile, err := s.profile(ctx, request.GetProfile())
 	if err != nil {
@@ -163,8 +155,7 @@ func (s *service) Notices(ctx context.Context, request *sessionsv1.NoticesReques
 	return &sessionsv1.NoticesResponse{Notices: s.sessions.Read(profile, server.WindowID(ctx))}, nil
 }
 
-// Insights summarizes the sessions in the requested profile, or in the profile in use, over the requested number of days, and only those
-// from the requested source when a source is given.
+// Insights aggregates session usage and activity for the requested profile, day window, and optional source.
 func (s *service) Insights(ctx context.Context, request *sessionsv1.InsightsRequest) (*sessionsv1.InsightsResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -181,7 +172,7 @@ func (s *service) Insights(ctx context.Context, request *sessionsv1.InsightsRequ
 	return insighted(cfg.Profile(), report), nil
 }
 
-// Watch streams the ids of changed sessions in the profile in use. An empty list means any session may have changed.
+// Watch streams changed session IDs for the active profile; an empty ID list indicates any session may have changed.
 func (s *service) Watch(ctx context.Context, _ *sessionsv1.WatchRequest, stream sessionsv1connect.SessionServiceWatchServerStream) error {
 	store, err := s.store()
 	if err != nil {
@@ -199,7 +190,7 @@ func (s *service) Watch(ctx context.Context, _ *sessionsv1.WatchRequest, stream 
 			return ctx.Err()
 		case ids := <-changes:
 			response := &sessionsv1.WatchResponse{Ids: ids}
-			// A client whose last list carries the same revision and cookie skips the read of a change that no listed column saw
+			// Include list revision/cookie so clients can skip re-fetching if no listed columns changed.
 			if revision, cookie, kept, err := store.ListRevision(ctx, sessions.ListWait); err == nil && kept {
 				response.ListRevision, response.ListCookie = revision, cookie
 			}
@@ -210,23 +201,22 @@ func (s *service) Watch(ctx context.Context, _ *sessionsv1.WatchRequest, stream 
 	}
 }
 
-// watchBuffer is how many changes a watcher buffers, the same as a store watch, before they fold into one change for every session.
+// watchBuffer bounds queued watch notifications before collapsing into a full-refresh signal.
 const watchBuffer = 64
 
-// hub is one store watch that all its watchers share, so each change is read from the store only once.
+// hub multiplexes a single store subscription across active Watch callers.
 type hub struct {
 	watchers map[*watcher]struct{}
 	stop     func()
 }
 
-// watcher is one Watch call: the profile it watches and the changes waiting to be sent.
+// watcher represents a single Watch stream subscribed to a profile.
 type watcher struct {
 	profile string
 	changes chan []string
 }
 
-// join adds a watcher for the profile to the shared store watch, starting the watch for the first watcher. It returns the channel of
-// changes for the watcher and a function that removes it, which stops the store watch when the last watcher leaves.
+// join subscribes a profile watcher to store's shared hub and returns a channel and cleanup function.
 func (s *service) join(store sessions.Store, profile string) (<-chan []string, func()) {
 	s.watching.Lock()
 	defer s.watching.Unlock()
@@ -254,9 +244,7 @@ func (s *service) join(store sessions.Store, profile string) (<-chan []string, f
 	}
 }
 
-// relay sends each store change to every watcher it concerns until the last watcher leaves, reading each changed session once for all
-// watchers. When a watcher falls behind, relay replaces the changes waiting for it with one change that means any session may have
-// changed. A store watch that falls behind does the same.
+// relay fans store change events out to matching profile watchers, collapsing backlogged queues to nil.
 func (s *service) relay(ctx context.Context, store sessions.Store, h *hub, changes <-chan []string) {
 	for {
 		select {
@@ -275,7 +263,7 @@ func (s *service) relay(ctx context.Context, store sessions.Store, h *hub, chang
 					continue
 				default:
 				}
-				// A watcher that fell behind is told that anything may have changed in place of what it has yet to read
+				// Drain queued updates and send nil to signal a full refresh for slow watchers.
 				for drained := false; !drained; {
 					select {
 					case <-w.changes:
@@ -293,14 +281,13 @@ func (s *service) relay(ctx context.Context, store sessions.Store, h *hub, chang
 	}
 }
 
-// owner is the profile a changed session runs on, read once for all watchers, and whether reading it worked. A deleted session cannot be
-// read.
+// owner caches the resolved profile for a changed session ID; read is false if deleted or unreadable.
 type owner struct {
 	profile string
 	read    bool
 }
 
-// owned looks up the profile for each session in the change.
+// owned fetches the profile for each session ID in ids.
 func owned(ctx context.Context, store sessions.Store, ids []string) []owner {
 	owners := make([]owner, len(ids))
 	for i, id := range ids {
@@ -311,9 +298,8 @@ func owned(ctx context.Context, store sessions.Store, ids []string) []owner {
 	return owners
 }
 
-// watched returns the ids in a change that a watcher on the profile should see: sessions in its profile, and sessions that could not be
-// read, which may have been in it. It reports false when every id belongs to another profile. A change with no ids means any session may
-// have changed, so every watcher gets it unchanged.
+// watched filters ids to those belonging to profile or unreadable (potentially deleted from profile).
+// An empty ids slice broadcasts to all watchers as a wildcard refresh.
 func watched(ids []string, owners []owner, profile string) ([]string, bool) {
 	if len(ids) == 0 {
 		return nil, true

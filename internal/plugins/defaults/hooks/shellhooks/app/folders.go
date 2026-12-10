@@ -17,13 +17,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Heading for the hook folder rows
+// foldersGroup is the section heading for hook folder rows.
 const foldersGroup = "Hook folders"
 
-// Screen argument prefix that opens a hook folder over the page, followed by the folder name
+// folderOf is the screen argument prefix for a hook folder.
 const folderOf = "folder:"
 
-// folder returns the hook folder with the name as last read, or nil
+// folder returns the loaded hook folder matching name, or nil.
 func (p *page) folder(name string) *hooksv1.Folder {
 	for _, f := range p.listing.GetFolders() {
 		if f.GetName() == name {
@@ -33,7 +33,7 @@ func (p *page) folder(name string) *hooksv1.Folder {
 	return nil
 }
 
-// folderState words and colours a hook folder state: good when allowed, warm when failing or not allowed, dim when off, bad otherwise
+// folderState colors a hook folder status label.
 func folderState(f *hooksv1.Folder, t theme.Theme) string {
 	switch f.GetState() {
 	case "Allowed":
@@ -49,39 +49,38 @@ func folderState(f *hooksv1.Folder, t theme.Theme) string {
 	return render.Bad(f.GetState(), t)
 }
 
-// Where a hook folder comes from, in words
+// fromWords describes whether a hook folder is shared or profile-specific.
 func fromWords(f *hooksv1.Folder) string {
 	if f.GetFrom() == "shared" {
-		return "From the hooks folder every profile shares"
+		return "From the shared hooks folder"
 	}
 	return "From this profile's hooks folder"
 }
 
-// lastLines words a hook's last run and its last failure, or says it has not run yet
+// lastLines formats a hook's last run timestamp, duration, and any failure.
 func (p *page) lastLines(last *hooksv1.LastRun) []string {
 	t := p.kit.Env.Theme
 	if last == nil {
-		return []string{render.Dim("It has not run yet.", t)}
+		return []string{render.Dim("Not run yet.", t)}
 	}
 	took := strs.Span(last.GetTook().AsDuration().Round(time.Millisecond))
 	var line string
 	switch last.GetOutcome() {
 	case "timed_out":
-		line = render.Bad(strs.Line("It last ran "+strs.On(last.GetAt().AsTime()))+" and ran out of time.", t)
+		line = render.Bad(strs.Line("Last ran "+strs.On(last.GetAt().AsTime()))+" and timed out.", t)
 	case "failed":
-		line = render.Bad(strs.Line("It last ran "+strs.On(last.GetAt().AsTime()))+" and failed.", t)
+		line = render.Bad(strs.Line("Last ran "+strs.On(last.GetAt().AsTime()))+" and failed.", t)
 	default:
-		line = strs.Line("It last ran "+strs.On(last.GetAt().AsTime())) + " and finished successfully after " + took + "."
+		line = strs.Line("Last ran "+strs.On(last.GetAt().AsTime())) + " and succeeded in " + took + "."
 	}
 	lines := []string{line}
 	if last.GetFailedAt() != nil && last.GetFailure() != "" {
-		lines = append(lines, render.Warm(strs.Line("It last failed "+strs.On(last.GetFailedAt().AsTime()))+": "+strs.Full(last.GetFailure()), t))
+		lines = append(lines, render.Warm(strs.Line("Last failed "+strs.On(last.GetFailedAt().AsTime()))+": "+strs.Full(last.GetFailure()), t))
 	}
 	return lines
 }
 
-// folderFacts returns the lines under the list about a hook folder: what it does, its last run, and why it does not run. Its command,
-// events and source follow as facts.
+// folderFacts formats detail lines for a hook folder.
 func (p *page) folderFacts(f *hooksv1.Folder) []string {
 	t := p.kit.Env.Theme
 	var lines []string
@@ -93,32 +92,32 @@ func (p *page) folderFacts(f *hooksv1.Folder) []string {
 	}
 	switch {
 	case f.GetOff():
-		lines = append(lines, "It is turned off, so it doesn't run.")
+		lines = append(lines, "Disabled and will not run.")
 	case f.GetChanged():
-		lines = append(lines, render.Warm("Its HOOK.yaml or its command changed since you allowed it, so it doesn't run until you allow it again.", t))
+		lines = append(lines, render.Warm("HOOK.yaml or its command changed since approval; re-approve to run.", t))
 	case f.GetUnasked():
-		lines = append(lines, "It runs because Run without asking is on.")
+		lines = append(lines, "Runs automatically because Automatic approval is enabled.")
 	case !f.GetAllowed():
-		lines = append(lines, "It doesn't run until you allow it.")
+		lines = append(lines, "Will not run until approved.")
 	}
 	lines = append(lines, p.unfiredLines(f.GetUnfired())...)
 	return append(lines, p.lastLines(f.GetLast())...)
 }
 
-// folderHints returns the buttons for a hook folder row
+// folderHints returns key hints for a hook folder row.
 func (p *page) folderHints(f *hooksv1.Folder) []wm.Hint {
 	hints := []wm.Hint{{Action: "hub.use", Label: "open"}}
 	if f.GetProblem() == "" {
 		allow := "allow"
 		if f.GetAllowed() {
-			allow = "stop allowing"
+			allow = "revoke"
 		}
 		hints = append(hints, wm.Hint{Action: "hooks.allow", Label: allow}, wm.Hint{Action: "hooks.test", Label: "test"})
 	}
 	return append(hints, wm.Hint{Action: "hub.add", Label: "add"})
 }
 
-// Lets a hook folder run after the question, or stops an allowed one at once
+// toggleFolder approves or revokes a hook folder.
 func (p *page) toggleFolder(l *cards.List, f *hooksv1.Folder) tea.Cmd {
 	if f == nil || f.GetProblem() != "" {
 		return nil
@@ -129,14 +128,14 @@ func (p *page) toggleFolder(l *cards.List, f *hooksv1.Folder) tea.Cmd {
 			return p.service.RevokeFolder(ctx, request)
 		}, nil)
 	}
-	l.Confirm(cards.Question{Text: "Allow the hook folder " + f.GetName() + " to run " + f.GetCommand() + " on " + strs.And(f.GetEvents()) +
-		"? It runs with your full rights each time, until its HOOK.yaml or its command changes.", Verb: "Allow"}, func() tea.Cmd {
+	l.Confirm(cards.Question{Text: "Allow hook folder " + f.GetName() + " to run " + f.GetCommand() + " on " + strs.And(f.GetEvents()) +
+		"? It runs with your user permissions until HOOK.yaml or its command changes.", Verb: "Allow"}, func() tea.Cmd {
 		return p.change(func(ctx context.Context) (*hooksv1.ChangeResponse, error) { return p.service.AllowFolder(ctx, request) }, nil)
 	})
 	return nil
 }
 
-// Turns a hook folder on or off at once
+// switchFolder enables or disables a hook folder.
 func (p *page) switchFolder(f *hooksv1.Folder) tea.Cmd {
 	if f == nil {
 		return nil
@@ -147,7 +146,7 @@ func (p *page) switchFolder(f *hooksv1.Folder) tea.Cmd {
 	}, nil)
 }
 
-// Runs a hook folder once on a sample event and shows what it printed on a page. A folder with several events first asks which event to use
+// testFolder runs a hook folder on a sample event and shows its output.
 func (p *page) testFolder(f *hooksv1.Folder) tea.Cmd {
 	if f == nil || f.GetProblem() != "" {
 		return nil
@@ -158,7 +157,7 @@ func (p *page) testFolder(f *hooksv1.Folder) tea.Cmd {
 			return p.service.TestFolder(p.kit.Env.Ctx, &hooksv1.TestFolderRequest{Profile: p.profile, Name: f.GetName(), Event: event})
 		}, func(response *hooksv1.TestResponse) tea.Cmd {
 			p.hub.Quiet()
-			blocks := [][]string{{render.Dim("Ran on a sample "+event+" event.", p.kit.Env.Theme)}}
+			blocks := [][]string{{render.Dim("Sample "+event+" event.", p.kit.Env.Theme)}}
 			for _, tested := range response.GetRuns() {
 				blocks = append(blocks, p.runLines(tested.GetRun()))
 			}
@@ -178,20 +177,19 @@ func (p *page) testFolder(f *hooksv1.Folder) tea.Cmd {
 	})
 }
 
-// Opens a hook folder page over the Hooks page
+// folderPage pushes a hook folder detail view.
 func (p *page) folderPage(name string) tea.Cmd {
 	return p.hub.Push(p.folderView(name))
 }
 
-// Hook folder page row: an act on the folder, or a fact about it with its value
+// fact represents a row on a hook folder detail page.
 type fact struct {
 	act          *act
 	title, value string
 	about        string
 }
 
-// folderView returns a hook folder's page: allowing it or not, with its state in the row and its full state in the row's detail pane,
-// turning it on or off and a test, then where it is, its events, its command, the time it may take and its last run.
+// folderView builds the detail page for a hook folder.
 func (p *page) folderView(name string) *cards.List {
 	t := p.kit.Env.Theme
 	var facts []fact
@@ -248,7 +246,7 @@ func (p *page) folderView(name string) *cards.List {
 	return view
 }
 
-// folderLines returns the hook folder page rows as last read: the acts on it while it has no problem, then the facts about it
+// folderLines builds action and metadata rows for a hook folder page.
 func (p *page) folderLines(name string) []fact {
 	f := p.folder(name)
 	if f == nil {
@@ -256,31 +254,31 @@ func (p *page) folderLines(name string) []fact {
 	}
 	var out []fact
 	if f.GetProblem() == "" {
-		allow := &act{title: "Allow", about: "Lets it run with your full rights each time one of its events happens, until it changes.", verb: "allow",
+		allow := &act{title: "Allow", about: "Allow this folder to run with your user permissions until modified.", verb: "allow",
 			run: func(l *cards.List) tea.Cmd { return p.toggleFolder(l, p.folder(name)) }}
 		if f.GetAllowed() {
-			allow = &act{title: "Revoke", about: "It stays where it is and no longer runs.", verb: "revoke",
+			allow = &act{title: "Revoke", about: "Revoke approval without removing the folder.", verb: "revoke",
 				run: func(l *cards.List) tea.Cmd { return p.toggleFolder(l, p.folder(name)) }}
 		}
 		allow.state, allow.lines = folderState(f, p.kit.Env.Theme), p.folderFacts(f)
-		turn := &act{title: "Disable", about: "Keeps it where it is, allowed or not, and keeps it from running.", verb: "disable",
+		turn := &act{title: "Disable", about: "Disable this folder without removing it.", verb: "disable",
 			run: func(*cards.List) tea.Cmd { return p.switchFolder(p.folder(name)) }}
 		if f.GetOff() {
-			turn = &act{title: "Enable", about: "Lets it run again once it is allowed.", verb: "enable",
+			turn = &act{title: "Enable", about: "Re-enable this folder once approved.", verb: "enable",
 				run: func(*cards.List) tea.Cmd { return p.switchFolder(p.folder(name)) }}
 		}
 		out = append(out, fact{act: allow}, fact{act: turn}, fact{act: &act{title: "Test", verb: "test", opens: true,
-			about: "Runs it once on a sample of one of its events and shows what it prints.",
+			about: "Run once on a sample event and view output.",
 			run:   func(*cards.List) tea.Cmd { return p.testFolder(p.folder(name)) }}})
 	}
-	out = append(out, fact{title: "Folder", value: f.GetPath(), about: fromWords(f) + ". Its HOOK.yaml declares the hook."})
+	out = append(out, fact{title: "Folder", value: f.GetPath(), about: fromWords(f) + ". Defined by its HOOK.yaml."})
 	if f.GetProblem() != "" {
 		return append(out, fact{title: "Problem", value: strs.Line(f.GetProblem()), about: strs.Full(f.GetProblem())})
 	}
 	out = append(out, fact{title: "Events", value: strings.Join(f.GetEvents(), ", "),
-		about: "The events its command runs on, as listed in its HOOK.yaml."},
-		fact{title: "Command", value: f.GetCommand(), about: "Runs in the hook's folder, reading the event as JSON on standard input."},
-		fact{title: "Timeout", value: strs.Span(time.Duration(f.GetTimeout()) * time.Second), about: "How long its command may run."})
+		about: "Events configured in HOOK.yaml."},
+		fact{title: "Command", value: f.GetCommand(), about: "Runs in the hook folder with the event JSON on standard input."},
+		fact{title: "Timeout", value: strs.Span(time.Duration(f.GetTimeout()) * time.Second), about: "Maximum command runtime."})
 	if last := f.GetLast(); last != nil {
 		out = append(out, fact{title: "Last run", value: strs.When(last.GetAt().AsTime()), about: strings.Join(p.lastLines(last), " ")})
 	}

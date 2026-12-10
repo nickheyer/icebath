@@ -6,17 +6,17 @@ import (
 	"testing"
 )
 
-// Fails the test for each secret the text still holds
+// shapeLeaks fails the test if any secret appears in out.
 func shapeLeaks(t *testing.T, out string, secrets ...string) {
 	t.Helper()
 	for _, secret := range secrets {
 		if strings.Contains(out, secret) {
-			t.Errorf("%q is left in %q", secret, out)
+			t.Errorf("%q leaked in %q", secret, out)
 		}
 	}
 }
 
-// Fails the test for each part the text no longer holds
+// shapeKeeps fails the test if any required substring is missing from out.
 func shapeKeeps(t *testing.T, out string, parts ...string) {
 	t.Helper()
 	for _, part := range parts {
@@ -26,7 +26,7 @@ func shapeKeeps(t *testing.T, out string, parts ...string) {
 	}
 }
 
-// A profile of its own for a test of held values, its values dropped when the test ends
+// shapeProfile creates an isolated profile name and cleans up its stored secrets after the test.
 func shapeProfile(t *testing.T) string {
 	t.Helper()
 	profile := "shapes-" + t.Name()
@@ -34,8 +34,7 @@ func shapeProfile(t *testing.T) string {
 	return profile
 }
 
-// Database addresses that carry the password in the query have it masked, the password only form redis://:pw@host too, and the
-// password of user info stops before a later scheme
+// Database URLs mask query passwords and password-only userinfo, stopping before any subsequent scheme.
 func TestShapesMasksDatabaseQueryPasswordsAndPasswordOnlyAddresses(t *testing.T) {
 	for _, c := range []struct{ text, want string }{
 		{"postgresql://db:5432/app?user=app&password=Zq7x9LmP2kk", "postgresql://db:5432/app?user=app&password=***"},
@@ -52,7 +51,7 @@ func TestShapesMasksDatabaseQueryPasswordsAndPasswordOnlyAddresses(t *testing.T)
 		{"postgres://appuser:S3cretPassw0rd@db:5432/prod", "postgres://appuser:***@db:5432/prod"},
 	} {
 		if got := Shapes(c.text, Mode{Force: true}); got != c.want {
-			t.Errorf("Shapes(%q) gave %q, not %q", c.text, got, c.want)
+			t.Errorf("Shapes(%q) = %q, want %q", c.text, got, c.want)
 		}
 	}
 	for _, text := range []string{
@@ -88,18 +87,18 @@ func TestShapesMasksDatabaseQueryPasswordsAndPasswordOnlyAddresses(t *testing.T)
 		shapeLeaks(t, out, "S3cretPassw0rd")
 		shapeKeeps(t, out, "@")
 	}
-	// The password of user info never runs through a later scheme to an @ of another address
+	// Userinfo password scan must not cross into a subsequent scheme.
 	if got := Shapes("postgres://u:p/x?next=redis://c@d", Mode{Force: true}); got != "postgres://u:p/x?next=redis://c@d" {
-		t.Errorf("a password ran through a later scheme: %q", got)
+		t.Errorf("password scan crossed into subsequent scheme: %q", got)
 	}
-	// Repeated scheme starts are read once each
+	// Repeated scheme prefixes scan in linear time.
 	for _, unit := range []string{"redis://:", "redis://u:"} {
 		text := strings.Repeat(unit, 100_000/len(unit))
 		Shapes(text, Mode{Force: true})
 	}
 }
 
-// An Authorization header in any casing has its credential masked and its name and scheme kept
+// Mixed-case Authorization and Proxy-Authorization headers mask credentials while preserving header and scheme names.
 func TestShapesMasksMixedCaseAuthorization(t *testing.T) {
 	const secret = "SyntheticOpaqueCredential92837465"
 	for _, name := range []string{"aUtHoRiZaTiOn", "pRoXy-AuThOrIzAtIoN", "AUTHORIZATION", "authorization"} {
@@ -117,11 +116,11 @@ func TestShapesMasksMixedCaseAuthorization(t *testing.T) {
 	out := Shapes(`curl -H "Authorization: Bearer sk-abcdef1234567890"`, Mode{})
 	shapeLeaks(t, out, "sk-abcdef1234567890")
 	if strings.Count(out, `"`) != 2 || !strings.HasSuffix(out, `"`) {
-		t.Errorf("the closing quote went into the mask: %q", out)
+		t.Errorf("closing quote was included in mask: %q", out)
 	}
 }
 
-// Keys with the newer vendor prefixes are masked, a token followed by _ or - is masked up to the separator, and lookalikes stay
+// Vendor tokens mask up to trailing '_'/'-' delimiters while lookalikes and prose stay intact.
 func TestShapesMasksEveryNewerPrefix(t *testing.T) {
 	const sendgridID, sendgridSecret = "q7Zr4Lm9Xc2Vb5Nw8Kd3Hf", "Ab3dE5gH7jK9mN1pQ3sT5vX7zB9dF1hJ3kL5nP7rT9v"
 	for _, c := range []struct{ token, body string }{
@@ -177,8 +176,7 @@ func TestShapesMasksEveryNewerPrefix(t *testing.T) {
 	}
 }
 
-// Key blocks are masked before the prefix pass: a body line that starts like a vendor token neither ends the run of a partial key nor
-// keeps the lines after it, and a token next to a block is still masked on its own
+// Key blocks run before prefixPass so token-prefix body lines do not split partial PEM blocks.
 func TestShapesMasksKeyBlocksBeforePrefixes(t *testing.T) {
 	const line1, line2 = "b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW",
 		"gAAAAC3NzaC1lZDI1NTE5AAAAIOx2vKq8xR2vT9pL4mN7kZq8xR2vT9pL4mN7kQAAAJh"
@@ -208,13 +206,13 @@ func TestShapesMasksKeyBlocksBeforePrefixes(t *testing.T) {
 			shapeLeaks(t, Shapes(text, m), blob)
 		}
 	}
-	// A PEM key given as the value of a connection string key is masked whole before the key pass reads its value
+	// PEM key inside a connection string value is masked completely before key/value passes run.
 	shapeLeaks(t, Shapes("AccountKey=-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANZq8xR2vT9pL4mN7k\n-----END PRIVATE KEY-----", Mode{Force: true}),
 		"Zq8xR2vT9pL4mN7k")
 }
 
-// A value a secret source published leaves the tool results of its profile, which the tool result scrub of Filled serves, whatever the
-// profile's switch says, while another profile's results keep it
+// Published secret-source values are scrubbed from every output in their profile even when Mode.Off is set,
+// while other profiles are unaffected.
 func TestPublishedSourceValueLeavesToolResults(t *testing.T) {
 	const opaque = "mxq7Tpl2vRw9Kd"
 	const dsn = "postgres://reporting:Vb8wqLr2@db.internal:5432/prod"
@@ -227,12 +225,11 @@ func TestPublishedSourceValueLeavesToolResults(t *testing.T) {
 		shapeKeeps(t, out, SourceMark, "DEBUG=true")
 	}
 	if got := Filled(other, "result "+opaque); got != "result "+opaque {
-		t.Errorf("another profile's result lost a value it does not hold: %q", got)
+		t.Errorf("other profile scrubbed unowned value: %q", got)
 	}
 }
 
-// The switch of a profile turned off still scrubs its held values but no credential shape, unless the mode forces it, and an empty profile
-// scrubs what every profile holds
+// Mode.Off still scrubs profile-stored values (and all profiles when profile is empty), skipping shape passes unless Force is set.
 func TestTextScrubsHeldValuesWhateverTheSwitch(t *testing.T) {
 	profile := shapeProfile(t)
 	other := profile + "-other"
@@ -254,22 +251,21 @@ func TestTextScrubsHeldValuesWhateverTheSwitch(t *testing.T) {
 	}
 }
 
-// A publish replaces its own set only: the sources of a profile and the password the terminal hands to sudo are apart, a fresh pull of
-// the sources never takes the other away, an empty map takes a set away, and a set is scrubbed for its profile alone
+// Publish replaces only its own origin set per profile, keeping other origins intact, and empty maps remove a set.
 func TestPublishReplacesOneOriginAndKeepsTheOthers(t *testing.T) {
 	const opaque, second, typed = "mxq7Tpl2vRw9Kd", "Zr4kWq8mNp2x", "hunt3r"
 	profile := shapeProfile(t)
 	Publish(profile, SourcesOrigin, map[string]string{"VENDOR_TOKEN": opaque}, Least)
 	Publish(profile, SourcesOrigin, map[string]string{"OTHER_SECRET": second}, Least)
 	if got := Filled(profile, opaque+" "+second); got != opaque+" "+SourceMark {
-		t.Errorf("a republish did not replace the set: %q", got)
+		t.Errorf("republish did not replace origin set: %q", got)
 	}
 	Publish(profile, "sudo-password:0123456789abcdef", map[string]string{"SUDO_PASSWORD": typed}, KnownLeast)
 	Publish(profile, SourcesOrigin, map[string]string{"VENDOR_TOKEN": opaque}, Least)
 	out := Filled(profile, "stdin "+typed+" and "+opaque+" and "+second)
 	shapeLeaks(t, out, typed, opaque)
 	shapeKeeps(t, out, second)
-	// A short password a source applies stays readable: only a publisher that knows its value lowers the floor
+	// Short source passwords remain readable unless the publisher lowers the minimum length threshold.
 	Publish(profile, SourcesOrigin, map[string]string{"DB_PASSWORD": "s3cr3t"}, Least)
 	shapeKeeps(t, Filled(profile, "pw s3cr3t"), "s3cr3t")
 	Publish(profile, SourcesOrigin, map[string]string{"DB_PASSWORD": "s3cr3t"}, 1)
@@ -283,8 +279,7 @@ func TestPublishReplacesOneOriginAndKeepsTheOthers(t *testing.T) {
 	}
 }
 
-// Only a value worth scrubbing everywhere registers: ordinary settings and settings about credentials of a bulk source stay readable,
-// secret named values, password names and credential shapes register, with every form a tool prints them in
+// Publish registers secret values and credential shapes while skipping ordinary config settings.
 func TestPublishRegistersOnlyValuesWorthScrubbing(t *testing.T) {
 	const opaque = "mxq7Tpl2vRw9Kd"
 	profile := shapeProfile(t)
@@ -303,7 +298,7 @@ func TestPublishRegistersOnlyValuesWorthScrubbing(t *testing.T) {
 	text := "eu-central-1 db01.internal.example /srv/app2/work vendor/model-a use password auth on localhost via bitwarden; " +
 		"Authorization at auth-server-01.example.com"
 	if got := Filled(profile, text); got != text {
-		t.Errorf("ordinary settings became a scrub: %q", got)
+		t.Errorf("ordinary settings were scrubbed: %q", got)
 	}
 	for _, value := range secrets {
 		shapeLeaks(t, Filled(profile, "x "+value), value)
@@ -312,10 +307,10 @@ func TestPublishRegistersOnlyValuesWorthScrubbing(t *testing.T) {
 	Publish(profile, SourcesOrigin, map[string]string{"API_KEY": "k3y-42", "VENDOR_TOKEN": opaque, "SVC_TOKEN": longer,
 		"SVC_CERT": "line-one\nline-two", "SVC_NOTE": "line-one\nline"}, Least)
 	if got := Filled(profile, "port k3y-42"); got != "port k3y-42" {
-		t.Errorf("a six character value became a scrub: %q", got)
+		t.Errorf("6-char value was scrubbed: %q", got)
 	}
 	if got := Filled(profile, "x "+longer); got != "x "+SourceMark {
-		t.Errorf("a value holding a shorter one was not masked whole: %q", got)
+		t.Errorf("longer value containing shorter value was not masked completely: %q", got)
 	}
 	shapeLeaks(t, Filled(profile, "cert line-one\nline-two"), "line-two")
 	shapeKeeps(t, Filled(profile, "joined line-oneline here"), "line-oneline")
@@ -328,13 +323,12 @@ func TestPublishRegistersOnlyValuesWorthScrubbing(t *testing.T) {
 	out := Filled(profile, string(wire))
 	shapeLeaks(t, out, "yU7iO1p")
 	shapeKeeps(t, out, SourceMark)
-	// A value with non-ASCII characters is matched as JSON writes it with them escaped and as it writes them raw
+	// Values with non-ASCII characters match both JSON-escaped and raw forms.
 	Publish(profile, SourcesOrigin, map[string]string{"API_SECRET": "pässwört-Zq8x"}, Least)
 	shapeLeaks(t, Filled(profile, `{"pw": "p\u00e4ssw\u00f6rt-Zq8x"} and pässwört-Zq8x`), "Zq8x")
 }
 
-// A key a source applies registers each line of its body, also when the key sits in a JSON value with escaped line breaks, so a tool
-// that prints part of it leaks no line; ordinary lines of that JSON stay readable
+// Published PEM keys register individual base64 body lines (including JSON-escaped newlines) while preserving non-secret JSON fields.
 func TestPublishRegistersTheLinesOfAKey(t *testing.T) {
 	profile := shapeProfile(t)
 	const body1, body2 = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7", "Zq8xR2vT9pL4mN7kQwErTyUiOpAsDfGhJkLzXcVbNm0123456789"
@@ -359,7 +353,7 @@ func TestPublishRegistersTheLinesOfAKey(t *testing.T) {
 	shapeKeeps(t, Filled(profile, string(pretty)), "demo-project", "service_account")
 }
 
-// Worth weighs a value by its name and shape the way the secret sources do
+// Worth classifies values by key name, minimum length, multiline content, and credential shape.
 func TestWorth(t *testing.T) {
 	for _, c := range []struct {
 		name, value string
@@ -388,8 +382,7 @@ func TestWorth(t *testing.T) {
 	}
 }
 
-// Held gives the vault values and then the source values of a profile, merged longest first with ties in that order, each with its mark;
-// FilledOf gives the vault values alone, longest first
+// Held merges vault and source values longest first with stable tie-breaking, and FilledOf returns vault values longest first.
 func TestHeldMergesVaultAndSourcesLongestFirst(t *testing.T) {
 	profile := shapeProfile(t)
 	Fill(profile, "vault-8ch")
@@ -415,7 +408,7 @@ func TestHeldMergesVaultAndSourcesLongestFirst(t *testing.T) {
 	}
 }
 
-// Deleting a profile drops its source sets and renaming one moves them, so no profile ever scrubs with another's values
+// Forget and Rename isolate and transfer profile vault/source sets cleanly.
 func TestForgetAndRenameMoveSourceSets(t *testing.T) {
 	profile := shapeProfile(t)
 	renamed := profile + "-renamed"
@@ -424,20 +417,20 @@ func TestForgetAndRenameMoveSourceSets(t *testing.T) {
 	Publish(profile, SourcesOrigin, map[string]string{"VENDOR_TOKEN": "mxq7Tpl2vRw9Kd"}, Least)
 	Rename(profile, renamed)
 	if got := Held(profile); len(got) != 0 {
-		t.Errorf("the old name still holds %q", got)
+		t.Errorf("old profile still contains %q", got)
 	}
 	shapeLeaks(t, Filled(renamed, "mxq7Tpl2vRw9Kd vault-filled-passw0rd"), "mxq7Tpl2vRw9Kd", "vault-filled-passw0rd")
 	Rename(renamed, renamed)
 	if got := Held(renamed); len(got) != 2 {
-		t.Errorf("renaming a profile to its own name changed what it holds: %q", got)
+		t.Errorf("self-rename changed stored values: %q", got)
 	}
 	Forget(renamed)
 	if got := Held(renamed); len(got) != 0 {
-		t.Errorf("a deleted profile still holds %q", got)
+		t.Errorf("forgotten profile still contains %q", got)
 	}
 }
 
-// JSON forms of a value are those Python's json.dumps writes, with and without ensure_ascii
+// jsonText matches Python json.dumps escaping with and without ensure_ascii.
 func TestJSONTextWritesStringsAsPythonDoes(t *testing.T) {
 	value := "a\"b\\c\n\t\x01é\U0001F600\x7f/<"
 	if got, want := jsonText(value, true), `a\"b\\c\n\t\u0001\u00e9\ud83d\ude00\u007f/<`; got != want {
@@ -448,7 +441,7 @@ func TestJSONTextWritesStringsAsPythonDoes(t *testing.T) {
 	}
 }
 
-// The display masks take every control and invisible character out of what they show
+// Display masks strip control and invisible characters before computing head/tail excerpts.
 func TestDisplayStripsControls(t *testing.T) {
 	for _, c := range []struct{ value, want string }{
 		{"ab\ncd0123456789zzzz", "abcd...zzzz"},
@@ -462,17 +455,17 @@ func TestDisplayStripsControls(t *testing.T) {
 		}
 	}
 	if got := Display("\n\u0085\u200b", 4, 4, 12, "***", "(not set)"); got != "(not set)" {
-		t.Errorf("Display gave %q for a value of controls only", got)
+		t.Errorf("Display returned %q for control-only value", got)
 	}
 	if got := Ends(""); got != "***" {
-		t.Errorf("Ends gave %q for nothing", got)
+		t.Errorf("Ends(\"\") = %q, want ***", got)
 	}
 	if got := Ends("sk-proj-abc123def456ghi789jkl012"); got != "sk-pro...l012" {
 		t.Errorf("Ends gave %q", got)
 	}
 }
 
-// Holds tells a credential from what is only personal or a reference
+// Holds detects recognized credential shapes while ignoring phone numbers and variable references.
 func TestHolds(t *testing.T) {
 	for text, want := range map[string]bool{
 		"key ghp_" + strings.Repeat("Zq8x", 10):   true,
@@ -485,10 +478,10 @@ func TestHolds(t *testing.T) {
 			t.Errorf("Holds(%q) = %v, not %v", text, got, want)
 		}
 	}
-	// A phone number is masked at a forcing boundary, yet a text holding only one holds no credential; beside a token it does
+	// Phone numbers mask under Force mode, but standalone phone numbers do not trigger Holds.
 	const number = "call +14155550100 after six"
 	if Holds(number) {
-		t.Errorf("Holds(%q) took a phone number for a credential", number)
+		t.Errorf("Holds(%q) treated phone number as a credential", number)
 	}
 	shapeLeaks(t, Shapes(number, Mode{Force: true}), "+14155550100")
 	if text := number + " ghp_A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"; !Holds(text) {
@@ -496,14 +489,14 @@ func TestHolds(t *testing.T) {
 	}
 }
 
-// A file read masks with the mark that keeps nothing, and a file that holds secrets has its assignments masked too
+// File reads use nonreusable markers, and secret-bearing files also mask assignments.
 func TestFileReadsMaskWithTheMarkThatKeepsNothing(t *testing.T) {
 	const ghp, synth = "ghp_S1abcdefghijklmnopqrstuvwxyz0Pn2T", "3JcQ1UqZ8mNp4Rt6vWx2Yb9Ad0Ef7Gh5Ij2kS"
 	out := File("GITHUB_PERSONAL_ACCESS_TOKEN: "+ghp, false)
 	shapeLeaks(t, out, "S1abcdefghij", "Pn2T")
 	masked := strings.TrimSpace(strings.SplitN(out, ": ", 2)[1])
-	if !strings.HasPrefix(masked, "«") || !strings.HasSuffix(masked, "»") || !strings.Contains(masked, "…") {
-		t.Errorf("a file read gave %q, which reads like a key", masked)
+	if !strings.HasPrefix(masked, "«") || !strings.HasSuffix(masked, "»") || !strings.Contains(masked, "...") {
+		t.Errorf("file read produced %q, which looks like a usable key", masked)
 	}
 	for _, c := range [][2]string{
 		{"ADS_API_TOKEN: " + synth, "«redacted-secret»"},
@@ -515,13 +508,13 @@ func TestFileReadsMaskWithTheMarkThatKeepsNothing(t *testing.T) {
 		{"108-      ADS_API_TOKEN: " + synth, "«redacted-secret»"},
 		{"   108\tADS_API_TOKEN: " + synth, "«redacted-secret»"},
 		{"   108\texport FOO_TOKEN=" + synth, "«redacted-secret»"},
-		{"GITHUB_TOKEN: " + ghp, "«redacted:ghp_…»"},
+		{"GITHUB_TOKEN: " + ghp, "«redacted:ghp_...»"},
 	} {
 		out := Shapes(c[0], Mode{Force: true, Code: true, Read: true, Secret: true})
 		shapeLeaks(t, out, synth, "ghp_S1")
 		shapeKeeps(t, out, c[1])
 		if before := strings.TrimRight(strings.SplitN(out, c[1], 2)[0], ` ='"`); !strings.Contains(c[0], before) {
-			t.Errorf("the key, gutter or quoting of %q did not survive: %q", c[0], out)
+			t.Errorf("key, gutter, or quoting of %q did not survive: %q", c[0], out)
 		}
 	}
 	for _, text := range []string{"MAX_TOKENS: 100", `{"apiKey": "test"}`, "api_key: test", "5|ADS_API_TOKEN: " + synth} {
@@ -532,16 +525,16 @@ func TestFileReadsMaskWithTheMarkThatKeepsNothing(t *testing.T) {
 	rc := "export SSH_AUTH_SOCK=$HOME/.ssh/agent.sock\nexport DOCKER_AUTH_CONFIG=/home/u/.docker\n"
 	out = File(rc+"ADS_API_TOKEN: "+synth+"\n5|MAX_TOKENS: 100\nDB_PASSWORD=~/pw\n", true)
 	if !strings.HasPrefix(out, rc) || !strings.Contains(out, "5|MAX_TOKENS: 100") {
-		t.Errorf("a secret file read lost its configuration: %q", out)
+		t.Errorf("secret file read modified configuration: %q", out)
 	}
 	shapeLeaks(t, out, synth, "~/pw")
 	wide := "1|" + strings.Repeat(" ", 20000) + "token:"
 	if got := File(wide, true); got != wide {
-		t.Errorf("a wide line changed")
+		t.Errorf("wide line was modified")
 	}
 }
 
-// Vendor tokens of every family are masked, and prose and identifiers that look like them stay
+// Known vendor token prefixes mask while non-secret lookalikes and display masks remain intact.
 func TestShapesKnownPrefixes(t *testing.T) {
 	dotted := "sk-sp-" + "ABCDEFGH1234567890" + "." + "abcdefgh1234567890_XYZ-0987654321"
 	multiDot := "sk-ws-" + "H.EEPXREE.pFau.MEUCIQC6UnD-jj2a" + "ABCDEFGHIJKLMNOP"
@@ -551,9 +544,9 @@ func TestShapesKnownPrefixes(t *testing.T) {
 	shapeLeaks(t, Shapes(yaml, Mode{Code: true}), tails...)
 	read := File(yaml, false)
 	shapeLeaks(t, read, tails...)
-	shapeKeeps(t, read, "«redacted:sk-…»", "«redacted-secret»")
+	shapeKeeps(t, read, "«redacted:sk-...»", "«redacted-secret»")
 	if got := Shapes("sk-pro...EFGH", Mode{Force: true}); got != "sk-pro...EFGH" {
-		t.Errorf("a display mask was masked again: %q", got)
+		t.Errorf("display mask was re-masked: %q", got)
 	}
 	benign := "blob 0123456789abcdef0123456789abcdef.png\n" +
 		"git bundle create 0123456789abcdef0123456789abcdef01234567.bundle\n" +
@@ -608,7 +601,7 @@ func TestShapesKnownPrefixes(t *testing.T) {
 	}
 }
 
-// Env and config assignments mask a value when its name or shape says it is a credential, and keep technical values, paths and variables
+// Env and config assignments mask secrets by key/value policy while preserving technical constants, paths, and lookups.
 func TestShapesEnvAndConfigAssignments(t *testing.T) {
 	out := Shapes("export OPENAI_API_KEY=sk-proj-abc123def456ghi789jkl012", Mode{})
 	shapeLeaks(t, out, "abc123def456")
@@ -616,7 +609,7 @@ func TestShapesEnvAndConfigAssignments(t *testing.T) {
 	out = Shapes("export SECRET_TOKEN=mypassword", Mode{})
 	shapeLeaks(t, out, "mypassword")
 	if !strings.HasPrefix(out, "export SECRET_TOKEN=") {
-		t.Errorf("the export went: %q", out)
+		t.Errorf("export prefix lost: %q", out)
 	}
 	for _, c := range [][2]string{
 		{"PASSWORD=hunter2", "hunter2"}, {"SECRET_TOKEN=bailu", "bailu"}, {"id_token=local", "local"},
@@ -636,14 +629,14 @@ func TestShapesEnvAndConfigAssignments(t *testing.T) {
 	} {
 		out := Shapes(c[0], Mode{Force: true})
 		if out == c[0] {
-			t.Errorf("Shapes(%q) kept it", c[0])
+			t.Errorf("Shapes(%q) did not mask value", c[0])
 		}
 		shapeLeaks(t, out, c[1])
 	}
 	for _, text := range []string{"FAL_KEY=sk-abc123def456", "OPENAI_KEY=sk-abc123def456", "MYSQL_PASS=ghi789", "DB_PW=jkl012"} {
 		out := Shapes(text, Mode{Force: true})
 		if _, value, _ := strings.Cut(out, "="); value == strings.SplitN(text, "=", 2)[1] {
-			t.Errorf("Shapes(%q) kept the value: %q", text, out)
+			t.Errorf("Shapes(%q) left value unmasked: %q", text, out)
 		}
 	}
 	corpus := []string{
@@ -662,7 +655,7 @@ func TestShapesEnvAndConfigAssignments(t *testing.T) {
 		}
 	}
 	if block := strings.Join(corpus[:8], "\n"); Shapes(block, Mode{Force: true}) != block {
-		t.Errorf("the technical corpus as one block changed")
+		t.Errorf("technical corpus block was modified")
 	}
 	block := "IDENTITY_TOKEN=\"bailu\"\nMY_SERVICE_TOKEN=A9f3kZq7Lm2Xw8Rt4Yv6"
 	out = Shapes(block, Mode{Force: true})
@@ -678,7 +671,7 @@ func TestShapesEnvAndConfigAssignments(t *testing.T) {
 		"db.password=hunter2verylongpassword", "clientSecret: abc123def456ghi789jkl", "secretKey: abc123def456ghi789jklmno",
 		"APIToken: abc123def456ghi789jklmn"} {
 		if Shapes(text, Mode{}) == text {
-			t.Errorf("Shapes(%q) kept it", text)
+			t.Errorf("Shapes(%q) did not mask value", text)
 		}
 	}
 	shapeLeaks(t, Shapes("secrets: hunter2hunter2hunter2hh", Mode{}), "hunter2hunter2hunter2hh")
@@ -696,7 +689,7 @@ func TestShapesEnvAndConfigAssignments(t *testing.T) {
 	out = Shapes(env, Mode{})
 	shapeLeaks(t, out, "abc123def456", "reallyLongSecretKey", "ABCDEfghij", "abc123def456ghi", "ABCdef123456789", "XYZ789abcdef")
 	shapeKeeps(t, out, "HOME=/home/user", "SHELL=/bin/bash", "USER=someone")
-	// Long runs a pass may try from every character stay linear
+	// Long non-matching runs scan in linear time.
 	for _, text := range []string{strings.Join(slicesOf("segment", 100), ".") + " end", strings.Join(slicesOf("segment", 100), ".") + ".token end",
 		strings.Repeat("a", 20_000) + "=value"} {
 		if got := Shapes(text, Mode{Force: true}); got != text {
@@ -707,7 +700,7 @@ func TestShapesEnvAndConfigAssignments(t *testing.T) {
 	Shapes(strings.Join(slicesOf(strings.Repeat("a.", 50)+"token not_an_assignment", 100), "\n"), Mode{})
 }
 
-// n copies of a word
+// slicesOf returns n copies of word.
 func slicesOf(word string, n int) []string {
 	out := make([]string, n)
 	for i := range out {
@@ -716,7 +709,7 @@ func slicesOf(word string, n int) []string {
 	return out
 }
 
-// Tokens split by a control or zero width character are masked whole, and the lines around them stay
+// Control-split and zero-width-split tokens mask completely while preserving surrounding lines.
 func TestShapesMasksSplitTokens(t *testing.T) {
 	token := "ghp_abcdef1234567890ABCDEF1234567890abcdef"
 	for _, split := range []string{"\n", "\x1b", "\u200b"} {
@@ -734,11 +727,11 @@ func TestShapesMasksSplitTokens(t *testing.T) {
 	shapeKeeps(t, out, "SHELL=/bin/bash", "HOME=/home/user")
 }
 
-// JSON fields and Python mapping reprs holding credentials are masked, and stay parseable
+// JSON fields and Python mapping reprs mask credential values while remaining valid JSON.
 func TestShapesMasksJSONAndReprFields(t *testing.T) {
 	shapeLeaks(t, Shapes(`{"apiKey": "sk-proj-abc123def456ghi789jkl012"}`, Mode{}), "abc123def456")
 	if text := `{"name": "John", "model": "model-a"}`; Shapes(text, Mode{}) != text {
-		t.Errorf("a JSON document without secrets changed")
+		t.Errorf("non-secret JSON document was modified")
 	}
 	shapeLeaks(t, Shapes(`{"success": true, "secret_value": "sk-test-secret-1234567890"}`, Mode{}), "sk-test-secret-1234567890")
 	const key = "Ab8RN6Jx2kq9Zs0VwT4yLm3PbQe7HcUfGdA1nX5oIr"
@@ -792,7 +785,7 @@ func TestShapesMasksJSONAndReprFields(t *testing.T) {
 		}
 	}
 	if text := "CONFIG = {'BRAVE_API_KEY': 'fixture-value-1234567890'}"; Shapes(text, Mode{Force: true, Code: true}) != text {
-		t.Errorf("a code fixture changed")
+		t.Errorf("code fixture was modified")
 	}
 	for _, text := range []string{`{"signing_key": "s3cr3t-x"}`, "{'signing_key': 's3cr3t-x'}"} {
 		shapeLeaks(t, Shapes(text, Mode{Force: true}), "s3cr3t-x")
@@ -815,7 +808,7 @@ func TestShapesMasksJSONAndReprFields(t *testing.T) {
 	}
 }
 
-// Header values, Telegram bot tokens, JWTs and phone numbers are masked, and what only looks like them stays
+// HTTP headers, Telegram bot tokens, JWTs, and E.164 phone numbers mask while keeping non-secret lookalikes intact.
 func TestShapesMasksHeadersTelegramJWTAndPhones(t *testing.T) {
 	out := Shapes("x-api-key: opaque-provider-key-1234567890", Mode{})
 	shapeLeaks(t, out, "opaque-provider-key")
@@ -830,7 +823,7 @@ func TestShapesMasksHeadersTelegramJWTAndPhones(t *testing.T) {
 	shapeLeaks(t, Shapes("12345678901:ABCDEfghijKLMNopqrstUVWXyz1234567890", Mode{}), "ABCDEfghij")
 	long := "_typelessdata: " + strings.Repeat("0", 100_000) + "\n"
 	if Shapes(long, Mode{Force: true}) != long {
-		t.Errorf("a long digit run changed")
+		t.Errorf("long digit run was modified")
 	}
 	out = Shapes(strings.Repeat("0", 1000)+" bot123456789:ABCDEfghij-KLMNopqrst_UVWXyz12345", Mode{Force: true})
 	shapeLeaks(t, out, "ABCDEfghij")
@@ -840,7 +833,7 @@ func TestShapesMasksHeadersTelegramJWTAndPhones(t *testing.T) {
 		shapeLeaks(t, out, "ABCDEfghij")
 		shapeKeeps(t, out, boundary+"bot123456789:***")
 	}
-	// An escape spelling that reads as a letter or a digit is part of an identifier, so the digits after it are no bot id
+	// Escapes decoding to letters or digits continue an identifier rather than starting a bot ID.
 	for _, glued := range []string{`\x41`, "%5F", `\u0039`} {
 		text := "id" + glued + "123456789:ABCDEfghij-KLMNopqrst_UVWXyz12345"
 		if got := Shapes(text, Mode{Force: true}); got != text {
@@ -864,11 +857,11 @@ func TestShapesMasksHeadersTelegramJWTAndPhones(t *testing.T) {
 		t.Errorf("a short phone number gave %q", got)
 	}
 	if got := Shapes("call +14155552671 now", Mode{Phones: true}); got != "call +14155552671 now" {
-		t.Errorf("a kept phone number gave %q", got)
+		t.Errorf("preserved phone number masked as %q", got)
 	}
 }
 
-// Addresses pass as written but for known credential shapes, and the strict mode masks credential parameters and user info
+// URLs pass through unchanged except for known credential shapes unless strict Mode.URLs is enabled.
 func TestShapesAddresses(t *testing.T) {
 	if text := "GET https://api.example.com/oauth/cb?code=abc123xyz789&state=csrf_ok"; Shapes(text, Mode{}) != text {
 		t.Errorf("an OAuth callback changed")
@@ -887,7 +880,7 @@ func TestShapesAddresses(t *testing.T) {
 		{"https://api.example/x?pageToken=Zq8vT3kP9wLm2x", "Zq8vT3kP9wLm2x", "https://api.example/x?pageToken=***"},
 	} {
 		if got := Shapes(c[0], Mode{}); got != c[0] {
-			t.Errorf("Shapes(%q) changed it to %q without the strict mode", c[0], got)
+			t.Errorf("Shapes(%q) = %q without Mode.URLs", c[0], got)
 		}
 		if got := Shapes(c[0], Mode{URLs: true}); got != c[2] {
 			t.Errorf("Shapes(%q) gave %q, not %q", c[0], got, c[2])
@@ -934,11 +927,11 @@ func TestShapesAddresses(t *testing.T) {
 		shapeKeeps(t, out, "http://127.0.0.1:9120/")
 	}
 	if source := "target.hash = `icebath-session=${token}`\nconst FRAGMENT_KEY = 'icebath-session'\n"; Shapes(source, Mode{Code: true}) != source {
-		t.Errorf("code that builds a sign-in link changed")
+		t.Errorf("code building sign-in link was modified")
 	}
 }
 
-// A form body has its credential values masked pair by pair, and a sentence or several lines are no form body
+// Single-line form bodies mask sensitive pairs while prose and multiline blocks are left alone.
 func TestShapesFormBodies(t *testing.T) {
 	out := Shapes("password=mysecret&username=bob&token=opaqueValue", Mode{})
 	shapeLeaks(t, out, "mysecret", "opaqueValue")
@@ -947,8 +940,7 @@ func TestShapesFormBodies(t *testing.T) {
 	shapeKeeps(t, Shapes("first=1\nsecond=2", Mode{}), "first=1")
 }
 
-// Credentials given as flags, container login passwords and connection string keys are masked with the flag kept, and help text,
-// references, numbers and paths after a flag stay
+// CLI flags, container login passwords, and connection-string keys mask while preserving help text, references, numbers, and paths.
 func TestShapesFlagsAndConnectionStrings(t *testing.T) {
 	for _, c := range [][2]string{
 		{"mysql -h db --password=S3cretPassw0rd!x", "S3cretPassw0rd!x"}, {"vault login --token=S3cretPassw0rd!x", "S3cretPassw0rd!x"},
@@ -963,12 +955,12 @@ func TestShapesFlagsAndConnectionStrings(t *testing.T) {
 		out := Shapes(c[0], Mode{Force: true})
 		shapeLeaks(t, out, c[1])
 		if !strings.Contains(out, "--") && !strings.Contains(out, "-p") && !strings.Contains(out, "-token") {
-			t.Errorf("the flag of %q went: %q", c[0], out)
+			t.Errorf("flag missing for %q: %q", c[0], out)
 		}
 	}
 	for _, text := range []string{
 		"deploy --token=$DEPLOY_TOKEN", "cmd --password ${DB_PASS}", "wait --token 60", "run -p 8080:80",
-		// Digits as Python's str.isdigit reads them, of another script or a digit form, are a number too
+		// Unicode decimal digits (matching Python str.isdigit) are treated as numeric timeouts.
 		"wait --token " + string([]rune{0x0666, 0x0660}), "wait --token " + string([]rune{0x2076, 0x2070}),
 		"Usage: tool [--password PASSWORD] [--token TOKEN]", "  --password TEXT   database password\n  --token TEXT      API token",
 		"Use --token to pass a token; the --secret flag is deprecated.", "psql --password -h db -U app",
@@ -1000,7 +992,7 @@ func TestShapesFlagsAndConnectionStrings(t *testing.T) {
 		"3|Private-Lines: 1\r\n4|AAAAIZq8xR2vT9pL4mN7kAAAA\r\n5|Private-MAC: x\r\n", `tool --password "a\"b Zq8xR2vT9pL4mN7k"`,
 		`tool --password 'Abc'\''def Zq8xR2vT9pL4mN7k'`, `docker login -u me -p "a\"b Zq8xR2vT9pL4mN7k" ghcr.io`,
 		"tool --password \"Abc\nZq8xR2vT9pL4mN7k\"", "tool --password ***Zq8xR2vT9pL4mN7k", "AccountKey=***Zq8xR2vT9pL4mN7k==;x=1",
-		`tool --password "«redacted:ghp_…» Zq8xR2vT9pL4mN7k"`,
+		`tool --password "«redacted:ghp_...» Zq8xR2vT9pL4mN7k"`,
 	} {
 		shapeLeaks(t, Shapes(text, Mode{Force: true}), "Zq8xR2vT9pL4mN7k")
 	}
@@ -1020,7 +1012,7 @@ func TestShapesFlagsAndConnectionStrings(t *testing.T) {
 		"DefaultEndpointsProtocol=https;AccountName=a;AccountKey=Zq8xR2vT9pL4mN7kQwErTyUi0==;EndpointSuffix=x",
 		"mysql --password=Zq8xR2vT9pL4mN7kQwE -h db", `tool --password "a\"b Zq8xR2vT9pL4mN7k"`,
 		`docker login -p 'Abc'\''def Zq8xR2vT9pL4mN7k' ghcr.io`, "tool --password \"Abc\nZq8xR2vT9pL4mN7k\"",
-		`tool --password "«redacted:ghp_…» Zq8xR2vT9pL4mN7k"`, "AccountKey=***Zq8xR2vT9pL4mN7k==;x=1",
+		`tool --password "«redacted:ghp_...» Zq8xR2vT9pL4mN7k"`, "AccountKey=***Zq8xR2vT9pL4mN7k==;x=1",
 	} {
 		out := Shapes(text, Mode{Force: true, Read: true})
 		shapeLeaks(t, out, "Zq8xR2")
@@ -1034,8 +1026,7 @@ func TestShapesFlagsAndConnectionStrings(t *testing.T) {
 	Shapes(strings.Repeat(`--password "`+strings.Repeat("a", 600)+"\n", 160)+strings.Repeat("--password '", 8000), Mode{Force: true})
 }
 
-// A NAME=user:pass pair under a name that says it holds one and a //user:pass@ path are masked at a boundary that forces it, and tags,
-// digests, drives and templates stay
+// NAME=user:pass pairs and //user:pass@ network paths mask only when Force is set, while image tags, digests, drives, and templates stay intact.
 func TestShapesBasicPairsAndNetworkPaths(t *testing.T) {
 	for _, c := range [][2]string{
 		{"PROXY_LOGIN=alice:Zq8xR2vT9pL4", "PROXY_LOGIN=alice:***"},
@@ -1060,16 +1051,14 @@ func TestShapesBasicPairsAndNetworkPaths(t *testing.T) {
 	}
 }
 
-// The text as each surface that masks a Telegram token gives it back: a forced pass, a forced pass over code, the output of a command that
-// reads no secret file, and egress
+// telegramSurfaces runs payload through forced, forced-code, non-secret command, and egress modes.
 func telegramSurfaces(payload string) []string {
 	return []string{Shapes(payload, Mode{Force: true}), Shapes(payload, Mode{Force: true, Code: true}),
 		Command("", payload, "python synthetic.py", Mode{Force: true}, nil), Egress("", payload, false, false)}
 }
 
-// A Telegram token is masked after an escape spelling, a percent escape or a colour code, raw or escaped, which stay as written, and after
-// any character that ends an identifier; an escape spelling that reads as a letter, _ or a decimal digit is part of an identifier, and
-// digits glued to an identifier are a business id, not a bot id
+// Telegram bot tokens mask after escapes, percent-encoding, ANSI colors, and non-identifier boundaries,
+// while skipping identifier-escaped prefixes and business IDs.
 func TestShapesTelegramBoundaries(t *testing.T) {
 	bs := `\`
 	body := strings.Repeat("Qa_7-", 7)
@@ -1136,8 +1125,7 @@ func TestShapesTelegramBoundaries(t *testing.T) {
 	}
 }
 
-// A plus glued to a version is a local version segment, not a phone number, while a number after a separator, a bracket or a word of
-// another script is masked
+// Version suffixes with '+' stay intact while E.164 phone numbers mask after separators, brackets, or non-ASCII prefixes.
 func TestShapesPhonesAndVersions(t *testing.T) {
 	for _, text := range []string{"python-3.14.7+20260901-linux-x64", "torch==2.5.1+20260901.cu124", "2.0.0-rc+20260901123045"} {
 		if got := Shapes(text, Mode{Force: true}); got != text {
@@ -1150,9 +1138,7 @@ func TestShapesPhonesAndVersions(t *testing.T) {
 	}
 }
 
-// Case folds as Python's re.IGNORECASE folds it: a dotless or dotted i spells an i in a key, a flag, a database or address scheme and a
-// webhook path, so the value is masked as upstream masks it; and a name lowered as Python's str.lower lowers it, so a dotted capital I
-// never reads as the ASCII name it looks like
+// Case folding matches Python re.IGNORECASE (folding Turkish 'ı'/'İ' to 'i') while pyLower matches Python str.lower().
 func TestShapesFoldTheTurkishI(t *testing.T) {
 	dotless, dotted := string(rune(0x131)), string(rune(0x130))
 	const value = "Zq7x9LmP2kkQ8vW3nR5t"
@@ -1178,11 +1164,11 @@ func TestShapesFoldTheTurkishI(t *testing.T) {
 		t.Errorf("compactName gave %q", got)
 	}
 	if !SecretFile("~/.PROFILE", nil, nil) || SecretFile("~/.PROF"+dotted+"LE", nil, nil) {
-		t.Errorf("a shell startup file name was not lowered as Python lowers it")
+		t.Errorf("shell startup file name was not lowercased like Python")
 	}
 	always := func(string) bool { return true }
 	if !readsSecret("TAIL .env", always) || readsSecret("TA"+dotted+"L .env", always) {
-		t.Errorf("a reader's name was not lowered as Python lowers it")
+		t.Errorf("reader name was not lowercased like Python")
 	}
 	if got := pyLower("AP" + dotted + "KEY"); got != "api"+string(rune(0x307))+"key" {
 		t.Errorf("pyLower gave %q", got)

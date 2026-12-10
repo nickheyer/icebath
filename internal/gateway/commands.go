@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-// Has the connection answer a command of its own app, which is then no message to the agent
+// commanded lets the connection handle a platform-specific slash command before routing to the agent.
 func (g *Gateway) commanded(ctx context.Context, link *Link, message Message) bool {
 	if message.Press != nil || !strings.HasPrefix(strings.TrimSpace(message.Text), "/") {
 		return false
@@ -21,7 +21,7 @@ func (g *Gateway) commanded(ctx context.Context, link *Link, message Message) bo
 	reply, handled := commander.Command(ctx, message)
 	if handled && strings.TrimSpace(reply) != "" {
 		if err := g.reply(ctx, link, message, reply, true); err != nil {
-			link.Log().Warn().Str("chat", message.Chat.ID).Err(err).Msg("The reply to an app command could not be posted")
+			link.Log().Warn().Str("chat", message.Chat.ID).Err(err).Msg("Could not send app command reply")
 		}
 	}
 	return handled

@@ -2,8 +2,7 @@ package strs
 
 import "testing"
 
-// Every run of code points CPython 3.14 calls digits, its first and its last, as chr(cp).isdigit() lists them over every code point. The
-// character before each run and the one after it is no digit
+// cpythonDigits lists the inclusive [first, last] code point ranges where CPython 3.14's chr(cp).isdigit() returns true.
 var cpythonDigits = [][2]rune{
 	{0x0030, 0x0039}, {0x00b2, 0x00b3}, {0x00b9, 0x00b9}, {0x0660, 0x0669}, {0x06f0, 0x06f9}, {0x07c0, 0x07c9}, {0x0966, 0x096f},
 	{0x09e6, 0x09ef}, {0x0a66, 0x0a6f}, {0x0ae6, 0x0aef}, {0x0b66, 0x0b6f}, {0x0be6, 0x0bef}, {0x0c66, 0x0c6f}, {0x0ce6, 0x0cef},
@@ -25,12 +24,12 @@ func TestDigitTakesEveryRunCPythonTakes(t *testing.T) {
 	for _, run := range cpythonDigits {
 		for _, r := range []rune{run[0], run[1]} {
 			if !Digit(r) {
-				t.Errorf("U+%04X is a digit to Python's str.isdigit, Digit refused it", r)
+				t.Errorf("Digit(U+%04X) = false, want true (Python str.isdigit accepts it)", r)
 			}
 		}
 		for _, r := range []rune{run[0] - 1, run[1] + 1} {
 			if Digit(r) {
-				t.Errorf("U+%04X is no digit to Python's str.isdigit, Digit took it", r)
+				t.Errorf("Digit(U+%04X) = true, want false (Python str.isdigit rejects it)", r)
 			}
 		}
 	}
@@ -43,23 +42,23 @@ func TestDigitReadsAsPython(t *testing.T) {
 		why  string
 	}{
 		{'7', true, "an ASCII digit"},
-		{0x0663, true, "ARABIC-INDIC DIGIT THREE, a decimal digit of another script"},
-		{0x0967, true, "DEVANAGARI DIGIT ONE, a decimal digit of another script"},
-		{0x1d7ce, true, "MATHEMATICAL BOLD DIGIT ZERO, a decimal digit past the first plane"},
+		{0x0663, true, "ARABIC-INDIC DIGIT THREE (non-ASCII decimal digit)"},
+		{0x0967, true, "DEVANAGARI DIGIT ONE (non-ASCII decimal digit)"},
+		{0x1d7ce, true, "MATHEMATICAL BOLD DIGIT ZERO (supplementary plane decimal digit)"},
 		{0x00b2, true, "SUPERSCRIPT TWO, a digit form"},
 		{0x2081, true, "SUBSCRIPT ONE, a digit form"},
 		{0x2460, true, "CIRCLED DIGIT ONE, a digit form"},
-		{0x1369, true, "ETHIOPIC DIGIT ONE, a digit Unicode files as another number"},
+		{0x1369, true, "ETHIOPIC DIGIT ONE (Unicode category No digit)"},
 		{0x2160, false, "ROMAN NUMERAL ONE, a letter number"},
 		{0x216b, false, "ROMAN NUMERAL TWELVE, a letter number"},
-		{0x00bd, false, "VULGAR FRACTION ONE HALF, a number that is no digit"},
-		{0x2469, false, "CIRCLED NUMBER TEN, two digits written as one sign"},
-		{0x4e09, false, "the CJK ideograph three, a number only by reading"},
-		{0x11de0, false, "the first decimal digit of Unicode 17.0, which CPython 3.14 does not know"},
-		{0x11de9, false, "the last decimal digit of Unicode 17.0, which CPython 3.14 does not know"},
+		{0x00bd, false, "VULGAR FRACTION ONE HALF (non-digit number)"},
+		{0x2469, false, "CIRCLED NUMBER TEN (multi-digit number symbol)"},
+		{0x4e09, false, "CJK ideograph three (numeric ideograph, not a digit)"},
+		{0x11de0, false, "first decimal digit from Unicode 17.0 (absent in CPython 3.14)"},
+		{0x11de9, false, "last decimal digit from Unicode 17.0 (absent in CPython 3.14)"},
 		{'a', false, "a letter"},
 		{'.', false, "a full stop"},
-		{-1, false, "no character"},
+		{-1, false, "invalid rune (-1)"},
 	} {
 		if got := Digit(c.r); got != c.want {
 			t.Errorf("Digit(U+%04X) = %v, want %v: %s", c.r, got, c.want, c.why)

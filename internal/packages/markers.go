@@ -10,7 +10,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Environment markers of a target under the pinned interpreter, as PEP 508 names them
+// markerEnv builds the PEP 508 environment marker dictionary for target and Python version.
 func markerEnv(target, short, full string) (map[string]string, error) {
 	env := map[string]string{"python_version": short, "python_full_version": full, "implementation_name": "cpython", "implementation_version": full,
 		"platform_python_implementation": "CPython", "platform_release": "", "platform_version": "", "extra": ""}
@@ -37,12 +37,12 @@ func markerEnv(target, short, full string) (map[string]string, error) {
 			env["platform_machine"] = "ARM64"
 		}
 	default:
-		return nil, fmt.Errorf("There is no platform %s.", target)
+		return nil, fmt.Errorf("unknown platform %s", target)
 	}
 	return env, nil
 }
 
-// Whether a PEP 508 marker holds in the environment, an empty marker holding everywhere
+// evalMarker evaluates a PEP 508 environment marker expression against env.
 func evalMarker(marker string, env map[string]string) (bool, error) {
 	if strings.TrimSpace(marker) == "" {
 		return true, nil
@@ -50,15 +50,15 @@ func evalMarker(marker string, env map[string]string) (bool, error) {
 	p := &markerParser{tokens: tokenize(marker), env: env}
 	ok, err := p.or()
 	if err != nil {
-		return false, fmt.Errorf("The environment marker %q is not valid: %w", marker, err)
+		return false, fmt.Errorf("invalid environment marker %q: %w", marker, err)
 	}
 	if p.pos != len(p.tokens) {
-		return false, fmt.Errorf("The environment marker %q is not valid: %q is out of place.", marker, p.tokens[p.pos])
+		return false, fmt.Errorf("invalid environment marker %q: unexpected token %q", marker, p.tokens[p.pos])
 	}
 	return ok, nil
 }
 
-// Words, operators, parentheses and quoted strings of a marker
+// tokenize splits a PEP 508 marker expression into tokens.
 func tokenize(marker string) []string {
 	var tokens []string
 	for i := 0; i < len(marker); {
@@ -150,7 +150,7 @@ func (p *markerParser) expr() (bool, error) {
 			return false, err
 		}
 		if p.next() != ")" {
-			return false, fmt.Errorf("a ) is missing.")
+			return false, fmt.Errorf("missing closing ')'")
 		}
 		return ok, nil
 	}
@@ -158,7 +158,7 @@ func (p *markerParser) expr() (bool, error) {
 	op := p.next()
 	if op == "not" {
 		if p.next() != "in" {
-			return false, fmt.Errorf("“not” must come before “in”.")
+			return false, fmt.Errorf("'not' must be followed by 'in'")
 		}
 		op = "not in"
 	}
@@ -182,7 +182,7 @@ func (p *markerParser) expr() (bool, error) {
 		return left == right, nil
 	case "==", "!=", "<", "<=", ">", ">=", "~=":
 	default:
-		return false, fmt.Errorf("%q is not an operator.", op)
+		return false, fmt.Errorf("unsupported operator %q", op)
 	}
 	if !version || !versionLike(left) || !versionLike(right) {
 		switch op {
@@ -191,7 +191,7 @@ func (p *markerParser) expr() (bool, error) {
 		case "!=":
 			return left != right, nil
 		}
-		return false, fmt.Errorf("%s compares %q and %q, which are not versions.", op, left, right)
+		return false, fmt.Errorf("operator %s cannot compare non-version values %q and %q", op, left, right)
 	}
 	if strings.HasSuffix(right, ".*") && (op == "==" || op == "!=") {
 		prefix := strings.TrimSuffix(right, ".*")
@@ -218,7 +218,7 @@ func (p *markerParser) expr() (bool, error) {
 	return c >= 0 && (left == prefix || strings.HasPrefix(left, prefix+".")), nil
 }
 
-// Value of a quoted string or marker variable, with the variable's name
+// value resolves a quoted string literal or marker variable token.
 func (p *markerParser) value(token string) (string, string, error) {
 	if len(token) >= 2 && (token[0] == '\'' || token[0] == '"') && token[len(token)-1] == token[0] {
 		return token[1 : len(token)-1], "", nil
@@ -226,14 +226,14 @@ func (p *markerParser) value(token string) (string, string, error) {
 	if value, ok := p.env[token]; ok {
 		return value, token, nil
 	}
-	return "", "", fmt.Errorf("%q is not a marker variable.", token)
+	return "", "", fmt.Errorf("unknown marker variable %q", token)
 }
 
 func versionLike(s string) bool {
 	return s != "" && unicode.IsDigit(rune(s[0]))
 }
 
-// Targets a wheel serves under the pinned interpreter, read from the compatibility tags of its file name
+// wheelTargets returns compatible targets parsed from a wheel filename's PEP 425 tags.
 func wheelTargets(file, short string) []string {
 	name := file[strings.LastIndex(file, "/")+1:]
 	name = strings.ReplaceAll(name, "%2B", "+")
@@ -279,7 +279,7 @@ func wheelTargets(file, short string) []string {
 	return out
 }
 
-// Targets one wheel platform tag runs on
+// platformTargets maps a wheel platform tag to supported icebath targets.
 func platformTargets(tag string) []string {
 	arch := func(x64, arm64 string) []string {
 		switch {

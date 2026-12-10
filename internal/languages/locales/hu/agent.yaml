@@ -1,14 +1,13 @@
-# Hungarian words of the agent server: refused messages, the answers of /continue and the notice of a filtered message
-"A reply in this session was cut off when icebath stopped, so the session waits for you. Send /continue to pick the reply up where it stopped, or /discard to drop it.": "Egy válasz ebben a csevegésben megszakadt, amikor az icebath leállt, ezért a csevegés rád vár. Küldd el a /continue parancsot, hogy a válasz ott folytatódjon, ahol abbamaradt, vagy a /discard parancsot, hogy elvesd."
-"%s Send it again once the session catches up.": "%s Küldd el újra, ha a csevegés ledolgozta a lemaradását."
-"This session already has %d message waiting for its turn, so this one was not queued. ⟨plural⟩ This session already has %d messages waiting for their turns, so this one was not queued.":
-  one: "Ebben a csevegésben már %d üzenet várja, hogy sorra kerüljön, ezért ez nem került a sorba."
-  other: "Ebben a csevegésben már %d üzenet várja, hogy sorra kerüljön, ezért ez nem került a sorba."
-"The session is busy with another turn or a summary, so this message did not run. Send it again once that finishes.": "A csevegés egy másik válasszal vagy egy összefoglalással van elfoglalva, ezért ezzel az üzenettel nem foglalkozott. Küldd el újra, ha az befejeződött."
+"A reply in this session was interrupted when icebath stopped. Send /continue to resume or /discard to drop it.": "Ebben a munkamenetben egy válasz megszakadt, amikor az icebath leállt. Küldd el a /continue parancsot a folytatáshoz, vagy a /discard parancsot az elvetéséhez."
+"%s Try again once the current turn finishes.": "%s Próbáld újra, amint a jelenlegi kör befejeződött."
+"This session already has %d queued message, so this message was not queued. ⟨plural⟩ This session already has %d queued messages, so this message was not queued.":
+  one: "Ebben a munkamenetben már %d üzenet van a várólistán, ezért ez az üzenet nem került várólistára."
+  other: "Ebben a munkamenetben már %d üzenet van a várólistán, ezért ez az üzenet nem került várólistára."
+"The session is busy with another turn or summary, so this message did not run. Try again once it finishes.": "A munkamenet egy másik körrel vagy összefoglalással van elfoglalva, ezért ez az üzenet nem futott le. Próbáld újra, amint befejeződött."
 "Couldn't resume the interrupted reply: %w": "A megszakadt választ nem sikerült folytatni: %w"
 "The interrupted reply is already resuming.": "A megszakadt válasz folytatása már folyamatban van."
-"This session has no interrupted reply to resume.": "Ebben a csevegésben nincs megszakadt válasz, amit folytatni lehetne."
+"This session has no interrupted reply to resume.": "Ebben a munkamenetben nincs folytatható megszakadt válasz."
 "Resuming the interrupted reply.": "A megszakadt válasz folytatódik."
 "The room refused this message: %s.": "A szoba elutasította ezt az üzenetet: %s."
-"The room could not check that its member may still answer, so the message did not run. %s": "A szoba nem tudta ellenőrizni, hogy a tagja válaszolhat-e még, ezért ezzel az üzenettel nem foglalkozott. %s"
+"Could not verify whether the room member is still allowed to reply, so the message did not run. %s": "Nem sikerült ellenőrizni, hogy a szoba tagja válaszolhat-e még, ezért az üzenet nem futott le. %s"
 "notice:content_refused:text": "A szolgáltató biztonsági szűrője elutasította ezt az üzenetet, ezért a modell már nem látja. Próbálkozz egy másik kéréssel."

@@ -9,8 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tokenizers/tiktoken"
 )
 
-// A tekken.json tokenizer: ids below the number of special tokens are special tokens, and every other id is a vocabulary rank moved past
-// them
+// tekken implements a tekken.json tokenizer where IDs below shift are special tokens and remaining IDs are shifted vocab ranks.
 type tekken struct {
 	enc      *tiktoken.Encoding
 	shift    int
@@ -22,8 +21,8 @@ type tekken struct {
 	role     map[string]string
 }
 
-// Tekken returns a tekken.json file's tokenizer. The special tokens are the file's listed tokens. A file without a list states only their
-// number, so they are read as numbered placeholders. Nothing is put around a sequence.
+// Tekken parses a tekken.json file into a Tokenizer without automatic BOS/EOS framing.
+// Omitted special_tokens entries use numbered placeholder names.
 func Tekken(data []byte) (Tokenizer, error) {
 	var doc struct {
 		Config struct {
@@ -47,20 +46,20 @@ func Tekken(data []byte) (Tokenizer, error) {
 	special := doc.Config.DefaultNumSpecialTokens
 	size := doc.Config.DefaultVocabSize
 	if size > len(doc.Vocab)+special {
-		return nil, fmt.Errorf("tokenizers: tekken.json states %d ids, more than its %d tokens and %d special tokens", size, len(doc.Vocab), special)
+		return nil, fmt.Errorf("tokenizers: tekken.json declares %d IDs, exceeding %d vocab tokens plus %d special tokens", size, len(doc.Vocab), special)
 	}
 	var names []string
 	if doc.SpecialTokens != nil {
 		names = make([]string, len(doc.SpecialTokens))
 		for i, s := range doc.SpecialTokens {
 			if s.Rank != i {
-				return nil, fmt.Errorf("tokenizers: tekken.json lists the special token %q at %d with the rank %d", s.TokenStr, i, s.Rank)
+				return nil, fmt.Errorf("tokenizers: tekken.json special token %q at index %d has rank %d", s.TokenStr, i, s.Rank)
 			}
 			names[i] = s.TokenStr
 		}
 	}
 	if len(names) > special {
-		return nil, fmt.Errorf("tokenizers: tekken.json names %d special tokens of %d", len(names), special)
+		return nil, fmt.Errorf("tokenizers: tekken.json defines %d special tokens, exceeding limit %d", len(names), special)
 	}
 	t := &tekken{shift: special, byText: map[string]int{}, matcher: newMatcher(), role: map[string]string{}}
 	for i := range special {
@@ -76,7 +75,7 @@ func Tekken(data []byte) (Tokenizer, error) {
 	ranks := make(map[string]int, inner)
 	for i, entry := range doc.Vocab[:inner] {
 		if entry.Rank != i {
-			return nil, fmt.Errorf("tokenizers: tekken.json lists a token at %d with the rank %d", i, entry.Rank)
+			return nil, fmt.Errorf("tokenizers: tekken.json vocab token at index %d has rank %d", i, entry.Rank)
 		}
 		token, err := base64.StdEncoding.DecodeString(entry.TokenBytes)
 		if err != nil {

@@ -14,7 +14,7 @@ func Register(registry *providerapp.Registry) {
 	registry.Register(connectors{})
 }
 
-// Ways to sign an Anthropic account in besides an API key
+// Connectors returns the non-API-key sign-in connectors for Anthropic.
 func (connectors) Connectors(conn *connect.Client) []providerapp.Connector {
 	return []providerapp.Connector{providerapp.SignIns(conn, anthropicconfig.Name,
 		anthropiccredentials.Subscription, anthropiccredentials.Pasted, anthropiccredentials.ClaudeCode)}

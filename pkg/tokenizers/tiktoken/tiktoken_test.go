@@ -7,9 +7,7 @@ import (
 	"testing"
 )
 
-// Excerpts of the rank files OpenAI publishes, each holding every token that is a part of the texts the tests encode, so the merges come
-// out as they do with the whole file. They were cut from the files fetched from the addresses in encodings.go, whose sha256 matched the
-// digests there
+// Minimal rank-file excerpts containing all tokens needed for the test inputs below, extracted from the verified files in encodings.go.
 const (
 	r50kExcerpt = `MA== 15 ZA== 67 ZQ== 68 aA== 71 bA== 75 bw== 78 cg== 81 dw== 86 IA== 220 aGU= 258 IHc= 266 b3I= 273 bGw= 297 bGQ= 335
 MDA= 405 ZWw= 417 IHdvcg== 476 ZWxs 695 MDAw 830 IHdvcmxk 995 b3JsZA== 1764 MDAwMA== 2388 aGVs 2978 bG8= 5439 d29ybGQ= 6894
@@ -30,7 +28,7 @@ aGVsbG8= 24912 eHh4eA== 30950 b3Js 32204 IGhlbGxv 40617 eHh4 49993 d29y 56090 5o
 6ICD6K+V 111782 eHh4eHg= 162711 55qE6L2v5Lu2 181632`
 )
 
-// Ranks of an excerpt, read as a rank file is: one token and its rank on each line
+// excerpt parses a whitespace-separated token/rank excerpt into a rank map.
 func excerpt(t *testing.T, pairs string) map[string]int {
 	t.Helper()
 	fields := strings.Fields(pairs)
@@ -45,12 +43,12 @@ func excerpt(t *testing.T, pairs string) map[string]int {
 	return ranks
 }
 
-// The encoding of the name with the ranks of an excerpt
+// encoding builds the named Encoding from an excerpt.
 func encoding(t *testing.T, name, pairs string) *Encoding {
 	t.Helper()
 	spec, ok := Lookup(name)
 	if !ok {
-		t.Fatalf("no encoding is called %s", name)
+		t.Fatalf("unknown encoding %s", name)
 	}
 	enc, err := New(spec.Name, spec.Pattern, excerpt(t, pairs), spec.Specials)
 	if err != nil {
@@ -61,8 +59,7 @@ func encoding(t *testing.T, name, pairs string) *Encoding {
 
 func repeat(s string, n int) string { return strings.Repeat(s, n) }
 
-// tiktoken's tests/test_encoding.py test_simple, test_simple_repeated and test_basic_encode, for r50k_base and p50k_base (whose ranks
-// agree for these texts, as tiktoken's tests show by expecting the same ids of each)
+// TestThePublishedIDsOfR50kAndP50k matches tiktoken test_simple, test_simple_repeated, and test_basic_encode for r50k_base and p50k_base.
 func TestThePublishedIDsOfR50kAndP50k(t *testing.T) {
 	for _, name := range []string{"r50k_base", "p50k_base"} {
 		enc := encoding(t, name, r50kExcerpt)
@@ -73,7 +70,7 @@ func TestThePublishedIDsOfR50kAndP50k(t *testing.T) {
 			t.Errorf("%s decodes 31373 995 as %q", name, got)
 		}
 		if got := enc.Encode("hello <|endoftext|>", true); !slices.Equal(got, []int{31373, 220, 50256}) {
-			t.Errorf("%s encodes hello and the end of text as %v", name, got)
+			t.Errorf("%s encodes hello <|endoftext|> as %v", name, got)
 		}
 	}
 	enc := encoding(t, "r50k_base", r50kExcerpt)
@@ -85,11 +82,11 @@ func TestThePublishedIDsOfR50kAndP50k(t *testing.T) {
 		}
 	}
 	if got := enc.Encode("", false); len(got) != 0 {
-		t.Errorf("nothing encodes as %v", got)
+		t.Errorf("empty string encoded as %v", got)
 	}
 }
 
-// tiktoken's test_simple, test_simple_regex, test_basic_encode and test_encode_surrogate_pairs for cl100k_base
+// TestThePublishedIDsOfCL100k matches tiktoken test_simple, test_simple_regex, test_basic_encode, and test_encode_surrogate_pairs for cl100k_base.
 func TestThePublishedIDsOfCL100k(t *testing.T) {
 	enc := encoding(t, "cl100k_base", cl100kExcerpt)
 	nel := string(rune(0x85))
@@ -111,7 +108,7 @@ func TestThePublishedIDsOfCL100k(t *testing.T) {
 		t.Errorf("15339 1917 decode as %q", got)
 	}
 	if got := enc.Encode("hello <|endoftext|>", true); !slices.Equal(got, []int{15339, 220, 100257}) {
-		t.Errorf("hello and the end of text encode as %v", got)
+		t.Errorf("hello <|endoftext|> encoded as %v", got)
 	}
 	ids, spans := enc.Spans("hello world", false)
 	if !slices.Equal(ids, []int{15339, 1917}) || !reflect.DeepEqual(spans, [][2]int{{0, 5}, {5, 11}}) {
@@ -119,7 +116,7 @@ func TestThePublishedIDsOfCL100k(t *testing.T) {
 	}
 }
 
-// tiktoken's test_catastrophically_repetitive: long runs of one character come back as they went in
+// TestRepetitiveTextRoundTrips verifies long runs of repeated characters round-trip correctly.
 func TestRepetitiveTextRoundTrips(t *testing.T) {
 	enc := encoding(t, "cl100k_base", cl100kExcerpt)
 	for _, c := range []string{"^", "0", "a", "'s", " ", "\n"} {
@@ -132,7 +129,7 @@ func TestRepetitiveTextRoundTrips(t *testing.T) {
 	}
 }
 
-// tiktoken's test_basic_roundtrip and test_large_repeated for o200k_base, and the special tokens of o200k_harmony as tiktoken lists them
+// TestO200kRoundTripsAndHarmonySpecials verifies o200k_base round-trips and o200k_harmony special token IDs.
 func TestO200kRoundTripsAndHarmonySpecials(t *testing.T) {
 	enc := encoding(t, "o200k_base", o200kExcerpt)
 	for _, value := range []string{"hello", "hello ", "hello  ", " hello", " hello ", " hello  ", "hello world", "请考试我的软件！12345"} {
@@ -141,12 +138,12 @@ func TestO200kRoundTripsAndHarmonySpecials(t *testing.T) {
 		}
 	}
 	if got := enc.Encode(repeat("x", 1_000_000), false); len(got) == 0 || enc.Decode(got) != repeat("x", 1_000_000) {
-		t.Error("a million x do not round trip")
+		t.Error("1,000,000 x characters failed to round-trip")
 	}
 	harmony := encoding(t, "o200k_harmony", o200kExcerpt)
 	got := harmony.Encode("<|start|>user<|message|>hello<|end|>", true)
 	if len(got) < 4 || got[0] != 200006 || got[len(got)-1] != 200007 || !slices.Contains(got, 200008) {
-		t.Errorf("a message in the harmony encoding's specials encodes as %v", got)
+		t.Errorf("harmony special message encoded as %v", got)
 	}
 	if token, _ := harmony.Token(200018); token != "<|reserved_200018|>" || harmony.Size() != 201088 {
 		t.Errorf("200018 decodes as %q of %d ids", token, harmony.Size())
@@ -177,8 +174,7 @@ func TestRankFileErrors(t *testing.T) {
 	}
 }
 
-// Every encoding's pattern compiles, its specials sit apart from its ranks, and the cookbook's chat counts are given for the encodings the
-// cookbook counts chats in
+// TestEverySpecBuilds verifies every spec compiles, has valid special tokens and file metadata, and matches expected Cookbook offsets.
 func TestEverySpecBuilds(t *testing.T) {
 	cookbook := map[string]*[6]int{"cl100k_base": {10, 3, 3, -3, 3, 12}, "o200k_base": {7, 3, 3, -3, 3, 12}}
 	for _, spec := range Specs() {
@@ -189,7 +185,7 @@ func TestEverySpecBuilds(t *testing.T) {
 			t.Errorf("%s: %v", spec.Name, err)
 		}
 		if len(spec.Files) == 0 || spec.Files[0].SHA256 == "" {
-			t.Errorf("%s names no file to read", spec.Name)
+			t.Errorf("%s is missing a rank file or SHA-256 digest", spec.Name)
 		}
 	}
 }

@@ -15,22 +15,19 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
-// A package of an ecosystem OSV tracks that is installed on this machine for a feature: a program of the store, a Python distribution of a
-// Python set or of a side environment of the profile, or a Node package of a folder whose dependencies a feature of the profile installed
+// Dependency describes an installed package tracked by OSV across the store, Python sets, side environments, and Node trees.
 type Dependency struct {
-	// PyPI, npm, crates.io or Go, and the name and version as that ecosystem writes them
+	// Ecosystem (PyPI, npm, crates.io, Go) and ecosystem-specific name and version.
 	Ecosystem, Name, Version string
-	// What has it, as a user reads it: the program, the Python set or environment, or the folder of the Node packages
+	// Human-readable owner label (program, Python set, environment, or Node directory).
 	Of string
-	// Name the package manager updates it by, the program or the Python set. Empty for what only an update of everything reaches
+	// Package or extra name used to update this dependency, empty if updated only globally.
 	Update string
-	// The same for every profile, as the store and the Python sets are
+	// True if shared across all profiles.
 	Shared bool
 }
 
-// Every package of an ecosystem OSV tracks that is installed for the features of the profile, read from the files of the store, of the
-// environments and of the Node folders without running anything: the programs that say where OSV tracks them, the distributions of every
-// Python set installed and of the profile's side environments, and the Node packages of the folders its features installed
+// Dependencies inspects installed store packages, Python extras, side environments, and Node trees for the active profile without running subprocesses.
 func (h *Packages) Dependencies(cfg *config.Config) ([]Dependency, error) {
 	var out []Dependency
 	var errs []error
@@ -46,12 +43,12 @@ func (h *Packages) Dependencies(cfg *config.Config) ([]Dependency, error) {
 				continue
 			}
 			version := got.Version
-			// Termux's build names the release of upstream it is by the upstream part of its Debian version
+			// Strip Debian epoch/revision on Termux to recover the upstream version.
 			if p.termux(got.Target) {
 				version = termuxUpstream(version)
 			}
 			out = append(out, Dependency{Ecosystem: p.Ecosystem, Name: cmp.Or(p.Project, p.Name), Version: version,
-				Of: "the program " + p.Name, Update: p.Name, Shared: true})
+				Of: "program " + p.Name, Update: p.Name, Shared: true})
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(extras)) {
@@ -59,7 +56,7 @@ func (h *Packages) Dependencies(cfg *config.Config) ([]Dependency, error) {
 		found, err := distributions(filepath.Join(h.extrasRoot(), e.Name))
 		errs = append(errs, err)
 		for _, d := range found {
-			out = append(out, Dependency{Ecosystem: "PyPI", Name: d[0], Version: d[1], Of: "the Python set " + cmp.Or(e.Title, e.Name),
+			out = append(out, Dependency{Ecosystem: "PyPI", Name: d[0], Version: d[1], Of: "Python set " + cmp.Or(e.Title, e.Name),
 				Update: e.Name, Shared: true})
 		}
 	}
@@ -71,20 +68,19 @@ func (h *Packages) Dependencies(cfg *config.Config) ([]Dependency, error) {
 			found, err := distributions(filepath.Join(environmentsDir(cfg), entry.Name()))
 			errs = append(errs, err)
 			for _, d := range found {
-				out = append(out, Dependency{Ecosystem: "PyPI", Name: d[0], Version: d[1], Of: "the Python environment " + entry.Name()})
+				out = append(out, Dependency{Ecosystem: "PyPI", Name: d[0], Version: d[1], Of: "Python environment " + entry.Name()})
 			}
 		}
 	}
 	for _, tree := range h.trees(cfg) {
 		for _, d := range NodeModules(tree) {
-			out = append(out, Dependency{Ecosystem: "npm", Name: d[0], Version: d[1], Of: "the Node packages in " + tree})
+			out = append(out, Dependency{Ecosystem: "npm", Name: d[0], Version: d[1], Of: "Node packages in " + tree})
 		}
 	}
 	return out, errors.Join(errs...)
 }
 
-// Name and version of every distribution of the environment in use under the root of a Python set or a side environment, as the metadata
-// of each says. None when no environment is in use there
+// distributions reads installed package names and versions from dist-info METADATA in the active venv under root.
 func distributions(root string) ([][2]string, error) {
 	record, err := selected(root)
 	if err != nil || len(record) == 0 {
@@ -107,7 +103,7 @@ func distributions(root string) ([][2]string, error) {
 	return out, nil
 }
 
-// Name and version the header of a distribution's metadata gives, empty when the file does not read
+// described extracts Name and Version headers from a dist-info METADATA file.
 func described(path string) (string, string) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -130,8 +126,7 @@ func described(path string) (string, string) {
 	return name, version
 }
 
-// Name and version of every Node package installed in the folder, as the lock npm keeps of node_modules says, otherwise the lock beside the
-// package.json. None when neither reads
+// NodeModules reads installed npm package names and versions from node_modules/.package-lock.json or package-lock.json.
 func NodeModules(tree string) [][2]string {
 	var lock struct {
 		Packages map[string]struct {

@@ -21,12 +21,9 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/jsonx"
 )
 
-// Export returns the sessions the filter matches, each whole: every message it stores with its state flags and reactions, its system
-// prompt and tools, the session fields a backup keeps, and every column of its stored row (upstream _export_row). A hidden session comes only when the filter asks for hidden sessions or names
-// ids. With lineage, each session brings its compression lineage, root to tip, each session once. With merged, each lineage a matching
-// session is in comes once, as one transcript: the tip's session, prompt and tools with the messages of every session of the lineage, root
-// to tip, and the ids of those sessions in Segments (upstream export_session_lineage). The matching sessions come in the order of their
-// recency, the session that moved last first, then by start and id, newest first (upstream export_all)
+// Export returns complete transcripts for matching sessions, ordered by activity, start time, and ID descending.
+// Hidden sessions are excluded unless IncludeHidden is set or explicit IDs are requested. With Lineage, each compression
+// chain is returned root to tip; with Merged, each chain is collapsed into one transcript.
 func (s *store) Export(ctx context.Context, request *sessionsv1.ExportRequest) ([]*sessionsv1.Transcript, error) {
 	db, done, err := s.read(ctx)
 	if err != nil {
@@ -90,9 +87,7 @@ func (s *store) Export(ctx context.Context, request *sessionsv1.ExportRequest) (
 	return out, nil
 }
 
-// lineageTranscript joins the transcripts of one compression lineage, root first, into one: the tip's session, stored row, system prompt
-// and tools, every message of the lineage in order, and in Segments the id of each session it joins, root first (upstream
-// lineage_session_ids)
+// lineageTranscript merges ordered compression-chain segments into a single transcript using the tip's metadata.
 func lineageTranscript(segments []*sessionsv1.Transcript) *sessionsv1.Transcript {
 	tip := segments[len(segments)-1]
 	out := &sessionsv1.Transcript{Session: tip.GetSession(), SystemPrompt: tip.GetSystemPrompt(), Tools: tip.GetTools(), Row: tip.GetRow()}
@@ -103,8 +98,7 @@ func lineageTranscript(segments []*sessionsv1.Transcript) *sessionsv1.Transcript
 	return out
 }
 
-// exported reads one session whole for an export: the session with the fields a backup keeps, every message with its state flags and its
-// reactions, the cleared marks left out, the system prompt with its tools, and every column of the stored row
+// exported reads a complete session transcript including backup fields, messages with reactions, prompt, tools, and raw row.
 func exported(ctx context.Context, q querier, id string) (*sessionsv1.Transcript, error) {
 	session, err := get(ctx, q, id)
 	if err != nil {
@@ -137,8 +131,7 @@ func exported(ctx context.Context, q querier, id string) (*sessionsv1.Transcript
 	return &sessionsv1.Transcript{Session: session, Messages: list, SystemPrompt: prompt, Tools: offered, Row: row}, nil
 }
 
-// storedRow returns every column of the session's stored row as one JSON object keyed by column name, the row upstream's export gives
-// (_export_row): text as text, numbers as numbers, and NULL and a float that is no finite number as null
+// storedRow serializes all columns of a session row as a JSON object, mapping NULL and non-finite floats to null.
 func storedRow(ctx context.Context, q querier, id string) (string, error) {
 	rows, err := q.QueryContext(ctx, `SELECT * FROM sessions WHERE id = ?`, id)
 	if err != nil {
@@ -175,31 +168,22 @@ func storedRow(ctx context.Context, q querier, id string) (string, error) {
 	return string(data), err
 }
 
-// importSource is the label Import gives a session whose transcript names no source. Such a row is history an import made, which the
-// history control of bindings_history.go reads as owner history
+// importSource is the default source assigned to imported transcripts without a source.
 const importSource = "import"
 
-// Import stores the transcripts as sessions, each in its profile, in one write, the way upstream's import_sessions stores a payload. An
-// import runs on this computer for its owner, so every session it creates is bound to the owner by a history-control binding, and only that
-// owner may edit the history it brought in. A session already stored is skipped. A conversation of another agent, a transcript with no id
-// whose origin names where it came from, is looked up inside the write and skipped as existing when an earlier import stored it, so two
-// imports of one conversation never both store it. Every session is stored first, and then linked to the session it came from when that
-// session is stored in its profile and the link closes no loop of parents; the others are counted as detached. The deletion marker of an
-// id the import restores is lifted with it, so the restored session takes turns again (ruling 3.16), and a session that ended for a
-// compression whose continuation never came is opened again, so the imported conversation is never stuck closed
+// Import writes transcripts into the store in one transaction, binding history ownership to the host owner,
+// skipping already stored or previously imported foreign sessions, linking parent chains, and reopening compression orphans.
 func (s *store) Import(ctx context.Context, profile string, transcripts []*sessionsv1.Transcript) (*sessionsv1.ImportResponse, error) {
 	subject, err := authority.HostOwner()
 	if err != nil {
 		return nil, err
 	}
-	// Read before the write, so a retried write sees them as they were given: the conversations of other agents among the transcripts, and
-	// the project each session stays filed under, which must name a project this computer keeps and has not archived, or empty text for a
-	// session the user took out of every project
+	// Extract foreign-import metadata and valid project filings before the transaction so retries see the original inputs.
 	foreign := map[*sessionsv1.Transcript]*sessions.Imported{}
 	filed := map[*sessionsv1.Transcript]any{}
 	for _, t := range transcripts {
 		if t.GetSession() == nil {
-			return nil, errors.New("No session was imported because a transcript in the import has no session.")
+			return nil, errors.New("import failed: a transcript has no session metadata")
 		}
 		if t.GetSession().GetId() == "" {
 			if imported, ok := sessions.ImportedOf(t); ok {
@@ -210,7 +194,7 @@ func (s *store) Import(ctx context.Context, profile string, transcripts []*sessi
 		case project != "" && s.registry.Filed(project):
 			filed[t] = project
 		case project == "" && t.GetSession().GetProjectDetached():
-			// An explicit detach stays one, as upstream keeps the empty project id
+			// Preserve explicit detachment as an empty project ID.
 			filed[t] = ""
 		}
 	}
@@ -242,7 +226,7 @@ func (s *store) Import(ctx context.Context, profile string, transcripts []*sessi
 				continue
 			}
 			if err := s.importSession(ctx, tx, transcript, filed[transcript]); err != nil {
-				return fmt.Errorf("The session %s could not be imported: %w", session.GetId(), err)
+				return fmt.Errorf("failed to import session %s: %w", session.GetId(), err)
 			}
 			actor := authority.NewHistoryActor(session.GetProfile(), subject, true)
 			if err := importHistoryControl(ctx, tx, actor, []string{session.GetId()}); err != nil {
@@ -259,10 +243,10 @@ func (s *store) Import(ctx context.Context, profile string, transcripts []*sessi
 			return err
 		}
 		out.Detached = int32(detached)
-		// Titles land once every link is made, so a continuation takes the title its compression ancestor holds
+		// Assign titles after parent links are attached so continuations can inherit ancestor titles.
 		for _, transcript := range imported {
 			if err := s.importTitle(ctx, tx, transcript); err != nil {
-				return fmt.Errorf("The session %s could not be imported: %w", transcript.GetSession().GetId(), err)
+				return fmt.Errorf("failed to import session %s: %w", transcript.GetSession().GetId(), err)
 			}
 		}
 		for _, transcript := range imported {
@@ -282,10 +266,8 @@ func (s *store) Import(ctx context.Context, profile string, transcripts []*sessi
 	return out, nil
 }
 
-// mint prepares the imported sessions. A session without a profile gets the profile that the import requested. A session without an id, or
-// with an id that belongs to a session in another profile, gets a new id that no stored session and no other imported session uses, so an
-// import never touches sessions in another profile. A new id has ImportHex random digits because one import mints many ids within a second.
-// The parent and conversation links in the other imported sessions follow a renamed session to its new id
+// mint assigns default profiles and generates unique IDs for sessions missing an ID or colliding across profiles,
+// updating parent and conversation references to match any renamed IDs.
 func mint(ctx context.Context, tx *sql.Tx, transcripts []*sessionsv1.Transcript, asked string) error {
 	taken := map[string]bool{}
 	for _, t := range transcripts {
@@ -341,9 +323,7 @@ func mint(ctx context.Context, tx *sql.Tx, transcripts []*sessionsv1.Transcript,
 	return nil
 }
 
-// heldImport returns the session of the profile that an earlier import stored from the same conversation of another agent, and empty text
-// for none: the same agent and the id of its session there when the conversation has one, otherwise the same agent and file (upstream
-// _find_foreign_import_on_conn). The first such session by start wins
+// heldImport returns the earliest imported session ID in profile matching the same foreign agent and origin ID or path.
 func heldImport(ctx context.Context, q querier, profile string, f *sessions.Imported) (string, error) {
 	rows, err := q.QueryContext(ctx, `SELECT id, origin_json FROM sessions WHERE profile = ? AND source = ? AND origin_json IS NOT NULL
 		ORDER BY started_at, id`, profile, f.Importer)
@@ -367,15 +347,7 @@ func heldImport(ctx context.Context, q querier, profile string, f *sessions.Impo
 	return "", rows.Err()
 }
 
-// importSession stores the transcript as a session in its profile, with no parent and no title yet, which attachParents and importTitle
-// give it once every session of the import is stored. Like upstream's _import_session_row, it leaves out what ties the row to where it
-// ran: the chat route (session key, chat, chat type, thread and display name), the origin unless it names the conversation of another
-// agent the session was imported from, the last activity, the rewind count, the approvals setting and the process that runs it, so an
-// imported row never takes over a live chat route or looks recently active. A cost that is no finite number is stored as none, a billed
-// cost the calls never carried stays none, a start outside the trust window is stored as now, an end outside it as the latest time the
-// session shows inside it, and the auto archive only on an archived session. Its project is the one project given, a project this
-// computer keeps or empty text for a session taken out of every project, and the last message a branch copied follows the messages to
-// their new row ids
+// importSession inserts an imported session and its messages without binding live routing, activity, or ownership fields.
 func (st *store) importSession(ctx context.Context, tx *sql.Tx, t *sessionsv1.Transcript, project any) error {
 	s := t.GetSession()
 	id := s.GetId()
@@ -436,9 +408,7 @@ func (st *store) importSession(ctx context.Context, tx *sql.Tx, t *sessionsv1.Tr
 	if err := recount(ctx, tx, id); err != nil {
 		return err
 	}
-	// The recency of the row is its latest message, the time an append stamps on a live session, so an imported session lists where its
-	// conversation last moved, as upstream reads the recency of a row whose activity an import left unset. Without messages it stays unset
-	// and the start stands in
+	// Derive last_activity_at from the latest message timestamp so imported sessions sort by conversation activity.
 	if _, err := tx.ExecContext(ctx, `UPDATE sessions SET last_activity_at = (SELECT MAX(timestamp) FROM messages WHERE session_id = ?1)
 		WHERE id = ?1`, id); err != nil {
 		return err
@@ -456,9 +426,7 @@ func (st *store) importSession(ctx context.Context, tx *sql.Tx, t *sessionsv1.Tr
 	return nil
 }
 
-// importReactions stores the reactions of a restored message, which insert gave its row id, in list order. The table keeps one reaction
-// for each author on a message, so a later reaction of an author replaces an earlier one, and a reaction with no emoji, an author's
-// cleared mark, is left out. A reaction keeps its time when the store trusts it and takes now otherwise
+// importReactions inserts message reactions in list order, keeping the latest per author and omitting cleared entries.
 func importReactions(ctx context.Context, tx *sql.Tx, session string, m *sessionsv1.Message) error {
 	for _, r := range m.GetReactions() {
 		if strings.TrimSpace(r.GetEmoji()) == "" {
@@ -479,11 +447,7 @@ func importReactions(ctx context.Context, tx *sql.Tx, session string, m *session
 	return nil
 }
 
-// attachParents links each imported session, given parents first, to the session it came from (upstream _attach_import_parents): when
-// that session is stored in the same profile and the link closes no loop of parents. A relation outside the vocabulary is read from the
-// parent: a continuation when the parent ended for compression, a fork otherwise. A continuation joins the conversation of its parent. It
-// returns how many sessions named a parent they were left without, which stay sessions of their own. Only the link that would close a loop
-// is dropped, so the sessions after it still link to the session that now starts the loop
+// attachParents links imported sessions to existing parents in the same profile when acyclic, returning the count of detached sessions.
 func attachParents(ctx context.Context, tx *sql.Tx, imported []*sessionsv1.Transcript) (int, error) {
 	detached := 0
 	for _, t := range imported {
@@ -531,9 +495,7 @@ func attachParents(ctx context.Context, tx *sql.Tx, imported []*sessionsv1.Trans
 	return detached, nil
 }
 
-// closesLoop reports whether linking the session to the parent would close a loop of parents: whether the walk up from the parent meets
-// the session or passes a session twice (upstream _would_create_cycle). The walk reads the links stored so far, the links this import made
-// among them
+// closesLoop reports whether linking session to parent would create a cycle in parent_session_id.
 func closesLoop(ctx context.Context, tx *sql.Tx, session, parent string) (bool, error) {
 	seen := map[string]bool{session: true}
 	for current := parent; current != ""; {
@@ -554,9 +516,7 @@ func closesLoop(ctx context.Context, tx *sql.Tx, session, parent string) (bool, 
 	return false, nil
 }
 
-// importTitle gives an imported session its title with its source, a user title when the transcript names no source or one outside the
-// vocabulary, as upstream imports the title and leaves its source out. A title another session of the profile holds and keeps makes the
-// session take the next free form of it, and every other refusal refuses the import
+// importTitle sets the title on an imported session, defaulting unknown sources to user and disambiguating title collisions.
 func (st *store) importTitle(ctx context.Context, tx *sql.Tx, t *sessionsv1.Transcript) error {
 	s := t.GetSession()
 	title := s.GetTitle()
@@ -569,8 +529,7 @@ func (st *store) importTitle(ctx context.Context, tx *sql.Tx, t *sessionsv1.Tran
 	}
 	stored, err := st.setTitle(ctx, tx, s.GetId(), title, source)
 	if _, taken := errors.AsType[*sessions.TitleConflict](err); taken && stored == "" {
-		// A conversation of another agent first takes its title with the end of its own id, as upstream's import_foreign_history gives
-		// unrelated conversations of one title room, so it joins no numbered titles of a lineage it is not part of
+		// Disambiguate foreign sessions with an ID suffix before falling back to numbered lineage titles.
 		id := s.GetId()
 		if _, foreign := sessions.ImportedOf(t); foreign && utf8.RuneCountInString(title)+15 <= sessions.MaxTitle {
 			title = title + " (" + id[max(0, len(id)-12):] + ")"
@@ -589,7 +548,7 @@ func (st *store) importTitle(ctx context.Context, tx *sql.Tx, t *sessionsv1.Tran
 	return err
 }
 
-// finiteOrNone returns a REAL column as upstream's _import_float_or_finite stores it: the number when it is finite, and NULL otherwise
+// finiteOrNone returns value when finite, or nil for NaN and Inf.
 func finiteOrNone(value float64) any {
 	if math.IsNaN(value) || math.IsInf(value, 0) {
 		return nil
@@ -597,8 +556,7 @@ func finiteOrNone(value float64) any {
 	return value
 }
 
-// billedOrNone returns the billed cost column as upstream's _import_float_or_finite stores it: NULL while the calls carried no billed
-// figure, so a missing cost stays missing, and otherwise the figure when it is finite and NULL when it is not
+// billedOrNone returns the billed cost when present and finite, or nil when unbilled or non-finite.
 func billedOrNone(usage *sessionsv1.Usage) any {
 	if !usage.GetBilled() && usage.GetActualCost() == 0 {
 		return nil
@@ -606,8 +564,7 @@ func billedOrNone(usage *sessionsv1.Usage) any {
 	return finiteOrNone(usage.GetActualCost())
 }
 
-// finiteCost returns a cost a message keeps in its payload: the number when it is finite, and 0, no cost, otherwise, so no export or read
-// of the message meets a number JSON can't hold
+// finiteCost returns value when finite, or 0 for non-finite values.
 func finiteCost(value float64) float64 {
 	if math.IsNaN(value) || math.IsInf(value, 0) {
 		return 0
@@ -615,8 +572,7 @@ func finiteCost(value float64) float64 {
 	return value
 }
 
-// trustedSeconds returns a time a transcript gives as Unix seconds, and whether the store trusts it. The whole seconds are checked first,
-// so a time far outside the trust window, such as one past the year 2262, never reaches a count of nanoseconds that would wrap into it
+// trustedSeconds converts a timestamp to Unix seconds if it falls within the trusted window, checking whole seconds first to avoid nanosecond overflow.
 func trustedSeconds(at *timestamppb.Timestamp) (float64, bool) {
 	if at == nil || !sessions.Trusted(float64(at.GetSeconds())) {
 		return 0, false
@@ -625,9 +581,7 @@ func trustedSeconds(at *timestamppb.Timestamp) (float64, bool) {
 	return given, sessions.Trusted(given)
 }
 
-// importedEnd returns when an imported session that ended stays ended: its end when the store trusts it, and otherwise the latest time
-// inside the trust window that the session shows, its start or a message, so the row never holds an end that was never real and the
-// session still reads as ended, the way a restore reads such an end
+// importedEnd returns the trusted end timestamp for an ended import, falling back to the latest trusted session or message timestamp.
 func importedEnd(t *sessionsv1.Transcript, started float64) float64 {
 	if at, ok := trustedSeconds(t.GetSession().GetEnded()); ok {
 		return at

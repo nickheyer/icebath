@@ -6,16 +6,16 @@ import (
 	"sort"
 )
 
-// Rows top to bot shifted by k, content moving up for positive k
+// region represents rows [top, bot] shifted by k (positive k scrolls content up).
 type region struct{ top, bot, k int }
 
-// Most distinct shifts a frame plan weighs
+// maxShifts is the maximum number of distinct scroll offsets evaluated per frame.
 const maxShifts = 6
 
-// Seed shared by every row hash of a process
+// rowSeed is the maphash seed shared across all row hashes.
 var rowSeed = maphash.MakeSeed()
 
-// Hash of a row by its exact cells, zero when any of its cells is unknown
+// rowHash hashes cells, returning 0 if any cell is unknown.
 func rowHash(cells []Cell, known []bool) uint64 {
 	var h maphash.Hash
 	h.SetSeed(rowSeed)
@@ -41,7 +41,7 @@ func rowHash(cells []Cell, known []bool) uint64 {
 	return 1
 }
 
-// Hash of a target row by its exact cells
+// wantHash hashes a target row's cells.
 func wantHash(row []want, scratch []Cell) uint64 {
 	for x := range row {
 		scratch[x] = row[x].Cell
@@ -49,7 +49,7 @@ func wantHash(row []want, scratch []Cell) uint64 {
 	return rowHash(scratch, nil)
 }
 
-// Estimated bytes repainting target row from a terminal row, src nil meaning a row of unknown content
+// repaintEstimate estimates bytes needed to repaint row from src without scrolling.
 func repaintEstimate(row []want, src []Cell, known []bool) int {
 	cost, inRun := 0, false
 	for x := 0; x < len(row); x++ {
@@ -70,13 +70,13 @@ func repaintEstimate(row []want, src []Cell, known []bool) int {
 	return cost
 }
 
-// shiftCost estimates the bytes for one scroll operation that shifts rows by k
+// shiftCost estimates bytes needed for a scroll operation of k lines.
 func shiftCost(k int) int {
 	n := max(k, -k)
 	return 15 + min(n-1, 2*digits(n))
 }
 
-// DP state of the vertical plan, a row free, used by a shift, or lost to one
+// vstate tracks vertical scroll DP state (free, shifted, lost, or lead).
 type vstate struct {
 	mode, k, r int
 }
@@ -88,7 +88,7 @@ const (
 	vLead
 )
 
-// Hash of target row y, kept until target forgets it
+// targetHash returns the cached hash for target row y.
 func (pl *planner) targetHash(y int, row []want) uint64 {
 	if len(pl.thashed) != len(pl.thashes) {
 		return wantHash(row, pl.scratchRow(len(row)))
@@ -99,21 +99,21 @@ func (pl *planner) targetHash(y int, row []want) uint64 {
 	return pl.thashes[y]
 }
 
-// sizeHashes sizes the kept target row hashes to h rows and forgets every hash when the height changed
+// sizeHashes resizes target hash buffers to h rows.
 func (pl *planner) sizeHashes(h int) {
 	if len(pl.thashes) != h {
 		pl.thashes, pl.thashed = make([]uint64, h), make([]bool, h)
 	}
 }
 
-// forgetRow forgets the hash for target row y after its cells were built again
+// forgetRow invalidates the cached hash for target row y.
 func (pl *planner) forgetRow(y int) {
 	if y < len(pl.thashed) {
 		pl.thashed[y] = false
 	}
 }
 
-// scratchRow returns a reusable row of w cells for hashing a target row
+// scratchRow returns a scratch Cell slice of length w.
 func (pl *planner) scratchRow(w int) []Cell {
 	if cap(pl.scratch) < w {
 		pl.scratch = make([]Cell, w)
@@ -121,10 +121,8 @@ func (pl *planner) scratchRow(w int) []Cell {
 	return pl.scratch[:w]
 }
 
-// scrollPlan finds the shift regions that make the terminal rows cheapest to bring to the target, by a DP over rows. Only rows the terminal
-// does not show the way the target wants them need a source, so a frame changing no row plans nothing, and each row hash is taken once
-// until the row changes. A pinned row lies under a picture that the terminal moves with any row it shifts, so no region holds it. A
-// region's rows take their content from rows in the same region, which keeps every pinned row out of the scroll as a source too.
+// scrollPlan uses DP over row hashes to find cost-minimizing scroll regions,
+// avoiding pinned rows under non-cheap images.
 func (pl *planner) scrollPlan(s *screen, tgt []want, pinned []bool) []region {
 	h, w := s.h, s.w
 	if h < 3 {
@@ -281,9 +279,8 @@ func (pl *planner) scrollPlan(s *screen, tgt []want, pinned []bool) []region {
 	return slices.Clip(out)
 }
 
-// emitScroll writes each planned scroll by the shorter way: an IL DL pair, or DECSTBM with LF or RI. The pair moves every row from the
-// region down to the last row and back, so where a guarded row lies under the region, under a picture that stays, the margins scroll the
-// region alone.
+// emitScroll emits each planned scroll via IL/DL or DECSTBM margins, using margins alone
+// when guarded image rows lie below the region.
 func (pl *planner) emitScroll(s *screen, regions []region, guard []bool) {
 	for _, g := range regions {
 		a, b, k := g.top, g.bot, g.k
@@ -309,7 +306,7 @@ func (pl *planner) emitScroll(s *screen, regions []region, guard []bool) {
 	}
 }
 
-// Bytes the IL DL pair for a region costs from the cursor
+// pairCost estimates bytes for an IL/DL scroll of region [a, b] by k.
 func pairCost(s *screen, a, b, k int) int {
 	n := max(k, -k)
 	op := len(csiN('M', n))
@@ -329,7 +326,7 @@ func pairCost(s *screen, a, b, k int) int {
 	return c + motionCost(at, 0, a, s.h) + op
 }
 
-// Bytes DECSTBM with LF or RI costs for a region
+// marginCost estimates bytes for a DECSTBM + LF/RI scroll of region [a, b] by k.
 func marginCost(s *screen, a, b, k int) int {
 	n := max(k, -k)
 	c := n

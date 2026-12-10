@@ -24,37 +24,36 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// query is one search, in the form that every engine receives.
+// query contains normalized search parameters passed to each engine.
 type query struct {
 	text, region, safesearch, timelimit string
 }
 
-// split returns a region's country and language, such as us and en for us-en.
+// split returns a region's country and language codes (for example, "us" and "en" for "us-en").
 func split(region string) (string, string) {
 	country, language, _ := strings.Cut(region, "-")
 	return country, language
 }
 
-// engine is a search engine that ddgs asks, with the provider that serves its index: one answer per provider is enough.
+// engine pairs a search provider name with its search implementation.
 type engine struct {
 	provider string
 	search   func(ctx context.Context, b *browser, q query) ([]result, error)
 }
 
-// result is one hit in an engine's format.
+// result represents a single raw search hit from an engine.
 type result struct {
 	title, href, body string
 }
 
-// Result with its fields normalized the way ddgs keeps them
+// hit constructs a normalized result with cleaned text and URL.
 func hit(title, href, body string) result {
 	return result{title: normalText(title), href: normalURL(href), body: normalText(body)}
 }
 
 var tags = regexp.MustCompile(`<.*?>`)
 
-// normalText returns the text without tags, with unescaped entities, without control, format, private and unassigned characters, and
-// with collapsed whitespace.
+// normalText strips HTML tags, unescapes entities, normalizes to NFC, drops control/unassigned runes, and collapses whitespace.
 func normalText(text string) string {
 	text = norm.NFC.String(html.UnescapeString(tags.ReplaceAllString(text, "")))
 	text = strings.Map(func(r rune) rune {
@@ -66,12 +65,12 @@ func normalText(text string) string {
 	return strs.Line(text)
 }
 
-// Address percent-decoded, its spaces as plus signs
+// normalURL percent-decodes address and converts spaces to '+' signs.
 func normalURL(address string) string {
 	return strings.ReplaceAll(unquote(address), " ", "+")
 }
 
-// Percent escapes decoded, one that is malformed kept as written: Python's unquote
+// unquote percent-decodes text while leaving malformed escape sequences intact.
 func unquote(text string) string {
 	if !strings.Contains(text, "%") {
 		return text
@@ -90,7 +89,7 @@ func unquote(text string) string {
 	return strings.ToValidUTF8(b.String(), "\uFFFD")
 }
 
-// lookup returns the search hits: it asks the engines, then merges, ranks and cuts their results to the limit.
+// lookup queries search engines, merges and ranks results, and trims them to limit.
 func lookup(ctx context.Context, cfg *config.Config, text string, limit int) ([]web.Hit, error) {
 	if text == "" {
 		return nil, errors.New("query is mandatory.")
@@ -112,7 +111,7 @@ func lookup(ctx context.Context, cfg *config.Config, text string, limit int) ([]
 	return hits, nil
 }
 
-// read returns the search from the settings and its proxy, or an error for the invalid setting.
+// read parses search parameters and proxy configuration from cfg.
 func read(cfg *config.Config, text string) (query, *url.URL, error) {
 	q := query{
 		text:       text,
@@ -122,17 +121,17 @@ func read(cfg *config.Config, text string) (query, *url.URL, error) {
 	}
 	switch {
 	case strings.Count(q.region, "-") != 1:
-		return query{}, nil, fmt.Errorf("%s is %q, not a country and a language such as us-en.", ddgsconfig.Region, q.region)
+		return query{}, nil, fmt.Errorf("invalid %s %q: expected country-language format such as us-en", ddgsconfig.Region, q.region)
 	case !slices.Contains([]string{"on", "moderate", "off"}, q.safesearch):
-		return query{}, nil, fmt.Errorf("%s is %q, not on, moderate or off.", ddgsconfig.SafeSearch, q.safesearch)
+		return query{}, nil, fmt.Errorf("invalid %s %q: expected on, moderate, or off", ddgsconfig.SafeSearch, q.safesearch)
 	case !slices.Contains([]string{"", "d", "w", "m", "y"}, q.timelimit):
-		return query{}, nil, fmt.Errorf("%s is %q, not d, w, m or y.", ddgsconfig.TimeLimit, q.timelimit)
+		return query{}, nil, fmt.Errorf("invalid %s %q: expected d, w, m, or y", ddgsconfig.TimeLimit, q.timelimit)
 	}
 	proxy, err := proxyURL(cfg.GetString(ddgsconfig.Proxy))
 	return q, proxy, err
 }
 
-// proxyURL returns the setting's proxy, or nil when the setting is empty. tb is the Tor Browser proxy.
+// proxyURL parses a proxy setting, expanding "tb" to the Tor Browser SOCKS5 address.
 func proxyURL(setting string) (*url.URL, error) {
 	setting = strings.TrimSpace(setting)
 	switch setting {
@@ -143,13 +142,12 @@ func proxyURL(setting string) (*url.URL, error) {
 	}
 	address, err := url.Parse(setting)
 	if err != nil || address.Scheme == "" || address.Host == "" {
-		return nil, fmt.Errorf("%s is %q, not a proxy address such as socks5h://127.0.0.1:9150.", ddgsconfig.Proxy, setting)
+		return nil, fmt.Errorf("invalid %s %q: expected a proxy URL such as socks5h://127.0.0.1:9150", ddgsconfig.Proxy, setting)
 	}
 	return address, nil
 }
 
-// transport returns one search's connections for the settings' profile, through the setting's proxy when it is set, otherwise through
-// the profile's proxy.
+// transport clones the configured HTTP transport and applies any custom proxy URL.
 func transport(cfg *config.Config, proxy *url.URL) *http.Transport {
 	connections := httpx.Transport(cfg.Getenv).Clone()
 	if proxy != nil {
@@ -158,7 +156,7 @@ func transport(cfg *config.Config, proxy *url.URL) *http.Transport {
 	return connections
 }
 
-// run is one engine's running search.
+// run tracks an in-flight search on a single engine.
 type run struct {
 	engine  engine
 	over    chan struct{}
@@ -175,8 +173,7 @@ func (r *run) done() bool {
 	}
 }
 
-// gather asks the engines a few at a time, and skips an engine after another engine with its provider answered, until there are enough
-// pages. Then it stops the running engines and waits for them. When no engine answered, it returns the last engine failure.
+// gather queries engines concurrently in batches, skipping duplicate providers once one responds, until limit results are collected.
 func gather(ctx context.Context, cfg *config.Config, connections *http.Transport, proxied bool, q query, limit int) ([]result, error) {
 	ctx, stop := context.WithCancel(ctx)
 	var started []*run
@@ -244,8 +241,7 @@ func gather(ctx context.Context, cfg *config.Config, connections *http.Transport
 	return nil, errors.New("No results found.")
 }
 
-// wait waits until every run ended or one failed, up to a request's patience, like concurrent.futures' wait for the first exception. It
-// returns the search's error when the search ends first.
+// wait blocks until all runs finish, any run fails, the per-request timeout expires, or ctx is canceled.
 func wait(ctx context.Context, runs []*run, finished <-chan struct{}) error {
 	timer := time.NewTimer(patience)
 	defer timer.Stop()
@@ -272,7 +268,7 @@ func wait(ctx context.Context, runs []*run, finished <-chan struct{}) error {
 	}
 }
 
-// Results of several engines, each page once with the longest body given for it, counting the engines that gave it
+// merge deduplicates results by URL, keeping the longest description and counting matching engines.
 type merge struct {
 	keys   []string
 	best   map[string]result
@@ -291,7 +287,7 @@ func (m *merge) add(results []result) {
 	}
 }
 
-// Pages given by the most engines first, the first given first among equals
+// results returns merged hits sorted by descending engine count, preserving insertion order on ties.
 func (m *merge) results() []result {
 	keys := slices.Clone(m.keys)
 	slices.SortStableFunc(keys, func(a, b string) int { return m.counts[b] - m.counts[a] })
@@ -302,8 +298,7 @@ func (m *merge) results() []result {
 	return out
 }
 
-// rank orders the results: Wikipedia first, then pages that match a query word in title and body, in the title, in the body, and the
-// rest. Wikimedia category pages are left out. Words have three letters or more.
+// rank prioritizes Wikipedia results, then title+body matches, title matches, body matches, and remaining results, excluding Wikimedia category pages.
 func rank(results []result, text string) []result {
 	var words []string
 	for _, word := range strings.FieldsFunc(strings.ToLower(text), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsNumber(r) && r != '_' }) {

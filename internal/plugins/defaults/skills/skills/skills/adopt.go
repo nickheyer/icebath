@@ -16,40 +16,40 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// A skill of this computer brought in from another agent, such as one another coding agent keeps in its own skills folder
+// Local represents a skill imported from another coding agent on this machine.
 type Local struct {
-	// What it is installed as
+	// Name under which the skill will be installed.
 	Name string
-	// Where it is read from, or, for none, the files it is made of by their path inside it
+	// Folder is the source directory on disk; if empty, Files maps relative paths to file contents.
 	Folder string
 	Files  map[string]string
-	// Which category's folder it goes in, none for the top of the skills folder
+	// Category is the target subdirectory in the skills folder, or empty to install at the root.
 	Category string
-	// Program it comes from, which the lock and the audit name as its source, the other agent's name
+	// Source is the originating agent name recorded in the lockfile and audit log.
 	Source string
 }
 
-// What bringing a skill in came to, or would come to
+// Adopted describes the actual or dry-run outcome of importing a local skill.
 type Adopted struct {
 	Outcome Outcome
-	// What the scan found, safe, caution or dangerous, and the decision of the hub's policy in words
+	// Verdict is the scan result (safe, caution, or dangerous), and Why explains the hub policy decision.
 	Verdict, Why string
-	// The scan's findings as a user reads them
+	// Report is the user-facing scan summary.
 	Report string
-	// It goes in only when the user takes it all the same, as a skill the scan found risky patterns in
+	// Asks is true when risky patterns require user confirmation before installation.
 	Asks bool
-	// Folder it was installed in
+	// Dir is the installed skill directory.
 	Dir string
 }
 
-// Most a skill brought in may hold, as a download of the hub may
+// Maximum file count and total byte size allowed for an imported skill, matching hub downloads.
 const (
 	adoptFiles = 500
 	adoptBytes = 16 << 20
 )
 
-// Gathers the files of a local skill as a bundle holds them: those of its folder, the folder's links followed at its top alone, with
-// folders of version control and of dependencies left out. Refused for a link inside it or a folder too big to be a skill
+// files collects the files of a local skill, following top-level directory symlinks while
+// skipping VCS and dependency directories. It rejects internal symlinks and oversized directories.
 func (l Local) files() ([]File, error) {
 	if l.Folder == "" {
 		var out []File
@@ -85,7 +85,7 @@ func (l Local) files() ([]File, error) {
 			return nil
 		}
 		if entry.Type()&fs.ModeSymlink != 0 {
-			return fmt.Errorf("%s is a link, which a skill may not hold", filepath.ToSlash(rel))
+			return fmt.Errorf("%s is a symlink, which skills cannot contain", filepath.ToSlash(rel))
 		}
 		if !entry.Type().IsRegular() {
 			return nil
@@ -96,7 +96,7 @@ func (l Local) files() ([]File, error) {
 		}
 		total += len(data)
 		if len(out) >= adoptFiles || total > adoptBytes {
-			return fmt.Errorf("it holds more than %d files or %s, more than a skill may", adoptFiles, strs.Size(adoptBytes))
+			return fmt.Errorf("exceeds limit of %d files or %s", adoptFiles, strs.Size(adoptBytes))
 		}
 		out = append(out, File{Path: filepath.ToSlash(rel), Data: data})
 		return nil
@@ -104,10 +104,9 @@ func (l Local) files() ([]File, error) {
 	return out, err
 }
 
-// Brings a skill of this computer in through the pipeline a download goes through: its files set aside in quarantine, scanned with the guard
-// of the hub as a skill of the community, then placed and recorded in the lock and the audit. A skill the scan finds risky patterns in
-// goes in only when force says the user took it all the same, and one the scan finds dangerous never. With look alone nothing is
-// installed: what the scan says is all it comes to
+// Adopt imports a local skill through the standard download pipeline: quarantine files, scan with
+// community trust, and install with lockfile and audit entries. Risky skills require force,
+// dangerous skills are always blocked, and look=true runs the scan without installing.
 func (h *Hub) Adopt(ctx context.Context, scope *skills.Scope, local Local, force, look bool, say Say) (Adopted, error) {
 	r := h.run(scope, say)
 	if err := r.ensure(); err != nil {
@@ -116,10 +115,10 @@ func (h *Hub) Adopt(ctx context.Context, scope *skills.Scope, local Local, force
 	h.expire(r)
 	files, err := local.files()
 	if err != nil {
-		return Adopted{Outcome: Failed, Why: "It can't be brought in: " + strs.Sentence(err.Error())}, nil
+		return Adopted{Outcome: Failed, Why: "Cannot import skill: " + strs.Sentence(err.Error())}, nil
 	}
 	if !slices.ContainsFunc(files, func(f File) bool { return f.Path == "SKILL.md" }) {
-		return Adopted{Outcome: Failed, Why: "It holds no SKILL.md."}, nil
+		return Adopted{Outcome: Failed, Why: "Missing SKILL.md."}, nil
 	}
 	bundle := &Bundle{Name: local.Name, Files: files, Source: local.Source, Identifier: local.Source + "/" + local.Name, Trust: "community",
 		Metadata: map[string]any{"imported_from": local.Folder}}
@@ -133,8 +132,7 @@ func (h *Hub) Adopt(ctx context.Context, scope *skills.Scope, local Local, force
 		}
 		return Adopted{Outcome: Failed}, err
 	}
-	// The program it comes from and the name it has are the other agent's words: they name the source, never its trust, which stays the
-	// community's
+	// Use the source and name only as metadata; trust always stays community.
 	req := skills.ScanRequest{Dir: dir, Source: untrusted(bundle.Identifier, bundle.Source), Trust: bundle.Trust, Skill: true}
 	result, prov, err := r.scan(ctx, req, "file://"+filepath.ToSlash(local.Folder), r.scanCache())
 	if err != nil {

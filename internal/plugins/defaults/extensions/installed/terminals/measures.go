@@ -8,10 +8,10 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/monitoring"
 )
 
-// Happening of a command whose extension stopped answering while it ran in its place
+// lost is the monitoring event name when an extension stops responding during a command.
 const lost = "icebath.extensions.terminal.lost"
 
-// What the places of extensions measure of themselves: the environments they keep now, and the commands lost with their extension
+// counts exports metrics and events for extension terminal environments and lost commands.
 type counts struct {
 	places *places
 }
@@ -19,19 +19,19 @@ type counts struct {
 func (c counts) Metrics() []monitoring.Metric {
 	profiled := []monitoring.Label{{Name: "profile", Opaque: true}}
 	return []monitoring.Metric{
-		{Name: "icebath.extensions.terminal.environments", About: "Environments the places extensions bring keep for sessions now",
+		{Name: "icebath.extensions.terminal.environments", About: "Active environments managed by extension terminal backends",
 			Unit: "{environment}", Kind: monitoring.Gauge, Labels: profiled, Read: c.kept},
-		{Name: "icebath.extensions.terminal.losses", About: "Commands whose extension stopped answering while they ran in its place",
+		{Name: "icebath.extensions.terminal.losses", About: "Commands lost when their terminal extension stopped responding",
 			Unit: "{command}", Kind: monitoring.Counter, Labels: append(profiled, monitoring.Label{Name: "extension", Opaque: true}), From: lost},
 	}
 }
 
 func (counts) Happenings() []monitoring.Happening {
-	return []monitoring.Happening{{Name: lost, About: "A command ran in a place an extension brings and the extension stopped answering",
+	return []monitoring.Happening{{Name: lost, About: "Extension stopped responding during a terminal command",
 		Severity: monitoring.Warning, Labels: []monitoring.Label{{Name: "profile", Opaque: true}, {Name: "extension", Opaque: true}}}}
 }
 
-// Environments kept now, one point for each profile that keeps any
+// kept returns active environment counts per profile.
 func (c counts) kept(context.Context) []monitoring.Point {
 	c.places.mu.Lock()
 	kept := maps.Clone(c.places.kept)

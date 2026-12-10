@@ -56,8 +56,8 @@ func token(auth map[string]any, name string) string {
 	return strings.TrimSpace(value)
 }
 
-// accountHeaders returns the account headers of the Codex CLI's sign-in: those its access token's claims state, with the account id its
-// auth.json keeps winning over the claim, as the Codex CLI sends it
+// accountHeaders returns Codex CLI account headers from the access token claims,
+// overriding the account ID with the value from auth.json if present.
 func accountHeaders(auth map[string]any, access string) map[string]string {
 	headers := openaimodels.AccountHeaders(access)
 	if id := token(auth, "account_id"); id != "" {
@@ -90,13 +90,13 @@ func (b *borrowed) Why(account credentials.Account) (string, bool) {
 	path := AuthPath(account.Fields.Getenv)
 	switch auth := readAuth(path); {
 	case account.Ignores(CodexCLI):
-		return "It uses the sign-in of Codex CLI, which " + account.Provider.Label() + " leaves out until you turn it on again.", true
+		return "This account uses the Codex CLI sign-in, which " + account.Provider.Label() + " excludes until re-enabled.", true
 	case auth == nil:
-		return "It uses the sign-in of Codex CLI, and none was found in " + fsx.Tilde(path) + ". Sign in with `codex login`, then try again.", true
+		return "This account uses the Codex CLI sign-in, which was not found at " + fsx.Tilde(path) + ". Sign in with `codex login` and try again.", true
 	case token(auth, "access_token") == "":
-		return "Codex CLI signs in with an API key rather than a ChatGPT account. Sign in with `codex login`, then try again.", true
+		return "Codex CLI is signed in with an API key rather than a ChatGPT account. Sign in with `codex login` and try again.", true
 	}
-	return "The sign-in of Codex CLI in " + fsx.Tilde(path) + " ran out and could not be renewed. Sign in again with `codex login`.", true
+	return "The Codex CLI sign-in at " + fsx.Tilde(path) + " expired and could not be refreshed. Sign in again with `codex login`.", true
 }
 
 func (b *borrowed) Due(account credentials.Account) bool {
@@ -142,8 +142,8 @@ func (b *borrowed) Renew(ctx context.Context, account credentials.Account) (bool
 			return true, nil
 		}
 		if failure, ok := errors.AsType[*credentials.AuthError](err); ok && failure.Relogin {
-			failure.Message = "The Codex CLI sign-in could not be renewed. Sign in with `codex login` again, or sign in to " +
-				account.Provider.Label() + " with a ChatGPT account of icebath's own in /providers."
+			failure.Message = "The Codex CLI sign-in could not be refreshed. Run `codex login` again, or sign in to " +
+				account.Provider.Label() + " directly with a ChatGPT account in /providers."
 		}
 		return true, err
 	}

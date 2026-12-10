@@ -7,13 +7,11 @@ import (
 	"unicode/utf8"
 )
 
-// Code points a result of a tool that runs commands stays under to be read as the envelope of a command refused before it ran
+// Maximum rune length for a command result to be parsed as a pre-execution refusal envelope.
 const refusalChars = 65_536
 
-// Refused reports whether a call's result says the call was refused before it ran, the evidence a turn counts to tell a turn whose every
-// attempted call was refused: a result that carries the guardrail refusal mark, and for a tool that runs commands the envelope of a command
-// that a guard or the approvals blocked, or that waits on the user's approval. A failure of a call that ran, an error and a hook's block are
-// no refusals.
+// Refused reports whether result indicates the call was refused before execution (via guardrail_refusal or a blocked/pending command envelope).
+// Execution failures, generic errors, and hook blocks return false.
 func Refused(def Def, result string) bool {
 	if object := Object(result); object != nil && object[GuardrailRefusal] == true {
 		return true
@@ -21,8 +19,7 @@ func Refused(def Def, result string) bool {
 	return def.Runs == RunsCommands && blockedCommand(result)
 }
 
-// Whether a result is the envelope of a command that never ran: a JSON object with empty output, exit code -1 for the approvals or the
-// working folder and 1 for a guard, an error, and a blocked or waiting status or the mark of a pending approval
+// blockedCommand reports whether result is a pre-execution refusal JSON envelope (empty output, exit_code -1 or 1, error key, and blocked/pending status).
 func blockedCommand(result string) bool {
 	if utf8.RuneCountInString(result) >= refusalChars || !strings.HasPrefix(strings.TrimLeftFunc(result, unicode.IsSpace), "{") {
 		return false

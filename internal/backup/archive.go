@@ -26,7 +26,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Why a backup was taken, which its manifest names and the name of an archive starts with
+// Backup creation reasons recorded in manifests and archive filename prefixes.
 const (
 	ByHand     = "hand"
 	BySchedule = "schedule"
@@ -34,49 +34,49 @@ const (
 	ByRestore  = "restore"
 )
 
-// How the name of an archive starts, by why it was taken
+// Archive filename prefixes keyed by backup reason.
 var prefixes = map[string]string{ByHand: "icebath-backup-", BySchedule: "scheduled-", ByUpdate: "pre-update-"}
 
-// How long a copy of a database waits for its writers
+// copyWait bounds how long SQLite backup waits for active writers.
 const copyWait = 10 * time.Second
 
-// What a backup is asked to hold, and where it goes
+// Ask configures which profiles, shared state, and secrets to include in a backup archive and where to write it.
 type Ask struct {
-	// Profiles whose folders it holds, every profile when none
+	// Profiles to include; empty backs up all profiles.
 	Profiles []string
-	// What every profile shares is left out, for a backup of one profile to bring into another installation
+	// Alone excludes shared data and external paths for portable single-profile exports.
 	Alone bool
-	// Keys and passwords are left out whatever the settings say
+	// Bare excludes secrets and scrubs mixed files regardless of config settings.
 	Bare bool
-	// File or folder it is written to, the folder of archives when empty
+	// Output specifies a destination file or directory; empty uses the configured archive folder.
 	Output string
 }
 
-// What a backup or a restore tells as it goes: a line a user reads, empty while it only moves on, and how far it got of the files,
-// both negative for a line that leaves the count as it was
+// Progress receives status messages and file completion counts during backup or restore operations.
+// Negative done/total values indicate a status update without changing the progress bar counts.
 type Progress func(line string, done, total int)
 
-// Says nothing
+// quiet is a no-op Progress callback.
 func quiet(string, int, int) {}
 
-// An archive written
+// Made describes a completed backup archive.
 type Made struct {
 	Path     string
 	Manifest *Manifest
-	// Bytes of the archive
+	// Size is the archive file size in bytes.
 	Size int64
-	// Archives removed past the number kept
+	// Pruned lists older archives removed by retention policy.
 	Pruned []string
 }
 
-// Holds less than was asked: files that could not be taken, which the manifest lists with why
+// Incomplete reports whether any files failed to back up and were omitted from the archive.
 func (m Made) Incomplete() bool {
 	return len(m.Manifest.Failed) > 0
 }
 
-// Takes a full backup into one signed archive, for a user who asked
+// Create writes a full signed backup archive for a manual request.
 func (b *Backup) Create(ctx context.Context, ask Ask, progress Progress) (Made, error) {
-	// Asked before the lock as well as in create, so a refused backup never waits behind another one or reads as ErrBusy
+	// Check tooling permissions before acquiring the lock so refused requests do not block or report ErrBusy.
 	if err := b.config.FileTooling("Backup"); err != nil {
 		return Made{}, err
 	}
@@ -89,7 +89,7 @@ func (b *Backup) Create(ctx context.Context, ask Ask, progress Progress) (Made, 
 	return made, err
 }
 
-// Writes the archive of the ask for the reason, the lock of backups held, then removes the oldest of the reason past those kept
+// create writes the archive while holding the backup lock, then prunes older archives for reason.
 func (b *Backup) create(ctx context.Context, ask Ask, reason string, why purpose, progress Progress) (Made, error) {
 	if err := b.config.FileTooling("Backup"); err != nil {
 		return Made{}, err
@@ -105,7 +105,7 @@ func (b *Backup) create(ctx context.Context, ask Ask, reason string, why purpose
 	if err != nil {
 		return Made{}, err
 	}
-	progress("Looking through what to back up...", 0, 0)
+	progress("Scanning backup files...", 0, 0)
 	p := b.plan(parts, why)
 	if ask.Bare {
 		p.secrets = false
@@ -125,17 +125,16 @@ func (b *Backup) create(ctx context.Context, ask Ask, reason string, why purpose
 		made.Size = info.Size()
 	}
 	keep := map[string]string{ByHand: backupconfig.Keep, BySchedule: backupconfig.ScheduleKeep, ByUpdate: backupconfig.UpdateKeep}[reason]
-	// Older archives go only once this one holds all it was asked to, and only from the folder of archives
+	// Only prune older archives in the managed folder after a complete backup.
 	if keep != "" && !made.Incomplete() && filepath.Dir(out) == b.Folder() {
 		made.Pruned = b.prune(reason, b.config.GetInt(keep), out)
 	}
 	log.Info().Str("archive", out).Int("files", len(m.Members)).Int64("bytes", made.Size).Int("failed", len(m.Failed)).
-		Str("reason", reason).Msg("Took a backup")
+		Str("reason", reason).Msg("Created backup archive")
 	return made, nil
 }
 
-// File an archive is written to: the one asked for, a .zip ending added, in the folder asked for under the name of the reason, otherwise in
-// the folder of archives
+// output resolves a unique destination .zip path for the archive.
 func (b *Backup) output(asked, reason string) (string, error) {
 	name := prefixes[cmp.Or(reason, ByHand)] + time.Now().UTC().Format(stamp) + ".zip"
 	out := filepath.Join(b.Folder(), name)
@@ -151,9 +150,9 @@ func (b *Backup) output(asked, reason string) (string, error) {
 		}
 	}
 	if err := os.MkdirAll(filepath.Dir(out), 0o700); err != nil {
-		return "", fmt.Errorf("The folder %s can't be made: %s", filepath.Dir(out), strs.Sentence(err.Error()))
+		return "", fmt.Errorf("Cannot create folder %s: %s", filepath.Dir(out), strs.Sentence(err.Error()))
 	}
-	// A name taken a moment ago gets a number
+	// Disambiguate collisions within the same second.
 	base := strings.TrimSuffix(out, ".zip")
 	for i := 2; fsx.Lexists(out); i++ {
 		out = base + "-" + strconv.Itoa(i) + ".zip"
@@ -161,18 +160,18 @@ func (b *Backup) output(asked, reason string) (string, error) {
 	return out, nil
 }
 
-// How the time a backup was taken is written in its name, UTC, so names sort as times do
+// stamp formats UTC timestamps in backup filenames for chronological sorting.
 const stamp = "20060102-150405"
 
-// Writes the members and the signed manifest into an archive at out, through a file beside it that takes its place once whole, for its
-// owner alone. A member that can't be read is left out and named in the manifest. Anything else that fails fails the archive
+// write streams members and the signed manifest to a 0600 temporary file before renaming to out.
+// Unreadable individual members are recorded in m.Failed and skipped.
 func (b *Backup) write(ctx context.Context, out string, m *Manifest, members []member, progress Progress) (err error) {
 	dir, mine := filepath.Dir(out), ".icebath-backup-"+strconv.Itoa(os.Getpid())+"-"
 	sweepLeft(dir, archiveName, stageName)
 	partial := filepath.Join(dir, mine+filepath.Base(out)+".partial")
 	file, err := os.OpenFile(partial, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
-		return fmt.Errorf("The archive can't be written to %s: %s", dir, strs.Sentence(err.Error()))
+		return fmt.Errorf("Cannot write archive to %s: %s", dir, strs.Sentence(err.Error()))
 	}
 	defer func() {
 		if err != nil {
@@ -198,7 +197,7 @@ func (b *Backup) write(ctx context.Context, out string, m *Manifest, members []m
 		}
 		if problem != "" {
 			m.Failed = append(m.Failed, x.name+": "+problem)
-			progress("Left out "+x.name+": "+problem, i+1, total)
+			progress("Skipped "+x.name+": "+problem, i+1, total)
 			continue
 		}
 		m.Members = append(m.Members, entry)
@@ -229,9 +228,8 @@ func (b *Backup) write(ctx context.Context, out string, m *Manifest, members []m
 	return fsx.Retry(func() error { return os.Rename(partial, out) })
 }
 
-// Adds one member to the archive: a link as its text, a database through a copy SQLite takes of it, a file that holds credentials among
-// other things without them for an archive that holds no keys, any other file as it is. Why it was left out when it could not be read; an
-// error only for what fails the archive
+// add writes a single member (symlink, scrubbed mixed file, SQLite database copy, or regular file) into zw.
+// Unreadable members return a non-empty skip reason; fatal archive errors return a non-nil error.
 func (b *Backup) add(ctx context.Context, zw *zip.Writer, x member, staging string, bare bool, progress Progress) (Entry, string, error) {
 	entry := Entry{Name: x.name, Mode: uint32(x.mode), Kind: x.kind.String(), Database: x.database, Title: x.title, Mixed: x.mixed,
 		Link: x.link}
@@ -277,7 +275,7 @@ func (b *Backup) add(ctx context.Context, zw *zip.Writer, x member, staging stri
 	}
 	from := x.path
 	if x.database {
-		progress("Copying the database "+x.name+"...", -1, -1)
+		progress("Copying database "+x.name+"...", -1, -1)
 		staged := filepath.Join(staging, strconv.Itoa(len(x.name))+"-"+filepath.Base(x.path))
 		if err := sqlitex.Copy(ctx, x.path, staged, copyWait); err != nil {
 			if ctx.Err() != nil {
@@ -288,11 +286,11 @@ func (b *Backup) add(ctx context.Context, zw *zip.Writer, x member, staging stri
 		defer sqlitex.Remove(staged)
 		switch verdict := sqlitex.Check(ctx, staged, true, true, checkLimit); verdict.Valid {
 		case sqlitex.Bad:
-			log.Warn().Str("database", x.path).Str("reason", verdict.Message).Msg("A database in the backup is damaged and was copied unchanged")
-			progress("The database "+x.name+" is damaged and was copied unchanged: "+strs.Sentence(verdict.Message), -1, -1)
+			log.Warn().Str("database", x.path).Str("reason", verdict.Message).Msg("Database in backup is damaged and was copied as-is")
+			progress("Database "+x.name+" is damaged and was copied as-is: "+strs.Sentence(verdict.Message), -1, -1)
 		case sqlitex.Unknown:
-			log.Warn().Str("database", x.path).Str("reason", verdict.Message).Msg("A database in the backup could not be checked and was copied unchanged")
-			progress("The database "+x.name+" could not be checked at the moment and was copied unchanged: "+strs.Sentence(verdict.Message), -1, -1)
+			log.Warn().Str("database", x.path).Str("reason", verdict.Message).Msg("Database in backup could not be checked and was copied as-is")
+			progress("Database "+x.name+" could not be checked and was copied as-is: "+strs.Sentence(verdict.Message), -1, -1)
 		}
 		from = staged
 	}
@@ -309,27 +307,27 @@ func (b *Backup) add(ctx context.Context, zw *zip.Writer, x member, staging stri
 	digest := sha256.New()
 	n, err := io.Copy(io.MultiWriter(w, digest), in)
 	if err != nil {
-		return Entry{}, "", fmt.Errorf("%s could not be fully read into the archive: %s", x.path, strs.Sentence(err.Error()))
+		return Entry{}, "", fmt.Errorf("Failed to read %s into archive: %s", x.path, strs.Sentence(err.Error()))
 	}
 	entry.Size, entry.Digest = n, hexOf(digest)
 	return entry, "", nil
 }
 
-// Sum of the hash in hex
+// hexOf returns the hex-encoded digest from h.
 func hexOf(h hash.Hash) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// What a full backup holds of one thing the features keep
+// Content summarizes files and byte totals grouped by feature title for a planned backup.
 type Content struct {
-	// What the features call it, or the part of the installation it is in
+	// Title is the feature label or installation area name.
 	Title string
 	Kind  Kind
 	Files int
 	Bytes int64
 }
 
-// What a full backup of the ask would hold now, largest first, and the titles the settings leave out
+// Contents previews the grouped file and size breakdown for ask, sorted largest first, along with excluded titles.
 func (b *Backup) Contents(ask Ask) ([]Content, []string, error) {
 	if err := b.config.FileTooling("Backup"); err != nil {
 		return nil, nil, err
@@ -371,36 +369,36 @@ func (b *Backup) Contents(ask Ask) ([]Content, []string, error) {
 	return out, p.left, nil
 }
 
-// What a file no feature named is listed as, by the part it is in
+// untitled returns a fallback group label for files without an explicit feature title.
 func untitled(name string) string {
 	switch {
 	case strings.HasPrefix(name, sharedPart+"/"):
 		return "Other shared files"
 	case strings.HasPrefix(name, profilesPart+"/"):
 		profile, _, _ := strings.Cut(strings.TrimPrefix(name, profilesPart+"/"), "/")
-		return "Other files in the " + profile + " profile"
+		return "Other files in profile " + profile
 	}
-	return "Files outside the settings folder"
+	return "Files outside settings folder"
 }
 
-// An archive in the folder of archives as a list shows it
+// Archive describes a backup archive file and its parsed manifest metadata.
 type Archive struct {
 	Path string
 	Size int64
-	// When the file was written, which is when it was taken
+	// Modified is the creation or file modification timestamp.
 	Modified time.Time
-	// What it holds and who signed it, nil with the reason it does not read
+	// Manifest and Signer are populated when readable; Problem describes read/parse failures.
 	Manifest *Manifest
 	Signer   Signer
 	Problem  string
 }
 
-// Name of the archive's file
+// Name returns the base filename of the archive.
 func (a Archive) Name() string {
 	return filepath.Base(a.Path)
 }
 
-// Why the archive was taken, by its manifest or by its name
+// Reason returns the archive's backup reason from its manifest or filename prefix.
 func (a Archive) Reason() string {
 	if a.Manifest != nil {
 		return a.Manifest.Reason
@@ -408,7 +406,7 @@ func (a Archive) Reason() string {
 	return reasonOf(a.Name())
 }
 
-// Why an archive of the name was taken, by how its name starts. Empty for an archive no backup of icebath named
+// reasonOf infers the backup reason from a filename prefix, or "" if unrecognized.
 func reasonOf(name string) string {
 	for reason, prefix := range prefixes {
 		if strings.HasPrefix(name, prefix) {
@@ -418,7 +416,7 @@ func reasonOf(name string) string {
 	return ""
 }
 
-// Every archive in the folder of archives, the newest first, each with its manifest read
+// Archives lists all .zip archives in the configured archive folder, newest first.
 func (b *Backup) Archives() ([]Archive, error) {
 	entries, err := os.ReadDir(b.Folder())
 	if errors.Is(err, fs.ErrNotExist) {
@@ -438,7 +436,7 @@ func (b *Backup) Archives() ([]Archive, error) {
 	return out, nil
 }
 
-// The archive at the path as a list shows it, read wherever it lies
+// Look inspects a single archive file at path and reads its manifest and signature.
 func (b *Backup) Look(path string) Archive {
 	a := Archive{Path: path}
 	info, err := os.Stat(path)
@@ -461,11 +459,11 @@ func (b *Backup) Look(path string) Archive {
 	return a
 }
 
-// The archive a user names: a path, or the name of one in the folder of archives, or its place in the list from one
+// Find resolves a backup archive by path, filename in the archive folder, or 1-based list index.
 func (b *Backup) Find(name string) (string, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
-		return "", errors.New("Give the archive's file or its number in the archive list.")
+		return "", errors.New("Specify an archive path or its number in the archive list.")
 	}
 	if n, err := strconv.Atoi(name); err == nil && !strings.HasSuffix(name, ".zip") {
 		archives, err := b.Archives()
@@ -473,7 +471,7 @@ func (b *Backup) Find(name string) (string, error) {
 			return "", err
 		}
 		if n < 1 || n > len(archives) {
-			return "", fmt.Errorf("There is no archive number %d. The list has %s.", n, strs.Count(len(archives), "archive"))
+			return "", fmt.Errorf("Archive #%d not found. The list contains %s.", n, strs.Count(len(archives), "archive"))
 		}
 		return archives[n-1].Path, nil
 	}
@@ -485,12 +483,12 @@ func (b *Backup) Find(name string) (string, error) {
 		}
 	}
 	if !fsx.Exists(at) {
-		return "", fmt.Errorf("There is no archive at %s.", at)
+		return "", fmt.Errorf("Archive not found at %s.", at)
 	}
 	return at, nil
 }
 
-// Removes the oldest archives of the reason past those kept, never the one just written: what it removed
+// prune removes the oldest archives for reason beyond keep, sparing written, and returns removed paths.
 func (b *Backup) prune(reason string, keep int, written string) []string {
 	if keep <= 0 {
 		return nil
@@ -510,7 +508,7 @@ func (b *Backup) prune(reason string, keep int, written string) []string {
 			continue
 		}
 		if err := os.Remove(a.Path); err != nil {
-			log.Warn().Str("archive", a.Path).Err(err).Msg("An old archive could not be removed")
+			log.Warn().Str("archive", a.Path).Err(err).Msg("Failed to remove old archive")
 			continue
 		}
 		removed = append(removed, a.Path)
@@ -518,8 +516,7 @@ func (b *Backup) prune(reason string, keep int, written string) []string {
 	return removed
 }
 
-// Removes the oldest archives icebath made past keep of each reason, now: those of the schedule and of updates by their own settings
-// when keep is zero. What it removed
+// Prune removes older archives beyond keep (or each reason's configured retention when keep <= 0).
 func (b *Backup) Prune(ctx context.Context, keep int) ([]string, error) {
 	var removed []string
 	err := b.exclusive(ctx, busyWait, func() error {
@@ -536,7 +533,7 @@ func (b *Backup) Prune(ctx context.Context, keep int) ([]string, error) {
 	return removed, err
 }
 
-// Removes the archive at the path, one of the folder of archives or any the user names
+// Remove deletes an icebath backup archive at path while holding the backup lock.
 func (b *Backup) Remove(ctx context.Context, path string) error {
 	return b.exclusive(ctx, busyWait, func() error {
 		src, err := openSource(path)
@@ -546,7 +543,7 @@ func (b *Backup) Remove(ctx context.Context, path string) error {
 		_, _, readErr := b.read(src)
 		src.close()
 		if readErr != nil {
-			return fmt.Errorf("%s is not an icebath backup, so it was left in place.", path)
+			return fmt.Errorf("%s is not an icebath backup archive; leaving it untouched.", path)
 		}
 		return os.Remove(path)
 	})

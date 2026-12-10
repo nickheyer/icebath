@@ -10,61 +10,57 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
-// A service that speaks text, what a speech plugin registers as a voice
+// Voice describes a registered text-to-speech provider.
 type Voice struct {
-	// As tts.provider names it
+	// Provider ID used in tts.provider.
 	Name  string
 	Title string
 	About string
-	// Name the log says it speaks with, such as OpenAI TTS. The title when empty
+	// Short display label used in logs (defaults to Title).
 	Label string
-	// Runs on this machine
+	// Local indicates on-device synthesis.
 	Local bool
-	// A program of yours, which the settings hold
+	// Program indicates a user-configured CLI command.
 	Program bool
-	// Whether it can speak with the profile's settings now, its key or engine there, never installing anything
+	// Ready reports whether the voice can synthesize with current settings (must not install anything).
 	Ready func(job *Job) bool
-	// Most characters one request takes, which longer text is split under; tts.<name>.max_text_length wins over it
+	// Limit returns the maximum character count per request (overridden by tts.<name>.max_text_length).
 	Limit func(job *Job) int
-	// Writes the speech of the request's text to its path in the format the path's extension names where the service can, answering the
-	// path it wrote, which may differ
+	// Synthesize writes speech for request.Text to request.Path (or returns the actual path written).
 	Synthesize func(ctx context.Context, job *Job, request Request) (string, error)
-	// Speech as PCM while it is made, nil for a voice that writes whole files only
+	// Stream provides live PCM synthesis, or nil for file-only voices.
 	Stream *Stream
-	// How it gives the Ogg Opus a chat app shows as a voice bubble
+	// Opus specifies how the voice produces Ogg Opus audio for voice bubbles.
 	Opus Opus
-	// Extension of the files it writes whatever it is asked, such as a program of yours that writes wav. Empty for one that follows the
-	// path
+	// Format overrides the output extension when the voice only writes a fixed format (such as wav).
 	Format string
-	// Readies and frees what it keeps loaded, nil for a voice that keeps nothing
+	// Warm and Release preload and unload resident model state when non-nil.
 	Warm, Release func(ctx context.Context, job *Job) error
-	// Keeps a model loaded between requests, unloaded once no lease holds speech warm
+	// Resident keeps models loaded in memory between requests until all warm leases expire.
 	Resident bool
-	// Lets the model pick a voice per call and search for one, nil for a voice whose voice the user sets
+	// Picker enables per-call voice selection and search by the model.
 	Picker *Picker
-	// Voices it speaks with as one catalog, which the host offers as the list of the catalog's setting and, where the model may pick, as
-	// its Picker. nil for a voice that lists none or gives both itself
+	// Catalog provides dynamic voice lists for settings choices and model selection.
 	Catalog *Catalog
-	// What a user sets up to use it
+	// Setup defines required keys, sign-in, packages, and system tools.
 	Setup Setup
-	// Settings of it a user picks from a list on its page in Voice, such as its voice or model
+	// Choices defines selectable settings rendered on the Voice settings page.
 	Choices []Choices
 }
 
-// Values a user may pick for one setting of a service on its page in Voice, listed when the list is opened
+// Choices defines selectable options for a service setting on the Voice page.
 type Choices struct {
 	Setting string
-	// Values in the order offered, the setting's own value among them or not; none, with why, when they can't be listed now
+	// List returns available choices in display order, or an error explaining why they cannot be fetched.
 	List func(ctx context.Context, job *Job) ([]Pick, error)
 }
 
-// One value a setting of a service may be picked as, with the name a user knows it by and what it is, both empty for a value that says
-// it all
+// Pick represents a single selectable option for a service setting.
 type Pick struct {
 	Value, Title, About string
 }
 
-// Fixed values of a setting
+// Fixed returns Choices backed by a static list of values.
 func Fixed(setting string, values ...string) Choices {
 	picks := make([]Pick, len(values))
 	for i, value := range values {
@@ -73,107 +69,105 @@ func Fixed(setting string, values ...string) Choices {
 	return Choices{Setting: setting, List: func(context.Context, *Job) ([]Pick, error) { return picks, nil }}
 }
 
-// Voices the model may pick from, per call
+// Picker configures per-call voice selection and search for the model.
 type Picker struct {
-	// What the tool's description says of picking, in place of the line saying the user picks
+	// Sentence replaces the default user-configured voice line in the tool description.
 	Sentence string
-	// Description of the voice_id argument
+	// Description for the voice_id tool argument.
 	About string
-	// Schema of the find_voices argument
+	// JSON Schema for the find_voices tool argument.
 	Search map[string]any
-	// Refusal of a voice id the service would not take
+	// Valid validates a per-call voice_id.
 	Valid func(id string) error
-	// One page of voices for a find_voices argument, as the model reads it. An error the model is told
+	// Find queries available voices for find_voices and returns a model-readable result map.
 	Find func(ctx context.Context, job *Job, query map[string]any) (map[string]any, error)
 }
 
-// How a voice gives Ogg Opus
+// Opus specifies how a voice produces Ogg Opus output for voice bubbles.
 type Opus int
 
 const (
-	// Gives none, its files sent as plain attachments
+	// NoOpus sends synthesized files as regular audio attachments.
 	NoOpus Opus = iota
-	// Writes Ogg Opus itself when asked for an .ogg path
+	// NativeOpus writes Ogg Opus directly when given an .ogg path.
 	NativeOpus
-	// Its files are transcoded to Ogg Opus with ffmpeg where the platform shows voice bubbles
+	// TranscodedOpus converts output to Ogg Opus with ffmpeg on voice-bubble platforms.
 	TranscodedOpus
-	// Opted in to voice bubbles, its files always transcoded to Ogg Opus, such as a program of yours marked voice_compatible
+	// OptedOpus always transcodes output to Ogg Opus (for example, voice_compatible user commands).
 	OptedOpus
 )
 
-// What a user sets up to use a service
+// Setup describes prerequisites required to use a speech service.
 type Setup struct {
-	// Variables of the profile's environment that hold its key, the first taking a key pasted in setup
+	// Environment variable names holding the API key (the first receives keys pasted in setup).
 	Keys []string
-	// Provider kind whose sign in serves it in place of a key, connected in Providers
+	// Connected provider kind used in place of an API key.
 	SignIn string
-	// Python set it runs in, installed on request
+	// Python extra installed on request.
 	Extra string
-	// Programs of this machine it needs besides, such as espeak-ng
+	// Required system binaries (such as espeak-ng).
 	Programs []string
-	// Where to get a key
+	// URL where users can obtain an API key.
 	Link string
-	// What it costs and whether it is the one to start with, as the setup lists it: recommended · free, paid, free tier, free
+	// Pricing/recommendation badge shown in setup (for example, recommended · free, paid, free tier, free).
 	Badge string
-	// What it needs to run when none of the rest says, after Needs, such as a transcription program. Empty for a service that runs once the rest
-	// is there
+	// Human-readable requirement shown after "Needs " when none of the structured fields apply.
 	Needs string
 }
 
-// One piece of speech a voice is asked to write
+// Request configures a single speech synthesis call.
 type Request struct {
 	Text string
-	// File to write, whose extension names the format: .mp3 unless asked otherwise, .ogg for a voice bubble, .wav for PCM
+	// Output file path (extension determines format: .mp3 default, .ogg for voice bubbles, .wav for PCM).
 	Path string
-	// Speed the call asked for, 0.25 to 4, 0 when it asked none
+	// Speech rate multiplier (0.25 to 4), or 0 for default.
 	Speed float64
-	// How to speak, which the services that take voice design follow
+	// Optional style/delivery instructions for voices that support voice design.
 	Instructions string
-	// Voice the call picked, empty for the configured one
+	// Per-call voice override, or empty to use the configured voice.
 	Voice string
 }
 
-// PCM a voice makes while it speaks one sentence
+// Stream provides real-time PCM synthesis for a single sentence.
 type Stream struct {
-	// Place among the voices tried when tts.streaming.provider is auto, lower first
+	// Auto-selection priority when tts.streaming.provider is auto (lower wins).
 	Rank int
-	// Name the log gives the stream, such as OpenAI streaming TTS. The title's when empty
+	// Display label for logs (defaults to Title).
 	Label string
-	// Whether it can stream with the profile's settings now
+	// Ready reports whether streaming is available with current profile settings.
 	Ready func(job *Job) bool
-	// Opens the sentence's speech: 16 bit little endian mono PCM at the rate answered, which the reply's own headers may change
+	// Open starts synthesizing text as 16-bit little-endian mono PCM.
 	Open func(ctx context.Context, job *Job, text string) (*PCM, error)
 }
 
 type PCM struct {
 	Rate   int
 	Chunks iter.Seq2[[]byte, error]
-	// Lets go of the speech once it is not read to its end, such as when the app could not take it. nil for speech that holds nothing
+	// Stop releases streaming resources if the consumer stops early.
 	Stop func()
 }
 
-// Settings or credentials keep a service from running: its text tells the user what to set
+// ConfigError indicates missing or invalid configuration or credentials.
 type ConfigError struct{ Message string }
 
 func (e *ConfigError) Error() string { return e.Message }
 
-// Refusal naming what to set
+// Misconfigured constructs a *ConfigError with message.
 func Misconfigured(message string) error { return &ConfigError{Message: message} }
 
-// A local engine is not installed: its text is the whole answer, with the way to install it
+// AbsentError indicates an uninstalled local engine with install instructions.
 type AbsentError struct{ Message string }
 
 func (e *AbsentError) Error() string { return e.Message }
 
 func Absent(message string) error { return &AbsentError{Message: message} }
 
-// Something a service needs on this machine is missing, such as a file a local engine reads
+// DependencyError indicates a missing local runtime dependency such as a model file.
 type DependencyError struct{ Message string }
 
 func (e *DependencyError) Error() string { return e.Message }
 
-// Failure a Python engine answered, read by the kind of error it raised: a bad value a configuration error, a missing file a missing
-// dependency
+// Raised maps a Python exception name and message into a ConfigError, DependencyError, or generic error.
 func Raised(kind, message string) error {
 	switch kind {
 	case "ValueError", "UnicodeDecodeError", "UnicodeEncodeError", "UnicodeError", "JSONDecodeError", "Error":
@@ -184,18 +178,18 @@ func Raised(kind, message string) error {
 	return errors.New(message)
 }
 
-// Whether the error is the configuration error of a service
+// IsConfig reports whether err is a *ConfigError.
 func IsConfig(err error) bool {
 	_, ok := errors.AsType[*ConfigError](err)
 	return ok
 }
 
-// Float of a setting's value, the integers and text YAML gives included
+// Number parses a config setting value as float64.
 func Number(value any) float64 {
 	return cast.ToFloat64(value)
 }
 
-// Speed returns the call's speed, otherwise the service's speed setting, otherwise tts.speed.
+// Speed resolves the playback speed from request, service setting own, or tts.speed.
 func (j *Job) Speed(request Request, own string) (float64, bool) {
 	if request.Speed > 0 {
 		return request.Speed, true
@@ -210,10 +204,10 @@ func (j *Job) Speed(request Request, own string) (float64, bool) {
 	return 1, false
 }
 
-// Ready check of a voice or recognizer with no check of its own
+// always is the default readiness check when Voice.Ready is nil.
 func always(*Job) bool { return true }
 
-// Whether the voice can speak now
+// ready reports whether v can synthesize with job's settings.
 func (v Voice) ready(job *Job) bool {
 	if v.Ready == nil {
 		return always(job)
@@ -221,17 +215,17 @@ func (v Voice) ready(job *Job) bool {
 	return v.Ready(job)
 }
 
-// Settings key a service keeps one of its values under
+// Key joins a config section and setting name.
 func Key(section, name string) string {
 	return section + "." + name
 }
 
-// Chosen returns the service the setting picks, in normal form.
+// Chosen returns the normalized service name selected at key.
 func Chosen(cfg *config.Config, key string) string {
 	return Normal(cfg.GetString(key))
 }
 
-// Whether the voice can speak with the profile's settings now
+// Ready reports whether voice v is ready with the job's profile settings.
 func (j *Job) Ready(v Voice) bool {
 	return v.ready(j)
 }

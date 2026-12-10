@@ -18,20 +18,19 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Longest a person at a window is waited on for a sudo password asked there, as alpha's prompt a viewer answers waits
+// How long a terminal prompt waits for a sudo password.
 const sudoAskWait = 2 * time.Minute
 
-// Longest sudo is given to say whether it needs a password, and to check one, which it answers slowly when the password is wrong
+// Timeouts for probing passwordless sudo and validating a password (sudo delays on failure).
 const (
 	sudoProbe = 3 * time.Second
 	sudoCheck = 15 * time.Second
 )
 
-// Times a user is asked for the sudo password work needs while sudo turns down the one given, as sudo itself asks three times
+// Maximum password prompt attempts before failing.
 const sudoTries = 3
 
-// How asking a person at the windows for a sudo password ended, as the human input hooks name it. Unheard where no window of the profile
-// listened, so nobody was asked
+// Sudo prompt outcomes reported to human input hooks.
 const (
 	sudoProvided  = "provided"
 	sudoSkipped   = "skipped"
@@ -40,59 +39,57 @@ const (
 	sudoUnheard   = "unheard"
 )
 
-// How a place asks a person for the sudo password itself, such as a session with its question or a page with its form: what they typed, empty
-// when they declined or nobody answered
+// SudoAsker prompts the user for a sudo password and returns it, or "" if declined or unanswered.
 type SudoAsker func(ctx context.Context) string
 
-// A sudo password asked of whoever sits at a terminal of icebath, for work no place of its own asks for
+// SudoAsk describes a pending sudo password prompt broadcast to listening terminals.
 type SudoAsk struct {
 	ID string
-	// Profile and session of the work, the session empty for work of none
+	// Profile and session for the command, or empty session if outside a session.
 	Profile, Session string
-	// What runs with sudo, the secrets it holds masked and what could hide part of it made visible
+	// Sanitized command preview with secrets masked.
 	Command string
 	At      time.Time
-	// Asked again, as sudo turned down the password given for it before
+	// True if prompting again after a rejected password.
 	Again bool
 }
 
-// What a window listening for sudo passwords hears: an ask as it comes, or the id of one answered or given up, so the window takes its
-// prompt away
+// SudoEvent delivers either a new prompt or the Settled ID of a resolved prompt to dismiss.
 type SudoEvent struct {
 	Ask     SudoAsk
 	Settled string
 }
 
-// An ask of a sudo password that waits, and where its answer goes
+// pendingSudo tracks an active password prompt and its response channel.
 type pendingSudo struct {
 	ask    SudoAsk
 	answer chan string
 }
 
-// A window listening for sudo passwords: the profile it works on, and where its events go
+// sudoListener represents a subscribed terminal receiving SudoEvents for a profile.
 type sudoListener struct {
 	profile string
 	events  chan SudoEvent
 }
 
-// The asks of sudo passwords that wait and the windows listening for them
+// sudoAsks coordinates pending sudo password prompts across listening terminals.
 type sudoAsks struct {
 	mu        sync.Mutex
 	waiting   map[string]pendingSudo
 	listening map[int]sudoListener
 	next      int
-	// Window id holding a session, empty when none does. nil until Holding is called
+	// Callback returning the window ID holding a session, or "" if unowned.
 	holder func(session string) string
 }
 
-// Sets how to find the window holding a session: its id, or empty when no window holds it
+// Holding registers a callback that resolves which window owns a session.
 func (t *Terminal) Holding(holder func(session string) string) {
 	t.asks.mu.Lock()
 	defer t.asks.mu.Unlock()
 	t.asks.holder = holder
 }
 
-// Whether the window should get the ask: work with no session, a session no window holds, or a session this window holds
+// SudoFor reports whether window should display ask.
 func (t *Terminal) SudoFor(window string, ask SudoAsk) bool {
 	t.asks.mu.Lock()
 	holder := t.asks.holder
@@ -108,8 +105,7 @@ func newSudoAsks() *sudoAsks {
 	return &sudoAsks{waiting: map[string]pendingSudo{}, listening: map[int]sudoListener{}}
 }
 
-// Hands the event of an ask of the profile's work to every window of the profile listening, its lock held. A window that keeps no pace
-// with them is passed over for it
+// tell broadcasts event to all listeners for profile, skipping any slow listener. Caller must hold a.mu.
 func (a *sudoAsks) tell(profile string, event SudoEvent) {
 	for _, listener := range a.listening {
 		if listener.profile != profile {
@@ -122,7 +118,7 @@ func (a *sudoAsks) tell(profile string, event SudoEvent) {
 	}
 }
 
-// Whether a window of the profile listens, its lock held
+// heard reports whether any listener is active for profile. Caller must hold a.mu.
 func (a *sudoAsks) heard(profile string) bool {
 	for _, listener := range a.listening {
 		if listener.profile == profile {
@@ -132,8 +128,7 @@ func (a *sudoAsks) heard(profile string) bool {
 	return false
 }
 
-// The sudo password the work of the session has without asking: the one Sudo of the settings keeps, otherwise the one given for the
-// session, the profile's own for work of no session. Empty when there is none
+// SudoKnown returns the configured or session-cached sudo password, or "" if none is set.
 func (t *Terminal) SudoKnown(cfg *config.Config, session string) string {
 	if password := cfg.GetString(terminalconfig.SudoPassword); password != "" {
 		return password
@@ -141,9 +136,7 @@ func (t *Terminal) SudoKnown(cfg *config.Config, session string) string {
 	return t.SudoPassword(cfg, session)
 }
 
-// AskSudo asks the user for the command's sudo password: through the place's own prompt when the place has a prompt, otherwise in every
-// listening icebath window on the profile, and it uses the first answer. The session keeps the password after the user gives it. It
-// returns an empty string when the user declined, the time ran out or no window is listening
+// AskSudo prompts for a sudo password via ask if provided, or via listening terminals for the profile, caching the result for the session.
 func (t *Terminal) AskSudo(ctx context.Context, cfg *config.Config, session, command string, ask SudoAsker) string {
 	if ask == nil {
 		password, _ := t.askWindows(ctx, cfg, session, command, false)
@@ -156,9 +149,7 @@ func (t *Terminal) AskSudo(ctx context.Context, cfg *config.Config, session, com
 	return password
 }
 
-// The password a person at a window of the profile typed for the command, kept for the session, and how the asking ended: unheard where
-// no window of the profile listens. Every window of the profile is told once the ask is settled, and the human input hooks hear the ask
-// and how it ended, the command as the windows show it and never the password
+// askWindows prompts listening terminals for the sudo password, caches it for the session, and fires human input hooks.
 func (t *Terminal) askWindows(ctx context.Context, cfg *config.Config, session, command string, again bool) (string, string) {
 	a := t.asks
 	ask := SudoAsk{ID: strs.Random(8), Profile: cfg.Profile(), Session: session, Command: tools.Visible(RedactCommand(cfg, command, true)),
@@ -185,8 +176,7 @@ func (t *Terminal) askWindows(ctx context.Context, cfg *config.Config, session, 
 	}
 	a.mu.Lock()
 	delete(a.waiting, ask.ID)
-	// An answer that came just as the wait ended, or from a second window before the ask was gone, is taken where none was given yet, as
-	// the window that gave it was told it was
+	// Accept a late response arriving right as the timeout fired or from a second window.
 	select {
 	case late := <-answer:
 		password, answered = cmp.Or(password, late), true
@@ -210,8 +200,7 @@ func (t *Terminal) askWindows(ctx context.Context, cfg *config.Config, session, 
 	return password, outcome
 }
 
-// Listens for the sudo passwords the work of the profile asks of whoever sits at a window of it: the asks that wait already, each of those
-// the window shows that waits no more as settled, then each as it comes and each settled. Stop ends the listening and closes the events
+// SudoAsks subscribes to sudo prompt events for profile, syncing any already-pending or stale prompts, and returns an unsubscribe function.
 func (t *Terminal) SudoAsks(profile string, shown []string) (<-chan SudoEvent, func()) {
 	a := t.asks
 	a.mu.Lock()
@@ -241,8 +230,7 @@ func (t *Terminal) SudoAsks(profile string, shown []string) (<-chan SudoEvent, f
 	}
 }
 
-// Answers the ask of the id of the profile's work with the password, an empty one declining it. false when no such ask waits, or another
-// window answered it first
+// AnswerSudo submits a password (or "" to decline) for a pending prompt, returning false if missing or already answered.
 func (t *Terminal) AnswerSudo(profile, id, password string) bool {
 	a := t.asks
 	a.mu.Lock()
@@ -259,8 +247,7 @@ func (t *Terminal) AnswerSudo(profile, id, password string) bool {
 	}
 }
 
-// Forgets the password given for the session when sudo turned it down in the output, so the next sudo asks again, and whether it did; the
-// one Sudo of the settings keeps is the user's to change
+// SudoRefused clears a session-cached password if output indicates sudo rejected it, returning true if cleared.
 func (t *Terminal) SudoRefused(cfg *config.Config, session, output string) bool {
 	if !SudoWrongPassword(output) || cfg.GetString(terminalconfig.SudoPassword) != "" || t.SudoPassword(cfg, session) == "" {
 		return false
@@ -269,12 +256,7 @@ func (t *Terminal) SudoRefused(cfg *config.Config, session, output string) bool 
 	return true
 }
 
-// Sudo returns the command line that a feature runs with sudo for work outside a session, such as a doctor repair or a service restart,
-// and the text for its stdin. The command runs without sudo when icebath runs as root, through sudo -n when sudo does not need a password
-// now, and otherwise with the known password or a password that the user types in a profile window when AskSudo asks, checked with sudo
-// first. A password that sudo refuses is forgotten and requested again, up to three times, and the program never receives a refused
-// password on its stdin. An error describes the failure: sudo is missing on this computer, the user did not give a
-// password, with the cause, or sudo refused the password.
+// Sudo wraps argv with sudo -n or sudo -S as needed for non-session commands, prompting up to three times if required.
 func (t *Terminal) Sudo(ctx context.Context, cfg *config.Config, argv []string) ([]string, string, error) {
 	const session = ""
 	if len(argv) == 0 || argv[0] != "sudo" {
@@ -286,7 +268,7 @@ func (t *Terminal) Sudo(ctx context.Context, cfg *config.Config, argv []string) 
 	}
 	command := strings.Join(rest, " ")
 	if _, err := exec.LookPath("sudo"); err != nil {
-		return nil, "", errors.New("This needs root, and this computer has no sudo. Run it as root: " + command)
+		return nil, "", errors.New("This requires root, and sudo is missing on this machine. Run as root: " + command)
 	}
 	free := append([]string{"sudo", "-n"}, rest...)
 	if sudoFree(ctx) {
@@ -303,51 +285,48 @@ func (t *Terminal) Sudo(ctx context.Context, cfg *config.Config, argv []string) 
 		said, err := checkSudo(ctx, password)
 		switch {
 		case err == nil && sudoFree(ctx):
-			// Sudo keeps the password it took a while, so the program runs through sudo -n and its stdin holds no password
+			// Sudo cached the credentials, so run via sudo -n without sending the password on stdin.
 			return free, "", nil
 		case err == nil:
 			return append([]string{"sudo", "-S", "-p", ""}, rest...), password + "\n", nil
 		case ctx.Err() != nil:
 			return nil, "", sudoUnanswered(command, sudoCancelled)
 		case !SudoWrongPassword(said):
-			return nil, "", fmt.Errorf("Sudo did not take the password for `%s`: %s", command,
+			return nil, "", fmt.Errorf("Sudo rejected the password for `%s`: %s", command,
 				strs.Sentence(cmp.Or(strings.TrimSpace(said), err.Error())))
 		case cfg.GetString(terminalconfig.SudoPassword) != "":
-			return nil, "", errors.New("Sudo turned down the password the setting Sudo keeps, so `" + command + "` did not run. Change it " +
-				"in /sandbox.")
+			return nil, "", errors.New("Sudo rejected the configured password, so `" + command + "` did not run. Update Sudo in /sandbox.")
 		}
 		t.SetSudoPassword(cfg, session, "")
 		if try == sudoTries {
-			return nil, "", fmt.Errorf("Sudo turned down the password %d times, so `%s` did not run. Try again with the right one, or set "+
-				"Sudo in /sandbox.", sudoTries, command)
+			return nil, "", fmt.Errorf("Sudo rejected the password %d times, so `%s` did not run. Try again or set Sudo in /sandbox.",
+				sudoTries, command)
 		}
 	}
 }
 
-// Why work could not run with sudo, as how asking for its password ended says it
+// sudoUnanswered returns an error explaining why a required sudo password was not obtained.
 func sudoUnanswered(command, outcome string) error {
-	need := "`" + command + "` needs this computer's sudo password"
+	need := "`" + command + "` requires your sudo password"
 	switch outcome {
 	case sudoUnheard:
-		return errors.New(need + ", and no icebath terminal was open to ask for it. Set Sudo in /sandbox, or try again with icebath open.")
+		return errors.New(need + ", and no icebath terminal was open to prompt for it. Set Sudo in /sandbox, or try again with icebath open.")
 	case sudoSkipped:
-		return errors.New(need + ", and it was declined at the terminal. Set Sudo in /sandbox, or give it when icebath asks for it.")
+		return errors.New(need + ", and it was declined. Set Sudo in /sandbox, or enter it when prompted.")
 	case sudoTimedOut:
-		return errors.New(need + ", and it was not entered in an icebath terminal within " + strs.Span(sudoAskWait) + ". Set Sudo in /sandbox, or " +
-			"give it when icebath asks for it.")
+		return errors.New(need + ", and it was not entered within " + strs.Span(sudoAskWait) + ". Set Sudo in /sandbox, or enter it when prompted.")
 	}
-	return errors.New("`" + command + "` did not run because the work that needed its sudo password stopped.")
+	return errors.New("`" + command + "` did not run because the task was cancelled.")
 }
 
-// Whether sudo runs a program now without asking for a password: one it needs none for, or one it took a moment ago and keeps
+// sudoFree reports whether sudo -n currently succeeds without prompting.
 func sudoFree(ctx context.Context) bool {
 	ctx, cancel := context.WithTimeout(ctx, sudoProbe)
 	defer cancel()
 	return exec.CommandContext(ctx, "sudo", "-n", "true").Run() == nil
 }
 
-// What sudo says as it checks the password on its stdin, in the words it says in English so they read the same everywhere, and an error
-// when it did not take it
+// checkSudo validates password with sudo -S -v under LC_ALL=C and returns any output and error.
 func checkSudo(ctx context.Context, password string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, sudoCheck)
 	defer cancel()

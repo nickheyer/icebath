@@ -16,49 +16,46 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/toolsearch"
 )
 
-// A named set of tools the sessions of a place may be given: one its tools make by naming it as their Toolset, a composite made of other
-// toolsets and single tools, or both, as a toolset a plugin declares members of beside the tools that name it
+// Toolset defines a named group of tools or nested toolsets assignable to surfaces.
 type Toolset struct {
 	Name string
-	// What a user calls it, the title of its tools' group when empty, and what it is for in a phrase
+	// Display title (defaults to group title) and short description.
 	Title, About string
-	// Toolsets, composites and single tools it holds beside the tools that name it, by name. All holds every toolset
+	// Toolset, composite, and individual tool names included in this set ("all" expands to all built-in toolsets).
 	Members []string
-	// Left off every place until a user turns it on there, as tools few people want are: a composite that holds it brings it nowhere,
-	// naming it directly does
+	// Disabled by default on all surfaces unless explicitly requested by name (excluded from "all" and composites).
 	Off bool
-	// Made by a person in the settings rather than declared by what icebath runs
+	// User-defined custom toolset from config rather than built-in.
 	Own bool
 }
 
-// What the sessions of one place get of the tools until a user changes it there
+// Bundle defines the default tool selection policy for a surface.
 type Bundle struct {
-	// Place as its sessions record it, such as tui, telegram or cron. Empty for the bundle of every place no other bundle is of
+	// Surface identifier (e.g., "tui", "telegram", "cron"), or empty for the fallback bundle on other surfaces.
 	Surface string
-	// What a user calls the place, and what is done there in a phrase
+	// Display title and short description of the surface.
 	Title, About string
-	// Toolset its sessions get, a composite of the toolsets that suit the place
+	// Base toolset applied to sessions on this surface.
 	Toolset string
-	// Its sessions also get every toolset of a plugin, an extension or an MCP server that no toolset icebath declares names, unless it is
-	// off, as most places do. A place whose sessions take outside input as it comes, such as a webhook's, gets its toolset alone
+	// If true, non-Off plugin, extension, and MCP toolsets not claimed by other bundles are automatically included.
 	Open bool
-	// Toolsets the place gets beside its toolset, those off everywhere else among them, such as the board's tools for its workers
+	// Extra toolsets included alongside Toolset (even if marked Off elsewhere, such as kanban tools for workers).
 	Adds []string
-	// Toolsets the place goes without whatever brings them, such as sending messages for a program that calls the API
+	// Toolsets excluded regardless of source (such as messaging tools for API callers).
 	Leaves []string
 }
 
-// Registrant that declares toolsets: composites, and what it knows of toolsets its tools make, such as that they stay off until asked for
+// Toolsetter is implemented by registrants that declare toolsets.
 type Toolsetter interface {
 	Toolsets() []Toolset
 }
 
-// Registrant that declares what the sessions of places get of the tools
+// Bundler is implemented by registrants that declare surface bundles.
 type Bundler interface {
 	Bundles() []Bundle
 }
 
-// Every toolset the registrants declare, nested registries in their place, in the order they declare them
+// Toolsets collects declared Toolsets across all Toolsetter registrants in registration order.
 func (r *Registry) Toolsets() []Toolset {
 	var out []Toolset
 	for _, registrant := range r.registrants {
@@ -69,7 +66,7 @@ func (r *Registry) Toolsets() []Toolset {
 	return out
 }
 
-// Every bundle the registrants declare, nested registries in their place, in the order they declare them
+// Bundles collects declared Bundles across all Bundler registrants in registration order.
 func (r *Registry) Bundles() []Bundle {
 	var out []Bundle
 	for _, registrant := range r.registrants {
@@ -80,8 +77,7 @@ func (r *Registry) Bundles() []Bundle {
 	return out
 }
 
-// Bundle of the place: the first declared for it, otherwise the first declared for every other place, otherwise every toolset with those of
-// plugins, as for a host no table of toolsets was registered with
+// BundleOf returns the Bundle matching surface, falling back to the default ("") bundle or an open "all" bundle.
 func (r *Registry) BundleOf(surface string) Bundle {
 	bundles := r.root().Bundles()
 	for _, bundle := range bundles {
@@ -97,129 +93,126 @@ func (r *Registry) BundleOf(surface string) Bundle {
 	return Bundle{Toolset: Every, Open: true}
 }
 
-// Word a toolset may hold for every toolset there is, and the other way alpha spelled it
+// Wildcard tokens representing all non-custom toolsets.
 const (
 	Every    = "all"
 	everyOne = "*"
 )
 
-// How a place came to hold a tool
+// Reached records how a tool was included in a surface Selection.
 type Reached int
 
 const (
-	// The toolset the place starts from, its own or the one a user picked
+	// Included via the surface's base toolset.
 	ByBase Reached = iota
-	// A toolset the place gets beside it
+	// Included via Bundle.Adds.
 	ByAdds
-	// A toolset of a plugin, an extension or an MCP server that an open place takes
+	// Included automatically by an open bundle.
 	ByOpen
-	// A user turned it on for the place
+	// Explicitly enabled by user settings for this surface.
 	ByOn
-	// A run holds its session to the toolsets that brought it
+	// Explicitly pinned by a run override (toolsconfig.Held).
 	ByHeld
 )
 
-// A tool a place holds, how, and the toolsets that brought it, the outermost first, such as icebath-cli, debugging, terminal. None for a
-// tool named on its own
+// Origin records a selected tool alongside how and through which toolset chain it was reached.
 type Origin struct {
 	Def  Def
 	By   Reached
 	Path []string
 }
 
-// Where the tool comes from in words a user reads, such as From icebath-cli, debugging, terminal
+// Said formats a user-facing description of how the tool was selected.
 func (o Origin) Said() string {
 	path := strings.Join(o.Path, " › ")
 	switch o.By {
 	case ByAdds:
-		return "Added for this place, by " + path
+		return "Included for this surface via " + path
 	case ByOpen:
-		return "From " + path + ", which this place accepts as a plugin or server toolset"
+		return "From " + path + " (accepted by this surface)"
 	case ByOn:
 		if path == "" {
-			return "Turned on for this place"
+			return "Enabled for this surface"
 		}
-		return "Turned on for this place, by " + path
+		return "Enabled for this surface via " + path
 	case ByHeld:
 		if path == "" {
-			return "Named by the run"
+			return "Specified by the run"
 		}
-		return "Named by the run, by " + path
+		return "Specified by the run via " + path
 	}
 	return "From " + path
 }
 
-// What the sessions of one place get of a profile's tools
+// Selection is the resolved set of tools and provenance for a surface under a profile's settings.
 type Selection struct {
 	Surface string
-	// Bundle of the place, the one of every other place for a place with none of its own
+	// Resolved bundle for this surface.
 	Bundle Bundle
-	// Toolset the selection starts from: the bundle's, or the one a user picked for the place
+	// Active base toolset (user override or bundle default).
 	Base string
-	// Toolsets a run holds its session to in place of all the rest, nil while no run does
+	// Run-scoped override toolsets when toolsconfig.Held is set (nil otherwise).
 	Held []string
-	// Toolsets, composites and tools a user turned on and off for the place
+	// Surface-level user enable/disable overrides.
 	On, Off []string
-	// Tools the place's sessions get, by name
+	// Selected tools keyed by name.
 	Tools map[string]Origin
-	// What its making names that is nothing, or a toolset that names itself, each a sentence
+	// Resolution errors (missing members or cycles).
 	Problems []string
 }
 
-// Whether the place's sessions get the tool of the name
+// Holds reports whether tool name is included in this Selection.
 func (s Selection) Holds(name string) bool {
 	_, ok := s.Tools[name]
 	return ok
 }
 
-// Every toolset of a profile by name, each resolving into the tools it comes to
+// Sets indexes all built-in, tool-implied, and custom toolsets for a profile.
 type Sets struct {
 	byName map[string]*set
-	// Names in the order they are listed: those declared in the order they are, then those tools make, then the user's own
+	// Display order: declared toolsets, then tool-implied toolsets, then custom user toolsets.
 	order []string
-	// The profile's tools by name
+	// Profile-eligible tool definitions keyed by name.
 	tools map[string]Def
-	// Names the toolsets icebath declares place: composites, their members, and what a bundle gives a place beside its toolset, none of
-	// which an open place adds
+	// Toolsets explicitly claimed by composites or Bundle.Adds (excluded from open-bundle auto-inclusion).
 	declared map[string]bool
-	// Names of the user's own toolsets that take the name of one icebath has
+	// Custom toolset names rejected because they collide with built-in names or wildcards.
 	clashed []string
 }
 
-// One toolset of a profile as it resolves
+// set stores internal resolution state for a single toolset.
 type set struct {
 	Toolset
-	// Tools that name it as their toolset
+	// Tool names directly referencing this toolset.
 	named []string
-	// Why it is refused, as it names itself through other toolsets. Empty when it is not
+	// Cycle error description if this toolset references itself.
 	cycle string
-	// Members that name no toolset and no tool
+	// Member names that match neither a toolset nor a tool.
 	missing []string
 }
 
-// A toolset as a profile has it: what it is, the tools it comes to, and what in it is wrong
+// Set represents a resolved toolset for inspection and UI display.
 type Set struct {
 	Toolset
-	// Tools it comes to by name, each with the toolsets inside it that brought it, outermost first
+	// Resolved tools keyed by name, mapped to the toolset inclusion path.
 	Tools map[string][]string
-	// Tools that name it as their toolset
+	// Tool names directly referencing this toolset.
 	Named []string
-	// It names itself through other toolsets, said in a sentence, so its members are left out. Empty when it does not
+	// Cycle error sentence if self-referential, or empty.
 	Cycle string
-	// Members that name no toolset and no tool
+	// Member names that do not match any known toolset or tool.
 	Missing []string
-	// A toolset of a plugin, an extension or an MCP server that no toolset icebath declares names, which an open place takes
+	// True if this is a non-custom toolset not claimed by any composite or Bundle.Adds (auto-included on open surfaces).
 	Loose bool
 }
 
-// Every toolset of the profile: those the registrants declare, those its tools make, and the user's own
+// Sets builds and resolves all toolsets for cfg's profile.
 func (r *Registry) Sets(cfg *config.Config) *Sets {
 	own, _ := cfg.Get(toolsconfig.Toolsets).(map[string]any)
 	return r.sets(cfg, own, cfg.Order(toolsconfig.Toolsets))
 }
 
-// The toolsets of the profile with the user's own as the table given has them, its names in the order given, then any it holds besides
-// in order of name
+// sets resolves declared, tool-implied, and custom user toolsets in order.
 func (r *Registry) sets(cfg *config.Config, own map[string]any, order []string) *Sets {
 	root := r.root()
 	s := &Sets{byName: map[string]*set{}, tools: map[string]Def{}, declared: map[string]bool{}}
@@ -245,12 +238,12 @@ func (r *Registry) sets(cfg *config.Config, own map[string]any, order []string) 
 			}
 			s.declared[member] = true
 		}
-		// A composite is placed by what holds it. A toolset only described stays one an open place takes, as alpha adds such toolsets
+		// Mark composites as declared, leaving metadata-only toolset descriptors loose for open bundles.
 		if len(at.Members) > 0 {
 			s.declared[name] = true
 		}
 	}
-	// What a bundle gives a place beside its toolset is placed there alone
+	// Mark bundle-specific additions as declared so open surfaces do not pull them in automatically.
 	for _, bundle := range root.Bundles() {
 		for _, name := range bundle.Adds {
 			s.declared[strings.TrimSpace(name)] = true
@@ -259,7 +252,7 @@ func (r *Registry) sets(cfg *config.Config, own map[string]any, order []string) 
 	profile := cfg.Profile()
 	var defs []Def
 	for _, def := range root.Tools() {
-		// The tools of tool search are no tool of a toolset: the assembly puts them in place of those they find
+		// Bridge tools are managed by Assemble and excluded from user toolsets.
 		if def.Profile != "" && def.Profile != profile || toolsearch.Bridge(def.Name) {
 			continue
 		}
@@ -309,12 +302,12 @@ func (r *Registry) sets(cfg *config.Config, own map[string]any, order []string) 
 	return s
 }
 
-// Toolset a tool belongs to: the one it names, otherwise one of its own name
+// toolsetOf returns def.Toolset, or def.Name if empty.
 func toolsetOf(def Def) string {
 	return cmp.Or(def.Toolset, def.Name)
 }
 
-// Whether the name is a toolset, a tool or the word for every toolset
+// names reports whether name matches a known toolset, tool, or wildcard.
 func (s *Sets) names(name string) bool {
 	if name == Every || name == everyOne {
 		return true
@@ -326,7 +319,7 @@ func (s *Sets) names(name string) bool {
 	return ok
 }
 
-// Marks every toolset that names itself through others, each with the chain it does so through in words
+// cycles detects self-referential toolset loops via DFS and records cycle descriptions.
 func (s *Sets) cycles() {
 	const (
 		unseen = iota
@@ -371,22 +364,21 @@ func (s *Sets) cycles() {
 	}
 }
 
-// What a walk through toolsets found: the tools each with the toolsets that brought it, and what it met that names nothing or itself
+// walk accumulates resolved tool inclusion paths and problems during toolset traversal.
 type walk struct {
 	sets *Sets
 	into map[string][]string
 	said []string
 }
 
-// Tells the problem once
+// tell records a problem message once.
 func (w *walk) tell(problem string) {
 	if !slices.Contains(w.said, problem) {
 		w.said = append(w.said, problem)
 	}
 }
 
-// Takes what the name comes to, the toolsets on the trail before it: a toolset its tools and its members, one that is off only when named
-// directly. Every toolset for all, but those on the trail and, inside one, all again. A tool itself. False when the name names nothing
+// take recursively expands name into w.into, skipping Off sets unless direct is true and skipping custom sets under wildcards.
 func (w *walk) take(name string, trail []string, direct, every bool) bool {
 	name = strings.TrimSpace(name)
 	if name == Every || name == everyOne {
@@ -430,7 +422,7 @@ func (w *walk) take(name string, trail []string, direct, every bool) bool {
 	return false
 }
 
-// Tools the names come to, each named directly, with the toolsets that brought each. And what among them names nothing or itself
+// Resolve expands names into resolved tool inclusion paths and problem messages.
 func (s *Sets) Resolve(names []string) (map[string][]string, []string) {
 	w := &walk{sets: s, into: map[string][]string{}}
 	for _, name := range trimmed(names) {
@@ -441,18 +433,17 @@ func (s *Sets) Resolve(names []string) (map[string][]string, []string) {
 	return w.into, w.said
 }
 
-// What a name that names no toolset or tool is said as
+// nothing formats an unknown toolset/tool error message.
 func nothing(name string) string {
 	return fmt.Sprintf("No toolset or tool is called %s.", name)
 }
 
-// What a member of a toolset that names no toolset or tool is said as
+// missing formats an unknown toolset member error message.
 func missing(set, member string) string {
 	return fmt.Sprintf("The toolset %s includes %s, which is not a toolset or tool.", set, member)
 }
 
-// What is wrong with the toolset, each a sentence as Problems says it of every toolset: that it holds itself, then each member that names
-// nothing
+// Problems returns cycle and missing-member error sentences for s.
 func (s Set) Problems() []string {
 	var out []string
 	if s.Cycle != "" {
@@ -464,7 +455,7 @@ func (s Set) Problems() []string {
 	return out
 }
 
-// Every toolset of the profile in order, each resolved
+// List returns all resolved toolsets in display order.
 func (s *Sets) List() []Set {
 	out := make([]Set, 0, len(s.order))
 	for _, name := range s.order {
@@ -473,7 +464,7 @@ func (s *Sets) List() []Set {
 	return out
 }
 
-// The toolset of the name resolved, false when there is none
+// Find resolves and returns the named toolset, or false if absent.
 func (s *Sets) Find(name string) (Set, bool) {
 	if _, ok := s.byName[name]; !ok {
 		return Set{}, false
@@ -481,12 +472,12 @@ func (s *Sets) Find(name string) (Set, bool) {
 	return s.made(name), true
 }
 
-// Whether the name is one of a toolset, a composite or a tool of the profile
+// Known reports whether name matches a known toolset, composite, or tool.
 func (s *Sets) Known(name string) bool {
 	return s.names(strings.TrimSpace(name))
 }
 
-// The toolset of the name, which is one, resolved
+// made builds a resolved Set snapshot for an existing toolset name.
 func (s *Sets) made(name string) Set {
 	at := s.byName[name]
 	w := &walk{sets: s, into: map[string][]string{}}
@@ -495,8 +486,7 @@ func (s *Sets) made(name string) Set {
 		Loose: !s.declared[name] && !at.Own}
 }
 
-// Everything wrong with the toolsets of the profile, each a sentence: the user's own that take a name icebath has, those that hold
-// themselves, and members that name nothing
+// Problems returns all name conflicts, cycles, and missing members across all toolsets in s.
 func (s *Sets) Problems() []string {
 	var out []string
 	for _, name := range s.clashed {
@@ -514,13 +504,13 @@ func (s *Sets) Problems() []string {
 	return out
 }
 
-// What a user changed of a place's tools, as the settings keep it
+// choice stores user-configured base, enabled, and disabled overrides for a surface.
 type choice struct {
 	base    string
 	on, off []string
 }
 
-// What the settings of the profile change of the place's tools
+// chosen reads surface overrides from cfg.
 func chosen(cfg *config.Config, surface string) choice {
 	places, _ := cfg.Get(toolsconfig.Places).(map[string]any)
 	fields := cast.ToStringMap(places[surface])
@@ -528,15 +518,12 @@ func chosen(cfg *config.Config, surface string) choice {
 		on: trimmed(stringsOf(fields[toolsconfig.PlaceOn])), off: trimmed(stringsOf(fields[toolsconfig.PlaceOff]))}
 }
 
-// What the sessions of the place get of the profile's tools, the one answer every assembly and every page reads: a session a run holds to
-// toolsets gets those alone. Otherwise the toolset the place starts from (a user's pick, otherwise its bundle's), the toolsets its bundle
-// adds, for an open bundle every toolset of a plugin, an extension or an MCP server no toolset icebath declares names and that is not off,
-// less what the bundle leaves out, with what a user turned on there and less what they turned off
+// Select resolves the effective tool Selection for surface under cfg's profile.
 func (r *Registry) Select(cfg *config.Config, surface string) Selection {
 	return r.Sets(cfg).Select(cfg, surface, r.BundleOf(surface))
 }
 
-// What the sessions of the place get of these toolsets, by the bundle given
+// Select resolves the effective tool Selection for surface using bundle and cfg.
 func (s *Sets) Select(cfg *config.Config, surface string, bundle Bundle) Selection {
 	sel := Selection{Surface: surface, Bundle: bundle, Tools: map[string]Origin{}}
 	w := &walk{sets: s}
@@ -599,8 +586,7 @@ func (s *Sets) Select(cfg *config.Config, surface string, bundle Bundle) Selecti
 	return sel
 }
 
-// Tools the names come to for the profile, each named directly, with how each was reached. And what among them names nothing or itself.
-// What delegate_task's toolsets, a job's and a batch's are read through, so a composite is understood wherever a toolset is named
+// Resolve expands names directly into tool provenance origins and problem messages (used by delegate_task, cron jobs, and batches).
 func (r *Registry) Resolve(cfg *config.Config, names []string) (map[string]Origin, []string) {
 	s := r.Sets(cfg)
 	found, problems := s.Resolve(names)
@@ -611,19 +597,17 @@ func (r *Registry) Resolve(cfg *config.Config, names []string) (map[string]Origi
 	return out, problems
 }
 
-// A place whose sessions get tools: the name its sessions record as their source, and what a user calls it
+// Place identifies a configurable runtime surface (chat app, cron, API, etc.) and its display title.
 type Place struct {
 	Name, Title string
 }
 
-// Hands the host what tells the places runs come from, such as each chat app, a scheduled job and the API, so each is one a user may
-// set the tools of
+// Placing registers a callback supplying additional runtime surfaces to expose in Places settings.
 func (t *Tools) Placing(places func() []Place) {
 	t.places.Store(&places)
 }
 
-// Every place a user may set the tools of, each with its bundle: those the bundles are of in the order they are declared, then the
-// places runs come from that none is of, which take the bundle of every other place under their own name and title
+// Places returns all configurable surface bundles, combining declared Bundles with dynamic Placing surfaces.
 func (t *Tools) Places() []Bundle {
 	var out []Bundle
 	seen := map[string]bool{}
@@ -651,7 +635,7 @@ func (t *Tools) Places() []Bundle {
 	return out
 }
 
-// The place of the name, false when there is none
+// place returns the Bundle for surface name, or false if unknown.
 func (t *Tools) place(name string) (Bundle, bool) {
 	for _, bundle := range t.Places() {
 		if bundle.Surface == name {
@@ -661,7 +645,7 @@ func (t *Tools) place(name string) (Bundle, bool) {
 	return Bundle{}, false
 }
 
-// Each place as a user picks it in the settings, by name with its title
+// placeOptions returns config dropdown options for all configurable surfaces.
 func (t *Tools) placeOptions() []config.Option {
 	var options []config.Option
 	for _, bundle := range t.Places() {
@@ -670,7 +654,7 @@ func (t *Tools) placeOptions() []config.Option {
 	return options
 }
 
-// Each toolset and tool of the profile as a user names it in the settings, the toolsets first
+// setOptions returns config options for all toolsets followed by standalone tools.
 func (t *Tools) setOptions(values *config.Config) []config.Option {
 	sets := t.Sets(values)
 	var options []config.Option
@@ -686,18 +670,18 @@ func (t *Tools) setOptions(values *config.Config) []config.Option {
 	return options
 }
 
-// A change of the tools of a place a user asks for
+// Arrangement specifies surface toolset and tool overrides to apply via Arrange.
 type Arrangement struct {
-	// Toolset the place starts from in place of the one it comes with: nil keeps it, empty puts back the one it comes with
+	// New base toolset name (nil leaves unchanged, and "" restores the bundle default).
 	Base *string
-	// Toolsets, composites and tools to turn on or off for the place, as On says
+	// Toolset or tool names to enable or disable according to On.
 	Turn []string
 	On   bool
-	// Puts the place back as shipped, every change of it dropped
+	// Clears all overrides for the surface and restores bundle defaults.
 	Reset bool
 }
 
-// Changes the tools of a place for the profile, the one way a place's tools change: what to tell the user
+// Arrange updates surface tool overrides in cfg and returns a user-facing summary message.
 func (t *Tools) Arrange(cfg *config.Config, surface string, change Arrangement) (string, error) {
 	bundle, ok := t.place(surface)
 	if !ok {
@@ -705,14 +689,14 @@ func (t *Tools) Arrange(cfg *config.Config, surface string, change Arrangement) 
 		for _, known := range t.Places() {
 			names = append(names, known.Surface)
 		}
-		return "", fmt.Errorf("No place is called %s. The places are %s.", surface, strs.And(names))
+		return "", fmt.Errorf("Unknown place %q. Valid places: %s.", surface, strs.And(names))
 	}
 	key := toolsconfig.Places + "." + surface
 	if change.Reset {
 		if err := cfg.Set(key, nil); err != nil {
 			return "", err
 		}
-		return bundle.Title + " is back to the tools it comes with.", nil
+		return "Reset " + bundle.Title + " to its default toolsets.", nil
 	}
 	sets := t.Sets(cfg)
 	made := chosen(cfg, surface)
@@ -722,12 +706,12 @@ func (t *Tools) Arrange(cfg *config.Config, surface string, change Arrangement) 
 		switch {
 		case base == "" || base == bundle.Toolset:
 			made.base = ""
-			said = append(said, bundle.Title+" starts from the toolset it comes with, "+bundle.Toolset+".")
+			said = append(said, bundle.Title+" now uses its default toolset, "+bundle.Toolset+".")
 		case !sets.Known(base):
-			return "", errors.New(nothing(base) + " Pick one of those on the Tools screen, under Toolsets.")
+			return "", errors.New(nothing(base) + " Choose a valid toolset on the Tools screen under Toolsets.")
 		default:
 			made.base = base
-			said = append(said, bundle.Title+" starts from "+base+".")
+			said = append(said, bundle.Title+" now uses base toolset "+base+".")
 		}
 	}
 	var unknown, turned []string
@@ -784,7 +768,7 @@ func (t *Tools) Arrange(cfg *config.Config, surface string, change Arrangement) 
 	return strings.Join(said, " "), nil
 }
 
-// Whether the place, with the change given, holds every tool the name comes to
+// holdsAll reports whether surface with override choice includes every tool resolved by name.
 func (s *Sets) holdsAll(cfg *config.Config, surface string, bundle Bundle, made choice, name string) bool {
 	held := s.selectWith(cfg, surface, bundle, made)
 	found, _ := s.Resolve([]string{name})
@@ -796,7 +780,7 @@ func (s *Sets) holdsAll(cfg *config.Config, surface string, bundle Bundle, made 
 	return len(found) > 0
 }
 
-// Whether the place, with the change given, holds any tool the name comes to
+// holdsAny reports whether surface with override choice includes any tool resolved by name.
 func (s *Sets) holdsAny(cfg *config.Config, surface string, bundle Bundle, made choice, name string) bool {
 	held := s.selectWith(cfg, surface, bundle, made)
 	found, _ := s.Resolve([]string{name})
@@ -808,10 +792,10 @@ func (s *Sets) holdsAny(cfg *config.Config, surface string, bundle Bundle, made 
 	return false
 }
 
-// What the place would get with the change given in place of the one the settings keep
+// selectWith evaluates a trial choice override without mutating cfg.
 func (s *Sets) selectWith(cfg *config.Config, surface string, bundle Bundle, made choice) Selection {
 	entry := map[string]any{toolsconfig.PlaceBase: made.base, toolsconfig.PlaceOn: anyList(made.on), toolsconfig.PlaceOff: anyList(made.off)}
-	// A copy of the table the settings read, so the trial changes nothing the settings hold
+	// Clone the places map so the trial overlay does not mutate stored settings.
 	kept, _ := cfg.Get(toolsconfig.Places).(map[string]any)
 	places := make(map[string]any, len(kept)+1)
 	maps.Copy(places, kept)
@@ -819,8 +803,7 @@ func (s *Sets) selectWith(cfg *config.Config, surface string, bundle Bundle, mad
 	return s.Select(cfg.With(&config.Layer{Values: map[string]any{toolsconfig.Places: places, toolsconfig.Held: false}}), surface, bundle)
 }
 
-// Takes every write a user asks for of their own toolsets, refusing one that would have a toolset hold itself or take the name of one
-// icebath has
+// guardToolsets validates writes to custom toolsets, rejecting cycles and built-in name collisions.
 func (t *Tools) guardToolsets(cfg *config.Config) {
 	cfg.Guard(toolsconfig.Toolsets, config.Guard{Check: func(cfg *config.Config, key string, value any) error {
 		own := cast.ToStringMap(cfg.Get(toolsconfig.Toolsets))
@@ -861,11 +844,11 @@ func (t *Tools) guardToolsets(cfg *config.Config) {
 		if len(refused) == 0 {
 			return nil
 		}
-		return errors.New(strings.Join(refused, " ") + " Give your toolset another name, or take the toolset out of its own members.")
+		return errors.New(strings.Join(refused, " ") + " Choose another name or remove the cycle from its members.")
 	}})
 }
 
-// What a user's own toolset that takes the name of one icebath has is said as
+// clash formats a built-in name collision error for a custom toolset.
 func clash(name string) string {
-	return fmt.Sprintf("Your toolset %s has the name of a toolset icebath has, so it is left out.", name)
+	return fmt.Sprintf("Custom toolset %s conflicts with a built-in toolset and was skipped.", name)
 }

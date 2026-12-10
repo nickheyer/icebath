@@ -29,28 +29,26 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// A phone number written after an at sign, which calls whoever has it, where what goes before the sign is no part of a word, as it is in
-// an address of mail
+// atNumber matches @phone_number mentions not preceded by word or email characters.
 var atNumber = regexp.MustCompile(`(^|[^\p{L}\p{N}_@])@(\d{6,15})\b`)
 
-// Media types of sound WhatsApp plays in the chat, other sound going as a document
+// MIME types that WhatsApp renders inline as audio messages; others go as documents.
 var playedSound = []string{"audio/aac", "audio/mp4", "audio/mpeg", "audio/amr", "audio/ogg", "audio/opus"}
 
-// The chat a message goes to
+// target resolves a chat ID or raw phone number to a WhatsApp JID.
 func target(place gateway.Chat) (types.JID, error) {
 	jid, err := types.ParseJID(place.ID)
 	if err != nil || jid.User == "" {
-		// A chat named by a phone number alone is that user's
+		// Treat a bare phone number as a user JID.
 		if number := digits(place.ID); number != "" && !strings.Contains(place.ID, "@") {
 			return types.NewJID(number, types.DefaultUserServer), nil
 		}
-		return types.JID{}, gateway.Refuse(fmt.Errorf("%q is not a WhatsApp chat.", place.ID))
+		return types.JID{}, gateway.Refuse(fmt.Errorf("%q is not a valid WhatsApp chat.", place.ID))
 	}
 	return jid, nil
 }
 
-// Sends one message and remembers it as the device's own: what it says, for an answer that quotes it, and for a poll what the digest of
-// each choice sends back. Messages go one at a time, each the gap the profile asks for after the one before
+// post sends one message, caches it as sent by this device, and applies the configured send delay.
 func (d *device) post(ctx context.Context, to types.JID, message *waE2E.Message, choices map[string]string) (string, error) {
 	if !d.client.IsLoggedIn() {
 		return "", gateway.ErrOffline
@@ -61,7 +59,7 @@ func (d *device) post(ctx context.Context, to types.JID, message *waE2E.Message,
 	if choices != nil {
 		kept.votes = map[string]string{}
 	}
-	// The message is known as the device's own before WhatsApp has it, so nothing of it that comes back, such as a vote, is missed
+	// Record message before sending so immediate callbacks (such as poll votes) recognize it.
 	d.mu.Lock()
 	d.keep(id, kept)
 	d.mu.Unlock()
@@ -90,28 +88,26 @@ func (d *device) post(ctx context.Context, to types.JID, message *waE2E.Message,
 	return messageID(id, account), nil
 }
 
-// A failure to send as the host takes it: refused for good where no later try mends it, such as a number that is not on WhatsApp or a
-// group the account left, offline where the connection is gone, and otherwise one a later try may mend
+// failed classifies send errors into permanent refusals, offline errors, or retryable errors.
 func failed(err error) error {
 	_, dropped := errors.AsType[*whatsmeow.DisconnectedError](err)
 	switch {
 	case errors.Is(err, whatsmeow.ErrRecipientNotOnWhatsApp):
-		return gateway.Refuse(errors.New("That number is not on WhatsApp, so nothing was sent to it."))
+		return gateway.Refuse(errors.New("That number is not registered on WhatsApp."))
 	case errors.Is(err, whatsmeow.ErrNoPermissionInGroup):
-		return gateway.Refuse(errors.New("Only the group's admins can write in it, so nothing was posted there."))
+		return gateway.Refuse(errors.New("Only group admins can send messages in that group."))
 	case errors.Is(err, whatsmeow.ErrNotInGroup), errors.Is(err, whatsmeow.ErrGroupNotFound):
-		return gateway.Refuse(errors.New("The account is not in that group, so nothing was posted there."))
+		return gateway.Refuse(errors.New("The account is not a member of that group."))
 	case errors.Is(err, whatsmeow.ErrUnknownServer), errors.Is(err, whatsmeow.ErrRecipientADJID),
 		errors.Is(err, whatsmeow.ErrBroadcastListUnsupported):
-		return gateway.Refuse(fmt.Errorf("WhatsApp does not accept messages in that chat: %w.", err))
+		return gateway.Refuse(fmt.Errorf("WhatsApp rejected messages to that chat: %w.", err))
 	case dropped, errors.Is(err, whatsmeow.ErrNotConnected), errors.Is(err, whatsmeow.ErrNotLoggedIn):
 		return gateway.ErrOffline
 	}
-	return fmt.Errorf("WhatsApp did not take the message: %w", err)
+	return fmt.Errorf("failed to send WhatsApp message: %w", err)
 }
 
-// What ties a message to the message it answers and to the people it calls: the answered message as the device knows it, so the quote
-// shows what it said, and the ids of the people the text calls. nil for a message that does neither
+// quoting builds ContextInfo for reply quotes and mentioned JIDs.
 func (d *device) quoting(reply string, called []string) *waE2E.ContextInfo {
 	var about *waE2E.ContextInfo
 	if len(called) > 0 {
@@ -134,7 +130,7 @@ func (d *device) quoting(reply string, called []string) *waE2E.ContextInfo {
 	return about
 }
 
-// A message as an answer quotes it: without what it answered itself and without the secrets of its own, which a quote carries nothing of
+// quotable clones a message and strips nested quote context and top-level message secrets before embedding it in a quote.
 func quotable(m *waE2E.Message) *waE2E.Message {
 	quoted := proto.Clone(m).(*waE2E.Message)
 	quoted.MessageContextInfo = nil
@@ -153,13 +149,11 @@ func quotable(m *waE2E.Message) *waE2E.Message {
 	return quoted
 }
 
-// The text as WhatsApp shows it, with the ids of the people it calls: each person the host knows it calls written as an at sign and
-// their number, as WhatsApp writes a mention, and any number written after an at sign. Under the heading of answers where the profile
-// has one
+// written formats outgoing text with WhatsApp mention JIDs and the optional self-chat reply heading.
 func (d *device) written(text string, mentions []gateway.Mention) (string, []string) {
 	text = clean(text)
 	var called []string
-	// The longest words first, so a mention of Ann Lee is not taken for one of Ann
+	// Replace longest mention strings first so partial names do not match prematurely.
 	mentions = slices.Clone(mentions)
 	slices.SortStableFunc(mentions, func(a, b gateway.Mention) int { return len(b.Text) - len(a.Text) })
 	for _, mention := range mentions {
@@ -183,8 +177,7 @@ func (d *device) written(text string, mentions []gateway.Mention) (string, []str
 	return text, called
 }
 
-// The text with the words that call someone written as an at sign and the id given, wherever they stand on their own rather than run on
-// into a longer word
+// calling replaces standalone occurrences of targetText with @id.
 func calling(text, words, id string) string {
 	var out strings.Builder
 	for from := 0; ; {
@@ -207,21 +200,19 @@ func calling(text, words, id string) string {
 	}
 }
 
-// Whether the character goes on a word, so a name right before an at sign, or a letter right after the words that call someone, runs on
-// into that word
+// wordy reports whether r is a word character (letter, digit, or underscore).
 func wordy(r rune) bool {
 	return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_'
 }
 
-// The id a user is called by in a message: their phone number where it is known, otherwise the id WhatsApp gave them. Empty for someone of
-// no id WhatsApp knows
+// reachable resolves a Person's phone JID or LID from their aliases or ID.
 func reachable(who gateway.Person) types.JID {
 	var lid types.JID
 	for _, alias := range who.Aliases {
 		jid, err := types.ParseJID(alias)
 		switch {
 		case err != nil || !strings.Contains(alias, "@") || jid.User == "":
-			// A handle or a number written alone is looked at below
+			// Raw handles or bare phone numbers are checked below.
 		case jid.Server == types.DefaultUserServer:
 			return jid.ToNonAD()
 		case jid.Server == types.HiddenUserServer && lid.IsEmpty():
@@ -237,16 +228,13 @@ func reachable(who gateway.Person) types.JID {
 	return types.EmptyJID
 }
 
-// A poll to post: the labels of its choices, and what the digest of each sends back once it is voted for
+// ballot holds poll option labels and SHA-256 option digests mapped to button callback data.
 type ballot struct {
 	labels  []string
 	choices map[string]string
 }
 
-// The choices under a message as WhatsApp shows them, as it has no buttons for a linked device: those that send something back go in
-// polls of at most mostChoices each, shared as evenly as they go so that no poll is left with one choice, which WhatsApp does not show.
-// A lone choice is written under the text as a numbered line, answered by its number or its words, and one that opens an address as a
-// line with the address
+// ballots converts reply buttons into evenly balanced WhatsApp polls (since linked devices lack native buttons) and URL/single-button text lines.
 func ballots(rows [][]gateway.Button) ([]ballot, []string) {
 	var pressed []gateway.Button
 	var lines []string
@@ -274,8 +262,7 @@ func ballots(rows [][]gateway.Button) ([]ballot, []string) {
 	return polls, lines
 }
 
-// ballotOf makes one poll with the choices, each label unique within the poll, because WhatsApp tells a vote by the label's digest. A label
-// can't be split, so one over WhatsApp's 100 character poll option limit is cut at the limit with "...".
+// ballotOf builds one poll with unique labels truncated to the 100-character option limit using "...".
 func ballotOf(buttons []gateway.Button) ballot {
 	poll := ballot{choices: map[string]string{}}
 	for i, button := range buttons {
@@ -292,9 +279,7 @@ func ballotOf(buttons []gateway.Button) ballot {
 	return poll
 }
 
-// Posts the message: its text under the heading the profile gives answers, then its choices as polls, then each file by its kind with
-// the text as the caption of the first where it fits. What ties it to the message it answers and to the people it calls goes with what is
-// posted first
+// Send delivers text, polls, and attachments, attaching text as the first media caption when possible.
 func (d *device) Send(ctx context.Context, place gateway.Chat, out gateway.Outgoing) (gateway.Sent, error) {
 	to, err := target(place)
 	if err != nil {
@@ -357,8 +342,7 @@ func (d *device) Send(ctx context.Context, place gateway.Chat, out gateway.Outgo
 	return sent, nil
 }
 
-// Uploads a file, encrypted as WhatsApp keeps files, and gives the message that carries it with its caption and with what ties it to the
-// message it answers and to the people the caption calls
+// upload encrypts and uploads a media file to WhatsApp and returns the corresponding message payload.
 func (d *device) upload(ctx context.Context, file gateway.File, caption string, about *waE2E.ContextInfo) (*waE2E.Message, error) {
 	body, _, err := d.link.Open(ctx, file)
 	if err != nil {
@@ -376,14 +360,13 @@ func (d *device) upload(ctx context.Context, file gateway.File, caption string, 
 	case gateway.Image, gateway.Sticker:
 		media = whatsmeow.MediaImage
 	case gateway.Audio, gateway.Voice:
-		// Sound WhatsApp does not play in the chat goes as a document
+		// Unsupported audio formats fall back to document messages.
 		if kind = sound(kind, name); slices.ContainsFunc(playedSound, func(played string) bool { return strings.HasPrefix(kind, played) }) {
 			media = whatsmeow.MediaAudio
 		}
 	case gateway.Video, gateway.Animation:
 		media = whatsmeow.MediaVideo
-		// WhatsApp plays an MP4, so anything else, such as a GIF, is made into one first. A moving picture that can't be goes as a still
-		// image, and a video as a document
+		// Convert non-MP4/3GP videos and GIFs to MP4 via ffmpeg; fall back to image or document on failure.
 		if !strings.HasPrefix(kind, "video/mp4") && !strings.HasPrefix(kind, "video/3gpp") {
 			if made, ok := d.mp4(ctx, data, name, file.Kind == gateway.Animation); ok {
 				data, kind = made, "video/mp4"
@@ -398,7 +381,7 @@ func (d *device) upload(ctx context.Context, file gateway.File, caption string, 
 	defer cancel()
 	up, err := d.client.Upload(uploading, data, media)
 	if err != nil {
-		return nil, fmt.Errorf("WhatsApp would not take %s: %w", name, err)
+		return nil, fmt.Errorf("failed to upload %s to WhatsApp: %w", name, err)
 	}
 	var text *string
 	if caption != "" {
@@ -410,7 +393,7 @@ func (d *device) upload(ctx context.Context, file gateway.File, caption string, 
 			FileEncSHA256: up.FileEncSHA256, FileSHA256: up.FileSHA256, FileLength: &up.FileLength, Mimetype: &kind, Caption: text,
 			ContextInfo: about}}, nil
 	case whatsmeow.MediaAudio:
-		// WhatsApp plays only Opus in an Ogg file as a voice message, and wants it named so
+		// WhatsApp requires Opus-in-Ogg MIME type for voice notes.
 		voice := file.Kind == gateway.Voice && strings.HasPrefix(kind, "audio/ogg")
 		if voice {
 			kind = "audio/ogg; codecs=opus"
@@ -428,7 +411,7 @@ func (d *device) upload(ctx context.Context, file gateway.File, caption string, 
 		Title: &name, Caption: text, ContextInfo: about}}, nil
 }
 
-// The media type of sound as WhatsApp names it, for the names other programs give the same kinds
+// sound normalizes common audio MIME variants to WhatsApp-supported types.
 func sound(kind, name string) string {
 	switch {
 	case strings.HasPrefix(kind, "audio/x-m4a"), strings.HasPrefix(kind, "audio/m4a"), strings.EqualFold(filepath.Ext(name), ".m4a"):
@@ -441,8 +424,7 @@ func sound(kind, name string) string {
 	return kind
 }
 
-// The moving picture or the video in data as an MP4 that WhatsApp plays, made by the ffmpeg of the computer, without sound for a moving
-// picture. false where the computer has no ffmpeg or it made none
+// mp4 converts video or animation bytes to WhatsApp-compatible MP4 using ffmpeg, stripping audio when quiet is true.
 func (d *device) mp4(ctx context.Context, data []byte, name string, quiet bool) ([]byte, bool) {
 	if d.speech == nil {
 		return nil, false
@@ -450,7 +432,7 @@ func (d *device) mp4(ctx context.Context, data []byte, name string, quiet bool) 
 	job := d.speech.Job(d.link.Config)
 	ffmpeg := job.FFmpeg(ctx)
 	if ffmpeg == "" {
-		d.link.Log().Warn().Str("file", name).Msg("ffmpeg is needed to make a video that WhatsApp plays, and it is not installed")
+		d.link.Log().Warn().Str("file", name).Msg("ffmpeg is required to convert video for WhatsApp, but it is not installed")
 		return nil, false
 	}
 	dir, err := os.MkdirTemp(job.Scratch(), "icebath-whatsapp-")
@@ -462,7 +444,7 @@ func (d *device) mp4(ctx context.Context, data []byte, name string, quiet bool) 
 	if err := os.WriteFile(in, data, 0o600); err != nil {
 		return nil, false
 	}
-	// Both sides of the picture even, and its colours in the one form every phone plays
+	// Ensure even dimensions and yuv420p pixel format for mobile playback.
 	argv := []string{ffmpeg, "-v", "error", "-y", "-i", in, "-movflags", "+faststart", "-pix_fmt", "yuv420p", "-vf",
 		"scale=trunc(iw/2)*2:trunc(ih/2)*2"}
 	if quiet {
@@ -470,16 +452,14 @@ func (d *device) mp4(ctx context.Context, data []byte, name string, quiet bool) 
 	}
 	if captured, err := speech.Run(ctx, append(argv, "-f", "mp4", out), convertLimit, job.Environ(nil)); err != nil {
 		d.link.Log().Warn().Str("file", name).Str("error", strs.Head(speech.Detail(captured, err), 300)).
-			Msg("ffmpeg could not make a video that WhatsApp plays")
+			Msg("ffmpeg failed to convert video for WhatsApp")
 		return nil, false
 	}
 	made, err := os.ReadFile(out)
 	return made, err == nil && len(made) > 0
 }
 
-// Changes the text of a message the device sent, under the heading it was posted under, with the people it calls and still answering the
-// message it answered. WhatsApp shows a change only within a while of the message being sent, so an older message is left as it is,
-// which has the host post the reply again
+// Edit updates a previously sent message within WhatsApp's edit window, preserving mentions and reply context.
 func (d *device) Edit(ctx context.Context, place gateway.Chat, message string, out gateway.Outgoing) error {
 	to, err := target(place)
 	if err != nil {
@@ -494,7 +474,7 @@ func (d *device) Edit(ctx context.Context, place gateway.Chat, message string, o
 	}
 	d.mu.Unlock()
 	if kept != nil && time.Since(kept.info.Timestamp) > whatsmeow.EditWindow-editMargin {
-		return fmt.Errorf("WhatsApp shows a message edit only within %s of sending, so the message was not changed.",
+		return fmt.Errorf("WhatsApp allows editing messages only within %s of sending.",
 			strs.Span(whatsmeow.EditWindow))
 	}
 	text, called := d.written(out.Text, out.Mentions)
@@ -509,7 +489,7 @@ func (d *device) Edit(ctx context.Context, place gateway.Chat, message string, o
 	if _, err := d.post(ctx, to, d.client.BuildEdit(to, id, content), nil); err != nil {
 		return err
 	}
-	// An answer that quotes the message shows what it says now
+	// Update cached message so future quotes reflect the edited text.
 	if kept != nil {
 		d.mu.Lock()
 		kept.message = content
@@ -518,7 +498,7 @@ func (d *device) Edit(ctx context.Context, place gateway.Chat, message string, o
 	return nil
 }
 
-// Takes back a message the device sent
+// Delete revokes a previously sent message.
 func (d *device) Delete(ctx context.Context, place gateway.Chat, message string) error {
 	to, err := target(place)
 	if err != nil {
@@ -529,8 +509,7 @@ func (d *device) Delete(ctx context.Context, place gateway.Chat, message string)
 	return err
 }
 
-// Shows that an answer is being written. Where the profile asks for it, what the chat brought since the last answer is marked as read
-// first, and the voice messages among it as played, the agent having heard them
+// Typing sends composing presence and marks queued incoming messages as read/played when enabled.
 func (d *device) Typing(ctx context.Context, place gateway.Chat) error {
 	to, err := target(place)
 	if err != nil || !d.client.IsLoggedIn() {
@@ -546,7 +525,7 @@ func (d *device) Typing(ctx context.Context, place gateway.Chat) error {
 	return d.client.SendChatPresence(ctx, to, types.ChatPresenceComposing, types.ChatPresenceMediaText)
 }
 
-// Marks the messages as read, those of each writer together as WhatsApp asks, and the voice messages among them as played
+// read marks messages as read and voice notes as played, grouped by chat and sender.
 func (d *device) read(ctx context.Context, messages []*held) {
 	type writer struct{ chat, sender types.JID }
 	read, played := map[writer][]types.MessageID{}, map[writer][]types.MessageID{}
@@ -559,17 +538,17 @@ func (d *device) read(ctx context.Context, messages []*held) {
 	}
 	for at, ids := range read {
 		if err := d.client.MarkRead(ctx, ids, time.Now(), at.chat, at.sender); err != nil {
-			d.link.Log().Warn().Str("chat", at.chat.String()).Err(err).Msg("Messages could not be marked as read")
+			d.link.Log().Warn().Str("chat", at.chat.String()).Err(err).Msg("Failed to mark messages as read")
 		}
 	}
 	for at, ids := range played {
 		if err := d.client.MarkRead(ctx, ids, time.Now(), at.chat, at.sender, types.ReceiptTypePlayed); err != nil {
-			d.link.Log().Warn().Str("chat", at.chat.String()).Err(err).Msg("Voice messages could not be marked as played")
+			d.link.Log().Warn().Str("chat", at.chat.String()).Err(err).Msg("Failed to mark voice messages as played")
 		}
 	}
 }
 
-// Marks a message with the emoji, in place of any mark the device set on it before
+// React sets an emoji reaction on a message, replacing any prior reaction.
 func (d *device) React(ctx context.Context, place gateway.Chat, message, emoji string) error {
 	to, err := target(place)
 	if err != nil {
@@ -580,7 +559,7 @@ func (d *device) React(ctx context.Context, place gateway.Chat, message, emoji s
 	return err
 }
 
-// Takes the device's mark off a message
+// Unreact clears this device's reaction from a message.
 func (d *device) Unreact(ctx context.Context, place gateway.Chat, message, _ string) error {
 	return d.React(ctx, place, message, "")
 }

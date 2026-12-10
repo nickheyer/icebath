@@ -16,16 +16,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// childLimit is the task limit for one split, so a runaway reply can't flood the board. The prompt asks for two to six tasks
+// Maximum child tasks allowed per decomposition to prevent runaway fanout.
 const childLimit = 20
 
-// Decompose makes the task-splitting helper model break the triage task into a small graph of tasks, each assigned to the profile with
-// the best-matching profile. The triage task waits in todo until the new tasks are done, then wakes its owner as the plan. A task
-// that is a single piece of work is written up the same way as Specify, and assigned to the model's chosen profile when it has no
-// assignee. The helper session runs as the planner profile from the settings, otherwise as the default profile, which is also the author
-// when no author is given. The owner is the planner profile when the settings set a planner, otherwise the task's assignee, otherwise the
-// helper session's profile. A split task that the model routes to a profile that is not on this computer goes to the default assignee
-// from the settings, otherwise the task's assignee, otherwise the helper session's profile
+// Decompose uses the helper model to split a triage task into a dependency DAG of child tasks (or tighten it into one task).
 func (t *Triage) Decompose(ctx context.Context, store *board.Store, id, author string) Outcome {
 	task, reason := t.waiting(ctx, store, id)
 	if reason != "" {
@@ -39,7 +33,7 @@ func (t *Triage) Decompose(ctx context.Context, store *board.Store, id, author s
 	reply, reason := t.ask(ctx, as, question{task: kanbanconfig.DecomposeTask, title: "Task splitting", board: store.Slug(), id: task.ID,
 		display: "Splitting task " + task.ID, instructions: decomposePrompt, text: decomposeAsk(fieldsOf(task), rosterLines(roster), fallback)})
 	if reason != "" {
-		log.Info().Str("board", store.Slug()).Str("task", task.ID).Str("reason", reason).Msg("The helper model did not split a triage task")
+		log.Info().Str("board", store.Slug()).Str("task", task.ID).Str("reason", reason).Msg("Helper model failed to decompose triage task")
 		return Outcome{Task: task.ID, Reason: reason}
 	}
 	parsed := object(reply, decomposeFence)
@@ -53,7 +47,7 @@ func (t *Triage) Decompose(ctx context.Context, store *board.Store, id, author s
 	return t.fanout(ctx, store, task, parsed, known, fallback, owner, by)
 }
 
-// Writes up the task as the one piece of work the reply makes of it, given to the profile the reply picks when it has none
+// single handles a fanout=false decomposition by updating the task spec and assigning it if unassigned.
 func (t *Triage) single(ctx context.Context, store *board.Store, task board.Task, reply map[string]any, known map[string]bool, fallback,
 	by string) Outcome {
 	title, body := written(reply)
@@ -62,7 +56,7 @@ func (t *Triage) single(ctx context.Context, store *board.Store, task board.Task
 	}
 	if task.Assignee == "" {
 		picked, _ := reply["assignee"].(string)
-		// Given only while it still waits in triage for nobody, as a user may have taken it on while the helper model wrote
+		// Only assign if the task is still unassigned in triage (a user may have assigned it concurrently).
 		if now, err := store.Task(ctx, task.ID); err == nil && now.Status == board.Triage && now.Assignee == "" {
 			if _, err := store.Assign(ctx, task.ID, pick(known, fallback, picked), by, kanbanconfig.DecomposeTask); err != nil {
 				return Outcome{Task: task.ID, Reason: failed(err, "task moved out of triage before promotion")}
@@ -75,8 +69,7 @@ func (t *Triage) single(ctx context.Context, store *board.Store, task board.Task
 	return Outcome{Task: task.ID, OK: true, Reason: "single task (no fanout)", Title: title}
 }
 
-// Makes the tasks of the split the reply lays out, each given to the profile it picks when that is one of this computer and to the
-// fallback else, the task waiting on them in todo under its owner. They move on at once when the settings start the subtasks of a split
+// fanout creates the child task graph from a fanout=true response and moves the parent task to todo under owner.
 func (t *Triage) fanout(ctx context.Context, store *board.Store, task board.Task, reply map[string]any, known map[string]bool, fallback,
 	owner, by string) Outcome {
 	listed, _ := reply["tasks"].([]any)
@@ -84,7 +77,7 @@ func (t *Triage) fanout(ctx context.Context, store *board.Store, task board.Task
 	case len(listed) == 0:
 		return Outcome{Task: task.ID, Reason: "decomposer returned fanout=true with empty tasks list"}
 	case len(listed) > childLimit:
-		return Outcome{Task: task.ID, Reason: fmt.Sprintf("decomposer returned %d tasks, more than the %d one split makes", len(listed),
+		return Outcome{Task: task.ID, Reason: fmt.Sprintf("decomposer returned %d tasks, exceeding limit of %d", len(listed),
 			childLimit)}
 	}
 	children := make([]board.Child, 0, len(listed))
@@ -102,7 +95,7 @@ func (t *Triage) fanout(ctx context.Context, store *board.Store, task board.Task
 		chosen := pick(known, fallback, picked)
 		if picked = strings.TrimSpace(picked); picked != "" && picked != chosen {
 			log.Info().Str("board", store.Slug()).Str("task", task.ID).Int("child", i).Str("picked", picked).Str("profile", chosen).
-				Msg("A split task has no local profile, so it goes to the fallback profile")
+				Msg("Decomposed child task assignee not found locally; falling back")
 		}
 		children = append(children, board.Child{Title: title, Body: strings.TrimSpace(body),
 			Assignee: chosen, Parents: parents(item["parents"], i, len(listed))})
@@ -111,19 +104,18 @@ func (t *Triage) fanout(ctx context.Context, store *board.Store, task board.Task
 	if err != nil {
 		if cyclic(children) {
 			log.Info().Str("board", store.Slug()).Str("task", task.ID).Err(err).
-				Msg("The board rejected a triage task's split because its tasks depend on each other in a loop")
+				Msg("Rejected task decomposition due to cyclic dependencies")
 			return Outcome{Task: task.ID, Reason: "DB rejected graph: " + strs.Line(err.Error())}
 		}
 		reason := failed(err, "task already decomposed or moved out of triage")
 		log.Warn().Str("board", store.Slug()).Str("task", task.ID).Str("reason", reason).
-			Msg("The board rejected a triage task's split")
+			Msg("Rejected task decomposition")
 		return Outcome{Task: task.ID, Reason: reason}
 	}
 	return Outcome{Task: task.ID, OK: true, Reason: fmt.Sprintf("decomposed into %d children", len(ids)), Children: ids}
 }
 
-// Indexes of the other tasks of the split one waits on, as the reply lists them, each once. Any that is no whole number naming another
-// task of the split is left out
+// parents extracts valid, deduplicated parent task indices from a child task's parents field.
 func parents(value any, self, count int) []int {
 	listed, _ := value.([]any)
 	var out []int
@@ -137,7 +129,7 @@ func parents(value any, self, count int) []int {
 	return out
 }
 
-// Whether the tasks of a split wait on each other in a loop, which the board refuses
+// cyclic reports whether the child dependency graph contains a cycle.
 func cyclic(children []board.Child) bool {
 	waits := make([]int, len(children))
 	next := make([][]int, len(children))

@@ -17,12 +17,12 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/jsonx"
 )
 
-// executionsWrite is one write an executionsProducer took: the operation and its payload as sent
+// executionsWrite records a single write received by executionsProducer.
 type executionsWrite struct {
 	operation, payload string
 }
 
-// executionsProducer is a Producer that keeps every write it takes and answers it with answer, or with refusal when that is set
+// executionsProducer is a test Producer that records writes and returns configured answers or refusals.
 type executionsProducer struct {
 	writes  []executionsWrite
 	answer  string
@@ -37,8 +37,7 @@ func (p *executionsProducer) Persist(_ context.Context, operation string, payloa
 	return json.RawMessage(p.answer), nil
 }
 
-// TestKindsAndStatuses checks the closed producer kinds and execution statuses: each one passes its check, any other value is
-// invalid_params for its field, and the live and writable statuses are the ones the receipt transaction and the exclusion read.
+// TestKindsAndStatuses verifies Kind and Status validation, Live, and Writable predicates.
 func TestKindsAndStatuses(t *testing.T) {
 	kinds := []workers.Kind{workers.KindCron, workers.KindChild, workers.KindCompute, workers.KindKanban}
 	if !slices.Equal(workers.Kinds(), kinds) || string(workers.KindCron) != "cron" || string(workers.KindChild) != "child" ||
@@ -80,12 +79,11 @@ func TestKindsAndStatuses(t *testing.T) {
 	}
 }
 
-// TestRecordCheck checks the record a store may return: a negative sequence is refused, as upstream refuses to build such a record, and
-// so are an unknown kind and an unknown status.
+// TestRecordCheck validates Record.Check for valid records and invalid fields.
 func TestRecordCheck(t *testing.T) {
 	valid := workers.Record{Execution: "e", Session: "s", Kind: workers.KindCron, Epoch: 1, Generation: 0, Status: workers.StatusRegistered}
 	if err := valid.Check(); err != nil {
-		t.Errorf("a registered record at sequence 0: Check = %v, want nil", err)
+		t.Errorf("registered record at sequence 0: Check = %v, want nil", err)
 	}
 	for field, record := range map[string]workers.Record{
 		"last_sequence": {Execution: "e", Session: "s", Kind: workers.KindCron, Status: workers.StatusRegistered, Sequence: -1},
@@ -98,8 +96,7 @@ func TestRecordCheck(t *testing.T) {
 	}
 }
 
-// TestScopeClaimPinsTheFingerprint checks the claim of a reserved execution byte for byte: the fingerprint targeted at its session over
-// the scope fields and the principal, with the epoch left out and the birth kept as a float.
+// TestScopeClaimPinsTheFingerprint checks that Scope.Claim hashes scope fields and principal without Epoch.
 func TestScopeClaimPinsTheFingerprint(t *testing.T) {
 	scope := workers.Scope{Profile: "pr", Session: "sid", Execution: "admission-worker:a", Generation: 3, PID: 42, Birth: 1.5, Secret: "s",
 		Epoch: 7}
@@ -111,31 +108,30 @@ func TestScopeClaimPinsTheFingerprint(t *testing.T) {
 	}
 	scope.Epoch = 8
 	if again, err := scope.Claim("api:k1"); err != nil || again != claim {
-		t.Errorf("Claim moved with the epoch: %q, %v", again, err)
+		t.Errorf("Claim changed with epoch: %q, %v", again, err)
 	}
 	if other, err := scope.Claim("api:k2"); err != nil || other == claim {
-		t.Errorf("Claim did not move with the principal: %q, %v", other, err)
+		t.Errorf("Claim did not change with principal: %q, %v", other, err)
 	}
-	whole := workers.Scope{Session: "sid", Birth: 2}
+	integer := workers.Scope{Session: "sid", Birth: 2}
 	sum = sha256.Sum256([]byte(`{"payload":{"birth":2.0,"execution_id":"","generation":0,"pid":0,"principal":"","profile_id":"",` +
 		`"secret":"","session_id":"sid"},"target":"sid"}`))
-	if claim, err := whole.Claim(""); err != nil || claim != hex.EncodeToString(sum[:]) {
-		t.Errorf("a whole birth: Claim = %q, %v, want %x", claim, err, sum)
+	if claim, err := integer.Claim(""); err != nil || claim != hex.EncodeToString(sum[:]) {
+		t.Errorf("integer birth Claim = %q, %v, want %x", claim, err, sum)
 	}
 }
 
-// TestReserveClaimant checks that the claim of a reserved execution binds the subject when one is given, and the principal otherwise.
+// TestReserveClaimant checks that Claimant returns Subject when set and Principal otherwise.
 func TestReserveClaimant(t *testing.T) {
 	if got := (workers.Reserve{Principal: "api:k1"}).Claimant(); got != "api:k1" {
-		t.Errorf("Claimant without a subject = %q, want api:k1", got)
+		t.Errorf("Claimant without subject = %q, want api:k1", got)
 	}
 	if got := (workers.Reserve{Principal: "api:k1", Subject: "subagent:s"}).Claimant(); got != "subagent:s" {
-		t.Errorf("Claimant with a subject = %q, want subagent:s", got)
+		t.Errorf("Claimant with subject = %q, want subagent:s", got)
 	}
 }
 
-// TestChildClaimRefuses checks the refusals of a child reservation in their order: the refusal of the caller, then the depth a child id
-// would have, then the live direct children against the cap.
+// TestChildClaimRefuses checks ChildClaim.Refuses precedence across caller refusal, depth, and capacity.
 func TestChildClaimRefuses(t *testing.T) {
 	if workers.RefusedDepth != "delegation_depth_exceeded" || workers.RefusedCapacity != "delegation_capacity" {
 		t.Errorf("RefusedDepth, RefusedCapacity = %q, %q", workers.RefusedDepth, workers.RefusedCapacity)
@@ -148,13 +144,13 @@ func TestChildClaimRefuses(t *testing.T) {
 		live      int
 		want      string
 	}{
-		{"within both limits", workers.ChildClaim{Children: 2, Depth: 1}, root, 1, ""},
-		{"the caller refuses first", workers.ChildClaim{Children: 2, Depth: 1, Refused: "session_closing"}, child, 5, "session_closing"},
-		{"one level past the depth", workers.ChildClaim{Children: 2, Depth: 1}, child, 0, workers.RefusedDepth},
-		{"at the depth", workers.ChildClaim{Children: 2, Depth: 2}, child, 0, ""},
+		{"within limits", workers.ChildClaim{Children: 2, Depth: 1}, root, 1, ""},
+		{"caller refusal first", workers.ChildClaim{Children: 2, Depth: 1, Refused: "session_closing"}, child, 5, "session_closing"},
+		{"past depth limit", workers.ChildClaim{Children: 2, Depth: 1}, child, 0, workers.RefusedDepth},
+		{"at depth limit", workers.ChildClaim{Children: 2, Depth: 2}, child, 0, ""},
 		{"depth before capacity", workers.ChildClaim{Children: 1, Depth: 1}, child, 3, workers.RefusedDepth},
-		{"at the capacity", workers.ChildClaim{Children: 2, Depth: 1}, root, 2, workers.RefusedCapacity},
-		{"past the capacity", workers.ChildClaim{Children: 2, Depth: 1}, root, 3, workers.RefusedCapacity},
+		{"at capacity", workers.ChildClaim{Children: 2, Depth: 1}, root, 2, workers.RefusedCapacity},
+		{"past capacity", workers.ChildClaim{Children: 2, Depth: 1}, root, 3, workers.RefusedCapacity},
 	}
 	for _, c := range cases {
 		if got := c.claim.Refuses(c.execution, c.live); got != c.want {
@@ -163,7 +159,7 @@ func TestChildClaimRefuses(t *testing.T) {
 	}
 }
 
-// TestChildClaimScopeAndWire checks the scope a reserved child proves itself with, and the two wire shapes of a child.reserve result.
+// TestChildClaimScopeAndWire verifies child Scope construction and ChildReservation JSON serialization.
 func TestChildClaimScopeAndWire(t *testing.T) {
 	claim := workers.ChildClaim{Profile: "pr", PID: 42, Birth: 1.5, Principal: "subagent:s"}
 	child := workers.Child{Session: "c1", Execution: "root/child:0123456789abcdef"}
@@ -172,7 +168,7 @@ func TestChildClaimScopeAndWire(t *testing.T) {
 		t.Errorf("Scope = %+v, want %+v", got, want)
 	}
 	if got := workers.ReservePayload("sixteen-or-more!"); !reflect.DeepEqual(got, map[string]any{"secret": "sixteen-or-more!"}) {
-		t.Errorf("ReservePayload = %v, want only the secret", got)
+		t.Errorf("ReservePayload = %v, want secret map", got)
 	}
 	for _, c := range []struct {
 		result workers.ChildReservation
@@ -183,11 +179,11 @@ func TestChildClaimScopeAndWire(t *testing.T) {
 	} {
 		data, err := json.Marshal(c.result)
 		if err != nil || string(data) != c.wire {
-			t.Errorf("%+v on the wire = %s, %v, want %s", c.result, data, err, c.wire)
+			t.Errorf("%+v marshaled as %s (err=%v), want %s", c.result, data, err, c.wire)
 		}
 		var back workers.ChildReservation
 		if err := json.Unmarshal([]byte(c.wire), &back); err != nil || !reflect.DeepEqual(back, c.result) {
-			t.Errorf("%s read back as %+v, %v", c.wire, back, err)
+			t.Errorf("%s unmarshaled as %+v (err=%v)", c.wire, back, err)
 		}
 	}
 	if workers.ChildSecretMin != 16 || workers.ChildSecretMax != 256 {
@@ -195,15 +191,14 @@ func TestChildClaimScopeAndWire(t *testing.T) {
 	}
 }
 
-// TestUsagePayloads checks that a usage payload carries exactly the keys whose fields are set, so an absent key and a key holding its
-// default stay two payloads, that every field maps to its key in the key lists, and that an auxiliary payload always carries its task.
+// TestUsagePayloads checks Usage and AuxUsage payload construction and key lists.
 func TestUsagePayloads(t *testing.T) {
 	if got := (workers.Usage{}).Payload(); len(got) != 0 {
-		t.Errorf("an empty usage sends %v, want no keys", got)
+		t.Errorf("empty Usage.Payload() = %v, want empty map", got)
 	}
 	zero := int64(0)
 	if got := (workers.Usage{Input: &zero}).Payload(); !reflect.DeepEqual(got, map[string]any{"input_tokens": int64(0)}) {
-		t.Errorf("a usage with a zero count sends %v, want the zero count alone", got)
+		t.Errorf("zero-count Usage.Payload() = %v, want input_tokens=0", got)
 	}
 	count, cost, text, yes := int64(3), 0.25, "x", true
 	full := workers.Usage{Input: &count, Output: &count, CacheRead: &count, CacheWrite: &count, Reasoning: &count, Calls: &count,
@@ -211,27 +206,27 @@ func TestUsagePayloads(t *testing.T) {
 		BaseURL: &text, Mode: &text, Absolute: &yes, Task: &text, Source: &text, Clock: &text}
 	payload := full.Payload()
 	if keys := slices.Sorted(maps.Keys(payload)); !slices.Equal(keys, slices.Sorted(slices.Values(workers.UsageKeys))) {
-		t.Errorf("a full usage sends %q, want UsageKeys %q", keys, workers.UsageKeys)
+		t.Errorf("full Usage keys = %q, want %q", keys, workers.UsageKeys)
 	}
 	if len(workers.UsageKeys) != 19 {
 		t.Errorf("UsageKeys has %d keys, want 19", len(workers.UsageKeys))
 	}
 	if payload["absolute"] != true || payload["estimated_cost_usd"] != 0.25 || payload["api_call_count"] != int64(3) ||
 		payload["prompt_cache_clock"] != "x" {
-		t.Errorf("a full usage sends %v", payload)
+		t.Errorf("unexpected full Usage payload: %v", payload)
 	}
 
 	if got := (workers.AuxUsage{}).Payload(); !reflect.DeepEqual(got, map[string]any{"task": ""}) {
-		t.Errorf("an empty auxiliary usage sends %v, want the task alone", got)
+		t.Errorf("empty AuxUsage.Payload() = %v, want task=\"\"", got)
 	}
 	aux := workers.AuxUsage{Task: "title", Input: &count, Output: &count, CacheRead: &count, CacheWrite: &count, Reasoning: &count,
 		Calls: &count, Estimated: &cost, Model: &text, Provider: &text, BaseURL: &text}
 	if keys := slices.Sorted(maps.Keys(aux.Payload())); !slices.Equal(keys, slices.Sorted(slices.Values(workers.AuxUsageKeys))) {
-		t.Errorf("a full auxiliary usage sends %q, want AuxUsageKeys %q", keys, workers.AuxUsageKeys)
+		t.Errorf("full AuxUsage keys = %q, want %q", keys, workers.AuxUsageKeys)
 	}
 	for _, key := range workers.AuxUsageKeys {
 		if !slices.Contains(workers.UsageKeys, key) {
-			t.Errorf("auxiliary key %q is no usage key", key)
+			t.Errorf("AuxUsageKeys entry %q missing from UsageKeys", key)
 		}
 	}
 	if workers.UsageCountMax != 1<<53 || workers.UsageCostMax != 1e12 || workers.UsageTextMax != 4096 {
@@ -239,8 +234,7 @@ func TestUsagePayloads(t *testing.T) {
 	}
 }
 
-// TestExecutionVerbsSendTheProducerPayload checks each typed verb of the execution family: the operation, the canonical payload it sends
-// and the answer it reads from the stored result.
+// TestExecutionVerbsSendTheProducerPayload checks canonical payloads and decoded responses for execution verbs.
 func TestExecutionVerbsSendTheProducerPayload(t *testing.T) {
 	ctx := context.Background()
 	calls, tokens := int64(1), int64(3)
@@ -278,7 +272,7 @@ func TestExecutionVerbsSendTheProducerPayload(t *testing.T) {
 			continue
 		}
 		if !reflect.DeepEqual(got, c.want) {
-			t.Errorf("%s answered %v, want %v", c.name, got, c.want)
+			t.Errorf("%s = %v, want %v", c.name, got, c.want)
 		}
 		if len(producer.writes) != 1 || producer.writes[0].operation != c.operation || producer.writes[0].payload != c.payload {
 			t.Errorf("%s sent %+v, want %s with %s", c.name, producer.writes, c.operation, c.payload)
@@ -286,8 +280,7 @@ func TestExecutionVerbsSendTheProducerPayload(t *testing.T) {
 	}
 }
 
-// TestExecutionVerbsRefuseUnreadableAnswers checks that a stored result without the shape of its operation is a permanent store failure,
-// and that a refusal from the stream passes on unchanged.
+// TestExecutionVerbsRefuseUnreadableAnswers verifies that malformed responses return fault.ErrPermanent and refusals propagate.
 func TestExecutionVerbsRefuseUnreadableAnswers(t *testing.T) {
 	ctx := context.Background()
 	runs := map[string]func(p workers.Producer) error{
@@ -302,22 +295,21 @@ func TestExecutionVerbsRefuseUnreadableAnswers(t *testing.T) {
 	for name, answer := range map[string]string{"finish": `{"status":"running"}`, "usage": `{}`, "acquire": `{"value":"yes"}`,
 		"cleanup": `{"value":null}`} {
 		if err := runs[name](&executionsProducer{answer: answer}); !errors.Is(err, fault.ErrPermanent) {
-			t.Errorf("%s with the answer %s: %v, want a permanent store failure", name, answer, err)
+			t.Errorf("%s(%s) = %v, want ErrPermanent", name, answer, err)
 		}
 	}
 	if err := runs["finish"](&executionsProducer{answer: `[]`}); !errors.Is(err, fault.ErrPermanent) {
-		t.Errorf("finish with a list answer: %v, want a permanent store failure", err)
+		t.Errorf("finish([]) = %v, want ErrPermanent", err)
 	}
 	stale := &fault.Stale{Kind: fault.StaleGeneration}
 	for name, run := range runs {
 		if err := run(&executionsProducer{refusal: stale}); !errors.Is(err, fault.ErrStaleGeneration) {
-			t.Errorf("%s with a stale refusal: %v, want stale_generation", name, err)
+			t.Errorf("%s with stale refusal = %v, want stale_generation", name, err)
 		}
 	}
 }
 
-// TestOperationTables checks the execution operations and the closed table Persist runs: the 43 operations of the typed verbs that send
-// their payload alone, each once, without child.reserve, the delegation ledger or the operations upstream retired without a handler.
+// TestOperationTables verifies ExecutionOperations and PersistOperations membership.
 func TestOperationTables(t *testing.T) {
 	executions := []string{"execution.finish", "usage.main", "usage.auxiliary", "turn.acquire", "turn.renew", "turn.cleanup"}
 	if !slices.Equal(workers.ExecutionOperations(), executions) {
@@ -333,7 +325,7 @@ func TestOperationTables(t *testing.T) {
 	seen := map[string]bool{}
 	for _, operation := range table {
 		if seen[operation] {
-			t.Errorf("PersistOperations holds %q twice", operation)
+			t.Errorf("PersistOperations contains duplicate %q", operation)
 		}
 		seen[operation] = true
 	}
@@ -341,20 +333,19 @@ func TestOperationTables(t *testing.T) {
 		workers.CompactionOperations(), workers.ExecutionOperations()} {
 		for _, operation := range family {
 			if !seen[operation] {
-				t.Errorf("PersistOperations lacks %q", operation)
+				t.Errorf("PersistOperations is missing %q", operation)
 			}
 		}
 	}
 	for _, operation := range append(workers.DelegationOperations(), workers.OpChildReserve, "session.context", "turn.release",
 		"compression.lock.release") {
 		if seen[operation] {
-			t.Errorf("PersistOperations holds %q, which it must refuse", operation)
+			t.Errorf("PersistOperations should exclude %q", operation)
 		}
 	}
 }
 
-// TestScopeClaimIsAnAdoptionSecret checks that the claim of a scope passes the identity bound of a secret, so a reserved execution
-// proves itself with its claim the way a registered one proves itself with its secret.
+// TestScopeClaimIsAnAdoptionSecret checks that Scope.Claim satisfies SecretDigest and Proves.
 func TestScopeClaimIsAnAdoptionSecret(t *testing.T) {
 	claim, err := workers.Scope{Session: "sid", Execution: workers.AdmissionExecution("a"), Secret: workers.NewSecret()}.Claim(
 		authority.PrincipalAPI.With("k1"))
@@ -363,12 +354,12 @@ func TestScopeClaimIsAnAdoptionSecret(t *testing.T) {
 	}
 	digest, err := workers.SecretDigest(claim)
 	if err != nil {
-		t.Fatalf("SecretDigest of a claim: %v", err)
+		t.Fatalf("SecretDigest: %v", err)
 	}
 	if ok, err := workers.Proves(digest, claim); err != nil || !ok {
-		t.Errorf("Proves of a claim against its digest = %v, %v, want true", ok, err)
+		t.Errorf("Proves = %v, %v, want true", ok, err)
 	}
 	if decoded, err := jsonx.DecodeLoose([]byte(`"` + claim + `"`)); err != nil || decoded != claim {
-		t.Errorf("the claim %q is not plain JSON text: %v", claim, err)
+		t.Errorf("claim %q is not valid JSON string: %v", claim, err)
 	}
 }

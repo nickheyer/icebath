@@ -16,7 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Schema cache of a profile: the tools each server listed last, so a lazy server registers them without starting
+// cachePath returns the schema cache file path for a profile, storing tools for lazy servers.
 func cachePath(dir string) string { return filepath.Join(dir, "cache", "mcp_schema_cache.json") }
 
 var cacheMu sync.Mutex
@@ -24,10 +24,10 @@ var cacheMu sync.Mutex
 type cacheEntry struct {
 	Fingerprint string      `json:"fingerprint"`
 	Tools       []cacheTool `json:"tools"`
-	// Utility tools the server offered, by handler
+	// Utility tools offered by the server, by handler key.
 	Utility []string `json:"utility_tools"`
 	TTLMs   *float64 `json:"ttl_ms,omitempty"`
-	// Seconds since the epoch it was written, for its TTL
+	// Unix timestamp in seconds when the entry was written, for TTL expiration.
 	Written    float64 `json:"written_at,omitempty"`
 	CacheScope string  `json:"cache_scope,omitempty"`
 }
@@ -41,7 +41,7 @@ type cacheTool struct {
 	} `json:"annotations"`
 }
 
-// Hash of the parts of a server's settings that decide what it serves
+// fingerprint hashes the configuration fields that determine a server's tool list.
 func fingerprint(s *spec) string {
 	include, exclude := slices.Clone(s.Include), slices.Clone(s.Exclude)
 	slices.Sort(include)
@@ -65,7 +65,7 @@ func (p *pool) readCache() map[string]cacheEntry {
 	return entries
 }
 
-// Tools and utility tools a lazy server listed last, false when the cache has none for its present settings or their time passed
+// cached returns previously cached tools and utility tools for a lazy server, or false if missing or expired.
 func (p *pool) cached(s *spec) ([]*mcp.Tool, []string, bool) {
 	cacheMu.Lock()
 	entry, ok := p.readCache()[s.Name]
@@ -87,9 +87,9 @@ func (p *pool) cached(s *spec) ([]*mcp.Tool, []string, bool) {
 	return out, entry.Utility, true
 }
 
-// Keeps the tools a server listed, its filter applied, for its next lazy start
+// writeCache persists a server's filtered tools to disk for future lazy starts.
 func (p *pool) writeCache(srv *server) {
-	// What a program lent a session is not the profile's to keep
+	// Lent servers belong to the calling session, not the profile cache.
 	if p.loan != nil {
 		return
 	}

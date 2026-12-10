@@ -20,23 +20,22 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Files of the screen's folder: what the launcher's own idle check reads, and the epoch of a user's hold it judged abandoned as it
-// stopped the screen
+// State files used by the desktop launcher for idle checks and abandoned lease handback.
 const (
 	idleFile     = "idle"
 	handbackFile = "handback"
 )
 
-// Shortest wait between two idle checks of the launcher, and its wait while the idle stop is off
+// Minimum interval between launcher idle checks and fallback interval when idle stop is disabled.
 const (
 	minCheck = 30 * time.Second
 	offCheck = bdconfig.DefaultIdleStop * time.Minute
 )
 
-// Most often the launcher of a screen in a sandbox is told of a change, each telling a command run in the sandbox
+// Minimum interval between idle-rule updates sent to a sandbox launcher.
 const sandboxEvery = 5 * time.Second
 
-// What the launcher of a watched screen was last told of the idle stop, and when
+// telling caches the last idle-stop rule sent to a launcher.
 type telling struct {
 	rule string
 	at   time.Time
@@ -44,10 +43,7 @@ type telling struct {
 
 func seconds(d time.Duration) int64 { return int64(math.Ceil(d.Seconds())) }
 
-// What the launcher's own idle check reads, one name=value line each that it reads as data and never runs: the idle limit, zero while the
-// stop is off, and how long a user's hold keeps an idle screen before it counts as abandoned, in whole seconds. The epoch of a user's
-// hold, absent while the agent holds the screen. How long after it was written a running icebath stops the screen itself. And the waits
-// between checks
+// rule builds the key=value idle configuration read by the desktop launcher.
 func (d *Desktop) rule(cfg *config.Config) string {
 	limit := max(cfg.GetDuration(bdconfig.IdleStop), 0)
 	rule := fmt.Sprintf("limit=%d\nkeep=%d\nwatched=%d\nleast=%d\noff=%d\n", seconds(limit),
@@ -58,9 +54,7 @@ func (d *Desktop) rule(cfg *config.Config) string {
 	return rule
 }
 
-// Tells the launcher of the profile's running screen what its idle check reads once that changed, and again within every idle pass so it
-// leaves the stop to this watch: by a file of the screen's folder on this machine. For a screen in the sandbox by one command run there, no
-// more often than sandboxEvery, which also finds a screen there that stopped outside this process
+// inform sends updated idle-stop rules to the running launcher (via local file or sandbox command).
 func (d *Desktop) inform(ctx context.Context, cfg *config.Config) {
 	boxed := readMarker(cfg) != nil
 	if !boxed {
@@ -86,7 +80,7 @@ func (d *Desktop) inform(ctx context.Context, cfg *config.Config) {
 	}
 	if !boxed {
 		if err := fsx.Write(filepath.Join(StateDir(cfg), idleFile), []byte(rule), 0o600); err != nil {
-			log.Debug().Str("profile", cfg.Profile()).Err(err).Msg("Bot Desktop launcher did not get the idle stop rule")
+			log.Debug().Str("profile", cfg.Profile()).Err(err).Msg("Failed to write idle stop rule for agent desktop launcher")
 			return
 		}
 		d.mu.Lock()
@@ -113,13 +107,11 @@ func (d *Desktop) inform(ctx context.Context, cfg *config.Config) {
 		return nil
 	})
 	if err != nil {
-		log.Debug().Str("profile", cfg.Profile()).Err(err).Msg("Bot Desktop launcher in the sandbox did not get the idle stop rule")
+		log.Debug().Str("profile", cfg.Profile()).Err(err).Msg("Failed to update idle stop rule for sandbox agent desktop launcher")
 	}
 }
 
-// sandboxInform writes what the launcher's idle check reads into the screen's folder in the sandbox while its launcher runs, and reports
-// whether it runs. For a stopped screen, it returns the user hold's epoch that its launcher recorded as abandoned when it stopped the
-// screen, and removes that record.
+// sandboxInform writes the idle rule inside the sandbox and checks whether the launcher is still running.
 func (d *Desktop) sandboxInform(env terminal.Environment, dir, rule string) (bool, string, error) {
 	script := "cd " + strs.Quote(dir) + " 2>/dev/null || exit 3\n" +
 		"if kill -0 $(cat launcher.pid 2>/dev/null) 2>/dev/null && test -S rfb.sock; then\n" +
@@ -137,12 +129,11 @@ func (d *Desktop) sandboxInform(env terminal.Environment, dir, rule string) (boo
 	case 3:
 		return false, text(out.Stdout), nil
 	}
-	return true, "", errors.New("The agent desktop launcher in the sandbox did not get the idle stop rule: " +
+	return true, "", errors.New("Failed to update idle stop rule for sandbox agent desktop launcher: " +
 		strings.TrimSpace(text(out.Stderr)))
 }
 
-// Lets go of what this machine keeps of the screen in the sandbox found stopped outside this process, all of it older than the asking that
-// found it, so the watch tells of the stop
+// letGo removes stale host-side state files for a sandbox desktop that stopped externally.
 func letGo(cfg *config.Config, asked time.Time) {
 	for _, path := range []string{markerPath(cfg), filepath.Join(StateDir(cfg), "env"), filepath.Join(StateDir(cfg), "activity")} {
 		if st, err := os.Stat(path); err == nil && st.ModTime().Before(asked) {
@@ -151,8 +142,7 @@ func letGo(cfg *config.Config, asked time.Time) {
 	}
 }
 
-// Hands back the hold of a person that the launcher of the profile's screen on this machine recorded as abandoned when it stopped the
-// screen idle, the record then gone
+// abandoned releases an abandoned human lease recorded by a local launcher after an idle stop.
 func (d *Desktop) abandoned(cfg *config.Config) {
 	path := filepath.Join(StateDir(cfg), handbackFile)
 	record, ok := trimmed(path)
@@ -162,15 +152,14 @@ func (d *Desktop) abandoned(cfg *config.Config) {
 	d.handBack(cfg, record)
 }
 
-// Hands the screen back to the agent from a user's hold that a launcher judged abandoned as it stopped the screen idle, the epoch it
-// recorded naming the hold: one that changed hands since stays
+// handBack releases an abandoned human lease if the epoch still matches.
 func (d *Desktop) handBack(cfg *config.Config, record string) {
 	epoch, err := strconv.ParseInt(strings.TrimSpace(record), 10, 64)
 	if err != nil {
 		return
 	}
-	log.Info().Msgf("Bot Desktop for profile %s stopped itself when idle. Releasing its abandoned lease", cfg.Profile())
+	log.Info().Msgf("Agent desktop for profile %s stopped due to inactivity; releasing abandoned lease", cfg.Profile())
 	if _, err := d.Release(cfg, Handback{Epoch: &epoch}); err != nil {
-		log.Warn().Msgf("Bot Desktop for profile %s stopped, but its abandoned lease was not released: %s", cfg.Profile(), err)
+		log.Warn().Msgf("Agent desktop for profile %s stopped, but its abandoned lease could not be released: %s", cfg.Profile(), err)
 	}
 }

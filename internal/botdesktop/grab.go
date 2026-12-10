@@ -25,15 +25,14 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// Box a picture of the screen fits in, and its JPEG quality
+// Thumbnail dimensions and JPEG quality.
 const (
 	ThumbWidth   = 960
 	ThumbHeight  = 600
 	ThumbQuality = 72
 )
 
-// JPEG of the running screen shrunk into the box, nil when no screen is up. It only reads, so neither the lease nor a person in control is
-// disturbed
+// Thumbnail captures a scaled JPEG screenshot of the running desktop without disturbing the lease.
 func (d *Desktop) Thumbnail(ctx context.Context, cfg *config.Config, width, height, quality int) ([]byte, error) {
 	published, err := d.Published(ctx, cfg)
 	if err != nil {
@@ -71,7 +70,7 @@ func (d *Desktop) Thumbnail(ctx context.Context, cfg *config.Config, width, heig
 	return buf.Bytes(), nil
 }
 
-// Frame scaled down to fit the box with its aspect kept, the frame itself when it fits already
+// shrink scales frame down to fit within width x height while preserving aspect ratio.
 func shrink(frame *image.NRGBA, width, height int) image.Image {
 	w, h := frame.Rect.Dx(), frame.Rect.Dy()
 	if w <= width && h <= height {
@@ -83,14 +82,14 @@ func shrink(frame *image.NRGBA, width, height int) image.Image {
 	return out
 }
 
-// Connection failures of the X client library, carried in the error text
+// X11 connection error codes.
 const (
 	xConnError         = 1
 	xConnParse         = 5
 	xConnInvalidScreen = 6
 )
 
-// Xauthority address families
+// Xauthority address families.
 const (
 	familyInternet  = 0
 	familyInternet6 = 6
@@ -98,7 +97,7 @@ const (
 	familyWild      = 65535
 )
 
-// An X display name read apart, the protocol set only when the name carried one
+// xDisplay represents a parsed X11 DISPLAY string.
 type xDisplay struct {
 	host, protocol string
 	hasProtocol    bool
@@ -106,7 +105,7 @@ type xDisplay struct {
 	screen         int
 }
 
-// Leading decimal digits of text as strtoul reads them, false when there are none
+// leadingNumber parses a strtoul-style leading integer from text.
 func leadingNumber(text string) (int, string, bool) {
 	i := 0
 	for i < len(text) && (text[i] == ' ' || text[i] >= '\t' && text[i] <= '\r') {
@@ -129,7 +128,7 @@ func leadingNumber(text string) (int, string, bool) {
 	return int(n), text[i:], true
 }
 
-// Display name that is a path to a unix socket, a screen number after it optional
+// socketDisplay parses a Unix socket path display string with an optional screen index.
 func socketDisplay(name string) (xDisplay, bool) {
 	path, screen := name, 0
 	if _, err := os.Stat(path); err != nil {
@@ -152,7 +151,7 @@ func socketDisplay(name string) (xDisplay, bool) {
 	return xDisplay{host: path, protocol: "unix", hasProtocol: true, screen: screen}, true
 }
 
-// Display name read into protocol, host, display and screen as the X client library reads it
+// parseDisplay parses an X11 DISPLAY string into protocol, host, display, and screen.
 func parseDisplay(name string) (xDisplay, bool) {
 	if name == "" {
 		return xDisplay{}, false
@@ -187,7 +186,7 @@ func parseDisplay(name string) (xDisplay, bool) {
 	return d, true
 }
 
-// Socket to the X server of the display, unix first for a local name and TCP for a named host, dialed as every connection of icebath is
+// dialDisplay connects to the X11 server using Unix socket or TCP.
 func dialDisplay(d xDisplay) (net.Conn, error) {
 	dial := func(network, address string) (net.Conn, error) {
 		return httpx.Dial(context.Background(), network, address)
@@ -226,7 +225,7 @@ func xauthField(r io.Reader) ([]byte, error) {
 	return out, err
 }
 
-// MIT magic cookie the Xauthority file holds for the peer of the socket, false when no entry matches
+// xauthCookie reads the MIT-MAGIC-COOKIE-1 entry for display from the Xauthority file.
 func xauthCookie(conn net.Conn, display int, file string) ([]byte, bool) {
 	family := familyLocal
 	var address []byte
@@ -283,7 +282,7 @@ func xauthCookie(conn net.Conn, display int, file string) ([]byte, bool) {
 	}
 }
 
-// Xauthority file of this process: XAUTHORITY, otherwise the one in the home folder
+// xauthority returns the Xauthority file path from XAUTHORITY or ~/.Xauthority.
 func xauthority() string {
 	if name := os.Getenv("XAUTHORITY"); name != "" {
 		return name
@@ -296,7 +295,7 @@ func xauthority() string {
 
 func pad4(b []byte) []byte { return append(b, make([]byte, (4-len(b)%4)%4)...) }
 
-// Root window and size in pixels of the screen of a setup reply
+// setupScreen extracts the root window ID and dimensions from an X11 setup reply.
 func setupScreen(setup []byte, screen int) (root uint32, width, height int, ok bool) {
 	if len(setup) < 40 {
 		return 0, 0, 0, false
@@ -323,9 +322,9 @@ func setupScreen(setup []byte, screen int) (root uint32, width, height int, ok b
 	return 0, 0, 0, false
 }
 
-// Whole root window of an X display, authorized by the cookie its Xauthority file holds
+// grabX11 captures the full root window image from an X11 display.
 func grabX11(display, xauth string) (*image.NRGBA, error) {
-	failed := func(code int) error { return fmt.Errorf("The connection to the X display failed with error %d.", code) }
+	failed := func(code int) error { return fmt.Errorf("Failed to connect to the X display (error %d).", code) }
 	d, ok := parseDisplay(display)
 	if !ok {
 		return nil, failed(xConnParse)
@@ -364,7 +363,7 @@ func grabX11(display, xauth string) (*image.NRGBA, error) {
 	}
 	rootWindow, width, height, ok := setupScreen(setup, d.screen)
 	if !ok || rootWindow == 0 {
-		return nil, errors.New("The X display has no screen.")
+		return nil, errors.New("No root screen found on the X display.")
 	}
 	get := make([]byte, 20)
 	get[0], get[1] = 73, 2
@@ -382,7 +381,7 @@ func grabX11(display, xauth string) (*image.NRGBA, error) {
 			return nil, failed(xConnError)
 		}
 		if reply[0] == 0 {
-			return nil, fmt.Errorf("The X display could not give an image. It answered error %d, with the details %d, %d and %d.", reply[1], reply[10], le.Uint16(reply[8:]), le.Uint32(reply[4:]))
+			return nil, fmt.Errorf("Failed to capture image from the X display (error %d: details %d, %d, %d).", reply[1], reply[10], le.Uint16(reply[8:]), le.Uint32(reply[4:]))
 		}
 		if reply[0] == 1 {
 			break
@@ -398,10 +397,10 @@ func grabX11(display, xauth string) (*image.NRGBA, error) {
 		return nil, failed(xConnError)
 	}
 	if reply[1] != 24 {
-		return nil, fmt.Errorf("The X display uses a color depth of %d bits, which icebath cannot read.", reply[1])
+		return nil, fmt.Errorf("Unsupported X display color depth: %d bits.", reply[1])
 	}
 	if len(data) < width*4*height {
-		return nil, errors.New("The X display sent less image data than expected.")
+		return nil, errors.New("X display returned truncated image data.")
 	}
 	img := image.NewNRGBA(image.Rect(0, 0, width, height))
 	for i := range width * height {

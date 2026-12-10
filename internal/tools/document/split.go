@@ -17,90 +17,88 @@ import (
 	tifflzw "golang.org/x/image/tiff/lzw"
 )
 
-// Objects of a PDF as the splitter reads them, besides nil for null, bool, int64 and float64
+// PDF object types parsed by the splitter (alongside nil, bool, int64, and float64).
 type (
 	pdfName   string
 	pdfString []byte
 	pdfArray  []any
 	pdfDict   map[pdfName]any
 	pdfRef    struct{ num, gen int }
-	// A stream: its dictionary and its bytes as the file holds them, still encoded by its filters
+	// pdfStream holds a PDF stream dictionary and its raw encoded bytes.
 	pdfStream struct {
 		dict pdfDict
 		raw  []byte
 	}
 )
 
-// Deepest nesting of arrays and dictionaries, and of the page tree, the splitter reads
+// pdfNesting limits PDF object and page-tree recursion depth.
 const pdfNesting = 256
 
-// Where the file keeps an object: free, at an offset, or the index-th of an object stream
+// xrefEntry records an object's status (free, file offset, or object stream index).
 type xrefEntry struct {
 	kind   int
 	offset int
 	index  int
 }
 
-// A PDF read as its objects: the newest entry of each object through every update of the file, the newest trailer, and what was read of
-// it so far
+// pdfFile holds parsed xref entries, trailer dictionary, and cached objects for a PDF.
 type pdfFile struct {
 	data    []byte
 	entries map[int]xrefEntry
 	trailer pdfDict
 	cache   map[int]any
-	// Objects being read, so an object that leads back to itself reads as null
+	// Active recursion guard to break cyclic indirect references.
 	reading map[int]bool
-	// The objects each object stream holds, read once
+	// Decoded object-stream maps keyed by stream object number.
 	streams map[int]map[int]any
-	// Where a scan of the file found each object, made the first time an entry leads nowhere
+	// Fallback object offset index built on demand by scanning the file.
 	found map[int]int
 }
 
-// The pages of a PDF, each to be written as a file of its own that holds that page alone, for a reader that reads a whole document
+// pdfSplit holds a PDF's resolved page dictionaries for single-page extraction.
 type pdfSplit struct {
 	file  *pdfFile
 	pages []pdfDict
 }
 
-// The pages of the PDF in the bytes, read through its cross-reference tables or streams, every update of it followed back from the last;
-// refused in words, as the end of a sentence, for a file locked with a password and one whose structure can't be read
+// splitPDF parses a PDF's xref sections and page tree into individual page dictionaries.
 func splitPDF(data []byte) (*pdfSplit, error) {
 	f := &pdfFile{data: data, entries: map[int]xrefEntry{}, cache: map[int]any{}, reading: map[int]bool{}, streams: map[int]map[int]any{}}
 	if err := f.load(); err != nil {
 		return nil, err
 	}
 	if f.trailer["Encrypt"] != nil {
-		return nil, errors.New("it is locked with a password")
+		return nil, errors.New("the PDF is password protected")
 	}
 	pages, err := f.pageList()
 	if err != nil {
 		return nil, err
 	}
 	if len(pages) == 0 {
-		return nil, errors.New("its page tree has no pages")
+		return nil, errors.New("the page tree contains no pages")
 	}
 	return &pdfSplit{file: f, pages: pages}, nil
 }
 
-// Pages of the PDF
+// count returns the number of pages in the PDF.
 func (s *pdfSplit) count() int { return len(s.pages) }
 
-// A PDF that holds the page of the number, counted from 1, alone
+// page serializes the 1-based page n as a standalone single-page PDF.
 func (s *pdfSplit) page(n int) []byte {
 	return s.file.single(s.pages[n-1])
 }
 
-// Whether the byte is white space in a PDF
+// pdfSpace reports whether b is a PDF whitespace byte.
 func pdfSpace(b byte) bool {
 	return b == 0 || b == '\t' || b == '\n' || b == '\f' || b == '\r' || b == ' '
 }
 
-// Whether the byte ends a name or a keyword in a PDF
+// pdfDelimiter reports whether b is a PDF delimiter byte.
 func pdfDelimiter(b byte) bool {
 	return strings.IndexByte("()<>[]{}/%", b) >= 0
 }
 
-// Position past the white space and the comments from the position
+// pdfSkip advances at past PDF whitespace and % comments.
 func pdfSkip(data []byte, at int) int {
 	for at < len(data) {
 		switch c := data[at]; {
@@ -117,7 +115,7 @@ func pdfSkip(data []byte, at int) int {
 	return at
 }
 
-// The keyword or number at the position, and the position past it
+// pdfWord reads a PDF token starting at at and returns the token and next index.
 func pdfWord(data []byte, at int) (string, int) {
 	start := at
 	for at < len(data) && !pdfSpace(data[at]) && !pdfDelimiter(data[at]) {
@@ -126,14 +124,14 @@ func pdfWord(data []byte, at int) (string, int) {
 	return string(data[start:at]), at
 }
 
-// One object from the position, a reference where two whole numbers and R follow, and the position past it
+// pdfParse parses a single PDF object starting at at.
 func pdfParse(data []byte, at, depth int) (any, int, error) {
 	if depth > pdfNesting {
-		return nil, at, errors.New("its objects nest too deep")
+		return nil, at, errors.New("PDF objects exceed maximum nesting depth")
 	}
 	at = pdfSkip(data, at)
 	if at >= len(data) {
-		return nil, at, errors.New("an object ends with the file")
+		return nil, at, errors.New("unexpected EOF inside PDF object")
 	}
 	switch c := data[at]; {
 	case c == '/':
@@ -154,7 +152,7 @@ func pdfParse(data []byte, at, depth int) (any, int, error) {
 			}
 			name, ok := key.(pdfName)
 			if !ok {
-				return nil, next, fmt.Errorf("a dictionary has a key that is not a name at byte %d", at)
+				return nil, next, fmt.Errorf("non-name dictionary key at byte %d", at)
 			}
 			value, after, err := pdfParse(data, next, depth+1)
 			if err != nil {
@@ -166,7 +164,7 @@ func pdfParse(data []byte, at, depth int) (any, int, error) {
 	case c == '<':
 		end := bytes.IndexByte(data[at:], '>')
 		if end < 0 {
-			return nil, at, errors.New("a hex string has no end")
+			return nil, at, errors.New("unterminated hex string")
 		}
 		return pdfString(pdfHex(data[at+1 : at+end])), at + end + 1, nil
 	case c == '[':
@@ -188,7 +186,7 @@ func pdfParse(data []byte, at, depth int) (any, int, error) {
 	w, next := pdfWord(data, at)
 	switch w {
 	case "":
-		return nil, at, fmt.Errorf("byte %d is %q, which does not start an object", at, data[at])
+		return nil, at, fmt.Errorf("unexpected byte %q at offset %d", data[at], at)
 	case "true", "false":
 		return w == "true", next, nil
 	case "null":
@@ -208,10 +206,10 @@ func pdfParse(data []byte, at, depth int) (any, int, error) {
 	if v, err := strconv.ParseFloat(w, 64); err == nil {
 		return v, next, nil
 	}
-	return nil, at, fmt.Errorf("byte %d holds the keyword %q where an object should be", at, w)
+	return nil, at, fmt.Errorf("unexpected keyword %q at offset %d", w, at)
 }
 
-// A name after its slash, each #xx its byte
+// pdfReadName parses a PDF /Name token starting after '/', decoding #xx escapes.
 func pdfReadName(data []byte, at int) (any, int, error) {
 	var name []byte
 	for at < len(data) && !pdfSpace(data[at]) && !pdfDelimiter(data[at]) {
@@ -228,7 +226,7 @@ func pdfReadName(data []byte, at int) (any, int, error) {
 	return pdfName(name), at, nil
 }
 
-// A literal string after its opening parenthesis: balanced parentheses kept, escapes read, a line end after a backslash dropped
+// pdfReadLiteral parses a PDF (...) literal string starting after '('.
 func pdfReadLiteral(data []byte, at int) (any, int, error) {
 	var out []byte
 	open := 1
@@ -281,10 +279,10 @@ func pdfReadLiteral(data []byte, at int) (any, int, error) {
 		}
 		out = append(out, c)
 	}
-	return nil, at, errors.New("a string has no end")
+	return nil, at, errors.New("unterminated literal string")
 }
 
-// Bytes of hex digits, white space left out, an odd last digit taken as followed by 0
+// pdfHex decodes PDF hex digits, ignoring whitespace and padding an odd trailing nibble with 0.
 func pdfHex(digits []byte) []byte {
 	var clean []byte
 	for _, d := range digits {
@@ -299,21 +297,20 @@ func pdfHex(digits []byte) []byte {
 	return out
 }
 
-// The object defined at the offset, "num gen obj" first, with its number. A stream with the bytes its length takes, resolved through the
-// file where it is a reference, otherwise those up to endstream
+// objectAt parses an indirect object ("num gen obj") at byte offset at.
 func (f *pdfFile) objectAt(at int) (int, any, error) {
 	data := f.data
 	if at < 0 || at >= len(data) {
-		return 0, nil, errors.New("an object lies past the end of the file")
+		return 0, nil, errors.New("object offset is past EOF")
 	}
 	w, next := pdfWord(data, pdfSkip(data, at))
 	num, err := strconv.Atoi(w)
 	if err != nil {
-		return 0, nil, fmt.Errorf("no object starts at byte %d", at)
+		return 0, nil, fmt.Errorf("invalid object header at byte %d", at)
 	}
 	_, next = pdfWord(data, pdfSkip(data, next))
 	if w, next = pdfWord(data, pdfSkip(data, next)); w != "obj" {
-		return 0, nil, fmt.Errorf("no object starts at byte %d", at)
+		return 0, nil, fmt.Errorf("invalid object header at byte %d", at)
 	}
 	value, next, err := pdfParse(data, next, 0)
 	if err != nil {
@@ -338,7 +335,7 @@ func (f *pdfFile) objectAt(at int) (int, any, error) {
 	}
 	end := bytes.Index(data[next:], []byte("endstream"))
 	if end < 0 {
-		return 0, nil, fmt.Errorf("the stream of object %d has no end", num)
+		return 0, nil, fmt.Errorf("unterminated stream in object %d", num)
 	}
 	raw := data[next : next+end]
 	raw = bytes.TrimSuffix(raw, []byte("\n"))
@@ -346,7 +343,7 @@ func (f *pdfFile) objectAt(at int) (int, any, error) {
 	return num, &pdfStream{dict: dict, raw: raw}, nil
 }
 
-// The value itself, or the object a reference names, null for one the file does not hold
+// resolve dereferences a pdfRef via the file, returning non-references unchanged.
 func (f *pdfFile) resolve(value any) any {
 	if ref, ok := value.(pdfRef); ok {
 		return f.object(ref.num)
@@ -354,8 +351,7 @@ func (f *pdfFile) resolve(value any) any {
 	return value
 }
 
-// The object of the number as the newest entry of the file places it, read once. One whose entry leads nowhere is looked for where a scan
-// of the file finds it
+// object returns the parsed object num, caching results and falling back to a file scan on invalid offsets.
 func (f *pdfFile) object(num int) any {
 	if value, ok := f.cache[num]; ok {
 		return value
@@ -386,7 +382,7 @@ func (f *pdfFile) object(num int) any {
 	return value
 }
 
-// The object of the number in the object stream of the number given, null where it holds none
+// inStream extracts object num from object stream stream.
 func (f *pdfFile) inStream(stream, num int) any {
 	objects, read := f.streams[stream]
 	if !read {
@@ -420,7 +416,7 @@ func (f *pdfFile) inStream(stream, num int) any {
 	return objects[num]
 }
 
-// Where a scan of the whole file finds each object, the last definition of a number standing
+// scanned builds a fallback map from object number to file offset by scanning for obj headers.
 func (f *pdfFile) scanned() map[int]int {
 	if f.found != nil {
 		return f.found
@@ -434,11 +430,10 @@ func (f *pdfFile) scanned() map[int]int {
 	return f.found
 }
 
-// The start of an object's definition: its number and generation and obj, at the start of a line, lines ending in either kind of break
+// objectHead matches indirect object header lines.
 var objectHead = regexp.MustCompile(`(?m)(?:^|\r)[ \t]*(\d+)[ \t\r\n]+\d+[ \t\r\n]+obj\b`)
 
-// Reads every cross-reference section from the one startxref names back through each /Prev, the newest entry of each object standing,
-// and the trailer of the newest. A file whose sections can't be read has its objects found by a scan of it instead
+// load reads xref sections from startxref back through /Prev, falling back to rebuild if parsing fails.
 func (f *pdfFile) load() error {
 	at := bytes.LastIndex(f.data, []byte("startxref"))
 	if at < 0 {
@@ -459,7 +454,7 @@ func (f *pdfFile) load() error {
 		if f.trailer == nil {
 			f.trailer = trailer
 		}
-		// A file of both kinds keeps the entries its update made in a stream beside the table
+		// Hybrid xref files store additional entries in an /XRefStm stream.
 		if stream, ok := f.resolve(trailer["XRefStm"]).(int64); ok && !seen[int(stream)] {
 			seen[int(stream)] = true
 			if _, err := f.section(int(stream)); err != nil {
@@ -478,12 +473,11 @@ func (f *pdfFile) load() error {
 	return nil
 }
 
-// One cross-reference section: a table and its trailer, or a cross-reference stream, whose dictionary is its trailer. Entries the file's
-// newer sections set already stand
+// section parses a single xref table or xref stream at offset without overwriting newer entries.
 func (f *pdfFile) section(offset int) (pdfDict, error) {
 	data := f.data
 	if offset < 0 || offset >= len(data) {
-		return nil, errors.New("a cross-reference section lies past the end of the file")
+		return nil, errors.New("xref offset is past EOF")
 	}
 	at := pdfSkip(data, offset)
 	if !bytes.HasPrefix(data[at:], []byte("xref")) {
@@ -493,7 +487,7 @@ func (f *pdfFile) section(offset int) (pdfDict, error) {
 		}
 		s, ok := value.(*pdfStream)
 		if !ok || s.dict["Type"] != pdfName("XRef") {
-			return nil, fmt.Errorf("byte %d has no cross-reference section", offset)
+			return nil, fmt.Errorf("missing xref section at byte %d", offset)
 		}
 		return s.dict, f.xrefStream(s)
 	}
@@ -507,7 +501,7 @@ func (f *pdfFile) section(offset int) (pdfDict, error) {
 			}
 			trailer, ok := value.(pdfDict)
 			if !ok {
-				return nil, errors.New("its trailer is not a dictionary")
+				return nil, errors.New("trailer is not a dictionary")
 			}
 			return trailer, nil
 		}
@@ -515,7 +509,7 @@ func (f *pdfFile) section(offset int) (pdfDict, error) {
 		c, after := pdfWord(data, pdfSkip(data, next))
 		count, err2 := strconv.Atoi(c)
 		if err != nil || err2 != nil || start < 0 || count < 0 {
-			return nil, fmt.Errorf("its cross-reference table is broken at byte %d", at)
+			return nil, fmt.Errorf("malformed xref table at byte %d", at)
 		}
 		at = after
 		for i := range count {
@@ -526,7 +520,7 @@ func (f *pdfFile) section(offset int) (pdfDict, error) {
 			off, err1 := strconv.Atoi(o)
 			_, err2 := strconv.Atoi(g)
 			if err1 != nil || err2 != nil || (k != "n" && k != "f") {
-				return nil, fmt.Errorf("its cross-reference table is broken at byte %d", n1)
+				return nil, fmt.Errorf("malformed xref table at byte %d", n1)
 			}
 			if _, known := f.entries[start+i]; known {
 				continue
@@ -540,7 +534,7 @@ func (f *pdfFile) section(offset int) (pdfDict, error) {
 	}
 }
 
-// The entries of a cross-reference stream, by its field widths and the ranges of objects its index names
+// xrefStream decodes an /XRef stream into xref entries.
 func (f *pdfFile) xrefStream(s *pdfStream) error {
 	data, err := f.decode(s)
 	if err != nil {
@@ -548,13 +542,13 @@ func (f *pdfFile) xrefStream(s *pdfStream) error {
 	}
 	widths, _ := f.resolve(s.dict["W"]).(pdfArray)
 	if len(widths) != 3 {
-		return errors.New("its cross-reference stream has no field widths")
+		return errors.New("xref stream is missing /W widths")
 	}
 	w := make([]int, 3)
 	for i, v := range widths {
 		n, ok := f.resolve(v).(int64)
 		if !ok || n < 0 || n > 8 {
-			return errors.New("its cross-reference stream has invalid field widths")
+			return errors.New("xref stream has invalid /W widths")
 		}
 		w[i] = int(n)
 	}
@@ -601,16 +595,14 @@ func (f *pdfFile) xrefStream(s *pdfStream) error {
 	return nil
 }
 
-// The objects of a file whose cross-reference sections can't be read, found by a scan of it: each definition, the last of a number
-// standing, the objects of each object stream found, and the trailer: the last one written, otherwise the dictionary of the last
-// cross-reference stream, otherwise one naming the catalog found
+// rebuild recovers xref entries and trailer metadata by scanning the PDF for object definitions.
 func (f *pdfFile) rebuild() error {
 	f.entries, f.cache, f.streams, f.found, f.trailer = map[int]xrefEntry{}, map[int]any{}, map[int]map[int]any{}, nil, nil
 	for num, at := range f.scanned() {
 		f.entries[num] = xrefEntry{kind: 1, offset: at}
 	}
 	if len(f.entries) == 0 {
-		return errors.New("its objects can't be found")
+		return errors.New("no PDF objects found")
 	}
 	nums := make([]int, 0, len(f.entries))
 	for num := range f.entries {
@@ -665,13 +657,12 @@ func (f *pdfFile) rebuild() error {
 		}
 	}
 	if f.trailer == nil {
-		return errors.New("it has no catalog")
+		return errors.New("missing PDF catalog")
 	}
 	return nil
 }
 
-// The bytes of a stream, its filters undone in order: Flate and LZW with their predictors, ASCIIHex and ASCII85; refused for a filter
-// the splitter does not read
+// decode applies a stream's /Filter pipeline (Flate, LZW, ASCIIHex, ASCII85) and predictors.
 func (f *pdfFile) decode(s *pdfStream) ([]byte, error) {
 	var filters []pdfName
 	switch v := f.resolve(s.dict["Filter"]).(type) {
@@ -727,16 +718,16 @@ func (f *pdfFile) decode(s *pdfStream) ([]byte, error) {
 		case "ASCII85Decode", "A85":
 			data, err = pdfASCII85(data)
 		default:
-			return nil, fmt.Errorf("its structure is stored in streams with the %s filter, which icebath does not support", filter)
+			return nil, fmt.Errorf("unsupported PDF stream filter %s", filter)
 		}
 		if err != nil {
-			return nil, fmt.Errorf("a structure stream could not be read: %w", err)
+			return nil, fmt.Errorf("stream decode failed: %w", err)
 		}
 	}
 	return data, nil
 }
 
-// The bytes a zlib stream holds, what came of a stream cut short kept
+// pdfInflate decompresses a zlib stream, preserving partial output on truncated streams.
 func pdfInflate(data []byte) ([]byte, error) {
 	reader, err := zlib.NewReader(bytes.NewReader(data))
 	if err != nil {
@@ -750,7 +741,7 @@ func pdfInflate(data []byte) ([]byte, error) {
 	return out, err
 }
 
-// The bytes of ASCII85 text, its white space and the ~> that ends it left out, z standing for four zero bytes
+// pdfASCII85 decodes ASCII85 stream data.
 func pdfASCII85(data []byte) ([]byte, error) {
 	var clean []byte
 	for _, b := range data {
@@ -762,15 +753,14 @@ func pdfASCII85(data []byte) ([]byte, error) {
 	if end := bytes.Index(clean, []byte("~>")); end >= 0 {
 		clean = clean[:end]
 	}
-	// Five characters make four bytes and a z alone makes four, and the decoder stops without a word once it has no room for four more
+	// Allocate padding because ascii85.Decode stops early without room for a 4-byte quantum.
 	zeros := bytes.Count(clean, []byte("z"))
 	out := make([]byte, (len(clean)-zeros)*4/5+zeros*4+8)
 	n, _, err := ascii85.Decode(out, clean, true)
 	return out[:n], err
 }
 
-// The rows of decoded bytes with the predictor of the parameters undone: TIFF's 2 for bytes of eight bits, PNG's 10 to 15 by the filter
-// byte that leads each row
+// predicted reverses TIFF (2) and PNG (10-15) stream byte predictors.
 func (f *pdfFile) predicted(data []byte, parm pdfDict) ([]byte, error) {
 	predictor, _ := f.resolve(parm["Predictor"]).(int64)
 	if predictor <= 1 {
@@ -787,7 +777,7 @@ func (f *pdfFile) predicted(data []byte, parm pdfDict) ([]byte, error) {
 	row := (colors*bits*columns + 7) / 8
 	if predictor == 2 {
 		if bits != 8 {
-			return nil, errors.New("its TIFF predictor uses components that are not bytes")
+			return nil, errors.New("TIFF predictor requires 8-bit components")
 		}
 		out := slices.Clone(data)
 		for start := 0; start+row <= len(out); start += row {
@@ -826,7 +816,7 @@ func (f *pdfFile) predicted(data []byte, parm pdfDict) ([]byte, error) {
 	return out, nil
 }
 
-// The neighbour PNG's Paeth filter predicts a byte from
+// paeth implements the PNG Paeth predictor.
 func paeth(a, b, c byte) byte {
 	p := int(a) + int(b) - int(c)
 	pa, pb, pc := distance(p, a), distance(p, b), distance(p, c)
@@ -839,7 +829,7 @@ func paeth(a, b, c byte) byte {
 	return c
 }
 
-// How far the prediction lies from a neighbour
+// distance returns |p - neighbour|.
 func distance(p int, neighbour byte) int {
 	if d := p - int(neighbour); d >= 0 {
 		return d
@@ -847,19 +837,18 @@ func distance(p int, neighbour byte) int {
 	return int(neighbour) - p
 }
 
-// Keys of a page that a node of the page tree above it gives the page when the page gives none of its own
+// Page dictionary keys inherited from ancestor /Pages nodes.
 var pageInherits = []pdfName{"Resources", "MediaBox", "CropBox", "Rotate"}
 
-// The pages of the file in order, each with what it inherits from the nodes above it, by a walk of the page tree from the catalog that
-// takes each node once
+// pageList traverses the catalog page tree and returns flattened page dictionaries in order.
 func (f *pdfFile) pageList() ([]pdfDict, error) {
 	root, ok := f.resolve(f.trailer["Root"]).(pdfDict)
 	if !ok {
-		return nil, errors.New("it has no catalog")
+		return nil, errors.New("missing PDF catalog")
 	}
 	tree, ok := f.resolve(root["Pages"]).(pdfDict)
 	if !ok {
-		return nil, errors.New("it has no page tree")
+		return nil, errors.New("missing PDF page tree")
 	}
 	var pages []pdfDict
 	seen := map[int]bool{}
@@ -904,10 +893,10 @@ func (f *pdfFile) pageList() ([]pdfDict, error) {
 	return pages, nil
 }
 
-// Keys of a page written into its file of its own: what a reader of its text needs, never its links to other pages
+// Page dictionary keys copied into single-page PDFs (excluding cross-page links).
 var pageKeeps = []pdfName{"Resources", "MediaBox", "CropBox", "Rotate", "UserUnit", "Contents"}
 
-// Copies objects of the file into a file of one page, each under a number of its own
+// pdfCopy remaps reachable PDF objects into a single-page output file.
 type pdfCopy struct {
 	file    *pdfFile
 	numbers map[int]int
@@ -915,8 +904,7 @@ type pdfCopy struct {
 	next    int
 }
 
-// A PDF of the page alone: its catalog, its page tree of one, the page with what it reaches through its contents and resources, a page or
-// a page tree any of them points to left out, and a fresh cross-reference table
+// single serializes page and its reachable resources as a standalone single-page PDF.
 func (f *pdfFile) single(page pdfDict) []byte {
 	c := &pdfCopy{file: f, numbers: map[int]int{}, objects: map[int]any{}, next: 4}
 	out := pdfDict{"Type": pdfName("Page"), "Parent": pdfRef{num: 2}}
@@ -936,7 +924,7 @@ func (f *pdfFile) single(page pdfDict) []byte {
 	c.objects[3] = out
 	var b bytes.Buffer
 	b.WriteString("%PDF-1.7\n")
-	// A comment of bytes past ASCII, which tells a reader the file holds binary data
+	// Binary marker comment per PDF specification.
 	b.Write([]byte{'%', 0xE2, 0xE3, 0xCF, 0xD3, '\n'})
 	offsets := make([]int, c.next)
 	for n := 1; n < c.next; n++ {
@@ -954,8 +942,7 @@ func (f *pdfFile) single(page pdfDict) []byte {
 	return b.Bytes()
 }
 
-// The value as the file of one page holds it: each object it reaches copied once under a number of its own, a page or a page tree left
-// out as null, a stream with the length of its bytes
+// copy recursively clones PDF values into the single-page file, omitting Page/Pages references.
 func (c *pdfCopy) copy(value any) any {
 	switch v := value.(type) {
 	case pdfRef:
@@ -991,8 +978,7 @@ func (c *pdfCopy) copy(value any) any {
 	return value
 }
 
-// Writes the value as a PDF writes it: a string in hex, a name with each byte that is no regular character as #xx, a dictionary's keys in
-// order
+// pdfWrite serializes a PDF value in canonical syntax.
 func pdfWrite(b *bytes.Buffer, value any) {
 	switch v := value.(type) {
 	case nil:

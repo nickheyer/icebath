@@ -18,27 +18,25 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// The model new sessions of the profile answer with as it would be routed now, read from what is kept alone: nothing renewed, probed or
-// written, so the first run looks at it without sending anything anywhere
+// NewChats resolves the model and route for new sessions using a read-only lookup without refreshing credentials.
 func (a *Agent) NewChats(cfg *config.Config) (provider.Instance, provider.Route, error) {
 	return a.routeModelBy(cfg, "", cfg.GetString(agentconfig.Provider), cfg.GetString(agentconfig.Model), a.looking())
 }
 
-// What a try of the model new sessions answer with came to
+// Tried holds the result of a connectivity probe against the default new-chat model.
 type Tried struct {
 	Instance provider.Instance
 	Route    provider.Route
-	// How long the whole reply took
+	// Total round-trip duration of the probe.
 	Took time.Duration
-	// Model the provider says served it, which a router may pick other than the one asked for
+	// Model name reported by the provider, which may differ from the requested model.
 	Served string
-	// What it answered, and the tokens it took. nil when the provider said nothing of them
+	// Response text and token usage, or nil if unavailable.
 	Text  string
 	Usage *provider.Usage
 }
 
-// Asks the model new sessions of the profile answer with for one word and waits for the whole reply, as a try the user asked for: how long
-// it took, the model that served it and the tokens it took, which the cost of the try is made of
+// TryNewChats sends a single-word probe to the default new-chat model and returns timing, model, and usage details.
 func (a *Agent) TryNewChats(ctx context.Context, cfg *config.Config) (Tried, error) {
 	instance, route, err := a.routeModel(cfg, "", cfg.GetString(agentconfig.Provider), cfg.GetString(agentconfig.Model))
 	tried := Tried{Instance: instance, Route: route}
@@ -66,16 +64,16 @@ func (a *Agent) TryNewChats(ctx context.Context, cfg *config.Config) (Tried, err
 	return tried, nil
 }
 
-// What the model is asked to do of a first-contact note before anything the note asks, so a real first task is never put off for it
+// contactFirst instructs the model to fulfill real user requests before performing first-contact onboarding.
 const contactFirst = "If this message is itself a real request or task, DO THE TASK FIRST -- call whatever tools it needs -- and only then, " +
 	"in the closing sentences of that same reply, do what this note asks. Never let this note replace or skip work the user actually asked " +
 	"for. "
 
-// Note of the install's very first message once the offer to learn about the user was made or is off
+// contactIntro is injected on the install's first user message when profile onboarding is disabled or already shown.
 const contactIntro = "[System note: This is the user's very first message ever. " + contactFirst + "This note asks: briefly " +
 	"introduce yourself and mention that /help shows available commands, in one or two sentences.]"
 
-// Note of the install's very first message that offers, once, to learn about the user, asking before any look-up
+// contactOffer is injected on the install's first user message to offer optional user profile onboarding.
 const contactOffer = "[System note: This is the user's very first message ever. " + contactFirst + "This note asks: after a " +
 	"one-sentence introduction (mention /help shows commands), OFFER -- do not assume -- to build a short user profile so you can be " +
 	"more useful, and explain they can decline or do it later. If and ONLY IF they accept:\n" +
@@ -84,12 +82,10 @@ const contactOffer = "[System note: This is the user's very first message ever. 
 	"accounts (email, calendar, etc.) silently -- ask each time.\n" +
 	"  3. With consent, you may use web search to confirm public details (e.g. employer, public profiles) from the data points they gave.\n" +
 	"  4. Save each confirmed, durable fact with the memory tool for the user -- keep entries compact and high-signal.\n" +
-	"If they decline at any point, stop immediately and continue normally. Keep the whole exchange light and conversational, not an " +
+	"If they decline at any point, stop immediately and continue normally. Keep the entire exchange light and conversational, not an " +
 	"interrogation.]"
 
-// The note the install's very first message a user writes goes with: the agent says hello and, while Learn about you asks and it was
-// not offered before, offers once to learn about the user. Empty for every other message: one of a session that holds messages, one
-// a run, a subagent or the agent itself sent, one of a group chat of a chat app, or one of a profile that holds sessions already
+// firstContact returns the onboarding system note for the install's very first user message, or empty for subsequent or automated messages.
 func (a *Agent) firstContact(ctx context.Context, store sessions.Store, r *run, q queued, session *sessionsv1.Session,
 	history []*sessionsv1.Message) string {
 	if len(history) > 0 || q.text == "" || q.notice || q.auto || q.hidden || r.subagent() != nil || r.oneshot || r.finite.Load() {
@@ -108,9 +104,9 @@ func (a *Agent) firstContact(ctx context.Context, store sessions.Store, r *run, 
 	if profile.GetString(setupconfig.ProfileOffer) == setupconfig.ProfileOff || slices.Contains(seen, setupconfig.TipProfile) {
 		return contactIntro
 	}
-	// The offer is made once: kept as told before it goes, so a second window's first message at the same time says hello alone
+	// Set the seen flag before returning contactOffer so concurrent first messages do not repeat the offer.
 	if err := profile.Change(setupconfig.Seen, append(slices.Clone(seen), setupconfig.TipProfile)); err != nil {
-		log.Warn().Err(err).Msg("That the offer to learn about the user was made could not be kept, so it is not made")
+		log.Warn().Err(err).Msg("Could not persist profile offer state, skipping onboarding offer")
 		return contactIntro
 	}
 	return contactOffer

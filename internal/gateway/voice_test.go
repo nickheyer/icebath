@@ -152,12 +152,12 @@ func TestVoiceMessagesAreHeardAndAnswered(t *testing.T) {
 		g.catchUp(g.ctx, link, kept(t, g, link, message))
 		return agent.heard()
 	}
-	// The agent receives the transcript, and the host posts the words back into the chat
+	// Deliver transcript to the agent and echo it to the chat.
 	first := speech.note(t, direct, "u1", "one.ogg", "what is the weather")
 	got := answer(first)
-	// The host keeps the recording in the profile audio cache, where the agent's commands find it
+	// Recordings are stored in the profile audio cache.
 	recording := agent.said().Files[0]
-	want := "[The user sent a voice message of 7 seconds, kept at " + recording.Path + ", which says:] \"what is the weather\""
+	want := "[The user sent a voice message of 7 seconds, kept at " + recording.Path + ", transcript:] \"what is the weather\""
 	if got != want || recording.Kind != Voice || filepath.Dir(recording.Path) != filepath.Join(cfg.ProfileDir("default"), "cache", "audio") ||
 		!strings.HasSuffix(recording.Path, ".ogg") {
 		t.Fatalf("sent %q with %+v", got, recording)
@@ -165,20 +165,19 @@ func TestVoiceMessagesAreHeardAndAnswered(t *testing.T) {
 	if said := posts(); len(said) != 2 || said[0] != "u1 🎙️ \"what is the weather\"" || !strings.HasPrefix(said[1], "u1 You said ") {
 		t.Fatalf("posted %q", said)
 	}
-	// The agent learns when a recording has no words and when transcription fails, and the host posts neither transcript back
+	// Empty transcripts and transcription errors are reported to the agent without echoing to chat.
 	silent := speech.note(t, direct, "u1", "two.ogg", "")
-	if got := answer(silent); !strings.Contains(got, "in which no words could be heard") {
+	if got := answer(silent); !strings.Contains(got, "no speech detected") {
 		t.Fatalf("sent %q", got)
 	}
 	broken := speech.note(t, direct, "u1", "three.ogg", "\x00")
-	if got := answer(broken); !strings.Contains(got, "that could not be turned into text. The recording has no audio.") {
+	if got := answer(broken); !strings.Contains(got, "transcription failed: The recording has no audio.") {
 		t.Fatalf("sent %q", got)
 	}
 	if said := posts(); len(said) != 4 {
 		t.Fatalf("posted %q", said)
 	}
-	// With speech to text off, the agent gets the recording path without a transcript. With transcript echo off, the host posts only the
-	// reply
+	// When STT is disabled, send the path without a transcript; when EchoTranscripts is disabled, omit the chat echo.
 	if err := cfg.Set(speechconfig.STTEnabled, false); err != nil {
 		t.Fatal(err)
 	}
@@ -226,28 +225,28 @@ func TestRepliesAreReadAloud(t *testing.T) {
 	if err := cfg.Set(speechconfig.EchoTranscripts, false); err != nil {
 		t.Fatal(err)
 	}
-	// Nothing is read aloud until the chat or the profile asks for it
+	// Nothing is read aloud until enabled by chat or profile settings.
 	answer(speech.note(t, direct, "u1", "one.ogg", "hello"))
 	if len(speech.spoke) != 0 {
 		t.Fatalf("read aloud unasked: %q", speech.spoke)
 	}
-	// With /voice on, the bot answers a voice message with a voice reply and the reply text, and answers a typed message with text only
-	command("/voice on", "A voice message you send is answered with one.")
+	// /voice on answers voice messages with voice + text, and typed messages with text only.
+	command("/voice on", "voice messages receive voice replies.")
 	before := sends()
 	answer(speech.note(t, direct, "u1", "two.ogg", "tell me more"))
 	if len(speech.spoke) != 1 || !strings.HasPrefix(speech.spoke[0], "testapp: You said ") || sends() != before+1 {
 		t.Fatalf("read %q in %d posts", speech.spoke, sends()-before)
 	}
 	if _, err := os.Stat(filepath.Join(speech.dir, "reply.ogg")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("the audio file for a reply read aloud was kept: %v", err)
+		t.Fatalf("temporary speech file was not removed: %v", err)
 	}
 	answer(wrote(direct, "u1", "typed this time"))
 	if len(speech.spoke) != 1 {
-		t.Fatalf("a typed message was answered aloud: %q", speech.spoke)
+		t.Fatalf("typed message was spoken aloud: %q", speech.spoke)
 	}
-	// With /voice tts the bot reads every reply aloud, except a reply with its own audio file and a reply while the voice cannot speak
-	command("/voice tts", "Every reply is read aloud")
-	command("/voice status", "Voice replies are on for every reply.")
+	// /voice tts speaks every reply except those with audio attachments or when TTS is disabled.
+	command("/voice tts", "All replies will now be spoken aloud")
+	command("/voice status", "Voice replies are on for all replies.")
 	answer(wrote(direct, "u1", "typed again"))
 	if len(speech.spoke) != 2 {
 		t.Fatalf("read %q", speech.spoke)
@@ -269,18 +268,17 @@ func TestRepliesAreReadAloud(t *testing.T) {
 	if len(speech.spoke) != 2 {
 		t.Fatalf("read %q", speech.spoke)
 	}
-	// The test sends /voice off, then /voice with no argument twice, which switches the mode and lists the options, then an unknown
-	// argument, and then join on an app without voice rooms
-	command("/voice off", "Replies come as text alone.")
+	// Test /voice off, toggle with no argument, unknown argument, and join without voice room support.
+	command("/voice off", "replies are text only.")
 	answer(speech.note(t, direct, "u1", "three.ogg", "anyone"))
 	command("/voice", "Voice replies are on.\n\n- `/voice on`")
 	command("/voice", "Voice replies are off.")
-	command("/voice loud", "There is no /voice loud.")
-	command("/voice join", "has no rooms the bot can talk in")
+	command("/voice loud", "Unknown option /voice loud.")
+	command("/voice join", "does not support voice rooms")
 	if len(speech.spoke) != 2 {
 		t.Fatalf("read %q", speech.spoke)
 	}
-	// A chat without its own mode follows the profile setting, which reads every reply aloud, to spoken and typed messages alike
+	// Chats without an explicit mode inherit profile-level TTS settings.
 	if err := cfg.Set(speechconfig.SpeakReplies, true); err != nil {
 		t.Fatal(err)
 	}
@@ -290,12 +288,12 @@ func TestRepliesAreReadAloud(t *testing.T) {
 	if len(speech.spoke) != 4 {
 		t.Fatalf("read %q", speech.spoke)
 	}
-	// An app without an audience for recordings reads nothing aloud, and the answer to /voice on explains why
+	// Soundless platforms skip TTS and report why on /voice on.
 	link.Platform.Soundless = true
 	answer(wrote(other, "u2", "typed again"))
 	talk(t, g, link, wrote(other, "u2", "/voice on"))
 	if len(speech.spoke) != 4 || !strings.Contains(conn.last(), "can't play recordings") {
-		t.Fatalf("read %q on an app that plays nothing, and said %q", speech.spoke, conn.last())
+		t.Fatalf("spoke=%q on soundless platform, reply=%q", speech.spoke, conn.last())
 	}
 	link.Platform.Soundless = false
 	// The session store keeps the chat mode
@@ -394,10 +392,10 @@ func TestRoomsPeopleTalkIn(t *testing.T) {
 		}
 	}
 	command("u9", "/voice join", "You are in no room. Join one, then send /voice join again.")
-	command("u1", "/voice leave", "The bot is in no room here.")
-	command("u1", "/voice join", "Joined the room **Lounge**.")
-	command("u1", "/voice status", "Voice replies are on for every reply.\n\nThe bot is in the room Lounge with 2 people.\n- Ann, speaking now\n- Bo")
-	// Speech in the room arrives as a recording. The host posts the transcript in the chat and answers it as a message from that user
+	command("u1", "/voice leave", "Not currently in a voice room here.")
+	command("u1", "/voice join", "Joined room **Lounge**.")
+	command("u1", "/voice status", "Voice replies are on for all replies.\n\nIn voice room Lounge with 2 people.\n- Ann, speaking now\n- Bo")
+	// Room speech arrives as audio recordings; transcribe, echo to chat, and forward as user message.
 	said := speech.note(t, group, "u1", "said.wav", "what time is it")
 	said.Spoken, said.Mentioned = true, true
 	heard, ok := g.overheard(g.ctx, link, said)
@@ -405,29 +403,28 @@ func TestRoomsPeopleTalkIn(t *testing.T) {
 		t.Fatalf("heard %+v, %v, wrote %q", heard, ok, conn.last())
 	}
 	if _, err := os.Stat(said.Files[0].Path); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("the recording was kept: %v", err)
+		t.Fatalf("recording file was not deleted: %v", err)
 	}
-	// Silence, inaudible speech and the same words heard again do not produce a message
+	// Silence, failed transcriptions, and near-duplicate recent utterances are dropped.
 	for name, says := range map[string]string{"quiet.wav": "", "noise.wav": "\x00", "again.wav": "What time is it?"} {
 		again := speech.note(t, group, "u1", name, says)
 		again.Spoken = true
 		if _, ok := g.overheard(g.ctx, link, again); ok {
-			t.Fatalf("%s produced a message", name)
+			t.Fatalf("%s unexpectedly produced a message", name)
 		}
 	}
-	// The room hears the reply while the agent writes it, and the chat gets the reply as text only
+	// Stream reply to the voice room while sending text to the chat.
 	if err := g.converse(g.ctx, link, heard, true, nil); err != nil {
 		t.Fatal(err)
 	}
-	// The session gets a room notice with the first message after the bot joins the room, and no further notice while the room stays the
-	// same
-	const room = "[You are in the voice room Lounge with 2 people. What people say there reaches you as their messages here, and your " +
-		"replies are read aloud to them, so write the way one speaks.\n- Ann, speaking now\n- Bo]\n\n"
+	// Room notice is injected once after joining and omitted while room membership stays unchanged.
+	const room = "[You are in voice room Lounge with 2 people. Speech from the room arrives as messages here, and your " +
+		"replies are spoken aloud, so write conversationally.\n- Ann, speaking now\n- Bo]\n\n"
 	if got := agent.heard(); got != room+"[Person u1] what time is it" {
 		t.Fatalf("sent %q", got)
 	}
 	if said := agent.said(); !said.Spoken || said.Cut {
-		t.Fatalf("what was said aloud was sent as %+v", said)
+		t.Fatalf("spoken Said = %+v", said)
 	}
 	over := wrote(group, "u1", "and tomorrow")
 	over.Spoken, over.Cut = true, true
@@ -440,7 +437,7 @@ func TestRoomsPeopleTalkIn(t *testing.T) {
 	r := kept(t, g, link, heard)
 	f := &follow{link: link, route: r}
 	before := len(conn.posted)
-	// The room hears each work stage for the reply once: the start, a long step and the end
+	// Work stages emit once per transition: WorkBegan, WorkLong, WorkEnded.
 	g.heard(g.ctx, f, Event{Busy: true})
 	g.heard(g.ctx, f, Event{Busy: true})
 	g.heard(g.ctx, f, Event{Activity: "Reading a file"})
@@ -451,7 +448,7 @@ func TestRoomsPeopleTalkIn(t *testing.T) {
 	g.heard(g.ctx, f, Event{Idle: true})
 	g.heard(g.ctx, f, Event{Idle: true})
 	if !slices.Equal(conn.stages, []int{WorkBegan, WorkLong, WorkEnded}) {
-		t.Fatalf("the room received the work stages %v", conn.stages)
+		t.Fatalf("stages = %v", conn.stages)
 	}
 	if len(speech.read) != 1 || !slices.Equal(speech.read[0].did, []string{"feed It is ", "restart", "feed It is noon.", "flush", "close"}) {
 		t.Fatalf("read %+v", speech.read)
@@ -459,21 +456,21 @@ func TestRoomsPeopleTalkIn(t *testing.T) {
 	if len(speech.spoke) != 0 || len(conn.posted) != before+1 || !slices.Equal(conn.closed, []bool{false}) {
 		t.Fatalf("spoke %q, posted %q, closed %v", speech.spoke, conn.posted[before:], conn.closed)
 	}
-	// A reply that arrives complete is read in full
+	// Non-streamed completed replies are read in full.
 	g.heard(g.ctx, f, Event{Message: r.Sent + 1, Text: "Half past."})
 	g.heard(g.ctx, f, Event{Idle: true})
 	if len(speech.read) != 2 || !slices.Equal(speech.read[1].did, []string{"feed Half past.", "flush", "close"}) {
 		t.Fatalf("read %+v", speech.read[len(speech.read)-1])
 	}
-	// When the user stops a reply, the reading ends at once and drops the unread text
+	// Stopping a reply immediately cuts off reading.
 	g.heard(g.ctx, f, Event{Busy: true})
 	g.heard(g.ctx, f, Event{Delta: "A long story begins. "})
 	g.heard(g.ctx, f, Event{Notice: "Stopped.", Cut: true})
 	g.heard(g.ctx, f, Event{Idle: true})
 	if last := speech.read[len(speech.read)-1]; !last.cut || !slices.Equal(conn.closed[len(conn.closed)-1:], []bool{true}) {
-		t.Fatalf("the reading continued after the reply stopped: %+v, closed %v", last, conn.closed)
+		t.Fatalf("reading was not cut: %+v, closed=%v", last, conn.closed)
 	}
-	// The host ignores room speech from a stranger outside the allow list and posts nothing
+	// Reject and delete room speech from unauthorized senders.
 	if err := cfg.Set(accessconfig.Of(gatewayconfig.Platform("testapp"), accessconfig.AllowFrom), []string{"u1"}); err != nil {
 		t.Fatal(err)
 	}
@@ -482,9 +479,9 @@ func TestRoomsPeopleTalkIn(t *testing.T) {
 	posted := len(conn.posted)
 	g.receive(link, stranger)
 	if _, err := os.Stat(stranger.Files[0].Path); !errors.Is(err, os.ErrNotExist) || len(conn.posted) != posted {
-		t.Fatalf("the host listened to a stranger: %v, posted %q", err, conn.posted[posted:])
+		t.Fatalf("unauthorized room audio not discarded: err=%v posted=%q", err, conn.posted[posted:])
 	}
-	// /voice status in any chat on the server describes the room and gives the title for the chat that receives the room speech
+	// /voice status from another chat shows the active room and transcription channel.
 	elsewhere := Chat{ID: "g2", Kind: Group, Scope: "s1", Title: "#elsewhere"}
 	if err := g.converse(g.ctx, link, wrote(elsewhere, "u1", "/voice status"), true, nil); err != nil {
 		t.Fatal(err)
@@ -494,37 +491,35 @@ func TestRoomsPeopleTalkIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !strings.HasSuffix(conn.last(), "Speech from the room is transcribed in #general.") {
-		t.Fatalf("status elsewhere said %q", conn.last())
+		t.Fatalf("status elsewhere = %q", conn.last())
 	}
-	// When the room closes on its own, or the bot leaves with /voice leave, the chat goes back to text only and the session gets a notice
+	// Leaving or disconnecting from the room resets voice mode to off and notifies the session.
 	link.Hung(group)
 	if mode := g.voiceMode(g.ctx, link, group); mode != voiceOff {
-		t.Fatalf("after the room closed the chat reads replies %q", mode)
+		t.Fatalf("mode after Hung = %q", mode)
 	}
 	g.setVoiceMode(g.ctx, link, group, voiceAll)
-	command("u1", "/voice leave", "Left the room.")
+	command("u1", "/voice leave", "Left the voice room; replies are text only.")
 	if mode := g.voiceMode(g.ctx, link, group); mode != voiceOff || conn.in {
-		t.Fatalf("after leaving the chat reads replies %q", mode)
+		t.Fatalf("mode after leave = %q, conn.in=%v", mode, conn.in)
 	}
 	if err := g.converse(g.ctx, link, wrote(group, "u1", "still there"), true, nil); err != nil {
 		t.Fatal(err)
 	}
-	if got := agent.heard(); got != "[You are in no voice room any more, so your replies are read as text.]\n\n[Person u1] still there" {
-		t.Fatalf("after the room was left the session was sent %q", got)
+	if got := agent.heard(); got != "[You are no longer in a voice room; replies are sent as text.]\n\n[Person u1] still there" {
+		t.Fatalf("after leaving room, sent %q", got)
 	}
-	// Work stages for a reply that nobody hears never reach the room
+	// Work stages are not sent when voice replies are off.
 	stages := len(conn.stages)
 	g.heard(g.ctx, f, Event{Busy: true})
 	g.heard(g.ctx, f, Event{Activity: "Reading a file"})
 	g.heard(g.ctx, f, Event{Idle: true})
 	if len(conn.stages) != stages {
-		t.Fatalf("a reply that is not read aloud told the room %v", conn.stages[stages:])
+		t.Fatalf("unexpected stages sent when silent: %v", conn.stages[stages:])
 	}
 }
 
-// A room hears a reply while the agent writes it only as far as it settled, with every secret in it masked, so it never hears the head of
-// a key before the whole key is masked; the rest it hears once the reply is whole. The chat is sent the reply masked too, and a reply that
-// came whole is read masked
+// Verify that streamed room speech buffers and redacts secrets before feeding TTS.
 func TestARoomNeverHearsASecretBeforeItIsMasked(t *testing.T) {
 	conn := &lounge{}
 	g, link, _, speech, _ := speaking(t, conn)
@@ -569,17 +564,17 @@ func TestARoomNeverHearsASecretBeforeItIsMasked(t *testing.T) {
 	if len(conn.posted) == before || !strings.HasSuffix(conn.posted[len(conn.posted)-1], " and keep it safe.") {
 		t.Fatalf("the chat was sent %q", conn.posted[before:])
 	}
-	// A reply that came whole is read in one piece, masked
+	// Completed single-message replies are spoken in one chunk, redacted.
 	g.heard(g.ctx, f, Event{Busy: true})
 	g.heard(g.ctx, f, Event{Message: r.Sent + 1, Text: "Again: " + key})
 	g.heard(g.ctx, f, Event{Idle: true})
 	whole := heard()
 	if len(whole) != 1 || !strings.HasPrefix(whole[0], "Again: ") {
-		t.Fatalf("the room heard %q", whole)
+		t.Fatalf("room heard %q", whole)
 	}
 	posted := slices.Clone(conn.posted[before:])
 	if raw := rawRuns(slices.Concat(fed, whole, posted), key[len("sk-"):]); len(raw) > 0 {
-		t.Fatalf("the room or the chat was told %q of the key: heard %q and %q, sent %q", raw, fed, whole, posted)
+		t.Fatalf("leaked key fragments %q: fed=%q whole=%q sent=%q", raw, fed, whole, posted)
 	}
 }
 
@@ -640,60 +635,59 @@ func TestVoiceMessagesAreTheKindAnAppPlays(t *testing.T) {
 	}
 	song, ready, broken := file("song.mp3", "a song"), file("ready.ogg", "ogg:ready"), file("broken.wav", "broken")
 	reply := "Listen. [[audio_as_voice]]\nMEDIA:" + song + "\nMEDIA:" + ready + "\nMEDIA:" + broken
-	// An app that plays any sound format as a voice message gets the files that the reply named, unchanged
+	// Platforms supporting any format receive voice attachments unmodified.
 	if _, err := g.post(g.ctx, link, chat, reply, "", false); err != nil {
 		t.Fatal(err)
 	}
 	if got := conn.sent(); !slices.Equal(got, []string{"voice song.mp3  6 a song", "voice ready.ogg  9 ogg:ready", "voice broken.wav  6 broken"}) {
-		t.Fatalf("an app that plays any sound was sent %q", got)
+		t.Fatalf("sent %q", got)
 	}
-	// An app that plays one format gets that format: a file in another format is converted, and a file already in that format or a file
-	// that cannot be converted goes unchanged
+	// Platforms requiring a specific VoiceFormat convert incompatible clips and keep matching or unconvertible ones.
 	link.Platform.VoiceFormat = "ogg"
 	if _, err := g.post(g.ctx, link, chat, reply, "", false); err != nil {
 		t.Fatal(err)
 	}
 	if got := conn.sent(); !slices.Equal(got, []string{"voice song.ogg audio/ogg 10 ogg:a song", "voice ready.ogg audio/ogg 9 ogg:ready",
 		"voice broken.wav  6 broken"}) {
-		t.Fatalf("an app that plays Ogg was sent %q", got)
+		t.Fatalf("sent %q", got)
 	}
-	// The converted file is removed after the send, and the files that the reply named stay
+	// Temporary converted files are removed after sending while source files remain.
 	if len(speech.made) != 1 {
-		t.Fatalf("%d voice messages were made", len(speech.made))
+		t.Fatalf("converted file count = %d, want 1", len(speech.made))
 	}
 	if _, err := os.Stat(speech.made[0]); !os.IsNotExist(err) {
-		t.Errorf("a voice message made to be sent was kept: %v", err)
+		t.Errorf("temporary converted file was not deleted: %v", err)
 	}
 	for _, path := range []string{song, ready, broken} {
 		if _, err := os.Stat(path); err != nil {
-			t.Errorf("a file named in the reply was removed: %v", err)
+			t.Errorf("source file missing: %v", err)
 		}
 	}
-	// A recording longer than the app voice message limit keeps its format
+	// Clips exceeding VoiceLongest skip conversion.
 	link.Platform.VoiceLongest = 5 * time.Second
 	if _, err := g.post(g.ctx, link, chat, "[[audio_as_voice]] MEDIA:"+song, "", false); err != nil {
 		t.Fatal(err)
 	}
 	if got := conn.sent(); !slices.Equal(got, []string{"voice song.mp3  6 a song"}) || len(speech.made) != 1 {
-		t.Fatalf("a recording too long to be a voice message was sent as %q", got)
+		t.Fatalf("oversized voice clip sent as %q", got)
 	}
 	link.Platform.VoiceLongest = 10 * time.Second
-	// An audio file that a reply names without asking for a voice message goes as plain audio
+	// Audio without [[audio_as_voice]] is sent as plain audio.
 	if _, err := g.post(g.ctx, link, chat, "MEDIA:"+song, "", false); err != nil {
 		t.Fatal(err)
 	}
 	if got := conn.sent(); !slices.Equal(got, []string{"audio song.mp3  6 a song"}) {
-		t.Fatalf("audio that the reply did not mark as a voice message was sent as %q", got)
+		t.Fatalf("plain audio sent as %q", got)
 	}
-	// A reply read aloud is always a voice message, regardless of its file format
+	// Spoken replies are always sent as voice notes regardless of source format.
 	link.Platform.VoiceFormat = ".M4A"
 	if _, _, err := g.posts(g.ctx, link, chat, "Hello.", sending{role: Answer}, File{Kind: Audio, Name: "reply.mp3", Path: song}); err != nil {
 		t.Fatal(err)
 	}
 	if got := conn.sent(); !slices.Equal(got, []string{"voice reply.m4a audio/mp4 10 m4a:a song"}) {
-		t.Fatalf("a reply read aloud was sent as %q", got)
+		t.Fatalf("spoken reply sent as %q", got)
 	}
-	// A recording at a URL is downloaded and converted into a voice message when the web settings allow that URL
+	// Remote audio URLs are downloaded and converted when web settings permit the URL.
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("far sound")) }))
 	defer server.Close()
 	link.Platform.VoiceFormat = "amr"
@@ -702,17 +696,17 @@ func TestVoiceMessagesAreTheKindAnAppPlays(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := conn.sent(); !slices.Equal(got, []string{"voice far.mp3  0 unread"}) {
-		t.Fatalf("a recording at a private network URL was sent as %q", got)
+		t.Fatalf("private URL sent as %q", got)
 	}
 	link.Config = link.Config.With(&config.Layer{Values: map[string]any{webconfig.PrivateURLs: true}})
 	if _, err := g.post(g.ctx, link, chat, far, "", false); err != nil {
 		t.Fatal(err)
 	}
 	if got := conn.sent(); !slices.Equal(got, []string{"voice far.amr audio/amr 13 amr:far sound"}) {
-		t.Fatalf("a recording at a URL was sent as %q", got)
+		t.Fatalf("URL voice clip sent as %q", got)
 	}
 	left, _ := filepath.Glob(filepath.Join(terminal.Scratch(link.Config.ProfileDir("default")), "icebath-voice-*"))
 	if len(left) != 0 {
-		t.Errorf("the download for a voice message was kept: %q", left)
+		t.Errorf("temporary voice download remained: %q", left)
 	}
 }

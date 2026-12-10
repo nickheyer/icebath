@@ -85,18 +85,17 @@ var (
 
 // BitwardenServiceClient is a client for the icebath.plugins.bitwarden.v1.BitwardenService service.
 type BitwardenServiceClient interface {
-	// How the store is set up, with the bws program and its version
+	// Returns Bitwarden store configuration along with bws binary path and version.
 	State(context.Context, *v1.StateRequest) (*v1.StateResponse, error)
-	// Asks Bitwarden for the projects the stored token sees, which says whether it accepts the token
+	// Verifies the stored access token by querying accessible projects in Bitwarden.
 	Validate(context.Context, *v1.ValidateRequest) (*v1.ValidateResponse, error)
-	// Keeps an access token in the profile's .env
+	// Persists an access token to the profile .env file.
 	SaveToken(context.Context, *v1.SaveTokenRequest) (*v1.SaveTokenResponse, error)
-	// Projects an access token sees on a server, the stored token when none is given
+	// Lists accessible projects on a Bitwarden server using the provided token or the stored token if empty.
 	Projects(context.Context, *v1.ProjectsRequest) (*v1.ProjectsResponse, error)
-	// Pulls a project's secrets once with a token, the stored one when none is given, then keeps a new token, turns the store on for the
-	// project and says what the next start would do with each secret
+	// Tests fetching a project's secrets, saves any new token, enables the store for the project, and previews startup secret actions.
 	Setup(context.Context, *v1.SetupRequest) (*v1.Preview, error)
-	// Keeps a new access token once Bitwarden accepts it, or without asking when told not to verify
+	// Saves a new access token after verifying it against Bitwarden, or saves without verification when verify is false.
 	Token(context.Context, *v1.TokenRequest) (*v1.TokenResponse, error)
 }
 
@@ -110,18 +109,17 @@ func NewBitwardenServiceClient(client *connect.Client) BitwardenServiceClient {
 // BitwardenServiceHandler is an implementation of the icebath.plugins.bitwarden.v1.BitwardenService
 // service.
 type BitwardenServiceHandler interface {
-	// How the store is set up, with the bws program and its version
+	// Returns Bitwarden store configuration along with bws binary path and version.
 	State(context.Context, *v1.StateRequest) (*v1.StateResponse, error)
-	// Asks Bitwarden for the projects the stored token sees, which says whether it accepts the token
+	// Verifies the stored access token by querying accessible projects in Bitwarden.
 	Validate(context.Context, *v1.ValidateRequest) (*v1.ValidateResponse, error)
-	// Keeps an access token in the profile's .env
+	// Persists an access token to the profile .env file.
 	SaveToken(context.Context, *v1.SaveTokenRequest) (*v1.SaveTokenResponse, error)
-	// Projects an access token sees on a server, the stored token when none is given
+	// Lists accessible projects on a Bitwarden server using the provided token or the stored token if empty.
 	Projects(context.Context, *v1.ProjectsRequest) (*v1.ProjectsResponse, error)
-	// Pulls a project's secrets once with a token, the stored one when none is given, then keeps a new token, turns the store on for the
-	// project and says what the next start would do with each secret
+	// Tests fetching a project's secrets, saves any new token, enables the store for the project, and previews startup secret actions.
 	Setup(context.Context, *v1.SetupRequest) (*v1.Preview, error)
-	// Keeps a new access token once Bitwarden accepts it, or without asking when told not to verify
+	// Saves a new access token after verifying it against Bitwarden, or saves without verification when verify is false.
 	Token(context.Context, *v1.TokenRequest) (*v1.TokenResponse, error)
 }
 

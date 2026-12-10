@@ -11,44 +11,38 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// index has the data derived from a listing, computed once each time the settings are read or a change is saved. Drawing a row, counting
-// a section or finding a setting then uses a lookup and never walks every setting. A menu draws its rows on every frame that moves, and
-// the listing has thousands of settings
+// index caches precomputed lookups for the current settings listing so scrolling and search remain fast.
 type index struct {
-	// rev is the listing revision, which grows on each rebuild. Every cache built from the settings compares its own revision with rev
+	// rev increments on every rebuild so UI caches can detect stale data.
 	rev uint64
-	// screensAt is the app screen change count at the last rebuild, because the pickers and the area pages come from the screens
+	// screensAt tracks screen registry changes that affect pickers and custom area views.
 	screensAt uint64
-	// where maps each setting key to the setting position in the full list
+	// where maps each setting key to its index in listing.all.
 	where map[string]int
-	// besides maps each listed setting key to the setting keys that its picker shows beside it as one choice
+	// besides maps a setting key to related setting keys edited alongside it in the same picker.
 	besides map[string][]string
-	// placed maps each section key to the settings that a user changes on the section page, in service order
+	// placed maps section keys to their editable settings in service order.
 	placed map[string][]*configv1.Setting
-	// within maps each section key to every setting in that section
+	// within maps section keys to all settings belonging to that section.
 	within map[string][]*configv1.Setting
-	// entryFields maps a key start to the fields for one table entry. The key start is the table key, a dot, the entry name and a dot
+	// entryFields maps "<table_key>.<entry_name>." prefixes to declared table entry fields.
 	entryFields map[string][]*configv1.Setting
-	// under maps each section key to the sections listed under that section, and counted maps it to the sections with settings that count
-	// toward its totals
+	// under maps parent section keys to child sections; counted includes only non-area nested sections counted toward totals.
 	under, counted map[string][]*configv1.Section
-	// areaBy maps every listed section key to the area that contains the section, or to nil when the section has no area
+	// areaBy maps each section key to its enclosing area section (or nil if none).
 	areaBy map[string]*configv1.Section
-	// shownBy maps each area key to the sections that the area screen shows directly, and customBy maps it to the settings that the area
-	// page changes with a custom view
+	// shownBy maps area keys to direct inline subsections; customBy maps area keys to custom-view settings.
 	shownBy  map[string][]*configv1.Section
 	customBy map[string][]*configv1.Setting
-	// commands maps each area key to the slash commands and aliases that open the area screen
+	// commands maps area keys to slash commands and aliases opening that area screen.
 	commands map[string][]string
-	// totals maps each section key to the count of settings on the section page and the pages under it, and changes maps it to how many of
-	// those settings differ from their defaults
+	// totals and changes map section keys to total and modified setting counts (including subsections).
 	totals, changes map[string]int
-	// founds maps each base key to the rows that a search finds under that base
+	// founds caches search row results keyed by base scope key.
 	founds map[string][]row
 }
 
-// reindex rebuilds the index from the service listing. It runs each time the settings are read, a change is saved or the app screens
-// change
+// reindex rebuilds index structures from the latest service listing and screen registrations.
 func (s *settings) reindex() {
 	l := s.listing
 	l.rev++
@@ -81,8 +75,7 @@ func (s *settings) reindex() {
 	l.placed, l.within, l.entryFields = map[string][]*configv1.Setting{}, map[string][]*configv1.Setting{}, map[string][]*configv1.Setting{}
 	for _, setting := range l.all {
 		l.within[setting.GetSection()] = append(l.within[setting.GetSection()], setting)
-		// A field is listed under every key start that may identify an entry in its table. The fields for an entry are then exactly the
-		// fields with keys that start with the table key, a dot, the entry name and a dot, even when the entry name has dots
+		// Index entry fields under every prefix matching "<table_key>.<entry_name>." (even when entry names contain dots).
 		if start := setting.GetEntryOf() + "."; start != "." && strings.HasPrefix(setting.GetKey(), start) {
 			key := setting.GetKey()
 			for at := len(start); at < len(key); at++ {
@@ -150,8 +143,7 @@ func (s *settings) reindex() {
 	l.founds = map[string][]row{}
 }
 
-// sync rebuilds the listing when the app screens changed since the last rebuild, for example when an extension added a screen with a picker
-// or an area page. It then sends the current areas to the kit
+// sync rebuilds the index when screen registrations change and pushes updated area lists to the kit.
 func (s *settings) sync() {
 	if s.loaded && s.screensAt != s.kit.Changes() {
 		s.reindex()
@@ -159,8 +151,7 @@ func (s *settings) sync() {
 	}
 }
 
-// climb returns the area that contains a section: the section itself when it is an area, otherwise the nearest area above it, or nil when
-// the section has no area. The walk stops after len(sections)+1 steps, so sections that list each other as parents cannot loop forever
+// climb returns the enclosing area section for section (or nil if none), guarding against parent cycles.
 func (s *settings) climb(section *configv1.Section) *configv1.Section {
 	steps := len(s.sections) + 1
 	for at := section; at != nil && steps > 0; at, steps = s.section(s.up(at)), steps-1 {
@@ -171,7 +162,7 @@ func (s *settings) climb(section *configv1.Section) *configv1.Section {
 	return nil
 }
 
-// besideOf returns the other setting keys that the setting picker shows beside the setting as one choice
+// besideOf returns sibling setting keys grouped with setting by its picker.
 func (s *settings) besideOf(setting *configv1.Setting) []string {
 	picker, ok := s.picker(setting)
 	if !ok || picker.Beside == nil {
@@ -180,14 +171,13 @@ func (s *settings) besideOf(setting *configv1.Setting) []string {
 	return slices.DeleteFunc(slices.Clone(picker.Beside(setting.GetKey())), func(key string) bool { return key == setting.GetKey() })
 }
 
-// live reports whether the row for the setting may change while the settings stay unchanged. That happens when the picker for its kind
-// formats its value from data that only the picker knows, for example the provider names that it read
+// live reports whether setting uses a picker with dynamic Shown formatting that may update independently of config revisions.
 func (s *settings) live(setting *configv1.Setting) bool {
 	picker, ok := s.picker(setting)
 	return ok && picker.Shown != nil
 }
 
-// rowID distinguishes one list row from every other row in that list by the exact section, advanced section, setting and action pointers
+// rowID uniquely identifies a settings list row by its backing proto or action pointer.
 type rowID struct {
 	section, advanced *configv1.Section
 	setting           *configv1.Setting
@@ -198,40 +188,34 @@ func idOfRow(r row) rowID {
 	return rowID{section: r.section, advanced: r.advanced, setting: r.setting, act: r.act}
 }
 
-// drawnRow caches what one list drew for one row: its cells, the words that a search reads for the row, and its detail. Each part is made
-// once and returned as the same value while the settings, the key bindings and the theme stay unchanged
+// drawnRow caches rendered cells, searchable keywords, detail lines, and facts for a single list row.
 type drawnRow struct {
 	cells []string
-	// words has the lowercase words that a search reads for the row besides its cells. pagesAt is the pages revision when the words were
-	// made, because the words for an area follow its pages
+	// Lowercase searchable keywords and associated pages revision for area rows.
 	words   string
 	worded  bool
 	pagesAt uint64
-	// detail has the row's detail lines, and facts has its facts
+	// Cached detail lines and facts panel entries.
 	detail   []string
 	detailed bool
 	facts    []render.Fact
 	factsOK  bool
 }
 
-// drawn caches what one list drew for its rows. A row's cells, words and detail are made once for the last settings read, the current key
-// bindings and the current theme. A list with thousands of search results then costs one lookup per row to draw again. While every row
-// is unchanged, table returns the same rows slice, which the list treats as unchanged and skips
+// drawn caches rendered row slices keyed by rowID across frames while revision, keybindings, and theme stay unchanged.
 type drawn struct {
-	// make returns the cells for a row in this list
+	// Cell builder callback for a row.
 	make func(r row) []string
 	rev  uint64
 	keys uint64
 	look theme.ID
 	rows map[rowID]*drawnRow
-	// pagesAt is the pages revision for the cached page rows. fresh drops page rows from an older revision, because each pages reading
-	// makes its rows again
+	// Tracks pages revision so area action rows refresh when subpages change.
 	pagesAt uint64
 	last    [][]string
 }
 
-// fresh drops every cached row after the settings are read again, a key binding changes or the theme changes. It drops only the page rows
-// inside the areas after the pages change
+// fresh invalidates cached rows when listing revision, keybindings, or theme changes, or drops action rows when pages change.
 func (d *drawn) fresh(s *settings) {
 	rev, keys, look := s.rev, s.kit.Env.Keys.Version(), s.kit.Env.Theme.ID()
 	if d.rows == nil || d.rev != rev || d.keys != keys || d.look != look {
@@ -258,8 +242,7 @@ func (d *drawn) entry(r row) *drawnRow {
 	return e
 }
 
-// cells returns the cells for the row. For a setting with a value that its picker formats, the cells are made on every call, because only
-// the picker knows when the text changes. The cached cells are returned while the new cells match them
+// cells returns cached row cells (re-evaluating live picker rows on each call).
 func (d *drawn) cells(s *settings, r row) []string {
 	e := d.entry(r)
 	if e.cells != nil && (r.setting == nil || !s.live(r.setting)) {
@@ -273,7 +256,7 @@ func (d *drawn) cells(s *settings, r row) []string {
 	return cells
 }
 
-// words returns the lowercase words that a search reads for the row besides its cells
+// words returns lowercase search keywords for row r.
 func (d *drawn) words(s *settings, r row) string {
 	d.fresh(s)
 	e := d.entry(r)
@@ -301,15 +284,14 @@ func (d *drawn) facts(s *settings, r row) []render.Fact {
 	return e.facts
 }
 
-// current returns the row entry with its cells made first, because a picker that formats a value differently also changes the detail.
+// current ensures cells for row r are computed before reading detail or facts (for live picker rows).
 func (d *drawn) current(s *settings, r row) *drawnRow {
 	d.fresh(s)
 	d.cells(s, r)
 	return d.entry(r)
 }
 
-// table returns the list rows for the given rows, in order. It returns the slice from the previous call again while every row still has
-// the same cells
+// table returns the cell matrix for rows, reusing the previous slice when no row changed.
 func (d *drawn) table(s *settings, rows []row) [][]string {
 	d.fresh(s)
 	var out [][]string
@@ -331,12 +313,12 @@ func (d *drawn) table(s *settings, rows []row) [][]string {
 	return out
 }
 
-// sameCells reports whether two cell rows are the same cells at the same memory address
+// sameCells reports whether two cell slices share the same backing array header.
 func sameCells(a, b []string) bool {
 	return len(a) == len(b) && (len(a) == 0 || &a[0] == &b[0])
 }
 
-// sameRow reports whether two rows show the same thing: the same section, the same setting, or actions with the same ID or title
+// sameRow reports whether two rows represent the same section, setting, or action.
 func sameRow(a, b row) bool {
 	switch {
 	case a.section != nil || b.section != nil:
@@ -349,7 +331,7 @@ func sameRow(a, b row) bool {
 	return false
 }
 
-// samePages reports whether two page readings for an area return the same pages
+// samePages reports whether two area page slices have identical metadata.
 func samePages(a, b []tui.Page) bool {
 	return slices.EqualFunc(a, b, func(x, y tui.Page) bool {
 		return x.Title == y.Title && x.About == y.About && x.Words == y.Words && x.Argument == y.Argument && slices.Equal(x.Trail, y.Trail) &&
@@ -357,8 +339,7 @@ func samePages(a, b []tui.Page) bool {
 	})
 }
 
-// parsed caches the decoded value for a YAML text and decodes again only after the text changes. A view asks on every draw and for every
-// row, and decoding YAML each time is slow. Every caller shares the returned value, so no caller may change it in place
+// parsed caches the decoded YAML value for text; callers must treat the returned value as read-only.
 type parsed struct {
 	ok    bool
 	text  string
@@ -372,8 +353,7 @@ func (p *parsed) of(text string) any {
 	return p.value
 }
 
-// parsedList caches the items for a YAML list text and reads them again only after the text changes. Every caller shares the returned
-// items, so a caller that changes the items must change a copy
+// parsedList caches parsed string slices for YAML list text; callers must copy before mutating.
 type parsedList struct {
 	ok    bool
 	text  string

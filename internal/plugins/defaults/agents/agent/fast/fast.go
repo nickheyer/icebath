@@ -7,17 +7,16 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// The while during which the requests of a session ask for the faster tier, where its speed opens one
+// Window tracks the temporary fast-tier window for an interactive reply.
 type Window struct {
 	mu    sync.Mutex
 	until time.Time
-	// Length the reply running opened it for, zero when it opened none
+	// length is the window duration opened for the current reply, or 0 if inactive.
 	length time.Duration
 }
 
-// Begin is called when a reply starts. It closes the window, then opens it for length from now when the tier is bounded, a user is
-// waiting on the reply, and, for the cold tier, the reply is the session's first. A length of zero or less leaves the window closed. It
-// reports whether the window opened.
+// Begin resets the window and opens it for length when tier is bounded, watched is true, length > 0, and (for cold tier) first is true.
+// It reports whether the window opened.
 func (w *Window) Begin(tier string, first, watched bool, length time.Duration, now time.Time) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -29,8 +28,7 @@ func (w *Window) Begin(tier string, first, watched bool, length time.Duration, n
 	return true
 }
 
-// The user did what shows they are at the keyboard, such as steering the reply or answering its question: a window the reply opened runs
-// its whole length again from now, open or closed since. Whether the reply opened one
+// Extend restarts the active reply's fast-tier window on user interaction, returning false if no window was opened.
 func (w *Window) Extend(now time.Time) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -41,14 +39,14 @@ func (w *Window) Extend(now time.Time) bool {
 	return true
 }
 
-// Whether a request sent now asks for the faster tier
+// Open reports whether requests at now should request the fast tier.
 func (w *Window) Open(now time.Time) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return now.Before(w.until)
 }
 
-// When the window closes, zero while it is closed
+// Until returns when the window closes, or the zero time if closed.
 func (w *Window) Until(now time.Time) time.Time {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -58,7 +56,7 @@ func (w *Window) Until(now time.Time) time.Time {
 	return w.until
 }
 
-// Closes the window, as a change of the session's speed does
+// Close clears the fast-tier window.
 func (w *Window) Close() {
 	w.mu.Lock()
 	defer w.mu.Unlock()

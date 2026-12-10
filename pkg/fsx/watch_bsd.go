@@ -4,5 +4,5 @@ package fsx
 
 import "golang.org/x/sys/unix"
 
-// watchOpen opens a path to watch its events.
+// watchOpen opens a path in read-only non-blocking mode for kqueue event monitoring.
 const watchOpen = unix.O_RDONLY | unix.O_CLOEXEC | unix.O_NONBLOCK

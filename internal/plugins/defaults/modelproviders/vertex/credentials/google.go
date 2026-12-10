@@ -46,9 +46,9 @@ const (
 	defaultUniverse = "googleapis.com"
 	jwtGrant        = "urn:ietf:params:oauth:grant-type:jwt-bearer"
 	tokenLifetime   = time.Hour
-	// refreshThreshold is the time before its expiry when icebath mints a token again
+	// refreshThreshold is how far before expiration a token is refreshed.
 	refreshThreshold = 3*time.Minute + 45*time.Second
-	// cloudSDKClient is the client ID for the gcloud sign-in. Its credentials have no quota project until the user sets a quota project
+	// cloudSDKClient is the gcloud OAuth client ID; its user credentials do not include a quota project unless configured.
 	cloudSDKClient = "764086051850-6qr4p6gpi6hn506pt8ejuq83di341hur.apps.googleusercontent.com"
 	iamScope       = "https://www.googleapis.com/auth/iam"
 	cloudPlatform  = "https://www.googleapis.com/auth/cloud-platform"
@@ -57,7 +57,7 @@ const (
 	awsSubjectType = "urn:ietf:params:aws:token-type:aws4_request"
 	awsVerify      = "https://sts.{region}.amazonaws.com?Action=GetCallerIdentity&Version=2011-06-15"
 	generateToken  = "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/%s:generateAccessToken"
-	missingADC     = "No Google sign-in was found on this computer. Run `gcloud auth application-default login`, or see " +
+	missingADC     = "No Google Application Default Credentials were found. Run `gcloud auth application-default login`, or see " +
 		"https://cloud.google.com/docs/authentication/external/set-up-adc."
 	quotaWarning = "Your application has authenticated using end user credentials from Google Cloud SDK without a quota project. You might " +
 		"receive a \"quota exceeded\" or \"API not enabled\" error. See the following page for troubleshooting: " +
@@ -70,7 +70,7 @@ var (
 	awsEnvironment    = regexp.MustCompile(`^aws(\d+)$`)
 )
 
-// environment reads the variables for Google credentials and for the programs they run, from the profile that loads the credentials
+// environment provides profile-scoped environment variable lookups for Google credential loading.
 type environment struct {
 	lookup func(name string) (string, bool)
 	all    func() map[string]string
@@ -81,42 +81,37 @@ func (e environment) get(name string) string {
 	return value
 }
 
-// list returns the variables for a program, each in the form NAME=value, with the extra variables after them
+// list returns the process environment as NAME=value entries, with extra appended.
 func (e environment) list(extra ...string) []string {
 	return append(proc.Environ(e.all()), extra...)
 }
 
-// client returns a client for requests in the environment, through its proxy and with the authorities it trusts. Each request ends within
-// the timeout. The client never follows a redirect, because each request in this file carries a credential or asks for a token, and none
-// of these Google and AWS addresses answers with a redirect. A redirect answer comes back unchanged
+// client returns an HTTP client configured with the environment's proxy, trusted roots, and timeout.
+// Redirects are disabled so credentials and token requests are never forwarded to another origin.
 func (e environment) client(timeout time.Duration) *http.Client {
 	client := httpx.Client(e.get, timeout)
 	client.CheckRedirect = refuse
 	return client
 }
 
-// refuse is the redirect check for every client in this file. It never follows a redirect, so a token request, its body and its headers
-// reach only the address in the request
+// refuse prevents HTTP redirects so requests only reach the target URL.
 func refuse(*http.Request, []*http.Request) error {
 	return http.ErrUseLastResponse
 }
 
-// redirected returns an error when the answer is a redirect, and returns nil otherwise. The error shows the scheme and the host from the
-// request address, and never the path or the query
+// redirected returns an error containing only the scheme and host if resp is a redirect.
 func redirected(resp *http.Response) error {
 	if resp.StatusCode < 300 || resp.StatusCode > 399 {
 		return nil
 	}
-	return fmt.Errorf("%s://%s answered with a redirect, HTTP %d. icebath does not follow it, because the request carries a credential or "+
-		"asks for a token.", resp.Request.URL.Scheme, resp.Request.URL.Host, resp.StatusCode)
+	return fmt.Errorf("%s://%s answered with a redirect, HTTP %d. Redirects are disabled for credential and token requests.",
+		resp.Request.URL.Scheme, resp.Request.URL.Host, resp.StatusCode)
 }
 
-// google is one Google credential: the function that mints its tokens, the last token it minted, and its project. Reading a credential
-// never asks a Google service or gcloud for anything. The first request looks up the project when no file on this computer sets a
-// project, and checks whether this machine runs on Compute Engine
+// google represents a Google credential, its token minting callback, cached token state, and lazy metadata lookups.
 type google struct {
 	kind string
-	// title is the sign-in behind Application Default Credentials in messages: gcloud or Compute Engine
+	// title identifies the ADC source in user-facing messages (for example, "gcloud" or "Compute Engine").
 	title   string
 	project string
 	quota   string
@@ -125,25 +120,25 @@ type google struct {
 	token   string
 	expiry  time.Time
 	mint    func(ctx context.Context) (string, time.Time, error)
-	// lookup finds the project once
+	// lookup resolves the project ID lazily on first use.
 	lookup func(ctx context.Context) (string, error)
 	looked bool
-	// probe reports once whether this machine runs on Compute Engine. absent is true after the probe found that it does not
+	// probe checks once whether this host runs on Compute Engine; absent is true if the probe fails.
 	probe          func(ctx context.Context) bool
 	probed, absent bool
 }
 
-// pending reports whether the credential still needs a fact from a Google service or a program before it serves the named project
+// pending reports whether metadata probing or project lookup is still required.
 func (g *google) pending(project string) bool {
 	return g.probe != nil && !g.probed || project == "" && g.lookup != nil && !g.looked
 }
 
-// expired reports whether the token expires within the refresh threshold
+// expired reports whether the token expires within the refresh threshold.
 func (g *google) expired() bool {
 	return !g.expiry.IsZero() && !time.Now().Before(g.expiry.Add(-refreshThreshold))
 }
 
-// refresh mints a token now and keeps it with its expiry
+// refresh mints a new token and updates g.token and g.expiry.
 func (g *google) refresh(ctx context.Context) error {
 	token, expiry, err := g.mint(ctx)
 	if err != nil {
@@ -153,7 +148,7 @@ func (g *google) refresh(ctx context.Context) error {
 	return nil
 }
 
-// authorize sets the bearer token and the quota project on the request headers, and mints a token first when the kept token is not valid
+// authorize refreshes the token if needed and sets Authorization and quota headers on header.
 func (g *google) authorize(ctx context.Context, header http.Header) error {
 	if g.token == "" || g.expired() {
 		if err := g.refresh(ctx); err != nil {
@@ -182,7 +177,7 @@ func missing(info map[string]any, keys ...string) []string {
 	return out
 }
 
-// refusal is a refused token request with the endpoint answer, and whether the request may pass when it is sent again
+// refusal represents a rejected token request and whether it is retryable.
 type refusal struct {
 	message   string
 	retryable bool
@@ -193,7 +188,7 @@ func (e *refusal) Error() string { return e.message }
 func signerOf(pemText string) (crypto.Signer, error) {
 	block, _ := pem.Decode([]byte(pemText))
 	if block == nil {
-		return nil, errors.New("No Google key was found.")
+		return nil, errors.New("Invalid or missing PEM private key.")
 	}
 	switch block.Type {
 	case "RSA PRIVATE KEY":
@@ -207,7 +202,7 @@ func signerOf(pemText string) (crypto.Signer, error) {
 	}
 	signer, ok := key.(crypto.Signer)
 	if !ok {
-		return nil, errors.New("No Google key was found.")
+		return nil, errors.New("Invalid or missing PEM private key.")
 	}
 	return signer, nil
 }
@@ -252,11 +247,10 @@ func jwt(signer crypto.Signer, keyID string, claims map[string]any) (string, err
 	return signing + "." + base64.RawURLEncoding.EncodeToString(signature), nil
 }
 
-// tokenWait is the time limit for a request for a token, an identity or a project
+// tokenWait is the HTTP timeout for token, identity, and project requests.
 const tokenWait = 120 * time.Second
 
-// post sends a form to a token endpoint, or JSON when body is set. It tries up to three times in all while the endpoint refuses with an
-// error that may pass, with a growing backoff. It uses the given client, or the environment client when with is nil
+// post sends form or JSON payloads to endpoint with up to three attempts on retryable errors.
 func post(ctx context.Context, e environment, endpoint string, form url.Values, body map[string]any, with *http.Client) (map[string]any, error) {
 	payload, kind := []byte(form.Encode()), "application/x-www-form-urlencoded"
 	if body != nil {
@@ -329,7 +323,7 @@ func canRetry(status int, data any) bool {
 	return false
 }
 
-// details returns the text for an OAuth error answer, or the whole answer when it has no error code
+// details formats an OAuth error response or falls back to the JSON-encoded payload.
 func details(data any) string {
 	if m, ok := data.(map[string]any); ok {
 		if code, ok := m["error"]; ok {
@@ -343,7 +337,7 @@ func details(data any) string {
 	return string(encoded)
 }
 
-// expiryOf returns the expiry from the expires_in field, a number or a text
+// expiryOf parses expires_in as a numeric or string second offset from now.
 func expiryOf(data map[string]any, now time.Time) (time.Time, error) {
 	switch v := data["expires_in"].(type) {
 	case nil:
@@ -357,28 +351,27 @@ func expiryOf(data map[string]any, now time.Time) (time.Time, error) {
 		}
 		return now.Add(time.Duration(n) * time.Second), nil
 	}
-	return time.Time{}, fmt.Errorf("Google gave a token whose lifetime %v can't be read.", data["expires_in"])
+	return time.Time{}, fmt.Errorf("Invalid token expires_in value %v from Google.", data["expires_in"])
 }
 
-// minted returns the access token in an answer and its expiry
+// minted extracts access_token and its expiration time from a token response.
 func minted(data map[string]any) (string, time.Time, error) {
 	token, ok := data["access_token"].(string)
 	if !ok {
-		return "", time.Time{}, &refusal{message: "No access token in response."}
+		return "", time.Time{}, &refusal{message: "Response missing access_token."}
 	}
 	expiry, err := expiryOf(data, time.Now().UTC())
 	return token, expiry, err
 }
 
-// serviceAccount reads a service account key. It mints a token with a JWT grant at the key token_uri, or signs its own JWT outside the
-// default Google universe
+// serviceAccount builds credentials from a service account key, exchanging JWT assertions at token_uri or self-signing outside the default universe.
 func serviceAccount(e environment, info map[string]any, scopes []string) (*google, error) {
 	if m := missing(info, "client_email", "token_uri"); len(m) > 0 {
-		return nil, fmt.Errorf("The service account key lacks %s.", strings.Join(m, ", "))
+		return nil, fmt.Errorf("Service account key is missing %s.", strings.Join(m, ", "))
 	}
 	pk, ok := info["private_key"].(string)
 	if !ok {
-		return nil, errors.New("The service account key lacks private_key.")
+		return nil, errors.New("Service account key is missing private_key.")
 	}
 	signer, err := signerOf(pk)
 	if err != nil {
@@ -412,11 +405,10 @@ func serviceAccount(e environment, info map[string]any, scopes []string) (*googl
 	return g, nil
 }
 
-// authorizedUser reads end user credentials. It renews them with their refresh token and requires the server to grant every requested
-// scope
+// authorizedUser builds credentials from user OAuth refresh tokens and verifies all requested scopes are granted.
 func authorizedUser(e environment, info map[string]any, scopes []string) (*google, error) {
 	if m := missing(info, "refresh_token", "client_id", "client_secret"); len(m) > 0 {
-		return nil, fmt.Errorf("The Google user credentials lack %s.", strings.Join(m, ", "))
+		return nil, fmt.Errorf("Google user credentials are missing %s.", strings.Join(m, ", "))
 	}
 	tokenURI := cmp.Or(text(info, "token_uri"), tokenEndpoint)
 	id, secret, refresh, rapt := text(info, "client_id"), text(info, "client_secret"), text(info, "refresh_token"), text(info, "rapt_token")
@@ -426,8 +418,8 @@ func authorizedUser(e environment, info map[string]any, scopes []string) (*googl
 	}
 	g.mint = func(ctx context.Context) (string, time.Time, error) {
 		if refresh == "" || tokenURI == "" || id == "" || secret == "" {
-			return "", time.Time{}, &refusal{message: "The credentials do not contain the necessary fields need to refresh the access token. " +
-				"You must specify refresh_token, token_uri, client_id, and client_secret."}
+			return "", time.Time{}, &refusal{message: "Credentials are missing required fields to refresh the access token " +
+				"(refresh_token, token_uri, client_id, client_secret)."}
 		}
 		form := url.Values{"grant_type": {"refresh_token"}, "client_id": {id}, "client_secret": {secret}, "refresh_token": {refresh}}
 		if len(scopes) > 0 {
@@ -475,13 +467,12 @@ func metadataRoot(e environment) string {
 // metadataWait is the time limit for one request to the metadata server
 const metadataWait = 3 * time.Second
 
-// gceResident reports whether this machine shows that it runs on Compute Engine without a network request: its DMI product name starts
-// with Google, or the profile sets its own metadata server
+// gceResident reports whether local signals (custom metadata env vars or Google DMI product name) indicate Compute Engine.
 func gceResident(e environment) bool {
 	return e.get("GCE_METADATA_HOST") != "" || e.get("GCE_METADATA_ROOT") != "" || googleDMI()
 }
 
-// googleDMI reports whether the DMI product name on this Linux machine starts with Google, like the name on every Compute Engine machine
+// googleDMI reports whether the Linux DMI product name starts with "Google".
 func googleDMI() bool {
 	if runtime.GOOS != "linux" {
 		return false
@@ -490,8 +481,7 @@ func googleDMI() bool {
 	return err == nil && strings.HasPrefix(strings.TrimSpace(string(name)), "Google")
 }
 
-// onGCE reports whether this machine runs on Compute Engine: its metadata server answers with the Google metadata flavor, or its DMI
-// product name starts with Google
+// onGCE probes the Compute Engine metadata IP or falls back to DMI detection.
 func onGCE(ctx context.Context, e environment) bool {
 	wait := time.Second
 	for attempt := 1; attempt <= 3; attempt++ {
@@ -519,8 +509,7 @@ func onGCE(ctx context.Context, e environment) bool {
 	return googleDMI()
 }
 
-// metadata reads one metadata path, decoded from JSON when the server sends JSON, and tries up to five times while the answers may pass.
-// A redirect answer fails with its status
+// metadata fetches a Compute Engine metadata path with up to five attempts on retryable errors.
 func metadata(ctx context.Context, e environment, path string, params url.Values) (any, error) {
 	target := metadataRoot(e) + path
 	if len(params) > 0 {
@@ -559,22 +548,21 @@ func metadata(ctx context.Context, e environment, path string, params url.Values
 			continue
 		case http.StatusOK:
 		default:
-			return nil, fmt.Errorf("The Google Compute Engine metadata service did not give %s, and answered with HTTP status %d:\n%s", target, resp.StatusCode, body)
+			return nil, fmt.Errorf("Compute Engine metadata service returned HTTP %d for %s:\n%s", resp.StatusCode, target, body)
 		}
 		if kind, _, _ := mime.ParseMediaType(resp.Header.Get("content-type")); kind == "application/json" {
 			var out any
 			if err := json.Unmarshal(body, &out); err != nil {
-				return nil, fmt.Errorf("The Google Compute Engine metadata service gave an answer that can't be read: %.20s", body)
+				return nil, fmt.Errorf("Invalid JSON from Compute Engine metadata service: %.20s", body)
 			}
 			return out, nil
 		}
 		return string(body), nil
 	}
-	return nil, fmt.Errorf("The Google Compute Engine metadata service could not be reached for %s: %s", target, failure)
+	return nil, fmt.Errorf("Compute Engine metadata service unreachable for %s: %s", target, failure)
 }
 
-// computeEngine returns the default service account on the Compute Engine machine. The metadata server gives its tokens and its project.
-// The first request probes the metadata server to check that this machine runs on Compute Engine, unless gceResident already reports it
+// computeEngine builds credentials backed by the Compute Engine metadata server.
 func computeEngine(e environment, scopes []string) *google {
 	g := &google{kind: "compute_engine", title: "Compute Engine", scopes: scopes, probed: gceResident(e)}
 	g.probe = func(ctx context.Context) bool { return onGCE(ctx, e) }
@@ -636,8 +624,7 @@ func adcFile(e environment) string {
 	return filepath.Join(cloudSDK(e), "application_default_credentials.json")
 }
 
-// gcloudConfigured returns the project that the gcloud files set, without running gcloud: CLOUDSDK_CORE_PROJECT, otherwise the project in
-// the core section for the active gcloud configuration. It returns an empty string when neither sets a project
+// gcloudConfigured reads the default project from CLOUDSDK_CORE_PROJECT or the active gcloud config file.
 func gcloudConfigured(e environment) string {
 	if project := strings.TrimSpace(e.get("CLOUDSDK_CORE_PROJECT")); project != "" {
 		return project
@@ -659,8 +646,7 @@ func gcloudConfigured(e environment) string {
 	return strings.TrimSpace(sections["core"]["project"])
 }
 
-// gcloudProject returns the project that gcloud reports, or an empty string when gcloud is missing or has no project set. It runs gcloud,
-// so only a request calls it, and only once
+// gcloudProject runs "gcloud config get project" and returns the configured project ID, or empty on failure.
 func gcloudProject(ctx context.Context, e environment) string {
 	name := "gcloud"
 	if runtime.GOOS == "windows" {
@@ -677,7 +663,7 @@ func gcloudProject(ctx context.Context, e environment) string {
 	return strings.TrimSpace(out.String())
 }
 
-// fromFile reads Google credentials from the JSON in a file, for any credential type, with the project that the file sets
+// fromFile parses a Google credentials JSON file and returns the credential and optional project ID.
 func fromFile(e environment, path string, raw []byte, scopes []string) (*google, string, error) {
 	var info map[string]any
 	if json.Unmarshal(raw, &info) != nil || info == nil {
@@ -686,11 +672,10 @@ func fromFile(e environment, path string, raw []byte, scopes []string) (*google,
 	return fromInfo(e, info, path, scopes)
 }
 
-// fromInfo reads Google credentials from the fields in a credentials file, for any credential type, with the project that the file sets.
-// The lookup for an external account finds its project when the first request needs it
+// fromInfo constructs a Google credential and optional project ID from parsed credential JSON fields.
 func fromInfo(e environment, info map[string]any, source string, scopes []string) (*google, string, error) {
 	wrap := func(kind string, err error) error {
-		return fmt.Errorf("The %s credentials in %s can't be used: %v", kind, source, err)
+		return fmt.Errorf("Invalid %s credentials in %s: %v", kind, source, err)
 	}
 	switch kind := text(info, "type"); kind {
 	case "authorized_user":
@@ -730,12 +715,11 @@ func fromInfo(e environment, info map[string]any, source string, scopes []string
 		}
 		return g, text(info, "project"), nil
 	default:
-		return nil, "", fmt.Errorf("The file %s has the type %s, but it must be one of %s.", source, kind, strings.Join(types, ", "))
+		return nil, "", fmt.Errorf("Unsupported credential type %q in %s (expected one of: %s).", kind, source, strings.Join(types, ", "))
 	}
 }
 
-// adcPath returns the file for Application Default Credentials in the Google order: GOOGLE_APPLICATION_CREDENTIALS, otherwise the gcloud
-// file when it exists. It returns an empty string when neither exists, which leaves the Compute Engine machine
+// adcPath returns the ADC file path from GOOGLE_APPLICATION_CREDENTIALS or gcloud config, or empty for Compute Engine.
 func adcPath(e environment) string {
 	if path, ok := e.lookup("GOOGLE_APPLICATION_CREDENTIALS"); ok {
 		return path
@@ -746,10 +730,7 @@ func adcPath(e environment) string {
 	return ""
 }
 
-// adc returns Application Default Credentials in the Google order: the credentials in the adcPath file, otherwise the default service
-// account on the Compute Engine machine. The project is GOOGLE_CLOUD_PROJECT, otherwise the project in the file, otherwise for the
-// gcloud file the gcloud project setting. A fact that only gcloud or a Google service knows waits for the credential lookup and probe,
-// which the first request runs
+// adc loads Application Default Credentials from path or falls back to Compute Engine metadata.
 func adc(e environment, path string, raw []byte, scopes []string) (*google, string, error) {
 	explicit, ok := e.lookup("GOOGLE_CLOUD_PROJECT")
 	if !ok {
@@ -779,8 +760,7 @@ func adc(e environment, path string, raw []byte, scopes []string) (*google, stri
 	return g, project, nil
 }
 
-// impersonated returns credentials for the target service account. The IAM generateAccessToken method mints its tokens with the source
-// credential in the environment
+// impersonated builds credentials that mint access tokens for target via IAM generateAccessToken using source.
 func impersonated(e environment, source *google, target string, delegates, scopes []string, lifetime time.Duration, endpoint string) *google {
 	endpoint = cmp.Or(endpoint, fmt.Sprintf(generateToken, target))
 	if lifetime <= 0 {
@@ -834,7 +814,7 @@ func impersonatedFrom(e environment, info map[string]any, scopes []string) (*goo
 	endpoint := text(info, "service_account_impersonation_url")
 	source, ok := info["source_credentials"].(map[string]any)
 	if endpoint == "" || !ok {
-		return nil, errors.New("The credentials file lacks source_credentials or service_account_impersonation_url.")
+		return nil, errors.New("Credentials file is missing source_credentials or service_account_impersonation_url.")
 	}
 	var base *google
 	var err error
@@ -848,14 +828,14 @@ func impersonatedFrom(e environment, info map[string]any, scopes []string) (*goo
 	case "external_account_authorized_user":
 		base, err = externalUser(e, source, nil)
 	default:
-		return nil, fmt.Errorf("Source credentials with the type %s are not supported.", kind)
+		return nil, fmt.Errorf("Unsupported source credentials type %q.", kind)
 	}
 	if err != nil {
 		return nil, err
 	}
 	target, ok := principal(endpoint)
 	if !ok {
-		return nil, fmt.Errorf("The service account to act as can't be read from %s.", endpoint)
+		return nil, fmt.Errorf("Could not parse target service account from %s.", endpoint)
 	}
 	var delegates []string
 	for _, d := range anySlice(info["delegates"]) {
@@ -868,14 +848,13 @@ func impersonatedFrom(e environment, info map[string]any, scopes []string) (*goo
 	return g, nil
 }
 
-// gdch reads a Google Distributed Cloud Hosted service account. It exchanges an ES256 self-signed JWT at the token_uri in the file. When
-// the file sets ca_cert_path, the exchange trusts only the authority in that certificate file
+// gdch builds credentials for a Google Distributed Cloud Hosted service account using JWT exchange at token_uri.
 func gdch(e environment, info map[string]any) (*google, error) {
 	if text(info, "format_version") != "1" {
 		return nil, errors.New("Only version 1 of this file format is supported.")
 	}
 	if m := missing(info, "project", "private_key_id", "private_key", "name", "token_uri"); len(m) > 0 {
-		return nil, fmt.Errorf("The service account key lacks %s.", strings.Join(m, ", "))
+		return nil, fmt.Errorf("Service account key is missing %s.", strings.Join(m, ", "))
 	}
 	signer, err := signerOf(text(info, "private_key"))
 	if err != nil {
@@ -913,7 +892,7 @@ func gdch(e environment, info map[string]any) (*google, error) {
 	return g, nil
 }
 
-// stsDetails returns the error text in an STS answer
+// stsDetails formats an error message from an STS JSON response.
 func stsDetails(body string) string {
 	var data map[string]any
 	if json.Unmarshal([]byte(body), &data) != nil {
@@ -933,8 +912,7 @@ func stsDetails(body string) string {
 	return out
 }
 
-// stsPost posts an STS form, with basic client authentication when the client has a secret. It uses the given client, or the environment
-// client when with is nil
+// stsPost sends an OAuth STS form request with optional HTTP Basic client credentials.
 func stsPost(ctx context.Context, e environment, endpoint string, form url.Values, id, secret string, with *http.Client) (map[string]any, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
 	if err != nil {
@@ -964,13 +942,12 @@ func stsPost(ctx context.Context, e environment, endpoint string, form url.Value
 	return out, nil
 }
 
-// externalAccount reads a federated credential. It reads a subject token from a file, an address, a certificate, AWS or a program,
-// exchanges the subject token at STS, and can use the STS token to impersonate a service account
+// externalAccount builds workload identity federation credentials with optional service account impersonation.
 func externalAccount(e environment, info map[string]any, scopes []string) (*google, error) {
 	audience, subjectType := text(info, "audience"), text(info, "subject_token_type")
 	source, _ := info["credential_source"].(map[string]any)
 	if audience == "" || subjectType == "" || source == nil {
-		return nil, errors.New("The external account file lacks audience, subject_token_type or credential_source.")
+		return nil, errors.New("External account file is missing audience, subject_token_type, or credential_source.")
 	}
 	universe := cmp.Or(text(info, "universe_domain"), defaultUniverse)
 	tokenURL := cmp.Or(text(info, "token_url"), "https://sts."+universe+"/v1/token")
@@ -1030,7 +1007,7 @@ func externalAccount(e environment, info map[string]any, scopes []string) (*goog
 	if impersonation != "" {
 		target, ok := principal(impersonation)
 		if !ok {
-			return nil, errors.New("The service account to act as can't be read from service_account_impersonation_url.")
+			return nil, errors.New("Could not parse target service account from service_account_impersonation_url.")
 		}
 		base := &google{kind: "external_account", scopes: []string{cloudPlatform}}
 		base.mint = func(ctx context.Context) (string, time.Time, error) { return exchange(ctx, base.scopes) }
@@ -1078,7 +1055,7 @@ func projectNumber(audience string) string {
 	return ""
 }
 
-// subjectOf returns the subject token in a text or JSON payload, in the format that the source sets
+// subjectOf extracts the subject token from a text or JSON credential_source payload.
 func subjectOf(payload []byte, format map[string]any, where string) (string, error) {
 	if kind := text(format, "type"); kind == "" || kind == "text" {
 		if len(payload) == 0 {
@@ -1101,11 +1078,10 @@ func subjectOf(payload []byte, format map[string]any, where string) (string, err
 	return token, nil
 }
 
-// poolSubject returns the identity pool subject token from a file, an address or an X.509 workload certificate. For a certificate it also
-// returns the mTLS STS client. The address request carries the headers that the source sets, so its client never follows a redirect
+// poolSubject builds a subject token getter (and optional mTLS STS client) from file, URL, or certificate config.
 func poolSubject(e environment, source map[string]any) (func(context.Context) (string, error), *http.Client, error) {
 	if _, ok := source["environment_id"]; ok {
-		return nil, nil, errors.New("The credential_source of an identity pool can't hold environment_id.")
+		return nil, nil, errors.New("Identity pool credential_source cannot set environment_id.")
 	}
 	path, address := text(source, "file"), text(source, "url")
 	certificate, hasCertificate := source["certificate"].(map[string]any)
@@ -1117,16 +1093,16 @@ func poolSubject(e environment, source map[string]any) (func(context.Context) (s
 	}
 	switch {
 	case count > 1:
-		return nil, nil, errors.New("The credential_source sets more than one of file, url and certificate. Keep only one.")
+		return nil, nil, errors.New("credential_source must specify only one of file, url, or certificate.")
 	case count == 0:
-		return nil, nil, errors.New("The credential_source needs file, url or certificate.")
+		return nil, nil, errors.New("credential_source must specify file, url, or certificate.")
 	}
 	format, _ := source["format"].(map[string]any)
 	if kind := text(format, "type"); kind != "" && kind != "text" && kind != "json" {
-		return nil, nil, fmt.Errorf("The credential_source format %q is not one Google knows.", kind)
+		return nil, nil, fmt.Errorf("Unsupported credential_source format %q.", kind)
 	}
 	if text(format, "type") == "json" && text(format, "subject_token_field_name") == "" {
-		return nil, nil, errors.New("A JSON credential_source needs subject_token_field_name.")
+		return nil, nil, errors.New("JSON credential_source requires subject_token_field_name.")
 	}
 	switch {
 	case path != "":
@@ -1166,8 +1142,7 @@ func poolSubject(e environment, source map[string]any) (func(context.Context) (s
 	return certificateSubject(e, certificate)
 }
 
-// certificateSubject returns the workload certificate chain as the subject token, and an STS client that presents the certificate. The
-// STS client is the environment client on a transport with the certificate, so it never follows a redirect either
+// certificateSubject loads an X.509 workload certificate chain and returns an mTLS-configured STS client.
 func certificateSubject(e environment, certificate map[string]any) (func(context.Context) (string, error), *http.Client, error) {
 	useDefault, _ := certificate["use_default_certificate_config"].(bool)
 	location := text(certificate, "certificate_config_location")
@@ -1191,7 +1166,7 @@ func certificateSubject(e environment, certificate map[string]any) (func(context
 		} `json:"cert_configs"`
 	}
 	if err := json.Unmarshal(raw, &config); err != nil || config.Configs.Workload.Cert == "" || config.Configs.Workload.Key == "" {
-		return nil, nil, fmt.Errorf("The certificate config file %s lacks a workload cert_path and key_path.", location)
+		return nil, nil, fmt.Errorf("Certificate config file %s is missing workload cert_path or key_path.", location)
 	}
 	pair, err := tls.LoadX509KeyPair(config.Configs.Workload.Cert, config.Configs.Workload.Key)
 	if err != nil {
@@ -1201,7 +1176,7 @@ func certificateSubject(e environment, certificate map[string]any) (func(context
 	if trust := text(certificate, "trust_chain_path"); trust != "" {
 		pemChain, err := os.ReadFile(trust)
 		if err != nil {
-			return nil, nil, fmt.Errorf("The trust chain file %s was not found.", trust)
+			return nil, nil, fmt.Errorf("Trust chain file %s not found.", trust)
 		}
 		for i := 0; ; i++ {
 			var block *pem.Block
@@ -1225,12 +1200,11 @@ func certificateSubject(e environment, certificate map[string]any) (func(context
 	return func(context.Context) (string, error) { return string(token), nil }, mtls, nil
 }
 
-// awsSubject returns the subject token: an AWS GetCallerIdentity request, signed with the AWS keys in the environment or the keys from
-// the EC2 instance metadata, then serialized
+// awsSubject returns a callback that builds a signed AWS GetCallerIdentity subject token.
 func awsSubject(e environment, source map[string]any, audience string) (func(context.Context) (string, error), error) {
 	m := awsEnvironment.FindStringSubmatch(text(source, "environment_id"))
 	if m == nil {
-		return nil, errors.New("The AWS credential_source is missing or can't be read.")
+		return nil, errors.New("Invalid or missing AWS credential_source.")
 	}
 	if m[1] != "1" {
 		return nil, fmt.Errorf("Version %s of AWS credentials is not supported.", m[1])
@@ -1313,8 +1287,7 @@ func awsSubject(e environment, source map[string]any, audience string) (func(con
 	}, nil
 }
 
-// do sends the request in the environment and returns the body and the status. Without an answer, or with a redirect answer, the body
-// is the error text and the status is zero
+// do executes req and returns the response body and status code, or the error string and 0 on failure or redirect.
 func do(e environment, req *http.Request) (string, int) {
 	resp, err := e.client(tokenWait).Do(req)
 	if err != nil {
@@ -1329,24 +1302,24 @@ func do(e environment, req *http.Request) (string, int) {
 	return string(raw), resp.StatusCode
 }
 
-// programSubject returns the subject token from an allowed program, and reuses the cached output file while its token is unexpired
+// programSubject runs an executable credential_source and caches valid output_file responses.
 func programSubject(e environment, source map[string]any, audience, subjectType, impersonation string) (func(context.Context) (string, error), error) {
 	program, _ := source["executable"].(map[string]any)
 	command := text(program, "command")
 	if command == "" {
-		return nil, errors.New("The credential program is not named. Set its command.")
+		return nil, errors.New("Executable credential_source is missing command.")
 	}
 	timeout := 30 * time.Second
 	if ms, ok := program["timeout_millis"].(float64); ok {
 		if ms < 5000 || ms > 120000 {
-			return nil, errors.New("The credential program time limit must be from 5 to 120 seconds.")
+			return nil, errors.New("Executable credential_source timeout_millis must be between 5 and 120 seconds.")
 		}
 		timeout = time.Duration(ms) * time.Millisecond
 	}
 	output := text(program, "output_file")
 	return func(ctx context.Context) (string, error) {
 		if e.get("GOOGLE_EXTERNAL_ACCOUNT_ALLOW_EXECUTABLES") != "1" {
-			return "", errors.New("A credential program may run only when GOOGLE_EXTERNAL_ACCOUNT_ALLOW_EXECUTABLES is set to 1. Set it to allow it.")
+			return "", errors.New("Executable credential sources require GOOGLE_EXTERNAL_ACCOUNT_ALLOW_EXECUTABLES=1.")
 		}
 		if output != "" {
 			if raw, err := os.ReadFile(output); err == nil {
@@ -1365,7 +1338,7 @@ func programSubject(e environment, source map[string]any, audience, subjectType,
 		}
 		argv, err := strs.Shell(command)
 		if err != nil || len(argv) == 0 {
-			return "", errors.New("The credential program is not named. Set its command.")
+			return "", errors.New("Executable credential_source is missing command.")
 		}
 		run, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
@@ -1391,7 +1364,7 @@ func programSubject(e environment, source map[string]any, audience, subjectType,
 		}
 		var response map[string]any
 		if err := json.Unmarshal(out.Bytes(), &response); err != nil {
-			return "", fmt.Errorf("The credential program's answer can't be read: %s", out.String())
+			return "", fmt.Errorf("Invalid JSON output from credential executable: %s", out.String())
 		}
 		token, err := programToken(response)
 		if err != nil {
@@ -1404,7 +1377,7 @@ func programSubject(e environment, source map[string]any, audience, subjectType,
 	}, nil
 }
 
-// programToken returns the subject token in a version 1 program answer
+// programToken validates a version 1 executable credential response and extracts its token.
 func programToken(response map[string]any) (string, error) {
 	version, ok := response["version"].(float64)
 	if !ok {
@@ -1421,7 +1394,7 @@ func programToken(response map[string]any) (string, error) {
 		code, hasCode := response["code"]
 		message, hasMessage := response["message"]
 		if !hasCode || !hasMessage {
-			return "", errors.New("The credential program failed without giving its code and message.")
+			return "", errors.New("Credential executable failed without returning code and message.")
 		}
 		return "", &refusal{message: fmt.Sprintf("Executable returned unsuccessful response: code: %v, message: %v.", code, message)}
 	}
@@ -1441,17 +1414,17 @@ func programToken(response map[string]any) (string, error) {
 	return "", &refusal{message: "Executable returned unsupported token type."}
 }
 
-// externalUser reads a workforce identity end user. It renews the token at the token_url in the file with basic client authentication
+// externalUser builds workforce identity user credentials refreshed via token_url.
 func externalUser(e environment, info map[string]any, scopes []string) (*google, error) {
 	if len(missing(info, "audience", "refresh_token", "token_url", "client_id", "client_secret")) == 5 {
-		return nil, errors.New("The credentials need token and expiry, or refresh_token, token_url, client_id and client_secret to renew.")
+		return nil, errors.New("Credentials require token and expiry, or refresh_token, token_url, client_id, and client_secret.")
 	}
 	refresh, tokenURL, id, secret := text(info, "refresh_token"), text(info, "token_url"), text(info, "client_id"), text(info, "client_secret")
 	g := &google{kind: "external_account_authorized_user", quota: text(info, "quota_project_id"), scopes: scopes}
 	g.mint = func(ctx context.Context) (string, time.Time, error) {
 		if refresh == "" || tokenURL == "" || id == "" || secret == "" {
-			return "", time.Time{}, &refusal{message: "The credentials do not contain the necessary fields need to refresh the access token. " +
-				"You must specify refresh_token, token_url, client_id, and client_secret."}
+			return "", time.Time{}, &refusal{message: "Credentials are missing required fields to refresh the access token " +
+				"(refresh_token, token_url, client_id, client_secret)."}
 		}
 		now := time.Now().UTC()
 		data, err := stsPost(ctx, e, tokenURL, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}}, id, secret, nil)

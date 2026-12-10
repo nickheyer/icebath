@@ -14,17 +14,16 @@ import (
 
 type checks struct{}
 
-// Who can reach the agent a profile serves to other agents: every agent that holds the one shared token, a token short enough to guess,
-// and a port other computers reach unencrypted
+// Register registers A2A security checks for weak tokens, open access, and unencrypted listeners.
 func Register(registry *security.Registry) {
 	registry.Register(checks{})
 }
 
 func (checks) Checks(*config.Config) []security.Check {
-	return []security.Check{{Name: "a2a.reach", Title: "Agents that reach yours", Run: reach}}
+	return []security.Check{{Name: "a2a.reach", Title: "A2A exposure", Run: reach}}
 }
 
-// Fewest characters of a token no one guesses
+// tokenLength is the minimum recommended length for an A2A bearer token.
 const tokenLength = 16
 
 func reach(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
@@ -36,28 +35,25 @@ func reach(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	}
 	var out []security.Finding
 	address := net.JoinHostPort(host, strconv.Itoa(cfg.GetInt(a2aconfig.Port)))
-	out = append(out, security.Finding{Key: "plain", Severity: security.Medium, Title: "Other agents reach yours over plain HTTP",
-		About: "The agent listens at " + address + ", so the tokens other agents send and what they ask cross the network unencrypted, where " +
-			"others on it read them and reuse the tokens.",
-		Fix: "Set Host to 127.0.0.1 in the settings of A2A and put a tunnel or a proxy that adds HTTPS in front of it, giving its address " +
-			"as Public address."})
+	out = append(out, security.Finding{Key: "plain", Severity: security.Medium, Title: "A2A is exposed over plain HTTP",
+		About: "The agent listens at " + address + ", exposing peer tokens and requests in plaintext on the network.",
+		Fix:   "Set A2A Host to 127.0.0.1 and place an HTTPS reverse proxy or tunnel in front of it, setting Public address to that URL."})
 	if cfg.GetBool(a2aconfig.AnyPeer) && token != "" {
-		out = append(out, security.Finding{Key: "any", Severity: security.High, Title: "Every agent that holds the shared token drives yours",
-			About: "Any agent is on, so whoever holds the one token of A2A, every agent it was ever given to among them, has your agent do " +
-				"what it asks, its tools with it.",
-			Fix:     "Turn Any agent off and list the allowed agents in Trusted agents, each with its own token.",
-			Repairs: "Turns Any agent off, so only the agents Trusted agents names are taken.",
+		out = append(out, security.Finding{Key: "any", Severity: security.High, Title: "Any agent with the shared token can access yours",
+			About:   "Any agent is enabled, so anyone with the shared A2A token can invoke your agent and its tools.",
+			Fix:     "Disable Any agent and list allowed peers in Trusted agents with individual tokens.",
+			Repairs: "Disables Any agent so only peers listed in Trusted agents are allowed.",
 			Repair: func(context.Context) (string, error) {
 				if err := cfg.Set(a2aconfig.AnyPeer, false); err != nil {
 					return "", err
 				}
-				return "Only the trusted agents reach yours now.", nil
+				return "Restricted A2A access to trusted agents only.", nil
 			}})
 	}
 	if token != "" && len(token) < tokenLength {
-		out = append(out, security.Finding{Key: "token", Severity: security.Medium, Title: "The token of A2A is short enough to guess",
-			About: "It is shorter than 16 characters, so an agent that reaches the port guesses it in little time.",
-			Fix:   "Set the A2A Token to 32 or more random characters, and give the new token to the agents that need it."})
+		out = append(out, security.Finding{Key: "token", Severity: security.Medium, Title: "A2A token is too short",
+			About: "The token is shorter than 16 characters and can be guessed quickly over the network.",
+			Fix:   "Set the A2A Token to at least 32 random characters and update the token on peer agents."})
 	}
 	return out, nil
 }

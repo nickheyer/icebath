@@ -10,7 +10,7 @@ import (
 	"unicode/utf8"
 )
 
-// Kind and quoted text of each token of src, joined by commas
+// stream returns a comma-separated summary of token kinds and quoted text for src.
 func stream(t *testing.T, src string) string {
 	t.Helper()
 	toks, err := Tokenize(src)
@@ -24,7 +24,7 @@ func stream(t *testing.T, src string) string {
 	return strings.Join(parts, ", ")
 }
 
-// The syntax error Tokenize gives for src
+// refused asserts that Tokenize(src) fails with a *SyntaxError and returns it.
 func refused(t *testing.T, src string) *SyntaxError {
 	t.Helper()
 	_, err := Tokenize(src)
@@ -35,7 +35,7 @@ func refused(t *testing.T, src string) *SyntaxError {
 	return syntax
 }
 
-// Row from 1 and column in code points of offset off in src, a \r\n, a lone \r and a \n each ending a line
+// position computes the 1-based row and code-point column for byte offset off in src.
 func position(src string, off int) (int, int) {
 	row, col := 1, 0
 	for i := 0; i < off; {
@@ -52,7 +52,7 @@ func position(src string, off int) (int, int) {
 	return row, col
 }
 
-// Source of levels nested if statements, each indented one column more than the one before, and a pass inside the last
+// nestedIfs builds a Python source string with levels of nested if statements.
 func nestedIfs(levels int) string {
 	var b strings.Builder
 	for d := range levels {
@@ -136,7 +136,7 @@ func TestEveryTokenSpansItsTextAndOnlyWhitespaceSitsBetweenThem(t *testing.T) {
 			t.Errorf("%s %q spans %q", tok.Kind, tok.Text, src[tok.Start:tok.End])
 		}
 		if tok.Start < end || !gap.MatchString(src[end:tok.Start]) {
-			t.Errorf("%s %q at %d follows the last token's end %d with %q between", tok.Kind, tok.Text, tok.Start, end, src[end:max(end, tok.Start)])
+			t.Errorf("%s %q at %d follows previous token end %d with non-whitespace gap %q", tok.Kind, tok.Text, tok.Start, end, src[end:max(end, tok.Start)])
 		}
 		end = max(end, tok.End)
 		row, col := position(src, tok.Start)
@@ -162,29 +162,29 @@ func TestEveryTokenSpansItsTextAndOnlyWhitespaceSitsBetweenThem(t *testing.T) {
 
 func TestLinesIndentAndDedentAsCPythonReadsThem(t *testing.T) {
 	for _, c := range []struct{ name, src, want string }{
-		{"a block opens and closes, a comment line leaving it be", "if x:\n    y\n  # c\nz\n",
+		{"block open and close around comment line", "if x:\n    y\n  # c\nz\n",
 			`NAME "if", NAME "x", OP ":", NEWLINE "\n", INDENT "    ", NAME "y", NEWLINE "\n", COMMENT "# c", NL "\n", DEDENT "", NAME "z", NEWLINE "\n", ENDMARKER ""`},
-		{"the end of the source closes every block", "if a:\n if b:\n  c",
+		{"EOF closes all open blocks", "if a:\n if b:\n  c",
 			`NAME "if", NAME "a", OP ":", NEWLINE "\n", INDENT " ", NAME "if", NAME "b", OP ":", NEWLINE "\n", INDENT "  ", NAME "c", NEWLINE "", DEDENT "", DEDENT "", ENDMARKER ""`},
-		{"tabs indent alike", "if a:\n\tb\n\tc\n",
+		{"uniform tab indentation", "if a:\n\tb\n\tc\n",
 			`NAME "if", NAME "a", OP ":", NEWLINE "\n", INDENT "\t", NAME "b", NEWLINE "\n", NAME "c", NEWLINE "\n", DEDENT "", ENDMARKER ""`},
-		{"spaces after a tab indent further", "if a:\n\tif b:\n\t    c\n",
+		{"spaces after tab indent further", "if a:\n\tif b:\n\t    c\n",
 			`NAME "if", NAME "a", OP ":", NEWLINE "\n", INDENT "\t", NAME "if", NAME "b", OP ":", NEWLINE "\n", INDENT "\t    ", NAME "c", NEWLINE "\n", DEDENT "", DEDENT "", ENDMARKER ""`},
-		{"a form feed resets the column", "if a:\n  b\n\f  c\n",
+		{"form feed resets indentation column", "if a:\n  b\n\f  c\n",
 			`NAME "if", NAME "a", OP ":", NEWLINE "\n", INDENT "  ", NAME "b", NEWLINE "\n", NAME "c", NEWLINE "\n", DEDENT "", ENDMARKER ""`},
-		{"a form feed takes back the indentation before it", "  \fx = 1\n",
+		{"form feed clears preceding indentation", "  \fx = 1\n",
 			`NAME "x", OP "=", NUMBER "1", NEWLINE "\n", ENDMARKER ""`},
-		{"a form feed inside a line is whitespace", "a\f=\f1\n", `NAME "a", OP "=", NUMBER "1", NEWLINE "\n", ENDMARKER ""`},
-		{"a backslash joins two lines into one", "x = 1 + \\\n    2\n",
+		{"form feed inside line acts as whitespace", "a\f=\f1\n", `NAME "a", OP "=", NUMBER "1", NEWLINE "\n", ENDMARKER ""`},
+		{"backslash line continuation", "x = 1 + \\\n    2\n",
 			`NAME "x", OP "=", NUMBER "1", OP "+", NUMBER "2", NEWLINE "\n", ENDMARKER ""`},
-		{"a line break inside brackets is NL and indents nothing", "f(a,\n  b)\n",
+		{"line break inside brackets emits NL without indent", "f(a,\n  b)\n",
 			`NAME "f", OP "(", NAME "a", OP ",", NL "\n", NAME "b", OP ")", NEWLINE "\n", ENDMARKER ""`},
 		{"blank and comment lines end in NL", "\n# c\n  \nx\n",
 			`NL "\n", COMMENT "# c", NL "\n", NL "\n", NAME "x", NEWLINE "\n", ENDMARKER ""`},
-		{"a comment after code ends its line in NEWLINE", "x  # c\n", `NAME "x", COMMENT "# c", NEWLINE "\n", ENDMARKER ""`},
-		{"a last comment line without a line break ends in an empty NL", "x\n# c",
+		{"comment after code ends line in NEWLINE", "x  # c\n", `NAME "x", COMMENT "# c", NEWLINE "\n", ENDMARKER ""`},
+		{"trailing comment without newline ends in empty NL", "x\n# c",
 			`NAME "x", NEWLINE "\n", COMMENT "# c", NL "", ENDMARKER ""`},
-		{"a lone carriage return and a CRLF end lines", "a\rb\r\n", `NAME "a", NEWLINE "\r", NAME "b", NEWLINE "\r\n", ENDMARKER ""`},
+		{"CR and CRLF line endings", "a\rb\r\n", `NAME "a", NEWLINE "\r", NAME "b", NEWLINE "\r\n", ENDMARKER ""`},
 	} {
 		if got := stream(t, c.src); got != c.want {
 			t.Errorf("%s: %q gave\n%s\nwant\n%s", c.name, c.src, got, c.want)
@@ -258,7 +258,7 @@ func TestBracketsMustCloseInOrderAndNestTwoHundredDeepAtMost(t *testing.T) {
 	}
 	toks, err := Tokenize("x = (\n")
 	if err == nil || len(toks) != 4 || toks[3].Kind != NL || toks[3].Row != 1 || toks[3].Col != 5 {
-		t.Errorf("an open bracket gave %v and %v, want the four tokens before the fault and a syntax error", toks, err)
+		t.Errorf("open bracket gave (%v, %v), want 4 tokens and a SyntaxError", toks, err)
 	}
 }
 
@@ -346,38 +346,38 @@ func TestAStringCutOffByItsLineOrTheSourceFails(t *testing.T) {
 
 func TestFAndTStringsNestFieldsAndFormatSpecsAsPEP701Reads(t *testing.T) {
 	for _, c := range []struct{ name, src, want string }{
-		{"fields, a conversion, a nested spec field and doubled braces", `f"a{x!r:>{w}}b{{c}}"` + "\n",
+		{"fields, conversion, nested spec, and doubled braces", `f"a{x!r:>{w}}b{{c}}"` + "\n",
 			`FSTRING_START "f\"", FSTRING_MIDDLE "a", OP "{", NAME "x", OP "!", NAME "r", OP ":", FSTRING_MIDDLE ">", OP "{", NAME "w", OP "}", OP "}", FSTRING_MIDDLE "b{{c}}", FSTRING_END "\"", NEWLINE "\n", ENDMARKER ""`},
-		{"an f-string inside a field, quoted alike", `f"{f"{x}"}"` + "\n",
+		{"nested f-string using same quote", `f"{f"{x}"}"` + "\n",
 			`FSTRING_START "f\"", OP "{", FSTRING_START "f\"", OP "{", NAME "x", OP "}", FSTRING_END "\"", OP "}", FSTRING_END "\"", NEWLINE "\n", ENDMARKER ""`},
-		{"a self-documenting field", `f"{x = !r}"` + "\n",
+		{"debug f-string field", `f"{x = !r}"` + "\n",
 			`FSTRING_START "f\"", OP "{", NAME "x", OP "=", OP "!", NAME "r", OP "}", FSTRING_END "\"", NEWLINE "\n", ENDMARKER ""`},
-		{"a t-string with a format spec", "t'a{b:c}'\n",
+		{"t-string with format spec", "t'a{b:c}'\n",
 			`TSTRING_START "t'", TSTRING_MIDDLE "a", OP "{", NAME "b", OP ":", TSTRING_MIDDLE "c", OP "}", TSTRING_END "'", NEWLINE "\n", ENDMARKER ""`},
-		{"a field over two lines of a one-quote string", "f'{x\n+1}'\n",
+		{"multiline field in single-quoted f-string", "f'{x\n+1}'\n",
 			`FSTRING_START "f'", OP "{", NAME "x", NL "\n", OP "+", NUMBER "1", OP "}", FSTRING_END "'", NEWLINE "\n", ENDMARKER ""`},
-		{"a spec of fields and text", `f"{x:{w}.{p}f}"` + "\n",
+		{"format spec mixing fields and text", `f"{x:{w}.{p}f}"` + "\n",
 			`FSTRING_START "f\"", OP "{", NAME "x", OP ":", OP "{", NAME "w", OP "}", FSTRING_MIDDLE ".", OP "{", NAME "p", OP "}", FSTRING_MIDDLE "f", OP "}", FSTRING_END "\"", NEWLINE "\n", ENDMARKER ""`},
-		{"a named escape is text", `f"\N{BULLET} {x}"` + "\n",
+		{"named escape in literal text", `f"\N{BULLET} {x}"` + "\n",
 			`FSTRING_START "f\"", FSTRING_MIDDLE "\\N{BULLET} ", OP "{", NAME "x", OP "}", FSTRING_END "\"", NEWLINE "\n", ENDMARKER ""`},
-		{"a raw string has no named escape", `rf"\N{x}"` + "\n",
+		{"raw f-string skips named escapes", `rf"\N{x}"` + "\n",
 			`FSTRING_START "rf\"", FSTRING_MIDDLE "\\N", OP "{", NAME "x", OP "}", FSTRING_END "\"", NEWLINE "\n", ENDMARKER ""`},
-		{"a brace after a backslash opens a field", `f"\{x}"` + "\n",
+		{"backslash before brace still opens field", `f"\{x}"` + "\n",
 			`FSTRING_START "f\"", FSTRING_MIDDLE "\\", OP "{", NAME "x", OP "}", FSTRING_END "\"", NEWLINE "\n", ENDMARKER ""`},
-		{"text over lines of a triple-quoted string", "f'''a\n{x}\nb'''\n",
+		{"multiline triple-quoted f-string", "f'''a\n{x}\nb'''\n",
 			`FSTRING_START "f'''", FSTRING_MIDDLE "a\n", OP "{", NAME "x", OP "}", FSTRING_MIDDLE "\nb", FSTRING_END "'''", NEWLINE "\n", ENDMARKER ""`},
-		{"an empty string", `f""` + "\n", `FSTRING_START "f\"", FSTRING_END "\"", NEWLINE "\n", ENDMARKER ""`},
-		{"an escaped quote", `f"a\"b"` + "\n", `FSTRING_START "f\"", FSTRING_MIDDLE "a\\\"b", FSTRING_END "\"", NEWLINE "\n", ENDMARKER ""`},
-		{"a comment in a field of a triple-quoted string", "f'''{x # c\n}'''\n",
+		{"empty f-string", `f""` + "\n", `FSTRING_START "f\"", FSTRING_END "\"", NEWLINE "\n", ENDMARKER ""`},
+		{"escaped quote in f-string", `f"a\"b"` + "\n", `FSTRING_START "f\"", FSTRING_MIDDLE "a\\\"b", FSTRING_END "\"", NEWLINE "\n", ENDMARKER ""`},
+		{"comment inside triple-quoted f-string field", "f'''{x # c\n}'''\n",
 			`FSTRING_START "f'''", OP "{", NAME "x", COMMENT "# c", NL "\n", OP "}", FSTRING_END "'''", NEWLINE "\n", ENDMARKER ""`},
-		{"doubled braces alone", "f'{{}}'\n", `FSTRING_START "f'", FSTRING_MIDDLE "{{}}", FSTRING_END "'", NEWLINE "\n", ENDMARKER ""`},
-		{"a string after an f-string", "f'{x}' 'y'\n",
+		{"only doubled braces", "f'{{}}'\n", `FSTRING_START "f'", FSTRING_MIDDLE "{{}}", FSTRING_END "'", NEWLINE "\n", ENDMARKER ""`},
+		{"string literal after f-string", "f'{x}' 'y'\n",
 			`FSTRING_START "f'", OP "{", NAME "x", OP "}", FSTRING_END "'", STRING "'y'", NEWLINE "\n", ENDMARKER ""`},
-		{"a colon inside brackets is no spec", `f"{d['a':b]}"` + "\n",
+		{"colon inside brackets is slice, not format spec", `f"{d['a':b]}"` + "\n",
 			`FSTRING_START "f\"", OP "{", NAME "d", OP "[", STRING "'a'", OP ":", NAME "b", OP "]", OP "}", FSTRING_END "\"", NEWLINE "\n", ENDMARKER ""`},
-		{"a walrus in parentheses", `f"{(x:=1)}"` + "\n",
+		{"parenthesized walrus expression", `f"{(x:=1)}"` + "\n",
 			`FSTRING_START "f\"", OP "{", OP "(", NAME "x", OP ":=", NUMBER "1", OP ")", OP "}", FSTRING_END "\"", NEWLINE "\n", ENDMARKER ""`},
-		{"a bare walrus is a spec", `f"{x:=10}"` + "\n",
+		{"unparenthesized := starts format spec", `f"{x:=10}"` + "\n",
 			`FSTRING_START "f\"", OP "{", NAME "x", OP ":", FSTRING_MIDDLE "=10", OP "}", FSTRING_END "\"", NEWLINE "\n", ENDMARKER ""`},
 	} {
 		if got := stream(t, c.src); got != c.want {
@@ -486,7 +486,7 @@ func TestNulBytesAndTextThatIsNoUTF8AreRefused(t *testing.T) {
 	toks, err := Tokenize("x = 1\x00\n")
 	var syntax *SyntaxError
 	if !errors.As(err, &syntax) || syntax.Msg != "source code string cannot contain null bytes" || syntax.Offset != 5 || toks != nil {
-		t.Errorf("a NUL gave %v and %v", toks, err)
+		t.Errorf("NUL byte gave (%v, %v), want nil tokens and SyntaxError", toks, err)
 	}
 	for _, c := range []struct {
 		src, msg string
@@ -504,7 +504,7 @@ func TestNulBytesAndTextThatIsNoUTF8AreRefused(t *testing.T) {
 		}
 	}
 	if got := (&SyntaxError{Msg: "invalid syntax", Offset: 3}).Error(); got != "invalid syntax (at byte 3)" {
-		t.Errorf("the error reads %q", got)
+		t.Errorf("Error() = %q", got)
 	}
 }
 
@@ -525,7 +525,7 @@ func TestKindsAreCPythonsAstClasses(t *testing.T) {
 	for k := range kinds {
 		name := k.String()
 		if name == "" || seen[name] {
-			t.Errorf("kind %d is named %q, which is empty or taken", k, name)
+			t.Errorf("kind %d has empty or duplicate name %q", k, name)
 		}
 		seen[name] = true
 		fields := k.Fields()
@@ -581,7 +581,7 @@ func TestWalkVisitsBreadthFirstInFieldOrderAsAstWalk(t *testing.T) {
 		return true
 	})
 	if got, want := strings.Join(order, " "), "Module Expr Call Name Name keyword Load Load Constant"; got != want {
-		t.Errorf("the walk went %s, want %s", got, want)
+		t.Errorf("Walk order = %q, want %q", got, want)
 	}
 	visits := 0
 	Walk(tree, func(*Node) bool {
@@ -589,23 +589,23 @@ func TestWalkVisitsBreadthFirstInFieldOrderAsAstWalk(t *testing.T) {
 		return visits < 3
 	})
 	if visits != 3 {
-		t.Errorf("the walk went on for %d nodes after yield said stop at the third", visits)
+		t.Errorf("Walk visited %d nodes after yield returned false at 3", visits)
 	}
 	dict := &Node{Kind: Dict, Fields: [][]*Node{{nil, {Kind: Constant, IsStr: true, Str: "k"}}, {{Kind: NameExpr}, {Kind: Constant}}}}
 	Walk(dict, func(n *Node) bool {
 		if n == nil {
-			t.Error("the walk gave the nil key of a ** item")
+			t.Error("Walk visited nil key in Dict")
 		}
 		return true
 	})
 	Walk(nil, func(*Node) bool {
-		t.Error("an absent root was walked")
+		t.Error("Walk visited nil root")
 		return true
 	})
 	if call.Child("func") != f || call.Child("keywords") != kw || !slices.Equal(call.Field("args"), []*Node{a}) {
-		t.Errorf("a call's fields read %v, %v and %v", call.Child("func"), call.Child("keywords"), call.Field("args"))
+		t.Errorf("Call fields = (%v, %v, %v)", call.Child("func"), call.Child("keywords"), call.Field("args"))
 	}
 	if call.Field("body") != nil || call.Child("body") != nil || (&Node{Kind: Call}).Field("args") != nil || dict.Child("keys") != nil {
-		t.Error("a field the node lacks, or one of two nodes, read as present")
+		t.Error("missing or multi-node field returned non-nil")
 	}
 }

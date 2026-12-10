@@ -19,30 +19,30 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Receipts of updates kept, the newest
+// receiptsKept is the maximum number of update receipts retained.
 const receiptsKept = 20
 
-// How an update ended
+// Update outcome constants.
 const (
-	// Under way, or ended with no word, which a later look marks interrupted
+	// Update is in progress or crashed without finalizing.
 	Going = "running"
-	// The new program is in place and nothing is owed
+	// New binary installed with no remaining tasks.
 	Success = "success"
-	// The new program is in place and something is owed: a step after it, or what the user does
+	// New binary installed with pending follow-up tasks or user actions.
 	Partial = "partial"
-	// Nothing changed, or only what the reason says
+	// Update failed before completing.
 	FailedOutcome = "failed"
-	// The install does not update itself
+	// Installation is not eligible for self-update.
 	Refused = "refused"
-	// The process ended part way
+	// Update process terminated before completion.
 	Interrupted = "interrupted"
-	// The channel's build can't read what this build wrote, so the install stays on this build
+	// Target uses an older data format, so the update was deferred.
 	Held = "held"
-	// There was nothing newer to put in place
+	// Already on the latest version.
 	Current = "current"
 )
 
-// One step of an update and how it went
+// Step records a single update phase and its result.
 type Step struct {
 	Name   string    `json:"name"`
 	OK     bool      `json:"ok"`
@@ -50,10 +50,10 @@ type Step struct {
 	At     time.Time `json:"at"`
 }
 
-// Step of what an update asks of the user or owes when a process of the install runs the old version until it is started again
+// StepRestart identifies restart follow-ups or user actions.
 const StepRestart = "restart"
 
-// Something an update owes after its change, and what retries it
+// Followup records a pending post-update task or required user action.
 type Followup struct {
 	Step   string    `json:"step"`
 	Reason string    `json:"reason"`
@@ -61,74 +61,73 @@ type Followup struct {
 	At     time.Time `json:"at"`
 }
 
-// One other icebath process of the install and what became of it in the update
+// Action taken on another installation process during an update.
 type Handed struct {
 	PID        int    `json:"pid"`
 	Purpose    string `json:"purpose"`
 	Profile    string `json:"profile"`
 	Supervisor string `json:"supervisor,omitempty"`
-	// What the update wanted of it, how it answered, and what came of it in the end
+	// Requested action, process response, and final outcome.
 	Want    string `json:"want"`
 	Answer  string `json:"answer,omitempty"`
 	Outcome string `json:"outcome,omitempty"`
 }
 
-// What was kept before the update
+// Backed records the pre-update backup snapshot and archive paths.
 type Backed struct {
 	Snapshot string   `json:"snapshot,omitempty"`
 	Archive  string   `json:"archive,omitempty"`
 	Problems []string `json:"problems,omitempty"`
 }
 
-// One update of an install as its receipt keeps it, written as it begins and again at each step, so one killed part way shows how far it
-// got
+// Receipt persists the state and steps of an update run.
 type Receipt struct {
 	ID      string `json:"id"`
 	Install string `json:"install"`
 	Program string `json:"program"`
 	PID     int    `json:"pid"`
-	// How it was asked for: the screen, a slash command in a session or a chat, or a program over the service
+	// Trigger source: screen, slash, chat, or service.
 	By      string    `json:"by"`
 	Profile string    `json:"profile"`
 	Started time.Time `json:"started"`
-	// When it ended, and when the new program first ran and settled what the update owed
+	// Completion and post-update task timestamps.
 	Finished  time.Time `json:"finished,omitzero"`
 	Completed time.Time `json:"completed,omitzero"`
 	Outcome   string    `json:"outcome"`
-	// Why it ended as it did, in a sentence
+	// Short summary explaining the final outcome.
 	Reason  string         `json:"reason,omitempty"`
 	Route   string         `json:"route,omitempty"`
 	Channel string         `json:"channel,omitempty"`
 	From    install.Build  `json:"from"`
 	To      *install.Build `json:"to,omitempty"`
-	// Release or commit it put in place
+	// Installed release tag or commit.
 	Target string `json:"target,omitempty"`
-	// How the new program was checked
+	// Verification method used for the new binary.
 	Checked   string     `json:"checked,omitempty"`
 	Backup    *Backed    `json:"backup,omitempty"`
 	Steps     []Step     `json:"steps"`
 	Followups []Followup `json:"followups,omitempty"`
-	// What the user has to do, such as start a server again that no service manager runs
+	// Required user actions, such as restarting an unsupervised server.
 	Actions   []Followup `json:"actions,omitempty"`
 	Processes []Handed   `json:"processes,omitempty"`
 }
 
-// Records the step and how it went
+// step appends a completed step to the receipt.
 func (r *Receipt) step(name string, ok bool, detail string) {
 	r.Steps = append(r.Steps, Step{Name: name, OK: ok, Detail: detail, At: time.Now()})
 }
 
-// Records what the update still owes
+// owe appends a pending follow-up task to the receipt.
 func (r *Receipt) owe(step, reason, retry string) {
 	r.Followups = append(r.Followups, Followup{Step: step, Reason: reason, Retry: retry, At: time.Now()})
 }
 
-// Records what the user has to do
+// ask appends a required user action to the receipt.
 func (r *Receipt) ask(step, reason string) {
 	r.Actions = append(r.Actions, Followup{Step: step, Reason: reason, At: time.Now()})
 }
 
-// Ends the receipt, partial when a change was made and something is owed
+// finish sets the final outcome, promoting Success to Partial when follow-ups remain.
 func (r *Receipt) finish(outcome, reason string) {
 	if outcome == Success && (len(r.Followups) > 0 || len(r.Actions) > 0) {
 		outcome = Partial
@@ -136,20 +135,20 @@ func (r *Receipt) finish(outcome, reason string) {
 	r.Outcome, r.Reason, r.Finished = outcome, cmp.Or(reason, r.Reason), time.Now()
 }
 
-// File of the receipt in the folder of receipts
+// file returns the receipt file path in dir.
 func (r *Receipt) file(dir string) string {
 	return filepath.Join(dir, "update-"+r.Started.UTC().Format("20060102-150405")+"-"+r.ID+".json")
 }
 
-// Folder of the receipts of the settings folder's updates
+// receipts returns the receipts directory path.
 func (u *Updater) receipts() string {
 	return filepath.Join(u.records(), "receipts")
 }
 
-// Serializes the writes of receipts in this process
+// receiptWrites serializes receipt writes within this process.
 var receiptWrites sync.Mutex
 
-// Writes the receipt whole, with the copy of the newest beside it, and keeps the newest receipts alone
+// writeReceipt writes the receipt, updates latest.json if newest, and prunes old receipts.
 func writeReceipt(dir string, r *Receipt) error {
 	receiptWrites.Lock()
 	defer receiptWrites.Unlock()
@@ -173,7 +172,7 @@ func writeReceipt(dir string, r *Receipt) error {
 	return nil
 }
 
-// Files of the receipts in the folder, newest first
+// receiptFiles returns receipt file paths in dir, newest first.
 func receiptFiles(dir string) []string {
 	found, _ := filepath.Glob(filepath.Join(dir, "update-*.json"))
 	slices.Sort(found)
@@ -181,7 +180,7 @@ func receiptFiles(dir string) []string {
 	return found
 }
 
-// Receipts in the folder, newest first, of every install or of the one named
+// readReceipts loads receipts in dir, newest first, optionally filtered by install ID.
 func readReceipts(dir, id string) []Receipt {
 	var out []Receipt
 	for _, path := range receiptFiles(dir) {
@@ -197,7 +196,7 @@ func readReceipts(dir, id string) []Receipt {
 	return out
 }
 
-// The receipt of the id, or whose id starts with it. false when there is none, or several
+// readReceipt finds a single receipt by exact ID or unique prefix.
 func readReceipt(dir, id string) (Receipt, bool) {
 	var found []Receipt
 	for _, r := range readReceipts(dir, "") {
@@ -214,23 +213,22 @@ func readReceipt(dir, id string) (Receipt, bool) {
 	return Receipt{}, false
 }
 
-// Writes the receipt, a failure to write it said in the log and never ending the update
+// keep saves the receipt and logs any write error without failing the update.
 func (u *Updater) keep(r *Receipt) {
 	if err := writeReceipt(u.receipts(), r); err != nil {
-		log.Warn().Err(err).Str("update", r.ID).Msg("The update receipt could not be written")
+		log.Warn().Err(err).Str("update", r.ID).Msg("Failed to write update receipt")
 	}
 }
 
-// File of the log of the updates of the settings folder
+// Log returns the update log file path.
 func (u *Updater) Log() string {
 	return filepath.Join(u.records(), "update.log")
 }
 
-// Serializes the writes of the update log in this process
+// logWrites serializes update log writes within this process.
 var logWrites sync.Mutex
 
-// Adds a line of an update to the update log, each line of it masked, written as every log of icebath is: turned over past the size the
-// settings give, several processes writing it safely
+// note appends redacted lines to the rotating update log.
 func (u *Updater) note(update, line string) {
 	logWrites.Lock()
 	defer logWrites.Unlock()
@@ -243,19 +241,18 @@ func (u *Updater) note(update, line string) {
 	file.Write([]byte(text.String()))
 }
 
-// Marks the receipts of updates of the install still under way as interrupted, with the last step they reached, the lock of the install's
-// updates held so none of them runs. Those marked
+// interrupted marks any in-progress receipts for id as Interrupted while holding the update lock.
 func (u *Updater) interrupted(id string) []Receipt {
 	var marked []Receipt
 	for _, r := range readReceipts(u.receipts(), id) {
 		if r.Outcome != Going {
 			continue
 		}
-		last := "its start"
+		last := "startup"
 		if len(r.Steps) > 0 {
 			last = r.Steps[len(r.Steps)-1].Name
 		}
-		r.finish(Interrupted, "The process running the update ended part way, after "+last+".")
+		r.finish(Interrupted, "The update process exited unexpectedly after "+last+".")
 		u.keep(&r)
 		marked = append(marked, r)
 	}

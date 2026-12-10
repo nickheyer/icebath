@@ -86,17 +86,17 @@ var (
 // DiskCleanupServiceClient is a client for the icebath.plugins.diskcleanup.v1.DiskCleanupService
 // service.
 type DiskCleanupServiceClient interface {
-	// What disk cleanup tracks for the profile, what a run would do with each, and what it did so far
+	// Returns tracked paths, pending cleanup actions, and cumulative cleanup stats for a profile.
 	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
-	// Deletes what is due without asking now, and says what it did
+	// Immediately deletes all paths due for cleanup without prompting and returns the run summary.
 	Run(context.Context, *v1.RunRequest) (*v1.RunResponse, error)
-	// Tracks a path under a kind, guessed when none is given
+	// Registers a path under the given category, or infers the category when empty.
 	Track(context.Context, *v1.TrackRequest) (*v1.TrackResponse, error)
-	// Stops tracking a path, leaving it where it is
+	// Stops tracking a path without deleting it from disk.
 	Forget(context.Context, *v1.ForgetRequest) (*v1.ForgetResponse, error)
-	// Deletes one tracked path whatever its kind, unless it may never go
+	// Deletes a specific tracked path regardless of category unless protected.
 	Delete(context.Context, *v1.DeleteRequest) (*v1.RunResponse, error)
-	// Runs words of /disk-cleanup and gives what they answered
+	// Executes a /disk-cleanup slash command line and returns the formatted output.
 	Command(context.Context, *v1.CommandRequest) (*v1.CommandResponse, error)
 }
 
@@ -110,17 +110,17 @@ func NewDiskCleanupServiceClient(client *connect.Client) DiskCleanupServiceClien
 // DiskCleanupServiceHandler is an implementation of the
 // icebath.plugins.diskcleanup.v1.DiskCleanupService service.
 type DiskCleanupServiceHandler interface {
-	// What disk cleanup tracks for the profile, what a run would do with each, and what it did so far
+	// Returns tracked paths, pending cleanup actions, and cumulative cleanup stats for a profile.
 	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
-	// Deletes what is due without asking now, and says what it did
+	// Immediately deletes all paths due for cleanup without prompting and returns the run summary.
 	Run(context.Context, *v1.RunRequest) (*v1.RunResponse, error)
-	// Tracks a path under a kind, guessed when none is given
+	// Registers a path under the given category, or infers the category when empty.
 	Track(context.Context, *v1.TrackRequest) (*v1.TrackResponse, error)
-	// Stops tracking a path, leaving it where it is
+	// Stops tracking a path without deleting it from disk.
 	Forget(context.Context, *v1.ForgetRequest) (*v1.ForgetResponse, error)
-	// Deletes one tracked path whatever its kind, unless it may never go
+	// Deletes a specific tracked path regardless of category unless protected.
 	Delete(context.Context, *v1.DeleteRequest) (*v1.RunResponse, error)
-	// Runs words of /disk-cleanup and gives what they answered
+	// Executes a /disk-cleanup slash command line and returns the formatted output.
 	Command(context.Context, *v1.CommandRequest) (*v1.CommandResponse, error)
 }
 

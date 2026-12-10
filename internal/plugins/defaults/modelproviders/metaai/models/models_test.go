@@ -7,7 +7,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/models"
 )
 
-// A training field of the listing, at any depth, marks the row; a listing that says nothing of training marks nothing.
+// Read sets ExtraTrains only when a boolean input-training field is present.
 func TestReadMarksTraining(t *testing.T) {
 	var reply struct {
 		Data []any `json:"data"`

@@ -1,4 +1,4 @@
-// Connect service of the browser tools, through which /browser and `icebath browser` reach the browsers of the machine the server runs on
+// Package server implements the BrowserService Connect RPC handler.
 package server
 
 import (
@@ -34,8 +34,7 @@ func (s *service) Status(ctx context.Context, request *browserv1.StatusRequest) 
 	if err != nil {
 		return nil, err
 	}
-	// The address in the form the settings write it, never with the value of a variable it refers to. Masked hides each credential query
-	// parameter, each long path token and the password in the user info, where a cloud browser may carry its key
+	// Return the unexpanded URL with query keys, path tokens, and userinfo passwords masked.
 	return &browserv1.StatusResponse{Connected: s.browser.Endpoint(cfg) != "", Url: browsertools.Masked(cfg, s.browser.Shown(cfg)),
 		Variable: s.browser.Holder(cfg)}, nil
 }
@@ -52,8 +51,7 @@ func (s *service) Connect(ctx context.Context, request *browserv1.ConnectRequest
 		}
 	}
 	connected, endpoint, err := s.browser.Connect(ctx, cfg, request.GetUrl(), say)
-	// Connect masks the address in each refusal and failure it words, and the address and the note below go through Masked, so a key in
-	// the query, a path token or a password never reaches a client
+	// Mask credentials in both the returned URL and note before sending to clients.
 	if bad, ok := errors.AsType[*browsertools.BadAddress](err); ok {
 		return connect.NewError(connect.CodeInvalidArgument, bad.Error())
 	}
@@ -64,9 +62,9 @@ func (s *service) Connect(ctx context.Context, request *browserv1.ConnectRequest
 		return sent
 	}
 	shown := browsertools.Masked(cfg, endpoint)
-	note := "Connected to your browser at " + shown + ". Every agent session browses there."
+	note := "Connected to your browser at " + shown + ". Agent sessions will browse there."
 	if !connected {
-		note = "Your browser is not connected yet. The steps above say why."
+		note = "Browser is not connected yet. See the steps above for details."
 	}
 	return out.Send(&browserv1.ConnectEvent{Event: &browserv1.ConnectEvent_Connected{Connected: &browserv1.Connected{Connected: connected,
 		Url: shown, Note: note}}})

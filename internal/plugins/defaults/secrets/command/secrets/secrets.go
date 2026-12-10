@@ -1,4 +1,4 @@
-// A helper command of the user's own as a store of a profile's secrets: run through /bin/sh, its KEY=VALUE lines taken as variables
+// Package secrets implements a secret store backed by a user-configured /bin/sh command that prints KEY=VALUE lines.
 package secrets
 
 import (
@@ -11,10 +11,10 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/secrets"
 )
 
-// Most a helper may print
+// maxOutput caps helper stdout at 1 MiB.
 const maxOutput = 1 << 20
 
-// One NAME=value line, anchored so a blob of several never matches
+// line matches a single anchored NAME=value assignment.
 var line = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*)=(.*)$`)
 
 type source struct{}
@@ -24,26 +24,25 @@ func Register(registry *secrets.Registry) {
 }
 
 func (source) Spec() secrets.Spec {
-	return secrets.Spec{Name: commandconfig.Name, Label: "Your own command", Short: "your helper command", Shape: secrets.Bulk,
+	return secrets.Spec{Name: commandconfig.Name, Label: "Custom command", Short: "custom command", Shape: secrets.Bulk,
 		Hints: map[secrets.Failure]string{
-			secrets.NotConfigured: "Give it a quick command that asks nothing and prints NAME=value lines, as its Command in /secrets.",
-			secrets.Internal: "Run the command yourself in a shell to see its error. icebath never shows the errors it prints, so no secret can " +
-				"leak that way.",
+			secrets.NotConfigured: "Set Command in /secrets to a non-interactive command that prints NAME=value lines.",
+			secrets.Internal:      "Run the command in a shell to inspect its stderr; icebath hides error output to avoid leaking secrets.",
 		}}
 }
 
-// What keeps the command from filling anything: no command, or no /bin/sh to run it with
+// Needs reports missing configuration or platform requirements for the command secret store.
 func (source) Needs(_ context.Context, f secrets.Fetch) (string, string) {
 	switch {
 	case strings.TrimSpace(f.Config.GetString(commandconfig.Command)) == "":
-		return "Needs a command", "No command is set yet."
+		return "Needs a command", "No command is configured yet."
 	case runtime.GOOS == "windows":
-		return "Can't run here", "Your own command needs /bin/sh, which Windows does not have."
+		return "Unsupported platform", "Custom command requires /bin/sh, which is unavailable on Windows."
 	}
 	return "", ""
 }
 
-// Value of a line without one layer of matching quotes
+// unquote strips one layer of matching single or double quotes around a trimmed value.
 func unquote(raw string) string {
 	t := strings.TrimSpace(raw)
 	if len(t) >= 2 && t[0] == t[len(t)-1] && (t[0] == '"' || t[0] == '\'') {
@@ -52,7 +51,7 @@ func unquote(raw string) string {
 	return t
 }
 
-// Variables of the helper's KEY=VALUE lines, blank lines, comments and every other line left out
+// parse extracts KEY=VALUE pairs from helper output, ignoring blank lines, comments, and non-matching lines.
 func parse(out string) map[string]string {
 	found := map[string]string{}
 	for raw := range strings.Lines(strings.ReplaceAll(out, "\r\n", "\n")) {
@@ -70,18 +69,18 @@ func parse(out string) map[string]string {
 func (source) Fetch(ctx context.Context, f secrets.Fetch) secrets.Result {
 	command := strings.TrimSpace(f.Config.GetString(commandconfig.Command))
 	if command == "" {
-		return secrets.Failed("Your own command is on, but no helper command is set.", secrets.NotConfigured)
+		return secrets.Failed("Custom command is enabled, but no command is configured.", secrets.NotConfigured)
 	}
 	if runtime.GOOS == "windows" {
-		return secrets.Failed("Your own command needs /bin/sh, which Windows does not have, so icebath skipped it.", secrets.NotConfigured)
+		return secrets.Failed("Custom command requires /bin/sh, which is unavailable on Windows, so it was skipped.", secrets.NotConfigured)
 	}
 	out, ok := helper(ctx, command, f.Config.GetDuration(commandconfig.Helper), f.Env)
 	if !ok {
-		return secrets.Failed("Your helper command failed, so no variables were set. The log has the reason.", secrets.Internal)
+		return secrets.Failed("Helper command failed; no variables were set. Check the logs for details.", secrets.Internal)
 	}
 	found := parse(out)
 	if len(found) == 0 {
-		return secrets.Result{Secrets: map[string]string{}, Warnings: []string{"Your helper command did not print any NAME=value lines, so nothing was set."}}
+		return secrets.Result{Secrets: map[string]string{}, Warnings: []string{"Helper command produced no NAME=value lines; no variables were set."}}
 	}
 	return secrets.Result{Secrets: found}
 }

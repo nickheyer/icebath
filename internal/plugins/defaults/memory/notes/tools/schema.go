@@ -6,33 +6,33 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/memory"
 )
 
-const description = "Save lasting facts to memory, which every later session starts with. Memory goes into every turn, so keep entries " +
-	"short and worth their place.\n\n" +
-	"How: make every change to one store in one call, as a list of operations, each {action, content, old_text}. The batch applies " +
-	"whole or not at all, and the character limit is checked on what it makes, so one call can remove or shorten stale entries and add a " +
-	"new one even when the add alone would not fit. The answer says how full the store is. One call finishes the update, so don't repeat " +
-	"it.\n\n" +
-	"When: only for facts that hold in every session whatever the task: who the user is, lasting facts of the environment, conventions " +
-	"with no task of their own. What you learn while doing a task (a procedure, a pitfall, the user's preferences for that kind of work) " +
-	"belongs in the skill of that task through skill_manage, which loads only when it is needed.\n\n" +
-	"When full: an add that does not fit is refused with the current entries. Send one batch that removes or shortens enough stale " +
-	"entries and adds the new one.\n\n" +
+const description = "Save lasting facts to memory, included at the start of every later session. Memory is included in every turn, so keep " +
+	"entries short and worth their place.\n\n" +
+	"How: make every change to one store in a single call as a list of operations, each {action, content, old_text}. The batch applies " +
+	"atomically, and the character limit is checked after all operations apply, so one call can remove or shorten stale entries while " +
+	"adding a new one even when the addition alone would not fit. The response reports remaining capacity. One call completes the update, " +
+	"so do not repeat it.\n\n" +
+	"When: only for facts that hold across every session regardless of task: user identity, lasting environment facts, and general " +
+	"conventions. Task-specific lessons (procedures, pitfalls, task preferences) belong in the relevant skill via skill_manage, which " +
+	"loads only when needed.\n\n" +
+	"When full: an addition that exceeds the limit is rejected along with current_entries. Send one batch that removes or shortens enough " +
+	"stale entries alongside the new one.\n\n" +
 	targets + "\n\n" +
-	"Skip: what is trivial or obvious, what is easy to find again, raw data, the progress of a task, logs of finished work and to do " +
-	"lists (session_search finds those). A procedure that can be reused belongs in a skill."
+	"Skip: trivial or obvious facts, easily re-discovered details, raw data, task progress, completed work logs, and to-do lists " +
+	"(session_search finds those). Reusable procedures belong in a skill."
 
-const targets = "Targets: 'user' is who the user is (name, role, preferences, style). 'memory' is your notes (the environment, conventions, " +
-	"quirks of tools, lessons)."
+const targets = "Targets: 'user' is who the user is (name, role, preferences, style). 'memory' is your notes (environment, conventions, " +
+	"tool quirks, lessons)."
 
-// Target description and the targets text when only one store is on
+// Target description and help text when only one store is enabled.
 var single = map[string][2]string{
-	memory.Notes: {"The store that is on: 'memory', your notes.",
-		"Target: only 'memory' is on, your notes (the environment, conventions, quirks of tools, lessons)."},
-	memory.User: {"The store that is on: 'user', who the user is.",
-		"Target: only 'user' is on, who the user is (name, role, preferences, style)."},
+	memory.Notes: {"Target store: 'memory' (your notes).",
+		"Target: only 'memory' is enabled (your notes: environment, conventions, tool quirks, lessons)."},
+	memory.User: {"Target store: 'user' (user profile).",
+		"Target: only 'user' is enabled (user profile: name, role, preferences, style)."},
 }
 
-// Schema of the memory tool offering the targets
+// schema builds the memory tool JSON schema for the enabled targets.
 func schema(on []string) map[string]any {
 	enum := make([]any, len(on))
 	for i, target := range on {
@@ -55,11 +55,10 @@ func schema(on []string) map[string]any {
 					"type": "object",
 					"properties": map[string]any{
 						"action": map[string]any{"type": "string", "enum": []any{memory.OpAdd, memory.OpPatch, memory.OpRemove}},
-						"content": map[string]any{"type": "string", "description": "For 'add', the new entry. For 'patch', the text in " +
-							"place of old_text, the rest of the entry kept."},
-						"old_text": map[string]any{"type": "string", "description": "For 'patch' and 'remove', text of one entry: 'patch' " +
-							"replaces exactly this span, which must be in the entry once, and 'remove' deletes the whole entry. Leave it out " +
-							"for 'add'."},
+						"content": map[string]any{"type": "string", "description": "For 'add', the new entry. For 'patch', the replacement for " +
+							"old_text, preserving the rest of the entry."},
+						"old_text": map[string]any{"type": "string", "description": "For 'patch' and 'remove', text from one entry: 'patch' " +
+							"replaces this exact unique span, and 'remove' deletes the entire entry. Omit for 'add'."},
 					},
 					"required":             []any{"action"},
 					"additionalProperties": false,

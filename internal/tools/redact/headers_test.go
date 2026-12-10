@@ -9,7 +9,7 @@ import (
 	"github.com/dlclark/regexp2/v2"
 )
 
-// The header names whose whole value is a credential, as the policy of MCP servers reads them
+// SecretHeaders lists the lowercase API key header names treated as credentials.
 func TestSecretHeadersList(t *testing.T) {
 	want := []string{"x-api-key", "x-goog-api-key", "api-key", "apikey", "x-api-token", "x-auth-token", "x-access-token"}
 	if !slices.Equal(SecretHeaders, want) {
@@ -17,8 +17,7 @@ func TestSecretHeadersList(t *testing.T) {
 	}
 }
 
-// An Authorization header in any casing has its credential masked with the mask given and its name and scheme word kept; the quote
-// that closes a curl argument stays outside the mask
+// Authorization headers mask credentials across all casings while preserving scheme names and trailing curl quotes.
 func TestAuthorizationMasksEveryCasing(t *testing.T) {
 	secret := "SyntheticOpaqueCredential92837465"
 	for _, name := range []string{"aUtHoRiZaTiOn", "pRoXy-AuThOrIzAtIoN", "AUTHORIZATION", "authorization"} {
@@ -42,8 +41,7 @@ func TestAuthorizationMasksEveryCasing(t *testing.T) {
 	}
 }
 
-// A scheme word with nothing after it, prose, a reference to where the credential lives and the source of a header pattern are no
-// credential
+// Empty schemes, prose, credential references, and regex source code are preserved.
 func TestAuthorizationKeepsReferencesAndProse(t *testing.T) {
 	for _, text := range []string{
 		`"authorization: bearer "`,
@@ -63,8 +61,7 @@ func TestAuthorizationKeepsReferencesAndProse(t *testing.T) {
 	}
 }
 
-// A reference found where a value pattern stopped counts only when it runs to the end of the text, a blank or a quote, whatever arm of
-// the grammar takes it, a template whose body crosses a line included
+// referenceOpens matches only when the reference extends to text end, whitespace, or a quote, including multiline templates.
 func TestReferenceOpens(t *testing.T) {
 	for _, c := range []struct {
 		text string
@@ -89,7 +86,7 @@ func TestReferenceOpens(t *testing.T) {
 	}
 }
 
-// Raw header lines and quoted curl arguments have every value masked to ***, the next line and the shell words around the argument kept
+// Raw header lines and curl header arguments mask values to "***" while preserving surrounding lines and shell arguments.
 func TestHeaderValuesMaskLinesAndCurlArguments(t *testing.T) {
 	value := "sid=opaque-session-secret-1234567890; second=another-credential"
 	for _, name := range []string{"Cookie", "sEt-CoOkIe", "x-api-key"} {
@@ -128,8 +125,7 @@ func TestHeaderValuesMaskLinesAndCurlArguments(t *testing.T) {
 	}
 }
 
-// A header line that goes on the argument a curl command continued from the line before keeps what follows its value on that line, an
-// earlier mask is not masked again, and an empty curl header leaves the address after it alone
+// Continued curl headers preserve trailing commands, existing markers are not re-masked, and empty curl flags leave URLs intact.
 func TestHeaderValuesKeepContinuationsMarksAndEmptyHeaders(t *testing.T) {
 	for text, want := range map[string]string{
 		"curl -H \\\nx-api-key:abc123&&echo hi":       "curl -H \\\nx-api-key:***&&echo hi",
@@ -143,7 +139,7 @@ func TestHeaderValuesKeepContinuationsMarksAndEmptyHeaders(t *testing.T) {
 	}
 }
 
-// Cookie and API key headers in the middle of a log line are masked pair by pair up to what ends them, shell operators kept
+// Inline Cookie and API key headers in log lines mask up to trailing shell operators while preserving prose.
 func TestHeaderValuesMaskInlineHeaders(t *testing.T) {
 	for text, want := range map[string]string{
 		"INFO upstream Cookie: a=1; sid=opaqueSessionValue1234567890; theme=dark user=bob": "INFO upstream Cookie: *** user=bob",
@@ -171,7 +167,7 @@ func TestHeaderValuesMaskInlineHeaders(t *testing.T) {
 	}
 }
 
-// The values of the references every pass keeps: what only names where a credential lives
+// Reference-only header values listed here remain intact across all redaction passes.
 var headerReferences = []string{
 	"    Authorization: Bearer ${MCP_SKILLS_API_KEY}",
 	"headers: { Authorization: `Bearer ${$env.SOME_KEY}` }",
@@ -193,12 +189,11 @@ var headerReferences = []string{
 	`rf"((?:Proxy-)?Authorization:\s*)([^\s\"\']+)"`,
 }
 
-// A header value that only references its credential survives the header passes, a terminal read as code, a file read and the
-// default masking byte for byte, alone and all together
+// Reference-only header values survive header passes, code mode, file reads, and default masking unchanged.
 func TestHeaderReferencesSurvive(t *testing.T) {
 	for _, text := range append([]string{strings.Join(headerReferences, "\n")}, headerReferences...) {
 		if got := headerValues(authorization(text, Ends)); got != text {
-			t.Errorf("the header passes gave %q as %q", text, got)
+			t.Errorf("header passes changed %q to %q", text, got)
 		}
 		for _, m := range []Mode{{Force: true, Code: true}, {Force: true, Read: true}, {Force: true}} {
 			if got := Shapes(text, m); got != text {
@@ -208,7 +203,7 @@ func TestHeaderReferencesSurvive(t *testing.T) {
 	}
 }
 
-// A literal value, and one that holds the literal next to or inside a reference, is masked in every mode
+// Literal header values (including literals adjacent to or inside references) are masked in all modes.
 func TestHeaderLiteralsMasked(t *testing.T) {
 	literal := "opaqueLiteral0123456789abcdef"
 	for _, text := range []string{
@@ -223,14 +218,13 @@ func TestHeaderLiteralsMasked(t *testing.T) {
 	} {
 		for _, m := range []Mode{{Force: true}, {Force: true, Read: true}} {
 			if got := Shapes(text, m); strings.Contains(got, literal[:20]) {
-				t.Errorf("Shapes(%q, %+v) left the literal in %q", text, m, got)
+				t.Errorf("Shapes(%q, %+v) leaked literal in %q", text, m, got)
 			}
 		}
 	}
 }
 
-// A substitution whose arguments are the value itself is no reference: a printer, a reader fed through a redirect, a default inside a
-// variable, a secret tool's login or write, a data argument, and a template whose body is a literal
+// Command substitutions embedding literal secrets (echo/printf, here-strings, defaults, write commands, templates) are masked.
 func TestHeaderSubstitutionsOfTheValueMasked(t *testing.T) {
 	short := "ab-cd-ef-gh-ij-kl"
 	for _, text := range []string{
@@ -264,8 +258,7 @@ func TestHeaderSubstitutionsOfTheValueMasked(t *testing.T) {
 	}
 }
 
-// Cookie assignments mask a credential value, a lone quoted value inside its quotes and a joined shell word whole, and never take the
-// text around them; code, prose and references to a jar stay
+// Cookie assignments mask credential values inside quotes or across composite shell words while leaving code, prose, and references intact.
 func TestCookieAssignments(t *testing.T) {
 	mask := func(string) string { return "MASK" }
 	for text, want := range map[string]string{
@@ -297,7 +290,7 @@ func TestCookieAssignments(t *testing.T) {
 	}
 }
 
-// Cookie values masked through every masking surface, the forms that are prose or code left byte for byte
+// Cookie credentials mask across all redaction modes while prose and code forms remain unchanged.
 func TestCookieCredentialsThroughShapes(t *testing.T) {
 	for _, text := range []string{
 		"cookie=opaque-session-value-1234567890; Path=/",
@@ -319,11 +312,11 @@ func TestCookieCredentialsThroughShapes(t *testing.T) {
 	}
 	if got := Shapes(`export SESSION_COOKIE='sid='\''opaqueSessionValue1234567890'`, Mode{Read: true, Secret: true}); strings.Contains(got,
 		"opaqueSessionValue") {
-		t.Errorf("a file read of a joined shell word kept its cookie: %q", got)
+		t.Errorf("file read of joined shell word leaked cookie: %q", got)
 	}
 	dump := "HTTP/2 200\nset-cookie: sid=opaqueSessionValue1234567890; Path=/\ncontent-type: text/html"
 	if got := Shapes(dump, Mode{Code: true}); strings.Contains(got, "opaqueSessionValue") {
-		t.Errorf("terminal output of curl -i kept its cookie: %q", got)
+		t.Errorf("terminal output of curl -i leaked cookie: %q", got)
 	}
 	for _, text := range []string{
 		"cookies enabled now", "cookie_policy: strict", "mycookiejar=1", `Cookie.set("name", value)`, "The cookie: it was delicious",
@@ -351,8 +344,7 @@ func TestCookieCredentialsThroughShapes(t *testing.T) {
 	}
 }
 
-// The JSON header patterns give the "name": " head, the value as JSON writes it and the closing quote as groups 1, 2 and 3, and their
-// twins take a value cut at the end of a line, a trailing backslash included
+// JSON header regexes capture prefix, escaped value, and closing quote, plus truncated line-end values.
 func TestJSONHeaderPatternGroups(t *testing.T) {
 	patterns := map[string]*regexp2.Regexp{"secretHeaderJSON": secretHeaderJSON, "cookieHeaderJSON": cookieHeaderJSON,
 		"secretHeaderJSONOpen": secretHeaderJSONOpen, "cookieHeaderJSONOpen": cookieHeaderJSONOpen}
@@ -368,7 +360,7 @@ func TestJSONHeaderPatternGroups(t *testing.T) {
 	} {
 		m, _ := patterns[c.name].FindStringMatch(c.text)
 		if m == nil {
-			t.Errorf("%s found nothing in %q", c.name, c.text)
+			t.Errorf("%s found no match in %q", c.name, c.text)
 			continue
 		}
 		for i, want := range c.groups {
@@ -378,15 +370,14 @@ func TestJSONHeaderPatternGroups(t *testing.T) {
 		}
 	}
 	if m, _ := secretHeaderJSON.FindStringMatch(`{"x-api-key": ""}`); m != nil {
-		t.Errorf("secretHeaderJSON took an empty value: %q", m.String())
+		t.Errorf("secretHeaderJSON matched empty value: %q", m.String())
 	}
 	if m, _ := secretHeaderJSONOpen.FindStringMatch(`{"x-api-key": "abc"}`); m != nil {
-		t.Errorf("secretHeaderJSONOpen took a closed value: %q", m.String())
+		t.Errorf("secretHeaderJSONOpen matched closed value: %q", m.String())
 	}
 }
 
-// A JSON API key header masks every value but a mark an earlier pass left, a lookup of a variable in code and a whole $VAR; a cookie
-// field masks what the cookie rule calls a credential
+// JSON API key headers mask literals (except prior markers, code lookups, and whole $VAR); Cookie fields follow cookie rules.
 func TestJSONHeaderCredential(t *testing.T) {
 	apiKey, cookie := `"x-api-key": "`, `"Cookie": "`
 	for _, c := range []struct {
@@ -397,7 +388,7 @@ func TestJSONHeaderCredential(t *testing.T) {
 		{apiKey, "/abcdef0123456789abcdef0123456789", true},
 		{apiKey, "short", true},
 		{apiKey, "***", false},
-		{apiKey, "«redacted:ghp_…»", false},
+		{apiKey, "«redacted:ghp_...»", false},
 		{apiKey, "«redacted-secret»", false},
 		{apiKey, "os.getenv('API_KEY')", false},
 		{apiKey, "process.env.API_KEY", false},
@@ -435,8 +426,8 @@ func TestJSONHeaderCredential(t *testing.T) {
 	}
 }
 
-// Headers serialized in a JSON request dump stay parseable JSON with their values masked, the marker that keeps nothing in a file read,
-// and untouched in code; a slash led key is masked as a credential and a vendor key keeps its label
+// Serialized JSON request dumps remain valid JSON after header masking, use nonreusable markers on reads,
+// stay intact in code mode, mask slash-prefixed API keys, and preserve vendor labels.
 func TestJSONHeadersStayParseable(t *testing.T) {
 	type dump struct {
 		Headers  map[string]string `json:"headers"`
@@ -453,7 +444,7 @@ func TestJSONHeadersStayParseable(t *testing.T) {
 	read := func(text string) dump {
 		var d dump
 		if err := json.Unmarshal([]byte(text), &d); err != nil {
-			t.Fatalf("the masked dump %q is no JSON: %v", text, err)
+			t.Fatalf("masked dump %q is not valid JSON: %v", text, err)
 		}
 		return d
 	}
@@ -463,34 +454,33 @@ func TestJSONHeadersStayParseable(t *testing.T) {
 			serialized := `{"headers": {` + quoted(name) + `: ` + quoted(value) + `}, "model": "example", "messages": []}`
 			d := read(Shapes(serialized, Mode{Force: true}))
 			if got := d.Headers[name]; got == value || strings.Contains(got, "opaque-session-secret") {
-				t.Errorf("the %s header of %q came back as %q", name, serialized, got)
+				t.Errorf("%s header of %q redacted as %q", name, serialized, got)
 			}
 			if d.Model != "example" || d.Messages == nil || len(d.Messages) != 0 {
-				t.Errorf("the fields beside the headers of %q changed: %+v", serialized, d)
+				t.Errorf("non-header fields of %q changed: %+v", serialized, d)
 			}
 			if got := read(Shapes(serialized, Mode{Force: true, Read: true, Secret: true})).Headers[name]; !strings.HasPrefix(got, "«redacted") {
-				t.Errorf("a file read gave the %s header of %q as %q", name, serialized, got)
+				t.Errorf("file read rendered %s header of %q as %q", name, serialized, got)
 			}
 			if got := Shapes(serialized, Mode{Force: true, Code: true}); got != serialized {
-				t.Errorf("code gave %q as %q", serialized, got)
+				t.Errorf("code mode modified %q to %q", serialized, got)
 			}
 		}
 		if !strings.Contains(strings.ToLower(name), "cookie") {
 			slash := `{` + quoted(name) + `: "/abcdef0123456789abcdef0123456789"}`
 			if got := Shapes(slash, Mode{Force: true}); strings.Contains(got, "0123456789abcdef0123") {
-				t.Errorf("a slash led key was kept as a path: %q", got)
+				t.Errorf("slash-prefixed key was skipped as a path: %q", got)
 			}
 		}
 		vendor := `{` + quoted(name) + `: ` + quoted("ghp_"+strings.Repeat("A1b2C3d4", 5)) + `}`
 		if got := Shapes(vendor, Mode{Force: true, Read: true, Secret: true}); !strings.Contains(got, "«redacted:ghp_") {
-			t.Errorf("a vendor key lost its label: %q", got)
+			t.Errorf("vendor key dropped its label: %q", got)
 		}
 	}
 }
 
-// Python's IGNORECASE reads the dotted capital I and the dotless i as i, so a header name, a cookie key or a scheme word a Turkish locale
-// cased reads as the name itself does: its credential masked, and a scheme word with nothing after it no credential. A JSON field is a
-// cookie field only when Python's lower() of its key holds cookie, which a dotted capital I keeps it from
+// Header names, cookie keys, and auth schemes fold Turkish 'İ' and 'ı' to 'i' like Python IGNORECASE,
+// while JSON Cookie fields use Python str.lower() semantics (so "COOKİE" does not lowercase to "cookie").
 func TestHeadersReadIAsPythonIgnorecase(t *testing.T) {
 	dotted, dotless := string(rune(0x130)), string(rune(0x131))
 	secret := "SyntheticOpaqueCredential92837465"
@@ -551,12 +541,12 @@ func TestHeadersReadIAsPythonIgnorecase(t *testing.T) {
 	}
 }
 
-// The bearer sweep of egress folds the case of its scheme word, as its pattern does
+// Egress bearerSweep folds scheme casing case-insensitively.
 func TestEgressBearerSweepFoldsSchemeCase(t *testing.T) {
 	token := "Opaque" + "Credential" + strings.Repeat("9", 20)
 	for _, scheme := range []string{"Bearer", "BEARER", "bEaReR"} {
 		if got := Egress("", "token: "+scheme+" "+token, false, false); strings.Contains(got, token) {
-			t.Errorf("Egress kept the %s credential: %q", scheme, got)
+			t.Errorf("Egress leaked %s credential: %q", scheme, got)
 		}
 	}
 }

@@ -10,8 +10,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// A pin is the definitions byte for byte: a list of names keeps its order, its repeats and its case, an empty list is a pin of its own and
-// a versioned document stays whole, while nil drops the pin (upstream test_tool_pin_is_stored_and_returned_whole)
+// Verify pinned tool definitions preserve exact bytes, order, duplicates, and case, while nil clears the pin.
 func TestSessionsContractToolPinsKeepTheirBytes(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -23,19 +22,18 @@ func TestSessionsContractToolPinsKeepTheirBytes(t *testing.T) {
 			t.Fatal(err)
 		}
 		if got, err := st.PinnedTools(ctx, id); err != nil || string(got) != pin {
-			t.Fatalf("the pin %s reads %s, %v", pin, got, err)
+			t.Fatalf("pin %s read back as %s, %v", pin, got, err)
 		}
 	}
 	if err := st.PinTools(ctx, id, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := st.PinnedTools(ctx, id); err != nil || got != nil {
-		t.Fatalf("a dropped pin reads %s, %v", got, err)
+		t.Fatalf("cleared pin returned %s, %v", got, err)
 	}
 }
 
-// A change merges model settings key by key and a nil value drops its key, and a change of an id the store does not have is not found,
-// creates nothing and reads no setting (upstream test_model_config_patch_merge_and_delete)
+// Verify Update merges model_config keys, deletes nil keys, and rejects unknown IDs with ErrNotFound.
 func TestSessionsContractSettingsMergeKeyByKey(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -45,28 +43,26 @@ func TestSessionsContractSettingsMergeKeyByKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	if a, b := settingOf(t, st, id, "a"), settingOf(t, st, id, "b"); a != "1" || b != "2" {
-		t.Fatalf("after a merge the settings hold a %s and b %s", a, b)
+		t.Fatalf("merged settings: a=%s b=%s", a, b)
 	}
 	if err := st.Update(ctx, id, sessions.Change{ModelConfig: map[string]any{"a": nil}}); err != nil {
 		t.Fatal(err)
 	}
 	if a, b := settingOf(t, st, id, "a"), settingOf(t, st, id, "b"); a != "" || b != "2" {
-		t.Fatalf("after a nil value the settings hold a %s and b %s", a, b)
+		t.Fatalf("after deleting a: a=%s b=%s", a, b)
 	}
 	if err := st.Update(ctx, "sessions-missing", sessions.Change{ModelConfig: map[string]any{"x": 1}}); !errors.Is(err, sessions.ErrNotFound) {
-		t.Fatalf("a merge into an id the store does not have gave %v, want not found", err)
+		t.Fatalf("update missing ID = %v, want ErrNotFound", err)
 	}
 	if _, err := st.Get(ctx, "sessions-missing"); !errors.Is(err, sessions.ErrNotFound) {
-		t.Fatalf("the merge made the missing session: %v", err)
+		t.Fatalf("update created missing session: %v", err)
 	}
 	if got := settingOf(t, st, "sessions-missing", "x"); got != "" {
-		t.Fatalf("the missing session reads the setting %s", got)
+		t.Fatalf("missing session returned setting %s", got)
 	}
 }
 
-// A switch with a provider on a session with no model settings keeps the chosen route as the only setting, and a later switch without a
-// provider leaves that route as it is (upstream test_update_session_model_null_model_config_with_provider,
-// test_update_session_model_without_provider_preserves_existing)
+// Verify SetModel with a provider stores the chosen route and a subsequent switch without a provider preserves it.
 func TestSessionsContractASwitchOnBareSettingsKeepsTheRoute(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -80,12 +76,12 @@ func TestSessionsContractASwitchOnBareSettingsKeepsTheRoute(t *testing.T) {
 		t.Helper()
 		var got sessions.Route
 		if err := json.Unmarshal([]byte(settingOf(t, st, id, sessions.ChosenRouteKey)), &got); err != nil {
-			t.Fatalf("the chosen route is unreadable: %v", err)
+			t.Fatalf("failed to unmarshal chosen route: %v", err)
 		}
 		return got
 	}
 	if got := chosen(); got != route {
-		t.Fatalf("the chosen route is %+v, want %+v", got, route)
+		t.Fatalf("chosen route = %+v, want %+v", got, route)
 	}
 	if err := st.SetModel(ctx, id, sessions.Route{Model: "model-c"}); err != nil {
 		t.Fatal(err)
@@ -95,14 +91,11 @@ func TestSessionsContractASwitchOnBareSettingsKeepsTheRoute(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got.GetModel() != "model-c" || got.GetProvider() != "vendor" || chosen() != route {
-		t.Fatalf("a switch without a provider left %q, %q and the route %+v", got.GetModel(), got.GetProvider(), chosen())
+		t.Fatalf("switch without provider left %q, %q, route %+v", got.GetModel(), got.GetProvider(), chosen())
 	}
 }
 
-// Replacing the model settings whole never changes how a session came from its parent, because the relation holds it: a subagent session
-// keeps its parent and its place in its parent's delete through any settings, and settings that name another session as a parent make it
-// no subagent of that session, while a branch stays a branch with no settings (upstream
-// test_replace_session_config_lineage_follows_the_written_markers, read through the relation that replaces upstream's markers)
+// Verify ReplaceConfig preserves parent and relation lineage regardless of model_config contents.
 func TestSessionsContractReplacingSettingsKeepsTheRelation(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -134,12 +127,12 @@ func TestSessionsContractReplacingSettingsKeepsTheRelation(t *testing.T) {
 			t.Fatal(err)
 		}
 		if got.GetRelation() != relation || got.GetParentId() != parent {
-			t.Fatalf("after the replace %s reads the relation %q from %q, want %q from %s", id, got.GetRelation(), got.GetParentId(), relation,
+			t.Fatalf("after replace %s has relation %q from %q, want %q from %s", id, got.GetRelation(), got.GetParentId(), relation,
 				parent)
 		}
 	}
 	if got := settingOf(t, st, sub, "after"); got != "3" {
-		t.Fatalf("the subagent session holds after %s, want the replaced settings", got)
+		t.Fatalf("subagent after=%s, want 3", got)
 	}
 	targets(parent, parent, sub)
 	targets(other, other)

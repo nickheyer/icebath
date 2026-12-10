@@ -7,8 +7,7 @@ import (
 	"testing"
 )
 
-// Types of a manifest as the host reads them, the custom ones by the shapes the host gives them. Texts is what the host reads as one word
-// or a list of them, named apart from the package's own function words
+// Test schema mirroring host manifest structs. texts accepts either a single string or a list of strings.
 type (
 	texts   []string
 	person  string
@@ -126,11 +125,11 @@ adds:
 	tools: [time_now]
 `
 
-// A table of manifests and what each is told, each finding at its level and line
+// Verify finding text, severity level, and source line across manifest validation cases.
 func TestManifestFindings(t *testing.T) {
 	for _, f := range checked(t, good) {
 		if f.Level != Noted {
-			t.Errorf("the good manifest is told %+v", f)
+			t.Errorf("unexpected finding on good manifest: %+v", f)
 		}
 	}
 	cases := []struct {
@@ -139,52 +138,52 @@ func TestManifestFindings(t *testing.T) {
 		line       int
 		says       string
 	}{
-		{"not YAML", "name: clock\n  bad: x\n", Refused, 2, "It is not YAML icebath can read: line 2: mapping values are not allowed"},
-		{"no mapping", "- a\n", Refused, 0, "is not a YAML mapping"},
-		{"no name", "title: X\n", Refused, 1, "The manifest has no name"},
-		{"a name it can't have", "name: My Clock\n", Refused, 1, "The name My Clock can't be used"},
-		{"unknown key", "name: clock\nruntme: wasm\n", Warned, 2, "The manifest has the key runtme, which icebath does not read, so it is left out. Did you mean runtime?"},
-		{"unknown nested key", "name: clock\ngrants:\n  netw: [a.example]\n", Warned, 3, "Grants has the key netw, which icebath does not read, so it is left out. Did you mean net?"},
+		{"not YAML", "name: clock\n  bad: x\n", Refused, 2, "Invalid YAML: line 2: mapping values are not allowed"},
+		{"no mapping", "- a\n", Refused, 0, "must be a YAML mapping"},
+		{"no name", "title: X\n", Refused, 1, "Manifest requires a name"},
+		{"invalid name", "name: My Clock\n", Refused, 1, "Invalid name My Clock"},
+		{"unknown key", "name: clock\nruntme: wasm\n", Warned, 2, "The manifest has unknown key runtme; ignored. Did you mean runtime?"},
+		{"unknown nested key", "name: clock\ngrants:\n  netw: [a.example]\n", Warned, 3, "Grants has unknown key netw; ignored. Did you mean net?"},
 		{"wrong kind", "name: clock\nentry: {a: b}\n", Refused, 2, "Entry must be text or a list, not a mapping."},
 		{"no list", "name: clock\nsettings: zone\n", Refused, 2, "Settings must be a list, not text."},
-		{"format", "format: 2\nname: clock\n", Refused, 1, "The manifest uses format 2, and this icebath supports up to 1."},
-		{"runtime", "name: clock\nruntime: python\nentry: main.py\n", Refused, 2, "It runs as python. icebath runs extensions as a program or a wasm module."},
-		{"no entry", "name: clock\nruntime: program\n", Refused, 1, "It runs as program but has no entry naming what starts it."},
-		{"two modules", "name: clock\nruntime: wasm\nentry: [a.wasm, b.wasm]\n", Refused, 3, "It runs as wasm, which takes one entry"},
-		{"entry outside", "name: clock\nruntime: program\nentry: ../run\n", Refused, 3, "Its entry ../run must be a file inside its folder."},
-		{"entry taken as wasm", "name: clock\nentry: clock.wasm\n", Noted, 2, "It has no runtime, so its entry clock.wasm runs as a wasm module."},
-		{"memory", "name: clock\nruntime: wasm\nentry: a.wasm\nlimits:\n  memory_mb: 8\n", Refused, 5, "limits.memory_mb is 8. It must be a number from 16 to 4096."},
-		{"tools without code", "name: clock\nadds:\n  tools: [now]\n", Refused, 3, "It says it adds tools or hooks but has no code to run them."},
-		{"newer icebath", "name: clock\nicebath: '>=9.0'\n", Refused, 2, "It needs icebath 9.0, newer than this one, 1.4.0."},
-		{"icebath range", "name: clock\nicebath: '>=1.0, <2'\n", Warned, 2, "icebath reads the version it needs as one version, or >= one"},
-		{"no version", "name: clock\n", Warned, 1, "It has no version"},
-		{"odd version", "name: clock\nversion: soon\n", Warned, 2, "The version soon is not comparable"},
-		{"no description", "name: clock\n", Warned, 1, "It has no description"},
-		{"skills outside", "name: clock\nskills: ../shared\n", Refused, 2, "Skills names ../shared, which must be inside its folder."},
-		{"command without prompt", "name: clock\ncommands:\n  - {name: now}\n", Refused, 3, "The command now has no prompt to send."},
-		{"command twice", "name: clock\ncommands:\n  - {name: now, about: a, prompt: p}\n  - {name: now, about: a, prompt: q}\n", Warned, 4, "The command now is declared twice"},
+		{"format", "format: 2\nname: clock\n", Refused, 1, "Manifest format 2 exceeds the maximum supported format 1."},
+		{"runtime", "name: clock\nruntime: python\nentry: main.py\n", Refused, 2, "Unsupported runtime python; must be program or wasm."},
+		{"no entry", "name: clock\nruntime: program\n", Refused, 1, "Runtime program requires an entry command or file."},
+		{"two modules", "name: clock\nruntime: wasm\nentry: [a.wasm, b.wasm]\n", Refused, 3, "Runtime wasm accepts only a single entry"},
+		{"entry outside", "name: clock\nruntime: program\nentry: ../run\n", Refused, 3, "Entry ../run must be a relative path inside the extension folder."},
+		{"entry inferred as wasm", "name: clock\nentry: clock.wasm\n", Noted, 2, "No runtime specified; entry clock.wasm will run as a WebAssembly module."},
+		{"memory", "name: clock\nruntime: wasm\nentry: a.wasm\nlimits:\n  memory_mb: 8\n", Refused, 5, "limits.memory_mb is 8; must be between 16 and 4096."},
+		{"tools without code", "name: clock\nadds:\n  tools: [now]\n", Refused, 3, "Declares tools or hooks in adds, but no runtime or entry is configured to execute them."},
+		{"newer icebath", "name: clock\nicebath: '>=9.0'\n", Refused, 2, "Requires icebath 9.0, which is newer than the current version 1.4.0."},
+		{"icebath range", "name: clock\nicebath: '>=1.0, <2'\n", Warned, 2, "icebath constraint expects a single version or >= version"},
+		{"no version", "name: clock\n", Warned, 1, "No version specified"},
+		{"odd version", "name: clock\nversion: soon\n", Warned, 2, "Version soon is not comparable"},
+		{"no description", "name: clock\n", Warned, 1, "No description specified"},
+		{"skills outside", "name: clock\nskills: ../shared\n", Refused, 2, "Skills path ../shared must stay within the extension folder."},
+		{"command without prompt", "name: clock\ncommands:\n  - {name: now}\n", Refused, 3, "Command now has no prompt."},
+		{"command twice", "name: clock\ncommands:\n  - {name: now, about: a, prompt: p}\n  - {name: now, about: a, prompt: q}\n", Warned, 4, "Command now is declared more than once"},
 		{"slot kind", "name: clock\njobs:\n  - name: wake\n    schedule: '{when}'\n    prompt: Wake\n    slots:\n      - {name: when, kind: date}\n",
-			Refused, 7, "The slot when in the job wake has the kind date. Valid kinds: time, enum, text or weekdays."},
-		{"slot not filled", "name: clock\njobs:\n  - {name: wake, schedule: '{when}', prompt: Wake}\n", Warned, 3, "The job wake names {when} in its schedule or prompt, which none of its slots fills."},
-		{"reserved setting", "name: clock\nsettings:\n  - {key: enabled, about: On.}\n", Refused, 3, "The setting enabled can't be used."},
-		{"unknown type", "name: clock\nsettings:\n  - {key: tint, type: colour, about: The tint.}\n", Warned, 3, "The setting tint has the unknown type colour"},
-		{"default with the wrong type", "name: clock\nsettings:\n  - {key: loud, type: toggle, default: very, about: Loud.}\n", Warned, 3, "The default for the setting loud is not true or false"},
-		{"split on a non-list", "name: clock\nsettings:\n  - {key: zone, type: text, split: lines, about: The zone.}\n", Warned, 3, "The setting zone has split, which only applies to lists."},
-		{"unknown split", "name: clock\nsettings:\n  - {key: zones, type: list, split: tabs, about: The zones.}\n", Warned, 3, "The setting zones splits as tabs, which icebath does not know, so it splits into words. It takes words, names, lines or arguments."},
+			Refused, 7, "Slot when in job wake has invalid kind date; valid kinds are time, enum, text or weekdays."},
+		{"slot undefined", "name: clock\njobs:\n  - {name: wake, schedule: '{when}', prompt: Wake}\n", Warned, 3, "Job wake references {when} in its schedule or prompt, which is not defined in slots."},
+		{"reserved setting", "name: clock\nsettings:\n  - {key: enabled, about: On.}\n", Refused, 3, "Invalid setting key enabled"},
+		{"unknown type", "name: clock\nsettings:\n  - {key: tint, type: colour, about: The tint.}\n", Warned, 3, "Setting tint has unknown type colour"},
+		{"wrong default type", "name: clock\nsettings:\n  - {key: loud, type: toggle, default: very, about: Loud.}\n", Warned, 3, "Default for setting loud is not true or false"},
+		{"split on non-list", "name: clock\nsettings:\n  - {key: zone, type: text, split: lines, about: The zone.}\n", Warned, 3, "Setting zone specifies split, which only applies to list settings."},
+		{"unknown split", "name: clock\nsettings:\n  - {key: zones, type: list, split: tabs, about: The zones.}\n", Warned, 3, "Setting zones uses unknown split mode tabs; falling back to words. Valid modes: words, names, lines or arguments."},
 		{"copy", "name: clock\nsettings:\n  - {key: zone, title: The zone its clock starts in on its first day, about: Where its time is.}\n", Warned, 3,
-			"The copy of the setting zone: its title is 45 characters long, over 28."},
-		{"copy words", "name: clock\nsettings:\n  - {key: zone, title: Zone, about: Where its time is.}\n", Warned, 3, "its about contains the word its."},
-		{"kind no build takes", "name: clock\ngrants:\n  kinds: [memroy]\n", Warned, 3, "It grants the kind memroy, which does not exist in this icebath, so the grant has no effect. Did you mean memory?"},
-		{"request no build answers", "name: clock\ngrants:\n  requests: [mail]\n", Warned, 3, "It grants the request mail, which does not exist in this icebath"},
-		{"relative path", "name: clock\ngrants:\n  read: [notes]\n", Warned, 3, "It grants read for notes, which is not an absolute path"},
-		{"every file", "name: clock\ngrants:\n  write: ['~']\n", Warned, 3, "It grants write for ~, which covers every file there"},
-		{"every host", "name: clock\ngrants:\n  net: '*'\n", Warned, 3, "It grants every web host"},
-		{"no host", "name: clock\ngrants:\n  net: [https://api.example.com/v1]\n", Warned, 3, "which is not a host name"},
-		{"variable in lower case", "name: clock\nneeds: [api_key]\n", Warned, 2, "It uses the variable api_key. Variable names are upper case"},
-		{"no variable", "name: clock\noptional:\n  - name: 1KEY\n", Refused, 3, "It names 1KEY as a variable, which can't be the name of one."},
-		{"server with nothing", "name: clock\nservers:\n  db: {args: [x]}\n", Warned, 3, "The MCP server db has neither a command nor a url"},
-		{"server over http", "name: clock\nservers:\n  db: {url: 'http://db.example'}\n", Noted, 3, "The MCP server db is reached over plain http"},
-		{"works with no extension", "name: clock\nworks: [Calendar App]\n", Warned, 2, "It works with Calendar App, which is not a valid extension name."},
+			"Text for setting zone: title is 45 characters long (max 28)."},
+		{"copy words", "name: clock\nsettings:\n  - {key: zone, title: Zone, about: Where its time is.}\n", Warned, 3, "about contains the word its."},
+		{"unknown kind", "name: clock\ngrants:\n  kinds: [memroy]\n", Warned, 3, "Unknown granted kind memroy; ignored. Did you mean memory?"},
+		{"unknown request", "name: clock\ngrants:\n  requests: [mail]\n", Warned, 3, "Unknown granted request mail; ignored."},
+		{"relative path", "name: clock\ngrants:\n  read: [notes]\n", Warned, 3, "Read grant notes is not an absolute path"},
+		{"every file", "name: clock\ngrants:\n  write: ['~']\n", Warned, 3, "Write grant ~ allows access to all files there"},
+		{"every host", "name: clock\ngrants:\n  net: '*'\n", Warned, 3, "Wildcard host grant (*) allows all web hosts"},
+		{"invalid host", "name: clock\ngrants:\n  net: [https://api.example.com/v1]\n", Warned, 3, "Invalid host pattern"},
+		{"lowercase variable", "name: clock\nneeds: [api_key]\n", Warned, 2, "Env var api_key should be uppercase"},
+		{"invalid variable", "name: clock\noptional:\n  - name: 1KEY\n", Refused, 3, "Invalid env var name 1KEY"},
+		{"server with nothing", "name: clock\nservers:\n  db: {args: [x]}\n", Warned, 3, "MCP server db has neither a command nor a url"},
+		{"server over http", "name: clock\nservers:\n  db: {url: 'http://db.example'}\n", Noted, 3, "MCP server db uses plain http"},
+		{"invalid works", "name: clock\nworks: [Calendar App]\n", Warned, 2, "works lists invalid extension name Calendar App."},
 	}
 	for _, c := range cases {
 		found := false
@@ -196,23 +195,23 @@ func TestManifestFindings(t *testing.T) {
 			}
 		}
 		if !found {
-			t.Errorf("%s: want %q at line %d (level %d), told %+v", c.name, c.says, c.line, c.level, told)
+			t.Errorf("%s: want %q at line %d (level %d), got %+v", c.name, c.says, c.line, c.level, told)
 		}
 	}
 }
 
 func TestCopyAndNearest(t *testing.T) {
 	if problems := Copy("Zone", "Where the clock starts.", "", "Clock"); len(problems) != 0 {
-		t.Errorf("good copy told %v", problems)
+		t.Errorf("unexpected copy problems: %v", problems)
 	}
 	problems := Copy("Clock zone", "", "No period", "Clock")
-	for _, want := range []string{"its title repeats the title of the extension.", "it has no about text.",
-		"its help does not end with a period or a question mark."} {
+	for _, want := range []string{"title repeats the extension title.", "about text is missing.",
+		"help must end with a period or question mark."} {
 		if !strings.Contains(strings.Join(problems, "\n"), want) {
 			t.Errorf("want %q in %v", want, problems)
 		}
 	}
-	if got := OptionCopy("Paris", "The city."); len(got) != 1 || !strings.Contains(got[0], "ends with a period") {
+	if got := OptionCopy("Paris", "The city."); len(got) != 1 || !strings.Contains(got[0], "must not end with a period") {
 		t.Errorf("option copy %v", got)
 	}
 	for word, want := range map[string]string{"runtme": "runtime", "grnts": "grants", "settings": "settings", "zzzzzz": ""} {

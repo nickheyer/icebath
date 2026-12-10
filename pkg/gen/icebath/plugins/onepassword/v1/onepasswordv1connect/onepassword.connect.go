@@ -69,14 +69,13 @@ var (
 // OnePasswordServiceClient is a client for the icebath.plugins.onepassword.v1.OnePasswordService
 // service.
 type OnePasswordServiceClient interface {
-	// How the store is set up, with the op program, its version and every reference
+	// Returns 1Password configuration, op binary details, and configured op:// references.
 	State(context.Context, *v1.StateRequest) (*v1.StateResponse, error)
-	// The 1Password accounts op knows on this computer
+	// Lists local 1Password accounts known to the op CLI.
 	Accounts(context.Context, *v1.AccountsRequest) (*v1.AccountsResponse, error)
-	// Finds the op program and checks who it signs in as, with the token given or kept, otherwise the account given. Only once it is signed in
-	// keeps the program, the account, the token variable and a new token, and turns the store on
+	// Locates op, verifies authentication with the provided/stored token or account, and enables the store only after successful sign-in.
 	Setup(context.Context, *v1.SetupRequest) (*v1.SetupResponse, error)
-	// Keeps a new service account token once op accepts it, or without asking when told not to verify
+	// Saves a new service account token after verifying it with op (unless verify is false).
 	Token(context.Context, *v1.TokenRequest) (*v1.TokenResponse, error)
 }
 
@@ -90,14 +89,13 @@ func NewOnePasswordServiceClient(client *connect.Client) OnePasswordServiceClien
 // OnePasswordServiceHandler is an implementation of the
 // icebath.plugins.onepassword.v1.OnePasswordService service.
 type OnePasswordServiceHandler interface {
-	// How the store is set up, with the op program, its version and every reference
+	// Returns 1Password configuration, op binary details, and configured op:// references.
 	State(context.Context, *v1.StateRequest) (*v1.StateResponse, error)
-	// The 1Password accounts op knows on this computer
+	// Lists local 1Password accounts known to the op CLI.
 	Accounts(context.Context, *v1.AccountsRequest) (*v1.AccountsResponse, error)
-	// Finds the op program and checks who it signs in as, with the token given or kept, otherwise the account given. Only once it is signed in
-	// keeps the program, the account, the token variable and a new token, and turns the store on
+	// Locates op, verifies authentication with the provided/stored token or account, and enables the store only after successful sign-in.
 	Setup(context.Context, *v1.SetupRequest) (*v1.SetupResponse, error)
-	// Keeps a new service account token once op accepts it, or without asking when told not to verify
+	// Saves a new service account token after verifying it with op (unless verify is false).
 	Token(context.Context, *v1.TokenRequest) (*v1.TokenResponse, error)
 }
 

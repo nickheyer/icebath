@@ -12,7 +12,7 @@ import (
 	"testing"
 )
 
-// heldBy reports whether the holders name this process with a removed log or shared memory file, the way /proc reports one
+// heldBy reports whether holders includes the current process with a deleted WAL or SHM target.
 func heldBy(holders []SidecarHolder) bool {
 	for _, holder := range holders {
 		name := strings.TrimSuffix(holder.Target, deletedMark)
@@ -33,19 +33,19 @@ func TestDeletedSidecarHoldersFindsThisProcess(t *testing.T) {
 	loseLogs(t, path)
 	holders, err := DeletedSidecarHolders(path)
 	if err != nil || !heldBy(holders) {
-		t.Fatalf("DeletedSidecarHolders returned %v and %v after the log was removed, and this process was expected", holders, err)
+		t.Fatalf("DeletedSidecarHolders = (%v, %v); expected current process", holders, err)
 	}
 	own, err := OwnDeletedSidecars(path)
 	if err != nil || !heldBy(own) || len(own) > len(holders) {
-		t.Errorf("OwnDeletedSidecars returned %v and %v, and this process alone was expected", own, err)
+		t.Errorf("OwnDeletedSidecars = (%v, %v); expected current process only", own, err)
 	}
 	var held *HeldGeneration
 	if err := RefuseDeletedGeneration(path); !errors.As(err, &held) || held.Path != path || !heldBy(held.Holders) ||
 		!strings.Contains(err.Error(), strconv.Itoa(os.Getpid())) {
-		t.Errorf("RefuseDeletedGeneration returned %v, and a *HeldGeneration naming this process was expected", err)
+		t.Errorf("RefuseDeletedGeneration = %v; expected *HeldGeneration naming current process", err)
 	}
 	if now, ok := IdentityAt(path + "-wal"); ok && now == before {
-		t.Errorf("The removed log %v is back at its path", before)
+		t.Errorf("unlinked WAL %v reappeared at path", before)
 	}
 }
 
@@ -62,10 +62,10 @@ func TestDeletedSidecarHoldersThroughALinkedFolder(t *testing.T) {
 	loseLogs(t, path)
 	holders, err := DeletedSidecarHolders(path)
 	if err != nil || !heldBy(holders) {
-		t.Fatalf("DeletedSidecarHolders returned %v and %v through the linked folder %s, and this process was expected", holders, err, alias)
+		t.Fatalf("DeletedSidecarHolders via %s = (%v, %v); expected current process", alias, holders, err)
 	}
 	if err := RefuseDeletedGeneration(path); !errors.As(err, new(*HeldGeneration)) {
-		t.Errorf("RefuseDeletedGeneration returned %v through the linked folder, and a *HeldGeneration was expected", err)
+		t.Errorf("RefuseDeletedGeneration via symlinked dir = %v; expected *HeldGeneration", err)
 	}
 }
 
@@ -79,21 +79,20 @@ func TestDeletedSidecarHoldersWhenTheDatabaseIsALink(t *testing.T) {
 	defer release()
 	var mode string
 	if err := conn.QueryRowContext(context.Background(), "PRAGMA journal_mode=WAL").Scan(&mode); err != nil || mode != "wal" {
-		t.Fatalf("Switching %s to a write-ahead log gave mode %q and error %v", path, mode, err)
+		t.Fatalf("PRAGMA journal_mode=WAL on %s = %q (err=%v)", path, mode, err)
 	}
 	walExec(t, conn, "CREATE TABLE rows (n INTEGER)")
 	walExec(t, conn, "INSERT INTO rows VALUES (1)")
-	// SQLite names the log after the database path it opened, and the scan watches the spelling with every link followed as well as the
-	// one given, so either place works
+	// Check both resolved and configured WAL paths since SQLite sidecar placement depends on symlink resolution.
 	log := target + "-wal"
 	if !walExists(log) {
 		log = path + "-wal"
 	}
 	if err := os.Remove(log); err != nil {
-		t.Fatalf("Removing %s failed: %v", log, err)
+		t.Fatalf("failed to remove %s: %v", log, err)
 	}
 	if holders, err := DeletedSidecarHolders(path); err != nil || !heldBy(holders) {
-		t.Errorf("DeletedSidecarHolders returned %v and %v after %s was removed, and this process was expected", holders, err, log)
+		t.Errorf("DeletedSidecarHolders after removing %s = (%v, %v); expected current process", log, holders, err)
 	}
 }
 
@@ -108,7 +107,7 @@ func TestDeletedSidecarHoldersCountsAKeptHardLink(t *testing.T) {
 		t.Fatal(err)
 	}
 	loseLogs(t, path)
-	// A newer file at the path gives the watched name another identity, while the old log keeps a link and so a link count above zero
+	// Replacing path-wal changes the path's identity while the old unlinked inode retains a hard link.
 	makeFile(t, path+"-wal", "a newer generation", 0o600)
 	holders, err := DeletedSidecarHolders(path)
 	found := false
@@ -116,7 +115,7 @@ func TestDeletedSidecarHoldersCountsAKeptHardLink(t *testing.T) {
 		found = found || holder.PID == os.Getpid() && strings.HasSuffix(strings.TrimSuffix(holder.Target, deletedMark), "-wal")
 	}
 	if err != nil || !found {
-		t.Errorf("DeletedSidecarHolders returned %v and %v while a hard link keeps the old log, and the old log was expected", holders, err)
+		t.Errorf("DeletedSidecarHolders with remaining hard link = (%v, %v); expected old WAL", holders, err)
 	}
 }
 
@@ -130,13 +129,13 @@ func TestSidecarLinkGoneJudgesByIdentity(t *testing.T) {
 	}
 	defer live.Close()
 	link := "/proc/self/fd/" + strconv.Itoa(int(live.Fd()))
-	// OpenZFS can mark an open file " (deleted)" while the path still names it: the identity matches, so it holds no removed generation
+	// OpenZFS may mark live open files as " (deleted)"; matching identity must not be treated as a deleted generation.
 	if sidecarLinkGone(link, watched) {
-		t.Errorf("sidecarLinkGone counted %s, which is the file at %s, as a removed generation", link, watched)
+		t.Errorf("sidecarLinkGone(%s, %s) = true; expected false for matching identity", link, watched)
 	}
-	// A descriptor that closed after the scan read the folder keeps nothing alive
+	// A descriptor closed concurrently does not keep an unlinked generation alive.
 	if sidecarLinkGone("/proc/self/fd/"+strconv.Itoa(1<<30), watched) {
-		t.Error("sidecarLinkGone counted a closed descriptor as a holder")
+		t.Error("sidecarLinkGone returned true for closed descriptor")
 	}
 	other := filepath.Join(dir, "other")
 	makeFile(t, other, "another file", 0o600)
@@ -146,10 +145,10 @@ func TestSidecarLinkGoneJudgesByIdentity(t *testing.T) {
 	}
 	defer held.Close()
 	if !sidecarLinkGone("/proc/self/fd/"+strconv.Itoa(int(held.Fd())), watched) {
-		t.Errorf("sidecarLinkGone did not count a file with another identity than %s", watched)
+		t.Errorf("sidecarLinkGone returned false for different identity than %s", watched)
 	}
 	if !sidecarLinkGone(link, filepath.Join(dir, "missing-wal")) {
-		t.Error("sidecarLinkGone did not count a file whose watched path holds nothing")
+		t.Error("sidecarLinkGone returned false when watched path is missing")
 	}
 }
 
@@ -159,7 +158,7 @@ func TestCountHoldersOnLinuxCountsDistinctProcesses(t *testing.T) {
 	defer release()
 	first, ok := CountHolders(path)
 	if !ok || first < 1 {
-		t.Fatalf("CountHolders returned %d, %v with the database open, and at least 1 was expected", first, ok)
+		t.Fatalf("CountHolders = (%d, %v); expected >= 1, true", first, ok)
 	}
 	again, err := os.Open(path)
 	if err != nil {
@@ -167,9 +166,9 @@ func TestCountHoldersOnLinuxCountsDistinctProcesses(t *testing.T) {
 	}
 	defer again.Close()
 	if second, ok := CountHolders(path); !ok || second != first {
-		t.Errorf("CountHolders returned %d, %v after a second descriptor in this process, and %d was expected", second, ok, first)
+		t.Errorf("CountHolders after second open in same process = (%d, %v); expected (%d, true)", second, ok, first)
 	}
 	if n, ok := CountHolders(filepath.Join(t.TempDir(), "absent.db")); !ok || n != 0 {
-		t.Errorf("CountHolders returned %d, %v for a missing file, and 0, true was expected", n, ok)
+		t.Errorf("CountHolders(missing) = (%d, %v); expected (0, true)", n, ok)
 	}
 }

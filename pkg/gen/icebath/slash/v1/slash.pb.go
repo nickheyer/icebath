@@ -27,17 +27,17 @@ type Command struct {
 	Aliases []string               `protobuf:"bytes,2,rep,name=aliases,proto3" json:"aliases,omitempty"`
 	Usage   string                 `protobuf:"bytes,3,opt,name=usage,proto3" json:"usage,omitempty"`
 	Help    string                 `protobuf:"bytes,4,opt,name=help,proto3" json:"help,omitempty"`
-	// Loads a skill or a bundle of skills, listed apart from icebath's own commands
+	// True if this command loads a skill or skill bundle (grouped separately from built-in commands).
 	Skill bool `protobuf:"varint,5,opt,name=skill,proto3" json:"skill,omitempty"`
-	// Loads a bundle of skills
+	// True if this command loads a skill bundle.
 	Bundle bool `protobuf:"varint,6,opt,name=bundle,proto3" json:"bundle,omitempty"`
-	// A skill shipped with icebath, which a list browsing every command leaves out until it was used
+	// True for bundled skills, which are omitted from full command listings until used.
 	Bundled bool `protobuf:"varint,7,opt,name=bundled,proto3" json:"bundled,omitempty"`
-	// How often the skill was used, the more used first among skills found alike
+	// Invocation count used as a tie-breaker when ranking matching skills.
 	Uses int64 `protobuf:"varint,8,opt,name=uses,proto3" json:"uses,omitempty"`
-	// A person, an extension or a project brings it rather than icebath itself, which a list browsing every command shows the first of alone
+	// True if provided by a user, extension, or project rather than built into icebath; only the first is shown in browse listings.
 	Extra bool `protobuf:"varint,9,opt,name=extra,proto3" json:"extra,omitempty"`
-	// Heading it is listed under, such as Commands, Skills or This project
+	// Section heading in listings, such as Commands, Skills, or This project.
 	Group         string `protobuf:"bytes,10,opt,name=group,proto3" json:"group,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -145,12 +145,11 @@ func (x *Command) GetGroup() string {
 
 type ListRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile whose commands are listed, the one in use when empty
+	// Target profile name; defaults to the active profile when empty.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// App the commands are listed for, such as tui, whose own turned off commands are left out. Those of every app when empty
+	// Target UI surface (such as tui) to filter out surface-disabled commands; returns all surfaces when empty.
 	Surface string `protobuf:"bytes,2,opt,name=surface,proto3" json:"surface,omitempty"`
-	// Folder the session the commands are listed for works in: a command of a project, such as one an extension the project keeps brings,
-	// is listed only for a folder in that project. None of them when empty
+	// Working directory for resolving project-scoped commands (such as project extensions); omitted when empty.
 	Folder        string `protobuf:"bytes,3,opt,name=folder,proto3" json:"folder,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -253,16 +252,15 @@ func (x *ListResponse) GetCommands() []*Command {
 
 type CompleteRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile whose commands complete the line, the one in use when empty
+	// Target profile name; defaults to the active profile when empty.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// The line as typed, its slash first
+	// Partially typed input line starting with a slash.
 	Line string `protobuf:"bytes,2,opt,name=line,proto3" json:"line,omitempty"`
-	// Session the line is typed in, the folder it works in and the app it is shown on, as List takes them
+	// Active session ID, working directory, and UI surface (matching List).
 	Session string `protobuf:"bytes,3,opt,name=session,proto3" json:"session,omitempty"`
 	Folder  string `protobuf:"bytes,4,opt,name=folder,proto3" json:"folder,omitempty"`
 	Surface string `protobuf:"bytes,5,opt,name=surface,proto3" json:"surface,omitempty"`
-	// Usage of a command the place answers itself, such as a screen of the app, which completes the argument in place of a command of the
-	// profile: the words it writes and the holes every command shares, such as @profile
+	// Client-supplied usage template (for local UI commands) used to complete arguments and shared placeholders like @profile.
 	Usage         string `protobuf:"bytes,6,opt,name=usage,proto3" json:"usage,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -343,7 +341,7 @@ func (x *CompleteRequest) GetUsage() string {
 type CompleteResponse struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Offers []*Offer               `protobuf:"bytes,1,rep,name=offers,proto3" json:"offers,omitempty"`
-	// Place in runes of the line from which an offer's text replaces it
+	// Rune offset in the input line where accepted completion text should be inserted.
 	From          int32 `protobuf:"varint,2,opt,name=from,proto3" json:"from,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -393,16 +391,16 @@ func (x *CompleteResponse) GetFrom() int32 {
 	return 0
 }
 
-// One row a slash line offers
+// Single completion suggestion for a slash command line.
 type Offer struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Text that replaces the line from the place given. None for a row that only tells, such as what a hole takes
+	// Replacement text starting at the `from` offset, or empty for informational rows (such as placeholder hints).
 	Text string `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
-	// What the row shows
+	// Primary display label.
 	Shown string `protobuf:"bytes,2,opt,name=shown,proto3" json:"shown,omitempty"`
-	// What it is, a phrase
+	// Short description phrase.
 	About string `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
-	// Heading it is listed under
+	// Group heading for display.
 	Group         string `protobuf:"bytes,4,opt,name=group,proto3" json:"group,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

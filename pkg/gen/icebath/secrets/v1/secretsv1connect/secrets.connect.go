@@ -103,21 +103,21 @@ var (
 
 // SecretServiceClient is a client for the icebath.secrets.v1.SecretService service.
 type SecretServiceClient interface {
-	// Every store in the order they are asked, how each stands for the profile and what its last fetch did
+	// Lists configured secret stores in evaluation order along with their status and last fetch results.
 	Sources(context.Context, *v1.SourcesRequest) (*v1.SourcesResponse, error)
-	// Fetches every store of the profile again, the profile in use carrying what they supply from then on
+	// Re-fetches all secret stores for the profile and updates variables for the active profile.
 	Reload(context.Context, *v1.ReloadRequest) (*v1.SourcesResponse, error)
-	// Turns a store on or off for the profile, the stores fetched again
+	// Enables or disables a secret store for the profile and reloads all stores.
 	Switch(context.Context, *v1.SwitchRequest) (*v1.ChangeResponse, error)
-	// Fills a variable from a reference in a store that fills named variables, the reference checked before it is kept
+	// Maps a variable to a secret reference in a mapped store after validating the reference.
 	Bind(context.Context, *v1.BindRequest) (*v1.ChangeResponse, error)
-	// Stops filling a variable from a store that fills named variables
+	// Removes a variable binding from a mapped store.
 	Unbind(context.Context, *v1.UnbindRequest) (*v1.ChangeResponse, error)
-	// Asks the stores in the order given, those not named after them
+	// Sets secret store evaluation priority; unlisted stores follow in existing order.
 	Reorder(context.Context, *v1.ReorderRequest) (*v1.ChangeResponse, error)
-	// Removes the token a store signs in with from the keys file, the stores fetched again
+	// Removes a store's authentication token from the keys file and reloads all stores.
 	Forget(context.Context, *v1.ForgetRequest) (*v1.ChangeResponse, error)
-	// Fetches one store now and says what the next start does with each variable it holds, setting them for the profile when asked
+	// Fetches a single store and previews variable actions for the next startup, optionally applying them immediately.
 	Preview(context.Context, *v1.PreviewRequest) (*v1.PreviewResponse, error)
 }
 
@@ -129,21 +129,21 @@ func NewSecretServiceClient(client *connect.Client) SecretServiceClient {
 
 // SecretServiceHandler is an implementation of the icebath.secrets.v1.SecretService service.
 type SecretServiceHandler interface {
-	// Every store in the order they are asked, how each stands for the profile and what its last fetch did
+	// Lists configured secret stores in evaluation order along with their status and last fetch results.
 	Sources(context.Context, *v1.SourcesRequest) (*v1.SourcesResponse, error)
-	// Fetches every store of the profile again, the profile in use carrying what they supply from then on
+	// Re-fetches all secret stores for the profile and updates variables for the active profile.
 	Reload(context.Context, *v1.ReloadRequest) (*v1.SourcesResponse, error)
-	// Turns a store on or off for the profile, the stores fetched again
+	// Enables or disables a secret store for the profile and reloads all stores.
 	Switch(context.Context, *v1.SwitchRequest) (*v1.ChangeResponse, error)
-	// Fills a variable from a reference in a store that fills named variables, the reference checked before it is kept
+	// Maps a variable to a secret reference in a mapped store after validating the reference.
 	Bind(context.Context, *v1.BindRequest) (*v1.ChangeResponse, error)
-	// Stops filling a variable from a store that fills named variables
+	// Removes a variable binding from a mapped store.
 	Unbind(context.Context, *v1.UnbindRequest) (*v1.ChangeResponse, error)
-	// Asks the stores in the order given, those not named after them
+	// Sets secret store evaluation priority; unlisted stores follow in existing order.
 	Reorder(context.Context, *v1.ReorderRequest) (*v1.ChangeResponse, error)
-	// Removes the token a store signs in with from the keys file, the stores fetched again
+	// Removes a store's authentication token from the keys file and reloads all stores.
 	Forget(context.Context, *v1.ForgetRequest) (*v1.ChangeResponse, error)
-	// Fetches one store now and says what the next start does with each variable it holds, setting them for the profile when asked
+	// Fetches a single store and previews variable actions for the next startup, optionally applying them immediately.
 	Preview(context.Context, *v1.PreviewRequest) (*v1.PreviewResponse, error)
 }
 

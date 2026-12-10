@@ -8,11 +8,10 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// Most times one request is sent again with a renewed credential or another account
+// Maximum credential recovery attempts per request.
 const recoveries = 8
 
-// Client whose route's credential is kept: a refused request is sent again with the credential renewed or with another account, as long
-// as nothing of the answer streamed
+// kept wraps a client to refresh credentials or switch accounts via route.Keeper before any output streams.
 type kept struct {
 	registry *Registry
 	client   provider.Client
@@ -60,7 +59,7 @@ func (k *kept) Stream(ctx context.Context, request *provider.Request, fn provide
 	}
 }
 
-// Line once the route's credential was renewed after the refusal: the kind's own, otherwise the generic one for a 401 or a stale credential
+// renewed returns the status notice shown when credentials are refreshed after an auth failure.
 func (k *kept) renewed(route provider.Route, failure *provider.APIError) string {
 	reason := "stale"
 	if failure.StatusCode == 401 || failure.Kind == provider.ErrAuth {
@@ -77,7 +76,7 @@ func (k *kept) renewed(route provider.Route, failure *provider.APIError) string 
 	}
 	name := cmp.Or(spec.DisplayName, spec.Name, route.Provider)
 	if reason == "unauthorized" {
-		return name + " refused the sign-in, so icebath renewed it. Trying again."
+		return name + " rejected the credentials; renewed and retrying."
 	}
-	return name + " refused a sign-in that had gone stale, so icebath renewed it. Trying again."
+	return name + " rejected expired credentials; renewed and retrying."
 }

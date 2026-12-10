@@ -15,9 +15,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// @file: of a document the reader of the read_file tool reads, such as a PDF, a Word or an Excel file or an EPUB: its text as that reader
-// makes it, a PDF with a range its pages. false for a file that is no document, which is attached as any other file. Its bytes are read
-// from source, the copy a chat's check made or the file itself (unsent), and it is named by its path
+// Extracts text from document files (PDF, Word, Excel, EPUB) using the read_file document reader, returning false for non-documents.
 func (b *builtin) documentText(ctx context.Context, ask references.Ask, ref references.Reference, path, source string, size int64) (string,
 	bool, error) {
 	f, err := os.Open(source)
@@ -42,13 +40,13 @@ func (b *builtin) documentText(ctx context.Context, ask references.Ask, ref refe
 	var text string
 	last := max(ref.End, ref.Start)
 	if ref.Start > 0 && bytes.Contains(head[:n], []byte("%PDF-")) {
-		// The range of a PDF names its pages
+		// PDF ranges specify page numbers.
 		text, err = b.documents.Pages(ctx, data, path, ref.Start, last, using)
 	} else if text, err = b.documents.Extract(ctx, data, path, using); err == nil && ref.Start > 0 {
-		// The range of any other document names lines of its text
+		// Other document ranges specify text line numbers.
 		lines := strings.Split(text, "\n")
 		if ref.Start > len(lines) {
-			return "", true, fmt.Errorf("The text in %s has no lines %d to %d.", path, ref.Start, last)
+			return "", true, fmt.Errorf("%s has no lines %d to %d.", path, ref.Start, last)
 		}
 		text = strings.Join(lines[ref.Start-1:min(last, len(lines))], "\n")
 	}

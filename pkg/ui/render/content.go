@@ -10,20 +10,17 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// Fact is one labeled value that Facts lays out, such as a profile's folder.
+// Fact is a labeled value laid out by Facts, such as a profile path.
 type Fact struct {
 	Label string
 	Value string
 }
 
-// factValueLeast is the narrowest value column beside the labels, and factLabelLeast is the narrowest label column before its labels
-// wrap. They equal the form layout's widths, so facts line up like form fields.
+// factValueLeast and factLabelLeast set the minimum column widths for values and labels, matching form field widths.
 const factValueLeast, factLabelLeast = 8, 8
 
-// Facts returns the facts in two columns that fit in width cells, laid out like a form's labels and values: each label dim in a column as
-// wide as the widest label, ColumnGap blank columns, then its value. A value wraps in its own column, and a label too wide for its column
-// wraps in it. A width too narrow for both columns puts each value under its label. A fact with a value that shows nothing, such as an
-// empty or only styled value, is left out.
+// Facts formats facts into two columns within width cells (dim labels, ColumnGap spacing, wrapped values),
+// stacking values below labels when width is too narrow and omitting facts with zero-width Value.
 func Facts(facts []Fact, width int, t theme.Theme) []string {
 	labelW := 0
 	shown := facts[:0:0]
@@ -65,7 +62,7 @@ func Facts(facts []Fact, width int, t theme.Theme) []string {
 	return out
 }
 
-// wrapLines returns the text's lines wrapped to width, keeping line breaks and carrying open styles across lines.
+// wrapLines wraps text to width cells while preserving line breaks and carrying ANSI styles across lines.
 func wrapLines(text string, width int) []string {
 	lines := strings.Split(text, "\n")
 	if strings.Contains(text, "\x1b[") && len(lines) > 1 {
@@ -78,8 +75,7 @@ func wrapLines(text string, width int) []string {
 	return out
 }
 
-// Section returns a block under a heading in a list's group heading style: the heading's row, then the lines. It returns nil for empty
-// lines, so an empty section never shows a bare heading.
+// Section prepends a group heading to lines, or returns nil when lines is empty.
 func Section(title string, lines []string, t theme.Theme) []string {
 	if len(lines) == 0 {
 		return nil
@@ -87,8 +83,7 @@ func Section(title string, lines []string, t theme.Theme) []string {
 	return append([]string{Group(title, t)}, lines...)
 }
 
-// Blocks returns the blocks in order with space.Gap blank rows between each two, the way a pane sets its own blocks apart. Empty blocks
-// are left out, so a missing block never doubles a gap.
+// Blocks joins non-empty blocks with space.Gap blank rows between adjacent blocks.
 func Blocks(blocks ...[]string) []string {
 	var out []string
 	for _, block := range blocks {
@@ -103,11 +98,10 @@ func Blocks(blocks ...[]string) []string {
 	return out
 }
 
-// TabWidth is the number of cells between two tab stops when Untab expands the tabs in text that a card shows.
+// TabWidth is the tab-stop interval in cells used by Untab.
 const TabWidth = 4
 
-// Untab returns the text with each tab expanded to blanks up to the next tab stop, counted in cells from the start of the tab's line. A
-// card measures its text in cells, and a tab has no width until the terminal draws it, so text with tabs would not line up.
+// Untab expands tabs to spaces up to the next TabWidth column stop on each line so cell-width measurements align.
 func Untab(text string) string {
 	if !strings.Contains(text, "\t") {
 		return text
@@ -131,15 +125,14 @@ func Untab(text string) string {
 	return b.String()
 }
 
-// Tick is a label that Axis sets under a row with one-cell marks. It starts at column At, or ends there when End is set.
+// Tick defines a label positioned along an Axis starting at column At, or ending at At when End is true.
 type Tick struct {
 	At   int
 	Text string
 	End  bool
 }
 
-// Axis returns a row up to width cells wide that sets each tick's label at its column, measured in cells, under one-cell marks such as a
-// spark line. A label that would run into the previous label or past the width is left out.
+// Axis renders tick labels within width cells, skipping any label that overlaps a previous label or exceeds width.
 func Axis(width int, ticks ...Tick) string {
 	var b strings.Builder
 	col := 0
@@ -159,13 +152,12 @@ func Axis(width int, ticks ...Tick) string {
 	return b.String()
 }
 
-// Nested returns the text set in by depth levels of space.Lead cells, for a row in a tree such as a report's rows under a row.
+// Nested indents text by depth * space.Lead spaces.
 func Nested(depth int, text string) string {
 	return strings.Repeat(" ", space.Lead*max(depth, 0)) + text
 }
 
-// Item returns a list item's lines that fit in width cells: the mark, such as a number or a bullet, a blank, then the first line, with
-// every other line and every wrapped part set under the text after the mark. Without a mark the lines are only wrapped.
+// Item wraps lines within width cells and prefixes the first line with mark, aligning continuation lines under the text.
 func Item(mark string, lines []string, width int) []string {
 	src := lines
 	if len(lines) > 1 && slices.ContainsFunc(lines, func(s string) bool { return strings.Contains(s, "\x1b[") }) {

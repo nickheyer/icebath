@@ -1,6 +1,5 @@
-// Package hosted chooses the xAI model for a request that runs one of xAI's server-side tools, such as web_search or x_search. The
-// models come from the account's xAI provider listing, and xAI's refusals teach which models run the tool and which reasoning efforts
-// each model accepts. The lessons are saved with the model's other learned facts.
+// Package hosted selects xAI models for requests using server-side tools such as web_search or x_search.
+// Models come from the configured xAI provider catalog, and API refusals are persisted as learned model facts.
 package hosted
 
 import (
@@ -23,47 +22,44 @@ import (
 )
 
 const (
-	// effortField is the request field that asks for a reasoning effort.
+	// Request field name for reasoning effort.
 	effortField = "reasoning.effort"
-	// omit is the remedy for a refused field: the next request leaves the field out.
+	// Sentinel learned-refusal remedy indicating the field must be omitted.
 	omit = "omit"
-	// viewWait is how long a settings page waits for the xAI listing when none is saved.
+	// Maximum wait for the xAI model catalog when viewing settings without cached models.
 	viewWait = 3 * time.Second
 )
 
-// ErrNoModel is returned when the request does not have a target model: the setting is empty and the account's xAI provider does not
-// list a text model.
+// ErrNoModel reports that no target model is configured and the xAI provider lists no chat models.
 var ErrNoModel = errors.New("no xAI model is set or listed")
 
-// Chooser chooses the target models for a request with one of xAI's server-side tools.
+// Chooser selects target models for requests using an xAI server-side tool.
 type Chooser struct {
 	Providers *provider.Registry
 	Creds     *credentials.Registry
 	Models    *models.Registry
-	// Tool is the server-side tool's type in the request, such as web_search.
+	// Tool is the server-side tool type in the request, such as web_search.
 	Tool string
-	// PreferKey reads the xAI API key before the Grok sign-in, the same order the request's bearer uses.
+	// PreferKey checks the xAI API key before Grok OAuth when resolving credentials.
 	PreferKey bool
 }
 
-// Ask is one request to xAI: its target model, and its requested reasoning effort. When Effort is empty, the model uses its own effort.
+// Ask specifies the target model and optional reasoning effort for an xAI request.
 type Ask struct {
 	Model  string
 	Effort string
 }
 
-// Send sends one request and returns xAI's reply. A reply with a status of 400 or more is a refusal and is returned without an error.
+// Send executes a request against xAI. HTTP >= 400 responses are returned as non-nil responses with nil error.
 type Send func(ask Ask) (*web.Response, error)
 
-// field returns the learned-facts key that saves a model's tool refusal.
+// field returns the learned-facts key for tool refusals.
 func (c Chooser) field() string {
 	return "tools." + c.Tool
 }
 
-// Do sends the request to the models in Order's order, until one runs the tool. When xAI refuses the tool for a model, the refusal is
-// saved and the request goes to the next model. When xAI refuses an effort for a model, the refusal is saved and the request is sent
-// once more with an effort that the refusal allows, or without an effort. source is the provider kind of the request's bearer. The reply
-// is xAI's last reply, with its request. ErrNoModel is returned when there is no model to try.
+// Do tries candidate models from Order until one succeeds or fails for a non-tool reason, persisting effort and tool refusals as learned facts.
+// source identifies the credential provider kind. Returns the final response, request Ask, or ErrNoModel if no candidate model exists.
 func (c Chooser) Do(ctx context.Context, cfg *config.Config, source, setting, effort string, send Send) (*web.Response, Ask, error) {
 	route, _ := c.Creds.Kind(ctx, c.Providers, cfg, source)
 	order := c.Order(ctx, cfg, route, setting)
@@ -106,11 +102,8 @@ func (c Chooser) Do(ctx context.Context, cfg *config.Config, source, setting, ef
 	return response, ask, nil
 }
 
-// Order returns a request's target models, in turn. The setting comes first. Then come the text models from the route's provider, in
-// the selection rules' order: the provider's default model setting, the models picked for the provider, a row marked as the listing's
-// default, the ranked rows by rank, the rows that call tools from the newest release, then the rest in the listing's order, with
-// deprecated rows and rows that do not call tools last. A model with a saved tool refusal is left out. When xAI refused the tool
-// for every listed model, the first model is tried again, so a model that gained the tool is found.
+// Order returns candidate model IDs starting with setting, followed by ranked provider chat models that have no saved refusal for this tool.
+// If every listed model has a saved tool refusal, the top-ranked model is included anyway to allow recovery.
 func (c Chooser) Order(ctx context.Context, cfg *config.Config, route provider.Route, setting string) []string {
 	var out []string
 	add := func(id string) {
@@ -144,9 +137,8 @@ func (c Chooser) Order(ctx context.Context, cfg *config.Config, route provider.R
 	return out
 }
 
-// Ranked returns the preferred ids, then the text rows' ids in the selection rules' order: a row marked as the listing's default, the
-// ranked rows by rank, the rows that call tools from the newest release, the other rows in the listing's order, then deprecated rows
-// and rows that a source states do not call tools. Each id appears once.
+// Ranked returns unique chat model IDs ordered by preferred, catalog default, rank, tool-capable release date, and remaining rows.
+// Deprecated models and models without tool support are placed last.
 func Ranked(rows []provider.Facts, preferred []string) []string {
 	var out []string
 	add := func(id string) {
@@ -185,9 +177,8 @@ func Ranked(rows []provider.Facts, preferred []string) []string {
 	return out
 }
 
-// effort returns the effort to request from the route's model. It is the wanted effort unless a source states that the model does not
-// accept it: a saved refusal for the effort field, reasoning facts that say the model does not accept reasoning fields, or an effort
-// list without it. When no source states anything, the wanted effort is sent and a refusal teaches the rest.
+// effort returns want unless learned refusals or model facts indicate the model rejects that reasoning effort.
+// When no effort constraints are known, want is sent directly.
 func (c Chooser) effort(ctx context.Context, cfg *config.Config, route provider.Route, want string) string {
 	want = strings.TrimSpace(want)
 	host := c.Models.Host()
@@ -201,8 +192,8 @@ func (c Chooser) effort(ctx context.Context, cfg *config.Config, route provider.
 	return want
 }
 
-// acceptedEfforts returns the efforts that the facts say the model accepts, and whether a source states them. A saved refusal for the
-// effort field comes first, then the reasoning facts. A stated empty list means that the model does not accept an effort.
+// acceptedEfforts returns the model's supported reasoning efforts and whether those constraints are known.
+// Saved effort refusals take precedence over static reasoning facts. An empty known list means reasoning effort is unsupported.
 func acceptedEfforts(facts provider.Facts) ([]string, bool) {
 	if remedy, ok := facts.Refused[effortField]; ok {
 		if remedy == omit {
@@ -224,8 +215,7 @@ func aboutEffort(refusal listing.Refusal) bool {
 	return refusal.Names(effortField) || refusal.Names("reasoning") || refusal.Names("effort") || refusal.Names("reasoning_effort")
 }
 
-// aboutTool reports whether a refusal says that the model can't run the tool: the request was refused, not the account, and the server
-// did not fail, and the refusal mentions the tool, the tools field, or the model.
+// aboutTool reports whether a 4xx refusal indicates the model does not support the requested tool or model.
 func (c Chooser) aboutTool(refusal listing.Refusal, model string) bool {
 	switch refusal.Status {
 	case http.StatusBadRequest, http.StatusForbidden, http.StatusNotFound, http.StatusUnprocessableEntity:
@@ -236,8 +226,7 @@ func (c Chooser) aboutTool(refusal listing.Refusal, model string) bool {
 		refusal.Names("tool") || refusal.Names("model") || refusal.Names(model)
 }
 
-// learnEffort saves the lesson from the effort's refusal for the route's model: the listed efforts, or that the model does not accept
-// an effort.
+// learnEffort records supported reasoning efforts (or omission) from a refusal into learned model facts.
 func (c Chooser) learnEffort(cfg *config.Config, route provider.Route, refusal listing.Refusal) {
 	host := c.Models.Host()
 	if host == nil || route.Provider == "" {
@@ -257,19 +246,19 @@ func (c Chooser) learnEffort(cfg *config.Config, route provider.Route, refusal l
 		learned.Reasoning.Efforts = slices.Clone(refusal.Accepted)
 	})
 	log.Info().Str("model", route.Model).Str("accepted", remedy).Str("refusal", refusal.Message).
-		Msg("An xAI model's refused reasoning effort was saved, so the request was sent again")
+		Msg("Saved xAI reasoning effort refusal and retried request")
 }
 
-// learnTool saves that xAI refused the tool for the route's model, so the next request goes to the next model.
+// learnTool records a tool refusal for the model so subsequent attempts try the next candidate.
 func (c Chooser) learnTool(cfg *config.Config, route provider.Route, refusal listing.Refusal) {
 	log.Info().Str("model", route.Model).Str("tool", c.Tool).Str("refusal", refusal.Message).
-		Msg("An xAI model's server-side tool refusal was saved, so the request went to the next model")
+		Msg("Saved xAI server-side tool refusal, trying next model")
 	if host := c.Models.Host(); host != nil && route.Provider != "" {
 		host.LearnRefusal(cfg, route, c.field(), omit)
 	}
 }
 
-// ran forgets the route model's saved tool refusal after the model ran the tool.
+// ran clears any saved tool refusal once the model executes the tool successfully.
 func (c Chooser) ran(cfg *config.Config, route provider.Route) {
 	host := c.Models.Host()
 	if host == nil || route.Provider == "" {
@@ -281,9 +270,8 @@ func (c Chooser) ran(cfg *config.Config, route provider.Route) {
 	host.Learn(cfg, route, func(learned *provider.Facts) { delete(learned.Refused, c.field()) })
 }
 
-// Efforts returns the reasoning efforts that a request's first target model accepts, from the model's sources, each with its title. It
-// reads the saved xAI listing and waits briefly for xAI when no listing is saved. It is empty when no source states the model's efforts,
-// or when the profile has no xAI provider.
+// Efforts returns config options for the reasoning efforts supported by the first target xAI model.
+// It returns nil if no xAI provider is configured or the model's supported efforts are unknown.
 func (c Chooser) Efforts(cfg *config.Config, setting string) []config.Option {
 	host := c.Models.Host()
 	if host == nil {

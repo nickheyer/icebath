@@ -16,55 +16,49 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// followEvery is how often the files the settings come from are looked at unless the system's watch on them is trusted.
+// followEvery is the polling interval when filesystem watches are not trusted.
 const followEvery = time.Second
 
-// An Environment whose variables change with files of its own besides those of the settings, such as the mark a process leaves as it
-// fetched the stores again: the files a follower of the settings of the profile looks at too
+// Marked is an Environment with variables derived from external marker files watched by config followers.
 type Marked interface {
 	Marks(c *Config) []string
 }
 
-// What follows the settings of one profile: called each time anything they come from changed since the stamp
+// follower represents a registered config change callback and its last observed stamp.
 type follower struct {
 	config  *Config
 	changed func()
 	stamp   string
 }
 
-// The followers of the settings of one settings folder, the end of the one look that serves them all, nil while nothing follows, and what
-// the last look found of each file they come from
+// follows coordinates config file watchers and change callbacks for a config directory.
 type follows struct {
 	mu        sync.Mutex
 	followers map[*follower]bool
 	stop      chan struct{}
 	files     map[string]seenFile
-	// What is told at once that what a profile reads changed (Fresh), whether Remote Config tells it too, and how many times it was told,
-	// which the stamp of every follower holds, so a change no file shows, such as the stores of the environment fetched, is followed too
+	// Fresh callbacks and Remote Config change notifications.
 	freshMu sync.Mutex
 	fresh   map[*freshHook]bool
 	remote  sync.Once
 	told    atomic.Int64
-	// poked tells the look of this process's own changes to what the settings read (poke), made once
+	// poked wakes the watcher loop after in-process changes.
 	pokeOnce sync.Once
 	poked    chan struct{}
 }
 
-// One function given to Fresh
+// freshHook wraps a Fresh callback.
 type freshHook struct {
 	fresh func(profile string)
 }
 
-// Whether reading the settings of their profile asks nothing of another computer: they come from files, or Remote Config's were fetched
-// in this process already
+// Local reports whether reading this profile requires no network call.
 func (c *Config) Local() bool {
 	return !c.remote() || c.plane.Held(c.Profile())
 }
 
-// Calls fresh with the name of a profile each time something the settings of that profile read changes, empty for every profile, before
-// anything reads the new value: a settings file, .env or administrator's file read again holds something else, the stores of the
-// environment were fetched, or Remote Config gave new settings. What keeps something made from the values, such as the logs masking the
-// secrets of a profile, drops it at once. fresh returns at once, reads no setting and takes no lock but its own
+// Fresh registers a callback invoked with the profile name (or "" for all profiles) before any reader observes updated values.
+// The callback must return immediately without reading settings or acquiring config locks.
 func (c *Config) Fresh(fresh func(profile string)) (stop func()) {
 	h := &c.follows
 	hook := &freshHook{fresh: fresh}
@@ -86,13 +80,12 @@ func (c *Config) Fresh(fresh func(profile string)) (stop func()) {
 	}
 }
 
-// Tells every function given to Fresh that something the profile reads changed, empty for every profile, before the new value is read:
-// what the environment of the settings calls as it fetched its stores
+// Freshened notifies all Fresh callbacks that the profile's values have changed.
 func (c *Config) Freshened(profile string) {
 	c.core.freshened(profile)
 }
 
-// Freshened for a reading of the settings, which may hold its own lock: the functions given to Fresh take none of the settings
+// freshened notifies Fresh callbacks and wakes Follow watchers without requiring config locks.
 func (c *core) freshened(profile string) {
 	h := &c.follows
 	h.told.Add(1)
@@ -108,8 +101,7 @@ func (c *core) freshened(profile string) {
 	}
 }
 
-// Profile whose settings the file at the path is of: none for a file of the folder every profile shares, otherwise the profile of its
-// folder
+// profileOfFile returns the profile name for path, or "" if the file belongs to the shared config directory.
 func (c *core) profileOfFile(path string) string {
 	dir := filepath.Dir(path)
 	if filepath.Dir(dir) == filepath.Join(c.dir, profiles) {
@@ -118,27 +110,22 @@ func (c *core) profileOfFile(path string) string {
 	return ""
 }
 
-// What a look found of a file the settings come from: its version, whether it was settled then (fsx.Settled), and the sum of what it held,
-// read after the version, so a write in place that left the version as it was is told by what the file holds
+// seenFile caches a watched file's version, settlement state, and SHA-256 checksum.
 type seenFile struct {
 	version string
 	settled bool
 	sum     string
 }
 
-// .env beside the icebath program, found once, as the program does not move while it runs
+// programEnv caches the path to the .env alongside the icebath binary.
 var programEnv = sync.OnceValue(ProjectEnvPath)
 
-// Calls changed each time anything the settings come from changes: the settings file every profile shares and the profile's own, its .env
-// and .op.env, the .env beside the icebath program, the administrator's files, the files the stores of the environment mark their fetches
-// in, what Remote Config holds and the settings registered. One look serves every follower of the settings folder as the system tells
-// that one of those files changed (fsx.Watch), each file looked at once in it whatever follows it, and nothing looks while nothing follows.
-// A file is read whole only as its version moves and while it changed too lately for the version to tell a further write in place
-// (fsx.Settled). changed is called from that look, so it returns at once and waits on nothing. It may be called once more as stop returns
+// Follow invokes changed whenever any config file, .env file, managed file, secret marker, Remote Config state, or registered schema changes.
+// A single shared watcher serves all followers; changed runs on the watcher goroutine and must not block.
 func (c *Config) Follow(changed func()) (stop func()) {
 	f := &follower{config: c, changed: changed, stamp: c.stamp(map[string]string{})}
 	h := &c.follows
-	// Remote Config tells as it gives new settings, which counts as a change of what they read
+	// Subscribe to Remote Config push updates as a config change source.
 	h.remote.Do(func() {
 		if c.plane != nil {
 			c.plane.OnInstall(c.core.freshened)
@@ -154,7 +141,7 @@ func (c *Config) Follow(changed func()) (stop func()) {
 		go c.core.looking(h.stop)
 	}
 	h.mu.Unlock()
-	// A look that is already asleep watches only the earlier followers' files, so this wakes it to pick up the new follower's files
+	// Wake the watcher loop so it picks up the new follower's watched paths.
 	h.poke()
 	return sync.OnceFunc(func() {
 		h.mu.Lock()
@@ -167,15 +154,13 @@ func (c *Config) Follow(changed func()) (stop func()) {
 	})
 }
 
-// looking calls each follower whose settings changed, until stop closes. It looks when the system reports a change to a file the settings
-// come from, and when this process changed what they read. It also looks once every followEvery unless the watch is trusted
-// (fsx.Watch.Trusted): on a share, and until the watch has passed its proof in this process.
+// looking polls watched files or waits for fsx.Watch events until stop is closed.
 func (c *core) looking(stop chan struct{}) {
 	h := &c.follows
 	watch := fsx.NewWatch()
 	defer watch.Close()
 	for {
-		// A look right after the watched paths changed catches what changed before their watch began
+		// Re-check immediately after updating the watch list to catch changes made before watching started.
 		for watch.Set(c.lookOnce()...) {
 		}
 		var timer *time.Timer
@@ -201,13 +186,13 @@ func (c *core) looking(stop chan struct{}) {
 	}
 }
 
-// wake returns the channel this process's own changes to what the settings read are told on.
+// wake returns the notification channel for in-process changes.
 func (h *follows) wake() chan struct{} {
 	h.pokeOnce.Do(func() { h.poked = make(chan struct{}, 1) })
 	return h.poked
 }
 
-// poke has the followers looked at again, as this process changed what their settings read.
+// poke triggers a watcher pass after an in-process config change.
 func (h *follows) poke() {
 	select {
 	case h.wake() <- struct{}{}:
@@ -215,7 +200,7 @@ func (h *follows) poke() {
 	}
 }
 
-// lookOnce looks at what the settings of every follower come from, calls each whose settings changed, and returns the files looked at.
+// lookOnce checks all follower stamps, invokes callbacks for changed configs, and returns the watched file paths.
 func (c *core) lookOnce() []string {
 	h := &c.follows
 	h.mu.Lock()
@@ -237,7 +222,7 @@ func (c *core) lookOnce() []string {
 			changed = append(changed, f.changed)
 		}
 	}
-	// Cached file reads without any remaining follower are dropped. A follower that uses such a file again reads the file again
+	// Drop cached file entries that are no longer referenced by any active follower.
 	for path := range h.files {
 		if _, ok := looked[path]; !ok && len(followers) > 0 {
 			delete(h.files, path)
@@ -250,9 +235,7 @@ func (c *core) lookOnce() []string {
 	return slices.Collect(maps.Keys(looked))
 }
 
-// Stamp of one file the settings come from: its version and the sum of what it holds. The file is read again only when its version moved
-// or the last look found it changed too lately to tell (fsx.Settled). Otherwise the sum the last look read serves, as any write since would
-// have moved the version
+// look returns a combined version and SHA-256 stamp for path, reading the file only when its version changes or is unsettled.
 func (h *follows) look(path string) string {
 	version, settled := fsx.Settled(path)
 	h.mu.Lock()
@@ -270,7 +253,7 @@ func (h *follows) look(path string) string {
 	return held.version + "=" + held.sum
 }
 
-// Sum of what the file at path holds, read after its version was taken. Empty for a missing file
+// heldSum returns the SHA-256 hex digest of path, or "" if version is empty.
 func heldSum(path, version string) string {
 	if version == "" {
 		return ""
@@ -283,7 +266,7 @@ func heldSum(path, version string) string {
 	return hex.EncodeToString(held[:])
 }
 
-// Stamp of everything the settings come from, each file looked at once for all the stamps of one look through looked
+// stamp builds a composite change-detection stamp for all inputs affecting this Config.
 func (c *Config) stamp(looked map[string]string) string {
 	shared, own := c.Files()
 	env := c.EnvPath()

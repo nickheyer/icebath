@@ -22,14 +22,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// How long an encrypted message waits for the key it was sent with to arrive: a moment at first, then longer once the key was asked for
+// Wait durations for Megolm room keys: short initial wait before requesting keys, then extended wait.
 const (
 	keyWait     = 3 * time.Second
 	keyWaitLong = 22 * time.Second
 )
 
-// The keys of an account's encrypted rooms: what decrypts the messages that arrive and encrypts those that are sent, kept in a database
-// of the profile's folder so the device stays the same from one run to the next
+// keys manages E2EE device keys, Olm/Megolm sessions, and key backups in SQLite.
 type keys struct {
 	owner  *account
 	client *mautrix.Client
@@ -38,24 +37,22 @@ type keys struct {
 	log    *zerolog.Logger
 
 	mu sync.Mutex
-	// What opens the account's backup of the keys of encrypted rooms, and the version of the backup it opens. None without a recovery
-	// key that opens one
+	// Unlocked Megolm key backup opener and version, nil when no valid recovery key is set.
 	opener  *backup.MegolmBackupKey
 	version id.KeyBackupVersion
 }
 
-// The state of the rooms as the sync left it, kept with the keys. Whether a room is encrypted is asked of the homeserver where the sync
-// told nothing of it, as a message sent unencrypted into an encrypted room is one its homeserver reads
+// rooms wraps SQLStateStore and queries the homeserver when room encryption state is missing locally.
 type rooms struct {
 	*sqlstatestore.SQLStateStore
 	client *mautrix.Client
 
 	mu sync.Mutex
-	// Rooms the homeserver said are not encrypted
+	// Rooms confirmed by the homeserver to have no encryption state event.
 	plain map[id.RoomID]bool
 }
 
-// How a room is encrypted: as the sync told, otherwise as the homeserver tells, which is kept. nil for a room that is not encrypted
+// GetEncryptionEvent returns cached encryption state or fetches it from the homeserver.
 func (r *rooms) GetEncryptionEvent(ctx context.Context, room id.RoomID) (*event.EncryptionEventContent, error) {
 	known, err := r.SQLStateStore.GetEncryptionEvent(ctx, room)
 	if err != nil || known != nil {
@@ -84,31 +81,28 @@ func (r *rooms) GetEncryptionEvent(ctx context.Context, room id.RoomID) (*event.
 	return nil, nil
 }
 
-// Whether a room is encrypted, as the sync told or the homeserver tells
+// IsEncrypted reports whether room uses Megolm encryption.
 func (r *rooms) IsEncrypted(ctx context.Context, room id.RoomID) (bool, error) {
 	known, err := r.GetEncryptionEvent(ctx, room)
 	return known != nil && known.Algorithm == id.AlgorithmMegolmV1, err
 }
 
-// Sets the keys up on the database: signs the account in when a sign-in is given, on the device the profile names or else the one the
-// database knows, starts the device again where its keys kept here are of another device, loads the device's keys and has the sync feed
-// them. The account's keys must be the ones the homeserver holds for the device, since a device whose keys changed can read nothing sent
-// to the old ones
+// setup initializes the SQLite state and crypto stores, logs in if needed, and registers sync E2EE handlers.
 func (a *account) setup(ctx context.Context, db *dbutil.Database, login *mautrix.ReqLogin) error {
 	client := a.client
 	k := &keys{owner: a, client: client, log: a.link.Log()}
 	k.state = &rooms{SQLStateStore: sqlstatestore.NewSQLStateStore(db, dbutil.NoopLogger, false), client: client,
 		plain: map[id.RoomID]bool{}}
 	if err := k.state.Upgrade(ctx); err != nil {
-		return fmt.Errorf("the room store could not be created: %w", err)
+		return fmt.Errorf("failed to initialize room state store: %w", err)
 	}
 	client.StateStore = k.state
 	user := string(client.UserID)
 	store := crypto.NewSQLCryptoStore(db, dbutil.NoopLogger, user, client.DeviceID, []byte(user+":icebath"))
 	if err := store.DB.Upgrade(ctx); err != nil {
-		return fmt.Errorf("the key store could not be created: %w", err)
+		return fmt.Errorf("failed to initialize crypto key store: %w", err)
 	}
-	// Where the last sync left off is kept with the keys
+	// Persist the sync next_batch token alongside device keys.
 	client.Store = store
 	known, err := store.FindDeviceID(ctx)
 	if err != nil {
@@ -122,22 +116,21 @@ func (a *account) setup(ctx context.Context, db *dbutil.Database, login *mautrix
 		}
 	}
 	if client.DeviceID == "" || client.UserID == "" {
-		return errors.New("the homeserver did not return a device for the account. Set Device in /settings matrix")
+		return errors.New("homeserver did not return a device ID. Set Device in /settings matrix")
 	}
-	// Keys kept for another device than the one signed in now, such as the device of an earlier access token, can't be this device's:
-	// it starts with keys of its own, and what was read with the old ones stays readable
+	// Reset local device keys if the active login uses a different device ID while preserving historical Megolm inbound keys.
 	if known != "" && known != client.DeviceID {
 		if err := renew(ctx, store); err != nil {
-			return fmt.Errorf("the keys for the device %s could not be removed: %w", known, err)
+			return fmt.Errorf("failed to clear stored keys for previous device %s: %w", known, err)
 		}
 		k.log.Warn().Stringer("was", known).Stringer("now", client.DeviceID).
-			Msg("The stored keys belonged to another device on the account, so this device starts with new keys")
+			Msg("Stored encryption keys belonged to a different device: resetting local device keys")
 	}
 	store.DeviceID = client.DeviceID
 	quiet := zerolog.Nop()
 	k.mach = crypto.NewOlmMachine(client, &quiet, store, k.state)
 	if err := k.mach.Load(ctx); err != nil {
-		return fmt.Errorf("the device's keys could not be loaded: %w", err)
+		return fmt.Errorf("failed to load device encryption keys: %w", err)
 	}
 	if err := k.published(ctx); err != nil {
 		return err
@@ -152,8 +145,7 @@ func (a *account) setup(ctx context.Context, db *dbutil.Database, login *mautrix
 	return nil
 }
 
-// Lets go of the device's keys kept here, as they are another device's: its account and the sessions made with it. The keys of the
-// messages received stay, so what was read before can still be read
+// renew clears device identity and outbound sessions while keeping inbound Megolm keys for old messages.
 func renew(ctx context.Context, store *crypto.SQLCryptoStore) error {
 	for _, table := range []string{"crypto_olm_session", "crypto_megolm_outbound_session", "crypto_account"} {
 		if _, err := store.DB.Exec(ctx, "DELETE FROM "+table+" WHERE account_id=$1", store.AccountID); err != nil {
@@ -164,12 +156,12 @@ func renew(ctx context.Context, store *crypto.SQLCryptoStore) error {
 	return nil
 }
 
-// Makes sure the homeserver holds the device's keys: published when the device is new, and checked against what is kept here otherwise
+// published verifies local device keys against the homeserver or uploads new keys for a fresh device.
 func (k *keys) published(ctx context.Context) error {
 	asked := &mautrix.ReqQueryKeys{DeviceKeys: mautrix.DeviceKeysRequest{k.client.UserID: {k.client.DeviceID}}}
 	found, err := k.client.QueryKeys(ctx, asked)
 	if err != nil {
-		return fmt.Errorf("the homeserver would not tell the device's keys: %w", err)
+		return fmt.Errorf("failed to query device keys from homeserver: %w", err)
 	}
 	own := k.mach.OwnIdentity()
 	shared := k.mach.GetAccount().Shared
@@ -177,21 +169,20 @@ func (k *keys) published(ctx context.Context) error {
 	switch {
 	case !ok || len(device.Keys) == 0:
 		if shared {
-			return errors.New("the homeserver lost this device's keys. Sign in again with the password to get a new device")
+			return errors.New("homeserver no longer has keys for this device. Sign in again with a password to create a new device")
 		}
 		return k.mach.ShareKeys(ctx, -1)
 	case !shared:
-		return errors.New("the access token's device has keys that were created elsewhere. Use a token created only for icebath, or " +
-			"sign in with the password")
+		return errors.New("access token device already has keys generated elsewhere. Use a token created solely for icebath or " +
+			"sign in with a password")
 	case own.SigningKey != device.Keys.GetEd25519(k.client.DeviceID):
-		return errors.New("the stored keys do not match the homeserver's keys for the device. Sign in again with the password " +
-			"to get a new device")
+		return errors.New("local device keys do not match the homeserver. Sign in again with a password " +
+			"to create a new device")
 	}
 	return nil
 }
 
-// Has the account's other devices trust this one, with the recovery key of the profile, and opens the account's backup of the keys of
-// encrypted rooms with it. With none, an account that has no keys to sign its devices with is given new ones
+// trust verifies this device and unlocks the key backup using RecoveryKey, or bootstraps cross-signing if absent.
 func (k *keys) trust(ctx context.Context) {
 	recovery := strings.TrimSpace(k.owner.link.Config.GetString(matrixconfig.RecoveryKey))
 	if recovery == "" {
@@ -199,35 +190,32 @@ func (k *keys) trust(ctx context.Context) {
 		return
 	}
 	if err := k.mach.VerifyWithRecoveryKey(ctx, recovery); err != nil {
-		k.log.Warn().Err(err).Msg("The device could not be verified with the recovery key")
+		k.log.Warn().Err(err).Msg("Failed to verify device with recovery key")
 	}
 	if err := k.unlock(ctx, recovery); err != nil {
-		k.log.Warn().Err(err).Msg("The encrypted room key backup could not be opened with the recovery key")
+		k.log.Warn().Err(err).Msg("Failed to unlock room key backup with recovery key")
 	}
 }
 
-// establish creates device-signing keys for an account without them, the same way a Matrix app does at first setup. The keys are stored
-// on the homeserver under a new recovery key, which is saved in the profile's settings, and this device is signed with them. The
-// homeserver can require the account password to accept the keys, and icebath sends the password when the profile has a password. When
-// the account already stores secrets under a recovery key, the user is asked for that key instead
+// establish generates and uploads cross-signing keys when no cross-signing keys exist on the account, saving the new recovery key to config.
 func (k *keys) establish(ctx context.Context) {
 	present, err := k.mach.GetOwnCrossSigningPublicKeys(ctx)
 	if err != nil {
-		k.log.Warn().Err(err).Msg("Whether the account has keys to sign its devices with could not be read")
+		k.log.Warn().Err(err).Msg("Failed to check existing cross-signing keys")
 		return
 	}
 	if present != nil {
 		return
 	}
-	// Secrets the account keeps under a recovery key already would be put out of reach by a new one, so that key is asked for instead
+	// Do not overwrite existing SSSS secrets. Ask the user for their recovery key instead.
 	link := k.owner.link
 	switch _, err := k.mach.SSSS.GetDefaultKeyID(ctx); {
 	case err == nil:
-		link.Tell("The Matrix account keeps its secrets under a recovery key. Put it into Recovery key in /settings matrix, so your " +
-			"other Matrix apps trust this device.")
+		link.Tell("This Matrix account already has a recovery key. Enter it under Recovery key in /settings matrix so other " +
+			"Matrix clients trust this device.")
 		return
 	case !errors.Is(err, ssss.ErrNoDefaultKeyID):
-		k.log.Warn().Err(err).Msg("Whether the account keeps secrets under a recovery key could not be read")
+		k.log.Warn().Err(err).Msg("Failed to check SSSS default key")
 		return
 	}
 	var asked mautrix.UIACallback
@@ -239,25 +227,24 @@ func (k *keys) establish(ctx context.Context) {
 	}
 	recovery, _, err := k.mach.GenerateAndUploadCrossSigningKeys(ctx, asked, "")
 	if err != nil {
-		k.log.Warn().Err(err).Msg("The account could not be given keys to sign its devices with")
+		k.log.Warn().Err(err).Msg("Failed to generate and upload cross-signing keys")
 		return
 	}
 	if err := k.mach.SignOwnDevice(ctx, k.mach.OwnIdentity()); err != nil {
-		k.log.Warn().Err(err).Msg("The device could not be signed with the account's new keys")
+		k.log.Warn().Err(err).Msg("Failed to sign current device with cross-signing keys")
 	} else if err := k.mach.SignOwnMasterKey(ctx); err != nil {
-		k.log.Warn().Err(err).Msg("The account's new keys could not be signed by this device")
+		k.log.Warn().Err(err).Msg("Failed to sign master cross-signing key")
 	}
 	if err := link.Config.Set(matrixconfig.RecoveryKey, recovery); err != nil {
-		link.Tell("The Matrix account was given keys to sign its devices with, and their recovery key could not be kept: " + recovery +
-			". Keep it somewhere safe and put it into Recovery key in /settings matrix.")
+		link.Tell("Generated cross-signing keys for the Matrix account, but failed to save the recovery key: " + recovery +
+			". Store it safely and set Recovery key in /settings matrix.")
 		return
 	}
-	link.Tell("The Matrix account was given keys to sign its devices with. Their recovery key is kept in Recovery key in /settings " +
-		"matrix: enter it in your other Matrix apps to have them trust this device.")
+	link.Tell("Generated cross-signing keys and saved the recovery key in /settings matrix. Enter it in your other Matrix clients " +
+		"to trust this device.")
 }
 
-// Opens the account's backup of the keys of encrypted rooms with the recovery key, so a message whose key never came is read with the
-// key the backup holds. An account that keeps no backup has nothing to open
+// unlock decrypts and stores the Megolm key backup opener using recovery.
 func (k *keys) unlock(ctx context.Context, recovery string) error {
 	name, meta, err := k.mach.SSSS.GetDefaultKeyData(ctx)
 	if err != nil {
@@ -291,7 +278,7 @@ func (k *keys) unlock(ctx context.Context, recovery string) error {
 	return nil
 }
 
-// Takes the key of a message from the account's backup, where the recovery key opened one. false when the backup holds none
+// restore fetches and imports a missing Megolm session key from the unlocked key backup.
 func (k *keys) restore(ctx context.Context, room id.RoomID, session id.SessionID) bool {
 	k.mu.Lock()
 	opener, version := k.opener, k.version
@@ -302,24 +289,23 @@ func (k *keys) restore(ctx context.Context, room id.RoomID, session id.SessionID
 	kept, err := k.client.GetKeyBackupForRoomAndSession(ctx, version, room, session)
 	if err != nil {
 		if !errors.Is(err, mautrix.MNotFound) {
-			k.log.Warn().Stringer("room", room).Err(err).Msg("The encrypted room key backup could not be read")
+			k.log.Warn().Stringer("room", room).Err(err).Msg("Failed to fetch room key backup")
 		}
 		return false
 	}
 	data, err := kept.SessionData.Decrypt(opener)
 	if err != nil {
-		k.log.Warn().Stringer("room", room).Err(err).Msg("A backup key could not be decrypted")
+		k.log.Warn().Stringer("room", room).Err(err).Msg("Failed to decrypt room key from backup")
 		return false
 	}
 	if _, err := k.mach.ImportRoomKeyFromBackup(ctx, version, room, session, data); err != nil {
-		k.log.Warn().Stringer("room", room).Err(err).Msg("A backup key could not be imported")
+		k.log.Warn().Stringer("room", room).Err(err).Msg("Failed to import room key from backup")
 		return false
 	}
 	return true
 }
 
-// Decrypts a message as it arrives and hands it on as the message it holds. One whose key is not here yet waits for it in the
-// background, still known as part of the sync it came in, which says whether it is history
+// encrypted decrypts an incoming Megolm event or defers decryption until its session key arrives.
 func (k *keys) encrypted(ctx context.Context, evt *event.Event) {
 	decrypted, err := k.mach.DecryptMegolmEvent(ctx, evt)
 	if errors.Is(err, crypto.ErrNoSessionFound) {
@@ -328,20 +314,19 @@ func (k *keys) encrypted(ctx context.Context, evt *event.Event) {
 		return
 	}
 	if err != nil {
-		k.log.Warn().Stringer("room", evt.RoomID).Err(err).Msg("An encrypted room message could not be read")
+		k.log.Warn().Stringer("room", evt.RoomID).Err(err).Msg("Failed to decrypt room message")
 		return
 	}
 	k.dispatch(ctx, decrypted)
 }
 
-// Hands a decrypted message to what listens for messages
+// dispatch marks a decrypted event and forwards it to the syncer.
 func (k *keys) dispatch(ctx context.Context, decrypted *event.Event) {
 	decrypted.Mautrix.EventSource |= event.SourceDecrypted
 	k.owner.syncer.Dispatch(ctx, decrypted)
 }
 
-// Waits for the key of a message and reads the message once it came: a moment first, then the key is taken from the account's backup,
-// and failing that it is asked of the sender and the account's other devices and waited for longer
+// late waits for a missing Megolm key via sync, key backup, or key request before retrying decryption.
 func (k *keys) late(ctx context.Context, evt *event.Event) {
 	content := evt.Content.AsEncrypted()
 	came := k.mach.WaitForSession(ctx, evt.RoomID, content.SenderKey, content.SessionID, keyWait)
@@ -350,20 +335,20 @@ func (k *keys) late(ctx context.Context, evt *event.Event) {
 		if !k.mach.WaitForSession(ctx, evt.RoomID, content.SenderKey, content.SessionID, keyWaitLong) {
 			if ctx.Err() == nil {
 				k.log.Warn().Stringer("room", evt.RoomID).Stringer("sender", evt.Sender).
-					Msg("An encrypted room message could not be read because its key never arrived")
+					Msg("Unable to decrypt room message because the session key did not arrive")
 			}
 			return
 		}
 	}
 	decrypted, err := k.mach.DecryptMegolmEvent(ctx, evt)
 	if err != nil {
-		k.log.Warn().Stringer("room", evt.RoomID).Err(err).Msg("An encrypted room message could not be read")
+		k.log.Warn().Stringer("room", evt.RoomID).Err(err).Msg("Failed to decrypt room message")
 		return
 	}
 	k.dispatch(ctx, decrypted)
 }
 
-// Encrypts what is sent into a room, the room's key shared with everyone in it first when there is none to send with
+// Encrypt encrypts an outgoing event with Megolm, sharing the outbound session first if needed.
 func (k *keys) Encrypt(ctx context.Context, room id.RoomID, kind event.Type, content any) (*event.EncryptedEventContent, error) {
 	encrypted, err := k.mach.EncryptMegolmEvent(ctx, room, kind, content)
 	unshared := errors.Is(err, crypto.ErrSessionExpired) || errors.Is(err, crypto.ErrNoGroupSession) ||
@@ -373,10 +358,10 @@ func (k *keys) Encrypt(ctx context.Context, room id.RoomID, kind event.Type, con
 	}
 	people, err := k.state.GetRoomJoinedOrInvitedMembers(ctx, room)
 	if err != nil {
-		return nil, fmt.Errorf("the room's members could not be read to share its key: %w", err)
+		return nil, fmt.Errorf("failed to list room members for key sharing: %w", err)
 	}
 	if err := k.mach.ShareGroupSession(ctx, room, people); err != nil {
-		return nil, fmt.Errorf("the room's key could not be shared: %w", err)
+		return nil, fmt.Errorf("failed to share room encryption key: %w", err)
 	}
 	return k.mach.EncryptMegolmEvent(ctx, room, kind, content)
 }
@@ -389,7 +374,7 @@ func (k *keys) WaitForSession(ctx context.Context, room id.RoomID, sender id.Sen
 	return k.mach.WaitForSession(ctx, room, sender, session, timeout)
 }
 
-// Asks the sender's device and the account's other devices for the key a message was sent with
+// RequestSession asks the sender's device and our own other devices for a missing Megolm key.
 func (k *keys) RequestSession(ctx context.Context, room id.RoomID, sender id.SenderKey, session id.SessionID, user id.UserID,
 	device id.DeviceID) {
 	if device == "" {
@@ -397,9 +382,9 @@ func (k *keys) RequestSession(ctx context.Context, room id.RoomID, sender id.Sen
 	}
 	err := k.mach.SendRoomKeyRequest(ctx, room, sender, session, "", map[id.UserID][]id.DeviceID{user: {device}, k.client.UserID: {"*"}})
 	if err != nil {
-		k.log.Warn().Stringer("room", room).Err(err).Msg("A message's key could not be requested")
+		k.log.Warn().Stringer("room", room).Err(err).Msg("Failed to send room key request")
 	}
 }
 
-// The keys are set up as they are made
+// Init satisfies mautrix.CryptoHelper. Initialization occurs in setup.
 func (k *keys) Init(context.Context) error { return nil }

@@ -7,19 +7,19 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/prompt"
 )
 
-// Happening of each finding of the scanner of injected instructions in text the agent read
+// flagged is the event name for prompt-injection scan findings.
 const flagged = "icebath.prompt.injection"
 
-// Kinds of text and what icebath did, the values the labels of a finding take
+// Allowed label values for threat source and action taken.
 var (
 	sources = []string{prompt.SourceTool, prompt.SourceContext, prompt.SourceMemory, prompt.SourceSchedule, prompt.SourceProject}
 	dids    = []string{prompt.DidFence, prompt.DidRemove, prompt.DidRefuse, prompt.DidKeep}
 )
 
-// What the scanner measures: its findings by the kind of text and what icebath did, never the text, what it came from or the session
+// measures exposes prompt-injection metrics by source and action without logging content.
 type measures struct{}
 
-// The prompt host's hearer that tells monitoring of each finding as it is reported
+// hearing forwards prompt scan findings to monitoring events.
 type hearing struct {
 	host *monitoring.Monitoring
 }
@@ -30,15 +30,15 @@ func Register(host *monitoring.Monitoring, pm *prompt.Prompt) {
 }
 
 func (measures) Happenings() []monitoring.Happening {
-	return []monitoring.Happening{{Name: flagged, About: "The scanner found injected instructions in text the agent read",
+	return []monitoring.Happening{{Name: flagged, About: "Prompt-injection scanner detected suspicious instructions",
 		Severity: monitoring.Warning, Labels: []monitoring.Label{{Name: "source", Values: sources}, {Name: "did", Values: dids},
 			{Name: "profile", Opaque: true}}}}
 }
 
 func (measures) Metrics() []monitoring.Metric {
-	return []monitoring.Metric{{Name: "icebath.prompt.injections", About: "Injected instruction findings in text the agent read, by its kind " +
-		"and what was done", Unit: "{finding}", Kind: monitoring.Counter, Labels: []monitoring.Label{{Name: "source", Values: sources},
-		{Name: "did", Values: dids}}, From: flagged}}
+	return []monitoring.Metric{{Name: "icebath.prompt.injections", About: "Prompt-injection findings by source and action",
+		Unit: "{finding}", Kind: monitoring.Counter, Labels: []monitoring.Label{{Name: "source", Values: sources},
+			{Name: "did", Values: dids}}, From: flagged}}
 }
 
 func (hearing) Sections(context.Context, *prompt.Env) ([]prompt.Section, error) { return nil, nil }

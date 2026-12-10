@@ -7,8 +7,7 @@ import (
 	"testing"
 )
 
-// What the repair of a tree an elevated run left to the administrators plans to change: every entry the user lacks granted, folders first,
-// and nothing granted to or through a link, below one, to a file of other names, to what the system places elsewhere or what is outside
+// TestTheRepairPlansGrantsOfTheTreeAlone verifies breadth-first grant ordering and skip rules for reparse points, hard links, and external targets.
 func TestTheRepairPlansGrantsOfTheTreeAlone(t *testing.T) {
 	sep := string(filepath.Separator)
 	at := func(parts ...string) string { return sep + filepath.Join(parts...) }
@@ -30,32 +29,32 @@ func TestTheRepairPlansGrantsOfTheTreeAlone(t *testing.T) {
 	want := []Grant{{Path: at("h"), Dir: true, Bounded: true}, {Path: at("h", "a"), Dir: true, Bounded: true}, {Path: at("h", "e")},
 		{Path: at("h", "b", "f")}, {Path: at("h", "B", "F2")}}
 	if !slices.Equal(plan.Grants, want) {
-		t.Fatalf("plans the grants %+v; want %+v", plan.Grants, want)
+		t.Fatalf("Plan() grants = %+v, want %+v", plan.Grants, want)
 	}
 	if plan.Kept != 1 {
-		t.Fatalf("keeps %d as the user's already; want 1", plan.Kept)
+		t.Fatalf("Plan() Kept = %d, want 1", plan.Kept)
 	}
 	whys := map[string]string{
-		at("h", "a", "link"):      "a link, a junction",
-		at("h", "a", "link", "x"): "below " + at("h", "a", "link"),
-		at("h", "c"):              "file with 2 hard links",
-		at("h", "d"):              "places it at " + at("other", "d"),
-		at("elsewhere", "z"):      "not in " + root,
+		at("h", "a", "link"):      "reparse point",
+		at("h", "a", "link", "x"): "descendant of reparse point " + at("h", "a", "link"),
+		at("h", "c"):              "file has 2 hard links",
+		at("h", "d"):              "resolves to " + at("other", "d"),
+		at("elsewhere", "z"):      "outside " + root,
 	}
 	if len(plan.Skips) != len(whys) {
-		t.Fatalf("leaves %+v; want %d entries left", plan.Skips, len(whys))
+		t.Fatalf("Plan() Skips = %+v, want %d entries", plan.Skips, len(whys))
 	}
 	for _, s := range plan.Skips {
 		if want, ok := whys[s.Path]; !ok || !strings.Contains(s.Why, want) {
-			t.Fatalf("leaves %s because %q; want it to say %q", s.Path, s.Why, want)
+			t.Fatalf("skip reason for %s = %q, want substring %q", s.Path, s.Why, want)
 		}
 	}
-	// A tree with no link below a folder grants the folder unbounded, so the system may carry the grant down it
+	// A tree with no reparse points below a directory grants the directory unbounded so inheritance propagates.
 	plain := Plan(root, real, []Seen{{Path: at("h"), Dir: true, Final: real}, {Path: at("h", "f"), Names: 1}})
 	if len(plain.Grants) != 2 || plain.Grants[0].Bounded {
-		t.Fatalf("plans %+v for a tree with no link", plain.Grants)
+		t.Fatalf("Plan() grants for plain tree = %+v, want unbounded root grant", plain.Grants)
 	}
 	if Remedy(root) == "" || !strings.Contains(Remedy(root), root) {
-		t.Fatalf("the remedy %q names no folder", Remedy(root))
+		t.Fatalf("Remedy(%q) = %q, missing path", root, Remedy(root))
 	}
 }

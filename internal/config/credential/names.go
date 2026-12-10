@@ -1,6 +1,5 @@
-// Package credential holds the rules that tell a credential from any other value of the settings and of the .env: which names hold a key,
-// which values are a masked copy of a key that a writer must refuse, how a value of the .env is cleaned before it is written, and the name
-// of the variable a key is kept in outside the settings file. It imports nothing of the settings, so every writer of them can call it
+// Package credential classifies credential keys, detects masked values, sanitizes .env values, and derives secret variable names.
+// It avoids importing internal/config so config writers can depend on it without cycles.
 package credential
 
 import (
@@ -8,32 +7,30 @@ import (
 	"strings"
 )
 
-// Endings of a variable name that make it a credential of the .env, and the endings of a variable whose value goes into a header of a
-// request, which must be ASCII
+// envEndings lists variable suffixes that mark HTTP header credentials requiring ASCII-only values.
 var envEndings = []string{"_API_KEY", "_TOKEN", "_SECRET"}
 
-// Starts of a variable name that make it a variable of the .env
+// envStarts lists variable prefixes belonging to .env configuration.
 var envStarts = []string{"TERMINAL_SSH"}
 
-// Variables of the services icebath reaches that the .env keeps by name, beside those shaped like a credential
+// envNames lists known service variables stored in .env.
 var envNames = []string{"VOICE_TOOLS_OPENAI_KEY", "FIRECRAWL_API_URL", "API_SERVER_KEY", "BROWSERBASE_PROJECT_ID", "FAL_KEY",
 	"TERMINAL_SSH_HOST", "TERMINAL_SSH_USER", "TERMINAL_SSH_KEY", "SUDO_PASSWORD"}
 
-// What makes the name of a part of the settings a credential: the whole name, or how it ends
+// Exact key names and suffixes that indicate a credential setting.
 var (
 	secretNames = []string{"api_key", "apikey", "key", "token", "access_token", "refresh_token", "id_token", "secret", "client_secret",
 		"password", "passwd", "authorization", "private_key", "bearer", "jwt"}
 	secretEndings = []string{"_api_key", "_token", "_secret", "_password", "_key", "_access_key"}
 )
 
-// Endings that make a variable of the .env no credential: an address, a host, a user, an id, a domain or a scheme of a service
+// plainEndings lists suffixes that indicate non-secret metadata (URLs, hosts, users, IDs, domains, schemes).
 var plainEndings = []string{"_url", "_host", "_user", "_id", "_domain", "_scheme"}
 
-// Words a name of a password ends with, after an underscore or as the whole name
+// passwordWords lists final path segments representing user-chosen passwords.
 var passwordWords = []string{"password", "passwd", "passphrase"}
 
-// Whether a key with no dots names a variable of the .env that holds a credential or the address of one: a variable icebath knows by
-// name, one ending in _API_KEY, _TOKEN or _SECRET, or one of the SSH terminal, in any case
+// EnvKey reports whether key (without dots) is a recognized .env variable name, case-insensitively.
 func EnvKey(key string) bool {
 	if strings.Contains(key, ".") {
 		return false
@@ -43,10 +40,8 @@ func EnvKey(key string) bool {
 		slices.ContainsFunc(envStarts, func(start string) bool { return strings.HasPrefix(upper, start) })
 }
 
-// Whether the last part of a key names a credential, read in lower case with its dashes as underscores, so a header such as X-API-Key
-// counts. A variable of the .env is a credential unless its name says it is an address, a host, a user, an id, a domain or a scheme; any
-// other name is one when it is a name keys are kept under, such as api_key, token or authorization, or ends as one, such as
-// client_secret. A word that only holds one, such as token_count, is no credential
+// Secret reports whether the last non-index segment of key identifies a credential.
+// .env keys are treated as secrets unless they end with a plain metadata suffix; other keys match secretNames or secretEndings.
 func Secret(key string) bool {
 	name := folded(key)
 	if EnvKey(key) {
@@ -55,21 +50,19 @@ func Secret(key string) bool {
 	return slices.Contains(secretNames, name) || ending(name, secretEndings)
 }
 
-// Whether the last part of a key names a password a person chose, such as SUDO_PASSWORD or basic_auth.password: such a value has no
-// shape of its own, so one that looks like a mask may still be the password
+// Password reports whether key ends with a password word (such as SUDO_PASSWORD or basic_auth.password).
+// User-chosen passwords have arbitrary shapes, so mask-shaped values are allowed unless they match a stored value.
 func Password(key string) bool {
 	name := folded(key)
 	return slices.ContainsFunc(passwordWords, func(word string) bool { return name == word || strings.HasSuffix(name, "_"+word) })
 }
 
-// Whether the value of a variable goes into a header of a request, which carries ASCII alone: a name ending in _API_KEY, _TOKEN or
-// _SECRET in any case. A name that only ends in _KEY may hold a path, as TERMINAL_SSH_KEY does
+// HeaderEnv reports whether name ends in _API_KEY, _TOKEN, or _SECRET, indicating an ASCII-only request header credential.
 func HeaderEnv(name string) bool {
 	return ending(strings.ToUpper(name), envEndings)
 }
 
-// Last part of a key in lower case with its dashes as underscores. A part of digits alone addresses an item of a list, so the name of
-// the item is that of its list
+// folded returns the last non-index segment of key in lowercase with dashes converted to underscores.
 func folded(key string) string {
 	split := strings.Split(key, ".")
 	name := ""
@@ -82,7 +75,7 @@ func folded(key string) string {
 	return strings.ReplaceAll(strings.ToLower(name), "-", "_")
 }
 
-// Whether a part of a key is a whole number, which addresses an item of a list
+// index reports whether part consists only of ASCII digits.
 func index(part string) bool {
 	if part == "" {
 		return false

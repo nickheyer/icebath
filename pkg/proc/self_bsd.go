@@ -14,21 +14,18 @@ import (
 )
 
 const (
-	// kernProcPID selects one process by id in the OpenBSD kern.proc sysctl and the NetBSD kern.proc2 sysctl
+	// KERN_PROC_PID selector for OpenBSD kern.proc and NetBSD kern.proc2.
 	kernProcPID = 1
-	// fMaxFD is F_MAXFD, the NetBSD fcntl command that returns the top descriptor number in use
+	// F_MAXFD fcntl command on NetBSD returning the highest open descriptor.
 	fMaxFD = 0xb
 )
 
-// kernelSelf reads the figures a BSD kernel reports about this process through sysctl. The process record that ps reads gives the pages
-// resident now. FreeBSD also lists the memory map, for the anonymous part, and the descriptor table. NetBSD reports the top descriptor
-// number in use, and poll counts the descriptors open below it. DragonFly and OpenBSD have poll count them below the limit on open files
+// kernelSelf populates resident memory, anonymous memory (FreeBSD), and open descriptor counts via BSD sysctls.
 func kernelSelf(s *Self) {
 	pid, page := os.Getpid(), int64(unix.Getpagesize())
 	switch runtime.GOOS {
 	case "freebsd":
-		// kinfo_proc has two ints and eight pointers ahead of the process id, and a pointer-sized ki_size ahead of the resident pages,
-		// which are pointer-sized too, so both offsets follow the word size
+		// Compute word-size-dependent offsets for pid and resident pages in FreeBSD kinfo_proc.
 		word := int(unsafe.Sizeof(uintptr(0)))
 		if record := procRecord(8+8*word, 192+10*word, "kern.proc.pid", pid); record != nil {
 			if word == 8 {
@@ -40,8 +37,7 @@ func kernelSelf(s *Self) {
 		s.Anonymous = freebsdAnonymous(pid, page)
 		s.Files = freebsdFiles(pid)
 	case "dragonfly":
-		// kinfo_proc has the process id at byte 220, the mapped size in bytes at 312 and the resident pages at 320. The mapped size bounds
-		// the resident pages, which checks the end of the layout
+		// DragonFly kinfo_proc offsets: pid at 220, vm_map.size at 312, rss pages at 320.
 		if record := procRecord(220, 328, "kern.proc.pid", pid); record != nil {
 			mapped, pages := int64(binary.NativeEndian.Uint64(record[312:])), int64(binary.NativeEndian.Uint64(record[320:]))
 			if pages > 0 && pages*page <= mapped {
@@ -50,7 +46,7 @@ func kernelSelf(s *Self) {
 		}
 		s.Files = openBelow(descriptorLimit("kern.maxfilesperproc"))
 	case "netbsd":
-		// kinfo_proc2 has the process id at byte 116 and the resident pages at 432, and the call asks the kernel for the first 436 bytes
+		// NetBSD kinfo_proc2 offsets: pid at 116, rss pages at 432.
 		if record := procRecord(116, 436, "kern.proc2", kernProcPID, pid, 436, 1); record != nil {
 			s.Resident = int64(int32(binary.NativeEndian.Uint32(record[432:]))) * page
 		}
@@ -58,7 +54,7 @@ func kernelSelf(s *Self) {
 			s.Files = openBelow(top + 1)
 		}
 	case "openbsd":
-		// kinfo_proc has the process id at byte 108 and the resident pages at 384, and the call asks the kernel for the first 388 bytes
+		// OpenBSD kinfo_proc offsets: pid at 108, rss pages at 384.
 		if record := procRecord(108, 388, "kern.proc", kernProcPID, pid, 388, 1); record != nil {
 			s.Resident = int64(int32(binary.NativeEndian.Uint32(record[384:]))) * page
 		}
@@ -66,8 +62,7 @@ func kernelSelf(s *Self) {
 	}
 }
 
-// procRecord reads the record a BSD kernel returns for this process through the named sysctl. It returns nil unless the record has at
-// least need bytes and this process id at byte pidAt, which confirms the layout the other offsets assume
+// procRecord reads a kinfo_proc sysctl record and verifies its minimum length and pid offset.
 func procRecord(pidAt, need int, name string, args ...int) []byte {
 	record, err := sysctlRead(name, args...)
 	if err != nil || len(record) < max(need, pidAt+4) || int(int32(binary.NativeEndian.Uint32(record[pidAt:]))) != os.Getpid() {
@@ -76,7 +71,7 @@ func procRecord(pidAt, need int, name string, args ...int) []byte {
 	return record
 }
 
-// sysctlRead reads a sysctl value and tries again when the value grew between the call that sizes the buffer and the call that fills it
+// sysctlRead reads a sysctl buffer, retrying briefly on ENOMEM if the output grows.
 func sysctlRead(name string, args ...int) ([]byte, error) {
 	for range 3 {
 		value, err := unix.SysctlRaw(name, args...)
@@ -87,10 +82,7 @@ func sysctlRead(name string, args ...int) ([]byte, error) {
 	return nil, unix.ENOMEM
 }
 
-// freebsdAnonymous returns the bytes resident in the mappings with an anonymous memory object, counted from the packed kinfo_vmentry
-// records in kern.proc.vmmap: each record starts with its size and its type, and keeps its resident pages at byte 48. Types 1, 3 and 5
-// are KVME_TYPE_DEFAULT, KVME_TYPE_SWAP and KVME_TYPE_PHYS. It returns -1 when the map can't be read or the kernel is set to skip
-// counting resident pages there
+// freebsdAnonymous sums resident anonymous pages (KVME_TYPE_DEFAULT/SWAP/PHYS) from kern.proc.vmmap.
 func freebsdAnonymous(pid int, page int64) int64 {
 	if skip, err := unix.SysctlUint32("kern.proc_vmmap_skip_resident_count"); err == nil && skip != 0 {
 		return -1
@@ -117,9 +109,7 @@ func freebsdAnonymous(pid int, page int64) int64 {
 	return pages * page
 }
 
-// freebsdFiles counts the descriptors in the packed kinfo_file records in kern.proc.filedesc: each record starts with its size and keeps
-// its descriptor number at byte 8. The working folder, the root folder, the program file and the other entries with no descriptor carry
-// a negative number and are left out
+// freebsdFiles counts entries with non-negative fd numbers in kern.proc.filedesc.
 func freebsdFiles(pid int) int64 {
 	records, err := sysctlRead("kern.proc.filedesc", pid)
 	if err != nil {
@@ -142,8 +132,7 @@ func freebsdFiles(pid int) int64 {
 	return open
 }
 
-// descriptorLimit returns the count of descriptor numbers this process may use: the soft limit on open files, capped by the kernel limit
-// in the named sysctl. It returns -1 when either limit can't be read, so a limit with no bound never sets the count
+// descriptorLimit returns the smaller of RLIMIT_NOFILE soft limit and the kernel sysctl cap, or -1 on error.
 func descriptorLimit(name string) int {
 	var limit unix.Rlimit
 	if unix.Getrlimit(unix.RLIMIT_NOFILE, &limit) != nil {
@@ -156,8 +145,7 @@ func descriptorLimit(name string) int {
 	return int(min(uint64(limit.Cur), uint64(kernel), math.MaxInt32))
 }
 
-// openBelow counts the descriptors open under limit, asking poll about them in batches with no wait. poll marks each descriptor that is
-// not open with POLLNVAL. It returns -1 when limit is negative or poll fails
+// openBelow probes file descriptors [0, limit) in batches using non-blocking poll, excluding POLLNVAL.
 func openBelow(limit int) int64 {
 	if limit < 0 {
 		return -1

@@ -2,49 +2,49 @@ package config
 
 import gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 
-// Name of the app, which its sessions record as their source
+// Name identifies the Slack plugin as a session source.
 const Name = "slack"
 
-// Settings each profile has for its Slack app
+// Settings keys for each profile's Slack app.
 const (
 	Key = gatewayconfig.Key + "." + Name
-	// Tokens of the app's bot user, which start with xoxb-, one for each workspace the app is installed in
+	// BotToken stores Slack bot user OAuth tokens (xoxb-), one per workspace.
 	BotToken = Key + ".bot_token"
-	// Token of the app itself, which starts with xapp- and opens the socket its events come through
+	// AppToken stores the app-level Socket Mode token (xapp-).
 	AppToken = Key + ".app_token"
-	// A message that opens by calling another person is left to them
+	// IgnoreOthers ignores channel messages addressed to another user first.
 	IgnoreOthers = Key + ".ignore_other_user_mentions"
-	// People whose messages posted through Slack's API count as theirs rather than as a bot's
+	// APIPeople lists Slack user IDs treated as human senders even when posting via the API.
 	APIPeople = Key + ".api_human_users"
-	// Emoji that, set on a message, hand that message to the agent, and the channel, with a thread after a colon, those go to
+	// Triggers lists emoji reactions that dispatch a message to the agent, routed to TriggerTarget.
 	Triggers      = Key + ".reaction_triggers"
 	TriggerTarget = Key + ".reaction_trigger_target"
-	// A message written in a direct chat outside any thread is answered in a thread under it, each thread a talk of its own
+	// DirectThreads treats each top-level DM thread as a separate session.
 	DirectThreads = Key + ".dm_top_level_threads_as_sessions"
-	// A thread of a direct chat is named after the talk in it
+	// ThreadTitles automatically titles DM threads from the session topic.
 	ThreadTitles = Key + ".assistant_thread_titles"
-	// What the app posts in a thread shows in the channel as well
+	// Broadcast also posts thread replies back to the parent channel.
 	Broadcast = Key + ".reply_broadcast"
-	// What the app posts shows previews of the pages its links lead to, and of the images and videos they lead to
+	// LinkPreviews and MediaPreviews control Slack link and media unfurling on outgoing replies.
 	LinkPreviews  = Key + ".unfurl_links"
 	MediaPreviews = Key + ".unfurl_media"
-	// How a reply is laid out: in Slack's own marks, as Markdown Slack lays out itself, or in blocks
+	// Layout selects how outgoing replies are formatted (mrkdwn, markdown, or blocks).
 	Layout = Key + ".reply_layout"
-	// A reply laid out in blocks or as Markdown has buttons under it for a thumb up or down, which reach the agent as that emoji
+	// Feedback adds thumbs-up/down buttons under block or Markdown replies.
 	Feedback = Key + ".feedback_buttons"
-	// Prompts Slack offers a user who opens a talk with the app, and the line above them
+	// Prompts and PromptsTitle configure suggested prompts shown in new Slack threads.
 	Prompts      = Key + ".suggested_prompts"
 	PromptsTitle = Key + ".suggested_prompts_title"
 )
 
-// Ways a reply is laid out
+// Reply layout modes.
 const (
 	LayoutText     = "text"
 	LayoutMarkdown = "markdown"
 	LayoutBlocks   = "blocks"
 )
 
-// Fields of one suggested prompt: what its button says, and the message a press of it sends
+// Prompt defines a suggested prompt button label and submitted message text.
 const (
 	PromptTitle   = "title"
 	PromptMessage = "message"

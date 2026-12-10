@@ -16,24 +16,24 @@ import (
 )
 
 const (
-	// Least of the graphics' memory left to other programs, and the share of it left on a larger card
+	// Minimum GPU memory reserved for other programs, and the fraction reserved on larger cards.
 	marginFloor = int64(2) << 30
 	marginShare = 0.09
-	// Share of shared memory the models leave to the system and its programs
+	// Fraction of unified memory reserved for the system and other programs.
 	sharedHeadroom = 0.20
-	// Bytes left free beside the memory other programs hold now, as a launch plans against what is free
+	// Minimum GPU memory left free alongside memory already used by other programs at launch.
 	launchHeadroom = int64(1) << 30
-	// How long the devices an engine lists are kept, as listing them starts its server
+	// Cache TTL for listed devices, since probing them spawns the binary.
 	devicesFresh = time.Minute
 )
 
-// One device an engine lists: its name such as CUDA0, what it is, and its memory and what of it is free
+// Device represents a compute device reported by llama-server --list-devices.
 type Device struct {
 	Name, Description string
 	Memory, Free      int64
 }
 
-// A line of llama-server --list-devices: name, description, memory and free memory in MiB
+// deviceLine parses one line of llama-server --list-devices output (name, description, total MiB, free MiB).
 var deviceLine = regexp.MustCompile(`^\s*([A-Za-z0-9_]+):\s*(.*?)\s*\((\d+)\s*MiB,\s*(\d+)\s*MiB free\)\s*$`)
 
 var listed struct {
@@ -47,8 +47,7 @@ type listing struct {
 	err     error
 }
 
-// What the engine of the binary runs models on, as its --list-devices says, read in its own folder with its libraries first. Kept a
-// minute for each binary. An error says why it could not list any, its own words where it said them
+// Devices runs binary --list-devices in its own directory with bundled libraries first and caches the result for one minute.
 func Devices(binary string) ([]Device, error) {
 	listed.mu.Lock()
 	if listed.read == nil {
@@ -87,7 +86,7 @@ func Devices(binary string) ([]Device, error) {
 	return devices, err
 }
 
-// Bytes the models leave to other programs of a pool of memory: what the settings say, otherwise the share of it, at least the floor
+// margin returns the memory reserved for other programs from pool: the configured reserve or max(marginFloor, pool*marginShare).
 func (e *Engine) margin(pool int64) int64 {
 	if reserve := int64(e.config.GetInt(llamacppconfig.Reserve)); reserve > 0 {
 		return reserve
@@ -95,9 +94,8 @@ func (e *Engine) margin(pool int64) int64 {
 	return max(marginFloor, int64(float64(pool)*marginShare))
 }
 
-// What this computer has to hold models in. Planning, the memory it has in all, which a download is priced against. Otherwise the memory
-// free now. The graphics are the device the engine in use lists first, otherwise the first graphics processor the system names. A computer
-// with none, or one whose engine is the CPU's, holds models in its own memory
+// Budget returns the memory budget for models. When planning is true, it uses total memory for download sizing; otherwise it uses
+// currently available memory. Systems without a GPU or using the CPU backend use shared system memory.
 func (e *Engine) Budget(planning bool) Budget {
 	memory, _ := proc.ReadMemory()
 	backend, binary := e.serving()
@@ -135,8 +133,8 @@ func (e *Engine) Budget(planning bool) Budget {
 	return Budget{Usable: max(0, usable-e.margin(gpu.Memory)), Device: gpu.Memory, RAM: ram, GPU: gpu.Title(), Lazy: e.lazyReads()}
 }
 
-// Budget of models held in the computer's own memory, as on Apple silicon, integrated graphics or no graphics at all: what it may use less
-// the share left to the system. On Windows the memory it may still commit now caps it
+// sharedBudget computes a budget backed by system RAM (Apple silicon, integrated GPUs, or CPU-only). On Windows, available commit charge
+// caps usable memory.
 func (e *Engine) sharedBudget(total, available int64, planning bool, gpu string) Budget {
 	base := total
 	if !planning {
@@ -154,7 +152,7 @@ func (e *Engine) sharedBudget(total, available int64, planning bool, gpu string)
 	return b
 }
 
-// The first graphics processor the system names, discrete ones first. None on a computer without
+// firstGPU returns the primary GPU (discrete preferred), or a zero value if none is present.
 func (e *Engine) firstGPU() proc.GPU {
 	if gpus := proc.ReadGPUs(); len(gpus) > 0 {
 		return gpus[0]
@@ -162,8 +160,7 @@ func (e *Engine) firstGPU() proc.GPU {
 	return proc.GPU{}
 }
 
-// Budget of a launch beside what other programs hold of the graphics now, the model's own bytes counted as free. The capacity budget's
-// graphics share capped by it
+// launchBudget caps capacity.Usable against currently free memory, crediting back own bytes already used by the model.
 func (e *Engine) launchBudget(capacity Budget, own int64) Budget {
 	live := capacity
 	if capacity.Shared {

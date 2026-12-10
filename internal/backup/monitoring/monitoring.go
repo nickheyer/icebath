@@ -8,10 +8,10 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/monitoring"
 )
 
-// How often the backups are looked at for what changed
+// Polling interval for checking backup status.
 const look = time.Minute
 
-// Kinds of event of the backups
+// Backup monitoring event names.
 const (
 	taken  = "icebath.backup.taken"
 	failed = "icebath.backup.failed"
@@ -21,8 +21,7 @@ type measures struct {
 	backup *backup.Backup
 }
 
-// What the backups measure of themselves and tell of: how long ago the schedule took the last and whether it failed, when it takes the
-// next, the archives and snapshots kept, and each backup of the schedule as it is taken or fails
+// Register registers backup metrics and events with the monitoring host.
 func Register(host *monitoring.Monitoring, bk *backup.Backup) {
 	host.Register(measures{backup: bk})
 }
@@ -35,7 +34,7 @@ func (m measures) Metrics() []monitoring.Metric {
 		})
 	}
 	return []monitoring.Metric{
-		{Name: "icebath.backup.last", About: "Time since the schedule last took a backup, by what it took and whether it failed", Unit: "s",
+		{Name: "icebath.backup.last", About: "Seconds since the last scheduled backup, labeled by type and failure status", Unit: "s",
 			Kind: monitoring.Gauge, Labels: []monitoring.Label{{Name: "what"}, {Name: "failed", Values: []string{"true", "false"}}},
 			Read: func(context.Context) []monitoring.Point {
 				last, ok := m.backup.Last()
@@ -48,7 +47,7 @@ func (m measures) Metrics() []monitoring.Metric {
 				}
 				return []monitoring.Point{{Labels: map[string]string{"what": last.What, "failed": failing}, Value: time.Since(last.At).Seconds()}}
 			}},
-		{Name: "icebath.backup.next", About: "Time until the schedule takes its next backup", Unit: "s", Kind: monitoring.Gauge,
+		{Name: "icebath.backup.next", About: "Seconds until the next scheduled backup", Unit: "s", Kind: monitoring.Gauge,
 			Read: func(context.Context) []monitoring.Point {
 				next, ok := m.backup.Next()
 				if !ok {
@@ -56,11 +55,11 @@ func (m measures) Metrics() []monitoring.Metric {
 				}
 				return []monitoring.Point{{Value: max(time.Until(next).Seconds(), 0)}}
 			}},
-		{Name: "icebath.backup.archives", About: "Backup archives kept", Unit: "{archive}", Kind: monitoring.Gauge,
+		{Name: "icebath.backup.archives", About: "Number of stored backup archives", Unit: "{archive}", Kind: monitoring.Gauge,
 			Read: func(ctx context.Context) []monitoring.Point {
 				return []monitoring.Point{{Value: float64(len(archives(ctx)))}}
 			}},
-		{Name: "icebath.backup.archives.size", About: "Total size of backup archives", Unit: "By", Kind: monitoring.Gauge,
+		{Name: "icebath.backup.archives.size", About: "Total backup archive size in bytes", Unit: "By", Kind: monitoring.Gauge,
 			Read: func(ctx context.Context) []monitoring.Point {
 				var size int64
 				for _, archive := range archives(ctx) {
@@ -68,7 +67,7 @@ func (m measures) Metrics() []monitoring.Metric {
 				}
 				return []monitoring.Point{{Value: float64(size)}}
 			}},
-		{Name: "icebath.backup.snapshots", About: "Snapshots kept", Unit: "{snapshot}", Kind: monitoring.Gauge,
+		{Name: "icebath.backup.snapshots", About: "Number of stored snapshots", Unit: "{snapshot}", Kind: monitoring.Gauge,
 			Read: func(context.Context) []monitoring.Point {
 				snapshots, err := m.backup.Snapshots()
 				if err != nil {
@@ -82,12 +81,12 @@ func (m measures) Metrics() []monitoring.Metric {
 func (measures) Happenings() []monitoring.Happening {
 	what := []monitoring.Label{{Name: "what"}}
 	return []monitoring.Happening{
-		{Name: taken, About: "The schedule took a backup", Severity: monitoring.Info, Labels: what},
-		{Name: failed, About: "The schedule could not take a backup", Severity: monitoring.Error, Labels: what},
+		{Name: taken, About: "Scheduled backup completed", Severity: monitoring.Info, Labels: what},
+		{Name: failed, About: "Scheduled backup failed", Severity: monitoring.Error, Labels: what},
 	}
 }
 
-// Looks at what the schedule took last every minute and tells of each backup since the last look
+// Watch polls for newly completed scheduled backups every minute and emits events.
 func (m measures) Watch(ctx context.Context, tell func(monitoring.Event)) {
 	seen, first := time.Time{}, true
 	for {

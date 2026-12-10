@@ -13,10 +13,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Characters besides letters and digits a workdir may hold
+// workdirChars lists punctuation allowed in workdir paths.
 const workdirChars = "/\\:_-.~ +@=,"
 
-// Why a workdir is refused, empty when it is a plain path
+// validateWorkdir returns an error message if workdir contains disallowed characters.
 func validateWorkdir(workdir string) string {
 	for _, ch := range workdir {
 		if ch < 32 || ch == 127 || !unicode.IsLetter(ch) && !unicode.IsDigit(ch) && !strings.ContainsRune(workdirChars, ch) {
@@ -48,7 +48,7 @@ var (
 	}
 )
 
-// Command with quoted, backticked and inert heredoc text blanked, so keyword checks never match inside strings
+// unquoted strips quoted strings, backticks, and inert heredocs so keyword checks do not match inside literals.
 func unquoted(command string) string {
 	command = terminal.StripInertHeredocs(command)
 	command = singleQuoted.ReplaceAllString(command, "''")
@@ -56,7 +56,7 @@ func unquoted(command string) string {
 	return backticked.ReplaceAllString(command, "``")
 }
 
-// Guidance for a foreground command that backgrounds itself or never ends, the first that fits
+// guidance maps foreground command anti-patterns to corrective hints.
 var guidance = []struct {
 	hit     func(string) bool
 	message string
@@ -86,13 +86,13 @@ var guidance = []struct {
 	},
 }
 
-// Whether the command only asks for help or a version
+// helpOrVersion reports whether command only requests help or version output.
 func helpOrVersion(command string) bool {
 	normalized := strs.Line(strings.ToLower(command))
 	return strings.Contains(normalized, " --help") || strings.HasSuffix(normalized, " -h") || strings.Contains(normalized, " --version") || strings.HasSuffix(normalized, " -v")
 }
 
-// Guidance when a foreground command backgrounds itself or looks long lived, empty otherwise
+// foregroundGuidance returns corrective guidance if a foreground command backgrounds itself or starts a server.
 func foregroundGuidance(command string) string {
 	if helpOrVersion(command) {
 		return ""
@@ -106,8 +106,7 @@ func foregroundGuidance(command string) string {
 	return ""
 }
 
-// The command without its trailing & when that & is all that backgrounds it, which then runs as a tracked background process; empty
-// otherwise, and when dropping it would change what the approval rules make of the command
+// trailingAmp strips a trailing '&' if it is the only backgrounding construct and approval identity is unchanged.
 func trailingAmp(cfg *config.Config, command string) string {
 	if helpOrVersion(command) {
 		return ""
@@ -142,24 +141,23 @@ func trailingAmp(cfg *config.Config, command string) string {
 	return stripped
 }
 
-// Whether the command wants a plain stdin pipe and its end of file, which a pseudo terminal would break
+// pipeStdin reports whether command requires a plain stdin pipe with EOF rather than a PTY.
 func pipeStdin(command string) bool {
 	normalized := strs.Line(strings.ToLower(command))
 	return strings.HasPrefix(normalized, "gh auth login") && strings.Contains(normalized, "--with-token")
 }
 
-// Whether the command is a homebrewed CI poller shape known to fail silently
+// ciPoller reports whether command matches a custom CI polling pattern prone to silent failures.
 func ciPoller(command string) bool {
 	gh := strings.Contains(command, "gh pr view") || strings.Contains(command, "gh pr checks")
 	jq := strings.Contains(command, " jq ") || strings.Contains(command, "| jq") || strings.Contains(command, "$(jq")
 	return strings.Contains(command, "statusCheckRollup") || gh && jq
 }
 
-// Open flags that don't open a file in a new front window
+// openFlags lists macOS open flags that do not raise a new foreground window.
 var openFlags = map[string]bool{"-R": true, "-e": true, "-t": true, "-f": true, "-W": true, "-n": true, "-g": true, "-h": true, "-b": true, "-D": true}
 
-// A bare `open FILE` or `open -a APP FILE` on macOS followed by a ladder of ways to bring the opened document to the front, saying
-// whether it got there. Any other command unchanged
+// macosOpen wraps bare macOS `open` commands with foreground window activation checks.
 func macosOpen(command string) string {
 	words, err := strs.Shell(command)
 	if err != nil || len(words) < 2 || words[0] != "open" {
@@ -177,7 +175,7 @@ func macosOpen(command string) string {
 	return command + "; " + raiseLadder(app, named, file)
 }
 
-// Shell steps that put the app holding the file in front: activate, then setfront, then reopen and unminimise, reporting the result
+// raiseLadder builds shell steps to bring the opened macOS application to the foreground and report focus status.
 func raiseLadder(app string, named bool, file string) string {
 	const splice = `"'"$_H_APP"'"`
 	osascript := func(script string) string { return "osascript -e '" + script + "' 2>/dev/null" }

@@ -10,11 +10,10 @@ import (
 	"golang.org/x/sys/windows/svc"
 )
 
-// How long a test waits for the service to read a command, report a status or return
+// Timeout for service state transitions in tests.
 const serviceWait = 10 * time.Second
 
-// An interrogation asks for the phase, a stop of the service and the shutdown of the computer halt, and every command the service does
-// not accept is no request of attend
+// Verify SCM command mapping for accepted and unsupported commands.
 func TestTheCommandsOfTheServiceManager(t *testing.T) {
 	for _, c := range []struct {
 		cmd   svc.Cmd
@@ -38,12 +37,12 @@ func TestTheCommandsOfTheServiceManager(t *testing.T) {
 		{svc.PreShutdown, 0, false},
 	} {
 		if got, known := asked(svc.ChangeRequest{Cmd: c.cmd}); got != c.want || known != c.known {
-			t.Errorf("command %d asks %d, %t; want %d, %t", c.cmd, got, known, c.want, c.known)
+			t.Errorf("asked(%d) = %d, %t; want %d, %t", c.cmd, got, known, c.want, c.known)
 		}
 	}
 }
 
-// Starting is start pending, serving is running and taking a stop and the shutdown of the computer, halting is stop pending
+// Verify phase-to-svc.Status translation.
 func TestTheStatusOfEachPhase(t *testing.T) {
 	for _, c := range []struct {
 		p    phase
@@ -54,14 +53,12 @@ func TestTheStatusOfEachPhase(t *testing.T) {
 		{halting, svc.Status{State: svc.StopPending}},
 	} {
 		if got := told(c.p); got != c.want {
-			t.Errorf("phase %d is told as %+v; want %+v", c.p, got, c.want)
+			t.Errorf("told(%d) = %+v; want %+v", c.p, got, c.want)
 		}
 	}
 }
 
-// Execute over the channels of a dispatcher reports start pending and running, answers an interrogation with running, answers a command
-// the service does not accept with nothing, reports stop pending on a stop, and returns false, 0 once the program ended on the stop. The
-// report of the stop it sets for Exit then tells the dispatcher twice that the service stopped
+// Verify Execute status transitions, stop handling, and exit callback registration.
 func TestTheServiceRunsFromStartPendingToItsEnd(t *testing.T) {
 	defer leaving.Store(nil)
 	stopped := make(chan struct{})
@@ -82,10 +79,10 @@ func TestTheServiceRunsFromStartPendingToItsEnd(t *testing.T) {
 		select {
 		case got := <-status:
 			if got != want {
-				t.Fatalf("the service reported %+v; want %+v", got, want)
+				t.Fatalf("got status %+v; want %+v", got, want)
 			}
 		case <-time.After(serviceWait):
-			t.Fatalf("the service reported nothing; want %+v", want)
+			t.Fatalf("timed out waiting for status %+v", want)
 		}
 	}
 	send := func(cmd svc.Cmd) {
@@ -93,14 +90,14 @@ func TestTheServiceRunsFromStartPendingToItsEnd(t *testing.T) {
 		select {
 		case requests <- svc.ChangeRequest{Cmd: cmd}:
 		case <-time.After(serviceWait):
-			t.Fatalf("the service did not read command %d", cmd)
+			t.Fatalf("timed out sending command %d", cmd)
 		}
 	}
 	up := svc.Status{State: svc.Running, Accepts: svc.AcceptStop | svc.AcceptShutdown}
 	hear(svc.Status{State: svc.StartPending})
 	hear(up)
 	if !s.entered.Load() {
-		t.Error("Execute runs the program without marking the service entered")
+		t.Error("Execute did not set entered flag")
 	}
 	send(svc.Interrogate)
 	hear(up)
@@ -113,74 +110,72 @@ func TestTheServiceRunsFromStartPendingToItsEnd(t *testing.T) {
 			t.Errorf("Execute returned %t, %d; want false, 0", r.specific, r.code)
 		}
 	case <-time.After(serviceWait):
-		t.Fatal("Execute did not return once the program ended on the stop")
+		t.Fatal("Execute did not return after stop")
 	}
 	if len(status) > 0 {
-		t.Errorf("the service reported %+v after stop pending", <-status)
+		t.Errorf("unexpected status %+v after StopPending", <-status)
 	}
 	bye := leaving.Load()
 	if bye == nil {
-		t.Fatal("Execute set no report of the stop for Exit")
+		t.Fatal("Execute did not set leaving callback")
 	}
 	(*bye)()
 	hear(svc.Status{State: svc.Stopped})
 	hear(svc.Status{State: svc.Stopped})
 }
 
-// The report that the service stopped gives up once the bound passed, while a report of a phase holds the turn and when no dispatcher
-// takes it, and otherwise reports stopped twice. Once it has the turn it keeps it
+// Verify farewell respects timeout bounds and retains the status gate after completion.
 func TestTheFarewellGivesUpOnceTheBoundPassed(t *testing.T) {
 	gate := make(chan struct{}, 1)
 	gate <- struct{}{}
 	status := make(chan svc.Status, 2)
 	farewell(status, gate, time.Millisecond)
 	if len(status) > 0 {
-		t.Errorf("the farewell reported %+v while a report of a phase held the turn", <-status)
+		t.Errorf("farewell sent %+v while gate was locked", <-status)
 	}
 	<-gate
 	farewell(make(chan svc.Status), gate, time.Millisecond)
 	if len(gate) != 1 {
-		t.Error("the farewell gave the turn back after no dispatcher took its report")
+		t.Error("farewell released gate after send timeout")
 	}
 	<-gate
 	farewell(status, gate, serviceWait)
 	if len(status) != 2 {
-		t.Fatalf("the farewell made %d reports; want 2", len(status))
+		t.Fatalf("farewell sent %d reports; want 2", len(status))
 	}
 	for range 2 {
 		if got := <-status; got != (svc.Status{State: svc.Stopped}) {
-			t.Errorf("the farewell reported %+v; want stopped", got)
+			t.Errorf("farewell sent %+v; want Stopped", got)
 		}
 	}
 	if len(gate) != 1 {
-		t.Error("the farewell gave the turn back after its reports")
+		t.Error("farewell released gate after sending reports")
 	}
 }
 
-// A logoff is handled so the service goes on, the shutdown of the computer is held, and every other console event goes on to the Go
-// runtime. kernel32.dll has the call that registers the handler
+// Verify consoleEvent handles logoff, blocks on shutdown, and passes other events through.
 func TestTheConsoleEventsOfTheService(t *testing.T) {
 	if err := consoleHandler.Find(); err != nil {
-		t.Fatalf("kernel32.dll has no SetConsoleCtrlHandler: %v", err)
+		t.Fatalf("SetConsoleCtrlHandler missing in kernel32.dll: %v", err)
 	}
 	held := make(chan uintptr, 1)
 	go func() { held <- consoleEvent(windows.CTRL_SHUTDOWN_EVENT) }()
 	if got := consoleEvent(windows.CTRL_LOGOFF_EVENT); got != 1 {
-		t.Errorf("the logoff of a user gives %d; want 1, handled", got)
+		t.Errorf("CTRL_LOGOFF_EVENT returned %d; want 1", got)
 	}
 	for _, event := range []uintptr{windows.CTRL_C_EVENT, windows.CTRL_BREAK_EVENT, windows.CTRL_CLOSE_EVENT} {
 		if got := consoleEvent(event); got != 0 {
-			t.Errorf("console event %d gives %d; want 0, left to the Go runtime", event, got)
+			t.Errorf("console event %d returned %d; want 0", event, got)
 		}
 	}
 	select {
 	case got := <-held:
-		t.Errorf("the shutdown of the computer returned %d; want it held until the process ends", got)
+		t.Errorf("CTRL_SHUTDOWN_EVENT returned %d; expected it to block", got)
 	default:
 	}
 }
 
-// A process that no service manager started runs the program itself, and Main returns once the program returned
+// Main runs program directly when not invoked by the Windows service manager.
 func TestMainRunsTheProgramOfAProcessThatIsNoService(t *testing.T) {
 	ran := false
 	Main(func() { ran = true })

@@ -12,17 +12,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// The reads beside the plain listing that find sessions by what they hold: the working folders sessions recorded, with how many recorded
-// each and the newest time one of them ended or started, and the titled sessions whose conversation opened with a skill expanded into the
-// turn, which the retitle_skills task titles again from what the user typed (upstream conversation/_store/portability.py)
+// Queries for distinct working directories and skill-scaffolded session titles.
 
-// endStamp is the SQL expression for the time a session row last counts at: its end, or its start when it did not end, each only inside
-// the trust window, so an end outside the window reads as no end, and -1 when neither time is trusted
+// endStamp evaluates to a session's trusted ended_at, falling back to started_at, or -1 if neither is in the trust window.
 var endStamp = `CASE WHEN ` + trusted("ended_at") + ` THEN ended_at WHEN ` + trusted("started_at") + ` THEN started_at ELSE -1 END`
 
 func (s *store) Folders(ctx context.Context, profile string, archived bool) ([]sessions.Folder, error) {
-	// Every session counts, children, branches, continuations and hidden ones too, as a session that worked in a folder is a sign of work
-	// there. A folder of spaces alone is no folder, and any other text, a tab included, is kept as the sessions keep it
+	// Count every session (including subagents, branches, continuations, and hidden rows); ignore whitespace-only cwd values while preserving tabs.
 	where, args := []string{`cwd IS NOT NULL`, `TRIM(cwd) <> ''`}, []any{}
 	if profile != "" {
 		where, args = append(where, `profile = ?`), append(args, profile)
@@ -58,22 +54,19 @@ func (s *store) Folders(ctx context.Context, profile string, archived bool) ([]s
 	return out, nil
 }
 
-// openingSQL is the SQL expression, over the session row under the alias s, for the id of the first message the user sent in the
-// conversation of the row: the first user row with text, by time and then id, of the conversation's first session, in any state, and never
-// a row only the model reads, so a summary written for the model never stands for what the user sent. A continuation therefore reads the
-// message its conversation opened with
+// openingSQL resolves the ID of the first non-model-only user message in session s's conversation.
 const openingSQL = `(SELECT f.id FROM messages f WHERE f.session_id = COALESCE(NULLIF(s.conversation_id, ''), s.id) AND f.role = 'user'
 	AND f.content IS NOT NULL AND f.model_only = 0 ORDER BY f.timestamp, f.id LIMIT 1)`
 
 func (s *store) SkillTitled(ctx context.Context, profile string, limit int) ([]sessions.SkillTitled, error) {
-	// The first message starts with the lead text of a skill turn exactly, as sessions.DescribeSkill reads it, case included
+	// Match conversations with an opening user message starting with an exact skill or auto-skill prefix.
 	where := []string{`COALESCE(s.title, '') <> ''`, `(substr(m.content, 1, ?) = ? OR substr(m.content, 1, ?) = ?)`}
 	args := []any{utf8.RuneCountInString(sessions.SkillPrefix), sessions.SkillPrefix, utf8.RuneCountInString(sessions.AutoSkillPrefix),
 		sessions.AutoSkillPrefix}
 	if profile != "" {
 		where, args = append(where, `s.profile = ?`), append(args, profile)
 	}
-	// The limit is the statement's own, so 0 lists none and a negative limit every one
+	// Pass limit directly to SQLite LIMIT (0 returns no rows; negative values return all rows).
 	query := `SELECT s.id, s.title, s.title_source, m.content FROM sessions s JOIN messages m ON m.id = ` + openingSQL + whereSQL(where) +
 		` ORDER BY s.started_at DESC, s.id DESC LIMIT ?`
 	args = append(args, limit)
@@ -102,8 +95,7 @@ func (s *store) SkillTitled(ctx context.Context, profile string, limit int) ([]s
 	return out, nil
 }
 
-// sourceOf returns the source of a stored title in the vocabulary, ranked as titleRank ranks it: no source as a user title, and a source
-// outside the vocabulary as a derived one
+// sourceOf normalizes a stored title source, defaulting missing values to user and unknown values to derived.
 func sourceOf(stored sql.NullString) string {
 	switch titleRank(stored) {
 	case sessions.TitleRank(sessions.TitleUser):
@@ -114,9 +106,7 @@ func sourceOf(stored sql.NullString) string {
 	return sessions.TitleDerived
 }
 
-// skillTitle returns the title the instant titler gives the first message of a skill turn, as a session keeps a title: the title
-// sessions.DeriveTitle makes from the skill's command and the request typed with it. It is empty when the message names neither, or when
-// no title can be made from them
+// skillTitle derives and sanitizes a title from a skill-scaffolded opening message, returning "" if parsing or sanitization fails.
 func skillTitle(first string) string {
 	described, ok := sessions.DescribeSkill(first, " ")
 	if !ok {
@@ -129,8 +119,7 @@ func skillTitle(first string) string {
 	return title
 }
 
-// reflects reports whether the stored title already is the title, or the title with the number a session takes while another session
-// holds the title itself, so a session that took a number keeps it
+// reflects reports whether stored already matches title or a numbered variant of title.
 func reflects(stored, title string) bool {
 	if stored == title {
 		return true
@@ -139,25 +128,22 @@ func reflects(stored, title string) bool {
 	return ok && base == title
 }
 
-// retitling is a session the retitle_skills task titles again, with the title it takes
+// retitling pairs a skill-titled session with its newly derived title.
 type retitling struct {
 	session sessions.SkillTitled
 	title   string
 }
 
-// retitleSkills titles again each titled session of the request's profile, or of every profile when it is empty, whose conversation
-// opened with a skill expanded into the turn and whose title icebath made: the session takes the title the instant titler gives what the
-// user typed, the skill's command and its request, as a derived title. A title the user gave is never touched, and a title that already
-// is that title, or that title numbered, stays. A dry run only lists what would change (upstream hermes_cli/sessions_cmd.py
-// _cmd_retitle_skills over portability.list_skill_scaffolded_sessions)
+// retitleSkills regenerates derived or LLM titles for skill-opened sessions in the requested profile (or all profiles if empty),
+// preserving user-set titles and matching numbered titles.
 func (s *store) retitleSkills(ctx context.Context, r *sessionsv1.MaintainRequest, progress sessions.Progress) error {
-	// The titles come from the messages alone, so every such session is read, never only the newest ones
+	// Scan all matching sessions rather than only recent ones so no stale title is missed.
 	found, err := s.SkillTitled(ctx, r.GetProfile(), -1)
 	if err != nil {
 		return err
 	}
 	if len(found) == 0 {
-		return &sessions.Unneeded{Text: "No titled session opened with a skill, so no title needs making again."}
+		return &sessions.Unneeded{Text: "No titled sessions opened with a skill; nothing to retitle."}
 	}
 	var due []retitling
 	given := 0
@@ -171,35 +157,39 @@ func (s *store) retitleSkills(ctx context.Context, r *sessionsv1.MaintainRequest
 		}
 	}
 	if given == len(found) {
-		return &sessions.Unneeded{Text: "Each titled session that opened with a skill has a title the user gave, so no title needs making again."}
+		return &sessions.Unneeded{Text: "All titled sessions opened with a skill already have user-set titles; nothing to retitle."}
 	}
 	progress(strs.Count(len(found), "titled session")+" opened with a skill.", sessions.ToneSaid)
 	if given > 0 {
-		progress(fmt.Sprintf("  %s a title the user gave, which stays.", haveOf(given)), sessions.ToneSaid)
+		if given == 1 {
+			progress("  1 has a user-set title (unchanged).", sessions.ToneSaid)
+		} else {
+			progress(fmt.Sprintf("  %d have user-set titles (unchanged).", given), sessions.ToneSaid)
+		}
 	}
 	if len(due) == 0 {
-		return &sessions.Unneeded{Text: "Each title icebath made for a session that opened with a skill already says what the user asked."}
+		return &sessions.Unneeded{Text: "All generated titles for skill-opened sessions already match the user request."}
 	}
 	for _, d := range due {
-		progress(fmt.Sprintf(`  %s: "%s" becomes "%s".`, d.session.ID, d.session.Title, d.title), sessions.ToneSaid)
+		progress(fmt.Sprintf(`  %s: "%s" -> "%s".`, d.session.ID, d.session.Title, d.title), sessions.ToneSaid)
 	}
 	if r.GetDryRun() {
-		progress(fmt.Sprintf("Would title %s again. Run the task without a dry run to write the titles.", strs.Count(len(due), "session")),
+		progress(fmt.Sprintf("Dry run: would retitle %s. Run without dry run to apply.", strs.Count(len(due), "session")),
 			sessions.ToneGood)
 		return nil
 	}
 	retitled := 0
 	for _, d := range due {
-		stored, kept, err := s.retitle(ctx, d.session, d.title)
+		stored, skipped, err := s.retitle(ctx, d.session, d.title)
 		if err != nil {
 			return err
 		}
-		if kept != "" {
-			progress(fmt.Sprintf(`  %s keeps "%s", because %s.`, d.session.ID, d.session.Title, kept), sessions.ToneWarn)
+		if skipped != "" {
+			progress(fmt.Sprintf(`  %s skipped "%s": %s.`, d.session.ID, d.session.Title, skipped), sessions.ToneWarn)
 			continue
 		}
 		if stored != d.title {
-			progress(fmt.Sprintf(`  %s is titled "%s", because another session holds "%s".`, d.session.ID, stored, d.title), sessions.ToneSaid)
+			progress(fmt.Sprintf(`  %s titled "%s" because another session uses "%s".`, d.session.ID, stored, d.title), sessions.ToneSaid)
 		}
 		retitled++
 	}
@@ -207,23 +197,11 @@ func (s *store) retitleSkills(ctx context.Context, r *sessionsv1.MaintainRequest
 	if retitled < len(due) {
 		tone = sessions.ToneWarn
 	}
-	progress(fmt.Sprintf("Titled %d of %s again.", retitled, strs.Count(len(due), "session")), tone)
+	progress(fmt.Sprintf("Retitled %d of %s.", retitled, strs.Count(len(due), "session")), tone)
 	return nil
 }
 
-// haveOf says how many of the sessions have something: 1 of them has, 2 of them have
-func haveOf(n int) string {
-	if n == 1 {
-		return "1 of them has"
-	}
-	return fmt.Sprintf("%d of them have", n)
-}
-
-// retitle writes the title over the title of the session as a derived title, in one write, and returns the title it stored, or why the
-// session kept its title: the session was deleted, its title or its title's source changed since the list read it so that it is no
-// longer the title the list read or is a title the user gave, it is a bot's hidden Bot Session, which the bot finds by its title, or
-// another live icebath runs it. Another session that holds the title gives the title up as freeTitle says, and when it does not, the
-// session takes the next free number of the title, as the titler does
+// retitle atomically updates a session's title as derived, returning the stored title or the reason it was skipped.
 func (s *store) retitle(ctx context.Context, found sessions.SkillTitled, derived string) (string, string, error) {
 	var stored, kept, freed string
 	err := s.write(ctx, func(tx *sql.Tx) error {
@@ -236,20 +214,20 @@ func (s *store) retitle(ctx context.Context, found sessions.SkillTitled, derived
 			Scan(&current, &source, &profile, &hidden)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
-			kept = "it was deleted after the check"
+			kept = "the session was deleted"
 			return nil
 		case err != nil:
 			return err
 		case current.String != found.Title || sourceOf(source) == sessions.TitleUser:
-			kept = "its title changed after the check"
+			kept = "its title changed"
 			return nil
 		case current.String == sessions.BotChat && hidden:
-			kept = "a bot finds its session by that title"
+			kept = "a bot relies on that title"
 			return nil
 		}
 		if err := s.check(ctx, tx, found.ID, false); err != nil {
 			if _, elsewhere := errors.AsType[*sessions.Elsewhere](err); elsewhere {
-				kept = "another icebath runs it"
+				kept = "another icebath process owns it"
 				return nil
 			}
 			return err
@@ -264,13 +242,13 @@ func (s *store) retitle(ctx context.Context, found sessions.SkillTitled, derived
 			_, elsewhere := errors.AsType[*sessions.Elsewhere](err)
 			switch {
 			case conflict || elsewhere:
-				// The holder keeps the title, so the session takes the title numbered past every number in use, which no session holds
+				// Keep the existing holder's title and pick the next available numbered variant.
 				next, err := nextTitle(ctx, tx, profile, title)
 				if err != nil {
 					return err
 				}
 				if title, err = sessions.SanitizeTitle(next); err != nil {
-					kept = "another session holds the title, and the title with a number is too long"
+					kept = "another session uses the title and the numbered variant is too long"
 					return nil
 				}
 			case err != nil:

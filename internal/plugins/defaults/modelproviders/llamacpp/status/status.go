@@ -21,8 +21,7 @@ func Register(registry *status.Registry, e *engine.Engine) {
 	registry.Register(report{engine: e})
 }
 
-// The local models, for a computer that uses them: the server and the models it holds with their memory, and in full the engine, the
-// models of the folder and the folder with its size
+// Sections reports local server, engine, model, and GPU status sections.
 func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	cfg := ask.Config
 	o := r.engine.Overview(ctx, cfg)
@@ -36,7 +35,7 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 		server.Value, server.Mark = fmt.Sprintf("Running on port %d, %s in memory", o.Server.Port, strs.Count(len(o.Loaded), "model")),
 			status.Good
 	case o.Enabled:
-		server.Value, server.Mark = "Starts when a session asks for a local model", status.Off
+		server.Value, server.Mark = "Starts automatically when a local model is used", status.Off
 	default:
 		server.Value, server.Mark = "Stopped", status.Off
 	}
@@ -68,7 +67,7 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 			}
 		}
 		if restarts > 0 {
-			engineRow.Notes = append(engineRow.Notes, fmt.Sprintf("The server ended by itself %s in the last day.", strs.Counted(float64(restarts),
+			engineRow.Notes = append(engineRow.Notes, fmt.Sprintf("Server restarted unexpectedly %s in the last 24 hours.", strs.Counted(float64(restarts),
 				"time")))
 		}
 	}
@@ -80,7 +79,7 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 			row.Mark, row.Notes = status.Bad, []string{m.Problem}
 		}
 		if m.ID == o.Primary {
-			row.Value += ", the model of new sessions"
+			row.Value += ", default for new sessions"
 		}
 		models.Rows = append(models.Rows, row)
 	}
@@ -89,12 +88,12 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 		g := o.GPUs[0]
 		rows = append(rows, status.Row{Label: "GPU", Value: g.Title()})
 	} else {
-		rows = append(rows, status.Row{Label: "GPU", Value: "None; models use the CPU", Mark: status.Off})
+		rows = append(rows, status.Row{Label: "GPU", Value: "None (using CPU)", Mark: status.Off})
 	}
 	return []status.Section{{Name: status.Models, Rows: rows}}
 }
 
-// The log of the server's output, which every icebath of this computer shares
+// Logs returns the managed llama.cpp server log entry.
 func (r report) Logs(*config.Config) []status.Log {
 	return []status.Log{{Title: "Local model server", Path: r.engine.LogPath()}}
 }

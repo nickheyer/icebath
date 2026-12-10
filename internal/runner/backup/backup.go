@@ -11,10 +11,8 @@ func Register(host *backup.Backup) {
 	host.Register(kept{})
 }
 
-// The runs of the profile that ended, the ledger of every attempt of its runs and deliveries with the results waiting to be delivered, and
-// the scripts its jobs run before their runs, and for every profile the services a user took down. The runs going on, the places of its
-// limit, the claim on its schedules, the state of the services of each icebath and the asks of one icebath of another belong to the
-// icebaths running now and never to a backup
+// Keeps declares runner state included in backups (run history, ledger, scripts, and manual service stop markers) while excluding
+// ephemeral process locks and runtime files.
 func (kept) Keeps(*config.Config) []backup.Kept {
 	return []backup.Kept{
 		{Path: "runs", Title: "Runs"},
@@ -23,7 +21,7 @@ func (kept) Keeps(*config.Config) []backup.Kept {
 		{Path: "runs/places", Kind: backup.Never},
 		{Path: "runs/*.lock", Kind: backup.Never},
 		{Path: "scripts", Kind: backup.State, Title: "Job scripts"},
-		{Path: "services/*.down", Shared: true, Kind: backup.State, Title: "Services taken down"},
+		{Path: "services/*.down", Shared: true, Kind: backup.State, Title: "Stopped services"},
 		{Path: "services/*.ask", Shared: true, Kind: backup.Never},
 		{Path: "services/live", Shared: true, Kind: backup.Never},
 	}

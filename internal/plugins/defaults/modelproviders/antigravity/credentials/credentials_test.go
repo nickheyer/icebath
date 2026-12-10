@@ -26,24 +26,24 @@ func TestAgysTokenIsReadNestedOrFlat(t *testing.T) {
 		"expires_in":3599},"auth_method":"consumer","id_token_email":"me@example.com"}`))
 	if !ok || nested.Access != "ya29.n" || nested.Refresh != "1//n" || nested.Email != "me@example.com" ||
 		!nested.Expiry.Equal(time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)) {
-		t.Errorf("a nested token is %+v, %v", nested, ok)
+		t.Errorf("unexpected nested token: %+v, %v", nested, ok)
 	}
 	if flat, ok := tokenJSON([]byte(`{"refresh_token":"1//f"}`)); !ok || flat.Refresh != "1//f" {
-		t.Errorf("a flat token is %+v, %v", flat, ok)
+		t.Errorf("unexpected flat token: %+v, %v", flat, ok)
 	}
 	if _, ok := tokenJSON([]byte(`{"token":{"access_token":"x"}}`)); ok {
-		t.Error("a token with no refresh token was read")
+		t.Error("expected error for token without refresh token")
 	}
 	raw := `{"refresh_token":"1//k"}`
 	for _, wrapped := range []string{"go-keyring-base64:" + base64.StdEncoding.EncodeToString([]byte(raw)),
 		"go-keyring-encoded:" + hex.EncodeToString([]byte(raw)), raw} {
 		if got := unwrapKeyring(wrapped); got != raw {
-			t.Errorf("%q unwraps to %q", wrapped, got)
+			t.Errorf("unwrapKeyring(%q) = %q, want %q", wrapped, got, raw)
 		}
 	}
 }
 
-// The token information of the IDE's unified state, as its protobuf holds it
+// unifiedState encodes a protobuf unified state payload for tests.
 func unifiedState(access, refresh string, expiry time.Time) string {
 	var timestamp []byte
 	timestamp = protowire.AppendTag(timestamp, 1, protowire.VarintType)
@@ -108,10 +108,10 @@ func TestTheIDEsStateIsReadWithoutChangingIt(t *testing.T) {
 	before, _ := os.Stat(path)
 	imported, ok := ideState(path)
 	if !ok || imported.Access != "ya29.ide" || imported.Refresh != "1//ide" || !imported.Expiry.Equal(expiry) {
-		t.Errorf("the IDE's sign-in is %+v, %v", imported, ok)
+		t.Errorf("unexpected IDE sign-in: %+v, %v", imported, ok)
 	}
 	if after, _ := os.Stat(path); !after.ModTime().Equal(before.ModTime()) || after.Size() != before.Size() {
-		t.Error("reading the IDE's state changed it")
+		t.Error("reading IDE state modified the file")
 	}
 	var tokenMessage []byte
 	tokenMessage = protowire.AppendTag(tokenMessage, 3, protowire.BytesType)
@@ -122,12 +122,12 @@ func TestTheIDEsStateIsReadWithoutChangingIt(t *testing.T) {
 	old := filepath.Join(dir, "old", "state.vscdb")
 	database(t, old, map[string]string{legacyKey: base64.StdEncoding.EncodeToString(legacy)})
 	if imported, ok := ideState(old); !ok || imported.Refresh != "1//legacy" {
-		t.Errorf("an older IDE's sign-in is %+v, %v", imported, ok)
+		t.Errorf("unexpected pre-1.16.5 IDE sign-in: %+v, %v", imported, ok)
 	}
 	if _, ok := ideState(filepath.Join(dir, "none.vscdb")); ok {
-		t.Error("a missing state was read")
+		t.Error("expected false for missing state file")
 	}
-	// A state kept in a folder whose name holds ?, # or an escape is read there, and not from a file cut short at the first of them
+	// Paths containing ?, #, or %20 must open the exact file rather than truncating at # or query delimiters.
 	name := "a#b%20c"
 	if runtime.GOOS != "windows" {
 		name += "?d"
@@ -135,10 +135,10 @@ func TestTheIDEsStateIsReadWithoutChangingIt(t *testing.T) {
 	odd := filepath.Join(dir, name, "state.vscdb")
 	database(t, odd, map[string]string{unifiedKey: unifiedState("ya29.odd", "1//odd", expiry)})
 	if imported, ok := ideState(odd); !ok || imported.Access != "ya29.odd" || imported.Refresh != "1//odd" {
-		t.Errorf("the sign-in of an IDE whose state is in %s is %+v, %v", filepath.Dir(odd), imported, ok)
+		t.Errorf("unexpected IDE sign-in from %s: %+v, %v", filepath.Dir(odd), imported, ok)
 	}
 	if _, err := os.Lstat(filepath.Join(dir, "a")); err == nil {
-		t.Error("SQLite made a file named as the folder cut short at #")
+		t.Error("SQLite created a truncated file at #")
 	}
 }
 
@@ -149,7 +149,7 @@ func TestAntigravitysSignInIsFoundWhereItsProgramsKeepIt(t *testing.T) {
 		return map[string]string{"HOME": dir, "XDG_CONFIG_HOME": filepath.Join(dir, "config"), "APPDATA": filepath.Join(dir, "appdata")}[name]
 	}
 	if _, ok := read(getenv); ok {
-		t.Fatal("a sign-in was found in an empty home")
+		t.Fatal("expected no sign-in in empty home")
 	}
 	cli := filepath.Join(dir, ".gemini", "antigravity-cli")
 	if err := os.MkdirAll(cli, 0o700); err != nil {
@@ -163,22 +163,22 @@ func TestAntigravitysSignInIsFoundWhereItsProgramsKeepIt(t *testing.T) {
 	}
 	imported, ok := read(getenv)
 	if !ok || imported.Refresh != "1//legacy-file" || imported.Email != "me@example.com" || !strings.HasSuffix(imported.Where, "antigravity-oauth-token") {
-		t.Errorf("the CLI's sign-in is %+v, %v", imported, ok)
+		t.Errorf("unexpected CLI sign-in: %+v, %v", imported, ok)
 	}
 	if err := os.WriteFile(filepath.Join(cli, "jetski-standalone-oauth-token"), []byte(`{"token":{"refresh_token":"1//current"}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if imported, _ := read(getenv); imported.Refresh != "1//current" {
-		t.Errorf("the present file was not read first: %+v", imported)
+		t.Errorf("primary token file did not take precedence: %+v", imported)
 	}
 	if runtime.GOOS == "linux" {
 		ide := filepath.Join(dir, "config", "Antigravity", "User", "globalStorage", "state.vscdb")
 		if got := databases(getenv); len(got) != 2 || got[0] != ide {
-			t.Errorf("the IDE's states are looked for in %v", got)
+			t.Errorf("unexpected IDE state paths: %v", got)
 		}
 	}
 	if places := places(getenv); len(places) < 4 || !strings.HasPrefix(places[0], "the keyring entry gemini/antigravity") {
-		t.Errorf("the places are %v", places)
+		t.Errorf("unexpected places: %v", places)
 	}
 }
 
@@ -190,19 +190,19 @@ func TestRequestsCarryAntigravitysUserAgent(t *testing.T) {
 	latestRelease = func(context.Context, httpx.Env) release.Identity { calls++; return identity }
 	agent := UserAgent(context.Background(), nil, "")
 	if agent != "antigravity/hub/3.0.0 (aidev_client; os_type="+runtime.GOOS+"; arch="+runtime.GOARCH+"; cl=2000000000)" {
-		t.Errorf("the user agent is %q", agent)
+		t.Errorf("unexpected user agent: %q", agent)
 	}
 	if got := UserAgent(context.Background(), nil, " antigravity/hub/9.9.9 (x) "); got != "antigravity/hub/9.9.9 (x)" {
-		t.Errorf("the user agent set is %q", got)
+		t.Errorf("unexpected explicit user agent: %q", got)
 	}
 	if calls != 1 {
-		t.Fatal("an explicit user agent triggered discovery")
+		t.Fatal("explicit user agent triggered release discovery")
 	}
 	api := API("", "")
 	identity = release.Identity{Version: "3.1.0", Changelist: "2000000001"}
 	for _, headers := range []map[string]string{Client.RequestHeaders(context.Background(), nil), api.RequestHeaders(context.Background(), nil)} {
 		if !strings.Contains(headers["User-Agent"], "hub/3.1.0 ") || !strings.Contains(headers["User-Agent"], "cl=2000000001)") {
-			t.Fatalf("a previously constructed client kept stale headers: %v", headers)
+			t.Fatalf("client headers used stale release info: %v", headers)
 		}
 	}
 }
@@ -224,7 +224,7 @@ func TestSignInReadsTheSameUserAgentOverridesAsAPIRequests(t *testing.T) {
 		if agent != "" {
 			client := oauthClient(agent)
 			if got := client.RequestHeaders(context.Background(), nil)["User-Agent"]; got != test.want {
-				t.Fatalf("OAuth ignored the sign-in's override: %q", got)
+				t.Fatalf("OAuth client ignored sign-in User-Agent override: %q", got)
 			}
 		}
 	}

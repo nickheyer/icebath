@@ -1,10 +1,9 @@
-# German words of pkg/lang: what a catalog that does not read says, and the forms of numbers, lengths of time, sizes, lists and dates
-"The catalog is not YAML that reads: %w": "Der Katalog ist kein lesbares YAML: %w"
-"A catalog is one mapping of texts to their words, and line %d holds something else.": "Ein Katalog ordnet Texten ihre Wörter zu, und Zeile %d enthält etwas anderes."
-"%q is in the catalog twice, the second time on line %d.": "%q steht zweimal im Katalog, das zweite Mal in Zeile %d."
-"Line %d gives %q a form named %q, and a plural has only zero, one, two, few, many and other, each with its words.": "Zeile %d gibt %q eine Form namens %q, und ein Plural hat nur zero, one, two, few, many und other, jede mit ihren Wörtern."
-"%q on line %d has no words for other, which every plural needs.": "%q in Zeile %d hat keine Wörter für other, die jeder Plural braucht."
-"%q on line %d holds neither words nor the forms of a plural.": "%q in Zeile %d enthält weder Wörter noch die Formen eines Plurals."
+"The catalog is not valid YAML: %w": "Der Katalog ist kein gültiges YAML: %w"
+"A catalog must be a YAML mapping, but line %d is not.": "Ein Katalog muss eine YAML-Zuordnung sein, Zeile %d ist aber keine."
+"Duplicate catalog key %q on line %d.": "Doppelter Katalogschlüssel %q in Zeile %d."
+"Line %d gives entry %q invalid plural form %q. Valid forms are zero, one, two, few, many, and other.": "Zeile %d enthält für Eintrag %q die ungültige Pluralform %q. Gültige Formen sind zero, one, two, few, many und other."
+"Plural entry %q on line %d is missing the required 'other' form.": "Dem Pluraleintrag %q in Zeile %d fehlt die erforderliche Form 'other'."
+"Entry %q on line %d must be a string or a plural-form mapping.": "Eintrag %q in Zeile %d muss eine Zeichenkette oder eine Zuordnung von Pluralformen sein."
 "%s day ⟨plural⟩ %s days":
   one: "%s Tag"
   other: "%s Tage"

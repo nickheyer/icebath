@@ -26,13 +26,13 @@ import (
 	"github.com/pelletier/go-toml/v2"
 )
 
-// One platform the extras resolve for: the marker uv names a failed split with and the targets it covers
+// releaseEnvironment maps a uv marker string to matching icebath targets.
 type releaseEnvironment struct {
 	marker  string
 	targets []string
 }
 
-// Platforms icebath runs on, in the marker spelling uv reports
+// Supported targets in uv marker syntax.
 var releaseEnvironments = []releaseEnvironment{
 	{"platform_machine == 'x86_64' and sys_platform == 'linux'", []string{"linux-x64", "linux-x64-musl"}},
 	{"platform_machine == 'aarch64' and sys_platform == 'linux'", []string{"linux-arm64", "linux-arm64-musl", Bionic}},
@@ -47,37 +47,35 @@ var (
 	missingWheel = regexp.MustCompile("([A-Za-z0-9][A-Za-z0-9_.-]*)(?:\\{[^}]*\\})?((?:[<>=!~][^ ]*)?) has no (?:`[^`]*`-compatible wheels|wheels with a matching [a-zA-Z ]+tag)")
 )
 
-// Build tools a backend fetches from the index when the machine lacks them, kept off the PATH its build requirements are asked with
+// Build tools fetched from PyPI when missing locally, hidden from build-dependency introspection.
 var indexBuildTools = map[string]bool{"cmake": true, "cmake3": true, "ninja": true, "ninja-build": true, "patchelf": true}
 
-// Native sources and build files whose presence in an sdist means a compiler builds it
+// File extensions and manifests indicating native code compilation in an sdist.
 var (
 	nativeSuffixes = []string{".c", ".cc", ".cpp", ".cxx", ".pyx", ".rs", ".cu", ".f", ".f90"}
 	nativeFiles    = map[string]bool{"Cargo.toml": true, "CMakeLists.txt": true, "meson.build": true}
 )
 
-// One relock: the pinned uv and interpreter it resolves and probes with, and the sdists it fetched
+// relocking stores shared state while re-resolving Python extras across all platforms.
 type relocking struct {
 	h      *Packages
 	ctx    context.Context
 	uv     string
 	python string
-	// Environment of its uv and build backend runs: the profile's own as its commands get it, with no index that redirects the resolution
+	// Profile environment with index redirects stripped.
 	env map[string]string
-	// Environment of its downloads: the proxy and authorities of the profile working them out
+	// Profile environment used for sdist downloads.
 	network  httpx.Env
 	short    string
 	dir      string
 	sdists   map[string]string
 	requires map[string][]string
 	shadow   string
-	// Folder the whole output of a failed step is kept in, among the logs of the profile working them out
+	// Directory for failure logs.
 	logs string
 }
 
-// Works out again with the pinned uv, for every platform, the Python sets of the names, every declared one when none are named or when the
-// others were not worked out for the pinned Python, and keeps the result over the declared resolutions for every profile of this computer,
-// under the document's lock. The names of the sets whose packages moved
+// relock re-resolves Python sets across all targets using pinned uv and updates extras.json.
 func (h *Packages) relock(ctx context.Context, cfg *config.Config, names []string, r Reporter) ([]string, error) {
 	uvBin, python, _, err := h.toolchain(ctx, cfg, true, true, r)
 	if err != nil {
@@ -123,19 +121,19 @@ func (h *Packages) relock(ctx context.Context, cfg *config.Config, names []strin
 		entry := *declared[name]
 		r.Status(fmt.Sprintf("Resolving the Python packages for %s...", entry.Title))
 		if err := run.lockExtra(name, &entry); err != nil {
-			failure := Failure(entry.Title, fmt.Sprintf("Its Python packages could not be worked out for Python %s. %s", short, sentenceAbout(err.Error(), "")), "none")
+			failure := Failure(entry.Title, fmt.Sprintf("Could not resolve Python packages for Python %s. %s", short, sentenceAbout(err.Error(), "")), "none")
 			if ie, ok := errors.AsType[*InstallError](err); ok {
-				failure.Cause, failure.Log = fmt.Sprintf("Its Python packages could not be worked out for Python %s. %s", short, sentenceAbout(ie.Cause, "")), ie.Log
+				failure.Cause, failure.Log = fmt.Sprintf("Could not resolve Python packages for Python %s. %s", short, sentenceAbout(ie.Cause, "")), ie.Log
 			}
 			return nil, failure
 		}
-		line := fmt.Sprintf("%s takes %s", entry.Title, strs.Count(len(entry.Packages), "Python package"))
+		line := fmt.Sprintf("%s resolved to %s", entry.Title, strs.Count(len(entry.Packages), "Python package"))
 		if len(entry.BuildDeps) > 0 {
 			line += fmt.Sprintf(" and %s", strs.Count(len(entry.BuildDeps), "build requirement"))
 		}
 		line += "."
 		if len(entry.Unsupported) > 0 {
-			line += " None for " + strs.Or(slices.Sorted(maps.Keys(entry.Unsupported))) + "."
+			line += " Unsupported on " + strs.Or(slices.Sorted(maps.Keys(entry.Unsupported))) + "."
 		}
 		r.Line(line, ToneDim)
 		previous := declared[name]
@@ -162,8 +160,7 @@ func (h *Packages) relock(ctx context.Context, cfg *config.Config, names []strin
 	return moved, nil
 }
 
-// Puts back the packages this build pins for a Python set worked out again, under the document's lock. false when the set uses them already
-// or was worked out for another Python than this build's sets, which only pinning that Python puts back
+// resetExtra removes a user override from extras.json if present for the built-in Python version.
 func (h *Packages) resetExtra(name string) (bool, error) {
 	path := h.extrasPath()
 	release, err := lockDocument(path)
@@ -191,7 +188,7 @@ func (h *Packages) resetExtra(name string) (bool, error) {
 	return true, fsx.Write(path, append(encoded, '\n'), 0o600)
 }
 
-// Scratch project resolving one extra for the platforms given, with its index sources
+// extraProject generates a temporary pyproject.toml for multi-platform uv lock.
 func extraProject(name, short string, e *Extra, environments []releaseEnvironment) string {
 	var b strings.Builder
 	b.WriteString("[project]\nname = " + tomlQuote("icebath-extra-"+name) + "\nversion = \"0\"\nrequires-python = " + tomlQuote("=="+short+".*") + "\ndependencies = [\n")
@@ -226,17 +223,17 @@ func extraProject(name, short string, e *Extra, environments []releaseEnvironmen
 	return b.String()
 }
 
-// Runs uv in a folder with the relock's environment, refusing user config
+// uvRun executes uv in dir with user configuration disabled.
 func (r *relocking) uvRun(dir string, timeout time.Duration, args ...string) (result, error) {
 	return run(r.ctx, command{argv: append(append([]string{r.uv}, args...), "--no-config"), dir: dir, env: r.env, timeout: timeout})
 }
 
-// Failure of a step of the relock said plainly, all the program said kept in a log
+// failed wraps a relock step failure as an InstallError with a saved log.
 func (r *relocking) failed(step, said string) error {
 	return &InstallError{Package: pythonEnvironment, Cause: step + " failed.", Remedy: "none", Log: keepLog(r.logs, "relock", said)}
 }
 
-// Resolves requirements for every platform, each platform uv can't solve dropped with why
+// resolve locks e across all supported platforms, dropping incompatible splits with reasons.
 func (r *relocking) resolve(name string, e *Extra) ([]Locked, map[string]string, error) {
 	scratch, err := os.MkdirTemp(r.dir, "resolve-")
 	if err != nil {
@@ -259,7 +256,7 @@ func (r *relocking) resolve(name string, e *Extra) ([]Locked, map[string]string,
 		stderr := strs.Line(out.stderr)
 		m := failedSplit.FindStringSubmatch(stderr)
 		if m == nil {
-			return nil, nil, r.failed("Working out the Python packages", out.stderr+out.stdout)
+			return nil, nil, r.failed("Resolving Python packages", out.stderr+out.stdout)
 		}
 		kept := environments[:0]
 		dropped := false
@@ -279,7 +276,7 @@ func (r *relocking) resolve(name string, e *Extra) ([]Locked, map[string]string,
 			}
 		}
 		if !dropped || len(kept) == 0 {
-			return nil, nil, r.failed("Working out the Python packages", out.stderr+out.stdout)
+			return nil, nil, r.failed("Resolving Python packages", out.stderr+out.stdout)
 		}
 		environments = kept
 	}
@@ -288,7 +285,7 @@ func (r *relocking) resolve(name string, e *Extra) ([]Locked, map[string]string,
 		return nil, nil, err
 	}
 	if out.code != 0 {
-		return nil, nil, r.failed("Writing down the Python packages", out.stderr+out.stdout)
+		return nil, nil, r.failed("Exporting Python packages", out.stderr+out.stdout)
 	}
 	text, err := os.ReadFile(filepath.Join(scratch, "pylock.toml"))
 	if err != nil {
@@ -298,7 +295,7 @@ func (r *relocking) resolve(name string, e *Extra) ([]Locked, map[string]string,
 	return packages, unsupported, err
 }
 
-// Packages a target builds from their sdist, none of their wheels serving it. One with neither marks the target unsupported
+// sourceBuilds returns packages requiring sdist compilation on target and marks missing ones unsupported.
 func (r *relocking) sourceBuilds(packages []Locked, target string, unsupported map[string]string) ([]Locked, error) {
 	_, full, err := pinnedPython(r.h.lock())
 	if err != nil {
@@ -329,7 +326,7 @@ func (r *relocking) sourceBuilds(packages []Locked, target string, unsupported m
 	return built, nil
 }
 
-// Resolves one extra, records which targets compile which packages, then pins by hash what every source build installs
+// lockExtra resolves e, detects native source builds per target, and locks build dependencies.
 func (r *relocking) lockExtra(name string, e *Extra) error {
 	packages, unsupported, err := r.resolve(name, e)
 	if err != nil {
@@ -378,7 +375,7 @@ func (r *relocking) lockExtra(name string, e *Extra) error {
 		e.BuildDeps = deps
 		for target, reason := range gone {
 			if len(builtOn[target]) > 0 {
-				unsupported[target] = "the source build of " + strings.Join(builtOn[target], ", ") + " needs " + reason
+				unsupported[target] = "building " + strings.Join(builtOn[target], ", ") + " from source requires " + reason
 			}
 		}
 	}
@@ -395,7 +392,7 @@ func (r *relocking) lockExtra(name string, e *Extra) error {
 	return nil
 }
 
-// Hash pinned closure of the build requirements of the source built packages, the builds of that closure's own sdists included
+// lockBuildDeps iteratively resolves transitive build dependencies for all source-built packages.
 func (r *relocking) lockBuildDeps(name string, built map[string]Locked) ([]Locked, map[string]string, error) {
 	requires, probed := map[string]bool{}, map[string]bool{}
 	pending := built
@@ -405,7 +402,7 @@ func (r *relocking) lockBuildDeps(name string, built map[string]Locked) ([]Locke
 			probed[p.Name+"=="+p.Version] = true
 			reqs, err := r.sdistBuildRequires(*p.Sdist)
 			if err != nil {
-				return nil, nil, fmt.Errorf("The build requirements for %s %s could not be resolved: %w", p.Name, p.Version, err)
+				return nil, nil, fmt.Errorf("could not resolve build requirements for %s %s: %w", p.Name, p.Version, err)
 			}
 			for _, req := range reqs {
 				requires[req] = true
@@ -436,7 +433,7 @@ func (r *relocking) lockBuildDeps(name string, built map[string]Locked) ([]Locke
 	}
 }
 
-// Asks a build backend for the requirements of a wheel build, run from the unpacked source tree
+// Python helper querying PEP 517 get_requires_for_build_wheel.
 const buildRequiresScript = `import importlib, json, sys
 sys.path[:0] = sys.argv[2:]
 module, _, attrs = sys.argv[1].partition(":")
@@ -447,7 +444,7 @@ hook = getattr(backend, "get_requires_for_build_wheel", None)
 print(json.dumps(list(hook({}) if hook else [])))
 `
 
-// Static and backend reported build requirements of an sdist, the backend asked with none of the index build tools on PATH
+// sdistBuildRequires extracts static and PEP 517 dynamic build requirements for an sdist.
 func (r *relocking) sdistBuildRequires(f LockedFile) ([]string, error) {
 	if cached, ok := r.requires[f.URL]; ok {
 		return cached, nil
@@ -525,14 +522,14 @@ func (r *relocking) sdistBuildRequires(f LockedFile) ([]string, error) {
 	lines := strings.Split(strings.TrimSpace(out.stdout), "\n")
 	var dynamic []string
 	if out.code != 0 || json.Unmarshal([]byte(lines[len(lines)-1]), &dynamic) != nil {
-		return nil, r.failed("Asking the build backend "+backend+" what it needs", out.stdout+"\n"+out.stderr)
+		return nil, r.failed("Querying build backend "+backend, out.stdout+"\n"+out.stderr)
 	}
 	all := append(slices.Clone(requires), dynamic...)
 	r.requires[f.URL] = all
 	return all, nil
 }
 
-// Folder linking every program on PATH but the build tools a backend may fetch, made once per relock
+// shadowPath creates a symlinked PATH directory excluding index-provided build tools.
 func (r *relocking) shadowPath() (string, error) {
 	if r.shadow != "" {
 		return r.shadow, nil
@@ -560,7 +557,7 @@ func (r *relocking) shadowPath() (string, error) {
 	return dir, nil
 }
 
-// Local copy of an sdist fetched once per relock, its digest checked against the pin
+// fetchSdist downloads and caches an sdist archive once per relock.
 func (r *relocking) fetchSdist(f LockedFile) (string, error) {
 	if path, ok := r.sdists[f.URL]; ok {
 		return path, nil
@@ -573,7 +570,7 @@ func (r *relocking) fetchSdist(f LockedFile) (string, error) {
 	return path, nil
 }
 
-// Whether an sdist carries native sources, read from its member names
+// sdistCompiles reports whether an sdist archive contains native code or build manifests.
 func sdistCompiles(path string) (bool, error) {
 	native := func(name string) bool {
 		base := filepath.Base(name)
@@ -611,7 +608,7 @@ func sdistCompiles(path string) (bool, error) {
 	}
 }
 
-// Packages of an exported pylock document, each keeping only the wheels some target installs
+// readPylock parses exported pylock.toml entries, filtering wheels to supported targets.
 func readPylock(text []byte, short string) ([]Locked, error) {
 	type artifact struct {
 		URL    string            `toml:"url"`
@@ -633,7 +630,7 @@ func readPylock(text []byte, short string) ([]Locked, error) {
 	}
 	file := func(a *artifact) (*LockedFile, error) {
 		if a.Hashes["sha256"] == "" {
-			return nil, fmt.Errorf("The locked file %s has no hashes.", a.URL)
+			return nil, fmt.Errorf("locked file %s is missing a SHA-256 hash", a.URL)
 		}
 		return &LockedFile{URL: a.URL, SHA256: a.Hashes["sha256"]}, nil
 	}

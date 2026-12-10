@@ -8,20 +8,17 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 )
 
-// insightWait is how long an insights read waits for another process's lock, the wait upstream gives the insights reads of a store it can
-// write
+// insightWait bounds how long insights queries wait for a contending process lock.
 const insightWait = time.Second
 
-// startBound returns a moment as the store keeps the start of a session, in seconds since 1970. It reads the whole seconds and the
-// nanoseconds apart, because the nanoseconds since 1970 of a moment before 1678 or after 2262 do not fit an int64: the zero time binds as
-// its own moment in year 1, before every stored start
+// startBound converts after to Unix seconds. Separating whole seconds from nanoseconds avoids
+// int64 overflow for zero or out-of-range timestamps.
 func startBound(after time.Time) float64 {
 	return float64(after.Unix()) + float64(after.Nanosecond())/1e9
 }
 
-// windowed returns the condition, with its arguments, that takes the sessions of the profile, of every profile when it is empty, that
-// started strictly after the moment. alias is the prefix of the columns of the sessions table, empty or "s.". A named profile is a
-// condition of its own, so SQLite reads the sessions of one profile through the index of the profiles in start order
+// windowed builds a WHERE predicate and argument list filtering sessions started strictly after after,
+// optionally restricted to profile (using alias such as "" or "s.").
 func windowed(alias, profile string, after time.Time) (string, []any) {
 	where, args := alias+"started_at > ?", []any{startBound(after)}
 	if profile != "" {
@@ -30,7 +27,7 @@ func windowed(alias, profile string, after time.Time) (string, []any) {
 	return where, args
 }
 
-// summed returns a sum as SQL gave it, nil for the NULL of a sum over no value
+// summed converts a nullable SQL integer sum to *int64 (nil when NULL).
 func summed(n sql.NullInt64) *int64 {
 	if !n.Valid {
 		return nil
@@ -38,7 +35,7 @@ func summed(n sql.NullInt64) *int64 {
 	return &n.Int64
 }
 
-// averaged returns an average as SQL gave it, nil for the NULL of an average over no value
+// averaged converts a nullable SQL float average to *float64 (nil when NULL).
 func averaged(n sql.NullFloat64) *float64 {
 	if !n.Valid {
 		return nil
@@ -46,8 +43,7 @@ func averaged(n sql.NullFloat64) *float64 {
 	return &n.Float64
 }
 
-// usedAt returns the latest start or write a read gave, in seconds since 1970, as a time. NULL and a value outside the trust window of
-// sessions.Trusted give the zero time, so a time that a damaged or hand-edited row holds never reaches a client as a date
+// usedAt converts a Unix-seconds timestamp to time.Time, returning zero for NULL or untrusted values.
 func usedAt(at sql.NullFloat64) time.Time {
 	if !at.Valid || !sessions.Trusted(at.Float64) {
 		return time.Time{}
@@ -55,9 +51,7 @@ func usedAt(at sql.NullFloat64) time.Time {
 	return fromSeconds(at.Float64)
 }
 
-// dashboard runs one dashboard read on the store's readers, which wait for another process's lock as every plain read does, and returns
-// the rows it gave in their order, each read by scan. A disk I/O error runs the read again, and every failure returns as the store's error
-// for it
+// dashboard executes a read-only analytics query with retries and scans each row with scan.
 func (s *store) dashboard(ctx context.Context, query string, args []any,
 	scan func(rows *sql.Rows, row *sessions.UsageRow) error) ([]sessions.UsageRow, error) {
 	var out []sessions.UsageRow
@@ -83,8 +77,8 @@ func (s *store) dashboard(ctx context.Context, query string, args []any,
 	return out, nil
 }
 
-// DailyUsage groups the sessions by the calendar day they started on, as SQLite's localtime modifier reads it in the time zone of the
-// process, oldest day first. A start SQLite cannot place on a calendar, which only a hand-edited row holds, is the empty day, first
+// DailyUsage aggregates session metrics by local start calendar day in ascending date order.
+// Timestamps that SQLite cannot map to a calendar day group under "".
 func (s *store) DailyUsage(ctx context.Context, profile string, after time.Time) ([]sessions.UsageRow, error) {
 	where, args := windowed("", profile, after)
 	return s.dashboard(ctx, `SELECT COALESCE(date(started_at, 'unixepoch', 'localtime'), '') AS day, SUM(input_tokens), SUM(output_tokens), SUM(cache_read_tokens),
@@ -99,8 +93,7 @@ func (s *store) DailyUsage(ctx context.Context, profile string, after time.Time)
 	})
 }
 
-// ModelUsage groups the sessions that have a model by that model, providers together, the most input plus output tokens first. An empty
-// model is a group of its own, and a session whose model is NULL is left out
+// ModelUsage aggregates session metrics by model (excluding NULL models), ordered by total tokens descending.
 func (s *store) ModelUsage(ctx context.Context, profile string, after time.Time) ([]sessions.UsageRow, error) {
 	where, args := windowed("", profile, after)
 	return s.dashboard(ctx, `SELECT model, SUM(input_tokens), SUM(output_tokens), COALESCE(SUM(estimated_cost_usd), 0), COUNT(*),
@@ -116,8 +109,7 @@ func (s *store) ModelUsage(ctx context.Context, profile string, after time.Time)
 	})
 }
 
-// UsageSummary sums the sessions in one row, also over no session, where the token and call sums are nil, the costs zero and the count
-// zero. With modelRows it sums only the sessions whose model is set and not empty
+// UsageSummary returns aggregate session metrics in a single row, optionally restricted to sessions with a non-empty model.
 func (s *store) UsageSummary(ctx context.Context, profile string, after time.Time, modelRows bool) (sessions.UsageRow, error) {
 	where, args := windowed("", profile, after)
 	if modelRows {
@@ -127,7 +119,7 @@ func (s *store) UsageSummary(ctx context.Context, profile string, after time.Tim
 	err := s.readRetrying(ctx, func(db *sql.DB) error {
 		row = sessions.UsageRow{}
 		var input, output, cacheRead, reasoning, calls sql.NullInt64
-		// An aggregate without GROUP BY gives exactly one row, also over no session
+		// Aggregate without GROUP BY always produces a single row, even with zero matching sessions.
 		if err := db.QueryRowContext(ctx, `SELECT SUM(input_tokens), SUM(output_tokens), SUM(cache_read_tokens), SUM(reasoning_tokens),
 			COALESCE(SUM(estimated_cost_usd), 0), COALESCE(SUM(actual_cost_usd), 0), COUNT(*), SUM(COALESCE(api_call_count, 0))
 			FROM sessions WHERE `+where, args...).Scan(&input, &output, &cacheRead, &reasoning, &row.Estimated, &row.Actual, &row.Sessions,
@@ -143,9 +135,8 @@ func (s *store) UsageSummary(ctx context.Context, profile string, after time.Tim
 	return row, nil
 }
 
-// SessionRoutes groups the sessions whose model is set and not empty by model and billing provider, where a NULL provider and an empty
-// one are the one empty provider, the most input plus output tokens first. LastUsed is the latest start and AverageTokens the mean of
-// input plus output tokens per session
+// SessionRoutes aggregates non-empty-model session metrics by model and billing provider (normalizing NULL to ""),
+// ordered by total tokens descending.
 func (s *store) SessionRoutes(ctx context.Context, profile string, after time.Time) ([]sessions.UsageRow, error) {
 	where, args := windowed("", profile, after)
 	return s.dashboard(ctx, `SELECT model, COALESCE(billing_provider, ''), SUM(input_tokens), SUM(output_tokens), SUM(cache_read_tokens),
@@ -166,7 +157,7 @@ func (s *store) SessionRoutes(ctx context.Context, profile string, after time.Ti
 		})
 }
 
-// RouteToolCalls sums the tool call counts of the sessions in the groups of SessionRoutes, in no set order
+// RouteToolCalls sums tool call counts across the (model, billing_provider) groups of SessionRoutes.
 func (s *store) RouteToolCalls(ctx context.Context, profile string, after time.Time) ([]sessions.UsageRow, error) {
 	where, args := windowed("", profile, after)
 	return s.dashboard(ctx, `SELECT model, COALESCE(billing_provider, ''), SUM(COALESCE(tool_call_count, 0))
@@ -181,9 +172,8 @@ func (s *store) RouteToolCalls(ctx context.Context, profile string, after time.T
 	})
 }
 
-// CallRoutes groups the main loop attribution rows of the sessions, those with no task and a model that is not empty, by model and
-// billing provider across base URLs and modes, the most input plus output tokens first. Sessions counts each session once, LastUsed is
-// the latest write of a row and AverageTokens the mean of input plus output tokens per attribution row
+// CallRoutes aggregates main-loop attribution rows (task == "", non-empty model) by model and billing provider,
+// ordered by total tokens descending.
 func (s *store) CallRoutes(ctx context.Context, profile string, after time.Time) ([]sessions.UsageRow, error) {
 	where, args := windowed("s.", profile, after)
 	return s.dashboard(ctx, `SELECT u.model, u.billing_provider, SUM(u.input_tokens), SUM(u.output_tokens), SUM(u.cache_read_tokens),
@@ -205,9 +195,8 @@ func (s *store) CallRoutes(ctx context.Context, profile string, after time.Time)
 		})
 }
 
-// TaskRoutes groups the attribution rows with a task of the sessions by model, task and billing provider, the most input plus output
-// tokens first. Sessions counts each session once and LastUsed is the latest write of a row. A helper call that named no route is stored
-// under the model unknown with an empty provider, and is read that way
+// TaskRoutes aggregates task attribution rows (task != "") by model, task, and billing provider,
+// ordered by total tokens descending.
 func (s *store) TaskRoutes(ctx context.Context, profile string, after time.Time) ([]sessions.UsageRow, error) {
 	where, args := windowed("s.", profile, after)
 	return s.dashboard(ctx, `SELECT u.model, u.task, u.billing_provider, SUM(u.input_tokens), SUM(u.output_tokens), SUM(u.cache_read_tokens),
@@ -229,9 +218,7 @@ func (s *store) TaskRoutes(ctx context.Context, profile string, after time.Time)
 		})
 }
 
-// ToolResults counts the tool results of every visibility in the sessions with the ids, by session id and then by tool name: the rows
-// with the role tool and a tool name, rewound, folded and model-only rows included. A session with no such row has no entry. Every group
-// of ids is one statement on one reader, which waits insightWait for another process's lock
+// ToolResults counts tool result messages (including rewound, compacted, and model-only rows) by session ID and tool name.
 func (s *store) ToolResults(ctx context.Context, ids []string) (map[string]map[string]int64, error) {
 	var out map[string]map[string]int64
 	err := s.readWaiting(ctx, insightWait, func(q querier) error {
@@ -255,7 +242,7 @@ func (s *store) ToolResults(ctx context.Context, ids []string) (map[string]map[s
 	return out, nil
 }
 
-// resultCounts adds the counts of tool results the query read, by session and tool name, to by, and closes the rows once read
+// resultCounts accumulates tool result counts from rows into by and closes rows.
 func resultCounts(rows *sql.Rows, by map[string]map[string]int64) error {
 	defer rows.Close()
 	for rows.Next() {
@@ -272,9 +259,7 @@ func resultCounts(rows *sql.Rows, by map[string]map[string]int64) error {
 	return rows.Err()
 }
 
-// MessageStats counts the messages of every visibility in the sessions with the ids, rewound, folded and model-only rows included: all of
-// them, and those of each role, which are nil over no message. Every group of ids is one statement on one reader, which waits insightWait
-// for another process's lock
+// MessageStats counts total and per-role messages across ids (including rewound, compacted, and model-only rows).
 func (s *store) MessageStats(ctx context.Context, ids []string) (sessions.MessageStats, error) {
 	var out sessions.MessageStats
 	err := s.readWaiting(ctx, insightWait, func(q querier) error {
@@ -298,7 +283,7 @@ func (s *store) MessageStats(ctx context.Context, ids []string) (sessions.Messag
 	return out, nil
 }
 
-// added returns the sum of a count so far and the sum one more statement gave, nil while both are nil
+// added sums a running nullable count with another nullable count, returning nil only when both are nil.
 func added(so *int64, more sql.NullInt64) *int64 {
 	if !more.Valid {
 		return so

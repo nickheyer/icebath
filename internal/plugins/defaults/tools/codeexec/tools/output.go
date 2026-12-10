@@ -18,14 +18,14 @@ import (
 )
 
 const (
-	// Bytes of stdout a result shows inline, its head and tail, and of stderr kept
+	// Inline stdout/stderr capture limits.
 	maxStdout = 50_000
 	maxStderr = 10_000
-	// Characters of the full stdout saved aside
+	// Maximum characters saved to a stdout spill file.
 	maxSpilled = 5_000_000
 )
 
-// What one run comes to, as the model reads it
+// result is the JSON payload returned to the model for an execute_code call.
 type result struct {
 	Status        string      `json:"status"`
 	Output        string      `json:"output"`
@@ -39,7 +39,7 @@ type result struct {
 	Hint       string      `json:"hint,omitempty"`
 }
 
-// What became of the stdout of a run: how much of it the result shows, and where the whole of it went
+// stdout tracks inline byte counts, truncation state, and spill file location.
 type stdout struct {
 	Truncated bool   `json:"stdout_truncated"`
 	Captured  int    `json:"stdout_bytes_captured"`
@@ -49,7 +49,7 @@ type stdout struct {
 	Spill     string `json:"stdout_spill_path,omitempty"`
 }
 
-// The session kernel a run went to
+// kernelInfo reports persistent kernel lifecycle state in tool results.
 type kernelInfo struct {
 	Mode           string `json:"mode,omitempty"`
 	Remote         bool   `json:"remote,omitempty"`
@@ -61,7 +61,7 @@ type kernelInfo struct {
 	Note           string `json:"note,omitempty"`
 }
 
-// Result of a run that failed before or around its script, with the calls it made and how long it took
+// failed builds a JSON error result for failures before or around execution.
 func failed(message string, calls int, seconds float64, summary string) string {
 	return tools.JSON(struct {
 		Status        string  `json:"status"`
@@ -72,7 +72,7 @@ func failed(message string, calls int, seconds float64, summary string) string {
 	}{"error", message, calls, seconds, summary})
 }
 
-// Stdout cut to its head and tail when longer than a result shows, the whole of it saved to a file the result names
+// truncate trims long stdout to head+tail and saves the full output to disk.
 func (r *registrant) truncate(cfg *config.Config, env *tools.Env, text string) (string, stdout) {
 	raw := []byte(text)
 	total := len(raw)
@@ -99,23 +99,21 @@ func (r *registrant) truncate(cfg *config.Config, env *tools.Env, text string) (
 	return shown, meta
 }
 
-// Saves the whole stdout with the profile's saved results by its digest, empty when it could not be written
+// spill writes the full stdout to a profile artifact file and returns its path, or "" on error.
 func spill(cfg *config.Config, text string) string {
 	if utf8.RuneCountInString(text) > maxSpilled {
-		text = strs.Head(text, maxSpilled) + "\n\n[... the saved output stops here, at " + strs.Thousands(maxSpilled) + " characters ...]"
+		text = strs.Head(text, maxSpilled) + "\n\n[... saved output truncated at " + strs.Thousands(maxSpilled) + " characters ...]"
 	}
 	sum := sha256.Sum256([]byte(text))
 	return tools.Save(cfg, text, "execute_code_stdout_"+hex.EncodeToString(sum[:])[:12])
 }
 
-// Output as the model may read it: terminal escapes gone first, so none splits a secret, then the values the profile keeps as secrets
-// taken out. When the profile hides secrets, every other secret is masked the way script output is: source and settings a script prints
-// stay readable, and a secret value on a whole line of NAME=value, the shape of an environment dump, is masked
+// clean strips ANSI escape sequences and redacts secrets from script output.
 func clean(cfg *config.Config, text string) string {
 	return redact.Code(cfg.Profile(), term.StripANSI(text), redact.Mode{Off: !cfg.GetBool(toolsconfig.RedactSecrets)})
 }
 
-// Marker ending the output of a run the user stopped, with why when it is known
+// interrupted appends an interruption marker (and cause if known) to output.
 func interrupted(ctx context.Context, text string) string {
 	marker := "[execution interrupted]"
 	if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, context.Canceled) {
@@ -127,7 +125,7 @@ func interrupted(ctx context.Context, text string) string {
 	return marker
 }
 
-// Output with the timeout said after it, so an empty one never reads as success
+// timedOut appends a timeout notice to output.
 func timedOut(text, message string) string {
 	if text != "" {
 		return text + "\n\n⏰ " + message

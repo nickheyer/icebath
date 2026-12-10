@@ -15,18 +15,16 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 )
 
-// Lines that open and close the setup summary, so a user who pastes it and whoever reads it see where it starts and ends
+// Header and footer lines delimiting pasted diagnostic dumps.
 const (
 	dumpOpens  = "--- icebath dump ---"
 	dumpCloses = "--- end dump ---"
 )
 
-// Words a mark is written as in plain text, none for a plain fact
+// Text labels for status marks in plain-text dumps (Plain has no label).
 var markWords = map[Mark]string{Good: "ok", Off: "off", Warn: "warn", Bad: "failed"}
 
-// The setup summary a user pastes when asking for help: every section of the full report of the profile as plain text, each secret only
-// as set, or by its first and last four characters when keys are asked for, then the whole text with every other secret in it masked,
-// those the profile keeps by their values wherever they stand
+// Dump formats a plain-text status report for the profile with all secrets redacted.
 func (s *Status) Dump(ctx context.Context, cfg *config.Config, keys bool) string {
 	form := Set
 	if keys {
@@ -36,8 +34,7 @@ func (s *Status) Dump(ctx context.Context, cfg *config.Config, keys bool) string
 	return redact.Shared(dumpOpens+"\n"+report.Text()+dumpCloses+"\n", Secrets(cfg)...)
 }
 
-// The report as plain text a user pastes: the title of each section, then its rows two spaces in a level, each with its mark as a word
-// and the sentences under it, then what was left out
+// Text renders the report as indented plain text.
 func (r Report) Text() string {
 	var out strings.Builder
 	for i, section := range r.Sections {
@@ -55,7 +52,7 @@ func (r Report) Text() string {
 	return out.String()
 }
 
-// Writes the row at the depth, the rows under it one level further in
+// plain writes a row and its child rows at the given indentation depth.
 func plain(out *strings.Builder, row Row, depth int) {
 	indent := strings.Repeat("  ", depth)
 	line := indent + row.Label
@@ -74,8 +71,7 @@ func plain(out *strings.Builder, row Row, depth int) {
 	}
 }
 
-// Values the logs mask for the profile of the settings: those Secrets gives, but only those of its variables while Remote Config keeps its
-// settings and this process has not fetched them, so masking a log never asks the plane for them, as none of them came into the process
+// Logged returns secret values to scrub from logs without triggering remote config fetches.
 func Logged(cfg *config.Config) []string {
 	if !cfg.Local() {
 		return variables(cfg.Environ())
@@ -83,9 +79,7 @@ func Logged(cfg *config.Config) []string {
 	return Secrets(cfg)
 }
 
-// Values the profile of the settings keeps that are secrets wherever they turn up in text: every text of a setting kept secret and of each
-// field kept secret of an entry of a table or a record of a list, the texts inside one that holds JSON too, such as what renews a sign-in;
-// the secrets among the variables of its environment. And the headers and query parameters of its providers whose names say they hold one
+// Secrets collects all secret values configured in the profile, including nested fields, JSON strings, env vars, and provider headers.
 func Secrets(cfg *config.Config) []string {
 	cfg = cfg.Reading()
 	var out []string
@@ -100,7 +94,7 @@ func Secrets(cfg *config.Config) []string {
 		}
 	}
 	out = append(out, variables(cfg.Environ())...)
-	// Headers and query parameters of the providers whose names say they hold a secret, such as Authorization, as they are read for use
+	// Include provider headers and query parameters with secret-like names
 	providers := cfg.View(providerconfig.Key)
 	for _, provider := range providers.Names() {
 		for _, key := range []string{providerconfig.ExtraHeaders, providerconfig.ExtraQuery} {
@@ -116,8 +110,7 @@ func Secrets(cfg *config.Config) []string {
 	return out
 }
 
-// Hands add each text of the value a setting holds that is a secret: every text of one kept secret, and of each entry of a table or record
-// of a list, those of its fields kept secret, such as the headers of a tool server
+// secretsIn traverses setting values and passes any secret strings to add.
 func secretsIn(setting config.Setting, value any, add func(string)) {
 	switch {
 	case value == nil:
@@ -126,7 +119,7 @@ func secretsIn(setting config.Setting, value any, add func(string)) {
 	case setting.Entry != nil:
 		fields := setting.Entry.Fields
 		for _, entry := range entriesOf(value) {
-			// An entry that is one value holds the field of no name itself
+			// Single-value entries store the unnamed field directly
 			if len(fields) == 1 && fields[0].Key == "" {
 				secretsIn(fields[0], entry, add)
 				continue
@@ -139,7 +132,7 @@ func secretsIn(setting config.Setting, value any, add func(string)) {
 	}
 }
 
-// Entries of a table or records of a list, none for a value that is neither
+// entriesOf extracts items from a map or slice value.
 func entriesOf(value any) []any {
 	switch held := value.(type) {
 	case map[string]any:
@@ -156,8 +149,7 @@ func entriesOf(value any) []any {
 	return nil
 }
 
-// Value of the field of an entry by its name, a dotted name for one inside a group of the entry, each part spelled as declared or else in
-// any case. nil when it holds none
+// fieldOf looks up a possibly dotted, case-insensitive field path in record.
 func fieldOf(record map[string]any, name string) any {
 	var value any = record
 	for part := range strings.SplitSeq(name, ".") {
@@ -179,8 +171,7 @@ func fieldOf(record map[string]any, name string) any {
 	return value
 }
 
-// Hands add every text the value holds, those inside lists and tables, and those inside a text that holds JSON, as what an extension keeps
-// to renew a sign-in does
+// texts passes all string values in value (including nested JSON strings) to add.
 func texts(value any, add func(string)) {
 	switch held := value.(type) {
 	case string:
@@ -206,8 +197,7 @@ func texts(value any, add func(string)) {
 	}
 }
 
-// Values of the variables that are secrets: each value of a variable of headers, one Name: Value a line or name=value pairs, such as
-// ANTHROPIC_CUSTOM_HEADERS, and the value of each variable whose name says it holds a secret and whose value reads as one
+// variables extracts secret values from *_HEADERS variables and secret-named environment variables.
 func variables(env map[string]string) []string {
 	var out []string
 	for name, value := range env {
@@ -227,8 +217,7 @@ func variables(env map[string]string) []string {
 	return out
 }
 
-// Whether a value that only the name of its variable calls a secret reads as one: letters with digits, or a long run of them, never a word,
-// a number or a switch such as readonly, 8080 or enabled, which would take a common word out of every log line
+// opaque reports whether a value looks like an actual secret rather than a short word, port, or boolean.
 func opaque(value string) bool {
 	value = strings.TrimSpace(value)
 	letters, digits := false, false

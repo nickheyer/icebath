@@ -10,8 +10,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/security"
 )
 
-// What makes the bot of a profile unsafe as it is set up: messages of other bots, of this icebath and of every peer, that drive it to run
-// commands nobody approves, and a loop guard turned off
+// Security checks for bot profiles: unapproved command execution from incoming messages and disabled loop guards.
 type checks struct {
 	bots *roster.Roster
 }
@@ -27,31 +26,31 @@ func (c checks) Checks(*config.Config) []security.Check {
 	}
 }
 
-// A bot whose commands run without approval, as any other bot and any peer may message it
+// Warns when a bot profile has command approvals disabled, allowing local or peer bots to trigger unapproved commands.
 func (c checks) unguarded(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	bot, ok := c.bots.Here(cfg.Profile())
 	if !ok || cfg.GetString(approvalsconfig.Mode) != approvalsconfig.Off {
 		return nil, nil
 	}
-	return []security.Finding{{Severity: security.Medium, Title: "Other bots can have @" + bot.Handle + " run commands nobody approves",
-		About: "The profile is a bot, so every other local bot and every icebath with its key may message it, and " +
-			"its approvals are off, so commands requested in those messages run immediately.",
-		Fix: "Turn approvals back on for the profile in /settings, or take it off the roster with /bots remove " + bot.Handle + "."}}, nil
+	return []security.Finding{{Severity: security.Medium, Title: "Other bots can make @" + bot.Handle + " run unapproved commands",
+		About: "Because this profile is a bot, any local bot or authorized peer can message it, and with approvals off, " +
+			"commands requested in those messages run immediately.",
+		Fix: "Turn approvals back on for this profile in /settings, or remove it from the roster with /bots remove " + bot.Handle + "."}}, nil
 }
 
-// A bot whose loop guard is off, so bots can keep it answering one another without end
+// Warns when a bot's loop guard is disabled, allowing unbounded bot-to-bot reply loops.
 func (c checks) loops(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	bot, ok := c.bots.Here(cfg.Profile())
 	if !ok || cfg.GetBool(botsconfig.LoopGuard) {
 		return nil, nil
 	}
-	return []security.Finding{{Severity: security.Low, Title: "The loop guard of @" + bot.Handle + " is off",
-		About: "Bots that keep answering each other can keep it busy, and spend its model's credit, without end.",
+	return []security.Finding{{Severity: security.Low, Title: "Loop guard is off for @" + bot.Handle,
+		About: "Bots replying back and forth can keep this bot busy and exhaust model credits.",
 		Fix:   "Turn on Loop guard under Bots in /settings.", Repairs: "Turns on the profile's loop guard.",
 		Repair: func(context.Context) (string, error) {
 			if err := cfg.Set(botsconfig.LoopGuard, true); err != nil {
 				return "", err
 			}
-			return "The loop guard of @" + bot.Handle + " is on.", nil
+			return "Loop guard is now on for @" + bot.Handle + ".", nil
 		}}}, nil
 }

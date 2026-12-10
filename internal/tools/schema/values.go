@@ -16,26 +16,25 @@ import (
 	"golang.org/x/text/message"
 )
 
-// Messages of the validator in English, for a violation said in its own words
+// English localizer for jsonschema fallback error messages.
 var printer = message.NewPrinter(language.English)
 
-// Name of a property a path says after a dot, any other in brackets
+// Matches bare identifier property names formatted with dot notation.
 var bare = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
-// Why a value does not fit a schema, in words a user reads, such as "steps is 80, more than the most, 50". Empty when it fits. A schema
-// that does not compile fits nothing, which Check says on its own
+// Misfit validates value against schema and returns a human-readable error message, or "" if valid.
 func Misfit(schema map[string]any, value any) string {
 	compiledSchema, err := compile(schema)
 	if err != nil {
-		return "the schema it is checked against can't be read: " + err.Error()
+		return "invalid schema: " + err.Error()
 	}
 	data, err := json.Marshal(value)
 	if err != nil {
-		return "it is not valid JSON: " + err.Error()
+		return "invalid JSON value: " + err.Error()
 	}
 	instance, err := jsonschema.UnmarshalJSON(bytes.NewReader(data))
 	if err != nil {
-		return "it is not valid JSON: " + err.Error()
+		return "invalid JSON value: " + err.Error()
 	}
 	var failed *jsonschema.ValidationError
 	if !errors.As(compiledSchema.Validate(instance), &failed) {
@@ -44,7 +43,7 @@ func Misfit(schema map[string]any, value any) string {
 	return said(first(failed))
 }
 
-// The schema compiled as Check compiles it, nothing loaded from elsewhere
+// compile compiles schema without external reference resolution.
 func compile(schema map[string]any) (*jsonschema.Schema, error) {
 	data, err := json.Marshal(schema)
 	if err != nil {
@@ -65,8 +64,7 @@ func compile(schema map[string]any) (*jsonschema.Schema, error) {
 	return c.Compile("value.json")
 }
 
-// The violation said of a failure: the first that broke a keyword of its own, deepest in the value first, a branch of anyOf or oneOf said
-// as one
+// first selects the deepest leaf validation error, stopping at anyOf/oneOf unions.
 func first(e *jsonschema.ValidationError) *jsonschema.ValidationError {
 	switch e.ErrorKind.(type) {
 	case *kind.AnyOf, *kind.OneOf:
@@ -81,7 +79,7 @@ func first(e *jsonschema.ValidationError) *jsonschema.ValidationError {
 	return best
 }
 
-// Where in the value a violation is: it for the whole, otherwise the names and places that lead there, such as items[2].name
+// where formats an instance JSON pointer path (for example, "items[2].name").
 func where(location []string) string {
 	if len(location) == 0 {
 		return "it"
@@ -108,7 +106,7 @@ func isIndex(token string) bool {
 	return err == nil && !strings.HasPrefix(token, "+") && !strings.HasPrefix(token, "-")
 }
 
-// A value as a user reads it in a sentence
+// shown formats a value as JSON for error messages.
 func shown(value any) string {
 	data, err := json.Marshal(value)
 	if err != nil {
@@ -117,7 +115,7 @@ func shown(value any) string {
 	return string(data)
 }
 
-// A number of a bound as a user reads it
+// number formats a rational bound for error messages.
 func number(r *big.Rat) string {
 	if r == nil {
 		return "nothing"
@@ -129,7 +127,7 @@ func number(r *big.Rat) string {
 	return strconv.FormatFloat(f, 'g', -1, 64)
 }
 
-// Values joined as a user lists them, quoted
+// quotedList formats a quoted, comma-separated list joined with "and".
 func quotedList(values []string) string {
 	quoted := make([]string, len(values))
 	for i, value := range values {
@@ -141,7 +139,7 @@ func quotedList(values []string) string {
 	return strings.Join(quoted[:len(quoted)-1], ", ") + " and " + quoted[len(quoted)-1]
 }
 
-// One violation in words
+// said formats a single validation error as a readable message.
 func said(e *jsonschema.ValidationError) string {
 	at := where(e.InstanceLocation)
 	switch k := e.ErrorKind.(type) {
@@ -188,7 +186,7 @@ func said(e *jsonschema.ValidationError) string {
 	case *kind.UniqueItems:
 		return fmt.Sprintf("%s has the same item at %d and at %d", at, k.Duplicates[0], k.Duplicates[1])
 	case *kind.AnyOf, *kind.OneOf:
-		return fmt.Sprintf("%s matches none of the allowed shapes", at)
+		return fmt.Sprintf("%s does not match any allowed schema", at)
 	case *kind.FalseSchema:
 		return fmt.Sprintf("%s is not allowed", at)
 	}

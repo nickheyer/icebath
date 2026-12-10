@@ -14,14 +14,14 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// One attempt of a call as the auxiliary hooks know it, nil when none watches the calls: the route it went on, which its cost is priced by
+// watched holds per-attempt hook metadata, nil when no auxiliary hooks are active.
 type watched struct {
 	base    hooks.Auxiliary
 	started time.Time
 	route   provider.Route
 }
 
-// One call of a task as its hooks name it: its request id, and the attempts made of it so far on every route it tried
+// auxCall tracks the logical request ID and total attempts across retries and fallback routes.
 type auxCall struct {
 	id       string
 	attempts int
@@ -29,13 +29,12 @@ type auxCall struct {
 
 type auxCallKey struct{}
 
-// Context of one call of a task, which every attempt of it on every route names
+// withAuxCall attaches a shared auxCall record to ctx for all attempts of one logical request.
 func withAuxCall(ctx context.Context) context.Context {
 	return context.WithValue(ctx, auxCallKey{}, &auxCall{id: "aux-" + strings.ReplaceAll(uuid.NewString(), "-", "")})
 }
 
-// Context of an attempt of a call of the task: the turn on it names the call as the model request it is at, and the task as the helper's,
-// so whatever runs inside the attempt knows the request for one of a helper model
+// helping attaches helper task and request ID metadata to the turn context for downstream hooks.
 func helping(ctx context.Context, task Task) context.Context {
 	turn := hooks.TurnOf(ctx)
 	turn.Helper = task.Name
@@ -45,8 +44,7 @@ func helping(ctx context.Context, task Task) context.Context {
 	return hooks.WithTurn(ctx, turn)
 }
 
-// Fires pre_auxiliary_call for one attempt of a call on the route: the task, the turn it runs under, the call's id and attempts so far, the
-// route and the request
+// preCall fires pre_auxiliary_call for one attempt and returns hook state if pre or post hooks are registered.
 func (c *Client) preCall(ctx context.Context, task Task, route provider.Route, call *provider.Request) *watched {
 	record, _ := ctx.Value(auxCallKey{}).(*auxCall)
 	if record == nil {
@@ -75,7 +73,7 @@ func (c *Client) preCall(ctx context.Context, task Task, route provider.Route, c
 	return w
 }
 
-// Fires post_auxiliary_call for an attempt pre_auxiliary_call heard of: how long it took, and the reply or what failed
+// postCall fires post_auxiliary_call with attempt duration, usage, cost, and result or error.
 func (c *Client) postCall(ctx context.Context, w *watched, call *provider.Request, response *provider.Response, err error) {
 	h := c.Tasks.hooking()
 	if w == nil || !h.Has(c.Config, hooks.PostAuxiliaryCall) {
@@ -99,7 +97,7 @@ func (c *Client) postCall(ctx context.Context, w *watched, call *provider.Reques
 	h.Fire(context.WithoutCancel(ctx), c.Config, event)
 }
 
-// Kind of a failed attempt as the auxiliary hooks name it
+// failureType maps err to the error type label used by auxiliary hooks.
 func failureType(err error) string {
 	var late *timeout
 	var failure *provider.APIError

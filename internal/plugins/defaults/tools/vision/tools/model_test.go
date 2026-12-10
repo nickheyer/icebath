@@ -10,7 +10,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools"
 )
 
-// TestTheModelIsNamedAsWritten checks that the log and a failure show the analysis model in its written form, every ${NAME} kept.
+// TestTheModelIsNamedAsWritten verifies that model() preserves unexpanded ${NAME} placeholders.
 func TestTheModelIsNamedAsWritten(t *testing.T) {
 	key := auxiliary.Task{Name: visionconfig.Task}.Key(auxiliaryconfig.Model)
 	cfg := config.New(t.TempDir())
@@ -29,6 +29,6 @@ func TestTheModelIsNamedAsWritten(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := (&registrant{}).model(&tools.Call{Env: &tools.Env{Config: cfg}}, "image"); got != "${ICEBATH_TEST_VISION}" {
-		t.Fatalf("the model is named %q", got)
+		t.Fatalf("model() = %q, want ${ICEBATH_TEST_VISION}", got)
 	}
 }

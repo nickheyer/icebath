@@ -14,7 +14,7 @@ func Register(registry *providerapp.Registry) {
 	registry.Register(connectors{})
 }
 
-// Connectors returns the sign-ins for a MiniMax OAuth account at the global portal and at the China portal
+// Connectors returns the OAuth sign-in connectors for MiniMax's global and China portals.
 func (connectors) Connectors(conn *connect.Client) []providerapp.Connector {
 	return []providerapp.Connector{providerapp.SignIns(conn, minimaxconfig.OAuthName, minimaxcredentials.SignIn, minimaxcredentials.SignInCN)}
 }

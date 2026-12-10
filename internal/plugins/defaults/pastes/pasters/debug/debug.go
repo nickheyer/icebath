@@ -14,15 +14,15 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Address pastes are made at and kept under
+// base is the paste.rs upload and paste base URL.
 const base = "https://paste.rs/"
 
 func Register(registry *debug.Registry) {
 	registry.Register(debug.Service{Name: "pasters", Title: "paste.rs", Site: "https://paste.rs", Upload: upload, Delete: remove, Owns: owns})
 }
 
-// Uploads the text as a paste of its own, which paste.rs keeps until it is deleted, and gives its address. A text too long for it, which
-// it keeps only the start of, is refused and the part it kept deleted, so the next service takes the whole
+// upload posts text to paste.rs and returns its URL. Truncated responses (206 Partial Content) are deleted and rejected so the next
+// service handles the full text.
 func upload(ctx context.Context, client *http.Client, text string, _ time.Duration) (string, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, base, strings.NewReader(text))
 	if err != nil {
@@ -43,17 +43,17 @@ func upload(ctx context.Context, client *http.Client, text string, _ time.Durati
 		if owns(address) {
 			remove(context.WithoutCancel(ctx), client, address)
 		}
-		return "", errors.New("it keeps only the start of a text this long")
+		return "", errors.New("paste.rs truncated the paste because the content exceeds its size limit")
 	default:
-		return "", fmt.Errorf("it answered %s: %s", response.Status, strs.Line(string(body)))
+		return "", fmt.Errorf("paste.rs returned %s: %s", response.Status, strs.Line(string(body)))
 	}
 	if !owns(address) {
-		return "", fmt.Errorf("it returned %q instead of a paste address", address)
+		return "", fmt.Errorf("paste.rs returned %q instead of a paste URL", address)
 	}
 	return address, nil
 }
 
-// Deletes the paste at the address. One already gone counts as deleted
+// remove deletes the paste at address, treating 404 Not Found as success.
 func remove(ctx context.Context, client *http.Client, address string) error {
 	id := strings.TrimPrefix(strings.TrimPrefix(strings.TrimRight(address, "/"), "https://paste.rs/"), "http://paste.rs/")
 	request, err := http.NewRequestWithContext(ctx, http.MethodDelete, base+id, nil)
@@ -70,10 +70,10 @@ func remove(ctx context.Context, client *http.Client, address string) error {
 	if response.StatusCode < 300 || response.StatusCode == http.StatusNotFound {
 		return nil
 	}
-	return fmt.Errorf("it answered %s", response.Status)
+	return fmt.Errorf("paste.rs returned %s", response.Status)
 }
 
-// Whether the address is of a paste of paste.rs
+// owns reports whether address is a paste.rs paste URL.
 func owns(address string) bool {
 	for _, prefix := range []string{"https://paste.rs/", "http://paste.rs/"} {
 		if id, ok := strings.CutPrefix(strings.TrimSpace(address), prefix); ok && strings.Trim(id, "/") != "" {

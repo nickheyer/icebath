@@ -13,17 +13,17 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// A hook's command leads a process group of its own, so a timeout ends its children with it
+// detach places the hook process in its own process group so timeouts terminate child processes too.
 func detach(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 }
 
-// Interpreter a script needs before it, none on this system, which runs scripts by their shebang
+// interpreter returns nil on Unix because scripts run directly via shebang.
 func (r *Registrant) interpreter(context.Context, []string, string, map[string]string) ([]string, error) {
 	return nil, nil
 }
 
-// Program of a bare command on the PATH of its environment, a match that may not be run reported over one that is missing
+// executable resolves name against env["PATH"], preferring permission errors over not-found errors.
 func executable(name string, env map[string]string) (string, error) {
 	if strings.Contains(name, "/") {
 		return name, nil
@@ -56,10 +56,10 @@ func executable(name string, env map[string]string) (string, error) {
 	return "", &os.PathError{Op: "exec", Path: name, Err: syscall.ENOENT}
 }
 
-// No such failure on this system
+// badFormat always returns false on Unix.
 func badFormat(error) bool { return false }
 
-// Whether the file may be run, or read when it is a script an interpreter runs
+// usable reports whether path is executable (when run is true) or readable.
 func usable(path string, run bool) bool {
 	mode := uint32(unix.R_OK)
 	if run {

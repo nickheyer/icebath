@@ -14,9 +14,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
-// The store makes its database file and the files of its log owner-only whatever the umask of the process, and tightens a database file it
-// finds open to others when it opens the file again (upstream test_writable_state_db_is_owner_only_under_permissive_umask and
-// test_writable_state_db_tightens_existing_loose_mode)
+// Store database, WAL, and SHM files are created with 0600 permissions regardless of umask, and loose permissions are tightened on reopen.
 func TestStoreFilesAreOwnerOnlyUnderAnyUmask(t *testing.T) {
 	previous := syscall.Umask(0)
 	t.Cleanup(func() { syscall.Umask(previous) })
@@ -36,12 +34,12 @@ func TestStoreFilesAreOwnerOnlyUnderAnyUmask(t *testing.T) {
 				t.Fatal(err)
 			}
 			if perm := info.Mode().Perm(); perm != 0o600 {
-				t.Errorf("%s %s has the mode %v, want 0600", when, file, perm)
+				t.Errorf("%s %s mode = %v, want 0600", when, file, perm)
 			}
 		}
 	}
 	storeExec(t, st)(`INSERT INTO state_meta (key, value) VALUES ('g6j2-umask', '1')`)
-	ownerOnly("under a umask of 0")
+	ownerOnly("under umask 0")
 	if err := st.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -49,11 +47,10 @@ func TestStoreFilesAreOwnerOnlyUnderAnyUmask(t *testing.T) {
 		t.Fatal(err)
 	}
 	storeExec(t, st)(`INSERT INTO state_meta (key, value) VALUES ('g6j2-tightened', '1')`)
-	ownerOnly("once the store opened it again,")
+	ownerOnly("after reopen")
 }
 
-// A link planted at the place of the write-ahead log or the shared memory of the database fails the open with *sqlitex.Planted before
-// SQLite can follow it, and the mode of what the link leads to stays as it was (upstream test_planted_symlink_fails_closed)
+// Symlinks at -wal or -shm fail with *sqlitex.Planted without following the link or modifying the symlink target's mode.
 func TestStoreRefusesALinkPlantedAtItsLog(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -76,23 +73,22 @@ func TestStoreRefusesALinkPlantedAtItsLog(t *testing.T) {
 		_, done, err := st.read(t.Context())
 		if err == nil {
 			done()
-			t.Fatalf("the store opened a database whose %s is a planted link", suffix)
+			t.Fatalf("opened database with planted %s symlink", suffix)
 		}
 		if planted, ok := errors.AsType[*sqlitex.Planted](err); !ok || planted.Path != path+suffix {
-			t.Fatalf("the open with a link planted at %s answered %v", suffix, err)
+			t.Fatalf("open with planted %s symlink = %v, want *sqlitex.Planted", suffix, err)
 		}
 		info, err := os.Stat(target)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if perm := info.Mode().Perm(); perm != 0o666 {
-			t.Errorf("the refused open changed the mode of what the link at %s leads to to %v", suffix, perm)
+			t.Errorf("refused open changed %s symlink target mode to %v", suffix, perm)
 		}
 	}
 }
 
-// A link at the database path whose target is missing, as on a volume that is not mounted, is refused before anything is made behind it
-// (upstream test_holder_open_refuses_dangling_link)
+// Dangling symlinks at the database path fail closed without creating the target file.
 func TestStoreRefusesADanglingLinkAtItsPath(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -111,18 +107,17 @@ func TestStoreRefusesADanglingLinkAtItsPath(t *testing.T) {
 	_, done, err := st.read(t.Context())
 	if err == nil {
 		done()
-		t.Fatal("the store opened a database through a link whose target is missing")
+		t.Fatal("opened database through dangling symlink")
 	}
 	if _, ok := errors.AsType[*sqlitex.Planted](err); !ok {
-		t.Fatalf("the open through a dangling link answered %v", err)
+		t.Fatalf("open through dangling symlink = %v, want *sqlitex.Planted", err)
 	}
 	if _, err := os.Lstat(target); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("the refused open left %s behind the link (%v)", target, err)
+		t.Errorf("refused open created target %s (%v)", target, err)
 	}
 }
 
-// A database the user moved to other storage and linked back keeps working through the link: the rows land in the file the link leads to,
-// and the link stays a link (upstream test_backend_opens_through_operator_store_link)
+// Operator symlinks pointing to an existing database file on another path work normally and preserve the symlink.
 func TestStoreOpensThroughTheUsersOwnLink(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -155,9 +150,9 @@ func TestStoreOpensThroughTheUsersOwnLink(t *testing.T) {
 		t.Fatal(err)
 	}
 	if n != 2 {
-		t.Errorf("the file the link leads to holds %d of the rows written before and through the link, want 2", n)
+		t.Errorf("target database row count = %d, want 2", n)
 	}
 	if info, err := os.Lstat(link); err != nil || info.Mode()&fs.ModeSymlink == 0 {
-		t.Errorf("the open through the link replaced it (%v)", err)
+		t.Errorf("open replaced operator symlink (%v)", err)
 	}
 }

@@ -10,14 +10,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Entries of the scratch folder idle this long are pruned
+// Idle duration after which scratch entries are pruned.
 const scratchIdle = 24 * time.Hour
 
-// Stamp of the scratch folder's last prune, pruned at most once an hour
+// Timestamp file tracking the last hourly scratch prune.
 const scratchStamp = ".last_prune"
 
-// Scratch folder of the profile in its folder dir: where TMPDIR points commands, entries idle for a day pruned at most once an hour;
-// empty when it can't be made
+// Scratch returns the profile's scratch directory for TMPDIR, pruning idle entries at most once per hour. Returns "" on failure.
 func Scratch(dir string) string {
 	scratch := filepath.Join(dir, "cache", "scratch")
 	if err := os.MkdirAll(scratch, 0o700); err != nil {
@@ -45,8 +44,7 @@ func touch(path string) error {
 	return f.Close()
 }
 
-// Removes the entries of root nothing was written under for idle, sparing those named in skip and those a running process works in,
-// answering how many went
+// PruneIdle removes entries in root unmodified for idle, skipping entries in skip and active process working directories.
 func PruneIdle(root string, idle time.Duration, skip map[string]bool) int {
 	entries, err := os.ReadDir(root)
 	if err != nil {
@@ -67,7 +65,7 @@ func PruneIdle(root string, idle time.Duration, skip map[string]bool) int {
 	return removed
 }
 
-// Whether path or anything under it was written at or after cutoff, an unreadable one counting as written
+// touchedSince reports whether path or any entry under it has a modification time at or after cutoff.
 func touchedSince(path string, cutoff time.Time) bool {
 	st, err := os.Lstat(path)
 	if err != nil || !st.ModTime().Before(cutoff) {
@@ -100,7 +98,7 @@ func touchedSince(path string, cutoff time.Time) bool {
 	return false
 }
 
-// Working folders of the running processes this host lets icebath see
+// workingDirs returns the current working directories of visible running processes.
 func workingDirs() []string {
 	if runtime.GOOS != "linux" && runtime.GOOS != "android" {
 		return nil
@@ -118,7 +116,7 @@ func workingDirs() []string {
 	return dirs
 }
 
-// Whether any of the folders is path or under it
+// inside reports whether any directory in dirs equals or lies inside path.
 func inside(dirs []string, path string) bool {
 	for _, dir := range dirs {
 		if fsx.Within(dir, path) {
@@ -128,11 +126,10 @@ func inside(dirs []string, path string) bool {
 	return false
 }
 
-// Background job files a sandbox keeps in threes, judged by the newest of them
+// Matches background job tracking files (.log, .pid, .exit) grouped by job ID.
 var jobFiles = regexp.MustCompile(`^(icebath_bg_[A-Za-z0-9_-]+)\.(log|pid|exit)$`)
 
-// Removes what sat idle in a terminal temp folder for idle, a background job's log, pid and exit file judged together, answering
-// how many went
+// PruneTemp removes idle entries in root, evaluating each background job's .log, .pid, and .exit files together by their newest timestamp.
 func PruneTemp(root string, idle time.Duration) int {
 	entries, err := os.ReadDir(root)
 	if err != nil {

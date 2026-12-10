@@ -6,24 +6,20 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// Counter counts tokens for the session's model with the model's own tokenizer, when the tokenizers host provides a tokenizer for the
-// route. Each count reports whether the tokenizer made it or it is this package's estimate.
+// Counter counts tokens for a model using its own tokenizer when available, returning whether the count is exact or estimated.
 type Counter interface {
-	// Tokens of a text as the model reads it inside a message
+	// Text returns the token count for raw text.
 	Text(text string) (int, bool)
-	// Tokens of messages as the provider is sent them, the framing of the model's chat format with them, each picture at the image price
-	// and the reasoning they replay as replayed gives it, aligned with the messages; nil counts the reasoning of the newest reply as the
-	// chat format frames it
+	// Messages returns the token count for messages formatted with chat framing, image token cost, and aligned replayed reasoning tokens.
+	// When replayed is nil, only the newest assistant reply's reasoning is counted.
 	Messages(messages []*sessionsv1.Message, image int, replayed []int) (int, bool)
-	// Tokens of a whole request: the system prompt, the messages priced as Messages prices them, and the tool definitions
+	// Request returns the token count for a complete request including system prompt, messages, and tool definitions.
 	Request(system string, messages []*sessionsv1.Message, definitions []map[string]any, image int, replayed []int) (int, bool)
-	// By returns the tokenizer that counts for the model, such as a Hugging Face repository (owner/name) or a tiktoken encoding. It is
-	// empty while its counts are estimated.
+	// By returns the tokenizer identifier (such as a Hugging Face repo or tiktoken encoding), or "" when estimating.
 	By() string
 }
 
-// Tokens of messages, counted where the counter has the model's tokenizer, otherwise estimated, each picture at the image price and the
-// reasoning they replay as Estimate takes it. Whether they were counted
+// Count returns the token count for messages via counter when exact, falling back to Estimate, and reports whether counter was exact.
 func Count(counter Counter, messages []*sessionsv1.Message, image int, replayed []int) (int, bool) {
 	if len(replayed) != len(messages) {
 		replayed = nil
@@ -36,9 +32,8 @@ func Count(counter Counter, messages []*sessionsv1.Message, image int, replayed 
 	return Estimate(messages, image, replayed), false
 }
 
-// The messages a tokenizer counts when the reasoning they replay is priced apart, as replayed gives it, aligned with them: the newest reply
-// without its reasoning, which a chat template renders with it. The messages themselves when replayed is of another length, or no reply
-// carries reasoning
+// Unreasoned strips Reasoning from the newest assistant reply when replayed reasoning token counts are provided separately.
+// Returns messages unchanged when replayed has a different length or no assistant reply has reasoning.
 func Unreasoned(messages []*sessionsv1.Message, replayed []int) []*sessionsv1.Message {
 	if replayed == nil || len(replayed) != len(messages) {
 		return messages
@@ -58,8 +53,7 @@ func Unreasoned(messages []*sessionsv1.Message, replayed []int) []*sessionsv1.Me
 	return messages
 }
 
-// Size of the context the messages make as Tokens gives it, the messages since the anchor's count counted as Count counts them, replayed
-// aligned with all the messages given. Whether the anchor still holds for them, and whether any of it is estimated
+// Counted computes total prompt tokens using the anchor count plus Count over appended messages, reporting match and estimation status.
 func (a *Anchor) Counted(messages []*sessionsv1.Message, counter Counter, image int, replayed []int) (int, bool, bool) {
 	start, ok := a.since(messages)
 	if !ok {

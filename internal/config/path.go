@@ -13,32 +13,32 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Kind of thing a setting's text names on this computer
+// PathKind identifies the filesystem object type expected by a path setting.
 type PathKind int
 
 const (
-	// A file
+	// PathFile expects a regular file.
 	PathFile PathKind = iota + 1
-	// A folder
+	// PathFolder expects a directory.
 	PathFolder
-	// A program: a bare name is looked up on PATH, anything else is the file of the program
+	// PathProgram expects an executable on PATH or an explicit program path.
 	PathProgram
 )
 
-// What a setting's text names on this computer, and whether it must be there when the value is saved
+// Path configures validation and resolution rules for path-valued settings.
 type Path struct {
 	Kind PathKind
-	// The file, folder or program must be there when the value is saved, and be of its kind
+	// Exists requires the target path to exist on disk with the expected kind.
 	Exists bool
-	// The text names several, separated as PATH separates its folders
+	// Several allows multiple paths separated by os.PathListSeparator.
 	Several bool
-	// A relative value is below the folder of the profile the settings are of, as GetPath writes it out
+	// InProfile resolves relative paths underneath the active profile directory.
 	InProfile bool
-	// InSettings puts a relative value below the settings folder.
+	// InSettings resolves relative paths underneath the shared settings directory.
 	InSettings bool
 }
 
-// Words of the kind of a path in a sentence
+// words returns the human-readable noun for the path kind.
 func (k PathKind) words() string {
 	switch k {
 	case PathFolder:
@@ -49,7 +49,7 @@ func (k PathKind) words() string {
 	return "file"
 }
 
-// What text naming the path may be, as a refused input is told
+// takes returns the expected format description for path validation errors.
 func (p *Path) takes() string {
 	switch {
 	case p.Kind == PathProgram:
@@ -59,16 +59,12 @@ func (p *Path) takes() string {
 	case p.InSettings:
 		return "a path in the settings folder or a full path"
 	case p.Exists:
-		return "a " + p.Kind.words() + " that exists"
+		return "an existing " + p.Kind.words()
 	}
 	return "a full path starting with / or ~"
 }
 
-// The value a user saved with the path it names written out, or why it names none. One rule for every reader of a path: a leading ~ is
-// the home folder, and a path must start with it or with /, so no reader resolves a relative one in its own way. A program may be the bare
-// name of one on PATH, which is looked up. The path is kept whole, ~ written out and a program found kept by its full path, so every
-// reader opens what was checked. Empty text is the default and a setting that names no path keeps its value. A list names one per item,
-// and text that names several separates them as PATH does
+// Located validates and normalizes path values (~ expansion and PATH lookup for executables), returning errors on invalid paths.
 func (s Setting) Located(value any) (any, error) {
 	if s.Path == nil || value == nil {
 		return value, nil
@@ -115,7 +111,7 @@ func (s Setting) pathsUnusable(text string) bool {
 	return slices.ContainsFunc(filepath.SplitList(text), s.pathUnusable)
 }
 
-// pathUnusable reports whether one path text has a shape no reader may use, a relative path in the folder icebath started in among them.
+// pathUnusable reports whether a single path string has an unusable shape (such as an unanchored relative path).
 func (s Setting) pathUnusable(text string) bool {
 	text = strings.TrimSpace(text)
 	if text == "" || Referencing(text) {
@@ -131,8 +127,7 @@ func (s Setting) pathUnusable(text string) bool {
 	return !((s.Path.InProfile || s.Path.InSettings) && filepath.IsLocal(path))
 }
 
-// One path written out, or why it can't be kept. A path that holds a reference, such as ${workspaceFolder}/tools, is kept as it is written,
-// as what it names is known only once it is read
+// locate validates and normalizes a single path value, preserving ${...} references verbatim.
 func (s Setting) locate(text string) (string, error) {
 	text = strings.TrimSpace(text)
 	if text == "" {
@@ -151,7 +146,7 @@ func (s Setting) locate(text string) (string, error) {
 	}
 	path := fsx.ExpandHome(text)
 	if !filepath.IsAbs(path) {
-		// A relative path of a setting kept in the profile stays relative, inside the profile's folder, which GetPath writes it out under
+		// Keep relative paths local to the profile or settings directory for GetPath resolution.
 		if (s.Path.InProfile || s.Path.InSettings) && filepath.IsLocal(path) {
 			return filepath.Clean(path), nil
 		}
@@ -164,15 +159,15 @@ func (s Setting) locate(text string) (string, error) {
 	info, err := os.Stat(path)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
-		return "", fmt.Errorf("%s: a %s that exists", s.Title, what)
+		return "", fmt.Errorf("%s: an existing %s", s.Title, what)
 	case err != nil:
-		return "", fmt.Errorf("%s: a %s you may open", s.Title, what)
+		return "", fmt.Errorf("%s: a readable %s", s.Title, what)
 	case s.Path.Kind == PathFolder && !info.IsDir():
 		return "", fmt.Errorf("%s: a folder", s.Title)
 	case s.Path.Kind != PathFolder && info.IsDir():
 		return "", fmt.Errorf("%s: a %s", s.Title, what)
 	case s.Path.Kind == PathProgram && runtime.GOOS != "windows" && info.Mode().Perm()&0o111 == 0:
-		return "", fmt.Errorf("%s: a program you may run", s.Title)
+		return "", fmt.Errorf("%s: an executable program", s.Title)
 	}
 	return path, nil
 }

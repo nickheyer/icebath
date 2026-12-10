@@ -5,10 +5,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// Hosts of MiniMax's APIs, global and China
+// MiniMax API hostnames for global and China regions.
 var hosts = []string{"minimax.io", "minimaxi.com"}
 
-// openAI reports whether the address is MiniMax's OpenAI compatible surface, its /v1 path on one of MiniMax's hosts.
+// openAI reports whether base points to MiniMax's OpenAI-compatible /v1 endpoint.
 func openAI(base string) bool {
 	if httpx.BasePath(base) != "/v1" {
 		return false
@@ -21,10 +21,8 @@ func openAI(base string) bool {
 	return false
 }
 
-// shape returns the reasoning fields for a request to MiniMax's OpenAI compatible surface: reasoning split out of the answer text, and
-// thinking switched to adaptive or off when asked. Nothing is sent when a source says the model does not reason, and the fields include
-// every change that earlier provider refusals taught. Requests over the Anthropic compatible surface carry the transport's own thinking
-// fields.
+// shape sets reasoning_split and thinking parameters for MiniMax's OpenAI-compatible /v1 endpoint.
+// Anthropic-compatible endpoints use native thinking fields directly.
 func shape(call *provider.Call) (map[string]any, map[string]any) {
 	facts := call.Facts
 	if !openAI(call.Route.BaseURL) || facts.Reasoning.Known && !facts.Reasoning.Takes {

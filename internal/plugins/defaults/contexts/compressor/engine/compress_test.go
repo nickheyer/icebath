@@ -10,19 +10,17 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// resultMessage returns a tool result with the row id the store gave it, 0 for one never stored, answering the call id
+// resultMessage creates a tool result message with row ID id (0 if unstored) and call ID call.
 func resultMessage(id int64, call, text string) *sessionsv1.Message {
 	return &sessionsv1.Message{Id: id, Role: sessionsv1.Role_ROLE_TOOL, ToolCallId: call, Text: text}
 }
 
-// sameRecords reports whether two lists of records of stored messages hold the same records in the same order
+// sameRecords reports whether two Retired message slices match in content and order.
 func sameRecords(a, b []*sessionsv1.Retired) bool {
 	return slices.EqualFunc(a, b, func(x, y *sessionsv1.Retired) bool { return proto.Equal(x, y) })
 }
 
-// A tool result whose call is gone is dropped, and the message kept right before it stands for its stored message: the result's row id
-// goes among the ids it absorbed. The message given is left as it was, and every other message stays the one given (upstream
-// _drop_stray_tool_results and _retire_dropped_row)
+// Verify that dropping orphaned tool results stamps their row IDs onto the preceding surviving message without mutating inputs.
 func TestSanitizePairsStampsTheMessageBeforeADroppedResult(t *testing.T) {
 	given := []*sessionsv1.Message{
 		userMessage(1, "u1", "run it"),
@@ -35,31 +33,30 @@ func TestSanitizePairsStampsTheMessageBeforeADroppedResult(t *testing.T) {
 	}
 	out := sanitizePairs(given)
 	if len(out) != 5 {
-		t.Fatalf("the sanitizer kept %d messages", len(out))
+		t.Fatalf("sanitizer kept %d messages, want 5", len(out))
 	}
 	survivor := out[3]
 	if survivor == given[3] || survivor.GetId() != 4 || !slices.Equal(survivor.GetAbsorbedIds(), []int64{5, 6}) {
-		t.Errorf("the message before the dropped results is %v", survivor)
+		t.Errorf("preceding message = %v", survivor)
 	}
 	if survivor.GetUnnamed() != 0 || survivor.GetMerged() != 0 || len(survivor.GetRetired()) != 0 {
-		t.Errorf("stored results named by their ids were counted as %d unnamed and %d merged messages with the records %v", survivor.GetUnnamed(),
+		t.Errorf("stored results unexpectedly counted as unnamed=%d merged=%d retired=%v", survivor.GetUnnamed(),
 			survivor.GetMerged(), survivor.GetRetired())
 	}
 	if len(given[3].GetAbsorbedIds()) != 0 {
-		t.Error("the sanitizer stamped the message it was given")
+		t.Error("sanitizer mutated input message")
 	}
 	for _, i := range []int{0, 1, 2} {
 		if out[i] != given[i] {
-			t.Errorf("the message at %d was replaced by %v", i, out[i])
+			t.Errorf("message %d replaced with %v", i, out[i])
 		}
 	}
 	if out[4] != given[6] {
-		t.Errorf("the last message is %v", out[4])
+		t.Errorf("last message = %v", out[4])
 	}
 }
 
-// Tool results dropped ahead of every message kept are stood for by the first message kept, whose stored message follows theirs (upstream
-// _retire_leading_drops)
+// Verify that leading orphaned tool results are stamped onto the first surviving message.
 func TestSanitizePairsStampsTheFirstMessageForResultsDroppedAheadOfIt(t *testing.T) {
 	given := []*sessionsv1.Message{
 		resultMessage(1, "call-a", "first orphan"),
@@ -69,29 +66,26 @@ func TestSanitizePairsStampsTheFirstMessageForResultsDroppedAheadOfIt(t *testing
 	}
 	out := sanitizePairs(given)
 	if len(out) != 2 {
-		t.Fatalf("the sanitizer kept %d messages", len(out))
+		t.Fatalf("sanitizer kept %d messages, want 2", len(out))
 	}
 	if first := out[0]; first.GetId() != 3 || !slices.Equal(first.GetAbsorbedIds(), []int64{1, 2}) || first.GetUnnamed() != 0 {
-		t.Errorf("the first message kept is %v", first)
+		t.Errorf("first surviving message = %v", first)
 	}
 	if len(given[2].GetAbsorbedIds()) != 0 || out[1] != given[3] {
-		t.Error("the sanitizer changed a message it was given")
+		t.Error("sanitizer mutated input messages")
 	}
 	if out := sanitizePairs([]*sessionsv1.Message{resultMessage(1, "call-a", "alone")}); len(out) != 0 {
-		t.Errorf("a list of orphan results alone kept %v", out)
+		t.Errorf("all-orphan slice kept %v", out)
 	}
 }
 
-// A dropped message without a row id that stood for stored messages is counted on the message before it when both stand for stored
-// messages, its own fields recorded unless it records its own row already. The message before it then takes over the ids, the count and
-// the records the dropped one carried, each record without the mark of a message's own record. A message before it that stands for no
-// stored message, such as a summary, takes those over and counts nothing more (upstream _count_unnamed_row and _remember_absorbed_row)
+// Verify that dropping an unstored message (Id=0) that absorbed stored rows increments Unnamed and transfers AbsorbedIds and Retired records.
 func TestSanitizePairsCountsADroppedMessageNoIDNames(t *testing.T) {
 	reply := func() *sessionsv1.Message {
 		return &sessionsv1.Message{Id: 4, Role: sessionsv1.Role_ROLE_ASSISTANT, Text: "looking"}
 	}
 	folded := resultMessage(0, "call-gone", "as stored")
-	folded.Sent = "as the model read it"
+	folded.Sent = "model-observed text"
 	folded.Unnamed = 1
 	folded.AbsorbedIds = []int64{9, 4}
 	folded.Retired = []*sessionsv1.Retired{{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: "folded", CallIds: []string{"call-x"}}}
@@ -111,7 +105,7 @@ func TestSanitizePairsCountsADroppedMessageNoIDNames(t *testing.T) {
 		retired  []*sessionsv1.Retired
 	}{
 		{"counted with its fields", reply(), folded, 2, []int64{9}, []*sessionsv1.Retired{
-			{Role: sessionsv1.Role_ROLE_TOOL, Text: "as the model read it", CallId: "call-gone"},
+			{Role: sessionsv1.Role_ROLE_TOOL, Text: "model-observed text", CallId: "call-gone"},
 			{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: "folded", CallIds: []string{"call-x"}},
 		}},
 		{"counted with its own record", reply(), owning, 2, nil, []*sessionsv1.Retired{
@@ -126,25 +120,25 @@ func TestSanitizePairsCountsADroppedMessageNoIDNames(t *testing.T) {
 	for _, c := range cases {
 		out := sanitizePairs([]*sessionsv1.Message{c.survivor, c.dropped})
 		if len(out) != 1 {
-			t.Fatalf("%s: the sanitizer kept %d messages", c.name, len(out))
+			t.Fatalf("%s: sanitizer kept %d messages, want 1", c.name, len(out))
 		}
 		survivor := out[0]
 		if survivor.GetUnnamed() != c.unnamed || !slices.Equal(survivor.GetAbsorbedIds(), c.ids) || !sameRecords(survivor.GetRetired(), c.retired) {
-			t.Errorf("%s: the message before the dropped one counts %d unnamed messages, absorbed the ids %v and records %v", c.name,
+			t.Errorf("%s: unnamed=%d absorbedIds=%v retired=%v", c.name,
 				survivor.GetUnnamed(), survivor.GetAbsorbedIds(), survivor.GetRetired())
 		}
 		if c.survivor.GetUnnamed() != 0 || len(c.survivor.GetRetired()) != 0 || len(c.survivor.GetAbsorbedIds()) != 0 {
-			t.Errorf("%s: the sanitizer stamped the message it was given", c.name)
+			t.Errorf("%s: sanitizer mutated input survivor", c.name)
 		}
 	}
 	out := sanitizePairs([]*sessionsv1.Message{reply(), folded})
 	folded.Retired[0].CallIds[0] = "changed"
 	if records := out[0].GetRetired(); len(records) != 2 || records[1].GetCallIds()[0] != "call-x" {
-		t.Errorf("a record the message before the dropped one took over shares its call ids with the dropped message: %v", records)
+		t.Errorf("retired record aliased input call IDs: %v", records)
 	}
 }
 
-// A reply whose calls all lost their results keeps the stamps of the results dropped after it when the sanitizer rewrites it
+// Verify that an assistant message stripped of unanswered tool calls preserves absorbed row IDs from dropped results after it.
 func TestSanitizePairsKeepsTheStampsOfAReplyItStrips(t *testing.T) {
 	given := []*sessionsv1.Message{
 		userMessage(1, "u1", "go"),
@@ -154,18 +148,18 @@ func TestSanitizePairsKeepsTheStampsOfAReplyItStrips(t *testing.T) {
 	}
 	out := sanitizePairs(given)
 	if len(out) != 3 {
-		t.Fatalf("the sanitizer kept %d messages", len(out))
+		t.Fatalf("sanitizer kept %d messages, want 3", len(out))
 	}
 	stripped := out[1]
 	if contexts.Text(stripped) != "(tool call removed)" || len(stripped.GetToolCalls()) != 0 || !slices.Equal(stripped.GetAbsorbedIds(), []int64{3}) {
-		t.Errorf("the reply that lost its calls is %v", stripped)
+		t.Errorf("stripped reply = %v", stripped)
 	}
 	if len(given[1].GetToolCalls()) != 1 || len(given[1].GetAbsorbedIds()) != 0 {
-		t.Error("the sanitizer changed the reply it was given")
+		t.Error("sanitizer mutated input reply")
 	}
 }
 
-// A compaction carries the stamps of the results it dropped, and drops the early trim runway, also one a prune left waiting to be stored
+// Verify that finish preserves dropped-result stamps and clears prune rearm and pending state.
 func TestFinishCarriesTheStampsAndDropsTheRunway(t *testing.T) {
 	c := &compressor{pruneRearm: contexts.Sized{Tokens: 10}, pendingRearm: contexts.Sized{Tokens: 20}, reclaimed: "prune:nothing_eligible"}
 	given := []*sessionsv1.Message{
@@ -176,10 +170,10 @@ func TestFinishCarriesTheStampsAndDropsTheRunway(t *testing.T) {
 	}
 	out := c.finish(given, given, len(given), false)
 	if len(out) != 3 || !slices.Equal(out[1].GetAbsorbedIds(), []int64{3}) {
-		t.Fatalf("the compaction left %v", out)
+		t.Fatalf("finish output = %v", out)
 	}
 	if c.pruneRearm != (contexts.Sized{}) || c.pendingRearm != (contexts.Sized{}) || c.reclaimed != "" || c.compressions != 1 {
-		t.Errorf("the compaction left the runway %v, the waiting runway %v, the warning %q and %d compressions", c.pruneRearm, c.pendingRearm,
+		t.Errorf("post-finish state: pruneRearm=%v pendingRearm=%v reclaimed=%q compressions=%d", c.pruneRearm, c.pendingRearm,
 			c.reclaimed, c.compressions)
 	}
 }

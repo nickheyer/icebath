@@ -14,11 +14,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most of an answer a probe reads
+// Maximum response body size read by Probe.
 const probed = 1 << 20
 
-// Status and body of a request a check makes on the proxy and the authorities of the profile's environment, a redirect answered as it is
-// and not followed, the body read up to a megabyte. The check's deadline ends it
+// Probe performs an HTTP request using the profile proxy and TLS environment without following redirects, reading up to 1 MiB.
 func Probe(ctx context.Context, cfg *config.Config, method, address string, header http.Header, body []byte) (int, []byte, error) {
 	var reader io.Reader
 	if body != nil {
@@ -42,7 +41,7 @@ func Probe(ctx context.Context, cfg *config.Config, method, address string, head
 	return resp.StatusCode, data, err
 }
 
-// Path of a program on PATH, empty when there is none
+// Program returns the path to name on PATH, or "" if not found.
 func Program(name string) string {
 	path, err := exec.LookPath(name)
 	if err != nil {
@@ -51,15 +50,15 @@ func Program(name string) string {
 	return path
 }
 
-// An error as one line a user reads beside a finding: what went wrong, without the trace of where, a deadline said in words
+// Said formats an error as a concise single-line detail string for a finding.
 func Said(err error) string {
 	switch {
 	case err == nil:
 		return ""
 	case errors.Is(err, context.DeadlineExceeded):
-		return "no answer in time"
+		return "timed out"
 	case errors.Is(err, context.Canceled):
-		return "stopped"
+		return "canceled"
 	}
 	return strings.TrimSuffix(strs.Line(httpx.Unaddressed(err).Error()), ".")
 }

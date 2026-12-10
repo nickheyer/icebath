@@ -13,7 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Filter flags prune, archive and export share
+// filters stores flag values shared by prune, archive, and export.
 type filters struct {
 	olderThan, newerThan, before, after                                  string
 	source, title, endReason, cwd, model, provider, user, chat, chatType string
@@ -33,9 +33,9 @@ func (f *filters) bind(cmd *cobra.Command, olderHelp string) {
 	flags.StringVar(&f.before, "before", "", "Only sessions started before a date, or more than a time such as 5h ago")
 	flags.StringVar(&f.after, "after", "", "Only sessions started since a date, or within a time such as 5h")
 	flags.StringVar(&f.source, "source", "", "Only sessions from this source, such as cli or telegram")
-	flags.StringVar(&f.title, "title", "", "Only sessions whose title contains this text")
-	flags.StringVar(&f.endReason, "end-reason", "", "Only sessions that ended for this reason")
-	flags.StringVar(&f.cwd, "cwd", "", "Only sessions whose folder is inside this path")
+	flags.StringVar(&f.title, "title", "", "Only sessions with titles containing this text")
+	flags.StringVar(&f.endReason, "end-reason", "", "Only sessions that ended with this reason")
+	flags.StringVar(&f.cwd, "cwd", "", "Only sessions under this directory path")
 	flags.Int64Var(&f.minMessages, "min-messages", 0, "Only sessions with at least this many messages")
 	flags.Int64Var(&f.maxMessages, "max-messages", 0, "Only sessions with at most this many messages")
 	flags.StringVar(&f.model, "model", "", "Only sessions with a model id that contains this text")
@@ -43,22 +43,22 @@ func (f *filters) bind(cmd *cobra.Command, olderHelp string) {
 	flags.StringVar(&f.user, "user", "", "Only sessions from this user id")
 	flags.StringVar(&f.chat, "chat-id", "", "Only sessions from this chat or channel id")
 	flags.StringVar(&f.chatType, "chat-type", "", "Only sessions with this chat type, such as dm or group")
-	flags.StringVar(&f.branch, "branch", "", "Only sessions whose git branch contains this text")
+	flags.StringVar(&f.branch, "branch", "", "Only sessions on git branches containing this text")
 	flags.Int64Var(&f.minTokens, "min-tokens", 0, "Only sessions with at least this many tokens in and out")
 	flags.Int64Var(&f.maxTokens, "max-tokens", 0, "Only sessions with at most this many tokens in and out")
-	flags.Float64Var(&f.minCost, "min-cost", 0, "Only sessions that cost at least this many US dollars")
-	flags.Float64Var(&f.maxCost, "max-cost", 0, "Only sessions that cost at most this many US dollars")
+	flags.Float64Var(&f.minCost, "min-cost", 0, "Only sessions costing at least this amount in USD")
+	flags.Float64Var(&f.maxCost, "max-cost", 0, "Only sessions costing at most this amount in USD")
 	flags.Int64Var(&f.minToolCalls, "min-tool-calls", 0, "Only sessions with at least this many tool calls")
 	flags.Int64Var(&f.maxToolCalls, "max-tool-calls", 0, "Only sessions with at most this many tool calls")
 	flags.BoolVar(&f.dryRun, "dry-run", false, "List the matching sessions without changing anything")
 	flags.BoolVarP(&f.yes, "yes", "y", false, "Go ahead without asking first")
 }
 
-// Names of the flags that filter
+// filterFlags lists the CLI flag names used for filtering.
 var filterFlags = []string{"older-than", "newer-than", "before", "after", "source", "title", "end-reason", "cwd", "min-messages", "max-messages", "model",
 	"provider", "user", "chat-id", "chat-type", "branch", "min-tokens", "max-tokens", "min-cost", "max-cost", "min-tool-calls", "max-tool-calls"}
 
-// Whether any filter flag was given
+// any reports whether any filter flag was set.
 func (f *filters) any() bool {
 	for _, name := range filterFlags {
 		if f.cmd.Flags().Changed(name) {
@@ -72,12 +72,12 @@ func (f *filters) set(name string) bool {
 	return f.cmd.Flags().Changed(name)
 }
 
-// Point in time a value names: a bare number of days ago, a duration ago, or an ISO time read as local time unless it says otherwise
+// pointInTime parses a bare day count, relative duration ago, or ISO timestamp (defaulting to local time).
 func pointInTime(flag, raw string, now time.Time) (time.Time, error) {
 	if t, ok := sessions.Moment(raw, now, time.Local); ok {
 		return t, nil
 	}
-	return time.Time{}, fmt.Errorf("--%s takes a time, and “%s” is not one. %s", flag, raw, sessions.MomentHelp)
+	return time.Time{}, fmt.Errorf("--%s requires a valid time value, got “%s”. %s", flag, raw, sessions.MomentHelp)
 }
 
 func shown(t *timestamppb.Timestamp) string {
@@ -87,7 +87,7 @@ func shown(t *timestamppb.Timestamp) string {
 	return t.AsTime().Local().Format("2006-01-02 15:04")
 }
 
-// Filter the flags make, with the default age for a prune given no filter
+// build constructs a Filter from the flags, applying defaultAge for prune when no filter is set.
 func (f *filters) build(defaultAge string) (*sessionsv1.Filter, error) {
 	now := time.Now()
 	out := &sessionsv1.Filter{Source: f.source, Title: f.title, EndReason: f.endReason, Directory: full(f.cwd), Model: f.model, Provider: f.provider,
@@ -138,7 +138,7 @@ func (f *filters) build(defaultAge string) (*sessionsv1.Filter, error) {
 	return out, nil
 }
 
-// What the filter matches, in words
+// describe formats a Filter as a human-readable summary.
 func describe(f *sessionsv1.Filter) string {
 	var parts []string
 	add := func(on bool, text string) {
@@ -153,16 +153,16 @@ func describe(f *sessionsv1.Filter) string {
 	add(f.StartedAfter != nil, "started after "+shown(f.StartedAfter))
 	add(f.GetSource() != "", "from “"+f.GetSource()+"”")
 	add(f.GetTitle() != "", "with “"+f.GetTitle()+"” in the title")
-	add(f.GetEndReason() != "", "ended for “"+f.GetEndReason()+"”")
-	add(f.GetDirectory() != "", "in a folder under “"+f.GetDirectory()+"”")
+	add(f.GetEndReason() != "", "ended with reason “"+f.GetEndReason()+"”")
+	add(f.GetDirectory() != "", "in directory “"+f.GetDirectory()+"”")
 	add(f.MinMessages != nil, "with at least "+number(f.GetMinMessages())+" messages")
 	add(f.MaxMessages != nil, "with at most "+number(f.GetMaxMessages())+" messages")
 	add(f.GetModel() != "", "with “"+f.GetModel()+"” in the model")
-	add(f.GetProvider() != "", "from the provider “"+f.GetProvider()+"”")
-	add(f.GetUserId() != "", "from the user “"+f.GetUserId()+"”")
-	add(f.GetChatId() != "", "in the chat “"+f.GetChatId()+"”")
-	add(f.GetChatType() != "", "of the chat type “"+f.GetChatType()+"”")
-	add(f.GetBranch() != "", "on a git branch with “"+f.GetBranch()+"” in its name")
+	add(f.GetProvider() != "", "from provider “"+f.GetProvider()+"”")
+	add(f.GetUserId() != "", "from user “"+f.GetUserId()+"”")
+	add(f.GetChatId() != "", "in chat “"+f.GetChatId()+"”")
+	add(f.GetChatType() != "", "with chat type “"+f.GetChatType()+"”")
+	add(f.GetBranch() != "", "on git branch matching “"+f.GetBranch()+"”")
 	add(f.MinTokens != nil, "with at least "+number(f.GetMinTokens())+" tokens")
 	add(f.MaxTokens != nil, "with at most "+number(f.GetMaxTokens())+" tokens")
 	add(f.MinCost != nil, "costing at least $"+strs.Number(f.GetMinCost()))
@@ -170,7 +170,7 @@ func describe(f *sessionsv1.Filter) string {
 	add(f.MinToolCalls != nil, "with at least "+number(f.GetMinToolCalls())+" tool calls")
 	add(f.MaxToolCalls != nil, "with at most "+number(f.GetMaxToolCalls())+" tool calls")
 	if len(parts) == 0 {
-		return "no filters, so every ended session"
+		return "no filters, matching all ended sessions"
 	}
 	return strings.Join(parts, ", ")
 }

@@ -141,30 +141,29 @@ var (
 
 // SpeechServiceClient is a client for the icebath.speech.v1.SpeechService service.
 type SpeechServiceClient interface {
-	// Voice settings of the profile and how its voice, its recognizer and its wake word stand
+	// Returns voice settings and status for TTS, STT, and wake-word detection.
 	Voice(context.Context, *v1.VoiceRequest) (*v1.VoiceReply, error)
-	// One piece of text read aloud in the profile's voice: as PCM while it is made when live and the voice streams, otherwise as whole audio files
+	// Synthesizes text to speech, streaming PCM when live and supported, or returning complete audio files.
 	Speak(context.Context, *v1.SpeakRequest) (SpeechServiceSpeakClientStream, error)
-	// A recording turned into text by the profile's recognizer, a known hallucination on silence read as nothing said
+	// Transcribes an audio recording, filtering known silence hallucinations.
 	Transcribe(context.Context, *v1.TranscribeRequest) (*v1.Transcript, error)
-	// A live transcription by the profile's recognizer: first the session audio is fed to, none when it transcribes whole files only, then
-	// the partial text as it changes, then the final transcript
+	// Opens a live STT stream, returning an input session ID (if supported), partial transcripts, and the final transcript.
 	Listen(context.Context, *v1.ListenRequest) (SpeechServiceListenClientStream, error)
-	// Audio for a live transcription, or its end, after which its final transcript follows on Listen, or its cancellation
+	// Feeds PCM audio chunks, end-of-stream signals, or cancellations to an active Listen session.
 	Feed(context.Context, *v1.FeedRequest) (*v1.FeedReply, error)
-	// Readies the profile's voice under a lease ahead of spoken replies, or drops the lease
+	// Acquires or releases a pre-warming TTS lease for upcoming spoken replies.
 	Lease(context.Context, *v1.LeaseRequest) (*v1.LeaseReply, error)
-	// Voices and recognizers of the profile with how each stands, and the fields of the programs of yours among them, for the pages of Voice
+	// Lists available TTS voices and STT recognizers, including custom user programs.
 	Services(context.Context, *v1.ServicesRequest) (*v1.ServicesReply, error)
-	// Adds a program of yours, refused when its name is taken or its command can't run
+	// Adds a custom TTS or STT program, validating name uniqueness and command executability.
 	AddProgram(context.Context, *v1.AddProgramRequest) (*v1.ProgramReply, error)
-	// Changes one field of a program of yours, or its name, refused when the program could then not run
+	// Updates a field or renames a custom TTS or STT program, validating executability.
 	ChangeProgram(context.Context, *v1.ChangeProgramRequest) (*v1.ProgramReply, error)
-	// Removes a program of yours, and the choice of it with it
+	// Removes a custom TTS or STT program and clears any active selection of it.
 	RemoveProgram(context.Context, *v1.RemoveProgramRequest) (*v1.ProgramReply, error)
-	// Microphones of the machine the server runs on, which the wake word listens on
+	// Lists local microphone input devices available for wake-word detection.
 	Microphones(context.Context, *v1.MicrophonesRequest) (*v1.MicrophonesReply, error)
-	// Values one setting of a service may be picked from, read when its list is opened
+	// Lists selectable option values for a voice or recognizer setting.
 	Values(context.Context, *v1.ValuesRequest) (*v1.ValuesReply, error)
 }
 
@@ -216,30 +215,29 @@ func (s SpeechServiceListenClientStream) Close() error {
 
 // SpeechServiceHandler is an implementation of the icebath.speech.v1.SpeechService service.
 type SpeechServiceHandler interface {
-	// Voice settings of the profile and how its voice, its recognizer and its wake word stand
+	// Returns voice settings and status for TTS, STT, and wake-word detection.
 	Voice(context.Context, *v1.VoiceRequest) (*v1.VoiceReply, error)
-	// One piece of text read aloud in the profile's voice: as PCM while it is made when live and the voice streams, otherwise as whole audio files
+	// Synthesizes text to speech, streaming PCM when live and supported, or returning complete audio files.
 	Speak(context.Context, *v1.SpeakRequest, SpeechServiceSpeakServerStream) error
-	// A recording turned into text by the profile's recognizer, a known hallucination on silence read as nothing said
+	// Transcribes an audio recording, filtering known silence hallucinations.
 	Transcribe(context.Context, *v1.TranscribeRequest) (*v1.Transcript, error)
-	// A live transcription by the profile's recognizer: first the session audio is fed to, none when it transcribes whole files only, then
-	// the partial text as it changes, then the final transcript
+	// Opens a live STT stream, returning an input session ID (if supported), partial transcripts, and the final transcript.
 	Listen(context.Context, *v1.ListenRequest, SpeechServiceListenServerStream) error
-	// Audio for a live transcription, or its end, after which its final transcript follows on Listen, or its cancellation
+	// Feeds PCM audio chunks, end-of-stream signals, or cancellations to an active Listen session.
 	Feed(context.Context, *v1.FeedRequest) (*v1.FeedReply, error)
-	// Readies the profile's voice under a lease ahead of spoken replies, or drops the lease
+	// Acquires or releases a pre-warming TTS lease for upcoming spoken replies.
 	Lease(context.Context, *v1.LeaseRequest) (*v1.LeaseReply, error)
-	// Voices and recognizers of the profile with how each stands, and the fields of the programs of yours among them, for the pages of Voice
+	// Lists available TTS voices and STT recognizers, including custom user programs.
 	Services(context.Context, *v1.ServicesRequest) (*v1.ServicesReply, error)
-	// Adds a program of yours, refused when its name is taken or its command can't run
+	// Adds a custom TTS or STT program, validating name uniqueness and command executability.
 	AddProgram(context.Context, *v1.AddProgramRequest) (*v1.ProgramReply, error)
-	// Changes one field of a program of yours, or its name, refused when the program could then not run
+	// Updates a field or renames a custom TTS or STT program, validating executability.
 	ChangeProgram(context.Context, *v1.ChangeProgramRequest) (*v1.ProgramReply, error)
-	// Removes a program of yours, and the choice of it with it
+	// Removes a custom TTS or STT program and clears any active selection of it.
 	RemoveProgram(context.Context, *v1.RemoveProgramRequest) (*v1.ProgramReply, error)
-	// Microphones of the machine the server runs on, which the wake word listens on
+	// Lists local microphone input devices available for wake-word detection.
 	Microphones(context.Context, *v1.MicrophonesRequest) (*v1.MicrophonesReply, error)
-	// Values one setting of a service may be picked from, read when its list is opened
+	// Lists selectable option values for a voice or recognizer setting.
 	Values(context.Context, *v1.ValuesRequest) (*v1.ValuesReply, error)
 }
 

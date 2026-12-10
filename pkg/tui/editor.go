@@ -16,27 +16,25 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/tty"
 )
 
-// ErrNoEditor reports that no editor is available: EDITOR and VISUAL are unset, and none of the usual editors is on this machine.
+// ErrNoEditor is returned when neither EDITOR, VISUAL, nor a fallback system editor is available.
 var ErrNoEditor = lang.Errorf("No editor found. Set EDITOR to your preferred editor.")
 
-// EditFile opens the file in the user's editor and gives the editor the terminal. It looks up the editor off the UI loop. done runs on the
-// UI loop after the editor exits, with ErrNoEditor when no editor is found, or with the start error when the editor could not start. An
-// editor that exits with a nonzero status still counts as a successful run, so done gets nil.
+// EditFile suspends the TUI to open path in the user's editor, resolving the editor off the UI loop.
+// Non-zero editor exit codes are treated as success; done receives ErrNoEditor or any launch error on the UI loop.
 func EditFile(ctx context.Context, path string, done func(err error) tea.Cmd) tea.Cmd {
 	return Async(func() func() tea.Cmd {
 		editor := term.Editor()
 		if editor == "" {
 			return func() tea.Cmd { return done(ErrNoEditor) }
 		}
-		// The command is built here, off the UI loop, because building it looks up the editor program on disk.
+		// Build the command off the UI loop because resolving the binary hits disk.
 		run := term.EditorCommand(ctx, editor, path)
 		return func() tea.Cmd { return handOver(run, done) }
 	})
 }
 
-// EditText opens the text in the user's editor. It writes the text off the UI loop to a file with the given name in a new folder that only
-// the owner can read. done runs on the UI loop after the editor exits, with the edited file contents, or with the error that kept the text
-// from being edited. EditText removes the folder before done runs.
+// EditText writes text to a temporary file (mode 0600 inside a private directory), opens it in the user's editor, and removes it before invoking done.
+// done runs on the UI loop with the resulting file contents or any error.
 func EditText(ctx context.Context, name, text string, done func(edited string, err error) tea.Cmd) tea.Cmd {
 	failed := func(err error) func() tea.Cmd {
 		return func() tea.Cmd { return done("", err) }
@@ -50,7 +48,7 @@ func EditText(ctx context.Context, name, text string, done func(edited string, e
 		if err != nil {
 			return failed(err)
 		}
-		// The command is built here, off the UI loop, because building it looks up the editor program on disk.
+		// Build the command off the UI loop because resolving the binary hits disk.
 		run := term.EditorCommand(ctx, editor, path)
 		return func() tea.Cmd {
 			return handOver(run, func(ran error) tea.Cmd {
@@ -70,11 +68,8 @@ func EditText(ctx context.Context, name, text string, done func(edited string, e
 	})
 }
 
-// EditBeside opens the text in the user's editor in a terminal window beside the user's current window, which stays on screen and keeps
-// running while the user edits, for example the action list while the user edits the keymap keys. It writes the text off the UI loop to a
-// file with the given name in a new folder that only the owner can read. done runs on the UI loop after the editor exits or its window
-// closes, with the edited file contents, or with the error that kept the text from being edited. EditBeside removes the folder before done
-// runs.
+// EditBeside opens text in an editor inside a new terminal pane beside the current window.
+// When the editor exits or its pane closes, the temporary directory is removed and done runs on the UI loop with the edited text.
 func (k *Kit) EditBeside(name, text string, done func(edited string, err error) tea.Cmd) tea.Cmd {
 	failed := func(err error) func() tea.Cmd {
 		return func() tea.Cmd { return done("", err) }
@@ -93,8 +88,7 @@ func (k *Kit) EditBeside(name, text string, done func(edited string, err error) 
 			return k.WM.OpenHere(k.TerminalProgram(argv, func(end cards.TerminalEnd) tea.Cmd {
 				return Async(func() func() tea.Cmd {
 					data, err := os.ReadFile(path)
-					// When the user closes the window while the editor runs, the editor can keep its file open a moment longer,
-					// so the removal retries.
+					// Retry directory removal in case the editor still holds the file open briefly after the pane closes.
 					fsx.Retry(func() error { return os.RemoveAll(folder) })
 					switch {
 					case end.Err != nil:
@@ -109,8 +103,7 @@ func (k *Kit) EditBeside(name, text string, done func(edited string, err error) 
 	})
 }
 
-// editable creates the file for an editor to open. The file takes the last path element of name and contains text, and it sits in a new
-// folder that only the owner can read. editable returns the folder and the file path, or an error, and leaves nothing behind when it fails.
+// editable creates a private temporary directory containing a file named filepath.Base(name) with text, cleaning up on failure.
 func editable(name, text string) (folder, path string, err error) {
 	if folder, err = os.MkdirTemp("", "icebath-edit-"); err != nil {
 		return "", "", lang.Errorf("Could not create the file for editing: %w", err)
@@ -123,10 +116,7 @@ func editable(name, text string) (folder, path string, err error) {
 	return folder, path, nil
 }
 
-// handOver runs the editor command on its file and gives the editor the terminal, and done runs on the UI loop after the editor exits. The
-// tty program performs the handover: it stops drawing, releases the screen and the terminal modes, lets the editor read and write the
-// terminal directly, and then reclaims the terminal. The program calls the handover callback inside its own update, so the callback only
-// wraps done in a message for the kit to run on the UI loop. A start failure reaches done as an error, and an editor exit status does not.
+// handOver transfers terminal control to run via tty.Exec and dispatches done on the UI loop with any start error.
 func handOver(run *exec.Cmd, done func(err error) tea.Cmd) tea.Cmd {
 	return tty.Exec(run, func(err error) tea.Msg {
 		if _, exited := errors.AsType[*exec.ExitError](err); err != nil && !exited {

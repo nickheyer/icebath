@@ -1,5 +1,4 @@
-// Package network keeps how every connection of icebath is made: the preference for IPv4 the settings ask, applied to the one dial of the
-// tree as the process starts, at each change a user makes and each time anything the settings come from changes
+// Package network manages global connection settings such as IPv4 preference and synchronizes them with config changes.
 package network
 
 import (
@@ -10,18 +9,16 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// How the connections of this process are made, as the settings of every profile say
+// Network applies global connection settings from config to httpx.
 type Network struct {
 	config *config.Config
-	// Ends the following of the settings
+	// Unsubscribes the config change watcher.
 	unfollow func()
-	// Held while the setting is read and applied, so of two applies at once the one that read last applies last
+	// Serializes reading and applying ForceIPv4 so concurrent updates apply in order.
 	applying sync.Mutex
 }
 
-// Declares the settings and applies them at once, so it is made before anything of the process dials, then again each time anything the
-// settings come from changes, such as an edit of config.yaml or of the variable's file, until Close. The following starts before the
-// first read, so a change between the two is applied by the follower
+// New registers network settings, installs a write guard, watches config changes, and applies initial IPv4 preference.
 func New(cfg *config.Config) *Network {
 	networkconfig.Register(cfg)
 	n := &Network{config: cfg}
@@ -31,14 +28,14 @@ func New(cfg *config.Config) *Network {
 	return n
 }
 
-// Has the one dial of the tree follow what the settings say now
+// apply updates httpx's global IPv4 preference from cfg.
 func (n *Network) apply(cfg *config.Config) {
 	n.applying.Lock()
 	defer n.applying.Unlock()
 	httpx.PreferIPv4(cfg.GetBool(networkconfig.ForceIPv4))
 }
 
-// A user's change of Prefer IPv4, kept and applied the moment it is kept, wherever it was made
+// write persists ForceIPv4 changes and applies them immediately.
 func (n *Network) write(cfg *config.Config, key string, value any) (bool, error) {
 	if err := cfg.Set(key, value); err != nil {
 		return true, err
@@ -47,21 +44,21 @@ func (n *Network) write(cfg *config.Config, key string, value any) (bool, error)
 	return true, nil
 }
 
-// Whether every connection of icebath tries IPv4 first now
+// IPv4 reports whether IPv4 is currently preferred over IPv6.
 func (n *Network) IPv4() bool {
 	return httpx.IPv4()
 }
 
-// Turns Prefer IPv4 on and applies it, as a repair of the doctor does: what it did, in a sentence
+// PreferIPv4 enables ForceIPv4 in config and applies it immediately.
 func (n *Network) PreferIPv4() (string, error) {
 	if err := n.config.Change(networkconfig.ForceIPv4, true); err != nil {
 		return "", err
 	}
 	n.apply(n.config)
-	return "Prefer IPv4 is on: every connection icebath opens tries IPv4 first from now on.", nil
+	return "Enabled Prefer IPv4: new connections will try IPv4 addresses first.", nil
 }
 
-// Stops following the settings
+// Close stops watching config changes.
 func (n *Network) Close() error {
 	n.unfollow()
 	return nil

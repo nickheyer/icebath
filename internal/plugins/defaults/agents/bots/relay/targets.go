@@ -15,18 +15,17 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Kind of the address of a Bot Session among the places a result is delivered to
+// Target is the delivery target kind for a bot's Bot Session.
 const Target = "bot-chat"
 
-// The place a run's result goes that is a Bot Session: the one of the run's own profile, or of the bot of this icebath the address names
+// Targets registers the bot-chat runner delivery target for local Bot Sessions.
 func (r *Relay) Targets(*config.Config) []runner.Target {
-	// The message of a result has an id made of the result, which the Bot Session takes once, so a result sent again is one message
+	// Keyed by a deterministic ID derived from the result so retries deduplicate cleanly
 	return []runner.Target{{Kind: Target, Title: "Bot Session",
-		About: "A message for this profile's bot, or for a named bot, to answer", Deliver: r.deliver, Check: r.check, Keyed: true}}
+		About: "Delivers to this profile's bot or a named local bot", Deliver: r.deliver, Check: r.check, Keyed: true}}
 }
 
-// Profile whose Bot Session the rest of an address names: the profile of the settings for none, otherwise the bot of this icebath of the
-// handle or the title, otherwise the profile of the name
+// Resolves a bot-chat target suffix to a local profile name, defaulting to cfg.Profile() when empty.
 func (r *Relay) addressed(cfg *config.Config, rest string) (string, error) {
 	rest = strings.TrimSpace(rest)
 	if rest == "" {
@@ -47,14 +46,13 @@ func (r *Relay) addressed(cfg *config.Config, rest string) (string, error) {
 		strs.Full(err.Error()))
 }
 
-// Refusal of an address naming a Bot Session no profile of this icebath has
+// Validates a bot-chat delivery target address.
 func (r *Relay) check(cfg *config.Config, rest string) error {
 	_, err := r.addressed(cfg, rest)
 	return err
 }
 
-// Has the bot of the Bot Session the address names read the result, as a message it answers: under an id made of the result, so the same
-// result delivered again, as the runner host tries a failed delivery again, is one message
+// Delivers a runner result into the target bot's Bot Session using a deterministic ID so retries are deduplicated.
 func (r *Relay) deliver(ctx context.Context, cfg *config.Config, rest string, delivery runner.Delivery) error {
 	name, err := r.addressed(cfg, rest)
 	if err != nil {
@@ -65,7 +63,7 @@ func (r *Relay) deliver(ctx context.Context, cfg *config.Config, rest string, de
 	if delivery.Failure {
 		category = mail.Failure
 	}
-	text := fmt.Sprintf("[%s, from %s, not the user. Review it, act on anything that needs action, and sum it up for the user.]\n\n%s",
+	text := fmt.Sprintf("[%s, from %s, not the user. Review it, act on anything that needs action, and summarize it for the user.]\n\n%s",
 		heading, r.source(delivery.Source), strings.TrimSpace(delivery.Text))
 	m := mail.Mail{ID: mail.Derived("result", cfg.Profile(), name, delivery.Source, delivery.Origin, delivery.Session, delivery.Title,
 		delivery.Text, strconv.FormatBool(delivery.Failure)), Target: name, Category: category, Message: delivery.Text, Text: text,
@@ -82,7 +80,7 @@ func (r *Relay) deliver(ctx context.Context, cfg *config.Config, rest string, de
 	return nil
 }
 
-// What a user calls the source of a run, its name when no registrant names it
+// Returns the display title for a runner source, falling back to its name.
 func (r *Relay) source(name string) string {
 	for _, source := range r.host.Sources() {
 		if source.Name == name {

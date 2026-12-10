@@ -2,8 +2,7 @@ package config
 
 import "github.com/nickheyer/icebath/v2/internal/config"
 
-// Registers the web settings, the backend choices offered from the backends of the profile whose settings are read serving the capability,
-// every backend for none
+// Register registers the web settings. The backends callback lists choices for capability, or all backends when empty.
 func Register(cfg *config.Config, backends func(values *config.Config, capability string) []config.Option) {
 	cfg.Register(config.Sections{
 		{
@@ -18,10 +17,10 @@ func Register(cfg *config.Config, backends func(values *config.Config, capabilit
 				{Key: FreeRescue, Title: "Fallback", About: "Try the free services when the chosen service fails.",
 					Help: "Each failed call is tried once more on the free services. The next call goes to the chosen service again.", Default: true},
 				{Key: SearchBackend, Title: "Search", About: "Override the service used for searches.", Default: "",
-					Empty: true, Help: "Leave empty to use the default service.", Slash: "web",
+					Empty: true, Help: "Leave blank to use the default service.", Slash: "web",
 					OptionsOf: func(values *config.Config) []config.Option { return backends(values, "search") }, Custom: true},
 				{Key: ExtractBackend, Title: "Reading", About: "Override the service used for page retrieval.", Default: "",
-					Empty: true, Help: "Leave empty to use the default service.", Slash: "web",
+					Empty: true, Help: "Leave blank to use the default service.", Slash: "web",
 					OptionsOf: func(values *config.Config) []config.Option { return backends(values, "extract") }, Custom: true},
 				{Key: ProviderTier, Title: "Plans", About: "Service plans to use.", Default: map[string]any{}, Slash: "web", Custom: true,
 					Entry: &config.Entry{Noun: "service", Name: "Service name", Fields: []config.Setting{

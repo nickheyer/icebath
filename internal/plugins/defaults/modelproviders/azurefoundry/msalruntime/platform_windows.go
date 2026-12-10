@@ -10,10 +10,10 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// Whether this build can load the native library
+// loadSupported reports whether this build supports loading the native library.
 const loadSupported = true
 
-// Loads the DLL with its own directory searched for the libraries it depends on
+// openLibrary loads the DLL and searches its directory for dependent libraries.
 func openLibrary(path string) (uintptr, error) {
 	full, err := filepath.Abs(path)
 	if err != nil {
@@ -21,7 +21,7 @@ func openLibrary(path string) (uintptr, error) {
 	}
 	h, err := windows.LoadLibraryEx(full, 0, windows.LOAD_LIBRARY_SEARCH_DEFAULT_DIRS|windows.LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR)
 	if err != nil {
-		return 0, fmt.Errorf("The library %s, or one it needs, could not be loaded: %v", full, err)
+		return 0, fmt.Errorf("Failed to load library %s or its dependencies: %v", full, err)
 	}
 	return uintptr(h), nil
 }
@@ -29,12 +29,12 @@ func openLibrary(path string) (uintptr, error) {
 func lookupSymbol(lib uintptr, name string) (uintptr, error) {
 	addr, err := windows.GetProcAddress(windows.Handle(lib), name)
 	if err != nil || addr == 0 {
-		return 0, fmt.Errorf("The msalruntime library lacks the function %s.", name)
+		return 0, fmt.Errorf("The msalruntime library is missing function %s.", name)
 	}
 	return addr, nil
 }
 
-// Calls a cdecl C function with pointer sized arguments and returns its result register
+// call invokes a cdecl C function with pointer-sized arguments and returns its result register.
 //
 //go:uintptrescapes
 func call(fn uintptr, args ...uintptr) uintptr {
@@ -42,7 +42,7 @@ func call(fn uintptr, args ...uintptr) uintptr {
 	return r1
 }
 
-// cdecl function pointer running fn for a completion routine taking a result handle and callbackData
+// newCompletionCallback creates a cdecl callback wrapper for completion routines.
 func newCompletionCallback(fn func(result, data uintptr)) uintptr {
 	return purego.NewCallback(func(_ purego.CDecl, result, data uintptr) uintptr {
 		fn(result, data)
@@ -50,7 +50,7 @@ func newCompletionCallback(fn func(result, data uintptr)) uintptr {
 	})
 }
 
-// cdecl function pointer running fn for the log routine taking a message, a level and callbackData
+// newLogCallback creates a cdecl callback wrapper for the runtime log callback.
 func newLogCallback(fn func(message uintptr, level int32, data uintptr)) uintptr {
 	return purego.NewCallback(func(_ purego.CDecl, message uintptr, level int32, data uintptr) uintptr {
 		fn(message, level, data)

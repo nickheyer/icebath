@@ -18,17 +18,16 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/batch/v1/batchv1connect"
 )
 
-// Rows a page of them holds when the request names no limit
+// Default page size for batch row listings.
 const rowsPage = 200
 
-// The connect service of the batches, which the screens reach them through. It holds the batches rather than embedding them, so the server
-// closing its services never closes them, which the runner host they work for stops
+// service exposes batch RPC endpoints while delegating lifecycle to Batches, which is owned by the runner host.
 type service struct {
 	config  *config.Config
 	batches *Batches
 }
 
-// Makes the batches, serves them to the screens, and gives them back for the runner host, the slash commands and the HTTP API
+// Register creates Batches, registers its Connect service, and returns it for runner, slash command, and HTTP API wiring.
 func Register(registry *server.Registry, cfg *config.Config, host *runner.Runner, toolset *tools.Registry, shells *terminal.Terminal,
 	kept *trajectories.Registry) *Batches {
 	batches := New(cfg, host, toolset, shells, kept.Host())
@@ -40,7 +39,7 @@ func (s service) Mount(services *connect.Server) {
 	batchv1connect.RegisterBatchServiceHandler(services, s)
 }
 
-// A refusal of the request as the screens show it: no batch of the name as not found, anything else as an argument that can't be
+// refused maps batch domain errors to Connect status codes.
 func refused(err error) error {
 	if err == nil {
 		return nil
@@ -64,7 +63,7 @@ func stamp(at time.Time) *timestamppb.Timestamp {
 	return timestamppb.New(at)
 }
 
-// The options as the screens send and show them
+// protoOptions converts internal Options to protobuf format.
 func protoOptions(o Options) *batchv1.Options {
 	return &batchv1.Options{Name: o.Name, Dataset: o.Dataset, BatchSize: int32(o.Size), Workers: int32(o.Workers),
 		Distribution: o.Distribution, Toolsets: o.Toolsets, Restricted: o.Restricted, MaxTurns: int32(o.Turns), Provider: o.Provider,
@@ -73,7 +72,7 @@ func protoOptions(o Options) *batchv1.Options {
 		Writable: o.Writable}
 }
 
-// The options a screen sent
+// optionsOf converts protobuf Options to internal format.
 func optionsOf(o *batchv1.Options) Options {
 	return Options{Name: o.GetName(), Dataset: o.GetDataset(), Size: int(o.GetBatchSize()), Workers: int(o.GetWorkers()),
 		Distribution: o.GetDistribution(), Toolsets: o.GetToolsets(), Restricted: o.GetRestricted(), Turns: int(o.GetMaxTurns()),
@@ -87,7 +86,7 @@ func protoUsage(u Usage) *batchv1.Usage {
 		ApiCalls: u.Calls, Cost: u.Cost}
 }
 
-// The batch as the screens show it, with the rows going on here
+// protoBatch converts a batch record to protobuf format, including active row counts.
 func (s service) protoBatch(cfg *config.Config, record *Record) *batchv1.Batch {
 	running := s.batches.Running(cfg, record.Name)
 	here := s.batches.going(cfg.Profile(), record.Name) != nil

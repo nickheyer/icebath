@@ -7,10 +7,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// Copilot API host family: the individual, business and enterprise subdomains
+// Copilot API base domain covering individual, business, and enterprise subdomains.
 const copilotHost = "githubcopilot.com"
 
-// Hosts that mark a user-started turn's first request in x-initiator, and GitHub Models' free tier host
+// Hosts that accept x-initiator on user-initiated turns, and the GitHub Models free-tier host.
 var (
 	initiatorHosts = []string{"api.githubcopilot.com", "models.github.ai"}
 	freeTierHost   = "models.inference.ai.azure.com"
@@ -27,8 +27,7 @@ func copilot(base string) bool {
 	return httpx.BaseHostMatches(base, copilotHost)
 }
 
-// shape returns a chat request's reasoning object, built from the model's known reasoning facts. Nothing is sent when the request
-// asks for nothing.
+// shape builds the request's reasoning payload from the model's capabilities, or returns nil if not requested.
 func shape(call *provider.Call) (map[string]any, map[string]any) {
 	if payload := reasoningPayload(call); payload != nil {
 		return map[string]any{provider.FieldReasoning: payload}, nil
@@ -36,13 +35,12 @@ func shape(call *provider.Call) (map[string]any, map[string]any) {
 	return nil, nil
 }
 
-// reasoningPayload returns the request's reasoning object, with the effort moved onto the efforts Copilot lists for the model. It is
-// nil when the request does not send reasoning.
+// reasoningPayload maps the requested reasoning effort onto Copilot's supported efforts, or returns nil.
 func reasoningPayload(call *provider.Call) map[string]any {
 	return provider.ResponsesReasoning(call.Facts, call.Ask)
 }
 
-// headers marks requests with pictures, and the first request in a user-started turn, on Copilot's hosts
+// headers sets Copilot vision and user-initiator headers when applicable.
 func headers(call *provider.Call) map[string]string {
 	h := map[string]string{}
 	if call.Images && copilot(call.Route.BaseURL) {
@@ -54,7 +52,7 @@ func headers(call *provider.Call) map[string]string {
 	return h
 }
 
-// The opaque reasoning a reply carried, with its text, replayed on Copilot's hosts only
+// replay forwards saved reasoning_opaque and reasoning_text fields on Copilot hosts only.
 func replay(call *provider.Call, kept map[string]string) map[string]string {
 	if !copilot(call.Route.BaseURL) || kept["reasoning_opaque"] == "" {
 		return nil
@@ -77,9 +75,9 @@ func rejectionHint(status int, base, _ string) []string {
 func refreshNotice(reason string) string {
 	switch reason {
 	case "stale":
-		return "GitHub refused the model with the Copilot token in use, so icebath got a new one. Trying again."
+		return "GitHub rejected the current Copilot token for this model, so icebath renewed it and is retrying."
 	case "unauthorized":
-		return "GitHub refused the Copilot token, so icebath renewed it. Trying again."
+		return "GitHub rejected the Copilot token, so icebath renewed it and is retrying."
 	}
 	return ""
 }

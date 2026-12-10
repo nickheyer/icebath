@@ -4,25 +4,25 @@ import "github.com/nickheyer/icebath/v2/internal/config"
 
 const (
 	Key = "power"
-	// Kinds of background work that wait while the computer runs on battery
+	// Background task kinds paused while running on battery.
 	Waits = Key + ".waits"
-	// Charge, as a share, above which waiting work runs on battery anyway, never when zero
+	// Battery charge fraction above which paused tasks run on battery (disabled when 0).
 	Above = Key + ".above"
-	// Waiting work waits too while the system saves power, plugged in or not
+	// Whether to pause background tasks when power-saving mode is active, even on AC power.
 	Saver = Key + ".saver"
 )
 
-// Kinds of background work the settings may hold for the wall
+// Background task kinds that can be paused while on battery.
 const (
-	// Files fetched with nobody asking: programs, files of models, a look for a new version
+	// Automatic background fetches: programs, model files, and update checks.
 	Downloads = "downloads"
-	// Search indexes built or filled, databases tidied
+	// Search index builds, backfills, and database maintenance.
 	Indexing = "indexing"
-	// Work an agent does on its own, which calls models, such as the curator's runs
+	// Autonomous agent background activity that invokes models, such as curator runs.
 	Upkeep = "upkeep"
 )
 
-// Every kind, in the order they are listed, each with what a user calls it
+// Kinds lists the configurable background task categories in display order.
 var Kinds = []config.Option{
 	{Value: Downloads, Title: "Downloads", About: "Automatic program, model and update downloads"},
 	{Value: Indexing, Title: "Indexing", About: "Search indexing and database cleanup"},

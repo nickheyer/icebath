@@ -7,8 +7,7 @@ import (
 	"strconv"
 )
 
-// ParseRanks returns a rank file's ranks: one token in base64 and its rank on each line. tiktoken writes rank files in this layout, and
-// model snapshots ship them in it.
+// ParseRanks parses a tiktoken rank file with one base64-encoded token and integer rank per line.
 func ParseRanks(contents []byte) (map[string]int, error) {
 	ranks := map[string]int{}
 	for n, line := range bytes.Split(contents, []byte("\n")) {

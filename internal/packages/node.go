@@ -21,7 +21,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// The one libatomic install this process tries, and what to tell the user when it could not
+// attempt records the outcome of the single libatomic installation attempt per process.
 type attempt struct {
 	tried  bool
 	remedy string
@@ -36,10 +36,10 @@ var libatomicInstallers = map[string][]string{
 	"apk":     {"apk", "add", "libatomic"},
 }
 
-// Variables of this process the distribution's package manager downloads through besides those of the machine: its proxy
+// Proxy environment variables forwarded to the distribution package manager.
 var libatomicVariables = []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy"}
 
-// Official Linux Node needs libatomic.so.1: installs the distribution's package once, through sudo as it runs here, then checks again
+// repairLibatomic installs the system libatomic package once on Linux when Node fails to load libatomic.so.1.
 func repairLibatomic(ctx context.Context, h *Packages, r Reporter, entry, target, reason string) (string, string) {
 	if target != CurrentTarget() || !strings.HasPrefix(target, "linux") || !strings.Contains(reason, "libatomic.so.1") {
 		return reason, ""
@@ -60,15 +60,12 @@ func repairLibatomic(ctx context.Context, h *Packages, r Reporter, entry, target
 	}
 	retried := h.verify(p, entry, target)
 	if strings.Contains(retried, "libatomic.so.1") {
-		return retried, "The libatomic package is installed, but Node still cannot load libatomic.so.1. Check where the loader looks for libraries."
+		return retried, "libatomic is installed, but Node still cannot load libatomic.so.1. Check the dynamic linker library path."
 	}
 	return retried, ""
 }
 
-// installLibatomic runs the distribution's libatomic install as root: directly when icebath runs as root, otherwise through the sudo
-// runner set by Sudoing, which asks for the sudo password at a window where sudo needs a password. It returns whether the install ran and
-// the command for the user to run. The package manager runs as a machine program outside any profile, found on the machine's search path,
-// with only the machine's variables and the download proxy.
+// installLibatomic installs the distribution's libatomic package as root or via Sudoing, returning whether it ran and a manual command.
 func installLibatomic(ctx context.Context, h *Packages, r Reporter) (bool, string) {
 	machine := proc.Machine(libatomicVariables...)
 	path := machine[pathKey(machine)]
@@ -80,24 +77,24 @@ func installLibatomic(ctx context.Context, h *Packages, r Reporter) (bool, strin
 		}
 	}
 	if install == nil {
-		return false, "Node needs libatomic.so.1. Install your Linux distribution's package for it, then try again."
+		return false, "Node requires libatomic.so.1. Install your Linux distribution's libatomic package and try again."
 	}
 	argv, stdin, shown := slices.Clone(install), "", strs.Quote(install...)
 	if os.Geteuid() == 0 {
-		r.Line(fmt.Sprintf("Node needs libatomic.so.1, so icebath runs %s...", shown), ToneDim)
+		r.Line(fmt.Sprintf("Node requires libatomic.so.1; running %s...", shown), ToneDim)
 	} else {
 		sudo := Which("sudo", path)
 		if sudo == "" {
 			return false, fmt.Sprintf("Install the missing library as root with `%s`, then try again.", shown)
 		}
 		shown = strs.Quote(append([]string{"sudo"}, install...)...)
-		r.Line(fmt.Sprintf("Node needs libatomic.so.1, so icebath runs %s, asking for the sudo password at your windows if sudo needs it...",
+		r.Line(fmt.Sprintf("Node requires libatomic.so.1; running %s (enter sudo password if prompted)...",
 			shown), ToneDim)
 		var err error
 		if argv, stdin, err = h.sudo(ctx, append([]string{"sudo"}, install...)); err != nil {
 			return false, strs.Full(err.Error()) + fmt.Sprintf(" Install the missing library with `%s`, then try again.", shown)
 		}
-		// The sudo of the machine's search path, which the install was found on
+		// Resolve sudo from the machine PATH found earlier.
 		if argv[0] == "sudo" {
 			argv[0] = sudo
 		}
@@ -117,7 +114,7 @@ func installLibatomic(ctx context.Context, h *Packages, r Reporter) (bool, strin
 	return attempt(append(slices.Clone(prefix), "apt-get", "update", "-qq")) && attempt(argv), remedy
 }
 
-// Package managers to try for this distribution, all of them when it is not known
+// packageManagers returns candidate system package managers for the detected Linux distribution.
 func packageManagers() []string {
 	tokens := map[string]bool{}
 	for _, path := range []string{"/etc/os-release", "/usr/lib/os-release"} {
@@ -159,8 +156,7 @@ func packageManagers() []string {
 	return []string{"dnf", "yum", "apt-get", "zypper", "pacman", "apk"}
 }
 
-// Runs npm in a folder for at most fifteen minutes: nil when it worked, otherwise what went wrong with all it said kept in a log of the
-// folder
+// npmRun executes an npm subcommand in dir with a 15-minute timeout, capturing output to a log on failure.
 func npmRun(ctx context.Context, runner *Runner, npm, dir, logs, verb string, args ...string) *InstallError {
 	ctx, cancel := context.WithTimeout(ctx, 900*time.Second)
 	defer cancel()
@@ -172,24 +168,24 @@ func npmRun(ctx context.Context, runner *Runner, npm, dir, logs, verb string, ar
 	err := cmd.Run()
 	said := strings.ToValidUTF8(output.String(), "�")
 	if ctx.Err() == context.DeadlineExceeded {
-		return &InstallError{Package: "npm", Cause: "It did not finish within 15 minutes.", Remedy: "none", Log: keepLog(logs, "npm-"+verb, said)}
+		return &InstallError{Package: "npm", Cause: "Timed out after 15 minutes.", Remedy: "none", Log: keepLog(logs, "npm-"+verb, said)}
 	}
 	exit, ok := errors.AsType[*exec.ExitError](err)
 	if err != nil && !ok {
-		return &InstallError{Package: "npm", Cause: "It could not run: " + err.Error(), Remedy: "none"}
+		return &InstallError{Package: "npm", Cause: "Failed to run: " + err.Error(), Remedy: "none"}
 	}
 	if err == nil {
 		return nil
 	}
-	return &InstallError{Package: "npm", Cause: fmt.Sprintf("It ended with exit code %d.", exit.ExitCode()), Remedy: "none", Log: keepLog(logs, "npm-"+verb, said)}
+	return &InstallError{Package: "npm", Cause: fmt.Sprintf("Exited with code %d.", exit.ExitCode()), Remedy: "none", Log: keepLog(logs, "npm-"+verb, said)}
 }
 
-// File of the folders whose Node dependencies the profile's features installed with the package manager's npm
+// treesPath returns the path to node-trees.json for the active profile.
 func (h *Packages) treesPath(cfg *config.Config) string {
 	return filepath.Join(h.own(cfg.Profile()), "node-trees.json")
 }
 
-// Folders whose Node dependencies the profile's features installed with the package manager's npm
+// trees returns tracked Node project directories for the active profile.
 func (h *Packages) trees(cfg *config.Config) []string {
 	data, err := os.ReadFile(h.treesPath(cfg))
 	if err != nil {
@@ -204,8 +200,7 @@ func (h *Packages) trees(cfg *config.Config) []string {
 	return doc.Trees
 }
 
-// Records a folder holding a package.json whose Node dependencies a feature of the profile installed with the package manager's npm, so an
-// update of everything in the profile refreshes them. Under the record's lock, by every process of the machine
+// RecordTree adds dir to the active profile's tracked Node project directories under a file lock.
 func (h *Packages) RecordTree(cfg *config.Config, dir string) error {
 	abs, err := filepath.Abs(dir)
 	if err != nil {

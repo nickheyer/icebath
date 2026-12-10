@@ -13,7 +13,7 @@ import (
 	skillsconfig "github.com/nickheyer/icebath/v2/internal/skills/config"
 )
 
-// Scope over a fresh profile whose settings hold every setting of skills at its default, with no skill yet
+// skillsProfile returns a Scope using default settings and no installed skills.
 func skillsProfile(t *testing.T) *skills.Scope {
 	t.Helper()
 	dir := t.TempDir()
@@ -31,8 +31,7 @@ func skillsProfile(t *testing.T) *skills.Scope {
 	return (&skills.Registry{}).Scope(cfg, "")
 }
 
-// Makes a skill in the profile's skills folder at the path given, declaring the name, with a scripts folder as upstream's lock tests make
-// one, and answers its folder
+// putSkill creates a skill under rel with the given declared name and scripts subdirectory, returning its path.
 func putSkill(t *testing.T, scope *skills.Scope, rel, declared string) string {
 	t.Helper()
 	dir := filepath.Join(scope.Dir(), filepath.FromSlash(rel))
@@ -45,7 +44,7 @@ func putSkill(t *testing.T, scope *skills.Scope, rel, declared string) string {
 	return dir
 }
 
-// The skills of upstream's lock tests, two in a category folder and one whose folder and declared name differ, with locked-skill locked
+// lockedSkillsProfile populates three sample skills (with locked-skill locked) matching the upstream fixture.
 func lockedSkillsProfile(t *testing.T) *skills.Scope {
 	t.Helper()
 	scope := skillsProfile(t)
@@ -58,11 +57,10 @@ func lockedSkillsProfile(t *testing.T) *skills.Scope {
 	return scope
 }
 
-// Damage written over the lock record without deleting it, as upstream's tests write it. A record that parses but is no object of records
-// can't say which skills are locked either
+// Malformed or non-object .usage.json payloads that fail lock parsing.
 var lockDamages = map[string]string{"truncated": `{"locked-skill": `, "list": "[]", "null": "null", "text": `"x"`}
 
-// Writes the text over the profile's lock record and answers the record's path
+// writeLocks writes raw lock file contents and returns the record path.
 func writeLocks(t *testing.T, scope *skills.Scope, text string) string {
 	t.Helper()
 	record := filepath.Join(scope.Dir(), ".usage.json")
@@ -75,18 +73,17 @@ func writeLocks(t *testing.T, scope *skills.Scope, text string) string {
 	return record
 }
 
-// A path as a command writes it: with forward slashes, which the shell reads as written on every system
+// slashed joins parts using forward slashes for cross-platform shell command assertions.
 func slashed(parts ...string) string {
 	return filepath.ToSlash(filepath.Join(parts...))
 }
 
-// Whether the refusal is the one a damaged lock record gives: it says the record can't be read and is damaged
+// unreadableLocks reports whether refusal explains that the lock record is unreadable and damaged.
 func unreadableLocks(refusal string) bool {
 	return strings.Contains(refusal, "cannot be read") && strings.Contains(refusal, "lock record is damaged")
 }
 
-// A file write into a locked skill, anywhere in its folder, or onto the lock record is refused, and one into a skill nobody locked is not
-// (upstream test_file_tools_refuse_a_locked_skill_and_its_record)
+// Verify file writes inside a locked skill or to the lock record are refused, while unlocked skills are allowed.
 func TestSkillPathsRefuseALockedSkillAndItsRecord(t *testing.T) {
 	scope := lockedSkillsProfile(t)
 	locked := filepath.Join(scope.Dir(), "ops", "locked-skill")
@@ -104,16 +101,14 @@ func TestSkillPathsRefuseALockedSkillAndItsRecord(t *testing.T) {
 			t.Errorf("a write to %s is refused with %q, want %q", path, got, want)
 		}
 	}
-	// An empty path is no path, and the first path refused gives the refusal
+	// Empty path entries are ignored; the first matching refusal stops the scan.
 	if got := SkillPaths(scope, []string{"", filepath.Join(free, "SKILL.md"), filepath.Join(locked, "SKILL.md")}); got !=
 		skills.LockRefusal("locked-skill") {
-		t.Errorf("a write to several paths is refused with %q", got)
+		t.Errorf("multi-path write returned refusal %q", got)
 	}
 }
 
-// A command that writes into a locked skill, changes the lock record or unlocks a skill is refused, by every way of writing upstream
-// reads; one that only reads the skill, writes elsewhere or names no locked skill runs (upstream
-// test_terminal_refuses_writes_into_a_locked_skill_but_not_reads)
+// Verify commands modifying a locked skill, editing the lock record, or unlocking a skill are refused while reads and unrelated writes pass.
 func TestSkillLockRefusesWritesIntoALockedSkillButNotReads(t *testing.T) {
 	scope := lockedSkillsProfile(t)
 	home := scope.Home()
@@ -141,7 +136,7 @@ func TestSkillLockRefusesWritesIntoALockedSkillButNotReads(t *testing.T) {
 		`p={L}/SKILL.md; printf x > "$p"`:                  lock,
 		"export D={L} && cp /etc/hosts $D/SKILL.md":        lock,
 		`cd {L} && python3 -c "from pathlib import Path; Path('SKILL.md').write_text('x')"`: lock,
-		// The tree find starts at holds the record above every skill, so the record is what it would change first
+		// find starting at skills/ hits .usage.json above individual skill folders first.
 		"find {H}/skills -name SKILL.md -exec sed -i s/a/b/ {} +": recordRefusal,
 		"cat {L}/SKILL.md": "",
 		"python3 {L}/scripts/run.py > {H}/out.log 2>&1":   "",
@@ -161,8 +156,7 @@ func TestSkillLockRefusesWritesIntoALockedSkillButNotReads(t *testing.T) {
 	}
 }
 
-// A lock kept under the name a skill declares guards the skill's folder, whose name differs (upstream
-// test_lock_resolves_by_display_name_as_well_as_directory)
+// Verify locks stored under declared display name protect skills even when directory names differ.
 func TestSkillLockFindsALockByTheDeclaredName(t *testing.T) {
 	scope := lockedSkillsProfile(t)
 	if err := scope.SetLocked(context.Background(), "huggingface-accelerate", true); err != nil {
@@ -171,20 +165,17 @@ func TestSkillLockFindsALockByTheDeclaredName(t *testing.T) {
 	skill := filepath.Join(scope.Dir(), "training", "accelerate", "SKILL.md")
 	want := skills.LockRefusal("huggingface-accelerate")
 	if got := SkillPaths(scope, []string{skill}); got != want {
-		t.Errorf("a write into a skill locked by its declared name is refused with %q", got)
+		t.Errorf("write to skill locked by declared name returned %q", got)
 	}
 	if got := SkillLock(scope, "echo x > "+slashed(skill), scope.Home()); got != want {
-		t.Errorf("a command writing into a skill locked by its declared name is refused with %q", got)
+		t.Errorf("command writing to skill locked by declared name returned %q", got)
 	}
 	if got := SkillPaths(scope, []string{filepath.Join(scope.Dir(), "ops", "free-skill", "SKILL.md")}); got != "" {
-		t.Errorf("a write into a skill nobody locked is refused with %q", got)
+		t.Errorf("write to unlocked skill returned unexpected refusal %q", got)
 	}
 }
 
-// A lock record that is there but can't be read means the locks are unknown, not that nothing is locked: a write into any skill of the
-// profile, by a file tool or a command, and a change of the record are refused, saying the record is damaged, while a write outside the
-// skills and a read run (upstream test_a_damaged_lock_record_fails_closed_over_every_skill,
-// test_a_damaged_lock_record_refuses_terminal_writes_into_the_skills_tree)
+// Verify damaged lock records fail closed across all profile skills while leaving unrelated paths writable.
 func TestDamagedLockRecordFailsClosedOverEverySkill(t *testing.T) {
 	for label, damage := range lockDamages {
 		t.Run(label, func(t *testing.T) {
@@ -218,8 +209,7 @@ func TestDamagedLockRecordFailsClosedOverEverySkill(t *testing.T) {
 	}
 }
 
-// Repairing a damaged lock record brings back the guard of each skill by its own lock (upstream
-// test_repairing_the_lock_record_restores_the_per_skill_guards)
+// Verify repairing a damaged lock record restores normal per-skill lock enforcement.
 func TestRepairedLockRecordRestoresThePerSkillGuards(t *testing.T) {
 	for label, damage := range lockDamages {
 		t.Run(label, func(t *testing.T) {
@@ -229,23 +219,22 @@ func TestRepairedLockRecordRestoresThePerSkillGuards(t *testing.T) {
 			free := filepath.Join(scope.Dir(), "ops", "free-skill", "SKILL.md")
 			locked := filepath.Join(scope.Dir(), "ops", "locked-skill", "SKILL.md")
 			if got := SkillPaths(scope, []string{free}); got != "" {
-				t.Errorf("a write into a skill nobody locked over a repaired record is refused with %q", got)
+				t.Errorf("write to unlocked skill after repair returned %q", got)
 			}
 			if got := SkillPaths(scope, []string{locked}); got != skills.LockRefusal("locked-skill") {
-				t.Errorf("a write into the locked skill over a repaired record is refused with %q", got)
+				t.Errorf("write to locked skill after repair returned %q", got)
 			}
 			if got := SkillLock(scope, "echo x > "+slashed(free), scope.Home()); got != "" {
-				t.Errorf("a command writing into a skill nobody locked over a repaired record is refused with %q", got)
+				t.Errorf("command writing unlocked skill after repair returned %q", got)
 			}
 			if got := SkillLock(scope, "echo x > "+slashed(locked), scope.Home()); got != skills.LockRefusal("locked-skill") {
-				t.Errorf("a command writing into the locked skill over a repaired record is refused with %q", got)
+				t.Errorf("command writing locked skill after repair returned %q", got)
 			}
 		})
 	}
 }
 
-// Only a record that can't be read fails closed: a readable one with nothing locked, or none at all, guards nothing, the record itself
-// included (upstream test_a_readable_record_with_nothing_locked_stays_writable)
+// Verify readable empty or missing lock records impose no write restrictions.
 func TestReadableLockRecordWithNothingLockedGuardsNothing(t *testing.T) {
 	scope := lockedSkillsProfile(t)
 	if err := scope.SetLocked(context.Background(), "locked-skill", false); err != nil {
@@ -265,7 +254,7 @@ func TestReadableLockRecordWithNothingLockedGuardsNothing(t *testing.T) {
 			t.Errorf("with %s a find removing the record is refused with %q", state, got)
 		}
 	}
-	guardsNothing("a record whose skill was unlocked")
+	guardsNothing("a record with an unlocked skill")
 	writeLocks(t, scope, "{}")
 	guardsNothing("an empty record")
 	if err := os.Remove(record); err != nil {
@@ -274,8 +263,7 @@ func TestReadableLockRecordWithNothingLockedGuardsNothing(t *testing.T) {
 	guardsNothing("no record")
 }
 
-// What counts a view, a use or a pin never saves over a damaged lock record, which would erase every lock, so the guards stay closed
-// (upstream test_usage_bumps_never_save_over_a_damaged_lock_record)
+// Verify usage tracking calls never overwrite a damaged lock record and lock guards remain closed.
 func TestUsageCountsLeaveADamagedLockRecordGuarded(t *testing.T) {
 	for label, damage := range lockDamages {
 		t.Run(label, func(t *testing.T) {
@@ -297,17 +285,16 @@ func TestUsageCountsLeaveADamagedLockRecordGuarded(t *testing.T) {
 			}
 			locked := filepath.Join(scope.Dir(), "ops", "locked-skill", "SKILL.md")
 			if got := SkillPaths(scope, []string{locked}); !unreadableLocks(got) {
-				t.Errorf("a write into the locked skill is refused with %q", got)
+				t.Errorf("write to locked skill returned %q", got)
 			}
 			if got := SkillLock(scope, "echo x > "+slashed(locked), scope.Home()); !unreadableLocks(got) {
-				t.Errorf("a command writing into the locked skill is refused with %q", got)
+				t.Errorf("command writing locked skill returned %q", got)
 			}
 		})
 	}
 }
 
-// With every skill archived or removed, a damaged lock record is the only copy of its locks left, so writing it or removing it is refused,
-// a find that would run rm on it included, while reading it runs (upstream test_a_damaged_lock_record_stays_protected_with_no_skills_on_disk)
+// Verify damaged lock records stay protected against edits or deletion even when no skills remain on disk.
 func TestDamagedLockRecordStaysGuardedWithNoSkillsOnDisk(t *testing.T) {
 	scope := skillsProfile(t)
 	record := writeLocks(t, scope, `{"archived-skill": {"locked": true}`)

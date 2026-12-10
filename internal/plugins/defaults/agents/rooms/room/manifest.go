@@ -10,38 +10,38 @@ import (
 	"unicode/utf8"
 )
 
-// What the files of a message and of a reply may be
+// Room attachment size, count, and metadata limits.
 const (
-	// Most bytes of one file of a room
+	// MaxFileBytes caps the byte size of one room attachment.
 	MaxFileBytes = 15_000_000
-	// Most files one message or one reply carries, and most bytes they take together
+	// MaxMessageFiles and MaxMessageBytes cap attachments on one message or reply.
 	MaxMessageFiles = 8
 	MaxMessageBytes = 25_000_000
-	// Most files a member is handed for one reply, of every message it has not seen, and most bytes they take together
+	// MaxTaskFiles and MaxTaskBytes cap attachments passed to a member for one reply task.
 	MaxTaskFiles = 16
 	MaxTaskBytes = 50_000_000
-	// Most characters of the name of a file and of its type
+	// maxFileName and maxFileType cap filename and MIME type rune lengths.
 	maxFileName = 255
 	maxFileType = 127
 )
 
-// How long the files of a room are still kept once it was disbanded, so one that is being read as the room goes is read to its end
+// DisbandedGrace keeps files of disbanded rooms readable long enough for active downloads to finish.
 const DisbandedGrace = 15 * time.Minute
 
-// Kinds of file a room keeps
+// Room attachment kinds.
 const (
 	FileImage = "image"
 	FilePDF   = "pdf"
 	FileOther = "file"
 )
 
-// What the id of a file of a room is: att_ and thirty-two lower case hex digits
+// fileID matches valid room attachment IDs (`att_` plus 32 lowercase hex digits).
 var fileID = regexp.MustCompile(`^att_[0-9a-f]{32}$`)
 
-// What the type of a file is: a media type in lower case, such as image/png
+// fileType matches valid lowercase media types (e.g., `image/png`).
 var fileType = regexp.MustCompile(`^[a-z0-9][a-z0-9!#$&^_.+-]*/[a-z0-9][a-z0-9!#$&^_.+-]*$`)
 
-// One file of a message as its event lists it: what the room keeps it as
+// File describes a file attachment recorded on a room message or reply event.
 type File struct {
 	ID   string `json:"id"`
 	Kind string `json:"kind"`
@@ -50,41 +50,39 @@ type File struct {
 	Mime string `json:"mime"`
 }
 
-// One file a member is handed for a reply: the file, and the event of the message it came with
+// Bound pairs a File with the message event ID that attached it.
 type Bound struct {
 	File
 	Event string `json:"event"`
 }
 
-// Refusal of a file that is not listed as the room keeps it: its id, its kind and type agreeing, a bare name, a size within the most one
-// file takes
+// Check validates attachment ID, kind, byte size, MIME type, and basename rules.
 func (f File) Check() error {
 	name := strings.TrimSpace(f.Name)
 	switch {
 	case !fileID.MatchString(f.ID):
-		return refuse(causeFile, "%q is not a room file id. Use the id returned by the upload.", f.ID)
+		return refuse(causeFile, "%q is not a valid room file ID. Use the ID returned by the upload.", f.ID)
 	case f.Kind != FileImage && f.Kind != FilePDF && f.Kind != FileOther:
-		return refuse(causeFile, "The file %s is listed as a kind the room does not keep. A file is an image, a pdf or a file.", f.Name)
+		return refuse(causeFile, "File %s has unsupported kind %q (expected image, pdf, or file).", f.Name, f.Kind)
 	case f.Size <= 0 || f.Size > MaxFileBytes:
-		return refuse(causeFile, "The file %s is empty or over the room's %d byte limit per file.", f.Name, MaxFileBytes)
+		return refuse(causeFile, "File %s is empty or exceeds the %d-byte limit per file.", f.Name, MaxFileBytes)
 	case utf8.RuneCountInString(f.Mime) > maxFileType || !fileType.MatchString(f.Mime):
-		return refuse(causeFile, "The file %s has a type that is not a lower case media type such as image/png.", f.Name)
+		return refuse(causeFile, "File %s requires a lowercase media type such as image/png.", f.Name)
 	case f.Kind == FileImage && !strings.HasPrefix(f.Mime, "image/"):
-		return refuse(causeFile, "The file %s is listed as an image, so its type starts with image/.", f.Name)
+		return refuse(causeFile, "Image file %s must use an image/* media type.", f.Name)
 	case f.Kind == FilePDF && f.Mime != "application/pdf":
-		return refuse(causeFile, "The file %s is listed as a pdf, so its type is application/pdf.", f.Name)
+		return refuse(causeFile, "PDF file %s must use media type application/pdf.", f.Name)
 	case name != f.Name || name == "" || !utf8.ValidString(name) || utf8.RuneCountInString(name) > maxFileName || name == "." ||
 		name == ".." || strings.ContainsAny(name, "/\\\x00\n\r"):
-		return refuse(causeFile, "A message file needs a bare name with up to %d characters and no folder.", maxFileName)
+		return refuse(causeFile, "Attachment name must be a non-empty filename up to %d characters with no path separators.", maxFileName)
 	}
 	return nil
 }
 
-// Refusal of the files of one message that are not what a message may carry: each well listed and listed once, no more of them and no
-// more bytes than one message takes
+// checkFiles validates the attachment list attached to a single message or reply.
 func checkFiles(files []File) error {
 	if len(files) > MaxMessageFiles {
-		return refuse(causeFile, "A message can have %d files at most.", MaxMessageFiles)
+		return refuse(causeFile, "A message can have at most %d files.", MaxMessageFiles)
 	}
 	seen := map[string]bool{}
 	var total int64
@@ -93,22 +91,21 @@ func checkFiles(files []File) error {
 			return err
 		}
 		if seen[listed.ID] {
-			return refuse(causeFile, "The file %s is listed twice in one message.", listed.Name)
+			return refuse(causeFile, "File %s is listed twice in the same message.", listed.Name)
 		}
 		seen[listed.ID] = true
 		total += listed.Size
 	}
 	if total > MaxMessageBytes {
-		return refuse(causeFile, "One message's files are limited to %d bytes in total.", MaxMessageBytes)
+		return refuse(causeFile, "Attachments on one message cannot exceed %d bytes total.", MaxMessageBytes)
 	}
 	return nil
 }
 
-// Refusal of the files a member is handed for one reply that are not what a task may carry: each well listed, listed once and bound to
-// the event it came with, no more of them and no more bytes than one reply is handed
+// checkBound validates the bound attachment list passed to a member reply task.
 func checkBound(files []Bound) error {
 	if len(files) > MaxTaskFiles {
-		return refuse(causeFile, "A member can get %d files at most for one reply.", MaxTaskFiles)
+		return refuse(causeFile, "A reply task can include at most %d files.", MaxTaskFiles)
 	}
 	seen := map[string]bool{}
 	var total int64
@@ -120,21 +117,19 @@ func checkBound(files []Bound) error {
 			return err
 		}
 		if seen[bound.ID] {
-			return refuse(causeFile, "The file %s is listed twice for one reply.", bound.Name)
+			return refuse(causeFile, "File %s is listed twice in the same reply task.", bound.Name)
 		}
 		seen[bound.ID] = true
 		total += bound.Size
 	}
 	if total > MaxTaskBytes {
-		return refuse(causeFile, "A member's files for one reply are limited to %d bytes in total.", MaxTaskBytes)
+		return refuse(causeFile, "Attachments for one reply task cannot exceed %d bytes total.", MaxTaskBytes)
 	}
 	return nil
 }
 
-// Keeps the files of a message for good as its event is written: each must be committed to this event of this room, shown to whoever
-// reads the room and as the message lists it. ErrFiles for one that is not. A file that is still kept when its event is written is
-// kept whatever its time, as the event of a reply may be written long after the reply ended: whether a file past its time goes is the
-// sweep's to decide, never this write's
+// retain verifies each listed attachment is committed to this room and event and clears its expiry.
+// Returns ErrFiles if any attachment is missing, detached, hidden, or mismatched.
 func (t *tx) retain(ctx context.Context, room, event string, files []File) error {
 	for _, listed := range files {
 		var owner, state, kind, name, mime string
@@ -144,14 +139,14 @@ func (t *tx) retain(ctx context.Context, room, event string, files []File) error
 			listed.ID).Scan(&owner, &bound, &state, &shown, &kind, &name, &size, &mime)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
-			return refuse(causeFiles, "The file %s is not kept in the room. Attach it again, then send the message again.", listed.Name)
+			return refuse(causeFiles, "File %s is missing from the room. Reattach it and resend the message.", listed.Name)
 		case err != nil:
 			return err
 		case owner != room || !bound.Valid || bound.String != event || state != "committed" || shown != 1:
-			return refuse(causeFiles, "The file %s is no longer held for this message. Attach it again, then send the message again.",
+			return refuse(causeFiles, "File %s is not bound to this message. Reattach it and resend the message.",
 				listed.Name)
 		case kind != listed.Kind || name != listed.Name || size != listed.Size || mime != listed.Mime:
-			return refuse(causeFiles, "The file %s is not what the room keeps under its id. Attach it again, then send the message again.",
+			return refuse(causeFiles, "File %s does not match the stored attachment metadata. Reattach it and resend the message.",
 				listed.Name)
 		}
 	}
@@ -164,8 +159,7 @@ func (t *tx) retain(ctx context.Context, room, event string, files []File) error
 	return nil
 }
 
-// Has the files kept with the messages of the disbanded rooms named go once the grace after their room was disbanded is over. A file
-// that is not part of a message yet goes by the time it was uploaded with
+// forsake marks committed attachments in disbanded rooms for expiration after DisbandedGrace.
 func (t *tx) forsake(ctx context.Context, rooms ...any) error {
 	args := append([]any{DisbandedGrace.Milliseconds(), t.stamp()}, rooms...)
 	_, err := t.ExecContext(ctx, `UPDATE attachments SET state = 'disbanded', expires_at = (SELECT r.disbanded_at + ? FROM rooms r WHERE `+

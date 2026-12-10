@@ -23,8 +23,7 @@ type checks struct {
 	skills     *skills.Registry
 }
 
-// What makes the extensions of a profile unsafe: code the scan of installs calls dangerous, files changed since they were installed and
-// installs nothing scans. And the packages they are built of, which the audit asks OSV about
+// Register adds extension security checks (code scans, trust grants, and project extensions) to the security registry.
 func Register(host *security.Security, installed *extensions.Extensions, guard *skills.Registry) {
 	host.Register(checks{extensions: installed, skills: guard})
 	host.Register(projects{extensions: installed})
@@ -34,13 +33,11 @@ func (c checks) Checks(*config.Config) []security.Check {
 	return []security.Check{
 		{Name: "extensions.code", Title: "Extension code", Run: c.code},
 		{Name: "extensions.scan", Title: "New extension scans", Run: scan},
-		{Name: "extensions.trust", Title: "Extensions you trust with more", Run: c.trust},
+		{Name: "extensions.trust", Title: "Trusted extensions", Run: c.trust},
 	}
 }
 
-// Every extension that is on and whose manifest grants it a kind of trust, such as being the agent's memory or a model provider, or a
-// request of trust, such as questions to the user: what it may do as one, held more lightly for one the catalog lists as official or
-// verified than for one of any other source
+// trust reports enabled extensions with elevated trust grants (e.g., memory or model providers), with lower severity for catalog-vetted entries.
 func (c checks) trust(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	var out []security.Finding
 	for _, e := range c.extensions.Installed(cfg) {
@@ -49,15 +46,14 @@ func (c checks) trust(_ context.Context, cfg *config.Config) ([]security.Finding
 		}
 		for _, kind := range c.extensions.Trusted(e.Manifest) {
 			finding := security.Finding{Key: e.Name + "/" + kind.Grant, Severity: security.Medium,
-				Title: "The extension " + e.Title() + " is trusted as " + article(kind.Noun) + " " + kind.Noun,
-				About: strs.Full(kind.Trust) + " It came from " + strs.Filled(e.Record.URL, e.Record.Entry, "a local folder") + " and was not " +
-					"reviewed for icebath's catalog, so its author gets the same access.",
-				Fix:     "Remove the extension in /extensions unless you trust who wrote it, or dismiss this once you do.",
-				Repairs: "Turns the extension " + e.Title() + " off.", Repair: off(cfg, c.extensions, e.Name)}
+				Title: "Extension " + e.Title() + " is trusted as " + article(kind.Noun) + " " + kind.Noun,
+				About: strs.Full(kind.Trust) + " Installed from " + strs.Filled(e.Record.URL, e.Record.Entry, "a local directory") +
+					" without catalog review, so its author has the same access.",
+				Fix:     "Remove the extension in /extensions unless you trust the author, or dismiss this finding.",
+				Repairs: "Disables extension " + e.Title() + ".", Repair: off(cfg, c.extensions, e.Name)}
 			if e.Vetted() {
 				finding.Severity = security.Low
-				finding.About = strs.Full(kind.Trust) + " The catalog lists it as " + e.Record.Tier + ", so its code was reviewed at " +
-					"the commit installed."
+				finding.About = strs.Full(kind.Trust) + " Listed in the catalog as " + e.Record.Tier + ", so its code was reviewed at the installed commit."
 			}
 			out = append(out, finding)
 		}
@@ -66,42 +62,40 @@ func (c checks) trust(_ context.Context, cfg *config.Config) ([]security.Finding
 	return out, nil
 }
 
-// What the extension is granted to ask of icebath that reaches far: each request of trust its manifest grants, a strong right such as
-// putting messages into chats held as high, each a step lower for one the catalog lists as official or verified
+// requests reports elevated permissions granted in the extension manifest, with higher severity for powerful grants and lower severity for catalog-vetted entries.
 func (c checks) requests(cfg *config.Config, e *extensions.Extension) []security.Finding {
 	var out []security.Finding
 	for _, answer := range c.extensions.Granted(e.Manifest) {
 		finding := security.Finding{Key: e.Name + "/requests/" + answer.Grant, Severity: security.Medium,
-			Title: "The extension " + e.Title() + " may ask icebath for " + answer.Noun,
-			About: strs.Full(answer.Trust) + " It came from " + strs.Filled(e.Record.URL, e.Record.Entry, "a local folder") + " and was not " +
-				"reviewed for icebath's catalog, so its author gets the same access.",
-			Fix:     "Remove the extension in /extensions unless you trust who wrote it, or dismiss this once you do.",
-			Repairs: "Turns the extension " + e.Title() + " off.", Repair: off(cfg, c.extensions, e.Name)}
+			Title: "Extension " + e.Title() + " can request " + answer.Noun,
+			About: strs.Full(answer.Trust) + " Installed from " + strs.Filled(e.Record.URL, e.Record.Entry, "a local directory") +
+				" without catalog review, so its author has the same access.",
+			Fix:     "Remove the extension in /extensions unless you trust the author, or dismiss this finding.",
+			Repairs: "Disables extension " + e.Title() + ".", Repair: off(cfg, c.extensions, e.Name)}
 		if answer.Strong {
 			finding.Severity = security.High
-			finding.About += " What it does there counts as done by you."
+			finding.About += " Actions it performs there run with your permissions."
 		}
 		if e.Vetted() {
 			finding.Severity--
-			finding.About = strs.Full(answer.Trust) + " The catalog lists it as " + e.Record.Tier + ", so its code was reviewed at the commit " +
-				"installed."
+			finding.About = strs.Full(answer.Trust) + " Listed in the catalog as " + e.Record.Tier + ", so its code was reviewed at the installed commit."
 		}
 		out = append(out, finding)
 	}
 	return out
 }
 
-// Turns the extension off, its files kept for the user to look at
+// off disables an extension while leaving its files on disk for inspection.
 func off(cfg *config.Config, host *extensions.Extensions, name string) func(context.Context) (string, error) {
 	return func(context.Context) (string, error) {
 		if err := host.Turn(cfg, name, false); err != nil {
 			return "", err
 		}
-		return "The extension " + name + " is off. Remove it in /extensions unless you trust where it came from.", nil
+		return "Disabled extension " + name + ". Remove it in /extensions unless you trust its source.", nil
 	}
 }
 
-// The article a noun takes
+// article returns the indefinite article ("a" or "an") for noun.
 func article(noun string) string {
 	if noun != "" && strings.ContainsRune("aeiou", rune(strings.ToLower(noun)[0])) {
 		return "an"
@@ -109,8 +103,7 @@ func article(noun string) string {
 	return "a"
 }
 
-// Every extension that is on, scanned again with the guard installs are scanned with and checked against the files it was installed with:
-// code the scan calls dangerous runs as the user, and files changed since the install are not what the user agreed to
+// code verifies installed extension files against their install digest and re-scans enabled extensions for dangerous code.
 func (c checks) code(ctx context.Context, cfg *config.Config) ([]security.Finding, error) {
 	var out []security.Finding
 	installed := c.extensions.Installed(cfg)
@@ -122,10 +115,10 @@ func (c checks) code(ctx context.Context, cfg *config.Config) ([]security.Findin
 		title := e.Title()
 		if same, why, err := c.extensions.Check(cfg, e.Name); err == nil && !same && why != "" && e.Record.Digest != "" {
 			out = append(out, security.Finding{Key: e.Name + "/changed", Severity: security.High,
-				Title:   "The extension " + title + " has files changed since install",
-				About:   strs.Full(why) + " Code it runs now is not the code you agreed to, and something on this computer changed it.",
-				Fix:     "Install the extension again from where it came from in /extensions, or remove it.",
-				Repairs: "Turns the extension " + title + " off.", Repair: off(cfg, c.extensions, e.Name)})
+				Title:   "Extension " + title + " has modified files since install",
+				About:   strs.Full(why) + " Its current code differs from the version you approved and was modified locally.",
+				Fix:     "Reinstall the extension from its original source in /extensions, or remove it.",
+				Repairs: "Disables extension " + title + ".", Repair: off(cfg, c.extensions, e.Name)})
 		}
 		trust := "community"
 		if e.Record.Entry != "" {
@@ -140,10 +133,10 @@ func (c checks) code(ctx context.Context, cfg *config.Config) ([]security.Findin
 			continue
 		}
 		out = append(out, security.Finding{Key: e.Name + "/scan", Severity: security.High,
-			Title:   "The scan flags the extension " + title + " as dangerous",
-			About:   strs.Full(cmp.Or(verdict.Reason, "The scan found code that blocks installs.")) + " " + verdict.Report,
-			Fix:     "Remove the extension in /extensions unless you read its code and trust it.",
-			Repairs: "Turns the extension " + title + " off.", Repair: off(cfg, c.extensions, e.Name)})
+			Title:   "Security scan flagged extension " + title + " as dangerous",
+			About:   strs.Full(cmp.Or(verdict.Reason, "The scan detected dangerous code.")) + " " + verdict.Report,
+			Fix:     "Remove the extension in /extensions unless you have reviewed and trust its code.",
+			Repairs: "Disables extension " + title + ".", Repair: off(cfg, c.extensions, e.Name)})
 	}
 	if scanned > 0 {
 		security.Looked(ctx, "Scanned "+strs.Count(scanned, "extension"))
@@ -151,19 +144,18 @@ func (c checks) code(ctx context.Context, cfg *config.Config) ([]security.Findin
 	return out, nil
 }
 
-// The packages the extensions that are on are built of or pin: the Go modules a go.mod requires, the exact Python pins of a requirements
-// file or a pyproject.toml, and the Node packages of a lock, each with the extension that has it
+// Components extracts Go, PyPI, and npm dependencies from enabled extensions for vulnerability auditing.
 func (c checks) Components(_ context.Context, cfg *config.Config) ([]security.Component, error) {
 	var out []security.Component
 	for _, e := range c.extensions.Installed(cfg) {
 		if !e.On {
 			continue
 		}
-		source := "the extension " + e.Title()
+		source := "extension " + e.Title()
 		add := func(ecosystem string, found [][2]string) {
 			for _, pin := range found {
 				out = append(out, security.Component{Ecosystem: ecosystem, Name: pin[0], Version: pin[1], Source: source,
-					Fix: "Update the extension " + e.Title() + " in /extensions once it moves to a version that fixes it."})
+					Fix: "Update extension " + e.Title() + " in /extensions when a fixed version is released."})
 			}
 		}
 		add("Go", modules(filepath.Join(e.Dir, "go.mod")))
@@ -175,10 +167,10 @@ func (c checks) Components(_ context.Context, cfg *config.Config) ([]security.Co
 	return out, nil
 }
 
-// A requirement of a go.mod, alone on its line or inside a require block
+// Matches a Go module requirement line, standalone or inside a require block.
 var required = regexp.MustCompile(`^\s*(?:require\s+)?([A-Za-z0-9][^\s]*)\s+(v[0-9][^\s]*)`)
 
-// Every module the go.mod requires with its version as OSV writes it, those it replaces with a path of this computer left out
+// modules parses Go module versions from go.mod for OSV auditing, ignoring local replace directives.
 func modules(path string) [][2]string {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -205,10 +197,10 @@ func modules(path string) [][2]string {
 	return out
 }
 
-// An exact pin of a Python requirement, its extras and its marker aside, as alpha's audit reads the pins of plugins
+// Matches an exact Python package pin (ignoring extras and environment markers).
 var pinned = regexp.MustCompile(`^\s*"?([A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[^\]]+\])?\s*==\s*([A-Za-z0-9._+!-]+)\s*(?:;[^"]*)?"?,?\s*$`)
 
-// Every exact pin of a requirements file, or of the dependency lists of a pyproject.toml, comments and options left out
+// pins extracts exact package==version pins from a requirements file or pyproject.toml, skipping comments and options.
 func pins(path string) [][2]string {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -227,20 +219,19 @@ func pins(path string) [][2]string {
 	return out
 }
 
-// Whether extensions are installed with nothing scanning their code first
+// scan reports a medium-severity finding when extension install scanning is disabled.
 func scan(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	if cfg.GetBool(extensionsconfig.Scan) {
 		return nil, nil
 	}
-	return []security.Finding{{Severity: security.Medium, Title: "Extensions are installed without a scan of their code",
-		About: "Scan of the extensions is off, so an extension that steals keys or runs commands as you is installed with nothing to warn " +
-			"you.",
-		Fix:     "Turn Scan on under Advanced in /extensions.",
-		Repairs: "Turns Scan on.",
+	return []security.Finding{{Severity: security.Medium, Title: "Extension install scanning is disabled",
+		About:   "Install scanning is off, so malicious extensions will not be flagged before installation.",
+		Fix:     "Enable Scan under Advanced in /extensions.",
+		Repairs: "Enables extension install scanning.",
 		Repair: func(context.Context) (string, error) {
 			if err := cfg.Set(extensionsconfig.Scan, true); err != nil {
 				return "", err
 			}
-			return "Extensions are scanned as they are installed and updated now.", nil
+			return "Extension install scanning is now enabled.", nil
 		}}}, nil
 }

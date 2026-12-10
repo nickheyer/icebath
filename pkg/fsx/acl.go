@@ -10,40 +10,38 @@ import (
 	"strings"
 )
 
-// Why a process that is not elevated could not repair what the administrators of Windows hold
-var ErrNotElevated = errors.New("This needs icebath run as administrator because administrators own the files.")
+// ErrNotElevated indicates that repairing Administrator-owned files requires an elevated Windows process.
+var ErrNotElevated = errors.New("Administrator privileges are required because Administrators own the files.")
 
-// What the repair of a folder an elevated process left to the administrators sees of one entry of the folder's tree
+// Seen describes a single directory tree entry inspected for permission repair.
 type Seen struct {
 	Path string
-	// It is a folder. It is a link, a junction or another reparse point, which the repair never grants through
+	// Dir reports whether the entry is a directory. Reparse reports whether it is a symlink, junction, or other reparse point.
 	Dir, Reparse bool
-	// Names a file has, more than one for a file linked under other names that may be outside the tree
+	// Names is the hard link count; values above 1 indicate links that may live outside the tree.
 	Names int
-	// Where the system says the entry is once every link on its way is followed, empty when not told. One placed elsewhere than its own
-	// place below the root is no part of the tree
+	// Final is the resolved path after following all links, or empty if unavailable. Entries resolving outside root are skipped.
 	Final string
-	// The user of this process may already do anything with it, and for a folder so may with what comes to be in it
+	// Granted reports whether the current user already has full control (with inheritance for directories).
 	Granted bool
-	// Why it could not be looked at, empty when it could. Such an entry is granted, its look made again as the grant opens it
+	// Problem records any error encountered while inspecting the entry; these entries are retried during the grant phase.
 	Problem string
 }
 
-// One grant of the repair: the user of this process given full control of the entry, inherited by what is in it for a folder. Bounded
-// says a link lies somewhere below the folder, so the grant must not be carried down the tree by the system, as icacls carries it
+// Grant describes a permission grant giving the current user full control of Path (inherited for directories).
+// Bounded indicates a reparse point exists beneath Path, so inheritance must not propagate down the tree via icacls.
 type Grant struct {
 	Path    string
 	Dir     bool
 	Bounded bool
 }
 
-// An entry the repair leaves as it is, and why
+// Skip records an entry skipped or failed during repair along with the reason.
 type Skip struct {
 	Path, Why string
 }
 
-// What a repair of a tree would change, or changed: the grants, the entries left and why, how many already were the user's, and once
-// made, how many grants took and those that failed
+// Repair summarizes the planned or completed permission changes for a directory tree.
 type Repair struct {
 	Grants  []Grant
 	Skips   []Skip
@@ -52,7 +50,7 @@ type Repair struct {
 	Failed  []Skip
 }
 
-// Whether two paths are one as Windows compares them: case folded, separators and a trailing separator not counted
+// samePath reports whether two paths match under Windows comparison rules (case-insensitive, normalized separators, no trailing slash).
 func samePath(a, b string) bool {
 	clean := func(path string) string {
 		return strings.TrimRight(strings.ReplaceAll(filepath.Clean(path), `\`, "/"), "/")
@@ -60,17 +58,16 @@ func samePath(a, b string) bool {
 	return strings.EqualFold(clean(a), clean(b))
 }
 
-// Whether the path lies below the folder, as Windows compares paths
+// beneath reports whether path is strictly inside folder under Windows comparison rules.
 func beneath(path, folder string) bool {
 	clean := func(p string) string { return strings.TrimRight(strings.ReplaceAll(filepath.Clean(p), `\`, "/"), "/") }
 	p, f := strings.ToLower(clean(path)), strings.ToLower(clean(folder))
 	return strings.HasPrefix(p, f+"/")
 }
 
-// Plans the repair of the tree at the root, whose own place the system names real, from what was seen of its entries: each entry the user
-// lacks full control of is granted it, a folder's grant inherited by what comes to be in it. Nothing is granted to or through a link, a
-// junction or another reparse point, to anything below one, to a file with other names, or to an entry the system places elsewhere than
-// the tree. A folder holding any of those below it is granted on its own alone. Folders come before what is in them
+// Plan builds a breadth-first repair plan for root (resolved to real) from seen entries.
+// Entries without full control receive a grant, skipping reparse points, their descendants, multi-hard-link files, and targets outside root.
+// Directories containing skipped descendants are marked Bounded.
 func Plan(root, real string, seen []Seen) Repair {
 	entries := slices.Clone(seen)
 	depth := func(path string) int { return strings.Count(strings.ReplaceAll(filepath.Clean(path), `\`, "/"), "/") }
@@ -94,22 +91,22 @@ func Plan(root, real string, seen []Seen) Repair {
 	}
 	for _, e := range entries {
 		if i := slices.IndexFunc(links, func(link string) bool { return beneath(e.Path, link) }); i >= 0 {
-			skip(e.Path, "it is below "+links[i]+", a link the repair never passes")
+			skip(e.Path, "descendant of reparse point "+links[i])
 			continue
 		}
 		rel, err := filepath.Rel(root, e.Path)
 		switch {
 		case err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)):
-			skip(e.Path, "it is not in "+root)
+			skip(e.Path, "outside "+root)
 			continue
 		case e.Reparse:
-			skip(e.Path, "it is a link, a junction or another reparse point, which the repair never grants through")
+			skip(e.Path, "reparse point (symlink or junction)")
 			continue
 		case !e.Dir && e.Names > 1:
-			skip(e.Path, "it is a file with "+strconv.Itoa(e.Names)+" hard links, and the others may be outside "+root)
+			skip(e.Path, "file has "+strconv.Itoa(e.Names)+" hard links that may extend outside "+root)
 			continue
 		case e.Final != "" && real != "" && !samePath(e.Final, filepath.Join(real, rel)):
-			skip(e.Path, "the system places it at "+e.Final+", outside "+root)
+			skip(e.Path, "resolves to "+e.Final+" outside "+root)
 			continue
 		case e.Granted && e.Problem == "":
 			out.Kept++
@@ -131,11 +128,10 @@ func Plan(root, real string, seen []Seen) Repair {
 	return out
 }
 
-// What a user runs to have a folder this process may not use back: on Windows the inherited access list put back from an administrator's
-// prompt, elsewhere the folder given to them
+// Remedy returns the manual shell command to restore user ownership or permissions on path.
 func Remedy(path string) string {
 	if runtime.GOOS == "windows" {
-		return fmt.Sprintf(`From a terminal run as administrator: icacls "%s" /reset /t`, path)
+		return fmt.Sprintf(`From an administrator terminal, run: icacls "%s" /reset /t`, path)
 	}
 	return fmt.Sprintf(`Run: sudo chown -R "$(id -un)" "%s"`, path)
 }

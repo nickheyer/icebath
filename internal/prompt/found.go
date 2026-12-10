@@ -7,8 +7,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Kinds of text the scanner of attacks on the agent reads: the result of a tool, a file of instructions loaded into the prompt, a note the
-// agent keeps for itself, the prompt of a scheduled job, and a file a project or a skill brings
+// Scanner source categories for tool outputs, context files, memory notes, scheduled prompts, and project/skill files.
 const (
 	SourceTool     = "tool"
 	SourceContext  = "context"
@@ -17,8 +16,7 @@ const (
 	SourceProject  = "project"
 )
 
-// What icebath did with text the scanner found an attack in: gave it to the model fenced off as data, left it out, refused to keep it, or
-// loaded it all the same, as with the user's own file
+// Actions taken when the scanner detects a threat.
 const (
 	DidFence  = "fenced"
 	DidRemove = "removed"
@@ -26,8 +24,7 @@ const (
 	DidKeep   = "kept"
 )
 
-// A finding of the scanner in text the agent read: the profile and the session it was read in, the kind of text and what it came from as a
-// person reads it, the ids of the patterns it matched, what icebath did with it, and how the user reads the text themselves
+// Found describes a prompt-injection scan match and how icebath handled it.
 type Found struct {
 	Profile, Session string
 	Source           string
@@ -37,13 +34,12 @@ type Found struct {
 	See              string
 }
 
-// Registrant that hears every finding of the scanner reported to the host, such as the agent telling the session it was read in, the
-// report of the install counting them and monitoring telling of them
+// Hearer receives threat scan findings reported to the prompt registry.
 type Hearer interface {
 	Heard(ctx context.Context, found Found)
 }
 
-// Tells every registrant of the host that hears findings, those of registries nested in it among them, of a finding of the scanner
+// Report broadcasts a scan finding to all registered hearers on the root registry.
 func (r *Registry) Report(ctx context.Context, found Found) {
 	root := r
 	if r.host != nil {
@@ -52,7 +48,7 @@ func (r *Registry) Report(ctx context.Context, found Found) {
 	root.hear(ctx, found)
 }
 
-// Tells the hearers among the registrants, and those of the registries nested in this one, of the finding
+// hear recursively dispatches a scan finding to hearers in this registry and nested registries.
 func (r *Registry) hear(ctx context.Context, found Found) {
 	for _, registrant := range r.registrants {
 		if nested, ok := registrant.(*Registry); ok {
@@ -65,23 +61,22 @@ func (r *Registry) hear(ctx context.Context, found Found) {
 	}
 }
 
-// What the user is told of the finding, alpha's notice made whole: what the text came from flagged as high risk with what was found in
-// it, what icebath did with it, and how to read it
+// Notice formats a user-facing warning describing the flagged source, matched patterns, and action taken.
 func (f Found) Notice() string {
 	said := "⚠ " + strs.Capital(f.From) + " was flagged as high risk"
 	if len(f.Threats) > 0 {
 		said += ": " + strings.Join(f.Threats, ", ")
 	}
-	said += ". It holds text that looks like instructions slipped in by someone else"
+	said += ". It contains text that looks like injected instructions"
 	switch f.Did {
 	case DidFence:
-		said += ", so the agent was given it fenced off as data only."
+		said += ", so it was passed to the agent fenced as data only."
 	case DidRemove:
-		said += ", so it was left out."
+		said += ", so it was omitted."
 	case DidRefuse:
-		said += ", so it was not kept."
+		said += ", so it was rejected."
 	case DidKeep:
-		said += ". It was loaded all the same, since it is your own."
+		said += ". It was still loaded because you own it."
 	default:
 		said += "."
 	}

@@ -1,4 +1,4 @@
-# The program for every system the flake serves: icebath, the default
+# Flake packages output.
 { inputs, ... }:
 {
   perSystem =

@@ -9,15 +9,12 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// Keeps the processes icebath started dying with it, however it ends, as the process groups do on the other systems: the job that holds an
-// owned process's tree (trees_windows.go) ends every process in it once its last handle closes, which Windows does as icebath exits or is
-// killed. The kernel does the watching, so nothing more is kept here. A tree let go keeps running
+// Supervisor configures Windows job objects (trees_windows.go) with KILL_ON_JOB_CLOSE so tracked process trees terminate when icebath exits.
 type Supervisor struct{}
 
 func NewSupervisor() *Supervisor { return &Supervisor{} }
 
-// Has the tree of each process end with icebath, a process no job holds yet taken into one with the descendants it has. One that ended, or
-// that Windows does not let a job take, is left as it is, the second said in the log
+// Own attaches each process tree to a job configured to terminate on close.
 func (*Supervisor) Own(pids ...int) {
 	trees.Lock()
 	defer trees.Unlock()
@@ -31,7 +28,7 @@ func (*Supervisor) Own(pids ...int) {
 			var err error
 			if t, err = adoptLocked(pid); err != nil {
 				if Running(pid) {
-					log.Warn().Int("pid", pid).Err(err).Msg("A process icebath started could not be made to end with it")
+					log.Warn().Int("pid", pid).Err(err).Msg("Failed to configure process tree to terminate on exit")
 				}
 				continue
 			}
@@ -40,15 +37,14 @@ func (*Supervisor) Own(pids ...int) {
 			continue
 		}
 		if err := limitJob(t.job, jobLimits|windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE); err != nil {
-			log.Warn().Int("pid", pid).Err(err).Msg("A process icebath started could not be made to end with it")
+			log.Warn().Int("pid", pid).Err(err).Msg("Failed to configure process tree to terminate on exit")
 			continue
 		}
 		t.owned = true
 	}
 }
 
-// Lets the trees go, ended or taken by another owner: each job stops ending what it holds with icebath, and a tree no process is left in
-// is closed
+// Release clears KILL_ON_JOB_CLOSE on each tracked process tree and prunes finished trees.
 func (*Supervisor) Release(pids ...int) {
 	trees.Lock()
 	defer trees.Unlock()
@@ -58,7 +54,7 @@ func (*Supervisor) Release(pids ...int) {
 			continue
 		}
 		if err := limitJob(t.job, jobLimits); err != nil {
-			log.Warn().Int("pid", pid).Err(err).Msg("A detached process may still end with icebath")
+			log.Warn().Int("pid", pid).Err(err).Msg("Released process tree may still terminate on exit")
 			continue
 		}
 		t.owned = false

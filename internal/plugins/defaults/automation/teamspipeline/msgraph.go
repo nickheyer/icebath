@@ -13,8 +13,7 @@ type subscriptions struct {
 	teams *pipeline.Pipeline
 }
 
-// The meetings Microsoft tells the pipeline of: a subscription of each resource the settings name while summaries are on, kept by the
-// keeper of Microsoft Graph, and each notification the receiver takes made a job
+// registerMsgraph registers Microsoft Graph subscription desires and notification handling.
 func registerMsgraph(registry *msgraph.Registry, teams *pipeline.Pipeline) {
 	registry.Register(subscriptions{teams: teams})
 }

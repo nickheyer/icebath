@@ -6,10 +6,8 @@ import (
 	"strings"
 )
 
-// Order of two Debian versions as dpkg orders them, [epoch:]upstream[-revision]: negative when a is older than b, zero when they are the
-// same, positive when it is newer. Epochs compare as numbers. The upstream versions, then the revisions (none being 0), compare part by
-// part: the text before the next digit with letters before every other character and a tilde before anything, even the end, then the
-// digits as a number
+// Compare orders two Debian version strings ([epoch:]upstream[-revision]) using dpkg rules, returning -1, 0, or 1.
+// Epochs and numeric runs compare numerically; non-digits sort tilde before end-of-part, then letters, then other bytes.
 func Compare(a, b string) int {
 	ae, au, ar := split(a)
 	be, bu, br := split(b)
@@ -22,7 +20,7 @@ func Compare(a, b string) int {
 	return compareRun(ar, br)
 }
 
-// Epoch, upstream version and revision of a version, split at the first colon and the last hyphen
+// split divides version into epoch, upstream version, and revision at the first colon and last hyphen.
 func split(version string) (int, string, string) {
 	version = strings.TrimSpace(version)
 	epoch := 0
@@ -37,7 +35,7 @@ func split(version string) (int, string, string) {
 	return epoch, version, ""
 }
 
-// Weight of one character of the text between digits: a tilde first, then the end of the part and digits, then letters, then the rest
+// weight returns the sort key for a non-digit character in Debian version comparison.
 func weight(c byte) int {
 	switch {
 	case c == '~':
@@ -52,7 +50,7 @@ func weight(c byte) int {
 
 func isDigit(c byte) bool { return c >= '0' && c <= '9' }
 
-// Character of a string at an index, zero past its end
+// at returns s[i] or 0 if i is past the end of s.
 func at(s string, i int) byte {
 	if i < len(s) {
 		return s[i]
@@ -60,7 +58,7 @@ func at(s string, i int) byte {
 	return 0
 }
 
-// Order of two upstream versions or two revisions, part by part
+// compareRun compares two upstream version or revision strings segment by segment.
 func compareRun(a, b string) int {
 	i, j := 0, 0
 	for i < len(a) || j < len(b) {

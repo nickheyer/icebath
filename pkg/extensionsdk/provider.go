@@ -17,9 +17,7 @@ import (
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
-// What a model provider and icebath tell each other of: a model it offers with its window, efforts and price. A tokenizer its models count
-// with. The provider of a profile a request goes to. One request. The shape a reply must take. One part of a reply as it streams; the
-// whole reply and the tokens it took. What readies a request. What one request is about
+// Model provider protocol message aliases.
 type (
 	ProviderModel     = protocolv1.ProviderModel
 	ProviderPrice     = protocolv1.ProviderPrice
@@ -32,19 +30,17 @@ type (
 	ProviderUsage     = protocolv1.ProviderUsage
 	ProviderPrepared  = protocolv1.ProviderPrepared
 	ProviderCall      = protocolv1.ProviderCall
-	// Support says whether a model accepts a part of a request, in ProviderModel's Tools, Temperature and StructuredOutput
-	Support = protocolv1.Support
+	Support           = protocolv1.Support
 )
 
-// Whether a model accepts a part of a request: SupportUnstated when the provider does not state it, which leaves icebath to send the plain
-// request and learn from a refusal
+// Support values indicate whether a model declares support for a feature.
 const (
 	SupportUnstated = protocolv1.Support_SUPPORT_UNSPECIFIED
 	SupportYes      = protocolv1.Support_SUPPORT_YES
 	SupportNo       = protocolv1.Support_SUPPORT_NO
 )
 
-// Wires a provider's requests go out over, as icebath names them. WireExtension for requests the extension carries itself with Stream
+// Wire protocol identifiers for ModelProvider.Wire.
 const (
 	WireChatCompletions   = "chat_completions"
 	WireAnthropicMessages = "anthropic_messages"
@@ -54,16 +50,14 @@ const (
 	WireExtension         = "extension"
 )
 
-// How the accounts of a provider sign in: with an API key, the default. With none, as a server of this computer takes none. Or with a
-// sign-in an extension brings, as a SignInMethod naming the provider gives
+// Authentication modes for ModelProvider.Auth.
 const (
 	AuthAPIKey = "api_key"
 	AuthNone   = "none"
 	AuthSignIn = "sign_in"
 )
 
-// Header the API keys of a provider go in: a bearer token, the default, or the key in x-api-key with the anthropic-version header that
-// form needs, in api-key or in x-goog-api-key. The Key header setting a user gives a provider wins over the kind's
+// API key header formats for ModelProvider.KeyHeader.
 const (
 	KeyBearer     = "bearer"
 	KeyXAPIKey    = "x-api-key"
@@ -71,8 +65,7 @@ const (
 	KeyGoogAPIKey = "x-goog-api-key"
 )
 
-// Kinds of the parts of a reply as it streams: its text, its reasoning, the start of a tool call with the tool's name, a line the user is
-// shown, a line shown in place while the request waits, and activity that shows nothing but keeps the request alive
+// Streaming event kinds emitted by ModelProvider.Stream.
 const (
 	EventText      = "text"
 	EventReasoning = "reasoning"
@@ -82,10 +75,9 @@ const (
 	EventActivity  = "activity"
 )
 
-// Why a request failed as the provider said it, which icebath retries, falls back from or tells the user of as it does any provider's:
-// its HTTP status, 0 for none. Its words. What kind of failure it is, one of auth, rate_limit, quota, context_overflow, invalid_request,
-// model_not_found, server, network, content_filter or empty_response, the status's when empty. The wait it asked for, and the type and code
-// of its error
+// ProviderError reports a structured provider failure for retry, fallback, and error reporting.
+// Valid Kind values: auth, rate_limit, quota, context_overflow, invalid_request,
+// model_not_found, server, network, content_filter, or empty_response.
 type ProviderError struct {
 	Status     int
 	Message    string
@@ -102,16 +94,14 @@ func (e *ProviderError) Error() string {
 	return e.Message
 }
 
-// Kind of model provider a user adds to a profile in /providers as one of icebath's own: icebath sends its requests over one of its wires
-// at the address it names with the quirks it declares, or the extension carries each one itself with Stream. Being a model provider sees
-// every request sent to it, with the session's messages, the tools offered and the key of its accounts, so the manifest grants the kind provider:
+// ModelProvider registers a custom LLM provider selectable in /providers.
+// Requires the provider kind grant:
 //
 //	grants:
 //	  kinds: [provider]
 //	  net: [api.mymodels.example]
 //
-// A complete extension for a provider that icebath reaches over the chat completions wire. Its key comes from MYMODELS_API_KEY or an account,
-// and a listModels function that the extension defines reads its models from the provider:
+// Example provider using a built-in wire:
 //
 //	func init() {
 //		extensionsdk.Register(func(host extensionsdk.Host) error {
@@ -128,7 +118,7 @@ func (e *ProviderError) Error() string {
 //
 //	func main() { extensionsdk.Main() }
 //
-// and one that carries each request itself, answering with the reply of a service of its own:
+// Or with a custom Stream handler:
 //
 //	Stream: func(ctx context.Context, request *extensionsdk.ProviderRequest, emit func(*extensionsdk.ProviderEvent)) (*extensionsdk.ProviderResponse, error) {
 //		reply, err := ask(ctx, request.GetRoute().GetApiKey(), request.GetMessages())
@@ -140,72 +130,47 @@ func (e *ProviderError) Error() string {
 //			FinishReason: "stop"}, nil
 //	},
 type ModelProvider struct {
-	// As a provider's kind names it, in lower case, and what a user calls it
-	Name  string
-	Title string
-	About string
-	// Where an account or a key is had, and other names a user may give the kind
-	Site    string
-	Aliases []string
-	// Wire its requests go out over, one of the Wire values; WireExtension, or empty with Stream set, for requests it carries itself
-	Wire string
-	// Address a provider of the kind starts with, the variable that sets it for all of them, and the address of its models listing
-	BaseURL    string
-	BaseURLEnv string
-	ModelsURL  string
-	// Variables its API key is read from, the first set winning, and how its accounts sign in, one of the Auth values
-	KeyEnv []string
-	Auth   string
-	// Header its API keys go in, one of the Key values, a bearer token when empty
-	KeyHeader string
-	// Headers every request carries
-	Headers map[string]string
-	// Models is the provider's listing when List is nil or its listing fails: every model it serves, with the facts the provider states
-	// for each. A provider of the kind starts with the model marked Default until the user picks a model.
-	Models []*ProviderModel
-	// It runs on this computer, routes to the models of several makers, or its models see images unless one says otherwise
-	Local      bool
-	Aggregator bool
-	Vision     bool
-	// Requests are sent with no temperature, and with this many output tokens at most when they ask none
+	Name             string
+	Title            string
+	About            string
+	Site             string
+	Aliases          []string
+	Wire             string
+	BaseURL          string
+	BaseURLEnv       string
+	ModelsURL        string
+	KeyEnv           []string
+	Auth             string
+	KeyHeader        string
+	Headers          map[string]string
+	Models           []*ProviderModel
+	Local            bool
+	Aggregator       bool
+	Vision           bool
 	OmitTemperature  bool
 	DefaultMaxTokens int
-	// Tool names it keeps for its own tools, and whether it takes only nine character ids of tool calls
-	ReservedTools []string
-	ShortToolIDs  bool
-	// Tokenizers its models count with
-	Tokenizers []*ProviderTokenizer
-	// Carries one request itself: each part of the reply handed to emit as it comes, then the whole reply; a *ProviderError says why the
-	// provider refused it. The context ends once icebath stops waiting for the reply
-	Stream func(ctx context.Context, request *ProviderRequest, emit func(*ProviderEvent)) (*ProviderResponse, error)
-	// List returns the models a route serves now, read from the provider, with the facts the provider states for each: its window and
-	// output limit, price, reasoning efforts, abilities, place in the provider's order and the model it marks as its default. Models is
-	// used when List is nil
-	List func(ctx context.Context, route *ProviderRoute) ([]*ProviderModel, error)
-	// Tokens of a request as the provider counts them. nil for none
-	Count func(ctx context.Context, request *ProviderRequest) (int, error)
-	// Readies what answers a request before it goes out, such as a token renewed, answering the address and key to send it with, none to
-	// keep the route's, and lines the user is shown. nil for nothing to ready
-	Prepare func(ctx context.Context, route *ProviderRoute, session string) (*ProviderPrepared, error)
-	// Headers and fields of the body of one request, and its messages as the wire sends them rewritten for the provider. Each nil for none
-	RequestHeaders func(ctx context.Context, call *ProviderCall) (map[string]string, error)
-	RequestBody    func(ctx context.Context, call *ProviderCall) (map[string]any, error)
-	Rewrite        func(ctx context.Context, call *ProviderCall, messages []map[string]any) ([]map[string]any, error)
+	ReservedTools    []string
+	ShortToolIDs     bool
+	Tokenizers       []*ProviderTokenizer
+	Stream           func(ctx context.Context, request *ProviderRequest, emit func(*ProviderEvent)) (*ProviderResponse, error)
+	List             func(ctx context.Context, route *ProviderRoute) ([]*ProviderModel, error)
+	Count            func(ctx context.Context, request *ProviderRequest) (int, error)
+	Prepare          func(ctx context.Context, route *ProviderRoute, session string) (*ProviderPrepared, error)
+	RequestHeaders   func(ctx context.Context, call *ProviderCall) (map[string]string, error)
+	RequestBody      func(ctx context.Context, call *ProviderCall) (map[string]any, error)
+	Rewrite          func(ctx context.Context, call *ProviderCall, messages []map[string]any) ([]map[string]any, error)
 }
 
-// A request the extension carries: the parts of its reply that wait for icebath's next ask, whether it ended and how, and what stops it
 type carried struct {
 	mu       sync.Mutex
 	events   []*ProviderEvent
 	done     bool
 	response *ProviderResponse
 	failure  *protocolv1.ProviderFailure
-	// Says that something came for the ask waiting on it
-	came chan struct{}
-	stop context.CancelFunc
+	came     chan struct{}
+	stop     context.CancelFunc
 }
 
-// Hands a part of the reply to the ask waiting on it
 func (c *carried) add(event *ProviderEvent) {
 	c.mu.Lock()
 	c.events = append(c.events, event)
@@ -216,7 +181,6 @@ func (c *carried) add(event *ProviderEvent) {
 	}
 }
 
-// Ends the request with its reply or its failure
 func (c *carried) end(response *ProviderResponse, err error) {
 	c.mu.Lock()
 	c.done, c.response = true, response
@@ -230,7 +194,6 @@ func (c *carried) end(response *ProviderResponse, err error) {
 	}
 }
 
-// Failure as the protocol carries it, a server's failure for an error that says nothing of the provider's own
 func providerFailure(err error) *protocolv1.ProviderFailure {
 	var refused *ProviderError
 	if !errors.As(err, &refused) {
@@ -244,7 +207,6 @@ func providerFailure(err error) *protocolv1.ProviderFailure {
 	return failure
 }
 
-// What came since the last ask, waiting for something to come at most the wait
 func (c *carried) next(ctx context.Context, wait time.Duration) *protocolv1.ProviderEvents {
 	c.mu.Lock()
 	pending := len(c.events) > 0 || c.done
@@ -265,7 +227,6 @@ func (c *carried) next(ctx context.Context, wait time.Duration) *protocolv1.Prov
 	return out
 }
 
-// Longest one ask of what came of a request waits for something to come
 const nextWait = time.Second
 
 func (m ModelProvider) bind() (*binding, error) {
@@ -277,27 +238,27 @@ func (m ModelProvider) bind() (*binding, error) {
 	switch wireName {
 	case WireChatCompletions, WireAnthropicMessages, WireCodexResponses, WireGeminiNative, WireBedrockConverse:
 		if m.BaseURL == "" && m.BaseURLEnv == "" && m.Prepare == nil {
-			return nil, fmt.Errorf("model provider %s sends its requests over %s but has no address", name, wireName)
+			return nil, fmt.Errorf("model provider %s uses wire %s without a BaseURL, BaseURLEnv, or Prepare", name, wireName)
 		}
 	case "", WireExtension:
 		if m.Stream == nil {
-			return nil, fmt.Errorf("model provider %s has neither a built-in wire nor a stream function for its requests", name)
+			return nil, fmt.Errorf("model provider %s requires a built-in wire or a Stream function", name)
 		}
 		wireName = WireExtension
 	default:
-		return nil, fmt.Errorf("model provider %s uses the wire %s, which icebath does not have", name, wireName)
+		return nil, fmt.Errorf("model provider %s uses unknown wire %s", name, wireName)
 	}
 	auth := strings.TrimSpace(m.Auth)
 	switch auth {
 	case "", AuthAPIKey, AuthNone, AuthSignIn:
 	default:
-		return nil, fmt.Errorf("model provider %s signs in as %s, which is none of api_key, none or sign_in", name, auth)
+		return nil, fmt.Errorf("model provider %s uses invalid auth %q (want api_key, none, or sign_in)", name, auth)
 	}
 	keyHeader := strings.ToLower(strings.TrimSpace(m.KeyHeader))
 	switch keyHeader {
 	case "", KeyBearer, KeyXAPIKey, KeyAPIKey, KeyGoogAPIKey:
 	default:
-		return nil, fmt.Errorf("model provider %s sends its keys in %s, which is none of bearer, x-api-key, api-key or x-goog-api-key", name,
+		return nil, fmt.Errorf("model provider %s uses invalid KeyHeader %q (want bearer, x-api-key, api-key, or x-goog-api-key)", name,
 			m.KeyHeader)
 	}
 	spec := &protocolv1.ModelProvider{Name: name, Title: m.Title, About: m.About, Site: m.Site, Aliases: m.Aliases, Wire: wireName,
@@ -310,14 +271,13 @@ func (m ModelProvider) bind() (*binding, error) {
 	var mu sync.Mutex
 	made := 0
 	streams := map[string]*carried{}
-	// The request of the handle, the protocol's unknown failure for one this process does not carry
 	stream := func(handle string) (*carried, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		if found, ok := streams[handle]; ok {
 			return found, nil
 		}
-		return nil, wire.Unknown("no request is carried as %s", handle)
+		return nil, wire.Unknown("stream %s is not active", handle)
 	}
 	forget := func(handle string) {
 		mu.Lock()
@@ -327,7 +287,6 @@ func (m ModelProvider) bind() (*binding, error) {
 			delete(streams, handle)
 		}
 	}
-	// Every request carried stops as the provider is disposed or the extension unloads
 	release := func() {
 		mu.Lock()
 		defer mu.Unlock()

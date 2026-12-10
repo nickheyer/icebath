@@ -11,10 +11,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What a call of the memory tool answers, as the model reads it
+// Reply is a JSON response returned by the memory tool.
 type Reply map[string]any
 
-// Whether the call did what it was asked
+// OK reports whether the tool call succeeded.
 func (r Reply) OK() bool {
 	ok, _ := r["success"].(bool)
 	return ok
@@ -28,12 +28,12 @@ func refused(message string) Reply {
 	return Reply{"success": false, "error": message}
 }
 
-// How full the target is, as the model reads it
+// usage formats the store's character capacity usage.
 func usage(used, limit int) string {
 	return fmt.Sprintf("%d%%, %s of %s characters", min(100, used*100/max(limit, 1)), strs.Thousands(used), strs.Thousands(limit))
 }
 
-// The reply of a write that went: what it did and how full the file is now
+// success builds a Reply for a completed memory write.
 func success(target string, result memory.Result) Reply {
 	reply := Reply{"success": true, "target": target, "usage": usage(result.Used, result.Limit),
 		"message": "Saved. The write is complete, so do not repeat it."}
@@ -56,7 +56,7 @@ func success(target string, result memory.Result) Reply {
 	return reply
 }
 
-// The reply of a write the store refused: why, in words that tell the model what to do, with the entries it needs to do it
+// explain builds a detailed error Reply telling the model how to fix a rejected write.
 func explain(store *memory.Store, target string, result memory.Result) Reply {
 	file := filepath.Base(store.Path(target))
 	op := ""
@@ -67,22 +67,21 @@ func explain(store *memory.Store, target string, result memory.Result) Reply {
 	reply := Reply{"success": false}
 	switch result.Problem {
 	case memory.Unreadable:
-		message = file + " is there but could not be read, so nothing was written: writing it now could lose its contents. Try again in a " +
-			"moment."
+		message = file + " exists but could not be read, so nothing was written to avoid losing its contents. Try again in a moment."
 	case memory.Invalid:
 		message = op + invalid(result)
 	case memory.Flagged:
-		message = op + prompt.Refusal([]string{result.Detail}) + " The notes go into every prompt."
+		message = op + prompt.Refusal([]string{result.Detail}) + " Notes are included in every prompt."
 	case memory.Full:
 		over := result.Used - result.Limit
-		message = fmt.Sprintf("That would put %s at %s out of %s characters. In one call, remove or shorten stale entries of current_entries to free "+
-			"at least %s characters and make the new change. The limit is checked on what the whole batch makes.", file,
+		message = fmt.Sprintf("That would put %s at %s of %s characters. In a single call, remove or shorten stale entries from "+
+			"current_entries to free at least %s characters alongside your change. The limit is checked after the full batch.", file,
 			strs.Thousands(result.Used), strs.Thousands(result.Limit), strs.Thousands(over))
 		reply["current_entries"] = result.Entries
 	case memory.NoMatch:
-		message = op + "no entry holds '" + result.Old + "'. Copy old_text exactly from one entry."
+		message = op + "no entry contains '" + result.Old + "'. Copy old_text verbatim from a single entry."
 		if strings.Contains(result.Old, "§") {
-			message += " '§' separates entries, so old_text comes from one entry, with an operation for each."
+			message += " '§' separates entries; old_text must come from a single entry, using separate operations for each."
 		}
 		if len(result.Closest) > 0 {
 			reply["closest_entries"] = result.Closest
@@ -90,27 +89,26 @@ func explain(store *memory.Store, target string, result memory.Result) Reply {
 			reply["current_entries"] = result.Entries
 		}
 	case memory.Ambiguous:
-		message = op + "'" + result.Old + "' is in several entries. Give more of the text, so it matches one."
+		message = op + "'" + result.Old + "' matches multiple entries. Include more surrounding text to make it unique."
 		reply["matches"] = result.Matches
 	case memory.Repeated:
-		message = fmt.Sprintf("%s'%s' is %d times in the entry, and a patch changes one span. Give more of the text around it.", op, result.Old,
-			result.Count)
+		message = fmt.Sprintf("%s'%s' appears %d times in the entry, and a patch requires a unique match. Include more surrounding text.", op,
+			result.Old, result.Count)
 	case memory.Unchanged:
 		message = op + "the patch does not change the entry."
 	case memory.Stale:
-		message = op + "the entry it was picked against changed since. Look at current_entries and try again."
+		message = op + "the target entry changed since it was read. Check current_entries and retry."
 		reply["current_entries"] = result.Entries
 	case memory.Emptying:
-		message = "That batch would remove every entry in " + file + ". Keep at least one by merging entries that overlap. To delete the last " +
-			"entry on purpose, remove it alone."
+		message = "This batch would remove every entry in " + file + ". Keep at least one by merging overlapping entries, or remove the " +
+			"last entry alone to delete it intentionally."
 	}
 	reply["error"] = message + " Nothing was written."
 	reply["usage"] = usage(result.Used, result.Limit)
 	return reply
 }
 
-// What the user is shown of a change of the store in place of the reply to the model, under the line naming the store: each change it
-// made, or why it made none
+// told formats a user-facing summary of a memory write result.
 func told(result memory.Result) string {
 	quote := func(text string) string {
 		return "“" + strs.Line(text) + "”"
@@ -126,7 +124,7 @@ func told(result memory.Result) string {
 		lines = append(lines, "Added "+quote(added))
 	}
 	for _, patch := range result.Patches {
-		lines = append(lines, quote(patch.Before)+" is now "+quote(patch.After))
+		lines = append(lines, "Replaced "+quote(patch.Before)+" with "+quote(patch.After))
 	}
 	for _, removed := range result.Removed {
 		lines = append(lines, "Removed "+quote(removed))
@@ -137,19 +135,19 @@ func told(result memory.Result) string {
 	return strings.Join(lines, "\n")
 }
 
-// What an invalid op lacks
+// invalid describes the missing or invalid field in an operation.
 func invalid(result memory.Result) string {
 	switch result.Detail {
 	case "operations":
-		return "operations is required: a list of {action, content, old_text} changes, with one item for a single change."
+		return "operations is required: a list of {action, content, old_text} operations."
 	case "action":
-		return "the action must be add, patch or remove."
+		return "action must be add, patch, or remove."
 	case "old_text":
-		return "old_text, the text of one entry it changes, is required."
+		return "old_text is required and must match the entry being modified."
 	}
 	if result.Action == memory.OpPatch {
-		return "content, the new text in place of old_text, is required. To drop text inside an entry, patch a longer span that holds it. " +
-			"'remove' deletes the whole entry."
+		return "content is required as the replacement for old_text. To delete text inside an entry, patch a longer span; use 'remove' to " +
+			"delete an entire entry."
 	}
-	return "content, the text of the new entry, is required."
+	return "content is required for the new entry."
 }

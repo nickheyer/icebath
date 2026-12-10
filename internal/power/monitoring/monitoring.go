@@ -11,13 +11,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// Kinds of event of the power of this computer
+// Power event names.
 const (
 	source = "icebath.power.source"
 	low    = "icebath.power.low"
 )
 
-// How often the battery is looked at for what changed
+// look is the battery polling interval.
 const look = 30 * time.Second
 
 var (
@@ -30,15 +30,14 @@ type measures struct {
 	config *config.Config
 }
 
-// What the power of this computer measures and tells of: the background work waiting for the wall by its kind, the computer going onto
-// its battery or back onto the wall, and its battery falling to bad or critical
+// Register adds power metrics and events for paused tasks, power source changes, and low battery alerts.
 func Register(host *monitoring.Monitoring, cfg *config.Config) {
 	host.Register(measures{config: cfg})
 }
 
 func (m measures) Metrics() []monitoring.Metric {
 	return []monitoring.Metric{
-		{Name: "icebath.power.waiting", About: "Background work waiting for the computer to be plugged in, by kind", Unit: "{work}",
+		{Name: "icebath.power.waiting", About: "Background tasks waiting for AC power, by kind", Unit: "{work}",
 			Kind: monitoring.Gauge, Labels: []monitoring.Label{{Name: "kind", Values: kinds}},
 			Read: func(context.Context) []monitoring.Point {
 				counts := map[string]int{}
@@ -56,17 +55,16 @@ func (m measures) Metrics() []monitoring.Metric {
 
 func (measures) Happenings() []monitoring.Happening {
 	return []monitoring.Happening{
-		{Name: source, About: "The computer went onto its battery or back onto the wall", Severity: monitoring.Info,
+		{Name: source, About: "System switched between battery and AC power", Severity: monitoring.Info,
 			Labels: []monitoring.Label{{Name: "source", Values: sources}}, Values: []string{"charge"}},
-		{Name: low, About: "The computer's battery dropped to bad or critical while discharging", Severity: monitoring.Warning,
+		{Name: low, About: "Battery level dropped to bad or critical while discharging", Severity: monitoring.Warning,
 			Labels: []monitoring.Label{{Name: "category", Values: lows}}, Values: []string{"charge"}},
 	}
 }
 
-// Looks at the battery every half a minute while icebath runs, telling the computer going onto its battery or the wall, and its charge
-// falling into bad or critical while it drains, each once until it changes again. Nothing on a computer without one
+// Watch polls the battery at each look interval and emits events on power source transitions or low-battery states.
 func (measures) Watch(ctx context.Context, tell func(monitoring.Event)) {
-	was, fell, first := "", "", true
+	was, prevLow, first := "", "", true
 	for {
 		if b, has := proc.ReadBattery(); has {
 			now := ""
@@ -88,9 +86,9 @@ func (measures) Watch(ctx context.Context, tell func(monitoring.Event)) {
 			}
 			category := b.Category()
 			if !b.Draining || category != proc.BatteryBad && category != proc.BatteryCritical {
-				fell = ""
-			} else if category != fell {
-				fell = category
+				prevLow = ""
+			} else if category != prevLow {
+				prevLow = category
 				tell(monitoring.Event{Name: low, Labels: map[string]string{"category": category}, Values: charge})
 			}
 			first = false

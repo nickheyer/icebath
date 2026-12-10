@@ -10,33 +10,30 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What a private key block, whole or partial, shows as
+// Marker replacing whole or partial private key blocks.
 const keyMark = "[REDACTED PRIVATE KEY]"
 
 var (
-	// A whole PEM private key block
+	// Complete PEM private key block.
 	privateKey = regexp.MustCompile(`-----BEGIN[A-Z ]*PRIVATE KEY-----[\s\S]*?-----END[A-Z ]*PRIVATE KEY-----`)
-	// A base64 encoded PEM block, as kubeconfig's client-key-data and the *_b64 fields around it carry one; the name is no sure sign, so
-	// the payload decides
+	// Base64-encoded PEM block (e.g., kubeconfig client-key-data); decoded prefix confirms private key content.
 	base64Key = regexp.MustCompile(`LS0tLS1CRUdJTi[A-Za-z0-9+/=]{60,}`)
-	// A PGP private key block, whose armour ends in BLOCK so the PEM pattern never matches it
+	// PGP private key block (ends with BLOCK so PEM regex does not match it).
 	pgpKey = regexp.MustCompile(`-----BEGIN PGP PRIVATE KEY BLOCK-----[\s\S]*?-----END PGP PRIVATE KEY BLOCK-----`)
-	// The body of a PuTTY .ppk private key under its Private-Lines: header, which stays. Lines end in CRLF as Windows writes them, LF, or a
-	// JSON escaped \n or \r\n, and may carry the line number gutter of a file read
+	// PuTTY .ppk private key body under its Private-Lines: header (supports CRLF, LF, JSON-escaped newlines, and line gutters).
 	puttyKey = regexp2.MustCompile(`(?<![`+pyWord+`-])(?<head>Private-Lines:(?>[ \t]*)(?>[0-9]+)(?>[ \t]*)(?<eol>\r?\n|\\r\\n|\\n))`+
 		`(?>(?:(?>[ \t]*)(?:(?>[0-9]+)(?:[|:]|\t)(?>[ \t]*))?(?>[A-Za-z0-9+/=]{16,})(?>[ \t]*)(?:\r?\n|\\r\\n|\\n)?)+)`,
 		regexp2.ExplicitCapture)
-	// An age secret key, bech32
+	// age secret key in bech32 format.
 	ageKey = regexp.MustCompile(`AGE-SECRET-KEY-1[0-9A-Z]{20,}`)
-	// One armor line of a PEM private key
+	// Single BEGIN/END armor line of a PEM private key.
 	keyArmor = regexp.MustCompile(`-----(BEGIN|END)[A-Z ]*PRIVATE KEY-----`)
 )
 
-// Text with every private key block masked: PEM, a print of part of one, base64 PEM, PGP, PuTTY and age. It runs before the token
-// passes, as a body line holding a token prefix (gAAAA) would otherwise be masked as a token and end the partial key's run there, and
-// before the flag and connection string passes, which stop a value at a blank and would break AccountKey=-----BEGIN off its body
+// keyBlocks masks PEM (full and partial), base64 PEM, PGP, PuTTY, and age private keys.
+// Runs before prefix, flag, and connection-string passes so key body lines matching token prefixes or separators are not split.
 func keyBlocks(text string) string {
-	// No END, no whole block: the lazy scan is skipped
+	// Skip lazy scan unless both BEGIN and END delimiters are present.
 	if strings.Contains(text, "-----BEGIN") && strings.Contains(text, "-----END") {
 		text = privateKey.ReplaceAllLiteralString(text, keyMark)
 	}
@@ -67,12 +64,8 @@ func keyBlocks(text string) string {
 	return text
 }
 
-// Text with the base64 body run next to a lone armor line of a private key masked: a print of the head of a key file keeps BEGIN and the
-// body, one of its tail the body and END, so the whole block pattern never matches and the body would show. From a BEGIN line the run is
-// walked forward, from an END line back, line by line rather than by a pattern, so a megabyte blob with a stray armor line stays linear.
-// The lines of the run are dropped and the armor line becomes the mark; a key's last body line can be short (ed25519 with a comment ends
-// on QFBgc=, ecdsa on a bare ==), which goes with the run when a body line stands before it. Forward, a short line after the run goes only
-// when it is padded, as an unpadded word there is output (echo $?, done). A body with no armor at all is no shape any pass sees
+// partialKeys masks base64 body lines adjacent to an unpaired BEGIN or END private key armor line
+// (e.g., head/tail output of a key file) in linear time, dropping body lines and replacing the armor line with keyMark.
 func partialKeys(text string) string {
 	lines := strings.Split(text, "\n")
 	drop := map[int]bool{}
@@ -113,13 +106,12 @@ func partialKeys(text string) string {
 	return strings.Join(kept, "\n")
 }
 
-// The line without the blanks and tabs at either end and its carriage return
+// pemCore strips surrounding horizontal whitespace and trailing carriage returns from a line.
 func pemCore(line string) string {
 	return strings.Trim(strings.TrimRight(line, "\r"), " \t")
 }
 
-// Whether a line, its carriage return aside, is a base64 body line of a key: sixteen base64 characters or more, blanks around, and not
-// all hex, as a hex line is a digest in docs
+// pemBody reports whether line looks like a PEM base64 body line (>=16 base64 chars, excluding all-hex digests).
 func pemBody(line string) bool {
 	core := pemCore(line)
 	if len(core) < 16 {
@@ -136,8 +128,7 @@ func pemBody(line string) bool {
 	return !hex
 }
 
-// Whether a line, its carriage return aside, is the short last line of a key's body: one to fifteen base64 characters and up to two =, or
-// a bare = or ==, blanks around
+// pemTrailer reports whether line is a short trailing PEM body line (1-15 base64 chars with up to 2 '=' padding, or bare '=' / '==').
 func pemTrailer(line string) bool {
 	core := pemCore(line)
 	if core == "=" || core == "==" {
@@ -156,9 +147,7 @@ func pemTrailer(line string) bool {
 	return true
 }
 
-// Whether a base64 blob decodes to a PEM private key: the first 64 bytes start with -----BEGIN and hold PRIVATE KEY. The blob is padded to
-// a whole quad and decoded as Python's lenient base64 decoder does: a byte outside the alphabet is skipped, a pad that completes a quad
-// ends the input, a pad anywhere else is skipped, and input that ends inside a quad is no base64
+// pemBlob reports whether a base64 blob decodes (using Python lenient base64 semantics) to a "-----BEGIN ... PRIVATE KEY" header.
 func pemBlob(blob string) bool {
 	padded := blob + strings.Repeat("=", (4-len(blob)%4)%4)
 	var out []byte
@@ -190,7 +179,7 @@ func pemBlob(blob string) bool {
 		case 3:
 			b = left<<6 | byte(v)
 		}
-		// Only the head is read, while the whole blob is walked to know it decodes
+		// Decode full blob to validate length/padding while storing only the first 64 bytes for header inspection.
 		if emits && len(out) < 64 {
 			out = append(out, b)
 		}
@@ -202,7 +191,7 @@ func pemBlob(blob string) bool {
 	return bytes.HasPrefix(out, []byte("-----BEGIN")) && bytes.Contains(out, []byte("PRIVATE KEY"))
 }
 
-// Value of a character of the standard base64 alphabet, -1 for one outside it
+// base64Value returns the 6-bit value of a standard base64 character, or -1 if outside the alphabet.
 func base64Value(c byte) int {
 	switch {
 	case c >= 'A' && c <= 'Z':

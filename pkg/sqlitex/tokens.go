@@ -2,14 +2,14 @@ package sqlitex
 
 import "strings"
 
-// Token of SQL text at its place in the text
+// token represents a lexical SQL token and its byte offsets.
 type token struct {
 	text       string
 	kind       byte
 	start, end int
 }
 
-// Kinds of token: a word, number or operator. A string literal. A quoted name. One of the marks ( ) , ;
+// Token kinds: word/number/operator, string literal, quoted identifier, and punctuation mark.
 const (
 	word    = 'w'
 	literal = 's'
@@ -17,8 +17,7 @@ const (
 	mark    = 'p'
 )
 
-// Normalize returns the statement in a canonical spelling: comments and extra spacing removed, names and keywords in lower case and
-// unquoted when quotes are not needed, string literals unchanged, and one space between tokens.
+// Normalize canonicalizes a SQL statement by stripping comments/extra whitespace, lowercasing keywords/unquoted names, and single-spacing tokens.
 func Normalize(statement string) string {
 	tokens := tokenize(statement)
 	for len(tokens) > 0 && tokens[len(tokens)-1].text == ";" {
@@ -27,7 +26,7 @@ func Normalize(statement string) string {
 	return joined(tokens)
 }
 
-// Name quoted for a statement
+// Quote double-quotes a SQL identifier, escaping embedded double quotes.
 func Quote(name string) string {
 	return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
 }
@@ -40,7 +39,7 @@ func joined(tokens []token) string {
 	return strings.Join(words, " ")
 }
 
-// Tokens of SQL text, its spaces and comments left out
+// tokenize splits SQL text into tokens, skipping whitespace and comments.
 func tokenize(text string) []token {
 	var out []token
 	for i := 0; i < len(text); {
@@ -86,7 +85,7 @@ func tokenize(text string) []token {
 	return out
 }
 
-// End of the quoted run that opens at i: past its closing quote, a doubled quote standing for one inside it
+// closing returns the index immediately after the quoted token starting at i.
 func closing(text string, i int) int {
 	quote := text[i]
 	if quote == '[' {
@@ -105,12 +104,12 @@ func closing(text string, i int) int {
 	return len(text)
 }
 
-// Whether the byte can be part of a bare name or number, every byte of a character past ASCII included
+// nameByte reports whether c can appear in an unquoted SQL identifier or number.
 func nameByte(c byte) bool {
 	return c == '_' || c == '$' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= 0x80
 }
 
-// Token as any spelling of it writes it
+// norm returns the canonical representation of t.
 func (t token) norm() string {
 	switch t.kind {
 	case literal:
@@ -125,7 +124,7 @@ func (t token) norm() string {
 	return strings.ToLower(t.text)
 }
 
-// Name a token spells, its quotes taken off
+// unquote strips surrounding SQL quotes and unescapes doubled quote characters.
 func unquote(text string) string {
 	if len(text) < 2 {
 		return text
@@ -139,7 +138,7 @@ func unquote(text string) string {
 	return text
 }
 
-// bare reports whether the name can go unquoted: a letter or underscore, then letters, digits and underscores
+// bare reports whether name is a valid lowercase unquoted SQL identifier.
 func bare(name string) bool {
 	if name == "" || name[0] >= '0' && name[0] <= '9' {
 		return false

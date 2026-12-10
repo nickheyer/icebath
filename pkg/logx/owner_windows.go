@@ -10,12 +10,10 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// A log file is opened for each record and let go after it, so no handle of this process stops another from turning it over or a folder
-// above it from moving
+// held is false on Windows so log files are closed after each write and do not block rotation.
 const held = false
 
-// Opens the file at the path to append to, made when missing, letting other processes read, write, move and delete it while it is open;
-// a link put in its place, which would have the log written to a file it names, is refused
+// openAppend opens path for appending with delete/read/write sharing while refusing symlinks.
 func openAppend(path string) (*os.File, error) {
 	if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
 		return nil, &fs.PathError{Op: "open", Path: path, Err: syscall.ELOOP}
@@ -34,7 +32,7 @@ func openAppend(path string) (*os.File, error) {
 	return os.NewFile(uintptr(handle), path), nil
 }
 
-// Opens the log file at the path to read, letting the processes that write it turn it over and move its folder meanwhile
+// Open opens a log file for reading with delete/read/write sharing.
 func Open(path string) (*os.File, error) {
 	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {
@@ -48,13 +46,12 @@ func Open(path string) (*os.File, error) {
 	return os.NewFile(uintptr(handle), path), nil
 }
 
-// Nothing: a file made on Windows belongs to whoever made it and takes the access of its folder
+// Adopt is a no-op on Windows.
 func Adopt(string) error {
 	return nil
 }
 
-// Whether the file or folder at the path belongs to another user: on Windows what may be written is a matter of its access list, which a
-// write shows, so never
+// Foreign returns false on Windows, where write permissions are governed by ACLs.
 func Foreign(string) bool {
 	return false
 }

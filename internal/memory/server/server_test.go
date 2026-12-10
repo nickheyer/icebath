@@ -12,7 +12,7 @@ import (
 	memoryv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/memory/v1"
 )
 
-// The memory service over a folder of the test's own whose default profile has the config.yaml given
+// serving creates an isolated test Memory RPC service with the given default profile config.yaml.
 func serving(t *testing.T, written string) *service {
 	t.Helper()
 	dir := t.TempDir()
@@ -34,8 +34,7 @@ func serving(t *testing.T, written string) *service {
 	return &service{config: cfg, memory: m}
 }
 
-// The Memory screen says changes ask first exactly where the memory gate holds them: memory.write_approval as a bool, or as text that
-// reads on, true, yes, 1 or enabled trimmed in any case. Anything else is off
+// TestStateSaysApprovalAsTheGateReadsIt verifies State.Approval matches memory.Approval for boolean and string config values.
 func TestStateSaysApprovalAsTheGateReadsIt(t *testing.T) {
 	for _, c := range []struct {
 		written string
@@ -47,24 +46,23 @@ func TestStateSaysApprovalAsTheGateReadsIt(t *testing.T) {
 			t.Fatalf("write_approval %s: %v", c.written, err)
 		}
 		if state.GetApproval() != c.on {
-			t.Errorf("write_approval %s reads as %t on the Memory screen, want %t", c.written, state.GetApproval(), c.on)
+			t.Errorf("write_approval %s: State.Approval = %t, want %t", c.written, state.GetApproval(), c.on)
 		}
 	}
 }
 
-// A change of the notes the scan of memory flags is refused saying in a sentence what its text holds: an invisible character by its code
-// point, any other finding by the pattern it matches
+// TestAFlaggedChangeIsRefusedSayingWhatItsTextHolds verifies refusal messages for invisible-character and prompt-injection findings.
 func TestAFlaggedChangeIsRefusedSayingWhatItsTextHolds(t *testing.T) {
 	invisible := said(memory.Result{Problem: memory.Flagged, Detail: "invisible_unicode_U+200B"})
-	if !strings.HasPrefix(invisible, "The text holds the invisible character U+200B, which can hide instructions. ") ||
-		!strings.HasSuffix(invisible, "so it was not saved.") {
-		t.Errorf("a change holding an invisible character is refused as %q", invisible)
+	if !strings.HasPrefix(invisible, "The text contains invisible character U+200B, which can hide instructions. ") ||
+		!strings.HasSuffix(invisible, "so this entry was not saved.") {
+		t.Errorf("invisible-character refusal = %q", invisible)
 	}
 	pattern := said(memory.Result{Problem: memory.Flagged, Detail: "read_secrets"})
-	if !strings.HasPrefix(pattern, "The text matches read_secrets, a pattern of text that could steer the agent. ") {
-		t.Errorf("a change matching a pattern is refused as %q", pattern)
+	if !strings.HasPrefix(pattern, "The text matches read_secrets, a pattern that could steer the agent. ") {
+		t.Errorf("pattern refusal = %q", pattern)
 	}
-	if held := waits(memory.Result{Problem: memory.Flagged, Detail: "read_secrets"}); !strings.HasSuffix(held, " The change still waits.") {
-		t.Errorf("a held change the scan flags is told as %q", held)
+	if held := waits(memory.Result{Problem: memory.Flagged, Detail: "read_secrets"}); !strings.HasSuffix(held, " The change remains pending.") {
+		t.Errorf("pending flagged refusal = %q", held)
 	}
 }

@@ -10,11 +10,10 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// routing is the routing index facet: the whole-scope save, the retirement check of a route, the entry that names a session and the
-// sweep of routes, beside the single route verbs of Gateway on the store
+// routing implements full-scope route replacement, retirement checks, route lookup, and route cleanup.
 type routing struct{ s *store }
 
-// Routes returns the entries of the scope by chat key, each as the text that was saved.
+// Routes returns all entries in scope keyed by session_key.
 func (s *store) Routes(ctx context.Context, scope string) (map[string]string, error) {
 	db, done, err := s.read(ctx)
 	if err != nil {
@@ -37,9 +36,8 @@ func (s *store) Routes(ctx context.Context, scope string) (map[string]string, er
 	return out, rows.Err()
 }
 
-// SetRoute saves the entry under the chat key in the scope, replacing the entry there. An empty key or entry writes nothing, an entry
-// that is not JSON is refused as invalid_params, and an entry that names a retired session is skipped inside the write, so a chat that
-// still holds a deleted session never brings its route back.
+// SetRoute stores entry under key in scope, ignoring empty keys/entries,
+// rejecting invalid JSON, and skipping entries targeting retired sessions.
 func (s *store) SetRoute(ctx context.Context, scope, key, entry string) error {
 	if key == "" || entry == "" {
 		return nil
@@ -83,10 +81,8 @@ func (s *store) PeerSession(ctx context.Context, source string, peer *sessionsv1
 	return id, err
 }
 
-// ReplaceRoutes replaces every route of the scope with the entries in one write. The keys of the entries are sent in batches of saveBatch
-// routes, so the write runs a fixed few statements for each batch however large the index is: the retired keys of every batch, one
-// delete of the keys that leave the scope, and the upsert of each batch, which leaves an unchanged route as it was. The retired keys are
-// judged again on every save, so a route whose session was deleted since the last save leaves the scope even when its entry is unchanged
+// ReplaceRoutes atomically replaces all routes in scope in saveBatch chunks,
+// omitting entries targeting retired sessions and returning the skipped keys.
 func (r routing) ReplaceRoutes(ctx context.Context, scope string, entries map[string]string) ([]string, error) {
 	keys := []string{}
 	for key, entry := range entries {
@@ -144,7 +140,7 @@ func (r routing) ReplaceRoutes(ctx context.Context, scope string, entries map[st
 	return retired, nil
 }
 
-// RouteRetired reports, in one read, whether a route save skips the entry.
+// RouteRetired reports whether saving entry would be skipped due to a retired target session.
 func (r routing) RouteRetired(ctx context.Context, entry string) (bool, error) {
 	if err := entryJSON(entry); err != nil {
 		return false, err
@@ -157,7 +153,7 @@ func (r routing) RouteRetired(ctx context.Context, entry string) (bool, error) {
 	return entryRetired(ctx, db, entry)
 }
 
-// RouteFor returns, in one read, the entry that names the session, and nil for an empty session id.
+// RouteFor returns the routing entry targeting session, or nil if session is empty or unrouted.
 func (r routing) RouteFor(ctx context.Context, session string) (map[string]any, error) {
 	if session == "" {
 		return nil, nil
@@ -170,8 +166,7 @@ func (r routing) RouteFor(ctx context.Context, session string) (map[string]any, 
 	return routeFor(ctx, db, session)
 }
 
-// SweepRoutes reads first whether any route names one of the sessions, and only then takes the write, whose delete matches each route as
-// it is stored then. An empty id names no session.
+// SweepRoutes deletes all routing rows targeting any ID in ids and returns the removed count.
 func (r routing) SweepRoutes(ctx context.Context, ids []string) (int, error) {
 	named := make([]string, 0, len(ids))
 	for _, id := range ids {

@@ -7,7 +7,7 @@ import (
 	"unicode/utf8"
 )
 
-// A token cut out of the text before the model runs, as tokenizer.json's added_tokens and a config's added_tokens_decoder write them
+// AddedToken represents a token matched before model tokenization, as in added_tokens or added_tokens_decoder.
 type AddedToken struct {
 	ID         int    `json:"id"`
 	Content    string `json:"content"`
@@ -16,11 +16,11 @@ type AddedToken struct {
 	RStrip     bool   `json:"rstrip"`
 	Normalized bool   `json:"normalized"`
 	Special    bool   `json:"special"`
-	// A control token of tokenizer.json 2.0
+	// Control marks a tokenizer.json 2.0 control token.
 	Control bool `json:"control"`
 }
 
-// Reads an added token, one that does not say whether it is normalized being so unless it is special
+// UnmarshalJSON decodes an AddedToken, defaulting Normalized to !Special when omitted.
 func (a *AddedToken) UnmarshalJSON(data []byte) error {
 	var spelled struct {
 		ID         int    `json:"id"`
@@ -43,7 +43,7 @@ func (a *AddedToken) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// Finds added tokens in a text: the one that starts earliest, the longest of those
+// matcher finds added tokens in text using earliest-start, longest-match semantics.
 type matcher struct {
 	edges  map[uint32]int32
 	ends   []int32
@@ -53,7 +53,7 @@ type matcher struct {
 
 func newMatcher() *matcher { return &matcher{edges: map[uint32]int32{}, ends: []int32{-1}} }
 
-// Adds a token under the text it is matched by
+// add inserts a token indexed by content.
 func (m *matcher) add(content string, token AddedToken) {
 	if content == "" {
 		return
@@ -78,7 +78,7 @@ func (m *matcher) add(content string, token AddedToken) {
 	}
 }
 
-// The longest token that starts at byte i and where it ends
+// at returns the longest token starting at byte i and its end offset.
 func (m *matcher) at(s string, i int) (*AddedToken, int) {
 	if !m.first[s[i]] {
 		return nil, 0
@@ -99,7 +99,7 @@ func (m *matcher) at(s string, i int) (*AddedToken, int) {
 	return found, end
 }
 
-// The first token at or past byte from, the longest of those starting there
+// next returns the first token at or after byte from, choosing the longest match there.
 func (m *matcher) next(s string, from int) (*AddedToken, int, int) {
 	for i := from; i < len(s); i++ {
 		if token, end := m.at(s, i); token != nil {
@@ -109,7 +109,7 @@ func (m *matcher) next(s string, from int) (*AddedToken, int, int) {
 	return nil, 0, 0
 }
 
-// Whitespace as added tokens strip it: ASCII space, tab to carriage return, and Unicode's
+// addedSpace reports whether r is stripped as whitespace by added-token lstrip/rstrip rules.
 func addedSpace(r rune) bool {
 	if r < 0x80 {
 		return r == ' ' || r >= 0x09 && r <= 0x0D
@@ -117,15 +117,14 @@ func addedSpace(r rune) bool {
 	return unicode.IsSpace(r)
 }
 
-// Whether the match stands alone: no word character just before or just after it
+// singleWord reports whether the span [start:end] is bounded by non-word characters.
 func singleWord(s string, start, end int) bool {
 	before, _ := utf8.DecodeLastRuneInString(s[:start])
 	after, _ := utf8.DecodeRuneInString(s[end:])
 	return (start == 0 || !isWord(before)) && (end == len(s) || !isWord(after))
 }
 
-// The text as pieces, each added token fixed with its id and the stretches between them left open. Special tokens are left as text
-// when skipSpecial is set
+// cut splits t into fixed added-token pieces and remaining text pieces, skipping special tokens when skipSpecial is true.
 func (m *matcher) cut(t text, skipSpecial bool) []piece {
 	s := t.s
 	var out []piece
@@ -161,12 +160,12 @@ func (m *matcher) cut(t text, skipSpecial bool) []piece {
 	return out
 }
 
-// The added vocabulary of a tokenizer: tokens by id and content, matched raw or after normalization
+// added stores a tokenizer's added vocabulary with raw and normalized matchers.
 type added struct {
 	tokens    []AddedToken
 	byID      map[int]int
 	byContent map[string]int
-	// What each token is matched by: its content, or for a normalized token its content normalized
+	// shown stores each token's matching text (raw or normalized).
 	shown  []string
 	raw    *matcher
 	cooked *matcher
@@ -176,8 +175,8 @@ func newAdded() *added {
 	return &added{byID: map[int]int{}, byContent: map[string]int{}, raw: newMatcher(), cooked: newMatcher()}
 }
 
-// Adds tokens, one already there keeping its place with the new settings, and builds the matchers again: the normalized form of a token is
-// what the normalizer makes of it as text past the start of a sequence
+// add registers or updates tokens and rebuilds the raw and normalized matchers.
+// Normalized tokens are normalized at a non-zero offset so start-of-sequence rules do not apply.
 func (a *added) add(tokens []AddedToken, normalize normalizer) error {
 	for _, token := range tokens {
 		if token.Content == "" {
@@ -214,7 +213,7 @@ func (a *added) add(tokens []AddedToken, normalize normalizer) error {
 	return nil
 }
 
-// The token of an id
+// token returns the AddedToken for id.
 func (a *added) token(id int) (AddedToken, bool) {
 	i, ok := a.byID[id]
 	if !ok {
@@ -223,7 +222,7 @@ func (a *added) token(id int) (AddedToken, bool) {
 	return a.tokens[i], true
 }
 
-// The id of a token by its content
+// id returns the ID for a token's content.
 func (a *added) id(content string) (int, bool) {
 	i, ok := a.byContent[content]
 	if !ok {
@@ -232,7 +231,7 @@ func (a *added) id(content string) (int, bool) {
 	return a.tokens[i].ID, true
 }
 
-// A text standing at byte offset of a sequence, for what a normalizer that reads the offset makes of it
+// newTextAt creates a text value shifted by byte offset for offset-sensitive normalizers.
 func newTextAt(s string, offset int) text {
 	t := newText(s)
 	for i := range t.align {

@@ -6,15 +6,15 @@ import (
 	"time"
 )
 
-// ticket is one action the host's scheduler runs when it is due
+// ticket represents a scheduled callback in Host's timer heap.
 type ticket struct {
 	when time.Time
 	fn   func(ctx context.Context, t *ticket)
-	// index is the ticket's place in the queue, -1 once it fired or was taken out
+	// index is the heap index, or -1 once popped or removed
 	index int
 }
 
-// queue is the host's due actions, the earliest first
+// queue is a min-heap of tickets ordered by execution time.
 type queue []*ticket
 
 func (q queue) Len() int { return len(q) }
@@ -41,7 +41,7 @@ func (q *queue) Pop() any {
 	return t
 }
 
-// at queues fn to run at when, on a goroutine of the host under its context. It is nil once the host closed
+// at schedules fn to run at when under h.ctx, returning nil if the host is closed.
 func (h *Host) at(when time.Time, fn func(ctx context.Context, t *ticket)) *ticket {
 	h.timers.Lock()
 	defer h.timers.Unlock()
@@ -59,7 +59,7 @@ func (h *Host) at(when time.Time, fn func(ctx context.Context, t *ticket)) *tick
 	return t
 }
 
-// drop takes the ticket out of the queue. It reports false for a ticket that already fired, whose action then finds itself replaced
+// drop removes t from the queue, returning false if t is nil or already fired.
 func (h *Host) drop(t *ticket) bool {
 	if t == nil {
 		return false
@@ -73,8 +73,7 @@ func (h *Host) drop(t *ticket) bool {
 	return true
 }
 
-// loop is the host's one scheduler goroutine: it starts every due action on a goroutine the host waits for, then sleeps on one timer set
-// for the earliest action left, until the host closes
+// loop runs the host's scheduler goroutine, dispatching due tickets until h.ctx is cancelled.
 func (h *Host) loop() {
 	defer h.wg.Done()
 	timer := time.NewTimer(time.Hour)

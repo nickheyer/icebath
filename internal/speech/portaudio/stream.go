@@ -6,7 +6,7 @@ import (
 	"unsafe"
 )
 
-// Where a stream is in its life: open, closing while its last calls drain, closed
+// state tracks the lifecycle of a PortAudio stream.
 type state uint8
 
 const (
@@ -15,8 +15,7 @@ const (
 	streamClosed
 )
 
-// Open PortAudio stream whose calls take turns so none runs on a freed stream. Only Pa_AbortStream, of Abort and Close, runs beside a
-// blocking Read or Write, since aborting is how a host API gives up a wait for frames that may never come
+// Stream synchronizes PortAudio stream calls and allows Abort to unblock a concurrent Read or Write.
 type Stream struct {
 	id       uintptr
 	channels int
@@ -38,7 +37,7 @@ func newStream(id uintptr, channels int, onInput InputCallback, onOutput outputC
 	return s
 }
 
-// Waits until no other call is inside PortAudio, then marks a blocking read or write or a control call as running
+// enter waits for exclusive access to the stream before a PortAudio call.
 func (s *Stream) enter(io bool) (uintptr, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -56,7 +55,7 @@ func (s *Stream) enter(io bool) (uintptr, error) {
 	return s.ptr, nil
 }
 
-// Marks the call returned, whether Close began while it ran
+// leave releases stream access and reports whether closing has started.
 func (s *Stream) leave(io bool) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -69,7 +68,7 @@ func (s *Stream) leave(io bool) bool {
 	return s.state != streamOpen
 }
 
-// Whether the stream runs
+// Active reports whether the stream is currently running.
 func (s *Stream) Active() (bool, error) {
 	ptr, err := s.enter(false)
 	if err != nil {
@@ -83,7 +82,7 @@ func (s *Stream) Active() (bool, error) {
 	return code == 1, nil
 }
 
-// Starts processing, a running stream no error
+// Start begins stream processing, ignoring already-running errors.
 func (s *Stream) Start() error {
 	ptr, err := s.enter(false)
 	if err != nil {
@@ -97,7 +96,7 @@ func (s *Stream) Start() error {
 	return check(code, "start stream")
 }
 
-// Stops once the queued buffers played, a stopped stream no error
+// Stop drains queued buffers and stops the stream, ignoring already-stopped errors.
 func (s *Stream) Stop() error {
 	ptr, err := s.enter(false)
 	if err != nil {
@@ -111,7 +110,7 @@ func (s *Stream) Stop() error {
 	return check(code, "stop stream")
 }
 
-// Stops at once, the queued buffers dropped, beside a Read or Write in progress so it returns
+// Abort stops the stream immediately, dropping queued buffers to unblock pending I/O.
 func (s *Stream) Abort() error {
 	s.mu.Lock()
 	for s.state == streamOpen && (s.busy || s.aborting) {
@@ -135,8 +134,7 @@ func (s *Stream) Abort() error {
 	return check(code, "abort stream")
 }
 
-// Closes the stream once no call is inside PortAudio, aborting a Read or Write in progress first. Every call from then on returns
-// ErrClosed. Never from the stream's own callback, which PortAudio waits for while closing
+// Close aborts pending I/O, closes the stream, and wakes waiting callers. Never call from a stream callback.
 func (s *Stream) Close() error {
 	s.mu.Lock()
 	if s.state != streamOpen {
@@ -173,7 +171,7 @@ func (s *Stream) Close() error {
 	return check(code, "close stream")
 }
 
-// Blocks until the frames are captured, an input overflow reported as true. ErrClosed when Close cut the read short
+// Read blocks until frames samples are captured, returning overflow status and ErrClosed if closed during the read.
 func (s *Stream) Read(frames int) ([]int16, bool, error) {
 	if frames < 0 {
 		return nil, false, fmt.Errorf("read stream: negative frame count %d", frames)
@@ -201,7 +199,7 @@ func (s *Stream) Read(frames int) ([]int16, bool, error) {
 	return buf, false, nil
 }
 
-// Frames that can be read without blocking
+// ReadAvailable returns the number of frames available to read without blocking.
 func (s *Stream) ReadAvailable() (int, error) {
 	ptr, err := s.enter(false)
 	if err != nil {
@@ -215,7 +213,7 @@ func (s *Stream) ReadAvailable() (int, error) {
 	return int(code), nil
 }
 
-// Blocks until the interleaved frames are queued, an output underflow reported as true. ErrClosed when Close cut the write short
+// Write blocks until data is queued, returning underflow status and ErrClosed if closed during the write.
 func (s *Stream) Write(data []int16) (bool, error) {
 	if len(data)%s.channels != 0 {
 		return false, fmt.Errorf("write stream: %w: %d samples for %d channels", ErrChannelMismatch, len(data), s.channels)

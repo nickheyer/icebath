@@ -22,31 +22,31 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/jsonx"
 )
 
-// hedgedWords is the boundary the ledger writes for a turn some of whose actions may have run
+// hedgedWords is the boundary notice for turns that may have executed actions before failing.
 const hedgedWords = "This turn did not finish. Some of its actions may already have run, so check what they did before you send it again."
 
-// stored returns the result the ledger keeps of the settled row, as the result of its turn
+// stored returns the settled result object for admission row id.
 func stored(t *testing.T, rig *ledgerRig, id string) *jsonx.Object {
 	t.Helper()
 	settled, err := rig.store.Ledger().SettledResult(t.Context(), id, nil)
 	if err != nil || settled == nil {
-		t.Fatalf("the row %s keeps no result: %v", id, err)
+		t.Fatalf("row %s missing settled result: %v", id, err)
 	}
 	inner, _ := settled.Result.Value("result").(*jsonx.Object)
 	return inner
 }
 
-// lastRead returns the last message the model reads of the session
+// lastRead returns the last model-visible message in the session.
 func lastRead(t *testing.T, rig *ledgerRig) *sessionsv1.Message {
 	t.Helper()
 	read, err := rig.store.Messages(t.Context(), rig.id, sessions.Model)
 	if err != nil || len(read) == 0 {
-		t.Fatalf("the session has no message the model reads: %v", err)
+		t.Fatalf("session missing model-visible messages: %v", err)
 	}
 	return read[len(read)-1]
 }
 
-// failedTurns counts the failed-turn boundaries the session keeps
+// failedTurns counts failed_turn boundary messages in the session.
 func failedTurns(t *testing.T, rig *ledgerRig) int {
 	t.Helper()
 	all, err := rig.store.Messages(t.Context(), rig.id, sessions.All)
@@ -62,9 +62,7 @@ func failedTurns(t *testing.T, rig *ledgerRig) int {
 	return count
 }
 
-// The end of a failed turn's transcript decides its boundary, read where the ledger reads it, past the system rows: none for a transcript
-// with no message of the conversation or one that ends closed with a reply, the words that nothing was done for a turn that ran no tool
-// above the mark of its claim, and the ledger's hedged words for one that did. Every boundary replaces one the turn wrote above its mark
+// TestBoundaryOfReadsTheEndOfTheTranscript checks boundaryOf across empty, closed, open, tool-calling, and prior-tool transcripts.
 func TestBoundaryOfReadsTheEndOfTheTranscript(t *testing.T) {
 	rig := ledgered(t, false)
 	ctx := t.Context()
@@ -78,44 +76,42 @@ func TestBoundaryOfReadsTheEndOfTheTranscript(t *testing.T) {
 		return m.GetId()
 	}
 	if b := boundary(0); b != nil {
-		t.Fatalf("an empty transcript gets %+v", b)
+		t.Fatalf("empty transcript returned %+v, want nil", b)
 	}
-	appended(&sessionsv1.Message{Role: sessionsv1.Role_ROLE_SYSTEM, Text: "The rules of the session."})
+	appended(&sessionsv1.Message{Role: sessionsv1.Role_ROLE_SYSTEM, Text: "Session system rules."})
 	if b := boundary(0); b != nil {
-		t.Fatalf("a transcript of system rows gets %+v", b)
+		t.Fatalf("system-only transcript returned %+v, want nil", b)
 	}
 	ask := appended(&sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "an ask"})
 	if b := boundary(0); b == nil || b.Notice != failedTurnNotice || b.ReplaceAfter == nil || *b.ReplaceAfter != 0 {
-		t.Fatalf("an ask left open gets %+v", b)
+		t.Fatalf("open user message returned %+v", b)
 	}
-	// A system row the model reads after the ask leaves the ask the last word of the conversation
+	// A trailing system row leaves the user message as the last conversational turn.
 	appended(&sessionsv1.Message{Role: sessionsv1.Role_ROLE_SYSTEM, Text: "A note the model reads."})
 	if b := boundary(0); b == nil || b.Notice != failedTurnNotice {
-		t.Fatalf("an ask followed by a system row gets %+v", b)
+		t.Fatalf("user message followed by system row returned %+v", b)
 	}
 	appended(&sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, ToolCalls: []*sessionsv1.ToolCall{{Id: "call-1", Name: "lookup",
 		Arguments: "{}"}}})
 	if b := boundary(ask); b == nil || b.Notice != "" || *b.ReplaceAfter != ask {
-		t.Fatalf("a tool call above the mark gets %+v", b)
+		t.Fatalf("tool call after mark returned %+v", b)
 	}
 	result := appended(&sessionsv1.Message{Role: sessionsv1.Role_ROLE_TOOL, ToolCallId: "call-1", ToolName: "lookup", Text: "found it"})
 	if b := boundary(ask); b == nil || b.Notice != "" {
-		t.Fatalf("a tool result above the mark gets %+v", b)
+		t.Fatalf("tool result after mark returned %+v", b)
 	}
-	// The tools of an earlier turn, below the mark, say nothing of this one
+	// Tools from an earlier turn below mark do not affect the current turn.
 	appended(&sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: "a later ask"})
 	if b := boundary(result); b == nil || b.Notice != failedTurnNotice || *b.ReplaceAfter != result {
-		t.Fatalf("an ask after the tools of an earlier turn gets %+v", b)
+		t.Fatalf("user message after earlier tools returned %+v", b)
 	}
 	appended(&sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: "the answer"})
 	if b := boundary(0); b != nil {
-		t.Fatalf("a transcript that ends with a reply gets %+v", b)
+		t.Fatalf("closed transcript returned %+v, want nil", b)
 	}
 }
 
-// settleTurn settles a claim by how its turn ended: completed with its reply, interrupted when a person stopped it, and failed when it
-// failed, with the failed-turn boundary on what the failure left open, in the words its tools call for, and none on a transcript that
-// ends closed or for a refusal of the provider's safety filter. A turn icebath stopped as it closes is cut short for the next icebath
+// TestSettleTurnClosesWhatTheTurnLeftOpen checks settleTurn outcomes, failed-turn boundaries, and unknown marking on shutdown.
 func TestSettleTurnClosesWhatTheTurnLeftOpen(t *testing.T) {
 	rig := ledgered(t, false)
 	ctx := t.Context()
@@ -141,42 +137,42 @@ func TestSettleTurnClosesWhatTheTurnLeftOpen(t *testing.T) {
 	appended(user("a failed ask"))
 	row := settle(c, turnFailed)
 	if row.Status != authority.AdmissionTerminal || row.Outcome != authority.OutcomeFailed {
-		t.Fatalf("a failed turn settled %s %s", row.Status, row.Outcome)
+		t.Fatalf("failed turn settled as %s %s", row.Status, row.Outcome)
 	}
 	if last := lastRead(t, rig); last.GetRole() != sessionsv1.Role_ROLE_ASSISTANT || last.GetDisplay() != "failed_turn" ||
 		last.GetText() != failedTurnNotice {
-		t.Fatalf("a failed turn that ran no tool ends with %v", last)
+		t.Fatalf("failed turn without tools ended with %v", last)
 	}
 	if result := stored(t, rig, row.ID); result.Value("failed") != true || result.Value("completed") != false {
-		t.Errorf("a failed turn keeps %v", result)
+		t.Errorf("failed turn result = %v", result)
 	}
 	c = rig.claim(t, "a tool ask")
 	call := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, ToolCalls: []*sessionsv1.ToolCall{{Id: "call-1", Name: "lookup", Arguments: "{}"}}}
 	appended(user("a tool ask"), call, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_TOOL, ToolCallId: "call-1", ToolName: "lookup", Text: "found"})
 	settle(c, turnFailed)
 	if last := lastRead(t, rig); last.GetDisplay() != "failed_turn" || last.GetText() != hedgedWords {
-		t.Fatalf("a failed turn that ran a tool ends with %v", last)
+		t.Fatalf("failed turn with tools ended with %v", last)
 	}
 	c = rig.claim(t, "an answered ask")
 	appended(user("an answered ask"), &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: "the answer"})
 	if row := settle(c, turnFailed); row.Outcome != authority.OutcomeFailed {
-		t.Fatalf("a failed turn with its answer settled %s", row.Outcome)
+		t.Fatalf("failed turn with reply settled as %s", row.Outcome)
 	}
 	if last := lastRead(t, rig); last.GetText() != "the answer" {
-		t.Fatalf("a failed turn that ends closed got a boundary: %v", last)
+		t.Fatalf("closed failed turn unexpectedly received boundary: %v", last)
 	}
 	c = rig.claim(t, "a refused ask")
 	appended(user("a refused ask"))
 	if row := settle(c, turnRefused); row.Outcome != authority.OutcomeFailed {
-		t.Fatalf("a refused turn settled %s", row.Outcome)
+		t.Fatalf("refused turn settled as %s", row.Outcome)
 	}
 	if last := lastRead(t, rig); last.GetText() != "a refused ask" || failedTurns(t, rig) != 2 {
-		t.Fatalf("a refused turn got a boundary: %v", last)
+		t.Fatalf("refused turn unexpectedly received boundary: %v", last)
 	}
 	c = rig.claim(t, "a stopped ask")
 	row = settle(c, turnStopped)
 	if row.Outcome != authority.OutcomeInterrupted || stored(t, rig, row.ID).Value("interrupted") != true || failedTurns(t, rig) != 2 {
-		t.Fatalf("a turn a person stopped settled %s", row.Outcome)
+		t.Fatalf("stopped turn settled as %s", row.Outcome)
 	}
 	c = rig.claim(t, "a good ask")
 	r.mu.Lock()
@@ -185,24 +181,23 @@ func TestSettleTurnClosesWhatTheTurnLeftOpen(t *testing.T) {
 	row = settle(c, turnComplete)
 	if result := stored(t, rig, row.ID); row.Outcome != authority.OutcomeCompleted || result.Value("final_response") != "the final answer" ||
 		result.Value("failed") != false {
-		t.Fatalf("a turn that ended well settled %s keeping %v", row.Outcome, result)
+		t.Fatalf("completed turn settled as %s with %v", row.Outcome, result)
 	}
-	// A turn without a claim settles nothing
+	// A turn without a claim does not settle anything.
 	rig.a.settleTurn(r, nil, turnFailed)
 	c = rig.claim(t, "a closing ask")
 	rig.a.cancel()
 	rig.a.settleTurn(r, c, turnStopped)
 	if row := rig.row(t, c.admission); row.Status != authority.AdmissionUnknown {
-		t.Fatalf("a turn icebath stopped as it closes is %s", row.Status)
+		t.Fatalf("shutdown-interrupted turn status = %s, want unknown", row.Status)
 	}
 	if lost, err := sessionsserver.LostTurns(ctx, rig.store, rig.id); err != nil || len(lost) != 1 || lost[0].ID != c.admission {
-		t.Errorf("the turns cut short are %v, %v", lost, err)
+		t.Errorf("lost turns = %v, %v", lost, err)
 	}
 }
 
-// A turn that failed settles failed, and the failed-turn boundary closes what it left open, in the words that say nothing of it was done.
-// A turn the provider's safety filter refused settles failed with no boundary, because the refusal took the turn out of what the model
-// reads
+// TestFailedTurnsAreClosedInTheLedger checks that failed turns close with failed_turn boundaries while safety-refused turns settle failed
+// without boundaries.
 func TestFailedTurnsAreClosedInTheLedger(t *testing.T) {
 	rig := ledgered(t, false)
 	ctx := t.Context()
@@ -213,16 +208,16 @@ func TestFailedTurnsAreClosedInTheLedger(t *testing.T) {
 		t.Fatal(err)
 	}
 	if end := turnOver(t, broke); end.err == nil {
-		t.Fatal("the failed turn ended well")
+		t.Fatal("failed turn unexpectedly succeeded")
 	}
 	rows := rig.rows(t)
 	if row := saying(rows, "break, please"); row == nil || row.Status != authority.AdmissionTerminal || row.Outcome != authority.OutcomeFailed ||
 		row.Attempts != 1 {
-		t.Fatalf("the failed turn left %s", described(rows))
+		t.Fatalf("failed turn left %s", described(rows))
 	}
 	if last := lastRead(t, rig); last.GetRole() != sessionsv1.Role_ROLE_ASSISTANT || last.GetDisplay() != "failed_turn" ||
 		last.GetText() != failedTurnNotice {
-		t.Fatalf("the failed turn ends with %v", last)
+		t.Fatalf("failed turn ended with %v", last)
 	}
 	rig.wire.answer("", nil, true)
 	refused := newTicket()
@@ -230,14 +225,14 @@ func TestFailedTurnsAreClosedInTheLedger(t *testing.T) {
 		t.Fatal(err)
 	}
 	if end := turnOver(t, refused); end.err == nil {
-		t.Fatal("the refused turn ended well")
+		t.Fatal("refused turn unexpectedly succeeded")
 	}
 	rows = rig.rows(t)
 	if row := saying(rows, "the blocked ask"); row == nil || row.Status != authority.AdmissionTerminal || row.Outcome != authority.OutcomeFailed {
-		t.Fatalf("the refused turn left %s", described(rows))
+		t.Fatalf("refused turn left %s", described(rows))
 	}
 	if count := failedTurns(t, rig); count != 1 {
-		t.Errorf("the session keeps %d failed-turn boundaries after a refused turn", count)
+		t.Errorf("failed-turn boundary count = %d, want 1", count)
 	}
 	shown, err := rig.store.Messages(ctx, rig.id, sessions.Display)
 	if err != nil {
@@ -246,11 +241,11 @@ func TestFailedTurnsAreClosedInTheLedger(t *testing.T) {
 	if !slices.ContainsFunc(shown, func(m *sessionsv1.Message) bool {
 		return m.GetText() == "the blocked ask" && m.GetDisplay() == sessions.RefusedKind
 	}) {
-		t.Error("the refused message is not shown as refused")
+		t.Error("refused message is not marked as refused")
 	}
 }
 
-// icebath stopping in the middle of a turn leaves its row cut short, started once, so the next icebath lists it and picks it up
+// TestStoppingIcebathLeavesTheTurnCutShort checks that stopping mid-turn leaves the admission row unknown for recovery.
 func TestStoppingIcebathLeavesTheTurnCutShort(t *testing.T) {
 	rig := ledgered(t, false)
 	ctx := t.Context()
@@ -264,21 +259,19 @@ func TestStoppingIcebathLeavesTheTurnCutShort(t *testing.T) {
 	rig.wire.next(t)
 	rig.shut()
 	if end := turnOver(t, tk); !end.stopped {
-		t.Errorf("the turn icebath stopped ended as %+v", end)
+		t.Errorf("shutdown-stopped turn ended as %+v, want stopped=true", end)
 	}
 	rows := rig.rows(t)
 	row := saying(rows, "a long job")
 	if row == nil || row.Status != authority.AdmissionUnknown || row.Attempts != 1 || row.Outcome != "" {
-		t.Fatalf("the turn icebath stopped left %s", described(rows))
+		t.Fatalf("shutdown-stopped turn left %s", described(rows))
 	}
 	if lost, err := sessionsserver.LostTurns(ctx, rig.store, rig.id); err != nil || len(lost) != 1 || lost[0].ID != row.ID {
-		t.Errorf("the turns cut short are %v, %v", lost, err)
+		t.Errorf("lost turns = %v, %v", lost, err)
 	}
 }
 
-// A settlement the store fails leaves the turn cut short, which holds the session: a message is refused in the words of a turn cut short,
-// and /continue refused by the ledger says why in the words of its refusal. Once the store answers, /continue picks the turn up, and it
-// settles
+// TestAFailedSettlementLeavesTheTurnCutShort checks that a failed settlement leaves the turn unknown and /continue recovers it.
 func TestAFailedSettlementLeavesTheTurnCutShort(t *testing.T) {
 	rig := ledgered(t, true)
 	ctx := t.Context()
@@ -290,12 +283,12 @@ func TestAFailedSettlementLeavesTheTurnCutShort(t *testing.T) {
 		t.Fatal(err)
 	}
 	if end := turnOver(t, tk); end.err != nil || end.reply != "ok" {
-		t.Fatalf("the turn ended with %q, %v", end.reply, end.err)
+		t.Fatalf("turn ended with %q, %v", end.reply, end.err)
 	}
 	rows := rig.rows(t)
 	row := saying(rows, "settle me")
 	if row == nil || row.Status != authority.AdmissionUnknown || row.Attempts != 1 {
-		t.Fatalf("the turn whose settlement failed left %s", described(rows))
+		t.Fatalf("turn with failed settlement left %s", described(rows))
 	}
 	cutWords := errCutOff.Error()
 	if err := rig.a.wrote(ctx, rig.id, writing{text: "meanwhile", surface: "tui"}); err != nil {
@@ -306,30 +299,28 @@ func TestAFailedSettlementLeavesTheTurnCutShort(t *testing.T) {
 		refusal *fault.Refusal
 		words   string
 	}{
-		{fault.Refuse(fault.ReasonSessionBusy, "session_id", "another turn of the conversation is running"), errSessionBusy.Error()},
-		{fault.Refuse(fault.ReasonUnknownExecution, "session_id", "another turn of the session is cut short"), cutWords},
+		{fault.Refuse(fault.ReasonSessionBusy, "session_id", "another conversation turn is running"), errSessionBusy.Error()},
+		{fault.Refuse(fault.ReasonUnknownExecution, "session_id", "another session turn is cut short"), cutWords},
 	} {
 		rig.faults.failing(nil, refused.refusal)
 		if note, err := rig.a.Continue(ctx, rig.id); err == nil || !strings.Contains(err.Error(), refused.words) {
-			t.Errorf("/continue refused %s said %q, %v", refused.refusal.Reason, note, err)
+			t.Errorf("/continue with %s returned %q, %v", refused.refusal.Reason, note, err)
 		}
 		if row := rig.row(t, row.ID); row.Status != authority.AdmissionUnknown || row.Attempts != 1 {
-			t.Errorf("a refused /continue moved the turn to %s after %d attempts", row.Status, row.Attempts)
+			t.Errorf("refused /continue moved turn to %s (%d attempts)", row.Status, row.Attempts)
 		}
 	}
 	rig.faults.failing(nil, nil)
 	if note, err := rig.a.Continue(ctx, rig.id); err != nil || note != "Resuming the interrupted reply." {
-		t.Fatalf("/continue said %q, %v", note, err)
+		t.Fatalf("/continue returned %q, %v", note, err)
 	}
-	rows = rig.until(t, "the turn picked up settled", settled("settle me", authority.OutcomeCompleted))
+	rows = rig.until(t, "reclaimed turn settled", settled("settle me", authority.OutcomeCompleted))
 	if row := saying(rows, "settle me"); row.Attempts != 2 || saying(rows, "meanwhile") != nil {
-		t.Errorf("the turn picked up left %s", described(rows))
+		t.Errorf("reclaimed turn left %s", described(rows))
 	}
 }
 
-// A message that runs out of the ledger's order, ahead of a message the run keeps waiting, such as one moved ahead in the queue, runs
-// without a claim, and its row leaves the queue as it starts, so a restart never sends it twice. The message it went ahead of then claims
-// its row
+// TestATurnOutOfQueueOrderLeavesTheQueue checks that reordered queued messages run without a claim and cancel their queue row.
 func TestATurnOutOfQueueOrderLeavesTheQueue(t *testing.T) {
 	rig := ledgered(t, false)
 	ctx := t.Context()
@@ -351,24 +342,22 @@ func TestATurnOutOfQueueOrderLeavesTheQueue(t *testing.T) {
 	}
 	release()
 	if asked := rig.wire.next(t); !strings.Contains(asked, "moved ahead") {
-		t.Errorf("the turn after the running one asked %q", asked)
+		t.Errorf("next turn prompt = %q, want moved ahead", asked)
 	}
 	if asked := rig.wire.next(t); !strings.Contains(asked, "first in line") {
-		t.Errorf("the last turn asked %q", asked)
+		t.Errorf("last turn prompt = %q, want first in line", asked)
 	}
-	rows := rig.until(t, "the message that kept its place settled", settled("first in line", authority.OutcomeCompleted))
+	rows := rig.until(t, "first in line settled", settled("first in line", authority.OutcomeCompleted))
 	if row := saying(rows, "first in line"); row.Attempts != 1 {
-		t.Errorf("the message that kept its place left %s", described(rows))
+		t.Errorf("first in line left %s", described(rows))
 	}
 	if row := saying(rows, "moved ahead"); row.Status != authority.AdmissionTerminal || row.Outcome != authority.OutcomeCancelled ||
 		row.Attempts != 0 {
-		t.Errorf("the message moved ahead left %s", described(rows))
+		t.Errorf("moved ahead left %s", described(rows))
 	}
 }
 
-// The front of the session queue gives way only to an input nothing here holds: a row the run admitted is held until the run lets it go,
-// also before its sender put its message on the queue, and an input another sender left there leaves the queue for the message sent now,
-// which then claims its row
+// TestAnInputNothingHoldsLeavesTheFrontOfTheQueue checks that dropFront preserves tracked admissions and cancels orphaned queue rows.
 func TestAnInputNothingHoldsLeavesTheFrontOfTheQueue(t *testing.T) {
 	rig := ledgered(t, false)
 	ctx := t.Context()
@@ -379,20 +368,20 @@ func TestAnInputNothingHoldsLeavesTheFrontOfTheQueue(t *testing.T) {
 	}
 	row, failure := r.ledger.known(key)
 	if row == "" || failure != nil {
-		t.Fatalf("the run keeps %q, %v for the input it admitted", row, failure)
+		t.Fatalf("run ledger tracking = %q, %v for admitted input", row, failure)
 	}
 	if !rig.a.waitsFor(r, key) || rig.a.dropFront(ctx, rig.store, r, rig.id) {
-		t.Fatal("an input the run admitted left the front of the queue")
+		t.Fatal("tracked input was dropped from front of queue")
 	}
 	if got := rig.row(t, row); got.Status != authority.AdmissionQueued {
-		t.Fatalf("the input the run holds is %s", got.Status)
+		t.Fatalf("tracked input status = %s, want queued", got.Status)
 	}
 	r.ledger.forget(key)
 	if rig.a.waitsFor(r, key) || !rig.a.dropFront(ctx, rig.store, r, rig.id) {
-		t.Fatal("an input nothing holds stayed at the front of the queue")
+		t.Fatal("untracked input remained at front of queue")
 	}
 	if got := rig.row(t, row); got.Status != authority.AdmissionTerminal || got.Outcome != authority.OutcomeCancelled {
-		t.Fatalf("the input nothing holds is %s %s", got.Status, got.Outcome)
+		t.Fatalf("untracked input = %s %s, want terminal cancelled", got.Status, got.Outcome)
 	}
 	orphan := rig.admit(t, authority.PrincipalLocal.With("gone"), map[string]any{"text": "left behind"})
 	tk := newTicket()
@@ -402,16 +391,15 @@ func TestAnInputNothingHoldsLeavesTheFrontOfTheQueue(t *testing.T) {
 	turnOver(t, tk)
 	rows := rig.rows(t)
 	if left := saying(rows, "left behind"); left == nil || left.ID != orphan.ID || left.Outcome != authority.OutcomeCancelled {
-		t.Errorf("the input left behind is %s", described(rows))
+		t.Errorf("orphaned input = %s", described(rows))
 	}
 	if mine := saying(rows, "mine"); mine == nil || mine.Outcome != authority.OutcomeCompleted || mine.Attempts != 1 {
-		t.Errorf("the message sent now left %s", described(rows))
+		t.Errorf("new message left %s", described(rows))
 	}
 }
 
-// A claim refused for work cut short that no turn the listing of /continue and /discard names explains is claimed again: one a resolution
-// cleared meanwhile runs, and one that stays ends its message with the refusal and withdraws its input, so nothing waits for a resolution
-// nobody can make
+// TestAClaimRefusalNoLostTurnExplainsIsNotWaitedOn checks that unexplained unknown-execution refusals retry up to claimTries before
+// cancelling.
 func TestAClaimRefusalNoLostTurnExplainsIsNotWaitedOn(t *testing.T) {
 	rig := ledgered(t, true)
 	ctx := t.Context()
@@ -423,11 +411,11 @@ func TestAClaimRefusalNoLostTurnExplainsIsNotWaitedOn(t *testing.T) {
 		t.Fatal(err)
 	}
 	if end := turnOver(t, tk); end.err != nil {
-		t.Fatalf("the turn claimed again ended with %v", end.err)
+		t.Fatalf("retried turn failed: %v", end.err)
 	}
 	if row := saying(rig.rows(t), "claimed on the second try"); row == nil || row.Outcome != authority.OutcomeCompleted || row.Attempts != 1 ||
 		rig.faults.claimed() != 2 {
-		t.Fatalf("the turn claimed again left %s after %d claims", described(rig.rows(t)), rig.faults.claimed())
+		t.Fatalf("retried turn left %s after %d claims", described(rig.rows(t)), rig.faults.claimed())
 	}
 	rig.faults.refuse(claimTries)
 	if err := rig.a.wrote(ctx, rig.id, writing{text: "never claimed", surface: "tui"}); err != nil {
@@ -439,25 +427,24 @@ func TestAClaimRefusalNoLostTurnExplainsIsNotWaitedOn(t *testing.T) {
 	}
 	rows := rig.rows(t)
 	if row := saying(rows, "never claimed"); row == nil || row.Status != authority.AdmissionTerminal || row.Outcome != authority.OutcomeCancelled {
-		t.Errorf("the message never claimed left %s", described(rows))
+		t.Errorf("unclaimed message left %s", described(rows))
 	}
 	r.mu.Lock()
 	awaiting := r.awaiting
 	r.mu.Unlock()
 	if awaiting || rig.faults.claimed() != 2+claimTries || rig.wire.count() != 1 || len(queuedTexts(r)) != 0 {
-		t.Errorf("the message never claimed waits %v after %d claims and %d requests", awaiting, rig.faults.claimed(), rig.wire.count())
+		t.Errorf("unclaimed message awaiting=%v claims=%d requests=%d", awaiting, rig.faults.claimed(), rig.wire.count())
 	}
 }
 
-// A run's message admitted as its turn begins that waits behind a turn cut short keeps the row it was admitted under, so it runs once
-// under that row when the turn is resolved, with what its run asked
+// TestARunsMessageWaitsUnderItsRow checks that a run's message blocked behind a cut-short turn keeps its row and settings until resolved.
 func TestARunsMessageWaitsUnderItsRow(t *testing.T) {
 	rig := ledgered(t, false)
 	ctx := t.Context()
 	r := rig.run(t)
 	events := watching(t, r)
 	rig.cut(t, map[string]any{"text": "cut short"})
-	// A message a run's skill command sends takes the run's settings for its turn
+	// A message from a run's skill command applies the run's per-turn settings.
 	r.mu.Lock()
 	r.push(queued{text: "from a skill", auto: true, wants: &wants{settings: map[string]any{agentconfig.ChatInstructions: "Answer briefly."}}})
 	err := rig.a.kick(r)
@@ -472,23 +459,22 @@ func TestARunsMessageWaitsUnderItsRow(t *testing.T) {
 	rows := rig.rows(t)
 	row := saying(rows, "from a skill")
 	if len(waiting) != 1 || row == nil || waiting[0].admission != keyOf(*row) || row.Status != authority.AdmissionQueued {
-		t.Fatalf("the run's message waits as %+v with %s", waiting, described(rows))
+		t.Fatalf("waiting run message = %+v with %s", waiting, described(rows))
 	}
 	if _, err := sessionsserver.DiscardTurns(ctx, rig.store, rig.id, nil); err != nil {
 		t.Fatal(err)
 	}
-	rows = rig.until(t, "the run's message settled", settled("from a skill", authority.OutcomeCompleted))
+	rows = rig.until(t, "run message settled", settled("from a skill", authority.OutcomeCompleted))
 	admitted := slices.DeleteFunc(slices.Clone(rows), func(row authority.Admission) bool { return textIn(row.Payload) != "from a skill" })
 	if len(admitted) != 1 || admitted[0].ID != row.ID || admitted[0].Attempts != 1 {
-		t.Errorf("the run's message left %s", described(rows))
+		t.Errorf("run message left %s", described(rows))
 	}
 	if !strings.Contains(rig.wire.lastSystem(), "Answer briefly.") {
-		t.Errorf("the run's message was sent %q", rig.wire.lastSystem())
+		t.Errorf("run message system prompt = %q, want Answer briefly.", rig.wire.lastSystem())
 	}
 }
 
-// A turn stopped before its claim gives its input back: withdrawn when a person stopped it, and left queued when icebath closes, so the
-// next icebath sends it
+// TestATurnStoppedBeforeItsClaimGivesItsInputBack checks that cancelled turns withdraw their admission unless stopping for shutdown.
 func TestATurnStoppedBeforeItsClaimGivesItsInputBack(t *testing.T) {
 	for _, closing := range []bool{false, true} {
 		t.Run(map[bool]string{false: "stopped", true: "icebath closing"}[closing], func(t *testing.T) {
@@ -506,7 +492,7 @@ func TestATurnStoppedBeforeItsClaimGivesItsInputBack(t *testing.T) {
 			stopped, stop := context.WithCancel(ctx)
 			stop()
 			if c, err := rig.a.claimTurn(stopped, r, key, turnEntry{}); c != nil || !errors.Is(err, context.Canceled) {
-				t.Fatalf("a turn stopped before its claim claimed %+v, %v", c, err)
+				t.Fatalf("cancelled pre-claim returned %+v, %v", c, err)
 			}
 			if err := r.ledger.settled(ctx); err != nil {
 				t.Fatal(err)
@@ -514,35 +500,34 @@ func TestATurnStoppedBeforeItsClaimGivesItsInputBack(t *testing.T) {
 			got := rig.row(t, row)
 			if closing && got.Status != authority.AdmissionQueued || !closing && (got.Status != authority.AdmissionTerminal ||
 				got.Outcome != authority.OutcomeCancelled) {
-				t.Errorf("the input of a turn stopped before its claim is %s %s", got.Status, got.Outcome)
+				t.Errorf("pre-claim cancelled input = %s %s", got.Status, got.Outcome)
 			}
 			if known, _ := r.ledger.known(key); known != "" {
-				t.Error("the run still holds the input it gave back")
+				t.Error("run still tracks released input")
 			}
 		})
 	}
 }
 
-// A turn that ends well goes past the turns cut short before it, which nothing picks up any more: they end interrupted, and a transcript
-// that ends closed gets no boundary for them
+// TestATurnThatEndsWellSupersedesTurnsCutShort checks that a completed turn resolves earlier cut-short turns without adding boundaries.
 func TestATurnThatEndsWellSupersedesTurnsCutShort(t *testing.T) {
 	rig := ledgered(t, false)
 	r := rig.run(t)
 	lost := rig.cut(t, map[string]any{"text": "an old ask"})
-	// A turn the process issues itself, such as one for a background result, runs past it
+	// A process-initiated turn (e.g., for a background result) supersedes the cut-short turn.
 	if err := rig.a.deliver(r, tools.Notice{Text: "The background job finished."}); err != nil {
 		t.Fatal(err)
 	}
-	rows := rig.until(t, "the turn cut short superseded", settled("an old ask", authority.OutcomeInterrupted))
+	rows := rig.until(t, "cut-short turn superseded", settled("an old ask", authority.OutcomeInterrupted))
 	if row := saying(rows, "an old ask"); row.ID != lost.ID || row.Attempts != 1 {
-		t.Errorf("the turn cut short left %s", described(rows))
+		t.Errorf("cut-short turn left %s", described(rows))
 	}
 	if count := failedTurns(t, rig); count != 0 {
-		t.Errorf("the superseded turn left %d failed-turn boundaries", count)
+		t.Errorf("superseded turn left %d failed-turn boundaries", count)
 	}
 }
 
-// wentQuiet waits until the run publishes that no reply runs any more
+// wentQuiet waits until the run publishes Busy=false.
 func wentQuiet(t *testing.T, events <-chan *agentv1.WatchResponse) {
 	t.Helper()
 	deadline := time.After(within)
@@ -553,15 +538,12 @@ func wentQuiet(t *testing.T, events <-chan *agentv1.WatchResponse) {
 				return
 			}
 		case <-deadline:
-			t.Fatal("the run never went quiet")
+			t.Fatal("run did not become idle")
 		}
 	}
 }
 
-// Every root turn runs as an execution that its start makes in the write that moves the turn generation of the session: the turn of an
-// admitted input as the execution of its row, of the kind the run that sent it asks for, and a turn the process issues itself as a turn
-// execution of its own, of the kind compute. Each execution ends with its turn, so no execution outlives it, and a late write of an
-// ended turn is refused
+// TestEveryRootTurnRunsAsAnExecution checks that root turns create and finish bounded worker executions at each session generation.
 func TestEveryRootTurnRunsAsAnExecution(t *testing.T) {
 	rig := ledgered(t, true)
 	ctx := t.Context()
@@ -580,30 +562,30 @@ func TestEveryRootTurnRunsAsAnExecution(t *testing.T) {
 	r.mu.Unlock()
 	row := saying(rig.rows(t), "a scheduled ask")
 	if admitted == nil || row == nil {
-		t.Fatalf("the admitted turn runs on %v with %s", admitted, described(rig.rows(t)))
+		t.Fatalf("admitted turn stream=%v rows=%s", admitted, described(rig.rows(t)))
 	}
 	if at := admitted.At(); at.Execution != workers.AdmissionExecution(row.ID) || at.Session != rig.id || at.Generation != 1 ||
 		row.Generation != 1 || at.Sequence < 2 {
-		t.Fatalf("the admitted turn writes at %+v for its row at the generation %d", at, row.Generation)
+		t.Fatalf("admitted turn writes at %+v for row generation %d", at, row.Generation)
 	}
 	if live, err := rig.store.Workers().LiveWorker(ctx); err != nil || !live {
-		t.Fatalf("the execution of the running turn is live: %v, %v", live, err)
+		t.Fatalf("live worker during turn = %v, %v", live, err)
 	}
 	release()
 	if end := turnOver(t, tk); end.err != nil || end.reply != "ok" {
-		t.Fatalf("the admitted turn ended with %q, %v", end.reply, end.err)
+		t.Fatalf("admitted turn ended with %q, %v", end.reply, end.err)
 	}
 	if err := workers.Finish(ctx, admitted); err == nil {
-		t.Error("a late write of the ended admitted turn landed")
+		t.Error("late write to finished admitted turn succeeded")
 	}
-	// A turn the process issues itself, such as one for a background result, runs as a turn execution of its own at the next generation
+	// A process-initiated turn creates its own turn execution at the next generation.
 	again := rig.wire.hold()
 	defer again()
 	if err := rig.a.deliver(r, tools.Notice{Text: "The background job finished."}); err != nil {
 		t.Fatal(err)
 	}
 	rig.wire.next(t)
-	// What the run published before this turn began is behind it, so the next time it goes quiet is when this turn is over
+	// Drain prior events so the next Busy=false marks this turn's end.
 	for len(events) > 0 {
 		<-events
 	}
@@ -611,30 +593,30 @@ func TestEveryRootTurnRunsAsAnExecution(t *testing.T) {
 	own := r.stream
 	r.mu.Unlock()
 	if own == nil {
-		t.Fatal("the turn of a background result runs without its execution")
+		t.Fatal("background-result turn ran without an execution stream")
 	}
 	if at := own.At(); !strings.HasPrefix(at.Execution, workers.TurnPrefix+rig.id+":") || at.Session != rig.id || at.Generation != 2 {
-		t.Fatalf("the turn of a background result writes at %+v", at)
+		t.Fatalf("background-result turn writes at %+v", at)
 	}
 	again()
 	wentQuiet(t, events)
 	if err := workers.Finish(ctx, own); err == nil {
-		t.Error("a late write of the ended turn of a background result landed")
+		t.Error("late write to finished background-result turn succeeded")
 	}
 	if live, err := rig.store.Workers().LiveWorker(ctx); err != nil || live {
-		t.Errorf("an execution outlived its turn: %v, %v", live, err)
+		t.Errorf("execution outlived turn: live=%v err=%v", live, err)
 	}
 	session, err := rig.store.Get(ctx, rig.id)
 	if err != nil || session.GetRuntimeGeneration() != 2 {
-		t.Errorf("the session is at the generation %d after two turns, %v", session.GetRuntimeGeneration(), err)
+		t.Errorf("session generation = %d after two turns, err=%v", session.GetRuntimeGeneration(), err)
 	}
 	if kinds := rig.faults.startedKinds(); !slices.Equal(kinds, []workers.Kind{workers.KindCron, workers.KindCompute}) {
-		t.Errorf("the turns started as %v", kinds)
+		t.Errorf("started worker kinds = %v", kinds)
 	}
 }
 
-// A root turn takes the lease on its conversation before it starts: while another holder has it, the turn waits and the windows hear why,
-// and once that holder lets go the turn runs and gives the lease back as it ends
+// TestARootTurnWaitsForTheLeaseOfItsConversation checks that a root turn waits for an active conversation lease, notifies clients, and
+// releases it on exit.
 func TestARootTurnWaitsForTheLeaseOfItsConversation(t *testing.T) {
 	rig := ledgered(t, false)
 	ctx := t.Context()
@@ -643,7 +625,7 @@ func TestARootTurnWaitsForTheLeaseOfItsConversation(t *testing.T) {
 	coordination := rig.store.Coordination()
 	other := authority.LeaseHolder(rig.a.sessions.Key(), "another-turn")
 	if took, err := coordination.TryTurnLease(ctx, rig.id, other, authority.TurnLeaseTTL, authority.StorePatience); err != nil || !took {
-		t.Fatalf("the other holder did not take the lease: %v, %v", took, err)
+		t.Fatalf("other holder failed to acquire lease: %v, %v", took, err)
 	}
 	tk := newTicket()
 	if err := rig.a.wrote(ctx, rig.id, writing{text: "after the other turn", surface: "tui", turn: tk}); err != nil {
@@ -651,21 +633,20 @@ func TestARootTurnWaitsForTheLeaseOfItsConversation(t *testing.T) {
 	}
 	heard(t, events, leaseWaitNote)
 	if count := rig.wire.count(); count != 0 {
-		t.Fatalf("%d requests went out while another holder had the lease", count)
+		t.Fatalf("%d requests sent while another holder owned the lease", count)
 	}
 	if err := coordination.ReleaseTurnLease(ctx, rig.id, other); err != nil {
 		t.Fatal(err)
 	}
 	if end := turnOver(t, tk); end.err != nil || end.reply != "ok" {
-		t.Fatalf("the turn after the lease ended with %q, %v", end.reply, end.err)
+		t.Fatalf("turn after lease ended with %q, %v", end.reply, end.err)
 	}
 	if active := coordination.ActiveTurnLeases(ctx, "default"); len(active) != 0 {
-		t.Errorf("the turn kept the lease of %v after it ended", active)
+		t.Errorf("turn retained lease %v after completion", active)
 	}
 }
 
-// enteringGuard stands in for the member check of a room. It opens at once, and refuses the operations in refused as the room refuses a
-// member it no longer lets answer. It keeps the operations it checked and counts the checks that passed and were let go
+// enteringGuard is a mock authority.MemberGuard that records checked operations and counts granted releases.
 type enteringGuard struct {
 	mu       sync.Mutex
 	refused  map[string]bool
@@ -691,9 +672,8 @@ func (g *enteringGuard) Hold(_ context.Context, operation string) (func(), error
 	}, nil
 }
 
-// A room member's message behind a queued input of a try the room no longer runs, which a process that ended left, goes past it: that
-// row leaves the queue and the member's own turn runs under its row. The member check runs before the claim for GuardExecute, and every
-// check that passed lets the rooms writer go
+// TestAHostedInputGoesPastAnInputARoomLeft checks that a hosted room message bypasses an orphaned admission and runs GuardExecute before
+// claiming.
 func TestAHostedInputGoesPastAnInputARoomLeft(t *testing.T) {
 	rig := ledgered(t, false)
 	ctx := t.Context()
@@ -707,32 +687,31 @@ func TestAHostedInputGoesPastAnInputARoomLeft(t *testing.T) {
 		Request: `hosted:[{"room_id":"room-1","task_id":"task-1","thread_id":"thread-1","turn_id":"turn-1"},1]`,
 		Payload: map[string]any{"text": "a try the room left"}})
 	if err != nil || !created {
-		t.Fatalf("the row the room left was not admitted: %v", err)
+		t.Fatalf("orphaned room row was not admitted: %v", err)
 	}
 	guard := &enteringGuard{}
 	reply, err := Driver{Agent: rig.a}.Drive(ctx, &runs.Run{Request: runs.Request{Session: rig.id, Text: "the member's answer",
 		Principal: owner, RequestID: `hosted:[{"room_id":"room-1","task_id":"task-1","thread_id":"thread-1","turn_id":"turn-1"},2]`,
 		Hosted: guard}})
 	if err != nil || reply.Text != "ok" || reply.Failure != "" {
-		t.Fatalf("the member's message ended as %+v, %v", reply, err)
+		t.Fatalf("member message ended as %+v, %v", reply, err)
 	}
 	rows := rig.rows(t)
 	if row := saying(rows, "a try the room left"); row == nil || row.ID != left.ID || row.Status != authority.AdmissionTerminal ||
 		row.Outcome != authority.OutcomeCancelled {
-		t.Errorf("the row the room left is %s", described(rows))
+		t.Errorf("orphaned room row = %s", described(rows))
 	}
 	if row := saying(rows, "the member's answer"); row == nil || row.Outcome != authority.OutcomeCompleted || row.Attempts != 1 {
-		t.Errorf("the member's message left %s", described(rows))
+		t.Errorf("member message left %s", described(rows))
 	}
 	guard.mu.Lock()
 	defer guard.mu.Unlock()
 	if !slices.Contains(guard.checked, authority.GuardExecute) || guard.released != guard.passed {
-		t.Errorf("the member check ran %v and let go %d of %d", guard.checked, guard.released, guard.passed)
+		t.Errorf("member guard checked %v and released %d of %d", guard.checked, guard.released, guard.passed)
 	}
 }
 
-// A room member's message whose member check refuses to let the member answer starts no turn: nothing reaches the provider, its row
-// leaves the queue, and the run ends with the refusal
+// TestARefusedMemberStartsNoTurn checks that a room member refused by GuardExecute cancels the admission without starting a turn.
 func TestARefusedMemberStartsNoTurn(t *testing.T) {
 	rig := ledgered(t, false)
 	ctx := t.Context()
@@ -742,17 +721,17 @@ func TestARefusedMemberStartsNoTurn(t *testing.T) {
 		Principal: authority.PrincipalLocal.With("room-owner"),
 		RequestID: `hosted:[{"room_id":"room-1","task_id":"task-2","thread_id":"thread-1","turn_id":"turn-2"},1]`, Hosted: guard}})
 	if err != nil || reply.Failure == "" || reply.Text != "" {
-		t.Fatalf("the refused member's message ended as %+v, %v", reply, err)
+		t.Fatalf("refused member message ended as %+v, %v", reply, err)
 	}
 	if count := rig.wire.count(); count != 0 {
-		t.Errorf("%d requests went out for a member the room refused", count)
+		t.Errorf("%d requests sent for refused member, want 0", count)
 	}
 	rows := rig.rows(t)
 	if row := saying(rows, "an answer the room refuses"); row == nil || row.Status != authority.AdmissionTerminal ||
 		row.Outcome != authority.OutcomeCancelled || row.Attempts != 0 {
-		t.Errorf("the refused member's message left %s", described(rows))
+		t.Errorf("refused member message left %s", described(rows))
 	}
 	if live, err := rig.store.Workers().LiveWorker(ctx); err != nil || live {
-		t.Errorf("a turn that never started left an execution: %v, %v", live, err)
+		t.Errorf("unstarted turn left live execution: %v, %v", live, err)
 	}
 }

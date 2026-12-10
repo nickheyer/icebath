@@ -6,17 +6,17 @@ import (
 	"unicode/utf8"
 )
 
-// What the bytes of a file are, as far as its first bytes tell
+// sniffed describes file format properties detected from leading bytes.
 type sniffed struct {
-	// Media type, the kind of thing it is, and how files of it end. All empty when the bytes tell nothing
+	// Detected MIME type, media kind, and extension; empty if unknown.
 	mime, kind, ext string
-	// The bytes hold a container that carries sound alone as well as pictures that move, so what the sender calls it decides
+	// True for container formats that can contain either audio or video.
 	either bool
-	// The bytes are text a user can read
+	// True if leading bytes are valid readable text.
 	text bool
 }
 
-// Brands of the files that start with a box named ftyp, by what they hold
+// ISO BMFF ftyp brands mapped to media formats.
 var brands = map[string]sniffed{
 	"heic": {mime: "image/heic", kind: Image, ext: ".heic"}, "heix": {mime: "image/heic", kind: Image, ext: ".heic"},
 	"heim": {mime: "image/heic", kind: Image, ext: ".heic"}, "heis": {mime: "image/heic", kind: Image, ext: ".heic"},
@@ -29,7 +29,7 @@ var brands = map[string]sniffed{
 	"3gp6": {mime: "video/3gpp", kind: Video, ext: ".3gp", either: true}, "3g2a": {mime: "video/3gpp2", kind: Video, ext: ".3g2", either: true},
 }
 
-// What bytes are by how they begin, checked in order
+// Leading byte signatures checked in order.
 var magics = []struct {
 	prefix []byte
 	is     sniffed
@@ -46,7 +46,7 @@ var magics = []struct {
 	{[]byte("ID3"), sniffed{mime: "audio/mpeg", kind: Audio, ext: ".mp3"}},
 	{[]byte("#!AMR-WB"), sniffed{mime: "audio/amr-wb", kind: Audio, ext: ".awb"}},
 	{[]byte("#!AMR"), sniffed{mime: "audio/amr", kind: Audio, ext: ".amr"}},
-	// The voice messages of some chat apps, which a byte of their own may come before
+	// SILK voice messages may include a leading 0x02 byte.
 	{[]byte("#!SILK"), sniffed{mime: "audio/silk", kind: Audio, ext: ".silk"}},
 	{[]byte("\x02#!SILK"), sniffed{mime: "audio/silk", kind: Audio, ext: ".silk"}},
 	{[]byte("caff"), sniffed{mime: "audio/x-caf", kind: Audio, ext: ".caf"}},
@@ -59,8 +59,7 @@ var magics = []struct {
 	{[]byte("\x1f\x8b"), sniffed{mime: "application/gzip", kind: Document}},
 }
 
-// Reads what the first bytes of a file say it is. Audio says the sender calls it sound, which settles what bytes that could as well be
-// something else are taken for
+// sniff identifies the file format from head; audio indicates the caller expects audio when resolving ambiguous containers.
 func sniff(head []byte, audio bool) sniffed {
 	for _, magic := range magics {
 		if bytes.HasPrefix(head, magic.prefix) {
@@ -85,7 +84,7 @@ func sniff(head []byte, audio bool) sniffed {
 		}
 		return sniffed{mime: "video/mp4", kind: Video, ext: ".mp4", either: true}
 	case bytes.HasPrefix(head, []byte{0x1a, 0x45, 0xdf, 0xa3}):
-		// One container under two names, told apart by the kind of document it says it holds
+		// EBML header is shared by Matroska and WebM; distinguish by DocType.
 		if bytes.Contains(head, []byte("matroska")) {
 			return sniffed{mime: "video/x-matroska", kind: Video, ext: ".mkv", either: true}
 		}
@@ -95,7 +94,7 @@ func sniff(head []byte, audio bool) sniffed {
 	case len(head) >= 2 && head[0] == 0xff && head[1] == 0x0a:
 		return sniffed{mime: "image/jxl", kind: Image, ext: ".jxl"}
 	case audio && len(head) >= 2 && head[0] == 0xff && head[1]&0xe0 == 0xe0:
-		// The start of a frame of sound, which text in some encodings begins like too, so only what is called sound is taken for it
+		// MPEG audio frame sync collides with some text encodings, so only match when audio is expected.
 		if head[1]&0xf6 == 0xf0 {
 			return sniffed{mime: "audio/aac", kind: Audio, ext: ".aac"}
 		}
@@ -109,12 +108,12 @@ func sniff(head []byte, audio bool) sniffed {
 	return sniffed{}
 }
 
-// Whether the bytes are text a user can read, and whether that text is a page
+// written reports whether head contains valid readable text and whether it starts with HTML markup.
 func written(head []byte) (text, page bool) {
 	if len(head) == 0 || bytes.ContainsFunc(head, func(r rune) bool { return r < ' ' && !strings.ContainsRune("\t\n\r\f", r) || r == 0x7f }) {
 		return false, false
 	}
-	// The end of what was read may cut a character in two
+	// Trim an incomplete trailing UTF-8 rune at the 512-byte read boundary.
 	trimmed := head
 	for cut := 0; cut < utf8.UTFMax && len(trimmed) > 0 && !utf8.Valid(trimmed); cut++ {
 		trimmed = trimmed[:len(trimmed)-1]

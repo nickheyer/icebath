@@ -19,7 +19,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What the agent and the judge model are told
+// Prompt templates for goal continuations, judge evaluations, and contract drafting.
 const (
 	goalContinuation = "[Continuing toward your standing goal]\nGoal: {goal}\n\nContinue working toward this goal. Take the next concrete " +
 		"step. If you believe the goal is complete, state so explicitly and stop. If you are blocked and need input from the user, say so " +
@@ -45,16 +45,16 @@ const (
 		"deliverable that cannot exist, OR\n- The response explains progress is blocked and the next step needs user input to proceed.\nReturn " +
 		"BLOCKED with the reason describing what is blocking. BLOCKED is a refusal, not a completion. Never return BLOCKED for a goal that was " +
 		"achieved.\nWhen the block is an error the agent hit (an HTTP status, an API, sign-in or token failure), quote the error text verbatim " +
-		"in the reason and attribute it only to a provider, service or credential the response itself names. Never infer one the response does " +
-		"not name. An unnamed 401 belongs to the model provider the agent was calling, not to some other service's token.\n\nWAIT: the goal " +
+		"in the reason and attribute it only to a provider, service or credential the response itself mentions. Never infer one the response does " +
+		"not mention. An unnamed 401 belongs to the model provider the agent was calling, not to some other service's token.\n\nWAIT: the goal " +
 		"is NOT done, but the next step is to wait for async work to finish rather than act again. Choose this ONLY when the agent's progress " +
-		"is genuinely gated on something running on its own:\n- A background process listed below is still running AND the response shows the " +
+		"is genuinely gated on something running independently:\n- A background process listed below is still running AND the response shows the " +
 		"agent is waiting on its result (for example a CI poller, build, test run or deploy). If the process has a session id, return it in " +
 		"wait_on_session. That releases when the process exits OR its watch_patterns trigger fires, so use it for a long-lived watcher " +
 		"that signals mid-run and may never exit. Otherwise return its pid in wait_on_pid, which releases on exit only.\n- The agent says it " +
 		"is rate-limited, backing off or must wait a fixed period. Return seconds in wait_for_seconds.\n- The agent has delegated " +
 		"subagents still running (stated below as active delegations) and the response says it is waiting on them with nothing else " +
-		"dispatchable. Return wait_for_seconds between 600 and 1800. Their results wake the agent on their own, and poking it again now only " +
+		"dispatchable. Return wait_for_seconds between 600 and 1800. Their results wake the agent automatically, and poking it again now only " +
 		"produces a status recap.\nPicking WAIT parks the loop without burning a turn. It resumes automatically when the pid exits or the time " +
 		"elapses. Do NOT pick WAIT just because work remains, only when poking the agent again now would be pure busy-work because it can't " +
 		"progress until the async thing finishes.\n\nCONTINUE: not done, and there is a concrete next step the agent can take right now. " +
@@ -93,7 +93,7 @@ const (
 		"\"...\", \"verification\": \"...\", \"constraints\": \"...\", \"boundaries\": \"...\", \"stop_when\": \"...\"}"
 )
 
-// Verdicts of the judge
+// Judge verdict values.
 const (
 	verdictDone     = "done"
 	verdictBlocked  = "blocked"
@@ -101,7 +101,7 @@ const (
 	verdictWait     = "wait"
 )
 
-// Words a line of goal text may start with to fill a part of the contract, such as "verify: go test ./..."
+// contractWords maps goal line prefixes to completion contract fields.
 var contractWords = map[string]string{
 	"outcome": "outcome", "goal": "outcome", "done": "outcome", "done when": "outcome",
 	"verification": "verification", "verify": "verification", "verified by": "verification", "evidence": "verification", "proof": "verification",
@@ -112,7 +112,7 @@ var contractWords = map[string]string{
 
 var judgeObject = regexp.MustCompile(`(?s)\{.*?\}`)
 
-// The headline of goal text and the contract its field lines give
+// parseContract extracts the goal headline and structured contract fields from text.
 func parseContract(text string) (string, goalContract) {
 	var headline []string
 	fields := map[string][]string{}
@@ -134,7 +134,7 @@ func parseContract(text string) (string, goalContract) {
 		Constraints: joined("constraints"), Boundaries: joined("boundaries"), StopWhen: joined("stop_when")}
 }
 
-// Subgoals as numbered lines
+// subgoalLines formats subgoals as a numbered markdown list.
 func subgoalLines(subgoals []string, label string) string {
 	lines := make([]string, len(subgoals))
 	for i, text := range subgoals {
@@ -143,7 +143,7 @@ func subgoalLines(subgoals []string, label string) string {
 	return strings.Join(lines, "\n")
 }
 
-// The message that has the agent go on toward the goal: the contract first, the subgoals folded in
+// goalPrompt formats the continuation prompt for an active goal, including any contract and subgoals.
 func goalPrompt(g *goalState) string {
 	switch {
 	case !g.Contract.empty():
@@ -158,7 +158,7 @@ func goalPrompt(g *goalState) string {
 	return fill(goalContinuation, map[string]string{"goal": g.Goal})
 }
 
-// The contract block with the subgoals as extra criteria after it
+// extraCriteria appends subgoals to a contract block.
 func extraCriteria(block string, subgoals []string) string {
 	lines := []string{block}
 	for i, text := range subgoals {
@@ -167,7 +167,7 @@ func extraCriteria(block string, subgoals []string) string {
 	return strings.Join(lines, "\n")
 }
 
-// What the first turn of a goal is sent: the goal, or a pointer to it when the message just sent was the goal pasted again
+// kickoff returns goal, or a short reference if the user just pasted the same goal text.
 func kickoff(goal, last string) string {
 	g, l := strs.Line(goal), strs.Line(last)
 	if utf8.RuneCountInString(g) >= goalRepasteMinChars && strings.Contains(l, g) &&
@@ -177,7 +177,7 @@ func kickoff(goal, last string) string {
 	return goal
 }
 
-// The JSON object of a model's reply: the whole reply with any code fence dropped, otherwise its first braced part
+// replyObject extracts a JSON object from raw, stripping optional code fences.
 func replyObject(raw string) map[string]any {
 	text := strings.TrimSpace(raw)
 	if strings.HasPrefix(text, "```") {
@@ -202,7 +202,7 @@ func replyObject(raw string) map[string]any {
 	return nil
 }
 
-// A whole number above zero a field holds, 0 for anything else
+// positive parses a positive integer from a JSON number or string, returning 0 otherwise.
 func positive(value any) int {
 	switch v := value.(type) {
 	case json.Number:
@@ -220,18 +220,18 @@ func positive(value any) int {
 	return 0
 }
 
-// What the judge decided, with why in words a user reads, empty when it gave no reason
+// judgement holds the parsed verdict from the goal judge.
 type judgement struct {
 	verdict, reason string
 	parseFailed     bool
 	transportFailed bool
-	// What a wait verdict waits on: a background process, a pid or seconds
+	// Wait target: background session ID, PID, or duration in seconds.
 	process string
 	pid     int
 	seconds int
 }
 
-// The verdict of a judge's reply, failing open to continue
+// parseVerdict parses the judge's JSON response, failing open to continue on invalid output.
 func parseVerdict(raw string) judgement {
 	if strings.TrimSpace(raw) == "" {
 		return judgement{verdict: verdictContinue, reason: "The judge did not answer", parseFailed: true}
@@ -239,7 +239,7 @@ func parseVerdict(raw string) judgement {
 	object := replyObject(raw)
 	word, ok := object[verdictKey].(string)
 	if object == nil || !ok {
-		log.Debug().Str("answer", strs.Clip(raw, 200)).Msg("The goal judge's answer was not a verdict")
+		log.Debug().Str("answer", strs.Clip(raw, 200)).Msg("Goal judge returned an unparseable response")
 		return judgement{verdict: verdictContinue, reason: "The judge's answer could not be read", parseFailed: true}
 	}
 	reason := ""
@@ -265,13 +265,13 @@ func parseVerdict(raw string) judgement {
 	if out.seconds = positive(object["wait_for_seconds"]); out.seconds > 0 {
 		return out
 	}
-	return judgement{verdict: verdictContinue, reason: strs.Filled(reason, "The judge asked to wait but named nothing to wait on")}
+	return judgement{verdict: verdictContinue, reason: strs.Filled(reason, "The judge asked to wait without specifying a target")}
 }
 
-// Field of a judge's reply that holds its verdict
+// verdictKey is the JSON field containing the judge's verdict.
 const verdictKey = "verdict"
 
-// Lines of the session's running background processes for the judge, empty when none runs
+// backgroundBlock formats running background jobs for the judge prompt.
 func (a *Agent) backgroundBlock(r *run) string {
 	if a.terminal == nil || a.terminal.Jobs == nil {
 		return ""
@@ -281,7 +281,7 @@ func (a *Agent) backgroundBlock(r *run) string {
 		if p.Status != "running" || p.Pid == 0 {
 			continue
 		}
-		// Each process field is cut to 120 characters with "..." for the judge's prompt budget, enough to identify the process
+		// Truncate process fields to 120 characters for the judge prompt budget.
 		field := func(text string) string {
 			return strs.Clip(strings.TrimSpace(strings.ReplaceAll(text, "\n", " ")), 120)
 		}
@@ -314,7 +314,7 @@ func (a *Agent) backgroundBlock(r *run) string {
 	return fill(judgeBackground, map[string]string{"background_lines": strings.Join(lines, "\n")})
 }
 
-// The helper model's answer to a goal task, on the session's settings and route
+// askJudge invokes the goal-judge helper model with system and prompt.
 func (a *Agent) askJudge(ctx context.Context, r *run, system, prompt string) (string, error) {
 	settings := a.settings(r)
 	_, route, _ := a.current(r)
@@ -325,7 +325,7 @@ func (a *Agent) askJudge(ctx context.Context, r *run, system, prompt string) (st
 		Temperature: &zero})
 }
 
-// Asks the judge whether the goal is done after the reply, failing open to continue when it can't be reached
+// judge evaluates whether response satisfies g, failing open to continue on transport errors.
 func (a *Agent) judge(ctx context.Context, r *run, g *goalState, response string) judgement {
 	if strings.TrimSpace(response) == "" {
 		return judgement{verdict: verdictContinue, reason: "The reply was empty"}
@@ -334,7 +334,7 @@ func (a *Agent) judge(ctx context.Context, r *run, g *goalState, response string
 	if n := a.async.liveFor(r.sessionID()); n > 0 {
 		background += fill(judgeDelegations, map[string]string{"count": strconv.Itoa(n)})
 	}
-	// The judge is a helper model without tools, so each part of its prompt has a budget in its context, and a cut part ends in "..."
+	// Clip prompt inputs to fit the helper model's context budget.
 	values := map[string]string{"goal": strs.Clip(g.Goal, 2000), "response": strs.Clip(response, judgeResponseChars), "background_block": background,
 		"current_time": time.Now().Format("2006-01-02 15:04:05 MST")}
 	template := judgeUser
@@ -352,11 +352,11 @@ func (a *Agent) judge(ctx context.Context, r *run, g *goalState, response string
 	}
 	raw, err := a.askJudge(ctx, r, judgeSystem, fill(template, values))
 	if err != nil {
-		log.Info().Str("session", r.sessionID()).Err(err).Msg("The goal judge could not be reached; continuing")
+		log.Info().Str("session", r.sessionID()).Err(err).Msg("Goal judge unreachable, continuing")
 		if _, none := errors.AsType[*auxiliary.NoProvider](err); none {
 			return judgement{verdict: verdictContinue, reason: "No model is set up for Goal checks", transportFailed: true}
 		}
-		// The provider set for Goal checks is there and can't take the call now
+		// Provider is configured for Goal checks but currently unavailable.
 		if unavailable, ok := errors.AsType[*auxiliary.Unavailable](err); ok {
 			return judgement{verdict: verdictContinue, reason: unavailable.Reason(), transportFailed: true}
 		}
@@ -367,12 +367,12 @@ func (a *Agent) judge(ctx context.Context, r *run, g *goalState, response string
 	return judged
 }
 
-// A completion contract the judge's model drafts from a plain objective, nil when it can't
+// draftContract asks the judge helper model to generate a completion contract from objective.
 func (a *Agent) draftContract(ctx context.Context, r *run, objective string) *goalContract {
-	// The objective is cut to 4000 characters with "..." for the drafting helper's prompt budget
+	// Truncate objective to 4000 characters for the helper prompt budget.
 	raw, err := a.askJudge(ctx, r, draftSystem, "Objective:\n"+strs.Clip(objective, 4000))
 	if err != nil {
-		log.Info().Str("session", r.sessionID()).Err(err).Msg("A goal's contract could not be drafted")
+		log.Info().Str("session", r.sessionID()).Err(err).Msg("Failed to draft goal contract")
 		return nil
 	}
 	object := replyObject(raw)
@@ -391,13 +391,12 @@ func (a *Agent) draftContract(ctx context.Context, r *run, objective string) *go
 	return &contract
 }
 
-// What comes after a turn toward a goal: a note for the user, and the message that has the agent go on, empty when it stops
+// goalStep holds the post-turn user notice and optional continuation prompt for a goal.
 type goalStep struct {
 	note, prompt string
 }
 
-// The step after the gates failed, the judge failed or the turns ran out: the goal paused for the reason, what would go on toward it taken
-// out of the queue, the user told the note
+// haltGoal pauses g with reason, drops queued goal continuations, and returns note.
 func (a *Agent) haltGoal(ctx context.Context, r *run, g *goalState, reason, note string) goalStep {
 	g.Status, g.PausedReason = agentconfig.GoalPaused, reason
 	g.clearWait()
@@ -411,20 +410,19 @@ func (a *Agent) haltGoal(ctx context.Context, r *run, g *goalState, reason, note
 	return goalStep{note: note}
 }
 
-// Note of a goal whose change could not be kept, which stops the agent going on toward it
+// goalNotKept formats the notice shown when a goal update fails to persist.
 func goalNotKept(err error) string {
 	return "⚠ The goal could not be saved, so the agent stops working on it: " + strs.Sentence(err.Error()) + " Type /goal resume to try again."
 }
 
-// Judges the goal after a turn that began at the time given and ended with the reply, and says what comes next. A goal set after the turn
-// began is not what the turn worked on, so its first turn is the one its kickoff starts
+// evaluateGoal judges the active goal after a turn (ignoring goals created after began) and returns the next step.
 func (a *Agent) evaluateGoal(ctx context.Context, r *run, reply string, began time.Time) (goalStep, error) {
 	g, err := a.loadGoal(ctx, r.sessionID())
 	if err != nil || g == nil || g.Status != agentconfig.GoalActive || g.Created.After(began) {
 		return goalStep{}, err
 	}
 	if a.goalWaiting(r, g) {
-		return goalStep{note: "The goal waits on " + goalWaitWords(g) + "."}, nil
+		return goalStep{note: "Goal waiting on " + goalWaitWords(g) + "."}, nil
 	}
 	g.TurnsUsed++
 	g.LastTurn = time.Now()
@@ -450,14 +448,14 @@ func (a *Agent) evaluateGoal(ctx context.Context, r *run, reply string, began ti
 	}
 	switch {
 	case judged.verdict == verdictBlocked:
-		why := "the judge found it can't be reached"
+		why := "the judge found it unreachable"
 		if reason != "" {
 			why += ": " + strs.Lower(reason)
 		}
-		return a.haltGoal(ctx, r, g, why, "Goal paused because "+why+". Change the goal with /goal followed by new text, or go on anyway with "+
+		return a.haltGoal(ctx, r, g, why, "Goal paused because "+why+". Change the goal with /goal followed by new text, or continue anyway with "+
 			"/goal resume."), nil
 	case judged.verdict == verdictDone:
-		// The quality gates must pass before the goal counts as done, a gate that fails sending the agent on to fix it
+		// Verify quality gates pass before marking the goal done.
 		if step, err := a.checkGates(ctx, r, g); err != nil || step != nil {
 			if step == nil {
 				return goalStep{}, err
@@ -496,28 +494,27 @@ func (a *Agent) evaluateGoal(ctx context.Context, r *run, reply string, began ti
 	return goalStep{note: note, prompt: goalPrompt(g)}, nil
 }
 
-// Queues the message that has the agent go on toward the goal, after what the user queued, starting it when nothing runs. None when one
-// waits already, so the goal never has two turns queued. r.mu held
+// continueGoal queues a goal continuation prompt and starts a turn if idle, unless one is already queued. Caller holds r.mu.
 func (a *Agent) continueGoal(r *run, prompt string) {
 	if prompt == "" || r.child != nil || slices.ContainsFunc(r.queue, func(q queued) bool { return q.goal }) {
 		return
 	}
 	r.push(queued{text: prompt, hidden: true, goal: true})
 	if err := a.kick(r); err != nil {
-		log.Debug().Str("session", r.sessionID()).Err(err).Msg("Could not go on toward the goal")
+		log.Debug().Str("session", r.sessionID()).Err(err).Msg("Failed to start goal continuation turn")
 	}
 }
 
-// Whether a message that goes on toward the session's goal still may: the goal active and not parked
+// goalGoes reports whether the session's goal is active and not parked.
 func (a *Agent) goalGoes(ctx context.Context, r *run) bool {
 	g, err := a.loadGoal(ctx, r.sessionID())
 	return err == nil && g != nil && g.Status == agentconfig.GoalActive && !g.parked()
 }
 
-// The goal changed while it was judged, such as paused or cleared by the user, so what the judge found is let go
+// errGoalChanged indicates the goal was modified or cleared while being evaluated.
 var errGoalChanged = errors.New("The goal changed while it was being checked.")
 
-// Keeps what judging found of the goal, unless the user changed the goal meanwhile
+// commitGoal persists g unless the stored goal was modified concurrently.
 func (a *Agent) commitGoal(ctx context.Context, r *run, g *goalState) error {
 	r.goalMu.Lock()
 	defer r.goalMu.Unlock()
@@ -528,7 +525,7 @@ func (a *Agent) commitGoal(ctx context.Context, r *run, g *goalState) error {
 	if current == nil || current.Status != agentconfig.GoalActive || !current.Created.Equal(g.Created) || current.Goal != g.Goal {
 		return errGoalChanged
 	}
-	// Subgoals and gates added meanwhile stay
+	// Preserve subgoals and gates added concurrently.
 	g.Subgoals = current.Subgoals
 	if len(current.Gates) != len(g.Gates) {
 		g.Gates = current.Gates
@@ -536,9 +533,7 @@ func (a *Agent) commitGoal(ctx context.Context, r *run, g *goalState) error {
 	return a.swapGoal(ctx, r, current, g)
 }
 
-// After a turn that began at the time given: the goal judged on its reply, an empty one counting as a turn not done, what the judge said
-// told, and the agent sent on when the goal is not done. It runs on the turn's context, so stopping the session stops a gate or the judge's
-// call too
+// afterTurn evaluates the session's goal after a root turn completes and schedules any continuation.
 func (a *Agent) afterTurn(ctx context.Context, r *run, reply string, began time.Time) {
 	if r.subagent() != nil {
 		return
@@ -551,7 +546,7 @@ func (a *Agent) afterTurn(ctx context.Context, r *run, reply string, began time.
 		if ctx.Err() != nil {
 			return
 		}
-		log.Warn().Str("session", r.sessionID()).Err(err).Msg("Could not judge the goal")
+		log.Warn().Str("session", r.sessionID()).Err(err).Msg("Failed to evaluate goal")
 		step = goalStep{note: goalNotKept(err)}
 	}
 	r.mu.Lock()

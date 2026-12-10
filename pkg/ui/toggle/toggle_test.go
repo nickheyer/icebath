@@ -7,8 +7,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/display"
 )
 
-// TestEachToggleCyclesItsValues checks alpha's switches: the value that each word after /timestamps, /battery, /mouse, /statusbar,
-// /density, /verbose, /detail and /indicator sets. Each cycle returns to its start, and a refused word leaves the value unchanged.
+// Verify display switch argument parsing, cycling, and rejection of invalid inputs.
 func TestEachToggleCyclesItsValues(t *testing.T) {
 	for _, c := range []struct {
 		word      string
@@ -38,12 +37,12 @@ func TestEachToggleCyclesItsValues(t *testing.T) {
 		for _, want := range c.round {
 			next, ok := c.turn("", now)
 			if !ok || next != want {
-				t.Errorf("the %s goes from %s to %q, want %s", c.name, now, next, want)
+				t.Errorf("%s cycled from %s to %q, want %s", c.name, now, next, want)
 			}
 			now = next
 		}
 		if kept, ok := c.turn("nonsense", now); ok || kept != now {
-			t.Errorf("the %s took a word it does not know: %q, %v", c.name, kept, ok)
+			t.Errorf("%s accepted unknown word: %q, %v", c.name, kept, ok)
 		}
 	}
 	for word, want := range map[string]string{"wheel": display.MouseClicks, "buttons": display.MouseClicks, "scroll": display.MouseClicks,
@@ -71,16 +70,16 @@ func TestEachToggleCyclesItsValues(t *testing.T) {
 		"--session detailed": {display.DetailDetailed, true, true}, "normal minimal": {"", false, false}, "loud": {"", false, false}} {
 		level, session, ok := Detail(words)
 		if level != want.level || session != want.session || ok != want.ok {
-			t.Errorf("/detail %s asks for %q, %v, %v", words, level, session, ok)
+			t.Errorf("/detail %s returned %q, %v, %v", words, level, session, ok)
 		}
 	}
 	if frames := Spinner(display.IndicatorEmoji); len(frames) != 16 || frames[0] != frames[1] || frames[1] == frames[2] {
-		t.Errorf("the moon turns through %v", frames)
+		t.Errorf("emoji frames = %v", frames)
 	}
 	if frames := Spinner(display.IndicatorASCII); !slices.Equal(frames, []string{"|", "/", "-", `\`}) {
-		t.Errorf("the strokes are %v", frames)
+		t.Errorf("ASCII frames = %v", frames)
 	}
 	if Spinner(display.IndicatorUnicode) != nil {
-		t.Error("the current style's wheel was replaced")
+		t.Error("expected nil frames for Unicode indicator")
 	}
 }

@@ -287,57 +287,55 @@ var (
 
 // ProviderServiceClient is a client for the icebath.provider.v1.ProviderService service.
 type ProviderServiceClient interface {
-	// Providers the profile has
+	// Lists configured providers in the profile.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Kinds of provider a profile can add
+	// Lists available provider specifications.
 	Specs(context.Context, *v1.SpecsRequest) (*v1.SpecsResponse, error)
 	Models(context.Context, *v1.ModelsRequest) (*v1.ModelsResponse, error)
-	// What the guards of the models host say of a model picked before it takes effect, with the token a confirmation of it carries
+	// Evaluates model guard warnings for a candidate model and returns a confirmation token if needed.
 	Guard(context.Context, *v1.GuardRequest) (*v1.GuardResponse, error)
-	// Has the guards stop asking about a model, which Models not asked about keeps
+	// Persistently suppresses model guard prompts for a specific model.
 	Allow(context.Context, *v1.AllowRequest) (*v1.AllowResponse, error)
-	// Saves a model of a provider as the model new sessions of the profile start on, once the guards allow it
+	// Sets the primary model for new sessions after guard validation.
 	SetPrimary(context.Context, *v1.SetPrimaryRequest) (*v1.SetPrimaryResponse, error)
 	Add(context.Context, *v1.AddRequest) (*v1.AddResponse, error)
-	// Removes a provider with its accounts, then clears every setting and session that named it
+	// Deletes a provider and its accounts, clearing references in settings and sessions.
 	Remove(context.Context, *v1.RemoveRequest) (*v1.RemoveResponse, error)
-	// Gives a provider the name a user typed: the name shown changes and the key it is kept under follows it
+	// Renames a provider display title and updates its configuration key.
 	Rename(context.Context, *v1.RenameRequest) (*v1.RenameResponse, error)
-	// Gives a provider the address of its server. A move to another origin drops the old origin's credentials and asks for a key first
+	// Updates a provider's base URL, requiring a new API key if the origin changes.
 	SetAddress(context.Context, *v1.SetAddressRequest) (*v1.SetAddressResponse, error)
-	// Keeps a credential in an account, which is made with it when the provider has none of the name: written whole at once, so that no
-	// account stands without the credential that makes it one
+	// Atomically stores credentials in a new or existing account.
 	Connect(context.Context, *v1.ConnectRequest) (*v1.ConnectResponse, error)
-	// Removes an account, then clears every setting and session that named it
+	// Deletes an account and clears settings or session references to it.
 	RemoveAccount(context.Context, *v1.RemoveAccountRequest) (*v1.RemoveAccountResponse, error)
 	UseAccount(context.Context, *v1.UseAccountRequest) (*v1.UseAccountResponse, error)
-	// Turns an account's taking turns on or off, the provider taking turns while one does
+	// Enables or disables an account's participation in provider account rotation.
 	SetTurns(context.Context, *v1.SetTurnsRequest) (*v1.SetTurnsResponse, error)
-	// Turns the use of a credential found outside the accounts off or on: the one control of that choice
+	// Enables or disables use of an externally discovered credential (e.g., environment variable or CLI login).
 	SetOutside(context.Context, *v1.SetOutsideRequest) (*v1.SetOutsideResponse, error)
-	// Offers a provider's models in the model list, or leaves them out
+	// Shows or hides a provider's models in the model picker.
 	SetOffered(context.Context, *v1.SetOfferedRequest) (*v1.SetOfferedResponse, error)
-	// Turns a provider on or off: one turned off takes no requests and is never asked for its models
+	// Enables or disables a provider for requests and model discovery.
 	SetEnabled(context.Context, *v1.SetEnabledRequest) (*v1.SetEnabledResponse, error)
-	// Limits and abilities set for models, by provider and model
+	// Lists per-provider and per-model capability and limit overrides.
 	Limits(context.Context, *v1.LimitsRequest) (*v1.LimitsResponse, error)
 	SetLimit(context.Context, *v1.SetLimitRequest) (*v1.SetLimitResponse, error)
 	RemoveLimit(context.Context, *v1.RemoveLimitRequest) (*v1.RemoveLimitResponse, error)
-	// What the provider says the account in use may still spend
+	// Queries remaining quota or usage for the active account.
 	Usage(context.Context, *v1.UsageRequest) (*v1.UsageResponse, error)
-	// Renews the sign-in of an account now, clearing a limit its old token ran into
+	// Refreshes an account's OAuth session and clears rate-limit state from the prior token.
 	Renew(context.Context, *v1.RenewRequest) (*v1.RenewResponse, error)
-	// Forgets the limits accounts of a provider ran into, of one account or of all of them
+	// Clears rate-limit state for a specific account or all accounts on a provider.
 	Reset(context.Context, *v1.ResetRequest) (*v1.ResetResponse, error)
-	// Moves an account to a place in the order the provider's accounts are tried
+	// Updates an account's priority index in the failover order.
 	MoveAccount(context.Context, *v1.MoveAccountRequest) (*v1.MoveAccountResponse, error)
 	RenameAccount(context.Context, *v1.RenameAccountRequest) (*v1.RenameAccountResponse, error)
-	// Whether a provider is signed in, with what and as whom
+	// Returns authentication status and identity details for a provider.
 	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
-	// Moves the key an account reads from an environment variable into the account itself
+	// Imports an environment variable API key into stored account credentials.
 	KeepKey(context.Context, *v1.KeepKeyRequest) (*v1.KeepKeyResponse, error)
-	// Signs a provider out: removes its account in use or every account, leaves out the credentials found outside them, and clears every
-	// setting that picks it for new sessions
+	// Signs out of a provider by removing accounts, ignoring external credentials, and clearing default model settings.
 	SignOut(context.Context, *v1.SignOutRequest) (*v1.SignOutResponse, error)
 }
 
@@ -349,57 +347,55 @@ func NewProviderServiceClient(client *connect.Client) ProviderServiceClient {
 
 // ProviderServiceHandler is an implementation of the icebath.provider.v1.ProviderService service.
 type ProviderServiceHandler interface {
-	// Providers the profile has
+	// Lists configured providers in the profile.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Kinds of provider a profile can add
+	// Lists available provider specifications.
 	Specs(context.Context, *v1.SpecsRequest) (*v1.SpecsResponse, error)
 	Models(context.Context, *v1.ModelsRequest) (*v1.ModelsResponse, error)
-	// What the guards of the models host say of a model picked before it takes effect, with the token a confirmation of it carries
+	// Evaluates model guard warnings for a candidate model and returns a confirmation token if needed.
 	Guard(context.Context, *v1.GuardRequest) (*v1.GuardResponse, error)
-	// Has the guards stop asking about a model, which Models not asked about keeps
+	// Persistently suppresses model guard prompts for a specific model.
 	Allow(context.Context, *v1.AllowRequest) (*v1.AllowResponse, error)
-	// Saves a model of a provider as the model new sessions of the profile start on, once the guards allow it
+	// Sets the primary model for new sessions after guard validation.
 	SetPrimary(context.Context, *v1.SetPrimaryRequest) (*v1.SetPrimaryResponse, error)
 	Add(context.Context, *v1.AddRequest) (*v1.AddResponse, error)
-	// Removes a provider with its accounts, then clears every setting and session that named it
+	// Deletes a provider and its accounts, clearing references in settings and sessions.
 	Remove(context.Context, *v1.RemoveRequest) (*v1.RemoveResponse, error)
-	// Gives a provider the name a user typed: the name shown changes and the key it is kept under follows it
+	// Renames a provider display title and updates its configuration key.
 	Rename(context.Context, *v1.RenameRequest) (*v1.RenameResponse, error)
-	// Gives a provider the address of its server. A move to another origin drops the old origin's credentials and asks for a key first
+	// Updates a provider's base URL, requiring a new API key if the origin changes.
 	SetAddress(context.Context, *v1.SetAddressRequest) (*v1.SetAddressResponse, error)
-	// Keeps a credential in an account, which is made with it when the provider has none of the name: written whole at once, so that no
-	// account stands without the credential that makes it one
+	// Atomically stores credentials in a new or existing account.
 	Connect(context.Context, *v1.ConnectRequest) (*v1.ConnectResponse, error)
-	// Removes an account, then clears every setting and session that named it
+	// Deletes an account and clears settings or session references to it.
 	RemoveAccount(context.Context, *v1.RemoveAccountRequest) (*v1.RemoveAccountResponse, error)
 	UseAccount(context.Context, *v1.UseAccountRequest) (*v1.UseAccountResponse, error)
-	// Turns an account's taking turns on or off, the provider taking turns while one does
+	// Enables or disables an account's participation in provider account rotation.
 	SetTurns(context.Context, *v1.SetTurnsRequest) (*v1.SetTurnsResponse, error)
-	// Turns the use of a credential found outside the accounts off or on: the one control of that choice
+	// Enables or disables use of an externally discovered credential (e.g., environment variable or CLI login).
 	SetOutside(context.Context, *v1.SetOutsideRequest) (*v1.SetOutsideResponse, error)
-	// Offers a provider's models in the model list, or leaves them out
+	// Shows or hides a provider's models in the model picker.
 	SetOffered(context.Context, *v1.SetOfferedRequest) (*v1.SetOfferedResponse, error)
-	// Turns a provider on or off: one turned off takes no requests and is never asked for its models
+	// Enables or disables a provider for requests and model discovery.
 	SetEnabled(context.Context, *v1.SetEnabledRequest) (*v1.SetEnabledResponse, error)
-	// Limits and abilities set for models, by provider and model
+	// Lists per-provider and per-model capability and limit overrides.
 	Limits(context.Context, *v1.LimitsRequest) (*v1.LimitsResponse, error)
 	SetLimit(context.Context, *v1.SetLimitRequest) (*v1.SetLimitResponse, error)
 	RemoveLimit(context.Context, *v1.RemoveLimitRequest) (*v1.RemoveLimitResponse, error)
-	// What the provider says the account in use may still spend
+	// Queries remaining quota or usage for the active account.
 	Usage(context.Context, *v1.UsageRequest) (*v1.UsageResponse, error)
-	// Renews the sign-in of an account now, clearing a limit its old token ran into
+	// Refreshes an account's OAuth session and clears rate-limit state from the prior token.
 	Renew(context.Context, *v1.RenewRequest) (*v1.RenewResponse, error)
-	// Forgets the limits accounts of a provider ran into, of one account or of all of them
+	// Clears rate-limit state for a specific account or all accounts on a provider.
 	Reset(context.Context, *v1.ResetRequest) (*v1.ResetResponse, error)
-	// Moves an account to a place in the order the provider's accounts are tried
+	// Updates an account's priority index in the failover order.
 	MoveAccount(context.Context, *v1.MoveAccountRequest) (*v1.MoveAccountResponse, error)
 	RenameAccount(context.Context, *v1.RenameAccountRequest) (*v1.RenameAccountResponse, error)
-	// Whether a provider is signed in, with what and as whom
+	// Returns authentication status and identity details for a provider.
 	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
-	// Moves the key an account reads from an environment variable into the account itself
+	// Imports an environment variable API key into stored account credentials.
 	KeepKey(context.Context, *v1.KeepKeyRequest) (*v1.KeepKeyResponse, error)
-	// Signs a provider out: removes its account in use or every account, leaves out the credentials found outside them, and clears every
-	// setting that picks it for new sessions
+	// Signs out of a provider by removing accounts, ignoring external credentials, and clearing default model settings.
 	SignOut(context.Context, *v1.SignOutRequest) (*v1.SignOutResponse, error)
 }
 

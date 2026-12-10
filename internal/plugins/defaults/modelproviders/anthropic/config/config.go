@@ -8,7 +8,7 @@ const (
 	BaseURL = "https://api.anthropic.com"
 )
 
-// Fields of an account, below its name
+// Account configuration field keys.
 const (
 	APIKey       = providerconfig.APIKeyField
 	Token        = "token"
@@ -22,6 +22,6 @@ const (
 	TokenEnv      = "ANTHROPIC_TOKEN"
 	OAuthTokenEnv = "CLAUDE_CODE_OAUTH_TOKEN"
 	BaseURLEnv    = "ANTHROPIC_BASE_URL"
-	// Headers added to every request of the provider, one Name: Value a line, as Claude Code reads them
+	// CustomHeadersEnv specifies extra request headers as newline-separated Name: Value pairs.
 	CustomHeadersEnv = "ANTHROPIC_CUSTOM_HEADERS"
 )

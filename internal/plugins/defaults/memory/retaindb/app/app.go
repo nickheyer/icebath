@@ -1,5 +1,4 @@
-// How a window shows the RetainDB tools: the memories that a call found as a list under their count, a read file folded, the stored files
-// as a list, and the result of a change in one word. The window never shows a memory ID or a file ID.
+// Package app renders RetainDB tool calls and results in the chat view without exposing internal IDs.
 package app
 
 import (
@@ -12,7 +11,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// listOpen is the number of list rows that show without being unfolded.
+// listOpen is the maximum number of list rows shown expanded by default.
 const listOpen = 12
 
 func Register(registry *toolsapp.Registry) {
@@ -26,7 +25,7 @@ func (views) Views() []toolsapp.View {
 		{Tool: retaindbmemory.Profile, Result: profile},
 		{Tool: retaindbmemory.Search, Line: argument("query"), Result: search},
 		{Tool: retaindbmemory.Context, Line: argument("query"), Result: recalled},
-		{Tool: retaindbmemory.Remember, Line: argument("content"), Result: done("Kept")},
+		{Tool: retaindbmemory.Remember, Line: argument("content"), Result: done("Saved")},
 		{Tool: retaindbmemory.Forget, Line: named("a memory"), Result: done("Forgotten")},
 		{Tool: retaindbmemory.Upload, Line: uploadLine, Result: uploaded},
 		{Tool: retaindbmemory.Files, Line: argument("prefix"), Result: files},
@@ -36,7 +35,7 @@ func (views) Views() []toolsapp.View {
 	}
 }
 
-// argument returns a call line that shows the text argument under key on one line
+// argument returns a call line formatter that displays the string argument for key.
 func argument(key string) func(toolsapp.Call) string {
 	return func(call toolsapp.Call) string {
 		var args map[string]any
@@ -46,26 +45,25 @@ func argument(key string) func(toolsapp.Call) string {
 	}
 }
 
-// named returns a call line that describes the call target in words, because the ID in the call means nothing to the user
+// named returns a static call line label when the call identifies its target by an opaque ID.
 func named(what string) func(toolsapp.Call) string {
 	return func(toolsapp.Call) string { return what }
 }
 
-// done returns a result head that reports a finished change in one word
+// done returns a result renderer displaying a one-word confirmation.
 func done(word string) func(toolsapp.Call, int, theme.Theme) *toolsapp.Shown {
 	return func(_ toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 		return &toolsapp.Shown{Head: render.Good(word, look)}
 	}
 }
 
-// memory is one memory in a service answer
+// memory represents a memory entry in a RetainDB response.
 type memory struct {
 	Content string `json:"content"`
 	Kind    string `json:"memory_type"`
 }
 
-// memories lists the memories under their count, each with its kind when the service includes the kind. When no memory has text, it shows
-// only the none text as the head.
+// memories renders a list of memories with their count, or a dim fallback message when empty.
 func memories(list []memory, none string, look theme.Theme) *toolsapp.Shown {
 	var rows []string
 	for _, m := range list {
@@ -103,8 +101,7 @@ func search(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	return memories(r.Results, "Nothing found", look)
 }
 
-// recalled shows what the service knows about the user and the memories relevant to the task, with each group as a section of bulleted
-// items at the width.
+// recalled renders user profile facts and relevant memories as bulleted sections.
 func recalled(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	var r struct {
 		Profile  []string `json:"profile"`
@@ -133,7 +130,7 @@ func recalled(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	return shown
 }
 
-// uploadLine returns the local path for the uploaded file, followed by the store path when the call includes a store path
+// uploadLine formats the local path and optional remote store path for an upload call.
 func uploadLine(call toolsapp.Call) string {
 	var args struct {
 		Local  string `json:"local_path"`
@@ -146,7 +143,7 @@ func uploadLine(call toolsapp.Call) string {
 	return args.Local + " → " + args.Remote
 }
 
-// uploaded shows the store address for the uploaded file, and whether the upload made the file searchable
+// uploaded shows the resulting store URI and whether ingestion was requested.
 func uploaded(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	var r struct {
 		File struct {
@@ -167,7 +164,7 @@ func uploaded(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	return &toolsapp.Shown{Head: head}
 }
 
-// files lists the stored files, each by its store path or its name, with its size when the service gives the size
+// files lists stored files with their paths and sizes.
 func files(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	var r struct {
 		Files []struct {
@@ -197,7 +194,7 @@ func files(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	return shown
 }
 
-// readLine returns the file name from the read result, or the words a file until the result includes a name
+// readLine displays the file name from a read result, falling back to "a file".
 func readLine(call toolsapp.Call) string {
 	var r struct {
 		Name string `json:"name"`
@@ -208,8 +205,7 @@ func readLine(call toolsapp.Call) string {
 	return "a file"
 }
 
-// read shows the file text folded under its line count, marked cut short when the service truncated the text, or the reason the file is
-// not shown as text
+// read renders stored file content folded by default, or a note when the file is binary or empty.
 func read(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	var r struct {
 		Content *string `json:"content"`

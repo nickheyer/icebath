@@ -20,15 +20,15 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// kreaToken is the synthetic Krea key in every test
+// kreaToken is the synthetic Krea API key used in tests.
 const kreaToken = "krea-token-0001"
 
-// visit is one request that a test server took: the method, the path, the raw query, the Authorization header and the prompt in the body
+// visit records an incoming HTTP request received by the test server.
 type visit struct {
 	method, path, query, authorization, prompt string
 }
 
-// desk is a test server on loopback. It keeps every request it takes and answers each with a Krea job reply
+// desk is a loopback test server that records incoming requests and returns a synthetic job ID.
 type desk struct {
 	url string
 
@@ -48,7 +48,7 @@ func (d *desk) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"job_id": "job-a"})
 }
 
-// took returns the requests that the server took since the last call, and forgets them
+// took returns and clears all requests recorded since the previous call.
 func (d *desk) took() []visit {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -57,7 +57,7 @@ func (d *desk) took() []visit {
 	return out
 }
 
-// opened starts a desk and closes it when the test ends
+// opened starts a desk server and registers its cleanup.
 func opened(t *testing.T) *desk {
 	t.Helper()
 	d := &desk{}
@@ -67,7 +67,7 @@ func opened(t *testing.T) *desk {
 	return d
 }
 
-// settings returns the settings of a profile in a temporary folder
+// settings initializes a temporary config profile for testing.
 func settings(t *testing.T) *config.Config {
 	t.Helper()
 	cfg := config.New(t.TempDir())
@@ -81,9 +81,7 @@ func settings(t *testing.T) *config.Config {
 	return cfg
 }
 
-// hostile returns model ids that try to move a request off the base: user info, an address with or without a scheme, backslashes,
-// another port, steps up the path, a query, a fragment, escapes, control characters, white space, letters outside ASCII, empty segments
-// and the key itself. other is the host and port that stand in for the hostile host.
+// hostile returns malformed or adversarial model IDs targeting other.
 func hostile(other string) []string {
 	_, port, _ := net.SplitHostPort(other)
 	return []string{
@@ -130,8 +128,7 @@ func hostile(other string) []string {
 	}
 }
 
-// TestSubmitRefusesIdsOffThePath checks that every hostile model id is refused before any request: the base and the hostile host take
-// nothing, and the refusal quotes the id and never the key
+// TestSubmitRefusesIdsOffThePath verifies that hostile model IDs are rejected before any HTTP request is sent and never leak the API key.
 func TestSubmitRefusesIdsOffThePath(t *testing.T) {
 	home, elsewhere := opened(t), opened(t)
 	cfg := settings(t)
@@ -140,34 +137,33 @@ func TestSubmitRefusesIdsOffThePath(t *testing.T) {
 			m := generation.Model{ID: id, Kind: kind}
 			reply, body, failure := submit(context.Background(), cfg, home.url, kreaToken, m, shape.Ask{Prompt: "a lake"})
 			if failure == nil {
-				t.Errorf("the id %q was sent and answered %v", id, reply)
+				t.Errorf("id %q was unexpectedly sent and returned %v", id, reply)
 				continue
 			}
 			if reply != nil || body != nil || failure.Kind != "request" || failure.Type != "model_unavailable" {
-				t.Errorf("the id %q gave the reply %v, the body %v and the failure %+v", id, reply, body, failure)
+				t.Errorf("id %q returned reply=%v body=%v failure=%+v", id, reply, body, failure)
 			}
 			if !strings.Contains(failure.Error, strconv.Quote(redact.Known(id, kreaToken))) || strings.Contains(failure.Error, kreaToken) {
-				t.Errorf("the refusal for the id %q reads %q", id, failure.Error)
+				t.Errorf("unexpected error message for id %q: %q", id, failure.Error)
 			}
 			page := "/images."
 			if kind == generation.Video {
 				page = "/videos."
 			}
-			if !strings.HasSuffix(failure.Error, page) || !strings.Contains(failure.Error, " on "+home.url+",") {
-				t.Errorf("the refusal for the id %q reads %q", id, failure.Error)
+			if !strings.HasSuffix(failure.Error, page) || !strings.Contains(failure.Error, " on "+home.url+".") {
+				t.Errorf("unexpected error message for id %q: %q", id, failure.Error)
 			}
 			if got := home.took(); len(got) != 0 {
-				t.Errorf("the id %q reached the base with %v", id, got)
+				t.Errorf("id %q unexpectedly reached base server: %v", id, got)
 			}
 			if got := elsewhere.took(); len(got) != 0 {
-				t.Errorf("the id %q reached the hostile host with %v", id, got)
+				t.Errorf("id %q unexpectedly reached hostile server: %v", id, got)
 			}
 		}
 	}
 }
 
-// TestSubmitSendsThePlainIdToTheBase checks that a plain model id is posted to its path on the base with the key and the body, and that
-// no other host takes a request
+// TestSubmitSendsThePlainIdToTheBase verifies that valid model IDs post to the base path with the expected headers and body.
 func TestSubmitSendsThePlainIdToTheBase(t *testing.T) {
 	home, elsewhere := opened(t), opened(t)
 	cfg := settings(t)
@@ -176,24 +172,23 @@ func TestSubmitSendsThePlainIdToTheBase(t *testing.T) {
 		m := generation.Model{ID: id, Kind: generation.Image}
 		reply, body, failure := submit(context.Background(), cfg, home.url, kreaToken, m, shape.Ask{Prompt: "a lake"})
 		if failure != nil {
-			t.Errorf("the id %q failed: %s", id, failure.Error)
+			t.Errorf("id %q failed: %s", id, failure.Error)
 			continue
 		}
 		if generation.Text(reply, "job_id") != "job-a" || body["prompt"] != "a lake" {
-			t.Errorf("the id %q gave the reply %v and the body %v", id, reply, body)
+			t.Errorf("id %q returned reply=%v body=%v", id, reply, body)
 		}
 		want := visit{method: http.MethodPost, path: "/" + strings.TrimPrefix(id, "/"), authorization: "Bearer " + kreaToken, prompt: "a lake"}
 		if got := home.took(); len(got) != 1 || got[0] != want {
-			t.Errorf("the id %q reached the base with %v, want %v", id, got, want)
+			t.Errorf("id %q sent %v to base, want %v", id, got, want)
 		}
 		if got := elsewhere.took(); len(got) != 0 {
-			t.Errorf("the id %q reached another host with %v", id, got)
+			t.Errorf("id %q unexpectedly reached other server: %v", id, got)
 		}
 	}
 }
 
-// TestWatchRefusesJobIdsOffThePath checks that a job id from a reply that is not one plain path segment ends the watch before any
-// request, for a call and for the enhance pass, and that the refusal quotes the id and never the key
+// TestWatchRefusesJobIdsOffThePath verifies that invalid job IDs are rejected before polling without leaking the API key.
 func TestWatchRefusesJobIdsOffThePath(t *testing.T) {
 	home, elsewhere := opened(t), opened(t)
 	other := strings.TrimPrefix(elsewhere.url, "http://")
@@ -209,26 +204,25 @@ func TestWatchRefusesJobIdsOffThePath(t *testing.T) {
 		}
 		job, result := watch(context.Background(), env, home.url, kreaToken, id, time.Minute, fail)
 		if job != nil || result == nil || kind != "invalid_response" {
-			t.Errorf("the job id %q gave the job %v, the result %v and the kind %q", id, job, result, kind)
+			t.Errorf("job id %q returned job=%v result=%v kind=%q", id, job, result, kind)
 		}
 		if !strings.Contains(said, strconv.Quote(redact.Known(id, kreaToken))) || strings.Contains(said, kreaToken) {
-			t.Errorf("the refusal for the job id %q reads %q", id, said)
+			t.Errorf("unexpected error message for job id %q: %q", id, said)
 		}
 		job, result = watch(context.Background(), env, home.url, kreaToken, id, time.Minute, nil)
 		if job != nil || result != nil {
-			t.Errorf("the enhance pass for the job id %q gave the job %v and the result %v", id, job, result)
+			t.Errorf("enhance pass for job id %q returned job=%v result=%v", id, job, result)
 		}
 	}
 	if got := home.took(); len(got) != 0 {
-		t.Errorf("the job ids reached the base with %v", got)
+		t.Errorf("unexpected requests to base server: %v", got)
 	}
 	if got := elsewhere.took(); len(got) != 0 {
-		t.Errorf("the job ids reached the hostile host with %v", got)
+		t.Errorf("unexpected requests to hostile server: %v", got)
 	}
 }
 
-// TestEndpoint checks the addresses that endpoint builds: a plain id is a path on the base origin, a hostile id or a base without an
-// origin gives no address
+// TestEndpoint verifies that endpoint accepts valid same-origin paths and rejects hostile IDs or invalid base URLs.
 func TestEndpoint(t *testing.T) {
 	for _, c := range []struct{ base, id, want string }{
 		{kreaconfig.BaseURL, "/generate/image/vendor-a/model-a", "https://api.krea.ai/generate/image/vendor-a/model-a"},
@@ -241,23 +235,22 @@ func TestEndpoint(t *testing.T) {
 	} {
 		got, ok := endpoint(c.base, c.id)
 		if !ok || got != c.want || !httpx.SameBaseOrigin(c.base, got) {
-			t.Errorf("the id %q on %s gave %q and %v, want %q", c.id, c.base, got, ok, c.want)
+			t.Errorf("endpoint(%q, %q) = (%q, %v), want (%q, true)", c.base, c.id, got, ok, c.want)
 		}
 	}
 	for _, id := range hostile("evil.test:8443") {
 		if got, ok := endpoint(kreaconfig.BaseURL, id); ok || got != "" {
-			t.Errorf("the id %q on %s gave %q", id, kreaconfig.BaseURL, got)
+			t.Errorf("endpoint(%q, %q) unexpectedly returned %q", kreaconfig.BaseURL, id, got)
 		}
 	}
 	for _, base := range []string{"", "api.krea.ai", "//api.krea.ai", "https://", "/generate", "https://api.krea.ai:99999", "http://[::1"} {
 		if got, ok := endpoint(base, "/generate/image"); ok || got != "" {
-			t.Errorf("the base %q gave %q", base, got)
+			t.Errorf("endpoint(%q, \"/generate/image\") unexpectedly returned %q", base, got)
 		}
 	}
 }
 
-// TestModelsListOnlyPathsOnTheBase checks that Krea's document, read from a loopback server, lists as models only the paths that endpoint
-// takes, in the document's order, so a hostile path written first never reaches a picker or becomes the model a setting falls back to
+// TestModelsListOnlyPathsOnTheBase verifies that document parsing preserves path order and filters out invalid endpoints.
 func TestModelsListOnlyPathsOnTheBase(t *testing.T) {
 	plain := []string{"/generate/image/vendor-a/model-a", "generate/image/vendor-b/model-b", "/generate/image/vendor-a/model_c~2/"}
 	var raw strings.Builder
@@ -284,13 +277,13 @@ func TestModelsListOnlyPathsOnTheBase(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(doc.order) != len(hostile("evil.test:8443"))+len(plain) {
-		t.Fatalf("the document read %d paths", len(doc.order))
+		t.Fatalf("parsed %d paths, want %d", len(doc.order), len(hostile("evil.test:8443"))+len(plain))
 	}
 	var listed []string
 	for _, m := range doc.models(generation.Image, imageTags) {
 		listed = append(listed, m.ID)
 	}
 	if strings.Join(listed, "\n") != strings.Join(plain, "\n") {
-		t.Errorf("the document listed %q, want %q", listed, plain)
+		t.Errorf("listed models = %q, want %q", listed, plain)
 	}
 }

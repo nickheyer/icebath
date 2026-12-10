@@ -11,17 +11,13 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// The walks of sessions.Lineage over the tree that parents form. A compression edge joins a continuation to a parent that ended for
-// compression, and only Continue makes one. A branch, a subagent, a fork, a spawned session and the child a reset makes start a
-// conversation of their own. Every walk follows at most sessions.ChainLimit steps and never comes back to a session it passed. Root and
-// ResumeTarget run the bodies that the receipted reads of a worker run on their own transaction (ancestryOf and resumeFrom, compressing.go)
+// Compression-lineage graph queries capped at sessions.ChainLimit hops with cycle detection.
+// Root and ResumeTarget share the underlying queries used inside receipt transactions (ancestryOf and resumeFrom in compressing.go).
 
-// continuationParent is the step a climb of a compression lineage takes from a session: its parent, when the session is the continuation
-// of a parent that ended for compression
+// continuationParent selects a session's parent when the session is a compression continuation.
 const continuationParent = `SELECT p.id FROM sessions c JOIN sessions p ON p.id = c.parent_session_id
 	WHERE c.id = ? AND c.relation = 'continuation' AND p.end_reason = 'compression'`
 
-// sessionStored reports whether the store has the session
 func sessionStored(ctx context.Context, q querier, id string) (bool, error) {
 	var one int
 	err := q.QueryRowContext(ctx, `SELECT 1 FROM sessions WHERE id = ?`, id).Scan(&one)
@@ -62,7 +58,7 @@ func (s *store) ResumeTarget(ctx context.Context, id string) (string, error) {
 		return id, err
 	}
 	defer done()
-	// The tip is found first, so a failure on the walk below it still hands back the tip as the session resolved so far
+	// Resolve the tip first so walk errors still return the resolved tip session ID.
 	tip, err := tipOn(ctx, db, id)
 	if err != nil {
 		return id, err
@@ -86,9 +82,7 @@ func (s *store) ResumeLineage(ctx context.Context, id string) ([]string, error) 
 	return resumeLineage(ctx, db, id)
 }
 
-// resumeLineage returns the sessions a display resume of the session reads, oldest first and the session last: the climb from the session
-// over each continuation of a parent that ended for compression. A branch, a subagent, a fork, a spawned session, the child a reset made,
-// a session without a parent and a session the store does not have climb no step and read as the session alone
+// resumeLineage returns the compression-continuation chain ending at id, oldest first. Non-continuation or missing sessions return [id].
 func resumeLineage(ctx context.Context, q querier, id string) ([]string, error) {
 	if stored, err := sessionStored(ctx, q, id); err != nil || !stored {
 		if err != nil {
@@ -129,11 +123,8 @@ func (s *store) Delegates(ctx context.Context, id string) ([]string, error) {
 	return delegatesOf(ctx, db, id)
 }
 
-// delegatesOf lists the subagent sessions that belong to the session. The sessions walked are the session and its parents, from the
-// session up its parent chain (ancestryOf), ending before a subagent session and after a branch. Below them it takes every subagent session
-// one of them started, the compression chain of each, and then the subagent sessions those sessions started in turn, until a round finds
-// none it did not take. A session walked is never listed, a subagent session walks nothing and lists nothing, and a session the store does
-// not have has no subagent sessions
+// delegatesOf returns all subagent sessions (and their continuation chains and nested subagents) spawned along id's ancestor chain,
+// stopping at any branch boundary or subagent session.
 func delegatesOf(ctx context.Context, q querier, id string) ([]string, error) {
 	ancestry, err := ancestryOf(ctx, q, id)
 	if err != nil {
@@ -203,7 +194,7 @@ func delegatesOf(ctx context.Context, q querier, id string) ([]string, error) {
 	return found, nil
 }
 
-// subagentChildren lists the subagent sessions that one of the parents started, in start order
+// subagentChildren returns direct subagent child session IDs of parents ordered by started_at, id.
 func subagentChildren(ctx context.Context, q querier, parents []string) ([]string, error) {
 	listed, err := json.Marshal(parents)
 	if err != nil {
@@ -238,10 +229,8 @@ func (s *store) AncestorPrefix(ctx context.Context, id string) ([]*sessionsv1.Me
 	return prefix, nil
 }
 
-// ancestorPrefix reads the prefix of the session on one view of the database: its resume lineage, the state of every row of the lineage's
-// sessions folded by the lineage rule (shown with Removed), and then, in display order, the whole bodies of the shown rows that a session
-// before it stores, with their reactions and without their row ids, a bare tool marker read as no text (unmarked). A message whose shown
-// row the session itself stores, a copy it carries forward included, belongs to the session and is not in the prefix
+// ancestorPrefix returns the display prefix messages from earlier segments in id's resume lineage (excluding rows stored in id itself),
+// with reactions attached, bare tool-call markers cleared, and row IDs zeroed.
 func ancestorPrefix(ctx context.Context, q querier, id string) ([]*sessionsv1.Message, error) {
 	lineage, err := resumeLineage(ctx, q, id)
 	if err != nil || len(lineage) <= 1 {
@@ -280,7 +269,7 @@ func ancestorPrefix(ctx context.Context, q querier, id string) ([]*sessionsv1.Me
 	if err := reacted(ctx, q, prefix); err != nil {
 		return nil, err
 	}
-	// A bare tool marker as the text of an assistant message with tool calls reads as no text, as in every replay read
+	// Strip bare tool markers from assistant messages with tool calls to match standard replay output.
 	unmarked(prefix)
 	for _, m := range prefix {
 		m.Id = 0

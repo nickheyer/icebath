@@ -17,10 +17,10 @@ import (
 
 const usage = "[status|models|catalog|servers|jobs|use|download|load|unload|delete|start|stop|install|check|pause|add ...]"
 
-// catalogWait is the time limit for a first read of the catalog from Hugging Face.
+// catalogWait is the timeout for the initial Hugging Face catalog fetch.
 const catalogWait = 90 * time.Second
 
-// Verbs that only read, which a person a chat app limits to some of its commands may run
+// reading lists read-only subcommands permitted for restricted chat users.
 var reading = []string{"status", "models", "catalog", "servers", "jobs"}
 
 type commands struct {
@@ -35,8 +35,7 @@ func (c commands) Commands(*config.Config) []slash.Command {
 	return []slash.Command{{Name: "llamacpp", Usage: usage, Help: "Manage llama.cpp server and models", Run: c.local}}
 }
 
-// Runs the words after /local on the local models as the profile of the session: what stands and what fits are read by anyone, while a
-// download, an install, a start of the server and the rest that use the computer are refused to a person a chat app limits
+// local dispatches /llamacpp subcommands against the session profile.
 func (c commands) local(ctx context.Context, call *slash.Call) (string, error) {
 	words := strings.Fields(call.Argument)
 	verb, rest := "status", ""
@@ -47,7 +46,7 @@ func (c commands) local(ctx context.Context, call *slash.Call) (string, error) {
 		return guide, nil
 	}
 	if call.Commands != nil && !slices.Contains(reading, verb) {
-		return "", fmt.Errorf("Only the command admins can run /llamacpp %s here, because it uses this computer. You can run %s.", verb,
+		return "", fmt.Errorf("Only command admins can run /llamacpp %s because it modifies host state. Allowed commands: %s.", verb,
 			strs.And(prefixed(reading)))
 	}
 	cfg := call.Config
@@ -64,27 +63,27 @@ func (c commands) local(ctx context.Context, call *slash.Call) (string, error) {
 		return c.jobs(), nil
 	case "use", "download", "load", "unload", "delete", "check":
 		if rest == "" {
-			return slash.Answered("", slash.Wrong("llamacpp", verb+" <model>", "Give the model after "+verb+"."))
+			return slash.Answered("", slash.Wrong("llamacpp", verb+" <model>", "Specify a model after "+verb+"."))
 		}
 	case "pause":
 		if rest == "" {
-			return slash.Answered("", slash.Wrong("llamacpp", "pause <job>", "Give the job after pause, from the /llamacpp jobs list."))
+			return slash.Answered("", slash.Wrong("llamacpp", "pause <job>", "Specify a job ID from /llamacpp jobs."))
 		}
 	case "add":
 		if _, err := strconv.Atoi(rest); err != nil {
-			return slash.Answered("", slash.Wrong("llamacpp", "add <port>", "Give the server's port after add, from the /llamacpp servers list."))
+			return slash.Answered("", slash.Wrong("llamacpp", "add <port>", "Specify a server port from /llamacpp servers."))
 		}
 	case "start", "stop", "install":
 	default:
-		return slash.Answered("", slash.Wrong("llamacpp", usage, fmt.Sprintf("%s is not a /llamacpp verb.", strs.Typed(verb))))
+		return slash.Answered("", slash.Wrong("llamacpp", usage, fmt.Sprintf("Unknown /llamacpp subcommand: %s.", strs.Typed(verb))))
 	}
 	return c.act(ctx, cfg, verb, rest)
 }
 
-// Runs a verb that changes something: a job started, whose progress /local jobs tells, or an action done at once
+// act executes state-modifying /llamacpp subcommands.
 func (c commands) act(ctx context.Context, cfg *config.Config, verb, rest string) (string, error) {
 	started := func(j engine.Job) (string, error) {
-		return fmt.Sprintf("%s: %s. /llamacpp jobs shows its progress.", strs.Sentence(j.Title), strs.Lower(strs.Filled(j.Phase, "started"))), nil
+		return fmt.Sprintf("%s: %s. Check progress with /llamacpp jobs.", strs.Sentence(j.Title), strs.Lower(strs.Filled(j.Phase, "started"))), nil
 	}
 	switch verb {
 	case "use":
@@ -102,31 +101,31 @@ func (c commands) act(ctx context.Context, cfg *config.Config, verb, rest string
 	case "unload":
 		r, ok := c.engine.Running()
 		if !ok {
-			return "", errors.New("The local model server is not running, so no model is loaded.")
+			return "", errors.New("Local model server is not running.")
 		}
 		if err := c.engine.Unload(ctx, r, rest); err != nil {
 			return "", err
 		}
-		return rest + " was unloaded, and its memory is free.", nil
+		return "Unloaded " + rest + ".", nil
 	case "delete":
 		model, ok := c.engine.Model(rest)
 		if !ok {
-			return "", fmt.Errorf("There is no local model %s on this computer.", rest)
+			return "", fmt.Errorf("Local model %s not found.", rest)
 		}
 		if err := c.engine.Delete(ctx, cfg, model.ID); err != nil {
 			return "", err
 		}
-		return fmt.Sprintf("%s was deleted, which freed %s.", model.ID, engine.Size(model.Size)), nil
+		return fmt.Sprintf("Deleted %s (%s freed).", model.ID, engine.Size(model.Size)), nil
 	case "stop":
 		if !c.engine.Stop(cfg) {
-			return "The local model server was not running.", nil
+			return "Local model server is not running.", nil
 		}
-		return "The local model server stopped, and its models' memory is free.", nil
+		return "Stopped local model server.", nil
 	case "pause":
 		if !c.engine.Pause(rest) {
-			return "", errors.New("That job is not running. /llamacpp jobs lists the jobs.")
+			return "", errors.New("Job is not running. See /llamacpp jobs.")
 		}
-		return "The job stops, and a download keeps what came down.", nil
+		return "Pausing job. Partial downloads are preserved.", nil
 	}
 	port, _ := strconv.Atoi(rest)
 	if s, ok := engine.OnPort(c.engine.Servers(ctx, cfg), port); ok {
@@ -134,12 +133,12 @@ func (c commands) act(ctx context.Context, cfg *config.Config, verb, rest string
 		if err != nil {
 			return "", err
 		}
-		return fmt.Sprintf("%s is now a provider in the profile, named %s. Pick its models with /model.", s.Kind, instance.ID), nil
+		return fmt.Sprintf("Added %s provider %s to the profile. Select its models with /model.", s.Kind, instance.ID), nil
 	}
-	return "", fmt.Errorf("No llama.cpp server answers on port %d of this computer.", port)
+	return "", fmt.Errorf("No llama.cpp server responded on localhost port %d.", port)
 }
 
-// The reading verbs as a user types them
+// prefixed formats subcommand names with the /llamacpp prefix.
 func prefixed(verbs []string) []string {
 	out := make([]string, len(verbs))
 	for i, verb := range verbs {
@@ -148,34 +147,34 @@ func prefixed(verbs []string) []string {
 	return out
 }
 
-// How the local models stand: the engine, the server and what it holds, the folder, the model of new sessions and the jobs under way
+// status formats an overview of the local engine, server, models, and jobs.
 func (c commands) status(ctx context.Context, cfg *config.Config) string {
 	o := c.engine.Overview(ctx, cfg)
 	var lines []string
 	if o.Picked {
 		lines = append(lines, fmt.Sprintf("Engine: %s, build %s.", o.Pick.Backend.Title, o.Pick.Version))
 	} else {
-		lines = append(lines, "Engine: none installed. /llamacpp install brings the one for this computer.")
+		lines = append(lines, "Engine: none installed. Run /llamacpp install to install an engine.")
 	}
 	switch {
 	case o.Running:
 		lines = append(lines, fmt.Sprintf("Server: running on port %d since %s.", o.Server.Port, o.Server.Since.Format(time.Kitchen)))
 	case o.Enabled:
-		lines = append(lines, "Server: stopped, and it starts when a session asks for a llama.cpp model.")
+		lines = append(lines, "Server: stopped (starts automatically when a llama.cpp model is used).")
 	default:
-		lines = append(lines, "Server: stopped. /llamacpp start starts it.")
+		lines = append(lines, "Server: stopped. Run /llamacpp start to start it.")
 	}
 	for _, l := range o.Loaded {
-		line := fmt.Sprintf("Loaded: %s, %s, a window of %dK", l.ID, engine.Size(l.Memory), max(l.Granted, l.Window)/1024)
+		line := fmt.Sprintf("Loaded: %s, %s, %dK context", l.ID, engine.Size(l.Memory), max(l.Granted, l.Window)/1024)
 		if l.Status != "loaded" {
 			line = l.Progress.Line(l.ID)
 		}
 		lines = append(lines, strings.TrimSuffix(line, ".")+".")
 	}
-	lines = append(lines, fmt.Sprintf("Models: %d in %s, %s, with %s free on its disk.", len(o.Models), o.Folder, engine.Size(o.FolderSize),
+	lines = append(lines, fmt.Sprintf("Models: %d in %s (%s total, %s free on disk).", len(o.Models), o.Folder, engine.Size(o.FolderSize),
 		engine.Size(o.Free)))
 	if o.Primary != "" {
-		lines = append(lines, "New sessions' model: "+o.Primary+".")
+		lines = append(lines, "Default model: "+o.Primary+".")
 	}
 	for _, j := range o.Jobs {
 		if j.State == engine.Running {
@@ -188,11 +187,11 @@ func (c commands) status(ctx context.Context, cfg *config.Config) string {
 	return strings.Join(lines, "\n")
 }
 
-// Models of the folder with the window each can grow to here, or why it can't be loaded
+// models lists downloaded models and their maximum supported context windows.
 func (c commands) models() string {
 	all := c.engine.Models()
 	if len(all) == 0 {
-		return "There is no llama.cpp model on this computer. /llamacpp catalog lists those that fit it."
+		return "No llama.cpp models downloaded. Browse available models with /llamacpp catalog."
 	}
 	b := c.engine.Budget(true)
 	var lines []string
@@ -203,16 +202,16 @@ func (c commands) models() string {
 		}
 		line := fmt.Sprintf("%s: %s", m.ID, engine.Size(m.Size))
 		if window := c.engine.Reach(m, b); window > 0 {
-			line += fmt.Sprintf(", up to a window of %dK here", window/1024)
+			line += fmt.Sprintf(", up to %dK context", window/1024)
 		} else {
-			line += ", too large for this computer"
+			line += ", exceeds available memory"
 		}
 		lines = append(lines, line+".")
 	}
 	return strings.Join(lines, "\n")
 }
 
-// catalog lists the most downloaded GGUF chat models on Hugging Face with how each fits this computer and its licence.
+// catalog lists popular Hugging Face GGUF chat models with hardware fit and license details.
 func (c commands) catalog(ctx context.Context, cfg *config.Config) string {
 	ctx, cancel := context.WithTimeout(ctx, catalogWait)
 	defer cancel()
@@ -220,55 +219,55 @@ func (c commands) catalog(ctx context.Context, cfg *config.Config) string {
 	for _, f := range c.engine.Fits(ctx, cfg, true) {
 		line := fmt.Sprintf("%s (%s, %s, %s): %s", f.Offer.Repo.ID, f.Offer.Title(), f.Build.Head.Quant, engine.Size(f.Size), strs.Full(f.Why))
 		if f.Offer.License != "" {
-			line += " Licence: " + f.Offer.License + "."
+			line += " License: " + f.Offer.License + "."
 		}
 		if f.Needs != "" {
-			line += fmt.Sprintf(" It needs llama.cpp %s or newer: update the engine in /programs.", f.Needs)
+			line += fmt.Sprintf(" Requires llama.cpp %s or newer (update in /programs).", f.Needs)
 		}
 		if f.Recommended {
-			line += " The pick for this computer."
+			line += " Recommended."
 		}
 		if f.Downloaded != "" {
-			line += " On this computer."
+			line += " Downloaded."
 		}
 		lines = append(lines, line)
 	}
 	if len(lines) == 0 {
-		return "Hugging Face's GGUF models could not be read. Check the connection, then run /llamacpp catalog again."
+		return "Failed to fetch GGUF catalog from Hugging Face. Check your connection and retry /llamacpp catalog."
 	}
-	return strings.Join(lines, "\n") + "\n/llamacpp use <repository> downloads the build that fits and makes it the model of new sessions."
+	return strings.Join(lines, "\n") + "\nRun /llamacpp use <repository> to download and enable a model."
 }
 
-// Other llama.cpp servers on this computer
+// servers lists discovered unmanaged llama.cpp servers.
 func (c commands) servers(ctx context.Context, cfg *config.Config) string {
 	found := c.engine.Servers(ctx, cfg)
 	if len(found) == 0 {
-		return "No other llama.cpp server answers on this computer."
+		return "No other llama.cpp servers found."
 	}
 	var lines []string
 	for _, s := range found {
 		line := s.Kind + " " + s.Where()
 		switch {
 		case s.Keyed:
-			line += ", which asks for a key"
+			line += " (requires API key)"
 		case len(s.Models) > 0:
 			line += ": " + strs.And(s.Models)
 		}
 		if s.Provider != "" {
-			line += ", the provider " + s.Provider
+			line += ", provider " + s.Provider
 		} else {
-			line += fmt.Sprintf(". /llamacpp add %d makes it a provider", s.Port)
+			line += fmt.Sprintf(". Run /llamacpp add %d to register", s.Port)
 		}
 		lines = append(lines, line+".")
 	}
 	return strings.Join(lines, "\n")
 }
 
-// Jobs of the server, newest first
+// jobs lists active and recent background jobs, newest first.
 func (c commands) jobs() string {
 	all := c.engine.Jobs()
 	if len(all) == 0 {
-		return "No local model jobs ran recently."
+		return "No recent local model jobs."
 	}
 	var lines []string
 	for _, j := range slices.Backward(all) {
@@ -277,7 +276,7 @@ func (c commands) jobs() string {
 	return strings.Join(lines, "\n")
 }
 
-// What a job is and how far it is, a line
+// jobLine formats a single-line status summary for j.
 func jobLine(j engine.Job) string {
 	line := j.Title + ", " + strs.Lower(strs.Filled(j.Phase, j.State))
 	if j.Total > 0 && j.State == engine.Running {

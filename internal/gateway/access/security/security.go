@@ -12,17 +12,16 @@ type checks struct {
 	access *access.Access
 }
 
-// Who may write to the agent on the chat apps of a profile: every place an app that is on lets in whoever writes
+// Register registers the open-access security check for enabled chat apps.
 func Register(host *security.Security, engine *access.Access) {
 	host.Register(checks{access: engine})
 }
 
 func (c checks) Checks(*config.Config) []security.Check {
-	return []security.Check{{Name: "access.open", Title: "Who may write on chat apps", Run: c.open}}
+	return []security.Check{{Name: "access.open", Title: "Chat app access", Run: c.open}}
 }
 
-// Every place a chat app of the profile lets in whoever writes: strangers who write directly drive the agent, so they are critical, those
-// in a chat of several people that is open are a little less so, and other bots answered whatever they write less again
+// open flags enabled chat apps that allow arbitrary senders, bots, or unrestricted commands.
 func (c checks) open(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	var out []security.Finding
 	for _, o := range c.access.Open(cfg) {
@@ -30,32 +29,28 @@ func (c checks) open(_ context.Context, cfg *config.Config) ([]security.Finding,
 		if _, setting, ok := cfg.Setting(o.Key); ok && setting.Title != "" {
 			title = setting.Title
 		}
-		finding := security.Finding{Key: o.Key, Severity: security.High, Title: "Anyone who writes is let in " + o.Where,
-			About: "Whoever writes there talks to the agent, which reads and writes files and runs commands as you with the tools the " +
-				"profile gives it.",
-			Fix: "Allow only specific users, listed in the chat app settings or approved with /pairing, and set " + title +
-				" back.",
-			Repairs: "Sets " + title + " back, so only people listed or approved get in there.",
+		finding := security.Finding{Key: o.Key, Severity: security.High, Title: "Open access " + o.Where,
+			About:   "Anyone who messages there can interact with the agent, which can read/write files and run commands with your profile tools.",
+			Fix:     "Allow only specific users (via chat app settings or /pairing), and reset " + title + ".",
+			Repairs: "Resets " + title + " so only listed or approved users have access.",
 			Repair: func(context.Context) (string, error) {
 				if err := cfg.Set(o.Key, o.Closed); err != nil {
 					return "", err
 				}
-				return "Only people listed or approved get in " + o.Where + " now.", nil
+				return "Access " + o.Where + " is now restricted to listed or approved users.", nil
 			}}
 		switch {
 		case o.Bots:
 			finding.Severity = security.Medium
-			finding.Title = "Every bot that writes is answered " + o.Where
-			finding.About = "Other bots in a chat with this one are answered whatever they write, so one that a stranger runs, or one tricked " +
-				"by a message, can drive the agent there."
-			finding.Fix = "In the " + o.Title + " settings, answer other bots only when they mention this bot, or never."
-			finding.Repairs = "Makes " + o.Title + " answer other bots only when they mention this bot."
+			finding.Title = "All bots allowed " + o.Where
+			finding.About = "All messages from other bots in this chat are answered, so an untrusted or prompt-injected bot could drive the agent."
+			finding.Fix = "In " + o.Title + " settings, respond to other bots only when mentioned or never."
+			finding.Repairs = "Configures " + o.Title + " to answer other bots only when mentioned."
 		case o.Direct:
 			finding.Severity = security.Critical
 		}
 		if o.Commands && !o.Bots {
-			finding.About += " They can also run every chat command, such as /yolo, which stops the agent asking before risky " +
-				"commands, because the settings do not restrict commands to specific users."
+			finding.About += " Users can also run any chat command, including /yolo (disabling confirmation for risky commands), because command admins are unrestricted."
 		}
 		out = append(out, finding)
 	}

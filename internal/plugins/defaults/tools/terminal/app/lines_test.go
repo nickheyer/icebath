@@ -19,21 +19,18 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// hostile is stored text with a color and a window title escape sequence, a carriage return, a bidi override and a hidden TAG character
-// in it. calm is the same words with the line break that the carriage return makes, which is what a screen draws in its place for stored
-// text. overwritten is what a terminal shows for the same text when a program prints it: the carriage return takes the row back to its
-// start, and the program writes over what was there.
+// hostile embeds ANSI color, OSC title, CR, bidi override, and TAG sequences. calm is the sanitized single-line/multiline form, and
+// overwritten matches terminal overwrite semantics after CR.
 const (
 	hostile     = "Plan\x1b[31m\x1b]0;x\x07 the\rrelease\U0000202E\U000E0041"
 	calm        = "Plan the\nrelease"
 	overwritten = "release"
 )
 
-// colors matches the color sequences a theme draws with, which are no part of the drawn text
+// Matches ANSI SGR color sequences emitted by themes
 var colors = regexp.MustCompile(`\x1b\[[0-9;:]*m`)
 
-// drawsSafely checks one kind of site, where draw returns what the screen draws for the text: the hostile text draws exactly as want does,
-// the words stay, and no escape sequence, carriage return, bell, bidi control or TAG character reaches the drawn text.
+// Verifies that draw strips control sequences while preserving all expected words
 func drawsSafely(t *testing.T, site, want string, words []string, draw func(text string) []string) {
 	t.Helper()
 	got, same := strings.Join(draw(hostile), "\n"), strings.Join(draw(want), "\n")
@@ -53,7 +50,7 @@ func drawsSafely(t *testing.T, site, want string, words []string, draw func(text
 	}
 }
 
-// listing is a process service that lists the processes it holds
+// Mock ProcessService returning a fixed process slice
 type listing struct {
 	terminalv1connect.UnimplementedProcessServiceHandler
 	processes []*terminalv1.Process
@@ -63,10 +60,7 @@ func (l *listing) List(context.Context, *terminalv1.ListRequest) (*terminalv1.Li
 	return &terminalv1.ListResponse{Processes: l.processes}, nil
 }
 
-// TestTerminalDrawsTextSafely gives the terminal screens stored and remote text with an escape sequence, a carriage return, a bidi
-// override and a TAG character in it, draws it, and checks that none of them reaches the drawn text: the head and outcome of a line run
-// in a window and what it printed, the terminal and process tool calls with their outcomes and what the processes printed, the
-// processes screen with its rows, details, questions and output page, the dock of background processes, and the summary printed on quit.
+// Verifies that all terminal UI renderers strip escape sequences, CRs, bidi overrides, and TAG characters
 func TestTerminalDrawsTextSafely(t *testing.T) {
 	look := theme.Plain()
 	kit := &tui.Kit{Env: &cards.Env{Theme: look, Ctx: t.Context()}}
@@ -74,7 +68,7 @@ func TestTerminalDrawsTextSafely(t *testing.T) {
 	stored := []string{"Plan the", "release"}
 	rows := func(s *toolsapp.Shown) []string {
 		if s == nil {
-			t.Fatal("a view shows nothing")
+			t.Fatal("view returned nil")
 		}
 		return append([]string{s.Head, s.Folded}, s.Rows...)
 	}

@@ -2,28 +2,27 @@ package config
 
 const (
 	Key = "references"
-	// The @ references of a message attach what they name
+	// Enables expansion of @ references in messages.
 	Enabled = Key + ".enabled"
-	// References one message attaches at most
+	// Maximum number of @ references expanded per message.
 	Max = Key + ".max_per_message"
-	// Shares of the model's window what a message attaches may take before the model and the user are warned, and before the message is
-	// not sent
+	// Context window fractions for warning and blocking message attachments.
 	WarnShare   = Key + ".warn_share"
 	RefuseShare = Key + ".refuse_share"
-	// What a path outside the session's folder needs from the terminal app and code editors
+	// Access policy for files outside the session working directory.
 	Outside = Key + ".outside_folder"
-	// People who write in chat apps may attach with @
+	// Allows chat app users to attach @ references.
 	Chats = Key + ".chat_apps"
 )
 
-// Values of outside_folder
+// Values for Outside.
 const (
 	OutsideAsk   = "ask"
 	OutsideAllow = "allow"
 	OutsideNever = "never"
 )
 
-// Defaults of the limits: 16 references a message, a warning at a quarter of the window and a refusal at half of it
+// Default limits for per-message reference count and context window shares.
 const (
 	DefaultMax    = 16
 	DefaultWarn   = 0.25

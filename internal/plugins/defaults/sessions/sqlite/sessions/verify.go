@@ -14,18 +14,16 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// copiedStatuses lists the copy statuses of a table that the damaged copy has, so the rescued table is held to the row count of the
-// damaged table
+// copiedStatuses lists copy outcomes tracked against source row counts.
 var copiedStatuses = []string{"complete", "partial", "failed"}
 
-// findings collects what the checks of a rescued database found: errors, which make the database unhealthy, warnings for the losses a
-// partial rescue accepts, and whether anything was lost
+// findings collects recovery verification errors, accepted warnings for partial rescues, and whether data loss occurred.
 type findings struct {
 	failed, warned []string
 	loss           bool
 }
 
-// flag records a loss: a warning when the rescue accepts it, and an error otherwise
+// flag records a warning when accepted in partial mode, or an error otherwise.
 func (f *findings) flag(accepted bool, text string) {
 	if accepted {
 		f.warned, f.loss = append(f.warned, text), true
@@ -34,16 +32,14 @@ func (f *findings) flag(accepted bool, text string) {
 	f.failed = append(f.failed, text)
 }
 
-// unrun records a check that could not run, which is an error
+// unrun records an error for a check that failed to execute.
 func (f *findings) unrun(check string, err error) {
-	f.flag(false, "The "+check+" of the new database could not run: "+strs.Sentence(err.Error()))
+	f.flag(false, "Could not run "+check+" on new database: "+strs.Sentence(err.Error()))
 }
 
-// verify checks the rescued database at output, and returns whether it is healthy, the checks for the report, and its session and
-// message counts. copies holds the copy result of each table, with the row count of the damaged table, and cleanup what finalize
-// changed. A loss that a partial rescue accepts is a warning and sets loss_detected, and every other loss is an error. The database is
-// healthy when no check found an error, and complete when it is healthy and lost nothing. keys are the model settings keys the store keeps
-// an index of, which the rescued file has too
+// verify checks the rescued database at output and returns health status, detailed check results, and session/message counts.
+// Accepted losses in partial mode become warnings with loss_detected set; unaccepted losses become errors.
+// Healthy means zero errors; complete means healthy with zero loss. keys are indexed model settings keys.
 func verify(ctx context.Context, output string, copies map[string]*copyReport, cleanup map[string]int64, partial bool, keys ...string) (bool,
 	map[string]any, int64, int64) {
 	f := &findings{failed: []string{}, warned: []string{}}
@@ -62,7 +58,7 @@ func verify(ctx context.Context, output string, copies map[string]*copyReport, c
 	opens, why := probe(ctx, output)
 	checks["opens_cleanly"] = opens
 	if !opens {
-		f.flag(false, "The new database failed its health probe: "+strs.Sentence(why))
+		f.flag(false, "New database failed health probe: "+strs.Sentence(why))
 	}
 	uri, err := sqlitex.URI(output, "_pragma=busy_timeout(5000)")
 	if err != nil {
@@ -82,7 +78,7 @@ func verify(ctx context.Context, output string, copies map[string]*copyReport, c
 		names, err = collect(rows)
 	}
 	if err != nil {
-		f.unrun("read of the tables", err)
+		f.unrun("table scan", err)
 		return verdict()
 	}
 	tables := map[string]bool{}
@@ -95,10 +91,7 @@ func verify(ctx context.Context, output string, copies map[string]*copyReport, c
 	return verdict()
 }
 
-// verifyStructure checks that the rescued database is sound: its integrity check answers exactly ok, no row names a row that is not
-// there, its layout is the one this version of icebath makes, and none of the markers that belong to the damaged file or its search
-// indexes stayed. It also notes the journal mode. keys are the model settings keys the store keeps an index of, which the rescued file has
-// too
+// verifyStructure verifies integrity_check, foreign keys, journal mode, schema conformance, and cleared recovery markers.
 func verifyStructure(ctx context.Context, db *sql.DB, checks map[string]any, f *findings, keys ...string) {
 	rows, err := db.QueryContext(ctx, "PRAGMA integrity_check")
 	var integrity []string
@@ -112,9 +105,9 @@ func verifyStructure(ctx context.Context, db *sql.DB, checks map[string]any, f *
 		if len(integrity) != 1 || integrity[0] != "ok" {
 			said := strings.Join(integrity[:min(3, len(integrity))], "; ")
 			if said == "" {
-				said = "nothing"
+				said = "no output"
 			}
-			f.flag(false, "The integrity check of the new database did not answer ok, and it said: "+strs.Sentence(said))
+			f.flag(false, "New database integrity check did not return ok: "+strs.Sentence(said))
 		}
 	}
 	violations, err := foreignKeyRows(ctx, db)
@@ -123,12 +116,12 @@ func verifyStructure(ctx context.Context, db *sql.DB, checks map[string]any, f *
 	} else {
 		checks["foreign_key_check"] = violations
 		if len(violations) > 0 {
-			f.flag(false, fmt.Sprintf("The foreign key check found %s naming a row that is not there.", strs.Count(len(violations), "row")))
+			f.flag(false, fmt.Sprintf("Foreign key check found %s referencing missing rows.", strs.Count(len(violations), "row")))
 		}
 	}
 	var mode string
 	if err := db.QueryRowContext(ctx, "PRAGMA journal_mode").Scan(&mode); err != nil {
-		f.unrun("read of the journal mode", err)
+		f.unrun("journal mode query", err)
 	}
 	checks["journal_mode"] = mode
 	reasons, err := layoutDrift(ctx, db, keys...)
@@ -137,7 +130,7 @@ func verifyStructure(ctx context.Context, db *sql.DB, checks map[string]any, f *
 	} else {
 		checks["layout"] = reasons
 		if len(reasons) > 0 {
-			f.flag(false, "The layout of the new database is not the one this version of icebath makes: "+strings.Join(reasons, ", ")+".")
+			f.flag(false, "New database schema does not match the current version of icebath: "+strings.Join(reasons, ", ")+".")
 		}
 	}
 	rows, err = db.QueryContext(ctx, `SELECT key FROM state_meta WHERE `+remadeKeys+` ORDER BY key`)
@@ -146,16 +139,16 @@ func verifyStructure(ctx context.Context, db *sql.DB, checks map[string]any, f *
 		pending, err = collect(rows)
 	}
 	if err != nil {
-		f.unrun("check of the file markers", err)
+		f.unrun("file marker check", err)
 		return
 	}
 	checks["pending_keys"] = append([]string{}, pending...)
 	if len(pending) > 0 {
-		f.flag(false, "Markers of the damaged file and its search indexes stayed in the new database: "+strings.Join(pending, ", ")+".")
+		f.flag(false, "Damaged file markers and stale search index flags remained in the new database: "+strings.Join(pending, ", ")+".")
 	}
 }
 
-// foreignKeyRows returns each row the foreign key check reports, as its table, its row id, the table it names and the number of the key
+// foreignKeyRows returns foreign key violations as [table, rowid, parent, key].
 func foreignKeyRows(ctx context.Context, q querier) ([][]any, error) {
 	rows, err := q.QueryContext(ctx, "PRAGMA foreign_key_check")
 	if err != nil {
@@ -179,9 +172,8 @@ func foreignKeyRows(ctx context.Context, q querier) ([][]any, error) {
 	return out, rows.Err()
 }
 
-// layoutDrift returns why the database is not of the layout this version of icebath declares: each table or column it lacks, each
-// index, trigger, view or virtual table that differs from the declared one or is not declared, or why it can't be made so in place.
-// A database of the layout gets no reason. keys are the model settings keys the store keeps an index of, which the rescued file has too
+// layoutDrift returns schema differences between the database and the declared schema for this version of icebath.
+// Empty slice means full schema match. keys are indexed model settings keys.
 func layoutDrift(ctx context.Context, q querier, keys ...string) ([]string, error) {
 	want, err := declare(ctx, keys...)
 	if err != nil {
@@ -196,27 +188,24 @@ func layoutDrift(ctx context.Context, q querier, keys ...string) ([]string, erro
 	}
 	reasons := []string{}
 	for _, table := range plan.Missing {
-		reasons = append(reasons, "the table "+table+" is missing")
+		reasons = append(reasons, "missing table "+table)
 	}
 	for _, column := range plan.Added {
-		reasons = append(reasons, "the column "+column+" is missing")
+		reasons = append(reasons, "missing column "+column)
 	}
 	for _, o := range plan.Dropped {
 		kind := o.Type
 		if kind == sqlitex.Virtual {
 			kind = "virtual table"
 		}
-		reasons = append(reasons, "the "+kind+" "+o.Name+" differs")
+		reasons = append(reasons, kind+" "+o.Name+" differs")
 	}
 	return reasons, nil
 }
 
-// verifyCounts counts the rows of the sessions, the messages and every table the rescue copied, and holds each copied table whose damaged
-// rows were counted to that count, less the rows the copy left out for the new database to make again and the rows finalize removed,
-// and with the stand-in sessions finalize made. It flags every loss the copies and finalize report: a copy that is partial or failed,
-// links to lost rows that were removed or cleared, and sessions kept as stand-ins. A failed copy of the sessions or the messages is an
-// error even when a partial rescue accepts losses, except for sessions whose every row is a stand-in that keeps every message. It
-// returns the counts
+// verifyCounts checks table row counts against source counts adjusted for excluded and cleaned rows, and flags
+// partial/failed copies, dropped references, and reconstructed stand-in sessions. Failed session/message copies are
+// fatal even in partial mode unless every session row is a stand-in preserving all messages.
 func verifyCounts(ctx context.Context, db *sql.DB, tables map[string]bool, copies map[string]*copyReport, cleanup map[string]int64,
 	partial bool, checks map[string]any, f *findings) map[string]int64 {
 	names := []string{"sessions", "messages"}
@@ -233,7 +222,7 @@ func verifyCounts(ctx context.Context, db *sql.DB, tables map[string]bool, copie
 		}
 		var n int64
 		if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+sqlitex.Quote(table)).Scan(&n); err != nil {
-			f.unrun("count of "+table, err)
+			f.unrun("row count for "+table, err)
 			continue
 		}
 		counts[table] = n
@@ -242,7 +231,7 @@ func verifyCounts(ctx context.Context, db *sql.DB, tables map[string]bool, copie
 	copied := slices.Sorted(maps.Keys(copies))
 	for _, table := range copied {
 		c := copies[table]
-		// The new database makes state_meta keys of its own beside the copied ones, so its count is not held to the damaged table
+		// state_meta accumulates new entries during rescue, so its row count is not checked against the source table.
 		if c == nil || c.Uncounted || table == "state_meta" || !slices.Contains(copiedStatuses, c.Status) {
 			continue
 		}
@@ -251,13 +240,12 @@ func verifyCounts(ctx context.Context, db *sql.DB, tables map[string]bool, copie
 			want += cleanup["sessions_reconstructed"]
 		}
 		if have, counted := counts[table]; counted && have != want {
-			f.flag(partial, fmt.Sprintf("The table %s has %s in the new database, and %s %s expected.", table, strs.Count(int(have), "row"),
-				strs.Number(float64(want)), were(want)))
+			f.flag(partial, fmt.Sprintf("Table %s has %s in the new database (%s expected).", table, strs.Count(int(have), "row"),
+				strs.Number(float64(want))))
 		}
 	}
 	rebuilt, retained := cleanup["sessions_reconstructed"], cleanup["messages_retained"]
-	// Sessions that are all stand-ins keep every message whose session row was lost: the messages are kept, and only the session details are
-	// lost
+	// When every recovered session is a stand-in preserving all messages, only session metadata is lost.
 	rebuiltAll := rebuilt > 0 && counts["sessions"] == rebuilt && counts["messages"] == retained && cleanup["messages_removed"] == 0
 	for _, table := range copied {
 		c := copies[table]
@@ -266,23 +254,23 @@ func verifyCounts(ctx context.Context, db *sql.DB, tables map[string]bool, copie
 		}
 		switch c.Status {
 		case "partial":
-			f.flag(partial, "The copy of "+table+" is partial.")
+			f.flag(partial, "Copy of "+table+" is partial.")
 		case "failed":
 			core := table == "sessions" || table == "messages"
-			f.flag(partial && (!core || table == "sessions" && rebuiltAll), "The copy of "+table+" failed.")
+			f.flag(partial && (!core || table == "sessions" && rebuiltAll), "Copy of "+table+" failed.")
 		}
 	}
 	if n := cleanup["total_removed_or_relinked"]; n > 0 {
-		f.flag(true, fmt.Sprintf("%s to rows the rescue lost %s removed or cleared.", strs.Count(int(n), "reference"), were(n)))
+		f.flag(true, fmt.Sprintf("Removed or cleared %s to missing rows.", strs.Count(int(n), "reference")))
 	}
 	if rebuilt > 0 {
-		f.flag(true, fmt.Sprintf("%s could not be rescued and %s reconstructed as stand-in sessions to keep %s. Their titles, models, times "+
-			"and costs are lost.", strs.Count(int(rebuilt), "session"), were(rebuilt), strs.Count(int(retained), "message")))
+		f.flag(true, fmt.Sprintf("Reconstructed %s as stand-in sessions to preserve %s. Titles, models, timestamps, and costs for those sessions are lost.",
+			strs.Count(int(rebuilt), "session"), strs.Count(int(retained), "message")))
 	}
 	return counts
 }
 
-// were is the verb that goes with the count
+// were returns "was" for 1 and "were" otherwise.
 func were(n int64) string {
 	if n == 1 {
 		return "was"
@@ -290,8 +278,7 @@ func were(n int64) string {
 	return "were"
 }
 
-// verifySearch runs the integrity check of each search index the rescued database has, and a search for nothing that reads its stored
-// data
+// verifySearch runs FTS integrity-check and an empty MATCH query on each present search index.
 func verifySearch(ctx context.Context, db *sql.DB, tables map[string]bool, checks map[string]any, f *findings) {
 	searched := map[string]string{}
 	for _, i := range []index{wordIndex, trigramIndex, bigramIndex} {
@@ -308,7 +295,7 @@ func verifySearch(ctx context.Context, db *sql.DB, tables map[string]bool, check
 		}
 		if err != nil {
 			searched[i.table] = err.Error()
-			f.flag(false, "The search index "+i.table+" failed its integrity check: "+strs.Sentence(err.Error()))
+			f.flag(false, "Search index "+i.table+" failed integrity check: "+strs.Sentence(err.Error()))
 			continue
 		}
 		searched[i.table] = "ok"
@@ -316,26 +303,18 @@ func verifySearch(ctx context.Context, db *sql.DB, tables map[string]bool, check
 	checks["fts_checks"] = searched
 }
 
-// plausibleFloor is the earliest session start or message time, in Unix seconds, that a database rebuilt from the raw pages may hold in
-// every row and still be trusted: September 2001, before any session icebath stores
+// plausibleFloor is September 2001 in Unix seconds, used as the lower bound for valid reconstructed timestamps.
 const plausibleFloor = 1e9
 
-// rebuiltWarning is the warning that every rescue rebuilt from the raw pages carries
-const rebuiltWarning = "This rescue is a best effort: the layout of the damaged tables could not be read, so the rows were rebuilt from " +
-	"the raw pages and put in their columns by guess. Check every count before you use the new database."
+// rebuiltWarning is emitted for any best-effort rescue rebuilt from raw pages.
+const rebuiltWarning = "Best-effort rescue: damaged table schemas could not be read, so rows were reconstructed from raw pages and mapped by position. Verify all counts before using the new database."
 
-// headerWarning is the warning for a rescue from the raw pages that cleared the damaged header of its private copy first
-const headerWarning = "SQLite refused the damaged file as not a database, because the header of its first page is damaged, so the header " +
-	"of the private copy was cleared to read the pages behind it. Rows written only to the write-ahead log after its last checkpoint are " +
-	"not in the new database."
+// headerWarning is emitted when page 1 of the private source copy had to be zeroed before rebuilding from raw pages.
+const headerWarning = "SQLite rejected the damaged database because the page-1 header was corrupt, so the header on the private copy was zeroed to read the remaining pages. Uncheckpointed WAL rows are absent from the new database."
 
-// verifyBestEffort brings the checks that verify made of a rescue rebuilt from the raw pages to their verdict, and returns whether the new
-// database at output is healthy. notes are what the rebuild reported. Such a rescue can't tell what it lost, so it always reports a loss
-// and is never complete, and it warns that its rows were placed by guess and, when notes say so, that the header of the private copy was
-// cleared. The integrity, key and search checks pass on a rebuild that put the cells of every row in the wrong columns, because every row
-// still goes in, so two more findings are errors: times that are implausible in every row, and rows that went in by position because their
-// width matched no column order of the schema history, which notes count as unrecognized_layout_rows (an int64) and give by kind as the
-// widths in unrecognized_layout_widths (a map[string][]int)
+// verifyBestEffort evaluates a best-effort raw-page rebuild at output. Best-effort rescues always mark loss_detected
+// and incomplete, emit rebuiltWarning (and headerWarning if header_zeroed), and fail health if every timestamp column
+// is implausible or any row matched no known schema history layout (unrecognized_layout_rows / unrecognized_layout_widths).
 func verifyBestEffort(ctx context.Context, output string, notes map[string]any, checks map[string]any) bool {
 	errs, _ := checks["errors"].([]string)
 	warned, _ := checks["warnings"].([]string)
@@ -376,15 +355,15 @@ func verifyBestEffort(ctx context.Context, output string, notes map[string]any, 
 		if len(shapes) > 0 {
 			which = " (" + strings.Join(shapes, ", ") + ")"
 		}
-		f.failed = append(f.failed, fmt.Sprintf("%s rebuilt from the raw pages matched no column order of the schema history and went in by "+
-			"position%s, so their fields may be shifted. Check those sessions before you use them.", strs.Count(int(guessed), "row"), which))
+		f.failed = append(f.failed, fmt.Sprintf("%s reconstructed from raw pages matched no known schema layout and had to be mapped by position%s, so columns may be shifted. Inspect those sessions before using them.",
+			strs.Count(int(guessed), "row"), which))
 	}
 	healthy := len(f.failed) == 0
 	checks["errors"], checks["warnings"], checks["loss_detected"], checks["healthy"], checks["complete"] = f.failed, f.warned, true, healthy, false
 	return healthy
 }
 
-// guessedRows returns the count of rows that a rebuild from the raw pages put in place by position, 0 when the note holds none
+// guessedRows extracts unrecognized_layout_rows as int64, returning 0 if unset.
 func guessedRows(note any) int64 {
 	switch n := note.(type) {
 	case int64:
@@ -395,11 +374,9 @@ func guessedRows(note any) int64 {
 	return 0
 }
 
-// implausibleTimes returns an error line for each of the session starts and the message times that are implausible in every row of the
-// database: empty or before plausibleFloor. The rebuild of a table whose columns are in another order than the new database declares puts
-// counters and text where these times belong, and the zero that fills an empty cell, so a time wrong in every row gives the mapping away.
-// A stand-in session that finalize made starts at its earliest message, or at 0 when no message has a time, so stand-ins are left out of
-// the sessions counted, and a few rows with a wrong time are what damage leaves and are no error
+// implausibleTimes flags tables where every non-stand-in row has a timestamp that is NULL or before plausibleFloor,
+// indicating shifted column mapping during raw-page reconstruction. Stand-in sessions derive timestamps from messages,
+// and isolated corrupt timestamps in otherwise valid rows do not fail the check.
 func implausibleTimes(ctx context.Context, q querier) ([]string, error) {
 	var found []string
 	for _, c := range []struct {
@@ -415,9 +392,8 @@ func implausibleTimes(ctx context.Context, q querier) ([]string, error) {
 			return nil, err
 		}
 		if total > 0 && implausible == total {
-			found = append(found, fmt.Sprintf("%s.%s is implausible in all %s rebuilt from the raw pages, empty or before September 2001, so "+
-				"the columns of the damaged table were in another order than the new database declares and the cells went into the wrong "+
-				"columns.", c.table, c.column, strs.Count(int(total), "row")))
+			found = append(found, fmt.Sprintf("%s.%s is implausible in all %s reconstructed from raw pages (empty or before September 2001), indicating mismatched column order in the damaged table.",
+				c.table, c.column, strs.Count(int(total), "row")))
 		}
 	}
 	return found, nil

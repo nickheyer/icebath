@@ -18,11 +18,10 @@ import (
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
-// How often the app asks a shown widget to refresh. Each widget fetches again only after the refresh interval in its settings has passed
+// tick is how often the host polls visible widgets; each widget re-fetches only after its configured refresh interval elapses.
 const tick = 30 * time.Second
 
-// The weather and the ticker, alpha's built-in widgets, shown beside the window through the same contract an extension's widget uses: the
-// app lists them, opens them by their slash commands and refreshes them like any other widget
+// widgets exposes the built-in weather and ticker ambient widgets via the extensions contract.
 type widgets struct {
 	fetcher *service.Service
 }
@@ -45,8 +44,7 @@ func (w widgets) Builtins(*config.Config) []extensions.Builtin {
 	}
 }
 
-// The state a widget keeps between calls, stored by the app: the text after its command, the last data it fetched, a ticker row for each
-// symbol, and the reason the last fetch brought nothing new while the earlier reading stays on screen
+// state stores persisted widget state between calls: command argument, latest fetched data, ticker rows, and any refresh error.
 type state struct {
 	Argument string         `json:"argument,omitempty"`
 	Weather  *feeds.Weather `json:"weather,omitempty"`
@@ -54,15 +52,14 @@ type state struct {
 	Failure  string         `json:"failure,omitempty"`
 }
 
-// One ticker symbol: its quote, and the reason the last fetch failed for it, when the quote is the earlier one
+// symbolRow stores the latest quote and any stale-refresh error for a single ticker symbol.
 type symbolRow struct {
 	Symbol string       `json:"symbol"`
 	Quote  *feeds.Quote `json:"quote,omitempty"`
 	Why    string       `json:"why,omitempty"`
 }
 
-// Answers a widget's calls the way an extension's code answers them: an open is refused while the widget is off and fetches at once
-// otherwise, a tick fetches when the refresh interval in its settings allows, and a render draws the state at the size asked
+// serve handles WidgetOpen, WidgetTick, WidgetInput, and WidgetRender requests for a built-in widget.
 func (w widgets) serve(id string) func(ctx context.Context, cfg *config.Config, request proto.Message) (proto.Message, error) {
 	return func(ctx context.Context, cfg *config.Config, request proto.Message) (proto.Message, error) {
 		switch asked := request.(type) {
@@ -85,7 +82,7 @@ func (w widgets) serve(id string) func(ctx context.Context, cfg *config.Config, 
 			}
 			return encode(s)
 		case *protocolv1.WidgetInput:
-			// Widgets beside the window do not take keys. A key sent to one anyway leaves the state unchanged
+			// Ambient widgets do not consume keyboard input; preserve state unchanged.
 			return &protocolv1.WidgetState{State: asked.GetState(), Open: true}, nil
 		case *protocolv1.WidgetRender:
 			s, err := decode(asked.GetState())
@@ -94,11 +91,11 @@ func (w widgets) serve(id string) func(ctx context.Context, cfg *config.Config, 
 			}
 			return view(paint(s, int(asked.GetCols()), int(asked.GetRows()))), nil
 		}
-		return nil, fmt.Errorf("The built-in %s widget does not answer %s.", id, extensions.KindOf(request))
+		return nil, fmt.Errorf("Built-in widget %s does not handle %s.", id, extensions.KindOf(request))
 	}
 }
 
-// Fetches what the widget shows into its state: a failure leaves what was shown before and says why
+// fetch updates widget state from the underlying service, preserving previous data on failure.
 func (w widgets) fetch(ctx context.Context, cfg *config.Config, id string, s *state) {
 	switch id {
 	case service.WeatherID:
@@ -129,10 +126,7 @@ func (w widgets) fetch(ctx context.Context, cfg *config.Config, id string, s *st
 	}
 }
 
-// paint returns a widget's lines for the state, at most cols columns wide and rows rows tall: the weather, or a block for each symbol in
-// turn, then the quote sources' names, with feeds.Apart putting blank lines between the blocks. A symbol's block is its quote, with the
-// sparkline when every quote has room for one, or else the reason for the missing quote, such as a missing key for stocks. A failure's
-// reason goes under the earlier lines, or alone when there are no earlier lines.
+// paint formats widget state into lines constrained to cols and rows, dropping ticker sparklines when height is insufficient.
 func paint(s state, cols, rows int) []feeds.Line {
 	var notes []feeds.Line
 	if s.Failure != "" {
@@ -163,7 +157,7 @@ func paint(s state, cols, rows int) []feeds.Line {
 			}
 			return feeds.Apart(append(blocks, from, notes)...)
 		}
-		// The sparklines show where every quote has room for one
+		// Include sparklines only when all symbols fit within the available row height.
 		if lines := symbols(true); len(lines) <= rows {
 			return lines
 		}
@@ -190,12 +184,12 @@ func decode(data []byte) (state, error) {
 	return s, json.Unmarshal(data, &s)
 }
 
-// Wire role for each role name in a span
+// roles maps feed span role names to protocol Role enum values.
 var roles = map[string]protocolv1.Role{"primary": protocolv1.Role_ROLE_PRIMARY, "accent": protocolv1.Role_ROLE_ACCENT,
 	"text": protocolv1.Role_ROLE_TEXT, "muted": protocolv1.Role_ROLE_MUTED, "label": protocolv1.Role_ROLE_LABEL, "ok": protocolv1.Role_ROLE_OK,
 	"error": protocolv1.Role_ROLE_ERROR, "warn": protocolv1.Role_ROLE_WARN}
 
-// The lines in the view the app reads for a widget
+// view converts formatted feed lines into a WidgetView proto message.
 func view(lines []feeds.Line) *protocolv1.WidgetView {
 	out := &protocolv1.WidgetView{}
 	for _, line := range lines {

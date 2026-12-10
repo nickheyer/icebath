@@ -9,47 +9,42 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// Byte ranges SQLite's Windows file layer locks, at the same offsets its unix file layer uses
+// Byte ranges locked by SQLite on Windows, matching the Unix offsets.
 const (
-	// pendingByte is where the lock page starts: a page in the database file that SQLite reserves for locks and never writes
+	// pendingByte is the reserved SQLite lock-page offset.
 	pendingByte = 0x40000000
-	// sharedFirst and sharedSize span the range every connection reading the database locks shared. A connection that ends the write-ahead
-	// log when it closes must first lock this whole range alone
+	// sharedFirst and sharedSize define the byte range SQLite connections lock shared. Closing WAL connections must lock it exclusively.
 	sharedFirst = pendingByte + 2
 	sharedSize  = 510
-	// shmDeadMan is the byte in the shared memory file that every process using the log keeps locked shared. A process that locks it
-	// alone is the first process there and clears the file
+	// shmDeadMan is the shared-memory byte offset SQLite uses to detect active WAL clients.
 	shmDeadMan = 128
 )
 
-// guardTarget is one file the guard locks for a database, written as the suffix SQLite adds to the database path, and its byte range
+// guardTarget pairs a SQLite file suffix (empty when targeting the main database) with the byte span to lock.
 type guardTarget struct {
 	suffix string
 	span   guardSpan
 }
 
-// The two targets: the shared range in the database file, and the dead-man byte in its shared memory
+// Guard targets for Windows: the main database shared range and the SHM dead-man byte.
 var (
 	guardDatabase = guardTarget{span: guardSpan{start: sharedFirst, length: sharedSize}}
 	guardMemory   = guardTarget{suffix: "-shm", span: guardSpan{start: shmDeadMan, length: 1}}
 )
 
-// guardHandles keeps, by file, the handle this process opened and locked for the guard. Windows ties a lock to the handle that took it,
-// so the guard locks through a handle it opens itself, and closing any other handle leaves that lock in place. Only Hold and Release use
-// the map, under the guarding mutex
+// guardHandles stores the dedicated guard handles per file, protected by guarding.Mutex.
 var guardHandles = map[guardFile]windows.Handle{}
 
-// Guarded reports whether the guard can lock on this system, which Windows always allows through LockFileEx
+// Guarded reports whether WAL guard locking is supported on Windows via LockFileEx.
 func Guarded() bool { return true }
 
-// OwnDescriptors reports false: Windows gives a process handles instead of descriptors and has no table this process can list
+// OwnDescriptors returns false because Windows does not expose an enumerable process descriptor table.
 func OwnDescriptors() ([]Descriptor, bool) { return nil, false }
 
-// guardTargets lists the files to lock: the database and its shared memory. Each lock covers its own byte range only, the way SQLite
-// locks them
+// guardTargets returns the main database and SHM guard targets.
 func guardTargets() []guardTarget { return []guardTarget{guardDatabase, guardMemory} }
 
-// guardFstat identifies the file a handle refers to, with the handle passed as an int. False when the handle is closed
+// guardFstat returns the volume serial and file index for handle fd, or false if invalid.
 func guardFstat(fd int) (guardFile, bool) {
 	var info windows.ByHandleFileInformation
 	if windows.GetFileInformationByHandle(windows.Handle(fd), &info) != nil {
@@ -58,15 +53,12 @@ func guardFstat(fd int) (guardFile, bool) {
 	return guardFile{dev: uint64(info.VolumeSerialNumber), ino: uint64(info.FileIndexHigh)<<32 | uint64(info.FileIndexLow)}, true
 }
 
-// guardWAL reports whether a database header marks a file that runs a write-ahead log. SQLite writes 2 as the read and the write version
-// in the header of such a file
+// guardWAL reports whether header indicates WAL mode (SQLite format version 2 for both read and write).
 func guardWAL(header []byte) bool {
 	return len(header) >= 20 && string(header[:16]) == "SQLite format 3\x00" && header[18] == 2 && header[19] == 2
 }
 
-// guardLock locks the shared range in the database at path and the dead-man byte in its shared memory through handles the guard opens
-// itself, beside the handles SQLite has open. A file this process guards already keeps its one handle. A database that keeps a rollback
-// journal, or that is not there, is left unlocked
+// guardLock opens dedicated shared handles and locks the database shared range and SHM dead-man byte for WAL-mode databases.
 func guardLock(path string) (map[guardFile]guardSpan, error) {
 	locked := map[guardFile]guardSpan{}
 	h, file, err := guardOpen(path)
@@ -87,7 +79,7 @@ func guardLock(path string) (map[guardFile]guardSpan, error) {
 		}
 		took, refused := guardKeep(h, file, target.span)
 		if refused != nil {
-			failed = append(failed, fmt.Errorf("The file %s could not be locked for the guard: %w.", path+target.suffix, refused))
+			failed = append(failed, fmt.Errorf("Failed to acquire guard lock on %s: %w.", path+target.suffix, refused))
 		}
 		if took {
 			locked[file] = target.span
@@ -96,8 +88,7 @@ func guardLock(path string) (map[guardFile]guardSpan, error) {
 	return locked, errors.Join(failed...)
 }
 
-// guardUnlock unlocks and closes the handle the guard keeps for each file, once no handle in this process guards the file. SQLite's own
-// locks live on its own handles, which nothing outside SQLite can drop, so they do not need a second lock
+// guardUnlock unlocks and closes the guard handle for each released file.
 func guardUnlock(files map[guardFile]guardSpan) error {
 	var failed []error
 	for file, span := range files {
@@ -107,17 +98,16 @@ func guardUnlock(files map[guardFile]guardSpan) error {
 		}
 		delete(guardHandles, file)
 		if err := windows.UnlockFileEx(h, 0, uint32(span.length), 0, guardOverlapped(span.start)); err != nil {
-			failed = append(failed, fmt.Errorf("The guard lock could not be given up: %w.", err))
+			failed = append(failed, fmt.Errorf("Failed to unlock guard handle: %w.", err))
 		}
 		if err := windows.CloseHandle(h); err != nil {
-			failed = append(failed, fmt.Errorf("The guard handle could not be closed: %w.", err))
+			failed = append(failed, fmt.Errorf("Failed to close guard handle: %w.", err))
 		}
 	}
 	return errors.Join(failed...)
 }
 
-// guardOpen opens the file at path for reading and identifies it. The handle shares reading, writing and deleting, so it refuses nothing
-// that SQLite or another process does with the file
+// guardOpen opens path for reading with full sharing (read/write/delete) and returns its handle and identity.
 func guardOpen(path string) (windows.Handle, guardFile, error) {
 	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {
@@ -131,21 +121,20 @@ func guardOpen(path string) (windows.Handle, guardFile, error) {
 	file, ok := guardFstat(int(h))
 	if !ok {
 		windows.CloseHandle(h)
-		return 0, guardFile{}, fmt.Errorf("Windows could not identify the file %s.", path)
+		return 0, guardFile{}, fmt.Errorf("Windows could not identify file %s.", path)
 	}
 	return h, file, nil
 }
 
-// guardMissing returns nil when the file is not there, because the guard skips a missing file, and otherwise explains why the file could
-// not be opened
+// guardMissing returns nil for missing files and wraps other open errors.
 func guardMissing(path string, err error) error {
 	if errors.Is(err, windows.ERROR_FILE_NOT_FOUND) || errors.Is(err, windows.ERROR_PATH_NOT_FOUND) {
 		return nil
 	}
-	return fmt.Errorf("The file %s could not be opened for the guard: %w.", path, err)
+	return fmt.Errorf("Failed to open %s for WAL guard: %w.", path, err)
 }
 
-// guardLogged reports whether the database runs a write-ahead log, read from its header through the guard handle
+// guardLogged reports whether the database behind handle h uses WAL mode.
 func guardLogged(h windows.Handle) bool {
 	header := make([]byte, 20)
 	var read uint32
@@ -155,8 +144,7 @@ func guardLogged(h windows.Handle) bool {
 	return guardWAL(header[:read])
 }
 
-// guardKeep locks the span shared through h and keeps h for the file. It closes h instead when the file already has a kept handle, which
-// has the lock, and when another handle has the range for writing, which it reports as false without an error
+// guardKeep acquires a shared lock on span via h and stores h in guardHandles, closing h if already guarded or contended.
 func guardKeep(h windows.Handle, file guardFile, span guardSpan) (bool, error) {
 	if _, kept := guardHandles[file]; kept {
 		windows.CloseHandle(h)
@@ -174,8 +162,7 @@ func guardKeep(h windows.Handle, file guardFile, span guardSpan) (bool, error) {
 	return true, nil
 }
 
-// guardOverlapped returns the Overlapped that points a lock or a read at offset. The guard opens only synchronous handles, so every call
-// finishes before it returns
+// guardOverlapped returns an Overlapped struct positioned at offset for synchronous I/O and locking.
 func guardOverlapped(offset int64) *windows.Overlapped {
 	return &windows.Overlapped{Offset: uint32(offset), OffsetHigh: uint32(offset >> 32)}
 }

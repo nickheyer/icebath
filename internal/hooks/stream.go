@@ -13,10 +13,10 @@ import (
 	hooksconfig "github.com/nickheyer/icebath/v2/internal/hooks/config"
 )
 
-// Events one stream observer may have waiting, the oldest dropped past it
+// Maximum queued events per stream observer before dropping the oldest event.
 const streamQueue = 1024
 
-// Workers of the stream observers, one for each callback of a stream point, so a slow observer never holds the reply up
+// streams manages per-callback worker goroutines so slow stream observers do not block replies.
 type streams struct {
 	mu      sync.Mutex
 	workers map[slot]*worker
@@ -27,7 +27,7 @@ type worker struct {
 	done   chan struct{}
 }
 
-// One event waiting for an observer, under the context of the turn that streamed it
+// queued pairs a stream event with its turn context for asynchronous delivery.
 type queued struct {
 	ctx   context.Context
 	hook  Hook
@@ -35,7 +35,7 @@ type queued struct {
 	stop  bool
 }
 
-// Queues the event for every callback of its point, each run on a worker of its own in the order the events came. Whether one took it
+// Stream enqueues event for each callback registered on its point in arrival order, returning true if at least one accepted it.
 func (h *Hooks) Stream(ctx context.Context, cfg *config.Config, event Event) bool {
 	if h == nil {
 		return false
@@ -79,11 +79,10 @@ func (h *Hooks) Stream(ctx context.Context, cfg *config.Config, event Event) boo
 	return taken
 }
 
-// Longest icebath waits as it exits for the stream observers to see the events they have waiting
+// Maximum time Close waits for stream observers to drain queued events.
 const streamDrain = 2 * time.Second
 
-// Lets every stream observer see the events it has waiting, each stopped after its last, within two seconds in all, then lets the
-// registrants that keep work going past a firing finish it, as icebath exits
+// Close drains stream observer queues up to streamDrain and closes registered closers on shutdown.
 func (h *Hooks) Close() error {
 	h.streams.mu.Lock()
 	workers := slices.Collect(maps.Values(h.streams.workers))
@@ -106,12 +105,12 @@ func (h *Hooks) Close() error {
 	return h.Registry.Close()
 }
 
-// Whether a reasoning piece of a reply is one for the hooks: hooks.stream_reasoning lets them see it and a callback watches the pieces
+// StreamsReasoning reports whether hooks.stream_reasoning is enabled and a StreamDelta hook is registered.
 func (h *Hooks) StreamsReasoning(cfg *config.Config) bool {
 	return cfg.GetBool(hooksconfig.StreamReasoning) && h.Has(cfg, StreamDelta)
 }
 
-// Runs the events of one observer until it is stopped, each failure logged once
+// observe processes queued events for a single stream callback until stopped.
 func (h *Hooks) observe(key slot, w *worker) {
 	defer close(w.done)
 	for item := range w.events {
@@ -133,7 +132,7 @@ func (w *worker) exited() bool {
 	}
 }
 
-// Queues the item, the oldest waiting dropped once when the queue is full
+// put enqueues item, dropping the oldest queued item once if the channel is full.
 func (w *worker) put(item queued) bool {
 	select {
 	case w.events <- item:

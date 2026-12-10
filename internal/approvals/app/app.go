@@ -1,5 +1,4 @@
-// Package app is the Approvals settings page and the /approvals shortcut. The page covers when the agent asks, skipping approvals for the
-// focused session, the allowlist, blocked commands, the command check, and the remaining options.
+// Package app provides the Approvals settings page and /approvals command.
 package app
 
 import (
@@ -30,8 +29,8 @@ import (
 // Screen is the Approvals screen name.
 const Screen = "approvals"
 
-// patternHelp is the help text under the allowed-command field.
-const patternHelp = "An exact command, or a pattern where * stands for anything.\nA command chained with && or a semicolon never matches."
+// patternHelp explains allowed-command syntax below input fields.
+const patternHelp = "An exact command or glob pattern (* matches any text).\nCommands chained with && or semicolons never match."
 
 // Action rows: allow a command, allow an action kind, suggest commands, check a command.
 const (
@@ -44,7 +43,7 @@ const (
 // allowedHeading is the heading over the allowlist.
 const allowedHeading = "Allowed"
 
-// entryColumns are the first view's columns: an option row's columns, an allowed command or kind in the first column.
+// List columns: setting rows use all columns; allowlist and action kind entries use the first column.
 var entryColumns = []render.Column{{}, {}, {Flex: 1}}
 
 type screens struct{}
@@ -78,10 +77,10 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 				}
 				return []tui.Page{
 					{Title: allowedHeading, About: "Commands and kinds of action that run without asking", Words: "allowlist allowed commands " + allowed},
-					{Title: "Command", About: "Let a command or a pattern run without asking", Argument: actCommand},
-					{Title: "Kind", About: "Let a whole kind of risky action run without asking", Argument: actKind},
-					{Title: "Suggest", About: "Commands you approved often, which could run without asking", Argument: actSuggest},
-					{Title: "Check", About: "See what the rules do with a command, without running it", Argument: actCheck},
+					{Title: "Command", About: "Allow a command or pattern without approval", Argument: actCommand},
+					{Title: "Kind", About: "Allow an entire risky action kind without approval", Argument: actKind},
+					{Title: "Suggest", About: "Commands you approved often that can be allowlisted", Argument: actSuggest},
+					{Title: "Check", About: "Check how rules evaluate a command without running it", Argument: actCheck},
 				}
 			},
 		},
@@ -103,8 +102,7 @@ func session(kit *tui.Kit) string {
 	return ""
 }
 
-// command handles /approvals. With no argument it opens the page. A mode sets the Mode setting. --session toggles skipping approvals for
-// the focused session. Each form replies with its control's note.
+// command handles /approvals: opening the page, updating Mode, or toggling --session skip state.
 func command(kit *tui.Kit, service approvalsv1connect.ApprovalsServiceClient, argument string) tea.Cmd {
 	name, rest := profile.Split(argument)
 	mode, chat := "", false
@@ -115,7 +113,7 @@ func command(kit *tui.Kit, service approvalsv1connect.ApprovalsServiceClient, ar
 		case approvalsconfig.Manual, approvalsconfig.Smart, approvalsconfig.Off:
 			mode = word
 		default:
-			return kit.WM.Toast(word+" is not an approval mode. Give manual, smart or off, and --session to change only this session.", wm.Warn,
+			return kit.WM.Toast(word+" is not a valid approval mode. Use manual, smart, or off, and --session to update only this session.", wm.Warn,
 				wm.DefaultToastTTL)
 		}
 	}
@@ -154,16 +152,16 @@ func command(kit *tui.Kit, service approvalsv1connect.ApprovalsServiceClient, ar
 	})
 }
 
-// page is the Approvals page for one profile.
+// page manages the Approvals settings page state for one profile.
 type page struct {
 	kit      *tui.Kit
 	service  approvalsv1connect.ApprovalsServiceClient
 	settings configv1connect.ConfigServiceClient
-	// backends lists the places where commands run, for the command check's Where field.
+	// backends lists available execution environments for the command check form.
 	backends terminalv1connect.BackendServiceClient
-	// profile is the page's profile. Empty means the active profile.
+	// profile targets this page; empty uses the active profile.
 	profile string
-	// session is the session that opened the page, if any.
+	// session identifies the session that opened the page, if any.
 	session string
 	hub     *cards.Hub
 	root    *cards.List
@@ -172,14 +170,13 @@ type page struct {
 	listed  *approvalsv1.ListResponse
 	loaded  bool
 	err     error
-	// asked counts page reads requested, heard is the last read answered, and told is the read the hub is waiting on (0 when idle).
+	// asked tracks requests started, heard tracks the latest completed request, and told is the active hub request (0 when idle).
 	asked, heard, told uint64
-	// note is the number of the busy note that a reread shows until told answers.
+	// note holds the active busy status token until told completes.
 	note int
 }
 
-// row is one page row: an option, the focused session's switch, an allowlist entry, an action row, or the advanced-options row with its
-// cells.
+// row represents one Approvals list entry (setting, session switch, allowlist item, action link, or advanced options).
 type row struct {
 	setting  *configv1.Setting
 	skip     bool
@@ -189,8 +186,7 @@ type row struct {
 	cells    []string
 }
 
-// open builds the first view: the page's purpose and what overrides it, Mode and the session switch, the allowlist with its add rows, then
-// blocked commands, the command check and the other options. With an action row as target, that row's view opens once the page has loaded.
+// open builds the main Approvals list view and opens any initial deep-link target once loaded.
 func (p *page) open(target string) tea.Cmd {
 	t := p.kit.Env.Theme
 	var shown []row
@@ -285,8 +281,7 @@ func (p *page) rows() []row {
 	return rows
 }
 
-// group returns a row's heading: none for Mode and the session switch, Allowed for the allowlist and its add rows, Options for everything
-// else.
+// group returns the section heading for a row.
 func group(r row) string {
 	switch {
 	case r.skip, r.setting.GetKey() == approvalsconfig.Mode:
@@ -340,13 +335,13 @@ func (p *page) detail(r row) []string {
 	case r.entry != nil:
 		return p.entryDetail(r.entry)
 	case r.act == actCommand:
-		return []string{"Let one command, or every command that matches a pattern, run without asking."}
+		return []string{"Allow a specific command or pattern to run without approval."}
 	case r.act == actKind:
-		return []string{"Allow one kind of risky action without asking."}
+		return []string{"Allow a risky action kind without approval."}
 	case r.act == actSuggest:
-		return []string{"Commands you approved often, which you can let run without asking."}
+		return []string{"Frequently approved commands you can allow without approval."}
 	case r.act == actCheck:
-		return []string{"See what the rules do with a command, without running it."}
+		return []string{"Inspect how rules evaluate a command without running it."}
 	}
 	return nil
 }
@@ -359,8 +354,7 @@ func (p *page) facts(r row) []render.Fact {
 	return p.options.Facts(r.setting)
 }
 
-// entryDetail describes what an entry allows and what still asks. An entry that references a variable is shown as written, never expanded,
-// along with any of its variables that are unset.
+// entryDetail formats description lines and unset variable warnings for an allowlist entry without expanding variables.
 func (p *page) entryDetail(entry *approvalsv1.Entry) []string {
 	t := p.kit.Env.Theme
 	value := entry.GetValue()
@@ -409,7 +403,7 @@ func (p *page) hints(r row) []wm.Hint {
 	return []wm.Hint{{Action: "hub.use", Label: "open"}}
 }
 
-// What enter does on a row
+// Handle Enter on the selected row.
 func (p *page) use(l *cards.List, r row) tea.Cmd {
 	switch {
 	case r.setting != nil:
@@ -450,8 +444,7 @@ func (p *page) reach(target string) tea.Cmd {
 	return nil
 }
 
-// load reads the allowlist and the option rows, redraws every list, then runs then. A stale answer that arrives after a newer one is
-// dropped, but then still runs once the page is known.
+// load refreshes allowlist and option state, redraws all registered lists, and runs then once loaded, dropping stale responses.
 func (p *page) load(then func() tea.Cmd) tea.Cmd {
 	p.asked++
 	at := p.asked
@@ -459,7 +452,7 @@ func (p *page) load(then func() tea.Cmd) tea.Cmd {
 		response, err := p.service.List(p.kit.Env.Ctx, &approvalsv1.ListRequest{Profile: p.profile, Session: p.session})
 		return func() tea.Cmd {
 			return p.options.Load(func() tea.Cmd {
-				// A reread's busy note ends when this read answers, and a note from other work in the meantime stays.
+				// End only this refresh's busy indicator without clearing newer unrelated status notes.
 				if p.told > 0 && at >= p.told {
 					p.told = 0
 					p.hub.Over(p.note)
@@ -478,7 +471,7 @@ func (p *page) load(then func() tea.Cmd) tea.Cmd {
 				p.refresh()
 				switch {
 				case err != nil && p.options.Err() == nil:
-					// One toast says why the read failed, and the failed option rows already raised it when they failed too
+					// Options rows already display their own load errors; show one toast for the allowlist failure.
 					return p.hub.Fail(lang.Reason(err))
 				case then == nil || err != nil:
 					return nil
@@ -489,9 +482,9 @@ func (p *page) load(then func() tea.Cmd) tea.Cmd {
 	})
 }
 
-// again rereads the page on request. The hub shows a busy note until the answer arrives.
+// again reloads the page while showing a busy status message.
 func (p *page) again() tea.Cmd {
-	p.note = p.hub.Busy("Reading the approvals again...")
+	p.note = p.hub.Busy("Reloading approvals...")
 	cmd := p.load(nil)
 	p.told = p.asked
 	return cmd
@@ -501,7 +494,7 @@ func (p *page) refresh() {
 	p.views.Refresh()
 }
 
-// Keeps a list among those drawn again on every read
+// Register a list for updates across refreshes.
 func (p *page) watch(view *cards.List) {
 	p.views.Add(view)
 	p.options.Watch(view)
@@ -529,13 +522,13 @@ func (p *page) skip(on bool) tea.Cmd {
 	})
 }
 
-// Asks for a command or a pattern and lets it run without asking
+// Prompt for a command or pattern to allow without approval.
 func (p *page) allowCommand() tea.Cmd {
 	field := cards.Field{Label: "Pattern", Help: patternHelp}
 	return p.kit.Ask(p.hub, "Allow", field, "Allow", func(pattern string) tea.Cmd { return p.allow(pattern, pattern) })
 }
 
-// Lets the entry run without asking, saying so, or that it did already
+// Add entry to the allowlist and show confirmation or an already-allowed notice.
 func (p *page) allow(entry, title string) tea.Cmd {
 	if entry = strings.TrimSpace(entry); entry == "" {
 		return nil
@@ -545,7 +538,7 @@ func (p *page) allow(entry, title string) tea.Cmd {
 		return p.service.Allow(p.kit.Env.Ctx, &approvalsv1.AllowRequest{Profile: p.profile, Patterns: []string{entry}})
 	}, func(response *approvalsv1.AllowResponse) tea.Cmd {
 		if len(response.GetAdded()) == 0 {
-			return p.hub.Say(title+" is allowed already.", cards.NoteInfo)
+			return p.hub.Say(title+" is already allowed.", cards.NoteInfo)
 		}
 		return tea.Batch(p.hub.Done(title+" now runs without asking."), p.load(func() tea.Cmd {
 			p.point(entry)
@@ -554,7 +547,7 @@ func (p *page) allow(entry, title string) tea.Cmd {
 	})
 }
 
-// Changes an allowed command or pattern into another in one write
+// Prompt to replace an allowed command or pattern with a new entry.
 func (p *page) change(entry *approvalsv1.Entry) tea.Cmd {
 	old := entry.GetValue()
 	field := cards.Field{Label: "Pattern", Value: old, Help: patternHelp, Select: true}
@@ -566,7 +559,7 @@ func (p *page) change(entry *approvalsv1.Entry) tea.Cmd {
 		return tui.Call(p.hub, func() (*approvalsv1.ChangeResponse, error) {
 			return p.service.Change(p.kit.Env.Ctx, &approvalsv1.ChangeRequest{Profile: p.profile, Old: old, New: typed})
 		}, func(*approvalsv1.ChangeResponse) tea.Cmd {
-			return tea.Batch(p.hub.Done(typed+" now runs without asking, in place of "+old+"."), p.load(func() tea.Cmd {
+			return tea.Batch(p.hub.Done(typed+" now runs without asking instead of "+old+"."), p.load(func() tea.Cmd {
 				p.point(typed)
 				return nil
 			}))
@@ -574,10 +567,10 @@ func (p *page) change(entry *approvalsv1.Entry) tea.Cmd {
 	})
 }
 
-// Asks before an entry stops running without asking
+// Confirm removal of an allowlist entry so commands require approval again.
 func (p *page) disallow(l *cards.List, entry *approvalsv1.Entry) tea.Cmd {
 	name := entry.GetTitle()
-	l.Confirm(cards.Question{Text: "Remove " + name + " from what runs without asking? The agent then asks before it each time.", Verb: "Remove"},
+	l.Confirm(cards.Question{Text: "Remove " + name + " from the allowlist? Future runs will require approval.", Verb: "Remove"},
 		func() tea.Cmd {
 			p.hub.Busy("Saving...")
 			return tui.Call(p.hub, func() (*approvalsv1.DisallowResponse, error) {
@@ -589,19 +582,18 @@ func (p *page) disallow(l *cards.List, entry *approvalsv1.Entry) tea.Cmd {
 	return nil
 }
 
-// Kinds of risky action not allowed yet
+// Filter action kinds not yet in the allowlist.
 func (p *page) kinds() []*approvalsv1.Kind {
 	return slices.DeleteFunc(slices.Clone(p.listed.GetKinds()), func(kind *approvalsv1.Kind) bool {
 		return slices.Contains(p.listed.GetAllowed(), kind.GetValue())
 	})
 }
 
-// allowKind picks a risky action kind to allow without asking. The list is searchable, and a name too long for the row is shown in full
-// below it.
+// allowKind displays a searchable list of risky action kinds not yet allowed, showing full descriptions below each row.
 func (p *page) allowKind() tea.Cmd {
 	kinds := p.kinds()
 	if len(kinds) == 0 {
-		return p.hub.Say("Every kind of risky action runs without asking already.", cards.NoteInfo)
+		return p.hub.Say("All risky action kinds are already allowed.", cards.NoteInfo)
 	}
 	t := p.kit.Env.Theme
 	var list *cards.List

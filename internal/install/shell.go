@@ -12,12 +12,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Comment line a line icebath adds to a shell startup file carries directly above it, such as the one that puts its command on the PATH,
-// which an uninstall finds and strips with the line under it
+// ShellMarker is the comment placed immediately above lines added by icebath to shell RC files.
 const ShellMarker = "# added by icebath"
 
-// Startup files of every family of shells under the home folder, where icebath may have marked lines: those of bash, zsh (in the home and
-// in ZDOTDIR), sh, fish, nushell, csh and PowerShell, the files of fish and PowerShell in ~/.config and in XDG_CONFIG_HOME both
+// ShellFiles returns all shell RC file paths under home (and XDG/ZDOTDIR overrides) where icebath may have added lines.
 func ShellFiles(home string) []string {
 	var out []string
 	add := func(path string) {
@@ -41,14 +39,14 @@ func ShellFiles(home string) []string {
 	return out
 }
 
-// Lines of a file, its line ends as they are and whether it ends in one
+// lines stores file lines along with line-ending and trailing-newline metadata.
 type lines struct {
 	text []string
 	crlf bool
 	end  bool
 }
 
-// The lines of the startup file, an empty file for one that is not there
+// readLines reads rc into lines, returning an empty struct if the file does not exist.
 func readLines(rc string) (lines, error) {
 	data, err := os.ReadFile(rc)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -77,18 +75,18 @@ func (l lines) String() string {
 	return text
 }
 
-// Whether the line is the marker
+// marker reports whether line is ShellMarker.
 func marker(line string) bool {
 	return strings.TrimSpace(line) == ShellMarker
 }
 
-// Whether the line under a marker is the line it marks: one with something in it that is no comment
+// marked reports whether line is a non-empty, non-comment managed line.
 func marked(line string) bool {
 	trimmed := strings.TrimSpace(line)
 	return trimmed != "" && !strings.HasPrefix(trimmed, "#")
 }
 
-// The lines the marker stands above in the startup file
+// ShellLines returns all non-comment lines immediately following ShellMarker in rc.
 func ShellLines(rc string) []string {
 	read, err := readLines(rc)
 	if err != nil {
@@ -103,7 +101,7 @@ func ShellLines(rc string) []string {
 	return out
 }
 
-// Whether the startup file holds nothing but the lines icebath marked, their markers and blank lines, as a file icebath made itself does
+// OnlyMarked reports whether rc contains only blank lines, ShellMarker comments, and their managed lines.
 func OnlyMarked(rc string) bool {
 	read, err := readLines(rc)
 	if err != nil {
@@ -123,8 +121,7 @@ func OnlyMarked(rc string) bool {
 	return true
 }
 
-// Adds the line under the marker at the end of the startup file, after a blank line, unless the file has that line already: whether it
-// added it
+// AddShellLine appends line under ShellMarker to rc if not already present, returning whether rc was modified.
 func AddShellLine(rc, line string) (bool, error) {
 	read, err := readLines(rc)
 	if err != nil {
@@ -140,8 +137,7 @@ func AddShellLine(rc, line string) (bool, error) {
 	return true, writeLines(rc, read)
 }
 
-// Removes each marker in the startup file with the line under it, and the blank line AddShellLine put above it: how many lines it
-// removed of what icebath added
+// StripShellLines removes all icebath-managed lines and their markers from rc, returning the number of managed lines removed.
 func StripShellLines(rc string) (int, error) {
 	read, err := readLines(rc)
 	if err != nil || len(read.text) == 0 {
@@ -169,8 +165,7 @@ func StripShellLines(rc string) (int, error) {
 	return removed, writeLines(rc, read)
 }
 
-// Removes one line icebath added to the startup file, with its marker and the blank line AddShellLine put above it, as when the folder the
-// line puts on PATH is gone: whether it was there
+// RemoveShellLine removes a specific managed line and its marker from rc, returning whether it was found.
 func RemoveShellLine(rc, line string) (bool, error) {
 	read, err := readLines(rc)
 	if err != nil || len(read.text) == 0 {
@@ -191,8 +186,7 @@ func RemoveShellLine(rc, line string) (bool, error) {
 	return false, nil
 }
 
-// Writes the lines to the startup file whole, through a link to the file it leads to, keeping the file's permission bits and its owner
-// where this process may set it
+// writeLines atomically writes read to rc (resolving symlinks) while preserving original ownership.
 func writeLines(rc string, read lines) error {
 	target := fsx.Resolved(rc)
 	info, statErr := os.Stat(target)

@@ -26,26 +26,25 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Requests one long decode token may be sent with before a network that keeps dropping ends in an error
+// tokenSends caps retries for a single continuation token after stream drops.
 const tokenSends = 3
 
-// Guidance a refusal of Google's API is given, by what went wrong
+// User-facing guidance appended to specific Google API errors.
 const (
-	freeTier = "\n\nYour Google API key is on the free tier, which allows only a few hundred requests a day. The " +
-		"agent makes several requests for each message, so the free tier runs out within a few messages.\nTurn on billing for your Google " +
-		"Cloud project and make a new key there: https://aistudio.google.com/apikey"
-	standardKey = "\n\nGoogle refused this kind of API key, and you don't need to sign in instead. Since June 19, 2026, Google refuses older " +
-		"Standard Google Cloud keys for Gemini, and since September 2026 none of them works.\nOpen https://aistudio.google.com/api-keys, " +
-		"check the key's type, and make a new Gemini API key. " +
-		"Put the new key in GEMINI_API_KEY or GOOGLE_API_KEY in your keys file, remove older copies of those variables from your system, and " +
-		"restart icebath, because a key left in your shell hides the one in the keys file. Details: https://ai.google.dev/gemini-api/docs/api-key"
-	expressOnStudio = "\n\nGoogle gives keys that start with AQ. for both Google AI Studio and Vertex AI express mode, and each takes only " +
-		"its own, so a Vertex express key is always refused at generativelanguage.googleapis.com.\nIf this key came from Google Cloud or " +
-		"Vertex express mode, set the provider's Base URL or GEMINI_BASE_URL to https://aiplatform.googleapis.com/v1beta1."
-	studioOnExpress = "\n\nIf this key starting with AQ. came from Google AI Studio at https://aistudio.google.com/apikey, it works only " +
-		"at generativelanguage.googleapis.com. Clear the provider's aiplatform Base URL to use that address."
-	missingKey = "Gemini needs an API key, and none is set. Connect Google AI Studio in /providers, or set GOOGLE_API_KEY or GEMINI_API_KEY " +
-		"in your keys file.\nGet a key at https://aistudio.google.com/app/apikey."
+	freeTier = "\n\nYour Google API key is on the free tier, which allows only a few hundred requests a day. Because the agent sends multiple " +
+		"requests per message, free-tier quota runs out quickly.\nEnable billing on your Google Cloud project and create a new key: " +
+		"https://aistudio.google.com/apikey"
+	standardKey = "\n\nGoogle rejected this API key type, and signing in is not required instead. Since June 19, 2026, Google has deprecated " +
+		"older Standard Google Cloud keys for Gemini, and since September 2026 none work.\nOpen https://aistudio.google.com/api-keys, verify " +
+		"the key type, and create a new Gemini API key. Set GEMINI_API_KEY or GOOGLE_API_KEY in your keys file, remove any stale shell " +
+		"exports, and restart icebath. Details: https://ai.google.dev/gemini-api/docs/api-key"
+	expressOnStudio = "\n\nGoogle issues keys starting with AQ. for both Google AI Studio and Vertex AI express mode, and each endpoint " +
+		"rejects keys from the other.\nIf this key is from Google Cloud or Vertex express mode, set the provider Base URL or " +
+		"GEMINI_BASE_URL to https://aiplatform.googleapis.com/v1beta1."
+	studioOnExpress = "\n\nIf this AQ. key came from Google AI Studio (https://aistudio.google.com/apikey), it only works with " +
+		"generativelanguage.googleapis.com. Clear the provider's aiplatform Base URL to use that endpoint."
+	missingKey = "Gemini requires an API key. Connect Google AI Studio in /providers, or set GOOGLE_API_KEY or GEMINI_API_KEY in your keys " +
+		"file.\nGet a key at https://aistudio.google.com/app/apikey."
 )
 
 type registrant struct {
@@ -54,12 +53,10 @@ type registrant struct {
 	pool      transport.Pool
 }
 
-// Field a refusal of a strict tool schema that requires nothing is kept under in Facts.Refused. Remedy on: every object of the tools'
-// strict schemas that requires nothing is sent with a stand-in property it requires, which the calls are given back without
+// fieldStandIns tracks whether strict tool object schemas require placeholder properties.
 const fieldStandIns = "tools.functionDeclarations.parameters.required"
 
-// Fields of the chat completions body a request is translated from, which a provider's extra_body sets before the translation. Its other
-// fields are fields of the generateContent body
+// chatFields lists Chat Completions keys applied before translating to generateContent.
 var chatFields = []string{"service_tier", "tool_choice", "thinking_config", "thinkingConfig", "max_tokens", "max_completion_tokens",
 	"max_output_tokens", "temperature", "top_p", "stop", "response_format"}
 
@@ -72,7 +69,7 @@ func (r *registrant) Factories() map[provider.APIMode]provider.Factory {
 		provider.ModeGeminiNative: func(route provider.Route) (provider.Client, error) {
 			if spec, assist := r.assisted(route); assist != nil {
 				if strings.TrimSpace(route.APIKey) == "" {
-					return nil, fmt.Errorf("%s needs a signed-in Google account, and none is connected. Sign in in /providers.",
+					return nil, fmt.Errorf("%s requires a signed-in Google account. Sign in via /providers.",
 						cmp.Or(spec.DisplayName, route.Provider))
 				}
 				return &client{r: r, route: route, base: provider.AssistBase(route.BaseURL), assist: assist}, nil
@@ -85,13 +82,12 @@ func (r *registrant) Factories() map[provider.APIMode]provider.Factory {
 	}
 }
 
-// Rebuild closes the connections the wire pools after a transient transport failure, so the route's next request dials anew. false when it
-// held none
+// Rebuild resets pooled connections after a transient transport failure.
 func (r *registrant) Rebuild(route provider.Route) bool {
 	return r.pool.Reset()
 }
 
-// Kind of the route and how it speaks Google's Code Assist API, nil for a kind that speaks Google's own Gemini API
+// assisted returns the route's provider spec and its Code Assist config, or nil for standard Gemini.
 func (r *registrant) assisted(route provider.Route) (provider.Spec, *provider.Assist) {
 	if route.Resolved != nil {
 		return *route.Resolved, route.Resolved.Assist
@@ -108,7 +104,7 @@ type client struct {
 	r     *registrant
 	route provider.Route
 	base  string
-	// How the route's kind speaks Google's Code Assist API, nil for Google's own Gemini API
+	// Code Assist configuration, or nil for standard Gemini.
 	assist *provider.Assist
 }
 
@@ -116,8 +112,7 @@ func (c *client) Route() provider.Route {
 	return c.route
 }
 
-// Request the chat completions body of the request is translated into, with what it is read with. A Code Assist request is also the
-// envelope each of its sends carries, its request being the one sent then
+// prepared stores a translated generateContent request, optional Code Assist envelope, and headers.
 type prepared struct {
 	built    *chatcompletions.Built
 	model    string
@@ -125,25 +120,22 @@ type prepared struct {
 	header   http.Header
 	envelope map[string]any
 	thoughts bool
-	// The tools' schemas carry required stand-ins, which their calls are given back without
+	// True when tool schemas include placeholder required properties.
 	placed bool
 }
 
-// Google service whose Gemini API the route's address serves, as the kind claiming the address names it, else the route's kind. Empty
-// for an address of neither
+// service returns the Gemini service identifier for this route.
 func (p *prepared) service() string {
 	spec, hosted := p.built.Kinds()
 	return cmp.Or(hosted.GeminiService, spec.GeminiService)
 }
 
-// prepare translates the chat completions body built from what is known of the model into a generateContent request: known when it is
-// built again after a refusal taught something, otherwise what the models host knows now.
+// prepare builds a generateContent request using known model facts.
 func (c *client) prepare(ctx context.Context, request *provider.Request, known *transport.Model) (*prepared, error) {
 	return c.build(ctx, request, known, false)
 }
 
-// build shapes the request as prepare does. A request sent again at the usual tier passes usual, and then none of its fields asks for a
-// tier, neither its own nor those the provider's settings add
+// build translates request into a generateContent payload, stripping service_tier when usual is true.
 func (c *client) build(ctx context.Context, request *provider.Request, known *transport.Model, usual bool) (*prepared, error) {
 	built, err := c.r.builder.Build(ctx, c.route, request, known)
 	if err != nil {
@@ -152,19 +144,18 @@ func (c *client) build(ctx context.Context, request *provider.Request, known *tr
 	body := built.Body()
 	model, _ := body["model"].(string)
 	model = provider.StripOwn(cmp.Or(model, request.Model), built.Refused().Spec.Names()...)
-	// Code Assist takes the OpenAPI subset of Gemini's parameters field, as Antigravity's backend insists on
+	// Code Assist requires Gemini's OpenAPI subset under parameters rather than parametersJsonSchema.
 	jsonSchema := c.assist == nil && strings.HasSuffix(strings.ToLower(c.base), "/v1beta")
 	thoughts := c.assist != nil && c.assist.Thinking != nil && c.assist.Thinking(built.Call())
 	var schemas provider.Schemas
 	if c.assist != nil && c.assist.Tools != nil {
 		schemas = c.assist.Tools(built.Call())
 	}
-	// A strict schema that requires nothing was refused for the model, so its schemas carry the required stand-ins from then on
+	// Add placeholder properties if empty strict object schemas were previously rejected.
 	if remedy, ok := built.Known().Facts.Remedy(fieldStandIns); ok && remedy.Kind == provider.RemedyOn && schemas.Strict {
 		schemas.Placeholders = true
 	}
-	// The provider's extra_body fields, then its model's, go over the request as it was built and under the request's own fields: those of
-	// a chat completions body before the request is translated, every other one into the generateContent body
+	// Apply provider/model extra_body fields before or after translation based on key.
 	spec, hosted := built.Kinds()
 	asked := c.asks(request.Extra, provider.ModeAt(c.route.BaseURL, spec, hosted) == provider.ModeGeminiNative)
 	native := map[string]any{}
@@ -203,9 +194,7 @@ func (c *client) build(ctx context.Context, request *provider.Request, known *tr
 	return p, nil
 }
 
-// header returns the headers of the request: its content type, the answer it accepts and who sends it, as the API at the route's address
-// takes them, the route's headers, those the kind and the request's fields set, those every request to the provider carries, and its
-// credential
+// header builds HTTP headers and authentication credentials for the request.
 func (c *client) header(ctx context.Context, request *provider.Request, built *chatcompletions.Built) (http.Header, error) {
 	h := http.Header{}
 	h.Set("Content-Type", "application/json")
@@ -238,12 +227,12 @@ func (c *client) header(ctx context.Context, request *provider.Request, built *c
 	return h, nil
 }
 
-// Whether the route's requests go as its program's own client sends them, over HTTP/1.1 alone with no Accept header
+// plain reports whether the route uses HTTP/1.1 without an Accept header.
 func (c *client) plain() bool {
 	return c.assist != nil && c.assist.Plain
 }
 
-// HTTP client of the route's requests, HTTP/1.1 alone for a plain one
+// sender returns the pooled HTTP client for this route.
 func (c *client) sender(settings config.View, connect time.Duration) *http.Client {
 	if c.plain() {
 		return c.r.pool.Plain(settings, connect, false)
@@ -251,19 +240,17 @@ func (c *client) sender(settings config.View, connect time.Duration) *http.Clien
 	return c.r.pool.Client(settings, connect, false)
 }
 
-// Whether the credential is an OAuth token, as Vertex's and every Code Assist sign-in's are, rather than an API key
+// bearer reports whether authentication uses an OAuth Bearer token.
 func (c *client) bearer() bool {
 	return c.assist != nil || c.route.Auth == provider.AuthGCPOAuth || c.route.Auth == provider.AuthOAuth
 }
 
-// Error of a refused request with the guidance its cause has: the free tier spent, a Standard key, a key and surface crossed, and for Code
-// Assist what its quota, its account checks and its own errors say
+// refusal classifies an HTTP error response and attaches user-facing guidance.
 func (c *client) refusal(p *prepared, status int, header http.Header, data []byte) *provider.APIError {
 	return c.refusalOf(p.built.Refused(), p.service(), status, header, data)
 }
 
-// refusalOf returns the error of a refused request as refusal does, read with the request's own classifier at the Google service the
-// route's address serves
+// refusalOf classifies an HTTP error response for a specific Gemini service.
 func (c *client) refusalOf(refused transport.Refused, service string, status int, header http.Header, data []byte) *provider.APIError {
 	failure := refused.HTTP(status, data, header)
 	if c.assist != nil {
@@ -307,8 +294,7 @@ func (c *client) refusalOf(refused transport.Refused, service string, status int
 	return failure
 }
 
-// Streams one request: one that asked for the flex tier, which Google's API never falls back from by itself, waits out a short wait its
-// refusal asks or goes at the usual tier, its answer saying so in Refused
+// Stream executes a request with automatic error-learning retries and flex-tier fallback.
 func (c *client) Stream(ctx context.Context, request *provider.Request, fn provider.StreamFunc) (*provider.Response, error) {
 	var slower transport.Slower
 	known := c.r.builder.Know(ctx, c.route, request)
@@ -325,7 +311,7 @@ func (c *client) Stream(ctx context.Context, request *provider.Request, fn provi
 		if err == nil || ctx.Err() != nil {
 			return response, err
 		}
-		// The tier is read from the body sent, which holds the fields that the provider's settings add as well
+		// Inspect sent body so provider-configured service_tier is included.
 		view := *asked
 		view.Extra = sent
 		again, stopped := slower.Again(ctx, err, &view, "Google's Gemini API", known, fn)
@@ -343,14 +329,12 @@ func (c *client) Stream(ctx context.Context, request *provider.Request, fn provi
 	}
 }
 
-// Tier a streamed answer was served at: the one the x-gemini-service-tier header names, which says standard where priority's overflow went
-// to the usual tier ("monitor the x-gemini-service-tier header ... to detect downgrades", aistudio.google.com/docs/priority-inference);
-// otherwise the one asked, since the flex tier is never left for another by Google's side. Empty for the usual tier
+// servedTier returns the effective service tier from x-gemini-service-tier or the requested tier.
 func servedTier(asked string, header http.Header) string {
 	return cmp.Or(strings.ToLower(strings.TrimSpace(header.Get("x-gemini-service-tier"))), asked)
 }
 
-// jsonWithTools reads a refusal of a JSON response format beside tools, which the request then leaves out while it carries tools.
+// jsonWithTools detects errors caused by combining responseMimeType with tools.
 func jsonWithTools(failure *provider.APIError, sent map[string]any, _ provider.Facts) []transport.Lesson {
 	generation, _ := sent["generationConfig"].(map[string]any)
 	if _, tools := sent["tools"]; !tools || generation["responseMimeType"] == nil {
@@ -366,8 +350,7 @@ func jsonWithTools(failure *provider.APIError, sent map[string]any, _ provider.F
 	return []transport.Lesson{{Field: fieldJSONWithTools, Remedy: provider.RemedyDrop}}
 }
 
-// readers returns what reads a refusal for what only this wire knows: a JSON response format beside tools, and for a Code Assist route
-// a strict tool schema that requires nothing
+// readers returns Gemini-specific refusal parsers.
 func (c *client) readers() []transport.Reader {
 	if c.assist == nil {
 		return []transport.Reader{jsonWithTools}
@@ -375,9 +358,7 @@ func (c *client) readers() []transport.Reader {
 	return []transport.Reader{jsonWithTools, emptySchema}
 }
 
-// emptySchema reads a refusal of a tool schema that requires nothing, as a backend that validates function calls gives one, which the
-// request then sends with the required stand-ins. A request that declares no such schema, or a model that already learned it, learns
-// nothing
+// emptySchema detects rejections of strict object schemas with no required properties.
 func emptySchema(failure *provider.APIError, sent map[string]any, facts provider.Facts) []transport.Lesson {
 	if remedy, ok := facts.Remedy(fieldStandIns); ok && remedy.Kind == provider.RemedyOn {
 		return nil
@@ -398,7 +379,7 @@ func emptySchema(failure *provider.APIError, sent map[string]any, facts provider
 	return []transport.Lesson{{Field: fieldStandIns, Remedy: provider.RemedyOn}}
 }
 
-// requiresNothing reports whether a tool the request declares has parameters that are, or hold, an object that requires nothing
+// requiresNothing reports whether any tool declaration contains an object schema without required properties.
 func requiresNothing(request map[string]any) bool {
 	tools, _ := request["tools"].([]any)
 	for _, raw := range tools {
@@ -414,7 +395,7 @@ func requiresNothing(request map[string]any) bool {
 	return false
 }
 
-// unrequired reports whether the schema is an object that requires nothing, or holds one in its properties, its items or its branches
+// unrequired reports whether a schema node or its children contain an object without required properties.
 func unrequired(node map[string]any) bool {
 	if strings.EqualFold(transport.Text(node["type"]), "object") {
 		switch required := node["required"].(type) {
@@ -448,9 +429,7 @@ func unrequired(node map[string]any) bool {
 	return false
 }
 
-// asks returns the fields the request asks for itself, as the chat completions body it is built as takes them: those nested in its
-// extra_body, of which Google's own API, native when the route's kinds say its address is, takes only the thinking config and the output
-// cap, then its other fields over them
+// asks collects top-level and allowed extra_body fields from extra.
 func (c *client) asks(extra map[string]any, native bool) map[string]any {
 	asked := map[string]any{}
 	if nested, ok := extra["extra_body"].(map[string]any); ok {
@@ -468,8 +447,7 @@ func (c *client) asks(extra map[string]any, native bool) map[string]any {
 	return asked
 }
 
-// headersOf returns the headers the request's fields add, such as those a service tier is asked with: the extra_headers nested in its
-// extra_body, then its own over them
+// headersOf extracts extra_headers from extra and nested extra_body.
 func headersOf(extra map[string]any) map[string]string {
 	headers := map[string]string{}
 	if nested, ok := extra["extra_body"].(map[string]any); ok {
@@ -488,8 +466,7 @@ func headersOf(extra map[string]any) map[string]string {
 	return headers
 }
 
-// layer puts the provider's fields into the body: an object into the body's object key by key, a list after the entries of the body's
-// list, any other value in place of the body's. A field own holds keeps what the body has, and stays out of a body without it
+// layer merges provider extra fields into body without overwriting values explicitly set in own.
 func layer(body, fields, own map[string]any) {
 	for key, value := range fields {
 		mine, kept := own[key]
@@ -522,7 +499,7 @@ func layer(body, fields, own map[string]any) {
 	}
 }
 
-// joined returns the body's list with each of the provider's entries the list does not hold already after it
+// joined appends elements from list that are not already present in held.
 func joined(held, list []any) []any {
 	out := slices.Clone(held)
 	for _, entry := range list {
@@ -533,7 +510,7 @@ func joined(held, list []any) []any {
 	return out
 }
 
-// cloned returns a copy of a value the settings hold, its objects and lists copied all the way down, so no request changes the settings
+// cloned deep-copies nested maps and slices so shared settings are not mutated.
 func cloned(value any) any {
 	switch typed := value.(type) {
 	case map[string]any:
@@ -552,7 +529,7 @@ func cloned(value any) any {
 	return value
 }
 
-// One request of the stream, every tier field left out when it goes at the usual tier, with the body it sent
+// attempt prepares and streams one request attempt, returning the translated request body.
 func (c *client) attempt(ctx context.Context, request *provider.Request, known *transport.Model, usual bool, fn provider.StreamFunc) (
 	*provider.Response, map[string]any, error) {
 	p, err := c.build(ctx, request, known, usual)
@@ -599,7 +576,7 @@ func (c *client) streamed(ctx context.Context, p *prepared, fn provider.StreamFu
 	src.response = first
 	defer func() { src.close() }()
 	chunks := p.built.Chunks(tell.stream(), first.Header, first.StatusCode)
-	// The provider's id of the answer, the first hop's, and who served it behind a router as the answer names it
+	// Capture responseId and upstream router metadata across continuation hops.
 	var id, upstream string
 	handle := func(f *transport.Frame) (bool, bool, error) {
 		var event map[string]any
@@ -644,7 +621,7 @@ func (c *client) streamed(ctx context.Context, p *prepared, fn provider.StreamFu
 		return response, err
 	}
 	response.ID, response.Upstream = id, upstream
-	// The model a routing proxy's headers name as the one that served the answer, otherwise the one the answer names
+	// Prefer the served model header from routing proxies if present.
 	response.Model = transport.Served(first.Header, first.StatusCode, response.Model, p.built.Refused().Spec.ServedHeaders)
 	if response.Usage != nil {
 		response.Usage.Tier = servedTier(asked, first.Header)
@@ -652,7 +629,7 @@ func (c *client) streamed(ctx context.Context, p *prepared, fn provider.StreamFu
 	return response, nil
 }
 
-// Events of every hop of one streamed turn, a dropped stream taken up again from the last token it gave
+// source streams Gemini SSE events across continuation hops and resumes dropped connections.
 type source struct {
 	c        *client
 	p        *prepared
@@ -667,7 +644,7 @@ type source struct {
 	resume   string
 	sends    int
 	done     bool
-	// What tells the turn's consumer each answer that opens, whichever hop opens it
+	// Synchronizes stream callbacks across hops.
 	tell *told
 }
 
@@ -677,7 +654,7 @@ func (s *source) close() {
 	}
 }
 
-// Opens one streamGenerateContent request of the body, inside the request's envelope at Code Assist's own method for a Code Assist route
+// open starts a streamGenerateContent HTTP request.
 func (s *source) open() (*http.Response, error) {
 	payload, address := s.body, s.c.base+"/models/"+s.p.model+":streamGenerateContent?alt=sse"
 	if s.c.assist != nil {
@@ -685,7 +662,7 @@ func (s *source) open() (*http.Response, error) {
 	}
 	data, err := json.Marshal(payload)
 	if err != nil {
-		return nil, fmt.Errorf("The request to Gemini could not be built: %w", err)
+		return nil, fmt.Errorf("failed to build Gemini request: %w", err)
 	}
 	call, err := http.NewRequestWithContext(s.ctx, http.MethodPost, address, bytes.NewReader(data))
 	if err != nil {
@@ -714,7 +691,7 @@ func (s *source) open() (*http.Response, error) {
 	return response, nil
 }
 
-// The next event of the turn as a frame, the long decode's next hop opened when one ends on a continuation token
+// next returns the next SSE event frame, opening continuation hops and retrying dropped streams.
 func (s *source) next() (*transport.Frame, error) {
 	for {
 		if s.done {
@@ -761,9 +738,9 @@ func (s *source) next() (*transport.Frame, error) {
 		}
 		if !errors.Is(err, io.EOF) {
 			if s.resume == "" || s.sends >= tokenSends {
-				return nil, fmt.Errorf("The request to Gemini failed: %w", err)
+				return nil, fmt.Errorf("Gemini request failed: %w", err)
 			}
-			log.Warn().Msgf("Gemini stream dropped (%s); resuming from its last checkpoint", err)
+			log.Warn().Msgf("Gemini stream dropped (%s); resuming from continuation token", err)
 		}
 		if s.resume == "" || s.sends >= tokenSends {
 			s.done = true
@@ -789,15 +766,14 @@ func withToken(request map[string]any, token string) map[string]any {
 	return out
 }
 
-// told passes the events of one attempt to its consumer one at a time, whichever goroutine of the attempt tells them, and none once the
-// attempt ended
+// told serializes StreamEvent delivery and drops events after the attempt finishes.
 type told struct {
 	mu    sync.Mutex
 	fn    provider.StreamFunc
 	ended bool
 }
 
-// stream returns the consumer as the attempt tells it its events, nil for none
+// stream returns the wrapped event callback, or nil if no callback was provided.
 func (t *told) stream() provider.StreamFunc {
 	if t.fn == nil {
 		return nil
@@ -814,7 +790,7 @@ func (t *told) event(event provider.StreamEvent) error {
 	return t.fn(event)
 }
 
-// opened tells the consumer that an answer of the provider arrived, with its headers, before its status is judged
+// opened emits EventOpened with response headers.
 func (t *told) opened(header http.Header) error {
 	if t.fn == nil {
 		return nil
@@ -828,7 +804,7 @@ func (t *told) end() {
 	t.ended = true
 }
 
-// Error the consumer returned when told an answer opened, which ends the request as it is
+// stopped wraps an error returned by the stream consumer.
 type stopped struct{ err error }
 
 func (e *stopped) Error() string { return e.err.Error() }

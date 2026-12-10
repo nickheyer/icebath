@@ -12,37 +12,35 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Waits before each run again of a job whose model could not be reached, alpha's 5, 15 and 30 minutes
+// Rungs defines backoff intervals (5m, 15m, 30m) for retrying unreachable model failures.
 var Rungs = []time.Duration{5 * time.Minute, 15 * time.Minute, 30 * time.Minute}
 
 const (
-	// Time a hold lasts past the moment the provider said it takes requests again, so the runs it held land after it reopened
+	// Slack is added after a provider's reported reset timestamp so jobs resume safely after reopening.
 	Slack = 60 * time.Second
-	// File of a profile's cron folder the holds of its providers are kept in
+	// File is the holds store filename inside a profile's cron folder.
 	File = "holds.json"
 )
 
-// How a failed run is taken: one that may be run again later, one that holds its provider's jobs, or neither
+// Failure classifies how a failed run affects retries and provider rate-limit delays.
 type Failure int
 
 const (
 	Other Failure = iota
-	// The provider could not be reached before the model answered a call of the run, so running it again repeats nothing it did
+	// Unreachable means the provider failed before responding, making retries safe without duplicating side effects.
 	Unreachable
-	// The provider limits the account until a time it named
+	// Limited means the provider rate-limited or quota-exhausted the account until a reset time.
 	Limited
 )
 
-// A run again the job waits for after its model could not be reached: the rung, counted from 1, when it runs, and the schedule it was set
-// for, as the job's file keeps it under alpha's key
+// Retry tracks a scheduled retry attempt after an unreachable model error.
 type Retry struct {
 	Attempt int       `json:"attempt"`
 	At      time.Time `json:"at"`
 	Expr    string    `json:"expr,omitempty"`
 }
 
-// When a job whose run could not reach its model runs again, the rungs taken so far given: the next rung from now. false once every rung
-// was taken, for a job with no next run, and when its next run comes at or before the rung, as that run is its run again then
+// Rung computes the next retry timestamp given completed retry attempts, returning false if exhausted or if next occurs first.
 func Rung(taken int, next, now time.Time) (time.Time, bool) {
 	if taken < 0 || taken >= len(Rungs) || next.IsZero() {
 		return time.Time{}, false
@@ -54,7 +52,7 @@ func Rung(taken int, next, now time.Time) (time.Time, bool) {
 	return at, true
 }
 
-// Rungs the job's ladder took, none for no retry
+// Taken returns the number of retry rungs completed, or 0 for nil.
 func (r *Retry) Taken() int {
 	if r == nil {
 		return 0
@@ -62,14 +60,13 @@ func (r *Retry) Taken() int {
 	return r.Attempt
 }
 
-// Whether the fire of the occurrence is the run again the retry waits for, the schedule the same as it was set for
+// Fires reports whether fired matches this retry's scheduled timestamp under the same schedule expression.
 func (r *Retry) Fires(fired time.Time, expr string) bool {
 	return r != nil && !fired.IsZero() && r.At.Equal(fired) && r.Expr == expr
 }
 
-// What a run that ended does to the job's ladder: the retry it waits for next, nil for none, and the rungs taken when the ladder ended on
-// this failure, none while it goes on and for any other run. A run that could not reach its model takes the next rung while the ladder
-// may (on, the job recurring and not done) and the rung comes before the job's next run. Any other run ends the ladder
+// Plan returns the next Retry state and exhausted-rung count after a run ends.
+// Unreachable failures advance the retry ladder when eligible and before next; any other outcome resets the ladder.
 func Plan(current *Retry, failure Failure, may bool, next, now time.Time, expr string) (*Retry, int) {
 	if failure != Unreachable || !may {
 		return nil, 0
@@ -82,24 +79,23 @@ func Plan(current *Retry, failure Failure, may bool, next, now time.Time, expr s
 	return &Retry{Attempt: taken + 1, At: at, Expr: expr}, 0
 }
 
-// The retry as a line a user reads under its job: when it runs, and the try it is of those there are
+// Said formats a status line describing the pending retry attempt.
 func (r *Retry) Said() string {
-	return "The model could not be reached, so it runs again at " + r.At.Local().Format(time.DateTime) + ", try " + strconv.Itoa(r.Attempt) +
-		" of " + strconv.Itoa(len(Rungs)) + "."
+	return "Model unreachable; retrying at " + r.At.Local().Format(time.DateTime) + " (attempt " + strconv.Itoa(r.Attempt) +
+		" of " + strconv.Itoa(len(Rungs)) + ")."
 }
 
-// What the user is told with the failure once the ladder ended after the rungs it took
+// Spent formats the failure notice when all retry rungs were exhausted without reaching the model.
 func Spent(taken int) string {
 	waits := make([]string, 0, min(taken, len(Rungs)))
 	for _, rung := range Rungs[:min(taken, len(Rungs))] {
 		waits = append(waits, strconv.Itoa(int(rung.Minutes())))
 	}
-	return "icebath ran it again " + strs.Count(taken, "time") + ", after " + strs.And(waits) +
-		" minutes, and the model still could not be reached. It runs again at its next time."
+	return "Retried " + strs.Count(taken, "time") + " (after " + strs.And(waits) +
+		" minutes) while the model remained unreachable. Will run at its next scheduled time."
 }
 
-// A provider's limit that holds the jobs which run on it: until when and since when, the job whose run met it, the kind of failure and the
-// error it met, and whether that job ran on the main model's provider, so the jobs that follow the main model are held with it
+// Hold records an active provider rate-limit delay affecting jobs on that provider (or main-model jobs when Main is true).
 type Hold struct {
 	Provider string    `json:"provider"`
 	Until    time.Time `json:"until"`
@@ -110,22 +106,22 @@ type Hold struct {
 	Main     bool      `json:"main,omitempty"`
 }
 
-// The hold as a line a user reads under a job it holds: the provider and when it lifts
+// Said formats a status line describing the active provider delay.
 func (h *Hold) Said() string {
-	return "Held by the limit of " + h.Provider + " until " + h.Until.Local().Format(time.DateTime) + ", so its runs wait for it."
+	return "Delayed by " + h.Provider + " rate limit until " + h.Until.Local().Format(time.DateTime) + "."
 }
 
-// The end of a hold for a provider that said it takes requests again at the moment given
+// Until returns the hold expiration timestamp by adding Slack to resets.
 func Until(resets time.Time) time.Time {
 	return resets.Add(Slack)
 }
 
-// The holds of a profile's providers, one for each provider
+// Book stores active provider holds for a profile.
 type Book struct {
 	Holds []*Hold `json:"holds"`
 }
 
-// The book the file's bytes keep, empty for none or for bytes that are not one. A hold with no provider or no end is dropped
+// Read unmarshals a holds Book from JSON, dropping invalid or incomplete entries.
 func Read(data []byte) *Book {
 	b := &Book{}
 	if len(data) > 0 && json.Unmarshal(data, b) != nil {
@@ -135,7 +131,7 @@ func Read(data []byte) *Book {
 	return b
 }
 
-// Bytes of the book for its file
+// Bytes marshals the holds Book as indented JSON.
 func (b *Book) Bytes() []byte {
 	if b.Holds == nil {
 		b.Holds = []*Hold{}
@@ -144,7 +140,7 @@ func (b *Book) Bytes() []byte {
 	return append(data, '\n')
 }
 
-// The hold of the provider, nil for none
+// Book.Of returns the Hold for provider, or nil if none exists.
 func (b *Book) Of(provider string) *Hold {
 	for _, h := range b.Holds {
 		if h.Provider == provider {
@@ -154,8 +150,7 @@ func (b *Book) Of(provider string) *Hold {
 	return nil
 }
 
-// Holds the provider's jobs as the hold says, the holds whose end passed dropped first: a hold the provider has already lasts to the later
-// end, and holds the main model's jobs once either did. The hold as it is after, and whether it is new or lasts longer than it did
+// Hold records or extends a provider delay after pruning expired entries, returning the active Hold and whether it is new or extended.
 func (b *Book) Hold(h Hold, now time.Time) (*Hold, bool) {
 	b.prune(now)
 	if have := b.Of(h.Provider); have != nil {
@@ -174,8 +169,7 @@ func (b *Book) Hold(h Hold, now time.Time) (*Hold, bool) {
 	return &kept, true
 }
 
-// The hold that holds a job now: the hold of the provider it names. For a job that names none and follows the main model, a hold of the
-// main model's provider. nil while none does
+// Holding returns the active Hold delaying provider (or main-model delays when provider is empty), or nil if none applies.
 func (b *Book) Holding(provider string, now time.Time) *Hold {
 	for _, h := range b.Holds {
 		if !now.Before(h.Until) {
@@ -188,7 +182,7 @@ func (b *Book) Holding(provider string, now time.Time) *Hold {
 	return nil
 }
 
-// Holds still on at the moment, the soonest to end first
+// Active returns all delays still active at now, ordered soonest-expiring first.
 func (b *Book) Active(now time.Time) []*Hold {
 	var out []*Hold
 	for _, h := range b.Holds {
@@ -200,22 +194,20 @@ func (b *Book) Active(now time.Time) []*Hold {
 	return out
 }
 
-// Lifts the provider's hold, true when it had one
+// Lift removes the delay for provider and reports whether an active entry existed.
 func (b *Book) Lift(provider string) bool {
 	before := len(b.Holds)
 	b.Holds = slices.DeleteFunc(b.Holds, func(h *Hold) bool { return h.Provider == provider })
 	return len(b.Holds) != before
 }
 
-// Drops the holds whose end passed
+// prune removes all expired delays at now.
 func (b *Book) prune(now time.Time) {
 	b.Holds = slices.DeleteFunc(b.Holds, func(h *Hold) bool { return !now.Before(h.Until) })
 }
 
-// Whether the job whose run met a limit gets one run made up as the hold ends, alpha's recovery fire under the job's misfire rule: the
-// missed run is made up (catch-up on), the run was a fire of its schedule rather than one by hand, none was made up for this limit
-// already, and its next run is outside the hold and at least half its cadence past the end, so waiting for it would leave the work undone
-// a long while
+// Recovery reports whether a delayed job should run a single catch-up execution when the delay expires,
+// requiring catch-up enabled, a scheduled fire, no prior recovery for this delay, and a next run at least half a cadence away.
 func Recovery(next, end time.Time, cadence time.Duration, catchUp, fired, parked bool) bool {
 	if !catchUp || !fired || parked || cadence <= 0 || next.IsZero() || next.Before(end) {
 		return false
@@ -223,8 +215,7 @@ func Recovery(next, end time.Time, cadence time.Duration, catchUp, fired, parked
 	return next.Sub(end) >= cadence/2
 }
 
-// What the user is told with the failure that started a hold, alpha's notice: how long the provider's window stays closed, the moment
-// the job is held through, and the other jobs held with it. For a job that runs once, the other jobs alone
+// Notice formats the rate-limit alert message describing the outage duration, delay expiry, and other affected jobs.
 func Notice(resets, until, now time.Time, recurring bool, others int) string {
 	var lines []string
 	if recurring {

@@ -12,8 +12,7 @@ type measures struct {
 	runtimes *runtimes.Runtimes
 }
 
-// What the runtimes measure of themselves: those running and their plugins, the calls they managed and how often they ended. And the
-// events of a runtime that ended, a plugin that refused a call and a call that went on without Relay, told as they happen
+// Register registers NeMo Relay metrics and forwards runtime events to the monitoring host.
 func Register(registry *monitoring.Registry, rt *runtimes.Runtimes) {
 	registry.Register(measures{runtimes: rt})
 	rt.Telling(func(event monitoring.Event) {
@@ -27,16 +26,16 @@ func (m measures) Happenings() []monitoring.Happening {
 	profile := monitoring.Label{Name: "profile", Opaque: true}
 	kind := monitoring.Label{Name: "kind", Values: []string{"tool", "model", "stream"}}
 	return []monitoring.Happening{
-		{Name: runtimes.HappeningExited, About: "The NeMo Relay runtime of a profile ended on its own", Severity: monitoring.Warning,
+		{Name: runtimes.HappeningExited, About: "A profile's NeMo Relay runtime exited unexpectedly", Severity: monitoring.Warning,
 			Labels: []monitoring.Label{profile}},
-		{Name: runtimes.HappeningRefused, About: "A NeMo Relay plugin refused a tool call or a model request", Severity: monitoring.Info,
+		{Name: runtimes.HappeningRefused, About: "A NeMo Relay plugin rejected a tool call or model request", Severity: monitoring.Info,
 			Labels: []monitoring.Label{profile, kind}},
-		{Name: runtimes.HappeningFallback, About: "A tool call or a model request went on without NeMo Relay", Severity: monitoring.Warning,
+		{Name: runtimes.HappeningFallback, About: "A tool call or model request bypassed NeMo Relay", Severity: monitoring.Warning,
 			Labels: []monitoring.Label{profile, kind}},
 	}
 }
 
-// A measure of each profile with a runtime, read from what its host counts
+// each builds a metric reader across active runtime hosts.
 func (m measures) each(read func(standing runtimes.Standing) float64) func(context.Context) []monitoring.Point {
 	return func(ctx context.Context) []monitoring.Point {
 		var out []monitoring.Point
@@ -51,14 +50,14 @@ func (m measures) Metrics() []monitoring.Metric {
 	profile := []monitoring.Label{{Name: "profile", Opaque: true}}
 	kind := []monitoring.Label{{Name: "profile", Opaque: true}, {Name: "kind", Values: []string{"tool", "model", "stream"}}}
 	return []monitoring.Metric{
-		{Name: "icebath.nemorelay.running", About: "Whether the NeMo Relay runtime of each profile runs", Unit: "1", Kind: monitoring.Gauge,
+		{Name: "icebath.nemorelay.running", About: "Whether each profile's NeMo Relay runtime is running", Unit: "1", Kind: monitoring.Gauge,
 			Labels: profile, Read: m.each(func(s runtimes.Standing) float64 {
 				if s.Phase == runtimes.Running {
 					return 1
 				}
 				return 0
 			})},
-		{Name: "icebath.nemorelay.plugins", About: "NeMo Relay plugins on for each profile", Unit: "{plugin}", Kind: monitoring.Gauge, Labels: profile,
+		{Name: "icebath.nemorelay.plugins", About: "Loaded NeMo Relay plugins per profile", Unit: "{plugin}", Kind: monitoring.Gauge, Labels: profile,
 			Read: m.each(func(s runtimes.Standing) float64 {
 				on := 0
 				for _, plugin := range s.Plugins.Plugins {
@@ -68,9 +67,9 @@ func (m measures) Metrics() []monitoring.Metric {
 				}
 				return float64(on)
 			})},
-		{Name: "icebath.nemorelay.sessions", About: "Sessions with a scope in the NeMo Relay runtime of each profile", Unit: "{session}",
+		{Name: "icebath.nemorelay.sessions", About: "Active sessions in each profile's NeMo Relay runtime", Unit: "{session}",
 			Kind: monitoring.Gauge, Labels: profile, Read: m.each(func(s runtimes.Standing) float64 { return float64(s.Sessions) })},
-		{Name: "icebath.nemorelay.calls", About: "Tool calls, model requests and streamed replies that went through NeMo Relay", Unit: "{call}",
+		{Name: "icebath.nemorelay.calls", About: "Tool calls, model requests, and streamed responses processed by NeMo Relay", Unit: "{call}",
 			Kind: monitoring.Counter, Labels: kind, Read: func(context.Context) []monitoring.Point {
 				var out []monitoring.Point
 				for _, h := range m.runtimes.Hosts() {
@@ -81,13 +80,13 @@ func (m measures) Metrics() []monitoring.Metric {
 				}
 				return out
 			}},
-		{Name: "icebath.nemorelay.lost", About: "Steps of NeMo Relay that took too long, their spans lost", Unit: "{step}", Kind: monitoring.Counter,
+		{Name: "icebath.nemorelay.lost", About: "NeMo Relay recording steps dropped due to timeout", Unit: "{step}", Kind: monitoring.Counter,
 			Labels: profile, Read: m.each(func(s runtimes.Standing) float64 { return float64(s.Counts.Lost) })},
-		{Name: "icebath.nemorelay.exits", About: "Times the NeMo Relay runtime of each profile ended on its own", Unit: "{exit}", Kind: monitoring.Counter,
+		{Name: "icebath.nemorelay.exits", About: "Unexpected exits of each profile's NeMo Relay runtime", Unit: "{exit}", Kind: monitoring.Counter,
 			From: runtimes.HappeningExited, Labels: profile},
-		{Name: "icebath.nemorelay.refusals", About: "Calls a NeMo Relay plugin refused", Unit: "{call}", Kind: monitoring.Counter,
+		{Name: "icebath.nemorelay.refusals", About: "Calls rejected by a NeMo Relay plugin", Unit: "{call}", Kind: monitoring.Counter,
 			From: runtimes.HappeningRefused, Labels: kind},
-		{Name: "icebath.nemorelay.fallbacks", About: "Calls that went on without NeMo Relay", Unit: "{call}", Kind: monitoring.Counter,
+		{Name: "icebath.nemorelay.fallbacks", About: "Calls that bypassed NeMo Relay", Unit: "{call}", Kind: monitoring.Counter,
 			From: runtimes.HappeningFallback, Labels: kind},
 	}
 }

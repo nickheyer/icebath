@@ -1,4 +1,4 @@
-// Conversations of the Codex CLI on this computer, read from the rollout files it keeps, for icebath to import
+// Package sessions imports Codex CLI conversation transcripts from rollout JSONL files.
 package sessions
 
 import (
@@ -14,10 +14,10 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// Name an imported conversation keeps as its source
+// Name identifies Codex CLI as the source of imported sessions.
 const Name = "codex"
 
-// Start of the name of every session file of Codex
+// Filename prefix for Codex rollout transcripts.
 const rollout = "rollout-"
 
 type registrant struct{}
@@ -26,20 +26,19 @@ func Register(registry *sessions.Registry) {
 	registry.Register(registrant{})
 }
 
-// Stores returns nil: the Codex importer has no session store and only imports Codex CLI sessions
+// Stores returns nil because the Codex importer does not store sessions and only imports Codex CLI sessions.
 func (registrant) Stores() map[string]sessions.Store { return nil }
 
 func (registrant) Importers() []sessions.Importer {
 	return []sessions.Importer{{Name: Name, Title: "Codex CLI", Root: root, Files: files, Owns: owns, Parse: parse}}
 }
 
-// Folder of the sessions of Codex: under the folder CODEX_HOME of the profile names, otherwise under .codex in the home folder of the
-// profile
+// root returns the Codex sessions directory under CODEX_HOME or ~/.codex.
 func root(getenv func(string) string) string {
 	return filepath.Join(fsx.ExpandFrom(cmp.Or(strings.TrimSpace(getenv("CODEX_HOME")), "~/.codex"), getenv), "sessions")
 }
 
-// Rollout files anywhere under the root, which Codex keeps in folders by date
+// files recursively collects rollout JSONL paths under root.
 func files(root string) []string {
 	var paths []string
 	filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
@@ -51,12 +50,12 @@ func files(root string) []string {
 	return paths
 }
 
-// Whether a path is a session file of Codex: inside its sessions, in a .codex folder, or named as a rollout
+// owns reports whether path appears to be a Codex rollout transcript.
 func owns(path, root string) bool {
 	return fsx.Within(path, root) || strings.Contains(filepath.ToSlash(path), "/.codex/") || strings.HasPrefix(filepath.Base(path), rollout)
 }
 
-// The conversation of a rollout file: its messages, tool calls, their output and reasoning as icebath messages
+// parse decodes a Codex rollout JSONL file into an imported session.
 func parse(path string) (*sessions.Imported, error) {
 	objects, modified, err := sessions.Lines(path)
 	if err != nil {
@@ -83,7 +82,7 @@ func parse(path string) (*sessions.Imported, error) {
 	return f, nil
 }
 
-// Message of one response item: a message, a tool call, the output of one, or reasoning. nil for anything else
+// item converts a Codex response_item payload into an icebath message, or nil if unsupported.
 func item(payload map[string]any) *sessionsv1.Message {
 	switch transport.Text(payload["type"]) {
 	case "message":

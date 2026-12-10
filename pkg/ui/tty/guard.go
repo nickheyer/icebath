@@ -13,17 +13,14 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// guardMarkerEnv is the environment variable that carries the marker the program writes to stderr at a clean end. The guard buffers stderr
-// until the program writes that marker and ends the session.
+// guardMarkerEnv passes the end-of-session stderr marker to the guard process.
 const guardMarkerEnv = "ICEBATH_TTY_GUARD_MARKER"
 
-// Longest the end of a session waits for the guard's answer, above the two seconds the guard waits for the marker
+// answerWait is the maximum time finish waits for the guard acknowledgement.
 const answerWait = 3 * time.Second
 
-// guard is the program side of the terminal guard: a separate process that buffers everything the program writes to stderr while the
-// program owns the terminal, so a program that dies without ending the session still gets its terminal restored and that stderr shown. The
-// guard reads lines: m with the original terminal modes, u with the bytes that undo the session in printf %b form, d at a clean end, and q
-// when the program lost the guard.
+// guard manages the external process that buffers stderr while raw mode is active,
+// restoring terminal modes and printing buffered stderr if the main process exits unexpectedly.
 type guard struct {
 	cmd    *exec.Cmd
 	ctrl   *os.File
@@ -35,8 +32,7 @@ type guard struct {
 	err    error
 }
 
-// send writes one line to the guard and takes stderr back when the guard can no longer read it. The write runs without the lock, so a
-// write that the guard leaves unread blocks only the caller and leaves the rest of the program free.
+// send writes a control command to the guard outside g.mu, restoring stderr if the pipe fails.
 func (g *guard) send(line string) {
 	g.mu.Lock()
 	over := g.over
@@ -53,17 +49,16 @@ func (g *guard) send(line string) {
 	}
 }
 
-// Ends the guard's watch early, stderr pointed back at the terminal so writes to it cannot hit a dead pipe
+// lostLocked stops the guard watch and restores stderr directly.
 func (g *guard) lostLocked(err error) {
 	g.over = true
 	g.err = errors.Join(err, restoreStderr(g.real))
 }
 
-// restore sends the guard the bytes that undo the session in its current state.
+// restore sends the current terminal undo byte sequence to the guard.
 func (g *guard) restore(b []byte) { g.send("u" + escaped(b)) }
 
-// escaped encodes b for printf %b: printable ASCII stays unchanged, and the backslash and every other byte become \0 and three octal
-// digits.
+// escaped encodes b in octal \0NNN form for printf %b.
 func escaped(b []byte) string {
 	var s strings.Builder
 	for _, c := range b {
@@ -76,7 +71,7 @@ func escaped(b []byte) string {
 	return s.String()
 }
 
-// Stderr as it was before the program captured it, where children write
+// stderr returns the original stderr file for child processes.
 func (g *guard) stderr() *os.File {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -86,9 +81,7 @@ func (g *guard) stderr() *os.File {
 	return g.real
 }
 
-// Ends the session once the terminal is back: the marker on stderr and d to the guard, which shows what stderr held and answers, and the
-// real stderr in place again before it returns. Both go and the answer comes back off this goroutine, so a guard that is stopped or
-// wedged holds the end back for answerWait at the most
+// finish writes the end marker, notifies the guard, waits up to answerWait for ack, and restores stderr.
 func (g *guard) finish() error {
 	g.mu.Lock()
 	over := g.over
@@ -96,7 +89,7 @@ func (g *guard) finish() error {
 	var err error
 	done := make(chan error, 1)
 	if over {
-		// Any part of a lost guard that still runs learns that the session ended without the guard, so it leaves the terminal unchanged
+		// Signal any remaining guard process to exit without altering the terminal.
 		go func() {
 			g.ctrl.WriteString("q\n")
 			done <- nil
@@ -130,7 +123,7 @@ func (g *guard) finish() error {
 	return errors.Join(err, g.ctrl.Close(), g.ack.Close())
 }
 
-// Starts the guard on the terminal ends and moves stderr into it, closing everything it opened when it fails
+// startGuard launches the terminal guard process and redirects stderr to its capture pipe.
 func startGuard(in, out *os.File, st *ttyState) (_ *guard, err error) {
 	var opened []*os.File
 	var started *exec.Cmd
@@ -172,7 +165,7 @@ func startGuard(in, out *os.File, st *ttyState) (_ *guard, err error) {
 	opened = append(opened, real)
 	g.ctrl, g.ack, g.real = ctrlW, ackR, real
 	g.cmd = guardCommand()
-	// The guard reads only its marker from the program environment, so it starts with this machine's variables and the marker
+	// Pass the host environment plus the guard marker variable.
 	vars := proc.Machine()
 	vars[guardMarkerEnv] = g.marker
 	g.cmd.Env = proc.Environ(vars)
@@ -193,7 +186,7 @@ func startGuard(in, out *os.File, st *ttyState) (_ *guard, err error) {
 	return g, nil
 }
 
-// Waits for the guard process, taking stderr back when it ends before the session does
+// watch restores stderr if the guard process exits before the session ends.
 func (g *guard) watch() {
 	err := g.cmd.Wait()
 	if err == nil {
@@ -206,5 +199,5 @@ func (g *guard) watch() {
 	}
 }
 
-// Error for a guard that exited before the session ended
+// errGuardExited indicates the guard process exited before the session ended.
 var errGuardExited = errors.New("exited")

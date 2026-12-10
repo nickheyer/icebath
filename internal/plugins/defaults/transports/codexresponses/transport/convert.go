@@ -28,9 +28,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What a reply carried that is replayed with it: its encrypted reasoning and compaction items stamped with the endpoint and model that
-// made them, its message items with their ids, and the phase of its text. Each item and each call, by its call id, keeps its place in the
-// reply's output under outputIndex, so a replay sends them in the order the provider gave them
+// carried stores reply metadata persisted for replay: encrypted reasoning and compaction items, message items, phase, and call output indices.
 type carried struct {
 	Reasoning []map[string]any `json:"reasoning,omitempty"`
 	Messages  []map[string]any `json:"messages,omitempty"`
@@ -38,16 +36,16 @@ type carried struct {
 	Calls     map[string]int   `json:"calls,omitempty"`
 }
 
-// Field of a kept item that holds its place in the reply's output, left off the wire
+// outputIndex records an item's output position internally and is stripped before sending.
 const outputIndex = "_codex_output_index"
 
-// Longest id a replayed item may keep
+// maxItemID is the maximum allowed length for a replayed item ID.
 const maxItemID = 64
 
-// Text standing in for an image an assistant turn held, which the API takes no image in
+// assistantImage replaces inline images in assistant turns, which the API does not accept.
 const assistantImage = "[Assistant image omitted during replay]"
 
-// Endpoint that made an encrypted blob: xAI's, the kind's own name for it, the Codex backend, otherwise any other by its route address
+// issuerOf returns the issuer identifier for encrypted items created on this endpoint.
 func issuerOf(p *prepared) string {
 	switch {
 	case p.xai:
@@ -62,21 +60,21 @@ func issuerOf(p *prepared) string {
 	return "other:" + provider.RouteAddress(strings.TrimSpace(p.route.BaseURL))
 }
 
-// Field of a kept blob that names the provider and account whose credential made it, left off the wire
+// issuerAccount records the provider/account that created an encrypted item and is stripped before sending.
 const issuerAccount = "_issuer_account"
 
-// Provider and account whose credential a route's requests go with, by their names in the profile, never the credential itself
+// accountOf returns the provider and account names for route.
 func accountOf(route provider.Route) string {
 	return route.Provider + "/" + route.Account
 }
 
-// Digest a blob is known by once refused, never the blob itself
+// digest returns the SHA-256 hex digest of an encrypted blob.
 func digest(blob string) string {
 	sum := sha256.Sum256([]byte(blob))
 	return hex.EncodeToString(sum[:])
 }
 
-// Place a kept item holds in its reply's output, the fallback for one kept with none
+// placeOf returns an item's stored output index, or fallback if missing or invalid.
 func placeOf(item map[string]any, fallback int) int {
 	switch at := item[outputIndex].(type) {
 	case json.Number:
@@ -95,13 +93,13 @@ func placeOf(item map[string]any, fallback int) int {
 	return fallback
 }
 
-// Place a call of the reply held in its output: by its call id, or by the id it had before the agent numbered a repeat of it apart
+// callAt returns the output index for call ID, checking deduplicated suffixes if needed.
 func (k carried) callAt(id string) (int, bool) {
 	key, ok := k.callKey(id)
 	return k.Calls[key], ok
 }
 
-// Key the carrier keeps the place of a call under: its call id, or the id it had before the agent numbered a repeat of it apart
+// callKey resolves the carrier Calls map key for id, handling _dN deduplication suffixes.
 func (k carried) callKey(id string) (string, bool) {
 	if _, ok := k.Calls[id]; ok {
 		return id, true
@@ -113,17 +111,17 @@ func (k carried) callKey(id string) (string, bool) {
 	return "", false
 }
 
-// Whether a blob can be read: one the model asked made, the only model a blob is sealed to, or one whose model is not known
+// readable reports whether an encrypted blob created by made can be read by current.
 func readable(made, current string) bool {
 	return current == "" || made == "" || made == current
 }
 
-// Reserved tokens of OpenAI's Harmony format, which text sent to the Codex backend can't carry as they are
+// harmonyToken matches reserved OpenAI Harmony tokens that must be escaped for the Codex backend.
 var harmonyToken = regexp.MustCompile(`<\|(start|end|channel|message|constrain|return|call)\|>`)
 
 const fullwidthBar = "｜"
 
-// Text with Harmony's reserved tokens written with fullwidth bars, matched across invisible format characters
+// neutralize replaces delimiters in Harmony reserved tokens with fullwidth bars, ignoring invisible Unicode format characters.
 func neutralize(text string) string {
 	if !strings.Contains(text, "<") || !strings.Contains(text, "|") {
 		return text
@@ -156,11 +154,10 @@ func neutralize(text string) string {
 	return out.String()
 }
 
-// Reserved tokens in a key can't be neutralized without changing what the object means
-var errHarmonyKey = errors.New("A field name in the request holds words the model reserves, and they can't be made safe without changing the field.")
+// errHarmonyKey is returned when a JSON object key contains a reserved Harmony token.
+var errHarmonyKey = errors.New("A request field name contains reserved model tokens and cannot be sanitized.")
 
-// Every text of a JSON like value neutralized, an object key that holds a reserved token refused. A value of any other Go shape is read as
-// the JSON it is sent as first
+// neutralizeAll recursively sanitizes string values in a JSON-compatible structure and rejects keys containing reserved Harmony tokens.
 func neutralizeAll(value any) (any, error) {
 	switch v := value.(type) {
 	case nil, bool, float64, float32, int, int64, int32, json.Number:
@@ -202,20 +199,19 @@ func neutralizeAll(value any) (any, error) {
 	return neutralizeAll(plain)
 }
 
-// Image types the Responses API takes inline: any other, an SVG source among them, fails the whole request
+// imageTypes lists the inline image MIME types accepted by the Responses API.
 var imageTypes = []string{"image/jpeg", "image/png", "image/gif", "image/webp"}
 
-// A message held a video, which the Responses API takes no part of, so the request is not sent
-var errVideo = errors.New("The Responses API takes no video in a message.")
+// errVideo is returned when a message includes video media, which the Responses API does not support.
+var errVideo = errors.New("The Responses API does not support video in messages.")
 
-// Image part of a picture of a message: an SVG turned to PNG first, a note for a type the API refuses and for an assistant's. A video of
-// the user or a tool fails the request rather than going out as words alone
+// imagePart converts media into a Responses API content part, rasterizing SVGs to PNG and omitting unsupported formats.
 func imagePart(ctx context.Context, media *sessionsv1.Media, role string, rules replayRules) (map[string]any, error) {
 	data := media.GetData()
 	mime := strings.ToLower(strings.TrimSpace(media.GetMimeType()))
 	if mime == "" || mime == "application/octet-stream" {
 		mime, _, _ = strings.Cut(http.DetectContentType(data), ";")
-		// The sniffer knows no SVG, which is XML whose root element is svg
+		// DetectContentType does not recognize SVG, so check for an <svg root element.
 		if strings.HasPrefix(mime, "text/") && bytes.Contains(bytes.ToLower(data[:min(len(data), 1024)]), []byte("<svg")) {
 			mime = "image/svg+xml"
 		}
@@ -237,7 +233,7 @@ func imagePart(ctx context.Context, media *sessionsv1.Media, role string, rules 
 		if png, err := raster(ctx, data); err == nil && len(png) > 0 {
 			mime, data = "image/png", png
 		} else if err != nil {
-			log.Debug().Err(err).Msg("An SVG picture could not be turned into PNG, so a note goes in its place")
+			log.Debug().Err(err).Msg("Failed to rasterize SVG to PNG, omitting image")
 		}
 	}
 	if !slices.Contains(imageTypes, mime) {
@@ -248,7 +244,7 @@ func imagePart(ctx context.Context, media *sessionsv1.Media, role string, rules 
 	return map[string]any{"type": "input_image", "image_url": "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(data)}, nil
 }
 
-// Parts of a message with pictures: its text, then its pictures
+// messageParts converts a message's text and media into Responses API content parts.
 func messageParts(ctx context.Context, m *sessionsv1.Message, role string, rules replayRules) ([]map[string]any, error) {
 	kind := "input_text"
 	if role == "assistant" {
@@ -268,7 +264,7 @@ func messageParts(ctx context.Context, m *sessionsv1.Message, role string, rules
 	return parts, nil
 }
 
-// Call id within the 64 character cap, a hash of a longer one
+// clampID truncates or hashes a call ID to stay within the 64-character limit.
 func clampID(id string) string {
 	if utf8.RuneCountInString(id) <= maxItemID {
 		return id
@@ -277,7 +273,7 @@ func clampID(id string) string {
 	return "call_" + hex.EncodeToString(sum[:])[:32]
 }
 
-// Call id of an fc_ item id, empty for any other
+// fromItemID derives a call_ ID from an fc_ item ID, or returns empty string.
 func fromItemID(item string) string {
 	if strings.HasPrefix(item, "fc_") && len(item) > 3 {
 		return "call_" + item[3:]
@@ -285,7 +281,7 @@ func fromItemID(item string) string {
 	return ""
 }
 
-// Stored tool id as its call id and its response item id
+// splitToolID splits a stored tool ID into its call ID and item ID.
 func splitToolID(raw string) (string, string) {
 	value := strings.TrimSpace(raw)
 	if call, item, ok := strings.Cut(value, "|"); ok {
@@ -303,13 +299,13 @@ var (
 	underscores   = regexp.MustCompile(`_+`)
 )
 
-// Replayed tool name in the grammar the API takes, the fallback when nothing of it survives
+// toolName sanitizes a tool name to match the API pattern, returning fallback if empty.
 func toolName(name, fallback string) string {
 	if toolNameShape.MatchString(name) {
 		return name
 	}
 	coerced := strings.Trim(underscores.ReplaceAllString(toolNameChars.ReplaceAllString(strings.TrimSpace(name), "_"), "_"), "_")
-	// A function name is at most 64 characters in the API's grammar, so a longer one is cut there
+	// Function names are capped at 64 characters by the API.
 	coerced = strs.Head(coerced, 64)
 	if coerced == "" {
 		return fallback
@@ -317,7 +313,7 @@ func toolName(name, fallback string) string {
 	return coerced
 }
 
-// Wire ids of the request's calls, a call id met again numbered so each replayed pair stays apart
+// wireIDs assigns unique wire call IDs across duplicate call IDs in a request.
 type wireIDs struct {
 	seen  map[string]int
 	queue map[string][]string
@@ -345,35 +341,35 @@ func (w *wireIDs) output(id string) string {
 	return q[0]
 }
 
-// How a replay is built for the endpoint
+// replayRules controls how conversation history and encrypted items are serialized for an endpoint.
 type replayRules struct {
 	issuer, model string
-	// The provider and account whose credential the request goes with, which a blob made with another credential is never sent to
+	// Provider/account identifier for scoping encrypted blobs.
 	account string
-	// Encrypted reasoning is replayed, item ids kept, compaction checkpoints kept, text sent as typed parts only
+	// Flags controlling encrypted reasoning replay, item ID preservation, compaction items, and typed content parts.
 	encrypted, ids, compaction, typed bool
 	sanitize                          func(string) string
-	// Only the newest assistant turn keeps its encrypted reasoning, as Azure wants
+	// Keep encrypted reasoning only on the newest assistant turn (required by Azure).
 	newestOnly bool
-	// Digests of the blobs the request replays, filled as they are put in
+	// Encrypted blob digests replayed in this request.
 	replayed map[string]bool
-	// Digests of the blobs left out because the session's model refused them, filled as they are met
+	// Encrypted blob digests omitted because they were refused.
 	withheld map[string]bool
-	// Whether the session's model refused a blob, by its digest, which is then replayed no more
+	// Predicate reporting whether a blob digest was previously refused.
 	refused func(digest string) bool
-	// The warning about a blob sealed to another endpoint or model was logged, which it is once
+	// Tracks whether the cross-issuer drop warning has been logged.
 	warned *atomic.Bool
-	// Turns an SVG picture into PNG, transport.Rasterize when nil
+	// Optional SVG-to-PNG rasterizer (defaults to transport.Rasterize).
 	raster func(ctx context.Context, svg []byte) ([]byte, error)
 }
 
-// An input item of a reply with its place in the reply's output
+// placed pairs an output item with its original output index.
 type placed struct {
 	at   int
 	item map[string]any
 }
 
-// Status of a replayed assistant message in the API's vocabulary
+// status normalizes an item status string to a valid Responses API status.
 func status(value string) string {
 	s := strings.ReplaceAll(strings.ReplaceAll(strings.ToLower(strings.TrimSpace(value)), "-", "_"), " ", "_")
 	switch s {
@@ -383,9 +379,7 @@ func status(value string) string {
 	return "completed"
 }
 
-// Input items of the session's messages: the user's messages, the replies with their encrypted reasoning, message items and calls in the
-// order the provider gave them, and the results of the calls. Beside them, parallel, the message each item came from, which a rebuild
-// around a compaction checkpoint reads a summary from (sourceOf). errVideo for a video of the user or a tool
+// input converts session messages into Responses API input items along with parallel source message pointers for compaction pruning.
 func input(ctx context.Context, messages []*sessionsv1.Message, rules replayRules) ([]any, []*sessionsv1.Message, error) {
 	var items []any
 	var sources []*sessionsv1.Message
@@ -398,7 +392,7 @@ func input(ctx context.Context, messages []*sessionsv1.Message, rules replayRule
 	}
 	seen := map[string]bool{}
 	wire := &wireIDs{seen: map[string]int{}, queue: map[string][]string{}}
-	// The newest reply with reasoning of its own, not only checkpoints, which replay on every turn
+	// Finds the latest assistant message with non-compaction reasoning items.
 	newest := -1
 	if rules.newestOnly {
 		for i := len(messages) - 1; i >= 0; i-- {
@@ -471,7 +465,7 @@ func input(ctx context.Context, messages []*sessionsv1.Message, rules replayRule
 			replayed := len(turn)
 			messageItems := replayMessages(kept, trimmed, contexts.IsSummary(m), rules)
 			turn = append(turn, messageItems...)
-			// A reply with no message item to replay goes out as its text, or as a follower of the reasoning that has no other item after it
+			// Synthesizes a fallback assistant message item when no stored message items exist.
 			var fallback any
 			follower := false
 			if len(messageItems) == 0 {
@@ -536,8 +530,7 @@ func input(ctx context.Context, messages []*sessionsv1.Message, rules replayRule
 	return items, sources, nil
 }
 
-// The message an item of the input came from as the endpoint reads it: a summary with its text as the endpoint takes it, since a rebuild
-// around a compaction checkpoint sends a summary again from its message, and any other message as it is
+// sourceOf returns m with any summary text sanitized for the endpoint.
 func sourceOf(m *sessionsv1.Message, rules replayRules) *sessionsv1.Message {
 	if rules.sanitize == nil || !contexts.IsSummary(m) {
 		return m
@@ -552,8 +545,7 @@ func sourceOf(m *sessionsv1.Message, rules replayRules) *sessionsv1.Message {
 	return copied
 }
 
-// Encrypted reasoning and compaction items of a reply fit to replay with their places in its output: the same endpoint's, of a model that
-// can read them, each once, none the session's model refused; their stamps and ids left off as the API wants them
+// replayReasoning filters and formats carried encrypted reasoning and compaction items for replay.
 func replayReasoning(reasoning []map[string]any, seen map[string]bool, rules replayRules) []placed {
 	var out []placed
 	for _, item := range reasoning {
@@ -568,14 +560,14 @@ func replayReasoning(reasoning []map[string]any, seen map[string]bool, rules rep
 		}
 		made, _ := item["_issuer_kind"].(string)
 		madeModel, _ := item["_issuer_model"].(string)
-		// A blob is provider state sealed to the credential that made it, so one of another account stays with its own
+		// Encrypted blobs are bound to the credential account that created them.
 		if account, _ := item[issuerAccount].(string); account != "" && rules.account != "" && account != rules.account {
 			continue
 		}
 		if rules.issuer != "" && made != "" && made != rules.issuer || !readable(madeModel, rules.model) {
 			if rules.warned == nil || rules.warned.CompareAndSwap(false, true) {
-				log.Warn().Msgf("Dropping reasoning item minted by %s/%s while calling %s/%s, because encrypted_content is sealed to its issuer "+
-					"and model. This happens when a session switches model partway through.", made, madeModel, rules.issuer, rules.model)
+				log.Warn().Msgf("Dropping reasoning item minted by %s/%s while calling %s/%s because encrypted_content is sealed to its issuer "+
+					"and model (model switched mid-session).", made, madeModel, rules.issuer, rules.model)
 			}
 			continue
 		}
@@ -611,9 +603,7 @@ func replayReasoning(reasoning []map[string]any, seen map[string]bool, rules rep
 	return out
 }
 
-// Digests of the blobs of the messages a request replayed with no exact stamp of its endpoint and model, which a refusal of encrypted
-// reasoning drops first: an item stamped with neither or with only one of the two that matches. Compaction checkpoints are never among
-// them, and items another endpoint or model made were never replayed
+// stripUnverified returns digests of replayed reasoning blobs with an issuer or model that does not exactly match the current endpoint.
 func stripUnverified(messages []*sessionsv1.Message, issuer, model string) map[string]bool {
 	dropped := map[string]bool{}
 	for _, m := range messages {
@@ -638,9 +628,7 @@ func stripUnverified(messages []*sessionsv1.Message, issuer, model string) map[s
 	return dropped
 }
 
-// Message items a reply came with, replayed as they were with their places in its output so the prompt cache holds: their ids kept where
-// the endpoint takes them, dropped on a turn whose reasoning is replayed with it. A summary merged into the reply rewrote its text, so items
-// kept from before the merge, whose parts hold no end marker of the summary, are stale and none is replayed
+// replayMessages reconstructs carried assistant message items, skipping stale items if a summary was merged without an end marker.
 func replayMessages(kept carried, trimmed, summary bool, rules replayRules) []placed {
 	if summary && len(kept.Messages) > 0 && !slices.ContainsFunc(kept.Messages, func(raw map[string]any) bool {
 		parts, _ := raw["content"].([]any)
@@ -690,7 +678,7 @@ func replayMessages(kept carried, trimmed, summary bool, rules replayRules) []pl
 	return out
 }
 
-// Whether the messages end on the results of the tool calls the last reply made
+// afterTools reports whether messages end with tool results matching the last assistant message's tool calls.
 func afterTools(messages []*sessionsv1.Message) bool {
 	trailing := map[string]bool{}
 	ids := func(raw string) []string {
@@ -733,7 +721,7 @@ func afterTools(messages []*sessionsv1.Message) bool {
 	return false
 }
 
-// Assistant text in content of a reply that should have been a structured tool call
+// Regexes detecting leaked raw tool-call syntax in assistant text.
 var (
 	toolCallLeak = regexp.MustCompile(`(?i)(?:^|[\s>|])to=functions\.[A-Za-z_][\pL\pN_.]*`)
 	shellLeak    = regexp.MustCompile(`(?:^|\n)\s*\{\s*"cmd"\s*:\s*"(?:\\.|[^"\\])*"(?:\s*,\s*"[A-Za-z_][\w-]*"\s*:\s*(?:"(?:\\.|[^"\\])*"|true|false|null|-?\d+(?:\.\d+)?))*\s*\}\s*$`)
@@ -742,7 +730,7 @@ var (
 		`install(?:ing)?|edit(?:ing)?|mak(?:e|ing))\b`)
 )
 
-// Whether reply text carries a tool call the model didn't make as one
+// leaked reports whether assistant text contains unparsed tool-call syntax.
 func leaked(text string) bool {
 	if toolCallLeak.MatchString(text) {
 		return true
@@ -758,10 +746,10 @@ func leaked(text string) bool {
 	return len(lines) > 0 && shellLeadIn.MatchString(strings.TrimSpace(lines[len(lines)-1]))
 }
 
-// Statuses of a response or item that isn't finished
+// unfinished lists response and item statuses that are not yet terminal.
 var unfinished = map[string]bool{"queued": true, "in_progress": true, "incomplete": true}
 
-// Call items the provider's server makes itself, whose status says nothing of the reply
+// serverCalls lists server-executed tool call item types with a status that does not indicate an incomplete turn.
 var serverCalls = map[string]bool{"web_search_call": true, "file_search_call": true, "code_interpreter_call": true, "image_generation_call": true,
 	"computer_call": true, "local_shell_call": true, "mcp_call": true}
 
@@ -770,8 +758,7 @@ func lower(v any) string {
 	return strings.ToLower(strings.TrimSpace(s))
 }
 
-// Parts of a message item as it is kept to replay, each text exactly as it came and a refusal's words as text, and whether any part holds
-// text
+// outputParts extracts text and refusal parts from a message item and reports whether any non-empty text is present.
 func outputParts(item map[string]any) ([]any, bool) {
 	var out []any
 	filled := false
@@ -794,7 +781,7 @@ func outputParts(item map[string]any) ([]any, bool) {
 	return out, filled
 }
 
-// Text of the kept parts of a message item, joined and trimmed as it is shown
+// partsText concatenates and trims text from extracted output parts.
 func partsText(parts []any) string {
 	var b strings.Builder
 	for _, p := range parts {
@@ -805,7 +792,7 @@ func partsText(parts []any) string {
 	return strings.TrimSpace(b.String())
 }
 
-// Text of a reasoning item, its summary first
+// reasoningText extracts text from a reasoning item, preferring its summary.
 func reasoningText(item map[string]any) string {
 	var chunks []string
 	parts, _ := item["summary"].([]any)
@@ -822,7 +809,7 @@ func reasoningText(item map[string]any) string {
 	return strings.TrimSpace(s)
 }
 
-// Message of an error object of a response, by its code and message, otherwise its status
+// responseError formats an error message from a response error object or falls back to state.
 func responseError(object any, state string) string {
 	field := func(name string) string {
 		m, _ := object.(map[string]any)
@@ -845,20 +832,20 @@ func responseError(object any, state string) string {
 	case object != nil:
 		return fmt.Sprint(object)
 	}
-	return fmt.Sprintf("The provider ended the reply with the state %s.", state)
+	return fmt.Sprintf("Provider ended response with status %s.", state)
 }
 
-// A Responses object the provider ended failed or cancelled with a success status, whose error object says why as an error body would
+// softFailed represents a response that returned HTTP 2xx with a failed or cancelled status.
 type softFailed struct {
-	// The fields of the error object that hold text, or its text as the message when it is no object
+	// Error fields extracted from the response error object (or message if non-object).
 	body map[string]any
-	// The code and message of the error object, otherwise the state, as the user reads them
+	// Formatted error code/message or status.
 	message string
 }
 
 func (e *softFailed) Error() string { return e.message }
 
-// Failure of a Responses object whose state is failed or cancelled, nil for any other state
+// softFailure extracts a softFailed error if state is failed or cancelled.
 func softFailure(response map[string]any, state string) *softFailed {
 	if state != "failed" && state != "cancelled" {
 		return nil
@@ -879,10 +866,7 @@ func softFailure(response map[string]any, state string) *softFailed {
 	return &softFailed{body: body, message: responseError(response["error"], state)}
 }
 
-// Error of a failed or cancelled Responses object, read as the error body its error object is: one that a rate limit, a spent quota, a
-// refused sign-in or a context over the model's window explains is that refusal, which another credential or a smaller context answers.
-// Any other is the reply that came back empty, its code kept in its words, which the request is asked again for. The request's own reading
-// of refusals receives only the error returned
+// classified maps a soft failure to a rate-limit, quota, auth, or context error when applicable, or an empty-response error otherwise.
 func (e *softFailed) classified(refused transport.Refused) *provider.APIError {
 	refusal := &transport.StreamError{Body: map[string]any{"error": e.body}, Text: e.message}
 	probe := refused
@@ -894,7 +878,7 @@ func (e *softFailed) classified(refused transport.Refused) *provider.APIError {
 	return refused.Empty(e.message, e)
 }
 
-// Whether a JSON value counts as given: not null, false, zero, nor an empty text, list or object
+// truthy reports whether a JSON value is non-zero and non-empty.
 func truthy(v any) bool {
 	switch t := v.(type) {
 	case nil:
@@ -913,20 +897,19 @@ func truthy(v any) bool {
 	return true
 }
 
-// Reply of a Responses object
+// reply stores normalized output from a Responses object.
 type reply struct {
 	text, reasoning string
 	calls           []*sessionsv1.ToolCall
 	kept            carried
 	finish          string
-	// The provider ended it unfinished because it ran out of output tokens
+	// True if the response stopped due to max_output_tokens.
 	exhausted bool
-	// Text of each message the model wrote while it worked, in the order given, which its reasoning holds as well
+	// Commentary messages emitted while working, also included in reasoning.
 	commentary []string
 }
 
-// The agent message of a reply: its text, reasoning, calls and finish, the notes the model wrote while it worked, and the carrier of what
-// it replays when it carried any
+// message converts the reply to a sessionsv1.Message and attaches its replay carrier if non-empty.
 func (r *reply) message() *sessionsv1.Message {
 	message := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: r.text, Reasoning: r.reasoning, ToolCalls: r.calls,
 		FinishReason: r.finish, Commentary: r.commentary}
@@ -938,13 +921,10 @@ func (r *reply) message() *sessionsv1.Message {
 	return message
 }
 
-// Reply of a Responses object: its text, its reasoning and commentary, its calls under the names the agent knows, the items replayed with
-// it stamped with the endpoint and model that made them and their places in the output, and its finish: incomplete when it isn't done,
-// holds only reasoning from an endpoint whose completed status isn't trusted, or leaked a tool call into its text. Only a reply recovering
-// leaks reads tool call text as a call the model failed to make; a helper's reply keeps such text as its answer
+// normalize parses a Responses API payload into a reply, validating status, extracting output items, and detecting leaked tool calls when recovering.
 func normalize(p *prepared, response map[string]any, issuer, model string, recovering bool) (*reply, error) {
 	state := lower(response["status"])
-	// A failed or cancelled response usually has no output, so its state is read before its output, which would hide its error
+	// Check failed/cancelled status before inspecting output, which is usually empty on failure.
 	if soft := softFailure(response, state); soft != nil {
 		return nil, soft
 	}
@@ -963,7 +943,7 @@ func normalize(p *prepared, response map[string]any, issuer, model string, recov
 		case filtered:
 			output = []any{map[string]any{"type": "message", "role": "assistant", "status": "completed", "content": []any{}}}
 		default:
-			return nil, errors.New("The provider sent back a reply with nothing in it. Send your message again.")
+			return nil, errors.New("Provider returned an empty response. Try sending your message again.")
 		}
 	}
 	var texts, thoughts, said []string
@@ -995,7 +975,7 @@ func normalize(p *prepared, response map[string]any, issuer, model string, recov
 			}
 			if text := partsText(parts); text != "" && isCommentary {
 				thoughts = append(thoughts, text)
-				// Analysis is the model's scratchpad, which stays reasoning alone; commentary is a note shown apart where the profile says
+				// Analysis stays in reasoning only, while commentary is also surfaced separately.
 				if phase == "commentary" {
 					said = append(said, text)
 				}
@@ -1065,7 +1045,7 @@ func normalize(p *prepared, response map[string]any, issuer, model string, recov
 	out.text = text
 	out.reasoning = strings.TrimSpace(strings.Join(thoughts, "\n\n"))
 	out.kept.Reasoning = encrypted
-	// A reply whose text leaked a tool call keeps no message item, and so no note apart, as none of it is replayed as written
+	// Omit carried message items and commentary when tool-call syntax leaked into text.
 	if !leak {
 		out.kept.Messages = messages
 		out.commentary = said
@@ -1088,8 +1068,7 @@ func normalize(p *prepared, response map[string]any, issuer, model string, recov
 	return out, nil
 }
 
-// Reasoning or compaction item kept to replay, stamped with the endpoint and model that made it. nil for one without a blob, and for a
-// transient reasoning item
+// capture extracts an encrypted reasoning or compaction item stamped with its issuer, model, and account.
 func capture(item map[string]any, kind, issuer, model, account string) map[string]any {
 	encrypted, _ := item["encrypted_content"].(string)
 	if encrypted == "" {
@@ -1130,7 +1109,7 @@ func capture(item map[string]any, kind, issuer, model, account string) map[strin
 	return out
 }
 
-// Tool call of an output item, its id the call id it came with, its name the one the agent knows
+// toolCall converts a Responses output item into a sessionsv1.ToolCall with its original tool name.
 func (p *prepared) toolCall(item map[string]any, kind string, index int) *sessionsv1.ToolCall {
 	name, _ := item["name"].(string)
 	key := "input"

@@ -21,30 +21,28 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// File of the state of a profile in its folder: the server its windows run on, with that server's password, which no export carries
+// Per-profile server attachment file storing remote server URL and credentials (excluded from exports).
 const file = "server.bin"
 
-// How long a check that a server answers waits when the window's settings say nothing
+// Default timeout when checking server reachability.
 const reachWait = 5 * time.Second
 
-// What icebath keeps for each profile apart from its settings: the server the windows of this computer on it run on, which each profile sets
-// for itself in a file of its folder only its user reads. The terminal's window connects to the server its profile names as it starts and
-// again whenever it switches to a profile that names another, or the user sets another for its profile
+// State tracks per-profile remote server attachments and active terminal connection state.
 type State struct {
 	config *config.Config
 
 	mu sync.Mutex
-	// Profile the window of this terminal is on and the server it runs on now, empty for this terminal's own
+	// Active profile and connected server URL (empty when using the built-in server)
 	profile, running string
-	// Why the server the window's profile names did not answer or refused its password as the window connected, empty when it took it
+	// Reason the configured remote server could not be reached on startup, or empty
 	unreached string
-	// How long the check as the window connects waits for that server, as the window's settings say. nil until handed over
+	// Timeout provider for startup server checks, or nil
 	wait func() time.Duration
-	// Told of each profile whose server is set, so a window on it connects again
+	// Callbacks notified when a profile's server attachment changes
 	changed []func(profile string)
 }
 
-// Takes how long the check that a server answers waits as the window connects
+// Waiting sets the timeout provider for server reachability checks.
 func (s *State) Waiting(wait func() time.Duration) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -55,23 +53,22 @@ func New(cfg *config.Config) *State {
 	return &State{config: cfg}
 }
 
-// File of the profile's state, refused for a name of no profile
+// path returns the profile's server attachment file path.
 func (s *State) path(profile string) (string, error) {
 	if !config.Named(profile) {
-		return "", fmt.Errorf("%q is not the name of a profile.", profile)
+		return "", fmt.Errorf("%q is not a valid profile name.", profile)
 	}
 	return filepath.Join(s.config.ProfileDir(profile), file), nil
 }
 
-// Says the window of this terminal is on the profile and runs on the server, empty for this terminal's own, and why the server its profile
-// names could not be used, empty when it could
+// Connected records the active profile, connected server URL, and any startup reachability error.
 func (s *State) Connected(profile, running, unreached string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.profile, s.running, s.unreached = profile, running, unreached
 }
 
-// Profile the window of this terminal is on, the one the process started on before the window connects
+// Profile returns the active profile name, falling back to the initial config profile.
 func (s *State) Profile() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -81,29 +78,28 @@ func (s *State) Profile() string {
 	return s.profile
 }
 
-// Server the window of this terminal runs on, empty for this terminal's own
+// Running returns the connected remote server URL, or empty if using the built-in server.
 func (s *State) Running() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.running
 }
 
-// Why the server the window's profile names could not be used as the window connected, empty when it could
+// Unreached returns the startup error if the configured remote server was unreachable.
 func (s *State) Unreached() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.unreached
 }
 
-// Has fn told of each profile whose server is set from now on
+// OnChange registers a callback invoked when a profile's server attachment changes.
 func (s *State) OnChange(fn func(profile string)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.changed = append(s.changed, fn)
 }
 
-// Checks that the server at the address answers and takes its password within the wait the window's settings give, asked through the
-// proxy and with the authorities of the environment of the profile
+// Reach verifies that backend responds and accepts its credentials using the profile's environment and configured timeout.
 func (s *State) Reach(ctx context.Context, profile, backend string) error {
 	s.mu.Lock()
 	wait := reachWait
@@ -114,14 +110,12 @@ func (s *State) Reach(ctx context.Context, profile, backend string) error {
 	return reach(ctx, backend, s.config.In(profile).Getenv, wait)
 }
 
-// Whether the server at the address answers and takes its password, asked through the proxy and with the authorities of the environment
-// of the profile of the settings
+// Answers verifies that backend responds and accepts its credentials using the given config environment.
 func (s *State) Answers(ctx context.Context, cfg *config.Config, backend string) error {
 	return reach(ctx, backend, cfg.Getenv, reachWait)
 }
 
-// Whether the server answers and takes the password in its address within the wait, asked through the proxy and with the authorities of the
-// environment of the profile set to run on it
+// reach performs an HTTP check against backend with basic auth and the profile's proxy/CA environment.
 func reach(ctx context.Context, backend string, env httpx.Env, wait time.Duration) error {
 	u, err := url.Parse(backend)
 	if err != nil {
@@ -140,32 +134,31 @@ func reach(ctx context.Context, backend string, env httpx.Env, wait time.Duratio
 	}
 	response, err := httpx.Client(env, 0).Do(request)
 	if err != nil {
-		return fmt.Errorf("icebath can't reach the server at %s.", Address(backend))
+		return fmt.Errorf("icebath cannot reach the server at %s.", Address(backend))
 	}
 	response.Body.Close()
 	if response.StatusCode == http.StatusUnauthorized {
-		return fmt.Errorf("The server at %s refused the password.", Address(backend))
+		return fmt.Errorf("The server at %s rejected the password.", Address(backend))
 	}
 	return nil
 }
 
-// Server the windows of this computer on the profile run on, empty for each terminal's own. The window's profile when none is named
+// Backend returns the configured remote server URL for profile (empty when using the built-in server).
 func (s *State) Backend(profile string) (string, error) {
 	if profile == "" {
 		profile = s.Profile()
 	}
 	if !s.config.Exists(profile) {
-		return "", fmt.Errorf("There is no profile named %s. Your profiles are in /profiles.", profile)
+		return "", fmt.Errorf("Profile %s does not exist. View profiles with /profiles.", profile)
 	}
 	return s.read(profile)
 }
 
-// Sets the server the windows of this computer on the profile run on, empty for each terminal's own. The window's profile when none is
-// named. The window of this terminal connects again when it is on that profile
+// SetBackend updates the remote server URL for profile, or clears it to restore the built-in server.
 func (s *State) SetBackend(profile, backend string) error {
 	if backend != "" {
 		if u, err := url.Parse(backend); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			return errors.New("That is not an icebath server address. An address starts with http:// or https://, such as " +
+			return errors.New("Invalid server address. Use http:// or https://, for example " +
 				"http://192.168.1.20:" + serverconfig.Port + ".")
 		}
 	}
@@ -173,10 +166,10 @@ func (s *State) SetBackend(profile, backend string) error {
 		profile = s.Profile()
 	}
 	if profile == "" {
-		return errors.New("Pick a profile first. The server address is saved with the profile.")
+		return errors.New("Select a profile first; the server address is saved per profile.")
 	}
 	if !s.config.Exists(profile) {
-		return fmt.Errorf("There is no profile named %s. Your profiles are in /profiles.", profile)
+		return fmt.Errorf("Profile %s does not exist. View profiles with /profiles.", profile)
 	}
 	path, err := s.path(profile)
 	if err != nil {
@@ -204,7 +197,7 @@ func (s *State) SetBackend(profile, backend string) error {
 	return nil
 }
 
-// Server the profile's file names, empty for none
+// read loads the remote server URL from profile's state file.
 func (s *State) read(profile string) (string, error) {
 	path, err := s.path(profile)
 	if err != nil {
@@ -220,13 +213,12 @@ func (s *State) read(profile string) (string, error) {
 	defer f.Close()
 	var read struct{ Backend string }
 	if err := gob.NewDecoder(f).Decode(&read); err != nil {
-		return "", fmt.Errorf("icebath can't read %s, which stores the server for profile %s: %w. Delete the file, then set the server again "+
-			"in /server if you had changed it.", f.Name(), profile, err)
+		return "", fmt.Errorf("Cannot read server config %s for profile %s: %w. Delete the file and reconfigure the server in /server.", f.Name(), profile, err)
 	}
 	return read.Backend, nil
 }
 
-// Removes the state of a deleted profile, so a folder of it that could not be removed names no server
+// Delete removes a deleted profile's state file.
 func (s *State) Delete(profile string) error {
 	path, err := s.path(profile)
 	if err != nil {
@@ -238,7 +230,7 @@ func (s *State) Delete(profile string) error {
 	return nil
 }
 
-// Address of a server as a user reads it, its password left out
+// Address returns a redacted server URL suitable for display without credentials.
 func Address(backend string) string {
 	u, err := url.Parse(backend)
 	if err != nil {

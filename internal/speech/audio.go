@@ -23,11 +23,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Folders a Homebrew or hand built ffmpeg sits in that a program started from a desktop may not have on its PATH
+// localBins lists common Homebrew and local install paths for ffmpeg when launched outside a login shell.
 var localBins = []string{"/opt/homebrew/bin", "/usr/local/bin"}
 
-// Program of the name in the local folders, otherwise on PATH, otherwise in the package store, installed now when the profile allows
-// installs on first use. Empty when there is none
+// program locates executable name in localBins, on PATH, or via the package manager (installing on first use if pkg is non-empty).
 func (j *Job) program(ctx context.Context, name, pkg string) string {
 	for _, dir := range localBins {
 		if candidate := filepath.Join(dir, name); fsx.Executable(candidate) {
@@ -38,17 +37,17 @@ func (j *Job) program(ctx context.Context, name, pkg string) string {
 		return j.Which(name)
 	}
 	found := j.Speech.packages.Program(ctx, j.Config, pkg, name, true)
-	// The call may install it, which the readings of how services stand then look for again
+	// Invalidate cached survey lookups because the call may have installed the package.
 	j.Speech.forget()
 	return found
 }
 
-// ffmpeg of this machine, empty when there is none
+// FFmpeg returns the path to the ffmpeg executable, or empty if unavailable.
 func (j *Job) FFmpeg(ctx context.Context) string {
 	return j.program(ctx, "ffmpeg", speechpackages.FFmpeg)
 }
 
-// ffprobe beside ffmpeg, otherwise of this machine, empty when there is none
+// FFprobe returns the path to ffprobe (checking alongside ffmpeg first), or empty if unavailable.
 func (j *Job) FFprobe(ctx context.Context) string {
 	if ffmpeg := j.FFmpeg(ctx); ffmpeg != "" {
 		beside := filepath.Join(filepath.Dir(ffmpeg), "ffprobe"+filepath.Ext(ffmpeg))
@@ -59,8 +58,7 @@ func (j *Job) FFprobe(ctx context.Context) string {
 	return j.program(ctx, "ffprobe", "")
 }
 
-// Runs a helper program with its output captured in the environment given, such as a job's Environ, this machine's variables alone when
-// nil as Capture takes them: an error naming it for a failure, a non-zero exit or a time out
+// Run executes argv with captured output and timeout using env (or the current environment when nil).
 func Run(ctx context.Context, argv []string, timeout time.Duration, env []string) (*terminal.Captured, error) {
 	captured, err := terminal.Capture(ctx, argv, timeout, env)
 	switch {
@@ -74,7 +72,7 @@ func Run(ctx context.Context, argv []string, timeout time.Duration, env []string
 	return captured, captured.Err(argv)
 }
 
-// What a failed helper said, its error output first, then its output, otherwise the error itself
+// Detail extracts the most useful diagnostic message from captured stderr/stdout or err.
 func Detail(captured *terminal.Captured, err error) string {
 	if exited, ok := errors.AsType[*terminal.ExitError](err); ok {
 		if detail := strings.TrimSpace(exited.Stderr); detail != "" {
@@ -91,7 +89,7 @@ func Detail(captured *terminal.Captured, err error) string {
 	return err.Error()
 }
 
-// Raw little endian PCM in a RIFF WAV
+// WAV wraps raw little-endian PCM bytes in a RIFF WAVE header.
 func WAV(pcm []byte, rate, channels, width int) []byte {
 	align := channels * width
 	var b bytes.Buffer
@@ -111,13 +109,13 @@ func WAV(pcm []byte, rate, channels, width int) []byte {
 	return b.Bytes()
 }
 
-// Header and frames of a PCM WAV
+// Wave stores header metadata and audio frames from a PCM WAV file.
 type Wave struct {
 	Channels, Width, Rate int
 	Frames                []byte
 }
 
-// PCM WAV a file holds, extensible headers of plain PCM included
+// ReadWave reads and parses a PCM WAV file at path.
 func ReadWave(path string) (*Wave, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -164,7 +162,7 @@ func ParseWave(data []byte) (*Wave, error) {
 	return nil, errors.New("WAVE fmt chunk and/or data chunk missing")
 }
 
-// Container of audio bytes by their magic, empty when they match none
+// Container detects the audio container format from leading magic bytes, or returns empty if unknown.
 func Container(head []byte) string {
 	switch {
 	case len(head) >= 8 && string(head[4:8]) == "ftyp":
@@ -193,7 +191,7 @@ func Container(head []byte) string {
 	return ""
 }
 
-// Container of a file by its first bytes
+// sniff reads the leading bytes of path to detect its audio container format.
 func sniff(path string) string {
 	f, err := os.Open(path)
 	if err != nil {
@@ -205,10 +203,10 @@ func sniff(path string) string {
 	return Container(head[:n])
 }
 
-// Arguments of the voip tuned mono Opus encode
+// opusArgs configures ffmpeg for VoIP-tuned mono Opus encoding.
 var opusArgs = []string{"-acodec", "libopus", "-ac", "1", "-b:a", "48k", "-vbr", "on", "-application", "voip", "-compression_level", "10"}
 
-// Encodes audio ffmpeg reads into voip tuned Ogg Opus at the path, in place when it is the source. Empty when ffmpeg is missing or fails
+// Opus transcodes source audio to Ogg Opus at output (supporting in-place conversion), returning empty if ffmpeg is missing or fails.
 func (j *Job) Opus(ctx context.Context, source, output string) string {
 	ffmpeg := j.FFmpeg(ctx)
 	if ffmpeg == "" {
@@ -223,7 +221,7 @@ func (j *Job) Opus(ctx context.Context, source, output string) string {
 	captured, err := Run(ctx, argv, 30*time.Second, j.Environ(nil))
 	if err != nil {
 		os.Remove(work)
-		log.Warn().Msgf("An ffmpeg Ogg/Opus transcode failed for %s: %s", source, strs.Head(Detail(captured, err), 500))
+		log.Warn().Msgf("ffmpeg Ogg/Opus transcode failed for %s: %s", source, strs.Head(Detail(captured, err), 500))
 		return ""
 	}
 	if info, err := os.Stat(work); err != nil || info.Size() == 0 {
@@ -239,17 +237,16 @@ func (j *Job) Opus(ctx context.Context, source, output string) string {
 	return output
 }
 
-// A kind of file chat apps play as a voice message
+// voiceNote describes a chat app voice-message format and how to detect or produce it.
 type voiceNote struct {
-	// Media type of such a file, and the arguments that have ffmpeg make one of other sound
+	// Output MIME type and ffmpeg conversion arguments.
 	mime string
 	args []string
-	// Whether the first bytes of a file say it is one already
+	// Reports whether leading file bytes already match this format.
 	holds func(head []byte) bool
 }
 
-// The kinds of voice message ffmpeg makes, by how the names of their files end: Opus in Ogg tuned for speech, AAC in MPEG-4, and narrow
-// band AMR, which takes an ffmpeg built with the encoder for it
+// voiceNotes maps voice-message extensions to Ogg Opus, MPEG-4 AAC, and narrowband AMR definitions.
 var voiceNotes = map[string]voiceNote{
 	"ogg": {mime: "audio/ogg", args: append(slices.Clone(opusArgs), "-f", "ogg"), holds: func(head []byte) bool {
 		return bytes.HasPrefix(head, []byte("OggS")) && bytes.Contains(head, []byte("OpusHead"))
@@ -260,14 +257,12 @@ var voiceNotes = map[string]voiceNote{
 		holds: func(head []byte) bool { return bytes.HasPrefix(head, []byte("#!AMR\n")) }},
 }
 
-// Media type of the kind of voice message whose files end so, empty for a kind ffmpeg makes none of
+// VoiceNoteType returns the MIME type for a voice-message extension, or empty if unsupported.
 func VoiceNoteType(format string) string {
 	return voiceNotes[Normal(strings.TrimPrefix(format, "."))].mime
 }
 
-// The recording as a file of the kind a chat app plays as a voice message, the kind named by how such a file ends: the file itself when
-// it holds that already, otherwise one made of it in the job's scratch folder, which is the caller's to delete. False where ffmpeg makes
-// none of the kind, is missing, or fails
+// VoiceNote returns source directly if it already matches format, or converts it into a temporary scratch file for the caller to delete.
 func (j *Job) VoiceNote(ctx context.Context, source, format string) (string, bool) {
 	format = Normal(strings.TrimPrefix(format, "."))
 	note, known := voiceNotes[format]
@@ -297,7 +292,7 @@ func (j *Job) VoiceNote(ctx context.Context, source, format string) (string, boo
 	captured, err := Run(ctx, argv, time.Minute, j.Environ(nil))
 	if err != nil {
 		os.Remove(made.Name())
-		log.Warn().Msgf("A voice message could not be created from %s with ffmpeg: %s", source, strs.Head(Detail(captured, err), 500))
+		log.Warn().Msgf("ffmpeg failed to convert %s to voice message: %s", source, strs.Head(Detail(captured, err), 500))
 		return "", false
 	}
 	if info, err := os.Stat(made.Name()); err != nil || info.Size() == 0 {
@@ -307,7 +302,7 @@ func (j *Job) VoiceNote(ctx context.Context, source, format string) (string, boo
 	return made.Name(), true
 }
 
-// Path made absolute, as it is when that fails
+// absolute returns the absolute path, or path unchanged on error.
 func absolute(path string) string {
 	if abs, err := filepath.Abs(path); err == nil {
 		return abs
@@ -315,7 +310,7 @@ func absolute(path string) string {
 	return path
 }
 
-// Path a native engine writes WAV to before it becomes the requested container
+// WAVPath returns the intermediate .wav path for a native engine before container conversion.
 func WAVPath(output string) string {
 	if strings.HasSuffix(output, ".wav") {
 		return output
@@ -323,7 +318,7 @@ func WAVPath(output string) string {
 	return strings.TrimSuffix(output, filepath.Ext(output)) + ".wav"
 }
 
-// Moves the WAV an engine wrote into the requested container, converted with ffmpeg, renamed as it is without one
+// FromWAV converts wav to output via ffmpeg, or renames it directly if ffmpeg is unavailable.
 func (j *Job) FromWAV(ctx context.Context, wav, output string) (string, error) {
 	if wav == output {
 		return output, nil
@@ -339,8 +334,7 @@ func (j *Job) FromWAV(ctx context.Context, wav, output string) (string, error) {
 	return output, nil
 }
 
-// Writes WAV bytes under the path, converted with ffmpeg to the path's container and to voip Opus for .ogg, the raw WAV kept under the
-// path's name without ffmpeg
+// WriteWAV writes wav bytes to output, converting with ffmpeg for non-.wav extensions or writing raw WAV if ffmpeg is missing.
 func (j *Job) WriteWAV(ctx context.Context, wav []byte, output string) (string, error) {
 	if strings.HasSuffix(strings.ToLower(output), ".wav") {
 		return output, os.WriteFile(output, wav, 0o666)
@@ -373,7 +367,7 @@ func (j *Job) WriteWAV(ctx context.Context, wav []byte, output string) (string, 
 	return output, nil
 }
 
-// Seconds of audio a file holds as ffprobe reads it, false when it can't
+// Duration probes the audio duration in seconds using ffprobe.
 func (j *Job) Duration(ctx context.Context, path string) (float64, bool) {
 	ffprobe := j.FFprobe(ctx)
 	if ffprobe == "" {

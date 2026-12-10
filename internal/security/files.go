@@ -22,27 +22,27 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What people other than the owner of a file or folder may do with it
+// Reach describes non-owner permissions on a file or directory.
 type Reach struct {
-	// They may read it, or for a folder list it or open what is in it
+	// Read allows reading the file, listing the directory, or traversing into it.
 	Read bool
-	// They may change it, or for a folder add, rename and remove what is in it
+	// Write allows modifying the file, or adding, renaming, and removing directory entries.
 	Write bool
-	// Who they are in words a user reads, such as every user of this computer
+	// Who is a user-facing description of the non-owner group or accounts with access.
 	Who string
 }
 
-// Whether others may do anything with it
+// Open reports whether non-owners have any read or write access.
 func (r Reach) Open() bool {
 	return r.Read || r.Write
 }
 
-// Subject returns who they are in the form that starts a sentence, and Others when Who is empty
+// Subject returns the capitalized Who label, defaulting to "Others".
 func (r Reach) Subject() string {
 	return strs.Capital(cmp.Or(r.Who, "others"))
 }
 
-// What others may do, in words: read, change, or read and change
+// Said formats non-owner permissions as a verb phrase.
 func (r Reach) Said() string {
 	switch {
 	case r.Read && r.Write:
@@ -55,7 +55,7 @@ func (r Reach) Said() string {
 	return "do nothing with"
 }
 
-// What people other than its owner may do with the file or folder at the path. Nothing for a path that is not there
+// Others returns non-owner permissions for path, or zero Reach if path does not exist.
 func Others(path string) (Reach, error) {
 	info, err := os.Stat(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -67,8 +67,7 @@ func Others(path string) (Reach, error) {
 	return others(path, info)
 }
 
-// Private makes the file or folder at the path private to its owner, the way icebath keeps its own files: only its owner reads and changes
-// it, and on Windows the administrators and the system do too
+// Private restricts path to its owner (plus Administrators and SYSTEM on Windows).
 func Private(path string) error {
 	info, err := os.Stat(path)
 	if err != nil {
@@ -77,8 +76,7 @@ func Private(path string) error {
 	return private(path, info.IsDir())
 }
 
-// Unwritable takes the right to change the file or folder at the path away from everyone but its owner, the administrators and the system.
-// Others keep any right to read or run it that they had
+// Unwritable removes write access from non-owners while preserving existing read and execute permissions.
 func Unwritable(path string) error {
 	info, err := os.Stat(path)
 	if err != nil {
@@ -87,14 +85,12 @@ func Unwritable(path string) error {
 	return unwritable(path, info)
 }
 
-// Whether the user icebath runs as owns the file or folder at the path, so it may change who else may do what with it
+// Owned reports whether the current user owns path.
 func Owned(path string) bool {
 	return owned(path)
 }
 
-// Replaceable returns the folder closest to the path where others may add, rename and remove entries, so they can put another file or
-// folder in its place: the folder itself or one above it. A folder where only the owner of an entry may remove it does not count. It
-// returns an empty path when no such folder exists
+// Replaceable returns the nearest ancestor directory where non-owners can add, rename, or remove entries without sticky-bit protection.
 func Replaceable(path string) (string, error) {
 	path, err := filepath.Abs(fsx.Resolved(path))
 	if err != nil {
@@ -114,9 +110,7 @@ func Replaceable(path string) (string, error) {
 	}
 }
 
-// Swappable returns the findings for a program icebath runs that others can swap for one they wrote, which then runs as the user: others
-// may change its file, or the contents of its folder. Key starts the key for each finding within its check, and what describes the
-// program, such as the icebath program. It returns nil when others can do neither
+// Swappable checks whether non-owners can modify the executable at path or replace it via a writable parent directory.
 func Swappable(path, key, what string) ([]Finding, error) {
 	path = fsx.Resolved(path)
 	var out []Finding
@@ -125,14 +119,14 @@ func Swappable(path, key, what string) ([]Finding, error) {
 		return nil, err
 	}
 	if reach.Write {
-		out = append(out, Finding{Key: key + "file", Severity: High, Title: "Others can change " + what,
-			About: fmt.Sprintf("%s may change %s, so they can make it run anything the next time it starts, as you.", reach.Subject(), path),
-			Fix:   "Let only you change " + path + ".", Repairs: "Takes the right to change " + path + " away from everyone but you.",
+		out = append(out, Finding{Key: key + "file", Severity: High, Title: "Others can modify " + what,
+			About: fmt.Sprintf("%s can modify %s and cause arbitrary code execution as your user on next launch.", reach.Subject(), path),
+			Fix:   "Restrict write access on " + path + " to your user.", Repairs: "Removes write access on " + path + " from everyone except your user.",
 			Repair: func(context.Context) (string, error) {
 				if err := Unwritable(path); err != nil {
 					return "", err
 				}
-				return "Only you may change " + path + " now.", nil
+				return "Restricted write access on " + path + " to your user.", nil
 			}})
 	}
 	folder, err := Replaceable(path)
@@ -140,17 +134,16 @@ func Swappable(path, key, what string) ([]Finding, error) {
 		return nil, err
 	}
 	if folder != "" {
-		finding := Finding{Key: key + "folder", Severity: High, Title: "Others can put another program in place of " + what,
-			About: fmt.Sprintf("Others may change the contents of %s, which contains %s, so they can swap the program for their own, which then "+
-				"runs as you.", folder, path),
-			Fix: "Restrict changes to " + folder + " to you or the administrators, or move the program to your own folder."}
+		finding := Finding{Key: key + "folder", Severity: High, Title: "Others can replace " + what,
+			About: fmt.Sprintf("Others can modify %s, which contains %s, allowing them to swap the executable and run code as your user.", folder, path),
+			Fix:   "Restrict write access on " + folder + " to your user or administrators, or move the executable to a private directory."}
 		if Owned(folder) {
-			finding.Repairs = "Takes the right to change what is in " + folder + " away from everyone but you."
+			finding.Repairs = "Removes write access on " + folder + " from everyone except your user."
 			finding.Repair = func(context.Context) (string, error) {
 				if err := Unwritable(folder); err != nil {
 					return "", err
 				}
-				return "Only you may change what is in " + folder + " now.", nil
+				return "Restricted write access on " + folder + " to your user.", nil
 			}
 		}
 		out = append(out, finding)
@@ -158,9 +151,7 @@ func Swappable(path, key, what string) ([]Finding, error) {
 	return out, nil
 }
 
-// Listening reports whether a listen address, given as host and port, takes connections from other computers. An address with no host or
-// a wildcard host takes them on every network this computer is on, an address on one network takes them only from that network, and a
-// loopback address takes them only from this computer
+// Listening reports whether address accepts connections from non-loopback interfaces.
 func Listening(address string) bool {
 	host, _, err := net.SplitHostPort(strings.TrimSpace(address))
 	if err != nil {
@@ -169,8 +160,7 @@ func Listening(address string) bool {
 	return !httpx.Loopback(host)
 }
 
-// Whether an address is reached unencrypted on another computer: http or ws to a host that is not this computer's loopback, where what
-// goes over it, keys and passwords too, can be read on the way
+// Cleartext reports whether address uses unencrypted http or ws on a non-loopback host.
 func Cleartext(address string) bool {
 	u, err := url.Parse(strings.TrimSpace(address))
 	if err != nil || u.Host == "" {
@@ -183,17 +173,11 @@ func Cleartext(address string) bool {
 	return false
 }
 
-// Shown returns the address for a finding to show: the scheme, host and path without the user info, the query and the fragment. Each run
-// of 32 characters or more in a path segment becomes *** unless the segment is a DevTools target id after /devtools/<kind>/, and the
-// redaction masks every secret it knows whatever the profile says, the values every profile keeps as secrets too, because a service may
-// take its key in any of these places and a finding is shown and kept. A ${NAME} reference names a variable or a secret store and holds
-// no secret, so it shows as written wherever it stands in what is shown: nothing inside it cuts the address, no escaping changes it, and it
-// counts toward no run. An address that does not parse with a host loses the text up to its last @ and from its first ? or #
+// Shown redacts credentials, queries, fragments, and long path tokens from address
+// while preserving ${NAME} references and DevTools target IDs.
 func Shown(address string) string {
 	address = strings.TrimSpace(address)
-	// Each reference is swapped for a stand-in of plain letters and digits while the address is cut into its parts, and goes back in
-	// before the masking. Every stand-in starts and ends with a marker that the address holds in neither case, so no text of the address
-	// reads as a stand-in, not even a scheme that the parse writes in lower case
+	// Temporarily replace ${NAME} references with unique placeholders before URL parsing and redaction.
 	parts := pieces(address)
 	marker := "zq"
 	for strings.Contains(strings.ToLower(address), marker) {
@@ -232,9 +216,7 @@ func Shown(address string) string {
 	return redact.Text("", written.Replace(head)+tokenless(written.Replace(rest)), redact.Mode{Force: true})
 }
 
-// pieces cuts the text into its literal text and its references in turn, each reference the way config.yaml reads one (config.Referencing):
-// ${ up to the first } after it, with something between. Every odd piece is a reference, and every even piece is the literal text before,
-// between or after them, empty where two references touch or at an end
+// pieces splits text into alternating literal segments and ${NAME} references.
 func pieces(text string) []string {
 	var out []string
 	from, at := 0, 0
@@ -266,12 +248,9 @@ var (
 	devtoolsTarget = regexp.MustCompile(`^(?:[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}|[0-9A-Fa-f]{32})$`)
 )
 
-// tokenless returns the path with *** in place of each run of 32 characters or more that a segment after the first has outside its
-// references, keeping a DevTools target id after /devtools/<kind>/, where the kind may be a reference too. A reference stays as written
-// whatever its length, and a slash inside one does not end its segment. The first segment is empty in a parsed path and the host in an
-// address that did not parse
+// tokenless masks path segments of 32+ characters with ***, preserving ${NAME} references and DevTools target IDs.
 func tokenless(path string) string {
-	// Each segment as its pieces: its literal text and its references in turn, a reference at every odd place
+	// Split each path segment into alternating literal text and ${NAME} references.
 	segments := [][]string{{""}}
 	for i, piece := range pieces(path) {
 		last := len(segments) - 1

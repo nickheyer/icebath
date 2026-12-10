@@ -26,7 +26,7 @@ func (s *service) Mount(services *connect.Server) {
 	languagesv1connect.RegisterLanguageServiceHandler(services, s)
 }
 
-// Every language of the profile, English first, each with how much of what icebath says it says in its own words
+// List returns all available languages for the profile with translation coverage.
 func (s *service) List(ctx context.Context, request *languagesv1.ListRequest) (*languagesv1.ListResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -40,7 +40,7 @@ func (s *service) List(ctx context.Context, request *languagesv1.ListRequest) (*
 	return response, nil
 }
 
-// The language of the profile as a window lists it, where its words come from said in the language of the request
+// described builds the protobuf Language summary using the caller's locale for source labels.
 func (s *service) described(ctx context.Context, cfg *config.Config, id string, reference map[string]bool) *languagesv1.Language {
 	known := s.languages.Language(cfg, id).Known()
 	out := &languagesv1.Language{Id: id, Endonym: known.Endonym, English: known.English, Rtl: known.RTL,
@@ -51,7 +51,7 @@ func (s *service) described(ctx context.Context, cfg *config.Config, id string, 
 	return out
 }
 
-// Every entry of a language of the profile from all its layers, which a window speaks it with
+// Catalog returns all merged translation entries for a profile language.
 func (s *service) Catalog(ctx context.Context, request *languagesv1.CatalogRequest) (*languagesv1.CatalogResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -75,7 +75,7 @@ func (s *service) Catalog(ctx context.Context, request *languagesv1.CatalogReque
 	return response, nil
 }
 
-// The language of the profile a value stands for
+// Resolve maps a language name, tag, or locale to its canonical profile language ID.
 func (s *service) Resolve(ctx context.Context, request *languagesv1.ResolveRequest) (*languagesv1.ResolveResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -85,7 +85,7 @@ func (s *service) Resolve(ctx context.Context, request *languagesv1.ResolveReque
 	return &languagesv1.ResolveResponse{Id: id}, nil
 }
 
-// Writes the texts a language of the profile lacks into the profile's own catalogs for a translator
+// Export writes untranslated keys for a profile language to the profile's locales directory.
 func (s *service) Export(ctx context.Context, request *languagesv1.ExportRequest) (*languagesv1.ExportResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {

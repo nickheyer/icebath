@@ -15,15 +15,14 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Defaults for how much approval history the suggestions read. They match the server's defaults.
+// Default parameters matching server defaults for scanning approval history.
 const (
 	readDays   = 90
 	readLeast  = 2
 	readAtMost = 20
 )
 
-// reading is one number the suggestions are read with: its name, description, help line, minimum and current value. An optional reading is
-// 0 while empty.
+// reading defines one editable suggestion query parameter and its current value (0 leaves optional fields unset).
 type reading struct {
 	title, about, help string
 	least              int
@@ -32,17 +31,16 @@ type reading struct {
 	empty              bool
 }
 
-// suggest lists the commands your approval history suggests, most approved first. Enter allows the selected one after a confirmation. Below
-// them are the three numbers used to read the history, each editable in its own field.
+// suggest renders frequently approved commands sorted by count, with Enter allowing the selection and editable query parameters below.
 func (p *page) suggest() tea.Cmd {
 	t := p.kit.Env.Theme
 	days, least, most := readDays, readLeast, readAtMost
 	readings := []reading{
-		{"History", "How far back your approvals are read.", "A number of days. Leave empty to read the whole history.", 1, &days,
+		{"History", "How far back to scan past approvals.", "Number of days; leave blank to scan all history.", 1, &days,
 			func(n int) string { return strs.Count(n, "day") }, true},
-		{"Threshold", "How many times you approved a command before it is suggested.", "A number of times.", 1, &least,
+		{"Threshold", "Minimum user approvals before suggesting a command.", "A number of times.", 1, &least,
 			func(n int) string { return strs.Count(n, "approval") }, false},
-		{"Limit", "The most commands suggested at once.", "A number of commands.", 1, &most,
+		{"Limit", "Maximum commands to suggest at once.", "A number of commands.", 1, &most,
 			func(n int) string { return strs.Count(n, "suggestion") }, false},
 	}
 	var (
@@ -50,9 +48,9 @@ func (p *page) suggest() tea.Cmd {
 		loaded bool
 		err    error
 		list   *cards.List
-		// asked counts reads requested, heard is the last read answered, and told is the read the hub is waiting on (0 when idle).
+		// asked tracks requests started, heard tracks the latest completed request, and told is the active hub request (0 when idle).
 		asked, heard, told uint64
-		// note is the number of the busy note that a reread shows until told answers
+		// note holds the active busy status token until told completes.
 		note int
 	)
 	proposals := func() []*approvalsv1.Proposal { return result.GetProposals() }
@@ -68,8 +66,7 @@ func (p *page) suggest() tea.Cmd {
 		}
 		return &readings[i]
 	}
-	// read fetches the suggestions with the current numbers. A stale answer that arrives after a newer one is dropped, so the list always
-	// matches the latest numbers.
+	// read fetches suggestions for the active query parameters, discarding stale responses after newer requests.
 	read := func() tea.Cmd {
 		asked++
 		ask := asked
@@ -78,7 +75,7 @@ func (p *page) suggest() tea.Cmd {
 		return tui.Async(func() func() tea.Cmd {
 			response, failure := p.service.Suggest(p.kit.Env.Ctx, request)
 			return func() tea.Cmd {
-				// A reread's busy note ends when this read answers, and a note from other work in the meantime stays.
+				// End only this refresh's busy indicator without clearing newer unrelated status notes.
 				if told > 0 && ask >= told {
 					told = 0
 					p.hub.Over(note)
@@ -91,19 +88,19 @@ func (p *page) suggest() tea.Cmd {
 				list.Refresh()
 				switch {
 				case err != nil:
-					return p.hub.Fail("Your approval history could not be read: " + strings.TrimSuffix(lang.Reason(err), ".") + ".")
+					return p.hub.Fail("Could not load approval history: " + strings.TrimSuffix(lang.Reason(err), ".") + ".")
 				case len(proposals()) > 0:
 					return nil
 				case days == 0:
-					return p.hub.Say("No command was approved often enough to suggest.", cards.NoteInfo)
+					return p.hub.Say("No commands have enough approvals to suggest.", cards.NoteInfo)
 				}
-				return p.hub.Say("No command in the last "+strs.Count(days, "day")+" was approved often enough to suggest.", cards.NoteInfo)
+				return p.hub.Say("No commands in the last "+strs.Count(days, "day")+" have enough approvals to suggest.", cards.NoteInfo)
 			}
 		})
 	}
-	// load rereads the suggestions on request. The hub shows a busy note while the previous suggestions stay on screen.
+	// load refreshes suggestions on user request while showing a busy indicator over the existing list.
 	load := func() tea.Cmd {
-		note = p.hub.Busy("Reading your approval history...")
+		note = p.hub.Busy("Scanning approval history...")
 		cmd := read()
 		told = asked
 		return cmd
@@ -115,11 +112,10 @@ func (p *page) suggest() tea.Cmd {
 		Context: cards.HubContext,
 		Primary: "hub.use",
 		Intro: func() []string {
-			return []string{"Commands you approved often, which the agent could run without asking."}
+			return []string{"Frequently approved commands you can allow without approval."}
 		},
 		Columns: []render.Column{{}, {Flex: 1}},
-		// Nothing shows until the first read finishes. Until then the list shows a spinner. The detail pane shows each proposal's
-		// approved commands whole.
+		// Wait for the initial load before rendering rows; detail panes render full unmasked example lists.
 		Rows: func() [][]string {
 			if !loaded {
 				return nil
@@ -129,7 +125,7 @@ func (p *page) suggest() tea.Cmd {
 				rows = append(rows, []string{proposal.GetPattern(), render.Dim("Approved "+strs.Count(int(proposal.GetCount()), "time"), t)})
 			}
 			for _, r := range readings {
-				// A number left empty shows as nothing
+				// Render unset optional parameters as blank.
 				said := ""
 				if !r.empty || *r.value != 0 {
 					said = r.said(*r.value)
@@ -142,7 +138,7 @@ func (p *page) suggest() tea.Cmd {
 			if at(i) != nil {
 				return "Suggestions"
 			}
-			return "Read from your history"
+			return "History settings"
 		},
 		Detail: func(i int) []string {
 			if r := option(i); r != nil {
@@ -152,12 +148,12 @@ func (p *page) suggest() tea.Cmd {
 			if proposal == nil {
 				return nil
 			}
-			covers := "Allowing it lets every command that matches run without asking."
+			covers := "Allowing this lets any matching command run without approval."
 			examples := make([]string, len(proposal.GetExamples()))
 			for i, example := range proposal.GetExamples() {
 				examples[i] = render.Dim(example, t)
 			}
-			return render.Blocks([]string{covers}, render.Section("Commands you approved", examples, t))
+			return render.Blocks([]string{covers}, render.Section("Approved commands", examples, t))
 		},
 		Facts: func(i int) []render.Fact {
 			if proposal := at(i); proposal != nil {
@@ -186,16 +182,16 @@ func (p *page) suggest() tea.Cmd {
 					return nil
 				}
 				pattern := proposal.GetPattern()
-				l.Confirm(cards.Question{Text: "Let " + pattern + " run without asking? The agent then runs it each time without a question.",
+				l.Confirm(cards.Question{Text: "Allow " + pattern + " without approval? Matching commands will run automatically without prompting.",
 					Verb: "Allow"}, func() tea.Cmd {
 					p.hub.Busy("Saving...")
 					return tui.Call(p.hub, func() (*approvalsv1.AllowResponse, error) {
 						return p.service.Allow(p.kit.Env.Ctx, &approvalsv1.AllowRequest{Profile: p.profile, Patterns: []string{pattern}})
 					}, func(response *approvalsv1.AllowResponse) tea.Cmd {
 						if len(response.GetAdded()) == 0 {
-							return p.hub.Say(pattern+" is allowed already.", cards.NoteInfo)
+							return p.hub.Say(pattern+" is already allowed.", cards.NoteInfo)
 						}
-						// The suggestions are reread under the note that says what was allowed. A separate "reading" note would replace it.
+						// Refresh suggestions under the completion notification without replacing it with another busy note.
 						return tea.Batch(p.hub.Done(pattern+" now runs without asking."), read(), p.load(nil))
 					})
 				})
@@ -209,8 +205,7 @@ func (p *page) suggest() tea.Cmd {
 	return tea.Batch(p.hub.Push(list), read())
 }
 
-// reread asks for one of the suggestion numbers, then rereads the suggestions. An optional number opens empty while unset, and an empty
-// answer keeps it unset.
+// reread prompts for one query parameter value and reloads suggestions; optional fields allow empty input to mean 0.
 func (p *page) reread(r *reading, load func() tea.Cmd) tea.Cmd {
 	value := strconv.Itoa(*r.value)
 	if r.empty && *r.value == 0 {
@@ -231,7 +226,7 @@ func (p *page) reread(r *reading, load func() tea.Cmd) tea.Cmd {
 			return ""
 		}}
 	done := func(typed string) tea.Cmd {
-		// An empty answer is 0, which reads the whole history
+		// Empty input resets optional fields to 0 to scan all history.
 		n, _ := strconv.Atoi(typed)
 		*r.value = n
 		return load()

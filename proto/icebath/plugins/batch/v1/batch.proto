@@ -5,63 +5,63 @@ package icebath.plugins.batch.v1;
 import "google/protobuf/timestamp.proto";
 
 service BatchService {
-  // Batches of the profile, newest first, the toolset distributions a batch samples from, and what a new batch takes when it names nothing
+  // Lists profile batches (newest first), available toolset distributions, and default batch options.
   rpc List(ListRequest) returns (ListResponse);
-  // One batch: how it stands, its statistics and the end of its log
+  // Returns a batch's status, aggregated statistics, and trailing log lines.
   rpc Get(NameRequest) returns (GetResponse);
-  // Rows of a batch as they came out, those of one state when given
+  // Returns batch rows, optionally filtered by state.
   rpc Rows(RowsRequest) returns (RowsResponse);
-  // Starts a batch over a dataset, each row a run of the agent
+  // Starts a new batch job running the agent on each dataset row.
   rpc Start(StartRequest) returns (BatchResponse);
-  // Stops a batch going on, the rows it finished kept
+  // Stops an active batch while preserving completed rows.
   rpc Stop(NameRequest) returns (ChangeResponse);
-  // Goes on with a batch that stopped or failed, the rows it finished not run again and those that failed tried again
+  // Resumes a stopped or failed batch, skipping completed rows and retrying failed rows.
   rpc Continue(NameRequest) returns (BatchResponse);
-  // Removes a batch, its files and the sessions of its rows
+  // Deletes a batch, its output files, and its row sessions.
   rpc Remove(NameRequest) returns (ChangeResponse);
 }
 
-// What a batch runs and how
+// Configuration options for a batch run.
 message Options {
-  // Name of the batch and of its folder
+  // Batch name and directory name.
   string name = 1;
-  // JSONL file of the rows, each an object with a prompt
+  // Path to the input JSONL dataset where each row object has a prompt.
   string dataset = 2;
-  // Rows of one batch of the dataset, which one worker runs in turn, and the batches run at the same time
+  // Sub-batch size per worker and number of concurrent workers.
   int32 batch_size = 3;
   int32 workers = 4;
-  // Distribution the toolsets of each row are sampled from
+  // Toolset distribution name used to sample per-row toolsets.
   string distribution = 5;
-  // Toolsets every row is held to when restricted, the distribution unused
+  // Fixed toolsets applied to every row when restricted is true (overrides distribution).
   repeated string toolsets = 6;
   bool restricted = 7;
-  // Most model calls of a row, zero for the profile's own limit
+  // Maximum model turns per row; 0 uses the profile default.
   int32 max_turns = 8;
-  // Provider and model the rows run on, and how hard the model thinks. The profile's own when empty
+  // Provider, model, and reasoning effort; empty values use the profile defaults.
   string provider = 9;
   string model = 10;
   string effort = 11;
-  // What the agent is told on top of what every session is told, kept out of the trajectories
+  // Additional system instructions excluded from exported trajectories.
   string instructions = 12;
-  // JSON file of messages every model call sends ahead of a row's conversation
+  // Path to a JSON file of prefill messages prepended to every model call.
   string prefill = 13;
-  // First rows of the dataset run, zero for all of them
+  // Maximum number of initial dataset rows to run; 0 runs all rows.
   int32 max_samples = 14;
-  // Longest a row may take in seconds, zero for no limit
+  // Per-row timeout in seconds; 0 disables the timeout.
   int32 row_timeout = 15;
-  // Times a row that failed is tried again before the batch goes on
+  // Number of retries for a failed row before moving on.
   int32 retries = 16;
-  // A row none of whose replies holds reasoning is discarded
+  // Discard rows if no reply contains reasoning content.
   bool require_reasoning = 17;
-  // The trajectories are compressed to the token budget once the batch ends
+  // Compress output trajectories to the target token budget after batch completion.
   bool compress = 18;
-  // How fast the provider serves the rows: normal, slow, fast or ultrafast. Empty for Speed of the batch settings
+  // Provider speed tier ("normal", "slow", "fast", or "ultrafast"); empty uses the batch settings default.
   string speed = 19;
-  // Folders its rows change without asking, besides each row's folder
+  // Additional writable directories beyond each row's working directory.
   repeated string writable = 20;
 }
 
-// Tokens and money a batch or a row took
+// Token counts, API call count, and cost for a batch or row.
 message Usage {
   int64 input = 1;
   int64 output = 2;
@@ -74,75 +74,75 @@ message Usage {
 
 message Batch {
   Options options = 1;
-  // running, stopped, done, failed, or cut when the icebath that ran it ended first
+  // Batch state: "running", "stopped", "done", "failed", or "cut".
   string state = 2;
   google.protobuf.Timestamp started = 3;
   google.protobuf.Timestamp ended = 4;
-  // Why it stopped or failed
+  // Stop or failure reason.
   string reason = 5;
-  // Rows of the dataset, and how many ended each way
+  // Total dataset rows and counts per terminal/active state.
   int32 total = 6;
   int32 done = 7;
   int32 discarded = 8;
   int32 failed = 9;
   int32 running = 10;
-  // Rows done before this run of it, which it did not run again
+  // Rows already completed in an earlier run and skipped during resume.
   int32 skipped = 11;
-  // Batches of this run of it, and how many ended
+  // Total sub-batches in this run and count completed.
   int32 batches = 12;
   int32 batches_done = 13;
   Usage usage = 14;
-  // Folder of its files
+  // Batch output directory.
   string folder = 15;
-  // It runs in this icebath
+  // True if the batch is running in the current icebath instance.
   bool here = 16;
-  // File of every trajectory combined, and the compressed one, once written
+  // Paths to the combined trajectory file and compressed trajectory file once written.
   string trajectories = 17;
   string compressed = 18;
-  // Id of the compression of its trajectories, which the Trajectories screen and /trajectory show follow
+  // Compression job ID for this batch's trajectories.
   string compression = 19;
 }
 
-// One row of a batch as it came out
+// Result state for a single dataset row.
 message Row {
-  // Place of the row in the dataset, from 0
+  // Zero-based row index in the dataset.
   int32 index = 1;
-  // running, done, discarded, failed or stopped
+  // Row state: "running", "done", "discarded", "failed", or "stopped".
   string state = 2;
-  // Session the row ran in, and its run
+  // Session ID and run ID for the row.
   string session = 3;
   string run = 4;
   int32 attempts = 5;
-  // Why it failed or was discarded
+  // Failure or discard reason.
   string error = 6;
   google.protobuf.Timestamp started = 7;
   google.protobuf.Timestamp ended = 8;
   Usage usage = 9;
-  // Toolsets it was given
+  // Toolsets assigned to the row.
   repeated string toolsets = 10;
-  // Its last reply ended in an answer, or used every model call it may make
+  // Flags indicating whether the row finished with a final answer or hit the turn limit.
   bool completed = 11;
   bool partial = 12;
   int32 tool_calls = 13;
-  // Start of its prompt
+  // Truncated prefix of the row prompt.
   string prompt = 14;
 }
 
-// Calls of one tool across the rows
+// Aggregated call metrics for a single tool.
 message ToolStat {
   string name = 1;
   int32 count = 2;
   int32 success = 3;
   int32 failure = 4;
-  // Percent of the calls judged that succeeded and failed
+  // Success and failure rates as percentages of evaluated calls.
   double success_rate = 5;
   double failure_rate = 6;
 }
 
 message Statistics {
-  // Busiest first
+  // Per-tool statistics ordered by call count descending.
   repeated ToolStat tools = 1;
-  // Replies of the agent, and how many held reasoning
+  // Total assistant turns and counts with/without reasoning.
   int32 assistant_turns = 2;
   int32 with_reasoning = 3;
   int32 without_reasoning = 4;
@@ -151,30 +151,30 @@ message Statistics {
   Usage usage = 7;
 }
 
-// A toolset distribution: the chance each toolset is given to a row
+// Weighted toolset sampling distribution.
 message Distribution {
   string name = 1;
   string description = 2;
   repeated Chance chances = 3;
-  // One of the user's own rather than built in
+  // True for user-defined distributions rather than built-in ones.
   bool own = 4;
 }
 
 message Chance {
-  // Toolsets or tools given together, joined by +
+  // Toolsets or tools combined with "+".
   string toolsets = 1;
   int32 percent = 2;
 }
 
 message ListRequest {
-  // Profile of the batches, the one in use when empty
+  // Target profile name; defaults to the active profile when empty.
   string profile = 1;
 }
 
 message ListResponse {
   repeated Batch batches = 1;
   repeated Distribution distributions = 2;
-  // What a batch takes when it names nothing, as the settings say
+  // Default batch options from settings.
   Options defaults = 3;
 }
 
@@ -186,29 +186,29 @@ message NameRequest {
 message GetResponse {
   Batch batch = 1;
   Statistics statistics = 2;
-  // Last lines of its log, oldest first
+  // Trailing log lines in chronological order.
   repeated string log = 3;
 }
 
 message RowsRequest {
   string profile = 1;
   string name = 2;
-  // One state alone, every row when empty
+  // Optional state filter; empty returns all rows.
   string state = 3;
   int32 offset = 4;
-  // Rows at most, 200 when zero
+  // Maximum rows to return; defaults to 200 when 0.
   int32 limit = 5;
 }
 
 message RowsResponse {
   repeated Row rows = 1;
-  // Rows that match in all
+  // Total number of matching rows.
   int32 total = 2;
 }
 
 message StartRequest {
   string profile = 1;
-  // What the batch runs. What it leaves empty the settings give
+  // Batch options; unset fields fall back to settings defaults.
   Options options = 2;
 }
 
@@ -217,6 +217,6 @@ message BatchResponse {
 }
 
 message ChangeResponse {
-  // What a user is told of it
+  // Status summary message.
   string message = 1;
 }

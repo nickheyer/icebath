@@ -11,12 +11,12 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// How long work may wait for the wall before it is worth a look
+// longWait is how long a task can wait for AC power before doctor warns.
 const longWait = 24 * time.Hour
 
 type checks struct{}
 
-// Registers the check of the background work waiting for the computer to be plugged in
+// Register adds the check for background tasks waiting on AC power.
 func Register(host *doctor.Doctor) {
 	host.Register(checks{})
 }
@@ -28,23 +28,22 @@ func (checks) Checks(*config.Config) []doctor.Check {
 	return []doctor.Check{{Name: "power.waiting", Title: "Work waiting for power", Area: doctor.AreaSystem, Order: 40, Run: waiting}}
 }
 
-// Background work On battery has held a day or more, which goes undone while the computer stays off the wall. The work held for less
-// noted, and nothing held said so
+// waiting reports paused background tasks, warning if any have waited at least longWait for AC power.
 func waiting(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	var out []doctor.Finding
 	for _, w := range power.Waiting(cfg) {
 		key := "waiting:" + w.Kind + ":" + w.What
 		if time.Since(w.Since) < longWait {
-			out = append(out, doctor.Finding{Status: doctor.Note, Text: w.What + " waits for the computer to be plugged in", Detail: w.Why,
+			out = append(out, doctor.Finding{Status: doctor.Note, Text: w.What + " is waiting for AC power", Detail: w.Why,
 				Key: key})
 			continue
 		}
-		out = append(out, doctor.Finding{Status: doctor.Warn, Text: w.What + " has waited " + strs.Rounded(time.Since(w.Since)) +
-			" for the computer to be plugged in", Detail: w.Why, Key: key,
-			Fix: "Plug the computer in, or let " + power.Title(w.Kind) + " run on battery in Settings, On battery."})
+		out = append(out, doctor.Finding{Status: doctor.Warn, Text: w.What + " has been waiting " + strs.Rounded(time.Since(w.Since)) +
+			" for AC power", Detail: w.Why, Key: key,
+			Fix: "Plug in AC power, or allow " + power.Title(w.Kind) + " on battery in Settings, On battery."})
 	}
 	if len(out) == 0 {
-		out = append(out, doctor.Finding{Status: doctor.Good, Text: "No background work waits for the computer to be plugged in"})
+		out = append(out, doctor.Finding{Status: doctor.Good, Text: "No background tasks are waiting for AC power"})
 	}
 	return out, nil
 }

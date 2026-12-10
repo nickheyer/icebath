@@ -13,16 +13,14 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Least time between two posts in one chat, as Telegram lets a bot post about once a second there, the longest Telegram may have the bot
-// leave a chat alone that is kept to, and how long a chat whose typing failed in a way that passes is shown no typing
+// Per-chat pacing interval, maximum stored flood cooldown, and typing indicator cooldown.
 const (
 	paceGap    = time.Second
 	quietMost  = 5 * time.Minute
 	typingRest = 30 * time.Second
 )
 
-// One chat's turn at being posted to: whether a post holds it, the posts waiting for it in the order they came, when the next post may
-// go, and until when Telegram asked the bot to leave the chat alone
+// turn serializes outbound API calls for one chat and tracks its flood-wait cooldown.
 type turn struct {
 	held    bool
 	waiting []chan struct{}
@@ -30,19 +28,16 @@ type turn struct {
 	quiet   time.Time
 }
 
-// Why nothing was posted in a chat Telegram asked the bot to leave alone for a while, which the host tries again after
+// hush indicates a chat is temporarily rate-limited by Telegram.
 type hush struct {
 	left time.Duration
 }
 
 func (h *hush) Error() string {
-	return fmt.Sprintf("Telegram asked the bot to wait %s before it writes in this chat again.", strs.Span(h.left))
+	return fmt.Sprintf("Telegram rate-limited this chat; retry in %s.", strs.Span(h.left))
 }
 
-// Posts in the chat in its turn: after the posts asked for before it, first come first served, and a second after the last one went. A
-// chat Telegram asked the bot to leave alone is not posted to until then, and a flood wait Telegram asks for that the call did not sit
-// out keeps the chat so for as long. Either is a failure the host tries again only once that wait is over, so what it changes often, such
-// as the lines of tool progress, waits for the next change rather than taking the chat for one that takes no change
+// paced serializes post per chat with at least paceGap between calls and enforces any active flood-wait cooldown.
 func (b *bot) paced(ctx context.Context, chat string, post func() error) error {
 	b.mu.Lock()
 	t := b.turns[chat]
@@ -67,7 +62,7 @@ func (b *bot) paced(ctx context.Context, chat string, post func() error) error {
 				t.waiting = slices.Delete(t.waiting, at, at+1)
 			}
 			b.mu.Unlock()
-			// The turn came as the wait ended, so it goes to the next
+			// If our turn arrived concurrently with context cancellation, pass it to the next waiter.
 			if at < 0 {
 				b.pass(chat, t)
 			}
@@ -102,7 +97,7 @@ func (b *bot) paced(ctx context.Context, chat string, post func() error) error {
 	return err
 }
 
-// Hands the chat's turn to the post that waited longest, and lets go of the turns of chats nothing waits for that may be posted to at once
+// pass wakes the next queued caller for chat or releases the turn and prunes idle entries.
 func (b *bot) pass(chat string, t *turn) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -121,7 +116,7 @@ func (b *bot) pass(chat string, t *turn) {
 	}
 }
 
-// Whether the chat is shown no typing now, as showing it failed lately in a way that passes
+// resting reports whether typing indicators are temporarily suppressed for chat due to a recent transient error.
 func (b *bot) resting(chat string) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -133,8 +128,7 @@ func (b *bot) resting(chat string) bool {
 	return ok
 }
 
-// Notes how showing typing in the chat went: a failure that passes, such as Telegram asking for a wait or being out of reach, leaves the
-// chat without typing for a while, as long as Telegram asked. Anything else shows it again from the next time
+// typed updates the typing indicator cooldown for chat based on the sendChatAction result.
 func (b *bot) typed(chat string, err error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()

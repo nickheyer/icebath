@@ -5,38 +5,38 @@ package icebath.plugins.kanban.v1;
 import "google/protobuf/timestamp.proto";
 
 service KanbanService {
-  // Boards of this computer, the one in use marked, with how many tasks each column of each holds
+  // Lists all local boards, marking the active board and including per-column task counts.
   rpc Boards(BoardsRequest) returns (BoardsResponse);
-  // Makes a board, or changes the one the slug names
+  // Creates a new board or updates an existing board identified by slug.
   rpc SaveBoard(SaveBoardRequest) returns (BoardsResponse);
-  // Makes the board the one in use where none is named
+  // Sets the default active board.
   rpc UseBoard(UseBoardRequest) returns (BoardsResponse);
-  // Archives the board, which can be brought back, or deletes it for good
+  // Archives a board (reversible) or permanently deletes it.
   rpc RemoveBoard(RemoveBoardRequest) returns (BoardsResponse);
-  // Columns and tasks of a board, highest priority first, with the profiles that can take them
+  // Lists columns and tasks for a board ordered by priority, along with eligible assignee profiles.
   rpc Tasks(TasksRequest) returns (TasksResponse);
-  // One task whole: its links, comments, runs, attachments, warnings and the moves it can make
+  // Returns full task details including dependencies, comments, runs, attachments, warnings, and available transitions.
   rpc Task(TaskRequest) returns (TaskResponse);
-  // Makes a task, or changes the title, details or priority of the one the id names
+  // Creates a task or updates the title, body, or priority of an existing task.
   rpc Save(SaveRequest) returns (TaskResponse);
-  // Moves the task by one of the moves it offers
+  // Transitions a task using one of its available move verbs.
   rpc Move(MoveRequest) returns (TaskResponse);
-  // Adds a comment to the task, which its worker reads
+  // Appends a comment to a task for its assigned worker.
   rpc Comment(CommentRequest) returns (TaskResponse);
-  // Gives the task to a profile, or to nobody
+  // Assigns a task to a profile or unassigns it.
   rpc Assign(AssignRequest) returns (TaskResponse);
-  // Archives the task, or deletes an archived one for good
+  // Archives a task or permanently deletes an already archived task.
   rpc Remove(RemoveRequest) returns (RemoveResponse);
-  // Events of a board or of one task after a cursor, oldest first. The newest page for no cursor
+  // Lists board or task events in chronological order after a cursor, or returns the most recent page when unset.
   rpc Events(EventsRequest) returns (EventsResponse);
-  // Runs words of /kanban and gives what they answered
+  // Executes a /kanban CLI subcommand and returns its output.
   rpc Command(CommandRequest) returns (CommandResponse);
 }
 
 message BoardsRequest {
-  // Profile asking, the one in use when empty
+  // Target profile. Defaults to the active profile when empty.
   string profile = 1;
-  // Archived boards too
+  // Includes archived boards.
   bool archived = 2;
 }
 
@@ -44,58 +44,58 @@ message Board {
   string slug = 1;
   string name = 2;
   string description = 3;
-  // Emoji or character shown before its name
+  // Leading emoji or icon character.
   string icon = 4;
-  // Hex color, such as #8b5cf6
+  // Hex color code (e.g., "#8b5cf6").
   string color = 5;
-  // Repository its worktree tasks are made in
+  // Repository path where worktree tasks are created.
   string workdir = 6;
-  // The board in use where none is named
+  // True if this is the default active board.
   bool current = 7;
   bool archived = 8;
-  // Tasks of each status, archived ones left out, and in all
+  // Task counts by status (excluding archived) and total active count.
   map<string, int32> counts = 9;
   int32 total = 10;
-  // Id of the project its new tasks are linked to, empty for none, and its title
+  // Default project ID for new tasks (empty if none) and its title.
   string project = 11;
   string project_title = 12;
-  // Folders its workers change without asking when a task names none
+  // Default writable directories for workers when not overridden by a task.
   repeated string writable = 13;
 }
 
-// A project of this computer, a named group of folders its tasks work in
+// Local project representing a named group of working directories.
 message Project {
   string id = 1;
   string slug = 2;
-  // Name as a user reads it, its mark before it
+  // Display title with leading icon.
   string title = 3;
 }
 
 message BoardsResponse {
   repeated Board boards = 1;
-  // Slug of the board in use where none is named
+  // Slug of the active default board.
   string current = 2;
-  // What a change did, for the user
+  // Human-readable summary of the applied change.
   string message = 3;
-  // Projects not archived a board can be bound to
+  // Active projects available for linking to a board.
   repeated Project projects = 4;
 }
 
 message SaveBoardRequest {
   string profile = 1;
   string slug = 2;
-  // Makes it, or brings back an archived one of the slug
+  // Creates a new board or restores an archived board with the same slug.
   bool create = 3;
   optional string name = 4;
   optional string description = 5;
   optional string icon = 6;
   optional string color = 7;
   optional string workdir = 8;
-  // Makes it the board in use as well
+  // Also sets this board as the active default.
   bool use = 9;
-  // Project by its id, slug or name. Empty or none for none
+  // Linked project ID, slug, or name; empty or "none" unlinks.
   optional string project = 10;
-  // The board's default Writable folders. Unset keeps them
+  // Default writable directories; unset preserves existing settings.
   Folders writable = 11;
 }
 
@@ -107,15 +107,15 @@ message UseBoardRequest {
 message RemoveBoardRequest {
   string profile = 1;
   string slug = 2;
-  // Deletes it for good rather than archiving it
+  // Permanently deletes the board instead of archiving.
   bool delete = 3;
 }
 
 message Column {
-  // Status of the tasks under it, and what a user calls it
+  // Column status key and display label.
   string key = 1;
   string label = 2;
-  // Tasks it holds
+  // Number of tasks in this column.
   int32 count = 3;
 }
 
@@ -123,72 +123,72 @@ message Row {
   string id = 1;
   string title = 2;
   string status = 3;
-  // Profile that takes it, empty for nobody
+  // Assigned profile name, or empty if unassigned.
   string assignee = 4;
   int32 priority = 5;
-  // Profile or worker that made it
+  // Creator profile or worker identifier.
   string created_by = 6;
   google.protobuf.Timestamp created = 7;
   google.protobuf.Timestamp started = 8;
   google.protobuf.Timestamp completed = 9;
-  // Skills its worker loads
+  // Skill names loaded by the worker.
   repeated string skills = 10;
-  // Model, provider and reasoning effort its worker runs on, the profile's own for each left empty
+  // Worker overrides for model, provider, and reasoning effort; empty values use profile defaults.
   string model = 11;
   string provider = 12;
   string effort = 13;
   string result = 14;
   string last_error = 15;
-  // What a blocked task waits on: dependency, needs_input, capability or transient, empty for none named
+  // Block reason: "dependency", "needs_input", "capability", "transient", or empty.
   string block_kind = 16;
   string tenant = 17;
-  // Failed runs in a row
+  // Consecutive failed run count.
   int32 failures = 18;
-  // An attempt of it runs in some icebath now, and in this one
+  // Whether an execution attempt is active anywhere (live) or in this process (here).
   bool live = 19;
   bool here = 20;
-  // Tasks it waits on, and tasks that wait on it
+  // Upstream dependency count (parents) and downstream dependent count (children).
   int32 parents = 21;
   int32 children = 22;
   string body = 23;
-  // Kind and folder of its workspace, and the branch of a worktree
+  // Workspace type or path, and git branch for worktrees.
   string workspace = 24;
   string branch = 25;
-  // When a scheduled task wakes and goes back to work, unset for one that waits for an unblock
+  // Scheduled resume timestamp; unset if waiting on a manual unblock.
   google.protobuf.Timestamp until = 26;
-  // Title of the project the task is linked to, its id when the project is gone, empty for none
+  // Linked project title (falls back to ID if deleted), or empty if unlinked.
   string project = 27;
-  // Folders its worker changes without asking, besides the session's folder
+  // Additional directories the worker may edit without prompting.
   repeated string writable = 28;
 }
 
 message TasksRequest {
   string profile = 1;
-  // The board in use when empty
+  // Target board slug. Uses the active board when empty.
   string board = 2;
-  // Archived tasks too, under a column of their own
+  // Includes archived tasks in a dedicated column.
   bool archived = 3;
-  // Only the tasks of the profile and of the tenant, every task when empty
+  // Optional filters by assignee profile and tenant.
   string assignee = 4;
   string tenant = 5;
 }
 
 message TasksResponse {
-  // Slug and name of the board read
+  // Board slug and display name.
   string board = 1;
   string name = 2;
   repeated Column columns = 3;
   repeated Row tasks = 4;
-  // Profiles a task can be given to
+  // Eligible assignee profile names.
   repeated string assignees = 5;
-  // Why ready tasks of a profile wait, one line each
+  // Reasons ready tasks are waiting per profile.
   repeated string waits = 6;
-  // Ready work stayed with nothing started for several passes, empty otherwise
+  // Warning message if ready tasks stalled across multiple dispatch passes.
   string stuck = 7;
-  // Projects not archived a new task can be linked to, and the id of the board's own
+  // Active projects available for linking, plus the board's default project ID.
   repeated Project projects = 8;
   string project = 9;
-  // Title of the board's own project, archived ones too, its id when the project is gone
+  // Title of the board's linked project (including archived; falls back to ID if deleted).
   string project_title = 10;
 }
 
@@ -208,15 +208,15 @@ message Comment {
 message Run {
   int64 id = 1;
   string profile = 2;
-  // Empty while it goes on
+  // Run outcome; empty while in progress.
   string outcome = 3;
   string summary = 4;
   string error = 5;
   google.protobuf.Timestamp started = 6;
   google.protobuf.Timestamp ended = 7;
-  // Session its worker works in, empty before it has one
+  // Worker session ID, or empty before assignment.
   string session = 8;
-  // ready or review
+  // Execution lane: "ready" or "review".
   string lane = 9;
 }
 
@@ -224,29 +224,29 @@ message Attachment {
   int64 id = 1;
   string name = 2;
   string content_type = 3;
-  // Bytes
+  // File size in bytes.
   int64 size = 4;
-  // Who attached it
+  // Author who uploaded the attachment.
   string by = 5;
-  // Where the copy is kept on this computer
+  // Local file path to the stored copy.
   string path = 6;
   google.protobuf.Timestamp at = 7;
 }
 
 message Action {
   string label = 1;
-  // /kanban words it runs, empty for an action of the screen
+  // /kanban subcommand string, or empty for UI-only actions.
   string command = 2;
-  // command, reclaim, reassign or comment
+  // Action type: "command", "reclaim", "reassign", or "comment".
   string kind = 3;
-  // The one to try first
+  // True if this is the recommended action.
   bool suggested = 4;
 }
 
 message Warning {
-  // What it warns of, as the board names it
+  // Warning type identifier.
   string kind = 1;
-  // warning, error or critical
+  // Severity level: "warning", "error", or "critical".
   string severity = 2;
   string title = 3;
   string detail = 4;
@@ -255,11 +255,11 @@ message Warning {
 
 message Move {
   string verb = 1;
-  // Column it leads to
+  // Target status column.
   string to = 2;
-  // What the move means for the task
+  // Description of the transition effect.
   string about = 3;
-  // It asks why
+  // True if this transition prompts for a reason.
   bool asks = 4;
 }
 
@@ -273,29 +273,29 @@ message TaskResponse {
   repeated Attachment attachments = 7;
   repeated Warning warnings = 8;
   repeated Move moves = 9;
-  // What a change did, for the user
+  // Human-readable summary of the applied change.
   string message = 10;
 }
 
 message SaveRequest {
   string profile = 1;
   string board = 2;
-  // Empty makes a task
+  // Task ID; empty creates a new task.
   string id = 3;
   optional string title = 4;
   optional string body = 5;
   optional int32 priority = 6;
-  // For a new task: who takes it, the skills it loads, its effort, whether it waits in triage, and what it waits on
+  // Creation-only options: assignee, skills, reasoning effort, initial triage flag, and parent dependency IDs.
   string assignee = 7;
   repeated string skills = 8;
   string effort = 9;
   bool triage = 10;
   repeated string parents = 11;
-  // Session of the window that makes it, which follows it
+  // Originating session ID for tracking.
   string session = 12;
-  // For a new task: the project to link it to by its id, none for none, the board's own when empty
+  // Creation-only project ID; "none" leaves unlinked, empty uses the board default.
   string project = 13;
-  // Folders its worker changes without asking. Unset keeps them
+  // Writable directory overrides; unset preserves existing settings.
   Folders writable = 14;
 }
 
@@ -303,13 +303,13 @@ message MoveRequest {
   string profile = 1;
   string board = 2;
   string id = 3;
-  // One of the moves the task offers
+  // Transition verb from the task's available moves.
   string verb = 4;
-  // Why, kept as a comment on the task. The summary of a completion or of a review asked
+  // Transition reason or summary, recorded as a task comment.
   string reason = 5;
-  // When a scheduled task wakes and goes back to work, unset for one that waits for an unblock
+  // Scheduled resume timestamp; unset if waiting on a manual unblock.
   google.protobuf.Timestamp until = 6;
-  // What a blocked task waits on: dependency, needs_input, capability or transient, empty for none named
+  // Block reason: "dependency", "needs_input", "capability", "transient", or empty.
   string kind = 7;
 }
 
@@ -324,9 +324,9 @@ message AssignRequest {
   string profile = 1;
   string board = 2;
   string id = 3;
-  // Empty gives it to nobody
+  // Target assignee profile, or empty to unassign.
   string assignee = 4;
-  // Stops the worker that runs it first
+  // Stops any currently running worker before reassigning.
   bool reclaim = 5;
 }
 
@@ -334,69 +334,69 @@ message RemoveRequest {
   string profile = 1;
   string board = 2;
   string id = 3;
-  // Deletes an archived task for good rather than archiving it
+  // Permanently deletes an already archived task instead of archiving.
   bool delete = 4;
 }
 
 message RemoveResponse {
-  // What a change did, for the user
+  // Human-readable summary of the applied change.
   string message = 1;
 }
 
 message EventsRequest {
   string profile = 1;
   string board = 2;
-  // Of one task, every task when empty
+  // Filter by task ID; returns events for all tasks when empty.
   string task = 3;
-  // Id of the last event read, zero for the newest page
+  // Exclusive event ID cursor; 0 returns the most recent page.
   int64 after = 4;
-  // Only the events of tasks of the profile and of the tenant, and of the kinds, every one when empty
+  // Optional filters by assignee, tenant, and event kind.
   string assignee = 5;
   string tenant = 6;
   repeated string kinds = 7;
-  // 200 when zero
+  // Maximum events to return. Defaults to 200 when 0.
   int32 limit = 8;
 }
 
 message Event {
   int64 id = 1;
   string task = 2;
-  // Title of the task
+  // Task title.
   string title = 3;
   string kind = 4;
-  // JSON of what it carries
+  // JSON-encoded event payload.
   string payload = 5;
   google.protobuf.Timestamp at = 6;
-  // Profile the task goes to
+  // Assigned profile.
   string assignee = 7;
-  // Run it was recorded in, zero for none
+  // Associated run ID, or 0 if none.
   int64 run = 8;
 }
 
 message EventsResponse {
   repeated Event events = 1;
-  // Id the next read starts after
+  // Cursor for fetching the next page of events.
   int64 cursor = 2;
 }
 
 message CommandRequest {
   string profile = 1;
-  // Board the words run on, the board in use or the one --board names when empty
+  // Target board slug. Uses --board or the active board when empty.
   string board = 2;
-  // What follows /kanban
+  // Raw arguments following /kanban.
   string words = 3;
-  // Session of the window it was typed in, which follows what it makes
+  // Originating session ID.
   string session = 4;
 }
 
 message CommandResponse {
-  // The words ran, rather than being refused
+  // True if the command succeeded.
   bool ok = 1;
-  // What they answered, or why they did not run
+  // Command output or error message.
   string output = 2;
 }
 
-// Folders a job changes without asking
+// Writable directory list.
 message Folders {
   repeated string folders = 1;
 }

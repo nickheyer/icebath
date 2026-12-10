@@ -22,18 +22,16 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// plan is the page that shows what importing one program would do. It lists every item from the program grouped by kind, with the item's
-// source and destination, whether the import takes or leaves the item, and how its conflict resolves. The user changes these choices
-// before the import
+// plan displays the import preview for a source, allowing item, option, and conflict choices before applying.
 type plan struct {
 	kit     *tui.Kit
 	service migratev1connect.MigrateServiceClient
 	profile string
 	hub     *cards.Hub
 	source  *migratev1.Source
-	// ask has the user's choices so far
+	// Current user selections.
 	ask *migratev1.Ask
-	// Runs once an import ended, to read the programs again
+	// Callback to refresh the sources list after an import.
 	ended   func() tea.Cmd
 	list    *cards.List
 	planned *migratev1.PlanResponse
@@ -76,11 +74,10 @@ func (p *plan) open() tea.Cmd {
 			}
 			return nil
 		},
-		// The import's source and destination are known from the start and the plan's notes show under each item, so no row moves when the
-		// plan is read again
+		// IntroFacts stays stable across refreshes because source and target are known upfront.
 		IntroFacts: p.introFacts,
 		Status:     p.status,
-		Empty:      func() string { return tui.Waiting(p.loaded, p.err, "No things to import yet.") },
+		Empty:      func() string { return tui.Waiting(p.loaded, p.err, "No items to import.") },
 		Free:       map[string]bool{"migrate.keys": true, "migrate.into": true, "migrate.value": true, "migrate.run": true, "hub.refresh": true},
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			var hints []wm.Hint
@@ -118,14 +115,14 @@ func (p *plan) open() tea.Cmd {
 			"migrate.into":  func(*cards.List, int) tea.Cmd { return p.into() },
 			"migrate.value": func(*cards.List, int) tea.Cmd { return p.value() },
 			"migrate.run":   func(*cards.List, int) tea.Cmd { return p.run() },
-			"hub.refresh":   func(*cards.List, int) tea.Cmd { return p.load("Reading it again...") },
+			"hub.refresh":   func(*cards.List, int) tea.Cmd { return p.load("Refreshing plan...") },
 		},
 	})
 	p.list.ToggleDetail()
-	return tea.Batch(p.hub.Push(p.list), p.load("Reading "+p.source.GetTitle()+"..."))
+	return tea.Batch(p.hub.Push(p.list), p.load("Loading "+p.source.GetTitle()+"..."))
 }
 
-// An action on the item under the cursor
+// Wraps an item action handler with bounds checking.
 func (p *plan) on(act func(item *migratev1.Item) tea.Cmd) func(*cards.List, int) tea.Cmd {
 	return func(_ *cards.List, i int) tea.Cmd {
 		if item := p.at(i); item != nil {
@@ -135,7 +132,7 @@ func (p *plan) on(act func(item *migratev1.Item) tea.Cmd) func(*cards.List, int)
 	}
 }
 
-// at returns the item on row i, or nil when row i has no item
+// at returns the item on row i, or nil when i is out of bounds.
 func (p *plan) at(i int) *migratev1.Item {
 	items := p.planned.GetItems()
 	if i < 0 || i >= len(items) {
@@ -154,7 +151,7 @@ func (p *plan) kindTitle(id string) string {
 	return id
 }
 
-// load plans again with the current ask
+// load refreshes the plan using the current ask.
 func (p *plan) load(busy string) tea.Cmd {
 	p.hub.Busy(busy)
 	request := &migratev1.PlanRequest{Profile: p.profile, Ask: p.ask}
@@ -185,7 +182,7 @@ func (p *plan) cells() [][]string {
 	return cells
 }
 
-// Marks an item as taken, left, held already, a conflict, or one that can't come
+// Returns the status glyph for an item.
 func (p *plan) mark(item *migratev1.Item) string {
 	t := p.kit.Env.Theme
 	switch {
@@ -201,47 +198,59 @@ func (p *plan) mark(item *migratev1.Item) string {
 	return render.Dim(t.Glyphs.Hollow, t)
 }
 
-// fate returns the outcome for an item in a few words, colored for that outcome
+// fate returns a brief outcome label for an item, colored by status.
 func (p *plan) fate(item *migratev1.Item) string {
 	t := p.kit.Env.Theme
 	switch {
 	case item.GetState() == migratev1.State_STATE_REFUSED:
-		return render.Bad("Can't come", t)
+		return render.Bad("Blocked", t)
 	case item.GetAgain() == migratev1.Again_AGAIN_UNCHANGED:
-		return render.Dim("Brought in, unchanged", t)
+		return render.Dim("Imported, unchanged", t)
 	case item.GetState() == migratev1.State_STATE_SAME:
-		return render.Dim("Held already", t)
+		return render.Dim("Already present", t)
 	case item.GetComes() && item.GetAgain() == migratev1.Again_AGAIN_CHANGED:
-		return render.Good("Changed there, comes again", t)
+		return render.Good("Updated upstream", t)
 	case item.GetComes() && item.GetState() == migratev1.State_STATE_DIFFERS:
-		return render.Warm(settled(item.GetSettle())+" what is here", t)
+		return render.Warm(settledAction(item.GetSettle()), t)
 	case item.GetComes():
-		return render.Good("Comes in", t)
+		return render.Good("Will import", t)
 	case item.GetAgain() == migratev1.Again_AGAIN_EDITED:
-		return render.Warm("Changed here, kept", t)
+		return render.Warm("Edited locally, kept", t)
 	case item.GetState() == migratev1.State_STATE_DIFFERS:
-		return render.Warm("Differs, kept as here", t)
+		return render.Warm("Conflict, kept local", t)
 	case item.GetSecret() && !p.ask.GetKeys():
-		return render.Dim("A key, left", t)
+		return render.Dim("Secret, skipped", t)
 	}
-	return render.Dim("Left", t)
+	return render.Dim("Skipped", t)
 }
 
-// settled returns the words for a way to settle a conflict.
+// settledAction returns a short label describing a conflict resolution action.
+func settledAction(settle string) string {
+	switch settle {
+	case "replace":
+		return "Overwrites local"
+	case "rename":
+		return "Imports alongside"
+	case "merge":
+		return "Merges into local"
+	}
+	return "Keeps local"
+}
+
+// settled returns the display label for a conflict resolution strategy.
 func settled(settle string) string {
 	switch settle {
 	case "replace":
-		return "Replaces"
+		return "overwrite"
 	case "rename":
-		return "Comes beside"
+		return "rename"
 	case "merge":
-		return "Adds to"
+		return "merge"
 	}
-	return "Keeps"
+	return "keep"
 }
 
-// detail returns the lines under the rows about the selected item: why it can't come or what importing does, what an earlier import
-// left, its note, what it asks, and where a key goes.
+// detail returns explanatory lines for the selected item.
 func (p *plan) detail(item *migratev1.Item) []string {
 	t := p.kit.Env.Theme
 	var lines []string
@@ -253,29 +262,27 @@ func (p *plan) detail(item *migratev1.Item) []string {
 	}
 	switch item.GetAgain() {
 	case migratev1.Again_AGAIN_UNCHANGED:
-		lines = append(lines, render.Dim("It came with an earlier import and is the same there since.", t))
+		lines = append(lines, render.Dim("Previously imported and unchanged at the source.", t))
 	case migratev1.Again_AGAIN_CHANGED:
-		lines = append(lines, "It came with an earlier import, changed there since and is untouched here, so it comes again.")
+		lines = append(lines, "Previously imported, updated at the source, and untouched locally; will re-import.")
 	case migratev1.Again_AGAIN_EDITED:
-		lines = append(lines, render.Warm("It came from an earlier import and has since changed in both places. The local version stays unless you "+
-			"choose otherwise.", t))
+		lines = append(lines, render.Warm("Previously imported and modified in both places. Local version is kept unless overridden.", t))
 	case migratev1.Again_AGAIN_DROPPED:
-		lines = append(lines, render.Dim("You left it last time.", t))
+		lines = append(lines, render.Dim("Skipped during the previous import.", t))
 	}
 	if item.GetNote() != "" {
 		lines = append(lines, render.Dim(item.GetNote(), t))
 	}
 	if item.GetAsk() != "" {
-		lines = append(lines, render.Warm(item.GetAsk(), t), "It comes only when you take it.")
+		lines = append(lines, render.Warm(item.GetAsk(), t), "Must be selected manually to import.")
 	}
 	if item.GetSecret() {
-		lines = append(lines, render.Dim("It contains a key, which goes into the profile's .env, never into a settings file.", t))
+		lines = append(lines, render.Dim("Contains a secret. Saved to the profile's .env instead of settings.", t))
 	}
 	return lines
 }
 
-// facts returns an item's labeled values: where it comes from and goes, this profile's differing value, the ways to settle a conflict,
-// and the option it belongs to.
+// facts returns metadata fields for the selected item.
 func (p *plan) facts(item *migratev1.Item) []render.Fact {
 	t := p.kit.Env.Theme
 	held, settle, part := "", "", ""
@@ -285,7 +292,7 @@ func (p *plan) facts(item *migratev1.Item) []render.Fact {
 	if settles := item.GetSettles(); len(settles) > 0 {
 		var words []string
 		for _, each := range append([]string{"keep"}, settles...) {
-			words = append(words, strings.ToLower(settled(each)))
+			words = append(words, settled(each))
 		}
 		settle = strs.Capital(strs.Or(words))
 	}
@@ -293,8 +300,8 @@ func (p *plan) facts(item *migratev1.Item) []render.Fact {
 		part = p.optionTitle(id)
 	}
 	return []render.Fact{{Label: "From", Value: item.GetFrom()}, {Label: "To", Value: item.GetTo()},
-		{Label: "This profile has", Value: held}, {Label: "Settle with", Value: settle}, {Label: "Part of", Value: part},
-		{Label: "To know", Value: strings.Join(p.planned.GetNotes(), "\n")},
+		{Label: "Current value", Value: held}, {Label: "Resolve with", Value: settle}, {Label: "Category", Value: part},
+		{Label: "Notes", Value: strings.Join(p.planned.GetNotes(), "\n")},
 		{Label: "Not imported", Value: strings.Join(p.planned.GetLeft(), "\n")}}
 }
 
@@ -308,8 +315,7 @@ func (p *plan) optionTitle(id string) string {
 	return id
 }
 
-// introFacts returns the labeled values above the rows: where the import comes from and goes. Both have a value before the plan is read,
-// from what was asked, so the rows never move when it arrives.
+// introFacts returns the source and destination header fields, populated before loading finishes.
 func (p *plan) introFacts() []render.Fact {
 	where := cmp.Or(filepath.Clean(p.ask.GetPlace()), p.source.GetTitle())
 	into := cmp.Or(p.ask.GetInto(), p.profile, "This profile")
@@ -326,7 +332,7 @@ func (p *plan) introFacts() []render.Fact {
 	return []render.Fact{{Label: "From", Value: cmp.Or(where, p.source.GetTitle())}, {Label: "Into", Value: cmp.Or(into, "This profile")}}
 }
 
-// status returns the frame trailer: how many items come, conflict and can't come, and whether keys come
+// status formats the footer summary of queued, conflicting, and blocked items.
 func (p *plan) status() string {
 	comes, conflicts, refused := 0, 0, 0
 	for _, item := range p.planned.GetItems() {
@@ -339,28 +345,27 @@ func (p *plan) status() string {
 			conflicts++
 		}
 	}
-	parts := []string{strs.Number(float64(comes)) + " to bring in"}
+	parts := []string{strs.Number(float64(comes)) + " to import"}
 	if conflicts > 0 {
 		parts = append(parts, strs.Count(conflicts, "conflict"))
 	}
 	if refused > 0 {
-		parts = append(parts, strs.Number(float64(refused))+" can't come")
+		parts = append(parts, strs.Number(float64(refused))+" blocked")
 	}
 	if p.ask.GetKeys() {
-		parts = append(parts, "keys come")
+		parts = append(parts, "keys included")
 	}
 	return strings.Join(parts, " · ")
 }
 
-// take takes or leaves one item. A conflict item that the user takes uses its chosen resolution, or the first offered resolution when the
-// choice is keep or unset
+// take toggles whether an item is imported, selecting the default conflict resolution when enabling a conflict.
 func (p *plan) take(item *migratev1.Item) tea.Cmd {
 	if item.GetState() == migratev1.State_STATE_REFUSED {
 		return p.hub.Say(item.GetWhy(), cards.NoteInfo)
 	}
 	settle := item.GetSettle()
 	take := !item.GetComes()
-	// A conflict taken comes over what is here, the first way the feature offers, unless it was settled another way already
+	// Choose the first offered resolution when enabling a conflicting item.
 	if take && (item.GetState() == migratev1.State_STATE_DIFFERS || item.GetAgain() == migratev1.Again_AGAIN_EDITED) &&
 		(settle == "" || settle == "keep") {
 		settle = "replace"
@@ -375,11 +380,11 @@ func (p *plan) take(item *migratev1.Item) tea.Cmd {
 	return p.load("Planning...")
 }
 
-// settle moves the current item's conflict to the next resolution
+// settle moves the current item's conflict to the next resolution.
 func (p *plan) settle(item *migratev1.Item) tea.Cmd {
 	ways := append([]string{"keep"}, item.GetSettles()...)
 	if len(ways) == 1 {
-		return p.hub.Say("It has no conflict to resolve.", cards.NoteInfo)
+		return p.hub.Say("This item has no conflict to resolve.", cards.NoteInfo)
 	}
 	at := slices.Index(ways, item.GetSettle())
 	next := ways[(at+1)%len(ways)]
@@ -387,11 +392,11 @@ func (p *plan) settle(item *migratev1.Item) tea.Cmd {
 	return p.load("Planning...")
 }
 
-// part takes or leaves the full option part that contains the current item
+// part toggles the entire option category containing the current item.
 func (p *plan) part(item *migratev1.Item) tea.Cmd {
 	id := item.GetOptionId()
 	if id == "" {
-		return p.hub.Say("It belongs to no part of its own.", cards.NoteInfo)
+		return p.hub.Say("This item does not belong to a toggleable category.", cards.NoteInfo)
 	}
 	taken := slices.Contains(p.ask.GetWith(), id) || !slices.Contains(p.ask.GetWithout(), id) && !p.optionOff(id)
 	p.ask.With = slices.DeleteFunc(p.ask.GetWith(), func(each string) bool { return each == id })
@@ -401,7 +406,7 @@ func (p *plan) part(item *migratev1.Item) tea.Cmd {
 	} else {
 		p.ask.With = append(p.ask.With, id)
 	}
-	// A choice for the whole part replaces the user's choices for single items in that part
+	// Clear per-item overrides in this category when toggling the category.
 	for _, other := range p.planned.GetItems() {
 		if other.GetOptionId() == id {
 			delete(p.ask.Choices, other.GetKey())
@@ -410,7 +415,7 @@ func (p *plan) part(item *migratev1.Item) tea.Cmd {
 	return p.load("Planning...")
 }
 
-// optionOff reports whether the import leaves a source option unless the user takes it
+// optionOff reports whether option id is disabled by default.
 func (p *plan) optionOff(id string) bool {
 	for _, option := range p.source.GetOptions() {
 		if option.GetId() == id {
@@ -420,7 +425,7 @@ func (p *plan) optionOff(id string) bool {
 	return false
 }
 
-// Asks for a profile made for the setup, or none to bring it into this one
+// Prompts for a target profile name (leave empty to use the active profile).
 func (p *plan) into() tea.Cmd {
 	field := cards.Field{ID: "into", Label: "Profile", Value: p.ask.GetInto(),
 		Help: "A new profile for the import. It does not copy keys from this profile."}
@@ -430,7 +435,7 @@ func (p *plan) into() tea.Cmd {
 	})
 }
 
-// Asks for a value the program takes, the one picked when it takes several
+// Prompts for a source-specific configuration field.
 func (p *plan) value() tea.Cmd {
 	fields := p.source.GetFields()
 	if len(fields) == 0 {
@@ -456,7 +461,7 @@ func (p *plan) value() tea.Cmd {
 	for _, field := range fields {
 		choices = append(choices, tui.Choice{ID: field.GetName(), Title: field.GetTitle(), Detail: field.GetAbout()})
 	}
-	return p.kit.Pick(p.hub, "Value to give", "Give", choices, "", func(choice tui.Choice) tea.Cmd {
+	return p.kit.Pick(p.hub, "Select field", "Set", choices, "", func(choice tui.Choice) tea.Cmd {
 		for _, field := range fields {
 			if field.GetName() == choice.ID {
 				return ask(field)
@@ -466,7 +471,7 @@ func (p *plan) value() tea.Cmd {
 	})
 }
 
-// run imports the items that the plan takes on a job page after the user confirms
+// run imports the selected items on a job page after confirmation.
 func (p *plan) run() tea.Cmd {
 	if p.planned == nil {
 		return nil
@@ -478,17 +483,15 @@ func (p *plan) run() tea.Cmd {
 		}
 	}
 	if comes == 0 {
-		return p.hub.Say("No items are selected for import. Take includes the selected item.", cards.NoteInfo)
+		return p.hub.Say("No items are selected for import. Use take to select items.", cards.NoteInfo)
 	}
-	question := fmt.Sprintf("Bring in %s from %s?", strs.Count(comes, "thing"), p.source.GetTitle())
+	question := fmt.Sprintf("Import %s from %s?", strs.Count(comes, "item"), p.source.GetTitle())
 	if len(p.planned.GetRunning()) > 0 {
-		question = p.source.GetTitle() + " is running. Bring it in anyway?"
+		question = p.source.GetTitle() + " is running. Import anyway?"
 	}
 	digest := p.planned.GetDigest()
-	ended := func() tea.Cmd { return tea.Batch(p.load("Reading it again..."), p.ended()) }
-	// bring runs the requested import, and ignores the running program when anyway is true. When the program started after the plan read
-	// and blocks the import, the job offers to continue anyway. The job reads its own copy of the ask because the page keeps changing the
-	// ask
+	ended := func() tea.Cmd { return tea.Batch(p.load("Refreshing plan..."), p.ended()) }
+	// Clones ask and executes the import, offering a force-retry action if the source app starts running.
 	var bring func(anyway bool) tea.Cmd
 	bring = func(anyway bool) tea.Cmd {
 		p.ask.Anyway = anyway
@@ -497,7 +500,7 @@ func (p *plan) run() tea.Cmd {
 		if !anyway {
 			again = func() tea.Cmd { return bring(true) }
 		}
-		return run(p.kit, p.hub, "Bring in "+p.source.GetTitle(), func() (receiver, error) {
+		return run(p.kit, p.hub, "Import "+p.source.GetTitle(), func() (receiver, error) {
 			return p.service.Apply(p.kit.Env.Ctx, request)
 		}, ended, again)
 	}
@@ -505,14 +508,13 @@ func (p *plan) run() tea.Cmd {
 	return nil
 }
 
-// receiver is the progress stream from an import, a repeat import or an undo
+// receiver is the progress stream from an import, a repeat import, or an undo.
 type receiver interface {
 	Receive() (*migratev1.ApplyResponse, error)
 	Close() error
 }
 
-// run runs an import, a repeat import or an undo on a job page: each step and each item as it arrives, then the outcome. When anyway is
-// given, a run refused because the program is running offers to continue anyway, which anyway starts.
+// run streams an import, re-import, or undo operation into a job view, offering a force-retry option if blocked.
 func run(kit *tui.Kit, hub *cards.Hub, title string, start func() (receiver, error), ended, anyway func() tea.Cmd) tea.Cmd {
 	return kit.Job(hub, title, func(out tui.Output) tui.Outcome {
 		out.Status("Starting")
@@ -538,7 +540,7 @@ func run(kit *tui.Kit, hub *cards.Hub, title string, start func() (receiver, err
 			}
 		})
 		if outcome.Err == nil && result == nil {
-			outcome.Err = errors.New("It stopped without saying how it went.")
+			outcome.Err = errors.New("The operation ended without returning a result.")
 		}
 		if result == nil {
 			return busy(outcome, anyway)
@@ -547,23 +549,22 @@ func run(kit *tui.Kit, hub *cards.Hub, title string, start func() (receiver, err
 		case result.GetDone()+result.GetFailed() == 0:
 			outcome.Note, outcome.Info = "Nothing needed to change.", true
 		case result.GetFailed() > 0:
-			outcome.Note = fmt.Sprintf("%s done, %d failed.", strs.Count(int(result.GetDone()), "thing"), result.GetFailed())
+			outcome.Note = fmt.Sprintf("%s done, %d failed.", strs.Count(int(result.GetDone()), "item"), result.GetFailed())
 		default:
-			outcome.Note = strs.Count(int(result.GetDone()), "thing") + " done."
+			outcome.Note = strs.Count(int(result.GetDone()), "item") + " done."
 		}
 		if snapshot := result.GetSnapshot(); snapshot != "" {
-			out.Line("A snapshot of every profile was taken first: "+snapshot+".", tui.ToneDim)
+			out.Line("Pre-import snapshot created: "+snapshot+".", tui.ToneDim)
 		}
 		if folder := result.GetFolder(); folder != "" {
-			out.Line("The account and what was kept for you are in "+filepath.Clean(folder)+".", tui.ToneDim)
+			out.Line("Import report and saved files are in "+filepath.Clean(folder)+".", tui.ToneDim)
 			outcome.Made, outcome.MadeWhat = folder, "Folder"
 		}
 		return outcome
 	}, ended)
 }
 
-// busy returns the job outcome. When the service refused the job because the program is running and anyway is set, the outcome offers
-// to continue anyway
+// busy attaches a force-continue action when the operation was aborted because the source app is running.
 func busy(outcome tui.Outcome, anyway func() tea.Cmd) tui.Outcome {
 	if anyway != nil && connect.CodeOf(outcome.Err) == connect.CodeAborted {
 		outcome.Next = &tui.Next{Label: "continue", Run: anyway}

@@ -10,13 +10,12 @@ import (
 	"strings"
 )
 
-// Memory of this computer as /proc/meminfo tells it, the bound of each control group this process runs in lowering both where one is
-// set. false where it can't be read
+// ReadMemory reads /proc/meminfo and caps total and available memory by any active cgroup limits.
 func ReadMemory() (Memory, bool) {
 	return measured("/proc/meminfo", cgroups("/proc/self/cgroup", "/sys/fs/cgroup"))
 }
 
-// Memory as a file of the kind of /proc/meminfo tells it, lowered by the bounds of the control groups
+// measured parses meminfo and applies cgroup memory limits.
 func measured(meminfo string, groups []cgroup) (Memory, bool) {
 	data, err := os.ReadFile(meminfo)
 	if err != nil {
@@ -39,7 +38,7 @@ func measured(meminfo string, groups []cgroup) (Memory, bool) {
 	}
 	available, ok := info["MemAvailable"]
 	if !ok {
-		// A kernel too old to say: what is free, and the caches it lets go of
+		// Fallback for older kernels without MemAvailable.
 		available = info["MemFree"] + info["Buffers"] + info["Cached"]
 	}
 	memory := Memory{Total: total, Available: min(available, total)}
@@ -49,7 +48,7 @@ func measured(meminfo string, groups []cgroup) (Memory, bool) {
 			continue
 		}
 		used, _ := number(filepath.Join(g.folder, g.used))
-		// What a group uses counts the file cache it gives back as soon as memory runs short, which is free for new work
+		// Subtract reclaimable file cache since it can be freed under memory pressure.
 		used = max(used-reclaimable(g), 0)
 		memory.Total = min(memory.Total, limit)
 		memory.Available = min(memory.Available, max(limit-used, 0))
@@ -57,13 +56,12 @@ func measured(meminfo string, groups []cgroup) (Memory, bool) {
 	return memory, true
 }
 
-// A control group that may bound the memory of this process: its folder, its files of the bound and of what it uses, and the name its
-// memory.stat counts the file cache it lets go of under
+// cgroup describes a v1 or v2 cgroup directory and its memory limit, usage, and cache stat keys.
 type cgroup struct {
 	folder, limit, used, cache string
 }
 
-// Bytes of file cache a control group lets go of as soon as memory runs short, as its memory.stat counts them. Zero where it can't be read
+// reclaimable reads the reclaimable file cache bytes from a cgroup's memory.stat.
 func reclaimable(g cgroup) int64 {
 	data, err := os.ReadFile(filepath.Join(g.folder, "memory.stat"))
 	if err != nil {
@@ -78,9 +76,7 @@ func reclaimable(g cgroup) int64 {
 	return 0
 }
 
-// Control groups the memory of this process may be bounded by, of v2 and of the memory controller of v1, each from the group the file
-// of the kind of /proc/self/cgroup names up to the root it is mounted at, under the folder control groups are mounted in. A group whose
-// folder is not mounted here, such as one of the computer seen from inside a container, is passed over, as its files can't be read
+// cgroups returns the cgroup hierarchy from the process's own v2 and v1 memory cgroups up to the mount root.
 func cgroups(self, mounted string) []cgroup {
 	unified := cgroup{folder: mounted, limit: "memory.max", used: "memory.current", cache: "inactive_file"}
 	legacy := cgroup{folder: filepath.Join(mounted, "memory"), limit: "memory.limit_in_bytes", used: "memory.usage_in_bytes",
@@ -115,7 +111,7 @@ func cgroups(self, mounted string) []cgroup {
 	return out
 }
 
-// What a file of a control group holds as a number of bytes, false where it can't be read or holds max, which bounds nothing
+// number parses a byte limit from a cgroup file, returning false for "max" or read errors.
 func number(path string) (int64, bool) {
 	data, err := os.ReadFile(path)
 	if err != nil {

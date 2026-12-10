@@ -10,10 +10,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// The folder of the session is gone from this computer, so a command meant to run in it can't
+// errFolderGone is returned when the session's local working directory does not exist.
 var errFolderGone = errors.New("This session's folder is gone.")
 
-// Folder of the session's work
+// sessionDir returns the session's configured working directory.
 func (a *Agent) sessionDir(ctx context.Context, r *run) (string, error) {
 	store, err := a.store()
 	if err != nil {
@@ -26,12 +26,10 @@ func (a *Agent) sessionDir(ctx context.Context, r *run) (string, error) {
 	return session.GetDirectory(), nil
 }
 
-// Runs a command for the session where its commands run, on the backend its profile sets, such as a container or a machine over ssh: in the
-// session's folder there, with what that backend gives the session's commands, for the timeout at most. What it printed comes back with
-// the profile's secrets taken out
+// sessionCommand executes command in the session's terminal backend directory and redacts secrets from output.
 func (a *Agent) sessionCommand(ctx context.Context, r *run, command string, timeout time.Duration) (*terminal.Result, error) {
 	if a.terminal == nil {
-		return nil, errors.New("Commands can't run, because no place to run them is set up.")
+		return nil, errors.New("Commands cannot run because no terminal backend is configured.")
 	}
 	dir, err := a.sessionDir(ctx, r)
 	if err != nil {

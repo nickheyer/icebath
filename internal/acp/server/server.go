@@ -22,17 +22,17 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// Longest one message to an editor may take to write, past which the editor is taken for gone
+// Timeout for writing a single message to an editor WebSocket.
 const writeWait = 30 * time.Second
 
 type service struct {
 	editors *acp.ACP
-	// Ends with the server, which ends every editor served
+	// Cancelled when the server shuts down, stopping all active editor connections.
 	ctx  context.Context
 	stop context.CancelFunc
 
 	mu sync.Mutex
-	// Editors being served, which Close waits for
+	// Tracks active editor connections waited on by Close.
 	served sync.WaitGroup
 }
 
@@ -42,10 +42,10 @@ func Register(host *server.Server, editors *acp.ACP) {
 	host.Register(s)
 }
 
-// Mount does nothing, because editors reach the agent over their own socket.
+// Mount is a no-op because editors connect over their dedicated WebSocket route.
 func (s *service) Mount(*connect.Server) {}
 
-// Ends the editors being served and waits until each has left
+// Close cancels active editor connections and waits for them to exit.
 func (s *service) Close() error {
 	s.mu.Lock()
 	s.stop()
@@ -54,10 +54,10 @@ func (s *service) Close() error {
 	return nil
 }
 
-// A WebSocket as the stream of lines the protocol travels in: each message of the socket is a line
+// socket adapts a WebSocket connection to a newline-delimited JSON-RPC stream.
 type socket struct {
 	conn *websocket.Conn
-	// What is left to read of the message read last
+	// Unread bytes from the most recently received WebSocket frame.
 	rest    []byte
 	writing sync.Mutex
 }
@@ -66,7 +66,7 @@ func (s *socket) Read(into []byte) (int, error) {
 	for len(s.rest) == 0 {
 		kind, data, err := s.conn.ReadMessage()
 		if err != nil {
-			// An editor that left ends the stream as a stream ends
+			// Treat WebSocket close errors as EOF on the underlying stream.
 			if _, closed := errors.AsType[*websocket.CloseError](err); closed || errors.Is(err, net.ErrClosed) {
 				return 0, io.EOF
 			}
@@ -78,8 +78,7 @@ func (s *socket) Read(into []byte) (int, error) {
 		if data = bytes.TrimSpace(data); len(data) == 0 {
 			continue
 		}
-		// A message of the socket that is one message of the protocol is put on one line, however it was laid out. One that holds several
-		// lines, each a message of its own, is several messages
+		// Compact single JSON messages onto one line; preserve multi-line batches as-is.
 		var line bytes.Buffer
 		if json.Valid(data) && json.Compact(&line, data) == nil {
 			data = line.Bytes()
@@ -96,15 +95,14 @@ func (s *socket) Write(line []byte) (int, error) {
 	defer s.writing.Unlock()
 	s.conn.SetWriteDeadline(time.Now().Add(writeWait))
 	if err := s.conn.WriteMessage(websocket.TextMessage, bytes.TrimRight(line, "\n")); err != nil {
-		// An editor that takes nothing more is gone, which ends what reads it
+		// Close the socket on write failure so the reader unblocks and exits.
 		s.conn.Close()
 		return 0, err
 	}
 	return len(line), nil
 }
 
-// Whether the request comes from a page of a website, which no editor is: a page of this computer aside, such as a tool a person
-// runs there
+// foreign reports whether the request originates from a non-loopback browser Origin.
 func foreign(r *http.Request) bool {
 	origin := r.Header.Get("Origin")
 	if origin == "" {
@@ -114,8 +112,7 @@ func foreign(r *http.Request) bool {
 	return err != nil || !httpx.Loopback(from.Hostname())
 }
 
-// Serves one editor over the socket of its request for the profile whose key the request carried, until the editor leaves or the
-// server closes
+// serve upgrades a WebSocket connection and serves ACP requests for the authenticated profile until disconnect or shutdown.
 func (s *service) serve(w http.ResponseWriter, r *http.Request) {
 	refuse := func(status int, why string) {
 		w.Header().Set("Content-Type", "application/json")
@@ -125,13 +122,13 @@ func (s *service) serve(w http.ResponseWriter, r *http.Request) {
 	cfg := server.Routed(r.Context())
 	switch {
 	case !cfg.GetBool(acpconfig.Enabled):
-		refuse(http.StatusNotFound, "The profile "+cfg.Profile()+" does not accept editors. Turn on Answer editors in /settings editors.")
+		refuse(http.StatusNotFound, "Profile "+cfg.Profile()+" does not accept editor connections. Enable ACP in /settings editors.")
 		return
 	case foreign(r):
-		refuse(http.StatusForbidden, "Requests from web pages are refused.")
+		refuse(http.StatusForbidden, "Requests from external web origins are forbidden.")
 		return
 	case !websocket.IsWebSocketUpgrade(r):
-		refuse(http.StatusUpgradeRequired, "This endpoint speaks the Agent Client Protocol over a WebSocket, one protocol message per frame.")
+		refuse(http.StatusUpgradeRequired, "This endpoint uses the Agent Client Protocol over WebSocket, one message per frame.")
 		return
 	}
 	s.mu.Lock()
@@ -151,17 +148,16 @@ func (s *service) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	conn.SetReadLimit(protocol.DefaultLineLimit)
-	// A server that closes ends the socket, which ends what reads it
+	// Close the WebSocket when the server shuts down so the read loop exits.
 	left := context.AfterFunc(s.ctx, func() { conn.Close() })
 	defer left()
 	defer conn.Close()
 	stream := &socket{conn: conn}
-	// The editor is served past the request it came in with, until it leaves or icebath stops
+	// Serve with s.ctx so the connection outlives the HTTP upgrade request.
 	s.editors.Serve(s.ctx, cfg, stream, stream)
 }
 
-// Adds the address editors reach the agent at to the mux: /acp for the profile the server runs on, and under /p/<profile> for any
-// other, each answering only with the key of its profile
+// Routes registers the ACP WebSocket endpoint on the default and per-profile routes, protected by API key auth.
 func (s *service) Routes(mux *http.ServeMux, keyed func(http.Handler) http.Handler) {
 	for _, prefix := range []string{"", "/p/{profile}"} {
 		mux.Handle("GET "+prefix+"/acp", keyed(http.HandlerFunc(s.serve)))

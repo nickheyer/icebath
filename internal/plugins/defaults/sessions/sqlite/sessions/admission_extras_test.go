@@ -9,10 +9,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions/fault"
 )
 
-// The guards of a transcript rewrite inside an admission refuse a session a summary ended with *fault.CompressionClosed naming the tip
-// of its line of summaries, and a session the store does not have as sessions.ErrNotFound. A session whose end reason names a summary
-// without an end time is not ended, so the guards let the rewrite go on (upstream _ended_by_compression, read by
-// _check_transcript_write_guards)
+// ledgerGuards refuses compression-closed sessions (only when ended_at is set) with *fault.CompressionClosed
+// and missing sessions with sessions.ErrNotFound.
 func TestLedgerGuardsReadTheSummaryEndWithItsTime(t *testing.T) {
 	t.Parallel()
 	st, _, _, session := admOpen(t)
@@ -21,18 +19,18 @@ func TestLedgerGuardsReadTheSummaryEndWithItsTime(t *testing.T) {
 		return st.write(ctx, func(tx *sql.Tx) error { return st.ledgerGuards(ctx, tx, id) })
 	}
 	if err := guards(session); err != nil {
-		t.Fatalf("the guards of an open session answered %v", err)
+		t.Fatalf("open session guards failed: %v", err)
 	}
 	fencedExec(t, st, `UPDATE sessions SET ended_at = 1, end_reason = ? WHERE id = ?`, sessions.EndCompression, session)
 	var closed *fault.CompressionClosed
 	if err := guards(session); !errors.As(err, &closed) || closed.Session != session || closed.Tip != session {
-		t.Fatalf("the guards of a session a summary ended answered %v", err)
+		t.Fatalf("compression-closed session guards returned %v, want *fault.CompressionClosed", err)
 	}
 	fencedExec(t, st, `UPDATE sessions SET ended_at = NULL WHERE id = ?`, session)
 	if err := guards(session); err != nil {
-		t.Fatalf("the guards of a session whose summary end has no time answered %v", err)
+		t.Fatalf("guards for compression reason without ended_at failed: %v", err)
 	}
 	if err := guards("missing"); !errors.Is(err, sessions.ErrNotFound) {
-		t.Errorf("the guards of a missing session answered %v", err)
+		t.Errorf("missing session guards returned %v, want ErrNotFound", err)
 	}
 }

@@ -7,11 +7,11 @@ import (
 
 type held struct{}
 
-// Registers what the curator holds while icebath is paused: no profile a stop holds has its skills tidied on its schedule
+// Register pause holds so scheduled skill curation waits while icebath is paused.
 func registerPause(registry *pause.Registry) {
 	registry.Register(held{})
 }
 
 func (held) Holds(*config.Config) []pause.Hold {
-	return []pause.Hold{{Title: "Skill curator", Waiting: -1, Resume: "A run due meanwhile starts once the stop is lifted."}}
+	return []pause.Hold{{Title: "Skill curator", Waiting: -1, Resume: "Scheduled runs start after the pause ends."}}
 }

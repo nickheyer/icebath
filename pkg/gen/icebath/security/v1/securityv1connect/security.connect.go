@@ -67,13 +67,13 @@ var (
 
 // SecurityServiceClient is a client for the icebath.security.v1.SecurityService service.
 type SecurityServiceClient interface {
-	// Audits the installation now as the profile has it, keeps the report and answers it
+	// Runs a security audit for the profile, saves the report, and returns it.
 	Audit(context.Context, *v1.AuditRequest) (*v1.AuditResponse, error)
-	// The report of the last audit of the profile, without auditing again
+	// Returns the most recent saved audit report for the profile.
 	Report(context.Context, *v1.ReportRequest) (*v1.ReportResponse, error)
-	// Puts right the findings icebath can put right, then audits again
+	// Applies automatic repairs for supported findings, then re-runs the audit.
 	Repair(context.Context, *v1.RepairRequest) (*v1.RepairResponse, error)
-	// Dismisses findings the user chose to keep, or takes them back
+	// Dismisses or restores user-accepted security findings.
 	Dismiss(context.Context, *v1.DismissRequest) (*v1.DismissResponse, error)
 }
 
@@ -85,13 +85,13 @@ func NewSecurityServiceClient(client *connect.Client) SecurityServiceClient {
 
 // SecurityServiceHandler is an implementation of the icebath.security.v1.SecurityService service.
 type SecurityServiceHandler interface {
-	// Audits the installation now as the profile has it, keeps the report and answers it
+	// Runs a security audit for the profile, saves the report, and returns it.
 	Audit(context.Context, *v1.AuditRequest) (*v1.AuditResponse, error)
-	// The report of the last audit of the profile, without auditing again
+	// Returns the most recent saved audit report for the profile.
 	Report(context.Context, *v1.ReportRequest) (*v1.ReportResponse, error)
-	// Puts right the findings icebath can put right, then audits again
+	// Applies automatic repairs for supported findings, then re-runs the audit.
 	Repair(context.Context, *v1.RepairRequest) (*v1.RepairResponse, error)
-	// Dismisses findings the user chose to keep, or takes them back
+	// Dismisses or restores user-accepted security findings.
 	Dismiss(context.Context, *v1.DismissRequest) (*v1.DismissResponse, error)
 }
 

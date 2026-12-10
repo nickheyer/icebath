@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-// The curve Nostr's keys are on: the size of its field, how many points it has, and the point every key starts from
+// secp256k1 curve parameters for Nostr keys.
 var (
 	fieldSize     = new(big.Int).Sub(new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 256), new(big.Int).Lsh(big.NewInt(1), 32)), big.NewInt(977))
 	curveOrder, _ = new(big.Int).SetString("FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141", 16)
@@ -19,13 +19,13 @@ var (
 	baseY, _      = new(big.Int).SetString("483ADA7726A3C4655DA4FBFC0E1108A8FD17B448A68554199C47D08FFB10D4B8", 16)
 )
 
-// The letters Nostr writes keys in, five bits to a letter
+// bech32 is the 5-bit-per-character Nostr key alphabet.
 const bech32 = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
 
-// A point of the curve, nil for the point at infinity
+// point represents an affine secp256k1 curve point (nil is the point at infinity).
 type point struct{ x, y *big.Int }
 
-// The check a key written in letters ends with
+// polymod computes the Bech32 checksum.
 func polymod(values []int) uint32 {
 	generators := [5]uint32{0x3B6A57B2, 0x26508E6D, 0x1EA119FA, 0x3D4233DD, 0x2A1462B3}
 	check := uint32(1)
@@ -41,7 +41,7 @@ func polymod(values []int) uint32 {
 	return check
 }
 
-// What kind of key the letters hold, spread out the way the check reads it
+// expanded expands a Bech32 human-readable prefix for checksum calculation.
 func expanded(kind string) []int {
 	out := make([]int, 0, len(kind)*2+1)
 	for _, c := range kind {
@@ -54,7 +54,7 @@ func expanded(kind string) []int {
 	return out
 }
 
-// Regroups bits from one size of group to another, false when what is left over is no padding
+// regroup converts bit groups between bit widths, returning false on invalid padding.
 func regroup(data []int, from, to uint, pad bool) ([]int, bool) {
 	held, bits := 0, uint(0)
 	most := 1<<to - 1
@@ -80,7 +80,7 @@ func regroup(data []int, from, to uint, pad bool) ([]int, bool) {
 	return out, true
 }
 
-// The 32 bytes a key written in letters holds, of the kind named, such as npub or nsec
+// decoded decodes a 32-byte Bech32 key with prefix kind (such as "npub" or "nsec").
 func decoded(kind, written string) ([]byte, bool) {
 	if strings.ToLower(written) != written && strings.ToUpper(written) != written {
 		return nil, false
@@ -112,7 +112,7 @@ func decoded(kind, written string) ([]byte, bool) {
 	return out, true
 }
 
-// A public key of 64 hex digits written in letters as an npub, empty for what is no key
+// npub encodes a 64-char hex public key into Bech32 npub format.
 func npub(key string) string {
 	raw, err := hex.DecodeString(key)
 	if err != nil || len(raw) != 32 {
@@ -135,7 +135,7 @@ func npub(key string) string {
 	return out.String()
 }
 
-// A user as their public key of 64 hex digits, whether they were named by it or by an npub. Empty for what names nobody
+// person normalizes an npub or 64-char hex public key to lowercase hex.
 func person(named string) string {
 	named = strings.ToLower(strings.TrimSpace(named))
 	if strings.HasPrefix(named, "npub1") {
@@ -150,31 +150,31 @@ func person(named string) string {
 	return ""
 }
 
-// The private key a user wrote, as an nsec or as 64 hex digits, as the number it is
+// secret parses an nsec or 64-char hex private key into a validated secp256k1 scalar.
 func secret(written string) (*big.Int, error) {
 	written = strings.TrimSpace(written)
 	var raw []byte
 	if strings.HasPrefix(strings.ToLower(written), "nsec1") {
 		held, ok := decoded("nsec", written)
 		if !ok {
-			return nil, errors.New("The private key is not an nsec. Copy it again in /settings buzz.")
+			return nil, errors.New("Invalid nsec private key. Re-enter it in /settings buzz.")
 		}
 		raw = held
 	} else {
 		held, err := hex.DecodeString(strings.Join(strings.Fields(written), ""))
 		if err != nil || len(held) != 32 {
-			return nil, errors.New("The private key has to be an nsec or 64 hex digits. Copy it again in /settings buzz.")
+			return nil, errors.New("Private key must be an nsec or 64 hex digits. Re-enter it in /settings buzz.")
 		}
 		raw = held
 	}
 	key := new(big.Int).SetBytes(raw)
 	if key.Sign() < 1 || key.Cmp(curveOrder) >= 0 {
-		return nil, errors.New("The private key is not a Nostr account key. Copy it again in /settings buzz.")
+		return nil, errors.New("Invalid Nostr private key. Re-enter it in /settings buzz.")
 	}
 	return key, nil
 }
 
-// The sum of two points of the curve
+// add adds two elliptic curve points.
 func add(left, right *point) *point {
 	if left == nil {
 		return right
@@ -202,7 +202,7 @@ func add(left, right *point) *point {
 	return &point{x, y}
 }
 
-// A point of the curve added to itself as many times as the number says
+// multiply performs scalar multiplication on secp256k1.
 func multiply(scalar *big.Int, p *point) *point {
 	var out *point
 	left := new(big.Int).Set(scalar)
@@ -216,7 +216,7 @@ func multiply(scalar *big.Int, p *point) *point {
 	return out
 }
 
-// The hash of the parts under the name given, as BIP-340 hashes what it signs
+// tagged computes a BIP-340 tagged SHA-256 hash.
 func tagged(tag string, parts ...[]byte) []byte {
 	name := sha256.Sum256([]byte(tag))
 	hash := sha256.New()
@@ -228,10 +228,10 @@ func tagged(tag string, parts ...[]byte) []byte {
 	return hash.Sum(nil)
 }
 
-// The number as 32 bytes, the first the highest
+// wide returns n encoded as a big-endian 32-byte slice.
 func wide(n *big.Int) []byte { return n.FillBytes(make([]byte, 32)) }
 
-// The public key that goes with a private key, as 64 hex digits
+// publicKey derives the 64-char hex x-only public key for private.
 func publicKey(private string) (string, error) {
 	key, err := secret(private)
 	if err != nil {
@@ -240,11 +240,11 @@ func publicKey(private string) (string, error) {
 	return hex.EncodeToString(wide(multiply(key, &point{baseX, baseY}).x)), nil
 }
 
-// Signs 32 bytes with the private key the way Nostr's events are signed, a Schnorr signature of 64 bytes. Aux is what makes two
-// signatures of one message differ, random when nil
+// sign computes a 64-byte BIP-340 Schnorr signature over a 32-byte message hash.
+// If aux is nil, 32 random bytes are generated.
 func sign(message []byte, private string, aux []byte) ([]byte, error) {
 	if len(message) != 32 {
-		return nil, errors.New("the signed message must be 32 bytes")
+		return nil, errors.New("signed message must be 32 bytes")
 	}
 	key, err := secret(private)
 	if err != nil {
@@ -261,12 +261,12 @@ func sign(message []byte, private string, aux []byte) ([]byte, error) {
 		}
 	}
 	if len(aux) != 32 {
-		return nil, errors.New("the signature's auxiliary data must be 32 bytes")
+		return nil, errors.New("signature auxiliary data must be 32 bytes")
 	}
 	masked := wide(new(big.Int).Xor(key, new(big.Int).SetBytes(tagged("BIP0340/aux", aux))))
 	nonce := new(big.Int).SetBytes(tagged("BIP0340/nonce", masked, wide(public.x), message))
 	if nonce.Mod(nonce, curveOrder); nonce.Sign() == 0 {
-		return nil, errors.New("the signature could not be made")
+		return nil, errors.New("failed to generate signature nonce")
 	}
 	at := multiply(nonce, &point{baseX, baseY})
 	if at.y.Bit(0) == 1 {
@@ -279,17 +279,16 @@ func sign(message []byte, private string, aux []byte) ([]byte, error) {
 	return append(wide(at.x), wide(s)...), nil
 }
 
-// The proof that the account's owner lets it sign in: four words that start with auth, written as a list in JSON
+// authTag parses a JSON array of four strings starting with "auth".
 func authTag(written string) ([]string, error) {
 	var tag []string
 	if json.Unmarshal([]byte(written), &tag) != nil || len(tag) != 4 || tag[0] != "auth" {
-		return nil, errors.New("The owner's approval has to be four quoted words in square brackets, the first of them auth. Copy it again in " +
-			"/settings buzz.")
+		return nil, errors.New("Owner approval must be a JSON array of four quoted strings starting with \"auth\". Re-enter it in /settings buzz.")
 	}
 	return tag, nil
 }
 
-// An event that signs the account in to a relay
+// authEvent is a signed NIP-42 client authentication event.
 type authEvent struct {
 	ID      string     `json:"id"`
 	Pubkey  string     `json:"pubkey"`
@@ -300,7 +299,7 @@ type authEvent struct {
 	Sig     string     `json:"sig"`
 }
 
-// Answers a relay's challenge: an event that names the relay and the challenge, signed with the account's key
+// answerChallenge builds and signs a NIP-42 kind 22242 event for relay and challenge.
 func answerChallenge(private, challenge, relay, approval string, at time.Time, aux []byte) (authEvent, error) {
 	tags := [][]string{{"relay", relay}, {"challenge", challenge}}
 	if strings.TrimSpace(approval) != "" {

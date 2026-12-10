@@ -16,7 +16,7 @@ func Register(host *status.Status, l *languages.Languages) {
 	host.Register(report{languages: l})
 }
 
-// The language the profile speaks at every depth. How much of icebath it says and where its words come from in the full report
+// Sections returns language configuration, translation coverage, and catalog sources for status output.
 func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	said, cfg := lang.Of(ctx), ask.Config
 	spoken := r.languages.For(cfg)
@@ -33,8 +33,8 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 		}
 		if problems := len(r.languages.Problems(cfg)); problems > 0 {
 			row.Mark = status.Warn
-			row.Notes = append(row.Notes, said.N(problems, "One catalog has a problem, which /doctor language names.",
-				"Catalogs have %d problems, which /doctor language names.", problems))
+			row.Notes = append(row.Notes, said.N(problems, "1 catalog problem found. Run /doctor language for details.",
+				"%d catalog problems found. Run /doctor language for details.", problems))
 		}
 	}
 	return []status.Section{{Name: status.Profiles, Rows: []status.Row{row}}}

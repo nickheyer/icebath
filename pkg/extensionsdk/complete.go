@@ -10,32 +10,28 @@ import (
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
-// One question to a helper model of the profile: its system prompt and prompt, the most tokens of its answer, the model's own cap when
-// zero, and the longest it may take, the helper task's own limit when zero and 10 minutes at most
+// CompleteCall configures a helper model completion request.
 type CompleteCall struct {
-	System    string
-	Prompt    string
-	MaxTokens int
-	Timeout   time.Duration
-	// JSON schema the answer follows, nil for text, and the name the model is told it by
+	System     string
+	Prompt     string
+	MaxTokens  int
+	Timeout    time.Duration
 	Schema     map[string]any
 	SchemaName string
-	// Pictures the question is about, at most 16 and 20 MB in all
+	// Images attaches up to 16 images (20 MB total).
 	Images []CompleteImage
-	// Session of the profile the call is for, whose usage counts it. None for a call of the extension's own
+	// SessionID attributes token usage to a session, or empty for extension-level usage.
 	SessionID string
 }
 
-// A picture of a question: its bytes and their type, such as image/png, told from the bytes when empty. Or the path of a file the grants
-// of the manifest let the extension read, its own data folder among them, in place of the bytes
+// CompleteImage attaches an image to a helper model request via raw bytes or an allowed file path.
 type CompleteImage struct {
 	Mime string
 	Data []byte
 	Path string
 }
 
-// What a helper model answered: its text, for a question with a schema the JSON alone and that JSON read into JSON as encoding/json reads
-// it. Why it stopped, the provider and model that answered, what it took, and the dollars it cost where the price of its model is known
+// CompleteReply contains the helper model response, parsed JSON (when Schema is set), usage, and cost.
 type CompleteReply struct {
 	Text                    string
 	JSON                    any
@@ -47,7 +43,7 @@ type CompleteReply struct {
 func (h *host) Completion(ctx context.Context, call CompleteCall) (CompleteReply, error) {
 	schema, err := structOf(call.Schema)
 	if err != nil {
-		return CompleteReply{}, fmt.Errorf("the answer schema is not a JSON object: %w", err)
+		return CompleteReply{}, fmt.Errorf("answer schema must be a JSON object: %w", err)
 	}
 	request := &protocolv1.Complete{System: call.System, Prompt: call.Prompt, MaxTokens: count(call.MaxTokens), Schema: schema,
 		SchemaName: call.SchemaName, Session: call.SessionID}

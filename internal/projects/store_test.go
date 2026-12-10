@@ -8,8 +8,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
-// An imported session stays filed only under a project this computer keeps and has not archived, found by its id in any case, and a
-// projects file that can't be read names no project (upstream _import_project_id)
+// Verify Filed matches unarchived projects case-insensitively and returns false when projects.json is unreadable.
 func TestFiledNamesOnlyAKeptProject(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
@@ -42,6 +41,6 @@ func TestFiledNamesOnlyAKeptProject(t *testing.T) {
 		t.Fatal(err)
 	}
 	if p.Filed("p-kept") {
-		t.Error("a projects file that can't be read names a project")
+		t.Error("Filed returned true for unreadable projects.json")
 	}
 }

@@ -22,7 +22,7 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// How a line of the hub reads
+// Display style for streamed hub log lines.
 type Tone int32
 
 const (
@@ -84,16 +84,16 @@ func (Tone) EnumDescriptor() ([]byte, []int) {
 	return file_icebath_plugins_skills_v1_skills_proto_rawDescGZIP(), []int{0}
 }
 
-// What an operation of the hub came to
+// Result status of a hub install or stage operation.
 type Outcome int32
 
 const (
-	// Nothing changed, such as a skill installed already
+	// No change occurred (for example, already installed).
 	Outcome_OUTCOME_UNSPECIFIED Outcome = 0
 	Outcome_OUTCOME_INSTALLED   Outcome = 1
-	// Fetched and scanned, waiting for the user's yes
+	// Downloaded and scanned; awaiting user confirmation.
 	Outcome_OUTCOME_STAGED Outcome = 2
-	// A skill at a URL with no usable name, waiting for one
+	// URL-sourced skill lacks a valid name and requires user input.
 	Outcome_OUTCOME_NEEDS_NAME Outcome = 3
 	Outcome_OUTCOME_FAILED     Outcome = 4
 )
@@ -143,27 +143,27 @@ func (Outcome) EnumDescriptor() ([]byte, []int) {
 	return file_icebath_plugins_skills_v1_skills_proto_rawDescGZIP(), []int{1}
 }
 
-// A write of skills held for approval because nobody could give it where it was made
+// Queued skill write operation awaiting approval because the originating context lacked interactive approval.
 type Waiting struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// What it does, such as create, patch or batch
+	// Operation type, such as create, patch, or batch.
 	Action  string `protobuf:"bytes,2,opt,name=action,proto3" json:"action,omitempty"`
 	Summary string `protobuf:"bytes,3,opt,name=summary,proto3" json:"summary,omitempty"`
-	// Who asked: foreground for the agent in a session, background_review or curator
+	// Originator: foreground, background_review, or curator.
 	Origin  string                 `protobuf:"bytes,4,opt,name=origin,proto3" json:"origin,omitempty"`
 	Created *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=created,proto3" json:"created,omitempty"`
 	Session string                 `protobuf:"bytes,6,opt,name=session,proto3" json:"session,omitempty"`
-	// Place it was made in, such as cron or telegram, and why nobody could approve it there
+	// Originating surface (such as cron or telegram) and reason approval was deferred.
 	Source string `protobuf:"bytes,7,opt,name=source,proto3" json:"source,omitempty"`
 	Reason string `protobuf:"bytes,8,opt,name=reason,proto3" json:"reason,omitempty"`
-	// Skills it writes to
+	// Target skill names.
 	Skills []string `protobuf:"bytes,9,rep,name=skills,proto3" json:"skills,omitempty"`
-	// What it would change, as a unified diff, each operation against what those before it left
+	// Unified diff showing cumulative changes relative to prior queued writes.
 	Diff string `protobuf:"bytes,10,opt,name=diff,proto3" json:"diff,omitempty"`
-	// Its operations as skill_manage takes them, JSON, which a user may change before approving it
+	// Editable JSON operations payload compatible with skill_manage.
 	Operations string `protobuf:"bytes,11,opt,name=operations,proto3" json:"operations,omitempty"`
-	// A user changed it since it was held
+	// True if the operations have been modified by a user since queuing.
 	Revised       bool `protobuf:"varint,12,opt,name=revised,proto3" json:"revised,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -329,9 +329,9 @@ func (x *WaitingRequest) GetScope() *Scope {
 
 type WaitingResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Oldest first
+	// Queued writes ordered oldest first.
 	Writes []*Waiting `protobuf:"bytes,1,rep,name=writes,proto3" json:"writes,omitempty"`
-	// Whether writes of skills ask for approval now
+	// True if skill writes currently require interactive approval.
 	Approval      bool `protobuf:"varint,2,opt,name=approval,proto3" json:"approval,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -385,7 +385,7 @@ type AnswerRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Scope *Scope                 `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
 	Id    string                 `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
-	// Approve it, otherwise refuse it
+	// True to approve and apply; false to reject.
 	Approve       bool `protobuf:"varint,3,opt,name=approve,proto3" json:"approve,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -444,7 +444,7 @@ func (x *AnswerRequest) GetApprove() bool {
 
 type AnswerResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What became of it, as a user reads it
+	// Human-readable outcome summary.
 	Message       string `protobuf:"bytes,1,opt,name=message,proto3" json:"message,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -491,7 +491,7 @@ type ReviseRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Scope *Scope                 `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
 	Id    string                 `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
-	// The operations as skill_manage takes them, JSON: one operation or a list of them
+	// JSON payload of one or more skill_manage operations.
 	Operations    string `protobuf:"bytes,3,opt,name=operations,proto3" json:"operations,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -592,7 +592,7 @@ func (x *ReviseResponse) GetWrite() *Waiting {
 	return nil
 }
 
-// One line the hub says as it works, of one line or more
+// Streamed output line emitted during hub operations.
 type Line struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Text          string                 `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
@@ -645,24 +645,24 @@ func (x *Line) GetTone() Tone {
 	return Tone_TONE_UNSPECIFIED
 }
 
-// A skill a registry offers
+// Skill entry returned by a hub registry.
 type HubSkill struct {
 	state       protoimpl.MessageState `protogen:"open.v1"`
 	Name        string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Description string                 `protobuf:"bytes,2,opt,name=description,proto3" json:"description,omitempty"`
-	// Registry it comes from, such as official, skills.sh or clawhub
+	// Source registry identifier, such as official, skills.sh, or clawhub.
 	Source     string `protobuf:"bytes,3,opt,name=source,proto3" json:"source,omitempty"`
 	Identifier string `protobuf:"bytes,4,opt,name=identifier,proto3" json:"identifier,omitempty"`
-	// builtin, trusted or community
+	// Trust tier: builtin, trusted, or community.
 	Trust string `protobuf:"bytes,5,opt,name=trust,proto3" json:"trust,omitempty"`
-	// Source as shown: a GitHub tap's provider in place of github
+	// Display source label (uses the tap provider name instead of "github").
 	Label string   `protobuf:"bytes,6,opt,name=label,proto3" json:"label,omitempty"`
 	Tags  []string `protobuf:"bytes,7,rep,name=tags,proto3" json:"tags,omitempty"`
-	// What the registry says of it besides, one labelled line each
+	// Additional labeled metadata lines from the registry.
 	Details []string `protobuf:"bytes,8,rep,name=details,proto3" json:"details,omitempty"`
-	// Installed from the hub in this profile already
+	// True if already installed from the hub in this profile.
 	Installed bool `protobuf:"varint,9,opt,name=installed,proto3" json:"installed,omitempty"`
-	// Its category in its registry, empty for none
+	// Registry category, or empty if uncategorized.
 	Category      string `protobuf:"bytes,10,opt,name=category,proto3" json:"category,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -772,7 +772,7 @@ type SearchRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Scope *Scope                 `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
 	Query string                 `protobuf:"bytes,2,opt,name=query,proto3" json:"query,omitempty"`
-	// all, a source such as official or clawhub, or a provider such as openai
+	// Filter: "all", a registry source (such as official or clawhub), or a provider (such as openai).
 	Source        string `protobuf:"bytes,3,opt,name=source,proto3" json:"source,omitempty"`
 	Limit         int32  `protobuf:"varint,4,opt,name=limit,proto3" json:"limit,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -884,12 +884,12 @@ func (x *SearchResponse) GetSkills() []*HubSkill {
 type BrowseRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Scope *Scope                 `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
-	// From 1
+	// 1-based page number.
 	Page int32 `protobuf:"varint,2,opt,name=page,proto3" json:"page,omitempty"`
 	Size int32 `protobuf:"varint,3,opt,name=size,proto3" json:"size,omitempty"`
-	// all, a source or a provider
+	// Filter: "all", a registry source, or a provider.
 	Source string `protobuf:"bytes,4,opt,name=source,proto3" json:"source,omitempty"`
-	// Asks fewer skills of each registry, as a screen does
+	// If true, requests a smaller per-registry sample suitable for interactive screens.
 	Screen        bool `protobuf:"varint,5,opt,name=screen,proto3" json:"screen,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -960,7 +960,7 @@ func (x *BrowseRequest) GetScreen() bool {
 	return false
 }
 
-// How many skills a registry found
+// Skill count returned by a single registry.
 type SourceCount struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Source        string                 `protobuf:"bytes,1,opt,name=source,proto3" json:"source,omitempty"`
@@ -1016,17 +1016,17 @@ func (x *SourceCount) GetCount() int32 {
 type BrowsePage struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Skills []*HubSkill            `protobuf:"bytes,1,rep,name=skills,proto3" json:"skills,omitempty"`
-	// Page shown, from 1, of how many
+	// 1-based current page number and total page count.
 	Page  int32 `protobuf:"varint,2,opt,name=page,proto3" json:"page,omitempty"`
 	Pages int32 `protobuf:"varint,3,opt,name=pages,proto3" json:"pages,omitempty"`
-	// Skills of every page, and the place of the page's first among them
+	// Total matching skills across all pages and the 1-based offset of the first item on this page.
 	Total int32 `protobuf:"varint,4,opt,name=total,proto3" json:"total,omitempty"`
 	Start int32 `protobuf:"varint,5,opt,name=start,proto3" json:"start,omitempty"`
-	// How many skills each registry found, in the order they answered
+	// Per-registry result counts in response order.
 	Counts []*SourceCount `protobuf:"bytes,6,rep,name=counts,proto3" json:"counts,omitempty"`
-	// Registries that did not answer in time
+	// Registry names that timed out.
 	TimedOut []string `protobuf:"bytes,7,rep,name=timed_out,json=timedOut,proto3" json:"timed_out,omitempty"`
-	// How many official skills there are
+	// Total count of official skills.
 	Official      int32 `protobuf:"varint,8,opt,name=official,proto3" json:"official,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1120,9 +1120,9 @@ func (x *BrowsePage) GetOfficial() int32 {
 
 type BrowseResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// A registry that answered, as each does
+	// Incremental per-registry count emitted as each registry responds.
 	Answered *SourceCount `protobuf:"bytes,1,opt,name=answered,proto3" json:"answered,omitempty"`
-	// The page, last
+	// Final paginated result emitted last.
 	Page          *BrowsePage `protobuf:"bytes,2,opt,name=page,proto3" json:"page,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1227,10 +1227,10 @@ func (x *InspectRequest) GetIdentifier() string {
 type InspectResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Line  *Line                  `protobuf:"bytes,1,opt,name=line,proto3" json:"line,omitempty"`
-	// Set on the last message, the skill empty when none was found
+	// True on the final message; skill is unset if not found.
 	Done  bool      `protobuf:"varint,2,opt,name=done,proto3" json:"done,omitempty"`
 	Skill *HubSkill `protobuf:"bytes,3,opt,name=skill,proto3" json:"skill,omitempty"`
-	// The start of its SKILL.md
+	// Leading excerpt of the skill's SKILL.md.
 	Preview       string `protobuf:"bytes,4,opt,name=preview,proto3" json:"preview,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1294,22 +1294,22 @@ func (x *InspectResponse) GetPreview() string {
 	return ""
 }
 
-// What an install waiting for the user tells them
+// Details for a staged installation awaiting user confirmation.
 type Pending struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Id     string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Name   string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	Source string                 `protobuf:"bytes,3,opt,name=source,proto3" json:"source,omitempty"`
-	// An official skill of icebath, which ships with it
+	// True if this is an official bundled icebath skill.
 	Official bool `protobuf:"varint,4,opt,name=official,proto3" json:"official,omitempty"`
-	// Asks for a category, offering those the skills folder has
+	// True if prompting for a target category from existing categories.
 	AskCategory bool     `protobuf:"varint,5,opt,name=ask_category,json=askCategory,proto3" json:"ask_category,omitempty"`
 	Categories  []string `protobuf:"bytes,6,rep,name=categories,proto3" json:"categories,omitempty"`
-	// Category it goes in unless the user gives one
+	// Default target category if none is specified.
 	Category string `protobuf:"bytes,7,opt,name=category,proto3" json:"category,omitempty"`
-	// The skills folder as the user reads it
+	// Display path to the target skills directory.
 	SkillsDir string `protobuf:"bytes,8,opt,name=skills_dir,json=skillsDir,proto3" json:"skills_dir,omitempty"`
-	// Address of a skill that needs a name
+	// Source URL when prompting for a missing skill name.
 	Url           string `protobuf:"bytes,9,opt,name=url,proto3" json:"url,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1411,19 +1411,18 @@ func (x *Pending) GetUrl() string {
 type StageRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Scope *Scope                 `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
-	// An identifier, a short name, or the URL of a SKILL.md
+	// Skill identifier, short name, or direct SKILL.md URL.
 	Identifier string `protobuf:"bytes,2,opt,name=identifier,proto3" json:"identifier,omitempty"`
 	Category   string `protobuf:"bytes,3,opt,name=category,proto3" json:"category,omitempty"`
-	// Name of a skill at a URL that has none
+	// Explicit name for URL-sourced skills that lack one.
 	Name string `protobuf:"bytes,4,opt,name=name,proto3" json:"name,omitempty"`
-	// Installs over an installed copy and despite a verdict its source's trust does not let pass, a dangerous one from a community or
-	// trusted source excepted, without asking
+	// If true, overwrites existing installs and bypasses trust-policy warnings without prompting (dangerous verdicts on community/trusted sources still fail).
 	Force bool `protobuf:"varint,5,opt,name=force,proto3" json:"force,omitempty"`
-	// Asks nothing
+	// If true, skips confirmation prompts.
 	Yes bool `protobuf:"varint,6,opt,name=yes,proto3" json:"yes,omitempty"`
-	// Source the identifier is pinned to, any when empty
+	// Optional source filter pinning the identifier; searches all sources when empty.
 	Source string `protobuf:"bytes,7,opt,name=source,proto3" json:"source,omitempty"`
-	// Installs over an installed copy, the scan's verdict still deciding
+	// If true, overwrites an existing installation while still enforcing scan verdicts.
 	Reinstall     bool `protobuf:"varint,8,opt,name=reinstall,proto3" json:"reinstall,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1518,12 +1517,11 @@ func (x *StageRequest) GetReinstall() bool {
 type StageResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Line  *Line                  `protobuf:"bytes,1,opt,name=line,proto3" json:"line,omitempty"`
-	// Set on the last message
+	// True on the final message.
 	Done    bool     `protobuf:"varint,2,opt,name=done,proto3" json:"done,omitempty"`
 	Outcome Outcome  `protobuf:"varint,3,opt,name=outcome,proto3,enum=icebath.plugins.skills.v1.Outcome" json:"outcome,omitempty"`
 	Pending *Pending `protobuf:"bytes,4,opt,name=pending,proto3" json:"pending,omitempty"`
-	// Installing again goes past what stopped this install: with reinstall for a copy installed already, with force for a verdict the
-	// source's trust does not let pass
+	// True if retrying with reinstall (for existing installs) or force (for trust-policy blocks) can override the failure.
 	Forceable     bool `protobuf:"varint,5,opt,name=forceable,proto3" json:"forceable,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1598,7 +1596,7 @@ type CommitRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Scope *Scope                 `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
 	Id    string                 `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
-	// Category it goes in, its own when empty
+	// Target category override; uses the staged category when empty.
 	Category      string `protobuf:"bytes,3,opt,name=category,proto3" json:"category,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1717,7 +1715,7 @@ func (x *CommitResponse) GetOutcome() Outcome {
 
 type DiscardRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile the install was staged in, which alone may drop it
+	// Profile scope that staged the install (only the originating profile can discard it).
 	Scope         *Scope `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
 	Id            string `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1807,7 +1805,7 @@ func (*DiscardResponse) Descriptor() ([]byte, []int) {
 type CheckRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Scope *Scope                 `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
-	// One skill, all when empty
+	// Skill name to check, or empty to check all installed hub skills.
 	Name          string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1862,7 +1860,7 @@ type UpdateCheck struct {
 	Name       string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Identifier string                 `protobuf:"bytes,2,opt,name=identifier,proto3" json:"identifier,omitempty"`
 	Source     string                 `protobuf:"bytes,3,opt,name=source,proto3" json:"source,omitempty"`
-	// up_to_date, update_available, unavailable, orphaned or invalid_install
+	// Status: up_to_date, update_available, unavailable, orphaned, or invalid_install.
 	Status        string `protobuf:"bytes,4,opt,name=status,proto3" json:"status,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1974,7 +1972,7 @@ type UpdateRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Scope *Scope                 `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
 	Name  string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	// Overwrites the skills the user changed
+	// If true, overwrites user-modified skills.
 	Force         bool `protobuf:"varint,3,opt,name=force,proto3" json:"force,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2035,7 +2033,7 @@ type UpdateResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Line  *Line                  `protobuf:"bytes,1,opt,name=line,proto3" json:"line,omitempty"`
 	Done  bool                   `protobuf:"varint,2,opt,name=done,proto3" json:"done,omitempty"`
-	// Whether every update that was tried went through
+	// True if all attempted updates succeeded.
 	Ok            bool `protobuf:"varint,3,opt,name=ok,proto3" json:"ok,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2096,7 +2094,7 @@ type AuditRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Scope *Scope                 `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
 	Name  string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	// Also reads the skills' Python for code loaded by computed names
+	// If true, analyzes Python scripts for dynamic imports and computed code loading.
 	Deep          bool `protobuf:"varint,3,opt,name=deep,proto3" json:"deep,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2320,11 +2318,11 @@ func (x *UninstallResponse) GetMessage() string {
 type PublishRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Scope *Scope                 `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
-	// Skill folder, in the skills folder or absolute
+	// Skill directory path (relative to the skills directory or absolute).
 	Path string `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
-	// github or clawhub
+	// Publish target: github or clawhub.
 	To string `protobuf:"bytes,3,opt,name=to,proto3" json:"to,omitempty"`
-	// GitHub repository the pull request goes to
+	// Target GitHub repository for pull requests.
 	Repo          string `protobuf:"bytes,4,opt,name=repo,proto3" json:"repo,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2494,7 +2492,7 @@ func (x *ExportRequest) GetScope() *Scope {
 
 type ExportResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The snapshot as JSON
+	// JSON-encoded export snapshot.
 	Snapshot      string `protobuf:"bytes,1,opt,name=snapshot,proto3" json:"snapshot,omitempty"`
 	Skills        int32  `protobuf:"varint,2,opt,name=skills,proto3" json:"skills,omitempty"`
 	Taps          int32  `protobuf:"varint,3,opt,name=taps,proto3" json:"taps,omitempty"`
@@ -2600,7 +2598,7 @@ func (x *TapsRequest) GetScope() *Scope {
 type SkillTap struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Repo  string                 `protobuf:"bytes,1,opt,name=repo,proto3" json:"repo,omitempty"`
-	// Folder of the skills in it
+	// Subdirectory path containing skills within the repository.
 	Path          string `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2699,7 +2697,7 @@ type TapRequest struct {
 	Scope  *Scope                 `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
 	Repo   string                 `protobuf:"bytes,2,opt,name=repo,proto3" json:"repo,omitempty"`
 	Remove bool                   `protobuf:"varint,3,opt,name=remove,proto3" json:"remove,omitempty"`
-	// Folder of the skills in it: skills/ for a new source when empty, which leaves one there already its own
+	// Skills subdirectory path; defaults to "skills/" for new taps when empty and preserves existing paths.
 	Path          string `protobuf:"bytes,4,opt,name=path,proto3" json:"path,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2765,7 +2763,7 @@ func (x *TapRequest) GetPath() string {
 
 type TapResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Whether the taps changed: false for one added again, or removed that was not there
+	// True if the tap list changed (false for duplicate adds or missing removals).
 	Changed       bool `protobuf:"varint,1,opt,name=changed,proto3" json:"changed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2811,7 +2809,7 @@ func (x *TapResponse) GetChanged() bool {
 type TrustRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Scope *Scope                 `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
-	// Project folder, the git checkout of the scope's folder when empty
+	// Project directory path; defaults to the git repository containing scope.directory when empty.
 	Path          string `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
 	Untrust       bool   `protobuf:"varint,3,opt,name=untrust,proto3" json:"untrust,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -2873,7 +2871,7 @@ type TrustResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Lines []*Line                `protobuf:"bytes,1,rep,name=lines,proto3" json:"lines,omitempty"`
 	Ok    bool                   `protobuf:"varint,2,opt,name=ok,proto3" json:"ok,omitempty"`
-	// What was done, in a sentence or two
+	// One- or two-sentence summary of the action taken.
 	Said          string `protobuf:"bytes,3,opt,name=said,proto3" json:"said,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2930,12 +2928,12 @@ func (x *TrustResponse) GetSaid() string {
 	return ""
 }
 
-// What a request is about: the profile and the folder project skills are found in
+// Target profile and working directory for resolving project-local skills.
 type Scope struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile to read, the one in use when empty
+	// Target profile name; defaults to the active profile when empty.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Folder the user works in, where a trusted project's skills are found. None for no project
+	// Working directory for detecting trusted project skills; omit when not inside a project.
 	Directory     string `protobuf:"bytes,2,opt,name=directory,proto3" json:"directory,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2987,44 +2985,44 @@ func (x *Scope) GetDirectory() string {
 
 type Skill struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Name the agent loads it by
+	// Skill identifier used by the agent to load it.
 	Name        string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Description string `protobuf:"bytes,2,opt,name=description,proto3" json:"description,omitempty"`
-	// Folder it sits under, empty for none
+	// Category subdirectory, or empty if uncategorized.
 	Category string `protobuf:"bytes,3,opt,name=category,proto3" json:"category,omitempty"`
-	// Where it comes from: builtin, hub, local, project, create_dir, external or plugin
+	// Provenance: builtin, hub, local, project, create_dir, external, or plugin.
 	Source string `protobuf:"bytes,4,opt,name=source,proto3" json:"source,omitempty"`
-	// How far the hub trusts it: builtin, trusted or community. The source for one not from the hub
+	// Hub trust level (builtin, trusted, or community), or the source name for non-hub skills.
 	Trust string `protobuf:"bytes,5,opt,name=trust,proto3" json:"trust,omitempty"`
-	// On for the agent on every surface
+	// True if enabled across all surfaces.
 	Enabled bool `protobuf:"varint,6,opt,name=enabled,proto3" json:"enabled,omitempty"`
-	// Surfaces it is turned off on, besides everywhere
+	// Specific surfaces where this skill is disabled.
 	DisabledOn []string `protobuf:"bytes,7,rep,name=disabled_on,json=disabledOn,proto3" json:"disabled_on,omitempty"`
-	// Its SKILL.md
+	// Path to the skill's SKILL.md file.
 	Path string `protobuf:"bytes,8,opt,name=path,proto3" json:"path,omitempty"`
-	// Can't be turned off, since the system prompt points at it
+	// True if required by the system prompt and cannot be disabled.
 	Essential bool `protobuf:"varint,9,opt,name=essential,proto3" json:"essential,omitempty"`
-	// A built in one the user changed, so syncs leave it be
+	// True for user-modified built-in skills preserved across syncs.
 	Modified bool `protobuf:"varint,10,opt,name=modified,proto3" json:"modified,omitempty"`
-	// Its slash command, empty when it has none
+	// Associated slash command, or empty if none.
 	Command string `protobuf:"bytes,11,opt,name=command,proto3" json:"command,omitempty"`
-	// Why its slash command is missing, empty when it has one or none was expected
+	// Reason the slash command is unavailable, or empty if available or unexpected.
 	CommandNote string `protobuf:"bytes,12,opt,name=command_note,json=commandNote,proto3" json:"command_note,omitempty"`
 	UseCount    int64  `protobuf:"varint,13,opt,name=use_count,json=useCount,proto3" json:"use_count,omitempty"`
 	ViewCount   int64  `protobuf:"varint,14,opt,name=view_count,json=viewCount,proto3" json:"view_count,omitempty"`
 	PatchCount  int64  `protobuf:"varint,15,opt,name=patch_count,json=patchCount,proto3" json:"patch_count,omitempty"`
-	// Latest time it was used, viewed or changed, unset for never
+	// Timestamp of last use, view, or patch; unset if never accessed.
 	LastActivity *timestamppb.Timestamp `protobuf:"bytes,16,opt,name=last_activity,json=lastActivity,proto3" json:"last_activity,omitempty"`
-	// Lifecycle state: active, stale or archived
+	// Lifecycle state: active, stale, or archived.
 	State  string `protobuf:"bytes,17,opt,name=state,proto3" json:"state,omitempty"`
 	Pinned bool   `protobuf:"varint,18,opt,name=pinned,proto3" json:"pinned,omitempty"`
-	// The user locked its content from the agent
+	// True if locked against agent edits.
 	Locked bool `protobuf:"varint,19,opt,name=locked,proto3" json:"locked,omitempty"`
-	// How it stands in the words every page and command shows: On, Off, Off in this app or Always on
+	// Standardized UI status label: On, Off, Off in this app, or Always on.
 	Shown string `protobuf:"bytes,20,opt,name=shown,proto3" json:"shown,omitempty"`
-	// Its category as a user reads it, Other for none
+	// Human-readable category title ("Other" if uncategorized).
 	CategoryTitle string `protobuf:"bytes,21,opt,name=category_title,json=categoryTitle,proto3" json:"category_title,omitempty"`
-	// Python sets its scripts run on, none for a skill that names none
+	// Python runtime environments declared by this skill's scripts.
 	PythonSets    []*PythonSet `protobuf:"bytes,22,rep,name=python_sets,json=pythonSets,proto3" json:"python_sets,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3217,7 +3215,7 @@ func (x *Skill) GetPythonSets() []*PythonSet {
 type ListRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Scope *Scope                 `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
-	// App whose own turned off skills a state of Off in this app reads, such as tui. None reads every app alone
+	// UI surface (such as tui) used to compute surface-specific "Off in this app" state; checks global state only when empty.
 	Surface       string `protobuf:"bytes,2,opt,name=surface,proto3" json:"surface,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3267,18 +3265,18 @@ func (x *ListRequest) GetSurface() string {
 	return ""
 }
 
-// A category of skills and how many of them are on
+// Skill category summary with enabled counts.
 type Category struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Folder the skills sit under, empty for those in none
+	// Category directory name, or empty for uncategorized skills.
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	// As a user reads it
+	// Human-readable category title.
 	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
-	// In the words every page and command shows: On, Off, or how many of how many are on, such as 3 of 4 on
+	// Standardized status label: "On", "Off", or "<on> of <total> on".
 	State string `protobuf:"bytes,3,opt,name=state,proto3" json:"state,omitempty"`
 	On    int32  `protobuf:"varint,4,opt,name=on,proto3" json:"on,omitempty"`
 	Total int32  `protobuf:"varint,5,opt,name=total,proto3" json:"total,omitempty"`
-	// What its skills are for, as the description of its folder says. Empty when none does
+	// Category description from directory metadata, or empty if unset.
 	About         string `protobuf:"bytes,6,opt,name=about,proto3" json:"about,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3359,30 +3357,28 @@ func (x *Category) GetAbout() string {
 type ListResponse struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Skills []*Skill               `protobuf:"bytes,1,rep,name=skills,proto3" json:"skills,omitempty"`
-	// Surfaces skills can be turned off on alone
+	// Surfaces supporting per-surface skill toggles.
 	Surfaces []*Surface `protobuf:"bytes,2,rep,name=surfaces,proto3" json:"surfaces,omitempty"`
-	// Folder new skills are created in, as the user reads it
+	// Display path where new skills are created.
 	CreateDir string `protobuf:"bytes,3,opt,name=create_dir,json=createDir,proto3" json:"create_dir,omitempty"`
-	// Folder of the profile's own skills
+	// Profile skills directory path.
 	SkillsDir string `protobuf:"bytes,4,opt,name=skills_dir,json=skillsDir,proto3" json:"skills_dir,omitempty"`
-	// The profile opted out of the bundled skills being copied into it
+	// True if the profile opted out of bundled skill seeding.
 	OptedOut bool `protobuf:"varint,7,opt,name=opted_out,json=optedOut,proto3" json:"opted_out,omitempty"`
-	// Categories of the skills, as they are listed, with how many of each are on
+	// Skill categories in display order with enabled counts.
 	Categories []*Category `protobuf:"bytes,8,rep,name=categories,proto3" json:"categories,omitempty"`
-	// Project folders whose own skills load, as the settings keep them
+	// Configured trusted project directories.
 	Trusted []string `protobuf:"bytes,9,rep,name=trusted,proto3" json:"trusted,omitempty"`
-	// Git project the scope's folder is in, empty for none or one project skills are not read for, whether it is trusted and the skills
-	// it keeps in its own folder
+	// Git project root for scope.directory (empty if none or disabled), trust flag, and project skill count.
 	Project        string `protobuf:"bytes,10,opt,name=project,proto3" json:"project,omitempty"`
 	ProjectTrusted bool   `protobuf:"varint,11,opt,name=project_trusted,json=projectTrusted,proto3" json:"project_trusted,omitempty"`
 	ProjectSkills  int32  `protobuf:"varint,12,opt,name=project_skills,json=projectSkills,proto3" json:"project_skills,omitempty"`
-	// Secrets the skills ask for and values they read, each a setting of its own
+	// Counts of declared skill secrets and config settings.
 	Secrets int32 `protobuf:"varint,13,opt,name=secrets,proto3" json:"secrets,omitempty"`
 	Values  int32 `protobuf:"varint,14,opt,name=values,proto3" json:"values,omitempty"`
-	// Where the profile's commands run when that is off this computer, as a user reads it, out of reach of the Python sets installed
-	// here. Empty when they run here
+	// Remote execution environment description when commands run off-host (out of reach of local Python sets), or empty if running locally.
 	Remote string `protobuf:"bytes,15,opt,name=remote,proto3" json:"remote,omitempty"`
-	// Writes of skills held for approval
+	// Number of queued skill writes awaiting approval.
 	Waiting       int32 `protobuf:"varint,16,opt,name=waiting,proto3" json:"waiting,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3683,23 +3679,23 @@ func (x *Finding) GetMessage() string {
 type ShowResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Skill *Skill                 `protobuf:"bytes,1,opt,name=skill,proto3" json:"skill,omitempty"`
-	// SKILL.md as the agent reads it
+	// Rendered SKILL.md content as seen by the agent.
 	Content string `protobuf:"bytes,2,opt,name=content,proto3" json:"content,omitempty"`
-	// Its folder, empty for a flat markdown skill
+	// Skill directory path, or empty for single-file markdown skills.
 	Dir string `protobuf:"bytes,3,opt,name=dir,proto3" json:"dir,omitempty"`
-	// Supporting files by their path in the folder
+	// Relative paths of supporting files in the skill directory.
 	Files []string `protobuf:"bytes,4,rep,name=files,proto3" json:"files,omitempty"`
-	// available, setup_needed or unsupported
+	// Readiness status: available, setup_needed, or unsupported.
 	Readiness string `protobuf:"bytes,5,opt,name=readiness,proto3" json:"readiness,omitempty"`
-	// What it still needs before it can be used, empty when nothing
+	// Missing setup requirements, or empty if ready.
 	SetupNote string   `protobuf:"bytes,6,opt,name=setup_note,json=setupNote,proto3" json:"setup_note,omitempty"`
 	Tags      []string `protobuf:"bytes,7,rep,name=tags,proto3" json:"tags,omitempty"`
 	Related   []string `protobuf:"bytes,8,rep,name=related,proto3" json:"related,omitempty"`
-	// Advisory findings about how it is written
+	// Advisory lint or quality findings.
 	Findings []*Finding `protobuf:"bytes,9,rep,name=findings,proto3" json:"findings,omitempty"`
-	// Automation the skill sets up, none when it sets up none
+	// Scheduled automation blueprint declared by the skill, if any.
 	Blueprint *Blueprint `protobuf:"bytes,10,opt,name=blueprint,proto3" json:"blueprint,omitempty"`
-	// Why its blueprint can't be read, empty when it can
+	// Parse error if the blueprint could not be loaded, or empty on success.
 	BlueprintError string `protobuf:"bytes,11,opt,name=blueprint_error,json=blueprintError,proto3" json:"blueprint_error,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
@@ -3812,15 +3808,15 @@ func (x *ShowResponse) GetBlueprintError() string {
 	return ""
 }
 
-// A job that runs a skill on a schedule
+// Scheduled automation template declared by a skill.
 type Blueprint struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Schedule string                 `protobuf:"bytes,1,opt,name=schedule,proto3" json:"schedule,omitempty"`
-	// Where its output goes, origin for where it was set up
+	// Delivery destination ("origin" uses the setup channel).
 	Deliver string `protobuf:"bytes,2,opt,name=deliver,proto3" json:"deliver,omitempty"`
-	// Prompt of each run, empty for the skill's own
+	// Scheduled run prompt override, or empty to use the skill default.
 	Prompt string `protobuf:"bytes,3,opt,name=prompt,proto3" json:"prompt,omitempty"`
-	// Runs its script without the agent
+	// If true, runs the skill script directly without invoking the agent.
 	NoAgent       bool     `protobuf:"varint,4,opt,name=no_agent,json=noAgent,proto3" json:"no_agent,omitempty"`
 	Model         string   `protobuf:"bytes,5,opt,name=model,proto3" json:"model,omitempty"`
 	Provider      string   `protobuf:"bytes,6,opt,name=provider,proto3" json:"provider,omitempty"`
@@ -3913,7 +3909,7 @@ type ToggleRequest struct {
 	Scope   *Scope                 `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
 	Names   []string               `protobuf:"bytes,2,rep,name=names,proto3" json:"names,omitempty"`
 	Enabled bool                   `protobuf:"varint,3,opt,name=enabled,proto3" json:"enabled,omitempty"`
-	// Surface to turn them on or off on alone, everywhere when empty
+	// Target UI surface for per-surface toggle, or empty to toggle globally.
 	Surface       string `protobuf:"bytes,4,opt,name=surface,proto3" json:"surface,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3979,11 +3975,11 @@ func (x *ToggleRequest) GetSurface() string {
 
 type ToggleResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Names that were changed. Essential skills never are
+	// Skill names actually modified (essential skills are never modified).
 	Changed  []string `protobuf:"bytes,1,rep,name=changed,proto3" json:"changed,omitempty"`
 	Enabled  int32    `protobuf:"varint,2,opt,name=enabled,proto3" json:"enabled,omitempty"`
 	Disabled int32    `protobuf:"varint,3,opt,name=disabled,proto3" json:"disabled,omitempty"`
-	// What was done, in a sentence
+	// One-sentence summary of the toggle result.
 	Said          string `protobuf:"bytes,4,opt,name=said,proto3" json:"said,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4060,7 +4056,7 @@ type Synced struct {
 	Backfilled []string               `protobuf:"bytes,9,rep,name=backfilled,proto3" json:"backfilled,omitempty"`
 	Total      int32                  `protobuf:"varint,10,opt,name=total,proto3" json:"total,omitempty"`
 	OptedOut   bool                   `protobuf:"varint,11,opt,name=opted_out,json=optedOut,proto3" json:"opted_out,omitempty"`
-	// What went wrong or is left for the user to do, a sentence each
+	// Errors or manual follow-up items, one sentence each.
 	Problems      []string `protobuf:"bytes,12,rep,name=problems,proto3" json:"problems,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4184,7 +4180,7 @@ type ResetRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Scope *Scope                 `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
 	Name  string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	// Replaces the profile's copy with the shipped one
+	// If true, overwrites the profile copy with the shipped version.
 	Restore       bool `protobuf:"varint,3,opt,name=restore,proto3" json:"restore,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4436,9 +4432,9 @@ func (x *DiffRequest) GetName() string {
 type FileDiff struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Path  string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
-	// added, removed, modified or binary
+	// Change type: added, removed, modified, or binary.
 	Status string `protobuf:"bytes,2,opt,name=status,proto3" json:"status,omitempty"`
-	// Unified diff of a modified file
+	// Unified diff text for modified files.
 	Diff          string `protobuf:"bytes,3,opt,name=diff,proto3" json:"diff,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4542,13 +4538,13 @@ func (x *DiffResponse) GetFiles() []*FileDiff {
 type OptOutRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Scope *Scope                 `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
-	// Opts out when true, back in when false
+	// True to opt out of built-in skill seeding; false to opt back in.
 	Out bool `protobuf:"varint,2,opt,name=out,proto3" json:"out,omitempty"`
-	// Opting out, also deletes the built in skills still as they were copied
+	// When opting out, also removes unmodified built-in skills.
 	Remove bool `protobuf:"varint,3,opt,name=remove,proto3" json:"remove,omitempty"`
-	// Only says which would be deleted
+	// Dry-run mode reporting which skills would be removed without deleting them.
 	Dry bool `protobuf:"varint,4,opt,name=dry,proto3" json:"dry,omitempty"`
-	// Opting back in, seeds the built in skills now
+	// When opting back in, immediately seeds built-in skills.
 	Sync          bool `protobuf:"varint,5,opt,name=sync,proto3" json:"sync,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4673,14 +4669,14 @@ func (x *KeptSkill) GetReason() string {
 
 type OptOutResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What changed, or that nothing did, in a sentence
+	// One-sentence summary of the state change (or no-op).
 	Message string `protobuf:"bytes,1,opt,name=message,proto3" json:"message,omitempty"`
-	// Marker file of the opt out
+	// Path to the opt-out marker file.
 	Marker  string       `protobuf:"bytes,2,opt,name=marker,proto3" json:"marker,omitempty"`
 	Removed []string     `protobuf:"bytes,3,rep,name=removed,proto3" json:"removed,omitempty"`
 	Kept    []*KeptSkill `protobuf:"bytes,4,rep,name=kept,proto3" json:"kept,omitempty"`
 	Synced  *Synced      `protobuf:"bytes,5,opt,name=synced,proto3" json:"synced,omitempty"`
-	// The profile was opted out or back in now, as it was not already
+	// True if the opt-out state changed.
 	Changed       bool `protobuf:"varint,6,opt,name=changed,proto3" json:"changed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4761,7 +4757,7 @@ func (x *OptOutResponse) GetChanged() bool {
 type RepairRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Scope *Scope                 `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
-	// Official optional skill, or all
+	// Official optional skill name, or empty for all.
 	Name          string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	Restore       bool   `protobuf:"varint,3,opt,name=restore,proto3" json:"restore,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -4987,7 +4983,7 @@ type ReloadResponse struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Added   []*Command             `protobuf:"bytes,1,rep,name=added,proto3" json:"added,omitempty"`
 	Removed []*Command             `protobuf:"bytes,2,rep,name=removed,proto3" json:"removed,omitempty"`
-	// Slash commands of skills and bundles now
+	// Total active skill and bundle slash commands after reload.
 	Total         int32 `protobuf:"varint,3,opt,name=total,proto3" json:"total,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -5091,7 +5087,7 @@ func (x *BundlesRequest) GetScope() *Scope {
 type Bundle struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	// Its slash command, without the slash
+	// Slash command name without the leading slash.
 	Slug          string   `protobuf:"bytes,2,opt,name=slug,proto3" json:"slug,omitempty"`
 	Skills        []string `protobuf:"bytes,3,rep,name=skills,proto3" json:"skills,omitempty"`
 	Path          string   `protobuf:"bytes,4,opt,name=path,proto3" json:"path,omitempty"`
@@ -5176,7 +5172,7 @@ func (x *Bundle) GetInstruction() string {
 type BundlesResponse struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Bundles []*Bundle              `protobuf:"bytes,1,rep,name=bundles,proto3" json:"bundles,omitempty"`
-	// Folder bundles are kept in
+	// Directory storing bundle definitions.
 	Dir           string `protobuf:"bytes,2,opt,name=dir,proto3" json:"dir,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -5233,7 +5229,7 @@ type SaveBundleRequest struct {
 	Skills      []string               `protobuf:"bytes,3,rep,name=skills,proto3" json:"skills,omitempty"`
 	Description string                 `protobuf:"bytes,4,opt,name=description,proto3" json:"description,omitempty"`
 	Instruction string                 `protobuf:"bytes,5,opt,name=instruction,proto3" json:"instruction,omitempty"`
-	// Replaces a bundle of the name
+	// If true, replaces an existing bundle with the same name.
 	Overwrite     bool `protobuf:"varint,6,opt,name=overwrite,proto3" json:"overwrite,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -5409,7 +5405,7 @@ func (x *DeleteBundleRequest) GetName() string {
 
 type DeleteBundleResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// File that was deleted
+	// Path of the deleted bundle file.
 	Path          string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -5452,15 +5448,15 @@ func (x *DeleteBundleResponse) GetPath() string {
 	return ""
 }
 
-// A Python set the scripts of a skill run on, as it stands on the computer the server runs on
+// Python runtime environment required by a skill's scripts on the server host.
 type PythonSet struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Name the skill gives it, which installing it takes
+	// Set identifier declared by the skill and used when installing.
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	// As a user reads it
+	// Human-readable title.
 	Title     string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	Installed bool   `protobuf:"varint,3,opt,name=installed,proto3" json:"installed,omitempty"`
-	// Why it can't be installed on this computer, empty when it can
+	// Host incompatibility reason, or empty if installable.
 	Unsupported   string `protobuf:"bytes,4,opt,name=unsupported,proto3" json:"unsupported,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

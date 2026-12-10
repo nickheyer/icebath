@@ -9,8 +9,7 @@ import (
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 )
 
-// What of access iMessage has: group chats, where the agent is named by the words the profile sets or by answering one of its
-// messages, and people known by their phone number
+// Shape defines iMessage access capabilities over Photon.
 var Shape = access.Shape{Env: "PHOTON", Groups: true, Mentions: true, ID: "a phone number with a plus sign and its country code"}
 
 func Register(cfg *config.Config) {

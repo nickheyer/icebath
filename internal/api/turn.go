@@ -17,28 +17,28 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What one request asks of the agent
+// asking holds the resolved parameters for starting a single API turn.
 type asking struct {
-	// Session it goes on in, and what the run and the session are called
+	// Target session ID and optional run/session title.
 	session, title string
-	// What the agent is sent, the images it is shown, and what it is told on top of what every session is told
+	// User prompt text, attached images, and extra system instructions.
 	text   string
 	media  []*sessionsv1.Media
 	system string
-	// The model that answers, when the request names one of the profile's own
+	// Resolved provider/model route override, if any.
 	route modelRoute
-	// Nobody answers the prompts of the reply, so one that stops to ask fails
+	// Reject interactive approval/clarification prompts instead of waiting for user responses.
 	unattended bool
-	// What it does is kept for programs that read it later, as for a run a program started and left. And the model it is told under
+	// Record run events for later polling via /v1/runs/{id}/events, and display model name.
 	tracked bool
 	model   string
-	// The answer is handed over whole once it ended, so of what the agent does on the way only the messages it wrote are kept
+	// Buffer only completed messages instead of streaming text/reasoning deltas.
 	whole bool
-	// What the request asks of the model beside which model answers, which counts over what the name of the model stands for
+	// Request-level reasoning effort and speed overrides, taking precedence over route defaults.
 	tuning tuning
 }
 
-// What the session did while a request was answered, in order, for what reads it as it happens. It never holds the writer up
+// steps buffers runner steps in order for concurrent consumers without blocking the runner.
 type steps struct {
 	mu     sync.Mutex
 	held   []runner.Step
@@ -69,8 +69,7 @@ func (s *steps) end() {
 	s.wake()
 }
 
-// The next steps, waiting for some at most as long as given: none with over false when the wait passed, over once the answer ended and
-// every step was read
+// next waits up to wait for buffered steps, returning over when the turn has ended and all steps are drained.
 func (s *steps) next(ctx context.Context, wait time.Duration) (taken []runner.Step, over bool, err error) {
 	timer := time.NewTimer(wait)
 	defer timer.Stop()
@@ -92,27 +91,27 @@ func (s *steps) next(ctx context.Context, wait time.Duration) (taken []runner.St
 	}
 }
 
-// A request the agent is answering
+// turn tracks an active agent run started by an API request.
 type turn struct {
 	api   *API
 	cfg   *config.Config
 	run   *runner.Run
 	steps *steps
-	// Closed once the answer ended
+	// Closed when the runner completion callback fires.
 	done chan struct{}
-	// What the session had used of its model before the answer
+	// Session usage snapshot captured before the turn began.
 	before *sessionsv1.Usage
 	began  string
-	// The run as programs ask about it, answer its prompts, steer and stop it
+	// Tracked run handle for status, events, approvals, steering, and cancellation.
 	tracked *tracked
 }
 
-// What the model was sent and wrote for one answer
+// usage holds input and output token totals for an API turn.
 type usage struct {
 	Input, Output int64
 }
 
-// Takes a place among the requests the profile answers at once, refused when all are taken
+// admit acquires a concurrency slot for the profile or returns 429 Too Many Requests if MaxRuns is reached.
 func (a *API) admit(cfg *config.Config) (release func(), err error) {
 	limit := cfg.GetInt(apiconfig.MaxRuns)
 	profile := cfg.Profile()
@@ -120,7 +119,7 @@ func (a *API) admit(cfg *config.Config) (release func(), err error) {
 	defer a.mu.Unlock()
 	if limit > 0 && a.answering[profile] >= limit {
 		return nil, &failure{Status: http.StatusTooManyRequests, Kind: rateLimited, Code: "rate_limit_exceeded",
-			Message: fmt.Sprintf("The profile answers %d requests at once already. Ask again shortly.", limit),
+			Message: fmt.Sprintf("Profile is already handling %d concurrent requests. Try again shortly.", limit),
 			Headers: map[string]string{"Retry-After": "1"}}
 	}
 	a.answering[profile]++
@@ -134,8 +133,7 @@ func (a *API) admit(cfg *config.Config) (release func(), err error) {
 	}, nil
 }
 
-// Has the agent answer the request in its session, as a run of the profile. The answer goes on whether the program keeps listening
-// or not, until it ends or is stopped
+// begin dispatches a turn to the runner and returns its handle. The turn runs until completion or explicit stop.
 func (a *API) begin(ctx context.Context, cfg *config.Config, ask asking) (*turn, error) {
 	release, err := a.admit(cfg)
 	if err != nil {
@@ -147,16 +145,15 @@ func (a *API) begin(ctx context.Context, cfg *config.Config, ask asking) (*turn,
 			t.before = session.GetUsage()
 		}
 	}
-	// What the session does reaches what follows the run only once the run is known by its id
+	// Hold step notifications until t.tracked is initialized with the run ID.
 	ready := make(chan struct{})
-	// The message is admitted for the API client by the id of the key the request came with, on every route that starts a turn. A request
-	// sent again under its idempotency key is folded onto the first before a run starts, so each run is an input of its own
+	// Admit the message under the request's API key principal; idempotency deduplication happens before begin.
 	request := runner.Request{Profile: cfg.Profile(), Source: Source, Title: ask.title, Session: ask.session, Text: ask.text, Media: ask.media,
 		Principal:    authority.PrincipalAPI.With(server.KeyID(ctx)),
 		Instructions: ask.system, Provider: ask.route.Provider, Model: ask.route.Model, Effort: strs.Filled(ask.tuning.effort, ask.route.Effort),
 		Speed: strs.Filled(ask.tuning.speed, ask.route.Speed), Unattended: ask.unattended, Watch: func(step runner.Step) {
 			<-ready
-			// A run nobody reads the events of still knows the prompts it waits on, which a program answers by the id of the run
+			// Record run state transitions (such as approvals) even for untracked synchronous/streaming calls so /v1/runs/{id}/approval works.
 			if t.tracked != nil && !ask.tracked {
 				t.tracked.note(step, 0)
 			}
@@ -167,7 +164,7 @@ func (a *API) begin(ctx context.Context, cfg *config.Config, ask asking) (*turn,
 	run, err := a.runner.Dispatch(ctx, request, func(*runner.Run) {
 		<-ready
 		release()
-		// A run nobody reads the events of is followed no longer once it ended: what the profile keeps of its runs tells of it
+		// Remove ephemeral live tracking on completion; recent runner records handle post-run status lookups.
 		if t.tracked != nil && !ask.tracked {
 			a.mu.Lock()
 			delete(a.live, t.tracked.id)
@@ -186,12 +183,12 @@ func (a *API) begin(ctx context.Context, cfg *config.Config, ask asking) (*turn,
 	return t, nil
 }
 
-// Stops the answer, such as when the program that asked for it is gone
+// stop cancels the active run.
 func (t *turn) stop() {
 	t.api.runner.Cancel(t.cfg.Profile(), t.run.ID)
 }
 
-// Waits for the answer to end, stopping it when the context ends first
+// wait blocks until the run completes, cancelling it if ctx is cancelled first.
 func (t *turn) wait(ctx context.Context) runner.Reply {
 	select {
 	case <-t.done:
@@ -202,7 +199,7 @@ func (t *turn) wait(ctx context.Context) runner.Reply {
 	return t.run.Reply
 }
 
-// What the agent reasoned on the way to an answer that ended, as the messages it wrote keep it, one thought after another
+// thought joins reasoning text from all assistant messages produced during the turn.
 func (t *turn) thought() string {
 	var thoughts []string
 	for {
@@ -218,8 +215,7 @@ func (t *turn) thought() string {
 	}
 }
 
-// What the answer used of its model: what the session used since before it, or all the session it ended in used when a compression
-// moved it on to another
+// used computes token usage delta for the turn, or total session usage if compaction moved to a new session.
 func (t *turn) used(ctx context.Context) usage {
 	store, err := t.api.runner.Store(t.cfg)
 	if err != nil {
@@ -238,7 +234,7 @@ func (t *turn) used(ctx context.Context) usage {
 	return usage{Input: max(out.Input, 0), Output: max(out.Output, 0)}
 }
 
-// How an answer ended, as an OpenAI client names it, with whether it ran to its end
+// finished maps a runner.Reply to an OpenAI finish_reason and completion flag.
 func finished(reply runner.Reply) (reason string, completed bool) {
 	switch {
 	case reply.Stopped && reply.Failure == "":

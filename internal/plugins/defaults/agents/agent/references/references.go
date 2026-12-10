@@ -13,28 +13,28 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/web"
 )
 
-// What brings the built-in prefixes, as a user reads it
+// Attribution label for built-in reference prefixes.
 const from = "icebath"
 
-// The prefixes icebath brings itself: the changes of the session's git checkout, its files and folders, its last commits and web pages
+// Built-in reference prefixes for git diffs, files, directories, commits, and web pages.
 type builtin struct {
-	// Guards of the tools, whose refusals of a read hold for what a message attaches too
+	// Tool registry providing read guards for attached files.
 	guards *tools.Registry
-	// Chat apps, which say what a person of a chat may be sent
+	// Gateway registry checking whether files may be sent to chat users.
 	chats *gateway.Registry
-	// What reads web pages as the agent's tool does
+	// Web registry used by @url:.
 	pages *web.Registry
-	// Where the agent's commands run, which may see a file at a path of its own
+	// Terminal host translating host paths to command-visible paths.
 	terminal *terminal.Terminal
-	// What reads documents as the read_file tool reads them, a PDF's pages among them (documents.go)
+	// Document text extractor matching read_file (documents.go).
 	documents *document.Reader
 
 	mu sync.Mutex
-	// Files of each folder as completion last listed them, and when
+	// Cached file listings keyed by directory.
 	listed map[string]listing
 }
 
-// Files of a folder as one look listed them
+// Cached directory listing with fetch timestamp.
 type listing struct {
 	files []string
 	at    time.Time

@@ -10,8 +10,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// TestHostOwnerWindows checks that the host subject on windows is sid: and the security identifier of the user in the process token,
-// and that a stamp of a native grant for that subject is the owner's under a rule built from it.
+// TestHostOwnerWindows verifies that HostOwner returns "sid:<S-1-...>" on Windows and matches native local stamps.
 func TestHostOwnerWindows(t *testing.T) {
 	got, err := HostOwner()
 	if err != nil {
@@ -25,14 +24,14 @@ func TestHostOwnerWindows(t *testing.T) {
 		t.Errorf("HostOwner() = %q, want %q", got, want)
 	}
 	if !SameOwner("local:"+got, got, &OwnerRule{HostSubject: got}) {
-		t.Error("the native stamp of the host subject is not the owner's")
+		t.Error("native stamp did not match host subject")
 	}
 }
 
-// TestHostOwnerErrorWindows checks that a token error reads as ErrHostOwner and keeps the system error behind it.
+// TestHostOwnerErrorWindows verifies that hostOwnerError matches both ErrHostOwner and the underlying OS error.
 func TestHostOwnerErrorWindows(t *testing.T) {
 	err := error(&hostOwnerError{cause: windows.ERROR_ACCESS_DENIED})
 	if !errors.Is(err, ErrHostOwner) || !errors.Is(err, windows.ERROR_ACCESS_DENIED) || err.Error() != ErrHostOwner.Error() {
-		t.Errorf("hostOwnerError = %v, want ErrHostOwner with the system error behind it", err)
+		t.Errorf("hostOwnerError = %v, want ErrHostOwner wrapping ERROR_ACCESS_DENIED", err)
 	}
 }

@@ -18,20 +18,18 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// How the transcript shows a message nobody reads: one the agent sent itself for the model alone, and what a reply said before the
-// hooks that rewrite replies were heard
+// Transcript display markers for hidden model-only messages and pre-hook withheld replies.
 const (
 	hidden   = "hidden"
 	withheld = "withheld"
 )
 
-// What kind of work a tool is by how the app draws it
+// drawn maps tool icon types to ACP tool call kinds.
 var drawn = map[string]string{tools.IconRead: acp.KindRead, tools.IconWrite: acp.KindEdit, tools.IconEdit: acp.KindEdit,
 	tools.IconFind: acp.KindSearch, tools.IconSearch: acp.KindSearch, tools.IconShell: acp.KindExecute, tools.IconOutput: acp.KindExecute,
 	tools.IconKill: acp.KindExecute, tools.IconFetch: acp.KindFetch, tools.IconPlan: acp.KindThink, tools.IconAgent: acp.KindExecute}
 
-// What kind of work a tool is, as an editor shows it: what the way the app draws the tool says, and for any other tool reading where
-// it changes nothing
+// kind returns the ACP tool call kind for a tool name.
 func (a *ACP) kind(name string) string {
 	def, ok := a.tools.Def(name)
 	if !ok {
@@ -46,7 +44,7 @@ func (a *ACP) kind(name string) string {
 	return acp.KindOther
 }
 
-// The arguments of a call as the model wrote them, an empty object for none or for what is no object
+// arguments parses raw JSON tool arguments into a map, returning an empty map on invalid or non-object input.
 func arguments(raw string) map[string]any {
 	held := map[string]any{}
 	json.Unmarshal([]byte(raw), &held)
@@ -56,7 +54,7 @@ func arguments(raw string) map[string]any {
 	return held
 }
 
-// The arguments of a call as a user reads them, one to a line
+// written formats tool arguments as indented JSON.
 func written(args map[string]any) string {
 	var out strings.Builder
 	encoder := json.NewEncoder(&out)
@@ -66,7 +64,7 @@ func written(args map[string]any) string {
 	return out.String()
 }
 
-// A value of the arguments in a few words
+// brief formats a single argument value as a compact summary string.
 func brief(value any) string {
 	switch held := value.(type) {
 	case nil:
@@ -80,8 +78,7 @@ func brief(value any) string {
 	return string(encoded)
 }
 
-// title returns a tool call's whole title in the editor: the tool's title and the call's subject, the argument the tool marks as its
-// subject or else its first text argument.
+// title builds the display title for a tool call from its tool label and subject or first string argument.
 func (a *ACP) title(call *sessionsv1.ToolCall, args map[string]any) string {
 	def, declared := a.tools.Def(call.GetName())
 	title := strs.Filled(def.Title, call.GetName())
@@ -90,7 +87,7 @@ func (a *ACP) title(call *sessionsv1.ToolCall, args map[string]any) string {
 		about = brief(args[def.Subject])
 	}
 	if about == "" {
-		// The arguments are read in the order the model wrote them, which a map does not keep
+		// Decode raw JSON in order to preserve field order, which maps do not retain.
 		decoder := json.NewDecoder(strings.NewReader(cmp.Or(call.GetShown(), call.GetArguments())))
 		if token, err := decoder.Token(); err == nil && token == json.Delim('{') {
 			for decoder.More() && about == "" {
@@ -113,7 +110,7 @@ func (a *ACP) title(call *sessionsv1.ToolCall, args map[string]any) string {
 	return title + ": " + about
 }
 
-// A path a call names as an editor opens it: from the folder the session works in where it is no whole path
+// placed resolves relative paths against cwd.
 func placed(path, cwd string) string {
 	if !filepath.IsAbs(path) && cwd != "" && !strings.HasPrefix(path, "~") {
 		return filepath.Join(cwd, path)
@@ -121,8 +118,7 @@ func placed(path, cwd string) string {
 	return path
 }
 
-// The files a call of a tool is about, as the tool says which paths its calls name, from the folder the session works in, each with the
-// line the call starts at where the tool says which argument holds it. A folder, such as one a search looks through, left out
+// locations returns file locations referenced by a tool call, excluding directories.
 func (a *ACP) locations(cfg *config.Config, name string, args map[string]any, cwd string) []acp.ToolCallLocation {
 	def, ok := a.tools.Def(name)
 	if !ok || def.Paths == nil {
@@ -148,8 +144,7 @@ func (a *ACP) locations(cfg *config.Config, name string, args map[string]any, cw
 	return out
 }
 
-// A call of a tool as an editor is told it starts: what it is called and what kind of work it is, the files it is about, and the
-// arguments the model wrote, which the editor shows until the call ends
+// started builds an in-progress ACP ToolCall payload.
 func (a *ACP) started(cfg *config.Config, call *sessionsv1.ToolCall, cwd string, limit int) *acp.ToolCall {
 	raw := arguments(call.GetArguments())
 	args := arguments(cmp.Or(call.GetShown(), call.GetArguments()))
@@ -162,10 +157,10 @@ func (a *ACP) started(cfg *config.Config, call *sessionsv1.ToolCall, cwd string,
 	return out
 }
 
-// Most bytes of a file read to tell an editor all of what a change left of it
+// wholeLimit caps the file size read to produce full-file before/after diffs.
 const wholeLimit = 4 << 20
 
-// The text of a file of this computer, false for one that is not there, is no text or is too long to tell whole
+// held reads a regular UTF-8 text file up to wholeLimit bytes.
 func held(path string) (string, bool) {
 	info, err := os.Stat(path)
 	if err != nil || !info.Mode().IsRegular() || info.Size() > wholeLimit {
@@ -178,9 +173,7 @@ func held(path string) (string, bool) {
 	return strings.TrimPrefix(string(data), "\ufeff"), true
 }
 
-// changes returns a unified diff's file changes for an editor to draw, with file paths resolved from the session's working folder. A local
-// file still unchanged since the edit is sent in full, before and after. Any other file is sent as the changed lines and their surrounding
-// lines.
+// changes parses a unified diff into editor diffs, using full file text when the local file matches unchanged.
 func changes(text, cwd string) []acp.ToolCallContent {
 	var out []acp.ToolCallContent
 	for _, file := range diff.Parse(text) {
@@ -202,7 +195,7 @@ func changes(text, cwd string) []acp.ToolCallContent {
 			change.OldText = &old
 		}
 		if now, there := held(path); there && !made && !gone {
-			// A file written with the line ends of Windows is compared as the change was made, with the line ends the agent wrote
+			// Try both native and LF line endings when matching Windows files against the diff.
 			for _, text := range []string{now, strings.ReplaceAll(now, "\r\n", "\n")} {
 				if was, fits := diff.Apply(text, file.Hunks, true); fits {
 					change.OldText, change.NewText = &was, text
@@ -215,8 +208,7 @@ func changes(text, cwd string) []acp.ToolCallContent {
 	return out
 }
 
-// clipped returns the text an editor shows: whole, unless the user set the "Tool result length" limit. A longer text is cut there and ends
-// with a line saying how many characters were omitted.
+// clipped trims whitespace and truncates text to limit runes if limit is positive.
 func clipped(text string, limit int) string {
 	text = strings.TrimSpace(text)
 	if letters := []rune(text); limit > 0 && len(letters) > limit {
@@ -225,8 +217,7 @@ func clipped(text string, limit int) string {
 	return text
 }
 
-// What a user reads of a result of a tool: what the tool said they are shown in its place, unless that is data for a view rather
-// than words, otherwise the error of a failure as a sentence, otherwise its text
+// outcome extracts human-readable result or error text from a tool message.
 func outcome(result *sessionsv1.Message) string {
 	if shown := strings.TrimSpace(result.GetShown()); shown != "" && !strings.HasPrefix(shown, "{") && !strings.HasPrefix(shown, "[") &&
 		!strings.HasPrefix(shown, "data:") {
@@ -241,14 +232,13 @@ func outcome(result *sessionsv1.Message) string {
 	return result.GetText()
 }
 
-// ended returns the editor's update for a finished tool call: the call status, plus the call's file changes, its image, or otherwise its
-// result text.
+// ended builds an ACP ToolCallUpdate for a completed or failed tool call.
 func (a *ACP) ended(result *sessionsv1.Message, cwd string, limit int) *acp.ToolCallUpdate {
 	update := &acp.ToolCallUpdate{ToolCallID: result.GetToolCallId(), Status: acp.ToolCompleted}
 	if result.GetFailed() {
 		update.Status = acp.ToolFailed
 	}
-	// What a tool gave back whole is the editor's to read as it is, where it is an object as most results are
+	// Expose JSON object outputs as rawOutput for editor inspection.
 	var object map[string]any
 	if json.Unmarshal([]byte(result.GetText()), &object) == nil && object != nil {
 		update.RawOutput = object
@@ -276,7 +266,7 @@ func (a *ACP) ended(result *sessionsv1.Message, cwd string, limit int) *acp.Tool
 	return update
 }
 
-// The plan a result of a tool tells of, as the plugin of the tool reads it out of the result. nil when it tells none
+// planned extracts an ACP Plan from a tool result via registered Planner plugins, or returns nil.
 func (a *ACP) planned(result *sessionsv1.Message) *acp.Plan {
 	for _, registrant := range a.all() {
 		planner, ok := registrant.(Planner)
@@ -307,8 +297,7 @@ func (a *ACP) planned(result *sessionsv1.Message) *acp.Plan {
 	return nil
 }
 
-// What the editor is shown of an approval prompt: the changes to files it asks about, drawn as the changes they are, or the command or
-// action with why it was flagged
+// asked builds an ACP ToolCallUpdate card for an approval prompt.
 func (a *ACP) asked(approval Approval) acp.ToolCallUpdate {
 	out := acp.ToolCallUpdate{ToolCallID: "approval-" + approval.ID, Status: acp.ToolPending, Kind: acp.KindExecute,
 		RawInput: map[string]any{"command": approval.Command, "description": approval.Reason}}
@@ -344,9 +333,7 @@ func (a *ACP) asked(approval Approval) acp.ToolCallUpdate {
 	return out
 }
 
-// What an editor is told of a session it loads: every message of its transcript a user is shown, in order, the calls of tools with
-// what each gave back. A call that got no result is told as one that failed, unless running says it may run still, which leaves it open
-// for the session's events to end. The calls it left open
+// replay converts stored transcript messages into ACP updates and returns IDs of open tool calls still running.
 func (a *ACP) replay(cfg *config.Config, messages []*sessionsv1.Message, cwd string, limit int, running map[string]bool) ([]acp.SessionUpdate,
 	[]string) {
 	var out []acp.SessionUpdate
@@ -360,10 +347,10 @@ func (a *ACP) replay(cfg *config.Config, messages []*sessionsv1.Message, cwd str
 		}
 		switch message.GetRole() {
 		case sessionsv1.Role_ROLE_USER:
-			// A message a pre_llm_call hook withheld shows what the user typed
+			// Show the original user text for messages rewritten by a pre_llm_call hook.
 			if text := a.tools.Show(cfg, message).GetText(); strings.TrimSpace(text) != "" && message.GetDisplay() != hidden {
 				out = append(out, acp.SessionUpdate{UserMessage: chunk(message, text)})
-				// A message whose turn the provider's safety filter refused is followed by the notice of the refusal
+				// Append any provider safety refusal notice after the user message.
 				if notice := strings.TrimSpace(message.GetRefused()); notice != "" {
 					out = append(out, acp.SessionUpdate{AgentMessage: &acp.MessageChunk{Content: acp.TextBlock(notice), MessageID: message.GetUid() + ":refused"}})
 				}
@@ -375,7 +362,7 @@ func (a *ACP) replay(cfg *config.Config, messages []*sessionsv1.Message, cwd str
 			if text := message.GetText(); strings.TrimSpace(text) != "" && message.GetDisplay() != withheld {
 				out = append(out, acp.SessionUpdate{AgentMessage: chunk(message, text)})
 			}
-			// A transcript read from the store holds each call as the model wrote it, so what a tool hides is hidden here
+			// Redact hidden tool arguments when replaying stored assistant messages.
 			for _, call := range a.tools.Show(cfg, message).GetToolCalls() {
 				out = append(out, acp.SessionUpdate{ToolCall: a.started(cfg, call, cwd, limit)})
 				open = append(open, call.GetId())

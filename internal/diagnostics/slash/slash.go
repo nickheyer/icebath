@@ -12,7 +12,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Words /heapdump takes
+// Usage string for /heapdump.
 const usage = "[list]"
 
 type commands struct {
@@ -29,8 +29,7 @@ func (c commands) Commands(*config.Config) []slash.Command {
 	}
 }
 
-// run answers /heapdump, which writes a memory dump for the icebath that runs the session, its heap profile and its memory facts, and says
-// where they are. /heapdump list lists every dump in the folder.
+// run handles /heapdump and /heapdump list.
 func (c commands) run(_ context.Context, call *slash.Call) (string, error) {
 	words, err := strs.Chat(call.Argument)
 	if err != nil {
@@ -60,7 +59,7 @@ func (c commands) run(_ context.Context, call *slash.Call) (string, error) {
 		"Open the profile with go tool pprof, or share both files with support. They contain code symbols and memory statistics, without your messages or agent responses.", nil
 }
 
-// list returns every dump in the folder, newest first, each with its time, what wrote it and its size.
+// list formats all saved memory dumps sorted newest first.
 func (c commands) list() string {
 	dumps := c.diagnostics.Dumps()
 	folder := filepath.Clean(c.diagnostics.Folder())
@@ -75,7 +74,7 @@ func (c commands) list() string {
 	return strings.Join(lines, "\n")
 }
 
-// What wrote a dump, in words
+// said returns a short label for a dump trigger.
 func said(trigger diagnostics.Trigger) string {
 	switch trigger {
 	case diagnostics.High:

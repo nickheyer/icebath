@@ -7,9 +7,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// Automatic tool guidance follows the session's record: on while the model has not replied, on after it announced an action without the
-// tool call, and off for a model that only made its calls. A toggle or a word decides for every model, and a list of model ids decides for
-// only the listed models
+// Verifies automatic guidance follows session conduct, while toggles, words, and model ID lists override it.
 func TestGuidanceFollowsTheRecord(t *testing.T) {
 	fresh, clean, narrating := prompt.Conduct{}, prompt.Conduct{Replies: 4}, prompt.Conduct{Replies: 4, Announced: 1}
 	for _, c := range []struct {
@@ -30,7 +28,7 @@ func TestGuidanceFollowsTheRecord(t *testing.T) {
 	}
 }
 
-// The coding brief offers the patch format when the model's listing states it edits that way, and exact replacement to every other model
+// Verifies editFormat selects patch mode when specified in model facts, and replace mode otherwise.
 func TestEditFormatComesFromTheListing(t *testing.T) {
 	for _, c := range []struct {
 		extra map[string]any

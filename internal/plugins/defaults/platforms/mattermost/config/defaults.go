@@ -8,7 +8,7 @@ import (
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 )
 
-// What of access Mattermost has: channels with threads, names people call the bot by, and other bots
+// Access control shape for Mattermost channels, threads, mentions, and bots.
 var Shape = access.Shape{Env: "MATTERMOST", Groups: true, Mentions: true, Bots: true, ID: "a user ID, username, or email address"}
 
 func Register(cfg *config.Config) {
@@ -22,8 +22,7 @@ func Register(cfg *config.Config) {
 			Help: "Required for slash commands and buttons. For local network access, add this address to the server's allowed untrusted internal connections.", Default: "", Empty: true,
 			Starts: []string{"http://", "https://"}, Env: []string{"MATTERMOST_PUBLIC_URL"}},
 	}
-	// What the agent's chats show of a reply as it runs is the middle tier, but for what the agent writes on the way to its answer, which
-	// a Mattermost chat sees only where the profile turns it on
+	// Default to medium display tier with interim progress messages disabled unless explicitly enabled.
 	settings = append(settings, gatewayconfig.Common(Name, "Mattermost", gatewayconfig.Has{Reactions: true, Threads: true, Private: true,
 		Tier: gatewayconfig.TierMedium, Display: map[string]any{gatewayconfig.LeafInterim: false}})...)
 	settings = append(settings,

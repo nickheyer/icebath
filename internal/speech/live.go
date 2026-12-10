@@ -17,13 +17,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// Rate live sessions are fed at
+// LiveRate is the sample rate (16 kHz) expected by live transcription sessions.
 const LiveRate = 16000
 
-// Seconds a live session waits for its final transcript once the audio ends
+// FinishTimeout is the maximum seconds to wait for a final transcript after audio ends.
 const FinishTimeout = 20.0
 
-// Resamples s16le mono PCM between rates across chunk boundaries, averaging whole ratios and interpolating others
+// Resampler resamples s16le mono PCM across chunk boundaries, averaging integer ratios and linearly interpolating others.
 type Resampler struct {
 	from, to int
 	at       float64
@@ -40,7 +40,7 @@ func samples(pcm []byte) []int16 {
 	return out
 }
 
-// Little endian bytes of samples
+// PCMBytes encodes int16 samples as little-endian PCM bytes.
 func PCMBytes(in []int16) []byte {
 	out := make([]byte, 2*len(in))
 	for i, v := range in {
@@ -49,7 +49,7 @@ func PCMBytes(in []int16) []byte {
 	return out
 }
 
-// Converts one chunk, the rest it could not use yet carried into the next
+// Resample converts a PCM chunk to the target rate, carrying leftover samples across calls.
 func (r *Resampler) Resample(pcm []byte) []byte {
 	if r.from == r.to || len(pcm) == 0 {
 		return pcm
@@ -88,19 +88,18 @@ func (r *Resampler) Resample(pcm []byte) []byte {
 	return PCMBytes(out)
 }
 
-// One wire of a live service over a websocket: what it sends first, whether it takes audio yet, how it sends audio and ends it, and the
-// transcript an event finishes with
+// Wire implements a provider's WebSocket live-transcription protocol.
 type Wire interface {
 	Open(socket *Socket) error
 	Ready() bool
 	Send(socket *Socket, chunk []byte) error
-	// Ends the audio. A transcript it answers finishes the session at once, such as an empty one when no audio was sent
+	// End signals end-of-audio and optionally returns an immediate final Transcript (such as when no audio was sent).
 	End(socket *Socket) (*Transcript, error)
-	// Final transcript the event carries, nil while the session goes on
+	// Event processes a server JSON event and returns a non-nil Transcript when the session finishes.
 	Event(session *Session, event map[string]any) (*Transcript, error)
 }
 
-// Websocket of a live session, read on a goroutine of its own so a wait for an event can time out
+// Socket wraps a WebSocket connection with a background reader channel so event waits can time out.
 type Socket struct {
 	conn     *websocket.Conn
 	messages chan message
@@ -126,13 +125,13 @@ func (s *Socket) JSON(value any) error {
 
 func (s *Socket) Binary(data []byte) error { return s.conn.WriteMessage(websocket.BinaryMessage, data) }
 
-// A live transcription feeding 16 kHz PCM to a service on one worker, its partial text handed out as it changes
+// Session manages a WebSocket live transcription worker streaming 16 kHz PCM and emitting partial updates.
 type Session struct {
 	provider string
 	partial  func(string)
 	url      string
 	headers  http.Header
-	// Environment of the profile the session is for, which names the proxy of its socket and the authorities it trusts
+	// Profile environment used to resolve proxy and root CA configuration.
 	env      httpx.Env
 	wire     Wire
 	ctx      context.Context
@@ -149,8 +148,7 @@ type Session struct {
 	backlog  [][]byte
 }
 
-// Live session of a service at a websocket address, reached through the proxy and authorities of the environment, the profile's, fed
-// audio at the rate given. Its worker starts at once
+// Socketed starts a WebSocket live transcription session on an independent context, resampling from rate if needed.
 func Socketed(ctx context.Context, env httpx.Env, provider, url string, headers http.Header, rate int, wire Wire, partial func(string)) *Session {
 	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	if env == nil {
@@ -167,7 +165,7 @@ func Socketed(ctx context.Context, env httpx.Env, provider, url string, headers 
 
 func (s *Session) Provider() string { return s.provider }
 
-// Queues audio until the session finishes
+// Push queues PCM audio until the session finishes.
 func (s *Session) Push(pcm []byte) {
 	if len(pcm) == 0 || s.closed() {
 		return
@@ -192,7 +190,7 @@ func (s *Session) closed() bool {
 
 func (s *Session) end() { s.endOnce.Do(func() { close(s.ended) }) }
 
-// Ends the audio and waits for the final transcript, a failure when the service keeps it longer than the timeout
+// Finish ends the audio stream and waits up to timeout seconds for the final transcript.
 func (s *Session) Finish(timeout float64) Transcript {
 	s.end()
 	select {
@@ -206,7 +204,7 @@ func (s *Session) Finish(timeout float64) Transcript {
 	return s.result
 }
 
-// Stops the worker, the session finishing as cancelled
+// Cancel aborts the worker and marks the session cancelled.
 func (s *Session) Cancel() {
 	s.settle(s.failure("cancelled"))
 	s.cancel()
@@ -216,7 +214,7 @@ func (s *Session) failure(message string) Transcript {
 	return Transcript{Error: message, Provider: s.provider}
 }
 
-// Records a changed partial and hands it on
+// Partial records an updated partial transcript and invokes the callback if changed.
 func (s *Session) Partial(text string) {
 	text = strings.TrimSpace(text)
 	s.mu.Lock()
@@ -230,7 +228,7 @@ func (s *Session) Partial(text string) {
 	}
 }
 
-// Keeps the first outcome and wakes Finish
+// settle records the first final outcome and wakes Finish.
 func (s *Session) settle(result Transcript) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -241,18 +239,18 @@ func (s *Session) settle(result Transcript) {
 	close(s.done)
 }
 
-// Transcript a session finished with as a success
+// Heard constructs a successful Transcript for the session.
 func (s *Session) Heard(text string) *Transcript {
 	return &Transcript{Success: true, Text: strings.TrimSpace(text), Provider: s.provider}
 }
 
-// Failure the service reported
+// Refused constructs an error Transcript reported by the service.
 func (s *Session) Refused(message string) *Transcript {
 	failure := s.failure(message)
 	return &failure
 }
 
-// Worker: connects, streams the audio while it reads events, and closes the socket behind it
+// run dials the socket, runs the event loop, and finalizes the outcome.
 func (s *Session) run() {
 	result, err := s.socket()
 	if err != nil {
@@ -298,7 +296,7 @@ func (s *Session) socket() (Transcript, error) {
 	return s.loop(socket)
 }
 
-// Streams audio while reading events, until one finishes the session or the service stalls past the finish time after the audio ended
+// loop runs the WebSocket send/receive loop until completion or FinishTimeout after audio ends.
 func (s *Session) loop(socket *Socket) (Transcript, error) {
 	if err := s.wire.Open(socket); err != nil {
 		return Transcript{}, err
@@ -358,7 +356,7 @@ func (s *Session) loop(socket *Socket) (Transcript, error) {
 	}
 }
 
-// Sends or holds back every queued chunk. true once the end of the audio was sent on, with the transcript the wire finished with then
+// drain sends or queues pending audio chunks and calls End once all audio has been flushed.
 func (s *Session) drain(socket *Socket) (bool, *Transcript, error) {
 	for {
 		select {
@@ -376,7 +374,7 @@ func (s *Session) drain(socket *Socket) (bool, *Transcript, error) {
 				if len(s.audio) > 0 {
 					continue
 				}
-				// Audio held back for a service that never became ready is dropped, as it would drop it
+				// Drop queued audio if the service never became ready before audio ended.
 				if !s.wire.Ready() {
 					s.backlog = nil
 				}
@@ -389,7 +387,7 @@ func (s *Session) drain(socket *Socket) (bool, *Transcript, error) {
 	}
 }
 
-// Text of an event field, empty when it is missing or empty
+// Field extracts a string representation of key from event, returning empty for missing, nil, or false.
 func Field(event map[string]any, key string) string {
 	if text, ok := event[key].(string); ok {
 		return text
@@ -403,13 +401,13 @@ func Field(event map[string]any, key string) string {
 	return ""
 }
 
-// Whether an event field is true
+// Flag reports whether boolean field key in event is true.
 func Flag(event map[string]any, key string) bool {
 	on, _ := event[key].(bool)
 	return on
 }
 
-// Websocket address of a base URL with a path and query, wss for an https base
+// SocketURL converts an HTTP(S) base URL into a WS(S) URL with path suffix and optional query.
 func SocketURL(base, suffix, query string) string {
 	base = strings.TrimRight(base, "/")
 	switch {

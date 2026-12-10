@@ -17,25 +17,25 @@ func Register(host *status.Status, st *state.State) {
 	host.Register(report{state: st})
 }
 
-// The server terminals on the profile use, and why this terminal uses its own when that server did not answer
+// Sections reports the profile's configured server and any fallback to the built-in server.
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	row := status.Row{Label: "Server", Value: "Local to each terminal"}
 	backend, err := r.state.Backend(ask.Config.Profile())
 	switch {
 	case err != nil:
-		row.Value, row.Mark, row.Notes = "Can't be read", status.Bad, []string{strs.Full(err.Error())}
+		row.Value, row.Mark, row.Notes = "Unreadable", status.Bad, []string{strs.Full(err.Error())}
 	case backend != "":
-		row.Value = "The server at " + state.Address(backend)
+		row.Value = "Server at " + state.Address(backend)
 		if u, err := url.Parse(backend); err == nil {
 			if password, ok := u.User.Password(); ok {
-				row.Rows = append(row.Rows, status.Row{Label: "Its password", Secret: password})
+				row.Rows = append(row.Rows, status.Row{Label: "Password", Secret: password})
 			}
 		}
 	}
 	if unreached := r.state.Unreached(); unreached != "" && ask.Config.Profile() == r.state.Profile() {
 		row.Mark = status.Warn
-		row.Notes = append(row.Notes, strs.Full(unreached)+" This terminal uses its own server until that one answers again. Schedules and chat "+
-			"apps stay off here.")
+		row.Notes = append(row.Notes, strs.Full(unreached)+" Using the built-in server until that server responds again; schedules and chat "+
+			"apps remain paused here.")
 	}
 	if ask.Depth == status.Brief && row.Mark == status.Plain && backend == "" {
 		return nil

@@ -10,7 +10,7 @@ import (
 	graph "github.com/nickheyer/icebath/v2/pkg/msgraph"
 )
 
-// Parts of Graph resources, alpha's patterns: the organizer and the meeting, quoted or not, and a transcript or a recording
+// Microsoft Graph resource path patterns for organizer, meeting, transcript, and recording IDs.
 var (
 	usersMeeting = regexp.MustCompile(`(?i)(?:^|/)users(?:\('([^']+)'\)|/([^/'()]+))/onlineMeetings(?:\('([^']+)'\)|/([^/'?]+))`)
 	commMeeting  = regexp.MustCompile(`(?i)(?:^|/)communications/onlineMeetings(?:\('([^']+)'\)|/([^/'?]+))`)
@@ -18,10 +18,10 @@ var (
 	recordingOf  = regexp.MustCompile(`(?i)/recordings(?:\('([^']+)'\)|/([^/'?]+))`)
 )
 
-// Names of collections the meeting pattern takes for an id
+// Collection endpoint names that must not be treated as meeting IDs.
 var collections = map[string]bool{"getalltranscripts": true, "getallrecordings": true, "transcripts": true, "recordings": true}
 
-// The first capture of the groups that matched, unescaped
+// matched returns the first non-empty path-unescaped capture group from m.
 func matched(m []string, groups ...int) string {
 	if m == nil {
 		return ""
@@ -38,7 +38,7 @@ func matched(m []string, groups ...int) string {
 	return ""
 }
 
-// The organizer, meeting, transcript and recording a resource of Graph names
+// parseResource extracts organizer, meeting, transcript, and recording IDs from a Graph resource string.
 func parseResource(text string) (organizer, meeting, transcript, recording string) {
 	users := usersMeeting.FindStringSubmatch(text)
 	meeting = matched(users, 3, 4)
@@ -51,7 +51,7 @@ func parseResource(text string) (organizer, meeting, transcript, recording strin
 	return matched(users, 1, 2), meeting, matched(transcriptOf.FindStringSubmatch(text), 1, 2), matched(recordingOf.FindStringSubmatch(text), 1, 2)
 }
 
-// Whether an id names a transcript rather than a meeting: its type says so, or it reads so, or its base64 does
+// transcriptID reports whether value or kind identifies a transcript rather than a meeting.
 func transcriptID(value, kind string) bool {
 	if strings.Contains(strings.ToLower(kind), "calltranscript") {
 		return true
@@ -72,7 +72,7 @@ func transcriptID(value, kind string) bool {
 	return false
 }
 
-// Text of a field of the resource data
+// field returns the first non-empty string value from data for the given keys.
 func field(data map[string]any, names ...string) string {
 	for _, name := range names {
 		if text, ok := data[name].(string); ok && strings.TrimSpace(text) != "" {
@@ -82,7 +82,7 @@ func field(data map[string]any, names ...string) string {
 	return ""
 }
 
-// The organizer's id an organizer object of Graph holds, under user or identity.user
+// organizerOf extracts the organizer user ID from a Graph organizer object.
 func organizerOf(value any) string {
 	organizer, _ := value.(map[string]any)
 	if organizer == nil {
@@ -102,9 +102,8 @@ func organizerOf(value any) string {
 	return ""
 }
 
-// The meeting a notification tells of, as alpha read it: its resource, its data's @odata.id and transcript address parsed for the
-// organizer, the meeting, the transcript and the recording. The data's id taken as the meeting unless it names an artifact. The meeting
-// never empty, the receipt key standing in for an id Graph gave none of
+// MeetingOf extracts meeting, organizer, transcript, recording, and call record identifiers from a Graph notification,
+// falling back to the notification receipt key if no ID is present.
 func MeetingOf(n graph.Notification) Meeting {
 	data := n.Data
 	if data == nil {
@@ -142,7 +141,7 @@ func MeetingOf(n graph.Notification) Meeting {
 		Transcript: transcript, Recording: recording, CallRecord: callRecord}
 }
 
-// The first text that is not empty
+// first returns the first non-empty string in values.
 func first(values ...string) string {
 	for _, value := range values {
 		if value != "" {

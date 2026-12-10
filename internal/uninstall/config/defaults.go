@@ -15,7 +15,7 @@ func Register(cfg *config.Config) {
 		About:  "Uninstall icebath or delete profile data",
 		Order:  99,
 		Settings: []config.Setting{
-			{Key: StopWait, Title: "Shutdown timeout", About: "Time other icebath processes get to close before an uninstall ends them.",
+			{Key: StopWait, Title: "Shutdown timeout", About: "Grace period for other icebath processes to exit before forced shutdown.",
 				Default: 30 * time.Second, Min: config.Bound(time.Second), Max: config.Bound(10 * time.Minute)},
 		},
 	}})

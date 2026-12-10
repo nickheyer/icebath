@@ -2,7 +2,7 @@ package sessions
 
 import "errors"
 
-// Has every store let go of the files it holds and of what it found of them, so each opens the files a restore left on its next use
+// LetGo releases open file handles and cached metadata across all registered stores so they reopen fresh files on next access.
 func (r *Registry) LetGo() error {
 	var errs []error
 	for _, store := range r.Stores() {

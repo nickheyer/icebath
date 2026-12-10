@@ -11,7 +11,7 @@ type measures struct {
 	models *models.Models
 }
 
-// What the guards of picks measure: the warnings they gave, and the answers a person or the settings gave them
+// Register registers model guard warning and response counter metrics.
 func Register(host *monitoring.Monitoring, m *models.Models) {
 	host.Register(measures{models: m})
 }
@@ -28,7 +28,7 @@ func (m measures) Metrics() []monitoring.Metric {
 				}
 				return points
 			}},
-		{Name: "icebath.models.guard.answers", About: "Answers to the warnings of the guards, by kind and answer", Unit: "{answer}",
+		{Name: "icebath.models.guard.answers", About: "Responses to model guard warnings, by kind and answer", Unit: "{answer}",
 			Kind: monitoring.Counter, Labels: []monitoring.Label{{Name: "kind"}, {Name: "answer", Values: answers}},
 			Read: func(context.Context) []monitoring.Point {
 				_, answered := m.models.Tallies()

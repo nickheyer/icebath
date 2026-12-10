@@ -26,16 +26,15 @@ import (
 
 const (
 	pidsLimit = "2048"
-	// Where /workspace's place goes when a volume of the settings takes /workspace itself
+	// Maximum fallback /host-cwd-N mount targets when /workspace is occupied.
 	hostCwdMounts = 3
 )
 
-// Every container drops all capabilities but those a root shell needs for its own files, and gets small private temp folders
+// Base capability and tmpfs flags applied to every container.
 var baseSecurity = []string{"--cap-drop", "ALL", "--cap-add", "DAC_OVERRIDE", "--cap-add", "CHOWN", "--cap-add", "FOWNER",
 	"--tmpfs", "/tmp:rw,nosuid,size=512m", "--tmpfs", "/var/tmp:rw,noexec,nosuid,size=256m"}
 
-// Security flags of a container: no new privileges unless snap Docker refuses them, /run executable for an s6 image, and the capabilities
-// dropping privileges takes unless the container runs as the host user already
+// securityArgs returns capability, tmpfs, and no-new-privileges flags for a container.
 func securityArgs(asHostUser, runExec, snap bool) []string {
 	args := append([]string{}, baseSecurity...)
 	if !snap {
@@ -52,14 +51,13 @@ func securityArgs(asHostUser, runExec, snap bool) []string {
 	return args
 }
 
-// --user of the host's uid and gid when the container runs as the host user
+// hostUserArgs returns --user uid:gid when running as the host user on POSIX systems.
 func hostUserArgs(asHostUser bool) []string {
 	if !asHostUser {
 		return nil
 	}
 	if runtime.GOOS == "windows" {
-		log.Warn().Msg(dockerconfig.RunAsHostUser + " is on but this platform does not expose POSIX uid and gid, so the container starts " +
-			"as its image's default user.")
+		log.Warn().Msg(dockerconfig.RunAsHostUser + " is enabled, but this OS does not expose POSIX UID/GID; using the image's default user.")
 		return nil
 	}
 	spec := fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid())
@@ -67,7 +65,7 @@ func hostUserArgs(asHostUser bool) []string {
 	return []string{"--user", spec}
 }
 
-// Whether the extra flags set the shared memory size themselves
+// setsShm reports whether extra flags already specify --shm-size.
 func setsShm(extra []string) bool {
 	for _, arg := range extra {
 		if arg == "--shm-size" || strings.HasPrefix(arg, "--shm-size=") {
@@ -77,7 +75,7 @@ func setsShm(extra []string) bool {
 	return false
 }
 
-// Network mode the extra flags ask for, false when they name none
+// networkMode returns the --network or --net value from extra flags.
 func networkMode(extra []string) (string, bool) {
 	for i, arg := range extra {
 		for _, flag := range []string{"--network", "--net"} {
@@ -95,13 +93,12 @@ func networkMode(extra []string) (string, bool) {
 	return "", false
 }
 
-// Answers of checks of what the daemon supports, kept once they are definite
+// probe caches a tri-state daemon capability check result.
 type probe struct {
 	known, ok bool
 }
 
-// resourceArgs returns the docker run arguments for CPU, memory and process limits when cgroups allow them, the shared memory size, the
-// disk quota when the storage driver supports a quota, and network isolation for an air-gapped sandbox.
+// resourceArgs builds docker run flags for CPU, memory, PID, shared memory, disk quota, and network isolation.
 func (r *registrant) resourceArgs(ctx context.Context, docker engine, o *options) ([]string, error) {
 	var args []string
 	if r.cgroupLimits(ctx, docker, o.image) {
@@ -129,16 +126,16 @@ func (r *registrant) resourceArgs(ctx context.Context, docker engine, o *options
 		case !set:
 			args = append(args, "--network=none")
 		case mode != "none":
-			// The network is said as Flags write it, never with the value of a variable they name
+			// Report the flag using the raw unexpanded setting value.
 			told, _ := networkMode(o.said.All(o.extra))
-			return nil, fmt.Errorf("Network is off on the Docker page of /sandbox, but Flags there ask for --network=%s. Remove "+
-				"that flag from Flags, or turn on Network to use that network.", strconv.Quote(told))
+			return nil, fmt.Errorf("Network is disabled on the Docker page of /sandbox, but Flags specifies --network=%s. Remove "+
+				"that flag or enable Network.", strconv.Quote(told))
 		}
 	}
 	return args, nil
 }
 
-// Whether cgroup limit flags work on the daemon, probed until a probe gives a definite answer
+// cgroupLimits probes whether the daemon supports CPU, memory, and PID limit flags.
 func (r *registrant) cgroupLimits(ctx context.Context, docker engine, image string) bool {
 	daemon := docker.daemon()
 	r.mu.Lock()
@@ -152,7 +149,7 @@ func (r *registrant) cgroupLimits(ctx context.Context, docker engine, image stri
 	}
 	captured, err := docker.capture(ctx, 60*time.Second, "run", "--rm", "--cpus", "0.5", "--memory", "64m", "--pids-limit", "32", image, "sleep", "0")
 	if err != nil {
-		log.Warn().Err(err).Msg("Cgroup limit probe failed, so containers run without CPU, memory or PID limits until a probe succeeds")
+		log.Warn().Err(err).Msg("Cgroup limit probe failed; containers will run without CPU, memory, or PID limits until a probe succeeds")
 		return false
 	}
 	r.mu.Lock()
@@ -174,7 +171,7 @@ func (r *registrant) cgroupLimits(ctx context.Context, docker engine, image stri
 	return false
 }
 
-// Whether the storage driver of the daemon takes a per container disk quota, overlay2 on XFS with pquota
+// storageOpt probes whether the daemon supports per-container --storage-opt size quotas.
 func (r *registrant) storageOpt(ctx context.Context, docker engine) bool {
 	daemon := docker.daemon()
 	r.mu.Lock()
@@ -211,10 +208,10 @@ func (r *registrant) storageOpt(ctx context.Context, docker engine) bool {
 	return r.storage[daemon].ok
 }
 
-// Entry points of the s6 overlay's init, which replaces --init
+// Entrypoints used by s6-overlay init systems.
 var s6Init = map[string]bool{"/init": true, "/package/admin/s6-overlay/command/init": true}
 
-// Whether the image's entry point is the s6 overlay's init
+// initEntrypoint reports whether the image entrypoint uses s6-overlay init.
 func initEntrypoint(ctx context.Context, docker engine, image string) bool {
 	captured := docker.query(ctx, 15*time.Second, "Docker: could not inspect entrypoint", "Docker: image inspect returned nonzero", "image",
 		"inspect", image, "--format", "{{json .Config.Entrypoint}}")
@@ -241,7 +238,7 @@ func initEntrypoint(ctx context.Context, docker engine, image string) bool {
 	return false
 }
 
-// A volume spec's host and container paths
+// Matches a host:container[:opts] volume specification.
 var volumeSpec = regexp.MustCompile(`^(.+):(/[^:]+)(?::[^:]*)?$`)
 
 func splitVolume(spec string) (string, string, bool) {
@@ -252,7 +249,7 @@ func splitVolume(spec string) (string, string, bool) {
 	return m[1], m[2], true
 }
 
-// Volumes of the settings as -v flags, those without a colon left out and said in the log as the settings write them
+// volumeArgs formats valid volume specs as -v flags and logs unexpanded invalid entries.
 func volumeArgs(volumes []string, words terminal.Said) []string {
 	var args []string
 	for _, volume := range volumes {
@@ -269,7 +266,7 @@ func volumeArgs(volumes []string, words terminal.Said) []string {
 	return args
 }
 
-// Whether the volume flags mount something at the container path
+// mountTaken reports whether args already mount a volume at target.
 func mountTaken(args []string, target string) bool {
 	target = cmpRoot(strings.TrimRight(target, "/"))
 	for _, arg := range args {
@@ -287,7 +284,7 @@ func cmpRoot(p string) string {
 	return p
 }
 
-// Where the volumes already mount the host folder, empty when they don't
+// existingMount returns the container path already bound to host, if any.
 func existingMount(args []string, host string) string {
 	want := terminal.HostKey(host)
 	if want == "" {
@@ -301,7 +298,7 @@ func existingMount(args []string, host string) string {
 	return ""
 }
 
-// Whether the volumes mount something at /workspace themselves
+// workspaceTaken reports whether args already mount /workspace.
 func workspaceTaken(args []string) bool {
 	for _, arg := range args {
 		if strings.Contains(arg, ":/workspace") {
@@ -311,8 +308,7 @@ func workspaceTaken(args []string) bool {
 	return false
 }
 
-// Where the host folder goes in the container: where a volume mounts it already, otherwise /workspace, otherwise a free /host-cwd when a
-// volume takes /workspace. Existing tells the first
+// bindTarget chooses the container mount point for host and reports whether it was already mounted.
 func bindTarget(args []string, host string) (target string, existing bool) {
 	if mount := existingMount(args, host); mount != "" {
 		return mount, true
@@ -332,10 +328,10 @@ func bindTarget(args []string, host string) (target string, existing bool) {
 	return fmt.Sprintf("/host-cwd-%d", hostCwdMounts), false
 }
 
-// Windows drive paths
+// Matches a Windows drive-letter path.
 var windowsDrive = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
 
-// Absolute host path of a folder, a Windows drive path left as it is on another system
+// absHost resolves an absolute host path, leaving Windows paths intact on non-Windows hosts.
 func absHost(dir string) string {
 	expanded := fsx.ExpandHome(dir)
 	if windowsDrive.MatchString(expanded) && runtime.GOOS != "windows" {
@@ -347,8 +343,7 @@ func absHost(dir string) string {
 	return expanded
 }
 
-// Host folder the sandbox of a session working in dir mounts and where it sees it: the session's folder when the working folder is
-// mounted, or always for a Windows drive folder, which can't be a container's own
+// mount determines the host path and container mount point for the session working directory.
 func mount(cfg *config.Config, dir string) (string, string) {
 	if dir == "" {
 		return "", ""
@@ -367,13 +362,13 @@ func mount(cfg *config.Config, dir string) (string, string) {
 	words := terminal.Said{}
 	volumes, err := list(cfg, dockerconfig.Volumes, words)
 	if err != nil {
-		log.Warn().Err(err).Msg("Docker volumes unreadable, so the working folder is mounted at /workspace")
+		log.Warn().Err(err).Msg("Docker volumes are unreadable; mounting working directory at /workspace")
 	}
 	target, _ := bindTarget(volumeArgs(volumes, words), host)
 	return host, target
 }
 
-// Whether the settings hand the sandbox host folders: the session's folder, or a volume of a host path
+// exposed reports whether settings mount any host paths into the sandbox.
 func exposed(cfg *config.Config) bool {
 	if cfg.GetBool(dockerconfig.MountCwd) {
 		return true
@@ -387,7 +382,7 @@ func exposed(cfg *config.Config) bool {
 	return false
 }
 
-// Whether a volume spec mounts a path of the host rather than a named volume
+// hostVolume reports whether a volume spec references a host path rather than a named volume.
 func hostVolume(spec string) bool {
 	volume := strings.TrimSpace(spec)
 	for _, prefix := range []string{"/", "~", "./", "../"} {
@@ -398,7 +393,7 @@ func hostVolume(spec string) bool {
 	return len(volume) >= 3 && volume[1] == ':' && (volume[2] == '/' || volume[2] == '\\')
 }
 
-// Whether a working folder stands for the mounted host folder rather than a folder of the container
+// followsMount reports whether cwd should follow the mounted host directory instead of remaining a host path.
 func followsMount(cwd, mount string) bool {
 	if mount == "" || cwd == "" || cwd == mount {
 		return false
@@ -409,12 +404,12 @@ func followsMount(cwd, mount string) bool {
 	return cwd == "/workspace" && mount != "/workspace"
 }
 
-// Whether a folder is a host user folder, a Windows drive folder or relative, so no folder of a container
+// unusable reports whether cwd is a host path (home, Windows drive, or relative) invalid inside the container.
 func unusable(cwd string) bool {
 	return strings.HasPrefix(cwd, "/Users/") || strings.HasPrefix(cwd, "/home/") || windowsDrive.MatchString(cwd) || !strings.HasPrefix(cwd, "/")
 }
 
-// Whether a mount spec's source is a per process temp folder, which changes every run
+// volatile reports whether a mount source lives under the host temp directory.
 func volatile(spec string) bool {
 	if spec == "-v" || spec == "--mount" || !strings.Contains(spec, ":") {
 		return false
@@ -429,7 +424,7 @@ func volatile(spec string) bool {
 	return fsx.Inside(fsx.ExpandHome(source), os.TempDir())
 }
 
-// Digest of what a container can't change once made, its image and mounts, so reuse never attaches to one with stale mounts
+// fingerprint hashes immutable container properties (profile directory, image, and mounts) for reuse matching.
 func fingerprint(cfg *config.Config, image string, mounts []string) string {
 	home, _ := filepath.Abs(cfg.ProfileDir(cfg.Profile()))
 	if runtime.GOOS == "windows" {
@@ -449,7 +444,7 @@ func fingerprint(cfg *config.Config, image string, mounts []string) string {
 	return hex.EncodeToString(sum[:])[:24]
 }
 
-// -e flags naming the variables only, so their values travel through the docker client's environment rather than its command line
+// nameOnly emits -e NAME flags so variable values are passed through the process environment rather than argv.
 func nameOnly(values map[string]string) []string {
 	names := make([]string, 0, len(values))
 	for name := range values {

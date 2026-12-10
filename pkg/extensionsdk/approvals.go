@@ -14,21 +14,17 @@ import (
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
-// Way approval prompts reach a person and their answers come back, such as a push notification, a pager or a company's approval system,
-// which a user picks as the channel of approvals in /approvals: in place of the session, or beside it with the first answer taken, and
-// alone where nobody watches, such as a scheduled job whose approvals setting is Channel. A prompt comes with everything the session shows
-// of it, and Present answers it with one of its choices and who answered. icebath takes an answer only for the prompt it was asked for,
-// among its choices and before its deadline. It hands the channel only the kinds of approval the person lets through it, and an answer that
-// lasts past that one time only where the user allows it. It can't tell whether a person or the extension itself gave an answer, so the
-// manifest grants the kind approvals, which the user agrees to as the extension installs:
+// ApprovalTransport delivers approval prompts to users and returns their decisions
+// (for example via push notifications, a pager, or an external approval service).
+// Users select it in /approvals as the active channel, and it requires the approvals kind grant:
 //
 //	grants:
 //	  kinds: [approvals]
 //	  net: [approve.example]
 //	needs: [APPROVE_TOKEN]
 //
-// A prompt answered elsewhere first, out of time, or withdrawn as the turn stopped ends Present's context, and Settled is told which so the
-// extension takes back what it showed. A whole extension that asks a company's approval service and waits for its answer:
+// If a prompt is answered elsewhere, expires, or is withdrawn when a turn ends,
+// Present's context is canceled and Settled is called to clean up the UI.
 //
 //	func init() {
 //		extensionsdk.Register(func(host extensionsdk.Host) error {
@@ -46,7 +42,7 @@ import (
 //				return json.Unmarshal(response.Body, out)
 //			}
 //			_, err := host.Register(extensionsdk.ApprovalTransport{
-//				Name: "approve", Title: "Approve", About: "Asks the approvers of your company",
+//				Name: "approve", Title: "Approve", About: "Requests approval from your organization's approvers",
 //				Present: func(ctx context.Context, prompt extensionsdk.ApprovalPrompt) (extensionsdk.ApprovalAnswer, error) {
 //					if err := call(ctx, "POST", "/requests", map[string]any{"id": prompt.ID, "title": prompt.Command,
 //						"detail": prompt.Description, "choices": prompt.Choices, "until": prompt.Deadline}, nil); err != nil {
@@ -72,73 +68,61 @@ import (
 //
 //	func main() { extensionsdk.Main() }
 type ApprovalTransport struct {
-	// Value of the channel setting that picks it, in lower case, what a user calls it, and what it is, for the picker
-	Name  string
-	Title string
-	About string
-	// Shows the prompt to a person and waits for their answer, until ctx ends at the prompt's deadline or once it was answered elsewhere
+	Name    string
+	Title   string
+	About   string
 	Present func(ctx context.Context, prompt ApprovalPrompt) (ApprovalAnswer, error)
-	// Takes back what was shown of a prompt the transport did not answer. nil for a transport with nothing to take back
 	Settled func(ctx context.Context, prompt ApprovalPrompt, settlement ApprovalSettlement) error
 }
 
-// A prompt to show a person, with everything the session shows of it
+// ApprovalPrompt describes an approval request presented to a user.
 type ApprovalPrompt struct {
-	ID string
-	// Heading of a prompt that is no approval of a command, empty for the usual one. What would run or change. What it was flagged as
+	ID          string
 	Title       string
 	Command     string
 	Description string
-	// Names a lasting answer is remembered under
-	Keys []string
-	// ApprovalCommands, ApprovalCode or ApprovalActions
-	Kind string
-	// Answers it takes, deny last, each with the words shown for it
-	Choices []ApprovalChoice
-	// When it stops waiting and counts as denied
+	Keys        []string
+	// Kind is ApprovalCommands, ApprovalCode, or ApprovalActions.
+	Kind     string
+	Choices  []ApprovalChoice
 	Deadline time.Time
-	// The smart reviewer judged it dangerous, so allowing it overrides that verdict
+	// SmartDenied indicates the smart reviewer flagged the action as dangerous.
 	SmartDenied bool
-	// Edits lists the action's file changes. It is empty when the action does not change any files
-	Edits []ApprovalEdit
-	// Session it is asked in, its profile, and where the session runs, such as tui or telegram
+	// Edits lists file modifications proposed by the action, if any.
+	Edits   []ApprovalEdit
 	Session string
 	Profile string
 	Source  string
-	// Digest icebath binds the answer to with the id
-	digest string
+	digest  string
 }
 
-// One answer a prompt takes: its value, one of the ApprovalOnce, ApprovalSession, ApprovalAlways and ApprovalDeny, and the words shown for
-// it
+// ApprovalChoice defines an available response option (ApprovalOnce, ApprovalSession, ApprovalAlways, or ApprovalDeny).
 type ApprovalChoice struct {
 	Value string
 	Label string
 }
 
-// A change to a file an action makes: what it holds before, nil for a file not there, and what it would hold, nil for one that goes
+// ApprovalEdit represents a proposed file modification (Before is nil for new files, After is nil for deletions).
 type ApprovalEdit struct {
 	Path          string
 	Before, After *string
 }
 
-// What a user answered: one of the prompt's choices, who answered as the extension knows them, such as a name or an address, and what
-// they said denying it
+// ApprovalAnswer contains the user's selected choice, identity, and optional denial reason.
 type ApprovalAnswer struct {
 	Choice string
 	By     string
 	Reason string
 }
 
-// What became of a prompt the transport did not answer: ApprovalElsewhere, with the answer given and where, ApprovalExpired, or
-// ApprovalWithdrawn
+// ApprovalSettlement describes how a prompt was resolved outside this transport.
 type ApprovalSettlement struct {
 	How    string
 	Choice string
 	Where  string
 }
 
-// Answers a prompt takes
+// Approval response values.
 const (
 	ApprovalOnce    = "once"
 	ApprovalSession = "session"
@@ -146,24 +130,22 @@ const (
 	ApprovalDeny    = "deny"
 )
 
-// Kinds of approval: the agent's risky commands, code a tool runs that reaches past the command checks, and actions a tool flagged
+// Approval prompt categories.
 const (
 	ApprovalCommands = "commands"
 	ApprovalCode     = "code"
 	ApprovalActions  = "actions"
 )
 
-// Ways a prompt the transport did not answer ended: answered elsewhere first, out of time, or withdrawn as the turn stopped
+// External approval settlement outcomes.
 const (
 	ApprovalElsewhere = "elsewhere"
 	ApprovalExpired   = "expired"
 	ApprovalWithdrawn = "withdrawn"
 )
 
-// Longest the first answer to a prompt waits for Present, so one that answers at once is answered in the same call
 const presentWait = 250 * time.Millisecond
 
-// A prompt the transport shows: Present runs on it behind icebath's calls until it answers, fails, or the prompt is taken back
 type showing struct {
 	prompt ApprovalPrompt
 	cancel context.CancelFunc
@@ -172,7 +154,6 @@ type showing struct {
 	failed error
 }
 
-// Prompts the transport shows, by their ids, until their answer was taken or they were taken back
 type shown struct {
 	ctx     context.Context
 	cancel  context.CancelFunc
@@ -180,7 +161,6 @@ type shown struct {
 	prompts map[string]*showing
 }
 
-// Shows the prompt, Present run behind the call, letting go of prompts nobody asked about since a while past their deadline
 func (s *shown) show(present func(ctx context.Context, prompt ApprovalPrompt) (ApprovalAnswer, error), prompt ApprovalPrompt) *showing {
 	ctx, cancel := context.WithCancel(s.ctx)
 	w := &showing{prompt: prompt, cancel: cancel, done: make(chan struct{})}
@@ -201,7 +181,7 @@ func (s *shown) show(present func(ctx context.Context, prompt ApprovalPrompt) (A
 		defer cancel()
 		defer func() {
 			if p := recover(); p != nil {
-				w.failed = fmt.Errorf("showing the prompt failed: %v", p)
+				w.failed = fmt.Errorf("presenting approval prompt panicked: %v", p)
 			}
 		}()
 		w.answer, w.failed = present(ctx, prompt)
@@ -209,17 +189,15 @@ func (s *shown) show(present func(ctx context.Context, prompt ApprovalPrompt) (A
 	return w
 }
 
-// The prompt the transport shows under the id
 func (s *shown) get(id string) (*showing, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if w := s.prompts[id]; w != nil {
 		return w, nil
 	}
-	return nil, wire.Unknown("no prompt %s is shown", id)
+	return nil, wire.Unknown("prompt %s is not active", id)
 }
 
-// The prompt of the id, no longer shown and its Present ended. One with the id alone when it was not shown
 func (s *shown) take(id string) ApprovalPrompt {
 	s.mu.Lock()
 	w := s.prompts[id]
@@ -232,7 +210,6 @@ func (s *shown) take(id string) ApprovalPrompt {
 	return w.prompt
 }
 
-// Ends every prompt shown, as the transport is disposed or the extension unloads
 func (s *shown) release() {
 	s.mu.Lock()
 	s.prompts = map[string]*showing{}
@@ -240,9 +217,8 @@ func (s *shown) release() {
 	s.cancel()
 }
 
-// The answer to the prompt once Present gave it, waiting up to wait. Empty while nobody answered, the prompt let go of once it is answered
 func (s *shown) answered(ctx context.Context, w *showing, wait time.Duration) (*protocolv1.ApprovalAnswer, error) {
-	// A module serves one call at a time, so it waits a little alone, which lets Present's own work go on meanwhile
+	// WASM modules serve one call at a time, so cap the wait to let background Present work proceed.
 	if runtime.GOOS == "wasip1" {
 		wait = min(wait, presentWait)
 	}
@@ -261,29 +237,28 @@ func (s *shown) answered(ctx context.Context, w *showing, wait time.Duration) (*
 	}
 	choice := strings.TrimSpace(w.answer.Choice)
 	if choice == "" {
-		return nil, fmt.Errorf("the prompt %s was answered with no choice", w.prompt.ID)
+		return nil, fmt.Errorf("prompt %s answered with empty choice", w.prompt.ID)
 	}
 	return &protocolv1.ApprovalAnswer{Id: w.prompt.ID, Digest: w.prompt.digest, Choice: choice, By: w.answer.By, Reason: w.answer.Reason}, nil
 }
 
 func (a ApprovalTransport) bind() (*binding, error) {
-	name, err := named("way approvals are asked", "a name", strings.ToLower(a.Name))
+	name, err := named("approval transport", "a name", strings.ToLower(a.Name))
 	if err != nil {
 		return nil, err
 	}
 	if a.Present == nil {
-		return nil, fmt.Errorf("way %s of asking approvals has no function that shows a prompt", name)
+		return nil, fmt.Errorf("approval transport %s is missing a Present function", name)
 	}
 	spec := &protocolv1.ApprovalTransport{Name: name, Title: a.Title, About: a.About}
 	ctx, cancel := context.WithCancel(context.Background())
 	held := &shown{ctx: ctx, cancel: cancel, prompts: map[string]*showing{}}
-	return &binding{noun: "way approvals are asked", key: name, spec: spec, release: held.release,
+	return &binding{noun: "approval transport", key: name, spec: spec, release: held.release,
 		serve: func(ctx context.Context, request proto.Message) (proto.Message, error) {
 			return a.serve(ctx, held, name, request)
 		}}, nil
 }
 
-// Serves one request of icebath to the transport, the answer bound to the prompt it answers
 func (a ApprovalTransport) serve(ctx context.Context, held *shown, name string, request proto.Message) (proto.Message, error) {
 	switch asked := request.(type) {
 	case *protocolv1.ApprovalPresent:
@@ -310,5 +285,5 @@ func (a ApprovalTransport) serve(ctx context.Context, held *shown, name string, 
 		}
 		return nil, a.Settled(ctx, prompt, ApprovalSettlement{How: asked.GetHow(), Choice: asked.GetChoice(), Where: asked.GetWhere()})
 	}
-	return nil, unserved("way approvals are asked", name, request)
+	return nil, unserved("approval transport", name, request)
 }

@@ -24,9 +24,9 @@ const (
 
 type BoardsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile asking, the one in use when empty
+	// Target profile. Defaults to the active profile when empty.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Archived boards too
+	// Includes archived boards.
 	Archived      bool `protobuf:"varint,2,opt,name=archived,proto3" json:"archived,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -81,22 +81,22 @@ type Board struct {
 	Slug        string                 `protobuf:"bytes,1,opt,name=slug,proto3" json:"slug,omitempty"`
 	Name        string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	Description string                 `protobuf:"bytes,3,opt,name=description,proto3" json:"description,omitempty"`
-	// Emoji or character shown before its name
+	// Leading emoji or icon character.
 	Icon string `protobuf:"bytes,4,opt,name=icon,proto3" json:"icon,omitempty"`
-	// Hex color, such as #8b5cf6
+	// Hex color code (e.g., "#8b5cf6").
 	Color string `protobuf:"bytes,5,opt,name=color,proto3" json:"color,omitempty"`
-	// Repository its worktree tasks are made in
+	// Repository path where worktree tasks are created.
 	Workdir string `protobuf:"bytes,6,opt,name=workdir,proto3" json:"workdir,omitempty"`
-	// The board in use where none is named
+	// True if this is the default active board.
 	Current  bool `protobuf:"varint,7,opt,name=current,proto3" json:"current,omitempty"`
 	Archived bool `protobuf:"varint,8,opt,name=archived,proto3" json:"archived,omitempty"`
-	// Tasks of each status, archived ones left out, and in all
+	// Task counts by status (excluding archived) and total active count.
 	Counts map[string]int32 `protobuf:"bytes,9,rep,name=counts,proto3" json:"counts,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
 	Total  int32            `protobuf:"varint,10,opt,name=total,proto3" json:"total,omitempty"`
-	// Id of the project its new tasks are linked to, empty for none, and its title
+	// Default project ID for new tasks (empty if none) and its title.
 	Project      string `protobuf:"bytes,11,opt,name=project,proto3" json:"project,omitempty"`
 	ProjectTitle string `protobuf:"bytes,12,opt,name=project_title,json=projectTitle,proto3" json:"project_title,omitempty"`
-	// Folders its workers change without asking when a task names none
+	// Default writable directories for workers when not overridden by a task.
 	Writable      []string `protobuf:"bytes,13,rep,name=writable,proto3" json:"writable,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -223,12 +223,12 @@ func (x *Board) GetWritable() []string {
 	return nil
 }
 
-// A project of this computer, a named group of folders its tasks work in
+// Local project representing a named group of working directories.
 type Project struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Slug  string                 `protobuf:"bytes,2,opt,name=slug,proto3" json:"slug,omitempty"`
-	// Name as a user reads it, its mark before it
+	// Display title with leading icon.
 	Title         string `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -288,11 +288,11 @@ func (x *Project) GetTitle() string {
 type BoardsResponse struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Boards []*Board               `protobuf:"bytes,1,rep,name=boards,proto3" json:"boards,omitempty"`
-	// Slug of the board in use where none is named
+	// Slug of the active default board.
 	Current string `protobuf:"bytes,2,opt,name=current,proto3" json:"current,omitempty"`
-	// What a change did, for the user
+	// Human-readable summary of the applied change.
 	Message string `protobuf:"bytes,3,opt,name=message,proto3" json:"message,omitempty"`
-	// Projects not archived a board can be bound to
+	// Active projects available for linking to a board.
 	Projects      []*Project `protobuf:"bytes,4,rep,name=projects,proto3" json:"projects,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -360,18 +360,18 @@ type SaveBoardRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Slug    string                 `protobuf:"bytes,2,opt,name=slug,proto3" json:"slug,omitempty"`
-	// Makes it, or brings back an archived one of the slug
+	// Creates a new board or restores an archived board with the same slug.
 	Create      bool    `protobuf:"varint,3,opt,name=create,proto3" json:"create,omitempty"`
 	Name        *string `protobuf:"bytes,4,opt,name=name,proto3,oneof" json:"name,omitempty"`
 	Description *string `protobuf:"bytes,5,opt,name=description,proto3,oneof" json:"description,omitempty"`
 	Icon        *string `protobuf:"bytes,6,opt,name=icon,proto3,oneof" json:"icon,omitempty"`
 	Color       *string `protobuf:"bytes,7,opt,name=color,proto3,oneof" json:"color,omitempty"`
 	Workdir     *string `protobuf:"bytes,8,opt,name=workdir,proto3,oneof" json:"workdir,omitempty"`
-	// Makes it the board in use as well
+	// Also sets this board as the active default.
 	Use bool `protobuf:"varint,9,opt,name=use,proto3" json:"use,omitempty"`
-	// Project by its id, slug or name. Empty or none for none
+	// Linked project ID, slug, or name; empty or "none" unlinks.
 	Project *string `protobuf:"bytes,10,opt,name=project,proto3,oneof" json:"project,omitempty"`
-	// The board's default Writable folders. Unset keeps them
+	// Default writable directories; unset preserves existing settings.
 	Writable      *Folders `protobuf:"bytes,11,opt,name=writable,proto3" json:"writable,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -540,7 +540,7 @@ type RemoveBoardRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Slug    string                 `protobuf:"bytes,2,opt,name=slug,proto3" json:"slug,omitempty"`
-	// Deletes it for good rather than archiving it
+	// Permanently deletes the board instead of archiving.
 	Delete        bool `protobuf:"varint,3,opt,name=delete,proto3" json:"delete,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -599,10 +599,10 @@ func (x *RemoveBoardRequest) GetDelete() bool {
 
 type Column struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Status of the tasks under it, and what a user calls it
+	// Column status key and display label.
 	Key   string `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
 	Label string `protobuf:"bytes,2,opt,name=label,proto3" json:"label,omitempty"`
-	// Tasks it holds
+	// Number of tasks in this column.
 	Count         int32 `protobuf:"varint,3,opt,name=count,proto3" json:"count,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -664,42 +664,42 @@ type Row struct {
 	Id     string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Title  string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	Status string                 `protobuf:"bytes,3,opt,name=status,proto3" json:"status,omitempty"`
-	// Profile that takes it, empty for nobody
+	// Assigned profile name, or empty if unassigned.
 	Assignee string `protobuf:"bytes,4,opt,name=assignee,proto3" json:"assignee,omitempty"`
 	Priority int32  `protobuf:"varint,5,opt,name=priority,proto3" json:"priority,omitempty"`
-	// Profile or worker that made it
+	// Creator profile or worker identifier.
 	CreatedBy string                 `protobuf:"bytes,6,opt,name=created_by,json=createdBy,proto3" json:"created_by,omitempty"`
 	Created   *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=created,proto3" json:"created,omitempty"`
 	Started   *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=started,proto3" json:"started,omitempty"`
 	Completed *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=completed,proto3" json:"completed,omitempty"`
-	// Skills its worker loads
+	// Skill names loaded by the worker.
 	Skills []string `protobuf:"bytes,10,rep,name=skills,proto3" json:"skills,omitempty"`
-	// Model, provider and reasoning effort its worker runs on, the profile's own for each left empty
+	// Worker overrides for model, provider, and reasoning effort; empty values use profile defaults.
 	Model     string `protobuf:"bytes,11,opt,name=model,proto3" json:"model,omitempty"`
 	Provider  string `protobuf:"bytes,12,opt,name=provider,proto3" json:"provider,omitempty"`
 	Effort    string `protobuf:"bytes,13,opt,name=effort,proto3" json:"effort,omitempty"`
 	Result    string `protobuf:"bytes,14,opt,name=result,proto3" json:"result,omitempty"`
 	LastError string `protobuf:"bytes,15,opt,name=last_error,json=lastError,proto3" json:"last_error,omitempty"`
-	// What a blocked task waits on: dependency, needs_input, capability or transient, empty for none named
+	// Block reason: "dependency", "needs_input", "capability", "transient", or empty.
 	BlockKind string `protobuf:"bytes,16,opt,name=block_kind,json=blockKind,proto3" json:"block_kind,omitempty"`
 	Tenant    string `protobuf:"bytes,17,opt,name=tenant,proto3" json:"tenant,omitempty"`
-	// Failed runs in a row
+	// Consecutive failed run count.
 	Failures int32 `protobuf:"varint,18,opt,name=failures,proto3" json:"failures,omitempty"`
-	// An attempt of it runs in some icebath now, and in this one
+	// Whether an execution attempt is active anywhere (live) or in this process (here).
 	Live bool `protobuf:"varint,19,opt,name=live,proto3" json:"live,omitempty"`
 	Here bool `protobuf:"varint,20,opt,name=here,proto3" json:"here,omitempty"`
-	// Tasks it waits on, and tasks that wait on it
+	// Upstream dependency count (parents) and downstream dependent count (children).
 	Parents  int32  `protobuf:"varint,21,opt,name=parents,proto3" json:"parents,omitempty"`
 	Children int32  `protobuf:"varint,22,opt,name=children,proto3" json:"children,omitempty"`
 	Body     string `protobuf:"bytes,23,opt,name=body,proto3" json:"body,omitempty"`
-	// Kind and folder of its workspace, and the branch of a worktree
+	// Workspace type or path, and git branch for worktrees.
 	Workspace string `protobuf:"bytes,24,opt,name=workspace,proto3" json:"workspace,omitempty"`
 	Branch    string `protobuf:"bytes,25,opt,name=branch,proto3" json:"branch,omitempty"`
-	// When a scheduled task wakes and goes back to work, unset for one that waits for an unblock
+	// Scheduled resume timestamp; unset if waiting on a manual unblock.
 	Until *timestamppb.Timestamp `protobuf:"bytes,26,opt,name=until,proto3" json:"until,omitempty"`
-	// Title of the project the task is linked to, its id when the project is gone, empty for none
+	// Linked project title (falls back to ID if deleted), or empty if unlinked.
 	Project string `protobuf:"bytes,27,opt,name=project,proto3" json:"project,omitempty"`
-	// Folders its worker changes without asking, besides the session's folder
+	// Additional directories the worker may edit without prompting.
 	Writable      []string `protobuf:"bytes,28,rep,name=writable,proto3" json:"writable,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -934,11 +934,11 @@ func (x *Row) GetWritable() []string {
 type TasksRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// The board in use when empty
+	// Target board slug. Uses the active board when empty.
 	Board string `protobuf:"bytes,2,opt,name=board,proto3" json:"board,omitempty"`
-	// Archived tasks too, under a column of their own
+	// Includes archived tasks in a dedicated column.
 	Archived bool `protobuf:"varint,3,opt,name=archived,proto3" json:"archived,omitempty"`
-	// Only the tasks of the profile and of the tenant, every task when empty
+	// Optional filters by assignee profile and tenant.
 	Assignee      string `protobuf:"bytes,4,opt,name=assignee,proto3" json:"assignee,omitempty"`
 	Tenant        string `protobuf:"bytes,5,opt,name=tenant,proto3" json:"tenant,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1012,21 +1012,21 @@ func (x *TasksRequest) GetTenant() string {
 
 type TasksResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Slug and name of the board read
+	// Board slug and display name.
 	Board   string    `protobuf:"bytes,1,opt,name=board,proto3" json:"board,omitempty"`
 	Name    string    `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	Columns []*Column `protobuf:"bytes,3,rep,name=columns,proto3" json:"columns,omitempty"`
 	Tasks   []*Row    `protobuf:"bytes,4,rep,name=tasks,proto3" json:"tasks,omitempty"`
-	// Profiles a task can be given to
+	// Eligible assignee profile names.
 	Assignees []string `protobuf:"bytes,5,rep,name=assignees,proto3" json:"assignees,omitempty"`
-	// Why ready tasks of a profile wait, one line each
+	// Reasons ready tasks are waiting per profile.
 	Waits []string `protobuf:"bytes,6,rep,name=waits,proto3" json:"waits,omitempty"`
-	// Ready work stayed with nothing started for several passes, empty otherwise
+	// Warning message if ready tasks stalled across multiple dispatch passes.
 	Stuck string `protobuf:"bytes,7,opt,name=stuck,proto3" json:"stuck,omitempty"`
-	// Projects not archived a new task can be linked to, and the id of the board's own
+	// Active projects available for linking, plus the board's default project ID.
 	Projects []*Project `protobuf:"bytes,8,rep,name=projects,proto3" json:"projects,omitempty"`
 	Project  string     `protobuf:"bytes,9,opt,name=project,proto3" json:"project,omitempty"`
-	// Title of the board's own project, archived ones too, its id when the project is gone
+	// Title of the board's linked project (including archived; falls back to ID if deleted).
 	ProjectTitle  string `protobuf:"bytes,10,opt,name=project_title,json=projectTitle,proto3" json:"project_title,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1264,15 +1264,15 @@ type Run struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Id      int64                  `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
 	Profile string                 `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Empty while it goes on
+	// Run outcome; empty while in progress.
 	Outcome string                 `protobuf:"bytes,3,opt,name=outcome,proto3" json:"outcome,omitempty"`
 	Summary string                 `protobuf:"bytes,4,opt,name=summary,proto3" json:"summary,omitempty"`
 	Error   string                 `protobuf:"bytes,5,opt,name=error,proto3" json:"error,omitempty"`
 	Started *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=started,proto3" json:"started,omitempty"`
 	Ended   *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=ended,proto3" json:"ended,omitempty"`
-	// Session its worker works in, empty before it has one
+	// Worker session ID, or empty before assignment.
 	Session string `protobuf:"bytes,8,opt,name=session,proto3" json:"session,omitempty"`
-	// ready or review
+	// Execution lane: "ready" or "review".
 	Lane          string `protobuf:"bytes,9,opt,name=lane,proto3" json:"lane,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1376,11 +1376,11 @@ type Attachment struct {
 	Id          int64                  `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
 	Name        string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	ContentType string                 `protobuf:"bytes,3,opt,name=content_type,json=contentType,proto3" json:"content_type,omitempty"`
-	// Bytes
+	// File size in bytes.
 	Size int64 `protobuf:"varint,4,opt,name=size,proto3" json:"size,omitempty"`
-	// Who attached it
+	// Author who uploaded the attachment.
 	By string `protobuf:"bytes,5,opt,name=by,proto3" json:"by,omitempty"`
-	// Where the copy is kept on this computer
+	// Local file path to the stored copy.
 	Path          string                 `protobuf:"bytes,6,opt,name=path,proto3" json:"path,omitempty"`
 	At            *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=at,proto3" json:"at,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1469,11 +1469,11 @@ func (x *Attachment) GetAt() *timestamppb.Timestamp {
 type Action struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Label string                 `protobuf:"bytes,1,opt,name=label,proto3" json:"label,omitempty"`
-	// /kanban words it runs, empty for an action of the screen
+	// /kanban subcommand string, or empty for UI-only actions.
 	Command string `protobuf:"bytes,2,opt,name=command,proto3" json:"command,omitempty"`
-	// command, reclaim, reassign or comment
+	// Action type: "command", "reclaim", "reassign", or "comment".
 	Kind string `protobuf:"bytes,3,opt,name=kind,proto3" json:"kind,omitempty"`
-	// The one to try first
+	// True if this is the recommended action.
 	Suggested     bool `protobuf:"varint,4,opt,name=suggested,proto3" json:"suggested,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1539,9 +1539,9 @@ func (x *Action) GetSuggested() bool {
 
 type Warning struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What it warns of, as the board names it
+	// Warning type identifier.
 	Kind string `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
-	// warning, error or critical
+	// Severity level: "warning", "error", or "critical".
 	Severity      string    `protobuf:"bytes,2,opt,name=severity,proto3" json:"severity,omitempty"`
 	Title         string    `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
 	Detail        string    `protobuf:"bytes,4,opt,name=detail,proto3" json:"detail,omitempty"`
@@ -1618,11 +1618,11 @@ func (x *Warning) GetActions() []*Action {
 type Move struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Verb  string                 `protobuf:"bytes,1,opt,name=verb,proto3" json:"verb,omitempty"`
-	// Column it leads to
+	// Target status column.
 	To string `protobuf:"bytes,2,opt,name=to,proto3" json:"to,omitempty"`
-	// What the move means for the task
+	// Description of the transition effect.
 	About string `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
-	// It asks why
+	// True if this transition prompts for a reason.
 	Asks          bool `protobuf:"varint,4,opt,name=asks,proto3" json:"asks,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1697,7 +1697,7 @@ type TaskResponse struct {
 	Attachments []*Attachment          `protobuf:"bytes,7,rep,name=attachments,proto3" json:"attachments,omitempty"`
 	Warnings    []*Warning             `protobuf:"bytes,8,rep,name=warnings,proto3" json:"warnings,omitempty"`
 	Moves       []*Move                `protobuf:"bytes,9,rep,name=moves,proto3" json:"moves,omitempty"`
-	// What a change did, for the user
+	// Human-readable summary of the applied change.
 	Message       string `protobuf:"bytes,10,opt,name=message,proto3" json:"message,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1807,22 +1807,22 @@ type SaveRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Board   string                 `protobuf:"bytes,2,opt,name=board,proto3" json:"board,omitempty"`
-	// Empty makes a task
+	// Task ID; empty creates a new task.
 	Id       string  `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
 	Title    *string `protobuf:"bytes,4,opt,name=title,proto3,oneof" json:"title,omitempty"`
 	Body     *string `protobuf:"bytes,5,opt,name=body,proto3,oneof" json:"body,omitempty"`
 	Priority *int32  `protobuf:"varint,6,opt,name=priority,proto3,oneof" json:"priority,omitempty"`
-	// For a new task: who takes it, the skills it loads, its effort, whether it waits in triage, and what it waits on
+	// Creation-only options: assignee, skills, reasoning effort, initial triage flag, and parent dependency IDs.
 	Assignee string   `protobuf:"bytes,7,opt,name=assignee,proto3" json:"assignee,omitempty"`
 	Skills   []string `protobuf:"bytes,8,rep,name=skills,proto3" json:"skills,omitempty"`
 	Effort   string   `protobuf:"bytes,9,opt,name=effort,proto3" json:"effort,omitempty"`
 	Triage   bool     `protobuf:"varint,10,opt,name=triage,proto3" json:"triage,omitempty"`
 	Parents  []string `protobuf:"bytes,11,rep,name=parents,proto3" json:"parents,omitempty"`
-	// Session of the window that makes it, which follows it
+	// Originating session ID for tracking.
 	Session string `protobuf:"bytes,12,opt,name=session,proto3" json:"session,omitempty"`
-	// For a new task: the project to link it to by its id, none for none, the board's own when empty
+	// Creation-only project ID; "none" leaves unlinked, empty uses the board default.
 	Project string `protobuf:"bytes,13,opt,name=project,proto3" json:"project,omitempty"`
-	// Folders its worker changes without asking. Unset keeps them
+	// Writable directory overrides; unset preserves existing settings.
 	Writable      *Folders `protobuf:"bytes,14,opt,name=writable,proto3" json:"writable,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1961,13 +1961,13 @@ type MoveRequest struct {
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Board   string                 `protobuf:"bytes,2,opt,name=board,proto3" json:"board,omitempty"`
 	Id      string                 `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
-	// One of the moves the task offers
+	// Transition verb from the task's available moves.
 	Verb string `protobuf:"bytes,4,opt,name=verb,proto3" json:"verb,omitempty"`
-	// Why, kept as a comment on the task. The summary of a completion or of a review asked
+	// Transition reason or summary, recorded as a task comment.
 	Reason string `protobuf:"bytes,5,opt,name=reason,proto3" json:"reason,omitempty"`
-	// When a scheduled task wakes and goes back to work, unset for one that waits for an unblock
+	// Scheduled resume timestamp; unset if waiting on a manual unblock.
 	Until *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=until,proto3" json:"until,omitempty"`
-	// What a blocked task waits on: dependency, needs_input, capability or transient, empty for none named
+	// Block reason: "dependency", "needs_input", "capability", "transient", or empty.
 	Kind          string `protobuf:"bytes,7,opt,name=kind,proto3" json:"kind,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2125,9 +2125,9 @@ type AssignRequest struct {
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Board   string                 `protobuf:"bytes,2,opt,name=board,proto3" json:"board,omitempty"`
 	Id      string                 `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
-	// Empty gives it to nobody
+	// Target assignee profile, or empty to unassign.
 	Assignee string `protobuf:"bytes,4,opt,name=assignee,proto3" json:"assignee,omitempty"`
-	// Stops the worker that runs it first
+	// Stops any currently running worker before reassigning.
 	Reclaim       bool `protobuf:"varint,5,opt,name=reclaim,proto3" json:"reclaim,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2203,7 +2203,7 @@ type RemoveRequest struct {
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Board   string                 `protobuf:"bytes,2,opt,name=board,proto3" json:"board,omitempty"`
 	Id      string                 `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
-	// Deletes an archived task for good rather than archiving it
+	// Permanently deletes an already archived task instead of archiving.
 	Delete        bool `protobuf:"varint,4,opt,name=delete,proto3" json:"delete,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2269,7 +2269,7 @@ func (x *RemoveRequest) GetDelete() bool {
 
 type RemoveResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What a change did, for the user
+	// Human-readable summary of the applied change.
 	Message       string `protobuf:"bytes,1,opt,name=message,proto3" json:"message,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2316,15 +2316,15 @@ type EventsRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Board   string                 `protobuf:"bytes,2,opt,name=board,proto3" json:"board,omitempty"`
-	// Of one task, every task when empty
+	// Filter by task ID; returns events for all tasks when empty.
 	Task string `protobuf:"bytes,3,opt,name=task,proto3" json:"task,omitempty"`
-	// Id of the last event read, zero for the newest page
+	// Exclusive event ID cursor; 0 returns the most recent page.
 	After int64 `protobuf:"varint,4,opt,name=after,proto3" json:"after,omitempty"`
-	// Only the events of tasks of the profile and of the tenant, and of the kinds, every one when empty
+	// Optional filters by assignee, tenant, and event kind.
 	Assignee string   `protobuf:"bytes,5,opt,name=assignee,proto3" json:"assignee,omitempty"`
 	Tenant   string   `protobuf:"bytes,6,opt,name=tenant,proto3" json:"tenant,omitempty"`
 	Kinds    []string `protobuf:"bytes,7,rep,name=kinds,proto3" json:"kinds,omitempty"`
-	// 200 when zero
+	// Maximum events to return. Defaults to 200 when 0.
 	Limit         int32 `protobuf:"varint,8,opt,name=limit,proto3" json:"limit,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2420,15 +2420,15 @@ type Event struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    int64                  `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
 	Task  string                 `protobuf:"bytes,2,opt,name=task,proto3" json:"task,omitempty"`
-	// Title of the task
+	// Task title.
 	Title string `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
 	Kind  string `protobuf:"bytes,4,opt,name=kind,proto3" json:"kind,omitempty"`
-	// JSON of what it carries
+	// JSON-encoded event payload.
 	Payload string                 `protobuf:"bytes,5,opt,name=payload,proto3" json:"payload,omitempty"`
 	At      *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=at,proto3" json:"at,omitempty"`
-	// Profile the task goes to
+	// Assigned profile.
 	Assignee string `protobuf:"bytes,7,opt,name=assignee,proto3" json:"assignee,omitempty"`
-	// Run it was recorded in, zero for none
+	// Associated run ID, or 0 if none.
 	Run           int64 `protobuf:"varint,8,opt,name=run,proto3" json:"run,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2523,7 +2523,7 @@ func (x *Event) GetRun() int64 {
 type EventsResponse struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Events []*Event               `protobuf:"bytes,1,rep,name=events,proto3" json:"events,omitempty"`
-	// Id the next read starts after
+	// Cursor for fetching the next page of events.
 	Cursor        int64 `protobuf:"varint,2,opt,name=cursor,proto3" json:"cursor,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2576,11 +2576,11 @@ func (x *EventsResponse) GetCursor() int64 {
 type CommandRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Board the words run on, the board in use or the one --board names when empty
+	// Target board slug. Uses --board or the active board when empty.
 	Board string `protobuf:"bytes,2,opt,name=board,proto3" json:"board,omitempty"`
-	// What follows /kanban
+	// Raw arguments following /kanban.
 	Words string `protobuf:"bytes,3,opt,name=words,proto3" json:"words,omitempty"`
-	// Session of the window it was typed in, which follows what it makes
+	// Originating session ID.
 	Session       string `protobuf:"bytes,4,opt,name=session,proto3" json:"session,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2646,9 +2646,9 @@ func (x *CommandRequest) GetSession() string {
 
 type CommandResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The words ran, rather than being refused
+	// True if the command succeeded.
 	Ok bool `protobuf:"varint,1,opt,name=ok,proto3" json:"ok,omitempty"`
-	// What they answered, or why they did not run
+	// Command output or error message.
 	Output        string `protobuf:"bytes,2,opt,name=output,proto3" json:"output,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2698,7 +2698,7 @@ func (x *CommandResponse) GetOutput() string {
 	return ""
 }
 
-// Folders a job changes without asking
+// Writable directory list.
 type Folders struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Folders       []string               `protobuf:"bytes,1,rep,name=folders,proto3" json:"folders,omitempty"`

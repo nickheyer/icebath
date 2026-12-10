@@ -26,8 +26,7 @@ func (kinds) Specs() []provider.Spec {
 		Auth: provider.AuthAPIKey}}
 }
 
-// The service of the providers of a profile of the test's kind, its guards taking the writes and renames a user asks for. With the
-// settings and the path of the profile's config.yaml
+// serving creates a test ProviderService, config, and config.yaml path with guards registered.
 func serving(t *testing.T) (*service, *config.Config, string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -50,8 +49,7 @@ func serving(t *testing.T) (*service, *config.Config, string) {
 	return s, cfg, filepath.Join(cfg.ProfileDir("default"), "config.yaml")
 }
 
-// Writes the file by hand, then has icebath write it once with what it holds, so the text a change is compared with is as icebath writes
-// what it does not change
+// filed writes text to config.yaml and triggers a config write so formatting matches icebath output.
 func filed(t *testing.T, cfg *config.Config, path, text string) string {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -75,19 +73,19 @@ func reread(t *testing.T, path string) string {
 	return string(data)
 }
 
-// The text with each old part put in its new one, each of which the text holds once
+// replaced applies exact single-occurrence string replacements to text.
 func replaced(t *testing.T, text string, pairs ...string) string {
 	t.Helper()
 	for i := 0; i+1 < len(pairs); i += 2 {
 		if n := strings.Count(text, pairs[i]); n != 1 {
-			t.Fatalf("the file holds %q %d times:\n%s", pairs[i], n, text)
+			t.Fatalf("expected 1 occurrence of %q, found %d:\n%s", pairs[i], n, text)
 		}
 		text = strings.Replace(text, pairs[i], pairs[i+1], 1)
 	}
 	return text
 }
 
-// A provider whose settings reference variables in what is shown of it
+// Provider configuration using environment variable references.
 const written = `providers:
   acme:
     type: acme
@@ -111,7 +109,7 @@ models:
         supports_tools: true
 `
 
-// The variables the provider's settings reference, each set to a value that is never to be shown
+// Environment variable values that must remain unexpanded in RPC responses.
 func referenced(t *testing.T) {
 	t.Setenv("ACME_HOST", "acme.example")
 	t.Setenv("ACME_TEAM", "Platform")
@@ -135,37 +133,37 @@ func TestListedAsWritten(t *testing.T) {
 	entry := listed.GetProviders()[0]
 	switch {
 	case entry.GetDisplayName() != "${ACME_TEAM} models":
-		t.Fatalf("shown as %q", entry.GetDisplayName())
+		t.Fatalf("DisplayName = %q", entry.GetDisplayName())
 	case entry.GetBaseUrl() != "https://${ACME_HOST}/v1":
-		t.Fatalf("its address is shown as %q", entry.GetBaseUrl())
+		t.Fatalf("BaseUrl = %q", entry.GetBaseUrl())
 	case entry.GetDefaultModel() != "${ACME_MODEL}":
-		t.Fatalf("its default model is shown as %q", entry.GetDefaultModel())
+		t.Fatalf("DefaultModel = %q", entry.GetDefaultModel())
 	case !slices.Equal(entry.GetModels(), []string{"a1", "${ACME_MODEL}"}):
-		t.Fatalf("its models are shown as %v", entry.GetModels())
+		t.Fatalf("Models = %v", entry.GetModels())
 	case entry.GetOnExhausted() != "${ACME_EXHAUSTED}":
-		t.Fatalf("what it does when an account runs out is shown as %q", entry.GetOnExhausted())
+		t.Fatalf("OnExhausted = %q", entry.GetOnExhausted())
 	case !slices.Equal(entry.GetIgnored(), []string{"${ACME_SOURCE}"}):
-		t.Fatalf("what it leaves out is shown as %v", entry.GetIgnored())
+		t.Fatalf("Ignored = %v", entry.GetIgnored())
 	case len(entry.GetAccounts()) != 1 || entry.GetAccounts()[0].GetTitle() != "${ACME_TEAM} work" || entry.GetAccounts()[0].GetKeyEnv() != "${ACME_SOURCE}":
-		t.Fatalf("its account is shown as %v", entry.GetAccounts())
+		t.Fatalf("Accounts = %v", entry.GetAccounts())
 	}
-	// No variable's value is told anywhere in what the listing gives
+	// Expanded variable values must not appear anywhere in the List response.
 	text, err := protojson.Marshal(listed)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, value := range []string{"acme.example", "Platform", "ACME_SECRET_SOURCE"} {
 		if strings.Contains(string(text), value) {
-			t.Fatalf("the listing tells %q:\n%s", value, text)
+			t.Fatalf("listing leaked expanded value %q:\n%s", value, text)
 		}
 	}
-	// Nor do the limits
+	// Expanded values must not appear in Limits either.
 	limits, err := s.Limits(ctx, &providerv1.LimitsRequest{Profile: "default"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(limits.GetLimits()) != 1 || !limits.GetLimits()[0].GetTools() || limits.GetLimits()[0].GetProviderTitle() != "${ACME_TEAM} models" {
-		t.Fatalf("the limits are shown as %v", limits.GetLimits())
+		t.Fatalf("limits = %v", limits.GetLimits())
 	}
 }
 
@@ -179,14 +177,14 @@ func TestSavedBackAsWritten(t *testing.T) {
 		t.Fatal(err)
 	}
 	entry := listed.GetProviders()[0]
-	// The address the page shows, saved back as it is through the settings, leaves the file as it was
+	// Saving back the shown base URL must leave config.yaml unchanged.
 	if err := cfg.Change(entry.GetSection()+".base_url", entry.GetBaseUrl()); err != nil {
 		t.Fatal(err)
 	}
 	if got := reread(t, path); got != before {
-		t.Fatalf("the address saved back as shown changed the file:\n%s", got)
+		t.Fatalf("saving shown base_url modified config.yaml:\n%s", got)
 	}
-	// So do the models, the default model and the places it leaves out
+	// Saving back models, default_model, and ignored must also leave config.yaml unchanged.
 	if err := cfg.Change(entry.GetSection()+".models", []any{"a1", "${ACME_MODEL}"}); err != nil {
 		t.Fatal(err)
 	}
@@ -194,32 +192,32 @@ func TestSavedBackAsWritten(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := reread(t, path); got != before {
-		t.Fatalf("the lists saved back as shown changed the file:\n%s", got)
+		t.Fatalf("saving shown lists modified config.yaml:\n%s", got)
 	}
-	// An address with a reference typed again is checked as it reads and kept as typed
+	// Writing a new URL with a variable reference expands it for validation while storing it unexpanded.
 	if err := cfg.Change(entry.GetSection()+".base_url", "https://${ACME_HOST}/v2"); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := reread(t, path), replaced(t, before, "${ACME_HOST}/v1", "${ACME_HOST}/v2"); got != want {
-		t.Fatalf("the address typed again reads\n%s\nrather than\n%s", got, want)
+		t.Fatalf("updated base_url:\n%s\nwant:\n%s", got, want)
 	}
 	if err := cfg.Change(entry.GetSection()+".base_url", "https://${ACME_NOWHERE}/v1"); err == nil || !strings.Contains(err.Error(), "ACME_NOWHERE is not set") {
-		t.Fatalf("an address of a variable not set: %v", err)
+		t.Fatalf("expected error for unset variable, got: %v", err)
 	}
-	// The name the page shows, given back as it is, keeps its reference. The key follows what it says as written
+	// Renaming with the shown display name preserves the variable reference while deriving the key from the expanded name.
 	before = reread(t, path)
 	renamed, err := s.Rename(ctx, &providerv1.RenameRequest{Profile: "default", Provider: "acme", Title: entry.GetDisplayName()})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if moved := renamed.GetProvider(); moved.GetName() != "acme-team-models" || moved.GetDisplayName() != "${ACME_TEAM} models" {
-		t.Fatalf("renamed to %q, shown as %q", moved.GetName(), moved.GetDisplayName())
+		t.Fatalf("renamed to %q (display %q)", moved.GetName(), moved.GetDisplayName())
 	}
 	if got, want := reread(t, path), replaced(t, before, "\n  acme:\n    type", "\n  acme-team-models:\n    type", "\n    acme:\n      _default",
 		"\n    acme-team-models:\n      _default"); got != want {
-		t.Fatalf("renamed, the file reads\n%s\nrather than\n%s", got, want)
+		t.Fatalf("after rename:\n%s\nwant:\n%s", got, want)
 	}
-	// A limit saved back as shown keeps the reference in it
+	// Saving back a limit preserves its references.
 	before = reread(t, path)
 	limits, err := s.Limits(ctx, &providerv1.LimitsRequest{Profile: "default"})
 	if err != nil {
@@ -229,7 +227,7 @@ func TestSavedBackAsWritten(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := reread(t, path); got != before {
-		t.Fatalf("the limit saved back as shown changed the file:\n%s", got)
+		t.Fatalf("saving shown limit modified config.yaml:\n%s", got)
 	}
 }
 
@@ -237,50 +235,50 @@ func TestRenamesThroughTheGuards(t *testing.T) {
 	_, cfg, path := serving(t)
 	referenced(t)
 	before := filed(t, cfg, path, `providers:
-  # the main one
+  # (primary provider)
   acme:
     type: acme
     title: Acme main # shown in lists
     account: work
     accounts:
-      # the first account
+      # (first account)
       work:
         title: Work
         key_env: ${ACME_SOURCE}
-  # the spare one
+  # (spare provider)
   other:
     type: acme
 models:
   overrides:
-    # limits of the main one
+    # (primary provider limits)
     acme:
       _default:
         supports_tools: true # set by hand
 `)
-	// A provider renamed through the settings is kept under the new key in place, its title as it is, what named it following it
+	// Renaming a provider updates its key in place along with referencing overrides.
 	if err := cfg.Rename("providers.acme", "team"); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := reread(t, path), replaced(t, before, "\n  acme:\n", "\n  team:\n", "\n    acme:\n", "\n    team:\n"); got != want {
-		t.Fatalf("renamed, the file reads\n%s\nrather than\n%s", got, want)
+		t.Fatalf("after provider rename:\n%s\nwant:\n%s", got, want)
 	}
-	// So is an account, the provider's choice of it following it
+	// Renaming an account updates its key in place along with the provider's selected account.
 	before = reread(t, path)
 	if err := cfg.Rename("providers.team.accounts.work", "office"); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := reread(t, path), replaced(t, before, "\n      work:\n", "\n      office:\n", "account: work", "account: office"); got != want {
-		t.Fatalf("the account renamed, the file reads\n%s\nrather than\n%s", got, want)
+		t.Fatalf("after account rename:\n%s\nwant:\n%s", got, want)
 	}
-	// Limits renamed to another provider are checked under it and moved in place
+	// Renaming a limits entry moves it to the target provider in place.
 	before = reread(t, path)
 	if err := cfg.Rename(modelsconfig.Overrides+".team", "other"); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := reread(t, path), replaced(t, before, "\n    team:\n", "\n    other:\n"); got != want {
-		t.Fatalf("the limits renamed, the file reads\n%s\nrather than\n%s", got, want)
+		t.Fatalf("after limits rename:\n%s\nwant:\n%s", got, want)
 	}
-	// What can't be renamed is refused and changes nothing
+	// Invalid renames fail without modifying config.yaml.
 	before = reread(t, path)
 	for _, refused := range []struct{ key, to string }{
 		{modelsconfig.Overrides + ".other", "nobody"},
@@ -293,10 +291,10 @@ models:
 		{"providers.nobody", "someone"},
 	} {
 		if err := cfg.Rename(refused.key, refused.to); err == nil {
-			t.Fatalf("%s renamed to %s", refused.key, refused.to)
+			t.Fatalf("%s unexpectedly renamed to %s", refused.key, refused.to)
 		}
 		if got := reread(t, path); got != before {
-			t.Fatalf("refused, renaming %s changed the file:\n%s", refused.key, got)
+			t.Fatalf("failed rename of %s modified config.yaml:\n%s", refused.key, got)
 		}
 	}
 }

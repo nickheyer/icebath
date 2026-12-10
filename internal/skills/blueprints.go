@@ -14,22 +14,22 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
-// Automation a skill's metadata.icebath.blueprint sets up: a job that runs the skill on a schedule
+// Blueprint defines a scheduled automation parsed from metadata.icebath.blueprint in SKILL.md.
 type Blueprint struct {
 	Skill    string
 	Schedule string
-	// Where its output goes, origin for where it was set up
+	// Delivery target for run output, defaulting to "origin".
 	Deliver string
-	// Prompt of each run, nil for the skill's own
+	// Prompt override for each run, or nil to use the skill default.
 	Prompt *string
-	// Runs its script without the agent
+	// Runs the skill script directly without invoking the agent.
 	NoAgent         bool
 	Model, Provider *string
-	// Toolsets the runs are offered, nil for the default ones
+	// Toolsets enabled for runs, or nil to use the defaults.
 	Toolsets []string
 }
 
-// Blueprint of a SKILL.md text, nil when it has none. An error when its block is malformed
+// parseBlueprint parses a Blueprint from SKILL.md content, returning nil if none is defined.
 func parseBlueprint(content string) (*Blueprint, error) {
 	stripped := strings.TrimLeftFunc(strings.TrimLeft(content, "\uFEFF"), unicode.IsSpace)
 	if !strings.HasPrefix(stripped, "---") {
@@ -50,15 +50,15 @@ func parseBlueprint(content string) (*Blueprint, error) {
 	}
 	spec := mapping(raw)
 	if spec == nil {
-		return nil, errors.New("metadata.icebath.blueprint in its SKILL.md must be a set of named values.")
+		return nil, errors.New("metadata.icebath.blueprint in SKILL.md must be a mapping.")
 	}
 	schedule := strings.TrimSpace(text(spec["schedule"]))
 	if schedule == "" {
-		return nil, errors.New("it has no schedule.")
+		return nil, errors.New("blueprint is missing a schedule.")
 	}
 	toolsets, isList := spec["enabled_toolsets"].([]any)
 	if spec["enabled_toolsets"] != nil && !isList {
-		return nil, errors.New("its enabled_toolsets must be a list.")
+		return nil, errors.New("enabled_toolsets must be a list.")
 	}
 	out := &Blueprint{Skill: strings.TrimSpace(text(fm["name"])), Schedule: schedule, Deliver: "origin", NoAgent: config.Truthy(spec["no_agent"])}
 	if v, ok := spec["deliver"]; ok {
@@ -82,7 +82,7 @@ func parseBlueprint(content string) (*Blueprint, error) {
 	return out, nil
 }
 
-// Blueprint of the first skill folder of the name anywhere in the profile's folder, nil when it is none
+// Blueprint returns the first matching skill's blueprint under the profile directory, or nil if none exists.
 func (s *Scope) Blueprint(name string) (*Blueprint, error) {
 	var found *Blueprint
 	var problem error
@@ -96,7 +96,7 @@ func (s *Scope) Blueprint(name string) (*Blueprint, error) {
 			return nil
 		}
 		if !utf8.Valid(data) {
-			problem = fmt.Errorf("%s is not text.", p)
+			problem = fmt.Errorf("%s is not valid UTF-8 text.", p)
 			return fs.SkipAll
 		}
 		if found, problem = parseBlueprint(string(data)); problem != nil || found != nil {

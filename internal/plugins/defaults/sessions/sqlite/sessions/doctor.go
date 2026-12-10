@@ -30,51 +30,45 @@ import (
 )
 
 const (
-	// integrityLease is the progress lease the integrity check takes from the startup watchdog, the longest one lease may be, and
-	// integrityRenew is how often the check takes it again while it runs. The check reads the whole file with little use of the processor,
-	// which the watchdog would otherwise read as a process that hangs
+	// integrityLease caps each watchdog lease for the integrity check, and integrityRenew is the renewal interval.
+	// The check is I/O-bound with low CPU usage, which the watchdog would otherwise flag as stalled.
 	integrityLease = 15 * time.Minute
 	integrityRenew = time.Minute
-	// integrityPace is the slowest read of the file and its write-ahead log, in bytes a second, that the renewals of the check's lease allow
-	// for. A check that runs past that read is stuck, and the lease runs out so the watchdog sees it
+	// integrityPace is the minimum expected throughput (bytes/sec) across the database and WAL before lease renewal stops.
 	integrityPace = 1 << 20
-	// integrityPhase names the integrity check to the startup watchdog
+	// integrityPhase identifies the integrity check to the startup watchdog.
 	integrityPhase = "sessions_unclean_integrity_check"
-	// journalWait is how long the read of the journal mode waits for a connection that holds the database
+	// journalWait bounds how long journal mode reads wait for concurrent database locks.
 	journalWait = time.Second
-	// probeCopyWait is how long the copy that the write probe runs on waits for the process that writes to the database
+	// probeCopyWait bounds how long write probe copies wait for an active writer.
 	probeCopyWait = time.Second
-	// copyWait is how long a copy of the database waits for a writer that holds it, when the caller gives no time of its own
+	// copyWait is the default writer wait timeout when BackupTo receives a non-positive timeout.
 	copyWait = 10 * time.Second
-	// emergencyInfix names the emergency copies beside the database, emergencyKept is how many of the newest stay, and abandonedStaging
-	// is the age past which the staging copy of one has no live writer and goes. A copy cut short by an ended process can't remove its
-	// own staging copy, and each one is as large as the database
+	// emergencyInfix names emergency backup files, emergencyKept caps retained backups, and abandonedStaging is the TTL for orphaned staging files.
 	emergencyInfix   = ".pre-update-emergency-"
 	emergencyKept    = 2
 	abandonedStaging = 2 * time.Hour
-	// restoreWait is how long a restore waits for the connections that hold the snapshot or the database
+	// restoreWait bounds how long RestoreFrom waits for locks on the snapshot or database.
 	restoreWait = 10 * time.Second
-	// headerLength is how many bytes of a database header hold the journal mode: the magic text, the page size and the two version marks
+	// headerLength is the byte count of the SQLite header prefix containing magic bytes, page size, and journal mode flags.
 	headerLength = 20
 )
 
-// sequenced are the tables whose AUTOINCREMENT numbers a restore keeps from going back: the process epochs and the admission ledger.
-// A number handed out once is never handed out again, also after a restore of an older snapshot
+// sequenced lists AUTOINCREMENT tables with sequence values that must not regress across snapshot restores.
 var sequenced = []string{"runtime_epochs", "admissions"}
 
-// admin is the facet that runs the physical admin verbs on the store file: its holders, its health probes, its integrity and journal
-// mode, the guard that keeps every other opener out, schema repair, copies, restores and the diagnosis the doctor reads
+// admin implements physical store administration: lock inspection, health probes, integrity checks, journal mode switching, schema repair, backups, restores, and diagnostics.
 type admin struct{ s *store }
 
-// earnsAdmin gives the store the Admin capability, because the admin facet answers the physical admin verbs
+// earnsAdmin enables the Admin capability backed by admin.
 func (*store) earnsAdmin() {}
 
-// Admin returns the facet that runs the physical admin verbs on the store file
+// Admin returns the physical store administration facet.
 func (s *store) Admin() sessions.Admin {
 	return admin{s}
 }
 
-// file returns the database file the verbs act on: the file the store has open, otherwise the file the settings name
+// file returns the open database path or falls back to the configured path.
 func (a admin) file() (string, error) {
 	a.s.mu.Lock()
 	path, open := a.s.path, a.s.db != nil
@@ -85,7 +79,7 @@ func (a admin) file() (string, error) {
 	return a.s.file()
 }
 
-// asHolders returns the holders a scan found as the admin protocol names them
+// asHolders converts lock probe holders into sessions.Holder values.
 func asHolders(found []holder) []sessions.Holder {
 	out := make([]sessions.Holder, len(found))
 	for i, h := range found {
@@ -94,7 +88,7 @@ func asHolders(found []holder) []sessions.Holder {
 	return out
 }
 
-// HolderCount returns how many processes have the store file open, this process included, and false when the system can't count them
+// HolderCount returns the number of processes holding the store file open (including this one), or false if unavailable.
 func (a admin) HolderCount() (int, bool) {
 	path, err := a.file()
 	if err != nil {
@@ -103,22 +97,21 @@ func (a admin) HolderCount() (int, bool) {
 	return sqlitex.CountHolders(path)
 }
 
-// DeletedSidecars returns each process, this one included, that has a write-ahead log or a shared memory file of the store open whose
-// name was removed or now names another file. A scan cut short gives what it found and logs why
+// DeletedSidecars returns processes with open handles to deleted or replaced WAL/SHM sidecar files, logging truncated scans.
 func (a admin) DeletedSidecars() []sessions.Holder {
 	path, err := a.file()
 	if err != nil {
-		log.Debug().Err(err).Msg("No session database file is known, so no process holding a removed log of it was looked for")
+		log.Debug().Err(err).Msg("Skipped deleted sidecar scan: session database path is unknown")
 		return nil
 	}
 	return deletedSidecars(path)
 }
 
-// deletedSidecars returns the processes that hold a removed write-ahead log or shared memory file of the database at path
+// deletedSidecars lists processes with open handles to deleted WAL or SHM sidecar files for path.
 func deletedSidecars(path string) []sessions.Holder {
 	found, problem := sqlitex.DeletedSidecarHolders(path)
 	if problem != nil {
-		log.Debug().Err(problem).Str("path", path).Msg("The scan for processes holding a removed log of the session database stopped early")
+		log.Debug().Err(problem).Str("path", path).Msg("Deleted sidecar scan for session database stopped early")
 	}
 	out := make([]sessions.Holder, len(found))
 	for i, h := range found {
@@ -127,17 +120,16 @@ func deletedSidecars(path string) []sessions.Holder {
 	return out
 }
 
-// ForeignHolders returns each other process that has the store file or one file beside it open. A file that is not known can't be
-// scanned, so it gives one unsure holder that says why
+// ForeignHolders lists other processes holding the store file or sidecars open, or an unsure entry if the path is unknown.
 func (a admin) ForeignHolders() []sessions.Holder {
 	path, err := a.file()
 	if err != nil {
-		return []sessions.Holder{{Target: "the session database file is not known: " + cited(err), Unsure: true}}
+		return []sessions.Holder{{Target: "session database path is unknown: " + cited(err), Unsure: true}}
 	}
 	return asHolders(foreignHolders(path))
 }
 
-// HeldRefusal returns why action may not run while other processes have the store file open, or nil when none does
+// HeldRefusal returns an error blocking action while external processes have the store file open, or nil if clear.
 func (a admin) HeldRefusal(action string, force bool) error {
 	path, err := a.file()
 	if err != nil {
@@ -146,8 +138,7 @@ func (a admin) HeldRefusal(action string, force bool) error {
 	return exclusive(action, path, force)
 }
 
-// LiveWriter reports whether another process may write to the store file. The store's own connections close first, because the probe
-// that asks for the file alone counts them too. A file that is not known, or a store that could not close, counts as written to
+// LiveWriter reports whether another process may write to the store file. Local handles are closed first, and unknown paths or close failures report true.
 func (a admin) LiveWriter(ctx context.Context) bool {
 	path, err := a.file()
 	if err != nil {
@@ -158,13 +149,13 @@ func (a admin) LiveWriter(ctx context.Context) bool {
 		live = liveWriter(ctx, path)
 		return nil
 	}); err != nil {
-		log.Debug().Err(err).Str("path", path).Msg("The session store could not close its connections for the live writer check")
+		log.Debug().Err(err).Str("path", path).Msg("Failed to close session store connections before live writer check")
 		return true
 	}
 	return live
 }
 
-// OpensCleanly probes whether the store file opens, passes the integrity check, reads every table and takes a write that it rolls back
+// OpensCleanly checks whether the store opens, passes integrity check, queries tables, and rolls back a probe write.
 func (a admin) OpensCleanly(ctx context.Context) sessions.Verdict {
 	path, err := a.file()
 	if err != nil {
@@ -173,7 +164,7 @@ func (a admin) OpensCleanly(ctx context.Context) sessions.Verdict {
 	return opensCleanly(ctx, path)
 }
 
-// StructuralDamage reports whether the store file has damage outside its search indexes
+// StructuralDamage reports whether the store file has corruption outside its FTS search indexes.
 func (a admin) StructuralDamage(ctx context.Context) bool {
 	path, err := a.file()
 	if err != nil {
@@ -182,9 +173,7 @@ func (a admin) StructuralDamage(ctx context.Context) bool {
 	return structuralDamage(ctx, path)
 }
 
-// Exclusive closes the store's own connections and takes the store file alone on one connection, which keeps every other opener out,
-// in this process and in others, until release runs. Until then the reads and writes of this process wait for the store, so the caller
-// runs no other verb of the store before release. Release runs once whatever the number of calls
+// Exclusive closes local connections and acquires an exclusive database lock until the returned release function runs (idempotent).
 func (a admin) Exclusive(ctx context.Context) (sessions.RepairGuard, func(), error) {
 	path, err := a.file()
 	if err != nil {
@@ -212,19 +201,18 @@ func (a admin) Exclusive(ctx context.Context) (sessions.RepairGuard, func(), err
 	}, nil
 }
 
-// repairGuard runs operations on the connection that keeps every other opener out of the store file
+// repairGuard exposes operations on an exclusively locked database connection.
 type repairGuard struct {
 	exclusion *sqlitex.Exclusion
 	path      string
 }
 
-// CheckpointPassive copies the committed write-ahead log frames into the store file on the guarded connection, waiting for nobody
+// CheckpointPassive checkpoints WAL frames into the database on the exclusive connection without blocking.
 func (g repairGuard) CheckpointPassive(ctx context.Context) error {
 	return translate(g.path, g.exclusion.Checkpoint(ctx))
 }
 
-// guardRefused returns the error for a guard that could not be taken on the database at path: contention when another connection has
-// the file open, the store error of a failure SQLite raised, and contention with the failure in words otherwise
+// guardRefused maps an exclusive lock failure into fault.Contention or a translated persistence error.
 func guardRefused(path string, err error) error {
 	if contended, ok := errors.AsType[*sqlitex.Contended](err); ok {
 		return fault.Contention(contended.Error(), contended)
@@ -232,10 +220,10 @@ func guardRefused(path string, err error) error {
 	if translated := translate(path, err); errors.Is(translated, fault.ErrPersistence) {
 		return translated
 	}
-	return fault.Contention(fmt.Sprintf("The session database at %s could not be taken alone: %s.", path, cited(err)), err)
+	return fault.Contention(fmt.Sprintf("Could not acquire exclusive lock on session database at %s: %s.", path, cited(err)), err)
 }
 
-// WriteHealth probes whether a write to the store file fails, and rolls the write back
+// WriteHealth probes whether writing to the store succeeds and rolls back the test write.
 func (a admin) WriteHealth(ctx context.Context, fixing bool) (sessions.Verdict, error) {
 	path, err := a.file()
 	if err != nil {
@@ -244,11 +232,7 @@ func (a admin) WriteHealth(ctx context.Context, fixing bool) (sessions.Verdict, 
 	return writeHealth(ctx, path, fixing)
 }
 
-// writeHealth probes whether a write to the database at path fails. While another connection writes to it, the probe's own write would
-// be a second writer on the file, so it runs on a copy made through SQLite from a connection that can't write, and a copy that fails
-// returns the store error. The store's own open connections count as such a writer, so a store in use is never held up by the probe.
-// A file larger than sessions.WriteProbeLimit is not copied unless the caller is fixing it, and the verdict then carries the reason
-// sessions.WriteProbeSkipped. A file nobody holds is probed in place
+// writeHealth probes writes on path directly when unheld, or via an SQLite copy when locked by another writer (skipping files above WriteProbeLimit unless fixing).
 func writeHealth(ctx context.Context, path string, fixing bool) (sessions.Verdict, error) {
 	if !liveWriter(ctx, path) {
 		return opensCleanly(ctx, path), nil
@@ -262,11 +246,11 @@ func writeHealth(ctx context.Context, path string, fixing bool) (sessions.Verdic
 	}
 	work, err := os.MkdirTemp("", "icebath-write-check-")
 	if err != nil {
-		return sessions.Verdict{}, fileFailed(path, "copied for the write check, because a private folder for the copy can't be made", err)
+		return sessions.Verdict{}, fileFailed(path, "copied for the write check because a temp directory could not be created", err)
 	}
 	defer os.RemoveAll(work)
 	probed := filepath.Join(work, filepath.Base(path))
-	// The copy's connection counts as open on the file, so no raw read of the file's bytes in this process runs under it
+	// Copying retains an open connection on path so raw file reads in this process do not run concurrently.
 	untrack := trackRepair(path)
 	err = sqlitex.Copy(ctx, path, probed, probeCopyWait)
 	untrack()
@@ -276,8 +260,7 @@ func writeHealth(ctx context.Context, path string, fixing bool) (sessions.Verdic
 	return opensCleanly(ctx, probed), nil
 }
 
-// fileFailed returns the store error for the database at path that the system refused while it was what: a full disk, or a file that
-// can't be reached
+// fileFailed wraps OS errors (disk full or unreachable) into a StoreError.
 func fileFailed(path, what string, err error) error {
 	kind := fault.ErrUnavailable
 	if diskFull(err) {
@@ -286,9 +269,7 @@ func fileFailed(path, what string, err error) error {
 	return &fault.StoreError{Kind: kind, Text: fmt.Sprintf("The session database at %s could not be %s: %s.", path, what, cited(err)), Err: err}
 }
 
-// copyFailed returns the store error for a copy of the database at path that failed: the error SQLite's failure translates to, the end
-// of the caller's context as it is, and a failure that a later try may get past otherwise, such as a copy that gave up waiting for a
-// writer
+// copyFailed maps SQLite backup/copy failures to StoreError or context errors.
 func copyFailed(path string, err error) error {
 	if translated := translate(path, err); errors.Is(translated, fault.ErrPersistence) {
 		return translated
@@ -304,7 +285,7 @@ func copyFailed(path string, err error) error {
 		strs.Sentence(err.Error())), Err: err}
 }
 
-// IntegrityCheck runs the quick integrity check on the store file, which stops at deadline when deadline is above zero
+// IntegrityCheck runs PRAGMA quick_check(1), stopping at deadline if positive.
 func (a admin) IntegrityCheck(ctx context.Context, deadline time.Duration) string {
 	path, err := a.file()
 	if err != nil {
@@ -313,11 +294,7 @@ func (a admin) IntegrityCheck(ctx context.Context, deadline time.Duration) strin
 	return integrityCheck(ctx, path, deadline)
 }
 
-// integrityCheck runs PRAGMA quick_check(1) on the database at path, which stops at the first problem, and answers ok, the first problem,
-// sessions.IntegrityAbsent for a file that is not there, which it never makes, IntegrityIncomplete with the deadline in seconds once the
-// check ran past a deadline above zero, and IntegrityFailed with the error when the check could not run. The connection opens the way a
-// store opens the file, because a read-only one can't read a write-ahead log without its shared memory, and the check writes nothing. A
-// progress lease from the startup watchdog covers the check while it runs
+// integrityCheck runs PRAGMA quick_check(1) on path under a watchdog progress lease without creating missing files.
 func integrityCheck(ctx context.Context, path string, deadline time.Duration) string {
 	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
 		return sessions.IntegrityAbsent
@@ -332,7 +309,7 @@ func integrityCheck(ctx context.Context, path string, deadline time.Duration) st
 		return checkStopped(ctx, bounded, deadline, err)
 	}
 	defer done()
-	// The lease covers the check on the open connection, as upstream installs it on the connection it opened
+	// Renewing the watchdog lease on the open connection matches upstream behavior.
 	stop := leaseWhile(ctx, integrityPhase, integrityBudget(path))
 	defer stop()
 	var first sql.NullString
@@ -346,8 +323,7 @@ func integrityCheck(ctx context.Context, path string, deadline time.Duration) st
 	return first.String
 }
 
-// checkStopped words an integrity check that failed with err: one that ran past its deadline is incomplete, and any other failure, the end
-// of the caller's own context too, is the error
+// checkStopped formats integrity check errors as IntegrityIncomplete on deadline timeout or IntegrityFailed otherwise.
 func checkStopped(ctx, bounded context.Context, deadline time.Duration, err error) string {
 	if deadline > 0 && ctx.Err() == nil && errors.Is(bounded.Err(), context.DeadlineExceeded) {
 		return sessions.IntegrityIncomplete + ": exceeded " + strconv.FormatFloat(deadline.Seconds(), 'g', -1, 64) + "s"
@@ -355,8 +331,7 @@ func checkStopped(ctx, bounded context.Context, deadline time.Duration, err erro
 	return sessions.IntegrityFailed + ": " + cited(err)
 }
 
-// integrityBudget returns how long the check of the database at path may take: integrityLease, or the read of the file and its write-ahead
-// log at integrityPace when that takes longer
+// integrityBudget computes the maximum duration for checking the database and its WAL at integrityPace.
 func integrityBudget(path string) time.Duration {
 	var size int64
 	for _, file := range []string{path, path + "-wal"} {
@@ -367,9 +342,7 @@ func integrityBudget(path string) time.Duration {
 	return max(integrityLease, time.Duration(size/integrityPace)*time.Second)
 }
 
-// leaseWhile takes a progress lease for the phase from the startup watchdog that ctx carries, and takes it again every integrityRenew until
-// most passed, the returned stop runs or ctx ends. Each lease ends at most when most passes, so work that hangs past the time it may take
-// lets its lease run out and the watchdog sees the stall. Stop waits for the renewals to end. Without a watchdog in ctx it does nothing
+// leaseWhile acquires a watchdog progress lease for phase and renews it periodically until most elapses, stop is called, or ctx cancels.
 func leaseWhile(ctx context.Context, phase string, most time.Duration) (stop func()) {
 	watchdog := launch.StartupOf(ctx)
 	if watchdog == nil {
@@ -406,7 +379,7 @@ func leaseWhile(ctx context.Context, phase string, most time.Duration) (stop fun
 	}
 }
 
-// JournalMode returns the journal mode the store file reports, and false when it can't be read
+// JournalMode returns the database journal mode and whether it was readable.
 func (a admin) JournalMode(ctx context.Context) (string, bool) {
 	path, err := a.file()
 	if err != nil {
@@ -415,13 +388,11 @@ func (a admin) JournalMode(ctx context.Context) (string, bool) {
 	return journalOf(ctx, path)
 }
 
-// journalOf reads the journal mode of the database at path with one PRAGMA journal_mode on a connection of its own that waits journalWait
-// at most for another connection, and never makes the file. A failing disk read is tried again a few times. False when the mode can't be
-// read
+// journalOf queries PRAGMA journal_mode on path without creating the file, retrying transient I/O errors.
 func journalOf(ctx context.Context, path string) (string, bool) {
 	conn, done, err := repairConn(ctx, path, fmt.Sprintf("mode=rw&_pragma=busy_timeout(%d)", journalWait.Milliseconds()))
 	if err != nil {
-		log.Debug().Err(err).Str("path", path).Msg("The journal mode of the session database could not be read")
+		log.Debug().Err(err).Str("path", path).Msg("Failed to read session database journal mode")
 		return "", false
 	}
 	defer done()
@@ -429,7 +400,7 @@ func journalOf(ctx context.Context, path string) (string, bool) {
 	return mode, ok && mode != ""
 }
 
-// SetJournalMode switches the store file to mode while no other process has it open, with the store's own connections closed
+// SetJournalMode switches the store file journal mode while no other process has it open.
 func (a admin) SetJournalMode(ctx context.Context, mode string, force bool) (string, string, error) {
 	path, err := a.file()
 	if err != nil {
@@ -444,91 +415,77 @@ func (a admin) SetJournalMode(ctx context.Context, mode string, force bool) (str
 	return before, after, err
 }
 
-// permanent returns a refusal of the fault family that trying again won't change, with the sentence the user reads
+// permanent wraps non-retryable StoreError values with a user-facing message.
 func permanent(text string, err error) error {
 	return &fault.StoreError{Kind: fault.ErrPermanent, Text: text, Err: err}
 }
 
-// switchJournal switches the database at path to the journal mode target, delete or wal, and returns the modes its header reported before
-// and after. A file already in the mode returns that mode twice. It refuses, with fault.ErrPermanent, a file that is not there, a header
-// that can't be read or that names no mode, wal on a file system shared with a virtual machine, and wal on a SQLite with the bug that
-// resets a write-ahead log. A process holding the file refuses with fault.ErrContention, and force waives only what the holder scan
-// could not inspect. The switch waits for nobody, so a connection that opened the file after the scan refuses it with contention and
-// nothing changes. A header that disagrees with SQLite after the switch is refused too
+// switchJournal changes path to target ("delete" or "wal"), validating headers, filesystem compatibility, SQLite version, and exclusive access.
 func switchJournal(ctx context.Context, path, mode string, force bool) (string, string, error) {
 	target := strings.ToLower(strings.TrimSpace(mode))
 	if target != sqliteconfig.WAL && target != sqliteconfig.Delete {
-		return "", "", permanent(fmt.Sprintf("The journal mode of %s can be switched to delete or wal, not to %q.", path, mode), nil)
+		return "", "", permanent(fmt.Sprintf("%s journal mode can only be switched to delete or wal, not %q.", path, mode), nil)
 	}
 	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
-		return "", "", permanent(fmt.Sprintf("There is no session database at %s, so there is nothing to switch.", path), err)
+		return "", "", permanent(fmt.Sprintf("No session database exists at %s to switch.", path), err)
 	} else if err != nil {
-		return "", "", permanent(fmt.Sprintf("The session database at %s can't be read: %s.", path, cited(err)), err)
+		return "", "", permanent(fmt.Sprintf("Session database at %s could not be accessed: %s.", path, cited(err)), err)
 	}
 	current, known, err := headerJournal(path)
 	if err != nil {
-		return "", "", permanent(fmt.Sprintf("The header of the session database at %s can't be read: %s.", path, cited(err)), err)
+		return "", "", permanent(fmt.Sprintf("Could not read header of session database at %s: %s.", path, cited(err)), err)
 	}
 	if !known {
-		return "", "", permanent(fmt.Sprintf("The journal mode of %s was not switched, because %s, so it is not a session database that "+
-			"icebath can switch.", path, current), nil)
+		return "", "", permanent(fmt.Sprintf("Did not switch %s journal mode because %s, so it is not a session database that icebath can switch.", path, current), nil)
 	}
 	if current == target {
 		return current, current, nil
 	}
 	if target == sqliteconfig.WAL {
 		if slices.Contains(fsx.VMKinds, fsx.MountKind(filepath.Dir(fsx.Resolved(path)))) {
-			return "", "", permanent(fmt.Sprintf("The journal mode of %s was not switched to wal, because the file is on a file system shared "+
-				"with a virtual machine, virtiofs or 9p, where the shared memory of a write-ahead log damages data without warning. Keep "+
-				"the delete journal mode there, or move the database onto a disk of this computer.", path), nil)
+			return "", "", permanent(fmt.Sprintf("Did not switch %s to wal because the filesystem is shared with a virtual machine (virtiofs or 9p), where WAL shared memory causes silent corruption. Use delete mode or move the database to local storage.", path), nil)
 		}
 		if version := sqliteVersion(ctx); resetBug(version) {
-			return "", "", permanent(fmt.Sprintf("The journal mode of %s was not switched to wal, because the SQLite in this icebath, version "+
-				"%s, has the bug that resets a write-ahead log and loses writes under it. Update icebath first.", path,
-				cmp.Or(version, "unknown")), nil)
+			return "", "", permanent(fmt.Sprintf("Did not switch %s to wal because SQLite version %s has the WAL reset bug that can lose data. Update icebath first.", path, cmp.Or(version, "unknown")), nil)
 		}
 	}
-	// A switch under a process that holds the file loses what that process has yet to write back
-	if err := exclusive("Switching the journal mode", path, force); err != nil {
+	// Switching while another process locks the file risks losing unflushed writes from that process.
+	if err := exclusive("Switching journal mode", path, force); err != nil {
 		return "", "", err
 	}
 	conn, done, err := repairConn(ctx, path, "mode=rw&_pragma=busy_timeout(0)")
 	if err != nil {
-		return "", "", permanent(fmt.Sprintf("The session database at %s can't be opened for the switch: %s.", path, cited(err)), err)
+		return "", "", permanent(fmt.Sprintf("Could not open session database at %s for journal mode switch: %s.", path, cited(err)), err)
 	}
 	reported, err := setMode(ctx, conn, strings.ToUpper(target))
 	done()
 	if err != nil {
 		if locked(err) {
-			return "", "", fault.Contention(fmt.Sprintf("The journal mode of %s was not switched to %s, because another connection opened the "+
-				"database after the check. Nothing was changed.", path, target), err)
+			return "", "", fault.Contention(fmt.Sprintf("Did not switch %s journal mode to %s because another connection opened it concurrently. Nothing changed.", path, target), err)
 		}
-		return "", "", permanent(fmt.Sprintf("SQLite refused to switch the journal mode of %s to %s: %s.", path, target, cited(err)), err)
+		return "", "", permanent(fmt.Sprintf("SQLite refused to switch %s journal mode to %s: %s.", path, target, cited(err)), err)
 	}
 	after, _, err := headerJournal(path)
 	if err != nil {
-		return "", "", permanent(fmt.Sprintf("The header of %s can't be read again after the switch: %s.", path, cited(err)), err)
+		return "", "", permanent(fmt.Sprintf("Could not verify %s header after journal mode switch: %s.", path, cited(err)), err)
 	}
 	if after != target {
-		return "", "", permanent(fmt.Sprintf("SQLite reported the journal mode %s for %s, but the file header reads %s, so the switch did "+
-			"not take.", cmp.Or(reported, "unknown"), path, after), nil)
+		return "", "", permanent(fmt.Sprintf("SQLite reported journal mode %s for %s, but the file header contains %s, so the switch failed.", cmp.Or(reported, "unknown"), path, after), nil)
 	}
 	return current, after, nil
 }
 
-// headerJournal reads the journal mode that the header of the database at path records, through the prober, so no lock that a
-// connection of this process holds on the file drops: delete or wal with known set, and otherwise words for what the header holds. The
-// error says why the header can't be read
+// headerJournal inspects the database header via probes without dropping local locks, returning delete or wal when known, or a diagnostic description.
 func headerJournal(path string) (string, bool, error) {
 	header, ok := probes.Read(path, 0, headerLength)
 	if !ok {
 		if _, err := os.Stat(path); err != nil {
 			return "", false, err
 		}
-		return "", false, errors.New("it is not a regular file, or its first bytes can't be read")
+		return "", false, errors.New("not a regular file or its header cannot be read")
 	}
 	if len(header) < headerLength || string(header[:16]) != "SQLite format 3\x00" {
-		return "its header is not the header of an SQLite database", false, nil
+		return "its header is not a valid SQLite database header", false, nil
 	}
 	switch {
 	case header[18] == 1 && header[19] == 1:
@@ -536,10 +493,10 @@ func headerJournal(path string) (string, bool, error) {
 	case header[18] == 2 && header[19] == 2:
 		return sqliteconfig.WAL, true, nil
 	}
-	return fmt.Sprintf("its header has the journal marks %d and %d, which name no journal mode", header[18], header[19]), false, nil
+	return fmt.Sprintf("its header has unrecognized journal flags %d and %d", header[18], header[19]), false, nil
 }
 
-// sqliteVersion returns the version of the SQLite in this process, empty when it can't be read
+// sqliteVersion returns the linked SQLite version string, or empty if unreadable.
 func sqliteVersion(ctx context.Context) string {
 	db, err := sql.Open("sqlite", "file::memory:")
 	if err != nil {
@@ -553,9 +510,7 @@ func sqliteVersion(ctx context.Context) string {
 	return version
 }
 
-// resetBug reports whether the SQLite version has the bug that resets a write-ahead log and loses the writes under it: every version from
-// 3.7.0, which brought the log, up to 3.51.2, except the fixed 3.44.6 and 3.50.7 lines of 3.44 and 3.50. A version that does not read as
-// numbers counts as one with the bug, so wal is never switched on under a SQLite nobody can vouch for
+// resetBug reports whether version falls in the affected WAL-reset bug range (3.7.0-3.51.2, excluding 3.44.6+ and 3.50.7+), treating unparseable versions conservatively as affected.
 func resetBug(version string) bool {
 	parts := strings.Split(strings.TrimSpace(version), ".")
 	if len(parts) < 2 || len(parts) > 3 {
@@ -576,8 +531,7 @@ func resetBug(version string) bool {
 	return !safe
 }
 
-// RepairSchema repairs a damaged store file on a copy and writes the mended copy over it, with a forensic copy first when backup is set.
-// The store's own connections are closed while it runs, and a file it mended forgets the damage the process latched for it
+// RepairSchema repairs a damaged store file on a copy, swaps it in while local connections are closed, and clears cached corruption state.
 func (a admin) RepairSchema(ctx context.Context, backup bool) (sessions.Repaired, error) {
 	path, err := a.file()
 	if err != nil {
@@ -595,8 +549,7 @@ func (a admin) RepairSchema(ctx context.Context, backup bool) (sessions.Repaired
 	return repaired, err
 }
 
-// readFile runs fn on one connection of its own to the database at path that can't write and never makes the file, counted as open on
-// the file for rawSafe until it closes
+// readFile opens a read-only SQLite connection to path without creating it and runs fn under open handle tracking.
 func readFile(path string, fn func(db *sql.DB) error) error {
 	address, err := readOnly(path)
 	if err != nil {
@@ -612,8 +565,7 @@ func readFile(path string, fn func(db *sql.DB) error) error {
 	return fn(db)
 }
 
-// SessionRows counts every session row of the store file, archived and hidden rows too, on a connection that can't write. A failed read
-// returns its store error
+// SessionRows counts all session rows (including archived and hidden) on a read-only connection.
 func (a admin) SessionRows(ctx context.Context) (int64, error) {
 	path, err := a.file()
 	if err != nil {
@@ -629,8 +581,7 @@ func (a admin) SessionRows(ctx context.Context) (int64, error) {
 	return count, nil
 }
 
-// RowCounts returns how many session and message rows the store file has, read on a connection that can't write. False means the counts
-// are not known: a file that is not there, that is not a session database or that can't be read, and never zero rows
+// RowCounts returns total session and message counts on a read-only connection, or false if the file is missing, invalid, or unreadable.
 func (a admin) RowCounts(ctx context.Context) (int64, int64, bool) {
 	path, err := a.file()
 	if err != nil || !fsx.IsFile(path) {
@@ -650,8 +601,7 @@ func (a admin) RowCounts(ctx context.Context) (int64, int64, bool) {
 	return rows, messages, true
 }
 
-// ChangeStamp returns the newest modification time, in nanoseconds, of the store file and of its write-ahead log while the log holds a
-// frame, which moves whenever a write lands and never for a read, and false when neither can be read
+// ChangeStamp returns the latest mtime (in nanoseconds) across the database and WAL when non-empty, or false if neither exists.
 func (a admin) ChangeStamp() (int64, bool) {
 	path, err := a.file()
 	if err != nil {
@@ -660,14 +610,10 @@ func (a admin) ChangeStamp() (int64, bool) {
 	return changeStamp(path)
 }
 
-// walHeader is the length in bytes of the header that starts a write-ahead log. A log no longer than it holds no frame, so no write
+// walHeader is the byte length of a WAL file header. Files at or below this length contain zero frames.
 const walHeader = 32
 
-// changeStamp returns the newest modification time of the database at path and of its write-ahead log, and false when neither the
-// database nor a log with a frame is there. A log that holds no frame counts for nothing: a connection that only reads makes an empty
-// log when it opens a file in the wal journal mode, and one that can't write, such as the probes of the doctor, leaves that log behind
-// when it closes, so the time of an empty log tells of a read and never of a write. A log whose frames were all copied into the
-// database was written to when the frames landed, and the copy moved the database's own time
+// changeStamp returns the newest mtime between the database and any non-empty WAL file (empty WAL files created by readers are ignored).
 func changeStamp(path string) (int64, bool) {
 	var newest int64
 	found := false
@@ -683,17 +629,14 @@ func changeStamp(path string) (int64, bool) {
 	return newest, found
 }
 
-// BackupTo copies the store file into a new file at path through SQLite, as it stands at one moment while other connections go on
-// writing it, waiting timeout at most for a writer that holds it, copyWait when timeout is zero or less. It reports whether the copy is
-// whole, and the error says why not; a copy that failed is removed
+// BackupTo creates a consistent SQLite backup at path within timeout (defaulting to copyWait), deleting incomplete targets on failure.
 func (a admin) BackupTo(ctx context.Context, path string, timeout time.Duration) (bool, error) {
 	source, err := a.file()
 	if err != nil {
 		return false, err
 	}
 	if !fsx.IsFile(source) {
-		return false, &fault.StoreError{Kind: fault.ErrUnavailable, Text: fmt.Sprintf("There is no session database at %s, so there is "+
-			"nothing to copy.", source)}
+		return false, &fault.StoreError{Kind: fault.ErrUnavailable, Text: fmt.Sprintf("No session database exists at %s to copy.", source)}
 	}
 	if timeout <= 0 {
 		timeout = copyWait
@@ -702,36 +645,33 @@ func (a admin) BackupTo(ctx context.Context, path string, timeout time.Duration)
 	err = sqlitex.Copy(ctx, source, path, timeout)
 	untrack()
 	if err != nil {
-		log.Warn().Err(err).Str("path", source).Str("copy", path).Msg("The copy of the session database failed")
+		log.Warn().Err(err).Str("path", source).Str("copy", path).Msg("Session database backup failed")
 		return false, copyFailed(source, err)
 	}
 	return true, nil
 }
 
-// Preflight publishes an emergency copy beside the store file, named for the moment and this process, and keeps the newest
-// emergencyKept of them. The copy goes through SQLite to a staging name first, passes PRAGMA quick_check there and only then takes its
-// name, so a copy cut short never looks whole, and staging copies older than abandonedStaging go first. A store file that is not there
-// gives a Snapshot with a message and no path. A copy that fails, or fails its check, returns its error and keeps every earlier copy
+// Preflight writes and verifies an emergency backup alongside the database, pruning old staging files and retaining up to emergencyKept backups.
 func (a admin) Preflight(ctx context.Context) (sessions.Snapshot, error) {
 	path, err := a.file()
 	if err != nil {
 		return sessions.Snapshot{}, err
 	}
 	if !fsx.IsFile(path) {
-		return sessions.Snapshot{Message: fmt.Sprintf("There is no session database at %s yet, so no emergency copy was made.", path)}, nil
+		return sessions.Snapshot{Message: fmt.Sprintf("No session database exists at %s yet, so no emergency backup was created.", path)}, nil
 	}
 	dir, prefix := filepath.Dir(path), filepath.Base(path)+emergencyInfix
 	reclaimStaging(dir, prefix)
 	at := time.Now().UTC()
 	name := fmt.Sprintf("%s%s-%06dZ-%d", prefix, at.Format("2006-01-02T15-04-05"), at.Nanosecond()/1000, os.Getpid())
 	destination, staged := filepath.Join(dir, name+".bak"), filepath.Join(dir, name+".partial")
-	// The staging copy and the files SQLite keeps beside it go whatever happens, after the copy took its name or failed
+	// Clean up temporary staging files regardless of whether promotion succeeds or fails.
 	defer sqlitex.Remove(staged)
 	untrack := trackRepair(path)
 	err = sqlitex.Copy(ctx, path, staged, copyWait)
 	untrack()
 	if err != nil {
-		log.Warn().Err(err).Str("path", path).Msg("The emergency copy of the session database failed, so the earlier copies were kept")
+		log.Warn().Err(err).Str("path", path).Msg("Session database emergency backup failed, and existing backups were preserved")
 		return sessions.Snapshot{}, copyFailed(path, err)
 	}
 	if problem, err := quickCheck(ctx, staged); err != nil || problem != "" {
@@ -739,23 +679,21 @@ func (a admin) Preflight(ctx context.Context) (sessions.Snapshot, error) {
 		if err != nil {
 			reason = cited(err)
 		}
-		log.Warn().Str("path", path).Str("reason", reason).Msg("The emergency copy of the session database failed its check, so the " +
-			"earlier copies were kept")
-		return sessions.Snapshot{}, &fault.StoreError{Kind: fault.ErrCorrupt, Text: fmt.Sprintf("The emergency copy of the session "+
-			"database at %s failed its integrity check (%s), so it was removed and the earlier copies were kept.", path, reason), Err: err}
+		log.Warn().Str("path", path).Str("reason", reason).Msg("Session database emergency backup failed integrity check, and existing backups were preserved")
+		return sessions.Snapshot{}, &fault.StoreError{Kind: fault.ErrCorrupt, Text: fmt.Sprintf("Emergency backup of session database at %s failed its integrity check (%s), so it was deleted and earlier backups were preserved.", path, reason), Err: err}
 	}
 	info, err := os.Stat(staged)
 	if err != nil {
-		return sessions.Snapshot{}, fileFailed(path, "copied for an emergency copy, because the copy can't be measured", err)
+		return sessions.Snapshot{}, fileFailed(path, "copied for an emergency backup because the copy could not be measured", err)
 	}
 	if err := fsx.Retry(func() error { return os.Rename(staged, destination) }); err != nil {
-		return sessions.Snapshot{}, fileFailed(path, "copied for an emergency copy, because the copy can't take its name", err)
+		return sessions.Snapshot{}, fileFailed(path, "copied for an emergency backup because the copy could not be renamed", err)
 	}
 	pruneEmergency(dir, prefix)
 	return sessions.Snapshot{Path: destination, Bytes: info.Size()}, nil
 }
 
-// quickCheck runs PRAGMA quick_check on the private copy at path and returns its findings joined, empty when the copy is sound
+// quickCheck runs PRAGMA quick_check on path and returns joined issues, or empty when healthy.
 func quickCheck(ctx context.Context, path string) (string, error) {
 	uri, err := sqlitex.URI(path, "_pragma=busy_timeout(5000)")
 	if err != nil {
@@ -781,8 +719,7 @@ func quickCheck(ctx context.Context, path string) (string, error) {
 	return strings.Join(found, "; "), nil
 }
 
-// reclaimStaging removes the staging copies of emergency copies in dir, and the journals beside them, that are older than
-// abandonedStaging
+// reclaimStaging deletes leftover emergency staging copies and journals in dir older than abandonedStaging.
 func reclaimStaging(dir, prefix string) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -799,7 +736,7 @@ func reclaimStaging(dir, prefix string) {
 	}
 }
 
-// pruneEmergency removes all but the emergencyKept newest emergency copies in dir, newest by name, which starts with the time
+// pruneEmergency removes all but the emergencyKept newest .bak emergency copies in dir.
 func pruneEmergency(dir, prefix string) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -815,30 +752,27 @@ func pruneEmergency(dir, prefix string) {
 	slices.Reverse(kept)
 	for _, stale := range kept[min(emergencyKept, len(kept)):] {
 		if err := os.Remove(filepath.Join(dir, stale)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			log.Warn().Err(err).Str("copy", stale).Msg("An old emergency copy of the session database could not be removed")
+			log.Warn().Err(err).Str("copy", stale).Msg("Failed to remove stale emergency session database backup")
 		}
 	}
 }
 
-// VerifyFile checks a database file with no live store behind it: its size, its header, then a full integrity check, or a read of its
-// schema for a file larger than limit, VerifyLimit when limit is zero
+// VerifyFile validates a standalone database file's size, header, and integrity (falling back to schema checks above limit).
 func (a admin) VerifyFile(ctx context.Context, path string, limit int64) sessions.Verified {
 	return verifyFile(ctx, path, limit)
 }
 
-// verifyFile checks the database file at path with sqlitex.Check, which opens it through SQLite alone, so a connection of this process
-// on the file keeps its locks. Valid is true only for a Good verdict: a file SQLite could not read at the moment is never valid, so
-// nothing is restored over it or from it
+// verifyFile checks path with sqlitex.Check on a standalone connection so process locks are preserved. Only Good verdicts set Valid.
 func verifyFile(ctx context.Context, path string, limit int64) sessions.Verified {
 	if limit == 0 {
 		limit = sessions.VerifyLimit
 	}
 	info, err := os.Stat(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return sessions.Verified{Message: "There is no file at " + path + "."}
+		return sessions.Verified{Message: "File not found: " + path + "."}
 	}
 	if err != nil {
-		return sessions.Verified{Message: fmt.Sprintf("The file %s can't be measured: %s.", path, cited(err))}
+		return sessions.Verified{Message: fmt.Sprintf("Cannot stat %s: %s.", path, cited(err))}
 	}
 	out := sessions.Verified{Size: info.Size(), Sized: true}
 	defer trackRepair(path)()
@@ -847,23 +781,16 @@ func verifyFile(ctx context.Context, path string, limit int64) sessions.Verified
 	return out
 }
 
-// RestoreFrom writes the pages of the snapshot over the store file, keeping the file's identity, so processes that hold it read the
-// restored pages. The snapshot is checked first and never changed. Epoch and admission numbers the store handed out are kept from going
-// back: when the snapshot's are lower, a private copy of it with the numbers raised is restored instead. The store's own connections are
-// closed while it runs, and the restored file forgets the damage the process latched for it. Before runs once, right before the store
-// first changes, while the store file is held alone so no other writer can commit; when it fails, nothing is published. The bool reports
-// whether the pages were restored, and the error says why not
+// RestoreFrom validates snapshot, ensures runtime sequence values do not regress, runs before under an exclusive lock, and restores pages in place.
 func (a admin) RestoreFrom(ctx context.Context, snapshot string, before func() error) (bool, error) {
 	path, err := a.file()
 	if err != nil {
 		return false, err
 	}
-	// The pages a restore copies are never checked on the way, so the snapshot is checked before anything else
+	// Validate snapshot integrity before restoring any pages.
 	if checked := verifyFile(ctx, snapshot, 0); !checked.Valid {
-		log.Error().Str("snapshot", snapshot).Str("reason", checked.Message).Msg("The session database was not restored, because the " +
-			"snapshot did not pass its check")
-		return false, permanent(fmt.Sprintf("The snapshot %s was not restored, because it did not pass its check: %s Nothing was changed.",
-			snapshot, strs.Sentence(checked.Message)), nil)
+		log.Error().Str("snapshot", snapshot).Str("reason", checked.Message).Msg("Session database restore rejected invalid snapshot")
+		return false, permanent(fmt.Sprintf("Snapshot %s was not restored because it failed verification: %s Nothing changed.", snapshot, strs.Sentence(checked.Message)), nil)
 	}
 	var restored bool
 	err = a.s.exclusively(func() error {
@@ -877,9 +804,7 @@ func (a admin) RestoreFrom(ctx context.Context, snapshot string, before func() e
 	return restored, err
 }
 
-// restoreInto restores the snapshot over the database at path with its numbers floored. Without before, SQLite writes the pages in place
-// while other processes may hold the file, and replaces a file it can't write when nothing holds it. With before, the file is taken alone
-// first, before runs, and the pages go over the file on that same connection. A file that is not there yet is made from a copy
+// restoreInto copies source with floored sequences over path, executing before under an exclusive lock when provided.
 func restoreInto(ctx context.Context, path, snapshot string, before func() error) (bool, error) {
 	source, cleanup, err := floored(ctx, path, snapshot)
 	if err != nil {
@@ -902,7 +827,7 @@ func restoreInto(ctx context.Context, path, snapshot string, before func() error
 		return false, restoreFailed(path, err)
 	}
 	if pages < 2 {
-		return false, permanent(fmt.Sprintf("The snapshot %s holds no table, so it was not restored. Nothing was changed.", snapshot), nil)
+		return false, permanent(fmt.Sprintf("Snapshot %s contains zero tables, so nothing was restored.", snapshot), nil)
 	}
 	exclusion, release, err := exclusiveRepair(ctx, path)
 	if err != nil {
@@ -916,21 +841,20 @@ func restoreInto(ctx context.Context, path, snapshot string, before func() error
 		return false, beforeFailed(path, err)
 	}
 	if err := exclusion.Promote(ctx, source, restoreWait); err != nil {
-		log.Error().Err(err).Str("path", path).Msg("The snapshot could not be written over the session database")
+		log.Error().Err(err).Str("path", path).Msg("Failed to overwrite session database with snapshot")
 		return false, restoreFailed(path, err)
 	}
 	sqlitex.Carry(source, path)
 	return true, nil
 }
 
-// beforeFailed returns the refusal for a restore whose before step failed with err, which stays in the chain
+// beforeFailed wraps a pre-restore callback failure into a permanent StoreError.
 func beforeFailed(path string, err error) error {
-	log.Error().Err(err).Str("path", path).Msg("The restore of the session database stopped before it changed anything")
-	return &fault.StoreError{Kind: fault.ErrPermanent, Text: fmt.Sprintf("The restore over the session database at %s stopped before it "+
-		"changed anything, so nothing was restored: %s", path, strs.Sentence(err.Error())), Err: err}
+	log.Error().Err(err).Str("path", path).Msg("Session database restore stopped during pre-restore hook")
+	return &fault.StoreError{Kind: fault.ErrPermanent, Text: fmt.Sprintf("Restore over session database at %s failed before modifying data: %s", path, strs.Sentence(err.Error())), Err: err}
 }
 
-// restoreFailed returns the store error for a restore over the database at path that failed with err
+// restoreFailed wraps a restore error into persistence, context, or permanent StoreError.
 func restoreFailed(path string, err error) error {
 	if translated := translate(path, err); errors.Is(translated, fault.ErrPersistence) {
 		return translated
@@ -938,14 +862,10 @@ func restoreFailed(path string, err error) error {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return err
 	}
-	return &fault.StoreError{Kind: fault.ErrPermanent, Text: fmt.Sprintf("The snapshot was not restored over the session database at %s: %s",
-		path, strs.Sentence(err.Error())), Err: err}
+	return &fault.StoreError{Kind: fault.ErrPermanent, Text: fmt.Sprintf("Failed to restore snapshot over session database at %s: %s", path, strs.Sentence(err.Error())), Err: err}
 }
 
-// floored returns the file to restore over the database at path: the snapshot itself while its epoch and admission numbers reach those the
-// database handed out, and otherwise a private copy of it in a folder beside the database with those numbers raised, so a restore never
-// hands a number out again. The snapshot is never changed. A database whose numbers can't be read refuses the restore. The cleanup
-// removes the copy
+// floored returns snapshot if its sequence numbers meet path's high-water marks, or else a temporary copy with sequences raised.
 func floored(ctx context.Context, path, snapshot string) (string, func(), error) {
 	none := func() {}
 	want, err := sequences(ctx, path)
@@ -954,8 +874,7 @@ func floored(ctx context.Context, path, snapshot string) (string, func(), error)
 	}
 	have, err := sequences(ctx, snapshot)
 	if err != nil {
-		return "", none, permanent(fmt.Sprintf("The epoch and admission numbers of the snapshot %s can't be read, so it was not restored: %s.",
-			snapshot, cited(err)), err)
+		return "", none, permanent(fmt.Sprintf("Could not read epoch and admission sequences from snapshot %s: %s.", snapshot, cited(err)), err)
 	}
 	raise := map[string]int64{}
 	for _, table := range sequenced {
@@ -968,7 +887,7 @@ func floored(ctx context.Context, path, snapshot string) (string, func(), error)
 	}
 	work, err := os.MkdirTemp(filepath.Dir(path), ".restore-numbers-")
 	if err != nil {
-		return "", none, fileFailed(path, "restored, because a private folder for the snapshot copy can't be made beside it", err)
+		return "", none, fileFailed(path, "restored because a temporary directory could not be created beside it", err)
 	}
 	cleanup := func() { os.RemoveAll(work) }
 	staged := filepath.Join(work, filepath.Base(path))
@@ -976,7 +895,7 @@ func floored(ctx context.Context, path, snapshot string) (string, func(), error)
 		cleanup()
 		return "", none, copyFailed(snapshot, err)
 	}
-	// The copy restored in place of the snapshot carries its permissions, as the snapshot itself would
+	// Preserve snapshot file permissions on the temporary copy.
 	sqlitex.Carry(snapshot, staged)
 	if err := raiseSequences(ctx, staged, raise); err != nil {
 		cleanup()
@@ -985,8 +904,7 @@ func floored(ctx context.Context, path, snapshot string) (string, func(), error)
 	return staged, cleanup, nil
 }
 
-// sequences reads the AUTOINCREMENT numbers of the sequenced tables of the database at path on a connection that can't write. A file
-// that is not there, and a file without the sequence table, has none
+// sequences reads AUTOINCREMENT counters for sequenced tables on a read-only connection.
 func sequences(ctx context.Context, path string) (map[string]int64, error) {
 	found := map[string]int64{}
 	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
@@ -1016,8 +934,7 @@ func sequences(ctx context.Context, path string) (map[string]int64, error) {
 	return found, err
 }
 
-// raiseSequences raises the AUTOINCREMENT numbers of the private copy at path to the numbers in raise, in one transaction. A copy without
-// the sequence table can't keep them, so it is refused
+// raiseSequences advances sqlite_sequence values in the temporary copy at path to match raise.
 func raiseSequences(ctx context.Context, path string, raise map[string]int64) error {
 	conn, done, err := repairConn(ctx, path, "mode=rw&_pragma=busy_timeout(5000)")
 	if err != nil {
@@ -1030,8 +947,7 @@ func raiseSequences(ctx context.Context, path string, raise map[string]int64) er
 		return copyFailed(path, err)
 	}
 	if present == 0 {
-		return permanent("The snapshot has no table of epoch and admission numbers, so restoring it would hand out numbers the session "+
-			"database already handed out. It was not restored. Use Rescue in /storage to copy its sessions into a separate new database.", nil)
+		return permanent("The snapshot has no epoch/admission sequence table, so restoring it could reuse already-issued sequence numbers. Nothing changed. Use Rescue in /storage to copy its sessions into a separate database.", nil)
 	}
 	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
@@ -1057,20 +973,16 @@ func raiseSequences(ctx context.Context, path string, raise map[string]int64) er
 	return nil
 }
 
-// floorRefused returns the refusal for the database at path when its epoch numbers can't be read: a restore in place over it could hand a
-// number out again, so the rescue into a separate new database is the way to take its sessions out. Its kind is the kind of the failure
+// floorRefused builds a StoreError explaining why an in-place restore was refused when database epochs cannot be read.
 func floorRefused(path string, err error) error {
 	kind, reason := fault.ErrPermanent, ""
 	if translated, ok := errors.AsType[*fault.StoreError](translate(path, err)); ok && translated.Kind != nil {
 		kind, reason = translated.Kind, translated.Reason
 	}
-	return &fault.StoreError{Kind: kind, Text: fmt.Sprintf("The epoch numbers of the session database at %s can't be read, so a restore in "+
-		"place over it is refused, because it could hand an epoch number out again. Use Rescue in /storage to copy its sessions into a "+
-		"separate new database instead.", path), Reason: reason, Err: err}
+	return &fault.StoreError{Kind: kind, Text: fmt.Sprintf("Cannot read epoch numbers from %s, so an in-place restore is refused to avoid reusing epoch numbers. Use Rescue in /storage to copy its sessions into a new database instead.", path), Reason: reason, Err: err}
 }
 
-// EpochFloor returns the highest runtime epoch number the store file handed out, read from its sequence table on a connection that can't
-// write. A file that is not there, or that has no epoch number yet, gives 0
+// EpochFloor returns the highest runtime epoch recorded in sqlite_sequence, or 0 if missing.
 func (a admin) EpochFloor(ctx context.Context) (int64, error) {
 	path, err := a.file()
 	if err != nil {
@@ -1083,15 +995,13 @@ func (a admin) EpochFloor(ctx context.Context) (int64, error) {
 	return found["runtime_epochs"], nil
 }
 
-// RecoverTranscripts copies the readable transcripts of the damaged database at source into the new file output, or with
-// recovery.Inspect reports which tables are readable, and never opens or changes source itself
+// RecoverTranscripts extracts readable transcripts from source into output using recovery.Inspect without modifying source.
 func (a admin) RecoverTranscripts(ctx context.Context, source, output string, recovery sessions.Recovery) (map[string]any, error) {
 	doc, _, err := a.s.rescueTranscripts(ctx, source, output, recovery)
 	return doc, err
 }
 
-// LedgerRows reports whether the database file at path has rows in the runtime ledgers: the admission ledger or the worker executions. A
-// file that is not there, has neither table or can't be read has none, which the log tells for a failed read
+// LedgerRows reports whether path contains rows in admissions or worker_executions. Unreadable files log and return false.
 func (a admin) LedgerRows(ctx context.Context, path string) (bool, error) {
 	if !fsx.IsFile(path) {
 		return false, nil
@@ -1116,14 +1026,13 @@ func (a admin) LedgerRows(ctx context.Context, path string) (bool, error) {
 		if ctx.Err() != nil {
 			return false, ctx.Err()
 		}
-		log.Debug().Err(err).Str("path", path).Msg("The runtime ledgers of the database could not be read, so it counts as having no rows in them")
+		log.Debug().Err(err).Str("path", path).Msg("Failed to query runtime ledger tables, treating as empty")
 		return false, nil
 	}
 	return rows, nil
 }
 
-// LedgerTable reports whether the database file at path has the admission ledger table, read on a connection that can't write and never
-// changes the file. A file that can't be read fails with its store error, fault.ErrCorrupt for one that is not a database
+// LedgerTable reports whether path has an admissions table using a read-only connection.
 func (a admin) LedgerTable(ctx context.Context, path string) (bool, error) {
 	var present int
 	err := readFile(path, func(db *sql.DB) error {
@@ -1135,12 +1044,7 @@ func (a admin) LedgerTable(ctx context.Context, path string) (bool, error) {
 	return present > 0, nil
 }
 
-// Diagnose runs the doctor checks on the store file and returns what they found in one record. The holder scans and the change stamp open
-// nothing and always run. While a process holds a removed log of the file, a connection on the file would be one more opener of the new
-// generation, so nothing else runs; and a file that is not there answers the quick check with sessions.IntegrityAbsent and runs nothing
-// else either. Otherwise the quick check runs with the request's deadline, then the journal mode, the write probe, which copies a store
-// another process writes to and skips that copy above sessions.WriteProbeLimit unless the request fixes the store, and the structural
-// damage check. The profile in the request must exist; the checks cover the whole store file, which holds every profile
+// Diagnose runs holder scans, change stamps, quick checks, journal mode checks, write probes, and structural checks across the store file.
 func (a admin) Diagnose(ctx context.Context, request *sessionsv1.DiagnoseRequest) (*sessionsv1.Diagnosis, error) {
 	if _, err := a.s.config.Of(request.GetProfile()); err != nil {
 		return nil, err
@@ -1169,7 +1073,7 @@ func (a admin) Diagnose(ctx context.Context, request *sessionsv1.DiagnoseRequest
 	out.JournalMode, _ = journalOf(ctx, path)
 	verdict, err := writeHealth(ctx, path, request.GetShouldFix())
 	if err != nil {
-		// A copy for the probe that failed is a probe that could not run, which the record says with the reason
+		// Fall back to the probe skip reason when the copy probe fails.
 		verdict = sessions.Verdict{Reason: cited(err), Unavailable: true}
 	}
 	out.WriteHealth, out.WriteHealthy, out.WriteUnavailable = verdict.Reason, verdict.Healthy(), verdict.Unavailable
@@ -1177,14 +1081,12 @@ func (a admin) Diagnose(ctx context.Context, request *sessionsv1.DiagnoseRequest
 	return out, nil
 }
 
-// storeHolder returns a holder as the diagnosis carries it
+// storeHolder converts a Holder to its protobuf representation.
 func storeHolder(h sessions.Holder) *sessionsv1.StoreHolder {
 	return &sessionsv1.StoreHolder{Pid: int32(h.PID), Target: h.Target, Unsure: h.Unsure}
 }
 
-// Deferral is the record that the background rebuild of detached search indexes keeps while other processes holding the database make it
-// wait: how many times it waited, the processes left holding the file, how many waits in a row the same processes held it through, and
-// whether that makes waiting for them futile, so only those processes need to quit
+// Deferral describes background FTS rebuild deferral tracking when concurrent holders block exclusive access.
 type Deferral struct {
 	Attempts        int64
 	Holders         []int
@@ -1192,9 +1094,7 @@ type Deferral struct {
 	Futile          bool
 }
 
-// RebuildDeferral reads, on a connection that can't write, whether the search indexes of the database at path are detached after damage,
-// and the record of the rebuild that waits for other processes, nil when none waits. A file that is not there, or that has no tables yet,
-// has neither. A record that does not read still counts as a waiting rebuild, with its counts unknown
+// RebuildDeferral reads whether FTS indexes are detached and returns any active rebuild deferral record without modifying path.
 func RebuildDeferral(ctx context.Context, path string) (bool, *Deferral, error) {
 	if !fsx.IsFile(path) {
 		return false, nil, nil
@@ -1227,9 +1127,7 @@ func RebuildDeferral(ctx context.Context, path string) (bool, *Deferral, error) 
 		Futile: record.Futile}, nil
 }
 
-// ReadPool is how the readers of one database file did in this process while a store had it open: the reads, those that found every
-// reader busy and waited, those that were called off while they waited, the time the waits took and the longest of them, and the readers
-// in use now, at most at once and at most allowed
+// ReadPool summarizes reader pool usage and contention statistics for an open database file.
 type ReadPool struct {
 	Path                   string
 	Reads, Waits, Unserved int64
@@ -1237,8 +1135,7 @@ type ReadPool struct {
 	InUse, Peak, Cap       int
 }
 
-// readPoolStats returns how the readers of each database file a store of this process has open did, by the file's path with its links
-// followed. It makes no budget, so a file no store has open has no entry
+// readPoolStats returns reader pool metrics keyed by resolved database path for currently open stores.
 func readPoolStats() map[string]poolStats {
 	budgets.Lock()
 	defer budgets.Unlock()
@@ -1249,7 +1146,7 @@ func readPoolStats() map[string]poolStats {
 	return counts
 }
 
-// ReadPools returns how the readers of each database file a store of this process has open did, sorted by path
+// ReadPools returns sorted ReadPool entries across all open database files.
 func ReadPools() []ReadPool {
 	counts := readPoolStats()
 	out := make([]ReadPool, 0, len(counts))

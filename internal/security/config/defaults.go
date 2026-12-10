@@ -6,7 +6,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
-// Registers the settings of the audit, the checks it may skip read from the checks the profile has
+// Register adds security audit settings to cfg.
 func Register(cfg *config.Config, checks func(values *config.Config) []config.Option) {
 	cfg.Register(config.Sections{{
 		Key:   Key,

@@ -35,19 +35,19 @@ var errNotRegular = errors.New("not a regular file")
 type run struct {
 	output string
 	code   int
-	// The folder the command was to run in does not exist where commands run
+	// Working directory missing on the target terminal backend.
 	cwdError string
 }
 
-// commands has one environment's command facts, kept across calls.
+// commands caches per-environment tool availability and paths across calls.
 type commands struct {
 	mu    sync.Mutex
 	env   terminal.Environment
 	found map[string]bool
 	rg    string
-	// ordered has each rg path's error for an exact modification time order, or nil when that rg supports it
+	// ordered caches whether each rg binary supports --sortr=modified (nil if supported, error string otherwise).
 	ordered map[string]*string
-	// homeDir is the sandbox user's home, asked until it is known
+	// homeDir caches the resolved sandbox user home directory.
 	homeDir string
 }
 
@@ -60,8 +60,7 @@ func (c *commands) home(ask func() string) string {
 	return c.homeDir
 }
 
-// ops runs one call's file operations in the session's terminal environment: directly on local files when the backend uses them and
-// direct access is on, otherwise through commands in the environment.
+// ops executes file operations for a single tool call, using direct host I/O when enabled or terminal commands otherwise.
 type ops struct {
 	r     *registrant
 	ctx   context.Context
@@ -69,22 +68,21 @@ type ops struct {
 	cfg   *config.Config
 	lease *terminal.Lease
 	env   terminal.Environment
-	// host reports whether the backend uses local files
+	// host indicates whether the backend operates on local host files.
 	host bool
-	// Those files are read and written directly
+	// native enables direct host file I/O.
 	native bool
-	// Folder relative paths resolve against and commands run in
+	// Base working directory for relative paths and commands.
 	base  string
 	cache *commands
 	track *track
-	// err is the environment's first failure, which ends the call
+	// err stores the first terminal environment error and aborts subsequent commands.
 	err error
-	// What the call would change, gathered while it runs with nothing written. nil while it runs for real
+	// trial collects dry-run edits without writing to disk (nil during real execution).
 	trial *trial
 }
 
-// exec runs a command in the folder, or in the call's folder when the folder is empty. The environment's first failure ends every later
-// command.
+// exec runs command in cwd (defaulting to o.base), returning early if o.err is already set.
 func (o *ops) exec(command, cwd string, timeout time.Duration) run {
 	return o.execStdin(command, cwd, timeout, nil)
 }
@@ -117,13 +115,13 @@ func (o *ops) execStdin(command, cwd string, timeout time.Duration, stdin *strin
 	return out
 }
 
-// Argument quoted for the shell, a Windows path in the form Git Bash takes
+// path quotes a path for shell execution, converting Windows paths to Git Bash format.
 func (o *ops) path(p string) string { return quote(bashPath(p)) }
 
-// Word quoted in single quotes for a POSIX shell
+// quote single-quotes a string for a POSIX shell.
 func quote(word string) string { return "'" + strings.ReplaceAll(word, "'", `'"'"'`) + "'" }
 
-// Executable path quoted for a native Windows program as forward slashed drive form, plainly quoted elsewhere
+// nativeArg quotes a path for native Windows tools using forward-slash drive paths.
 func (o *ops) nativeArg(p string) string {
 	if windows && p != "" {
 		p = strings.ReplaceAll(msysToWindows(p), `\`, "/")
@@ -131,7 +129,7 @@ func (o *ops) nativeArg(p string) string {
 	return quote(p)
 }
 
-// Whether a command is on the environment's PATH, rg looked for again until it is found
+// has reports whether cmd is available in the environment, caching results except for rg.
 func (o *ops) has(cmd string) bool {
 	if cmd == "rg" {
 		return o.rg() != ""
@@ -153,8 +151,7 @@ func (o *ops) has(cmd string) bool {
 	return found
 }
 
-// rg returns ripgrep's path in the command environment, and tries this machine's known install folders on Windows. It returns "" when
-// ripgrep is missing.
+// rg locates ripgrep in the environment (including managed installs and common Windows locations), or returns "".
 func (o *ops) rg() string {
 	o.cache.mu.Lock()
 	cached := o.cache.rg
@@ -181,8 +178,7 @@ func (o *ops) rg() string {
 		return keep(found)
 	}
 	if windows && o.host {
-		// Install folders from the profile's environment: the home folder for cargo and Scoop installs, Scoop's own folder when SCOOP
-		// sets it, and the local application data folder for WinGet's program links
+		// Check standard Windows install locations for Cargo, Scoop, and WinGet.
 		profile := o.cfg.Getenv("USERPROFILE")
 		if profile == "" {
 			profile, _ = os.UserHomeDir()
@@ -204,7 +200,7 @@ func (o *ops) rg() string {
 	return ""
 }
 
-// managedRg returns the package manager's ripgrep path with forward slashes for the shell. It returns "" when ripgrep is not installed.
+// managedRg returns the managed ripgrep binary path with forward slashes, or "" if not installed.
 func (r *registrant) managedRg() string {
 	installed, err := r.packages.Installed(filespackages.Ripgrep, false)
 	if err != nil || installed == nil || installed.Binary == "" {
@@ -218,7 +214,7 @@ func (r *registrant) managedRg() string {
 
 var bareExecutable = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
 
-// Executable quoted for the shell without this machine's path forms reaching a remote host
+// executable quotes an executable path for shell invocation without applying host-only Windows conversions on remotes.
 func (o *ops) executable(p string) string {
 	if bareExecutable.MatchString(p) {
 		return p
@@ -229,7 +225,7 @@ func (o *ops) executable(p string) string {
 	return quote(p)
 }
 
-// full returns a relative path joined to the call's folder, in the form that direct access opens.
+// full resolves a relative path against o.base for host filesystem access.
 func (o *ops) full(p string) string {
 	if filepath.IsAbs(p) {
 		return p
@@ -242,7 +238,7 @@ func sentinel(prefix string) string {
 	return prefix + strs.Random(16) + "__"
 }
 
-// Markers that a probe prints for an existing path that is not a regular file, and for a missing path.
+// Probe markers printed for non-regular files and missing paths.
 const (
 	notRegularMark = "__icebath_not_regular__"
 	missingMark    = "__icebath_missing__"
@@ -253,7 +249,7 @@ var (
 	fence = regexp.MustCompile("'?\x07?__ICEBATH_FENCE_[A-Za-z0-9]+__\x07?'?")
 )
 
-// Output without the terminal title sequences and fence markers a shell may leak, lines that were nothing else dropped
+// clean strips terminal OSC title sequences and shell fence markers from command output.
 func clean(text string) string {
 	if text == "" {
 		return text
@@ -272,7 +268,7 @@ func clean(text string) string {
 
 func fields(s string) []string { return strings.FieldsFunc(s, unicode.IsSpace) }
 
-// Whole number of a text, ASCII digits after an optional sign
+// integer parses a trimmed base-10 integer.
 func integer(s string) (int, bool) {
 	n, err := strconv.Atoi(strings.TrimSpace(s))
 	return n, err == nil
@@ -280,7 +276,7 @@ func integer(s string) (int, bool) {
 
 var base64Text = regexp.MustCompile(`^[A-Za-z0-9+/]+={0,2}$`)
 
-// Bytes of base64 a command printed, whitespace joined. false when it is not clean base64
+// unbase64 strips whitespace and decodes base64 output, returning false on invalid input.
 func unbase64(text string) ([]byte, bool) {
 	encoded := strings.Join(fields(clean(text)), "")
 	if encoded == "" {
@@ -293,8 +289,7 @@ func unbase64(text string) ([]byte, bool) {
 	return data, err == nil
 }
 
-// fenced returns the output segments for the body and each further command between sentinel lines, the body's exit status, and the
-// reply. The fenced result is false when the reply did not arrive in its segments.
+// fenced runs body and extra commands delimited by sentinel lines, returning the segments, exit status, raw reply, and validity.
 func (o *ops) fenced(body string, more ...string) (segments []string, status int, statusOK bool, reply run, fenced bool) {
 	mark := sentinel("__ICEBATH_RB_")
 	echo := "echo " + mark
@@ -325,7 +320,7 @@ func sized(data []byte, segment string) bool {
 	return err == nil && n == len(data)
 }
 
-// First bytes of a file through base64, false when no clean base64 came back
+// sample reads up to n leading bytes from path via base64.
 func (o *ops) sample(path string, n int) ([]byte, bool) {
 	segments, status, ok, _, fenced := o.fenced("head -c " + strconv.Itoa(n) + " " + o.path(path) + " 2>/dev/null | base64")
 	if !fenced || !ok || status != 0 {
@@ -334,8 +329,7 @@ func (o *ops) sample(path string, n int) ([]byte, bool) {
 	return unbase64(segments[0])
 }
 
-// exactBytes returns a file's exact bytes: directly on this machine, otherwise base64 through the environment, checked against wc, with
-// od when base64 is missing. It returns the failure as a run when the bytes are unavailable.
+// exactBytes reads the exact bytes of path using native I/O, base64, or od fallback, returning a run error on failure.
 func (o *ops) exactBytes(path string) ([]byte, *run) {
 	if o.native {
 		if data, ok := nativeRead(o.full(path)); ok {
@@ -362,7 +356,7 @@ func (o *ops) exactBytes(path string) ([]byte, *run) {
 	return data, nil
 }
 
-// Exact bytes through od for an environment with no base64
+// exactBytesOd reads exact bytes using od when base64 is unavailable.
 func (o *ops) exactBytesOd(path string) ([]byte, *run) {
 	arg := o.path(path)
 	unavailable := &run{output: path + ": this backend has neither base64 nor od, so a byte-exact read is unavailable", code: 1}
@@ -391,7 +385,7 @@ func readFailure(path, payload string, status int) *run {
 	return &run{output: message, code: status}
 }
 
-// Whole regular file read directly, false for anything else
+// nativeRead reads an entire regular file directly from disk, returning false otherwise.
 func nativeRead(path string) ([]byte, bool) {
 	f, err := openRegular(path)
 	if err != nil || f == nil {
@@ -402,7 +396,7 @@ func nativeRead(path string) ([]byte, bool) {
 	return data, err == nil
 }
 
-// Size of a regular file and how the probe went: ok, missing, not_regular, bad_size, env_unavailable or the folder error
+// probe returns a file's byte size and status ("ok", "missing", "not_regular", "bad_size", "env_unavailable", or cwdError).
 func (o *ops) probe(path string) (int64, string) {
 	if o.native {
 		st, err := os.Stat(o.full(path))
@@ -440,7 +434,7 @@ func (o *ops) probe(path string) (int64, string) {
 	return int64(n), "ok"
 }
 
-// unavailable returns a failed probe's read error, with a folder error unchanged.
+// unavailable converts a failed probe status into a readResult error.
 func unavailable(path, status string) *readResult {
 	if status != "env_unavailable" {
 		return &readResult{Error: status}
@@ -457,7 +451,7 @@ func notRegular(path string) *readResult {
 // lineLimit returns the character limit for a line.
 func (o *ops) lineLimit() int { return o.cfg.GetInt(toolsconfig.OutputMaxLineLength) }
 
-// Lines of a page numbered from start, each cut to the line limit
+// number formats lines with 1-based line numbers starting at start, truncating lines past the configured limit.
 func (o *ops) number(content string, start int) string {
 	limit := o.lineLimit()
 	lines := strings.Split(strings.TrimSuffix(content, "\n"), "\n")
@@ -477,7 +471,7 @@ func (o *ops) number(content string, start int) string {
 	return b.String()
 }
 
-// Whether any line of the page is past the line limit
+// longLines reports whether any line in content exceeds the configured line length limit.
 func (o *ops) longLines(content string) bool {
 	limit := o.lineLimit()
 	for line := range strings.SplitSeq(content, "\n") {
@@ -488,7 +482,7 @@ func (o *ops) longLines(content string) bool {
 	return false
 }
 
-// python returns the environment's Python for snippets: locally, the Python on the profile's command search path, and python3 elsewhere.
+// python returns the Python executable path for snippet execution.
 func (o *ops) python() string {
 	if o.host {
 		env := o.r.terminal.ChildEnv(o.cfg, nil)
@@ -500,10 +494,10 @@ func (o *ops) python() string {
 	return "python3"
 }
 
-// hostPythons maps a search path to this machine's Python on it, or to "" when the search path does not contain Python.
+// hostPythons caches resolved Python binary paths per PATH value.
 var hostPythons sync.Map
 
-// First python3 or python on the search path that is not a Windows Store alias
+// hostPython finds python3 or python on path, ignoring Windows Store app execution aliases.
 func hostPython(path string) string {
 	if found, ok := hostPythons.Load(path); ok {
 		return found.(string)
@@ -519,7 +513,7 @@ func hostPython(path string) string {
 	return found
 }
 
-// Runs a Python snippet base64 wrapped so it survives every layer of quoting, with python when python3 is missing
+// snippet executes a base64-encoded Python snippet, falling back from python3 to python if needed.
 func (o *ops) snippet(code string) run {
 	encoded := base64.StdEncoding.EncodeToString([]byte(code))
 	command := func(py string) string {
@@ -559,13 +553,13 @@ func pyString(s string) string {
 	return b.String()
 }
 
-// Hex sha256 of the bytes
+// digest returns the lowercase hex SHA-256 hash of data.
 func digest(data []byte) string {
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
 }
 
-// Bytes as text, each run of invalid bytes a replacement character
+// decode converts bytes to UTF-8, replacing invalid sequences with U+FFFD.
 func decode(data []byte) string {
 	if utf8.Valid(data) {
 		return string(data)
@@ -573,7 +567,7 @@ func decode(data []byte) string {
 	return strings.ToValidUTF8(string(data), "�")
 }
 
-// Whether the stale write guard and the cross session file state are off: by the setting, or by the variable that turns them off for a run
+// unguarded reports whether the stale-write guard is disabled by config or environment override.
 func (o *ops) unguarded() bool {
 	return !o.cfg.GetBool(filesconfig.StateGuard) || config.Yes(o.cfg.Getenv(filesconfig.NoStateGuardEnv))
 }

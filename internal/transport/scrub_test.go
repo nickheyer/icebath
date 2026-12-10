@@ -10,7 +10,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// drive feeds the deltas to the scrubber and returns all the text it lets through, the flushed tail with it
+// drive feeds all deltas through s and appends the flushed tail.
 func drive(s *Scrubber, deltas ...string) string {
 	var out strings.Builder
 	for _, delta := range deltas {
@@ -20,9 +20,8 @@ func drive(s *Scrubber, deltas ...string) string {
 	return out.String()
 }
 
-// A reasoning block never reaches the reply text, wherever the stream splits it: a closed pair anywhere, a block opened at a line start
-// to its close or to the end of the stream, a stray closer, every tag name in any case. Prose that names a tag mid-line stays, the first
-// word after a block stays, and a stream with no tags passes through unchanged
+// Scrubber removes closed, open-at-line-start, split, and stray reasoning tags across deltas
+// while keeping mid-line tag mentions and plain text intact.
 func TestTheScrubberHidesReasoningAcrossDeltas(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -30,32 +29,32 @@ func TestTheScrubberHidesReasoningAcrossDeltas(t *testing.T) {
 		deltas []string
 		want   string
 	}{
-		{"a closed pair in one delta", []string{"<think>reasoning</think>Hello world"}, "Hello world"},
-		{"a thinking pair", []string{"<thinking>x</thinking>Hello"}, "Hello"},
-		{"a reasoning pair", []string{"<reasoning>x</reasoning>Hello"}, "Hello"},
-		{"a thought pair", []string{"<thought>x</thought>Hello"}, "Hello"},
-		{"a scratchpad pair", []string{"<REASONING_SCRATCHPAD>x</REASONING_SCRATCHPAD>Hello"}, "Hello"},
-		{"a pair in another case", []string{"<THINK>x</Think>Hello"}, "Hello"},
-		{"a block open to the end of the stream", []string{"<think>reasoning text with no close"}, ""},
-		{"prose that names a tag mid-line", []string{"Use the <think> element for reasoning"}, "Use the <think> element for reasoning"},
-		{"a stray closer", []string{"Hello</think>world"}, "Helloworld"},
-		{"an opening tag split after its bracket", []string{"<", "think>reasoning</think>done"}, "done"},
-		{"a pair split mid-line", []string{"word<", "think>prose</think>more"}, "wordmore"},
-		{"a block over four deltas", []string{"<think>", "Let me check their config", "</think>", "done"}, "done"},
-		{"a block left open over three deltas", []string{"<think>", "The user wants", " to know something"}, ""},
-		{"a first word after a block", []string{"<think>", "User wants to know things", "</think>", "Let me check their config."},
+		{"closed pair in one delta", []string{"<think>reasoning</think>Hello world"}, "Hello world"},
+		{"thinking pair", []string{"<thinking>x</thinking>Hello"}, "Hello"},
+		{"reasoning pair", []string{"<reasoning>x</reasoning>Hello"}, "Hello"},
+		{"thought pair", []string{"<thought>x</thought>Hello"}, "Hello"},
+		{"scratchpad pair", []string{"<REASONING_SCRATCHPAD>x</REASONING_SCRATCHPAD>Hello"}, "Hello"},
+		{"mixed-case pair", []string{"<THINK>x</Think>Hello"}, "Hello"},
+		{"unclosed block to stream end", []string{"<think>reasoning text with no close"}, ""},
+		{"mid-line tag mention", []string{"Use the <think> element for reasoning"}, "Use the <think> element for reasoning"},
+		{"stray closer", []string{"Hello</think>world"}, "Helloworld"},
+		{"opening tag split after bracket", []string{"<", "think>reasoning</think>done"}, "done"},
+		{"mid-line pair split across deltas", []string{"word<", "think>prose</think>more"}, "wordmore"},
+		{"block split across four deltas", []string{"<think>", "Let me check their config", "</think>", "done"}, "done"},
+		{"unclosed block across three deltas", []string{"<think>", "The user wants", " to know something"}, ""},
+		{"prose starting immediately after block", []string{"<think>", "User wants to know things", "</think>", "Let me check their config."},
 			"Let me check their config."},
-		{"a stream with no tags", []string{"Hello ", "world ", "how ", "are ", "you?"}, "Hello world how are you?"},
-		{"a block after a line of prose", []string{"Intro line\n", "<think>hidden", " plan</think>", "Answer"}, "Intro line\nAnswer"},
-		{"a tag split in a script of its own", []string{"<思", "考>让我想想", "……</思考>", "\n答案是 42"}, "\n答案是 42"},
-		{"a namespaced tag split", []string{"<mm:th", "ink>secret plan", "</mm:think>", "Answer."}, "Answer."},
-		{"a closer split over deltas", []string{"<think>secret</th", "ink>Shown"}, "Shown"},
+		{"plain stream without tags", []string{"Hello ", "world ", "how ", "are ", "you?"}, "Hello world how are you?"},
+		{"block after prose line", []string{"Intro line\n", "<think>hidden", " plan</think>", "Answer"}, "Intro line\nAnswer"},
+		{"split CJK tag", []string{"<思", "考>让我想想", "...</思考>", "\n答案是 42"}, "\n答案是 42"},
+		{"split namespaced tag", []string{"<mm:th", "ink>secret plan", "</mm:think>", "Answer."}, "Answer."},
+		{"split closer across deltas", []string{"<think>secret</th", "ink>Shown"}, "Shown"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			if got := drive(NewScrubber(), c.deltas...); got != c.want {
-				t.Errorf("let through %q, want %q", got, c.want)
+				t.Errorf("got %q, want %q", got, c.want)
 			}
 		})
 	}
@@ -64,51 +63,49 @@ func TestTheScrubberHidesReasoningAcrossDeltas(t *testing.T) {
 		deltas = append(deltas, string(r))
 	}
 	if got := drive(NewScrubber(), deltas...); got != "Hello world" {
-		t.Errorf("a pair fed one character at a time let through %q", got)
+		t.Errorf("character-by-character output = %q, want %q", got, "Hello world")
 	}
 }
 
-// The end of one stream leaves the scrubber ready for the next as at the start of a line: a block the next opens is hidden, and a tail held
-// back as the start of a tag goes out with the flush
+// Flush resets Scrubber state so the next stream starts at a line boundary and flushes buffered tag prefixes.
 func TestTheScrubberStartsEachStreamAtALineStart(t *testing.T) {
 	t.Parallel()
 	s := NewScrubber()
 	if got := s.Feed("word"); got != "word" {
-		t.Fatalf("let through %q", got)
+		t.Fatalf("Feed = %q", got)
 	}
 	if got := s.Flush(); got != "" {
-		t.Fatalf("flushed %q", got)
+		t.Fatalf("Flush = %q", got)
 	}
 	if got := drive(s, "<think>", "secret reasoning", "</think>", "Visible answer"); got != "Visible answer" {
-		t.Errorf("the next stream let through %q", got)
+		t.Errorf("subsequent stream output = %q", got)
 	}
 	s = NewScrubber()
 	if got := s.Feed("word<"); got != "word" {
-		t.Fatalf("let through %q", got)
+		t.Fatalf("Feed = %q", got)
 	}
 	if got := s.Flush(); got != "<" {
-		t.Fatalf("flushed %q", got)
+		t.Fatalf("Flush = %q, want %q", got, "<")
 	}
 	if got := drive(s, "<think>hidden</think>Hello"); got != "Hello" {
-		t.Errorf("the next stream let through %q", got)
+		t.Errorf("subsequent stream output = %q", got)
 	}
 	s = NewScrubber()
 	s.Feed("<think>hanging")
 	if got := s.Flush(); got != "" {
-		t.Errorf("an unterminated block flushed %q", got)
+		t.Errorf("unterminated block Flush = %q, want empty", got)
 	}
 	if got := drive(s, "Hello world"); got != "Hello world" {
-		t.Errorf("the next stream let through %q", got)
+		t.Errorf("subsequent stream output = %q", got)
 	}
 	s = NewScrubber()
 	s.Feed("<think>first")
 	if s.Hidden() != "first" {
-		t.Errorf("the reasoning taken out is %q", s.Hidden())
+		t.Errorf("Hidden = %q, want %q", s.Hidden(), "first")
 	}
 }
 
-// Reply text keeps none of a model's reasoning blocks nor the tool calls some models write as text: closed blocks, a block left open at
-// a line start, stray tags, tool-call blocks with a namespace, and a call cut mid-stream, while prose that mentions the tags stays whole
+// StripReasoning removes inline reasoning tags and text-encoded tool call markup while keeping prose tag mentions intact.
 func TestStrippedTextKeepsNoReasoningNorCallMarkup(t *testing.T) {
 	t.Parallel()
 	cut := "Both gates started.\nwait</arg_value>\n<arg_key>session_id</arg_key>\n<arg_value>abc</arg_value>\n" +
@@ -116,54 +113,53 @@ func TestStrippedTextKeepsNoReasoningNorCallMarkup(t *testing.T) {
 	cases := []struct {
 		name, text, want string
 	}{
-		{"nothing", "", ""},
-		{"a closed block", "<think>reasoning</think>Hello world", "Hello world"},
-		{"a block in another case", "<THINKING>x</THINKING>Hello", "Hello"},
-		{"a namespaced block, a stray closer and an open block", "a <mm:think>hidden</mm:think> b. Report.</mm:think>Fixed.\n" +
+		{"empty string", "", ""},
+		{"closed block", "<think>reasoning</think>Hello world", "Hello world"},
+		{"uppercase block", "<THINKING>x</THINKING>Hello", "Hello"},
+		{"namespaced block, stray closer, and open block", "a <mm:think>hidden</mm:think> b. Report.</mm:think>Fixed.\n" +
 			"<mm:think>open", "a  b. Report.Fixed."},
-		{"a tool call block", `<tool_call>{"name": "x"}</tool_call>result`, "result"},
-		{"a namespaced call block", "Checking the queue.\n<atem:function_calls>\n<atem:invoke name=\"default.terminal\">\n" +
+		{"tool_call block", `<tool_call>{"name": "x"}</tool_call>result`, "result"},
+		{"namespaced function_calls block", "Checking the queue.\n<atem:function_calls>\n<atem:invoke name=\"default.terminal\">\n" +
 			"<atem:parameter name=\"command\">echo hi</atem:parameter>\n</atem:invoke>\n</atem:function_calls>", "Checking the queue."},
-		{"a namespaced call cut short", "Waiting.\n<atem:function_calls>\n<atem:invoke name=\"default.terminal\">", "Waiting."},
-		{"a named function block", "Running it.\n<function name=\"search\">{\"q\": \"x\"}</function>", "Running it."},
-		{"a call cut to argument fragments", cut, "Both gates started."},
-		{"argument fragments alone", strings.SplitN(cut, "\n", 2)[1], ""},
+		{"truncated namespaced call", "Waiting.\n<atem:function_calls>\n<atem:invoke name=\"default.terminal\">", "Waiting."},
+		{"named function block", "Running it.\n<function name=\"search\">{\"q\": \"x\"}</function>", "Running it."},
+		{"truncated argument fragments", cut, "Both gates started."},
+		{"argument fragments only", strings.SplitN(cut, "\n", 2)[1], ""},
 		{"prose after argument fragments", cut + "\nThird line must survive.", "Both gates started.\nThird line must survive."},
-		{"a call left open", "Waiting.\n<tool_call>process_manage", "Waiting."},
-		{"fragments after a tool name", "Done.\nprocess_manage<arg_key>action</arg_key><arg_value>wait</arg_value>", "Done."},
-		{"fragments cut in a value", "Hi.\nterminal<arg_key>command</arg_key><arg_value>ls -la", "Hi."},
+		{"unclosed tool_call", "Waiting.\n<tool_call>process_manage", "Waiting."},
+		{"argument fragments after tool name", "Done.\nprocess_manage<arg_key>action</arg_key><arg_value>wait</arg_value>", "Done."},
+		{"truncated argument value", "Hi.\nterminal<arg_key>command</arg_key><arg_value>ls -la", "Hi."},
 	}
 	for _, c := range cases {
 		if got := strings.TrimSpace(StripReasoning(c.text)); got != c.want {
-			t.Errorf("%s: kept %q, want %q", c.name, got, c.want)
+			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
 		}
 	}
 	chinese := StripReasoning("<反思>内部推理</反思>最终答案\n<推理>未闭合的推理")
 	if strings.Contains(chinese, "内部推理") || strings.Contains(chinese, "未闭合") || !strings.Contains(chinese, "最终答案") {
-		t.Errorf("tags of another script kept %q", chinese)
+		t.Errorf("CJK tags output = %q", chinese)
 	}
 	for _, tag := range []string{"arg_key", "arg_value", "/arg_key", "/arg_value"} {
-		prose := "First line stays.\nThe <" + tag + "> holds the parameter name.\nThird line must survive."
+		prose := "First line stays.\nThe <" + tag + "> contains the parameter name.\nThird line must survive."
 		if got := StripReasoning(prose); got != prose {
-			t.Errorf("prose that names <%s> became %q", tag, got)
+			t.Errorf("prose mentioning <%s> became %q", tag, got)
 		}
 	}
 	mixed := "Use <function> in JS. The arg_key field maps to arg_value.\n<tool_call>x<arg_key>a</arg_key><arg_value>1</arg_value></tool_call>\nDone."
 	got := StripReasoning(mixed)
 	if !strings.Contains(got, "Use <function> in JS. The arg_key field maps to arg_value.") || !strings.HasSuffix(strings.TrimSpace(got), "Done.") ||
 		strings.Contains(got, "<tool_call>") {
-		t.Errorf("a call beside prose that names its tags became %q", got)
+		t.Errorf("mixed prose and tool call became %q", got)
 	}
 	for text, opens := range map[string]bool{"<think>": true, "plan <THINKING kind=\"x\">": true, "<思考>": true, "no tags here": false,
 		"</think>": false} {
 		if OpensReasoning(text) != opens {
-			t.Errorf("%q opens reasoning: %v", text, !opens)
+			t.Errorf("OpensReasoning(%q) = %v, want %v", text, !opens, opens)
 		}
 	}
 }
 
-// A wire of the test's own that streams the deltas given as reply text, then the reasoning of its own when told to, then ends with the
-// error given and a reply whose text is every delta
+// deltas is a test provider.Client streaming preset text deltas, optional native reasoning, and a final error.
 type deltas struct {
 	text   []string
 	native string
@@ -190,8 +186,8 @@ func (d *deltas) Stream(_ context.Context, _ *provider.Request, fn provider.Stre
 	return &provider.Response{Message: &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: strings.Join(d.text, "")}}, d.err
 }
 
-// The reply text a caller is streamed and the reply it keeps hold none of a reasoning block the model wrote into its text, wherever the
-// stream split it. What a block hid streams on as reasoning while the wire streams none of its own, and is kept as the reply's reasoning
+// scrubbed strips inline reasoning blocks from both streamed deltas and the final message,
+// emitting extracted reasoning events when the wire emits no native reasoning.
 func TestNoReasoningBlockReachesTheCaller(t *testing.T) {
 	t.Parallel()
 	split := []string{"\n<thi", "nk>The user wants ", "the secret plan</th", "ink>", "Here is", " the answer.", "<", "/think> done"}
@@ -202,13 +198,13 @@ func TestNoReasoningBlockReachesTheCaller(t *testing.T) {
 		reasoning string
 		kept      string
 	}{
-		{"a block split everywhere", &deltas{text: split}, "Here is the answer.done", "The user wants the secret plan",
+		{"split block", &deltas{text: split}, "Here is the answer.done", "The user wants the secret plan",
 			"The user wants the secret plan"},
-		{"a block when the wire streams reasoning of its own", &deltas{text: split, native: "native thought"}, "Here is the answer.done",
+		{"split block with native reasoning", &deltas{text: split, native: "native thought"}, "Here is the answer.done",
 			"native thought", "The user wants the secret plan"},
-		{"a block left open", &deltas{text: []string{"Answer first.\n", "<think>and then", " a plan never closed"}}, "Answer first.\n",
+		{"unclosed block", &deltas{text: []string{"Answer first.\n", "<think>and then", " a plan never closed"}}, "Answer first.\n",
 			"and then a plan never closed", "and then a plan never closed"},
-		{"a held tail at the end of the reply", &deltas{text: []string{"Compare a <", "b"}}, "Compare a <b", "", ""},
+		{"buffered tail at stream end", &deltas{text: []string{"Compare a <", "b"}}, "Compare a <b", "", ""},
 		{"no tags", &deltas{text: []string{"\n\nHello ", "world"}}, "Hello world", "", ""},
 	}
 	for _, c := range cases {
@@ -232,17 +228,16 @@ func TestNoReasoningBlockReachesTheCaller(t *testing.T) {
 			}
 			if text := response.Message.GetText(); strings.Contains(text, "secret") || strings.Contains(text, "think>") ||
 				text != strings.TrimLeft(c.shown, "\n") && text != c.shown {
-				t.Errorf("the reply keeps %q", text)
+				t.Errorf("unexpected response text %q", text)
 			}
 			if got := response.Message.GetReasoning(); got != c.kept {
-				t.Errorf("the reply's reasoning is %q, want %q", got, c.kept)
+				t.Errorf("response Reasoning = %q, want %q", got, c.kept)
 			}
 		})
 	}
 }
 
-// A stream that broke before any visible text went on keeps what it held back, as the request is asked again; one that broke after keeps
-// nothing back, and a caller that refused an event is told nothing more
+// Buffered prefixes flush on error only after visible text has been emitted, and callback errors stop further emission.
 func TestABrokenStreamReleasesItsHeldTailOnlyAfterVisibleText(t *testing.T) {
 	t.Parallel()
 	broken := errors.New("stream broke")
@@ -257,10 +252,10 @@ func TestABrokenStreamReleasesItsHeldTailOnlyAfterVisibleText(t *testing.T) {
 		return shown.String(), err
 	}
 	if shown, err := collect(&deltas{text: []string{"<"}, err: broken}); shown != "" || !errors.Is(err, broken) {
-		t.Errorf("a stream that broke before visible text streamed %q, %v", shown, err)
+		t.Errorf("stream failing before visible text emitted %q, %v", shown, err)
 	}
 	if shown, err := collect(&deltas{text: []string{"Partial answer <"}, err: broken}); shown != "Partial answer <" || !errors.Is(err, broken) {
-		t.Errorf("a stream that broke after visible text streamed %q, %v", shown, err)
+		t.Errorf("stream failing after visible text emitted %q, %v", shown, err)
 	}
 	refusing := errors.New("no more")
 	calls := 0
@@ -270,6 +265,6 @@ func TestABrokenStreamReleasesItsHeldTailOnlyAfterVisibleText(t *testing.T) {
 			return refusing
 		})
 	if !errors.Is(err, refusing) || calls != 1 {
-		t.Errorf("a refusing caller was told %d events, %v", calls, err)
+		t.Errorf("callback error still received %d events, err=%v", calls, err)
 	}
 }

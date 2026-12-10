@@ -3,10 +3,9 @@ $ErrorActionPreference = 'Stop'
 $toolsDir = Split-Path -Parent $MyInvocation.MyCommand.Definition
 $program = Join-Path $toolsDir 'icebath.exe'
 
-# The architectures this release has a Windows archive for
 $built = @(@ARCHITECTURES@)
 
-# The architecture of Windows itself, which a shell run under emulation does not change
+# Read native OS architecture to avoid WOW64 shell emulation.
 try {
   $os = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
 } catch {
@@ -16,30 +15,30 @@ switch ($os) {
   'Arm64' { $arch = 'arm64' }
   'X64' { $arch = 'amd64' }
   'AMD64' { $arch = 'amd64' }
-  default { throw "icebath has no build for Windows on $os." }
+  default { throw "Unsupported Windows architecture: $os." }
 }
 if ($built -notcontains $arch) {
   if ($arch -eq 'arm64' -and $built -contains 'amd64') {
-    Write-Warning 'This release of icebath has no build for ARM64, so the x64 build is installed and runs under the emulation of Windows.'
+    Write-Warning 'No ARM64 build is available for this release; installing the x64 build under Windows emulation.'
     $arch = 'amd64'
   } else {
-    throw "This release of icebath has no build for Windows on $os."
+    throw "Unsupported Windows architecture: $os."
   }
 }
 
 $running = @(Get-Process -Name 'icebath' -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path -ieq $program })
 if ($running.Count -gt 0) {
-  throw "icebath runs from this package (process $($running.Id -join ', ')), and Windows keeps a running program from being replaced. Close every icebath terminal and stop its server, then try again."
+  throw "icebath is currently running from this package (PID $($running.Id -join ', ')). Close all icebath terminals, stop the server, and retry."
 }
 
 switch ($arch) {
 @DOWNLOADS@
 }
 if (-not (Test-Path -LiteralPath $program -PathType Leaf)) {
-  throw "The archive of icebath for $arch holds no icebath.exe."
+  throw "Missing icebath.exe in $arch release archive."
 }
 
-# The stamp icebath reads to know Chocolatey installed it, which version and when
+# Write install metadata stamp for icebath self-update and uninstall tracking.
 $completed = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
 $stamp = "method=chocolatey`nversion=@TAG@`ncommit=@COMMIT@`ncompleted=$completed`n"
 [System.IO.File]::WriteAllText((Join-Path $toolsDir '.icebath-install'), $stamp, (New-Object System.Text.UTF8Encoding $false))

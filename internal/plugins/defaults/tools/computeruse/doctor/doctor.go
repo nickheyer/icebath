@@ -22,7 +22,7 @@ func Register(registry *doctor.Registry, driver *cua.Driver) {
 	registry.Register(checks{driver: driver})
 }
 
-// The health of the driver, for a profile that has computer use turned on
+// Checks registers the computer use driver health check if enabled.
 func (c checks) Checks(cfg *config.Config) []doctor.Check {
 	if slices.Contains(cfg.GetStringSlice(toolsconfig.Disabled), tools.Name) {
 		return nil
@@ -31,8 +31,7 @@ func (c checks) Checks(cfg *config.Config) []doctor.Check {
 		Run: c.health}}
 }
 
-// The driver's health report with the checks icebath adds, each failed check a finding with what to do: the grants of macOS, the
-// displays, the services that should run it
+// health runs driver health checks and maps failed items to doctor findings.
 func (c checks) health(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	report, _, err := c.driver.Health(ctx, cfg, nil, nil)
 	if unhealthy, ok := errors.AsType[*cua.Unhealthy](err); ok {
@@ -56,13 +55,13 @@ func (c checks) health(ctx context.Context, cfg *config.Config) ([]doctor.Findin
 	case overall == "ok":
 		out = append(out, doctor.Finding{Status: doctor.Good, Text: "cua-driver works"})
 	default:
-		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "cua-driver works only in part", Key: "degraded",
-			Fix: "Run Health in /computer to see each of its checks."})
+		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "cua-driver is partially working", Key: "degraded",
+			Fix: "Run Health in /computer to inspect individual checks."})
 	}
 	return out, nil
 }
 
-// Sentences joined into one text
+// join concatenates normalized sentences with single spaces.
 func join(sentences []string) string {
 	var out string
 	for _, sentence := range sentences {

@@ -21,13 +21,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Kinds of item a vault keeps
+// Kinds lists supported vault item types.
 var Kinds = []string{"login", "payment", "address"}
 
-// What an account's identifier is
+// IdentifierTypes lists supported login identifier types.
 var IdentifierTypes = []string{"email", "phone", "username"}
 
-// Fields of a card and of an address in the order they are asked, each with the WHATWG autocomplete token a fill targets
+// PaymentFields and AddressFields map ordered field keys to WHATWG autocomplete tokens.
 var (
 	PaymentFields = [][2]string{{"card_number", "cc-number"}, {"cardholder_name", "cc-name"}, {"exp_month", "cc-exp-month"}, {"exp_year", "cc-exp-year"},
 		{"cvc", "cc-csc"}, {"billing_postal_code", "postal-code"}}
@@ -35,7 +35,7 @@ var (
 		{"state", "address-level1"}, {"postal_code", "postal-code"}, {"country", "country-name"}}
 )
 
-// Name of a field as people read it
+// FieldName returns a human-readable label for a field key.
 func FieldName(key string) string {
 	switch key {
 	case "identifier_type":
@@ -66,25 +66,25 @@ func FieldName(key string) string {
 	return strings.ReplaceAll(key, "_", " ")
 }
 
-// Fields an item of a kind can't go without
+// Required fields by item kind.
 var required = map[string][]string{"payment": {"card_number", "exp_month", "exp_year", "cvc"}, "address": {"address_line1", "city", "postal_code", "country"}}
 
-// Failure of the vault that is safe to show, never holding a secret value
+// Error is a user-safe vault error that never exposes secret values.
 type Error struct{ Msg string }
 
 func (e *Error) Error() string { return e.Msg }
 
-// Metadata of one item, never its secret
+// Item contains metadata for a vault entry without its secret fields.
 type Item struct {
 	ID, Kind, Label, Origin, Created string
 	IdentifierType, Identifier       string
-	// An account keeps an authenticator key
+	// True when the login entry includes an authenticator key.
 	OTP bool
-	// Every site the item may be filled on, when there is more than one
+	// Additional origins where this item may be filled.
 	Origins []string
 }
 
-// One item as the vault file keeps it
+// On-disk representation of a vault item.
 type record struct {
 	ID             string            `json:"id"`
 	Kind           string            `json:"kind"`
@@ -110,33 +110,32 @@ func (r record) item() Item {
 	return item
 }
 
-// Read modify write cycles of every vault of this process, the file lock guarding them from other processes
+// Serializes in-process vault read-modify-write operations, while file locks guard across processes.
 var stores sync.Mutex
 
-// Items of a vault as last read, with the versions of the files they were read from: the vault, its key file and the pointer to its key
+// Cached vault items paired with file version stamps (vault, key file, and keyref).
 type sight struct {
 	files [3]string
 	items []Item
 }
 
-// Most vaults whose items are kept at once
+// Maximum number of vault item listings cached in memory.
 const sightsKept = 16
 
-// Items of the vaults of this process as last read, by folder, so a vault is opened again only once one of its files changed. Only what
-// Items answers is kept, never a secret or a key
+// In-memory metadata cache keyed by vault directory, invalidated when backing files change.
 var sightings = struct {
 	mu   sync.Mutex
 	held map[string]sight
 }{held: map[string]sight{}}
 
-// Forgets the items kept of the vault in the folder, which is read again the next time its items are asked for
+// unsighted invalidates the cached item listing for dir.
 func unsighted(dir string) {
 	sightings.mu.Lock()
 	defer sightings.mu.Unlock()
 	delete(sightings.held, dir)
 }
 
-// Items with lists of their own, so a caller may change them
+// copied returns a deep copy of items so callers can mutate slices safely.
 func copied(items []Item) []Item {
 	out := slices.Clone(items)
 	for i := range out {
@@ -145,16 +144,16 @@ func copied(items []Item) []Item {
 	return out
 }
 
-// The encrypted vault of one profile: vault.json.enc beside its key, vault.key, or the pointer to its key in the OS keychain, vault.keyref
+// Store manages one profile's encrypted vault (vault.json.enc) and key reference.
 type Store struct {
 	dir string
-	// Where a new key goes, file or keychain
+	// Target key storage ("file" or "keychain") when generating a new key.
 	storage string
-	// Told where a new key was made, so the setting of where the key is follows it. nil tells nobody
+	// Optional callback invoked when a new key is created.
 	made func(storage string)
 }
 
-// Tells where a new key was made
+// placed notifies the callback where a new key was stored.
 func (s *Store) placed(storage string) {
 	if s.made != nil {
 		s.made(storage)
@@ -172,7 +171,7 @@ func (s *Store) ensureDir() error {
 	return os.Chmod(s.dir, 0o700)
 }
 
-// Runs the work holding the vault's lock
+// locked acquires both the process mutex and file lock before running work.
 func (s *Store) locked(work func() error) error {
 	stores.Lock()
 	defer stores.Unlock()
@@ -197,8 +196,7 @@ func readKey(path string) ([]byte, error) {
 	return bytes.TrimSpace(data), err
 }
 
-// The vault's key: its file when there is one, otherwise the keychain entry its pointer names, otherwise a new key for a vault with nothing
-// in it
+// key loads the vault encryption key from vault.key or vault.keyref, or creates a new key for an empty vault.
 func (s *Store) key() ([]byte, error) {
 	if err := s.ensureDir(); err != nil {
 		return nil, err
@@ -221,13 +219,13 @@ func (s *Store) key() ([]byte, error) {
 		var unavailable *KeychainUnavailable
 		switch {
 		case errors.As(err, &unavailable):
-			why = "icebath can't reach this computer's keychain here. " + strs.Full(unavailable.Msg)
+			why = "Cannot reach the system keychain. " + strs.Full(unavailable.Msg)
 		case err != nil:
 			return nil, err
 		case len(key) > 0:
 			return key, nil
 		default:
-			why = fmt.Sprintf("The keychain entry %q for %q is gone.", ref.service(), ref.Account)
+			why = fmt.Sprintf("Keychain entry %q for %q is missing.", ref.service(), ref.Account)
 		}
 	} else {
 		why = "The file " + filepath.Base(s.keyPath()) + " is missing."
@@ -239,24 +237,24 @@ func (s *Store) key() ([]byte, error) {
 }
 
 func (s *Store) missingKey(why string) string {
-	return fmt.Sprintf("icebath can't find the vault key. %s The vault file vault.json.enc in %s is untouched.\n", why, s.dir) +
-		"If this profile came from another computer, open Key in /vault there, move the key to a file, and copy that vault.key next to " +
-		"vault.json.enc here. If the keychain entry was deleted, bring it back from a backup of the keychain. Key in /vault says where the " +
-		"key should be. To start over, delete vault.json.enc, which loses the items saved in it."
+	return fmt.Sprintf("Vault key not found. %s The vault file vault.json.enc in %s is untouched.\n", why, s.dir) +
+		"If this profile came from another computer, open Key in /vault there, move the key to a file, and copy vault.key next to " +
+		"vault.json.enc here. If the keychain entry was deleted, restore it from a keychain backup (see Key in /vault for the expected location). " +
+		"To start over, delete vault.json.enc (this deletes all saved items)."
 }
 
 func (s *Store) conflictingKey() string {
-	return s.keyPath() + " does not open vault.json.enc, so the key was not moved and nothing was deleted. If the vault key is in the " +
-		"keychain, move this vault.key out of the folder, then look at Key in /vault again."
+	return s.keyPath() + " cannot decrypt vault.json.enc, so no changes were made. If the key is in the " +
+		"keychain, move vault.key out of this directory and check Key in /vault."
 }
 
-// New key in the keychain when the settings ask for it and it is reachable, otherwise in the 0600 key file
+// newKey generates a vault key in the keychain (if configured and available) or in a 0600 file.
 func (s *Store) newKey() ([]byte, error) {
 	key := fernetKey()
 	if s.storage == "keychain" {
 		ref := newRef(s.dir)
 		if err := storeKey(ref, key); err != nil {
-			log.Warn().Msgf("vault.key_storage is keychain, but %s. The key is kept in %s instead", err, s.keyPath())
+			log.Warn().Msgf("vault.key_storage is keychain, but %s, so storing key in %s instead", err, s.keyPath())
 		} else {
 			if err := saveNewRef(s.refPath(), ref); err != nil {
 				return nil, err
@@ -275,8 +273,7 @@ func (s *Store) newKey() ([]byte, error) {
 	return key, nil
 }
 
-// An entry of the vault's own for a vault moved or copied from another folder, never deleting the one it came from. The shared entry
-// serves when one of its own can't be made
+// adopt creates a dedicated keychain entry for a copied or moved vault without deleting the original entry.
 func (s *Store) adopt(ref *keyRef) (*keyRef, error) {
 	if ref.owned(s.dir) {
 		return ref, nil
@@ -300,11 +297,11 @@ func (s *Store) adopt(ref *keyRef) (*keyRef, error) {
 		return mine, nil
 	}
 	deleteKey(mine)
-	log.Warn().Err(err).Msgf("could not give the copied vault in %s its own keychain entry", s.dir)
+	log.Warn().Err(err).Msgf("failed to create dedicated keychain entry for copied vault in %s", s.dir)
 	return ref, nil
 }
 
-// Whether the key opens the vault, any key opening one with nothing in it
+// opens reports whether key can decrypt the vault (always returns true when the vault is empty).
 func (s *Store) opens(key []byte) bool {
 	if len(key) == 0 {
 		return false
@@ -324,12 +321,12 @@ func (s *Store) opens(key []byte) bool {
 	return err == nil
 }
 
-// Where the vault's key lives, never the key itself
+// Location describes where a vault key is stored without exposing the key material.
 type Location struct {
-	// file, keychain, or none before the first item
+	// "file", "keychain", or "none" before the first item is saved.
 	Storage                string
 	Path, Service, Account string
-	// Keychain account a move back to the file could not remove yet
+	// Keychain account left behind if a move to file could not delete it.
 	Left string
 }
 
@@ -351,10 +348,10 @@ func (s *Store) Location() (Location, error) {
 	return Location{Storage: "none", Path: s.keyPath()}, nil
 }
 
-// Moves the key between its file and the OS keychain, the copy proved to open the vault before the original goes
+// Migrate moves the vault key between file and keychain storage, verifying decryption before removing the old copy.
 func (s *Store) Migrate(target string) error {
 	if target != "file" && target != "keychain" {
-		return &Error{"The vault key can be kept in the keychain or in a file, not in “" + target + "”."}
+		return &Error{"Vault key storage must be keychain or file, not “" + target + "”."}
 	}
 	return s.locked(func() error {
 		defer unsighted(s.dir)
@@ -379,13 +376,13 @@ func (s *Store) toKeychain() error {
 			}
 			var unavailable *KeychainUnavailable
 			if errors.As(err, &unavailable) {
-				return &Error{"icebath can't read the vault key from this computer's keychain. " + strs.Full(unavailable.Msg)}
+				return &Error{"Cannot read the vault key from the system keychain. " + strs.Full(unavailable.Msg)}
 			}
 			if err != nil {
 				return err
 			}
 			if !s.opens(key) {
-				return &Error{s.missingKey(fmt.Sprintf("The keychain entry %q does not open the vault.", existing.Account))}
+				return &Error{s.missingKey(fmt.Sprintf("Keychain entry %q cannot decrypt the vault.", existing.Account))}
 			}
 			return nil
 		}
@@ -393,7 +390,7 @@ func (s *Store) toKeychain() error {
 			return &Error{s.missingKey("The file " + filepath.Base(s.keyPath()) + " is missing.")}
 		}
 		if _, err := osKeyring(); err != nil {
-			return &Error{"icebath can't use this computer's keychain. " + strs.Full(err.Error())}
+			return &Error{"Cannot access the system keychain. " + strs.Full(err.Error())}
 		}
 		return nil
 	}
@@ -412,18 +409,18 @@ func (s *Store) toKeychain() error {
 	if err == nil {
 		var back []byte
 		if back, err = loadKey(ref); err == nil && !s.opens(back) {
-			err = &KeychainUnavailable{Msg: "The key read back from the keychain does not open the vault."}
+			err = &KeychainUnavailable{Msg: "Key read back from the keychain cannot decrypt the vault."}
 		}
 	}
 	if err != nil {
 		if fresh {
 			deleteKey(ref)
 		}
-		return &Error{fmt.Sprintf("The vault key could not be moved to the keychain, so it stays in %s. %s", s.keyPath(), strs.Full(err.Error()))}
+		return &Error{fmt.Sprintf("Failed to move the vault key to the keychain, keeping it in %s. %s", s.keyPath(), strs.Full(err.Error()))}
 	}
 	if fresh {
 		if err := saveNewRef(s.refPath(), ref); err != nil {
-			return &Error{fmt.Sprintf("%s could not be saved, so the key stays in %s. %s", filepath.Base(s.refPath()), s.keyPath(), strs.Full(err.Error()))}
+			return &Error{fmt.Sprintf("Failed to save %s, keeping the key in %s. %s", filepath.Base(s.refPath()), s.keyPath(), strs.Full(err.Error()))}
 		}
 	}
 	return removeFile(s.keyPath())
@@ -455,22 +452,22 @@ func (s *Store) toFile() error {
 	}
 	key, err := loadKey(ref)
 	if err != nil {
-		return &Error{"icebath can't read the vault key from this computer's keychain. " + strs.Full(err.Error())}
+		return &Error{"Cannot read the vault key from the system keychain. " + strs.Full(err.Error())}
 	}
 	if len(key) == 0 || !s.opens(key) {
-		return &Error{s.missingKey(fmt.Sprintf("The keychain entry %q does not contain this vault's key.", ref.Account))}
+		return &Error{s.missingKey(fmt.Sprintf("Keychain entry %q does not match this vault.", ref.Account))}
 	}
 	if err := fsx.Write(s.keyPath(), key, 0o600); err != nil {
 		return err
 	}
 	if back, err := readKey(s.keyPath()); err != nil || !bytes.Equal(back, key) {
 		removeFile(s.keyPath())
-		return &Error{fmt.Sprintf("%s could not be written, so the key stays in the keychain.", s.keyPath())}
+		return &Error{fmt.Sprintf("Failed to write %s, keeping the key in the keychain.", s.keyPath())}
 	}
 	return s.release(ref)
 }
 
-// Drops the keychain copy once the file holds the key, the pointer kept while a delete of the vault's own entry fails
+// release deletes the keychain entry and keyref file after moving the key to a file.
 func (s *Store) release(ref *keyRef) error {
 	if ref.owned(s.dir) && !deleteKey(ref) {
 		return nil
@@ -486,7 +483,7 @@ func (s *Store) fernet() (*fernet, error) {
 	return newFernet(key)
 }
 
-// Every record of the vault, none before the first item
+// read decrypts and parses all vault records.
 func (s *Store) read() ([]record, error) {
 	blob, err := os.ReadFile(s.vaultPath())
 	if errors.Is(err, fs.ErrNotExist) || (err == nil && len(blob) == 0) {
@@ -501,13 +498,13 @@ func (s *Store) read() ([]record, error) {
 	}
 	data, err := f.decrypt(blob)
 	if err != nil {
-		return nil, &Error{"The vault file can't be opened. Its key does not fit it, or the file is damaged."}
+		return nil, &Error{"Cannot open the vault file: wrong key or corrupted file."}
 	}
 	var doc struct {
 		Items []record `json:"items"`
 	}
 	if err := json.Unmarshal(data, &doc); err != nil {
-		return nil, &Error{"The vault file is damaged, and icebath can't read the items in it."}
+		return nil, &Error{"Vault file is corrupted and cannot be parsed."}
 	}
 	return doc.Items, nil
 }
@@ -528,8 +525,7 @@ func (s *Store) write(records []record) error {
 	return fsx.Write(s.vaultPath(), f.encrypt(data), 0o600)
 }
 
-// Versions of the files the vault's items are read from, and whether all of them are settled: one changed a moment ago may change again
-// without its version moving
+// stamps returns version stamps for the vault files and whether all files have settled.
 func (s *Store) stamps() ([3]string, bool) {
 	var files [3]string
 	all := true
@@ -540,8 +536,7 @@ func (s *Store) stamps() ([3]string, bool) {
 	return files, all
 }
 
-// Items of the vault as last read while its files are as they were then, false when one changed, changed a moment ago or the vault was not
-// read. Asked without the vault's lock, as each of its files is only ever replaced whole and every change of one changes its version
+// seen returns cached items without locking if all backing files are settled and unchanged.
 func (s *Store) seen() ([]Item, bool) {
 	files, settled := s.stamps()
 	if !settled {
@@ -550,7 +545,7 @@ func (s *Store) seen() ([]Item, bool) {
 	return s.kept(files)
 }
 
-// Items of the vault as last read when its files had the versions given, false when they had others or it was not read
+// kept returns cached items matching the given file version stamps.
 func (s *Store) kept(files [3]string) ([]Item, bool) {
 	sightings.mu.Lock()
 	defer sightings.mu.Unlock()
@@ -561,8 +556,7 @@ func (s *Store) kept(files [3]string) ([]Item, bool) {
 	return copied(held.items), true
 }
 
-// Every item, as last read while the vault's files are as they were then, otherwise read, and kept once its files are settled. Run holding
-// the vault's lock
+// listed returns cached or freshly read items under the vault lock and updates the cache.
 func (s *Store) listed() ([]Item, error) {
 	before, settled := s.stamps()
 	if settled {
@@ -578,8 +572,7 @@ func (s *Store) listed() ([]Item, error) {
 	for _, rec := range records {
 		items = append(items, rec.item())
 	}
-	// Kept by the versions after the read, which may have tightened the key file or given a copied vault a keychain entry of its own, and
-	// only when the vault file was not replaced while it was read
+	// Cache under post-read stamps (key permissions or adoption may have updated them) if the vault file stayed unchanged.
 	if files, after := s.stamps(); after && settled && files[0] == before[0] {
 		sightings.mu.Lock()
 		if len(sightings.held) >= sightsKept {
@@ -591,17 +584,16 @@ func (s *Store) listed() ([]Item, error) {
 	return items, nil
 }
 
-// Record of an item from what it holds: an account keeps its identifier as metadata and only its password and authenticator key secret, a card
-// or an address only the fields of its kind. Every item needs the address of the site it is filled on, or it is never filled
+// build validates and constructs a vault record from item fields.
 func build(kind, label, origin string, secret map[string]string) (record, error) {
 	if !slices.Contains(Kinds, kind) {
-		return record{}, &Error{fmt.Sprintf("The vault keeps accounts (login), payment cards (payment) and addresses (address), not “%s”.", kind)}
+		return record{}, &Error{fmt.Sprintf("Unsupported vault item kind %q (expected login, payment, or address).", kind)}
 	}
 	if label = strings.TrimSpace(label); label == "" {
-		return record{}, &Error{"Give the item a name."}
+		return record{}, &Error{"Item name is required."}
 	}
 	if origin = strings.TrimSpace(origin); origin == "" {
-		return record{}, &Error{"An item needs its site address, such as https://github.com."}
+		return record{}, &Error{"Site address is required, such as https://github.com."}
 	}
 	normal, err := NormalizeOrigin(origin)
 	if err != nil {
@@ -611,11 +603,11 @@ func build(kind, label, origin string, secret map[string]string) (record, error)
 	if kind == "login" {
 		idType := secret["identifier_type"]
 		if !slices.Contains(IdentifierTypes, idType) {
-			return record{}, &Error{"An account signs in with an email, a phone number or a username, not “" + idType + "”."}
+			return record{}, &Error{"Unsupported identifier type “" + idType + "” (expected email, phone, or username)."}
 		}
 		identifier, password := strings.TrimSpace(secret["identifier"]), secret["password"]
 		if identifier == "" || password == "" {
-			return record{}, &Error{"An account needs what you sign in with and a password."}
+			return record{}, &Error{"Login items require an identifier and password."}
 		}
 		seed, err := NormalizeOTP(secret["otp_secret"])
 		if err != nil {
@@ -645,12 +637,12 @@ func build(kind, label, origin string, secret map[string]string) (record, error)
 		}
 	}
 	if len(missing) > 0 {
-		return record{}, &Error{fmt.Sprintf("Fill in the %s.", strs.And(missing))}
+		return record{}, &Error{fmt.Sprintf("Missing required field: %s.", strs.And(missing))}
 	}
 	return rec, nil
 }
 
-// What a record holds by field, its metadata with its secret: what build makes it from
+// values flattens a record's metadata and secret fields into one map.
 func (r record) values() map[string]string {
 	out := map[string]string{}
 	for key, value := range r.Secret {
@@ -665,7 +657,7 @@ func (r record) values() map[string]string {
 	return out
 }
 
-// Saves a new item, checked as build checks it
+// Add validates and stores a new vault item.
 func (s *Store) Add(kind, label, origin string, secret map[string]string) (Item, error) {
 	rec, err := build(kind, label, origin, secret)
 	if err != nil {
@@ -686,8 +678,7 @@ func (s *Store) Add(kind, label, origin string, secret map[string]string) (Item,
 	return rec.item(), nil
 }
 
-// Changes one field of an item, its name as label, its site as origin, or a field of its kind, empty taking an optional field away; the
-// item is checked whole again as build checks a new one
+// Change updates a single field on an existing item and re-validates the record.
 func (s *Store) Change(id, field, value string) (Item, error) {
 	var changed record
 	err := s.locked(func() error {
@@ -697,7 +688,7 @@ func (s *Store) Change(id, field, value string) (Item, error) {
 		}
 		at := slices.IndexFunc(records, func(rec record) bool { return rec.ID == id })
 		if at < 0 {
-			return &Error{fmt.Sprintf("The vault has no item with the handle %q.", id)}
+			return &Error{fmt.Sprintf("No vault item found with handle %q.", id)}
 		}
 		was := records[at]
 		label, origin, values := was.Label, "", was.values()
@@ -712,7 +703,7 @@ func (s *Store) Change(id, field, value string) (Item, error) {
 		case slices.ContainsFunc(KindFields(was.Kind), func(f Field) bool { return f.Key == field }):
 			values[field] = value
 		default:
-			return &Error{fmt.Sprintf("A %s has no field %q.", kindName(was.Kind), field)}
+			return &Error{fmt.Sprintf("Field %q does not exist on %s items.", field, kindName(was.Kind))}
 		}
 		changed, err = build(was.Kind, label, origin, values)
 		if err != nil {
@@ -728,7 +719,7 @@ func (s *Store) Change(id, field, value string) (Item, error) {
 	return changed.item(), nil
 }
 
-// Kind of item as a sentence says it
+// kindName returns the display name for an item kind.
 func kindName(kind string) string {
 	if kind == "payment" {
 		return "card"
@@ -736,14 +727,14 @@ func kindName(kind string) string {
 	return kind
 }
 
-// One field of an item as its page shows it: its value when it is no secret, otherwise only whether one is kept
+// Shown describes a field's display state, hiding secret values behind Set.
 type Shown struct {
 	Field
 	Value string
 	Set   bool
 }
 
-// Fields of an item of its kind, the secret ones without their values
+// Fields returns the metadata and non-secret values for item id.
 func (s *Store) Fields(id string) ([]Shown, error) {
 	var out []Shown
 	err := s.locked(func() error {
@@ -753,7 +744,7 @@ func (s *Store) Fields(id string) ([]Shown, error) {
 		}
 		at := slices.IndexFunc(records, func(rec record) bool { return rec.ID == id })
 		if at < 0 {
-			return &Error{fmt.Sprintf("The vault has no item with the handle %q.", id)}
+			return &Error{fmt.Sprintf("No vault item found with handle %q.", id)}
 		}
 		values := records[at].values()
 		for _, field := range KindFields(records[at].Kind) {
@@ -768,7 +759,7 @@ func (s *Store) Fields(id string) ([]Shown, error) {
 	return out, err
 }
 
-// Every item, never a secret. The vault is opened, holding its lock, only when one of its files changed since its items were last read
+// Items returns metadata for all vault items, using the file-version cache when unchanged.
 func (s *Store) Items() ([]Item, error) {
 	if items, ok := s.seen(); ok {
 		return items, nil
@@ -782,7 +773,7 @@ func (s *Store) Items() ([]Item, error) {
 	return out, err
 }
 
-// Removes an item, false when there was none of the id
+// Remove deletes item id, returning false if it did not exist.
 func (s *Store) Remove(id string) (bool, error) {
 	removed := false
 	err := s.locked(func() error {
@@ -800,7 +791,7 @@ func (s *Store) Remove(id string) (bool, error) {
 	return removed, err
 }
 
-// Metadata of the item, nil when there is none of the id. Read as Items reads it
+// Item returns metadata for item id, or nil if not found.
 func (s *Store) Item(id string) (*Item, error) {
 	items, err := s.Items()
 	if err != nil {
@@ -814,7 +805,7 @@ func (s *Store) Item(id string) (*Item, error) {
 	return nil, nil
 }
 
-// Secret of the item, for a fill on the server only: never for a result, a log or an error
+// Secret returns the decrypted secret map for item id (for server-side autofill only).
 func (s *Store) Secret(id string) (map[string]string, error) {
 	var found map[string]string
 	err := s.locked(func() error {
@@ -834,7 +825,7 @@ func (s *Store) Secret(id string) (map[string]string, error) {
 		return nil, err
 	}
 	if found == nil {
-		return nil, &Error{fmt.Sprintf("The vault has no item with the handle %q. Use browser_vault action=list to see the handles.", id)}
+		return nil, &Error{fmt.Sprintf("No vault item found with handle %q. Use browser_vault action=list to see available handles.", id)}
 	}
 	return found, nil
 }

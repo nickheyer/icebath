@@ -2,8 +2,8 @@ package config
 
 const (
 	Key = "projects"
-	// Project whose main folder new sessions of the profile start in when nothing names a folder, by its id
+	// Active stores the default project ID for new sessions without an explicit folder.
 	Active = Key + ".active"
-	// Kind of thing Active names, which the screen of the projects registers a picker for
+	// PickProject is the picker type registered by the projects UI screen.
 	PickProject = "project"
 )

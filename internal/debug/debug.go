@@ -1,6 +1,4 @@
-// The debug report a user shares when asking for help: the setup summary of the install and the ends of its logs, shown to the user
-// exactly as it will leave, uploaded to a paste service with every secret masked, and deleted again once its time is up. Where it goes is
-// brought by the paste services registered
+// Package debug collects redacted diagnostic reports, uploads them to registered paste services, and deletes expired pastes.
 package debug
 
 import (
@@ -18,23 +16,23 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// A paste service a debug report is shared through, such as paste.rs
+// Service defines an external paste provider for uploading and optionally deleting debug reports.
 type Service struct {
-	// Name debug.services orders it by, what a user calls it, and the site its pastes are on
+	// Service identifier, display title, and host domain.
 	Name, Title, Site string
-	// Most bytes one paste holds there, any for zero: a longer text goes to the next service
+	// Maximum paste size in bytes, or 0 for unlimited. Longer reports fall through to the next service.
 	Most int
-	// How long the service keeps a paste asked to stay for the time given, nil for one that keeps it until it is deleted
+	// Maps requested retention to the service's supported expiry duration, or nil if deletion handles expiry.
 	Expiry func(keep time.Duration) time.Duration
-	// Uploads the text, asked to stay for the time given where the service takes that, and gives the address of the paste
+	// Uploads text with optional retention and returns the resulting paste URL.
 	Upload func(ctx context.Context, client *http.Client, text string, keep time.Duration) (string, error)
-	// Deletes the paste at the address. nil for a service whose pastes can't be deleted, which stay as long as it keeps them
+	// Deletes the paste at address, or nil if the service does not support deletion.
 	Delete func(ctx context.Context, client *http.Client, address string) error
-	// Whether the address is of a paste of the service
+	// Reports whether address belongs to this paste service.
 	Owns func(address string) bool
 }
 
-// A paste service is a registrant of itself, so a plugin registers the one it uploads to
+// Services implements Registrant so a Service can register itself.
 func (s Service) Services() []Service {
 	return []Service{s}
 }
@@ -45,7 +43,7 @@ type Registrant interface {
 
 type Registry struct {
 	registrants []Registrant
-	// Host the registry is nested in, nil for the host's own
+	// Parent Debug instance when nested, or nil on the root registry.
 	host *Debug
 }
 
@@ -53,7 +51,7 @@ func (r *Registry) Register(registrant Registrant) {
 	r.registrants = append(r.registrants, registrant)
 }
 
-// Host the registry is nested in, through which plugins reach the debug reports
+// Host returns the parent Debug instance for nested registries.
 func (r *Registry) Host() *Debug {
 	return r.host
 }
@@ -66,19 +64,18 @@ func (r *Registry) Services() []Service {
 	return services
 }
 
-// How often the pastes whose time is up are deleted while the server runs
+// sweepEvery is the background interval for deleting expired pastes.
 const sweepEvery = 10 * time.Minute
 
-// The debug reports of this install: collecting one as it will leave, sharing it through the paste services, and the pastes kept to be
-// deleted once their time is up
+// Debug coordinates report collection, paste uploads, and scheduled paste deletion.
 type Debug struct {
 	Registry
 	config *config.Config
-	// The report of the install, whose setup summary and log files a debug report carries
+	// Status provider supplying setup summaries and log paths.
 	status *status.Status
 
 	mu sync.Mutex
-	// Reports collected and not shared yet, by their tokens
+	// Recently collected report bundles keyed by upload token.
 	bundles map[string]Bundle
 }
 
@@ -89,8 +86,7 @@ func New(cfg *config.Config, su *status.Status) *Debug {
 	return d
 }
 
-// The work of the debug reports while icebath runs, which their service does until the context ends: the pastes whose time is up deleted
-// every while, as on every call of the reports
+// Tend periodically sweeps expired pastes until ctx is canceled.
 func (d *Debug) Tend(ctx context.Context) error {
 	return runner.Every(ctx, func() time.Duration { return sweepEvery }, func(ctx context.Context) error {
 		d.Sweep(ctx)
@@ -98,7 +94,7 @@ func (d *Debug) Tend(ctx context.Context) error {
 	})
 }
 
-// Adds a registrant. A registry nested in the host reaches it through Host
+// Register adds a paste service registrant and binds nested registries to d.
 func (d *Debug) Register(registrant Registrant) {
 	if nested, ok := registrant.(*Registry); ok {
 		nested.host = d
@@ -106,7 +102,7 @@ func (d *Debug) Register(registrant Registrant) {
 	d.Registry.Register(registrant)
 }
 
-// Paste services as debug.services offers them
+// options builds config.Option entries for registered paste services.
 func (d *Debug) options() []config.Option {
 	var options []config.Option
 	for _, service := range d.Services() {
@@ -115,7 +111,7 @@ func (d *Debug) options() []config.Option {
 	return options
 }
 
-// Paste services in the order they are tried: those debug.services names in its order, then the rest in the order they are registered
+// Ordered returns registered paste services ordered by debug.services, followed by any unlisted services.
 func (d *Debug) Ordered() []Service {
 	services := d.Services()
 	var out []Service
@@ -128,7 +124,7 @@ func (d *Debug) Ordered() []Service {
 	return append(out, services...)
 }
 
-// Service a paste address is of, false for one of no service registered
+// owner finds the registered paste service matching address.
 func (d *Debug) owner(address string) (Service, bool) {
 	address = strings.TrimSpace(address)
 	for _, service := range d.Services() {
@@ -139,21 +135,19 @@ func (d *Debug) owner(address string) (Service, bool) {
 	return Service{}, false
 }
 
-// What becomes of a paste of the service once shared, in a sentence: deleted after the time set, or kept by the service for as long as
-// it keeps them
+// Fate describes how long a paste uploaded to service remains online.
 func (d *Debug) Fate(service Service) string {
 	keep := d.config.GetDuration(debugconfig.Retention)
 	switch {
 	case service.Delete != nil:
 		return "Pastes on " + service.Title + " are deleted after " + strs.Span(keep) + "."
 	case service.Expiry != nil:
-		return service.Title + " keeps a paste for " + strs.Span(service.Expiry(keep)) + " and can't delete it sooner."
+		return service.Title + " retains a paste for " + strs.Span(service.Expiry(keep)) + " and cannot delete it sooner."
 	}
-	return service.Title + " keeps a paste for good and can't delete it."
+	return service.Title + " retains pastes permanently and cannot delete them."
 }
 
-// What a user is told before a report leaves this computer: where it goes, what it may hold that no masking takes out, who can read it,
-// and what becomes of it on each service it may go to
+// Notice returns the pre-upload disclosure explaining destination, redaction, and retention.
 func (d *Debug) Notice() string {
 	var fates []string
 	for _, service := range d.Ordered() {

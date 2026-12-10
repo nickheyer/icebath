@@ -1,4 +1,4 @@
-// The egress commands: set up, start, stop, restart, reload, check and turn off the iron-proxy key proxy, and print where its proxy.yaml is
+// Package cli implements egress subcommands for managing iron-proxy.
 package cli
 
 import (
@@ -32,29 +32,26 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 		Use:     "egress",
 		GroupID: cli.GroupSafety,
 		Short:   "Keep your API keys out of Docker sandboxes",
-		Long: "The key proxy is iron-proxy, a program that runs on this computer. Docker sandboxes reach providers through it with " +
-			"stand-in tokens, and the proxy puts your real API keys in on the way out. A model that a web page or a file tricks never sees " +
-			"your real keys. setup sets it up and starts it, the same as turning on Hide in /proxy.",
+		Long: "iron-proxy runs locally so Docker sandboxes receive only stand-in tokens instead of real API keys. Outbound requests go through " +
+			"the proxy, which injects the real keys. Running `icebath egress setup` configures and starts the proxy, matching the Hide switch in /proxy.",
 		Example: "  icebath egress setup\n  icebath egress status\n  icebath egress disable",
 		Args:    cobra.NoArgs,
 	}
 	root.AddCommand(e.setup(),
-		&cobra.Command{Use: "start", Short: "Start the key proxy", Long: "Starts iron-proxy in the background with the settings that setup wrote.",
+		&cobra.Command{Use: "start", Short: "Start the key proxy", Long: "Start iron-proxy in the background using the configuration written by setup.",
 			Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error { return e.start(cmd) }},
-		&cobra.Command{Use: "stop", Short: "Stop the key proxy", Long: "Stops the iron-proxy that is running.", Args: cobra.NoArgs, RunE: e.stop},
+		&cobra.Command{Use: "stop", Short: "Stop the key proxy", Long: "Stop the running iron-proxy process.", Args: cobra.NoArgs, RunE: e.stop},
 		&cobra.Command{Use: "restart", Short: "Restart the key proxy",
-			Long: "Stops the running iron-proxy and starts it again. Use restart after you run setup again or change an API key, because the proxy " +
-				"reads your real keys only when it starts.",
+			Long: "Stop and restart iron-proxy. Use restart after re-running setup or changing API keys, because the proxy reads real keys only at startup.",
 			Args: cobra.NoArgs, RunE: e.restart},
 		&cobra.Command{Use: "reload", Short: "Apply edited proxy rules without a restart",
-			Long: "Makes the running proxy read its rules from proxy.yaml again, without a restart and without dropping connections. New or " +
-				"changed API keys still need a restart, because the proxy reads them only when it starts.",
+			Long: "Reload proxy.yaml rules without restarting or dropping connections. New or changed API keys still require a restart.",
 			Args: cobra.NoArgs, RunE: e.reload},
 		e.status(),
 		&cobra.Command{Use: "disable", Short: "Disable and stop the key proxy",
-			Long: "Turns off Hide and stops the proxy, as turning it off in /proxy does.", Args: cobra.NoArgs,
+			Long: "Disable Hide and stop the proxy, matching /proxy.", Args: cobra.NoArgs,
 			RunE: e.disable},
-		&cobra.Command{Use: "config", Short: "Print the proxy.yaml path", Long: "Prints where the proxy.yaml that setup wrote is kept.",
+		&cobra.Command{Use: "config", Short: "Print the proxy.yaml path", Long: "Print the path to the generated proxy.yaml file.",
 			Args: cobra.NoArgs, RunE: e.config})
 	return []*cobra.Command{root}
 }
@@ -63,8 +60,7 @@ type egress struct {
 	service egressv1connect.EgressServiceClient
 }
 
-// Where the keys come from, worded like the Source setting: Bitwarden or Environment. A reference to a variable or a secret store comes
-// back unchanged
+// source formats the configured credential source while preserving variable references.
 func source(value string) string {
 	switch {
 	case value == ironconfig.FromBitwarden:
@@ -75,7 +71,7 @@ func source(value string) string {
 	return "Environment"
 }
 
-// Whether the proxy is up, as the end of a sentence
+// listens returns a colored status phrase for the proxy listener.
 func listens(c *cli.Console, listening bool) string {
 	if listening {
 		return c.Paint("is listening", cli.Green)
@@ -83,7 +79,7 @@ func listens(c *cli.Console, listening bool) string {
 	return c.Paint("is not listening yet", cli.Yellow)
 }
 
-// Prints a table with a row for each mapping. A token is masked unless show is true
+// table renders token mappings, masking tokens unless show is true.
 func table(c *cli.Console, mappings []*egressv1.Mapping, show bool) {
 	var rows [][]string
 	for _, m := range mappings {
@@ -100,31 +96,30 @@ func (e egress) setup() *cobra.Command {
 	var port int
 	var fromBitwarden, noBitwarden, rotate, restart, noRestart bool
 	command := &cobra.Command{Use: "setup", Short: "Configure and enable the key proxy",
-		Long: "Finds the API keys for the providers you use, installs iron-proxy, makes its CA certificate and a stand-in token for each provider, " +
-			"writes proxy.yaml, then starts the proxy. Run setup again after you add a provider. Tokens you have are kept unless you pass " +
-			"--rotate-tokens, so running sandboxes keep working.\n\nA proxy that is running stops while setup writes the new settings, and starts " +
-			"again after, unless you pass --no-restart. With --from-bitwarden, setup fails when Bitwarden cannot be reached instead of falling back " +
-			"to the environment. Turning on Hide in /proxy does the same.",
+		Long: "Discover configured provider API keys, install iron-proxy, generate a CA certificate and stand-in tokens, write proxy.yaml, and " +
+			"start the proxy. Re-run setup after adding a provider. Existing tokens are preserved unless --rotate-tokens is passed so running " +
+			"sandboxes keep working.\n\nIf the proxy is running, it is stopped while rewriting settings and restarted unless --no-restart is " +
+			"passed. With --from-bitwarden, setup fails if Bitwarden is unreachable instead of falling back to the environment. This matches enabling Hide in /proxy.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c := cli.NewConsole(cmd)
 			ctx := cmd.Context()
 			if restart && noRestart {
-				return c.Fail("--restart and --no-restart can't be given together.")
+				return c.Fail("--restart and --no-restart cannot be used together.")
 			}
-			c.Panel("", c.Paint("Setting up the key proxy", cli.Bold), "", "Docker sandboxes reach providers through iron-proxy, a proxy on this",
-				"computer that puts in your real API keys on the way out, so an agent",
-				"that a web page or a file tricks never sees them.", "",
-				c.Paint("iron-proxy is at "+ironpackages.Repository+", under the Apache 2.0 license.", cli.Dim))
+			c.Panel("", c.Paint("Setting up the key proxy", cli.Bold), "", "Docker sandboxes reach providers through iron-proxy, a local proxy that",
+				"injects your real API keys on outbound requests so an agent never",
+				"sees them.", "",
+				c.Paint("iron-proxy: "+ironpackages.Repository+" (Apache 2.0 license)", cli.Dim))
 			if rotate && c.Interactive() {
 				status, err := e.service.Status(ctx, &egressv1.StatusRequest{})
 				if err != nil {
 					return err
 				}
 				if len(status.GetMappings()) > 0 {
-					c.Say(c.Paint("⚠", cli.Yellow) + " --rotate-tokens replaces every stand-in token, so providers refuse every running icebath sandbox until it restarts.")
-					if answer, _ := c.Input("Replace the stand-in tokens that every sandbox uses? Type rotate to go ahead: "); strings.ToLower(strings.TrimSpace(answer)) != "rotate" {
-						c.Say("Nothing was changed.", cli.Yellow)
+					c.Say(c.Paint("⚠", cli.Yellow) + " --rotate-tokens replaces all stand-in tokens, causing providers to reject running icebath sandboxes until restarted.")
+					if answer, _ := c.Input("Replace stand-in tokens for all sandboxes? Type rotate to continue: "); strings.ToLower(strings.TrimSpace(answer)) != "rotate" {
+						c.Say("No changes were made.", cli.Yellow)
 						return cli.Exit(1)
 					}
 				}
@@ -141,16 +136,16 @@ func (e egress) setup() *cobra.Command {
 			}
 			return nil
 		}}
-	command.Flags().IntVar(&port, "tunnel-port", 0, fmt.Sprintf("Port where sandboxes reach the proxy, instead of %d", ironconfig.DefaultTunnelPort))
-	command.Flags().BoolVar(&fromBitwarden, "from-bitwarden", false, "Find provider keys in your Bitwarden store instead of the environment")
+	command.Flags().IntVar(&port, "tunnel-port", 0, fmt.Sprintf("Port where sandboxes reach the proxy (default %d)", ironconfig.DefaultTunnelPort))
+	command.Flags().BoolVar(&fromBitwarden, "from-bitwarden", false, "Read provider keys from Bitwarden instead of the environment")
 	command.Flags().BoolVar(&noBitwarden, "no-bitwarden", false, "Read provider keys from the environment again after --from-bitwarden")
-	command.Flags().BoolVar(&rotate, "rotate-tokens", false, "Make new tokens for every provider, so running sandboxes must restart")
-	command.Flags().BoolVar(&restart, "restart", false, "Start the proxy after setup, as setup does unless --no-restart is given")
+	command.Flags().BoolVar(&rotate, "rotate-tokens", false, "Generate new tokens for every provider (requires restarting running sandboxes)")
+	command.Flags().BoolVar(&restart, "restart", false, "Start the proxy after setup (default unless --no-restart is set)")
 	command.Flags().BoolVar(&noRestart, "no-restart", false, "Leave the proxy stopped after setup")
 	return command
 }
 
-// Exit status of a turn that failed: its error, otherwise a plain failure once the reason was said
+// cmpErr returns err, or exit code 1 if err is nil.
 func cmpErr(err error) error {
 	if err != nil {
 		return err
@@ -158,8 +153,7 @@ func cmpErr(err error) error {
 	return cli.Exit(1)
 }
 
-// Asks the server to turn hiding the keys on or off and prints each step and the tokens it streams, then how the turn ended. Reports
-// whether the turn did what was asked
+// turn streams a proxy setup or disable request and reports whether it succeeded.
 func (e egress) turn(ctx context.Context, c *cli.Console, request *egressv1.TurnRequest) (bool, error) {
 	stream, err := e.service.Turn(ctx, request)
 	if err != nil {
@@ -193,8 +187,8 @@ func (e egress) turn(ctx context.Context, c *cli.Console, request *egressv1.Turn
 				for _, name := range uncovered {
 					c.Say("    - " + name)
 				}
-				c.Say("  These providers sign their requests or make their own sign-in tokens, such as with SigV4 or service account files, so their "+
-					"real keys stay inside the sandbox. The proxy does not protect them.", cli.Dim)
+				c.Say("  These providers sign requests or generate short-lived tokens (such as SigV4 or service account files), so their "+
+					"real keys remain inside the sandbox unprotected.", cli.Dim)
 			}
 			table(c, kind.Minted.GetMappings(), false)
 		case *egressv1.TurnEvent_Done:
@@ -206,7 +200,7 @@ func (e egress) turn(ctx context.Context, c *cli.Console, request *egressv1.Turn
 	case err != nil:
 		return false, err
 	case done == nil:
-		return false, errors.New("The key proxy stopped answering before it said whether it worked.")
+		return false, errors.New("Key proxy closed the stream before reporting an outcome.")
 	}
 	c.Blank()
 	if !done.GetOk() {
@@ -221,7 +215,7 @@ func (e egress) start(cmd *cobra.Command) error {
 	c := cli.NewConsole(cmd)
 	started, err := e.service.Start(cmd.Context(), &egressv1.StartRequest{})
 	if err != nil {
-		return c.Fail("✗ The key proxy could not start. " + rpcerr.Reason(cmd.Context(), err))
+		return c.Fail("✗ Failed to start key proxy: " + rpcerr.Reason(cmd.Context(), err))
 	}
 	for _, note := range started.GetNotes() {
 		c.Say(note, cli.Yellow)
@@ -231,11 +225,11 @@ func (e egress) start(cmd *cobra.Command) error {
 		c.Say("✗ "+started.GetRefusal(), cli.Red)
 		return cli.Exit(1)
 	case started.GetRefusal() != "":
-		c.Say("✗ The key proxy did not start. "+started.GetRefusal(), cli.Red)
+		c.Say("✗ Failed to start key proxy: "+started.GetRefusal(), cli.Red)
 		c.Say("  " + started.GetHint())
 		return cli.Exit(1)
 	}
-	c.Say(fmt.Sprintf("%s The key proxy runs as process %d on port %d and %s.", c.Tick(), started.GetPid(), started.GetPort(),
+	c.Say(fmt.Sprintf("%s Key proxy running (PID %d, port %d) and %s.", c.Tick(), started.GetPid(), started.GetPort(),
 		listens(c, started.GetListening())))
 	return nil
 }
@@ -247,14 +241,14 @@ func (e egress) stop(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	if stopped.GetStopped() {
-		c.Say(c.Tick() + " Stopped the key proxy.")
+		c.Say(c.Tick() + " Stopped key proxy.")
 	} else {
-		c.Say("The key proxy was not running.", cli.Dim)
+		c.Say("Key proxy is not running.", cli.Dim)
 	}
 	return nil
 }
 
-// Stops the proxy when one runs, then starts it the same way start does, with every check on the key source
+// restart stops the running proxy and starts it again.
 func (e egress) restart(cmd *cobra.Command, _ []string) error {
 	c := cli.NewConsole(cmd)
 	stopped, err := e.service.Stop(cmd.Context(), &egressv1.StopRequest{})
@@ -262,7 +256,7 @@ func (e egress) restart(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	if stopped.GetStopped() {
-		c.Say("Stopped the key proxy.", cli.Dim)
+		c.Say("Stopped key proxy.", cli.Dim)
 	}
 	return e.start(cmd)
 }
@@ -270,18 +264,17 @@ func (e egress) restart(cmd *cobra.Command, _ []string) error {
 func (e egress) reload(cmd *cobra.Command, _ []string) error {
 	c := cli.NewConsole(cmd)
 	if _, err := e.service.Reload(cmd.Context(), &egressv1.ReloadRequest{}); err != nil {
-		return c.Fail("✗ The rules could not be reloaded. " + rpcerr.Reason(cmd.Context(), err))
+		return c.Fail("✗ Failed to reload rules: " + rpcerr.Reason(cmd.Context(), err))
 	}
-	c.Say(c.Tick() + " The key proxy read its rules again, without a restart and without dropping connections.")
-	c.Say("New or changed API keys still need `icebath egress restart`, because the proxy reads them only when it starts.", cli.Dim)
+	c.Say(c.Tick() + " Reloaded key proxy rules without dropping connections.")
+	c.Say("New or changed API keys still require `icebath egress restart`, because the proxy reads them only at startup.", cli.Dim)
 	return nil
 }
 
 func (e egress) status() *cobra.Command {
 	show := false
 	command := &cobra.Command{Use: "status", Short: "Show proxy status and tokens",
-		Long: "Shows whether iron-proxy is installed and running, where its files are, and which environment variable each stand-in token " +
-			"replaces. Tokens are shortened unless you pass --show-tokens.",
+		Long: "Show whether iron-proxy is installed and running, file paths, and stand-in token mappings. Tokens are masked unless --show-tokens is passed.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c := cli.NewConsole(cmd)
@@ -297,14 +290,14 @@ func (e egress) status() *cobra.Command {
 			}
 			process := c.Paint("Not running", cli.Dim)
 			if status.GetPid() != 0 {
-				process = fmt.Sprintf("Running as process %d", status.GetPid())
+				process = fmt.Sprintf("Running (PID %d)", status.GetPid())
 			}
 			c.Pairs("Key proxy", [][2]string{
 				{"Hide", c.OnOff(status.GetEnabled())},
 				{"Program", or(status.GetBinary(), "Not installed")},
-				{"Version", or(strings.TrimPrefix(status.GetVersion(), "v"), "Not known")},
-				{"Settings", or(status.GetConfig(), "Not written yet")},
-				{"Certificate", or(status.GetAuthority(), "Not made yet")},
+				{"Version", or(strings.TrimPrefix(status.GetVersion(), "v"), "Unknown")},
+				{"Settings", or(status.GetConfig(), "Not written")},
+				{"Certificate", or(status.GetAuthority(), "Not generated")},
 				{"Port", fmt.Sprint(status.GetPort())},
 				{"Process", process},
 				{"Listening", c.YesNo(status.GetListening())},
@@ -316,19 +309,19 @@ func (e egress) status() *cobra.Command {
 				c.Say("Tokens", cli.Bold)
 				table(c, mappings, show)
 				if show {
-					c.Say(c.Paint("⚠", cli.Yellow) + " The stand-in tokens are printed in full above, and your shell history may keep them. Clear it after this command.")
+					c.Say(c.Paint("⚠", cli.Yellow) + " Stand-in tokens are shown in full above and may be recorded in shell history. Clear it after running this command.")
 				}
 			}
 			if uncovered := status.GetUncovered(); len(uncovered) > 0 {
 				c.Blank()
-				c.Say(c.Paint("The proxy does not cover these providers", cli.Yellow) + ". Their real keys are still visible inside the sandbox:")
+				c.Say(c.Paint("Uncovered providers", cli.Yellow) + " (real keys remain visible inside the sandbox):")
 				for _, name := range uncovered {
 					c.Say("  - " + name)
 				}
 			}
 			return nil
 		}}
-	command.Flags().BoolVar(&show, "show-tokens", false, "Print the tokens in full, where your shell history may keep them")
+	command.Flags().BoolVar(&show, "show-tokens", false, "Print full tokens (may be recorded in shell history)")
 	return command
 }
 
@@ -347,7 +340,7 @@ func (e egress) config(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	if status.GetConfig() == "" {
-		c.Say("✗ There is no proxy.yaml yet. Run `icebath egress setup` to write it.", cli.Red)
+		c.Say("✗ No proxy.yaml found. Run `icebath egress setup` to create it.", cli.Red)
 		return cli.Exit(1)
 	}
 	c.Say(status.GetConfig())

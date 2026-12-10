@@ -16,44 +16,44 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Why a run was made, as the record and the audit log say it
+// Cleanup run trigger reasons.
 const (
 	BySessionEnd = "session_end"
 	BySchedule   = "schedule"
 	ByPerson     = "person"
 )
 
-// What a run does with a tracked path
+// Cleanup action dispositions for tracked entries.
 const (
-	// Deleted without asking
+	// Delete automatically.
 	Auto = "auto"
-	// Deleted once a user says so
+	// Delete after user confirmation.
 	Ask = "ask"
-	// Left tracked until it is due
+	// Retain until retention threshold is met.
 	Keep = "keep"
-	// Never deleted, and dropped from the record, Why saying why
+	// Exclude from deletion and drop from tracking, with Why set.
 	Drop = "drop"
-	// Gone already, and dropped from the record
+	// Already missing on disk, drop from tracking.
 	Gone = "gone"
 )
 
-// One tracked path as a run sees it
+// Item pairs a tracked Entry with its evaluated cleanup disposition.
 type Item struct {
 	Entry
-	// Whole days since it was tracked
+	// Full days elapsed since tracking started.
 	Days int
-	// What a run does with it, one of Auto, Ask, Keep, Drop and Gone
+	// Planned disposition: Auto, Ask, Keep, Drop, or Gone.
 	Due string
-	// Why it is dropped, a phrase, empty for one that is not
+	// Reason for Drop disposition, or empty otherwise.
 	Why string
 }
 
-// What a run would do now, nothing changed: each tracked path by what becomes of it
+// Plan stores evaluated dispositions for all tracked entries.
 type Plan struct {
 	Items []Item
 }
 
-// The items of the plan a run does the thing to
+// Plan.Of returns all items in the plan matching due.
 func (p Plan) Of(due string) []Item {
 	var out []Item
 	for _, item := range p.Items {
@@ -64,7 +64,7 @@ func (p Plan) Of(due string) []Item {
 	return out
 }
 
-// Bytes the items hold
+// Bytes sums the sizes of items.
 func Bytes(items []Item) int64 {
 	var total int64
 	for _, item := range items {
@@ -73,12 +73,12 @@ func Bytes(items []Item) int64 {
 	return total
 }
 
-// Whole days the duration holds, as alpha counts the age of what it tracks
+// days truncates age to full 24-hour days.
 func days(age time.Duration) time.Duration {
 	return age.Truncate(24 * time.Hour)
 }
 
-// What becomes of one tracked path now: gone, dropped with why, due without asking or once asked, or kept for later
+// judge evaluates a single tracked entry against current filesystem state and retention rules.
 func (c *Cleanup) judge(ctx context.Context, cfg *config.Config, entry Entry, now time.Time) Item {
 	age := days(now.Sub(entry.At))
 	item := Item{Entry: entry, Days: int(age / (24 * time.Hour)), Due: Keep}
@@ -89,33 +89,33 @@ func (c *Cleanup) judge(ctx context.Context, cfg *config.Config, entry Entry, no
 		item.Due = Gone
 		return item
 	case err != nil:
-		item.Due, item.Why = Drop, "it can't be looked at: "+err.Error()
+		item.Due, item.Why = Drop, "stat failed: "+err.Error()
 		return item
 	case info.Mode()&os.ModeSymlink != 0:
-		item.Due, item.Why = Drop, "a link stands in its place now"
+		item.Due, item.Why = Drop, "replaced by a symbolic link"
 		return item
 	case !c.inside(cfg, entry, resolved):
-		item.Due, item.Why = Drop, "it lies outside the folders disk cleanup may clean in"
+		item.Due, item.Why = Drop, "outside allowed cleanup directories"
 		return item
 	}
 	if why := c.never(ctx, cfg, resolved, entry.Root); why != "" {
 		item.Due, item.Why = Drop, why
 		return item
 	}
-	// What was guessed to be test output or job output is guessed again, as alpha does, since what lies around it may have changed
+	// Re-evaluate inferred test and cron-output categories in case surrounding state changed.
 	if entry.Category == Test || entry.Category == CronOutput {
 		if again := c.guess(ctx, cfg, resolved, entry.Root); again != entry.Category {
-			item.Due, item.Why = Drop, "it is no longer "+map[string]string{Test: "a test file", CronOutput: "output of a job"}[entry.Category]
+			item.Due, item.Why = Drop, "no longer "+map[string]string{Test: "a test file", CronOutput: "scheduled job output"}[entry.Category]
 			return item
 		}
 	}
 	size, modified, _, err := measure(entry.Path)
 	if err != nil {
-		item.Due, item.Why = Drop, "it can't be measured: "+err.Error()
+		item.Due, item.Why = Drop, "measurement failed: "+err.Error()
 		return item
 	}
 	if modified.After(entry.Modified.Add(time.Second)) || !entry.Dir && size != entry.Size {
-		item.Due, item.Why = Drop, "it changed since icebath last left it"
+		item.Due, item.Why = Drop, "modified externally since last tracked"
 		return item
 	}
 	item.Size = size
@@ -129,7 +129,7 @@ func (c *Cleanup) judge(ctx context.Context, cfg *config.Config, entry Entry, no
 	return item
 }
 
-// What a run would do now, changing nothing
+// Plan evaluates all tracked entries without modifying files or records.
 func (c *Cleanup) Plan(ctx context.Context, cfg *config.Config) (Plan, error) {
 	record, err := c.Load(cfg)
 	if err != nil {
@@ -143,7 +143,7 @@ func (c *Cleanup) Plan(ctx context.Context, cfg *config.Config) (Plan, error) {
 	return plan, nil
 }
 
-// Runs held for one profile at a time, false when one goes on
+// hold acquires an in-process run lock for profile, returning false if already running.
 func (c *Cleanup) hold(profile string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -160,16 +160,15 @@ func (c *Cleanup) release(profile string) {
 	delete(c.running, profile)
 }
 
-// Error of a run asked for while one goes on
-var ErrRunning = errors.New("A cleanup of this profile is going on already. Wait for it to end.")
+// ErrRunning indicates a cleanup pass is already active for the profile.
+var ErrRunning = errors.New("a cleanup pass for this profile is already in progress")
 
-// Deletes what is due without asking: test files, temporary files and output of jobs old enough. Drops from the record what is gone and
-// what may never go, saying why in the audit log. Keeps the rest. What it did is kept as the last run of the record
+// Run deletes all entries with Auto disposition, prunes Gone and Drop entries, and updates the profile record.
 func (c *Cleanup) Run(ctx context.Context, cfg *config.Config, why string) (Run, error) {
 	return c.sweep(ctx, cfg, why, func(item Item) bool { return item.Due == Auto })
 }
 
-// Deletes one tracked path whatever its kind, a person having said so, unless it may never go: what came of it
+// Delete deletes a single tracked path on explicit user request unless protected.
 func (c *Cleanup) Delete(ctx context.Context, cfg *config.Config, path string) (Run, error) {
 	resolved := fsx.Resolved(fsx.ExpandHome(path))
 	record, err := c.Load(cfg)
@@ -177,15 +176,14 @@ func (c *Cleanup) Delete(ctx context.Context, cfg *config.Config, path string) (
 		return Run{}, err
 	}
 	if !slices.ContainsFunc(record.Entries, func(e Entry) bool { return e.Path == resolved }) {
-		return Run{}, fmt.Errorf("Disk cleanup does not track %s. /disk-cleanup status lists what it tracks.", path)
+		return Run{}, fmt.Errorf("Path %s is not tracked by disk cleanup. Run /disk-cleanup status to list tracked paths.", path)
 	}
 	return c.sweep(ctx, cfg, ByPerson, func(item Item) bool {
 		return item.Path == resolved && (item.Due == Auto || item.Due == Ask || item.Due == Keep)
 	})
 }
 
-// One pass over the record: what chosen picks deleted, a checkpoint of each project holding some of it taken first, the folders it emptied
-// up to where it was tracked removed. What is gone or dropped leaves the record, the rest stays
+// sweep executes a cleanup pass over entries matching chosen and updates the profile record.
 func (c *Cleanup) sweep(ctx context.Context, cfg *config.Config, why string, chosen func(item Item) bool) (Run, error) {
 	profile := cfg.Profile()
 	if !c.hold(profile) {
@@ -233,8 +231,7 @@ func (c *Cleanup) sweep(ctx context.Context, cfg *config.Config, why string, cho
 	return run, err
 }
 
-// Deletes the items, a snapshot of each checkpoints project holding some taken first when the settings ask for it so /rollback brings them
-// back, and the folders each leaves empty removed up to the folder it was tracked under: the paths deleted
+// delete checkpoints affected projects when enabled, removes matching paths and empty parent directories, and returns deleted paths.
 func (c *Cleanup) delete(ctx context.Context, cfg *config.Config, items []Item, run *Run) []string {
 	store := checkpoints.Open(cfg)
 	snap := cfg.GetBool(diskcleanupconfig.Checkpoints) && store.Enabled()
@@ -276,8 +273,7 @@ func (c *Cleanup) delete(ctx context.Context, cfg *config.Config, items []Item, 
 	return deleted
 }
 
-// Removes the folder and those above it that the deletion left empty, up to the folder the path was tracked under and never a folder a
-// feature keeps or icebath's own: how many went
+// emptied removes empty parent directories up to root, stopping before protected directories, and returns the count removed.
 func (c *Cleanup) emptied(ctx context.Context, cfg *config.Config, dir, root string) int {
 	removed := 0
 	for ; dir != root && fsx.Within(dir, root) && dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
@@ -297,29 +293,29 @@ func (c *Cleanup) emptied(ctx context.Context, cfg *config.Config, dir, root str
 	return removed
 }
 
-// One kind of what is tracked: how many and their bytes
+// Total aggregates tracked entry count and byte size for one category.
 type Total struct {
 	Category string
 	Count    int
 	Size     int64
 }
 
-// What is tracked for a profile, as status shows it
+// Status summarizes tracked storage usage and run history for a profile.
 type Status struct {
-	// Each kind, the largest first
+	// Categories sorted by descending size.
 	Categories []Total
-	// The ten largest tracked paths still there
+	// Up to 10 largest existing tracked paths.
 	Largest []Entry
 	Tracked int
 	Size    int64
-	// What the cleanup freed since the record began, its last run, and when the schedule runs next, zero for never
+	// Cumulative bytes freed, deleted count, last run summary, and next scheduled run (zero if disabled).
 	Freed   int64
 	Deleted int
 	Last    *Run
 	Next    time.Time
 }
 
-// What is tracked for the profile, and what the cleanup did so far
+// Status computes current tracked storage statistics for the active profile.
 func (c *Cleanup) Status(cfg *config.Config) (Status, error) {
 	record, err := c.Load(cfg)
 	if err != nil {
@@ -345,7 +341,7 @@ func (c *Cleanup) Status(cfg *config.Config) (Status, error) {
 	return s, nil
 }
 
-// When the schedule cleans the profile next, zero when it is off
+// next returns the next scheduled cleanup time, or zero if scheduled cleanup is disabled.
 func (c *Cleanup) next(cfg *config.Config, record Record) time.Time {
 	every := cfg.GetDuration(diskcleanupconfig.Every)
 	if !cfg.GetBool(diskcleanupconfig.Enabled) || every <= 0 {
@@ -357,7 +353,7 @@ func (c *Cleanup) next(cfg *config.Config, record Record) time.Time {
 	return record.Scheduled.Add(every)
 }
 
-// Whether the schedule is due to clean the profile now
+// Due reports whether a scheduled cleanup pass is due for the active profile.
 func (c *Cleanup) Due(cfg *config.Config) bool {
 	record, err := c.Load(cfg)
 	if err != nil {

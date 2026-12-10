@@ -1,4 +1,4 @@
-// /refine: a review of the session the user asks for, of memory and the skills, with a focus of theirs
+// Package slash implements the /refine command for on-demand session reviews.
 package slash
 
 import (
@@ -37,7 +37,7 @@ func (c commands) refine(ctx context.Context, call *slash.Call) (string, error) 
 		return "", errors.New("Nothing to refine yet. Send a message first.")
 	}
 	if call.Config == nil {
-		return "", errors.New("The settings of this session could not be read, so nothing was reviewed.")
+		return "", errors.New("Could not read the session settings, so nothing was reviewed.")
 	}
 	conversation, err := c.memory.Host().Conversation(ctx, call.Config, call.SessionID, sessions.Model)
 	if err != nil {
@@ -56,9 +56,9 @@ func (c commands) refine(ctx context.Context, call *slash.Call) (string, error) 
 	case err != nil:
 		return "", err
 	case !started:
-		return "A review of this session is already running. You are told what it saved when it ends.", nil
+		return "A review of this session is already running. You will see what it saved when it finishes.", nil
 	case focus != "":
-		return fmt.Sprintf("Reviewing this session, focused on “%s”. You are told what it saved when it ends.", focus), nil
+		return fmt.Sprintf("Reviewing this session, focused on “%s”. You will see what it saved when it finishes.", focus), nil
 	}
-	return "Reviewing this session. You are told what it saved when it ends.", nil
+	return "Reviewing this session. You will see what it saved when it finishes.", nil
 }

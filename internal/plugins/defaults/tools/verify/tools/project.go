@@ -19,13 +19,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Name of the tool that runs a project's recipe
+// Project is the verify_project tool name.
 const Project = "verify_project"
 
-// Longest a run of the tool may take: every step at its own limit, then the wait for the app to answer
+// projectTimeout caps the total duration of a verify_project call.
 const projectTimeout = 30 * time.Minute
 
-// The tool that has the agent build, test and start a project the way Verify in the app does
+// project returns the verify_project tool definition.
 func (r *registrant) project() tools.Def {
 	return tools.Def{
 		Name:    Project,
@@ -35,20 +35,20 @@ func (r *registrant) project() tools.Def {
 		Group:   verifyconfig.Group,
 		Icon:    tools.IconShell,
 		Subject: "path",
-		Schema: tools.Schema("Works out how the project in a folder is set up, built, tested and started, or reads its saved recipe in "+
-			".icebath/environment.json, then runs the bootstrap, build and test steps, starts the app in the background, waits until it "+
-			"answers and stops it. A run that passes records verification evidence for the workspace. Use it after changing a project to "+
-			"check the change end to end. For one quick test command, run that command in the terminal instead. Returns the recipe and how "+
-			"each step went as JSON.", []string{}, map[string]any{
+		Schema: tools.Schema("Detects how the project in a folder is set up, built, tested, and started (or reads its saved recipe in "+
+			".icebath/environment.json), then runs the bootstrap, build, and test steps, starts the app in the background, waits until it "+
+			"responds, and stops it. A passing run records verification evidence for the workspace. Use it after changing a project to "+
+			"check the change end to end. For one quick test command, run that command in the terminal instead. Returns the recipe and step "+
+			"results as JSON.", []string{}, map[string]any{
 			"path": tools.Property("string", "Project folder (default: the working directory)"),
 			"phases": map[string]any{"type": "array", "items": map[string]any{"type": "string", "enum": Steps},
 				"description": "Steps to run (default: all)"},
 			"skip_start":    tools.Property("boolean", "Run the steps without starting the app"),
-			"detect_only":   tools.Property("boolean", "Only return the recipe, running nothing"),
+			"detect_only":   tools.Property("boolean", "Only return the recipe without running anything"),
 			"save":          tools.Property("boolean", "Save the recipe as .icebath/environment.json in the project"),
 			"port":          tools.Property("integer", "Port for requests to the started app, overriding the recipe's port"),
 			"timeout":       tools.Property("number", "Time limit per step command, in seconds"),
-			"ready_timeout": tools.Property("number", "Longest wait for the started app to answer, in seconds"),
+			"ready_timeout": tools.Property("number", "Maximum wait time for the started app to respond, in seconds"),
 		}),
 		Handler:  r.verify,
 		Check:    func(env *tools.Env) bool { return r.lacks(env) == "" },
@@ -56,27 +56,26 @@ func (r *registrant) project() tools.Def {
 		Effect:   tools.MayChange,
 		Fallible: true,
 		Timeout:  projectTimeout,
-		// The turn that changed code asks for it by name before it ends
+		// Referenced by name in verification nudges.
 		Search: tools.Listed,
-		// It runs the build, test and start commands of a recipe the agent may write, so it goes with the terminal
+		// Runs shell commands from recipes, so it follows terminal permissions.
 		Runs: tools.RunsCode,
 	}
 }
 
-// Whether the session is offered the tool: it can run there, the profile did not turn it off, and it is not held back with the terminal
+// offered reports whether verify_project is available, enabled, and permitted in env.
 func (r *registrant) offered(env *tools.Env) bool {
 	return r.lacks(env) == "" && !slices.Contains(env.Config.GetStringSlice(toolsconfig.Disabled), Project) && !r.tools.Withholds(env, Project)
 }
 
-// What the tool lacks to run: its steps run on this machine, so a session whose commands run in a sandbox or on another machine never
-// reaches past it through them
+// lacks returns the reason verify_project cannot run in env, or "" if local execution is available.
 func (r *registrant) lacks(env *tools.Env) string {
 	backend, err := r.terminal.Configured(env.Config)
 	switch {
 	case err != nil:
 		return terminal.RedactError(err.Error())
 	case backend.Remote || backend.Container:
-		return "It needs the terminal to run on this computer."
+		return "Requires a local terminal backend."
 	}
 	return ""
 }
@@ -85,12 +84,11 @@ func (r *registrant) verify(ctx context.Context, call *tools.Call) string {
 	env := call.Env
 	o := Defaults()
 	path, _ := call.Args["path"].(string)
-	// A path the agent names, or none, is of the working directory of the session's commands, the folder they last ended in otherwise the
-	// session's, as the file tools read one. Never of the server's own
+	// Resolve relative or empty paths against the session's terminal directory rather than the server process cwd.
 	if path = fsx.ExpandHome(strings.TrimSpace(path)); !filepath.IsAbs(path) {
 		base := cmp.Or(r.terminal.Folder(env.Config, call.SessionID), env.Cwd)
 		if base == "" {
-			return tools.ErrorResult(errors.New("This session has no working folder, so give the project folder's absolute path."))
+			return tools.ErrorResult(errors.New("This session does not have a working directory. Provide an absolute project path."))
 		}
 		path = filepath.Join(base, path)
 	}
@@ -112,14 +110,13 @@ func (r *registrant) verify(ctx context.Context, call *tools.Call) string {
 	if seconds, ok := call.Args["ready_timeout"].(float64); ok && seconds > 0 {
 		o.ReadyTimeout = time.Duration(seconds * float64(time.Second))
 	}
-	// The recipe's commands are the model's to choose through the project's files, so each goes past the approvals as a command of the
-	// terminal does, and the recipe is saved only where a file tool may write
+	// Gate recipe commands through command approvals and manifest writes through file write permissions.
 	var notes []string
-	// What the user reads of a command the approvals refused, in place of the refusal the model reads
+	// User-facing summary when command approval rejects a recipe command.
 	held := ""
 	o.Allow = func(command string) error {
 		if env.Command == nil {
-			return errors.New("Command not run: no approval system can check it in this session.")
+			return errors.New("Command not run: no command approval handler is configured for this session.")
 		}
 		verdict := env.Command(ctx, command, fsx.Resolved(path), false)
 		if refusal := verdict.Refusal; refusal != nil {
@@ -148,8 +145,7 @@ func (r *registrant) verify(ctx context.Context, call *tools.Call) string {
 	return tools.JSON(answer(report, notes))
 }
 
-// What the tool answers of a report: the recipe and where it came from, the file it was saved to, how each step went, and how the
-// approvals let its commands through
+// answer formats a Run report and approval notes as the JSON tool response.
 func answer(report *Report, notes []string) any {
 	source := "detected"
 	if report.Manifest {
@@ -172,7 +168,7 @@ func answer(report *Report, notes []string) any {
 	return out
 }
 
-// Steps of a result that did not pass, in words
+// failed joins failed phase names with commas.
 func failed(result *recipes.Result) string {
 	var names []string
 	for _, p := range result.Phases {

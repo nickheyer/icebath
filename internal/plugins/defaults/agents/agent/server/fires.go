@@ -2,7 +2,7 @@ package server
 
 import "github.com/nickheyer/icebath/v2/internal/hooks"
 
-// The moments of the agent the hook points hear of, which the hooks screen and Doctor say of each point
+// Fires describes all agent hook points for the hooks UI and Doctor.
 var Fires = []hooks.Site{
 	{Point: hooks.PreLLMCall, By: "the agent", When: "before the agent starts answering a message"},
 	{Point: hooks.TransformLLMOutput, By: "the agent", When: "before the final answer is displayed"},

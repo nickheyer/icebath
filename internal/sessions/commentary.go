@@ -11,15 +11,12 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// Commenting is a registrant that says whether the transcripts of a profile show the notes a model writes between steps apart from its
-// reasoning, such as the agent, whose setting that is
+// Commenting is implemented by registrants that control whether transcripts display intermediate model commentary separately from reasoning.
 type Commenting interface {
 	ShowsCommentary(cfg *config.Config) bool
 }
 
-// Commentary reports whether a transcript read with the settings shows the notes a model wrote between steps apart from its reasoning: the
-// answer of the first registrant implementing Commenting, in this registry or one nested in it, and false when none answers, so no note
-// shows. A registry nested in the host asks the host registry.
+// Commentary returns whether transcripts under cfg display model commentary separately, delegating to the host registry if nested.
 func (r *Registry) Commentary(cfg *config.Config) bool {
 	if r.host != nil && &r.host.Registry != r {
 		return r.host.Registry.Commentary(cfg)
@@ -28,8 +25,7 @@ func (r *Registry) Commentary(cfg *config.Config) bool {
 	return shows
 }
 
-// commenting returns the answer of the first registrant implementing Commenting in this registry or one nested in it, and false when none
-// does
+// commenting queries the first Commenting registrant in r or any nested registry.
 func (r *Registry) commenting(cfg *config.Config) (bool, bool) {
 	for _, registrant := range r.registrants {
 		switch found := registrant.(type) {
@@ -44,9 +40,7 @@ func (r *Registry) commenting(cfg *config.Config) (bool, bool) {
 	return false, false
 }
 
-// Without returns the reasoning without each whole-line occurrence of a commentary text, the longest texts first: one that starts the
-// reasoning or a line and ends it or a line. What stood on either side is joined by a blank line when a blank line stood on either side of
-// it, by a line break otherwise, and by nothing at either end. A text inside a line stays, and so does the reasoning between occurrences
+// Without removes full-line occurrences of commentary strings from reasoning (longest first), preserving blank-line spacing around remaining content.
 func Without(reasoning string, commentary []string) string {
 	texts := slices.DeleteFunc(slices.Clone(commentary), func(text string) bool { return text == "" })
 	slices.SortStableFunc(texts, func(a, b string) int { return cmp.Or(cmp.Compare(len(b), len(a)), strings.Compare(a, b)) })
@@ -79,12 +73,8 @@ func Without(reasoning string, commentary []string) string {
 	return remaining
 }
 
-// Project returns the agent message as a reader is shown it, a copy when anything of it changes: Commentary holds the notes the model wrote
-// between steps as visible shows them while enabled, those it shows nothing of left out, and none otherwise, and ShownReasoning the
-// reasoning without them either way, so a profile that hides them never reads them in the reasoning. The reasoning of the copy is empty too
-// when nothing else is left of it.
-// A text that holds a note as well as more than the model's own prose is shown as visible shows it, and a note it starts with shows in it
-// alone. Any other message, and a hidden one, comes back as it is, and a copy projected again stays as it was
+// Project returns a copy of an assistant message with commentary extracted and scrubbed from ShownReasoning (and Shown when commentary prefixes or lines appear in Text).
+// Non-assistant, hidden, or commentary-free messages are returned unchanged.
 func Project(m *sessionsv1.Message, enabled bool, visible func(string) string) *sessionsv1.Message {
 	if m.GetRole() != sessionsv1.Role_ROLE_ASSISTANT || m.GetDisplay() == "hidden" || len(m.GetCommentary()) == 0 {
 		return m
@@ -112,7 +102,7 @@ func Project(m *sessionsv1.Message, enabled bool, visible func(string) string) *
 	}
 	content := cmp.Or(m.GetShown(), m.GetText())
 	holds := slices.ContainsFunc(raw, func(text string) bool { return strings.Contains(content, text) })
-	// A note that stands only inside a line of the text is the model's own prose saying the same, which the text keeps as it is
+	// Leave inline substring matches untouched in Text.
 	if holds && Without(content, raw) != content {
 		out.Shown = visible(content)
 		if slices.ContainsFunc(raw, func(text string) bool { return strings.HasPrefix(content, text) }) {

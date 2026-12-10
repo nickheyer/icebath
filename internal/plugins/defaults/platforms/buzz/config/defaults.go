@@ -9,7 +9,7 @@ import (
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 )
 
-// What of access Buzz has: channels where people name the account, and people known by their public key
+// Shape defines Buzz access rules: channels with mentions and users identified by Nostr public key.
 var Shape = access.Shape{Env: "BUZZ", Groups: true, Mentions: true, ID: "an npub, or a public key of 64 hex digits"}
 
 func Register(cfg *config.Config) {

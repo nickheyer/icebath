@@ -1,5 +1,4 @@
-// The Hooks page lists every hook under the event it runs on and shows whether it may run, lists every webhook and shows whether its posts
-// are signed, adds either in a flow, opens a page for each, checks every hook, tests an event, and shows the options for the area
+// Hooks screen for viewing, adding, approving, testing, and configuring hooks, folders, and webhooks.
 package app
 
 import (
@@ -31,10 +30,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen ID for the Hooks page
+// Screen is the ID for the Hooks screen.
 const Screen = "hooks"
 
-// Keymap context for the hook rows
+// hooksContext is the keymap context for hook rows.
 const hooksContext = "hooks"
 
 var actions = []keys.Action{
@@ -44,13 +43,13 @@ var actions = []keys.Action{
 		Default: []string{"c"}},
 }
 
-// Page headings besides the events: the webhooks, then the options
+// List section headings for webhooks and options.
 const (
 	webhooksGroup = "Webhooks"
 	optionsGroup  = "Options"
 )
 
-// Screen argument words that open a view over the page: a hook, a webhook or an options section by prefix, or a job by name
+// Screen argument prefixes and action names.
 const (
 	hookOf        = "hook:"
 	webhookOf     = "webhook:"
@@ -91,13 +90,13 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	}}
 }
 
-// The Hooks page for one profile, and the views it opened over itself
+// page manages the Hooks screen state and child views for one profile.
 type page struct {
 	kit      *tui.Kit
 	service  hooksv1connect.HooksServiceClient
 	settings configv1connect.ConfigServiceClient
 	tools    *tools
-	// Profile shown on the page, or the profile in use when empty
+	// Profile name shown, or empty to use the active profile.
 	profile string
 	hub     *cards.Hub
 	list    *cards.List
@@ -105,16 +104,15 @@ type page struct {
 	listing *hooksv1.ListResponse
 	loaded  bool
 	err     error
-	// Rows as last listed
+	// Current list rows.
 	rows []row
-	// Lists of the pages opened over the page, read again with it
+	// Open child views refreshed with the main list.
 	views cards.Watched
-	// Row to select once the hooks are read again: a hook by its event and command, a folder by its name, a webhook by its key
+	// Row key to focus after the next reload.
 	focus string
 }
 
-// Page row: a hook, a hook folder, a webhook, a row that adds a hook or a webhook, something done to every hook, an option, an options
-// section or the advanced options row
+// row represents one entry in the Hooks list.
 type row struct {
 	hook       *hooksv1.Hook
 	folder     *hooksv1.Folder
@@ -127,8 +125,7 @@ type row struct {
 	advanced   bool
 }
 
-// act is something a row does: its name, what it does, the word on its button, and whether it opens its own view. state is the row's
-// value cell, and lines are the detail lines above about, such as the hook's state that allowing it changes. Both are empty for most acts.
+// act describes an actionable row or button on a Hooks or detail page.
 type act struct {
 	title, about, verb string
 	opens              bool
@@ -137,7 +134,7 @@ type act struct {
 	lines              []string
 }
 
-// Shows the page, then reads the hooks, the tools they may name and the options. An argument opens what it names over the page
+// open initializes the Hooks list, loads tools and options, and opens any requested subview.
 func (p *page) open(argument string) tea.Cmd {
 	t := p.kit.Env.Theme
 	p.list = cards.NewList(p.kit.Env, cards.ListSpec{
@@ -189,7 +186,7 @@ func (p *page) open(argument string) tea.Cmd {
 			"hub.remove": func(l *cards.List, i int) tea.Cmd { return p.remove(l, p.rows[i]) },
 			"hub.add":    func(*cards.List, int) tea.Cmd { return p.addHook() },
 			"hub.refresh": func(*cards.List, int) tea.Cmd {
-				p.hub.Busy("Reading the hooks...")
+				p.hub.Busy("Loading hooks...")
 				return tea.Batch(p.read(func() tea.Cmd {
 					p.hub.Quiet()
 					return nil
@@ -207,8 +204,8 @@ func (p *page) open(argument string) tea.Cmd {
 	p.hub = hub
 	p.options = configapp.NewRows(p.kit, hub, p.settings, p.profile)
 	p.options.Watch(p.list)
-	// The argument may open an options section, so the options are read first
-	// The tool list only gives titles to the tools hooks run for, so a failed read leaves each name as written
+	// Load options before handling the screen argument, which may open an options section.
+	// Tool metadata is optional for displaying friendly titles, so continue on error.
 	titles := p.tools.load(p.kit, p.profile, func(error) tea.Cmd {
 		p.refresh()
 		return nil
@@ -218,7 +215,7 @@ func (p *page) open(argument string) tea.Cmd {
 	}))
 }
 
-// Opens what the argument names over the page
+// reach opens a subview or flow matching the screen argument.
 func (p *page) reach(argument string) tea.Cmd {
 	switch {
 	case argument == "":
@@ -252,14 +249,13 @@ func (p *page) reach(argument string) tea.Cmd {
 	case strings.HasPrefix(argument, sectionOf):
 		return p.sectionPage(strings.TrimPrefix(argument, sectionOf))
 	}
-	return p.hub.Fail("The Hooks page has nothing called " + argument + ".")
+	return p.hub.Fail("No item named " + argument + " on the Hooks page.")
 }
 
-// Reads the hooks again
+// load refreshes the hooks list.
 func (p *page) load() tea.Cmd { return p.read(nil) }
 
-// read reads the hooks again, then runs then. A failed read raises its reason as a toast when the read before it went well, and on every
-// read with a then, such as a refresh the user asked for, so the reads on focus do not repeat it.
+// read fetches hooks from the server, runs then, and displays new read errors as toasts.
 func (p *page) read(then func() tea.Cmd) tea.Cmd {
 	return tui.Async(func() func() tea.Cmd {
 		listing, err := p.service.List(p.kit.Env.Ctx, &hooksv1.ListRequest{Profile: p.profile})
@@ -282,7 +278,7 @@ func (p *page) read(then func() tea.Cmd) tea.Cmd {
 	})
 }
 
-// Shows the hooks as last read on the page and on every page opened over it, then selects the row waiting for focus
+// refresh updates the main list and child views and applies any pending row focus.
 func (p *page) refresh() {
 	p.list.Refresh()
 	p.views.Refresh()
@@ -297,7 +293,7 @@ func (p *page) refresh() {
 	}
 }
 
-// focusOf returns the key that selects a row after a reload: event and command for a hook, name for a folder, key for a webhook
+// focusOf returns the focus key for row r.
 func (p *page) focusOf(r row) string {
 	switch {
 	case r.hook != nil:
@@ -310,7 +306,7 @@ func (p *page) focusOf(r row) string {
 	return ""
 }
 
-// hook returns the hook with the event and command as last read, or nil
+// hook returns the loaded hook matching event and command, or nil.
 func (p *page) hook(event, command string) *hooksv1.Hook {
 	for _, hook := range p.listing.GetHooks() {
 		if hook.GetEvent() == event && hook.GetCommand() == command {
@@ -320,7 +316,7 @@ func (p *page) hook(event, command string) *hooksv1.Hook {
 	return nil
 }
 
-// webhook returns the webhook with the key as last read, or nil
+// webhook returns the loaded webhook matching key, or nil.
 func (p *page) webhook(key string) *hooksv1.Webhook {
 	for _, webhook := range p.listing.GetWebhooks() {
 		if webhook.GetKey() == key {
@@ -330,15 +326,14 @@ func (p *page) webhook(key string) *hooksv1.Webhook {
 	return nil
 }
 
-// Hooks under their events in the order the events are listed
+// sorted returns hooks ordered by event display position.
 func (p *page) sorted() []*hooksv1.Hook {
 	shell := slices.Clone(p.listing.GetHooks())
 	slices.SortStableFunc(shell, func(a, b *hooksv1.Hook) int { return shellconfig.Place(a.GetEvent()) - shellconfig.Place(b.GetEvent()) })
 	return shell
 }
 
-// order returns the page's rows after the hooks are read: the hooks by event, the add-hook row, the bulk actions while any hooks exist, the
-// hook folders, the webhooks and the add-webhook row, then the options, the long output section and the advanced options row
+// order builds the flat list of rows for the Hooks page.
 func (p *page) order() []row {
 	if !p.loaded || p.err != nil {
 		return nil
@@ -374,8 +369,7 @@ func (p *page) order() []row {
 	return rows
 }
 
-// acts returns the bulk actions on every hook: allowing those that wait for it when more than one waits, checking them all, and testing an
-// event
+// acts builds bulk action rows for approving pending hooks, checking, and testing.
 func (p *page) acts(shell []*hooksv1.Hook) []*act {
 	var out []*act
 	waiting := 0
@@ -390,22 +384,21 @@ func (p *page) acts(shell []*hooksv1.Hook) []*act {
 		}
 	}
 	if waiting > 1 {
-		out = append(out, &act{title: "Accept", about: "Lets each hook that is not allowed run, with your full rights.", verb: "allow",
+		out = append(out, &act{title: "Accept", about: "Approve all pending hooks to run with your user permissions.", verb: "allow",
 			run: func(l *cards.List) tea.Cmd {
-				l.Confirm(cards.Question{Text: "Allow " + strs.Count(waiting, "hook") + " to run? Each runs with your full rights when its event happens.",
+				l.Confirm(cards.Question{Text: "Approve " + strs.Count(waiting, "hook") + "? Each runs with your user permissions when its event fires.",
 					Verb: "Allow"}, p.acceptAll)
 				return nil
 			}})
 	}
 	return append(out,
-		&act{title: "Check", about: "Checks that each hook can run, is allowed, is unchanged and answers well.", verb: "check",
+		&act{title: "Check", about: "Verify that every hook is runnable, approved, unchanged, and returns valid output.", verb: "check",
 			run: func(*cards.List) tea.Cmd { return p.checkAll() }},
-		&act{title: "Test", about: "Runs every hook for an event once, on a sample event.", verb: "test", opens: true,
+		&act{title: "Test", about: "Run all hooks for an event once using a sample payload.", verb: "test", opens: true,
 			run: func(*cards.List) tea.Cmd { return p.testEvent() }})
 }
 
-// Heading a row is listed under: a hook the title of its event, the rows after the hooks none so they sit with them, the webhooks theirs,
-// and the options theirs
+// group returns the section heading for row r.
 func (p *page) group(r row) string {
 	switch {
 	case r.hook != nil:
@@ -420,7 +413,7 @@ func (p *page) group(r row) string {
 	return ""
 }
 
-// cells returns a row's cells: its name, a mark on a changed value or on a row that opens, and its state or value
+// cells formats display columns for row r.
 func (p *page) cells(r row) []string {
 	t := p.kit.Env.Theme
 	opens := render.Dim(t.Glyphs.Forward, t)
@@ -448,7 +441,7 @@ func (p *page) cells(r row) []string {
 	return cells
 }
 
-// hookState colours a hook state by meaning: good when allowed, warm when not allowed, bad otherwise
+// hookState colors a hook status label.
 func hookState(state string, t theme.Theme) string {
 	switch state {
 	case "Allowed":
@@ -459,7 +452,7 @@ func hookState(state string, t theme.Theme) string {
 	return render.Bad(state, t)
 }
 
-// State of a webhook in its words, dim while its posts are not signed
+// webhookState dims unsigned webhook status labels.
 func webhookState(webhook *hooksv1.Webhook, t theme.Theme) string {
 	if webhook.GetSigned() {
 		return webhook.GetState()
@@ -467,7 +460,7 @@ func webhookState(webhook *hooksv1.Webhook, t theme.Theme) string {
 	return render.Dim(webhook.GetState(), t)
 }
 
-// inside counts the settings in a section and how many were changed, for the row that opens it
+// inside summarizes setting counts and file overrides for a subsection.
 func (p *page) inside(key string) string {
 	everyday, advanced := p.options.Own(key)
 	all := append(everyday, advanced...)
@@ -484,7 +477,7 @@ func (p *page) inside(key string) string {
 	return said
 }
 
-// detail returns the lines under the list about the selected row, never repeating what the row or the first line says
+// detail returns detail pane lines for row r.
 func (p *page) detail(r row) []string {
 	t := p.kit.Env.Theme
 	switch {
@@ -495,13 +488,13 @@ func (p *page) detail(r row) []string {
 	case r.webhook != nil:
 		return p.webhookFacts(r.webhook)
 	case r.addHook:
-		lines := []string{"Your own command that runs when the agent acts, such as a check before each tool call."}
+		lines := []string{"Custom command run on agent events, such as a pre-tool check."}
 		if roots := p.listing.GetRoots(); p.listing.GetFoldersOn() && len(roots) > 0 {
-			lines = append(lines, render.Dim("A folder with a HOOK.yaml dropped in "+roots[0]+" adds a hook too, once you allow it.", t))
+			lines = append(lines, render.Dim("Subfolders with a HOOK.yaml in "+roots[0]+" also register hooks once approved.", t))
 		}
 		return lines
 	case r.addWebhook:
-		return []string{"Send agent events to a URL, such as a webhook for your team's bot."}
+		return []string{"Send agent events to a URL, such as a team notification webhook."}
 	case r.act != nil:
 		return []string{r.act.about}
 	case r.setting != nil:
@@ -512,18 +505,18 @@ func (p *page) detail(r row) []string {
 	return nil
 }
 
-// hookFacts returns the lines under the list about a hook: what its event is, and what its state means for it
+// hookFacts formats detail lines describing a hook's event, approval state, and last run.
 func (p *page) hookFacts(hook *hooksv1.Hook) []string {
 	t := p.kit.Env.Theme
 	lines := []string{strs.Full(shellconfig.PointOf(hook.GetEvent()).About)}
 	switch {
 	case hook.GetChanged():
-		changed := strs.Line("Its script changed " + strs.On(hook.GetChangedNow().AsTime()))
-		lines = append(lines, render.Warm(changed+", after you allowed it. It still runs.", t))
+		changed := strs.Line("Script changed " + strs.On(hook.GetChangedNow().AsTime()))
+		lines = append(lines, render.Warm(changed+" after approval. It still runs.", t))
 	case hook.GetUnasked():
-		lines = append(lines, "It runs because Run without asking is on.")
+		lines = append(lines, "Runs automatically because Automatic approval is enabled.")
 	case !hook.GetAllowed():
-		lines = append(lines, "It doesn't run until you allow it.")
+		lines = append(lines, "Disabled until approved.")
 	}
 	if hook.GetUnfired() {
 		lines = append(lines, render.Warm(neverFired, t))
@@ -531,17 +524,16 @@ func (p *page) hookFacts(hook *hooksv1.Hook) []string {
 	return append(lines, p.lastLines(hook.GetLast())...)
 }
 
-// webhookFacts returns the lines under the list about a webhook: why it posts nothing, and the events nothing fires. Its address and events
-// follow as facts.
+// webhookFacts formats detail lines for a webhook's signing status and unfired events.
 func (p *page) webhookFacts(webhook *hooksv1.Webhook) []string {
 	var lines []string
 	if why := webhook.GetUnsigned(); why != "" {
-		lines = []string{render.Warm("It posts nothing, because "+why+". Set it in the profile's .env.", p.kit.Env.Theme)}
+		lines = []string{render.Warm("No events posted because "+why+". Set it in the profile .env.", p.kit.Env.Theme)}
 	}
 	return append(lines, p.unfiredLines(webhook.GetUnfired())...)
 }
 
-// hints returns the buttons for the selected row: what enter does, the hook keys on a hook, remove where a row can be removed, then add
+// hints returns key hints for the row at index i.
 func (p *page) hints(i int) []wm.Hint {
 	add := wm.Hint{Action: "hub.add", Label: "add"}
 	if i < 0 || i >= len(p.rows) {
@@ -551,7 +543,7 @@ func (p *page) hints(i int) []wm.Hint {
 	case r.hook != nil:
 		allow := "allow"
 		if r.hook.GetState() == "Allowed" && !r.hook.GetUnasked() {
-			allow = "stop allowing"
+			allow = "revoke"
 		}
 		return []wm.Hint{{Action: "hub.use", Label: "open"}, {Action: "hooks.allow", Label: allow}, {Action: "hooks.test", Label: "test"},
 			{Action: "hooks.check", Label: "check"}, {Action: "hub.remove", Label: "remove"}, add}
@@ -569,7 +561,7 @@ func (p *page) hints(i int) []wm.Hint {
 	return []wm.Hint{{Action: "hub.use", Label: "open"}, add}
 }
 
-// What enter does on a row
+// use handles the primary action on row r.
 func (p *page) use(l *cards.List, r row) tea.Cmd {
 	switch {
 	case r.hook != nil:
@@ -593,7 +585,7 @@ func (p *page) use(l *cards.List, r row) tea.Cmd {
 	return open()
 }
 
-// What ctrl+d does on a row: removes a hook or a webhook after a question, or puts a changed option back to its default
+// remove handles deleting a hook or webhook or resetting a setting.
 func (p *page) remove(l *cards.List, r row) tea.Cmd {
 	switch {
 	case r.hook != nil:
@@ -606,8 +598,7 @@ func (p *page) remove(l *cards.List, r row) tea.Cmd {
 	return nil
 }
 
-// withHook runs an action on the hook or hook folder in the selected row, and does nothing on any other row or on a folder when the action
-// has no folder handler
+// withHook runs a hook or folder handler on the selected row.
 func (p *page) withHook(do func(l *cards.List, hook *hooksv1.Hook) tea.Cmd, folder func(l *cards.List, f *hooksv1.Folder) tea.Cmd) func(*cards.List,
 	int) tea.Cmd {
 	return func(l *cards.List, i int) tea.Cmd {
@@ -623,7 +614,7 @@ func (p *page) withHook(do func(l *cards.List, hook *hooksv1.Hook) tea.Cmd, fold
 	}
 }
 
-// Sends one hook change, shows the hooks in the answer and says what was done. Then runs once the change is saved
+// change executes a mutation RPC, updates the listing, and runs then.
 func (p *page) change(send func(ctx context.Context) (*hooksv1.ChangeResponse, error), then func(response *hooksv1.ChangeResponse) tea.Cmd) tea.Cmd {
 	p.hub.Busy("Saving...")
 	return tui.Call(p.hub, func() (*hooksv1.ChangeResponse, error) {
@@ -639,15 +630,15 @@ func (p *page) change(send func(ctx context.Context) (*hooksv1.ChangeResponse, e
 	})
 }
 
-// Lets a hook run after the question, or stops an allowed one at once
+// toggle approves or revokes a hook.
 func (p *page) toggle(l *cards.List, hook *hooksv1.Hook) tea.Cmd {
 	if hook.GetState() == "Allowed" && !hook.GetUnasked() {
 		return p.change(func(ctx context.Context) (*hooksv1.ChangeResponse, error) {
 			return p.service.Revoke(ctx, &hooksv1.RevokeRequest{Profile: p.profile, Event: hook.GetEvent(), Command: hook.GetCommand()})
 		}, nil)
 	}
-	l.Confirm(cards.Question{Text: "Allow " + hook.GetCommand() + " to run on " + shellconfig.PointOf(hook.GetEvent()).Title + "? It runs with your full " +
-		"rights each time.", Verb: "Allow"}, func() tea.Cmd {
+	l.Confirm(cards.Question{Text: "Allow " + hook.GetCommand() + " to run on " + shellconfig.PointOf(hook.GetEvent()).Title + "? It runs with your user " +
+		"permissions each time.", Verb: "Allow"}, func() tea.Cmd {
 		return p.change(func(ctx context.Context) (*hooksv1.ChangeResponse, error) {
 			return p.service.Allow(ctx, &hooksv1.AllowRequest{Profile: p.profile, Event: hook.GetEvent(), Command: hook.GetCommand()})
 		}, nil)
@@ -655,10 +646,10 @@ func (p *page) toggle(l *cards.List, hook *hooksv1.Hook) tea.Cmd {
 	return nil
 }
 
-// Takes a hook out after the question, back on the page
+// removeHook confirms and removes a hook from config.
 func (p *page) removeHook(l *cards.List, hook *hooksv1.Hook) tea.Cmd {
-	l.Confirm(cards.Question{Text: "Remove " + hook.GetCommand() + " from " + shellconfig.PointOf(hook.GetEvent()).Title + "? It no longer runs, and " +
-		"its script stays on this computer.", Verb: "Remove", Deletes: true}, func() tea.Cmd {
+	l.Confirm(cards.Question{Text: "Remove " + hook.GetCommand() + " from " + shellconfig.PointOf(hook.GetEvent()).Title + "? It will no longer run, " +
+		"and its script remains on disk.", Verb: "Remove", Deletes: true}, func() tea.Cmd {
 		return p.change(func(ctx context.Context) (*hooksv1.ChangeResponse, error) {
 			return p.service.Remove(ctx, &hooksv1.RemoveRequest{Profile: p.profile, Event: hook.GetEvent(), Command: hook.GetCommand()})
 		}, func(*hooksv1.ChangeResponse) tea.Cmd {
@@ -668,9 +659,9 @@ func (p *page) removeHook(l *cards.List, hook *hooksv1.Hook) tea.Cmd {
 	return nil
 }
 
-// Takes a webhook out after the question, back on the page
+// removeWebhook confirms and removes a webhook from config.
 func (p *page) removeWebhook(l *cards.List, webhook *hooksv1.Webhook) tea.Cmd {
-	l.Confirm(cards.Question{Text: "Remove the webhook to " + webhook.GetUrl() + "? The address is no longer told what the agent does.",
+	l.Confirm(cards.Question{Text: "Remove the webhook to " + webhook.GetUrl() + "? Events will no longer be posted to this URL.",
 		Verb: "Remove", Deletes: true}, func() tea.Cmd {
 		p.hub.Busy("Saving...")
 		return tui.Call(p.hub, func() (*hooksv1.ChangeResponse, error) {
@@ -684,7 +675,7 @@ func (p *page) removeWebhook(l *cards.List, webhook *hooksv1.Webhook) tea.Cmd {
 	return nil
 }
 
-// Lets every hook that waits for it run, after the question
+// acceptAll approves all pending hooks.
 func (p *page) acceptAll() tea.Cmd {
 	p.hub.Busy("Saving...")
 	return tui.Call(p.hub, func() (*hooksv1.AcceptResponse, error) {
@@ -694,7 +685,7 @@ func (p *page) acceptAll() tea.Cmd {
 	})
 }
 
-// eventWords joins the event titles for a sentence
+// eventWords joins event titles into a readable list.
 func eventWords(events []string) string {
 	titles := make([]string, len(events))
 	for i, event := range events {

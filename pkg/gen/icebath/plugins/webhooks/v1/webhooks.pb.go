@@ -22,65 +22,64 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// A webhook as the screens show it, its secret never among what is shown
+// Webhook configuration and status (secret is always omitted).
 type Hook struct {
 	state       protoimpl.MessageState `protogen:"open.v1"`
 	Name        string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Description string                 `protobuf:"bytes,2,opt,name=description,proto3" json:"description,omitempty"`
-	// Event types it takes, every one when empty
+	// Accepted event types; empty accepts all event types.
 	Events []string `protobuf:"bytes,3,rep,name=events,proto3" json:"events,omitempty"`
-	// Template of what the agent is sent, the event whole when empty
+	// Prompt template sent to the agent; defaults to the full event payload when empty.
 	Prompt string   `protobuf:"bytes,4,opt,name=prompt,proto3" json:"prompt,omitempty"`
 	Skills []string `protobuf:"bytes,5,rep,name=skills,proto3" json:"skills,omitempty"`
-	// Where the result goes, a comma list of delivery addresses, whose rest a target may take from the event
+	// Comma-separated delivery target addresses; targets may template fields from the event.
 	Deliver string `protobuf:"bytes,6,opt,name=deliver,proto3" json:"deliver,omitempty"`
-	// The filled in template is delivered as it is, with no agent
+	// Deliver the rendered template directly without invoking the agent.
 	DeliverOnly bool `protobuf:"varint,7,opt,name=deliver_only,json=deliverOnly,proto3" json:"deliver_only,omitempty"`
-	// Scheduled job each event runs instead of a run of its own
+	// Scheduled job ID triggered per event instead of a standalone run.
 	CronJob string `protobuf:"bytes,8,opt,name=cron_job,json=cronJob,proto3" json:"cron_job,omitempty"`
-	// Script in the profile's scripts folder that filters or reshapes each event
+	// Script in the profile scripts directory used to filter or transform incoming events.
 	Script string `protobuf:"bytes,9,opt,name=script,proto3" json:"script,omitempty"`
-	// Filters each event must pass, as JSON
+	// JSON-encoded event filter rules.
 	Filters string `protobuf:"bytes,10,opt,name=filters,proto3" json:"filters,omitempty"`
-	// Field or template that groups events of one thing, empty for none
+	// Grouping key field or template for event coalescing; empty disables coalescing.
 	CoalesceKey string `protobuf:"bytes,11,opt,name=coalesce_key,json=coalesceKey,proto3" json:"coalesce_key,omitempty"`
-	// Seconds of quiet after the last event of a group before it runs, and the longest the first one waits
+	// Quiet period in seconds after the last grouped event and maximum total wait from the first event.
 	CoalesceWindow  int32 `protobuf:"varint,12,opt,name=coalesce_window,json=coalesceWindow,proto3" json:"coalesce_window,omitempty"`
 	CoalesceMaxWait int32 `protobuf:"varint,13,opt,name=coalesce_max_wait,json=coalesceMaxWait,proto3" json:"coalesce_max_wait,omitempty"`
-	// Toolsets runs may use when restricted, an empty list for none
+	// Allowed toolsets when restricted is true; empty denies all toolsets.
 	Toolsets   []string `protobuf:"bytes,14,rep,name=toolsets,proto3" json:"toolsets,omitempty"`
 	Restricted bool     `protobuf:"varint,15,opt,name=restricted,proto3" json:"restricted,omitempty"`
 	Enabled    bool     `protobuf:"varint,16,opt,name=enabled,proto3" json:"enabled,omitempty"`
-	// It takes events with no signature, from this computer alone
+	// Accept unsigned events from localhost only.
 	Unsigned bool                   `protobuf:"varint,17,opt,name=unsigned,proto3" json:"unsigned,omitempty"`
 	Created  *timestamppb.Timestamp `protobuf:"bytes,18,opt,name=created,proto3" json:"created,omitempty"`
-	// Address a service posts to
+	// Public ingress URL for external senders.
 	Url string `protobuf:"bytes,19,opt,name=url,proto3" json:"url,omitempty"`
-	// Name of the scheduled job it runs, for a webhook that runs one
+	// Display title of the triggered scheduled job.
 	CronTitle string `protobuf:"bytes,20,opt,name=cron_title,json=cronTitle,proto3" json:"cron_title,omitempty"`
-	// How its events reach it: the name of its kind, signed for the events services post
+	// Webhook transport kind (e.g. "signed" for HTTP POST webhooks).
 	Kind string `protobuf:"bytes,21,opt,name=kind,proto3" json:"kind,omitempty"`
-	// What a webhook of Microsoft Graph subscribes to: the resources, the kinds of change, every kind Graph tells of the resource when
-	// empty, and whether each notification carries the changed resource
+	// Microsoft Graph subscription resources, change types (all when empty), and whether notifications include resource payloads.
 	Resources    []string `protobuf:"bytes,22,rep,name=resources,proto3" json:"resources,omitempty"`
 	Changes      []string `protobuf:"bytes,23,rep,name=changes,proto3" json:"changes,omitempty"`
 	ResourceData bool     `protobuf:"varint,24,opt,name=resource_data,json=resourceData,proto3" json:"resource_data,omitempty"`
-	// What its kind tells of it beside its address, a line each, such as each subscription and when it ends
+	// Kind-specific status lines such as active subscription IDs and expiration times.
 	Details []string `protobuf:"bytes,25,rep,name=details,proto3" json:"details,omitempty"`
-	// Scheme of signature it takes, a name of pkg/hooksig, auto for any
+	// Signature verification scheme from pkg/hooksig, or "auto" to accept any supported scheme.
 	Scheme string `protobuf:"bytes,26,opt,name=scheme,proto3" json:"scheme,omitempty"`
-	// While a rotation overlaps, until when the secret before it is taken too. Unset otherwise
+	// Expiration timestamp of the previous secret during rotation overlap; unset otherwise.
 	PreviousUntil *timestamppb.Timestamp `protobuf:"bytes,27,opt,name=previous_until,json=previousUntil,proto3" json:"previous_until,omitempty"`
-	// The lines a sender follows to post to it signed as it takes, for a webhook a user hands its secret to
+	// Signing instructions for senders integrating with this webhook.
 	Sender []string `protobuf:"bytes,28,rep,name=sender,proto3" json:"sender,omitempty"`
-	// It is declared in the settings, at the key setting names, rather than made here: it changes there and is never removed here
+	// True if declared statically in settings (identified by the setting key) and immutable via this API.
 	Declared bool `protobuf:"varint,29,opt,name=declared,proto3" json:"declared,omitempty"`
-	// Why it can't be changed here when an administrator declares it, in words. Empty when it can
+	// Human-readable reason an admin-declared webhook cannot be modified; empty when editable.
 	Managed string `protobuf:"bytes,30,opt,name=managed,proto3" json:"managed,omitempty"`
-	// Why a declared route does not read, in words naming its key. It takes no event until it does
+	// Configuration error for a declared route (referencing its setting key); inactive until resolved.
 	Problem string `protobuf:"bytes,31,opt,name=problem,proto3" json:"problem,omitempty"`
 	Setting string `protobuf:"bytes,32,opt,name=setting,proto3" json:"setting,omitempty"`
-	// Folders its runs change without asking, besides the session's folder
+	// Additional writable directories beyond the session working directory.
 	Writable      []string `protobuf:"bytes,33,rep,name=writable,proto3" json:"writable,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -347,15 +346,15 @@ func (x *Hook) GetWritable() []string {
 	return nil
 }
 
-// A scheme of signature a webhook may take
+// Supported webhook signature scheme.
 type Scheme struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Title string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	About string                 `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
-	// A user writes the senders of it, who are shown the lines to follow
+	// True if users configure custom senders using displayed signing instructions.
 	Written bool `protobuf:"varint,4,opt,name=written,proto3" json:"written,omitempty"`
-	// It signs the body alone, so whoever saw an event can send it again
+	// True if the scheme signs only the request body without timestamp replay protection.
 	Replayable    bool `protobuf:"varint,5,opt,name=replayable,proto3" json:"replayable,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -426,13 +425,13 @@ func (x *Scheme) GetReplayable() bool {
 	return false
 }
 
-// A kind of webhook, by how its events reach it
+// Webhook ingress kind.
 type Kind struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Title string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	About string                 `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
-	// A user hands the webhook's secret to the service that posts to its address
+	// True if the user configures the shared secret on the external sender.
 	Posted        bool `protobuf:"varint,4,opt,name=posted,proto3" json:"posted,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -499,15 +498,15 @@ func (x *Kind) GetPosted() bool {
 type Listener struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Enabled bool                   `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
-	// An icebath of this computer takes events now, and whether it is this one
+	// True if a local icebath process is listening for events, and whether it is this process.
 	Listening bool `protobuf:"varint,2,opt,name=listening,proto3" json:"listening,omitempty"`
 	Here      bool `protobuf:"varint,3,opt,name=here,proto3" json:"here,omitempty"`
-	// Where it listens, and what stopped it when it could not
+	// Bound listen address and any startup error.
 	Address string `protobuf:"bytes,4,opt,name=address,proto3" json:"address,omitempty"`
 	Problem string `protobuf:"bytes,5,opt,name=problem,proto3" json:"problem,omitempty"`
-	// Start of every webhook's address
+	// Base URL prefix for all webhook endpoints.
 	Base string `protobuf:"bytes,6,opt,name=base,proto3" json:"base,omitempty"`
-	// An icebath of this computer runs the events of the profile now
+	// True if a local icebath process is actively serving profile events.
 	Served        bool `protobuf:"varint,7,opt,name=served,proto3" json:"served,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -594,7 +593,7 @@ func (x *Listener) GetServed() bool {
 
 type ListRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile of the webhooks, the one in use when empty
+	// Target profile name; defaults to the active profile when empty.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -637,7 +636,7 @@ func (x *ListRequest) GetProfile() string {
 	return ""
 }
 
-// A scheduled job of the profile a webhook may run
+// Schedulable profile job summary.
 type Job struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
@@ -702,11 +701,11 @@ type ListResponse struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Hooks    []*Hook                `protobuf:"bytes,1,rep,name=hooks,proto3" json:"hooks,omitempty"`
 	Listener *Listener              `protobuf:"bytes,2,opt,name=listener,proto3" json:"listener,omitempty"`
-	// Scheduled jobs of the profile, none when nothing schedules jobs
+	// Schedulable jobs in the profile; empty if scheduling is disabled.
 	Jobs []*Job `protobuf:"bytes,3,rep,name=jobs,proto3" json:"jobs,omitempty"`
-	// Kinds a webhook may be of
+	// Available webhook kinds.
 	Kinds []*Kind `protobuf:"bytes,4,rep,name=kinds,proto3" json:"kinds,omitempty"`
-	// Schemes of signature a webhook may take, auto first
+	// Supported signature schemes, starting with "auto".
 	Schemes       []*Scheme `protobuf:"bytes,5,rep,name=schemes,proto3" json:"schemes,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -780,10 +779,10 @@ func (x *ListResponse) GetSchemes() []*Scheme {
 type SaveRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Name the webhook had, empty for a new one
+	// Existing webhook name when updating; empty when creating a new webhook.
 	Original string `protobuf:"bytes,2,opt,name=original,proto3" json:"original,omitempty"`
 	Hook     *Hook  `protobuf:"bytes,3,opt,name=hook,proto3" json:"hook,omitempty"`
-	// Secret of a new webhook as the service has it, one made for it when empty. Never changed by a change of a webhook
+	// Initial secret for a new webhook (auto-generated when empty); ignored on updates.
 	Secret        string `protobuf:"bytes,4,opt,name=secret,proto3" json:"secret,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -850,7 +849,7 @@ func (x *SaveRequest) GetSecret() string {
 type SaveResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Hook  *Hook                  `protobuf:"bytes,1,opt,name=hook,proto3" json:"hook,omitempty"`
-	// Secret of a webhook made or rotated, given this once. Empty for a change
+	// Newly created or rotated secret returned once; empty on regular updates.
 	Secret        string `protobuf:"bytes,2,opt,name=secret,proto3" json:"secret,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -992,9 +991,9 @@ type TestRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Name    string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	// JSON of the event, a small test event when empty
+	// JSON event payload; defaults to a minimal test payload when empty.
 	Payload string `protobuf:"bytes,3,opt,name=payload,proto3" json:"payload,omitempty"`
-	// Event type sent with it, test when empty
+	// Event type header/name; defaults to "test" when empty.
 	Event         string `protobuf:"bytes,4,opt,name=event,proto3" json:"event,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1061,9 +1060,9 @@ func (x *TestRequest) GetEvent() string {
 type TestResponse struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Status int32                  `protobuf:"varint,1,opt,name=status,proto3" json:"status,omitempty"`
-	// What the webhook answered, in words
+	// Response body text from the webhook.
 	Answer string `protobuf:"bytes,2,opt,name=answer,proto3" json:"answer,omitempty"`
-	// How the event reached the webhook, in words
+	// Delivery trace summary.
 	Note          string `protobuf:"bytes,3,opt,name=note,proto3" json:"note,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1126,14 +1125,14 @@ type Delivery struct {
 	Hook  string                 `protobuf:"bytes,2,opt,name=hook,proto3" json:"hook,omitempty"`
 	Event string                 `protobuf:"bytes,3,opt,name=event,proto3" json:"event,omitempty"`
 	At    *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=at,proto3" json:"at,omitempty"`
-	// received, accepted, delivered, coalesced, ignored, duplicate, refused or failed
+	// Delivery status: "received", "accepted", "delivered", "coalesced", "ignored", "duplicate", "refused", or "failed".
 	Status string `protobuf:"bytes,5,opt,name=status,proto3" json:"status,omitempty"`
-	// Why it was ignored, refused or failed, in words
+	// Human-readable reason for ignored, refused, or failed deliveries.
 	Reason string `protobuf:"bytes,6,opt,name=reason,proto3" json:"reason,omitempty"`
-	// Run it started, empty for none
+	// Triggered run ID; empty if no run was started.
 	Run  string `protobuf:"bytes,7,opt,name=run,proto3" json:"run,omitempty"`
 	Code int32  `protobuf:"varint,8,opt,name=code,proto3" json:"code,omitempty"`
-	// Scheme of the signature that proved it, empty for none, and that it was signed with the secret before the last rotation
+	// Matched signature scheme (empty if unsigned) and whether the previous rotated secret was used.
 	Scheme        string `protobuf:"bytes,9,opt,name=scheme,proto3" json:"scheme,omitempty"`
 	Previous      bool   `protobuf:"varint,10,opt,name=previous,proto3" json:"previous,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1339,7 +1338,7 @@ func (x *DeliveriesResponse) GetDeliveries() []*Delivery {
 type RenewResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Hook  *Hook                  `protobuf:"bytes,1,opt,name=hook,proto3" json:"hook,omitempty"`
-	// What was done, in words
+	// Human-readable renewal summary.
 	Said          string `protobuf:"bytes,2,opt,name=said,proto3" json:"said,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

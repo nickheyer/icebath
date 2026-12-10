@@ -18,7 +18,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// Soname of the loader's cache, otherwise the first lib<name>.so file of the directories the loader searches
+// find locates a shared library via the loader cache or search directories.
 func find(name string) string {
 	if found := cached(name); found != "" {
 		return found
@@ -50,7 +50,7 @@ func find(name string) string {
 	return ""
 }
 
-// Library the loader's own cache lists: ld.so.cache on Linux, the elf hints on FreeBSD
+// cached queries ld.so.cache on Linux or ELF hints on FreeBSD for name.
 func cached(name string) string {
 	switch runtime.GOOS {
 	case "linux":
@@ -81,7 +81,7 @@ func cached(name string) string {
 	return ""
 }
 
-// Output of ldconfig with one argument in the C locale, nil when it is missing, fails or hangs
+// ldconfig runs ldconfig with arg in the C locale, returning nil on failure or timeout.
 func ldconfig(arg string) []byte {
 	path := "/sbin/ldconfig"
 	if !fsx.IsFile(path) {
@@ -104,7 +104,7 @@ func ldconfig(arg string) []byte {
 	return out
 }
 
-// Tag ldconfig -p prints for libraries of this process's architecture, so a 32 bit process never takes a 64 bit library
+// ldconfigABI returns the ldconfig -p architecture tag matching this process.
 func ldconfigABI() string {
 	switch runtime.GOARCH {
 	case "amd64":
@@ -121,7 +121,7 @@ func ldconfigABI() string {
 	return "libc6"
 }
 
-// Directories the loader searches: LD_LIBRARY_PATH, nix-ld's path, the Termux prefix, musl's path file, then the system's
+// searchDirs returns shared library search directories in loader order.
 func searchDirs() []string {
 	dirs := append(envDirs("LD_LIBRARY_PATH"), envDirs("NIX_LD_LIBRARY_PATH")...)
 	if prefix := proc.TermuxPrefix(); prefix != "" {
@@ -154,7 +154,7 @@ func searchDirs() []string {
 	return append(dirs, "/usr/local/lib", "/lib", "/usr/lib", "/run/current-system/sw/lib")
 }
 
-// Debian multiarch directory of each architecture
+// multiarch maps GOARCH to its Debian multiarch directory.
 var multiarch = map[string]string{"amd64": "x86_64-linux-gnu", "arm64": "aarch64-linux-gnu", "386": "i386-linux-gnu", "arm": "arm-linux-gnueabihf",
 	"riscv64": "riscv64-linux-gnu", "ppc64le": "powerpc64le-linux-gnu", "ppc64": "powerpc64-linux-gnu", "s390x": "s390x-linux-gnu",
 	"loong64": "loongarch64-linux-gnu", "mips64le": "mips64el-linux-gnuabi64", "mips64": "mips64-linux-gnuabi64", "mipsle": "mipsel-linux-gnu",

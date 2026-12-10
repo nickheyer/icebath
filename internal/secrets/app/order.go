@@ -12,13 +12,12 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// orderPage opens the order in which icebath asks the stores: every store in its place, the ordered list keys to move the selected store up
-// or down, and enter to open the store page
+// orderPage opens the store priority view where stores can be reordered within their shape group.
 func (p *page) orderPage() tea.Cmd {
 	t := p.kit.Env.Theme
 	var sources []*secretsv1.Source
 	var view *cards.List
-	// move swaps the selected store with its neighbor, up for a step of -1, and keeps that store selected after the new order is saved
+	// move swaps the selected store with its neighbor by step (-1 for up) and preserves selection.
 	move := func(i, step int) tea.Cmd {
 		to := i + step
 		if !movable(sources, i, to) {
@@ -84,8 +83,7 @@ func (p *page) orderPage() tea.Cmd {
 	return p.hub.Push(view)
 }
 
-// movable reports whether the store at i can move to index to. Both stores must have the same shape, because stores that fill named
-// variables always come first
+// movable reports whether index i can swap with index to within the same store shape.
 func movable(sources []*secretsv1.Source, i, to int) bool {
 	return i >= 0 && i < len(sources) && to >= 0 && to < len(sources) && sources[i].GetShape() == sources[to].GetShape()
 }

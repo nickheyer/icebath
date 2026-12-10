@@ -31,23 +31,22 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// takeEvery pauses after a failed take, and closeWait bounds a stopping server.
+// takeEvery is the retry delay after a failed lock acquisition, and closeWait bounds HTTP server shutdown.
 const (
 	takeEvery = 5 * time.Second
 	closeWait = 5 * time.Second
 )
 
-// Headers an inbox takes a request with: the key that lets it in, and the address the request came from
+// Internal forwarding headers for local multi-process inbox routing.
 const (
 	keyHeader    = "X-Icebath-Inbox"
 	callerHeader = "X-Icebath-Caller"
 )
 
-// Transport that hands requests to the inbox of another icebath of this computer, never through a proxy
+// inboxTransport connects directly to another local icebath inbox without using a proxy.
 var inboxTransport = &http.Transport{DialContext: httpx.Dial}
 
-// What an icebath of this computer writes of each agent it serves at an address, for the others: whose agent it is, its name and its
-// path, and while another icebath listens at the address, the inbox that one hands the agent's requests to and the key the inbox takes
+// seat describes a locally served agent and its forwarding inbox when another icebath process owns the listener.
 type seat struct {
 	Profile string `json:"profile"`
 	Name    string `json:"name"`
@@ -59,31 +58,29 @@ type seat struct {
 // exchange serves agents at one address, listening there or taking requests through an inbox.
 type exchange struct {
 	owner *Agents
-	// Address as it was asked for, and as it was taken, which names the port picked when the one asked for was zero
+	// Requested listen address and bound address (including resolved port when asked was port 0).
 	asked, address string
-	// Address as the settings of the agent that opened it write it, every ${NAME} kept: what is told of it
+	// Configured address before variable expansion, used in user-facing messages and logs.
 	said string
-	// Folder where every icebath of this computer that serves agents at the address seats them, none for an address of any free port, which
-	// no other icebath shares
+	// Shared lock/seat directory for this address across local icebath processes (empty for ephemeral port 0).
 	shared string
 
 	mu     sync.Mutex
 	agents map[string]*agent
-	// Locks of the paths of the agents served here, by path, held while they are
+	// Per-slug file locks held while local agents are active.
 	held map[string]func()
-	// What serves the address while this icebath listens at it, and the lock it holds while it does
+	// Active public HTTP listener, server, and listener lock lease when this process owns the port.
 	listener net.Listener
 	server   *http.Server
 	lease    func()
-	// What the icebath that listens hands requests to while another does: the server, its address and the key it takes
+	// Local forwarding inbox server, address, and shared secret used while another process owns the listener.
 	inbox    *http.Server
 	box, key string
-	// Ends the wait to listen at the address
+	// Cancels the background goroutine waiting to acquire the listener lock.
 	stop context.CancelFunc
 }
 
-// Serves the agent at the address: listened at by this icebath when no other of this computer listens there, the agent's requests
-// otherwise taken through an inbox of this one. The agent of each profile there is served under a path no other agent there has
+// join registers agent a on address, listening directly or forwarding through an inbox when another process owns the port.
 func (s *Agents) join(address string, a *agent) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -105,15 +102,14 @@ func (s *Agents) join(address string, a *agent) error {
 	return nil
 }
 
-// Opens the address: listened at when no other icebath of this computer listens there, otherwise through an inbox. Said is the address as
-// the settings write it, what is told of it. The lock held
+// start opens an exchange on address, taking the listener lock or starting a forwarding inbox. Caller must hold s.mu.
 func (s *Agents) start(address, said string, cfg *config.Config) (*exchange, error) {
 	e := &exchange{owner: s, asked: address, address: address, said: said, agents: map[string]*agent{}, held: map[string]func(){}}
 	if _, port, err := net.SplitHostPort(address); err == nil && port != "0" {
 		e.shared = filepath.Join(cfg.Dir(), "gateway", a2aconfig.Name, spot(address))
 		release, free, err := fsx.TryLock(filepath.Join(e.shared, "listener.lock"))
 		if err != nil {
-			return nil, fmt.Errorf("A2A can't tell whether another icebath on this computer listens at %s: %w. Check that icebath can write to "+
+			return nil, fmt.Errorf("A2A could not check whether another icebath instance is listening at %s: %w. Ensure icebath can write to "+
 				"%s.", said, e.failed(said, err), e.folder(said))
 		}
 		if !free {
@@ -138,19 +134,17 @@ func (s *Agents) start(address, said string, cfg *config.Config) (*exchange, err
 	return e, nil
 }
 
-// Forgets the exchange under every address it is open by. The lock held
+// drop removes e from s.open across all registered keys. Caller must hold s.mu.
 func (s *Agents) drop(e *exchange) {
 	maps.DeleteFunc(s.open, func(_ string, open *exchange) bool { return open == e })
 }
 
-// Whether the address as a user is told it is not the address it comes to, as the settings write it with a reference: nothing told of it
-// then names the address it comes to, not even inside the path of the folder kept for it
+// hides reports whether said differs from the resolved address (e.g. contains an unexpanded env var).
 func (e *exchange) hides(said string) bool {
 	return said != e.asked
 }
 
-// Folder kept for the address as a user is told it: its own, or the folder of every address when its own is named after an address that
-// is told as it is written
+// folder returns the shared state directory safe to display in error messages without leaking expanded addresses.
 func (e *exchange) folder(said string) string {
 	if e.hides(said) {
 		return filepath.Dir(e.shared)
@@ -158,8 +152,7 @@ func (e *exchange) folder(said string) string {
 	return e.shared
 }
 
-// What went wrong with a file of the folder of the address as a user is told it: without the path, which names the address, when the
-// address is told as it is written
+// failed strips resolved paths from filesystem errors when said hides an env var reference.
 func (e *exchange) failed(said string, err error) error {
 	if !e.hides(said) {
 		return err
@@ -173,7 +166,7 @@ func (e *exchange) failed(said string, err error) error {
 	return err
 }
 
-// Name of the folder of an address, or of the files of a path, that holds no mark a file name can't
+// spot sanitizes an address or slug into a filesystem-safe identifier.
 func spot(name string) string {
 	return strings.Map(func(r rune) rune {
 		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '.' || r == '-' {
@@ -183,12 +176,12 @@ func spot(name string) string {
 	}, name)
 }
 
-// File of the folder of the address for the agent of the path, of the kind the ending says
+// file returns the path for an agent lock or seat file under the shared exchange directory.
 func (e *exchange) file(slug, ending string) string {
 	return filepath.Join(e.shared, "agent-"+spot(slug)+ending)
 }
 
-// The seat a file holds, false for a file that is not there or holds none
+// readSeat reads and decodes a seat file, returning false if missing or invalid.
 func readSeat(path string) (seat, bool) {
 	var at seat
 	data, err := os.ReadFile(path)
@@ -198,12 +191,12 @@ func readSeat(path string) (seat, bool) {
 	return at, true
 }
 
-// Logger of what the servers have to say of requests that broke off and the like, which only a developer reads
+// quiet returns a stdlib logger that routes HTTP server errors to debug logs.
 func quiet() *stdlog.Logger {
 	return stdlog.New(hushed{}, "", 0)
 }
 
-// Writer of that logger, which takes each line it is handed as a debug record of the process's log
+// hushed adapts stdlib logger lines to zerolog debug entries.
 type hushed struct{}
 
 func (hushed) Write(line []byte) (int, error) {
@@ -211,7 +204,7 @@ func (hushed) Write(line []byte) (int, error) {
 	return len(line), nil
 }
 
-// Listens at the address asked for, every agent served here told when the server stops on its own. The lock held, or the exchange new
+// listen binds e.asked and starts serving requests in the background.
 func (e *exchange) listen() error {
 	host, _, _ := net.SplitHostPort(e.asked)
 	network := "tcp4"
@@ -220,7 +213,7 @@ func (e *exchange) listen() error {
 	}
 	listener, err := net.Listen(network, e.asked)
 	if err != nil {
-		return fmt.Errorf("A2A can't listen at %s: %w. Stop the program that uses the address, or change the port in /settings a2a.", e.said,
+		return fmt.Errorf("A2A cannot listen on %s: %w. Stop the process using that address or change the port in /settings a2a.", e.said,
 			httpx.Unaddressed(err))
 	}
 	server := &http.Server{Handler: e, ReadHeaderTimeout: 10 * time.Second, ErrorLog: quiet()}
@@ -238,11 +231,11 @@ func (e *exchange) listen() error {
 	return nil
 }
 
-// lodge opens an inbox for requests passed on, and waits to listen at the address.
+// lodge opens a loopback inbox server for forwarded requests and waits for the listener lock.
 func (e *exchange) lodge() error {
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
-		return fmt.Errorf("A2A can't receive the requests forwarded from %s by another icebath on this computer: %w.", e.said, err)
+		return fmt.Errorf("A2A cannot open the local inbox for requests forwarded from %s: %w.", e.said, err)
 	}
 	e.inbox = &http.Server{Handler: http.HandlerFunc(e.inboxed), ReadHeaderTimeout: 10 * time.Second, ErrorLog: quiet()}
 	e.box, e.key = listener.Addr().String(), rand.Text()
@@ -253,7 +246,7 @@ func (e *exchange) lodge() error {
 	return nil
 }
 
-// Takes a request the icebath that listens at the address handed on: one that shows the key, as from the address it came to that one from
+// inboxed validates internal forwarding headers and dispatches the request to e.ServeHTTP.
 func (e *exchange) inboxed(w http.ResponseWriter, r *http.Request) {
 	if subtle.ConstantTimeCompare([]byte(r.Header.Get(keyHeader)), []byte(e.key)) != 1 {
 		reply(w, http.StatusForbidden, object{"error": "forbidden"})
@@ -267,22 +260,22 @@ func (e *exchange) inboxed(w http.ResponseWriter, r *http.Request) {
 	e.ServeHTTP(w, r)
 }
 
-// keep waits in the system for the address lock, then listens there itself.
+// keep waits for the listener lock and promotes this process to primary listener once acquired.
 func (e *exchange) keep(ctx context.Context) {
 	for {
 		release, err := fsx.AwaitLock(ctx, filepath.Join(e.shared, "listener.lock"))
 		switch {
 		case err == nil:
-			// take releases the lock again if the wait was called off
+			// Release the lock if the context was cancelled before we could use it.
 			if e.take(ctx, release) {
 				return
 			}
 		case ctx.Err() != nil:
 			return
 		default:
-			log.Debug().Str("address", e.said).Err(e.failed(e.said, err)).Msg("A2A could not wait for the address another icebath listens at")
+			log.Debug().Str("address", e.said).Err(e.failed(e.said, err)).Msg("A2A failed while waiting for listener lock")
 		}
-		// A failed wait or listen is tried again after a pause
+		// Back off before retrying lock acquisition or listen.
 		pause := time.NewTimer(takeEvery)
 		select {
 		case <-ctx.Done():
@@ -293,7 +286,7 @@ func (e *exchange) keep(ctx context.Context) {
 	}
 }
 
-// take listens at the address with its lock held, and says whether this icebath listens.
+// take binds the main listener under the acquired lock and shuts down the temporary inbox.
 func (e *exchange) take(ctx context.Context, release func()) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -303,14 +296,14 @@ func (e *exchange) take(ctx context.Context, release func()) bool {
 	}
 	if err := e.listen(); err != nil {
 		release()
-		log.Warn().Str("address", e.said).Err(err).Msg("A2A could not listen at an address released by another icebath on this computer")
+		log.Warn().Str("address", e.said).Err(err).Msg("A2A failed to bind listener after lock release")
 		return false
 	}
 	e.lease = release
 	for _, a := range e.agents {
 		if err := e.sit(a); err != nil {
 			log.Warn().Str("address", e.said).Err(e.failed(e.said, err)).
-				Msg("A2A could not register an agent for the other icebaths on this computer")
+				Msg("A2A failed to register agent seat file")
 		}
 	}
 	inbox := e.inbox
@@ -319,7 +312,7 @@ func (e *exchange) take(ctx context.Context, release func()) bool {
 	return true
 }
 
-// Writes the seat of the agent for the other icebaths of this computer. The lock held
+// sit writes the seat file for a. Caller must hold e.mu.
 func (e *exchange) sit(a *agent) error {
 	at := seat{Profile: a.link.Profile(), Name: a.name, Slug: a.slug}
 	if e.listener == nil {
@@ -332,36 +325,36 @@ func (e *exchange) sit(a *agent) error {
 	return fsx.Write(e.file(a.slug, ".json"), data, 0o600)
 }
 
-// Serves the agent here, unless an agent of this icebath or of another of this computer is served under its path already
+// admit registers agent a on this exchange if its slug is not already claimed locally or by another process.
 func (e *exchange) admit(a *agent) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	// Where the agent is told it would be served, as its settings write it
-	where := "the top of " + a.said
+	// Format display location from unexpanded settings.
+	where := "the root of " + a.said
 	if a.slug != "" {
 		where = "the path " + a.shownSlug + " of " + a.said
 	}
 	if other := e.agents[a.slug]; other != nil {
-		return fmt.Errorf("The profile %s already serves its agent at %s. Give this profile its own path or port in /settings a2a.",
+		return fmt.Errorf("Profile %s already serves an agent at %s. Configure a different path or port in /settings a2a.",
 			other.link.Profile(), where)
 	}
 	if e.shared != "" {
 		release, free, err := fsx.TryLock(e.file(a.slug, ".lock"))
 		if err != nil {
-			return fmt.Errorf("A2A can't tell whether another icebath on this computer serves an agent at %s: %w. Check that icebath can "+
+			return fmt.Errorf("A2A could not check whether another icebath instance serves an agent at %s: %w. Ensure icebath can "+
 				"write to %s.", where, e.failed(a.said, err), e.folder(a.said))
 		}
 		if !free {
 			holder := "Another profile"
 			if at, ok := readSeat(e.file(a.slug, ".json")); ok && at.Profile != "" {
-				holder = "The profile " + at.Profile
+				holder = "Profile " + at.Profile
 			}
-			return fmt.Errorf("%s already serves its agent at %s, in another icebath on this computer. Give this profile its own path or "+
+			return fmt.Errorf("%s already serves an agent at %s in another icebath instance. Configure a different path or "+
 				"port in /settings a2a.", holder, where)
 		}
 		if err := e.sit(a); err != nil {
 			release()
-			return fmt.Errorf("A2A can't register this profile's agent for the other icebaths on this computer: %w. Check that icebath can write "+
+			return fmt.Errorf("A2A could not register agent seat file: %w. Ensure icebath can write "+
 				"to %s.", e.failed(a.said, err), e.folder(a.said))
 		}
 		e.held[a.slug] = release
@@ -371,7 +364,7 @@ func (e *exchange) admit(a *agent) error {
 	return nil
 }
 
-// Stops serving the agent, and serving at the address once no agent of this icebath is served there
+// leave removes agent a and closes the exchange if no local agents remain.
 func (e *exchange) leave(a *agent) {
 	s := e.owner
 	s.mu.Lock()
@@ -419,7 +412,7 @@ func (e *exchange) close() {
 	}
 }
 
-// Stops the server once the requests under way end, or after a few seconds
+// halt gracefully shuts down server within closeWait, then forces close.
 func halt(server *http.Server) {
 	if server == nil {
 		return
@@ -431,8 +424,7 @@ func halt(server *http.Server) {
 	}
 }
 
-// The agent of this icebath a request is for and the path under it: the agent whose path the request starts with, otherwise the one at the
-// top. nil when neither is served here
+// routed resolves the local agent and trimmed subpath for path.
 func (e *exchange) routed(path string) (*agent, string) {
 	path, _, _ = strings.Cut(path, "?")
 	head, rest, _ := strings.Cut(strings.TrimPrefix(path, "/"), "/")
@@ -444,7 +436,7 @@ func (e *exchange) routed(path string) (*agent, string) {
 	return e.agents[""], path
 }
 
-// The agent of this icebath a request names by the tenant it carries, nil when it names none that is served here
+// tenant returns the local agent matching name, or nil if none exists.
 func (e *exchange) tenant(name string) *agent {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -454,15 +446,14 @@ func (e *exchange) tenant(name string) *agent {
 	return e.agents[name]
 }
 
-// The address the exchange is served at, which names the port picked when the one asked for was zero
+// Addr returns the bound listener address.
 func (e *exchange) Addr() string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.address
 }
 
-// The seat of the agent another icebath of this computer serves under the path here, false when none does, or when this icebath does not
-// listen at the address, as only the one that listens hands requests on
+// guest looks up an active seat hosted by another local icebath process when this exchange owns the main listener.
 func (e *exchange) guest(slug string) (seat, bool) {
 	e.mu.Lock()
 	_, mine := e.held[slug]
@@ -475,7 +466,7 @@ func (e *exchange) guest(slug string) (seat, bool) {
 	if !ok || at.Inbox == "" {
 		return seat{}, false
 	}
-	// A seat whose icebath is gone holds no lock any more
+	// Verify the remote process still holds its lock.
 	release, free, err := fsx.TryLock(e.file(slug, ".lock"))
 	if err != nil {
 		return seat{}, false
@@ -491,8 +482,7 @@ func (e *exchange) guest(slug string) (seat, bool) {
 	return at, true
 }
 
-// Hands the request on to the icebath of this computer that serves the agent of the path here, the body given when it was read already
-// and the path given when it is to change. false when no other icebath serves one there
+// handOn forwards a request to another local icebath process hosting slug, returning false if none is active.
 func (e *exchange) handOn(w http.ResponseWriter, r *http.Request, raw []byte, slug, path string) bool {
 	at, ok := e.guest(slug)
 	if !ok {
@@ -508,7 +498,7 @@ func (e *exchange) handOn(w http.ResponseWriter, r *http.Request, raw []byte, sl
 	proxy := &httputil.ReverseProxy{
 		Rewrite: func(p *httputil.ProxyRequest) {
 			p.Out.URL.Scheme, p.Out.URL.Host, p.Out.Host = "http", at.Inbox, p.In.Host
-			// What the proxy in front of icebath said of the address the request came to, which the agent's card names
+			// Preserve forwarded host/proto headers so the target constructs accurate agent card URLs.
 			for _, name := range []string{"X-Forwarded-Host", "X-Forwarded-Proto"} {
 				if value := p.In.Header.Get(name); value != "" {
 					p.Out.Header.Set(name, value)
@@ -520,14 +510,14 @@ func (e *exchange) handOn(w http.ResponseWriter, r *http.Request, raw []byte, sl
 		Transport: inboxTransport,
 		ErrorLog:  quiet(),
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
-			reply(w, http.StatusBadGateway, failure(nil, errInternal, "the icebath that serves this agent did not answer"))
+			reply(w, http.StatusBadGateway, failure(nil, errInternal, "the icebath instance serving this agent did not respond"))
 		},
 	}
 	proxy.ServeHTTP(w, out)
 	return true
 }
 
-// The agents served at the address: those of this icebath, and those of the other icebaths of this computer it hands requests on to
+// summary lists all local and forwarded agents served on this exchange.
 func (e *exchange) summary(r *http.Request) []any {
 	e.mu.Lock()
 	local := slices.Collect(maps.Values(e.agents))
@@ -560,7 +550,7 @@ func (e *exchange) summary(r *http.Request) []any {
 	return out
 }
 
-// One agent served at an address as the health of the address lists it, local for one of this icebath
+// listed formats an agent entry for the exchange health endpoint.
 func listed(slug, name, address, profile string, local bool) object {
 	entry := object{"slug": strs.Filled(slug, "default"), "name": name, "url": address, "tenant": nil, "profile": profile, "local": local}
 	if slug != "" {

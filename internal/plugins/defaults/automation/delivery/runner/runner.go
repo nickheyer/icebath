@@ -19,11 +19,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// targets are the result destinations that do not need a chat app, each inside the run's own profile: a session's transcript, a notice
-// in the app, a file, a comment on a GitHub pull request and a service's webhook.
+// targets registers built-in profile-scoped delivery targets: session, notice, file, GitHub, and webhook.
 type targets struct {
 	registry *runner.Registry
-	// Host whose environment of the profile's commands gh is found and run in
+	// terminal provides the profile environment for running external tools such as gh.
 	terminal *terminal.Terminal
 }
 
@@ -31,7 +30,7 @@ func Register(registry *runner.Registry, host *terminal.Terminal) {
 	registry.Register(targets{registry: registry, terminal: host})
 }
 
-// None: every place it delivers to takes the result as it is, with no run of its own
+// Sources returns nil because built-in delivery targets do not originate runs.
 func (targets) Sources() []runner.Source {
 	return nil
 }
@@ -40,19 +39,19 @@ func (t targets) host() *runner.Runner { return t.registry.Host() }
 
 func (t targets) Targets(*config.Config) []runner.Target {
 	return []runner.Target{
-		{Kind: "session", Title: "Session", About: "A note in one of this profile's sessions, read when the session is opened and by its next reply",
+		{Kind: "session", Title: "Session", About: "Note in a profile session, read when opened and on the next reply",
 			Rest: "session id", Deliver: t.note, Check: t.session},
-		{Kind: "notice", Title: "Notice", About: "A line in the focused session in a terminal on this profile, or a toast", Deliver: t.notice},
-		{Kind: "file", Title: "File", About: "Appended to a file on this computer", Rest: "file path", Deliver: t.file,
+		{Kind: "notice", Title: "Notice", About: "Status line or toast in the focused terminal for this profile", Deliver: t.notice},
+		{Kind: "file", Title: "File", About: "Appended to a local file", Rest: "file path", Deliver: t.file,
 			Check: t.checkFile, Keyed: true},
-		{Kind: "github", Title: "GitHub", About: "A comment on a GitHub pull request, posted with the profile's GitHub account",
+		{Kind: "github", Title: "GitHub", About: "Comment on a GitHub pull request using the profile's account",
 			Rest: "pull request, as owner/repo#number", Deliver: t.github, Check: t.checkPullRequest, FromEvent: true, Keyed: true},
-		{Kind: "webhook", Title: "Webhook", About: "Posted as JSON to a service's webhook, such as a Teams or Slack incoming webhook",
+		{Kind: "webhook", Title: "Webhook", About: "Posted as JSON to an incoming webhook (such as Slack or Teams)",
 			Rest: "https webhook address", Deliver: t.webhook, Check: checkWebhook},
 	}
 }
 
-// The session of the id, refused when it is no session of the profile of the settings
+// owned verifies that session id exists and belongs to cfg's profile.
 func (t targets) owned(ctx context.Context, cfg *config.Config, id string) error {
 	store, err := t.host().Store(cfg)
 	if err != nil {
@@ -61,28 +60,28 @@ func (t targets) owned(ctx context.Context, cfg *config.Config, id string) error
 	session, err := store.Get(ctx, id)
 	switch {
 	case errors.Is(err, sessions.ErrNotFound):
-		return runner.Permanent(fmt.Errorf("There is no session %s to deliver to. Pick another place.", id))
+		return runner.Permanent(fmt.Errorf("Session %q not found for delivery. Choose another target.", id))
 	case err != nil:
 		return err
 	case session.GetProfile() != cfg.Profile():
-		return runner.Permanent(fmt.Errorf("The session %s belongs to another profile, and results can only go to sessions in the same profile.", id))
+		return runner.Permanent(fmt.Errorf("Session %q belongs to another profile; results can only be delivered within the same profile.", id))
 	}
 	return nil
 }
 
-// Refusal of a session that is not there or is of another profile
+// session validates a session delivery target synchronously.
 func (t targets) session(cfg *config.Config, rest string) error {
 	return t.owned(context.Background(), cfg, strings.TrimSpace(rest))
 }
 
-// Note in the session the rest names, the session the run itself ran in when it names none
+// note delivers a message to the target session (or the run's own session when rest is empty).
 func (t targets) note(ctx context.Context, cfg *config.Config, rest string, delivery runner.Delivery) error {
 	id := cmp.Or(strings.TrimSpace(rest), delivery.Session)
 	if id == "" {
-		return runner.Permanent(errors.New("No session was named to deliver to."))
+		return runner.Permanent(errors.New("No target session specified for delivery."))
 	}
 	if id == delivery.Session && !delivery.Failure {
-		// The run's own session holds its reply already
+		// Skip non-failure deliveries back to the run's own session, which already has the reply.
 		return nil
 	}
 	if err := t.owned(ctx, cfg, id); err != nil {
@@ -90,19 +89,19 @@ func (t targets) note(ctx context.Context, cfg *config.Config, rest string, deli
 	}
 	err := t.host().Note(ctx, id, headed(delivery, "**%s**\n\n%s"))
 	if errors.Is(err, sessions.ErrNotFound) {
-		return runner.Permanent(fmt.Errorf("There is no session %s to deliver to.", id))
+		return runner.Permanent(fmt.Errorf("Session %q not found for delivery.", id))
 	}
 	return err
 }
 
-// Notice to the windows of the run's profile alone
+// notice displays a brief notification in terminals attached to cfg's profile.
 func (t targets) notice(_ context.Context, cfg *config.Config, _ string, delivery runner.Delivery) error {
 	t.host().Tell(cfg, headed(runner.Delivery{Title: delivery.Title, Failure: delivery.Failure, Bare: delivery.Bare,
 		Text: strs.Line(delivery.Text)}, "%s: %s"))
 	return nil
 }
 
-// Path of the file an address names: a full path as it is, any other inside the profile's folder
+// path resolves a file delivery target relative to the profile directory if not absolute.
 func path(cfg *config.Config, rest string) string {
 	path := fsx.ExpandHome(strings.TrimSpace(rest))
 	if !filepath.IsAbs(path) {
@@ -111,10 +110,10 @@ func path(cfg *config.Config, rest string) string {
 	return filepath.Clean(path)
 }
 
-// Refusal of a file address with no path, or of a path the tools may not write
+// checkFile validates a file delivery target path and write permissions.
 func (t targets) checkFile(cfg *config.Config, rest string) error {
 	if strings.TrimSpace(rest) == "" {
-		return errors.New("file needs a file path after it, such as file:~/digest.md.")
+		return errors.New("file target requires a path, such as file:~/digest.md.")
 	}
 	if refusal := t.host().Unwritable(cfg, path(cfg, rest)); refusal != "" {
 		return errors.New(strs.Full(refusal))
@@ -122,8 +121,7 @@ func (t targets) checkFile(cfg *config.Config, rest string) error {
 	return nil
 }
 
-// Mark of a result in what its delivery adds to a place, a line no reader shows, by which a try of a result that went already finds it
-// there. Empty for a delivery of no id
+// mark returns an HTML comment marker for deduplicating retried deliveries, or empty if ID is unset.
 func mark(delivery runner.Delivery) string {
 	if delivery.ID == "" {
 		return ""
@@ -131,7 +129,7 @@ func mark(delivery runner.Delivery) string {
 	return "<!-- icebath delivery " + delivery.ID + " -->"
 }
 
-// Whether the file holds the line, false for one that does not read
+// holds reports whether the file at path contains an exact trimmed line.
 func holds(path, line string) bool {
 	f, err := os.Open(path)
 	if err != nil {
@@ -148,8 +146,7 @@ func holds(path, line string) bool {
 	return false
 }
 
-// Adds the result to the end of the file, under a heading with the time and the mark of the result, unless the tools may not write the
-// file. A result whose mark the file holds already went there, and is not added twice
+// file appends the delivery text under a timestamped heading, skipping duplicates if the delivery marker already exists.
 func (t targets) file(_ context.Context, cfg *config.Config, rest string, delivery runner.Delivery) error {
 	target := path(cfg, rest)
 	if refusal := t.host().Unwritable(cfg, target); refusal != "" {
@@ -181,7 +178,7 @@ func (t targets) file(_ context.Context, cfg *config.Config, rest string, delive
 	return errors.Join(err, f.Close())
 }
 
-// The text of the delivery under its heading in the form given, which takes the heading then the text. The text alone for a bare result
+// headed formats delivery text with its heading using form when a heading is present.
 func headed(delivery runner.Delivery, form string) string {
 	text := strings.TrimSpace(delivery.Text)
 	if heading := delivery.Heading(); heading != "" {

@@ -15,8 +15,7 @@ var (
 	whichWords = [6]string{"last", "first", "second", "third", "fourth", "fifth"}
 )
 
-// What the expression means in plain English, such as "At 09:00, on Monday to Friday.": its times, its days, months and years, and where
-// H or R chose a value, what chose it
+// Describe returns a human-readable summary of the cron schedule and any H/R field behavior.
 func (e *Expr) Describe() string {
 	parts := []string{e.times(), e.days()}
 	if !e.fields[monthField].star() {
@@ -36,16 +35,15 @@ func (e *Expr) Describe() string {
 		}
 	}
 	if len(hashed) > 0 {
-		text += " The " + strs.And(hashed) + agree(len(hashed), " comes", " come") + " from the job's id, so " +
-			agree(len(hashed), "it stays", "they stay") + " the same for this job."
+		text += " The " + strs.And(hashed) + agree(len(hashed), " is", " are") + " derived from the job ID for consistent timing."
 	}
 	if len(random) > 0 {
-		text += " The " + strs.And(random) + agree(len(random), " is", " are") + " drawn at random for each run."
+		text += " The " + strs.And(random) + agree(len(random), " is", " are") + " randomized for each run."
 	}
 	return text
 }
 
-// The word for one or for several
+// agree returns the singular or plural string according to n.
 func agree(n int, one, many string) string {
 	if n == 1 {
 		return one
@@ -53,7 +51,7 @@ func agree(n int, one, many string) string {
 	return many
 }
 
-// The times of day: one time or a few, every so many minutes within hours, or the minutes and hours as listed
+// times formats the seconds, minutes, and hours portion of the cron expression.
 func (e *Expr) times() string {
 	minutes, hours := e.fields[minuteField], e.fields[hourField]
 	seconds := field{{kind: 'n', n: 0}}
@@ -85,8 +83,7 @@ func (e *Expr) times() string {
 	return strings.Join(parts, ", ")
 }
 
-// Every so many of the unit, or which of them: every minute, every 15 minutes, at minute 5, at minutes 0, 20 and 40, every minute from
-// minute 10 to 20
+// unitPhrase formats a field as "every <unit>", "every N <unit>s", or "at <unit> ...".
 func unitPhrase(f field, top int, unit string) string {
 	if f.star() {
 		return "every " + unit
@@ -112,7 +109,7 @@ func unitPhrase(f field, top int, unit string) string {
 	return "at " + unit + "s " + strs.And(words)
 }
 
-// The hours the times fall in: during one hour, from one to another, every so many hours, or the hours listed
+// hoursPhrase formats an hour list as a contiguous range, a regular step, or explicit hours.
 func hoursPhrase(hs []int) string {
 	if step, ok := stepOf(hs); ok {
 		switch {
@@ -129,7 +126,7 @@ func hoursPhrase(hs []int) string {
 	return "during the " + strs.And(words) + agree(len(hs), " hour", " hours")
 }
 
-// The days: of the month, of the week, or either when both are given. Every day when neither is
+// days formats day-of-month and day-of-week constraints, or "every day" if unrestricted.
 func (e *Expr) days() string {
 	dom, dow := e.domPhrase(), e.dowPhrase()
 	switch {
@@ -143,7 +140,7 @@ func (e *Expr) days() string {
 	return "every day"
 }
 
-// The days of the month: the weekday nearest one, the last, one, a run or a list. Empty for every day
+// domPhrase formats day-of-month constraints including nearest weekday and last day, or empty if unrestricted.
 func (e *Expr) domPhrase() string {
 	f := e.fields[dayField]
 	if len(e.nearest) > 0 {
@@ -164,7 +161,7 @@ func (e *Expr) domPhrase() string {
 	return "on days " + run(ns, strconv.Itoa) + " of the month"
 }
 
-// The days of the week: by which of the month, a run or a list. Empty for every day
+// dowPhrase formats day-of-week constraints including nth-weekday selectors, or empty if unrestricted.
 func (e *Expr) dowPhrase() string {
 	if len(e.nthOrder) > 0 {
 		var words []string
@@ -182,7 +179,7 @@ func (e *Expr) dowPhrase() string {
 	return "on " + run(f.numbers(), func(n int) string { return dayWords[n] })
 }
 
-// The numbers as words, a run of three or more said from its first to its last
+// run formats ascending numbers, collapsing contiguous runs of three or more into "first to last".
 func run(ns []int, word func(int) string) string {
 	if step, ok := stepOf(ns); ok && step == 1 && len(ns) >= 3 {
 		return word(ns[0]) + " to " + word(ns[len(ns)-1])
@@ -194,7 +191,7 @@ func run(ns []int, word func(int) string) string {
 	return strs.And(words)
 }
 
-// The step between rising numbers that are evenly spaced, false for fewer than two or uneven ones
+// stepOf returns the uniform positive step between numbers in ns, or false if uneven or fewer than two.
 func stepOf(ns []int) (int, bool) {
 	if len(ns) < 2 {
 		return 0, false
@@ -208,7 +205,7 @@ func stepOf(ns []int) (int, bool) {
 	return step, step > 0
 }
 
-// A time of day, its seconds when there are any
+// clockText formats HH:MM or HH:MM:SS when second is non-zero.
 func clockText(hour, minute, second int) string {
 	if second != 0 {
 		return fmt.Sprintf("%02d:%02d:%02d", hour, minute, second)

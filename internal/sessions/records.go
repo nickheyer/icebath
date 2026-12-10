@@ -7,118 +7,103 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// Records reads and writes session records. A write to a session that another live process runs fails with *Elsewhere.
+// Records reads and writes session metadata. Writes to a session owned by another live process fail with *Elsewhere.
 type Records interface {
-	// Create makes a session that contains the given messages. A session with a parent sets its relation.
+	// Create creates a session with optional initial messages, recording its parent relation if a parent is set.
 	Create(ctx context.Context, session *sessionsv1.Session, messages ...*sessionsv1.Message) (*sessionsv1.Session, error)
 	Get(ctx context.Context, id string) (*sessionsv1.Session, error)
-	// Sessions returns the session records for the given ids, whichever process runs each session, each with the first message the user
-	// sent as its preview. An id with no session is left out.
+	// Sessions returns session records for ids regardless of owning process, with each session's first user message as its preview.
+	// Missing IDs are omitted.
 	Sessions(ctx context.Context, ids []string) ([]*sessionsv1.Session, error)
-	// Resolve returns the profile session that ref identifies: an exact id, a unique id prefix among the profile sessions, or a title. A
-	// title resolves to its newest numbered continuation. An empty profile matches a session in any profile, and a title then resolves to
-	// the newest session with that title in any profile.
+	// Resolve finds a session in profile (or any profile if empty) by exact ID, unique ID prefix, or title (resolving to its newest
+	// numbered continuation).
 	Resolve(ctx context.Context, profile, ref string) (*sessionsv1.Session, error)
-	// Titled finds the profile session by title only and follows it to its newest numbered continuation. An empty profile matches a
-	// session in any profile. The BotChat title is the exception: it resolves only to the session that holds it exactly, never to a
-	// numbered one, and skips a session archived on purpose, which no longer holds it, while a session only the idle sweep archived
-	// still resolves.
+	// Titled finds a session in profile (or any profile if empty) by title and follows it to its newest numbered continuation.
+	// BotChat resolves only to the exact session title, skipping explicitly archived sessions.
 	Titled(ctx context.Context, profile, title string) (*sessionsv1.Session, error)
-	// List returns the sessions that the filter matches, and reports whether more sessions match than the filter limit allows.
+	// List returns sessions matching filter and reports whether more matches exist beyond filter's limit.
 	List(ctx context.Context, filter *sessionsv1.Filter) ([]*sessionsv1.Session, bool, error)
-	// Bare lists sessions like List without reading their previews.
+	// Bare lists sessions like List without loading message previews.
 	Bare(ctx context.Context, filter *sessionsv1.Filter) ([]*sessionsv1.Session, bool, error)
-	// Holding lists the sessions that the filter matches, in List order, that have a non-null value under the key in their model
-	// settings. It skips the previews and ignores the filter limit and offset, so the list includes every matching session.
+	// Holding returns all sessions matching filter (ignoring limit and offset) that have a non-null model_config entry for key.
 	Holding(ctx context.Context, filter *sessionsv1.Filter, key string) ([]*sessionsv1.Session, error)
-	// SubagentsOf lists the subagent sessions that the filter matches for the given parent ids. Each entry is the first session in its
-	// subagent conversation. It skips the previews and ignores the filter limit and offset.
+	// SubagentsOf returns the root session for each subagent conversation matching filter under parents, without previews or limits.
 	SubagentsOf(ctx context.Context, filter *sessionsv1.Filter, parents []string) ([]*sessionsv1.Session, error)
-	// SetTitle sets the title at the authority level for source and returns the stored title. It returns an empty string when the
-	// session already has a title with more authority, and for an automatic title on a bot's hidden Bot Session. A title another session
-	// of the profile holds is refused with a *TitleConflict, unless that session gives it up: a compression ancestor of this session, a
-	// Bot Session archived on purpose, or an ended session that is shown, not archived and never held a message. A user title for a
-	// bot's hidden Bot Session is refused with a *BotChatLocked, and a source other than TitleDerived, TitleLLM and TitleUser as
-	// invalid_params for title_source.
+	// SetTitle sets the session title if source has sufficient authority (TitleDerived < TitleLLM < TitleUser) and returns the stored
+	// title. Rejects duplicates with *TitleConflict (unless held by a compression ancestor, explicitly archived Bot Session, or empty
+	// ended session), user renames on Bot Session with *BotChatLocked, and invalid sources with invalid_params.
 	SetTitle(ctx context.Context, id, title, source string) (string, error)
-	// NextTitle returns the first unused title for base among the profile sessions: base itself, otherwise base numbered one past the
-	// highest number in use.
+	// NextTitle returns the first unused title for base in profile (base itself, or base with the next available #N suffix).
 	NextTitle(ctx context.Context, profile, base string) (string, error)
-	// Delete deletes the session conversation and its subagent conversations, and returns every deleted session id.
+	// Delete deletes the session's conversation and all subagent conversations, returning all deleted session IDs.
 	Delete(ctx context.Context, id string) ([]string, error)
 	Mark(ctx context.Context, mark *sessionsv1.MarkRequest) (*sessionsv1.Session, error)
 	Update(ctx context.Context, id string, change Change) error
-	// Configure merges values into the session settings key by key, where a nil value drops its key, and sets bare when bare is given.
-	// Without fixed, the values go into the choices made for the session. With fixed, they go into the base settings that the session
-	// took from its profile and are marked fixed. It returns the stored settings after the merge.
+	// Configure merges values into session overrides (nil deletes keys) and optionally sets bare; with fixed=true, updates the fixed
+	// profile baseline instead. Returns the resulting overrides.
 	Configure(ctx context.Context, id string, values map[string]any, bare *bool, fixed bool) (*Overrides, error)
-	// Move moves the session, its full conversation and its subagent conversations to another profile. A title that the profile
-	// already uses gets a new number.
+	// Move moves the session, its conversation, and its subagent conversations to profile, renumbering colliding titles.
 	Move(ctx context.Context, id, profile string) error
-	// Clear deletes every session on the profile and the gateway records for its chats.
+	// Clear deletes all sessions and gateway chat records for profile.
 	Clear(ctx context.Context, profile string) error
-	// Rekey moves the sessions, chat keys and routes for a renamed profile to its new name.
+	// Rekey updates sessions, chat keys, and routes when a profile is renamed from old to renamed.
 	Rekey(ctx context.Context, old, renamed string) error
-	// End ends the conversation at the session for a boundary reason. The session keeps the first reason that ended it.
+	// End marks the session ended with reason, preserving the first end reason recorded.
 	End(ctx context.Context, id, reason string) error
-	// Reopen removes the boundary where the user left the conversation, when the user returns to it. A compression boundary is never
-	// removed.
+	// Reopen clears a user-initiated boundary end reason when resuming a conversation; compression boundaries are never cleared.
 	Reopen(ctx context.Context, id string) error
-	// Branch clones the session. It copies the committed messages into a new session, whichever process runs the original.
+	// Branch clones a session by copying its committed messages into a new session regardless of owning process.
 	Branch(ctx context.Context, branch *sessionsv1.BranchRequest) (*sessionsv1.Session, error)
 }
 
-// TitleDerived, TitleLLM and TitleUser identify who set a title, least authority first. Only a title with the same or more authority
-// replaces a title, and a user title always replaces it.
+// Title authority levels ordered from lowest to highest; a title can be replaced only by the same or higher authority.
 const (
 	TitleDerived = "derived"
 	TitleLLM     = "llm"
 	TitleUser    = "user"
 )
 
-// The End constants list why a conversation ended at a session. No other reason ends a session. Whether a session is running depends on
-// its owner.
+// Session end reason constants.
 const (
-	// The user started a new session in its window
+	// EndNewSession indicates the user started a new session in the window.
 	EndNewSession = "new_session"
-	// It continues in a child session that contains its summary
+	// EndCompression indicates the session continued into a summary child session.
 	EndCompression = "compression"
-	// A chat app's chat was reset, moved to another session, or started over after sitting idle, at a new day, or once suspended
+	// EndReset, EndSwitch, EndIdle, EndDaily, and EndSuspended indicate chat platform lifecycle transitions.
 	EndReset     = "session_reset"
 	EndSwitch    = "session_switch"
 	EndIdle      = "idle"
 	EndDaily     = "daily"
 	EndSuspended = "suspended"
-	// A chat app session waited longer than the allowed time to continue after a restart
+	// EndResumeExpired indicates a chat session exceeded the post-restart resume timeout.
 	EndResumeExpired = "resume_pending_expired"
-	// It was imported from another agent and arrived already ended
+	// EndImported indicates a session imported from another agent already in an ended state.
 	EndImported = "imported"
-	// The room it answered in was disbanded
+	// EndDisbanded indicates the room hosting the session was disbanded.
 	EndDisbanded = "room_disbanded"
 )
 
-// The Relation constants describe how a session came from its parent.
+// Session parent relation constants.
 const (
-	// It continues where compression ended its parent
+	// RelationContinuation indicates a compression continuation child session.
 	RelationContinuation = "continuation"
-	// A user cloned its parent
+	// RelationBranch indicates a user-cloned branch session.
 	RelationBranch = "branch"
-	// Its parent's agent started it for a task
+	// RelationSubagent indicates a subagent task session spawned by its parent.
 	RelationSubagent = "subagent"
-	// It started from a copy of its parent's messages, such as a memory review
+	// RelationFork indicates a session forked from a copy of its parent's messages.
 	RelationFork = "fork"
-	// Its parent started it without copying its messages, such as a background task
+	// RelationSpawned indicates a background session started without copying its parent's messages.
 	RelationSpawned = "spawned"
 )
 
-// Relations lists the possible session relations, in display order.
+// Relations lists all session parent relation values in display order.
 var Relations = []string{RelationContinuation, RelationBranch, RelationSubagent, RelationFork, RelationSpawned}
 
-// SourceSubagent is the source for every session in a subagent conversation, including its continuations.
+// SourceSubagent is the source value for all sessions in a subagent conversation, including continuations.
 const SourceSubagent = "subagent"
 
-// Surface returns the surface that has the session now, such as tui, acp or a chat app name. When no other surface took the session
-// up, it returns the surface that created the session.
+// Surface returns the current surface for session (falling back to the creation source if surface is unset), lowercased and trimmed.
 func Surface(session *sessionsv1.Session) string {
 	if surface := strings.TrimSpace(session.GetSurface()); surface != "" {
 		return strings.ToLower(surface)
@@ -126,8 +111,7 @@ func Surface(session *sessionsv1.Session) string {
 	return strings.ToLower(strings.TrimSpace(session.GetSource()))
 }
 
-// Boundary reports whether a session that ended for reason was left on purpose and its conversation is over, for example a new session
-// or a reset chat.
+// Boundary reports whether reason represents an explicit conversation boundary (such as a new session or reset).
 func Boundary(reason string) bool {
 	switch reason {
 	case EndNewSession, EndReset, EndSwitch, EndIdle, EndDaily, EndSuspended, EndResumeExpired, EndDisbanded:
@@ -136,27 +120,25 @@ func Boundary(reason string) bool {
 	return false
 }
 
-// BotChat is the title for the hidden session where a bot answers its messages. The bot finds the session by this title, so the session
-// is never renamed and no other title replaces it.
+// BotChat is the reserved title for a bot's hidden session; it cannot be renamed or overwritten.
 const BotChat = "Bot Session"
 
-// Change lists the changes to a session record. A nil field leaves its value unchanged.
+// Change specifies partial updates to a session record; nil fields are left unchanged.
 type Change struct {
-	// Model and provider for a turn, and their address verbatim from the settings that supplied it, with every ${NAME} kept
+	// Model, Provider, and BaseURL update the active turn route (BaseURL preserves unexpanded ${NAME} references).
 	Model, Provider, BaseURL *string
-	// Working directory and its git facts
+	// Working directory and Git metadata.
 	Directory, GitBranch, GitRoot *string
-	// Keys merged into the session model settings, where a nil value removes its key
+	// ModelConfig merges keys into session model_config (nil values delete keys).
 	ModelConfig map[string]any
 	Peer        *sessionsv1.Peer
 	Yolo        *bool
-	// Surface that has the session now. The surface that made it never changes
+	// Surface updates the current surface while preserving the creation source.
 	Surface *string
-	// Provider account that the session uses
+	// Account sets the provider account used by the session.
 	Account *string
-	// Effort and speed requested in the last session step. An empty speed means the usual speed
+	// Effort and Speed update the requested reasoning effort and speed (empty Speed resets to default).
 	Effort, Speed *string
-	// Why the last session step ran on a route other than the session settings: fallback, mixture or voice. Empty means the session's
-	// own route
+	// RouteFrom records why the last step used a non-default route ("fallback", "mixture", "voice", or empty).
 	RouteFrom *string
 }

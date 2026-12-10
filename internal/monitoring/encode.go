@@ -21,10 +21,10 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// Scope every signal is sent under, as the collector names what made it
+// scope is the OTLP instrumentation scope name.
 const scope = "icebath.monitoring"
 
-// What every request says of the process, as OTLP carries it
+// resource builds the OTLP Resource attributes describing this process.
 func (m *Monitoring) resource() *resourcepb.Resource {
 	attributes, _ := m.Resource()
 	out := &resourcepb.Resource{}
@@ -34,22 +34,22 @@ func (m *Monitoring) resource() *resourcepb.Resource {
 	return out
 }
 
-// The scope of every signal, with the version of this build
+// instrumentation returns the OTLP InstrumentationScope for this build.
 func instrumentation() *commonpb.InstrumentationScope {
 	return &commonpb.InstrumentationScope{Name: scope, Version: release()}
 }
 
-// One attribute of text
+// text creates a string OTLP KeyValue attribute.
 func text(key, value string) *commonpb.KeyValue {
 	return &commonpb.KeyValue{Key: key, Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: value}}}
 }
 
-// One attribute of a number
+// number creates a float64 OTLP KeyValue attribute.
 func number(key string, value float64) *commonpb.KeyValue {
 	return &commonpb.KeyValue{Key: key, Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_DoubleValue{DoubleValue: value}}}
 }
 
-// The value of a label as it leaves this computer: the id of what a user named, the word of the code as it is
+// Leaving returns the exported label value, hashing opaque user-defined values.
 func (m *Monitoring) Leaving(label Pair) string {
 	if label.Opaque {
 		return m.Opaque(label.Value)
@@ -57,7 +57,7 @@ func (m *Monitoring) Leaving(label Pair) string {
 	return label.Value
 }
 
-// The labels of a point as attributes, each as it leaves this computer
+// attributes converts label pairs into OTLP KeyValue attributes.
 func (m *Monitoring) attributes(labels []Pair, prefix string) []*commonpb.KeyValue {
 	out := make([]*commonpb.KeyValue, 0, len(labels))
 	for _, label := range labels {
@@ -66,7 +66,7 @@ func (m *Monitoring) attributes(labels []Pair, prefix string) []*commonpb.KeyVal
 	return out
 }
 
-// Time as OTLP counts it, nanoseconds since 1970
+// nanos converts a timestamp to OTLP Unix nanoseconds.
 func nanos(t time.Time) uint64 {
 	if t.IsZero() {
 		return 0
@@ -74,15 +74,13 @@ func nanos(t time.Time) uint64 {
 	return uint64(t.UnixNano())
 }
 
-// What the last send of the measures that the collector took said of each total, by measure and labels, so a send of what changed since
-// says the difference
+// sentTotals tracks the last exported cumulative sample per metric and label set for delta computation.
 type sentTotals struct {
 	at     time.Time
 	totals map[string]Sample
 }
 
-// The measures as one request: gauges as they stand, totals and histograms as they stand since the process started or, for delta, as
-// what changed since the send of last. The totals the request says, for the next send of delta once this one went
+// metricsRequest encodes measures into an OTLP metrics request and returns the snapshot for subsequent delta exports.
 func (m *Monitoring) metricsRequest(measures []Measure, delta bool, last sentTotals, now time.Time) (*collmetrics.ExportMetricsServiceRequest,
 	sentTotals) {
 	start := m.started
@@ -149,7 +147,7 @@ func (m *Monitoring) metricsRequest(measures []Measure, delta bool, last sentTot
 		ScopeMetrics: []*metricspb.ScopeMetrics{{Scope: instrumentation(), Metrics: metrics}}}}}, next
 }
 
-// Severity of an event as OTLP numbers and names it
+// severity maps an event Severity to its OTLP severity number and label.
 func severity(s Severity) (logspb.SeverityNumber, string) {
 	switch s {
 	case Warning:
@@ -160,7 +158,7 @@ func severity(s Severity) (logspb.SeverityNumber, string) {
 	return logspb.SeverityNumber_SEVERITY_NUMBER_INFO, "INFO"
 }
 
-// What an event says as attributes: its cause, its labels and its numbers, each named with icebath first
+// said converts an event's cause, labels, and numeric values into prefixed OTLP attributes.
 func (m *Monitoring) said(told Told) []*commonpb.KeyValue {
 	var out []*commonpb.KeyValue
 	if told.Cause != "" {
@@ -173,7 +171,7 @@ func (m *Monitoring) said(told Told) []*commonpb.KeyValue {
 	return out
 }
 
-// The events as one request of log records: each named by its kind, its body the name, at its severity
+// logsRequest encodes events into an OTLP log export request.
 func (m *Monitoring) logsRequest(events []Told, now time.Time) *colllogs.ExportLogsServiceRequest {
 	records := make([]*logspb.LogRecord, 0, len(events))
 	for _, told := range events {
@@ -186,7 +184,7 @@ func (m *Monitoring) logsRequest(events []Told, now time.Time) *colllogs.ExportL
 		ScopeLogs: []*logspb.ScopeLogs{{Scope: instrumentation(), LogRecords: records}}}}}
 }
 
-// The events as one request of spans, as alpha sent them: each a span of no length of its own trace, an error for an event of errors
+// tracesRequest encodes events as zero-duration OTLP spans in individual traces.
 func (m *Monitoring) tracesRequest(events []Told) *colltrace.ExportTraceServiceRequest {
 	spans := make([]*tracepb.Span, 0, len(events))
 	for _, told := range events {
@@ -201,14 +199,14 @@ func (m *Monitoring) tracesRequest(events []Told) *colltrace.ExportTraceServiceR
 		ScopeSpans: []*tracepb.ScopeSpans{{Scope: instrumentation(), Spans: spans}}}}}
 }
 
-// Random bytes of the length, as an id of a trace or a span
+// random returns n random bytes for trace or span IDs.
 func random(n int) []byte {
 	out := make([]byte, n)
 	rand.Read(out)
 	return out
 }
 
-// The request as its body goes over HTTP: protobuf, or JSON as OTLP writes it, enums as numbers and the ids of traces and spans in hex
+// encoded serializes an OTLP request as protobuf or OTLP JSON with numeric enums and hex trace/span IDs.
 func encoded(request proto.Message, asJSON bool) ([]byte, error) {
 	if !asJSON {
 		return proto.Marshal(request)
@@ -220,10 +218,10 @@ func encoded(request proto.Message, asJSON bool) ([]byte, error) {
 	return hexIDs(body)
 }
 
-// Names of the fields of OTLP JSON that hold ids, which it writes in hex where protobuf's JSON writes bytes in base64
+// idFields lists OTLP JSON fields encoded as hex rather than protobuf base64.
 var idFields = map[string]bool{"traceId": true, "spanId": true, "parentSpanId": true}
 
-// The JSON with every id field written in hex
+// hexIDs converts base64 trace/span ID fields in OTLP JSON to lowercase hex.
 func hexIDs(body []byte) ([]byte, error) {
 	if !bytes.Contains(body, []byte(`"traceId"`)) && !bytes.Contains(body, []byte(`"spanId"`)) {
 		return body, nil

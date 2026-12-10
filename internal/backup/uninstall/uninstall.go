@@ -16,8 +16,7 @@ func Register(host *uninstall.Uninstall, bk *backup.Backup) {
 	host.Register(left{backup: bk})
 }
 
-// Leftovers returns the backup folder when the settings put it outside the settings folder. It is removed only with every profile's
-// data, and listed so the user sees their backups in the plan before they confirm.
+// Leftovers reports an external backup directory so users see it before confirming data removal.
 func (l left) Leftovers(context.Context, *config.Config) []uninstall.Leftover {
 	var out []uninstall.Leftover
 	for _, folder := range l.backup.Outside() {

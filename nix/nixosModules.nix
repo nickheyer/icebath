@@ -1,5 +1,4 @@
-# NixOS module running the icebath server as a system service, or in the icebath image under Docker or Podman. What it declares reaches the
-# program as the administrator's settings of icebath, in a folder ICEBATH_MANAGED_DIR names
+# NixOS module for the icebath system service (native or Docker/Podman container).
 { inputs, ... }:
 {
   flake.nixosModules.default =
@@ -17,10 +16,8 @@
 
       icebath = inputs.self.packages.${pkgs.stdenv.hostPlatform.system}.default;
 
-      # The icebath folder of the service: its settings, profiles and data
       icebathHome = "${cfg.stateDir}/icebath";
 
-      # The administrator's folder of icebath this module writes at each activation
       managedDir = "/run/icebath/managed";
 
       declarer = {
@@ -31,7 +28,6 @@
         enable = "services.icebath.enable";
       };
 
-      # Variables every process of the service has, and every shell when addToSystemPackages is on
       processEnvironment = {
         ICEBATH_HOME = icebathHome;
         ICEBATH_MANAGED_DIR = managedDir;
@@ -40,7 +36,7 @@
       containerName = "icebath";
       containerBin = if cfg.container.backend == "docker" then "${pkgs.docker}/bin/docker" else "${pkgs.podman}/bin/podman";
 
-      # What the container is made from: when it changes, the container is made anew
+      # Hash container inputs so changes trigger container recreation.
       containerIdentity = builtins.hashString "sha256" (
         builtins.toJSON {
           schema = 1;
@@ -68,39 +64,38 @@
             user = mkOption {
               type = types.str;
               default = "icebath";
-              description = "The user the server runs as.";
+              description = "Service system user.";
             };
 
             group = mkOption {
               type = types.str;
               default = "icebath";
-              description = "The group the server runs as, which reads the declared settings and shares its folder with hostUsers.";
+              description = "Service system group for managed settings and shared state.";
             };
 
             createUser = mkOption {
               type = types.bool;
               default = true;
-              description = "Make the user and the group.";
+              description = "Create service system user and group.";
             };
 
             stateDir = mkOption {
               type = types.str;
               default = "/var/lib/icebath";
-              description = "The folder of the service: its home, the icebath folder (stateDir/icebath) and the working folder.";
+              description = "Base state directory (service home, icebath data at stateDir/icebath, and default workspace).";
             };
 
             openFirewall = mkOption {
               type = types.bool;
               default = false;
-              description = "Open the port of address in the firewall, for an address other computers reach.";
+              description = "Open the configured listen port in firewall.";
             };
 
             addToSystemPackages = mkOption {
               type = types.bool;
               default = false;
               description = ''
-                Put the icebath program on every user's PATH, with ICEBATH_HOME and ICEBATH_MANAGED_DIR of the service in every shell,
-                so the app a person opens works on the service's folder and its declared settings.
+                Install icebath system-wide and export the service ICEBATH_HOME and ICEBATH_MANAGED_DIR in shell environments.
               '';
             };
 
@@ -108,13 +103,13 @@
               type = types.listOf types.str;
               default = [ ];
               description = ''
-                Users who share the service's icebath folder: they join its group, and their ~/.config/icebath is a link to it (a folder
-                of theirs there is kept beside it as ~/.config/icebath.bak.<time>).
+                Host users added to the service group with ~/.config/icebath symlinked to the service data directory
+                (backing up any existing directory).
               '';
             };
 
             container = {
-              enable = mkEnableOption "the server in a container of the icebath image, under Docker or Podman";
+              enable = mkEnableOption "containerized icebath server (Docker or Podman)";
 
               backend = mkOption {
                 type = types.enum [
@@ -122,21 +117,20 @@
                   "podman"
                 ];
                 default = "docker";
-                description = "The program that runs the container.";
+                description = "Container runtime backend.";
               };
 
               image = mkOption {
                 type = types.str;
                 default = "ghcr.io/nickheyer/icebath:latest";
-                description = "The image the container is made from, pulled by the container program.";
+                description = "Container image reference to pull and run.";
               };
 
               package = mkOption {
                 type = types.bool;
                 default = true;
                 description = ''
-                  Run the module's package from the Nix store inside the image (the store mounted read-only), rather than the program the
-                  image carries, so the container runs the icebath this flake pins.
+                  Mount /nix/store read-only and use the Nix-built icebath binary instead of the image's bundled binary.
                 '';
               };
 
@@ -144,22 +138,21 @@
                 type = types.bool;
                 default = false;
                 description = ''
-                  Mount the Docker socket into the container, for the Docker terminal, whose sandboxes then run on this computer's Docker.
-                  Whoever reaches the socket controls every container here.
+                  Mount /var/run/docker.sock into the container for Docker-based sandboxes. Grants container-level host control to the service.
                 '';
               };
 
               extraVolumes = mkOption {
                 type = types.listOf types.str;
                 default = [ ];
-                description = "More mounts of the container, as host:container:mode.";
+                description = "Additional bind mounts in host:container:mode format.";
                 example = [ "/home/user/projects:/projects:rw" ];
               };
 
               extraOptions = mkOption {
                 type = types.listOf types.str;
                 default = [ ];
-                description = "More flags of the run of the container.";
+                description = "Additional flags passed to container creation.";
               };
             };
           }
@@ -202,7 +195,7 @@
               {
                 assertion = cfg.documents == { } || options.services.icebath.workingDirectory.highestPrio < (lib.mkOptionDefault null).priority;
                 message = ''
-                  services.icebath.documents needs services.icebath.workingDirectory set, so the files go into a folder you chose.
+                  services.icebath.documents requires services.icebath.workingDirectory to be set explicitly.
                 '';
               }
             ];
@@ -265,7 +258,7 @@
                 ExecStart = "${cfg.package}/bin/icebath server";
                 Restart = cfg.restart;
                 RestartSec = cfg.restartSec;
-                # The server lets the runs going on finish and stops its services before it ends, then systemd ends what is left
+                # Allow active runs to drain gracefully before systemd kills remaining processes.
                 KillMode = "mixed";
                 TimeoutStopSec = 90;
                 UMask = "0007";
@@ -285,7 +278,7 @@
             virtualisation.docker.enable = lib.mkDefault (cfg.container.backend == "docker");
 
             systemd.services.icebath = {
-              description = "icebath server, in a container of the icebath image";
+              description = "icebath containerized server";
               wantedBy = [ "multi-user.target" ];
               after = [ "network-online.target" ] ++ lib.optional (cfg.container.backend == "docker") "docker.service";
               wants = [ "network-online.target" ];
@@ -299,7 +292,7 @@
                 if ! ${containerBin} inspect ${containerName} >/dev/null 2>&1; then
                   create=true
                 elif [ ! -f ${identityFile} ] || [ "$(cat ${identityFile})" != "${containerIdentity}" ]; then
-                  echo "The settings of the container changed, so it is made anew."
+                  echo "Container configuration changed; recreating container."
                   ${containerBin} rm -f ${containerName} || true
                   create=true
                 fi

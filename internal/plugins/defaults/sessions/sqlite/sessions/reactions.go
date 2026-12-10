@@ -11,15 +11,12 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// The reaction rules. A row of message_reactions is the one reaction of its author on its message, and seq orders the reactions of a
-// message the way their authors last reacted. An author who takes a reaction back leaves a cleared mark: the author's row with an empty
-// emoji, written under a new seq and seen from the start. So every reaction write deletes the author's row and inserts one with a greater
-// seq, or marks reactions seen, and the reaction tally of a session, the sum of twice the seq and the seen flag of its rows, goes up with
-// every write and never comes back to a value it had. ConversationMark adds the tally to the transcript revision, so a reaction moves the
-// fingerprint of a replay without moving transcript_revision, the revision a compaction holds. Every read of the reactions leaves the
-// cleared marks out
+// Message reaction storage and visibility tracking.
+// Each author has at most one reaction row per message, ordered by seq. Removing a reaction writes a
+// cleared marker (empty emoji, seen=1) at a higher seq so every write strictly increases the session
+// reaction tally (SUM(2*seq + seen)) without advancing transcript_revision. Queries filter out cleared markers.
 
-// reactionTally is the SQL expression of the reaction tally of the sessions whose ids the parameter ?1 holds as a JSON list
+// reactionTally computes the reaction tally for session IDs passed as a JSON array in ?1.
 const reactionTally = `(SELECT COALESCE(SUM(2 * seq + seen), 0) FROM message_reactions WHERE session_id IN (SELECT value FROM json_each(?1)))`
 
 func (s *store) React(ctx context.Context, id string, message int64, emoji, author string) ([]*sessionsv1.Reaction, bool, error) {
@@ -41,7 +38,7 @@ func (s *store) React(ctx context.Context, id string, message int64, emoji, auth
 	var touched []string
 	err = s.write(ctx, func(tx *sql.Tx) error {
 		list, found, touched = nil, false, nil
-		// The row is one a resume of the session shows: an active or folded row of a session of its resume lineage
+		// Match any active or compacted row visible in the session's resume lineage.
 		var session string
 		err := tx.QueryRowContext(ctx, `SELECT session_id FROM messages WHERE id = ? AND session_id IN (SELECT value FROM json_each(?))
 			AND (active = 1 OR compacted = 1)`, message, string(listed)).Scan(&session)
@@ -52,14 +49,13 @@ func (s *store) React(ctx context.Context, id string, message int64, emoji, auth
 			return err
 		}
 		found = true
-		// The author's emoji on the row now, empty for none and for a cleared mark
+		// Existing emoji by this author on the row (empty if absent or cleared).
 		var held string
 		err = tx.QueryRowContext(ctx, `SELECT emoji FROM message_reactions WHERE message_id = ? AND author = ?`, message, author).Scan(&held)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		// A new emoji sets the author's reaction, or replaces the earlier one, after the reactions of the other authors. The same emoji
-		// again, or an empty one, takes the reaction back, and taking back a reaction the author does not have writes nothing
+		// Different emoji appends at the end; identical or empty emoji removes an existing reaction.
 		next := emoji
 		if emoji == held {
 			next = ""
@@ -88,8 +84,7 @@ func (s *store) React(ctx context.Context, id string, message int64, emoji, auth
 	return list, true, nil
 }
 
-// setReaction writes the author's reaction on the message of the session as a new row: it deletes the row the author had there and inserts
-// one with the next seq. An empty emoji writes the cleared mark, which is seen from the start
+// setReaction replaces the author's reaction row with a new row at the next seq; empty emoji records a pre-seen cleared marker.
 func setReaction(ctx context.Context, tx *sql.Tx, message int64, session, author, emoji string) error {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM message_reactions WHERE message_id = ? AND author = ?`, message, author); err != nil {
 		return err
@@ -99,8 +94,7 @@ func setReaction(ctx context.Context, tx *sql.Tx, message int64, session, author
 	return err
 }
 
-// reactionsOf reads the reactions on one row in the order their authors last reacted, without the cleared marks. A row without reactions
-// reads as an empty list
+// reactionsOf loads active reactions for one message ordered by seq, returning an empty slice if none exist.
 func reactionsOf(ctx context.Context, q querier, message int64) ([]*sessionsv1.Reaction, error) {
 	rows, err := q.QueryContext(ctx, `SELECT emoji, author, at, seen FROM message_reactions WHERE message_id = ? AND emoji <> '' ORDER BY seq`,
 		message)
@@ -122,8 +116,7 @@ func reactionsOf(ctx context.Context, q querier, message int64) ([]*sessionsv1.R
 	return out, rows.Err()
 }
 
-// reacted fills Reactions on each message from message_reactions, one query for the whole list, in the order the reactions came. A message
-// without a stored id gets none, the cleared marks are left out, and a message's earlier Reactions are replaced. An empty list runs no query
+// reacted populates Reactions for all messages in a single query ordered by seq, replacing any prior slices.
 func reacted(ctx context.Context, q querier, messages []*sessionsv1.Message) error {
 	byID := map[int64][]*sessionsv1.Message{}
 	var ids []int64
@@ -179,8 +172,7 @@ func (s *store) UnseenReactions(ctx context.Context, id, author string) ([]*sess
 		return nil, err
 	}
 	author = strings.ToValidUTF8(author, "�")
-	// Every user turn asks, and most find nothing, so a read by the index of the reactions not told comes first and a write follows only
-	// when it finds one
+	// Fast read check before taking a write lock since most turns have no unseen reactions.
 	var pending bool
 	err = s.readRetrying(ctx, func(db *sql.DB) error {
 		return db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM message_reactions r JOIN messages m ON m.id = r.message_id
@@ -194,7 +186,7 @@ func (s *store) UnseenReactions(ctx context.Context, id, author string) ([]*sess
 	var touched []string
 	err = s.write(ctx, func(tx *sql.Tx) error {
 		out, touched = nil, nil
-		// The author's reactions not told yet, on the rows a resume of the session shows: a rewound row keeps its reactions untold
+		// Query unseen reactions by this author on visible rows in the session's resume lineage.
 		rows, err := tx.QueryContext(ctx, `SELECT r.seq, r.session_id, m.id, m.role, r.emoji, COALESCE(m.content, '') FROM message_reactions r
 			JOIN messages m ON m.id = r.message_id WHERE r.session_id IN (SELECT value FROM json_each(?)) AND r.author = ? AND r.seen = 0
 			AND r.emoji <> '' AND (m.active = 1 OR m.compacted = 1) ORDER BY m.id, r.seq`, string(listed), author)
@@ -243,8 +235,7 @@ func (s *store) UnseenReactions(ctx context.Context, id, author string) ([]*sess
 	return out, nil
 }
 
-// recordChanges notes in the changes table, inside the write, that the write changed what a display of each session shows, so watchers in
-// other processes read the sessions again. A reaction changes no session row, so no trigger notes it
+// recordChanges emits change-log notifications inside the transaction so external watchers reload affected displays.
 func recordChanges(ctx context.Context, tx *sql.Tx, ids ...string) error {
 	for _, id := range ids {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO changes (writer, session_id, at) VALUES (`+writerFunction+`(), ?, ?)`, id, now()); err != nil {

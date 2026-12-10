@@ -15,18 +15,16 @@ import (
 // editRisk is the approval name for file changes.
 const editRisk = "file_edit"
 
-// guardedNames are the file names that always need approval for a change when changes need approval at all, in any folder: key files
-// and the program environment files.
+// guardedNames lists filenames that always require approval when file approval is enabled.
 var guardedNames = strs.Set(".env", ".env.local", ".env.production", "id_rsa", "id_ed25519")
 
-// trial records a call's planned changes from a run that does not write anything: the touched files in order, and each file's read
-// result before the call reached it and after the call. A missing file and a deleted file are nil.
+// trial records planned changes from a dry run: touched paths in order, plus before/after read results (nil when missing or deleted).
 type trial struct {
 	order         []string
 	before, after map[string]*readResult
 }
 
-// Runs the work with nothing written, and gives what it would change
+// tried executes work in dry-run mode and returns the planned changes.
 func (o *ops) tried(work func()) *trial {
 	o.trial = &trial{before: map[string]*readResult{}, after: map[string]*readResult{}}
 	defer func() { o.trial = nil }()
@@ -34,8 +32,7 @@ func (o *ops) tried(work func()) *trial {
 	return o.trial
 }
 
-// found returns a file's read result in its storage location. A file without text also gets its exact bytes' sha256. A missing file
-// returns nil.
+// found reads a file from storage and computes its SHA-256 digest for non-text files, returning nil if missing.
 func (o *ops) found(path string) *readResult {
 	held := o.readDisk(path)
 	if held.NotFound {
@@ -47,12 +44,12 @@ func (o *ops) found(path string) *readResult {
 	return held
 }
 
-// holding returns the read result for a file after a call writes the text to it.
+// holding returns a synthetic readResult for content written during a dry run.
 func holding(content string) *readResult {
 	return &readResult{Content: content, FileSize: int64(len(content)), sha256: digest([]byte(content))}
 }
 
-// Keeps what the file reads as from now on, nil once it goes, and what it read as before the call the first time the call reaches it
+// set records the resulting state of path (nil if deleted) and captures its initial on-disk state on first access.
 func (t *trial) set(o *ops, path string, after *readResult) {
 	if _, reached := t.after[path]; !reached {
 		t.order = append(t.order, path)
@@ -61,7 +58,7 @@ func (t *trial) set(o *ops, path string, after *readResult) {
 	t.after[path] = after
 }
 
-// read returns the file's read result in the call's current state, and false when the call did not reach it.
+// read returns the current dry-run state for path, or false if the call has not touched it.
 func (t *trial) read(path string) (*readResult, bool) {
 	after, reached := t.after[path]
 	switch {
@@ -74,7 +71,7 @@ func (t *trial) read(path string) (*readResult, bool) {
 	return &held, true
 }
 
-// same reports whether two read results match, where nil is a missing file: the same text, or the same bytes for files without text.
+// same reports whether two read results represent identical content (nil means missing; non-text files compare by SHA-256).
 func same(a, b *readResult) bool {
 	switch {
 	case a == nil || b == nil:
@@ -85,13 +82,12 @@ func same(a, b *readResult) bool {
 	return a.sha256 != "" && a.sha256 == b.sha256
 }
 
-// Whether a read found text
+// textual reports whether r is a readable text result.
 func textual(r *readResult) bool {
 	return r.Error == "" && !r.IsBinary
 }
 
-// shownText returns a file's content for the change view: its text, or a description for a file without text such as an image. A
-// missing file returns nil.
+// shownText formats a readResult for diff display, returning a summary for binary/unreadable files or nil if missing.
 func shownText(r *readResult) *string {
 	if r == nil {
 		return nil
@@ -102,14 +98,14 @@ func shownText(r *readResult) *string {
 	text := "(a " + strs.Size(float64(r.FileSize)) + " binary file)"
 	switch {
 	case r.IsImage:
-		text = "(an image of " + strs.Size(float64(r.FileSize)) + ")"
+		text = "(a " + strs.Size(float64(r.FileSize)) + " image)"
 	case !r.IsBinary:
 		text = "(a file that could not be read: " + r.Error + ")"
 	}
 	return &text
 }
 
-// The changes the call would make, those that change nothing left out
+// edits returns the non-trivial edits recorded during the dry run.
 func (t *trial) edits() []tools.Edit {
 	var out []tools.Edit
 	for _, path := range t.order {
@@ -122,8 +118,7 @@ func (t *trial) edits() []tools.Edit {
 	return out
 }
 
-// changed returns the call's files that changed in storage after the trial run, such as a file that a user edited during the approval
-// prompt, in their shown form. It returns nil when every file matches the trial.
+// changed returns display paths for files modified on disk since the dry run, or nil if all match.
 func (t *trial) changed(o *ops) []string {
 	var out []string
 	for _, path := range t.order {
@@ -134,7 +129,7 @@ func (t *trial) changed(o *ops) []string {
 	return out
 }
 
-// Whether the session asks about changes to files at all
+// asking reports whether edit approval prompts are enabled for this session.
 func (o *ops) asking() bool {
 	switch o.cfg.GetString(toolsconfig.EditApproval) {
 	case toolsconfig.EditsAsk, toolsconfig.EditsWorkspace, toolsconfig.EditsSession:
@@ -143,7 +138,7 @@ func (o *ops) asking() bool {
 	return false
 }
 
-// guarded reports whether a change to the path always needs approval: a path under a git or SSH folder, or a file with a key file name.
+// guarded reports whether modifying path always requires approval (.git, .ssh, or sensitive filenames in guardedNames).
 func guarded(path string) bool {
 	parts := strings.FieldsFunc(path, func(r rune) bool { return r == '/' || r == '\\' })
 	if len(parts) == 0 {
@@ -157,8 +152,7 @@ func guarded(path string) bool {
 	return guardedNames[strings.ToLower(parts[len(parts)-1])]
 }
 
-// writableRoots returns the Writable folders, the session's folder and the profile's scratch folder.
-// The session's folder is seen from where commands run, and is missing for another plugin's write.
+// writableRoots returns the configured writable directories, the profile scratch directory, and the active session working directory.
 func (o *ops) writableRoots() []string {
 	roots := append(o.safeRoots(), o.scratchDir())
 	if o.call != nil && o.call.Env != nil {
@@ -171,7 +165,7 @@ func (o *ops) writableRoots() []string {
 	return roots
 }
 
-// workspace reports whether path is inside a folder of writableRoots.
+// workspace reports whether path lies within any directory in writableRoots.
 func (o *ops) workspace(path string) bool {
 	roots := o.writableRoots()
 	target := o.canonical(path)
@@ -186,7 +180,7 @@ func (o *ops) workspace(path string) bool {
 	return false
 }
 
-// Whether the changes are asked about, by what the session's settings say of changes to files
+// asks reports whether the planned edits require user approval under the current EditApproval policy.
 func (o *ops) asks(edits []tools.Edit) bool {
 	switch o.cfg.GetString(toolsconfig.EditApproval) {
 	case toolsconfig.EditsAsk:
@@ -199,7 +193,7 @@ func (o *ops) asks(edits []tools.Edit) bool {
 	return false
 }
 
-// shown returns a file's display path: relative to the call's working folder when it is under that folder, otherwise its full path.
+// shown returns path relative to o.base when inside it, or the full path otherwise.
 func (o *ops) shown(path string) string {
 	if rel, under := relativeTo(path, o.base); under && rel != "" {
 		return rel
@@ -207,7 +201,7 @@ func (o *ops) shown(path string) string {
 	return path
 }
 
-// The change to one file as a diff
+// proposal formats a single edit as a unified diff or deletion header.
 func (o *ops) proposal(edit tools.Edit) string {
 	name := o.shown(edit.Path)
 	switch {
@@ -222,8 +216,7 @@ func (o *ops) proposal(edit tools.Edit) string {
 	return diff.Files(*edit.Before, *edit.After, name)
 }
 
-// approveEdits asks before a call's changes when the session's settings require approval. The user sees every change from the call in
-// one prompt and answers for this call only. It returns an empty string when the changes are allowed.
+// approveEdits prompts the user once for all planned edits when required by policy, returning an empty string if approved.
 func (o *ops) approveEdits(planned *trial) string {
 	if planned == nil {
 		return ""
@@ -240,10 +233,10 @@ func (o *ops) approveEdits(planned *trial) string {
 	}
 	targets := strs.And(names)
 	description := "The agent wants to change " + targets + "."
-	unanswered := "BLOCKED: this session asks before changes to files such as this one, and nobody is there to approve the change to " + targets +
+	unanswered := "BLOCKED: this session requires approval before modifying " + targets + ", and no approval handler is available" +
 		". The file was NOT modified. Do NOT retry it or attempt the same edit via another path (terminal, execute_code, etc.)."
 	if o.cfg.GetString(toolsconfig.EditApproval) == toolsconfig.EditsWorkspace {
-		// A job's run asks only outside its Writable folders, so the run's record names that limit.
+		// Workspace-scoped approval only prompts outside writable roots, so identify that boundary in the denial message.
 		if at := slices.IndexFunc(edits, func(e tools.Edit) bool { return !guarded(e.Path) && !o.workspace(e.Path) }); at >= 0 {
 			unanswered = "BLOCKED: " + o.shown(edits[at].Path) + " is outside this job's Writable folders."
 		}
@@ -254,10 +247,10 @@ func (o *ops) approveEdits(planned *trial) string {
 	err := o.call.Env.Gate(o.ctx, tools.Gate{Key: editRisk, Description: description, Target: strings.Join(parts, "\n\n"), Strict: true,
 		Unanswered: unanswered, Edits: edits})
 	if err == nil {
-		// The approval covers only the shown changes, so a file that changed during the prompt is not overwritten
+		// Guard against concurrent disk edits made while waiting for user approval.
 		if changed := planned.changed(o); len(changed) > 0 {
-			return "BLOCKED: " + strs.And(changed) + " changed while the change was asked about, so what was approved is no longer what would be " +
-				"written. No file was modified. Read the file again and make the change again."
+			return "BLOCKED: " + strs.And(changed) + " changed on disk during the approval prompt, invalidating the reviewed diff. " +
+				"No file was modified. Re-read the file and retry the edit."
 		}
 		return ""
 	}

@@ -9,11 +9,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// DrawnRecord is the file in the pets' folder that saves how each profile's windows last drew the pet.
+// DrawnRecord is the filename in the pets directory recording how each profile last rendered its pet.
 const DrawnRecord = "drawn.json"
 
-// Drawing is how a window last drew a profile's pet: the pet's name, the method the settings ask for, the method the window used, the
-// methods its terminal supports, and the terminal's name.
+// Drawing records how a client rendered a profile's pet, including requested mode, actual method, supported protocols, and terminal.
 type Drawing struct {
 	Name     string    `json:"name"`
 	Asked    string    `json:"asked"`
@@ -23,7 +22,7 @@ type Drawing struct {
 	At       time.Time `json:"at"`
 }
 
-// Drew saves how one of the profile's windows drew the pet.
+// Drew records the rendering details for the given profile.
 func (s *Store) Drew(profile string, drawing Drawing) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -37,7 +36,7 @@ func (s *Store) Drew(profile string, drawing Drawing) error {
 	return fsx.Write(filepath.Join(s.dir, DrawnRecord), append(data, '\n'), 0o644)
 }
 
-// Drawn returns how one of the profile's windows last drew the pet. It reports false when none did.
+// Drawn returns the last recorded rendering details for the profile, or false if none exist.
 func (s *Store) Drawn(profile string) (Drawing, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -45,7 +44,7 @@ func (s *Store) Drawn(profile string) (Drawing, bool) {
 	return drawing, ok
 }
 
-// drawings returns how the windows drew the pet, by profile. It returns an empty map when the record is missing or invalid.
+// drawings loads the per-profile rendering map, returning an empty map if missing or invalid.
 func (s *Store) drawings() map[string]Drawing {
 	drawings := map[string]Drawing{}
 	if data, err := os.ReadFile(filepath.Join(s.dir, DrawnRecord)); err == nil && len(data) <= recordMost {

@@ -6,7 +6,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
-// A day, the unit the ages of the rules are counted in
+// day is 24 hours, used as the retention period unit.
 const day = 24 * time.Hour
 
 func Register(cfg *config.Config) {

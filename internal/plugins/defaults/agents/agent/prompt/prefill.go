@@ -25,9 +25,7 @@ var roles = map[string]sessionsv1.Role{
 	"tool":      sessionsv1.Role_ROLE_TOOL,
 }
 
-// Example messages of the prefill messages file, sent after the system prompt of every request, and what kept them from being read: a
-// JSON array of messages with a role and content, and tool_calls or tool_call_id. The file the session's client names wins over the
-// setting's. A relative path starts from the profile folder
+// Prefill loads example messages from ICEBATH_PREFILL_MESSAGES_FILE or PrefillMessagesFile, resolving relative paths from the profile directory.
 func Prefill(settings *config.Config, client *tools.Client) ([]*sessionsv1.Message, error) {
 	path := strings.TrimSpace(settings.GetString(agentconfig.PrefillMessagesFile))
 	if named, _ := client.Lookup(settings, "ICEBATH_PREFILL_MESSAGES_FILE"); client != nil && strings.TrimSpace(named) != "" {
@@ -41,7 +39,7 @@ func Prefill(settings *config.Config, client *tools.Client) ([]*sessionsv1.Messa
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, fmt.Errorf("⚠ The example messages file %s could not be read, so the agent starts without it. %s", path, Cause(err, "read"))
+		return nil, fmt.Errorf("⚠ Example messages file %s could not be read; starting without it. %s", path, Cause(err, "read"))
 	}
 	var rows []struct {
 		Role    string          `json:"role"`
@@ -56,14 +54,14 @@ func Prefill(settings *config.Config, client *tools.Client) ([]*sessionsv1.Messa
 		CallID string `json:"tool_call_id"`
 	}
 	if err := json.Unmarshal(bytes.TrimPrefix(data, []byte("\xef\xbb\xbf")), &rows); err != nil {
-		return nil, fmt.Errorf("⚠ The example messages file %s is not a JSON list of messages, so the agent starts without it. The problem: %s.", path,
+		return nil, fmt.Errorf("⚠ Example messages file %s is not a valid JSON message array; starting without it: %s.", path,
 			strings.TrimSuffix(err.Error(), "."))
 	}
 	messages := make([]*sessionsv1.Message, 0, len(rows))
 	for i, row := range rows {
 		role, ok := roles[row.Role]
 		if !ok {
-			return nil, fmt.Errorf("⚠ Message %d of the example messages file %s has the role %q, but it must be system, user, assistant or tool.", i+1,
+			return nil, fmt.Errorf("⚠ Message %d in example messages file %s has invalid role %q (expected system, user, assistant, or tool).", i+1,
 				path, row.Role)
 		}
 		message := &sessionsv1.Message{Role: role, Text: content(row.Content), ToolCallId: row.CallID}
@@ -75,7 +73,7 @@ func Prefill(settings *config.Config, client *tools.Client) ([]*sessionsv1.Messa
 	return messages, nil
 }
 
-// Text of a message's content: a string, or the text parts of a list of parts
+// Extracts text from a JSON string or array of text content parts.
 func content(raw json.RawMessage) string {
 	var text string
 	if json.Unmarshal(raw, &text) == nil {
@@ -95,13 +93,13 @@ func content(raw json.RawMessage) string {
 	return strings.Join(texts, "\n")
 }
 
-// Why a file or folder could not be used, as a sentence: doing is what was tried with it, such as read, write or open
+// Cause formats a file operation error into a concise user-facing sentence.
 func Cause(err error, doing string) string {
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return "It does not exist."
+		return "File does not exist."
 	case errors.Is(err, fs.ErrPermission):
-		return "You don't have permission to " + doing + " it."
+		return "Permission denied to " + doing + " it."
 	}
 	var path *fs.PathError
 	if errors.As(err, &path) {

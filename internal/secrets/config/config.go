@@ -2,29 +2,29 @@ package config
 
 const (
 	Key = "secrets"
-	// Order the secret stores are asked in before the rest in the order they are registered
+	// Sources sets the priority order for querying secret stores before remaining stores.
 	Sources = Key + ".sources"
-	// Preserve keeps secret stores from overwriting variables that are already set
+	// Preserve prevents secret stores from overwriting variables that are already set.
 	Preserve = Key + ".preserve_existing"
-	// A secret named for the profile, OPENAI_API_KEY_WORK in profile work, is also set under its plain name
+	// ProfileAlias maps profile-suffixed secrets (e.g., OPENAI_API_KEY_WORK) to their base names.
 	ProfileAlias = Key + ".profile_alias"
 )
 
-// Names of the settings every secret store has under its own section, secrets.<name>
+// Per-store setting names under secrets.<name>.
 const (
 	Enabled  = "enabled"
 	Override = "override_existing"
 	Timeout  = "timeout_seconds"
-	// Variables a store that fills named ones fills, each with the reference in the store its value comes from
+	// Env maps variable names to store references for mapped stores.
 	Env = "env"
 )
 
-// Section of the secret store with the name
+// Section returns the config section key for a store.
 func Section(name string) string {
 	return Key + "." + name
 }
 
-// Setting of the secret store with the name
+// Of(source, setting) returns the config key for a store setting.
 func Of(source, setting string) string {
 	return Section(source) + "." + setting
 }

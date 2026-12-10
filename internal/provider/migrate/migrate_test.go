@@ -7,7 +7,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// hosted is a registrant with a kind that claims a domain and has a fixed address, and a kind for an endpoint that the user runs
+// hosted is a mock registrant with fixed-address and custom-address provider kinds.
 type hosted struct{}
 
 func (hosted) Specs() []provider.Spec {
@@ -18,9 +18,7 @@ func (hosted) Specs() []provider.Spec {
 	}
 }
 
-// TestKindReadsTheAddressHost checks how kind finds the kind for an address: a claimed domain or any subdomain under that domain, the
-// host of a kind's base URL, a bare host[:port][/path] address, and the custom kind for a lookalike host or a domain that sits only in
-// the path
+// TestKindReadsTheAddressHost verifies kind resolution by claimed domain, base URL host, bare host, and fallback custom kind.
 func TestKindReadsTheAddressHost(t *testing.T) {
 	var registry provider.Registry
 	registry.Register(hosted{})
@@ -43,9 +41,9 @@ func TestKindReadsTheAddressHost(t *testing.T) {
 		}
 	}
 	if spec, why := l.kind(migrate.Provider{Name: "vendor-b"}); spec.Name != "vendor-b" || why != "" {
-		t.Errorf("a provider without an address got %q, %q", spec.Name, why)
+		t.Errorf("provider without address got %q, %q", spec.Name, why)
 	}
 	if spec, why := l.kind(migrate.Provider{Name: "imported"}); spec.Name != "" || why == "" {
-		t.Errorf("a provider without an address or a known kind got %q", spec.Name)
+		t.Errorf("provider without address or known kind got %q", spec.Name)
 	}
 }

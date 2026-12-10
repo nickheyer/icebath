@@ -2,9 +2,7 @@ syntax = "proto3";
 
 package icebath.terminal.v1;
 
-// Background processes the agent's commands left running, of every session of one profile: the one a request names, the terminal's for a
-// request that names none, otherwise the one in use. A session's process that runs for another profile, such as one started before its session
-// moved there, is never listed nor stopped, so a terminal never sees nor stops the processes of another profile
+// Manages background processes spawned by agent commands, scoped to a single profile so sessions cannot inspect or stop processes from other profiles.
 service ProcessService {
   rpc List(ListRequest) returns (ListResponse);
   rpc Kill(KillRequest) returns (KillResponse);
@@ -14,31 +12,30 @@ service ProcessService {
 message Process {
   string id = 1;
   string command = 2;
-  // Session that started it, and the profile it runs for
+  // Owning session ID and profile.
   string session_id = 3;
   string profile = 4;
-  // running or exited
+  // Process status: "running" or "exited".
   string status = 5;
-  // How it ended: exited, killed, lost or failed_start
+  // Exit reason: "exited", "killed", "lost", or "failed_start".
   string completion_reason = 6;
   bool has_exit_code = 7;
   int32 exit_code = 8;
   int64 uptime_seconds = 9;
-  // Seconds since it ended
+  // Elapsed seconds since exit.
   int64 since_exit_seconds = 10;
-  // Newest part of its output
+  // Trailing output lines.
   string output_tail = 11;
   string cwd = 12;
   int32 pid = 13;
 }
 
 message ListRequest {
-  // Session whose processes to list, every session's of the profile when empty
+  // Filter by session ID. Lists all sessions in the profile when empty.
   string session_id = 1;
-  // One process alone, in whichever session of the profile it runs: the one of this id, or the one whose id starts with it. None when no
-  // process or several match
+  // Exact process ID or unique prefix within the profile. Returns empty if unmatched or ambiguous.
   string id = 2;
-  // Profile whose processes to list, such as the one of the session a window shows: the terminal's when empty, otherwise the one in use
+  // Target profile. Defaults to the terminal profile or active profile when empty.
   string profile = 3;
 }
 
@@ -47,23 +44,23 @@ message ListResponse {
 }
 
 message KillRequest {
-  // Id of the process, or the start of one, in whichever session of the profile it runs
+  // Process ID or unique prefix within the profile.
   string id = 1;
   reserved 2;
-  // Profile of the process: the terminal's when empty, otherwise the one in use
+  // Target profile. Defaults to the terminal profile or active profile when empty.
   string profile = 3;
 }
 
 message KillResponse {
-  // killed, already_exited, not_found or error
+  // Result status: "killed", "already_exited", "not_found", or "error".
   string status = 1;
   string error = 2;
 }
 
 message StopRequest {
-  // Session whose running processes stop, those of the profile started outside a session when empty
+  // Target session ID. Stops profile processes started outside any session when empty.
   string session_id = 1;
-  // Profile whose processes stop: the terminal's when empty, otherwise the one in use
+  // Target profile. Defaults to the terminal profile or active profile when empty.
   string profile = 2;
 }
 
@@ -71,138 +68,132 @@ message StopResponse {
   int32 killed = 1;
 }
 
-// Places the agent's commands can run: how each stands on this machine, readying one and choosing the one in use
+// Inspects, prepares, and selects terminal execution backends.
 service BackendService {
   rpc Backends(BackendsRequest) returns (BackendsResponse);
-  // Readies a backend ahead of its first command, such as building its image, a line at a time as it goes
+  // Prepares a backend before first use (e.g., building an image), streaming output lines.
   rpc Prepare(PrepareRequest) returns (stream PrepareResponse);
-  // Runs the profile's commands on the backend from the next one on, saying so, and that a variable of the environment wins when one
-  // names another backend
+  // Switches the profile's active backend for subsequent commands and reports any overriding environment variable.
   rpc Use(UseRequest) returns (UseResponse);
 }
 
 message Check {
   bool ok = 1;
-  // What was checked, in a few words, such as Docker daemon
+  // Check name (e.g., "Docker daemon").
   string label = 2;
-  // What was found, a sentence. Empty when the state says it all
+  // Detailed finding, or empty if state is self-explanatory.
   string detail = 3;
-  // How it stands in a word or two, such as Running or Not set
+  // Short status label (e.g., "Running", "Not set").
   string state = 4;
-  // What to do about it when it failed, in a user's words
+  // Remediation instructions when the check failed.
   string fix = 5;
-  // Key of the setting that fixes it, empty when the fix is outside icebath
+  // Setting key to resolve the issue, or empty if external.
   string setting = 6;
 }
 
 message Backend {
-  // Value of terminal.backend that picks it
+  // Backend identifier used in terminal.backend.
   string name = 1;
   string title = 2;
   string about = 3;
-  // The profile's commands run on it
+  // True if this is the active backend for the profile.
   bool selected = 4;
   reserved 5, 7;
   repeated Check checks = 6;
-  // Key of the section of its own settings, empty when it has none
+  // Settings section key, or empty if none.
   string section = 8;
-  // Has something to get ready before commands run there, such as an image to build
+  // True if the backend requires preparation (e.g., building an image) before running commands.
   bool prepares = 9;
-  // How it stands in the state words: Ready, Needs setup or Can't run
+  // Status summary: "Ready", "Needs setup", or "Can't run".
   string state = 10;
-  // Commands can run there now
+  // True if commands can run on this backend immediately.
   bool ready = 11;
-  // This computer lacks what it needs, such as its program, so nothing on its page makes it run
+  // True if required host dependencies are missing and cannot be fixed via settings.
   bool missing = 12;
-  // What keeps it from running, a sentence. Empty while it is ready
+  // Blocking reason, or empty if ready.
   string why = 13;
-  // What getting it ready does, a sentence. Empty when it needs nothing readied
+  // Description of the preparation step, or empty if none is needed.
   string readies = 14;
 }
 
 message BackendsRequest {
-  // Profile to look at, the one in use when empty
+  // Target profile. Defaults to the active profile when empty.
   string profile = 1;
-  // Folder the terminal works in, which a place checks for what it links there, such as a Vercel project
+  // Working directory used to detect project-linked backend configurations.
   string folder = 2;
 }
 
 message BackendsResponse {
   string profile = 1;
   repeated Backend backends = 2;
-  // Environment variable that names the backend in use over the settings, empty when none does
+  // Environment variable overriding the configured backend, or empty if unset.
   string variable = 3;
 }
 
 message UseRequest {
   string backend = 1;
-  // Profile whose commands run there, the one in use when empty
+  // Target profile. Defaults to the active profile when empty.
   string profile = 2;
-  // Folder the terminal works in, which the place is checked from
+  // Working directory for backend validation.
   string folder = 3;
 }
 
 message UseResponse {
-  // What changed, in one or two sentences
+  // Summary of the configuration change.
   string note = 1;
-  // A variable of the environment names another backend, which the profile's commands still run on
+  // True if an environment variable override still selects a different backend.
   bool held = 2;
 }
 
 message PrepareRequest {
   string backend = 1;
-  // Profile whose settings the backend is readied for, the one in use when empty
+  // Target profile. Defaults to the active profile when empty.
   string profile = 2;
-  // Folder the terminal or command that asked works in, which a backend linked to a project by its folder, such as Vercel, reads the link
-  // from. None read when empty
+  // Working directory for resolving project-linked backend settings, or empty to skip.
   string folder = 3;
 }
 
 message PrepareResponse {
-  // A line of how it goes
+  // Progress output line.
   string line = 1;
-  // Set on the last message: how it ended, an error when it failed
+  // True on the final message; error is populated on failure.
   bool done = 2;
   string error = 3;
 }
 
-// Sudo passwords the work of icebath asks of whoever sits at a terminal, for work no place of its own asks for: an install a fix of the
-// doctor runs, a restart of a system service, a command of the agent in a run nobody watches. Every terminal of the profile of the work
-// that listens hears each ask, and only those, so a terminal never sees what the work of another profile runs. The first answer is taken,
-// and every terminal then hears that it was settled
+// Delivers profile-scoped sudo password prompts to connected terminals and accepts the first submitted response.
 service SudoService {
   rpc Asks(SudoAsksRequest) returns (stream SudoAsksResponse);
-  // Answers an ask with the password, an empty one declining it
+  // Submits a sudo password for a pending prompt, or declines if empty.
   rpc Answer(AnswerSudoRequest) returns (AnswerSudoResponse);
 }
 
-// A sudo password asked
+// Pending sudo password prompt.
 message SudoAsk {
   string id = 1;
-  // Profile and session of the work that asks, the session empty for work of none
+  // Originating profile and session ID (empty if not tied to a session).
   string profile = 2;
   string session = 3;
-  // What runs with sudo, the secrets it holds masked and what could hide part of it made visible
+  // Sanitized sudo command with secrets redacted.
   string command = 4;
-  // When it was asked, in unix milliseconds
+  // Request timestamp in Unix milliseconds.
   int64 at = 5;
-  // Asked again, as sudo turned down the password given for it before
+  // True if re-prompting after an incorrect password.
   bool again = 6;
 }
 
 message SudoAsksRequest {
-  // Profile whose asks the terminal hears: the terminal's when empty, otherwise the one in use
+  // Target profile. Defaults to the terminal profile or active profile when empty.
   string profile = 1;
-  // Ids of the asks the terminal shows already, as it listens again after its listening ended: each that no longer waits is told settled,
-  // so the terminal takes its prompt away
+  // Prompt IDs already displayed by the client on reconnect; any no longer pending are emitted immediately in "settled".
   repeated string shown = 2;
 }
 
 message SudoAsksResponse {
   oneof event {
-    // An ask as it comes, the asks that wait already first
+    // Pending or newly issued sudo prompt.
     SudoAsk ask = 1;
-    // The id of an ask answered or given up
+    // ID of a prompt that was answered or cancelled.
     string settled = 2;
   }
 }
@@ -210,11 +201,11 @@ message SudoAsksResponse {
 message AnswerSudoRequest {
   string id = 1;
   string password = 2;
-  // Profile of the work that asked: the terminal's when empty, otherwise the one in use
+  // Target profile. Defaults to the terminal profile or active profile when empty.
   string profile = 3;
 }
 
 message AnswerSudoResponse {
-  // No ask of the id waits any more, as another terminal answered it or it was given up
+  // True if the prompt was already resolved or cancelled.
   bool gone = 1;
 }

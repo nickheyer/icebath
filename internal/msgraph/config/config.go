@@ -1,35 +1,34 @@
 package config
 
-// Settings each profile has for reaching Microsoft Graph and taking its notifications
+// Microsoft Graph configuration keys.
 const (
 	Key = "msgraph"
-	// The app registration Graph is reached with: its organisation, client id and secret, the address it signs in at, the scope its token
-	// asks for and the address of Graph. Each empty one taken from the sign-in a chat app of the organisation keeps
+	// App registration settings; empty fields fall back to a configured Microsoft chat app.
 	TenantID     = Key + ".tenant_id"
 	ClientID     = Key + ".client_id"
 	ClientSecret = Key + ".client_secret"
 	Authority    = Key + ".authority"
 	Scope        = Key + ".scope"
 	GraphURL     = Key + ".graph_url"
-	// Address Graph posts the notifications of the profile to, empty for the server's public address
+	// Public HTTPS webhook URL; defaults to the server public URL.
 	NotificationURL = Key + ".notification_url"
-	// Addresses notifications are taken from, any for none while the server answers this computer alone
+	// Allowed source IP/CIDR list; empty permits loopback only when server is bound locally.
 	AllowedSources = Key + ".allowed_sources"
-	// A secret every subscription carries in place of one made for each
+	// Optional shared clientState secret used across all subscriptions.
 	ClientState = Key + ".client_state"
-	// How long before its end a subscription is renewed
+	// Lead time before expiration to renew subscriptions.
 	RenewWithin = Key + ".renew_within"
-	// Largest batch taken, and how many notifications are remembered so one that comes again is taken once
+	// Maximum webhook request body size and deduplication cache capacity.
 	MaxBody  = Key + ".max_body"
 	Receipts = Key + ".receipts"
 )
 
-// Microsoft's own addresses and the scope of an app's token
+// Default Microsoft identity and Graph API URLs and scopes.
 const (
 	DefaultAuthority = "https://login.microsoftonline.com"
 	DefaultGraphURL  = "https://graph.microsoft.com/v1.0"
 	DefaultScope     = "https://graph.microsoft.com/.default"
 )
 
-// Path of the receiver among the routes of the HTTP API, under /p/<profile> for a profile other than the server's
+// NotifyPath is the HTTP route for Microsoft Graph change notifications.
 const NotifyPath = "/api/msgraph/notify"

@@ -13,13 +13,12 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// tagged reports whether text has a character in the Unicode TAG block
+// tagged reports whether text contains any Unicode TAG block characters.
 func tagged(text string) bool {
 	return strings.ContainsFunc(text, func(r rune) bool { return r >= 0xE0000 && r <= 0xE007F })
 }
 
-// TestBlocksLoseTags checks the rendered content against the upstream renderer: text, link names and MIME types, embedded text and
-// notices lose their Unicode TAG characters, and a link URI stays exact because the server matches it.
+// TestBlocksLoseTags verifies that rendered text, names, and MIME types strip Unicode TAG characters while preserving exact link URIs.
 func TestBlocksLoseTags(t *testing.T) {
 	x := "\U000E0041"
 	embedded := "body" + x
@@ -33,27 +32,27 @@ func TestBlocksLoseTags(t *testing.T) {
 	want := "hello\n[MCP resource link: uri=file:///a" + x + ".txt, name=Spec, mimeType=text/plain. Fetch it with mcp__srv__read_resource]\n" +
 		"body\n[MCP content dropped: unsupported block (type=widget, name=w)]"
 	if text != want || usable != 3 {
-		t.Fatalf("the blocks render as %q with %d usable, want %q with 3", text, usable, want)
+		t.Fatalf("blocks rendered as %q with %d usable, want %q with 3", text, usable, want)
 	}
 }
 
-// TestNoticesLoseTags checks the block details in a notice and the label for an embedded resource that could not be decoded.
+// TestNoticesLoseTags verifies that block notices and undecodable resource labels strip Unicode TAG characters.
 func TestNoticesLoseTags(t *testing.T) {
 	x := "\U000E0041"
 	size := int64(3)
 	block := &mcp.ContentBlock{MimeType: "image/x" + x, URI: "u" + x, Name: "n" + x, Size: &size}
 	if got, want := details(block, "kind"+x), "type=kind, mimeType=image/x, uri=u"+x+", size=3, name=n"; got != want {
-		t.Errorf("the details are %q, want %q", got, want)
+		t.Errorf("details = %q, want %q", got, want)
 	}
 	bad := "abc"
 	r := &rendering{server: "srv"}
 	got := r.resource(&mcp.ContentBlock{Type: "resource", Resource: &mcp.ResourceContents{URI: "file:///c", MimeType: "application/pdf" + x, Blob: &bad}})
 	if want := "[MCP embedded resource could not be decoded: application/pdf]"; got != want {
-		t.Errorf("the undecodable resource renders as %q, want %q", got, want)
+		t.Errorf("undecodable resource = %q, want %q", got, want)
 	}
 }
 
-// TestErrorResultLosesTags checks that an error result from a server loses the Unicode TAG characters in every block text.
+// TestErrorResultLosesTags verifies that server error results strip Unicode TAG characters from all text blocks.
 func TestErrorResultLosesTags(t *testing.T) {
 	x := "\U000E0041"
 	reason := " because" + x
@@ -61,11 +60,11 @@ func TestErrorResultLosesTags(t *testing.T) {
 	got := r.result(context.Background(), nil, &mcp.CallToolResult{IsError: true, Content: []*mcp.ContentBlock{
 		{Type: "text", Text: "failed" + x}, {Type: "resource", Resource: &mcp.ResourceContents{URI: "u", Text: &reason}}}})
 	if !strings.Contains(got, "failed because") || tagged(got) {
-		t.Errorf("the error result is %q", got)
+		t.Errorf("error result = %q", got)
 	}
 }
 
-// Every 4 character piece of the value that the text holds, none when the value left no fragment in it
+// fragments returns any 4-character substrings of value found in text.
 func fragments(text, value string) []string {
 	var found []string
 	for i := 0; i+4 <= len(value); i++ {
@@ -76,10 +75,7 @@ func fragments(text, value string) []string {
 	return found
 }
 
-// TestFloodIsMaskedBeforeItIsCut checks a result over the cap against the upstream cut of an MCP result: every value held for the profile
-// is masked first, so a value that the head's cut point falls in leaves no fragment on either side, and the masked text is cut to 40
-// percent head and 60 percent tail around one notice labelled MCP RESULT. A flood that masking brings within the cap is kept whole, and
-// a text within the cap is left as it is for the scrub of the whole result
+// TestFloodIsMaskedBeforeItIsCut verifies that secrets are redacted before truncation so no secret fragments leak across the cut boundary.
 func TestFloodIsMaskedBeforeItIsCut(t *testing.T) {
 	const profile = "mcp-flood"
 	secret := "Corr3ct-Horse-Battery-Staple"
@@ -93,21 +89,21 @@ func TestFloodIsMaskedBeforeItIsCut(t *testing.T) {
 	want := strs.Head(masked, first) + terminal.TruncationNotice(total-resultCap, total, "MCP RESULT", "chars") + strs.Tail(masked, last)
 	got := r.truncate(text)
 	if found := fragments(got, secret); len(found) > 0 {
-		t.Fatalf("the cut result keeps the pieces %q of the held value", found)
+		t.Fatalf("truncated result leaked secret fragments %q", found)
 	}
 	if got != want {
 		cut := min(len(got), first+120)
-		t.Fatalf("the cut result is %d bytes ending its head in %q, want %d bytes ending it in %q", len(got), got[first-40:cut], len(want),
+		t.Fatalf("truncated result = %d bytes ending head in %q, want %d bytes ending in %q", len(got), got[first-40:cut], len(want),
 			want[first-40:min(len(want), first+120)])
 	}
 
 	copies := resultCap/len(secret) + 1
 	if got, want := r.truncate(strings.Repeat(secret, copies)), strings.Repeat(redact.SourceMark, copies); got != want {
-		t.Fatalf("a flood within the cap once masked is %d characters, want %d whole masks", utf8.RuneCountInString(got), copies)
+		t.Fatalf("masked flood length = %d chars, want %d masks", utf8.RuneCountInString(got), copies)
 	}
 
 	short := fmt.Sprintf("token %s in a short result", secret)
 	if got := r.truncate(short); got != short {
-		t.Fatalf("a result within the cap became %q", got)
+		t.Fatalf("short result became %q", got)
 	}
 }

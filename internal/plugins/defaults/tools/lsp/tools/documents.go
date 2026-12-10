@@ -2,18 +2,18 @@ package tools
 
 import "container/list"
 
-// Most documents a client keeps open, the least recently touched closed past it and opened again on their next touch
+// Maximum open documents tracked per client before evicting the least recently used.
 const maxDocuments = 64
 
-// What a client synced of one document and the diagnostics it holds for it. Versions double as freshness tags, -1 meaning none
+// document tracks synced content and cached push/pull diagnostics for an open file.
 type document struct {
 	version int
 	text    string
 	push    []diagnostic
 	pull    []diagnostic
-	// Versions the push and the pull stores were reported at
+	// Document versions associated with the stored push and pull diagnostics.
 	pushed, pulled int
-	// The server already sent the first push, which a seeding server sends before it looked at the text
+	// True once a seeding server has sent its initial diagnostics push.
 	seeded bool
 }
 
@@ -25,7 +25,7 @@ func (d *document) freshPush(version int) bool { return d.pushed >= version }
 func (d *document) freshPull(version int) bool { return d.pulled >= version }
 func (d *document) fresh(version int) bool     { return d.freshPush(version) || d.freshPull(version) }
 
-// Documents by path, least recently touched first
+// documents is an LRU cache of open documents keyed by file path.
 type documents struct {
 	order *list.List
 	index map[string]*list.Element
@@ -47,7 +47,7 @@ func (m *documents) get(path string) *document {
 	return nil
 }
 
-// Document of the path, one with no version made when there is none, where it stays in its place
+// ensure returns the document for path, creating an unversioned entry if missing.
 func (m *documents) ensure(path string) *document {
 	if d := m.get(path); d != nil {
 		return d
@@ -57,7 +57,7 @@ func (m *documents) ensure(path string) *document {
 	return d
 }
 
-// Keeps the document as the most recently touched
+// touch marks the document for path as most recently used.
 func (m *documents) touch(path string, d *document) {
 	if e, ok := m.index[path]; ok {
 		m.order.Remove(e)
@@ -67,7 +67,7 @@ func (m *documents) touch(path string, d *document) {
 
 func (m *documents) len() int { return m.order.Len() }
 
-// Removes and returns the least recently touched document
+// oldest removes and returns the least recently used document.
 func (m *documents) oldest() (string, *document) {
 	front := m.order.Front()
 	e := front.Value.(*slot)

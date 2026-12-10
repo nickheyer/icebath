@@ -101,7 +101,7 @@ func Register(
 	agent.ongoing.mu.Named("ongoing")
 	agent.listings.mu.Named("listings")
 	agent.async = newDelegations(agent)
-	// The notes announced for the open sessions of a profile wait on each of its runs here, until the agent closes
+	// Forward tool-emitted notices to open session runs until the agent shuts down.
 	stop := agent.tools.Hear(agent.queueLive)
 	context.AfterFunc(agent.ctx, stop)
 	agent.cache = promptcache.New(ctx, cfg, catalog.Host(), catalog.Host(), cacheOwner{agent})
@@ -109,11 +109,9 @@ func Register(
 	agent.approvals.OnYolo(agent.skipped)
 	creds.Counting(agent.seated)
 	stores.OnStart(agent.serve)
-	// The gate decides what a window may write here through the sessions service, and it refuses a session that another live window runs
-	// here
+	// Enforce write ownership so concurrent clients cannot mutate a session held by another active client.
 	stores.Guarding(agent.writable)
-	// A session that was closed or deleted releases its run here and the background subagents it started. A deleted session also releases
-	// the details its earlier run left
+	// Release local runs and background subagents on session close or deletion, pruning cached remains on delete.
 	stores.OnRelease(func(ctx context.Context, session string) {
 		agent.async.stop(session)
 		if r := agent.here(session); r != nil {
@@ -127,15 +125,13 @@ func Register(
 			}
 		}
 	})
-	// A write this process made to a session it runs was refused, or this process took a session or released one: the running sessions are
-	// looked at again in the store, and a session with lapsed ownership is taken back (reclaim)
+	// Re-check session ownership and reclaim lapsed sessions when ownership changes.
 	stores.OnOwning(func() {
 		agent.recheckOwners()
-		// A parent session this process took may have subagents that another process promised a resume and left waiting
+		// Wake auto-resume scheduler in case a newly claimed parent session has pending subagents.
 		agent.async.auto.rouse()
 	})
-	// A delete or a prune removes the folder where each session keeps its spawn trees, an archive keeps the folder, and a move to another
-	// profile moves the folder to that profile
+	// Clean up or move per-session spawn-tree directories on delete, prune, or profile rename.
 	stores.Register(treeFolders{})
 	registry.Register(&service{agent: agent})
 	providers.Follow(agent)
@@ -156,15 +152,13 @@ func (s *service) Mount(services *connect.Server) {
 	agentv1connect.RegisterAgentServiceHandler(services, s)
 }
 
-// scoped refuses the session unless it runs on the request profile, the way inScope checks it. The refusal is the not found error that an
-// unknown id gets, so a request never learns that the session exists
+// scoped verifies that session id belongs to profile, returning ErrNotFound otherwise.
 func (a *Agent) scoped(ctx context.Context, profile, id string) error {
 	_, err := a.inScope(ctx, profile, id)
 	return err
 }
 
-// inScope returns the session record when the session runs on the request profile: the profile that the request names, otherwise its
-// window's profile, otherwise the profile in use. A session on another profile gets the not found error
+// inScope loads session and verifies it belongs to the resolved request profile.
 func (a *Agent) inScope(ctx context.Context, profile, id string) (*sessionsv1.Session, error) {
 	settings, err := server.Profile(ctx, a.config, profile)
 	if err != nil {
@@ -184,9 +178,7 @@ func (a *Agent) inScope(ctx context.Context, profile, id string) (*sessionsv1.Se
 	return session, nil
 }
 
-// look returns a run for reading the session when inScope finds the session, and the refusal from inScope otherwise. The run is the run
-// this process has for the session, otherwise a detached run made from the record, which nothing keeps, owns or writes through, so a
-// look at a session never takes it
+// look returns the active local run for id, or a detached read-only run if inactive.
 func (a *Agent) look(ctx context.Context, profile, id string) (*run, error) {
 	session, err := a.inScope(ctx, profile, id)
 	if err != nil {
@@ -198,8 +190,7 @@ func (a *Agent) look(ctx context.Context, profile, id string) (*run, error) {
 	return a.detached(session), nil
 }
 
-// detached returns a run made from the session's record to read the session by, which never joins the running sessions: it has the
-// settings that the record gives the session, and nothing from a turn. Its state falls back on that record while the store can't be read.
+// detached builds a read-only run from a stored session record without registering it locally.
 func (a *Agent) detached(session *sessionsv1.Session) *run {
 	id := session.GetId()
 	r := &run{profile: session.GetProfile(), watchers: map[chan *agentv1.WatchResponse]*backlog{}, client: storedClient(session),
@@ -210,10 +201,7 @@ func (a *Agent) detached(session *sessionsv1.Session) *run {
 	return r
 }
 
-// seated counts the ongoing sessions on the profile for each provider account, across every process working on the profile. Each session
-// that a live process runs and that has not ended counts on the account that its record has for the provider. "Take turns" gives a new
-// session the account with the lowest count. A clone that has not run yet has no account, and a subagent counts from the moment it is
-// made on the account that its parent has
+// seated counts active non-ended sessions per provider account across the profile for round-robin seat assignment.
 func (a *Agent) seated(ctx context.Context, profile, provider string) (map[string]int, error) {
 	store, err := a.store()
 	if err != nil {
@@ -235,8 +223,7 @@ func (a *Agent) seated(ctx context.Context, profile, provider string) (map[strin
 	return counts, nil
 }
 
-// profileOf returns the name for the request profile: the profile that the request names, otherwise its window's profile, otherwise the
-// profile in use
+// profileOf resolves the effective profile name from the request or ambient context.
 func (a *Agent) profileOf(ctx context.Context, profile string) (string, error) {
 	settings, err := server.Profile(ctx, a.config, profile)
 	if err != nil {
@@ -263,16 +250,15 @@ func (s *service) Send(ctx context.Context, request *agentv1.SendRequest) (*agen
 	return &agentv1.SendResponse{}, nil
 }
 
-// Takes a message into the run the gate let the window write
+// send validates and enqueues an incoming client message on an authorized run.
 func (s *service) send(ctx context.Context, r *run, request *agentv1.SendRequest) error {
-	// A run of the command line has no one to repair its settings, so a config.yaml that does not read refuses it rather than run it on
-	// another copy, unless the run leaves the settings files out
+	// Reject malformed config files for CLI runs unless config loading is bypassed.
 	if launch := request.GetLaunch(); launch != nil && !launch.GetIgnoreUserConfig() && !launch.GetSafeMode() {
 		if err := s.agent.config.In(r.profileName()).Parseable(); err != nil {
 			return connect.NewError(connect.CodeFailedPrecondition, err.Error())
 		}
 	}
-	// The session that the window leaves for this one ends only when it runs on the same profile. A session on another profile stays open
+	// End the previous session only if it belongs to the same profile and caller.
 	left := request.GetLeft()
 	if left == request.GetSessionId() || left != "" && (s.agent.scoped(ctx, request.GetProfile(), left) != nil || !s.mayEnd(ctx, left)) {
 		left = ""
@@ -289,8 +275,7 @@ func (s *service) send(ctx context.Context, r *run, request *agentv1.SendRequest
 		}
 	}
 	r.finite.Store(request.GetFinite())
-	// A client an icebath turn started, such as a command of the terminal tool, sends prompts no person typed, which the approvals of its
-	// turn trust less. The mark only takes trust away, so a later message never clears it for a turn of a marked one still queued
+	// Lower approval trust permanently for runs launched by internal icebath turns (e.g., terminal commands).
 	if request.GetLaunched() {
 		r.launched.Store(true)
 	}
@@ -299,19 +284,17 @@ func (s *service) send(ctx context.Context, r *run, request *agentv1.SendRequest
 			return err
 		}
 	}
-	// Who wrote the message when the client sends it for someone else, such as a relay, cleaned as every author handed over is. Zero for
-	// the person at the window
+	// Sanitize relay author metadata (nil for local client input).
 	from := request.GetAuthor()
 	author, _ := tools.CleanAuthor(from.GetId(), from.GetName(), from.GetBot(), int(from.GetHops()), "")
-	// The images of the message, such as files dropped on the terminal, go with it to the model
+	// Attach message media (e.g., dropped files) before dispatching.
 	return s.agent.wrote(ctx, request.GetSessionId(), writing{text: request.GetText(), voice: request.GetVoice(), interrupted: request.GetInterrupted(),
 		known: request.GetKnown(), surface: request.GetSurface(), media: request.GetMedia(), chipped: request.GetShown(),
 		byline: byline{author: author}})
 }
 
 func (s *service) Finalize(ctx context.Context, request *agentv1.FinalizeRequest) (*agentv1.FinalizeResponse, error) {
-	// Only the sessions on the request profile end, and only those that the window may write. A session on another profile or in another
-	// window stays open
+	// Finalize only sessions belonging to the request profile that the caller may write.
 	var ids []string
 	for _, id := range request.GetSessionIds() {
 		if s.agent.scoped(ctx, request.GetProfile(), id) == nil && s.mayEnd(ctx, id) {
@@ -321,8 +304,7 @@ func (s *service) Finalize(ctx context.Context, request *agentv1.FinalizeRequest
 	return &agentv1.FinalizeResponse{Messages: s.agent.Finalize(ctx, ids, request.GetReason())}, nil
 }
 
-// mayEnd reports whether the request window may end the session without taking it. A session that this process runs ends only when the
-// gate would let the window write its run. A session that no process here runs is left to the owner check in the store
+// mayEnd reports whether the caller may end session id without claiming ownership.
 func (s *service) mayEnd(ctx context.Context, id string) bool {
 	r := s.agent.here(id)
 	if r == nil {
@@ -341,7 +323,7 @@ func (s *service) Observe(ctx context.Context, request *agentv1.ObserveRequest) 
 	return &agentv1.ObserveResponse{}, nil
 }
 
-// Stops the reply running in the session: nothing to stop where no process runs it, refused where another process runs it
+// Stop cancels the running turn for a session owned locally.
 func (s *service) Stop(ctx context.Context, request *agentv1.StopRequest) (*agentv1.StopResponse, error) {
 	if err := s.agent.scoped(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
 		return nil, err
@@ -361,13 +343,11 @@ func (s *service) Stop(ctx context.Context, request *agentv1.StopRequest) (*agen
 	return &agentv1.StopResponse{}, nil
 }
 
-// Watch shows the session to the window that asks (watchSession): a session run by this process is joined, a terminal's session not run
-// by any live process is taken up for the window, and any other session is followed in the store.
+// Watch streams live session state, adopting orphaned terminal sessions or following store updates.
 func (s *service) Watch(ctx context.Context, request *agentv1.WatchRequest, stream agentv1connect.AgentServiceWatchServerStream) error {
 	session, err := s.agent.inScope(ctx, request.GetProfile(), request.GetSessionId())
 	if err != nil {
-		// A window follows its session to the profile it is on now, such as one renamed under it: anyone may read a session, and the state
-		// tells the window the profile. A session that is gone stays not found
+		// Follow sessions across profile renames while keeping missing sessions as not found.
 		store, storeErr := s.agent.store()
 		if storeErr != nil {
 			return err
@@ -388,7 +368,7 @@ func (s *service) Live(ctx context.Context, request *agentv1.LiveRequest) (*agen
 	}
 	live, err := s.agent.liveIn(ctx, profile, server.WindowID(ctx), server.Own(ctx))
 	if err != nil {
-		// A list with a session that lacks its details is never sent, so the terminal keeps the list it has (I2)
+		// Fail the RPC rather than sending a partial session list so clients keep their cached list (I2).
 		return nil, connect.NewError(connect.CodeUnavailable, "The running sessions could not be listed: "+strs.Sentence(err.Error()))
 	}
 	return &agentv1.LiveResponse{Sessions: live}, nil
@@ -425,7 +405,7 @@ func (s *service) End(ctx context.Context, request *agentv1.EndRequest) (*agentv
 	if err := s.agent.scoped(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
 		return nil, err
 	}
-	// Only a window that may write the session ends it
+	// Require write access before ending an active session.
 	if s.agent.here(request.GetSessionId()) != nil {
 		if _, err := s.agent.gate(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
 			return nil, err
@@ -492,12 +472,12 @@ func (s *service) Deny(ctx context.Context, request *agentv1.DenyRequest) (*agen
 	return &agentv1.DenyResponse{Count: int32(count)}, nil
 }
 
-// One model call outside any session's history, such as the commit message of staged changes. The call scopes a session it names itself
+// OneShot runs a single model call outside any session transcript.
 func (s *service) OneShot(ctx context.Context, request *agentv1.OneShotRequest) (*agentv1.OneShotResponse, error) {
 	return s.agent.OneShot(ctx, request)
 }
 
-// The session's context window as numbers and as /context writes it
+// ContextView returns token usage details and /context breakdown for a session.
 func (s *service) ContextView(ctx context.Context, request *agentv1.ContextViewRequest) (*agentv1.ContextViewResponse, error) {
 	if err := s.agent.scoped(ctx, request.GetProfile(), request.GetSessionId()); err != nil {
 		return nil, err
@@ -505,7 +485,7 @@ func (s *service) ContextView(ctx context.Context, request *agentv1.ContextViewR
 	return s.agent.ContextView(ctx, request.GetSessionId(), request.GetAll())
 }
 
-// The git checkouts the session and its subagents worked in
+// Worktrees returns git worktree information for the session and its subagents.
 func (s *service) Worktrees(ctx context.Context, request *agentv1.WorktreesRequest) (*agentv1.WorktreesResponse, error) {
 	return s.agent.Worktrees(ctx, request)
 }

@@ -179,29 +179,27 @@ type ProfileServiceClient interface {
 	Show(context.Context, *v1.ShowRequest) (*v1.ShowResponse, error)
 	Create(context.Context, *v1.CreateRequest) (*v1.CreateResponse, error)
 	Delete(context.Context, *v1.DeleteRequest) (*v1.DeleteResponse, error)
-	// Renames a profile, or sets the name the default profile shows
+	// Renames a profile or sets the display name for the default profile.
 	Rename(context.Context, *v1.RenameRequest) (*v1.RenameResponse, error)
-	// Archive of a profile without its credentials
+	// Exports a profile archive excluding credentials.
 	Export(context.Context, *v1.ExportRequest) (*v1.ExportResponse, error)
 	Import(context.Context, *v1.ImportRequest) (*v1.ImportResponse, error)
-	// What installing a distribution would do, staged and thrown away
+	// Simulates installing a distribution in staging without modifying active profiles.
 	Plan(context.Context, *v1.PlanRequest) (*v1.PlanResponse, error)
 	Install(context.Context, *v1.InstallRequest) (*v1.InstallResponse, error)
-	// Pulls an installed distribution again from where it came from
+	// Re-fetches and updates an installed distribution from its original source.
 	Update(context.Context, *v1.UpdateRequest) (*v1.UpdateResponse, error)
-	// Manifest of a profile's distribution
+	// Returns the manifest of a distribution-installed profile.
 	Info(context.Context, *v1.InfoRequest) (*v1.InfoResponse, error)
-	// Gives a profile every skill that comes with icebath, or only the essential ones
+	// Toggles between installing all bundled skills or only essential skills for a profile.
 	Bundled(context.Context, *v1.BundledRequest) (*v1.BundledResponse, error)
-	// Has a profile keep pulling what the terminal's profile imports from other agents, or stop
+	// Enables or disables syncing imported agent configurations from the active terminal profile.
 	SyncImports(context.Context, *v1.SyncImportsRequest) (*v1.SyncImportsResponse, error)
-	// Counts the terminal that asks as on its profile for as long as the stream is open, so no other terminal deletes that profile without
-	// saying so, and tells the terminal when its profile was renamed or deleted. A terminal that ends, however it ends, stops counting
+	// Tracks an active terminal attachment on a profile for the stream lifetime, preventing silent deletion and streaming rename or deletion events.
 	Attend(context.Context, *v1.AttendRequest) (ProfileServiceAttendClientStream, error)
-	// Checks that the terminal that asks can be on the profile and says how it stands. The terminal names it from its next request on.
-	// Nothing else of the server changes
+	// Validates that a terminal can attach to the target profile and updates its active profile for subsequent requests without modifying server state.
 	Switch(context.Context, *v1.SwitchRequest) (*v1.SwitchResponse, error)
-	// Makes a profile the one a new terminal opens with
+	// Sets the default profile opened by new terminals.
 	SetOpening(context.Context, *v1.SetOpeningRequest) (*v1.SetOpeningResponse, error)
 }
 
@@ -237,29 +235,27 @@ type ProfileServiceHandler interface {
 	Show(context.Context, *v1.ShowRequest) (*v1.ShowResponse, error)
 	Create(context.Context, *v1.CreateRequest) (*v1.CreateResponse, error)
 	Delete(context.Context, *v1.DeleteRequest) (*v1.DeleteResponse, error)
-	// Renames a profile, or sets the name the default profile shows
+	// Renames a profile or sets the display name for the default profile.
 	Rename(context.Context, *v1.RenameRequest) (*v1.RenameResponse, error)
-	// Archive of a profile without its credentials
+	// Exports a profile archive excluding credentials.
 	Export(context.Context, *v1.ExportRequest) (*v1.ExportResponse, error)
 	Import(context.Context, *v1.ImportRequest) (*v1.ImportResponse, error)
-	// What installing a distribution would do, staged and thrown away
+	// Simulates installing a distribution in staging without modifying active profiles.
 	Plan(context.Context, *v1.PlanRequest) (*v1.PlanResponse, error)
 	Install(context.Context, *v1.InstallRequest) (*v1.InstallResponse, error)
-	// Pulls an installed distribution again from where it came from
+	// Re-fetches and updates an installed distribution from its original source.
 	Update(context.Context, *v1.UpdateRequest) (*v1.UpdateResponse, error)
-	// Manifest of a profile's distribution
+	// Returns the manifest of a distribution-installed profile.
 	Info(context.Context, *v1.InfoRequest) (*v1.InfoResponse, error)
-	// Gives a profile every skill that comes with icebath, or only the essential ones
+	// Toggles between installing all bundled skills or only essential skills for a profile.
 	Bundled(context.Context, *v1.BundledRequest) (*v1.BundledResponse, error)
-	// Has a profile keep pulling what the terminal's profile imports from other agents, or stop
+	// Enables or disables syncing imported agent configurations from the active terminal profile.
 	SyncImports(context.Context, *v1.SyncImportsRequest) (*v1.SyncImportsResponse, error)
-	// Counts the terminal that asks as on its profile for as long as the stream is open, so no other terminal deletes that profile without
-	// saying so, and tells the terminal when its profile was renamed or deleted. A terminal that ends, however it ends, stops counting
+	// Tracks an active terminal attachment on a profile for the stream lifetime, preventing silent deletion and streaming rename or deletion events.
 	Attend(context.Context, *v1.AttendRequest, ProfileServiceAttendServerStream) error
-	// Checks that the terminal that asks can be on the profile and says how it stands. The terminal names it from its next request on.
-	// Nothing else of the server changes
+	// Validates that a terminal can attach to the target profile and updates its active profile for subsequent requests without modifying server state.
 	Switch(context.Context, *v1.SwitchRequest) (*v1.SwitchResponse, error)
-	// Makes a profile the one a new terminal opens with
+	// Sets the default profile opened by new terminals.
 	SetOpening(context.Context, *v1.SetOpeningRequest) (*v1.SetOpeningResponse, error)
 }
 

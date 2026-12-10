@@ -7,7 +7,7 @@ connector_slug: railway
 description: 'Railway: projects, services, deployments, and environments.'
 source: https://docs.railway.com/guides/mcp-server
 
-# Official vendor-hosted remote MCP (URL-only — icebath never spawns a local
+# Official vendor-hosted remote MCP (URL-only: icebath never spawns a local
 # process for this entry). Native OAuth 2.1 + Dynamic Client Registration
 # (verified live: RFC 9728 protected-resource metadata -> AS metadata with
 # registration_endpoint); icebath's MCP client + mcp_oauth_manager handle
@@ -19,10 +19,10 @@ transport:
 auth:
   type: oauth
 
-# Excluded: railway-agent hands the request to Railway's server-side AI
-# agent for multi-step infra operations — an opaque delegation meta-layer
-# that acts outside icebath's per-tool approval loop. The remaining tools
-# are direct (and destructive ones carry vendor destructive-hints).
+# Excluded: railway-agent delegates requests to Railway's server-side AI
+# agent for multi-step infrastructure operations, bypassing icebath's
+# per-tool approval loop. The remaining tools run directly, and destructive
+# tools include vendor destructive hints.
 tools:
   default_excluded:
     - railway-agent

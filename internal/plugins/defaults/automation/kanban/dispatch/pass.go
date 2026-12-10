@@ -23,42 +23,40 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What a pass did, counted as alpha's dispatcher counts a pass
+// Result summarizes the actions and skipped tasks from a dispatch pass.
 type Result struct {
-	// Attempts of the board settled since its last pass by how they ended, and tasks the pass put back, woke and moved on
+	// Settlement and transition counts since the previous pass.
 	Reclaimed, Promoted, Woke, Reconciled, Interrupted, Crashed, TimedOut, Stale, GaveUp, RateLimited int
-	// Tasks whose attempts settled since the board's last pass, by the outcome each is counted under above, gave_up for one that tripped,
-	// each list in the order they settled
+	// Task IDs settled since the last pass, grouped by counted outcome (gave_up when tripped) in settlement order.
 	Ended map[string][]string
-	// Tasks started, or that a dry run would start
+	// Tasks started during the pass (or eligible to start in dry-run mode).
 	Started []Started
-	// Ready tasks nobody was given, and tasks of profiles that may run no task here
+	// Ready tasks without an assignee or assigned to a non-spawnable profile.
 	Unassigned, Nonspawnable []string
-	// Tasks given the default profile
+	// Unassigned ready tasks routed to the configured default assignee.
 	Defaulted []string
-	// Tasks held back by the most one profile runs at once, and by a guard
+	// Tasks deferred by per-profile concurrency limits or respawn guards.
 	Capped  []Capped
 	Guarded []Guarded
-	// Another icebath was passing over the board, so this pass did nothing
+	// True when another process held the board pass lock.
 	Waited bool
-	// Memory pressure that held starts back, empty when none did
+	// Memory pressure level that restricted task starts, or empty when unrestricted.
 	Pressure string
 }
 
-// A task a pass started: its profile and the folder it works in
+// Started records a task launched during a dispatch pass.
 type Started struct{ Task, Assignee, Workspace string }
 
-// A task held back as its profile runs the most tasks it may at once
+// Capped records a task skipped because its assignee reached the per-profile concurrency limit.
 type Capped struct {
 	Task, Assignee string
 	Running        int
 }
 
-// A task held back by a guard, and why
+// Guarded records a task held back by a respawn guard.
 type Guarded struct{ Task, Reason string }
 
-// Passes over the board now, starting nothing for a dry run, and at most the starts given when they are above zero, as many as the
-// settings allow otherwise
+// Pass runs one dispatch pass over the board. A dry run reports eligible tasks without starting them.
 func (d *Dispatcher) Pass(ctx context.Context, slug string, dry bool, starts int) (Result, error) {
 	store, err := d.boards.Open(slug)
 	if err != nil {
@@ -67,7 +65,7 @@ func (d *Dispatcher) Pass(ctx context.Context, slug string, dry bool, starts int
 	return d.over(ctx, store, dry, starts)
 }
 
-// How a pass went as on_kanban_dispatch_tick tells it: ok, idle or waited
+// Outcome returns "waited", "ok", or "idle" for hook payloads.
 func (r Result) Outcome() string {
 	switch {
 	case r.Waited:
@@ -79,8 +77,7 @@ func (r Result) Outcome() string {
 	return "idle"
 }
 
-// The result as the hooks are told it, its fields in snake case: the tasks whose attempts crashed, timed out, went stale, tripped or were
-// held back by a rate limit as lists of their ids, every other way an attempt ended as a count
+// fields converts the pass result into the snake-case map sent to dispatch hooks.
 func (r Result) fields() map[string]any {
 	started := make([]map[string]any, len(r.Started))
 	for i, s := range r.Started {
@@ -102,12 +99,10 @@ func (r Result) fields() map[string]any {
 		"defaulted": strs.List(r.Defaulted), "capped": capped, "guarded": guarded, "waited": r.Waited, "pressure": r.Pressure}
 }
 
-// How long a pass waits for the pass of another icebath over the board before it does nothing this time
+// Maximum wait for the cross-process board pass lock.
 const passWait = 10 * time.Second
 
-// One pass over the board under its pass lock, the hooks told what it did once the lock is let go; then, unless it was a dry run, the
-// triage tasks split in the background and whether ready work of the board waits on and on. At most the starts given are made when they
-// are above zero. A failure of the dispatcher itself in the pass is its error rather than the end of icebath
+// over runs one pass under the board pass lock, emits dispatch hooks, and kicks off background triage splitting and stall tracking.
 func (d *Dispatcher) over(ctx context.Context, store *board.Store, dry bool, starts int) (Result, error) {
 	slug := store.Slug()
 	release, err := fsx.Lock(ctx, filepath.Join(store.Folder(), "pass.lock"), passWait)
@@ -128,7 +123,7 @@ func (d *Dispatcher) over(ctx context.Context, store *board.Store, dry bool, sta
 		defer release()
 		defer func() {
 			if p := recover(); p != nil {
-				log.Error().Str("board", slug).Str("error", fmt.Sprint(p)).Msg("The dispatcher failed while it passed over a board")
+				log.Error().Str("board", slug).Str("error", fmt.Sprint(p)).Msg("Dispatcher panicked during board pass")
 				err = failedWords(slug, p)
 			}
 		}()
@@ -150,9 +145,7 @@ func (d *Dispatcher) over(ctx context.Context, store *board.Store, dry bool, sta
 	return result, nil
 }
 
-// The work of one pass over the board in its order: attempts that died settled, lost tasks put back, scheduled tasks woken, waiting ones
-// moved on, the board tidied, then the lanes started within what the starts given, the settings and the memory allow. What it did, and
-// whether lane work that passes its checks waited with nothing started
+// pass executes the ordered stages of one board pass and reports whether eligible lane work remained unstarted.
 func (d *Dispatcher) pass(ctx context.Context, store *board.Store, dry bool, starts int) (Result, bool, error) {
 	var result Result
 	if err := d.reap(ctx, store); err != nil {
@@ -188,14 +181,12 @@ func (d *Dispatcher) pass(ctx context.Context, store *board.Store, dry bool, sta
 	return result, pending, nil
 }
 
-// Lock file the attempt that runs the task holds, from before its claim until after its settle
+// lockOf returns the per-task lock file path used to guard claim and settlement.
 func lockOf(store *board.Store, task string) string {
 	return filepath.Join(store.Folder(), "attempts", task+".lock")
 }
 
-// Settles the running tasks of the board whose attempt is gone, the icebath that ran it having stopped before it ended: interrupted, to go
-// on in the same session, or crashed once the attempts that went on in it reached the retries in place of the profile, with the last
-// words the worker wrote in its session. Each is settled holding its lock, so no other icebath settles it too
+// reap settles running tasks with a dead worker process, using per-task attempt locks to coordinate across icebath instances.
 func (d *Dispatcher) reap(ctx context.Context, store *board.Store) error {
 	held, err := store.Held(ctx)
 	if err != nil {
@@ -225,7 +216,7 @@ func (d *Dispatcher) reap(ctx context.Context, store *board.Store) error {
 		run, err := store.Run(ctx, task.Run)
 		if err != nil {
 			log.Warn().Str("board", store.Slug()).Str("task", task.ID).Int64("run", task.Run).Err(err).
-				Msg("The run for a task with a missing worker could not be read")
+				Msg("Failed to read run for task with missing worker")
 			continue
 		}
 		ending := board.Ending{Outcome: board.OutcomeInterrupted, Error: deadWords}
@@ -256,11 +247,10 @@ func (d *Dispatcher) reap(ctx context.Context, store *board.Store) error {
 	return nil
 }
 
-// Most often the follows of a board's finished tasks are looked at
+// Minimum interval between retention sweeps of finished task subscriptions.
 const tidyEvery = time.Hour
 
-// Passes the board's write-ahead log into its file as often as the board lets it, and drops the follows of tasks done or blocked for longer
-// than the settings keep them, at most hourly
+// tidy checkpoints the board WAL and periodically purges expired subscriptions for finished or blocked tasks.
 func (d *Dispatcher) tidy(ctx context.Context, store *board.Store) {
 	store.Checkpoint(ctx)
 	slug := store.Slug()
@@ -276,39 +266,38 @@ func (d *Dispatcher) tidy(ctx context.Context, store *board.Store) {
 	purged, err := store.Purge(ctx, d.config.GetDuration(kanbanconfig.Retention))
 	switch {
 	case err != nil:
-		log.Warn().Str("board", slug).Err(err).Msg("The follows for a board's finished tasks could not be dropped")
+		log.Warn().Str("board", slug).Err(err).Msg("Failed to purge expired subscriptions for finished tasks")
 	case purged > 0:
-		log.Info().Str("board", slug).Int("follows", purged).Msg("Dropped the follows for long-finished tasks")
+		log.Info().Str("board", slug).Int("subscriptions", purged).Msg("Purged expired subscriptions for finished tasks")
 	}
 }
 
-// Starts a pass may make over a board, and the running tasks that bound them
+// budget bounds task starts within a dispatch pass.
 type budget struct {
-	// Starts left, none at zero and no cap below zero
+	// Remaining starts in this pass (0 stops starts; negative is uncapped).
 	left int
-	// Memory left too little for any start, which the running tasks would have allowed
+	// True when memory pressure reduced available starts to zero.
 	pressed bool
-	// Most tasks one profile runs at once, no cap at zero, and the running tasks of each profile on every board
+	// Per-profile concurrency cap (0 is uncapped) and active counts across all boards.
 	perProfile int
 	running    map[string]int
 }
 
-// Lowers the starts left to the most given
+// lower clamps remaining starts to at most most.
 func (b *budget) lower(most int) {
 	if b.left < 0 || b.left > most {
 		b.left = most
 	}
 }
 
-// Memory a running worker is counted to take where no setting caps the running tasks, in MiB, and the fewest and most tasks that cap
-// comes to
+// Memory-based worker concurrency sizing defaults (in MiB per worker).
 const (
 	workerMiB = 512
 	leastCap  = 2
 	mostCap   = 8
 )
 
-// Memory pressure of this computer as a pass reads it
+// Host memory pressure levels.
 const (
 	pressureOK       = "ok"
 	pressureElevated = "elevated"
@@ -316,14 +305,13 @@ const (
 	pressureUnknown  = "unknown"
 )
 
-// Bytes free for new work under which the memory is critical, and under which it is elevated, whatever share of it all they are
+// Minimum free-memory byte thresholds for critical and elevated pressure.
 const (
 	criticalFloor = 64 << 20
 	elevatedFloor = 128 << 20
 )
 
-// How pressed the memory is: critical when what is free for new work is under 64 MiB or a tenth of it all, elevated under 128 MiB or a
-// fifth, unknown when it can't be read
+// pressure classifies host memory availability into critical, elevated, ok, or unknown.
 func pressure(memory proc.Memory, known bool) string {
 	switch {
 	case !known || memory.Total <= 0:
@@ -336,9 +324,7 @@ func pressure(memory proc.Memory, known bool) string {
 	return pressureOK
 }
 
-// What the settings and the memory of this computer let the pass over the board start: the starts of one pass over a board, those given
-// when they are above zero over the setting's, the running tasks of every board, sized to the memory where no setting caps them, and the
-// pressure of the memory, told in the result when it held starts back
+// plan computes the start budget for a pass from flags, config limits, running tasks, and host memory pressure.
 func (d *Dispatcher) plan(ctx context.Context, slug string, starts int, result *Result) (*budget, error) {
 	running, total, err := d.boards.Running(ctx)
 	if err != nil {
@@ -373,8 +359,7 @@ func (d *Dispatcher) plan(ctx context.Context, slug string, starts int, result *
 	return plan, nil
 }
 
-// Logs that low memory holds back the starts of a board when it begins to, and when it holds them back harder or less hard, not at
-// every pass while it lasts. The result of each pass says it either way
+// pressured logs memory pressure warnings only when a board's pressure level changes.
 func (d *Dispatcher) pressured(slug, level string) {
 	d.mu.Lock()
 	was := d.pressure[slug]
@@ -394,8 +379,7 @@ func (d *Dispatcher) pressured(slug, level string) {
 	}
 }
 
-// sized saves the memory-based cap on running tasks for when no setting sets a cap. The cap is zero when there is no memory-based cap. It
-// logs the cap when it changes while icebath runs, such as after a change in the memory this process can use, but not the first cap
+// sized updates the memory-derived concurrency cap and logs changes after initial startup.
 func (d *Dispatcher) sized(most int) {
 	d.mu.Lock()
 	was := d.derived
@@ -406,9 +390,7 @@ func (d *Dispatcher) sized(most int) {
 	}
 }
 
-// Starts the tasks of the ready lane, then of the review lane, within the budget, one start kept for review when a review task would pass
-// its checks. Ready tasks nobody was given go to the default profile when it may run them. Whether lane work that passes its checks waited
-// with nothing started, held back by memory or failing to start
+// lanes dispatches eligible ready tasks and then review tasks within budget, reserving one slot for review when review work is ready.
 func (d *Dispatcher) lanes(ctx context.Context, store *board.Store, plan *budget, result *Result, dry bool) (bool, error) {
 	ready, err := store.Lane(ctx, board.Ready)
 	if err != nil {
@@ -439,13 +421,13 @@ func (d *Dispatcher) lanes(ctx context.Context, store *board.Store, plan *budget
 			if !dry {
 				if _, err := store.Assign(ctx, task.ID, fallback, dispatcher, kanbanconfig.DefaultAssignee); err != nil {
 					if _, refused := errors.AsType[*board.Refusal](err); refused {
-						// The task changed since the lane was read, and the next pass looks at it as it is then
+						// Task changed concurrently; defer to the next pass.
 						log.Debug().Str("board", store.Slug()).Str("task", task.ID).Err(err).
-							Msg("A ready task nobody was given changed before the default profile took it")
+							Msg("Unassigned ready task changed before default assignee could be set")
 						continue
 					}
 					log.Warn().Str("board", store.Slug()).Str("task", task.ID).Str("profile", fallback).Err(err).
-						Msg("A ready task nobody was given could not be given the default profile")
+						Msg("Failed to assign ready task to default profile")
 					result.Unassigned = append(result.Unassigned, task.ID)
 					continue
 				}
@@ -476,21 +458,19 @@ func (d *Dispatcher) lanes(ctx context.Context, store *board.Store, plan *budget
 	return pending, nil
 }
 
-// Starts the task of the lane when its profile may run it here and nothing holds it back: its profile is of this computer and allowed,
-// this icebath runs its schedules, the profile runs fewer tasks than it may, and no guard holds the task. Whether it started, and whether it
-// passed those checks
+// consider checks profile eligibility, concurrency caps, and respawn guards, then launches the task unless dry is true.
 func (d *Dispatcher) consider(ctx context.Context, store *board.Store, task board.Task, lane string, plan *budget, result *Result,
 	dry bool) (bool, bool) {
 	if d.unusable(task.Assignee, task.Assignee) != "" {
 		result.Nonspawnable = append(result.Nonspawnable, task.ID)
 		if !dry {
 			if err := store.Note(ctx, task.ID, 0, board.EventNonspawnable, map[string]any{"assignee": task.Assignee}, true); err != nil {
-				log.Debug().Str("board", store.Slug()).Str("task", task.ID).Err(err).Msg("A task no profile here may run was not noted")
+				log.Debug().Str("board", store.Slug()).Str("task", task.ID).Err(err).Msg("Failed to record nonspawnable task event")
 			}
 		}
 		return false, false
 	}
-	// A task of a profile a stop of icebath holds keeps its lane until the stop is lifted
+	// Leave paused profiles' tasks queued until the pause is lifted.
 	if !d.host.Starts(task.Assignee) {
 		return false, false
 	}
@@ -500,14 +480,14 @@ func (d *Dispatcher) consider(ctx context.Context, store *board.Store, task boar
 	}
 	reason, err := store.Guard(ctx, task.ID, lane, d.config.GetDuration(kanbanconfig.Cooldown))
 	if err != nil {
-		log.Warn().Str("board", store.Slug()).Str("task", task.ID).Err(err).Msg("Whether a task may start now could not be read")
+		log.Warn().Str("board", store.Slug()).Str("task", task.ID).Err(err).Msg("Failed to evaluate respawn guard for task")
 		return false, false
 	}
 	if reason != "" {
 		result.Guarded = append(result.Guarded, Guarded{Task: task.ID, Reason: reason})
 		if !dry {
 			if err := store.Note(ctx, task.ID, 0, board.EventGuarded, map[string]any{"reason": reason}, true); err != nil {
-				log.Debug().Str("board", store.Slug()).Str("task", task.ID).Err(err).Msg("A task held back by a guard was not noted")
+				log.Debug().Str("board", store.Slug()).Str("task", task.ID).Err(err).Msg("Failed to record guarded task event")
 			}
 		}
 		return false, false
@@ -525,7 +505,7 @@ func (d *Dispatcher) consider(ctx context.Context, store *board.Store, task boar
 	return true, true
 }
 
-// Whether a task of the review lane would pass its checks now, so a start of the pass is kept for it
+// reviewable reports whether any review-lane task passes all checks so a pass slot should be reserved for review.
 func (d *Dispatcher) reviewable(ctx context.Context, store *board.Store, review []board.Task, plan *budget) bool {
 	for _, task := range review {
 		if task.Assignee == "" || d.unusable(task.Assignee, task.Assignee) != "" || !d.host.Starts(task.Assignee) {
@@ -541,7 +521,7 @@ func (d *Dispatcher) reviewable(ctx context.Context, store *board.Store, review 
 	return false
 }
 
-// Whether a task of the lane has a profile, its own or the fallback for one nobody was given, that this icebath may start it as
+// waiting reports whether any task in the lane has an eligible local assignee (or fallback) that can start work.
 func (d *Dispatcher) waiting(lane []board.Task, fallback string) bool {
 	for _, task := range lane {
 		assignee := cmp.Or(task.Assignee, fallback)
@@ -552,15 +532,12 @@ func (d *Dispatcher) waiting(lane []board.Task, fallback string) bool {
 	return false
 }
 
-// Starts an attempt at the task: its lock taken, the task claimed for this icebath and read again as the claim left it, its workspace
-// readied and the skills it loads found, then its turns run in the background for the profile, which a rename or a delete of the profile
-// waits for. The workspace, and false when the lock is held elsewhere, another took the task first or the start failed, a failure settled
-// on the run it opened. A task given to another profile since the lane was read goes back for the next pass to start as that profile
+// start acquires the attempt lock, claims the task, prepares its workspace and skills, and launches the background worker.
 func (d *Dispatcher) start(ctx context.Context, store *board.Store, task board.Task) (board.Workspace, bool) {
 	release, free, err := fsx.TryLock(lockOf(store, task.ID))
 	if err != nil {
 		log.Warn().Str("board", store.Slug()).Str("task", task.ID).Err(err).
-			Msg("A task's attempt lock could not be acquired, so the task waits")
+			Msg("Failed to acquire attempt lock for task; leaving queued")
 		return board.Workspace{}, false
 	}
 	if !free {
@@ -575,7 +552,7 @@ func (d *Dispatcher) start(ctx context.Context, store *board.Store, task board.T
 	run, err := store.Claim(ctx, task.ID, board.Owner())
 	if err != nil {
 		if _, refused := errors.AsType[*board.Refusal](err); !refused && !errors.Is(err, board.ErrClaimed) {
-			log.Warn().Str("board", store.Slug()).Str("task", task.ID).Err(err).Msg("A task could not be claimed")
+			log.Warn().Str("board", store.Slug()).Str("task", task.ID).Err(err).Msg("Failed to claim task")
 		}
 		return board.Workspace{}, false
 	}
@@ -585,13 +562,13 @@ func (d *Dispatcher) start(ctx context.Context, store *board.Store, task board.T
 		d.settle(ctx, store, task, run, board.Ending{Outcome: board.OutcomeSpawnFailed, Error: err.Error(), Infrastructure: true})
 		return board.Workspace{}, false
 	case claimed.Status != board.Running || claimed.Run != run.ID:
-		// Someone else closed the run as soon as it opened, and nothing of it is left to settle
+		// Another actor closed the run immediately after claim; nothing left to settle.
 		return board.Workspace{}, false
 	case run.Profile != task.Assignee:
 		d.settle(ctx, store, claimed, run, board.Ending{Outcome: board.OutcomeReclaimed, Error: reassignedWords})
 		return board.Workspace{}, false
 	}
-	// The task as the claim left it: running under the run, with the model, skills and limits a change since the lane was read gave it
+	// Reload claimed task state so overrides modified since the lane query take effect.
 	task = claimed
 	workspace, err := store.Prepare(ctx, task)
 	if err != nil {
@@ -622,8 +599,7 @@ func (d *Dispatcher) start(ctx context.Context, store *board.Store, task board.T
 	return workspace, true
 }
 
-// Skills of the list the profile can't load in the folder on the board's surface, as cron's check of a job finds them. None when it has
-// every one
+// missing returns any requested skill names not loadable by the profile on the board platform in folder.
 func (d *Dispatcher) missing(cfg *config.Config, folder string, names []string) []string {
 	if len(names) == 0 {
 		return nil
@@ -646,14 +622,12 @@ func (d *Dispatcher) missing(cfg *config.Config, folder string, names []string) 
 	return out
 }
 
-// Splits triage tasks of the board on the helper model of the planner in the background, as many as the settings let one pass, when the
-// settings ask it, this icebath runs the schedules of the planner, the planner has a model to split on and no other icebath splits tasks
-// of the board now. A task an import parked is left for a person
+// split asynchronously decomposes eligible triage tasks on the planner's helper model under the board's triage lock.
 func (d *Dispatcher) split(store *board.Store) {
 	if !d.config.GetBool(kanbanconfig.Decompose) {
 		return
 	}
-	// The helper sessions of a split run as the planner the settings name while it is a profile of this computer, otherwise as the default
+	// Use the configured planner profile if present locally, otherwise fall back to the default profile.
 	planner := strings.TrimSpace(d.config.GetString(kanbanconfig.Planner))
 	if !d.config.Exists(planner) {
 		planner = profile.Default
@@ -663,7 +637,7 @@ func (d *Dispatcher) split(store *board.Store) {
 	}
 	release, free, err := fsx.TryLock(filepath.Join(store.Folder(), "triage.lock"))
 	if err != nil {
-		log.Debug().Str("board", store.Slug()).Err(err).Msg("A board's split lock could not be acquired")
+		log.Debug().Str("board", store.Slug()).Err(err).Msg("Failed to acquire triage lock for auto-decomposition")
 		return
 	}
 	if !free {
@@ -675,7 +649,7 @@ func (d *Dispatcher) split(store *board.Store) {
 		defer release()
 		pending, err := d.plans.Pending(ctx, store, "")
 		if err != nil {
-			log.Debug().Str("board", slug).Err(err).Msg("A board's triage tasks could not be listed for splitting")
+			log.Debug().Str("board", slug).Err(err).Msg("Failed to list pending triage tasks for auto-decomposition")
 			return
 		}
 		split := 0
@@ -683,7 +657,7 @@ func (d *Dispatcher) split(store *board.Store) {
 			if split >= most || ctx.Err() != nil {
 				return
 			}
-			// A task an import parked waits for a person to point its workspace at a folder of this computer first
+			// Imported tasks with unmapped remote paths wait for an operator to assign a local workspace.
 			if parked, err := store.Parked(ctx, id); err != nil || parked {
 				continue
 			}
@@ -702,20 +676,19 @@ func (d *Dispatcher) split(store *board.Store) {
 	})
 }
 
-// Has the helper model split the triage task of the board, the dispatcher its author. false when the split failed in the dispatcher itself,
-// which is logged and leaves the task for the next split rather than ending icebath
+// decompose runs triage decomposition for one task, catching panics so a helper failure does not crash the process.
 func (d *Dispatcher) decompose(ctx context.Context, store *board.Store, id string) (outcome triage.Outcome, ok bool) {
 	defer func() {
 		if p := recover(); p != nil {
 			log.Error().Str("board", store.Slug()).Str("task", id).Str("error", fmt.Sprint(p)).
-				Msg("The dispatcher failed while it split a triage task")
+				Msg("Dispatcher panicked while decomposing triage task")
 			outcome, ok = triage.Outcome{}, false
 		}
 	}()
 	return d.plans.Decompose(ctx, store, id, decomposer), true
 }
 
-// Tells the hooks, under the shared settings, what the pass over the board did
+// dispatched emits the BoardDispatched hook using shared board settings.
 func (d *Dispatcher) dispatched(ctx context.Context, slug string, dry bool, result Result) {
 	d.boards.Fire(ctx, "", "", hooks.BoardDispatched{Board: slug, Profile: d.boards.Settings("").Profile(), DryRun: dry,
 		Outcome: result.Outcome(), Result: result.fields()})

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds icebath in this source checkout and publishes it
+# Builds and installs icebath from this source checkout
 set -eu
 
 root=$(cd "$(dirname "$0")" && pwd -P)
@@ -20,7 +20,7 @@ while [ "$count" -gt 0 ]; do
 done
 
 if ! command -v go >/dev/null 2>&1; then
-	printf 'Building icebath needs Go v1.27 or later: https://go.dev/dl\n' >&2
+	printf 'Go v1.27 or later is required to build icebath: https://go.dev/dl\n' >&2
 	exit 1
 fi
 
@@ -32,7 +32,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 CGO_ENABLED=0 go build -tags goolm -trimpath -ldflags '-s -w' -o "$staged" ./cmd/icebath
 chmod 755 "$staged"
-# One rename, so an icebath of this checkout that runs keeps the program it opened
+# Atomic replace so running instances keep their open binary
 mv -f "$staged" "$root/icebath"
 printf '%s\n' "ok Built $root/icebath" >&2
 

@@ -11,8 +11,7 @@ func Register(host *backup.Backup) {
 	host.Register(kept{})
 }
 
-// What the commands of the profile keep: the home folder and the programs the profile gives them, and what background processes left;
-// the processes running now and the sandboxes they run in belong to this computer alone
+// Keeps returns the profile command home and binaries to back up, excluding transient jobs and sandbox directories.
 func (kept) Keeps(*config.Config) []backup.Kept {
 	return []backup.Kept{
 		{Path: "home", Title: "Command home folder"},

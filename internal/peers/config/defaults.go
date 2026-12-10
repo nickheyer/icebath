@@ -10,7 +10,7 @@ func Register(cfg *config.Config) {
 		Group: config.GroupApp,
 		Order: 42,
 		Settings: []config.Setting{
-			{Key: List, Title: "Connections", About: "Named connections to remote profiles for conversations and rooms.",
+			{Key: List, Title: "Connections", About: "Named connections to remote profiles for rooms and runs.",
 				Help:    "Set the server URL and remote profile. Store its API key in this profile's .env as " + KeyPrefix + "<NAME>_KEY, with the connection name in uppercase.",
 				Default: map[string]any{}, Empty: true, Entry: &config.Entry{Noun: "peer", Fields: []config.Setting{
 					{Key: URL, Title: "Address", About: "Remote icebath server URL.", Default: "",

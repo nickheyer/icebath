@@ -24,38 +24,33 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// System prompt a session sends, built on its first turn and kept, so a provider's prompt cache holds it whole from turn to turn, until
-// what it was built for changes or it is refreshed
+// system caches a session's built system prompt so prompt caches stay stable until inputs or epoch change.
 type system struct {
-	// What it was built for: the profile, the provider and model, the directory, the posture, the tools, the skills and the settings that
-	// gate its guidance
+	// Cache key covering profile, provider, model, directory, posture, tools, skills, and gating settings.
 	key  string
 	text string
-	// Start of the text that stays the same from session to session, which a provider caching in blocks caches on its own
+	// Static prefix shared across sessions for block-level prompt caching.
 	static string
-	// What the chosen personality or the user's own instructions add after it, as the settings say when the turn starts
+	// Dynamic suffix from personality or user instructions.
 	overlay string
-	// Example messages sent after it
+	// Example prefill messages appended after the system prompt.
 	prefill []*sessionsv1.Message
-	// Count of prompt refreshes of the session it was built under. A higher one builds it again
+	// Prompt refresh epoch (a higher epoch forces rebuild).
 	epoch int64
-	// Surface it was built on, whose hints and Platform line it carries. A session taken up on another surface keeps it and is told of the
-	// switch with its next message (surface.go)
+	// Surface the prompt was built on (cross-surface switches emit a notice on the next turn in surface.go).
 	surface string
-	// The store holds it with its record. One the store did not take is stored again on the next turn
+	// True once persisted to the session store.
 	saved bool
 }
 
-// What the prompt of a turn is shaped by besides the model and the tools: the surface the session is shown on and the coding focus, and
-// whether the session works on code when telling the focus found that out for the session's folder, nil for the prompt to find it out
+// shaping carries surface and coding-focus inputs for prompt construction.
 type shaping struct {
 	surface string
 	focus   bool
 	coding  *bool
 }
 
-// Messages every request of the session starts with: the system prompt and what the chosen personality or the user's own instructions add
-// to it, its Model and Provider lines naming the route a fallback runs on, then the prefill messages
+// messages returns the full leading system prompt (with overlay and fallback route adjustments) and prefill messages.
 func (s *system) messages(route, primary provider.Route) []*sessionsv1.Message {
 	if text := strings.TrimSpace(s.named(route, primary) + "\n\n" + s.overlay); text != "" {
 		return append([]*sessionsv1.Message{{Role: sessionsv1.Role_ROLE_SYSTEM, Text: text}}, s.prefill...)
@@ -63,7 +58,7 @@ func (s *system) messages(route, primary provider.Route) []*sessionsv1.Message {
 	return s.prefill
 }
 
-// The system prompt as a request on the route sends it before the overlay, its Model and Provider lines naming the route a fallback runs on
+// named returns the system prompt adjusted for route when running on a fallback.
 func (s *system) named(route, primary provider.Route) string {
 	if routeKey(route) != routeKey(primary) {
 		return renamed(s.text, route)
@@ -71,20 +66,18 @@ func (s *system) named(route, primary provider.Route) string {
 	return s.text
 }
 
-// Start of the system message of a request on the route that the session's own prompt makes up, before what the personality or the
-// user's own instructions add, where a prompt cache splits the prompt (provider.Request.SessionSystem). Empty when the prompt is empty
+// session returns the cache-split session prompt prefix before overlay, or empty.
 func (s *system) session(route, primary provider.Route) string {
 	return strings.TrimSpace(s.named(route, primary))
 }
 
-// System prompt of the session for the turn, built on its first turn, kept and stored, built again once what it was built for changes or
-// a refresh asked for it. And what it was built for
+// system returns the session's cached system prompt and prompt.Env, rebuilding if inputs or epoch changed.
 func (a *Agent) system(ctx context.Context, r *run, settings *config.Config, session *sessionsv1.Session, instance provider.Instance, route provider.Route,
 	definitions []map[string]any, shape shaping) (*system, *prompt.Env, error) {
 	env := a.promptEnv(settings, session.GetId(), session.GetDirectory(), shape.surface, instance, route, definitions, session.GetCreated().AsTime())
 	env.Focus, env.Coding, env.OneShot = shape.focus, shape.coding, r.oneshot
 	r.mu.Lock()
-	// The skills the session loads, and those a run asks the turn running to load as well
+	// Combine session skills with any turn-specific skill requests.
 	env.Skills = slices.Clone(r.skills)
 	if r.wants != nil {
 		for _, name := range r.wants.skills {
@@ -95,16 +88,12 @@ func (a *Agent) system(ctx context.Context, r *run, settings *config.Config, ses
 	}
 	r.mu.Unlock()
 	store, storeErr := a.store()
-	// The prompt is built again when what it was built for changes, the edit format the model's facts state among it. The surface it is
-	// shown on is not: a session taken up on another surface keeps its prompt and is told of the switch with its next message
-	// (surface.go). The guidance the session's record gates is decided by that record as the prompt is built, so its count of replies
-	// moves no byte of a prompt in hand, and the settings that gate it count here. The session's id counts while the prompt names it
+	// Rebuild when model, tool, or setting inputs change (including edit format). Surface switches do not invalidate the prompt.
 	passed := ""
 	if settings.GetBool(agentconfig.PassSessionID) {
 		passed = env.SessionID
 	}
-	// The key of a prompt built on the surface. The coding focus turns with the surface as well, so a prompt in hand is keyed with the focus
-	// of the surface it was built on, which a switch alone leaves as it was
+	// Key prompts using the coding focus of the surface they were built on.
 	keys := map[string]string{}
 	keyOn := func(surface string) string {
 		if key, ok := keys[surface]; ok {
@@ -124,8 +113,7 @@ func (a *Agent) system(ctx context.Context, r *run, settings *config.Config, ses
 	previous := r.system
 	r.mu.Unlock()
 	record := promptRecordOf(session)
-	// The refresh count is read before the prompt is built, so a refresh asked for while it is built is taken on the next turn. One that
-	// can't be read is taken as the count of the prompt in hand, which so stays
+	// Read prompt epoch before building so concurrent refreshes apply on the next turn.
 	var epoch int64
 	switch {
 	case previous != nil:
@@ -135,22 +123,21 @@ func (a *Agent) system(ctx context.Context, r *run, settings *config.Config, ses
 	}
 	if storeErr == nil {
 		if asked, err := store.PromptEpoch(ctx, r.sessionID()); err != nil {
-			log.Warn().Str("session", r.sessionID()).Err(err).Msg("Could not read whether a refresh of the session's prompt was asked for, so the prompt it holds is used again")
+			log.Warn().Str("session", r.sessionID()).Err(err).Msg("Failed to read session prompt epoch; reusing cached prompt")
 		} else {
 			epoch = asked
 		}
 	}
 	built := previous
 	if built != nil && built.epoch != epoch {
-		log.Info().Str("session", r.sessionID()).Int64("refresh", epoch).Msg("A refresh of the session's prompt was asked for, so it is built again from the current sources")
+		log.Info().Str("session", r.sessionID()).Int64("refresh", epoch).Msg("Session prompt refresh requested; rebuilding from current sources")
 		built = nil
 	}
-	// A refresh builds the prompt again from the current sources: the memory and the skills the session keeps for its prompt are read again
+	// Clear cached memory and skills on refresh so they are re-read from current sources.
 	if previous != nil && previous.epoch != epoch || previous == nil && record != nil && record.Epoch != epoch {
 		a.unkeep(r)
 	}
-	// Whether the session stored a prompt before, so one built now goes on with it rather than starting it. A prompt in hand that a refresh
-	// put aside is the newest the store can hold too
+	// Track whether the session already had a persisted prompt before deciding SessionStarted hooks.
 	stored := record != nil
 	if previous == nil && storeErr == nil {
 		surface := env.Platform
@@ -165,7 +152,7 @@ func (a *Agent) system(ctx context.Context, r *run, settings *config.Config, ses
 	}
 	switch {
 	case built != nil && built.key == keyOn(built.surface):
-		// A prompt in hand that the store did not take is stored again, its bytes as they were sent
+		// Retry persisting an unsaved in-memory prompt.
 		if !built.saved && storeErr == nil && a.keepPrompt(ctx, store, r.sessionID(), built, env.Tools) {
 			saved := *built
 			saved.saved = true
@@ -206,12 +193,11 @@ func (a *Agent) system(ctx context.Context, r *run, settings *config.Config, ses
 			a.notify(r, note)
 		}
 		r.mu.Unlock()
-		// What the scanner found in the files the prompt was to carry reaches every hearer, the notice of the session among them (heard.go)
+		// Broadcast prompt-scanner findings to listeners including the session notice stream.
 		for _, found := range flagged {
 			a.prompts.Report(ctx, found)
 		}
-		// The session's first prompt starts it as its hooks know it. One built again, for a refresh, a compaction, another model, folder
-		// or set of tools, goes on with the session
+		// Fire SessionStarted only for the session's initial prompt.
 		if previous == nil && !stored {
 			a.hooks.Fire(ctx, settings, hooks.SessionStarted{Session: session.GetId(), Model: env.Model, Platform: env.Platform})
 		}
@@ -219,16 +205,14 @@ func (a *Agent) system(ctx context.Context, r *run, settings *config.Config, ses
 	turn := *built
 	turn.overlay = agentprompt.Overlay(settings, r.shell())
 	if r.child != nil {
-		// A subagent speaks with no personality of its own: what it adds is its task's brief
+		// Subagents use their task brief instead of profile personality.
 		turn.overlay = r.child.prompt
 	}
 	env.Note, env.Keep = nil, nil
 	return &turn, env, nil
 }
 
-// Drops the text the session keeps for its prompt that a refresh reads again from the current sources, its memory and its skills, and has
-// the skills index read from the skill folders whatever their versions say. The workspace snapshot of the session's start stays, and so
-// does what tool search keeps for the pinned tool_search, as the pin stays
+// unkeep clears refreshable prompt fragments and resets the skills index while keeping workspace snapshots and tool pins.
 func (a *Agent) unkeep(r *run) {
 	r.mu.Lock()
 	maps.DeleteFunc(r.kept, func(name, _ string) bool { return name != tools.KeptSearch && !agentprompt.SessionStart(name) })
@@ -238,7 +222,7 @@ func (a *Agent) unkeep(r *run) {
 	}
 }
 
-// What the prompt of a session is built for
+// promptEnv constructs the prompt.Env used to build or inspect a session's system prompt.
 func (a *Agent) promptEnv(settings *config.Config, id, directory, surface string, instance provider.Instance, route provider.Route, definitions []map[string]any, started time.Time) *prompt.Env {
 	names := make([]string, 0, len(definitions))
 	for _, definition := range definitions {
@@ -264,10 +248,7 @@ func (a *Agent) promptEnv(settings *config.Config, id, directory, surface string
 	}
 }
 
-// conduct returns the session record's evidence about the model's tool use: the count of the model's replies, and the count of those
-// sent back to work because they announced an action without making the tool call. Those are the interim replies with the continue nudge
-// after them. A reply sent back for a stray fragment does not count. The record does not identify the model behind each reply, so every
-// session reply counts.
+// conduct counts assistant replies and those nudged to continue after announcing work without calling tools.
 func conduct(history []*sessionsv1.Message) prompt.Conduct {
 	var out prompt.Conduct
 	for i, m := range history {
@@ -285,7 +266,7 @@ func conduct(history []*sessionsv1.Message) prompt.Conduct {
 	return out
 }
 
-// Builds the prompt the session holds again on its next turn, the session found among those of the profile of the settings alone
+// Refresh clears the cached system prompt for matching sessions in settings' profile.
 func (a *Agent) Refresh(ctx context.Context, settings *config.Config, id string) error {
 	profile := settings.Profile()
 	store, err := a.store()
@@ -294,7 +275,7 @@ func (a *Agent) Refresh(ctx context.Context, settings *config.Config, id string)
 	}
 	session, err := store.Resolve(ctx, profile, id)
 	if err != nil || session.GetProfile() != profile {
-		return connect.NewError(connect.CodeNotFound, "There is no session "+id+" of "+profile+".")
+		return connect.NewError(connect.CodeNotFound, "Session "+id+" not found in profile "+profile+".")
 	}
 	a.mu.Lock()
 	runs := slices.Collect(maps.Values(a.runs))
@@ -312,13 +293,13 @@ func (a *Agent) Refresh(ctx context.Context, settings *config.Config, id string)
 	return nil
 }
 
-// What a new session of the profile of the settings, in the directory and shown on the surface, would be sent, for prompt-size
+// Preview builds a sample prompt.Env and toolset map for a prospective session.
 func (a *Agent) Preview(ctx context.Context, settings *config.Config, directory, surface string) (*prompt.Env, map[string]string, error) {
 	instance, route, err := a.routeModel(settings, "", settings.GetString(agentconfig.Provider), settings.GetString(agentconfig.Model))
 	if err != nil {
 		route = provider.Route{Provider: instance.ID, Model: settings.GetString(agentconfig.Model)}
 	}
-	// What telling the focus found of the folder is what the prompt's coding posture takes, so the folder is looked at once
+	// Reuse the directory focus result across tool assembly and prompt construction.
 	focus, coding := agentprompt.Focusing(settings, surface, directory)
 	toolEnv := &tools.Env{Cwd: directory, Config: settings, Platform: surface}
 	assembly := a.assemble(ctx, nil, toolEnv, settings, route, a.offered(toolEnv, focus, nil))
@@ -332,8 +313,7 @@ func (a *Agent) Preview(ctx context.Context, settings *config.Config, directory,
 	return env, toolsets, nil
 }
 
-// Lists the personalities outside this app, or sets the one this session and new sessions of the profile speak with from the next message
-// on, saying what its row under Agent says
+// Personality lists available personalities or sets the active personality for the session and profile.
 func (a *Agent) Personality(ctx context.Context, id, name string) (string, error) {
 	r, err := a.run(id)
 	if err != nil {
@@ -367,16 +347,16 @@ func (a *Agent) Personality(ctx context.Context, id, name string) (string, error
 	if personality.Name != "" {
 		stored = personality.Name
 	}
-	// The personality of new sessions, as its row under Agent sets it, which every session of the profile takes from its next message
+	// Update the profile default for new sessions.
 	if err := a.config.In(r.profileName()).Change(agentconfig.Personality, stored); err != nil {
 		return "", err
 	}
-	// The session holds a personality of its own, so it keeps the one picked as well
+	// Update the session-specific override as well.
 	if err := a.keepOwn(ctx, r, map[string]any{agentconfig.Personality: personality.Name}); err != nil {
 		return "", err
 	}
 	if personality.Name == "" {
-		return "The agent speaks with no personality from your next message.", nil
+		return "The agent will use no personality starting with your next message.", nil
 	}
 	return "Personality is now " + strs.Capital(personality.Name) + ". Takes effect from your next message.", nil
 }

@@ -6,7 +6,7 @@ name: strava
 description: 'Strava: activities, fitness trends, training load (read-only).'
 source: https://support.strava.com/en-us/articles/15401531-strava-mcp-connector
 
-# Official vendor-hosted remote MCP (URL-only — icebath never spawns a local
+# Official vendor-hosted remote MCP (URL-only: icebath never spawns a local
 # process for this entry). Native OAuth 2.1 + Dynamic Client Registration
 # (verified live: RFC 9728 protected-resource metadata -> AS metadata with
 # registration_endpoint); icebath's MCP client + mcp_oauth_manager handle
@@ -20,4 +20,4 @@ auth:
   type: oauth
 
 post_install: >-
-  It needs a Strava subscription.
+  Requires a Strava subscription.

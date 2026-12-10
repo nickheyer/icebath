@@ -5,72 +5,72 @@ package icebath.plugins.diskcleanup.v1;
 import "google/protobuf/timestamp.proto";
 
 service DiskCleanupService {
-  // What disk cleanup tracks for the profile, what a run would do with each, and what it did so far
+  // Returns tracked paths, pending cleanup actions, and cumulative cleanup stats for a profile.
   rpc Status(StatusRequest) returns (StatusResponse);
-  // Deletes what is due without asking now, and says what it did
+  // Immediately deletes all paths due for cleanup without prompting and returns the run summary.
   rpc Run(RunRequest) returns (RunResponse);
-  // Tracks a path under a kind, guessed when none is given
+  // Registers a path under the given category, or infers the category when empty.
   rpc Track(TrackRequest) returns (TrackResponse);
-  // Stops tracking a path, leaving it where it is
+  // Stops tracking a path without deleting it from disk.
   rpc Forget(ForgetRequest) returns (ForgetResponse);
-  // Deletes one tracked path whatever its kind, unless it may never go
+  // Deletes a specific tracked path regardless of category unless protected.
   rpc Delete(DeleteRequest) returns (RunResponse);
-  // Runs words of /disk-cleanup and gives what they answered
+  // Executes a /disk-cleanup slash command line and returns the formatted output.
   rpc Command(CommandRequest) returns (CommandResponse);
 }
 
 message StatusRequest {
-  // Profile it is of, the terminal's when empty
+  // Target profile name; defaults to the terminal's active profile if empty.
   string profile = 1;
 }
 
-// One kind of what is tracked
+// Aggregated disk usage for a single cleanup category.
 message Total {
   string category = 1;
   int32 count = 2;
   int64 size = 3;
 }
 
-// One tracked path and what a run does with it now
+// Tracked path and its current cleanup disposition.
 message Item {
   string path = 1;
-  // temp, test, research, download, chrome-profile, cron-output or other
+  // Category: "temp", "test", "research", "download", "chrome-profile", "cron-output", or "other".
   string category = 2;
   int64 size = 3;
   bool dir = 4;
-  // Whole days since it was tracked
+  // Elapsed full days since the path was tracked.
   int32 days = 5;
-  // auto, ask, keep, drop or gone
+  // Cleanup action due: "auto", "ask", "keep", "drop", or "gone".
   string due = 6;
-  // Why it is dropped, empty for one that is not
+  // Drop reason, or empty if not marked for removal.
   string why = 7;
-  // Tool that made it, manual for one a user tracked
+  // Creator tool name, or "manual" if added by the user.
   string by = 8;
 }
 
-// What one run did
+// Summary of a completed cleanup run.
 message Run {
   google.protobuf.Timestamp at = 1;
-  // session_end, schedule or person
+  // Run trigger: "session_end", "schedule", or "person".
   string why = 2;
   int32 deleted = 3;
   int32 folders = 4;
   int64 freed = 5;
-  // What it left in place and stopped tracking, and why. Deletions that failed
+  // Paths preserved and untracked (with reasons), followed by failed deletion errors.
   repeated string kept = 6;
   repeated string errors = 7;
 }
 
 message StatusResponse {
-  // Track and clean up is on
+  // Indicates whether automatic tracking and cleanup is enabled.
   bool enabled = 1;
   repeated Total categories = 2;
   repeated Item items = 3;
   int64 freed = 4;
   int32 deleted = 5;
-  // The last run, none before the first
+  // Most recent cleanup run, or unset before the first run.
   Run last = 6;
-  // When the schedule cleans next, none while it is off
+  // Next scheduled cleanup timestamp, or unset when scheduling is disabled.
   google.protobuf.Timestamp next = 7;
 }
 
@@ -85,7 +85,7 @@ message RunResponse {
 message TrackRequest {
   string profile = 1;
   string path = 2;
-  // One of the kinds, guessed when empty
+  // Category name; inferred automatically if empty.
   string category = 3;
 }
 

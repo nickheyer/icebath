@@ -11,8 +11,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
-// followSummary follows the Reply summary setting, which covers the replies in all windows on this terminal. A change moves the shown
-// settings count, so every window draws its transcript again
+// followSummary tracks the Reply summary setting across all windows and triggers a transcript redraw on change.
 func (d *desk) followSummary(_ *tui.Kit, value string) tea.Cmd {
 	off := !cast.ToBool(strings.TrimSpace(value))
 	if off != d.unsummed {
@@ -21,8 +20,7 @@ func (d *desk) followSummary(_ *tui.Kit, value string) tea.Cmd {
 	return nil
 }
 
-// summary draws a line under the entry when the entry closes a turn and Reply summary is on: what the reply did, how long it took, its
-// tokens and its cost. The line shows at every transcript detail level, folded or open, because it is a separate line
+// summary renders a turn-closing summary line (actions, duration, tokens, cost) when Reply summary is enabled.
 func (d *drawer) summary(i int) {
 	if d.c.desk.unsummed {
 		return
@@ -33,9 +31,7 @@ func (d *drawer) summary(i int) {
 	}
 }
 
-// closing returns the summary line for the turn that entry i ends, or an empty string when entry i does not end a turn. A turn ends at the
-// entry before the next user message that the transcript shows, or at the last entry once no reply runs. The turn starts at the last shown
-// user message up to entry i
+// closing returns the summary line for the turn ending at entry i, or "" if entry i does not close a turn.
 func (t *transcript) closing(i int) string {
 	if i < 0 || i >= len(t.entries) {
 		return ""
@@ -63,7 +59,7 @@ func (t *transcript) closing(i int) string {
 	return turns.Line(messages)
 }
 
-// shownPrompt reports whether the message is a user message that the transcript shows, which begins a turn
+// shownPrompt reports whether message is a visible user prompt that begins a turn.
 func shownPrompt(message *sessionsv1.Message) bool {
 	return message.GetRole() == sessionsv1.Role_ROLE_USER && message.GetDisplay() != "hidden"
 }

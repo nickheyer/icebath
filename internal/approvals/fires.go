@@ -2,10 +2,10 @@ package approvals
 
 import "github.com/nickheyer/icebath/v2/internal/hooks"
 
-// The moments of the approvals the hook points hear of, which the hooks screen and Doctor say of each point
+// Fires lists the approval hook points emitted during approval checks.
 var Fires = []hooks.Site{
-	{Point: hooks.PreApprovalRequest, By: "the approvals", When: "before you are asked to approve a command or an action"},
-	{Point: hooks.PostApprovalResponse, By: "the approvals", When: "once an approval was given, refused or not answered in time"},
-	{Point: hooks.HumanInputRequest, By: "the approvals", When: "as you are asked to approve something"},
-	{Point: hooks.HumanInputResolved, By: "the approvals", When: "once what you were asked was answered"},
+	{Point: hooks.PreApprovalRequest, By: "approvals", When: "before prompting to approve a command or action"},
+	{Point: hooks.PostApprovalResponse, By: "approvals", When: "after an approval is granted, denied, or times out"},
+	{Point: hooks.HumanInputRequest, By: "approvals", When: "when prompting for approval"},
+	{Point: hooks.HumanInputResolved, By: "approvals", When: "after an approval prompt is resolved"},
 }

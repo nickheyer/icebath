@@ -10,8 +10,7 @@ import (
 	"strings"
 )
 
-// What an ELF file asks of Android's dynamic linker: the libraries it needs, its own name as a library, the folders it names to look for
-// libraries in (DT_RUNPATH, otherwise DT_RPATH), and the processor it is built for
+// Object contains ELF metadata relevant to Android's dynamic linker: needed libraries, soname, runpath, and CPU architecture.
 type Object struct {
 	Needed  []string
 	Soname  string
@@ -19,16 +18,16 @@ type Object struct {
 	Machine elf.Machine
 }
 
-// Processor of each of Termux's architectures, as ELF names it
+// machines maps Termux architecture names to ELF machine constants.
 var machines = map[string]elf.Machine{"aarch64": elf.EM_AARCH64, "arm": elf.EM_ARM, "x86_64": elf.EM_X86_64, "i686": elf.EM_386}
 
-// Processor of an architecture of Termux, false for one Termux builds nothing for
+// Machine returns the ELF machine type for a Termux architecture, or false if unsupported.
 func Machine(arch string) (elf.Machine, bool) {
 	m, ok := machines[arch]
 	return m, ok
 }
 
-// What an ELF file asks, false for a file that is no ELF file
+// ReadObject inspects r and returns its ELF metadata, reporting false if the input is not an ELF file.
 func ReadObject(r io.ReaderAt) (Object, bool, error) {
 	magic := make([]byte, 4)
 	if n, _ := r.ReadAt(magic, 0); n < 4 || !bytes.Equal(magic, []byte(elf.ELFMAG)) {
@@ -36,11 +35,11 @@ func ReadObject(r io.ReaderAt) (Object, bool, error) {
 	}
 	f, err := elf.NewFile(r)
 	if err != nil {
-		return Object{}, true, fmt.Errorf("An ELF file is unreadable: %w", err)
+		return Object{}, true, fmt.Errorf("unreadable ELF file: %w", err)
 	}
 	o := Object{Machine: f.Machine}
 	if o.Needed, err = f.ImportedLibraries(); err != nil {
-		return Object{}, true, fmt.Errorf("An ELF file's needed libraries are unreadable: %w", err)
+		return Object{}, true, fmt.Errorf("unreadable ELF needed libraries: %w", err)
 	}
 	if names, _ := f.DynString(elf.DT_SONAME); len(names) > 0 {
 		o.Soname = names[0]
@@ -59,11 +58,11 @@ func ReadObject(r io.ReaderAt) (Object, bool, error) {
 	return o, true, nil
 }
 
-// The text Android's linker reads as the folder of the ELF file itself in a library path (from API level 24, Termux's floor)
+// Origin is the dynamic linker token expanded to the ELF binary's directory (supported since Android API 24).
 const Origin = "${ORIGIN}"
 
-// Library path of an ELF file at a path under the prefix that leads from its own folder to the prefix's lib folder: ${ORIGIN}/../lib for
-// bin/python3, ${ORIGIN} for lib/libz.so.1, ${ORIGIN}/../.. for lib/python3.14/lib-dynload/zlib.so
+// OriginPath computes the relative RPATH from a prefix-relative ELF path to the prefix's lib directory
+// (for example, ${ORIGIN}/../lib for bin/python3 or ${ORIGIN} for lib/libz.so.1).
 func OriginPath(path string) string {
 	segments := strings.Split(strings.Trim(path, "/"), "/")
 	dir := segments[:len(segments)-1]
@@ -81,13 +80,12 @@ func OriginPath(path string) string {
 	return strings.Join(parts, "/")
 }
 
-// The bytes of an ELF file with every library path it names (DT_RUNPATH and DT_RPATH) rewritten in place to runpath, the rest of the old
-// text's room filled with zeros. false when it names none. Refused when the new path is longer than the old, or when another name of the
-// file is read from within the old path, as rewriting it would change that name too
+// Relocate rewrites DT_RUNPATH and DT_RPATH entries in data to runpath in place, zero-padding any remaining bytes.
+// It returns false if no runpath entries exist, and refuses if runpath is too long or overlaps another string-table reference.
 func Relocate(data []byte, runpath string) ([]byte, bool, error) {
 	f, err := elf.NewFile(bytes.NewReader(data))
 	if err != nil {
-		return nil, false, fmt.Errorf("An ELF file is unreadable: %w", err)
+		return nil, false, fmt.Errorf("unreadable ELF file: %w", err)
 	}
 	dynamic := f.SectionByType(elf.SHT_DYNAMIC)
 	if dynamic == nil || int(dynamic.Link) >= len(f.Sections) {
@@ -95,13 +93,13 @@ func Relocate(data []byte, runpath string) ([]byte, bool, error) {
 	}
 	strtab := f.Sections[dynamic.Link]
 	if strtab.Type != elf.SHT_STRTAB || strtab.Offset+strtab.FileSize > uint64(len(data)) {
-		return nil, false, errors.New("An ELF file's dynamic string table is missing, or runs past the file's end.")
+		return nil, false, errors.New("ELF dynamic string table is missing or truncated")
 	}
 	var paths []uint64
 	for _, tag := range []elf.DynTag{elf.DT_RUNPATH, elf.DT_RPATH} {
 		values, err := f.DynValue(tag)
 		if err != nil {
-			return nil, false, fmt.Errorf("An ELF file's library path is unreadable: %w", err)
+			return nil, false, fmt.Errorf("unreadable ELF library path: %w", err)
 		}
 		paths = append(paths, values...)
 	}
@@ -116,18 +114,18 @@ func Relocate(data []byte, runpath string) ([]byte, bool, error) {
 	table := out[strtab.Offset : strtab.Offset+strtab.FileSize]
 	for _, offset := range paths {
 		if offset >= uint64(len(table)) {
-			return nil, false, errors.New("An ELF file's library path points past its string table.")
+			return nil, false, errors.New("ELF library path offset is past the string table")
 		}
 		length := bytes.IndexByte(table[offset:], 0)
 		if length < 0 {
-			return nil, false, errors.New("An ELF file's library path is not terminated.")
+			return nil, false, errors.New("ELF library path is unterminated")
 		}
 		if len(runpath) > length {
-			return nil, false, fmt.Errorf("The library path %s is longer than the %d characters the file keeps for it.", runpath, length)
+			return nil, false, fmt.Errorf("library path %s exceeds the %d-byte slot in the ELF string table", runpath, length)
 		}
 		for _, other := range others {
 			if other > offset && other <= offset+uint64(length) {
-				return nil, false, errors.New("Another name of the ELF file is read from within its library path, so the path can't be rewritten.")
+				return nil, false, errors.New("another ELF string shares the library path suffix, so it cannot be safely rewritten")
 			}
 		}
 		room := table[offset : offset+uint64(length)]
@@ -137,13 +135,13 @@ func Relocate(data []byte, runpath string) ([]byte, bool, error) {
 	return out, true, nil
 }
 
-// Offsets into the dynamic string table that the other strings of the dynamic section and the names of the dynamic symbols are read from
+// stringRefs collects offsets into the dynamic string table referenced by non-runpath entries and dynamic symbols.
 func stringRefs(f *elf.File, dynamic *elf.Section, paths []uint64) ([]uint64, error) {
 	var out []uint64
 	for _, tag := range []elf.DynTag{elf.DT_NEEDED, elf.DT_SONAME, elf.DT_RUNPATH, elf.DT_RPATH} {
 		values, err := f.DynValue(tag)
 		if err != nil {
-			return nil, fmt.Errorf("An ELF file's dynamic section is unreadable: %w", err)
+			return nil, fmt.Errorf("unreadable ELF dynamic section: %w", err)
 		}
 		for _, v := range values {
 			if !slices.Contains(paths, v) {
@@ -157,7 +155,7 @@ func stringRefs(f *elf.File, dynamic *elf.Section, paths []uint64) ([]uint64, er
 	}
 	data, err := symbols.Data()
 	if err != nil {
-		return nil, fmt.Errorf("An ELF file's dynamic symbols are unreadable: %w", err)
+		return nil, fmt.Errorf("unreadable ELF dynamic symbols: %w", err)
 	}
 	size := 16
 	if f.Class == elf.ELFCLASS64 {

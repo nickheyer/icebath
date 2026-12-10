@@ -6,20 +6,19 @@ import (
 	"sync"
 )
 
-// Turns 16 bit mono sound at some rate into the 48 kHz stereo a call plays, a piece at a time: what one piece leaves over, half a
-// sample or the place between two samples, the next piece goes on from
+// Upsampler converts 16-bit mono PCM at an arbitrary sample rate into 48 kHz stereo PCM incrementally.
 type Upsampler struct {
-	// Samples of the sound for each one that goes out
+	// Input-to-output sample step ratio.
 	step float64
-	// Where between the sample before and the next one the next that goes out lies, and the sample before
+	// Fractional interpolation position and previous sample across Write calls.
 	at   float64
 	last int16
 	any  bool
-	// The first byte of a sample cut in two by the end of a piece
+	// Leftover trailing byte when a Write call splits a 16-bit sample.
 	half []byte
 }
 
-// An upsampler for sound at the rate, 48 kHz when the rate is not told
+// NewUpsampler creates a linear upsampler from the given sample rate to 48 kHz.
 func NewUpsampler(from int) *Upsampler {
 	if from <= 0 {
 		from = rate
@@ -27,7 +26,7 @@ func NewUpsampler(from int) *Upsampler {
 	return &Upsampler{step: float64(from) / rate}
 }
 
-// The next piece as 48 kHz stereo, each sample that goes out drawn on the line between the two it lies between
+// Write resamples a chunk of 16-bit mono PCM into 48 kHz stereo PCM via linear interpolation.
 func (u *Upsampler) Write(pcm []byte) []byte {
 	if len(u.half) > 0 {
 		pcm = append(u.half, pcm...)
@@ -55,7 +54,7 @@ func (u *Upsampler) Write(pcm []byte) []byte {
 	return out
 }
 
-// How the low pass that goes before taking every third sample is made: 63 taps, passing what lies under 7 kHz
+// Low-pass FIR filter parameters for 48 kHz to 16 kHz downsampling (63-tap windowed sinc, 7 kHz cutoff).
 const (
 	speechRate = 16000
 	taps       = 63
@@ -67,7 +66,7 @@ var (
 	lowpass     [taps]float64
 )
 
-// The weights of the low pass, a windowed sinc that sums to one
+// weights returns normalized Hamming-windowed sinc filter coefficients for 48-to-16 kHz decimation.
 func weights() *[taps]float64 {
 	lowpassOnce.Do(func() {
 		sum := 0.0
@@ -87,8 +86,7 @@ func weights() *[taps]float64 {
 	return &lowpass
 }
 
-// What a user said in a call as recognizers take it best: 16 kHz mono, the two sides of the 48 kHz stereo sound put together, what
-// 16 kHz can't hold filtered out, and every third sample kept
+// Speech downsamples 48 kHz stereo PCM to 16 kHz mono PCM for speech recognition.
 func Speech(pcm []byte) []byte {
 	frames := len(pcm) / (channels * 2)
 	mono := make([]float64, frames)
@@ -112,7 +110,7 @@ func Speech(pcm []byte) []byte {
 	return out
 }
 
-// How long 48 kHz stereo sound lasts
+// seconds returns the duration of 48 kHz stereo 16-bit PCM audio in seconds.
 func seconds(pcm []byte) float64 {
 	return float64(len(pcm)) / (rate * channels * 2)
 }

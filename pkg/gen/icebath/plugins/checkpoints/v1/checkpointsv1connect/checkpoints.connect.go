@@ -96,19 +96,19 @@ var (
 // CheckpointServiceClient is a client for the icebath.plugins.checkpoints.v1.CheckpointService
 // service.
 type CheckpointServiceClient interface {
-	// Snapshots of the project a session works in, newest first
+	// Lists checkpoints for a session's project, newest first.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// What changed in the session's project since one of its snapshots
+	// Returns the diff in the session's project since a given checkpoint.
 	Diff(context.Context, *v1.DiffRequest) (*v1.DiffResponse, error)
-	// Puts the session's project, or one file of it, back as a snapshot has it
+	// Restores a session's project or a single file to the state recorded in a checkpoint.
 	Restore(context.Context, *v1.RestoreRequest) (*v1.RestoreResponse, error)
-	// What the snapshots of a profile take
+	// Returns disk usage and project status for a profile's checkpoint store.
 	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
-	// Deletes the projects whose folder is gone and those not snapshotted lately, then brings the store within its size
+	// Removes orphaned and stale project stores, then enforces the maximum store size.
 	Prune(context.Context, *v1.PruneRequest) (*v1.PruneResponse, error)
-	// Deletes every snapshot of a profile
+	// Deletes all checkpoints for a profile.
 	Clear(context.Context, *v1.ClearRequest) (*v1.ClearResponse, error)
-	// Deletes the archives of what the checkpoint folder held before its store was made
+	// Deletes legacy checkpoint archives created before the current store format.
 	ClearLegacy(context.Context, *v1.ClearLegacyRequest) (*v1.ClearLegacyResponse, error)
 }
 
@@ -122,19 +122,19 @@ func NewCheckpointServiceClient(client *connect.Client) CheckpointServiceClient 
 // CheckpointServiceHandler is an implementation of the
 // icebath.plugins.checkpoints.v1.CheckpointService service.
 type CheckpointServiceHandler interface {
-	// Snapshots of the project a session works in, newest first
+	// Lists checkpoints for a session's project, newest first.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// What changed in the session's project since one of its snapshots
+	// Returns the diff in the session's project since a given checkpoint.
 	Diff(context.Context, *v1.DiffRequest) (*v1.DiffResponse, error)
-	// Puts the session's project, or one file of it, back as a snapshot has it
+	// Restores a session's project or a single file to the state recorded in a checkpoint.
 	Restore(context.Context, *v1.RestoreRequest) (*v1.RestoreResponse, error)
-	// What the snapshots of a profile take
+	// Returns disk usage and project status for a profile's checkpoint store.
 	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
-	// Deletes the projects whose folder is gone and those not snapshotted lately, then brings the store within its size
+	// Removes orphaned and stale project stores, then enforces the maximum store size.
 	Prune(context.Context, *v1.PruneRequest) (*v1.PruneResponse, error)
-	// Deletes every snapshot of a profile
+	// Deletes all checkpoints for a profile.
 	Clear(context.Context, *v1.ClearRequest) (*v1.ClearResponse, error)
-	// Deletes the archives of what the checkpoint folder held before its store was made
+	// Deletes legacy checkpoint archives created before the current store format.
 	ClearLegacy(context.Context, *v1.ClearLegacyRequest) (*v1.ClearLegacyResponse, error)
 }
 

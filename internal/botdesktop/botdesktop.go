@@ -1,5 +1,4 @@
-// The Bot Desktop: each profile's own headless screen, a TigerVNC and Xfce desktop on this machine or inside the terminal backend's
-// sandbox, that computer use and the browser drive and that a user can take over, the agent's actions refused until they hand it back
+// Package botdesktop manages each profile's headless Xfce desktop (on this host or in a terminal sandbox) with human/agent lease control.
 package botdesktop
 
 import (
@@ -18,22 +17,22 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// What a feature hears of a profile's screen: that it came up or went down, or changed hands, with its status as of then
+// Registrant receives desktop lifecycle and lease change notifications.
 type Registrant interface {
 	Changed(cfg *config.Config, event Event)
 }
 
-// A change of a profile's screen
+// Event describes a desktop status or lease change.
 type Event struct {
-	// Running or stopped, or another holder of the lease
+	// Kind is Runtime ("status") or Leased ("lease").
 	Kind string
-	// The screen as of the change
+	// Current desktop status at the time of the event.
 	Running bool
 	Display string
 	Lease   Lease
 }
 
-// Kinds of change
+// Event kinds.
 const (
 	Runtime = "status"
 	Leased  = "lease"
@@ -41,7 +40,7 @@ const (
 
 type Registry struct {
 	registrants []Registrant
-	// Host the registry is nested in, nil for the host's own
+	// host is the parent Desktop host for nested registries, or nil on the root registry.
 	host *Desktop
 }
 
@@ -55,35 +54,35 @@ func (r *Registry) Changed(cfg *config.Config, event Event) {
 	}
 }
 
-// Host the registry is nested in
+// Host returns the parent Desktop host.
 func (r *Registry) Host() *Desktop {
 	return r.host
 }
 
-// The screens of every profile
+// Desktop manages per-profile headless desktops, sandboxes, and leases.
 type Desktop struct {
 	Registry
 	config   *config.Config
 	terminal *terminal.Terminal
 	browser  *browser.Browser
-	// Facts probed of each sandbox environment
+	// Cached capabilities probed per sandbox environment.
 	facts sync.Map
 
 	mu sync.Mutex
-	// Install slots held by profile folder, by the release of their lock
+	// Active install locks keyed by profile directory, mapping to their release callbacks.
 	installing map[string]func()
-	// Containers asked whether they still run
+	// Cached container liveness checks.
 	alive map[string]aliveEntry
-	// Profiles whose screens are watched for changes made outside this process, by name, and what was last seen of each
+	// Watched profile configs and last-observed state snapshots.
 	watched  map[string]*config.Config
 	seen     map[string]mark
 	watching bool
 	lastIdle time.Time
-	// files watches the files of the watched screens, nil until the first watch
+	// File watcher for active desktop state files, initialized on first watch.
 	files *fsx.Watch
-	// What the launcher of each watched profile's screen was last told of the idle stop, by name
+	// Last idle-stop rule sent to each watched profile's launcher.
 	told map[string]telling
-	// Watch streams told of every change, by id
+	// Active event subscribers keyed by ID.
 	listeners map[int]func(cfg *config.Config, event Event)
 	listener  int
 }
@@ -97,7 +96,7 @@ func New(cfg *config.Config, host *terminal.Terminal, b *browser.Browser) *Deskt
 	return d
 }
 
-// Adds a registrant. A registry nested in the host reaches it through Host
+// Register adds a registrant and binds nested registries to this host.
 func (d *Desktop) Register(registrant Registrant) {
 	if nested, ok := registrant.(*Registry); ok {
 		nested.host = d
@@ -105,7 +104,7 @@ func (d *Desktop) Register(registrant Registrant) {
 	d.Registry.Register(registrant)
 }
 
-// Tells the watch streams and every registrant of a change
+// tell broadcasts an event to all subscribers and registrants.
 func (d *Desktop) tell(cfg *config.Config, event Event) {
 	d.mu.Lock()
 	listeners := make([]func(*config.Config, Event), 0, len(d.listeners))
@@ -119,7 +118,7 @@ func (d *Desktop) tell(cfg *config.Config, event Event) {
 	d.Registry.Changed(cfg, event)
 }
 
-// Hears every change of a watched screen until the returned stop is called
+// Listen watches cfg and invokes hear on every desktop event until the returned stop function is called.
 func (d *Desktop) Listen(cfg *config.Config, hear func(cfg *config.Config, event Event)) func() {
 	d.watch(cfg)
 	d.mu.Lock()
@@ -134,7 +133,7 @@ func (d *Desktop) Listen(cfg *config.Config, hear func(cfg *config.Config, event
 	}
 }
 
-// A lease change made here, as the watch would also find it
+// leased records a local lease change and broadcasts a Leased event.
 func (d *Desktop) leased(cfg *config.Config, l Lease) {
 	d.watch(cfg)
 	d.mu.Lock()
@@ -146,9 +145,7 @@ func (d *Desktop) leased(cfg *config.Config, l Lease) {
 	d.tell(cfg, Event{Kind: Leased, Lease: l})
 }
 
-// What the watch last saw of a profile: the versions of its published variables, launcher record and lease (fsx.Settled), whether the
-// first two and the lease were settled, as a file changed a moment ago may change again without its version moving, whether its launcher
-// lived, the lease epoch, and what the screen was last read to be
+// mark tracks the last-seen state and file stability status of a watched profile.
 type mark struct {
 	env, launcher, lease    string
 	settled, leaseSettled   bool
@@ -159,16 +156,14 @@ type mark struct {
 	display                 string
 }
 
-// How often the watch looks while a screen runs, how often it stops screens idle past their limit, and how long after the watch last told a
-// screen's launcher of the idle stop the launcher leaves that stop to it
+// Polling, idle-check, and launcher lease-grace intervals.
 const (
 	watchEvery = 500 * time.Millisecond
 	idleEvery  = 30 * time.Second
 	watchedFor = 3 * idleEvery
 )
 
-// watch watches the profile's screen from now, the watch started once for every profile. It looks as the system tells that a file of a
-// watched screen changed (fsx.Watch), and every watchEvery while a screen runs, as its launcher may end with no file changing.
+// watch starts watching cfg's state files and periodically checks running launchers.
 func (d *Desktop) watch(cfg *config.Config) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -200,7 +195,7 @@ func (d *Desktop) watch(cfg *config.Config) {
 	}()
 }
 
-// watchedFiles returns each watched screen's files that change when it starts, stops or is leased, with d.mu held.
+// watchedFiles returns the state file paths to watch for all monitored profiles (requires d.mu).
 func (d *Desktop) watchedFiles() []string {
 	var out []string
 	for _, cfg := range d.watched {
@@ -210,7 +205,7 @@ func (d *Desktop) watchedFiles() []string {
 	return out
 }
 
-// running reports whether the last pass found a watched screen whose launcher runs.
+// running reports whether any watched desktop launcher is currently alive.
 func (d *Desktop) running() bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -222,8 +217,7 @@ func (d *Desktop) running() bool {
 	return false
 }
 
-// One look at every watched screen: a lease that moved, a screen started or stopped outside this process or whose launcher died, the idle
-// stop now and then, and what the screen's launcher reads of that stop told to it
+// pass checks all watched profiles for idle timeouts, state changes, and launcher idle rules.
 func (d *Desktop) pass() {
 	d.mu.Lock()
 	profiles := make([]*config.Config, 0, len(d.watched))
@@ -239,7 +233,7 @@ func (d *Desktop) pass() {
 	for _, cfg := range profiles {
 		if idleDue {
 			if _, err := d.StopIfIdle(ctx, cfg); err != nil {
-				log.Debug().Str("profile", cfg.Profile()).Err(err).Msg("Bot Desktop idle stop failed")
+				log.Debug().Str("profile", cfg.Profile()).Err(err).Msg("Agent desktop idle stop failed")
 			}
 		}
 		d.look(ctx, cfg)
@@ -261,7 +255,7 @@ func (d *Desktop) look(ctx context.Context, cfg *config.Config) {
 	now.read, now.running, now.display = before.read, before.running, before.display
 	d.seen[cfg.Profile()] = now
 	d.mu.Unlock()
-	// A file changed a moment ago is read again at each look until it settles, as a change right after it may keep its version
+	// Re-read unsettled files until their version stabilizes.
 	if now.lease != before.lease || !now.leaseSettled || !before.leaseSettled {
 		l := d.Lease(cfg)
 		d.mu.Lock()
@@ -280,7 +274,7 @@ func (d *Desktop) look(ctx context.Context, cfg *config.Config) {
 	}
 	published, err := d.Published(ctx, cfg)
 	if err != nil {
-		log.Debug().Str("profile", cfg.Profile()).Err(err).Msg("Bot Desktop watch: status unreadable")
+		log.Debug().Str("profile", cfg.Profile()).Err(err).Msg("Agent desktop watch: status unreadable")
 		return
 	}
 	running, display := published["DISPLAY"] != "", published["DISPLAY"]
@@ -290,15 +284,14 @@ func (d *Desktop) look(ctx context.Context, cfg *config.Config) {
 	m.read, m.running, m.display = true, running, display
 	d.seen[cfg.Profile()] = m
 	d.mu.Unlock()
-	// A read again of files that did not move tells only what differs from what was read before
+	// Only emit an event if state actually changed when underlying files did not move.
 	if !moved && same {
 		return
 	}
 	d.tell(cfg, Event{Kind: Runtime, Running: running, Display: display, Lease: d.Lease(cfg)})
 }
 
-// One line telling the agent of its screen: running on a display with who holds it, or no longer running. Empty for a running screen
-// whose display or holder is not known
+// Note formats a runtime environment notice for the agent about the desktop status, returning empty if display or holder is unknown.
 func Note(running bool, display, holder string) string {
 	if !running {
 		return "Agent desktop: this profile's own headless desktop is no longer running. Do not refer to 'the agent desktop' or route GUI launches at " +
@@ -307,9 +300,9 @@ func Note(running bool, display, holder string) string {
 	held := ""
 	switch holder {
 	case Human:
-		held = "a human holds it, so do not drive the screen. Ask them or wait"
+		held = "a human is in control, so do not drive the screen. Ask them or wait"
 	case Agent:
-		held = "you hold it"
+		held = "you are in control"
 	}
 	if display == "" || held == "" {
 		return ""
@@ -319,7 +312,7 @@ func Note(running bool, display, holder string) string {
 		"introspection (xrandr/xdotool/wmctrl) targets it. It is NOT the user's own display.", display, held)
 }
 
-// Line of the runtime environment block for the profile's running screen, empty while none runs
+// Hint returns the runtime environment line for a running desktop, or empty if stopped.
 func (d *Desktop) Hint(ctx context.Context, cfg *config.Config) string {
 	published, err := d.Published(ctx, cfg)
 	if err != nil {
@@ -328,7 +321,7 @@ func (d *Desktop) Hint(ctx context.Context, cfg *config.Config) string {
 	return Note(true, published["DISPLAY"], d.Lease(cfg).Holder)
 }
 
-// Stops the deleted profile's screen and hands its lease back before its folder goes
+// Delete stops the desktop and releases its lease before removing a profile.
 func (d *Desktop) Delete(profile string) error {
 	if !Supported() || !d.config.Exists(profile) {
 		return nil
@@ -339,7 +332,7 @@ func (d *Desktop) Delete(profile string) error {
 		_, err = d.Release(cfg, Handback{})
 	}
 	if err != nil {
-		log.Warn().Str("profile", profile).Err(err).Msg("A profile's Bot Desktop could not be stopped")
+		log.Warn().Str("profile", profile).Err(err).Msg("Failed to stop agent desktop for deleted profile")
 	}
 	d.mu.Lock()
 	delete(d.watched, profile)
@@ -349,8 +342,7 @@ func (d *Desktop) Delete(profile string) error {
 	return nil
 }
 
-// Watches from now the screen of the profile icebath uses, one that ever ran: its launcher leaves the idle stop to this process while it
-// runs, and a user's hold the launcher judged abandoned as it stopped the screen with no icebath running is handed back
+// Use watches the active profile's desktop if its state directory exists.
 func (d *Desktop) Use(profile string) error {
 	if cfg := d.config.In(profile); fsx.IsDir(StateDir(cfg)) {
 		d.watch(cfg)
@@ -358,8 +350,7 @@ func (d *Desktop) Use(profile string) error {
 	return nil
 }
 
-// The screens as profiles come and go: a profile's stopped and its lease handed back before it is deleted or its folder moves to a new
-// name, and the screen of the profile icebath uses watched
+// Profiles hooks profile deletion, rename, and activation into Desktop lifecycle management.
 type Profiles struct{ Desktop *Desktop }
 
 func (p Profiles) Delete(profile string) error { return p.Desktop.Delete(profile) }

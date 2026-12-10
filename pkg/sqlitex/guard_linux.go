@@ -13,29 +13,26 @@ import (
 	"modernc.org/sqlite"
 )
 
-// shmDeadMan is the byte in the shared memory file that every process using the log keeps locked shared. A process that locks it alone is
-// the first process there and clears the file
+// shmDeadMan is the shared-memory byte offset SQLite uses to detect active WAL clients.
 const shmDeadMan = 128
 
-// ofdUntried, ofdWorks and ofdRefused record how the kernel answered the first open file description lock: not asked yet, the lock
-// works, or the kernel has no such lock
+// OFD probe states for tracking kernel support for open file description locks.
 const (
 	ofdUntried int32 = iota
 	ofdWorks
 	ofdRefused
 )
 
-// guardMemory is the dead-man byte in the shared memory, which Linux locks beside the database
+// guardMemory targets the SHM dead-man byte on Linux.
 var guardMemory = guardTarget{suffix: "-shm", span: guardSpan{start: shmDeadMan, length: 1}}
 
-// guardOFD keeps the answer to the first open file description lock in this process
+// guardOFD caches whether the kernel accepts F_OFD_SETLK.
 var guardOFD atomic.Int32
 
-// Guarded reports whether the guard can lock on this system. Linux has open file description locks from kernel 3.15. A kernel that refuses
-// the first one turns the guard off for the rest of the process
+// Guarded reports whether OFD guard locking is supported by the kernel.
 func Guarded() bool { return guardOFD.Load() != ofdRefused }
 
-// ownNumbers lists the open descriptor numbers from /proc/self/fd, then by probing every number when /proc is not mounted
+// ownNumbers reads open descriptor numbers from /proc/self/fd, falling back to probing if /proc is unavailable.
 func ownNumbers() ([]int, bool) {
 	if numbers, ok := guardListed("/proc/self/fd"); ok {
 		return numbers, true
@@ -43,7 +40,7 @@ func ownNumbers() ([]int, bool) {
 	return guardProbed()
 }
 
-// guardListed reads the descriptor numbers from a folder that lists one entry for each open descriptor. False when the folder can't be read
+// guardListed parses numeric descriptor entries from dir.
 func guardListed(dir string) ([]int, bool) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -58,9 +55,7 @@ func guardListed(dir string) ([]int, bool) {
 	return out, true
 }
 
-// guardTargets lists the files to lock: the database and its shared memory. The database drops out when the process has switched the
-// driver to open file description locks for databases. Those locks already outlast a close elsewhere, and a guard lock on the same
-// description would merge with the lock SQLite has there and remove it on release. The shared memory keeps record locks in every mode
+// guardTargets returns the database and SHM targets, omitting the database if the SQLite driver already uses OFD locks.
 func guardTargets() []guardTarget {
 	if sqlite.OFDLockingEnabled() {
 		return []guardTarget{guardMemory}
@@ -68,8 +63,7 @@ func guardTargets() []guardTarget {
 	return []guardTarget{guardDatabase, guardMemory}
 }
 
-// guardTake locks the span shared through the open file description behind fd. It returns false without an error when a writer
-// elsewhere has the range, or when the kernel has no open file description locks
+// guardTake acquires a shared OFD lock on span via fd, returning (false, nil) on lock contention or unsupported kernels.
 func guardTake(fd int, span guardSpan) (bool, error) {
 	if guardOFD.Load() == ofdRefused {
 		return false, nil
@@ -88,7 +82,7 @@ func guardTake(fd int, span guardSpan) (bool, error) {
 	return false, err
 }
 
-// guardGive unlocks the span the guard locked through the open file description behind fd
+// guardGive releases the OFD lock on span via fd.
 func guardGive(fd int, span guardSpan) error {
 	lock := unix.Flock_t{Type: unix.F_UNLCK, Whence: io.SeekStart, Start: span.start, Len: span.length}
 	return guardFcntl(fd, unix.F_OFD_SETLK, &lock)

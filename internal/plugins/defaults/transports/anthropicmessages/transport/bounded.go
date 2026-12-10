@@ -14,11 +14,10 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/transport"
 )
 
-// Headers the HTTP client or the encoding of a body sets on a request, which a replay never restores from the route
+// framing lists transport headers managed by the HTTP client that must not be restored on replay.
 var framing = []string{"Content-Length", "Content-Encoding", "Transfer-Encoding", "Host", "Connection"}
 
-// Bounds reports whether a recorded attempt of this API can go again with its output held to the cap: a body that is a JSON object and asks
-// no reasoning budget, which the output cap must stay above and which the API keys its cache on
+// Bounds reports whether a recorded attempt can be replayed with max_tokens capped (requires a JSON object body with no reasoning budget).
 func (c *client) Bounds(sent *provider.Sent, cap int) bool {
 	if sent == nil || sent.Mode != c.route.Mode || sent.Attempt.Budget || cap < 1 {
 		return false
@@ -27,11 +26,7 @@ func (c *client) Bounds(sent *provider.Sent, cap int) bool {
 	return err == nil
 }
 
-// Replay sends a recorded attempt again, once, with the body it went with, its output held to the cap and answered whole: max_tokens set to
-// the cap and the stream left out. It goes to the address the attempt went to, with the headers it carried, keyed or signed the way the
-// route sends now and kept out of every response cache of the route's kinds. The answer is read as the wire reads a whole answer, its usage
-// counted also when the cap left it no content. A refusal teaches the model's facts what it says, such as the least output cap the model
-// takes, and comes back as it is
+// Replay resends a recorded attempt once as a non-streaming request with max_tokens set to cap, preserving its original URL and headers with fresh auth.
 func (c *client) Replay(ctx context.Context, sent *provider.Sent, cap int) (*provider.Response, error) {
 	body, err := sentBody(sent)
 	if err != nil {
@@ -72,8 +67,7 @@ func (c *client) Replay(ctx context.Context, sent *provider.Sent, cap int) (*pro
 	return reply, nil
 }
 
-// sentBody returns the body of a recorded attempt as a JSON object of its own, each number kept as written. ErrUnbounded for a body that is
-// no JSON object, such as one whose encoding the record could not undo, which no cap can be set in
+// sentBody decodes the recorded request body into a JSON map while preserving number precision, returning transport.ErrUnbounded otherwise.
 func sentBody(sent *provider.Sent) (map[string]any, error) {
 	var body map[string]any
 	if sent == nil || !transport.Exact(sent.Body, &body) || body == nil {
@@ -82,9 +76,7 @@ func sentBody(sent *provider.Sent) (map[string]any, error) {
 	return body, nil
 }
 
-// replayed returns where a replay of the recorded attempt goes, and the body it sends. On Bedrock and Vertex it is the address the attempt
-// went to, asked for a whole answer, as the address there names the model the attempt was sent for. On the API's own address it is the
-// address the route gives, which the record of the attempt shows with any credential in its query masked
+// replayed returns the target URL and marshaled body for a replay, converting streaming Bedrock/Vertex endpoints to non-streaming equivalents.
 func (p *prepared) replayed(sent *provider.Sent) (string, []byte, error) {
 	switch p.where {
 	case onBedrock, onVertex:
@@ -94,8 +86,7 @@ func (p *prepared) replayed(sent *provider.Sent) (string, []byte, error) {
 	return p.target(false)
 }
 
-// wholeAddress returns the address a streamed attempt went to on Bedrock or Vertex as the address of the same request answered whole:
-// Bedrock's invoke for its streaming invoke, Vertex's rawPredict for its streamRawPredict. Any other address is its own
+// wholeAddress rewrites streaming Bedrock or Vertex endpoint paths to their non-streaming counterparts.
 func wholeAddress(address string) string {
 	if rest, ok := strings.CutSuffix(address, "/invoke-with-response-stream"); ok {
 		return rest + "/invoke"
@@ -106,10 +97,7 @@ func wholeAddress(address string) string {
 	return address
 }
 
-// replayHeader returns the headers a replay of the recorded attempt goes with: those the attempt carried, asking for a whole answer, with
-// every header the record withheld for holding a credential restored as the route sends it now: from the headers of the kind claiming the
-// route's address, the route's own headers, the headers the provider adds, and the route's key in its form, a subscription's token as a
-// bearer token. A route that signs its requests is signed as the replay goes out
+// replayHeader builds the headers for a replay by restoring withheld auth and provider headers onto the recorded request headers.
 func (c *client) replayHeader(p *prepared, sent *provider.Sent, cfg *config.Config) (http.Header, error) {
 	given := http.Header{}
 	if p.hosted.Name != p.spec.Name {
@@ -135,8 +123,7 @@ func (c *client) replayHeader(p *prepared, sent *provider.Sent, cfg *config.Conf
 	return h, nil
 }
 
-// restored returns a copy of the recorded headers with each header the record withheld taken from the headers given, but those the HTTP
-// client and the body's encoding set
+// restored copies recorded headers and restores withheld headers from given, excluding framing headers.
 func restored(recorded, given http.Header) http.Header {
 	h := recorded.Clone()
 	if h == nil {

@@ -25,14 +25,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/browser/v1/browserv1connect"
 )
 
-// token is a synthetic cloud browser key in a path segment: 40 characters that are no DevTools target id
+// token is a 40-character synthetic cloud browser path token (distinct from DevTools target IDs).
 const token = "k1e2y3s4e5c6r7e8t9p0a1t2h3t4o5k6e7n8x9y0"
 
-// keys lists the synthetic keys the tests put into a browser address: a query key, a user info password and a path token
+// keys lists synthetic secrets embedded in test URLs (query key, password, and path token).
 var keys = []string{"key-secret-a", "pass-secret-a", token}
 
-// served returns a client of the browser service in this process, the browser tools behind it and the settings of a fresh default
-// profile
+// served starts an in-process BrowserService server with a fresh default profile and returns its client, browser manager, and config.
 func served(t *testing.T) (browserv1connect.BrowserServiceClient, *browsertools.Browser, *config.Config) {
 	t.Helper()
 	dir := t.TempDir()
@@ -58,7 +57,7 @@ func served(t *testing.T) (browserv1connect.BrowserServiceClient, *browsertools.
 	return browserv1connect.NewBrowserServiceClient(connect.NewClient(connectinprocess.New(services))), b, cfg
 }
 
-// connectTo asks the service to connect to the address and returns every event it sent, or the failure it ended with
+// connectTo calls Connect for address and collects all streamed events and any terminal error.
 func connectTo(client browserv1connect.BrowserServiceClient, address string) ([]*browserv1.ConnectEvent, error) {
 	stream, err := client.Connect(context.Background(), &browserv1.ConnectRequest{Url: address})
 	if err != nil {
@@ -78,21 +77,20 @@ func connectTo(client browserv1connect.BrowserServiceClient, address string) ([]
 	}
 }
 
-// showsNoKey fails the test when the text shows one of the synthetic keys or leaves out the host
+// showsNoKey asserts that text masks all synthetic secrets and preserves host.
 func showsNoKey(t *testing.T, what, text, host string) {
 	t.Helper()
 	for _, key := range keys {
 		if strings.Contains(text, key) {
-			t.Errorf("%s shows %s: %s", what, key, text)
+			t.Errorf("%s leaked secret %s: %s", what, key, text)
 		}
 	}
 	if !strings.Contains(text, host) {
-		t.Errorf("%s does not give %s: %s", what, host, text)
+		t.Errorf("%s omitted host %s: %s", what, host, text)
 	}
 }
 
-// Connect and Status give the browser address with the query key, the path token and the user info password masked: in the address and
-// the note of a connection, in the status of a live attachment and of the address the settings keep, and in each refusal and failure
+// TestConnectAndStatusShowNoKey verifies that Connect, Status, and errors mask secrets while preserving the host.
 func TestConnectAndStatusShowNoKey(t *testing.T) {
 	client, b, cfg := served(t)
 	listening := httptest.NewServer(http.NotFoundHandler())
@@ -103,20 +101,20 @@ func TestConnectAndStatusShowNoKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(events) != 1 || !events[0].GetConnected().GetConnected() {
-		t.Fatalf("the connection sent %v", events)
+		t.Fatalf("unexpected connect events: %v", events)
 	}
-	showsNoKey(t, "the connected address", events[0].GetConnected().GetUrl(), at)
-	showsNoKey(t, "the connected note", events[0].GetConnected().GetNote(), at)
+	showsNoKey(t, "connected URL", events[0].GetConnected().GetUrl(), at)
+	showsNoKey(t, "connected note", events[0].GetConnected().GetNote(), at)
 	status, err := client.Status(context.Background(), &browserv1.StatusRequest{})
 	if err != nil || !status.GetConnected() {
-		t.Fatalf("the status is %v: %v", status, err)
+		t.Fatalf("Status() = (%v, %v), want connected", status, err)
 	}
-	showsNoKey(t, "the status of the live attachment", status.GetUrl(), at)
+	showsNoKey(t, "live attachment status", status.GetUrl(), at)
 	b.Attach(context.Background(), cfg, "", "")
 	if status, err = client.Status(context.Background(), &browserv1.StatusRequest{}); err != nil || !status.GetConnected() {
-		t.Fatalf("the status is %v: %v", status, err)
+		t.Fatalf("Status() = (%v, %v), want connected", status, err)
 	}
-	showsNoKey(t, "the status of the kept address", status.GetUrl(), at)
+	showsNoKey(t, "saved address status", status.GetUrl(), at)
 	closed := httptest.NewServer(http.NotFoundHandler())
 	gone := strings.TrimPrefix(closed.URL, "http://")
 	closed.Close()
@@ -130,9 +128,9 @@ func TestConnectAndStatusShowNoKey(t *testing.T) {
 		_, err := connectTo(client, c.address)
 		failure, ok := errors.AsType[*connect.Error](err)
 		if !ok || failure.Code() != c.code {
-			t.Errorf("%s: the connection ended with %v, want the code %v", c.host, err, c.code)
+			t.Errorf("%s: got error %v, want code %v", c.host, err, c.code)
 			continue
 		}
-		showsNoKey(t, "the failure", failure.Error(), c.host)
+		showsNoKey(t, "error message", failure.Error(), c.host)
 	}
 }

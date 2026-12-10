@@ -15,23 +15,22 @@ const dialogAbout = "Accept or dismiss a native JS dialog (alert/confirm/prompt)
 	"**Prompt dialogs:** pass ``prompt_text`` to supply the response string. Ignored for alert/confirm/beforeunload.\n\n" +
 	"**Multiple dialogs:** if more than one dialog is queued (rare, it happens when a second dialog fires while the first is still open), pass " +
 	"``dialog_id`` (the error lists the candidates) to disambiguate.\n\n" +
-	"**Availability:** only present when a CDP endpoint is attached, such as a local Chromium-family browser the user connected in " +
-	"``/browser``."
+	"**Availability:** only present when a CDP endpoint is attached, such as a local Chromium-family browser connected in ``/browser``."
 
 func dialogSchema() map[string]any {
 	return map[string]any{"description": dialogAbout, "parameters": map[string]any{"type": "object", "required": []string{"action"},
 		"properties": map[string]any{
 			"action": map[string]any{"type": "string", "enum": []string{"accept", "dismiss"}, "description": "'accept' clicks OK / returns the " +
 				"prompt text. 'dismiss' clicks Cancel / returns null from prompt(). For ``beforeunload`` dialogs: 'accept' allows the navigation, " +
-				"'dismiss' keeps the page."},
+				"'dismiss' stays on the page."},
 			"prompt_text": tools.Property("string", "Response string for a ``prompt()`` dialog. Ignored for other dialog types. Defaults to empty "+
 				"string."),
-			"dialog_id": tools.Property("string", "Specific dialog to respond to, from the candidate ids a previous call listed. Required only when "+
-				"multiple dialogs are queued."),
+			"dialog_id": tools.Property("string", "Specific dialog to respond to, from the candidate ids listed by a previous call. Required only "+
+				"when multiple dialogs are queued."),
 		}}}
 }
 
-// Answers a pending dialog on the task's supervisor
+// dialog answers a pending JS dialog on the task's supervisor.
 func (r *registrant) dialog(_ context.Context, call *tools.Call) string {
 	s := r.supervisors.get(cmp.Or(call.SessionID, "default"))
 	if s == nil {

@@ -19,7 +19,7 @@ type service struct {
 	migrate *migrate.Migrate
 }
 
-// Mounts the service of bringing in other agents' setups, and answers the verbs /migrate runs on it
+// Register mounts the MigrateService RPC handler and returns the slash command Verbs handler.
 func Register(host *server.Server, cfg *config.Config, mg *migrate.Migrate) *Verbs {
 	host.Register(&service{config: cfg, migrate: mg})
 	return &Verbs{migrate: mg}
@@ -60,7 +60,7 @@ func (s *service) Sources(ctx context.Context, request *migratev1.SourcesRequest
 	return response, nil
 }
 
-// An import as the service answers it, nil for none
+// Converts a recorded Import to its protobuf representation, or nil if empty.
 func imported(cfg *config.Config, imp migrate.Import) *migratev1.Imported {
 	if imp.ID == "" {
 		return nil
@@ -83,7 +83,7 @@ func imported(cfg *config.Config, imp migrate.Import) *migratev1.Imported {
 	return out
 }
 
-// The ask of a request as the host takes it
+// Asked converts a protobuf Ask message into a migrate.Ask.
 func Asked(ask *migratev1.Ask) migrate.Ask {
 	out := migrate.Ask{Source: ask.GetSource(), Place: ask.GetPlace(), Text: ask.GetText(), With: ask.GetWith(), Without: ask.GetWithout(),
 		Preset: ask.GetPreset(), Values: ask.GetValues(), Parts: ask.GetParts(), Keys: ask.GetKeys(), Settle: migrate.Settle(ask.GetSettle()),
@@ -115,7 +115,7 @@ var states = map[migrate.State]migratev1.State{migrate.Fresh: migratev1.State_ST
 var agains = map[migrate.Again]migratev1.Again{migrate.First: migratev1.Again_AGAIN_UNSPECIFIED, migrate.Unchanged: migratev1.Again_AGAIN_UNCHANGED,
 	migrate.Changed: migratev1.Again_AGAIN_CHANGED, migrate.Edited: migratev1.Again_AGAIN_EDITED, migrate.Dropped: migratev1.Again_AGAIN_DROPPED}
 
-// A plan as the service answers it, every secret of it masked
+// Planned converts a migrate.Plan to its protobuf response with secrets masked.
 func Planned(plan migrate.Plan) *migratev1.PlanResponse {
 	response := &migratev1.PlanResponse{Source: plan.Source.Name, Title: plan.Source.Title, Place: &migratev1.Place{Path: plan.Place.Path,
 		Label: plan.Place.Label}, Profile: plan.Profile, Made: plan.Made, Notes: plan.Notes, Left: plan.Left, Running: plan.Running,
@@ -140,7 +140,7 @@ func Planned(plan migrate.Plan) *migratev1.PlanResponse {
 	return response
 }
 
-// Two sentences as one text, either empty left out
+// Joins two non-empty strings with a space.
 func joined(a, b string) string {
 	switch {
 	case a == "":
@@ -151,7 +151,7 @@ func joined(a, b string) string {
 	return a + " " + b
 }
 
-// What an import, a later one or an undo said as it went, sent down a stream: the first failure to send kept, which ends the work
+// Buffers stream send errors and cancels the operation on failure.
 type streamed struct {
 	send func(*migratev1.ApplyResponse) error
 	err  error
@@ -174,8 +174,7 @@ func (s *streamed) progress(line string, outcome *migrate.Outcome) {
 	}
 }
 
-// A refusal as the screens take it: the program running as aborted, which they offer to go on with anyway, anything else as a state that
-// does not let it be done
+// Maps migrate.Busy to CodeAborted (allowing force-retry) and other errors to CodeFailedPrecondition.
 func refused(err error) error {
 	if _, ok := errors.AsType[*migrate.Busy](err); ok {
 		return connect.NewError(connect.CodeAborted, err.Error())
@@ -183,13 +182,13 @@ func refused(err error) error {
 	return connect.NewError(connect.CodeFailedPrecondition, err.Error())
 }
 
-// Ends a stream with what came of the work, or its failure
+// Sends the final operation result or maps errors to Connect RPC status codes.
 func (s *streamed) end(result migrate.Result, err error) error {
 	switch {
 	case s.err != nil:
 		return s.err
 	case err != nil && errors.Is(err, context.Canceled):
-		return connect.NewError(connect.CodeCanceled, "It was stopped before it finished. Items already imported stay in the record.")
+		return connect.NewError(connect.CodeCanceled, "Operation canceled before completion. Items already imported remain in the record.")
 	case err != nil:
 		return refused(err)
 	}

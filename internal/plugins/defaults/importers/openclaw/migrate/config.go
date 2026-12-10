@@ -21,7 +21,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Settings of icebath OpenClaw's own settings set
+// icebath setting keys mapped from OpenClaw configuration.
 const (
 	terminalCwd = terminalconfig.Cwd
 	ttsProvider = speechconfig.TTSProvider
@@ -29,14 +29,14 @@ const (
 	ttsModel    = speechconfig.PluginModel
 )
 
-// Its MCP servers, with the tools each gave and its time limits
+// servers imports configured OpenClaw MCP servers with timeouts and tool filters.
 func (r *reading) servers() {
 	servers := table(r.settings, "mcp", "servers")
 	for _, name := range slices.Sorted(maps.Keys(servers)) {
 		entry, _ := servers[name].(map[string]any)
 		server, ok := migrate.ServerOf(name, entry)
 		if !ok {
-			r.setup.Left = append(r.setup.Left, "The MCP server "+name+" has neither a command nor an address.")
+			r.setup.Left = append(r.setup.Left, "MCP server "+name+" is missing both a command and a URL.")
 			continue
 		}
 		if seconds, ok := migrate.Number(entry["connectTimeout"]); ok && seconds > 0 {
@@ -45,31 +45,31 @@ func (r *reading) servers() {
 		server.Include = migrate.Texts(dig(entry, "tools", "include"))
 		server.Exclude = migrate.Texts(dig(entry, "tools", "exclude"))
 		if len(table(entry, "sampling")) > 0 {
-			r.setup.Left = append(r.setup.Left, "How the MCP server "+name+" may ask the model itself, which you set on its page.")
+			r.setup.Left = append(r.setup.Left, "Sampling configuration for MCP server "+name+" must be configured on the MCP servers page.")
 		}
 		r.add(migrate.ServerThing(server, r.from("mcp", "servers", name), "mcp-servers"))
 	}
 }
 
-// Keeps its plugins and the extensions it installed for the user. The keys of plugins have no place here
+// plugins archives OpenClaw plugins config and extensions, noting unused plugin API keys.
 func (r *reading) plugins() {
-	r.keep("plugins-config", "plugins", "plugins-config.json", "Plugins configuration, kept for you", r.settings["plugins"])
+	r.keep("plugins-config", "plugins", "plugins-config.json", "Plugins configuration archive", r.settings["plugins"])
 	if dir := filepath.Join(r.root, "extensions"); fsx.IsDir(dir) {
 		r.keepPath("plugins-config", dir, "extensions", "Extension")
 	}
 	for name, raw := range table(r.settings, "plugins", "entries") {
 		if migrate.Text(dig(raw, "apiKey")) != "" {
-			r.setup.Left = append(r.setup.Left, "The key of its plugin "+name+", which no part of icebath reads.")
+			r.setup.Left = append(r.setup.Left, "API key for plugin "+name+" is unused in icebath.")
 		}
 	}
 }
 
-// A time given in milliseconds since 1970, as RFC 3339 writes it
+// unixMilli formats a Unix millisecond timestamp as UTC RFC3339.
 func unixMilli(ms int64) string {
 	return time.UnixMilli(ms).UTC().Format(time.RFC3339)
 }
 
-// Reads the schedule of a job of OpenClaw as a scheduled job takes it: its cron expression, every so many milliseconds, or once at a time
+// schedule translates an OpenClaw job schedule object into an icebath schedule expression and timezone.
 func schedule(value map[string]any) (string, string) {
 	switch migrate.Text(value["kind"]) {
 	case "cron":
@@ -89,9 +89,9 @@ func schedule(value map[string]any) (string, string) {
 	return "", ""
 }
 
-// The jobs of its cron store as scheduled jobs, paused so they do not run twice, with its cron settings and store kept for the user
+// cron imports OpenClaw scheduled jobs in a paused state and archives the cron store.
 func (r *reading) cron() {
-	r.keep("cron-jobs", "cron", "cron-config.json", "Cron configuration, kept for you", r.settings["cron"])
+	r.keep("cron-jobs", "cron", "cron-config.json", "Cron configuration archive", r.settings["cron"])
 	store := filepath.Join(r.root, "cron")
 	if !fsx.IsDir(store) {
 		return
@@ -99,7 +99,7 @@ func (r *reading) cron() {
 	path := filepath.Join(store, "jobs.json")
 	jobs, err := migrate.ReadJSON(path)
 	if err != nil {
-		r.setup.Notes = append(r.setup.Notes, err.Error()+", so its jobs are kept for you as they are.")
+		r.setup.Notes = append(r.setup.Notes, err.Error()+"; archiving raw cron jobs instead.")
 	}
 	list, _ := jobs["jobs"].([]any)
 	read := 0
@@ -123,17 +123,17 @@ func (r *reading) cron() {
 			Value: migrate.Job{Name: name, Prompt: rebrand(prompt), Schedule: when, Zone: zone, Paused: true}})
 	}
 	if read < len(list) || len(list) == 0 {
-		r.keepPath("cron-jobs", store, "cron-store", "Cron store, kept for you")
+		r.keepPath("cron-jobs", store, "cron-store", "Cron store archive")
 	}
 	if read > 0 {
-		r.setup.Notes = append(r.setup.Notes, "Its jobs come paused, so they do not run twice while OpenClaw still runs them. Resume each on "+
-			"the Scheduled jobs page once OpenClaw is off.")
+		r.setup.Notes = append(r.setup.Notes, "Imported jobs are paused to prevent duplicate runs while OpenClaw is active. Resume them on "+
+			"the Scheduled jobs page after stopping OpenClaw.")
 	}
 }
 
-// Keeps its hooks and the hooks of its workspace for the user
+// hooks archives OpenClaw hooks config and workspace hooks directories.
 func (r *reading) hooks() {
-	r.keep("hooks-config", "hooks", "hooks-config.json", "Hooks configuration, kept for you", r.settings["hooks"])
+	r.keep("hooks-config", "hooks", "hooks-config.json", "Hooks configuration archive", r.settings["hooks"])
 	for _, ws := range []string{"workspace", "workspace.default"} {
 		if dir := filepath.Join(r.root, ws, "hooks"); fsx.IsDir(dir) {
 			r.keepPath("hooks-config", dir, "workspace-hooks", "Workspace hook")
@@ -142,15 +142,14 @@ func (r *reading) hooks() {
 	}
 }
 
-// What chats are shown of the tools a reply runs, by the words of OpenClaw's verbose default
+// Maps OpenClaw verboseDefault settings to gateway progress modes.
 var progress = map[string]string{"off": gatewayconfig.ProgressOff, "false": gatewayconfig.ProgressOff, "on": gatewayconfig.ProgressAll,
 	"true": gatewayconfig.ProgressAll, "full": gatewayconfig.ProgressVerbose}
 
-// compression is the helper task that summarizes long sessions.
+// Helper model task identifier for long session summarization.
 const compression = "compression"
 
-// compactor reads the model OpenClaw summarized long sessions with as the helper model of compression, on the provider its name gives,
-// otherwise on the agent's provider. The name is resolved against that provider's own listing when the model lands.
+// compactor imports OpenClaw's compaction model as the helper model for session compression.
 func (r *reading) compactor(model string) {
 	if model == "" {
 		return
@@ -163,7 +162,7 @@ func (r *reading) compactor(model string) {
 		Option: "agent-config", Value: migrate.Model{Provider: provider, Name: name, Task: compression}})
 }
 
-// How hard its agents thought, by the words OpenClaw takes
+// effort maps OpenClaw thinkingDefault values to icebath reasoning effort levels.
 func effort(thinking string) string {
 	switch thinking {
 	case "always", "high", "xhigh":
@@ -176,8 +175,7 @@ func effort(thinking string) string {
 	return ""
 }
 
-// The defaults of its agents: how hard they thought, how long a reply could take, compaction, the user's time zone, the pause before
-// files, the time limit of commands and the Docker sandbox. Its list of agents and their routing kept for the user
+// agent imports OpenClaw agent defaults (thinking, timeout, compaction, verbosity, timezone, pacing, sandbox) and archives agent routing.
 func (r *reading) agent() {
 	defaults := table(r.settings, "agents", "defaults")
 	model := migrate.Model{Effort: effort(migrate.Text(defaults["thinkingDefault"]))}
@@ -185,11 +183,11 @@ func (r *reading) agent() {
 		model.Seconds = int(seconds)
 	}
 	if model.Effort != "" || model.Seconds > 0 {
-		r.add(migrate.Thing{Key: "model/defaults", Title: "How the agent answers", From: r.from("agents", "defaults"), Option: "agent-config",
+		r.add(migrate.Thing{Key: "model/defaults", Title: "Agent defaults", From: r.from("agents", "defaults"), Option: "agent-config",
 			Value: model})
 	}
 	if compaction := table(defaults, "compaction"); len(compaction) > 0 {
-		r.add(migrate.Thing{Key: "setting/" + contextsconfig.Enabled, Title: "Compression of long sessions",
+		r.add(migrate.Thing{Key: "setting/" + contextsconfig.Enabled, Title: "Session compression",
 			From: r.from("agents", "defaults", "compaction"), Option: "agent-config",
 			Value: migrate.Setting{Key: contextsconfig.Enabled, Value: migrate.Text(compaction["mode"]) != "off"}})
 		r.compactor(migrate.Text(compaction["model"]))
@@ -212,35 +210,34 @@ func (r *reading) agent() {
 	}
 	r.pacing(table(defaults, "humanDelay"))
 	if sandbox := table(defaults, "sandbox"); migrate.Text(sandbox["backend"]) == "docker" {
-		r.add(migrate.Thing{Key: "setting/" + terminalconfig.Backend, Title: "Where commands run", From: r.from("agents", "defaults", "sandbox"),
+		r.add(migrate.Thing{Key: "setting/" + terminalconfig.Backend, Title: "Terminal backend", From: r.from("agents", "defaults", "sandbox"),
 			Option: "agent-config", Value: migrate.Setting{Key: terminalconfig.Backend, Value: "docker"}})
 		if image := migrate.Text(dig(sandbox, "docker", "image")); image != "" {
-			r.add(migrate.Thing{Key: "setting/" + dockerconfig.Image, Title: "Image commands run in", From: r.from("agents", "defaults", "sandbox",
+			r.add(migrate.Thing{Key: "setting/" + dockerconfig.Image, Title: "Docker image", From: r.from("agents", "defaults", "sandbox",
 				"docker", "image"), Option: "agent-config", Value: migrate.Setting{Key: dockerconfig.Image, Value: image}})
 		}
 	}
-	r.keep("agent-config", "agents.list", "agents-list.json", "Its other agents, kept for you", dig(r.settings, "agents", "list"))
-	r.keep("agent-config", "bindings", "bindings.json", "How it routed chats to its agents, kept for you", r.settings["bindings"])
+	r.keep("agent-config", "agents.list", "agents-list.json", "Additional agents archive", dig(r.settings, "agents", "list"))
+	r.keep("agent-config", "bindings", "bindings.json", "Agent routing bindings archive", r.settings["bindings"])
 }
 
-// pacing takes its human delay as the pause before each file of a reply: the mode where icebath has it, and the shortest and longest
-// pause of the custom mode
+// pacing imports OpenClaw humanDelay mode and min/max delay bounds.
 func (r *reading) pacing(delay map[string]any) {
 	if len(delay) == 0 {
 		return
 	}
 	switch mode := strings.ToLower(migrate.Text(delay["mode"])); mode {
 	case gatewayconfig.DelayOff, gatewayconfig.DelayNatural, gatewayconfig.DelayCustom:
-		r.add(migrate.Thing{Key: "setting/" + gatewayconfig.HumanDelayMode, Title: "Pause before files of a reply",
+		r.add(migrate.Thing{Key: "setting/" + gatewayconfig.HumanDelayMode, Title: "Human delay mode",
 			From: r.from("agents", "defaults", "humanDelay", "mode"), Option: "agent-config",
 			Value: migrate.Setting{Key: gatewayconfig.HumanDelayMode, Value: mode}})
 	case "":
 	default:
-		r.setup.Left = append(r.setup.Left, "Its human delay mode "+mode+", which icebath does not have. Pacing here is off, natural or custom.")
+		r.setup.Left = append(r.setup.Left, "Human delay mode "+mode+" is not supported; icebath supports off, natural, or custom.")
 	}
 	for _, bound := range []struct{ field, key, title string }{
-		{"minMs", gatewayconfig.HumanDelayMin, "Shortest pause before a file"},
-		{"maxMs", gatewayconfig.HumanDelayMax, "Longest pause before a file"},
+		{"minMs", gatewayconfig.HumanDelayMin, "Minimum human delay"},
+		{"maxMs", gatewayconfig.HumanDelayMax, "Maximum human delay"},
 	} {
 		if ms, ok := migrate.Number(delay[bound.field]); ok {
 			r.add(migrate.Thing{Key: "setting/" + bound.key, Title: bound.title, From: r.from("agents", "defaults", "humanDelay", bound.field),
@@ -249,16 +246,15 @@ func (r *reading) pacing(delay map[string]any) {
 	}
 }
 
-// Keeps the settings of its gateway for the user. Its token stays with it
+// gateway archives gateway config and notes that gateway auth tokens are not imported.
 func (r *reading) gateway() {
 	r.kept("gateway-config", "gateway", "gateway-config.json", "Gateway configuration")
 	if migrate.Text(dig(r.settings, "gateway", "auth", "token")) != "" {
-		r.setup.Left = append(r.setup.Left, "The token of its gateway, which icebath's server does not take: it has a key of its own on the "+
-			"Server page.")
+		r.setup.Left = append(r.setup.Left, "OpenClaw gateway auth token is not imported; icebath uses its own server key on the Server page.")
 	}
 }
 
-// What of its sessions has no place here: timers that reset them, and its advanced settings, kept for the user
+// session notes unsupported session reset timers and archives advanced session config fields.
 func (r *reading) session() {
 	session := table(r.settings, "session")
 	if session == nil {
@@ -266,7 +262,7 @@ func (r *reading) session() {
 	}
 	for _, key := range []string{"reset", "resetTriggers", "reset_triggers"} {
 		if session[key] != nil {
-			r.setup.Left = append(r.setup.Left, "Its timers that reset sessions when idle or daily: sessions here go on until you start another.")
+			r.setup.Left = append(r.setup.Left, "Session idle/daily reset timers are not imported; icebath sessions persist until you start a new one.")
 			break
 		}
 	}
@@ -276,11 +272,10 @@ func (r *reading) session() {
 			advanced[key] = value
 		}
 	}
-	r.keep("session-config", "session", "session-config.json", "Advanced session settings, kept for you", advanced)
+	r.keep("session-config", "session", "session-config.json", "Advanced session settings archive", advanced)
 }
 
-// Takes its providers of its own, at the addresses it gave, as providers here. Their keys come with provider keys. Its catalog of models
-// kept
+// providers imports custom OpenClaw model providers and archives model aliases.
 func (r *reading) providers() {
 	known := []string{"openrouter", "openai", "anthropic", "deepseek", "google", "groq"}
 	providers := table(r.settings, "models", "providers")
@@ -306,11 +301,11 @@ func (r *reading) providers() {
 		r.add(migrate.Thing{Key: "provider/" + migrate.Slug(name, "provider"), Title: "Provider " + name, From: r.from("models", "providers", name),
 			Option: "full-providers", Value: migrate.Provider{Name: name, Title: name, Address: address, API: api, Models: models}})
 	}
-	r.keep("full-providers", "agents.defaults.models", "model-aliases.json", "Its catalog of models, kept for you",
+	r.keep("full-providers", "agents.defaults.models", "model-aliases.json", "Model aliases archive",
 		dig(r.settings, "agents", "defaults", "models"))
 }
 
-// Reads the objects of a list value, anything else in it left out
+// objects extracts map elements from a JSON slice value, skipping non-object entries.
 func objects(value any) []map[string]any {
 	list, _ := value.([]any)
 	var out []map[string]any
@@ -322,8 +317,7 @@ func objects(value any) []map[string]any {
 	return out
 }
 
-// Chat apps beyond the four of messaging: Matrix, Mattermost, IRC, Google Chat and BlueBubbles, their variables and the people let in;
-// whether Discord waits to be named. What has no place here kept for the user
+// deep imports additional chat channels (Matrix, Mattermost, IRC, Google Chat, BlueBubbles), Discord mention gating, and archives extra fields.
 func (r *reading) deep() {
 	channels := table(r.settings, "channels")
 	if channels == nil {
@@ -357,18 +351,18 @@ func (r *reading) deep() {
 		r.add(migrate.Thing{Key: "variable/IRC_CHANNEL", Title: "IRC_CHANNEL", From: r.from("channels", "irc", "channels"), Option: "deep-channels",
 			Value: migrate.Variable{Name: "IRC_CHANNEL", Value: first[0]}})
 		if len(first) > 1 {
-			r.setup.Left = append(r.setup.Left, "IRC channels beyond the first, as icebath joins one: "+strings.Join(first[1:], ", ")+".")
+			r.setup.Left = append(r.setup.Left, "Additional IRC channels skipped (icebath joins one channel): "+strings.Join(first[1:], ", ")+".")
 		}
 	}
 	for _, app := range []string{"msteams", "nostr", "twitch", "imessage"} {
 		if len(table(channels, app)) > 0 {
-			r.setup.Left = append(r.setup.Left, "Its "+app+" channel, set up again on the Chat apps page where icebath has the app.")
+			r.setup.Left = append(r.setup.Left, "Configure the "+app+" integration again on the Chat apps page.")
 		}
 	}
 	if discord := table(channels, "discord"); discord != nil {
 		if mention, ok := discord["requireMention"].(bool); ok {
 			key := accessconfig.Of("discord", accessconfig.RequireMention)
-			r.add(migrate.Thing{Key: "setting/" + key, Title: "Discord answers only when named", From: r.from("channels", "discord", "requireMention"),
+			r.add(migrate.Thing{Key: "setting/" + key, Title: "Discord require mention", From: r.from("channels", "discord", "requireMention"),
 				Option: "deep-channels", Value: migrate.Setting{Key: key, Value: mention}})
 		}
 	}
@@ -386,14 +380,14 @@ func (r *reading) deep() {
 			advanced[name] = kept
 		}
 	}
-	r.keep("deep-channels", "channels", "channels-deep-config.json", "Advanced settings of its chat apps, kept for you", advanced)
+	r.keep("deep-channels", "channels", "channels-deep-config.json", "Advanced chat app settings archive", advanced)
 }
 
-// Takes the browser it attached to. Its other settings of the browser kept for the user
+// browser imports the remote CDP URL and archives remaining browser configuration.
 func (r *reading) browser() {
 	browser := table(r.settings, "browser")
 	if address := migrate.Text(browser["cdpUrl"]); address != "" {
-		r.add(migrate.Thing{Key: "setting/" + browserconfig.CDPURL, Title: "Browser to attach to", From: r.from("browser", "cdpUrl"),
+		r.add(migrate.Thing{Key: "setting/" + browserconfig.CDPURL, Title: "Browser CDP URL", From: r.from("browser", "cdpUrl"),
 			Option: "browser-config", Value: migrate.Setting{Key: browserconfig.CDPURL, Value: address}})
 	}
 	advanced := map[string]any{}
@@ -402,10 +396,10 @@ func (r *reading) browser() {
 			advanced[key] = value
 		}
 	}
-	r.keep("browser-config", "browser", "browser-config.json", "Browser settings, kept for you", advanced)
+	r.keep("browser-config", "browser", "browser-config.json", "Browser settings archive", advanced)
 }
 
-// The time limit of its commands and the key of its web search. Its tools settings kept for the user
+// tools imports command execution timeout and Brave Search API key, and archives tools config.
 func (r *reading) tools() {
 	tools := table(r.settings, "tools")
 	if tools == nil {
@@ -417,7 +411,7 @@ func (r *reading) tools() {
 		seconds, ok = migrate.Number(exec["timeout"])
 	}
 	if ok && seconds > 0 {
-		r.add(migrate.Thing{Key: "setting/" + terminalconfig.Timeout, Title: "Time a command may take", From: r.from("tools", "exec", "timeoutSec"),
+		r.add(migrate.Thing{Key: "setting/" + terminalconfig.Timeout, Title: "Command timeout", From: r.from("tools", "exec", "timeoutSec"),
 			Option: "tools-config", Value: migrate.Setting{Key: terminalconfig.Timeout, Value: int(seconds)}})
 	}
 	web := table(tools, "web")
@@ -436,13 +430,13 @@ func (r *reading) tools() {
 		key = migrate.Text(web["braveApiKey"])
 	}
 	if key != "" {
-		r.add(migrate.Thing{Key: "variable/BRAVE_SEARCH_API_KEY", Title: "Brave Search key", From: r.from("tools", "web", "search", "brave", "apiKey"),
+		r.add(migrate.Thing{Key: "variable/BRAVE_SEARCH_API_KEY", Title: "Brave Search API key", From: r.from("tools", "web", "search", "brave", "apiKey"),
 			Option: "tools-config", Secret: true, Value: migrate.Variable{Name: "BRAVE_SEARCH_API_KEY", Value: key, Secret: true}})
 	}
-	r.keep("tools-config", "tools", "tools-config.json", "Tools settings, kept for you", tools)
+	r.keep("tools-config", "tools", "tools-config.json", "Tools settings archive", tools)
 }
 
-// How it asked before risky commands, as the approval mode here. Its rules kept for the user
+// approvals maps OpenClaw approval mode and archives remaining approval rules.
 func (r *reading) approvals() {
 	approvals := table(r.settings, "approvals")
 	if approvals == nil {
@@ -461,15 +455,15 @@ func (r *reading) approvals() {
 		if mapped == "" {
 			mapped = approvalsconfig.Manual
 		}
-		r.add(migrate.Thing{Key: "setting/" + approvalsconfig.Mode, Title: "Asking before risky commands", From: r.from("approvals", "mode"),
+		r.add(migrate.Thing{Key: "setting/" + approvalsconfig.Mode, Title: "Approval mode", From: r.from("approvals", "mode"),
 			Option: "approvals-config", Value: migrate.Setting{Key: approvalsconfig.Mode, Value: mapped}})
 	}
 	if len(approvals) > 1 {
-		r.keep("approvals-config", "approvals", "approvals-config.json", "Approval rules, kept for you", approvals)
+		r.keep("approvals-config", "approvals", "approvals-config.json", "Approval rules archive", approvals)
 	}
 }
 
-// Keeps its logging and diagnostics together for the user
+// logging archives logging and diagnostics configuration sections.
 func (r *reading) logging() {
 	combined := map[string]any{}
 	for _, key := range []string{"logging", "diagnostics"} {
@@ -477,10 +471,10 @@ func (r *reading) logging() {
 			combined[key] = value
 		}
 	}
-	r.keep("logging-config", "logging", "logging-diagnostics-config.json", "Logging and diagnostics, kept for you", combined)
+	r.keep("logging-config", "logging", "logging-diagnostics-config.json", "Logging and diagnostics archive", combined)
 }
 
-// Its conversations, as the importer of its sessions reads them
+// sessions discovers OpenClaw agent JSONL transcripts for session import.
 func (r *reading) sessions() {
 	root := filepath.Join(r.root, "agents")
 	paths, _ := filepath.Glob(filepath.Join(root, "*", "sessions", "*.jsonl"))

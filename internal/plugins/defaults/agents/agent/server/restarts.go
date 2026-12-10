@@ -4,25 +4,23 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
-// Times a turn started the same step again since the model last answered: for guidance that came while it waited on a failing provider,
-// and for a fallback model taking over. Past the limit the turn ends, so a provider that keeps failing never holds the turn forever
+// restarts tracks per-step retry attempts (steers or fallbacks) since the last model response.
 type restarts struct {
 	n int
 }
 
-// again counts one more restart of the step, and reports whether it stays within the limit
+// again increments the restart count and reports whether it remains within limit.
 func (s *restarts) again(limit int) bool {
 	s.n++
 	return s.n <= limit
 }
 
-// answered starts the count over, as the model answered a call of the turn
+// answered resets the restart counter after a model response.
 func (s *restarts) answered() {
 	s.n = 0
 }
 
-// fallbackLeft reports whether an entry of the profile's fallback chain was not tried since the main model failed, so a fallback model
-// can still take over
+// fallbackLeft reports whether any entry in the profile's fallback chain has not been tried yet.
 func (a *Agent) fallbackLeft(r *run, settings *config.Config) bool {
 	chain := a.chain(settings)
 	r.mu.Lock()

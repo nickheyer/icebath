@@ -13,26 +13,25 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/rooms/room"
 )
 
-// Version of the way two icebaths seat members in each other's rooms, which a grant, a catalog and a dispatch carry
+// Version is the protocol version for remote room member seating.
 const Version = 1
 
-// How long a grant serves, and how long before its time the icebath that holds it has it renewed
+// Grant lifetimes and renewal windows.
 const (
-	// Starting replies, for at most a day
+	// DispatchTTL is the maximum lifetime for starting new dispatches.
 	DispatchTTL = 24 * time.Hour
-	// Asking how a reply stands, stopping it, answering its approvals and pulling its files, for a month at most, so a reply started
-	// late in the day of its grant can still be followed
+	// StatusTTL is the maximum lifetime for polling status, stopping runs, approving requests, and pulling files.
 	StatusTTL = 30 * 24 * time.Hour
-	// A grant within this of its end is renewed before a reply is started with it
+	// RefreshLeeway is the renewal threshold before a grant expires.
 	RefreshLeeway = 5 * time.Minute
-	// A grant issued this much after the clock of the icebath that checks it is still taken, as two clocks never agree
+	// clockSkew is the clock skew tolerance for grant validation.
 	clockSkew = 30 * time.Second
 )
 
-// Most bytes of a grant
+// Maximum serialized byte length of a grant token.
 const maxToken = 16 << 10
 
-// What a grant allows: answering approvals, starting replies, reading how they stand and stopping them
+// Permissions granted to a seat.
 const (
 	MayApprove  = "approve"
 	MayDispatch = "dispatch"
@@ -40,74 +39,73 @@ const (
 	MayStop     = "stop"
 )
 
-// Every permission, which a seat is granted
+// All permissions granted to a seat.
 var permissions = []string{MayApprove, MayDispatch, MayStatus, MayStop}
 
-// What a grant says: the seat of a member in a room of another icebath that a profile of this one holds, signed by this icebath
+// Claims represents the signed authorization for a local profile seated in a remote room.
 type Claims struct {
 	Version int    `json:"version"`
 	ID      string `json:"grant"`
-	// The room, the icebath it was made on, and the one that hosts it at its epoch
+	// Room identity, origin installation, and current host authority at Epoch.
 	Room      string `json:"room"`
 	Home      string `json:"home"`
 	Authority string `json:"authority"`
 	Epoch     int64  `json:"epoch"`
-	// The member of the room, this icebath as a host of rooms, and the profile of it that answers
+	// Room member ID, hosting installation, and local profile name.
 	Member       string `json:"member"`
 	Installation string `json:"installation"`
 	Profile      string `json:"profile"`
-	// Digest of what the profile may do as it was seated: a reply is refused once it does something else
+	// Policy digest recorded at seating. Replies are rejected if local policy changes.
 	Policy      string   `json:"policy"`
 	Permissions []string `json:"permissions"`
-	// When it was issued, when it stops starting replies, and when it stops serving at all, in milliseconds since 1970
+	// Timestamps in Unix milliseconds: issued, dispatch expiry, and status horizon.
 	Issued  int64 `json:"issued"`
 	Expires int64 `json:"expires"`
 	Horizon int64 `json:"horizon"`
 }
 
-// The seat the grant is of, the same for every grant of it however often it is renewed: what the files and the runs of the seat are
-// kept under, and what a revocation names
+// Scope returns a stable identifier for the seat across grant renewals, used to key files, runs, and revocations.
 func (c Claims) Scope() string {
 	encoded, _ := json.Marshal([]any{c.Room, c.Home, c.Authority, c.Epoch, c.Member, c.Installation, c.Profile})
 	sum := sha256.Sum256(encoded)
 	return hex.EncodeToString(sum[:])
 }
 
-// The seat as the rooms keep the reservation of it
+// Guest converts the claims into a room.Guest record.
 func (c Claims) Guest() room.Guest {
 	return room.Guest{Room: c.Room, Member: c.Member, Profile: c.Profile, Home: c.Home, Authority: c.Authority, Epoch: c.Epoch,
 		Expires: time.UnixMilli(c.Horizon)}
 }
 
-// Refusal of claims that are not well formed
+// check validates claim structure and invariants.
 func (c Claims) check() error {
 	if c.Version != Version {
-		return refused(room.ErrGrant, "The grant uses another seating protocol version, so it is refused.")
+		return refused(room.ErrGrant, "Grant uses an unsupported seating protocol version.")
 	}
 	for _, field := range []string{c.ID, c.Room, c.Home, c.Authority, c.Member, c.Installation, c.Profile} {
 		if !identifier(field) {
-			return refused(room.ErrGrant, "The grant's seat is not a valid id.")
+			return refused(room.ErrGrant, "Grant contains an invalid seat identifier.")
 		}
 	}
 	if c.Epoch < 1 || !digest(c.Policy) {
-		return refused(room.ErrGrant, "The grant is missing its room epoch or its profile policy digest.")
+		return refused(room.ErrGrant, "Grant is missing a valid room epoch or policy digest.")
 	}
 	if !(c.Issued < c.Expires && c.Expires <= c.Horizon) || c.Expires-c.Issued > DispatchTTL.Milliseconds() ||
 		c.Horizon-c.Issued > StatusTTL.Milliseconds()+DispatchTTL.Milliseconds() {
-		return refused(room.ErrGrant, "The times of the grant do not follow one another.")
+		return refused(room.ErrGrant, "Grant timestamps are invalid or out of range.")
 	}
 	if len(c.Permissions) == 0 {
-		return refused(room.ErrGrant, "The grant allows nothing.")
+		return refused(room.ErrGrant, "Grant does not allow any permissions.")
 	}
 	for _, permission := range c.Permissions {
 		if !slices.Contains(permissions, permission) {
-			return refused(room.ErrGrant, "The grant allows something no seat is granted.")
+			return refused(room.ErrGrant, "Grant contains an unrecognized permission.")
 		}
 	}
 	return nil
 }
 
-// Signs the claims with the secret of this icebath: the grant the icebath that hosts the room carries to every request of the seat
+// Issue encodes and HMAC-signs claims into a grant token.
 func Issue(secret []byte, claims Claims) (string, error) {
 	claims.Version = Version
 	if claims.Permissions == nil {
@@ -126,13 +124,12 @@ func Issue(secret []byte, claims Claims) (string, error) {
 	mac.Write(encoded)
 	token := base64.RawURLEncoding.EncodeToString(encoded) + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 	if len(token) > maxToken {
-		return "", refused(room.ErrGrant, "The grant would be over the grant size limit.")
+		return "", refused(room.ErrGrant, "Grant exceeds the maximum token size.")
 	}
 	return token, nil
 }
 
-// The claims of a grant this icebath signed, once its signature checks out, it is in its time for what is asked, and it allows that;
-// room.ErrGrant otherwise
+// Verify checks token signature, timestamps, and required permission against secret and now, returning room.ErrGrant on failure.
 func Verify(secret []byte, token, permission string, now time.Time) (Claims, error) {
 	claims, err := read(token)
 	if err != nil {
@@ -142,12 +139,12 @@ func Verify(secret []byte, token, permission string, now time.Time) (Claims, err
 	payload, _ := base64.RawURLEncoding.DecodeString(encoded)
 	given, err := base64.RawURLEncoding.DecodeString(signature)
 	if err != nil {
-		return Claims{}, refused(room.ErrGrant, "The grant is not one this icebath signed.")
+		return Claims{}, refused(room.ErrGrant, "Grant signature is invalid.")
 	}
 	mac := hmac.New(sha256.New, secret)
 	mac.Write(payload)
 	if !hmac.Equal(mac.Sum(nil), given) {
-		return Claims{}, refused(room.ErrGrant, "The grant is not one this icebath signed.")
+		return Claims{}, refused(room.ErrGrant, "Grant signature is invalid.")
 	}
 	if err := claims.check(); err != nil {
 		return Claims{}, err
@@ -157,42 +154,41 @@ func Verify(secret []byte, token, permission string, now time.Time) (Claims, err
 		ends = claims.Expires
 	}
 	if now.UnixMilli() < claims.Issued-clockSkew.Milliseconds() || now.UnixMilli() >= ends {
-		return Claims{}, refused(room.ErrGrant, "The grant is past its time, or not in it yet.")
+		return Claims{}, refused(room.ErrGrant, "Grant is expired or not yet valid.")
 	}
 	if !slices.Contains(claims.Permissions, permission) {
-		return Claims{}, refused(room.ErrGrant, "The grant does not allow that.")
+		return Claims{}, refused(room.ErrGrant, "Grant is missing the required permission.")
 	}
 	return claims, nil
 }
 
-// The claims a grant carries, its signature not looked at: what the icebath that holds a grant reads of it, as it does not have the key
-// of the icebath that signed it
+// read decodes claims from token without verifying its signature.
 func read(token string) (Claims, error) {
 	if len(token) > maxToken {
-		return Claims{}, refused(room.ErrGrant, "The grant is over the grant size limit.")
+		return Claims{}, refused(room.ErrGrant, "Grant exceeds the maximum token size.")
 	}
 	encoded, _, ok := strings.Cut(token, ".")
 	if !ok {
-		return Claims{}, refused(room.ErrGrant, "The grant is not one this icebath signed.")
+		return Claims{}, refused(room.ErrGrant, "Grant token format is invalid.")
 	}
 	payload, err := base64.RawURLEncoding.DecodeString(encoded)
 	if err != nil {
-		return Claims{}, refused(room.ErrGrant, "The grant is not one this icebath signed.")
+		return Claims{}, refused(room.ErrGrant, "Grant token format is invalid.")
 	}
 	var claims Claims
 	if err := json.Unmarshal(payload, &claims); err != nil {
-		return Claims{}, refused(room.ErrGrant, "The grant is not valid.")
+		return Claims{}, refused(room.ErrGrant, "Grant payload is invalid JSON.")
 	}
 	return claims, nil
 }
 
-// Whether the grant is to be renewed before it starts a reply: one that can't be read, or that stops starting replies within the leeway
+// Due reports whether token should be renewed before dispatching a new reply.
 func Due(token string, now time.Time) bool {
 	claims, err := read(token)
 	return err != nil || now.Add(RefreshLeeway).UnixMilli() >= claims.Expires
 }
 
-// Whether the grant stopped serving altogether, so nothing more of its seat is reached with it
+// Spent reports whether token has passed its status horizon and can no longer be used.
 func Spent(token string, now time.Time) bool {
 	claims, err := read(token)
 	return err != nil || now.UnixMilli() >= claims.Horizon

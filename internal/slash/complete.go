@@ -14,54 +14,50 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/slashmatch"
 )
 
-// What a person completing a slash line asks of a command's holes: where the line is typed and the words of its argument
+// Ask provides context and partial argument tokens when completing a slash command.
 type Ask struct {
 	Config *config.Config
-	// Name of the command completed, without its slash
+	// Command name without the leading slash.
 	Command string
-	// Session the line is typed in, the folder it works in and the app it is shown on, empty where none
+	// Target session ID, working directory, and client platform, or empty if unavailable.
 	Session, Folder, Platform string
-	// Words of the argument done, the one being typed, and the hole of the usage it fills, as the usage names it: name, @profile, n
+	// Completed argument words, current partial token, and target usage placeholder name (for example, name, @profile, n).
 	Words  []string
 	Typing string
 	Hole   string
 }
 
-// One value a hole takes, and what it is, a phrase
+// Value represents a single completion candidate and optional description.
 type Value struct {
 	Text, About string
 }
 
-// A registrant that fills a hole many commands share by its name in their usages, such as @profile, for the commands that fill it not
-// themselves
+// Filler provides completion candidates for shared usage placeholders (such as @profile) across commands.
 type Filler interface {
 	Fill(ctx context.Context, ask Ask) ([]Value, bool)
 }
 
-// Where a slash line is completed: the session, its folder and the app. And the usage of a command the place answers itself, such as a
-// screen of the app, which completes its argument in place of a command of the profile: the words it writes and the holes every command
-// shares
+// Where describes the completion context and an optional client-side command usage override.
 type Where struct {
 	Session, Folder, Platform string
 	Usage                     string
 }
 
-// One row a slash line offers: the text that replaces the line from the completion's place, what the row shows, what it is, and the heading
-// it is listed under. A row with no text only tells, such as what a hole takes
+// Offer represents a single completion menu item. Offers without Text are informational (such as placeholder hints).
 type Offer struct {
 	Text, Shown, About, Group string
 }
 
-// What a slash line offers, and the place in runes from which an offer's text replaces the line
+// Completion stores ranked completion offers and the rune offset in the input line where replacement begins.
 type Completion struct {
 	Offers []Offer
 	From   int
 }
 
-// Longest the values of a hole are read for, so completing a line never waits on a slow feature
+// valuesWait caps how long completion waits for a placeholder filler before timing out.
 const valuesWait = 2 * time.Second
 
-// Headings of the rows of commands, by what brought each
+// Command group headings displayed in completion menus.
 const (
 	GroupCommands = "Commands"
 	GroupOwn      = "Your commands"
@@ -71,7 +67,7 @@ const (
 	GroupBundles  = "Skill bundles"
 )
 
-// Heading the command is listed under
+// Group returns the display heading for the command.
 func (c Command) Group() string {
 	switch {
 	case c.Bundle:
@@ -88,7 +84,7 @@ func (c Command) Group() string {
 	return GroupCommands
 }
 
-// The command as the ranking of the list sees it
+// Item converts the command into a slashmatch ranking item.
 func (c Command) Item() slashmatch.Item {
 	item := slashmatch.Item{Name: c.Name, Aliases: c.Aliases, About: c.Help, Bundled: c.Bundled, Uses: c.Uses}
 	switch {
@@ -100,16 +96,14 @@ func (c Command) Item() slashmatch.Item {
 	return item
 }
 
-// Commands of the profile a line typed where given may run: those of its folder, none the app turned off
+// visible returns commands active for the target directory and platform.
 func (r *Registry) visible(cfg *config.Config, where Where) []Command {
 	return slices.DeleteFunc(r.Commands(cfg), func(c Command) bool {
 		return where.Platform != "" && slices.Contains(c.Off, where.Platform) || !c.Of(where.Folder)
 	})
 }
 
-// What the slash line offers as it is typed: commands its name finds anywhere, ranked as alpha ranks them, an alias said with the command it
-// stands for. After the name, the skills a skill's line stacks, otherwise the words its usage writes for the next place and the values its
-// holes take, each found by the word being typed
+// Complete returns completion offers and replacement offset for a typed slash input line.
 func (r *Registry) Complete(ctx context.Context, cfg *config.Config, line string, where Where) Completion {
 	typed, ok := strings.CutPrefix(line, "/")
 	if !ok || strings.Contains(typed, "\n") {
@@ -120,8 +114,7 @@ func (r *Registry) Complete(ctx context.Context, cfg *config.Config, line string
 	if !spaced {
 		return Completion{Offers: names(commands, name)}
 	}
-	// A command that the surface answers itself completes from its own usage, with values from the profile's command with the same name
-	// when that command exists, such as /model, which the app answers and the agent fills
+	// Locally handled commands (e.g., /model) use where.Usage while inheriting value providers from any matching profile command.
 	at := slices.IndexFunc(commands, func(c Command) bool { return c.Name == name || slices.Contains(c.Aliases, name) })
 	var command Command
 	switch {
@@ -145,7 +138,7 @@ func (r *Registry) Complete(ctx context.Context, cfg *config.Config, line string
 	return Completion{Offers: r.arguments(ctx, command, ask), From: from}
 }
 
-// Rows of the commands the name being typed finds, ranked, each under the heading of what brought it
+// names ranks commands matching the typed prefix and returns formatted offers.
 func names(commands []Command, typed string) []Offer {
 	items := make([]slashmatch.Item, len(commands))
 	byName := map[string]Command{}
@@ -166,8 +159,7 @@ func names(commands []Command, typed string) []Offer {
 	return out
 }
 
-// Skills a skill's line may load beside the first: those the word being typed finds as it starts with a slash, while every word before it
-// names a skill not named before and the line holds fewer than five
+// stacked returns additional skill offers that can be chained onto a skill command (up to five total, prefixed with /).
 func stacked(commands []Command, first Command, done []string, typing string) []Offer {
 	skill := func(token string) (string, bool) {
 		at := slices.IndexFunc(commands, func(c Command) bool { return c.Skill && (c.Name == token || slices.Contains(c.Aliases, token)) })
@@ -196,8 +188,7 @@ func stacked(commands []Command, first Command, done []string, typing string) []
 	return out
 }
 
-// Rows of what may come at the place being typed after the command's name: the words its usage writes there and the values of its holes,
-// found by the word being typed. With nothing to offer, a row telling what each hole there takes
+// arguments collects matching keywords and placeholder values at the current position, or placeholder hints if none match.
 func (r *Registry) arguments(ctx context.Context, command Command, ask Ask) []Offer {
 	slots := slashmatch.Next(command.Usage, ask.Words)
 	var items []slashmatch.Item
@@ -220,7 +211,7 @@ func (r *Registry) arguments(ctx context.Context, command Command, ask Ask) []Of
 	}
 	var out []Offer
 	for _, hit := range slashmatch.Rank(items, ask.Typing) {
-		// A folder takes no space after it, so its entries are offered next
+		// Omit trailing space after directory paths so nested entries can be completed immediately.
 		text := hit.Name
 		if !strings.HasSuffix(text, "/") && !strings.HasSuffix(text, string(filepath.Separator)) {
 			text += " "
@@ -236,15 +227,14 @@ func (r *Registry) arguments(ctx context.Context, command Command, ask Ask) []Of
 	return out
 }
 
-// Values a hole of the command takes: the command's own, otherwise those of a registrant that fills holes of that name, read within their
-// time; a reading that fails or runs over gives none
+// values queries the command's Value provider or registered Fillers within valuesWait, recovering from panics.
 func (r *Registry) values(ctx context.Context, command Command, ask Ask) []Value {
 	ctx, cancel := context.WithTimeout(ctx, valuesWait)
 	defer cancel()
 	read := func(fill func(ctx context.Context, ask Ask) ([]Value, bool)) (values []Value, ok bool) {
 		defer func() {
 			if recovered := recover(); recovered != nil {
-				log.Error().Any("panic", recovered).Str("command", command.Name).Msg("Reading the values of a command's hole failed")
+				log.Error().Any("panic", recovered).Str("command", command.Name).Msg("Slash command completion value provider panicked")
 				values, ok = nil, false
 			}
 		}()
@@ -263,7 +253,7 @@ func (r *Registry) values(ctx context.Context, command Command, ask Ask) []Value
 	return nil
 }
 
-// Registrants that fill holes, those of the registries nested in this one in their place
+// fillers collects all Filler instances across this registry and any nested registries.
 func (r *Registry) fillers() []Filler {
 	var out []Filler
 	for _, registrant := range r.registrants.All() {

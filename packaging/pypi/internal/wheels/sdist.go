@@ -18,12 +18,12 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/install"
 )
 
-// Build backend the sdist carries, which builds the program from the source with Go
+// backend is the PEP 517 build backend embedded in the sdist.
 //
 //go:embed icebath_build.py
 var backend []byte
 
-// pyproject.toml of the sdist: the backend beside it, which needs nothing installed, and the project as its PKG-INFO names it
+// pyproject returns the pyproject.toml contents for the sdist.
 func pyproject(version string) string {
 	quoted := make([]string, len(classifiers))
 	for i, classifier := range classifiers {
@@ -54,12 +54,10 @@ func pyproject(version string) string {
 	}, "\n")
 }
 
-// Writes the sdist of the release into the folder: the release's source archive under the folder of the distribution, with its PKG-INFO,
-// its pyproject.toml, the backend and what the backend stamps the program with, the version, the commit and its time the release's programs
-// were built from. Its path
+// writeSdist packages the source tarball with PEP 517 metadata and build facts into out, returning the archive path.
 func writeSdist(out, version, source string, built install.Build) (string, error) {
 	if built.Commit == "" || built.Time.IsZero() {
-		return "", errors.New("The release's programs are missing a commit or commit time, and the sdist needs both to stamp its build.")
+		return "", errors.New("release binaries are missing build commit or timestamp required for sdist metadata")
 	}
 	facts, err := json.MarshalIndent(map[string]string{"version": version, "commit": built.Commit,
 		"committed": built.Time.UTC().Format(time.RFC3339)}, "", "  ")
@@ -87,7 +85,7 @@ func writeSdist(out, version, source string, built install.Build) (string, error
 	defer in.Close()
 	gz, err := gzip.NewReader(in)
 	if err != nil {
-		return "", fmt.Errorf("The source archive %s is not a gzip file: %v.", filepath.Base(source), err)
+		return "", fmt.Errorf("open gzip stream in %s: %v", filepath.Base(source), err)
 	}
 	defer gz.Close()
 	target := filepath.Join(out, root+".tar.gz")
@@ -102,7 +100,7 @@ func writeSdist(out, version, source string, built install.Build) (string, error
 		zw.Close()
 		f.Close()
 		os.Remove(target)
-		return "", fmt.Errorf("The sdist %s could not be written: %v.", filepath.Base(target), err)
+		return "", fmt.Errorf("write sdist %s: %v", filepath.Base(target), err)
 	}
 	mtime := built.Time.UTC()
 	seen := map[string]bool{}
@@ -124,13 +122,12 @@ func writeSdist(out, version, source string, built install.Build) (string, error
 			break
 		}
 		if err != nil {
-			return fail(fmt.Errorf("the source archive is unreadable: %v", err))
+			return fail(fmt.Errorf("read source archive: %v", err))
 		}
 		if header.Typeflag == tar.TypeXGlobalHeader {
 			continue
 		}
-		// rest is the member path below the source archive's top folder, if the archive has a top folder. The sdist folder replaces that top
-		// folder
+		// Strip any existing top-level directory so members live under root.
 		rest := strings.TrimPrefix(path.Clean(header.Name), "./")
 		if top != "" {
 			rest = strings.TrimPrefix(rest, top+"/")
@@ -139,10 +136,10 @@ func writeSdist(out, version, source string, built install.Build) (string, error
 			continue
 		}
 		if strings.HasPrefix(rest, "../") || path.IsAbs(rest) {
-			return fail(fmt.Errorf("the source archive contains %s, outside its folder", header.Name))
+			return fail(fmt.Errorf("source archive entry %s escapes archive root", header.Name))
 		}
 		if seen[rest] {
-			return fail(fmt.Errorf("the source archive contains %s, which the sdist writes itself", rest))
+			return fail(fmt.Errorf("source archive contains generated file %s", rest))
 		}
 		switch header.Typeflag {
 		case tar.TypeReg, tar.TypeDir, tar.TypeSymlink:
@@ -172,8 +169,7 @@ func writeSdist(out, version, source string, built install.Build) (string, error
 	return target, f.Close()
 }
 
-// topFolder returns the folder that contains every source archive member, which git archive writes with a prefix. It is empty for an
-// archive with the tree's files at its root
+// topFolder returns the shared top-level directory in source, or "" if files sit at the archive root.
 func topFolder(source string) (string, error) {
 	in, err := os.Open(source)
 	if err != nil {
@@ -182,7 +178,7 @@ func topFolder(source string) (string, error) {
 	defer in.Close()
 	gz, err := gzip.NewReader(in)
 	if err != nil {
-		return "", fmt.Errorf("The source archive %s is not a gzip file: %v.", filepath.Base(source), err)
+		return "", fmt.Errorf("open gzip stream in %s: %v", filepath.Base(source), err)
 	}
 	defer gz.Close()
 	tr := tar.NewReader(gz)
@@ -193,7 +189,7 @@ func topFolder(source string) (string, error) {
 			break
 		}
 		if err != nil {
-			return "", fmt.Errorf("The source archive %s is unreadable: %v.", filepath.Base(source), err)
+			return "", fmt.Errorf("read source archive %s: %v", filepath.Base(source), err)
 		}
 		if header.Typeflag == tar.TypeXGlobalHeader {
 			continue
@@ -202,7 +198,7 @@ func topFolder(source string) (string, error) {
 		first, rest, nested := strings.Cut(name, "/")
 		switch {
 		case !nested && header.Typeflag != tar.TypeDir:
-			// A file at the root: the archive has no top folder
+			// File at root means no shared top-level directory exists.
 			return "", nil
 		case top == "":
 			top = first
@@ -214,7 +210,7 @@ func topFolder(source string) (string, error) {
 		}
 	}
 	if files == 0 {
-		return "", fmt.Errorf("The source archive %s has no files.", filepath.Base(source))
+		return "", fmt.Errorf("source archive %s is empty", filepath.Base(source))
 	}
 	return top, nil
 }

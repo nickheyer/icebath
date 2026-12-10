@@ -27,43 +27,39 @@ import (
 )
 
 const (
-	// pricePage is the page that shows the prices of AWS's price list.
+	// pricePage is the AWS Bedrock pricing documentation URL.
 	pricePage = "https://aws.amazon.com/bedrock/pricing/"
-	// priceOffers is the folder of AWS's public price list for Bedrock, one file for each region, read without a credential.
+	// priceOffers is the base URL for AWS's public per-region Bedrock price lists.
 	priceOffers = "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonBedrock/current/"
-	// priceCache is the file in the profile's cache folder that saves the prices read, by region.
+	// priceCache is the cache filename for per-region Bedrock price lists.
 	priceCache = "bedrock_price_list.json"
-	// priceRetry is the wait before a price list that could not be read is fetched again.
+	// priceRetry is the cooldown before retrying after a failed price fetch.
 	priceRetry = time.Minute
-	// priceWait is the time limit for reading one region's price list, which is a few megabytes long.
+	// priceWait is the timeout for downloading a region's price list.
 	priceWait = 2 * time.Minute
 )
 
-// tierShares gives the share of the model's standard price that a request a tier served costs: "Priority tier pricing is at 75% premium to
-// Standard tier pricing" and "Flex tier pricing is at 50% discount to Standard tier pricing" (https://aws.amazon.com/bedrock/pricing/,
-// fetched Dec 1, 2026). The price list's own tier prices come first.
+// tierShares defines fallback tier multipliers relative to standard pricing (per AWS Bedrock pricing, Dec 1, 2026).
 var tierShares = map[string]string{"priority": "1.75", "flex": "0.5"}
 
-// Price list tiers, under their Facts.Modes keys
+// Price list tier keys under Facts.Modes.
 const (
 	standardTier = "standard"
 	priorityTier = "priority"
 	flexTier     = "flex"
-	// globalScope prefixes the tier for the prices that apply to a cross-region global inference profile.
+	// globalScope prefixes tier keys for global inference profile pricing.
 	globalScope = "global "
 )
 
-// PriceList holds the token prices that AWS's public price list states for the models Bedrock serves in one region, read at At.
+// PriceList stores token prices from AWS's public price list for one region.
 type PriceList struct {
 	At time.Time `json:"at"`
-	// Version is the price list's publication date.
+	// Version is the price list publication date.
 	Version string        `json:"version,omitempty"`
 	Models  []PricedModel `json:"models,omitempty"`
 }
 
-// PricedModel has one model's prices from the price list. Keys are the model's names in the list, its model attribute and the model part
-// in its usage types, each in lower case with only letters, digits and dots kept. Prices maps a tier to the price for a million tokens,
-// with globalScope before the tier for global inference profile prices.
+// PricedModel stores normalized lookup keys and per-tier prices for one model.
 type PricedModel struct {
 	Name   string                    `json:"name"`
 	Vendor string                    `json:"vendor,omitempty"`
@@ -71,21 +67,18 @@ type PricedModel struct {
 	Prices map[string]provider.Price `json:"prices"`
 }
 
-// ExtraModelName is the Facts.Extra key that an inference profile's row sets to the wrapped foundation model's name, which the price list
-// may use for the model.
+// ExtraModelName is the Facts.Extra key storing a wrapped foundation model's name.
 const ExtraModelName = "model_name"
 
-// lists saves each profile's price list for each region, one read at a time.
+// lists deduplicates concurrent price list fetches per profile and region.
 var lists models.Reads[PriceList]
 
-// Region returns a Bedrock route's region: its credential's region, otherwise the region in its address, otherwise us-east-1.
+// Region returns the route's AWS region, defaulting to us-east-1.
 func Region(route provider.Route) string {
 	return cmp.Or(route.Region, aws.EndpointRegion(route.BaseURL), "us-east-1")
 }
 
-// Prices returns the price list for the route's region. It is read from the profile's cache while it is younger than the settings' model
-// list cache duration (an hour when that setting is not positive), otherwise from AWS. When AWS can't be read, the older saved list is
-// used, and without one the list is empty.
+// Prices returns the cached or freshly fetched PriceList for the route's region.
 func Prices(ctx context.Context, cfg *config.Config, route provider.Route, fresh bool) PriceList {
 	region := Region(route)
 	path := filepath.Join(cfg.ProfileDir(cfg.Profile()), "cache", priceCache)
@@ -101,7 +94,7 @@ func Prices(ctx context.Context, cfg *config.Config, route provider.Route, fresh
 		}
 		read, err := fetchPrices(ctx, cfg, region)
 		if err != nil {
-			log.Debug().Err(err).Str("region", region).Msg("A region's Bedrock price list could not be read")
+			log.Debug().Err(err).Str("region", region).Msg("Failed to fetch Bedrock price list")
 			return kept, priceRetry
 		}
 		err = fsx.UpdateJSON(path, 0o600, func(all *map[string]PriceList) error {
@@ -112,13 +105,13 @@ func Prices(ctx context.Context, cfg *config.Config, route provider.Route, fresh
 			return nil
 		})
 		if err != nil {
-			log.Debug().Err(err).Str("region", region).Msg("A region's Bedrock price list could not be saved")
+			log.Debug().Err(err).Str("region", region).Msg("Failed to write Bedrock price list cache")
 		}
 		return read, keptFor
 	})
 }
 
-// fetchPrices reads the region's price list from AWS now.
+// fetchPrices downloads and parses the region's Bedrock price list from AWS.
 func fetchPrices(ctx context.Context, cfg *config.Config, region string) (PriceList, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, priceOffers+region+"/index.json", nil)
 	if err != nil {
@@ -141,7 +134,7 @@ func fetchPrices(ctx context.Context, cfg *config.Config, region string) (PriceL
 	return readOffer(data, time.Now())
 }
 
-// offer is the part of an AWS price list file that states token prices.
+// offer mirrors the subset of AWS price list JSON containing token prices.
 type offer struct {
 	PublicationDate string `json:"publicationDate"`
 	Products        map[string]struct {
@@ -149,12 +142,12 @@ type offer struct {
 		Attributes map[string]any `json:"attributes"`
 	} `json:"products"`
 	Terms struct {
-		// OnDemand maps a product's SKU to its terms by their codes.
+		// OnDemand maps product SKUs to rate-coded terms.
 		OnDemand map[string]map[string]term `json:"OnDemand"`
 	} `json:"terms"`
 }
 
-// term is one on-demand term for a product: its prices by their rate codes.
+// term represents an on-demand pricing term with per-unit prices.
 type term struct {
 	PriceDimensions map[string]struct {
 		Unit         string            `json:"unit"`
@@ -162,12 +155,10 @@ type term struct {
 	} `json:"priceDimensions"`
 }
 
-// errNoProducts is returned for a price list file that has no products or no on-demand terms.
-var errNoProducts = errors.New("the price list has no products or no on-demand terms")
+// errNoProducts indicates a price list missing products or on-demand terms.
+var errNoProducts = errors.New("the price list is missing products or on-demand terms")
 
-// readOffer reads the token prices in a region's price list file: on-demand input, output, cache read and cache write tokens at the
-// standard, priority and flex tiers, in the region and for a global inference profile. Batch, provisioned throughput, model customization
-// and media token prices are left out.
+// readOffer parses on-demand token prices (standard, priority, and flex) from an AWS price list JSON payload.
 func readOffer(data []byte, at time.Time) (PriceList, error) {
 	var file offer
 	if err := json.Unmarshal(data, &file); err != nil {
@@ -219,25 +210,22 @@ func readOffer(data []byte, at time.Time) (PriceList, error) {
 	return list, nil
 }
 
-// usage is a product's usage type, read: the model part before the token kind, the kind (input, output, cache_read, cache_write or
-// cache_write_long), and the tier, with globalScope before it for a global inference profile.
+// usage represents the parsed model, token kind, and tier from a product usage type.
 type usage struct {
 	model, kind, tier string
 }
 
-// tokenWords maps the words that start a token kind in a usage type to the kind.
+// tokenWords maps usage type substrings to token kinds.
 var tokenWords = []struct{ word, kind string }{{"-cache-read", "cache_read"}, {"-cache-write", "cache_write"},
 	{"-input-token", "input"}, {"-output-token", "output"}}
 
-// skipped lists the usage type words for prices that never apply to a chat request: batch, provisioned throughput, model customization,
-// media tokens, 30 minute cache lives and other features.
+// skipped lists usage type substrings excluded from chat token pricing.
 var skipped = []string{"batch", "custom", "provisioned", "latency-optimized", "-image-", "-video-", "-audio-", "-document-", "grounding", "-30m"}
 
-// tokenOf reads a product's usage type, such as USE1-vendor.model-a-mantle-input-tokens-priority. ok is false when the usage type does not
-// price a chat request's tokens.
+// tokenOf parses a product usage type into a usage struct, returning false for non-chat tokens.
 func tokenOf(usageType string) (usage, bool) {
 	_, rest, ok := strings.Cut(usageType, "-")
-	// A cache write kept an hour has its own price, read as the long write price wherever its word stands
+	// One-hour cache writes use a separate pricing field regardless of -1h placement.
 	long := false
 	if i := strings.Index(strings.ToLower(rest), "-1h"); ok && i >= 0 {
 		rest, long = rest[:i]+rest[i+len("-1h"):], true
@@ -278,7 +266,7 @@ func tokenOf(usageType string) (usage, bool) {
 	return usage{model: model, kind: kind, tier: tier}, true
 }
 
-// perMillion returns the USD price for a million tokens in a product's on-demand terms, from a price per thousand or per million tokens.
+// perMillion extracts the USD price per million tokens from on-demand terms.
 func perMillion(terms map[string]term) (string, bool) {
 	for _, code := range slices.Sorted(maps.Keys(terms)) {
 		dimensions := terms[code].PriceDimensions
@@ -296,8 +284,7 @@ func perMillion(terms map[string]term) (string, bool) {
 	return "", false
 }
 
-// normalized returns a name in lower case with only its letters, digits and dots, so a listed name such as "Model A 2.0" and a usage
-// type's ModelA2.0 compare equal.
+// normalized converts a model name to lowercase letters, digits, and dots for matching.
 func normalized(name string) string {
 	var b strings.Builder
 	for _, r := range strings.ToLower(name) {
@@ -308,11 +295,7 @@ func normalized(name string) string {
 	return b.String()
 }
 
-// Match returns the prices that the list states for the model. It matches the model by the names its listing states: its id, its title, its
-// canonical id (for an inference profile, the wrapped foundation model's id) and the wrapped model's name. A vendor that matches the
-// listing's vendor decides between two models with one name. Match returns the standard price and the stated priority and flex prices, each
-// the region's price when the list states it and the global inference profile's price otherwise. ok is false when the list does not
-// state a price for the model.
+// Match looks up standard, priority, and flex prices for a model, preferring matching vendor and regional over global rates.
 func (l PriceList) Match(facts provider.Facts) (provider.Price, map[string]provider.Price, bool) {
 	var names []string
 	for _, name := range []any{facts.ID, facts.Title, facts.Canonical, facts.Extra[ExtraModelName]} {
@@ -354,7 +337,7 @@ func (l PriceList) Match(facts provider.Facts) (provider.Price, map[string]provi
 	return standard, tiers, true
 }
 
-// priceSource returns the prices that AWS's public price list states for the route's model.
+// priceSource resolves the AWS price list prices for a route's model.
 func priceSource(ctx context.Context, cfg *config.Config, route provider.Route, facts provider.Facts) (provider.Price, map[string]provider.Price,
 	bool) {
 	return Prices(ctx, cfg, route, false).Match(facts)

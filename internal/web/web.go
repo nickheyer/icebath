@@ -15,7 +15,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What a backend is asked to do
+// Capability represents a web backend operation.
 type Capability string
 
 const (
@@ -23,7 +23,7 @@ const (
 	Reading   Capability = "extract"
 )
 
-// One search result
+// Hit is a single web search result.
 type Hit struct {
 	Title       string `json:"title"`
 	URL         string `json:"url"`
@@ -31,7 +31,7 @@ type Hit struct {
 	Position    int    `json:"position"`
 }
 
-// Answer of a search, as the model reads it
+// Results is the search response returned to the model.
 type Results struct {
 	Success bool   `json:"success"`
 	Data    *Data  `json:"data,omitempty"`
@@ -40,11 +40,11 @@ type Results struct {
 
 type Data struct {
 	Web []Hit `json:"web"`
-	// Free backend that answered in place of the one the search started at
+	// Free backend that served the search via failover
 	ServedBy string `json:"served_by,omitempty"`
-	// Backend that failed the search the free ring then answered
+	// Configured backend that failed before free-tier rescue succeeded
 	RescuedFrom string `json:"rescued_from,omitempty"`
-	// What the failed backend said, and that the next search goes to it again
+	// Error from the primary backend explaining why rescue ran
 	BackendError string `json:"backend_error,omitempty"`
 }
 
@@ -56,7 +56,7 @@ func Failed(message string) *Results {
 	return &Results{Error: message}
 }
 
-// Independent copy
+// Clone returns a deep copy of r.
 func (r *Results) Clone() *Results {
 	out := *r
 	if r.Data != nil {
@@ -67,7 +67,7 @@ func (r *Results) Clone() *Results {
 	return &out
 }
 
-// Data block, made when there is none
+// data initializes r.Data if nil and returns it.
 func (r *Results) data() *Data {
 	if r.Data == nil {
 		r.Data = &Data{Web: []Hit{}}
@@ -75,15 +75,15 @@ func (r *Results) data() *Data {
 	return r.Data
 }
 
-// One page read, or why it could not be
+// Page represents an extracted web page or extraction failure.
 type Page struct {
 	URL     string
 	Title   string
 	Content string
 	Error   string
-	// URL that was asked for, when the page reports the one it ended at after redirects
+	// Original requested URL when URL reflects a redirect destination
 	Source string
-	// Rule of the website blocklist that refused the page
+	// Matching blocklist rule if rejected by website policy
 	Blocked *Block
 }
 
@@ -95,7 +95,7 @@ func Unread(url, message string) *Page {
 	return &Page{URL: url, Error: message}
 }
 
-// The same failure for every URL
+// Unreadable builds failed Page entries sharing message for every URL.
 func Unreadable(urls []string, message string) []*Page {
 	pages := make([]*Page, len(urls))
 	for i, url := range urls {
@@ -104,67 +104,65 @@ func Unreadable(urls []string, message string) []*Page {
 	return pages
 }
 
-// One way of using a backend offered where backends are picked
+// Plan describes a selectable usage tier for a backend.
 type Plan struct {
 	Title string
-	// Price and needs in a few words, such as "free · no key"
+	// Short summary badge (for example "free · no key")
 	Badge string
 	About string
-	// Plan it pins in web.provider_tier, free or paid, none when empty
+	// Tier value written to web.provider_tier ("free", "paid", or empty)
 	Tier string
-	// Setting of the key it asks for, where to get one and what to ask
+	// Config key, prompt, and signup link for credentials
 	Key    string
 	Prompt string
 	Link   string
-	// Kind of provider whose sign-in it runs on, empty for none
+	// Provider kind used for sign-in, or empty if none
 	SignIn string
 }
 
-// Free plan of a backend that the free ring goes round: anonymous search and page reading, for the profile of the settings, whose proxy
-// and authorities its requests go through
+// Free configures a backend's keyless free-tier handlers routed through the profile's HTTP proxy and root CAs.
 type Free struct {
 	Search  func(ctx context.Context, cfg *config.Config, query string, limit int) (*Results, error)
 	Extract func(ctx context.Context, cfg *config.Config, urls []string) ([]*Page, error)
-	// Whether the backend's own calls go to its free plan with the settings
+	// Reports whether backend calls use the free tier under cfg
 	Used func(cfg *config.Config) bool
-	// Whether an error of the ring stops the backend's call as it is, rather than coming back as the backend's own failed search or
-	// pages
+	// When true, free-ring errors abort the backend call instead of returning a failed result
 	Raises bool
 }
 
-// Reading of document files sent to a backend, such as a PDF whose pages have no text layer
+// Parser reads document files (such as scanned PDFs) via a backend service.
 type Parser struct {
-	// Whether it can read them with the settings, its key set
+	// Reports whether the parser is configured and ready
 	Ready func(cfg *config.Config) bool
-	// Markdown of the file
+	// Extracts markdown text from the file bytes
 	Parse func(ctx context.Context, cfg *config.Config, data []byte, filename string) (string, error)
 }
 
-// A service that answers web searches, reads pages, or both
+// Backend defines a web search and page-extraction provider.
 type Backend struct {
-	// As web.backend names it
+	// Identifier used by web.backend
 	Name  string
 	Title string
-	// What it is and what it needs
+	// Summary of the service and its requirements
 	About string
-	// Settings a user sets to use it, such as its key and its address
+	// Config keys used by this backend (API key, base URL, etc.)
 	Settings []string
 	Plans    []Plan
-	// Search returns the answer, or an error that stops the call. A backend that cannot search leaves it nil
+	// Search executes a web query, or nil if search is unsupported
 	Search func(ctx context.Context, cfg *config.Config, query string, limit int) (*Results, error)
-	// Extract returns one page for each URL, or an error that failed them all. A backend that cannot read pages leaves it nil
+	// Extract retrieves page content for urls, or nil if extraction is unsupported
 	Extract func(ctx context.Context, cfg *config.Config, urls []string, format string) ([]*Page, error)
-	// Whether it is set up, read without the network: its key or address is set, or it is chosen where choosing is enough
+	// Ready reports without network I/O whether credentials or settings are configured
 	Ready func(cfg *config.Config) bool
-	// Whether it answers without a key on a free plan of its own
+	// Keyless is true if the backend supports an unauthenticated free tier
 	Keyless bool
 	Free    *Free
 	Parser  *Parser
-	// Never picked on its own, only chosen by name: its credential is there for other features too
+	// Explicit prevents auto-selection when its credential is shared with other features
 	Explicit bool
-	// Place among several set up backends when none is chosen, lowest first so paid ones win over free ones. Zero takes no place
+	// Auto-selection priority (lowest non-zero wins, 0 is unranked)
 	Rank int
-	// Used when nothing else is set up or free, its errors then saying how to set one up
+	// Fallback marks the last-resort backend used to surface setup instructions
 	Fallback bool
 }
 
@@ -175,18 +173,18 @@ func (b Backend) serves(capability Capability) bool {
 	return b.Extract != nil
 }
 
-// Whether it is set up
+// Set reports whether b has credentials or configuration ready.
 func (b Backend) Set(cfg *config.Config) bool {
 	return b.Ready != nil && b.Ready(cfg)
 }
 
-// Whether it can answer on a free plan of its own with the settings
+// FreeReady reports whether b can run on its free tier under cfg.
 func (b Backend) FreeReady(cfg *config.Config) bool {
 	return (b.Keyless || b.Free != nil) && Tier(cfg, b.Name) != webconfig.Paid
 }
 
 type Registrant interface {
-	// Backends of the profile of the settings, such as those the extensions it installed bring besides the ones every profile has
+	// Backends returns the web backends available for cfg.
 	Backends(cfg *config.Config) []Backend
 }
 
@@ -198,11 +196,10 @@ func (r *Registry) Register(registrant Registrant) {
 	r.registrants = append(r.registrants, registrant)
 }
 
-// Every backend of the profile of the settings, in the order they were registered, one whose name an earlier backend has left out so an
-// extension never shadows a built in one
+// Backends returns registered backends in registration order, keeping only the first backend per name.
 func (r *Registry) Backends(cfg *config.Config) []Backend {
 	var backends []Backend
-	// Free and Automatic are choices of web.backend, so no backend takes their names
+	// Reserve "free" and "auto" for web.backend mode selection.
 	taken := map[string]bool{webconfig.Free: true, webconfig.Auto: true}
 	for _, registrant := range r.registrants {
 		for _, backend := range registrant.Backends(cfg) {
@@ -215,9 +212,7 @@ func (r *Registry) Backends(cfg *config.Config) []Backend {
 	return backends
 }
 
-// Registry of the backends of the profile of the settings for one read of how they stand, such as the page of Web search or the check of
-// whether the web tools are on offer: the backends found once, and each asked whether it is set up at most once however often the read
-// asks. Other settings are read through the registry it was made from
+// Read returns a snapshot Registry that caches backend discovery and Ready checks for cfg.
 func (r *Registry) Read(cfg *config.Config) *Registry {
 	backends := r.Backends(cfg)
 	for i, backend := range backends {
@@ -228,7 +223,7 @@ func (r *Registry) Read(cfg *config.Config) *Registry {
 	return &Registry{registrants: []Registrant{snapshot{cfg: cfg, backends: backends, from: r}}}
 }
 
-// Backends one read found for its settings, those of any other settings found by the registry the read was made from
+// snapshot caches discovered backends for a single *config.Config instance.
 type snapshot struct {
 	cfg      *config.Config
 	backends []Backend
@@ -242,7 +237,7 @@ func (r snapshot) Backends(cfg *config.Config) []Backend {
 	return r.backends
 }
 
-// Whether a backend is set up, asked once for the settings given and answered again from then on. Asked each time for any other settings
+// askedOnce memoizes ready for cfg and delegates directly for any other config instance.
 func askedOnce(cfg *config.Config, ready func(cfg *config.Config) bool) func(cfg *config.Config) bool {
 	answer := sync.OnceValue(func() bool { return ready(cfg) })
 	return func(asked *config.Config) bool {
@@ -253,7 +248,7 @@ func askedOnce(cfg *config.Config, ready func(cfg *config.Config) bool) func(cfg
 	}
 }
 
-// Backend of the profile of the settings with the name
+// Backend returns the registered backend matching name for cfg.
 func (r *Registry) Backend(cfg *config.Config, name string) (Backend, bool) {
 	name = normal(name)
 	for _, backend := range r.Backends(cfg) {
@@ -264,7 +259,7 @@ func (r *Registry) Backend(cfg *config.Config, name string) (Backend, bool) {
 	return Backend{}, false
 }
 
-// Reader of document files of the first backend that can read them, when hosted reading is on. nil when none can
+// Parse returns a document parser function from the first ready backend when hosted parsing is enabled, or nil.
 func (r *Registry) Parse(cfg *config.Config) func(ctx context.Context, data []byte, filename string) (string, error) {
 	if !cfg.GetBool(webconfig.HostedParsing) {
 		return nil
@@ -279,8 +274,7 @@ func (r *Registry) Parse(cfg *config.Config) func(ctx context.Context, data []by
 	return nil
 }
 
-// Name of the backend that serves the capability: the one pinned for it, otherwise the one chosen for both, otherwise the first set up,
-// otherwise a free one, otherwise the fallback. Empty when there is none at all
+// Choice returns the backend name selected for capability: explicit pin, shared backend, first ready, free tier, or fallback.
 func (r *Registry) Choice(cfg *config.Config, capability Capability) string {
 	if name := r.Settled(cfg, capability); name != "" {
 		return name
@@ -296,8 +290,7 @@ func (r *Registry) Choice(cfg *config.Config, capability Capability) string {
 	return ""
 }
 
-// Name of the backend the settings or what is set up give the capability: the one pinned for it, otherwise the one chosen for both,
-// otherwise on Automatic the first set up. Empty when it is left to the free ring
+// Settled returns the non-free backend name for capability, or empty if delegated to the free ring.
 func (r *Registry) Settled(cfg *config.Config, capability Capability) string {
 	if chosen := r.Named(cfg, capability); chosen != "" {
 		return chosen
@@ -313,7 +306,7 @@ func (r *Registry) Settled(cfg *config.Config, capability Capability) string {
 	return ""
 }
 
-// Backends of the free ring that can answer now, the ring entered at its start
+// Rotation returns all free-ring backends currently eligible under cfg.
 func (r *Registry) Rotation(cfg *config.Config) []Backend {
 	if !FreeOn(cfg) {
 		return nil
@@ -321,7 +314,7 @@ func (r *Registry) Rotation(cfg *config.Config) []Backend {
 	return slices.DeleteFunc(r.ring(cfg, 0), func(backend Backend) bool { return !backend.FreeReady(cfg) })
 }
 
-// First backend of the free ring that can answer, the ring entered at a random place so searches spread over them
+// free picks a random eligible backend from the free ring.
 func (r *Registry) free(cfg *config.Config) string {
 	if !FreeOn(cfg) {
 		return ""
@@ -334,8 +327,7 @@ func (r *Registry) free(cfg *config.Config) string {
 	return ""
 }
 
-// Backend that answers the capability when it is asked for by what is set up rather than by name: the one chosen when it serves it,
-// otherwise on Automatic the only one set up, otherwise the first set up by rank, otherwise on Free or Automatic a free one
+// Active resolves the backend to run for capability based on configuration, readiness, rank, and free rotation.
 func (r *Registry) Active(cfg *config.Config, capability Capability) (Backend, bool) {
 	if chosen := r.Named(cfg, capability); chosen != "" {
 		if backend, ok := r.Backend(cfg, chosen); ok && backend.serves(capability) {
@@ -367,12 +359,12 @@ func (r *Registry) Active(cfg *config.Config, capability Capability) (Backend, b
 	return Backend{}, false
 }
 
-// Backend chosen for the capability, pinned or for both, empty when none is
+// Named returns the configured backend name for capability (override or default), or empty if unset.
 func (r *Registry) Named(cfg *config.Config, capability Capability) string {
 	return cmp.Or(Chosen(cfg, pin(capability)), Chosen(cfg, webconfig.Backend))
 }
 
-// Whether some backend can answer: web_search and web_extract are offered only then
+// Available reports whether any backend is usable for web search or page extraction.
 func (r *Registry) Available(cfg *config.Config) bool {
 	if chosen := Chosen(cfg, webconfig.Backend); chosen != "" {
 		if backend, ok := r.Backend(cfg, chosen); ok && backend.Set(cfg) {
@@ -399,7 +391,7 @@ func (r *Registry) Available(cfg *config.Config) bool {
 	return false
 }
 
-// Backend that serves a call for the capability, or the error the model reads when none can
+// Serving returns the backend configured to handle capability, or a user-facing error if unavailable.
 func (r *Registry) Serving(cfg *config.Config, capability Capability) (Backend, error) {
 	name := r.Choice(cfg, capability)
 	backend, ok := r.Backend(cfg, name)
@@ -422,7 +414,7 @@ func (r *Registry) Serving(cfg *config.Config, capability Capability) (Backend, 
 		"Both.", r.readers(cfg))
 }
 
-// Titles of the backends of the profile that read pages, as the end of a sentence
+// readers returns a formatted list of backend titles that support page extraction.
 func (r *Registry) readers(cfg *config.Config) string {
 	var names []string
 	for _, backend := range r.Backends(cfg) {
@@ -436,7 +428,7 @@ func (r *Registry) readers(cfg *config.Config) string {
 	return strs.Or(names)
 }
 
-// Backends of the profile's free ring in registration order, turned to start at the index given, at a random one for a negative index
+// ring returns free-tier backends rotated to start at start (or a random offset if negative).
 func (r *Registry) ring(cfg *config.Config, start int) []Backend {
 	var ring []Backend
 	for _, backend := range r.Backends(cfg) {
@@ -453,7 +445,7 @@ func (r *Registry) ring(cfg *config.Config, start int) []Backend {
 	return slices.Concat(ring[start:], ring[:start])
 }
 
-// Setting that pins a backend for the capability
+// pin returns the override config key for capability.
 func pin(capability Capability) string {
 	if capability == Searching {
 		return webconfig.SearchBackend
@@ -461,7 +453,7 @@ func pin(capability Capability) string {
 	return webconfig.ExtractBackend
 }
 
-// Backend a web backend setting names, lower cased. Empty for Free, Automatic or an empty pin
+// Chosen returns the normalized backend name for key, or empty for Free, Automatic, or unset.
 func Chosen(cfg *config.Config, key string) string {
 	switch name := normal(cfg.GetString(key)); name {
 	case webconfig.Free, webconfig.Auto:
@@ -471,12 +463,12 @@ func Chosen(cfg *config.Config, key string) string {
 	}
 }
 
-// Main reads web.backend's choice: free, auto, or a backend's name.
+// Main returns the normalized web.backend mode ("free", "auto", or a backend name).
 func Main(cfg *config.Config) string {
 	return normal(cfg.GetString(webconfig.Backend))
 }
 
-// Whether any web backend setting names the backend
+// Picked reports whether name is explicitly selected in any web backend setting.
 func Picked(cfg *config.Config, name string) bool {
 	for _, key := range []string{webconfig.Backend, webconfig.SearchBackend, webconfig.ExtractBackend} {
 		if Chosen(cfg, key) == name {
@@ -486,7 +478,7 @@ func Picked(cfg *config.Config, name string) bool {
 	return false
 }
 
-// Whether a backend was ever chosen, for searching, reading or both
+// selected reports whether any specific backend is configured for search, extraction, or both.
 func selected(cfg *config.Config) bool {
 	for _, key := range []string{webconfig.Backend, webconfig.SearchBackend, webconfig.ExtractBackend} {
 		if Chosen(cfg, key) != "" {
@@ -504,7 +496,7 @@ type Web struct {
 	Registry
 }
 
-// FreeAbout says where Free sends searches and page reads, naming the free services in turn.
+// FreeAbout describes which free-tier services handle searches and page extraction.
 func (r *Registry) FreeAbout(cfg *config.Config) string {
 	var searching, reading []string
 	for _, backend := range r.ring(cfg, 0) {
@@ -520,22 +512,22 @@ func (r *Registry) FreeAbout(cfg *config.Config) string {
 	}
 	switch {
 	case len(searching) == 0 && len(reading) == 0:
-		return "No free service is installed"
+		return "No free service installed"
 	case slices.Equal(searching, reading):
-		return "Searches and page reads go to " + strs.And(searching) + " in turn, with no key"
+		return "Rotates " + strs.And(searching) + " for searches and pages without a key"
 	case len(reading) == 0:
-		return "Searches go to " + strs.And(searching) + " in turn, with no key, and no free service reads pages"
+		return "Rotates " + strs.And(searching) + " for searches without a key, no free page reader"
 	case len(searching) == 0:
-		return "Page reads go to " + strs.And(reading) + " in turn, with no key, and no free service searches"
+		return "Rotates " + strs.And(reading) + " for pages without a key, no free search service"
 	}
-	return "Searches go to " + strs.And(searching) + ", and page reads to " + strs.And(reading) + ", in turn, with no key"
+	return "Rotates " + strs.And(searching) + " for searches and " + strs.And(reading) + " for pages"
 }
 
-// The choices of service the settings offer list those of the profile whose settings are read
+// New creates a Web registry and registers its configuration options.
 func New(cfg *config.Config) *Web {
 	w := &Web{}
 	webconfig.Register(cfg, func(values *config.Config, capability string) []config.Option {
-		// The main setting offers Free and Automatic first, and an empty pin follows the main setting
+		// Offer Free and Automatic on the main setting. Capability overrides inherit the main setting when cleared.
 		var options []config.Option
 		if capability == "" {
 			options = []config.Option{{Value: webconfig.Free, Title: "Free", About: w.FreeAbout(values)},

@@ -13,7 +13,7 @@ type packs struct {
 	extensions *extensions.Extensions
 }
 
-// The packs the profile installed extensions with, in the full report: each with where it came from, when, what it names and what it lacks
+// Sections reports installed extension packs, their origins, included extensions, and missing components in full status reports.
 func (p packs) Sections(_ context.Context, ask status.Ask) []status.Section {
 	records := p.extensions.Packs(ask.Config)
 	if ask.Depth == status.Brief || len(records) == 0 {
@@ -25,9 +25,9 @@ func (p packs) Sections(_ context.Context, ask status.Ask) []status.Section {
 		if record.Version != "" {
 			item.Value = record.Version + ", from " + record.Source + ", " + record.Installed.Local().Format(time.DateOnly)
 		}
-		item.Rows = append(item.Rows, status.Row{Label: "Names", Value: strs.Count(len(record.Parts), "extension")})
+		item.Rows = append(item.Rows, status.Row{Label: "Includes", Value: strs.Count(len(record.Parts), "extension")})
 		if len(record.Brought)+len(record.Skills) > 0 {
-			item.Rows = append(item.Rows, status.Row{Label: "Brought", Value: strs.And(append(append([]string{}, record.Brought...),
+			item.Rows = append(item.Rows, status.Row{Label: "Installed", Value: strs.And(append(append([]string{}, record.Brought...),
 				record.Skills...))})
 		}
 		if gaps := p.extensions.PackGaps(ask.Config, record); len(gaps) > 0 {

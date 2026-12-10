@@ -11,10 +11,10 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// Exit code of a finished process
+// ExitCode returns the process exit code.
 func ExitCode(state *os.ProcessState) int { return state.ExitCode() }
 
-// Keeps a child from opening a console window of its own, its other attributes left as they are
+// HideWindow configures cmd to run without creating a console window.
 func HideWindow(cmd *exec.Cmd) {
 	if cmd.SysProcAttr == nil {
 		cmd.SysProcAttr = &syscall.SysProcAttr{}
@@ -23,10 +23,10 @@ func HideWindow(cmd *exec.Cmd) {
 	cmd.SysProcAttr.CreationFlags |= windows.CREATE_NO_WINDOW
 }
 
-// Exit code GetExitCodeProcess reports for a process still running
+// Windows STILL_ACTIVE status code returned by GetExitCodeProcess.
 const stillActive = 259
 
-// Whether no process with the pid runs: one this process may not open still runs
+// Gone reports whether no process with pid exists.
 func Gone(pid int) bool {
 	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
 	if err != nil {

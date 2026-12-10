@@ -2,27 +2,27 @@ package terminal
 
 import "github.com/nickheyer/icebath/v2/pkg/proc"
 
-// Whether two start times name the same incarnation of a process
+// SameStart reports whether two start times identify the same process instance.
 func SameStart(recorded, current int64) bool { return proc.SameStart(recorded, current) }
 
-// Start time of a process as its system reads it, which tells it from a later process given the same pid
+// StartTime returns the OS process start timestamp for pid.
 func StartTime(pid int) (int64, bool) { return proc.StartTime(pid) }
 
-// Whether the process exists, though it may be a zombie
+// Running reports whether pid exists (including zombies).
 func Running(pid int) bool { return proc.Running(pid) }
 
-// Whether the process exited and waits for its parent to reap it
+// zombie reports whether pid has exited and is awaiting reaping.
 func zombie(pid int) bool { return proc.Zombie(pid) }
 
-// Whether the process runs and is no zombie, and its start time with whether that could be read
+// standing reports whether pid is alive (non-zombie), along with its start time.
 func standing(pid int) (bool, int64, bool) { return proc.Standing(pid) }
 
-// Whether the process runs and is no zombie
+// alive reports whether pid is running and not a zombie.
 func alive(pid int) bool {
 	return pid > 0 && Running(pid) && !zombie(pid)
 }
 
-// Whether the process is alive and is still the one that started then, a missing start time standing for any
+// ours reports whether pid is alive and matches start (or any process if start is 0).
 func ours(pid int, start int64) bool {
 	if !alive(pid) {
 		return false

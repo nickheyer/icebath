@@ -11,13 +11,12 @@ import (
 
 type left struct{}
 
-// Register adds the Google Meet registrant. The bot's browser, transcripts and sign-in are in the profile folder and are removed with it.
+// registerUninstall registers leftover cleanup for Google Meet.
 func registerUninstall(registry *uninstall.Registry) {
 	registry.Register(left{})
 }
 
-// Leftovers returns the PulseAudio modules for the bot's virtual microphones, which a call loads while it runs and a crashed call leaves
-// loaded. Each module is its own item.
+// Leftovers returns orphaned PulseAudio virtual-microphone modules left loaded after crashed calls.
 func (left) Leftovers(ctx context.Context, _ *config.Config) []uninstall.Leftover {
 	var out []uninstall.Leftover
 	for _, id := range meet.Leftover(ctx) {

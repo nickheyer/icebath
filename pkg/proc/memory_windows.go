@@ -10,7 +10,7 @@ import (
 
 var globalMemoryStatus = windows.NewLazySystemDLL("kernel32.dll").NewProc("GlobalMemoryStatusEx")
 
-// What GlobalMemoryStatusEx fills in, laid out as Windows lays out MEMORYSTATUSEX
+// memoryStatus mirrors the Windows MEMORYSTATUSEX struct.
 type memoryStatus struct {
 	length          uint32
 	load            uint32
@@ -23,7 +23,7 @@ type memoryStatus struct {
 	extendedVirtual uint64
 }
 
-// Memory of this computer as Windows tells it: the physical memory, and what of it is free for new work. false where it can't be read
+// ReadMemory queries Windows GlobalMemoryStatusEx for total and available physical memory.
 func ReadMemory() (Memory, bool) {
 	if globalMemoryStatus.Find() != nil {
 		return Memory{}, false

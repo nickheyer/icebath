@@ -13,12 +13,10 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// The replay reads. A replay reads the session alone, or with its lineage the sessions of its resume lineage, root first, which
-// ResumeLineage lists. The lineage of a session never changes once the session exists, since only its ancestors and their compression
-// ends decide it, so it is read before the rows and the rows of every segment are read over one view of the database
+// Replay and resume queries read either a single session or its root-first lineage over one snapshot.
 
 func (s *store) ConversationGeneration(ctx context.Context, source, key string) (int64, error) {
-	// The generation is kept under the trimmed parts, the way the end that moves it writes them
+	// Lookup uses trimmed surface and session key matching End/Delete updates.
 	source, key = strings.TrimSpace(source), strings.TrimSpace(key)
 	if source == "" || key == "" {
 		return 0, nil
@@ -73,9 +71,7 @@ func (s *store) Resume(ctx context.Context, id string) ([]*sessionsv1.Message, [
 			if model, err = replayRows(ctx, q, []string{id}, sessions.Model); err != nil {
 				return err
 			}
-			// The model's history comes with its role order mended the way a resume mends it before the model reads it, so a durable pair of
-			// user rows never reaches a provider, while the stored rows and the display keep every message as stored (upstream
-			// get_resume_conversations reads the model's history with repair_alternation)
+			// Repair role alternation on model history before replay while keeping display messages as stored.
 			model = alternated(model)
 			display, err = replayRows(ctx, q, segments, sessions.Display)
 			return err
@@ -99,8 +95,7 @@ func (s *store) ConversationMark(ctx context.Context, id string, lineage bool) (
 	if err != nil {
 		return sessions.ConversationMark{}, err
 	}
-	// One statement reads the active rows of the segments and the sum of their revisions: the transcript revision that every row edit
-	// moves, and the reaction tally that every reaction write moves
+	// Read segment active count, max message ID, and summed transcript/reaction revisions in a single query.
 	mark := sessions.ConversationMark{Lineage: segments}
 	err = s.readRetrying(ctx, func(db *sql.DB) error {
 		return db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(MAX(id), 0), (SELECT COALESCE(SUM(transcript_revision), 0) FROM sessions
@@ -115,7 +110,7 @@ func (s *store) ConversationMark(ctx context.Context, id string, lineage bool) (
 
 func (s *store) ResumeSize(ctx context.Context, id string, limit int64, tip bool) (int64, error) {
 	if limit < 0 {
-		return 0, fault.Refuse(fault.ReasonInvalidParams, "limit", "The resume limit can't be below 0.")
+		return 0, fault.Refuse(fault.ReasonInvalidParams, "limit", "Resume limit must be >= 0.")
 	}
 	if limit == 0 {
 		return 0, nil
@@ -131,9 +126,7 @@ func (s *store) ResumeSize(ctx context.Context, id string, limit int64, tip bool
 	if err != nil {
 		return 0, err
 	}
-	// The rows a resume loads: with tip the active rows of the session, else one for each message the display of the resume lineage shows.
-	// That is a uid with a row a user can be shown whose newest row, among those rows and the rows taken back, was not taken back, which is
-	// the rule shown folds the display by
+	// Count either active rows on the tip segment or folded displayable messages across the resume lineage.
 	counted := `SELECT COUNT(*) FROM (SELECT 1 FROM messages WHERE session_id IN (SELECT value FROM json_each(?1)) AND active = 1 LIMIT ?2)`
 	if !tip {
 		counted = `SELECT COUNT(*) FROM (SELECT 1 FROM messages WHERE session_id IN (SELECT value FROM json_each(?1)) AND (` +
@@ -147,7 +140,7 @@ func (s *store) ResumeSize(ctx context.Context, id string, limit int64, tip bool
 		})
 		return n, err
 	}
-	// The count stops one row past the limit, and a bound past the largest number counts every row
+	// Query limit+1 rows first to detect overflow cheaply; overflow triggers a full count.
 	bound := limit + 1
 	if bound < 0 {
 		bound = -1
@@ -159,19 +152,17 @@ func (s *store) ResumeSize(ctx context.Context, id string, limit int64, tip bool
 	if n <= limit {
 		return n, nil
 	}
-	// The refusal tells the whole size of what a resume would load, so the session is counted to its end
 	if n, err = count(-1); err != nil {
 		return 0, err
 	}
-	// The refusal names the scope it counted: the tip segment alone, or the lineage a display shows (upstream assert_resume_safe)
+	// Report whether the overflow check covered only the tip segment or the full lineage.
 	if tip {
 		return n, &sessions.ResumeTooLarge{Count: n, Limit: limit, Scope: sessions.ScopeTip}
 	}
 	return n, sessions.TooLong(n, limit)
 }
 
-// replaySegments returns the sessions a replay of the session reads, oldest first: the session alone, or with lineage its resume lineage.
-// A session the store does not have reads as itself, which holds no rows
+// replaySegments returns ordered session IDs to replay for id (either [id] or its full resume lineage, oldest first).
 func (s *store) replaySegments(ctx context.Context, id string, lineage bool) ([]string, error) {
 	if !lineage || id == "" {
 		return []string{id}, nil
@@ -186,12 +177,8 @@ func (s *store) replaySegments(ctx context.Context, id string, lineage bool) ([]
 	return segments, nil
 }
 
-// replayRows reads the rows of the view over the segments in replay order through q. The display view folds the rows of every segment by
-// the lineage rule: one row for each message uid, its newest candidate at the place of the lowest slot of the uid, and nothing for a
-// message whose newest row of any kind was taken back. Each message it shows carries its reactions. The model view reads the active rows
-// in id order, and over several segments a message that a continuation carried reads only as its copies in the latest segment that holds
-// it. The view of every row reads every row in id order. Each user and assistant message reads with the text a load reads (loadedView),
-// and a bare tool marker as the text of an assistant message reads as no text (unmarked)
+// replayRows queries segments for the requested view, folds display rows or deduplicates carried copies across segments,
+// attaches reactions, strips recalled-memory wrappers, and clears bare tool-call markers on assistant messages.
 func replayRows(ctx context.Context, q querier, segments []string, view sessions.View) ([]*sessionsv1.Message, error) {
 	listed, err := json.Marshal(segments)
 	if err != nil {
@@ -199,8 +186,7 @@ func replayRows(ctx context.Context, q querier, segments []string, view sessions
 	}
 	var out []*sessionsv1.Message
 	if view == sessions.Display {
-		// The ids are selected on the session index first and the rows fetched by id, so the rows of several sessions come in id order
-		// without a sort that would copy every row into a temporary b-tree
+		// Filter IDs on the session index before fetching rows so multi-session results preserve ID order without a temp B-tree sort.
 		rows, err := placedRows(ctx, q, `SELECT `+placedColumns+` FROM messages WHERE id IN (SELECT id FROM messages WHERE session_id IN
 			(SELECT value FROM json_each(?)) AND (`+displayable("messages")+` OR (active = 0 AND compacted = 0))) ORDER BY id`, string(listed))
 		if err != nil {
@@ -227,10 +213,7 @@ func replayRows(ctx context.Context, q querier, segments []string, view sessions
 	return out, nil
 }
 
-// loadedView gives each user and assistant message the text a replay loads, the way a load of the transcript compares it (loadedText):
-// without recalled memory that a model echoed into it and without the spaces around it. A message whose text this changes loses its
-// version, as a message whose body a read changed does, and its stored row keeps its text (upstream _rows_to_conversation reads every
-// row through _loaded_view_content)
+// loadedView applies loadedText normalization to user and assistant messages, clearing Version when modified in memory.
 func loadedView(messages []*sessionsv1.Message) {
 	for _, m := range messages {
 		if r := m.GetRole(); r != sessionsv1.Role_ROLE_USER && r != sessionsv1.Role_ROLE_ASSISTANT {
@@ -242,10 +225,8 @@ func loadedView(messages []*sessionsv1.Message) {
 	}
 }
 
-// unmarked blanks the text of each assistant message with tool calls whose whole text is a bare tool marker such as [memory], which the
-// tool-call template of a local model can leave as a reply: replayed, the marker teaches the model to write it again. The tool calls stay
-// paired with their results, and the stored row keeps its text, so the message loses its version, as a message whose body a read changed
-// does
+// unmarked clears bare tool-call marker text (e.g. [memory]) on assistant messages with tool calls
+// so the marker is not echoed into subsequent model turns; Version is cleared to mark the message modified in memory.
 func unmarked(messages []*sessionsv1.Message) {
 	for _, m := range messages {
 		if contexts.Marked(m) {

@@ -22,16 +22,16 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// How a person came to be let in
+// Source of a user's access approval.
 type Origin int32
 
 const (
 	Origin_ORIGIN_UNSPECIFIED Origin = 0
-	// Approved with a pairing code or added by hand
+	// Approved via pairing code or added manually.
 	Origin_ORIGIN_APPROVED Origin = 1
-	// Named by the app's own list of people in the settings
+	// Listed in the platform's configured allowlist.
 	Origin_ORIGIN_LISTED Origin = 2
-	// Named by the list of people every chat app shares
+	// Listed in the shared cross-platform allowlist.
 	Origin_ORIGIN_SHARED Origin = 3
 )
 
@@ -78,15 +78,15 @@ func (Origin) EnumDescriptor() ([]byte, []int) {
 	return file_icebath_gateway_access_v1_access_proto_rawDescGZIP(), []int{0}
 }
 
-// A chat app as the list of people groups them
+// Messaging platform summary for access listings.
 type App struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Name its settings sit under, such as telegram, and what a user calls it
+	// Config key (such as telegram) and display title.
 	Name  string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
-	// Who may write to it directly, as one sentence
+	// One-sentence summary of who can send direct messages.
 	Summary string `protobuf:"bytes,3,opt,name=summary,proto3" json:"summary,omitempty"`
-	// The profile has it turned on and set up, so people can write to it
+	// True if enabled and configured for the profile.
 	On            bool `protobuf:"varint,4,opt,name=on,proto3" json:"on,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -150,17 +150,17 @@ func (x *App) GetOn() bool {
 	return false
 }
 
-// A stranger who was given a pairing code and waits to be approved. The code itself is never shown
+// Pending pairing request awaiting approval. The pairing code itself is never exposed.
 type Pairing struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Id the request is approved or denied by
+	// Pairing request ID used for Approve or Deny.
 	Id       string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Platform string `protobuf:"bytes,2,opt,name=platform,proto3" json:"platform,omitempty"`
-	// Id of the sender on the app, what they are called there and the other things the app knows them by
+	// Platform-specific user ID, display name, and known aliases.
 	User    string   `protobuf:"bytes,3,opt,name=user,proto3" json:"user,omitempty"`
 	Name    string   `protobuf:"bytes,4,opt,name=name,proto3" json:"name,omitempty"`
 	Aliases []string `protobuf:"bytes,5,rep,name=aliases,proto3" json:"aliases,omitempty"`
-	// When the code was given, and when it runs out
+	// Request creation and expiration timestamps.
 	Asked         *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=asked,proto3" json:"asked,omitempty"`
 	Expires       *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=expires,proto3" json:"expires,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -246,16 +246,16 @@ func (x *Pairing) GetExpires() *timestamppb.Timestamp {
 	return nil
 }
 
-// Someone let in or shut out on a chat app
+// Approved or blocked user on a messaging platform.
 type Person struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// App they are on, empty for someone the list every app shares names
+	// Platform identifier, or empty for entries from the shared allowlist.
 	Platform string `protobuf:"bytes,1,opt,name=platform,proto3" json:"platform,omitempty"`
-	// Id of theirs on the app, or the entry of a list of the settings as it is written
+	// Platform user ID or raw config allowlist entry.
 	User    string   `protobuf:"bytes,2,opt,name=user,proto3" json:"user,omitempty"`
 	Name    string   `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
 	Aliases []string `protobuf:"bytes,4,rep,name=aliases,proto3" json:"aliases,omitempty"`
-	// When they were approved or shut out, none for an entry of the settings
+	// Approval or block timestamp; unset for config-based allowlist entries.
 	At            *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=at,proto3" json:"at,omitempty"`
 	Origin        Origin                 `protobuf:"varint,6,opt,name=origin,proto3,enum=icebath.gateway.access.v1.Origin" json:"origin,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -336,7 +336,7 @@ func (x *Person) GetOrigin() Origin {
 
 type ListRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile whose chat apps are listed, the one in use when empty
+	// Target profile name; defaults to the active profile when empty.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -383,10 +383,10 @@ type ListResponse struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Apps    []*App                 `protobuf:"bytes,1,rep,name=apps,proto3" json:"apps,omitempty"`
 	Pending []*Pairing             `protobuf:"bytes,2,rep,name=pending,proto3" json:"pending,omitempty"`
-	// The people let in: those approved, then those the settings list
+	// Approved users: manually approved entries followed by config allowlist entries.
 	Approved []*Person `protobuf:"bytes,3,rep,name=approved,proto3" json:"approved,omitempty"`
 	Blocked  []*Person `protobuf:"bytes,4,rep,name=blocked,proto3" json:"blocked,omitempty"`
-	// How long a pairing code is good for, in seconds
+	// Pairing code TTL in seconds.
 	Lifetime      int64 `protobuf:"varint,5,opt,name=lifetime,proto3" json:"lifetime,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -460,10 +460,10 @@ func (x *ListResponse) GetLifetime() int64 {
 type ApproveRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// App and id of the request as the list shows them, both empty when a code is given
+	// Platform and pairing request ID from List; both empty when approving by code.
 	Platform string `protobuf:"bytes,2,opt,name=platform,proto3" json:"platform,omitempty"`
 	Id       string `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
-	// Code the sender was given, however it is typed
+	// Pairing verification code provided by the sender.
 	Code          string `protobuf:"bytes,4,opt,name=code,proto3" json:"code,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -576,7 +576,7 @@ type DenyRequest struct {
 	Profile  string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Platform string                 `protobuf:"bytes,2,opt,name=platform,proto3" json:"platform,omitempty"`
 	Id       string                 `protobuf:"bytes,3,opt,name=id,proto3" json:"id,omitempty"`
-	// The sender is shut out for good
+	// If true, permanently blocks the sender.
 	Block         bool `protobuf:"varint,4,opt,name=block,proto3" json:"block,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -688,9 +688,9 @@ type PersonRequest struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Profile  string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Platform string                 `protobuf:"bytes,2,opt,name=platform,proto3" json:"platform,omitempty"`
-	// Id of the user on the app
+	// Platform-specific user ID.
 	User string `protobuf:"bytes,3,opt,name=user,proto3" json:"user,omitempty"`
-	// What to call them, for a user added or shut out by hand
+	// Display name for manually added or blocked users.
 	Name          string `protobuf:"bytes,4,opt,name=name,proto3" json:"name,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -757,9 +757,9 @@ func (x *PersonRequest) GetName() string {
 type RevokeResponse struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Person *Person                `protobuf:"bytes,1,opt,name=person,proto3" json:"person,omitempty"`
-	// Titles of the settings the user was taken out of
+	// Setting titles from which the user was removed.
 	Settings []string `protobuf:"bytes,2,rep,name=settings,proto3" json:"settings,omitempty"`
-	// Why the user is still let in after all, as a sentence, empty when nothing names them any more
+	// Explanation if the user still retains access via another rule, or empty if fully revoked.
 	Still         string `protobuf:"bytes,3,opt,name=still,proto3" json:"still,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -819,7 +819,7 @@ func (x *RevokeResponse) GetStill() string {
 type ClearRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// App whose codes go, every app when empty
+	// Target platform, or empty to clear all platforms.
 	Platform      string `protobuf:"bytes,2,opt,name=platform,proto3" json:"platform,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

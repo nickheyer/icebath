@@ -6,13 +6,12 @@ import (
 	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
 )
 
-// Speech as profiles are made: a new profile takes the recognizer, voice and voice input settings of the profile it was made from that it
-// has none of its own of, unless it takes nothing from it
+// Profiles copies STT, TTS, and voice settings from the launch profile when creating a new profile.
 type Profiles struct {
 	Config *config.Config
 }
 
-// Speech keeps what it has of a profile in the profile's folder, which goes with it
+// Delete is a no-op because per-profile speech state lives inside the profile directory.
 func (Profiles) Delete(string) error {
 	return nil
 }

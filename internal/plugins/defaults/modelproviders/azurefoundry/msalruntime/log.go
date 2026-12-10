@@ -5,5 +5,5 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
-// Logger named after this package, every record of the package carries it
+// pkgLog returns the logger tagged with this package name.
 func pkgLog() zerolog.Logger { return log.With().Str("logger", "internal/msalruntime").Logger() }

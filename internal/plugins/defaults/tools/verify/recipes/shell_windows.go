@@ -11,7 +11,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// Shell command of a recipe line, given to the command interpreter as it is
+// shellCommand builds an exec.Cmd that passes command verbatim to cmd.exe.
 func shellCommand(command string) *exec.Cmd {
 	shell := os.Getenv("ComSpec")
 	if shell == "" {

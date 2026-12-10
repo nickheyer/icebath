@@ -6,6 +6,6 @@ const (
 	Name    = "porcupine"
 	Key     = speechconfig.Wake + "." + Name
 	Keyword = Key + ".keyword"
-	// Python set its library, model and keywords come in
+	// Extra is the Python environment name for Porcupine.
 	Extra = "wake-porcupine"
 )

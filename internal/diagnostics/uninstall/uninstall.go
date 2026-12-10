@@ -20,8 +20,7 @@ func Register(host *uninstall.Uninstall, di *diagnostics.Diagnostics) {
 	host.Register(left{diagnostics: di})
 }
 
-// Leftovers returns what the diagnostics wrote outside the settings folder, which is removed with the program: the memory dump folder when
-// the Dump folder setting puts it elsewhere, and the CPU profile with its lock file.
+// Leftovers returns diagnostics paths outside the settings folder (custom dump folder and CPU profile files).
 func (l left) Leftovers(_ context.Context, cfg *config.Config) []uninstall.Leftover {
 	var out []uninstall.Leftover
 	if folder := l.diagnostics.Folder(); outside(cfg.Dir(), folder) && fsx.Lexists(folder) {
@@ -42,7 +41,7 @@ func (l left) Leftovers(_ context.Context, cfg *config.Config) []uninstall.Lefto
 	return out
 }
 
-// outside reports whether the path lies outside the settings folder, which is removed as a whole with every profile's data.
+// outside reports whether path lies outside dir.
 func outside(dir, path string) bool {
 	rel, err := filepath.Rel(dir, path)
 	return err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator))

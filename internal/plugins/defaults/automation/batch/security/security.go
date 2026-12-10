@@ -12,7 +12,7 @@ import (
 
 type checks struct{}
 
-// Who can read what the batches of a profile keep: every prompt of their datasets, every reply of the agent and every result of its tools
+// Register adds security checks for profile batch file permissions.
 func Register(registry *security.Registry) {
 	registry.Register(checks{})
 }
@@ -21,8 +21,7 @@ func (checks) Checks(*config.Config) []security.Check {
 	return []security.Check{{Name: "batch.readable", Title: "Batch file permissions", Run: readable}}
 }
 
-// Whether people other than its owner may read or change the folder of the batches or anything in it: the trajectories hold everything the
-// agent saw and did in every row
+// readable checks whether anyone besides the owner can read or modify the batch folder or its contents.
 func readable(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	root := server.Folder(cfg)
 	var open []string

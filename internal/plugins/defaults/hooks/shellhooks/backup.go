@@ -13,13 +13,12 @@ func registerBackup(registry *backup.Registry) {
 	registry.Register(kept{})
 }
 
-// The shell hooks the user allowed to run, the hook folders the user dropped in for the profile and for every profile, and the record
-// of the hooks' last runs, which only this computer's processes read
+// Keeps returns backup policies for the hook allowlist, profile and shared hook folders, and local run records.
 func (kept) Keeps(*config.Config) []backup.Kept {
 	return []backup.Kept{
 		{Path: hooks.AllowlistFile, Kind: backup.State, Title: "Shell hooks allowed"},
 		{Path: folders.Root, Kind: backup.Data, Title: "Hook folders"},
-		{Path: folders.Root, Shared: true, Kind: backup.Data, Title: "Hook folders of every profile"},
+		{Path: folders.Root, Shared: true, Kind: backup.Data, Title: "Shared hook folders"},
 		{Path: hooks.RunsFile, Kind: backup.Never},
 	}
 }

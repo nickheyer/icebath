@@ -2,62 +2,61 @@ syntax = "proto3";
 
 package icebath.shellpath.v1;
 
-// What a user types in the shells of the computer the server runs on: the command icebath and the shell commands of the profiles on the
-// PATH of each shell they use, the completions of icebath, and putting them right
+// Audits and repairs shell PATH entries and CLI completions for icebath and profile commands on the server host.
 service ShellPathService {
-  // How the shells of the computer find icebath, the commands of the profiles and the completions, changing nothing
+  // Audits host shell PATH configuration, profile commands, and completions without making changes.
   rpc Report(ReportRequest) returns (ReportResponse);
-  // Puts right what the report finds wrong, then says what it did and what to do for the shell the user is in
+  // Applies shell PATH and completion repairs and returns action logs and reload instructions.
   rpc SetUp(SetUpRequest) returns (SetUpResponse);
 }
 
 message ReportRequest {}
 
-// One thing the report says
+// Single audit check result.
 message Item {
-  // Part of the report: icebath, Shells, Commands of profiles, Completions, Programs or This computer
+  // Report section: "icebath", "Shells", "Commands of profiles", "Completions", "Programs", or "This computer".
   string group = 1;
   string title = 2;
-  // What it is of, such as a file or a folder, as a user reads it
+  // Display target such as a file or directory path.
   string value = 3;
-  // good, warn, bad or note
+  // Check state: "good", "warn", "bad", or "note".
   string state = 4;
-  // More about it, whole sentences
+  // Detailed explanation in full sentences.
   string detail = 5;
-  // What to do about it, whole sentences. Empty when nothing is to be done
+  // Recommended remediation steps; empty when no action is needed.
   string fix = 6;
-  // Setting up puts it right
+  // True if SetUp can automatically fix this item.
   bool repairs = 7;
-  // Name of the row, the same from one look to the next
+  // Stable item identifier across reports.
   string key = 8;
-  // Every file setting up writes for the row, the user PATH of Windows named by its registry value
+  // Files modified by SetUp for this item (Windows user PATH is identified by its registry value).
   repeated string files = 9;
 }
 
 message ReportResponse {
   repeated Item items = 1;
-  // What the user does for the shell they are in, empty when it finds this icebath already
+  // Shell reload command for the current shell; empty if already configured.
   string running = 2;
-  // What the first start after an install does now, empty when nothing
+  // Post-install initialization status; empty when idle.
   string settling = 3;
-  // The terminal that asked runs on the computer the report is of
+  // True if the client runs on the same host as the server.
   bool here = 4;
 }
 
 message SetUpRequest {
-  // The files the user saw named and agreed to, the only ones setting up writes
+  // Approved target file paths; SetUp modifies only these files.
   repeated string files = 1;
 }
 
-// One thing setting up did or could not do
+// Single SetUp outcome line.
 message Line {
   string text = 1;
-  // good, warn or bad
+  // Outcome state: "good", "warn", or "bad".
   string state = 2;
 }
 
 message SetUpResponse {
   repeated Line lines = 1;
-  // What the user does for the shell they are in, empty when it finds this icebath
+  // Shell reload command for the current shell; empty if already configured.
   string running = 2;
 }

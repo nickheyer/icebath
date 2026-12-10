@@ -19,8 +19,7 @@ func Register(registry *status.Registry, fetcher *service.Service) {
 	registry.Register(report{fetcher: fetcher})
 }
 
-// Whether the weather and the ticker may ask their services and of what at every depth. In the full report how the last fetch of each
-// went, when and what it showed or why it could not
+// Sections reports weather and ticker configuration and, in full mode, each widget's latest fetch outcome.
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	cfg := ask.Config
 	weather := status.Row{Label: "Weather", Value: "Off", Mark: status.Off}
@@ -28,36 +27,36 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		place := strings.TrimSpace(cfg.GetString(widgetsconfig.Place))
 		switch {
 		case place != "":
-			weather.Value = "On, of " + place
+			weather.Value = "On, for " + place
 		case cfg.GetBool(widgetsconfig.Locate):
-			weather.Value = "On, of where ipwho.is says this computer is"
+			weather.Value = "On, using IP geolocation (ipwho.is)"
 		default:
-			weather.Value = "On, of the place each /weather names"
+			weather.Value = "On, for each /weather location"
 		}
-		weather.Value += ", in " + cfg.GetString(widgetsconfig.Units) + " units, asked every " +
+		weather.Value += ", in " + cfg.GetString(widgetsconfig.Units) + " units, every " +
 			strs.Span(cfg.GetDuration(widgetsconfig.WeatherEvery))
 		weather.Mark = status.Good
 	}
 	ticker := status.Row{Label: "Ticker", Value: "Off", Mark: status.Off}
 	if cfg.GetBool(widgetsconfig.TickerOn) {
-		ticker.Value, ticker.Mark = "On, of the symbols each /ticker names", status.Good
+		ticker.Value, ticker.Mark = "On, for each /ticker symbol", status.Good
 		if symbols := service.Symbols(cfg, ""); len(symbols) > 0 {
-			ticker.Value = "On, of " + strings.Join(symbols, ", ")
+			ticker.Value = "On, for " + strings.Join(symbols, ", ")
 		}
 		var titles []string
 		for _, source := range service.Sources(cfg) {
 			titles = append(titles, source.Title)
 		}
-		ticker.Value += ", from " + strs.Filled(strings.Join(titles, ", then "), "no source") + ", asked every " +
+		ticker.Value += ", via " + strs.Filled(strings.Join(titles, ", then "), "no source") + ", every " +
 			strs.Span(cfg.GetDuration(widgetsconfig.TickerEvery))
-		// Each source listed, asked or passed over with why: one that needs a key with where to get one free
+		// Include status and skip reasons for each configured ticker source.
 		for _, source := range service.Listed(cfg) {
-			row := status.Row{Label: source.Title, Value: "Asked", Mark: status.Good}
+			row := status.Row{Label: source.Title, Value: "Enabled", Mark: status.Good}
 			switch service.Passed(cfg, source) {
 			case service.NeedsKey:
-				row.Value, row.Mark, row.Notes = "Needs a key", status.Off, []string{"A free key is at " + source.KeyAt + "."}
+				row.Value, row.Mark, row.Notes = "Needs API key", status.Off, []string{"Free API key at " + source.KeyAt + "."}
 			case service.SwitchedOff:
-				row.Value, row.Mark, row.Notes = "Switched off", status.Off, []string{"The terms say: \"" + source.Terms.Quoted + "\"."}
+				row.Value, row.Mark, row.Notes = "Disabled", status.Off, []string{`Terms: "` + source.Terms.Quoted + `".`}
 			}
 			ticker.Rows = append(ticker.Rows, row)
 		}
@@ -69,7 +68,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	return []status.Section{{Name: "widgets", Title: "Widgets", Order: 855, Rows: []status.Row{weather, ticker}}}
 }
 
-// How the last fetch of the widget went, under its row: when, and what it showed or why it could not
+// last appends a sub-row describing the most recent fetch timestamp, output, and any error.
 func (r report) last(row *status.Row, profile, id string) {
 	outcome, ok := r.fetcher.Last(profile, id)
 	if !ok {
@@ -78,10 +77,10 @@ func (r report) last(row *status.Row, profile, id string) {
 	last := status.Row{Label: "Last fetched", Value: outcome.At.Format(time.DateTime)}
 	switch {
 	case outcome.Err != nil && outcome.Shown == "":
-		last.Value += ", nothing came"
+		last.Value += ", failed"
 		last.Mark, last.Notes = status.Bad, []string{strs.Full(outcome.Err.Error())}
 	case outcome.Err != nil:
-		last.Value += ", " + outcome.Shown + " came"
+		last.Value += ", " + outcome.Shown + " (partial)"
 		last.Mark, last.Notes = status.Warn, []string{strs.Full(outcome.Err.Error())}
 	default:
 		last.Value += ", " + outcome.Shown

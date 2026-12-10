@@ -1,6 +1,4 @@
-// The Skills page: skill categories with a count of the skills turned on in each, a page per category with a switch per skill, a search over
-// every skill, a page per skill, finding and installing skills, bundles, sources, trusted projects, the skills you changed, and the area's
-// options
+// Registers the Skills TUI screen, covering categories, skill pages, hub browsing, bundles, sources, trusted projects, and options.
 package app
 
 import (
@@ -39,19 +37,19 @@ const Screen = "skills"
 // Keymap context for the skill rows
 const context = "skills"
 
-// Name of this app for skills turned off in some apps and not others
+// Surface identifier for per-app skill disablement
 const surface = "tui"
 
-// Page headings: the categories, then the options
+// Page section headings
 const (
 	categoriesGroup = "Categories"
 	optionsGroup    = "Options"
 )
 
-// Sections under Skills that get a page of settings each, in list order
+// Skill option sections displayed as separate subpages, in list order
 var sections = []string{skillsconfig.Variables, skillsconfig.Values, hubconfig.Hub}
 
-// Screen argument prefixes for a page to open over the Skills page, on top of the /skills words
+// Subpage route prefixes accepted by /skills
 const (
 	categoryOf = "category:"
 	skillOf    = "skill:"
@@ -78,13 +76,13 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		Title: "Skills",
 		Short: "Turn skills on or off and install new ones",
 		Slash: []string{"skills"},
-		Usage: "[@profile] [list|hub|bundles|sources|trusted|changed|pending|browse [page]|search <words>|inspect <name>|install <name or address>|" +
-			"<words to find>]",
+		Usage: "[@profile] [list|hub|bundles|sources|trusted|changed|pending|browse [page]|search <query>|inspect <name>|install <name or url>|" +
+			"<query>]",
 		Area:  skillsconfig.Key,
 		Where: map[string]string{context: "skills page"},
 		Actions: []keys.Action{
 			{ID: "skills.turn", Context: context, Label: "toggle", Doc: "Turn the selected skill on or off", Default: []string{"t"}},
-			// The list of the skill hub types into its filter, which uses ctrl+f
+			// Use ctrl+o to search registries since ctrl+f filters the local list.
 			{ID: "skills.search", Context: context, Label: "search", Doc: "Search the skill hub registries", Default: []string{"ctrl+o"}},
 		},
 		Pages: func(kit *tui.Kit, name string) []tui.Page { return skillPages(kit, service, name) },
@@ -101,10 +99,9 @@ type screen struct {
 	kit      *tui.Kit
 	service  skillsv1connect.SkillsServiceClient
 	settings configv1connect.ConfigServiceClient
-	// Installs the Python sets that skill scripts need
+	// Installs Python environments required by skill scripts
 	packages packagesv1connect.PackageServiceClient
-	// Profile and session folder the page opened with. An empty profile means the one in use. Both are read once, so every call the page
-	// makes off the UI loop asks about the same folder
+	// Profile and working directory captured when the screen opens (empty profile uses the active one).
 	profile string
 	dir     string
 	hub     *cards.Hub
@@ -114,11 +111,11 @@ type screen struct {
 	query  string
 	source string
 	page   int
-	// Installs staged by this page that wait for the user's yes, keyed by staged copy ID
+	// Staged hub installs awaiting confirmation, keyed by staging ID
 	waiting map[string]bool
-	// Markdown renderer for the SKILL.md files the page reads
+	// Markdown renderer for SKILL.md previews
 	markdown *render.Markdown
-	// Skills as last read, the bundles and their folder, and the sources that the Sources row counts
+	// Last fetched skills state, bundles, and hub taps
 	state     *skillsv1.ListResponse
 	bundled   []*skillsv1.Bundle
 	bundleDir string
@@ -126,11 +123,9 @@ type screen struct {
 	loaded    bool
 	err       error
 	rows      []row
-	// Reading generation, raised each time a reading is shown. Each view stamps its cached rows with it
+	// Incremented each time fresh skill data renders so views invalidate row caches
 	gen int
-	// Lookups the views make in the skills as last read, built once per reading: each skill by name, each category by name, the skills in
-	// each category sorted by name with those names joined in words, every skill in category order, the skills installed from the hub,
-	// and the skills you changed or made
+	// Precomputed skill and category lookups rebuilt on each load
 	byName     map[string]*skillsv1.Skill
 	categories map[string]*skillsv1.Category
 	byCategory map[string][]*skillsv1.Skill
@@ -138,24 +133,21 @@ type screen struct {
 	ordered    []*skillsv1.Skill
 	fromHub    []*skillsv1.Skill
 	mine       []*skillsv1.Skill
-	// Page rows and their cells as last made: every skill during a search, otherwise the categories, what the page opens and the options
+	// Cached list rows and formatted cells for filtered and default views
 	searched, listed cached
-	// Lists of the pages opened over the page, read again with it
+	// Open child views refreshed alongside the root screen
 	views cards.Watched
-	// Selects what was just made once the skills are read again, nil when there is nothing to select
+	// Optional callback invoked after refresh to select a newly created item
 	after func()
-	// Count of skill readings asked for, only the latest of which is shown, the number of the reading last shown, and the callbacks to run
-	// once the latest lands, asked for by it and by the readings before it
+	// Tracks in-flight load generation, last rendered generation, and post-load callbacks
 	reading int
 	landed  int
 	thens   []func() tea.Cmd
-	// Count of hub skill updates run on this page. The updates page checks the skills again on focus when this count went up since its
-	// last check
+	// Incremented after hub updates so the updates view re-checks on focus
 	updated int
 }
 
-// Page row: a category, a skill a search found, something the page opens or does, an option, a section of options, or the advanced options
-// row. A skill row carries its search words and its description as a sentence, made once with the row
+// Union row representing a category, skill search hit, action, setting, or option section.
 type row struct {
 	category     *skillsv1.Category
 	skill        *skillsv1.Skill
@@ -166,7 +158,7 @@ type row struct {
 	advanced     bool
 }
 
-// A view's rows and their cells as last made, with the reading generation and the theme they were made for
+// Cached row models and rendered cells stamped with generation and theme ID.
 type cached struct {
 	ok    bool
 	gen   int
@@ -175,8 +167,7 @@ type cached struct {
 	cells [][]string
 }
 
-// Something a row does: its name, its value or note, what it does, the word on its button, whether it opens a page, and the work. On a
-// page that groups its actions under headings, also the row's heading
+// Actionable row descriptor with display text, button verb, optional section group, and handler.
 type act struct {
 	title, value, about, verb string
 	opens                     bool
@@ -184,12 +175,12 @@ type act struct {
 	group                     string
 }
 
-// Scope for every call: the page profile and the session folder the page opened with
+// Returns the RPC scope for this screen's profile and working directory.
 func (s *screen) scope() *skillsv1.Scope {
 	return &skillsv1.Scope{Profile: s.profile, Directory: s.dir}
 }
 
-// The current session's work folder, empty when the app has no session
+// Returns the current session working directory, or empty if none is active.
 func workDir(kit *tui.Kit) string {
 	if kit.Env.WorkDir == nil {
 		return ""
@@ -197,7 +188,7 @@ func workDir(kit *tui.Kit) string {
 	return kit.Env.WorkDir()
 }
 
-// Shows the page, then reads the skills and the options, then opens what the argument names over the page
+// Opens the Skills screen, loads data, and navigates to any requested subpage.
 func (s *screen) open(argument string) tea.Cmd {
 	t := s.kit.Env.Theme
 	s.root = cards.NewList(s.kit.Env, cards.ListSpec{
@@ -230,8 +221,7 @@ func (s *screen) open(argument string) tea.Cmd {
 			}
 			return tui.Waiting(s.loaded, s.err, "")
 		},
-		// On focus the skills are read again, since a page opened over this one may have changed them. The skills are not read while the
-		// first reading or a later one is still running
+		// Reload skills on focus in case a child page changed them, unless a load is already in flight.
 		OnFocus: func(*cards.List) tea.Cmd {
 			if !s.loaded || s.landed != s.reading {
 				return nil
@@ -253,9 +243,8 @@ func (s *screen) open(argument string) tea.Cmd {
 	hub.OnClose(s.discardWaiting)
 	s.options = configapp.NewRows(s.kit, hub, s.settings, s.profile)
 	s.options.Watch(s.root)
-	hub.Busy("Reading the skills...")
-	// The skills and the options are read side by side, so options that can't be read leave the skills shown. The page named by the
-	// argument opens once its data is read: an options section once the options are, anything else once the skills are
+	hub.Busy("Loading skills...")
+	// Load skills and options concurrently; open the requested target once its backing data arrives.
 	argument = strings.TrimSpace(argument)
 	if strings.HasPrefix(argument, sectionOf) {
 		return tea.Batch(cmd, s.read(nil), s.options.Load(func() tea.Cmd { return s.slash(argument) }))
@@ -263,8 +252,7 @@ func (s *screen) open(argument string) tea.Cmd {
 	return tea.Batch(cmd, s.options.Load(nil), s.read(func() tea.Cmd { return s.slash(argument) }))
 }
 
-// Opens over the page what the /skills words ask for: a view, a skill hub verb, a page found by a Settings search, or the skills the words
-// find
+// Routes /skills command arguments to subviews, hub actions, or search filtering.
 func (s *screen) slash(argument string) tea.Cmd {
 	word, rest := verb(argument)
 	switch {
@@ -285,25 +273,25 @@ func (s *screen) slash(argument string) tea.Cmd {
 	case word == "browse":
 		n, ok := pageNumber(rest)
 		if !ok {
-			return tea.Batch(s.findSkills(), s.hub.Fail("The page is a number from 1 up, such as /skills browse 2."))
+			return tea.Batch(s.findSkills(), s.hub.Fail("Page must be 1 or greater, such as /skills browse 2."))
 		}
 		s.page = n
 		return s.findSkills()
 	case word == "search":
 		if rest == "" {
-			return tea.Batch(s.findSkills(), s.hub.Fail("Say what to search for, such as /skills search pdf."))
+			return tea.Batch(s.findSkills(), s.hub.Fail("Specify a search query, such as /skills search pdf."))
 		}
 		s.query = rest
 		return s.findSkills()
 	case word == "install":
 		identifier, name, category := installArgs(rest)
 		if identifier == "" {
-			return tea.Batch(s.findSkills(), s.hub.Fail("Give the skill to install, such as /skills install pdf-tools."))
+			return tea.Batch(s.findSkills(), s.hub.Fail("Specify a skill to install, such as /skills install pdf-tools."))
 		}
 		return tea.Batch(s.findSkills(), s.install(identifier, name, category, s.reload))
 	case word == "inspect":
 		if rest == "" {
-			return s.hub.Fail("Give the skill to read, such as /skills inspect pdf-tools.")
+			return s.hub.Fail("Specify a skill to inspect, such as /skills inspect pdf-tools.")
 		}
 		return s.inspect(rest)
 	case strings.HasPrefix(word, categoryOf):
@@ -323,7 +311,7 @@ func (s *screen) slash(argument string) tea.Cmd {
 	return nil
 }
 
-// status returns the frame's trailer: the folder new skills go in, whether the agent writes them or you add them by hand.
+// status returns the footer showing where new skills are stored.
 func (s *screen) status() string {
 	if folder := s.state.GetCreateDir(); folder != "" {
 		return "New skills go in " + plain(folder)
@@ -331,12 +319,10 @@ func (s *screen) status() string {
 	return ""
 }
 
-// Reads the skills, the bundles and the sources again
+// Reloads skills, bundles, and hub sources.
 func (s *screen) reload() tea.Cmd { return s.read(nil) }
 
-// read reads the skills, the bundles and the sources again, then runs then. Reads asked for while one is in flight can end in any order, so
-// only the last read asked for is shown, and the other reads' thens run after it. A failed read raises its reason as a toast when a then
-// waits on it and on the first failure after a good read, so the reads on focus do not repeat it.
+// read fetches skills, bundles, and sources, keeping only the latest response while draining queued callbacks.
 func (s *screen) read(then func() tea.Cmd) tea.Cmd {
 	scope := s.scope()
 	s.reading++
@@ -347,7 +333,7 @@ func (s *screen) read(then func() tea.Cmd) tea.Cmd {
 	return tui.Async(func() func() tea.Cmd {
 		ctx := s.kit.Env.Ctx
 		response, err := s.service.List(ctx, &skillsv1.ListRequest{Scope: scope, Surface: surface})
-		// The bundles and the sources are kept as they were read before when they can't be read now
+		// Preserve previous bundles and taps if refreshing them fails.
 		var bundles *skillsv1.BundlesResponse
 		var taps *skillsv1.TapsResponse
 		var bundlesErr, tapsErr error
@@ -359,7 +345,7 @@ func (s *screen) read(then func() tea.Cmd) tea.Cmd {
 			if mine != s.reading {
 				return nil
 			}
-			// The first reading ends the spinner that started with it. A note shown since stays on screen
+			// Clear the initial loading indicator once the first response arrives.
 			if !s.loaded && s.hub.Waiting() {
 				s.hub.Quiet()
 			}
@@ -391,7 +377,7 @@ func (s *screen) read(then func() tea.Cmd) tea.Cmd {
 	})
 }
 
-// Shows the skills as last read on the page and on every page opened over it
+// Refreshes the root list, open child views, and any pending selection callback.
 func (s *screen) refresh() {
 	s.root.Refresh()
 	s.views.Refresh()
@@ -401,9 +387,9 @@ func (s *screen) refresh() {
 	}
 }
 
-// Scans the skills folders again and says which slash commands came and went once the page shows the skills read again
+// Reloads skills from disk and reports added or removed slash commands.
 func (s *screen) readAgain() tea.Cmd {
-	s.hub.Busy("Reading the skills again...")
+	s.hub.Busy("Reloading skills...")
 	request := &skillsv1.ReloadRequest{Scope: s.scope()}
 	return tui.Call(s.hub, func() (*skillsv1.ReloadResponse, error) {
 		return s.service.Reload(s.kit.Env.Ctx, request)
@@ -412,7 +398,7 @@ func (s *screen) readAgain() tea.Cmd {
 	})
 }
 
-// Builds the lookups the views make in the skills just read, so no view scans or sorts them while drawing
+// Rebuilds name, category, and source indexes from the latest skill list.
 func (s *screen) derive() {
 	skills := s.state.GetSkills()
 	s.byName = make(map[string]*skillsv1.Skill, len(skills))
@@ -454,18 +440,16 @@ func (s *screen) derive() {
 	}
 }
 
-// Skill with the given name as last read, nil when there is none
+// Returns the cached skill by name, or nil.
 func (s *screen) skill(name string) *skillsv1.Skill { return s.byName[name] }
 
-// Category with the given name as last read, nil when there is none
+// Returns the cached category by name, or nil.
 func (s *screen) category(name string) *skillsv1.Category { return s.categories[name] }
 
-// Skills in the named category, sorted by name, for the caller to read only
+// Returns sorted skills in category (read-only).
 func (s *screen) skillsOf(category string) []*skillsv1.Skill { return s.byCategory[category] }
 
-// Cells for the page rows, with the rows kept in s.rows. During a search these are every skill, made once per reading and theme. The rest
-// of the time they are the categories, what the page opens and the options, and the cells made before are returned unchanged while they
-// read the same, so the list keeps what it sifted, measured and painted
+// Returns cached row cells for either search mode or the main category view.
 func (s *screen) pageCells(searching bool) [][]string {
 	look := s.kit.Env.Theme.ID()
 	if searching {
@@ -486,7 +470,7 @@ func (s *screen) pageCells(searching bool) [][]string {
 	return s.listed.cells
 }
 
-// Cells for each row
+// Renders table cells for each row.
 func (s *screen) cellsOf(rows []row) [][]string {
 	cells := make([][]string, len(rows))
 	for i, r := range rows {
@@ -495,8 +479,7 @@ func (s *screen) cellsOf(rows []row) [][]string {
 	return cells
 }
 
-// Page rows once the skills are read: the categories, what the page opens, the options, the option sections, and the advanced options row.
-// During a search, every skill with its state
+// Builds the row list for search results or the default categories and options view.
 func (s *screen) order(searching bool) []row {
 	if !s.loaded || s.err != nil {
 		return nil
@@ -530,7 +513,7 @@ func (s *screen) order(searching bool) []row {
 	return rows
 }
 
-// Whether a section of options holds a setting to change
+// Reports whether an option section has any visible or advanced settings.
 func (s *screen) holds(key string) bool {
 	if s.options.Info(key) == nil {
 		return false
@@ -539,15 +522,14 @@ func (s *screen) holds(key string) bool {
 	return len(everyday)+len(advanced) > 0
 }
 
-// The actions on the page besides the categories: finding skills, the bundles, the sources, the trusted projects, trusting the session's
-// project while it is untrusted, skill changes that wait for approval, and the skills you changed
+// Returns action rows for hub browsing, bundles, sources, trust, pending approvals, and local edits.
 func (s *screen) acts() []*act {
 	out := []*act{
 		{title: "Find skills", about: "Browse, search and install skills from the skill hub registries.", verb: "open", opens: true,
 			run: func(*cards.List) tea.Cmd { return s.findSkills() }},
 		{title: "Bundles", value: strs.Count(len(s.bundled), "bundle"), about: "Several skills loaded at once with one slash command.", verb: "open",
 			opens: true, run: func(*cards.List) tea.Cmd { return s.bundles() }},
-		{title: "Sources", value: strs.Count(len(s.taps), "source"), about: "GitHub repositories the skill hub searches besides its registries.",
+		{title: "Sources", value: strs.Count(len(s.taps), "source"), about: "Additional GitHub repositories searched by the skills hub.",
 			verb: "open", opens: true, run: func(*cards.List) tea.Cmd { return s.sources() }},
 		{title: "Trusted projects", value: strs.Count(len(s.state.GetTrusted()), "folder"), about: "Project folders allowed to provide skills.",
 			verb: "open", opens: true, run: func(*cards.List) tea.Cmd { return s.trusted() }},
@@ -556,22 +538,22 @@ func (s *screen) acts() []*act {
 		out = append(out, a)
 	}
 	out = append(out, &act{title: "Waiting for approval", value: strs.Count(int(s.state.GetWaiting()), "change"),
-		about: "Changes to skills made where nobody could approve them, waiting for your answer.", verb: "open", opens: true,
+		about: "Skill changes queued for your approval.", verb: "open", opens: true,
 		run: func(*cards.List) tea.Cmd { return s.heldPage() }})
 	return append(out, &act{title: "Skills you changed", value: strs.Count(len(s.yours()), "skill"),
-		about: "Built-in skills you edited, and skills you made yourself.", verb: "open", opens: true,
+		about: "Modified built-in skills and local skills you created.", verb: "open", opens: true,
 		run: func(*cards.List) tea.Cmd { return s.changed() }})
 }
 
-// Trusting the project the session works in, nil while it is trusted or there is none
+// Returns a trust action for the active project directory if untrusted.
 func (s *screen) trustThis() *act {
 	project := s.state.GetProject()
 	if project == "" || s.state.GetProjectTrusted() {
 		return nil
 	}
-	about := "Loads the skills that " + plain(project) + " keeps in its own folder. It doesn't have any yet."
+	about := "Loads project skills from " + plain(project) + ". No skills found there yet."
 	if n := int(s.state.GetProjectSkills()); n > 0 {
-		about = "Loads the " + strs.Count(n, "skill") + " that " + plain(project) + " keeps in its own folder."
+		about = "Loads " + strs.Count(n, "project skill") + " from " + plain(project) + "."
 	}
 	return &act{title: "Trust this project", about: about, verb: "trust", run: func(l *cards.List) tea.Cmd {
 		l.Confirm(trusting(project), func() tea.Cmd { return s.trust(project, false, nil) })
@@ -579,17 +561,16 @@ func (s *screen) trustThis() *act {
 	}}
 }
 
-// trusting is the question asked before the project folder is trusted to give its own skills
+// Builds the confirmation prompt before trusting a project directory.
 func trusting(project string) cards.Question {
-	return cards.Question{Text: "Trust " + plain(project) + "? Its own skills then load for sessions working in it, and they can tell the agent what to do.",
+	return cards.Question{Text: "Trust " + plain(project) + "? Its local skills will load for sessions in this folder and can instruct the agent.",
 		Verb: "Trust"}
 }
 
-// Skills you changed or made: built-in ones you edited, then your own, which the caller only reads
+// Returns edited built-in skills followed by user-created skills (read-only).
 func (s *screen) yours() []*skillsv1.Skill { return s.mine }
 
-// Heading a row is listed under: the categories theirs, what the page opens none so it sits with them, the options theirs, a skill found
-// none
+// Returns the section heading for a row, or empty for ungrouped rows.
 func (s *screen) group(r row) string {
 	switch {
 	case r.category != nil:
@@ -600,7 +581,7 @@ func (s *screen) group(r row) string {
 	return ""
 }
 
-// Cells for a row: its name, a mark on a changed value or on a row that opens, and its state or value
+// Renders display columns for a single screen row.
 func (s *screen) cells(r row) []string {
 	t := s.kit.Env.Theme
 	opens := render.Dim(t.Glyphs.Forward, t)
@@ -623,7 +604,7 @@ func (s *screen) cells(r row) []string {
 	return cells
 }
 
-// A skill's state in words, coloured by what it means. A state the screen has no colour for reads as the service words it, safe to draw
+// Styles a skill status label and sanitizes unrecognized states.
 func skillState(state string, t theme.Theme) string {
 	switch state {
 	case "Off":
@@ -634,7 +615,7 @@ func skillState(state string, t theme.Theme) string {
 	return plain(state)
 }
 
-// How many settings the section behind a row has, and how many of them were changed
+// Formats setting and override counts for an option section.
 func (s *screen) inside(key string) string {
 	everyday, advanced := s.options.Own(key)
 	all := append(everyday, advanced...)
@@ -651,7 +632,7 @@ func (s *screen) inside(key string) string {
 	return said
 }
 
-// Lines under the list about the selected row, never repeating what the row or the first line says
+// Returns detail lines shown below the list for the selected row.
 func (s *screen) detail(r row) []string {
 	switch {
 	case r.category != nil:
@@ -672,7 +653,7 @@ func (s *screen) detail(r row) []string {
 	return nil
 }
 
-// Buttons for the selected row: what enter does, uninstall on a hub skill, reset on a changed option, then find skills
+// Returns footer key hints for the selected row.
 func (s *screen) hints(i int) []wm.Hint {
 	find := wm.Hint{Action: "hub.add", Label: "browse"}
 	if i < 0 || i >= len(s.rows) {
@@ -693,7 +674,7 @@ func (s *screen) hints(i int) []wm.Hint {
 	return []wm.Hint{{Action: "hub.use", Label: "open"}, find}
 }
 
-// What enter does on a row
+// Handles the primary action for the selected row.
 func (s *screen) use(l *cards.List, r row) tea.Cmd {
 	switch {
 	case r.category != nil:
@@ -711,7 +692,7 @@ func (s *screen) use(l *cards.List, r row) tea.Cmd {
 	return open()
 }
 
-// What ctrl+d does on a row: uninstalls a skill from the hub after a question, or puts a changed option back to its default
+// Handles the remove/reset action for the selected row.
 func (s *screen) removeRow(l *cards.List, r row) tea.Cmd {
 	switch {
 	case r.skill != nil && r.skill.GetSource() == "hub":
@@ -722,7 +703,7 @@ func (s *screen) removeRow(l *cards.List, r row) tea.Cmd {
 	return nil
 }
 
-// Says what a reload changed, in a sentence or two
+// Summarizes added and removed slash commands after a skill reload.
 func reloaded(response *skillsv1.ReloadResponse) string {
 	if len(response.GetAdded())+len(response.GetRemoved()) == 0 {
 		return "Reloaded skills. The list of slash commands is unchanged."
@@ -744,13 +725,13 @@ func reloaded(response *skillsv1.ReloadResponse) string {
 	return "Reloaded skills. " + strings.Join(parts, " ")
 }
 
-// The /skills verb and the rest of its line
+// Splits a /skills command argument into its leading verb and remainder.
 func verb(argument string) (string, string) {
 	word, rest, _ := strings.Cut(strings.TrimSpace(argument), " ")
 	return word, strings.TrimSpace(rest)
 }
 
-// Skill, name and category given on a /skills install line
+// Parses positional identifier and --name/--category flags for /skills install.
 func installArgs(rest string) (string, string, string) {
 	fields := strings.Fields(rest)
 	var identifier, name, category string
@@ -774,7 +755,7 @@ func installArgs(rest string) (string, string, string) {
 	return identifier, name, category
 }
 
-// Page number for /skills browse, false when it is not a positive number
+// Parses a 1-based page number for /skills browse.
 func pageNumber(text string) (int, bool) {
 	if text == "" {
 		return 1, true
@@ -783,25 +764,22 @@ func pageNumber(text string) (int, bool) {
 	return n, err == nil && n >= 1
 }
 
-// Puts text an author wrote, like a skill description, on one line that ends as a sentence, safe to draw
+// Formats untrusted text as a sanitized single-line sentence.
 func described(text string) string {
 	return strs.Full(plain(text))
 }
 
-// drawable returns text from a skill, a bundle, a source, the skill hub or the skills service that is safe to draw with its line breaks
-// kept. term.SanitizeDisplay removes the escape sequences and control characters that could restyle the screen or hide a line behind a
-// carriage return, and term.StripToolMetadata removes the bidi controls that would turn the text around and the TAG characters a terminal
-// never shows.
+// drawable strips terminal escapes, control characters, and bidi/TAG metadata while preserving line breaks.
 func drawable(text string) string {
 	return term.StripToolMetadata(term.SanitizeDisplay(text))
 }
 
-// plain returns such text as one line that is safe to draw, as drawable makes it, with every run of spaces and line breaks as one space.
+// plain normalizes untrusted text to a single sanitized line.
 func plain(text string) string {
 	return strs.Line(drawable(text))
 }
 
-// plainAll returns each of the texts as plain makes it
+// plainAll applies plain to each string in texts.
 func plainAll(texts []string) []string {
 	out := make([]string, len(texts))
 	for i, text := range texts {

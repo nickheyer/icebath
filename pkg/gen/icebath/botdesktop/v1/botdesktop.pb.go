@@ -23,7 +23,7 @@ const (
 
 type StatusRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile of the screen, the one in use when empty
+	// Target profile name; defaults to the active profile when empty.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -113,7 +113,7 @@ func (x *StartRequest) GetProfile() string {
 type StopRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Stops it while a user holds it
+	// Stops the screen even if a user owns the lease.
 	Force         bool `protobuf:"varint,2,opt,name=force,proto3" json:"force,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -165,7 +165,7 @@ func (x *StopRequest) GetForce() bool {
 
 type StopReply struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Whether a running screen was stopped
+	// True if a running screen was stopped.
 	Stopped       bool    `protobuf:"varint,1,opt,name=stopped,proto3" json:"stopped,omitempty"`
 	Status        *Screen `protobuf:"bytes,2,opt,name=status,proto3" json:"status,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -262,11 +262,11 @@ func (x *ThumbnailRequest) GetProfile() string {
 
 type ThumbnailReply struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Where the picture was saved, empty when no screen runs or it was withheld
+	// Saved thumbnail path; empty if no screen is running or capture was suppressed.
 	Path string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
-	// Why the picture was withheld, human_has_control while a user holds the screen
+	// Suppression reason (e.g. "human_has_control" while a user owns the lease).
 	Suppressed string `protobuf:"bytes,2,opt,name=suppressed,proto3" json:"suppressed,omitempty"`
-	// The picture as JPEG, which the terminal shows whichever computer it runs on
+	// JPEG thumbnail bytes for remote terminal rendering.
 	Data          []byte `protobuf:"bytes,3,opt,name=data,proto3" json:"data,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -326,9 +326,9 @@ func (x *ThumbnailReply) GetData() []byte {
 type TakeRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Id of the client taking it, random and kept for the life of the client
+	// Stable random client ID acquiring the lease.
 	Viewer string `protobuf:"bytes,2,opt,name=viewer,proto3" json:"viewer,omitempty"`
-	// What the user takes it for
+	// Reason for taking control.
 	Reason        string `protobuf:"bytes,3,opt,name=reason,proto3" json:"reason,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -389,7 +389,7 @@ type ReleaseRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Viewer  string                 `protobuf:"bytes,2,opt,name=viewer,proto3" json:"viewer,omitempty"`
-	// Hands it back whoever holds it
+	// Releases the lease regardless of the current holder.
 	Force         bool `protobuf:"varint,3,opt,name=force,proto3" json:"force,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -581,22 +581,22 @@ type isInstallEvent_Kind interface {
 }
 
 type InstallEvent_Command struct {
-	// The command the install runs, once it starts
+	// Package manager command being executed.
 	Command string `protobuf:"bytes,1,opt,name=command,proto3,oneof"`
 }
 
 type InstallEvent_Line struct {
-	// A line the package manager printed, the progress of the install
+	// Single output line from the package manager.
 	Line string `protobuf:"bytes,2,opt,name=line,proto3,oneof"`
 }
 
 type InstallEvent_Password struct {
-	// Id the sudo password is answered under with Password
+	// Prompt ID to pass to the Password RPC.
 	Password string `protobuf:"bytes,3,opt,name=password,proto3,oneof"`
 }
 
 type InstallEvent_Done struct {
-	// How it ended, and the screen after it
+	// Completion status and updated screen state.
 	Done *InstallDone `protobuf:"bytes,4,opt,name=done,proto3,oneof"`
 }
 
@@ -610,12 +610,12 @@ func (*InstallEvent_Done) isInstallEvent_Kind() {}
 
 type InstallDone struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Exit code: -1 cancelled, -2 no sudo on the host
+	// Exit code (-1 if cancelled, -2 if sudo is unavailable on the host).
 	Code   int32   `protobuf:"varint,1,opt,name=code,proto3" json:"code,omitempty"`
 	Status *Screen `protobuf:"bytes,2,opt,name=status,proto3" json:"status,omitempty"`
-	// Why the install failed, in words. Empty when it worked
+	// Human-readable failure reason; empty on success.
 	Reason string `protobuf:"bytes,3,opt,name=reason,proto3" json:"reason,omitempty"`
-	// File in the profile's logs folder that keeps all the package manager printed, for a failure that printed anything
+	// Path to the full package manager log file in the profile logs directory when output was recorded on failure.
 	Log           string `protobuf:"bytes,4,opt,name=log,proto3" json:"log,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -770,7 +770,7 @@ func (*PasswordReply) Descriptor() ([]byte, []int) {
 type SwitchRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Moves to the new image, otherwise keeps the one the sandbox runs
+	// Approves switching to the new desktop image; if false, retains the current sandbox image.
 	Approve       bool `protobuf:"varint,2,opt,name=approve,proto3" json:"approve,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -822,7 +822,7 @@ func (x *SwitchRequest) GetApprove() bool {
 
 type SwitchReply struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Image now set for the sandbox
+	// Active sandbox image after the operation.
 	Image         string  `protobuf:"bytes,1,opt,name=image,proto3" json:"image,omitempty"`
 	Status        *Screen `protobuf:"bytes,2,opt,name=status,proto3" json:"status,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -988,12 +988,12 @@ type isChange_Kind interface {
 }
 
 type Change_Status struct {
-	// The screen started or stopped
+	// Updated screen state after a start or stop.
 	Status *Screen `protobuf:"bytes,1,opt,name=status,proto3,oneof"`
 }
 
 type Change_Lease struct {
-	// The screen changed hands
+	// Updated control lease after a takeover or release.
 	Lease *Lease `protobuf:"bytes,2,opt,name=lease,proto3,oneof"`
 }
 
@@ -1001,14 +1001,14 @@ func (*Change_Status) isChange_Kind() {}
 
 func (*Change_Lease) isChange_Kind() {}
 
-// Who drives the screen
+// Current screen control lease.
 type Lease struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// agent or human
+	// Current lease holder ("agent" or "human").
 	Holder string `protobuf:"bytes,1,opt,name=holder,proto3" json:"holder,omitempty"`
-	// Short hash of the client of the user holding it, empty while the agent holds it
+	// Short hash of the controlling client ID; empty when owned by the agent.
 	ViewerHash string `protobuf:"bytes,2,opt,name=viewer_hash,json=viewerHash,proto3" json:"viewer_hash,omitempty"`
-	// Unix seconds of the last change of hands
+	// Unix timestamp in seconds of the last lease transition.
 	Since         float64 `protobuf:"fixed64,3,opt,name=since,proto3" json:"since,omitempty"`
 	Reason        string  `protobuf:"bytes,4,opt,name=reason,proto3" json:"reason,omitempty"`
 	Epoch         int64   `protobuf:"varint,5,opt,name=epoch,proto3" json:"epoch,omitempty"`
@@ -1081,7 +1081,7 @@ func (x *Lease) GetEpoch() int64 {
 	return 0
 }
 
-// Image change a sandbox waits on
+// Pending sandbox container image transition.
 type ImageSwitch struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	CurrentImage  string                 `protobuf:"bytes,1,opt,name=current_image,json=currentImage,proto3" json:"current_image,omitempty"`
@@ -1145,31 +1145,31 @@ func (x *ImageSwitch) GetContainers() int32 {
 type Screen struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Screens run on this machine, Linux
+	// True if desktop screens are supported on this host (Linux).
 	Supported bool     `protobuf:"varint,2,opt,name=supported,proto3" json:"supported,omitempty"`
 	Installed bool     `protobuf:"varint,3,opt,name=installed,proto3" json:"installed,omitempty"`
 	Missing   []string `protobuf:"bytes,4,rep,name=missing,proto3" json:"missing,omitempty"`
 	Running   bool     `protobuf:"varint,5,opt,name=running,proto3" json:"running,omitempty"`
-	// Launcher process, zero for none
+	// Launcher process ID, or 0 if not running.
 	Pid     int32  `protobuf:"varint,6,opt,name=pid,proto3" json:"pid,omitempty"`
 	Display string `protobuf:"bytes,7,opt,name=display,proto3" json:"display,omitempty"`
-	// Socket a viewer reaches the screen through
+	// Socket path used by viewers to connect to the screen.
 	Socket   string `protobuf:"bytes,8,opt,name=socket,proto3" json:"socket,omitempty"`
 	Geometry string `protobuf:"bytes,9,opt,name=geometry,proto3" json:"geometry,omitempty"`
-	// Command that installs what is missing
+	// Command that installs missing dependencies.
 	InstallCommand string `protobuf:"bytes,10,opt,name=install_command,json=installCommand,proto3" json:"install_command,omitempty"`
-	// Chromium the screen runs
+	// Chromium executable used by the screen.
 	Browser string `protobuf:"bytes,11,opt,name=browser,proto3" json:"browser,omitempty"`
-	// Why it cannot start now
+	// Reason the screen cannot start.
 	Blocker string `protobuf:"bytes,12,opt,name=blocker,proto3" json:"blocker,omitempty"`
-	// Free memory and its limit in MB, -1 when unknown
+	// Available memory and configured limit in MB (-1 when unknown).
 	MemoryAvailableMb int32 `protobuf:"varint,13,opt,name=memory_available_mb,json=memoryAvailableMb,proto3" json:"memory_available_mb,omitempty"`
 	MemoryLimitMb     int32 `protobuf:"varint,14,opt,name=memory_limit_mb,json=memoryLimitMb,proto3" json:"memory_limit_mb,omitempty"`
-	// gateway, or terminal:<backend>
+	// Screen placement: "gateway" or "terminal:<backend>".
 	Placement   string       `protobuf:"bytes,15,opt,name=placement,proto3" json:"placement,omitempty"`
 	ImageSwitch *ImageSwitch `protobuf:"bytes,16,opt,name=image_switch,json=imageSwitch,proto3" json:"image_switch,omitempty"`
 	Lease       *Lease       `protobuf:"bytes,17,opt,name=lease,proto3" json:"lease,omitempty"`
-	// Title of the place of the agent's commands the screen runs in, for one in their sandbox
+	// Sandbox environment title when the screen runs inside the agent's command sandbox.
 	Sandbox       string `protobuf:"bytes,18,opt,name=sandbox,proto3" json:"sandbox,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

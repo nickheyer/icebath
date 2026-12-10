@@ -22,10 +22,9 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Commands that stop, restart or kill the server the agent runs in are refused there, since it would kill the command and every running
-// agent with it. Scripts the command runs are read and checked too
+// Lifecycle guard rejecting commands and referenced scripts that stop, restart, or kill the host gateway process.
 
-// Shapes of a command that targets the gateway's lifecycle, each anchored on a name of its own
+// Matches direct commands targeting the gateway lifecycle.
 var lifecyclePattern = regexp2.MustCompile(dialect(
 	`(?i)(?:(?<![/\w.\-])icebath(?:\.(?:exe|cmd|bat|com|ps1))?\s+gateway\s+(?:restart|stop|uninstall)\b)`+
 		`|(?:launchctl\s+(?:kickstart|unload|load|stop|restart|submit|bootstrap|bootout|remove|disable)\b[^\n]*\bicebath[.\-]?gateway)`+
@@ -33,12 +32,12 @@ var lifecyclePattern = regexp2.MustCompile(dialect(
 		`|(?:\b(?:p?kill|taskkill|stop-process)\b[^\n]*\bicebath\b[^\n]*\bgateway)`+
 		`|(?:\b(?:p?kill|taskkill|stop-process)\b[^\n]*\bgateway\b[^\n]*\bicebath)`), regexp2.None)
 
-// The restart with a profile flag, refused only when it names the profile the guard runs for
+// Matches gateway restart/stop with an explicit profile flag, flagged only when targeting the active profile.
 var profileLifecycle = regexp2.MustCompile(dialect(
 	`(?i)icebath\s+(?:-\S++(?:\s++(?!-\S)\S++)?\s++)*(?:--profile=([^\s]+)|(?:-p|--profile)\s+([^\s]+))(?:\s++-\S++(?:\s++(?!-\S)\S++)?)*\s+gateway\s+(?:restart|stop)`),
 	regexp2.None)
 
-// Lowered name of the program that hosts this process
+// Lowercased executable basename of the current host process.
 var hostImage = func() string {
 	exe, err := os.Executable()
 	if err != nil || exe == "" {
@@ -76,9 +75,9 @@ var killerArgOptions = map[string]map[string]bool{
 var (
 	nameKillers     = strs.Set("pkill", "killall", "taskkill", "stop-process")
 	nameEnumerators = strs.Set("pgrep", "pidof", "get-process")
-	// Markers of an argument a data sink would run after all
+	// Argument patterns indicating an operand may execute shell code inside a data sink.
 	unsafeDataMarkers = []string{"`", "$(", "<(", ">(", `\!`}
-	// Wrappers that run the command after them, with the options that take a value and the operands before the command
+	// Transparent command wrappers and their value-taking options/leading operand counts.
 	transparent       = strs.Set("sudo", "doas", "env", "nohup", "setsid", "nice", "ionice", "stdbuf", "timeout", "exec", "command", "builtin", "eatmydata", "pkexec", "su", "runuser", "setpriv", "systemd-run", "nsenter", "unshare")
 	transparentValues = map[string]map[string]bool{
 		"sudo":        strs.Set("-u", "-g", "-U", "-C", "-p", "-r", "-t", "-T", "--user", "--group", "--prompt"),
@@ -101,7 +100,7 @@ var (
 
 const maxPeels = 8
 
-// Whether a process or image name is the program hosting the server, a prefix of it counting when substring is set
+// hostName reports whether value matches the host binary or Python interpreter image name.
 func hostName(value string, substring bool) bool {
 	name := strings.TrimSuffix(pythonLowerName(strings.Trim(strings.TrimFunc(value, strs.Space), `"'`)), ".exe")
 	if name == "" {
@@ -117,7 +116,7 @@ func hostName(value string, substring bool) bool {
 	return substring && len(name) >= 2 && strings.HasPrefix("python", name)
 }
 
-// Whether a pkill style pattern reaches the server by its name or its full command line
+// reachesHost reports whether a pkill-style pattern targets the host process name or command line.
 func reachesHost(pattern string, fullCmdline, exact bool) bool {
 	core := strings.TrimLeft(strings.Trim(strings.TrimSpace(pattern), `"'`), "^")
 	core = strings.TrimSuffix(core, "$")
@@ -137,7 +136,7 @@ func reachesHost(pattern string, fullCmdline, exact bool) bool {
 	return strings.TrimFunc(rest, strs.Space) == "" || wildcardsOnly.MatchString(rest) || strings.Contains(pythonLowerName(rest), "icebath")
 }
 
-// Whether the killer or lister with the arguments would pick the server's program
+// killerReachesHost reports whether a process killer or enumerator targets the host process.
 func killerReachesHost(name string, args []string) bool {
 	switch name {
 	case "pkill", "pgrep", "killall", "pidof":
@@ -202,7 +201,7 @@ func killerReachesHost(name string, args []string) bool {
 	return false
 }
 
-// Whether one command of the tokens runs one of the killers against the server's program
+// segmentKillsHost reports whether a command segment invokes any process killer against the host process.
 func segmentKillsHost(tokens []string, killers map[string]bool) bool {
 	var candidates []int
 	if index, ok := executedIndex(tokens); ok {
@@ -222,7 +221,7 @@ func segmentKillsHost(tokens []string, killers map[string]bool) bool {
 	return false
 }
 
-// Whether the text holds a process killer aimed at the program hosting the server
+// ContainsHostKill reports whether text contains a process-killing command targeting the host process.
 func ContainsHostKill(text string) bool {
 	normalized := continuation.ReplaceAllString(text, " ")
 	verb := matches(killVerb, normalized)
@@ -241,9 +240,8 @@ func ContainsHostKill(text string) bool {
 	return false
 }
 
-// Whether the text holds a command that stops, restarts or uninstalls the gateway, or kills the program hosting it. A profile flag counts
-// only when it names the profile given. Only bodies cat writes out are data here: a python or osascript body reaches a shell when it runs,
-// so a lifecycle command inside one counts
+// ContainsLifecycle reports whether text stops, restarts, or uninstalls the gateway for profile, or kills the host process.
+// Only cat heredoc bodies are treated as passive data, whereas python and osascript heredocs may execute shell commands.
 func ContainsLifecycle(text, profile string) bool {
 	if text == "" {
 		return false
@@ -273,7 +271,7 @@ func ContainsLifecycle(text, profile string) bool {
 	return matches(launchctlVerb, normalized) && matches(gatewayLabel, normalized) || ContainsHostKill(normalized)
 }
 
-// Lines of the text split at newlines outside quotes
+// logicalLines splits text at unquoted newlines.
 func logicalLines(text string) []string {
 	var lines []string
 	var current strings.Builder
@@ -309,7 +307,7 @@ func control(token string) bool {
 	return token != "" && strings.Trim(token, ";&|()") == ""
 }
 
-// Runs of tokens between control operators, each operator a run of its own when kept
+// splitSegments splits tokens on control operators, optionally keeping operators as standalone segments.
 func splitSegments(tokens []string, keep bool) [][]string {
 	var out [][]string
 	var segment []string
@@ -332,7 +330,7 @@ func splitSegments(tokens []string, keep bool) [][]string {
 	return out
 }
 
-// Commands of the text as words, line by line, physical lines read on their own where quoting doesn't close
+// lifecycleSegments splits command into word segments, falling back per physical line on unclosed quotes.
 func lifecycleSegments(command string) [][]string {
 	var out [][]string
 	for _, line := range logicalLines(strings.ReplaceAll(command, "\\\n", "")) {
@@ -353,7 +351,7 @@ func lifecycleSegments(command string) [][]string {
 	return out
 }
 
-// Command name of an executable word, the word itself when its path names none
+// executableName returns the base name of token, or token itself when empty or root.
 func executableName(token string) string {
 	name := filepath.Base(token)
 	if token == "" || token == "." || token == ".." || name == "." || name == string(filepath.Separator) || name == "/" {
@@ -362,7 +360,7 @@ func executableName(token string) string {
 	return name
 }
 
-// Index of the command a chain of wrappers runs, which may be past the end
+// peel returns the segment index past transparent wrappers and their options/operands.
 func peel(segment []string, index int) int {
 	for range maxPeels {
 		if index >= len(segment) {
@@ -397,7 +395,7 @@ func peel(segment []string, index int) int {
 	return index
 }
 
-// Index of the first word that is no assignment
+// commandIndex returns the index of the first non-assignment token in segment.
 func commandIndex(segment []string) (int, bool) {
 	for i, token := range segment {
 		if !shell.Assigns(token) {
@@ -407,7 +405,7 @@ func commandIndex(segment []string) (int, bool) {
 	return 0, false
 }
 
-// Index of the command a segment runs, assignments and wrappers peeled
+// executedIndex returns the index of the executed command in segment after stripping assignments and wrappers.
 func executedIndex(segment []string) (int, bool) {
 	index, ok := commandIndex(segment)
 	if !ok {
@@ -419,7 +417,7 @@ func executedIndex(segment []string) (int, bool) {
 	return 0, false
 }
 
-// Whether the command runs launchctl submit or bootstrap
+// ContainsLaunchctlSubmit reports whether command runs launchctl submit or bootstrap.
 func ContainsLaunchctlSubmit(command string) bool {
 	for _, segment := range lifecycleSegments(command) {
 		if index, ok := executedIndex(segment); ok && executableName(segment[index]) == "launchctl" && index+1 < len(segment) {
@@ -431,7 +429,7 @@ func ContainsLaunchctlSubmit(command string) bool {
 	return false
 }
 
-// Text with each argument of a data sink replaced by the word arg, unless one of them would run something
+// maskDataArguments replaces passive data-sink arguments with "arg" unless they contain shell execution markers.
 func maskDataArguments(text string) string {
 	lines := strings.Split(text, "\n")
 	if text != "" && strings.HasSuffix(text, "\n") {
@@ -476,24 +474,24 @@ func maskDataArguments(text string) string {
 	return strings.Join(out, "\n")
 }
 
-// Lifecycle check that leaves matches inside the arguments of data sinks alone
+// lifecycleOutsideData checks lifecycle commands while ignoring matches inside passive data-sink arguments.
 func lifecycleOutsideData(text, profile string) bool {
 	return ContainsLifecycle(text, profile) && ContainsLifecycle(maskDataArguments(continuation.ReplaceAllString(text, " ")), profile)
 }
 
-// Lifecycle checks of the text alone: the commands it holds and launchctl submit
+// directLifecycle checks text directly for lifecycle commands and launchctl submit/bootstrap.
 func directLifecycle(text, profile string) bool {
 	return lifecycleOutsideData(text, profile) || ContainsLaunchctlSubmit(text)
 }
 
-// Largest script the walk reads, and how deep it follows scripts into scripts
+// Script size, recursion depth, and binary sniffing limits.
 const (
 	maxScriptBytes = 1024 * 1024
 	maxScriptDepth = 8
 	sniffBytes     = 4096
 )
 
-// Work one walk may do
+// Resource limits for a single lifecycle walk.
 const (
 	maxWalkBytes     = maxScriptBytes
 	maxWalkLines     = 16384
@@ -511,7 +509,7 @@ var (
 		{0xcf, 0xfa, 0xed, 0xfe}, {0xca, 0xfe, 0xba, 0xbe}, []byte("MZ"), []byte("!<arch>"), {0x1f, 0x8b}, []byte("PK\x03\x04")}
 )
 
-// What one walk over a command and the scripts it runs may still spend, and why it gave up
+// budget tracks remaining scan capacity and any fail-closed refusal reason during a walk.
 type budget struct {
 	bytes, lines, paths, remote int
 	refusal                     string
@@ -521,7 +519,7 @@ func newBudget() *budget {
 	return &budget{bytes: maxWalkBytes, lines: maxWalkLines, paths: maxWalkPaths, remote: maxRemoteReads}
 }
 
-// Charges the text, false when it doesn't fit
+// text charges text against the budget and returns false if any limit is exceeded.
 func (b *budget) text(text string) bool {
 	lines := strings.Count(text, "\n") + 1
 	if len(text) > b.bytes || lines > b.lines {
@@ -539,14 +537,14 @@ func (b *budget) text(text string) bool {
 
 func utf8Len(s string) int { return len([]rune(s)) }
 
-// Whether the text may go through the token checks on a fresh budget
+// WithinBudget reports whether text fits within a fresh lifecycle scan budget.
 func WithinBudget(text string) bool {
 	return newBudget().text(text)
 }
 
 func (b *budget) exhausted(what string, depth int) bool {
 	log.Warn().Str("what", what).Int("depth", depth).Msg("lifecycle guard scan budget exhausted, failing closed")
-	b.refusal = fmt.Sprintf("the scan budget was exhausted (%s at depth %d)", what, depth)
+	b.refusal = fmt.Sprintf("scan budget exhausted (%s at depth %d)", what, depth)
 	return true
 }
 
@@ -556,19 +554,19 @@ func (b *budget) unreadable(path, reason string) bool {
 	return true
 }
 
-// Why a script that runs was refused unread
+// unreadableReason explains why a referenced script could not be scanned.
 func unreadableReason(path string) string {
 	st, err := os.Stat(path)
 	switch {
 	case err != nil:
-		return fmt.Sprintf("`%s` could not be read", path)
+		return fmt.Sprintf("`%s` is unreadable", path)
 	case !st.Mode().IsRegular():
 		return fmt.Sprintf("`%s` is not a regular file", path)
 	}
-	return fmt.Sprintf("`%s` is larger than the scan cap (%d bytes) or the remaining walk budget", path, maxScriptBytes)
+	return fmt.Sprintf("`%s` exceeds the scan limit (%d bytes) or remaining budget", path, maxScriptBytes)
 }
 
-// Whether the path is in a macOS FileProvider folder, where opening a file whose content is kept only in the cloud can hang
+// cloudPath reports whether path is inside a macOS FileProvider directory where reading cloud-only files can hang.
 func cloudPath(path string) bool {
 	inside := func(p string) bool {
 		parts := strings.FieldsFunc(p, func(r rune) bool { return r == '/' || r == '\\' })
@@ -582,20 +580,20 @@ func cloudPath(path string) bool {
 	return inside(path) || strings.IndexByte(path, 0) < 0 && inside(fsx.Resolved(path))
 }
 
-// Candidate path anchored on the folder, left relative when there is no folder, false for none
+// candidate resolves word relative to cwd (leaving it relative if cwd is empty) and returns false on empty or NUL-containing input.
 func candidate(word, cwd string) (string, bool) {
 	if word == "" || strings.IndexByte(word, 0) >= 0 {
 		return "", false
 	}
 	path := fsx.ExpandHome(word)
-	// A relative path is anchored on the session's folder alone, never on the server's own
+	// Resolve relative paths only against the session's cwd, never the server process directory.
 	if filepath.IsAbs(path) || cwd == "" {
 		return path, true
 	}
 	return filepath.Join(cwd, path), true
 }
 
-// Scripts the word at index runs: sourced, given to a shell, or run by its path
+// scriptsAt returns script paths executed by the command at segment[index] (via source/., shell operand, or direct path).
 func scriptsAt(segment []string, index int, cwd string) []string {
 	if index >= len(segment) {
 		return nil
@@ -646,7 +644,7 @@ func scriptsAt(segment []string, index int, cwd string) []string {
 	return nil
 }
 
-// Scripts the command runs, read at the word itself and at the command its wrappers run
+// referencedScripts returns script paths referenced directly or behind wrapper commands.
 func referencedScripts(command, cwd string) []string {
 	var out []string
 	for _, segment := range lifecycleSegments(command) {
@@ -662,7 +660,7 @@ func referencedScripts(command, cwd string) []string {
 	return out
 }
 
-// Shell text the command hands a shell -c, su -c or env -S
+// shellPayloads extracts inline command strings passed to shell -c, su -c, runuser -c, or env -S.
 func shellPayloads(command string) []string {
 	var out []string
 	for _, segment := range lifecycleSegments(command) {
@@ -693,7 +691,7 @@ func shellPayloads(command string) []string {
 	return out
 }
 
-// Whether the bytes start like a compiled program, a shebang always counting as a script
+// binary reports whether data begins with a known executable/archive magic header (shebangs are treated as scripts).
 func binary(data []byte) bool {
 	if bytes.HasPrefix(data, []byte("#!")) {
 		return false
@@ -701,8 +699,7 @@ func binary(data []byte) bool {
 	return slices.ContainsFunc(binaryMagics, func(magic []byte) bool { return bytes.HasPrefix(data, magic) })
 }
 
-// Text of a regular file up to the limit, whether there was text, and whether it must be refused unread: folders hold nothing to scan,
-// devices, oversized files and files kept only in the cloud fail closed
+// readScript reads a regular script file up to limit bytes. Directories are ignored while devices, oversized files, and cloud paths fail closed.
 func readScript(path string, limit int) (string, bool, bool) {
 	limit = min(max(limit, 0), maxScriptBytes)
 	if cloudPath(path) {
@@ -742,8 +739,7 @@ func readScript(path string, limit int) (string, bool, bool) {
 	return terminal.Decode(bytes.ReplaceAll(data, []byte{0}, nil)), true, false
 }
 
-// Walk over the command, the shell text it carries and the scripts it runs. true when any of them stops or restarts the gateway, or when
-// one that runs can't be read
+// walk recursively inspects command, inline payloads, and referenced scripts for gateway lifecycle operations.
 func (b *budget) walk(command, cwd, profile string, depth int, visited map[string]bool, read func(string) (string, bool), runs bool) bool {
 	if !b.text(command) {
 		return runs && b.exhausted("text", depth)
@@ -774,11 +770,11 @@ func (b *budget) walk(command, cwd, profile string, depth int, visited map[strin
 		}
 	}
 	for _, s := range scripts {
-		// A script named from a folder the command gives none of is read where the command runs, through the backend alone
+		// Relative paths without a known cwd must be fetched via the remote backend.
 		unanchored := cwd == "" && !filepath.IsAbs(s.path)
 		if cloudPath(s.path) {
 			if s.runs {
-				return b.unreadable(s.path, fmt.Sprintf("`%s` lives on a cloud-synced path (iCloud Drive / ~/Library/CloudStorage) that the guard refuses to open", s.path))
+				return b.unreadable(s.path, fmt.Sprintf("`%s` is in a cloud-synced directory (iCloud Drive / ~/Library/CloudStorage) that cannot be safely opened", s.path))
 			}
 			continue
 		}
@@ -821,7 +817,7 @@ func (b *budget) walk(command, cwd, profile string, depth int, visited map[strin
 				text, present = "", false
 			case len(remote) > min(max(b.bytes, 0), maxScriptBytes):
 				if s.runs {
-					return b.unreadable(s.path, fmt.Sprintf("`%s` read from the backend exceeds the scan cap (%d bytes) or the remaining walk budget", s.path, maxScriptBytes))
+					return b.unreadable(s.path, fmt.Sprintf("`%s` from the backend exceeds the scan limit (%d bytes) or remaining budget", s.path, maxScriptBytes))
 				}
 				continue
 			default:
@@ -829,7 +825,7 @@ func (b *budget) walk(command, cwd, profile string, depth int, visited map[strin
 			}
 		}
 		if !present && unanchored && read == nil && s.runs {
-			return b.unreadable(s.path, fmt.Sprintf("`%s` is named from the folder the command runs in, which the guard was not given", s.path))
+			return b.unreadable(s.path, fmt.Sprintf("`%s` is a relative path without a known working directory", s.path))
 		}
 		if !present || text == "" {
 			continue
@@ -845,8 +841,8 @@ func (b *budget) walk(command, cwd, profile string, depth int, visited map[strin
 	return false
 }
 
-// Whether the command, or a script it runs, stops or restarts the gateway, and why the walk gave up when it failed closed. Read fetches a
-// script through the session's backend when it is not on this machine
+// ScanLifecycle reports whether command or any script it invokes stops or restarts the gateway for profile.
+// read fetches scripts via the session backend when unavailable locally, and refusal explains any fail-closed block.
 func ScanLifecycle(command, cwd, profile string, read func(string) (string, bool)) (unsafe bool, refusal string) {
 	b := newBudget()
 	defer func() {

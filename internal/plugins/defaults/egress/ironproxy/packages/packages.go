@@ -1,4 +1,4 @@
-// Tools the egress proxy runs: iron-proxy, its archive's release checksums checked and their GPG signature verified where gpg is
+// Package packages declares the iron-proxy binary package and verifies release checksums and GPG signatures.
 package packages
 
 import (
@@ -21,20 +21,20 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// Name of the iron-proxy package
+// IronProxy is the iron-proxy package name.
 const IronProxy = "iron-proxy"
 
-// Where iron-proxy is made and released, the one place every link to it and every download of it comes from
+// Upstream GitHub repository and release URLs for iron-proxy.
 const (
 	repository = "paradigmxyz/iron-proxy"
 	Repository = "https://github.com/" + repository
 	Releases   = Repository + "/releases"
 )
 
-// Signing key of iron-proxy's releases, pinned to the commit that published it
+// signingKey is the pinned GPG public key URL for iron-proxy releases.
 const signingKey = "https://raw.githubusercontent.com/" + repository + "/be5f255d0d9d10d8573bd65f480dd48a07772bf1/public-key.asc"
 
-// Folder of the staged entry the release's checksums, signature and key are kept in
+// provenance is the subdirectory storing release checksums, signatures, and the signing key.
 const provenance = ".provenance"
 
 //go:embed lock.json
@@ -53,7 +53,7 @@ func ironProxy(pin packages.Pin) packages.Package {
 		URLs: func(version, target string) ([]string, error) {
 			platform, arch, ok := strings.Cut(strings.TrimSuffix(target, "-musl"), "-")
 			if !ok || strings.Contains(arch, "-") {
-				return nil, fmt.Errorf("There is no download of iron-proxy for %s.", target)
+				return nil, fmt.Errorf("no iron-proxy download available for %s", target)
 			}
 			if arch == "x64" {
 				arch = "amd64"
@@ -67,7 +67,7 @@ func ironProxy(pin packages.Pin) packages.Package {
 	}
 }
 
-// Keeps a provenance file of the release beside the entry, extracts the archive itself
+// unpack copies release provenance files into .provenance and extracts the binary archive.
 func unpack(b *packages.Build, archive string) error {
 	name := filepath.Base(archive)
 	for _, suffix := range []string{".txt", ".sig", ".pem", ".asc"} {
@@ -85,17 +85,17 @@ func unpack(b *packages.Build, archive string) error {
 	return packages.Flatten(b.Dir)
 }
 
-// Checks the staged binary, that the release's checksums cover the pinned archive and that their signature verifies
+// stage verifies the extracted binary, archive checksum, and GPG signature.
 func stage(b *packages.Build) error {
 	bin := filepath.Join(b.Dir, "iron-proxy")
 	if info, err := os.Lstat(bin); err != nil || !info.Mode().IsRegular() {
-		return packages.Failure(IronProxy, "The program in its archive is not a regular file.", "")
+		return packages.Failure(IronProxy, "The extracted binary is not a regular file.", "")
 	}
 	if err := os.Chmod(bin, 0o755); err != nil {
 		return err
 	}
 	if len(b.Archives) == 0 {
-		return fmt.Errorf("The lock file has no %s archive for %s.", IronProxy, b.Target)
+		return fmt.Errorf("lock file has no %s archive for %s", IronProxy, b.Target)
 	}
 	archive := b.Archives[0]
 	data, err := os.ReadFile(filepath.Join(b.Dir, provenance, "checksums.txt"))
@@ -111,17 +111,17 @@ func stage(b *packages.Build) error {
 		}
 	}
 	if !found || expected != archive.SHA256 {
-		return packages.Failure(IronProxy, "The checksums of the release do not cover the pinned archive.", "")
+		return packages.Failure(IronProxy, "Release checksums do not match the pinned archive.", "")
 	}
 	return verify(b.Ctx, filepath.Join(b.Dir, provenance))
 }
 
-// Verifies the checksums' signature with the pinned key in a keyring of its own. Without gpg, or when the key does not import, the
-// checksum of the archive alone stays enforced
+// verify checks the checksums GPG signature using a temporary keyring.
+// If gpg is unavailable or key import fails, only the archive checksum is enforced.
 func verify(ctx context.Context, dir string) error {
 	gpg, err := exec.LookPath("gpg")
 	if err != nil {
-		log.Warn().Msg("gpg is not installed, so only the checksum of the iron-proxy archive is checked.")
+		log.Warn().Msg("gpg is not installed. Verifying iron-proxy archive checksum only.")
 		return nil
 	}
 	home, err := os.MkdirTemp("", "icebath-iron-signature-")
@@ -132,33 +132,33 @@ func verify(ctx context.Context, dir string) error {
 	args := []string{"--homedir", home, "--batch", "--no-tty"}
 	signature, key := filepath.Join(dir, "checksums.txt.asc"), filepath.Join(dir, "public-key.asc")
 	if !fsx.IsFile(signature) || !fsx.IsFile(key) {
-		return packages.Failure(IronProxy, "The pinned signature files are missing.", "")
+		return packages.Failure(IronProxy, "Pinned signature files are missing.", "")
 	}
 	code, err := gpgRun(ctx, gpg, append(args, "--import", key)...)
 	if err != nil {
 		return err
 	}
 	if code != 0 {
-		log.Warn().Msg("The signing key of iron-proxy could not be imported, so only the checksum of its archive is checked.")
+		log.Warn().Msg("Failed to import iron-proxy signing key. Verifying archive checksum only.")
 		return nil
 	}
 	if code, err = gpgRun(ctx, gpg, append(args, "--verify", signature, filepath.Join(dir, "checksums.txt"))...); err != nil {
 		return err
 	}
 	if code != 0 {
-		return packages.Failure(IronProxy, "Its GPG signature did not check out.", "")
+		return packages.Failure(IronProxy, "GPG signature verification failed.", "")
 	}
 	return nil
 }
 
-// Runs gpg with no input and its output swallowed, a minute at most, answering its exit status
+// gpgRun runs gpg non-interactively with a 1-minute timeout and returns its exit code.
 func gpgRun(ctx context.Context, gpg string, args ...string) (int, error) {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	cmd := proc.Helper(ctx, nil, append([]string{gpg}, args...)...)
 	_, err := cmd.CombinedOutput()
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return 0, fmt.Errorf("`%s` did not finish within 60 seconds.", strings.Join(cmd.Args, " "))
+		return 0, fmt.Errorf("`%s` timed out after 60 seconds", strings.Join(cmd.Args, " "))
 	}
 	if exit, ok := errors.AsType[*exec.ExitError](err); ok {
 		return proc.ExitCode(exit.ProcessState), nil

@@ -15,11 +15,11 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// Stop reasons as finish reasons
+// finishes maps Anthropic stop reasons to normalized finish reasons.
 var finishes = map[string]string{"end_turn": "stop", "tool_use": "tool_calls", "max_tokens": "length", "stop_sequence": "stop",
 	"refusal": "content_filter", "model_context_window_exceeded": "length"}
 
-// Name a tool call came back under, as the agent knows the tool
+// inbound maps a wire tool name back to the internal tool name.
 func (p *prepared) inbound(name string) string {
 	if p.subscription {
 		name = fromWire(name, p.known)
@@ -30,23 +30,21 @@ func (p *prepared) inbound(name string) string {
 	return name
 }
 
-// Reply of a Messages payload: its text, its thinking, its tool calls, and the blocks replayed with it. A payload with no content is
-// refused unless it ended its turn or was a refusal
+// normalize parses a Messages response payload and returns an empty-reply error if content is missing unexpectedly.
 func (c *client) normalize(p *prepared, message map[string]any, header http.Header, status int) (*provider.Response, error) {
 	content, ok := message["content"].([]any)
 	stop := transport.Text(message["stop_reason"])
 	if !ok || len(content) == 0 && stop != "end_turn" && stop != "refusal" {
-		return nil, p.refused.Empty("The provider sent back a reply with nothing in it. Send your message again.", nil)
+		return nil, p.refused.Empty("The provider returned an empty reply. Resend your message.", nil)
 	}
 	return c.replied(p, message, header, status), nil
 }
 
-// Reply of a Messages payload whatever content it holds, as normalize reads it, for an answer whose usage counts even when the output cap
-// left it no content, as a keep-alive replay's does
+// replied converts a Messages response payload into a provider.Response without rejecting empty content.
 func (c *client) replied(p *prepared, message map[string]any, header http.Header, status int) *provider.Response {
 	content, _ := message["content"].([]any)
 	stop := transport.Text(message["stop_reason"])
-	// Blocks before the last fallback block are the refused model's, whose tool calls are not made
+	// Ignore tool_use blocks emitted before a server-side fallback block.
 	edge := -1
 	for i, b := range content {
 		if kind(b) == "fallback" {
@@ -71,8 +69,7 @@ func (c *client) replied(p *prepared, message map[string]any, header http.Header
 				thoughts = append(thoughts, transport.Text(block["thinking"]))
 			}
 			if clean != nil {
-				// Readable thinking no signature seals is kept with the secrets in it masked as the reply's text is. A provider checks a signed
-				// block byte for byte, so it stays as it came
+				// Mask secrets in unsigned thinking text while keeping signed blocks intact for signature verification.
 				if clean["type"] == "thinking" && transport.Text(clean["signature"]) == "" {
 					clean["thinking"] = terminal.RedactReply(p.call.Config, transport.Text(clean["thinking"]))
 				}
@@ -132,7 +129,7 @@ func (c *client) replied(p *prepared, message map[string]any, header http.Header
 		if usage["speed"] == "fast" {
 			response.Usage.Tier = "fast"
 		}
-		// The provider re-expands signed thinking it gets back to the whole of it, so a replay costs the thinking the provider counted
+		// Record total reasoning tokens so future replays account for signed thinking expansion.
 		if signed {
 			reply.ReasoningTokens = response.Usage.Reasoning
 		}
@@ -140,8 +137,7 @@ func (c *client) replied(p *prepared, message map[string]any, header http.Header
 	return response
 }
 
-// Where a usage report splits the cache writes of its reply by the lifetime the provider keeps them for, by lifetime: the split of the
-// Messages API, and the split of the Responses API that a server speaking another API may pass on
+// writeSplits locates per-TTL cache write token counts in usage payloads.
 var writeSplits = map[string][]string{
 	"5m":  {"cache_creation", "ephemeral_5m_input_tokens"},
 	"1h":  {"cache_creation", "ephemeral_1h_input_tokens"},
@@ -149,7 +145,7 @@ var writeSplits = map[string][]string{
 	"12h": {"input_tokens_details", "cache_write_tokens_details", "ttl_12h_tokens"},
 }
 
-// writesOf returns the cache writes of a usage report at each lifetime the report names them for, none where it names no split
+// writesOf extracts per-TTL cache write counts from a usage object.
 func writesOf(usage map[string]any) provider.Writes {
 	var writes provider.Writes
 	for i, tier := range provider.WriteTiers {
@@ -165,9 +161,7 @@ func writesOf(usage map[string]any) provider.Writes {
 	return writes
 }
 
-// shortened learns that the provider keeps the model's prompt cache writes five minutes whatever lifetime a marker asks: a request whose
-// markers asked an hour got a reply that counts its cache writes at five minutes and none at an hour. Later requests for the model then
-// ask five minutes, which the provider keeps and prices
+// shortened detects when a provider downgrades 1h cache writes to 5m and records a 5m cache TTL remedy.
 func shortened(known *transport.Model, body map[string]any, usage *provider.Usage) {
 	if usage == nil || usage.Writes.Of(transportconfig.CacheShort) <= 0 || usage.Writes.Of(transportconfig.CacheLong) > 0 {
 		return
@@ -180,11 +174,10 @@ func shortened(known *transport.Model, body map[string]any, usage *provider.Usag
 	})
 	route := known.Route()
 	log.Info().Str("provider", route.Provider).Str("model", route.Model).
-		Msg("The provider kept a prompt cache write asked for an hour only five minutes, so later requests for the model ask five minutes")
+		Msg("Provider downgraded 1h prompt cache write to 5m; pinning cache TTL to 5m for this model")
 }
 
-// asksHour reports whether the cache markers of a body ask the provider to keep the prompt an hour, read where the planner places them: the
-// system blocks, the first two and the last four messages with their content blocks, and the last tool
+// asksHour reports whether any cache_control marker in the request asks for a 1h TTL.
 func asksHour(body map[string]any) bool {
 	messages, _ := body["messages"].([]any)
 	tools, _ := body["tools"].([]any)
@@ -202,8 +195,7 @@ func asksHour(body map[string]any) bool {
 	return false
 }
 
-// Tokens the reply spent thinking, as the usage names them in any of the shapes a server of the API reports: the whole thinking, never the
-// summary a reply shows. 0 when the usage names none
+// thinkingTokens extracts reasoning token counts from usage details.
 func thinkingTokens(usage map[string]any) int64 {
 	for _, path := range [][2]string{{"output_tokens_details", "thinking_tokens"}, {"output_tokens_details", "reasoning_tokens"},
 		{"completion_tokens_details", "reasoning_tokens"}} {
@@ -215,8 +207,7 @@ func thinkingTokens(usage map[string]any) int64 {
 	return 0
 }
 
-// The provider's own words for a refusal it answered with a success status: the explanation its stop details give, else the category of
-// the refusal. Empty when the stop details say neither
+// declined extracts a refusal explanation or category from stop_details.
 func declined(details any) string {
 	stop, _ := details.(map[string]any)
 	if explanation := strings.TrimSpace(transport.Text(stop["explanation"])); explanation != "" {

@@ -9,7 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// MinCacheable is the fewest prompt tokens a provider keeps a cache entry for
+// MinCacheable is the minimum prompt token count eligible for caching.
 const MinCacheable = 1024
 
 const (
@@ -17,7 +17,7 @@ const (
 	stopAction = "stop"
 )
 
-// Decision is one keep-alive priced in USD against the cache write it prevents
+// Decision compares a keep-alive refresh cost in USD against the cache write cost it prevents.
 type Decision struct {
 	Warm, Miss, Expected float64
 	Available, Within    bool
@@ -34,8 +34,8 @@ func (d Decision) Reason() string {
 	return "a refresh would cost more than the cache write it prevents"
 }
 
-// Evaluate prices a refresh of cached tokens, with uncached tokens past the last marker billed as input, against the rewrite it prevents.
-// spent is what the refreshes cost so far and observed what the last one was billed; a price that is not stated counts as zero
+// Evaluate compares a refresh (cached tokens at read rate plus uncached tail at input rate) against the prevented write cost.
+// spent is cumulative prior refresh spend, observed is the last billed refresh cost, and unstated prices default to zero.
 func Evaluate(price provider.Price, cached, uncached int64, spent, observed float64, output int64) Decision {
 	rates := price
 	if price.Above != nil && price.Threshold > 0 && cached+uncached > int64(price.Threshold) {
@@ -60,7 +60,7 @@ func Evaluate(price provider.Price, cached, uncached int64, spent, observed floa
 	return Decision{Warm: warm, Miss: miss, Expected: expected, Available: available, Within: within, Action: action}
 }
 
-// Delay returns how long after a write a keep-alive refreshes an entry that lives ttl, false when ttl leaves no ten second margin
+// Delay returns the keep-alive interval for ttl, or false if ttl does not leave a 10s margin.
 func Delay(ttl time.Duration) (time.Duration, bool) {
 	if ttl <= 10*time.Second {
 		return 0, false

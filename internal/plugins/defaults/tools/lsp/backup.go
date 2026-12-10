@@ -11,7 +11,7 @@ func registerBackup(registry *backup.Registry) {
 	registry.Register(kept{})
 }
 
-// The language servers installed for the profile, fetched again on any computer
+// Installed language servers are excluded from backup and reinstalled on each host.
 func (kept) Keeps(*config.Config) []backup.Kept {
 	return []backup.Kept{{Path: "lsp", Kind: backup.Never}}
 }

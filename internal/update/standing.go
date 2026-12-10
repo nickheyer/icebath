@@ -8,40 +8,40 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// How the updates of the install stand, as the Update page, the status and the doctor read them
+// Standing summarizes the current update status, channel, and pending tasks for an installation.
 type Standing struct {
 	Build   install.Build
 	Install install.Install
-	// Id of the install, as its channel record and its shared folder name it
+	// Installation ID used for channel records and shared cache paths.
 	ID string
-	// Channel it follows, whether a person chose it, and where it was chosen
+	// Channel configuration and selection source.
 	Channel string
 	Chosen  bool
 	From    string
 	Route   string
-	// Why the install does not update itself, empty when it does
+	// Refusal explains why self-update is blocked, if applicable.
 	Refusal string
-	// Kind of the refusal
+	// Internal refusal code.
 	code string
-	// What the last look found, false when it never looked
+	// Cached update check result.
 	Offer   Offer
 	Offered bool
-	// The update going on now in this process or another, as it says itself. Empty when none
+	// Active update description, if any.
 	Going string
-	// The last update, nil when none is kept
+	// Most recent update receipt, if available.
 	Last *Receipt
-	// Steps the last update still owes, and why each failed last or waits for the computer to be plugged in
+	// Pending post-update tasks and their failure or hold reasons.
 	Owed     []string
 	Failures map[string]string
-	// What an update left part way, empty when nothing
+	// Description of any interrupted update awaiting recovery.
 	Interrupted string
-	// How a release is checked
+	// Verification method used for updates.
 	Checked string
-	// The look for new versions is on
+	// Looking is true when background update checks are enabled.
 	Looking bool
 }
 
-// How the updates of the install stand now, read from disk without looking anything up
+// Standing loads the current update state from disk without making network requests.
 func (u *Updater) Standing() Standing {
 	in := install.Current()
 	s := Standing{Build: install.Running(), Install: in, ID: install.ID(), Route: route(in), Checked: install.Checked(),
@@ -54,7 +54,7 @@ func (u *Updater) Standing() Standing {
 	}
 	s.Offer, s.Offered = u.Offered()
 	if current, ok := u.Current(); ok {
-		s.Going = "This icebath is updating (" + current.ID + ")."
+		s.Going = "Update in progress (" + current.ID + ")."
 	} else if h, ok := running(s.ID); ok {
 		s.Going = h.said()
 	}
@@ -66,17 +66,16 @@ func (u *Updater) Standing() Standing {
 	return s
 }
 
-// Whether the install would update itself but can't write the folder of its program
+// Unwritable reports whether self-update is blocked only by program directory permissions.
 func (s Standing) Unwritable() bool {
 	return s.code == codeFolder
 }
 
-// What a user may pick to follow: stable and main, then the channels the archive lists. Why the archive could not be read, empty when
-// it was
+// Channels returns available update channels, including stable, main, and custom archive channels.
 func (u *Updater) Channels(ctx context.Context) ([]Channel, string) {
 	out := []Channel{
 		{Name: Stable, Title: "Stable", About: "The latest stable release"},
-		{Name: Main, Title: "Main", About: "Every build of the main branch, as soon as it is made"},
+		{Name: Main, Title: "Main", About: "Latest build from the main branch"},
 	}
 	r, err := parseRepo(u.repository(install.Current()))
 	if err != nil {
@@ -93,17 +92,17 @@ func (u *Updater) Channels(ctx context.Context) ([]Channel, string) {
 	return append(out, listed...), ""
 }
 
-// Updates of the install kept, newest first
+// History returns retained update receipts for this installation, newest first.
 func (u *Updater) History() []Receipt {
 	return readReceipts(u.receipts(), install.ID())
 }
 
-// The update of the id, or the one whose id starts with it. false when none or several
+// Receipt finds a receipt by exact ID or unique prefix.
 func (u *Updater) Receipt(id string) (Receipt, bool) {
 	return readReceipt(u.receipts(), id)
 }
 
-// What /version says: the build, how this icebath came here and what the last look for a newer one found, read from disk
+// Version returns the running build, installation source, and cached update check summary.
 func Version() []string {
 	b, in := install.Running(), install.Current()
 	lines := []string{b.Line()}
@@ -111,7 +110,7 @@ func Version() []string {
 	case in.Steward != "":
 		lines = append(lines, "Installed by "+in.Steward+".")
 	case in.Method == install.Checkout:
-		lines = append(lines, "Built in the source checkout at "+in.Checkout+".")
+		lines = append(lines, "Built from source checkout "+in.Checkout+".")
 	}
 	if o, ok := lastOffer(); ok {
 		lines = append(lines, o.Said())

@@ -1,6 +1,4 @@
-// Package app draws the backup screens. Backups is the page for the backup settings area. It lists the archives, creates, verifies and
-// restores an archive, imports an archive from a file and checks every database. Snapshots lists the quick snapshots and creates, restores
-// and removes them.
+// Package app implements the Backups and Snapshots UI screens.
 package app
 
 import (
@@ -28,7 +26,7 @@ const (
 	SnapshotsScreen = "snapshots"
 )
 
-// atSnapshots is the Backups screen argument that opens the Snapshots page from a Settings search
+// atSnapshots is the Screen argument that opens the Snapshots view from settings search.
 const atSnapshots = "snapshots"
 
 type screens struct{}
@@ -70,25 +68,24 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	}}
 }
 
-// restoring runs a backup restore for either an archive by its path or a snapshot by its ID
+// restoring executes a backup or snapshot restore job.
 type restoring struct {
 	kit     *tui.Kit
 	hub     *cards.Hub
 	service backupv1connect.BackupServiceClient
-	// title is the backup name that the job page and its questions show
+	// title is the backup name displayed in the job title and confirmation prompts.
 	title string
-	// request is the restore request with the choices that the user made so far
+	// request holds the restore parameters accumulated from user prompts.
 	request *backupv1.RestoreRequest
-	// ended runs after a restore ends, for example to read a list again
+	// ended runs after the restore completes (for example, to refresh the list).
 	ended func() tea.Cmd
 }
 
-// run runs the restore on a job page and shows its progress, then its result. A backup that another installation signed, or that has no
-// signature, asks the user once. Other active windows on its profiles also ask the user once. After the user agrees, the restore runs again
+// run executes the restore on a job page, prompting once for untrusted backups or active terminals.
 func (r *restoring) run() tea.Cmd {
 	var done *backupv1.Done
 	return r.kit.Job(r.hub, "Restore "+r.title, func(out tui.Output) tui.Outcome {
-		out.Status("Starting the restore")
+		out.Status("Starting restore")
 		stream, err := r.service.Restore(r.kit.Env.Ctx, r.request)
 		if err != nil {
 			return tui.Outcome{Err: err}
@@ -102,7 +99,7 @@ func (r *restoring) run() tea.Cmd {
 			}
 		})
 		if outcome.Err == nil && done == nil {
-			outcome.Err = errors.New("The restore ended without a result.")
+			outcome.Err = errors.New("Restore ended without a result.")
 		}
 		switch {
 		case done == nil:
@@ -128,7 +125,7 @@ func (r *restoring) run() tea.Cmd {
 	})
 }
 
-// told shows a long task event on the job page
+// told writes a restore progress event to the job output.
 func told(out tui.Output, event *backupv1.Event) {
 	switch kind := event.GetKind().(type) {
 	case *backupv1.Event_Line:
@@ -140,7 +137,7 @@ func told(out tui.Output, event *backupv1.Event) {
 	}
 }
 
-// restored shows the restore result on the job page
+// restored renders the restore outcome summary on the job page.
 func restored(out tui.Output, done *backupv1.Done, outcome *tui.Outcome) {
 	switch {
 	case done.GetUntrusted():

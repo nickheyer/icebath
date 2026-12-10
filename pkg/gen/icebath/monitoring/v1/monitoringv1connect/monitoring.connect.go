@@ -76,16 +76,15 @@ var (
 
 // MonitoringServiceClient is a client for the icebath.monitoring.v1.MonitoringService service.
 type MonitoringServiceClient interface {
-	// How the export and the scrape stand: what is sent where, how each signal went last, the events waiting and dropped, what keeps the
-	// export from being whole, what every request says of the process, and the ids what a user named leaves this computer as
+	// Returns telemetry export and /metrics scrape status, signal delivery stats, queue state, configuration issues, resource attributes, and anonymous IDs.
 	Overview(context.Context, *v1.OverviewRequest) (*v1.OverviewResponse, error)
-	// The measures of this icebath as they stand now
+	// Returns current in-process metrics.
 	Measures(context.Context, *v1.MeasuresRequest) (*v1.MeasuresResponse, error)
-	// The events told lately, the newest last
+	// Returns recent telemetry events in chronological order (newest last).
 	Events(context.Context, *v1.EventsRequest) (*v1.EventsResponse, error)
-	// Sends what the export would send now, once, whether the export is on or not, and says how each signal went
+	// Sends a one-shot test export for each signal regardless of export enabled state and reports results.
 	Test(context.Context, *v1.TestRequest) (*v1.TestResponse, error)
-	// The token /metrics takes, made and kept when none is set
+	// Returns the /metrics bearer token, generating and persisting one if unset.
 	Token(context.Context, *v1.TokenRequest) (*v1.TokenResponse, error)
 }
 
@@ -98,16 +97,15 @@ func NewMonitoringServiceClient(client *connect.Client) MonitoringServiceClient 
 // MonitoringServiceHandler is an implementation of the icebath.monitoring.v1.MonitoringService
 // service.
 type MonitoringServiceHandler interface {
-	// How the export and the scrape stand: what is sent where, how each signal went last, the events waiting and dropped, what keeps the
-	// export from being whole, what every request says of the process, and the ids what a user named leaves this computer as
+	// Returns telemetry export and /metrics scrape status, signal delivery stats, queue state, configuration issues, resource attributes, and anonymous IDs.
 	Overview(context.Context, *v1.OverviewRequest) (*v1.OverviewResponse, error)
-	// The measures of this icebath as they stand now
+	// Returns current in-process metrics.
 	Measures(context.Context, *v1.MeasuresRequest) (*v1.MeasuresResponse, error)
-	// The events told lately, the newest last
+	// Returns recent telemetry events in chronological order (newest last).
 	Events(context.Context, *v1.EventsRequest) (*v1.EventsResponse, error)
-	// Sends what the export would send now, once, whether the export is on or not, and says how each signal went
+	// Sends a one-shot test export for each signal regardless of export enabled state and reports results.
 	Test(context.Context, *v1.TestRequest) (*v1.TestResponse, error)
-	// The token /metrics takes, made and kept when none is set
+	// Returns the /metrics bearer token, generating and persisting one if unset.
 	Token(context.Context, *v1.TokenRequest) (*v1.TokenResponse, error)
 }
 

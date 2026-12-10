@@ -28,28 +28,28 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Band of X display numbers screens of this machine take
+// X11 display number range allocated for local desktops.
 const (
 	displayMin = 20
 	displayMax = 89
 )
 
-// How long a start waits for the launcher to publish, on this machine and in a sandbox
+// Startup wait timeouts for local and sandbox launchers.
 const (
 	DefaultWait = 15 * time.Second
 	sandboxWait = 20 * time.Second
 )
 
-// A user's hold on an idle screen counts as abandoned after this many idle windows, ten minutes at the least
+// Thresholds for treating an idle human lease as abandoned.
 const (
 	abandonedWindows = 4
 	abandonedMin     = 10 * time.Minute
 )
 
-// Programs a screen on this machine needs
+// Required lists binaries needed on PATH for a local desktop.
 var Required = []string{"Xvnc", "xfwm4", "xfce4-panel", "xfdesktop", "xfsettingsd", "dbus-run-session", "xauth", "xdpyinfo", "setxkbmap", "xprop"}
 
-// Packages each package manager installs a screen from
+// Packages maps supported package managers to desktop dependencies.
 var Packages = map[string][]string{
 	"apt": {"tigervnc-standalone-server", "xfce4-panel", "xfwm4", "xfdesktop4", "xfce4-settings", "xfce4-terminal", "dbus-x11", "x11-xserver-utils",
 		"x11-utils", "x11-xkb-utils", "xauth", "fonts-dejavu-core"},
@@ -59,15 +59,15 @@ var Packages = map[string][]string{
 		"xorg-xdpyinfo", "xorg-xprop", "xorg-xauth", "xorg-setxkbmap", "ttf-dejavu"},
 }
 
-// Folder of the profile's screen state
+// StateDir returns the profile's desktop state directory.
 func StateDir(cfg *config.Config) string {
 	return filepath.Join(cfg.ProfileDir(cfg.Profile()), "bot-desktop")
 }
 
-// Name of the file in the folder of the screen state that the launcher of the desktop writes its output to
+// LauncherLog is the launcher output filename inside StateDir.
 const LauncherLog = "launcher.log"
 
-// Whether screens run here: Linux only
+// Supported reports whether local desktops are supported on this OS (Linux only).
 func Supported() bool { return runtime.GOOS == "linux" }
 
 func which(name string) string {
@@ -78,7 +78,7 @@ func which(name string) string {
 	return found
 }
 
-// Programs of a screen missing from PATH
+// Missing returns Required binaries not found on PATH.
 func Missing() []string {
 	var out []string
 	for _, b := range Required {
@@ -89,7 +89,7 @@ func Missing() []string {
 	return out
 }
 
-// Package manager of the machine, apt, dnf or pacman, empty for none
+// Manager returns the host's package manager (apt, dnf, or pacman), or empty if none.
 func Manager() string {
 	for _, m := range []string{"apt-get", "dnf", "pacman"} {
 		if which(m) != "" {
@@ -99,7 +99,7 @@ func Manager() string {
 	return ""
 }
 
-// Install command as a user types it here, sudo first unless root. Empty without a package manager
+// InstallCommand returns the shell command to install desktop packages, or empty if unavailable.
 func InstallCommand() string {
 	m := Manager()
 	if m == "" {
@@ -117,47 +117,47 @@ func InstallCommand() string {
 	return "sudo " + body
 }
 
-// Whether the install could succeed here: a package manager, and root or sudo
+// Installable reports whether desktop packages can be installed on this host.
 func Installable() bool {
 	return Manager() != "" && (root() || which("sudo") != "")
 }
 
-// What the profile's screen is: whether it can run and is installed, running and where, who holds it, and what keeps it from starting
+// Status describes the current state of a profile's desktop.
 type Status struct {
 	Profile   string
 	Supported bool
 	Installed bool
 	Missing   []string
 	Running   bool
-	// Launcher process, zero for none
+	// Launcher PID, or 0 if not running.
 	PID      int
 	Display  string
 	Socket   string
 	Geometry string
-	// Command that installs what is missing
+	// Command to install missing dependencies.
 	Install string
-	// Chromium the screen runs
+	// Resolved Chromium binary for the desktop.
 	Browser string
-	// Why it cannot start now
+	// Startup blocker reason, if any.
 	Blocker string
-	// Free memory and its limit in MB, -1 when unknown
+	// Available and limit memory in MB (-1 if unknown).
 	Available, Limit int
-	// gateway, or terminal:<backend>
+	// Placement target ("gateway" or "terminal:<backend>").
 	Placement string
-	// Title of the place of the agent's commands it runs in, for a screen in their sandbox
+	// Sandbox backend title when running inside a sandbox.
 	Sandbox string
-	// Image change of the sandbox it waits on, nil for none
+	// Pending sandbox image switch prompt, if any.
 	Switch *terminal.Switch
 	Lease  Lease
 }
 
-// A launcher process by its pid and start time
+// launcher identifies a launcher process by PID and start time.
 type launcher struct {
 	pid  int
 	born int64
 }
 
-// Launcher launcher.pid names, alive or not
+// recorded reads the PID and start time from launcher.pid.
 func recorded(cfg *config.Config) (launcher, bool) {
 	raw, _ := trimmed(filepath.Join(StateDir(cfg), "launcher.pid"))
 	pidText, bornText, _ := strings.Cut(raw, " ")
@@ -169,7 +169,7 @@ func recorded(cfg *config.Config) (launcher, bool) {
 	return launcher{pid, born}, true
 }
 
-// Live launcher launcher.pid names, still the process started then
+// live verifies that the recorded launcher process is still running.
 func live(cfg *config.Config) (launcher, bool) {
 	l, ok := recorded(cfg)
 	if !ok || !terminal.Alive(l.pid) {
@@ -181,7 +181,7 @@ func live(cfg *config.Config) (launcher, bool) {
 	return l, true
 }
 
-// Pid in the X lock of a display
+// xLock reads the PID from an X11 display lock file.
 func xLock(num int) (int, bool) {
 	raw, ok := trimmed(fmt.Sprintf("/tmp/.X%d-lock", num))
 	if !ok {
@@ -191,7 +191,7 @@ func xLock(num int) (int, bool) {
 	return pid, err == nil
 }
 
-// Whether the abstract X socket of the display is bound
+// xBound reports whether the abstract X11 Unix socket for num is bound.
 func xBound(num int) bool {
 	raw, ok := trimmed("/proc/net/unix")
 	if !ok {
@@ -206,13 +206,13 @@ func xBound(num int) bool {
 	return false
 }
 
-// Whether a live X server owns the display through its lock or its bound socket
+// displayTaken reports whether an active X server owns display num.
 func displayTaken(num int) bool {
 	pid, ok := xLock(num)
 	return ok && terminal.Alive(pid) || xBound(num)
 }
 
-// Kills the X server a dead launcher left behind when it is provably the profile's, whether something was signalled
+// reapOrphan stops a leftover Xvnc server from a dead launcher and cleans up state files.
 func reapOrphan(cfg *config.Config, dir string) bool {
 	sock := filepath.Join(dir, "rfb.sock")
 	ours := func(argv []string) bool {
@@ -244,7 +244,7 @@ func reapOrphan(cfg *config.Config, dir string) bool {
 	if !ownGroup && !ours(terminal.Cmdline(pid)) {
 		return false
 	}
-	log.Warn().Msgf("Bot Desktop launcher is gone but its X server (pid %d) survived on :%s; reaping", pid, cmp.Or(display, "?"))
+	log.Warn().Msgf("Agent desktop launcher exited, but X server (pid %d) is still running on :%s; stopping it", pid, cmp.Or(display, "?"))
 	if !ownGroup {
 		group = 0
 	}
@@ -258,8 +258,7 @@ func reapOrphan(cfg *config.Config, dir string) bool {
 	return true
 }
 
-// SIGTERM to the group, or the lone process without one, SIGKILL to what is left after the grace, and a second at most for it to go. A
-// launcher this process started is reaped by the goroutine that waits for it, any other by the process it was handed to
+// stopGroup sends SIGTERM, then SIGKILL after grace, to the process group or PID.
 func stopGroup(group, pid int, grace time.Duration) {
 	gone := func() bool {
 		if group == 0 {
@@ -292,7 +291,7 @@ func stopGroup(group, pid int, grace time.Duration) {
 	}
 }
 
-// Lock taken across the machine while a display number is picked and claimed
+// allocLock returns the lock file path used when allocating a local display number.
 func allocLock() string {
 	base := os.Getenv("XDG_RUNTIME_DIR")
 	if base == "" {
@@ -302,13 +301,12 @@ func allocLock() string {
 	return filepath.Join(base, "icebath-bot-desktop-alloc.lock")
 }
 
-// Files the screens keep outside the folders of the profiles, which every icebath of the computer shares: the lock taken while a display is
-// picked
+// Shared returns host-level desktop state files shared across profiles.
 func Shared() []string {
 	return []string{allocLock()}
 }
 
-// Display the profile had when no other server holds it, otherwise the first free one in the band
+// pickDisplay returns the profile's previous display if free, or the next available display in range.
 func pickDisplay(cfg *config.Config) (int, error) {
 	raw, _ := trimmed(filepath.Join(StateDir(cfg), "display"))
 	if num, err := strconv.Atoi(raw); err == nil && !displayTaken(num) {
@@ -319,12 +317,10 @@ func pickDisplay(cfg *config.Config) (int, error) {
 			return num, nil
 		}
 	}
-	return 0, errors.New("Every display number the agent desktop may use is taken. Stop another desktop or X server, then try again.")
+	return 0, errors.New("No free display numbers available for the agent desktop. Stop another desktop or X server and try again.")
 }
 
-// Variables of base with the running screen's DISPLAY, XAUTHORITY and bus merged in and WAYLAND_DISPLAY dropped, so a program started
-// with them opens on the screen. Base unchanged while it is down. Base is the environment of the program for the profile, such as its
-// ChildEnv
+// Env returns a clone of base merged with the running desktop's DISPLAY, XAUTHORITY, and D-Bus variables (with WAYLAND_DISPLAY removed).
 func (d *Desktop) Env(ctx context.Context, cfg *config.Config, base map[string]string) map[string]string {
 	out := maps.Clone(base)
 	if out == nil {
@@ -332,7 +328,7 @@ func (d *Desktop) Env(ctx context.Context, cfg *config.Config, base map[string]s
 	}
 	published, err := d.Published(ctx, cfg)
 	if err != nil {
-		log.Debug().Err(err).Msg("Bot Desktop: published variables unreadable")
+		log.Debug().Err(err).Msg("Agent desktop: published variables unreadable")
 	}
 	if len(published) > 0 {
 		d.Touch(cfg)
@@ -342,8 +338,7 @@ func (d *Desktop) Env(ctx context.Context, cfg *config.Config, base map[string]s
 	return out
 }
 
-// Brings the screen up ahead of a tool that drives it: one in the sandbox always, one on this machine when auto_start allows. A failure
-// only logged, for the tool to report
+// Ready ensures the desktop is started if running in a sandbox or if auto-start is enabled.
 func (d *Desktop) Ready(ctx context.Context, cfg *config.Config) {
 	if published, _ := d.Published(ctx, cfg); published["DISPLAY"] != "" {
 		d.Touch(cfg)
@@ -354,7 +349,7 @@ func (d *Desktop) Ready(ctx context.Context, cfg *config.Config) {
 		return
 	case Terminal:
 		if _, err := d.Start(ctx, cfg, DefaultWait); err != nil {
-			log.Info().Msg("Bot Desktop sandbox start deferred to the tool: " + err.Error())
+			log.Info().Msg("Agent desktop sandbox start deferred to tool: " + err.Error())
 		}
 		return
 	}
@@ -362,12 +357,11 @@ func (d *Desktop) Ready(ctx context.Context, cfg *config.Config) {
 		return
 	}
 	if _, err := d.Start(ctx, cfg, DefaultWait); err != nil {
-		log.Info().Msg("Bot Desktop auto-start skipped: " + err.Error())
+		log.Info().Msg("Agent desktop auto-start skipped: " + err.Error())
 	}
 }
 
-// Where the browser or driver about to start runs, gateway or terminal, a sandbox screen that is down started first. An error saying why
-// for a refused placement
+// Place returns the desktop placement target, starting a sandbox desktop first if needed.
 func (d *Desktop) Place(ctx context.Context, cfg *config.Config) (string, error) {
 	where := d.Resolve(cfg)
 	switch where.Where {
@@ -394,7 +388,7 @@ func (d *Desktop) Place(ctx context.Context, cfg *config.Config) (string, error)
 	return Terminal, nil
 }
 
-// A Linux machine with no display of its own, the packages there and bot_desktop.auto_start on
+// autoStart reports whether local headless auto-start is enabled and prerequisites are met.
 func (d *Desktop) autoStart(cfg *config.Config) bool {
 	if !Supported() || os.Getenv("DISPLAY") != "" || os.Getenv("WAYLAND_DISPLAY") != "" || len(Missing()) > 0 {
 		return false
@@ -402,7 +396,7 @@ func (d *Desktop) autoStart(cfg *config.Config) bool {
 	return cfg.GetBool(bdconfig.AutoStart)
 }
 
-// Notes that the screen was just used, which keeps it from the idle stop, and watches it from now
+// Touch updates the desktop activity timestamp and starts watching the profile.
 func (d *Desktop) Touch(cfg *config.Config) {
 	d.watch(cfg)
 	path := filepath.Join(StateDir(cfg), "activity")
@@ -413,7 +407,7 @@ func (d *Desktop) Touch(cfg *config.Config) {
 	}
 }
 
-// When the screen was last used, its publish standing in, false when neither is known
+// lastUse returns the latest activity or publish timestamp for cfg.
 func lastUse(cfg *config.Config) (time.Time, bool) {
 	for _, name := range []string{"activity", "env"} {
 		if st, err := os.Stat(filepath.Join(StateDir(cfg), name)); err == nil {
@@ -423,7 +417,7 @@ func lastUse(cfg *config.Config) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-// How long since the screen was last used, its publish standing in, false when neither is known
+// idle returns the duration since the desktop was last used.
 func idle(cfg *config.Config) (time.Duration, bool) {
 	used, known := lastUse(cfg)
 	if !known {
@@ -432,7 +426,7 @@ func idle(cfg *config.Config) (time.Duration, bool) {
 	return max(0, time.Since(used)), true
 }
 
-// How long the screen has been idle when it is due for the idle stop now. false when it is not
+// idleDue reports how long the desktop has been idle if it is eligible for an idle stop.
 func (d *Desktop) idleDue(ctx context.Context, cfg *config.Config) (time.Duration, bool) {
 	limit := cfg.GetDuration(bdconfig.IdleStop)
 	running, err := d.Running(ctx, cfg)
@@ -449,7 +443,7 @@ func (d *Desktop) idleDue(ctx context.Context, cfg *config.Config) (time.Duratio
 	return unused, true
 }
 
-// Stops the screen idle past its limit that no live hold of a user keeps, handing an abandoned hold back. Whether it stopped
+// StopIfIdle stops the desktop if idle past its timeout and releases any abandoned human lease.
 func (d *Desktop) StopIfIdle(ctx context.Context, cfg *config.Config) (bool, error) {
 	unused, due := d.idleDue(ctx, cfg)
 	if !due {
@@ -461,7 +455,7 @@ func (d *Desktop) StopIfIdle(ctx context.Context, cfg *config.Config) (bool, err
 		_, due := d.idleDue(ctx, cfg)
 		return due
 	}
-	log.Info().Msgf("Bot Desktop for profile %s idle for %.0f min; stopping", cfg.Profile(), unused.Minutes())
+	log.Info().Msgf("Agent desktop for profile %s idle for %.0f min; stopping", cfg.Profile(), unused.Minutes())
 	stopped, err := d.Stop(ctx, cfg, still)
 	if err != nil || !stopped {
 		return false, err
@@ -469,13 +463,13 @@ func (d *Desktop) StopIfIdle(ctx context.Context, cfg *config.Config) (bool, err
 	if held.Holder == Human {
 		epoch := held.Epoch
 		if _, err := d.Release(cfg, Handback{Viewer: held.Viewer, Epoch: &epoch}); err != nil {
-			log.Warn().Msgf("Bot Desktop for profile %s stopped, but its abandoned lease was not released: %s", cfg.Profile(), err)
+			log.Warn().Msgf("Agent desktop for profile %s stopped, but its abandoned lease was not released: %s", cfg.Profile(), err)
 		}
 	}
 	return true, nil
 }
 
-// Variables the screen published once its bus was up, none while it is down
+// Published returns the environment variables published by the running desktop.
 func (d *Desktop) Published(ctx context.Context, cfg *config.Config) (map[string]string, error) {
 	if m := readMarker(cfg); m != nil {
 		published := map[string]string{}
@@ -493,7 +487,7 @@ func (d *Desktop) Published(ctx context.Context, cfg *config.Config) (map[string
 	return localPublished(cfg, alive), nil
 }
 
-// Variables the launcher of this machine published while it lives, none while it is down
+// localPublished reads the published env file while the local launcher is alive.
 func localPublished(cfg *config.Config, alive bool) map[string]string {
 	if !alive {
 		return map[string]string{}
@@ -505,7 +499,7 @@ func localPublished(cfg *config.Config, alive bool) map[string]string {
 	return parseEnv(raw)
 }
 
-// Socket of this machine a viewer reaches the screen through, empty while it is down or in a sandbox
+// Socket returns the local VNC socket path, or empty if stopped or sandboxed.
 func Socket(cfg *config.Config) string {
 	if readMarker(cfg) != nil {
 		return ""
@@ -514,7 +508,7 @@ func Socket(cfg *config.Config) string {
 	return localSocket(cfg, alive)
 }
 
-// Socket of the screen of this machine while its launcher lives, empty while it is down
+// localSocket returns the local VNC socket path if the launcher is alive.
 func localSocket(cfg *config.Config, alive bool) string {
 	if !alive {
 		return ""
@@ -526,7 +520,7 @@ func localSocket(cfg *config.Config, alive bool) string {
 	return sock
 }
 
-// Whether the sandbox a marker names still holds the screen, a marker of a sandbox that is gone dropped
+// sandboxRunning checks whether a sandbox desktop marker still has a live sandbox.
 func (d *Desktop) sandboxRunning(ctx context.Context, cfg *config.Config) (bool, error) {
 	m := readMarker(cfg)
 	if m == nil {
@@ -542,7 +536,7 @@ func (d *Desktop) sandboxRunning(ctx context.Context, cfg *config.Config) (bool,
 	return false, dropMarker(cfg)
 }
 
-// Runs work on the environment the marked screen lives in, attached again when its sandbox is alive. nil environment when there is none
+// owned runs work against the marked sandbox environment, reconnecting if alive.
 func (d *Desktop) owned(ctx context.Context, cfg *config.Config, work func(env terminal.Environment) error) error {
 	m := readMarker(cfg)
 	if m == nil {
@@ -551,7 +545,7 @@ func (d *Desktop) owned(ctx context.Context, cfg *config.Config, work func(env t
 	return d.sandbox(ctx, cfg, d.markerAlive(cfg, m), work)
 }
 
-// Whether the screen published a display
+// Running reports whether the desktop has published a DISPLAY.
 func (d *Desktop) Running(ctx context.Context, cfg *config.Config) (bool, error) {
 	published, err := d.Published(ctx, cfg)
 	return published["DISPLAY"] != "", err
@@ -562,8 +556,7 @@ func geometry(cfg *config.Config) string {
 	return strings.TrimSpace(cfg.GetString(bdconfig.Geometry))
 }
 
-// Status of the profile's screen, the sandbox's when it lives there. The launcher of a screen of this machine is looked at once, and what it
-// published and its socket read by what that look found
+// Status returns the current desktop status for cfg.
 func (d *Desktop) Status(ctx context.Context, cfg *config.Config) (Status, error) {
 	where := d.Resolve(cfg)
 	if where.Where == Terminal || readMarker(cfg) != nil {
@@ -599,7 +592,7 @@ func (d *Desktop) Status(ctx context.Context, cfg *config.Config) (Status, error
 	return st, nil
 }
 
-// Status of a screen placed in the sandbox, what it has known once the sandbox exists
+// sandboxStatus returns the status of a desktop placed in a sandbox.
 func (d *Desktop) sandboxStatus(ctx context.Context, cfg *config.Config, where Placement) (Status, error) {
 	missing, published := []string{}, map[string]string{}
 	err := d.owned(ctx, cfg, func(env terminal.Environment) error {
@@ -620,20 +613,20 @@ func (d *Desktop) sandboxStatus(ctx context.Context, cfg *config.Config, where P
 		st.Sandbox = backend.Title
 	}
 	if len(missing) > 0 {
-		st.Blocker = fmt.Sprintf("The sandbox where the agent's commands run lacks %s. %s Or set Location in /desktop to "+
-			"Local.", strings.Join(missing, ", "), d.imageAdvice(cfg, where.Backend))
+		st.Blocker = fmt.Sprintf("The command sandbox is missing %s. %s Or set Location in /desktop to Local.",
+			strings.Join(missing, ", "), d.imageAdvice(cfg, where.Backend))
 		if backend, ok := d.terminal.Named(cfg, where.Backend); ok && backend.Switch != nil {
 			if sw := backend.Switch(cfg); sw != nil {
 				st.Switch = sw
-				st.Blocker = fmt.Sprintf("Your sandbox still runs %s, which has no desktop. Switch it to %s. The files in /root and /workspace "+
-					"stay, and packages installed inside it come back when they are needed.", sw.Current, sw.Target)
+				st.Blocker = fmt.Sprintf("Your sandbox is still using %s, which does not include a desktop. Switch to %s. Files in /root and /workspace "+
+					"are preserved, and installed packages will reinstall when needed.", sw.Current, sw.Target)
 			}
 		}
 	}
 	return st, nil
 }
 
-// Starts the profile's screen, one already up kept, waiting for the launcher to publish
+// Start launches the desktop for cfg if not already running and waits for it to publish.
 func (d *Desktop) Start(ctx context.Context, cfg *config.Config, wait time.Duration) (Status, error) {
 	d.watch(cfg)
 	where := d.Resolve(cfg)
@@ -643,17 +636,17 @@ func (d *Desktop) Start(ctx context.Context, cfg *config.Config, wait time.Durat
 	case where.Where == Terminal:
 		return d.startInSandbox(ctx, cfg, wait)
 	case !Supported():
-		return Status{}, errors.New("The agent desktop works only when icebath runs on Linux.")
+		return Status{}, errors.New("The agent desktop is only supported on Linux.")
 	}
 	if missing := Missing(); len(missing) > 0 {
-		need := "The agent desktop needs " + strings.Join(missing, ", ") + " on this computer"
+		need := "The agent desktop requires " + strings.Join(missing, ", ") + " on this computer"
 		switch {
 		case Manager() == "":
-			return Status{}, errors.New(need + ", and apt, dnf and pacman are all missing, so icebath can't install them. " +
-				"Install TigerVNC (Xvnc) and the Xfce core with your Linux distribution's tools.")
+			return Status{}, errors.New(need + ", and apt, dnf, and pacman are unavailable, so icebath cannot install them. " +
+				"Install TigerVNC (Xvnc) and the Xfce core using your distribution's package manager.")
 		case !Installable():
-			return Status{}, errors.New(need + ", and icebath cannot install them, because it runs without root and there is no sudo. In the " +
-				"published Docker image the packages must be built in, so this needs a newer image rather than an install.")
+			return Status{}, errors.New(need + ", and icebath cannot install them without root or sudo. In a " +
+				"Docker image, install these packages during the image build.")
 		}
 		return Status{}, errors.New(need + ". Install them with: " + InstallCommand())
 	}
@@ -682,7 +675,7 @@ func (d *Desktop) Start(ctx context.Context, cfg *config.Config, wait time.Durat
 		return Status{}, errors.New(reason)
 	}
 	if mem.Available >= 0 && mem.Available < tight(floor) {
-		log.Warn().Msgf("Agent desktop starting with %d MB available. A browser with a few pages open can use most of that.", mem.Available)
+		log.Warn().Msgf("Agent desktop starting with %d MB available; opening browser tabs may consume most of it.", mem.Available)
 	}
 	if _, ok := live(cfg); !ok {
 		reapOrphan(cfg, dir)
@@ -697,12 +690,12 @@ func (d *Desktop) Start(ctx context.Context, cfg *config.Config, wait time.Durat
 	return st, err
 }
 
-// A launch that failed, after which the display claimed is let go
+// launchError marks a startup failure so the claimed display file is cleaned up.
 type launchError struct{ message string }
 
 func (e *launchError) Error() string { return e.message }
 
-// Starts the launcher holding the machine's display lock until Xvnc claims its number, then waits for it to publish
+// spawn starts the local launcher under the display allocation lock and waits for it to publish.
 func (d *Desktop) spawn(ctx context.Context, cfg *config.Config, dir string, wait time.Duration) (Status, error) {
 	unlockAlloc, err := fsx.Lock(ctx, allocLock(), -1)
 	if err != nil {
@@ -746,11 +739,11 @@ func (d *Desktop) spawn(ctx context.Context, cfg *config.Config, dir string, wai
 	})
 	if exe, profile, ok := d.dock(cfg); ok {
 		if err := seed(profile); err != nil {
-			return Status{}, fmt.Errorf("The settings that keep the browser on the agent desktop from contacting its maker could not be written to %s: %w", profile, err)
+			return Status{}, fmt.Errorf("Failed to write quiet browser preferences to %s: %w", profile, err)
 		}
 		env["ICEBATH_BD_BROWSER_EXEC"], env["ICEBATH_BD_BROWSER_EXEC_LINE"] = exe, execLine(exe, profile, browser.Bypass())
 	}
-	// What the launcher of the desktop writes, which outlives icebath, what the one before wrote turned over first
+	// Capture launcher output in a rotated log file.
 	logPath := filepath.Join(dir, LauncherLog)
 	logFile, err := logs.Capture(cfg, logPath)
 	if err != nil {
@@ -788,13 +781,13 @@ func (d *Desktop) spawn(ctx context.Context, cfg *config.Config, dir string, wai
 		select {
 		case <-exited:
 			data, _ := os.ReadFile(logPath)
-			return Status{}, &launchError{fmt.Sprintf("The agent desktop stopped as it started, with exit code %d:\n%s", cmd.ProcessState.ExitCode(), strings.TrimSpace(text(data)))}
+			return Status{}, &launchError{fmt.Sprintf("The agent desktop exited during startup with code %d:\n%s", cmd.ProcessState.ExitCode(), strings.TrimSpace(text(data)))}
 		default:
 		}
 		_, envErr := os.Stat(envFile)
 		_, sockErr := os.Stat(filepath.Join(dir, "rfb.sock"))
 		if envErr == nil && sockErr == nil {
-			log.Info().Msgf("Bot Desktop for profile %s up on :%d", cfg.Profile(), num)
+			log.Info().Msgf("Agent desktop for profile %s started on :%d", cfg.Profile(), num)
 			d.Touch(cfg)
 			return d.Status(ctx, cfg)
 		}
@@ -804,10 +797,10 @@ func (d *Desktop) spawn(ctx context.Context, cfg *config.Config, dir string, wai
 	for _, name := range []string{"launcher.pid", "env", "rfb.sock"} {
 		os.Remove(filepath.Join(dir, name))
 	}
-	return Status{}, &launchError{fmt.Sprintf("The agent desktop did not come up within %s. Its log is %s.", strs.Span(wait.Round(time.Second)), logPath)}
+	return Status{}, &launchError{fmt.Sprintf("The agent desktop did not start within %s. Check %s for details.", strs.Span(wait.Round(time.Second)), logPath)}
 }
 
-// Brings the screen up inside the terminal backend's sandbox and records what it published on this machine
+// startInSandbox launches the desktop inside the terminal sandbox and records its env locally.
 func (d *Desktop) startInSandbox(ctx context.Context, cfg *config.Config, wait time.Duration) (Status, error) {
 	dir := StateDir(cfg)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -837,7 +830,7 @@ func (d *Desktop) startInSandbox(ctx context.Context, cfg *config.Config, wait t
 				return err
 			}
 			if err := d.SeedSandboxProfile(env, profile); err != nil {
-				return fmt.Errorf("The settings that keep the browser in the sandbox from contacting its maker could not be written to %s: %w", profile, err)
+				return fmt.Errorf("Failed to write quiet browser preferences in sandbox to %s: %w", profile, err)
 			}
 			line = execLine(exe, profile, true)
 		}
@@ -858,8 +851,7 @@ func (d *Desktop) startInSandbox(ctx context.Context, cfg *config.Config, wait t
 	return d.Status(ctx, cfg)
 }
 
-// Stops the profile's screen, still saying first whether a stop waited on is still due. Whether a launcher or a server left behind was
-// signalled
+// Stop stops the desktop if still returns true, returning whether a running process was signaled.
 func (d *Desktop) Stop(ctx context.Context, cfg *config.Config, still func() bool) (bool, error) {
 	if readMarker(cfg) != nil || d.Resolve(cfg).Where == Terminal {
 		if still != nil && !still() {
@@ -900,13 +892,13 @@ func (d *Desktop) Stop(ctx context.Context, cfg *config.Config, still func() boo
 	}
 	defer unlock()
 	if still != nil && !still() {
-		log.Info().Msgf("Bot Desktop for profile %s changed while the idle stop waited; kept", cfg.Profile())
+		log.Info().Msgf("Agent desktop for profile %s changed while idle stop waited; keeping it running", cfg.Profile())
 		return false, nil
 	}
 	return stopLocked(cfg, dir), nil
 }
 
-// Writes the quiet preferences into the dock browser's profile, one a browser already runs on having read them as it started
+// seed writes quiet browser preferences unless a browser is already running on the profile.
 func seed(profile string) error {
 	if browser.RunningOn(profile) {
 		return nil
@@ -914,7 +906,7 @@ func seed(profile string) error {
 	return browser.Seed(profile, true)
 }
 
-// Stops the live launcher's group, or reaps the server a dead one left, under start.lock
+// stopLocked stops the local launcher or reaps an orphaned X server under start.lock.
 func stopLocked(cfg *config.Config, dir string) bool {
 	l, ok := live(cfg)
 	if !ok {
@@ -929,16 +921,16 @@ func stopLocked(cfg *config.Config, dir string) bool {
 	return true
 }
 
-// Moves the profile's sandbox to the image with the desktop, or keeps the one it runs, answering the image now set
+// SwitchImage switches the sandbox to an image with desktop support, or keeps the current image.
 func (d *Desktop) SwitchImage(ctx context.Context, cfg *config.Config, approve bool) (string, error) {
 	where := d.Resolve(cfg)
 	backend, ok := d.terminal.Named(cfg, where.Backend)
 	if !ok || backend.Switch == nil || backend.Decide == nil {
-		return "", errors.New("No new sandbox image is waiting for this profile.")
+		return "", errors.New("No sandbox image switch is pending for this profile.")
 	}
 	sw := backend.Switch(cfg)
 	if sw == nil {
-		return "", errors.New("No new sandbox image is waiting for this profile.")
+		return "", errors.New("No sandbox image switch is pending for this profile.")
 	}
 	image, err := backend.Decide(cfg, sw, approve)
 	if err != nil {
@@ -950,10 +942,7 @@ func (d *Desktop) SwitchImage(ctx context.Context, cfg *config.Config, approve b
 	return image, nil
 }
 
-// Command of this machine running argv as the desktop user on the profile's screen in the terminal backend's sandbox, with the variables
-// over what the screen published, which names what it is for in a refusal, and the variables of this machine it runs with, those of the
-// profile the sandbox's client reads: the screen brought up first when start says so. Nil without error for a screen on this machine, and
-// when not starting it, for one that is not up
+// Command builds a host command and environment to run argv inside the sandbox desktop.
 func (d *Desktop) Command(ctx context.Context, cfg *config.Config, argv []string, vars map[string]string, what string, start bool) ([]string,
 	map[string]string, error) {
 	if start {
@@ -972,7 +961,7 @@ func (d *Desktop) Command(ctx context.Context, cfg *config.Config, argv []string
 		if !start {
 			return nil, nil, nil
 		}
-		return nil, nil, errors.New("The agent desktop in the sandbox is gone. Start it again.")
+		return nil, nil, errors.New("The sandbox agent desktop is not running. Start it again.")
 	}
 	merged := maps.Clone(published)
 	maps.Copy(merged, vars)
@@ -981,7 +970,7 @@ func (d *Desktop) Command(ctx context.Context, cfg *config.Config, argv []string
 	err = d.sandbox(ctx, cfg, start, func(env terminal.Environment) error {
 		if env == nil {
 			if start {
-				return errors.New("The sandbox where the agent's commands run is not running, so " + argv[0] + " has nowhere to run.")
+				return errors.New("The command sandbox is not running, so " + argv[0] + " cannot run.")
 			}
 			return nil
 		}

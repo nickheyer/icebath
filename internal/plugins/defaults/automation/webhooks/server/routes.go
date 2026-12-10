@@ -17,39 +17,37 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Address services post to the route of the name of the profile at, and why a service outside this computer can't reach it, a sentence,
-// empty when it can: the listener is off, or its public address is not set or does not start with https://
+// Address returns the URL for the named webhook and a warning if the listener is unreachable externally.
 func (s *Service) Address(cfg *config.Config, name string) (string, string) {
 	public := strings.TrimRight(strings.TrimSpace(s.config.GetString(webhooksconfig.Public)), "/")
 	switch {
 	case !s.config.GetBool(webhooksconfig.Enabled):
-		return "http://" + reachable(s.wanted()) + path(cfg.Profile(), name), "The webhook listener is off, so no service can post events to " +
-			"icebath. Turn it on under Webhooks in /settings."
+		return "http://" + reachable(s.wanted()) + path(cfg.Profile(), name), "The webhook listener is disabled, so external services cannot " +
+			"post events. Enable it under Webhooks in /settings."
 	case public == "":
-		return "http://" + reachable(s.wanted()) + path(cfg.Profile(), name), "Services outside this computer can't reach the webhook " +
-			"listener. Set its public address under Webhooks in /settings to an address that starts with https://, such as a tunnel " +
-			"address for this computer."
+		return "http://" + reachable(s.wanted()) + path(cfg.Profile(), name), "External services cannot reach the local webhook listener. " +
+			"Set its public address under Webhooks in /settings to an https:// URL, such as a tunnel address."
 	case !strings.HasPrefix(strings.ToLower(public), "https://"):
-		return public + path(cfg.Profile(), name), "The webhook listener's public address does not start with https://, which event " +
-			"senders require. Set an https address under Webhooks in /settings."
+		return public + path(cfg.Profile(), name), "The webhook listener's public address must start with https://. Update it under " +
+			"Webhooks in /settings."
 	}
 	return public + path(cfg.Profile(), name), ""
 }
 
-// Route as the features that keep routes see a webhook
+// routeOf converts a Hook into a runner.Route.
 func routeOf(hook *Hook) runner.Route {
 	return runner.Route{Name: hook.Name, Owner: hook.Owner, Description: hook.Description, Secret: hook.Secret, Deliver: hook.Deliver,
 		Disabled: hook.Disabled, Created: hook.Created}
 }
 
-// Makes the route a feature keeps or changes it, its secret kept when given none, its places checked as the profile's
+// Keep creates or updates a plugin-owned route, preserving an existing secret when route.Secret is empty.
 func (s *Service) Keep(ctx context.Context, cfg *config.Config, route runner.Route) error {
 	name := normalName(route.Name)
 	switch {
 	case !namePattern.MatchString(name):
-		return fmt.Errorf("%q can't be a webhook's name.", route.Name)
+		return fmt.Errorf("Invalid webhook name %q.", route.Name)
 	case route.Owner == "":
-		return errors.New("A feature's route needs the feature's name.")
+		return errors.New("Plugin-owned routes require an owner name.")
 	}
 	for _, address := range runner.Split(route.Deliver) {
 		if err := s.host.Check(cfg, address); err != nil {
@@ -59,7 +57,7 @@ func (s *Service) Keep(ctx context.Context, cfg *config.Config, route runner.Rou
 	return storeOf(cfg).Change(ctx, func(hooks map[string]*Hook) error {
 		old := hooks[name]
 		if old != nil && old.Owner != route.Owner {
-			return fmt.Errorf("There is a webhook named %s already that %s does not keep.", name, route.Owner)
+			return fmt.Errorf("Webhook %s already exists and is not owned by %s.", name, route.Owner)
 		}
 		hook := &Hook{Name: name, Owner: route.Owner, Description: route.Description, Secret: route.Secret, Deliver: route.Deliver,
 			Disabled: route.Disabled, Created: route.Created}
@@ -70,14 +68,14 @@ func (s *Service) Keep(ctx context.Context, cfg *config.Config, route runner.Rou
 			hook.Created = time.Now().UTC()
 		}
 		if strings.TrimSpace(hook.Secret) == "" {
-			return errors.New("A route a feature keeps needs the secret its service signs with.")
+			return errors.New("Plugin-owned routes require a signing secret.")
 		}
 		hooks[name] = hook
 		return nil
 	})
 }
 
-// Takes the route of the name out, its waiting runs cancelled and its list of events forgotten. false when there was none
+// Drop deletes a route, cancels its pending runs, and clears its journal entries; returns false if not found.
 func (s *Service) Drop(ctx context.Context, cfg *config.Config, name string) (bool, error) {
 	name = normalName(name)
 	dropped := false
@@ -89,11 +87,11 @@ func (s *Service) Drop(ctx context.Context, cfg *config.Config, name string) (bo
 	if err != nil || !dropped {
 		return false, err
 	}
-	s.host.CancelOf(cfg.Profile(), Source, name, "The subscription the webhook took events for ended.")
+	s.host.CancelOf(cfg.Profile(), Source, name, "The webhook subscription ended.")
 	return true, journalOf(cfg).forget(ctx, name)
 }
 
-// Routes of the profile the owner keeps, by name
+// Kept returns all routes for the profile owned by owner, sorted by name.
 func (s *Service) Kept(cfg *config.Config, owner string) ([]runner.Route, error) {
 	hooks, err := storeOf(cfg).Load()
 	if err != nil {
@@ -108,13 +106,12 @@ func (s *Service) Kept(cfg *config.Config, owner string) ([]runner.Route, error)
 	return out, nil
 }
 
-// What the feature that keeps the webhook makes of a post to it: false when it is an occurrence to run, with the taker's text. Otherwise
-// the answer the service gets, the route taken out first when the service ended it, its places told why
+// owned delegates a post on a plugin-owned route to its owner, deleting the route if the subscription ended.
 func (s *Service) owned(ctx context.Context, cfg *config.Config, hook *Hook, payload any, journal journal, id string) (runner.Taken, int,
 	map[string]any, bool) {
 	taker, ok := s.host.Taker(hook.Owner)
 	if !ok {
-		reason := "Events for " + hook.Name + " are not accepted now."
+		reason := "Events for " + hook.Name + " are not currently accepted."
 		journal.add(ctx, Received{ID: id, Hook: hook.Name, Event: "unknown", At: time.Now(), Status: statusFailed, Reason: reason,
 			Code: http.StatusServiceUnavailable})
 		return runner.Taken{}, http.StatusServiceUnavailable, map[string]any{"status": statusFailed, "reason": reason}, true
@@ -125,7 +122,7 @@ func (s *Service) owned(ctx context.Context, cfg *config.Config, hook *Hook, pay
 			s.tell(ctx, cfg, hook, taken.Tell)
 		}
 		if _, err := s.Drop(context.WithoutCancel(ctx), cfg, hook.Name); err != nil {
-			log.Warn().Str("webhook", hook.Name).Err(err).Msg("A webhook whose service ended what it posted could not be removed")
+			log.Warn().Str("webhook", hook.Name).Err(err).Msg("Failed to remove ended plugin-owned webhook")
 		}
 	}
 	if taken.Code == 0 && !taken.Ended {
@@ -137,7 +134,7 @@ func (s *Service) owned(ctx context.Context, cfg *config.Config, hook *Hook, pay
 	return taken, code, taken.Answer, true
 }
 
-// Starts the run of an occurrence the feature that keeps the webhook made the text of
+// takeOwned dispatches an agent run for an event formatted by a plugin-owned route.
 func (s *Service) takeOwned(cfg *config.Config, hook *Hook, taken runner.Taken, event, id, entry string) answered {
 	arrived := &arrival{profile: cfg.Profile(), cfg: cfg, hook: hook, event: event, id: id, entry: entry, prompt: taken.Text, deliver: hook.Deliver}
 	request := s.request(arrived, taken.Text)
@@ -151,8 +148,7 @@ func (s *Service) takeOwned(cfg *config.Config, hook *Hook, taken runner.Taken, 
 	return answered{code: http.StatusAccepted, status: statusAccepted, run: run.ID}
 }
 
-// Delivers the words to the places of the webhook, through a run so a place that failed is tried again. Nothing for a webhook with nowhere
-// to deliver to
+// tell delivers a notice message to the webhook's delivery targets.
 func (s *Service) tell(ctx context.Context, cfg *config.Config, hook *Hook, words string) {
 	if hook.Deliver == "" || hook.Deliver == runner.Local {
 		return
@@ -163,6 +159,6 @@ func (s *Service) tell(ctx context.Context, cfg *config.Config, hook *Hook, word
 		return "", &runner.Reply{Text: words}, nil
 	}
 	if _, err := s.host.Run(context.WithoutCancel(ctx), request); err != nil {
-		log.Warn().Str("webhook", hook.Name).Err(err).Msg("A webhook notice could not be delivered")
+		log.Warn().Str("webhook", hook.Name).Err(err).Msg("Failed to deliver webhook notice")
 	}
 }

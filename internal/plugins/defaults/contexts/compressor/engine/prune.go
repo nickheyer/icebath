@@ -23,22 +23,22 @@ import (
 )
 
 const (
-	// Text of a tool result cleared to save room
+	// Placeholder replacing cleared old tool outputs.
 	prunedPlaceholder = "[Old tool output cleared to save context space]"
-	// Text of a picture taken out of an older tool result, and of one the user attached
+	// Placeholders replacing stripped tool and user images.
 	screenshotPlaceholder = "[screenshot removed to save context]"
 	attachedPlaceholder   = "[Attached image stripped after compression]"
-	// Shortest tool result worth cutting down
+	// Minimum rune length for a tool result to be eligible for pruning.
 	pruneMinChars = 200
-	// Tool results with pictures that keep them
+	// Number of recent image-bearing tool results to preserve.
 	keepToolImages = 3
-	// Messages at the end of the tail never cut down under pressure
+	// Minimum trailing messages never pruned under pressure.
 	pressureKeep = 3
-	// Skills loaded this many messages from the end keep their loaded text
+	// Trailing message window within which loaded skill content is preserved.
 	skillRecentWindow = 10
-	// Most reload notes of skills a summary carries
+	// Maximum skill reload markers preserved in a summary.
 	maxSkillMarkers = 20
-	// Newest tool rounds of the lean tail kept whole, and the shortest result of an older round cut to a line
+	// Lean tail preserves the latest 6 tool rounds intact and demotes older results >= leanDemoteChars.
 	leanKeepRounds   = 6
 	leanDemoteChars  = 1_500
 	prunedSkillsHead = "## Pruned Skills"
@@ -57,7 +57,7 @@ var (
 	autoSkill    = regexp.MustCompile(`\[IMPORTANT: The "([^"]*)" skill is auto-loaded`)
 )
 
-// Skills a message of the user loaded: one invoked, those of a bundle, those loaded by the settings
+// loadedSkills extracts skill names loaded by a user message (invoked, bundle, or auto-loaded).
 func loadedSkills(text string) []string {
 	if strings.HasPrefix(text, `[IMPORTANT: The "`) {
 		var out []string
@@ -86,7 +86,7 @@ func loadedSkills(text string) []string {
 	return nil
 }
 
-// What the user typed in a message, a skill's loaded text read back as the command that loaded it
+// typed returns user text with loaded skill payloads replaced by their command invocation.
 func typed(text string) string {
 	if len(loadedSkills(text)) > 0 {
 		described, _ := sessions.DescribeSkill(text, " ")
@@ -95,30 +95,28 @@ func typed(text string) string {
 	return text
 }
 
-// Whether a line is the one a lean tail cut an older tool result to
+// demoted reports whether text is a lean-tail demotion marker.
 func demoted(text string) bool {
 	return utf8.RuneCountInString(text) < 1_000 && demotedLine.MatchString(text)
 }
 
-// Whether a tool result is already a one line summary: a size summary under 400 code points, or a demoted line
+// summaryLine reports whether text is already a short one-line tool summary or demotion marker.
 func summaryLine(text string) bool {
 	s := strings.ReplaceAll(text, skillSafetySuffix, "")
 	return strings.HasPrefix(s, "[") && (strings.Contains(s, " chars)") || strings.Contains(s, " chars result)")) && utf8.RuneCountInString(s) < 400 ||
 		demoted(s)
 }
 
-// Whether a tool result is text a prune may still cut down: longer than the least, and not already a note, a summary or the line that
-// points at its archived original, which is the only way back to the body
+// demotable reports whether content is eligible for pruning (exceeds minChars and is not already a placeholder, summary, or archive pointer).
 func demotable(content string, minChars int) bool {
 	return utf8.RuneCountInString(content) > minChars && content != prunedPlaceholder && !strings.HasPrefix(content, "[Duplicate tool output") &&
 		!strings.HasPrefix(content, "[screenshot removed") && !summaryLine(content) && !tools.ArchivePointer(content)
 }
 
-// Tools whose result is a JSON object that wraps the output, whose lines are counted on the output it wraps
+// envelopeTools wraps tool output inside JSON fields rather than plain text.
 var envelopeTools = []string{"terminal", "execute_code"}
 
-// Text a tool result shows the model, which lines are counted on: the output, stdout, result and text of the JSON object an envelope tool
-// answers with, joined by line breaks, and any other result as it is
+// outputText extracts human-readable output fields from JSON envelope tool results for line counting.
 func outputText(name, content string) string {
 	if !slices.Contains(envelopeTools, name) || !strings.HasPrefix(strings.TrimLeftFunc(content, unicode.IsSpace), "{") {
 		return content
@@ -139,7 +137,7 @@ func outputText(name, content string) string {
 	return strings.Join(parts, "\n")
 }
 
-// Lines of a text as Python's str.splitlines cuts them: at every line boundary it knows, a boundary at the end making no empty line
+// splitLines splits text across Unicode line boundaries matching Python's str.splitlines behavior.
 func splitLines(text string) []string {
 	var lines []string
 	start := 0
@@ -164,29 +162,27 @@ func splitLines(text string) []string {
 	return lines
 }
 
-// Text on one line: its lines joined by spaces
+// oneLine joins all lines of text with single spaces.
 func oneLine(text string) string {
 	return strings.Join(splitLines(text), " ")
 }
 
-// Head and tail kept from an unread tool result the prune must still cut down
+// unreadExcerptChars is the head/tail character budget retained when demoting an unread tool result.
 const unreadExcerptChars = 600
 
-// Line of an unread tool result that must give way: its summary, and past twice the excerpt its first and last characters with how to
-// read the rest, so the model neither answers blind nor runs the call again
+// unreadExcerpt preserves a summary plus head/tail excerpts of an unread tool output when it exceeds 2*unreadExcerptChars.
 func unreadExcerpt(summary, name, content string) string {
 	output := outputText(name, content)
 	if utf8.RuneCountInString(output) <= unreadExcerptChars*2 {
 		return summary
 	}
-	return fmt.Sprintf("%s — the full output was demoted unread; its first %s and last %s chars follow. Re-read the rest from the source "+
+	return fmt.Sprintf("%s: the full output was demoted unread; its first %s and last %s chars follow. Re-read the rest from the source "+
 		"(or page it with a narrower command) rather than re-running this call.\n--- begin excerpt ---\n%s\n--- end of head / start of tail "+
 		"---\n%s\n--- end excerpt ---", summary, strs.Thousands(unreadExcerptChars), strs.Thousands(unreadExcerptChars),
 		strs.Head(output, unreadExcerptChars), strs.Tail(output, unreadExcerptChars))
 }
 
-// Arguments of a call in the order the call gives them, each with its text: a string as it is, any other value as compact JSON. Empty for
-// arguments that are not a JSON object. A key given twice keeps its first place and its last value
+// orderedArguments parses a JSON object into ordered key/value pairs (last value wins on duplicate keys).
 func orderedArguments(raw string) [][2]string {
 	decoder := json.NewDecoder(strings.NewReader(raw))
 	if open, err := decoder.Token(); err != nil || open != json.Delim('{') {
@@ -221,8 +217,7 @@ func orderedArguments(raw string) [][2]string {
 	return out
 }
 
-// Arguments of a call as the generic summary shows them, in their own order: each key with the first 40 code points of its value on one
-// line, cut at 120 code points
+// shownArguments formats up to 120 runes of key=value previews for generic tool summaries.
 func shownArguments(raw string) string {
 	var out strings.Builder
 	for _, arg := range orderedArguments(raw) {
@@ -234,7 +229,7 @@ func shownArguments(raw string) string {
 	return out.String()
 }
 
-// Arguments of a call as an object, empty for none or a broken one
+// argumentsOf decodes raw JSON arguments into a map, returning an empty map on invalid input.
 func argumentsOf(raw string) map[string]any {
 	var args map[string]any
 	if json.Unmarshal([]byte(raw), &args) != nil || args == nil {
@@ -243,13 +238,13 @@ func argumentsOf(raw string) map[string]any {
 	return args
 }
 
-// Whether a skill_view result says it failed rather than loading the skill
+// skillViewFailed reports whether a skill_view tool output represents an error rather than a loaded skill.
 func skillViewFailed(content string) bool {
 	head, _, _ := strings.Cut(content, " (")
 	return tools.SummaryFailure(content) != "" || strings.HasPrefix(content, "[skill_view] ") && strings.Contains(head, " FAILED")
 }
 
-// Summary of a call an approval or a guard refused, below the shortest result worth pruning. false for any other call
+// refusedSummary formats a compact summary for approval-pending or guard-blocked tool calls.
 func refusedSummary(name string, args map[string]any, content string) (string, bool) {
 	var payload map[string]any
 	_ = json.Unmarshal([]byte(content), &payload)
@@ -281,7 +276,7 @@ func refusedSummary(name string, args map[string]any, content string) (string, b
 	return strs.Head(line, pruneMinChars-1), true
 }
 
-// One line summary of a call and its result, the line the tool's own definition gives taken first
+// line formats a one-line summary for a tool call and result, preferring custom tool summary formatters.
 func (c *compressor) line(name, rawArgs, content string) string {
 	var own func(tool string, args map[string]any, content string, length, lines int) (string, bool)
 	if c.env != nil {
@@ -290,8 +285,7 @@ func (c *compressor) line(name, rawArgs, content string) string {
 	return describe(name, rawArgs, content, own)
 }
 
-// One line summary of a call and its result: a refused call as refused, then the line own gives for the tool (nil for none), then the
-// tool with its arguments and the size of its result. Lines are counted on the output the result shows the model
+// describe builds a one-line summary for a tool invocation using refusedSummary, own, or a generic fallback.
 func describe(name, rawArgs, content string, own func(tool string, args map[string]any, content string, length, lines int) (string,
 	bool)) string {
 	args := argumentsOf(rawArgs)
@@ -310,7 +304,7 @@ func describe(name, rawArgs, content string, own func(tool string, args map[stri
 	return "[" + name + "]" + shownArguments(rawArgs) + " (" + strs.Thousands(length) + " chars result)" + tools.SummaryFailure(content)
 }
 
-// Each call of the replies by its id, with its tool and arguments
+// callsByID indexes assistant tool calls by call ID.
 func callsByID(messages []*sessionsv1.Message) map[string]*sessionsv1.ToolCall {
 	out := map[string]*sessionsv1.ToolCall{}
 	for _, m := range messages {
@@ -323,7 +317,7 @@ func callsByID(messages []*sessionsv1.Message) map[string]*sessionsv1.ToolCall {
 	return out
 }
 
-// Skill each skill_view call loaded, by call id
+// skillViews maps skill_view call IDs to the requested skill name.
 func skillViews(messages []*sessionsv1.Message) map[string]string {
 	out := map[string]string{}
 	for _, m := range messages {
@@ -339,7 +333,7 @@ func skillViews(messages []*sessionsv1.Message) map[string]string {
 	return out
 }
 
-// Skills whose loaded text the messages held, so their reload notes survive the compaction
+// ghostedSkills collects unique skill names previously loaded in messages so reload markers survive compaction.
 func ghostedSkills(messages []*sessionsv1.Message) []string {
 	views := skillViews(messages)
 	var names []string
@@ -362,7 +356,7 @@ func ghostedSkills(messages []*sessionsv1.Message) []string {
 	return out
 }
 
-// Summary with a section repeating every reload note it lacks, masked for the profile
+// withSkillMarkers appends a masked Pruned Skills section listing any missing skill reload markers.
 func withSkillMarkers(profile, summary string, names []string) string {
 	var missing []string
 	for _, name := range names {
@@ -376,7 +370,7 @@ func withSkillMarkers(profile, summary string, names []string) string {
 	return summary + masked(profile, "\n\n"+prunedSkillsHead+"\n"+strings.Join(missing, "\n"))
 }
 
-// Skills loaded recently, or named by a message of the user in the tail, whose loaded text is never pruned, lower case
+// protectedSkills returns lowercase names of skills loaded near the tail or mentioned in recent tail user messages.
 func protectedSkills(messages []*sessionsv1.Message, boundary int) map[string]bool {
 	out := map[string]bool{}
 	if len(messages) == 0 {
@@ -407,7 +401,7 @@ func protectedSkills(messages []*sessionsv1.Message, boundary int) map[string]bo
 	return out
 }
 
-// Pictures of a tool result taken out for a note, nil when it holds none
+// stripToolImages removes media attachments from a tool message, appending screenshotPlaceholder.
 func stripToolImages(m *sessionsv1.Message) *sessionsv1.Message {
 	if !isTool(m) || len(m.GetMedia()) == 0 {
 		return nil
@@ -417,7 +411,7 @@ func stripToolImages(m *sessionsv1.Message) *sessionsv1.Message {
 	return out
 }
 
-// Tool and arguments of the call a tool result answers, unknown when no reply of the messages made it
+// callOf returns the tool name and raw arguments for a tool result message.
 func callOf(m *sessionsv1.Message, byID map[string]*sessionsv1.ToolCall) (string, string) {
 	if call := byID[m.GetToolCallId()]; call != nil {
 		return call.GetName(), call.GetArguments()
@@ -425,12 +419,12 @@ func callOf(m *sessionsv1.Message, byID map[string]*sessionsv1.ToolCall) (string
 	return "unknown", ""
 }
 
-// Whether a tool result is the loaded text of a skill the prune spares
+// protectedSkill reports whether a tool result belongs to a protected skill_view invocation.
 func protectedSkill(name, args string, protected map[string]bool) bool {
 	return len(protected) > 0 && name == "skill_view" && protected[strings.ToLower(tools.SummaryText(argumentsOf(args), "name", ""))]
 }
 
-// Cuts the tool result at the index to its one line summary, the loaded text of a protected skill spared. Whether it changed it
+// demote replaces messages[i] with a one-line summary or strips its images if eligible, returning true if modified.
 func (c *compressor) demote(messages []*sessionsv1.Message, i int, byID map[string]*sessionsv1.ToolCall, minChars int, protected map[string]bool) bool {
 	m := messages[i]
 	if !isTool(m) {
@@ -455,9 +449,7 @@ func (c *compressor) demote(messages []*sessionsv1.Message, i int, byID map[stri
 	return true
 }
 
-// Cuts a tool result the model has not read yet down to its summary with the head and tail of its output, marked so it is never cut down
-// that way twice. A result the excerpt can't make shorter, such as one with images or one barely past the excerpt, is cut down as demote
-// cuts it, as an unread round over its share of the window must still give way. Whether it changed it
+// demoteUnread shrinks an unread tool result using head/tail excerpts once, falling back to demote if an excerpt is not shorter.
 func (c *compressor) demoteUnread(messages []*sessionsv1.Message, i int, byID map[string]*sessionsv1.ToolCall, minChars int,
 	protected map[string]bool) bool {
 	m := messages[i]
@@ -477,7 +469,7 @@ func (c *compressor) demoteUnread(messages []*sessionsv1.Message, i int, byID ma
 	return c.demote(messages, i, byID, minChars, protected)
 }
 
-// Older identical tool results replaced by a note that the newest carries the same, how many
+// dedupeResults replaces older duplicate tool outputs with a short reference note and returns the count changed.
 func dedupeResults(messages []*sessionsv1.Message) int {
 	pruned, seen := 0, map[string]bool{}
 	for i := len(messages) - 1; i >= 0; i-- {
@@ -497,7 +489,7 @@ func dedupeResults(messages []*sessionsv1.Message) int {
 	return pruned
 }
 
-// Pictures taken out of every tool result but the newest few with pictures and the round still waiting on its answer, how many
+// retireImages strips media from older tool results beyond keepToolImages (excluding sparedStart..sparedEnd).
 func retireImages(messages []*sessionsv1.Message, keep, sparedStart, sparedEnd int) int {
 	seen, pruned := 0, 0
 	for i := len(messages) - 1; i >= 0; i-- {
@@ -517,7 +509,7 @@ func retireImages(messages []*sessionsv1.Message, keep, sparedStart, sparedEnd i
 	return pruned
 }
 
-// First index of the protected tail for pruning: a walk under the token budget held to the count floor, the count alone without a budget
+// pruneBoundary computes the start index of the protected tail for pruning.
 func (c *compressor) pruneBoundary(messages []*sessionsv1.Message, keepCount, keepTokens int) int {
 	if keepTokens <= 0 {
 		return len(messages) - keepCount
@@ -527,7 +519,7 @@ func (c *compressor) pruneBoundary(messages []*sessionsv1.Message, keepCount, ke
 	return min(boundary, len(messages)-floor)
 }
 
-// Trailing tool results still waiting on the model, before any steer messages: from and to
+// pendingRound returns the [start, end) slice of trailing tool results awaiting a model response before any steer messages.
 func pendingRound(messages []*sessionsv1.Message) (int, int) {
 	end := len(messages)
 	for end > 0 && messages[end-1].GetDisplay() == "steer" {
@@ -540,7 +532,7 @@ func pendingRound(messages []*sessionsv1.Message) (int, int) {
 	return start, end
 }
 
-// Round still waiting on the model with the reply that called it, when it fits the tail's share of the input window; 0, 0 otherwise
+// sparedRound returns the pending tool round plus its calling assistant message if it fits within tailMaxContextFraction.
 func (c *compressor) sparedRound(messages []*sessionsv1.Message) (int, int) {
 	start, end := pendingRound(messages)
 	if end > start && start > 0 && calls(messages[start-1]) {
@@ -557,8 +549,7 @@ func (c *compressor) sparedRound(messages []*sessionsv1.Message) (int, int) {
 	return 0, 0
 }
 
-// Cuts tool results down inside the protected tail when it alone runs over its soft ceiling, the newest few and the waiting round spared;
-// how many it cut
+// pressureDemote shrinks protected-tail tool outputs when the tail exceeds its soft ceiling, sparing recent messages and the pending round.
 func (c *compressor) pressureDemote(messages []*sessionsv1.Message, boundary, keepTokens int, byID map[string]*sessionsv1.ToolCall, minChars, sparedStart,
 	sparedEnd int) int {
 	soft := c.softCeiling(keepTokens)
@@ -572,7 +563,7 @@ func (c *compressor) pressureDemote(messages []*sessionsv1.Message, boundary, ke
 		return total
 	}
 	spared := func(i int) bool { return i >= sparedStart && i < sparedEnd }
-	// Every result of the round the model has not read yet keeps the head and tail of its output when it must give way
+	// Keep head/tail excerpts when demoting unread tool outputs.
 	unreadStart, unreadEnd := pendingRound(messages)
 	demoted := 0
 	shrink := func(i int) {
@@ -620,8 +611,7 @@ func (c *compressor) pressureDemote(messages []*sessionsv1.Message, boundary, ke
 	return demoted
 }
 
-// Copy of the messages with old tool results cut to one line summaries, duplicates noted, older pictures dropped and the tail cut down
-// when it runs over. How many changed
+// pruneResults returns a copy of messages with old/duplicate tool outputs, old images, and oversized tail outputs pruned, plus change count.
 func (c *compressor) pruneResults(messages []*sessionsv1.Message, keepCount, keepTokens, minChars int) ([]*sessionsv1.Message, int) {
 	if len(messages) == 0 {
 		return messages, 0
@@ -635,7 +625,7 @@ func (c *compressor) pruneResults(messages []*sessionsv1.Message, keepCount, kee
 	}
 	pruned := dedupeResults(result)
 	protected := protectedSkills(result, boundary)
-	// An unread round too large to spare can straddle the boundary, and its results before it keep the same excerpt the rest is given
+	// Use excerpt demotion for any unread results that fall before boundary.
 	unreadStart, unreadEnd := pendingRound(result)
 	for i := 0; i < max(0, boundary); i++ {
 		demote := c.demote
@@ -653,7 +643,7 @@ func (c *compressor) pruneResults(messages []*sessionsv1.Message, keepCount, kee
 	return result, pruned
 }
 
-// Line a lean tail cuts an older tool result to, pointing at session_search to read it back
+// recoveryLine formats a lean-tail demotion marker pointing to session_search.
 func recoveryLine(name string, length int, session string) string {
 	hint := ""
 	if session != "" {
@@ -662,7 +652,7 @@ func recoveryLine(name string, length int, session string) string {
 	return "[" + cmp.Or(name, "tool") + " output demoted at compaction: " + strs.Thousands(length) + " chars preserved in session history." + hint + "]"
 }
 
-// Tail tool results older than the newest six rounds cut to recovery lines, how many
+// demoteStaleTail replaces tail tool outputs older than leanKeepRounds with recoveryLine markers and returns the count modified.
 func demoteStaleTail(messages []*sessionsv1.Message, tailStart int, session string) ([]*sessionsv1.Message, int) {
 	rounds, previous := 0, -1
 	protected := map[int]bool{}
@@ -705,7 +695,7 @@ func demoteStaleTail(messages []*sessionsv1.Message, tailStart int, session stri
 	return result, count
 }
 
-// Summary, head and tail with the skill safety rule exactly once, on the summary, when any of them holds a reload note
+// withSkillSafety attaches skillSafetyRule once on summary whenever any section contains a skill reload marker.
 func withSkillSafety(summary string, head, tail []*sessionsv1.Message) (string, []*sessionsv1.Message, []*sessionsv1.Message) {
 	unruled := func(rows []*sessionsv1.Message) []*sessionsv1.Message {
 		out := make([]*sessionsv1.Message, len(rows))
@@ -730,7 +720,7 @@ func withSkillSafety(summary string, head, tail []*sessionsv1.Message) (string, 
 	return summary + skillSafetySuffix, head, tail
 }
 
-// Text cut to the limit keeping an attached skill safety rule whole
+// elideKeepingRule truncates content to limit while preserving any trailing skillSafetyRule intact.
 func elideKeepingRule(content string, limit int) string {
 	if !strings.Contains(content, skillSafetyRule) {
 		return contexts.Elide(content, limit)
@@ -738,7 +728,7 @@ func elideKeepingRule(content string, limit int) string {
 	return contexts.Elide(strings.ReplaceAll(content, skillSafetySuffix, ""), limit-utf8.RuneCountInString(skillSafetySuffix)) + skillSafetySuffix
 }
 
-// Pruned messages with the safety rule on the first one a prune gave a reload note, when none carries it yet
+// withPrunedSkillSafety appends skillSafetyRule to the first pruned message containing a skill marker if not already present.
 func withPrunedSkillSafety(original, pruned []*sessionsv1.Message) []*sessionsv1.Message {
 	for _, m := range pruned {
 		if strings.Contains(contexts.Text(m), skillSafetyRule) {

@@ -15,22 +15,20 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Reply text held back from the windows while it may still be an echo of a compaction handoff, one model response at a time
+// echoHold buffers initial streamed reply text for one response until it is known not to echo a compaction handoff.
 type hold struct {
 	mu   sync.Mutex
 	text strings.Builder
-	// The response showed it opens with no compaction frame, so the rest of it passes straight through
+	// Confirmed not to open with a compaction frame, so subsequent chunks stream immediately.
 	passing bool
-	// The turn and the stream of the response the text was held from, under which the stream hooks hear the text once it is let go
+	// Turn context and stream sink used when flushing held text to stream hooks.
 	ctx    context.Context
 	stream hooks.Stream
-	// Pieces of superseded stream attempts dropped in the session so far
+	// Count of superseded stream chunks dropped in this session.
 	dropped int
 }
 
-// feed takes a piece of the response's text, streamed under the turn's context as the stream, and gives what may be shown now with what was
-// held before it: nothing while the response so far is blank, part of a compaction frame or opens with one, and everything once it is
-// neither
+// feed buffers or passes through a streamed text chunk, withholding text while the response prefix is blank or matches a compaction frame.
 func (h *hold) feed(ctx context.Context, stream hooks.Stream, text string) string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -48,7 +46,7 @@ func (h *hold) feed(ctx context.Context, stream hooks.Stream, text string) strin
 	return h.release()
 }
 
-// release gives the text held back and lets the rest of the response pass, h.mu held
+// release returns any buffered text and switches the hold to pass-through (caller holds h.mu).
 func (h *hold) release() string {
 	held := h.text.String()
 	h.text.Reset()
@@ -56,7 +54,7 @@ func (h *hold) release() string {
 	return held
 }
 
-// reset drops the text held back, so the next response starts held
+// reset clears buffered text so the next response starts held.
 func (h *hold) reset() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -65,16 +63,14 @@ func (h *hold) reset() {
 	h.ctx, h.stream = nil, hooks.Stream{}
 }
 
-// claim makes a new stream attempt the one allowed to write the reply and gives its token: every earlier attempt is fenced out, and what
-// the hold kept back of its response dies with it
+// claim acquires the active stream token for a new attempt, fencing out prior attempts and clearing their buffered text.
 func (r *run) claim() uint64 {
 	n := r.writer.Add(1)
 	r.hold.reset()
 	return n
 }
 
-// current reports whether the stream attempt with the token is still the one allowed to write the reply. A piece of a superseded attempt
-// is counted as dropped and logged the first time and at every power of two, so a stale stream that keeps writing can't flood the log
+// current reports whether token still owns the active stream, logging dropped chunks at powers of two to avoid log spam.
 func (r *run) current(n uint64) bool {
 	if r.writer.Load() == n {
 		return true
@@ -85,14 +81,12 @@ func (r *run) current(n uint64) bool {
 	r.hold.mu.Unlock()
 	if dropped&(dropped-1) == 0 {
 		log.Warn().Str("session", r.sessionID()).Int("dropped", dropped).
-			Msg("Dropped a piece of a superseded stream attempt that tried to write into the reply after a retry replaced it")
+			Msg("Dropped chunk from superseded stream attempt after retry")
 	}
 	return false
 }
 
-// settleHold settles what the hold kept back of the finished response. Kept, it is shown as the rest of the reply that streamed, and the
-// stream hooks hear it. Dropped, as for a compaction handoff the model echoed, it is thrown away with the text that streamed of the
-// response, so nothing of it comes back as a partial reply. Either way a late piece of the response's attempt is fenced out
+// settleHold flushes or discards buffered text when a response finishes and fences out late chunks from the attempt.
 func (a *Agent) settleHold(r *run, keep bool) {
 	r.writer.Add(1)
 	r.hold.mu.Lock()
@@ -104,7 +98,7 @@ func (a *Agent) settleHold(r *run, keep bool) {
 		r.mu.Unlock()
 		return
 	}
-	// The leading line breaks of a reply that showed nothing yet are not shown
+	// Trim leading newlines when nothing has been emitted yet.
 	if r.text.Len() == 0 {
 		text = strings.TrimLeft(text, "\n")
 	}
@@ -112,7 +106,7 @@ func (a *Agent) settleHold(r *run, keep bool) {
 	if text == "" || ctx == nil {
 		return
 	}
-	// A turn whose replies the transform_llm_output hooks rewrite shows none of them as they stream
+	// Suppress streaming when transform_llm_output hooks will rewrite the final output.
 	if th := turningOf(ctx); th == nil || !th.held {
 		r.delta(text, "")
 	}
@@ -121,22 +115,19 @@ func (a *Agent) settleHold(r *run, keep bool) {
 	}
 }
 
-// Hint on the tail of the request that asks the model again after its answer repeated a compaction handoff, never stored
+// antiEchoHint is appended to retry prompts when a model repeats the compaction handoff and is not persisted.
 const echoRetryHint = "[System: Your previous reply repeated the context compaction handoff instead of answering. That summary is reference " +
 	"only. Reply to the latest user message now.]"
 
-// Characters after the label of a summary handoff that a model which words the handoff its own way names the compaction in, and the words
-// it names it with
+// Max prefix window and keywords after a summary handoff label to detect paraphrased compaction headings.
 const echoWindow = 400
 
 var echoWords = []string{"compacted", "handoff"}
 
-// The task snapshot section every summary handoff carries: its heading at the start of a line, then the line's end
+// Required task snapshot heading used to distinguish real echoed handoffs from ordinary discussion.
 var echoTask = regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(contexts.TaskHeading) + `[` + strs.SpaceClass + `]*\n`)
 
-// echoed reports whether a reply, its reasoning left out, is a compaction frame the model repeated as its answer: the summary handoff, the
-// header of prior context merged before one, or the label of the handoff with the model's own words for the compaction after it and a task
-// snapshot in its body. A reply that only quotes the label while it talks about compaction is no echo
+// echoed reports whether a reply (excluding reasoning) echoes a compaction frame rather than merely mentioning its label.
 func echoed(text string) bool {
 	visible := strings.TrimFunc(transport.StripReasoning(text), strs.Space)
 	if contexts.Classify(visible) == "standalone" {
@@ -146,10 +137,10 @@ func echoed(text string) bool {
 		rest, found := strings.CutPrefix(visible, frame)
 		switch {
 		case !found:
-		// A frame the handoff does not open with is the header of merged prior context, which re-delivers the reply the carrier quotes
+		// Non-handoff frames start with the merged prior context header, which wraps the carrier reply.
 		case !strings.HasPrefix(contexts.Handoff, frame):
 			return true
-		// A merged carrier holds a handoff after its own text, never as the whole reply
+		// A merged carrier puts the handoff after its own text, never as the entire reply.
 		case strings.Contains(visible, contexts.Delimiter) || !echoTask.MatchString(visible):
 		default:
 			window := strings.ToLower(strs.Head(rest, echoWindow))

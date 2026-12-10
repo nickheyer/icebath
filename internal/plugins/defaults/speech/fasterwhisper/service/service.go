@@ -1,4 +1,4 @@
-// faster-whisper on this machine in its Python set, one model kept loaded and freed after the idle time the settings give
+// Package service runs local faster-whisper speech recognition in a managed Python worker.
 package service
 
 import (
@@ -22,7 +22,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Worker that loads a model, then transcribes each request line
+// script is the Python worker that loads a WhisperModel and processes JSON transcription requests.
 const script = `import json, sys
 def reply(obj):
     sys.stdout.write(json.dumps(obj) + "\n")
@@ -76,7 +76,7 @@ var cudaMarks = []string{"libcublas", "libcudnn", "libcudart", "cannot be loaded
 // watchInterval is how often the idle watcher checks the model
 const watchInterval = 30 * time.Second
 
-// missing is a transcription's answer when faster-whisper is not installed
+// missing is the error message returned when faster-whisper is not installed.
 const missing = "faster-whisper is not installed. Install it in Settings › Voice › Speech to text › faster-whisper."
 
 func Register(registry *speech.Registry) {
@@ -91,7 +91,7 @@ func Register(registry *speech.Registry) {
 			}
 			return ""
 		},
-		// An empty model is chosen from the listing when the transcription's language is known
+		// Empty model strings are resolved from the listing based on language.
 		Model:      func(job *speech.Job, model string) string { return strs.Filled(model, job.Text(config.Model, "")) },
 		Language:   func(job *speech.Job) string { return job.Text(config.Language, "") },
 		Prompt:     func(job *speech.Job) string { return job.Text(config.InitialPrompt, "") },
@@ -103,7 +103,7 @@ func Register(registry *speech.Registry) {
 	}}})
 }
 
-// handle is a worker's model, shared by the transcriptions that use it and closed when the last transcription releases it
+// handle reference-counts a loaded faster-whisper worker and closes it when the last user releases it.
 type handle struct {
 	worker    *speech.Worker
 	languages []string
@@ -127,7 +127,7 @@ func (h *handle) release() {
 	}
 }
 
-// The one model this process keeps, the time of the last transcription and whether a watcher frees it once idle
+// engine manages the active faster-whisper model handle and idle-unload watcher.
 type engine struct {
 	mu       sync.Mutex
 	model    *handle
@@ -135,11 +135,11 @@ type engine struct {
 	last     time.Time
 	watching bool
 	owner    *speech.Job
-	// Tells once how to install faster-whisper, at the first transcription that finds it missing
+	// Logs installation instructions once on the first transcription attempt.
 	told sync.Once
 }
 
-// failure is a worker's failed answer, with the fields that the load policy reads
+// failure represents a structured error returned by the Python worker.
 type failure struct {
 	Class        string `json:"class"`
 	Message      string `json:"error"`
@@ -154,7 +154,7 @@ func cuda(err error) bool {
 	return err != nil && slices.ContainsFunc(cudaMarks, func(mark string) bool { return strings.Contains(err.Error(), mark) })
 }
 
-// forcedCPU reports whether faster-whisper must run on the processor: its device detection crashes on Apple Silicon, under Rosetta too
+// forcedCPU reports whether faster-whisper must use CPU mode (device detection crashes on Apple Silicon and Rosetta).
 func forcedCPU() bool {
 	if runtime.GOOS != "darwin" {
 		return false
@@ -174,8 +174,7 @@ func forcedCPU() bool {
 	return sysctl("sysctl.proc_translated") == "1" || sysctl("hw.optional.arm64") == "1"
 }
 
-// construct builds the model in a fresh worker. Where faster-whisper runs on a Mac's processor and the profile's environment does not set
-// KMP_DUPLICATE_LIB_OK, Intel's OpenMP is allowed a second copy of itself
+// construct starts a Python worker and loads the model, setting KMP_DUPLICATE_LIB_OK on macOS CPU runs if unset.
 func construct(job *speech.Job, name, device, compute string, offline bool) (*handle, error) {
 	env := map[string]string{}
 	if _, set := job.Config.LookupEnv("KMP_DUPLICATE_LIB_OK"); !set && forcedCPU() {
@@ -202,7 +201,7 @@ func construct(job *speech.Job, name, device, compute string, offline bool) (*ha
 	return &handle{worker: w, languages: reply.Languages, refs: 1}, nil
 }
 
-// The model from the cache without asking the Hub, downloaded only when it is not cached
+// create loads the model from the local cache first, falling back to downloading from Hugging Face Hub.
 func create(job *speech.Job, name, device, compute string) (*handle, error) {
 	h, err := construct(job, name, device, compute, true)
 	if err == nil {
@@ -212,37 +211,37 @@ func create(job *speech.Job, name, device, compute string) (*handle, error) {
 	if !ok || f.RuntimeError && !strings.Contains(f.Message, "Unable to open file") || !f.RuntimeError && !f.CacheMiss {
 		return nil, err
 	}
-	log.Info().Msgf("The faster-whisper model '%s' is not cached, so it is downloaded from the Hugging Face Hub", name)
+	log.Info().Msgf("faster-whisper model %q is not cached; downloading from Hugging Face Hub", name)
 	h, err = construct(job, name, device, compute, false)
 	if f, ok := errors.AsType[*failure](err); ok && f.OSError {
-		return nil, fmt.Errorf("The faster-whisper model %s could not be downloaded: %s If huggingface.co is unreachable, set HF_ENDPOINT to a "+
-			"mirror you can reach in your keys file, and with a mirror set HF_HUB_DISABLE_XET=1 too.", name, strs.Sentence(f.Message))
+		return nil, fmt.Errorf("Failed to download faster-whisper model %s: %s If huggingface.co is unreachable, set HF_ENDPOINT and "+
+			"HF_HUB_DISABLE_XET=1 in your keys file.", name, strs.Sentence(f.Message))
 	}
 	return h, err
 }
 
-// The model on the device asked for, on the processor at int8 where it must run there or the CUDA libraries fail
+// load initializes the model on the configured device, falling back to CPU (int8) on Apple Silicon or CUDA errors.
 func load(job *speech.Job, name string) (*handle, error) {
 	if forcedCPU() {
 		log.Info().
-			Msg("Apple Silicon or Rosetta found, so faster-whisper loads on the CPU (int8), where native device detection does not crash")
+			Msg("Apple Silicon or Rosetta detected; loading faster-whisper on CPU (int8)")
 		return create(job, name, "cpu", "int8")
 	}
 	h, err := create(job, name, job.Text(config.Device, "auto"), job.Text(config.ComputeType, "auto"))
 	if err == nil || !cuda(err) {
 		return h, err
 	}
-	log.Warn().Msgf("faster-whisper could not load on CUDA (%v), so it runs on the CPU (int8). Install the NVIDIA CUDA runtime "+
-		"(libcublas/libcudnn) to use GPU.", err)
+	log.Warn().Msgf("faster-whisper failed to load on CUDA (%v); falling back to CPU (int8). Install CUDA libraries "+
+		"(libcublas/libcudnn) for GPU support.", err)
 	return create(job, name, "cpu", "int8")
 }
 
-// acquire returns the cached model with the name, loaded in place of another. The caller uses it until it releases it
+// acquire returns a reference-counted handle to the requested model, loading it if needed.
 func (e *engine) acquire(job *speech.Job, name string) (*handle, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.model == nil || e.name != name {
-		log.Info().Msgf("Loading faster-whisper model '%s' (first load downloads the model)...", name)
+		log.Info().Msgf("Loading faster-whisper model %q (first load downloads the model)...", name)
 		h, err := load(job, name)
 		if err != nil {
 			return nil, err
@@ -259,7 +258,7 @@ func (e *engine) acquire(job *speech.Job, name string) (*handle, error) {
 	return e.model, nil
 }
 
-// Replaces the cached model with one on the processor at int8 after the GPU failed mid transcription
+// onCPU replaces the active model with a CPU (int8) instance after a mid-run CUDA failure.
 func (e *engine) onCPU(job *speech.Job, name string) (*handle, error) {
 	h, err := create(job, name, "cpu", "int8")
 	if err != nil {
@@ -275,7 +274,7 @@ func (e *engine) onCPU(job *speech.Job, name string) (*handle, error) {
 	return h, nil
 }
 
-// watch frees the model after it is unused for the idle time in the latest transcription's settings
+// watch starts a background goroutine to unload the model after the configured idle timeout.
 func (e *engine) watch(job *speech.Job) {
 	e.mu.Lock()
 	e.owner = job
@@ -306,7 +305,7 @@ func (e *engine) watch(job *speech.Job) {
 			if time.Since(last) >= idle {
 				e.mu.Lock()
 				if e.model != nil {
-					log.Info().Str("model", e.name).Msg("A faster-whisper model was unloaded after its idle timeout")
+					log.Info().Str("model", e.name).Msg("Unloaded idle faster-whisper model")
 					e.model.release()
 					e.model, e.name = nil, ""
 				}
@@ -317,7 +316,7 @@ func (e *engine) watch(job *speech.Job) {
 	}()
 }
 
-// Whole seconds an unused model stays loaded, 0 keeping it
+// idleAfter returns the configured idle unload timeout, or 0 to keep the model loaded.
 func idleAfter(job *speech.Job) time.Duration {
 	return time.Duration(max(0, int(job.Seconds(config.UnloadIdle, time.Second)))) * time.Second
 }
@@ -328,15 +327,14 @@ func (e *engine) touch() {
 	e.mu.Unlock()
 }
 
-// One decoded piece of the speech
+// segment is a single transcribed audio segment.
 type segment struct {
 	Text         string   `json:"text"`
 	NoSpeechProb *float64 `json:"no_speech_prob"`
 	AvgLogprob   *float64 `json:"avg_logprob"`
 }
 
-// heard is a transcription's reply. PromptRead counts the characters at the prompt's end that the model reads, and it is set only when the
-// prompt is longer
+// heard is the worker's transcription result. PromptRead is set when the prompt was truncated to fit.
 type heard struct {
 	failure
 	Segments   []segment `json:"segments"`
@@ -380,8 +378,7 @@ func (e *engine) transcribe(ctx context.Context, job *speech.Job, path string, h
 	return t
 }
 
-// run returns the transcript of the confident pieces, retried once on the processor when the CUDA runtime fails mid decode. filtered is
-// true when the model heard pieces and their own scores marked them all as silence.
+// run executes transcription, retrying once on CPU if CUDA fails mid-decode. filtered is true if all segments were dropped as silence.
 func (e *engine) run(job *speech.Job, path string, hints speech.Hints) (text string, filtered bool, err error) {
 	e.touch()
 	model := hints.Model
@@ -407,8 +404,7 @@ func (e *engine) run(job *speech.Job, path string, hints speech.Hints) (text str
 		if !cuda(err) {
 			return "", false, err
 		}
-		log.Warn().Msgf("The CUDA runtime of faster-whisper failed during a transcription (%v), so the cached model is dropped and it "+
-			"runs again on the CPU (int8).", err)
+		log.Warn().Msgf("faster-whisper CUDA failed during transcription (%v); retrying on CPU (int8)", err)
 		replacement, rerr := e.onCPU(job, model)
 		if rerr != nil {
 			return "", false, rerr
@@ -427,7 +423,7 @@ func (e *engine) run(job *speech.Job, path string, hints speech.Hints) (text str
 	dropped := 0
 	for _, s := range reply.Segments {
 		if s.NoSpeechProb != nil && s.AvgLogprob != nil && *s.NoSpeechProb > noSpeech && *s.AvgLogprob < logprob {
-			log.Debug().Msgf("A segment scored as silence was dropped: %s (no_speech_prob=%.3f, avg_logprob=%.3f)", s.Text, *s.NoSpeechProb,
+			log.Debug().Msgf("Dropped silent segment: %s (no_speech_prob=%.3f, avg_logprob=%.3f)", s.Text, *s.NoSpeechProb,
 				*s.AvgLogprob)
 			dropped++
 			continue

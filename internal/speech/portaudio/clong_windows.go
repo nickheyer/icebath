@@ -8,16 +8,16 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// C long and unsigned long, 32 bits on Windows
+// C long and unsigned long are 32 bits on Windows.
 type (
 	clong  = int32
 	culong = uint32
 )
 
-// CP_ACP, the system ANSI code page
+// codePageANSI selects the system ANSI code page (CP_ACP).
 const codePageANSI = 0
 
-// Name bytes that are not UTF-8: the ANSI code page for MME, DirectSound and ASIO, otherwise UTF-8 with the invalid bytes replaced
+// deviceName decodes Windows ANSI device names for legacy host APIs, or normalizes UTF-8.
 func deviceName(raw string, host int32) string {
 	if host == paHostApiTypeIdToHostApiIndex(paMME) || host == paHostApiTypeIdToHostApiIndex(paDirectSound) ||
 		host == paHostApiTypeIdToHostApiIndex(paASIO) {
@@ -28,7 +28,7 @@ func deviceName(raw string, host int32) string {
 	return strings.ToValidUTF8(raw, "�")
 }
 
-// Text of ANSI code page bytes as Windows converts them
+// ansi decodes Windows ANSI code page bytes to UTF-8.
 func ansi(raw string) (string, bool) {
 	src := []byte(raw)
 	if len(src) == 0 || len(src) > 1<<30 {

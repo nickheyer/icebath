@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-// endedPID runs a short system command to its end and returns its pid, which then belongs to no live process
+// endedPID runs a short-lived subprocess and returns its exited PID.
 func endedPID(t *testing.T) int {
 	t.Helper()
 	cmd := exec.Command("sh", "-c", "exit 0")
@@ -21,132 +21,125 @@ func endedPID(t *testing.T) int {
 		cmd = exec.Command("cmd", "/c", "exit 0")
 	}
 	if err := cmd.Run(); err != nil {
-		t.Fatalf("running a short command for an ended pid failed: %v", err)
+		t.Fatalf("running subprocess for exited PID failed: %v", err)
 	}
 	return cmd.Process.Pid
 }
 
-// deadRecord returns a record for a holder that has ended: a finished command's pid, the stamp given, and a start time below every real
-// one, so a later process with the same pid never matches it
+// deadRecord builds a Record for an exited process with impossible start ticks so PID reuse cannot match it.
 func deadRecord(pid int, stamp string) Record {
 	never := int64(-1)
 	return Record{At: 1, PID: pid, Namespace: stamp, Ticks: &never}
 }
 
-// encoded returns the JSON text that a holder writes for the record
+// encoded marshals r to JSON for test lock files.
 func encoded(t *testing.T, r Record) string {
 	t.Helper()
 	data, err := json.Marshal(r)
 	if err != nil {
-		t.Fatalf("encoding the record %+v failed: %v", r, err)
+		t.Fatalf("marshaling record %+v failed: %v", r, err)
 	}
 	return string(data)
 }
 
-// holding takes the lock at path through its own handle, the way another process holds it, and writes text after the pad byte the way a
-// recorded holder does. Empty text writes nothing. The handle stays open until the test ends
+// holding acquires the lock at path on an independent descriptor and optionally writes text past byte 0.
 func holding(t *testing.T, path, text string) *os.File {
 	t.Helper()
 	f, err := openRecord(path)
 	if err != nil {
-		t.Fatalf("opening %s for the other holder failed: %v", path, err)
+		t.Fatalf("opening %s for holder failed: %v", path, err)
 	}
 	t.Cleanup(func() { f.Close() })
 	if ok, err := tryLock(f); err != nil || !ok {
-		t.Fatalf("the other holder could not take the free lock on %s: took %v, error %v", path, ok, err)
+		t.Fatalf("tryLock(%s) = %v, %v; want true, nil", path, ok, err)
 	}
 	if text != "" {
 		if _, err := f.WriteAt([]byte(" "+text+"\n"), 0); err != nil {
-			t.Fatalf("writing the record for the other holder failed: %v", err)
+			t.Fatalf("writing holder record failed: %v", err)
 		}
 	}
 	return f
 }
 
-// readBack reads the holder record at path through a new handle, past the first byte, which a Windows holder locks
+// readBack reads and parses the holder Record from path via a fresh descriptor.
 func readBack(t *testing.T, path string) (*Record, string) {
 	t.Helper()
 	f, err := os.Open(path)
 	if err != nil {
-		t.Fatalf("opening %s to read the record failed: %v", path, err)
+		t.Fatalf("opening %s to read record failed: %v", path, err)
 	}
 	defer f.Close()
 	return recorded(f)
 }
 
-// TestLockRecordedWritesItsRecordAndClearsItOnRelease pins that a held lock records this process, and that a normal release leaves the
-// file empty, so a record left in a file always comes from a holder that ended without a release
+// TestLockRecordedWritesItsRecordAndClearsItOnRelease verifies LockRecorded writes the holder record and truncates it on release.
 func TestLockRecordedWritesItsRecordAndClearsItOnRelease(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.db.fts_rebuild.lock")
 	before := float64(time.Now().Add(-time.Second).UnixNano()) / 1e9
 	release, held, holder, err := LockRecorded(context.Background(), path, 0)
 	if err != nil || !held || release == nil || holder != nil {
-		t.Fatalf("LockRecorded on a free lock gave locked %v, holder %v, error %v; want the lock", held, holder, err)
+		t.Fatalf("LockRecorded() on free lock = held:%v holder:%v err:%v, want held:true", held, holder, err)
 	}
 	after := float64(time.Now().Add(time.Second).UnixNano()) / 1e9
 	r, raw := readBack(t, path)
 	if r == nil {
-		t.Fatalf("the held lock file has %q; want a record for this process", raw)
+		t.Fatalf("lock file content = %q, want valid record", raw)
 	}
 	stamp, _ := namespace()
 	if r.PID != os.Getpid() || r.Namespace != stamp || r.At < before || r.At > after {
-		t.Fatalf("the record gives pid %d, namespace %q, moment %f; want pid %d, namespace %q and a moment between %f and %f", r.PID,
+		t.Fatalf("record = (pid:%d ns:%q at:%f), want (pid:%d ns:%q at:[%f,%f])", r.PID,
 			r.Namespace, r.At, os.Getpid(), stamp, before, after)
 	}
 	_, start, known := lifeOf(os.Getpid())
 	switch {
 	case known && r.Ticks == nil:
-		t.Fatalf("the record has no start ticks; want %d, which the system reports for this process", start)
+		t.Fatalf("record Ticks = nil, want %d", start)
 	case known && *r.Ticks != start:
-		t.Fatalf("the record has start ticks %d; want %d", *r.Ticks, start)
+		t.Fatalf("record Ticks = %d, want %d", *r.Ticks, start)
 	case !known && r.Ticks != nil:
-		t.Fatalf("the record has start ticks %d; want nil, because the system does not report them", *r.Ticks)
+		t.Fatalf("record Ticks = %d, want nil", *r.Ticks)
 	}
 	release()
 	release()
 	data, err := os.ReadFile(path)
 	if err != nil || len(data) != 0 {
-		t.Fatalf("the lock file has %q after the release (error %v); want it empty", data, err)
+		t.Fatalf("lock file after release = %q (%v), want empty", data, err)
 	}
 	again, held, _, err := LockRecorded(context.Background(), path, 0)
 	if err != nil || !held {
-		t.Fatalf("the released lock could not be taken again: locked %v, error %v", held, err)
+		t.Fatalf("LockRecorded() after release = held:%v err:%v, want held:true", held, err)
 	}
 	again()
 }
 
-// TestLockRecordedLeavesALiveHolderItsLock pins that a second taker gets neither the lock nor an error but the live holder's record
-// while the first one holds the lock, gets a nil record from a holder that wrote nothing, and gets the lock when the holder releases it
-// within the wait
+// TestLockRecordedLeavesALiveHolderItsLock verifies LockRecorded returns active holder metadata on contention and acquires after release.
 func TestLockRecordedLeavesALiveHolderItsLock(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "live.lock")
 	first, held, _, err := LockRecorded(context.Background(), path, 0)
 	if err != nil || !held {
-		t.Fatalf("LockRecorded on a free lock gave locked %v, error %v; want the lock", held, err)
+		t.Fatalf("first LockRecorded() = held:%v err:%v, want held:true", held, err)
 	}
 	t.Cleanup(first)
 	written, _ := readBack(t, path)
 	if written == nil {
-		t.Fatalf("the first holder did not write a record")
+		t.Fatalf("first holder did not write a record")
 	}
 	release, held, holder, err := LockRecorded(context.Background(), path, 0)
 	if err != nil || held || release != nil {
-		t.Fatalf("a second LockRecorded while the first holds the lock gave locked %v, error %v; want it unlocked with a nil error", held,
-			err)
+		t.Fatalf("contended LockRecorded() = held:%v err:%v, want held:false err:nil", held, err)
 	}
 	if holder == nil || holder.PID != written.PID || holder.At != written.At {
-		t.Fatalf("the second taker got the holder %v; want the record that the first holder wrote, %v", holder, written)
+		t.Fatalf("contended holder = %v, want %v", holder, written)
 	}
 	if kept, _ := readBack(t, path); kept == nil || kept.At != written.At {
-		t.Fatalf("the lock file has %v after the second attempt; want the first holder's record %v unchanged", kept, written)
+		t.Fatalf("lock file record = %v, want unchanged %v", kept, written)
 	}
 
 	bare := filepath.Join(t.TempDir(), "bare.lock")
 	holding(t, bare, "")
 	release, held, holder, err = LockRecorded(context.Background(), bare, 0)
 	if err != nil || held || release != nil || holder != nil {
-		t.Fatalf("LockRecorded on a lock without a record gave locked %v, holder %v, error %v; want it unlocked with a nil holder and a "+
-			"nil error", held, holder, err)
+		t.Fatalf("LockRecorded() on unrecorded lock = held:%v holder:%v err:%v, want false/nil/nil", held, holder, err)
 	}
 
 	go func() {
@@ -155,76 +148,73 @@ func TestLockRecordedLeavesALiveHolderItsLock(t *testing.T) {
 	}()
 	waited, held, _, err := LockRecorded(context.Background(), path, time.Minute)
 	if err != nil || !held {
-		t.Fatalf("LockRecorded did not take the lock that its holder released within the wait: locked %v, error %v", held, err)
+		t.Fatalf("LockRecorded() waiting for release = held:%v err:%v, want held:true", held, err)
 	}
 	waited()
 }
 
-// TestLockRecordedBreaksTheLockOfADeadHolder pins the orphan break: a lock that stays held while its record gives an ended pid is
-// broken after the second read, the path then points to a fresh file, and the fresh file keeps this process's record
+// TestLockRecordedBreaksTheLockOfADeadHolder verifies LockRecorded breaks an orphaned lock after two matching dead-holder reads.
 func TestLockRecordedBreaksTheLockOfADeadHolder(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "orphan.lock")
 	stamp, _ := namespace()
 	orphan := holding(t, path, encoded(t, deadRecord(endedPID(t), stamp)))
 	release, held, _, err := LockRecorded(context.Background(), path, 0)
 	if err != nil || !held {
-		t.Fatalf("LockRecorded over a dead holder's lock gave locked %v, error %v; want the lock broken and taken", held, err)
+		t.Fatalf("LockRecorded() over dead holder = held:%v err:%v, want held:true", held, err)
 	}
 	defer release()
 	if sameFile(orphan, path) {
-		t.Fatalf("the path still points to the orphaned file; want a fresh file")
+		t.Fatalf("path still points to orphaned lock file; want replaced file")
 	}
 	if r, raw := readBack(t, path); r == nil || r.PID != os.Getpid() {
-		t.Fatalf("the fresh lock file has %q; want this process's record", raw)
+		t.Fatalf("replacement lock file = %q, want current process record", raw)
 	}
 }
 
-// TestSuspicionBreaksOnlyOnTheSecondReadOfOneDeadRecord pins the two-read rule: a dead record read once is never due for a break, a
-// different record in between starts the count again, a live record clears the suspicion, and one wait breaks once at most
+// TestSuspicionBreaksOnlyOnTheSecondReadOfOneDeadRecord verifies the two-read confirmation rule and single-break limit on suspicion.
 func TestSuspicionBreaksOnlyOnTheSecondReadOfOneDeadRecord(t *testing.T) {
 	dead := deadRecord(endedPID(t), "")
 	live := Record{PID: os.Getpid()}
 	var s suspicion
 	if s.weigh(&dead, "first") {
-		t.Fatalf("a dead record read once is due for a break; want a second read first")
+		t.Fatalf("first dead read triggered break; want false")
 	}
 	if !s.weigh(&dead, "first") {
-		t.Fatalf("the same dead record read twice is not due for a break")
+		t.Fatalf("second matching dead read did not trigger break")
 	}
 	if s.weigh(&dead, "first") {
-		t.Fatalf("a break is due again on the read right after one; want two new reads")
+		t.Fatalf("third consecutive read triggered break immediately; want reset")
 	}
 
 	s = suspicion{}
 	s.weigh(&dead, "first")
 	if s.weigh(&dead, "second") {
-		t.Fatalf("a different dead record read once is due for a break; want the same record read again first")
+		t.Fatalf("changed dead record triggered break on first read; want false")
 	}
 	if !s.weigh(&dead, "second") {
-		t.Fatalf("the second dead record read twice is not due for a break")
+		t.Fatalf("second read of new dead record did not trigger break")
 	}
 
 	s = suspicion{}
 	s.weigh(&dead, "first")
 	if s.weigh(&live, "live") || s.raw != "" {
-		t.Fatalf("a live record left the suspicion %q; want it cleared and no break", s.raw)
+		t.Fatalf("live record left raw=%q, want cleared and false", s.raw)
 	}
 	if s.weigh(&dead, "first") {
-		t.Fatalf("a dead record read once after a live one is due for a break")
+		t.Fatalf("first dead read after live record triggered break")
 	}
 	if s.weigh(nil, "") || s.raw != "" {
-		t.Fatalf("a missing record left the suspicion %q; want it cleared and no break", s.raw)
+		t.Fatalf("nil record left raw=%q, want cleared and false", s.raw)
 	}
 
 	s = suspicion{broke: true}
 	s.weigh(&dead, "first")
 	if s.weigh(&dead, "first") {
-		t.Fatalf("a wait that broke a lock already is due for a second break")
+		t.Fatalf("suspicion allowed a second break in the same wait")
 	}
 }
 
-// TestBreakLockKeepsAFileThatChanged pins that a break reads the file again under the break lock: a record that changed since the
-// attempt, or a handle on another file, keeps the file in place, and only the matching record frees the path
+// TestBreakLockKeepsAFileThatChanged verifies breakLock aborts if the record changed or the file descriptor no longer matches path.
 func TestBreakLockKeepsAFileThatChanged(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "changed.lock")
@@ -233,117 +223,114 @@ func TestBreakLockKeepsAFileThatChanged(t *testing.T) {
 	orphan := holding(t, path, dead)
 	f, err := openRecord(path)
 	if err != nil {
-		t.Fatalf("opening %s for the breaker failed: %v", path, err)
+		t.Fatalf("opening %s failed: %v", path, err)
 	}
 	t.Cleanup(func() { f.Close() })
 	if freed, err := breakLock(f, path, dead+" "); err != nil || freed {
-		t.Fatalf("breakLock with a record that changed gave freed %v, error %v; want the file kept", freed, err)
+		t.Fatalf("breakLock() with stale raw = %v, %v; want false, nil", freed, err)
 	}
 	if !sameFile(orphan, path) {
-		t.Fatalf("the file moved away although its record changed")
+		t.Fatalf("lock file removed despite record mismatch")
 	}
 	other, err := openRecord(filepath.Join(dir, "other.lock"))
 	if err != nil {
-		t.Fatalf("opening another lock file failed: %v", err)
+		t.Fatalf("opening other lock file failed: %v", err)
 	}
 	t.Cleanup(func() { other.Close() })
 	if freed, err := breakLock(other, path, dead); err != nil || freed {
-		t.Fatalf("breakLock through a handle on another file gave freed %v, error %v; want the file kept", freed, err)
+		t.Fatalf("breakLock() with mismatched handle = %v, %v; want false, nil", freed, err)
 	}
 	if !sameFile(orphan, path) {
-		t.Fatalf("the file moved away through a handle on another file")
+		t.Fatalf("lock file removed through mismatched handle")
 	}
 	if freed, err := breakLock(f, path, dead); err != nil || !freed {
-		t.Fatalf("breakLock with the same dead record gave freed %v, error %v; want the path freed", freed, err)
+		t.Fatalf("breakLock() with matching handle and raw = %v, %v; want true, nil", freed, err)
 	}
 	if sameFile(orphan, path) {
-		t.Fatalf("the path still points to the broken file after the break")
+		t.Fatalf("broken lock file still exists at path")
 	}
 }
 
-// TestDeadProbesNoPidFromAnotherNamespace pins the namespace rule: a record stamped with another namespace is never probed and its lock
-// is never broken, while an unstamped record and a record with this namespace are probed
+// TestDeadProbesNoPidFromAnotherNamespace verifies Dead skips PID checks for records from foreign namespaces.
 func TestDeadProbesNoPidFromAnotherNamespace(t *testing.T) {
 	pid := endedPID(t)
 	stamp, _ := namespace()
 	foreign := deadRecord(pid, "another:"+stamp)
 	if checkable(foreign.Namespace) || Dead(&foreign) {
-		t.Fatalf("a record stamped %q was probed here, where the namespace is %q; want it skipped", foreign.Namespace, stamp)
+		t.Fatalf("foreign namespace %q was probed against local %q; want skipped", foreign.Namespace, stamp)
 	}
 	unstamped := deadRecord(pid, "")
 	if !checkable("") || !Dead(&unstamped) {
-		t.Fatalf("an unstamped record with an ended pid did not count as dead; want it probed")
+		t.Fatalf("unstamped record with exited PID did not report dead")
 	}
 	local := deadRecord(pid, stamp)
 	if !Dead(&local) {
-		t.Fatalf("a record with this namespace %q and an ended pid did not count as dead", stamp)
+		t.Fatalf("local namespace %q record with exited PID did not report dead", stamp)
 	}
 
 	path := filepath.Join(t.TempDir(), "foreign.lock")
 	orphan := holding(t, path, encoded(t, foreign))
 	release, held, holder, err := LockRecorded(context.Background(), path, 0)
 	if err != nil || held || release != nil {
-		t.Fatalf("LockRecorded over a foreign holder's lock gave locked %v, error %v; want it unlocked with a nil error", held, err)
+		t.Fatalf("LockRecorded() over foreign lock = held:%v err:%v, want false/nil", held, err)
 	}
 	if holder == nil || holder.Namespace != foreign.Namespace {
-		t.Fatalf("LockRecorded reported the holder %v; want the foreign record %v", holder, foreign)
+		t.Fatalf("LockRecorded() holder = %v, want %v", holder, foreign)
 	}
 	if !sameFile(orphan, path) {
-		t.Fatalf("a foreign holder's lock file moved away; want it never broken")
+		t.Fatalf("foreign lock file was broken; want preserved")
 	}
 }
 
-// TestLockRecordedEndsWithTheContext pins that a negative timeout waits on a live holder until the context ends, and then returns the
-// context's error with no lock
+// TestLockRecordedEndsWithTheContext verifies negative timeouts wait until context cancellation and return ctx.Err().
 func TestLockRecordedEndsWithTheContext(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "wait.lock")
 	first, held, _, err := LockRecorded(context.Background(), path, 0)
 	if err != nil || !held {
-		t.Fatalf("LockRecorded on a free lock gave locked %v, error %v; want the lock", held, err)
+		t.Fatalf("LockRecorded() on free lock = held:%v err:%v, want held:true", held, err)
 	}
 	defer first()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	release, held, holder, err := LockRecorded(ctx, path, -1)
 	if !errors.Is(err, context.Canceled) || held || release != nil {
-		t.Fatalf("LockRecorded with an ended context gave locked %v, error %v; want it unlocked with context.Canceled", held, err)
+		t.Fatalf("LockRecorded() with canceled context = held:%v err:%v, want false/context.Canceled", held, err)
 	}
 	if holder == nil || holder.PID != os.Getpid() {
-		t.Fatalf("LockRecorded reported the holder %v; want this process's record", holder)
+		t.Fatalf("LockRecorded() holder = %v, want current process", holder)
 	}
 }
 
-// TestLockRecordedFailsOnAnUnopenablePath pins the rule that a lock file that cannot be opened gives an error and never a held lock
+// TestLockRecordedFailsOnAnUnopenablePath verifies LockRecorded returns an error when path cannot be opened as a file.
 func TestLockRecordedFailsOnAnUnopenablePath(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "folder.lock")
 	if err := os.Mkdir(path, 0o700); err != nil {
-		t.Fatalf("making a folder at %s failed: %v", path, err)
+		t.Fatalf("os.Mkdir(%s) failed: %v", path, err)
 	}
 	release, held, _, err := LockRecorded(context.Background(), path, 0)
 	if err == nil || held || release != nil {
-		t.Fatalf("LockRecorded on a folder gave locked %v, error %v; want an error without the lock", held, err)
+		t.Fatalf("LockRecorded() on directory = held:%v err:%v, want error", held, err)
 	}
 }
 
-// TestRecordString pins the holder description for a missing record, a record with an age, and records without a usable moment
+// TestRecordString verifies Record.String formatting for nil records, valid ages, and out-of-range timestamps.
 func TestRecordString(t *testing.T) {
 	var missing *Record
-	if got := missing.String(); got != "an unknown process that recorded nothing" {
-		t.Fatalf("a missing record reads %q", got)
+	if got := missing.String(); got != "an unknown process without a lock record" {
+		t.Fatalf("nil Record.String() = %q", got)
 	}
 	aged := &Record{PID: 123, At: float64(time.Now().Add(-40*time.Minute-30*time.Second).UnixNano()) / 1e9}
-	if got := aged.String(); got != "process 123, which took the lock 40 minutes ago" {
-		t.Fatalf("a record from 40 minutes ago reads %q", got)
+	if got := aged.String(); got != "process 123 (acquired 40 minutes ago)" {
+		t.Fatalf("aged Record.String() = %q", got)
 	}
 	for _, at := range []float64{0, -5, float64(time.Now().Add(time.Hour).UnixNano()) / 1e9, math.MaxFloat64} {
 		if got := (&Record{PID: 123, At: at}).String(); got != "process 123" {
-			t.Fatalf("a record with the moment %g reads %q; want only the process", at, got)
+			t.Fatalf("Record.String() with At=%g = %q, want %q", at, got, "process 123")
 		}
 	}
 }
 
-// TestDeadSettlesOnlyWhatTheSystemProves pins Dead for this process, an ended process, a recycled pid and records the system cannot
-// settle
+// TestDeadSettlesOnlyWhatTheSystemProves verifies Dead for live, exited, recycled-PID, and ambiguous records.
 func TestDeadSettlesOnlyWhatTheSystemProves(t *testing.T) {
 	stamp, _ := namespace()
 	self := Record{PID: os.Getpid(), Namespace: stamp}
@@ -352,38 +339,36 @@ func TestDeadSettlesOnlyWhatTheSystemProves(t *testing.T) {
 		self.Ticks = &start
 	}
 	if Dead(&self) {
-		t.Fatalf("Dead says this running process ended")
+		t.Fatalf("Dead() returned true for running process")
 	}
 	ended := deadRecord(endedPID(t), stamp)
 	if !Dead(&ended) {
-		t.Fatalf("Dead says the finished command with pid %d still runs", ended.PID)
+		t.Fatalf("Dead() returned false for exited PID %d", ended.PID)
 	}
 	recycled := deadRecord(os.Getpid(), stamp)
 	if Dead(&recycled) != known {
-		t.Fatalf("Dead gives %v for a record with this pid and another start time; want %v, which says whether the system reports start "+
-			"times", Dead(&recycled), known)
+		t.Fatalf("Dead() for mismatched start time = %v, want %v (known=%v)", Dead(&recycled), known, known)
 	}
 	beyond := math.MaxInt32
 	beyond++
 	for _, r := range []*Record{nil, {PID: 0}, {PID: -4}, {PID: beyond}, {PID: os.Getpid(), Namespace: stamp}} {
 		if Dead(r) {
-			t.Fatalf("Dead says the holder in %v ended; want false, because the system cannot prove it", r)
+			t.Fatalf("Dead(%v) = true, want false for ambiguous record", r)
 		}
 	}
 }
 
-// TestTimeoutErrorSentence pins the sentence a timed out Lock reports, and that the error matches os.ErrDeadlineExceeded
+// TestTimeoutErrorSentence verifies TimeoutError formatting and os.ErrDeadlineExceeded unwrapping.
 func TestTimeoutErrorSentence(t *testing.T) {
 	once := &TimeoutError{Path: "p.lock"}
-	if got := once.Error(); got != "The lock file p.lock is locked by another process. Try again once that process finishes." {
-		t.Fatalf("a timeout with no wait reads %q", got)
+	if got := once.Error(); got != "Lock file p.lock is in use by another process. Wait for that process to finish and retry." {
+		t.Fatalf("TimeoutError(0).Error() = %q", got)
 	}
 	waited := &TimeoutError{Path: "p.lock", Timeout: 2 * time.Second, Holder: 7}
-	if got := waited.Error(); got != "The lock file p.lock stayed locked by another process for 2 seconds, probably process 7. Try again once "+
-		"that process finishes." {
-		t.Fatalf("a timeout after a wait reads %q", got)
+	if got := waited.Error(); got != "Lock file p.lock remained locked by another process for 2 seconds (PID 7). Wait for that process to finish and retry." {
+		t.Fatalf("TimeoutError(2s).Error() = %q", got)
 	}
 	if !errors.Is(waited, os.ErrDeadlineExceeded) {
-		t.Fatalf("the timeout does not match os.ErrDeadlineExceeded")
+		t.Fatalf("TimeoutError does not unwrap to os.ErrDeadlineExceeded")
 	}
 }

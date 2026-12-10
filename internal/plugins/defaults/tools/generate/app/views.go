@@ -13,12 +13,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// views draws the results from the image and video tools.
+// views renders tool output cards for image and video generation.
 type views struct{}
 
-// Views returns the image and video views. The window draws the image that image_generate made or image_upscale enlarged with the
-// terminal graphics protocol, under a line with the provider and the model and above the saved path. A video from video_generate, or from
-// any tool that returns a video envelope, shows that line and the saved path.
+// Views registers result renderers for image_generate, image_upscale, and video_generate.
 func (v *views) Views() []toolsapp.View {
 	return []toolsapp.View{
 		{Tool: generatetools.Image, Result: v.picture},
@@ -27,7 +25,7 @@ func (v *views) Views() []toolsapp.View {
 	}
 }
 
-// result is the part of a tool result that the window shows.
+// result decodes the display fields from an image or video tool output.
 type result struct {
 	Success  bool    `json:"success"`
 	Image    string  `json:"image"`
@@ -43,7 +41,7 @@ type result struct {
 	Public   string  `json:"public_url"`
 }
 
-// head returns the head line: the result kind, then the provider, the model, the source and the duration when the result has them.
+// head formats the card header line with provider, model, modality, and duration.
 func head(kind string, r result, look theme.Theme) string {
 	var about []string
 	for _, part := range []string{r.Provider, r.Model} {
@@ -63,7 +61,7 @@ func head(kind string, r result, look theme.Theme) string {
 	return render.Heading(kind, look) + render.Dim(" · "+strings.Join(about, " · "), look)
 }
 
-// picture draws the image with the saved path under it. A result that does not decode or did not succeed shows as a failure.
+// picture renders a generated or upscaled image card with metadata rows.
 func (v *views) picture(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	var r result
 	if !call.Decode(&r) || !r.Success {
@@ -82,8 +80,7 @@ func (v *views) picture(call toolsapp.Call, width int, look theme.Theme) *toolsa
 	return shown
 }
 
-// savedRows returns the rows under a made image or video at the width: where it is saved, its public address and the extra facts as kit facts,
-// then the storage notice.
+// savedRows formats saved paths, public URLs, extra metadata facts, and storage notices.
 func savedRows(r result, file string, width int, look theme.Theme, more ...render.Fact) []string {
 	public := ""
 	if r.Public != file {
@@ -97,7 +94,7 @@ func savedRows(r result, file string, width int, look theme.Theme, more ...rende
 	return render.Blocks(render.Facts(facts, width, look), notice)
 }
 
-// film shows the video head line and the saved path. A result that does not decode or did not succeed shows as a failure.
+// film renders a generated video card with metadata rows.
 func film(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	var r result
 	if !call.Decode(&r) || !r.Success {

@@ -8,11 +8,10 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/bots/mail"
 )
 
-// Path of the file of the bots below the folder every profile shares
+// Shared database path relative to the shared data directory.
 const file = "bots/bots.db"
 
-// What the bots keep on disk: one file every profile shares, of the messages between the bots and the pauses of their loop guards, which
-// every backup holds, checked and counted as a backup takes it, and let go of while a restore writes over it
+// kept registers the shared bots database with the backup system.
 type kept struct {
 	store *mail.Store
 }
@@ -25,7 +24,7 @@ func (kept) Keeps(*config.Config) []backup.Kept {
 	return []backup.Kept{{Path: file, Shared: true, Kind: backup.State, Database: true, Title: "Bot messages"}}
 }
 
-// Why the file at the path can't be used as the file of the bots, empty when it can
+// Check validates that a backup copy of the bots database has the expected schema.
 func (kept) Check(ctx context.Context, _ *config.Config, at backup.Kept, path string) string {
 	if at.Path != file || !at.Shared {
 		return ""
@@ -33,7 +32,7 @@ func (kept) Check(ctx context.Context, _ *config.Config, at backup.Kept, path st
 	return mail.Inspect(ctx, path)
 }
 
-// Closes the file of the bots before a restore of what every profile shares writes over it
+// Release closes the bots database before a shared restore overwrites it.
 func (k kept) Release(scope backup.Scope) error {
 	if !scope.Shared {
 		return nil
@@ -41,7 +40,7 @@ func (k kept) Release(scope backup.Scope) error {
 	return k.store.Release()
 }
 
-// Opens the file of the bots again the next time it is needed, once a restore wrote over it
+// Restored re-enables opening the bots database after a restore completes.
 func (k kept) Restored(scope backup.Scope) error {
 	if !scope.Shared {
 		return nil
@@ -49,7 +48,7 @@ func (k kept) Restored(scope backup.Scope) error {
 	return k.store.Reopen()
 }
 
-// How many messages the file at the path holds
+// Count returns the number of messages stored in the bots database.
 func (kept) Count(ctx context.Context, at backup.Kept, path string) (int64, string, bool) {
 	if at.Path != file || !at.Shared {
 		return 0, "", false

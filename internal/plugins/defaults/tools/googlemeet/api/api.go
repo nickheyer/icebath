@@ -12,8 +12,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/googlemeet/meet"
 )
 
-// Programs and other icebaths reach the calls of a profile over the HTTP API: they have the bot join a call here, read how it stands and
-// what was said, have it speak and leave, and list the calls kept. Another icebath that asked for a call fetches its summary here
+// Register mounts HTTP endpoints for joining, inspecting, transcribing, speaking in, and leaving Google Meet calls.
 func Register(registry *api.Registry, calls *meet.Meet) {
 	registry.Register(served{calls: calls})
 }
@@ -34,7 +33,7 @@ func (s served) Routes() []api.Route {
 	}
 }
 
-// Answers a refusal in words a program reads, with the code of its kind: a call that is not there as not found
+// refuse writes a structured JSON error response, mapping meet.Missing errors to 404.
 func refuse(w http.ResponseWriter, status int, code string, err error) error {
 	if _, missing := errors.AsType[*meet.Missing](err); missing {
 		status, code = http.StatusNotFound, meet.CodeNoCall
@@ -43,7 +42,7 @@ func refuse(w http.ResponseWriter, status int, code string, err error) error {
 	return nil
 }
 
-// Has the bot join the call the request names, its summary kept here for the icebath that asked
+// joining starts a bot join for the requested call and retains the summary for remote callers.
 func (s served) joining(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 	var asked meet.Asked
 	if err := api.Decode(w, r, &asked); err != nil {
@@ -64,7 +63,7 @@ func (s served) joining(w http.ResponseWriter, r *http.Request, cfg *config.Conf
 	return nil
 }
 
-// Tells how the profile's call stands, its current one else its last
+// standing returns status for the profile's current or most recent call.
 func (s served) standing(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 	told, err := s.calls.StatusAt(r.Context(), cfg, "")
 	if err != nil {
@@ -74,7 +73,7 @@ func (s served) standing(w http.ResponseWriter, r *http.Request, cfg *config.Con
 	return nil
 }
 
-// Lists the calls the profile keeps, newest first
+// listing returns stored calls for the profile, newest first.
 func (s served) listing(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 	calls := s.calls.Calls(cfg)
 	if calls == nil {
@@ -84,7 +83,7 @@ func (s served) listing(w http.ResponseWriter, r *http.Request, cfg *config.Conf
 	return nil
 }
 
-// Tells how the call of the id stands, with its summary once it was made
+// reading returns status and summary for the call matching id.
 func (s served) reading(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 	id := r.PathValue("id")
 	for _, st := range s.calls.Calls(cfg) {
@@ -93,17 +92,17 @@ func (s served) reading(w http.ResponseWriter, r *http.Request, cfg *config.Conf
 			return nil
 		}
 	}
-	return refuse(w, http.StatusNotFound, meet.CodeNoCall, errors.New("There is no call "+id+"."))
+	return refuse(w, http.StatusNotFound, meet.CodeNoCall, errors.New("Call "+id+" not found."))
 }
 
-// Tells what was said in the call the query names, the current or last one when it names none, its last lines alone when it asks
+// transcribing returns transcript lines for the requested call (or current/latest call), optionally limited by last=N.
 func (s served) transcribing(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 	query := r.URL.Query()
 	last := 0
 	if text := strings.TrimSpace(query.Get("last")); text != "" {
 		n, err := strconv.Atoi(text)
 		if err != nil || n < 0 {
-			return refuse(w, http.StatusBadRequest, "invalid", errors.New("The request's last value is not a whole number. Give one such as last=20."))
+			return refuse(w, http.StatusBadRequest, "invalid", errors.New("Invalid 'last' parameter: expected a non-negative integer such as last=20."))
 		}
 		last = n
 	}
@@ -115,7 +114,7 @@ func (s served) transcribing(w http.ResponseWriter, r *http.Request, cfg *config
 	return nil
 }
 
-// Has the bot say the text of the request in the profile's call
+// saying plays spoken audio for text in the profile's active call.
 func (s served) saying(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 	var body struct {
 		Text string `json:"text"`
@@ -131,7 +130,7 @@ func (s served) saying(w http.ResponseWriter, r *http.Request, cfg *config.Confi
 	return nil
 }
 
-// Has the bot leave the profile's call
+// leaving instructs the bot to leave the profile's active call.
 func (s served) leaving(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 	if r.ContentLength > 0 {
 		var ignored map[string]any

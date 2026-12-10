@@ -9,7 +9,7 @@ import (
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 )
 
-// A connection of the test's own that lists chats and marks messages
+// marking is a mock connection supporting chat listing and reactions.
 type marking struct {
 	*wire
 	chats  []Chat
@@ -29,7 +29,7 @@ func (m *marking) Unreact(_ context.Context, chat Chat, id, emoji string) error 
 	return m.refuse
 }
 
-// The runs of the test's own: where the answer of a session's run goes, and what sessions were noted
+// running tracks promised deliveries and cross-session notes in tests.
 type running struct {
 	promised map[string]string
 	noted    []string
@@ -42,7 +42,7 @@ func (r *running) Note(_ context.Context, session, text string) error {
 	return nil
 }
 
-// What a tool that sends messages asks the host: the places there are, a message posted to one, and a mark set on a message
+// TestPlacesAToolSendsTo verifies listing destinations, posting to targets, mirroring, and reacting.
 func TestPlacesAToolSendsTo(t *testing.T) {
 	g, link, _, conn, cfg := routed(t)
 	ctx := context.Background()
@@ -56,7 +56,7 @@ func TestPlacesAToolSendsTo(t *testing.T) {
 	if err := cfg.Set(gatewayconfig.Home("testapp"), "h1"); err != nil {
 		t.Fatal(err)
 	}
-	// Two chats the host talks in: one with a person alone, and one of several people
+	// Two active routes: one direct chat and one group chat.
 	direct := talk(t, g, link, wrote(Chat{ID: "c1", Kind: Direct}, "u1", "hello"))
 	talk(t, g, link, wrote(Chat{ID: "g1", Kind: Group, Title: "#Lab"}, "u2", "hello all"))
 
@@ -64,98 +64,98 @@ func TestPlacesAToolSendsTo(t *testing.T) {
 	for _, place := range g.Places(ctx, "default") {
 		listed = append(listed, place.Target+"="+place.Chat.Title+"/"+place.Chat.Kind)
 		if place.App != "testapp" || place.AppTitle != "Test App" || place.Home != (place.Chat.ID == "h1") {
-			t.Errorf("a place is told of as %+v", place)
+			t.Errorf("unexpected place metadata: %+v", place)
 		}
 	}
 	if got := strings.Join(listed, " "); got != "testapp:h1=/ testapp:g1=#Lab/group testapp:c1=Ada/dm testapp:g9=Weekend/group testapp:g8=weekend/group" {
-		t.Errorf("the places are %s", got)
+		t.Errorf("unexpected listed places: %s", got)
 	}
 
-	// A message goes to the home chat for the app alone, to a chat by its id, by what it is called, and into a thread of it
+	// Send to the home chat, by ID, by title, and into a thread.
 	posted, err := g.Post(ctx, "default", "", "TestApp", "to the **home** chat")
 	if err != nil || !posted.Place.Home || posted.Place.Target != "testapp:h1" || conn.last() != "h1 to the **home** chat" || posted.Sent.ID() == "" {
-		t.Errorf("a message for the app alone went as %+v, %v, %q", posted, err, conn.last())
+		t.Errorf("post to home chat failed: %+v, %v, %q", posted, err, conn.last())
 	}
 	if posted, err = g.Post(ctx, "default", "", "testapp:c7", "by id"); err != nil || posted.Place.Home || posted.Place.Chat.ID != "c7" || conn.last() != "c7 by id" {
-		t.Errorf("a message by id went as %+v, %v", posted, err)
+		t.Errorf("post by ID failed: %+v, %v", posted, err)
 	}
 	if posted, err = g.Post(ctx, "default", "", "testapp:#lab", "by name"); err != nil || posted.Place.Chat.ID != "g1" || posted.Place.Chat.Kind != Group ||
 		conn.last() != "g1 by name" {
-		t.Errorf("a message by name went as %+v, %v", posted, err)
+		t.Errorf("post by title failed: %+v, %v", posted, err)
 	}
 	if posted, err = g.Post(ctx, "default", "", "testapp: Lab :t5", "into a thread"); err != nil || posted.Place.Chat.ID != "g1" ||
 		posted.Place.Chat.Thread != "t5" || posted.Place.Target != "testapp:g1:t5" {
-		t.Errorf("a message into a thread went as %+v, %v", posted, err)
+		t.Errorf("post into thread failed: %+v, %v", posted, err)
 	}
 	before := len(conn.posted)
 	for aim, want := range map[string]string{
-		"nowhere:c1":       `There is no chat app named "nowhere". The ones connected are testapp.`,
-		"":                 `There is no chat app named "". The ones connected are testapp.`,
-		"testapp:weekend":  `Test App has 2 chats called "weekend": testapp:g9 and testapp:g8. Use the chat's id instead.`,
-		"testapp:#nothing": `Test App has no known chat called "#nothing". List the available targets, then use one of them.`,
+		"nowhere:c1":       `No chat app named "nowhere" exists. Connected apps: testapp.`,
+		"":                 `No chat app named "" exists. Connected apps: testapp.`,
+		"testapp:weekend":  `Test App has 2 chats named "weekend": testapp:g9 and testapp:g8. Use the chat ID instead.`,
+		"testapp:#nothing": `Test App has no known chat named "#nothing". List available targets and use one of them.`,
 	} {
 		if _, err := g.Post(ctx, "default", "", aim, "lost"); err == nil || err.Error() != want {
-			t.Errorf("a message for %q gave %v", aim, err)
+			t.Errorf("Post(%q) error = %v, want %q", aim, err, want)
 		}
 	}
 	if len(conn.posted) != before {
-		t.Errorf("a message for nowhere was posted: %v", conn.posted[before:])
+		t.Errorf("unexpected messages posted for invalid targets: %v", conn.posted[before:])
 	}
 
-	// The session of a chat with one person has what was posted there from elsewhere noted, and the one that posted it is told nothing
+	// Posts from another session are mirrored into a direct chat's session, excluding posts from that session itself.
 	if posted, err = g.Post(ctx, "default", "another session", "testapp:c1", "see you at five"); err != nil || !posted.Told || len(runs.noted) != 1 ||
-		!strings.HasPrefix(runs.noted[0], direct+": [You posted this in this chat from one of your other sessions.") ||
+		!strings.HasPrefix(runs.noted[0], direct+": [You posted this in this chat from another session.") ||
 		!strings.HasSuffix(runs.noted[0], "\n\nsee you at five") {
-		t.Errorf("a message into a chat with a session went as %+v, %v, noted %q", posted, err, runs.noted)
+		t.Errorf("cross-session post to direct chat failed: %+v, %v, noted %q", posted, err, runs.noted)
 	}
 	if posted, err = g.Post(ctx, "default", direct, "testapp:c1", "from the chat itself"); err != nil || posted.Told || len(runs.noted) != 1 {
-		t.Errorf("a message a chat's own session posted was noted: %+v, %v, %q", posted, err, runs.noted)
+		t.Errorf("same-session post was mirrored unexpectedly: %+v, %v, %q", posted, err, runs.noted)
 	}
-	// A chat of several people keeps it with what else was said there
+	// Group chats record cross-session posts in shared chat history.
 	if posted, err = g.Post(ctx, "default", "another session", "testapp:g1", "meeting moved"); err != nil || !posted.Told || len(runs.noted) != 1 {
-		t.Errorf("a message into a chat of several went as %+v, %v, noted %q", posted, err, runs.noted)
+		t.Errorf("cross-session post to group chat failed: %+v, %v, noted %q", posted, err, runs.noted)
 	}
 	p := g.place(ctx, link, Chat{ID: "g1", Kind: Group})
 	p.mu.Lock()
 	kept := p.Remarks[len(p.Remarks)-1]
 	p.mu.Unlock()
 	if !kept.Own || kept.Text != "meeting moved" || kept.Route != "" {
-		t.Errorf("what was posted in the chat of several is kept as %+v", kept)
+		t.Errorf("unexpected group remark recorded: %+v", kept)
 	}
 
-	// Nothing is posted where the answer of the session's run goes anyway: the chat named, or the home chat for the app alone
+	// Skip posting when the session's active run already delivers to that chat or home chat.
 	runs.promised["cron session"] = "local, testapp:g1 , testapp"
 	before = len(conn.posted)
 	for _, aim := range []string{"testapp:g1", "testapp", "testapp:h1", "testapp:#lab"} {
 		if posted, err = g.Post(ctx, "default", "cron session", aim, "the answer"); err != nil || !posted.Promised || posted.Sent.ID() != "" {
-			t.Errorf("a message to %s, where the answer goes anyway, went as %+v, %v", aim, posted, err)
+			t.Errorf("Post(%s) should be promised: %+v, %v", aim, posted, err)
 		}
 	}
 	if posted, err = g.Post(ctx, "default", "cron session", "testapp:g1:t5", "elsewhere"); err != nil || posted.Promised || len(conn.posted) != before+1 {
-		t.Errorf("a message to another place of a run that delivers went as %+v, %v", posted, err)
+		t.Errorf("Post to different thread failed: %+v, %v", posted, err)
 	}
 
-	// A mark goes on the message named, or on the last one a user wrote there, and comes off again
+	// Add and remove reactions by explicit ID or defaulting to the latest user message.
 	if place, message, err := g.Mark(ctx, "default", "testapp:c1", "m77", "👍", false); err != nil || message != "m77" || place.Chat.ID != "c1" ||
 		apps.marked[0] != "on c1 m77 👍" {
-		t.Errorf("a mark on a message named went as %+v, %q, %v, %v", place, message, err, apps.marked)
+		t.Errorf("explicit Mark failed: %+v, %q, %v, %v", place, message, err, apps.marked)
 	}
 	hello := wrote(Chat{ID: "c1", Kind: Direct}, "u1", "hello")
 	if _, message, err := g.Mark(ctx, "default", "testapp:c1", "", "👀", true); err != nil || message != hello.ID || apps.marked[1] != "off c1 "+hello.ID+" 👀" {
-		t.Errorf("a mark on the last message went on %q, %v, %v", message, err, apps.marked)
+		t.Errorf("defaulted Mark failed: %q, %v, %v", message, err, apps.marked)
 	}
-	if _, _, err := g.Mark(ctx, "default", "testapp:c404", "", "👀", false); err == nil || !strings.HasPrefix(err.Error(), "Give the message id to mark") {
-		t.Errorf("a mark on no message gave %v", err)
+	if _, _, err := g.Mark(ctx, "default", "testapp:c404", "", "👀", false); err == nil || !strings.HasPrefix(err.Error(), "Provide a message ID to react to") {
+		t.Errorf("Mark with unknown chat error = %v", err)
 	}
 	apps.refuse = errors.New("no such emoji")
 	if _, _, err := g.Mark(ctx, "default", "testapp:c1", "m77", "🦄", false); err == nil || err.Error() != "no such emoji" {
-		t.Errorf("a mark the app refuses gave %v", err)
+		t.Errorf("Mark error = %v, want 'no such emoji'", err)
 	}
-	// An app that marks nothing says so
+	// Connections without Reactor return ErrNoMarks.
 	link.mu.Lock()
 	link.conn = conn
 	link.mu.Unlock()
 	if _, _, err := g.Mark(ctx, "default", "testapp:c1", "m77", "👍", false); !errors.Is(err, ErrNoMarks) {
-		t.Errorf("a mark on an app that has none gave %v", err)
+		t.Errorf("Mark without Reactor error = %v, want ErrNoMarks", err)
 	}
 }

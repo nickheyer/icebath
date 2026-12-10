@@ -12,13 +12,13 @@ import (
 
 type programs struct{}
 
-// Adds the row that opens Computer use, with its health and its macOS permissions, to the cua-driver page in Programs
+// Register adds a Programs action that opens the Computer use settings screen.
 func Register(registry *packagesapp.Registry) {
 	registry.Register(programs{})
 }
 
 func (programs) Programs(*connect.Client) []packagesapp.Program {
 	return []packagesapp.Program{{Name: cupackages.CuaDriver, Actions: []packagesapp.Action{{Title: "Computer",
-		About: "Open Computer use, where its health and its macOS permissions are", Verb: "open",
+		About: "Open Computer use settings, health checks, and macOS permissions", Verb: "open",
 		Run: func(p *packagesapp.Page) tea.Cmd { return p.Kit.Open(cuapp.Screen, profile.Join(p.Profile, "")) }}}}}
 }

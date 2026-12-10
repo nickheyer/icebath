@@ -9,7 +9,6 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// listedIDs lists the sessions the filter matches and returns their ids in order, failing the test when the read fails
 func listedIDs(t *testing.T, st *store, f *sessionsv1.Filter) []string {
 	t.Helper()
 	list, _, err := st.List(t.Context(), f)
@@ -23,7 +22,6 @@ func listedIDs(t *testing.T, st *store, f *sessionsv1.Filter) []string {
 	return ids
 }
 
-// titledSession stores a session with the id and the title, started at the second, so the default listing shows it
 func titledSession(t *testing.T, st *store, id, title string, started float64) string {
 	t.Helper()
 	storedSession(t, st, &sessionsv1.Session{Id: id, Title: title})
@@ -31,10 +29,8 @@ func titledSession(t *testing.T, st *store, id, title string, started float64) s
 	return id
 }
 
-// The status of a session is read from its last stored message of any visibility in one read: an error finish reason, compared trimmed
-// and in lower case, wins, an interrupted finish, a user or tool tail and an assistant tail that calls tools read as interrupted, any other
-// tail as complete, and a session without messages, a missing session among them, as empty. A listing that asks for statuses reads the
-// same (upstream session_lifecycle_statuses, classify_session_status; test_sessions.py statuses)
+// TestStatusesReadTheLastRowOfAnyVisibility checks status derivation from the latest stored message per session (upstream
+// session_lifecycle_statuses, classify_session_status).
 func TestStatusesReadTheLastRowOfAnyVisibility(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -72,11 +68,11 @@ func TestStatusesReadTheLastRowOfAnyVisibility(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, blank := got[""]; blank || len(got) != len(ids) {
-		t.Errorf("Statuses answered %d ids with %v, want the %d non-empty ids", len(got), got, len(ids))
+		t.Errorf("Statuses returned %d entries (%v), want %d non-empty keys", len(got), got, len(ids))
 	}
 	for name, id := range ids {
 		if got[id] != want[name] {
-			t.Errorf("the status of %s is %q, want %q", name, got[id], want[name])
+			t.Errorf("status(%s) = %q, want %q", name, got[id], want[name])
 		}
 	}
 	list, _, err := st.List(ctx, &sessionsv1.Filter{Status: true, IncludeEmpty: true})
@@ -85,18 +81,16 @@ func TestStatusesReadTheLastRowOfAnyVisibility(t *testing.T) {
 	}
 	for _, session := range list {
 		if session.GetStatus() != want[session.GetTitle()] {
-			t.Errorf("the listing gives %s the status %q, want %q", session.GetTitle(), session.GetStatus(), want[session.GetTitle()])
+			t.Errorf("List status(%s) = %q, want %q", session.GetTitle(), session.GetStatus(), want[session.GetTitle()])
 		}
 	}
 	if empty, err := st.Statuses(ctx, nil); err != nil || len(empty) != 0 {
-		t.Errorf("no ids give %v, %v", empty, err)
+		t.Errorf("Statuses(nil) = %v, %v, want empty", empty, err)
 	}
 }
 
-// Count, BySource and AtLeast count by the rules of the listing: the archived, hidden, empty and continued sessions the listing leaves out
-// are left out of the counts too, an empty source counts under the surface an empty source names, and AtLeast counts every session of the
-// profile, archived and hidden ones included (upstream session_count, session_count_by_source, session_count_ge; test_sessions_contract.py
-// counts match listing)
+// TestCountsMatchTheListing verifies Count, BySource, and AtLeast match listing filters and empty-source normalization (upstream
+// session_count, session_count_by_source, session_count_ge).
 func TestCountsMatchTheListing(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -116,7 +110,7 @@ func TestCountsMatchTheListing(t *testing.T) {
 			t.Fatal(err)
 		}
 		if listed := listedIDs(t, st, f); n != len(listed) {
-			t.Errorf("Count(%v) = %d, the listing holds %d", f, n, len(listed))
+			t.Errorf("Count(%v) = %d, List returned %d", f, n, len(listed))
 		}
 		bySource, err := st.BySource(ctx, f)
 		if err != nil {
@@ -127,7 +121,7 @@ func TestCountsMatchTheListing(t *testing.T) {
 			total += k
 		}
 		if total != n {
-			t.Errorf("BySource(%v) = %v sums to %d, Count gives %d", f, bySource, total, n)
+			t.Errorf("BySource(%v) = %v (sum %d), want %d", f, bySource, total, n)
 		}
 	}
 	bySource, err := st.BySource(ctx, &sessionsv1.Filter{})
@@ -135,7 +129,7 @@ func TestCountsMatchTheListing(t *testing.T) {
 		t.Errorf("BySource = %v, %v, want %v", bySource, err, want)
 	}
 	if n, err := st.Count(ctx, &sessionsv1.Filter{IncludeHidden: true, Ids: []string{hidden, archived}, IncludeArchived: true}); err != nil || n != 2 {
-		t.Errorf("Count of the hidden and the archived session by id = %d, %v, want 2", n, err)
+		t.Errorf("Count(hidden+archived by ID) = %d, %v, want 2", n, err)
 	}
 	for _, check := range []struct {
 		profile string
@@ -148,9 +142,8 @@ func TestCountsMatchTheListing(t *testing.T) {
 	}
 }
 
-// With KeepPins a listing adds after its page every pinned session the filter matches that the page left out, archived ones included,
-// the newest started first, while hidden ones stay out unless the filter shows them; a session already on the page is never listed twice
-// (upstream list_sessions_rich include_pinned; test_sessions_contract.py pinned back-fill carries archived pins)
+// TestKeepPinsAddsThePinsThePageMissed verifies Filter.KeepPins appends omitted matching pins without duplicates (upstream
+// list_sessions_rich include_pinned).
 func TestKeepPinsAddsThePinsThePageMissed(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -163,21 +156,19 @@ func TestKeepPinsAddsThePinsThePageMissed(t *testing.T) {
 	storedExec(t, st, `UPDATE sessions SET archived = 1 WHERE id = ?`, archived)
 	storedExec(t, st, `UPDATE sessions SET hidden = 1 WHERE id = ?`, hidden)
 	if got, want := listedIDs(t, st, &sessionsv1.Filter{Limit: 2, KeepPins: true, ByStart: true}), []string{recent, shown, archived, old}; !slices.Equal(got, want) {
-		t.Errorf("a page with its missed pins lists %v, want %v", got, want)
+		t.Errorf("KeepPins list = %v, want %v", got, want)
 	}
 	if got, want := listedIDs(t, st, &sessionsv1.Filter{Limit: 2, KeepPins: true, ByStart: true, IncludeHidden: true}),
 		[]string{recent, shown, hidden, archived, old}; !slices.Equal(got, want) {
-		t.Errorf("a page that shows hidden sessions lists %v, want %v", got, want)
+		t.Errorf("KeepPins+IncludeHidden list = %v, want %v", got, want)
 	}
 	if got, want := listedIDs(t, st, &sessionsv1.Filter{Limit: 2, ByStart: true}), []string{recent, shown}; !slices.Equal(got, want) {
-		t.Errorf("a page without KeepPins lists %v, want %v", got, want)
+		t.Errorf("without KeepPins list = %v, want %v", got, want)
 	}
 }
 
-// A folder filter and a workspace key match the folder and every folder under it with either separator, never a sibling whose name only
-// starts the same or a path whose LIKE wildcard would match, the key matches the repository root first, and the archived view admits the
-// hidden sessions it holds (upstream _cwd_prefix_clause, _workspace_key_clause, list_sessions include_hidden; test_sessions_contract.py
-// cwd prefix and workspace key)
+// TestFoldersAndWorkspaceKeys checks Directory and WorkspaceKey prefix matching, LIKE escaping, and archived/hidden visibility (upstream
+// _cwd_prefix_clause, _workspace_key_clause, list_sessions include_hidden).
 func TestFoldersAndWorkspaceKeys(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -195,32 +186,31 @@ func TestFoldersAndWorkspaceKeys(t *testing.T) {
 	outside := at("outside", "/work/repo/sub", "/elsewhere")
 	sorted := func(ids []string) []string { return slices.Sorted(slices.Values(ids)) }
 	if got, want := sorted(listedIDs(t, st, &sessionsv1.Filter{Directory: "/work/repo/"})), sorted([]string{plain, nested, outside}); !slices.Equal(got, want) {
-		t.Errorf("the folder /work/repo holds %v, want %v", got, want)
+		t.Errorf("Directory=/work/repo/ = %v, want %v", got, want)
 	}
 	if got := listedIDs(t, st, &sessionsv1.Filter{Directory: `C:\work\repo`}); !slices.Equal(got, []string{windows}) {
-		t.Errorf("a Windows folder holds %v", got)
+		t.Errorf("Directory=C:\\work\\repo = %v, want [%s]", got, windows)
 	}
 	if got := listedIDs(t, st, &sessionsv1.Filter{Directory: "/work_repo"}); len(got) != 0 {
-		t.Errorf("an underscore matched another character: %v", got)
+		t.Errorf("underscore wildcard matched unexpected sessions: %v", got)
 	}
 	if got, want := sorted(listedIDs(t, st, &sessionsv1.Filter{WorkspaceKey: "/work/repo"})), sorted([]string{plain, nested, rooted}); !slices.Equal(got, want) {
-		t.Errorf("the workspace key /work/repo holds %v, want %v", got, want)
+		t.Errorf("WorkspaceKey=/work/repo = %v, want %v", got, want)
 	}
 	if got, want := sorted(listedIDs(t, st, &sessionsv1.Filter{Directory: "/"})), sorted([]string{plain, nested, sibling, wild, rooted, outside}); !slices.Equal(got, want) {
-		t.Errorf("the root holds %v, want every unix folder %v", got, want)
+		t.Errorf("Directory=/ = %v, want %v", got, want)
 	}
 	storedExec(t, st, `UPDATE sessions SET archived = 1, hidden = 1 WHERE id = ?`, plain)
 	if got := listedIDs(t, st, &sessionsv1.Filter{OnlyArchived: true}); !slices.Equal(got, []string{plain}) {
-		t.Errorf("the archived view holds %v, want the hidden archived session", got)
+		t.Errorf("OnlyArchived = %v, want [%s]", got, plain)
 	}
 	if got := listedIDs(t, st, &sessionsv1.Filter{IncludeArchived: true, Directory: "/work/repo"}); slices.Contains(got, plain) {
-		t.Errorf("a listing that is not the archived view showed the hidden session: %v", got)
+		t.Errorf("IncludeArchived without OnlyArchived returned hidden session: %v", got)
 	}
 }
 
-// A search matches the id or the title of any session of the conversation and lists the conversation at its tip, a title with its
-// punctuation taken out matches words without it, and the first prompt of the listed session matches too (upstream _chain_search_where;
-// test_listing_search_order.py)
+// TestSearchMatchesTheWholeConversation checks conversation-wide ID/title/preview search with punctuation folding (upstream
+// _chain_search_where; test_listing_search_order.py).
 func TestSearchMatchesTheWholeConversation(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -233,15 +223,13 @@ func TestSearchMatchesTheWholeConversation(t *testing.T) {
 	for words, want := range map[string][]string{"an94": {"other", "tip-0002"}, "rifle": {"tip-0002"}, "ROOT-00": {"tip-0002"},
 		"tip-00": {"tip-0002"}, "numbers": {"other"}, "nothing": nil} {
 		if got := slices.Sorted(slices.Values(listedIDs(t, st, &sessionsv1.Filter{Search: words}))); !slices.Equal(got, want) {
-			t.Errorf("the search %q lists %v, want %v", words, got, want)
+			t.Errorf("Search=%q returned %v, want %v", words, got, want)
 		}
 	}
 }
 
-// A compressed conversation is listed at its tip, and an untitled tip shows the title of the nearest earlier session of its chain that has
-// one, the root's or a middle session's, while its title source stays its own; a search by that title finds the tip alone, and a title of
-// the tip's own wins with its source (upstream session_list.project_compression_tips; test_session_titles.py
-// test_projected_tip_inherits_root_title_when_untitled)
+// TestAnUntitledTipShowsTheNearestTitleOfItsChain verifies title projection onto untitled continuation tips without overriding TitleSource
+// (upstream session_list.project_compression_tips; test_session_titles.py test_projected_tip_inherits_root_title_when_untitled).
 func TestAnUntitledTipShowsTheNearestTitleOfItsChain(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -258,7 +246,6 @@ func TestAnUntitledTipShowsTheNearestTitleOfItsChain(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// listedTip lists the profile and returns the one row it holds, failing the test unless that row is the tip
 	listedTip := func(search string) *sessionsv1.Session {
 		t.Helper()
 		list, _, err := st.List(ctx, &sessionsv1.Filter{Profile: "default", IncludeEmpty: true, Search: search})
@@ -270,30 +257,29 @@ func TestAnUntitledTipShowsTheNearestTitleOfItsChain(t *testing.T) {
 			for i, session := range list {
 				ids[i] = session.GetId()
 			}
-			t.Fatalf("the listing searched for %q holds %v, want the tip %s alone", search, ids, tip)
+			t.Fatalf("Search=%q returned %v, want [%s]", search, ids, tip)
 		}
 		return list[0]
 	}
 	titled(root, "Needle root")
 	for _, search := range []string{"", "needle root"} {
 		if got := listedTip(search); got.GetTitle() != "Needle root" || got.GetTitleSource() != "" {
-			t.Errorf("the tip listed for %q reads %q from %q, want the root's title with no source of its own", search, got.GetTitle(),
+			t.Errorf("tip for Search=%q: title=%q source=%q, want Needle root, ''", search, got.GetTitle(),
 				got.GetTitleSource())
 		}
 	}
 	titled(mid, "Middle")
 	if got := listedTip(""); got.GetTitle() != "Middle" || got.GetTitleSource() != "" {
-		t.Errorf("the tip reads %q from %q, want the nearest titled session's title Middle", got.GetTitle(), got.GetTitleSource())
+		t.Errorf("tip with titled mid: title=%q source=%q, want Middle, ''", got.GetTitle(), got.GetTitleSource())
 	}
 	titled(tip, "renamed tip")
 	if got := listedTip(""); got.GetTitle() != "renamed tip" || got.GetTitleSource() != sessions.TitleUser {
-		t.Errorf("the tip reads %q from %q, want its own title from %q", got.GetTitle(), got.GetTitleSource(), sessions.TitleUser)
+		t.Errorf("tip with own title: title=%q source=%q, want renamed tip, %q", got.GetTitle(), got.GetTitleSource(), sessions.TitleUser)
 	}
 }
 
-// ByID lists the conversations whose session ids match: an equal id first, then an id that starts with the text, then one that contains
-// it, each group by recency, every session of a conversation counting, and a blank text or a negative limit lists nothing (upstream
-// search_sessions_by_id)
+// TestByIDRanksEqualThenPrefixThenSubstring checks ByID ranking (exact, prefix, substring), pagination, and tip projection (upstream
+// search_sessions_by_id).
 func TestByIDRanksEqualThenPrefixThenSubstring(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -323,22 +309,20 @@ func TestByIDRanksEqualThenPrefixThenSubstring(t *testing.T) {
 		t.Errorf("ByID(abc) = %v, want %v", got, want)
 	}
 	if got, want := ids("abc", &sessionsv1.Filter{Limit: 2}), []string{exact, newer}; !slices.Equal(got, want) {
-		t.Errorf("ByID(abc) with a limit = %v, want %v", got, want)
+		t.Errorf("ByID(abc, limit=2) = %v, want %v", got, want)
 	}
 	if got := ids("chained", nil); !slices.Equal(got, []string{"tip"}) {
-		t.Errorf("an id earlier in a conversation lists %v, want its tip", got)
+		t.Errorf("ByID(chained) = %v, want [tip]", got)
 	}
 	if got := ids("   ", nil); len(got) != 0 {
-		t.Errorf("a blank text lists %v", got)
+		t.Errorf("ByID(blank) = %v, want empty", got)
 	}
 	if got := ids("abc", &sessionsv1.Filter{Limit: -1}); len(got) != 0 {
-		t.Errorf("a negative limit lists %v", got)
+		t.Errorf("ByID(limit=-1) = %v, want empty", got)
 	}
 }
 
-// A key that differs in letter case alone from the goal key or from another indexed key has no index of its own, because SQLite reads
-// index names without regard to case. Holding reads such a key without an index and lists the session that holds it, and each key with an
-// index still lists along it the session that holds that key alone
+// TestHoldingReadsAKeyOfAFoldedIndexWithoutIt verifies Holding handles keys with colliding lowercase names in SQLite index resolution.
 func TestHoldingReadsAKeyOfAFoldedIndexWithoutIt(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -349,17 +333,15 @@ func TestHoldingReadsAKeyOfAFoldedIndexWithoutIt(t *testing.T) {
 	for _, key := range slices.Sorted(maps.Keys(held)) {
 		listed, err := st.Holding(ctx, &sessionsv1.Filter{Profile: "default", IncludeEmpty: true}, key)
 		if err != nil {
-			t.Fatalf("Holding can't read %s: %v", key, err)
+			t.Fatalf("Holding(%s) = %v", key, err)
 		}
 		if len(listed) != 1 || listed[0].GetId() != held[key] {
-			t.Errorf("Holding lists %v for %s, want %s alone", listed, key, held[key])
+			t.Errorf("Holding(%s) = %v, want [%s]", key, listed, held[key])
 		}
 	}
 }
 
-// A listing with a fewest number of messages counts them over the whole conversation: a compressed conversation is listed at its tip when
-// an earlier session of it holds them, though the tip holds only what the summary carried, and Count agrees, while a session alone counts
-// its own (upstream _LINEAGE_MESSAGE_FLOOR_SQL)
+// TestMinMessagesCountOverTheWholeConversation checks MinMessages across compressed conversation segments (upstream _LINEAGE_MESSAGE_FLOOR_SQL).
 func TestMinMessagesCountOverTheWholeConversation(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -380,17 +362,16 @@ func TestMinMessagesCountOverTheWholeConversation(t *testing.T) {
 		{&sessionsv1.Filter{MinMessages: &six}, nil},
 	} {
 		if got := slices.Sorted(slices.Values(listedIDs(t, st, check.filter))); !slices.Equal(got, check.want) {
-			t.Errorf("at least %d messages lists %v, want %v", check.filter.GetMinMessages(), got, check.want)
+			t.Errorf("MinMessages=%d list = %v, want %v", check.filter.GetMinMessages(), got, check.want)
 		}
 		if n, err := st.Count(ctx, check.filter); err != nil || n != len(check.want) {
-			t.Errorf("Count with at least %d messages = %d, %v, want %d", check.filter.GetMinMessages(), n, err, len(check.want))
+			t.Errorf("MinMessages=%d Count = %d, %v, want %d", check.filter.GetMinMessages(), n, err, len(check.want))
 		}
 	}
 }
 
-// A subagent's conversation stays out of the lists and their counts, by its source or by the relation of its first session, a compression
-// continuation of it too, until a filter asks for children, and a continuation of the parent lists the parent's conversation at its tip
-// either way (upstream _session_filter_where include_subagents; test_show_subagents_listing.py)
+// TestSubagentConversationsListOnlyWhenAsked verifies subagent exclusion across source and lineage relations until IncludeChildren is set
+// (upstream _session_filter_where include_subagents; test_show_subagents_listing.py).
 func TestSubagentConversationsListOnlyWhenAsked(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -411,28 +392,27 @@ func TestSubagentConversationsListOnlyWhenAsked(t *testing.T) {
 		{&sessionsv1.Filter{IncludeChildren: true}, []string{"sub-made", "sub-parent-cont", "sub-run-cont"}},
 	} {
 		if got := slices.Sorted(slices.Values(listedIDs(t, st, check.filter))); !slices.Equal(got, check.want) {
-			t.Errorf("with children %v the listing holds %v, want %v", check.filter.GetIncludeChildren(), got, check.want)
+			t.Errorf("IncludeChildren=%v list = %v, want %v", check.filter.GetIncludeChildren(), got, check.want)
 		}
 		if n, err := st.Count(ctx, check.filter); err != nil || n != len(check.want) {
-			t.Errorf("with children %v Count = %d, %v, want %d", check.filter.GetIncludeChildren(), n, err, len(check.want))
+			t.Errorf("IncludeChildren=%v Count = %d, %v, want %d", check.filter.GetIncludeChildren(), n, err, len(check.want))
 		}
 	}
 }
 
-// The compact form of the search words keeps every letter and every number, as upstream keeps every word character, so a superscript
-// digit still finds the title that writes it beside a dash and never a title without it (upstream _chain_search_where)
+// TestSearchCompactWordsKeepEveryNumber ensures compacted alphanumeric search retains Unicode digits (upstream _chain_search_where).
 func TestSearchCompactWordsKeepEveryNumber(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
 	titledSession(t, st, "power-0001", "x²-y", 100)
 	titledSession(t, st, "plain-0002", "xy", 200)
 	if got := listedIDs(t, st, &sessionsv1.Filter{Search: "x² y"}); !slices.Equal(got, []string{"power-0001"}) {
-		t.Errorf("the search lists %v, want the title with the superscript alone", got)
+		t.Errorf("Search(\"x² y\") = %v, want [power-0001]", got)
 	}
 }
 
-// A session with no message and no title is an empty session a launch left behind, which the lists leave out, unless the ledger holds an
-// input admitted to it, whose message row a restart may have kept from landing (upstream sql_common.py:204-217, search_sessions)
+// TestAnAdmittedInputKeepsAnEmptySessionListed verifies sessions with admitted ledger rows appear in default listings before message writes
+// finish (upstream sql_common.py:204-217, search_sessions).
 func TestAnAdmittedInputKeepsAnEmptySessionListed(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -440,15 +420,15 @@ func TestAnAdmittedInputKeepsAnEmptySessionListed(t *testing.T) {
 	admitted := storedSession(t, st, &sessionsv1.Session{Id: "launch-admitted"})
 	ledgerInsert(t, st, "launch-input", admitted, `["`+admitted+`"]`, "queued", "", nil, nil)
 	if got := listedIDs(t, st, &sessionsv1.Filter{}); !slices.Equal(got, []string{admitted}) {
-		t.Errorf("the listing holds %v, want the session with an admitted input alone", got)
+		t.Errorf("default List = %v, want [%s]", got, admitted)
 	}
 	if got := slices.Sorted(slices.Values(listedIDs(t, st, &sessionsv1.Filter{IncludeEmpty: true}))); !slices.Equal(got, []string{admitted, left}) {
-		t.Errorf("a listing of empty sessions holds %v, want both", got)
+		t.Errorf("IncludeEmpty List = %v, want both sessions", got)
 	}
 }
 
-// List and Bare drain the usage queue before they read, as their records carry the usage totals, while Count leaves it as it is (upstream
-// list_sessions_rich flush_for_read)
+// TestListingsDrainTheUsageQueue verifies List and Bare flush queued usage deltas while Count does not (upstream
+// list_sessions_rich flush_for_read).
 func TestListingsDrainTheUsageQueue(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -469,7 +449,7 @@ func TestListingsDrainTheUsageQueue(t *testing.T) {
 			t.Fatalf("%s: %v", c.name, err)
 		}
 		if left := waitingUsage(st); left != 0 || len(list) != 1 || list[0].GetUsage().GetInput() != int64(7*(i+1)) {
-			t.Errorf("%s left %d deltas queued and read %v", c.name, left, list)
+			t.Errorf("%s left %d queued deltas and returned %v", c.name, left, list)
 		}
 	}
 	queue(t, st, id, usageCall(routeA, 7, 0, 1, 0))
@@ -477,7 +457,7 @@ func TestListingsDrainTheUsageQueue(t *testing.T) {
 		t.Fatal(err)
 	}
 	if left := waitingUsage(st); left != 1 {
-		t.Errorf("Count left %d deltas queued, want the one it does not wait for", left)
+		t.Errorf("Count left %d queued deltas, want 1", left)
 	}
 	flushed(t, st)
 }

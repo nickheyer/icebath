@@ -49,9 +49,9 @@ var (
 
 // UninstallServiceClient is a client for the icebath.uninstall.v1.UninstallService service.
 type UninstallServiceClient interface {
-	// What an uninstall of the scope would stop and remove and what it would leave and why, changing nothing
+	// Dry-run plan detailing what will be stopped, removed, or preserved for the requested scope.
 	Plan(context.Context, *v1.PlanRequest) (*v1.PlanResponse, error)
-	// Stops what runs and removes what the scope takes, telling what it does and what became of each thing as it goes, then the account
+	// Stops running processes and removes items in scope, streaming per-item status events followed by a final summary.
 	Run(context.Context, *v1.RunRequest) (UninstallServiceRunClientStream, error)
 }
 
@@ -84,9 +84,9 @@ func (s UninstallServiceRunClientStream) Close() error {
 // UninstallServiceHandler is an implementation of the icebath.uninstall.v1.UninstallService
 // service.
 type UninstallServiceHandler interface {
-	// What an uninstall of the scope would stop and remove and what it would leave and why, changing nothing
+	// Dry-run plan detailing what will be stopped, removed, or preserved for the requested scope.
 	Plan(context.Context, *v1.PlanRequest) (*v1.PlanResponse, error)
-	// Stops what runs and removes what the scope takes, telling what it does and what became of each thing as it goes, then the account
+	// Stops running processes and removes items in scope, streaming per-item status events followed by a final summary.
 	Run(context.Context, *v1.RunRequest, UninstallServiceRunServerStream) error
 }
 

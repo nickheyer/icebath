@@ -256,56 +256,55 @@ var (
 
 // RoomsServiceClient is a client for the icebath.plugins.rooms.v1.RoomsService service.
 type RoomsServiceClient interface {
-	// What the rooms of this computer keep at most, how their discussions are set, and the profiles a new room may seat
+	// Returns local room limits, discussion settings, and eligible member profiles.
 	Capabilities(context.Context, *v1.CapabilitiesRequest) (*v1.CapabilitiesResponse, error)
-	// Rooms, the one that changed last first, each with how its work stands at a glance
+	// Lists rooms ordered by most recently updated, with summary status.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// One room: its members, how its work stands, the replies not over yet and what waits on the user
+	// Returns full room state including members, active tasks, pending replies, and approval prompts.
 	State(context.Context, *v1.StateRequest) (*v1.StateResponse, error)
-	// Events of the log of a room after a cursor, oldest first, or its newest ones
+	// Lists room log events chronologically after a cursor, or returns the newest page.
 	Log(context.Context, *v1.LogRequest) (*v1.LogResponse, error)
-	// Makes a room that seats profiles of this computer. The room that is there already when it is the same one
+	// Creates a room with local or remote members, or returns the existing room when idempotency matches.
 	Create(context.Context, *v1.CreateRequest) (*v1.CreateResponse, error)
-	// Gives the room another name
+	// Updates a room's display name.
 	Rename(context.Context, *v1.RenameRequest) (*v1.RenameResponse, error)
-	// Disbands the room for good: its work stops, its log stays readable for a time and its id is never used again
+	// Permanently disbands a room, stopping active work while retaining its log temporarily.
 	Disband(context.Context, *v1.DisbandRequest) (*v1.DisbandResponse, error)
-	// Posts a message of the user, which starts a discussion among the members
+	// Posts a user message to start a discussion among room members.
 	Send(context.Context, *v1.SendRequest) (*v1.SendResponse, error)
-	// Keeps a file in the room for a message that is sent next
+	// Uploads a file attachment for use in a subsequent room message.
 	Upload(context.Context, *v1.UploadRequest) (*v1.UploadResponse, error)
-	// The bytes of a file of a message
+	// Downloads the binary contents of a message attachment.
 	Download(context.Context, *v1.DownloadRequest) (*v1.DownloadResponse, error)
-	// Stops the work of the room: the reply that runs, those that wait, and every discussion started so far
+	// Stops all running and queued replies and ends active discussions in the room.
 	Stop(context.Context, *v1.StopRequest) (*v1.StopResponse, error)
-	// Lets a discussion that paused at the most rounds or replies it may take go on for as many again
+	// Extends a discussion that paused at the round or message limit.
 	Continue(context.Context, *v1.ContinueRequest) (*v1.ContinueResponse, error)
-	// Has a reply that was put off tried again, or the preparation of a room that stalled
+	// Retries a deferred reply or a stalled room preparation step.
 	Retry(context.Context, *v1.RetryRequest) (*v1.RetryResponse, error)
-	// Lets go of a reply that was put off or whose outcome is not known, so the discussion goes on without it
+	// Discards a deferred or indeterminate reply so the discussion can proceed.
 	Discard(context.Context, *v1.DiscardRequest) (*v1.DiscardResponse, error)
-	// Answers an approval the reply of a member waits on
+	// Submits a user decision for a pending member approval request.
 	Approve(context.Context, *v1.ApproveRequest) (*v1.ApproveResponse, error)
-	// Runs words of /rooms and gives what they answered
+	// Executes a /rooms CLI subcommand and returns its output.
 	Command(context.Context, *v1.CommandRequest) (*v1.CommandResponse, error)
-	// The peers of the profile a room may be shared with or seat members of, and the peers a room is shared with
+	// Lists peers eligible for room sharing/membership and current shares for a room.
 	Peers(context.Context, *v1.PeersRequest) (*v1.PeersResponse, error)
-	// Shares a room this icebath hosts with a peer, which keeps a copy its people read and act on
+	// Shares a locally hosted room with a peer replica.
 	Share(context.Context, *v1.ShareRequest) (*v1.ShareResponse, error)
-	// Stops sharing a room with a peer, which drops its copy at the next sync
+	// Revokes room sharing with a peer so its replica is removed on the next sync.
 	Unshare(context.Context, *v1.UnshareRequest) (*v1.UnshareResponse, error)
-	// How the copy kept here of a room another icebath hosts stands: how far it is synced, the changes queued for its home and those
-	// it refused
+	// Returns sync state, queued changes, and rejected mutations for a local replica.
 	ReplicaState(context.Context, *v1.ReplicaStateRequest) (*v1.ReplicaStateResponse, error)
-	// Continues the copy kept here of a room another icebath hosts as a room this icebath hosts, at the next epoch
+	// Promotes a local replica to become the authoritative host at the next epoch.
 	Promote(context.Context, *v1.PromoteRequest) (*v1.PromoteResponse, error)
-	// Who hosted a room from its start, and what each host was doing in it as it last told
+	// Returns the room's authority history and last reported host execution state.
 	Work(context.Context, *v1.WorkRequest) (*v1.WorkResponse, error)
-	// The settings of a room: what it is for, the notes every member reads, and who a message that names nobody goes to
+	// Returns the room's purpose, shared notes, routing policy, and lead member.
 	Settings(context.Context, *v1.SettingsRequest) (*v1.SettingsResponse, error)
-	// Saves the settings of a room this icebath hosts, which apply from the next message. A routing or a lead left out keeps its value
+	// Updates room settings on the host starting from the next message; unset routing or lead fields remain unchanged.
 	Configure(context.Context, *v1.ConfigureRequest) (*v1.ConfigureResponse, error)
-	// Replaces the members of a room this icebath hosts while no work goes on in it
+	// Replaces the member list of a locally hosted room while idle.
 	EditMembers(context.Context, *v1.EditMembersRequest) (*v1.EditMembersResponse, error)
 }
 
@@ -317,56 +316,55 @@ func NewRoomsServiceClient(client *connect.Client) RoomsServiceClient {
 
 // RoomsServiceHandler is an implementation of the icebath.plugins.rooms.v1.RoomsService service.
 type RoomsServiceHandler interface {
-	// What the rooms of this computer keep at most, how their discussions are set, and the profiles a new room may seat
+	// Returns local room limits, discussion settings, and eligible member profiles.
 	Capabilities(context.Context, *v1.CapabilitiesRequest) (*v1.CapabilitiesResponse, error)
-	// Rooms, the one that changed last first, each with how its work stands at a glance
+	// Lists rooms ordered by most recently updated, with summary status.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// One room: its members, how its work stands, the replies not over yet and what waits on the user
+	// Returns full room state including members, active tasks, pending replies, and approval prompts.
 	State(context.Context, *v1.StateRequest) (*v1.StateResponse, error)
-	// Events of the log of a room after a cursor, oldest first, or its newest ones
+	// Lists room log events chronologically after a cursor, or returns the newest page.
 	Log(context.Context, *v1.LogRequest) (*v1.LogResponse, error)
-	// Makes a room that seats profiles of this computer. The room that is there already when it is the same one
+	// Creates a room with local or remote members, or returns the existing room when idempotency matches.
 	Create(context.Context, *v1.CreateRequest) (*v1.CreateResponse, error)
-	// Gives the room another name
+	// Updates a room's display name.
 	Rename(context.Context, *v1.RenameRequest) (*v1.RenameResponse, error)
-	// Disbands the room for good: its work stops, its log stays readable for a time and its id is never used again
+	// Permanently disbands a room, stopping active work while retaining its log temporarily.
 	Disband(context.Context, *v1.DisbandRequest) (*v1.DisbandResponse, error)
-	// Posts a message of the user, which starts a discussion among the members
+	// Posts a user message to start a discussion among room members.
 	Send(context.Context, *v1.SendRequest) (*v1.SendResponse, error)
-	// Keeps a file in the room for a message that is sent next
+	// Uploads a file attachment for use in a subsequent room message.
 	Upload(context.Context, *v1.UploadRequest) (*v1.UploadResponse, error)
-	// The bytes of a file of a message
+	// Downloads the binary contents of a message attachment.
 	Download(context.Context, *v1.DownloadRequest) (*v1.DownloadResponse, error)
-	// Stops the work of the room: the reply that runs, those that wait, and every discussion started so far
+	// Stops all running and queued replies and ends active discussions in the room.
 	Stop(context.Context, *v1.StopRequest) (*v1.StopResponse, error)
-	// Lets a discussion that paused at the most rounds or replies it may take go on for as many again
+	// Extends a discussion that paused at the round or message limit.
 	Continue(context.Context, *v1.ContinueRequest) (*v1.ContinueResponse, error)
-	// Has a reply that was put off tried again, or the preparation of a room that stalled
+	// Retries a deferred reply or a stalled room preparation step.
 	Retry(context.Context, *v1.RetryRequest) (*v1.RetryResponse, error)
-	// Lets go of a reply that was put off or whose outcome is not known, so the discussion goes on without it
+	// Discards a deferred or indeterminate reply so the discussion can proceed.
 	Discard(context.Context, *v1.DiscardRequest) (*v1.DiscardResponse, error)
-	// Answers an approval the reply of a member waits on
+	// Submits a user decision for a pending member approval request.
 	Approve(context.Context, *v1.ApproveRequest) (*v1.ApproveResponse, error)
-	// Runs words of /rooms and gives what they answered
+	// Executes a /rooms CLI subcommand and returns its output.
 	Command(context.Context, *v1.CommandRequest) (*v1.CommandResponse, error)
-	// The peers of the profile a room may be shared with or seat members of, and the peers a room is shared with
+	// Lists peers eligible for room sharing/membership and current shares for a room.
 	Peers(context.Context, *v1.PeersRequest) (*v1.PeersResponse, error)
-	// Shares a room this icebath hosts with a peer, which keeps a copy its people read and act on
+	// Shares a locally hosted room with a peer replica.
 	Share(context.Context, *v1.ShareRequest) (*v1.ShareResponse, error)
-	// Stops sharing a room with a peer, which drops its copy at the next sync
+	// Revokes room sharing with a peer so its replica is removed on the next sync.
 	Unshare(context.Context, *v1.UnshareRequest) (*v1.UnshareResponse, error)
-	// How the copy kept here of a room another icebath hosts stands: how far it is synced, the changes queued for its home and those
-	// it refused
+	// Returns sync state, queued changes, and rejected mutations for a local replica.
 	ReplicaState(context.Context, *v1.ReplicaStateRequest) (*v1.ReplicaStateResponse, error)
-	// Continues the copy kept here of a room another icebath hosts as a room this icebath hosts, at the next epoch
+	// Promotes a local replica to become the authoritative host at the next epoch.
 	Promote(context.Context, *v1.PromoteRequest) (*v1.PromoteResponse, error)
-	// Who hosted a room from its start, and what each host was doing in it as it last told
+	// Returns the room's authority history and last reported host execution state.
 	Work(context.Context, *v1.WorkRequest) (*v1.WorkResponse, error)
-	// The settings of a room: what it is for, the notes every member reads, and who a message that names nobody goes to
+	// Returns the room's purpose, shared notes, routing policy, and lead member.
 	Settings(context.Context, *v1.SettingsRequest) (*v1.SettingsResponse, error)
-	// Saves the settings of a room this icebath hosts, which apply from the next message. A routing or a lead left out keeps its value
+	// Updates room settings on the host starting from the next message; unset routing or lead fields remain unchanged.
 	Configure(context.Context, *v1.ConfigureRequest) (*v1.ConfigureResponse, error)
-	// Replaces the members of a room this icebath hosts while no work goes on in it
+	// Replaces the member list of a locally hosted room while idle.
 	EditMembers(context.Context, *v1.EditMembersRequest) (*v1.EditMembersResponse, error)
 }
 

@@ -11,9 +11,7 @@ import (
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
-// settings provides the pick sections for a profile's extension voices and recognizers, under each extension's settings when it has
-// something to pick: a section for each voice with the user's voice and model picks, and for each recognizer with its model and language
-// picks. They are created while settings are read, so only the running extensions are asked.
+// settings registers configuration sections for extension voice and recognizer choices under each extension's settings.
 type settings struct {
 	host *extensions.Extensions
 }
@@ -31,7 +29,7 @@ func (s settings) Sections(values *config.Config) []config.Section {
 	return out
 }
 
-// voiceSections returns the pick sections for the guest extension's voices. It returns nil when the voices do not have any picks.
+// voiceSections returns configuration sections for a guest extension's voices, or nil if none have configurable options.
 func voiceSections(guest *extensions.Guest) []config.Section {
 	e := guest.Extension()
 	var voices []config.Section
@@ -42,16 +40,16 @@ func voiceSections(guest *extensions.Guest) []config.Section {
 		}
 		title := cmp.Or(strings.TrimSpace(spec.GetTitle()), name)
 		key := voicesSection(e.Name) + "." + name
-		section := config.Section{Key: key, Parent: voicesSection(e.Name), Title: title, About: "What " + title + " speaks with",
+		section := config.Section{Key: key, Parent: voicesSection(e.Name), Title: title, About: "Voice settings for " + title,
 			Order: (len(voices) + 1) * 10, Into: extensionsconfig.Key}
 		if spec.GetLists() {
 			section.Settings = append(section.Settings, config.Setting{Key: key + "." + pickedVoice, Title: "Voice",
-				About: "The voice " + title + " speaks with.", Help: "Its page in Voice lists the voices it has.", Default: "",
+				About: "Voice used by " + title + ".", Help: "Check the Voice page for available voices.", Default: "",
 				Empty: true})
 		}
 		if models := spec.GetModels(); len(models) > 0 {
 			section.Settings = append(section.Settings, config.Setting{Key: key + "." + pickedModel, Title: "Model",
-				About: "The model " + title + " speaks with.", Default: "", Empty: true, Options: modelOptions(models)})
+				About: "Model used by " + title + ".", Default: "", Empty: true, Options: modelOptions(models)})
 		}
 		voices = append(voices, section)
 	}
@@ -62,8 +60,7 @@ func voiceSections(guest *extensions.Guest) []config.Section {
 		About: "Voice and model choices for " + e.Title() + " voices", Into: extensionsconfig.Key}}, voices...)
 }
 
-// recognizerSections returns the pick sections for the guest extension's recognizers. It returns nil when the recognizers do not have any
-// picks.
+// recognizerSections returns configuration sections for a guest extension's recognizers, or nil if none have configurable options.
 func recognizerSections(guest *extensions.Guest) []config.Section {
 	e := guest.Extension()
 	var recognizers []config.Section
@@ -75,11 +72,11 @@ func recognizerSections(guest *extensions.Guest) []config.Section {
 			continue
 		}
 		key := recognizersSection(e.Name) + "." + name
-		section := config.Section{Key: key, Parent: recognizersSection(e.Name), Title: r.title, About: "What " + r.title + " hears with",
+		section := config.Section{Key: key, Parent: recognizersSection(e.Name), Title: r.title, About: "Recognizer settings for " + r.title,
 			Order: (len(recognizers) + 1) * 10, Into: extensionsconfig.Key}
 		if models := spec.GetModels(); len(models) > 0 {
 			section.Settings = append(section.Settings, config.Setting{Key: key + "." + pickedModel, Title: "Model",
-				About: "The model " + r.title + " hears with.", Default: "", Empty: true, Options: modelOptions(models)})
+				About: "Model used by " + r.title + ".", Default: "", Empty: true, Options: modelOptions(models)})
 		}
 		if len(languages) > 0 {
 			var options []config.Option
@@ -87,7 +84,7 @@ func recognizerSections(guest *extensions.Guest) []config.Section {
 				options = append(options, config.Option{Value: language, Title: language})
 			}
 			section.Settings = append(section.Settings, config.Setting{Key: key + "." + pickedLanguage, Title: "Language",
-				About: "The language " + r.title + " hears.", Default: "", Follows: speechconfig.Language, Empty: true,
+				About: "Language recognized by " + r.title + ".", Default: "", Follows: speechconfig.Language, Empty: true,
 				Options: func() []config.Option { return options }})
 		}
 		recognizers = append(recognizers, section)
@@ -99,8 +96,8 @@ func recognizerSections(guest *extensions.Guest) []config.Section {
 		About: "Model and language choices for " + e.Title() + " recognizers", Into: extensionsconfig.Key}}, recognizers...)
 }
 
-// modelOptions returns the models a voice or recognizer offers as options.
-// An empty setting leaves the model to the extension, so no option stands for it.
+// modelOptions converts speech models into configuration options.
+// Leaving the setting unset delegates model selection to the extension.
 func modelOptions(models []*protocolv1.SpeechModel) func() []config.Option {
 	var options []config.Option
 	for _, pick := range modelPicks(models) {

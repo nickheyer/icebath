@@ -10,10 +10,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Tools a script may call, in the order the schema lists them, cut to those the session offers
+// sandboxTools lists tool names exposed inside icebath_tools in schema order.
 var sandboxTools = []string{"web_search", "web_extract", "read_file", "write_file", "search_files", "patch", "terminal"}
 
-// Signature, docstring and arguments of each tool's function in the generated module
+// stubs defines Python wrapper signatures, docstrings, and argument dicts for icebath_tools.
 var stubs = map[string]struct{ sig, doc, args string }{
 	"web_search": {"query: str, limit: int = 5",
 		`"""Search the web. Returns dict with data.web list of {url, title, description}."""`,
@@ -38,7 +38,7 @@ var stubs = map[string]struct{ sig, doc, args string }{
 		`{"command": command, "timeout": timeout, "workdir": workdir}`},
 }
 
-// Lines of each tool the schema documents
+// docs stores schema documentation lines for each sandbox tool.
 var docs = []struct{ name, doc string }{
 	{"web_search", "  web_search(query: str, limit: int = 5) -> dict\n" +
 		"    Returns {\"data\": {\"web\": [{\"url\", \"title\", \"description\"}, ...]}}"},
@@ -56,7 +56,7 @@ var docs = []struct{ name, doc string }{
 		"    Foreground only (no background/pty). Returns {\"output\": \"...\", \"exit_code\": N}"},
 }
 
-// Helpers both transports of the module carry
+// helpers contains utility functions included in both socket and file RPC headers.
 const helpers = `
 
 def json_parse(text: str):
@@ -82,7 +82,7 @@ def retry(fn, max_attempts=3, delay=2):
 
 `
 
-// Module header calling the tools over the socket of this machine's RPC server
+// socketHeader implements icebath_tools RPC over local TCP or Unix domain sockets.
 const socketHeader = `import json, os, socket, shlex, threading, time
 
 _sock = None
@@ -145,7 +145,7 @@ def _call(tool_name, args):
 
 `
 
-// Module header calling the tools through request and response files, for a sandbox the host cannot open a socket into
+// fileHeader implements icebath_tools RPC over request/response files for remote sandboxes.
 const fileHeader = `import json, os, shlex, tempfile, threading, time
 
 _RPC_DIR = os.environ.get("ICEBATH_RPC_DIR") or os.path.join(tempfile.gettempdir(), "icebath_rpc")
@@ -198,7 +198,7 @@ def _call(tool_name, args):
 
 `
 
-// Source of the icebath_tools module with a function for each tool of the set, over sockets or files
+// module generates the icebath_tools.py source for the requested tools and transport.
 func module(tools []string, files bool) string {
 	header := socketHeader
 	if files {
@@ -221,7 +221,7 @@ func module(tools []string, files bool) string {
 	return header + strings.Join(functions, "\n")
 }
 
-// Runs one cell, shared by the runners of this machine and of a sandbox
+// cellSource implements persistent-kernel cell execution shared by local and remote runners.
 const cellSource = `GLOBALS = {"__name__": "__main__", "__builtins__": __builtins__}
 
 
@@ -249,7 +249,7 @@ def run_cell(request, execution_count):
     }, out.getvalue()
 `
 
-// Kernel of this machine: one cell per line of stdin, each reply framed by the sentinel on the real stdout
+// kernelSource implements the local Python kernel reading cell requests from stdin.
 const kernelSource = `import contextlib
 import io
 import json
@@ -358,7 +358,7 @@ if __name__ == "__main__":
     main()
 `
 
-// Kernel of a sandbox: one cell per request file, each result written beside it, gone by itself after the idle window
+// remoteKernelSource implements the sandbox Python kernel polling cell request files and exiting when idle.
 const remoteKernelSource = `import contextlib
 import io
 import json
@@ -412,13 +412,13 @@ if __name__ == "__main__":
     main()
 `
 
-// Source of the sandbox kernel runner with its capture limit and idle window
+// remoteRunner renders remoteKernelSource with capture and idle limits.
 func remoteRunner(idle int) string {
 	return strings.NewReplacer("{cell_source}", cellSource, "{capture_limit}", strconv.Itoa(maxStdout), "{idle_exit}", strconv.Itoa(idle)).
 		Replace(remoteKernelSource)
 }
 
-// Hint for a name a script tried to import from icebath_tools that is not there
+// missingImport returns a helpful hint when a script fails to import a name from icebath_tools.
 func missingImport(missing string, tools []string) string {
 	if missing == "json_parse" || missing == "shell_quote" || missing == "retry" {
 		return fmt.Sprintf("Import helpers with `from icebath_tools import %s`. If that import failed, the generated module may be stale or another "+
@@ -439,7 +439,7 @@ func missingImport(missing string, tools []string) string {
 		"tool call instead of execute_code.", missing, strings.Join(available, ", "))
 }
 
-// Failures of scripts the model makes often, each with what to do instead
+// failures maps common Python exception patterns to actionable hints.
 var failures = []struct {
 	pattern *regexp.Regexp
 	hint    func(group string, tools []string) string
@@ -458,7 +458,7 @@ var failures = []struct {
 	}},
 }
 
-// Hint for the first well known failure in the start of a traceback, empty when none matches
+// failureHint returns an actionable hint for the first matching error pattern in trace.
 func failureHint(trace string, tools []string) string {
 	if trace == "" {
 		return ""

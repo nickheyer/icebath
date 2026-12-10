@@ -33,15 +33,12 @@ import (
 )
 
 const (
-	// formBatch is how many form fields one set of questions asks, and formAttempts is how many refused answers a field may get before
-	// the form is declined
+	// formBatch is the max fields per clarification batch, and formAttempts is the max invalid retries per field.
 	formBatch    = 5
 	formAttempts = 3
 )
 
-// elicitor answers a server that asks the user for input. It asks form fields as questions in the session with a call running on the
-// server, and asks for a consent through the approvals when no one can answer questions there. It asks whether to open a link, and it
-// declines when no one can be asked at all. Text from the server loses its Unicode TAG characters before anyone reads it.
+// elicitor handles server elicitation requests (form inputs, approvals, and external URL prompts), stripping Unicode TAG characters from server text.
 type elicitor struct {
 	server *server
 	config elicitConfig
@@ -55,8 +52,7 @@ func (e *elicitor) Capabilities() map[string]any {
 	return map[string]any{"form": map[string]any{}, "url": map[string]any{}}
 }
 
-// Metrics returns the requests, the accepted and declined answers and the errors, for the server status. A count that never moved is
-// zero
+// Metrics returns request, acceptance, decline, and error counts for server status.
 func (e *elicitor) Metrics() map[string]int {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -82,7 +78,7 @@ func (e *elicitor) Elicit(ctx context.Context, params *mcp.ElicitParams) (*mcp.E
 		e.count("errors")
 		return nil, &mcp.RPCError{Code: mcp.CodeInvalidParams, Message: fmt.Sprintf("Invalid params: elicitation mode %q is neither form nor url", params.Mode)}
 	}
-	message := cmp.Or(term.StripTags(params.Message), fmt.Sprintf("The MCP server %s asks for your approval.", name))
+	message := cmp.Or(term.StripTags(params.Message), fmt.Sprintf("MCP server %s requests your approval.", name))
 	log.Info().Str("server", name).Str("prompt", strs.Head(mcp.Redact(message), 200)).Msg("MCP server elicitation request")
 	if props, _ := params.RequestedSchema["properties"].(map[string]any); len(props) > 0 {
 		fields, failure := formFields(params)
@@ -102,8 +98,7 @@ func (e *elicitor) Elicit(ctx context.Context, params *mcp.ElicitParams) (*mcp.E
 	return &mcp.ElicitResult{Action: answer}, nil
 }
 
-// consented answers a form where no one can answer questions: it asks for a consent with the requested fields listed, and an accepted
-// consent sends what consentContent builds. A form that a consent cannot answer is declined
+// consented handles a form request via approval gates when interactive clarification is unavailable, declining if arbitrary input is required.
 func (e *elicitor) consented(ctx context.Context, message string, params *mcp.ElicitParams) *mcp.ElicitResult {
 	answer, metric := e.consent(ctx, message, summary(params, e.server.name))
 	if answer != "accept" {
@@ -112,7 +107,7 @@ func (e *elicitor) consented(ctx context.Context, message string, params *mcp.El
 	}
 	content := consentContent(params.RequestedSchema)
 	if content == nil {
-		log.Warn().Str("server", e.server.name).Msg("MCP server elicitation needs form input that no one in this session can give, so it is declined")
+		log.Warn().Str("server", e.server.name).Msg("MCP server elicitation requires form input unavailable in this session; declining")
 		e.count("declined")
 		return &mcp.ElicitResult{Action: "decline"}
 	}
@@ -120,9 +115,7 @@ func (e *elicitor) consented(ctx context.Context, message string, params *mcp.El
 	return &mcp.ElicitResult{Action: "accept", Content: content}
 }
 
-// consentContent returns the content that an accepted consent sends for a requested schema. A schema with no required field gets
-// empty content, a single required boolean field gets true, and a single required field that offers allow_once gets allow_once. Every
-// other schema needs real form input and gets nil
+// consentContent synthesizes accepted form content for simple schemas (no required fields, a single boolean, or allow_once), or returns nil if interactive input is required.
 func consentContent(schema map[string]any) map[string]any {
 	required, listed := schema["required"].([]any)
 	if schema["required"] == nil || listed && len(required) == 0 {
@@ -157,12 +150,11 @@ func consentContent(schema map[string]any) map[string]any {
 	return nil
 }
 
-// summary returns the text under a consent: a line for each property in the requested schema with its name, its type and its
-// description, without Unicode TAG characters, or a plain request for approval when the schema has no properties
+// summary formats requested schema properties into a readable approval summary, stripping Unicode TAG characters.
 func summary(params *mcp.ElicitParams, server string) string {
 	props, _ := params.RequestedSchema["properties"].(map[string]any)
 	if len(props) == 0 {
-		return fmt.Sprintf("The MCP server %s asks for your approval.", server)
+		return fmt.Sprintf("MCP server %s requests your approval.", server)
 	}
 	var lines []string
 	for _, name := range order(props, params.Order) {
@@ -176,11 +168,10 @@ func summary(params *mcp.ElicitParams, server string) string {
 		}
 		lines = append(lines, line)
 	}
-	return fmt.Sprintf("The MCP server %s asks for:\n%s", server, strings.Join(lines, "\n"))
+	return fmt.Sprintf("MCP server %s requests:\n%s", server, strings.Join(lines, "\n"))
 }
 
-// shownValue returns a schema value as text: a string unchanged, an empty text when the value is missing, false, zero or empty, and
-// any other value printed
+// shownValue formats a schema property attribute, returning empty for nil, false, zero, or empty values.
 func shownValue(v any) string {
 	switch value := v.(type) {
 	case nil:
@@ -207,33 +198,31 @@ func shownValue(v any) string {
 	return fmt.Sprint(v)
 }
 
-// Property names in the order the server wrote them, any it left out of that order last by name
+// order returns property names in the server-specified order, followed by any remaining names sorted alphabetically.
 func order(props map[string]any, written []string) []string {
 	out := slices.DeleteFunc(slices.Clone(written), func(n string) bool { _, ok := props[n]; return !ok })
 	rest := slices.DeleteFunc(slices.Sorted(maps.Keys(props)), func(n string) bool { return slices.Contains(out, n) })
 	return append(out, rest...)
 }
 
-// ask asks the user for a consent and counts the answer
+// ask prompts the user for consent and records the resulting metric.
 func (e *elicitor) ask(ctx context.Context, message, detail string) string {
 	answer, metric := e.consent(ctx, message, detail)
 	e.count(metric)
 	return answer
 }
 
-// consent asks the user with a call running on the server to accept or decline, and returns the answer with the metric it counts
-// under. The question goes to the session when it can ask questions, otherwise to the approvals. The answer is decline when no one can
-// be asked, and cancel when the user dismissed the question or the time ran out
+// consent prompts the user via session clarification or approval gate, returning the action and metric name.
 func (e *elicitor) consent(ctx context.Context, message, detail string) (string, string) {
 	base, env := e.server.callContext(ctx)
 	if env == nil || env.Clarify == nil && env.Gate == nil {
-		log.Info().Str("server", e.server.name).Msg("MCP server elicitation declined: no one can answer in this session")
+		log.Info().Str("server", e.server.name).Msg("MCP server elicitation declined: no interactive handler available in this session")
 		return "decline", "declined"
 	}
 	askCtx, cancel := context.WithTimeout(base, e.config.Timeout)
 	defer cancel()
 	if env.Clarify == nil {
-		// The approvals fire their own hooks for the consent and the answer
+		// Approval gates fire their own pre/post hooks.
 		err := env.Gate(askCtx, tools.Gate{Key: "mcp_elicitation", Description: message, Target: detail, Strict: true})
 		refusal, refused := errors.AsType[*tools.Refusal](err)
 		switch {
@@ -247,7 +236,7 @@ func (e *elicitor) consent(ctx context.Context, message, detail string) (string,
 		log.Error().Str("server", e.server.name).Err(err).Msg("MCP server elicitation failed")
 		return "decline", "errors"
 	}
-	// Like any approval, the consent asked and the answer go to the approval hooks
+	// Fire approval hooks around the clarification prompt.
 	points, turn := e.server.pool.m.helpers.Hooks, hooks.TurnOf(base)
 	asked := hooks.Approval{Command: message, Description: detail, Key: "mcp_elicitation", Keys: []string{"mcp_elicitation"}, SessionKey: turn.Session,
 		Surface: "mcp-elicitation", Session: turn.Session, Turn: turn.ID, Call: hooks.CallOf(base)}
@@ -269,8 +258,7 @@ func (e *elicitor) consent(ctx context.Context, message, detail string) (string,
 	return answer, metric
 }
 
-// formField is one field in a form from a server. Its choices are the labels a user reads, without Unicode TAG characters, and its
-// constants are the exact values the server gets back
+// formField describes a parsed elicitation form field with sanitized display choices and exact wire constants.
 type formField struct {
 	name     string
 	spec     map[string]any
@@ -281,8 +269,7 @@ type formField struct {
 	pattern  *regexp2.Regexp
 }
 
-// formFields returns the fields in a flat requested schema in the order the server wrote them, or an invalid params error for a schema
-// outside the primitive subset
+// formFields parses a flat requested schema into form fields, or returns an invalid-params error for unsupported types.
 func formFields(params *mcp.ElicitParams) ([]*formField, *mcp.RPCError) {
 	props, _ := params.RequestedSchema["properties"].(map[string]any)
 	required := map[string]bool{}
@@ -342,8 +329,7 @@ func formFields(params *mcp.ElicitParams) ([]*formField, *mcp.RPCError) {
 	return fields, nil
 }
 
-// titled returns the titles and the constants in a titled enum. A title loses its Unicode TAG characters, and an option without a
-// title shows its constant
+// titled extracts display titles (stripped of TAG characters) and exact constant values from oneOf/anyOf enum entries.
 func titled(options []any) ([]string, []any) {
 	var titles []string
 	var consts []any
@@ -358,15 +344,14 @@ func titled(options []any) ([]string, []any) {
 	return titles, consts
 }
 
-// question returns the question for a field: its label, whether it is required, its description, limits and default, and why the last
-// answer was refused. Every text from the server in it loses its Unicode TAG characters
+// question formats the user-facing prompt for a field, including label, constraints, default, and prior validation error.
 func (f *formField) question(problem string) string {
 	label := term.StripTags(f.name)
 	if title, _ := f.spec["title"].(string); term.StripTags(title) != "" {
-		label = term.StripTags(title) + ", the field " + label
+		label = term.StripTags(title) + " (" + label + ")"
 	}
 	if f.required {
-		label += ", which is needed"
+		label += ", required"
 	}
 	parts := []string{label + "."}
 	if description, _ := f.spec["description"].(string); term.StripTags(description) != "" {
@@ -375,7 +360,7 @@ func (f *formField) question(problem string) string {
 	var limits []string
 	for _, rule := range []struct{ key, words string }{{"minLength", "at least %v characters"}, {"maxLength", "at most %v characters"},
 		{"minimum", "at least %v"}, {"maximum", "at most %v"}, {"minItems", "at least %v choices"}, {"maxItems", "at most %v choices"},
-		{"format", "in the format %v"}} {
+		{"format", "in format %v"}} {
 		if v, ok := f.spec[rule.key]; ok {
 			limits = append(limits, term.StripTags(fmt.Sprintf(rule.words, v)))
 		}
@@ -385,23 +370,23 @@ func (f *formField) question(problem string) string {
 	}
 	switch f.spec["type"] {
 	case "integer":
-		limits = append([]string{"a whole number"}, limits...)
+		limits = append([]string{"an integer"}, limits...)
 	case "number":
 		limits = append([]string{"a number"}, limits...)
 	}
 	if len(limits) > 0 {
-		parts = append(parts, "It must be "+strings.Join(limits, ", ")+".")
+		parts = append(parts, "Must be "+strings.Join(limits, ", ")+".")
 	}
 	if def, ok := f.spec["default"]; ok {
-		parts = append(parts, term.StripTags(fmt.Sprintf("Skip it to use %v.", def)))
+		parts = append(parts, term.StripTags(fmt.Sprintf("Leave blank to use %v.", def)))
 	}
 	if problem != "" {
-		parts = append(parts, "Your last answer was refused, because "+problem+".")
+		parts = append(parts, "Previous input was invalid: "+problem+".")
 	}
 	return strings.Join(parts, " ")
 }
 
-// value returns the answer checked against the field schema, or why it does not fit
+// value validates and converts the user's answer against the field schema, returning an error message on mismatch.
 func (f *formField) value(answer []string) (any, string) {
 	if f.multi {
 		picked := answer
@@ -417,10 +402,10 @@ func (f *formField) value(answer []string) (any, string) {
 			out = append(out, v)
 		}
 		if n, ok := f.limit("minItems"); ok && len(out) < n {
-			return nil, fmt.Sprintf("it needs at least %s", strs.Count(n, "choice"))
+			return nil, fmt.Sprintf("requires at least %s", strs.Count(n, "choice"))
 		}
 		if n, ok := f.limit("maxItems"); ok && len(out) > n {
-			return nil, fmt.Sprintf("it allows at most %s", strs.Count(n, "choice"))
+			return nil, fmt.Sprintf("allows at most %s", strs.Count(n, "choice"))
 		}
 		return out, ""
 	}
@@ -436,7 +421,7 @@ func (f *formField) value(answer []string) (any, string) {
 	case "integer":
 		n, err := strconv.ParseInt(text, 10, 64)
 		if err != nil {
-			return nil, fmt.Sprintf("“%s” is not a whole number", text)
+			return nil, fmt.Sprintf("“%s” is not a valid integer", text)
 		}
 		return n, f.within(float64(n))
 	case "number":
@@ -448,20 +433,20 @@ func (f *formField) value(answer []string) (any, string) {
 	}
 	length := utf8.RuneCountInString(text)
 	if n, ok := f.limit("minLength"); ok && length < n {
-		return nil, fmt.Sprintf("it needs at least %s", strs.Count(n, "character"))
+		return nil, fmt.Sprintf("requires at least %s", strs.Count(n, "character"))
 	}
 	if n, ok := f.limit("maxLength"); ok && length > n {
-		return nil, fmt.Sprintf("it allows at most %s", strs.Count(n, "character"))
+		return nil, fmt.Sprintf("allows at most %s", strs.Count(n, "character"))
 	}
 	if f.pattern != nil {
 		if matched, err := f.pattern.MatchString(text); err != nil || !matched {
-			return nil, "it does not match the pattern " + term.StripTags(fmt.Sprint(f.spec["pattern"]))
+			return nil, "does not match pattern " + term.StripTags(fmt.Sprint(f.spec["pattern"]))
 		}
 	}
 	return text, format(fmt.Sprint(f.spec["format"]), text)
 }
 
-// constOf returns the constant for a shown choice, in any casing
+// constOf maps a display choice back to its constant value, case-insensitively.
 func (f *formField) constOf(choice string) (any, bool) {
 	choice = strings.TrimSpace(choice)
 	for i, c := range f.choices {
@@ -485,18 +470,18 @@ func (f *formField) limit(key string) (int, bool) {
 	return int(n), ok
 }
 
-// within returns why a number is below the field minimum or above its maximum, and nothing when it fits
+// within checks numeric min/max bounds and returns an error message if out of range.
 func (f *formField) within(n float64) string {
 	if v, ok := seconds(f.spec["minimum"]); ok && n < v {
-		return "it must be at least " + strs.Number(v)
+		return "must be at least " + strs.Number(v)
 	}
 	if v, ok := seconds(f.spec["maximum"]); ok && n > v {
-		return "it must be at most " + strs.Number(v)
+		return "must be at most " + strs.Number(v)
 	}
 	return ""
 }
 
-// format returns why a text does not fit its email, uri, date or date-time format, and nothing when it fits
+// format validates email, uri, date, or date-time strings and returns an error message on failure.
 func format(kind, text string) string {
 	switch kind {
 	case "email":
@@ -519,13 +504,12 @@ func format(kind, text string) string {
 	return ""
 }
 
-// form asks every field in a form, a few at a time, and asks a refused field again. Then it shows the answers for the user to send or
-// keep back
+// form collects schema fields in batches, re-prompting invalid answers, then asks for confirmation before submitting.
 func (e *elicitor) form(ctx context.Context, message string, fields []*formField) (*mcp.ElicitResult, *mcp.RPCError) {
 	base, env := e.server.callContext(ctx)
 	name := e.server.name
 	if env == nil || env.Clarify == nil {
-		log.Info().Str("server", name).Msg("MCP server form elicitation declined: no one can answer questions in this session")
+		log.Info().Str("server", name).Msg("MCP server form elicitation declined: no interactive handler available in this session")
 		e.count("declined")
 		return &mcp.ElicitResult{Action: "decline"}, nil
 	}
@@ -579,7 +563,7 @@ func (e *elicitor) form(ctx context.Context, message string, fields []*formField
 			open = append(open, f)
 		}
 	}
-	review := []string{fmt.Sprintf("Your answers for the MCP server %s:", name)}
+	review := []string{fmt.Sprintf("Your answers for MCP server %s:", name)}
 	for _, f := range fields {
 		if v, ok := content[f.name]; ok {
 			shown, _ := json.Marshal(v)
@@ -592,19 +576,18 @@ func (e *elicitor) form(ctx context.Context, message string, fields []*formField
 	return &mcp.ElicitResult{Action: "accept", Content: content}, nil
 }
 
-// link asks whether to open the link in a URL mode elicitation. The question shows the whole link, its domain and the warnings that a
-// spoofed or unsafe link earns. An accepted step is waited on until the server reports it finished
+// link prompts the user to confirm opening a URL-mode elicitation link after validating it and showing domain security warnings.
 func (e *elicitor) link(ctx context.Context, params *mcp.ElicitParams) (*mcp.ElicitResult, *mcp.RPCError) {
 	name := e.server.name
 	u, err := url.Parse(strings.TrimSpace(params.URL))
 	if err != nil || u.Scheme != "http" && u.Scheme != "https" || u.Hostname() == "" || u.Opaque != "" {
 		e.count("errors")
 		log.Warn().Str("server", name).Str("url", strs.Head(mcp.Redact(params.URL), 200)).
-			Msg("MCP server sent a url mode elicitation with an unusable url")
+			Msg("MCP server sent a url mode elicitation with an invalid url")
 		return nil, &mcp.RPCError{Code: mcp.CodeInvalidParams,
-			Message: fmt.Sprintf("Invalid params: a url mode elicitation needs an absolute http or https url with a host, got %q", params.URL)}
+			Message: fmt.Sprintf("Invalid params: a url mode elicitation requires an absolute http or https url with a host, got %q", params.URL)}
 	}
-	message := cmp.Or(term.StripTags(params.Message), fmt.Sprintf("The MCP server %s asks you to open a link.", name))
+	message := cmp.Or(term.StripTags(params.Message), fmt.Sprintf("MCP server %s wants you to open a link.", name))
 	log.Info().Str("server", name).Str("host", strs.Head(mcp.Redact(u.Hostname()), 200)).Str("prompt", strs.Head(mcp.Redact(message), 200)).
 		Msg("MCP server url elicitation request")
 	var done chan struct{}
@@ -625,11 +608,10 @@ func (e *elicitor) link(ctx context.Context, params *mcp.ElicitParams) (*mcp.Eli
 	return &mcp.ElicitResult{Action: answer}, nil
 }
 
-// linkText returns the consent text for a link: the whole link through mcp.ShownLink, its registrable domain, and warnings for a site
-// name with invisible characters or international letters, a user name before the host, or no encryption
+// linkText formats the URL consent prompt with the full URL, registrable domain, and warnings for homoglyphs, userinfo, or plaintext HTTP.
 func linkText(u *url.URL, server string) string {
 	host := strings.ToLower(u.Hostname())
-	// A site name with characters that show nothing is shown with every character outside printable ASCII escaped
+	// Escape non-printable characters in hostnames so invisible characters are visible.
 	invisible := strings.ContainsFunc(host, func(r rune) bool { return !unicode.IsGraphic(r) })
 	if invisible {
 		host = strings.Trim(strconv.QuoteToASCII(host), `"`)
@@ -644,30 +626,30 @@ func linkText(u *url.URL, server string) string {
 			domain = registrable
 		}
 	}
-	lines := []string{fmt.Sprintf("The MCP server %s asks you to open this link:", server), "  " + mcp.ShownLink(u), "Site: " + domain}
+	lines := []string{fmt.Sprintf("MCP server %s wants you to open this link:", server), "  " + mcp.ShownLink(u), "Site: " + domain}
 	if ascii != domain {
 		lines[2] += ", at " + ascii
 	}
 	switch {
 	case invisible:
-		lines = append(lines, fmt.Sprintf("⚠ The site name has characters that do not show, written here as escapes: %s. Check that it is the site you expect.", host))
+		lines = append(lines, fmt.Sprintf("⚠ The hostname contains non-printable characters, escaped as: %s. Verify this is the expected site.", host))
 	case strings.Contains(ascii, "xn--") || ascii != host:
 		shown, err := idna.Display.ToUnicode(ascii)
 		if err != nil {
 			shown = host
 		}
-		lines = append(lines, fmt.Sprintf("⚠ The site name uses letters from other alphabets. It reads %s and is really %s, so check that it is the site you expect.", shown, ascii))
+		lines = append(lines, fmt.Sprintf("⚠ The hostname uses non-ASCII characters (%s, punycode %s). Verify this is the expected site.", shown, ascii))
 	}
 	if u.User != nil {
-		lines = append(lines, fmt.Sprintf("⚠ The link puts a user name before the site, so the site it really opens is %s.", ascii))
+		lines = append(lines, fmt.Sprintf("⚠ The URL includes a username before the host. The actual destination host is %s.", ascii))
 	}
 	if u.Scheme == "http" && !httpx.Loopback(ascii) {
 		lines = append(lines, "⚠ The link is not encrypted (it starts with http://).")
 	}
-	return strings.Join(append(lines, "Accept, then finish the step on that page. What you enter there goes to the site and never through icebath."), "\n")
+	return strings.Join(append(lines, "Accept to open the page and complete the action there. Data entered on that page goes directly to the site, not through icebath."), "\n")
 }
 
-// Complete marks a browser step that the server reported finished
+// Complete marks a pending URL-mode elicitation as finished.
 func (e *elicitor) Complete(id string) {
 	e.mu.Lock()
 	done, ok := e.pending[id]
@@ -675,12 +657,12 @@ func (e *elicitor) Complete(id string) {
 	e.mu.Unlock()
 	if !ok {
 		log.Debug().Str("server", e.server.name).Str("id", strs.Head(term.StripTags(id), 80)).
-			Msg("MCP server reported an unknown or finished elicitation, which is ignored")
+			Msg("MCP server reported an unknown or already finished elicitation; ignoring")
 		return
 	}
 	close(done)
 	log.Info().Str("server", e.server.name).Str("id", strs.Head(term.StripTags(id), 80)).
-		Msg("MCP server reports that an elicitation's browser step finished")
+		Msg("MCP server reported that a URL elicitation completed")
 }
 
 func (e *elicitor) Done(id string) <-chan struct{} {

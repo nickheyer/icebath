@@ -1,5 +1,4 @@
-// The skill curator tends the skills the agent wrote. It marks idle skills stale, archives skills nobody used and, when the profile allows
-// a model, merges skills that overlap. Every run is recorded with its changes and can be undone
+// Skill curator marks stale skills, archives unused skills, and merges overlapping skills with an undo log.
 package curator
 
 import (

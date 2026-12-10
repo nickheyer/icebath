@@ -14,29 +14,27 @@ import (
 	"time"
 )
 
-// TestAFailureIsSaidAsWritten checks that a failure shows the address start that a setting writes with a reference in the written form
+// TestAFailureIsSaidAsWritten verifies Said replaces expanded base URLs with their written env var reference.
 func TestAFailureIsSaidAsWritten(t *testing.T) {
 	failure := &Failure{Kind: "request", Error: `OpenRouter request failed: Post "https://10.1.2.3/v1/images": connect: refused`,
 		Message: "at https://10.1.2.3/v1"}
 	said := failure.Said("https://10.1.2.3/v1", "${ROUTER}")
 	if said.Error != `OpenRouter request failed: Post "${ROUTER}/images": connect: refused` || said.Message != "at ${ROUTER}" {
-		t.Fatalf("the failure says %+v", said)
+		t.Fatalf("Said() = %+v", said)
 	}
 	if failure.Said("https://10.1.2.3/v1", "https://10.1.2.3/v1") != failure {
-		t.Fatal("an address written as it is changed the failure")
+		t.Fatal("Said() should return receiver unchanged when used == shown")
 	}
 	var none *Failure
 	if none.Said("a", "b") != nil {
-		t.Fatal("no failure became one")
+		t.Fatal("nil Failure.Said() should return nil")
 	}
 }
 
-// secrets are the synthetic credential headers that every test request sends
+// secrets are synthetic credential headers used in redirect tests.
 var secrets = map[string]string{"Authorization": "Bearer key-a", "X-Api-Key": "key-b"}
 
-// TestPostKeepsTheKeyOnItsOrigin checks that Post sends the key headers and the body to the first address and to a 307 on the same
-// origin, that a 307 or 308 to another port or host ends as a failure before the other server gets anything, and that a 302 or 303 to
-// another origin reaches it as a GET without the body, the key headers and the Referer
+// TestPostKeepsTheKeyOnItsOrigin verifies Post sends credentials only to the initial origin, rejects cross-origin 307/308 redirects, and strips credentials on cross-origin 302/303 redirects.
 func TestPostKeepsTheKeyOnItsOrigin(t *testing.T) {
 	o := serve(t)
 	none := func(string) string { return "" }
@@ -48,37 +46,36 @@ func TestPostKeepsTheKeyOnItsOrigin(t *testing.T) {
 				"Test", nil)
 			hops := o.taken()
 			if len(hops) == 0 || hops[0].body != `{"prompt":"words"}` || !carries(hops[0]) || hops[0].query.Get("key") != "query-a" {
-				t.Fatalf("%s %d: the first request came in the form %+v", c.name, status, hops)
+				t.Fatalf("%s %d: unexpected initial request: %+v", c.name, status, hops)
 			}
 			bodied := status == http.StatusTemporaryRedirect || status == http.StatusPermanentRedirect
 			switch {
 			case c.kept && bodied:
 				if failure != nil || len(hops) != 2 || hops[1].method != http.MethodPost || hops[1].body != hops[0].body || !carries(hops[1]) {
-					t.Errorf("%s %d: the redirect on the origin came to %+v: %+v", c.name, status, hops, failure)
+					t.Errorf("%s %d: unexpected same-origin redirect: %+v, failure=%+v", c.name, status, hops, failure)
 				}
 			case bodied:
 				if reply != nil || failure == nil || failure.Kind != "http" || failure.Status != status || len(hops) != 1 ||
-					!strings.Contains(failure.Message, "redirected the request to "+c.to+" on another origin") ||
+					!strings.Contains(failure.Message, "redirected to cross-origin URL "+c.to) ||
 					strings.Contains(failure.Error, "query-a") {
-					t.Errorf("%s %d: the post bound for another origin answered %v and %+v after %+v", c.name, status, reply, failure, hops)
+					t.Errorf("%s %d: cross-origin redirect returned reply=%v failure=%+v after %+v", c.name, status, reply, failure, hops)
 				}
 			case failure != nil || len(hops) != 2 || hops[1].method != http.MethodGet || hops[1].body != "":
-				t.Errorf("%s %d: the redirect came to %+v: %+v", c.name, status, hops, failure)
+				t.Errorf("%s %d: unexpected redirect hops=%+v failure=%+v", c.name, status, hops, failure)
 			case !c.kept && (leaks(hops[1]) || hops[1].query.Has("key")):
-				t.Errorf("%s %d: the other origin got a credential: %+v", c.name, status, hops[1])
+				t.Errorf("%s %d: cross-origin redirect leaked credentials: %+v", c.name, status, hops[1])
 			}
 		}
 	}
-	// A redirect without an address is a failure and never a reply
+	// A redirect without a Location header must fail.
 	o.route(http.StatusMultipleChoices, "")
 	if reply, failure := Post(context.Background(), none, o.home+"/start", secrets, payload, 10*time.Second, 10*time.Second, "Test",
 		nil); reply != nil || failure == nil || failure.Status != http.StatusMultipleChoices {
-		t.Errorf("a redirect without an address answered %v and %+v", reply, failure)
+		t.Errorf("redirect without Location returned reply=%v failure=%+v", reply, failure)
 	}
 }
 
-// TestGetKeepsTheKeyOnItsOrigin checks that Get sends the key headers to a redirect on the same origin only, and that a redirect
-// without an address is an error
+// TestGetKeepsTheKeyOnItsOrigin verifies Get strips credentials on cross-origin redirects and fails on unfollowed redirects.
 func TestGetKeepsTheKeyOnItsOrigin(t *testing.T) {
 	o := serve(t)
 	none := func(string) string { return "" }
@@ -87,20 +84,20 @@ func TestGetKeepsTheKeyOnItsOrigin(t *testing.T) {
 		reply, err := Get(context.Background(), none, o.home+"/start?key=query-a", secrets, 10*time.Second)
 		hops := o.taken()
 		if err != nil || reply == nil || len(hops) != 2 || !carries(hops[0]) {
-			t.Fatalf("%s: the call answered %v after %+v: %v", c.name, reply, hops, err)
+			t.Fatalf("%s: Get returned reply=%v after %+v: %v", c.name, reply, hops, err)
 		}
 		if c.kept != carries(hops[1]) || c.kept != (hops[1].query.Get("key") == "query-a") || !c.kept && leaks(hops[1]) {
-			t.Errorf("%s: the redirect came in the form %+v", c.name, hops[1])
+			t.Errorf("%s: unexpected redirect hop: %+v", c.name, hops[1])
 		}
 	}
 	o.route(http.StatusMultipleChoices, "")
 	if reply, err := Get(context.Background(), none, o.home+"/start", secrets, 10*time.Second); reply != nil || err == nil ||
 		!strings.HasPrefix(err.Error(), "HTTP 300") {
-		t.Errorf("a redirect without an address answered %v: %v", reply, err)
+		t.Errorf("redirect without Location returned reply=%v err=%v", reply, err)
 	}
 }
 
-// carries reports whether the hop has every synthetic credential header
+// carries reports whether h includes all synthetic credential headers.
 func carries(h hop) bool {
 	for name, value := range secrets {
 		if h.header.Get(name) != value {
@@ -110,7 +107,7 @@ func carries(h hop) bool {
 	return true
 }
 
-// leaks reports whether the hop has a synthetic credential header or a Referer
+// leaks reports whether h includes any credential header or Referer.
 func leaks(h hop) bool {
 	for name := range secrets {
 		if h.header.Get(name) != "" {
@@ -120,22 +117,20 @@ func leaks(h hop) bool {
 	return h.referer != ""
 }
 
-// hop is one request that a test server took
+// hop records a single request received by the test server.
 type hop struct {
 	method, host, path, referer, body string
 	header                            http.Header
 	query                             url.Values
 }
 
-// redirect is one redirect target, and whether the first request's credentials may follow it
+// redirect defines a redirect target and whether credentials should be forwarded.
 type redirect struct {
 	name, to string
 	kept     bool
 }
 
-// origins serves one handler at three loopback addresses: home, mapped (the home port under its IPv4-mapped IPv6 host, another host on
-// the same port) and other (a second port). /start and every path under /v1/ answer the routed redirect with the request query passed
-// along, and every other path answers {}
+// origins serves test endpoints across three origins (home, mapped IPv6 loopback, and other port).
 type origins struct {
 	home, mapped, other string
 
@@ -145,7 +140,7 @@ type origins struct {
 	hops   []hop
 }
 
-// serve starts the two test servers on loopback
+// serve starts the loopback test servers.
 func serve(t *testing.T) *origins {
 	t.Helper()
 	o := &origins{}
@@ -162,20 +157,19 @@ func serve(t *testing.T) *origins {
 	return o
 }
 
-// cases returns a redirect on the same origin, one to another host on the same port and one to another port
+// cases returns redirect test cases covering same-origin, different host, and different port.
 func (o *origins) cases() []redirect {
 	return []redirect{{"same origin", o.home + "/next", true}, {"host", o.mapped + "/next", false}, {"port", o.other + "/next", false}}
 }
 
-// route sets the redirect status and address, and forgets the requests taken so far. An empty address answers the status without a
-// Location
+// route configures the redirect status and target, and resets recorded requests.
 func (o *origins) route(status int, to string) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.status, o.to, o.hops = status, to, nil
 }
 
-// taken returns the requests that the servers took since the last route
+// taken returns a copy of recorded requests.
 func (o *origins) taken() []hop {
 	o.mu.Lock()
 	defer o.mu.Unlock()

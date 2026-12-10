@@ -22,38 +22,36 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Files of the certificate an https redirect of this computer is served with, in the folder a sign-in keeps it in
+// Certificate and private key filenames for HTTPS localhost redirects.
 const (
 	certFile = "cert.pem"
 	keyFile  = "key.pem"
 )
 
-// How long a certificate of a redirect is made to hold, the most a browser takes, and how long before its end one is made again
+// Self-signed redirect certificate lifetime (397-day browser limit) and renewal margin.
 const (
 	certLife  = 397 * 24 * time.Hour
 	certSpare = 7 * 24 * time.Hour
 )
 
-// Listens for a sign-in's redirect at the address as it is registered with the provider, such as http://127.0.0.1:43827/callback: on its
-// host, which must be one of this computer, its port, which must be given, and its path. Over TLS for an https address, with a certificate
-// of this computer kept in the folder certs, which a browser warns of once. Redirect is the address as given, which the provider compares
-// with the one it holds. Refused with the code busy when the port is taken
+// ListenOn starts a local callback listener at redirect (HTTP or HTTPS with a self-signed cert in certs).
+// Returns an AuthError with code busy if the port is already in use.
 func ListenOn(redirect, name, busy, certs string) (*Callback, error) {
 	address, err := url.Parse(strings.TrimSpace(redirect))
 	if err != nil {
-		return nil, &AuthError{Code: "redirect_invalid", Message: fmt.Sprintf("The redirect address %s can't be read. Write it as "+
+		return nil, &AuthError{Code: "redirect_invalid", Message: fmt.Sprintf("Cannot parse redirect address %s. Use "+
 			"http://127.0.0.1:PORT/PATH.", redirect), Err: err}
 	}
 	host := address.Hostname()
 	port, err := strconv.Atoi(address.Port())
 	switch {
 	case address.Scheme != "http" && address.Scheme != "https":
-		return nil, &AuthError{Code: "redirect_invalid", Message: fmt.Sprintf("The redirect address %s must start with http:// or https://.", redirect)}
+		return nil, &AuthError{Code: "redirect_invalid", Message: fmt.Sprintf("Redirect address %s must start with http:// or https://.", redirect)}
 	case !loopback(host):
-		return nil, &AuthError{Code: "redirect_invalid", Message: fmt.Sprintf("The redirect address %s must point to this computer, such as "+
-			"127.0.0.1, so the browser comes back to icebath.", redirect)}
+		return nil, &AuthError{Code: "redirect_invalid", Message: fmt.Sprintf("Redirect address %s must point to this computer, such as "+
+			"127.0.0.1, so the browser returns to icebath.", redirect)}
 	case err != nil || port <= 0:
-		return nil, &AuthError{Code: "redirect_invalid", Message: fmt.Sprintf("The redirect address %s must include a port, such as "+
+		return nil, &AuthError{Code: "redirect_invalid", Message: fmt.Sprintf("Redirect address %s must include a port, such as "+
 			"http://127.0.0.1:43827/callback.", redirect)}
 	}
 	path := address.EscapedPath()
@@ -64,8 +62,8 @@ func ListenOn(redirect, name, busy, certs string) (*Callback, error) {
 	if address.Scheme == "https" {
 		certificate, err := Certificate(certs)
 		if err != nil {
-			return nil, &AuthError{Code: "redirect_certificate", Message: "icebath could not make the certificate an https redirect address is " +
-				"served with: " + strings.TrimSuffix(err.Error(), ".") + ".", Err: err}
+			return nil, &AuthError{Code: "redirect_certificate", Message: "Failed to create TLS certificate for HTTPS redirect: " +
+				strings.TrimSuffix(err.Error(), ".") + ".", Err: err}
 		}
 		secure = &tls.Config{Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS12}
 	}
@@ -81,7 +79,7 @@ func ListenOn(redirect, name, busy, certs string) (*Callback, error) {
 	return c, nil
 }
 
-// Whether the host names this computer: localhost, or an address of the loopback
+// loopback reports whether host resolves to localhost or a loopback IP.
 func loopback(host string) bool {
 	if strings.EqualFold(host, "localhost") {
 		return true
@@ -90,8 +88,7 @@ func loopback(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// Takes the address the browser ended on, pasted by a person whose browser could not reach this computer: the whole address or its query.
-// Refused for text that holds no code and no error, and once the sign-in has its answer
+// Deliver parses a manually pasted callback URL or query string and completes the pending sign-in.
 func (c *Callback) Deliver(pasted string) error {
 	query := strings.TrimSpace(pasted)
 	if _, after, found := strings.Cut(query, "?"); found {
@@ -100,7 +97,7 @@ func (c *Callback) Deliver(pasted string) error {
 	query, _, _ = strings.Cut(query, "#")
 	values, err := url.ParseQuery(query)
 	if err != nil || values.Get("code") == "" && values.Get("error") == "" {
-		return errors.New("The pasted address has neither a code nor an error. Copy the full address from the browser's address bar, even if the page " +
+		return errors.New("The pasted URL does not contain a code or error parameter. Copy the full URL from the browser's address bar, even if the page " +
 			"did not load.")
 	}
 	delivered := false
@@ -109,13 +106,12 @@ func (c *Callback) Deliver(pasted string) error {
 		delivered = true
 	})
 	if !delivered {
-		return errors.New("This sign-in already has its answer.")
+		return errors.New("This sign-in has already completed.")
 	}
 	return nil
 }
 
-// Certificate this computer serves an https redirect of a sign-in with: the one kept in the folder while it reads and holds for a week more,
-// otherwise one made now for 127.0.0.1, ::1 and localhost and kept there, its key readable by this user alone
+// Certificate loads a valid loopback TLS certificate from dir or generates and stores a new one with 0600 key permissions.
 func Certificate(dir string) (tls.Certificate, error) {
 	certPath, keyPath := filepath.Join(dir, certFile), filepath.Join(dir, keyFile)
 	if kept, err := tls.LoadX509KeyPair(certPath, keyPath); err == nil && kept.Leaf != nil && time.Until(kept.Leaf.NotAfter) > certSpare {

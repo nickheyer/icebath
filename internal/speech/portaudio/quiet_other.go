@@ -2,5 +2,5 @@
 
 package portaudio
 
-// Runs a call as is: outside Unix the host APIs print only from debug builds, which export the print hook hookLogs routes into the log
+// quietly invokes call directly on non-Unix platforms.
 func quietly(call func()) { call() }

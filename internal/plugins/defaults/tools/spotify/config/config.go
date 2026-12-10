@@ -13,7 +13,7 @@ const (
 	AccountsBase  = Key + ".accounts_base_url"
 )
 
-// Variables the settings are also read from, the first set winning over the file
+// Environment variable overrides checked before config file values
 const (
 	ClientIDEnv     = "ICEBATH_SPOTIFY_CLIENT_ID"
 	RedirectEnv     = "ICEBATH_SPOTIFY_REDIRECT_URI"
@@ -21,8 +21,7 @@ const (
 	AccountsBaseEnv = "ICEBATH_SPOTIFY_ACCOUNTS_BASE_URL"
 )
 
-// Addresses of Spotify: where the browser comes back to by default, the Web API, the sign-in, the page apps are made on, and the page of
-// a user's account where the access given to an app is taken back
+// Default Spotify OAuth, Web API, and account dashboard URLs
 const (
 	DefaultRedirect = "http://127.0.0.1:43827/spotify/callback"
 	DefaultAPI      = "https://api.spotify.com/v1"
@@ -31,7 +30,7 @@ const (
 	Apps            = "https://www.spotify.com/account/apps/"
 )
 
-// Permissions the Spotify tools use, each as Spotify names it, which a sign-in asks for unless the settings name others
+// Default OAuth scopes requested during Spotify sign-in
 var DefaultScopes = []string{"user-modify-playback-state", "user-read-playback-state", "user-read-currently-playing", "user-read-recently-played",
 	"playlist-read-private", "playlist-read-collaborative", "playlist-modify-public", "playlist-modify-private", "user-library-read",
 	"user-library-modify"}

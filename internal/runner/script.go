@@ -24,43 +24,42 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most output of a program that is kept, the rest cut
+// maxOutput caps retained stdout/stderr per stream before truncation.
 const maxOutput = 64 << 10
 
-// Folder of the profile the scripts of automations are kept in, scheduled jobs' and webhooks', which no such script reaches outside of
+// Scripts returns the profile's automation scripts directory. Scripts may not reference paths outside this directory.
 func Scripts(cfg *config.Config) string {
 	return filepath.Join(cfg.ProfileDir(cfg.Profile()), "scripts")
 }
 
-// Path of a script inside the scripts folder of the profile, or why it can't run
+// scriptPath resolves script within the profile's scripts directory and verifies it is a regular file.
 func scriptPath(cfg *config.Config, script string) (string, error) {
 	dir := Scripts(cfg)
 	if strings.ContainsRune(script, 0) {
-		return "", errors.New("The script's path holds a NUL character.")
+		return "", errors.New("The script path contains a NUL byte.")
 	}
 	path := fsx.ExpandHome(strings.TrimSpace(script))
 	if path == "" {
-		return "", errors.New("No script was named.")
+		return "", errors.New("No script was specified.")
 	}
 	if !filepath.IsAbs(path) {
 		path = filepath.Join(dir, path)
 	}
 	resolved, err := filepath.EvalSymlinks(path)
 	if err != nil {
-		return "", fmt.Errorf("There is no script %s. Scripts are kept in %s.", script, dir)
+		return "", fmt.Errorf("Script %s not found. Scripts must reside in %s.", script, dir)
 	}
 	root, err := filepath.EvalSymlinks(dir)
 	if err != nil || !fsx.Within(resolved, root) {
-		return "", fmt.Errorf("The script %s is outside %s, where scripts must be kept.", script, dir)
+		return "", fmt.Errorf("Script %s is outside %s, where scripts must reside.", script, dir)
 	}
 	if !fsx.IsFile(resolved) {
-		return "", fmt.Errorf("The script %s is not a file.", script)
+		return "", fmt.Errorf("Script %s is not a regular file.", script)
 	}
 	return resolved, nil
 }
 
-// Words that run the script of the profile's scripts folder: bash for .sh and .bash, the interpreter given, python3 for .py, each found on
-// the search path of the profile's environment the script runs with, the file itself when it may be run. Or why it can't run
+// Script resolves the command argv to execute script inside the profile's scripts directory using the given or inferred interpreter.
 func (r *Runner) Script(cfg *config.Config, script, interpreter string) ([]string, error) {
 	path, err := scriptPath(cfg, script)
 	if err != nil {
@@ -72,19 +71,19 @@ func (r *Runner) Script(cfg *config.Config, script, interpreter string) ([]strin
 	case ".sh", ".bash":
 		bash := packages.Which("bash", env[key])
 		if bash == "" {
-			return nil, errors.New("The script needs bash, which is not installed.")
+			return nil, errors.New("This script requires bash, which is not installed.")
 		}
 		return []string{bash, path}, nil
 	}
 	if interpreter = strings.TrimSpace(interpreter); interpreter != "" {
 		program := fsx.ExpandHome(interpreter)
-		// A path of the interpreter that is not whole is read from the scripts folder, as the script's own is, never from where icebath started
+		// Resolve relative interpreter paths inside the scripts directory rather than the runner's working directory.
 		if strings.ContainsAny(program, `/\`) && !filepath.IsAbs(program) {
 			program = filepath.Join(Scripts(cfg), program)
 		}
 		found := packages.Which(program, env[key])
 		if found == "" {
-			return nil, fmt.Errorf("The interpreter %s is not there.", interpreter)
+			return nil, fmt.Errorf("Interpreter %s was not found.", interpreter)
 		}
 		return []string{found, path}, nil
 	}
@@ -94,44 +93,42 @@ func (r *Runner) Script(cfg *config.Config, script, interpreter string) ([]strin
 				return []string{python, path}, nil
 			}
 		}
-		return nil, errors.New("The script needs python3, which is not installed.")
+		return nil, errors.New("This script requires python3, which is not installed.")
 	}
 	if fsx.Executable(path) {
 		return []string{path}, nil
 	}
-	return nil, errors.New("icebath can't tell how to run the script. Use a .sh or .py extension, make it executable, or set an interpreter.")
+	return nil, errors.New("Cannot determine how to execute the script. Use a .sh or .py extension, mark it executable, or specify an interpreter.")
 }
 
-// One run of a program of this computer for an automation, such as a job's script or the gh of a delivery
+// Process configures a subprocess execution for an automation task.
 type Process struct {
-	// Program and its arguments
+	// Argv holds the executable and arguments.
 	Argv []string
-	// What a user calls it in a failure, such as the script's name. The program's name when empty
+	// Name is the display name used in error messages, defaulting to the executable base name.
 	Name string
-	// Folder it runs in, the profile's own when empty
+	// Dir is the working directory, defaulting to the profile directory.
 	Dir string
-	// Variables it gets over the profile's environment as its commands get it
+	// Env specifies additional environment variables merged over the profile environment.
 	Env map[string]string
-	// What it reads on its input
+	// Input provides optional stdin data.
 	Input []byte
-	// Longest it may run
+	// Limit caps execution duration.
 	Limit time.Duration
-	// What the list of processes of icebath calls it
+	// Purpose describes the child process in process listings.
 	Purpose string
 }
 
-// What a program wrote, out and err cut to their limit and made valid text
+// Ran holds captured output and exit status from an executed Process.
 type Ran struct {
 	Out, Err string
 	Code     int
 }
 
-// Runs the program to its end in a process group of its own with the profile's environment, the profile named in it, its whole tree
-// ended when it runs past its limit, the context ends or icebath dies: what it wrote, and an error when it could not start, ran past its
-// limit or exited with a code other than zero
+// Exec runs p in its own process group with the profile environment, terminating the process tree on timeout or cancellation.
 func (r *Runner) Exec(ctx context.Context, cfg *config.Config, p Process) (Ran, error) {
 	if len(p.Argv) == 0 {
-		return Ran{}, errors.New("No program was named.")
+		return Ran{}, errors.New("No command was specified.")
 	}
 	extra := map[string]string{profileconfig.ActiveEnv: cfg.Profile()}
 	for name, value := range p.Env {
@@ -184,7 +181,7 @@ func (r *Runner) Exec(ctx context.Context, cfg *config.Config, p Process) (Ran, 
 		select {
 		case <-done:
 		case <-time.After(time.Second):
-			// Pipes a descendant still holds are let go of
+			// Close pipes held open by lingering descendants.
 			fsx.CloseAll(outR, errR)
 			<-done
 		}
@@ -197,14 +194,14 @@ func (r *Runner) Exec(ctx context.Context, cfg *config.Config, p Process) (Ran, 
 	case <-limit.C:
 		reap()
 		return Ran{Out: stdout.text(), Err: stderr.text(), Code: -1},
-			fmt.Errorf("%s ran past its limit of %s and was stopped.", name, strs.Span(longest))
+			fmt.Errorf("%s exceeded its %s limit and was stopped.", name, strs.Span(longest))
 	case <-ctx.Done():
 		reap()
-		return Ran{Out: stdout.text(), Err: stderr.text(), Code: -1}, fmt.Errorf("%s was stopped before it ended: %w.", name, ctx.Err())
+		return Ran{Out: stdout.text(), Err: stderr.text(), Code: -1}, fmt.Errorf("%s was canceled before finishing: %w.", name, ctx.Err())
 	}
 	code, _ := child.Poll()
 	ran := Ran{Out: stdout.text(), Err: stderr.text(), Code: code}
-	// The run it ran for keeps how it exited, which the ledger keeps of the run's attempt
+	// Record the subprocess exit code on the enclosing run for ledger accounting.
 	exitedIn(ctx, code)
 	if code != 0 {
 		return ran, fmt.Errorf("%s exited with code %d.", name, code)
@@ -212,8 +209,7 @@ func (r *Runner) Exec(ctx context.Context, cfg *config.Config, p Process) (Ran, 
 	return ran, nil
 }
 
-// What a program writes on one of its outputs: its first bytes up to the most that is kept, the rest read and let go, so a program that
-// writes without end never fills the memory and never waits on a pipe nobody reads
+// output captures up to maxOutput bytes of a stream and discards the rest so writers never block.
 type output struct {
 	kept []byte
 	over bool
@@ -228,7 +224,7 @@ func (o *output) Write(data []byte) (int, error) {
 	return len(data), nil
 }
 
-// The output as valid text, trimmed, a character the cut split at its end left out and a note of the cut after it when there was more
+// text returns valid UTF-8 output, trimming any partial rune at the truncation boundary and appending a truncation marker if needed.
 func (o *output) text() string {
 	data := o.kept
 	if o.over {

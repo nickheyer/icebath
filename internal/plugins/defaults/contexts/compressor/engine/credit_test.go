@@ -16,8 +16,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// creditStore is the guard store that counts every read of the credit of the trims on an expired cache, and runs during once, as the first
-// such read is made, before it answers
+// creditStore wraps guardStore to count cold-credit reads and fire a one-shot hook before the first read returns.
 type creditStore struct {
 	*guardStore
 	mu     sync.Mutex
@@ -39,23 +38,21 @@ func (s *creditStore) ConfigValue(ctx context.Context, id, key string) (json.Raw
 	return s.guardStore.ConfigValue(ctx, id, key)
 }
 
-// credited returns how many times the credit was read
+// credited returns how many times pruneCreditKey was read.
 func (s *creditStore) credited() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.reads
 }
 
-// keep has the store hold the credit given for the session the rig binds
+// keep stores the given credit for session s1.
 func (s *creditStore) keep(credit contexts.Sized) {
 	s.guardStore.mu.Lock()
 	defer s.guardStore.mu.Unlock()
 	s.of("s1").settings[pruneCreditKey] = credit
 }
 
-// creditRig returns the built-in compressor as its kind makes it, bound to the session s1 of the store given on acme/big-1, with the early
-// trim at 64,000 tokens and its least reclaim at 64,000, the last four messages kept, results of 200 characters and more trimmed, pricing
-// each picture at the live price given, and the folder its settings keep the profile in
+// creditRig creates a compressor bound to session s1 with 64K prune/reclaim thresholds and the given image cost.
 func creditRig(t *testing.T, cost *contexts.ImageCost, store *creditStore) (contexts.Engine, *contexts.Env, string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -84,8 +81,7 @@ func creditRig(t *testing.T, cost *contexts.ImageCost, store *creditStore) (cont
 	return engine, env, dir
 }
 
-// creditHistory returns ten rounds of a terminal call, the first five answering 20,000 characters each and two of the others a picture,
-// none of them in the last four messages
+// creditHistory returns 10 terminal rounds: five 20,000-char results and two image results outside the protected tail.
 func creditHistory() []*sessionsv1.Message {
 	history := roundsOf(10, bigRounds(5))
 	for _, round := range []int{6, 7} {
@@ -94,7 +90,7 @@ func creditHistory() []*sessionsv1.Message {
 	return history
 }
 
-// archives returns the archived originals kept under the folder
+// archives returns all pruned archive files under dir.
 func archives(t *testing.T, dir string) []string {
 	t.Helper()
 	var out []string
@@ -110,7 +106,7 @@ func archives(t *testing.T, dir string) []string {
 	return out
 }
 
-// coldTrim trims the history on an expired cache of a fresh rig at the price given, and returns the tokens it freed at that price
+// coldTrim runs a cold prune on creditHistory at the given learned image cost and returns the credited tokens.
 func coldTrim(t *testing.T, learned int) int {
 	t.Helper()
 	cost := &contexts.ImageCost{}
@@ -119,15 +115,12 @@ func coldTrim(t *testing.T, learned int) int {
 	_, count, patch := engine.Prune(t.Context(), env, creditHistory(), 100_000, contexts.Pruning{Cold: true, TurnStart: -1})
 	credit, _ := patch[pruneCreditKey].(contexts.Sized)
 	if count == 0 || credit.Tokens <= 0 {
-		t.Fatalf("a trim on an expired cache cut %d results and freed %d tokens", count, credit.Tokens)
+		t.Fatalf("cold prune cut %d results and credited %d tokens", count, credit.Tokens)
 	}
 	return credit.Tokens
 }
 
-// A trim on an expired cache adds what it freed to the credit as the tokens, the pictures it took out of tool results and the price it
-// gave each, the credit it adds to repriced at that price first, and reads the credit once; the runway stays where it is (owner's item 4,
-// FX5 point 4: the credit stored as {tokens, pictures, image} and repriced where it is compared; upstream offload_cold_history credits the
-// cold reclaim to the next warm trim, agent/turn_proactive_prune.py)
+// Verify that a cold prune reprices prior cold credit at the current image cost, adds freed tokens and images, reads credit once, and preserves pruneRearm.
 func TestATrimOnAnExpiredCacheCreditsWhatItFreedAtItsPrice(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -135,11 +128,11 @@ func TestATrimOnAnExpiredCacheCreditsWhatItFreedAtItsPrice(t *testing.T) {
 		learned int
 		held    contexts.Sized
 	}{
-		{name: "no credit, the default price"},
-		{name: "no credit, dearer pictures", learned: 4000},
-		{name: "a credit of flat pictures, dearer pictures", learned: 4000, held: contexts.Sized{Tokens: 10_000, Pictures: 2,
+		{name: "no credit, default image price"},
+		{name: "no credit, higher image price", learned: 4000},
+		{name: "default image credit, higher image price", learned: 4000, held: contexts.Sized{Tokens: 10_000, Pictures: 2,
 			Image: provider.ImageTokens}},
-		{name: "a credit of dear pictures, cheaper pictures", learned: 500, held: contexts.Sized{Tokens: 10_000, Pictures: 2, Image: 4000}},
+		{name: "high image credit, lower image price", learned: 500, held: contexts.Sized{Tokens: 10_000, Pictures: 2, Image: 4000}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -153,49 +146,45 @@ func TestATrimOnAnExpiredCacheCreditsWhatItFreedAtItsPrice(t *testing.T) {
 			history := creditHistory()
 			pruned, count, patch := engine.Prune(t.Context(), env, history, 100_000, contexts.Pruning{Cold: true, TurnStart: -1})
 			if count != 7 {
-				t.Fatalf("the trim on an expired cache cut %d results, not the five long ones and the two pictures", count)
+				t.Fatalf("cold prune cut %d results, want 7", count)
 			}
 			price := provider.ImagePrice(c.learned)
 			weigh := engine.(*compressor).weigh
 			freed := weigh(history, price) - weigh(pruned, price)
 			want := contexts.Sized{Tokens: c.held.At(price) + freed, Pictures: c.held.Pictures + 2, Image: price}
 			if patch[pruneCreditKey] != want {
-				t.Errorf("the credit after the trim is %+v, not %+v", patch[pruneCreditKey], want)
+				t.Errorf("cold credit = %+v, want %+v", patch[pruneCreditKey], want)
 			}
 			if patch[pruneRearmKey] != (contexts.Sized{}) {
-				t.Errorf("the trim on an expired cache moved the runway to %+v", patch[pruneRearmKey])
+				t.Errorf("cold prune altered pruneRearm to %+v", patch[pruneRearmKey])
 			}
 			if n := store.credited(); n != 1 {
-				t.Errorf("the trim read the credit %d times, not once", n)
+				t.Errorf("credit read %d times, want 1", n)
 			}
 		})
 	}
 }
 
-// A trim on a live cache that frees more than the floor and less than the least reclaim clears its gate with the credit repriced at the
-// price an image costs as it starts: a credit of flat pictures lets it through once each costs more though at its stored price it would not,
-// and holds it off once each costs less though at its stored price it would let it through. The credit is read once, and a trim it lets
-// through spends it. A trim that frees the least reclaim or more never reads it (owner's item 4, FX5 point 4; upstream the warm trim's
-// reclaim floor lowered by the cold credit, agent/turn_proactive_prune.py)
+// Verify that a warm prune between the floor and pruneMinReclaim reprices stored cold credit at the live image price and consumes it if admitted.
 func TestATrimOnALiveCacheSpendsTheCreditAtItsPrice(t *testing.T) {
 	t.Parallel()
 	const gate = 64_000
 	for _, c := range []struct {
 		name    string
 		learned int
-		// credit returns the credit held, of three flat pictures, given what the trim frees
+		// credit builds a 3-image cold credit relative to freed tokens.
 		credit func(freed int) contexts.Sized
 		trims  bool
 		reads  int
 	}{
-		{name: "dearer pictures lift a credit short at its stored price", learned: 4000, trims: true, reads: 1,
+		{name: "higher image price lifts credit above gate", learned: 4000, trims: true, reads: 1,
 			credit: func(freed int) contexts.Sized {
 				return contexts.Sized{Tokens: gate - freed - 3750, Pictures: 3, Image: provider.ImageTokens}
 			}},
-		{name: "cheaper pictures sink a credit enough at its stored price", learned: 500, reads: 1, credit: func(freed int) contexts.Sized {
+		{name: "lower image price drops credit below gate", learned: 500, reads: 1, credit: func(freed int) contexts.Sized {
 			return contexts.Sized{Tokens: gate - freed + 1500, Pictures: 3, Image: provider.ImageTokens}
 		}},
-		{name: "a credit enough at the default price", reads: 1, trims: true, credit: func(freed int) contexts.Sized {
+		{name: "sufficient credit at default price", reads: 1, trims: true, credit: func(freed int) contexts.Sized {
 			return contexts.Sized{Tokens: gate - freed + 1000, Pictures: 3, Image: provider.ImageTokens}
 		}},
 	} {
@@ -209,18 +198,18 @@ func TestATrimOnALiveCacheSpendsTheCreditAtItsPrice(t *testing.T) {
 			engine, env, _ := creditRig(t, cost, store)
 			_, count, patch := engine.Prune(t.Context(), env, creditHistory(), 100_000, contexts.Pruning{TurnStart: -1})
 			if (count > 0) != c.trims {
-				t.Errorf("a trim freeing %d tokens at %d an image under a least reclaim of %d with a credit of %+v cut %d results; trims: %v",
+				t.Errorf("warm prune (freed=%d image=%d gate=%d credit=%+v) cut %d results; want trims=%v",
 					freed, provider.ImagePrice(c.learned), gate, c.credit(freed), count, c.trims)
 			}
 			if c.trims && (patch[pruneCreditKey] != (contexts.Sized{}) || patch[pruneRearmKey] == (contexts.Sized{})) {
-				t.Errorf("the trim on a live cache left the credit %+v and the runway %+v", patch[pruneCreditKey], patch[pruneRearmKey])
+				t.Errorf("warm prune left credit=%+v rearm=%+v", patch[pruneCreditKey], patch[pruneRearmKey])
 			}
 			if n := store.credited(); n != c.reads {
-				t.Errorf("the trim read the credit %d times, not %d", n, c.reads)
+				t.Errorf("credit read %d times, want %d", n, c.reads)
 			}
 		})
 	}
-	t.Run("a trim past the least reclaim", func(t *testing.T) {
+	t.Run("prune exceeding pruneMinReclaim skips credit read", func(t *testing.T) {
 		t.Parallel()
 		store := &creditStore{guardStore: newGuardStore()}
 		store.keep(contexts.Sized{Tokens: 50_000, Pictures: 3, Image: provider.ImageTokens})
@@ -230,19 +219,15 @@ func TestATrimOnALiveCacheSpendsTheCreditAtItsPrice(t *testing.T) {
 		}
 		engine.Bind(env)
 		if _, count, _ := engine.Prune(t.Context(), env, creditHistory(), 100_000, contexts.Pruning{TurnStart: -1}); count == 0 {
-			t.Fatal("a trim past its least reclaim cut nothing")
+			t.Fatal("warm prune above pruneMinReclaim cut 0 results")
 		}
 		if n := store.credited(); n != 0 {
-			t.Errorf("a trim past its least reclaim read the credit %d times", n)
+			t.Errorf("warm prune above pruneMinReclaim read credit %d times, want 0", n)
 		}
 	})
 }
 
-// A trim whose engine took a compaction stored elsewhere, or was bound to another session or another route, while the lock was let go to
-// read the credit changes nothing: it returns the messages it was given with nothing cut and no write, and the originals it archived for
-// the cut are removed. A binding to the same session and route moves nothing, and the trim stands with its archives (owner's item 2 and
-// FX5 point 4: a write after an unlocked call only while the engine is the one it was; upstream _caller_attempt_is_current,
-// agent/conversation_compression.py:302-310)
+// Verify that a prune aborts and discards its archives if an external compaction or session/route change happens while unlocked.
 func TestATrimTheEngineMovedOnFromChangesNothing(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -250,20 +235,20 @@ func TestATrimTheEngineMovedOnFromChangesNothing(t *testing.T) {
 		move  func(engine contexts.Engine, env *contexts.Env)
 		moved bool
 	}{
-		{name: "a compaction stored elsewhere", moved: true, move: func(engine contexts.Engine, _ *contexts.Env) {
+		{name: "external compaction settled", moved: true, move: func(engine contexts.Engine, _ *contexts.Env) {
 			engine.Settled(contexts.Outcome{Stored: true, Elsewhere: true, Size: contexts.Sized{Tokens: 30_000}})
 		}},
-		{name: "another session bound", moved: true, move: func(engine contexts.Engine, env *contexts.Env) {
+		{name: "bound to another session", moved: true, move: func(engine contexts.Engine, env *contexts.Env) {
 			other := *env
 			other.Session = "s2"
 			engine.Bind(&other)
 		}},
-		{name: "another route bound", moved: true, move: func(engine contexts.Engine, env *contexts.Env) {
+		{name: "bound to another route", moved: true, move: func(engine contexts.Engine, env *contexts.Env) {
 			other := *env
 			other.Route = provider.Route{Provider: "acme", Model: "fast-1"}
 			engine.Bind(&other)
 		}},
-		{name: "the same session bound again", move: func(engine contexts.Engine, env *contexts.Env) { engine.Bind(env) }},
+		{name: "rebound to same session and route", move: func(engine contexts.Engine, env *contexts.Env) { engine.Bind(env) }},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -275,25 +260,25 @@ func TestATrimTheEngineMovedOnFromChangesNothing(t *testing.T) {
 			store.mu.Unlock()
 			kept, count, patch := engine.Prune(t.Context(), env, history, 100_000, contexts.Pruning{Cold: true, TurnStart: -1})
 			if store.credited() == 0 {
-				t.Fatal("the trim never read the credit")
+				t.Fatal("prune did not read credit")
 			}
 			left := archives(t, dir)
 			if !c.moved {
 				if count != 7 || patch == nil || len(left) == 0 {
-					t.Errorf("a trim the engine stayed bound for cut %d results, wrote %v and kept %d archives", count, patch, len(left))
+					t.Errorf("rebound prune cut %d results, patch=%v, archives=%d", count, patch, len(left))
 				}
 				return
 			}
 			if count != 0 || patch != nil || len(kept) != len(history) {
-				t.Errorf("a trim the engine moved on from cut %d results and wrote %v", count, patch)
+				t.Errorf("superseded prune cut %d results and returned patch=%v", count, patch)
 			}
 			for i := range history {
 				if kept[i] != history[i] {
-					t.Errorf("a trim the engine moved on from changed message %d", i)
+					t.Errorf("superseded prune modified message %d", i)
 				}
 			}
 			if len(left) != 0 {
-				t.Errorf("a trim the engine moved on from left the archives %v", left)
+				t.Errorf("superseded prune left orphan archives: %v", left)
 			}
 		})
 	}

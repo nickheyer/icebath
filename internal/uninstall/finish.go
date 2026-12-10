@@ -6,25 +6,23 @@ import (
 	"time"
 )
 
-// finish is the work left for after this process exits, done by a program the operating system provides, never by icebath: paths
-// removed, then empty folders removed, after the window that asked has exited too.
+// finish describes post-exit cleanup run by an OS helper after icebath and the requesting window exit.
 type finish struct {
-	// paths are removed with everything in them, then prune's folders are removed while they are empty, nearest first.
+	// paths are deleted recursively; prune directories are removed while empty, nearest first.
 	paths, prune []string
-	// wait is the asking window's process id on this computer, which the cleanup waits for too. It is zero when there is no such window.
+	// wait is the requesting window PID on this machine, or 0 if none.
 	wait int
-	// log is the file the cleanup writes what it did to.
+	// log is the path where the cleanup helper writes its output.
 	log string
 }
 
-// finishLog returns the cleanup's log file in the temporary folder, named for the time the uninstall ran.
+// finishLog returns the temporary cleanup log path for the uninstall timestamp.
 func finishLog(at time.Time) string {
 	return filepath.Join(os.TempDir(), "icebath-uninstall-"+at.Format("20060102-150405")+".log")
 }
 
-// finish starts the cleanup that runs after this process exits. The cleanup reads a pipe, and only this process keeps the pipe's write end
-// open, so the cleanup waits until this process exits, however it exits. Then it waits for the window that asked, removes what is left,
-// and writes what it did to the log.
+// finish launches the post-exit cleanup helper. It keeps the pipe write end open until this process exits, then the helper waits for the
+// requesting window, removes remaining paths, and logs the results.
 func (u *Uninstall) finish(work finish) error {
 	read, write, err := os.Pipe()
 	if err != nil {

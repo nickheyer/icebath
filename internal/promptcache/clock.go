@@ -15,8 +15,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 )
 
-// Confidence is how sure the clock is of a window: the reply named the tier, the request asked for it on a route that keeps it, an
-// estimate with no guarantee, or nothing known
+// Confidence indicates how reliably a cache window's TTL is known.
 type Confidence string
 
 const (
@@ -38,8 +37,7 @@ func (c Confidence) rank() int {
 	return 0
 }
 
-// State is what WarmUntil read: nothing known, a cache gone because the next request writes the whole prefix again, or a cache warm until
-// a time, which may have passed. Gone is the cold state, named apart from the function Cold
+// State represents the cache status returned by WarmUntil (Unknown, Gone, or Live).
 type State int8
 
 const (
@@ -58,10 +56,10 @@ func (s State) String() string {
 	return ""
 }
 
-// StorageUnavailable is the generation of a session whose generation could not be read, never equal to a real one
+// StorageUnavailable is a sentinel generation used when the session store cannot be read.
 const StorageUnavailable int64 = -1
 
-// ReasonRuntime is the reason of an event that a runtime building its own requests reported, whose window cannot be known
+// ReasonRuntime is the reason recorded for an unobserved runtime with an unobservable cache window.
 const ReasonRuntime = "unobserved_runtime"
 
 const (
@@ -73,8 +71,7 @@ const (
 	ceilingReason      = "route_ceiling_"
 )
 
-// Route classes: a request with cache markers declares its lifetime and a read restarts it, any other request reaches one automatic
-// prefix cache that a read renews for at least half an hour
+// Route classes: marked requests declare a TTL that reads reset, while unmarked requests use an automatic prefix cache renewed for at least 30m on reads.
 const (
 	classMarked     = "marked"
 	classAutomatic  = "automatic"
@@ -82,19 +79,18 @@ const (
 	automaticFloor  = "30m"
 )
 
-// Tiers holds the lifetime of each prompt cache tier a request can ask for
+// Tiers maps prompt cache tier names to their durations.
 var Tiers = map[string]time.Duration{"5m": 5 * time.Minute, "30m": 30 * time.Minute, "1h": time.Hour, "12h": 12 * time.Hour}
 
-// RouteKey is a route as the clock tells caches apart: the provider, its normalized address and the model
+// RouteKey identifies a cache namespace by provider, normalized endpoint URL, and model.
 type RouteKey [3]string
 
-// RouteOf returns the clock's key for the route
+// RouteOf returns the RouteKey for route.
 func RouteOf(route provider.Route) RouteKey {
 	return RouteKey{cmp.Or(route.Provider, route.Spec), endpoint(route.Shown()), route.Model}
 }
 
-// Event is the cache state after the newest reply that read or wrote the cache: Route is the session's route then and Destination the
-// route the request went to, Coverage the deadline of every tier the cached prefix still holds
+// Event records cache state after a reply that read or wrote the cache, including Route, Destination, and per-tier expiration Coverage.
 type Event struct {
 	Route, Destination RouteKey
 	Class              string
@@ -110,11 +106,11 @@ type Event struct {
 	Session            string
 	Generation         int64
 	Upstream           string
-	// Ceiling is the longest tier the route keeps, which prices the tier a write went to
+	// Ceiling is the maximum cache tier supported by the route
 	Ceiling string
 }
 
-// Window is when a session's cached prefix is warm: certainly before Guaranteed, certainly gone after Estimated, each zero when not known
+// Window describes when a cached prefix is warm (certain until Guaranteed, expired by Estimated).
 type Window struct {
 	Guaranteed, Estimated, Refreshed time.Time
 	Tier                             string
@@ -123,8 +119,7 @@ type Window struct {
 	Coverage                         map[string]time.Time
 }
 
-// Witness is what identifies the prompt and route of a session's next request: the session, its context generation, the rewrites this
-// process saw and the session's route. Profile is the session's profile, whose route store learns from its replies
+// Witness captures the session ID, context generation, rewrite count, route, and profile for validating cache continuity.
 type Witness struct {
 	Session    string
 	Generation int64
@@ -133,49 +128,47 @@ type Witness struct {
 	Profile    string
 }
 
-// Fold is one reply to fold into the clock
+// Fold contains reply metadata to incorporate into the cache clock.
 type Fold struct {
 	Usage provider.Usage
-	// Route is where the request went
+	// Route is the destination route for the request
 	Route provider.Route
-	// Sent is the attempt the reply answers, nil when the wire records none
+	// Sent is the recorded attempt, or nil if unavailable
 	Sent *provider.Sent
-	// Witness is the context a keep-alive was armed with, nil for a reply of the turn itself
+	// Witness is the context captured when arming a keep-alive, or nil on a normal turn reply.
 	Witness  *Witness
 	Upstream string
-	// Ceiling is the longest tier the route keeps, empty for none
+	// Ceiling is the maximum cache tier supported by the route, or empty if uncapped
 	Ceiling string
-	// Local reports a route on this computer or its network, which drops its cache on memory pressure rather than a clock, and Evicts is
-	// how long after its last request its server unloads the model, zero for never
+	// Local indicates a local/LAN route that evicts on memory pressure rather than TTL, and Evicts is the model unload timeout (0 if never).
 	Local  bool
 	Evicts time.Duration
-	// Replay reports a keep-alive that sent the prefix again unchanged
+	// Replay indicates a keep-alive request that resent the unchanged prefix
 	Replay bool
 }
 
-// Fallback is what a session with no stored clock rebuilds an assumed window from
+// Fallback provides route and tier defaults for reconstructing an assumed window when no stored clock exists.
 type Fallback struct {
 	// Route is the session's route
 	Route RouteKey
-	// Marked reports requests with cache markers, and Tier the lifetime they ask
+	// Marked indicates whether requests use cache markers, and Tier is the requested TTL
 	Marked  bool
 	Tier    string
 	Ceiling string
 }
 
-// clock is the prompt cache clock of one chat. Its owner holds the chat's lock around every call
+// clock tracks the cache state for a Chat (callers must hold the Chat mutex).
 type clock struct {
 	event *Event
-	// restored reports that the stored clock was read, or that a reply made it moot
+	// restored indicates whether the stored clock was loaded or superseded by a reply
 	restored bool
-	// answered holds the pieces of the newest answered request
+	// answered stores the prompt pieces from the latest answered request
 	answered []Piece
-	// lesson is what the newest fold teaches the route store, kept for a caller that folded with no store and writes it once its lock is
-	// let go
+	// lesson is the pending route observation to record after releasing the Chat lock
 	lesson *Observation
 }
 
-// taught takes the lesson of the newest fold, nil when it taught nothing
+// taught returns and clears the pending route observation from the latest fold.
 func (k *clock) taught() *Observation {
 	lesson := k.lesson
 	k.lesson = nil
@@ -188,8 +181,7 @@ type verdict struct {
 	reason     string
 }
 
-// fold folds one reply in and returns the new event, nil when the reply touched no cache and the previous window stands. live is the
-// session's identity now
+// fold updates the clock from a reply and returns the new Event, or nil when the reply reported zero cache read and write tokens.
 func (k *clock) fold(f Fold, live Witness, routes *Routes, now time.Time) *Event {
 	read, write := f.Usage.CacheRead, f.Usage.CacheWrite
 	if read+write <= 0 {
@@ -229,8 +221,7 @@ func (k *clock) fold(f Fold, live Witness, routes *Routes, now time.Time) *Event
 	return event
 }
 
-// silentMiss teaches the route store a miss from a reply that read and wrote nothing, when the same prefix, big enough to cache, was
-// cached on the same route and is still valid
+// silentMiss records a cache miss observation when an eligible prompt yields zero cache read and write tokens on a warm route.
 func (k *clock) silentMiss(f Fold, live Witness, routes *Routes, now time.Time) {
 	k.lesson = nil
 	previous := k.event
@@ -243,8 +234,7 @@ func (k *clock) silentMiss(f Fold, live Witness, routes *Routes, now time.Time) 
 	k.lesson = learn(routes, previous, f, class == classMarked, 0, 0, at, live, now)
 }
 
-// unobserved records a reply of a runtime that builds its own requests: the cache moved but its window cannot be known, so no older
-// window outlives it
+// unobserved records cache activity from an external runtime with an unobservable TTL and window.
 func (k *clock) unobserved(usage provider.Usage, live Witness, reason string, now time.Time) *Event {
 	if usage.CacheRead+usage.CacheWrite <= 0 {
 		return nil
@@ -256,8 +246,8 @@ func (k *clock) unobserved(usage provider.Usage, live Witness, reason string, no
 	return event
 }
 
-// restore takes the session's stored clock once per chat: its event, or with none an assumed window from the newest assistant reply. nil
-// stored means the session has no stored clock. A caller whose read failed does not call it, and the window stays storage_unavailable
+// restore initializes the clock once from stored data or falls back to an assumed window from the last assistant timestamp.
+// Callers skip restore if reading storage failed so the window stays storage_unavailable.
 func (k *clock) restore(stored *sessions.CacheClock, fallback Fallback, session string) {
 	if k.restored {
 		return
@@ -276,7 +266,7 @@ func (k *clock) restore(stored *sessions.CacheClock, fallback Fallback, session 
 	}
 }
 
-// window returns the window of the session's next request, nil when the session never touched a cache
+// window returns the current cache Window for live, or nil if no cache has been used.
 func (k *clock) window(live Witness) *Window {
 	if k.event == nil {
 		if k.restored {
@@ -290,7 +280,7 @@ func (k *clock) window(live Witness) *Window {
 	return windowOf(k.event)
 }
 
-// diverged returns where the sent request stopped extending the newest answered one, empty when the wire records no body
+// diverged reports where sent stopped extending the previous answered request, or empty if no body was recorded.
 func (k *clock) diverged(sent *provider.Sent) string {
 	var current []Piece
 	if sent != nil {
@@ -305,8 +295,7 @@ func (k *clock) diverged(sent *provider.Sent) string {
 	return kind
 }
 
-// coldAt reports whether a rewrite of the history breaks no cache: the route changed, or a proven or declared window is past its
-// estimated end while no keep-alive awaits its reply
+// coldAt reports whether rewriting history will not break a live cache (route changed, or proven/declared window expired with no in-flight keep-alive).
 func coldAt(w *Window, inFlight, now time.Time) bool {
 	if Moved(w) {
 		return true
@@ -314,8 +303,7 @@ func coldAt(w *Window, inFlight, now time.Time) bool {
 	return inFlight.IsZero() && w != nil && (w.Confidence == Proven || w.Confidence == Declared) && Cold(w, now)
 }
 
-// StoredWindow returns the window of a session no chat holds, from its stored clock, checked against the session's generation and its
-// saved route. It is nil when the text holds no event
+// StoredWindow parses a stored clock string and validates it against session, generation, and saved route, returning nil if invalid.
 func StoredWindow(text, session string, generation int64, saved provider.Route) *Window {
 	event, ok := ParseEvent(text)
 	if !ok {
@@ -331,24 +319,22 @@ func StoredWindow(text, session string, generation int64, saved provider.Route) 
 	return windowOf(event)
 }
 
-// Warm reports a window certainly warm at now: before its guaranteed end
+// Warm reports whether w is guaranteed warm at now.
 func Warm(w *Window, now time.Time) bool {
 	return w != nil && !w.Guaranteed.IsZero() && now.Before(w.Guaranteed)
 }
 
-// Cold reports a window certainly gone at now: past its estimated end, never for an unknown window or one with no estimate
+// Cold reports whether w is known to be expired at now.
 func Cold(w *Window, now time.Time) bool {
 	return w != nil && w.Confidence != Unsure && !w.Estimated.IsZero() && !now.Before(w.Estimated)
 }
 
-// Moved reports a window that is unknown because the session's route changed since the newest reply that read or wrote the cache: the
-// route has never seen the prefix, so its first request writes it whole
+// Moved reports whether w is unknown because the session route changed since the last cached reply.
 func Moved(w *Window) bool {
 	return w != nil && w.Reason == reasonRouteChanged
 }
 
-// WarmUntil returns when the session's cache goes cold: the window's estimated end, pushed on by a keep-alive sent at inFlight that
-// awaits its reply
+// WarmUntil returns the estimated expiry time and State of w, extended by any in-flight keep-alive.
 func WarmUntil(w *Window, inFlight time.Time) (time.Time, State) {
 	if w == nil {
 		return time.Time{}, Unknown
@@ -369,7 +355,7 @@ func WarmUntil(w *Window, inFlight time.Time) (time.Time, State) {
 	return end, Live
 }
 
-// DeclaredTier returns the tier the event's writes went to when the route declares it and the reply named no split, empty otherwise
+// DeclaredTier returns the inferred write tier for e when declared by the route and no split was reported.
 func DeclaredTier(e *Event) string {
 	if e == nil {
 		return ""
@@ -377,8 +363,7 @@ func DeclaredTier(e *Event) string {
 	return declaredTier(e.Class, e.Requested, e.Write, e.Ceiling)
 }
 
-// RequestTier returns the tier writes of the sent request go to under its route's rule and ceiling, before or without its reply. Pass
-// writes 1 for the tier a request in flight asks
+// RequestTier returns the declared write tier for sent under ceiling, or empty if writes <= 0.
 func RequestTier(sent *provider.Sent, ceiling string, writes int64) string {
 	if sent == nil {
 		return ""
@@ -398,7 +383,7 @@ func declaredTier(class, requested string, writes int64, ceiling string) string 
 	return judged.tiers[len(judged.tiers)-1]
 }
 
-// JSON returns the event as the session stores it
+// JSON serializes the Event for session persistence.
 func (e *Event) JSON() string {
 	if e == nil {
 		return ""
@@ -417,7 +402,7 @@ func (e *Event) JSON() string {
 	return string(data)
 }
 
-// ParseEvent reads an event as JSON returns it, false for any other text
+// ParseEvent decodes a persisted Event from JSON.
 func ParseEvent(text string) (*Event, bool) {
 	var fields map[string]json.RawMessage
 	if json.Unmarshal([]byte(text), &fields) != nil || fields == nil {
@@ -460,7 +445,7 @@ func ParseEvent(text string) (*Event, bool) {
 	return event, true
 }
 
-// eventWire is the stored shape of an event, times in seconds since the epoch and null for what is not known
+// eventWire is the JSON persistence schema for Event, with Unix timestamps in seconds.
 type eventWire struct {
 	Route       []string           `json:"route"`
 	Destination []string           `json:"destination"`
@@ -481,7 +466,7 @@ type eventWire struct {
 	Ceiling     string             `json:"ceiling,omitempty"`
 }
 
-// invalid returns why the event no longer describes the cache the next request reaches, empty while it does. A nil route skips the route
+// invalid returns the invalidation reason if e no longer applies to the current session, generation, or route.
 func invalid(e *Event, session string, generation int64, route *RouteKey) string {
 	switch {
 	case e.Session != "" && e.Session != session:
@@ -496,7 +481,7 @@ func invalid(e *Event, session string, generation int64, route *RouteKey) string
 	return ""
 }
 
-// savedRouteChanged reports a saved route that differs from the event's in a part the session saved
+// savedRouteChanged reports whether any non-empty field of saved differs from e.Route.
 func savedRouteChanged(e *Event, saved RouteKey) bool {
 	for i, part := range saved {
 		if part != "" && part != e.Route[i] {
@@ -558,7 +543,7 @@ func attemptOf(sent *provider.Sent, now time.Time) (provider.Attempt, time.Time)
 	return sent.Attempt, sent.At
 }
 
-// classOf returns the route class an attempt was sent under and the lifetime it asked for
+// classOf returns the cache class (marked or automatic) and requested TTL for attempt.
 func classOf(attempt provider.Attempt) (string, string) {
 	requested := cmp.Or(attempt.Marker, attempt.Tier)
 	if attempt.Marked || attempt.Marker != "" {
@@ -567,9 +552,7 @@ func classOf(attempt provider.Attempt) (string, string) {
 	return classAutomatic, requested
 }
 
-// verdictOf returns the tiers a reply guarantees for what it wrote, under its class's rule, false for a class with no rule. A marked
-// request declares the tier it asked for, clamped to the route's ceiling, and an automatic one declares half an hour; tiers the reply
-// names are proven
+// verdictOf determines the cache tiers and confidence from the class, requested TTL, reported write splits, and route ceiling.
 func verdictOf(class, requested string, writes provider.Writes, ceiling string) (verdict, bool) {
 	var proven []string
 	for i, tier := range provider.WriteTiers {
@@ -613,8 +596,7 @@ func verdictOf(class, requested string, writes provider.Writes, ceiling string) 
 	return verdict{}, false
 }
 
-// foldCoverage returns the coverage after a reply and whether earlier coverage carried over. A read refreshes every live tier by the
-// class's rule, and a write, or a read with nothing carried, adds the tiers it guarantees; a tier present twice keeps the earlier deadline
+// foldCoverage updates per-tier deadlines after a reply and reports whether prior coverage carried over.
 func foldCoverage(previous *Event, judged verdict, class string, at time.Time, read, write int64) (map[string]time.Time, bool) {
 	var refresh func(deadline time.Time, tier string) time.Time
 	switch class {
@@ -662,7 +644,7 @@ func ends(coverage map[string]time.Time) (time.Time, time.Time) {
 	return first, last
 }
 
-// earliest returns the tier of the earliest deadline, the shorter tier on a tie
+// earliest returns the tier with the earliest deadline, breaking ties by shorter duration.
 func earliest(coverage map[string]time.Time) string {
 	var found string
 	for tier, deadline := range coverage {
@@ -674,8 +656,7 @@ func earliest(coverage map[string]time.Time) string {
 	return found
 }
 
-// estimatedEnd returns when the entry is treated as gone: on a local route its server's unload counted from idle, when the reply ended,
-// or no end; otherwise the latest deadline, stretched by a longer retention the request asked for and never below a carried estimate
+// estimatedEnd computes the estimated expiry time from coverage, local eviction timeout, 24h retention, and prior carried estimates.
 func estimatedEnd(coverage map[string]time.Time, f Fold, retention string, at time.Time, previous *Event, carried bool, idle time.Time) time.Time {
 	if len(coverage) == 0 {
 		return time.Time{}
@@ -696,8 +677,7 @@ func estimatedEnd(coverage map[string]time.Time, f Fold, retention string, at ti
 	return estimated
 }
 
-// confidenceOf returns the confidence and reason of a folded reply: a pure read keeps the carried proof, and a write over carried coverage
-// is as sure as the weaker of the two
+// confidenceOf combines the judged verdict confidence with any carried prior confidence.
 func confidenceOf(judged verdict, previous *Event, carried bool, write int64) (Confidence, string) {
 	if !carried || previous == nil {
 		return judged.confidence, judged.reason
@@ -711,8 +691,7 @@ func confidenceOf(judged verdict, previous *Event, carried bool, write int64) (C
 	return judged.confidence, judged.reason
 }
 
-// learn feeds the route store the reply's gap since the same prefix was last touched, against the tier the clock held for it, and with no
-// store returns that observation for the caller to write. A reply of another upstream than the one that cached the prefix teaches nothing
+// learn records a route observation from the reply gap, or returns it if routes is nil, skipping mismatched upstreams.
 func learn(routes *Routes, previous *Event, f Fold, explicit bool, read, write int64, at time.Time, witness Witness, now time.Time) *Observation {
 	if previous != nil && previous.Upstream != "" && f.Upstream != "" && previous.Upstream != f.Upstream {
 		return nil
@@ -736,8 +715,7 @@ func later(a, b time.Time) time.Time {
 	return a
 }
 
-// endpoint returns the address with only its proven equivalent parts made canonical: the scheme and host in lower case, a default port
-// and a final slash dropped, no fragment, and no password
+// endpoint normalizes an endpoint URL (lowercase scheme/host, drop default ports, trailing slashes, fragments, and passwords).
 func endpoint(address string) string {
 	if address == "" || strings.ContainsFunc(address, func(r rune) bool { return r <= 0x20 }) {
 		return address
@@ -788,7 +766,7 @@ func fromEpoch(seconds float64) time.Time {
 	return time.Unix(int64(whole), int64(math.Round(fraction*float64(time.Second))))
 }
 
-// instant reports seconds since the epoch that a time holds
+// instant reports whether seconds is a valid finite Unix timestamp.
 func instant(seconds float64) bool {
 	return !math.IsNaN(seconds) && math.Abs(seconds) < 1e11
 }

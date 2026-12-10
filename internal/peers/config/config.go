@@ -1,18 +1,18 @@
 package config
 
-// Settings of the peers of a profile
+// Settings for remote peer connections.
 const (
 	Key = "peers"
-	// Other icebaths the profile reaches, by the name it gives each: the address of its server, the profile there and a note
+	// List stores named remote peer entries
 	List = Key + ".list"
 )
 
-// Fields of a peer
+// Peer config entry field keys.
 const (
 	URL     = "url"
 	Profile = "profile"
 	Note    = "note"
 )
 
-// Start of the variable of the profile's .env that holds the key of a peer, before its name in capitals
+// KeyPrefix is the .env variable prefix for peer API keys
 const KeyPrefix = "ICEBATH_PEER_"

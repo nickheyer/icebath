@@ -103,22 +103,21 @@ var (
 
 // LspServiceClient is a client for the icebath.plugins.lsp.v1.LspService service.
 type LspServiceClient interface {
-	// How the language servers of a profile stand, each server in the words of the one function that says so, whether code is checked or not
+	// Returns language server status and configuration for a profile.
 	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
-	// Installs one server, or each server not installed that icebath can install, saying at the end what was installed and what the others
-	// need
+	// Installs one language server or all installable servers, streaming progress and final results.
 	Install(context.Context, *v1.InstallRequest) (LspServiceInstallClientStream, error)
-	// Program a server runs from
+	// Resolves the binary path for a language server.
 	Which(context.Context, *v1.WhichRequest) (*v1.WhichResponse, error)
-	// Stops the running servers of a profile. The next edit starts them again
+	// Stops all running language servers for a profile; they restart on the next edit.
 	Stop(context.Context, *v1.StopRequest) (*v1.StopResponse, error)
-	// Adds a server of your own: its name, the command that starts it and the file types it checks
+	// Registers a custom language server with its start command and file extensions.
 	Add(context.Context, *v1.AddRequest) (*v1.AddResponse, error)
-	// Turns a server off or on
+	// Enables or disables a language server.
 	Turn(context.Context, *v1.TurnRequest) (*v1.TurnResponse, error)
-	// Removes a server you added
+	// Deletes a user-added language server.
 	Remove(context.Context, *v1.RemoveRequest) (*v1.RemoveResponse, error)
-	// Trusts the folders the servers of a profile were kept out of
+	// Marks skipped untrusted directories as trusted for a profile's language servers.
 	Trust(context.Context, *v1.TrustRequest) (*v1.TrustResponse, error)
 }
 
@@ -150,22 +149,21 @@ func (s LspServiceInstallClientStream) Close() error {
 
 // LspServiceHandler is an implementation of the icebath.plugins.lsp.v1.LspService service.
 type LspServiceHandler interface {
-	// How the language servers of a profile stand, each server in the words of the one function that says so, whether code is checked or not
+	// Returns language server status and configuration for a profile.
 	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
-	// Installs one server, or each server not installed that icebath can install, saying at the end what was installed and what the others
-	// need
+	// Installs one language server or all installable servers, streaming progress and final results.
 	Install(context.Context, *v1.InstallRequest, LspServiceInstallServerStream) error
-	// Program a server runs from
+	// Resolves the binary path for a language server.
 	Which(context.Context, *v1.WhichRequest) (*v1.WhichResponse, error)
-	// Stops the running servers of a profile. The next edit starts them again
+	// Stops all running language servers for a profile; they restart on the next edit.
 	Stop(context.Context, *v1.StopRequest) (*v1.StopResponse, error)
-	// Adds a server of your own: its name, the command that starts it and the file types it checks
+	// Registers a custom language server with its start command and file extensions.
 	Add(context.Context, *v1.AddRequest) (*v1.AddResponse, error)
-	// Turns a server off or on
+	// Enables or disables a language server.
 	Turn(context.Context, *v1.TurnRequest) (*v1.TurnResponse, error)
-	// Removes a server you added
+	// Deletes a user-added language server.
 	Remove(context.Context, *v1.RemoveRequest) (*v1.RemoveResponse, error)
-	// Trusts the folders the servers of a profile were kept out of
+	// Marks skipped untrusted directories as trusted for a profile's language servers.
 	Trust(context.Context, *v1.TrustRequest) (*v1.TrustResponse, error)
 }
 

@@ -6,6 +6,6 @@ const (
 	Name  = "openwakeword"
 	Key   = speechconfig.Wake + "." + Name
 	Model = Key + ".model"
-	// Python set its models and TensorFlow Lite library come in
+	// Extra is the Python environment name containing openWakeWord models and TensorFlow Lite.
 	Extra = "wake-openwakeword"
 )

@@ -16,8 +16,7 @@ func registerStatus(registry *status.Registry) {
 	registry.Register(report{})
 }
 
-// When the agent is sent back to check its work before it finishes a reply: never, always or everywhere but in chat apps, how often, which
-// changed files ask for it and whose words it is told
+// Sections reports verification reminder settings, trigger file types, and custom instructions.
 func (report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	cfg := ask.Config
 	row := status.Row{Label: "Check before finishing", Value: "Never", Mark: status.Off}
@@ -25,13 +24,13 @@ func (report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	case verifyconfig.On:
 		row.Value, row.Mark = "Always", status.Good
 	case verifyconfig.Auto:
-		row.Value, row.Mark = "Everywhere but in chat apps", status.Good
+		row.Value, row.Mark = "Everywhere except chat apps", status.Good
 	}
 	if row.Mark == status.Off {
 		return []status.Section{{Name: status.Tools, Rows: []status.Row{row}}}
 	}
 	checks, hooks := max(cfg.GetInt(verifyconfig.StopNudges), 0), max(cfg.GetInt(verifyconfig.MaxNudges), 0)
-	row.Value += ", " + strs.Count(checks, "reminder") + " to check, then up to " + strconv.Itoa(hooks) + " from hooks, in one reply"
+	row.Value += ", " + strs.Count(checks, "reminder") + " check reminders, then up to " + strconv.Itoa(hooks) + " hook reminders per reply"
 	kinds := cfg.GetStringSlice(verifyconfig.Kinds)
 	if len(kinds) == 0 {
 		row.Mark = status.Warn
@@ -39,11 +38,11 @@ func (report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	}
 	if ask.Depth != status.Brief {
 		row.Rows = append(row.Rows, status.Row{Label: "Files to check", Value: strings.Join(kinds, ", ")})
-		words := "The built-in words"
+		instructions := "Built-in default"
 		if strings.TrimSpace(cfg.GetString(verifyconfig.Words)) != "" {
-			words = "Your own, a project's .icebath/verify.md over them"
+			instructions = "Custom (overridden by project .icebath/verify.md)"
 		}
-		row.Rows = append(row.Rows, status.Row{Label: "Words", Value: words})
+		row.Rows = append(row.Rows, status.Row{Label: "Instructions", Value: instructions})
 	}
 	return []status.Section{{Name: status.Tools, Rows: []status.Row{row}}}
 }

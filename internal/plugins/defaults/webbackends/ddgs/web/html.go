@@ -7,10 +7,10 @@ import (
 	"golang.org/x/net/html"
 )
 
-// test checks a page node, like a step or predicate in the engines' XPath expressions.
+// test is a predicate matching an HTML node.
 type test = func(n *html.Node) bool
 
-// parse parses the page, and returns an error for an empty page.
+// parse parses HTML text and returns an error if the document has no visible content.
 func parse(text string) (*html.Node, error) {
 	doc, err := html.Parse(strings.NewReader(text))
 	if err != nil {
@@ -23,16 +23,16 @@ func parse(text string) (*html.Node, error) {
 				return doc, nil
 			}
 		case html.ElementNode:
-			// The parser adds html, head and body even when the page does not include them
+			// html.Parse synthesizes html, head, and body elements even for empty input.
 			if len(n.Attr) > 0 || n.Data != "html" && n.Data != "head" && n.Data != "body" {
 				return doc, nil
 			}
 		}
 	}
-	return nil, errors.New("the page is empty")
+	return nil, errors.New("empty page")
 }
 
-// Elements under n that pass, in document order
+// elements returns descendant element nodes under n that match keep in document order.
 func elements(n *html.Node, keep test) []*html.Node {
 	var out []*html.Node
 	for d := range n.Descendants() {
@@ -43,7 +43,7 @@ func elements(n *html.Node, keep test) []*html.Node {
 	return out
 }
 
-// texts joins the passing text nodes under n, with collapsed whitespace.
+// texts concatenates descendant text nodes matching keep with collapsed whitespace.
 func texts(n *html.Node, keep test) string {
 	var b strings.Builder
 	for d := range n.Descendants() {
@@ -54,7 +54,7 @@ func texts(n *html.Node, keep test) string {
 	return strings.Join(strings.Fields(b.String()), " ")
 }
 
-// values joins the attribute values on the passing elements under n, with collapsed whitespace.
+// values concatenates attribute name values across matching elements with collapsed whitespace.
 func values(n *html.Node, name string, keep test) string {
 	var b strings.Builder
 	for _, element := range elements(n, keep) {
@@ -74,7 +74,7 @@ func attr(n *html.Node, name string) (string, bool) {
 	return "", false
 }
 
-// el tests for an element with the tag.
+// el matches element nodes with the given tag name.
 func el(tag string) test {
 	return func(n *html.Node) bool { return n.Type == html.ElementNode && n.Data == tag }
 }
@@ -90,7 +90,7 @@ func and(tests ...test) test {
 	}
 }
 
-// Class holding one of the parts: contains(@class, part)
+// classed matches elements with a class attribute containing any of parts.
 func classed(parts ...string) test {
 	return func(n *html.Node) bool {
 		class, _ := attr(n, "class")
@@ -103,7 +103,7 @@ func classed(parts ...string) test {
 	}
 }
 
-// valued tests for an attribute with exactly the value: @name='value'.
+// valued matches elements with attribute name equal to value.
 func valued(name, value string) test {
 	return func(n *html.Node) bool {
 		v, ok := attr(n, name)
@@ -111,17 +111,17 @@ func valued(name, value string) test {
 	}
 }
 
-// Child of the node
+// childOf matches direct children of top.
 func childOf(top *html.Node) test {
 	return func(n *html.Node) bool { return n.Parent == top }
 }
 
-// Parent passing the test
+// parent matches nodes with a non-nil parent satisfying t.
 func parent(t test) test {
 	return func(n *html.Node) bool { return n.Parent != nil && t(n.Parent) }
 }
 
-// Some child passing the test: a predicate such as [a]
+// holding matches nodes that have at least one direct child satisfying t.
 func holding(t test) test {
 	return func(n *html.Node) bool {
 		for c := range n.ChildNodes() {
@@ -133,7 +133,7 @@ func holding(t test) test {
 	}
 }
 
-// Some ancestor below top passing the test: what .//x// selects under the context node top
+// within matches nodes that have an ancestor below top satisfying t.
 func within(top *html.Node, t test) test {
 	return func(n *html.Node) bool {
 		for p := n.Parent; p != nil && p != top; p = p.Parent {
@@ -145,7 +145,7 @@ func within(top *html.Node, t test) test {
 	}
 }
 
-// K-th child of the tag, from 1, passing the test: ./tag[k][...]
+// child matches nodes where the k-th (1-indexed) child element with tag satisfies t.
 func child(tag string, k int, t test) test {
 	return func(n *html.Node) bool {
 		i := 0
@@ -160,7 +160,7 @@ func child(tag string, k int, t test) test {
 	}
 }
 
-// The parent's k-th child of the element's tag, from 1: tag[k]
+// at matches the k-th (1-indexed) sibling element with the same tag under its parent.
 func at(k int) test {
 	return func(n *html.Node) bool {
 		i, _ := place(n)
@@ -168,13 +168,13 @@ func at(k int) test {
 	}
 }
 
-// The parent's last child of the element's tag: tag[position()=last()]
+// last matches the last sibling element with the same tag under its parent.
 func last(n *html.Node) bool {
 	i, count := place(n)
 	return i == count
 }
 
-// Place of the element among the parent's children of its tag, from 1, and how many they are
+// place returns the 1-based index and total count of sibling elements with n's tag.
 func place(n *html.Node) (int, int) {
 	i, count := 0, 0
 	for c := range n.Parent.ChildNodes() {

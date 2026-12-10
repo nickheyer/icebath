@@ -15,7 +15,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
-// shade adds n shades with distinct colors, starting at color index from, to the cache map for the look and the strength.
+// shade populates cache with n distinct colors starting at index from.
 func shade(cache *shadeCache, look uint64, amount float64, from, n int) {
 	shades := cache.at(look, amount)
 	for i := from; i < from+n; i++ {
@@ -25,18 +25,18 @@ func shade(cache *shadeCache, look uint64, amount float64, from, n int) {
 }
 
 func TestShadesOfAScreenOfPicturesAreKeptFromFrameToFrame(t *testing.T) {
-	// A wide screen that is all pictures drawn in cells, with two distinct colors in every cell
+	// Full-screen cell picture with two distinct colors per cell.
 	const colors = 2 * 240 * 67
 	var cache shadeCache
 	shade(&cache, 1, 0.45, 0, colors)
 	if kept := len(cache.at(1, 0.45)); kept != colors {
-		t.Errorf("%d out of %d shades for one screen stay cached for the next frame", kept, colors)
+		t.Errorf("cached shades = %d, want %d", kept, colors)
 	}
 	if kept := len(cache.at(1, 0.25)); kept != 0 {
-		t.Errorf("%d shades made at one strength are returned for another strength", kept)
+		t.Errorf("shades at unused strength = %d, want 0", kept)
 	}
 	if kept := len(cache.at(2, 0.45)); kept != 0 {
-		t.Errorf("%d shades are kept under another look", kept)
+		t.Errorf("shades under unused look = %d, want 0", kept)
 	}
 }
 
@@ -44,12 +44,11 @@ func TestShadesStartOverOnceThereAreTooMany(t *testing.T) {
 	var cache shadeCache
 	shade(&cache, 1, 0.45, 0, maxShades+1)
 	if kept := len(cache.at(1, 0.45)); kept != 0 {
-		t.Errorf("%d shades stay cached after the cache passed maxShades", kept)
+		t.Errorf("shades after exceeding maxShades = %d, want 0", kept)
 	}
 }
 
-// canvas is a card that shows a picture drawn in cells over its full view, with two distinct colors in every cell, or a few words when it
-// has no picture.
+// canvas is a test card rendering either a full-screen cell picture or plain text.
 type canvas struct {
 	title   string
 	picture bool
@@ -77,7 +76,7 @@ func (c *canvas) View(w, h int) string {
 	return b.String()
 }
 
-// stage returns an idle window manager with a w by h screen.
+// stage creates a w-by-h window manager with one workspace.
 func stage(t *testing.T, w, h int) *Model {
 	t.Helper()
 	m := New()
@@ -88,8 +87,7 @@ func stage(t *testing.T, w, h int) *Model {
 	return m
 }
 
-// settleCounting steps the frames until nothing moves and draws each frame. For every cell that shows a picture block at any time, it
-// counts how often that cell was written again.
+// settleCounting advances frames until settled and counts how often each picture block cell changes.
 func (m *Model) settleCounting(t *testing.T) (written map[[2]int]int, frames int) {
 	t.Helper()
 	type look struct {
@@ -125,12 +123,12 @@ func (m *Model) settleCounting(t *testing.T) (written map[[2]int]int, frames int
 		take(false)
 	}
 	if still < 3 {
-		t.Fatal("the window manager never came to rest")
+		t.Fatal("window manager did not settle")
 	}
 	return written, frames
 }
 
-// How often the cell written most often was written, and how many cells were written at all
+// most returns the highest write count for any cell and total affected cells.
 func most(written map[[2]int]int) (times, cells int) {
 	for _, n := range written {
 		times = max(times, n)
@@ -143,34 +141,31 @@ func TestPictureGoesUnderTheVeilWithEachOfItsCellsWrittenOnce(t *testing.T) {
 	m.Open(m.Active(), &canvas{title: "picture", picture: true})
 	m.settleCounting(t)
 	m.ShowOverlay(&canvas{title: "over"})
-	// The overlay sits at its resting place from its first frame, so only the fades change what shows. An edge moving out over the
-	// picture would cover and bare the cells it passes, and that change comes from the overlay moving, not from a fade
+	// Snap overlay to resting position so only fade transitions affect cell writes.
 	m.placeOverlay()
 	m.overlay.rect.Snap()
 	written, _ := m.settleCounting(t)
 	if _, cells := most(written); cells < 500 {
-		t.Fatalf("only %d picture cells changed while the veil arrived, so the picture was not on the stage", cells)
+		t.Fatalf("only %d picture cells changed while backdrop appeared; expected picture on stage", cells)
 	}
-	// Three fades run as an overlay opens: the veil comes over the picture, the picture's card dims as it loses the focus, and the overlay
-	// comes in over a part of the picture. Each fade writes a picture cell once at most, where a fade drawn in steps wrote it eight times.
-	// Only the first two fades write a picture cell outside the overlay's frame.
+	// Three fades run on overlay open (backdrop, unfocused dim, overlay fade-in), writing each picture cell at most once per fade.
 	x, y, w, h := m.overlay.rect.Cells()
 	y += barHeight
 	for at, times := range written {
 		under := at[0] >= x && at[0] < x+w && at[1] >= y && at[1] < y+h
 		if allowed := 2 + flagOf(under); times > allowed {
-			t.Fatalf("picture cell %v, under the overlay: %v, was written %d times while the veil arrived, want %d at most", at,
+			t.Fatalf("picture cell %v (under overlay=%v) written %d times on veil enter, want <= %d", at,
 				under, times, allowed)
 		}
 	}
 	m.Dismiss()
 	written, _ = m.settleCounting(t)
 	if times, _ := most(written); times > 3 {
-		t.Errorf("a picture cell was written %d times while the veil left, want once for each of the three fades at most", times)
+		t.Errorf("picture cell written %d times on veil exit, want <= 3", times)
 	}
 }
 
-// flagOf returns 1 for true and 0 for false.
+// flagOf converts a boolean to 1 or 0.
 func flagOf(holds bool) int {
 	if holds {
 		return 1
@@ -182,7 +177,7 @@ func TestPictureDimsWithItsCardWithEachOfItsCellsWrittenOnce(t *testing.T) {
 	m := stage(t, 80, 30)
 	m.Open(m.Active(), &canvas{title: "picture", picture: true})
 	m.settleCounting(t)
-	// Another card takes the focus, so the picture card dims, and its box changes because the two cards share the stage
+	// Focus another card so the picture card dims and resizes.
 	m.Open(m.Active(), &canvas{title: "words"})
 	m.settleCounting(t)
 	first := m.Active().tiles[0].card
@@ -190,10 +185,10 @@ func TestPictureDimsWithItsCardWithEachOfItsCellsWrittenOnce(t *testing.T) {
 	written, _ := m.settleCounting(t)
 	times, cells := most(written)
 	if cells < 200 {
-		t.Fatalf("only %d picture cells changed when the picture card took the focus, so the picture was not dimmed", cells)
+		t.Fatalf("only %d picture cells changed on focus; expected dimmed picture", cells)
 	}
 	if times != 1 {
-		t.Errorf("a picture cell was written %d times while its card lit up, want once", times)
+		t.Errorf("picture cell written %d times on focus, want 1", times)
 	}
 }
 
@@ -202,17 +197,17 @@ func TestPictureComesIntoViewWithItsCardWithEachOfItsCellsWrittenOnce(t *testing
 	card := &canvas{title: "picture", picture: true}
 	m.Open(m.Active(), card)
 	m.settleCounting(t)
-	// The card appears again in its current place, so only its fade and its focus light change what shows
+	// Replay fade-in at the card's current position.
 	e := m.entryOf(card)
 	e.open, e.lit = fast(0), fast(0)
 	e.open.Set(1)
 	written, _ := m.settleCounting(t)
 	times, cells := most(written)
 	if cells < 500 {
-		t.Fatalf("only %d picture cells were written while its card appeared", cells)
+		t.Fatalf("only %d picture cells written during card fade-in", cells)
 	}
 	if times != 1 {
-		t.Errorf("a picture cell was written %d times while its card appeared, want once", times)
+		t.Errorf("picture cell written %d times during card fade-in, want 1", times)
 	}
 }
 
@@ -221,12 +216,12 @@ func TestRowOfWordsHoldsNoPicture(t *testing.T) {
 	for i := range line {
 		line[i] = uv.Cell{Content: "a", Width: 1, Style: uv.Style{Fg: color.White}}
 	}
-	// A short block bar like a meter, and a single block like a scrollbar
+	// Short/isolated block glyphs (meter, scrollbar) should not trigger banded picture detection.
 	line[3] = uv.Cell{Content: "█", Width: 1, Style: uv.Style{Fg: color.White}}
 	line[7] = uv.Cell{Content: "▌", Width: 1, Style: uv.Style{Fg: color.White}}
 	var marks []bool
 	if got := pictured(line, func(*uv.Cell) bool { return true }, &marks); got != nil {
-		t.Errorf("a row of words with a block here and there is taken for a picture: %v", got)
+		t.Errorf("isolated block glyphs falsely detected as picture: %v", got)
 	}
 	for i := 4; i < 10; i++ {
 		line[i] = uv.Cell{Content: "▀", Width: 1, Style: uv.Style{Fg: color.White, Bg: color.Black}}
@@ -235,11 +230,11 @@ func TestRowOfWordsHoldsNoPicture(t *testing.T) {
 	got := pictured(line, func(c *uv.Cell) bool { return c.Style.Bg != nil }, &marks)
 	for i, in := range got {
 		if want := i >= 3 && i <= 9; in != want {
-			t.Errorf("cell %d of a row with a picture from 3 to 9 is in the picture: %v, want %v", i, in, want)
+			t.Errorf("cell %d pictured = %v, want %v", i, in, want)
 		}
 	}
 	if len(got) != len(line) {
-		t.Fatalf("the cells in a row with %d cells are marked in %d places", len(line), len(got))
+		t.Fatalf("pictured length = %d, want %d", len(got), len(line))
 	}
 }
 
@@ -249,12 +244,12 @@ func TestRowsTakeAFadeInBandsFromTheLastOneUp(t *testing.T) {
 		for row := rows - 1; row >= 0; row-- {
 			band := bandOf(row, rows)
 			if band < 1 || band > int(fadeSteps) || band < last {
-				t.Fatalf("row %d of %d takes a fade at step %d after a row under it took it at step %d", row, rows, band, last)
+				t.Fatalf("bandOf(%d, %d) = %d after previous row %d", row, rows, band, last)
 			}
 			last = band
 		}
 		if bandOf(rows-1, rows) != 1 {
-			t.Errorf("the last of %d rows takes a fade at step %d, want the first", rows, bandOf(rows-1, rows))
+			t.Errorf("bandOf(%d, %d) = %d, want 1", rows-1, rows, bandOf(rows-1, rows))
 		}
 	}
 }
@@ -268,7 +263,7 @@ func TestFadingOverlayDoesNotBleedUnderlyingTextIntoBlanks(t *testing.T) {
 			m.buf.SetCell(x, y, &uv.Cell{Content: "X", Width: 1, Style: uv.Style{Fg: m.theme.Text, Bg: m.theme.Surface}})
 		}
 	}
-	// The test stamps a blank overlay cell at alpha = 0.5
+	// Stamp a blank overlay cell at alpha = 0.5.
 	m.ink(10, barHeight+2, uv.Cell{Content: " ", Width: 1, Style: uv.Style{Bg: m.theme.Surface}}, 0.5)
 	got := m.buf.CellAt(10, barHeight+2)
 	if got == nil || got.Content != " " {
@@ -336,13 +331,13 @@ func TestToastClampsOversizedTextWhilePreservingTrayLog(t *testing.T) {
 	if len(look.rows) != maxToastLines {
 		t.Fatalf("toast rows = %d, want %d", len(look.rows), maxToastLines)
 	}
-	// The last rendered row must end with an ellipsis, and the notification tray must keep all lines.
+	// Verify last rendered toast line ends with ellipsis while preserving full text in the tray log.
 	lastRow := look.rows[len(look.rows)-1].cells
 	var lastText strings.Builder
 	for _, cell := range lastRow {
 		lastText.WriteString(cell.Content)
 	}
-	if !strings.Contains(lastText.String(), "…") {
+	if !strings.Contains(lastText.String(), m.theme.Glyphs.Ellipsis) {
 		t.Fatalf("last clamped toast line %q missing ellipsis", lastText.String())
 	}
 	if len(m.notes) != 1 || m.notes[0].text != longMsg {
@@ -385,9 +380,7 @@ func TestToastsDoNotPaintOverOpenCommandPalette(t *testing.T) {
 	}
 }
 
-// TestToastsShowQuotedTextSafely checks that a toast raised through Notify or Toast, whose text can quote a stored title, a path or a
-// reason a server gave, keeps no escape sequence, carriage return, bell, bidi override or TAG character in the log or in the cells drawn
-// on the screen, that a tab takes one column as a space, and that the words around them stay.
+// TestToastsShowQuotedTextSafely verifies that Toast and Notify strip escapes, CR, bell, bidi overrides, and TAG chars while converting tabs to spaces.
 func TestToastsShowQuotedTextSafely(t *testing.T) {
 	hostile := "Could not open \x1b[31mPlan\x1b]0;x\x07 the\rrelease\U0000202E now\U000E0041\x07\tdone"
 	risky := func(text string) bool {
@@ -404,10 +397,10 @@ func TestToastsShowQuotedTextSafely(t *testing.T) {
 			m := stage(t, 120, 40)
 			raise(m)
 			if len(m.notes) != 1 || len(m.toasts) != 1 {
-				t.Fatalf("raising one toast logged %d notifications and shows %d toasts", len(m.notes), len(m.toasts))
+				t.Fatalf("notes = %d, toasts = %d; want 1 each", len(m.notes), len(m.toasts))
 			}
 			if got, want := m.notes[0].text, "Could not open Plan the\nrelease now done"; got != want {
-				t.Errorf("the log keeps %q, want %q", got, want)
+				t.Errorf("logged text = %q, want %q", got, want)
 			}
 			m.settleCounting(t)
 			var screen strings.Builder
@@ -419,40 +412,39 @@ func TestToastsShowQuotedTextSafely(t *testing.T) {
 			}
 			drawn := screen.String()
 			if risky(drawn) {
-				t.Errorf("the screen shows %q", drawn)
+				t.Errorf("rendered screen contains unsafe control characters: %q", drawn)
 			}
 			if !strings.Contains(drawn, "Could not open Plan the") || !strings.Contains(drawn, "release now done") {
-				t.Errorf("the screen lost the words of the toast: %q", drawn)
+				t.Errorf("rendered screen missing toast text: %q", drawn)
 			}
 		})
 	}
 }
 
-// Text that quotes stored text. Every character in the tests below outside printable ASCII is written as an escape
+// Escaped test fixtures for special Unicode sequences.
 const (
-	// scotland is a flag: a black flag, the tag spec characters g, b, s, c and t, and the cancel tag
+	// scotland is an RGI flag sequence (black flag + tag chars + cancel tag).
 	scotland = "\U0001F3F4\U000E0067\U000E0062\U000E0073\U000E0063\U000E0074\U000E007F"
-	// household is a man, a woman and a girl joined by zero width joiners
+	// household is a ZWJ emoji family sequence.
 	household = "\U0001F468\U0000200D\U0001F469\U0000200D\U0001F467"
 )
 
-// quotes lists lines that quote stored text, each with the text its row shows. A terminal shows the first seven other than they read, and
-// the rest show as they are.
+// quotes pairs hostile/valid inputs with expected rendered cell text.
 var quotes = []struct{ name, line, want string }{
-	{"a lone carriage return in the middle of a line", "hello\rworld", "helloworld"},
-	{"a bidirectional override", "evil\U0000202Egnp.exe", "evilgnp.exe"},
-	{"isolates and an embedding", "\U00002066left\U00002069 \U0000202Aright\U0000202C", "left right"},
-	{"a TAG character after a letter", "a\U000E0041b", "ab"},
-	{"a TAG character standing alone", "x\x1b[1m\U000E0041\x1b[22my", "xy"},
-	{"the language tag", "a\U000E0001b", "ab"},
-	{"a C1 control", "x\U0000009B2Jy", "x2Jy"},
-	{"a flag", scotland + "!", scotland + "!"},
-	{"a family joined by zero width joiners", household + "!", household + "!"},
-	{"a letter with a combining mark", "e\U00000301!", "e\U00000301!"},
-	{"a cursor move, erases and window titles", "\x1b[5;5Hab\x1b[2Jcd\x1b]0;title\x07ef\x1b[2Kgh\x1b]2;name\x1b\\ij", "abcdefghij"},
+	{"lone carriage return mid-line", "hello\rworld", "helloworld"},
+	{"bidirectional override", "evil\U0000202Egnp.exe", "evilgnp.exe"},
+	{"isolates and embedding", "\U00002066left\U00002069 \U0000202Aright\U0000202C", "left right"},
+	{"TAG character after letter", "a\U000E0041b", "ab"},
+	{"standalone TAG character", "x\x1b[1m\U000E0041\x1b[22my", "xy"},
+	{"language tag", "a\U000E0001b", "ab"},
+	{"C1 control", "x\U0000009B2Jy", "x2Jy"},
+	{"flag sequence", scotland + "!", scotland + "!"},
+	{"ZWJ family sequence", household + "!", household + "!"},
+	{"letter with combining mark", "e\U00000301!", "e\U00000301!"},
+	{"cursor move, erases, and window titles", "\x1b[5;5Hab\x1b[2Jcd\x1b]0;title\x07ef\x1b[2Kgh\x1b]2;name\x1b\\ij", "abcdefghij"},
 }
 
-// quoting is a card that quotes text from outside the kit in its title and in the lines of its view.
+// quoting is a test card rendering arbitrary untrusted title and line strings.
 type quoting struct {
 	title string
 	lines []string
@@ -463,7 +455,7 @@ func (c *quoting) Init() tea.Cmd                  { return nil }
 func (c *quoting) Update(tea.Msg) (Card, tea.Cmd) { return c, nil }
 func (c *quoting) View(int, int) string           { return strings.Join(c.lines, "\n") }
 
-// cellsText returns the text a row of cells shows, without the blanks at its end.
+// cellsText extracts rendered text from line with trailing spaces trimmed.
 func cellsText(line uv.Line) string {
 	var b strings.Builder
 	for _, c := range line {
@@ -474,21 +466,20 @@ func cellsText(line uv.Line) string {
 	return strings.TrimRight(b.String(), " ")
 }
 
-// misleads reports whether text holds what would show it other than it reads: a control character, a C1 control, a bidirectional
-// control or a TAG character outside a flag.
+// misleads reports whether text contains disallowed control, C1, bidi, or non-flag TAG runes.
 func misleads(text string) bool {
 	return strings.ContainsFunc(strings.ReplaceAll(text, scotland, ""), func(r rune) bool {
 		return r < 0x20 || r >= 0x7f && r <= 0x9f || r >= 0x202a && r <= 0x202e || r >= 0x2066 && r <= 0x2069 || r >= 0xe0000 && r <= 0xe007f
 	})
 }
 
-// misled reports every cell in the buffer whose text holds what misleads finds.
+// misled fails if any cell in lines contains disallowed control or override runes.
 func misled(t *testing.T, where string, lines []uv.Line) {
 	t.Helper()
 	for y, line := range lines {
 		for x, c := range line {
 			if misleads(c.Content) {
-				t.Errorf("%s, the cell at %d,%d holds %q", where, x, y, c.Content)
+				t.Errorf("%s cell (%d,%d) = %q", where, x, y, c.Content)
 			}
 		}
 	}
@@ -499,23 +490,23 @@ func TestCardShowsQuotedTextTheWayItReads(t *testing.T) {
 	for _, q := range quotes {
 		card.lines = append(card.lines, q.line)
 	}
-	// A carriage return before a line feed stays one line break
+	// Preserve CRLF as a single line break.
 	card.lines = append(card.lines, "crlf\r", "after")
 	m := stage(t, 120, 40)
 	m.Open(m.Active(), card)
 	m.settleCounting(t)
 	e := m.entryOf(card)
 	if e == nil || e.raw.Buffer == nil || len(e.raw.Lines) < len(card.lines) {
-		t.Fatal("the card's view was not drawn in full")
+		t.Fatal("card view was not rendered")
 	}
 	for y, q := range quotes {
 		if got := cellsText(e.raw.Lines[y]); got != q.want {
-			t.Errorf("%s: the row shows %q, want %q", q.name, got, q.want)
+			t.Errorf("%s: row = %q, want %q", q.name, got, q.want)
 		}
 	}
 	for i, want := range []string{"crlf", "after"} {
 		if got := cellsText(e.raw.Lines[len(quotes)+i]); got != want {
-			t.Errorf("row %d after a carriage return and a line feed shows %q, want %q", len(quotes)+i, got, want)
+			t.Errorf("CRLF row %d = %q, want %q", len(quotes)+i, got, want)
 		}
 	}
 	for y, q := range quotes {
@@ -525,13 +516,13 @@ func TestCardShowsQuotedTextTheWayItReads(t *testing.T) {
 			}
 			width, line := ansi.StringWidth(cluster), e.raw.Lines[y]
 			if line[0].Content != cluster || line[0].Width != width || line[width].Content != "!" {
-				t.Errorf("%s: the row starts with %q %d wide and then %q, want %q %d wide and then %q", q.name, line[0].Content, line[0].Width,
+				t.Errorf("%s: row starts with (%q, w=%d) then %q; want (%q, w=%d) then %q", q.name, line[0].Content, line[0].Width,
 					line[width].Content, cluster, width, "!")
 			}
 		}
 	}
-	misled(t, "the card's content", e.raw.Lines)
-	misled(t, "the stage", m.buf.Lines)
+	misled(t, "card content", e.raw.Lines)
+	misled(t, "stage", m.buf.Lines)
 }
 
 func TestChangedLineDrawnOnItsOwnShowsQuotedTextTheWayItReads(t *testing.T) {
@@ -540,18 +531,18 @@ func TestChangedLineDrawnOnItsOwnShowsQuotedTextTheWayItReads(t *testing.T) {
 	m.Open(m.Active(), card)
 	m.settleCounting(t)
 	e := m.entryOf(card)
-	// A mark on the first row stays only while that row is not drawn again
+	// Mutate first row in place to verify incremental single-line redraw.
 	e.raw.Lines[0][0].Content = "#"
 	card.lines[1] = "hello\rworld \U0000202Egnp.exe a\U000E0041b x\x1b[1m\U000E0041\x1b[22my x\U0000009B2Jy"
 	e.dirty, m.owed = true, true
 	m.View()
 	if got := e.raw.Lines[0][0].Content; got != "#" {
-		t.Fatalf("the first row starts with %q, so the view was drawn whole and not the changed line on its own", got)
+		t.Fatalf("row 0 content = %q, expected incremental redraw without rewriting row 0", got)
 	}
 	if got, want := cellsText(e.raw.Lines[1]), "helloworld gnp.exe ab xy x2Jy"; got != want {
-		t.Errorf("the changed row shows %q, want %q", got, want)
+		t.Errorf("changed row = %q, want %q", got, want)
 	}
-	misled(t, "the changed row", e.raw.Lines[1:2])
+	misled(t, "changed row", e.raw.Lines[1:2])
 }
 
 func TestTitleShowsQuotedTextTheWayItReads(t *testing.T) {
@@ -564,9 +555,9 @@ func TestTitleShowsQuotedTextTheWayItReads(t *testing.T) {
 		shown.WriteString(cellsText(line) + "\n")
 	}
 	if want := "helloworld gnp.exe ab x2Jy"; !strings.Contains(shown.String(), want) {
-		t.Errorf("the stage shows %q, want the title %q on it", shown.String(), want)
+		t.Errorf("stage output = %q, want title %q", shown.String(), want)
 	}
-	misled(t, "the stage", m.buf.Lines)
+	misled(t, "stage", m.buf.Lines)
 }
 
 func TestCleanViewIsDrawnWithNoAllocationForItsText(t *testing.T) {
@@ -574,14 +565,14 @@ func TestCleanViewIsDrawnWithNoAllocationForItsText(t *testing.T) {
 		"\U0000201Cquoted\U0000201D \U00002026 \U00002580\U00002584 e\U00000301 " + scotland + household + " \U0001F3F4 \U0000200D " +
 		"\U0000FE0F \U000E0100 \U0010EEEE\U00000305 tab\tline\r\nnext"
 	if hides(clean) {
-		t.Fatalf("%q is taken for text that needs a change", clean)
+		t.Fatalf("hides(%q) = true, want false", clean)
 	}
 	var got string
 	if allocs := testing.AllocsPerRun(10, func() { got = unhide(clean) }); allocs != 0 {
-		t.Errorf("clean text allocated %v times, want none", allocs)
+		t.Errorf("clean text allocs = %v, want 0", allocs)
 	}
 	if got != clean {
-		t.Errorf("clean text came back as %q", got)
+		t.Errorf("unhide(clean) = %q, want unchanged", got)
 	}
 }
 
@@ -620,18 +611,18 @@ func TestUnhideRemovesWhatTermRemoves(t *testing.T) {
 			want = "ab"
 		}
 		if got := unhide(text); got != want {
-			t.Errorf("%q comes back as %q, want %q", text, got, want)
+			t.Errorf("unhide(%q) = %q, want %q", text, got, want)
 		}
 		if found := hides(text); found != (want != text) {
-			t.Errorf("%q is taken for text that needs a change: %v, want %v", text, found, want != text)
+			t.Errorf("hides(%q) = %v, want %v", text, found, want != text)
 		}
 	}
-	// Bytes that are not UTF-8 on either side of a removed character never join into a new character
+	// Invalid UTF-8 bytes adjacent to removed characters must not form new control sequences.
 	for _, text := range []string{
 		"\xe2\r\x80\xae", "\xc2\r\x85", "\xe2\U0000202E\x80\xae", "\xc2\U0000009B\x9b", "\xf3\r\xa0\x80\x81", "\xf3\U00002066\xa0\x81\x81",
 	} {
 		if got := unhide(text); misleads(got) || !utf8.ValidString(got) {
-			t.Errorf("%q comes back as %q", text, got)
+			t.Errorf("unhide(%q) = %q (invalid or misleading)", text, got)
 		}
 	}
 }

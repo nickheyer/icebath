@@ -23,70 +23,63 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What becomes of a run an icebath left cut off, as the feature that started it asks: it goes on in its session from where it was, it
-// runs again from the start, which its kind makes safe to do twice, such as a scheduled job by its misfire rule, or it is told as cut off
+// Recovery actions for runs interrupted when icebath exited or shut down.
 const (
 	TakeResume = "resume"
 	TakeRerun  = "rerun"
 	TakeFail   = "fail"
 )
 
-// A run an icebath that ended without seeing it through left unfinished, as the next icebath of the folder finds it
+// Cut describes an interrupted run discovered by a subsequent runner instance.
 type Cut struct {
-	// The run as its live record kept it, in the state it was cut off in
+	// Record is the live run snapshot captured before interruption.
 	Record Record
-	// What was asked of it, without what a feature keeps in memory alone, Watch, Scope and Prepare, which the feature hands again
+	// Request holds the serializable request fields (in-memory callbacks Watch, Scope, and Prepare must be re-supplied by the caller).
 	Request Request
-	// When it last showed it moved, from which how long ago it was cut off is read
+	// Since is the timestamp of the last recorded progress or start.
 	Since time.Time
-	// icebath is stopping while the run goes on: the answer only says whether the run would be taken up at the next start, and nothing is
-	// started or told now
+	// Stopping reports that icebath is shutting down and the runner is querying whether this run can be left for recovery on the next start.
 	Stopping bool
 }
 
-// What a feature asks for a cut run of its source
+// Taking specifies how a Recoverer wants an interrupted run handled.
 type Taking struct {
-	// One of TakeResume, TakeRerun and TakeFail
+	// Way is one of TakeResume, TakeRerun, or TakeFail.
 	Way string
-	// What the run that takes it up is asked, for TakeResume and TakeRerun, such as the cut's Resumed or Again with what the feature keeps
-	// in memory handed again
+	// Request is the request to execute for TakeResume or TakeRerun (typically cut.Resumed() or cut.Again() with callbacks reattached).
 	Request Request
-	// Why it is not taken up, for TakeFail: whole sentences whoever waited for the run reads. The runner's own words when empty
+	// Why overrides the failure message for TakeFail when non-empty.
 	Why string
-	// Told the run that took it up once it ended, as Dispatch tells its caller. nil for none
+	// Ended is invoked when the recovered run completes, if non-nil.
 	Ended func(run *Run)
 }
 
-// Registrant whose runs say what becomes of one an icebath that ended, or stopped, left cut off: resumed, run again or told as cut off.
-// One whose source no Recoverer answers for is told as cut off
+// Recoverer decides how interrupted runs from a registrant's sources are handled on restart or shutdown.
 type Recoverer interface {
-	// What becomes of the cut run of a source the registrant names. Unless the cut says icebath is stopping, a feature that has the run told
-	// as cut off tells whoever waits for it here
 	TakeUp(ctx context.Context, cfg *config.Config, cut Cut) Taking
 }
 
-// What the model of a run taken up again in its session is told
+// resumed is the prompt sent to continue an interrupted run in its existing session.
 const resumed = "icebath stopped while you were working on this, before you finished. Pick up where you left off: look at what was " +
 	"already done, then finish the task."
 
-// The request that takes the run up where it was: in the session it ran in, told it was cut off and to finish. The request as it was
-// asked when no session was made for it yet
+// Resumed returns a Request that resumes the interrupted run in its existing session, or repeats the original request if no session exists.
 func (c Cut) Resumed() Request {
 	request := c.Request
 	if c.Record.Session == "" {
 		return request
 	}
 	request.Session, request.From, request.FromLimit = c.Record.Session, "", 0
-	request.Text, request.Display, request.Media = resumed, "Taken up again after icebath stopped", nil
+	request.Text, request.Display, request.Media = resumed, "Resumed after icebath stopped", nil
 	return request
 }
 
-// The request that runs it again from the start, as it was asked
+// Again returns the original Request to re-run from the beginning.
 func (c Cut) Again() Request {
 	return c.Request
 }
 
-// What was asked of a run as its live record keeps it: the request but for what a feature keeps in memory alone
+// asked stores serializable Request fields in live run records for recovery across restarts.
 type asked struct {
 	Profile      string              `json:"profile,omitempty"`
 	Source       string              `json:"source,omitempty"`
@@ -128,7 +121,7 @@ type asked struct {
 	Occurrence   time.Time           `json:"occurrence,omitzero"`
 }
 
-// The request as its live record keeps it
+// askedOf extracts the serializable fields from request.
 func askedOf(request Request) *asked {
 	return &asked{Profile: request.Profile, Source: request.Source, Origin: request.Origin, Title: request.Title, Session: request.Session,
 		Directory: request.Directory, From: request.From, FromLimit: request.FromLimit, Parent: request.Parent, Text: request.Text,
@@ -141,7 +134,7 @@ func askedOf(request Request) *asked {
 		Occurrence: request.Occurrence, Worker: request.Worker}
 }
 
-// The request the live record kept, nil kept giving the request of none
+// request reconstructs a Request from the persisted snapshot, or an empty Request if nil.
 func (a *asked) request() Request {
 	if a == nil {
 		return Request{}
@@ -155,13 +148,13 @@ func (a *asked) request() Request {
 		Attempt: a.Attempt, Occurrence: a.Occurrence, Worker: a.Worker}
 }
 
-// How often the keeper looks for runs and results an icebath left behind, besides the results it waits for to try again
+// sweep is the background polling interval for recovery and queued deliveries.
 const sweep = 30 * time.Second
 
-// How often the ledger of each profile is pruned
+// pruneEvery is the minimum interval between ledger pruning runs per profile.
 const pruneEvery = time.Hour
 
-// Wakes the keeper, such as for a result that waits to be tried, or as a stop of icebath is lifted
+// nudge wakes the background keeper loop immediately.
 func (r *Runner) nudge() {
 	select {
 	case r.woken <- struct{}{}:
@@ -169,9 +162,8 @@ func (r *Runner) nudge() {
 	}
 }
 
-// Keeps the runs and the results of the profiles whose schedules this icebath runs until the context ends: takes up the runs an icebath
-// that ended left cut off, settles the results it was sending, tries again those due, and prunes the ledger, waking at the first due
-// result, every 30 seconds, and whenever it is nudged
+// keep runs the background maintenance loop until ctx is canceled, recovering interrupted runs, resolving orphaned deliveries, sending due
+// deliveries, and pruning old ledger entries.
 func (r *Runner) keep(ctx context.Context) {
 	for {
 		due := r.tend(ctx)
@@ -193,7 +185,7 @@ func (r *Runner) keep(ctx context.Context) {
 	}
 }
 
-// One pass of the keeper over the profiles whose schedules this icebath runs: when the first result that may go is due, zero for none
+// tend runs one maintenance pass across all scheduled profiles and returns the earliest upcoming delivery timestamp.
 func (r *Runner) tend(ctx context.Context) time.Time {
 	var soonest time.Time
 	waiting := map[string]int{}
@@ -234,8 +226,7 @@ func (r *Runner) tend(ctx context.Context) time.Time {
 	return soonest
 }
 
-// Takes up each run of the profile an icebath that ended left cut off, its lock free: this icebath takes the lock, which no other then
-// takes, so each cut run is taken up once
+// takeUp claims and recovers or finalizes any interrupted runs for cfg with unlocked live files.
 func (r *Runner) takeUp(ctx context.Context, cfg *config.Config) {
 	profile := cfg.Profile()
 	matches, _ := filepath.Glob(filepath.Join(r.folder(profile), "live", "*"+recordExt))
@@ -255,9 +246,7 @@ func (r *Runner) takeUp(ctx context.Context, cfg *config.Config) {
 	}
 }
 
-// Takes up the cut run of the id, its lock held: one that ended after all, or whose record does not read, has its files let go. Otherwise
-// its attempt is closed as interrupted, and the run goes on as its feature asks, as its next attempt under the same id, or is told as cut
-// off. One a stop was asked of is never taken up: it is told as cut off with the stop, its feature not asked
+// takeUpOne recovers or finalizes a single interrupted run while holding its lock. Runs with a pending stop marker are finalized immediately.
 func (r *Runner) takeUpOne(ctx context.Context, cfg *config.Config, id string, held func()) {
 	profile := cfg.Profile()
 	record, request, stopped, ok := r.claimCut(profile, id, held)
@@ -276,7 +265,7 @@ func (r *Runner) takeUpOne(ctx context.Context, cfg *config.Config, id string, h
 		run, err := r.open(ctx, next, id, held)
 		if err == nil {
 			log.Info().Str("run", id).Str("profile", profile).Str("way", taking.Way).Int("attempt", next.Attempt).
-				Msg("A run an icebath left cut off was taken up again")
+				Msg("Resumed interrupted run")
 			r.background(func() {
 				r.drive(run)
 				if taking.Ended != nil && !run.leftCut() {
@@ -285,34 +274,30 @@ func (r *Runner) takeUpOne(ctx context.Context, cfg *config.Config, id string, h
 			})
 			return
 		}
-		taking.Why = "It could not be taken up again: " + strs.Full(err.Error())
+		taking.Why = "Recovery failed: " + strs.Full(err.Error())
 	}
 	r.cutOff(cfg, record, request, cmp.Or(taking.Why, unfinished), HaltCut, held)
 }
 
-// Why a cut run is told as cut off when its feature gives no words of its own
-const unfinished = "The icebath that ran it ended before the run did, so it was not finished."
+// Default interruption message when no feature-specific reason is provided.
+const unfinished = "The icebath process exited before the run finished."
 
-// What a cut run a stop was asked of is told with the stop's words: the stop was asked, and the icebath that ran it ended before anyone saw
-// the run end, so whether it stopped where it was asked to is not known
-const unseen = "The icebath running it exited before the run finished, so its progress and any half-finished work are unknown."
+// Appended to stop-requested interruption messages because process exit prevents confirming final state.
+const unseen = "The icebath process exited before the run finished, so its progress and any partial work are unknown."
 
-// Why a cut run a stop was asked of ended, the stop's words first, as whoever asked it reads them
+// stoppedCut combines the stop reason with the unseen-exit notice.
 func stoppedCut(stopped string) string {
 	return strs.Full(stopped) + " " + unseen
 }
 
-// The cut run of the id as its live record kept it, its lock held, with what was asked of it, its attempt closed as interrupted, and why a
-// stop was asked of it, empty when none was: asked as it ran in an icebath that then ended before it saw the stop through, or as it waited
-// to be taken up, as Cancel asks it of a run no icebath runs. Such a run is never taken up again, and its attempt keeps the stop as its
-// halt. False for one that ended after all, or whose record does not read, whose files are let go
+// claimCut loads an interrupted run record, closes its open ledger attempt as interrupted, and checks for a stop marker.
 func (r *Runner) claimCut(profile, id string, held func()) (Record, Request, string, bool) {
 	record, ok := readRecord(r.livePath(profile, id, recordExt))
 	if !ok || fsx.IsFile(r.endedPath(profile, id)) {
 		r.letGoOf(profile, id, held)
 		return Record{}, Request{}, "", false
 	}
-	why, halt := "The icebath that ran it ended before the run did.", HaltCut
+	why, halt := unfinished, HaltCut
 	stopped, asked := r.asked(profile, id)
 	if asked {
 		why, halt = stoppedCut(stopped), HaltAsked
@@ -322,17 +307,15 @@ func (r *Runner) claimCut(profile, id string, held func()) (Record, Request, str
 			AttemptInterrupted, stamp(time.Now()), why, halt, id, KindRun, AttemptClaimed, AttemptRunning)
 		return err
 	})
-	// The run is the one its record tells, by which its feature is asked, whatever the record kept of what was asked of it
+	// Reconstruct request fields from the authoritative record metadata.
 	request := record.Asked.request()
 	request.Profile, request.Source, request.Origin = profile, record.Source, record.Origin
 	request.Title, request.Deliver = cmp.Or(request.Title, record.Title), cmp.Or(request.Deliver, record.Deliver)
 	return record, request, stopped, true
 }
 
-// Tells the run of the profile an icebath left cut off as cut off now, in the words given or the runner's own, its feature not asked:
-// for the feature that started it, whose cut runs are never taken up again, as someone asks how one stands before the keeper came to it.
-// One a stop was asked of is told with the stop's words instead. False when the run does not wait to be taken up: it goes on, it ended,
-// or the keeper has it
+// Settle immediately marks a pending interrupted run as failed/interrupted without invoking its Recoverer, returning false if the run is
+// active, already ended, or locked by another process.
 func (r *Runner) Settle(profile, id, why string) bool {
 	if profile == "" || !fsx.IsFile(r.livePath(profile, id, recordExt)) {
 		return false
@@ -353,19 +336,18 @@ func (r *Runner) Settle(profile, id, why string) bool {
 	return true
 }
 
-// What becomes of the cut run, as the registrant whose source started it answers: told as cut off when the settings take up no run, when
-// it was cut off longer ago than they take one up within, or when no registrant answers for its source
+// taking queries the source's Recoverer if recovery is enabled and within the configured time window.
 func (r *Runner) taking(ctx context.Context, cfg *config.Config, cut Cut) (taking Taking) {
 	if !cfg.GetBool(runnerconfig.TakeUp) {
-		return Taking{Way: TakeFail, Why: "The icebath that ran it ended before the run did, and taking up such runs is turned off."}
+		return Taking{Way: TakeFail, Why: "The icebath process exited before the run finished, and run recovery is disabled."}
 	}
 	if within := cfg.GetDuration(runnerconfig.TakeUpWithin); within > 0 && !cut.Stopping && time.Since(cut.Since) > within {
-		return Taking{Way: TakeFail, Why: fmt.Sprintf("The icebath that ran it ended %s ago, longer than runs are taken up again within.",
+		return Taking{Way: TakeFail, Why: fmt.Sprintf("The icebath process exited %s ago, outside the recovery window.",
 			strs.Rounded(time.Since(cut.Since)))}
 	}
 	defer func() {
 		if p := recover(); p != nil {
-			log.Error().Str("source", cut.Record.Source).Interface("panic", p).Msg("A cut run's take-up handler panicked")
+			log.Error().Str("source", cut.Record.Source).Interface("panic", p).Msg("Run recovery handler panicked")
 			taking = Taking{Way: TakeFail}
 		}
 	}()
@@ -379,7 +361,7 @@ func (r *Runner) taking(ctx context.Context, cfg *config.Config, cut Cut) (takin
 	return Taking{Way: TakeFail}
 }
 
-// When the run last showed it moved: the heartbeat of its newest attempt in the ledger, otherwise when it started
+// lastMoved returns the timestamp of the run's last ledger heartbeat, or its start time if unavailable.
 func (r *Runner) lastMoved(profile string, record Record) time.Time {
 	since := record.Started
 	db, err := r.ledger(profile)
@@ -394,7 +376,7 @@ func (r *Runner) lastMoved(profile string, record Record) time.Time {
 	return cmpTime(unstamp(progress), unstamp(started), since)
 }
 
-// The first of the times that is not zero
+// cmpTime returns the first non-zero timestamp in times.
 func cmpTime(times ...time.Time) time.Time {
 	for _, at := range times {
 		if !at.IsZero() {
@@ -404,7 +386,7 @@ func cmpTime(times ...time.Time) time.Time {
 	return time.Time{}
 }
 
-// Lets go of the files of the run of the id the keeper took the lock of: what told every icebath it went on, and the lock
+// letGoOf deletes live state, stop, and lock files for run id and releases its lock.
 func (r *Runner) letGoOf(profile, id string, held func()) {
 	os.Remove(r.livePath(profile, id, recordExt))
 	os.Remove(r.livePath(profile, id, stopExt))
@@ -412,12 +394,11 @@ func (r *Runner) letGoOf(profile, id string, held func()) {
 	held()
 }
 
-// Ends the cut run as interrupted, why said, its halt HaltCut, or HaltAsked for one a stop was asked of. It is kept with the runs that
-// ended, its failure delivered where it asked, every Follower told, and the profile's windows told what became of it
+// cutOff finalizes an unrecovered interrupted run, saves its ended record, notifies followers, and delivers failure notices.
 func (r *Runner) cutOff(cfg *config.Config, record Record, request Request, why, halt string, held func()) {
 	profile := cfg.Profile()
 	now := time.Now()
-	told := " was cut off when the icebath running it exited. "
+	told := " was interrupted when icebath exited. "
 	if halt == HaltAsked {
 		told = " will not resume because a stop was requested. "
 	}
@@ -436,12 +417,10 @@ func (r *Runner) cutOff(cfg *config.Config, record Record, request Request, why,
 			Session: record.Session, Failure: true}, nil)
 	}
 	r.Tell(cfg, strs.Filled(request.Title, record.Title, "A run")+told+why)
-	log.Info().Str("run", record.ID).Str("profile", profile).Str("why", why).Str("halt", halt).Msg("A run an icebath left cut off was ended")
+	log.Info().Str("run", record.ID).Str("profile", profile).Str("why", why).Str("halt", halt).Msg("Marked interrupted run as ended")
 }
 
-// Leaves the run cut off for the next icebath of the folder to take up, as icebath stops while it goes on, when the feature that started it
-// would take it up: its attempt closed as interrupted and its live record kept, its lock let go. False when the feature, or the settings,
-// have it end as stopped now, as a run of no feature that takes runs up does
+// leave marks an active run for recovery on the next startup instead of failing it during shutdown, if its Recoverer supports recovery.
 func (r *Runner) leave(run *Run, cfg *config.Config) bool {
 	cut := Cut{Record: r.Record(run), Request: run.asked, Since: time.Now(), Stopping: true}
 	if taking := r.taking(context.Background(), cfg, cut); taking.Way != TakeResume && taking.Way != TakeRerun {
@@ -455,25 +434,25 @@ func (r *Runner) leave(run *Run, cfg *config.Config) bool {
 	run.mu.Unlock()
 	r.ledgered(run.Profile, "run left cut off", func(tx *sql.Tx) error {
 		_, err := tx.Exec("UPDATE attempts SET status = ?, finished_at = ?, error = ? WHERE id = ?", AttemptInterrupted, stamp(time.Now()),
-			"icebath stopped before the run ended, so the next icebath takes it up.", run.try)
+			"icebath stopped before the run finished; the next process will recover it.", run.try)
 		return err
 	})
 	if run.held != nil {
 		run.held()
 		run.held = nil
 	}
-	log.Info().Str("run", run.ID).Str("profile", run.Profile).Msg("A run icebath stops in the middle of is left for the next start to take up")
+	log.Info().Str("run", run.ID).Str("profile", run.Profile).Msg("Left active run for recovery on next startup")
 	return true
 }
 
-// Whether the run was left cut off for the next icebath to take up, rather than ended
+// leftCut reports whether run was left interrupted for recovery on the next startup.
 func (run *Run) leftCut() bool {
 	run.mu.Lock()
 	defer run.mu.Unlock()
 	return run.left
 }
 
-// The record as its live file keeps it, with what was asked of the run
+// liveRecord marshals record with the serializable request fields attached for recovery.
 func liveRecord(record Record, run *Run) ([]byte, error) {
 	record.Asked = askedOf(run.asked)
 	return json.Marshal(record)

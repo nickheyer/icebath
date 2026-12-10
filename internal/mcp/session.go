@@ -17,38 +17,38 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Answers a server's sampling/createMessage requests
+// Sampler handles server-initiated sampling/createMessage requests.
 type Sampler interface {
 	Capabilities() map[string]any
 	CreateMessage(ctx context.Context, params *CreateMessageParams) (any, *RPCError)
 }
 
-// Answers a server's elicitation/create requests
+// Elicitor handles server-initiated elicitation/create requests.
 type Elicitor interface {
 	Capabilities() map[string]any
 	Elicit(ctx context.Context, params *ElicitParams) (*ElicitResult, *RPCError)
 }
 
-// Elicitor that follows the browser steps of URL mode elicitations it accepted until the server reports them finished
+// URLTracker tracks accepted URL-mode elicitations until the server signals completion.
 type URLTracker interface {
-	// The server reported the step finished
+	// Complete marks elicitation id as finished.
 	Complete(id string)
-	// Closed once the step is reported finished, nil when the id is not waited on
+	// Done returns a channel closed when id finishes, or nil if not tracked.
 	Done(id string) <-chan struct{}
-	// Longest the user gets to finish a step
+	// Wait returns the maximum duration to wait for a browser step.
 	Wait() time.Duration
 }
 
 type SessionOptions struct {
-	// Server the session talks to, named in messages
+	// Server name used in log and error messages.
 	Name     string
 	Sampler  Sampler
 	Elicitor Elicitor
-	// Called when the server says its tools changed
+	// Invoked on notifications/tools/list_changed.
 	OnToolsChanged func()
 }
 
-// One JSON-RPC client session over a transport
+// Session manages one JSON-RPC client session over a Transport.
 type Session struct {
 	t        Transport
 	opts     SessionOptions
@@ -64,7 +64,7 @@ type Session struct {
 	err      error
 }
 
-// Session reading the transport's messages from now on
+// NewSession starts a client session reading from t.
 func NewSession(t Transport, opts SessionOptions) *Session {
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Session{t: t, opts: opts, ctx: ctx, cancel: cancel, done: make(chan struct{}), pending: map[string]chan *Message{},
@@ -75,27 +75,27 @@ func NewSession(t Transport, opts SessionOptions) *Session {
 
 func (s *Session) Name() string { return s.opts.Name }
 
-// Transport the session runs on
+// Transport returns the underlying transport.
 func (s *Session) Transport() Transport { return s.t }
 
-// Handshake or discovery answer adopted, nil before negotiation
+// InitializeResult returns the negotiated initialize or discover result, or nil before negotiation.
 func (s *Session) InitializeResult() *InitializeResult {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.result
 }
 
-// Revision later requests are shaped for
+// ProtocolVersion returns the negotiated protocol revision.
 func (s *Session) ProtocolVersion() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.version
 }
 
-// Closed once the transport ended and every pending request failed
+// Done returns a channel closed after the transport stops and pending requests fail.
 func (s *Session) Done() <-chan struct{} { return s.done }
 
-// Why the session ended, nil while it runs
+// Err returns the session termination error, or nil while active.
 func (s *Session) Err() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -126,7 +126,7 @@ func (s *Session) read() {
 	closed := &RPCError{Code: CodeConnectionClosed, Message: "Connection closed"}
 	s.mu.Lock()
 	if err := s.t.Err(); err != nil {
-		// The transport failure can quote an address or a text that the server chose, and every pending and later request returns it
+		// Redact transport error text before storing, since it may include server-controlled URLs or messages.
 		s.err = fmt.Errorf("%w: %s", closed, Redact(err.Error()))
 	} else {
 		s.err = closed
@@ -141,7 +141,7 @@ func (s *Session) read() {
 	close(s.done)
 }
 
-// Answers one request of the server on its own goroutine
+// answer dispatches one server-initiated request in its own goroutine.
 func (s *Session) answer(ctx context.Context, msg *Message) {
 	defer func() {
 		s.mu.Lock()
@@ -166,7 +166,7 @@ func (s *Session) answer(ctx context.Context, msg *Message) {
 		return
 	}
 	if err := s.t.Send(s.ctx, reply); err != nil {
-		log.Debug().Str("server", s.opts.Name).Str("method", Redact(msg.Method)).Str("error", Redact(err.Error())).Msg("MCP answer to the server failed")
+		log.Debug().Str("server", s.opts.Name).Str("method", Redact(msg.Method)).Str("error", Redact(err.Error())).Msg("MCP response to server failed")
 	}
 }
 
@@ -205,13 +205,13 @@ func reply(id json.RawMessage, result any, failure *RPCError) *Message {
 	return answer
 }
 
-// logCap is the most characters of one server log message written to icebath's log.
+// Maximum characters logged from a single server log notification.
 const logCap = 2000
 
 func (s *Session) notified(msg *Message) {
 	switch msg.Method {
 	case MethodToolsListChanged:
-		log.Info().Str("server", s.opts.Name).Msg("MCP server's tools changed")
+		log.Info().Str("server", s.opts.Name).Msg("MCP server tools changed")
 		if s.opts.OnToolsChanged != nil {
 			s.opts.OnToolsChanged()
 		}
@@ -249,7 +249,7 @@ func (s *Session) notified(msg *Message) {
 	}
 }
 
-// Writes a server's log notification to the log at its level, tagged with the server and its logger
+// logged forwards a server log notification to zerolog with redacted logger and data.
 func (s *Session) logged(raw json.RawMessage) {
 	var p struct {
 		Level  string          `json:"level"`
@@ -272,7 +272,7 @@ func (s *Session) logged(raw json.RawMessage) {
 	if json.Unmarshal(p.Data, &data) != nil {
 		data = string(p.Data)
 	}
-	// Redact runs before the cut, so a cut never leaves part of a secret that the whole secret would have matched
+	// Redact before truncating so partial secrets at the boundary are masked.
 	data = Redact(data)
 	if head := strs.Head(data, logCap); len(head) < len(data) {
 		data = head + "... [truncated]"
@@ -284,7 +284,7 @@ func (s *Session) logged(raw json.RawMessage) {
 	log.WithLevel(level).Msg("MCP server log [" + origin + "]: " + data)
 }
 
-// Sends one request and waits for its answer, telling the server when the caller gives up
+// request sends msg and waits for its response, sending notifications/cancelled if ctx is canceled.
 func (s *Session) request(ctx context.Context, msg *Message, out any) error {
 	if version, modern := s.modern(); modern {
 		if err := s.stamp(msg, version); err != nil {
@@ -319,7 +319,7 @@ func (s *Session) request(ctx context.Context, msg *Message, out any) error {
 			return nil
 		}
 		if err := json.Unmarshal(resp.Result, out); err != nil {
-			return fmt.Errorf("The server's response to %s cannot be read: %w", msg.Method, err)
+			return fmt.Errorf("invalid server response for %s: %w", msg.Method, err)
 		}
 		return nil
 	case <-ctx.Done():
@@ -351,7 +351,7 @@ func (s *Session) notify(ctx context.Context, method string, params any) error {
 	return s.t.Send(ctx, msg)
 }
 
-// Capabilities this client advertises: sampling and elicitation only when it answers them
+// capabilities builds ClientCapabilities advertising sampling and elicitation only when handlers exist.
 func (s *Session) capabilities() ClientCapabilities {
 	var caps ClientCapabilities
 	if s.opts.Sampler != nil {
@@ -373,18 +373,17 @@ func (s *Session) initializeParams() InitializeParams {
 	return InitializeParams{ProtocolVersion: HandshakeVersion, Capabilities: s.capabilities(), ClientInfo: Implementation{Name: ClientName, Version: provider.Version()}}
 }
 
-// Initialize answered with a revision the handshake does not speak
+// UnsupportedVersionError indicates the server returned an unrecognized initialize protocol version.
 type UnsupportedVersionError struct {
 	Version string
 }
 
-// Error shows the version that the server sent as an excerpt, on one line and through Redact, because the server chose it and nothing
-// bounds its size. Version keeps the exact text
+// Error formats the redacted excerpt of the server's version while keeping the raw value in Version.
 func (e *UnsupportedVersionError) Error() string {
 	return "Unsupported protocol version from the server: " + excerpt(e.Version)
 }
 
-// Adopts a negotiated answer and pins later requests to the revision
+// adopt stores the negotiated result and pins subsequent transport requests to version.
 func (s *Session) adopt(result *InitializeResult, version string) {
 	s.mu.Lock()
 	s.result, s.version = result, version
@@ -394,7 +393,7 @@ func (s *Session) adopt(result *InitializeResult, version string) {
 	}
 }
 
-// Handshake, refusing a revision it does not speak, then notifications/initialized
+// Initialize runs the initialize handshake and sends notifications/initialized.
 func (s *Session) Initialize(ctx context.Context) (*InitializeResult, error) {
 	var result InitializeResult
 	if err := s.call(ctx, MethodInitialize, s.initializeParams(), &result); err != nil {
@@ -410,7 +409,7 @@ func (s *Session) Initialize(ctx context.Context) (*InitializeResult, error) {
 	return &result, nil
 }
 
-// Stateless server/discover probe, adopting the capabilities and revision it names
+// Discover sends a stateless server/discover probe and adopts its capabilities and version.
 func (s *Session) Discover(ctx context.Context) (*InitializeResult, error) {
 	msg, err := NewRequest(MethodDiscover, nil)
 	if err != nil {
@@ -431,7 +430,7 @@ func (s *Session) Discover(ctx context.Context) (*InitializeResult, error) {
 	return &result, nil
 }
 
-// Handshake again, adopting its answer pinned to the revision this client offered
+// handshakeAtOffered re-runs initialize and pins the session to HandshakeVersion.
 func (s *Session) handshakeAtOffered(ctx context.Context) (*InitializeResult, error) {
 	var result InitializeResult
 	if err := s.call(ctx, MethodInitialize, s.initializeParams(), &result); err != nil {
@@ -446,7 +445,7 @@ func (s *Session) handshakeAtOffered(ctx context.Context) (*InitializeResult, er
 	return &result, nil
 }
 
-// Whether the chain carries one of the codes, or its text one of the markers
+// rpcMatches reports whether err matches any given RPC code or substring marker.
 func rpcMatches(err error, codes []int, markers []string) bool {
 	if code := RPCCode(err); code != 0 {
 		for _, c := range codes {
@@ -464,32 +463,31 @@ func rpcMatches(err error, codes []int, markers []string) bool {
 	return false
 }
 
-// Whether the server answered method not found, structurally or in a common wording
+// MethodNotFound reports whether err indicates an unsupported JSON-RPC method.
 func MethodNotFound(err error) bool {
 	return err != nil && rpcMatches(err, []int{CodeMethodNotFound}, []string{strconv.Itoa(CodeMethodNotFound), "method not found", "unknown method", "not found: ping"})
 }
 
-// Whether a failed handshake says the server speaks only the stateless revision
+// rejectedAsModern reports whether an initialize failure indicates a stateless-only server.
 func rejectedAsModern(err error) bool {
 	return rpcMatches(err, []int{CodeUnsupportedProtocolVersion}, []string{"unsupported protocol version", strconv.Itoa(CodeUnsupportedProtocolVersion)}) ||
 		MethodNotFound(err)
 }
 
-// Whether an error is a deadline, which negotiation never falls back from
+// Timeout reports whether err is a deadline or timeout error.
 func Timeout(err error) bool {
 	var timeout interface{ Timeout() bool }
 	return errors.Is(err, context.DeadlineExceeded) || errors.As(err, &timeout) && timeout.Timeout()
 }
 
-// Protocol modes a server's settings may pin
+// Protocol negotiation modes.
 const (
 	ModeAuto      = "auto"
 	ModeStateless = "stateless"
 	ModeLegacy    = "legacy"
 )
 
-// Negotiates the protocol era under the connect timeout: auto tries the handshake first and discover only when the server says it is
-// stateless. Stateless the other way round. Legacy only the handshake
+// Negotiate initializes the session according to mode within connectTimeout (auto tries initialize first, stateless tries discover first, legacy runs initialize only).
 func (s *Session) Negotiate(ctx context.Context, mode string, connectTimeout time.Duration) (*InitializeResult, error) {
 	call := func(step func(context.Context) (*InitializeResult, error)) (*InitializeResult, error) {
 		c, cancel := context.WithTimeout(ctx, connectTimeout)
@@ -513,34 +511,34 @@ func (s *Session) Negotiate(ctx context.Context, mode string, connectTimeout tim
 			return nil, fallbackErr
 		}
 		log.Info().Str("server", s.opts.Name).Str("error", Redact(fallbackErr.Error())).Str("version", HandshakeVersion).
-			Msg("MCP server/discover also failed, so the handshake completes at the version this client offered")
+			Msg("MCP server/discover failed; falling back to offered handshake version")
 		return call(s.handshakeAtOffered)
 	}
 	switch strings.ToLower(strings.TrimSpace(mode)) {
 	case ModeStateless, "modern", LatestVersion:
 		return attempt(s.Discover, s.Initialize, false, func(error) bool { return true },
-			"MCP server/discover rejected despite protocol stateless, so the legacy handshake is tried")
+			"MCP server/discover rejected in stateless mode; falling back to initialize handshake")
 	case ModeLegacy, "handshake":
 		return call(s.Initialize)
 	case ModeAuto, "":
 	default:
 		log.Warn().Str("server", s.opts.Name).Str("protocol", mode).
-			Msg("MCP protocol setting unknown, treating it as auto (valid: auto, stateless, legacy)")
+			Msg("unknown MCP protocol mode, defaulting to auto (valid: auto, stateless, legacy)")
 	}
 	return attempt(s.Initialize, s.Discover, true, func(err error) bool {
 		_, unsupported := errors.AsType[*UnsupportedVersionError](err)
 		return rejectedAsModern(err) || unsupported
-	}, "MCP legacy handshake rejected, so server/discover is tried (stateless server)")
+	}, "MCP initialize handshake rejected; trying stateless server/discover")
 }
 
 func (s *Session) Ping(ctx context.Context) error {
 	return s.call(ctx, MethodPing, nil, nil)
 }
 
-// Pages a list may follow, so a cursor that never ends cannot spin
+// Maximum pages followed during list pagination to prevent infinite cursor loops.
 const listPages = 50
 
-// Hints of how long the first page of a list may be kept
+// CacheHints stores optional list caching metadata from the first page.
 type CacheHints struct {
 	TTLMs      *float64
 	CacheScope string
@@ -552,7 +550,7 @@ func paginate[T any](ctx context.Context, s *Session, method string, items func(
 	for page := 0; ; page++ {
 		if page == listPages {
 			log.Warn().Str("server", s.opts.Name).Str("method", method).Int("items", len(out)).
-				Msg("MCP list pagination passed its page limit, truncating")
+				Msg("MCP list pagination exceeded page limit, truncating")
 			return out, nil
 		}
 		var params any
@@ -573,7 +571,7 @@ func paginate[T any](ctx context.Context, s *Session, method string, items func(
 	}
 }
 
-// Every tool the server lists, the first page's cache hints in hints when given
+// ListTools returns all server tools across paginated responses, recording first-page cache hints if non-nil.
 func (s *Session) ListTools(ctx context.Context, hints *CacheHints) ([]*Tool, error) {
 	return paginate(ctx, s, MethodToolsList, func(p *listPage) []*Tool { return p.Tools }, hints)
 }
@@ -606,10 +604,10 @@ func (s *Session) GetPrompt(ctx context.Context, name string, args map[string]st
 	return &out, nil
 }
 
-// Receives the progress of a running call
+// ProgressFunc receives progress updates for an active tool call.
 type ProgressFunc func(progress float64, total *float64, message string)
 
-// Calls a tool, asking for progress when given a sink. A browser step the user refused or left unfinished comes back as a tool error
+// CallTool invokes a tool and converts unresolved URLElicitationError values into tool errors.
 func (s *Session) CallTool(ctx context.Context, name string, args map[string]any, progress ProgressFunc) (*CallToolResult, error) {
 	if args == nil {
 		args = map[string]any{}
@@ -625,14 +623,14 @@ func (s *Session) CallTool(ctx context.Context, name string, args map[string]any
 	return &out, nil
 }
 
-// Opens the optional stream a server sends its own requests on, for a transport that has one
+// OpenStream opens the transport's optional server-initiated event stream.
 func (s *Session) OpenStream() {
 	if opener, ok := s.t.(interface{ OpenStream(context.Context) }); ok {
 		opener.OpenStream(s.ctx)
 	}
 }
 
-// Closes the transport and waits until every pending request failed
+// Close closes the transport and waits for the session read loop to finish.
 func (s *Session) Close() error {
 	err := s.t.Close()
 	<-s.done

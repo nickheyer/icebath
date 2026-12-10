@@ -17,7 +17,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/transport"
 )
 
-// Text that stands in for a block the API refuses empty
+// emptyText replaces blank text blocks rejected by the API.
 const emptyText = "(empty)"
 
 var (
@@ -36,7 +36,7 @@ func hasKind(blocks []any, kinds []string) bool {
 	return slices.ContainsFunc(blocks, func(b any) bool { return slices.Contains(kinds, kind(b)) })
 }
 
-// A text block whose text holds nothing but space
+// blank reports whether b is a text block with only whitespace.
 func blank(b any) bool {
 	if kind(b) != "text" {
 		return false
@@ -54,7 +54,7 @@ func marker(b any) map[string]any {
 
 func textBlock(s string) map[string]any { return map[string]any{"type": "text", "text": s} }
 
-// Text block keeping the citations the text came with
+// cited creates a text block preserving any citations.
 func cited(s any, citations any) map[string]any {
 	block := map[string]any{"type": "text", "text": s}
 	if list, ok := citations.([]any); ok && len(list) > 0 {
@@ -63,7 +63,7 @@ func cited(s any, citations any) map[string]any {
 	return block
 }
 
-// Tool arguments decoded with each number as written, an empty object for arguments that aren't JSON
+// arguments parses JSON tool arguments while preserving number formatting, defaulting to an empty object.
 func arguments(raw any) any {
 	s, ok := raw.(string)
 	if !ok {
@@ -78,7 +78,7 @@ func arguments(raw any) any {
 
 var badToolID = regexp.MustCompile(`[^a-zA-Z0-9_-]`)
 
-// Tool use id the API takes: letters, digits, underscores and dashes
+// toolID sanitizes a tool call ID to [a-zA-Z0-9_-].
 func toolID(id string) string {
 	if out := badToolID.ReplaceAllString(id, "_"); out != "" {
 		return out
@@ -97,7 +97,7 @@ func carry(out map[string]any, from any) map[string]any {
 	return out
 }
 
-// Tool schema the API takes: nullable unions collapsed, combinators at its top dropped, an object always with its properties
+// inputSchema normalizes a JSON schema by collapsing nullable unions, removing top-level combinators, and ensuring object properties.
 func inputSchema(schema any) map[string]any {
 	m, ok := stripNullable(transport.DeepCopy(schema)).(map[string]any)
 	if !ok || len(m) == 0 {
@@ -121,11 +121,10 @@ func inputSchema(schema any) map[string]any {
 	return m
 }
 
-// Metadata of a union kept on the branch it collapses to
+// unionMeta lists schema keys preserved when collapsing nullable unions.
 var unionMeta = []string{"title", "description", "default", "examples"}
 
-// Schema with every anyOf or oneOf union of one schema and null collapsed to that schema, the union's title, description, default and
-// examples carried onto it
+// stripNullable collapses single-branch nullable anyOf/oneOf unions and preserves union metadata.
 func stripNullable(node any) any {
 	switch n := node.(type) {
 	case []any:
@@ -163,7 +162,7 @@ func stripNullable(node any) any {
 	return node
 }
 
-// OpenAI shaped tools as the API's, a name met again dropped
+// convertTools converts OpenAI tool definitions to Anthropic format, deduplicating by name.
 func convertTools(tools []map[string]any) []map[string]any {
 	var out []map[string]any
 	seen := map[string]bool{}
@@ -183,7 +182,7 @@ func convertTools(tools []map[string]any) []map[string]any {
 	return out
 }
 
-// Media type of an inline image the API refuses, empty for the rasters it takes and for anything that isn't inline
+// unsupportedImage returns the MIME type if u is an unsupported inline image data URL.
 func unsupportedImage(u string) string {
 	header, _, _ := strings.Cut(strings.ToLower(u), ",")
 	rest, ok := strings.CutPrefix(header, "data:image/")
@@ -203,7 +202,7 @@ func unsupportedImage(u string) string {
 	return media
 }
 
-// PNG data URL of an SVG data URL, drawn by transport.Rasterize. Empty when the SVG doesn't decode or no converter drew it
+// rasterize converts an SVG data URL into a PNG data URL via transport.Rasterize.
 func rasterize(u string) string {
 	header, payload, found := strings.Cut(u, ",")
 	if !found {
@@ -225,14 +224,13 @@ func rasterize(u string) string {
 	}
 	drawn, err := transport.Rasterize(context.Background(), raw)
 	if err != nil {
-		log.Debug().Err(err).Msg("An SVG image of the request is sent as a note, since it could not be drawn as a PNG")
+		log.Debug().Err(err).Msg("Failed to rasterize SVG image to PNG, omitting image")
 		return ""
 	}
 	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(drawn)
 }
 
-// Image block of an image URL: a remote one by its URL, an inline one by its data, an SVG rendered first. A note for a format the API
-// refuses
+// imageBlock converts an image URL or data URL into an Anthropic image block or an omission note if unsupported.
 func imageBlock(u string) map[string]any {
 	u = strings.TrimSpace(u)
 	if !strings.HasPrefix(u, "data:") {
@@ -259,7 +257,7 @@ func imageBlock(u string) map[string]any {
 	return map[string]any{"type": "image", "source": map[string]any{"type": "base64", "media_type": media, "data": data}}
 }
 
-// One OpenAI content part as an API block, other block types kept as they are
+// convertPart converts an OpenAI content part to an Anthropic content block.
 func convertPart(part any) any {
 	if part == nil {
 		return nil
@@ -315,7 +313,7 @@ func convertContent(content any) any {
 	return out
 }
 
-// Text and image blocks of a tool result's parts
+// resultBlocks extracts text and image blocks from tool result content parts.
 func resultBlocks(parts any) []any {
 	list, _ := parts.([]any)
 	var out []any
@@ -335,7 +333,7 @@ func resultBlocks(parts any) []any {
 	return out
 }
 
-// Thinking blocks a replayed assistant message carries in its details, none from a turn another provider made
+// preservedThinking extracts thinking and redacted_thinking blocks from same-provider assistant messages.
 func preservedThinking(message map[string]any) []any {
 	details, _ := message["reasoning_details"].([]any)
 	if foreign, _ := message["foreign_issuer"].(bool); foreign {
@@ -350,7 +348,7 @@ func preservedThinking(message map[string]any) []any {
 	return out
 }
 
-// A stored block kept to what the API takes as input, nil for a type it doesn't
+// sanitize filters a stored content block down to fields accepted on input.
 func sanitize(b any) map[string]any {
 	block, ok := b.(map[string]any)
 	if !ok {
@@ -386,7 +384,7 @@ func sanitize(b any) map[string]any {
 	return nil
 }
 
-// Puts the marker on the last block that can carry one, unless it carries one already
+// markLast attaches cache_control m to the last cacheable block without an existing marker.
 func markLast(blocks []any, m any) {
 	cc, ok := m.(map[string]any)
 	if !ok || cc == nil {
@@ -403,7 +401,7 @@ func markLast(blocks []any, m any) {
 	}
 }
 
-// Assistant turn rebuilt from the blocks it came in, in their order, tool inputs taken from its tool calls as they stand now
+// replayOrdered rebuilds an assistant turn in its original block order using current tool_calls inputs.
 func replayOrdered(message map[string]any, ordered []any) []any {
 	inputs := map[string]any{}
 	calls, _ := message["tool_calls"].([]any)
@@ -431,8 +429,7 @@ func replayOrdered(message map[string]any, ordered []any) []any {
 		if clean["type"] == "tool_use" {
 			input, ok := inputs[transport.Text(clean["id"])]
 			if !ok {
-				// A call the turn dropped before it was kept: its block never goes, so the turn's signed thinking stays valid and the input
-				// the provider sent, which was never redacted, stays home
+				// Skip tool_use blocks removed before persistence so signed thinking stays intact and unredacted inputs are not re-sent.
 				continue
 			}
 			clean["input"] = input
@@ -458,7 +455,7 @@ func replayOrdered(message map[string]any, ordered []any) []any {
 	return out
 }
 
-// Kept blocks with blank text dropped, and the marker the last dropped one carried
+// dropBlank removes blank text blocks and returns the last cache_control marker found on a dropped block.
 func dropBlank(blocks []any) ([]any, map[string]any) {
 	var kept []any
 	var relocated map[string]any
@@ -517,7 +514,7 @@ func convertAssistant(message map[string]any) map[string]any {
 	return map[string]any{"role": "assistant", "content": blocks}
 }
 
-// Content of a tool result: its images with its text, otherwise its text, "(no output)" for nothing
+// resultContent converts tool result content into image/text blocks or plain text, defaulting to "(no output)".
 func resultContent(message map[string]any) any {
 	if list, ok := message["content"].([]any); ok {
 		if converted := resultBlocks(list); hasKind(converted, []string{"image"}) {
@@ -547,7 +544,7 @@ func resultContent(message map[string]any) any {
 	return s
 }
 
-// Appends a tool result, into the user message of tool results it follows when there is one
+// appendResult appends a tool_result block, coalescing consecutive tool results into one user message.
 func appendResult(result []map[string]any, message map[string]any) []map[string]any {
 	tr := carry(map[string]any{"type": "tool_result", "tool_use_id": toolID(transport.Text(message["tool_call_id"])), "content": resultContent(message)}, message)
 	if n := len(result); n > 0 && result[n-1]["role"] == "user" {
@@ -580,8 +577,7 @@ func ids(blocks []any, kind, field string) map[string]bool {
 	return out
 }
 
-// Takes out tool uses no tool result follows, and tool results whose tool use is gone. A turn that lost a block next to signed thinking
-// is marked so its thinking is no longer replayed as signed
+// dropOrphans removes unpaired tool_use and tool_result blocks and marks turns where signed thinking lost a sibling block.
 func dropOrphans(result []map[string]any) {
 	for i, message := range result {
 		content, ok := message["content"].([]any)
@@ -653,8 +649,7 @@ func blocksOf(content any) []any {
 	return slices.Clone(list)
 }
 
-// Messages of one role in a row merged into one, the thinking of a merged assistant turn dropped. Each message left comes with the head of
-// the one that leads it
+// mergeRoles coalesces consecutive same-role messages, stripping thinking from merged assistant turns.
 func mergeRoles(result []map[string]any, heads []int) ([]map[string]any, []int) {
 	var fixed []map[string]any
 	var led []int
@@ -677,7 +672,7 @@ func mergeRoles(result []map[string]any, heads []int) ([]map[string]any, []int) 
 	return fixed, led
 }
 
-// Thinking kept as the provider returned it, signed or not. Readable thinking whose signature a dropped block voided kept as text
+// validThinking retains valid thinking blocks and demotes voided readable thinking blocks to plain text.
 func validThinking(content []any, voided bool) []any {
 	var out []any
 	for _, b := range content {
@@ -695,9 +690,7 @@ func validThinking(content []any, voided bool) []any {
 	return out
 }
 
-// What becomes of one thinking block of a turn when the provider takes replayed thinking: kept as the provider returned it, signed or with
-// readable text, or its readable text alone once a dropped block voided the turn's signatures. Neither for a redacted block without its data,
-// nor for a voided block with no readable text
+// thinkingFate decides whether to keep a thinking block as-is or demote its readable text after signature invalidation.
 func thinkingFate(block map[string]any, voided bool) (keep bool, demoted string) {
 	redacted := block["type"] == "redacted_thinking"
 	signed := transport.Text(block["signature"])
@@ -714,9 +707,7 @@ func thinkingFate(block map[string]any, voided bool) (keep bool, demoted string)
 	return false, ""
 }
 
-// Thinking blocks replayed as the provider returned them, every turn's, since the turns carry only the blocks this provider gave: signed,
-// redacted and unsigned alike. A turn whose blocks a later turn voided keeps their text alone. None once the provider refused the
-// replayed thinking for the model
+// manageThinking retains, demotes, or strips thinking blocks across assistant turns based on model capabilities and validity.
 func manageThinking(result []map[string]any, facts provider.Facts) {
 	replays := facts.Sends(fieldReplayedThinking)
 	for _, message := range result {
@@ -746,18 +737,17 @@ func manageThinking(result []map[string]any, facts provider.Facts) {
 	}
 }
 
-// Characters of an image's base64 data decoded to read its size from its header
+// sizeProbe limits how many base64 bytes are decoded to inspect an image header.
 const sizeProbe = 32 * 1024
 
-// Base64 data of an image block, empty for an image the request names by URL
+// imageData returns the base64 payload of an image block, or empty for URL-based images.
 func imageData(b any) string {
 	block, _ := b.(map[string]any)
 	source, _ := block["source"].(map[string]any)
 	return transport.Text(source["data"])
 }
 
-// Whether an image's header, read from the first sizeProbe characters of its base64 (bare or in a data URL), states a size within the
-// limit of a request with many images. The groups decoded before a fault in the base64 are read
+// small reports whether a base64-encoded image fits within the multi-image dimension threshold.
 func small(data string) bool {
 	payload := strings.TrimSpace(data)
 	if rest, ok := strings.CutPrefix(payload, "data:"); ok {
@@ -771,8 +761,7 @@ func small(data string) bool {
 	return contexts.SmallImage(raw)
 }
 
-// Replaces the screenshots of the oldest tool results with a note once the request would carry more images, or more image bytes, than the
-// API takes in one request
+// evictScreenshots replaces images in the oldest tool results with placeholders when image count or bytes exceed limits.
 func evictScreenshots(result []map[string]any) {
 	type carrier struct {
 		block map[string]any
@@ -836,7 +825,7 @@ func evictScreenshots(result []map[string]any) {
 	}
 }
 
-// Blank text blocks dropped, their marker moved to the last block left, the stand-in text in place of a list left empty
+// fillBlank removes blank text blocks, preserves any cache marker, and inserts standIn if no blocks remain.
 func fillBlank(blocks []any, standIn string) []any {
 	kept, relocated := dropBlank(blocks)
 	if len(kept) == 0 {
@@ -846,7 +835,7 @@ func fillBlank(blocks []any, standIn string) []any {
 	return kept
 }
 
-// Last pass taking blank text blocks out of every message and tool result
+// scrubBlank removes remaining blank text blocks from all messages and tool results.
 func scrubBlank(result []map[string]any) {
 	for _, message := range result {
 		content, ok := message["content"].([]any)
@@ -868,7 +857,7 @@ func scrubBlank(result []map[string]any) {
 	}
 }
 
-// System prompt as the system field: its text, or its blocks when one carries a cache marker
+// convertSystem converts system content to a string or to content blocks when cache_control markers are present.
 func convertSystem(content any) any {
 	list, ok := content.([]any)
 	if !ok {
@@ -898,7 +887,7 @@ func convertSystem(content any) any {
 	return out
 }
 
-// OpenAI shaped messages as the system field and the messages of a request to the endpoint
+// convert transforms OpenAI-shaped messages into Anthropic system and message payloads.
 func convert(messages []map[string]any, facts provider.Facts) (any, []map[string]any) {
 	system, result, _ := shaped(messages, nil)
 	manageThinking(result, facts)
@@ -907,9 +896,7 @@ func convert(messages []map[string]any, facts provider.Facts) (any, []map[string
 	return system, result
 }
 
-// The system field and the messages of a request to the endpoint before their thinking is managed: tool uses and tool results without
-// their pair taken out, messages of one role in a row merged, a user message first. Each message comes with its head: the entry of rows for
-// the message that leads it, -1 for a message the wire adds or a tool result
+// shaped converts messages into Anthropic turns before thinking management, tracking source message indices in heads.
 func shaped(messages []map[string]any, rows []int) (any, []map[string]any, []int) {
 	var system any
 	var result []map[string]any

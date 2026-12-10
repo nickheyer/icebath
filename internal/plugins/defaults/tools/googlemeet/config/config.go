@@ -1,59 +1,59 @@
 package config
 
-// Settings each profile has for the bot that sits in Google Meet calls
+// Google Meet per-profile setting keys.
 const (
 	Key = "meet"
-	// Name the bot joins under, whether it says in the call's chat who it is, and what it says
+	// Display name and chat introduction settings.
 	Name         = Key + ".name"
 	Announce     = Key + ".announce"
 	Announcement = Key + ".announcement"
-	// The bot joins as a guest or as the Google account signed in to its own browser profile
+	// Authentication mode (guest or signed-in Google account).
 	Identity = Key + ".identity"
-	// Whether the bot only listens or speaks too, unless a call says otherwise
+	// Default participation mode (transcribe or speak).
 	Mode = Key + ".mode"
-	// How the bot's voice reaches the call
+	// Audio output routing mode.
 	VoiceRoute = Key + ".voice_route"
-	// How long the bot waits to be let in, and how long it stays in a call at most
+	// Lobby wait and maximum call duration limits.
 	LobbyTimeout = Key + ".lobby_timeout"
 	Duration     = Key + ".duration"
-	// The window of the bot's browser shows
+	// Whether to show a visible browser window.
 	Headed = Key + ".headed"
-	// A summary of each call once it ends, and where it goes when the call names no place
+	// Post-call summary and default delivery target.
 	Summary = Key + ".summary"
 	Deliver = Key + ".deliver"
-	// People in a chat app may have the bot join, speak in and leave calls
+	// Allow chat commands to control calls.
 	FromChats = Key + ".from_chats"
-	// Transcripts of past calls kept
+	// Maximum stored call transcripts.
 	Keep = Key + ".keep"
 )
 
-// Ways the bot joins a call
+// Identity options for joining calls.
 const (
 	Guest    = "guest"
 	SignedIn = "signed_in"
 )
 
-// What the bot does in a call
+// Call participation modes.
 const (
-	// Writes down what is said, its microphone off
+	// Transcribe captions only.
 	Transcribe = "transcribe"
-	// Writes down what is said and says what the agent asks it to
+	// Transcribe captions and speak on request.
 	Speak = "speak"
 )
 
-// Ways the bot's voice reaches a call
+// Audio routing options for bot speech.
 const (
-	// The device where this computer has one ready, otherwise the page
+	// Use a virtual audio device if ready, otherwise browser audio.
 	Auto = "auto"
-	// Fed to the call's microphone inside its page
+	// Route speech through the call page.
 	Page = "page"
-	// A virtual microphone of this computer: a PulseAudio sink on Linux, BlackHole on macOS
+	// Route speech through a host virtual microphone (PulseAudio on Linux, BlackHole on macOS).
 	Device = "device"
 )
 
-// Name the bot joins under when the settings name none
+// Default bot display name when unconfigured.
 const DefaultName = "icebath notetaker"
 
-// What the bot writes in the call's chat as it is let in when the settings say nothing else; {name} is the name it joined under
+// Default chat introduction posted after admission; {name} expands to the active bot name.
 const DefaultAnnouncement = "Hi, I'm {name}, an AI notetaker. I'm taking notes from this call's captions for the user who invited me. " +
 	"Ask them if you want me to leave."

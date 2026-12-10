@@ -19,21 +19,19 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Arch is what the server's log taught about one architecture, as the model files state its name: the engine build that could not load
-// it, the split of sliding and full attention layers its loader made, and the compute buffers its loads allocated.
+// Arch stores per-architecture load behavior learned from server logs.
 type Arch struct {
-	// Refused is the newest engine build that refused to load the architecture, 0 when no build refused it.
+	// Refused is the newest engine build that rejected the architecture, or 0 if none.
 	Refused   int       `json:"refused_build,omitempty"`
 	RefusedAt time.Time `json:"refused_at,omitzero"`
-	// Sliding and Attending are the sliding window layers and all attending layers of the caches a load allocated.
+	// Sliding and Attending record sliding-window and total attending layer counts.
 	Sliding   int `json:"sliding,omitempty"`
 	Attending int `json:"attending,omitempty"`
-	// Compute has the compute buffers loads allocated, the newest last.
+	// Compute stores measured compute buffer allocations, newest last.
 	Compute []Measure `json:"compute,omitempty"`
 }
 
-// Measure is one load's compute buffers: the window, microbatch and contexts it was loaded with, the bytes the server allocated, and the
-// bytes of the logits the estimate already counts.
+// Measure records compute buffer memory for a single model load.
 type Measure struct {
 	Window   int   `json:"window"`
 	Ubatch   int   `json:"ubatch"`
@@ -42,9 +40,7 @@ type Measure struct {
 	Logits   int64 `json:"logits"`
 }
 
-// Rate returns the compute buffer bytes for each token of a microbatch and each token of the window that the loads measured: the slope
-// between the smallest and largest window measured, or for a single window the bytes past the logits spread over that window. ok is false
-// when no load measured the architecture.
+// Rate returns compute buffer bytes per microbatch token and context token, or false if unmeasured.
 func (a Arch) Rate() (int64, bool) {
 	if len(a.Compute) == 0 {
 		return 0, false
@@ -59,8 +55,7 @@ func (a Arch) Rate() (int64, bool) {
 	return int64(math.Round(beyond / float64(max(1, high.Window)))), true
 }
 
-// Needs returns the engine build an architecture needs, newer than the build that refused it, when the build in use is that one or
-// older. It is empty when the build runs it or no build refused it.
+// Needs returns the minimum required engine build (for example, "b101") if build rejected the architecture, or empty.
 func (a Arch) Needs(build int) string {
 	if a.Refused == 0 || build > a.Refused {
 		return ""
@@ -68,7 +63,7 @@ func (a Arch) Needs(build int) string {
 	return "b" + strconv.Itoa(a.Refused+1)
 }
 
-// architectures has what the server's logs taught of each architecture, kept in a file every icebath of the settings folder shares.
+// architectures caches learned per-architecture facts shared across icebath processes.
 type architectures struct {
 	mu      sync.Mutex
 	version string
@@ -79,7 +74,7 @@ func (e *Engine) architecturesPath() string {
 	return filepath.Join(e.Dir(), "architectures.json")
 }
 
-// Architectures returns what the server's logs taught of each architecture, read again once another icebath changed the file.
+// Architectures returns a copy of learned architecture facts, reloading if the file changed.
 func (e *Engine) Architectures() map[string]Arch {
 	e.archs.mu.Lock()
 	defer e.archs.mu.Unlock()
@@ -101,7 +96,7 @@ func (e *Engine) Architectures() map[string]Arch {
 	return out
 }
 
-// learnArch changes what is kept of an architecture under the file's lock.
+// learnArch updates persisted facts for an architecture under a file lock.
 func (e *Engine) learnArch(name string, change func(a *Arch)) {
 	if name == "" {
 		return
@@ -116,15 +111,14 @@ func (e *Engine) learnArch(name string, change func(a *Arch)) {
 		return nil
 	})
 	if err != nil {
-		log.Warn().Err(err).Str("architecture", name).Msg("A local model architecture's load facts could not be saved")
+		log.Warn().Err(err).Str("architecture", name).Msg("Failed to save learned architecture facts")
 	}
 	e.archs.mu.Lock()
 	e.archs.all = nil
 	e.archs.mu.Unlock()
 }
 
-// withArch returns the profile with what the server's logs taught of its architecture: the split of sliding layers where the file does not
-// state each layer, and the compute buffers its loads measured.
+// withArch applies learned sliding-layer split and compute buffer rate to p.
 func withArch(p Profile, archs map[string]Arch) Profile {
 	a, ok := archs[p.Architecture]
 	if !ok {
@@ -145,8 +139,7 @@ func withArch(p Profile, archs map[string]Arch) Profile {
 	return p
 }
 
-// Lines of llama.cpp's log that a load writes: an architecture its build does not know, the architecture it loads, the caches it
-// allocates and the compute buffers it reserves.
+// Log patterns for unknown architectures, loaded architecture, KV cache allocations, and compute buffers.
 var (
 	unknownArch   = regexp.MustCompile(`unknown model architecture: '([^']+)'`)
 	archLine      = regexp.MustCompile(`print_info: arch\s*=\s*(\S+)`)
@@ -156,7 +149,7 @@ var (
 	computeBuffer = regexp.MustCompile(`compute buffer size\s*=\s*([0-9.]+) MiB`)
 )
 
-// logSize returns the bytes of the server's log now, where a load's own lines start.
+// logSize returns the current byte size of the server log file.
 func (e *Engine) logSize() int64 {
 	if info, err := os.Stat(e.LogPath()); err == nil {
 		return info.Size()
@@ -164,7 +157,7 @@ func (e *Engine) logSize() int64 {
 	return 0
 }
 
-// logSince returns the server's log from the offset on, at most 4 MiB of it.
+// logSince returns up to 4 MiB of server log output starting at offset.
 func (e *Engine) logSince(offset int64) string {
 	f, err := os.Open(e.LogPath())
 	if err != nil {
@@ -181,9 +174,7 @@ func (e *Engine) logSince(offset int64) string {
 	return string(data)
 }
 
-// learnLoad reads what the server's log wrote while the model loaded: an architecture the build refused, which is kept with the build, and
-// for a load that succeeded alone, the split of its caches and its compute buffers, kept for the model's architecture. A load that also
-// loaded a draft model teaches the refusal only, since its lines can't be told apart.
+// learnLoad parses server logs from a load attempt to record unknown architectures, KV split, and compute buffer size.
 func (e *Engine) learnLoad(model Model, build int, since int64, loaded bool) []string {
 	text := e.logSince(since)
 	var refused []string
@@ -233,9 +224,7 @@ func (e *Engine) learnLoad(model Model, build int, since int64, loaded bool) []s
 	return refused
 }
 
-// loadLines returns what a load's lines of the log say: the sliding window layers and all attending layers of the caches it allocated, and
-// the MiB of compute buffers it reserved. A cache counts as sliding when a line before it says so, or when it has fewer cells than the
-// window.
+// loadLines extracts sliding/attending KV layer counts and compute buffer MiB from server log lines.
 func loadLines(text string, window int) (sliding, attending int, compute float64) {
 	slidingNext := false
 	for _, line := range splitLines(text) {
@@ -262,8 +251,8 @@ func loadLines(text string, window int) (sliding, attending int, compute float64
 	return sliding, attending, compute
 }
 
-// refusedText returns the sentence that says the build in use can't load the architectures, with the update path.
+// refusedText returns an error message when the active llama.cpp build does not support the model architecture.
 func refusedText(names []string, version string) string {
-	return fmt.Sprintf("llama.cpp %s does not know the %s architecture. Update the engine in Programs, then load the model again.", version,
+	return fmt.Sprintf("llama.cpp %s does not support the %s architecture. Update the engine in Programs and reload the model.", version,
 		strings.Join(names, " and "))
 }

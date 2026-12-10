@@ -10,15 +10,15 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 )
 
-// File of the profile's folder the snapshots of its sandboxes are recorded in
+// Filename storing persisted Modal sandbox snapshot IDs.
 const snapshotsFile = "modal_snapshots.json"
 
-// Snapshots of the sandboxes of the profile kept on Modal, by the task each one restores, as the profile's folder records them
+// Snapshots returns persisted Modal snapshot IDs keyed by task for the profile.
 func Snapshots(cfg *config.Config) map[string]string {
 	return terminal.NewSnapshots(cfg, snapshotsFile).All()
 }
 
-// Deletes a snapshot kept on Modal with the account of the profile, one Modal no longer has being no failure
+// DeleteSnapshot deletes a Modal image snapshot, ignoring missing snapshots.
 func DeleteSnapshot(ctx context.Context, cfg *config.Config, id string) error {
 	client, err := newClient(cfg)
 	if err != nil {

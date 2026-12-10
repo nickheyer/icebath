@@ -12,22 +12,18 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
-// The terminal app attaches to a headless composition the way the process attaches it, over the test's own temporary folders, and
-// nothing is started. Every app facet registers into its host, so a registry that panics on a bad registration fails here. The window is
-// then built from the registered screens with no terminal, so a key the keymap can't read or a place it can't add fails here too. The
-// adapter offers every ability the kernel looks for, and the screens and the hosts close without an error
+// TestTheTerminalAppAttaches verifies that the terminal app attaches to a headless program, registers all facets, builds screens cleanly,
+// implements all optional kernel interfaces, and closes without error.
 func TestTheTerminalAppAttaches(t *testing.T) {
 	root := t.TempDir()
-	// The test reads and writes nothing that belongs to the user who runs it: not their home, their desktop folders, their icebath
-	// folder or the administrator's folder
+	// Isolate the test from host user, desktop, icebath, and managed directories.
 	for name, folder := range map[string]string{"HOME": "home", "USERPROFILE": "home", "XDG_CONFIG_HOME": "home/config",
 		"XDG_CACHE_HOME": "home/cache", "XDG_DATA_HOME": "home/data", "XDG_STATE_HOME": "home/state", "AppData": "home/appdata",
 		"LocalAppData": "home/localappdata", profile.HomeEnv: "icebath", config.ManagedDirEnv: "managed"} {
 		t.Setenv(name, filepath.Join(root, filepath.FromSlash(folder)))
 	}
 	t.Setenv(config.ManagedSystemEnv, "")
-	// The window is built for a terminal that can't draw pictures, whichever terminal runs the tests, so the test never touches this
-	// computer's shared memory
+	// Force a dumb terminal so screen construction does not allocate shared memory.
 	t.Setenv("TERM", "dumb")
 	ctx, end := context.WithCancel(t.Context())
 	defer end()
@@ -40,11 +36,10 @@ func TestTheTerminalAppAttaches(t *testing.T) {
 	if err := cfg.Use(profile.Default); err != nil {
 		t.Fatal(err)
 	}
-	// A key's scope comes from its first name, which a fixed top section settles when it registers. A section that claims the
-	// every-profile scope without being such a section would be kept per profile without any warning
+	// Verify that every global section uses a top-level global key.
 	for _, section := range cfg.Sections() {
 		if section.Global && !cfg.Global(section.Key) {
-			t.Errorf("section %s says it is kept once for every profile, and each profile keeps it", section.Key)
+			t.Errorf("section %s is marked Global but stored per-profile", section.Key)
 		}
 	}
 	var attached kernel.Frontend = front
@@ -55,18 +50,18 @@ func TestTheTerminalAppAttaches(t *testing.T) {
 	_, mover := attached.(kernel.Mover)
 	_, speaker := attached.(kernel.Speaker)
 	if !seated || !reacher || !sayer || !shedder || !mover || !speaker {
-		t.Errorf("the terminal app lacks a kernel ability: seated %v, reacher %v, sayer %v, shedder %v, mover %v, speaker %v", seated,
+		t.Errorf("terminal app missing kernel interface: seated %v, reacher %v, sayer %v, shedder %v, mover %v, speaker %v", seated,
 			reacher, sayer, shedder, mover, speaker)
 	}
-	// The screens a window on this process's own server gets, readied in the keymap the way the app readies them, with no terminal
+	// Build screens against the in-process server without a terminal.
 	screens := front.app.Screens(client.InProcess(prog.Server.Services, nil))
 	if _, err := tui.New(ctx, screens, tui.Options{}); err != nil {
-		t.Errorf("the registered screens do not build a window: %v", err)
+		t.Errorf("tui.New() failed: %v", err)
 	}
 	if err := front.app.Close(); err != nil {
-		t.Errorf("the screens did not close cleanly: %v", err)
+		t.Errorf("app.Close() failed: %v", err)
 	}
 	if err := prog.Stop(); err != nil {
-		t.Errorf("an icebath that never started did not close cleanly: %v", err)
+		t.Errorf("prog.Stop() failed: %v", err)
 	}
 }

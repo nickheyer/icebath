@@ -22,20 +22,19 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// File a hook folder declares its hook in, and the folder of hook folders inside a profile's folder and inside the folder every profile
-// shares
+// Manifest filename and folder name for hook folders.
 const (
 	Manifest = "HOOK.yaml"
 	Root     = "hooks"
 )
 
-// Seconds the command of a folder may take when its HOOK.yaml gives none, and the most it may take
+// Default and maximum command timeout in seconds.
 const (
 	Timeout    = 60
 	MaxTimeout = 300
 )
 
-// Events of a hook folder as its HOOK.yaml names them
+// Hook folder event names recognized in HOOK.yaml.
 const (
 	GatewayStartup   = "gateway:startup"
 	SessionStart     = "session:start"
@@ -48,13 +47,13 @@ const (
 	ReactionRemoved  = "reaction:removed"
 	SessionCompress  = "session:compress"
 	AccountExhausted = "account:exhausted"
-	// Start of the event of a slash command, the command's name after it
+	// Prefix for slash-command hook events.
 	CommandOf = "command:"
-	// End of an event that stands for every event of the part before it, such as agent:*
+	// Wildcard suffix matching all events under a namespace.
 	every = ":*"
 )
 
-// Hook points of icebath the events of a folder are heard on, by the names the hooks host gives them
+// Internal hook point names mapped from hook folder events.
 const (
 	onGatewayStartup   = "on_gateway_startup"
 	onSessionStart     = "on_session_start"
@@ -69,7 +68,7 @@ const (
 	onAccountExhausted = "on_account_exhausted"
 )
 
-// Point each event of a folder is heard on
+// heard maps hook folder events to internal hook points.
 var heard = map[string]string{
 	GatewayStartup:   onGatewayStartup,
 	SessionStart:     onSessionStart,
@@ -84,49 +83,44 @@ var heard = map[string]string{
 	AccountExhausted: onAccountExhausted,
 }
 
-// Every event of a folder, in the order a user is shown them, the command of a slash command written with an example name
+// Events returns supported hook folder event names in display order.
 func Events() []string {
 	return []string{GatewayStartup, SessionStart, SessionEnd, SessionReset, AgentStart, AgentStep, AgentEnd, CommandOf + "<name>", ReactionAdded,
 		ReactionRemoved, SessionCompress, AccountExhausted}
 }
 
-// One event a folder's hook runs on
+// Event describes a configured hook folder event and its mapped icebath hook points.
 type Event struct {
-	// As its HOOK.yaml names it: an event of hook folders, one that stands for every event of a part such as agent:*, or a hook point of
-	// icebath by its own name
+	// Event name as written in HOOK.yaml (folder event, wildcard, or raw hook point).
 	Name string
-	// Hook points it is heard on
+	// Mapped icebath hook point names.
 	Points []string
-	// An event of hook folders, whose command reads the event as hook folders write it and answers as they do. false for a hook point named
-	// by its own name, whose command reads and answers as a shell hook of the settings does
+	// True for hook-folder event schemas; false for raw icebath hook points.
 	Folder bool
 }
 
-// A hook folder as its HOOK.yaml declares it: what runs, on which events, for how long
+// Folder represents a parsed HOOK.yaml manifest and its sealed content digest.
 type Folder struct {
-	// The folder, and the name it goes by: HOOK.yaml's name, otherwise the folder's
+	// Folder path and display name (manifest name or folder basename).
 	Dir, Name   string
 	Description string
 	Events      []Event
-	// Command as HOOK.yaml writes it, and the words that run, the first a file of the folder made whole where the command names one
+	// Raw command string and parsed argv with local script paths resolved.
 	Command string
 	Argv    []string
-	// Seconds the command may take
+	// Command timeout in seconds.
 	Timeout int
-	// Files whose change asks for consent again: HOOK.yaml, then each file the command names. And the digest of them all, which consent is
-	// given to
+	// Files covered by the approval digest: HOOK.yaml followed by referenced script files.
 	Files  []string
 	Digest string
-	// What was read otherwise than written, such as a time limit out of bounds, each a sentence
+	// Non-fatal warnings recorded while parsing HOOK.yaml.
 	Notes []string
 }
 
-// A folder of hook folders holds no HOOK.yaml there, so it is no hook folder
-var ErrNone = errors.New("The folder holds no " + Manifest + ".")
+// ErrNone indicates that a folder contains no HOOK.yaml manifest.
+var ErrNone = errors.New("Folder does not contain " + Manifest + ".")
 
-// Reads a hook folder: its HOOK.yaml, the events it names, each heard on the hook points it stands for, and the command that runs, a file of
-// the folder named by its own name taken from the folder. Known says whether a name is a hook point a shell hook may run on. ErrNone for a
-// folder with no HOOK.yaml. Any other error says in a sentence why HOOK.yaml declares no hook a user can use
+// Read parses and validates the HOOK.yaml manifest in dir.
 func Read(dir string, known func(point string) bool) (Folder, error) {
 	base := filepath.Base(dir)
 	manifest := filepath.Join(dir, Manifest)
@@ -135,7 +129,7 @@ func Read(dir string, known func(point string) bool) (Folder, error) {
 	case errors.Is(err, fs.ErrNotExist):
 		return Folder{}, ErrNone
 	case err != nil:
-		return Folder{}, fmt.Errorf("%s in %s can't be read: %s", Manifest, base, strs.Sentence(reason(err)))
+		return Folder{}, fmt.Errorf("%s in %s cannot be read: %s", Manifest, base, strs.Sentence(reason(err)))
 	}
 	data = bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf})
 	if !utf8.Valid(data) {
@@ -148,29 +142,29 @@ func Read(dir string, known func(point string) bool) (Folder, error) {
 	var entry map[string]any
 	switch held := doc.(type) {
 	case nil:
-		return Folder{}, fmt.Errorf("%s in %s is empty, so it does not declare a hook.", Manifest, base)
+		return Folder{}, fmt.Errorf("%s in %s is empty and does not declare a hook.", Manifest, base)
 	case map[string]any:
 		if len(held) == 0 {
-			return Folder{}, fmt.Errorf("%s in %s is empty, so it does not declare a hook.", Manifest, base)
+			return Folder{}, fmt.Errorf("%s in %s is empty and does not declare a hook.", Manifest, base)
 		}
 		entry = held
 	case map[any]any:
-		return Folder{}, fmt.Errorf("%s in %s has a key that is not a name, instead of keys such as events and command.", Manifest, base)
+		return Folder{}, fmt.Errorf("%s in %s has a non-string key; expected keys such as events and command.", Manifest, base)
 	default:
-		return Folder{}, fmt.Errorf("%s in %s is %s instead of keys such as events and command.", Manifest, base, kindOf(doc))
+		return Folder{}, fmt.Errorf("%s in %s must be a mapping with keys such as events and command, not %s.", Manifest, base, kindOf(doc))
 	}
 	f := Folder{Dir: dir, Name: base, Timeout: Timeout}
 	if name, given := entry["name"]; given && name != nil {
 		text, ok := scalar(name)
 		if !ok || strings.TrimSpace(text) == "" {
-			return Folder{}, fmt.Errorf("The name in %s in %s is %s instead of text.", Manifest, base, kindOf(name))
+			return Folder{}, fmt.Errorf("The name field in %s (%s) must be text, not %s.", Manifest, base, kindOf(name))
 		}
 		f.Name = strings.TrimSpace(text)
 	}
 	if description, given := entry["description"]; given && description != nil {
 		text, ok := scalar(description)
 		if !ok {
-			return Folder{}, fmt.Errorf("The description in %s in %s is %s instead of text.", Manifest, base, kindOf(description))
+			return Folder{}, fmt.Errorf("The description field in %s (%s) must be text, not %s.", Manifest, base, kindOf(description))
 		}
 		f.Description = strings.TrimSpace(text)
 	}
@@ -179,13 +173,13 @@ func Read(dir string, known func(point string) bool) (Folder, error) {
 		return Folder{}, err
 	}
 	if len(names) == 0 {
-		return Folder{}, fmt.Errorf("%s in %s has no events, so its command never runs.", Manifest, base)
+		return Folder{}, fmt.Errorf("%s in %s has no events configured.", Manifest, base)
 	}
 	for _, name := range names {
 		event, ok := eventOf(name, known)
 		if !ok {
-			return Folder{}, fmt.Errorf("%s in %s has the event %s, which is not a hook event. Hook events are %s, or an icebath hook point's "+
-				"name, such as pre_tool_call.", Manifest, base, name, strs.And(Events()))
+			return Folder{}, fmt.Errorf("%s in %s contains unknown event %s. Valid events are %s, or an icebath hook point such as pre_tool_call.",
+				Manifest, base, name, strs.And(Events()))
 		}
 		if !slices.ContainsFunc(f.Events, func(e Event) bool { return e.Name == event.Name }) {
 			f.Events = append(f.Events, event)
@@ -195,17 +189,17 @@ func Read(dir string, known func(point string) bool) (Folder, error) {
 	text, isText := command.(string)
 	switch {
 	case given && command != nil && !isText:
-		return Folder{}, fmt.Errorf("The command in %s in %s is %s instead of text.", Manifest, base, kindOf(command))
+		return Folder{}, fmt.Errorf("The command field in %s (%s) must be text, not %s.", Manifest, base, kindOf(command))
 	case strings.TrimSpace(text) == "" && fsx.IsFile(filepath.Join(dir, "handler.py")):
-		return Folder{}, fmt.Errorf("%s in %s has no command. Its handler.py is Python source, which icebath does not load: set the program "+
-			"that handles the events in %s as command:, which reads each event as JSON on its input.", Manifest, base, Manifest)
+		return Folder{}, fmt.Errorf("%s in %s is missing a command. icebath does not load handler.py directly; set command: to a program "+
+			"that reads event JSON on standard input.", Manifest, base)
 	case strings.TrimSpace(text) == "":
-		return Folder{}, fmt.Errorf("%s in %s has no command, so nothing runs on its events.", Manifest, base)
+		return Folder{}, fmt.Errorf("%s in %s has no command configured.", Manifest, base)
 	}
 	f.Command = strings.TrimSpace(text)
 	argv, err := strs.Shell(fsx.ExpandHome(f.Command))
 	if err != nil || len(argv) == 0 {
-		return Folder{}, fmt.Errorf("The command in %s in %s can't be read, because its quotes or escapes are not closed.", Manifest, base)
+		return Folder{}, fmt.Errorf("The command in %s (%s) has unclosed quotes or escapes.", Manifest, base)
 	}
 	if !filepath.IsAbs(argv[0]) {
 		if local := filepath.Join(dir, filepath.FromSlash(argv[0])); fsx.IsFile(local) {
@@ -219,14 +213,14 @@ func Read(dir string, known func(point string) bool) (Folder, error) {
 	}
 	for _, key := range slices.Sorted(maps.Keys(entry)) {
 		if !slices.Contains([]string{"name", "description", "events", "command", "timeout"}, key) {
-			f.Notes = append(f.Notes, fmt.Sprintf("%s in %s has the key %s, which icebath ignores.", Manifest, base, key))
+			f.Notes = append(f.Notes, fmt.Sprintf("%s in %s has unknown key %s (ignored).", Manifest, base, key))
 		}
 	}
 	f.Files, f.Digest = sealed(manifest, data, dir, argv)
 	return f, nil
 }
 
-// Text of a value YAML read as a word, a number or a yes or no. false for a list, a mapping or nothing
+// scalar converts a YAML scalar value to a string.
 func scalar(value any) (string, bool) {
 	switch v := value.(type) {
 	case string:
@@ -245,7 +239,7 @@ func scalar(value any) (string, bool) {
 	return "", false
 }
 
-// Events HOOK.yaml names: a list of them, or one. An error for a value of any other kind
+// eventNames parses the events field as a single string or a list of strings.
 func eventNames(value any, base string) ([]string, error) {
 	switch v := value.(type) {
 	case nil:
@@ -260,7 +254,7 @@ func eventNames(value any, base string) ([]string, error) {
 		for _, item := range v {
 			text, ok := scalar(item)
 			if !ok {
-				return nil, fmt.Errorf("An event in %s in %s is %s instead of an event name.", Manifest, base, kindOf(item))
+				return nil, fmt.Errorf("An event in %s (%s) must be an event name, not %s.", Manifest, base, kindOf(item))
 			}
 			if text = strings.TrimSpace(text); text != "" {
 				out = append(out, text)
@@ -268,10 +262,10 @@ func eventNames(value any, base string) ([]string, error) {
 		}
 		return out, nil
 	}
-	return nil, fmt.Errorf("The events in %s in %s are %s instead of a list.", Manifest, base, kindOf(value))
+	return nil, fmt.Errorf("The events field in %s (%s) must be a list, not %s.", Manifest, base, kindOf(value))
 }
 
-// The event of the name, and the points it is heard on. false for a name that is no event a hook runs on
+// eventOf resolves a manifest event name or wildcard to icebath hook points.
 func eventOf(name string, known func(point string) bool) (Event, bool) {
 	if point, ok := heard[name]; ok {
 		return Event{Name: name, Points: []string{point}, Folder: true}, true
@@ -292,7 +286,7 @@ func eventOf(name string, known func(point string) bool) (Event, bool) {
 	return Event{}, false
 }
 
-// Points the events of a part are heard on, such as those of agent, in the order of the events. None for a part no event has
+// partPoints returns the hook points matching a namespace wildcard such as agent.
 func partPoints(part string) []string {
 	var out []string
 	if part == strings.TrimSuffix(CommandOf, ":") {
@@ -308,8 +302,7 @@ func partPoints(part string) []string {
 	return out
 }
 
-// Seconds a value of timeout gives, and what was read otherwise than written: whole seconds or a number in text, the default for nothing,
-// for a yes or no or for less than a second, and the most for more than it
+// seconds parses the manifest timeout value, clamping or defaulting invalid values with a warning note.
 func seconds(value any, base string) (int, string) {
 	if value == nil {
 		return Timeout, ""
@@ -317,7 +310,7 @@ func seconds(value any, base string) (int, string) {
 	var n float64
 	switch v := value.(type) {
 	case bool:
-		return Timeout, fmt.Sprintf("The timeout in %s in %s is %s instead of seconds, so it can take %d seconds.", Manifest, base,
+		return Timeout, fmt.Sprintf("The timeout in %s (%s) is %s instead of seconds; using %d seconds.", Manifest, base,
 			strconv.FormatBool(v), Timeout)
 	case int:
 		n = float64(v)
@@ -330,26 +323,25 @@ func seconds(value any, base string) (int, string) {
 	case string:
 		parsed, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
 		if err != nil {
-			return Timeout, fmt.Sprintf("The timeout in %s in %s is %q instead of seconds, so it can take %d seconds.", Manifest, base, v,
+			return Timeout, fmt.Sprintf("The timeout in %s (%s) is %q instead of seconds; using %d seconds.", Manifest, base, v,
 				Timeout)
 		}
 		n = math.Trunc(parsed)
 	default:
-		return Timeout, fmt.Sprintf("The timeout in %s in %s is %s instead of seconds, so it can take %d seconds.", Manifest, base,
+		return Timeout, fmt.Sprintf("The timeout in %s (%s) is %s instead of seconds; using %d seconds.", Manifest, base,
 			kindOf(value), Timeout)
 	}
 	switch {
 	case n < 1:
-		return Timeout, fmt.Sprintf("The timeout in %s in %s is less than a second, so it can take %d seconds.", Manifest, base, Timeout)
+		return Timeout, fmt.Sprintf("The timeout in %s (%s) is less than 1 second; using %d seconds.", Manifest, base, Timeout)
 	case n > MaxTimeout:
-		return MaxTimeout, fmt.Sprintf("The timeout in %s in %s is over the %d second limit, so it can take %d seconds.", Manifest, base, MaxTimeout,
+		return MaxTimeout, fmt.Sprintf("The timeout in %s (%s) exceeds the %d second maximum; using %d seconds.", Manifest, base, MaxTimeout,
 			MaxTimeout)
 	}
 	return int(n), ""
 }
 
-// Files whose change asks for consent again, HOOK.yaml first, then each word of the command that names a file, as the command finds it: in
-// the folder for a name that is no path of its own. And the digest of what they all hold
+// sealed hashes HOOK.yaml and any existing script files referenced by argv.
 func sealed(manifest string, data []byte, dir string, argv []string) ([]string, string) {
 	sum := sha256.New()
 	sum.Write([]byte(Manifest + "\x00"))
@@ -374,7 +366,7 @@ func sealed(manifest string, data []byte, dir string, argv []string) ([]string, 
 	return files, hex.EncodeToString(sum.Sum(nil))
 }
 
-// Why a file could not be read, the path it names left out
+// reason extracts the underlying OS error message without the file path.
 func reason(err error) string {
 	var failure *fs.PathError
 	if errors.As(err, &failure) {
@@ -383,7 +375,7 @@ func reason(err error) string {
 	return err.Error()
 }
 
-// Kind of a value YAML read, as a refusal names it
+// kindOf returns a human-readable type name for a YAML value.
 func kindOf(value any) string {
 	switch value.(type) {
 	case nil:
@@ -391,7 +383,7 @@ func kindOf(value any) string {
 	case string:
 		return "text"
 	case bool:
-		return "a yes or no"
+		return "a boolean"
 	case int, int64, uint64, float64:
 		return "a number"
 	case []any:
@@ -402,16 +394,16 @@ func kindOf(value any) string {
 	return fmt.Sprintf("%T", value)
 }
 
-// One folder of a folder of hook folders, read or refused
+// Found represents a discovered hook folder and its parse result.
 type Found struct {
-	// The folder, and the name it is found under
+	// Folder path and folder basename.
 	Dir, Base string
 	Folder    Folder
-	// Why its HOOK.yaml declares no hook a user can use, nil when it does
+	// Manifest parse error, or nil if valid.
 	Err error
 }
 
-// Reads every folder of the folder of hook folders that holds a HOOK.yaml, by the name of the folder. None when the folder is not there
+// Scan reads all hook folders containing a HOOK.yaml under root.
 func Scan(root string, known func(point string) bool) []Found {
 	entries, err := os.ReadDir(root)
 	if err != nil {
@@ -432,8 +424,7 @@ func Scan(root string, known func(point string) bool) []Found {
 	return out
 }
 
-// Event of hook folders a firing of the point is, by the fields the point's event holds as JSON: none for a firing that is none of theirs,
-// such as a model request sent again or something a chat app told that is no reaction
+// Fired maps an icebath hook point firing and payload to a hook folder event.
 func Fired(point string, fields map[string]any) (string, bool) {
 	switch point {
 	case preAPIRequest:
@@ -464,7 +455,7 @@ func Fired(point string, fields map[string]any) (string, bool) {
 	return "", false
 }
 
-// Whether a firing of the event is one the event a folder names runs on: the event itself, or one of the part it stands for
+// Runs reports whether event e matches fired.
 func (e Event) Runs(fired string) bool {
 	if !e.Folder {
 		return false
@@ -476,15 +467,14 @@ func (e Event) Runs(fired string) bool {
 	return e.Name == fired
 }
 
-// Where the session a firing names talks, as the events of hook folders tell it: the app, who last wrote there, the chat and its thread and
-// kind. Empty for a session no chat talks to
+// Chat stores chat metadata attached to a hook folder event.
 type Chat struct {
 	Platform, User, ID, Thread string
-	// Direct, Group or Channel, as icebath names the kinds of chats
+	// Chat kind: Direct, Group, or Channel.
 	Kind string
 }
 
-// Kind of a chat as the events of hook folders name it
+// kind maps icebath chat kind values to hook folder chat_type strings.
 func (c Chat) kind() string {
 	switch c.Kind {
 	case "Direct":
@@ -495,7 +485,7 @@ func (c Chat) kind() string {
 	return strings.ToLower(c.Kind)
 }
 
-// Who wrote, as the events of hook folders hold it: nothing outside a chat
+// user returns the user ID or nil when absent.
 func (c Chat) user() any {
 	if c.User == "" {
 		return nil
@@ -503,7 +493,7 @@ func (c Chat) user() any {
 	return c.User
 }
 
-// The context the event of hook folders carries, made from the fields of the point's event as JSON and the chat the session talks in
+// Context builds the hook-folder JSON payload from an icebath hook event.
 func Context(fired string, fields map[string]any, chat Chat) map[string]any {
 	text := func(key string) string {
 		value, _ := fields[key].(string)
@@ -570,13 +560,13 @@ func Context(fired string, fields map[string]any, chat Chat) map[string]any {
 	return map[string]any{}
 }
 
-// started gives a starting turn's context: where, who, and the full message.
+// started builds common context fields for agent start and end events.
 func started(platform, session string, chat Chat, message string) map[string]any {
 	return map[string]any{"platform": platform, "user_id": chat.user(), "chat_id": chat.ID, "thread_id": chat.Thread, "chat_type": chat.kind(),
 		"session_id": session, "message": message}
 }
 
-// A value read as a list, an empty one for anything else, so a list is never written as nothing
+// listOf returns value as a slice, or an empty slice if not a list.
 func listOf(value any) []any {
 	if list, ok := value.([]any); ok {
 		return list
@@ -584,8 +574,7 @@ func listOf(value any) []any {
 	return []any{}
 }
 
-// Tools of the round before a model call, from the messages it sends as hooks read them: the names of the calls of the last answer that
-// called tools, and each with its result and arguments
+// round extracts tool call names, arguments, and results from the latest assistant message.
 func round(value any) ([]any, []any) {
 	messages := listOf(value)
 	names, tools := []any{}, []any{}
@@ -617,25 +606,24 @@ func round(value any) ([]any, []any) {
 	return names, tools
 }
 
-// What the hook of a slash command answered, as hook folders answer it
+// Decision represents a parsed slash-command hook response.
 type Decision struct {
-	// Deny, Handled or Rewrite. Empty for an answer that decides nothing
+	// Deny, Handled, or Rewrite; empty when no decision applies.
 	Verb string
-	// What the user is told, empty when the hook said nothing
+	// Optional user-facing message.
 	Message string
-	// Command and the words after it a rewrite turns the command into, the command without its slash
+	// Target command (without leading slash) and raw args for Rewrite.
 	Command, Args string
 }
 
-// What the hook of a slash command may answer
+// Valid slash-command hook decision verbs.
 const (
 	Deny    = "deny"
 	Handled = "handled"
 	Rewrite = "rewrite"
 )
 
-// What the answer of the hook of a slash command decides: deny, handled or rewrite by its decision, a rewrite naming no command deciding
-// nothing
+// Decide parses a slash-command hook JSON response into a Decision.
 func Decide(answer map[string]any) Decision {
 	word, _ := scalar(answer["decision"])
 	d := Decision{Verb: strings.ToLower(strings.TrimSpace(word))}

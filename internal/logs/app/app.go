@@ -20,10 +20,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen is the ID for the logs screen
+// Screen is the ID for the logs screen.
 const Screen = "logs"
 
-// recordsContext is the keymap context for log records
+// recordsContext is the keymap context for log records.
 const recordsContext = "logs.records"
 
 var logsKeys = []keys.Action{
@@ -33,16 +33,16 @@ var logsKeys = []keys.Action{
 		Default: []string{"o"}},
 	{ID: "logs.session", Context: recordsContext, Label: "session", Doc: "Filter records by session",
 		Default: []string{"s"}},
-	{ID: "logs.since", Context: recordsContext, Label: "since", Doc: "Show the records written since a time",
+	{ID: "logs.since", Context: recordsContext, Label: "since", Doc: "Show records written since a time",
 		Default: []string{"t"}},
-	{ID: "logs.search", Context: recordsContext, Label: "search", Doc: "Search the whole log for records with all the typed words",
+	{ID: "logs.search", Context: recordsContext, Label: "search", Doc: "Search the entire log for records matching all terms",
 		Default: []string{"f"}},
-	{ID: "logs.older", Context: recordsContext, Label: "older", Doc: "Also read the rotated log files, or only the current log",
+	{ID: "logs.older", Context: recordsContext, Label: "older", Doc: "Include rotated log files, or read only the current log",
 		Default: []string{"h"}},
-	{ID: "logs.follow", Context: recordsContext, Label: "pause", Doc: "Stop following the log as it grows, or follow it again",
+	{ID: "logs.follow", Context: recordsContext, Label: "pause", Doc: "Pause or resume following live log updates",
 		Default: []string{"p"}},
-	{ID: "logs.clear", Context: recordsContext, Label: "clear", Doc: "Clear every filter and show every record again", Default: []string{"x"}},
-	{ID: "logs.copy", Context: recordsContext, Label: "copy", Doc: "Copy the records shown, each as a line", Default: []string{"c"}},
+	{ID: "logs.clear", Context: recordsContext, Label: "clear", Doc: "Clear all filters and show all records", Default: []string{"x"}},
+	{ID: "logs.copy", Context: recordsContext, Label: "copy", Doc: "Copy displayed records, one line per record", Default: []string{"c"}},
 }
 
 type screens struct{}
@@ -72,24 +72,22 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	}}
 }
 
-// catalog is the log picker for one profile: the icebath logs, the crash reports and every feature log, each with its size and last
-// write time
+// catalog is the log picker for a profile, listing icebath logs, crash reports, and feature logs.
 type catalog struct {
 	kit     *tui.Kit
 	service logsv1connect.LogsServiceClient
-	// The profile for the logs, or the active profile when empty
+	// profile is the target profile, or "" to use the active profile.
 	profile string
 	hub     *cards.Hub
 	list    *cards.List
-	// while returns the context for the screen reads and follows, and that context ends when the user leaves the screen
+	// while returns a context canceled when the user leaves the screen.
 	while  func() context.Context
 	listed []*logsv1.File
 	loaded bool
 	err    error
 }
 
-// open shows the logs. When the words identify a log, it also opens the records in that log. When the words only set read options, it
-// opens the icebath log records with those options.
+// open displays the log catalog, and also opens matching records if words specifies a log name or read options.
 func (c *catalog) open(words string) tea.Cmd {
 	t := c.kit.Env.Theme
 	c.list = cards.NewList(c.kit.Env, cards.ListSpec{
@@ -161,9 +159,9 @@ func (c *catalog) open(words string) tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-// Reads the logs again
+// load refreshes the log file list.
 func (c *catalog) load() tea.Cmd {
-	c.hub.Busy("Reading the logs...")
+	c.hub.Busy("Loading logs...")
 	return tui.AsyncTo(c.hub, func() func() tea.Cmd {
 		listed, err := c.service.Files(c.kit.Env.Ctx, &logsv1.FilesRequest{Profile: c.profile})
 		return func() tea.Cmd {
@@ -181,7 +179,7 @@ func (c *catalog) load() tea.Cmd {
 	})
 }
 
-// cells returns the cells for a log: its name, its title, its size and its last write time
+// cells formats a catalog row: name, title, size, and last modification time.
 func (c *catalog) cells(file *logsv1.File) []string {
 	t := c.kit.Env.Theme
 	title := file.GetTitle()
@@ -194,7 +192,7 @@ func (c *catalog) cells(file *logsv1.File) []string {
 	return []string{file.GetName(), render.Dim(title, t), strs.Bytes(file.GetSize()), strs.Relative(file.GetWritten().AsTime())}
 }
 
-// read opens the log records over the list, with the reading options from the request
+// read opens the log records view with the given request options.
 func (c *catalog) read(request *logsv1.ReadRequest) tea.Cmd {
 	r := &records{kit: c.kit, service: c.service, profile: c.profile, hub: c.hub, while: c.while}
 	return r.open(request)

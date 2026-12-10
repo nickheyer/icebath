@@ -29,7 +29,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Where a credential comes from as a listing says it. A key command is kept in its account, so what it prints counts as kept by icebath
+// origins maps internal credential origins to proto Origin values, and command-minted keys count as saved.
 var origins = map[credentials.Origin]providerv1.Origin{
 	credentials.Saved:       providerv1.Origin_ORIGIN_SAVED,
 	credentials.Environment: providerv1.Origin_ORIGIN_ENVIRONMENT,
@@ -39,33 +39,31 @@ var origins = map[credentials.Origin]providerv1.Origin{
 }
 
 type service struct {
-	// The model lists kept for single kinds of provider are gone, so their calls answer as not implemented until the protocol drops them
+	// Legacy per-kind model list RPCs return Unimplemented until removed from the proto.
 	providerv1connect.UnimplementedProviderServiceHandler
 	config      *config.Config
 	providers   *provider.Provider
 	transports  *transport.Transport
 	credentials *credentials.Credentials
 	models      *models.Models
-	// What was last found on this computer for a kind of provider of a profile, and when, so the list of kinds does not look again for
-	// what it just learned. And the looks under way, each ending as its channel closes, so a kind is looked for once at a time
+	// Cached host credential detection results and in-flight detection channels keyed by profile and spec.
 	mu      sync.Mutex
 	found   map[string]finding
 	looking map[string]chan struct{}
 }
 
-// What looking for a kind's credential on this computer found, and when it was done
+// finding caches a detected host credential and its lookup timestamp.
 type finding struct {
 	credential credentials.Credential
 	at         time.Time
 }
 
-// Mounts the service of the providers on the server and hands it back, for what else in this process tells of the providers the way the
-// app does, such as the HTTP API
+// Register mounts ProviderService on the server and returns the handler.
 func Register(host *server.Server, cfg *config.Config, p *provider.Provider, t *transport.Transport, c *credentials.Credentials,
 	m *models.Models) providerv1connect.ProviderServiceHandler {
 	s := &service{config: cfg, providers: p, transports: t, credentials: c, models: m}
 	s.guard()
-	// What icebath learned of accounts follows them as they are renamed or removed
+	// Propagate account renames and removals to credential state.
 	p.Follow(c)
 	host.Register(s)
 	return s
@@ -75,13 +73,12 @@ func (s *service) Mount(services *connect.Server) {
 	providerv1connect.RegisterProviderServiceHandler(services, s)
 }
 
-// Ends the renewals the credentials make behind a page that glanced at a provider, as the server stops
+// Close stops background credential refreshers on server shutdown.
 func (s *service) Close() error {
 	return s.credentials.Close()
 }
 
-// Every provider of the profile as its page shows it, those turned off among them, its settings read in one reading of the profile and the
-// credential of each account found once for the listing
+// List returns all configured providers in the profile, including disabled providers.
 func (s *service) List(ctx context.Context, request *providerv1.ListRequest) (*providerv1.ListResponse, error) {
 	live, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -104,7 +101,7 @@ func (s *service) List(ctx context.Context, request *providerv1.ListRequest) (*p
 		}
 		response.Providers = append(response.Providers, message)
 	}
-	// What new sessions start on: the settings that pick it, the provider's default model when the setting names none
+	// Populate primary provider and model for new sessions.
 	if providerKey, modelKey, ok := s.providers.Primary(); ok {
 		if id := strings.TrimSpace(cfg.GetString(providerKey)); id != "" {
 			response.PrimaryProvider, response.PrimaryModel = id, strings.TrimSpace(cfg.GetString(modelKey))
@@ -117,20 +114,17 @@ func (s *service) List(ctx context.Context, request *providerv1.ListRequest) (*p
 	return response, nil
 }
 
-// Whether a credential gives something a request signs in with: a key, a key minted for each request, or a signature
+// holds reports whether a credential supplies an API key, signing function, or token.
 func holds(credential credentials.Credential) bool {
 	return credential.APIKey != "" || credential.Sign != nil || credential.Token != nil
 }
 
-// Refusal of a provider the user turned off
+// off builds a Disabled error for a disabled provider.
 func off(instance provider.Instance) *provider.Disabled {
 	return &provider.Disabled{ID: instance.ID, Label: instance.Label()}
 }
 
-// Provider as a listing shows it: whether it is ready by the one test every screen and the agent use and why not, the account and the
-// credential that requests go out with now, the credential found outside its accounts, and each account, those the default profile lends
-// it after its own. Each credential read once in the look given. Every setting it shows is as the user wrote it, every ${NAME} kept, so a
-// page that saves one back keeps its references
+// message builds a Provider proto, preserving raw ${NAME} settings references for UI round-tripping.
 func (s *service) message(cfg *config.Config, instance provider.Instance, wired map[provider.APIMode]provider.Factory,
 	look *credentials.Look) *providerv1.Provider {
 	spec := instance.Spec
@@ -186,8 +180,7 @@ func (s *service) message(cfg *config.Config, instance provider.Instance, wired 
 	for _, name := range instance.Accounts {
 		message.Accounts = append(message.Accounts, s.account(instance, name, message.GetUsing(), look))
 	}
-	// The accounts a provider of a named profile with none of its own borrows are listed as those of the profile that keeps them, with
-	// the lender's choice among them, which is the one its requests take and its account verbs change
+	// Include accounts borrowed from the default profile along with the lender's selection settings.
 	if lender, ok := s.credentials.Lender(instance); ok {
 		message.Account, message.Pinned, message.Rotate = lender.Account, lender.Pinned, lender.Rotate
 		message.OnExhausted = lender.Settings.WrittenString(providerconfig.OnExhausted)
@@ -201,8 +194,7 @@ func (s *service) message(cfg *config.Config, instance provider.Instance, wired 
 	return message
 }
 
-// Address requests to the provider go to as a user reads it: the one its credential names, otherwise its own, each as the settings it was
-// read from write it
+// shownAddress returns the effective base URL preserving raw config variable references.
 func shownAddress(instance provider.Instance, credential credentials.Credential) string {
 	if credential.BaseURL != "" {
 		return instance.Address.Put(credential.Address.Put(credential.BaseURL))
@@ -210,7 +202,7 @@ func shownAddress(instance provider.Instance, credential credentials.Credential)
 	return instance.Address.Put(instance.Spec.BaseURL)
 }
 
-// Account that requests to the provider go out with now, empty for the credential outside its accounts and while it is not ready
+// inUse returns the active account name for instance, or empty if unready or external.
 func (s *service) inUse(instance provider.Instance, look *credentials.Look) string {
 	viewed, err := look.View(instance, "", "", s.transports.Factories())
 	if err != nil {
@@ -261,16 +253,13 @@ func (s *service) Specs(ctx context.Context, request *providerv1.SpecsRequest) (
 	return response, nil
 }
 
-// Longest the list of kinds waits to learn what is already on this computer for them, and how long what it learned stays good
+// Timeouts and cache TTL for host credential detection.
 const (
 	detectWait = 1500 * time.Millisecond
 	detectKeep = time.Minute
 )
 
-// What is found on this computer for each of the kinds, all looked for at once: looking for a cloud sign-in asks services that can take
-// seconds to say no, and the list of kinds does not wait for them. A kind still being looked for when the wait is over counts as not
-// found now, and what the look finds is kept for the next list. A kind a look is under way for already, started by a list before, is not
-// looked for again: this list waits for that look instead
+// detect probes host credentials concurrently across specs with caching and in-flight deduplication.
 func (s *service) detect(cfg *config.Config, specs []provider.Spec) []credentials.Credential {
 	type answer struct {
 		at    int
@@ -337,14 +326,12 @@ func (s *service) instance(ctx context.Context, profile, name string) (provider.
 	}
 	instance, ok := s.providers.Instance(cfg, name)
 	if !ok {
-		return instance, connect.NewError(connect.CodeNotFound, "The profile "+cfg.Profile()+" has no provider named "+name+".")
+		return instance, connect.NewError(connect.CodeNotFound, "Profile "+cfg.Profile()+" has no provider named "+name+".")
 	}
 	return instance, nil
 }
 
-// Provider of the profile by name, and the provider whose accounts its account verbs act on with the settings of the profile that keeps
-// them: the provider itself, or for one of a named profile that borrows the default profile's accounts, having none of its own, the
-// default profile's provider that lends them
+// holder resolves the requested provider and the owning provider for account mutations (borrowing from default if needed).
 func (s *service) holder(ctx context.Context, profile, name string) (asked, owner provider.Instance, cfg *config.Config, err error) {
 	asked, err = s.instance(ctx, profile, name)
 	if err != nil {
@@ -357,8 +344,7 @@ func (s *service) holder(ctx context.Context, profile, name string) (asked, owne
 	return asked, owner, owner.Settings.Config(), nil
 }
 
-// Profile that keeps the owner's accounts when it is another than the one the provider was asked of, which lends them; empty for the
-// provider's own
+// lentFrom returns the source profile name when accounts are borrowed from another profile.
 func lentFrom(asked, owner provider.Instance) string {
 	if from := owner.Settings.Profile(); from != "" && from != asked.Settings.Profile() {
 		return from
@@ -366,26 +352,22 @@ func lentFrom(asked, owner provider.Instance) string {
 	return ""
 }
 
-// Words that follow the title of an account another profile lends: of the profile it is kept in. Empty for an account of the provider's
-// own
+// lentOf formats a profile suffix for borrowed account descriptions.
 func lentOf(asked, owner provider.Instance) string {
 	if from := lentFrom(asked, owner); from != "" {
-		return " of the profile " + from
+		return " in profile " + from
 	}
 	return ""
 }
 
-// Account of the provider that keeps it as a listing shows it, naming the profile that keeps it when that profile lends it to the provider
-// asked of
+// shown builds an Account proto annotated with its source profile when borrowed.
 func (s *service) shown(asked, owner provider.Instance, name string, look *credentials.Look) *providerv1.Account {
 	message := s.account(owner, name, s.inUse(asked, look), look)
 	message.FromProfile = lentFrom(asked, owner)
 	return message
 }
 
-// Models the provider offers with what is known of each: their windows, prices and what they can do. With why it gave no list of its own
-// when it gave none. Refused while the provider is not ready, saying why. A provider turned off is never asked: nothing is answered for it
-// but why
+// Models returns available models, metadata, pricing, and account rate-limit windows for a provider.
 func (s *service) Models(ctx context.Context, request *providerv1.ModelsRequest) (*providerv1.ModelsResponse, error) {
 	instance, err := s.instance(ctx, request.GetProfile(), request.GetProvider())
 	if err != nil {
@@ -401,12 +383,12 @@ func (s *service) Models(ctx context.Context, request *providerv1.ModelsRequest)
 	if _, err := s.credentials.View(instance, "", "", s.transports.Factories()); err != nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
 	}
-	// Reading the list asks the provider, so it goes out as a request does, its sign-in renewed when due
+	// Build a full route so expired tokens are refreshed before querying the provider.
 	route, err := s.credentials.Route(ctx, instance, "", nil)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
 	}
-	// A picker over many providers asks for what is kept, which answers at once, and the listings without a fresh row are read behind it
+	// Cached requests return cached data immediately and warm stale catalogs in the background.
 	var catalog models.Catalog
 	kept := true
 	if request.GetCached() {
@@ -415,7 +397,7 @@ func (s *service) Models(ctx context.Context, request *providerv1.ModelsRequest)
 	} else {
 		catalog = s.models.Catalog(ctx, cfg, route, request.GetRefresh())
 	}
-	// What is known of each model is read in one reading of the profile
+	// Read model metadata from a consistent config snapshot.
 	cfg = cfg.Reading()
 	response := &providerv1.ModelsResponse{Models: catalog.IDs, Fallback: catalog.StandIn || !kept}
 	switch {
@@ -427,8 +409,7 @@ func (s *service) Models(ctx context.Context, request *providerv1.ModelsRequest)
 	for _, row := range catalog.Rows {
 		response.Details = append(response.Details, s.detail(cfg, route, row))
 	}
-	// What holds back the provider's accounts, for a picker to say: every account benched until a time, or each model no usable account
-	// can take until a time
+	// Attach active rate-limit windows so the model picker can display cooldown times.
 	limits := s.credentials.Limits(instance, catalog.IDs)
 	if !limits.Account.IsZero() {
 		response.AccountLimitedUntil = timestamppb.New(limits.Account)
@@ -441,8 +422,7 @@ func (s *service) Models(ctx context.Context, request *providerv1.ModelsRequest)
 	return response, nil
 }
 
-// detail returns what is known of one model of the provider's list: its window and output cap, its reasoning, what it can do and its
-// price, each read from the facts the catalog holds for it.
+// detail builds a Model proto with context window, output limit, capabilities, and pricing.
 func (s *service) detail(cfg *config.Config, route provider.Route, row models.CatalogRow) *providerv1.Model {
 	facts := row.Facts
 	detail := &providerv1.Model{Id: facts.ID, Note: row.Note, Context: int64(facts.Window), MaxOutput: int64(facts.MaxOutput),
@@ -460,9 +440,7 @@ func (s *service) detail(cfg *config.Config, route provider.Route, row models.Ca
 	return detail
 }
 
-// What the provider says the account in use may still spend, the reading remembered for its route, with what the provider answered as
-// JSON. A read that failed answers with the reading kept for the route while that one is fresh and says something of the account. A
-// provider turned off is never asked
+// Usage returns current account usage limits, falling back to a fresh cached reading if live fetch fails.
 func (s *service) Usage(ctx context.Context, request *providerv1.UsageRequest) (*providerv1.UsageResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -480,7 +458,7 @@ func (s *service) Usage(ctx context.Context, request *providerv1.UsageRequest) (
 			}
 		}
 		if name == "" {
-			return nil, connect.NewError(connect.CodeNotFound, "No connected provider in the profile "+cfg.Profile()+" reports remaining usage.")
+			return nil, connect.NewError(connect.CodeNotFound, "No connected provider in profile "+cfg.Profile()+" reports remaining usage.")
 		}
 	}
 	instance, err := s.instance(ctx, request.GetProfile(), name)
@@ -488,7 +466,7 @@ func (s *service) Usage(ctx context.Context, request *providerv1.UsageRequest) (
 		return nil, err
 	}
 	if instance.Spec.AccountUsage == nil {
-		return nil, connect.NewError(connect.CodeUnimplemented, instance.Label()+" can't say how much its accounts may still use.")
+		return nil, connect.NewError(connect.CodeUnimplemented, instance.Label()+" does not report account usage.")
 	}
 	if instance.Disabled {
 		return &providerv1.UsageResponse{}, nil
@@ -537,19 +515,18 @@ func (s *service) Remove(ctx context.Context, request *providerv1.RemoveRequest)
 	return &providerv1.RemoveResponse{Cleared: removed.Variables, Named: removed.Named, Said: said("Removed "+instance.Label()+".", removed)}, nil
 }
 
-// Removes the provider, then the model lists kept for it once it is gone, so a provider added later under its name asks its own server
+// remove deletes the provider and clears its cached model lists.
 func (s *service) remove(ctx context.Context, cfg *config.Config, id string) (provider.Removed, error) {
 	removed, err := s.providers.Remove(ctx, cfg, id)
 	if _, kept := s.providers.Instance(cfg, id); !kept {
 		if forgot := s.models.Forget(cfg, id); forgot != nil {
-			log.Warn().Str("provider", id).Err(forgot).Msg("The model lists kept for a removed provider could not be cleared")
+			log.Warn().Str("provider", id).Err(forgot).Msg("Failed to clear cached model lists for removed provider")
 		}
 	}
 	return removed, err
 }
 
-// said returns what a removal did in a sentence or two: the action, then every variable it cleared from the keys file, the sentences given
-// after it, and what referred to the removed item.
+// said formats a removal summary including cleared env vars and updated references.
 func said(done string, removed provider.Removed, after ...string) string {
 	if len(removed.Variables) > 0 {
 		done = strings.TrimSuffix(done, ".") + " and cleared " + strs.And(removed.Variables) + " from your keys file."
@@ -581,9 +558,7 @@ func (s *service) Rename(ctx context.Context, request *providerv1.RenameRequest)
 	return &providerv1.RenameResponse{Provider: s.message(cfg, renamed, s.transports.Factories(), s.credentials.Look())}, nil
 }
 
-// Gives the provider the address of its server. The credentials kept for another origin are never carried to the new one: a move with no
-// key given writes nothing and answers with the two addresses, so the key for the new one is asked first; a key given, the empty one
-// among them, drops them and keeps it in the account in use, saying what went
+// SetAddress updates a provider's base URL, requiring a key when moving to a new origin with bound credentials.
 func (s *service) SetAddress(ctx context.Context, request *providerv1.SetAddressRequest) (*providerv1.SetAddressResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -606,25 +581,24 @@ func (s *service) SetAddress(ctx context.Context, request *providerv1.SetAddress
 	}
 	after, ok := s.providers.Instance(cfg, instance.ID)
 	if !ok {
-		return nil, connect.NewError(connect.CodeInternal, "The address was saved, but icebath can't read "+instance.Label()+" back.")
+		return nil, connect.NewError(connect.CodeInternal, "Address saved, but failed to reload "+instance.Label()+".")
 	}
 	return &providerv1.SetAddressResponse{Provider: s.message(cfg, after, s.transports.Factories(), s.credentials.Look()),
 		Said: readdressed(cfg, instance, after, request.Key, done)}, nil
 }
 
-// What an address change did, in sentences a user reads: where the provider's requests go now, the credentials it dropped that were kept
-// for the old address with the variables it cleared and the accounts it removed for keeping nothing else, and where the key given went
+// readdressed formats a user-facing summary of an address change.
 func readdressed(cfg *config.Config, before, after provider.Instance, key *string, done provider.Readdressed) string {
 	label := after.Label()
 	address := after.Address.Put(after.Spec.BaseURL)
-	said := []string{label + " sends its requests to " + address + "."}
+	said := []string{label + " sends requests to " + address + "."}
 	if _, setting, ok := cfg.Setting(after.Settings.Key(providerconfig.BaseURL)); ok {
 		if source, variable := cfg.Source(setting); source == config.FromEnvironment {
-			said = []string{"The address is saved, but " + variable + " sets the one " + label + " uses, so its requests still go to " + address + "."}
+			said = []string{"Address saved, but " + variable + " overrides it for " + label + ", so requests still go to " + address + "."}
 		}
 	}
 	if len(done.Dropped) > 0 {
-		said = append(said, "Removed what was kept for "+before.Address.Put(before.Spec.BaseURL)+": "+strs.And(done.Dropped)+".")
+		said = append(said, "Removed credentials for "+before.Address.Put(before.Spec.BaseURL)+": "+strs.And(done.Dropped)+".")
 	}
 	if len(done.Variables) > 0 {
 		said = append(said, "Cleared "+strs.And(done.Variables)+" from your keys file.")
@@ -634,9 +608,9 @@ func readdressed(cfg *config.Config, before, after provider.Instance, key *strin
 		for i, name := range done.Accounts {
 			titles[i] = before.AccountTitle(name)
 		}
-		line := "Removed the account " + titles[0] + ", which kept nothing else."
+		line := "Removed account " + titles[0] + ", which did not have any other credentials."
 		if len(titles) > 1 {
-			line = "Removed the accounts " + strs.And(titles) + ", which kept nothing else."
+			line = "Removed accounts " + strs.And(titles) + ", which did not have any other credentials."
 		}
 		switch {
 		case len(done.Named) == 0:
@@ -657,16 +631,15 @@ func readdressed(cfg *config.Config, before, after provider.Instance, key *strin
 			}
 		}
 		if taker != "" {
-			said = append(said, "The new key is kept in the account "+after.AccountTitle(taker)+".")
+			said = append(said, "Saved the new key to account "+after.AccountTitle(taker)+".")
 		}
 	case len(done.Dropped) > 0:
-		said = append(said, label+" keeps no key for "+address+". Connect one in /providers when the server asks for one.")
+		said = append(said, label+" has no key for "+address+". Add a key in /providers if required by the server.")
 	}
 	return strings.Join(said, " ")
 }
 
-// Turns the provider on or off. One turned off keeps its settings and accounts, and nothing sends it requests or asks it for models until
-// it is turned on again; a setting that picks it for new sessions is said to
+// SetEnabled enables or disables a provider while preserving its settings and accounts.
 func (s *service) SetEnabled(ctx context.Context, request *providerv1.SetEnabledRequest) (*providerv1.SetEnabledResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -680,18 +653,17 @@ func (s *service) SetEnabled(ctx context.Context, request *providerv1.SetEnabled
 	var said []string
 	switch {
 	case instance.Disabled != on && on:
-		return &providerv1.SetEnabledResponse{Said: label + " is on already."}, nil
+		return &providerv1.SetEnabledResponse{Said: label + " is already enabled."}, nil
 	case instance.Disabled != on:
-		said = []string{label + " is off already."}
+		said = []string{label + " is already disabled."}
 	default:
 		if err := s.providers.SetEnabled(cfg, instance.ID, on); err != nil {
 			return nil, refusal(err)
 		}
 		if on {
-			return &providerv1.SetEnabledResponse{Said: label + " is on, so requests and model lists use it again."}, nil
+			return &providerv1.SetEnabledResponse{Said: label + " is now enabled and available for requests and model lists."}, nil
 		}
-		said = []string{label + " is off. It keeps its settings and accounts, and nothing sends it requests or asks it for models until you " +
-			"turn it on again."}
+		said = []string{label + " is disabled. Its settings and accounts are preserved, and requests and model lists will skip it until re-enabled."}
 	}
 	if note := s.offNote(cfg, instance); note != "" {
 		said = append(said, note)
@@ -699,8 +671,7 @@ func (s *service) SetEnabled(ctx context.Context, request *providerv1.SetEnabled
 	return &providerv1.SetEnabledResponse{Said: strings.Join(said, " ")}, nil
 }
 
-// What turning the provider off leaves to do: the settings that still pick it for new sessions or for a feature's own requests, which
-// take no requests from it while it is off. Empty when none names it
+// offNote warns about settings that still reference a disabled provider.
 func (s *service) offNote(cfg *config.Config, instance provider.Instance) string {
 	var keys, naming []string
 	if key, _, ok := s.providers.Primary(); ok && key != "" {
@@ -725,15 +696,12 @@ func (s *service) offNote(cfg *config.Config, instance provider.Instance) string
 	case 0:
 		return ""
 	case 1:
-		return naming[0] + " still names " + instance.Label() + ". Pick another provider there, or with /model for new sessions."
+		return naming[0] + " still references " + instance.Label() + ". Pick another provider there, or run /model for new sessions."
 	}
-	return strs.And(naming) + " still name " + instance.Label() + ". Pick another provider there, or with /model for new sessions."
+	return strs.And(naming) + " still reference " + instance.Label() + ". Pick another provider there, or run /model for new sessions."
 }
 
-// Saves a model of the provider as the model new sessions of the profile start on: checked as /model checks a model, refused when the
-// settings never allow it or when the guards warn of it and the pick carries no confirmation of them, and written with the provider to
-// the two settings that keep the choice, in one write of the settings file. A confirmed pick counts as accepted for good, as the
-// profile's model runs where nobody is asked
+// SetPrimary sets the default provider and model for new sessions after validating model guards.
 func (s *service) SetPrimary(ctx context.Context, request *providerv1.SetPrimaryRequest) (*providerv1.SetPrimaryResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -745,7 +713,7 @@ func (s *service) SetPrimary(ctx context.Context, request *providerv1.SetPrimary
 	}
 	providerKey, modelKey, ok := s.providers.Primary()
 	if !ok || providerKey == "" || modelKey == "" {
-		return nil, connect.NewError(connect.CodeUnimplemented, "No plugin keeps the model new sessions start on, so the pick can't be saved.")
+		return nil, connect.NewError(connect.CodeUnimplemented, "No plugin stores the default model for new sessions, so the selection cannot be saved.")
 	}
 	if instance.Disabled {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, off(instance).Error())
@@ -754,7 +722,7 @@ func (s *service) SetPrimary(ctx context.Context, request *providerv1.SetPrimary
 	if err := s.checkModel(ctx, cfg, instance, model); err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
 	}
-	// The pick is judged on the route the guards judged it on when they were asked, so a confirmation made then carries over
+	// Evaluate guards against the same route used during confirmation.
 	viewed, _ := s.credentials.View(instance, model, "", nil)
 	g := s.models.Guards(ctx, cfg, models.Pick{Route: viewed.Route})
 	noted := ""
@@ -771,7 +739,7 @@ func (s *service) SetPrimary(ctx context.Context, request *providerv1.SetPrimary
 		if err := s.models.Allow(cfg, g); err != nil {
 			return nil, refusal(err)
 		}
-		noted = " icebath won't ask about " + model + " again because it is the profile's model."
+		noted = " icebath will not prompt about " + model + " again because it is the profile default."
 	}
 	values := map[string]any{providerKey: instance.ID, modelKey: model}
 	for _, key := range slices.Sorted(maps.Keys(values)) {
@@ -782,12 +750,10 @@ func (s *service) SetPrimary(ctx context.Context, request *providerv1.SetPrimary
 	if err := cfg.SetAll(values); err != nil {
 		return nil, refusal(err)
 	}
-	return &providerv1.SetPrimaryResponse{Said: "New sessions start on " + model + " of " + instance.Label() + "." + noted}, nil
+	return &providerv1.SetPrimaryResponse{Said: "New sessions will start on " + model + " via " + instance.Label() + "." + noted}, nil
 }
 
-// Signs the profile out of a provider: its account in use, or every account and every credential it finds outside them, and the settings
-// that pick it for new sessions. A provider of a named profile left with no account of its own uses the default profile's accounts, which
-// is said, as only a sign-out there removes them
+// SignOut signs out of a provider's active account or all accounts, noting borrowed default-profile accounts if applicable.
 func (s *service) SignOut(ctx context.Context, request *providerv1.SignOutRequest) (*providerv1.SignOutResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -803,9 +769,9 @@ func (s *service) SignOut(ctx context.Context, request *providerv1.SignOutReques
 		if lender, lends := s.credentials.Lender(after); lends {
 			from := lender.Settings.Profile()
 			if borrowed {
-				out.Said += " " + after.Label() + " still uses the accounts of the profile " + from + ". Sign out there to remove them."
+				out.Said += " " + after.Label() + " still uses accounts from profile " + from + ". Sign out there to remove them."
 			} else {
-				out.Said += " " + after.Label() + " now uses the accounts of the profile " + from + ", as this profile keeps none. Sign out there to " +
+				out.Said += " " + after.Label() + " now uses accounts from profile " + from + " because this profile has no accounts. Sign out there to " +
 					"remove them."
 			}
 		}
@@ -813,9 +779,7 @@ func (s *service) SignOut(ctx context.Context, request *providerv1.SignOutReques
 	return &providerv1.SignOutResponse{Said: out.Said, Cleared: out.Cleared, Reset_: out.Reset}, nil
 }
 
-// Provider of the profile a sign-out names, as the sign-out finds it, those turned off among them: the one with the name as its id,
-// otherwise the first of the kind the name or an alias of a kind names. With no name, the one the first setting keeping a choice of
-// provider names
+// signingOut resolves the provider targeted by a sign-out request.
 func (s *service) signingOut(cfg *config.Config, name string) (provider.Instance, bool) {
 	var names []string
 	if name = strings.TrimSpace(name); name != "" {
@@ -852,8 +816,7 @@ func (s *service) signingOut(cfg *config.Config, name string) (provider.Instance
 	return provider.Instance{}, false
 }
 
-// Source of the credential from outside its accounts the provider still finds, by the variable or the program it names, the way a provider
-// leaves one out: without the secret store that supplied the variable. Empty for none
+// outside returns the raw source name of an active external credential, or empty if none.
 func (s *service) outside(instance provider.Instance) string {
 	found, ok := s.credentials.Credential(credentials.Outside(instance))
 	if !ok || !holds(found) {
@@ -862,11 +825,7 @@ func (s *service) outside(instance provider.Instance) string {
 	return credentials.SourceName(found.Source)
 }
 
-// Keeps a credential in an account of the provider, the account named, the one that signs in as the same identity, or a new one. An
-// account of the default profile the provider borrows is connected again where that profile keeps it. The account takes the credential in
-// place of the one it kept and of every limit and refusal that one ran into. A key is tried against the provider's list of models and a
-// sign-in of another program is looked for where the server runs; one refused puts the provider and the profile's keys file back as they
-// were. A provider turned off is never asked
+// Connect saves and verifies credentials on a provider account, rolling back on failure.
 func (s *service) Connect(ctx context.Context, request *providerv1.ConnectRequest) (*providerv1.ConnectResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -880,7 +839,7 @@ func (s *service) Connect(ctx context.Context, request *providerv1.ConnectReques
 	for name, text := range request.GetFields() {
 		var value any
 		if err := yaml.Unmarshal([]byte(text), &value); err != nil {
-			return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Sprintf("The value given for %s can't be read: %s.", name,
+			return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Sprintf("Cannot parse value for %s: %s.", name,
 				strings.TrimPrefix(err.Error(), "yaml: ")))
 		}
 		fields[name] = value
@@ -901,19 +860,19 @@ func (s *service) Connect(ctx context.Context, request *providerv1.ConnectReques
 	}
 	kept, ok := s.providers.Instance(cfg, instance.ID)
 	if !ok || !slices.Contains(kept.Accounts, name) {
-		return nil, connect.NewError(connect.CodeInternal, "The account was kept, but icebath can't read it back.")
+		return nil, connect.NewError(connect.CodeInternal, "Account saved, but failed to reload it.")
 	}
 	instance = kept
 	if lentFrom(asked, instance) == "" {
 		asked = instance
 	}
-	// The new credential of an account is not held to what its old one ran into: the account starts again with no limit and no refusal
+	// Reset cached limits and errors when reconnecting an existing account.
 	if existed {
 		if _, err := s.credentials.Reset(credentials.Of(instance, name)); err != nil {
-			log.Warn().Str("provider", instance.ID).Str("account", name).Err(err).Msg("The limits of a connected account could not be cleared")
+			log.Warn().Str("provider", instance.ID).Str("account", name).Err(err).Msg("Failed to clear limits for reconnected account")
 		}
 	}
-	// A connection that is not kept leaves the provider and the profile's keys file as they were before it
+	// Roll back provider config and .env keys if validation fails.
 	refuse := func(code connect.Code, why string) (*providerv1.ConnectResponse, error) {
 		if err := settings.Replace(before); err != nil {
 			return nil, err
@@ -923,15 +882,14 @@ func (s *service) Connect(ctx context.Context, request *providerv1.ConnectReques
 		}
 		return nil, connect.NewError(code, why)
 	}
-	// The sign-in of another program is read where the server runs, with the account's own environment, which may not be where the user
-	// asked for it: an account that would use one the server does not find is not kept
+	// Verify external program credentials exist on the server host.
 	look := s.credentials.Look()
 	if program, _ := fields[providerconfig.Program].(string); strings.TrimSpace(program) != "" {
 		if missing := look.Missing(credentials.Of(instance, name)); missing != "" {
 			return refuse(connect.CodeFailedPrecondition, missing)
 		}
 	}
-	// A key is kept only once the provider takes it: its list of models is asked for with the new account
+	// Validate API keys against the provider's model list.
 	keyed := fields[providerconfig.APIKeyField] != nil || fields[providerconfig.KeyEnv] != nil || fields[providerconfig.KeyCmd] != nil
 	switch {
 	case instance.Disabled:
@@ -947,8 +905,7 @@ func (s *service) Connect(ctx context.Context, request *providerv1.ConnectReques
 	return &providerv1.ConnectResponse{Account: s.shown(asked, instance, name, look)}, nil
 }
 
-// restoreKeys puts the profile's keys file back as it was before a connection that is not kept: each variable the connection saved or
-// changed takes its old value again, one it added goes, and one it cleared comes back
+// restoreKeys restores .env variables to their state prior to a rolled-back Connect.
 func restoreKeys(cfg *config.Config, before map[string]string) error {
 	now := cfg.Dotenv()
 	var errs []error
@@ -969,8 +926,7 @@ func restoreKeys(cfg *config.Config, before map[string]string) error {
 	return errors.Join(errs...)
 }
 
-// keyRefused asks the provider for its list of models with the account's key, and says why when it refused the key, could not be reached,
-// or the account can't take a request. A provider with no list to ask for, or one that answered in any other way, takes the key.
+// keyRefused tests an account's API key against the provider's model list and returns an error reason if rejected.
 func (s *service) keyRefused(ctx context.Context, cfg *config.Config, instance provider.Instance, account string) string {
 	route, err := s.through(ctx, instance, account)
 	if err != nil {
@@ -982,8 +938,7 @@ func (s *service) keyRefused(ctx context.Context, cfg *config.Config, instance p
 	return ""
 }
 
-// Route of a request to the provider with the account alone, whichever account the provider's choice would take, for a check of the
-// credential just kept in it. An error saying why when that account can't take a request now
+// through builds a route pinned to a single account for credential validation.
 func (s *service) through(ctx context.Context, instance provider.Instance, account string) (provider.Route, error) {
 	alone := instance
 	alone.Accounts, alone.Account, alone.Pinned, alone.Rotate = []string{account}, account, true, false
@@ -995,13 +950,12 @@ func (s *service) through(ctx context.Context, instance provider.Instance, accou
 		if missing := s.credentials.Missing(credentials.Of(instance, account)); missing != "" {
 			return route, errors.New(missing)
 		}
-		return route, fmt.Errorf("%s can't send requests with the account %s now.", instance.Label(), instance.AccountTitle(account))
+		return route, fmt.Errorf("%s cannot send requests with account %s right now.", instance.Label(), instance.AccountTitle(account))
 	}
 	return route, nil
 }
 
-// Account of the provider that signs in as the identity, which a sign-in as the same one connects again rather than adding a second;
-// empty for none or no identity
+// signedAs finds an existing account with the same identity to update in place.
 func (s *service) signedAs(instance provider.Instance, identity string) string {
 	if identity = strings.TrimSpace(identity); identity == "" {
 		return ""
@@ -1026,10 +980,10 @@ func (s *service) RemoveAccount(ctx context.Context, request *providerv1.RemoveA
 	}
 	var after []string
 	if from := lentFrom(asked, owner); from != "" {
-		after = []string{"It was an account of the profile " + from + ", which this profile uses."}
+		after = []string{"This account belonged to profile " + from + ", which this profile uses."}
 	}
 	return &providerv1.RemoveAccountResponse{Cleared: removed.Variables, Named: removed.Named,
-		Said: said("Removed the account "+title+".", removed, after...)}, nil
+		Said: said("Removed account "+title+".", removed, after...)}, nil
 }
 
 func (s *service) UseAccount(ctx context.Context, request *providerv1.UseAccountRequest) (*providerv1.UseAccountResponse, error) {
@@ -1054,11 +1008,11 @@ func (s *service) SetTurns(ctx context.Context, request *providerv1.SetTurnsRequ
 	title := owner.AccountTitle(request.GetAccount()) + lentOf(asked, owner)
 	switch {
 	case request.GetOn() && owner.Rotate:
-		return &providerv1.SetTurnsResponse{Said: title + " now takes turns."}, nil
+		return &providerv1.SetTurnsResponse{Said: title + " is now in rotation."}, nil
 	case request.GetOn():
-		return &providerv1.SetTurnsResponse{Said: title + " takes turns once " + owner.Label() + " uses Take turns."}, nil
+		return &providerv1.SetTurnsResponse{Said: title + " will rotate once " + owner.Label() + " uses rotation."}, nil
 	}
-	return &providerv1.SetTurnsResponse{Said: title + " no longer takes turns."}, nil
+	return &providerv1.SetTurnsResponse{Said: title + " is no longer in rotation."}, nil
 }
 
 func (s *service) SetOutside(ctx context.Context, request *providerv1.SetOutsideRequest) (*providerv1.SetOutsideResponse, error) {
@@ -1070,7 +1024,7 @@ func (s *service) SetOutside(ctx context.Context, request *providerv1.SetOutside
 	if err != nil {
 		return nil, err
 	}
-	// A source is turned by the variable or program it names, whichever store supplied the variable
+	// Strip secret-store annotations when resolving the source name.
 	source := credentials.SourceName(request.GetSource())
 	if _, err := s.providers.SetOutside(cfg, instance.ID, source, request.GetOn()); err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
@@ -1080,7 +1034,7 @@ func (s *service) SetOutside(ctx context.Context, request *providerv1.SetOutside
 		what = credentials.Words(credentials.Credential{Origin: credentials.Environment, Source: source})
 	}
 	if request.GetOn() {
-		return &providerv1.SetOutsideResponse{Said: instance.Label() + " uses " + what + " again."}, nil
+		return &providerv1.SetOutsideResponse{Said: instance.Label() + " now uses " + what + "."}, nil
 	}
 	return &providerv1.SetOutsideResponse{Said: instance.Label() + " no longer uses " + what + "."}, nil
 }
@@ -1098,7 +1052,7 @@ func (s *service) SetOffered(ctx context.Context, request *providerv1.SetOffered
 		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
 	}
 	if request.GetOn() {
-		return &providerv1.SetOfferedResponse{Said: instance.Label() + " is listed in the model list."}, nil
+		return &providerv1.SetOfferedResponse{Said: instance.Label() + " is now shown in the model picker."}, nil
 	}
-	return &providerv1.SetOfferedResponse{Said: instance.Label() + " is no longer listed in the model list."}, nil
+	return &providerv1.SetOfferedResponse{Said: instance.Label() + " is now hidden from the model picker."}, nil
 }

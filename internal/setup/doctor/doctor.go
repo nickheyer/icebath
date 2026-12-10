@@ -14,8 +14,7 @@ type checks struct {
 	setup *setup.Setup
 }
 
-// Registers the check of the first run: what icebath needs that the profile has not set up, said in words for a server nobody watches,
-// and a first run left half way
+// Register registers doctor checks for unconfigured required setup steps and incomplete setup runs.
 func Register(host *doctor.Doctor, st *setup.Setup) {
 	host.Register(checks{setup: st})
 }
@@ -24,42 +23,41 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 	return []doctor.Check{{Name: "setup.steps", Title: "First run", Area: doctor.AreaSettings, Order: 5, Run: c.steps}}
 }
 
-// Each step icebath needs that is not set up, with what its feature found and how to set it up. Then a first run that started and was left
-// before its end
+// steps reports missing required setup steps and unreadable or incomplete setup progress.
 func (c checks) steps(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	plan := c.setup.Plan(ctx, cfg)
 	var out []doctor.Finding
 	for _, step := range plan.Needs {
-		out = append(out, doctor.Finding{Status: doctor.Fail, Text: step.Title + " is not set up, so the agent can't reply",
+		out = append(out, doctor.Finding{Status: doctor.Fail, Text: step.Title + " is not configured, so the agent cannot reply",
 			Detail: strings.TrimSuffix(step.Found.Said, "."), Key: "needs:" + step.ID,
-			Fix: "Type /setup " + step.ID + " in icebath to set it up, or open " + where(step) + "."})
+			Fix: "Run /setup " + step.ID + " in icebath, or open " + where(step) + "."})
 	}
 	progress, err := c.setup.Progress(cfg)
 	switch {
 	case err != nil:
-		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The setup progress file is unreadable", Detail: doctor.Said(err),
-			Key: "progress", Fix: "Type /setup again in icebath to start the first run over.",
+		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Setup progress file is unreadable", Detail: doctor.Said(err),
+			Key: "progress", Fix: "Run /setup again in icebath to restart setup.",
 			Repair: func(ctx context.Context) (string, error) {
 				if _, _, err := c.setup.Mark(ctx, cfg, setup.MarkAgain, ""); err != nil {
 					return "", err
 				}
-				return "The first run starts over the next time icebath opens.", nil
+				return "First-run setup will restart next time icebath opens.", nil
 			}})
 	case !progress.Started.IsZero() && progress.Finished.IsZero() && len(plan.Left()) > 0:
 		var left []string
 		for _, row := range plan.Left() {
 			left = append(left, row.Step.Title)
 		}
-		out = append(out, doctor.Finding{Status: doctor.Note, Text: "The first run was left before its end", Detail: strings.Join(left, ", "),
-			Key: "unfinished", Fix: "Type /setup in icebath to continue where you stopped, or /setup finish to end it."})
+		out = append(out, doctor.Finding{Status: doctor.Note, Text: "First-run setup is incomplete", Detail: strings.Join(left, ", "),
+			Key: "unfinished", Fix: "Run /setup in icebath to continue, or /setup finish to complete it."})
 	}
 	if len(out) == 0 {
-		out = append(out, doctor.Finding{Status: doctor.Good, Text: "Everything icebath needs is set up"})
+		out = append(out, doctor.Finding{Status: doctor.Good, Text: "All required setup steps are configured"})
 	}
 	return out, nil
 }
 
-// Where the page of a step is, as a user finds it
+// where returns the user-facing command or settings path for step.
 func where(step firstrun.Step) string {
 	switch {
 	case step.Slash != "":

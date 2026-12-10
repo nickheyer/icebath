@@ -26,15 +26,14 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// liveOverrides keeps the endpoint that /browser connect published for each profile, and a count of the publishes for each profile
+// liveOverrides stores the endpoint published by /browser connect per profile along with a publication counter.
 type liveOverrides struct {
 	mu          sync.Mutex
 	urls        map[string]liveEndpoint
 	generations map[string]int
 }
 
-// liveEndpoint is the endpoint that a profile's browser tools drive in used, and the address a user sees in shown: the settings text with
-// its ${NAME} references when the endpoint came from the settings
+// liveEndpoint stores the effective CDP URL in used and the display form in shown (preserving ${NAME} references from settings).
 type liveEndpoint struct {
 	used, shown string
 }
@@ -45,15 +44,14 @@ func (l *liveOverrides) get(profile string) string {
 	return l.urls[profile].used
 }
 
-// shown returns the endpoint address that a user sees for the profile, and an empty string when the profile has no live endpoint
+// shown returns the display endpoint address for profile, or "" if none is set.
 func (l *liveOverrides) shown(profile string) string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.urls[profile].shown
 }
 
-// set publishes the live endpoint for the profile and the address a user sees for it, clears the live endpoint when endpoint is empty, and
-// counts one more publish for the profile
+// set records or clears the live endpoint and display address for profile and increments its generation counter.
 func (l *liveOverrides) set(profile, endpoint, shown string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -76,28 +74,23 @@ func (l *liveOverrides) generation(profile string) int {
 
 var hostPortOnly = regexp.MustCompile(`^wss?://[^/]+:\d+/?$`)
 
-// The blanks of the three address patterns are Python's, which end an address: an address written after a no-break space or a vertical
-// tab is an address of its own, never part of the query, fragment, user info or path segment before it
+// The character classes below mirror Python whitespace rules so spaces like NBSP or vertical tab delimit URLs.
 var (
-	// queried matches an address with a query: the scheme, the host, the path, the query and the fragment
+	// queried matches URLs with a query string and optional fragment.
 	queried = regexp.MustCompile(`(https?|wss?|ftp)://([^` + strs.SpaceClass + `/?#]+)([^` + strs.SpaceClass + `?#]*)\?([^` +
 		strs.SpaceClass + `#]+)(#[^` + strs.SpaceClass + `]*)?`)
-	// passworded matches the scheme, the user name and the password in an address with user info
+	// passworded matches URL userinfo containing a username and password.
 	passworded = regexp.MustCompile(`(https?|wss?|ftp)://([^/` + strs.SpaceClass + `:@]+):([^/` + strs.SpaceClass + `@]+)@`)
-	// longSegment matches a path segment with 32 characters or more, together with the slash before it
+	// longSegment matches a path segment of 32 or more characters with its leading slash.
 	longSegment = regexp.MustCompile(`/[^/` + strs.SpaceClass + `?#'"<>]{32,}`)
-	// targetID matches a DevTools target id: a UUID or 32 hex digits
+	// targetID matches a DevTools target ID (UUID or 32 hex characters).
 	targetID = regexp.MustCompile(`^(?:[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}|[0-9A-Fa-f]{32})$`)
-	// targetKind matches the /devtools/<kind> path that comes before a DevTools target id
+	// targetKind matches the /devtools/<kind> prefix preceding a DevTools target ID.
 	targetKind = regexp.MustCompile(`/devtools/[a-z_]+$`)
 )
 
-// redactEndpoint returns an endpoint text that is safe to show or log, such as a signed address for a cloud session or a failure that
-// repeats one. The text first loses every value held for the profile, those the vault filled and those its secret sources applied, and
-// then every credential shape the redaction knows, assignments included, unless the profile turned its redaction off. Whatever the
-// profile says, every address in the text then loses the value of each credential query parameter, each path segment with 32 characters
-// or more other than a DevTools target id or a host, and the password in its user info, because a cloud browser takes its key in any of
-// them
+// redactEndpoint strips stored secrets, credential patterns, query token values, long path segments (excluding target IDs and hosts), and
+// userinfo passwords from text.
 func redactEndpoint(cfg *config.Config, text string) string {
 	text = redact.Text(cfg.Profile(), text, redact.Mode{Off: !cfg.GetBool(toolsconfig.RedactSecrets)})
 	if text == "" {
@@ -110,9 +103,7 @@ func redactEndpoint(cfg *config.Config, text string) string {
 	return passworded.ReplaceAllString(pathTokens(text), "${1}://${2}:***@")
 }
 
-// pathTokens returns the text with each path segment of 32 characters or more replaced by ***, the slash before it kept, as a CDP gateway
-// may carry its key in the path. A run right after the :// of an address is its host and stays, and so does a DevTools target id, a UUID
-// or 32 hex digits after /devtools/<kind>/ that runs up to the next delimiter
+// pathTokens replaces path segments of 32+ characters with ***, preserving hosts and DevTools target IDs.
 func pathTokens(text string) string {
 	var out strings.Builder
 	last := 0
@@ -132,9 +123,7 @@ func pathTokens(text string) string {
 	return out.String()
 }
 
-// said returns the text with the user's own browser address in the form that the settings write. When browser.cdp_url refers to a
-// variable, each place in the text with the address that the reference gives, or with its host and port, gets the written form instead,
-// so no log line or message shows the variable value. Every other address stays unchanged
+// said replaces expanded browser.cdp_url addresses and hosts in text with their configured ${NAME} display form.
 func (r *registrant) said(cfg *config.Config, text string) string {
 	raw, shown := r.overrideRaw(cfg), r.shownRaw(cfg)
 	if raw == "" || shown == "" || shown == raw {
@@ -147,14 +136,12 @@ func (r *registrant) said(cfg *config.Config, text string) string {
 	return text
 }
 
-// sayer returns echo as a function for the profile settings, for code that only takes a function: the endpoint discovery, the supervisor
-// and the browser_exec connection mask each endpoint text they log or answer with through it
+// sayer returns a redaction helper bound to cfg for discovery, the supervisor, and browser_exec.
 func (r *registrant) sayer(cfg *config.Config) func(string) string {
 	return func(text string) string { return r.echo(cfg, text) }
 }
 
-// hostOf returns the host and port in an address: the text after its scheme up to its path, without the user info before the host. The
-// text starts at the beginning when the address has no scheme
+// hostOf returns the host and port portion of an address, excluding scheme, userinfo, and path.
 func hostOf(address string) string {
 	_, rest, found := strings.Cut(address, "://")
 	if !found {
@@ -167,10 +154,7 @@ func hostOf(address string) string {
 	return host
 }
 
-// resolveCDP returns the endpoint as a concrete websocket address. For a debugging port or a bare host and port, it asks /json/version in
-// the environment, which is usually the profile environment, so the profile proxy reaches the endpoint unless it is on this machine.
-// said masks an endpoint text for the log and gives the user's own browser address in the form the settings write it (the registrant's
-// sayer)
+// resolveCDP resolves a debugging port or host:port endpoint to a concrete WebSocket URL via /json/version.
 func resolveCDP(ctx context.Context, env httpx.Env, endpoint string, said func(string) string) string {
 	raw := strings.TrimSpace(endpoint)
 	if raw == "" {
@@ -207,9 +191,7 @@ func resolveCDP(ctx context.Context, env httpx.Env, endpoint string, said func(s
 	return ws
 }
 
-// versioned returns the /json/version address for a discovery root. A root with a path that ends in /json/version stays unchanged, and
-// any other root gets /json/version at the end of its path, before its query and fragment, because a cloud browser may take its key in
-// the query
+// versioned appends /json/version to root's path before any query or fragment.
 func versioned(root string) string {
 	path, rest := root, ""
 	if i := strings.IndexAny(root, "?#"); i >= 0 {
@@ -221,9 +203,7 @@ func versioned(root string) string {
 	return path + rest
 }
 
-// webSocketURL returns webSocketDebuggerUrl from the /json/version answer, asked in the environment. The address may carry a cloud
-// browser key in its user info, path or query, so the client follows redirects with httpx.Redirect, which keeps the key, the Referer and
-// every credential header on the first origin, and a failure gives only the scheme, host and port for the address
+// webSocketURL fetches webSocketDebuggerUrl from /json/version while keeping credentials on the initial origin.
 func webSocketURL(ctx context.Context, env httpx.Env, version string) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, version, nil)
 	if err != nil {
@@ -251,8 +231,7 @@ func webSocketURL(ctx context.Context, env httpx.Env, version string) (string, e
 	return strings.TrimSpace(payload.WebSocketDebuggerURL), nil
 }
 
-// keyless returns the scheme, host and port in an address, without the user info, path, query and fragment, where a cloud browser may
-// carry its key. It returns "the browser address" for an address that does not parse
+// keyless strips userinfo, path, query, and fragment from address, returning "the browser address" if invalid.
 func keyless(address string) string {
 	parsed, err := url.Parse(address)
 	if err != nil || parsed.Host == "" {
@@ -261,8 +240,7 @@ func keyless(address string) string {
 	return parsed.Scheme + "://" + parsed.Host
 }
 
-// unkeyed returns the failure with the address in its *url.Error cut to the scheme, host and port (keyless), because Go writes the
-// full address into that error
+// unkeyed redacts the URL stored inside a *url.Error down to scheme, host, and port.
 func unkeyed(err error) error {
 	if failed, ok := errors.AsType[*url.Error](err); ok {
 		failed.URL = keyless(failed.URL)
@@ -270,7 +248,7 @@ func unkeyed(err error) error {
 	return err
 }
 
-// tcpOpen reports whether a TCP connection to the host and port opens in time
+// tcpOpen reports whether a TCP connection to host:port succeeds within timeout.
 func tcpOpen(host string, port int, timeout time.Duration) bool {
 	conn, err := httpx.Dialing(&net.Dialer{Timeout: timeout})(context.Background(), "tcp", net.JoinHostPort(strings.Trim(host, "[]"), strconv.Itoa(port)))
 	if err != nil {
@@ -280,9 +258,7 @@ func tcpOpen(host string, port int, timeout time.Duration) bool {
 	return true
 }
 
-// debugReady reports whether the address on this machine exposes a DevTools endpoint that answers, asked without a proxy. An address on
-// another machine never counts. The probe never follows a redirect: a DevTools endpoint never redirects, and the transport has no
-// proxy, so a redirect off this machine would skip the profile proxy
+// debugReady reports whether a local loopback DevTools endpoint responds without following redirects.
 func debugReady(ctx context.Context, raw string, timeout time.Duration) bool {
 	if !strings.Contains(raw, "://") {
 		raw = "http://" + raw
@@ -328,8 +304,7 @@ func debugReady(ctx context.Context, raw string, timeout time.Duration) bool {
 	return false
 }
 
-// discoverLocal returns the first loopback address on the port that speaks CDP, and tries IPv4 first because a squatter on one loopback
-// can push Chrome onto the other. It returns an empty string when neither loopback speaks CDP
+// discoverLocal returns the first loopback address on port responding to CDP, trying IPv4 before IPv6.
 func discoverLocal(ctx context.Context, port int, timeout time.Duration) string {
 	for _, host := range []string{"127.0.0.1", "[::1]"} {
 		u := fmt.Sprintf("http://%s:%d", host, port)
@@ -340,7 +315,7 @@ func discoverLocal(ctx context.Context, port int, timeout time.Duration) string 
 	return ""
 }
 
-// portInUse reports whether either loopback accepts TCP on the port
+// portInUse reports whether either IPv4 or IPv6 loopback accepts TCP connections on port.
 func portInUse(port int, timeout time.Duration) bool {
 	return tcpOpen("127.0.0.1", port, timeout) || tcpOpen("::1", port, timeout)
 }

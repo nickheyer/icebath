@@ -11,8 +11,7 @@ func Register(host *backup.Backup) {
 	host.Register(kept{})
 }
 
-// Keeps excludes the tokenizers downloaded into the shared profile folder from every backup: they are downloaded again when a model
-// needs a tokenizer, and checked against their publishers' digests
+// Keeps excludes the shared tokenizer cache from backups because files can be re-downloaded and checksum-verified.
 func (kept) Keeps(*config.Config) []backup.Kept {
 	return []backup.Kept{{Path: "cache/tokenizers", Shared: true, Kind: backup.Never, Title: "Tokenizers"}}
 }

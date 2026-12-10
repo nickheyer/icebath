@@ -11,7 +11,7 @@ func registerBackup(registry *backup.Registry) {
 	registry.Register(kept{})
 }
 
-// The values 1Password supplied, cached for a while, which no backup carries off: they are read from 1Password again
+// Keeps excludes the 1Password secret cache from backups because cached values are re-fetched from 1Password.
 func (kept) Keeps(*config.Config) []backup.Kept {
 	return []backup.Kept{{Path: "op_cache.json", Kind: backup.Never}}
 }

@@ -14,31 +14,23 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// Column is a table column: its title, how its cells align, its share of the spare width, and its rank among the columns that leave a
-// width too narrow for every column. A table never cuts a cell. Every column it shows is as wide as its widest cell and its title, and a
-// column that does not fit leaves whole.
+// Column configures a table column's title, flex weight, alignment, and drop priority when width is constrained.
 type Column struct {
 	Title string
-	// Flex is the column's share of the width that the shown columns leave spare. A column without a share is as wide as its widest cell
-	// or its title, whichever is wider.
+	// Flex specifies the column's share of remaining width; 0 sizes the column to its title or widest cell.
 	Flex int
-	// Right aligns the cells to the right, for numbers.
+	// Right right-aligns cell contents.
 	Right bool
-	// Rank orders the columns that leave when the width cannot fit every column at its natural width. The column with the lowest rank
-	// leaves first, and of two columns with one rank the later column leaves first, so a table without ranks loses its columns from the
-	// last toward the first. Zero is the default rank. A column that should leave before the default, such as a long free-text column, has
-	// a negative rank, and a column that should outlast the default has a positive rank. The first column, and every column ranked Stays,
-	// never leaves. A left column's cells are not lost: a list shows them first in the selected row's detail pane, and a static table shows
-	// them under each row (LeftCells).
+	// Rank controls column drop order when the table cannot fit all columns at natural width.
+	// Lower ranks drop first (right-to-left on ties); columns at index 0 or ranked Stays never drop.
+	// Dropped column values appear in detail panes or stacked below each row via LeftCells.
 	Rank int
 }
 
-// Stays is the rank for a column that never leaves, such as a list's name column after a mark column. A staying column wider than its
-// share of the width wraps its cells over more lines. The first column always stays.
+// Stays marks a column that is never dropped and instead wraps cell contents when narrowed.
 const Stays = math.MaxInt
 
-// Edit is the selected row's cell that is being typed into in place: its text with the caret at a rune offset, shown selected until the
-// first keystroke.
+// Edit describes an inline cell edit state with text, rune cursor offset, and initial-selection flag.
 type Edit struct {
 	Col      int
 	Text     string
@@ -46,20 +38,20 @@ type Edit struct {
 	Selected bool
 }
 
-// ColumnGap is the number of blank columns between two cells in a row.
+// ColumnGap is the number of space characters between adjacent table columns.
 const ColumnGap = 3
 
-// Titled reports whether any column has a title, so a table with these columns has a row of titles above its rows.
+// Titled reports whether any column defines a non-empty Title.
 func Titled(cols []Column) bool {
 	return slices.ContainsFunc(cols, func(c Column) bool { return c.Title != "" })
 }
 
-// Columns returns the columns fitted to cells width columns wide over the rows (Spread).
+// Columns computes a Layout fitting cols and rows within width cells.
 func Columns(cols []Column, rows [][]string, width int) Layout {
 	return Spread(cols, Natural(cols, rows), width)
 }
 
-// Widths returns the width of every cell.
+// Widths returns the display width in cells of each string in cells.
 func Widths(cells []string) []int {
 	out := make([]int, len(cells))
 	for i, cell := range cells {
@@ -68,8 +60,7 @@ func Widths(cells []string) []int {
 	return out
 }
 
-// Natural returns each column's natural width over the rows: its title's width in capitals or its widest cell's width, whichever is
-// larger.
+// Natural returns each column's natural width as the max of its uppercase title and widest cell.
 func Natural(cols []Column, rows [][]string) []int {
 	cells := make([][]int, len(rows))
 	for i, r := range rows {
@@ -78,9 +69,7 @@ func Natural(cols []Column, rows [][]string) []int {
 	return Widest(cols, cells)
 }
 
-// Widest returns each column's natural width from cell widths measured beforehand row by row: its title's width in capitals or its
-// widest cell's width, whichever is larger. A long table measures each cell once and lays its columns out again from those widths. The
-// title is measured in capitals because the titles row shows it that way, and a capital can be wider than its small letter.
+// Widest computes each column's natural width from pre-measured cell widths and uppercase column titles.
 func Widest(cols []Column, cells [][]int) []int {
 	widths := make([]int, len(cols))
 	for i, c := range cols {
@@ -94,22 +83,19 @@ func Widest(cols []Column, cells [][]int) []int {
 	return widths
 }
 
-// Layout is a table's columns fitted to a width.
+// Layout stores computed column X positions, widths, and dropped flags for a target table width.
 type Layout struct {
-	// Xs has each column's left edge, counted from the first cell, and Widths has its width. A column without width takes no room in a row,
-	// not even the gap before it, so the next column starts where it would have started. A column that left has no width, and neither has
-	// a column without a title, cells or a share of the spare width.
+	// Xs and Widths store each column's starting offset and width (0 for dropped or empty columns).
 	Xs, Widths []int
-	// Left marks the columns that left because the width cannot fit them. A column without a title or cells never counts as left.
+	// Left marks columns dropped due to insufficient width.
 	Left []bool
 }
 
-// Gone reports whether any column left the width.
+// Gone reports whether any column was dropped.
 func (l Layout) Gone() bool { return slices.Contains(l.Left, true) }
 
-// Spread fits the columns, at the natural widths that Natural or Widest gave them, into cells width columns wide. While the columns do not
-// fit, they leave whole one by one in rank order (Column.Rank). If the columns that stay are still wider than the width, their widest column
-// narrows until they fit and wraps its cells over more lines. The flex columns share the width that the columns leave spare. Which columns leave depends on the width and the natural widths only, so it is the same for every row.
+// Spread fits columns with natural widths into width cells by dropping non-Stays columns in Rank order,
+// narrowing remaining columns if still over budget, and distributing spare width across Flex columns.
 func Spread(cols []Column, natural []int, width int) Layout {
 	n := len(cols)
 	lay := Layout{Xs: make([]int, n), Widths: make([]int, n), Left: make([]bool, n)}
@@ -169,8 +155,7 @@ func Spread(cols []Column, natural []int, width int) Layout {
 		}
 		lay.Widths[at] -= max(min(over, lay.Widths[at]-next), 1)
 	}
-	// The staying columns narrow until they fit, the widest first and each down to the next widest at most, so the width goes from the
-	// columns with the most to spare
+	// Narrow remaining columns widest-first down to the next widest column so width is taken proportionally.
 	for over := span(cols, lay.Widths, in) - width; over > 0; over = span(cols, lay.Widths, in) - width {
 		at := -1
 		for i, w := range lay.Widths {
@@ -215,8 +200,7 @@ func Spread(cols []Column, natural []int, width int) Layout {
 	return lay
 }
 
-// span returns the columns a row takes with the columns in at the widths: their widths and a column gap between every two columns that take
-// room. A column takes room when it has width or a share of the spare width.
+// span returns total width occupied by active columns including ColumnGap separators.
 func span(cols []Column, widths []int, in []bool) int {
 	total, shown := 0, 0
 	for i, c := range cols {
@@ -231,9 +215,7 @@ func span(cols []Column, widths []int, in []bool) int {
 	return total + ColumnGap*max(shown-1, 0)
 }
 
-// Height returns the number of lines that a row takes with its columns at the widths: one, and more where a cell is wider than its column
-// and wraps in it. Sizes has the cells' widths measured beforehand, so only a cell wider than its column is wrapped to count its lines.
-// It counts the lines exactly the way Grid.Lines paints them.
+// Height returns the rendered line count for a row given pre-measured cell sizes and column widths.
 func Height(cells []string, sizes, widths []int) int {
 	h := 1
 	for i, w := range widths {
@@ -245,8 +227,8 @@ func Height(cells []string, sizes, widths []int) int {
 	return h
 }
 
-// LeftCells returns a row's cells in the left columns, laid out in width cells: first the untitled columns' cells, each wrapped on its own
-// lines, then the other cells as labeled values under their column titles (Facts). Empty cells are left out.
+// LeftCells formats a row's dropped column cells within width cells, rendering untitled cells first
+// followed by titled cells as Fact pairs, omitting empty values.
 func LeftCells(cols []Column, left []bool, cells []string, width int, t theme.Theme) []string {
 	var plain []string
 	var facts []Fact
@@ -263,9 +245,8 @@ func LeftCells(cols []Column, left []bool, cells []string, width int, t theme.Th
 	return append(plain, Facts(facts, width, t)...)
 }
 
-// Table renders a read-only table, such as a report: the titles, then the rows, each starting at column zero. Every cell shows whole: a
-// cell wider than its staying column wraps over more lines, and each left column's cells show under their row, set in by space.Lead
-// (LeftCells).
+// Table renders a static read-only table within width cells, wrapping cells in narrow columns
+// and indenting dropped column values below each row.
 func Table(cols []Column, rows [][]string, width int, t theme.Theme) string {
 	if len(cols) == 0 || width <= 0 {
 		return ""
@@ -286,21 +267,19 @@ func Table(cols []Column, rows [][]string, width int, t theme.Theme) string {
 	return strings.Join(lines, "\n")
 }
 
-// Mark says how a table row is painted.
+// Mark selects the highlight state of a table row.
 type Mark int
 
 const (
-	// A row like the others
+	// Plain renders a normal unselected row.
 	Plain Mark = iota
-	// The selected row, lit
+	// Lit renders the active selected row with a highlighted background.
 	Lit
-	// An unfocused table's selected row, only marked: its cursor dim and its text bold, without a lit background
+	// Held renders an unfocused selected row with a dim cursor and bold text.
 	Held
 )
 
-// ink is a line kind's style, rendered once: the lead before the first cell on a row's first line, the lead on the row's other lines, which
-// has no mark, the gap between two cells, and the sequences that open and close one line of text in the style. Open and close are empty
-// when the style paints nothing.
+// ink caches pre-rendered ANSI prefixes, gaps, and SGR wrap sequences for a row style.
 type ink struct {
 	style lipgloss.Style
 	lead  string
@@ -311,8 +290,7 @@ type ink struct {
 	base  sgrState
 }
 
-// inkOf renders the style's lead, gap and line sequences once. The lead serves every line of a row until a mark gives the first line its
-// own lead.
+// inkOf precomputes the lead, gap, and open/close SGR sequences for st.
 func inkOf(st lipgloss.Style, lead, gap string) ink {
 	in := ink{style: st, lead: lead, more: lead, gap: st.Render(gap)}
 	probe := st.Render("x")
@@ -323,8 +301,7 @@ func inkOf(st lipgloss.Style, lead, gap string) ink {
 	return in
 }
 
-// paint returns text in the ink exactly the way Paint paints it. One line of text, which every cell is, goes between the sequences that open
-// and close a line in the style, and each full or partial reset inside it restores the ink. Paint paints any other text.
+// paint wraps a single-line cell in the ink's precomputed SGR sequences, preserving inner resets.
 func (in ink) paint(text string) string {
 	if in.open == "" || strings.ContainsAny(text, "\n\r\t") {
 		return Paint(in.style, text)
@@ -332,32 +309,27 @@ func (in ink) paint(text string) string {
 	return in.open + reapplySGR(text, in.base) + in.close
 }
 
-// Grid is a table at column widths laid out beforehand, which paints each row on its own in styles made once. A long table paints only
-// its visible rows, and its columns, measured over every row, stay still while it scrolls. Each line is width columns: lead columns before
-// the first cell, with the selected row's mark in their first column on the row's first line, then the cells. A cell wider than its column
-// wraps in it, so its row takes more lines. A lit row's background runs the full width on every line of the row.
+// Grid renders individual table rows using precomputed column widths and cached row styles,
+// supporting scrolling, selection marks, cell wrapping, and inline cell editing.
 type Grid struct {
 	cols   []Column
 	widths []int
 	lead   int
 	width  int
 	t      theme.Theme
-	// last is the last column with room, and first is the first column with room, -1 when no column has room
+	// first and last index the first and last visible columns, or -1 when none are visible.
 	last, first int
-	// head is the titles' ink, and inks has each row mark's ink.
+	// head caches the header style; inks caches Plain, Lit, and Held row styles.
 	head ink
 	inks [3]ink
-	// field is the edit box's look around the typed cell, and chosen is its look while the typed text shows selected, so the next key
-	// replaces it. editLead is the lit row's lead without its last blank, which the box takes when the first cell is typed into, editMore
-	// is that lead on the row's other lines, and editGap is the lit row's column gap without the blank that the box takes
+	// field and chosen style inline edit boxes; editLead, editMore, and editGap adjust padding around the edit box.
 	field, chosen lipgloss.Style
 	editLead      string
 	editMore      string
 	editGap       string
 }
 
-// NewGrid returns a grid for the columns at the widths from Columns or Spread. Lead is the number of columns before the first cell, and
-// width is every line's width with the lead.
+// NewGrid initializes a Grid for cols at precomputed widths with lead-column indentation and total row width.
 func NewGrid(cols []Column, widths []int, lead, width int, t theme.Theme) *Grid {
 	g := &Grid{cols: cols, widths: widths, lead: max(lead, 0), width: width, t: t, first: -1}
 	for i := range cols {
@@ -380,8 +352,7 @@ func NewGrid(cols []Column, widths []int, lead, width int, t theme.Theme) *Grid 
 	g.inks[Lit] = inked(sel, sel.Render(blank))
 	g.inks[Held] = inked(body.Bold(true), body.Render(blank))
 	if g.lead >= space.Mark {
-		// The cursor fills the mark column, and a cursor glyph wider than the column, which only a style file can set, is left out so the
-		// cells never move
+		// Fill the mark column with the cursor glyph, omitting oversized custom glyphs so cells stay aligned.
 		cursor := t.Glyphs.Cursor
 		if ansi.StringWidth(cursor) > space.Mark {
 			cursor = ""
@@ -401,13 +372,10 @@ func NewGrid(cols []Column, widths []int, lead, width int, t theme.Theme) *Grid 
 	return g
 }
 
-// editPad is the number of blank columns inside the box around a cell being typed into, on each side of the cell. The box takes them from
-// the column gaps beside the cell, or from the lead before the first cell, so the cell's text never moves when typing starts or stops.
+// editPad reserves 1 cell of padding inside the edit box by borrowing from adjacent gaps or lead.
 const editPad = 1
 
-// Titles returns the lines above the rows: the column titles in capitals, dim, the same look as a group heading. A title wider than its
-// column, which happens only to a staying column narrowed to the width, wraps in it over more lines. It returns none when no column has a
-// title.
+// Titles returns the rendered uppercase column header lines, or nil when no column has a title.
 func (g *Grid) Titles() []string {
 	if len(g.cols) == 0 || g.width <= 0 || !Titled(g.cols) {
 		return nil
@@ -419,9 +387,7 @@ func (g *Grid) Titles() []string {
 	return g.lines(titles, g.head, nil)
 }
 
-// Lines returns a row's lines painted as marked, the cell that the edit names shown as it is being typed into on the lit row. A row takes
-// one line, and more where a cell is wider than its column and wraps in it (Height counts them). Every line of the row has the row's look,
-// and only the first line has the row's mark.
+// Lines renders a single row's wrapped lines with the specified Mark and optional inline Edit state.
 func (g *Grid) Lines(cells []string, mark Mark, edit *Edit) []string {
 	if len(g.cols) == 0 || g.width <= 0 {
 		return []string{""}
@@ -429,7 +395,7 @@ func (g *Grid) Lines(cells []string, mark Mark, edit *Edit) []string {
 	if mark != Lit {
 		return g.lines(cells, g.inks[min(max(mark, Plain), Held)], nil)
 	}
-	// The lit row paints every cell in its own color, so a cell tinted for the plain rows still reads on the steel behind it
+	// Strip cell ANSI colors on the Lit row so text remains readable on the highlighted background.
 	plain := make([]string, len(cells))
 	for j, cell := range cells {
 		plain[j] = ansi.Strip(cell)
@@ -437,13 +403,12 @@ func (g *Grid) Lines(cells []string, mark Mark, edit *Edit) []string {
 	return g.lines(plain, g.inks[Lit], edit)
 }
 
-// Height returns the number of lines that Lines paints a row's cells in at the grid's column widths.
+// Height returns the rendered line count for a row at the grid's column widths.
 func (g *Grid) Height(cells []string) int {
 	return Height(cells, Widths(cells[:min(len(cells), len(g.widths))]), g.widths)
 }
 
-// EditSpot returns where the edit's caret shows in a row that takes tall lines: its column, counted from the line's first column, and its
-// line in the row. The typed text shows in the edit's column, or across every shown column when that column left the width.
+// EditSpot returns the (x, line) cursor offset for an inline Edit within a row of height tall.
 func (g *Grid) EditSpot(ed Edit, tall int) (x, line int) {
 	at, width := g.editBox(ed)
 	if at < 0 {
@@ -459,8 +424,7 @@ func (g *Grid) EditSpot(ed Edit, tall int) (x, line int) {
 	return g.lead + xs + shown.col, shown.row
 }
 
-// editBox returns the edit box's first column and the box's width: the edit's column at its width, or, for a left column, the first shown
-// column with the width of every shown column and the gaps between them. It returns -1 when no column shows.
+// editBox returns the column index and width for rendering ed, spanning all visible columns if ed.Col was dropped.
 func (g *Grid) editBox(ed Edit) (at, width int) {
 	if ed.Col >= 0 && ed.Col < len(g.widths) && g.widths[ed.Col] > 0 {
 		return ed.Col, g.widths[ed.Col]
@@ -477,23 +441,20 @@ func (g *Grid) editBox(ed Edit) (at, width int) {
 	return g.first, width
 }
 
-// typed is a cell's visible typed text: its visible lines, the caret's line among them and the caret's column in cells, counted from the
-// cell's first column.
+// typed stores wrapped lines and cursor coordinates for an inline edit cell.
 type typed struct {
 	lines    []string
 	row, col int
 }
 
-// editView lays out the edit's text in a cell width columns wide and tall lines high. The caret stays visible and takes its own cell. A
-// single line scrolls sideways around the caret, the way every single-line field scrolls, so moving the caret reaches every character.
-// Several lines break the text into lines of the cell's width less the caret's cell and show the lines around the caret's line.
+// editView lays out inline edit text within width columns and tall lines, scrolling horizontally
+// on single-line rows or wrapping with vertical scroll on multi-line rows.
 func editView(ed Edit, width, tall int) typed {
 	runes := []rune(strings.ReplaceAll(ed.Text, "\n", " "))
 	at := min(max(ed.Cursor, 0), len(runes))
 	room := max(width-1, 1)
 	if tall <= 1 {
-		// The field's view scrolls sideways: the text before the caret keeps its last room cells visible and the text after it fills the
-		// rest, which splits the text at the view's edges and cuts nothing out of it
+		// Scroll single-line text horizontally around the cursor.
 		before, after := string(runes[:at]), string(runes[at:])
 		if n := ansi.StringWidth(before); n > room {
 			before = ansi.TruncateLeft(before, n-room, "")
@@ -527,11 +488,8 @@ func editView(ed Edit, width, tall int) typed {
 	return typed{lines: shown, row: row - top, col: col}
 }
 
-// lines returns a row's lines of cells in the ink, each cell padded to its column and wrapped in it when it is wider. The cell that the
-// edit names shows in a box with its caret over every line of the row, the box reaching editPad columns past the cell on each side into
-// the gaps beside it, so the typed text has a blank inside the box before it and after it. While the text that the next key replaces shows
-// selected, the full box shows in the selected look without a caret. A cell without a column gap or lead before it to take a blank from
-// starts its box at the cell.
+// lines renders a row's cells, wrapping wide cells and overlaying the inline edit box on ed.Col
+// using 1 cell of adjacent gap/lead padding so surrounding text stays aligned.
 func (g *Grid) lines(cells []string, in ink, ed *Edit) []string {
 	parts := make([][]string, len(g.cols))
 	tall := 1
@@ -549,14 +507,14 @@ func (g *Grid) lines(cells []string, in ink, ed *Edit) []string {
 		}
 		tall = max(tall, len(parts[i]))
 	}
-	// The row keeps its own cells' height while a cell is typed into, so nothing under it moves
+	// Keep the row height fixed during inline editing so following rows do not shift.
 	widths, last := g.widths, g.last
 	editAt := -1
 	var box typed
 	if ed != nil {
 		at, width := g.editBox(*ed)
 		if at >= 0 && at != ed.Col {
-			// The edit's column left the width, so the box spans every shown column on its own
+			// Span all visible columns when the edited column was dropped.
 			widths = make([]int, len(g.widths))
 			widths[at], last = width, at
 		}
@@ -571,8 +529,7 @@ func (g *Grid) lines(cells []string, in ink, ed *Edit) []string {
 	return out
 }
 
-// line returns a row's line k: the row's lead, which has the row's mark on the first line only, then each shown cell's part on that line,
-// padded to its column, and the edit's box over a typed cell. The line is padded to the grid's width in the ink.
+// line renders row line k with its mark/lead, aligned cells or edit box, and full-width background padding.
 func (g *Grid) line(parts [][]string, k int, in ink, widths []int, last, editAt int, ed *Edit, box typed) string {
 	first := slices.IndexFunc(widths, func(w int) bool { return w > 0 })
 	var sb strings.Builder
@@ -620,7 +577,7 @@ func (g *Grid) line(parts [][]string, k int, in ink, widths []int, last, editAt 
 		if i < last {
 			switch {
 			case opened, nextShown(widths, i) == editAt:
-				// The box takes one blank from the gap after the typed cell, or from the gap before it
+				// Borrow one space from the gap adjacent to the edit box.
 				sb.WriteString(g.editGap)
 				opened = false
 			default:
@@ -635,7 +592,7 @@ func (g *Grid) line(parts [][]string, k int, in ink, widths []int, last, editAt 
 	return out
 }
 
-// mdAlign is how a markdown table's column aligns its cells.
+// mdAlign specifies alignment for a markdown table column.
 type mdAlign int
 
 const (
@@ -644,15 +601,11 @@ const (
 	mdRight
 )
 
-// mdColumnLeast is a markdown table column's narrowest width, unless its cells are narrower. A table that does not fit with
-// every column at that width shows its rows as labeled values instead.
+// mdColumnLeast is the minimum width for shrinking markdown table columns before falling back to stacked layout.
 const mdColumnLeast = 8
 
-// layTable returns a markdown table's lines at most width cells wide, and false when its columns do not fit at their narrowest. The
-// header's styled cells come first in bold, and under them, while the table has rows, a rule set apart by space.Gap blank rows above and
-// below. The columns are ColumnGap apart with the theme's border line in the middle of each gap, which runs through the header's gap rows
-// and crosses the rule, so every cell has a blank between its text and a line. Each cell wraps inside its column, and a column wider than
-// the room shrinks, the widest first, down to mdColumnLeast or its widest cell.
+// layTable renders a markdown table within width cells, returning false if columns cannot fit at mdColumnLeast.
+// It draws bold headers, a themed rule separator, and wrapped aligned cells.
 func layTable(aligns []mdAlign, head []string, rows [][]string, width int, t theme.Theme) ([]string, bool) {
 	n := len(aligns)
 	if n == 0 {
@@ -687,8 +640,7 @@ func layTable(aligns []mdAlign, head []string, rows [][]string, width int, t the
 		widths[at]--
 		total--
 	}
-	// The border's parts draw the lines when each part is one cell wide, which every built-in border's parts are, and ASCII marks draw
-	// them otherwise
+	// Use theme border glyphs when single-cell wide, otherwise fall back to ASCII.
 	rule, dash, cross := t.Border.Left, t.Border.Top, t.Border.Middle
 	if ansi.StringWidth(rule) != 1 || ansi.StringWidth(dash) != 1 || ansi.StringWidth(cross) != 1 {
 		rule, dash, cross = "|", "-", "+"
@@ -696,7 +648,7 @@ func layTable(aligns []mdAlign, head []string, rows [][]string, width int, t the
 	left := (ColumnGap - 1) / 2
 	right := ColumnGap - 1 - left
 	between := strings.Repeat(" ", left) + tinted(rule, t.Steel, false) + strings.Repeat(" ", right)
-	// lines returns a row's lines, each cell wrapped in its column and aligned in it
+	// lines wraps and aligns each cell in a row.
 	lines := func(cells []string, bold bool) []string {
 		parts := make([][]string, n)
 		tall := 1
@@ -708,7 +660,7 @@ func layTable(aligns []mdAlign, head []string, rows [][]string, width int, t the
 			if bold {
 				cell = Paint(lipgloss.NewStyle().Bold(true), cell)
 			}
-			// A link that wraps over two of the cell's lines ends on each line, so no other cell's text on that row falls inside it
+			// Split hyperlinks across wrapped lines so links do not bleed into adjacent columns.
 			parts[j] = strings.Split(splitLinks(strings.Join(wrapLines(cell, max(widths[j], 1)), "\n")), "\n")
 			tall = max(tall, len(parts[j]))
 		}
@@ -755,7 +707,7 @@ func layTable(aligns []mdAlign, head []string, rows [][]string, width int, t the
 	return out, true
 }
 
-// aligned returns text padded to width cells with the column's alignment.
+// aligned pads text to width cells according to align.
 func aligned(text string, width int, align mdAlign) string {
 	pad := max(width-ansi.StringWidth(text), 0)
 	switch align {
@@ -767,7 +719,7 @@ func aligned(text string, width int, align mdAlign) string {
 	return text + strings.Repeat(" ", pad)
 }
 
-// nextShown returns the first column after column i that has width, and -1 when no column after it has width.
+// nextShown returns the next visible column index after i, or -1 if none.
 func nextShown(widths []int, i int) int {
 	for j := i + 1; j < len(widths); j++ {
 		if widths[j] > 0 {

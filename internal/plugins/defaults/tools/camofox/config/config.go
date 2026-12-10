@@ -15,7 +15,7 @@ const (
 	CookiesDir         = Key + ".cookies_dir"
 )
 
-// Variables of the settings, which a Camofox server's own setup names
+// Environment variable names matching Camofox server configuration.
 const (
 	URLEnv               = "CAMOFOX_URL"
 	APIKeyEnv            = "CAMOFOX_API_KEY"
@@ -26,10 +26,10 @@ const (
 	LoopbackHostAliasEnv = "CAMOFOX_LOOPBACK_HOST_ALIAS"
 )
 
-// Address a Camofox server listens on by default
+// DefaultURL is the default Camofox server address.
 const DefaultURL = "http://localhost:9377"
 
-// Toolset of every Camofox tool, and the helper task browser_vision runs on
+// Toolset is the Camofox toolset name and Task is the auxiliary browser_vision task key.
 const (
 	Toolset = "camofox"
 	Task    = "camofox_vision"

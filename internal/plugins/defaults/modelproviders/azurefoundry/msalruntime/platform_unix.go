@@ -4,17 +4,17 @@ package msalruntime
 
 import "github.com/ebitengine/purego"
 
-// Whether this build can load the native library
+// loadSupported reports whether this build supports loading the native library.
 const loadSupported = true
 
-// Opens the library the way pymsalruntime preloads it, RTLD_NOW with local symbol scope
+// openLibrary loads the shared library using RTLD_NOW with local symbol scope, matching pymsalruntime.
 func openLibrary(path string) (uintptr, error) {
 	return purego.Dlopen(path, purego.RTLD_NOW|purego.RTLD_LOCAL)
 }
 
 func lookupSymbol(lib uintptr, name string) (uintptr, error) { return purego.Dlsym(lib, name) }
 
-// Calls a C function with pointer sized arguments and returns its first result register
+// call invokes a C function with pointer-sized arguments and returns its first result register.
 //
 //go:uintptrescapes
 func call(fn uintptr, args ...uintptr) uintptr {
@@ -22,7 +22,7 @@ func call(fn uintptr, args ...uintptr) uintptr {
 	return r1
 }
 
-// C function pointer running fn for a completion routine taking a result handle and callbackData
+// newCompletionCallback creates a C callback wrapper for completion routines.
 func newCompletionCallback(fn func(result, data uintptr)) uintptr {
 	return purego.NewCallback(func(result, data uintptr) uintptr {
 		fn(result, data)
@@ -30,7 +30,7 @@ func newCompletionCallback(fn func(result, data uintptr)) uintptr {
 	})
 }
 
-// C function pointer running fn for the log routine taking a message, a level and callbackData
+// newLogCallback creates a C callback wrapper for the runtime log callback.
 func newLogCallback(fn func(message uintptr, level int32, data uintptr)) uintptr {
 	return purego.NewCallback(func(message uintptr, level int32, data uintptr) uintptr {
 		fn(message, level, data)

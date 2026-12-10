@@ -16,25 +16,25 @@ import (
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 )
 
-// What the settings of a profile say of who may write to one of its chat apps, read as a message asks
+// policy resolves access and chat rule settings for a chat app within a profile config.
 type policy struct {
 	cfg *config.Config
-	// Name of the app, and the section of its own settings
+	// app is the normalized chat app name and view is its config section.
 	app  string
 	view config.View
 }
 
-// Items of a list setting of the app
+// list returns trimmed items from an app list setting.
 func (p policy) list(name string) []string {
 	return entries(p.view.Get(name))
 }
 
-// Whether a toggle of the app is on
+// on reports whether an app boolean setting is enabled.
 func (p policy) on(name string) bool {
 	return on(p.view.Get(name))
 }
 
-// Value of a choice of the app in lower case, the fallback when it holds none
+// choice returns a lowercase enum setting value, or fallback when empty.
 func (p policy) choice(name, fallback string) string {
 	if value := strings.ToLower(strings.TrimSpace(cast.ToString(p.view.Get(name)))); value != "" {
 		return value
@@ -42,7 +42,7 @@ func (p policy) choice(name, fallback string) string {
 	return fallback
 }
 
-// Whether a toggle of the app is on, the fallback while the app's settings have none of it
+// toggle returns an app boolean setting value, or fallback when unset.
 func (p policy) toggle(name string, fallback bool) bool {
 	if held := p.view.Get(name); held != nil {
 		return on(held)
@@ -50,8 +50,7 @@ func (p policy) toggle(name string, fallback bool) bool {
 	return fallback
 }
 
-// What the rule of a chat of several people says of who may write there, in lower case: Open, Allowlist, Disabled or Approvers, empty for
-// a chat of one person or a rule that says none
+// gate returns the per-chat policy for a group chat rule in lowercase, or empty for direct chats or unset rules.
 func (p policy) gate(rule map[string]any, several bool) string {
 	if !several {
 		return ""
@@ -59,8 +58,8 @@ func (p policy) gate(rule map[string]any, several bool) string {
 	return strings.ToLower(strings.TrimSpace(cast.ToString(rule[accessconfig.RulePolicy])))
 }
 
-// Whether one of the names is listed as an approver of the app, by the name of the app, a colon and the id. An entry that names no app
-// counts on none, since one id may be two people on two apps
+// approver reports whether any identity in who matches an "<app>:<id>" entry in the approvers list.
+// Entries without an app prefix are ignored so IDs from one app cannot elevate permissions on another.
 func (p policy) approver(who names) bool {
 	if p.app == "" || len(who) == 0 {
 		return false
@@ -73,15 +72,13 @@ func (p policy) approver(who names) bool {
 	return false
 }
 
-// Rules the app keeps for the chat itself: each is what the entry of the topic says, one written as the chat and the topic with a colon
-// between or as the topic alone, otherwise what the entry a name of the chat answers to says, otherwise what the entry written as a star
-// says
+// rule merges applicable chat rules for chat and thread in specificity order: "*", chat ID, topic ID, then "<chat>:<topic>".
 func (p policy) rule(chat names, thread string) map[string]any {
 	rules, _ := p.view.Get(accessconfig.ChatRules).(map[string]any)
 	return ruleIn(rules, chat, thread)
 }
 
-// ruleIn layers the table's rules that apply to the chat and the thread, the narrowest last.
+// ruleIn merges matching chat rule layers from least to most specific.
 func ruleIn(rules map[string]any, chat names, thread string) map[string]any {
 	var every, whole, topic, exact map[string]any
 	for _, name := range slices.Sorted(maps.Keys(rules)) {
@@ -115,8 +112,7 @@ func ruleIn(rules map[string]any, chat names, thread string) map[string]any {
 	return out
 }
 
-// Whether a field of a chat's rules says anything: one of its choices for a field with choices, otherwise text that is not blank, a list or
-// a table that holds something, or any other value
+// said reports whether a chat rule field has a valid non-empty value.
 func said(field string, value any) bool {
 	choice := strings.ToLower(strings.TrimSpace(cast.ToString(value)))
 	switch field {
@@ -142,21 +138,21 @@ func said(field string, value any) bool {
 	return true
 }
 
-// What the profile has the agent do in one chat besides answering there
+// ChatRules defines per-chat overrides for agent instructions, skills, model, silence behavior, and writable directories.
 type ChatRules struct {
-	// What the agent is told in the chat on top of what every session is told
+	// Instructions appends chat-specific prompt guidance to each session.
 	Instructions string
-	// Skills the sessions of the chat load
+	// Skills lists extra skills to load for sessions in this chat.
 	Skills []string
-	// The provider and the model that answer in the chat, either empty for the one new sessions use
+	// Provider and Model override the session defaults for this chat when non-empty.
 	Provider, Model string
-	// Whether the agent may leave a message of the chat without a reply: May, MayNot, or empty for only those that do not name the bot
+	// Silence controls whether the agent can skip replying: May, MayNot, or empty (group unmentioned default).
 	Silence string
-	// Writable lists the folders the chat's sessions change without asking, besides the session's folder.
+	// Writable lists directories beyond the session workspace that chat sessions can modify without approval.
 	Writable []string
 }
 
-// The rules the profile of the settings keeps for the chat of an app, and for the topic of it when the message is in one
+// Rules returns resolved chat rules for the given platform, chat, optional thread, and aliases.
 func (a *Access) Rules(cfg *config.Config, platform, chat, thread string, aliases ...string) ChatRules {
 	app := normal(platform)
 	if app == "" || !config.Named(app) {
@@ -166,7 +162,7 @@ func (a *Access) Rules(cfg *config.Config, platform, chat, thread string, aliase
 	p := policy{cfg: cfg, app: app, view: view}
 	rule := p.rule(places(chat, aliases...), thread)
 	text := func(field string) string { return strings.TrimSpace(cast.ToString(rule[field])) }
-	// The settings drop a Writable entry that is not a full path, so the folders come as written and the file tools fence the rest
+	// Read stored ChatRules so non-absolute Writable paths pass through to tool path fencing.
 	stored, _ := view.Stored(accessconfig.ChatRules).(map[string]any)
 	rules := ChatRules{Instructions: text(accessconfig.RuleInstructions), Skills: entries(rule[accessconfig.RuleSkills]),
 		Provider: text(accessconfig.RuleProvider), Model: text(accessconfig.RuleModel),
@@ -177,8 +173,7 @@ func (a *Access) Rules(cfg *config.Config, platform, chat, thread string, aliase
 	return rules
 }
 
-// Whether a message in the chat must name the bot to be answered: what the chat's own rule says, otherwise never in the chats and topics
-// that are free of it and always in the chats that are listed as needing it, otherwise what the app's setting says
+// needsMention reports whether a group message must mention the bot, checking chat rules, chat/topic overrides, and the app toggle.
 func (p policy) needsMention(chat names, rule map[string]any, thread string) bool {
 	switch strings.ToLower(strings.TrimSpace(cast.ToString(rule[accessconfig.RuleMention]))) {
 	case accessconfig.Always:
@@ -195,9 +190,8 @@ func (p policy) needsMention(chat names, rule map[string]any, thread string) boo
 	return p.on(accessconfig.RequireMention)
 }
 
-// What a stranger gets for writing to the app directly: what the app's own setting says, otherwise what the setting of every app says when
-// it is not the pairing code, otherwise what the policy of direct chats comes to. Under the automatic policy a stranger is given a code
-// only while no list of the profile names anyone, since a profile that lists its people wants no one else
+// strangers resolves how unknown direct-message senders are handled: app override, profile override, DM policy, or automatic pairing.
+// Under automatic policy, pairing codes are issued only while all allowlists are empty.
 func (p policy) strangers() string {
 	if own := p.choice(accessconfig.AppStrangers, ""); own == accessconfig.Pair || own == accessconfig.Ignore || own == accessconfig.Decline {
 		return own
@@ -219,8 +213,7 @@ func (p policy) strangers() string {
 	return accessconfig.Pair
 }
 
-// Entries of a field of the chat rules as the settings file writes it: its list, or its text split as the field splits a list written as
-// one text
+// written returns rule field entries, splitting string values according to the field's list delimiter rules.
 func (p policy) written(field string, value any) []string {
 	if text, isText := value.(string); isText {
 		if _, rules, ok := p.cfg.Setting(p.view.Key(accessconfig.ChatRules)); ok && rules.Entry != nil {
@@ -233,8 +226,7 @@ func (p policy) written(field string, value any) []string {
 	return entries(value)
 }
 
-// Items of a list as a setting holds it: a list of the file, whose numbers are ids written without quotes, or the text of an environment
-// variable, a list written as JSON or items with commas or line ends between them
+// entries normalizes list config values, JSON arrays, or comma/newline-separated env var strings into trimmed items.
 func entries(value any) []string {
 	var out []string
 	add := func(item string) {
@@ -266,7 +258,7 @@ func entries(value any) []string {
 	return out
 }
 
-// An id as text, a number written without the exponent a large one would be printed with
+// plain formats numeric IDs without scientific notation and nil as empty string.
 func plain(value any) string {
 	switch held := value.(type) {
 	case string:
@@ -281,7 +273,7 @@ func plain(value any) string {
 	return fmt.Sprint(value)
 }
 
-// Whether a toggle is on, as the file holds one or a variable words one
+// on parses boolean values from config settings or environment variable strings.
 func on(value any) bool {
 	switch held := value.(type) {
 	case bool:
@@ -296,8 +288,7 @@ func on(value any) bool {
 	return config.Truthy(value)
 }
 
-// Whether the text holds one of the patterns that count as naming the bot, each matched in any case. A pattern that is no pattern is
-// told once in the log and matches nothing
+// worded reports whether text matches any configured case-insensitive mention regex, logging invalid patterns once on compilation.
 func (a *Access) worded(patterns []string, text string) bool {
 	if len(patterns) == 0 || strings.TrimSpace(text) == "" {
 		return false
@@ -309,12 +300,12 @@ func (a *Access) worded(patterns []string, text string) bool {
 		for _, pattern := range patterns {
 			expression, err := regexp.Compile("(?i)" + pattern)
 			if err != nil {
-				log.Warn().Str("pattern", pattern).Err(err).Msg("A pattern that counts as naming the bot can't be read and matches nothing")
+				log.Warn().Str("pattern", pattern).Err(err).Msg("Invalid mention regex pattern ignored")
 				continue
 			}
 			compiled = append(compiled, expression)
 		}
-		// The lists of every profile and app are few, so one that changed leaves its old patterns behind only until there are many
+		// Cap the compiled pattern cache to bound memory across config reloads.
 		if len(a.words) >= 256 {
 			clear(a.words)
 		}

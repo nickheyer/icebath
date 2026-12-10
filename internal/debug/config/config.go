@@ -2,14 +2,14 @@ package config
 
 const (
 	Key = "debug"
-	// Lines of the end of each log the report carries, where the log names none of its own
+	// Default trailing line count included from each log.
 	Lines = Key + ".lines"
-	// How long a paste stays where it was shared before it is deleted, and how long one a service can't delete is asked to stay
+	// Retention duration before uploaded pastes are deleted (or requested expiry for non-deletable services).
 	Retention = Key + ".retention"
-	// Paste services tried in this order, those it leaves out after them in the order they are registered
+	// Preferred upload service order; unlisted services are tried last.
 	Services = Key + ".services"
-	// How long one upload may take before the next service is tried
+	// Per-service upload timeout before falling back to the next service.
 	Timeout = Key + ".timeout"
-	// Most of the end of a log shared whole beside the report, in bytes
+	// Maximum trailing bytes attached per full log.
 	Whole = Key + ".whole_size"
 )

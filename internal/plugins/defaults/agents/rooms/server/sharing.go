@@ -8,7 +8,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Tells the peers of the profile, and those the room named is shared with
+// peered formats /rooms peers output.
 func (v *Verbs) peered(c *call) (string, error) {
 	id := ""
 	if len(c.Words) > 0 {
@@ -33,14 +33,14 @@ func (v *Verbs) peered(c *call) (string, error) {
 				line += " (profile " + peer.Profile + ")"
 			}
 			if !peer.Keyed {
-				line += " — no key kept"
+				line += " (no key stored)"
 			}
 			lines = append(lines, line)
 		}
 	}
 	if id != "" {
 		if len(shares) == 0 {
-			lines = append(lines, "", "The room is shared with no peer.")
+			lines = append(lines, "", "The room is not shared with any peer.")
 		} else {
 			lines = append(lines, "", "**Shared with**")
 			for _, share := range shares {
@@ -49,12 +49,12 @@ func (v *Verbs) peered(c *call) (string, error) {
 		}
 	}
 	if reached == "" {
-		lines = append(lines, "", "Other icebaths can't seat your profiles in their rooms until Public address in /settings server is set.")
+		lines = append(lines, "", "Other icebath instances cannot add your profiles until Public address is set in /settings server.")
 	}
 	return strings.Join(lines, "\n"), nil
 }
 
-// A share as one line: the peer, how far it is synced, and what went wrong last
+// shared formats one room share summary line.
 func shared(share room.Share) string {
 	line := share.Peer + " of " + share.Profile
 	switch {
@@ -66,21 +66,21 @@ func shared(share room.Share) string {
 		line += fmt.Sprintf(", synced to event %d %s", share.Pushed, when(share.Synced))
 	}
 	if share.Error != "" {
-		line += " — " + share.Error
+		line += ": " + share.Error
 	}
 	return line
 }
 
-// The room and the peer the words name, in that order
+// roomAndPeer parses the room and peer arguments for share/unshare commands.
 func (v *Verbs) roomAndPeer(c *call) (room.Room, string, error) {
 	if len(c.Words) < 2 {
-		return room.Room{}, "", c.Wrong("Give the room, then the peer.")
+		return room.Room{}, "", c.Wrong("Specify the room followed by the peer.")
 	}
 	found, err := v.pick(c.ctx, strings.Join(c.Words[:len(c.Words)-1], " "), false)
 	return found, c.Words[len(c.Words)-1], err
 }
 
-// Shares the room with the peer
+// shared handles /rooms share.
 func (v *Verbs) shared(c *call) (string, error) {
 	found, peer, err := v.roomAndPeer(c)
 	if err != nil {
@@ -90,10 +90,10 @@ func (v *Verbs) shared(c *call) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("Shared %s with %s. Its people read the room and take part from the next sync.", found.Name, share.Peer), nil
+	return fmt.Sprintf("Shared %s with %s. Peer users can view and participate after the next sync.", found.Name, share.Peer), nil
 }
 
-// Stops sharing the room with the peer
+// unshared handles /rooms unshare.
 func (v *Verbs) unshared(c *call) (string, error) {
 	found, peer, err := v.roomAndPeer(c)
 	if err != nil {
@@ -103,10 +103,10 @@ func (v *Verbs) unshared(c *call) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("%s is no longer shared with %s, which drops its copy at the next sync.", found.Name, share.Peer), nil
+	return fmt.Sprintf("Stopped sharing %s with %s; its replica will be removed on the next sync.", found.Name, share.Peer), nil
 }
 
-// Tells how the copy of the room named is synced and what waits for its home
+// copied handles /rooms replica.
 func (v *Verbs) copied(c *call) (string, error) {
 	found, err := v.target(c, true)
 	if err != nil {
@@ -118,9 +118,9 @@ func (v *Verbs) copied(c *call) (string, error) {
 	}
 	copied := state.Replica
 	lines := []string{fmt.Sprintf("**%s** is hosted by %s and shared with your profile %s.", copied.Room.Name, copied.Label, copied.Profile),
-		fmt.Sprintf("Events kept here: %d of %d, synced %s.", copied.Room.Latest, copied.Known, when(copied.Synced))}
+		fmt.Sprintf("Local events: %d of %d, synced %s.", copied.Room.Latest, copied.Known, when(copied.Synced))}
 	if !copied.Room.Live() {
-		lines = append(lines, "It was disbanded at its home "+when(copied.Room.Disbanded)+".")
+		lines = append(lines, "Disbanded by host "+when(copied.Room.Disbanded)+".")
 	}
 	waiting, refused := 0, []string{}
 	for _, op := range ops {
@@ -131,22 +131,22 @@ func (v *Verbs) copied(c *call) (string, error) {
 		waiting++
 	}
 	if waiting > 0 {
-		lines = append(lines, strs.Count(waiting, "change")+" wait for its home to take them.")
+		lines = append(lines, strs.Count(waiting, "change")+" pending sync to host.")
 	}
 	if len(refused) > 0 {
-		lines = append(lines, "Its home refused:")
+		lines = append(lines, "Rejected by host:")
 		lines = append(lines, refused...)
 	}
 	if copied.Work != nil && len(copied.Work.Tasks) > 0 {
-		lines = append(lines, fmt.Sprintf("Its host last reported working on %s.", strs.Count(len(copied.Work.Tasks), "reply")))
+		lines = append(lines, fmt.Sprintf("Host last reported %s in progress.", strs.Count(len(copied.Work.Tasks), "reply")))
 	}
 	return strings.Join(lines, "\n"), nil
 }
 
-// Continues the copy of the room named here, as its host
+// promoted handles /rooms promote.
 func (v *Verbs) promoted(c *call) (string, error) {
 	if len(c.Words) == 0 {
-		return "", c.Wrong("Give the shared room, then an optional reason for continuing it here.")
+		return "", c.Wrong("Specify the shared room and an optional takeover reason.")
 	}
 	found, err := v.pick(c.ctx, c.Words[0], false)
 	if err != nil {
@@ -156,17 +156,17 @@ func (v *Verbs) promoted(c *call) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	said := fmt.Sprintf("%s continues here now, at epoch %d. Its old host stops hosting when it finds out.", promoted.Room.Name, promoted.Room.Epoch)
+	said := fmt.Sprintf("%s is now hosted here at epoch %d. The previous host will step down on its next sync.", promoted.Room.Name, promoted.Room.Epoch)
 	if promoted.Applied > 0 {
-		said += " " + strs.Count(promoted.Applied, "change") + " queued for the home were made here."
+		said += " " + strs.Count(promoted.Applied, "change") + " queued locally applied."
 	}
 	if len(promoted.Failed) > 0 {
-		said += " These were not: " + strings.Join(promoted.Failed, "; ")
+		said += " Failed: " + strings.Join(promoted.Failed, "; ")
 	}
 	return said, nil
 }
 
-// Tells who hosted the room named, and what each host was doing in it
+// worked handles /rooms work.
 func (v *Verbs) worked(c *call) (string, error) {
 	found, err := v.target(c, true)
 	if err != nil {
@@ -184,7 +184,7 @@ func (v *Verbs) worked(c *call) (string, error) {
 		lines = append(lines, "", fmt.Sprintf("**Work by %s at epoch %d**, through event %d at %s", record.Authority, record.Epoch, record.Through,
 			when(record.Captured)))
 		if record.Partial != "" {
-			lines = append(lines, "The work list was too long and is truncated.")
+			lines = append(lines, "Work list truncated due to size limits.")
 		}
 		for _, task := range record.Tasks {
 			lines = append(lines, fmt.Sprintf("• %s: %s, try %d", task.Answers, task.Status, task.Generation))

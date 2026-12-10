@@ -25,14 +25,12 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// Lister is a registrant that reads the provider's own listing: every model the route's provider lists, with every fact the listing
-// states. ok is false when the registrant does not answer for the route.
+// Lister reads a provider's model listing and returns parsed Facts, or false if it cannot handle the route.
 type Lister interface {
 	List(ctx context.Context, env *Env) (rows []provider.Facts, ok bool)
 }
 
-// Listing is the Lister for a kind with an OpenAI-style models reply, at URL or at the models path of the route's base URL. A public
-// listing is read without the route's key. Read, when set, takes the facts that only this kind's reply states from one listed item.
+// Listing implements Lister for OpenAI-style /models endpoints with optional public access and per-item enrichment.
 type Listing struct {
 	Provider string
 	URL      string
@@ -40,14 +38,12 @@ type Listing struct {
 	Read     func(item map[string]any, facts *provider.Facts)
 }
 
-// Kinds returns the Listing's one kind.
+// Kinds returns the single provider kind handled by this Listing.
 func (l Listing) Kinds() []string {
 	return []string{l.Provider}
 }
 
-// List reads the listing of the route. At the kind's own base URL it is read at URL, without the key when it is public. At any other
-// address, a relay, it is read at the models path of that address with the route's key, since the relay serves its own models, and a
-// failed read there is asked again the way a server no kind lists is asked, never at the kind's own address.
+// List fetches the provider's model listing, using the spec URL for first-party routes or the route's base URL for relays.
 func (l Listing) List(ctx context.Context, env *Env) ([]provider.Facts, bool) {
 	route := env.Route
 	registered, known := provider.Spec{}, false
@@ -67,7 +63,7 @@ func (l Listing) List(ctx context.Context, env *Env) ([]provider.Facts, bool) {
 	if items, ok := Fetch(ctx, env.Config, route, ""); ok {
 		return Rows(items, l.Read), true
 	}
-	// A relay that refused the key or could not be reached is not asked again
+	// Do not re-probe a relay that refused credentials or was unreachable.
 	if unlisted, noting := ctx.Value(unlistedKey{}).(*Unlisted); env.Host == nil || strings.TrimSpace(route.BaseURL) == "" ||
 		noting && unlisted.Refused() {
 		return nil, false
@@ -75,13 +71,12 @@ func (l Listing) List(ctx context.Context, env *Env) ([]provider.Facts, bool) {
 	return env.Host.Endpoint(ctx, env.Config, route)
 }
 
-// sameBase reports whether two base URLs are one API: the same origin and the same path.
+// sameBase reports whether two base URLs share the same origin and path.
 func sameBase(a, b string) bool {
 	return httpx.SameBaseOrigin(a, b) && httpx.BasePath(a) == httpx.BasePath(b)
 }
 
-// Fetch reads the items of a models reply at the address, or at the models path of the route's base URL, through the profile's network
-// settings. It accepts a bare array and an object that has the items under data or models.
+// Fetch retrieves and parses the model list array from modelsURL or route.BaseURL/models.
 func Fetch(ctx context.Context, cfg *config.Config, route provider.Route, modelsURL string) ([]any, bool) {
 	target := strings.TrimSpace(modelsURL)
 	if target == "" {
@@ -101,21 +96,20 @@ func Fetch(ctx context.Context, cfg *config.Config, route provider.Route, models
 	return nil, false
 }
 
-// minted returns the key the route sends: its key, or the key its key command prints. A command that fails leaves the request without a
-// key, which the provider then refuses in words of its own.
+// minted resolves the route's API key or token command, returning "" on failure.
 func minted(ctx context.Context, route provider.Route) string {
 	if IsOffline(ctx) {
 		return ""
 	}
 	key, err := route.Key(ctx)
 	if err != nil {
-		log.Debug().Err(err).Str("provider", route.Provider).Msg("A provider's key could not be had for reading its models")
+		log.Debug().Err(err).Str("provider", route.Provider).Msg("Failed to resolve API key for model listing")
 		return ""
 	}
 	return key
 }
 
-// listedItems returns the items of a decoded models reply: a bare array, or the array under data or models.
+// listedItems extracts the model array from a bare JSON array or an object under "data" or "models".
 func listedItems(data any) ([]any, bool) {
 	switch reply := data.(type) {
 	case []any:
@@ -130,7 +124,7 @@ func listedItems(data any) ([]any, bool) {
 	return nil, false
 }
 
-// Rows returns the facts of every listed item that has an id. read, when set, adds the facts that only one kind's reply states.
+// Rows maps raw JSON model items into Facts, applying read when non-nil.
 func Rows(items []any, read func(item map[string]any, facts *provider.Facts)) []provider.Facts {
 	rows := make([]provider.Facts, 0, len(items))
 	for _, raw := range items {
@@ -150,7 +144,7 @@ func Rows(items []any, read func(item map[string]any, facts *provider.Facts)) []
 	return rows
 }
 
-// ChatIDs returns the ids of the rows that answer in text and are not hidden, in the listing's order.
+// ChatIDs returns the IDs of visible chat models in listing order.
 func ChatIDs(rows []provider.Facts) []string {
 	ids := make([]string, 0, len(rows))
 	for _, row := range rows {
@@ -161,8 +155,7 @@ func ChatIDs(rows []provider.Facts) []string {
 	return ids
 }
 
-// Listed returns the facts that one item of a models reply states, under any field name that a provider's listing is known to use. ok is
-// false for an item without an id.
+// Listed extracts model Facts from a raw JSON listing item, returning false if no model ID is present.
 func Listed(item map[string]any) (provider.Facts, bool) {
 	id := strings.TrimSpace(firstText(item, "id", "slug", "key", "model", "name"))
 	id = strings.TrimPrefix(id, "models/")
@@ -231,9 +224,7 @@ func Listed(item map[string]any) (provider.Facts, bool) {
 	return facts, true
 }
 
-// outputKind returns a model's kind in the Facts vocabulary, from the word a listing uses for its type or task. A word that only says the
-// item is a model, or a word no known listing uses, leaves the kind unstated. A type for a chat model that sees images adds image input to
-// the facts.
+// outputKind maps provider type or task strings to canonical Facts.Kind values and adds image input for vision models.
 func outputKind(word string, facts *provider.Facts) string {
 	switch strings.ToLower(strings.TrimSpace(word)) {
 	case "chat", "llm", "language", "text", "completion", "chat.completion", "text-generation", "text_generation":
@@ -257,8 +248,7 @@ func outputKind(word string, facts *provider.Facts) string {
 	return ""
 }
 
-// listedAbilities reads a listing's capabilities field: an object of flags, which LM Studio and other servers use, or a list of ability
-// words, which Ollama uses.
+// listedAbilities parses capability metadata from either an object map or a list of ability names.
 func listedAbilities(raw any, facts *provider.Facts) {
 	switch stated := raw.(type) {
 	case map[string]any:
@@ -297,7 +287,7 @@ func listedAbilities(raw any, facts *provider.Facts) {
 	}
 }
 
-// supported returns an ability a listing states as a flag, or as an object with its flag under supported
+// supported extracts a boolean capability flag from either a bool or a {"supported": bool} object.
 func supported(value any) (bool, bool) {
 	if object, ok := value.(map[string]any); ok {
 		value = object["supported"]
@@ -306,7 +296,7 @@ func supported(value any) (bool, bool) {
 	return on, ok
 }
 
-// seesImages adds image input to the facts, with the text input every model that sees images takes.
+// seesImages ensures both "text" and "image" are present in facts.Inputs.
 func seesImages(facts *provider.Facts) {
 	for _, input := range []string{"text", "image"} {
 		if !slices.Contains(facts.Inputs, input) {
@@ -320,8 +310,7 @@ func SeesImages(facts *provider.Facts) {
 	seesImages(facts)
 }
 
-// listedReasoning takes the reasoning facts of a listed item: a reasoning object with efforts, a list of reasoning levels, and a thinking
-// flag.
+// listedReasoning extracts reasoning support, effort levels, and thinking flags from a model item.
 func listedReasoning(item map[string]any, reasoning *provider.Reasoning) {
 	if stated, ok := item["reasoning"].(map[string]any); ok {
 		reasoning.Known, reasoning.Takes = true, true
@@ -346,7 +335,7 @@ func listedReasoning(item map[string]any, reasoning *provider.Reasoning) {
 	}
 }
 
-// Dev returns the facts that a models.dev entry states.
+// Dev parses a models.dev entry into provider.Facts.
 func Dev(id string, entry map[string]any) provider.Facts {
 	facts := provider.Facts{ID: id, Title: text(entry["name"]), Canonical: text(entry["canonical_model_id"]), Window: limit(entry, "context"),
 		MaxInput: limit(entry, "input"), MaxOutput: limit(entry, "output")}
@@ -423,8 +412,7 @@ func Dev(id string, entry map[string]any) provider.Facts {
 	return facts
 }
 
-// devPrice returns a models.dev cost object as a price in USD for a million tokens, with the first context tier as the price above its
-// size. It is nil when the object states no price.
+// devPrice converts a models.dev cost object into per-million-token USD pricing with context-tier rates.
 func devPrice(cost map[string]any) *provider.Price {
 	read := func(source map[string]any) provider.Price {
 		amount := func(key string) string {
@@ -458,7 +446,7 @@ func devPrice(cost map[string]any) *provider.Price {
 	return &price
 }
 
-// firstText returns the first non-empty text under the keys.
+// firstText returns the first non-empty string value among keys in item.
 func firstText(item map[string]any, keys ...string) string {
 	for _, key := range keys {
 		if value := strings.TrimSpace(text(item[key])); value != "" {
@@ -468,7 +456,7 @@ func firstText(item map[string]any, keys ...string) string {
 	return ""
 }
 
-// firstList returns the first list that has an entry.
+// firstList returns the first non-empty string slice.
 func firstList(lists ...[]string) []string {
 	for _, list := range lists {
 		if len(list) > 0 {
@@ -488,7 +476,7 @@ func lowered(values []string) []string {
 	return out
 }
 
-// moment returns the first value that reads as a time: seconds since 1970, or a date with or without a time of day.
+// moment parses a Unix timestamp or date string into a time.Time.
 func moment(values ...any) time.Time {
 	for _, value := range values {
 		switch stated := value.(type) {
@@ -510,17 +498,15 @@ func moment(values ...any) time.Time {
 const (
 	listingCache = "provider_models_cache.json"
 	learnedCache = "learned_models.json"
-	// listingRetry is how long a listing that could not be read stands before the provider is asked again.
+	// listingRetry is the cooldown before retrying a failed model listing fetch.
 	listingRetry = time.Minute
-	// listingStale is the age up to which a kept listing is still offered while a new read runs in the background.
+	// listingStale is the maximum age of a cached listing served while refreshing in the background.
 	listingStale = 7 * 24 * time.Hour
-	// localKept is how long the listing of a server on this machine is used, because its loaded models change.
+	// localKept is the cache TTL for local model servers.
 	localKept = time.Minute
 )
 
-// listingRead is the outcome of reading a provider's listing once. endpoint is true when the rows come from the models path at an address
-// that no plugin lists. stale is true when the rows are a kept listing that the provider has not confirmed within its time: one past that
-// time, or one kept from before a read that failed. unlisted is the reason a read did not give any rows.
+// listingRead stores the result of a provider listing fetch, including staleness and any failure reason.
 type listingRead struct {
 	rows     []provider.Facts
 	ok       bool
@@ -529,9 +515,7 @@ type listingRead struct {
 	unlisted *Unlisted
 }
 
-// keptListing is one provider's listing in the cache file, with what it was read under: the identity of the route's credential and
-// program, and the program's part of it alone, which a read with no credential at hand compares. Empty marks a server on this machine that
-// was reached and listed no model, which stands only while fresh.
+// keptListing represents a cached provider listing along with its route identity and program fingerprint.
 type keptListing struct {
 	At       time.Time        `json:"at"`
 	Rows     []provider.Facts `json:"rows"`
@@ -542,7 +526,7 @@ type keptListing struct {
 	Empty    bool             `json:"empty,omitempty"`
 }
 
-// read returns the kept listing as a read. A server that listed no model has that as its reason.
+// read converts a cached listing into a listingRead.
 func (k keptListing) read(stale bool) listingRead {
 	read := listingRead{rows: k.Rows, ok: true, endpoint: k.Endpoint, stale: stale}
 	if k.Empty {
@@ -551,20 +535,15 @@ func (k keptListing) read(stale bool) listingRead {
 	return read
 }
 
-// errForgotten stops the keeping of rows that a read began to fetch before Forget dropped them.
-var errForgotten = errors.New("The model list was cleared while it was read, so its rows were not kept.")
+// errForgotten prevents an in-flight listing fetch from overwriting a cache cleared by Forget.
+var errForgotten = errors.New("Model listing cache was cleared during fetch, discarding results.")
 
-// listingKey returns the key a route's listing and learned facts are cached under: the provider, its kind, its address and its account. A
-// changed address or account finds no cached listing, so its listing is read immediately.
+// listingKey returns the cache key for a route's listing and learned facts.
 func listingKey(route provider.Route) string {
 	return route.Provider + "\x00" + route.Spec + "\x00" + fingerprint(strings.TrimRight(route.BaseURL, "/")+"\x00"+route.Account)
 }
 
-// Listing returns every model the route's provider lists with the facts its listing states, and whether a listing was read now or
-// earlier. A fresh cached copy is returned directly. An old copy is returned while a new read runs in the background, and a copy older than
-// a week is replaced by a new read and stays in use when that read fails. A copy counts only when it was read under the route's identity:
-// the same credential and the same program. refresh reads the provider now. When no plugin lists the route's kind, the models path at
-// its base URL is read. A provider whose settings turn listing off lists the models picked for it, and no network is read.
+// Listing returns the route's model listing from cache or network, refreshing stale entries in the background.
 func (m *Models) Listing(ctx context.Context, cfg *config.Config, route provider.Route, refresh bool) ([]provider.Facts, bool) {
 	read := m.listing(ctx, cfg, route, refresh)
 	return read.rows, read.ok
@@ -575,7 +554,7 @@ func (m *Models) listing(ctx context.Context, cfg *config.Config, route provider
 		return read
 	}
 	kept, held := m.keptRow(cfg, route)
-	// Inside the offline scope the kept listing answers at any age, and nothing is read or kept
+	// Offline lookups return cached entries of any age without network requests.
 	if IsOffline(ctx) {
 		if !held {
 			return listingRead{}
@@ -601,8 +580,7 @@ func (m *Models) listing(ctx context.Context, cfg *config.Config, route provider
 	return read
 }
 
-// undiscovered returns, for a provider whose settings turn the reading of its models off, the models picked for it as its listing, or its
-// default model when none is picked, without reading the network. off is false for every other route.
+// undiscovered returns configured models without network calls when discovery is disabled for the provider.
 func (m *Models) undiscovered(cfg *config.Config, route provider.Route) (read listingRead, off bool) {
 	if route.Provider == "" {
 		return listingRead{}, false
@@ -630,8 +608,7 @@ func (m *Models) undiscovered(cfg *config.Config, route provider.Route) (read li
 	return read, true
 }
 
-// keptRow returns the route's row of the cache file, regardless of age, when it was read under the route's identity. An empty listing of
-// a server on this machine counts only while fresh. Nothing is fetched.
+// keptRow returns the cached listing for route if it matches the current identity and is valid.
 func (m *Models) keptRow(cfg *config.Config, route provider.Route) (keptListing, bool) {
 	s := m.of(cfg)
 	kept, held := s.keptListings(s.file(listingCache))[listingKey(route)]
@@ -641,8 +618,7 @@ func (m *Models) keptRow(cfg *config.Config, route provider.Route) (keptListing,
 	return kept, true
 }
 
-// revalidate reads the route's listing in the background, unless a read of it under the route's identity runs. fresh asks every source to
-// read again now, rather than give what it holds or a failed read that still stands.
+// revalidate refreshes the route's listing asynchronously unless a fetch is already running.
 func (m *Models) revalidate(ctx context.Context, cfg *config.Config, route provider.Route, fresh bool) {
 	if IsOffline(ctx) {
 		return
@@ -652,7 +628,7 @@ func (m *Models) revalidate(ctx context.Context, cfg *config.Config, route provi
 	})
 }
 
-// keptFor returns how long a route's listing is used before it is read again.
+// keptFor returns the cache TTL for route.
 func (m *Models) keptFor(cfg *config.Config, route provider.Route) time.Duration {
 	if route.Local || Local(route.BaseURL) {
 		return localKept
@@ -660,10 +636,7 @@ func (m *Models) keptFor(cfg *config.Config, route provider.Route) time.Duration
 	return cfg.GetDuration(modelsconfig.KeptFor)
 }
 
-// readListing reads the route's listing now, one read at a time for each route and identity, and keeps the rows it gave with the identity
-// they were read under, taken before the read starts. A server on this machine that was reached and listed no model is kept as such. fresh
-// asks every source to read again now rather than give what it holds. forget first forgets what the probes of the route's server found,
-// so a server that came back is asked now.
+// readListing fetches the route's listing, deduplicated per route and identity, and saves it to disk.
 func (m *Models) readListing(ctx context.Context, cfg *config.Config, route provider.Route, fresh, forget bool) listingRead {
 	s := m.of(cfg)
 	key, identity, program := listingKey(route), m.identity(cfg, route), m.programOf(cfg, route)
@@ -672,7 +645,7 @@ func (m *Models) readListing(ctx context.Context, cfg *config.Config, route prov
 	}
 	return s.listings.Get(ctx, key+"\x00"+identity, fresh, func(ctx context.Context) (listingRead, time.Duration) {
 		started := time.Now()
-		// Every source reads the key the route sends, so a key command prints it once for the read
+		// Resolve the API key once so all sources share the same minted credential.
 		if route.APIKey == "" && route.Token != nil {
 			route.APIKey = minted(ctx, route)
 		}
@@ -692,7 +665,7 @@ func (m *Models) readListing(ctx context.Context, cfg *config.Config, route prov
 		kept := keptListing{At: time.Now(), Rows: rows, Endpoint: endpoint, Account: route.Account, Identity: identity, Program: program,
 			Empty: empty}
 		err := fsx.Update(s.file(listingCache), 0o600, func(old []byte) ([]byte, error) {
-			// A read that started before Forget dropped the provider's listings keeps nothing, so the drop stands
+			// Skip saving if Forget cleared this provider's cache after the fetch started.
 			if s.forgotSince(key, started) {
 				return nil, errForgotten
 			}
@@ -707,7 +680,7 @@ func (m *Models) readListing(ctx context.Context, cfg *config.Config, route prov
 		s.listingFile.forget()
 		s.forgetWindows()
 		if err != nil && !errors.Is(err, errForgotten) {
-			log.Debug().Err(err).Msg("A provider's model listing could not be saved")
+			log.Debug().Err(err).Msg("Failed to save provider model listing cache")
 		}
 		read := listingRead{rows: rows, ok: true, endpoint: endpoint}
 		if empty {
@@ -717,9 +690,7 @@ func (m *Models) readListing(ctx context.Context, cfg *config.Config, route prov
 	})
 }
 
-// catalogMarkers returns the rows of the route's listing, each stating whether its model takes cache markers when the route's kind, or the
-// kind that claims the route's address, lists cache write prices to tell that: a model the listing prices a cache write for takes markers,
-// and one it prices none for, or a write at zero, caches on its own. A row that states it already, or that has no price, keeps what it has.
+// catalogMarkers infers prompt-cache marker requirements from positive cache-write prices when Markers is unknown.
 func (m *Models) catalogMarkers(route provider.Route, rows []provider.Facts) []provider.Facts {
 	if !m.Spec(route).CatalogMarkers {
 		if claimed, ok := m.providers.ByHost(route.BaseURL); !ok || !claimed.CatalogMarkers {
@@ -736,8 +707,7 @@ func (m *Models) catalogMarkers(route provider.Route, rows []provider.Facts) []p
 	return rows
 }
 
-// unlistedOf returns why a read of the route's listing gave no rows, with the address asked as the settings write it. A refusal from a
-// kind whose listing refuses even a working key says nothing about the key, so it stands as a listing icebath can't read.
+// unlistedOf formats the failure reason for an unlisted route, suppressing auth errors when ListingRefusesKey is set.
 func (m *Models) unlistedOf(route provider.Route, unlisted *Unlisted) *Unlisted {
 	if (unlisted.Status == http.StatusUnauthorized || unlisted.Status == http.StatusForbidden) && m.Spec(route).ListingRefusesKey {
 		return &Unlisted{None: true}
@@ -748,8 +718,7 @@ func (m *Models) unlistedOf(route provider.Route, unlisted *Unlisted) *Unlisted 
 	return unlisted
 }
 
-// programOf returns a digest of the program the route runs, the part of its identity that a read with no credential at hand can take. It is
-// empty for a route that runs no program.
+// programOf returns a fingerprint of the route's launched binary and credential files, or "" if unused.
 func (m *Models) programOf(cfg *config.Config, route provider.Route) string {
 	parts, runs := m.program(cfg, route)
 	if !runs {
@@ -758,19 +727,18 @@ func (m *Models) programOf(cfg *config.Config, route provider.Route) string {
 	return fingerprint("program|" + strings.Join(parts, "|"))
 }
 
-// keptListings returns the listings in the cache file, decoded once for each version of the file. A file that is not valid JSON counts as
-// empty, and a row that can't be read is left out alone, so its provider is read again and the other rows stay.
+// keptListings decodes the cached listings map for the current file version, skipping invalid entries.
 func (s *state) keptListings(path string) map[string]keptListing {
 	all, _, _ := s.listingFile.read(path, func() map[string]keptListing {
 		raw, err := fsx.ReadJSON[map[string]json.RawMessage](path)
 		if err != nil {
-			log.Debug().Err(err).Msg("A provider model listing cache could not be read")
+			log.Debug().Err(err).Msg("Failed to read provider model listing cache")
 		}
 		kept := make(map[string]keptListing, len(raw))
 		for key, row := range raw {
 			var listing keptListing
 			if err := json.Unmarshal(row, &listing); err != nil {
-				log.Debug().Err(err).Msg("A provider's kept model listing could not be read")
+				log.Debug().Err(err).Msg("Failed to decode cached model listing entry")
 				continue
 			}
 			kept[key] = listing
@@ -780,8 +748,7 @@ func (s *state) keptListings(path string) map[string]keptListing {
 	return all
 }
 
-// keptRaw returns the rows of the cache file's bytes, each as it is written, so a change of one row keeps every other row, one that can't
-// be read included. Bytes that are not a JSON object count as no rows.
+// keptRaw decodes the raw cache JSON object so updates preserve unrelated entries.
 func keptRaw(old []byte) map[string]json.RawMessage {
 	all := map[string]json.RawMessage{}
 	if json.Unmarshal(old, &all) != nil || all == nil {
@@ -790,14 +757,13 @@ func keptRaw(old []byte) map[string]json.RawMessage {
 	return all
 }
 
-// kept returns the route's listing from the cache file, regardless of age, when it was read under the route's identity. Nothing is fetched.
+// kept returns the cached listing rows for route without making network requests.
 func (m *Models) kept(cfg *config.Config, route provider.Route) ([]provider.Facts, bool) {
 	kept, held := m.keptRow(cfg, route)
 	return kept.Rows, held
 }
 
-// keptOf returns the newest cached listing of the provider with the id, read with any account at any address by the program the provider
-// runs now. Nothing is fetched.
+// keptOf returns the newest cached listing for provider id matching the current launched program.
 func (m *Models) keptOf(cfg *config.Config, id string) ([]provider.Facts, bool) {
 	route := provider.Route{Provider: id}
 	if instance, ok := m.providers.Instance(cfg, id); ok {
@@ -806,8 +772,7 @@ func (m *Models) keptOf(cfg *config.Config, id string) ([]provider.Facts, bool) 
 	return m.newestKept(cfg, route, "")
 }
 
-// keptForInstance returns the newest cached listing of the provider read by the program it runs now, preferring the listing for the
-// instance's active account. Nothing is fetched.
+// keptForInstance returns the newest cached listing for instance, preferring the active account.
 func (m *Models) keptForInstance(cfg *config.Config, instance provider.Instance) ([]provider.Facts, bool) {
 	route := instanceRoute(instance)
 	if instance.Account != "" {
@@ -818,9 +783,7 @@ func (m *Models) keptForInstance(cfg *config.Config, instance provider.Instance)
 	return m.newestKept(cfg, route, "")
 }
 
-// newestKept returns the newest cached listing of the route's provider that the program the route runs gave, read with the account when
-// one is given. A read with no credential at hand can't tell the identity of a credential, so it compares the program alone. An empty
-// listing of a server on this machine counts only while fresh. Nothing is fetched.
+// newestKept returns the newest cached listing for route matching the launched program and optional account.
 func (m *Models) newestKept(cfg *config.Config, route provider.Route, account string) ([]provider.Facts, bool) {
 	s := m.of(cfg)
 	program := m.programOf(cfg, route)
@@ -838,18 +801,14 @@ func (m *Models) newestKept(cfg *config.Config, route provider.Route, account st
 	return newest.Rows, found
 }
 
-// instanceRoute returns the route a provider of the profile takes with no credential at hand: its kind as its settings resolve it, its
-// address and the account it uses.
+// instanceRoute builds a credential-free Route from a provider instance.
 func instanceRoute(instance provider.Instance) provider.Route {
 	spec := instance.Spec
 	return provider.Route{Provider: instance.ID, Spec: spec.Name, BaseURL: spec.BaseURL, Address: instance.Address, Mode: spec.Mode,
 		Auth: spec.Auth, KeyHeader: spec.KeyHeader, Local: spec.Local, Account: instance.Account, Resolved: &spec}
 }
 
-// CachedCatalog returns the route's catalog from the kept listing alone, never waiting on the network: rows of the current identity,
-// fresh or stale, and starts a background read when the row is stale or missing. ok is false when no row of the identity is kept, and the
-// catalog then holds the models.dev registry's models for the route's kind, marked as a stand-in. A provider whose settings turn listing
-// off has the models picked for it.
+// CachedCatalog builds a Catalog solely from cached listings (or models.dev fallback) and triggers background refreshes when stale.
 func (m *Models) CachedCatalog(cfg *config.Config, route provider.Route) (Catalog, bool) {
 	ctx := context.Background()
 	if read, off := m.undiscovered(cfg, route); off {
@@ -882,8 +841,7 @@ func (m *Models) CachedCatalog(cfg *config.Config, route provider.Route) (Catalo
 	return catalog, true
 }
 
-// Warm reads, in the background and at most one at a time for each route, the listings of the routes that have no fresh row. A stale row
-// is read again from every source now; a route with no row is not asked again while its last failed read still stands.
+// Warm asynchronously refreshes listings for routes lacking fresh cached entries.
 func (m *Models) Warm(ctx context.Context, cfg *config.Config, routes []provider.Route) {
 	for _, route := range routes {
 		if _, off := m.undiscovered(cfg, route); off {
@@ -897,8 +855,7 @@ func (m *Models) Warm(ctx context.Context, cfg *config.Config, routes []provider
 	}
 }
 
-// Forget drops the kept listings of the provider with the id, every provider's for an empty id, under the cache file's lock. A read of them
-// that runs keeps nothing, and the next read asks the provider again.
+// Forget clears cached listings for id (or all providers if empty) and prevents in-flight fetches from saving stale rows.
 func (m *Models) Forget(cfg *config.Config, id string) error {
 	s := m.of(cfg)
 	prefix, who := "", "every provider"
@@ -923,12 +880,12 @@ func (m *Models) Forget(cfg *config.Config, id string) error {
 	s.listings.Drop(prefix)
 	s.forgetWindows()
 	if err != nil {
-		return fmt.Errorf("The model lists kept for %s could not be cleared: %w", who, err)
+		return fmt.Errorf("Failed to clear cached model lists for %s: %w", who, err)
 	}
 	return nil
 }
 
-// Find returns the row with the id, matched exactly and then without regard to case.
+// Find returns the row matching id, preferring an exact match before a case-insensitive match.
 func Find(rows []provider.Facts, id string) (provider.Facts, bool) {
 	for _, row := range rows {
 		if row.ID == id {
@@ -943,11 +900,7 @@ func Find(rows []provider.Facts, id string) (provider.Facts, bool) {
 	return provider.Facts{}, false
 }
 
-// Facts returns everything known about the route's model. Each fact comes from the first source that states it: the profile's overrides
-// for the model and then for every model of its provider, the provider's listing, what the provider's replies and refusals taught on this
-// profile, the models.dev registry (and its row for the model's canonical id), then a server on this machine or at an address no kind
-// claims that reports on its models. A window a refusal stated is the model's limit unless an override sets a window. The overrides for
-// every provider fill in only for a model that no source knows and that its provider's overrides do not mention.
+// Facts merges model metadata from overrides, provider listings, learned facts, models.dev, and local probes.
 func (m *Models) Facts(ctx context.Context, cfg *config.Config, route provider.Route) provider.Facts {
 	if strings.TrimSpace(route.Model) == "" {
 		return provider.Facts{ID: route.Model}
@@ -961,8 +914,7 @@ func (m *Models) Facts(ctx context.Context, cfg *config.Config, route provider.R
 	return m.merged(ctx, cfg, route, row, true)
 }
 
-// merged returns a model's facts in the Facts order, with row as its listing row when the listing has one. The model is the row's model
-// when a row is given, otherwise the route's model. serve asks a server on this machine about the model.
+// merged resolves Facts in precedence order using row if provided, optionally probing local servers.
 func (m *Models) merged(ctx context.Context, cfg *config.Config, route provider.Route, row *provider.Facts, serve bool) provider.Facts {
 	if row != nil {
 		route.Model = row.ID
@@ -987,7 +939,7 @@ func (m *Models) merged(ctx context.Context, cfg *config.Config, route provider.
 			known = true
 		}
 	}
-	// A maker no source of the route states is the one models.dev lists the model under, by its id and then by its canonical id
+	// Infer vendor from models.dev when no route source specifies it.
 	if strings.TrimSpace(facts.Vendor) == "" {
 		facts.Vendor = cmp.Or(m.maker(cfg, route.Model), m.maker(cfg, facts.Canonical))
 	}
@@ -1000,8 +952,7 @@ func (m *Models) merged(ctx context.Context, cfg *config.Config, route provider.
 	if !known && explicit == nil && every == nil {
 		facts.Fill(m.overrideFacts(cfg, m.fallback(cfg)))
 	}
-	// Whether the model takes cache markers is what the overrides set for caching, then what the cache was seen to read back, and only then
-	// what the listing's cache write price tells
+	// Apply cache-marker precedence: explicit caching override, learned marker observation, then listing cache-write price.
 	switch {
 	case caching != provider.Unknown:
 		facts.Markers = caching
@@ -1017,18 +968,17 @@ func (m *Models) merged(ctx context.Context, cfg *config.Config, route provider.
 	if set == 0 && learned.Window > 0 && (facts.Window == 0 || learned.Window < facts.Window) {
 		facts.Window = learned.Window
 	}
-	// An output limit that the provider's refusal stated is a ceiling over the listing's
+	// Cap max output tokens with any lower limit learned from a provider refusal.
 	if setOutput == 0 && learned.MaxOutput > 0 && (facts.MaxOutput == 0 || learned.MaxOutput < facts.MaxOutput) {
 		facts.MaxOutput = learned.MaxOutput
 	}
-	// A least output cap that the provider's refusal stated stands over a smaller one another source states
+	// Enforce any higher minimum output token requirement learned from a provider refusal.
 	facts.MinOutput = max(facts.MinOutput, learned.MinOutput)
 	facts.ID = route.Model
 	return facts.Clone()
 }
 
-// overrideFacts returns the facts entries of the profile's model overrides set, the entry nearest the model first: each fact from the
-// first entry that sets it validly. A value that is not valid is warned of once and left out.
+// overrideFacts combines model override entries in precedence order, ignoring invalid values.
 func (m *Models) overrideFacts(cfg *config.Config, overrides ...map[string]any) provider.Facts {
 	var facts provider.Facts
 	var shaped shape
@@ -1043,7 +993,7 @@ func (m *Models) overrideFacts(cfg *config.Config, overrides ...map[string]any) 
 	return facts
 }
 
-// entryFacts returns the facts one entry of the overrides sets beside the shape of its model's requests.
+// entryFacts extracts model capability and limit facts from a single override entry.
 func (m *Models) entryFacts(cfg *config.Config, override map[string]any) provider.Facts {
 	var facts provider.Facts
 	facts.Window, _ = m.overrideInt(cfg, override, modelsconfig.OverrideContext)
@@ -1063,7 +1013,7 @@ func (m *Models) entryFacts(cfg *config.Config, override map[string]any) provide
 	return facts
 }
 
-// Abilities returns what a model can do, as a list a user reads, or "text only" when no source states an ability of note.
+// Abilities formats a model's key capabilities as a comma-separated string, or "text only".
 func Abilities(facts provider.Facts) string {
 	var out []string
 	for _, flag := range []struct {
@@ -1081,33 +1031,32 @@ func Abilities(facts provider.Facts) string {
 	return strings.Join(out, ", ")
 }
 
-// learnedModel is what one model's replies and refusals taught on one route: the facts, and the pace of its successful replies.
+// learnedModel stores facts and response-pace observations learned from provider interactions.
 type learnedModel struct {
 	Facts provider.Facts `json:"facts"`
 	Paces []Pace         `json:"paces,omitempty"`
 }
 
-// learnedAll returns every learned model, by route key and then model id, decoded once for each version of the file.
+// learnedAll returns all learned model facts keyed by route and model ID.
 func (m *Models) learnedAll(cfg *config.Config) map[string]map[string]learnedModel {
 	s := m.of(cfg)
 	path := s.file(learnedCache)
 	all, _, _ := s.learnedFile.read(path, func() map[string]map[string]learnedModel {
 		learned, err := fsx.ReadJSON[map[string]map[string]learnedModel](path)
 		if err != nil {
-			log.Debug().Err(err).Msg("The learned model facts could not be read")
+			log.Debug().Err(err).Msg("Failed to read learned model facts")
 		}
 		return learned
 	})
 	return all
 }
 
-// Learned returns the facts that the provider's replies and refusals taught about the route's model on this profile.
+// Learned returns previously learned facts for the route's model.
 func (m *Models) Learned(cfg *config.Config, route provider.Route) provider.Facts {
 	return m.learnedAll(cfg)[listingKey(route)][route.Model].Facts.Clone()
 }
 
-// Learn records facts that a reply or a refusal of the route's provider taught about the route's model. change gets the facts learned so
-// far and edits them. The facts are saved for the provider's address and account, so another account learns for itself.
+// Learn updates and persists learned facts for the route's model.
 func (m *Models) Learn(cfg *config.Config, route provider.Route, change func(learned *provider.Facts)) {
 	m.learn(cfg, route, func(learned *learnedModel) {
 		facts := learned.Facts.Clone()
@@ -1117,7 +1066,7 @@ func (m *Models) Learn(cfg *config.Config, route provider.Route, change func(lea
 	})
 }
 
-// learn changes what was learned about the route's model under the file's lock, then forgets the windows found for routes.
+// learn atomically updates the learned model cache file and expires cached route windows.
 func (m *Models) learn(cfg *config.Config, route provider.Route, change func(learned *learnedModel)) {
 	if strings.TrimSpace(route.Model) == "" {
 		return
@@ -1141,24 +1090,22 @@ func (m *Models) learn(cfg *config.Config, route provider.Route, change func(lea
 	s.learnedFile.forget()
 	s.forgetWindows()
 	if err != nil {
-		log.Debug().Err(err).Str("model", route.Model).Msg("A learned model fact could not be saved")
+		log.Debug().Err(err).Str("model", route.Model).Msg("Failed to save learned model fact")
 	}
 }
 
-// LearnWindow records the context window that the route's provider stated in a refusal of a request that was too long. From then on the
-// window is the limit for ContextLength, unless an override sets a window.
+// LearnWindow saves a smaller context window learned from a provider length-refusal error.
 func (m *Models) LearnWindow(cfg *config.Config, route provider.Route, window int) {
 	if window <= 0 {
-		log.Warn().Str("model", route.Model).Int("window", window).Msg("A window that is not positive was not saved")
+		log.Warn().Str("model", route.Model).Int("window", window).Msg("Ignored non-positive learned context window")
 		return
 	}
 	m.Learn(cfg, route, func(learned *provider.Facts) { learned.Window = window })
 	log.Info().Str("model", route.Model).Str("address", route.Shown()).Int("window", window).
-		Msg("A model's context window was set from a provider's refusal")
+		Msg("Learned model context window from provider refusal")
 }
 
-// ForgetWindow forgets the window learned for the route's model and the facts a server on this machine reported, so the next request finds
-// the window again.
+// ForgetWindow clears any learned context window and local probe cache for the route's model.
 func (m *Models) ForgetWindow(cfg *config.Config, route provider.Route) {
 	s := m.of(cfg)
 	s.mu.Lock()
@@ -1175,8 +1122,7 @@ func (m *Models) ForgetWindow(cfg *config.Config, route provider.Route) {
 	m.Learn(cfg, route, func(learned *provider.Facts) { learned.Window = 0 })
 }
 
-// LearnRefusal records that the route's provider refused a request field for the route's model, and the remedy the refusal gave, such as
-// the value it takes or "omit". Facts.Refused reads it back.
+// LearnRefusal records a rejected request field and its remedy for future requests.
 func (m *Models) LearnRefusal(cfg *config.Config, route provider.Route, field, remedy string) {
 	field = strings.TrimSpace(field)
 	if field == "" {
@@ -1190,36 +1136,32 @@ func (m *Models) LearnRefusal(cfg *config.Config, route provider.Route, field, r
 	})
 }
 
-// Refusals returns the request fields the route's provider refused for the route's model on this profile, each with the remedy the
-// refusal gave.
+// Refusals returns learned request field remedies for the route's model.
 func (m *Models) Refusals(cfg *config.Config, route provider.Route) map[string]string {
 	return m.Learned(cfg, route).Refused
 }
 
-// Pace records one successful reply's pace: the time from sending the request to the reply's first event, and the longest silence between
-// two of its events.
+// Pace records first-event latency and maximum inter-event silence for a successful stream.
 type Pace struct {
 	At         time.Time     `json:"at"`
 	FirstEvent time.Duration `json:"first_event"`
 	Silence    time.Duration `json:"silence"`
 }
 
-// Floor is the minimum time a transport waits for a model on a route: for a reply's first event, and between two events. A part is 0 when
-// no successful reply was observed, and the transport then uses its kind-wide default.
+// Floor defines minimum stream timeout values derived from observed model latency.
 type Floor struct {
 	FirstEvent time.Duration
 	Silence    time.Duration
 }
 
 const (
-	// pacesKept is how many recent successful replies the floor is taken from.
+	// pacesKept is the number of recent response paces retained per model.
 	pacesKept = 16
-	// paceMargin is how many times the slowest recent reply a floor allows.
+	// paceMargin multiplies the slowest observed pace to compute timeout floors.
 	paceMargin = 2
 )
 
-// Observe records one successful reply's pace for the route's model: the time to its first event and the longest silence between two
-// events.
+// Observe records latency timings for a successful stream response.
 func (m *Models) Observe(cfg *config.Config, route provider.Route, firstEvent, silence time.Duration) {
 	if firstEvent <= 0 && silence <= 0 {
 		return
@@ -1233,8 +1175,7 @@ func (m *Models) Observe(cfg *config.Config, route provider.Route, firstEvent, s
 	})
 }
 
-// TimeoutFloor returns the minimum time a transport waits for the route's model, from the recent successful replies observed on this
-// profile: twice the slowest reply's time, for the first event and for a silence.
+// TimeoutFloor computes minimum stream timeouts from recent observed response paces.
 func (m *Models) TimeoutFloor(cfg *config.Config, route provider.Route) Floor {
 	var floor Floor
 	for _, pace := range m.learnedAll(cfg)[listingKey(route)][route.Model].Paces {

@@ -10,13 +10,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
-// Stream is a streamed job from the package service
+// Stream reads events from a streaming package operation.
 type Stream interface {
 	Receive() (*packagesv1.Event, error)
 	Close() error
 }
 
-// streamTones maps each line tone in a package service job to the job page tone for that line
+// streamTones maps protobuf event tones to UI output tones.
 var streamTones = map[packagesv1.Tone]tui.Tone{
 	packagesv1.Tone_TONE_UNSPECIFIED: tui.TonePlain,
 	packagesv1.Tone_TONE_STEP:        tui.ToneStep,
@@ -26,7 +26,7 @@ var streamTones = map[packagesv1.Tone]tui.Tone{
 	packagesv1.Tone_TONE_DIM:         tui.ToneDim,
 }
 
-// localTones maps each line tone in a job from the in-process package manager to the job page tone for that line
+// localTones maps in-process package reporter tones to UI output tones.
 var localTones = map[packages.Tone]tui.Tone{
 	packages.TonePlain: tui.TonePlain,
 	packages.ToneStep:  tui.ToneStep,
@@ -36,14 +36,13 @@ var localTones = map[packages.Tone]tui.Tone{
 	packages.ToneDim:   tui.ToneDim,
 }
 
-// Terminal returns the terminal description for a kit job page: live, and as wide as the screen. Call it on the UI loop before the job
-// starts.
+// Terminal returns terminal dimensions for a job page. Call on the UI loop before starting the job.
 func Terminal(kit *tui.Kit) *packagesv1.Terminal {
 	width, _ := kit.WM.Size()
 	return &packagesv1.Terminal{Live: true, Width: int32(width)}
 }
 
-// Follow shows a streamed package service job on a job page until the job ends, and returns the job outcome
+// Follow streams package service events to out until completion and returns the outcome.
 func Follow(out tui.Output, s Stream) tui.Outcome {
 	defer s.Close()
 	ended := false
@@ -64,12 +63,12 @@ func Follow(out tui.Output, s Stream) tui.Outcome {
 		}
 	})
 	if !ended && outcome.Err == nil {
-		outcome.Err = errors.New("The server stopped answering before it said how it went.")
+		outcome.Err = errors.New("Server closed the stream before reporting a final status.")
 	}
 	return outcome
 }
 
-// output reports a job from the in-process package manager onto a job page
+// output adapts tui.Output to packages.Reporter.
 type output struct {
 	out   tui.Output
 	width int
@@ -81,7 +80,7 @@ func (o output) Status(text string) { o.out.Status(text) }
 
 func (o output) Terminal() (bool, int) { return true, o.width }
 
-// Local runs a single in-process package manager job on a job page with the width from the given terminal, and returns the job outcome
+// Local runs an in-process package job and writes its output to out.
 func Local(out tui.Output, terminal *packagesv1.Terminal, h *packages.Packages, run func(r packages.Reporter) (bool, error)) tui.Outcome {
 	ok, err := run(output{out: out, width: int(terminal.GetWidth())})
 	switch {
@@ -96,7 +95,7 @@ func Local(out tui.Output, terminal *packagesv1.Terminal, h *packages.Packages, 
 	return tui.Outcome{}
 }
 
-// job runs a server job on a job page over the hub, and reads the programs again when the job ends
+// job runs a streaming package RPC on a job page and refreshes the program list afterward.
 func (p *page) job(title string, start func(t *packagesv1.Terminal) (Stream, error)) tea.Cmd {
 	terminal := Terminal(p.kit)
 	return p.kit.Job(p.hub, title, func(out tui.Output) tui.Outcome {
@@ -108,7 +107,7 @@ func (p *page) job(title string, start func(t *packagesv1.Terminal) (Stream, err
 	}, func() tea.Cmd { return p.load(false, nil) })
 }
 
-// install installs programs by name. Without names, it installs the programs icebath needs and the programs it installs by default
+// install installs the named programs, or all required and default programs when names is empty.
 func (p *page) install(title string, names ...string) tea.Cmd {
 	return p.job(title, func(t *packagesv1.Terminal) (Stream, error) {
 		return p.service.Install(p.kit.Env.Ctx, &packagesv1.InstallRequest{Profile: p.profile, Terminal: t, Names: names})

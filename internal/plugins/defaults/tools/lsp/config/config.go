@@ -4,31 +4,31 @@ import toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 
 const (
 	Key = toolsconfig.Key + ".lsp"
-	// Language servers check the files the agent writes
+	// Enables language server checks on edited files.
 	Enabled = Key + ".enabled"
-	// How much a check waits for after an edit: the edited file, or the fuller result
+	// Diagnostic wait depth after an edit (file or full).
 	WaitMode = Key + ".wait_mode"
-	// Seconds a check waits for a server's verdict
+	// Timeout waiting for diagnostics after an edit.
 	WaitTimeout = Key + ".wait_timeout"
-	// Seconds a server that has not started yet gets instead, when longer
+	// Startup timeout for cold language servers when longer than WaitTimeout.
 	WarmupTimeout = Key + ".warmup_timeout"
-	// Seconds before a server that failed is tried again, never for zero
+	// Delay before retrying a failed language server; zero disables retries.
 	BrokenRetry = Key + ".broken_retry_seconds"
-	// ExcludeRoots lists glob patterns for folders where servers never run
+	// ExcludeRoots lists glob patterns for folders where servers never run.
 	ExcludeRoots = Key + ".exclude_roots"
-	// A missing server is installed the first time a file needs it, otherwise only servers already installed are used
+	// Automatically installs missing language servers when first needed.
 	InstallWhenNeeded = Key + ".install_when_needed"
-	// npm, pnpm or yarn, which installs the servers written for Node
+	// Node package manager (npm, pnpm, or yarn) for installing Node-based servers.
 	PackageManager = Key + ".package_manager"
-	// Seconds an unused server runs before it is stopped
+	// Duration before stopping an idle language server.
 	IdleTimeout = Key + ".idle_timeout"
-	// By server: its command, variables, start options, whether it is off, and for one a user added its file types and project files
+	// Per-server overrides and custom server definitions.
 	Servers = Key + ".servers"
-	// Folder of the PowerShellEditorServices bundle the PowerShell server runs
+	// Directory containing the PowerShellEditorServices bundle.
 	PowerShellBundle = Key + ".powershell_bundle"
 )
 
-// Fields of one server under Servers
+// Field keys within a server configuration entry.
 const (
 	Command     = "command"
 	Extensions  = "extensions"
@@ -40,7 +40,7 @@ const (
 	Disabled    = "disabled"
 )
 
-// States of a server, in the words every page, command and message says them
+// Server status strings shared across UI, CLI, and API responses.
 const (
 	Running      = "Running"
 	Installed    = "Installed"
@@ -49,7 +49,7 @@ const (
 	Failed       = "Failed"
 )
 
-// Values of the choice of what a check waits for, and what a user sees them as
+// WaitMode values and display titles.
 const (
 	WaitDocument      = "document"
 	WaitFull          = "full"

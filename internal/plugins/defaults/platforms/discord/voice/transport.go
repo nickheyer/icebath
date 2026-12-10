@@ -1,6 +1,4 @@
-// Package voice talks and listens in the voice channels of Discord: it opens Discord's voice gateway for a server, sends and reads
-// Opus over the encrypted UDP transport, keeps the end to end encryption of the call with Discord's own library, plays speech in
-// 20 millisecond frames and cuts what each person says into recordings
+// Package voice implements Discord voice gateway signaling, encrypted UDP transport, DAVE E2EE, audio mixing, and speech segmentation.
 package voice
 
 import (
@@ -18,7 +16,7 @@ import (
 	"golang.org/x/crypto/chacha20poly1305"
 )
 
-// Ways Discord encrypts the transport, in the order this client asks for them
+// Supported Discord voice transport encryption modes in preference order.
 const (
 	modeAES    = "aead_aes256_gcm_rtpsize"
 	modeChaCha = "aead_xchacha20_poly1305_rtpsize"
@@ -26,17 +24,17 @@ const (
 
 var modes = []string{modeAES, modeChaCha}
 
-// The first way of encrypting this client knows among those the server offers
+// pick selects the highest-priority supported transport encryption mode from offered.
 func pick(offered []string) (string, error) {
 	for _, mode := range modes {
 		if slices.Contains(offered, mode) {
 			return mode, nil
 		}
 	}
-	return "", fmt.Errorf("Discord does not offer a voice encryption mode that icebath supports, only %v", offered)
+	return "", fmt.Errorf("Discord offered no supported voice encryption mode: %v", offered)
 }
 
-// Cipher of a way of encrypting, keyed with the secret of the call
+// sealer creates an AEAD cipher for mode using key.
 func sealer(mode string, key []byte) (cipher.AEAD, error) {
 	switch mode {
 	case modeAES:
@@ -48,17 +46,17 @@ func sealer(mode string, key []byte) (cipher.AEAD, error) {
 	case modeChaCha:
 		return chacha20poly1305.NewX(key)
 	}
-	return nil, fmt.Errorf("icebath does not know the voice encryption %q", mode)
+	return nil, fmt.Errorf("unsupported voice encryption mode %q", mode)
 }
 
-// The nonce one packet is sealed with: its four byte counter, then zeros up to what the cipher takes
+// nonce zero-pads the 4-byte RTP packet counter to aead.NonceSize().
 func nonce(aead cipher.AEAD, counter []byte) []byte {
 	out := make([]byte, aead.NonceSize())
 	copy(out, counter)
 	return out
 }
 
-// Seals the payload of one packet with its header as what is signed beside it, the counter of its nonce after it
+// seal encrypts payload with header as AAD and appends the 4-byte big-endian counter.
 func seal(aead cipher.AEAD, header, payload []byte, counter uint32) []byte {
 	var count [4]byte
 	binary.BigEndian.PutUint32(count[:], counter)
@@ -67,7 +65,7 @@ func seal(aead cipher.AEAD, header, payload []byte, counter uint32) []byte {
 	return append(out, count[:]...)
 }
 
-// Header of one packet of Opus the bot sends
+// header constructs a 12-byte RTP header for an Opus voice packet.
 func header(sequence uint16, timestamp, ssrc uint32) []byte {
 	h := make([]byte, 12)
 	h[0], h[1] = 0x80, 0x78
@@ -77,7 +75,7 @@ func header(sequence uint16, timestamp, ssrc uint32) []byte {
 	return h
 }
 
-// The packet that asks the voice server which address it sees the bot under
+// discovery builds a 74-byte Discord UDP IP discovery request packet for ssrc.
 func discovery(ssrc uint32) []byte {
 	p := make([]byte, 74)
 	binary.BigEndian.PutUint16(p[0:], 1)
@@ -86,7 +84,7 @@ func discovery(ssrc uint32) []byte {
 	return p
 }
 
-// The address and port the voice server answered that packet with
+// discovered parses the external IP and UDP port from a Discord IP discovery response.
 func discovered(reply []byte) (string, int, error) {
 	end := -1
 	for i := 8; i < len(reply); i++ {
@@ -96,12 +94,12 @@ func discovered(reply []byte) (string, int, error) {
 		}
 	}
 	if end < 0 || len(reply) < 10 {
-		return "", 0, errors.New("Discord's voice server answered the address check with something else")
+		return "", 0, errors.New("malformed Discord IP discovery response")
 	}
 	return string(reply[8:end]), int(binary.BigEndian.Uint16(reply[len(reply)-2:])), nil
 }
 
-// Reads the UDP socket of one call and hands each packet to whoever listens, resting while nobody does
+// reader dispatches incoming UDP packets to registered listeners and sleeps when idle.
 type reader struct {
 	log       *zerolog.Logger
 	mu        sync.Mutex
@@ -114,7 +112,7 @@ type reader struct {
 	idle      bool
 }
 
-// One listener of the socket, with the number it is taken off by
+// listener pairs a callback with its registration ID.
 type listener struct {
 	id   int
 	take func([]byte)
@@ -127,7 +125,7 @@ func newReader(logger *zerolog.Logger) *reader {
 	return r
 }
 
-// Adds a listener, waking a reader that rested for want of one
+// listen registers a packet callback and wakes the reader loop if idle.
 func (r *reader) listen(take func([]byte)) int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -140,7 +138,7 @@ func (r *reader) listen(take func([]byte)) int {
 	return r.last
 }
 
-// Takes a listener off, the reader resting once it was the last
+// unlisten removes a listener by ID and pauses the reader when no listeners remain.
 func (r *reader) unlisten(id int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -155,14 +153,14 @@ func (r *reader) unlisten(id int) {
 	}
 }
 
-// Stops the reading until it is resumed
+// pause stops reading until resume is called.
 func (r *reader) pause() {
 	r.mu.Lock()
 	r.idle, r.running = false, false
 	r.mu.Unlock()
 }
 
-// Goes on reading when anyone listens, or whatever listens when forced
+// resume restarts reading if listeners are registered or force is true.
 func (r *reader) resume(force bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -177,7 +175,7 @@ func (r *reader) resume(force bool) {
 	r.wake.Broadcast()
 }
 
-// Ends the reader for good
+// stop permanently terminates the reader goroutine.
 func (r *reader) stop() {
 	r.mu.Lock()
 	r.ended, r.running = true, true
@@ -185,7 +183,7 @@ func (r *reader) stop() {
 	r.mu.Unlock()
 }
 
-// The socket read, another with every server the call moves to
+// use swaps the active UDP socket and wakes the reader loop.
 func (r *reader) use(socket *net.UDPConn) {
 	r.mu.Lock()
 	r.socket = socket
@@ -193,7 +191,7 @@ func (r *reader) use(socket *net.UDPConn) {
 	r.mu.Unlock()
 }
 
-// Reads packets while running and hands each to every listener
+// run reads UDP packets from the active socket and fans them out to listeners.
 func (r *reader) run() {
 	buf := make([]byte, 2048)
 	for {
@@ -214,8 +212,8 @@ func (r *reader) run() {
 			if timeout, ok := errors.AsType[net.Error](err); ok && timeout.Timeout() {
 				continue
 			}
-			// A socket closed for the next one reads no more, which the next one mends
-			r.log.Debug().Err(err).Msg("The voice socket could not be read")
+			// Expect read errors when the socket is closed during reconnects, so clear stale reference.
+			r.log.Debug().Err(err).Msg("Voice UDP socket read error")
 			r.mu.Lock()
 			if r.socket == socket {
 				r.socket = nil
@@ -231,7 +229,7 @@ func (r *reader) run() {
 			func() {
 				defer func() {
 					if failure := recover(); failure != nil {
-						r.log.Error().Str("failure", fmt.Sprint(failure)).Msg("A voice socket listener failed")
+						r.log.Error().Str("failure", fmt.Sprint(failure)).Msg("Voice packet listener panicked")
 					}
 				}()
 				l.take(data)

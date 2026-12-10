@@ -11,18 +11,18 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 )
 
-// How urgently a card wants attention, driving the color its frame glows with
+// Urgency indicates how urgently a card requests attention and sets its frame glow color.
 type Urgency int
 
 const (
 	Calm Urgency = iota
-	// Something waits on the user, such as an approval
+	// Pulse indicates an item waiting for user input, such as an approval.
 	Pulse
-	// Something failed
+	// Alarm indicates an error or failure.
 	Alarm
 )
 
-// Level is a notification's severity, which its mark, its color and the bell's count show.
+// Level is a notification severity, controlling its icon, color, and bell count.
 type Level int
 
 const (
@@ -32,7 +32,7 @@ const (
 	Error
 )
 
-// DefaultToastTTL is a toast's default life.
+// DefaultToastTTL is the default display duration for a toast.
 const DefaultToastTTL = 4 * time.Second
 
 type intentKind int
@@ -44,8 +44,7 @@ const (
 	intentToast
 )
 
-// Intent is a request that a card makes to the manager. It arrives as a message that the manager handles itself instead of passing it to
-// a card.
+// Intent is a window manager request returned by a card as a tea.Cmd and intercepted by the manager.
 type Intent struct {
 	From    Card
 	kind    intentKind
@@ -59,18 +58,18 @@ func intent(in Intent) tea.Cmd {
 	return func() tea.Msg { return in }
 }
 
-// Asks the manager to close the card
+// RequestClose asks the manager to close from.
 func RequestClose(from Card) tea.Cmd { return intent(Intent{From: from, kind: intentClose}) }
 
-// Asks the manager to drop the overlay while it is still the card asking
+// RequestDismissOf asks the manager to dismiss from if it is still the active overlay or sheet.
 func RequestDismissOf(from Card) tea.Cmd { return intent(Intent{From: from, kind: intentDismiss}) }
 
-// Notify asks the manager to log a notification and show it as a toast for the default life.
+// Notify logs a notification and displays a toast for the default duration.
 func Notify(text string, level Level) tea.Cmd {
 	return intent(Intent{kind: intentToast, text: text, level: level, ttl: DefaultToastTTL})
 }
 
-// Carries out an intent a card returned
+// handleIntent executes an Intent returned by a card.
 func (m *Model) handleIntent(in Intent) tea.Cmd {
 	switch in.kind {
 	case intentToast:
@@ -103,62 +102,56 @@ func (m *Model) handleIntent(in Intent) tea.Cmd {
 	return nil
 }
 
-// toast is a notification shown in the stage's top right corner for a while. It slides in from the screen's right side, and slides out
-// after its time is up or a click dismisses it.
+// toast is an animated notification banner in the top-right corner of the stage.
 type toast struct {
-	// note is the notification on the toast, which the log keeps.
+	// note backs this toast in the notification log.
 	note *note
-	// until is the time the toast leaves. While the pointer rests on the toast, the toast is paused, and rest has its remaining time.
+	// until is the expiration timestamp; while paused on hover, rest stores the remaining duration.
 	until  time.Time
 	paused bool
 	rest   time.Duration
-	// x is the toast's slide toward the screen's right side, zero while the toast rests and one when it is out of sight. y is the toast's
-	// top screen row, which glides to the toast's place in the stack.
+	// x animates horizontal slide-in/out (0 visible, 1 off-screen); y animates the vertical stack row.
 	x, y anim.Value
 	gone bool
 	// drawn caches the toast's rows.
 	drawn toastLook
 }
 
-// toastTickMsg asks the manager to send out the expired toasts. at is the tick's due time.
+// toastTickMsg triggers expiration checks for due toasts.
 type toastTickMsg struct{ at time.Time }
 
-// toastGrace is the least time a toast stays after the pointer leaves it.
+// toastGrace is the minimum remaining display time after the pointer leaves a toast.
 const toastGrace = 1500 * time.Millisecond
 
-// toastEnd is the reason a toast leaves, which decides whether its notification counts as seen.
+// toastEnd describes why a toast was dismissed and determines its final read state.
 type toastEnd int
 
 const (
-	// toastExpired is an expired toast.
+	// toastExpired indicates normal timeout.
 	toastExpired toastEnd = iota
-	// toastClicked is a toast the user clicked.
+	// toastClicked indicates dismissal by user click.
 	toastClicked
-	// toastPushed is a toast that newer toasts pushed out of the stack before its time was up.
+	// toastPushed indicates eviction by newer toasts.
 	toastPushed
-	// toastTaken is a toast that the tray took down, because the tray shows its notification, or that a clear removed.
+	// toastTaken indicates removal because the tray opened or notifications cleared.
 	toastTaken
 )
 
-// toastLife returns a toast's default life for the text: the base life, plus 50 milliseconds for every character after the sixtieth, up
-// to twelve seconds.
+// toastLife scales toast duration by text length: DefaultToastTTL plus 50ms per rune over 60, capped at 12s.
 func toastLife(text string) time.Duration {
 	extra := max(utf8.RuneCountInString(text)-60, 0)
 	return min(DefaultToastTTL+time.Duration(extra)*50*time.Millisecond, 12*time.Second)
 }
 
-// Toast logs a notification and shows it as a toast for ttl, the default life when ttl is zero. A notification that arrives while the tray
-// is open shows at the top of the tray instead, and one that arrives while toasts are silenced, or on a screen too small for a toast,
-// only enters the log, where the bell counts it. Every toast and every notification in the log comes through here, Notify too.
+// Toast records a notification and shows a toast for ttl (scaled automatically when 0 or DefaultToastTTL), or logs it directly when the
+// tray is open, silenced, or too narrow.
 func (m *Model) Toast(text string, level Level, ttl time.Duration) tea.Cmd {
-	// A toast can quote a stored title, a path or a reason a server gave. term.SanitizeDisplay removes the escape sequences and control
-	// characters that could restyle the screen or hide a line behind a carriage return, term.StripToolMetadata removes the bidi controls
-	// that would turn the text around and the TAG characters a terminal never shows, and a tab becomes a space, which takes one column
+	// Strip terminal escapes, control characters, bidi overrides, and TAG runes, replacing tabs with spaces.
 	text = strings.TrimSpace(strings.ReplaceAll(term.StripToolMetadata(term.SanitizeDisplay(text)), "\t", " "))
 	if text == "" {
 		return nil
 	}
-	// The default life is long enough to read the toast in: a longer sentence stays longer
+	// Scale default duration to text length.
 	if ttl <= 0 || ttl == DefaultToastTTL {
 		ttl = toastLife(text)
 	}
@@ -194,14 +187,14 @@ func (m *Model) Toast(text string, level Level, ttl time.Duration) tea.Cmd {
 		t.x.Snap()
 	}
 	m.toasts = append(m.toasts, t)
-	// A new toast takes the place under the others, so none of them moves for it
+	// Place new toasts at the bottom of the stack without shifting existing ones.
 	m.stackToasts()
 	t.y.Snap()
 	m.crowdToasts()
 	return tea.Batch(m.wake(), m.armToasts())
 }
 
-// liveToasts returns the toasts that have not started leaving, oldest first.
+// liveToasts returns active toasts that are not dismissing, oldest first.
 func (m *Model) liveToasts() []*toast {
 	out := make([]*toast, 0, len(m.toasts))
 	for _, t := range m.toasts {
@@ -212,9 +205,7 @@ func (m *Model) liveToasts() []*toast {
 	return out
 }
 
-// crowdToasts pushes out old toasts, oldest first, while more than maxToasts show or the stack runs past the screen's bottom row. The newest
-// toast always stays, and the toast under the pointer stays unless no other toast is older. A pushed-out toast leaves its notification
-// unseen in the log.
+// crowdToasts evicts the oldest non-hovered toast whenever the stack exceeds maxToasts or stage height.
 func (m *Model) crowdToasts() {
 	for {
 		live := m.liveToasts()
@@ -239,10 +230,7 @@ func (m *Model) crowdToasts() {
 	}
 }
 
-// dismissToast sends a toast off the screen's right side, and drops it immediately when motion is off. It also settles its notification's
-// seen state: a click, the tray and a clear see it, a pushed-out toast leaves it unseen, and an expired toast sees an info or a success
-// and leaves a warning or an error unseen. A notification that was unseen on arrival stays unseen until a click, the tray or a clear sees
-// it.
+// dismissToast animates a toast off-screen (or removes it immediately when motion is disabled) and updates its note's read state.
 func (m *Model) dismissToast(t *toast, end toastEnd) {
 	if t.gone {
 		return
@@ -271,7 +259,7 @@ func (m *Model) dismissToast(t *toast, end toastEnd) {
 	}
 }
 
-// pruneToasts sends out every expired toast that is not paused, and reports whether any toast left.
+// pruneToasts dismisses any unpaused expired toasts and returns true if any were dismissed.
 func (m *Model) pruneToasts() bool {
 	now := m.now()
 	left := false
@@ -284,8 +272,7 @@ func (m *Model) pruneToasts() bool {
 	return left
 }
 
-// armToasts asks for a tick at the time the next toast leaves, unless a tick at that time or sooner is on its way. It returns nil while
-// no toast waits to leave.
+// armToasts schedules a tick for the earliest unpaused toast expiration if none is already scheduled sooner.
 func (m *Model) armToasts() tea.Cmd {
 	var next time.Time
 	for _, t := range m.toasts {
@@ -300,7 +287,7 @@ func (m *Model) armToasts() tea.Cmd {
 	return tea.Tick(max(next.Sub(m.now()), 0), func(time.Time) tea.Msg { return toastTickMsg{at: next} })
 }
 
-// takeToastTick returns the tick for a toast that started its time again during a frame, and nil otherwise.
+// takeToastTick schedules a toast tick if a toast resumed during the frame.
 func (m *Model) takeToastTick() tea.Cmd {
 	if !m.toastDue {
 		return nil
@@ -309,8 +296,7 @@ func (m *Model) takeToastTick() tea.Cmd {
 	return m.armToasts()
 }
 
-// hoverToasts pauses the live toast under the pointer and restarts the time of the toast the pointer left, with at least toastGrace left.
-// It reports whether the toast under the pointer changed, which lights or darkens its close mark.
+// hoverToasts pauses the hovered toast, resumes the unhovered toast with at least toastGrace, and returns true if hover changed.
 func (m *Model) hoverToasts() bool {
 	var hot *toast
 	if x, y, _, ok := m.Pointer(); ok {
@@ -333,7 +319,7 @@ func (m *Model) hoverToasts() bool {
 	return true
 }
 
-// Forgets the toasts that have slid out of sight
+// dropToasts removes dismissed toasts whose slide-out animation has finished.
 func (m *Model) dropToasts() {
 	keep := m.toasts[:0]
 	for _, t := range m.toasts {
@@ -345,8 +331,7 @@ func (m *Model) dropToasts() {
 	m.toasts = keep
 }
 
-// stackToasts points every toast at its place in the stack: the first at the stage's top row, each next one space.Gap rows under the one
-// before it. A toast on its way out keeps its place until it is out of sight.
+// stackToasts updates target Y rows for all toasts, spaced by space.Gap.
 func (m *Model) stackToasts() {
 	y := m.toastTop()
 	for _, t := range m.toasts {
@@ -355,8 +340,7 @@ func (m *Model) stackToasts() {
 	}
 }
 
-// stepToasts slides every toast and glides it to its place in the stack. A slide rests once the toast shows in its target cell, where its
-// fade looks the same as at its end, and a glide rests on its row. The toasts under a toast that went glide up into its place.
+// stepToasts advances toast slide and stack animations, dropping finished toasts and updating hover state.
 func (m *Model) stepToasts(dt float64) bool {
 	m.stackToasts()
 	moving := false
@@ -382,14 +366,14 @@ func (m *Model) stepToasts(dt float64) bool {
 			}
 		}
 	}
-	// A toast that slid or glided under the pointer waits for it, and one that moved away from it starts its time again
+	// Re-evaluate hover after movement and schedule a tick if a toast unpaused.
 	if m.hoverToasts() {
 		m.toastDue = true
 	}
 	return moving
 }
 
-// Asks the manager to glow the card with the urgency until it is focused, Calm clearing it
+// RequestAttention sets the card's frame urgency until focused (Calm clears it).
 func RequestAttention(from Card, u Urgency) tea.Cmd {
 	return intent(Intent{From: from, kind: intentAttention, urgency: u})
 }

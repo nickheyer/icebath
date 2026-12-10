@@ -33,32 +33,31 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Largest file that is sent
+// Maximum file upload size for Yuanbao.
 const uploadLimit = 50 << 20
 
-// How often Yuanbao is told an answer is being written, which it shows for a few seconds only, how long it goes on being told so once
-// nothing asks again, and how long an answer is written with nothing sent before the chat is told it takes a while
+// Typing heartbeat interval, idle timeout, and slow-reply notification delay.
 const (
 	beatEvery = 2 * time.Second
 	beatFor   = 30 * time.Second
 	slowAfter = 2 * time.Minute
 )
 
-// What a chat is told of an answer that takes a while
+// Notice sent to chat when a response takes longer than slowAfter.
 const slowNotice = "This task is a bit involved, so it takes a while. Still working on it, please hang on."
 
-// How Yuanbao numbers the kinds of picture it knows, and what it numbers the rest
+// Yuanbao image format codes and fallback value.
 var formats = map[string]int64{"image/jpeg": 1, "image/jpg": 1, "image/gif": 2, "image/png": 3, "image/bmp": 4}
 
 const otherFormat = 255
 
-// Where a bucket of Yuanbao's file store is reached
+// COS bucket endpoint builder (overridden in tests).
 var storeAddress = func(bucket string) string { return "https://" + bucket + ".cos.accelerate.myqcloud.com" }
 
-// A name written after an at sign, which calls a member of a group
+// Matches @mention tokens in outgoing group text.
 var called = regexp.MustCompile(`(^|\s)@(\S+)`)
 
-// Wraps a refusal of Yuanbao's, which no later try mends, so the host gives the message up
+// settled marks Yuanbao application-level refusals as permanent via gateway.Refuse.
 func settled(err error) error {
 	if _, refused := errors.AsType[*refusal](err); refused {
 		return gateway.Refuse(err)
@@ -66,7 +65,7 @@ func settled(err error) error {
 	return err
 }
 
-// Posts one body into the chat and gives the id the request went under, as Yuanbao names no id of what was posted
+// post sends one message payload to a Yuanbao direct or group chat and returns the request ID.
 func (b *bot) post(ctx context.Context, chat gateway.Chat, body []element, reply string) (string, error) {
 	id, _ := b.self()
 	asked := strs.Random(24)
@@ -84,7 +83,7 @@ func (b *bot) post(ctx context.Context, chat gateway.Chat, body []element, reply
 		for _, part := range body {
 			data = data.nested(5, part.encode())
 		}
-		// A message to a member of a group the bot does not chat with alone yet names the group it knows them from
+		// Include the shared group code when starting a direct message with a group member.
 		if chat.Scope != "" {
 			data = data.text(6, chat.Scope)
 		}
@@ -103,9 +102,7 @@ func (b *bot) post(ctx context.Context, chat gateway.Chat, body []element, reply
 	return asked, nil
 }
 
-// The text as the parts of a body: in a group, the words that call a person the host knows the text calls become a part that calls
-// them by their id, each name written after an at sign that is a member's, what the group calls them or what they call themselves,
-// becomes a part that calls that member by the name written, and the rest stays text
+// worded converts outgoing text and structured mentions into TIM text and custom mention elements for group chats.
 func (b *bot) worded(ctx context.Context, chat gateway.Chat, text string, mentions []gateway.Mention) []element {
 	code, grouped := strings.CutPrefix(chat.ID, group)
 	if !grouped {
@@ -135,15 +132,13 @@ func (b *bot) worded(ctx context.Context, chat gateway.Chat, text string, mentio
 	return out
 }
 
-// A part of a body that calls a member of a group by their id, with the words that call them
+// calling builds a TIMCustomElem mention element for a group member.
 func calling(id, words string) element {
 	named, _ := json.Marshal(map[string]any{"elem_type": mention, "text": words, "user_id": id})
 	return element{Type: customPart, Content: content{Data: string(named)}}
 }
 
-// A piece of text of a group as the parts of a body: each name written after an at sign that is a member's, what the group calls them
-// or what they call themselves, becomes a part that calls that member by the name written, and the rest stays text. None for text of
-// nothing but space
+// named converts @username references matching group members into structured mention elements.
 func (b *bot) named(ctx context.Context, code, text string) []element {
 	if strings.TrimSpace(text) == "" {
 		return nil
@@ -189,8 +184,7 @@ func (b *bot) named(ctx context.Context, code, text string) []element {
 	return out
 }
 
-// Posts the message: its text, then each file by its kind, the first of them as the answer to the message named, and tells Yuanbao the
-// answer is done
+// Send delivers outgoing text and media attachments, then ends the typing indicator.
 func (b *bot) Send(ctx context.Context, chat gateway.Chat, out gateway.Outgoing) (gateway.Sent, error) {
 	b.hush(chat)
 	var sent gateway.Sent
@@ -220,13 +214,12 @@ func (b *bot) Send(ctx context.Context, chat gateway.Chat, out gateway.Outgoing)
 	return sent, nil
 }
 
-// The body that shows a file: one of Yuanbao's own stickers by its name or number, a picture, or a file to download, the bytes of the
-// last two kept in Yuanbao's store first
+// shown builds the TIM element for a built-in sticker or uploads an image/file attachment to Yuanbao COS storage.
 func (b *bot) shown(ctx context.Context, file gateway.File) ([]element, error) {
 	if file.Kind == gateway.Sticker && file.Path == "" && file.URL == "" {
 		found, ok := StickerOf(strs.Filled(file.ID, file.Name))
 		if !ok {
-			return nil, gateway.Refuse(fmt.Errorf("Yuanbao has no sticker called %q.", strs.Filled(file.ID, file.Name)))
+			return nil, gateway.Refuse(fmt.Errorf("Yuanbao sticker %q not found.", strs.Filled(file.ID, file.Name)))
 		}
 		return []element{found.element()}, nil
 	}
@@ -236,7 +229,7 @@ func (b *bot) shown(ctx context.Context, file gateway.File) ([]element, error) {
 	}
 	defer source.Close()
 	if size > uploadLimit {
-		return nil, gateway.Refuse(fmt.Errorf("The file is %s, more than the %s that is sent to Yuanbao.", strs.Size(float64(size)),
+		return nil, gateway.Refuse(fmt.Errorf("File is %s, exceeding Yuanbao's %s limit.", strs.Size(float64(size)),
 			strs.Size(uploadLimit)))
 	}
 	data, err := io.ReadAll(io.LimitReader(source, uploadLimit+1))
@@ -244,10 +237,10 @@ func (b *bot) shown(ctx context.Context, file gateway.File) ([]element, error) {
 		return nil, err
 	}
 	if len(data) > uploadLimit {
-		return nil, gateway.Refuse(fmt.Errorf("The file is more than the %s that is sent to Yuanbao.", strs.Size(uploadLimit)))
+		return nil, gateway.Refuse(fmt.Errorf("File exceeds Yuanbao's %s limit.", strs.Size(uploadLimit)))
 	}
 	if len(data) == 0 {
-		return nil, gateway.Refuse(errors.New("The file is empty, and Yuanbao does not accept empty files."))
+		return nil, gateway.Refuse(errors.New("Cannot send an empty file to Yuanbao."))
 	}
 	name := strs.Filled(file.Name, filepath.Base(file.Path), "file")
 	kind := strs.Filled(file.MIME, mime.TypeByExtension(strings.ToLower(filepath.Ext(name))))
@@ -276,8 +269,7 @@ func (b *bot) shown(ctx context.Context, file gateway.File) ([]element, error) {
 	return []element{{Type: imagePart, Content: content{UUID: uuid, Format: format, Images: []picture{shown}}}}, nil
 }
 
-// Keeps a file in Yuanbao's store and gives the address it is shown from: Yuanbao hands out a place and a key good for one upload,
-// which the bytes are put to under a signature made of that key
+// store requests temporary COS upload credentials from Yuanbao and uploads the file with a signed PUT request.
 func (b *bot) store(ctx context.Context, data []byte, name, kind string) (string, error) {
 	raw := make([]byte, 16)
 	rand.Read(raw)
@@ -301,12 +293,12 @@ func (b *bot) store(ctx context.Context, data []byte, name, kind string) (string
 			continue
 		}
 		if err != nil {
-			return "", fmt.Errorf("Yuanbao could not be asked for a place to keep the file: %w", err)
+			return "", fmt.Errorf("failed to request Yuanbao upload credentials: %w", err)
 		}
 		break
 	}
 	if answer.Code != 0 {
-		return "", gateway.Refuse(fmt.Errorf("Yuanbao gave no place to keep the file: %s.", strs.Filled(answer.Message,
+		return "", gateway.Refuse(fmt.Errorf("Yuanbao rejected upload request: %s.", strs.Filled(answer.Message,
 			fmt.Sprintf("code %d", answer.Code))))
 	}
 	where := answer.place
@@ -315,14 +307,14 @@ func (b *bot) store(ctx context.Context, data []byte, name, kind string) (string
 		json.Unmarshal(answer.Data, &where)
 	}
 	if where.Bucket == "" || where.Key == "" || where.SecretID == "" || where.SecretKey == "" {
-		return "", errors.New("Yuanbao named no place to keep the file.")
+		return "", errors.New("Yuanbao returned incomplete upload credentials.")
 	}
 	base, err := url.Parse(storeAddress(where.Bucket))
 	if err != nil {
 		return "", err
 	}
 	path := "/" + strings.TrimLeft(escaped(where.Key), "/")
-	// A file of no known kind is stored as bytes, a picture's kind having been read off its bytes
+	// Fall back to octet-stream when MIME detection yielded no type/subtype.
 	if !strings.Contains(kind, "/") {
 		kind = "application/octet-stream"
 	}
@@ -345,26 +337,25 @@ func (b *bot) store(ctx context.Context, data []byte, name, kind string) (string
 	request.Header.Set("Content-Type", kind)
 	request.Header.Set("x-cos-security-token", where.Token)
 	if err := wire.Do(b.client, request, nil); err != nil {
-		return "", fmt.Errorf("The file could not be put where Yuanbao keeps it: %w", err)
+		return "", fmt.Errorf("failed to upload file to Yuanbao storage: %w", err)
 	}
 	return strs.Filled(where.Shown, base.String()+path), nil
 }
 
-// Where Yuanbao's store takes one file, and the key that is good for putting it there
+// place holds temporary Tencent COS upload credentials returned by genUploadInfo.
 type place struct {
 	Bucket    string `json:"bucketName"`
 	Key       string `json:"location"`
 	SecretID  string `json:"encryptTmpSecretId"`
 	SecretKey string `json:"encryptTmpSecretKey"`
 	Token     string `json:"encryptToken"`
-	// When the key starts and stops being good, in seconds since 1970
+	// Unix timestamps in seconds.
 	Start   json.Number `json:"startTime"`
 	Expires json.Number `json:"expiredTime"`
 	Shown   string      `json:"resourceUrl"`
 }
 
-// A path or a header's value as Tencent's storage reads it in a signature: everything but letters, digits and a few marks as percent
-// and two hex digits, the slashes of a path kept
+// escaped URL-encodes text according to Tencent COS signature rules while preserving path slashes.
 func escaped(text string) string {
 	var out strings.Builder
 	for _, c := range []byte(text) {
@@ -378,15 +369,14 @@ func escaped(text string) string {
 	return out.String()
 }
 
-// The text signed with the key the way the store's signature signs, in hex
+// sha1Hex computes lowercase hex HMAC-SHA1 over text using key.
 func sha1Hex(key, text string) string {
 	mac := hmac.New(sha1.New, []byte(key))
 	mac.Write([]byte(text))
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
-// Signs a request to Yuanbao's file store the way Tencent's object storage reads it: the method, the path and the headers named are
-// hashed, and the hash is signed with a key made of the secret and the time the signature is good for
+// storeSignature generates the Tencent COS V5 authorization signature for an upload request.
 func storeSignature(method, path string, headers [][2]string, id, secret string, start, life int64) string {
 	span := strconv.FormatInt(start, 10) + ";" + strconv.FormatInt(start+life, 10)
 	pairs := make([][2]string, len(headers))
@@ -404,7 +394,7 @@ func storeSignature(method, path string, headers [][2]string, id, secret string,
 		id, span, span, strings.Join(names, ";"), signed)
 }
 
-// Tells Yuanbao how an answer in the chat stands, which it shows the people there
+// beat sends a typing status heartbeat frame for a direct or group chat.
 func (b *bot) beat(chat gateway.Chat, state int64) error {
 	id, _ := b.self()
 	if id == "" {
@@ -417,8 +407,7 @@ func (b *bot) beat(chat gateway.Chat, state int64) error {
 	return b.send(frame(head{Type: asRequest, Command: command, Seq: next(), ID: strs.Random(24), Module: proxy}, data))
 }
 
-// Shows that an answer is being written: Yuanbao is told so now and every little while after, as it shows it for a few seconds only,
-// until the answer is sent or the reply ends
+// Typing starts or refreshes the typing indicator heartbeat loop for a chat.
 func (b *bot) Typing(ctx context.Context, chat gateway.Chat) error {
 	b.mu.Lock()
 	held, going := b.beating[chat.ID]
@@ -435,9 +424,7 @@ func (b *bot) Typing(ctx context.Context, chat gateway.Chat) error {
 	return b.beat(chat, writing)
 }
 
-// Tells Yuanbao every little while that the answer in the chat is still being written, and the chat once the answer took long with
-// nothing sent. It ends once the answer is sent, and once the reply ended or nothing asked for a while, which Yuanbao is told as the
-// answer being done
+// beats refreshes the typing heartbeat until canceled, idle, or sent, and sends a slow-reply notice after slowAfter.
 func (b *bot) beats(ctx context.Context, chat gateway.Chat, held *beating) {
 	tick := time.NewTicker(beatEvery)
 	defer tick.Stop()
@@ -469,7 +456,7 @@ func (b *bot) beats(ctx context.Context, chat gateway.Chat, held *beating) {
 			return
 		case late:
 			if _, err := b.post(ctx, chat, []element{{Type: textPart, Content: content{Text: slowNotice}}}, ""); err != nil {
-				b.link.Log().Warn().Str("chat", chat.ID).Err(err).Msg("The chat could not be told that its answer takes a while")
+				b.link.Log().Warn().Str("chat", chat.ID).Err(err).Msg("Failed to send Yuanbao slow-reply notice")
 			}
 		default:
 			b.beat(chat, writing)
@@ -477,7 +464,7 @@ func (b *bot) beats(ctx context.Context, chat gateway.Chat, held *beating) {
 	}
 }
 
-// Stops telling Yuanbao that the answer in the chat is being written, as it is being sent
+// hush stops the typing heartbeat loop for a chat before sending a reply.
 func (b *bot) hush(chat gateway.Chat) {
 	b.mu.Lock()
 	delete(b.beating, chat.ID)

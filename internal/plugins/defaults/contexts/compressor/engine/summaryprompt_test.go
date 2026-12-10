@@ -17,8 +17,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// promptWire is a helper model wire that keeps the messages of every call, tells entered each call started, and answers a summary once
-// release is closed, the end of the call's context when that comes first
+// promptWire is an auxiliary transport double that captures sent prompt messages and blocks until released.
 type promptWire struct {
 	entered chan struct{}
 	release chan struct{}
@@ -32,14 +31,14 @@ func (w *promptWire) Factories() map[provider.APIMode]provider.Factory {
 	}}
 }
 
-// prompts returns the messages of each call, in order
+// prompts returns a copy of all captured request message slices.
 func (w *promptWire) prompts() [][]*sessionsv1.Message {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return slices.Clone(w.sent)
 }
 
-// promptCall is one client the prompt wire makes for a route
+// promptCall is a provider.Client backed by promptWire.
 type promptCall struct {
 	wire  *promptWire
 	route provider.Route
@@ -61,11 +60,8 @@ func (c promptCall) Stream(ctx context.Context, request *provider.Request, _ pro
 		Text: "## Goal\nFind why the deploy fails.\n\n## Progress\nThe charts show the queue backing up at noon and draining after the restart."}}, nil
 }
 
-// The record of a summary call carries the rough size of the prompt the summarising model was sent, taken as the call went out: the
-// summariser reads each picture of the transcript as a label, so the prompt carries none and a price an image learns while the call runs
-// moves nothing of it (owner's item 4: summary.go's prompt estimate at the engine's price; upstream image parts collapse to [image] for the
-// summariser, agent/context_compressor.py:1555-1561, and aux_prompt_tokens is estimate_messages_tokens_rough of the prompt messages,
-// agent/context_compressor_telemetry.py:83)
+// Verify that AuxPrompt records the prompt estimate captured at dispatch (with images collapsed to [image] labels),
+// unaffected by subsequent live ImageCost changes while the call is in flight.
 func TestTheSummaryRecordSizesThePromptAsItWasSent(t *testing.T) {
 	t.Parallel()
 	cfg := config.New(t.TempDir())
@@ -98,27 +94,27 @@ func TestTheSummaryRecordSizesThePromptAsItWasSent(t *testing.T) {
 	select {
 	case <-wire.entered:
 	case <-time.After(lockWait):
-		t.Fatal("the summarising model was never called")
+		t.Fatal("summary model was never called")
 	}
 	cost.Set(900)
 	close(wire.release)
 	got := compressionReturned(t, done)
 	if got.err != nil || got.result == nil {
-		t.Fatalf("the summary returned %v with %v", got.err, got.result)
+		t.Fatalf("Compress = (%v, %v)", got.result, got.err)
 	}
 	prompts := wire.prompts()
 	last := prompts[len(prompts)-1]
 	if n := contexts.Pictures(last); n != 0 {
-		t.Errorf("the summarising model was sent %d pictures", n)
+		t.Errorf("summary prompt included %d raw images, want 0", n)
 	}
 	labelled := false
 	for _, m := range last {
 		labelled = labelled || strings.Contains(contexts.Text(m), "[image]")
 	}
 	if !labelled {
-		t.Error("the summarising model was sent no label for the pictures it read")
+		t.Error("summary prompt missing [image] placeholder")
 	}
 	if want := contexts.Estimate(last, 4000, nil); got.result.Record.AuxPrompt != want {
-		t.Errorf("the record sizes the summary's prompt at %d tokens, not the %d of the prompt sent", got.result.Record.AuxPrompt, want)
+		t.Errorf("AuxPrompt=%d, want %d", got.result.Record.AuxPrompt, want)
 	}
 }

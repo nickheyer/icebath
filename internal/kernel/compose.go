@@ -401,12 +401,11 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// ComposeHeadless constructs every core host, registers the headless facets for built-in plugins and optional modules, and wires
-// cross-feature integrations without starting network listeners or opening stores. The result serves and runs commands with no frontend.
-// A frontend adds its own facets afterwards and is passed to Start.
+// ComposeHeadless constructs core hosts, registers headless plugin and module facets, and wires integrations without starting
+// listeners or opening stores. Frontends attach their own facets afterward and pass themselves to Start.
 func ComposeHeadless(ctx context.Context, end context.CancelFunc, cfg *config.Config, mods ...Module) *Program {
 	prog := &Program{ctx: ctx, end: end, Config: cfg, mods: mods}
-	// Remote settings fetched and the image defaults seeded as the process starts take a progress lease from its startup watchdog
+	// Grant startup watchdog leases for remote config fetches and default image seeding.
 	cfg.Leasing(launch.StartupOf(ctx).Lease)
 	prog.initCoreHosts()
 	prog.wireRuntimeAndExtensions()
@@ -449,14 +448,14 @@ func (p *Program) initCoreHosts() {
 	p.lg = logs.New(cfg)
 	p.di = diagnostics.New(cfg)
 	p.pr = profile.New(cfg)
-	// Config files keep the modes a package manager or container decides
+	// Preserve file modes required by package managers or containers.
 	cfg.KeepModes(func() string { return profile.Settled(cfg).Kept })
 	p.pr.Register(p.lg)
 	p.st = state.New(cfg)
 	p.pr.Register(p.st)
 	p.Server = server.New(cfg)
 
-	// A server keeps the terminal app's settings for remote windows, so the kernel registers their sections with or without a frontend
+	// Register terminal app settings in headless mode so servers can manage remote window settings.
 	appconfig.Register(cfg)
 	p.c = cli.New()
 	p.p = provider.New(cfg)
@@ -469,9 +468,9 @@ func (p *Program) initCoreHosts() {
 	p.cr.Keep(cfg)
 	p.m = models.New(cfg, &p.p.Registry)
 	p.cr.Know(p.m)
-	// A keep-alive replay of the transport host reads and keeps what is known of its model, such as the least output it takes
+	// Share model metadata with transport for keep-alive replay limits.
 	p.t.Know(p.m)
-	// A provider of a named profile with no accounts of its own borrows the default profile's accounts through every profile's providers
+	// Allow named profiles without dedicated accounts to fall back to default profile accounts.
 	p.cr.Lend(&p.p.Registry)
 
 	p.hk = hooks.New(cfg)
@@ -483,9 +482,9 @@ func (p *Program) initCoreHosts() {
 
 	p.tl = tools.New(cfg, p.hk)
 	p.s = sessions.New(cfg, p.hk)
-	// Store work outside a request runs under the process context, which carries the startup watchdog
+	// Run background store work under the process context so the startup watchdog monitors it.
 	p.s.Within(p.ctx)
-	// A session store asks the profiles whether a profile still exists before it writes a record kept for that profile
+	// Verify profile existence before writing session records.
 	p.s.Profiling(p.pr.Exists)
 	p.sl = slash.New()
 	p.pm = prompt.New()
@@ -496,7 +495,7 @@ func (p *Program) initCoreHosts() {
 
 	p.ap = approvals.New(cfg, p.ax, p.hk)
 	p.tm = terminal.New(cfg, p.hk)
-	// Commands never get the variables that providers, speech services and secret stores keep their keys, addresses and headers in
+	// Exclude provider, speech, and secret store credential variables from child command environments.
 	p.tm.Managing(func(cfg *config.Config) []string {
 		return slices.Concat(p.p.Registry.CredentialEnv(), p.sp.CredentialEnv(cfg), p.sc.CredentialEnv(cfg))
 	})
@@ -507,7 +506,7 @@ func (p *Program) initCoreHosts() {
 	p.pk.Spawning(p.tm.ChildEnv)
 	p.pk.Sudoing(p.tm.Sudo)
 	p.sk = skills.New(cfg, &p.tl.Registry, p.pk, p.hk)
-	// Provider key names a skill's child process never receives, which the skills guard raises reads of
+	// Pass non-passthrough provider key names to the skills guard.
 	p.sk.ProviderKeys(func(cfg *config.Config) []string {
 		passed := p.tm.Passthrough(cfg)
 		return slices.DeleteFunc(p.p.Registry.CredentialEnv(), func(name string) bool { return passed[name] })
@@ -515,7 +514,7 @@ func (p *Program) initCoreHosts() {
 	p.mc = mcp.New()
 	p.cx = contexts.New(cfg, &p.tl.Registry)
 	p.ln = launch.New(cfg)
-	// Launch flags that take a value, which the approval policy rule reads past
+	// Share launch flags that take values so the approval policy parser skips over them.
 	p.ap.SetLaunch(&p.ln.Registry)
 }
 
@@ -525,13 +524,13 @@ func (p *Program) wireRuntimeAndExtensions() {
 	p.pr.Register(worktrees.Profiles{Worktrees: p.wt})
 	p.pj = projects.New(cfg, p.s, p.tm)
 	p.s.Placing(p.pj.Folder)
-	// An import asks the projects whether the project of a session is one this computer keeps before it files the session under it
+	// Verify project membership before filing imported sessions under a project.
 	p.s.Filing(p.pj.Filed)
 	p.pj.Guarding(p.tl.Registry.Unreadable)
 	projectshooks.Register(p.pj, p.hk)
 
 	p.sc = secrets.New(cfg)
-	// Store fetches run under the process context, which carries the startup watchdog
+	// Run background store fetches under the process context.
 	p.sc.Within(p.ctx)
 	p.scc = secretscli.New()
 	p.ssc = sessionscli.New(p.launchSession)
@@ -544,7 +543,7 @@ func (p *Program) wireRuntimeAndExtensions() {
 	p.s.OnRelease(p.sk.Release)
 	p.s.OnRelease(p.va.Release)
 	p.s.OnRelease(p.ap.Release)
-	// The saved tool results that removed sessions pointed at go in the background, bound to the program, once no message names them
+	// Garbage-collect spilled tool outputs from deleted sessions in the background.
 	p.s.OnDeleted(func(cfg *config.Config) {
 		if store, err := p.s.Of(cfg); err == nil {
 			p.spills.Collect(p.ctx, cfg, store)
@@ -602,7 +601,7 @@ func (p *Program) wireRuntimeAndExtensions() {
 	p.ga = access.New(cfg)
 	p.pr.Register(p.ga)
 	p.gw = gateway.New(cfg, p.rn, &p.s.Registry, &p.tl.Registry, p.ga, p.tm, p.hk, &p.sl.Registry)
-	// The chat apps forget the chats that route into sessions moved to another profile, which the store carried into that profile's namespace
+	// Clear chat app routes when sessions move to another profile.
 	p.s.OnMoved(p.gw.Moved)
 	p.rn.Register(p.gw)
 	p.pr.Register(gateway.Profiles{Gateway: p.gw})
@@ -953,7 +952,7 @@ func (p *Program) wireFacets() {
 	memorymigrate.Register(mg)
 	approvalsmigrate.Register(mg, ap)
 	accessmigrate.Register(mg, ga)
-	// The transports tell a landing of another agent's conversations which checkpoints of a provider's own compaction to shed
+	// Provide transport registry so session migration drops obsolete provider compaction checkpoints.
 	sessionsmigrate.Register(mg, s, &t.Registry)
 	speechmigrate.Register(mg, &sp.Registry)
 
@@ -1006,7 +1005,7 @@ func (p *Program) wireFacets() {
 	profileslash.Register(sl)
 	profilecli.Register(c)
 	appserver.Register(srv, cfg)
-	// config check says what the saved place tools come to and which chat apps are set up but turned off
+	// Register config check dependencies for tool paths and configured-but-disabled chat apps.
 	configserver.Register(srv, cfg, &pt.Registry, credentials.Lifecycle{Providers: &pt.Registry, Credentials: &cr.Registry}, gw, tl)
 	configcli.Register(c)
 
@@ -1019,7 +1018,7 @@ func (p *Program) wireFacets() {
 	modelsmonitoring.Register(mo, m)
 	providercli.Register(c, si)
 
-	// The transports tell an import which checkpoints of a provider's own compaction a newer live reply makes dead weight
+	// Provide transport registry so session imports drop obsolete provider compaction checkpoints.
 	sessionsserver.Register(srv, cfg, s, pm, &tl.Registry, &t.Registry)
 	sessionscli.Register(c, p.ssc)
 	sessionsslash.Register(sl, cfg, s)

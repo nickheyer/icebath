@@ -19,14 +19,13 @@ import (
 	msgraphconfig "github.com/nickheyer/icebath/v2/internal/msgraph/config"
 )
 
-// graphToken is the synthetic Graph token and graphSecret the synthetic client secret in every test
+// graphToken and graphSecret are synthetic test credentials.
 const (
 	graphToken  = "graph-token-0001"
 	graphSecret = "graph-secret-0001"
 )
 
-// TestOursIsGraphsOrigin checks that the token goes only to an address on the origin of Graph's address: its scheme, its host and its
-// effective port. Plain http, another port, another host, a host that only ends with Graph's and an address without a scheme get none
+// TestOursIsGraphsOrigin verifies that bearer tokens are restricted to Graph's exact scheme, host, and effective port.
 func TestOursIsGraphsOrigin(t *testing.T) {
 	for _, c := range []struct {
 		graph, address string
@@ -44,12 +43,12 @@ func TestOursIsGraphsOrigin(t *testing.T) {
 	} {
 		client := &Client{creds: Credentials{Graph: c.graph}}
 		if got := client.ours(c.address); got != c.ours {
-			t.Errorf("%s on the Graph address %s is Graph's: %v", c.address, c.graph, got)
+			t.Errorf("ours(%q) for Graph URL %q = %v", c.address, c.graph, got)
 		}
 	}
 }
 
-// tap is a listener that keeps every byte its connections read before any TLS, so a test sees what crossed the wire in clear text
+// tap wraps a net.Listener to capture plaintext bytes read before TLS decryption.
 type tap struct {
 	net.Listener
 	mu   *sync.Mutex
@@ -64,7 +63,7 @@ func (l tap) Accept() (net.Conn, error) {
 	return tapped{Conn: conn, tap: l}, nil
 }
 
-// tapped is one connection of a tap
+// tapped is a single accepted connection on a tap.
 type tapped struct {
 	net.Conn
 	tap tap
@@ -78,13 +77,12 @@ func (c tapped) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// graphVisit is one request that a test server took: its path and its Authorization header
+// graphVisit records the path and Authorization header of a test server request.
 type graphVisit struct {
 	path, authorization string
 }
 
-// graphDesk is a test server on loopback that records each request. As Graph, it gives a token at the token path and answers the first
-// page of a collection with the next link it was given
+// graphDesk is a test HTTP server recording requests and serving token and paginated item responses.
 type graphDesk struct {
 	server *httptest.Server
 
@@ -110,7 +108,7 @@ func (d *graphDesk) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// took returns the requests that the desk took since the last call
+// took returns and clears all requests recorded since the previous call.
 func (d *graphDesk) took() []graphVisit {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -119,9 +117,8 @@ func (d *graphDesk) took() []graphVisit {
 	return out
 }
 
-// TestCollectSendsTheTokenOnlyToGraph checks the next links of a collection on a TLS Graph: a next link on Graph's origin gets the token,
-// and a next link on another port, on another host on the same port, or on plain http to Graph's own host and port gets none. The bytes
-// that cross the wire in clear text never hold the token or the client secret
+// TestCollectSendsTheTokenOnlyToGraph verifies that @odata.nextLink pagination sends bearer tokens only to Graph's origin
+// and leaks no secrets in plaintext.
 func TestCollectSendsTheTokenOnlyToGraph(t *testing.T) {
 	var mu sync.Mutex
 	wire := &bytes.Buffer{}
@@ -160,14 +157,14 @@ func TestCollectSendsTheTokenOnlyToGraph(t *testing.T) {
 	port := home.server.URL[strings.LastIndexByte(home.server.URL, ':')+1:]
 	for _, c := range []struct {
 		name, next string
-		// lands is the desk the next page goes to, nil for none that answers it, and keyed whether the next page gets the token
+		// lands is the expected destination server (nil if rejected), and keyed indicates whether the token should be sent.
 		lands *graphDesk
 		keyed bool
 	}{
-		{"Graph's origin", home.server.URL + "/v1.0/second", home, true},
+		{"Graph origin", home.server.URL + "/v1.0/second", home, true},
 		{"another port", other.server.URL + "/v1.0/second", other, false},
 		{"another host on the same port", "https://[::ffff:127.0.0.1]:" + port + "/v1.0/second", home, false},
-		{"plain http to Graph's host and port", "http://127.0.0.1:" + port + "/v1.0/second", nil, false},
+		{"plain HTTP on Graph host and port", "http://127.0.0.1:" + port + "/v1.0/second", nil, false},
 	} {
 		home.mu.Lock()
 		home.next = c.next
@@ -179,22 +176,22 @@ func TestCollectSendsTheTokenOnlyToGraph(t *testing.T) {
 			first = first[1:]
 		}
 		if len(first) == 0 || first[0].path != "/v1.0/items" || first[0].authorization != "Bearer "+graphToken {
-			t.Errorf("%s: the first page took %+v", c.name, visits[home])
+			t.Errorf("%s: unexpected first-page requests: %+v", c.name, visits[home])
 			continue
 		}
 		visits[home] = first[1:]
 		if c.lands == nil {
 			if err == nil {
-				t.Errorf("%s: the collection read %d items", c.name, len(items))
+				t.Errorf("%s: expected error, got %d items", c.name, len(items))
 			}
 		} else if err != nil || len(items) != 2 || string(items[1]) != `"second"` {
-			t.Errorf("%s: the collection read %q and %v", c.name, items, err)
+			t.Errorf("%s: unexpected collection result items=%q err=%v", c.name, items, err)
 		}
 		for desk, taken := range visits {
 			for _, v := range taken {
 				if desk != c.lands || v.path != "/v1.0/second" || (v.authorization == "Bearer "+graphToken) != c.keyed ||
 					!c.keyed && v.authorization != "" {
-					t.Errorf("%s: a desk took %+v", c.name, v)
+					t.Errorf("%s: unexpected request %+v", c.name, v)
 				}
 			}
 		}
@@ -202,7 +199,7 @@ func TestCollectSendsTheTokenOnlyToGraph(t *testing.T) {
 		seen := wire.String()
 		mu.Unlock()
 		if strings.Contains(seen, graphToken) || strings.Contains(seen, graphSecret) {
-			t.Errorf("%s: the token or the secret crossed the wire in clear text", c.name)
+			t.Errorf("%s: token or secret appeared in plaintext wire capture", c.name)
 		}
 	}
 }

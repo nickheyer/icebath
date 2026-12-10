@@ -23,9 +23,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/speech/xai"
 )
 
-// Built in services in the order tts.provider offers them, the first of a name winning so a program of yours under tts.providers or
-// stt.providers never shadows one. The order of recognizers stt.provider offers and falls back through is their rank, and so is that of the
-// wake engines
+// Register registers built-in TTS providers, STT recognizers, and wake engines in priority order
+// before gateway integrations so custom providers under tts.providers or stt.providers cannot shadow built-ins.
 func Register(registries *plugins.Registries) {
 	edge.Register(registries)
 	elevenlabs.Register(registries)
@@ -45,6 +44,6 @@ func Register(registries *plugins.Registries) {
 	openwakeword.Register(registries)
 	sherpa.Register(registries)
 	porcupine.Register(registries)
-	// The chats of the chat apps hear and speak through the services above, and speech hears of the apps there are
+	// Register gateway integrations after speech providers and wake engines are registered.
 	gateway.Register(registries)
 }

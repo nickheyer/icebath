@@ -28,7 +28,7 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 	}
 }
 
-// Whether every peer of the profile has an address and a key kept
+// registry checks that every configured peer has a valid URL and API key.
 func (c checks) registry(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	listed, err := c.peers.List(cfg)
 	if err != nil {
@@ -37,24 +37,24 @@ func (c checks) registry(_ context.Context, cfg *config.Config) ([]doctor.Findin
 	var out []doctor.Finding
 	for _, peer := range listed {
 		if _, err := peers.Address(peer.URL); err != nil {
-			out = append(out, doctor.Finding{Status: doctor.Fail, Text: "The peer " + peer.Name + " has no address that can be reached",
-				Detail: doctor.Said(err), Fix: "Set its server address with /peers set " + peer.Name + " --address.",
+			out = append(out, doctor.Finding{Status: doctor.Fail, Text: "Peer " + peer.Name + " has an invalid URL",
+				Detail: doctor.Said(err), Fix: "Set its server URL with /peers set " + peer.Name + " --address.",
 				Key: "address." + peer.Name})
 		}
 		if !peer.Keyed {
-			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "No key is kept for the peer " + peer.Name,
-				Detail: peers.KeyVariable(peer.Name), Fix: "Enter its profile's key on the Peers screen, or put it in " +
-					"this profile's .env as " + peers.KeyVariable(peer.Name) + ".", Key: "key." + peer.Name})
+			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Peer " + peer.Name + " is missing an API key",
+				Detail: peers.KeyVariable(peer.Name), Fix: "Enter its profile key on the Peers screen, or add " +
+					peers.KeyVariable(peer.Name) + " to .env.", Key: "key." + peer.Name})
 		}
 	}
 	if len(listed) > 0 && len(out) == 0 {
-		out = append(out, doctor.Finding{Status: doctor.Good, Text: fmt.Sprintf("Every peer in the profile has an address and a key (%d)",
+		out = append(out, doctor.Finding{Status: doctor.Good, Text: fmt.Sprintf("All configured peers have valid URLs and keys (%d)",
 			len(listed)), Key: "kept"})
 	}
 	return out, nil
 }
 
-// Whether every peer of the profile answers and takes the key kept for it
+// reach checks connectivity and authentication for each configured peer.
 func (c checks) reach(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	listed, err := c.peers.List(cfg)
 	if err != nil {
@@ -68,21 +68,21 @@ func (c checks) reach(ctx context.Context, cfg *config.Config) ([]doctor.Finding
 		health, err := c.peers.Check(ctx, cfg, peer.Name)
 		switch {
 		case err != nil:
-			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The peer " + peer.Name + " could not be asked", Detail: doctor.Said(err),
+			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Could not reach peer " + peer.Name, Detail: doctor.Said(err),
 				Key: "asked." + peer.Name})
 		case health.Problem != "":
-			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The peer " + peer.Name + " does not answer as it should",
-				Detail: health.Problem, Fix: "Check that its server runs and that the address and key kept for it are its own.",
+			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Peer " + peer.Name + " check failed",
+				Detail: health.Problem, Fix: "Verify the remote server is running and the configured URL and key are correct.",
 				Key: "reach." + peer.Name})
 		default:
-			out = append(out, doctor.Finding{Status: doctor.Good, Text: "The peer " + peer.Name + " answers and takes its key",
+			out = append(out, doctor.Finding{Status: doctor.Good, Text: "Peer " + peer.Name + " is reachable and authenticated",
 				Detail: strings.TrimSpace("icebath " + health.Version), Key: "reach." + peer.Name})
 		}
 	}
 	return out, nil
 }
 
-// Whether the address other icebaths reach this one at is one they can use: https, or http on this computer
+// public validates the server's public URL for remote peers.
 func (c checks) public(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	address := strings.TrimSpace(cfg.GetString(serverconfig.PublicURL))
 	if address == "" {
@@ -90,8 +90,8 @@ func (c checks) public(_ context.Context, cfg *config.Config) ([]doctor.Finding,
 	}
 	checked, err := peers.Address(address)
 	if err != nil {
-		return []doctor.Finding{{Status: doctor.Fail, Text: "The server's public address is not a valid address", Detail: doctor.Said(err),
-			Fix: "Set Public address in /settings server to the address other icebaths reach this server at.", Key: "shape"}}, nil
+		return []doctor.Finding{{Status: doctor.Fail, Text: "Server public URL is invalid", Detail: doctor.Said(err),
+			Fix: "Set Public address in /settings server to the external URL for this server.", Key: "shape"}}, nil
 	}
 	if strings.HasPrefix(checked, "http://") {
 		host := strings.TrimPrefix(checked, "http://")
@@ -100,11 +100,10 @@ func (c checks) public(_ context.Context, cfg *config.Config) ([]doctor.Finding,
 			host = hostname
 		}
 		if !httpx.Loopback(host) {
-			return []doctor.Finding{{Status: doctor.Warn, Text: "The server's public address uses plain http to another computer",
-				Detail: checked, Fix: "Serve it over https, as other icebaths take a room member only over https unless it is on their " +
-					"own computer.", Key: "plain"}}, nil
+			return []doctor.Finding{{Status: doctor.Warn, Text: "Server public URL uses unencrypted HTTP for a remote host",
+				Detail: checked, Fix: "Serve over HTTPS because remote peers require HTTPS for room sharing.", Key: "plain"}}, nil
 		}
 	}
-	return []doctor.Finding{{Status: doctor.Good, Text: "Other icebaths reach this one at its public address", Detail: checked,
+	return []doctor.Finding{{Status: doctor.Good, Text: "Server public URL is valid", Detail: checked,
 		Key: "set"}}, nil
 }

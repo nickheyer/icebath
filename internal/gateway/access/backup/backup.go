@@ -11,7 +11,7 @@ func Register(host *backup.Backup) {
 	host.Register(kept{})
 }
 
-// The people the profile let write to its chat apps and the pairing codes it gave
+// Keeps returns the pairing state directory containing approved users and issued pairing codes.
 func (kept) Keeps(*config.Config) []backup.Kept {
-	return []backup.Kept{{Path: "pairing", Kind: backup.State, Title: "Who may write"}}
+	return []backup.Kept{{Path: "pairing", Kind: backup.State, Title: "Allowed chat users"}}
 }

@@ -17,8 +17,7 @@ var (
 	processHandleCount = selfKernel.NewProc("GetProcessHandleCount")
 )
 
-// memoryCounters is the PROCESS_MEMORY_COUNTERS_EX2 record that K32GetProcessMemoryInfo fills, laid out the way Windows lays it out.
-// Windows builds before 20348 fill only the fields up to privateUsage
+// memoryCounters mirrors Windows PROCESS_MEMORY_COUNTERS_EX2 (older builds populate only through privateUsage).
 type memoryCounters struct {
 	size                       uint32
 	pageFaults                 uint32
@@ -35,8 +34,7 @@ type memoryCounters struct {
 	sharedCommitUsage          uint64
 }
 
-// ReadSelf reads the figures Windows reports about this process. The working set gives the memory resident now and at its peak, and its
-// private part gives the anonymous memory. Windows also counts the handles open and the processor time
+// ReadSelf queries Windows working set, private memory, handle count, and process CPU times.
 func ReadSelf() Self {
 	s := unknown()
 	self := windows.CurrentProcess()
@@ -46,13 +44,13 @@ func ReadSelf() Self {
 		counters.size = full
 		read := memoryInfo(self, &counters)
 		if !read {
-			// A Windows build that refuses the larger record is asked for PROCESS_MEMORY_COUNTERS, which ends where privateUsage starts
+			// Fall back to smaller PROCESS_MEMORY_COUNTERS size on older Windows builds.
 			counters.size = uint32(unsafe.Offsetof(counters.privateUsage))
 			read = memoryInfo(self, &counters)
 		}
 		if read {
 			s.Resident, s.Peak = int64(counters.workingSet), int64(counters.peakWorkingSet)
-			// A running process always has private pages resident, so a zero private working set means this build left the field unfilled
+			// A zero privateWorkingSet indicates the OS did not populate the EX2 field; fall back to QueryWorkingSet.
 			if counters.size == full && counters.privateWorkingSet > 0 {
 				s.Anonymous = int64(counters.privateWorkingSet)
 			} else {
@@ -73,15 +71,13 @@ func ReadSelf() Self {
 	return s
 }
 
-// memoryInfo asks K32GetProcessMemoryInfo to fill counters up to the size they carry, and reports whether it did
+// memoryInfo invokes K32GetProcessMemoryInfo for the struct size set in counters.size.
 func memoryInfo(self windows.Handle, counters *memoryCounters) bool {
 	done, _, _ := processMemoryInfo.Call(uintptr(self), uintptr(unsafe.Pointer(counters)), uintptr(counters.size))
 	return done != 0
 }
 
-// privateWorking returns the bytes in the working set that no other process shares, counted from the list K32QueryWorkingSet gives for
-// every page in it, or -1 when the list can't be read. The list starts with the number of pages, then one word for each page with the
-// shared flag in bit 8
+// privateWorking counts non-shared working set pages via K32QueryWorkingSet (shared bit at bit 8), returning -1 on failure.
 func privateWorking(self windows.Handle) int64 {
 	if queryWorkingSet.Find() != nil {
 		return -1
@@ -102,13 +98,13 @@ func privateWorking(self windows.Handle) int64 {
 		if !errors.Is(err, windows.ERROR_BAD_LENGTH) {
 			return -1
 		}
-		// The first word gives the number of pages in the working set now, and the extra room covers pages added before the next call
+		// list[0] contains the required page count; pad by 12.5% + 256 pages for growth before retry.
 		pages = int(list[0]) + int(list[0])/8 + 256
 	}
 	return -1
 }
 
-// ticks returns the hundreds of nanoseconds in a span of time Windows gives
+// ticks converts a Windows Filetime to 100-nanosecond units.
 func ticks(t windows.Filetime) float64 {
 	return float64(uint64(t.HighDateTime)<<32 | uint64(t.LowDateTime))
 }

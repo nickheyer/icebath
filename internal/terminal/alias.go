@@ -7,18 +7,16 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
-// Longest the copy of a parent's snapshot for a session that starts in its environment may take
+// seedTimeout is the maximum time allowed to copy a parent session's environment snapshot.
 const seedTimeout = 10 * time.Second
 
-// seeder is an environment that keeps an export snapshot for each session that runs commands in it, and seeds a session's snapshot from
-// another session's snapshot
+// seeder is an environment that tracks export snapshots per session and can copy a parent session's snapshot.
 type seeder interface {
 	Seed(ctx context.Context, session, parent string)
 }
 
-// Has the session's commands run in the environments of the parent session, as a subagent works in the sandbox of the agent that delegated
-// to it, starting in the folder given. Its own folder and its own snapshot of exports kept apart from the parent's from then on, the
-// snapshot starting as a copy of the parent's as it stands now
+// Alias configures session to run commands in parent's environment starting in cwd,
+// with an isolated working directory and a copy of parent's current export snapshot.
 func (t *Terminal) Alias(cfg *config.Config, session, parent, cwd string) {
 	t.mu.Lock()
 	if session == "" || parent == "" || session == parent {
@@ -48,7 +46,7 @@ func (t *Terminal) Alias(cfg *config.Config, session, parent, cwd string) {
 	}
 }
 
-// Session whose environments the session's commands run in: itself, or the session it is an alias of, followed to its end
+// aliasOf resolves the target session for session by following alias links.
 func (t *Terminal) aliasOf(cfg *config.Config, session string) string {
 	t.mu.Lock()
 	defer t.mu.Unlock()

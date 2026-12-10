@@ -27,24 +27,22 @@ import (
 
 type checks struct{}
 
-// What makes the settings unsafe: the icebath folder and the files that hold keys open to others, and keys written in settings that are no
-// secret
+// Register registers security checks for directory permissions, secret files, plaintext keys, cleartext endpoints, and managed settings.
 func Register(host *security.Security) {
 	host.Register(checks{})
 }
 
 func (checks) Checks(*config.Config) []security.Check {
 	return []security.Check{
-		{Name: "config.folder", Title: "The icebath folder", Global: true, Run: folder},
-		{Name: "config.permissions", Title: "Files that hold keys", Run: files},
-		{Name: "config.secrets", Title: "Keys in plain settings", Run: keys},
-		{Name: "config.addresses", Title: "Services reached in clear", Run: addresses},
-		{Name: "config.managed", Title: "Administrator's settings", Global: true, Run: managed},
+		{Name: "config.folder", Title: "icebath directory", Global: true, Run: folder},
+		{Name: "config.permissions", Title: "Credential files", Run: files},
+		{Name: "config.secrets", Title: "Keys in config files", Run: keys},
+		{Name: "config.addresses", Title: "Unencrypted endpoints", Run: addresses},
+		{Name: "config.managed", Title: "Managed settings", Global: true, Run: managed},
 	}
 }
 
-// addresses reports each service address in a user's settings that uses plain HTTP or WebSocket to another computer: the traffic, with
-// the section's key when the section stores a key, crosses the network where other users on the network can read it
+// addresses reports settings configured with plain HTTP or WebSocket URLs to remote hosts.
 func addresses(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	var out []security.Finding
 	for _, section := range cfg.Sections() {
@@ -60,17 +58,18 @@ func addresses(_ context.Context, cfg *config.Config) ([]security.Finding, error
 			if value == "" || !security.Cleartext(value) {
 				continue
 			}
-			// The title names the address as the settings write it, so a ${NAME} reference shows in place of the value its variable holds
+			// Show the written reference (such as ${NAME}) rather than the expanded secret value.
 			address := cmp.Or(strings.TrimSpace(cast.ToString(cfg.Written(setting.Key))), value)
 			finding := security.Finding{Key: setting.Key, Severity: security.Medium,
 				Title: section.Title + " is reached unencrypted at " + security.Shown(address),
-				About: setting.Title + " of " + section.Title + " is plain HTTP or WebSocket on another computer, so what icebath sends there " +
-					"and what comes back cross the network where others on it read them.",
-				Fix: "Give " + setting.Title + " of " + section.Title + " an address that starts with https or wss, or reach the service " +
-					"through an SSH tunnel to its own 127.0.0.1."}
+				About: fmt.Sprintf("%s in %s uses plain HTTP or WebSocket to a remote host, exposing traffic to network eavesdropping.",
+					setting.Title, section.Title),
+				Fix: fmt.Sprintf("Use an https:// or wss:// URL for %s in %s, or tunnel over SSH via 127.0.0.1.",
+					setting.Title, section.Title)}
 			if keyed {
 				finding.Severity = security.High
-				finding.About = strings.Replace(finding.About, "so what icebath sends", "so its key and what icebath sends", 1)
+				finding.About = fmt.Sprintf("%s in %s uses plain HTTP or WebSocket to a remote host, exposing its API key and traffic to network eavesdropping.",
+					setting.Title, section.Title)
 			}
 			out = append(out, finding)
 		}
@@ -78,7 +77,7 @@ func addresses(_ context.Context, cfg *config.Config) ([]security.Finding, error
 	return out, nil
 }
 
-// Whether others can open the icebath folder, which holds the settings, keys and sessions of every profile, or put another in its place
+// folder checks whether other users can access the icebath home directory or replace it via its parent directory.
 func folder(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	dir := cfg.Dir()
 	var out []security.Finding
@@ -89,23 +88,24 @@ func folder(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	settled := profile.Settled(cfg)
 	switch {
 	case reach.Open() && settled.ModeAsked && settled.Open():
-		// The user asked for it, and icebath puts the mode back as it starts, so the finding names the variable rather than repairing it
-		out = append(out, security.Finding{Key: "open", Severity: security.Medium, Title: "Others can " + reach.Said() + " the icebath folder, " +
-			"as " + home.ModeVariable + " asks",
-			About: fmt.Sprintf("%s is %s, so %s may %s %s and its subfolders, which contain every profile's settings, keys, sessions and memory. "+
-				"The files that hold keys stay yours alone.", home.ModeVariable, home.Octal(settled.Mode), strings.ToLower(reach.Subject()),
+		// Respect explicit ICEBATH_HOME_MODE requests rather than offering an automated chmod repair.
+		out = append(out, security.Finding{Key: "open", Severity: security.Medium, Title: "Others can " + reach.Said() + " the icebath directory " +
+			"due to " + home.ModeVariable,
+			About: fmt.Sprintf("%s is %s, so %s can %s %s and its subdirectories, which store all profiles' settings, keys, sessions, and memory. "+
+				"Credential files remain accessible only to you.", home.ModeVariable, home.Octal(settled.Mode), strings.ToLower(reach.Subject()),
 				reach.Said(), dir),
-			Fix: "Unset " + home.ModeVariable + ", or set it to 0700, or to 0711 to let a web server through without listing what is there."})
+			Fix: "Unset " + home.ModeVariable + ", set it to 0700, or use 0711 to allow traversal without directory listing."})
 	case reach.Open():
-		out = append(out, security.Finding{Key: "open", Severity: security.High, Title: "Others can " + reach.Said() + " the icebath folder",
-			About: fmt.Sprintf("%s may %s %s, which contains every profile's settings, keys, sessions and memory.", reach.Subject(),
+		out = append(out, security.Finding{Key: "open", Severity: security.High, Title: "Others can " + reach.Said() + " the icebath directory",
+			About: fmt.Sprintf("%s can %s %s, which stores all profiles' settings, keys, sessions, and memory.", reach.Subject(),
 				reach.Said(), dir),
-			Fix: "Let only you into " + dir + ".", Repairs: "Lets only you into " + dir + " and everything in it.",
+			Fix:     "Restrict " + dir + " to your user account only.",
+			Repairs: "Restricts " + dir + " and its contents to your user account.",
 			Repair: func(context.Context) (string, error) {
 				if err := security.Private(dir); err != nil {
 					return "", err
 				}
-				return "Only you may open " + dir + " now.", nil
+				return "Restricted " + dir + " to your user account.", nil
 			}})
 	}
 	above, err := security.Replaceable(dir)
@@ -113,17 +113,17 @@ func folder(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 		return nil, err
 	}
 	if above != "" {
-		finding := security.Finding{Key: "above", Severity: security.High, Title: "Others can put another folder in place of the icebath folder",
-			About: fmt.Sprintf("Others may change the contents of %s, the parent of %s, so they can swap in a folder with their own "+
-				"settings, such as commands that run as you.", above, dir),
-			Fix: "Let only you change what is in " + above + ", or move the icebath folder elsewhere with ICEBATH_HOME."}
+		finding := security.Finding{Key: "above", Severity: security.High, Title: "Others can replace the icebath directory",
+			About: fmt.Sprintf("Others can modify %s, the parent directory of %s, and swap in their own settings, "+
+				"such as commands executed as your user.", above, dir),
+			Fix: "Restrict write access on " + above + " to your user account, or move the icebath directory with ICEBATH_HOME."}
 		if security.Owned(above) {
-			finding.Repairs = "Takes the right to change what is in " + above + " away from everyone but you."
+			finding.Repairs = "Removes write access on " + above + " for all other users."
 			finding.Repair = func(context.Context) (string, error) {
 				if err := security.Unwritable(above); err != nil {
 					return "", err
 				}
-				return "Only you may change what is in " + above + " now.", nil
+				return "Removed write access on " + above + " for other users.", nil
 			}
 		}
 		out = append(out, finding)
@@ -131,9 +131,8 @@ func folder(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	return out, nil
 }
 
-// Whether others can read or change the folder of the profile or the files that hold its keys: its settings, its .env, the variables a
-// secret store fills in, the settings every profile shares and the .env beside the program. Where a folder above already shuts others
-// out, as it does on Linux and macOS, an open file is told as hygiene alone
+// files checks permissions on profile directories, config files, and .env files.
+// On Unix, findings behind a locked-down icebath directory are reported at Low severity as defense-in-depth hygiene.
 func files(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	home, err := security.Others(cfg.Dir())
 	if err != nil {
@@ -143,12 +142,12 @@ func files(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	shared, own := cfg.Files()
 	dir := cfg.ProfileDir(cfg.Profile())
 	paths := []struct{ key, path, what string }{
-		{"profile", dir, "the " + cfg.Profile() + " profile folder"},
+		{"profile", dir, "the " + cfg.Profile() + " profile directory"},
 		{"settings", own, "the " + cfg.Profile() + " profile settings"},
 		{"env", cfg.EnvPath(), "the " + cfg.Profile() + " profile keys"},
-		{"op-env", filepath.Join(dir, ".op.env"), "the variables a secret store fills in for the profile " + cfg.Profile()},
-		{"shared", shared, "the settings every profile shares"},
-		{"program-env", config.ProjectEnvPath(), "the variables shared by every profile in this install"},
+		{"op-env", filepath.Join(dir, ".op.env"), "the 1Password environment variables for profile " + cfg.Profile()},
+		{"shared", shared, "the shared settings"},
+		{"program-env", config.ProjectEnvPath(), "the shared project environment variables"},
 	}
 	var out []security.Finding
 	for _, p := range paths {
@@ -163,27 +162,26 @@ func files(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 			continue
 		}
 		finding := security.Finding{Key: p.key, Severity: security.High, Title: fmt.Sprintf("Others can %s %s", reach.Said(), p.what),
-			About: fmt.Sprintf("%s may %s %s, %s.", reach.Subject(), reach.Said(), p.path, p.what),
-			Fix:   "Let only you read and change " + p.path + ".", Repairs: "Lets only you read and change " + p.path + "."}
+			About:   fmt.Sprintf("%s can %s %s (%s).", reach.Subject(), reach.Said(), p.path, p.what),
+			Fix:     "Restrict read and write access on " + p.path + " to your user account.",
+			Repairs: "Restricts read and write access on " + p.path + " to your user account."}
 		if closed {
 			finding.Severity = security.Low
-			finding.About += " The icebath folder currently blocks them, so this matters once the file is copied or the folder is opened up."
+			finding.About += " The icebath directory currently blocks access, so this only applies if the file is copied or directory permissions are relaxed."
 		}
 		path := p.path
 		finding.Repair = func(context.Context) (string, error) {
 			if err := security.Private(path); err != nil {
 				return "", err
 			}
-			return "Only you may read and change " + path + " now.", nil
+			return "Restricted access on " + path + " to your user account.", nil
 		}
 		out = append(out, finding)
 	}
 	return out, nil
 }
 
-// A key the settings file holds as it is: the setting it is in, the names inside the setting's value that lead to it (an item of a list by
-// its number from 0) and how a person reads them, its key as the settings keep it, its text (a number as its digits), and whether a
-// setting or field declares a secret there
+// written describes a literal secret value discovered inside a config file.
 type written struct {
 	section  config.Section
 	setting  config.Setting
@@ -194,13 +192,11 @@ type written struct {
 	declared bool
 }
 
-// Names of entries whose values are credentials, such as headers that carry a key
+// credentialName matches map keys and header names commonly holding credentials.
 var credentialName = regexp.MustCompile(`(?i)^(?:authorization|proxy-authorization|x-api-key|api-key|apikey|x-auth-token|x-access-token|` +
 	`.*(?:token|secret|password|passwd|api[_-]?key))$`)
 
-// Keys the settings files hold as they are rather than as a reference to a variable. A key in a setting or field that declares a secret is
-// still copied into backups and profile copies; a key anywhere else is also shown on screens and in exports, and read by the agent's
-// tools. Each one icebath moves into the .env through Hold and references, and a copy a variable of the setting stands over is taken out
+// keys scans config files for literal secrets instead of ${VAR} references and offers to migrate them to .env.
 func keys(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	scopes := map[bool]map[string]any{false: cfg.Held(false), true: cfg.Held(true)}
 	var out []security.Finding
@@ -222,9 +218,7 @@ func keys(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	return out, nil
 }
 
-// The key the value at the path inside the setting is, false for a value that holds none: no text or number, blank, a reference to a
-// variable, a masked copy of a key, a secret icebath keeps itself such as a sign-in token, or a value no declaration marks a secret that
-// neither looks like a key nor stands under a name of one
+// standing checks whether value at path inside setting is a literal secret that should be moved to .env.
 func standing(setting config.Setting, path []string, name string, value any) (written, bool) {
 	text, ok := literal(value)
 	trimmed := strings.TrimSpace(text)
@@ -248,7 +242,7 @@ func standing(setting config.Setting, path []string, name string, value any) (wr
 	return written{setting: setting, path: slices.Clone(path), key: key, text: text, declared: secret}, true
 }
 
-// The setting or field that declares a secret at the part the path inside the setting names or above it, false when none does
+// declaration finds the setting or nested field declaring Secret for path, or false if none does.
 func declaration(setting config.Setting, path []string) (config.Setting, bool) {
 	if setting.Secret {
 		return setting, true
@@ -266,7 +260,7 @@ func declaration(setting config.Setting, path []string) (config.Setting, bool) {
 	return config.Setting{}, false
 }
 
-// Text a key is written as in the settings: text as it is, a number as its digits. false for any other value
+// literal formats a string or numeric scalar as text, returning false for other types.
 func literal(value any) (string, bool) {
 	switch value.(type) {
 	case string, int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64, float32, float64:
@@ -275,51 +269,50 @@ func literal(value any) (string, bool) {
 	return "", false
 }
 
-// The finding of a key the audit found, with what puts it right: the key moved into the .env through the settings of a profile that reads
-// the copy in the file, or the copy taken out when no profile reads it, as a variable of the setting stands over it
+// report builds a security finding and automated .env migration (or removal if overridden) for a literal secret.
 func report(cfg *config.Config, w written, source config.Source, decides string) security.Finding {
-	where := w.setting.Title + " of " + w.section.Title
+	where := w.setting.Title + " in " + w.section.Title
 	if len(w.words) > 0 {
 		where = strings.Join(w.words, " ") + " in " + where
 	}
-	place, carried := "config.yaml", "config.yaml is copied into backups and profile copies"
+	place, carried := "config.yaml", "config.yaml is included in backups and profile copies"
 	if destination, err := cfg.Destination(w.key); err == nil && filepath.Base(destination) != "config.yaml" {
-		place = "the " + destination
-		carried = strs.Capital(place) + " reach every computer that uses them"
+		place = destination
+		carried = strs.Capital(place) + " syncs across machines using it"
 	}
 	out := security.Finding{Key: w.key, Severity: security.Medium,
 		Title: "A key is stored in " + where + ", which is not a secret setting",
-		About: "Non-secret settings are shown on screens and in /settings, included in exports and backups, and readable by the agent's " +
-			"tools, so a key written there is seen by more than you."}
+		About: "Non-secret settings appear in the UI and /settings, are included in exports and backups, and can be read by agent " +
+			"tools."}
 	if w.declared {
 		out.Severity = security.Low
-		out.Title = "The key of " + where + " is kept in " + place
-		out.About = carried + ", and the keys file is where keys belong."
+		out.Title = "The key for " + where + " is stored in " + place
+		out.About = carried + "; keys belong in the keys file."
 	}
 	via := cfg
 	if source == config.FromEnvironment {
-		out.About += " " + decides + " sets " + w.setting.Title + " for this profile, so it never reads the copy in " + place + "."
+		out.About += " " + decides + " overrides " + w.setting.Title + " for this profile, so the copy in " + place + " is unused."
 		readers := reading(cfg, w.setting)
 		if len(readers) == 0 {
-			out.Fix = "Take the key out of " + place + "."
+			out.Fix = "Remove the key from " + place + "."
 			if locked := cfg.Lock(w.key); locked != nil {
 				out.Fix += " " + locked.Reason()
 				return out
 			}
-			out.Repairs = "Takes the key out of " + place + ", where " + decides + " stands over it."
+			out.Repairs = "Removes the unused key from " + place + " (overridden by " + decides + ")."
 			out.Repair = func(context.Context) (string, error) {
 				return drop(cfg, w, place, decides)
 			}
 			return out
 		}
 		if len(readers) == 1 {
-			out.About += " The profile " + readers[0] + " reads it there."
+			out.About += " Profile " + readers[0] + " still reads it."
 		} else {
-			out.About += " The profiles " + strs.And(readers) + " read it there."
+			out.About += " Profiles " + strs.And(readers) + " still read it."
 		}
 		via = cfg.In(readers[0])
 	}
-	// The variable Hold keeps the key in: the first one of a whole setting that names any, else the one credential.Variable derives
+	// Whole settings with a declared env variable use that variable; all others derive one via credential.Variable.
 	reads := len(w.path) == 0 && len(w.setting.Env) > 0 && config.EnvName(w.setting.Env[0])
 	name := credential.Variable(via.Key(w.key))
 	if reads {
@@ -328,16 +321,16 @@ func report(cfg *config.Config, w written, source config.Source, decides string)
 	into := "the profile's .env"
 	switch global := via.Global(w.key); {
 	case global && reads:
-		into = "the .env of every profile that reads it from " + place
+		into = "the .env of each profile reading it from " + place
 	case global:
 		into = "every profile's .env"
 	}
 	if reads {
-		out.Fix = "Move the key to " + into + " as " + name + ", which sets " + w.setting.Title + ", and take it out of " + place + "."
-		out.Repairs = "Moves the key into " + into + " as " + name + " and takes it out of " + place + "."
+		out.Fix = "Move the key to " + into + " as " + name + " (which sets " + w.setting.Title + ") and remove it from " + place + "."
+		out.Repairs = "Moves the key into " + into + " as " + name + " and removes it from " + place + "."
 	} else {
-		out.Fix = "Move the key to " + into + " as " + name + ", and put ${" + name + "} in its place."
-		out.Repairs = "Moves the key into " + into + " as " + name + " and makes the setting reference it."
+		out.Fix = "Move the key to " + into + " as " + name + " and replace it with ${" + name + "}."
+		out.Repairs = "Moves the key into " + into + " as " + name + " and replaces it with a variable reference."
 	}
 	if locked := via.Lock(w.key); locked != nil {
 		out.Fix += " " + locked.Reason()
@@ -350,8 +343,7 @@ func report(cfg *config.Config, w written, source config.Source, decides string)
 	return out
 }
 
-// Profiles other than the one of the settings that read the setting from the file every profile shares, as no variable of the setting is
-// set for them. None for a setting each profile keeps its own of
+// reading returns other profiles that read the shared setting rather than overriding it via an environment variable.
 func reading(cfg *config.Config, setting config.Setting) []string {
 	if !cfg.Global(setting.Key) {
 		return nil
@@ -368,9 +360,7 @@ func reading(cfg *config.Config, setting config.Setting) []string {
 	return out
 }
 
-// Calls the visit for every value inside the value that is no list or table, with the names inside the value that lead to it (an item of a
-// list by its number from 0), the same names as a person reads them (an item of a list as item and its place from 1), and the last name
-// among them that is no item of a list
+// leaves traverses nested maps and slices, invoking visit for each scalar leaf with both raw paths and 1-based item labels.
 func leaves(value any, path, words []string, name string, visit func(path, words []string, name string, value any)) {
 	switch v := value.(type) {
 	case map[string]any:
@@ -390,8 +380,7 @@ func leaves(value any, path, words []string, name string, visit func(path, words
 	}
 }
 
-// Moves the key into the .env through Hold, with the settings of a profile that reads the copy in the file, then writes what the setting
-// keeps in its place, as long as the file still holds the key the audit found. Every .env Hold wrote is put back when that write fails
+// move extracts a literal secret into .env via Hold and replaces the config entry, rolling back .env on config write failure.
 func move(via *config.Config, w written, place string) (string, error) {
 	before := dotenvs(via, w.key)
 	held, err := via.Hold(w.key, w.text)
@@ -401,38 +390,37 @@ func move(via *config.Config, w written, place string) (string, error) {
 	if err := replace(via, w, held.Kept); err != nil {
 		return "", errors.Join(err, restore(via, held, before))
 	}
-	said := fmt.Sprintf("The key is in %s as %s, and %s reads it as ${%s}.", envs(via, held.Profiles), held.Variable, w.key, held.Variable)
+	said := fmt.Sprintf("Saved key in %s as %s; %s now references ${%s}.", envs(via, held.Profiles), held.Variable, w.key, held.Variable)
 	if held.Kept == nil {
-		said = fmt.Sprintf("The key is in %s as %s, which sets %s, and %s no longer holds it.", envs(via, held.Profiles), held.Variable,
+		said = fmt.Sprintf("Saved key in %s as %s (for %s) and removed it from %s.", envs(via, held.Profiles), held.Variable,
 			w.setting.Title, place)
 	}
-	// What the .env could not keep of the key is said with it, as the key saved is not quite the one the file held
+	// Include any character-sanitization warning emitted when writing .env.
 	if warning := strings.TrimSpace(held.Warning); warning != "" {
 		said += "\n" + warning
 	}
 	return said, nil
 }
 
-// Takes the copy of the key out of the file, which no profile reads as a variable of the setting stands over it
+// drop removes a literal key from the config file when an environment variable already overrides it.
 func drop(cfg *config.Config, w written, place, decides string) (string, error) {
 	if err := replace(cfg, w, nil); err != nil {
 		return "", err
 	}
-	return "The key is out of " + place + ", and " + decides + " still sets " + w.setting.Title + ".", nil
+	return "Removed the key from " + place + "; " + decides + " still sets " + w.setting.Title + ".", nil
 }
 
-// Writes the value in place of the key the audit found, nil taking it out, in one write of the file that holds it: refused, with nothing
-// written, when the file holds anything else there now
+// replace atomically updates w.key to with if its stored value still matches w.text.
 func replace(cfg *config.Config, w written, with any) error {
 	return cfg.Edit(w.key, func(held any) (any, error) {
 		if text, ok := literal(held); !ok || text != w.text {
-			return nil, fmt.Errorf("%s changed after the audit looked at it, so it was left as it is. Run the audit again.", w.key)
+			return nil, fmt.Errorf("%s changed since the audit ran, so it was left unchanged. Re-run the audit.", w.key)
 		}
 		return with, nil
 	})
 }
 
-// What the .env of each profile a Hold of the key may write to holds before it, by profile
+// dotenvs snapshots the .env maps of all profiles affected by a Hold operation on key.
 func dotenvs(cfg *config.Config, key string) map[string]map[string]string {
 	names := []string{cfg.Profile()}
 	if cfg.Global(key) {
@@ -445,8 +433,7 @@ func dotenvs(cfg *config.Config, key string) map[string]map[string]string {
 	return out
 }
 
-// Puts the variable Hold wrote back as the .env of each profile held it before, the last one written first: taken out of a .env that did
-// not hold it
+// restore reverts .env variables modified by Hold in reverse profile order.
 func restore(cfg *config.Config, held config.Held, before map[string]map[string]string) error {
 	if held.Variable == "" {
 		return nil
@@ -459,15 +446,15 @@ func restore(cfg *config.Config, held config.Held, before map[string]map[string]
 	return errors.Join(errs...)
 }
 
-// The .env a key is kept in, as a person reads it: the path of the one profile's, or the .env of each profile named
+// envs formats the .env destination path or profile list for repair messages.
 func envs(cfg *config.Config, profiles []string) string {
 	if len(profiles) == 1 {
 		return filepath.Clean(of(cfg, profiles[0]).EnvPath())
 	}
-	return "the .env of the profiles " + strs.And(profiles)
+	return "the .env files for profiles " + strs.And(profiles)
 }
 
-// Settings of the profile with the name: these themselves for their own profile, so what a session laid over them counts as Hold counts it
+// of returns cfg when name matches its profile, or the named profile's Config otherwise.
 func of(cfg *config.Config, name string) *config.Config {
 	if name == cfg.Profile() {
 		return cfg

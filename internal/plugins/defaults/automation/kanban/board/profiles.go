@@ -11,10 +11,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
-// Gives the new name of a renamed profile to every task given to it or made by it, every run it ran and every follow of its chats and
-// sessions on the boards, each board in one write, so its tasks start as it, its next attempt goes on in the session an interrupted one
-// left and its follows are told as before. The folders boards were archived to too, so a board brought back works as it did: how many
-// tasks and follows moved. A board that can't be opened or written is named in the error and the others move all the same
+// Rename updates assignee, creator, run profile, and subscription references from old to renamed across active and archived boards.
 func (b *Boards) Rename(ctx context.Context, old, renamed string) (tasks, follows int, err error) {
 	if old == "" || renamed == "" || old == renamed {
 		return 0, 0, nil
@@ -28,7 +25,7 @@ func (b *Boards) Rename(ctx context.Context, old, renamed string) (tasks, follow
 		if !board.Archived {
 			s, err := b.Open(board.Slug)
 			if err != nil {
-				errs = append(errs, fmt.Errorf("the board %s: %w", board.Slug, err))
+				errs = append(errs, fmt.Errorf("board %s: %w", board.Slug, err))
 			} else {
 				given, heard := 0, 0
 				err = s.write(ctx, func(t *tx) error {
@@ -37,13 +34,13 @@ func (b *Boards) Rename(ctx context.Context, old, renamed string) (tasks, follow
 					return err
 				})
 				if err != nil {
-					errs = append(errs, fmt.Errorf("the board %s: %w", board.Slug, err))
+					errs = append(errs, fmt.Errorf("board %s: %w", board.Slug, err))
 				} else {
 					tasks, follows = tasks+given, follows+heard
 				}
 			}
 		}
-		// A board archived before, under the slug of this one or of a board archived now, keeps its tasks for when it comes back
+		// Update archived board snapshots so restoring them preserves renamed profile references.
 		for _, folder := range b.archives(board.Slug) {
 			given, heard := 0, 0
 			err := b.aside(ctx, filepath.Join(folder, "kanban.db"), func(q sqlitex.Querier) error {
@@ -52,7 +49,7 @@ func (b *Boards) Rename(ctx context.Context, old, renamed string) (tasks, follow
 				return err
 			})
 			if err != nil {
-				errs = append(errs, fmt.Errorf("the board %s archived to %s: %w", board.Slug, folder, err))
+				errs = append(errs, fmt.Errorf("archived board %s (%s): %w", board.Slug, folder, err))
 				continue
 			}
 			tasks, follows = tasks+given, follows+heard
@@ -61,8 +58,7 @@ func (b *Boards) Rename(ctx context.Context, old, renamed string) (tasks, follow
 	return tasks, follows, errors.Join(errs...)
 }
 
-// Puts the new name of a profile in the place of the old in the tasks, runs and follows the querier reaches. How many tasks and follows
-// took it
+// renameIn replaces profile references in tasks, runs, and subscriptions, returning updated task and subscription counts.
 func renameIn(ctx context.Context, q sqlitex.Querier, old, renamed string) (int, int, error) {
 	assigned, err := q.ExecContext(ctx, `UPDATE tasks SET assignee = ? WHERE assignee = ?`, renamed, old)
 	if err != nil {
@@ -89,9 +85,7 @@ func renameIn(ctx context.Context, q sqlitex.Querier, old, renamed string) (int,
 	return int(given), int(heard), nil
 }
 
-// Drops every follow of the chats and sessions of a deleted profile on the boards, the folders boards were archived to too, so nothing is
-// told through a profile that is gone and no profile made later under its name hears of tasks it never followed: how many. A board that
-// can't be opened or written is named in the error and the follows of the others go all the same
+// Unfollow deletes all subscriptions belonging to profile across active and archived boards.
 func (b *Boards) Unfollow(ctx context.Context, profile string) (int, error) {
 	if profile == "" {
 		return 0, nil
@@ -106,7 +100,7 @@ func (b *Boards) Unfollow(ctx context.Context, profile string) (int, error) {
 		if !board.Archived {
 			s, err := b.Open(board.Slug)
 			if err != nil {
-				errs = append(errs, fmt.Errorf("the board %s: %w", board.Slug, err))
+				errs = append(errs, fmt.Errorf("board %s: %w", board.Slug, err))
 			} else {
 				gone := 0
 				err = s.write(ctx, func(t *tx) error {
@@ -115,7 +109,7 @@ func (b *Boards) Unfollow(ctx context.Context, profile string) (int, error) {
 					return err
 				})
 				if err != nil {
-					errs = append(errs, fmt.Errorf("the board %s: %w", board.Slug, err))
+					errs = append(errs, fmt.Errorf("board %s: %w", board.Slug, err))
 				} else {
 					dropped += gone
 				}
@@ -129,7 +123,7 @@ func (b *Boards) Unfollow(ctx context.Context, profile string) (int, error) {
 				return err
 			})
 			if err != nil {
-				errs = append(errs, fmt.Errorf("the board %s archived to %s: %w", board.Slug, folder, err))
+				errs = append(errs, fmt.Errorf("archived board %s (%s): %w", board.Slug, folder, err))
 				continue
 			}
 			dropped += gone
@@ -138,7 +132,7 @@ func (b *Boards) Unfollow(ctx context.Context, profile string) (int, error) {
 	return dropped, errors.Join(errs...)
 }
 
-// Drops the follows of the profile the querier reaches. How many
+// unfollowIn deletes subscriptions for profile and returns the number removed.
 func unfollowIn(ctx context.Context, q sqlitex.Querier, profile string) (int, error) {
 	gone, err := q.ExecContext(ctx, `DELETE FROM subscriptions WHERE profile = ?`, profile)
 	if err != nil {
@@ -148,8 +142,7 @@ func unfollowIn(ctx context.Context, q sqlitex.Querier, profile string) (int, er
 	return int(n), err
 }
 
-// Runs the change on the file of a board archived to a folder, which no store opens: on connections of its own closed after, in one
-// transaction. Nothing for a folder with no file
+// aside runs change in a transaction against an uncached archived board database.
 func (b *Boards) aside(ctx context.Context, path string, change func(q sqlitex.Querier) error) error {
 	if !fsx.IsFile(path) {
 		return nil

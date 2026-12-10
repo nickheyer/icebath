@@ -4,9 +4,7 @@ package sqlitex
 
 import "os"
 
-// create makes the file at path that a copy is written into. Windows refuses to create a file over any entry at the name, a link
-// included, so a copy never writes through a link planted at its name and never removes a file it did not make. The mode leaves the file
-// writable
+// create creates a private writable file at path, failing if an entry or symlink already exists.
 func create(path string) error {
 	made, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
@@ -15,9 +13,7 @@ func create(path string) error {
 	return made.Close()
 }
 
-// headerOf reads the first n bytes of the file at path, fewer when the file is shorter, through a handle of its own. A Windows lock belongs
-// to the handle that took it, so closing that handle releases none of the locks SQLite holds on the file. False when the file is not a
-// regular file or can't be read
+// headerOf reads up to n bytes from path; Windows locks are per-handle, so opening a temporary handle preserves SQLite locks.
 func headerOf(path string, n int) ([]byte, bool) {
 	info, err := os.Stat(path)
 	if err != nil || !info.Mode().IsRegular() {
@@ -26,9 +22,7 @@ func headerOf(path string, n int) ([]byte, bool) {
 	return readOnce(path, 0, n)
 }
 
-// heldHere reports whether this process holds the database at path in a way a replace must wait for. SQLite opens a database and its
-// journals without delete sharing, so Windows itself refuses to remove or replace a file a connection of this process holds, and the
-// replace stops at that refusal before the database changed. The answer is therefore never held, and always known
+// heldHere always returns (false, true) on Windows because SQLite opens files without FILE_SHARE_DELETE, blocking conflicting replacements at the OS level.
 func heldHere(string) (held, known bool) {
 	return false, true
 }

@@ -13,13 +13,11 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Times Continue reads how the discussion stands again when the log moved on before its event was written
+// continueTries is the maximum retry count when the room log advances during Continue.
 const continueTries = 3
 
-// Posts a message of the user to the room, which starts a discussion among its members: under the id the sender gives it, one made
-// for it when empty, on the thread named, the main one when empty, called by the name given, the profile it was sent from when empty,
-// with the files uploaded for it. The event as it was written before and true when it was sent under that id already. The message is
-// kept whether or not the room could be prepared at once: what failed there is told in the log, and the runtime tries again
+// Send posts a user message to the room, starting or continuing a discussion on the target thread (defaults to main).
+// Returns the written event and whether it was replayed by client ID; preparation failures are logged and retried in the background.
 func (v *Verbs) Send(ctx context.Context, from From, id, client, thread, name, text string, files []room.File) (room.Event, bool, error) {
 	if copied, ok, err := v.copyOf(ctx, id, false); err != nil {
 		return room.Event{}, false, err
@@ -46,8 +44,8 @@ func (v *Verbs) Send(ctx context.Context, from From, id, client, thread, name, t
 	return event, replayed, nil
 }
 
-// Appends the message of the user with its files committed to it first, and lets them go again when it could not be written. A
-// message of that id that is in the log already is told again as it is, its files left alone
+// post appends a user message after committing its attached files, releasing those files on failure.
+// If the event ID already exists, it replays the append without modifying files.
 func (v *Verbs) post(ctx context.Context, found room.Room, draft room.Draft, files []room.File) (room.Event, bool, error) {
 	if len(files) == 0 {
 		return v.store.Append(ctx, draft)
@@ -72,26 +70,25 @@ func (v *Verbs) post(ctx context.Context, found room.Room, draft room.Draft, fil
 	}
 	if _, aborted := v.store.Abort(ctx, found.ID, draft.ID, ids); aborted != nil {
 		log.Warn().Str("room", found.ID).Str("event", draft.ID).Err(aborted).
-			Msg("The files for an unwritten message could not be released, so they stay reserved until they expire")
+			Msg("Failed to release files for unappended message; they will expire automatically")
 	}
 	return room.Event{}, false, err
 }
 
-// Has the room prepared now that the user moved it on, its stall forgotten: its next reply admitted, or its discussion told at rest.
-// What fails here fails after what the user did is in the log, so it is told in the log and the runtime tries again
+// prepare clears any room stall after user action and triggers background preparation.
 func (v *Verbs) prepare(ctx context.Context, binding room.Binding, after string) {
 	if err := v.store.Unstall(ctx, binding.Room); err != nil {
-		log.Warn().Str("room", binding.Room).Err(err).Msg("The room's stall could not be cleared after " + after)
+		log.Warn().Str("room", binding.Room).Err(err).Msg("Failed to clear room stall after " + after)
 	}
 	if err := v.runtime.Prepare(ctx, binding, false); err != nil {
 		log.Warn().Str("room", binding.Room).Err(err).
-			Msg("The room could not be prepared after " + after + ", so its members are given their replies as the rooms are looked at")
+			Msg("Failed to prepare room after " + after + "; replies will be scheduled on the next pass")
 	}
 	v.runtime.Wake()
 }
 
-// Lets the discussion that paused at the most rounds or replies it may take go on for as many again: the one named, the one that came to
-// rest last when none is. The event is fenced on the log as it was read, and read again when the log moved on first
+// Continue extends a paused discussion (the named one, or the most recently paused) by another round/reply allowance.
+// Retries up to continueTries if the room log changes concurrently.
 func (v *Verbs) Continue(ctx context.Context, from From, id, discussion string) (room.Event, error) {
 	discussion = strings.TrimSpace(discussion)
 	if copied, ok, err := v.copyOf(ctx, id, false); err != nil {
@@ -125,5 +122,5 @@ func (v *Verbs) Continue(ctx context.Context, from From, id, discussion string) 
 		v.prepare(ctx, found.Binding(), "a discussion was continued")
 		return event, nil
 	}
-	return room.Event{}, refuse(room.ErrChanged, "The room kept changing. Try Continue again.")
+	return room.Event{}, refuse(room.ErrChanged, "The room changed concurrently. Try Continue again.")
 }

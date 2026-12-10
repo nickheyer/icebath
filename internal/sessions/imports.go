@@ -18,32 +18,32 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// Another coding agent of this computer whose conversations icebath imports, such as Claude Code: what an importer plugin registers
+// Importer describes an external coding agent supporting session import.
 type Importer struct {
-	// Name an imported session keeps as its source and the command line takes
+	// Name is the CLI/source identifier and Title is the display name.
 	Name  string
 	Title string
-	// Folder the agent keeps its sessions in, as the variables of the profile that imports name it
+	// Root returns the external agent's session directory using getenv.
 	Root func(getenv func(name string) string) string
-	// Session files under the root, in any order
+	// Files returns session file paths under root.
 	Files func(root string) []string
-	// Whether the path is a session file of the agent, from the path alone and the root
+	// Owns reports whether path belongs to this importer given root.
 	Owns func(path, root string) bool
-	// The conversation of one of its files
+	// Parse parses a single session file into an Imported conversation.
 	Parse func(path string) (*Imported, error)
 }
 
-// Registrant that imports the conversations of other agents. A registrant that keeps no store says so with no stores
+// Importing is implemented by registrants that provide session Importers.
 type Importing interface {
 	Importers() []Importer
 }
 
-// Conversation of another agent read from its file
+// Imported contains a conversation parsed from an external agent file.
 type Imported struct {
-	// Name of the importer that read it
+	// Importer is the name of the importer that parsed this file.
 	Importer string
 	Path     string
-	// Id the agent gave it, empty when its file names none
+	// ID is the external agent's session ID, if present.
 	ID        string
 	Directory string
 	Title     string
@@ -51,7 +51,7 @@ type Imported struct {
 	Messages  []*sessionsv1.Message
 }
 
-// Messages between the user and the agent
+// Turns counts user messages and non-empty assistant messages.
 func (f *Imported) Turns() int {
 	n := 0
 	for _, m := range f.Messages {
@@ -62,7 +62,7 @@ func (f *Imported) Turns() int {
 	return n
 }
 
-// Every importer the registrants offer, those of nested registries in their place, the first of a name winning
+// Importers returns all registered Importer definitions, keeping the first per name.
 func (r *Registry) Importers() []Importer {
 	var out []Importer
 	for _, registrant := range r.registrants {
@@ -79,7 +79,7 @@ func (r *Registry) Importers() []Importer {
 	return out
 }
 
-// Importer of the name, false when none has it
+// Importer looks up a registered Importer by name.
 func (r *Registry) Importer(name string) (Importer, bool) {
 	for _, importer := range r.Importers() {
 		if importer.Name == name {
@@ -89,8 +89,7 @@ func (r *Registry) Importer(name string) (Importer, bool) {
 	return Importer{}, false
 }
 
-// Where an agent the server imports from keeps its sessions, as a sentence the app or the command line says ends with it: in its folder,
-// otherwise on the server's computer
+// Kept formats where an importer stores its sessions for display.
 func Kept(importer *sessionsv1.Importer) string {
 	if folder := importer.GetFolder(); folder != "" {
 		return "in " + fsx.Tilde(folder)
@@ -98,8 +97,7 @@ func Kept(importer *sessionsv1.Importer) string {
 	return "on the server's computer"
 }
 
-// Importers that claim a session file from its path alone and their roots as the variables of the profile name them: the one that does,
-// several when the path could be of more than one, none for a path that says nothing
+// Claim returns all importers with an Owns predicate matching path.
 func (r *Registry) Claim(path string, getenv func(name string) string) []Importer {
 	var out []Importer
 	for _, importer := range r.Importers() {
@@ -110,8 +108,7 @@ func (r *Registry) Claim(path string, getenv func(name string) string) []Importe
 	return out
 }
 
-// Discover returns the agent's conversations under its root, newest file first, each with a message: every conversation, or the newest
-// limit conversations when limit is above zero, reading the newest files one at a time until it has them.
+// Discover finds and parses external conversations under root, newest first, up to limit (all if limit <= 0).
 func (i Importer) Discover(root string, limit int) []*Imported {
 	resolved, err := filepath.EvalSymlinks(root)
 	if err != nil {
@@ -144,7 +141,7 @@ func (i Importer) Discover(root string, limit int) []*Imported {
 	return out
 }
 
-// Objects of the lines of a JSONL file, lines that are not objects skipped, and when the file last changed
+// Lines reads JSON object lines from a JSONL file (skipping non-objects) and returns the file's modification time.
 func Lines(path string) ([]map[string]any, time.Time, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -155,7 +152,7 @@ func Lines(path string) ([]map[string]any, time.Time, error) {
 		return nil, time.Time{}, err
 	}
 	data = bytes.TrimPrefix(data, []byte("\ufeff"))
-	text := strings.ReplaceAll(strings.ToValidUTF8(string(data), "�"), "\r\n", "\n")
+	text := strings.ReplaceAll(strings.ToValidUTF8(string(data), "\ufffd"), "\r\n", "\n")
 	var out []map[string]any
 	scanner := bufio.NewScanner(strings.NewReader(text))
 	scanner.Buffer(make([]byte, 1<<20), 64<<20)
@@ -168,11 +165,11 @@ func Lines(path string) ([]map[string]any, time.Time, error) {
 	return out, info.ModTime(), scanner.Err()
 }
 
-// User messages an agent writes itself, which are not part of the conversation
+// scaffolding matches synthetic XML wrapper tags injected by external agents into user turns.
 var scaffolding = regexp.MustCompile(`(?i)^<(user_instructions|environment_context|recommended_plugins|skills_instructions|` +
 	`permissions[_-]instructions|turn_context|command-name|command-message|local-command-stdout|system-reminder)\b`)
 
-// Message of text the user or the model wrote, none for what an agent wrote itself into the user's turn
+// Said constructs a user or assistant message, filtering out blank or scaffolding-only user text.
 func Said(role, text, reasoning string) []*sessionsv1.Message {
 	if role == "user" {
 		if scaffolding.MatchString(strings.TrimLeft(text, " \t\r\n")) || strings.TrimSpace(text) == "" {
@@ -183,7 +180,7 @@ func Said(role, text, reasoning string) []*sessionsv1.Message {
 	return []*sessionsv1.Message{{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: text, Reasoning: reasoning}}
 }
 
-// Time of a message as an agent wrote it, nil for none it can read
+// Stamp parses an RFC3339Nano timestamp into a protobuf Timestamp, returning nil on error.
 func Stamp(at string) *timestamppb.Timestamp {
 	if t, err := time.Parse(time.RFC3339Nano, at); err == nil {
 		return timestamppb.New(t)
@@ -191,9 +188,7 @@ func Stamp(at string) *timestamppb.Timestamp {
 	return nil
 }
 
-// Conversation as icebath keeps it: a reply's reasoning, text and tool calls in one message, the calls an agent writes one line each among
-// them, text of the same role in a row joined, tool results naming their tools, and a conversation that opens with a reply given a user
-// message before it. The title is the start of the first user message when the agent kept none
+// Settle normalizes imported messages: merging consecutive tool calls, joining adjacent same-role text, attaching tool names to results, ensuring a leading user turn, and filling missing titles.
 func (f *Imported) Settle() {
 	var out []*sessionsv1.Message
 	names := map[string]string{}
@@ -207,7 +202,7 @@ func (f *Imported) Settle() {
 		if m.GetRole() == sessionsv1.Role_ROLE_TOOL {
 			m.ToolName = names[m.GetToolCallId()]
 		}
-		// Calls made at once that the agent wrote one line each, before any of their results
+		// Merge consecutive tool-call-only assistant messages emitted across multiple lines.
 		if n := len(out); n > 0 && m.GetRole() == sessionsv1.Role_ROLE_ASSISTANT && m.GetText() == "" && m.GetReasoning() == "" &&
 			len(m.GetToolCalls()) > 0 && out[n-1].GetRole() == sessionsv1.Role_ROLE_ASSISTANT && len(out[n-1].GetToolCalls()) > 0 {
 			out[n-1].ToolCalls = append(out[n-1].ToolCalls, m.GetToolCalls()...)
@@ -229,7 +224,7 @@ func (f *Imported) Settle() {
 	}
 }
 
-// First line of the first user message, empty for none
+// opening returns the first line of the first user message, or "".
 func (f *Imported) opening() string {
 	for _, m := range f.Messages {
 		if m.GetRole() == sessionsv1.Role_ROLE_USER {
@@ -240,7 +235,7 @@ func (f *Imported) opening() string {
 	return ""
 }
 
-// Where an imported session came from, as its origin keeps it
+// origin decodes the imported_from JSON metadata stored in Session.Peer.Origin.
 type origin struct {
 	From struct {
 		Tool    string `json:"tool"`
@@ -249,13 +244,12 @@ type origin struct {
 	} `json:"imported_from"`
 }
 
-// Stored sessions by where each was imported from, the agent with the id of its session there and the agent with the file, the first of
-// each in the order they were given, so each conversation of an import is looked up rather than every stored session read for it
+// Held indexes previously imported sessions by external session ID and source file path.
 type Held struct {
 	foreign, files map[[2]string]string
 }
 
-// Stored sessions by where each was imported from, each origin read once
+// Holdings builds a Held lookup index from existing stored sessions.
 func Holdings(stored []*sessionsv1.Session) *Held {
 	h := &Held{foreign: map[[2]string]string{}, files: map[[2]string]string{}}
 	for _, s := range stored {
@@ -274,7 +268,7 @@ func Holdings(stored []*sessionsv1.Session) *Held {
 	return h
 }
 
-// Id of the stored session the conversation was imported as before, from the same session of the agent or, when it has no id, the same file
+// Held.Of returns the stored session ID for an already-imported conversation, matching by external ID or file path.
 func (h *Held) Of(f *Imported) (string, bool) {
 	at, kept := [2]string{f.Importer, f.Path}, h.files
 	if f.ID != "" {
@@ -284,13 +278,13 @@ func (h *Held) Of(f *Imported) (string, bool) {
 	return id, ok
 }
 
-// Whether a session of the importer was imported from the file, which a count of what an import would bring reads without parsing the file
+// File reports whether a session from importer and path has already been imported.
 func (h *Held) File(importer, path string) bool {
 	_, ok := h.files[[2]string{importer, path}]
 	return ok
 }
 
-// The conversation of the session a transcript imports, read back from where it came from, false for a transcript of no other agent
+// ImportedOf reconstructs an Imported source reference from a transcript's origin metadata.
 func ImportedOf(t *sessionsv1.Transcript) (*Imported, bool) {
 	var held origin
 	if json.Unmarshal([]byte(t.GetSession().GetPeer().GetOrigin()), &held) != nil || held.From.Tool == "" {
@@ -299,8 +293,7 @@ func ImportedOf(t *sessionsv1.Transcript) (*Imported, bool) {
 	return &Imported{Importer: held.From.Tool, Path: held.From.Path, ID: held.From.Foreign}, true
 }
 
-// Transcripts with each session placed after the one it continues when that one is among them, so every one finds its parent stored. A loop
-// of parents keeps the order it came in
+// ParentsFirst topologically sorts transcripts so parent sessions precede their continuations, breaking cycles in input order.
 func ParentsFirst(transcripts []*sessionsv1.Transcript) []*sessionsv1.Transcript {
 	held := map[string]*sessionsv1.Transcript{}
 	for _, t := range transcripts {
@@ -328,13 +321,12 @@ func ParentsFirst(transcripts []*sessionsv1.Transcript) []*sessionsv1.Transcript
 	return out
 }
 
-// The conversation as a new session of the profile, the one in use for none, with where it came from. The store gives it its id
+// Transcript converts f into a new sessionsv1.Transcript for profile with origin metadata and a bounded title.
 func (f *Imported) Transcript(title, profile string) *sessionsv1.Transcript {
 	var held origin
 	held.From.Tool, held.From.Path, held.From.Foreign = f.Importer, f.Path, f.ID
 	from, _ := json.Marshal(held)
-	// The session's title gives the agent and the conversation in full: its opening line or first sentence, otherwise its file's name, and
-	// only the agent when neither fits a title
+	// Build the title from the importer name plus the first line or filename stem if it fits MaxTitle.
 	named := "Imported from " + title
 	for _, first := range []string{DeriveTitle(f.opening(), ""), strings.TrimSuffix(filepath.Base(f.Path), filepath.Ext(f.Path))} {
 		if whole := named + ": " + first; first != "" && utf8.RuneCountInString(whole) <= MaxTitle {

@@ -9,22 +9,19 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Where the completion script of icebath goes for a family of shells, and the line of a startup file that loads it where the shell does
-// not load scripts of that place by itself
+// Completion describes where to install a shell completion script and the optional RC line to load it.
 type Completion struct {
 	Shell Shell
-	// Shell as the completion command names it: bash, zsh, fish or powershell
+	// Shell argument passed to the completion command (bash, zsh, fish, or powershell).
 	Script string
 	Path   string
-	// Startup files the line goes into, and the line, none for a shell that loads the file by itself, as bash-completion and fish do
+	// RC files to update and the loader line; empty when the shell auto-loads the script.
 	RC   []string
 	Line string
 }
 
-// Completions of icebath for the families of shells the user uses, as the user's own files: bash through the folder bash-completion
-// reads, zsh through ~/.zfunc and a line of .zshrc that loads it once the completion system runs, fish through its completions folder,
-// PowerShell through a script beside its profiles and a line of each profile there is (on Windows, of those already there, since an
-// execution policy may keep a profile from running)
+// Completions returns user-level completion script paths and RC loader lines for supported shells. On Windows, PowerShell RC only
+// includes existing profiles so execution policies are not disrupted.
 func Completions(home string) []Completion {
 	if home == "" {
 		return nil

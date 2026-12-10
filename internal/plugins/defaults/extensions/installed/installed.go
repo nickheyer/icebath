@@ -1,10 +1,4 @@
-// Package installed registers the things each profile's extensions bring into the same registries the compiled-in plugins fill: tools,
-// slash commands, hooks, prompt sections, @ reference prefixes, skills, MCP servers, web backends, secret stores, picture and video
-// services, speech, chat apps, the scheduled jobs their manifests offer, memory services, the engines that keep long sessions within the
-// model's limit, kinds of model provider, ways to sign in to providers, password managers for the autofill vault, places where the agent's
-// commands run, browsers, ways to run the agent's subagents, ways to ask for approvals, helper tasks that run on the profile's models,
-// schedulers that decide when jobs run, middlewares around model requests and tool calls, language packs and patterns for masking. Each
-// role takes its own kinds of registration
+// Package installed bridges extension-provided tools, commands, hooks, services, and UI components into icebath's registries.
 package installed
 
 import (

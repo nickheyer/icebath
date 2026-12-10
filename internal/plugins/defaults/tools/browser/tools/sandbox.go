@@ -30,14 +30,14 @@ const (
 		`c=; while IFS= read -r -d "" a; do c="$c $a"; done < /proc/"$p"/cmdline; case "$c " in *" $3 "*) ;; *) exit 4 ;; esac; kill -TERM "$p"`
 )
 
-// Sandbox Chromium this process launched under a shared key, its start empty when it could not be read
+// sandboxed tracks a Chromium process launched inside a terminal sandbox under a shared key.
 type sandboxed struct {
 	env        terminal.Environment
 	pid        int
 	start, dir string
 }
 
-// Endpoint found alive through a forward, kept so the next look need not ask the sandbox
+// confirmation caches a recently verified port forward for a sandbox browser endpoint.
 type confirmation struct {
 	env      terminal.Environment
 	port     int
@@ -56,7 +56,7 @@ func newSandboxes() sandboxes {
 	return sandboxes{launched: map[string]sandboxed{}, locks: map[string]*sync.Mutex{}, confirmed: map[string]confirmation{}}
 }
 
-// DevTools port and browser path of DevToolsActivePort text
+// parseDevtools extracts the port and browser WebSocket path from DevToolsActivePort content.
 func parseDevtools(out []byte) (int, string, bool) {
 	lines := strings.Split(strings.TrimSpace(strings.ToValidUTF8(string(out), "�")), "\n")
 	if len(lines) < 2 || !strings.HasPrefix(strings.TrimSpace(lines[1]), "/devtools/browser/") {
@@ -78,7 +78,7 @@ const (
 	live
 )
 
-// One exec saying where the sandbox's browser listens: gone when the sandbox says none runs, unknown when it could not tell
+// liveDevtools probes the sandbox browser's DevToolsActivePort and TCP port.
 func (r *registrant) liveDevtools(env terminal.Environment, user, dir string) (int, string, liveness) {
 	active := strs.Quote(dir + "/DevToolsActivePort")
 	script := fmt.Sprintf(`[ -s %s ] || exit %d; p=$(head -n1 %s); ( exec 3<>"/dev/tcp/127.0.0.1/$p" ) 2>/dev/null || exit %d; cat %s`, active,
@@ -100,7 +100,7 @@ func (r *registrant) liveDevtools(env terminal.Environment, user, dir string) (i
 	return 0, "", unknown
 }
 
-// Key every session on the sandbox's Chromium shares, by its environment and profile folder, never by profile
+// sandboxKey returns the shared key for a sandbox environment and profile directory.
 func sandboxKey(env terminal.Environment, dir string) string {
 	return fmt.Sprintf("sandbox:%p:%s", env, dir)
 }
@@ -116,19 +116,19 @@ func (r *registrant) sandboxLock(key string) *sync.Mutex {
 	return l
 }
 
-// Launches Chromium detached in the sandbox, owned under the key from the moment it exists
+// spawnSandbox launches Chromium detached inside the sandbox and records its PID and start time.
 func (r *registrant) spawnSandbox(cfg *config.Config, env terminal.Environment, user, dir, key string, published map[string]string) error {
 	exe, err := r.desktop.SandboxChromium(env)
 	if err != nil {
 		return err
 	}
 	if exe == "" {
-		return errors.New("the sandbox image has no Chromium to run the browser")
+		return errors.New("sandbox image does not include a Chromium binary")
 	}
 	vars := maps.Clone(published)
 	vars["TMPDIR"] = env.TempDir()
 	if err := r.desktop.SeedSandboxProfile(env, dir); err != nil {
-		return errors.New("could not write the preferences that keep the sandbox browser from calling home: " + err.Error())
+		return errors.New("could not write browser anti-telemetry preferences in the sandbox: " + err.Error())
 	}
 	argv := chromiumArgv(cfg, exe, dir, false, true, false, append(slices.Clone(botdesktop.SharedArgs), browser.BypassArgs...))
 	var quoted []string
@@ -151,7 +151,7 @@ func (r *registrant) spawnSandbox(cfg *config.Config, env terminal.Environment, 
 		pid, _ = strconv.Atoi(words[0])
 	}
 	if pid <= 0 {
-		return errors.New("Chromium could not be started in the sandbox: " + strings.TrimSpace(strings.ToValidUTF8(string(out.Stderr), "�")))
+		return errors.New("failed to start Chromium in the sandbox: " + strings.TrimSpace(strings.ToValidUTF8(string(out.Stderr), "�")))
 	}
 	start := ""
 	if len(words) > 1 {
@@ -165,12 +165,11 @@ func (r *registrant) spawnSandbox(cfg *config.Config, env terminal.Environment, 
 	return nil
 }
 
-// DevTools port and browser path of the sandbox's Chromium once it wrote them, or why not: the deadline passed, or the call that launched
-// it ended
+// waitSandbox polls DevToolsActivePort inside the sandbox until Chromium is ready or times out.
 func (r *registrant) waitSandbox(ctx context.Context, env terminal.Environment, user, dir string) (int, string, error) {
 	for deadline := time.Now().Add(sandboxLaunch); time.Now().Before(deadline); time.Sleep(500 * time.Millisecond) {
 		if ctx.Err() != nil {
-			return 0, "", errors.New("the browser launch was stopped before Chromium in the sandbox answered")
+			return 0, "", errors.New("browser launch was canceled before Chromium in the sandbox responded")
 		}
 		out, err := r.runIn(env, user, []string{"cat", dir + "/DevToolsActivePort"}, nil, 10*time.Second, nil)
 		if err != nil && !strings.HasPrefix(err.Error(), "command timed out") {
@@ -185,11 +184,11 @@ func (r *registrant) waitSandbox(ctx context.Context, env terminal.Environment, 
 	return 0, "", errors.New("Chromium in the sandbox did not expose a DevTools endpoint in time")
 }
 
-// Session on the sandbox's Chromium, attached to the one that runs or launched, through a forward of this machine
+// createSandbox ensures the sandbox Chromium is running and forwards its DevTools port locally.
 func (r *registrant) createSandbox(ctx context.Context, cfg *config.Config, key string) (*session, error) {
 	lease := r.terminal.Held(cfg, "", "")
 	if lease == nil {
-		return nil, errors.New("the terminal backend's sandbox is not running, so there is nowhere to run the browser")
+		return nil, errors.New("terminal backend's sandbox is not running, so the browser cannot start")
 	}
 	defer lease.Release()
 	env := lease.Env
@@ -198,7 +197,7 @@ func (r *registrant) createSandbox(ctx context.Context, cfg *config.Config, key 
 		return nil, err
 	}
 	if published["DISPLAY"] == "" {
-		return nil, errors.New("the screen inside the terminal backend's sandbox is gone. Start it again")
+		return nil, errors.New("display inside the terminal backend's sandbox is unavailable; restart it")
 	}
 	user, err := r.desktop.User(env)
 	if err != nil {
@@ -214,7 +213,7 @@ func (r *registrant) createSandbox(ctx context.Context, cfg *config.Config, key 
 	port, path, state := r.liveDevtools(env, user, dir)
 	if state == unknown {
 		lock.Unlock()
-		return nil, errors.New("the terminal backend's sandbox did not answer whether its browser is running. Try again")
+		return nil, errors.New("terminal backend's sandbox did not respond to the browser status check; try again")
 	}
 	local, err := func() (int, error) {
 		if state == gone {
@@ -251,7 +250,7 @@ func (r *registrant) confirm(cdp string, env terminal.Environment, port int) {
 	r.sandbox.mu.Unlock()
 }
 
-// Whether the sandbox's Chromium still serves the session's endpoint through the current forward. true when that can't be told
+// sandboxAlive reports whether the sandbox Chromium still serves the session's forwarded endpoint.
 func (r *registrant) sandboxAlive(ctx context.Context, cfg *config.Config, s *session) bool {
 	lease := r.terminal.Held(cfg, "", "")
 	if lease == nil {
@@ -293,7 +292,7 @@ func (r *registrant) sandboxAlive(ctx context.Context, cfg *config.Config, s *se
 	return true
 }
 
-// SIGTERMs the sandbox Chromium this process launched on the session's shared key
+// stopSandbox sends SIGTERM to the sandbox Chromium started for this session's shared key.
 func (r *registrant) stopSandbox(_ context.Context, _ *config.Config, s *session) {
 	r.sandbox.mu.Lock()
 	delete(r.sandbox.confirmed, s.cdp)
@@ -304,7 +303,7 @@ func (r *registrant) stopSandbox(_ context.Context, _ *config.Config, s *session
 	r.stopLaunched(s.launcher)
 }
 
-// Signals the launched browser only while its pid still has the start time and profile of the launch
+// stopLaunched terminates the launched sandbox Chromium only if PID, start time, and profile directory still match.
 func (r *registrant) stopLaunched(key string) {
 	r.sandbox.mu.Lock()
 	launched, ok := r.sandbox.launched[key]
@@ -314,8 +313,7 @@ func (r *registrant) stopLaunched(key string) {
 		return
 	}
 	if launched.start == "" {
-		log.Warn().Msgf("browser: leaving sandbox Chromium pid %d running: its start time could not be read at launch, so the pid cannot "+
-			"be proven to still be that browser", launched.pid)
+		log.Warn().Msgf("browser: leaving sandbox Chromium pid %d running because its start time was unavailable at launch", launched.pid)
 		return
 	}
 	user, err := r.desktop.User(launched.env)
@@ -329,7 +327,7 @@ func (r *registrant) stopLaunched(key string) {
 		log.Debug().Msgf("sandbox browser stop for pid %d failed: %s", launched.pid, err)
 	case out.Code == sandboxNotOurs:
 		log.Info().
-			Msgf("browser: not signalling sandbox pid %d: it is gone or no longer the Chromium launched on %s", launched.pid, launched.dir)
+			Msgf("browser: skipping signal for sandbox pid %d because it exited or no longer matches %s", launched.pid, launched.dir)
 	case out.Code != 0:
 		log.Debug().Msgf("sandbox browser stop for pid %d exited %d", launched.pid, out.Code)
 	}

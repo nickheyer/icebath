@@ -24,8 +24,7 @@ type steps struct {
 	catalog     *models.Registry
 }
 
-// Registers the agent's setup steps: the model new sessions think with, which icebath needs and tries with one word before it counts as
-// working, and the agent's own defaults
+// Register registers the model and agent default setup steps.
 func Register(registry *setup.Registry, agent *server.Agent, providers *provider.Registry, creds *credentials.Registry,
 	catalog *models.Registry) {
 	registry.Register(steps{agent: agent, providers: providers, credentials: creds, catalog: catalog})
@@ -43,9 +42,7 @@ func (s steps) Steps(*config.Config) []setup.Step {
 	}
 }
 
-// Whether new sessions reach a model with the current settings and saved keys, judged only by what is saved. When none do, the
-// credentials on this computer that a provider can use: keys in the environment, sign-ins from other programs, and the models that local
-// servers run
+// Reports whether new sessions have a usable model and saved credentials, or suggests detected local keys, external sign-ins, and local servers.
 func (s steps) model(_ context.Context, cfg *config.Config) firstrun.Found {
 	instance, route, err := s.agent.NewChats(cfg)
 	if err == nil && route.Model != "" {
@@ -59,13 +56,12 @@ func (s steps) model(_ context.Context, cfg *config.Config) firstrun.Found {
 		found.Said = "No model is set for " + instance.Label() + "."
 	}
 	if len(found.Offers) > 0 {
-		found.Said += " Found here: " + strs.And(found.Offers) + "."
+		found.Said += " Detected: " + strs.And(found.Offers) + "."
 	}
 	return found
 }
 
-// offers lists the credentials on this computer that providers can use without asking the user: environment keys and other programs'
-// sign-ins first. Local servers that do not need a key are listed only when no key or sign-in is found.
+// Lists detected credentials available without prompting: env keys and external sign-ins first, or local servers if none are found.
 func (s steps) offers(cfg *config.Config) []string {
 	var keyed, local []string
 	for _, spec := range s.providers.Specs() {
@@ -91,8 +87,7 @@ func (s steps) offers(cfg *config.Config) []string {
 	return local
 }
 
-// Asks the model new sessions use for one word once the user asks: how long the reply took, what the try cost, and any warnings that
-// the model pick guards give, so the first run says it works only after it answered and the user knows what it costs
+// Sends a one-word probe to the configured model, reporting latency, token cost, pricing, and model guard warnings.
 func (s steps) prove(ctx context.Context, cfg *config.Config) (setup.Proof, error) {
 	tried, err := s.agent.TryNewChats(ctx, cfg)
 	if err != nil {
@@ -117,18 +112,18 @@ func (s steps) prove(ctx context.Context, cfg *config.Config) (setup.Proof, erro
 	return setup.Proof{Worked: len(guarded.Never()) == 0, Said: strings.Join(said, " ")}, nil
 }
 
-// Blank returns the blank slate's step limit, which is Max steps' default.
+// Blank returns the default step limit for a fresh configuration.
 func (s steps) Blank(cfg *config.Config) []setup.Blank {
 	_, setting, _ := cfg.Setting(agentconfig.MaxTurns)
 	return []setup.Blank{{Key: agentconfig.MaxTurns, To: 0, Title: setting.Title, Said: setting.Say(0)}}
 }
 
-// Which tool calls get a line in the session, by the value of Tool lines
-var progressWords = map[string]string{display.ProgressOff: "no tool call gets a line",
-	display.ProgressNew: "a tool gets a line as it changes", display.ProgressAll: "every tool call gets a line",
-	display.ProgressVerbose: "every tool call gets a line with its input"}
+// Human-readable descriptions for ToolProgress display modes.
+var progressWords = map[string]string{display.ProgressOff: "hide tool calls",
+	display.ProgressNew: "show changing tool calls", display.ProgressAll: "show all tool calls",
+	display.ProgressVerbose: "show all tool calls with inputs"}
 
-// defaults reports which tool calls get a line.
+// Reports the current ToolProgress display setting.
 func (s steps) defaults(_ context.Context, cfg *config.Config) firstrun.Found {
 	if words, ok := progressWords[cfg.GetString(agentconfig.ToolProgress)]; ok {
 		return firstrun.Found{Done: true, Said: strs.Capital(words) + "."}

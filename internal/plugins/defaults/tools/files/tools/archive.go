@@ -9,15 +9,14 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools"
 )
 
-// readArchive reads an archived original of a pruned tool result from this computer, whatever backend runs the session's commands, laid
-// out as tools.ArchiveText pages it, so offset and limit reach every character of an original that is one long line
+// readArchive reads a pruned tool result archive from the host using tools.ArchiveText pagination.
 func (o *ops) readArchive(path string, offset, limit int) *readResult {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return &readResult{Error: "Cannot read '" + path + "': the archived original is gone.", NotFound: true}
+		return &readResult{Error: "Cannot read '" + path + "': the archived original no longer exists.", NotFound: true}
 	}
 	if err != nil {
-		return &readResult{Error: "Cannot read '" + path + "': the archived original could not be opened on this computer."}
+		return &readResult{Error: "Cannot read '" + path + "': could not open the archived original on the host."}
 	}
 	text, wrapped := tools.ArchiveText(string(data), path, o.lineLimit())
 	lines := strings.SplitAfter(text, "\n")

@@ -15,9 +15,7 @@ func Register(host *uninstall.Uninstall) {
 	host.Register(left{})
 }
 
-// Leftovers returns the chat account lock folder in this user's icebath cache, which keeps two profiles in any settings folder from
-// connecting the same chat account. It is removed with the program, and once more after icebath closes, because a connected window
-// can lock an account again until then.
+// Leftovers returns the chat account lock directory so uninstall deletes it both now and after exit.
 func (left) Leftovers(context.Context, *config.Config) []uninstall.Leftover {
 	dir := gateway.AccountLocks()
 	if !fsx.Lexists(dir) {

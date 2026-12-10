@@ -18,7 +18,7 @@ type checks struct {
 	approvals *approvals.Approvals
 }
 
-// Registers the check of the channel approval prompts go through
+// Register adds the approval channel health check.
 func Register(host *doctor.Doctor, ap *approvals.Approvals) {
 	host.Register(checks{approvals: ap})
 }
@@ -27,14 +27,11 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 	return []doctor.Check{{Name: "approvals.transport", Title: "Approval channel", Area: doctor.AreaSafety, Order: 20, Run: c.transport}}
 }
 
-// Places nobody watches, as their settings call them
+// Unattended execution modes and their display titles and config keys.
 var unwatched = []struct{ title, key string }{{"Scheduled", approvalsconfig.CronMode}, {"Oneshot", approvalsconfig.SingleQueryMode},
 	{"Unattended", approvalsconfig.UnattendedMode}}
 
-// Whether the channel the profile has approval prompts go through is there: one nothing brings now, such as a plugin turned off or an
-// extension that does not run, denies every prompt it takes, or leaves them to the session where Session too or the fallback says
-// so. And the places nobody watches whose setting asks the channel deny every prompt while it is the session or not there. Setting the
-// channel back to the session repairs the first, setting those places to Deny, as they act now, the second
+// transport checks whether the configured approval channel is available and whether unattended modes depend on it.
 func (c checks) transport(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	name := strings.ToLower(strings.TrimSpace(cfg.GetString(approvalsconfig.Transport)))
 	var asking, keys []string
@@ -45,8 +42,8 @@ func (c checks) transport(_ context.Context, cfg *config.Config) ([]doctor.Findi
 	}
 	denied := func(why string) doctor.Finding {
 		return doctor.Finding{Status: doctor.Warn, Key: "unwatched",
-			Text: strs.And(asking) + " " + plural(len(asking), "asks", "ask") + " the approval channel, which " + why +
-				", so every approval there is denied",
+			Text: strs.And(asking) + " " + plural(len(asking), "uses", "use") + " the approval channel, which " + why +
+				", so those approvals are denied",
 			Fix: "Pick an available channel under Advanced in /approvals, or set " + strs.And(asking) + " to Deny or Approve.",
 			Repair: func(context.Context) (string, error) {
 				for _, key := range keys {
@@ -54,42 +51,42 @@ func (c checks) transport(_ context.Context, cfg *config.Config) ([]doctor.Findi
 						return "", err
 					}
 				}
-				return strs.And(asking) + " " + plural(len(asking), "denies", "deny") + " what needs approval, as before.", nil
+				return strs.And(asking) + " " + plural(len(asking), "denies", "deny") + " commands that require approval.", nil
 			}}
 	}
 	if name == "" || name == approvalsconfig.Builtin {
 		if len(asking) > 0 {
-			return []doctor.Finding{denied("is the session")}, nil
+			return []doctor.Finding{denied("points to the session")}, nil
 		}
 		return nil, nil
 	}
 	if slices.ContainsFunc(c.approvals.Of(cfg), func(t approvals.Transport) bool { return t.Name == name }) {
-		return []doctor.Finding{{Status: doctor.Good, Text: "The channel approvals go through is there to ask you"}}, nil
+		return []doctor.Finding{{Status: doctor.Good, Text: "Configured approval channel is available"}}, nil
 	}
 	written := strings.TrimSpace(cast.ToString(cfg.Written(approvalsconfig.Transport)))
-	fix := "Install or turn on the plugin or extension that provides the channel " + written + ", or set Channel to Session under Advanced " +
+	fix := "Install or enable the plugin or extension that provides the " + written + " channel, or set Channel to Session under Advanced " +
 		"in /approvals."
 	repair := func(context.Context) (string, error) {
 		if err := cfg.Set(approvalsconfig.Transport, approvalsconfig.Builtin); err != nil {
 			return "", err
 		}
-		return "Approvals are asked in the session again.", nil
+		return "Approvals are routed to the session again.", nil
 	}
 	var out []doctor.Finding
 	if cfg.GetBool(approvalsconfig.TransportBeside) || cfg.GetString(approvalsconfig.TransportFallback) == approvalsconfig.Builtin {
-		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The channel " + written + " of approvals is not there, so you are asked in the session",
+		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Approval channel " + written + " is unavailable, so prompts fall back to the session",
 			Key: "missing", Fix: fix, Repair: repair})
 	} else {
 		out = append(out, doctor.Finding{Status: doctor.Fail, Key: "missing", Fix: fix, Repair: repair,
-			Text: "Every approval sent to the channel " + written + " is denied because the channel is unavailable"})
+			Text: "Approvals sent to channel " + written + " are denied because the channel is unavailable"})
 	}
 	if len(asking) > 0 {
-		out = append(out, denied("is not there"))
+		out = append(out, denied("is unavailable"))
 	}
 	return out, nil
 }
 
-// The verb for one or for several
+// plural returns the singular form when n is 1, or the plural form otherwise.
 func plural(n int, one, many string) string {
 	if n == 1 {
 		return one

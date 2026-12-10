@@ -8,8 +8,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// Billing returns where the route's account adds credit: the vendor for the route's kind, otherwise the vendor that any kind lists for the
-// route's host. Otherwise it returns only the provider's name as the label, without a page
+// Billing returns the billing destination for route: first the route's provider spec if its hosts match, otherwise any registered spec
+// matching the route host. If none match, it falls back to a formatted provider label without a URL.
 func (r *Registry) Billing(route Route) Billing {
 	host := httpx.BaseHost(route.BaseURL)
 	matches := func(spec Spec, entry Billing) bool {

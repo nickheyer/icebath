@@ -6,18 +6,17 @@ import (
 	"testing"
 )
 
-// Each key prefix ends with a colon, has no character that LIKE or GLOB reads as a wildcard, and is the start of no other key, so a
-// pattern made from a prefix finds the keys that start with it and no others
+// Verifies that each state_meta prefix ends with ':' and contains no LIKE or GLOB wildcards so prefix scans never cross-match.
 func TestStateKeyPrefixesMatchExactly(t *testing.T) {
 	t.Parallel()
 	prefixes := []string{deferredPrefix, replacementPrefix, closePrefix, adoptedPrefix}
 	for _, prefix := range prefixes {
 		if !strings.HasSuffix(prefix, ":") || strings.ContainsAny(prefix, "_%*?[]") {
-			t.Errorf("the prefix %q can match keys it does not start", prefix)
+			t.Errorf("prefix %q contains wildcard characters or lacks trailing colon", prefix)
 		}
 		for _, other := range append(slices.Clone(prefixes), listRevisionKey) {
 			if other != prefix && strings.HasPrefix(other, prefix) {
-				t.Errorf("the prefix %q starts the key %q", prefix, other)
+				t.Errorf("prefix %q is a prefix of key %q", prefix, other)
 			}
 		}
 	}
@@ -37,7 +36,7 @@ func TestStateKeyPrefixesMatchExactly(t *testing.T) {
 				t.Fatal(err)
 			}
 			if want := []string{prefix, prefix + "x"}; !slices.Equal(keys, want) {
-				t.Errorf("%s with %q finds %v, want %v", query, prefix, keys, want)
+				t.Errorf("%s with %q returned %v, want %v", query, prefix, keys, want)
 			}
 		}
 	}

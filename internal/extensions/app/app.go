@@ -1,6 +1,4 @@
-// Package app draws the extensions screens in the terminal app: the installed extensions page with a page for each extension, the install
-// flow that adds an extension from the catalog or an address after the user reviews its permissions, and the widgets and styles that
-// extensions add.
+// Package app implements the terminal UI for extensions, including management pages, installation reviews, widgets, and styles.
 package app
 
 import (
@@ -35,11 +33,10 @@ var actions = []keys.Action{
 		Default: []string{"u"}},
 	{ID: "extensions.verify", Context: extensionsContext, Label: "verify", Doc: "Check the extension's files against the installed version",
 		Default: []string{"v"}},
-	{ID: "extensions.restart", Context: extensionsContext, Label: "restart", Doc: "Start the extension's code again", Default: []string{"r"}},
+	{ID: "extensions.restart", Context: extensionsContext, Label: "restart", Doc: "Restart the extension process", Default: []string{"r"}},
 }
 
-// screens registers the extensions screens and the ambient widgets around the transcript in the visible window. It keeps one widget shelf
-// for each connection. The screens and the ambient view for a connection share that shelf.
+// screens registers the extensions management screens and ambient widgets, keeping one widget shelf per connection.
 type screens struct {
 	mu      sync.Mutex
 	shelves map[*connect.Client]*widgets
@@ -51,7 +48,7 @@ func Register(host *app.App, views *toolsapp.Views) {
 	views.Register(s)
 }
 
-// shelf returns the widget shelf for the connection, and creates the shelf on the first call for that connection
+// shelf returns the widget shelf for conn, creating it on first access.
 func (s *screens) shelf(conn *connect.Client) *widgets {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -94,7 +91,7 @@ func (s *screens) Screens(conn *connect.Client) []tui.Screen {
 	}
 }
 
-// pages returns the profile's installed extensions as pages a Settings search finds, each with its extension's settings.
+// pages returns Settings search entries for all installed extensions in the named profile.
 func pages(kit *tui.Kit, service extensionsv1connect.ExtensionServiceClient, name string) []tui.Page {
 	response, err := service.List(kit.Env.Ctx, &extensionsv1.ListRequest{Profile: name})
 	if err != nil {

@@ -10,11 +10,10 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 )
 
-// Route a keep-alive of these tests went out on
+// keepRoute is the test route used for keep-alive accounting tests.
 var keepRoute = provider.Route{Provider: "acme", Model: "a1", BaseURL: "https://acme.test/v1", Mode: provider.ModeChatCompletions}
 
-// Store of the rig whose usage writer never answers while stalling is set: each delta handed to it then is told on queued, and the call
-// waits until its context ends. Otherwise the store answers as it is
+// stalledUsage wraps a sessions.Store to block QueueUsage until ctx cancels while stalling is true.
 type stalledUsage struct {
 	sessions.Store
 	stalling atomic.Bool
@@ -34,8 +33,7 @@ func (s *stalledUsage) QueueUsage(ctx context.Context, id string, delta sessions
 	return ctx.Err()
 }
 
-// A keep-alive answered after the agent's own context ended is still booked: its usage lands in the session's counters under the
-// cache_warm task, because the booking runs on a context the stop does not end
+// TestAKeepAliveIsBookedAfterTheAgentStops verifies that keep-alive usage is recorded under cacheWarmTask even after the agent context cancels.
 func TestAKeepAliveIsBookedAfterTheAgentStops(t *testing.T) {
 	rig := ledgered(t, false)
 	rig.run(t)
@@ -44,7 +42,7 @@ func TestAKeepAliveIsBookedAfterTheAgentStops(t *testing.T) {
 	cacheOwner{a: rig.a}.Account(rig.id, keepRoute, usage, "", nil)
 	ctx := context.Background()
 	if !rig.store.FlushUsage(ctx, within) {
-		t.Fatal("the usage queue never drained")
+		t.Fatal("usage queue did not drain")
 	}
 	byTask, err := rig.store.UsageByTask(ctx, rig.id)
 	if err != nil {
@@ -52,11 +50,11 @@ func TestAKeepAliveIsBookedAfterTheAgentStops(t *testing.T) {
 	}
 	booked := byTask[cacheWarmTask]
 	if booked.Calls != 1 || booked.Tokens.Input != 120 || booked.Tokens.Output != 1 || booked.Tokens.CacheRead != 4000 {
-		t.Errorf("the keep-alive was booked as %+v, want one call of 120 input, 1 output and 4000 cache read tokens", booked)
+		t.Errorf("keep-alive usage = %+v, want 1 call with 120 input, 1 output, and 4000 cache-read tokens", booked)
 	}
 }
 
-// A store that never answers holds the booking of a keep-alive no longer than accountWait: Account hands it the usage and returns
+// TestAStoreThatNeverAnswersDoesNotHoldTheBooking verifies that Account returns within accountWait even when QueueUsage stalls.
 func TestAStoreThatNeverAnswersDoesNotHoldTheBooking(t *testing.T) {
 	held := accountWait
 	accountWait = 20 * time.Millisecond
@@ -79,14 +77,14 @@ func TestAStoreThatNeverAnswersDoesNotHoldTheBooking(t *testing.T) {
 	select {
 	case <-done:
 	case <-time.After(within):
-		t.Fatal("Account was still waiting on the store long past accountWait")
+		t.Fatal("Account blocked past accountWait")
 	}
 	select {
 	case id := <-stalled.queued:
 		if id != rig.id {
-			t.Errorf("the usage was handed to the store for %q, want %q", id, rig.id)
+			t.Errorf("queued usage for session %q, want %q", id, rig.id)
 		}
 	default:
-		t.Error("Account returned without handing the usage to the store")
+		t.Error("Account returned without calling QueueUsage")
 	}
 }

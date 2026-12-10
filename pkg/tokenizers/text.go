@@ -13,17 +13,16 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tokenizers/pattern"
 )
 
-// A byte range of the text given to encode
+// span records a byte range in the original input string.
 type span struct{ a, b int }
 
-// A string as the pipeline rewrote it with, for each of its bytes, the range of the input it came from, so every token of it says where in
-// the input it stands
+// text tracks transformed text together with per-byte spans mapping back to the original input.
 type text struct {
 	s     string
 	align []span
 }
 
-// The input as it was given, each byte standing for itself
+// newText wraps s with identity byte-level alignment spans.
 func newText(s string) text {
 	align := make([]span, len(s))
 	for i := range align {
@@ -32,12 +31,12 @@ func newText(s string) text {
 	return text{s: s, align: align}
 }
 
-// The byte range a to b as its own text
+// slice returns the substring [a:b] with its aligned spans.
 func (t text) slice(a, b int) text {
 	return text{s: t.s[a:b], align: t.align[a:b]}
 }
 
-// Where in the input the text starts, -1 for no text
+// origin returns the starting byte offset in the original input, or -1 if empty.
 func (t text) origin() int {
 	if len(t.align) == 0 {
 		return -1
@@ -45,7 +44,7 @@ func (t text) origin() int {
 	return t.align[0].a
 }
 
-// The range of the input bytes a to b of the text came from. An empty range at where a stands
+// spanOf returns the combined input byte span for bytes [a:b], or a zero-width span at a when a >= b.
 func (t text) spanOf(a, b int) span {
 	if len(t.align) == 0 {
 		return span{}
@@ -64,7 +63,7 @@ func (t text) spanOf(a, b int) span {
 	return out
 }
 
-// Writes a rewritten text, each piece aligned to the range of the input it replaces
+// builder constructs a transformed text while preserving input span alignments.
 type builder struct {
 	out   strings.Builder
 	align []span
@@ -77,7 +76,7 @@ func (w *builder) add(s string, at span) {
 	}
 }
 
-// Keeps bytes a to b of the source as they were
+// keep copies bytes [a:b] from t along with their existing alignments.
 func (w *builder) keep(t text, a, b int) {
 	w.out.WriteString(t.s[a:b])
 	w.align = append(w.align, t.align[a:b]...)
@@ -85,7 +84,7 @@ func (w *builder) keep(t text, a, b int) {
 
 func (w *builder) done() text { return text{s: w.out.String(), align: w.align} }
 
-// Each rune replaced by what f makes of it, aligned to where the rune came from
+// mapRunes transforms each rune with f while preserving input byte span alignment.
 func (t text) mapRunes(f func(r rune) string) text {
 	var w builder
 	w.out.Grow(len(t.s))
@@ -104,7 +103,7 @@ func (t text) mapRunes(f func(r rune) string) text {
 	return w.done()
 }
 
-// The runes keep allows
+// filter retains only runes for which keep returns true.
 func (t text) filter(keep func(rune) bool) text {
 	return t.mapRunes(func(r rune) string {
 		if keep(r) {
@@ -114,7 +113,7 @@ func (t text) filter(keep func(rune) bool) text {
 	})
 }
 
-// Lowercase of every rune by the full Unicode mapping, where U+0130 grows to two runes
+// lower converts each rune to lowercase using full Unicode mapping (expanding U+0130 to "i\u0307").
 func (t text) lower() text {
 	return t.mapRunes(func(r rune) string {
 		if r == 0x130 {
@@ -124,7 +123,7 @@ func (t text) lower() text {
 	})
 }
 
-// The text in a normal form, each normalization segment aligned to the input of the segment it came from
+// normalForm applies Unicode normalization f while preserving segment-level input spans.
 func (t text) normalForm(f norm.Form) text {
 	if f.IsNormalString(t.s) {
 		return t
@@ -146,7 +145,7 @@ func (t text) normalForm(f norm.Form) text {
 	return w.done()
 }
 
-// The text with p before it, aligned to its first rune
+// prepend inserts p before t, aligned to t's first rune.
 func (t text) prepend(p string) text {
 	if t.s == "" {
 		return t
@@ -158,7 +157,7 @@ func (t text) prepend(p string) text {
 	return w.done()
 }
 
-// Every match of the pattern replaced by content, aligned to what it replaced
+// replace substitutes every match of p with content, aligned to the matched span.
 func (t text) replace(p finder, content string) (text, error) {
 	matches, err := p.find(t.s)
 	if err != nil || len(matches) == 0 {
@@ -175,7 +174,7 @@ func (t text) replace(p finder, content string) (text, error) {
 	return w.done(), nil
 }
 
-// What reports the byte ranges of its matches in a string, in order and without overlap
+// finder returns ordered, non-overlapping [start, end] byte match ranges in s.
 type finder interface {
 	find(s string) ([][2]int, error)
 }
@@ -223,13 +222,13 @@ func compileRegex(expr string, dialect pattern.Dialect) (finder, error) {
 	return regexPattern{re}, nil
 }
 
-// One stretch of a string, marked when the pattern matched it
+// stretch represents a contiguous matched or unmatched substring range.
 type stretch struct {
 	a, b  int
 	match bool
 }
 
-// The whole string as alternating stretches the pattern did and did not match, marks flipped when inverted
+// partition splits s into alternating matched and unmatched stretches, flipping match flags when invert is true.
 func partition(s string, p finder, invert bool) ([]stretch, error) {
 	if s == "" {
 		return nil, nil
@@ -256,7 +255,7 @@ func partition(s string, p finder, invert bool) ([]stretch, error) {
 	return out, nil
 }
 
-// How a split treats what its pattern matched
+// behavior specifies how Split treats matched delimiters.
 type behavior int
 
 const (
@@ -267,7 +266,7 @@ const (
 	mergedWithNext
 )
 
-// The split behavior a tokenizer.json names, in the current and the lowercase spelling
+// behaviorOf parses a tokenizer.json split behavior name in PascalCase or snake_case.
 func behaviorOf(name string) (behavior, error) {
 	switch strings.ToLower(strings.ReplaceAll(name, "_", "")) {
 	case "removed":
@@ -281,10 +280,10 @@ func behaviorOf(name string) (behavior, error) {
 	case "mergedwithnext":
 		return mergedWithNext, nil
 	}
-	return 0, fmt.Errorf("tokenizers: split behavior %q is not one the format defines", name)
+	return 0, fmt.Errorf("tokenizers: unsupported split behavior %q", name)
 }
 
-// Pieces of the text around the pattern's matches, the matches treated as the behavior says
+// split partitions t around matches of p and applies how to the matched stretches.
 func (t text) split(p finder, invert bool, how behavior) ([]text, error) {
 	stretches, err := partition(t.s, p, invert)
 	if err != nil {
@@ -342,7 +341,7 @@ func (t text) split(p finder, invert bool, how behavior) ([]text, error) {
 
 func isSpace(r rune) bool { return unicode.IsSpace(r) }
 
-// Punctuation as the format reads it: every ASCII symbol and the Unicode punctuation categories
+// isPunct reports whether r is ASCII punctuation/symbol or Unicode punctuation.
 func isPunct(r rune) bool {
 	if r < 128 {
 		return r >= '!' && r <= '/' || r >= ':' && r <= '@' || r >= '[' && r <= '`' || r >= '{' && r <= '~'
@@ -350,7 +349,7 @@ func isPunct(r rune) bool {
 	return unicode.IsPunct(r)
 }
 
-// A word rune of Unicode regular expressions: alphabetic, mark, decimal digit, connector or join control
+// isWord reports whether r is a Unicode regex word character (alphabetic, mark, digit, connector, or join control).
 func isWord(r rune) bool {
 	if r < 128 {
 		return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_'
@@ -360,7 +359,7 @@ func isWord(r rune) bool {
 		unicode.Is(unicode.Other_Uppercase, r) || r == 0x200C || r == 0x200D
 }
 
-// The character each byte becomes under byte level tokenization: printable bytes themselves and the rest from U+0100 up
+// byteRunes maps each byte to its GPT-2 byte-level Unicode rune (printable bytes unchanged, others mapped from U+0100).
 var byteRunes = func() (table [256]rune) {
 	n := rune(0)
 	for b := 0; b < 256; b++ {
@@ -382,7 +381,7 @@ var runeBytes = func() map[rune]byte {
 	return m
 }()
 
-// Every byte of the text as its byte level character, aligned to the byte
+// byteLevel maps each byte of t to its byte-level Unicode rune while keeping original byte alignments.
 func (t text) byteLevel() text {
 	var w builder
 	w.out.Grow(len(t.s) * 2)
@@ -392,8 +391,8 @@ func (t text) byteLevel() text {
 	return w.done()
 }
 
-// Combining marks of Unicode releases after 9, which the format's StripAccents and BertNormalizer keep as Unicode 9 did; from
-// tokenizers' tk-encode/src/utils/unicode.rs MARKS_ONLY_IN_UNICODE_17
+// newerMarks lists combining marks added after Unicode 9, excluded by StripAccents and BertNormalizer
+// (matching tokenizers' tk-encode/src/utils/unicode.rs MARKS_ONLY_IN_UNICODE_17).
 var newerMarks = [][2]rune{{0x7FD, 0x7FD}, {0x897, 0x89F}, {0x8CA, 0x8D3}, {0x9FE, 0x9FE}, {0xAFA, 0xAFF}, {0xB55, 0xB55}, {0xC04, 0xC04},
 	{0xC3C, 0xC3C}, {0xCF3, 0xCF3}, {0xD00, 0xD00}, {0xD3B, 0xD3C}, {0xD81, 0xD81}, {0xEBA, 0xEBA}, {0xECE, 0xECE}, {0x1715, 0x1715},
 	{0x180F, 0x180F}, {0x1ABF, 0x1ADD}, {0x1AE0, 0x1AEB}, {0x1CF7, 0x1CF7}, {0x1DF6, 0x1DFA}, {0xA82C, 0xA82C}, {0xA8FF, 0xA8FF},
@@ -423,7 +422,7 @@ func newer(r rune) bool {
 	return i < len(newerMarks) && newerMarks[i][0] <= r && r <= newerMarks[i][1]
 }
 
-// A combining mark as Unicode 9 has it, which StripAccents removes
+// combining reports whether r is a Unicode 9 combining mark removed by StripAccents.
 func combining(r rune) bool {
 	if r == 0x1CF2 || r == 0x1CF3 {
 		return true
@@ -431,7 +430,7 @@ func combining(r rune) bool {
 	return unicode.Is(unicode.M, r) && !newer(r)
 }
 
-// A nonspacing mark as Unicode 9 has it, which BertNormalizer's accent stripping removes
+// nonspacing reports whether r is a Unicode 9 nonspacing mark removed by BertNormalizer.
 func nonspacing(r rune) bool {
 	return unicode.Is(unicode.Mn, r) && !newer(r)
 }

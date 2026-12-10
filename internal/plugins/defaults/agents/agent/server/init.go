@@ -17,7 +17,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What the file /init writes has to meet, as the model is told it
+// initQualityBar defines the quality criteria included in the /init prompt.
 const initQualityBar = `Quality bar for the file you write (this is what separates a useful AGENTS.md
 from noise):
 - CONCISE: target under 100 lines. Agents load this file every session, and every
@@ -38,35 +38,33 @@ from noise):
   sections (e.g. "Dev environment", "Build & test", "Conventions",
   "Pitfalls"). Flat and scannable. No deep nesting.`
 
-// How the turn message of /init starts, and the line the user's notes follow
+// Markers used to detect and parse /init prompts in transcripts.
 const (
 	initMark  = "[/init] The user wants you to "
 	initNotes = "\nUSER NOTES: honor these while authoring (they override the defaults above where they conflict):\n"
 )
 
-// Names an existing AGENTS.md may have, which /init updates rather than writes again. And the one it writes when there is none
+// Candidate instruction filenames that /init updates if present, and the default filename to create.
 var (
 	agentsFiles = []string{"AGENTS.md", "agents.md"}
 	agentsFile  = "AGENTS.md"
 )
 
-// What /init found of the folder: the file it writes or updates, the text of that file when it is there, and the other instruction
-// files the folder holds by the names a user reads
+// initFinding describes existing instruction files discovered in the target directory.
 type initFinding struct {
 	target   string
 	existing *string
 	others   []string
-	// The AGENTS.md is there but leads outside the project or to a file the tools may not read, so /init leaves it alone
+	// Target exists but resolves outside the project or is unreadable by tools, so /init skips it.
 	refused bool
 }
 
-// The instruction files of the folder: AGENTS.md or agents.md to update, otherwise AGENTS.md to write, and every other file of the one list
-// the prompt reads that the folder holds
+// initFind inspects folder for AGENTS.md (or agents.md) and other known instruction files.
 func (a *Agent) initFind(settings *config.Config, folder string) initFinding {
 	found := initFinding{target: filepath.Join(folder, agentsFile)}
 	for _, name := range agentsFiles {
 		path := filepath.Join(folder, name)
-		// A link whose target is gone counts too, so /init never has the model write through one that leads outside the project
+		// Check symlinks (even dangling ones) so /init never writes through a link outside the project.
 		if !fsx.Lexists(path) {
 			continue
 		}
@@ -83,7 +81,7 @@ func (a *Agent) initFind(settings *config.Config, folder string) initFinding {
 	}
 	for _, names := range agentprompt.InstructionFiles {
 		for _, name := range names {
-			// The file written is the AGENTS.md, whatever case the name has where names are the same in any case
+			// Skip AGENTS.md regardless of filename casing on case-insensitive filesystems.
 			if !slices.Contains(agentsFiles, name) && fsx.IsFile(filepath.Join(folder, name)) {
 				found.others = append(found.others, filepath.ToSlash(name))
 			}
@@ -96,14 +94,13 @@ func (a *Agent) initFind(settings *config.Config, folder string) initFinding {
 	return found
 }
 
-// The turn message of /init: the file to generate, or to update with the merge discipline when one is there with its text, the other
-// instruction files the folder holds to read and leave as they are, the quality bar, then the user's notes
+// initPrompt builds the /init instruction prompt for folder using found and optional user notes.
 func initPrompt(folder string, found initFinding, notes string) string {
 	notes = strings.TrimSpace(notes)
 	update := found.existing != nil
 	verb, write := "generate an", "."
 	if update {
-		verb, write = "UPDATE the existing", " — but this is an UPDATE, so follow the merge discipline below."
+		verb, write = "UPDATE the existing", ", but this is an UPDATE, so follow the merge discipline below."
 	}
 	parts := []string{
 		initMark + verb + " AGENTS.md project-instructions file for the project at: " + folder + "\n",
@@ -133,7 +130,7 @@ func initPrompt(folder string, found initFinding, notes string) string {
 			"self-contained, and never contradict them. Do NOT edit, move or delete those files. Their tools still read them."
 		for _, name := range found.others {
 			if slices.Contains(agentprompt.InstructionFiles[0], name) || name == "AGENTS.override.md" {
-				other += " Note that Icebath loads " + name + " in this folder in place of AGENTS.md, so tell the user so in your summary."
+				other += " Note that Icebath loads " + name + " in this folder instead of AGENTS.md, so mention this in your summary."
 				break
 			}
 		}
@@ -146,8 +143,7 @@ func initPrompt(folder string, found initFinding, notes string) string {
 	return strings.Join(parts, "\n")
 }
 
-// The command as the user typed it of a turn message of /init, which the queue and the transcript show in its place. false for any other
-// text
+// initTyped extracts the /init command text from a generated prompt, or returns false.
 func initTyped(text string) (string, bool) {
 	if !strings.HasPrefix(text, initMark) || !strings.Contains(text, initQualityBar) {
 		return "", false
@@ -156,9 +152,7 @@ func initTyped(text string) (string, bool) {
 	return strings.TrimSpace("/init " + strings.TrimSpace(notes)), true
 }
 
-// Runs the turn of /init: the agent studies the folder the session works in and writes its AGENTS.md, or updates the one there, the
-// notes the user gave honored. Once the turn ends the session's prompt is built again, so the instructions written are what it reads
-// from its next message on. The transcript, the queue and the title show the command as typed, the model alone reads the rules of the turn
+// Init queues a /init turn to generate or update AGENTS.md in the session directory and marks prompts for refresh when the turn ends.
 func (a *Agent) Init(ctx context.Context, id, notes string) (string, error) {
 	r, err := a.run(id)
 	if err != nil {
@@ -174,13 +168,13 @@ func (a *Agent) Init(ctx context.Context, id, notes string) (string, error) {
 	}
 	folder := session.GetDirectory()
 	if folder == "" || !fsx.IsDir(folder) {
-		return "", errors.New("This session's folder is gone, so /init has no project to study. Start a session in the project's folder.")
+		return "", errors.New("This session's directory no longer exists, so /init has no project to inspect. Start a session in the project directory.")
 	}
 	folder, _ = filepath.Abs(folder)
 	found := a.initFind(a.settings(r), folder)
 	if found.refused {
-		return "", errors.New(filepath.Base(found.target) + " in this folder leads outside the project or to a file the tools may not read, so " +
-			"/init leaves it alone. Replace it with a file inside the project and run /init again.")
+		return "", errors.New(filepath.Base(found.target) + " in this directory points outside the project or to an unreadable file, so " +
+			"/init skipped it. Replace it with a file inside the project and run /init again.")
 	}
 	verb := "Generating"
 	if found.existing != nil {
@@ -193,22 +187,21 @@ func (a *Agent) Init(ctx context.Context, id, notes string) (string, error) {
 		note, later)
 }
 
-// What hears of the turn of a message of /init, a message queued again after a restart among them: once it ends, however it ends, the
-// session's prompt is built again on its next turn, so the instruction file written is read. nil for any other message
+// initTurn returns a ticket that marks session prompts for refresh after a /init turn finishes, or nil for other messages.
 func (a *Agent) initTurn(r *run, text string) *ticket {
 	if _, ok := initTyped(text); !ok {
 		return nil
 	}
 	turn := newTicket()
 	turn.told = func(turnEnd) {
-		// Told under the run's lock, so the store is written in the background: the refresh only marks the prompt to be built again
+		// Run refresh outside the run lock because it only marks prompts stale.
 		refresh := func() {
 			store, err := a.store()
 			if err == nil {
 				_, _, err = store.RefreshPrompts(context.WithoutCancel(a.ctx), r.sessionID())
 			}
 			if err != nil {
-				log.Warn().Str("session", r.sessionID()).Err(err).Msg("Could not have the session read its new instruction file")
+				log.Warn().Str("session", r.sessionID()).Err(err).Msg("Failed to refresh session prompts after /init")
 			}
 		}
 		a.outside(refresh)

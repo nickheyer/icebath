@@ -15,16 +15,11 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/jsonx"
 )
 
-// The operations below are the session family of the receipt stream: the writes and reads an execution makes on the session row and the
-// transcript of its session, its usage, its turn lease and its finish. Each runs inside the receipt transaction of receipt (receipts.go)
-// on the session the write addresses, after the fences and the replay, so a payload check refuses only once the fences passed. Each reads
-// and writes through the transaction it is given and never commits, and each refusal rolls the attempt back and leaves the sequence free.
-// Each operation runs the transaction body of the store's own verb for the same change, so a worker and the process that owns the session
-// change a session by one rule
+// Session receipt-stream operations for session metadata, transcript appends, usage, turn leases, and finish.
+// Each runs inside the receipt transaction after stream fences and replay checks, never commits directly, and rolls back on refusal.
 
-// sessionOps returns the operations of the session family, keyed by the names of workers.SessionOperations, by the usage and turn lease
-// operations of workers.ExecutionOperations, and by workers.OpFinish, whose operation finishExecution (receipts.go) is. workers.OpTurnCleanup
-// belongs to the compression family (compressionOps)
+// sessionOps returns session-family operations keyed by workers.SessionOperations, workers.ExecutionOperations, and workers.OpFinish.
+// workers.OpTurnCleanup belongs to compressionOps.
 func (s *store) sessionOps() map[string]operation {
 	return map[string]operation{
 		workers.OpTitle:             s.workerTitle,
@@ -53,12 +48,8 @@ func (s *store) sessionOps() map[string]operation {
 	}
 }
 
-// workerTitle is the operation session.title: the payload is {"title", "source"}, a title that is null or text and a source of
-// workers.TitleDerived, workers.TitleLLM or workers.TitleUser, else invalid_params. The title body of SetTitle (setTitle) writes the title
-// under the precedence of its source, a null or empty title clearing it, and the operation answers workers.TitleResult with Value set when
-// that body wrote. A title the store refuses, too long once sanitized, held by another session of the profile, the new name of a bot's Bot
-// Session, or held by a session another live process runs, is no error: the receipt records workers.TitleUnavailable with the title as
-// sent, which lets session.next_title number it later, and the exact resend replays that answer
+// workerTitle handles session.title ({"title", "source"}, source in derived|llm|user). Title conflicts, oversized sanitized titles,
+// locked bot chats, or active foreign sessions return TitleUnavailable with the original title so session.next_title can number it.
 func (s *store) workerTitle(ctx context.Context, tx *sql.Tx, session string, payload *jsonx.Object) (any, error) {
 	if err := compressionKeys(payload, []string{"title", "source"}); err != nil {
 		return nil, err
@@ -92,19 +83,16 @@ func (s *store) workerTitle(ctx context.Context, tx *sql.Tx, session string, pay
 	return workers.TitleResult{Value: after != before}, nil
 }
 
-// titleSourceOf returns the title source a payload sent: workers.TitleDerived, workers.TitleLLM or workers.TitleUser, and an
-// invalid_params refusal for any other value
+// titleSourceOf parses a title source (derived, llm, or user), refusing other values with invalid_params.
 func titleSourceOf(value any) (string, error) {
 	source, ok := value.(string)
 	if !ok || !slices.Contains([]workers.TitleSource{workers.TitleDerived, workers.TitleLLM, workers.TitleUser}, workers.TitleSource(source)) {
-		return "", fault.Refuse(fault.ReasonInvalidParams, "source", "the title source is not derived, llm or user")
+		return "", fault.Refuse(fault.ReasonInvalidParams, "source", "title source must be derived, llm, or user")
 	}
 	return source, nil
 }
 
-// workerTitleSource is the operation session.title_source: the payload is {"source"}, a title source as session.title takes it. The body
-// of SetTitleSource (stampTitleSource) rewrites who set the title of a titled session, and the operation answers {"value": <whether the
-// session has a title>}
+// workerTitleSource handles session.title_source ({"source"}), updating the title source and returning {"value": <hasTitle>}.
 func (s *store) workerTitleSource(ctx context.Context, tx *sql.Tx, session string, payload *jsonx.Object) (any, error) {
 	if err := compressionKeys(payload, []string{"source"}); err != nil {
 		return nil, err
@@ -120,12 +108,8 @@ func (s *store) workerTitleSource(ctx context.Context, tx *sql.Tx, session strin
 	return map[string]any{"value": titled}, nil
 }
 
-// stampTitleSource rewrites who set the title of the session in the caller's write and leaves the title as it is, so a title carried to
-// another session keeps the authority it had. It reports whether the session has a title and whether the write changed the source: a
-// session without a title, and a session the store does not have, write nothing, and the source the title has already is written again,
-// which a receipt counts as the row the store matched, while the report says the write changed nothing. A titled session another live
-// process runs is refused with *sessions.Elsewhere. The store's own SetTitleSource and the receipt
-// operation session.title_source share it
+// stampTitleSource updates source_title for a titled session without modifying its title, reporting whether the session has a title
+// and whether source_title changed. Active foreign sessions fail with *sessions.Elsewhere. Shared by SetTitleSource and session.title_source.
 func (s *store) stampTitleSource(ctx context.Context, tx *sql.Tx, id, source string) (bool, bool, error) {
 	var title, current sql.NullString
 	err := tx.QueryRowContext(ctx, `SELECT title, title_source FROM sessions WHERE id = ?`, id).Scan(&title, &current)
@@ -146,18 +130,15 @@ func (s *store) stampTitleSource(ctx context.Context, tx *sql.Tx, id, source str
 	return true, !current.Valid || current.String != source, nil
 }
 
-// workerNextTitle is the operation session.next_title: the payload is {"base_title"}, text, else invalid_params. The execution may number
-// the title of its session, and a candidate that a refused session.title receipt of a running execution of the session recorded; any other
-// base is permission_denied. The answer is {"value": <the next free numbered title in the profile of the session>} as NextTitle gives it
-// (nextTitle): a numbered base counts as its plain title, the plain title comes back when no session of the profile uses it or a numbered
-// form of it, and otherwise the base with " #N", N one past the highest number in use. It writes nothing
+// workerNextTitle handles session.next_title ({"base_title"}), returning {"value": <next available numbered title in profile>}.
+// Requires base_title to match the session's current title or a previous unavailable session.title candidate for this execution.
 func workerNextTitle(ctx context.Context, tx *sql.Tx, session string, payload *jsonx.Object) (any, error) {
 	if err := compressionKeys(payload, []string{"base_title"}); err != nil {
 		return nil, err
 	}
 	base, ok := payload.Value("base_title").(string)
 	if !ok {
-		return nil, fault.Refuse(fault.ReasonInvalidParams, "base_title", "the base title is not text")
+		return nil, fault.Refuse(fault.ReasonInvalidParams, "base_title", "base_title must be a string")
 	}
 	var title sql.NullString
 	var profile string
@@ -165,14 +146,13 @@ func workerNextTitle(ctx context.Context, tx *sql.Tx, session string, payload *j
 		return nil, err
 	}
 	if !title.Valid || title.String != base {
-		// Only a title the session has or a title attempt a receipt kept allows the numbering, so other receipts of the stream, such as
-		// usage or activity, never take that permission away
+		// Authorize against the session's current title or prior unavailable title receipts rather than only the most recent receipt.
 		var attempted int
 		err := tx.QueryRowContext(ctx, `SELECT 1 FROM worker_receipts r JOIN worker_executions w ON w.execution_id = r.execution_id
 			WHERE w.session_id = ? AND w.status = ? AND json_valid(r.result_json) AND json_extract(r.result_json, '$.title_candidate') = ? LIMIT 1`,
 			session, string(workers.StatusRunning), base).Scan(&attempted)
 		if errors.Is(err, sql.ErrNoRows) {
-			return nil, fault.Refuse(fault.ReasonPermissionDenied, "base_title", "the session neither has this title nor tried to take it")
+			return nil, fault.Refuse(fault.ReasonPermissionDenied, "base_title", "session does not own or previously attempt this title")
 		}
 		if err != nil {
 			return nil, err
@@ -185,10 +165,8 @@ func workerNextTitle(ctx context.Context, tx *sql.Tx, session string, payload *j
 	return map[string]any{"value": next}, nil
 }
 
-// workerActivity is the operation session.activity: the payload is {"ts", "description", "provenance"}, the labels null or text and the
-// stamp null or a number in epoch seconds that sessions.Trusted accepts, never a bool, else invalid_params. A null stamp takes the store
-// clock. The body of Touch (touchActivity) stamps the session at that time with the description bounded and the provenance normalized, only
-// when the stamp moves strictly forward. It answers {"value": null}
+// workerActivity handles session.activity ({"ts", "description", "provenance"}).
+// Non-null timestamps must be valid epoch seconds (not bools); updates apply only when ts advances strictly forward.
 func workerActivity(ctx context.Context, tx *sql.Tx, session string, payload *jsonx.Object) (any, error) {
 	if err := compressionKeys(payload, []string{"ts", "description", "provenance"}); err != nil {
 		return nil, err
@@ -205,7 +183,7 @@ func workerActivity(ctx context.Context, tx *sql.Tx, session string, payload *js
 	if value := payload.Value("ts"); value != nil {
 		at, ok := compressionNumber(value)
 		if !ok || !sessions.Trusted(at) {
-			return nil, fault.Refuse(fault.ReasonInvalidParams, "ts", "the activity time is not a number of seconds the store keeps")
+			return nil, fault.Refuse(fault.ReasonInvalidParams, "ts", "activity timestamp is not a valid number of epoch seconds")
 		}
 		when = at
 	}
@@ -215,8 +193,7 @@ func workerActivity(ctx context.Context, tx *sql.Tx, session string, payload *js
 	return map[string]any{"value": nil}, nil
 }
 
-// workerActivityClear is the operation session.activity_clear: it takes an empty payload, and the body of ClearActivity (clearActivity)
-// empties the description and sets the provenance to unknown, keeping the stamp. It answers {"value": null}
+// workerActivityClear handles session.activity_clear, clearing description and setting provenance to unknown while keeping timestamp.
 func workerActivityClear(ctx context.Context, tx *sql.Tx, session string, payload *jsonx.Object) (any, error) {
 	if err := compressionKeys(payload, nil); err != nil {
 		return nil, err
@@ -227,9 +204,8 @@ func workerActivityClear(ctx context.Context, tx *sql.Tx, session string, payloa
 	return map[string]any{"value": nil}, nil
 }
 
-// workerBillingRoute is the operation session.billing_route: the payload is {"provider", "base_url", "billing_mode"}, each null or text,
-// else invalid_params. The route body (replaceBillingRoute) replaces the provider and base URL, null storing none, and the billing mode
-// only when it is not null. The stored prompt stays. It answers {"value": null}
+// workerBillingRoute handles session.billing_route ({"provider", "base_url", "billing_mode"}), replacing provider and base_url
+// and updating billing_mode when non-null while preserving system_prompt.
 func workerBillingRoute(ctx context.Context, tx *sql.Tx, session string, payload *jsonx.Object) (any, error) {
 	if err := compressionKeys(payload, []string{"provider", "base_url", "billing_mode"}); err != nil {
 		return nil, err
@@ -252,16 +228,15 @@ func workerBillingRoute(ctx context.Context, tx *sql.Tx, session string, payload
 	return map[string]any{"value": nil}, nil
 }
 
-// workerAPIContent is the operation session.api_content: the payload is {"content", "api_content"}, the sent text being text, else
-// invalid_params. The body setLatestSent stores it as the text sent to the model for the newest active user row of the session while that
-// row's stored text is the content (contentOf). It answers {"value": <the rows changed, 0 or 1>}
+// workerAPIContent handles session.api_content ({"content", "api_content"}), setting Sent on the newest active user row when
+// its stored text matches content, and returning {"value": <0|1>}.
 func workerAPIContent(ctx context.Context, tx *sql.Tx, session string, payload *jsonx.Object) (any, error) {
 	if err := compressionKeys(payload, []string{"content", "api_content"}); err != nil {
 		return nil, err
 	}
 	sent, ok := payload.Value("api_content").(string)
 	if !ok {
-		return nil, fault.Refuse(fault.ReasonInvalidParams, "api_content", "the sent text is not text")
+		return nil, fault.Refuse(fault.ReasonInvalidParams, "api_content", "api_content must be a string")
 	}
 	var changed int64
 	if text, matchable := contentOf(payload.Value("content")); matchable {
@@ -273,16 +248,15 @@ func workerAPIContent(ctx context.Context, tx *sql.Tx, session string, payload *
 	return map[string]any{"value": changed}, nil
 }
 
-// workerMessageAPIContent is the operation session.message_api_content: the payload is {"row_id", "content", "api_content"}, the sent text
-// being text and the row id a whole number above 0, else invalid_params. The body setSent stores the sent text on the active user row with
-// that id in the session while its stored text is the content. It answers {"value": <the rows changed, 0 or 1>}
+// workerMessageAPIContent handles session.message_api_content ({"row_id", "content", "api_content"}), setting Sent on the specified
+// active user row when its stored text matches content, and returning {"value": <0|1>}.
 func workerMessageAPIContent(ctx context.Context, tx *sql.Tx, session string, payload *jsonx.Object) (any, error) {
 	if err := compressionKeys(payload, []string{"row_id", "content", "api_content"}); err != nil {
 		return nil, err
 	}
 	sent, ok := payload.Value("api_content").(string)
 	if !ok {
-		return nil, fault.Refuse(fault.ReasonInvalidParams, "api_content", "the sent text is not text")
+		return nil, fault.Refuse(fault.ReasonInvalidParams, "api_content", "api_content must be a string")
 	}
 	row, err := rowID(payload.Value("row_id"), true)
 	if err != nil {
@@ -297,10 +271,8 @@ func workerMessageAPIContent(ctx context.Context, tx *sql.Tx, session string, pa
 	return map[string]any{"value": changed}, nil
 }
 
-// workerUserContent is the operation session.user_content: the payload is {"row_id", "content"}, and "display_metadata" beside them or
-// not, with a row id that is a whole number above 0 and a content that is text or null, the text of a message, else invalid_params. The
-// body rewriteUser rewrites the text of the active user row with that id in the session. With display metadata it also clears the text
-// sent to the model and merges the metadata (displayPatch) into the stored one. It answers {"value": <the rows changed, 0 or 1>}
+// workerUserContent handles session.user_content ({"row_id", "content", "display_metadata?"}), rewriting an active user row's text
+// and optionally clearing Sent and merging display_metadata, returning {"value": <0|1>}.
 func workerUserContent(ctx context.Context, tx *sql.Tx, session string, payload *jsonx.Object) (any, error) {
 	if err := compressionKeys(payload, []string{"row_id", "content"}, "display_metadata"); err != nil {
 		return nil, err
@@ -311,7 +283,7 @@ func workerUserContent(ctx context.Context, tx *sql.Tx, session string, payload 
 	}
 	text, ok := contentOf(payload.Value("content"))
 	if !ok {
-		return nil, fault.Refuse(fault.ReasonInvalidParams, "content", "the content of a message is its text")
+		return nil, fault.Refuse(fault.ReasonInvalidParams, "content", "content must be a string or null")
 	}
 	var metadata *string
 	if value, sent := payload.Get("display_metadata"); sent {
@@ -325,8 +297,7 @@ func workerUserContent(ctx context.Context, tx *sql.Tx, session string, payload 
 	return map[string]any{"value": changed}, nil
 }
 
-// contentOf returns the stored text a message content as a payload sends it matches, in the encoding insert stores text: a text with every
-// byte that is no UTF-8 replaced, and empty text for null. Any other value is no text a message holds, and false
+// contentOf normalizes payload message content to match insert text (replacing invalid UTF-8, empty string for null).
 func contentOf(value any) (string, bool) {
 	switch content := value.(type) {
 	case nil:
@@ -337,19 +308,17 @@ func contentOf(value any) (string, bool) {
 	return "", false
 }
 
-// rowID returns the message row id a payload sends: a whole number, never a bool or a float, above 0 when positive is set, else
-// invalid_params
+// rowID extracts an integer row_id (not bool or float), requiring > 0 when positive is true.
 func rowID(value any, positive bool) (int64, error) {
 	id, ok := value.(int64)
 	if !ok || positive && id <= 0 {
-		return 0, fault.Refuse(fault.ReasonInvalidParams, "row_id", "the row id is not a whole number of a stored row")
+		return 0, fault.Refuse(fault.ReasonInvalidParams, "row_id", "row_id must be a valid integer row ID")
 	}
 	return id, nil
 }
 
-// setLatestSent stores sent as the text sent to the model for the newest active user row of the session, an empty sent text storing
-// none, as insert stores it, in the caller's write, while that row's stored text is text, and returns how many rows it changed, 0 or 1.
-// The store's own verb for the newest row and the receipt operation session.api_content share it
+// setLatestSent updates Sent on the newest active user row matching text (storing empty strings as NULL) and returns rows modified (0 or 1).
+// Shared by SetLatestSent and session.api_content.
 func setLatestSent(ctx context.Context, q querier, id, text, sent string) (int64, error) {
 	result, err := q.ExecContext(ctx, `UPDATE messages SET api_content = NULLIF(?, '') WHERE id = (SELECT id FROM messages WHERE session_id = ?
 		AND role = 'user' AND active = 1 ORDER BY id DESC LIMIT 1) AND content IS ?`, authority.StoredText(sent), id, strings.ToValidUTF8(text, "�"))
@@ -359,10 +328,8 @@ func setLatestSent(ctx context.Context, q querier, id, text, sent string) (int64
 	return result.RowsAffected()
 }
 
-// setSent stores sent as the text sent to the model for the active user row with id message in the session, an empty sent text storing
-// none, as insert stores it, in the caller's write, while its stored text is text, and returns how many rows it changed, 0 or 1. A row of
-// another session, of another role or rewound is left as it is. The store's own verb for one row and the receipt operation
-// session.message_api_content share it
+// setSent updates Sent on active user row message matching text (storing empty strings as NULL) and returns rows modified (0 or 1).
+// Shared by SetSent and session.message_api_content.
 func setSent(ctx context.Context, q querier, id string, message int64, text, sent string) (int64, error) {
 	result, err := q.ExecContext(ctx, `UPDATE messages SET api_content = NULLIF(?, '') WHERE id = ? AND session_id = ? AND role = 'user'
 		AND active = 1 AND content IS ?`, authority.StoredText(sent), message, id, strings.ToValidUTF8(text, "�"))
@@ -372,12 +339,9 @@ func setSent(ctx context.Context, q querier, id string, message int64, text, sen
 	return result.RowsAffected()
 }
 
-// rewriteUser rewrites the text of the active user row with id message in the session, in the caller's write, and returns how many rows it
-// changed, 0 or 1. A nil metadata leaves the display metadata and the text sent to the model as they are. A metadata that is not nil
-// clears the text sent to the model, so the next replay sends the new text, and merges the JSON object it holds into the row's display
-// metadata: a key of the object wins, a null value removes its key, and keys another writer added, such as reactions, stay. Empty
-// metadata merges nothing, and metadata the merge leaves empty is stored as none. The store's own row rewrite (SetUserText) and the receipt
-// operation session.user_content share it
+// rewriteUser updates active user row message text within the caller transaction and returns rows modified (0 or 1).
+// Non-nil metadata clears Sent (forcing replay of new text) and merges non-empty JSON keys into display_metadata (null deletes keys).
+// Shared by SetUserText and session.user_content.
 func rewriteUser(ctx context.Context, q querier, id string, message int64, text string, metadata *string) (int64, error) {
 	text = strings.ToValidUTF8(text, "�")
 	var result sql.Result
@@ -396,8 +360,7 @@ func rewriteUser(ctx context.Context, q querier, id string, message int64, text 
 	return result.RowsAffected()
 }
 
-// displayPatch returns the display metadata a rewrite merges, as JSON object text: an object that is not empty as it is, text that holds
-// such an object as that object, and empty text for anything else, which merges nothing
+// displayPatch extracts non-empty JSON object text for merging display_metadata, or empty string if none.
 func displayPatch(value any) string {
 	if text, ok := value.(string); ok {
 		parsed, err := jsonx.DecodeLoose([]byte(text))
@@ -417,20 +380,15 @@ func displayPatch(value any) string {
 	return patch
 }
 
-// createFacts pairs each identity key of session.create with the column of the session row that holds the fact. The owner reserves these
-// facts: a create may repeat one but never set or change it
+// createFacts maps session.create identity keys to owner-controlled session columns that creates may match but never modify.
 var createFacts = []struct{ key, column string }{
 	{"user_id", "user_id"}, {"session_key", "session_key"}, {"chat_id", "chat_id"}, {"chat_type", "chat_type"}, {"thread_id", "thread_id"},
 	{"parent_session_id", "parent_session_id"}, {"cwd", "cwd"}, {"profile_name", "profile"}, {"git_repo_root", "git_repo_root"},
 	{"origin_json", "origin_json"}, {"display_name", "display_name"},
 }
 
-// workerCreate is the operation session.create, the constructor upsert on the session row the owner made: the payload is {"source"} and any
-// of model, model_config, system_prompt and the keys of createFacts, else invalid_params. The source is the surface the session runs on,
-// and the operation refuses with permission_denied a session row that does not exist, a source other than the session's surface and an
-// identity fact that differs from the stored text, an unset fact reading as empty text. Then a model or prompt that is neither null nor text
-// is invalid_params, and so are settings that are not an object of workers.Constructor keys. The constructor body (fillSession) fills the
-// model, the prompt and the source the row lacks, and lands the settings. It answers {"value": <the session id>}
+// workerCreate handles session.create ({"source", ...}), validating owner-reserved identity columns and filling unset model,
+// system_prompt, source, and model_config settings. Returns {"value": <sessionID>}.
 func workerCreate(ctx context.Context, tx *sql.Tx, session string, payload *jsonx.Object) (any, error) {
 	optional := []string{"model", "model_config", "system_prompt"}
 	columns := make([]string, len(createFacts))
@@ -447,14 +405,14 @@ func workerCreate(ctx context.Context, tx *sql.Tx, session string, payload *json
 	}
 	err := tx.QueryRowContext(ctx, `SELECT surface, `+strings.Join(columns, ", ")+` FROM sessions WHERE id = ?`, session).Scan(dest...)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, fault.Refuse(fault.ReasonPermissionDenied, "session_id", "a worker never makes a session row")
+		return nil, fault.Refuse(fault.ReasonPermissionDenied, "session_id", "session row does not exist; workers cannot create sessions")
 	}
 	if err != nil {
 		return nil, err
 	}
 	source, ok := payload.Value("source").(string)
 	if !ok || source != stored[0] {
-		return nil, fault.Refuse(fault.ReasonPermissionDenied, "source", "the source is not the surface the session runs on")
+		return nil, fault.Refuse(fault.ReasonPermissionDenied, "source", "source does not match session source")
 	}
 	for i, fact := range createFacts {
 		value := payload.Value(fact.key)
@@ -462,7 +420,7 @@ func workerCreate(ctx context.Context, tx *sql.Tx, session string, payload *json
 			continue
 		}
 		if text, ok := value.(string); !ok || text != stored[i+1] {
-			return nil, fault.Refuse(fault.ReasonPermissionDenied, fact.key, "the owner keeps this fact of the session, and a create only repeats it")
+			return nil, fault.Refuse(fault.ReasonPermissionDenied, fact.key, "identity field is owner-controlled and cannot be changed")
 		}
 	}
 	model, err := optionalText("model", payload.Value("model"))
@@ -477,12 +435,12 @@ func workerCreate(ctx context.Context, tx *sql.Tx, session string, payload *json
 	if value := payload.Value("model_config"); value != nil {
 		object, ok := value.(*jsonx.Object)
 		if !ok {
-			return nil, fault.Refuse(fault.ReasonInvalidParams, "model_config", "the settings are not a JSON object")
+			return nil, fault.Refuse(fault.ReasonInvalidParams, "model_config", "model_config must be a JSON object")
 		}
 		config = make(map[string]any, object.Len())
 		for _, key := range object.Keys() {
 			if !slices.Contains(workers.Constructor, key) {
-				return nil, fault.Refuse(fault.ReasonInvalidParams, "model_config", "the settings name a key a create does not take")
+				return nil, fault.Refuse(fault.ReasonInvalidParams, "model_config", "model_config contains unsupported key")
 			}
 			config[key] = object.Value(key)
 		}
@@ -494,15 +452,14 @@ func workerCreate(ctx context.Context, tx *sql.Tx, session string, payload *json
 	return map[string]any{"value": session}, nil
 }
 
-// workerEnd is the operation session.end: the payload is {"end_reason"}, text that is not empty, else invalid_params. The end body
-// (endSession) ends the session unless it ended already, so the first reason stays. It answers {"value": null}
+// workerEnd handles session.end ({"end_reason"}), ending the session if still open and returning {"value": null}.
 func workerEnd(ctx context.Context, tx *sql.Tx, session string, payload *jsonx.Object) (any, error) {
 	if err := compressionKeys(payload, []string{"end_reason"}); err != nil {
 		return nil, err
 	}
 	reason, ok := payload.Value("end_reason").(string)
 	if !ok || reason == "" {
-		return nil, fault.Refuse(fault.ReasonInvalidParams, "end_reason", "the end reason is not text")
+		return nil, fault.Refuse(fault.ReasonInvalidParams, "end_reason", "end_reason must be a non-empty string")
 	}
 	if _, err := endSession(ctx, tx, session, authority.StoredText(reason)); err != nil {
 		return nil, err
@@ -510,15 +467,13 @@ func workerEnd(ctx context.Context, tx *sql.Tx, session string, payload *jsonx.O
 	return map[string]any{"value": nil}, nil
 }
 
-// endSession ends the session with reason in the caller's write unless it ended already, so the first reason stays, and reports whether
-// it ended the session. An end it writes for a reason that starts the chat over moves the conversation generation of the chat
-// (endAndBump). The store's own End and the receipt operation session.end share it
+// endSession ends the session unless already ended, bumping conversation generation on reset reasons (endAndBump).
+// Shared by End and session.end.
 func endSession(ctx context.Context, tx *sql.Tx, id, reason string) (bool, error) {
 	return endAndBump(ctx, tx, endSQL, []any{now(), reason, id}, id, reason)
 }
 
-// workerLifecycle is the operation session.lifecycle: it takes an empty payload and answers {"value": <the workers.Lifecycle that the
-// newest message of the session says, lifecycleOf>}
+// workerLifecycle handles session.lifecycle, returning {"value": <workers.Lifecycle>} derived from the newest message.
 func workerLifecycle(ctx context.Context, tx *sql.Tx, session string, payload *jsonx.Object) (any, error) {
 	if err := compressionKeys(payload, nil); err != nil {
 		return nil, err
@@ -530,8 +485,7 @@ func workerLifecycle(ctx context.Context, tx *sql.Tx, session string, payload *j
 	return map[string]any{"value": string(status)}, nil
 }
 
-// lifecycleOf returns what the newest message of the session, of any visibility, says about its last turn, by the rule of
-// sessions.TurnStatus over its role, its tool calls and its finish reason, and workers.LifecycleEmpty for a session with no message
+// lifecycleOf maps the newest message of any visibility to workers.Lifecycle via sessions.TurnStatus, or workers.LifecycleEmpty.
 func lifecycleOf(ctx context.Context, q querier, id string) (workers.Lifecycle, error) {
 	var roleText, finish string
 	var calls bool
@@ -546,9 +500,7 @@ func lifecycleOf(ctx context.Context, q querier, id string) (workers.Lifecycle, 
 	return workers.Lifecycle(sessions.TurnStatus(role(roleText), calls, finish)), nil
 }
 
-// workerPrompt is the operation session.prompt: the payload is {"system_prompt"}, null or text, else invalid_params. The prompt body of
-// SetSystemPrompt (storePrompt) stores it once by its hash, null or empty text clearing it, and keeps the stored tool names. It answers
-// {"value": null}
+// workerPrompt handles session.prompt ({"system_prompt"}), deduplicating prompts by hash while preserving stored tool names.
 func workerPrompt(ctx context.Context, tx *sql.Tx, session string, payload *jsonx.Object) (any, error) {
 	if err := compressionKeys(payload, []string{"system_prompt"}); err != nil {
 		return nil, err
@@ -563,21 +515,19 @@ func workerPrompt(ctx context.Context, tx *sql.Tx, session string, payload *json
 	return map[string]any{"value": nil}, nil
 }
 
-// workerSidecars is the operation session.sidecars: the payload is {"patch"}, an object whose keys are all in workers.Sidecars, else
-// invalid_params. The settings body of Update (mergeConfig) merges it into the model settings, a null value removing its key. It answers
-// {"value": null}
+// workerSidecars handles session.sidecars ({"patch"}), merging allowed workers.Sidecars keys into model settings (null deletes keys).
 func workerSidecars(ctx context.Context, tx *sql.Tx, session string, payload *jsonx.Object) (any, error) {
 	if err := compressionKeys(payload, []string{"patch"}); err != nil {
 		return nil, err
 	}
 	object, ok := payload.Value("patch").(*jsonx.Object)
 	if !ok {
-		return nil, fault.Refuse(fault.ReasonInvalidParams, "patch", "the patch is not a JSON object")
+		return nil, fault.Refuse(fault.ReasonInvalidParams, "patch", "patch must be a JSON object")
 	}
 	patch := make(map[string]any, object.Len())
 	for _, key := range object.Keys() {
 		if !slices.Contains(workers.Sidecars, key) {
-			return nil, fault.Refuse(fault.ReasonInvalidParams, "patch", "the patch names a setting a worker does not keep")
+			return nil, fault.Refuse(fault.ReasonInvalidParams, "patch", "patch contains unsupported sidecar setting")
 		}
 		patch[key] = object.Value(key)
 	}
@@ -587,8 +537,7 @@ func workerSidecars(ctx context.Context, tx *sql.Tx, session string, payload *js
 	return map[string]any{"value": nil}, nil
 }
 
-// workerTools is the operation session.tools: the payload is {"tool_names"}, a tool pin (toolPin) or null, else invalid_params. The pin
-// body (storeToolPin) keeps it once by its hash and names it in the session's tools_hash, null clearing it. It answers {"value": null}
+// workerTools handles session.tools ({"tool_names"}), hashing normalized tool pins into tools_hash (null clears).
 func workerTools(ctx context.Context, tx *sql.Tx, session string, payload *jsonx.Object) (any, error) {
 	if err := compressionKeys(payload, []string{"tool_names"}); err != nil {
 		return nil, err
@@ -603,10 +552,7 @@ func workerTools(ctx context.Context, tx *sql.Tx, session string, payload *jsonx
 	return map[string]any{"value": nil}, nil
 }
 
-// toolPin returns the JSON text of a tool pin as a worker sent it, nil for a null pin. A pin is a list of tool names, each text of 1 to
-// 256 characters, or an object with version text and a tools list, and beside them delegation_backend text of at most 64 characters or
-// nothing. The text is the pin as Python's json.dumps writes it with no arguments, at most workers.MaxPayload bytes. Anything else is
-// invalid_params
+// toolPin validates and serializes a tool pin using compact Python json.dumps formatting (bounded by workers.MaxPayload), returning nil for null.
 func toolPin(value any) ([]byte, error) {
 	refuse := func(detail string) error { return fault.Refuse(fault.ReasonInvalidParams, "tool_names", detail) }
 	switch pin := value.(type) {
@@ -615,46 +561,45 @@ func toolPin(value any) ([]byte, error) {
 	case []any:
 		for _, name := range pin {
 			if text, ok := name.(string); !ok || text == "" || characters(text) > 256 {
-				return nil, refuse("a pinned tool name is not text of 1 to 256 characters")
+				return nil, refuse("tool name must be a 1-256 character string")
 			}
 		}
 	case *jsonx.Object:
 		version, versioned := pin.Get("version")
 		tools, listed := pin.Get("tools")
 		if !versioned || !listed {
-			return nil, refuse("a versioned pin holds a version and its tools")
+			return nil, refuse("versioned pin requires version and tools")
 		}
 		for _, key := range pin.Keys() {
 			if key != "version" && key != "tools" && key != "delegation_backend" {
-				return nil, refuse("a versioned pin holds only a version, its tools and its delegation backend")
+				return nil, refuse("versioned pin only accepts version, tools, and delegation_backend")
 			}
 		}
 		if _, ok := version.(string); !ok {
-			return nil, refuse("the version of the pin is not text")
+			return nil, refuse("pin version must be a string")
 		}
 		if _, ok := tools.([]any); !ok {
-			return nil, refuse("the tools of the pin are not a list")
+			return nil, refuse("pin tools must be a list")
 		}
 		if backend, sent := pin.Get("delegation_backend"); sent {
 			if text, ok := backend.(string); !ok || characters(text) > 64 {
-				return nil, refuse("the delegation backend of the pin is not text of at most 64 characters")
+				return nil, refuse("pin delegation_backend must be a string of at most 64 characters")
 			}
 		}
 	default:
-		return nil, refuse("the pin is neither null, a list of tool names nor a versioned pin")
+		return nil, refuse("tool_names must be null, a tool name list, or a versioned pin")
 	}
 	data, err := jsonx.Dumps(value, jsonx.Style{})
 	if err != nil {
-		return nil, refuse("the pin has no JSON form")
+		return nil, refuse("tool_names could not be serialized to JSON")
 	}
 	if len(data) > workers.MaxPayload {
-		return nil, refuse("the pin is larger than 4 MiB")
+		return nil, refuse("tool_names exceeds 4 MiB limit")
 	}
 	return data, nil
 }
 
-// workerTailRole is the operation session.tail_role: it takes an empty payload and answers {"value": <the role of the newest active
-// message of the session that is not a system message, tailRole, null for none>}
+// workerTailRole handles session.tail_role, returning the role of the newest non-system active message (or null).
 func workerTailRole(ctx context.Context, tx *sql.Tx, session string, payload *jsonx.Object) (any, error) {
 	if err := compressionKeys(payload, nil); err != nil {
 		return nil, err
@@ -666,8 +611,7 @@ func workerTailRole(ctx context.Context, tx *sql.Tx, session string, payload *js
 	return map[string]any{"value": nullText(found)}, nil
 }
 
-// workerRowRole is the operation session.row_role: the payload is {"row_id"}, a whole number, else invalid_params, and it answers
-// {"value": <the role of the active row with that id in the session, rowRole, null for none>}
+// workerRowRole handles session.row_role ({"row_id"}), returning the role of that active message in this session (or null).
 func workerRowRole(ctx context.Context, tx *sql.Tx, session string, payload *jsonx.Object) (any, error) {
 	if err := compressionKeys(payload, []string{"row_id"}); err != nil {
 		return nil, err
@@ -683,8 +627,8 @@ func workerRowRole(ctx context.Context, tx *sql.Tx, session string, payload *jso
 	return map[string]any{"value": nullText(found)}, nil
 }
 
-// tailRole returns the stored role of the newest active row of the session that is not a system row, an empty string when it has none.
-// The store's own read of the last role and the receipt operation session.tail_role share it
+// tailRole returns the role of the newest non-system active message in the session, or empty string if none.
+// Shared by store tail-role queries and session.tail_role.
 func tailRole(ctx context.Context, q querier, id string) (string, error) {
 	var found string
 	err := q.QueryRowContext(ctx, `SELECT role FROM messages WHERE session_id = ? AND active = 1 AND role <> 'system' ORDER BY id DESC LIMIT 1`,
@@ -695,8 +639,8 @@ func tailRole(ctx context.Context, q querier, id string) (string, error) {
 	return found, err
 }
 
-// rowRole returns the stored role of the row with id message while it is active and in the session, an empty string otherwise. The store's
-// own read of a row's role and the receipt operation session.row_role share it
+// rowRole returns the role of active message row message in the session, or empty string if missing.
+// Shared by store row-role queries and session.row_role.
 func rowRole(ctx context.Context, q querier, id string, message int64) (string, error) {
 	var found string
 	err := q.QueryRowContext(ctx, `SELECT role FROM messages WHERE id = ? AND session_id = ? AND active = 1`, message, id).Scan(&found)
@@ -706,7 +650,7 @@ func rowRole(ctx context.Context, q querier, id string, message int64) (string, 
 	return found, err
 }
 
-// nullText returns the text for an answer, and nil, which the answer holds as null, for empty text
+// nullText converts an empty string to nil for JSON null encoding.
 func nullText(text string) any {
 	if text == "" {
 		return nil
@@ -714,15 +658,8 @@ func nullText(text string) any {
 	return text
 }
 
-// workerAppend is the operation transcript.append: the payload is {"messages"}, and "turn_lease_holder" beside it or not, with rows of
-// the session as compressionRows reads them (at most workers.MaxBatch, each the protojson object of a message of the user, assistant,
-// system or tool role, and a row id only of a row of the session, else permission_denied) and a holder that is null or identity text, else
-// invalid_params. The append body of Append (appendTx) then stores the rows under the transcript write guards: a lost turn lease refuses
-// with fault.TurnLeaseLost, and a session a summary ended with a *fault.CompressionClosed, also for an empty list. A row that names a
-// stored row, by its id, by its uid with its version or as a restored copy of it, is not stored again: it repairs or adopts that row
-// (mendRow), and its annotation carries the part of the row the append lent (lendRows). The append writes no activity, which the execution
-// stamps through session.activity. It answers workers.AppendResult: the rows stored, and the row state of each row sent
-// (workers.Annotations), in order
+// workerAppend handles transcript.append ({"messages", "turn_lease_holder?"}) within write guards (TurnLeaseLost, CompressionClosed).
+// Messages targeting existing rows repair or adopt them via mendRow with adopted fields annotated (lendRows); returns workers.AppendResult.
 func (s *store) workerAppend(ctx context.Context, tx *sql.Tx, session string, payload *jsonx.Object) (any, error) {
 	if err := compressionKeys(payload, []string{"messages"}, "turn_lease_holder"); err != nil {
 		return nil, err
@@ -749,12 +686,8 @@ func (s *store) workerAppend(ctx context.Context, tx *sql.Tx, session string, pa
 	return workers.AppendResult{Count: count, Annotations: notes}, nil
 }
 
-// workerUsage is the operation usage.main: the surface label under source is set aside first, text kept and any other value dropped, and
-// the rest is a usage report of workers.UsageKeys (usageDelta). A prompt cache clock the report carries gets the context generation of the
-// session (stampClock), while the receipt digest covers it as sent. The accounting body (applyUsage) then writes the report, absolute or
-// not, and a clock of empty text, which applyUsage takes for no clock, replaces the stored clock as any clock text does, so the session
-// has no clock to read after it. The label fills the source of the session and of its compression ancestors while unset (stampSource). It
-// answers {"value": null}
+// workerUsage handles usage.main, stamping any JSON cache clock with context_generation, applying usage counts/cost (applyUsage),
+// and backfilling unset session and ancestor source fields from valid string source labels (stampSource).
 func workerUsage(ctx context.Context, tx *sql.Tx, session string, payload *jsonx.Object) (any, error) {
 	label, _ := payload.Value("source").(string)
 	report := payload.Clone()
@@ -783,16 +716,14 @@ func workerUsage(ctx context.Context, tx *sql.Tx, session string, payload *jsonx
 	return map[string]any{"value": nil}, nil
 }
 
-// workerAuxUsage is the operation usage.auxiliary: a usage report of workers.AuxUsageKeys (usageDelta), which refuses a source among
-// them, with a task that is not empty, else invalid_params. The helper usage body (attributeAuxiliary) records it on the attribution row of
-// its task alone, counting one call when the report names no call count. It answers {"value": null}
+// workerAuxUsage handles usage.auxiliary, recording task-scoped attribution rows (defaulting calls to 1 when omitted).
 func workerAuxUsage(ctx context.Context, tx *sql.Tx, session string, payload *jsonx.Object) (any, error) {
 	delta, _, err := usageDelta(payload, workers.AuxUsageKeys)
 	if err != nil {
 		return nil, err
 	}
 	if delta.Task == "" {
-		return nil, fault.Refuse(fault.ReasonInvalidParams, "task", "a helper usage names its task")
+		return nil, fault.Refuse(fault.ReasonInvalidParams, "task", "task must be a non-empty string")
 	}
 	calls := int64(1)
 	if _, sent := payload.Get("api_call_count"); sent {
@@ -808,19 +739,14 @@ func workerAuxUsage(ctx context.Context, tx *sql.Tx, session string, payload *js
 	return map[string]any{"value": nil}, nil
 }
 
-// usageCounters maps each counter key of a usage report to the field of a delta that keeps it
+// usageCounters maps usage payload keys to delta struct fields.
 func usageCounters(delta *sessions.UsageDelta) map[string]*int64 {
 	t := &delta.Tokens
 	return map[string]*int64{"input_tokens": &t.Input, "output_tokens": &t.Output, "cache_read_tokens": &t.CacheRead,
 		"cache_write_tokens": &t.CacheWrite, "reasoning_tokens": &t.Reasoning, "api_call_count": &delta.Calls}
 }
 
-// usageDelta reads a usage report whose keys are all in allowed, else invalid_params, and returns it as a delta and whether it is
-// absolute. Each token count and the call count is a whole number from 0 to workers.UsageCountMax, never a bool or a float; each cost is
-// null or a number from 0 to workers.UsageCostMax; absolute is a bool; and every other value is null or text of at most
-// workers.UsageTextMax characters. A value outside its bound is invalid_params, named by its key. The model, provider, base URL and
-// billing mode form the route of the delta, which names a model when the model is text. A prompt cache clock is checked here and stamped by
-// the caller
+// usageDelta parses and bounds-checks a usage payload against allowed keys, returning a delta and whether it is absolute.
 func usageDelta(payload *jsonx.Object, allowed []string) (sessions.UsageDelta, bool, error) {
 	var delta sessions.UsageDelta
 	if err := compressionKeys(payload, nil, allowed...); err != nil {
@@ -837,7 +763,7 @@ func usageDelta(payload *jsonx.Object, allowed []string) (sessions.UsageDelta, b
 		if counter, ok := counters[key]; ok {
 			n, whole := compressionCount(value)
 			if !whole || n > workers.UsageCountMax {
-				return delta, false, fault.Refuse(fault.ReasonInvalidParams, key, "a count is a whole number from 0 to 2^53")
+				return delta, false, fault.Refuse(fault.ReasonInvalidParams, key, "count must be an integer from 0 to 2^53")
 			}
 			*counter = n
 			continue
@@ -849,7 +775,7 @@ func usageDelta(payload *jsonx.Object, allowed []string) (sessions.UsageDelta, b
 			}
 			cost, ok := compressionNumber(value)
 			if !ok || cost < 0 || cost > workers.UsageCostMax {
-				return delta, false, fault.Refuse(fault.ReasonInvalidParams, key, "a cost is null or a number from 0 to 1e12")
+				return delta, false, fault.Refuse(fault.ReasonInvalidParams, key, "cost must be null or a number from 0 to 1e12")
 			}
 			if key == "estimated_cost_usd" {
 				delta.Estimated = cost
@@ -859,7 +785,7 @@ func usageDelta(payload *jsonx.Object, allowed []string) (sessions.UsageDelta, b
 		case "absolute":
 			flag, ok := value.(bool)
 			if !ok {
-				return delta, false, fault.Refuse(fault.ReasonInvalidParams, key, "absolute is true or false")
+				return delta, false, fault.Refuse(fault.ReasonInvalidParams, key, "absolute must be a boolean")
 			}
 			absolute = flag
 		default:
@@ -868,7 +794,7 @@ func usageDelta(payload *jsonx.Object, allowed []string) (sessions.UsageDelta, b
 			}
 			text, ok := value.(string)
 			if !ok || characters(text) > workers.UsageTextMax {
-				return delta, false, fault.Refuse(fault.ReasonInvalidParams, key, "the value is null or text of at most 4096 characters")
+				return delta, false, fault.Refuse(fault.ReasonInvalidParams, key, "value must be null or text of at most 4096 characters")
 			}
 			if target, kept := texts[key]; kept {
 				*target = authority.StoredText(text)
@@ -880,8 +806,7 @@ func usageDelta(payload *jsonx.Object, allowed []string) (sessions.UsageDelta, b
 	return delta, absolute, nil
 }
 
-// characters counts the characters of text as the payload holds it, as Python counts them: a lone surrogate, which the payload keeps as the
-// three bytes UTF-8 would give its code point, is one character, and so is each other byte that is no UTF-8
+// characters counts runes matching Python string length (counting 3-byte lone surrogates and invalid UTF-8 bytes as 1 character each).
 func characters(text string) int {
 	n := 0
 	for i := 0; i < len(text); n++ {
@@ -895,12 +820,8 @@ func characters(text string) int {
 	return n
 }
 
-// workerTurn returns the operation turn.acquire, or turn.renew with renew: the payload is exactly {"holder", "ttl_seconds"}, a holder of
-// identity text and a lease time from 0.1 to 3600 seconds, never a bool, else invalid_params. The lease is the one of the conversation of
-// the session (leaseKey), which the coordination facet serves to the owner's own turns. An acquire is its claim (claimLease) inside the
-// receipt: a lease that expired at or before now, or whose holder names a process that ended, is taken over, a live lease of the same
-// holder answers true and keeps its expiry, and a live lease of another holder answers false. A renew moves the expiry of the lease the
-// holder has to now plus the lease time, expired or not, and answers whether it had one. Both answer {"value": <bool>}
+// workerTurn handles turn.acquire and turn.renew ({"holder", "ttl_seconds"}), returning {"value": <bool>}.
+// Acquire claims free, expired, or dead-holder leases; renew extends only an existing lease held by holder.
 func (s *store) workerTurn(renew bool) operation {
 	return func(ctx context.Context, tx *sql.Tx, session string, payload *jsonx.Object) (any, error) {
 		if err := compressionKeys(payload, []string{"holder", "ttl_seconds"}); err != nil {
@@ -937,7 +858,7 @@ func (s *store) workerTurn(renew bool) operation {
 	}
 }
 
-// textOr returns the text p points at, and an empty string for a nil p
+// textOr returns *p or "" when p is nil.
 func textOr(p *string) string {
 	if p == nil {
 		return ""

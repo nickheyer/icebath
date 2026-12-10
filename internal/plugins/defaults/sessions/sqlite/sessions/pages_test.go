@@ -19,7 +19,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// readPage reads one page of the session and fails the test on an error
+// readPage reads a page for session and fails the test on error.
 func readPage(t *testing.T, st *store, id string, read sessions.Read) sessions.Page {
 	t.Helper()
 	page, err := st.Page(t.Context(), id, read)
@@ -41,7 +41,7 @@ func limitOf(n int) *int {
 	return &n
 }
 
-// numbered returns count messages with the texts prefix-from and on, a user message at each even number and an agent reply at each odd one
+// numbered returns count alternating user/assistant messages starting at prefix-<from>.
 func numbered(prefix string, from, count int) []*sessionsv1.Message {
 	out := make([]*sessionsv1.Message, count)
 	for i := range out {
@@ -54,7 +54,7 @@ func numbered(prefix string, from, count int) []*sessionsv1.Message {
 	return out
 }
 
-// numberedTexts returns the texts prefix-from up to prefix-to, without prefix-to
+// numberedTexts returns texts formatted as prefix-<from>..<to-1>.
 func numberedTexts(prefix string, from, to int) []string {
 	var out []string
 	for i := from; i < to; i++ {
@@ -63,8 +63,7 @@ func numberedTexts(prefix string, from, to int) []string {
 	return out
 }
 
-// walkBack reads the pages of the read newest first, each from the cursor the page after it gave, and returns their messages oldest first.
-// It fails the test when a page with messages before it gives no cursor or the last page gives one
+// walkBack pages backward from latest using Next cursors and returns messages oldest-first, failing if Next is missing or unexpectedly set.
 func walkBack(t *testing.T, st *store, id string, read sessions.Read) []*sessionsv1.Message {
 	t.Helper()
 	var pages [][]*sessionsv1.Message
@@ -73,12 +72,12 @@ func walkBack(t *testing.T, st *store, id string, read sessions.Read) []*session
 		pages = append(pages, page.Messages)
 		if !page.More {
 			if page.Next != nil {
-				t.Errorf("the last page gives the cursor %+v", *page.Next)
+				t.Errorf("last page returned unexpected cursor %+v", *page.Next)
 			}
 			break
 		}
 		if page.Next == nil {
-			t.Fatal("a page with messages before it gives no cursor")
+			t.Fatal("page with More=true returned nil Next cursor")
 		}
 		read.Before = page.Next
 	}
@@ -89,7 +88,7 @@ func walkBack(t *testing.T, st *store, id string, read sessions.Read) []*session
 	return out
 }
 
-// withdrawRow takes a row back the way a rewind does, so it is neither active nor folded
+// withdrawRow marks row message as withdrawn (neither active nor compacted).
 func withdrawRow(t *testing.T, st *store, row int64) {
 	t.Helper()
 	if err := st.write(t.Context(), func(tx *sql.Tx) error {
@@ -100,8 +99,7 @@ func withdrawRow(t *testing.T, st *store, row int64) {
 	}
 }
 
-// continueWith continues the session the way compression does, with copies of the last carry messages the model reads, then stores more in
-// the continuation, and returns the continuation's id
+// continueWith creates a compression continuation with the last carry active model messages, appends extra messages, and returns the continuation ID.
 func continueWith(t *testing.T, st *store, parent string, carry int, more ...*sessionsv1.Message) string {
 	t.Helper()
 	ctx := t.Context()
@@ -127,18 +125,17 @@ func continueWith(t *testing.T, st *store, parent string, carry int, more ...*se
 	return child.GetId()
 }
 
-// refusedAt fails the test unless err is an invalid_params refusal of the field
+// refusedAt fails unless err is an invalid_params refusal for field.
 func refusedAt(t *testing.T, err error, field string) {
 	t.Helper()
 	refusal, ok := fault.Refused(err)
 	if !ok || refusal.Reason != fault.ReasonInvalidParams || refusal.Field != field {
-		t.Errorf("the read failed with %v, want an invalid_params refusal of %s", err, field)
+		t.Errorf("read failed with %v, want invalid_params refusal on %s", err, field)
 	}
 }
 
-// The page cut out of the messages of a read in memory: the four cases of a slice, a cursor that ends the page at the message whose first
-// or returned row it names, or failing that at the first message placed at or after its position (upstream lineage_tail.py
-// slice_lineage_rows and legacy_display.py)
+// pageShown handles slice bounds and cursor stops (matching First/Rep or falling back to >= Position)
+// (upstream lineage_tail.py slice_lineage_rows and legacy_display.py).
 func TestPageShownCutsTheWayASliceDoes(t *testing.T) {
 	t.Parallel()
 	entries := make([]shownEntry, 5)
@@ -188,15 +185,14 @@ func TestPageShownCutsTheWayASliceDoes(t *testing.T) {
 			got = append(got, e.First)
 		}
 		if !slices.Equal(got, c.want) || more != c.more {
-			t.Errorf("%s: the page is %v with more %v, want %v with more %v", c.name, got, more, c.want, c.more)
+			t.Errorf("%s: page = %v (more=%v), want %v (more=%v)", c.name, got, more, c.want, c.more)
 		}
 	}
 }
 
-// A latest page of shown messages gives a cursor for the page before it: messages stored after the first page move no later page, a
-// session whose messages fill whole pages ends on a page with nothing before it, a page by offset gives no cursor, and a limit of 0 reads
-// nothing. A cursor of another conversation, or one a read can't use, is refused (upstream test_transcript_cursor_paging_contract.py
-// single-segment walk with live appends, exact multiple of the limit, cursor validation and cross-session rejection)
+// Latest Display pages emit cursors immune to subsequent appends, terminate with More=false on exact page boundaries,
+// omit cursors on offset or zero-limit reads, and reject invalid or foreign cursors
+// (upstream test_transcript_cursor_paging_contract.py).
 func TestPageWalksBackFromTheNewestMessages(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -209,11 +205,11 @@ func TestPageWalksBackFromTheNewestMessages(t *testing.T) {
 	read := sessions.Read{View: sessions.Display, Limit: limitOf(7), Latest: true, Lineage: true}
 	first := readPage(t, st, id, read)
 	if got := pageTexts(first.Messages); !slices.Equal(got, numberedTexts("base", 13, 20)) || !first.More || first.Next == nil {
-		t.Fatalf("the newest page reads %q with more %v and the cursor %v", got, first.More, first.Next)
+		t.Fatalf("newest page = %q, More=%v, Next=%v", got, first.More, first.Next)
 	}
 	if next := first.Next; next.Position != base[13].GetId() || next.Durable != base[13].GetId() || next.View != sessions.Display ||
 		next.Tag != sessions.LineageTag(id) {
-		t.Errorf("the cursor is %+v, want the place of base-13 (%d) as position and durable id under the session's tag", *next, base[13].GetId())
+		t.Errorf("cursor = %+v, want position and durable ID %d under session tag", *next, base[13].GetId())
 	}
 	if err := st.Append(ctx, id, numbered("live", 0, 5)...); err != nil {
 		t.Fatal(err)
@@ -225,27 +221,27 @@ func TestPageWalksBackFromTheNewestMessages(t *testing.T) {
 	read.Before = &decoded
 	second := readPage(t, st, id, read)
 	if got := pageTexts(second.Messages); !slices.Equal(got, numberedTexts("base", 6, 13)) || !second.More || second.Next == nil {
-		t.Fatalf("the page before the cursor reads %q with more %v and the cursor %v", got, second.More, second.Next)
+		t.Fatalf("page before cursor = %q, More=%v, Next=%v", got, second.More, second.Next)
 	}
 	read.Before = second.Next
 	third := readPage(t, st, id, read)
 	if got := pageTexts(third.Messages); !slices.Equal(got, numberedTexts("base", 0, 6)) || third.More || third.Next != nil {
-		t.Errorf("the oldest page reads %q with more %v and the cursor %v", got, third.More, third.Next)
+		t.Errorf("oldest page = %q, More=%v, Next=%v", got, third.More, third.Next)
 	}
 
 	forward := readPage(t, st, id, sessions.Read{View: sessions.Display, Limit: limitOf(5), Offset: 5})
 	if got := pageTexts(forward.Messages); !slices.Equal(got, numberedTexts("base", 5, 10)) || !forward.More || forward.Next != nil {
-		t.Errorf("a page by offset reads %q with more %v and the cursor %v", got, forward.More, forward.Next)
+		t.Errorf("offset page = %q, More=%v, Next=%v", got, forward.More, forward.Next)
 	}
-	// A negative limit reads every shown message, the way SQLite reads one
+	// Negative limit returns all displayed messages, matching SQLite.
 	every := readPage(t, st, id, sessions.Read{View: sessions.Display, Limit: limitOf(-1), Latest: true})
 	if got, want := pageTexts(every.Messages), append(numberedTexts("base", 0, 20), numberedTexts("live", 0, 5)...); !slices.Equal(got, want) ||
 		every.More {
-		t.Errorf("a negative limit reads %q with more %v, want %q", got, every.More, want)
+		t.Errorf("negative limit = %q (More=%v), want %q", got, every.More, want)
 	}
 	zero := readPage(t, st, id, sessions.Read{View: sessions.Display, Limit: limitOf(0), Latest: true, Lineage: true})
 	if len(zero.Messages) != 0 || zero.More || zero.Next != nil {
-		t.Errorf("a limit of 0 reads %d messages with more %v and the cursor %v", len(zero.Messages), zero.More, zero.Next)
+		t.Errorf("limit 0 returned %d messages, More=%v, Next=%v", len(zero.Messages), zero.More, zero.Next)
 	}
 
 	exact := ownedTestSession(t, st)
@@ -255,12 +251,12 @@ func TestPageWalksBackFromTheNewestMessages(t *testing.T) {
 	whole := sessions.Read{View: sessions.Display, Limit: limitOf(5), Latest: true, Lineage: true}
 	page := readPage(t, st, exact, whole)
 	if !page.More || page.Next == nil {
-		t.Fatalf("the newest of two full pages has more %v and the cursor %v", page.More, page.Next)
+		t.Fatalf("newest of two full pages: More=%v, Next=%v", page.More, page.Next)
 	}
 	whole.Before = page.Next
 	page = readPage(t, st, exact, whole)
 	if got := pageTexts(page.Messages); !slices.Equal(got, numberedTexts("exact", 0, 5)) || page.More || page.Next != nil {
-		t.Errorf("the oldest of two full pages reads %q with more %v and the cursor %v", got, page.More, page.Next)
+		t.Errorf("oldest of two full pages = %q, More=%v, Next=%v", got, page.More, page.Next)
 	}
 
 	_, err = st.Page(ctx, exact, sessions.Read{View: sessions.Display, Limit: limitOf(3), Latest: true, Lineage: true, Before: first.Next})
@@ -275,8 +271,8 @@ func TestPageWalksBackFromTheNewestMessages(t *testing.T) {
 	refusedAt(t, err, "tool_preview_chars")
 }
 
-// A cursor whose message was taken back before the next read pages on from the place it named (upstream
-// test_transcript_cursor_paging_contract.py test_deleted_or_rewound_boundary_row_falls_back_cleanly)
+// A cursor targeting a subsequently withdrawn row falls back cleanly to its position
+// (upstream test_transcript_cursor_paging_contract.py test_deleted_or_rewound_boundary_row_falls_back_cleanly).
 func TestPageFallsBackPastATakenBackBoundary(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -287,19 +283,18 @@ func TestPageFallsBackPastATakenBackBoundary(t *testing.T) {
 	read := sessions.Read{View: sessions.Display, Limit: limitOf(4), Latest: true, Lineage: true}
 	first := readPage(t, st, id, read)
 	if got := pageTexts(first.Messages); !slices.Equal(got, numberedTexts("row", 6, 10)) {
-		t.Fatalf("the newest page reads %q", got)
+		t.Fatalf("newest page = %q", got)
 	}
 	withdrawRow(t, st, first.Messages[0].GetId())
 	read.Before = first.Next
 	second := readPage(t, st, id, read)
 	if got := pageTexts(second.Messages); !slices.Equal(got, numberedTexts("row", 2, 6)) || !second.More {
-		t.Errorf("the page before a taken-back boundary reads %q with more %v", got, second.More)
+		t.Errorf("page before withdrawn boundary = %q, More=%v", got, second.More)
 	}
 }
 
-// A pruned and a twice-pruned message show their original body once on every walk of pages, whichever edge of a page they fall on, also
-// across the lineage of a continuation that carries them. A cursor whose durable id names a row of the message other than its first, the
-// row a page returned for it or a twin, ends the next page below the message's place
+// Compacted and doubly-compacted messages retain their first row's position across page walks and continuation lineages,
+// and cursors naming any row in a compacted message resolve below that message's slot.
 func TestPagedPrunedMessagesShowTheirBodyOnce(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -322,36 +317,36 @@ func TestPagedPrunedMessagesShowTheirBodyOnce(t *testing.T) {
 	want := []int64{ask1.GetId(), call1.GetId(), once, answer1.GetId(), ask2.GetId(), call2.GetId(), twice, answer2.GetId(), ask3.GetId(),
 		answer3.GetId()}
 	if got := rowIDList(display); !slices.Equal(got, want) {
-		t.Fatalf("the display shows %v, want %v", got, want)
+		t.Fatalf("display = %v, want %v", got, want)
 	}
 	for limit := 1; limit <= len(order); limit++ {
 		walked := walkBack(t, st, id, sessions.Read{View: sessions.Display, Limit: limitOf(limit), Latest: true})
 		if got := rowIDList(walked); !slices.Equal(got, want) {
-			t.Errorf("pages of %d show the rows %v, want %v", limit, got, want)
+			t.Errorf("limit=%d pages returned rows %v, want %v", limit, got, want)
 		}
 		if got := pageTexts(walked); !slices.Equal(got, pageTexts(display)) {
-			t.Errorf("pages of %d show %q, want %q", limit, got, pageTexts(display))
+			t.Errorf("limit=%d pages returned %q, want %q", limit, got, pageTexts(display))
 		}
 	}
 
-	// Pages of four start at each pruned message, and each cursor holds the message's first row
+	// Four-message pages align on compacted messages, with each cursor pointing to the message's first row.
 	read := sessions.Read{View: sessions.Display, Limit: limitOf(4), Latest: true}
 	first := readPage(t, st, id, read)
 	if first.Messages[0].GetId() != twice || first.Next == nil || first.Next.Durable != result2.GetId() || first.Next.Position != result2.GetId() {
-		t.Fatalf("the newest page starts at row %d with the cursor %v, want the twice-pruned body %d and its first row %d",
+		t.Fatalf("newest page starts at row %d with cursor %v, want doubly-compacted row %d and first row %d",
 			first.Messages[0].GetId(), first.Next, twice, result2.GetId())
 	}
 	read.Before = first.Next
 	second := readPage(t, st, id, read)
 	if body := second.Messages[0]; body.GetId() != once || body.GetText() != "first output" || second.Next == nil ||
 		second.Next.Durable != result1.GetId() {
-		t.Errorf("the next page starts at row %d with %q and the cursor %v, want the pruned body %d", body.GetId(), body.GetText(), second.Next, once)
+		t.Errorf("next page starts at row %d (%q) with cursor %v, want compacted row %d", body.GetId(), body.GetText(), second.Next, once)
 	}
 	for _, named := range []int64{twice, shortened} {
 		at := sessions.CursorFor(1, named, sessions.Display, id)
 		page := readPage(t, st, id, sessions.Read{View: sessions.Display, Limit: limitOf(3), Latest: true, Before: &at})
 		if got, want := rowIDList(page.Messages), []int64{answer1.GetId(), ask2.GetId(), call2.GetId()}; !slices.Equal(got, want) {
-			t.Errorf("a cursor on row %d reads %v, want %v", named, got, want)
+			t.Errorf("cursor on row %d returned %v, want %v", named, got, want)
 		}
 	}
 
@@ -359,17 +354,16 @@ func TestPagedPrunedMessagesShowTheirBodyOnce(t *testing.T) {
 	for limit := 1; limit <= len(order); limit++ {
 		walked := walkBack(t, st, child, sessions.Read{View: sessions.Display, Limit: limitOf(limit), Latest: true, Lineage: true})
 		if got := messageUIDList(walked); !slices.Equal(got, messageUIDList(display)) {
-			t.Errorf("pages of %d over the lineage show %v, want %v", limit, got, messageUIDList(display))
+			t.Errorf("limit=%d lineage pages returned %v, want %v", limit, got, messageUIDList(display))
 		}
 		if got := pageTexts(walked); !slices.Equal(got, pageTexts(display)) {
-			t.Errorf("pages of %d over the lineage show %q, want %q", limit, got, pageTexts(display))
+			t.Errorf("limit=%d lineage pages returned %q, want %q", limit, got, pageTexts(display))
 		}
 	}
 }
 
-// A compaction between two pages moves no message: the walk from the cursor the first page gave reads every older message once, and the
-// pages together read what the display shows (upstream test_transcript_cursor_paging_contract.py
-// test_in_place_compaction_mid_scroll_keeps_cursor_boundary_exact)
+// In-place compaction mid-scroll preserves exact cursor boundaries without shifting or duplicating older messages
+// (upstream test_transcript_cursor_paging_contract.py test_in_place_compaction_mid_scroll_keeps_cursor_boundary_exact).
 func TestPageAcrossACompactionMidScroll(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -380,28 +374,27 @@ func TestPageAcrossACompactionMidScroll(t *testing.T) {
 	read := sessions.Read{View: sessions.Display, Limit: limitOf(4), Latest: true, Lineage: true}
 	first := readPage(t, st, id, read)
 	if got := pageTexts(first.Messages); !slices.Equal(got, numberedTexts("turn", 8, 12)) || first.Next == nil {
-		t.Fatalf("the newest page reads %q with the cursor %v", got, first.Next)
+		t.Fatalf("newest page = %q, Next=%v", got, first.Next)
 	}
 	compactShortened(t, st, id, "summary of the turns", "[short]")
 	read.Before = first.Next
 	all := append(walkBack(t, st, id, read), first.Messages...)
 	display := shownMessages(t, st, id)
 	if got := messageUIDList(all); !slices.Equal(got, messageUIDList(display)) {
-		t.Errorf("the pages read %v, the display shows %v", got, messageUIDList(display))
+		t.Errorf("walked pages = %v, display = %v", got, messageUIDList(display))
 	}
 	if got := pageTexts(all); !slices.Equal(got, numberedTexts("turn", 0, 12)) {
-		t.Errorf("the pages read %q", got)
+		t.Errorf("walked pages = %q", got)
 	}
 	again := readPage(t, st, id, sessions.Read{View: sessions.Display, Limit: limitOf(4), Latest: true})
 	if got := messageUIDList(again.Messages); !slices.Equal(got, messageUIDList(first.Messages)) {
-		t.Errorf("the newest page after the compaction reads %v, before it %v", got, messageUIDList(first.Messages))
+		t.Errorf("newest page after compaction = %v, before = %v", got, messageUIDList(first.Messages))
 	}
 }
 
-// Over a compression lineage every message shows once at the place where the conversation first stored it, a cursor made on one session
-// pages on after a continuation, and a walk from the tip reads what one read of the whole lineage reads, also when the conversation is
-// continued again in the middle of the walk. Negative bounds count from the end the way a slice does, and the model view and the view of
-// every row read each message once too (upstream test_transcript_cursor_paging_contract.py rotation mid-scroll and the three-segment walk)
+// Compression lineage pages deduplicate messages at their original slots across mid-scroll rotations, support negative
+// slice bounds, and match across Display, Model, and All views
+// (upstream test_transcript_cursor_paging_contract.py rotation mid-scroll and three-segment walk).
 func TestPageAcrossTheLineage(t *testing.T) {
 	t.Parallel()
 	t.Run("a continuation in the middle of a walk", func(t *testing.T) {
@@ -414,41 +407,41 @@ func TestPageAcrossTheLineage(t *testing.T) {
 		read := sessions.Read{View: sessions.Display, Limit: limitOf(4), Latest: true, Lineage: true}
 		p1 := readPage(t, st, first, read)
 		if got := pageTexts(p1.Messages); !slices.Equal(got, numberedTexts("s1", 6, 10)) || p1.Next == nil {
-			t.Fatalf("the newest page reads %q with the cursor %v", got, p1.Next)
+			t.Fatalf("newest page = %q, Next=%v", got, p1.Next)
 		}
 		second := continueWith(t, st, first, 2, numbered("s2", 0, 4)...)
 		read.Before = p1.Next
 		p2 := readPage(t, st, second, read)
 		if got := pageTexts(p2.Messages); !slices.Equal(got, numberedTexts("s1", 2, 6)) || !p2.More || p2.Next == nil {
-			t.Fatalf("the page before the cursor reads %q with more %v and the cursor %v", got, p2.More, p2.Next)
+			t.Fatalf("page before cursor = %q, More=%v, Next=%v", got, p2.More, p2.Next)
 		}
 		read.Before = p2.Next
 		p3 := readPage(t, st, second, read)
 		if got := pageTexts(p3.Messages); !slices.Equal(got, numberedTexts("s1", 0, 2)) || p3.More || p3.Next != nil {
-			t.Errorf("the oldest page reads %q with more %v and the cursor %v", got, p3.More, p3.Next)
+			t.Errorf("oldest page = %q, More=%v, Next=%v", got, p3.More, p3.Next)
 		}
 		newest := readPage(t, st, second, sessions.Read{View: sessions.Display, Limit: limitOf(4), Latest: true, Lineage: true})
 		if got := pageTexts(newest.Messages); !slices.Equal(got, numberedTexts("s2", 0, 4)) || !newest.More {
-			t.Errorf("the newest page of the lineage reads %q with more %v", got, newest.More)
+			t.Errorf("newest lineage page = %q, More=%v", got, newest.More)
 		}
-		whole := readPage(t, st, second, sessions.Read{View: sessions.Display, Lineage: true})
-		if got, want := pageTexts(whole.Messages), append(numberedTexts("s1", 0, 10), numberedTexts("s2", 0, 4)...); !slices.Equal(got, want) ||
-			whole.More {
-			t.Errorf("the whole lineage reads %q, want %q", got, want)
+		full := readPage(t, st, second, sessions.Read{View: sessions.Display, Lineage: true})
+		if got, want := pageTexts(full.Messages), append(numberedTexts("s1", 0, 10), numberedTexts("s2", 0, 4)...); !slices.Equal(got, want) ||
+			full.More {
+			t.Errorf("full lineage = %q, want %q", got, want)
 		}
-		alone := readPage(t, st, second, sessions.Read{View: sessions.Display})
-		if got, want := pageTexts(alone.Messages), append(numberedTexts("s1", 8, 10), numberedTexts("s2", 0, 4)...); !slices.Equal(got, want) {
-			t.Errorf("the continuation alone reads %q, want %q", got, want)
+		single := readPage(t, st, second, sessions.Read{View: sessions.Display})
+		if got, want := pageTexts(single.Messages), append(numberedTexts("s1", 8, 10), numberedTexts("s2", 0, 4)...); !slices.Equal(got, want) {
+			t.Errorf("single continuation = %q, want %q", got, want)
 		}
 		other := ownedTestSession(t, st)
 		_, err := st.Page(ctx, other, sessions.Read{View: sessions.Display, Limit: limitOf(4), Latest: true, Lineage: true, Before: p1.Next})
 		refusedAt(t, err, "before")
-		earliest := whole.Messages[0].GetId()
+		earliest := full.Messages[0].GetId()
 		if got, err := st.Expand(ctx, second, earliest, true); err != nil || got.GetText() != "s1-0" {
-			t.Errorf("expanding a message of the earlier session over the lineage reads %v (%v)", got, err)
+			t.Errorf("expanding earlier message over lineage = %v (%v)", got, err)
 		}
 		if got, err := st.Expand(ctx, second, earliest, false); err != nil || got != nil {
-			t.Errorf("expanding a message of the earlier session without the lineage reads %v (%v), want nothing", got, err)
+			t.Errorf("expanding earlier message without lineage = %v (%v), want nil", got, err)
 		}
 	})
 	t.Run("three sessions", func(t *testing.T) {
@@ -463,20 +456,20 @@ func TestPageAcrossTheLineage(t *testing.T) {
 		c := continueWith(t, st, b, 2, third...)
 		want := slices.Concat(numberedTexts("seg1", 0, 6), numberedTexts("seg2", 0, 5), numberedTexts("seg3", 0, 5))
 		if got := pageTexts(readPage(t, st, c, sessions.Read{View: sessions.Display, Lineage: true}).Messages); !slices.Equal(got, want) {
-			t.Fatalf("the lineage reads %q, want %q", got, want)
+			t.Fatalf("lineage = %q, want %q", got, want)
 		}
 		var chunks [][]string
 		read := sessions.Read{View: sessions.Display, Limit: limitOf(4), Latest: true, Lineage: true}
 		tip := c
 		for step := 0; ; step++ {
 			if step > len(want) {
-				t.Fatal("the walk does not end")
+				t.Fatal("cursor walk did not terminate")
 			}
 			page := readPage(t, st, tip, read)
 			chunks = append(chunks, pageTexts(page.Messages))
 			if !page.More {
 				if page.Next != nil {
-					t.Errorf("the last page gives the cursor %+v", *page.Next)
+					t.Errorf("last page returned unexpected cursor %+v", *page.Next)
 				}
 				break
 			}
@@ -490,33 +483,32 @@ func TestPageAcrossTheLineage(t *testing.T) {
 			walked = append(walked, chunks[i]...)
 		}
 		if !slices.Equal(walked, want) {
-			t.Errorf("the walk reads %q, want %q", walked, want)
+			t.Errorf("walked pages = %q, want %q", walked, want)
 		}
 		negative := readPage(t, st, c, sessions.Read{View: sessions.Display, Limit: limitOf(-1), Latest: true, Lineage: true})
 		if got := pageTexts(negative.Messages); !slices.Equal(got, want[1:]) || negative.More {
-			t.Errorf("a negative limit reads %q with more %v, want %q", got, negative.More, want[1:])
+			t.Errorf("negative limit = %q (More=%v), want %q", got, negative.More, want[1:])
 		}
 		before := readPage(t, st, c, sessions.Read{View: sessions.Display, Limit: limitOf(3), Offset: -1, Latest: true, Lineage: true})
 		if got := pageTexts(before.Messages); !slices.Equal(got, want[:1]) || before.More {
-			t.Errorf("a negative offset reads %q with more %v, want %q", got, before.More, want[:1])
+			t.Errorf("negative offset = %q (More=%v), want %q", got, before.More, want[:1])
 		}
 		for _, view := range []sessions.View{sessions.Model, sessions.All} {
 			if got := pageTexts(readPage(t, st, c, sessions.Read{View: view, Lineage: true}).Messages); !slices.Equal(got, want) {
-				t.Errorf("the %s view of the lineage reads %q, want %q", view.Word(), got, want)
+				t.Errorf("%s lineage view = %q, want %q", view.Word(), got, want)
 			}
 		}
-		// A message taken back in the last session leaves the display and the model view, and the view of every row still reads it
+		// Withdrawing a message in the last session hides it from Display and Model views while All still returns it.
 		withdrawRow(t, st, third[4].GetId())
 		for view, expected := range map[sessions.View][]string{sessions.Display: want[:15], sessions.Model: want[:15], sessions.All: want} {
 			if got := pageTexts(readPage(t, st, c, sessions.Read{View: view, Lineage: true}).Messages); !slices.Equal(got, expected) {
-				t.Errorf("after the rewind the %s view of the lineage reads %q, want %q", view.Word(), got, expected)
+				t.Errorf("post-rewind %s lineage view = %q, want %q", view.Word(), got, expected)
 			}
 		}
 	})
 }
 
-// The model view pages the active rows and the view of every row pages each row, by id: past a message, and from the newest end with a
-// cursor on the row id. A negative offset reads from the start the way SQLite reads it
+// Model view pages active rows and All view pages every row by ID, supporting After cursors and negative offsets.
 func TestPagePlainViewsByID(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -530,38 +522,38 @@ func TestPagePlainViewsByID(t *testing.T) {
 	for view, want := range map[sessions.View][]string{sessions.Model: active, sessions.All: numberedTexts("row", 0, 8), sessions.Display: active} {
 		page := readPage(t, st, id, sessions.Read{View: view})
 		if got := pageTexts(page.Messages); !slices.Equal(got, want) || page.More || page.Next != nil {
-			t.Errorf("the %s view reads %q with more %v, want %q", view.Word(), got, page.More, want)
+			t.Errorf("%s view = %q, More=%v, want %q", view.Word(), got, page.More, want)
 		}
 	}
 	after := readPage(t, st, id, sessions.Read{View: sessions.Model, After: rows[2].GetId(), Limit: limitOf(2)})
 	if got := pageTexts(after.Messages); !slices.Equal(got, []string{"row-3", "row-4"}) || !after.More || after.Next != nil {
-		t.Errorf("a page after row-2 reads %q with more %v and the cursor %v", got, after.More, after.Next)
+		t.Errorf("page after row-2 = %q, More=%v, Next=%v", got, after.More, after.Next)
 	}
 	read := sessions.Read{View: sessions.Model, Limit: limitOf(3), Latest: true}
 	latest := readPage(t, st, id, read)
 	if got := pageTexts(latest.Messages); !slices.Equal(got, []string{"row-4", "row-6", "row-7"}) || !latest.More || latest.Next == nil {
-		t.Fatalf("the newest page reads %q with more %v and the cursor %v", got, latest.More, latest.Next)
+		t.Fatalf("newest page = %q, More=%v, Next=%v", got, latest.More, latest.Next)
 	}
 	if next := *latest.Next; next != sessions.CursorFor(rows[4].GetId(), rows[4].GetId(), sessions.Model, id) {
-		t.Errorf("the cursor is %+v, want the row id of row-4 twice in the model view", next)
+		t.Errorf("cursor = %+v, want row-4 ID twice in Model view", next)
 	}
 	read.Before = latest.Next
 	older := readPage(t, st, id, read)
 	if got := pageTexts(older.Messages); !slices.Equal(got, []string{"row-1", "row-2", "row-3"}) || !older.More {
-		t.Errorf("the page before the cursor reads %q with more %v", got, older.More)
+		t.Errorf("page before cursor = %q, More=%v", got, older.More)
 	}
 	read.Before = older.Next
 	oldest := readPage(t, st, id, read)
 	if got := pageTexts(oldest.Messages); !slices.Equal(got, []string{"row-0"}) || oldest.More || oldest.Next != nil {
-		t.Errorf("the oldest page reads %q with more %v and the cursor %v", got, oldest.More, oldest.Next)
+		t.Errorf("oldest page = %q, More=%v, Next=%v", got, oldest.More, oldest.Next)
 	}
 	negative := readPage(t, st, id, sessions.Read{View: sessions.All, Limit: limitOf(2), Offset: -3})
 	if got := pageTexts(negative.Messages); !slices.Equal(got, []string{"row-0", "row-1"}) || negative.More {
-		t.Errorf("a negative offset reads %q with more %v", got, negative.More)
+		t.Errorf("negative offset = %q, More=%v", got, negative.More)
 	}
 }
 
-// Every page and an expanded message carry the reactions to each message, in the order they came
+// Every page and Expand call includes message reactions in insertion order.
 func TestPageCarriesReactions(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -583,33 +575,33 @@ func TestPageCarriesReactions(t *testing.T) {
 		got := with.GetReactions()
 		if len(got) != 2 || got[0].GetEmoji() != "👍" || got[0].GetAuthor() != "user" || !got[0].GetSeen() || got[0].GetAt().AsTime().Unix() != 100 ||
 			got[1].GetEmoji() != "🎉" || got[1].GetAuthor() != "scribe" || got[1].GetSeen() {
-			t.Errorf("%s carries the reactions %v", step, got)
+			t.Errorf("%s reactions = %v", step, got)
 		}
 		if plain != nil && len(plain.GetReactions()) != 0 {
-			t.Errorf("%s gives the reactions %v to a message nobody reacted to", step, plain.GetReactions())
+			t.Errorf("%s unexpected reactions %v on message without reactions", step, plain.GetReactions())
 		}
 	}
 	for _, read := range []sessions.Read{{View: sessions.Display}, {View: sessions.Model}, {View: sessions.Display, Limit: limitOf(5), Latest: true,
 		Lineage: true, Previews: &sessions.Previews{Chars: 10}}} {
 		page := readPage(t, st, id, read)
 		if len(page.Messages) != 2 {
-			t.Fatalf("the %s view reads %d messages", read.View.Word(), len(page.Messages))
+			t.Fatalf("%s view returned %d messages", read.View.Word(), len(page.Messages))
 		}
 		check("the "+read.View.Word()+" view", page.Messages[1], page.Messages[0])
 	}
 	expanded, err := st.Expand(ctx, id, reply.GetId(), false)
 	if err != nil || expanded == nil {
-		t.Fatalf("expanding the reply reads %v (%v)", expanded, err)
+		t.Fatalf("expanded reply = %v (%v)", expanded, err)
 	}
 	check("the expanded reply", expanded, nil)
 }
 
-// turnCall is one tool call of a turn and the text of its result
+// turnCall describes a tool call and its result text.
 type turnCall struct {
 	id, tool, arguments, result string
 }
 
-// toolTurn returns a user prompt, an agent reply that makes the calls, and the result of each call
+// toolTurn builds a user prompt, assistant reply calling calls, and corresponding tool result messages.
 func toolTurn(prompt string, calls ...turnCall) []*sessionsv1.Message {
 	reply := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT}
 	out := []*sessionsv1.Message{plainMessage(sessionsv1.Role_ROLE_USER, prompt), reply}
@@ -620,7 +612,7 @@ func toolTurn(prompt string, calls ...turnCall) []*sessionsv1.Message {
 	return out
 }
 
-// resultsByCall returns the tool results of the list by the id of the call they answer
+// resultsByCall indexes tool messages by ToolCallId.
 func resultsByCall(list []*sessionsv1.Message) map[string]*sessionsv1.Message {
 	out := map[string]*sessionsv1.Message{}
 	for _, m := range list {
@@ -631,7 +623,7 @@ func resultsByCall(list []*sessionsv1.Message) map[string]*sessionsv1.Message {
 	return out
 }
 
-// toolPreviews are previews of 2048 characters over tools declared the way the tool plugins declare them
+// toolPreviews configures 2048-character previews matching standard tool plugin definitions.
 func toolPreviews() *sessions.Previews {
 	return &sessions.Previews{
 		Chars:    2048,
@@ -649,7 +641,7 @@ func toolPreviews() *sessions.Previews {
 	}
 }
 
-// jsonText returns the JSON text of the value
+// jsonText marshals value as JSON text.
 func jsonText(t *testing.T, value any) string {
 	t.Helper()
 	data, err := json.Marshal(value)
@@ -659,21 +651,20 @@ func jsonText(t *testing.T, value any) string {
 	return string(data)
 }
 
-// sameJSON reports whether two texts hold equal JSON values
+// sameJSON reports whether two strings decode to equal JSON values.
 func sameJSON(a, b string) bool {
 	var x, y any
 	return json.Unmarshal([]byte(a), &x) == nil && json.Unmarshal([]byte(b), &y) == nil && reflect.DeepEqual(x, y)
 }
 
-// rawCut returns the first 2048 characters of the text
+// rawCut returns the first 2048 characters of text.
 func rawCut(text string) string {
 	runes := []rune(text)
 	return string(runes[:min(len(runes), 2048)])
 }
 
-// Previews cut long tool results inside the store and mark each cut with the size of the whole text: an envelope keeps its keys with the
-// bodies cut, any other result keeps its first characters, and cards, media and deliveries stay whole. Expand reads a cut result whole
-// (upstream test_session_tool_output_previews.py, every case but the HTTP routes and the profile scoping, which other packages own)
+// Previews truncate long tool outputs in the store with original byte/rune counts, while envelopes preserve keys while truncating values
+// and cards/media/deliveries stay complete. Expand returns full untruncated text (upstream test_session_tool_output_previews.py).
 func TestPagePreviewsCutLongToolResults(t *testing.T) {
 	t.Parallel()
 	user, agent := sessionsv1.Role_ROLE_USER, sessionsv1.Role_ROLE_ASSISTANT
@@ -697,12 +688,12 @@ func TestPagePreviewsCutLongToolResults(t *testing.T) {
 		whole := readPage(t, st, id, sessions.Read{View: sessions.Display, Limit: limitOf(120), Latest: true})
 		for _, m := range whole.Messages {
 			if m.GetTruncated() || m.GetContentBytes() != 0 || m.GetContentChars() != 0 || m.GetVersion() == "" {
-				t.Errorf("a read without previews marks row %d truncated %v with %d bytes and the version %q", m.GetId(), m.GetTruncated(),
+				t.Errorf("read without previews marked row %d Truncated=%v, ContentBytes=%d, Version=%q", m.GetId(), m.GetTruncated(),
 					m.GetContentBytes(), m.GetVersion())
 			}
 		}
 		if got := resultsByCall(whole.Messages)["c-term"].GetText(); got != bigTerminal {
-			t.Errorf("a read without previews cut the terminal output to %d characters", len(got))
+			t.Errorf("read without previews truncated terminal output to %d characters", len(got))
 		}
 		for _, view := range []sessions.View{sessions.Display, sessions.Model} {
 			page := readPage(t, st, id, sessions.Read{View: view, Limit: limitOf(120), Latest: true, Previews: toolPreviews()})
@@ -711,34 +702,34 @@ func TestPagePreviewsCutLongToolResults(t *testing.T) {
 			var parsed map[string]any
 			if !term.GetTruncated() || term.GetContentBytes() != int64(len(bigTerminal)) || term.GetContentChars() != int64(utf8.RuneCountInString(bigTerminal)) ||
 				term.GetVersion() != "" || json.Unmarshal([]byte(term.GetText()), &parsed) != nil {
-				t.Fatalf("the %s view reads the terminal result as %.80q, truncated %v with %d bytes and %d characters and the version %q",
+				t.Fatalf("%s view terminal result = %.80q, Truncated=%v, bytes=%d, chars=%d, version=%q",
 					view.Word(), term.GetText(), term.GetTruncated(), term.GetContentBytes(), term.GetContentChars(), term.GetVersion())
 			}
 			if parsed["exit_code"] != float64(1) || parsed["output"] != strings.Repeat("T", 2048) || len(parsed) != 2 {
-				t.Errorf("the %s view cuts the terminal envelope to the keys %v", view.Word(), slices.Sorted(maps.Keys(parsed)))
+				t.Errorf("%s view terminal envelope keys = %v", view.Word(), slices.Sorted(maps.Keys(parsed)))
 			}
 			read := results["c-read"]
 			parsed = nil
 			if !read.GetTruncated() || read.GetContentBytes() != int64(len(bigRead)) || json.Unmarshal([]byte(read.GetText()), &parsed) != nil ||
 				parsed["content"] != "1|"+strings.Repeat("R", 2046) || parsed["total_lines"] != float64(900) || parsed["file_size"] != float64(12050) ||
 				len(parsed) != 3 {
-				t.Errorf("the %s view reads the file result as %.80q", view.Word(), read.GetText())
+				t.Errorf("%s view file result = %.80q", view.Word(), read.GetText())
 			}
 			if plain := results["c-plain"]; !plain.GetTruncated() || plain.GetText() != strings.Repeat("P", 2048) ||
 				plain.GetContentBytes() != int64(len(bigPlain)) {
-				t.Errorf("the %s view reads the plain result as %.80q, truncated %v", view.Word(), plain.GetText(), plain.GetTruncated())
+				t.Errorf("%s view plain result = %.80q, Truncated=%v", view.Word(), plain.GetText(), plain.GetTruncated())
 			}
 			if short := results["c-short"]; short.GetTruncated() || short.GetText() != shortTerminal || short.GetVersion() == "" {
-				t.Errorf("the %s view reads the short result as %q, truncated %v", view.Word(), short.GetText(), short.GetTruncated())
+				t.Errorf("%s view short result = %q, Truncated=%v", view.Word(), short.GetText(), short.GetTruncated())
 			}
 			if first, last := page.Messages[0], page.Messages[len(page.Messages)-1]; first.GetText() != bigUser || last.GetText() != bigReply ||
 				first.GetTruncated() || last.GetTruncated() {
-				t.Errorf("the %s view cut the prompt or the reply", view.Word())
+				t.Errorf("%s view truncated prompt or reply", view.Word())
 			}
 		}
 	})
 
-	t.Run("cards, media and deliveries stay whole", func(t *testing.T) {
+	t.Run("cards, media and deliveries stay untruncated", func(t *testing.T) {
 		ctx := t.Context()
 		st, _ := openTestStore(t, t.TempDir())
 		id := ownedTestSession(t, st)
@@ -771,28 +762,28 @@ func TestPagePreviewsCutLongToolResults(t *testing.T) {
 				Previews: previews}).Messages)
 			for _, c := range always {
 				if m := results[c.id]; m.GetText() != c.result || m.GetTruncated() || m.GetVersion() == "" {
-					t.Errorf("with the cards %v the result %s reads %.60q, truncated %v", previews.Whole, c.id, m.GetText(), m.GetTruncated())
+					t.Errorf("with cards %v result %s = %.60q, Truncated=%v", previews.Whole, c.id, m.GetText(), m.GetTruncated())
 				}
 			}
-			// A delivery is kept whole only while the previews name its tool as one that runs commands
+			// Deliveries remain untruncated only when previews.Commands includes the tool name.
 			if m := results["c-delivery"]; m.GetTruncated() != (len(previews.Commands) == 0) ||
 				!m.GetTruncated() && (m.GetText() != kept[0].result || m.GetVersion() == "") {
-				t.Errorf("with the tools that run commands %v the delivery reads %.60q, truncated %v", previews.Commands, m.GetText(),
+				t.Errorf("with command tools %v delivery = %.60q, Truncated=%v", previews.Commands, m.GetText(),
 					m.GetTruncated())
 			}
 			if media := results["c-parts"].GetMedia(); len(media) != 1 || media[0].GetMimeType() != "image/png" {
-				t.Errorf("the result with media of its own reads the media %v", media)
+				t.Errorf("result media = %v", media)
 			}
-			// A card is kept whole only while the previews name its tool as one
+			// Cards remain untruncated only when previews.Whole includes the tool name.
 			for _, c := range cards {
 				if m := results[c.id]; m.GetTruncated() != (len(previews.Whole) == 0) {
-					t.Errorf("with the cards %v the result %s is truncated %v", previews.Whole, c.id, m.GetTruncated())
+					t.Errorf("with cards %v result %s Truncated=%v", previews.Whole, c.id, m.GetTruncated())
 				}
 			}
 		}
 	})
 
-	t.Run("results kept whole for media are found by their turn", func(t *testing.T) {
+	t.Run("results preserved untruncated for media are found by their turn", func(t *testing.T) {
 		for _, gap := range []string{"another chat", "same turn"} {
 			t.Run(gap, func(t *testing.T) {
 				ctx := t.Context()
@@ -835,19 +826,19 @@ func TestPagePreviewsCutLongToolResults(t *testing.T) {
 				page := readPage(t, st, id, sessions.Read{View: sessions.Model, Limit: limitOf(500), Latest: true, Previews: toolPreviews()})
 				found := resultsByCall(page.Messages)
 				if m := found["c-deliver"]; m.GetText() != delivered || m.GetTruncated() {
-					t.Errorf("the delivery's result is truncated %v", m.GetTruncated())
+					t.Errorf("delivery result Truncated=%v", m.GetTruncated())
 				}
 				if m := found["c-plug"]; m.GetText() != plugin || m.GetTruncated() {
-					t.Errorf("the result whose turn shows its media is truncated %v", m.GetTruncated())
+					t.Errorf("media-turn result Truncated=%v", m.GetTruncated())
 				}
 				if m := found["c-late"]; !m.GetTruncated() {
-					t.Error("a result whose media shows in a later turn stays whole")
+					t.Error("result with media in a later turn was not truncated")
 				}
 			})
 		}
 	})
 
-	t.Run("a delivery keeps only its own result whole", func(t *testing.T) {
+	t.Run("a delivery retains only its own result untruncated", func(t *testing.T) {
 		for _, c := range []struct{ call, result, other string }{
 			{"c-deliver", "c-deliver", "c-ls"},
 			{"call_10", "call_10", "call_1"},
@@ -872,17 +863,16 @@ func TestPagePreviewsCutLongToolResults(t *testing.T) {
 				found := resultsByCall(readPage(t, st, id, sessions.Read{View: sessions.Model, Limit: limitOf(120), Latest: true,
 					Previews: toolPreviews()}).Messages)
 				if m := found[c.result]; m.GetText() != reply || m.GetTruncated() {
-					t.Errorf("the delivery's result is truncated %v", m.GetTruncated())
+					t.Errorf("delivery result Truncated=%v", m.GetTruncated())
 				}
 				if m := found[c.other]; !m.GetTruncated() {
-					t.Error("the result of the call beside the delivery stays whole")
+					t.Errorf("adjacent call result was not truncated")
 				}
 			})
 		}
 	})
 
-	// Upstream keeps the delivery of the terminal alone whole: in icebath the tools that run commands are the ones the previews name in
-	// Commands, so the same call of another tool is cut
+	// Previews.Commands controls which tools preserve deliveries without truncation.
 	t.Run("only a tool that runs commands delivers", func(t *testing.T) {
 		ctx := t.Context()
 		st, _ := openTestStore(t, t.TempDir())
@@ -903,14 +893,14 @@ func TestPagePreviewsCutLongToolResults(t *testing.T) {
 			for _, call := range []struct{ id, tool string }{{"c-shell", "terminal"}, {"c-script", "execute_code"}} {
 				whole := slices.Contains(commands, call.tool)
 				if m := found[call.id]; m.GetTruncated() == whole || whole && m.GetText() != reply {
-					t.Errorf("with the tools that run commands %v the delivery by %s reads %.60q, truncated %v", commands, call.tool, m.GetText(),
+					t.Errorf("with command tools %v delivery by %s = %.60q, Truncated=%v", commands, call.tool, m.GetText(),
 						m.GetTruncated())
 				}
 			}
 		}
 	})
 
-	t.Run("envelopes keep their keys", func(t *testing.T) {
+	t.Run("envelopes preserve their keys", func(t *testing.T) {
 		ctx := t.Context()
 		st, _ := openTestStore(t, t.TempDir())
 		id := ownedTestSession(t, st)
@@ -922,7 +912,7 @@ func TestPagePreviewsCutLongToolResults(t *testing.T) {
 		wide := strings.Repeat("é", 3000)
 		cases := []struct {
 			id, tool, text string
-			// want is the JSON value the cut text holds, or with exact the cut text itself
+			// want stores the expected JSON payload or exact text when exact is true.
 			want  string
 			exact bool
 		}{
@@ -962,23 +952,23 @@ func TestPagePreviewsCutLongToolResults(t *testing.T) {
 		for _, c := range cases {
 			m := results[c.id]
 			if !m.GetTruncated() || m.GetContentBytes() != int64(len(c.text)) || m.GetContentChars() != int64(utf8.RuneCountInString(c.text)) {
-				t.Errorf("%s is truncated %v with %d bytes and %d characters, want %d and %d", c.id, m.GetTruncated(), m.GetContentBytes(),
+				t.Errorf("%s Truncated=%v with %d bytes and %d chars, want %d and %d", c.id, m.GetTruncated(), m.GetContentBytes(),
 					m.GetContentChars(), len(c.text), utf8.RuneCountInString(c.text))
 			}
 			if c.exact && m.GetText() != c.want || !c.exact && !sameJSON(m.GetText(), c.want) {
-				t.Errorf("%s reads %.120q, want %.120q", c.id, m.GetText(), c.want)
+				t.Errorf("%s = %.120q, want %.120q", c.id, m.GetText(), c.want)
 			}
 		}
 	})
 
-	t.Run("expanding a cut result reads it whole", func(t *testing.T) {
+	t.Run("expanding a cut result reads the full text", func(t *testing.T) {
 		ctx := t.Context()
 		st, _ := openTestStore(t, t.TempDir())
 		id, other := ownedTestSession(t, st), ownedTestSession(t, st)
 		full := jsonText(t, map[string]any{"output": strings.Repeat("H", 10000) + "TAIL_SENTINEL", "exit_code": 0})
 		turn := toolTurn("run", turnCall{"c-1", "terminal", `{"command":"ls"}`, full})
 		rewound := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_TOOL, Text: "rewound secret", ToolCallId: "c-rewound", ToolName: "terminal"}
-		hidden := &sessionsv1.Message{Role: user, Text: "for the model alone", ModelOnly: true}
+		hidden := &sessionsv1.Message{Role: user, Text: "for the model only", ModelOnly: true}
 		if err := st.Append(ctx, id, append(turn, rewound, hidden)...); err != nil {
 			t.Fatal(err)
 		}
@@ -990,7 +980,7 @@ func TestPagePreviewsCutLongToolResults(t *testing.T) {
 		cut := resultsByCall(readPage(t, st, id, sessions.Read{View: sessions.Display, Limit: limitOf(120), Latest: true,
 			Previews: toolPreviews()}).Messages)["c-1"]
 		if !cut.GetTruncated() || strings.Contains(cut.GetText(), "TAIL_SENTINEL") {
-			t.Fatalf("the page reads the result as %.80q, truncated %v", cut.GetText(), cut.GetTruncated())
+			t.Fatalf("page terminal result = %.80q, Truncated=%v", cut.GetText(), cut.GetTruncated())
 		}
 		model, err := st.Messages(ctx, id, sessions.Model)
 		if err != nil {
@@ -1001,23 +991,23 @@ func TestPagePreviewsCutLongToolResults(t *testing.T) {
 			expanded, err := st.Expand(ctx, id, cut.GetId(), lineage)
 			if err != nil || expanded.GetText() != full || expanded.GetTruncated() || expanded.GetVersion() == "" ||
 				expanded.GetVersion() != stored.GetVersion() {
-				t.Errorf("expanding the result reads %.80q (%v), truncated %v with the version %q, want the whole text with the version %q",
+				t.Errorf("Expand = %.80q (%v), Truncated=%v, version=%q, want full text with version %q",
 					expanded.GetText(), err, expanded.GetTruncated(), expanded.GetVersion(), stored.GetVersion())
 			}
 		}
 		for _, missing := range []int64{rewound.GetId(), foreign.GetId(), hidden.GetId(), 9999999} {
 			if got, err := st.Expand(ctx, id, missing, true); err != nil || got != nil {
-				t.Errorf("expanding row %d reads %v (%v), want nothing", missing, got, err)
+				t.Errorf("Expand(%d) = %v (%v), want nil", missing, got, err)
 			}
 		}
 		if got, err := st.Expand(ctx, "", cut.GetId(), true); err != nil || got != nil {
-			t.Errorf("expanding with no session reads %v (%v)", got, err)
+			t.Errorf("Expand without session = %v (%v)", got, err)
 		}
 		if got, err := st.Expand(ctx, id, 0, false); err != nil || got != nil {
-			t.Errorf("expanding row 0 reads %v (%v)", got, err)
+			t.Errorf("Expand(0) = %v (%v)", got, err)
 		}
 		if got, err := st.Expand(ctx, "absent", cut.GetId(), true); err != nil || got != nil {
-			t.Errorf("expanding in a session the store does not have reads %v (%v)", got, err)
+			t.Errorf("Expand on missing session = %v (%v)", got, err)
 		}
 	})
 
@@ -1039,19 +1029,19 @@ func TestPagePreviewsCutLongToolResults(t *testing.T) {
 		results := resultsByCall(readPage(t, st, child, sessions.Read{View: sessions.Display, Limit: limitOf(120), Latest: true, Lineage: true,
 			Previews: toolPreviews()}).Messages)
 		if m := results["c-anc"]; !m.GetTruncated() || !strings.Contains(m.GetText(), "ANCESTOR_") || strings.Contains(m.GetText(), "_END") {
-			t.Errorf("the earlier session's result reads %.80q, truncated %v", m.GetText(), m.GetTruncated())
+			t.Errorf("earlier session result = %.80q, Truncated=%v", m.GetText(), m.GetTruncated())
 		}
 		if m := results["c-ch"]; !m.GetTruncated() {
-			t.Error("the continuation's result stays whole")
+			t.Error("continuation result was not truncated")
 		}
 		if m := results["c-plug"]; m.GetText() != plugin || m.GetTruncated() {
-			t.Errorf("the result whose media its turn shows is truncated %v", m.GetTruncated())
+			t.Errorf("media-turn result Truncated=%v", m.GetTruncated())
 		}
 		if got, err := st.Expand(ctx, child, turn[2].GetId(), true); err != nil || got.GetText() != ancestor || got.GetTruncated() {
-			t.Errorf("expanding the earlier result over the lineage reads %.80q (%v)", got.GetText(), err)
+			t.Errorf("Expand over lineage = %.80q (%v)", got.GetText(), err)
 		}
 		if got, err := st.Expand(ctx, child, turn[2].GetId(), false); err != nil || got != nil {
-			t.Errorf("expanding the earlier result in the continuation alone reads %v (%v)", got, err)
+			t.Errorf("Expand on single continuation = %v (%v)", got, err)
 		}
 	})
 
@@ -1072,19 +1062,19 @@ func TestPagePreviewsCutLongToolResults(t *testing.T) {
 		read := sessions.Read{View: sessions.Model, Limit: limitOf(5), Latest: true, Previews: toolPreviews()}
 		first := readPage(t, st, id, read)
 		if got := pageTexts(first.Messages); !slices.Equal(got, numberedTexts("new", 0, 5)) || !first.More || first.Next == nil {
-			t.Fatalf("the newest page reads %q with more %v", got, first.More)
+			t.Fatalf("newest page = %q, More=%v", got, first.More)
 		}
 		read.Before = first.Next
 		second := readPage(t, st, id, read)
 		if second.More || second.Next != nil {
-			t.Errorf("the oldest page has more %v and the cursor %v", second.More, second.Next)
+			t.Errorf("oldest page More=%v, Next=%v", second.More, second.Next)
 		}
 		results := resultsByCall(second.Messages)
 		if m := results["c-t"]; !m.GetTruncated() || strings.Contains(m.GetText(), "TAIL_END") {
-			t.Errorf("the terminal result reads %.80q, truncated %v", m.GetText(), m.GetTruncated())
+			t.Errorf("terminal result = %.80q, Truncated=%v", m.GetText(), m.GetTruncated())
 		}
 		if m := results["c-p"]; m.GetTruncated() || !strings.Contains(m.GetText(), "PATCH_END") {
-			t.Errorf("the patch card is truncated %v", m.GetTruncated())
+			t.Errorf("patch card Truncated=%v", m.GetTruncated())
 		}
 	})
 
@@ -1115,7 +1105,7 @@ func TestPagePreviewsCutLongToolResults(t *testing.T) {
 		}
 		full, cut := size(nil), size(toolPreviews())
 		if full <= 1_000_000 || cut >= 250_000 || cut*4 >= full {
-			t.Errorf("a page of 120 messages takes %d bytes whole and %d bytes with previews", full, cut)
+			t.Errorf("120-message page size: full=%d bytes, with previews=%d bytes", full, cut)
 		}
 	})
 }

@@ -6,16 +6,16 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// Name of the event of a model request that asked for a faster tier
+// Event name for fast-tier model requests.
 const sped = "icebath.agent.fast"
 
 var (
-	// Faster tiers a request asks for, and how it was served
+	// Fast-tier labels and request outcomes.
 	tiers  = []string{provider.SpeedFast, provider.SpeedUltrafast}
 	served = []string{server.SpeedServed, server.SpeedStandard, server.SpeedRefused}
 )
 
-// What the faster tiers measure: each model request that asked for one, by the tier and how it was served, told as an event as it happens
+// Metrics and events tracking fast-tier model requests and outcomes.
 type speeds struct{}
 
 func speeding(registry *monitoring.Registry, agent *server.Agent) {
@@ -34,7 +34,7 @@ func speeding(registry *monitoring.Registry, agent *server.Agent) {
 
 func (speeds) Metrics() []monitoring.Metric {
 	return []monitoring.Metric{
-		{Name: "icebath.agent.fast.requests", About: "Model requests that asked for a faster tier, by the tier and how they were served",
+		{Name: "icebath.agent.fast.requests", About: "Fast-tier model requests, by requested tier and outcome",
 			Unit: "{request}", Kind: monitoring.Counter, Labels: []monitoring.Label{{Name: "profile", Opaque: true}, {Name: "tier", Values: tiers},
 				{Name: "outcome", Values: served}}, From: sped},
 	}
@@ -42,7 +42,7 @@ func (speeds) Metrics() []monitoring.Metric {
 
 func (speeds) Happenings() []monitoring.Happening {
 	return []monitoring.Happening{
-		{Name: sped, About: "A model request asked for a faster tier, at a higher price", Severity: monitoring.Info,
+		{Name: sped, About: "A model request selected a higher-cost fast tier", Severity: monitoring.Info,
 			Labels: []monitoring.Label{{Name: "profile", Opaque: true}, {Name: "tier", Values: tiers}, {Name: "outcome", Values: served}}},
 	}
 }

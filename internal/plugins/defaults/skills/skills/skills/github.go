@@ -37,7 +37,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// Provider each GitHub repository of skills the hub knows is listed under, by its owner and name in lower case
+// tapProviders maps lowercase owner/repo names to display provider labels.
 var tapProviders = map[string]string{
 	"openai/skills": "OpenAI", "anthropics/skills": "Anthropic", "huggingface/skills": "HuggingFace", "nvidia/skills": "NVIDIA",
 	"voltagent/awesome-agent-skills": "VoltAgent", "garrytan/gstack": "gstack", "minimax-ai/cli": "MiniMax", "wandb/skills": "Weights & Biases",
@@ -45,19 +45,19 @@ var tapProviders = map[string]string{
 	"shopify/shopify-ai-toolkit": "Shopify",
 }
 
-// Provider of a repository, empty when it is none the hub knows
+// providerFor returns the display provider name for repo, or empty if unknown.
 func providerFor(repo string) string {
 	return tapProviders[strings.ToLower(strings.TrimSpace(repo))]
 }
 
-// A GitHub repository the hub searches for skills: the folder of skills in it, and the category its skills get when it groups none
+// tap describes a GitHub repository and subdirectory searched for skills.
 type tap struct {
 	Repo   string `json:"repo"`
 	Path   string `json:"path"`
 	Bucket string `json:"bucket,omitempty"`
 }
 
-// Repositories every GitHub search covers, before the user's own
+// defaultTaps lists built-in GitHub skill repositories searched before user taps.
 var defaultTaps = func() []tap {
 	taps := []tap{
 		{"openai/skills", "skills/.curated/", ""}, {"openai/skills", "skills/.system/", ""}, {"anthropics/skills", "skills/", ""},
@@ -77,7 +77,7 @@ const (
 	acceptJSON = "application/vnd.github.v3+json"
 )
 
-// Trust of a skill by its repository: trusted for a repository the hub trusts, community for any other
+// githubTrust returns "trusted" for curated repositories and "community" otherwise.
 func githubTrust(identifier string) string {
 	if parts := strings.SplitN(identifier, "/", 3); len(parts) >= 2 && trustedRepos[parts[0]+"/"+parts[1]] {
 		return "trusted"
@@ -85,7 +85,7 @@ func githubTrust(identifier string) string {
 	return "community"
 }
 
-// Owner and repository of an identifier of three parts or more, and the path of the skill in it
+// splitRepo splits an identifier with at least three segments into owner/repo and subpath.
 func splitRepo(identifier string) (string, string, bool) {
 	parts := strings.SplitN(identifier, "/", 3)
 	if len(parts) < 3 {
@@ -94,7 +94,7 @@ func splitRepo(identifier string) (string, string, bool) {
 	return parts[0] + "/" + parts[1], parts[2], true
 }
 
-// Path of a file in a skill's folder, the repository's root when the skill has no path
+// within joins dir and name, returning name when dir is empty.
 func within(dir, name string) string {
 	if dir != "" {
 		return dir + "/" + name
@@ -102,15 +102,15 @@ func within(dir, name string) string {
 	return name
 }
 
-// Credentials the hub reads GitHub with, tried in turn: a token given outright, a personal token, the gh command's sign in, a GitHub
-// App. Anonymous when none works. A credential GitHub refuses is not sent again
+// auth resolves GitHub API credentials in order: explicit token, configured PAT, gh CLI, and GitHub App.
+// Falls back to anonymous access; rejected tokens are cached so they are not retried.
 type auth struct {
-	// Settings of the profile the personal token and the App are read from, nil outside a profile
+	// Profile configuration for PAT and GitHub App settings; nil outside a profile.
 	cfg    *config.Config
 	client *http.Client
-	// Environment the gh command is asked in, the profile's as its commands get it. nil outside a profile, where gh is not asked
+	// Profile child environment used for gh CLI lookups; nil outside a profile.
 	env func() map[string]string
-	// Token the build of the site's index is given, empty in a profile
+	// Explicit token passed when building the site index; empty in profile runs.
 	given string
 
 	mu            sync.Mutex
@@ -118,11 +118,11 @@ type auth struct {
 	expiry        time.Time
 	refused       map[string]bool
 	refusedMethod map[string]bool
-	// Credentials GitHub refused, as the user names them, in the order refused
+	// Human-readable labels for credentials rejected with 401, in rejection order.
 	rejected []string
 }
 
-// Headers of a request to the API, with the credential when one resolves
+// headers returns HTTP headers for a GitHub API request, including Authorization if available.
 func (a *auth) headers(ctx context.Context) map[string]string {
 	a.mu.Lock()
 	token := a.resolve(ctx)
@@ -134,21 +134,21 @@ func (a *auth) headers(ctx context.Context) map[string]string {
 	return out
 }
 
-// Whether any credential resolves
+// signedIn reports whether any GitHub credential resolves.
 func (a *auth) signedIn(ctx context.Context) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.resolve(ctx) != ""
 }
 
-// Credentials GitHub refused
+// refusals returns labels of rejected credentials.
 func (a *auth) refusals() []string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return slices.Clone(a.rejected)
 }
 
-// The credential in use while it lasts, otherwise the first that yields a token GitHub did not refuse. Anonymous kept once found
+// resolve returns the active token or finds the next valid credential, caching anonymous fallback.
 func (a *auth) resolve(ctx context.Context) string {
 	if a.token != "" && (a.method != "github-app" || time.Now().Before(a.expiry)) {
 		return a.token
@@ -175,7 +175,7 @@ func (a *auth) resolve(ctx context.Context) string {
 	return ""
 }
 
-// Stops sending a token GitHub answered 401 to, so the next credential and then none are tried
+// reject marks a token as rejected after a 401 response so the next credential is tried.
 func (a *auth) reject(token string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -186,8 +186,8 @@ func (a *auth) reject(token string) {
 	if token != a.token || a.method == "" {
 		return
 	}
-	label, ok := map[string]string{"given": "the GitHub token given", "pat": "the GitHub token of the skills hub",
-		"gh-cli": "the sign-in of gh"}[a.method]
+	label, ok := map[string]string{"given": "the provided GitHub token", "pat": "the skills hub GitHub token",
+		"gh-cli": "the gh CLI login"}[a.method]
 	if !ok {
 		label = "the GitHub App token"
 	}
@@ -208,8 +208,7 @@ func (a *auth) pat(context.Context) string {
 	return strings.TrimSpace(a.cfg.GetString(hubconfig.GitHubToken))
 }
 
-// Token the gh command is signed in with in the profile's environment, the profile's own GitHub token left out so gh answers with its
-// sign-in, never asking anything
+// gh retrieves a token from the gh CLI without inheriting profile GITHUB_TOKEN/GH_TOKEN overrides.
 func (a *auth) gh(ctx context.Context) string {
 	if a.env == nil {
 		return ""
@@ -235,7 +234,7 @@ func (a *auth) gh(ctx context.Context) string {
 	return strings.TrimSpace(out.Stdout)
 }
 
-// Installation token of the GitHub App the settings name, empty when they name none or it can't be had
+// app mints a GitHub App installation token from configured credentials, returning empty on failure.
 func (a *auth) app(ctx context.Context) string {
 	if a.cfg == nil {
 		return ""
@@ -253,18 +252,18 @@ func (a *auth) app(ctx context.Context) string {
 	return token
 }
 
-// Signs a ten minute JWT as the App and trades it for a token of the installation
+// mint signs a 10-minute RS256 JWT and exchanges it for a GitHub App installation access token.
 func (a *auth) mint(ctx context.Context, id, keyPath, installation string) (string, error) {
 	raw, err := os.ReadFile(keyPath)
 	if err != nil {
 		return "", err
 	}
 	if !utf8.Valid(raw) {
-		return "", fmt.Errorf("The GitHub App key file %s can't be read, because it is not text.", keyPath)
+		return "", fmt.Errorf("GitHub App key file %s is not valid text", keyPath)
 	}
 	block, _ := pem.Decode(bytes.TrimPrefix(raw, []byte("\xEF\xBB\xBF")))
 	if block == nil {
-		return "", fmt.Errorf("The GitHub App key file %s holds no PEM key.", keyPath)
+		return "", fmt.Errorf("GitHub App key file %s does not contain a PEM key", keyPath)
 	}
 	key, err := x509.ParsePKCS1PrivateKey(block.Bytes)
 	if err != nil {
@@ -274,7 +273,7 @@ func (a *auth) mint(ctx context.Context, id, keyPath, installation string) (stri
 		}
 		var ok bool
 		if key, ok = parsed.(*rsa.PrivateKey); !ok {
-			return "", fmt.Errorf("The GitHub App key file %s holds no RSA key.", keyPath)
+			return "", fmt.Errorf("GitHub App key file %s does not contain an RSA private key", keyPath)
 		}
 	}
 	now := time.Now().Unix()
@@ -304,7 +303,7 @@ func (a *auth) mint(ctx context.Context, id, keyPath, installation string) (stri
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusCreated {
-		return "", fmt.Errorf("GitHub answered with status %d when asked for a token of the GitHub App installation.", resp.StatusCode)
+		return "", fmt.Errorf("GitHub returned status %d requesting GitHub App installation token", resp.StatusCode)
 	}
 	var answer struct {
 		Token string `json:"token"`
@@ -312,22 +311,21 @@ func (a *auth) mint(ctx context.Context, id, keyPath, installation string) (stri
 	return answer.Token, json.NewDecoder(resp.Body).Decode(&answer)
 }
 
-// The GitHub API as one operation of the hub reads it: how it reaches GitHub, its credentials, and the trees and groupings of the
-// repositories it looked at
+// github caches repository trees, revisions, and skill groupings for a single hub operation.
 type github struct {
 	at   *reach
 	auth *auth
 
 	mu sync.Mutex
-	// Default branch and entries of each repository, nil for one that could not be read whole
+	// Default branch and tree entries per repo; nil if unreadable or truncated.
 	trees map[string]*tree
-	// Tree each repository's default branch was at when read
+	// Default-branch tree SHA per repo.
 	revisions map[string]string
-	// Category of each skill by its name, from the skills.sh.json of each repository. nil for none
+	// Skill-to-category mappings parsed from each repo's skills.sh.json.
 	groupings map[string]map[string]string
-	// Whether the anonymous rate limit ran out
+	// True after hitting the unauthenticated rate limit.
 	limited bool
-	// Whether raw.githubusercontent.com could not be reached, so the contents API is asked instead
+	// True if raw.githubusercontent.com failed, falling back to the contents API.
 	rawUnusable bool
 }
 
@@ -342,7 +340,7 @@ type treeEntry struct {
 	Mode string `json:"mode"`
 }
 
-// Whether the entry is a regular file, not a link
+// regular reports whether the tree entry is a regular file (not a symlink).
 func (e treeEntry) regular() bool {
 	return e.Type == "blob" && e.Mode != "120000"
 }
@@ -358,7 +356,7 @@ func (g *github) rateLimited() bool {
 	return g.limited
 }
 
-// Waits, false when the context ends first
+// pause sleeps for d or returns false if ctx is canceled first.
 func pause(ctx context.Context, d time.Duration) bool {
 	timer := time.NewTimer(d)
 	defer timer.Stop()
@@ -370,7 +368,7 @@ func pause(ctx context.Context, d time.Duration) bool {
 	}
 }
 
-// GET of the API, retried with backoff on a rate limit, a server error or a failed connection. A 401 retried once with the next credential
+// get performs a GitHub API GET with retries on rate limits, server errors, and network failures, rotating credentials on 401.
 func (g *github) get(ctx context.Context, raw string, query url.Values, header map[string]string, timeout time.Duration) *response {
 	if timeout == 0 {
 		timeout = 15 * time.Second
@@ -441,13 +439,13 @@ func (g *github) get(ctx context.Context, raw string, query url.Values, header m
 	return last
 }
 
-// Answer of the API read as JSON into v, false on any other status or when it is not that JSON
+// json fetches raw and unmarshals a 200 OK JSON response into v.
 func (g *github) json(ctx context.Context, raw string, query url.Values, timeout time.Duration, v any) bool {
 	resp := g.get(ctx, raw, query, nil, timeout)
 	return resp.ok() && json.Unmarshal(resp.body, v) == nil
 }
 
-// Default branch and entries of a repository, read once per operation. nil when it can't be read or GitHub cut its tree short
+// tree fetches and caches a repository's default branch tree, returning nil if unreadable or truncated.
 func (g *github) tree(ctx context.Context, repo string) *tree {
 	g.mu.Lock()
 	t, seen := g.trees[repo]
@@ -490,7 +488,7 @@ func (g *github) readTree(ctx context.Context, repo string) *tree {
 	return &tree{branch: branch, entries: data.Tree}
 }
 
-// Tree the repository's default branch was at when its tree was read, empty when it wasn't
+// revision returns the cached default-branch tree SHA for repo.
 func (g *github) revision(ctx context.Context, repo string) string {
 	g.tree(ctx, repo)
 	g.mu.Lock()
@@ -498,7 +496,7 @@ func (g *github) revision(ctx context.Context, repo string) string {
 	return g.revisions[repo]
 }
 
-// Bytes of one file of a repository: from raw.githubusercontent.com at a pinned revision when it answers, otherwise from the contents API
+// bytes fetches a file from raw.githubusercontent.com when pinned, falling back to the GitHub contents API.
 func (g *github) bytes(ctx context.Context, repo, path, ref string) ([]byte, bool) {
 	g.mu.Lock()
 	raw := ref != "" && !g.rawUnusable
@@ -527,7 +525,7 @@ func (g *github) bytes(ctx context.Context, repo, path, ref string) ([]byte, boo
 	return resp.body, true
 }
 
-// Text of one file of a repository, false when it is missing or not UTF-8
+// text fetches a file and returns its contents if valid UTF-8.
 func (g *github) text(ctx context.Context, repo, path, ref string) (string, bool) {
 	data, ok := g.bytes(ctx, repo, path, ref)
 	if !ok || !utf8.Valid(data) {
@@ -536,7 +534,7 @@ func (g *github) text(ctx context.Context, repo, path, ref string) (string, bool
 	return string(data), true
 }
 
-// Path with each part escaped for a URL, the slashes kept
+// escapePath URL-escapes each path segment while preserving slashes.
 func escapePath(p string) string {
 	parts := strings.Split(p, "/")
 	for i, part := range parts {
@@ -545,7 +543,7 @@ func escapePath(p string) string {
 	return strings.Join(parts, "/")
 }
 
-// Category of each skill a repository's skills.sh.json groups, the first grouping winning. nil when it has none
+// grouped loads category mappings from a repo's skills.sh.json, keeping the first group per skill.
 func (g *github) grouped(ctx context.Context, repo string) map[string]string {
 	g.mu.Lock()
 	m, seen := g.groupings[repo]
@@ -584,12 +582,12 @@ func (g *github) grouped(ctx context.Context, repo string) map[string]string {
 	return m
 }
 
-// Key of a tap's listing in the index cache
+// tapKey returns the index cache key for a tap.
 func tapKey(repo, path, bucket string) string {
 	return strings.NewReplacer("/", "_", " ", "_").Replace(repo + "_" + path + "_" + bucket)
 }
 
-// Skills in the folders of a repository's path, each read from its SKILL.md and given its category; cached
+// list fetches and caches skill metadata under path in repo.
 func (g *github) list(ctx context.Context, repo, path, bucket string) []Meta {
 	key := tapKey(repo, path, bucket)
 	var cached []Meta
@@ -632,7 +630,7 @@ func (g *github) list(ctx context.Context, repo, path, bucket string) []Meta {
 	return out
 }
 
-// Skills of the repositories every GitHub search covers, tap by tap, each read from its SKILL.md. Whole is false when a tap did not answer
+// tapsCatalog lists skills across all configured taps; whole is false if any tap failed.
 func tapsCatalog(ctx context.Context, g *github, taps []tap) (results []Meta, whole bool) {
 	whole = true
 	for _, t := range taps {
@@ -645,7 +643,7 @@ func tapsCatalog(ctx context.Context, g *github, taps []tap) (results []Meta, wh
 	return dedupe(results), whole
 }
 
-// What a skill's SKILL.md says of it, nil when it has none
+// inspect fetches and parses SKILL.md metadata for identifier.
 func (g *github) inspect(ctx context.Context, identifier string) *Meta {
 	repo, path, ok := splitRepo(identifier)
 	if !ok {
@@ -682,7 +680,7 @@ func (g *github) inspect(ctx context.Context, identifier string) *Meta {
 		Path: path, Tags: tags, Extra: extra}
 }
 
-// Texts of a YAML list, empty for anything else
+// tagsOf converts a YAML sequence to a string slice.
 func tagsOf(v any) []string {
 	list, _ := v.([]any)
 	out := []string{}
@@ -692,8 +690,7 @@ func tagsOf(v any) []string {
 	return out
 }
 
-// A skill's folder at the tree its default branch was read at: SKILL.md, then every file of the folder, or the files SKILL.md names when
-// the tree can't be read. nil when SKILL.md is missing or the folder holds an unsafe path or a linked file it names
+// fetch downloads SKILL.md and supporting files for a GitHub skill, returning nil on missing SKILL.md or unsafe paths/symlinks.
 func (g *github) fetch(ctx context.Context, identifier string) *Bundle {
 	repo, path, ok := splitRepo(identifier)
 	if !ok {
@@ -743,7 +740,7 @@ func (g *github) fetch(ctx context.Context, identifier string) *Bundle {
 	return bundle
 }
 
-// Adds one supporting file to the bundle, false with a warning when it can't be fetched
+// support fetches a supporting file into bundle, logging a warning if unavailable.
 func (g *github) support(ctx context.Context, repo, path, rel string, bundle *Bundle, ref string) bool {
 	data, ok := g.bytes(ctx, repo, path, ref)
 	if !ok {
@@ -754,8 +751,8 @@ func (g *github) support(ctx context.Context, repo, path, rel string, bundle *Bu
 	return true
 }
 
-// Every file of the skill's folder in the tree into the bundle. Complete false when one could not be fetched, ok false for an unsafe path
-// or a file SKILL.md names that is a link
+// collect downloads all regular files under dir from the repo tree;
+// returns (complete, ok) where ok is false on unsafe paths or symlinked references.
 func (g *github) collect(ctx context.Context, repo, dir string, entries []treeEntry, ref string, named map[string]bool, bundle *Bundle) (bool, bool) {
 	prefix := ""
 	if dir != "" {
@@ -794,7 +791,7 @@ func (g *github) collect(ctx context.Context, repo, dir string, entries []treeEn
 	return complete, true
 }
 
-// Identifier of the skill of the name anywhere in a repository's tree, or of its one skills folder in a usual place
+// findSkill locates a skill directory by name in a repository tree or standard skills directory.
 func (g *github) findSkill(ctx context.Context, repo, name string) string {
 	t := g.tree(ctx, repo)
 	if t == nil {
@@ -817,7 +814,7 @@ func (g *github) findSkill(ctx context.Context, repo, name string) string {
 	return ""
 }
 
-// Identifier of a repository that is one skill, its only SKILL.md at its root
+// rootSkill returns "<repo>/" if the repository contains a single root SKILL.md.
 func (g *github) rootSkill(ctx context.Context, repo string) string {
 	t := g.tree(ctx, repo)
 	if t == nil {
@@ -835,7 +832,7 @@ func (g *github) rootSkill(ctx context.Context, repo string) string {
 	return ""
 }
 
-// The GitHub repositories of skills: the hub's default ones and the user's taps
+// githubSource searches and fetches skills from configured GitHub taps.
 type githubSource struct {
 	r    *run
 	taps []tap

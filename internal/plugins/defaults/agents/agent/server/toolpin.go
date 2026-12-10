@@ -23,50 +23,45 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/toolsearch"
 )
 
-// Key of a session's model settings holding what its tool pin was folded against in the process that stored it, and what tool search kept
-// beside the pinned tool_search
+// toolPinKey stores per-session tool pin metadata and tool_search state in ModelConfig.
 const toolPinKey = "_tool_pin"
 
-// Tool definitions a session's requests are pinned to, so the prefix the provider caches stays the same between turns
+// toolPin holds the pinned tool definitions for a session to keep the provider prompt cache prefix stable across turns.
 type toolPin struct {
-	// Session the pin is of. A compression that continued the conversation in a new session has the tools taken whole there
+	// Owning session (compressed continuations start fresh without pinning old tools).
 	session string
-	// Code that built the definitions, and the delegation method of the session they were built for
+	// Build signature and delegation backend active when these definitions were created.
 	version, backend string
-	// The tools in the order the requests carry them, each with what the model is sent of it
+	// Ordered tool entries matching the request wire order.
 	tools []pinTool
-	// The pin as the store keeps it, nil while no copy in the store is known to be this one
+	// Last persisted JSON blob, or nil if unpersisted/dirty.
 	raw []byte
-	// The tools host and the session's settings at the newest fold of the pin in this process, and at the fold before it, before which the
-	// build the newest fold took its tools from could not have started. nil where none is known
+	// Host and selection marks from the current and previous folds in this process.
 	now, before *pinMark
-	// Times the tools of the session's profile were loaded again from scratch, as the newest fold read it
+	// Tool reload counter for the profile recorded at the latest fold.
 	reloads uint64
 }
 
-// One tool of a pin: its name and what the model is sent of it, byte for byte
+// pinTool stores one pinned tool name and its exact serialized JSON schema.
 type pinTool struct {
 	name string
 	raw  json.RawMessage
 }
 
-// What the tools host and a session's settings were at one fold of its pin
+// pinMark snapshots the tool registry generation and permitted tool selection at one fold.
 type pinMark struct {
-	// Generation of the tools host
 	Generation uint64 `json:"generation"`
-	// Mark of the tools the session's settings let it have
-	Selection string `json:"selection"`
+	Selection  string `json:"selection"`
 }
 
-// A pin as the store keeps it: the code that built it, its tools, and the delegation method of the session they were built for
+// pinStored is the serialized tool pin saved in the session store.
 type pinStored struct {
 	Version string            `json:"version"`
 	Tools   []json.RawMessage `json:"tools"`
 	Backend string            `json:"delegation_backend,omitempty"`
 }
 
-// What a session's model settings keep beside its pin: the pin they belong to by its hash, the process that stored it with the marks of
-// its two newest folds and the reload count there, and what tool search kept for the pinned tool_search
+// pinRecord is the ModelConfig metadata stored alongside a tool pin.
 type pinRecord struct {
 	Pin     string   `json:"pin"`
 	Process string   `json:"process,omitempty"`
@@ -76,8 +71,7 @@ type pinRecord struct {
 	Search  string   `json:"search,omitempty"`
 }
 
-// Code a pin is built by: the commit of the build, otherwise its version. A build of changes not committed, or one that names neither, is
-// told apart by its program file as well, as two such builds may define any tool differently
+// pinVersion returns a build identifier (commit/version plus binary size and mtime if modified or unversioned).
 func pinVersion() string {
 	build := install.Running()
 	version := cmp.Or(build.Commit, build.Version)
@@ -95,9 +89,7 @@ func pinVersion() string {
 	return fmt.Sprintf("%s+%d.%d", version, info.Size(), info.ModTime().UnixNano())
 }
 
-// The tools a session's requests carry next, folded from those they carry and those built now without moving a byte already sent: in the
-// order sent, each tool a fresh one has the name of or that stays keeps its place and the bytes sent, then each fresh tool not sent yet in
-// the order built, those held back left out
+// merge folds fresh tools onto current without reordering or altering already-sent definitions, excluding held tools.
 func merge(current, fresh []pinTool, stays func(name string) bool, held map[string]bool) []pinTool {
 	built := make(map[string]bool, len(fresh))
 	for _, tool := range fresh {
@@ -118,15 +110,8 @@ func merge(current, fresh []pinTool, stays func(name string) bool, held map[stri
 	return out
 }
 
-// Folds the tools the turn's assembly offers onto those the session's requests carry, so the tools array that heads every request keeps
-// its bytes from turn to turn and the provider's prompt cache holds, and stores the pin when it changed. A tool already sent keeps its
-// place and the bytes sent while it is built now or is still one the session's settings let it have, whatever its check says; one no
-// registrant has any more, or that the settings took away, leaves; a tool new to the session comes last, unless it can be new only
-// because its check lets it run since, as neither the tools host nor the session's settings moved. The session's first turn in this run
-// restores the pin the store keeps: one of the same code keeps its bytes, one of other code takes each tool as made now, and the tools of
-// tool search stay only in the process that pinned them. The tools are taken whole, and pinned so, while nothing is pinned, once the
-// profile's tools were loaded again from scratch, once the session's delegation method changed and once its conversation went on in a new
-// session. The assembly is left with the tools the requests carry, and whether that differs from what it was built with is returned
+// restorePin merges assembly onto the session's pinned tool definitions (restoring from store on first turn) so the tool prefix stays
+// byte-stable for provider prompt caching, then persists updates and refits assembly. Returns whether the final definitions changed.
 func (a *Agent) restorePin(ctx context.Context, r *run, store sessions.Store, env *tools.Env, assembly *tools.Assembly) bool {
 	id := r.sessionID()
 	fresh := pinToolsOf(assembly.Definitions)
@@ -149,8 +134,7 @@ func (a *Agent) restorePin(ctx context.Context, r *run, store sessions.Store, en
 	r.mu.Lock()
 	pin := r.pin
 	r.mu.Unlock()
-	// What the requests carried before the fold, nil when the tools are taken whole. And, for a restored pin, the bytes of the tool_search
-	// it holds and the text tool search kept for them
+	// Prior carried tools (nil when rebuilding from scratch), plus restored tool_search schema/text if applicable.
 	var base []pinTool
 	var searchRaw json.RawMessage
 	var searchKept string
@@ -177,7 +161,7 @@ func (a *Agent) restorePin(ctx context.Context, r *run, store sessions.Store, en
 		if here {
 			before = record.Before
 		}
-		// The tools of tool search are carried only where the pin was made, as the same conversation
+		// Bridged tool_search tools stay pinned only in the process that pinned them.
 		carries := func(name string) bool { return stays(name) && (here || !toolsearch.Bridge(name)) }
 		merged = merge(base, fresh, carries, a.pinHeld(before, mark))
 		if record != nil {
@@ -194,7 +178,7 @@ func (a *Agent) restorePin(ctx context.Context, r *run, store sessions.Store, en
 	}
 	next.tools = merged
 	changed := !samePin(merged, fresh)
-	// The text tool search kept for the tool_search of a restored pin stays with it while the requests carry it as pinned
+	// Keep restored tool_search state only if its schema remained intact.
 	restored := ""
 	if at := slices.IndexFunc(merged, func(tool pinTool) bool { return tool.name == tools.SearchTool }); at >= 0 && searchKept != "" &&
 		bytes.Equal(merged[at].raw, searchRaw) {
@@ -202,7 +186,7 @@ func (a *Agent) restorePin(ctx context.Context, r *run, store sessions.Store, en
 	}
 	r.mu.Lock()
 	if r.pin != pin {
-		// The pin was dropped while the fold ran, as a compaction asks, so the next turn takes the tools whole
+		// Pin was cleared mid-fold (e.g. compaction): refit assembly for this turn, then let the next turn rebuild from scratch.
 		r.mu.Unlock()
 		if changed {
 			a.tools.Refit(env, assembly, pinDefinitions(merged))
@@ -228,8 +212,7 @@ func (a *Agent) restorePin(ctx context.Context, r *run, store sessions.Store, en
 	return changed
 }
 
-// Has the session's next turn take the tools it is offered whole and pin them, as once its context was compacted, when the provider's
-// prompt cache no longer holds what its requests carried: the pin is dropped here and in the store
+// refreshPin clears the tool pin locally and in the store so the next turn rebuilds full definitions (e.g. after compaction).
 func (a *Agent) refreshPin(ctx context.Context, r *run, store sessions.Store) {
 	id := r.sessionID()
 	r.mu.Lock()
@@ -238,19 +221,19 @@ func (a *Agent) refreshPin(ctx context.Context, r *run, store sessions.Store) {
 	dropPin(ctx, store, id)
 }
 
-// Drops the session's pin from the store, with what its model settings keep beside it
+// dropPin removes the stored tool pin and its ModelConfig metadata.
 func dropPin(ctx context.Context, store sessions.Store, id string) {
-	// The pin is dropped though the work that asked for it was stopped since
+	// Clear the pin even if the requesting turn was cancelled.
 	ctx = context.WithoutCancel(ctx)
 	if err := store.PinTools(ctx, id, nil); err != nil {
-		log.Warn().Str("session", id).Err(err).Msg("Could not drop the session's tool pin")
+		log.Warn().Str("session", id).Err(err).Msg("Failed to clear session tool pin")
 	}
 	if err := store.Update(ctx, id, sessions.Change{ModelConfig: map[string]any{toolPinKey: nil}}); err != nil {
-		log.Warn().Str("session", id).Err(err).Msg("Could not drop what the session's tool pin was made against")
+		log.Warn().Str("session", id).Err(err).Msg("Failed to clear tool pin metadata")
 	}
 }
 
-// Names of the tools the session's requests carry, in the order they carry them, none before a turn of this run pinned them
+// pinnedTools returns the ordered names of currently pinned tools for r, or nil before pinning.
 func (a *Agent) pinnedTools(r *run) []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -264,8 +247,7 @@ func (a *Agent) pinnedTools(r *run) []string {
 	return names
 }
 
-// Fits the assembly a view of the session's context made to the tools the session's requests carry, without storing anything: those of its
-// pin in their order and as sent, before a turn of this run the pin the store keeps as stored, and the assembly as made while there is none
+// pinnedView refits assembly to the currently pinned or stored tool definitions without mutating the pin.
 func (a *Agent) pinnedView(ctx context.Context, r *run, store sessions.Store, env *tools.Env, assembly *tools.Assembly) {
 	id := r.sessionID()
 	r.mu.Lock()
@@ -288,15 +270,12 @@ func (a *Agent) pinnedView(ctx context.Context, r *run, store sessions.Store, en
 	a.tools.Refit(env, assembly, pinDefinitions(carried))
 }
 
-// Tools the session's settings let its requests carry whatever their checks say now, by name: what its place gets of its profile's tools
-// less those turned off, less what the coding focus or a subagent's task leaves out, as the turn's own offer leaves them out, and the tools
-// of tool search, which the assembly adds past that offer
+// pinPermitted returns all policy-permitted tools (plus bridged tool_search tools) regardless of runtime availability checks.
 func (a *Agent) pinPermitted(ctx context.Context, r *run, store sessions.Store, env *tools.Env) map[string]tools.Def {
 	c := r.subagent()
 	surface := env.Platform
 	if c != nil {
-		// A subagent's tools see the surface of the session that delegated, while the coding posture is the one of its own session. Where
-		// its record can't be read, the surface its tools see stands in
+		// Subagents evaluate tools against the delegating interface while focus follows the child session, falling back if unreadable.
 		if session, err := store.Get(ctx, r.sessionID()); err == nil {
 			surface = platformOf(session)
 		}
@@ -312,8 +291,7 @@ func (a *Agent) pinPermitted(ctx context.Context, r *run, store sessions.Store, 
 	return out
 }
 
-// Names a fold holds back: every tool registered while neither the tools host nor the session's settings moved since the fold before the
-// build the pin's tools came from, as a tool can then be new only because its check lets it run since. None otherwise
+// pinHeld returns tools that should be held back from adding because neither the registry nor settings changed since the prior fold.
 func (a *Agent) pinHeld(before, now *pinMark) map[string]bool {
 	if before == nil || now == nil || *before != *now {
 		return nil
@@ -321,19 +299,19 @@ func (a *Agent) pinHeld(before, now *pinMark) map[string]bool {
 	return a.tools.Registered()
 }
 
-// Mark of the tools the session's settings let it have, the same whatever order they come in
+// pinSelection hashes the sorted list of permitted tool names for change detection.
 func pinSelection(permitted map[string]tools.Def) string {
 	sum := sha256.Sum256([]byte(strings.Join(slices.Sorted(maps.Keys(permitted)), "\x00")))
 	return hex.EncodeToString(sum[:])
 }
 
-// Hash a session's model settings name its pin by
+// pinHash returns the SHA-256 hex digest of raw pinned bytes.
 func pinHash(raw []byte) string {
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])
 }
 
-// The definitions as a pin holds them, each with its name and its bytes. One that can't be written as JSON or names no tool is left out
+// pinToolsOf extracts named JSON tool schemas from definitions, skipping invalid entries.
 func pinToolsOf(definitions []map[string]any) []pinTool {
 	out := make([]pinTool, 0, len(definitions))
 	for _, definition := range definitions {
@@ -348,7 +326,7 @@ func pinToolsOf(definitions []map[string]any) []pinTool {
 	return out
 }
 
-// One tool of a pin from the bytes of its definition, false for bytes that are no definition naming a tool
+// pinToolOf decodes one serialized tool schema into a pinTool, returning false if invalid or unnamed.
 func pinToolOf(raw json.RawMessage) (pinTool, bool) {
 	var definition struct {
 		Function struct {
@@ -361,7 +339,7 @@ func pinToolOf(raw json.RawMessage) (pinTool, bool) {
 	return pinTool{name: definition.Function.Name, raw: raw}, true
 }
 
-// What the model is sent of the tools, each a copy of its own read from its bytes
+// pinDefinitions deserializes pinned tools back into definition maps.
 func pinDefinitions(pinned []pinTool) []map[string]any {
 	out := make([]map[string]any, 0, len(pinned))
 	for _, tool := range pinned {
@@ -373,12 +351,12 @@ func pinDefinitions(pinned []pinTool) []map[string]any {
 	return out
 }
 
-// Whether both carry the same tools in the same order, byte for byte
+// samePin reports whether two pinned tool slices have identical names, order, and bytes.
 func samePin(a, b []pinTool) bool {
 	return slices.EqualFunc(a, b, func(x, y pinTool) bool { return x.name == y.name && bytes.Equal(x.raw, y.raw) })
 }
 
-// What the model is sent of the tool for the session now, as an assembly makes it, false when it can't be written
+// pinDefinition renders and marshals a single tool definition for env.
 func pinDefinition(def tools.Def, env *tools.Env) (json.RawMessage, bool) {
 	definitions := tools.Definitions([]tools.Def{def}, env)
 	if len(definitions) == 0 {
@@ -388,11 +366,11 @@ func pinDefinition(def tools.Def, env *tools.Env) (json.RawMessage, bool) {
 	return raw, err == nil
 }
 
-// The pin the store keeps for the session with its bytes, the pin nil when the store keeps none it can be read as
+// storedPinOf loads and decodes the persisted tool pin for session id, returning nil if missing or invalid.
 func storedPinOf(ctx context.Context, store sessions.Store, id string) (*pinStored, []byte) {
 	raw, err := store.PinnedTools(ctx, id)
 	if err != nil {
-		log.Debug().Str("session", id).Err(err).Msg("Could not read the session's tool pin")
+		log.Debug().Str("session", id).Err(err).Msg("Failed to read session tool pin")
 		return nil, nil
 	}
 	var saved pinStored
@@ -402,7 +380,7 @@ func storedPinOf(ctx context.Context, store sessions.Store, id string) (*pinStor
 	return &saved, raw
 }
 
-// What the session's model settings keep beside its pin of these bytes, nil when they keep nothing for it
+// pinRecordOf loads the ModelConfig pin metadata matching raw's hash, or nil if absent or mismatched.
 func pinRecordOf(ctx context.Context, store sessions.Store, id string, raw []byte) *pinRecord {
 	if len(raw) == 0 {
 		return nil
@@ -420,9 +398,7 @@ func pinRecordOf(ctx context.Context, store sessions.Store, id string, raw []byt
 	return &record
 }
 
-// The tools of a stored pin as this build carries them: a pin of the same code keeps every byte. One of other code takes each tool as this
-// turn built it, one it did not build as its registrant makes it for the session now while the session's settings let it have it, and
-// any other as stored, which the fold lets go
+// pinnedOf converts a stored pin into pinTools for this build, keeping schemas byte-identical on matching builds and refreshing otherwise.
 func pinnedOf(saved *pinStored, same bool, built map[string]pinTool, permitted map[string]tools.Def, env *tools.Env) []pinTool {
 	out := make([]pinTool, 0, len(saved.Tools))
 	for _, raw := range saved.Tools {
@@ -447,8 +423,7 @@ func pinnedOf(saved *pinStored, same bool, built map[string]pinTool, permitted m
 	return out
 }
 
-// The tools with each one this turn did not build that runs code left out while none of them runs commands, as a session is offered a
-// tool that runs code only beside one that runs commands
+// gatedPin removes stale code-execution tools carried from prior turns if no command-running tool remains in merged.
 func gatedPin(merged []pinTool, built map[string]pinTool, defs map[string]tools.Def) []pinTool {
 	if slices.ContainsFunc(merged, func(tool pinTool) bool { return defs[tool.name].Runs == tools.RunsCommands }) {
 		return merged
@@ -459,8 +434,7 @@ func gatedPin(merged []pinTool, built map[string]pinTool, defs map[string]tools.
 	})
 }
 
-// A fold that let a tool of the requests go moved the tools array already, so each tool left whose definition the session's state makes,
-// such as one that lists the other tools, takes it as made now: as this turn built it, otherwise as its registrant makes it now
+// refreshedPin updates dynamic tool schemas (e.g. tools listing other tools) if any tool was dropped during merging.
 func refreshedPin(merged, base []pinTool, built map[string]pinTool, defs map[string]tools.Def, env *tools.Env) []pinTool {
 	left := make(map[string]bool, len(merged))
 	for _, tool := range merged {
@@ -483,8 +457,7 @@ func refreshedPin(merged, base []pinTool, built map[string]pinTool, defs map[str
 	return merged
 }
 
-// Stores the pin with what its fold read beside it in the session's model settings, unless the store holds it already. A pin the store
-// did not take is stored at the next fold
+// storePin persists the updated tool pin and its ModelConfig metadata unless unchanged.
 func (a *Agent) storePin(ctx context.Context, store sessions.Store, r *run, pin *toolPin, search string) {
 	stored := pinStored{Version: pin.version, Tools: make([]json.RawMessage, len(pin.tools)), Backend: pin.backend}
 	for i, tool := range pin.tools {
@@ -492,7 +465,7 @@ func (a *Agent) storePin(ctx context.Context, store sessions.Store, r *run, pin 
 	}
 	raw, err := json.Marshal(stored)
 	if err != nil {
-		log.Warn().Str("session", pin.session).Err(err).Msg("Could not write the session's tool pin")
+		log.Warn().Str("session", pin.session).Err(err).Msg("Failed to marshal session tool pin")
 		return
 	}
 	r.mu.Lock()
@@ -501,13 +474,13 @@ func (a *Agent) storePin(ctx context.Context, store sessions.Store, r *run, pin 
 	if held {
 		return
 	}
-	// The pin is stored though the turn it was folded for was stopped since
+	// Persist the pin even if the triggering turn was cancelled.
 	ctx = context.WithoutCancel(ctx)
 	if err := store.PinTools(ctx, pin.session, raw); err != nil {
-		log.Warn().Str("session", pin.session).Err(err).Msg("Could not store the session's tool pin")
+		log.Warn().Str("session", pin.session).Err(err).Msg("Failed to store session tool pin")
 		return
 	}
-	// A compaction that dropped the pin while it was stored has the next turn take the tools whole, so the store drops it again
+	// Clear the stored pin again if compaction invalidated r.pin during the write.
 	dropped := func() bool {
 		r.mu.Lock()
 		defer r.mu.Unlock()
@@ -520,16 +493,15 @@ func (a *Agent) storePin(ctx context.Context, store sessions.Store, r *run, pin 
 	}
 	record := pinRecord{Pin: pinHash(raw), Process: a.processKey(), Now: pin.now, Before: pin.before, Reloads: pin.reloads, Search: search}
 	if err := store.Update(ctx, pin.session, sessions.Change{ModelConfig: map[string]any{toolPinKey: record}}); err != nil {
-		log.Warn().Str("session", pin.session).Err(err).Msg("Could not record what the session's tool pin was made against")
+		log.Warn().Str("session", pin.session).Err(err).Msg("Failed to save tool pin metadata")
 	}
 	if dropped() {
 		dropPin(ctx, store, pin.session)
 	}
 }
 
-// Whether the session's calls of delegate_task wait for their subagents inside the call: as the delegate_task its requests carry tells the
-// model, so the delivery a call gets is the one the model read however the settings or the surface changed since the requests first
-// carried it. A one-shot run always waits, and a session whose requests carry no delegate_task waits as its settings say
+// joinsCarried reports whether delegate_task joins subagents synchronously based on the pinned schema carried in requests,
+// ensuring delivery semantics match what the model read even if settings or interface changed mid-session.
 func (a *Agent) joinsCarried(r *run, env *tools.Env) bool {
 	if env == nil || env.OneShot || r == nil {
 		return joins(env)
@@ -554,12 +526,12 @@ func (a *Agent) joinsCarried(r *run, env *tools.Env) bool {
 		if json.Unmarshal(tool.raw, &definition) != nil {
 			break
 		}
-		// The delegate_task of a session that waits for its subagents offers none of the live controls
+		// Synchronous delegate_task schema omits live control parameters such as "action".
 		_, controls := definition.Function.Parameters.Properties["action"]
 		return !controls
 	}
 	return joins(env)
 }
 
-// Name of the tool that starts subagents
+// delegateName is the name of the subagent delegation tool.
 const delegateName = "delegate_task"

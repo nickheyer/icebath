@@ -19,13 +19,12 @@ func Register(host *uninstall.Uninstall, va *vault.Vault) {
 	host.Register(left{vault: va})
 }
 
-// Leftovers returns the key each profile's vault stores in this computer's keychain, which outlives the profile folder. Each is removed
-// with its profile's data.
+// Leftovers returns per-profile vault keychain entries that outlive profile directories.
 func (l left) Leftovers(_ context.Context, cfg *config.Config) []uninstall.Leftover {
 	names, err := profile.Names(cfg)
 	if err != nil {
-		log.Warn().Err(err).Msg("The profiles could not be listed to find their vault keys for an uninstall")
-		return []uninstall.Leftover{{Title: "Vault keychain keys", Part: uninstall.Data, Kept: "The profile list could not be read."}}
+		log.Warn().Err(err).Msg("Failed to list profiles while checking for vault keychain entries")
+		return []uninstall.Leftover{{Title: "Vault keychain keys", Part: uninstall.Data, Kept: "Failed to read profile list."}}
 	}
 	var out []uninstall.Leftover
 	for _, name := range names {

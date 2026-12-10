@@ -10,13 +10,12 @@ import (
 	"strings"
 )
 
-// How a program of the system's own packages is installed on this computer: the package manager that installs it and the name of the
-// package there
+// Installer pairs a system package manager with its package name.
 type Installer struct {
 	Manager, Package string
 }
 
-// Words each package manager installs a package with, asking nothing, the package last
+// Non-interactive install command prefixes for each package manager.
 var installWords = map[string][]string{
 	"apt-get": {"apt-get", "install", "-y"},
 	"dnf":     {"dnf", "install", "-y"},
@@ -32,11 +31,10 @@ var installWords = map[string][]string{
 	"choco":   {"choco", "install", "-y"},
 }
 
-// Package managers that install for the whole computer, so a user who is not root runs them through sudo
+// System-wide package managers that require root privileges.
 var rootManagers = []string{"apt-get", "dnf", "yum", "zypper", "pacman", "apk", "port"}
 
-// Package managers of this system whose program is on the search path, the one that installs its programs first: pkg in Termux,
-// Homebrew then MacPorts on macOS, winget, Scoop then Chocolatey on Windows, the distribution's own on Linux by what os-release says of it
+// Managers returns available package managers on PATH in platform preference order.
 func Managers() []string {
 	var candidates []string
 	switch {
@@ -58,8 +56,7 @@ func Managers() []string {
 	return found
 }
 
-// Package managers to look for on this Linux, by the distribution and the ones it is like that os-release names. Every one in turn when it
-// names none known
+// distributionManagers returns candidate package managers based on /etc/os-release ID and ID_LIKE.
 func distributionManagers() []string {
 	names := map[string]bool{}
 	for _, path := range []string{"/etc/os-release", "/usr/lib/os-release"} {
@@ -97,7 +94,7 @@ func distributionManagers() []string {
 	return []string{"apt-get", "dnf", "yum", "zypper", "pacman", "apk"}
 }
 
-// The first package manager of this system that has the package, under the name each manager gives it. false when none of them does
+// Installs selects the first available package manager present in names.
 func Installs(names map[string]string) (Installer, bool) {
 	for _, manager := range Managers() {
 		if name := names[manager]; name != "" {
@@ -107,17 +104,17 @@ func Installs(names map[string]string) (Installer, bool) {
 	return Installer{}, false
 }
 
-// Words of the install, asking nothing, without sudo
+// Args returns the non-interactive install command arguments without sudo.
 func (i Installer) Args() []string {
 	return append(slices.Clone(installWords[i.Manager]), i.Package)
 }
 
-// Whether the manager installs for the whole computer and the user is not root, so it runs through sudo
+// Root reports whether running this installer requires sudo.
 func (i Installer) Root() bool {
 	return slices.Contains(rootManagers, i.Manager) && os.Geteuid() != 0
 }
 
-// The command a user types to install the package, sudo before it where they need it
+// Command returns the full install command string, prefixed with sudo when needed.
 func (i Installer) Command() string {
 	words := i.Args()
 	if i.Root() {

@@ -13,7 +13,7 @@ func Register(cfg *config.Config) {
 		About:  "Image generation through your Meta account",
 		Order:  80,
 		Settings: []config.Setting{
-			{Key: Model, Title: "Model", About: "Meta image model.", Help: "Leave empty to use the first image model that Meta lists.", Default: "",
+			{Key: Model, Title: "Model", About: "Meta image model.", Help: "Leave empty to use the first image model listed by Meta.", Default: "",
 				Empty: true, Env: []string{"META_IMAGE_MODEL"}, Picks: generationconfig.ImageModelOf(Name)},
 		},
 	}})

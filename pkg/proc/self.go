@@ -2,18 +2,17 @@ package proc
 
 import "os"
 
-// Self lists the figures the system reports about this process. Each field is -1 where the system does not report it
+// Self contains OS resource metrics for the current process, using -1 for unavailable fields.
 type Self struct {
-	// Memory resident now, the anonymous part of it that no file backs, and the most memory ever resident, in bytes
+	// Current resident set size, anonymous RSS, and peak RSS in bytes.
 	Resident, Anonymous, Peak int64
-	// Files, sockets, pipes and other descriptors or handles open now
+	// Count of currently open file descriptors or OS handles.
 	Files int64
-	// Seconds of processor time spent running the process's own code and spent by the system working for it
+	// User and kernel CPU time consumed in seconds.
 	User, System float64
 }
 
-// CPU returns the seconds of processor time the process used in user and system mode together, or -1 when the system does not report
-// either one
+// CPU returns total user and system CPU time in seconds, or -1 if either is unavailable.
 func (s Self) CPU() float64 {
 	if s.User < 0 || s.System < 0 {
 		return -1
@@ -21,14 +20,12 @@ func (s Self) CPU() float64 {
 	return s.User + s.System
 }
 
-// unknown returns a Self with every field unknown
+// unknown returns a Self with all fields initialized to -1.
 func unknown() Self {
 	return Self{Resident: -1, Anonymous: -1, Peak: -1, Files: -1, User: -1, System: -1}
 }
 
-// openIn counts the descriptors this process has open from a folder with one name for each, or returns -1 when the folder can't be read.
-// The listing opens a descriptor for the folder, and the count leaves that descriptor out. It reads only the names, because stat fails on
-// some descriptors, kqueues among them
+// openIn counts entries in a /proc/self/fd or /dev/fd directory, excluding the directory's own descriptor.
 func openIn(dir string) int64 {
 	folder, err := os.Open(dir)
 	if err != nil {

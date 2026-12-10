@@ -4,10 +4,10 @@ import terminalconfig "github.com/nickheyer/icebath/v2/internal/terminal/config"
 
 const (
 	Key = terminalconfig.Key + ".local"
-	// Exported variables carry from one command to the next
+	// Preserve exported environment variables across commands.
 	Persistent = Key + ".persistent"
-	// Files sourced before commands run, in place of the usual ones
+	// Shell startup files sourced instead of default dotfiles.
 	InitFiles = Key + ".shell_init_files"
-	// Sources the usual profile and bashrc files when no init files are named
+	// Source ~/.profile, ~/.bash_profile, and ~/.bashrc when InitFiles is empty.
 	SourceBashrc = Key + ".auto_source_bashrc"
 )

@@ -14,18 +14,15 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/toolsearch"
 )
 
-// One entry of a tool_call as a call of its own carries it
+// batchEntry represents a single invocation inside a tool_call batch.
 type batchEntry struct {
 	Name      string          `json:"name"`
 	Arguments json.RawMessage `json:"arguments"`
 }
 
-// Expand splits each tool_call of a new reply that runs 2 to toolsearch.MostCalls entries into one tool_call per entry, in order, so each
-// entry is stored, approved, guarded and run as a call of its own. The first keeps the call's id and uid, each other one gets an id made
-// from the call's id, its arguments and its place, the same every time. A tool_call whose entries can't be read, that runs one entry or
-// more than the limit is kept whole, for the dispatcher to answer with its own message. Then every call whose id an earlier call of the
-// reply has is renamed with a _d suffix, the item half of a composite id kept. The calls the reply holds after the split, and the calls each
-// tool_call that was split became, by its id.
+// Expand splits any tool_call containing 2..toolsearch.MostCalls entries into individual ToolCalls so each is stored, approved, and run separately.
+// The first entry preserves the original ID and UID; subsequent entries get deterministic call_<hash> IDs, and duplicate IDs are disambiguated with _dN suffixes.
+// Invalid, single-entry, or over-limit batches are left unexpanded for the dispatcher to handle. Returns the expanded list and a map of split children by parent ID.
 func Expand(calls []*sessionsv1.ToolCall) ([]*sessionsv1.ToolCall, map[string][]*sessionsv1.ToolCall) {
 	expanded := make([]*sessionsv1.ToolCall, 0, len(calls))
 	split := map[string][]*sessionsv1.ToolCall{}
@@ -58,14 +55,13 @@ func Expand(calls []*sessionsv1.ToolCall) ([]*sessionsv1.ToolCall, map[string][]
 	return expanded, split
 }
 
-// Id of a call a split made, from the tool, what it is made of and its place: call_ and the first 12 hex digits of their SHA-256
+// batchID derives a deterministic call_<12-hex> ID from the tool name, serialized payload, and entry index.
 func batchID(tool, made string, index int) string {
 	sum := sha256.Sum256([]byte(tool + ":" + made + ":" + strconv.Itoa(index)))
 	return "call_" + hex.EncodeToString(sum[:])[:12]
 }
 
-// Id a call is paired with its result by: the part of a composite id before its bar, trimmed, the whole id trimmed when that part is
-// empty, and empty for a call with no id
+// pairingID returns the call-matching portion of a possibly composite "<call_id>|<item_id>" identifier.
 func pairingID(id string) string {
 	id = strings.TrimSpace(id)
 	if head, _, _ := strings.Cut(id, "|"); strings.TrimSpace(head) != "" {
@@ -74,8 +70,7 @@ func pairingID(id string) string {
 	return id
 }
 
-// Renames, in place, each call whose id an earlier call of the list has to the id with the first free _d suffix from 2, keeping the item
-// half of a composite id. A call with no id is left
+// distinctIDs deduplicates call IDs in place by appending _d2, _d3, ... before any "|<item>" suffix; empty IDs are left unchanged.
 func distinctIDs(calls []*sessionsv1.ToolCall) {
 	seen := map[string]bool{}
 	for _, call := range calls {

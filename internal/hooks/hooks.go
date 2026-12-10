@@ -1,5 +1,4 @@
-// Package hooks is the host of the agent's lifecycle hook points: the points defined once, the callbacks plugins and the user's shell hooks
-// set on them, and how a firing runs them, in order, each bounded by its time limit, the policy of its point deciding what a failure means
+// Package hooks defines the agent's lifecycle hook points and executes registered plugin and shell callbacks.
 package hooks
 
 import (
@@ -22,7 +21,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Hook points, by the names hooks are set on
+// Registered hook point names.
 const (
 	PreToolCall                     = "pre_tool_call"
 	PostToolCall                    = "post_tool_call"
@@ -78,22 +77,22 @@ const (
 	CronIncident                    = "on_cron_incident"
 )
 
-// How the callbacks of one point are run
+// Point defines execution policy for callbacks registered on a hook point.
 type Point struct {
 	Name string
-	// Callbacks are cut off past hooks.callback_timeout and left to finish on their own
+	// Whether callbacks time out after hooks.callback_timeout and continue in the background.
 	Bounded bool
-	// A callback that fails or runs out of time blocks what the point guards
+	// Whether callback failures or timeouts block the guarded action.
 	FailClosed bool
-	// Fired for each call of a tool, so a hook may name the tools it is for
+	// Whether the point fires per tool call and supports tool filtering.
 	Tool bool
-	// What it guards can be blocked by a hook's answer
+	// Whether a callback result can block the guarded action.
 	Blocking bool
-	// A shell command has no way to give the answer the point takes
+	// Whether shell hooks are unsupported for this point's return format.
 	NoShell bool
 }
 
-// Every point, by name
+// points maps hook point names to their execution policies.
 var points = func() map[string]Point {
 	bounded := []string{PostToolCall, TransformTerminalOutput, TransformToolResult, TransformLLMOutput, PreLLMCall, PostLLMCall, PreAPIRequest,
 		PostAPIRequest, APIRequestError, PreAuxiliaryCall, PostAuxiliaryCall, PreVerify, SessionStart, SessionEnd, PostGatewayAdmission, PreCommand,
@@ -114,32 +113,32 @@ var points = func() map[string]Point {
 	return out
 }()
 
-// Every point's name, sorted
+// Points returns all hook point names in sorted order.
 func Points() []string {
 	return slices.Sorted(maps.Keys(points))
 }
 
-// The point of the name, false for a name that is none
+// PointOf returns the Point policy for name, or false if unknown.
 func PointOf(name string) (Point, bool) {
 	point, ok := points[name]
 	return point, ok
 }
 
-// Schema of the payloads observers read, which every firing but a gateway platform event names
+// Schema is the telemetry schema version included in observer payloads (except gateway platform events).
 const Schema = "icebath.observer.v1"
 
-// What hooks a firing hands to its point's callbacks, one of the payload types of this package
+// Event is a hook payload emitted at a specific hook point.
 type Event interface {
-	// Name of the point it fires
+	// Point returns the hook point name.
 	Point() string
 }
 
-// Event naming the call a callback runs for, a second run of the callback for the same call skipped while the first still runs
+// called identifies events scoped to a call ID so concurrent runs for the same call are deduplicated.
 type called interface {
 	call() string
 }
 
-// Directives a callback answers with. A pre_command callback may also answer that it handled the command itself, or turn it into another
+// Standard callback action directives. pre_command also supports Handled and Rewrite.
 const (
 	Block    = "block"
 	Modify   = "modify"
@@ -149,54 +148,51 @@ const (
 	Rewrite  = "rewrite"
 )
 
-// What a callback hands back, nil for nothing
+// Result contains the optional directive and overrides returned by a hook callback.
 type Result struct {
-	// block, modify, approve or continue. Empty for none
+	// Directive such as block, modify, approve, or continue.
 	Action string
-	// Why it blocked, what approval it asks for, what the agent is sent back with, or what the user is told
+	// Reason, approval prompt, verification feedback, or user message.
 	Message string
-	// Arguments a modify puts over those of the call
+	// Tool argument overrides for modify actions.
 	Args map[string]any
-	// Name the answer to an approve is remembered under, the tool's name when empty
+	// Rule key for remembering approval decisions, defaulting to the tool name.
 	Rule string
-	// Text the turn's message carries to the model, for pre_llm_call
+	// Additional context injected into the pre_llm_call prompt.
 	Context string
-	// Text in place of what a transform point was given. nil leaves it
+	// Replacement text for transform points, or nil to keep the original.
 	Replace *string
-	// Fields a hook sets over those of the event, for the points that take them, such as the model, language and prompt of pre_transcription,
-	// or the command and args a rewrite of pre_command turns the command into
+	// Field overrides for points such as pre_transcription (model, language, prompt) or pre_command rewrites.
 	Set map[string]string
-	// How a failed request is to be treated, for transform_api_error_classification
+	// Error classification override for transform_api_error_classification.
 	Class *Classification
 }
 
-// One callback set on a point
+// Hook registers a single callback on a hook point.
 type Hook struct {
 	Point string
-	// What it is, as the log names it, such as shell_hook[pre_tool_call:./guard.sh]. One name for one callback, which its time limit and
-	// failures are tracked by
+	// Unique callback identifier used for logging, timeout suppression, and failure tracking.
 	Name string
-	// Plugin that set it, as the log names it when it hangs
+	// Owning plugin name reported in hang warnings.
 	Owner string
-	// On transform_llm_output: the reply is held back from the screen while it streams, only what the hook makes of it shown
+	// For transform_llm_output: buffers streamed output until the hook rewrites it.
 	Hold bool
 	Run  func(ctx context.Context, event Event) (*Result, error)
 }
 
 type Registrant interface {
-	// Callbacks the registrant sets on the points for the profile of the settings, such as those its config names
+	// Hooks returns the callbacks enabled for cfg.
 	Hooks(cfg *config.Config) []Hook
 }
 
-// Registrant whose hooks need the user's consent before they run, such as the user's shell hooks: given it for every hook the profile's
-// settings set, as a launch with --accept-hooks gives it
+// Consenter is implemented by registrants requiring user approval (such as via --accept-hooks) before running hooks.
 type Consenter interface {
 	Accept(ctx context.Context, cfg *config.Config) error
 }
 
 type Registry struct {
 	registrants []Registrant
-	// Host the registry is nested in, nil for the host's own
+	// Parent host for nested registries, or nil on the root host.
 	host *Hooks
 }
 
@@ -212,7 +208,7 @@ func (r *Registry) Hooks(cfg *config.Config) []Hook {
 	return hooks
 }
 
-// Takes consent for every hook of the profile from every registrant that asks for it
+// Accept grants consent for all configured hooks across registered Consenters.
 func (r *Registry) Accept(ctx context.Context, cfg *config.Config) error {
 	var errs []error
 	for _, registrant := range r.registrants {
@@ -225,13 +221,12 @@ func (r *Registry) Accept(ctx context.Context, cfg *config.Config) error {
 	return errors.Join(errs...)
 }
 
-// Host the registry is nested in, through which plugins fire hooks
+// Host returns the parent Hooks instance for a nested registry.
 func (r *Registry) Host() *Hooks {
 	return r.host
 }
 
-// Lets the registrants that keep work going past a firing finish it, such as posts of events still queued, last registered first, as
-// icebath exits
+// Close shuts down registered io.Closer registrants in reverse registration order.
 func (r *Registry) Close() error {
 	var errs []error
 	for _, registrant := range slices.Backward(r.registrants) {
@@ -242,25 +237,25 @@ func (r *Registry) Close() error {
 	return errors.Join(errs...)
 }
 
-// What runs the hooks: the callbacks set on a point, their time limits and failures as they ran so far
+// Hooks dispatches lifecycle events to registered callbacks with timeout, suppression, and error tracking.
 type Hooks struct {
 	Registry
 	mu sync.Mutex
-	// Callbacks that timed out, skipped until the time given
+	// Timed-out callbacks suppressed until the given deadline.
 	suppressed map[slot]time.Time
-	// Callbacks running now for one call each
+	// Currently executing callbacks keyed by point, name, and call ID.
 	running map[gate]*struct{}
-	// Runs of a callback that timed out and still run
+	// Timed-out callback invocations still running in the background.
 	abandoned map[slot]map[gate]bool
-	// Failures logged already, repeats of which go to the debug log
+	// Failures already logged at warning level so repeats log at debug.
 	reported map[failure]bool
 	streams  streams
 }
 
-// Callback of a point, as its time limit is tracked
+// slot identifies a callback on a specific hook point.
 type slot struct{ point, name string }
 
-// One call a callback runs for
+// gate deduplicates concurrent invocations of a callback for the same call ID.
 type gate struct {
 	slot
 	call  string
@@ -270,12 +265,12 @@ type gate struct {
 type failure struct{ point, name, kind, message string }
 
 const (
-	// How long a callback that timed out is skipped
+	// Duration to suppress a callback after it times out.
 	suppression = 60 * time.Second
-	// Runs of a timed out callback still going after which it is skipped as hung
+	// Maximum timed-out background goroutines allowed before treating a callback as hung.
 	maxAbandoned = 3
-	// What blocks a call whose pre_tool_call callback ran out of time
-	timeoutBlock = "A plugin hook on pre_tool_call ran out of time or is still running, so the call is blocked."
+	// Block reason used when a pre_tool_call callback times out or hangs.
+	timeoutBlock = "A plugin hook on pre_tool_call timed out or is still running, so the call is blocked."
 )
 
 func New(cfg *config.Config) *Hooks {
@@ -286,7 +281,7 @@ func New(cfg *config.Config) *Hooks {
 	return h
 }
 
-// Adds a registrant. A registry nested in the host reaches it through Host
+// Register adds a registrant and wires nested registries to this host.
 func (h *Hooks) Register(registrant Registrant) {
 	if nested, ok := registrant.(*Registry); ok {
 		nested.host = h
@@ -294,12 +289,12 @@ func (h *Hooks) Register(registrant Registrant) {
 	h.Registry.Register(registrant)
 }
 
-// Whether hooks run for the profile: never in safe mode, which leaves every plugin and hook out
+// off reports whether hooks are disabled (nil config or safe mode).
 func off(cfg *config.Config) bool {
 	return cfg == nil || cfg.GetBool(launchconfig.SafeMode)
 }
 
-// Callbacks set on the point for the profile, in the order they were registered
+// set returns active callbacks for point in registration order.
 func (h *Hooks) set(cfg *config.Config, point string) []Hook {
 	if h == nil || off(cfg) {
 		return nil
@@ -313,17 +308,17 @@ func (h *Hooks) set(cfg *config.Config, point string) []Hook {
 	return out
 }
 
-// Whether a callback is set on the point for the profile, so a caller builds a costly payload only when something reads it
+// Has reports whether at least one callback is registered on point.
 func (h *Hooks) Has(cfg *config.Config, point string) bool {
 	return len(h.set(cfg, point)) > 0
 }
 
-// Whether a callback rewrites the replies of the profile with the stream held back until it did
+// Holds reports whether any transform_llm_output callback buffers streamed output.
 func (h *Hooks) Holds(cfg *config.Config) bool {
 	return slices.ContainsFunc(h.set(cfg, TransformLLMOutput), func(hook Hook) bool { return hook.Hold })
 }
 
-// Takes consent for every hook the profile's settings set, as a launch with --accept-hooks gives it
+// Accept grants consent for all configured hooks unless safe mode is active.
 func (h *Hooks) Accept(ctx context.Context, cfg *config.Config) error {
 	if h == nil || off(cfg) {
 		return nil
@@ -331,21 +326,20 @@ func (h *Hooks) Accept(ctx context.Context, cfg *config.Config) error {
 	return h.Registry.Accept(ctx, cfg)
 }
 
-// Runs every callback of the event's point in turn and gives what they answered, in order
+// Fire executes all callbacks for event.Point() in registration order and returns their non-nil results.
 func (h *Hooks) Fire(ctx context.Context, cfg *config.Config, event Event) []Result {
 	results, _ := h.fire(ctx, cfg, event)
 	return results
 }
 
-// fire runs the point's callbacks, each with its own copy of the event, under the point's policy: a bounded point's callbacks stop at the
-// time limit, and a fail-closed point's failures and timeouts become blocks. It returns the results and the number of failed callbacks.
+// fire executes callbacks for event under the point's timeout and fail-closed policy, returning results and failure count.
 func (h *Hooks) fire(ctx context.Context, cfg *config.Config, event Event) ([]Result, int) {
 	hooks := h.set(cfg, event.Point())
 	if len(hooks) == 0 {
 		return nil, 0
 	}
 	point := points[event.Point()]
-	// Longest a callback may take for the profile, zero for no limit, a value below zero or no length at all its default as the setting keeps it
+	// Zero disables the callback timeout.
 	limit := cfg.GetDuration(hooksconfig.CallbackTimeout)
 	var results []Result
 	failed := 0
@@ -386,7 +380,7 @@ func (h *Hooks) fire(ctx context.Context, cfg *config.Config, event Event) ([]Re
 	return results, failed
 }
 
-// Runs the callback, a panic turned into its error
+// run invokes hook.Run, converting panics into *Panic errors.
 func run(ctx context.Context, hook Hook, event Event) (result *Result, err error) {
 	if p, ok := event.(parted); ok {
 		event = p.apart()
@@ -399,13 +393,12 @@ func run(ctx context.Context, hook Hook, event Event) (result *Result, err error
 	return hook.Run(ctx, event)
 }
 
-// Panic of a callback, as its failure
+// Panic wraps a panic value recovered from a hook callback.
 type Panic struct{ Value any }
 
 func (p *Panic) Error() string { return fmt.Sprint(p.Value) }
 
-// Runs one callback on a worker of its own under the time limit: skipped while it is suppressed after a timeout, while it still runs for the
-// same call, or once too many of its runs hang. A run past the limit is left to finish on its own and the callback suppressed for a while
+// bounded runs hook under limit in a goroutine, skipping suppressed, duplicate in-flight, or hung callbacks.
 func (h *Hooks) bounded(ctx context.Context, point Point, hook Hook, event Event, limit time.Duration) (*Result, bool, error) {
 	key := slot{point: point.Name, name: hook.Name}
 	g := gate{slot: key}
@@ -472,7 +465,7 @@ func (h *Hooks) bounded(ctx context.Context, point Point, hook Hook, event Event
 	return nil, true, nil
 }
 
-// Logs a callback's failure once at warning level, each identical one after it at debug level
+// report logs each distinct callback failure once at warning level and subsequent repeats at debug level.
 func (h *Hooks) report(point, name string, event Event, err error) {
 	key := failure{point: point, name: name, kind: kind(err), message: err.Error()}
 	h.mu.Lock()
@@ -487,17 +480,17 @@ func (h *Hooks) report(point, name string, event Event, err error) {
 	if provided == "" {
 		provided = "no fields"
 	}
-	log.Warn().Msgf("Hook '%s' callback %s raised: %v (hook provides: %s, identical failures are logged at DEBUG from now on)", point, name,
+	log.Warn().Msgf("Hook '%s' callback %s raised: %v (hook provides: %s, and subsequent identical failures are logged at DEBUG)", point, name,
 		err, provided)
 }
 
-// Names of the fields of the event as it is written, sorted
+// Fields returns the sorted JSON field names of event.
 func Fields(event Event) []string {
 	return slices.Sorted(maps.Keys(Payload(event)))
 }
 
-// Event as plain JSON data, the way a hook outside icebath reads it: its fields by name, with the version of the observer schema every event
-// but a gateway platform event names. nil for an event that cannot be written
+// Payload serializes event to a JSON object map with telemetry_schema_version (except for GatewayPlatformEvent),
+// returning nil on failure.
 func Payload(event Event) map[string]any {
 	data, err := json.Marshal(event)
 	if err != nil {
@@ -513,7 +506,7 @@ func Payload(event Event) map[string]any {
 	return fields
 }
 
-// Kind of an error as its type names it, the package and pointer left off
+// kind returns the unqualified type name of err.
 func kind(err error) string {
 	name := strings.TrimLeft(fmt.Sprintf("%T", err), "*")
 	if i := strings.LastIndex(name, "."); i >= 0 {

@@ -15,29 +15,28 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// One way Open can show a URL, a command line or, with no Args, the operating system's own URL handler
+// Launcher configures a browser command or, when Args is empty, the OS URL handler.
 type Launcher struct {
-	Args       []string // program and arguments, with %s replaced by the URL: a quoted BROWSER_URL reference inside a shell -c string, a quoted literal inside PowerShell code, and the plain URL elsewhere
-	Terminal   bool     // a text browser running in this terminal: Open waits for it and its exit status decides
-	Background bool     // a BROWSER entry ending in &: started and left running without waiting for an early failure
+	Args       []string // Command and arguments; %s is replaced by a safely quoted or literal URL.
+	Terminal   bool     // True for interactive terminal browsers where Open waits for exit.
+	Background bool     // True for BROWSER entries ending in "&" that return immediately after launch.
 }
 
 var (
-	// Refusal of anything but an absolute http or https URL with a host, which could otherwise reach a command line as an option or make an opener run a local program
-	ErrUnsafeURL = errors.New("not an absolute http or https url")
-	// Failure of every launcher, or no launcher at all, to take the URL
-	ErrNoBrowser = errors.New("no browser opened the url")
+	// ErrUnsafeURL rejects URLs that are not absolute http or https URLs with a host.
+	ErrUnsafeURL = errors.New("not an absolute http or https URL")
+	// ErrNoBrowser indicates every configured and platform browser launcher failed.
+	ErrNoBrowser = errors.New("no browser opened the URL")
 )
 
-// How long a started browser command may take to fail before it counts as having taken the URL
+// settle is how long a launched GUI browser must stay running before Open treats it as successful.
 const settle = time.Second
 
-// Text browsers that need this terminal, named by program
+// textBrowsers lists CLI browsers that require the current terminal.
 var textBrowsers = map[string]bool{"w3m": true, "lynx": true, "links": true, "links2": true, "elinks": true,
 	"www-browser": true, "browsh": true, "carbonyl": true}
 
-// Shows an absolute http or https URL in the user's browser, trying each BROWSER entry and then the openers of this platform until one
-// takes it. ErrUnsafeURL for anything else
+// Open opens an absolute http or https URL in the user's browser, trying BROWSER entries then platform launchers.
 func Open(ctx context.Context, target string) error {
 	if !webURL(target) {
 		return fmt.Errorf("%w: %q", ErrUnsafeURL, target)
@@ -59,7 +58,7 @@ func Open(ctx context.Context, target string) error {
 	return fmt.Errorf("%w: %s", ErrNoBrowser, strings.Join(failures, "; "))
 }
 
-// Whether target is an absolute http or https URL with a host and no surrounding white space or control characters
+// webURL reports whether target is an absolute http or https URL with a host and no surrounding whitespace.
 func webURL(target string) bool {
 	if target == "" || strings.TrimSpace(target) != target {
 		return false
@@ -68,7 +67,7 @@ func webURL(target string) bool {
 	return err == nil && u.Host != "" && (strings.EqualFold(u.Scheme, "http") || strings.EqualFold(u.Scheme, "https"))
 }
 
-// Launchers Open tries, in order: each entry of BROWSER, then the openers of this platform found on this host
+// Launchers returns the browser launchers Open tries in order: BROWSER entries followed by platform defaults.
 func Launchers() []Launcher {
 	var out []Launcher
 	for entry := range strings.SplitSeq(os.Getenv("BROWSER"), string(os.PathListSeparator)) {
@@ -79,8 +78,7 @@ func Launchers() []Launcher {
 	return append(out, platformLaunchers()...)
 }
 
-// Launcher of one BROWSER entry: a program path named whole, otherwise the words of a command line of this host (POSIX shell words, Windows
-// command line words on Windows). The URL goes where %s is or last, a trailing & runs it in the background
+// parseEntry parses one BROWSER entry as an executable path or shell command line, appending %s if absent and detecting trailing "&".
 func parseEntry(entry string) (Launcher, bool) {
 	entry = strings.TrimSpace(entry)
 	if entry == "" {
@@ -109,13 +107,13 @@ func parseEntry(entry string) (Launcher, bool) {
 	return Launcher{Args: args, Terminal: !background && isTextBrowser(args[0]), Background: background}, true
 }
 
-// Whether a program is a text browser that takes over the terminal
+// isTextBrowser reports whether program is an interactive terminal browser.
 func isTextBrowser(program string) bool {
 	name := strings.ToLower(filepath.Base(program))
 	return textBrowsers[strings.TrimSuffix(name, ".exe")]
 }
 
-// Runs the launcher for target: a terminal browser waited for, any other command started detached and watched briefly for an early failure
+// open launches target using l, waiting for terminal browsers or checking briefly for immediate exit on GUI browsers.
 func (l Launcher) open(ctx context.Context, target string) error {
 	if len(l.Args) == 0 {
 		return systemOpen(target)
@@ -135,8 +133,7 @@ func (l Launcher) open(ctx context.Context, target string) error {
 	if interpreterOf(cmd.Path) == cmdShell && strings.ContainsAny(target, cmdSyntax) {
 		return fmt.Errorf("%s: %w", argv[0], errCmdSyntax)
 	}
-	// The browser is the user's own, on their desktop, so it starts with the environment of the terminal icebath was started in, which
-	// carries no profile's variables
+	// Start the user's browser with the host terminal environment rather than profile-specific variables.
 	cmd.Env = append(os.Environ(), env...)
 	if l.Terminal {
 		if err := cmd.Run(); err != nil {

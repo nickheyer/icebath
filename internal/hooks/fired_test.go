@@ -20,20 +20,19 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
-// Import paths of the module and of the hooks host, as the files of the tree import them
+// Module and hooks package import paths.
 const (
 	modulePath = "github.com/nickheyer/icebath/v2"
 	hostPath   = modulePath + "/internal/hooks"
 )
 
-// What the source of the tree says of the points, by the folder of each package: the points it builds an event of inside a function, the
-// points it declares a site of, and the packages whose Fires something reads
+// sources tracks per-package built event points, declared Site points, and packages with Fires method references.
 type sources struct {
 	built, sited map[string]map[string]bool
 	read         map[string]bool
 }
 
-// The constants of the host that name a point, by their names, read from its own source
+// pointNames parses hook point constant names and values from hooks.go.
 func pointNames(t *testing.T) map[string]string {
 	t.Helper()
 	file, err := parser.ParseFile(token.NewFileSet(), "hooks.go", nil, parser.SkipObjectResolution)
@@ -70,8 +69,7 @@ func pointNames(t *testing.T) map[string]string {
 	return names
 }
 
-// Reads every file of the tree that is no test and not generated and imports the host, by its syntax alone: each composite literal of an
-// event type of the host inside a function, each hooks.Site with the point it names, and each Fires of a package something reads
+// readSources inspects non-test, non-generated Go files importing hooks for event literals, Site declarations, and Fires references.
 func readSources(t *testing.T, names, events map[string]string) sources {
 	t.Helper()
 	out := sources{built: map[string]map[string]bool{}, sited: map[string]map[string]bool{}, read: map[string]bool{}}
@@ -114,7 +112,7 @@ func readSources(t *testing.T, names, events map[string]string) sources {
 				return err
 			}
 			dir := path.Dir(rel)
-			// Packages the file imports, by the name it calls each
+			// Map local import aliases to package import paths.
 			imports := map[string]string{}
 			for _, spec := range parsed.Imports {
 				target, err := strconv.Unquote(spec.Path.Value)
@@ -127,7 +125,7 @@ func readSources(t *testing.T, names, events map[string]string) sources {
 				}
 				imports[name] = target
 			}
-			// Name an expression takes from the host, such as Site of hooks.Site
+			// Resolve selector expressions referencing the hooks package (for example, hooks.Site).
 			hosted := func(expr ast.Expr) (string, bool) {
 				selected, ok := expr.(*ast.SelectorExpr)
 				if !ok {
@@ -151,7 +149,7 @@ func readSources(t *testing.T, names, events map[string]string) sources {
 					name, _ := hosted(pair.Value)
 					point, known := names[name]
 					if !known {
-						t.Errorf("%s declares a site of a point it does not name by a constant of the hooks", fset.Position(pair.Pos()))
+						t.Errorf("%s declares a Site without using a hooks point constant", fset.Position(pair.Pos()))
 						continue
 					}
 					mark(out.sited, dir, point)
@@ -214,25 +212,25 @@ func readSources(t *testing.T, names, events map[string]string) sources {
 func TestEveryPointIsFired(t *testing.T) {
 	names := pointNames(t)
 	if len(names) != len(points) {
-		t.Fatalf("the source of the host names %d points by a constant, and it declares %d", len(names), len(points))
+		t.Fatalf("hooks.go defines %d point constants, but points map declares %d", len(names), len(points))
 	}
-	// Every point is declared with an example of an event type of its own, which writes as a payload
+	// Verify every hook point has a unique example Event type that serializes to a non-empty payload.
 	events := map[string]string{}
 	for _, point := range Points() {
 		event, ok := Exemplar(point)
 		if !ok {
-			t.Errorf("the point %s has no example of its event", point)
+			t.Errorf("point %s is missing an example event", point)
 			continue
 		}
 		if event.Point() != point {
 			t.Errorf("the example for point %s is an event for point %s", point, event.Point())
 		}
 		if payload, ok := Example(point); !ok || len(payload) == 0 {
-			t.Errorf("the example of the point %s does not write as a payload", point)
+			t.Errorf("example for point %s failed to serialize to a non-empty payload", point)
 		}
 		kind := reflect.TypeOf(event).Name()
 		if other, taken := events[kind]; taken {
-			t.Errorf("the points %s and %s share the event type %s", other, point, kind)
+			t.Errorf("points %s and %s share event type %s", other, point, kind)
 		}
 		events[kind] = point
 	}
@@ -241,7 +239,7 @@ func TestEveryPointIsFired(t *testing.T) {
 			t.Errorf("an example is declared for %s, which is not a hook point", point)
 		}
 	}
-	// Every point is fired: some package builds its event inside a function and declares a site of it, which something registers
+	// Verify every point is fired by at least one package that constructs its event, declares a Site, and has its Fires registered.
 	found := readSources(t, names, events)
 	for _, point := range Points() {
 		fired := false
@@ -249,7 +247,7 @@ func TestEveryPointIsFired(t *testing.T) {
 			fired = fired || built[point] && found.sited[dir][point]
 		}
 		if !fired {
-			t.Errorf("nothing fires %s: no package builds its event inside a function and declares a hooks.Site of it", point)
+			t.Errorf("no package fires %s: missing both event construction and hooks.Site declaration", point)
 		}
 	}
 	for _, dir := range slices.Sorted(maps.Keys(found.sited)) {
@@ -259,7 +257,7 @@ func TestEveryPointIsFired(t *testing.T) {
 			}
 		}
 		if !found.read[modulePath+"/"+dir] {
-			t.Errorf("%s declares sites nothing registers: nothing reads its Fires", dir)
+			t.Errorf("%s declares hook sites that are never registered via Fires", dir)
 		}
 	}
 	for _, dir := range slices.Sorted(maps.Keys(found.built)) {
@@ -271,12 +269,12 @@ func TestEveryPointIsFired(t *testing.T) {
 	}
 }
 
-// Hooks of the test's own, each answering a point with a result
+// answering is a test Registrant returning fixed hook callbacks.
 type answering []Hook
 
 func (a answering) Hooks(*config.Config) []Hook { return a }
 
-// A host of a profile of the test's own with the hooks given set, each named for its place
+// answered creates an isolated test Hooks host and Config with mock callbacks returning results.
 func answered(t *testing.T, point string, results ...*Result) (*Hooks, *config.Config) {
 	t.Helper()
 	dir := t.TempDir()
@@ -311,17 +309,17 @@ func TestTheFirstDecisiveAnswerDecidesAMessageOfAChatApp(t *testing.T) {
 		results []*Result
 		want    Dispatched
 	}{
-		"no hook":                 {nil, Dispatched{}},
-		"skip":                    {[]*Result{{Action: Skip, Message: " spam "}}, Dispatched{Skip: true, Reason: "spam"}},
-		"rewrite":                 {[]*Result{{Action: Rewrite, Set: map[string]string{"text": "hi"}}}, Dispatched{Text: "hi", Rewritten: true}},
-		"allow before skip":       {[]*Result{{Action: Allow}, {Action: Skip}}, Dispatched{}},
-		"skip before rewrite":     {[]*Result{{Action: Skip}, {Action: Rewrite, Set: map[string]string{"text": "hi"}}}, Dispatched{Skip: true}},
-		"a rewrite with no words": {[]*Result{{Action: Rewrite}, {Action: Skip, Message: "late"}}, Dispatched{Skip: true, Reason: "late"}},
-		"nothing decisive":        {[]*Result{nil, {Context: "more"}}, Dispatched{}},
+		"no hook":              {nil, Dispatched{}},
+		"skip":                 {[]*Result{{Action: Skip, Message: " spam "}}, Dispatched{Skip: true, Reason: "spam"}},
+		"rewrite":              {[]*Result{{Action: Rewrite, Set: map[string]string{"text": "hi"}}}, Dispatched{Text: "hi", Rewritten: true}},
+		"allow before skip":    {[]*Result{{Action: Allow}, {Action: Skip}}, Dispatched{}},
+		"skip before rewrite":  {[]*Result{{Action: Skip}, {Action: Rewrite, Set: map[string]string{"text": "hi"}}}, Dispatched{Skip: true}},
+		"rewrite without text": {[]*Result{{Action: Rewrite}, {Action: Skip, Message: "late"}}, Dispatched{Skip: true, Reason: "late"}},
+		"nothing decisive":     {[]*Result{nil, {Context: "more"}}, Dispatched{}},
 	} {
 		h, cfg := answered(t, PreGatewayDispatch, c.results...)
 		if got := h.PreDispatch(t.Context(), cfg, message); got != c.want {
-			t.Errorf("%s: the hooks made %+v of the message, not %+v", name, got, c.want)
+			t.Errorf("%s: PreDispatch returned %+v, want %+v", name, got, c.want)
 		}
 	}
 }
@@ -332,14 +330,14 @@ func TestAHookTakesOverAMessageLetIn(t *testing.T) {
 		results []*Result
 		want    Consumed
 	}{
-		"no hook":             {nil, Consumed{}},
-		"handled with words":  {[]*Result{{Action: Handled, Message: " done "}}, Consumed{Handled: true, Reply: "done"}},
-		"handled silently":    {[]*Result{{Context: "more"}, {Action: Handled}}, Consumed{Handled: true}},
-		"left to the session": {[]*Result{{Action: Allow}, {Action: Skip}}, Consumed{}},
+		"no hook":            {nil, Consumed{}},
+		"handled with reply": {[]*Result{{Action: Handled, Message: " done "}}, Consumed{Handled: true, Reply: "done"}},
+		"handled silently":   {[]*Result{{Context: "more"}, {Action: Handled}}, Consumed{Handled: true}},
+		"passed to session":  {[]*Result{{Action: Allow}, {Action: Skip}}, Consumed{}},
 	} {
 		h, cfg := answered(t, PostGatewayAdmission, c.results...)
 		if got := h.PostAdmission(t.Context(), cfg, message); got != c.want {
-			t.Errorf("%s: the hooks made %+v of the message, not %+v", name, got, c.want)
+			t.Errorf("%s: PostAdmission returned %+v, want %+v", name, got, c.want)
 		}
 	}
 }
@@ -347,26 +345,26 @@ func TestAHookTakesOverAMessageLetIn(t *testing.T) {
 func TestTheSitesOfAPointAreThoseItsFirersDeclare(t *testing.T) {
 	h, _ := answered(t, AgentLoopStopped)
 	if fired := h.Fired(AgentLoopStopped); len(fired) != 0 {
-		t.Fatalf("a point nothing declared a site of is fired from %v", fired)
+		t.Fatalf("expected no firing sites for %s, got %v", AgentLoopStopped, fired)
 	}
 	nested := &Registry{}
-	nested.Register(Sites{{Point: AgentLoopStopped, By: "the agent", When: "as a reply is stopped"}, {Point: PreCommand, By: "the agent"}})
+	nested.Register(Sites{{Point: AgentLoopStopped, By: "the agent", When: "when a reply stops"}, {Point: PreCommand, By: "the agent"}})
 	h.Register(nested)
-	h.Register(Sites{{Point: AgentLoopStopped, By: "a plugin", When: "as its own reply is stopped"}})
+	h.Register(Sites{{Point: AgentLoopStopped, By: "a plugin", When: "when a plugin reply stops"}})
 	fired := h.Fired(AgentLoopStopped)
 	if len(fired) != 2 || fired[0].By != "the agent" || fired[1].By != "a plugin" {
-		t.Errorf("the point is fired from %+v", fired)
+		t.Errorf("unexpected firing sites: %+v", fired)
 	}
 	if nested.Host() != h {
-		t.Error("a registry nested in the host does not reach it")
+		t.Error("nested registry Host() did not return parent host")
 	}
-	// Every cause a reply is stopped for is told in words of its own
+	// Verify every known stop cause maps to a distinct description.
 	for cause, reason := range stopReasons {
 		if reason == "" || reason == cause || StopReason(cause) != reason {
-			t.Errorf("the cause %s is told as %q", cause, StopReason(cause))
+			t.Errorf("StopReason(%q) = %q, want %q", cause, StopReason(cause), reason)
 		}
 	}
 	if StopReason("something else") != "something else" {
-		t.Error("a cause icebath does not know is not told as itself")
+		t.Error("unknown stop cause was not returned unchanged")
 	}
 }

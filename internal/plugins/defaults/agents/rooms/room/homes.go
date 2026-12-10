@@ -9,41 +9,38 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
-// maxHome caps the bytes in a member home
+// maxHome caps the byte length of a member home identifier.
 const maxHome = 4 << 10
 
-// GuardSubmit and GuardExecute are the member check operations that need the task running. Every other operation also accepts a task
-// that is stopping
+// Guard operation names; GuardSubmit and GuardExecute require the task to be running, while others also permit stopping.
 const (
 	GuardSubmit  = "submit"
 	GuardExecute = "execute"
 )
 
-// Guard is the member check that Authorized runs inside one read: the room and its stored owner, the room host and epoch that the
-// caller knows, and the member with the local profile that answers for the member
+// Guard specifies the room, owner, authority, member, and optional task attempt validated atomically by Authorized.
 type Guard struct {
 	Room, Owner string
 	Authority   string
 	Epoch       int64
 	Member      string
 	Profile     string
-	// Current is the caller's answer, read before the check, for whether the member home still matches the home that reached the member
+	// Current reports whether the caller verified that the member's home still matches its recorded home.
 	Current bool
-	// Task is the reply the check is about, with its try in Generation. A nil Task checks the member only
+	// Task and Generation scope validation to a specific active task attempt (nil checks member membership only).
 	Task       *Identity
 	Generation int64
 }
 
-// checkHome refuses an empty or oversized member home
+// checkHome validates that home is non-empty UTF-8 within maxHome bytes.
 func checkHome(home string) error {
 	if home == "" || len(home) > maxHome || !utf8.ValidString(home) {
-		return refuse(causeInvalid, "A member home is text of up to %d bytes.", maxHome)
+		return refuse(causeInvalid, "Member home must be non-empty UTF-8 up to %d bytes.", maxHome)
 	}
 	return nil
 }
 
-// RecordHome adds the home to the homes recorded for the member in the room, after those recorded before, unless the home is already
-// there. Disband forgets the room homes
+// RecordHome appends home to the ordered list of homes recorded for member in room if not already present.
 func (s *Store) RecordHome(ctx context.Context, room, member, home string) error {
 	room, err := ident(room, "room id")
 	if err != nil {
@@ -62,7 +59,7 @@ func (s *Store) RecordHome(ctx context.Context, room, member, home string) error
 	})
 }
 
-// Homes returns the homes recorded for the member in the room, in the order they were first recorded
+// Homes returns the recorded homes for member in room in insertion order.
 func (s *Store) Homes(ctx context.Context, room, member string) ([]string, error) {
 	var out []string
 	err := s.read(ctx, func(q sqlitex.Querier) error {
@@ -73,10 +70,7 @@ func (s *Store) Homes(ctx context.Context, room, member string) ([]string, error
 	return out, err
 }
 
-// RecordAttemptHome records, in one write, the home that admitted one try at a member task. It first drops the member's attempt homes
-// for tries that are over: the task row is gone, the task moved to another try, or the task left the running, stopping, deferred and
-// indeterminate states. The attempt being recorded stays, and the first home recorded for a try wins. Disband forgets the attempt
-// homes with the room homes
+// RecordAttemptHome records the home associated with a specific task attempt after pruning inactive attempt entries.
 func (s *Store) RecordAttemptHome(ctx context.Context, room, member, task string, generation int64, home string) error {
 	room, err := ident(room, "room id")
 	if err != nil {
@@ -89,7 +83,7 @@ func (s *Store) RecordAttemptHome(ctx context.Context, room, member, task string
 		return err
 	}
 	if generation < 1 {
-		return refuse(causeInvalid, "A try at a reply is counted from 1.")
+		return refuse(causeInvalid, "Attempt generation must start at 1.")
 	}
 	if err := checkHome(home); err != nil {
 		return err
@@ -107,8 +101,7 @@ func (s *Store) RecordAttemptHome(ctx context.Context, room, member, task string
 	})
 }
 
-// AttemptHome returns the home recorded for one try at a member task, regardless of the task state, and false when no home was recorded
-// for the try
+// AttemptHome looks up the home recorded for a task attempt, returning false if none was recorded.
 func (s *Store) AttemptHome(ctx context.Context, room, member, task string, generation int64) (string, bool, error) {
 	var home string
 	var ok bool
@@ -128,8 +121,7 @@ func (s *Store) AttemptHome(ctx context.Context, room, member, task string, gene
 	return home, ok, nil
 }
 
-// StoppingHomes returns, from one read, the homes recorded for member tries that are still the current try at a stopping or deferred
-// task, each home once. Each of those homes may still answer for the stop it was asked
+// StoppingHomes returns deduplicated homes for member's active attempts currently in stopping or deferred state.
 func (s *Store) StoppingHomes(ctx context.Context, room, member string) ([]string, error) {
 	var out []string
 	err := s.read(ctx, func(q sqlitex.Querier) error {
@@ -152,11 +144,7 @@ func (s *Store) StoppingHomes(ctx context.Context, room, member string) ([]strin
 	return out, err
 }
 
-// Authorized runs the member check as one read behind the epoch fence. The stored room owner must equal the guard owner, the room must
-// be live and hosted at the guard host and epoch, the member must sit in the room as a local member with the guard profile, and the
-// member home must still be current. With a task, the task row must be the guarded task at the guarded try, answered by the guarded
-// member, and running, or stopping for operations other than GuardSubmit and GuardExecute. It returns false at the first check that
-// fails, and refuses ErrAuthority when the fence refuses. The check is authorized, the one MemberGuard runs inside its rooms write
+// Authorized checks guard atomically within a read transaction behind an epoch fence, returning ErrAuthority on fence mismatch.
 func (s *Store) Authorized(ctx context.Context, guard Guard, epoch int64, operation string) (bool, error) {
 	var ok bool
 	err := s.read(ctx, func(q sqlitex.Querier) error {

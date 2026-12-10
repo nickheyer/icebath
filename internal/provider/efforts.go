@@ -9,9 +9,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
-// Effort a value of the settings names: none for thinking turned off (none, false, disabled, or an entry {enabled: false}), a level of the
-// ladder in lower case, or the effort of an entry {enabled: true, effort: x} as written, which passes a tier a provider names its own way;
-// false for nothing, true, an empty entry or a word that is no level. Alpha's rule
+// ParseEffort parses a reasoning effort setting value. It returns "none" for disabled states ("none", "false", "disabled", false, or
+// {enabled: false}), a lowercase Ladder level, or a custom effort string from {enabled: true, effort: x}.
 func ParseEffort(value any) (string, bool) {
 	switch held := value.(type) {
 	case nil:
@@ -40,8 +39,7 @@ func ParseEffort(value any) (string, bool) {
 	return "", false
 }
 
-// Choices of a setting that names an effort of any level of the ladder, ultra among them, for a model whose provider takes it: thinking
-// turned off, then each level from the least
+// LadderOptions returns config options for every effort level in Ladder, from "none" to "ultra".
 func LadderOptions() []config.Option {
 	options := make([]config.Option, 0, len(Ladder))
 	for _, effort := range Ladder {
@@ -50,7 +48,7 @@ func LadderOptions() []config.Option {
 	return options
 }
 
-// Name of an effort as a user reads it, the one list of their names every page and text reads
+// EffortTitle returns the display label for an effort level.
 func EffortTitle(effort string) string {
 	if title := effortTitles[effort]; title != "" {
 		return title
@@ -61,17 +59,14 @@ func EffortTitle(effort string) string {
 	return strings.ToUpper(effort[:1]) + effort[1:]
 }
 
-// Overridden returns the effort that the per-model overrides give the model, false when none names it with an effort that parses. A key
-// names the model when it is the model's id, when it is the id in another case, and when the name after its last slash is the name after
-// the model's last slash, so a key written with or without the provider's prefix names the same model. Each test runs over the keys in the
-// order the settings write them, the rest by name, and a value that does not parse gives way to the next key.
+// Overridden returns the matching per-model effort override for model, or false if none parses. Keys are checked in order (listed order,
+// then sorted) by exact ID, case-insensitive ID, and trailing segment after the last slash.
 func Overridden(model string, overrides map[string]any, order []string) (string, bool) {
 	_, effort, ok := OverriddenBy(model, overrides, order)
 	return effort, ok
 }
 
-// OverriddenBy returns the entry of the per-model overrides that gives the model its effort, as Overridden finds it, with the effort. false
-// when none does.
+// OverriddenBy returns the matching override key and parsed effort for model, or false if none matches.
 func OverriddenBy(model string, overrides map[string]any, order []string) (string, string, bool) {
 	model = strings.TrimSpace(model)
 	if model == "" || len(overrides) == 0 {
@@ -115,14 +110,12 @@ func lastName(model string) string {
 	return model[strings.LastIndex(model, "/")+1:]
 }
 
-// Registrant that owns the settings of the effort a profile's model thinks with, the agent: the key of the profile's one effort and of the
-// table of efforts by model, which a feature with no effort of its own follows, such as a helper task
+// Effortful is implemented by registrants that declare profile-level effort and per-model override config keys.
 type Effortful interface {
 	EffortKeys() (effort, overrides string)
 }
 
-// Keys of the settings of the profile's effort and of its efforts by model, as the registrant owning them declares them, those of the
-// registries nested in this one included. false when none does
+// EffortKeys returns the profile effort key and per-model override key from the first registered Effortful registrant.
 func (r *Registry) EffortKeys() (effort, overrides string, ok bool) {
 	if r == nil {
 		return "", "", false
@@ -136,7 +129,7 @@ func (r *Registry) EffortKeys() (effort, overrides string, ok bool) {
 	return "", "", false
 }
 
-// Effort the per-model overrides of the profile of the settings give the model, false when they give none
+// Overridden returns the configured per-model effort override for model, or false if none is set.
 func (r *Registry) Overridden(cfg *config.Config, model string) (string, bool) {
 	_, key, ok := r.EffortKeys()
 	if !ok || key == "" {
@@ -146,8 +139,8 @@ func (r *Registry) Overridden(cfg *config.Config, model string) (string, bool) {
 	return Overridden(model, table, cfg.Order(key))
 }
 
-// EffortOf returns the reasoning effort for a profile model without its own effort setting: the per-model override, otherwise the
-// profile's single effort. It returns false when neither sets an effort.
+// EffortOf returns the reasoning effort for model: its per-model override if set, otherwise the profile default. Returns false when
+// neither is configured.
 func (r *Registry) EffortOf(cfg *config.Config, model string) (string, bool) {
 	if effort, ok := r.Overridden(cfg, model); ok {
 		return effort, true

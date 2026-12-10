@@ -1,7 +1,6 @@
-// Package redact masks secrets in text a tool hands the model, a log keeps or a chat shows: the values held for a profile (those the vault
-// filled, those its secret sources applied), private keys, tokens with a known vendor prefix or one its registrants add, JWTs, credentials
-// in addresses, headers, command line flags, connection strings and form bodies, and in text that holds secrets, such as a .env read or an
-// environment dump, the values of assignments whose names say they are secret
+// Package redact masks secrets across tool outputs, logs, and outbound messages,
+// covering profile-specific vault/source values, private keys, vendor tokens, JWTs,
+// URL credentials, HTTP headers, CLI flags, connection strings, form bodies, and secret assignments.
 package redact
 
 import (
@@ -16,30 +15,26 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Mode of one masking pass: what the text is and how hard it is masked
+// Mode configures redaction behavior for a single pass.
 type Mode struct {
-	// A boundary that never hands back a raw secret, such as a persisted failure or a status display: the profile's switch is ignored,
-	// and NAME=user:pass pairs and //user:pass@ paths are masked too
+	// Enforces shape redaction regardless of profile settings and enables strict network-path and basic-pair masking.
 	Force bool
-	// Known source code: the assignment passes are skipped, so MAX_TOKENS=100 and fixture values stay as written
+	// Treats input as source code, skipping assignment passes to preserve fixtures like MAX_TOKENS=100.
 	Code bool
-	// File content handed to the model: tokens and assignments get a mark that keeps nothing of them, so no masked value reads like a
-	// cut key an agent could write back. Reads as Code unless Secret
+	// Marks file reads for the model using nonreusable markers so masked tokens cannot be mistaken for usable keys.
 	Read bool
-	// The source holds secrets, such as a .env, a shell startup file or a credential store: its store lines are masked and the assignment
-	// passes run whatever Code and Read say
+	// Enables credential store and secret assignment passes even when Code or Read is set.
 	Secret bool
-	// Credential parameters of addresses and their whole user info masked too, for text nobody follows a link of
+	// Masks URL credential query parameters and full userinfo.
 	URLs bool
-	// Phone numbers kept as written
+	// Preserves phone numbers without masking.
 	Phones bool
-	// The profile turned redaction off: only the values held for it are masked, unless Force
+	// Disables shape redaction for the profile unless Force is set; profile-held values are still scrubbed.
 	Off bool
 }
 
-// Text with its secrets masked for the profile: every value held for it first, whatever its switch says, then every credential shape
-// unless the switch is off and the mode does not force it. An empty profile scrubs the values held for every profile, as a text that
-// belongs to none, such as a record of icebath server, needs
+// Text scrubs profile-held secrets first, then applies shape redaction unless Off is set without Force.
+// An empty profile scrubs values across all profiles (for unattributed text such as server logs).
 func Text(profile, text string, m Mode) string {
 	if text == "" {
 		return text
@@ -55,9 +50,8 @@ func Text(profile, text string, m Mode) string {
 	return Shapes(text, m)
 }
 
-// Text with every credential shape masked, the pattern passes alone: no held values and no switch, so a classifier never reads what
-// another profile holds. Key blocks go first, as a body line holding a token prefix masked by the prefix pass would end the run of a
-// partial key and leave the lines past it visible; flags and connection string keys run in every mode, their shape being unambiguous
+// Shapes applies pattern-based secret redaction without profile-specific state.
+// Key blocks run before token passes so partial PEM bodies containing token prefixes are not interrupted.
 func Shapes(text string, m Mode) string {
 	if text == "" {
 		return text
@@ -75,7 +69,7 @@ func Shapes(text string, m Mode) string {
 	}
 	var processKeys [][2]int
 	if m.Secret {
-		// Store lines go before the assignment passes, which would mask only the first word of password=a b
+		// Run store passes before assignment passes so "password=a b" masks completely rather than stopping at the space.
 		text = storeLines(text, with)
 		processKeys = awsProcessKeys(text)
 	}
@@ -83,7 +77,7 @@ func Shapes(text string, m Mode) string {
 		if len(processKeys) == 0 {
 			text = assignments(text, m.Read)
 		} else {
-			// The credential_process = key of an AWS store stays readable, its command still going through every other pass
+			// Keep AWS credential_process = commands readable while still running other passes on their arguments.
 			text = outside(text, processKeys, func(part string) string { return assignments(part, m.Read) })
 		}
 	}
@@ -124,41 +118,33 @@ func Shapes(text string, m Mode) string {
 	return text
 }
 
-// Whether the text holds a credential the patterns know standing on its own: what the masking whatever a profile says changes, such as a
-// token with the prefix of a vendor, a JWT, a private key, a password in an address or an assignment, or what a pattern registrants added
-// masks, as those join the prefix matcher. What is only personal, such as a phone number, holds none, and neither does a reference to a
-// variable
+// Holds reports whether text contains any recognized credential shape (excluding phone numbers and variable references).
 func Holds(text string) bool {
 	return Shapes(text, Mode{Force: true, Phones: true}) != text
 }
 
-// Text of a file the model reads with its secrets masked by a mark that keeps nothing of them. A file that holds secrets, such as a .env,
-// also has its store lines and the values of its secret named assignments masked; any other is read as code. The values held for a
-// profile are scrubbed from every tool result apart from this
+// File redacts file content for the model using nonreusable markers; set secret for .env and credential store files.
 func File(text string, secret bool) string {
 	return Shapes(text, Mode{Read: true, Secret: secret})
 }
 
 var (
-	// A Zhipu key, 32 lower case hex characters, a dot and sixteen letters and digits or more, standing apart from any file name it could
-	// be part of
+	// Zhipu key: 32 lowercase hex digits, '.', and >=16 alphanumeric characters, isolated from filename characters.
 	zhipu = regexp2.MustCompile(`(?<![A-Za-z0-9_.-])([0-9a-f]{32}\.[A-Za-z0-9]{16,})(?![A-Za-z0-9_.-])`, regexp2.None)
-	// A Telegram bot token, [bot]<id>:<secret>. It starts at an identifier boundary or right after an escape spelling or a colour code,
-	// raw or escaped, which stays as written; never inside a run of digits, so a long one costs one try
+	// Telegram bot token: [bot]<id>:<secret> after an identifier boundary, escape sequence, or ANSI color code.
 	telegram = regexp2.MustCompile(`(?<boundary>\\[nrtbfv]|\\x[0-9a-fA-F]{2}|\\u[0-9a-fA-F]{4}|\\U[0-9a-fA-F]{8}|%[0-9a-fA-F]{2}`+
 		`|(?<csi>(?:\x1b|\\x1b|\\u001[bB]|\\033)\[[0-?]*[ -/]*[@-~])|(?<![A-Za-z_\d]))(?<bot>bot)?(?<id>\d{8,}):(?<body>[-A-Za-z0-9_]{30,})`,
 		regexp2.ExplicitCapture)
-	// A JSON web token in one, two or three parts
+	// JSON web token with 1 to 3 dot-separated segments.
 	jwt = regexp.MustCompile(`eyJ[A-Za-z0-9_-]{10,}(?:\.[A-Za-z0-9_=-]{4,}){0,2}`)
-	// An E.164 phone number. A plus glued to a word or a dot is a version suffix, python-3.14.7+20260901, and a letter after it makes it
-	// an identifier
+	// E.164 phone number; excludes version suffixes like python-3.14.7+20260901 and identifier suffixes.
 	phone = regexp2.MustCompile(`(?<![0-9A-Za-z_.])(\+[1-9]\d{6,14})(?![A-Za-z0-9])`, regexp2.None)
-	// Characters a displayed secret loses: controls, C1 controls, zero width and direction marks
+	// Control, zero-width, and directional characters stripped from display masks.
 	displayControls = regexp.MustCompile(`[\x00-\x1f\x7f\x{80}-\x{9f}\x{200b}-\x{200f}\x{202a}-\x{202e}\x{2060}-\x{2064}]`)
 )
 
-// Telegram bot tokens masked to their id, the boundary before them kept. An escape spelling that reads as a letter, _ or a digit is part
-// of an identifier, so the digits after it are no id
+// telegramTokens masks Telegram bot token secrets while preserving the bot ID and preceding boundary
+// (ignoring escapes that decode to identifier characters).
 func telegramTokens(text string) string {
 	return sub(telegram, text, func(m *regexp2.Match) string {
 		boundary := named(m, "boundary")
@@ -179,7 +165,7 @@ func telegramTokens(text string) string {
 	})
 }
 
-// Phone numbers masked but for their first and last two digits, or four of a longer one
+// phones masks E.164 phone numbers, preserving the leading 2 or 4 and trailing 2 or 4 characters.
 func phones(text string) string {
 	return sub(phone, text, func(m *regexp2.Match) string {
 		number := []rune(nth(m, 1))
@@ -191,7 +177,7 @@ func phones(text string) string {
 	})
 }
 
-// Secret shown by its first six and last four characters, or as *** when it is shorter than eighteen or empty, as a log keeps a token
+// Ends returns the first 6 and last 4 characters of value (or "***" if shorter than 18 or empty).
 func Ends(value string) string {
 	if value == "" {
 		return "***"
@@ -199,13 +185,12 @@ func Ends(value string) string {
 	return Display(value, 6, 4, 18, "***", "")
 }
 
-// Secret shown by its first and last four characters, or as *** when it is shorter than twelve, as a setting holding one shows it
+// Short returns the first and last 4 characters of value (or "***" if shorter than 12).
 func Short(value string) string {
 	return Display(value, 4, 4, 12, "***", "")
 }
 
-// Secret shown by its first head and last tail characters once every control and invisible character is taken out, so a display never
-// carries a line break or a hidden byte; short when it is shorter than floor, empty when nothing is left of it
+// Display strips control/invisible characters from value and returns head/tail excerpts, short if below floor, or empty.
 func Display(value string, head, tail, floor int, short, empty string) string {
 	if value != "" {
 		value = displayControls.ReplaceAllString(value, "")
@@ -219,36 +204,34 @@ func Display(value string, head, tail, floor int, short, empty string) string {
 	return strs.Head(value, head) + "..." + strs.Tail(value, tail)
 }
 
-// Mark that keeps only the vendor prefix of a token, nothing of it that could be used: no one can take it for a cut key and write it back
-// as one
+// nonreusable returns a non-reusable redaction marker preserving only the vendor prefix when recognized.
 func nonreusable(value string) string {
 	if value != "" {
 		if label := inForce().label(value); label != "" {
-			return "«redacted:" + label + "…»"
+			return "«redacted:" + label + "...»"
 		}
 	}
 	return "«redacted-secret»"
 }
 
-// Python's \s and \S as classes of the patterns: what str.isspace counts, the file, group, record and unit separators included
+// Python-compatible \s and \S character classes including file, group, record, and unit separators.
 const (
 	blank    = `[` + strs.SpaceClass + `]`
 	notBlank = `[^` + strs.SpaceClass + `]`
 )
 
-// Text in lower case as Python's str.lower writes it: as strings.ToLower does, but the dotted capital I becomes an i and a combining dot
-// above rather than a bare i, so a name holding one never reads as the ASCII name it looks like
+// pyLower lowercases s using Python str.lower() semantics, mapping U+0130 ('İ') to "i\u0307" instead of bare 'i'.
 func pyLower(s string) string {
 	return strings.ToLower(strings.ReplaceAll(s, string(rune(0x130)), "i"+string(rune(0x307))))
 }
 
-// Whether the pattern matches anywhere in the text
+// hit reports whether re matches anywhere in text.
 func hit(re *regexp2.Regexp, text string) bool {
 	ok, err := re.MatchString(text)
 	return err == nil && ok
 }
 
-// Text of the numbered group of a match, empty when the group took no part in it
+// nth returns the text of numbered capture group i in m, or "" if unmatched.
 func nth(m *regexp2.Match, i int) string {
 	if g := m.GroupByNumber(i); g != nil && len(g.Captures) > 0 {
 		return g.String()
@@ -256,7 +239,7 @@ func nth(m *regexp2.Match, i int) string {
 	return ""
 }
 
-// Text of the named group of a match, empty when the group took no part in it
+// named returns the text of named capture group name in m, or "" if unmatched.
 func named(m *regexp2.Match, name string) string {
 	if g := m.GroupByName(name); g != nil && len(g.Captures) > 0 {
 		return g.String()
@@ -264,7 +247,7 @@ func named(m *regexp2.Match, name string) string {
 	return ""
 }
 
-// Byte offsets in the matched text where a group starts and ends, -1 for both when it took no part
+// reach returns the start and end byte offsets of g in matched text, or (-1, -1) if unmatched.
 func reach(g *regexp2.Group) (int, int) {
 	if g == nil || len(g.Captures) == 0 {
 		return -1, -1

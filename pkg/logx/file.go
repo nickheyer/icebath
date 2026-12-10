@@ -15,36 +15,31 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// A log file several processes write: each record appended in one write of its own, and the file turned over once it would grow past its
-// size: it moves to .1, the one before to .2 and so on, the oldest past the count kept dropped, or it starts again empty when none are
-// kept. The process that turns it over holds the lock beside it. Every other finds the file it wrote to turned over and opens the new one
-// before its next record. A new file is the owner's alone, given the owner of its folder when this process runs as root
+// File is a multi-process append-only log file that rotates when a write would exceed its size limit. Rotated backups are numbered .1
+// through .keep under a file lock. New files are owner-only and inherit directory ownership when created as root.
 type File struct {
 	path string
 
 	mu sync.Mutex
-	// Folder below which the folders of the file are made as they are needed. The folder itself never is, so the log of a folder that went,
-	// such as one of a profile deleted, is not written rather than the folder made again
+	// Parent directory boundary above which missing directories are not created.
 	root string
-	// Size it turns over at, none for zero, and the older files kept
+	// Rotation size threshold (0 disables rotation) and retained backup count.
 	size int64
 	keep int
-	// File open now and what it was as it was opened. nil before the first record, after a failure to open it, and between records where a
-	// file is opened for each
+	// Currently open file handle and FileInfo, or nil when closed.
 	f  *os.File
 	at os.FileInfo
-	// Last failure to write it and when the failures began, nil once a record went through again
+	// Most recent write error and when the failure streak began.
 	failed error
 	since  time.Time
 }
 
-// File of the log at the path, turned over past size bytes with keep older files kept, opened with its first record. Its folder is made
-// when missing, the one above it never
+// NewFile configures a rotating log File at path.
 func NewFile(path string, size int64, keep int) *File {
 	return &File{path: path, root: filepath.Dir(filepath.Dir(path)), size: size, keep: max(keep, 0)}
 }
 
-// Has the folders between root and the file made as they are needed, root itself never. The file, for chaining
+// Within sets the root directory boundary above which missing directories will not be created, and returns f.
 func (f *File) Within(root string) *File {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -52,7 +47,7 @@ func (f *File) Within(root string) *File {
 	return f
 }
 
-// Turns the file over past size bytes with keep older files kept from its next record on
+// Limit updates the rotation size threshold and retained backup count.
 func (f *File) Limit(size int64, keep int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -63,7 +58,7 @@ func (f *File) Path() string {
 	return f.path
 }
 
-// The files of the log turned over, the newest first, as far as they are there
+// Older returns existing rotated backup paths for f, newest first.
 func (f *File) Older() []string {
 	f.mu.Lock()
 	keep := f.keep
@@ -71,7 +66,7 @@ func (f *File) Older() []string {
 	return Older(f.path, keep)
 }
 
-// The files the log at the path turned over, the newest first, as far as they are there among the count kept
+// Older returns existing rotated backup paths for path within keep, newest first.
 func Older(path string, keep int) []string {
 	var out []string
 	for i := 1; i <= keep; i++ {
@@ -82,7 +77,7 @@ func Older(path string, keep int) []string {
 	return out
 }
 
-// Why the file could not be written last and since when its writes fail, nil while records go through
+// Failed returns the last write error and when failures started, or (nil, zero) after a successful write.
 func (f *File) Failed() (error, time.Time) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -104,8 +99,7 @@ func (f *File) Write(p []byte) (int, error) {
 	return n, nil
 }
 
-// Appends p in one write to the file as it should be: opened the first time and again once another process turned it over, and turned
-// over first when p would take it past its size
+// write reopens the file if rotated externally, rotates before exceeding size, and appends p.
 func (f *File) write(p []byte) (int, error) {
 	if f.f != nil {
 		if now, err := os.Stat(f.path); err != nil || !os.SameFile(now, f.at) {
@@ -133,8 +127,7 @@ func (f *File) write(p []byte) (int, error) {
 	return n, err
 }
 
-// Opens the file to append to, made with the folders it needs below the root when missing, and given the owner of its folder when this
-// process made it as root
+// open creates missing parent directories under root, opens the log file for append, and adopts ownership if newly created.
 func (f *File) open() error {
 	if err := folders(filepath.Dir(f.path), f.root); err != nil {
 		return err
@@ -156,7 +149,7 @@ func (f *File) open() error {
 	return nil
 }
 
-// Lets the file go, the next record opening it again
+// release closes the open file handle.
 func (f *File) release() {
 	if f.f != nil {
 		f.f.Close()
@@ -175,13 +168,12 @@ func (f *File) Close() error {
 	return err
 }
 
-// Name of the file a log turned over to so many times ago
+// numbered returns the rotated backup path for index i.
 func numbered(path string, i int) string {
 	return path + "." + strconv.Itoa(i)
 }
 
-// Turns the log at the path over under the lock beside it, unless another process holds that lock, or turned it over meanwhile so it holds
-// no more than below bytes now
+// turnOver rotates path under its lock if its size still exceeds below.
 func turnOver(path string, below int64, keep int) {
 	release, ok, err := fsx.TryLock(path + ".lock")
 	if err != nil || !ok {
@@ -194,9 +186,7 @@ func turnOver(path string, below int64, keep int) {
 	shift(path, keep)
 }
 
-// Moves the log to .1, each older one a number up and the oldest past keep removed, or empties it when none are kept. A log that can't be
-// moved, as on Windows while another program holds it without letting it move, is copied to .1 and emptied instead. Called holding the
-// lock beside it
+// shift rotates path to .1 (copying and truncating if rename fails, e.g. on Windows) and deletes backups beyond keep.
 func shift(path string, keep int) error {
 	if keep == 0 {
 		return os.Truncate(path, 0)
@@ -208,7 +198,7 @@ func shift(path string, keep int) error {
 	return copyOut(path, numbered(path, 1))
 }
 
-// Moves each file the log turned over a number up, the oldest past keep removed, so .1 is free
+// older shifts existing backup files up by one index and deletes the oldest beyond keep.
 func older(path string, keep int) {
 	os.Remove(numbered(path, keep))
 	for i := keep - 1; i >= 1; i-- {
@@ -218,14 +208,14 @@ func older(path string, keep int) {
 	}
 }
 
-// Copies the log to the file given, owner-only, then empties it
+// copyOut copies path to an owner-only file at to, then truncates path.
 func copyOut(path, to string) error {
 	in, err := os.Open(path)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
-	// A link put where the copy goes would have it written to a file the link names
+	// Remove any existing symlink at the destination so writes cannot follow it.
 	if info, err := os.Lstat(to); err == nil && info.Mode()&os.ModeSymlink != 0 {
 		os.Remove(to)
 	}
@@ -244,8 +234,7 @@ func copyOut(path, to string) error {
 	return os.Truncate(path, 0)
 }
 
-// Makes the folders of dir below root that are missing, owner-only, each given the owner of the folder above it when this process runs as
-// root. Root itself must be there. Every missing folder is made where dir is not below root
+// folders creates missing directories between root and dir with 0700 permissions and adopts ownership.
 func folders(dir, root string) error {
 	if fsx.IsDir(dir) {
 		return nil
@@ -255,7 +244,7 @@ func folders(dir, root string) error {
 		return os.MkdirAll(dir, 0o700)
 	}
 	if !fsx.IsDir(root) {
-		return fmt.Errorf("%s is no longer there, so nothing is written under it", root)
+		return fmt.Errorf("directory %s no longer exists", root)
 	}
 	at := root
 	for _, part := range strings.Split(rel, string(filepath.Separator)) {
@@ -271,9 +260,7 @@ func folders(dir, root string) error {
 	return nil
 }
 
-// Turns over the log at the path that another program writes, such as a child that outlives icebath, once it holds more than size bytes:
-// copied to .1, each older one a number up and the oldest past keep removed, then emptied, so the program goes on writing to the file it
-// holds. What it writes between the copy and the emptying is lost. Nothing for a file that is not there or a zero size
+// Trim rotates path in place via copy-and-truncate when its size exceeds size.
 func Trim(path string, size int64, keep int) error {
 	info, err := os.Stat(path)
 	if err != nil || size <= 0 || info.Size() <= size {
@@ -291,9 +278,7 @@ func Trim(path string, size int64, keep int) error {
 	return copyOut(path, numbered(path, 1))
 }
 
-// The file a child that outlives this process writes its output to, appended to as its standard output and error: what the child before
-// it wrote turned over first, as many kept as given, so what the last one said stays beside what this one says. Made as log files are:
-// owner-only, its folder made when missing, the one above it never
+// Capture rotates any existing log at path and opens it for append for a child process.
 func Capture(path string, keep int) (*os.File, error) {
 	if err := folders(filepath.Dir(path), filepath.Dir(filepath.Dir(path))); err != nil {
 		return nil, err
@@ -312,8 +297,7 @@ func Capture(path string, keep int) (*os.File, error) {
 	return f, nil
 }
 
-// Writes a whole report to a file of its own, such as the output of a failed step, made as log files are: owner-only, its folder made
-// when missing, the one above it never, given the owner of its folder when this process runs as root
+// Note writes a complete report to path with owner-only permissions and adopts ownership.
 func Note(path string, text []byte) error {
 	if err := folders(filepath.Dir(path), filepath.Dir(filepath.Dir(path))); err != nil {
 		return err
@@ -325,7 +309,7 @@ func Note(path string, text []byte) error {
 	return nil
 }
 
-// Removes the files of the folder whose names the pattern matches past the kept newest, the newest by when each was written
+// Prune removes files in dir matching pattern beyond the newest retained count by modification time.
 func Prune(dir, pattern string, kept int) {
 	matched, _ := filepath.Glob(filepath.Join(dir, pattern))
 	type written struct {

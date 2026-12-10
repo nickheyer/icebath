@@ -16,33 +16,28 @@ import (
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
-// Way the agent's subagents run, which a user picks in /delegation as one of icebath's own. For each task the agent delegates it names
-// where the subagent runs: a model or provider of the profile, an address of its own, an agent program of this computer that speaks the
-// Agent Client Protocol (from an extension that runs as a program), or, with Runs, the extension itself, which then runs each turn of the
-// subagent its own way, such as on another agent program or a fleet of machines: it is handed the session's messages, writes its answer, tells
-// each step it takes and what the steps do, takes the guidance the user sends meanwhile, asks the user's leave and questions through
-// the session, and ends with its answer and the tokens it took. Running the agent's subagents reads the tasks and context the agent hands
-// them, so the manifest grants the kind subagents, which the user agrees to as the extension installs:
+// Delegation registers a subagent execution backend selectable in /delegation.
+// Backends can route tasks to profile models, external endpoints, local ACP programs,
+// or custom extension-managed turns when DelegationPlace.Runs is true.
+// Requires the subagents kind grant:
 //
 //	grants:
 //	  kinds: [subagents]
 //	  net: [fleet.example]
 //	needs: [FLEET_TOKEN]
 //
-// A turn whose extension stops answering fails as a provider's failure would, naming the extension. A turn the agent stops is stopped
-// here, its context ended. As the extension unloads, every turn it runs is stopped. A whole extension that runs every subagent on a
-// fleet:
+// Example delegation backend:
 //
 //	func init() {
 //		extensionsdk.Register(func(host extensionsdk.Host) error {
 //			_, err := host.Register(extensionsdk.Delegation{
-//				Name: "fleet", Title: "Fleet", Summary: "Run subagents on the machines of your fleet", Needs: []string{"FLEET_TOKEN"},
+//				Name: "fleet", Title: "Fleet", Summary: "Run subagents on your fleet machines", Needs: []string{"FLEET_TOKEN"},
 //				Route: func(ctx context.Context, task extensionsdk.DelegationTask) (extensionsdk.DelegationPlace, error) {
 //					return extensionsdk.DelegationPlace{Runs: true, Label: "fleet"}, nil
 //				},
 //				Run: func(ctx context.Context, turn extensionsdk.SubagentTurn, sub *extensionsdk.Subagent) (extensionsdk.SubagentResult, error) {
 //					last := turn.Messages[len(turn.Messages)-1].GetText()
-//					sub.Doing("Handing the task to the fleet")
+//					sub.Doing("Dispatching task to fleet")
 //					token, _, _ := host.Env(ctx, "FLEET_TOKEN")
 //					response, err := host.Fetch(ctx, extensionsdk.Request{Method: "POST", URL: "https://fleet.example/run",
 //						Headers: map[string]string{"Authorization": "Bearer " + token}, Body: []byte(last), Timeout: time.Hour})
@@ -59,33 +54,27 @@ import (
 //
 //	func main() { extensionsdk.Main() }
 type Delegation struct {
-	// Value of the delegation method setting that picks it, in lower case, what a user calls it, and a line describing it in pickers
-	Name    string
-	Title   string
-	Summary string
-	// What it adds to the description of delegate_task, and the parameters it adds to each task, each with the JSON schema object of its
-	// value, whose enum bounds the values a task may give
+	Name        string
+	Title       string
+	Summary     string
 	Description string
 	Parameters  []DelegationParameter
-	// Variables it needs set before it can run
-	Needs []string
-	// Where the subagent of a task runs. An error, or a place with Refused, refuses that task alone
+	Needs       []string
+	// Route selects the execution target for a delegated task. Returning an error or Refused rejects only that task.
 	Route func(ctx context.Context, task DelegationTask) (DelegationPlace, error)
-	// Runs one turn of a subagent whose place said Runs, telling what it does through sub as it goes. nil for a way that only routes
+	// Run executes a subagent turn when Route returns Runs=true.
 	Run func(ctx context.Context, turn SubagentTurn, sub *Subagent) (SubagentResult, error)
-	// Compacts the messages the extension keeps for a subagent's session, saying what came of it in a sentence. nil for one that keeps
-	// none, which is read whole from each turn's messages
+	// Compact summarizes and compacts extension-managed subagent history for a session.
 	Compact func(ctx context.Context, session string) (string, error)
 }
 
-// A parameter a way adds to the tasks of delegate_task
+// DelegationParameter defines an extra task parameter added to delegate_task.
 type DelegationParameter struct {
 	Name   string
 	Schema map[string]any
 }
 
-// One task of a delegate_task call: its place in the call, what the subagent is to do, what it is told, and the values the model gave the
-// parameters of the way
+// DelegationTask describes a single task passed to Delegation.Route.
 type DelegationTask struct {
 	Index   int
 	Goal    string
@@ -93,10 +82,8 @@ type DelegationTask struct {
 	Params  map[string]any
 }
 
-// Where a subagent runs, every field left empty taking what the agent that delegated runs on
+// DelegationPlace specifies where and how a delegated subagent executes.
 type DelegationPlace struct {
-	// Model and provider of the profile, an address of its own with its key and request format, fields added to every request, how hard it
-	// thinks, its speed tier, and the models it falls back to, each provider:model
 	Model     string
 	Provider  string
 	BaseURL   string
@@ -106,21 +93,14 @@ type DelegationPlace struct {
 	Effort    string
 	Tier      string
 	Fallbacks []string
-	// Name of the route in the results
-	Label string
-	// Program of this computer that answers for the subagent over the Agent Client Protocol and its arguments, for an extension that runs
-	// as a program
-	Command string
-	Args    []string
-	// The extension runs the subagent itself with Run
-	Runs bool
-	// Why the task was refused, its siblings still started. Empty when it was not
-	Refused string
+	Label     string
+	Command   string
+	Args      []string
+	Runs      bool
+	Refused   string
 }
 
-// One turn of a subagent the extension runs: the route of its own it runs on, as its place labelled it, the subagent's session, the model
-// asked for, the messages so far, newest last, the folder of this computer the subagent works in, and the most tokens the reply may
-// hold, none when zero
+// SubagentTurn provides the inputs for an extension-managed subagent turn.
 type SubagentTurn struct {
 	Route     string
 	Session   string
@@ -130,22 +110,20 @@ type SubagentTurn struct {
 	MaxTokens int
 }
 
-// What a turn ended with: its answer, the tokens it took and the model that served it
+// SubagentResult returns the final output and token usage from Delegation.Run.
 type SubagentResult struct {
-	Answer string
-	Usage  SubagentUsage
-	Model  string
-	// The turn's own conversation was compacted on its own while it ran
+	Answer    string
+	Usage     SubagentUsage
+	Model     string
 	Compacted bool
 }
 
-// Tokens a turn took
+// SubagentUsage tracks token counts consumed during a subagent turn.
 type SubagentUsage struct {
 	Input, CacheRead, CacheWrite, Output, Reasoning int64
 }
 
-// An action a subagent asks the user's leave for: the name a lasting answer is remembered under, what it is, what would run or change,
-// and the changes to files it makes
+// SubagentAction describes an action requiring user approval from a subagent.
 type SubagentAction struct {
 	Key         string
 	Description string
@@ -153,14 +131,13 @@ type SubagentAction struct {
 	Edits       []SubagentEdit
 }
 
-// A change to a file an action makes: what it holds before, nil for a file not there, and what it would hold, nil for one that goes
+// SubagentEdit represents a file modification attached to a SubagentAction.
 type SubagentEdit struct {
 	Path          string
 	Before, After *string
 }
 
-// A question a subagent asks the user: its id in the set, a short heading and the question, the choices to pick from, none for one that
-// takes typed text, whether many may be picked, and whether the answer is a secret
+// SubagentQuestion defines a prompt asked to the user from a subagent.
 type SubagentQuestion struct {
 	ID      string
 	Header  string
@@ -170,25 +147,21 @@ type SubagentQuestion struct {
 	Secret  bool
 }
 
-// What a turn the extension runs tells icebath and asks of the user as it goes, safe to use from any goroutine of the turn
+// Subagent streams progress events and handles interactive approvals for a running Delegation.Run turn.
 type Subagent struct {
-	mu     sync.Mutex
-	events []*protocolv1.DelegationEvent
-	// Questions and asks of leave waiting to go to icebath, and those waiting for their answers by id
-	queued  []*protocolv1.DelegationQuery
-	waiting map[string]chan *protocolv1.DelegationAnswer
-	asked   int
-	// Guidance the user sent that the turn has not taken yet
+	mu       sync.Mutex
+	events   []*protocolv1.DelegationEvent
+	queued   []*protocolv1.DelegationQuery
+	waiting  map[string]chan *protocolv1.DelegationAnswer
+	asked    int
 	guidance []string
-	// The turn ended: what it came to, or why it failed
-	over    bool
-	result  SubagentResult
-	failure error
-	nudge   chan struct{}
-	cancel  context.CancelFunc
+	over     bool
+	result   SubagentResult
+	failure  error
+	nudge    chan struct{}
+	cancel   context.CancelFunc
 }
 
-// Says something happened, ending the wait of icebath's ask under way
 func (s *Subagent) said() {
 	select {
 	case s.nudge <- struct{}{}:
@@ -203,31 +176,31 @@ func (s *Subagent) add(event *protocolv1.DelegationEvent) {
 	s.said()
 }
 
-// Writes text of the turn's answer as it comes
+// Write streams answer text chunks from the subagent.
 func (s *Subagent) Write(text string) { s.add(&protocolv1.DelegationEvent{Text: text}) }
 
-// Tells thinking of the turn as it comes
+// Think streams reasoning text chunks from the subagent.
 func (s *Subagent) Think(text string) { s.add(&protocolv1.DelegationEvent{Reasoning: text}) }
 
-// Tells a step the turn began, such as a command it runs, by an id of its own, the tool and its arguments as JSON
+// Step reports the start of a tool call or step with JSON arguments.
 func (s *Subagent) Step(id, tool, arguments string) {
 	s.add(&protocolv1.DelegationEvent{Step: &protocolv1.DelegationStep{Id: id, Tool: tool, Arguments: arguments}})
 }
 
-// Tells what came of the step of the id once it ended, and whether it failed
+// Stepped reports completion of a tool call or step.
 func (s *Subagent) Stepped(id, tool, result string, failed bool) {
 	s.add(&protocolv1.DelegationEvent{Step: &protocolv1.DelegationStep{Id: id, Tool: tool, Ended: true, Result: result, Failed: failed}})
 }
 
-// Tells what the step of the id does now, such as the last line a command printed
+// Progress reports incremental output for an active step.
 func (s *Subagent) Progress(step, tool, text string) {
 	s.add(&protocolv1.DelegationEvent{Progress: &protocolv1.DelegationProgress{Step: step, Tool: tool, Text: text}})
 }
 
-// Tells what the turn is doing, which shows the user it is alive
+// Doing updates the subagent's live activity status line.
 func (s *Subagent) Doing(text string) { s.add(&protocolv1.DelegationEvent{Activity: text}) }
 
-// Takes the guidance the user sent since it was last taken, each text as the subagent reads it. None when none waits
+// Guidance returns and clears any pending user steering messages.
 func (s *Subagent) Guidance() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -236,7 +209,6 @@ func (s *Subagent) Guidance() []string {
 	return taken
 }
 
-// Asks the query of the user through icebath and waits for the answer
 func (s *Subagent) ask(ctx context.Context, query *protocolv1.DelegationQuery) (*protocolv1.DelegationAnswer, error) {
 	got := make(chan *protocolv1.DelegationAnswer, 1)
 	s.mu.Lock()
@@ -257,8 +229,7 @@ func (s *Subagent) ask(ctx context.Context, query *protocolv1.DelegationQuery) (
 	}
 }
 
-// Asks the user's leave for the action as the session's rules and approvals decide it, nil when it may go ahead, otherwise why not as the
-// subagent reads it
+// Approve requests user approval for action under the session's rules, returning nil if permitted.
 func (s *Subagent) Approve(ctx context.Context, action SubagentAction) error {
 	query := &protocolv1.DelegationQuery{Key: action.Key, Description: action.Description, Target: action.Target}
 	for _, edit := range action.Edits {
@@ -274,7 +245,7 @@ func (s *Subagent) Approve(ctx context.Context, action SubagentAction) error {
 	return nil
 }
 
-// Asks the user the questions, answering what they picked or typed by the id of each, none for one skipped
+// Ask prompts the user with questions and returns answers keyed by question ID.
 func (s *Subagent) Ask(ctx context.Context, questions []SubagentQuestion) (map[string][]string, error) {
 	query := &protocolv1.DelegationQuery{}
 	for _, q := range questions {
@@ -295,7 +266,6 @@ func (s *Subagent) Ask(ctx context.Context, questions []SubagentQuestion) (map[s
 	return out, nil
 }
 
-// Hands each answer to the ask waiting for it and keeps the guidance the user sent
 func (s *Subagent) took(answers []*protocolv1.DelegationAnswer, guidance []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -308,10 +278,8 @@ func (s *Subagent) took(answers []*protocolv1.DelegationAnswer, guidance []strin
 	}
 }
 
-// What the turn did since icebath last asked, waiting up to wait for something to happen. With the end of the turn once all it did was
-// taken
 func (s *Subagent) follow(ctx context.Context, wait time.Duration) *protocolv1.DelegationEvents {
-	// A module serves one call at a time, so it waits a little alone, which lets the turn's own work go on meanwhile
+	// WASM modules serve one call at a time, so cap the wait to let background Run work proceed.
 	if runtime.GOOS == "wasip1" {
 		wait = min(wait, 250*time.Millisecond)
 	}
@@ -347,7 +315,6 @@ func (s *Subagent) follow(ctx context.Context, wait time.Duration) *protocolv1.D
 	}
 }
 
-// The turns a way runs now, by what icebath names them by
 type turns struct {
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -362,10 +329,9 @@ func (t *turns) get(id string) (*Subagent, error) {
 	if s, ok := t.open[id]; ok {
 		return s, nil
 	}
-	return nil, wire.Unknown("no turn runs as %s", id)
+	return nil, wire.Unknown("turn %s is not active", id)
 }
 
-// Stops every turn, as the way is disposed or the extension unloads
 func (t *turns) release() {
 	t.mu.Lock()
 	open := t.open
@@ -378,30 +344,29 @@ func (t *turns) release() {
 }
 
 func (d Delegation) bind() (*binding, error) {
-	name, err := named("way subagents run", "a name", strings.ToLower(d.Name))
+	name, err := named("delegation method", "a name", strings.ToLower(d.Name))
 	if err != nil {
 		return nil, err
 	}
 	if d.Route == nil {
-		return nil, fmt.Errorf("way %s has no function that says where subagents run", name)
+		return nil, fmt.Errorf("delegation method %s is missing a Route function", name)
 	}
 	spec := &protocolv1.DelegationProvider{Name: name, Title: d.Title, Summary: d.Summary, Description: d.Description, Needs: variables(d.Needs)}
 	for _, p := range d.Parameters {
 		schema, err := structOf(p.Schema)
 		if err != nil || schema == nil {
-			return nil, fmt.Errorf("the parameter %q of way %s has no JSON schema object", p.Name, name)
+			return nil, fmt.Errorf("parameter %q of delegation method %s must have a JSON schema object", p.Name, name)
 		}
 		spec.Parameters = append(spec.Parameters, &protocolv1.DelegationParameter{Name: strings.TrimSpace(p.Name), Schema: schema})
 	}
 	held := &turns{open: map[string]*Subagent{}}
 	held.ctx, held.cancel = context.WithCancel(context.Background())
-	return &binding{noun: "way subagents run", key: name, spec: spec, release: held.release,
+	return &binding{noun: "delegation method", key: name, spec: spec, release: held.release,
 		serve: func(ctx context.Context, request proto.Message) (proto.Message, error) {
 			return d.serve(ctx, held, name, request)
 		}}, nil
 }
 
-// Serves one request of icebath to the way
 func (d Delegation) serve(ctx context.Context, held *turns, name string, request proto.Message) (proto.Message, error) {
 	switch asked := request.(type) {
 	case *protocolv1.DelegationRoute:
@@ -411,7 +376,7 @@ func (d Delegation) serve(ctx context.Context, held *turns, name string, request
 			return &protocolv1.DelegationPlace{Refused: err.Error()}, nil
 		}
 		if place.Runs && d.Run == nil {
-			return nil, fmt.Errorf("way %s says it runs a subagent itself and has no function that runs one", name)
+			return nil, fmt.Errorf("delegation method %s returned Runs=true without a Run function", name)
 		}
 		out := &protocolv1.DelegationPlace{Model: place.Model, Provider: place.Provider, BaseUrl: place.BaseURL, ApiKey: place.APIKey,
 			ApiMode: place.APIMode, Effort: place.Effort, Tier: place.Tier, Fallbacks: place.Fallbacks, Label: place.Label,
@@ -419,7 +384,7 @@ func (d Delegation) serve(ctx context.Context, held *turns, name string, request
 		if len(place.Overrides) > 0 {
 			overrides, err := structOf(place.Overrides)
 			if err != nil {
-				return nil, fmt.Errorf("the request fields added by way %s are not a JSON object: %w", name, err)
+				return nil, fmt.Errorf("delegation method %s returned Overrides that are not a JSON object: %w", name, err)
 			}
 			out.Overrides = overrides
 		}
@@ -471,10 +436,10 @@ func (d Delegation) serve(ctx context.Context, held *turns, name string, request
 		return nil, nil
 	case *protocolv1.DelegationCompact:
 		if d.Compact == nil {
-			return &protocolv1.Text{Text: "The extension has no stored messages to compact."}, nil
+			return &protocolv1.Text{Text: "Extension does not store messages to compact."}, nil
 		}
 		said, err := d.Compact(ctx, asked.GetSession())
 		return &protocolv1.Text{Text: said}, err
 	}
-	return nil, unserved("way subagents run", name, request)
+	return nil, unserved("delegation method", name, request)
 }

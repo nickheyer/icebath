@@ -1,4 +1,4 @@
-// The pm commands: install, check, update and remove the programs icebath keeps on the machine its server runs on, as Programs does
+// Package cli provides the pm subcommands for managing programs on the server host.
 package cli
 
 import (
@@ -21,21 +21,19 @@ import (
 	iceterm "github.com/nickheyer/icebath/v2/pkg/term"
 )
 
-// Text the server sent, as a terminal shows it safely: without escape sequences, without control characters but tabs and line breaks,
-// and without Unicode TAG characters, which a terminal shows as nothing, so what a download server or a program said can hide nothing
-// in it
+// safe strips ANSI escape sequences, control characters, and hidden Unicode TAG characters from server output.
 func safe(text string) string {
 	return iceterm.StripTags(iceterm.SanitizeDisplay(text))
 }
 
-// Exit status a command ends with, its lines already printed
+// exit carries a process exit code after output has already been printed.
 type exit int
 
 func (e exit) Error() string { return "" }
 
 func (e exit) ExitCode() int { return int(e) }
 
-// Verbs pm lists, in its usage
+// verbs lists pm subcommands in usage order.
 var verbs = []string{"list", "install", "remove", "check", "update", "pin", "clean", "env", "history"}
 
 type commands struct{}
@@ -49,15 +47,15 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	root := &cobra.Command{
 		Use:     "pm",
 		GroupID: cli.GroupApp,
-		Short:   "Install and repair the programs icebath downloads",
+		Short:   "Install and repair managed programs",
 		Long: "icebath downloads programs that its features need, such as Python, Node and Chromium, and stores them in one place shared by every " +
 			"profile on this computer. These commands match the Programs page in the app.",
 		Args: cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) > 0 {
-				return listed(cmd, cmd.CommandPath()+" has no command “"+args[0]+"”. Its commands are:")
+				return listed(cmd, fmt.Sprintf("Unknown command %q for %s. Available commands:", args[0], cmd.CommandPath()))
 			}
-			return listed(cmd, cmd.CommandPath()+" needs one of these commands:")
+			return listed(cmd, cmd.CommandPath()+" requires a subcommand:")
 		},
 	}
 	root.AddCommand(list(service), install(service), remove(service), check(service), update(service), pin(service), clean(service), env(service),
@@ -65,8 +63,7 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	return []*cobra.Command{root}
 }
 
-// Refusal of pm without a command it has, on standard error, status 2: the sentence, then each command in the order pm lists them with
-// what it does
+// listed prints an error message and subcommand list to stderr and exits with code 2.
 func listed(cmd *cobra.Command, message string) error {
 	out := cmd.ErrOrStderr()
 	fmt.Fprintln(out, message)
@@ -79,11 +76,11 @@ func listed(cmd *cobra.Command, message string) error {
 			fmt.Fprintf(out, "  %-*s  %s\n", width, verb, sub.Short)
 		}
 	}
-	fmt.Fprintf(out, "Run %s <command> --help to read about one.\n", cmd.CommandPath())
+	fmt.Fprintf(out, "Run %s <command> --help for details on a command.\n", cmd.CommandPath())
 	return exit(2)
 }
 
-// Output of one command: lines on a stream, statuses redrawn in place when it is a terminal
+// screen renders streaming command output and in-place status updates to a terminal.
 type screen struct {
 	out   io.Writer
 	live  bool
@@ -115,7 +112,7 @@ func (s *screen) clear() {
 	}
 }
 
-// Marks of the tones a line is printed with
+// marks maps line tones to terminal prefixes.
 var marks = map[packagesv1.Tone]string{packagesv1.Tone_TONE_GOOD: "✓ ", packagesv1.Tone_TONE_WARN: "⚠ ", packagesv1.Tone_TONE_BAD: "✗ ",
 	packagesv1.Tone_TONE_DIM: "  "}
 
@@ -135,22 +132,20 @@ func (s *screen) status(text string) {
 	s.shown = text != ""
 }
 
-// Where the lines and statuses of a job go: the screen of a pm command, or the console of a feature's own command. Each text is safe to
-// print by then
+// printer receives sanitized lines and status updates for a running job.
 type printer interface {
 	line(tone packagesv1.Tone, text string)
 	status(text string)
 	clear()
 }
 
-// Follows a streamed job to its end, its lines and statuses printed as they come: whether it did all it was asked, and the failure it did
-// not say as a line. Every text the server sent goes through safe first
+// follow reads streamed job events until completion, printing sanitized lines and returning success and any final error.
 func follow(p printer, receive func() (*packagesv1.Event, error)) (bool, string, error) {
 	for {
 		event, err := receive()
 		if errors.Is(err, io.EOF) {
 			p.clear()
-			return false, "", errors.New("The server ended the job without saying how it went.")
+			return false, "", errors.New("Server closed the stream before reporting a final status.")
 		}
 		if err != nil {
 			p.clear()
@@ -168,8 +163,7 @@ func follow(p printer, receive func() (*packagesv1.Event, error)) (bool, string,
 	}
 }
 
-// Runs a streamed job with its output on standard output, ending with status 1 when it did not do all it was asked. A failure it did not
-// say goes to standard error
+// streamed executes a streaming package RPC, writing output to stdout and returning exit code 1 on failure.
 func streamed[S interface {
 	Receive() (*packagesv1.Event, error)
 	Close() error
@@ -193,7 +187,7 @@ func streamed[S interface {
 	return nil
 }
 
-// Lines of a job said on a console in their tones, its statuses left out
+// console adapts cli.Console to the printer interface.
 type console struct{ c *cli.Console }
 
 func (o console) line(tone packagesv1.Tone, text string) {
@@ -213,8 +207,7 @@ func (console) status(string) {}
 
 func (console) clear() {}
 
-// Installs programs for a profile as Programs does, for a feature's own command, each line of the install said on its console in its tone
-// as it comes. The error says why when they did not all install
+// Install installs the named programs for a profile and prints progress to c.
 func Install(c *cli.Console, service packagesv1connect.PackageServiceClient, profile string, names ...string) error {
 	stream, err := service.Install(c.Context(), &packagesv1.InstallRequest{Profile: profile, Names: names})
 	if err != nil {
@@ -228,12 +221,12 @@ func Install(c *cli.Console, service packagesv1connect.PackageServiceClient, pro
 	case message != "":
 		return errors.New(message)
 	case !ok:
-		return errors.New(strs.And(names) + " did not install. The lines above say why.")
+		return errors.New("Failed to install " + strs.And(names) + ". Check the output above for details.")
 	}
 	return nil
 }
 
-// Words a state of a program is printed as
+// states maps program states to display strings.
 var states = map[packagesv1.State]string{packagesv1.State_STATE_ABSENT: "not installed", packagesv1.State_STATE_OUTDATED: "outdated",
 	packagesv1.State_STATE_BROKEN: "broken", packagesv1.State_STATE_UNSUPPORTED: "unavailable"}
 
@@ -270,7 +263,7 @@ func install(service packagesv1connect.PackageServiceClient) *cobra.Command {
 	return &cobra.Command{
 		Use:     "install [names...]",
 		Short:   "Install selected programs or the default set",
-		Long:    "Installs the programs you name. With no names, install sets up every program icebath needs and the ones it installs by default.",
+		Long:    "Installs the specified programs, or all required and default programs when none are specified.",
 		Example: "  icebath pm install\n  icebath pm install chromium",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return streamed(cmd, func(t *packagesv1.Terminal) (packagesv1connect.PackageServiceInstallClientStream, error) {
@@ -297,10 +290,9 @@ func remove(service packagesv1connect.PackageServiceClient) *cobra.Command {
 
 func check(service packagesv1connect.PackageServiceClient) *cobra.Command {
 	return &cobra.Command{
-		Use:   "check [names...]",
-		Short: "Check and repair installed programs",
-		Long: "Checks the programs you name, or every installed one, and installs again what lost its files, fails its checks or changed since " +
-			"it installed.",
+		Use:     "check [names...]",
+		Short:   "Check and repair installed programs",
+		Long:    "Verifies installed programs (or the named programs) and reinstalls any that are missing files, broken, or modified.",
 		Example: "  icebath pm check\n  icebath pm check chromium",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return streamed(cmd, func(t *packagesv1.Terminal) (packagesv1connect.PackageServiceCheckClientStream, error) {
@@ -328,11 +320,11 @@ func update(service packagesv1connect.PackageServiceClient) *cobra.Command {
 			})
 		},
 	}
-	cmd.Flags().BoolVar(&look, "check", false, "Say what would change, changing nothing")
+	cmd.Flags().BoolVar(&look, "check", false, "Preview pending updates without applying them")
 	return cmd
 }
 
-// Prints what an update would change
+// updates prints the pending update plan.
 func updates(cmd *cobra.Command, service packagesv1connect.PackageServiceClient, names []string) error {
 	plan, err := service.Updates(cmd.Context(), &packagesv1.UpdatesRequest{Names: names})
 	if err != nil {
@@ -346,7 +338,7 @@ func updates(cmd *cobra.Command, service packagesv1connect.PackageServiceClient,
 		case p.GetFailure() != "":
 			fmt.Fprintf(out, "✗ %s: %s\n", p.GetName(), strs.Full(safe(p.GetFailure())))
 		case p.GetRebuilt():
-			fmt.Fprintf(out, "  %s %s takes newer downloads\n", p.GetName(), p.GetNewest())
+			fmt.Fprintf(out, "  %s %s has refreshed downloads\n", p.GetName(), p.GetNewest())
 		default:
 			if pinned := p.GetPinned(); pinned != "" {
 				fmt.Fprintf(out, "  %s %s → %s\n", p.GetName(), pinned, p.GetNewest())
@@ -374,8 +366,8 @@ func pin(service packagesv1connect.PackageServiceClient) *cobra.Command {
 	return &cobra.Command{
 		Use:   "pin <name> [version]",
 		Short: "Pin a program to a version",
-		Long: "Pins a program to the version you give and installs it when it is installed. With no version, the program goes back to the one " +
-			"this build of icebath pins, and a Python set to the packages it pins.",
+		Long: "Pins a program to the specified version and installs it if already installed. Without a version, resets the program or " +
+			"Python set to the build-pinned version.",
 		Example: "  icebath pm pin chromium 131.0.6778.85\n  icebath pm pin chromium",
 		Args:    cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -408,8 +400,8 @@ func clean(service packagesv1connect.PackageServiceClient) *cobra.Command {
 func env(service packagesv1connect.PackageServiceClient) *cobra.Command {
 	return &cobra.Command{
 		Use:   "env [names...]",
-		Short: "Print the environment variables of installed programs",
-		Long:  "Prints, as JSON, the environment variables that let you run the installed programs you name, or all of them, outside icebath.",
+		Short: "Print environment variables for installed programs",
+		Long:  "Prints JSON environment variables needed to run the named programs (or all installed programs) outside icebath.",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			response, err := service.Env(cmd.Context(), &packagesv1.EnvRequest{Names: args})
 			if err != nil {
@@ -447,13 +439,13 @@ func history(service packagesv1connect.PackageServiceClient) *cobra.Command {
 				case run.GetFinished() == nil:
 					ended = "did not finish"
 				case run.GetOk():
-					ended = "worked"
+					ended = "succeeded"
 				}
-				about := "every program"
+				about := "all programs"
 				if names := run.GetNames(); len(names) > 0 {
 					about = strs.And(names)
 				}
-				fmt.Fprintf(out, "%s %s of %s: %s\n", run.GetStarted().AsTime().Local().Format("2006-01-02 15:04"),
+				fmt.Fprintf(out, "%s %s (%s): %s\n", run.GetStarted().AsTime().Local().Format("2006-01-02 15:04"),
 					strings.TrimPrefix(strings.ToLower(run.GetKind().String()), "kind_"), about, ended)
 				for _, step := range run.GetSteps() {
 					mark := "✓ "

@@ -14,9 +14,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
-// Whether the URL reaches cloud metadata, which the browser and media tools refuse whatever the private address settings say: an
-// authority another client could read another host from, a metadata host name, or a host that is or resolves to a metadata or link
-// local address. A URL that cannot be read is refused, a name that does not resolve is not
+// AlwaysBlocked reports whether raw targets a cloud metadata host, link-local address, or ambiguous authority.
+// Unparseable URLs are blocked, while unresolved hostnames are allowed.
 func AlwaysBlocked(raw string) bool {
 	reason, err := ambiguity(raw, true)
 	if err != nil {
@@ -63,8 +62,7 @@ func AlwaysBlocked(raw string) bool {
 
 var numericHost = regexp.MustCompile(`^[0-9a-fx.]+$`)
 
-// Whether a URL that names no scheme, such as //169.254.169.254/ in a script, reaches cloud metadata by its literal host, read without DNS:
-// an ambiguous authority, a metadata host name, or a metadata address however its numbers are spelled
+// MetadataLiteral reports whether a scheme-less URL (such as //169.254.169.254/ in a script) targets a cloud metadata host or address without DNS.
 func MetadataLiteral(literalURL string) bool {
 	raw := "http://" + strings.ReplaceAll(strings.TrimLeft(literalURL, `/\`), `\`, "/")
 	reason, err := ambiguity(raw, true)
@@ -88,8 +86,7 @@ func MetadataLiteral(literalURL string) bool {
 	return ok && metadata(ip)
 }
 
-// IPv4 address of a host spelled the way inet_aton reads it: one to four parts, each decimal, octal with a leading 0 or hex with 0x, the
-// last part filling the bytes the others leave
+// lenientIPv4 parses an IPv4 address in inet_aton notation (1-4 decimal, octal, or hex components).
 func lenientIPv4(host string) (netip.Addr, bool) {
 	parts := strings.Split(host, ".")
 	if len(parts) > 4 {
@@ -131,7 +128,7 @@ func lenientIPv4(host string) (netip.Addr, bool) {
 	return netip.AddrFrom4([4]byte{byte(address >> 24), byte(address >> 16), byte(address >> 8), byte(address)}), true
 }
 
-// Whether the address is one a local DNS proxy of the profile answers with in place of a real one
+// FakeIP reports whether ip falls within the profile's configured fake-IP proxy ranges.
 func FakeIP(cfg *config.Config, ip netip.Addr) bool {
 	return within(reached(ip), fakeRanges(cfg))
 }

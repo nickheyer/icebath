@@ -171,7 +171,7 @@ func credentialsFile(p *credentials.Prompter) (credentials.Signed, error) {
 		keyPath = strings.TrimSpace(typed)
 	}
 	if keyPath == "" {
-		return credentials.Signed{}, errors.New("No credentials file path was given.")
+		return credentials.Signed{}, errors.New("No credentials file path was provided.")
 	}
 	located, err := bedrockconfig.KeyFile.Located(keyPath)
 	if err != nil {
@@ -181,10 +181,10 @@ func credentialsFile(p *credentials.Prompter) (credentials.Signed, error) {
 	lookup := envLookup(p.Env)
 	profiles, err := aws.ProfilesInFile(keyPath, aws.Getenv(lookup))
 	if err != nil {
-		return credentials.Signed{}, fmt.Errorf("The AWS credentials file %s could not be read: %w", keyPath, err)
+		return credentials.Signed{}, fmt.Errorf("Failed to read AWS credentials file %s: %w", keyPath, err)
 	}
 	if len(profiles) == 0 {
-		return credentials.Signed{}, fmt.Errorf("No AWS profiles were found in %s.", keyPath)
+		return credentials.Signed{}, fmt.Errorf("No AWS profiles found in %s.", keyPath)
 	}
 	chosen := strings.TrimSpace(p.Option("profile"))
 	if chosen == "" {

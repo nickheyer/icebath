@@ -27,7 +27,7 @@ func (s *service) Mount(services *connect.Server) {
 	uninstallv1connect.RegisterUninstallServiceHandler(services, s)
 }
 
-// refusal returns an uninstall's refusal as a failed precondition with its text unchanged.
+// refusal maps uninstall.Refused errors to connect.CodeFailedPrecondition.
 func refusal(err error) error {
 	if refused, ok := errors.AsType[uninstall.Refused](err); ok {
 		return connect.NewError(connect.CodeFailedPrecondition, string(refused))
@@ -35,8 +35,7 @@ func refusal(err error) error {
 	return err
 }
 
-// asker returns the asking window: its id, and its process when it runs on this computer. A window in this process gets this process.
-// For a window that asked over the network, the given process counts only when its start time proves it runs on this computer.
+// asker identifies the requesting window and verifies remote local-process PIDs by start time.
 func asker(ctx context.Context, pid, start int64) uninstall.Asker {
 	asker := uninstall.Asker{Window: server.WindowID(ctx)}
 	if !server.Remote(ctx) {
@@ -60,7 +59,7 @@ func scoped(in uninstall.Scope) *uninstallv1.Scope {
 	return &uninstallv1.Scope{Mode: string(in.Mode), Profiles: in.Profiles, EveryProfile: in.All}
 }
 
-// Plan returns the plan for the scope and keeps it as the plan the asking window reviews, which Run then requires.
+// Plan computes and caches an uninstall plan for the requesting window.
 func (s *service) Plan(ctx context.Context, request *uninstallv1.PlanRequest) (*uninstallv1.PlanResponse, error) {
 	plan, err := s.uninstall.Review(uninstall.Asking(ctx, asker(ctx, request.GetPid(), request.GetStart())), scope(request.GetScope()))
 	if err != nil {
@@ -79,8 +78,7 @@ func done(d uninstall.Done) *uninstallv1.Done {
 	return &uninstallv1.Done{Title: d.Title, Where: d.Where, Profile: d.Profile, Outcome: string(d.Outcome), Why: d.Why}
 }
 
-// Run runs the uninstall and sends each step and each item's outcome as they happen, then the account. A started uninstall runs to its end
-// when the window stops listening.
+// Run executes the reviewed uninstall and streams progress events until completion.
 func (s *service) Run(ctx context.Context, request *uninstallv1.RunRequest, out uninstallv1connect.UninstallServiceRunServerStream) error {
 	asking := asker(ctx, request.GetPid(), request.GetStart())
 	var mu sync.Mutex

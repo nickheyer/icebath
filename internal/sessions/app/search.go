@@ -25,19 +25,19 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Search is the screen that searches session messages for a profile. searchContext is the keymap context for the search list.
+// Search is the screen ID for full-text session search. searchContext is its keymap context.
 const (
 	Search        = "search"
 	searchContext = "search"
 )
 
-// searchLimit is the maximum number of matches per search request.
+// searchLimit caps matches returned per search request.
 const searchLimit = 100
 
-// How long typing rests before the words are searched
+// searchRest is the debounce delay after typing before running a search.
 const searchRest = 200 * time.Millisecond
 
-// searchOrders lists the match orders: by relevance, newest first and oldest first. The order key steps to the next order in this list.
+// searchOrders lists available sort orders cycled by search.order.
 var searchOrders = []struct{ sort, title string }{{"", "best match first"}, {"newest", "newest first"}, {"oldest", "oldest first"}}
 
 func searchScreen(service sessionsv1connect.SessionServiceClient, toolset toolsv1connect.ToolServiceClient) tui.Screen {
@@ -64,37 +64,32 @@ func searchScreen(service sessionsv1connect.SessionServiceClient, toolset toolsv
 	}
 }
 
-// search is the session search for one profile.
+// search manages the full-text message search screen for a single profile.
 type search struct {
 	kit     *tui.Kit
 	service sessionsv1connect.SessionServiceClient
 	tools   toolsv1connect.ToolServiceClient
-	// titles maps profile tool names to tool titles, which label matches from tool results. A tool that the profile no longer has shows
-	// its name. The titles load with the first page that has a tool match, and again with later pages until a read succeeds.
+	// titles maps tool names to display titles, loaded on demand when tool hits appear.
 	titles map[string]string
-	// profile selects the profile to search, and empty selects the profile in use. searched is the profile that the server searched, and
-	// a picked match opens in that profile.
+	// profile is the requested profile filter (empty for active profile); searched is the resolved profile returned by the server.
 	profile, searched string
 	hub               *cards.Hub
 	list              *cards.List
 	hits              []*sessionsv1.Hit
-	// owners maps each match session ID to the process that runs that session in the session store. The owners load with each page of
-	// matches.
+	// owners maps matching session IDs to their owning processes.
 	owners map[string]*tui.Owner
-	// Order of the matches, one of searchOrders
+	// order indexes into searchOrders.
 	order int
-	// asked is the query for the last search, so an answer for older words is dropped. gen counts the searches, and the typing wait
-	// reads it.
+	// asked stores the latest query; gen discards stale responses and debounced ticks.
 	asked string
 	gen   atomic.Int64
 	busy  bool
 	err   error
-	// The last page of matches was full, so more may follow it
+	// more indicates whether another page of results may be available.
 	more bool
-	// stop cancels the running search when a newer search starts or the dialog closes. It is nil while no search runs.
+	// stop cancels the active search request, or nil when idle.
 	stop context.CancelFunc
-	// changes counts match changes. made caches the rows and snippets with the change count, sessions version, look and day that
-	// produced them, because a match from today shows its time and a match from another day shows its date.
+	// changes tracks hit list mutations; made caches rendered rows and snippets.
 	changes int
 	made    struct {
 		ok       bool
@@ -107,8 +102,7 @@ type search struct {
 	}
 }
 
-// runBy returns who runs the match session when this terminal may not write to that session. It returns an empty string when this
-// terminal may write to the session.
+// runBy returns a description of the external owner if this terminal cannot write to hit's session, or empty otherwise.
 func (s *search) runBy(hit *sessionsv1.Hit) string {
 	return s.kit.RunBy(hit.GetSessionId(), s.owners[hit.GetSessionId()])
 }
@@ -129,7 +123,7 @@ func (s *search) open(words string) tea.Cmd {
 		Pick:    true,
 		Columns: []render.Column{{}, {}, {Flex: 1}},
 		Rows:    s.rows,
-		// A match was found by the server for the words typed, so each row holds them
+		// Pass the query through so list filtering keeps server-matched hits.
 		Words: func(int) string { return s.list.Query() },
 		Detail: func(i int) []string {
 			hit := s.hits[i]
@@ -147,7 +141,7 @@ func (s *search) open(words string) tea.Cmd {
 		},
 		Empty: func() string {
 			if s.busy {
-				// The busy note in the foot spins while the search runs
+				// Leave body blank while the footer spinner indicates an active search.
 				return ""
 			}
 			return tui.Waiting(true, s.err, "No matches yet.")
@@ -195,9 +189,7 @@ func (s *search) open(words string) tea.Cmd {
 	})
 	s.list.ToggleDetail()
 	s.hub = s.kit.Hub(Search, s.list)
-	// Who runs each session follows what the server runs while the dialog shows
 	unwatch := s.kit.WatchSessions(func() tea.Cmd { return s.kit.WM.Touch(s.hub) })
-	// Closing the dialog stops a running search and drops its answer
 	s.hub.OnClose(func() tea.Cmd {
 		unwatch()
 		s.gen.Add(1)
@@ -207,18 +199,18 @@ func (s *search) open(words string) tea.Cmd {
 	var first tea.Cmd
 	if words != "" {
 		s.list.Filter(words)
-		// Words passed in when the dialog opens are searched at once because the user is not typing
+		// Initial query arguments run immediately without waiting for the typing debounce.
 		first = s.fetch(words, 0, 0)
 	}
 	return tea.Batch(s.kit.WM.ShowOverlay(s.hub), first)
 }
 
-// search searches the words once typing rests, and drops an answer for words that the user typed after them.
+// search debounces query execution and ignores results from superseded queries.
 func (s *search) search(query string) tea.Cmd {
 	return s.fetch(query, 0, searchRest)
 }
 
-// end stops the running search, if any.
+// end cancels any active search request.
 func (s *search) end() {
 	if s.stop != nil {
 		s.stop()
@@ -226,9 +218,7 @@ func (s *search) end() {
 	}
 }
 
-// fetch reads one page of matches for query from offset after the wait. The first page replaces the shown matches, and a later page
-// follows them. A newer search stops this search. A search still in the typing wait never calls the server or messages the UI loop,
-// a search already sent is cancelled, and an answer for older words or an older page request is dropped.
+// fetch loads a page of hits for query starting at offset after wait, canceling any prior in-flight search.
 func (s *search) fetch(query string, offset int, wait time.Duration) tea.Cmd {
 	query = strings.TrimSpace(query)
 	s.asked = query
@@ -301,7 +291,7 @@ func (s *search) fetch(query string, offset int, wait time.Duration) tea.Cmd {
 	if wait <= 0 {
 		return read
 	}
-	// The wait for typing to rest runs off the UI loop, and a search a newer one replaced meanwhile ends there without a message
+	// Debounce off the UI loop; superseded generations exit without dispatching a message.
 	return tea.Tick(wait, func(time.Time) tea.Msg {
 		if s.gen.Load() != gen {
 			return nil
@@ -310,7 +300,7 @@ func (s *search) fetch(query string, offset int, wait time.Duration) tea.Cmd {
 	})
 }
 
-// rows returns the match rows and rebuilds them only after the matches, the sessions, the look or the day changed.
+// rows returns rendered match rows, rebuilding only when hits, session ownership, theme, or calendar day changes.
 func (s *search) rows() [][]string {
 	t := s.kit.Env.Theme
 	day, sessions := dayOf(time.Now()), s.kit.SessionsVersion()
@@ -331,8 +321,7 @@ func (s *search) rows() [][]string {
 	return rows
 }
 
-// Owners returns the processes that run the sessions for things, keyed by session ID, with one session list request for the profile in
-// name. It returns an empty map when the session store cannot be read. Callers run it off the UI loop.
+// Owners fetches owning processes for items in things by session ID, returning an empty map on error.
 func Owners[T any](ctx context.Context, service sessionsv1connect.SessionServiceClient, name string, things []T,
 	id func(T) string) map[string]*tui.Owner {
 	var ids []string
@@ -356,7 +345,7 @@ func Owners[T any](ctx context.Context, service sessionsv1connect.SessionService
 	return owners
 }
 
-// OwnerOf converts a session owner to the kit owner type, or returns nil when no process runs the session.
+// OwnerOf converts a protobuf session owner to a *tui.Owner, or nil if unowned.
 func OwnerOf(owner *sessionsv1.Owner) *tui.Owner {
 	if owner.GetProcess() == "" {
 		return nil
@@ -364,15 +353,12 @@ func OwnerOf(owner *sessionsv1.Owner) *tui.Owner {
 	return &tui.Owner{Process: owner.GetProcess(), Pid: owner.GetPid(), Purpose: owner.GetPurpose(), Host: owner.GetHost(), Here: owner.GetHere()}
 }
 
-// title returns the title for the match session, or the session ID when the session has no title. Both are stored text, so the title
-// shows as one line that is safe to draw.
+// title returns the sanitized session title or session ID for hit.
 func (s *search) title(hit *sessionsv1.Hit) string {
 	return cmp.Or(plain(hit.GetTitle()), plain(hit.GetSessionId()))
 }
 
-// who returns who wrote the match: the user, the assistant, or for a tool result the title of the tool that the profile gives it, else
-// the tool name stored with the result. A tool name is stored text and a tool title can come from an MCP server, so either shows as one
-// line that is safe to draw.
+// who returns the sanitized sender label ("User", "Assistant", or tool title/name) for hit.
 func (s *search) who(hit *sessionsv1.Hit) string {
 	switch hit.GetRole() {
 	case sessionsv1.Role_ROLE_ASSISTANT:
@@ -383,8 +369,7 @@ func (s *search) who(hit *sessionsv1.Hit) string {
 	return "User"
 }
 
-// Snippet returns the words around a match on one line, with the match highlighted. The words are stored text, so they are made safe to
-// draw before the marks of the match are found.
+// Snippet sanitizes text and highlights >>>...<<< match spans on a single line.
 func Snippet(text string, t theme.Theme) string {
 	text = plain(text)
 	var out strings.Builder

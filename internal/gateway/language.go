@@ -8,14 +8,12 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/lang"
 )
 
-// Has the chats speak the language this gives for the settings of a chat's session, the profile's choice among them, and the languages
-// told of the user, such as the one the app says they use
+// Speaking sets the language resolver used for chat session settings and user-facing notices.
 func (g *Gateway) Speaking(speak func(cfg *config.Config, told ...string) *lang.Language) {
 	g.speak = speak
 }
 
-// The language a chat speaks: the choice its session keeps, otherwise the profile's, otherwise the one the app says the user uses; English
-// until the languages host hands over how
+// language resolves the active language for session and person, falling back to the profile language or English.
 func (g *Gateway) language(ctx context.Context, cfg *config.Config, session string, person Person) *lang.Language {
 	if g.speak == nil {
 		return lang.English
@@ -33,8 +31,7 @@ func (g *Gateway) language(ctx context.Context, cfg *config.Config, session stri
 	return g.speak(cfg)
 }
 
-// The context speaking the language of the route's chat as its session stands now, the user who wrote telling theirs: worked out again
-// each time the session the chat talks to may have changed, since a session's own choice is that session's
+// inLanguage attaches the route's resolved language to ctx based on its current session and sender.
 func (g *Gateway) inLanguage(ctx context.Context, link *Link, r *route, person Person) context.Context {
 	r.mu.Lock()
 	current := r.Session
@@ -42,8 +39,7 @@ func (g *Gateway) inLanguage(ctx context.Context, link *Link, r *route, person P
 	return lang.With(ctx, g.language(ctx, link.Config, current, person))
 }
 
-// The language a chat of the link speaks, as the route of the chat knows its session and who wrote there last. The profile's for a chat
-// with no route yet
+// chatLanguage resolves the language for chat using its active route if any, otherwise the profile default.
 func (g *Gateway) chatLanguage(ctx context.Context, link *Link, chat Chat) *lang.Language {
 	for _, r := range g.known(link) {
 		r.mu.Lock()

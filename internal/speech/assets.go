@@ -16,7 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// One file speech fetches on first use, such as a voice or a model, pinned by its sha256
+// Asset describes a speech asset file (such as a voice or model) downloaded on first use and verified by SHA-256.
 type Asset struct {
 	Name   string
 	URL    string
@@ -24,12 +24,12 @@ type Asset struct {
 	Size   int64
 }
 
-// Folder the fetched speech assets live in, one folder each by digest
+// assets returns the root directory for downloaded speech assets, keyed by digest.
 func (s *Speech) assets() string {
 	return filepath.Join(s.Dir(), "cache", "fetch")
 }
 
-// Folder of the fetched speech assets, beside which a plugin keeps what it makes of them, such as converted voices
+// Assets returns the root directory for downloaded speech assets, alongside which plugins store derived files.
 func (s *Speech) Assets() string { return s.assets() }
 
 var assetLocks sync.Map
@@ -40,17 +40,16 @@ func lockAsset(digest string) func() {
 	return mu.(*sync.Mutex).Unlock
 }
 
-// Whether the asset is fetched already, so using it downloads nothing
+// Fetched reports whether asset a is already present on disk with the expected size.
 func (s *Speech) Fetched(a Asset) bool {
 	info, err := os.Stat(filepath.Join(s.assets(), a.SHA256, a.Name))
 	return err == nil && info.Mode().IsRegular() && (a.Size == 0 || info.Size() == a.Size)
 }
 
-// Path of the verified asset, downloaded on first use through the proxy and authorities of the environment, that of the profile asking,
-// none meaning no proxy and the system's authorities as the package manager's downloads take it
+// File returns the local path to verified asset a, downloading it on first use via env (or direct with system roots if env is nil).
 func (s *Speech) File(ctx context.Context, env httpx.Env, a Asset) (string, error) {
 	if len(a.SHA256) != sha256.Size*2 || a.Name == "" || a.Name != filepath.Base(a.Name) {
-		return "", fmt.Errorf("The download %s has no file name and checksum to check it by.", a.Name)
+		return "", fmt.Errorf("Download %s is missing a valid filename or checksum.", a.Name)
 	}
 	defer lockAsset(a.SHA256)()
 	path := filepath.Join(s.assets(), a.SHA256, a.Name)
@@ -65,7 +64,7 @@ func (s *Speech) File(ctx context.Context, env httpx.Env, a Asset) (string, erro
 	return path, nil
 }
 
-// Folder holding the unpacked contents of a verified archive, downloaded in the environment of the profile asking and unpacked on first use
+// Tree returns the unpacked directory for an archive asset, downloading and extracting it on first use.
 func (s *Speech) Tree(ctx context.Context, env httpx.Env, a Asset) (string, error) {
 	archive, err := s.File(ctx, env, a)
 	if err != nil {

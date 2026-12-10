@@ -2,22 +2,22 @@ package config
 
 import gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 
-// Name of the app, which its sessions record as their source
+// Platform identifier recorded as the session source.
 const Name = "irc"
 
-// Settings each profile has for its nick on an IRC network
+// Profile settings for the IRC client.
 const (
 	Key = gatewayconfig.Key + "." + Name
-	// Server of the network and the port it listens on, and whether the connection is encrypted
+	// IRC server hostname, port, and TLS toggle.
 	Server = Key + ".server"
 	Port   = Key + ".port"
 	TLS    = Key + ".use_tls"
-	// Nick the profile goes by, the password of the server and the password NickServ knows the nick by
+	// Bot nickname, server password, and NickServ password.
 	Nickname         = Key + ".nickname"
 	ServerPassword   = Key + ".server_password"
 	NickServPassword = Key + ".nickserv_password"
-	// Channels joined once connected
+	// Channels to join automatically on connect.
 	Channels = Key + ".channels"
-	// Most bytes of text one line of an answer carries before the rest goes on the next
+	// Maximum message bytes per IRC line before wrapping.
 	LineLength = Key + ".max_message_length"
 )

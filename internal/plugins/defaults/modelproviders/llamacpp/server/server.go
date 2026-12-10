@@ -1,5 +1,4 @@
-// Connect service of the local models, through which the Local models screen and the slash command reach the engine of the computer the
-// server runs on
+// Package server exposes the ConnectRPC service for managing local llama.cpp models and server state.
 package server
 
 import (
@@ -32,12 +31,12 @@ func (s *service) Mount(services *connect.Server) {
 	llamacppv1connect.RegisterLocalModelsServiceHandler(services, s)
 }
 
-// Settings of the profile a request names, the window's profile when it names none
+// profile resolves the target profile config, defaulting to the server's active profile.
 func (s *service) profile(ctx context.Context, name string) (*config.Config, error) {
 	return server.Profile(ctx, s.config, name)
 }
 
-// A refusal of what a user asked for, its words their own
+// refuse wraps err as a FailedPrecondition error.
 func refuse(err error) error {
 	return server.Refuse(connect.CodeFailedPrecondition, err)
 }
@@ -64,7 +63,7 @@ func (s *service) Catalog(ctx context.Context, request *llamacppv1.CatalogReques
 	return out, nil
 }
 
-// Described says in a sentence what Hugging Face states of an offer: its downloads, likes and licence.
+// Described formats a short summary of Hugging Face downloads, likes, and license for o.
 func Described(o engine.Offer) string {
 	text := fmt.Sprintf("%s downloads and %s likes on Hugging Face", strs.Thousands(o.Repo.Downloads), strs.Thousands(o.Repo.Likes))
 	if o.License != "" {
@@ -81,7 +80,7 @@ func (s *service) Refresh(ctx context.Context, request *llamacppv1.RefreshReques
 	if err := s.engine.RefreshOffers(ctx, cfg); err != nil {
 		return nil, server.Refuse(connect.CodeUnavailable, err)
 	}
-	return &llamacppv1.ActionResponse{Said: "The local models catalog was read again from Hugging Face."}, nil
+	return &llamacppv1.ActionResponse{Said: "Refreshed local models catalog from Hugging Face."}, nil
 }
 
 func (s *service) Search(ctx context.Context, request *llamacppv1.SearchRequest) (*llamacppv1.SearchResponse, error) {
@@ -148,10 +147,10 @@ func (s *service) AddServer(ctx context.Context, request *llamacppv1.AddServerRe
 		if err != nil {
 			return nil, refuse(err)
 		}
-		return &llamacppv1.ActionResponse{Said: fmt.Sprintf("%s is a provider of the profile now, named %s. Pick its models in /model.", o.Kind,
+		return &llamacppv1.ActionResponse{Said: fmt.Sprintf("Added %s provider %s to the profile. Select its models in /model.", o.Kind,
 			instance.ID)}, nil
 	}
-	return nil, refuse(fmt.Errorf("No llama.cpp server answers on port %d of this computer.", request.GetPort()))
+	return nil, refuse(fmt.Errorf("No llama.cpp server responded on localhost port %d.", request.GetPort()))
 }
 
 func (s *service) Install(ctx context.Context, request *llamacppv1.InstallRequest) (*llamacppv1.JobResponse, error) {
@@ -170,7 +169,7 @@ func (s *service) Download(ctx context.Context, request *llamacppv1.DownloadRequ
 	wanted := engine.Wanted{Repo: cmp.Or(request.GetRepo(), request.GetEntry()), Paths: request.GetPaths()}
 	if wanted.Repo == "" {
 		return nil, server.Refuse(connect.CodeInvalidArgument,
-			errors.New("Give a Hugging Face repository to download. Add one build's files to pick that build."))
+			errors.New("Specify a Hugging Face repository to download."))
 	}
 	return &llamacppv1.JobResponse{Job: Job(s.engine.Download(cfg, wanted))}, nil
 }
@@ -181,7 +180,7 @@ func (s *service) Use(ctx context.Context, request *llamacppv1.ModelRequest) (*l
 		return nil, err
 	}
 	if request.GetModel() == "" {
-		return nil, server.Refuse(connect.CodeInvalidArgument, errors.New("Name the model to use."))
+		return nil, server.Refuse(connect.CodeInvalidArgument, errors.New("Specify a model to use."))
 	}
 	return &llamacppv1.JobResponse{Job: Job(s.engine.Use(cfg, request.GetModel()))}, nil
 }
@@ -219,12 +218,12 @@ func (s *service) Unload(ctx context.Context, request *llamacppv1.ModelRequest) 
 	}
 	r, ok := s.engine.Running()
 	if !ok {
-		return nil, refuse(errors.New("The local model server is not running, so no model is loaded."))
+		return nil, refuse(errors.New("Local model server is not running."))
 	}
 	if err := s.engine.Unload(ctx, r, request.GetModel()); err != nil {
 		return nil, refuse(err)
 	}
-	return &llamacppv1.ActionResponse{Said: request.GetModel() + " was unloaded, and its memory is free."}, nil
+	return &llamacppv1.ActionResponse{Said: "Unloaded " + request.GetModel() + "."}, nil
 }
 
 func (s *service) Delete(ctx context.Context, request *llamacppv1.ModelRequest) (*llamacppv1.ActionResponse, error) {
@@ -234,12 +233,12 @@ func (s *service) Delete(ctx context.Context, request *llamacppv1.ModelRequest) 
 	}
 	model, ok := s.engine.Model(request.GetModel())
 	if !ok {
-		return nil, refuse(fmt.Errorf("There is no local model %s on this computer.", request.GetModel()))
+		return nil, refuse(fmt.Errorf("Local model %s not found.", request.GetModel()))
 	}
 	if err := s.engine.Delete(ctx, cfg, model.ID); err != nil {
 		return nil, refuse(err)
 	}
-	return &llamacppv1.ActionResponse{Said: fmt.Sprintf("%s was deleted, which freed %s.", model.ID, engine.Size(model.Size))}, nil
+	return &llamacppv1.ActionResponse{Said: fmt.Sprintf("Deleted %s (%s freed).", model.ID, engine.Size(model.Size))}, nil
 }
 
 func (s *service) Start(ctx context.Context, request *llamacppv1.StartRequest) (*llamacppv1.JobResponse, error) {
@@ -256,9 +255,9 @@ func (s *service) Stop(ctx context.Context, request *llamacppv1.StopRequest) (*l
 		return nil, err
 	}
 	if !s.engine.Stop(cfg) {
-		return &llamacppv1.ActionResponse{Said: "The local model server was not running."}, nil
+		return &llamacppv1.ActionResponse{Said: "Local model server is not running."}, nil
 	}
-	return &llamacppv1.ActionResponse{Said: "The local model server stopped, and the memory of its models is free."}, nil
+	return &llamacppv1.ActionResponse{Said: "Stopped local model server."}, nil
 }
 
 func (s *service) Retry(ctx context.Context, request *llamacppv1.RetryRequest) (*llamacppv1.ActionResponse, error) {
@@ -266,7 +265,7 @@ func (s *service) Retry(ctx context.Context, request *llamacppv1.RetryRequest) (
 		return nil, err
 	}
 	s.engine.Retry(request.GetBackend())
-	return &llamacppv1.ActionResponse{Said: "The engine is tried again at the next start of the server."}, nil
+	return &llamacppv1.ActionResponse{Said: "Cleared startup failure. Backend will be retried on next server start."}, nil
 }
 
 func (s *service) Jobs(ctx context.Context, request *llamacppv1.JobsRequest) (*llamacppv1.JobsResponse, error) {
@@ -285,20 +284,20 @@ func (s *service) Pause(ctx context.Context, request *llamacppv1.JobRequest) (*l
 		return nil, err
 	}
 	if !s.engine.Pause(request.GetId()) {
-		return nil, refuse(errors.New("That job is not running."))
+		return nil, refuse(errors.New("Job is not running."))
 	}
-	return &llamacppv1.ActionResponse{Said: "The job stops, and a download keeps what came down."}, nil
+	return &llamacppv1.ActionResponse{Said: "Pausing job. Partial downloads are preserved."}, nil
 }
 
-// needs says that a model's architecture needs a newer engine build, empty when the build in use runs it.
+// needs returns an update prompt if m's architecture requires a newer engine build.
 func needs(m engine.Model) string {
 	if m.Needs == "" {
 		return ""
 	}
-	return fmt.Sprintf("Its %s architecture needs llama.cpp %s or newer. Update the engine in Programs.", m.Facts.Architecture, m.Needs)
+	return fmt.Sprintf("The %s architecture requires llama.cpp %s or newer. Update the engine in Programs.", m.Facts.Architecture, m.Needs)
 }
 
-// Seconds since 1970 of a time, 0 for none
+// unix converts t to Unix seconds, or 0 if t is zero.
 func unix(at time.Time) int64 {
 	if at.IsZero() {
 		return 0
@@ -306,14 +305,14 @@ func unix(at time.Time) int64 {
 	return at.Unix()
 }
 
-// A job as the service sends it
+// Job converts an engine.Job to its protobuf representation.
 func Job(j engine.Job) *llamacppv1.Job {
 	return &llamacppv1.Job{Id: j.ID, Kind: j.Kind, Title: j.Title, Model: j.Model, Phase: j.Phase, Detail: j.Detail, Done: j.Done,
 		Total: j.Total, Rate: j.Rate, LeftSeconds: int64(j.Left / time.Second), State: j.State, Error: j.Error, StartedUnix: unix(j.Started),
 		EndedUnix: unix(j.Ended), Pausable: j.Pausable()}
 }
 
-// How the local models stand as the service sends it
+// Overview converts an engine.Overview to its protobuf representation.
 func Overview(o engine.Overview, e *engine.Engine) *llamacppv1.OverviewResponse {
 	out := &llamacppv1.OverviewResponse{MemoryTotal: o.Memory.Total, MemoryAvailable: o.Memory.Available, Cpu: o.CPU,
 		BudgetGpu: o.Budget.Usable, BudgetRam: o.Budget.RAM, Unified: o.Budget.Shared, Choice: o.Choice, Folder: o.Folder,

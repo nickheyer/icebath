@@ -16,16 +16,16 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Words /monitoring takes
+// usage is the argument syntax for /monitoring.
 const usage = "[status | measures [<word>] | events | test]"
 
-// Session source of the terminal app, where the names behind the ids are shown
+// app identifies the terminal UI session source, where raw local names are safe to display.
 const app = "tui"
 
-// Events /monitoring events lists, the newest first
+// eventsSaid caps the recent events shown by /monitoring events.
 const eventsSaid = 20
 
-// Points /monitoring measures lists, the rest counted
+// pointsSaid caps the metric points shown by /monitoring measures.
 const pointsSaid = 200
 
 type commands struct {
@@ -41,10 +41,7 @@ func (c commands) Commands(*config.Config) []slash.Command {
 	return []slash.Command{{Name: "monitoring", Usage: usage, Help: "Show what icebath sends to a collector and the export status", Run: c.run}}
 }
 
-// run answers /monitoring. Without arguments it shows the export and scrape status. measures lists current metrics, filtered to names
-// containing the given word, and events lists recent events. test sends the current export now. Outside the terminal app, names are shown
-// as their exported ids, so a shared chat does not learn any profile names. A user limited to some commands in a chat app can't run test,
-// because it sends data to another computer
+// run handles /monitoring subcommands. Non-terminal callers see hashed opaque IDs and cannot run /monitoring test.
 func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 	words, err := strs.Chat(call.Argument)
 	if err != nil {
@@ -70,25 +67,25 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 		return c.events(local), nil
 	case verb == "test" && len(given.Words) == 1:
 		if call.Commands != nil {
-			return "", errors.New("A test sends icebath's metrics to another computer, so it is not available in this chat. Run /monitoring " +
-				"test in an icebath terminal, or in a chat where you may run every command.")
+			return "", errors.New("Testing telemetry sends metrics to an external collector and is restricted in this chat. Run /monitoring " +
+				"test in the icebath terminal or a chat with full command access.")
 		}
 		return c.test(ctx), nil
 	}
-	return slash.Answered("", given.Wrong(verb+" is nothing /monitoring does."))
+	return slash.Answered("", given.Wrong("Unknown subcommand: "+verb+"."))
 }
 
-// What /monitoring takes and does
+// help returns usage instructions for /monitoring.
 func help() string {
 	return "/monitoring " + usage + "\n" +
 		"Shows what icebath sends to an OpenTelemetry collector, the last result per signal, and whether /metrics is served.\n" +
 		"  measures [word]: current metrics, filtered to names containing the word\n" +
 		"  events: recent events\n" +
-		"  test: sends the metrics and a test event now, even with the export off\n" +
+		"  test: sends current metrics and a test event now, even if export is disabled\n" +
 		"Turn the export on and set where it goes in /settings monitoring."
 }
 
-// How the export and the scrape stand, as text
+// status formats the current export and Prometheus scrape status.
 func (c commands) status(local bool) string {
 	mo := c.monitoring
 	plan := mo.Plan()
@@ -96,7 +93,7 @@ func (c commands) status(local bool) string {
 	var b strings.Builder
 	b.WriteString("**Monitoring**\n\n")
 	if plan.On {
-		fmt.Fprintf(&b, "The export is on: metrics every %s, events immediately.\n", strs.Span(plan.Interval))
+		fmt.Fprintf(&b, "Export is enabled: metrics every %s, events immediately.\n", strs.Span(plan.Interval))
 	} else {
 		b.WriteString(plan.Off + "\n")
 	}
@@ -107,15 +104,15 @@ func (c commands) status(local bool) string {
 		if i := slices.IndexFunc(sends, func(s monitoring.Send) bool { return s.Signal == signal }); i >= 0 {
 			switch sent := sends[i]; {
 			case sent.Failure != "":
-				line += ": failing, " + sent.Failure
+				line += ": failing (" + sent.Failure + ")"
 			case !sent.Last.IsZero():
-				line += ": taken " + strs.Rounded(time.Since(sent.Last)) + " ago"
+				line += ": last accepted " + strs.Rounded(time.Since(sent.Last)) + " ago"
 			}
 		}
 		b.WriteString(line + "\n")
 	}
 	queued, dropped := mo.Queued()
-	fmt.Fprintf(&b, "- %s waiting, %s dropped as too many waited\n", strs.Count(queued, "event"), strs.Number(float64(dropped)))
+	fmt.Fprintf(&b, "- %s queued, %s dropped due to overflow\n", strs.Count(queued, "event"), strs.Number(float64(dropped)))
 	for _, problem := range plan.Problems {
 		b.WriteString("- " + problem + "\n")
 	}
@@ -132,35 +129,35 @@ func (c commands) status(local bool) string {
 		if served, _ := c.server.Serving(); served != "" {
 			at = "http://" + served + monitoring.ScrapePath
 		}
-		fmt.Fprintf(&b, "The measures are served for Prometheus at %s, %s.\n", at, access(cfg.GetString(monitoringconfig.Access)))
+		fmt.Fprintf(&b, "Prometheus metrics are served at %s (%s).\n", at, access(cfg.GetString(monitoringconfig.Access)))
 	} else {
-		b.WriteString("The measures are not served for Prometheus. Turn on Served in /settings monitoring to serve them.\n")
+		b.WriteString("Prometheus metrics are disabled. Enable scraping in /settings monitoring to serve them.\n")
 	}
 	if local {
 		attributes, _ := mo.Resource()
 		for _, attribute := range attributes {
 			if attribute.Key == "service.instance.id" || attribute.Key == "icebath.install.id" {
-				fmt.Fprintf(&b, "\n%s leaves as %s.", attribute.Key, attribute.Value)
+				fmt.Fprintf(&b, "\n%s exports as %s.", attribute.Key, attribute.Value)
 			}
 		}
 		b.WriteString("\n")
 	}
-	b.WriteString("\nPrompts, messages, tool input and output, paths and user-chosen names never leave this computer.")
+	b.WriteString("\nPrompts, messages, tool payloads, paths, and user-chosen names are never exported.")
 	return b.String()
 }
 
-// Who may read /metrics, in words
+// access describes the /metrics access policy.
 func access(given string) string {
 	switch given {
 	case monitoringconfig.Open:
-		return "open to anyone who reaches the server"
+		return "open to anyone who can reach the server"
 	case monitoringconfig.Local:
-		return "open to this computer and to others with the token"
+		return "open locally, token required remotely"
 	}
-	return "to whoever gives the token"
+	return "token required"
 }
 
-// The labels as text: each value as it is in the terminal app, as the id it leaves as elsewhere
+// labels formats label pairs, showing raw values locally and opaque IDs elsewhere.
 func (c commands) labels(pairs []monitoring.Pair, local bool) string {
 	if len(pairs) == 0 {
 		return ""
@@ -176,7 +173,7 @@ func (c commands) labels(pairs []monitoring.Pair, local bool) string {
 	return "{" + strings.Join(parts, ", ") + "}"
 }
 
-// The measures as they stand, as text, those whose names hold the word
+// measures formats current metric points matching word.
 func (c commands) measures(ctx context.Context, word string, local bool) string {
 	var lines []string
 	more := 0
@@ -194,18 +191,18 @@ func (c commands) measures(ctx context.Context, word string, local bool) string 
 	}
 	if len(lines) == 0 {
 		if word != "" {
-			return "No measure's name holds " + word + "."
+			return "No metric names match " + word + "."
 		}
-		return "Nothing is measured yet."
+		return "No metrics recorded yet."
 	}
-	said := "**Measures**\n\n" + strings.Join(lines, "\n")
+	said := "**Metrics**\n\n" + strings.Join(lines, "\n")
 	if more > 0 {
-		said += "\n\n" + strs.Count(more, "more point") + " not listed. /monitoring measures and a word lists fewer."
+		said += "\n\n" + strs.Count(more, "more point") + " omitted. Pass a filter word to /monitoring measures to narrow results."
 	}
 	return said
 }
 
-// The unit after a value, none for a count
+// unit formats a metric unit suffix.
 func unit(given string) string {
 	switch given {
 	case "", "1":
@@ -218,14 +215,14 @@ func unit(given string) string {
 	return " " + strings.Trim(given, "{}")
 }
 
-// The events told lately, the newest first, as text
+// events formats recent events, newest first.
 func (c commands) events(local bool) string {
 	recent := c.monitoring.Recent()
 	if len(recent) == 0 {
-		return "No events have been reported since this process started."
+		return "No events recorded since process start."
 	}
 	var b strings.Builder
-	b.WriteString("**Events, the newest first**\n\n")
+	b.WriteString("**Recent events (newest first)**\n\n")
 	for i, said := len(recent)-1, 0; i >= 0 && said < eventsSaid; i, said = i-1, said+1 {
 		told := recent[i]
 		line := "- " + told.At.Local().Format(time.TimeOnly) + " " + told.Name + " " + c.labels(told.Labels, local)
@@ -237,7 +234,7 @@ func (c commands) events(local bool) string {
 	return strings.TrimRight(b.String(), "\n")
 }
 
-// Sends a test and says how each signal went
+// test sends a manual telemetry test and formats per-signal results.
 func (c commands) test(ctx context.Context) string {
 	var b strings.Builder
 	b.WriteString("**Test sent**\n\n")

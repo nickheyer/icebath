@@ -20,29 +20,26 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// How long a collected report is kept for the share that uploads it
+// keptFor is how long a collected bundle remains available to Share.
 const keptFor = 15 * time.Minute
 
-// One text of a debug report, as it is uploaded
+// Part is one section of a debug report prepared for upload.
 type Part struct {
 	Title string
 	Text  string
 }
 
-// A debug report as it will leave this computer: the report itself first, then each log shared whole, every secret in them masked
+// Bundle holds a collected, redacted debug report and its full-log attachments.
 type Bundle struct {
-	// What a share names the report by, kept for a while after it was made
+	// Token identifying the collected bundle for a subsequent Share call.
 	Token string
 	Parts []Part
 	Made  time.Time
-	// Profile it is of
+	// Target profile name for the report.
 	Profile string
 }
 
-// Collects the debug report of the profile of the settings, kept by its token for the share that uploads it exactly as the user read it:
-// when and of what it is, the setup summary, the end of each log a feature keeps, lines of each as the log or the lines given say, the
-// settings' count for none; and, unless the report alone is asked for, each log a feature shares whole, as much of its end as the settings
-// say. Every part has every secret in it masked, the profile's own wherever they stand
+// Collect builds a redacted debug report and optional full-log attachments for cfg, caching the bundle by token.
 func (d *Debug) Collect(ctx context.Context, cfg *config.Config, lines int, alone bool) Bundle {
 	d.Sweep(ctx)
 	if lines <= 0 {
@@ -52,7 +49,7 @@ func (d *Debug) Collect(ctx context.Context, cfg *config.Config, lines int, alon
 	secrets := status.Secrets(cfg)
 	now := time.Now()
 	var report strings.Builder
-	fmt.Fprintf(&report, "icebath debug report, made %s, of the profile %s\n\n", now.Format(time.RFC3339), cfg.Profile())
+	fmt.Fprintf(&report, "icebath debug report, generated %s, profile %s\n\n", now.Format(time.RFC3339), cfg.Profile())
 	report.WriteString(d.status.Dump(ctx, cfg, false))
 	var parts []Part
 	for _, log := range d.status.Logs(cfg) {
@@ -61,9 +58,9 @@ func (d *Debug) Collect(ctx context.Context, cfg *config.Config, lines int, alon
 			count = lines
 		}
 		end, err := tail(log.Path, whole)
-		// The records of icebath's own logs read as lines a user reads, every other line as it is
+		// Format structured icebath logs as readable lines; leave other logs raw.
 		end = logs.Readable(end)
-		fmt.Fprintf(&report, "\n--- %s, %s, last %s ---\n", log.Title, filepath.Base(log.Path), strs.Count(count, "line"))
+		fmt.Fprintf(&report, "\n--- %s (%s, last %s) ---\n", log.Title, filepath.Base(log.Path), strs.Count(count, "line"))
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
 			report.WriteString("(not written yet)\n")
@@ -77,7 +74,7 @@ func (d *Debug) Collect(ctx context.Context, cfg *config.Config, lines int, alon
 		}
 		report.WriteString(last(end, count))
 		if log.Whole && !alone {
-			parts = append(parts, Part{Title: log.Title, Text: fmt.Sprintf("icebath log %s for the profile %s, made %s, last %s\n\n%s",
+			parts = append(parts, Part{Title: log.Title, Text: fmt.Sprintf("icebath log %s for profile %s, generated %s, last %s\n\n%s",
 				filepath.Base(log.Path), cfg.Profile(), now.Format(time.RFC3339), strs.Size(float64(len(end))), end)})
 		}
 	}
@@ -97,7 +94,7 @@ func (d *Debug) Collect(ctx context.Context, cfg *config.Config, lines int, alon
 	return bundle
 }
 
-// The end of the file, at most so many bytes of it and from the start of a line, its text made valid UTF-8
+// tail reads up to most trailing bytes from path starting on a line boundary, returning valid UTF-8.
 func tail(path string, most int64) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -117,7 +114,7 @@ func tail(path string, most int64) (string, error) {
 		return "", err
 	}
 	if start > 0 {
-		// The first line is cut where the read began, so it is left out
+		// Drop the partial leading line when seeking into the middle of the file.
 		if i := bytes.IndexByte(data, '\n'); i >= 0 {
 			data = data[i+1:]
 		} else {
@@ -127,7 +124,7 @@ func tail(path string, most int64) (string, error) {
 	return strings.ToValidUTF8(string(data), "�"), nil
 }
 
-// The last lines of a text, as many as given, each ending in a line break
+// last returns the final count lines of text with a trailing newline.
 func last(text string, count int) string {
 	text = strings.TrimRight(text, "\n")
 	lines := strings.Split(text, "\n")
@@ -137,7 +134,7 @@ func last(text string, count int) string {
 	return strings.Join(lines, "\n") + "\n"
 }
 
-// The report collected under the token, taken out so it is shared once. false when none is kept, as one older than a while is not
+// take retrieves and deletes a collected bundle by token, returning false if missing or expired.
 func (d *Debug) take(token string) (Bundle, bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()

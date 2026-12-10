@@ -14,31 +14,30 @@ import (
 	speechconfig "github.com/nickheyer/icebath/v2/internal/speech/config"
 )
 
-// Programs of yours of one kind: where their entries are kept, the placeholders a command must name and the services whose names they
-// can't take
+// Programs defines validation and config management rules for user-configured speech CLI programs.
 type Programs struct {
-	// Section they may also sit directly under, and the table that holds them
+	// Section (legacy top-level location) and Table (current providers map) holding program entries.
 	Section, Table string
-	// Placeholders a command must name, each a set of which one will do, with what goes there
+	// Placeholders required in each program command template.
 	Needs []Placeholder
-	// Setting that chooses the service in use
+	// Setting key selecting the active provider.
 	Choice string
-	// Names of the services of the kind registered now, whether each is a program of yours. The first registered of a name wins
+	// Returns all currently registered provider names mapped to whether each is a user program.
 	names func(cfg *config.Config) map[string]bool
 }
 
-// A placeholder a command must name: one of the names will do
+// Placeholder defines a required command template placeholder and its description.
 type Placeholder struct {
 	Names []string
-	// What icebath puts there, after "where"
+	// Human-readable description appended to "for " in validation errors.
 	Holds string
 }
 
-// Programs of yours that read text aloud
+// SpeechPrograms returns Programs rules for user-configured TTS commands.
 func (s *Speech) SpeechPrograms() Programs {
 	return Programs{Section: speechconfig.TTS, Table: speechconfig.TTSCommands, Choice: speechconfig.TTSProvider,
-		Needs: []Placeholder{{Names: []string{"input_path", "text_path"}, Holds: "the text file to speak goes"},
-			{Names: []string{"output_path"}, Holds: "the audio file it writes goes"}},
+		Needs: []Placeholder{{Names: []string{"input_path", "text_path"}, Holds: "the input text file"},
+			{Names: []string{"output_path"}, Holds: "the output audio file"}},
 		names: func(cfg *config.Config) map[string]bool {
 			out := map[string]bool{}
 			for _, v := range s.Voices(cfg) {
@@ -50,10 +49,10 @@ func (s *Speech) SpeechPrograms() Programs {
 		}}
 }
 
-// Programs of yours that turn a recording into text
+// RecognitionPrograms returns Programs rules for user-configured STT commands.
 func (s *Speech) RecognitionPrograms() Programs {
 	return Programs{Section: speechconfig.STT, Table: speechconfig.STTCommands, Choice: speechconfig.STTProvider,
-		Needs: []Placeholder{{Names: []string{"input_path"}, Holds: "the recording goes"}},
+		Needs: []Placeholder{{Names: []string{"input_path"}, Holds: "the input recording"}},
 		names: func(cfg *config.Config) map[string]bool {
 			out := map[string]bool{None: false, speechconfig.AutoRecognizer: false}
 			for _, r := range s.Recognizers(cfg) {
@@ -65,54 +64,53 @@ func (s *Speech) RecognitionPrograms() Programs {
 		}}
 }
 
-// Placeholder of a command: a name in braces, single or doubled, no dollar before it
+// placeholder matches {name} or {{name}} template tokens not preceded by $.
 func placeholder(name string) *regexp.Regexp {
 	return regexp.MustCompile(`(^|[^$])\{\{?` + regexp.QuoteMeta(name) + `\}\}?`)
 }
 
-// Why a command can't run as a program of this kind, nil when it can: empty, or naming none of the names of a placeholder it needs
+// Command validates that command is non-empty and includes every required placeholder.
 func (p Programs) Command(command string) error {
 	command = strings.TrimSpace(command)
 	if command == "" {
-		return errors.New("A program needs a command.")
+		return errors.New("Program command is required.")
 	}
 	for _, need := range p.Needs {
 		if !slices.ContainsFunc(need.Names, func(name string) bool { return placeholder(name).MatchString(command) }) {
-			return fmt.Errorf("The command must name {%s}, where %s.", need.Names[0], need.Holds)
+			return fmt.Errorf("Command must include {%s} for %s.", need.Names[0], need.Holds)
 		}
 	}
 	return nil
 }
 
-// Why a name can't be a new program's, nil when it can: not a name a key holds, or the name of a service there is already. Old is the name
-// of the program given the new one, empty for a program added, which keeps its own name in any case
+// Name validates a program name against naming rules and existing services (allowing old when renaming).
 func (p Programs) Name(cfg *config.Config, name, old string) error {
 	switch {
 	case name == "":
-		return errors.New("A program needs a name.")
+		return errors.New("Program name is required.")
 	case !config.Named(name) || name == "providers":
-		return errors.New("A program name can only contain lower case letters, digits, - and _.")
+		return errors.New("Program name may only contain lowercase letters, digits, - and _.")
 	}
 	if program, taken := p.names(cfg)[name]; taken && name != Normal(old) {
 		if program {
-			return fmt.Errorf("You have a program called %s already.", name)
+			return fmt.Errorf("A program named %s already exists.", name)
 		}
-		return fmt.Errorf("%s is an icebath service name. Give your program another name.", name)
+		return fmt.Errorf("%s is a built-in icebath service name. Choose another name.", name)
 	}
 	return nil
 }
 
-// Why an entry can't be a program of this kind, nil when it can: its command, and each field it holds as the entry's fields take it
+// entry validates a program configuration object and its typed fields.
 func (p Programs) entry(cfg *config.Config, name string, value any) error {
 	entry, ok := value.(map[string]any)
 	if !ok {
-		return fmt.Errorf("The program %s must be a set of named values.", name)
+		return fmt.Errorf("Program %s must be an object of named fields.", name)
 	}
 	if kind := strings.ToLower(strings.TrimSpace(cast.ToString(entry["type"]))); kind != "" && kind != "command" {
-		return fmt.Errorf("The program %s must have the type command.", name)
+		return fmt.Errorf("Program %s must have type \"command\".", name)
 	}
 	if err := p.Command(cast.ToString(entry["command"])); err != nil {
-		return fmt.Errorf("%s %w", "The program "+name+" can't run.", err)
+		return fmt.Errorf("Program %s is invalid: %w", name, err)
 	}
 	_, table, _ := cfg.Setting(p.Table)
 	if table.Entry == nil {
@@ -128,8 +126,7 @@ func (p Programs) entry(cfg *config.Config, name string, value any) error {
 	return nil
 }
 
-// Programs of yours as the settings keep them after a write a user asked for of the key, as written: the whole table, one program or a
-// part of one at any depth
+// after computes the updated programs table after applying a config write to key, returning modified program names.
 func (p Programs) after(cfg *config.Config, key string, value any) (map[string]any, []string) {
 	table := map[string]any{}
 	for name, entry := range cast.ToStringMap(cfg.Stored(p.Table)) {
@@ -156,7 +153,7 @@ func (p Programs) after(cfg *config.Config, key string, value any) (map[string]a
 	return table, []string{parts[0]}
 }
 
-// Value with the part under the path inside it made the one given, nil taking it out, the tables on the way made where it holds none
+// placed sets or deletes the nested value at path within value, creating intermediate maps as needed.
 func placed(value any, path []string, part any) any {
 	table, _ := value.(map[string]any)
 	if table == nil {
@@ -173,7 +170,7 @@ func placed(value any, path []string, part any) any {
 	return table
 }
 
-// Value with the part under the path inside it given the name to, as it is for a path it holds nothing under
+// renamedIn renames the key at path inside value to to, returning value unchanged if absent.
 func renamedIn(value any, path []string, to string) any {
 	table, ok := value.(map[string]any)
 	if !ok {
@@ -191,7 +188,7 @@ func renamedIn(value any, path []string, to string) any {
 	return table
 }
 
-// Deep copy of a value read from the settings
+// clone deep-copies nested maps and slices decoded from config settings.
 func clone(value any) any {
 	switch v := value.(type) {
 	case map[string]any:
@@ -206,22 +203,20 @@ func clone(value any) any {
 	return value
 }
 
-// Guard of the table of programs: a write that would keep a program that can't run is refused, whichever way it comes, and a program the
-// settings rename is renamed as Rename renames it, the choice of it following
+// Guard returns a config.Guard that validates program entries and handles renames while updating Choice.
 func (p Programs) Guard() config.Guard {
 	return config.Guard{Check: p.check, Rename: p.renamed}
 }
 
-// Why a write a user asked for of the key can't be kept, nil when it can: a program it changes whose name can't be a program's, or that
-// can't run as it then reads, its references read as the variables they name, as the program runs
+// check validates proposed changes to the programs table with environment references expanded.
 func (p Programs) check(cfg *config.Config, key string, value any) error {
 	table, changed := p.after(cfg, key, value)
 	for _, name := range changed {
 		if !config.Named(name) || name == "providers" {
-			return errors.New("A program name can only contain lower case letters, digits, - and _.")
+			return errors.New("Program name may only contain lowercase letters, digits, - and _.")
 		}
 		if program, taken := p.names(cfg)[name]; taken && !program {
-			return fmt.Errorf("%s is an icebath service name. Give your program another name.", name)
+			return fmt.Errorf("%s is a built-in icebath service name. Choose another name.", name)
 		}
 		if err := p.entry(cfg, name, cfg.Expanded(table[name])); err != nil {
 			return err
@@ -230,30 +225,27 @@ func (p Programs) check(cfg *config.Config, key string, value any) error {
 	return nil
 }
 
-// Gives what the settings keep under the key in the table the name to, as a user asks for it through the settings: a program renamed as
-// Rename renames one, in place, the choice of it following. A part of a program left to the rename the settings make once the program still
-// runs as it then reads. The table itself keeps its name
+// renamed handles config.Rename calls inside the programs table, validating field renames and migrating Choice on program renames.
 func (p Programs) renamed(cfg *config.Config, key, to string) (bool, error) {
 	rest, ok := strings.CutPrefix(key, p.Table+".")
 	if !ok {
-		return false, errors.New("The programs table can't be renamed. Rename a program in it instead.")
+		return false, errors.New("The providers table cannot be renamed. Rename a program inside it instead.")
 	}
 	name, inside, part := strings.Cut(rest, ".")
 	switch {
 	case cfg.Stored(key) == nil:
-		// Nothing to rename, which the rename the settings make leaves as it is
+		// Missing keys require no changes.
 		return true, nil
 	case !part:
 		_, err := p.rename(cfg, key, name, to)
 		return true, err
 	}
-	// The stored record keeps a command that names an unset variable, which check reads too
+	// Expand stored env vars so validation sees the effective command.
 	entry := renamedIn(clone(cfg.Expanded(cast.ToStringMap(cfg.Stored(p.Table))[name])), strings.Split(inside, "."), to)
 	return false, p.entry(cfg, name, entry)
 }
 
-// Key of a program of yours as the settings keep it, its name as the settings file spells it: under the table, or directly under the
-// section when it sits there. Empty for a name no program has
+// Key returns the stored config key for program name (in Table or directly under Section), or empty if not found.
 func (p Programs) Key(cfg *config.Config, name string) string {
 	if held, ok := heldName(cast.ToStringMap(cfg.Stored(p.Table)), name); ok {
 		return p.Table + "." + held
@@ -267,8 +259,7 @@ func (p Programs) Key(cfg *config.Config, name string) string {
 	return ""
 }
 
-// Name of the entries that the name of a program answers to as its service is named by it, in lower case: the same name, otherwise the
-// first in order that is the same in lower case. false when none is
+// heldName finds the map key matching name (exact match first, then case-insensitive sorted match).
 func heldName(entries map[string]any, name string) (string, bool) {
 	if _, ok := entries[name]; ok {
 		return name, true
@@ -281,7 +272,7 @@ func heldName(entries map[string]any, name string) (string, bool) {
 	return "", false
 }
 
-// Adds a program of yours with its command, after the checks of its name and command
+// Add registers a new program after validating its name and command.
 func (p Programs) Add(cfg *config.Config, name, command string) error {
 	name = Normal(name)
 	if err := p.Name(cfg, name, ""); err != nil {
@@ -293,15 +284,14 @@ func (p Programs) Add(cfg *config.Config, name, command string) error {
 	return cfg.Change(p.Table+"."+name, map[string]any{"command": strings.TrimSpace(command)})
 }
 
-// Changes one field of a program of yours, null putting its default back, that field alone written so the rest of the program stays as
-// written. Refused when the program could then not run as it reads
+// Change updates a single field of an existing program (or resets it when nil), rejecting invalid configurations.
 func (p Programs) Change(cfg *config.Config, name, field string, value any) error {
 	key := p.Key(cfg, name)
 	switch {
 	case key == "":
-		return fmt.Errorf("You have no program called %s.", name)
+		return fmt.Errorf("No program named %s exists.", name)
 	case !config.Named(field):
-		return fmt.Errorf("A program has no field called %q.", field)
+		return fmt.Errorf("Program has no field named %q.", field)
 	}
 	if !strings.HasPrefix(key, p.Table+".") {
 		entry := placed(clone(cfg.Get(key)), []string{field}, cfg.Expanded(value))
@@ -313,19 +303,17 @@ func (p Programs) Change(cfg *config.Config, name, field string, value any) erro
 	return cfg.Change(key+"."+field, value)
 }
 
-// Gives a program of yours another name, the choice of it following. Whether the settings chose it
+// Rename renames a program and updates Choice if it was selected, returning whether Choice pointed to it.
 func (p Programs) Rename(cfg *config.Config, name, to string) (bool, error) {
 	key := p.Key(cfg, name)
 	if key == "" {
-		return false, fmt.Errorf("You have no program called %s.", name)
+		return false, fmt.Errorf("No program named %s exists.", name)
 	}
 	return p.rename(cfg, key, name, Normal(to))
 }
 
-// Gives the program of yours kept under the key, called name, the name to, the choice of it following. Whether the settings chose it. A
-// program in the table is renamed in place, keeping its place, its comments and every reference in it. One sitting directly under the
-// section moves into the table under its new name as relocate moves it. Refused before anything is changed when the choice of it can't
-// follow it
+// rename moves or renames the program at key to to and updates Choice if selected.
+// Programs in Table are renamed in place; top-level Section entries are relocated into Table atomically.
 func (p Programs) rename(cfg *config.Config, key, name, to string) (bool, error) {
 	chosen := Chosen(cfg, p.Choice) == Normal(name)
 	if to == name {
@@ -352,15 +340,11 @@ func (p Programs) rename(cfg *config.Config, key, name, to string) (bool, error)
 	return true, cfg.Change(p.Choice, to)
 }
 
-// Moves a program of yours that sits directly under the section into the table under the name to, which can't be a rename in place as it
-// leaves one table for another: kept under its new name as the settings file writes it, so every reference in it stays, through the guard
-// of the table, then taken from its old place. Refused before anything is written when either place is locked or the administrator pins
-// anything under the old one, which would stay there. The program kept under its new name is taken out again when its old place can't be
-// cleared, so the move is made whole or not at all and the program is never lost nor left in both places
+// relocate moves a top-level Section program into Table under to, rolling back if clearing the old key fails.
 func (p Programs) relocate(cfg *config.Config, key, to string) error {
 	target := p.Table + "." + to
 	if cfg.Stored(target) != nil {
-		return fmt.Errorf("Your programs hold something called %s already, so nothing was renamed.", to)
+		return fmt.Errorf("A provider entry named %s already exists; rename aborted.", to)
 	}
 	for _, each := range []string{key, target} {
 		if locked := cfg.Lock(each); locked != nil {
@@ -389,11 +373,11 @@ func (p Programs) relocate(cfg *config.Config, key, to string) error {
 	return nil
 }
 
-// Removes a program of yours, the choice of it going back to its default. Whether the settings chose it
+// Remove deletes a program and resets Choice to default if it was selected, returning whether Choice pointed to it.
 func (p Programs) Remove(cfg *config.Config, name string) (bool, error) {
 	key := p.Key(cfg, name)
 	if key == "" {
-		return false, fmt.Errorf("You have no program called %s.", name)
+		return false, fmt.Errorf("No program named %s exists.", name)
 	}
 	if err := cfg.Set(key, nil); err != nil {
 		return false, err

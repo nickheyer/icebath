@@ -18,8 +18,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// catalog lists Bedrock's models: the region control plane's foundation models and inference profiles, and the models Bedrock
-// Mantle lists, each with every fact the listings state and the prices AWS's price list states.
+// catalog lists Bedrock foundation models, inference profiles, and Mantle models with metadata and AWS pricing.
 type catalog struct{}
 
 func Register(registry *models.Registry) {
@@ -31,14 +30,13 @@ func (catalog) Kinds() []string {
 }
 
 const (
-	// listWait is the time limit for one call that lists models.
+	// listWait is the timeout per model listing request.
 	listWait = 30 * time.Second
-	// priceWait is how long a listing waits for the region's price list. A slower read continues in the background, and its prices fill
-	// the next listing.
+	// priceWait caps how long List waits for the region's price list before returning unpriced rows.
 	priceWait = 20 * time.Second
 )
 
-// Facts.Extra keys that the listing sets
+// Facts.Extra keys populated by the listing.
 const (
 	extraARN         = "arn"
 	extraInference   = "inference_types"
@@ -55,7 +53,7 @@ const (
 	extraMantlePath  = "mantle_path"
 )
 
-// bearer returns the route's Bedrock API key. It is empty when AWS signs the route.
+// bearer returns the route's Bedrock API key, or "" when AWS SigV4 signing is configured.
 func bearer(route provider.Route) string {
 	if route.Sign != nil {
 		return ""
@@ -63,8 +61,7 @@ func bearer(route provider.Route) string {
 	return strings.TrimSpace(route.APIKey)
 }
 
-// signed returns how a listing request carries the route's credential: AWS's signature, otherwise the route's Bedrock API key in the form
-// the provider's Key header setting sends it. It is nil when the route has neither.
+// signed returns the request signer (SigV4 or API key headers) for listing calls.
 func signed(route provider.Route) func(*http.Request, []byte) error {
 	if route.Sign != nil {
 		return route.Sign
@@ -80,8 +77,7 @@ func signed(route provider.Route) func(*http.Request, []byte) error {
 	}
 }
 
-// control returns the region control plane's address for the route: the address its credential resolves, with the user's FIPS and
-// dual-stack hosts and a configured endpoint, otherwise AWS's ordinary host.
+// control resolves the Bedrock control plane endpoint URL for route and region.
 func control(route provider.Route, region string) (string, error) {
 	if route.Endpoint == nil {
 		return aws.ControlURL(region), nil
@@ -89,7 +85,7 @@ func control(route provider.Route, region string) (string, error) {
 	return route.Endpoint(aws.BedrockControl.ID, region)
 }
 
-// foundation is one model in the ListFoundationModels reply.
+// foundation represents a model entry in ListFoundationModels.
 type foundation struct {
 	ModelArn                   string   `json:"modelArn"`
 	ModelID                    string   `json:"modelId"`
@@ -109,7 +105,7 @@ type foundation struct {
 	} `json:"modelLifecycle"`
 }
 
-// profile is one inference profile in the ListInferenceProfiles reply.
+// profile represents an inference profile entry in ListInferenceProfiles.
 type profile struct {
 	InferenceProfileArn  string `json:"inferenceProfileArn"`
 	InferenceProfileID   string `json:"inferenceProfileId"`
@@ -124,23 +120,22 @@ type profile struct {
 	} `json:"models"`
 }
 
-// mantleListing has the items in one Bedrock Mantle models reply and the reply's path.
+// mantleListing stores a Bedrock Mantle /models response and its API path.
 type mantleListing struct {
 	Path  string
 	Items []any
 }
 
-// replies has Bedrock's listing answers.
+// replies aggregates Bedrock model listing responses.
 type replies struct {
 	foundations []foundation
 	profiles    []profile
 	mantle      []mantleListing
-	// read is true when at least one listing answered.
+	// read is true when at least one listing succeeded.
 	read bool
 }
 
-// List returns every model Bedrock lists for the route's region, in Bedrock's own order: the foundation models, then the inference
-// profiles, then the models only Bedrock Mantle lists. Each row has every fact the listings state and the prices AWS's price list states.
+// List returns foundation models, inference profiles, and Mantle-only models for the route region with pricing.
 func (catalog) List(ctx context.Context, env *models.Env) ([]provider.Facts, bool) {
 	route := env.Route
 	if route.Sign == nil && bearer(route) == "" {
@@ -169,13 +164,13 @@ func (catalog) List(ctx context.Context, env *models.Env) ([]provider.Facts, boo
 	return rows, true
 }
 
-// read calls the control plane's listings and Bedrock Mantle's for the route's region.
+// read fetches model listings from the Bedrock control plane and Bedrock Mantle.
 func read(ctx context.Context, env *models.Env, route provider.Route) replies {
 	var got replies
 	client := httpx.Client(env.Config.Getenv, listWait)
 	region := bedrockprovider.Region(route)
 	if base, err := control(route, region); err != nil {
-		log.Warn().Err(err).Str("region", region).Msg("Bedrock's control plane could not be called, so its models were not listed")
+		log.Warn().Err(err).Str("region", region).Msg("Failed to resolve Bedrock control plane endpoint; skipping model listing")
 	} else {
 		base = strings.TrimRight(base, "/")
 		var listing struct {
@@ -183,7 +178,7 @@ func read(ctx context.Context, env *models.Env, route provider.Route) replies {
 		}
 		if err := aws.Call(ctx, client, "ListFoundationModels", http.MethodGet, base+"/foundation-models", nil, signed(route), "",
 			&listing); err != nil {
-			log.Warn().Err(err).Str("region", region).Msg("Bedrock's foundation models could not be listed")
+			log.Warn().Err(err).Str("region", region).Msg("Failed to list Bedrock foundation models")
 		} else {
 			got.foundations, got.read = listing.ModelSummaries, true
 		}
@@ -198,7 +193,7 @@ func read(ctx context.Context, env *models.Env, route provider.Route) replies {
 				NextToken string    `json:"nextToken"`
 			}
 			if err := aws.Call(ctx, client, "ListInferenceProfiles", http.MethodGet, address, nil, signed(route), "", &page); err != nil {
-				log.Debug().Err(err).Str("region", region).Msg("Bedrock's inference profiles could not be listed")
+				log.Debug().Err(err).Str("region", region).Msg("Failed to list Bedrock inference profiles")
 				break
 			}
 			got.profiles, got.read = append(got.profiles, page.Summaries...), true
@@ -215,14 +210,14 @@ func read(ctx context.Context, env *models.Env, route provider.Route) replies {
 		var reply any
 		address := host + path + "/models"
 		if err := aws.Call(ctx, client, "ListModels", http.MethodGet, address, nil, signed(route), "", &reply); err != nil {
-			log.Debug().Err(err).Str("address", address).Msg("Bedrock Mantle's models could not be listed")
+			log.Debug().Err(err).Str("address", address).Msg("Failed to list Bedrock Mantle models")
 			continue
 		}
 		object, _ := reply.(map[string]any)
 		items, ok := object["data"].([]any)
 		if !ok {
 			log.Warn().Str("address", address).
-				Msg("Bedrock Mantle answered a models listing with an unknown shape, so its models were left out")
+				Msg("Bedrock Mantle models response missing data array; skipping")
 			continue
 		}
 		got.mantle, got.read = append(got.mantle, mantleListing{Path: path, Items: items}), true
@@ -230,11 +225,10 @@ func read(ctx context.Context, env *models.Env, route provider.Route) replies {
 	return got
 }
 
-// mantlePaths are the paths Bedrock Mantle serves its APIs under: most models under /v1, some under /openai/v1.
+// mantlePaths lists the API paths served by Bedrock Mantle.
 var mantlePaths = []string{"/v1", "/openai/v1"}
 
-// rowsOf returns the facts for every model that the replies list: the foundation models, then the inference profiles with their wrapped
-// models' facts, then the models that only Mantle lists. A model that both the control plane and Mantle list is one row, served over both.
+// rowsOf merges foundation models, inference profiles, and Mantle models into deduplicated Facts rows.
 func rowsOf(got replies) []provider.Facts {
 	rows := make([]provider.Facts, 0, len(got.foundations)+len(got.profiles))
 	at := map[string]int{}
@@ -273,7 +267,7 @@ func rowsOf(got replies) []provider.Facts {
 	return rows
 }
 
-// foundationRow returns a foundation model's facts.
+// foundationRow converts a foundation model into provider.Facts.
 func foundationRow(model foundation) provider.Facts {
 	row := provider.Facts{ID: strings.TrimSpace(model.ModelID), Title: strings.TrimSpace(model.ModelName),
 		Vendor: strings.TrimSpace(model.ProviderName), Inputs: modalities(model.InputModalities), Outputs: modalities(model.OutputModalities)}
@@ -282,8 +276,7 @@ func foundationRow(model foundation) provider.Facts {
 	status := strings.ToUpper(strings.TrimSpace(model.ModelLifecycle.Status))
 	row.Deprecated = status == "LEGACY"
 	row.Released = moment(model.ModelLifecycle.StartOfLifeTime)
-	// A foundation model that Bedrock does not serve on demand is reached only through an inference profile or provisioned throughput, so
-	// it is not offered by its own id
+	// Hide models not available on demand; they require an inference profile or provisioned throughput.
 	onDemand := len(model.InferenceTypesSupported) == 0 || slices.ContainsFunc(model.InferenceTypesSupported, func(t string) bool {
 		return strings.EqualFold(t, "ON_DEMAND")
 	})
@@ -323,8 +316,7 @@ func foundationRow(model foundation) provider.Facts {
 	return row
 }
 
-// profileRow returns an inference profile's facts: its own, and the wrapped model's vendor, inputs, outputs, kind, APIs and lifecycle,
-// found among the rows listed before it.
+// profileRow converts an inference profile into provider.Facts, inheriting metadata from its wrapped model.
 func profileRow(p profile, rows []provider.Facts, at map[string]int) provider.Facts {
 	row := provider.Facts{ID: strings.TrimSpace(p.InferenceProfileID), Title: strings.TrimSpace(p.InferenceProfileName)}
 	row.Hidden = p.Status != "" && !strings.EqualFold(p.Status, "ACTIVE")
@@ -378,7 +370,7 @@ func profileRow(p profile, rows []provider.Facts, at map[string]int) provider.Fa
 	return row
 }
 
-// wrapped returns the foundation model or inference profile id in an ARN. It is empty when the ARN has neither.
+// wrapped extracts the foundation model or inference profile ID from an ARN.
 func wrapped(arn string) string {
 	for _, resource := range []string{":foundation-model/", ":inference-profile/"} {
 		if _, id, ok := strings.Cut(arn, resource); ok {
@@ -388,9 +380,7 @@ func wrapped(arn string) string {
 	return ""
 }
 
-// apisOf returns the APIs that serve a chat model on Bedrock, preferred first. A model from the vendor Anthropic is served over the
-// runtime's Messages API, which the route uses when AWS signs it and swaps for Converse otherwise. Every other chat model is served over
-// Converse. Other models get neither API.
+// apisOf returns the preferred API modes for a chat model (Messages for SigV4 Anthropic, Converse otherwise).
 func apisOf(row provider.Facts) []provider.APIMode {
 	switch {
 	case row.Kind != "chat":
@@ -401,7 +391,7 @@ func apisOf(row provider.Facts) []provider.APIMode {
 	return []provider.APIMode{provider.ModeBedrockConverse}
 }
 
-// modalities returns the modalities a listing states, in lower case, with speech as audio.
+// modalities normalizes modality strings to lowercase, mapping "speech" to "audio".
 func modalities(stated []string) []string {
 	var out []string
 	for _, modality := range stated {
@@ -416,7 +406,7 @@ func modalities(stated []string) []string {
 	return out
 }
 
-// kindOf returns a model's kind from the outputs its listing states. It is empty when the listing does not state an output.
+// kindOf determines the model kind from its output modalities.
 func kindOf(outputs []string) string {
 	for _, kind := range []struct{ output, kind string }{{"text", "chat"}, {"embedding", "embedding"}, {"image", "image"}, {"video", "video"},
 		{"audio", "speech"}} {
@@ -427,7 +417,7 @@ func kindOf(outputs []string) string {
 	return ""
 }
 
-// moment reads an AWS timestamp: seconds since 1970 or an ISO 8601 text. It returns the zero time for any other value.
+// moment parses a timestamp from Unix seconds or ISO 8601 text, returning the zero time otherwise.
 func moment(value any) time.Time {
 	switch stated := value.(type) {
 	case float64:
@@ -444,7 +434,7 @@ func moment(value any) time.Time {
 	return time.Time{}
 }
 
-// priced fills each row with the prices the price list states for it: its standard price and the price of each tier it states.
+// priced populates standard and per-tier prices on each row from list.
 func priced(rows []provider.Facts, list bedrockprovider.PriceList) {
 	for i := range rows {
 		row := &rows[i]

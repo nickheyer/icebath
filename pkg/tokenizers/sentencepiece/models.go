@@ -5,7 +5,7 @@ import (
 	"math"
 )
 
-// A segmentation model over normalized text
+// segmenter segments normalized text into encoded pieces.
 type segmenter interface {
 	encode(normalized string) []encoded
 }
@@ -17,14 +17,14 @@ type trieNode struct {
 	id   int
 }
 
-// Unigram language model segmenting by the best scoring path
+// unigramModel segments text using the highest-scoring Viterbi path.
 type unigramModel struct {
 	*pieceTable
 	root     *trieNode
 	minScore float32
 }
 
-// Builds the piece trie and the lowest normal piece score
+// newUnigramModel builds the piece trie and records the minimum normal piece score.
 func newUnigramModel(pieces []Piece, spec Spec) (*unigramModel, error) {
 	table, err := newPieceTable(pieces, spec, true)
 	if err != nil {
@@ -62,7 +62,7 @@ func newUnigramModel(pieces []Piece, spec Spec) (*unigramModel, error) {
 
 func userDefinedScore(length int) float32 { return float32(0.1 * float64(length-1)) }
 
-// Best path segmentation with unknown characters scored below every normal piece
+// encode computes the best-scoring segmentation path, scoring unknown characters below all normal pieces.
 func (m *unigramModel) encode(normalized string) []encoded {
 	if normalized == "" {
 		return nil
@@ -140,7 +140,7 @@ func (m *unigramModel) encode(normalized string) []encoded {
 	return results
 }
 
-// Byte pair encoding model merging the best scoring adjacent pair first
+// bpeModel segments text by iteratively merging the highest-scoring adjacent symbol pair.
 type bpeModel struct{ *pieceTable }
 
 type symbolPair struct {
@@ -161,10 +161,10 @@ func (a *agenda) Pop() any {
 	return top
 }
 
-// The higher score first, and the leftmost pair first among equal scores
+// Less orders higher-scoring pairs first, breaking ties by leftmost position.
 func (a agenda) Less(i, j int) bool { return pairLess(a[j], a[i]) }
 
-// Whether h1 ranks below h2: score bits compared as the floats they are, then the larger left index lower, as SymbolPairComparator does
+// pairLess returns true if h1 ranks below h2 by float score bits, breaking ties by smaller left index.
 func pairLess(h1, h2 symbolPair) bool {
 	i1, i2 := h1.score, h2.score
 	if i1&i2 < 0 {
@@ -179,7 +179,7 @@ func pairLess(h1, h2 symbolPair) bool {
 
 const maxBPEResegmentDepth = 100
 
-// Merges adjacent symbols in score order, then splits unused pieces back into the pairs that formed them
+// encode merges adjacent symbols in score order and recursively expands unused pieces into their constituent pairs.
 func (m *bpeModel) encode(normalized string) []encoded {
 	if normalized == "" {
 		return nil
@@ -265,10 +265,10 @@ func (m *bpeModel) encode(normalized string) []encoded {
 	return output
 }
 
-// Word model, one piece per whitespace delimited word
+// wordModel segments text into one piece per whitespace-delimited word.
 type wordModel struct{ *pieceTable }
 
-// Splits at every space symbol, each word keeping its leading symbol
+// encode splits normalized text on each space symbol, retaining the leading symbol on each word.
 func (m *wordModel) encode(normalized string) []encoded {
 	var output []encoded
 	begin := 0
@@ -286,7 +286,7 @@ func (m *wordModel) encode(normalized string) []encoded {
 	return output
 }
 
-// Character model, one piece per character or user defined symbol
+// charModel segments text into one piece per character or user-defined symbol.
 type charModel struct{ *pieceTable }
 
 func (m *charModel) encode(normalized string) []encoded {
@@ -299,7 +299,7 @@ func (m *charModel) encode(normalized string) []encoded {
 	return output
 }
 
-// Model of the type the spec names with its piece table
+// newModel constructs the segmenter and piece table configured by spec.
 func newModel(pieces []Piece, spec Spec) (segmenter, *pieceTable, error) {
 	switch spec.Type {
 	case BPE:

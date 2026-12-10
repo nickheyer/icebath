@@ -20,7 +20,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/gateway/gatewaytest"
 )
 
-// A recording of Opus in Ogg whose packets are of the sizes given, each twenty milliseconds of sound, as many to a page as said
+// recording builds a synthetic Ogg Opus byte stream with 20 ms packets of the specified sizes.
 func recording(skip int, perPage int, sizes ...int) []byte {
 	var out bytes.Buffer
 	sequence := uint32(0)
@@ -66,12 +66,12 @@ func recording(skip int, perPage int, sizes ...int) []byte {
 	return out.Bytes()
 }
 
-// Discord's side of the posts a bot makes, which keeps each and answers the voice messages as told
+// posts records Discord API requests and simulates voice message rejection when refuse is nonzero.
 type posts struct {
 	mu sync.Mutex
-	// The fields of each post by their names, the bytes of a file under the name of its field
+	// Recorded request fields by form field name.
 	made []map[string]string
-	// What a voice message is answered with, taken for none
+	// HTTP status code to return for voice messages, or 0 for success.
 	refuse int
 }
 
@@ -110,7 +110,7 @@ func (p *posts) RoundTrip(request *http.Request) (*http.Response, error) {
 	return answer(http.StatusOK, `{"id":"`+id+`","channel_id":"c"}`)
 }
 
-// The posts made since they were last asked for
+// taken returns and clears all requests recorded since the last call.
 func (p *posts) taken() []map[string]string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -120,31 +120,30 @@ func (p *posts) taken() []map[string]string {
 }
 
 func TestVoiceMessages(t *testing.T) {
-	// How long a recording lasts and the line drawn for it come from its pages: what is not played of its start does not count, a
-	// packet may fill more than one segment, and the louder half draws the higher line
+	// Duration and waveform come from Ogg pages: pre-skip samples are excluded, multi-segment packets are handled, and louder segments scale higher.
 	quiet, loud := 20, 600
 	sizes := append(slicesOf(quiet, 50), slicesOf(loud, 50)...)
 	data := recording(312, 7, sizes...)
 	seconds, wave, ok := opusNote(data)
 	if !ok || seconds != 2 || len(wave) != 20 {
-		t.Fatalf("the recording lasts %v seconds with a line of %d points, %v", seconds, len(wave), ok)
+		t.Fatalf("opusNote returned %v seconds and %d waveform points (ok=%v)", seconds, len(wave), ok)
 	}
 	for i, point := range wave {
 		if i < 10 && point != 9 || i >= 10 && point != 255 {
-			t.Fatalf("the line is %v", wave)
+			t.Fatalf("unexpected waveform: %v", wave)
 		}
 	}
 	if seconds, wave, ok := opusNote(recording(0, 1, slicesOf(40, 3000)...)); !ok || seconds != 60 || len(wave) != wavePoints {
-		t.Errorf("a long recording lasts %v seconds with a line of %d points, %v", seconds, len(wave), ok)
+		t.Errorf("long recording returned %v seconds and %d waveform points (ok=%v)", seconds, len(wave), ok)
 	}
 	if _, wave, ok := opusNote(recording(0, 1, 0, 0, 0)); !ok || !bytes.Equal(wave, []byte{0}) {
-		t.Errorf("a recording of nothing draws %v, %v", wave, ok)
+		t.Errorf("silent recording returned waveform %v (ok=%v)", wave, ok)
 	}
 	vorbis := bytes.Replace(data, []byte("OpusHead"), []byte("\x01vorbis\x00"), 1)
-	for what, other := range map[string][]byte{"sound of another kind in Ogg": vorbis, "an MP3": []byte("ID3\x04 and so on, for a while longer"),
-		"nothing": nil, "a recording cut short": data[:len(data)-100], "a recording with no sound": recording(0, 1)} {
+	for what, other := range map[string][]byte{"Ogg Vorbis": vorbis, "MP3": []byte("ID3\x04 and so on, for a while longer"),
+		"empty": nil, "truncated": data[:len(data)-100], "header-only": recording(0, 1)} {
 		if _, _, ok := opusNote(other); ok {
-			t.Errorf("%s was taken for a voice message", what)
+			t.Errorf("%s input was accepted as a voice message", what)
 		}
 	}
 
@@ -161,7 +160,7 @@ func TestVoiceMessages(t *testing.T) {
 		return gateway.File{Kind: gateway.Voice, Name: name, Path: path, MIME: "audio/ogg"}
 	}
 	place := gateway.Chat{ID: "c", Kind: gateway.Group}
-	// A recording goes as a voice message, told with how long it lasts and its line, answering what it answers
+	// A single voice recording is sent as a Discord voice message with duration and waveform metadata.
 	sent, err := b.Send(ctx, place, gateway.Outgoing{Files: []gateway.File{file("reply.ogg", data)}, Reply: "m0", Silent: true})
 	if err != nil || len(sent.IDs) != 1 || sent.IDs[0] != "m1" {
 		t.Fatalf("Send = %+v, %v", sent, err)
@@ -169,7 +168,7 @@ func TestVoiceMessages(t *testing.T) {
 	made := api.taken()
 	if len(made) != 1 || made[0]["path"] != "/api/v9/channels/c/messages" || made[0]["files[0]"] != string(data) ||
 		made[0]["files[0] name"] != "voice-message.ogg audio/ogg" {
-		t.Fatalf("the voice message went as %d posts to %q", len(made), made[0]["path"])
+		t.Fatalf("unexpected voice message request: %d requests to %q", len(made), made[0]["path"])
 	}
 	var told struct {
 		Flags       int `json:"flags"`
@@ -188,48 +187,48 @@ func TestVoiceMessages(t *testing.T) {
 	line, _ := base64.StdEncoding.DecodeString(told.Attachments[0].Waveform)
 	if told.Flags != 8192|4096 || len(told.Attachments) != 1 || told.Attachments[0].ID != "0" || told.Attachments[0].Name != "voice-message.ogg" ||
 		told.Attachments[0].Seconds != 2 || !bytes.Equal(line, wave) || told.Reference["message_id"] != "m0" || told.Content != "" {
-		t.Errorf("the voice message was told as %s", made[0]["payload_json"])
+		t.Errorf("unexpected voice message payload: %s", made[0]["payload_json"])
 	}
-	// The text that came with it goes in a message after it, as Discord takes none with a voice message
+	// Accompanying text is sent in a follow-up message because Discord rejects text on voice messages.
 	sent, err = b.Send(ctx, place, gateway.Outgoing{Text: "Here it is.", Files: []gateway.File{file("reply.ogg", data)}, Reply: "m0"})
 	if err != nil || len(sent.IDs) != 2 {
 		t.Fatalf("Send = %+v, %v", sent, err)
 	}
 	if made = api.taken(); len(made) != 2 || !strings.Contains(made[0]["payload_json"], `"flags":8192`) ||
 		!strings.Contains(made[1]["payload_json"], `"content":"Here it is."`) || strings.Contains(made[1]["payload_json"], "message_reference") {
-		t.Errorf("a voice message with text went as %v", made)
+		t.Errorf("unexpected requests for voice message with text: %v", made)
 	}
-	// A recording Discord plays as no voice message goes as the file it is, with its text
+	// Non-Opus audio is sent as a normal attachment with its text.
 	sent, err = b.Send(ctx, place, gateway.Outgoing{Text: "A song.", Files: []gateway.File{file("song.mp3", []byte("ID3 song"))}})
 	if err != nil || len(sent.IDs) != 1 {
 		t.Fatalf("Send = %+v, %v", sent, err)
 	}
 	if made = api.taken(); len(made) != 1 || made[0]["files[0]"] != "ID3 song" || !strings.HasPrefix(made[0]["files[0] name"], "song.mp3 ") ||
 		!strings.Contains(made[0]["payload_json"], `"content":"A song."`) || strings.Contains(made[0]["payload_json"], "8192") {
-		t.Errorf("a recording of another kind went as %v", made)
+		t.Errorf("unexpected requests for non-Opus audio: %v", made)
 	}
-	// So does one Discord takes no voice message for where it is posted, and one that came with buttons or other files
+	// Rejected voice messages and multi-file payloads fall back to regular file attachments.
 	api.refuse = http.StatusBadRequest
 	if sent, err = b.Send(ctx, place, gateway.Outgoing{Files: []gateway.File{file("reply.ogg", data)}}); err != nil || len(sent.IDs) != 1 {
 		t.Fatalf("Send = %+v, %v", sent, err)
 	}
 	if made = api.taken(); len(made) != 2 || !strings.Contains(made[0]["payload_json"], `"flags":8192`) || made[1]["files[0]"] != string(data) ||
 		!strings.HasPrefix(made[1]["files[0] name"], "reply.ogg ") || strings.Contains(made[1]["payload_json"], "8192") {
-		t.Errorf("a voice message Discord would not take went as %d posts", len(made))
+		t.Errorf("rejected voice message sent %d requests", len(made))
 	}
 	api.refuse = 0
 	if _, err = b.Send(ctx, place, gateway.Outgoing{Files: []gateway.File{file("a.ogg", data), file("b.ogg", data)}}); err != nil {
 		t.Fatal(err)
 	}
 	if made = api.taken(); len(made) != 1 || strings.Contains(made[0]["payload_json"], "8192") || made[0]["files[1]"] != string(data) {
-		t.Errorf("two recordings went as %d posts", len(made))
+		t.Errorf("multi-file voice payload sent %d requests", len(made))
 	}
 	if platform := gatewaytest.Platform(t, func(registry *gateway.Registry) { Register(registry, nil) }); platform.VoiceFormat != "ogg" {
-		t.Errorf("Discord says it plays %q as a voice message", platform.VoiceFormat)
+		t.Errorf("unexpected platform VoiceFormat %q", platform.VoiceFormat)
 	}
 }
 
-// As many of the number as asked
+// slicesOf returns a slice of length count filled with value.
 func slicesOf(value, count int) []int {
 	out := make([]int, count)
 	for i := range out {

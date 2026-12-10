@@ -14,19 +14,18 @@ type steps struct {
 	gateway *gateway.Gateway
 }
 
-// Registers the setup step for the chat apps people use to write to the agent, for example Telegram and Slack
+// Register registers the first-run setup step for chat apps.
 func Register(host *setup.Setup, gw *gateway.Gateway) {
 	host.Register(steps{gateway: gw})
 }
 
 func (s steps) Steps(*config.Config) []setup.Step {
 	return []setup.Step{{Step: firstrun.Step{ID: "chat-apps", Title: "Chat apps", Order: 80, Slash: "/chatapps",
-		About: "Chat apps you and others write to the agent on, such as Telegram, Slack or Discord, each with its bot's token and who " +
-			"may write."}, Look: s.look}}
+		About: "Chat apps where users can message the agent (e.g., Telegram, Slack, Discord), configured with bot tokens and access rules."},
+		Look: s.look}}
 }
 
-// Chat apps in the profile that are set up to connect, and the apps the user turned on that still lack credentials. An app that is only
-// on by default and lacks credentials is in neither list
+// look reports configured chat apps and enabled apps missing credentials (skipping default-enabled unconfigured apps).
 func (s steps) look(_ context.Context, cfg *config.Config) firstrun.Found {
 	var set, half []string
 	for _, platform := range s.gateway.Platforms(cfg) {

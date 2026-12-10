@@ -18,14 +18,13 @@ type landers struct {
 	scheduler *server.Scheduler
 }
 
-// Work another agent ran on a schedule, made a scheduled job of the profile through the scheduler's own checks. One the program still
-// runs waits, paused, until the user resumes it, so it never runs twice
+// Register registers the migration lander for importing scheduled jobs from other agents.
 func Register(registry *migrate.Registry, scheduler *server.Scheduler) {
 	l := landers{scheduler: scheduler}
 	registry.Register(migrate.Landers{{Kind: migrate.Job{}.Kind(), Plan: l.plan, Land: l.land, Undo: l.undo}})
 }
 
-// What of a job an import compares: its name, prompt and schedule
+// digest computes a content hash of a job's key fields for import change detection.
 func digest(job *server.Job) string {
 	if job == nil {
 		return ""
@@ -33,7 +32,7 @@ func digest(job *server.Job) string {
 	return migrate.Digest([]string{job.Name, job.Prompt, job.Schedule.Display, strconv.FormatBool(job.Enabled)})
 }
 
-// The job of the profile of the name, nil for none
+// named finds a job in the profile by case-insensitive name, or returns nil if not found.
 func (l landers) named(cfg *config.Config, name string) (*server.Job, error) {
 	jobs, err := l.scheduler.List(cfg)
 	if err != nil {
@@ -46,20 +45,20 @@ func (l landers) named(cfg *config.Config, name string) (*server.Job, error) {
 	return jobs[at], nil
 }
 
-// Why the job can't be made, empty when it can
+// check validates an imported job definition and returns a refusal reason if invalid.
 func check(v migrate.Job) string {
 	switch {
 	case strings.TrimSpace(v.Prompt) == "":
-		return "It says nothing to do."
+		return "Missing job prompt."
 	case strings.TrimSpace(v.Schedule) == "":
-		return "It runs on no schedule."
+		return "Missing job schedule."
 	}
 	if _, err := server.ParseSchedule(v.Schedule, time.Now()); err != nil {
-		return "Its schedule " + v.Schedule + " is none icebath reads: " + strs.Sentence(err.Error())
+		return "Invalid schedule " + v.Schedule + ": " + strs.Sentence(err.Error())
 	}
 	if v.Zone != "" {
 		if _, err := time.LoadLocation(v.Zone); err != nil {
-			return "Its time zone " + v.Zone + " is none this computer knows."
+			return "Unknown time zone " + v.Zone + "."
 		}
 	}
 	return ""
@@ -72,27 +71,27 @@ func (l landers) plan(_ context.Context, cfg *config.Config, thing migrate.Thing
 	}
 	held, err := l.named(cfg, v.Name)
 	if err != nil {
-		return migrate.Fit{State: migrate.Refused, Why: "The profile's scheduled jobs can't be read: " + strs.Sentence(err.Error())}
+		return migrate.Fit{State: migrate.Refused, Why: "Could not read profile scheduled jobs: " + strs.Sentence(err.Error())}
 	}
 	fit := migrate.Fit{To: "Scheduled jobs › " + v.Name, Digest: digest(held)}
-	does := "Makes the scheduled job " + v.Name + ", " + v.Schedule
+	does := "Creates scheduled job " + v.Name + " (" + v.Schedule + ")"
 	if v.Paused {
-		does += ", paused until you resume it"
-		fit.Note = "It stays paused so it does not run here while the other program still runs it. Resume it on the Scheduled jobs page."
+		does += ", paused until resumed"
+		fit.Note = "Stays paused so it does not run here while the other agent still runs it. Resume it on the Scheduled jobs page."
 	}
 	switch {
 	case held == nil:
 		fit.State, fit.Does = migrate.Fresh, does
 	case held.Prompt == v.Prompt && held.Schedule.Display == shown(v.Schedule):
-		fit.State, fit.Does = migrate.Same, "The job "+v.Name+" is set so already"
+		fit.State, fit.Does = migrate.Same, "Job "+v.Name+" already matches"
 	default:
-		fit.State, fit.Held = migrate.Differs, "a job "+v.Name+" that runs "+held.Schedule.Display
+		fit.State, fit.Held = migrate.Differs, "existing job "+v.Name+" ("+held.Schedule.Display+")"
 		fit.Does, fit.Settles = does, []migrate.Settle{migrate.Replace, migrate.Rename}
 	}
 	return fit
 }
 
-// A schedule as the scheduler shows it once read
+// shown formats a schedule string using the scheduler's canonical display representation.
 func shown(schedule string) string {
 	parsed, err := server.ParseSchedule(schedule, time.Now())
 	if err != nil {
@@ -101,7 +100,7 @@ func shown(schedule string) string {
 	return parsed.Display
 }
 
-// What the scheduler is asked to make of the thing, a job under the name given
+// spec converts an imported job into a scheduler Spec using the given target name.
 func spec(v migrate.Job, name string) server.Spec {
 	s := server.Spec{Name: &name, Prompt: &v.Prompt, Schedule: &v.Schedule}
 	if len(v.Skills) > 0 {
@@ -113,15 +112,15 @@ func spec(v migrate.Job, name string) server.Spec {
 	if v.Workdir != "" {
 		s.Workdir = &v.Workdir
 	}
-	// A job paused where it came from is made or replaced paused in the one save, so it never runs here before its pause
+	// Apply paused state atomically during creation/update so the job cannot fire beforehand.
 	if v.Paused {
-		paused, why := true, "Brought in from another agent: resume it once that one no longer runs it."
+		paused, why := true, "Imported from another agent; resume once that agent no longer runs it."
 		s.Paused, s.PausedReason = &paused, &why
 	}
 	return s
 }
 
-// A name of the job no job of the profile has: the name and imported, then numbered
+// free returns an unused job name derived from name with an "(imported)" or "(imported N)" suffix.
 func (l landers) free(cfg *config.Config, name string) string {
 	candidate := name + " (imported)"
 	for n := 2; ; n++ {
@@ -146,7 +145,7 @@ func (l landers) land(ctx context.Context, cfg *config.Config, thing migrate.Thi
 	switch {
 	case held != nil && settle == migrate.Replace:
 		landed.Did = migrate.Replaced
-		// Everything the replace may write is kept as it was, the schedule as text that reads back as the same schedule
+		// Snapshot all fields that Edit may overwrite so undo can restore them.
 		landed.Before = map[string]any{"prompt": held.Prompt, "schedule": held.Schedule.Typed(), "paused": !held.Enabled,
 			"skills": held.Skills, "timezone": held.Timezone, "workdir": held.Workdir, "completed": held.State == server.Completed}
 		if job, err = l.scheduler.Edit(ctx, cfg, held.ID, spec(v, held.Name)); err != nil {
@@ -163,15 +162,15 @@ func (l landers) land(ctx context.Context, cfg *config.Config, thing migrate.Thi
 		}
 	}
 	landed.Name, landed.Digest = job.ID, digest(job)
-	landed.Said = "Made the scheduled job " + job.Name + ", " + job.Schedule.Display
+	landed.Said = "Created scheduled job " + job.Name + " (" + job.Schedule.Display + ")"
 	if !job.Enabled {
-		landed.Said += ", paused until you resume it"
+		landed.Said += ", paused until resumed"
 	}
 	landed.Said += "."
 	return landed, nil
 }
 
-// A list of texts as the record of an import holds it: as it was written, or as it reads back from the record's file
+// texts normalizes a string slice stored in memory or decoded from JSON as []any.
 func texts(kept any) []string {
 	switch list := kept.(type) {
 	case []string:
@@ -188,7 +187,7 @@ func texts(kept any) []string {
 	return []string{}
 }
 
-// Removes a job the import made, or sets one it changed back, unless it changed since
+// undo deletes a newly imported job or restores a replaced job if it has not been modified since import.
 func (l landers) undo(ctx context.Context, cfg *config.Config, landed migrate.Landed, _ migrate.Earlier) (string, error) {
 	jobs, err := l.scheduler.List(cfg)
 	if err != nil {
@@ -196,11 +195,11 @@ func (l landers) undo(ctx context.Context, cfg *config.Config, landed migrate.La
 	}
 	at := slices.IndexFunc(jobs, func(j *server.Job) bool { return j.ID == landed.Name })
 	if at < 0 {
-		return "The job was gone already.", nil
+		return "Job already deleted.", nil
 	}
 	job := jobs[at]
 	if digest(job) != landed.Digest {
-		return "The job " + job.Name + " changed after the import, so it was left alone.", nil
+		return "Job " + job.Name + " was modified after import and was left unchanged.", nil
 	}
 	if before, ok := landed.Before.(map[string]any); ok && landed.Did == migrate.Replaced {
 		prompt, _ := before["prompt"].(string)
@@ -208,16 +207,16 @@ func (l landers) undo(ctx context.Context, cfg *config.Config, landed migrate.La
 		zone, _ := before["timezone"].(string)
 		dir, _ := before["workdir"].(string)
 		skills := texts(before["skills"])
-		// Paused or running as it was, in the one save that sets back what the replace wrote: its prompt, schedule, skills, zone and folder
+		// Restore prompt, schedule, skills, timezone, workdir, and pause state atomically.
 		paused, _ := before["paused"].(bool)
 		back := server.Spec{Prompt: &prompt, Schedule: &schedule, Skills: &skills, Timezone: &zone, Workdir: &dir, Paused: &paused}
-		said := "Restored the job " + job.Name + "."
-		// A job that had run all its runs is set back paused, as a schedule set again would have it run again on its own
+		said := "Restored job " + job.Name + "."
+		// Keep previously completed one-time jobs paused so re-applying the schedule does not trigger an unwanted run.
 		if done, _ := before["completed"].(bool); done {
-			why := "It had run all its runs before an import replaced it. Resume it to run it again."
+			why := "Completed all runs before import replaced it; resume to run again."
 			paused = true
 			back.PausedReason = &why
-			said = "Restored the job " + job.Name + " as paused because it had finished all its runs."
+			said = "Restored job " + job.Name + " (paused because it had finished all runs)."
 		}
 		if _, err := l.scheduler.Edit(ctx, cfg, job.ID, back); err != nil {
 			return "", err
@@ -227,5 +226,5 @@ func (l landers) undo(ctx context.Context, cfg *config.Config, landed migrate.La
 	if _, err := l.scheduler.Remove(ctx, cfg, job.ID); err != nil {
 		return "", err
 	}
-	return "Removed the scheduled job " + job.Name + ".", nil
+	return "Removed scheduled job " + job.Name + ".", nil
 }

@@ -33,14 +33,14 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tokenizers/tiktoken"
 )
 
-// A repository of the hub as org/name, a revision after an @
+// repoName matches a Hugging Face repository ID (owner/name) with an optional @revision suffix.
 var repoName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*(@[A-Za-z0-9._/-]+)?$`)
 
-// The source a name stands for: a file or folder of this computer, a tiktoken encoding, or a repository of the hub
+// sourceOf resolves a tokenizer name into a local path, tiktoken encoding, or hub repository source.
 func sourceOf(name string) (Source, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
-		return Source{}, errors.New("No tokenizer was named.")
+		return Source{}, errors.New("No tokenizer specified.")
 	}
 	if _, err := os.Stat(name); err == nil {
 		abs, err := filepath.Abs(name)
@@ -55,24 +55,23 @@ func sourceOf(name string) (Source, error) {
 	if repo, revision, ok := hubRepo(name); ok {
 		return Source{Repo: repo, Revision: revision}, nil
 	}
-	return Source{}, fmt.Errorf("%s is not a local file, a tiktoken encoding or a model hub repository. A repository is written "+
-		"as owner/name, with @revision after it for a revision other than main.", name)
+	return Source{}, fmt.Errorf("%s is not a local file, tiktoken encoding, or model hub repository (expected owner/name[@revision]).", name)
 }
 
-// The folder in icebath's folder the tokenizers it fetched are kept in, shared by every profile
+// Folder returns the shared directory under icebath's config root where downloaded tokenizers are cached.
 func (t *Tokenizers) Folder() string {
 	return filepath.Join(t.config.Dir(), "cache", "tokenizers")
 }
 
-// The tokenizer of the source if it is loaded
+// held returns the loaded Model for source s, or nil if not loaded.
 func (t *Tokenizers) held(s Source) *Model {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.loaded[s.key()]
 }
 
-// Starts loading the source in the background unless it is loaded, loading, or failed a short while ago. Whether a load is under way,
-// so a count waits for the next time rather than trying a later source
+// start begins loading s in the background unless it is loaded, already loading, or recently failed.
+// It returns true when the tokenizer is loaded or loading so callers wait instead of falling back.
 func (t *Tokenizers) start(cfg *config.Config, s Source) bool {
 	key := s.key()
 	t.mu.Lock()
@@ -92,13 +91,12 @@ func (t *Tokenizers) start(cfg *config.Config, s Source) bool {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 		defer cancel()
-		// Only a source a session agreed to downloads. The rest load from this computer alone, counts estimating meanwhile
+		// Only approved sources may download, while others load from local cache as counts are estimated.
 		if agreed {
 			ctx = agreedTo(ctx)
 		}
-		// Files not on this computer wait for the wall as On battery says of downloads, counts estimating meanwhile. Those kept load at
-		// once
-		what := "The tokenizer for " + s.Name()
+		// Uncached downloads pause on battery according to the power policy, while cached tokenizers load immediately.
+		what := "Tokenizer for " + s.Name()
 		held := power.Held(cfg, power.Downloads, what)
 		if _, err := t.finish(ctx, key, done, cfg, s, held); !held || !errors.Is(err, errNotKept) {
 			power.Release(power.Downloads, what)
@@ -107,14 +105,14 @@ func (t *Tokenizers) start(cfg *config.Config, s Source) bool {
 	return true
 }
 
-// The source's files are not on this computer, and the load was not to download them
-var errNotKept = errors.New("The tokenizer is not on this computer yet.")
+// errNotKept indicates that a tokenizer is not cached locally and downloading was not permitted.
+var errNotKept = errors.New("Tokenizer is not cached locally yet.")
 
-// The source is being loaded by another count, which may be downloading it
-var errLoading = errors.New("The tokenizer is still being loaded.")
+// errLoading indicates that another goroutine is currently loading or downloading the tokenizer.
+var errLoading = errors.New("Tokenizer is still loading.")
 
-// Loads the source, records what came of it, and lets whoever waits on it go. A load that found the files missing and was not to
-// download them leaves no failure behind, so a load that may download tries at once
+// finish runs the load for s, records the result, and wakes any waiting callers.
+// Missing local files without download permission do not record a failure when the context already has approval.
 func (t *Tokenizers) finish(ctx context.Context, key string, done chan struct{}, cfg *config.Config, s Source, offline bool) (*Model, error) {
 	m, err := t.load(ctx, cfg, s, offline)
 	t.mu.Lock()
@@ -123,7 +121,7 @@ func (t *Tokenizers) finish(ctx context.Context, key string, done chan struct{},
 		t.loaded[key] = m
 		delete(t.failed, key)
 	case errors.Is(err, errNotKept) && !agreedIn(ctx):
-		// Files missing whose download no session agreed to are looked for again after a while, or at once after a yes (Offer)
+		// Cache misses without session approval retry after retryAfter, or immediately once approved via Offer.
 		t.failed[key] = failure{err: err, at: time.Now()}
 	case errors.Is(err, errNotKept), ctx.Err() != nil:
 	default:
@@ -136,8 +134,8 @@ func (t *Tokenizers) finish(ctx context.Context, key string, done chan struct{},
 	return m, err
 }
 
-// The tokenizer of the source, loading it now or waiting for the load under way; offline, nothing is downloaded, a load under way is
-// not waited for, and a source that failed a short while ago is not tried again
+// wait returns the loaded Model for s, loading it or waiting for an in-flight load.
+// When offline is true, it skips downloads, avoids blocking on in-flight loads, and respects recent failures.
 func (t *Tokenizers) wait(ctx context.Context, cfg *config.Config, s Source, offline bool) (*Model, error) {
 	key := s.key()
 	for {
@@ -169,8 +167,7 @@ func (t *Tokenizers) wait(ctx context.Context, cfg *config.Config, s Source, off
 	}
 }
 
-// Loads a source: an encoding or a hub repository from icebath's folder, fetched first when it is not there and the settings allow
-// unless the load is offline. A snapshot folder or a GGUF file from where it is
+// load loads a Model from a tiktoken encoding, a hub repository (downloading if allowed and not offline), or a local path.
 func (t *Tokenizers) load(ctx context.Context, cfg *config.Config, s Source, offline bool) (*Model, error) {
 	switch {
 	case s.Encoding != "":
@@ -188,14 +185,14 @@ func (t *Tokenizers) load(ctx context.Context, cfg *config.Config, s Source, off
 	case s.Path != "":
 		return t.path(ctx, cfg, s, offline)
 	}
-	return nil, errors.New("The tokenizer has no source to load.")
+	return nil, errors.New("Tokenizer has no source configured.")
 }
 
-// A snapshot folder, a GGUF file, or a tokenizer file whose folder is the snapshot
+// path loads a tokenizer from a local snapshot directory, tokenizer file, or GGUF file.
 func (t *Tokenizers) path(ctx context.Context, cfg *config.Config, s Source, offline bool) (*Model, error) {
 	info, err := os.Stat(s.Path)
 	if err != nil {
-		return nil, fmt.Errorf("The tokenizer at %s can't be read: %w", s.Path, err)
+		return nil, fmt.Errorf("Cannot read tokenizer at %s: %w", s.Path, err)
 	}
 	if info.IsDir() {
 		snapshot, err := tokenize.Load(tokenize.Dir(s.Path))
@@ -219,8 +216,7 @@ func (t *Tokenizers) path(ctx context.Context, cfg *config.Config, s Source, off
 	if err == nil {
 		return modelOf(s.Name(), snapshot, s.Chat), nil
 	}
-	// A tokenizer the file carries in a form only llama.cpp reads is taken from the repository the model was made from, the file's own
-	// chat template kept
+	// If the GGUF tokenizer is only supported by llama.cpp, fetch the tokenizer from its source repository while keeping the GGUF chat template.
 	notKept := false
 	for _, repo := range g.Repos() {
 		folder, fetchErr := t.hub(ctx, cfg, repo, "", offline)
@@ -243,7 +239,7 @@ func (t *Tokenizers) path(ctx context.Context, cfg *config.Config, s Source, off
 	return nil, err
 }
 
-// A model of a loaded snapshot: its chat template parsed as transformers renders it, its special tokens by the names templates read
+// modelOf builds a Model from a loaded snapshot, parsing its Hugging Face chat template and special token map.
 func modelOf(name string, snapshot *tokenize.Snapshot, framing Chat) *Model {
 	m := &Model{name: name, tok: snapshot.Tokenizer, chat: framing, tokens: map[string]string{}, memo: newMemo()}
 	for role, content := range snapshot.Tokenizer.Roles() {
@@ -259,28 +255,27 @@ func modelOf(name string, snapshot *tokenize.Snapshot, framing Chat) *Model {
 	return m
 }
 
-// The environment of downloads for the profile of the settings
+// netEnv returns the HTTP environment for the given profile config.
 func netEnv(cfg *config.Config) httpx.Env { return httpx.Env(cfg.Getenv) }
 
-// Whether the load may download: Offer downloads is on, and a session agreed or a user named the tokenizer
+// fetchAllowed reports whether Offer downloads is enabled and the context carries download approval.
 func fetchAllowed(ctx context.Context, cfg *config.Config) bool {
 	return cfg.GetBool(tokenizersconfig.Fetch) && agreedIn(ctx)
 }
 
-// Why a tokenizer not on this computer is not downloaded: the switch is off, otherwise its download is not agreed yet, which leaves no
-// failure behind so a load after a yes tries at once
+// unfetched returns why a missing tokenizer cannot be downloaded: either Offer downloads is disabled or approval is pending.
 func unfetched(cfg *config.Config, what string) error {
 	if !cfg.GetBool(tokenizersconfig.Fetch) {
-		return fmt.Errorf("%s is not on this computer, and Offer downloads is off under Tokenizers.", what)
+		return fmt.Errorf("%s is not cached locally, and Offer downloads is disabled under Tokenizers.", what)
 	}
 	return errNotKept
 }
 
-// An encoding of OpenAI's, its files fetched from OpenAI's address once, checked against their published sha256, kept in icebath's folder
+// encoding loads a tiktoken encoding, downloading and SHA-256 verifying any missing vocabulary files.
 func (t *Tokenizers) encoding(ctx context.Context, cfg *config.Config, s Source, offline bool) (*Model, error) {
 	spec, ok := tiktoken.Lookup(s.Encoding)
 	if !ok {
-		return nil, fmt.Errorf("There is no tiktoken encoding called %s.", s.Encoding)
+		return nil, fmt.Errorf("Unknown tiktoken encoding: %s.", s.Encoding)
 	}
 	folder := filepath.Join(t.Folder(), "encodings", spec.Name)
 	contents := make([][]byte, len(spec.Files))
@@ -298,10 +293,10 @@ func (t *Tokenizers) encoding(ctx context.Context, cfg *config.Config, s Source,
 			return nil, errNotKept
 		}
 		if !fetchAllowed(ctx, cfg) {
-			return nil, unfetched(cfg, "The "+spec.Name+" vocabulary")
+			return nil, unfetched(cfg, spec.Name+" vocabulary")
 		}
 		if _, err := t.packages.Download(netEnv(cfg), missing).Run(ctx, nil); err != nil {
-			return nil, fmt.Errorf("The %s vocabulary could not be downloaded: %w", spec.Name, err)
+			return nil, fmt.Errorf("Failed to download %s vocabulary: %w", spec.Name, err)
 		}
 		files := map[string]keptFile{}
 		for i, f := range spec.Files {
@@ -320,7 +315,7 @@ func (t *Tokenizers) encoding(ctx context.Context, cfg *config.Config, s Source,
 	if err != nil {
 		return nil, err
 	}
-	// An encoding has no chat template, so a source that does not state a framing gets the encoding's own framing.
+	// Encodings lack chat templates, so inherit the encoding's default chat framing when Template is requested.
 	framing := s.Chat
 	if framing == Template {
 		own, _ := encodingSource(spec.Name)
@@ -338,7 +333,7 @@ func digest(data []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// The git blob id of a file's bytes, which the hub publishes for a file kept outside large file storage
+// blobID computes the Git blob SHA-1 digest used by the hub for non-LFS files.
 func blobID(data []byte) string {
 	h := sha1.New()
 	h.Write([]byte("blob " + strconv.Itoa(len(data)) + "\x00"))
@@ -346,8 +341,7 @@ func blobID(data []byte) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// The hub's answer about a revision of a repository: its name as the hub writes it, its commit, and each file with its git blob id and,
-// for large files, its sha256
+// revisionInfo stores the hub API response for a repository revision and its sibling file digests.
 type revisionInfo struct {
 	ID       string `json:"id"`
 	SHA      string `json:"sha"`
@@ -362,15 +356,14 @@ type revisionInfo struct {
 	} `json:"siblings"`
 }
 
-// How long the files of a branch, such as main, are used before the hub is asked whether the branch moved
+// refreshAfter is how long cached branch files are used before rechecking the hub for new commits.
 const refreshAfter = 7 * 24 * time.Hour
 
-// A revision that names one commit, which never moves
+// commitName matches a 40-character hexadecimal commit hash.
 var commitName = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
-// The folder of a repository's tokenizer files at a revision, fetched from the hub once when it is not kept: each file checked against
-// the digest the hub publishes for it, its sha256 recorded for the doctor to check again. The files of a branch are checked against
-// the branch's newest commit once they are a week old, and kept as they are when the hub can't be reached
+// hub returns the local cache directory for a repository revision, fetching and verifying files if missing or stale.
+// Cached branch files remain usable if the hub is unreachable during a refresh.
 func (t *Tokenizers) hub(ctx context.Context, cfg *config.Config, repo, revision string, offline bool) (string, error) {
 	revision = cmp.Or(revision, "main")
 	folder := t.hubFolder(repo, revision)
@@ -383,27 +376,27 @@ func (t *Tokenizers) hub(ctx context.Context, cfg *config.Config, repo, revision
 		return "", errNotKept
 	}
 	if !fetchAllowed(ctx, cfg) {
-		return "", unfetched(cfg, "The tokenizer for "+repo)
+		return "", unfetched(cfg, "Tokenizer for "+repo)
 	}
 	fetched, err := t.fetchHub(ctx, cfg, repo, revision, folder, kept, whole)
 	if err != nil && whole {
-		log.Debug().Err(err).Str("tokenizer", repo).Msg("kept tokenizer files were not checked against the hub")
+		log.Debug().Err(err).Str("tokenizer", repo).Msg("failed to refresh cached tokenizer from hub")
 		return folder, nil
 	}
 	return fetched, err
 }
 
-// Fetches a repository's tokenizer files at a revision into the folder, those of a commit already kept left as they are
+// fetchHub downloads and verifies a repository revision's tokenizer files into folder, skipping download if the commit hash matches.
 func (t *Tokenizers) fetchHub(ctx context.Context, cfg *config.Config, repo, revision, folder string, kept record, whole bool) (string, error) {
 	base, headers := hubBase(cfg), hubHeaders(cfg)
 	answer, err := models.GetJSON(ctx, cfg, base+"/api/models/"+repo+"/revision/"+url.PathEscape(revision)+"?blobs=true", 30*time.Second, headers)
 	if err != nil {
-		return "", fmt.Errorf("The model hub did not list the files in %s: %w", repo, err)
+		return "", fmt.Errorf("Failed to list files for %s on model hub: %w", repo, err)
 	}
 	data, _ := json.Marshal(answer)
 	var info revisionInfo
 	if err := json.Unmarshal(data, &info); err != nil || info.SHA == "" {
-		return "", fmt.Errorf("The model hub's response for %s is invalid.", repo)
+		return "", fmt.Errorf("Invalid model hub response for %s.", repo)
 	}
 	name := cmp.Or(info.ID, repo)
 	if whole && info.SHA == kept.Commit {
@@ -430,12 +423,12 @@ func (t *Tokenizers) fetchHub(ctx context.Context, cfg *config.Config, repo, rev
 		sources = append(sources, s)
 	}
 	if !tokenize.Readable(names) {
-		return "", fmt.Errorf("%s has no supported tokenizer file. Supported files are %s.", name, tokenize.Formats)
+		return "", fmt.Errorf("%s contains no supported tokenizer files (supported: %s).", name, tokenize.Formats)
 	}
 	if _, err := t.packages.Download(netEnv(cfg), sources).Run(ctx, nil); err != nil {
-		return "", fmt.Errorf("The tokenizer for %s could not be downloaded: %w", name, err)
+		return "", fmt.Errorf("Failed to download tokenizer for %s: %w", name, err)
 	}
-	// Files an older commit had and this one has not would be read with the new ones
+	// Remove stale tokenizer files left over from an older commit.
 	for _, file := range append(slices.Collect(maps.Keys(kept.Files)), tokenize.Files...) {
 		if !present[file] && tokenize.Wanted(file) {
 			_ = os.Remove(filepath.Join(folder, filepath.FromSlash(file)))
@@ -451,7 +444,7 @@ func (t *Tokenizers) fetchHub(ctx context.Context, cfg *config.Config, repo, rev
 		}
 		if want, ok := blobs[file]; ok && blobID(data) != want {
 			_ = os.Remove(s.Dest)
-			return "", fmt.Errorf("The file %s from %s does not match the model hub's published file, so it was not saved.", file, name)
+			return "", fmt.Errorf("File %s from %s failed hub checksum verification and was not saved.", file, name)
 		}
 		files[file] = keptFile{SHA256: digest(data), Size: int64(len(data))}
 	}
@@ -462,18 +455,18 @@ func (t *Tokenizers) fetchHub(ctx context.Context, cfg *config.Config, repo, rev
 	return folder, nil
 }
 
-// A revision as a folder name
+// sanitize converts a revision string into a safe directory name.
 func sanitize(revision string) string {
 	return strings.NewReplacer("/", "_", "\\", "_", "..", "_").Replace(revision)
 }
 
-// Kinds of what is kept
+// Cached tokenizer source kinds.
 const (
 	kindEncoding = "encoding"
 	kindHub      = "hub"
 )
 
-// The record kept beside the files of a tokenizer: what it is, each file's sha256 and size, when it was fetched
+// record stores metadata and SHA-256 digests for a cached tokenizer directory.
 type record struct {
 	Name     string              `json:"name"`
 	Kind     string              `json:"kind"`
@@ -489,7 +482,7 @@ type keptFile struct {
 	Size   int64  `json:"size"`
 }
 
-// Name of the record file in a tokenizer's folder
+// recordName is the metadata filename stored inside each cached tokenizer directory.
 const recordName = ".icebath-tokenizer.json"
 
 func readRecord(folder string) (record, error) {
@@ -509,7 +502,7 @@ func writeRecord(folder string, r record) error {
 	return fsx.Write(filepath.Join(folder, recordName), data, 0o644)
 }
 
-// Whether every file the record names is there at its size
+// whole reports whether all files listed in the record exist with their recorded sizes.
 func (r record) whole(folder string) bool {
 	if len(r.Files) == 0 {
 		return false
@@ -523,7 +516,7 @@ func (r record) whole(folder string) bool {
 	return true
 }
 
-// Problems of the files a record names: missing, of another size, or not the bytes recorded, each a sentence
+// problems checks each recorded file for presence, expected size, and SHA-256 match.
 func (r record) problems(folder string) []string {
 	var out []string
 	for _, name := range slices.Sorted(maps.Keys(r.Files)) {
@@ -533,7 +526,7 @@ func (r record) problems(folder string) []string {
 		case err != nil:
 			out = append(out, fmt.Sprintf("%s is missing.", name))
 		case int64(len(data)) != f.Size || digest(data) != f.SHA256:
-			out = append(out, fmt.Sprintf("%s is not the file that was downloaded.", name))
+			out = append(out, fmt.Sprintf("%s does not match the downloaded checksum.", name))
 		}
 	}
 	return out

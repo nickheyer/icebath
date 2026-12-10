@@ -1,5 +1,4 @@
-// Speech: the voices that read text aloud, the recognizers that turn speech into text and the engines that hear a wake word, each a
-// plugin, with the pipelines every surface shares around them
+// Package speech provides the TTS, STT, and wake-word registries and shared audio pipelines.
 package speech
 
 import (
@@ -24,15 +23,14 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/transport"
 )
 
-// What a speech plugin adds for the profile of the settings: voices, recognizers and wake engines, such as those of programs its settings
-// name and of the extensions it installed
+// Registrant supplies voices, recognizers, and wake engines for a profile.
 type Registrant interface {
 	Voices(cfg *config.Config) []Voice
 	Recognizers(cfg *config.Config) []Recognizer
 	Engines(cfg *config.Config) []Engine
 }
 
-// Services fixed once they are registered, whatever the profile
+// Services registers static voices, recognizers, and wake engines independent of profile config.
 type Services struct {
 	Speakers    []Voice
 	Recognizing []Recognizer
@@ -43,19 +41,17 @@ func (s Services) Voices(*config.Config) []Voice           { return s.Speakers }
 func (s Services) Recognizers(*config.Config) []Recognizer { return s.Recognizing }
 func (s Services) Engines(*config.Config) []Engine         { return s.Waking }
 
-// Registrant that connects chat apps, which says which apps there are and the kind of file each plays as a voice message: the settings of
-// speech name every app where they keep something for each, and what is read aloud for an app is made a voice message it plays
+// Chats provides active chat platforms and their preferred voice-message audio formats.
 type Chats interface {
-	// The chat apps of the profile of the settings as choices, by the name the sessions of each record as their source
+	// ChatApps returns configured chat platform options using session source names.
 	ChatApps(cfg *config.Config) []config.Option
-	// How the names of the files the app of the name plays as voice messages end, such as ogg, m4a or amr. Empty for an app that says
-	// none
+	// VoiceFormat returns the voice-message file extension (e.g. ogg, m4a, amr) for app, or empty if unsupported.
 	VoiceFormat(cfg *config.Config, app string) string
 }
 
 type Registry struct {
 	registrants []Registrant
-	// Host the registry is nested in, nil for the host's own
+	// Parent Speech host for nested registries (nil on the root registry).
 	host *Speech
 }
 
@@ -63,8 +59,7 @@ func (r *Registry) Register(registrant Registrant) {
 	r.registrants = append(r.registrants, registrant)
 }
 
-// Voices of the profile, a name an earlier voice took never given to a later one, so an extension or a program of yours never shadows a built
-// in voice. The voices of a voice's catalog offered in its pickers
+// Voices returns registered voices for cfg with first-registered precedence and catalog pickers attached.
 func (r *Registry) Voices(cfg *config.Config) []Voice {
 	var out []Voice
 	for _, registrant := range r.registrants {
@@ -77,7 +72,7 @@ func (r *Registry) Voices(cfg *config.Config) []Voice {
 	return out
 }
 
-// Recognizers of the profile, a name an earlier recognizer took never given to a later one, as with the voices
+// Recognizers returns registered recognizers for cfg with first-registered precedence.
 func (r *Registry) Recognizers(cfg *config.Config) []Recognizer {
 	var out []Recognizer
 	for _, registrant := range r.registrants {
@@ -90,8 +85,7 @@ func (r *Registry) Recognizers(cfg *config.Config) []Recognizer {
 	return out
 }
 
-// Wake engines of the profile, a name or alias an earlier engine took never given to a later one, so an extension never shadows a built in
-// engine
+// Engines returns registered wake engines for cfg with first-registered name and alias precedence.
 func (r *Registry) Engines(cfg *config.Config) []Engine {
 	var out []Engine
 	var taken []string
@@ -108,12 +102,12 @@ func (r *Registry) Engines(cfg *config.Config) []Engine {
 	return out
 }
 
-// Host the registry is nested in, through which surfaces speak, transcribe and listen
+// Host returns the parent Speech instance for this registry.
 func (r *Registry) Host() *Speech {
 	return r.host
 }
 
-// Every registrant, those of nested registries in their place
+// all flattens all registrants, expanding nested registries in order.
 func (r *Registry) all() []Registrant {
 	var out []Registrant
 	for _, registrant := range r.registrants {
@@ -126,12 +120,12 @@ func (r *Registry) all() []Registrant {
 	return out
 }
 
-// Lower case name with its spaces trimmed, as the settings name services
+// Normal trims whitespace and lowercases a service identifier.
 func Normal(name string) string {
 	return strings.ToLower(strings.TrimSpace(name))
 }
 
-// Voice of the name for the profile, the first registered of a name winning so a program of yours never shadows a built in one
+// Voice returns the registered voice matching name (first-registered wins).
 func (r *Registry) Voice(cfg *config.Config, name string) (Voice, bool) {
 	name = Normal(name)
 	for _, voice := range r.Voices(cfg) {
@@ -152,7 +146,7 @@ func (r *Registry) Recognizer(cfg *config.Config, name string) (Recognizer, bool
 	return Recognizer{}, false
 }
 
-// Wake engine of the profile a name or one of its aliases picks
+// Engine returns the registered wake engine matching name or alias.
 func (r *Registry) Engine(cfg *config.Config, name string) (Engine, bool) {
 	name = Normal(name)
 	for _, engine := range r.Engines(cfg) {
@@ -163,8 +157,7 @@ func (r *Registry) Engine(cfg *config.Config, name string) (Engine, bool) {
 	return Engine{}, false
 }
 
-// Variables the voices and the recognizers of the profile read their keys from, then the Picovoice access key when a wake engine of the
-// profile needs it, each once in the order met: what the terminal keeps from every command of the profile
+// CredentialEnv returns deduplicated environment variable names required by registered voices, recognizers, and keyed wake engines.
 func (r *Registry) CredentialEnv(cfg *config.Config) []string {
 	var names []string
 	add := func(variables ...string) {
@@ -186,9 +179,7 @@ func (r *Registry) CredentialEnv(cfg *config.Config) []string {
 	return names
 }
 
-// Names of the chat apps upload limits can be set for, with what a user calls each: the entry that covers every app not named on
-// its own, the apps speech knows the limits of, and every other chat app the registrants that connect apps say there is, what an app
-// says of itself standing over what speech calls it
+// chatApps returns chat platform options for delivery profile settings, combining built-in and registered platforms.
 func (s *Speech) chatApps() []config.Option {
 	options := []config.Option{{Value: "default", Title: "Other apps", About: "Chat apps without their own limit"}}
 	for _, name := range slices.Sorted(maps.Keys(platformLimits)) {
@@ -218,8 +209,7 @@ func (s *Speech) chatApps() []config.Option {
 	return options
 }
 
-// The kind of file the chat app plays as a voice message, as the first registrant that connects apps and names one says, otherwise as
-// speech knows the app. Empty for none
+// noteFormat returns the preferred voice-message format for the job's platform, or empty if none.
 func (j *Job) noteFormat() string {
 	app := Normal(j.Platform)
 	if app == "" {
@@ -238,7 +228,7 @@ func (j *Job) noteFormat() string {
 	return ""
 }
 
-// Speech of every profile: the services the plugins registered, and what they run on
+// Speech hosts registered voices, recognizers, wake engines, and shared audio pipelines.
 type Speech struct {
 	Registry
 	config      *config.Config
@@ -248,12 +238,12 @@ type Speech struct {
 	credentials *credentials.Registry
 	transports  *transport.Registry
 	tasks       *auxiliary.Registry
-	// Fires pre_transcription before each recording is transcribed
+	// Fires pre_transcription hooks before transcribing audio.
 	hooks *hooks.Hooks
-	// Tools whose guards refuse the files speech is asked to write or read, such as credential stores
+	// Guards file reads and writes against protected paths such as credential stores.
 	guard  *tools.Registry
 	leases leases
-	// Programs and Python sets the readings of how services stand looked up lately
+	// Short-lived cache of program and Python extra checks across consecutive status surveys.
 	recent recent
 }
 
@@ -263,7 +253,7 @@ func New(cfg *config.Config, pk *packages.Packages, tm *terminal.Terminal, p *pr
 		hooks: hk, guard: tl}
 	s.Registry.host = s
 	speechconfig.Register(cfg, s.voiceOptions, s.streamerOptions, s.recognizerOptions, s.engineOptions, s.chatApps)
-	// No write keeps a program of yours that can't run, whichever way it comes
+	// Reject invalid user-configured program writes via config guards.
 	for _, programs := range []Programs{s.SpeechPrograms(), s.RecognitionPrograms()} {
 		cfg.Guard(programs.Table, programs.Guard())
 	}
@@ -272,7 +262,7 @@ func New(cfg *config.Config, pk *packages.Packages, tm *terminal.Terminal, p *pr
 	return s
 }
 
-// Adds a registrant. A registry nested in the host reaches it through Host
+// Register adds a registrant, binding nested registries to this Speech host.
 func (s *Speech) Register(registrant Registrant) {
 	if nested, ok := registrant.(*Registry); ok {
 		nested.host = s
@@ -280,7 +270,7 @@ func (s *Speech) Register(registrant Registrant) {
 	s.Registry.Register(registrant)
 }
 
-// Voices of the profile whose settings are read
+// voiceOptions returns config options for all registered voices.
 func (s *Speech) voiceOptions(values *config.Config) []config.Option {
 	var options []config.Option
 	for _, voice := range s.Voices(values) {
@@ -289,7 +279,7 @@ func (s *Speech) voiceOptions(values *config.Config) []config.Option {
 	return options
 }
 
-// Voices of the profile whose settings are read that speak while a reply is still being written, in the order Any that can tries them
+// streamerOptions returns config options for streaming-capable voices ordered by rank.
 func (s *Speech) streamerOptions(values *config.Config) []config.Option {
 	voices := slices.DeleteFunc(s.Voices(values), func(v Voice) bool { return v.Stream == nil })
 	slices.SortStableFunc(voices, func(a, b Voice) int { return a.Stream.Rank - b.Stream.Rank })
@@ -300,10 +290,9 @@ func (s *Speech) streamerOptions(values *config.Config) []config.Option {
 	return options
 }
 
-// Automatic, then the recognizers of the profile whose settings are read in the order of their rank, those of no rank after in the order
-// registered
+// recognizerOptions returns config options for recognizers ordered by auto-selection rank.
 func (s *Speech) recognizerOptions(values *config.Config) []config.Option {
-	options := []config.Option{{Value: speechconfig.AutoRecognizer, Title: "Automatic", About: "The first service that is ready, those on this computer first"}}
+	options := []config.Option{{Value: speechconfig.AutoRecognizer, Title: "Automatic", About: "The first ready service (local engines first)"}}
 	recognizers := s.Recognizers(values)
 	slices.SortStableFunc(recognizers, func(a, b Recognizer) int {
 		switch {
@@ -318,44 +307,42 @@ func (s *Speech) recognizerOptions(values *config.Config) []config.Option {
 	return options
 }
 
-// Automatic, then the wake listeners of the profile whose settings are read, each with its other names
+// engineOptions returns config options for wake engines and their aliases.
 func (s *Speech) engineOptions(values *config.Config) []config.Option {
-	options := []config.Option{{Value: speechconfig.AutoWake, Title: "Automatic", About: "Sherpa, or openWakeWord once you give it a model file"}}
+	options := []config.Option{{Value: speechconfig.AutoWake, Title: "Automatic", About: "Sherpa, or openWakeWord when a model file is set"}}
 	for _, engine := range s.Engines(values) {
 		options = append(options, config.Option{Value: engine.Name, Title: engine.Title, About: engine.About})
 		for _, alias := range engine.Aliases {
-			options = append(options, config.Option{Value: alias, Title: engine.Title, About: "Another name for " + engine.Title})
+			options = append(options, config.Option{Value: alias, Title: engine.Title, About: "Alias for " + engine.Title})
 		}
 	}
 	return options
 }
 
-// Package host of this machine, which installs and finds the programs, libraries and Python sets speech runs on
+// Packages returns the host package manager used for runtime dependencies.
 func (s *Speech) Packages() *packages.Packages { return s.packages }
 
-// Folder of the settings every profile shares, which this machine's speech caches live under
+// Dir returns the shared configuration directory under which speech caches are stored.
 func (s *Speech) Dir() string { return s.config.Dir() }
 
-// Settings of the profile with the name, the one in use for none
+// Profile loads configuration for name (or the active profile if empty).
 func (s *Speech) Profile(name string) (*config.Config, error) {
 	return s.config.Of(name)
 }
 
-// Helper models of a profile routed by its own settings, for a job no session runs
+// helpers builds an auxiliary client scoped to cfg for non-session jobs.
 func (s *Speech) helpers(cfg *config.Config) *auxiliary.Client {
 	return &auxiliary.Client{Tasks: s.tasks, Config: cfg, Providers: s.providers, Transports: s.transports, Credentials: s.credentials}
 }
 
-// Job of a profile outside a session: its own helper models, no surface of a chat app, the paths it touches guarded as the tools guard them
+// Job creates a speech Job for cfg with path guards enabled.
 func (s *Speech) Job(cfg *config.Config) *Job {
 	return &Job{Speech: s, Config: cfg, Aux: s.helpers(cfg),
 		Unwritable: func(path string) string { return s.guard.Unwritable(cfg, path) },
 		Unreadable: func(path string) string { return s.guard.Unreadable(cfg, path) }}
 }
 
-// Job of a profile for one reading of how its voices and recognizers stand, such as a page of Voice: each program, Python set, provider,
-// credential of a kind of provider and standing of a service its checks ask for looked up once, the programs on its search path and the
-// Python sets those a reading of a moment before found, and the credentials glanced at, nothing renewed or probed while the page waits
+// Reading creates a survey Job that caches program, Python extra, provider, and credential checks for status pages.
 func (s *Speech) Reading(cfg *config.Config) *Job {
 	j := s.Job(cfg)
 	j.survey = &survey{
@@ -366,51 +353,49 @@ func (s *Speech) Reading(cfg *config.Config) *Job {
 	return j
 }
 
-// What one piece of speech work is done for: the profile, its helper models and the surface the result goes to
+// Job stores the profile config, helper client, target platform, and path guards for a speech operation.
 type Job struct {
 	Speech *Speech
 	Config *config.Config
-	// Helper models, for the tags some voices add to text. Those of the profile when the job runs in no session
+	// Auxiliary client for voice-tag rewriting (uses profile settings outside sessions).
 	Aux *auxiliary.Client
-	// Surface the speech is delivered on, such as telegram, which takes Ogg Opus voice bubbles. Empty for this machine
+	// Target chat platform (for example, telegram), or empty for local playback.
 	Platform string
-	// Why a file the job is asked to write, or to read, may not be touched, such as a credential store. nil where nothing guards paths
+	// Optional path guards blocking reads or writes to protected files.
 	Unwritable, Unreadable func(path string) string
-	// What the reading the job is for looked up, nil for a job that looks everything up as it is asked and takes each credential as a call
-	// about to use it does
+	// Cached survey state when created via Reading (nil on live jobs).
 	survey *survey
-	// Context of the request the job is for, nil for a job of no request
+	// Request context for credential refreshes, or nil.
 	ctx context.Context
 }
 
-// Text setting of a service with its spaces trimmed, the fallback when it is empty
+// Text returns the trimmed string setting for key, or fallback if empty.
 func (j *Job) Text(key, fallback string) string {
 	return cmp.Or(strings.TrimSpace(j.Config.GetString(key)), fallback)
 }
 
-// Number setting as a float, the integers YAML gives included
+// Float returns the numeric setting for key as float64.
 func (j *Job) Float(key string) float64 {
 	return Number(j.Config.Get(key))
 }
 
-// Seconds a setting kept as a plain number holds: its number counts the unit, text such as 500ms or 2m is read as a length. A setting
-// declared a length of time is read with Config.GetDuration, by its own unit
+// Seconds returns a duration or numeric setting converted to seconds using unit.
 func (j *Job) Seconds(key string, unit time.Duration) float64 {
 	return Seconds(j.Config.Get(key), unit)
 }
 
-// Seconds a length of time holds: a number counts the unit, text such as 500ms or 2m is read as a length
+// Seconds converts a duration or numeric value to seconds using unit.
 func Seconds(value any, unit time.Duration) float64 {
 	length, _ := config.Length(value, unit)
 	return length.Seconds()
 }
 
-// Variable of the profile's environment: its own, its .env, its secret stores, then this process's
+// Getenv returns the trimmed value of environment variable name from the profile environment.
 func (j *Job) Getenv(name string) string {
 	return strings.TrimSpace(j.Config.Getenv(name))
 }
 
-// Job of the profile this process runs in, for what a client does on its own machine such as running a player
+// Local returns a Job for the host's active profile.
 func (s *Speech) Local() *Job {
 	return s.Job(s.config)
 }

@@ -13,48 +13,44 @@ import (
 	"time"
 )
 
-// A service the ticker asks for the price of a symbol: its name in the settings and its title, what it covers, what its terms say of a
-// program asking, the key it needs, the allowance of calls its free plan gives, the questions it is asked and how it reads what they
-// answer. Each was fetched in the session that wrote it, its answers and terms quoted with their addresses in the log of item 133
+// Source describes a ticker price provider, its terms, rate limits, request builders, and response parser.
 type Source struct {
 	Name, Title string
-	// What it covers and what it asks of a person, as the option of Ticker sources says it
+	// About describes coverage and requirements for Ticker sources settings.
 	About string
 	Terms Terms
-	// KeyAt is the address where a user gets a key, for a source that needs a key. It is empty when the source does not need a key
+	// KeyAt is the URL to obtain an API key, or empty if no key is required.
 	KeyAt  string
 	Budget Budget
-	// The symbol as the source spells it, false for one it does not cover
+	// Spell converts a ticker symbol to the provider's format, returning false if unsupported.
 	Spell func(symbol string) (string, bool)
-	// Price and Series build the request for the symbol's price as spelled, with the key when the source needs a key, and the request
-	// for the day's prices when a second request returns them. Series is nil when the first answer has the day's prices or the free plan
-	// does not include them
+	// Price and Series build requests for the current quote and optional intraday series.
 	Price, Series func(spelled, key string) Ask
-	// Least time the prices of the day are kept before they are asked again, as the source asks
+	// SeriesEvery is the minimum interval between intraday series fetches.
 	SeriesEvery time.Duration
-	// The quote of the symbol, as the user wrote it, read from the answers, series nil where it has none or its fetch failed
+	// Read parses quote and optional series responses into a Quote.
 	Read func(symbol string, price Answer, series *Answer) (Quote, error)
 }
 
-// What the terms of a source say of a program asking it for prices: allowed, or forbidden in the words quoted from the address given
+// Terms records whether automated queries are allowed and quotes the source's terms of service.
 type Terms struct {
 	Allowed bool
 	Quoted  string
 	At      string
 }
 
-// The calls a source's free plan allows, a minute and a day, zero where its documentation sets none
+// Budget defines a source's free-tier per-minute and per-day call limits (0 means unlimited).
 type Budget struct {
 	PerMinute, PerDay int
 }
 
-// A question a source is asked: its address, and the headers that carry a key where the source takes it so, out of the address
+// Ask describes an HTTP GET request URL and optional headers.
 type Ask struct {
 	URL    string
 	Header map[string]string
 }
 
-// Calls a refresh makes of the source for one symbol: the price, and the prices of the day where they are asked apart
+// Calls returns the number of HTTP requests per symbol refresh (1 or 2).
 func (s Source) Calls() int {
 	if s.Series != nil {
 		return 2
@@ -62,8 +58,7 @@ func (s Source) Calls() int {
 	return 1
 }
 
-// Least time an answer of a source is kept for the symbols it is asked, so a day of refreshes never spends more than its free plan
-// allows: the calls of one refresh spread over a minute's allowance and over a day's, whichever asks the longer wait
+// Keep calculates the minimum cache TTL per symbol to stay within budget across a full day.
 func Keep(budget Budget, calls, symbols int) time.Duration {
 	n := time.Duration(calls * symbols)
 	var keep time.Duration
@@ -76,7 +71,7 @@ func Keep(budget Budget, calls, symbols int) time.Duration {
 	return keep.Round(time.Second)
 }
 
-// Names of the sources in the settings
+// Ticker source identifiers used in settings.
 const (
 	SourceCoinbase     = "coinbase"
 	SourceTwelveData   = "twelvedata"
@@ -86,9 +81,7 @@ const (
 	SourceCNBC         = "cnbc"
 )
 
-// The sources in the order they are asked unless Ticker sources says another. Coinbase's market data is public. Twelve Data, Finnhub and
-// Alpha Vantage give it to the holder of a free key for personal use. Yahoo Finance and CNBC forbid programs collecting their data, so they
-// are asked only once the user switched each on
+// Sources lists ticker providers in default priority order.
 var Sources = []Source{
 	{Name: SourceCoinbase, Title: "Coinbase", About: "Crypto pairs such as BTC-USD, public market data",
 		Terms: Terms{Allowed: true, Quoted: "Market Data APIs provide market data and are public.",
@@ -98,7 +91,7 @@ var Sources = []Source{
 			return Ask{URL: coinbase + url.PathEscape(product) + "/candles?granularity=300"}
 		},
 		SeriesEvery: 5 * time.Minute, Read: readCoinbase},
-	{Name: SourceTwelveData, Title: "Twelve Data", About: "US stocks, funds, currencies and crypto, needs a free key",
+	{Name: SourceTwelveData, Title: "Twelve Data", About: "US stocks, funds, currencies, and crypto via free API key",
 		Terms: Terms{Allowed: true, Quoted: "licensed for personal or internal use", At: "https://twelvedata.com/pricing"},
 		KeyAt: "https://twelvedata.com/pricing", Budget: Budget{PerMinute: 8, PerDay: 800},
 		Spell: slashed, Price: func(symbol, key string) Ask {
@@ -107,25 +100,25 @@ var Sources = []Source{
 			return Ask{URL: twelve + "time_series?symbol=" + url.QueryEscape(symbol) + "&interval=5min&outputsize=78",
 				Header: map[string]string{"Authorization": "apikey " + key}}
 		}, Read: readTwelve},
-	{Name: SourceFinnhub, Title: "Finnhub", About: "US stocks, the price without the day's chart, needs a free key",
+	{Name: SourceFinnhub, Title: "Finnhub", About: "US stocks, current price only, requires a free API key",
 		Terms: Terms{Allowed: true, Quoted: "All plan listed on Finnhub website is strictly for personal use unless explicitly stated otherwise.",
 			At: "https://finnhub.io/terms-of-service"},
 		KeyAt: "https://finnhub.io/register", Budget: Budget{PerMinute: 30 * 60},
 		Spell: stock, Price: func(symbol, key string) Ask {
 			return Ask{URL: finnhub + "quote?symbol=" + url.QueryEscape(symbol), Header: map[string]string{"X-Finnhub-Token": key}}
 		}, Read: readFinnhub},
-	{Name: SourceAlphaVantage, Title: "Alpha Vantage", About: "Stocks, the price without the day's chart, 25 a day on a free key",
+	{Name: SourceAlphaVantage, Title: "Alpha Vantage", About: "Stocks, current price only, 25 calls/day on a free API key",
 		Terms: Terms{Allowed: true, Quoted: "for personal, non-commercial use", At: "https://www.alphavantage.co/terms_of_service/"},
 		KeyAt: "https://www.alphavantage.co/support/#api-key", Budget: Budget{PerDay: 25},
 		Spell: stock, Price: func(symbol, key string) Ask {
 			return Ask{URL: alpha + "?function=GLOBAL_QUOTE&symbol=" + url.QueryEscape(symbol) + "&apikey=" + url.QueryEscape(key)}
 		}, Read: readAlpha},
-	{Name: SourceYahoo, Title: "Yahoo Finance", About: "Stocks, funds, indices, currencies, crypto, terms forbid programs",
+	{Name: SourceYahoo, Title: "Yahoo Finance", About: "Stocks, funds, indices, and crypto, terms prohibit automation",
 		Terms: Terms{Quoted: "access or collect data, or attempt to access or collect data, from our Services using any automated means",
 			At: "https://legal.yahoo.com/us/en/yahoo/terms/otos/index.html"},
 		Spell: func(symbol string) (string, bool) { return symbol, symbol != "" },
 		Price: func(symbol, _ string) Ask { return Ask{URL: yahoo + url.PathEscape(symbol) + "?interval=5m&range=1d"} }, Read: readYahoo},
-	{Name: SourceCNBC, Title: "CNBC", About: "Stocks, funds, indices, bitcoin and the like, terms forbid programs",
+	{Name: SourceCNBC, Title: "CNBC", About: "Stocks, indices, and bitcoin, terms prohibit automation",
 		Terms: Terms{Quoted: "You may not use any software robots, spider, crawlers, or other data gathering or extraction tools",
 			At: "https://www.versantmedia.com/terms/prohibited-actions"},
 		Spell: cnbcSpelling, Price: func(symbol, _ string) Ask {
@@ -133,7 +126,7 @@ var Sources = []Source{
 		}, Series: func(symbol, _ string) Ask { return Ask{URL: cnbcChart + "?symbol=" + url.QueryEscape(symbol)} }, Read: readCNBC},
 }
 
-// Source of the name, false for none
+// SourceNamed returns the Source matching name, or false if not found.
 func SourceNamed(name string) (Source, bool) {
 	at := slices.IndexFunc(Sources, func(s Source) bool { return s.Name == name })
 	if at < 0 {
@@ -142,7 +135,7 @@ func SourceNamed(name string) (Source, bool) {
 	return Sources[at], true
 }
 
-// Addresses of the sources
+// Base URLs for ticker providers.
 const (
 	coinbase  = "https://api.exchange.coinbase.com/products/"
 	twelve    = "https://api.twelvedata.com/"
@@ -153,18 +146,18 @@ const (
 	cnbcChart = "https://ts-api.cnbc.com/harmony/app/charts/1D.json"
 )
 
-// A crypto pair as Coinbase and Yahoo Finance write it: what is bought, a dash, what it is paid in
+// pairShape matches crypto pairs formatted as BASE-QUOTE (e.g. BTC-USD).
 var pairShape = regexp.MustCompile(`^([A-Z0-9]{2,10})-([A-Z]{3,5})$`)
 
-// A pair as Coinbase names its market, the same words
+// pair accepts crypto pairs for Coinbase as-is.
 func pair(symbol string) (string, bool) { return symbol, pairShape.MatchString(symbol) }
 
-// A stock as written, no crypto pair
+// stock accepts non-pair ticker symbols.
 func stock(symbol string) (string, bool) {
 	return symbol, symbol != "" && !pairShape.MatchString(symbol)
 }
 
-// A symbol as Twelve Data writes it: a pair with a slash, as its EUR/USD and ETH/BTC, anything else as written
+// slashed formats crypto pairs with a slash for Twelve Data (e.g. BTC/USD).
 func slashed(symbol string) (string, bool) {
 	if parts := pairShape.FindStringSubmatch(symbol); parts != nil {
 		return parts[1] + "/" + parts[2], true
@@ -172,7 +165,7 @@ func slashed(symbol string) (string, bool) {
 	return symbol, symbol != ""
 }
 
-// A symbol as CNBC spells it: a pair paid in dollars by Coin Metrics' rate, such as BTC.CM= for BTC-USD, anything else as written
+// cnbcSpelling converts USD crypto pairs to Coin Metrics format (e.g. BTC.CM=).
 func cnbcSpelling(symbol string) (string, bool) {
 	if parts := pairShape.FindStringSubmatch(symbol); parts != nil {
 		return parts[1] + ".CM=", parts[2] == "USD"
@@ -180,12 +173,11 @@ func cnbcSpelling(symbol string) (string, bool) {
 	return symbol, symbol != ""
 }
 
-// What the status of the answer of a source says before its body is read: no prices known of a 404; for a source with a key, a key it does
-// not take of a 401; a refusal or a failure as Turned says. A question it did not take of any other 4xx
+// gave checks an HTTP status code before decoding the body, returning Unknown, BadKey, Refused, or an error for 4xx/5xx responses.
 func gave(source, symbol string, keyed bool, answer Answer) error {
 	switch {
 	case answer.Status == http.StatusNotFound:
-		return Unknown{source + " has no prices for " + symbol + "."}
+		return Unknown{source + " returned no prices for " + symbol + "."}
 	case keyed && answer.Status == http.StatusUnauthorized:
 		return wrongKey(source)
 	}
@@ -193,30 +185,28 @@ func gave(source, symbol string, keyed bool, answer Answer) error {
 		return err
 	}
 	if answer.Status >= http.StatusBadRequest {
-		return fmt.Errorf("%s did not take the question for %s (%d %s).", source, symbol, answer.Status, http.StatusText(answer.Status))
+		return fmt.Errorf("%s rejected the request for %s (%d %s).", source, symbol, answer.Status, http.StatusText(answer.Status))
 	}
 	return nil
 }
 
-// The key set for the source is one it does not take
+// wrongKey returns a BadKey error instructing the user to update the API key in settings.
 func wrongKey(source string) error {
-	return BadKey{source + " does not take the key set for it. Set it again in /settings, under Widgets."}
+	return BadKey{source + " rejected the configured API key. Update it in /settings under Widgets."}
 }
 
-// The source's allowance of calls is spent
+// spent returns a rate-limit Refused error for a keyed source.
 func spent(source string) error {
-	return Refused{source + " says the allowance of the key is spent. The ticker asks again later, set Ticker refresh longer in /settings, " +
-		"under Widgets, if it keeps saying so."}
+	return Refused{source + " rate limit exceeded for the configured API key. Increase Ticker refresh in /settings under Widgets if " +
+		"this persists."}
 }
 
-// An answer that is not what the source answers, said with the source
+// unreadable wraps a JSON decode error with the source name.
 func unreadable(source string, err error) error {
-	return fmt.Errorf("%s answered in a way icebath can't read: %w", source, err)
+	return fmt.Errorf("Failed to parse %s response: %w", source, err)
 }
 
-// Yahoo Finance's chart of the day, a price every five minutes, as fetched for AAPL and BTC-USD: chart.result[0].meta holds symbol,
-// currency, regularMarketPrice, chartPreviousClose and previousClose, indicators.quote[0].close the prices, chart.error null. A symbol it
-// does not know answers 404
+// readYahoo parses Yahoo Finance 5-minute intraday chart JSON into a Quote.
 func readYahoo(symbol string, price Answer, _ *Answer) (Quote, error) {
 	var chart struct {
 		Chart struct {
@@ -241,7 +231,7 @@ func readYahoo(symbol string, price Answer, _ *Answer) (Quote, error) {
 	}
 	if err := gave("Yahoo Finance", symbol, false, price); err != nil {
 		if _, unknown := err.(Unknown); unknown && json.Unmarshal(price.Body, &chart) == nil && chart.Chart.Error != nil {
-			return Quote{}, Unknown{"Yahoo Finance has no prices for " + symbol + ": " +
+			return Quote{}, Unknown{"Yahoo Finance returned no prices for " + symbol + ": " +
 				strings.TrimSuffix(either(chart.Chart.Error.Description, chart.Chart.Error.Code), ".") + "."}
 		}
 		return Quote{}, err
@@ -250,11 +240,11 @@ func readYahoo(symbol string, price Answer, _ *Answer) (Quote, error) {
 		return Quote{}, unreadable("Yahoo Finance", err)
 	}
 	if failure := chart.Chart.Error; failure != nil {
-		return Quote{}, Unknown{"Yahoo Finance has no prices for " + symbol + ": " +
+		return Quote{}, Unknown{"Yahoo Finance returned no prices for " + symbol + ": " +
 			strings.TrimSuffix(either(failure.Description, failure.Code), ".") + "."}
 	}
 	if len(chart.Chart.Result) == 0 {
-		return Quote{}, Unknown{"Yahoo Finance has no prices for " + symbol + "."}
+		return Quote{}, Unknown{"Yahoo Finance returned no prices for " + symbol + "."}
 	}
 	result := chart.Chart.Result[0]
 	q := Quote{Symbol: symbol, Currency: result.Meta.Currency, Price: result.Meta.RegularMarketPrice, Previous: result.Meta.ChartPreviousClose}
@@ -271,10 +261,7 @@ func readYahoo(symbol string, price Answer, _ *Answer) (Quote, error) {
 	return q, nil
 }
 
-// CNBC's quote, as fetched for AAPL, MSFT and BTC.CM=: FormattedQuoteResult.FormattedQuote[0] with code 0 and last, previous_day_closing
-// and currencyCode as text such as "60,735.14". A symbol it does not know answers code 1 and nothing more. Its chart of 1D holds a bar a
-// minute over two days, before hours included, barData.priceBars with close as text and tradeTime as 20261201135800: the prices of the
-// day are those of the day of the last bar
+// readCNBC parses CNBC quote and optional 1D bar chart JSON into a Quote.
 func readCNBC(symbol string, price Answer, series *Answer) (Quote, error) {
 	if err := gave("CNBC", symbol, false, price); err != nil {
 		return Quote{}, err
@@ -294,7 +281,7 @@ func readCNBC(symbol string, price Answer, series *Answer) (Quote, error) {
 	}
 	found := quote.FormattedQuoteResult.FormattedQuote
 	if len(found) == 0 || found[0].Code != 0 || found[0].Last == "" {
-		return Quote{}, Unknown{"CNBC has no prices for " + symbol + "."}
+		return Quote{}, Unknown{"CNBC returned no prices for " + symbol + "."}
 	}
 	last, err := figure(found[0].Last)
 	if err != nil {
@@ -328,14 +315,12 @@ func readCNBC(symbol string, price Answer, series *Answer) (Quote, error) {
 	return q, nil
 }
 
-// A number written as text, its thousands set off by commas and a rise marked with a plus
+// figure parses a formatted number string containing commas, plus signs, or percent signs.
 func figure(text string) (float64, error) {
 	return strconv.ParseFloat(strings.NewReplacer(",", "", "+", "", "%", "").Replace(strings.TrimSpace(text)), 64)
 }
 
-// Coinbase's stats of a market, as fetched for BTC-USD: open (the price a day ago), high, low, last and volume as text. A market it does
-// not trade answers 404. Its candles of five minutes, newest first, each [time, low, high, open, close, volume], 300 at most: the prices of
-// the last day are their closes, oldest first
+// readCoinbase parses Coinbase Exchange stats and 5-minute candle JSON into a Quote.
 func readCoinbase(product string, price Answer, series *Answer) (Quote, error) {
 	if err := gave("Coinbase", product, false, price); err != nil {
 		return Quote{}, err
@@ -369,10 +354,7 @@ func readCoinbase(product string, price Answer, series *Answer) (Quote, error) {
 	return q, nil
 }
 
-// Twelve Data's quote and time series of five minutes, as fetched with its demo key for AAPL: the quote's close, previous_close and
-// currency as text. The series' values newest first, each with close as text, status "ok". Its errors, as its documentation lists them,
-// carry code and message with status "error": 401 a key it does not take, 404 data it can't find, 429 the allowance spent, 403 a plan the
-// key lacks
+// readTwelve parses Twelve Data quote and 5-minute time series JSON into a Quote.
 func readTwelve(symbol string, price Answer, series *Answer) (Quote, error) {
 	var quote struct {
 		Close    string `json:"close"`
@@ -391,7 +373,7 @@ func readTwelve(symbol string, price Answer, series *Answer) (Quote, error) {
 	case http.StatusTooManyRequests:
 		return Quote{}, spent("Twelve Data")
 	case http.StatusForbidden:
-		return Quote{}, Refused{"Twelve Data's plan of the key set does not cover " + symbol + ". " + strings.TrimSuffix(quote.Message, ".") + "."}
+		return Quote{}, Refused{"The configured Twelve Data plan does not cover " + symbol + ". " + strings.TrimSuffix(quote.Message, ".") + "."}
 	}
 	if err := gave("Twelve Data", symbol, true, Answer{Status: status}); err != nil {
 		return Quote{}, err
@@ -429,9 +411,7 @@ func readTwelve(symbol string, price Answer, series *Answer) (Quote, error) {
 	return q, nil
 }
 
-// Finnhub's quote, as its documentation gives the example: c the current price, pc the previous close, d and dp the change, h, l and o of
-// the day, t the time. A key it does not take answered 401 when fetched. Its documentation says a limit exceeded answers 429. A quote with
-// neither a price nor a time is taken as none, as no symbol has a price of nothing
+// readFinnhub parses Finnhub quote JSON into a Quote (0 price and 0 timestamp indicate an unknown symbol).
 func readFinnhub(symbol string, price Answer, _ *Answer) (Quote, error) {
 	if price.Status == http.StatusTooManyRequests {
 		return Quote{}, spent("Finnhub")
@@ -448,15 +428,12 @@ func readFinnhub(symbol string, price Answer, _ *Answer) (Quote, error) {
 		return Quote{}, unreadable("Finnhub", err)
 	}
 	if quote.Current == 0 && quote.At == 0 {
-		return Quote{}, Unknown{"Finnhub has no prices for " + symbol + "."}
+		return Quote{}, Unknown{"Finnhub returned no prices for " + symbol + "."}
 	}
 	return Quote{Symbol: symbol, Currency: "USD", Price: quote.Current, Previous: quote.Previous}, nil
 }
 
-// Alpha Vantage's GLOBAL_QUOTE, as fetched with its demo key for IBM: "Global Quote" with "05. price" and "08. previous close" as text.
-// Every refusal answers 200 with its words: "Error Message" for a key it does not take ("the parameter apikey is invalid or missing",
-// fetched with none), "Information" for a key it does not serve the question to, as its demo key outside IBM, or an allowance spent; a
-// symbol it does not know an empty quote
+// readAlpha parses Alpha Vantage GLOBAL_QUOTE JSON into a Quote, mapping HTTP 200 error payloads to BadKey, Refused, or Unknown.
 func readAlpha(symbol string, price Answer, _ *Answer) (Quote, error) {
 	if err := gave("Alpha Vantage", symbol, true, price); err != nil {
 		return Quote{}, err
@@ -477,18 +454,18 @@ func readAlpha(symbol string, price Answer, _ *Answer) (Quote, error) {
 	case strings.Contains(strings.ToLower(quote.Error), "apikey"):
 		return Quote{}, wrongKey("Alpha Vantage")
 	case quote.Error != "":
-		return Quote{}, Unknown{"Alpha Vantage has no prices for " + symbol + "."}
+		return Quote{}, Unknown{"Alpha Vantage returned no prices for " + symbol + "."}
 	case quote.Information != "" || quote.Note != "":
-		return Quote{}, Refused{"Alpha Vantage gave no price of " + symbol + ": " + strings.TrimSuffix(either(quote.Information, quote.Note),
+		return Quote{}, Refused{"Alpha Vantage returned no price for " + symbol + ": " + strings.TrimSuffix(either(quote.Information, quote.Note),
 			".") + "."}
 	case quote.Quote.Price == "":
-		return Quote{}, Unknown{"Alpha Vantage has no prices for " + symbol + "."}
+		return Quote{}, Unknown{"Alpha Vantage returned no prices for " + symbol + "."}
 	}
 	last, err := figure(quote.Quote.Price)
 	if err != nil {
 		return Quote{}, unreadable("Alpha Vantage", err)
 	}
 	previous, _ := figure(quote.Quote.Previous)
-	// The quote names no currency: a symbol of another market is priced in its own
+	// Alpha Vantage does not return a currency field for quotes.
 	return Quote{Symbol: symbol, Price: last, Previous: previous}, nil
 }

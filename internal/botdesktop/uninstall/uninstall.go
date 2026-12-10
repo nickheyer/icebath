@@ -16,8 +16,7 @@ func Register(host *uninstall.Uninstall) {
 	host.Register(left{})
 }
 
-// Leftovers returns the files the agent desktops keep outside the profile folders, which are removed with the program, and the system
-// packages the agent desktop install added, which stay. The desktops themselves stop with each profile's activity.
+// Leftovers returns shared desktop lock files (removed with the program) and recorded system packages (retained for user reference).
 func (left) Leftovers(_ context.Context, cfg *config.Config) []uninstall.Leftover {
 	var out []uninstall.Leftover
 	for _, path := range botdesktop.Shared() {

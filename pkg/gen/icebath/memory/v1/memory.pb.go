@@ -25,7 +25,7 @@ const (
 type StateRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Whether a user reads the writes waiting now, which Doctor counts as the queue looked at
+	// Marks the pending write queue as inspected for diagnostics.
 	Looked        bool `protobuf:"varint,2,opt,name=looked,proto3" json:"looked,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -75,20 +75,20 @@ func (x *StateRequest) GetLooked() bool {
 	return false
 }
 
-// One file of the notes
+// Memory note file target.
 type Target struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// memory or user
+	// Target name: "memory" or "user".
 	Name    string   `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Path    string   `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
 	Entries []string `protobuf:"bytes,3,rep,name=entries,proto3" json:"entries,omitempty"`
 	Used    int64    `protobuf:"varint,4,opt,name=used,proto3" json:"used,omitempty"`
 	Limit   int64    `protobuf:"varint,5,opt,name=limit,proto3" json:"limit,omitempty"`
 	Enabled bool     `protobuf:"varint,6,opt,name=enabled,proto3" json:"enabled,omitempty"`
-	// Name of the file as a user reads it, and what it holds
+	// Display title and description of the note file.
 	Title string `protobuf:"bytes,7,opt,name=title,proto3" json:"title,omitempty"`
 	About string `protobuf:"bytes,8,opt,name=about,proto3" json:"about,omitempty"`
-	// When each entry was written, by its place in entries. The Unix epoch for one whose writing no record holds
+	// Creation timestamps matching the entries array by index, or Unix epoch if unrecorded.
 	Written       []*timestamppb.Timestamp `protobuf:"bytes,9,rep,name=written,proto3" json:"written,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -187,11 +187,12 @@ func (x *Target) GetWritten() []*timestamppb.Timestamp {
 	return nil
 }
 
-// One change a write waiting makes to an entry: the entry before, empty for one it adds, and after, empty for one it removes
+// Single entry modification within a pending write.
 type Change struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Before        string                 `protobuf:"bytes,1,opt,name=before,proto3" json:"before,omitempty"`
-	After         string                 `protobuf:"bytes,2,opt,name=after,proto3" json:"after,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Original entry text (empty for additions) and updated text (empty for deletions).
+	Before        string `protobuf:"bytes,1,opt,name=before,proto3" json:"before,omitempty"`
+	After         string `protobuf:"bytes,2,opt,name=after,proto3" json:"after,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -240,13 +241,13 @@ func (x *Change) GetAfter() string {
 	return ""
 }
 
-// A write waiting for approval
+// Pending memory write awaiting approval.
 type Staged struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Id      string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Target  string                 `protobuf:"bytes,2,opt,name=target,proto3" json:"target,omitempty"`
 	Changes []*Change              `protobuf:"bytes,3,rep,name=changes,proto3" json:"changes,omitempty"`
-	// agent, or review for one the user did not ask for
+	// Change source: "agent", or "review" for unsolicited background updates.
 	Origin        string                 `protobuf:"bytes,4,opt,name=origin,proto3" json:"origin,omitempty"`
 	Created       *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=created,proto3" json:"created,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -318,18 +319,18 @@ func (x *Staged) GetCreated() *timestamppb.Timestamp {
 	return nil
 }
 
-// An outside memory service
+// External memory backend service.
 type Service struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Title string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	About string                 `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
 	Site  string                 `protobuf:"bytes,4,opt,name=site,proto3" json:"site,omitempty"`
-	// What it lacks to run, empty when it can
+	// Missing prerequisites preventing execution, or empty if ready.
 	Lacks    string   `protobuf:"bytes,5,opt,name=lacks,proto3" json:"lacks,omitempty"`
 	Settings []string `protobuf:"bytes,6,rep,name=settings,proto3" json:"settings,omitempty"`
 	Tools    []string `protobuf:"bytes,7,rep,name=tools,proto3" json:"tools,omitempty"`
-	// Package of the program it runs, which installs from Programs. Empty for none
+	// Installable package name, or empty if none.
 	Program       string `protobuf:"bytes,8,opt,name=program,proto3" json:"program,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -426,7 +427,7 @@ type StateResponse struct {
 	Targets  []*Target              `protobuf:"bytes,1,rep,name=targets,proto3" json:"targets,omitempty"`
 	Pending  []*Staged              `protobuf:"bytes,2,rep,name=pending,proto3" json:"pending,omitempty"`
 	Services []*Service             `protobuf:"bytes,3,rep,name=services,proto3" json:"services,omitempty"`
-	// Service the profile uses, empty for none
+	// Active external memory service name, or empty if disabled.
 	Service       string `protobuf:"bytes,4,opt,name=service,proto3" json:"service,omitempty"`
 	Approval      bool   `protobuf:"varint,5,opt,name=approval,proto3" json:"approval,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -740,7 +741,7 @@ func (x *PendingRequest) GetId() string {
 
 type ChangeResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What became of it, as a user reads it
+	// Human-readable result summary.
 	Message       string `protobuf:"bytes,1,opt,name=message,proto3" json:"message,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -827,22 +828,22 @@ func (x *JourneyRequest) GetProfile() string {
 	return ""
 }
 
-// One thing the agent learned
+// Single learned skill or note entry in the learning journey graph.
 type Node struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	// skill or memory
+	// Node type: "skill" or "memory".
 	Kind   string `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
 	Name   string `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
 	Detail string `protobuf:"bytes,4,opt,name=detail,proto3" json:"detail,omitempty"`
-	// Category of a skill, the file of an entry
+	// Skill category or note target file name.
 	Category string `protobuf:"bytes,5,opt,name=category,proto3" json:"category,omitempty"`
-	// active, stale or archived for a skill
+	// Skill status: "active", "stale", or "archived".
 	State  string                 `protobuf:"bytes,6,opt,name=state,proto3" json:"state,omitempty"`
 	When   *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=when,proto3" json:"when,omitempty"`
 	Uses   int64                  `protobuf:"varint,8,opt,name=uses,proto3" json:"uses,omitempty"`
 	Pinned bool                   `protobuf:"varint,9,opt,name=pinned,proto3" json:"pinned,omitempty"`
-	// Names of the skills it is tied to
+	// Names of linked skills.
 	Related       []string `protobuf:"bytes,10,rep,name=related,proto3" json:"related,omitempty"`
 	Path          string   `protobuf:"bytes,11,opt,name=path,proto3" json:"path,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -956,7 +957,7 @@ func (x *Node) GetPath() string {
 	return ""
 }
 
-// How many skills of a category the journey has
+// Skill count per category in the learning journey.
 type Category struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
@@ -1009,18 +1010,17 @@ func (x *Category) GetCount() int64 {
 	return 0
 }
 
-// One thing that happened on the journey, a mark on its timeline
+// Timeline event in the learning journey.
 type JourneyEvent struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	At    *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=at,proto3" json:"at,omitempty"`
-	// remembered, learned, changed or curated: an entry of the notes written, a skill made, a skill changed by the agent or the user, or
-	// the curator's work on a skill
+	// Event type: "remembered" (note written), "learned" (skill created), "changed" (skill modified), or "curated" (curator update).
 	Kind string `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
-	// Node it is of, empty for a skill the journey no longer holds
+	// Associated node ID, or empty if the skill was removed.
 	Node string `protobuf:"bytes,3,opt,name=node,proto3" json:"node,omitempty"`
-	// Name of the skill, or the first line of the entry
+	// Skill name or first line of the note entry.
 	Name string `protobuf:"bytes,4,opt,name=name,proto3" json:"name,omitempty"`
-	// What happened, a sentence a user reads
+	// Human-readable event description.
 	What          string `protobuf:"bytes,5,opt,name=what,proto3" json:"what,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1096,7 +1096,7 @@ type JourneyResponse struct {
 	Nodes      []*Node                `protobuf:"bytes,1,rep,name=nodes,proto3" json:"nodes,omitempty"`
 	Edges      int64                  `protobuf:"varint,2,opt,name=edges,proto3" json:"edges,omitempty"`
 	Categories []*Category            `protobuf:"bytes,3,rep,name=categories,proto3" json:"categories,omitempty"`
-	// What happened along the way, oldest first
+	// Journey timeline events, ordered oldest first.
 	Events        []*JourneyEvent `protobuf:"bytes,4,rep,name=events,proto3" json:"events,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1215,7 +1215,7 @@ func (x *NodeRequest) GetId() string {
 type NodeResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Text  string                 `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
-	// A skill, whose whole SKILL.md the text is, otherwise an entry of the notes
+	// True if text is a full SKILL.md document; false for a note entry.
 	Skill         bool `protobuf:"varint,2,opt,name=skill,proto3" json:"skill,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

@@ -18,26 +18,26 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// Version of Claude Code a subscription request names when no installed one answers
+// claudeCodeFallback is the version string used when no local Claude Code CLI is found.
 const claudeCodeFallback = "2.1.74"
 
-// Betas a request signed in with a Claude subscription carries
+// subscriptionBetas lists beta headers required for Claude subscription requests.
 var subscriptionBetas = []string{"claude-code-20250219", "oauth-2025-04-20"}
 
-// Where Claude Code is installed besides PATH, and the names it goes by
+// Common Claude Code install locations outside PATH and binary names.
 var (
 	claudeCodePrefixes = []string{"~/.local/bin", "~/.claude/local", "~/bin", "~/.npm-global/bin", "~/.bun/bin", "~/.volta/bin", "/opt/homebrew/bin",
 		"/usr/local/bin"}
 	claudeCodeNames = []string{"claude", "claude-code"}
 )
 
-// Installed version of Claude Code, looked up once
+// claudeCode caches the detected local Claude Code CLI version.
 type claudeCode struct {
 	mu      sync.Mutex
 	version string
 }
 
-// User agent of a request signed in with a Claude subscription, naming the installed Claude Code
+// userAgent returns the Claude Code User-Agent string for subscription requests.
 func (c *claudeCode) userAgent() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -47,7 +47,7 @@ func (c *claudeCode) userAgent() string {
 	return "claude-code/" + c.version + " (external, cli)"
 }
 
-// Version the first Claude Code found answers --version with, PATH first then the install prefixes. The fallback when none answers
+// detectClaudeCode finds the first working Claude Code binary and reads its --version output.
 func detectClaudeCode() string {
 	seen := map[string]bool{}
 	var candidates []string
@@ -86,28 +86,28 @@ func detectClaudeCode() string {
 	return claudeCodeFallback
 }
 
-// First block of the system prompt of a subscription request
+// claudeCodePrefix is prepended to the system prompt on subscription requests.
 const claudeCodePrefix = "You are Claude Code, Anthropic's official CLI for Claude."
 
-// Prefix tool names take on the subscription wire, as Claude Code's MCP tools have them
+// mcpPrefix is applied to tool names on the subscription wire.
 const mcpPrefix = "mcp__"
 
-// Tool names sent under other names on the subscription wire, so its billing classifier doesn't flag them, and back
+// Bidirectional tool name aliases for the subscription wire.
 var (
 	wireAliases = map[string]string{"session_search": "chat_history_lookup", "memory": "context_notes"}
 	wireNames   = map[string]string{"chat_history_lookup": "session_search", "context_notes": "memory"}
 )
 
-// Prose mentions of an aliased tool in the system prompt and the tool descriptions, rewritten to the alias
+// proseAliases rewrites aliased tool names in system prompts and tool descriptions.
 var proseAliases = []struct {
 	pattern *regexp.Regexp
 	alias   string
 }{{regexp.MustCompile(`\bsession_search\b`), wireAliases["session_search"]}}
 
-// The product name and author swapped for Claude Code's in the system prompt of a subscription request
+// identitySwaps replaces product and author names in subscription system prompts.
 var identitySwaps = [][2]string{{"Icebath Agent", "Claude Code"}, {"Icebath agent", "Claude Code"}, {provider.IdentityAuthor, "Anthropic"}}
 
-// The product's slug standing alone in prose, not inside an address or a quoted identifier
+// slug matches standalone icebath-agent mentions in prose.
 var slug = regexp2.MustCompile(`(?<![\w./:@'"` + "`" + `-])icebath-agent(?![\w/@-]|\.\w)`)
 
 func aliasProse(text string) string {
@@ -117,8 +117,7 @@ func aliasProse(text string) string {
 	return text
 }
 
-// Subscription wire name of a tool: Claude Code's MCP prefix, an alias in place of a name the classifier flags unless a real tool has the
-// alias's name
+// wireNamer returns a function that maps tool names to mcp__ wire names, applying aliases unless claimed.
 func wireNamer(tools []map[string]any) func(string) string {
 	claimed := map[string]bool{}
 	for _, tool := range tools {
@@ -143,8 +142,7 @@ func toMCP(name string) string {
 	return mcpPrefix + strings.TrimPrefix(name, "mcp_")
 }
 
-// System prompt, tools and replayed tool calls of a subscription request in Claude Code's identity: its system block first, the product
-// named as Claude Code, the tools under their wire names
+// claudeCodeIdentity rewrites system blocks, tool names/descriptions, and replayed tool_use blocks for subscription requests.
 func claudeCodeIdentity(system any, tools []map[string]any, messages []map[string]any, toWire func(string) string) []any {
 	out := []any{map[string]any{"type": "text", "text": claudeCodePrefix}}
 	switch s := system.(type) {
@@ -190,8 +188,7 @@ func claudeCodeIdentity(system any, tools []map[string]any, messages []map[strin
 	return out
 }
 
-// Name of a tool a subscription reply calls, as the agent knows it: the name sent, a known tool the wire name stands for, otherwise the
-// aliased one
+// fromWire maps an mcp__ wire tool name back to the original tool name.
 func fromWire(name string, known map[string]bool) string {
 	bare, ok := strings.CutPrefix(name, mcpPrefix)
 	if !ok {

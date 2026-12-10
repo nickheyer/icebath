@@ -130,32 +130,27 @@ var (
 
 // PackageServiceClient is a client for the icebath.packages.v1.PackageService service.
 type PackageServiceClient interface {
-	// Every program and Python set with how it stands on this machine and what the profile chose of it, under the feature that needs it
+	// Lists all programs and Python package sets with machine status, profile selection, and owning feature.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Installs programs and Python sets by name, which the profile uses from then on, otherwise the programs icebath needs and the defaults the
-	// profile did not remove
+	// Installs specified programs and Python package sets for the profile, or defaults and required programs if none are specified.
 	Install(context.Context, *v1.InstallRequest) (PackageServiceInstallClientStream, error)
-	// Removes programs and Python sets from the profile, its installs skipping a default it removed. What no other profile uses is deleted from
-	// this machine
+	// Removes programs and Python package sets from the profile, deleting machine files only when no other profile uses them.
 	Remove(context.Context, *v1.RemoveRequest) (PackageServiceRemoveClientStream, error)
-	// Checks the programs and Python sets named, otherwise every installed one with the Python environments of the profile's features, installing
-	// again what no longer works
+	// Verifies specified programs and Python sets (or all installed items and feature environments if empty), reinstalling broken items.
 	Check(context.Context, *v1.CheckRequest) (PackageServiceCheckClientStream, error)
-	// What an update would change, looked up without changing anything
+	// Checks for available updates without modifying the machine.
 	Updates(context.Context, *v1.UpdatesRequest) (*v1.UpdatesResponse, error)
-	// Moves programs to the newest versions upstream offers and installs them, and Python sets to the newest packages they allow. With no names
-	// every program, then the Python sets built with older versions and the packages the profile's features installed
+	// Updates specified programs and Python sets to the latest compatible versions, or all outdated items and feature packages if empty.
 	Update(context.Context, *v1.UpdateRequest) (PackageServiceUpdateClientStream, error)
-	// Pins a program to a version and installs it, or puts back the version this build of icebath pins, or for a Python set the packages it
-	// pins
+	// Pins a program to a specific version and installs it, or resets a program or Python set to the build-pinned version.
 	Pin(context.Context, *v1.PinRequest) (PackageServicePinClientStream, error)
-	// Deletes downloads nothing uses, and old Python environments of the Python sets and of the profile's features
+	// Removes unused downloads and stale Python environments.
 	Clean(context.Context, *v1.CleanRequest) (PackageServiceCleanClientStream, error)
-	// Variables the installed programs give the programs that run them
+	// Returns environment variables exported by the installed programs.
 	Env(context.Context, *v1.EnvRequest) (*v1.EnvResponse, error)
-	// Past runs the profile started, newest first
+	// Lists past package management runs for the profile, newest first.
 	History(context.Context, *v1.HistoryRequest) (*v1.HistoryResponse, error)
-	// The whole output of a step of the profile's runs that failed, from its log
+	// Returns the full log output for a failed step in a profile run.
 	Log(context.Context, *v1.LogRequest) (*v1.LogResponse, error)
 }
 
@@ -287,32 +282,27 @@ func (s PackageServiceCleanClientStream) Close() error {
 
 // PackageServiceHandler is an implementation of the icebath.packages.v1.PackageService service.
 type PackageServiceHandler interface {
-	// Every program and Python set with how it stands on this machine and what the profile chose of it, under the feature that needs it
+	// Lists all programs and Python package sets with machine status, profile selection, and owning feature.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Installs programs and Python sets by name, which the profile uses from then on, otherwise the programs icebath needs and the defaults the
-	// profile did not remove
+	// Installs specified programs and Python package sets for the profile, or defaults and required programs if none are specified.
 	Install(context.Context, *v1.InstallRequest, PackageServiceInstallServerStream) error
-	// Removes programs and Python sets from the profile, its installs skipping a default it removed. What no other profile uses is deleted from
-	// this machine
+	// Removes programs and Python package sets from the profile, deleting machine files only when no other profile uses them.
 	Remove(context.Context, *v1.RemoveRequest, PackageServiceRemoveServerStream) error
-	// Checks the programs and Python sets named, otherwise every installed one with the Python environments of the profile's features, installing
-	// again what no longer works
+	// Verifies specified programs and Python sets (or all installed items and feature environments if empty), reinstalling broken items.
 	Check(context.Context, *v1.CheckRequest, PackageServiceCheckServerStream) error
-	// What an update would change, looked up without changing anything
+	// Checks for available updates without modifying the machine.
 	Updates(context.Context, *v1.UpdatesRequest) (*v1.UpdatesResponse, error)
-	// Moves programs to the newest versions upstream offers and installs them, and Python sets to the newest packages they allow. With no names
-	// every program, then the Python sets built with older versions and the packages the profile's features installed
+	// Updates specified programs and Python sets to the latest compatible versions, or all outdated items and feature packages if empty.
 	Update(context.Context, *v1.UpdateRequest, PackageServiceUpdateServerStream) error
-	// Pins a program to a version and installs it, or puts back the version this build of icebath pins, or for a Python set the packages it
-	// pins
+	// Pins a program to a specific version and installs it, or resets a program or Python set to the build-pinned version.
 	Pin(context.Context, *v1.PinRequest, PackageServicePinServerStream) error
-	// Deletes downloads nothing uses, and old Python environments of the Python sets and of the profile's features
+	// Removes unused downloads and stale Python environments.
 	Clean(context.Context, *v1.CleanRequest, PackageServiceCleanServerStream) error
-	// Variables the installed programs give the programs that run them
+	// Returns environment variables exported by the installed programs.
 	Env(context.Context, *v1.EnvRequest) (*v1.EnvResponse, error)
-	// Past runs the profile started, newest first
+	// Lists past package management runs for the profile, newest first.
 	History(context.Context, *v1.HistoryRequest) (*v1.HistoryResponse, error)
-	// The whole output of a step of the profile's runs that failed, from its log
+	// Returns the full log output for a failed step in a profile run.
 	Log(context.Context, *v1.LogRequest) (*v1.LogResponse, error)
 }
 

@@ -20,35 +20,32 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Keymap context for the question about an exhausted account. It takes list keys: the arrows, enter and a number
+// limitContext is the keymap context for the account limit recovery sheet.
 const limitContext = "agent.limit"
 
-// One choice in the exhausted-account question: its label, what it does, the word on its button and the function that runs it
+// loginAction represents an option on an account limit or recovery sheet.
 type loginAction struct {
 	label, does, verb string
 	run               func() tea.Cmd
 }
 
-// limitSheet is the question in the window after the session's account reached its limit: switch to a ready account, wait for its reset,
-// retry now, let the session or the provider rotate accounts, or add an account.
+// limitSheet prompts the user to recover when the active account hits its usage limit.
 type limitSheet struct {
 	chat  *chat
 	intro string
 	acts  []loginAction
 	row   int
-	// The failure note from the last choice that did not go through, and whether a choice is running
+	// Error message from the last failed action and whether an action is in progress.
 	note    string
 	running bool
-	// drawn has the last laid-out rows and their inputs. picks has the choice on each row, or -1 for a row without a choice, so a click picks
-	// the choice under the pointer. cursor is the cursor choice's last row, which the sheet keeps visible as the cursor moves.
+	// Cached layout lines, line-to-action map, and cursor end line.
 	drawn  limitLines
 	picks  []int
 	cursor int
 	scroll sheetScroll
 }
 
-// limitLines has a limit sheet's last laid-out rows and their inputs: the width, the look, the cursor's row, whether a choice runs and the
-// last choice's note. It also has the choice on each row and the cursor choice's last row.
+// limitLines caches rendered lines and layout inputs for a limitSheet.
 type limitLines struct {
 	width, row int
 	look       theme.ID
@@ -68,13 +65,13 @@ func (q *limitSheet) Guarded() bool      { return true }
 func (q *limitSheet) Sticky() bool       { return true }
 func (q *limitSheet) PassesWheel() bool  { return true }
 
-// Grabs reports whether a press on the cell grabs the thumb on the sheet's scrollbar, so the drag moves the thumb.
+// Grabs reports whether (x, y) is on the scrollbar thumb.
 func (q *limitSheet) Grabs(x, y int) bool { return q.scroll.scroll.Grabs(x, y) }
 
-// Hover lights the part of the sheet's scrollbar under the pointer and reports whether that changed.
+// Hover updates scrollbar hover state and reports whether it changed.
 func (q *limitSheet) Hover(x, y int) bool { return q.scroll.hover(x, y) }
 
-// Size of the question at the width: the full width and one row per line, up to the available height
+// FitIn returns the sheet dimensions constrained to (w, h).
 func (q *limitSheet) FitIn(w, h int) (int, int) {
 	return w, min(len(q.lines(w)), h)
 }
@@ -84,7 +81,7 @@ func (q *limitSheet) View(w, h int) string {
 	return q.scroll.view(lines, q.picks, q.cursor, w, h, q.chat.kit.Env.Theme)
 }
 
-// No key reaches the question while a choice runs
+// Answers ignores key actions while an option is executing.
 func (q *limitSheet) Answers(string) bool {
 	return !q.running
 }
@@ -93,8 +90,7 @@ func (q *limitSheet) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 	return q, q.update(msg)
 }
 
-// Hints returns the question's buttons: what enter does on the row under the cursor, then putting the question away. A button without
-// enter, esc, y or n takes a number past the numbered choices (keyed), so no button shows a choice's number.
+// Hints returns the action hints for the limit sheet.
 func (q *limitSheet) Hints() []wm.Hint {
 	if q.running || len(q.acts) == 0 {
 		return nil
@@ -103,8 +99,7 @@ func (q *limitSheet) Hints() []wm.Hint {
 		{Action: "palette.close", Label: "not now"}})
 }
 
-// update takes the sheet's keys and clicks: the arrows move the cursor, enter, a number key or a click runs a choice, and esc puts the
-// question away.
+// update handles navigation, number shortcuts, clicks, and dismissal.
 func (q *limitSheet) update(msg tea.Msg) tea.Cmd {
 	if q.scroll.mouse(msg) {
 		return nil
@@ -130,7 +125,7 @@ func (q *limitSheet) update(msg tea.Msg) tea.Cmd {
 			return q.pick()
 		}
 	case tea.MouseClickMsg:
-		// A click on a choice runs it, like its number key
+		// Left-clicking a choice executes it.
 		if row, ok := pickAt(q.picks, q.scroll.top(), msg.Y); ok && msg.Button == tea.MouseLeft {
 			q.row = row
 			return q.pick()
@@ -139,7 +134,7 @@ func (q *limitSheet) update(msg tea.Msg) tea.Cmd {
 	return nil
 }
 
-// Runs the choice under the cursor
+// pick executes the selected action.
 func (q *limitSheet) pick() tea.Cmd {
 	if q.running || len(q.acts) == 0 {
 		return nil
@@ -148,9 +143,7 @@ func (q *limitSheet) pick() tea.Cmd {
 	return q.acts[q.row].run()
 }
 
-// lines returns the question's rows in a sheet w columns wide: the event, then each choice and its effect, then the running choice or the
-// last choice's failure reason, each block space.Gap rows apart from the next, its text from space.Lead to the sheet's last text column and
-// the cursor in the mark column. It lays the rows out again only when their inputs change.
+// lines renders and caches the limit sheet rows.
 func (q *limitSheet) lines(w int) []string {
 	look := q.chat.kit.Env.Theme
 	now := limitLines{width: w, row: q.row, look: look.ID(), running: q.running, note: q.note}
@@ -165,8 +158,7 @@ func (q *limitSheet) lines(w int) []string {
 	return now.lines
 }
 
-// draw lays the question's rows out from the mark column, with w columns of text. The intro, the choices and the note quote account names,
-// the provider's title, the provider's reason and the server's words, so each goes through safeLine.
+// draw lays out the intro, action choices, progress note, and error message.
 func (q *limitSheet) draw(w int, look theme.Theme) []string {
 	paint := func(tint func(string, theme.Theme) string) func(string) string {
 		return func(text string) string { return tint(text, look) }
@@ -188,7 +180,7 @@ func (q *limitSheet) draw(w int, look theme.Theme) []string {
 	return lines
 }
 
-// Removes the exhausted-account question from the window
+// dropLimit dismisses the active account-limit sheet.
 func (c *chat) dropLimit() tea.Cmd {
 	if c.limit == nil {
 		return nil
@@ -198,22 +190,21 @@ func (c *chat) dropLimit() tea.Cmd {
 	return c.kit.WM.DismissCard(sheet)
 }
 
-// Asks in the window what to do once the account the session is on reached its limit. A newer question replaces the one before
+// exhausted attaches a recovery sheet when the session's account hits its limit.
 func (c *chat) exhausted(event *agentv1.AccountExhausted) tea.Cmd {
 	if c.readOnly() {
 		return nil
 	}
 	kit := c.kit
 	id, on := cmp.Or(event.GetSessionId(), c.id), c.on()
-	// The server gets the provider ID in the profile, and the words use the provider title a user knows
+	// Use provider ID for RPCs and display title for user-facing text.
 	name, at, title := event.GetAccount().GetName(), event.GetProvider(), cmp.Or(event.GetProviderTitle(), event.GetProvider())
 	when := ""
 	if event.GetResets() != nil {
 		when = event.GetResets().AsTime().Local().Format("15:04")
 	}
 	q := &limitSheet{chat: c}
-	// Settling a choice notes the result in the window and dismisses the question. Refusing one shows the reason in the question, which
-	// stays open
+	// settle logs the result and closes the sheet. refuse displays an error while keeping it open.
 	settle := func(done string) tea.Cmd {
 		c.log.note(done)
 		return c.dropLimit()
@@ -222,7 +213,7 @@ func (c *chat) exhausted(event *agentv1.AccountExhausted) tea.Cmd {
 		q.running, q.note = false, said
 		return nil
 	}
-	// Sets the session account through the server's SetAccount, then notes what the server said and, after a retry, what else was done
+	// setAccount updates the session account via SetAccount and displays the result.
 	setAccount := func(request *agentv1.SetAccountRequest, then string) tea.Cmd {
 		return tui.Async(func() func() tea.Cmd {
 			response, err := c.desk.agents.SetAccount(kit.Env.Ctx, request)
@@ -247,9 +238,9 @@ func (c *chat) exhausted(event *agentv1.AccountExhausted) tea.Cmd {
 				case err != nil:
 					return refuse(lang.Reason(err))
 				case response.GetState() == "idle":
-					return refuse("The provider did not say when the account resets. Retry now, or switch to another account.")
+					return refuse("The provider did not report a reset time. Retry now or switch to another account.")
 				}
-				// When waiting, the note gives the retry time the server set, which can differ from the reset time the question named
+				// Report the server's scheduled retry time, which may differ from the nominal reset time.
 				if at := response.GetRetryAt(); !now && at != nil {
 					return settle("Retrying last message at " + at.AsTime().Local().Format("15:04") + ".")
 				}
@@ -294,7 +285,7 @@ func (c *chat) exhausted(event *agentv1.AccountExhausted) tea.Cmd {
 					})
 				}})
 	}
-	q.acts = append(q.acts, loginAction{"Add an account", "sign in to another account at " + title, "add", func() tea.Cmd {
+	q.acts = append(q.acts, loginAction{"Add an account", "Sign in to another account at " + title, "add", func() tea.Cmd {
 		return tea.Batch(c.dropLimit(), kit.Open(providerapp.Screen, profile.Join(c.menuProfile(), providerapp.LoginsOf+at)))
 	}})
 	shownName := name

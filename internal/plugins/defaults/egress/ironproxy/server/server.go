@@ -42,7 +42,7 @@ func mapping(m ironterminal.Mapping) *egressv1.Mapping {
 	return &egressv1.Mapping{Token: m.Token, Env: m.Env, Hosts: m.Hosts, Headers: m.Headers, Aliases: m.Aliases}
 }
 
-// Where the proxy's credentials come from as the settings write it, every ${NAME} kept, never the value of a variable it names
+// credentialSource returns the configured credential source without expanding variable references.
 func credentialSource(cfg *config.Config) string {
 	return strings.TrimSpace(cast.ToString(cfg.Written(ironconfig.Source)))
 }
@@ -71,14 +71,13 @@ func (s *service) Start(ctx context.Context, request *egressv1.StartRequest) (*e
 	return s.start(ctx, cfg, request.GetSetup())
 }
 
-// Starts the profile's proxy: refused with what to do while hiding the keys is off or the key source can't give it the keys, unless the start
-// follows a setup that just wrote what it runs with
+// start starts the profile's proxy after validating Hide and Bitwarden settings, unless setup just wrote the config.
 func (s *service) start(ctx context.Context, cfg *config.Config, setup bool) (*egressv1.StartResponse, error) {
 	start := ironterminal.Start{Install: cfg.GetBool(ironconfig.AutoInstall)}
 	response := &egressv1.StartResponse{}
 	if !setup {
 		if !cfg.GetBool(ironconfig.Enabled) {
-			response.Refusal = "Hide is off. Turn it on in /proxy first."
+			response.Refusal = "Hide is disabled. Enable it in /proxy first."
 			return response, nil
 		}
 		fallback, source := cfg.GetBool(ironconfig.Fallback), cfg.GetString(ironconfig.Source)
@@ -87,28 +86,28 @@ func (s *service) start(ctx context.Context, cfg *config.Config, setup bool) (*e
 		refresh := source == ironconfig.FromBitwarden && registered && host.Enabled(cfg, ironterminal.Bitwarden)
 		if source == ironconfig.FromBitwarden && !refresh {
 			if !fallback {
-				response.Refusal = "Source is Bitwarden, but Bitwarden is off or not set up."
-				response.Hint = "Turn on Bitwarden in /secrets, set Source to Environment in /proxy, or turn on Fallback there."
+				response.Refusal = "Source is set to Bitwarden, but Bitwarden is disabled or not configured."
+				response.Hint = "Enable Bitwarden in /secrets, set Source to Environment in /proxy, or enable Fallback."
 				return response, nil
 			}
-			response.Notes = append(response.Notes, "⚠ Source is Bitwarden, but Bitwarden is off or not set up, so the proxy reads keys from the "+
-				"environment, as Fallback allows. Keys you change in Bitwarden do not reach it.")
+			response.Notes = append(response.Notes, "⚠ Source is set to Bitwarden, but Bitwarden is disabled or not configured. Reading keys from the "+
+				"environment because Fallback is enabled. Changes in Bitwarden will not apply.")
 		}
 		if refresh {
 			source, _ := host.Source(cfg, ironterminal.Bitwarden)
-			// The variable is looked up by its name as read, and named as the settings write it
+			// Look up the variable using its expanded name, and display the written reference in messages.
 			if tokenEnv := host.TokenEnv(cfg, source.Spec()); strings.TrimSpace(host.Existing(cfg)[tokenEnv]) == "" {
 				shown := host.WrittenTokenEnv(cfg, source.Spec())
-				response.Refusal = fmt.Sprintf("Source is Bitwarden, but %s is not set in the environment.", shown)
+				response.Refusal = fmt.Sprintf("Source is set to Bitwarden, but %s is not set in the environment.", shown)
 				response.Hint = "Export the Bitwarden access token as " + shown + ", or set Source to Environment in /proxy."
 				return response, nil
 			}
 			if configured, missing := host.Configured(cfg, source); !configured {
 				if _, setting, ok := cfg.Setting(missing); ok && setting.Title != "" {
-					missing = setting.Title + " of Bitwarden"
+					missing = "Bitwarden " + setting.Title
 				}
-				response.Refusal = "Source is Bitwarden, but " + missing + " is not set."
-				response.Hint = "Set it up in /secrets, or set Source to Environment in /proxy."
+				response.Refusal = "Source is set to Bitwarden, but " + missing + " is not set."
+				response.Hint = "Configure it in /secrets, or set Source to Environment in /proxy."
 				return response, nil
 			}
 		}
@@ -119,7 +118,7 @@ func (s *service) start(ctx context.Context, cfg *config.Config, setup bool) (*e
 		return nil, refuse(err)
 	}
 	if status.PID == 0 {
-		return nil, refuse(errors.New("iron-proxy did not start. Its log is iron-proxy.log in the folder of the key proxy."))
+		return nil, refuse(errors.New("iron-proxy failed to start. Check iron-proxy.log in the key proxy directory."))
 	}
 	response.Pid, response.Port, response.Listening = int32(status.PID), int32(status.Port), status.Listening
 	return response, nil

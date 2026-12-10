@@ -29,7 +29,7 @@ func (specs) Specs() []provider.Spec {
 	}, {
 		Name:               tencenttokenhubconfig.TokenPlanName,
 		DisplayName:        tencenttokenhubconfig.TokenPlanTitle,
-		Description:        "TokenPlan models, with your plan's key",
+		Description:        "TokenPlan models using your plan API key",
 		BaseURL:            tencenttokenhubconfig.TokenPlanBaseURL,
 		BaseURLEnv:         tencenttokenhubconfig.TokenPlanBaseURLEnv,
 		ModelsURL:          tencenttokenhubconfig.TokenPlanModelsURL,

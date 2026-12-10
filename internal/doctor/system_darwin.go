@@ -15,14 +15,14 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
-// Heading of the checks of what this operating system asks of icebath
+// platformTitle is the section heading for macOS-specific checks.
 const platformTitle = "macOS"
 
-// Kinds of file system whose locks do not hold for SQLite across the machines that share them, by the name statfs answers
+// sharedKinds maps statfs filesystem types that lack reliable cross-host SQLite locking.
 var sharedKinds = map[string]string{"nfs": "network (NFS)", "smbfs": "network (SMB)", "afpfs": "network (AFP)", "webdav": "network (WebDAV)",
 	"macfuse": "FUSE (such as sshfs)", "osxfuse": "FUSE (such as sshfs)"}
 
-// Kind of the file system of the path where databases are not safe, as a finding says it, empty for one of this computer
+// Shared returns a description if path is on a network or FUSE filesystem, or "" otherwise.
 func Shared(path string) string {
 	var stat unix.Statfs_t
 	if unix.Statfs(path, &stat) != nil {
@@ -31,12 +31,12 @@ func Shared(path string) string {
 	return sharedKinds[unix.ByteSliceToString(stat.Fstypename[:])]
 }
 
-// macOS runs no containers of its own
+// layered is always false on macOS.
 func layered(string) bool {
 	return false
 }
 
-// Whether the terminal icebath runs in has Full Disk Access, without which macOS asks about each protected folder the agent touches
+// platform checks whether the terminal has macOS Full Disk Access.
 func platform(context.Context, *config.Config) ([]Finding, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -45,12 +45,12 @@ func platform(context.Context, *config.Config) ([]Finding, error) {
 	_, err = os.ReadDir(filepath.Join(home, "Library", "Application Support", "com.apple.TCC"))
 	switch {
 	case err == nil:
-		return []Finding{{Status: Good, Text: "The terminal has Full Disk Access, so macOS asks nothing folder by folder"}}, nil
+		return []Finding{{Status: Good, Text: "Terminal has Full Disk Access"}}, nil
 	case errors.Is(err, fs.ErrPermission):
-		return []Finding{{Status: Note, Text: "macOS asks before the agent reads each protected folder, such as Desktop or Downloads",
-			Key: "full-disk-access", Fix: strings.Join([]string{"Grant the terminal app Full Disk Access in System Settings, Privacy & " +
-				"Security, Full Disk Access, then start it again.", "open \"x-apple.systempreferences:com.apple.preference.security?" +
-				"Privacy_AllFiles\" opens that page."}, " ")}}, nil
+		return []Finding{{Status: Note, Text: "macOS prompts before accessing protected folders such as Desktop or Downloads",
+			Key: "full-disk-access", Fix: strings.Join([]string{"Grant the terminal app Full Disk Access in System Settings > Privacy & " +
+				"Security > Full Disk Access, then restart it.", "Run open \"x-apple.systempreferences:com.apple.preference.security?" +
+				"Privacy_AllFiles\" to open that pane."}, " ")}}, nil
 	}
 	return nil, nil
 }

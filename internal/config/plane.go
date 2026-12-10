@@ -12,7 +12,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config/remote"
 )
 
-// Settings of a profile Remote Config holds, every name as the plane spells it
+// remoteLayer stores profile settings backed by Remote Config.
 type remoteLayer struct {
 	profile *remote.Profile
 }
@@ -31,14 +31,14 @@ func (r *remoteLayer) all() map[string]any {
 	return r.profile.Doc()
 }
 
-// Names of the mapping under the key in order of their names, as the plane keeps no order of its own
+// order returns sorted map keys at key because Remote Config omits intrinsic key ordering.
 func (r *remoteLayer) order(key keyPath) []string {
 	value, _ := lookup(r.profile.Doc(), key)
 	m, _ := value.(map[string]any)
 	return ordered(m, nil)
 }
 
-// Fetches the profile's settings again when the plane changed them. A failure keeps those loaded and is told, as a poll's is
+// load refreshes settings from Remote Config, logging a warning and keeping cached state on failure.
 func (r *remoteLayer) load() error {
 	if err := r.profile.Refresh(context.Background()); err != nil {
 		log.Warn().Err(err).Msg("Remote Config: refresh failed, keeping the loaded config")
@@ -46,39 +46,31 @@ func (r *remoteLayer) load() error {
 	return nil
 }
 
-// Saves the key at the profile's level, each part that keeps the spelling held spelled as the plane holds it, nil taking the key out and
-// Null keeping no value there, which hides what a level above gives the key. A lock of a level above it refused as any locked key is
+// set writes value at key in Remote Config, using Null to mask inherited values.
 func (r *remoteLayer) set(key keyPath, value any) error {
 	return r.apply([]planeWrite{{key: key, value: value}})
 }
 
-// One write of a group the profile's level takes as one change: the value under the key, nil taking the key out and Null keeping no value
-// there, or with to the entry under the key given that name
+// planeWrite represents a single write or rename operation in a Remote Config batch.
 type planeWrite struct {
 	key   keyPath
 	value any
 	to    string
 }
 
-// Saves the writes at the profile's level as one change against the version read, in their order, so a reader finds all of them or none:
-// refused whole for a lock or a value the plane refuses, read again and sent once more when another write came first. Each write is
-// placed on what the ones before it left, so a key under an entry renamed earlier in the group is written under its new name, each part
-// that keeps the spelling held spelled as the plane holds it. A rename of an entry the profile holds nothing under is no write, and one to a
-// name another entry holds is refused before anything is sent
+// apply commits a batch of writes atomically against Remote Config.
 func (r *remoteLayer) apply(writes []planeWrite) error {
 	_, err := r.applied(writes)
 	return err
 }
 
-// Saves the writes as apply does, and gives the writes that put back what they replaced as the profile's level held it, the last first:
-// a value taken out or replaced written again, a key held with no value as Null, a key that was not there taken out, and an entry renamed
-// given its name back. Config.Null itself never reaches the plane: a value is Null there, a nil change of a key the plane keeps as null
+// applied commits a batch of writes to Remote Config and returns inverse operations for rollback.
 func (r *remoteLayer) applied(writes []planeWrite) ([]planeWrite, error) {
 	doc := r.profile.Doc()
 	var changes []remote.Change
 	var back []planeWrite
 	for _, each := range writes {
-		// A write or a rename inside an item of a list is a write of the whole list, as the plane writes no item of a list on its own
+		// List element edits rewrite the entire list because Remote Config writes lists atomically.
 		in, through, err := throughList(doc, each.key)
 		if err != nil {
 			return nil, err
@@ -93,7 +85,7 @@ func (r *remoteLayer) applied(writes []planeWrite) ([]planeWrite, error) {
 			}
 			each = planeWrite{key: in.key, value: whole}
 		} else if each.to == "" && each.value != nil {
-			// A new mapping beside a name the profile holds with a dot is refused, as a config.yaml refuses it (*PhantomError)
+			// Reject writes that would create a map alongside a dotted key (*PhantomError).
 			if err := phantom(doc, each.key); err != nil {
 				return nil, err
 			}
@@ -152,7 +144,7 @@ func (r *remoteLayer) applied(writes []planeWrite) ([]planeWrite, error) {
 	return back, nil
 }
 
-// A value the plane held, as a write that puts it back sends it: one held with no value as Null, which the plane keeps as null
+// restored converts a prior Remote Config value into a rollback payload, using Config.Null for explicit nulls.
 func restored(value any) any {
 	if value == nil {
 		return Null
@@ -160,10 +152,7 @@ func restored(value any) any {
 	return copied(value)
 }
 
-// Whether the part of the profile's settings at the path holds a secret as Remote Config judges a write, the path being the parts of the
-// part's key with an item of a list under the key of its list: a part that a setting, or a field of a table's entries, declares Secret,
-// and every part inside one, holds a secret, and a part they declare without it holds none. A part nothing declares is judged by its
-// name, as the plane judges it
+// planeSecret reports whether path is a secret for Remote Config based on schema Secret flags or key naming.
 func (c *Config) planeSecret(path []string) bool {
 	whole := strings.Join(path, ".")
 	for n := len(path); n > 0; n-- {
@@ -176,7 +165,7 @@ func (c *Config) planeSecret(path []string) bool {
 			if at.secret() {
 				return true
 			}
-			// The fields of a record in a list follow the key of the list, as the plane names them
+			// Record fields inside a list inherit directly under the list key.
 			if !at.entry && at.setting.Kind() == List && at.setting.Entry != nil {
 				at = restore{setting: at.setting, entry: true}
 			}
@@ -194,8 +183,7 @@ func (c *Config) planeSecret(path []string) bool {
 	return credential.Secret(whole)
 }
 
-// Puts the value under the parts of the key in a tree of settings, making the mappings on the way, or with out takes the name at the end
-// of the key out of it. A value on the way that is no mapping is replaced by one, as the plane replaces it
+// placed updates tree in memory for key (or deletes it when out is true).
 func placed(tree map[string]any, key keyPath, value any, out bool) {
 	node := tree
 	for i, part := range key.parts {
@@ -223,9 +211,7 @@ func placed(tree map[string]any, key keyPath, value any, out bool) {
 	}
 }
 
-// Moves what the profile's level holds under the key to the name to in one change, each part that keeps the spelling held spelled as the
-// plane holds it, so no reader ever finds the entry under both names or under neither. A lock of a level above either refused as any locked
-// key is. The plane keeps no order and no comments, so nothing else is kept but what the entry holds
+// rename moves an entry to a new key atomically in Remote Config.
 func (r *remoteLayer) rename(key keyPath, to string, _ *declared) error {
 	if _, through, err := throughList(r.profile.Doc(), key); err != nil || through {
 		if err != nil {
@@ -252,8 +238,7 @@ func (r *remoteLayer) stand() *stoodLayer {
 	return &stoodLayer{layer: r, tree: r.profile.Doc(), locks: r.profile.Locks(), nulls: true}
 }
 
-// Level that locks the key or a key above it, each part of a lock matched as the key answers to names, so a lock written in another case
-// than the key icebath declares still holds
+// locked returns the highest Remote Config lock level covering key, or "" if unlocked.
 func (r *remoteLayer) locked(key keyPath) string {
 	for _, lock := range r.profile.Locks() {
 		if covers(lock.Path, key) {
@@ -263,7 +248,7 @@ func (r *remoteLayer) locked(key keyPath) string {
 	return ""
 }
 
-// Whether the lock covers the key: its parts start the key's
+// covers reports whether lock path is a prefix of key.
 func covers(lock []string, key keyPath) bool {
 	return key.coveredBy(lock)
 }

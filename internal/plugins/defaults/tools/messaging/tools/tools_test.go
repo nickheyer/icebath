@@ -15,7 +15,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools"
 )
 
-// A host of the test's own: the places it knows, and what it was asked to post and mark
+// hosting is a mock messaging host recording Post and Mark calls.
 type hosting struct {
 	on     bool
 	places []gateway.Place
@@ -50,17 +50,17 @@ func TestSendMessage(t *testing.T) {
 	r := registrant{host: func() host { return present }}
 	defs := r.Tools()
 	if len(defs) != 1 || defs[0].Name != "send_message" || defs[0].Schema == nil || len(defs[0].About) > 70 || strings.HasSuffix(defs[0].About, ".") {
-		t.Fatalf("the tool is declared as %+v", defs)
+		t.Fatalf("unexpected tool definition: %+v", defs)
 	}
 	def := defs[0]
 	env := &tools.Env{Config: cfg}
-	// The tool is offered once a chat app is turned on and set up
+	// Offered only when a messaging platform is configured and enabled.
 	if def.Check(env) {
-		t.Error("the tool is offered with no chat app")
+		t.Error("tool offered with no messaging platform")
 	}
 	h.on = true
 	if !def.Check(env) {
-		t.Error("the tool is not offered with a chat app")
+		t.Error("tool not offered when messaging platform is enabled")
 	}
 	call := func(args map[string]any) map[string]any {
 		t.Helper()
@@ -70,14 +70,14 @@ func TestSendMessage(t *testing.T) {
 		answer := def.Handler(context.Background(), &tools.Call{Name: def.Name, Args: decoded, RawArgs: string(raw), SessionID: "s1", Env: env})
 		var out map[string]any
 		if err := json.Unmarshal([]byte(answer), &out); err != nil {
-			t.Fatalf("the tool answered %q", answer)
+			t.Fatalf("invalid JSON response %q", answer)
 		}
 		return out
 	}
 
-	// The places a message can go to
-	if none := call(map[string]any{"action": "list"}); none["count"] != float64(0) || !strings.HasPrefix(none["note"].(string), "No chat app is connected") {
-		t.Errorf("no places are listed as %v", none)
+	// List targets.
+	if none := call(map[string]any{"action": "list"}); none["count"] != float64(0) || !strings.HasPrefix(none["note"].(string), "No messaging platform is connected") {
+		t.Errorf("empty list = %v", none)
 	}
 	h.places = []gateway.Place{
 		{App: "telegram", AppTitle: "Telegram", Chat: gateway.Chat{ID: "-100", Kind: gateway.Group, Title: "Family"}, Home: true, Target: "telegram:-100"},
@@ -87,26 +87,26 @@ func TestSendMessage(t *testing.T) {
 	first, second := listed["targets"].([]any)[0].(map[string]any), listed["targets"].([]any)[1].(map[string]any)
 	if listed["count"] != float64(2) || first["target"] != "telegram:-100" || first["name"] != "Family" || first["type"] != "group" || first["home"] != true ||
 		first["platform"] != "telegram" || second["topic"] != "Trips" || second["home"] != nil || second["name"] != nil {
-		t.Errorf("the places are listed as %v", listed)
+		t.Errorf("listed targets = %v", listed)
 	}
 
-	// A message, to the place named, as the session that sent it
+	// Send messages.
 	h.posted = gateway.Posted{Place: h.places[0], Sent: gateway.Sent{IDs: []string{"m1", "m2"}}, Told: true}
 	sent := call(map[string]any{"target": " telegram ", "message": "Dinner at **seven**\nMEDIA:/tmp/menu.png"})
 	if sent["success"] != true || sent["message_id"] != "m1" || sent["target"] != "telegram:-100" || sent["mirrored"] != true ||
 		sent["note"] != "Sent to telegram home channel (chat_id: -100)" || h.asked[0] != `post default s1 telegram "Dinner at **seven**\nMEDIA:/tmp/menu.png"` {
-		t.Errorf("a message went as %v, asked as %q", sent, h.asked)
+		t.Errorf("send result = %v, asked = %q", sent, h.asked)
 	}
 	h.posted = gateway.Posted{Place: h.places[1], Sent: gateway.Sent{IDs: []string{"m3"}}}
 	if into := call(map[string]any{"action": "send", "target": "telegram:-100:7", "message": "hi"}); into["note"] != nil || into["mirrored"] != nil ||
 		into["target"] != "telegram:-100:7" {
-		t.Errorf("a message into a thread went as %v", into)
+		t.Errorf("thread send result = %v", into)
 	}
-	// Where the answer of the run goes anyway, nothing is sent, and the agent is told why
+	// Duplicate auto-delivery targets are skipped with an explanation.
 	h.posted = gateway.Posted{Place: h.places[0], Promised: true}
 	if skipped := call(map[string]any{"target": "telegram", "message": "the answer"}); skipped["success"] != true || skipped["skipped"] != true ||
 		skipped["reason"] != "auto_delivery_duplicate_target" || !strings.HasPrefix(skipped["note"].(string), "Skipped send_message to telegram:-100.") {
-		t.Errorf("a message to where the answer goes went as %v", skipped)
+		t.Errorf("duplicate delivery result = %v", skipped)
 	}
 	before := len(h.asked)
 	for _, args := range []map[string]any{{"message": "hi"}, {"target": "telegram"}, {"target": "telegram", "message": "  "}} {
@@ -115,47 +115,47 @@ func TestSendMessage(t *testing.T) {
 		}
 	}
 	if got := call(map[string]any{"action": "forward", "target": "telegram"}); got["error"] != `Unknown action "forward". Use send, list, react or unreact.` {
-		t.Errorf("an action there is none of gave %v", got)
+		t.Errorf("unknown action gave %v", got)
 	}
 	if len(h.asked) != before {
-		t.Errorf("a call that lacks something reached the host: %q", h.asked[before:])
+		t.Errorf("invalid call reached host: %q", h.asked[before:])
 	}
 	h.fail = errors.New("Telegram is not connected in this icebath, so nothing can be sent there")
 	if got := call(map[string]any{"target": "telegram", "message": "hi"}); got["error"] != "Send failed: Telegram is not connected in this icebath, so nothing can be sent there." {
-		t.Errorf("a message that failed gave %v", got)
+		t.Errorf("failed send gave %v", got)
 	}
 	h.fail = nil
 
-	// A mark on a message, and off again
+	// React and unreact on messages.
 	if got := call(map[string]any{"action": "react", "target": "telegram:-100", "emoji": "👍", "message_id": "55"}); got["success"] != true ||
 		got["message_id"] != "55 m9" || h.asked[len(h.asked)-1] != `mark default telegram:-100 "55" 👍 false` {
-		t.Errorf("a mark went as %v, asked as %q", got, h.asked[len(h.asked)-1])
+		t.Errorf("react result = %v, asked = %q", got, h.asked[len(h.asked)-1])
 	}
 	if got := call(map[string]any{"action": "unreact", "target": "telegram:-100"}); got["success"] != true || got["message_id"] != "m9" ||
 		h.asked[len(h.asked)-1] != `mark default telegram:-100 ""  true` {
-		t.Errorf("a mark came off as %v, asked as %q", got, h.asked[len(h.asked)-1])
+		t.Errorf("unreact result = %v, asked = %q", got, h.asked[len(h.asked)-1])
 	}
 	if got := call(map[string]any{"action": "react", "target": "telegram:-100"}); got["error"] != "Both 'target' and 'emoji' are required when action='react'" {
-		t.Errorf("a mark without an emoji gave %v", got)
+		t.Errorf("missing emoji gave %v", got)
 	}
 	if got := call(map[string]any{"action": "unreact"}); got["error"] != "'target' is required when action='unreact'" {
-		t.Errorf("a mark off nothing gave %v", got)
+		t.Errorf("missing target gave %v", got)
 	}
 	h.fail = fmt.Errorf("Telegram has no marks a bot can set on a message: %w", gateway.ErrNoMarks)
-	if got := call(map[string]any{"action": "react", "target": "telegram:-100", "emoji": "👍"}); got["error"] != "Telegram has no message reactions a bot can set." {
-		t.Errorf("a mark on an app that has none gave %v", got)
+	if got := call(map[string]any{"action": "react", "target": "telegram:-100", "emoji": "👍"}); got["error"] != "Telegram does not support bot message reactions." {
+		t.Errorf("unsupported reaction gave %v", got)
 	}
 	h.fail = errors.New("no such emoji")
 	if got := call(map[string]any{"action": "react", "target": "telegram:-100", "emoji": "🦄"}); got["error"] != "Reaction failed: No such emoji." {
-		t.Errorf("a mark the app refuses gave %v", got)
+		t.Errorf("rejected reaction gave %v", got)
 	}
 
-	// Without a host there is nowhere to send to
+	// Nil host disables the tool and returns an error.
 	present = nil
 	if def.Check(env) {
-		t.Error("the tool is offered without a host")
+		t.Error("tool offered without a host")
 	}
-	if got := call(map[string]any{"action": "list"}); !strings.HasPrefix(got["error"].(string), "No chat app runs in this icebath") {
-		t.Errorf("a call without a host gave %v", got)
+	if got := call(map[string]any{"action": "list"}); !strings.HasPrefix(got["error"].(string), "No messaging platform is configured") {
+		t.Errorf("nil host gave %v", got)
 	}
 }

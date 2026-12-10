@@ -7,10 +7,8 @@ import (
 	"golang.org/x/sys/windows/svc/mgr"
 )
 
-// Whether the service manager starts the Windows service with this name again after every failure: the service has at least one recovery
-// action and each one is a restart, because the manager takes one action per failure in turn and repeats the last one. The manager is
-// opened only to connect and the service only to read its configuration, rights that an account without administrator rights holds,
-// where mgr.Connect asks for every right
+// restartsOnFailure checks whether every configured recovery action on the Windows service restarts it,
+// opening only with query rights so non-administrators can run it.
 func restartsOnFailure(name string) (bool, error) {
 	pointer, err := windows.UTF16PtrFromString(name)
 	if err != nil {

@@ -1,5 +1,4 @@
-// Package lines splits what is written into whole lines as each one completes, such as the output of a program streamed as it runs, and
-// reads a stream a line at a time
+// Package lines splits streamed output into complete lines and reads lines from buffered streams.
 package lines
 
 import (
@@ -10,15 +9,14 @@ import (
 	"sync"
 )
 
-// Writer handing on each whole line written to it without its line end, a line cut across writes held until it completes and bytes that
-// are no text replaced. One writer keeps the rest of one stream, so each stream has its own
+// Writer buffers incoming bytes and invokes emit for each complete line without trailing line endings, replacing invalid UTF-8.
 type Writer struct {
 	mu   sync.Mutex
 	emit func(line string)
 	rest []byte
 }
 
-// Writer handing each line to emit
+// New returns a Writer that passes each complete line to emit.
 func New(emit func(line string)) *Writer {
 	return &Writer{emit: emit}
 }
@@ -40,10 +38,10 @@ func (w *Writer) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// Writes text, as a stream handing on pieces of text rather than bytes does
+// WriteString writes s as bytes to w.
 func (w *Writer) WriteString(s string) (int, error) { return w.Write([]byte(s)) }
 
-// Hands on what is left past the last line end as a line of its own, once the stream ended
+// Flush emits any remaining buffered bytes as a final line.
 func (w *Writer) Flush() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -53,10 +51,7 @@ func (w *Writer) Flush() {
 	}
 }
 
-// Reads the next line off the reader as text without its line end, however long the line is. A line of more than limit bytes is read
-// past to its end and comes back empty with long set, so what follows a stream of lines never stops at one and never leaves what
-// writes them waiting on a full pipe. The error is the reader's, io.EOF once the stream ended, and what stood before it with no line
-// end is the line it comes with
+// Next reads a line without its trailing newline. Lines longer than limit bytes are drained to the newline and returned as ("", true, err).
 func Next(r *bufio.Reader, limit int) (line string, long bool, err error) {
 	var read []byte
 	for {
@@ -72,7 +67,7 @@ func Next(r *bufio.Reader, limit int) (line string, long bool, err error) {
 	}
 }
 
-// Line as text, a carriage return before its end dropped
+// text converts line bytes to valid UTF-8 and strips any trailing carriage return.
 func text(line []byte) string {
 	return strings.ToValidUTF8(strings.TrimSuffix(string(line), "\r"), "�")
 }

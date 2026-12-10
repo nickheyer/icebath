@@ -22,10 +22,9 @@ const (
 	Terminal = "terminal"
 	Text     = "text"
 	Stash    = "stash"
-	// ViInsert is the context of a message box with vi keys in insert, replace or a visual mode, while a search is typed, and in normal
-	// mode while a command is half typed: the box takes esc before the session does
+	// ViInsert applies in insert, replace, visual, and search modes, and during partial normal-mode commands, taking Esc before the session.
 	ViInsert = "viinsert"
-	// ViNormal is the context of a message box with vi keys in normal mode with nothing half typed
+	// ViNormal applies in normal mode when no command is partially entered.
 	ViNormal = "vinormal"
 )
 
@@ -53,8 +52,7 @@ var ContextDocs = map[string]string{
 	ViNormal: "vi normal mode",
 }
 
-// QuitID and SuspendID identify window actions that cards request by id. QuitID quits icebath. SuspendID suspends icebath to the
-// shell: the window gives the terminal back until fg resumes icebath.
+// QuitID and SuspendID identify global window actions.
 const (
 	QuitID    = "quit"
 	SuspendID = "suspend"
@@ -74,8 +72,7 @@ var registry = func() []Action {
 		overlay(act("palette", Global, "commands", "Search and run any command", "ctrl+g")),
 		overlay(act(QuitID, Global, "quit", "Quit icebath", "ctrl+q")),
 		overlay(act("interrupt", Global, "interrupt", "Copy the selection, or stop the reply. Press twice to quit", "ctrl+c")),
-		// Suspend has no default key because ctrl+z undoes text wherever the user types. The user reaches it with a key after the leader
-		// (leader.go).
+		// Suspend has no default key because ctrl+z is bound to text.undo; access it via the leader key.
 		overlay(act(SuspendID, Global, "suspend", "Suspend icebath. Run fg in the shell to resume")),
 		act("tabs.join", Global, "merge into tab", "Merge the focused window into the next window as a tab"),
 		act("tabs.split", Global, "split tab out", "Move the current tab into its own window"),
@@ -83,11 +80,10 @@ var registry = func() []Action {
 		act("tabs.cycle.back", Global, "previous tab", "Show the focused window's previous tab"),
 		act("workspace.new", Global, "new space", "Open a new space"),
 		act("workspace.close", Global, "close space", "Close this space and keep its sessions running"),
-		// Window keys follow the leader because a macOS terminal types a character for an alt chord.
+		// Window space shortcuts use the leader key because macOS terminals intercept alt chords for characters.
 		act("workspace.next", Global, "next space", "Show the next space"),
 		act("workspace.prev", Global, "previous space", "Show the previous space"),
-		// Every ctrl chord types something in a shell and an alt chord types a character on a Mac, so the notification keys follow the
-		// leader (leader.go)
+		// Notification shortcuts use the leader key to avoid conflicts with shell ctrl chords and macOS alt characters.
 		overlay(act("notify.tray", Global, "notifications", "Show or hide the notifications")),
 		overlay(act("notify.clear", Global, "clear notifications", "Remove every notification")),
 		overlay(act("notify.silence", Global, "silence notifications", "Turn pop-up notifications off or on")),
@@ -117,7 +113,7 @@ var registry = func() []Action {
 		act("layout.reset", Global, "reset layout", "Reset window sizes"),
 		act("layout.toggle", Global, "toggle layout", "Switch between spiral and main column layouts"),
 		act("layout.dwindle", Global, "spiral layout", "Arrange windows in a spiral of splits"),
-		act("layout.master", Global, "main column layout", "Main windows on one side, the rest stacked beside them"),
+		act("layout.master", Global, "main column layout", "Place main windows on one side and stack the rest"),
 		act("layout.main.more", Global, "more main windows", "Add a window to the main column"),
 		act("layout.main.fewer", Global, "fewer main windows", "Remove a window from the main column"),
 		act("layout.split", Global, "flip split", "Flip the split direction of the focused window"),
@@ -142,7 +138,7 @@ var registry = func() []Action {
 		act("session.collapse", Session, "collapse tool output", "Collapse every tool call and result"),
 		act("session.thinking", Session, "toggle reasoning", "Expand or collapse model reasoning"),
 
-		// No action binds a super key because the terminal emulator keeps the command key.
+		// Super chords are reserved by macOS and terminal emulators.
 		quiet(act("text.left", Text, "left", "Move the cursor left", "left", "ctrl+b")),
 		quiet(act("text.right", Text, "right", "Move the cursor right", "right", "ctrl+f")),
 		quiet(act("text.word.left", Text, "word left", "Move the cursor one word to the left", "alt+left", "alt+b")),
@@ -155,7 +151,7 @@ var registry = func() []Action {
 		quiet(act("text.delete.word.forward", Text, "delete word forward", "Delete the word after the cursor", "ctrl+delete", "alt+d")),
 		quiet(act("text.delete.line.before", Text, "delete to start", "Delete from the cursor to the start of the line", "ctrl+u")),
 		quiet(act("text.delete.line.after", Text, "delete to end", "Delete from the cursor to the end of the line", "ctrl+k")),
-		// Every terminal sends ctrl+j. A terminal without enhanced key reporting sends shift+enter as enter.
+		// Every terminal sends ctrl+j; terminals without enhanced key reporting send shift+enter as enter.
 		quiet(act("text.newline", Text, "newline", "Insert a line break", "ctrl+j", "shift+enter", "alt+enter", "ctrl+enter")),
 		quiet(act("text.undo", Text, "undo", "Undo the last edit", "ctrl+z", "ctrl+_")),
 		quiet(act("text.redo", Text, "redo", "Redo the last undone edit", "ctrl+y")),
@@ -166,11 +162,11 @@ var registry = func() []Action {
 		quiet(act("text.select.word.right", Text, "select word right", "Extend the selection one word to the right", "ctrl+shift+right")),
 		quiet(act("text.select.up", Text, "select up", "Extend the selection one line up", "shift+up")),
 		quiet(act("text.select.down", Text, "select down", "Extend the selection one line down", "shift+down")),
-		// The terminal emulator copies and pastes. Linux and Windows emulators pass ctrl+v to the app.
+		// Terminal emulators handle clipboard copy/paste; Linux and Windows pass ctrl+v to the app.
 		quiet(act("text.copy", Text, "copy", "Copy the selection to the clipboard")),
 		quiet(act("text.paste", Text, "paste", "Paste the clipboard at the cursor", "ctrl+v")),
 
-		// With vi keys on, a message box puts one of these contexts first while its keys have a vi meaning (cards.Composer.ViContext)
+		// When vi keys are enabled, the composer activates ViInsert or ViNormal ahead of Session.
 		quiet(act("vi.escape", ViInsert, "normal mode", "Leave insert mode, or drop a half-typed command", "esc")),
 		quiet(act("vi.redo", ViNormal, "redo", "Redo the last undone edit", "ctrl+r")),
 
@@ -191,7 +187,7 @@ var registry = func() []Action {
 		quiet(act("search.prev", Search, "previous", "Move to the previous match or row", "up", "ctrl+p")),
 
 		act("confirm.yes", Confirm, "yes", "Confirm", "y"),
-		// A question's two buttons show y and n, and esc cancels too.
+		// Confirm dialogs show y/n buttons and also accept Esc.
 		act("confirm.no", Confirm, "cancel", "Cancel", "n", "esc"),
 
 		act("edit.apply", Edit, "apply", "Save the cell", "enter"),
@@ -240,7 +236,7 @@ var registry = func() []Action {
 		quiet(act("view.open", View, "open", "Expand or collapse the item at the cursor", "enter")),
 		act("view.leave", View, "exit read mode", "Go back to typing", "esc", "q", "i"),
 
-		// Terminal emulators claim ctrl+shift chords, so these keys follow the leader.
+		// Terminal shortcuts use the leader key because terminal emulators intercept ctrl+shift chords.
 		act("terminal.copy", Terminal, "copy", "Copy the selection, or the whole screen if nothing is selected"),
 		act("terminal.paste", Terminal, "paste", "Paste into the shell"),
 		act("terminal.search", Terminal, "search", "Search the screen and scrollback"),

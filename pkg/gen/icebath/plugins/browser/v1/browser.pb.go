@@ -21,8 +21,7 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// InstalledRequest has no profile field: the installed list describes the server's computer, does not depend on any profile's settings,
-// and is the same for every terminal.
+// Empty request because installed browsers describe the server host rather than a specific profile.
 type InstalledRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -59,12 +58,12 @@ func (*InstalledRequest) Descriptor() ([]byte, []int) {
 	return file_icebath_plugins_browser_v1_browser_proto_rawDescGZIP(), []int{0}
 }
 
-// A browser installed on this computer
+// Browser binary detected on the host machine.
 type Program struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Title string                 `protobuf:"bytes,1,opt,name=title,proto3" json:"title,omitempty"`
 	Path  string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
-	// Name CloseProfile takes for it, such as chrome or brave
+	// Identifier accepted by CloseProfile (for example, "chrome" or "brave").
 	Key           string `protobuf:"bytes,3,opt,name=key,proto3" json:"key,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -121,14 +120,14 @@ func (x *Program) GetKey() string {
 	return ""
 }
 
-// A profile of your own browser
+// Profile directory within a local browser installation.
 type OwnProfile struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Folder of the profile inside the browser's data, such as Default or Profile 2
+	// Directory name inside the browser data folder (for example, "Default" or "Profile 2").
 	Folder string `protobuf:"bytes,1,opt,name=folder,proto3" json:"folder,omitempty"`
-	// Name the browser shows for it
+	// Display name shown by the browser.
 	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	// The one the browser used last
+	// True if this profile was used most recently.
 	Last          bool `protobuf:"varint,3,opt,name=last,proto3" json:"last,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -188,7 +187,7 @@ func (x *OwnProfile) GetLast() bool {
 type InstalledResponse struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Programs []*Program             `protobuf:"bytes,1,rep,name=programs,proto3" json:"programs,omitempty"`
-	// Title of the default browser, empty when it is none icebath knows
+	// Display name of the default browser; empty if unrecognized.
 	Browser       string        `protobuf:"bytes,2,opt,name=browser,proto3" json:"browser,omitempty"`
 	Profiles      []*OwnProfile `protobuf:"bytes,3,rep,name=profiles,proto3" json:"profiles,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -290,27 +289,27 @@ func (x *ServicesRequest) GetProfile() string {
 	return ""
 }
 
-// One place pages can open
+// Available browser execution backend.
 type Service struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Value of browser.cloud_provider that picks it
+	// Provider identifier assigned to browser.cloud_provider.
 	Name  string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	About string `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
-	// How it stands in the state words, such as Ready or Needs an API key
+	// Human-readable readiness label (for example, "Ready" or "Needs an API key").
 	State string `protobuf:"bytes,4,opt,name=state,proto3" json:"state,omitempty"`
 	Ready bool   `protobuf:"varint,5,opt,name=ready,proto3" json:"ready,omitempty"`
-	// Key of the section of its own settings, empty when it has none
+	// Configuration section key for this provider; empty if none exists.
 	Section string `protobuf:"bytes,6,opt,name=section,proto3" json:"section,omitempty"`
-	// Pages open there now
+	// True if this backend is currently active.
 	Chosen bool `protobuf:"varint,7,opt,name=chosen,proto3" json:"chosen,omitempty"`
-	// Settings that keep its keys outside its own section, such as the key of an account it shares
+	// Additional config keys outside the provider's section, such as shared account credentials.
 	Keys []string `protobuf:"bytes,8,rep,name=keys,proto3" json:"keys,omitempty"`
-	// Heading it is listed under: this computer, the cloud services, or the browsers that bring tools of their own
+	// Display group ("this computer", cloud services, or external tool-bringing browsers).
 	Group string `protobuf:"bytes,9,opt,name=group,proto3" json:"group,omitempty"`
-	// Address a user watches its browser at, empty when it shows none
+	// Live viewer URL for inspecting the remote browser; empty if unavailable.
 	Watch string `protobuf:"bytes,10,opt,name=watch,proto3" json:"watch,omitempty"`
-	// What a user pays for its browsers, whole sentences, empty when it says nothing
+	// Pricing summary sentences; empty if none.
 	Cost          string `protobuf:"bytes,11,opt,name=cost,proto3" json:"cost,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -426,7 +425,7 @@ func (x *Service) GetCost() string {
 type ServicesResponse struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Services []*Service             `protobuf:"bytes,1,rep,name=services,proto3" json:"services,omitempty"`
-	// Value of browser.cloud_provider kept, empty while none was chosen and the keys decide
+	// Configured browser.cloud_provider value; empty when auto-selected from credentials.
 	Chosen        string `protobuf:"bytes,2,opt,name=chosen,proto3" json:"chosen,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -478,7 +477,7 @@ func (x *ServicesResponse) GetChosen() string {
 
 type StatusRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile asked about, the one in use when empty
+	// Profile name; defaults to the active profile when empty.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -524,9 +523,9 @@ func (x *StatusRequest) GetProfile() string {
 type StatusResponse struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	Connected bool                   `protobuf:"varint,1,opt,name=connected,proto3" json:"connected,omitempty"`
-	// Endpoint attached, its credentials masked
+	// Attached endpoint URL with credentials redacted.
 	Url string `protobuf:"bytes,2,opt,name=url,proto3" json:"url,omitempty"`
-	// Environment variable that names the endpoint over the settings, empty when none does
+	// Environment variable overriding the configured endpoint; empty if unset.
 	Variable      string `protobuf:"bytes,3,opt,name=variable,proto3" json:"variable,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -586,7 +585,7 @@ func (x *StatusResponse) GetVariable() string {
 type ConnectRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Address of the browser, the default local debugging port when empty
+	// Browser debugging address; defaults to the local debugging port when empty.
 	Url           string `protobuf:"bytes,2,opt,name=url,proto3" json:"url,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -636,7 +635,7 @@ func (x *ConnectRequest) GetUrl() string {
 	return ""
 }
 
-// One step of a connect, or its outcome
+// Connection progress update or final result.
 type ConnectEvent struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to Event:
@@ -722,7 +721,7 @@ func (*ConnectEvent_Connected) isConnectEvent_Event() {}
 type Progress struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Message string                 `protobuf:"bytes,1,opt,name=message,proto3" json:"message,omitempty"`
-	// info or error
+	// Log severity ("info" or "error").
 	Level         string `protobuf:"bytes,2,opt,name=level,proto3" json:"level,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -774,11 +773,11 @@ func (x *Progress) GetLevel() string {
 
 type Connected struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Whether the browser tools are attached now
+	// True if browser tools are now attached.
 	Connected bool `protobuf:"varint,1,opt,name=connected,proto3" json:"connected,omitempty"`
-	// Endpoint attached, or the one that was tried
+	// Attached or attempted endpoint URL.
 	Url string `protobuf:"bytes,2,opt,name=url,proto3" json:"url,omitempty"`
-	// What happened, in one or two sentences
+	// Summary of the connection outcome.
 	Note          string `protobuf:"bytes,3,opt,name=note,proto3" json:"note,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -881,9 +880,9 @@ func (x *DisconnectRequest) GetProfile() string {
 
 type DisconnectResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What happened, in one or two sentences
+	// Summary of the disconnect outcome.
 	Note string `protobuf:"bytes,1,opt,name=note,proto3" json:"note,omitempty"`
-	// Still attached to the endpoint a variable of the environment names
+	// True if still attached because an environment variable overrides the setting.
 	Held          bool `protobuf:"varint,2,opt,name=held,proto3" json:"held,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -936,7 +935,7 @@ func (x *DisconnectResponse) GetHeld() bool {
 type CloseProfileRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Browser whose profile is closed: chrome, chromium, brave, brave-origin or edge. The default one when empty
+	// Target browser key (chrome, chromium, brave, brave-origin, or edge); defaults to the system default browser when empty.
 	Browser       string `protobuf:"bytes,2,opt,name=browser,proto3" json:"browser,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

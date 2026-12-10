@@ -23,7 +23,7 @@ func hubSkill(m hub.Meta, installed map[string]bool) *skillsv1.HubSkill {
 		Tags: m.Tags, Details: hub.Details(m.Extra), Installed: installed[m.Identifier], Category: m.Category()}
 }
 
-// Sends each line of an operation as a message of its stream, the first failure to send kept
+// Streams operation output lines to the client, recording the first send error.
 func lines[R any](stream interface{ Send(R) error }, wrap func(*skillsv1.Line) R, failed *error) hub.Say {
 	return func(l hub.Line) {
 		if *failed == nil {
@@ -127,7 +127,7 @@ func (s *service) Stage(ctx context.Context, request *skillsv1.StageRequest, str
 		return err
 	}
 	if request.GetIdentifier() == "" {
-		return connect.NewError(connect.CodeInvalidArgument, "Name the skill to install.")
+		return connect.NewError(connect.CodeInvalidArgument, "Provide a skill name or identifier to install.")
 	}
 	var sent error
 	say := lines(stream, func(l *skillsv1.Line) *skillsv1.StageResponse { return &skillsv1.StageResponse{Line: l} }, &sent)
@@ -286,7 +286,7 @@ func (s *service) Tap(ctx context.Context, request *skillsv1.TapRequest) (*skill
 		return nil, err
 	}
 	if request.GetRepo() == "" {
-		return nil, connect.NewError(connect.CodeInvalidArgument, "Name the GitHub repository, as owner/repo.")
+		return nil, connect.NewError(connect.CodeInvalidArgument, "Specify the GitHub repository as owner/repo.")
 	}
 	changed, err := s.hub.Tap(ctx, scope, request.GetRepo(), request.GetPath(), request.GetRemove())
 	if err != nil {
@@ -309,17 +309,17 @@ func (s *service) Trust(ctx context.Context, request *skillsv1.TrustRequest) (*s
 			response.Said = strings.TrimSpace(response.Said + " " + l.GetText())
 		}
 	case request.GetUntrust() && result.Changed:
-		response.Said = result.Root + " is no longer trusted. Its skills no longer load."
+		response.Said = "Untrusted " + result.Root + ". Project skills in this folder will not load."
 	case request.GetUntrust():
-		response.Said = "You had not trusted " + result.Root + ", so nothing changed."
+		response.Said = result.Root + " was not trusted, so nothing changed."
 	case !result.Changed:
-		response.Said = "You trust " + result.Root + " already."
+		response.Said = result.Root + " is already trusted."
 	case result.Skills == 0:
-		response.Said = "Trusted " + result.Root + ". It keeps no skills of its own yet."
+		response.Said = "Trusted " + result.Root + ". It has no project skills yet."
 	case result.Skills == 1:
-		response.Said = "Trusted " + result.Root + ". Its skill loads in sessions working in it."
+		response.Said = "Trusted " + result.Root + ". Its project skill will load in sessions for this directory."
 	default:
-		response.Said = "Trusted " + result.Root + ". Its " + strs.Count(result.Skills, "skill") + " load in sessions working in it."
+		response.Said = "Trusted " + result.Root + ". Its " + strs.Count(result.Skills, "project skill") + " will load in sessions for this directory."
 	}
 	return response, nil
 }

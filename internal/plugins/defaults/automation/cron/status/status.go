@@ -22,13 +22,12 @@ func Register(registry *status.Registry, scheduler *server.Scheduler) {
 	registry.Register(report{scheduler: scheduler})
 }
 
-// Sections reports the profile's scheduled jobs: at every depth, how many are on and how many failed last time. The full report adds each
-// job's schedule, next run and last result
+// Sections reports scheduled job counts, failures, incidents, and active provider delays.
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	cfg := ask.Config
 	jobs, err := r.scheduler.List(cfg)
 	if err != nil {
-		return []status.Section{{Name: status.Automation, Rows: []status.Row{{Label: "Scheduled jobs", Value: "Can't be read", Mark: status.Bad,
+		return []status.Section{{Name: status.Automation, Rows: []status.Row{{Label: "Scheduled jobs", Value: "Unreadable", Mark: status.Bad,
 			Notes: []string{strs.Full(err.Error())}}}}}
 	}
 	on, failing := 0, 0
@@ -53,7 +52,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		row.Value += ", " + strs.Agreeing(len(open), "incident", "is", "are") + " open"
 		row.Mark = status.Warn
 	}
-	// Providers whose limit holds jobs back until it lifts
+	// Active provider rate-limit delays.
 	holds := r.scheduler.Holds(cfg).Active(time.Now())
 	if len(holds) > 0 {
 		row.Value += ", " + strs.Agreeing(len(holds), "provider", "is", "are") + " delaying jobs"
@@ -102,23 +101,23 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 			}
 			if job.LastDeliveryError != "" {
 				last.Mark = status.Warn
-				last.Notes = append(last.Notes, "Not delivered: "+strs.Full(job.LastDeliveryError))
+				last.Notes = append(last.Notes, "Delivery failed: "+strs.Full(job.LastDeliveryError))
 			}
 			item.Rows = append(item.Rows, last)
 		}
 		if job.Deliver != "" {
 			item.Rows = append(item.Rows, status.Row{Label: "Delivers to", Value: job.Deliver})
 		}
-		// Pinned while it names its own model, which it runs on whatever the main model becomes, with no fallback
+		// Pinned jobs use their configured model without fallback.
 		if pausing.Pinned(job.Provider, job.Model) {
 			pinned := strs.Filled(job.Model, job.Provider)
 			if job.Model != "" && job.Provider != "" {
 				pinned = job.Model + " on " + job.Provider
 			}
-			pin := status.Row{Label: "Pinned to", Value: pinned, Notes: []string{"It never falls back to other models."}}
+			pin := status.Row{Label: "Pinned to", Value: pinned, Notes: []string{"Fallback models are disabled for pinned jobs."}}
 			if !r.scheduler.PinnedHere(cfg, job) {
 				pin.Mark = status.Bad
-				pin.Notes = append(pin.Notes, "The profile no longer has "+job.Provider+", so its runs fail.")
+				pin.Notes = append(pin.Notes, "Profile no longer configures "+job.Provider+", so runs will fail.")
 			}
 			item.Rows = append(item.Rows, pin)
 		}
@@ -127,19 +126,18 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	rows := []status.Row{row, r.faulted(r.clock(cfg))}
 	for _, h := range holds {
 		rows = append(rows, status.Row{Label: "Held by " + h.Provider, Value: "until " + h.Until.Local().Format(time.DateTime), Mark: status.Warn,
-			Notes: []string{"Its " + strings.ReplaceAll(cmp.Or(h.Kind, "limit"), "_", " ") + " since " + h.Since.Local().Format(time.DateTime) +
-				". /cron lift " + h.Provider + " lifts it."}})
+			Notes: []string{strings.ReplaceAll(cmp.Or(h.Kind, "limit"), "_", " ") + " active since " + h.Since.Local().Format(time.DateTime) +
+				". Run /cron lift " + h.Provider + " to lift."}})
 	}
 	return []status.Section{{Name: status.Automation, Rows: rows}}
 }
 
-// What decides when the jobs of the profile run: this icebath's own clock, or an outside scheduler with the fires it claimed and the runs it
-// let pass unfired, or why the scheduler the setting names does not decide
+// clock builds the status row for the active job scheduler (built-in or external).
 func (r report) clock(cfg *config.Config) status.Row {
 	clock, why := r.scheduler.Clock(cfg)
 	row := status.Row{Label: "Scheduler", Value: clock.Title}
 	if why != "" {
-		row.Value, row.Mark = "Built in, in the place of "+cfg.GetString(cronconfig.Scheduler), status.Warn
+		row.Value, row.Mark = "Built in (fallback for "+cfg.GetString(cronconfig.Scheduler)+")", status.Warn
 		row.Notes = []string{why}
 		return row
 	}
@@ -152,18 +150,18 @@ func (r report) clock(cfg *config.Config) status.Row {
 	}
 	if missed := r.scheduler.Pulse().Unfired[cfg.Profile()]; missed > 0 {
 		row.Mark = status.Warn
-		row.Notes = append(row.Notes, "It let "+strs.Count(missed, "run")+" pass the grace unfired, which this icebath fired late.")
+		row.Notes = append(row.Notes, "Missed grace on "+strs.Count(missed, "run")+"; fired locally.")
 	}
 	return row
 }
 
-// The row of the scheduler with the last look for jobs that could not read them, until a look reads every profile's
+// faulted appends any unresolved tick read failure note to the scheduler status row.
 func (r report) faulted(row status.Row) status.Row {
 	p := r.scheduler.Pulse()
 	if p.Fault == "" {
 		return row
 	}
 	row.Mark = status.Warn
-	row.Notes = append(row.Notes, "The look for jobs due at "+p.FaultAt.Local().Format(time.DateTime)+" failed: "+strs.Lower(strs.Full(p.Fault)))
+	row.Notes = append(row.Notes, "Job check at "+p.FaultAt.Local().Format(time.DateTime)+" failed: "+strs.Lower(strs.Full(p.Fault)))
 	return row
 }

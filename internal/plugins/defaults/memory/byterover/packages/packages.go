@@ -1,4 +1,4 @@
-// Programs the ByteRover service runs: brv, the ByteRover command line, an npm package installed on the Node the package manager keeps
+// Package packages declares the brv CLI npm package for ByteRover.
 package packages
 
 import (
@@ -9,10 +9,10 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/packages"
 )
 
-// Name of the brv package, and of its program
+// Brv is the package and binary name for the ByteRover CLI.
 const Brv = "brv"
 
-// Package of the npm registry brv comes from
+// npm package name in the registry.
 const npmName = "byterover-cli"
 
 //go:embed lock.json
@@ -22,10 +22,10 @@ func Register(registry *packages.Registry) {
 	registry.Register(packages.Declared{Tools: []packages.Package{brv(packages.Pins(lock)[Brv])}})
 }
 
-// brv installed by the managed npm from its checked tarball, the packages it needs fetched from the npm registry
+// brv defines the managed npm package specification for the ByteRover CLI.
 func brv(pin packages.Pin) packages.Package {
 	return packages.Package{
-		Name: Brv, About: "Keeps the ByteRover knowledge tree", Feature: "Memory", Pin: pin, Optional: true, Deps: []string{packages.NPM}, Nested: true,
+		Name: Brv, About: "Manages the ByteRover knowledge tree", Feature: "Memory", Pin: pin, Optional: true, Deps: []string{packages.NPM}, Nested: true,
 		NoProbe: true,
 		Binary:  map[string]string{"posix": "bin/brv", "win32": "brv.cmd"},
 		URLs: func(version, _ string) ([]string, error) {

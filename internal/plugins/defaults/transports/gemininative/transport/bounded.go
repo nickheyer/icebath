@@ -16,11 +16,10 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/transport"
 )
 
-// Field a generateContent request caps its output in
+// fieldMaxOutput is the generateContent path that caps output tokens.
 const fieldMaxOutput = "generationConfig.maxOutputTokens"
 
-// Bounds reports whether the attempt can go again with its output held to the cap: an attempt of this wire's API whose request does not
-// ask the model to think, which the API lets past the cap
+// Bounds reports whether the recorded request can be retried with maxOutputTokens set (excluded when thinking is active).
 func (c *client) Bounds(sent *provider.Sent, cap int) bool {
 	if sent == nil || sent.Mode != c.route.Mode || cap < 1 {
 		return false
@@ -33,9 +32,7 @@ func (c *client) Bounds(sent *provider.Sent, cap int) bool {
 	return ok && !thinks(request)
 }
 
-// Replay sends the attempt again as it went, to the method of the API that answers whole and with its output held to the cap, and reads the
-// answer as one event of a stream is read. A refusal teaches what it says of the model and is returned as it is, never sent again.
-// ErrUnbounded for a model whose provider refused the cap field
+// Replay resends the recorded request to the non-streaming generateContent endpoint with maxOutputTokens set to cap. Returns ErrUnbounded if thinking is active or the field was refused.
 func (c *client) Replay(ctx context.Context, sent *provider.Sent, cap int) (*provider.Response, error) {
 	body, ok := asSent(sent.Body)
 	if !ok {
@@ -68,8 +65,7 @@ func (c *client) Replay(ctx context.Context, sent *provider.Sent, cap int) (*pro
 	return response, nil
 }
 
-// resend sends the bounded body once to where the attempt went, with the headers it carried, the credential the route holds now and the
-// headers that keep it out of the kind's response cache, and reads the answer
+// resend sends the capped request once using recorded headers, fresh credentials, and cache-bypass headers.
 func (c *client) resend(ctx context.Context, sent *provider.Sent, body, request map[string]any, asked *provider.Request,
 	known *transport.Model) (*provider.Response, error) {
 	built, err := c.r.builder.Build(ctx, c.route, asked, known)
@@ -81,7 +77,7 @@ func (c *client) resend(ctx context.Context, sent *provider.Sent, body, request 
 	refused.Sent = request
 	payload, err := json.Marshal(body)
 	if err != nil {
-		return nil, fmt.Errorf("The request to Gemini could not be built: %w", err)
+		return nil, fmt.Errorf("failed to build Gemini request: %w", err)
 	}
 	payload = transport.Resent(sent.Body, payload)
 	fresh, err := c.header(ctx, asked, built)
@@ -131,9 +127,7 @@ func (c *client) resend(ctx context.Context, sent *provider.Sent, body, request 
 	return c.answered(p, refused, event, response)
 }
 
-// answered returns the reply of a whole generateContent answer, read as the one event of a stream: the safety filter's block of the prompt,
-// or the reply with the answer's id, who served it, the model that served it and the tier it went at. An answer the cap ended before it
-// named an end ends there with the usage it reports
+// answered converts a non-streaming generateContent response into a provider.Response.
 func (c *client) answered(p *prepared, refused transport.Refused, event map[string]any, response *http.Response) (*provider.Response, error) {
 	pieces, err := translate(event, p.model, newSlots())
 	if err != nil {
@@ -174,8 +168,7 @@ func (c *client) answered(p *prepared, refused transport.Refused, event map[stri
 	return reply, nil
 }
 
-// generate returns the generateContent request of a recorded body: the body itself, or the request a Code Assist envelope holds. false for
-// an envelope that holds none
+// generate extracts the inner generateContent request from body.
 func (c *client) generate(body map[string]any) (map[string]any, bool) {
 	if c.assist == nil {
 		return body, true
@@ -184,8 +177,7 @@ func (c *client) generate(body map[string]any) (map[string]any, bool) {
 	return request, ok
 }
 
-// thinks reports whether the generateContent request asks the model to think: a thinking config that names a level, or any budget but 0,
-// which leaves thinking at the model's own default when it names none
+// thinks reports whether the generateContent request enables thinking.
 func thinks(request map[string]any) bool {
 	generation, _ := request["generationConfig"].(map[string]any)
 	config, ok := generation["thinkingConfig"].(map[string]any)
@@ -196,8 +188,7 @@ func thinks(request map[string]any) bool {
 	return level != "" || fmt.Sprint(config["thinkingBudget"]) != "0"
 }
 
-// sentAddress returns where the attempt goes again: the address it went to, at the method that answers whole for one that streamed, else
-// that method of the model at the route's address
+// sentAddress returns the non-streaming generateContent URL for a replay.
 func (c *client) sentAddress(went, model string) string {
 	address, _, _ := strings.Cut(went, "?")
 	if streamed, ok := strings.CutSuffix(address, ":streamGenerateContent"); ok {
@@ -212,8 +203,7 @@ func (c *client) sentAddress(went, model string) string {
 	return c.base + "/models/" + model + ":generateContent"
 }
 
-// asSent decodes the body of a recorded attempt with each number kept as written, so it goes again as it went. false for a body that is
-// no JSON object
+// asSent decodes a recorded JSON object body while preserving numeric literals.
 func asSent(data []byte) (map[string]any, bool) {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.UseNumber()
@@ -224,22 +214,19 @@ func asSent(data []byte) (map[string]any, bool) {
 	return body, true
 }
 
-// sentModel returns the model a recorded attempt asked, as transport.Registry.Replay reads it: the body's model, which a Code Assist
-// envelope names, else the model of the route it went on
+// sentModel returns the model from the recorded request body or falls back to the route model.
 func sentModel(sent *provider.Sent, body map[string]any, route provider.Route) string {
 	model, _ := body["model"].(string)
 	return cmp.Or(strings.TrimSpace(model), sent.Route.Model, route.Model)
 }
 
-// capHeld reports whether the facts let a request carry its output cap in the field: no refusal of the field, or one that sends its value
-// under another field
+// capHeld reports whether the model accepts maxOutputTokens directly or via a rename remedy.
 func capHeld(facts provider.Facts, field string) bool {
 	remedy, refused := facts.Remedy(field)
 	return !refused || remedy.Kind == provider.RemedyRename
 }
 
-// resentHeader returns the headers an attempt goes again with: those it carried as the record keeps them, and those the record withholds,
-// such as its credential and a header whose name says it holds a secret, as the wire gives them now
+// resentHeader merges recorded headers with fresh credentials and redacted secret headers.
 func resentHeader(carried, fresh http.Header) http.Header {
 	header := carried.Clone()
 	if header == nil {

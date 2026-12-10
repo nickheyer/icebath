@@ -33,7 +33,7 @@ func (s *service) Mount(services *connect.Server) {
 	monitoringv1connect.RegisterMonitoringServiceHandler(services, s)
 }
 
-// Serves /metrics beside the services, asking no password of the server: who may read it is as the settings of monitoring say
+// Routes exposes /metrics using monitoring's own access-control settings.
 func (s *service) Routes(mux *http.ServeMux, _ func(http.Handler) http.Handler) {
 	mux.HandleFunc(monitoring.ScrapePath, s.monitoring.Serve)
 }
@@ -93,7 +93,7 @@ func (s *service) Overview(ctx context.Context, _ *monitoringv1.OverviewRequest)
 	return response, nil
 }
 
-// Whether the settings send the signal: the measures, the events and warnings as log records, the events as spans
+// sentBy reports whether signal is enabled in plan.
 func sentBy(plan monitoring.Plan, signal string) bool {
 	switch signal {
 	case monitoring.SignalMetrics:
@@ -121,7 +121,7 @@ func (s *service) Measures(ctx context.Context, request *monitoringv1.MeasuresRe
 	return response, nil
 }
 
-// Labels as the windows read them: each value here and as it leaves this computer
+// labels converts internal Pairs into proto Labels with local and exported values.
 func (s *service) labels(pairs []monitoring.Pair) []*monitoringv1.Label {
 	out := make([]*monitoringv1.Label, 0, len(pairs))
 	for _, pair := range pairs {
@@ -155,7 +155,7 @@ func (s *service) Test(ctx context.Context, _ *monitoringv1.TestRequest) (*monit
 func (s *service) Token(context.Context, *monitoringv1.TokenRequest) (*monitoringv1.TokenResponse, error) {
 	token, err := s.monitoring.Token()
 	if err != nil {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, "The /metrics token could not be saved: "+err.Error()+".")
+		return nil, connect.NewError(connect.CodeFailedPrecondition, "Failed to save /metrics token: "+err.Error()+".")
 	}
 	return &monitoringv1.TokenResponse{Token: token, Variable: monitoringconfig.TokenVariable}, nil
 }

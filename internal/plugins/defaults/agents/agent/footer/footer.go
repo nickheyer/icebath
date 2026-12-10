@@ -1,5 +1,4 @@
-// The footer a turn's reply ends with when edits of files the model tried failed and were never made good, so the user sees that files
-// they may believe changed did not
+// Package footer tracks unresolved file-edit failures within a turn and renders a summary footer.
 package footer
 
 import (
@@ -15,33 +14,31 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// What a file was on disk: its version (fsx.Version), which its time, size, file and time of change make. A file changed again within the
-// same tick of its clock may keep it, which leaves its failure in the footer: the user is told of an edit that may have been made good,
-// never left unaware of one that was not
+// Stat captures a file's disk version (fsx.Version) to detect out-of-band modifications.
+// Same-tick modifications retain the failure in the footer rather than silently dropping an unresolved error.
 type Stat struct {
 	Version string
 }
 
-// The first failure of an edit of one file in a turn
+// Failure records the first edit failure for a file within a turn.
 type Failure struct {
-	// Tool that failed, such as write_file or patch
+	// Tool that failed (e.g., write_file or patch).
 	Tool string
-	// First line of its error, for the footer
+	// First-line error summary shown in the footer.
 	Preview string
-	// The file as the record knows it whatever the call wrote: its path resolved and cleaned, case folded where the system folds it
+	// Normalized file path used to match subsequent edits.
 	Identity string
-	// What the file was on disk when the edit failed, nil for a file that was not there
+	// Disk version when the edit failed, or nil if the file did not exist.
 	Stat *Stat
 }
 
-// Failed edits of one turn, by the path as the model wrote it, in the order they first failed: the first failure of each kept until a
-// later success on the same file clears it
+// Record stores failed file edits within a turn in first-failure order until cleared by a later success.
 type Record struct {
 	order  []string
 	byPath map[string]Failure
 }
 
-// Keeps the failure of an edit of the path, unless one of it is kept already
+// Failed records an edit failure for path unless path already has an earlier failure.
 func (r *Record) Failed(path string, failure Failure) {
 	if r.byPath == nil {
 		r.byPath = map[string]Failure{}
@@ -53,7 +50,7 @@ func (r *Record) Failed(path string, failure Failure) {
 	r.byPath[path] = failure
 }
 
-// Clears the failures of the files an edit made good, by their identities
+// Landed removes failures with a normalized identity matching any entry in identities.
 func (r *Record) Landed(identities []string) {
 	r.order = slices.DeleteFunc(r.order, func(path string) bool {
 		if slices.Contains(identities, r.byPath[path].Identity) {
@@ -64,20 +61,19 @@ func (r *Record) Landed(identities []string) {
 	})
 }
 
-// Failed edits kept
+// Len returns the number of recorded failed edits.
 func (r *Record) Len() int { return len(r.order) }
 
-// The paths of the failed edits, in the order they first failed
+// Paths returns failed file paths in first-failure order.
 func (r *Record) Paths() []string { return slices.Clone(r.order) }
 
-// Failure kept for the path
+// Get returns the recorded failure for path.
 func (r *Record) Get(path string) (Failure, bool) {
 	failure, ok := r.byPath[path]
 	return failure, ok
 }
 
-// The failures whose file is on disk as it was when its edit failed: a file changed since was made good another way, such as by a
-// command, and leaves the footer. Stat reads a file as it is now, nil for one that is not there
+// Still returns a Record containing only failures for files that remain unchanged on disk relative to stat.
 func (r *Record) Still(stat func(identity string) *Stat) *Record {
 	out := &Record{}
 	for _, path := range r.order {
@@ -89,7 +85,7 @@ func (r *Record) Still(stat func(identity string) *Stat) *Record {
 	return out
 }
 
-// Whether two looks at a file saw it as one: both found it the same, or neither found it
+// same reports whether two Stat snapshots match (or are both nil).
 func same(a, b *Stat) bool {
 	if a == nil || b == nil {
 		return a == nil && b == nil
@@ -97,7 +93,7 @@ func same(a, b *Stat) bool {
 	return *a == *b
 }
 
-// What the file at the path is on disk now, nil when it is not there
+// StatOf returns the current Stat for path, or nil if the file does not exist.
 func StatOf(path string) *Stat {
 	version := fsx.Version(path)
 	if version == "" {
@@ -106,8 +102,7 @@ func StatOf(path string) *Stat {
 	return &Stat{Version: version}
 }
 
-// One file however a call wrote it: the path with ~ for the home folder, made whole against the folder the call worked in, cleaned, and
-// case folded on the systems whose file names fold
+// Identity normalizes path against folder and home, folding case on case-insensitive operating systems.
 func Identity(path, folder, home string) string {
 	switch {
 	case path == "~":
@@ -124,8 +119,7 @@ func Identity(path, folder, home string) string {
 	return path
 }
 
-// Preview returns one complete line of a failed result for the footer: the error a JSON result gives, otherwise its text, with its spaces
-// folded.
+// Preview extracts a single-line error summary from a tool result string or JSON payload.
 func Preview(result string) string {
 	text := result
 	if trimmed := strings.TrimSpace(result); strings.HasPrefix(trimmed, "{") {
@@ -141,11 +135,10 @@ func Preview(result string) string {
 	return strings.Join(strings.Fields(text), " ")
 }
 
-// A path in text that a chat app could take for a file to send: a Unix, home or Windows path to a file with an extension, not already in
-// code or part of an address
+// barePath matches unquoted filesystem paths with extensions that chat clients might auto-attach.
 var barePath = regexp2.MustCompile(`(?<![/:\p{L}\p{N}_.` + "`" + `])(?:~/|/|[A-Za-z]:[/\\])(?:[\p{L}\p{N}_.\-]+[/\\])*[\p{L}\p{N}_.\-]+\.[\p{L}\p{N}_]+`)
 
-// The text with every bare path in it as code, so a chat app never attaches the file a footer names
+// Neutral wraps bare file paths in backticks so chat apps do not auto-attach them.
 func Neutral(text string) string {
 	if text == "" {
 		return text
@@ -157,8 +150,7 @@ func Neutral(text string) string {
 	return out
 }
 
-// Text returns the failed-edit footer in alpha's words: how many failed despite any wording above, then every file with its tool and full
-// error. It is empty when none failed.
+// Text formats the unresolved failed-edit footer, or returns "" if empty.
 func Text(failed *Record) string {
 	if failed == nil || failed.Len() == 0 {
 		return ""
@@ -175,7 +167,7 @@ func Text(failed *Record) string {
 		if preview == "" {
 			preview = "failed"
 		}
-		lines = append(lines, fmt.Sprintf("  • `%s` — [%s] %s", path, tool, preview))
+		lines = append(lines, fmt.Sprintf("  • `%s`: [%s] %s", path, tool, preview))
 	}
 	return Neutral(strings.Join(lines, "\n"))
 }

@@ -5,14 +5,14 @@ import (
 	"testing"
 )
 
-// Incoming webhook addresses of the issue: Slack, Discord and a Teams connector
+// Sample incoming webhook URLs (Slack, Discord, Teams connector).
 var (
 	urlSlackHook   = "https://hooks.slack.com/services/T00000000/B00000000/" + strings.Repeat("X", 24)
 	urlDiscordHook = "https://discord.com/api/webhooks/1234567890123456789/AbCdEf-GhIjKlMnOpQrStUvWxYz0123456789"
 	urlTeamsHook   = "https://acme.webhook.office.com/webhookb2/abc-def@ghi/IncomingWebhook/0123456789abcdef/aaaa-bbbb"
 )
 
-// The secret of a Teams workflow and of a Slack trigger, and the addresses that carry them
+// Teams workflow, Power Platform, and Slack trigger webhook URLs and secrets.
 const (
 	urlWorkflowSig   = "Xq9vT2mK8pL4rN6sW0yZ3aB5cD7eF1gH9jJ2kL4mN6o"
 	urlTriggerSecret = "a1b2c3d4e5f60718293a4b5c6d7e8f90"
@@ -24,8 +24,8 @@ const (
 	urlSlackTrigger = "https://hooks.slack.com/triggers/T0123ABCD/7412589630125/" + urlTriggerSecret
 )
 
-// The address of an incoming webhook is itself the credential: its secret segment is masked in every shape a tool prints it in, with the
-// mark that keeps nothing in a file read, while the host and ids stay readable and ordinary addresses pass
+// Incoming webhook URLs mask their secret segments across default, file-read, command, and log modes
+// while preserving hosts/IDs and unrelated URLs.
 func TestURLsWebhookSecrets(t *testing.T) {
 	was := learned.Load()
 	t.Cleanup(func() { learned.Store(was) })
@@ -59,12 +59,12 @@ func TestURLsWebhookSecrets(t *testing.T) {
 		}
 		shapeKeeps(t, plain, `"`+address[:strings.Index(address, secret)])
 		if !strings.HasSuffix(strings.TrimRight(plain, " \n"), `"`) {
-			t.Errorf("the closing quote of %q went: %q", address, plain)
+			t.Errorf("closing quote of %q was dropped: %q", address, plain)
 		}
 		shapeKeeps(t, read, "redacted-secret")
 	}
 	if out := Shapes(`url: "`+urlTeamsHook+`"`, Mode{Read: true}); strings.Contains(out, urlTeamsHook) || !strings.HasSuffix(out, `"`) {
-		t.Errorf("a Teams connector in quotes gave %q", out)
+		t.Errorf("quoted Teams connector redacted as %q", out)
 	}
 	for _, text := range []string{
 		"https://prod-27.westus.logic.azure.com:443/workflows/abc/runs?api-version=2016-06-01",
@@ -94,8 +94,7 @@ func TestURLsWebhookSecrets(t *testing.T) {
 	}
 }
 
-// Slack's Workflow Builder address masks its last segment and keeps its public numeric id, equivalent spellings of a webhook host mask
-// the same, a Teams connector mask stops where the address does, and a second pass leaves every mask alone
+// Slack Workflow Builder, Slack gov/dot-port variants, Discord www, and Teams connectors mask idempotently up to URL boundaries.
 func TestURLsWebhookShapes(t *testing.T) {
 	const secret = "AbCdEfGhIjKlMnOpQrStUvWx"
 	builder := "https://hooks.slack.com/workflows/T01ABCDEF/A02BCDEFG/412345678901234567/" + secret
@@ -113,7 +112,7 @@ func TestURLsWebhookShapes(t *testing.T) {
 		out := Shapes(prefix+secret, Mode{})
 		shapeLeaks(t, out, secret[6:len(secret)-4])
 		if !strings.HasPrefix(out, prefix) {
-			t.Errorf("the host of %q changed: %q", prefix, out)
+			t.Errorf("host of %q was altered: %q", prefix, out)
 		}
 	}
 	connector := "https://acme.webhook.office.com/webhookb2/a1b2c3d4-e5f6@a7b8c9d0-e1f2/IncomingWebhook/" +
@@ -125,14 +124,14 @@ func TestURLsWebhookShapes(t *testing.T) {
 			out := Shapes(text, m)
 			shapeLeaks(t, out, secret[6:len(secret)-4])
 			if !strings.HasSuffix(out, suffix) {
-				t.Errorf("the text after a Teams connector in %q went: %q", text, out)
+				t.Errorf("trailing text after Teams connector in %q was altered: %q", text, out)
 			}
 			if again := Shapes(out, Mode{}); again != out {
 				t.Errorf("a second pass changed %q to %q", out, again)
 			}
 		}
 	}
-	// Repeated workflow addresses and paths stay linear: every repeat of that rule is capped
+	// Repeated Azure Logic Apps workflow URLs scan in linear time.
 	for _, text := range []string{
 		strings.Repeat("https://a.logic.azure.com/workflows/", 1400),
 		"https://a.logic.azure.com/" + strings.Repeat("workflows/", 8000),
@@ -142,8 +141,7 @@ func TestURLsWebhookShapes(t *testing.T) {
 	}
 }
 
-// The password of user:pass user info and of NAME=user:pass under a name that says it holds one is masked at a forcing boundary, the
-// user and host kept, while references, tags, digests, drives, ports, templates and samples stay as written in every mode
+// URL userinfo and NAME=user:pass pairs mask passwords under Force mode while preserving references, tags, digests, drives, and templates.
 func TestURLsUserinfoAndBasicPairs(t *testing.T) {
 	for _, c := range [][2]string{
 		{"https://user:s3cretpw@host/path", "https://user:***@host/path"},
@@ -171,8 +169,7 @@ func TestURLsUserinfoAndBasicPairs(t *testing.T) {
 	}
 }
 
-// A double quote ends a JSON string, so two strings side by side hold no user info, in the strict mode too, while a user info password
-// is still masked
+// Double quotes terminate JSON strings so adjacent JSON entries never match as userinfo, even in Mode.URLs.
 func TestURLsUserinfoStopsAtQuote(t *testing.T) {
 	for _, text := range []string{`["https://a.com","u:longpassword1@y"]`, `"https://example.com","x@y.com"`} {
 		for _, m := range []Mode{{Force: true}, {Force: true, Read: true, Secret: true}, {URLs: true}} {
@@ -182,15 +179,14 @@ func TestURLsUserinfoStopsAtQuote(t *testing.T) {
 		}
 	}
 	if text := `{"@context":"https://schema.org","@type":"Thing"}`; Shapes(text, Mode{URLs: true}) != text {
-		t.Errorf("the strict mode changed a JSON-LD context")
+		t.Errorf("Mode.URLs altered JSON-LD context")
 	}
 	for _, m := range []Mode{{Force: true}, {Force: true, Read: true, Secret: true}} {
 		shapeLeaks(t, Shapes("https://user:FakeSecret9876@host/path", m), "FakeSecret9876")
 	}
 }
 
-// A network path with no scheme, //user:pass@host/share as mount takes it, has its password masked at a forcing boundary when the //
-// starts a token, while comments, relative addresses, short notes and variable samples stay
+// Schemeless //user:pass@host network paths mask passwords under Force mode while leaving comments and templates intact.
 func TestURLsNetworkPaths(t *testing.T) {
 	for _, text := range []string{"//user:FakeSecret9876@host/share", "mount -t cifs //user:FakeSecret9876@host/share /mnt",
 		`src="//user:FakeSecret9876@host/share"`, "`//user:FakeSecret9876@host`", "[//user:FakeSecret9876@host/a, //user:FakeSecret9876@host/b]"} {
@@ -209,7 +205,7 @@ func TestURLsNetworkPaths(t *testing.T) {
 	}
 }
 
-// A parameter name is read as Python folds its case, so a long s or a sharp s that folds into a name of the parameter list makes it one
+// URL parameter names use Python Unicode case folding (matching long 'ſ' and sharp 'ß').
 func TestURLsParamNamesFoldAsPython(t *testing.T) {
 	for _, c := range [][2]string{
 		{"https://x.test/cb?%C5%BFession=Zq8vT3kP9wLm2x&view=public", "https://x.test/cb?%C5%BFession=***&view=public"},

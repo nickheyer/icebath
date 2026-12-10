@@ -15,69 +15,66 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// How the chains of a bot are kept, as the settings of its profile say
+// ChainGuard configures loop and hop limits for a bot's exchanges.
 type ChainGuard struct {
-	// The loop guard is on, which keeps them. While it is off every message goes as it is and nothing is counted
+	// Enables exchange hop counting and deduplication.
 	On bool
-	// Most messages of one exchange between bots
+	// Maximum messages permitted in a single bot-to-bot exchange.
 	Hops int
-	// A reply to the bot whose message started the turn expects an answer
+	// Whether replies back to the triggering bot expect a further reply.
 	Replies bool
-	// How long an exchange with no message in it lasts
+	// Inactivity duration after which an exchange resets.
 	Stale time.Duration
 }
 
-// How the chains of the bot of the profile of the settings are kept
+// ChainGuardOf builds a ChainGuard from profile config.
 func ChainGuardOf(cfg *config.Config) ChainGuard {
 	return ChainGuard{On: cfg.GetBool(botsconfig.LoopGuard), Hops: cfg.GetInt(botsconfig.LoopHops), Replies: cfg.GetBool(botsconfig.LoopReplies),
 		Stale: cfg.GetDuration(botsconfig.LoopPause)}
 }
 
-// What started a turn the relay hands a bot
+// ChainStart records the trigger metadata for a relay-dispatched turn.
 type ChainStart struct {
-	// FromBot for a message of a bot, of this icebath or another. Answer for what came of a message the bot sent, or for the result or the
-	// failure of a run. FromPerson for a message of a person or a job, which ends the exchange
+	// Trigger kind: FromBot (local or peer bot), Answer (delivery result/answer), or FromPerson (user or job, resets the exchange).
 	Kind string `json:"kind"`
-	// Author the run of the turn carries, which the turn names again as it sends its first message
+	// Author attached to the turn's runner invocation.
 	Author tools.Author `json:"author"`
-	// The message is marked as needing no answer
+	// True when the triggering message is marked no-reply.
 	Quiet bool `json:"quiet,omitempty"`
 }
 
-// The exchange between bots a bot is in, as its chain keeps it
+// Chain tracks the active bot-to-bot exchange state for a bot.
 type Chain struct {
-	// Message of the exchange the bot's turn runs at, 0 for a turn no bot's message started, and the last message the bot sent in it
+	// Current hop count of the turn (0 if not bot-triggered) and highest hop sent in this exchange.
 	Hops, Sent int
-	// Id of the bot whose message that needs no answer started the turn, empty when none did
+	// Author ID of the no-reply bot message that started the turn, if any.
 	Quiet string
-	// Turn whose messages count on the chain now, and the id of the bot whose message started it, empty for one an answer, a person or a
-	// job started
+	// Active turn ID and the triggering bot author ID (empty for answers, users, or jobs).
 	Turn, From string
-	// Start of the turn the relay handed the bot last, which the first message of that turn or the end of its run takes up. nil while none
-	// waits
+	// Pending ChainStart passed by the relay before the turn's first message or completion.
 	Waiting *ChainStart
-	// When that turn was handed over, and when the exchange last moved
+	// Timestamps when Waiting was queued and when the exchange last advanced.
 	Handed, Updated time.Time
 }
 
-// What one call of the message tool may send, as the chain of the bot that makes it judges
+// Admission describes which recipients a bot message call may target.
 type Admission struct {
-	// Why the whole call is refused, with nothing sent. Empty when it is not
+	// Refusal reason if the entire call is blocked.
 	Refusal string
-	// Message of the exchange the call is, shared by every recipient of the call. 0 while the chain is off or when the call is refused
+	// Hop number assigned to this call (0 if disabled or refused).
 	Hop int
-	// Why each recipient refused alone is
+	// Per-recipient refusal reasons.
 	Refused map[string]string
-	// Recipients whose message is a reply that needs no answer
+	// Recipients that should receive no-reply messages.
 	Quiet map[string]bool
-	// Digest of the message each recipient let in reserves in the chain, until Release hands it back
+	// Message digests reserved per admitted recipient until Release is called.
 	Asks map[string]string
-	// Bot whose chain judged the call, the turn it was made in, and the last message the bot sent in the exchange before it
+	// Bot profile, turn ID, and prior Sent hop count for rollback via Release.
 	Bot, Turn string
 	Prior     int
 }
 
-// Hops the messages of the call carry: the hop, and 0 for the first message of an exchange, which a message carrying none is taken for
+// Hops returns the hop count for outgoing messages, or 0 on the first hop.
 func (a Admission) Hops() int {
 	if a.Hop > 1 {
 		return a.Hop
@@ -85,21 +82,17 @@ func (a Admission) Hops() int {
 	return 0
 }
 
-// The chains of the bots, one a bot, in the file of the bots: how far the exchange between bots each is in went and what it asked in it,
-// so two bots stop messaging each other once the exchange is long enough or goes in circles. A person's or a job's message ends the
-// exchange. Kept in the file rather than in memory, so a restart never hands an exchange a fresh count
+// Chains persists per-bot exchange hop counts and duplicate-message tracking in the shared database across restarts.
 type Chains struct {
 	store *Store
 }
 
-// The chains of the bots the store keeps
+// Chains returns a handle for managing bot exchange chains in the store.
 func (s *Store) Chains() Chains {
 	return Chains{store: s}
 }
 
-// Tells the chain of the bot that the relay hands it a turn the start says began it. The start waits for the first message of that turn,
-// or for Ran once its run is over, as a person's turn may still run ahead of it. A start still waiting from the turn handed over before,
-// whose end was not told, is taken up first as one that ran. Nothing changes while the guard is off
+// Started records a pending turn start for bot until its first message or Ran arrives.
 func (c Chains) Started(ctx context.Context, bot string, start ChainStart, guard ChainGuard) error {
 	if !guard.On {
 		return nil
@@ -120,9 +113,7 @@ func (c Chains) Started(ctx context.Context, bot string, start ChainStart, guard
 	})
 }
 
-// Tells the chain of the bot that the run of the turn the relay handed it last is over: turn is the id of the turn that ran, empty when
-// none did. A start no message of that turn took up is taken up now, and dropped for a turn that never ran or that sent as a turn of
-// another author. Nothing changes while the guard is off
+// Ran finalizes a pending turn start after the run finishes, applying it if the turn ran and was not already entered.
 func (c Chains) Ran(ctx context.Context, bot, turn string, guard ChainGuard) error {
 	if !guard.On {
 		return nil
@@ -144,10 +135,7 @@ func (c Chains) Ran(ctx context.Context, bot, turn string, guard ChainGuard) err
 	})
 }
 
-// Takes the turn into the chain of the bot at its first message as one that answers a notice icebath sent itself, such as the end of a
-// background process or of a delegation: nobody wrote it, so the exchange goes on rather than ending as a person's message ends it, one
-// message past the last the bot sent when it sent one since its turn began. A turn the chain counts already, and a start that waits for
-// a turn of its own, are left as they are. Nothing changes while the guard is off
+// Woke advances the exchange chain for a turn triggered by an internal wakeup notice rather than a user message.
 func (c Chains) Woke(ctx context.Context, bot, turn string, guard ChainGuard) error {
 	if !guard.On || turn == "" {
 		return nil
@@ -165,13 +153,7 @@ func (c Chains) Woke(ctx context.Context, bot, turn string, guard ChainGuard) er
 	})
 }
 
-// Judges one call of the message tool the bot makes in the turn of the author, sending the body to each recipient, named by the author id
-// a turn its message starts there carries. The first message of a turn takes the turn into the chain: as the start the relay handed it
-// with, as a bot's turn, or as a person's or a job's, which starts a new exchange. In a bot's turn the call is one message more, its
-// recipients sharing it, and it is refused whole once that is past the most messages of an exchange. A recipient is refused when it is
-// the bot whose message that needs no answer started the turn, or in a bot's turn when the exchange sent it the same body before, white
-// space aside. Every other recipient reserves its ask, and a reply to the bot whose message started the turn needs no answer unless
-// replies expect one. Nothing is judged while the guard is off
+// Admit checks exchange hop limits, no-reply rules, and duplicate messages for a bot message tool call.
 func (c Chains) Admit(ctx context.Context, bot string, recipients []string, body, turn string, author tools.Author,
 	guard ChainGuard) (Admission, error) {
 	if !guard.On {
@@ -197,8 +179,8 @@ func (c Chains) Admit(ctx context.Context, bot string, recipients []string, body
 			hop = chain.Sent + 1
 		}
 		if hop > limit {
-			out.Refusal = fmt.Sprintf("This exchange between bots already reached its limit of %s, set by Exchange length under Bots "+
-				"in /settings, so nothing was sent. Do not retry: finish your reply and tell your user where it stands.",
+			out.Refusal = fmt.Sprintf("This bot exchange has reached its limit of %s (Exchange length under Bots in /settings), "+
+				"so nothing was sent. Do not retry. Finish your reply and summarize the current status for your user.",
 				strs.Count(limit, "message"))
 			return t.keep(ctx, bot, chain)
 		}
@@ -207,8 +189,8 @@ func (c Chains) Admit(ctx context.Context, bot string, recipients []string, body
 		for _, recipient := range recipients {
 			replying := chain.From != "" && recipient == chain.From
 			if replying && chain.Quiet == chain.From {
-				out.Refused[recipient] = "That bot sent you a message that needs no answer, so this exchange is over. Do not message it " +
-					"again in this turn. Tell your user what you learned instead."
+				out.Refused[recipient] = "That bot sent a no-reply message, ending this exchange. Do not message it again in this turn; " +
+					"report what you learned to your user instead."
 				continue
 			}
 			if asking {
@@ -217,8 +199,8 @@ func (c Chains) Admit(ctx context.Context, bot string, recipients []string, body
 					return err
 				}
 				if repeated {
-					out.Refused[recipient] = "You already sent this exact message to that bot in this exchange, so it was not sent " +
-						"again. Wait for its answer or say something new."
+					out.Refused[recipient] = "You already sent this exact message to that bot in this exchange, so it was skipped. " +
+						"Wait for a reply or send different content."
 					continue
 				}
 			}
@@ -240,8 +222,7 @@ func (c Chains) Admit(ctx context.Context, bot string, recipients []string, body
 	return out, err
 }
 
-// Hands back what the call reserved for the recipient its message never reached: its ask, and once no recipient of the call is left
-// reserved, the message of the exchange the call was, so sending it again is neither a repeat nor one message more
+// Release rolls back the duplicate-message reservation for an unsent recipient, and reverts Sent if all recipients failed.
 func (c Chains) Release(ctx context.Context, a Admission, recipient string) error {
 	digest, ok := a.Asks[recipient]
 	if !ok || a.Bot == "" {
@@ -265,9 +246,7 @@ func (c Chains) Release(ctx context.Context, a Admission, recipient string) erro
 	return err
 }
 
-// Takes the turn into the chain of the bot at its first message: as the start the relay handed the turn with when the author is the one
-// that start names, as a bot's turn the relay said nothing of when the author is a bot, or else as a person's or a job's turn, which ends
-// the exchange and starts a new one with it. The start of a turn handed over meanwhile keeps waiting for its own turn
+// enter records the start of a new turn in the chain, matching any pending ChainStart or inferring the trigger kind from author.
 func (t *tx) enter(ctx context.Context, bot string, c *Chain, turn string, author tools.Author, guard ChainGuard) error {
 	start, at := ChainStart{Kind: FromPerson, Author: author}, t.now
 	switch {
@@ -284,10 +263,7 @@ func (t *tx) enter(ctx context.Context, bot string, c *Chain, turn string, autho
 	return nil
 }
 
-// Takes up the start of a turn of the bot, begun at the time given, after an exchange that did not move for as long as one lasts is over.
-// A bot's message runs the exchange one message on, or on to the message its author says it is when that is further, and marks its
-// author when it needs no answer. An answer runs it one message past the last the bot sent, when the bot sent one since its turn began.
-// A message of a person or a job ends it
+// apply updates exchange counters and no-reply state for a turn start, resetting first if the exchange is stale.
 func (t *tx) apply(ctx context.Context, bot string, c *Chain, start ChainStart, at time.Time, guard ChainGuard) error {
 	if guard.Stale > 0 && !c.Updated.IsZero() && at.Sub(c.Updated) > guard.Stale {
 		if err := t.reset(ctx, bot, c); err != nil {
@@ -323,7 +299,7 @@ func (t *tx) apply(ctx context.Context, bot string, c *Chain, start ChainStart, 
 	return nil
 }
 
-// Ends the exchange the chain of the bot is in: its counts, its mark and its asks gone. The turn it counts and the start that waits stay
+// reset clears hop counters, quiet markers, and ask digests for bot while keeping Turn and Waiting.
 func (t *tx) reset(ctx context.Context, bot string, c *Chain) error {
 	if _, err := t.ExecContext(ctx, `DELETE FROM chain_asks WHERE bot = ?`, bot); err != nil {
 		return err
@@ -332,7 +308,7 @@ func (t *tx) reset(ctx context.Context, bot string, c *Chain) error {
 	return nil
 }
 
-// Whether the exchange of the bot asked the recipient the message of the digest
+// asked reports whether digest was already sent to recipient in the current exchange.
 func (t *tx) asked(ctx context.Context, bot, recipient, digest string) (bool, error) {
 	var n int
 	err := t.QueryRowContext(ctx, `SELECT COUNT(*) FROM chain_asks WHERE bot = ? AND recipient = ? AND digest = ?`, bot, recipient,
@@ -340,7 +316,7 @@ func (t *tx) asked(ctx context.Context, bot, recipient, digest string) (bool, er
 	return n > 0, err
 }
 
-// The chain of the bot as the transaction sees it, that of no exchange when the bot has none. A start kept unreadable waits no more
+// chain loads the Chain record for bot, returning a zero value if absent and ignoring corrupt Waiting JSON.
 func (t *tx) chain(ctx context.Context, bot string) (Chain, error) {
 	var c Chain
 	var waiting string
@@ -363,7 +339,7 @@ func (t *tx) chain(ctx context.Context, bot string) (Chain, error) {
 	return c, nil
 }
 
-// Writes the chain of the bot as it stands
+// keep upserts the Chain record for bot.
 func (t *tx) keep(ctx context.Context, bot string, c Chain) error {
 	waiting := ""
 	if c.Waiting != nil {
@@ -380,7 +356,7 @@ func (t *tx) keep(ctx context.Context, bot string, c Chain) error {
 	return err
 }
 
-// Gives the new name of a renamed profile to the chain of its bot, and to the asks and the marks of every chain that name its bot
+// rekeyChains updates chain rows, ask rows, and bot author references after a profile rename.
 func (t *tx) rekeyChains(ctx context.Context, old, renamed string) error {
 	if _, err := t.ExecContext(ctx, `UPDATE OR REPLACE chains SET bot = ? WHERE bot = ?`, renamed, old); err != nil {
 		return err
@@ -399,7 +375,7 @@ func (t *tx) rekeyChains(ctx context.Context, old, renamed string) error {
 	return err
 }
 
-// Removes the chain of the bot of a deleted profile, with its asks
+// dropChains deletes chain and ask records for a deleted profile.
 func (t *tx) dropChains(ctx context.Context, profile string) error {
 	if _, err := t.ExecContext(ctx, `DELETE FROM chains WHERE bot = ?`, profile); err != nil {
 		return err
@@ -408,7 +384,7 @@ func (t *tx) dropChains(ctx context.Context, profile string) error {
 	return err
 }
 
-// Removes the chains of the bots that neither sent nor were handed a turn for as long as a delivery is kept, with their asks
+// pruneChains removes expired chains and orphaned ask records.
 func (t *tx) pruneChains(ctx context.Context) error {
 	if _, err := t.ExecContext(ctx, `DELETE FROM chains WHERE max(updated_at, handed_at) < ?`, t.now.Add(-Kept).UnixMilli()); err != nil {
 		return err

@@ -23,7 +23,7 @@ const (
 
 type StatusRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile asked about, the one in use when empty
+	// Target profile. Defaults to the active profile when empty.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -68,12 +68,12 @@ func (x *StatusRequest) GetProfile() string {
 
 type StatusResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Server address, empty when none is set
+	// Configured server URL, or empty if unset.
 	Url string `protobuf:"bytes,1,opt,name=url,proto3" json:"url,omitempty"`
-	// How the sessions pick their Camofox user
+	// Identity strategy used to select a Camofox user for sessions.
 	Identity  string `protobuf:"bytes,2,opt,name=identity,proto3" json:"identity,omitempty"`
 	Reachable bool   `protobuf:"varint,3,opt,name=reachable,proto3" json:"reachable,omitempty"`
-	// Address a user watches the browser at, empty when the server shows none
+	// VNC URL for viewing the browser, or empty if unavailable.
 	Vnc           string `protobuf:"bytes,4,opt,name=vnc,proto3" json:"vnc,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -141,7 +141,7 @@ type SetupRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Url     string                 `protobuf:"bytes,2,opt,name=url,proto3" json:"url,omitempty"`
-	// Bearer token of the server, kept as it is when empty
+	// Bearer token for the server. Existing token is preserved when empty.
 	ApiKey        string `protobuf:"bytes,3,opt,name=api_key,json=apiKey,proto3" json:"api_key,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

@@ -13,37 +13,30 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// inotifyMask selects the events that a watched folder reports: entries made, removed, renamed, written or changed, and the folder
-// itself removed or renamed.
-// It leaves out the close after an open for writing, because a lock test opens the lock file for writing and writes nothing.
+// inotifyMask selects directory events for entries (excluding IN_CLOSE_WRITE so read-write lock checks do not trigger false events).
 const inotifyMask = unix.IN_CREATE | unix.IN_DELETE | unix.IN_MOVED_FROM | unix.IN_MOVED_TO | unix.IN_MODIFY | unix.IN_ATTRIB |
 	unix.IN_DELETE_SELF | unix.IN_MOVE_SELF | unix.IN_ONLYDIR
 
-// selfMask selects the events for a folder that is watched only because a watched folder lies below it: its own removal and renaming.
+// selfMask selects events for ancestor directories watched only for deletion or rename.
 const selfMask = unix.IN_DELETE_SELF | unix.IN_MOVE_SELF | unix.IN_ONLYDIR
 
-// nameMost is the longest entry name that inotify reports.
+// nameMost is the maximum entry filename length returned by inotify.
 const nameMost = 255
 
-// localKinds lists the file system types that only this computer writes to, so that inotify reports every change on them.
-// They are ext2 to ext4, Btrfs, XFS, tmpfs, ramfs, F2FS, ZFS, bcachefs, overlayfs, JFS, ReiserFS, NILFS, eCryptfs, FAT, exFAT, both
-// NTFS drivers in the kernel, SquashFS and EROFS.
-// Every other type counts as one that another computer or another system may write to unseen, such as NFS, SMB, FUSE and 9P.
+// localKinds lists Linux filesystem magic numbers with reliable local inotify delivery
+// (ext2-4, Btrfs, XFS, tmpfs, ramfs, F2FS, ZFS, bcachefs, overlayfs, JFS, ReiserFS, NILFS, eCryptfs, FAT, exFAT, NTFS, SquashFS, EROFS).
 var localKinds = map[uint32]bool{0xEF53: true, 0x9123683E: true, 0x58465342: true, 0x01021994: true, 0x858458F6: true, 0xF2F52010: true,
 	0x2FC12FC1: true, 0xCA451A4E: true, 0x794C7630: true, 0x3153464A: true, 0x52654973: true, 0x3434: true, 0xF15F: true, 0x4D44: true,
 	0x2011BAB0: true, 0x5346544E: true, 0x7366746E: true, 0x73717368: true, 0xE0F5E1E2: true}
 
-// untoldFolder reports whether a change in the folder may come without a notice, which is the case on every file system type that
-// localKinds does not list.
+// untoldFolder reports whether dir resides on a filesystem outside localKinds where remote or external edits may bypass inotify.
 func untoldFolder(dir string) bool {
 	var st unix.Statfs_t
 	return unix.Statfs(dir, &st) != nil || !localKinds[uint32(st.Type)]
 }
 
-// untoldFile reports whether a write to the file at path may come without a notice from the folder that the file's name is in.
-// That happens when the file is mounted over its name and so sits on another file system than the folder, when its file system type is
-// not in localKinds, and when the file has a second name that a write can go through.
-// It returns false when path is a folder or a missing file, because the folder above reports both.
+// untoldFile reports whether path may receive modifications missed by its parent directory's watch
+// (bind-mounted file, non-local filesystem, or hard-linked file). Returns false for directories or missing paths.
 func untoldFile(path string) bool {
 	full, err := filepath.EvalSymlinks(path)
 	if err != nil {
@@ -59,32 +52,32 @@ func untoldFile(path string) bool {
 	return file.Dev != dir.Dev || file.Nlink > 1 || untoldFolder(full)
 }
 
-// notifier is the process's single inotify instance, which all watches share because the system allows each user only a limited number.
+// notifier is the process-wide shared inotify instance used to stay within per-user inotify limits.
 type notifier struct {
 	file *os.File
 	fd   int
 	mu   sync.Mutex
-	// wds maps each watched folder path to its inotify watch
+	// wds maps watched directory path -> inotify watch descriptor.
 	wds map[string]int
-	// dirs maps each inotify watch to the folder paths that lead to its folder
+	// dirs maps inotify watch descriptor -> associated directory paths.
 	dirs map[int][]string
-	// users lists the watches that share the instance
+	// users tracks active sysWatch subscribers sharing this instance.
 	users map[*sysWatch]bool
-	// dead is true once the instance can't be read any more
+	// dead is true after the inotify descriptor closes or errors.
 	dead bool
 }
 
-// notifiers points to the instance that the next watch shares, and is nil while no watch is open.
+// notifiers tracks the current shared inotify instance while at least one watch is open.
 var notifiers struct {
 	sync.Mutex
 	live *notifier
 }
 
-// sysWatch is one watch's part in the shared instance.
+// sysWatch represents one Watch subscription on the shared inotify instance.
 type sysWatch struct {
 	w  *Watch
 	in *notifier
-	// want lists the folders that the watch needs, and in.mu guards it
+	// want maps required directory paths to target filters, guarded by in.mu.
 	want map[string]*watchTarget
 }
 
@@ -93,7 +86,7 @@ func newSysWatch(w *Watch) (*sysWatch, error) {
 	defer notifiers.Unlock()
 	in := notifiers.live
 	if in != nil {
-		// A dead instance stays with the watches that it has, and a new one is opened
+		// Leave a dead instance to its remaining subscribers and open a fresh one.
 		in.mu.Lock()
 		dead := in.dead
 		in.mu.Unlock()
@@ -121,7 +114,7 @@ func newSysWatch(w *Watch) (*sysWatch, error) {
 	return s, nil
 }
 
-// arm watches the folders in want for this watch, and reports whether all of them are watched now.
+// arm updates this subscription's directory watches and reports whether all targets in want are watched.
 func (s *sysWatch) arm(want map[string]*watchTarget, _ bool) bool {
 	in := s.in
 	in.mu.Lock()
@@ -133,7 +126,7 @@ func (s *sysWatch) arm(want map[string]*watchTarget, _ bool) bool {
 	return in.sync(want)
 }
 
-// close removes this watch from the instance, and closes the instance when it was the last watch.
+// close detaches this watch from the shared instance and closes the instance if no subscribers remain.
 func (s *sysWatch) close() {
 	in := s.in
 	notifiers.Lock()
@@ -154,10 +147,10 @@ func (s *sysWatch) close() {
 	}
 }
 
-// sync makes inotify watch exactly the folders that the instance's watches need, and reports whether every folder in want is watched.
-// It asks for every folder again, because a watched path may lead to a different folder now. The caller holds in.mu.
+// sync reconciles active inotify watches with all subscribers' targets, returning true if every directory in want succeeded.
+// Callers must hold in.mu.
 func (in *notifier) sync(want map[string]*watchTarget) bool {
-	// A folder maps to true when some watch needs its entries, and to false when it is only watched for its own removal and renaming
+	// true when at least one subscriber watches directory entries; false for self-only watches.
 	wanted := map[string]bool{}
 	for s := range in.users {
 		for dir, target := range s.want {
@@ -166,15 +159,14 @@ func (in *notifier) sync(want map[string]*watchTarget) bool {
 	}
 	whole := true
 	for dir, entries := range wanted {
-		// The mask is added to the one that the folder has, so a second path to the same folder never takes events away
+		// IN_MASK_ADD preserves broader masks when multiple paths resolve to the same directory.
 		mask := uint32(selfMask | unix.IN_MASK_ADD)
 		if entries {
 			mask = inotifyMask | unix.IN_MASK_ADD
 		}
 		wd, err := unix.InotifyAddWatch(in.fd, dir, mask)
 		if err != nil {
-			// An earlier inotify watch on the path stays, so the other watches that need the folder still get its events.
-			// A folder further up that this user may not read is skipped, because only an administrator can rename it
+			// Skip unreadable ancestor directories (only changeable by root) while flagging other failures.
 			if target, mine := want[dir]; mine && !(target.self() && err == unix.EACCES) {
 				whole = false
 			}
@@ -190,8 +182,7 @@ func (in *notifier) sync(want map[string]*watchTarget) bool {
 		if !known {
 			continue
 		}
-		// The path leads to a different folder now, and the earlier folder's remaining events can't be matched to the path any more,
-		// so every watch that needs the path is told here
+		// dir now resolves to a new inode/wd; wake affected subscribers immediately.
 		for s := range in.users {
 			if s.want[dir] != nil {
 				s.w.tell()
@@ -206,7 +197,7 @@ func (in *notifier) sync(want map[string]*watchTarget) bool {
 	return whole
 }
 
-// forget drops the folder path, and removes its inotify watch when no other path leads to the same folder.
+// forget unregisters dir and removes its inotify watch descriptor if no other watched path uses it.
 func (in *notifier) forget(dir string) {
 	wd, ok := in.wds[dir]
 	if !ok {
@@ -221,7 +212,7 @@ func (in *notifier) forget(dir string) {
 	unix.InotifyRmWatch(in.fd, uint32(wd))
 }
 
-// read passes each event to the watches that need its path, until the instance closes.
+// read dispatches inotify event batches to matching subscribers until the instance closes.
 func (in *notifier) read() {
 	buf := make([]byte, 64*(unix.SizeofInotifyEvent+nameMost+1))
 	for {
@@ -242,7 +233,7 @@ func (in *notifier) read() {
 			}
 			at += unix.SizeofInotifyEvent + size
 			if mask&unix.IN_Q_OVERFLOW != 0 {
-				// The system dropped events, so every watch counts as changed and looks for its folders again
+				// Queue overflow dropped events; rearm and notify all subscribers.
 				for s := range in.users {
 					tell[s], rearm[s] = true, true
 				}
@@ -250,17 +241,16 @@ func (in *notifier) read() {
 			}
 			dirs := slices.Clone(in.dirs[wd])
 			if mask&unix.IN_IGNORED != 0 {
-				// The system removed the inotify watch because its folder is gone
+				// Kernel removed the watch (usually because the directory was deleted).
 				for _, dir := range dirs {
 					delete(in.wds, dir)
 				}
 				delete(in.dirs, wd)
 			}
-			// The folders to watch may differ after the folder itself was removed or renamed, and after a folder was made, removed or
-			// renamed in it
+			// Rearm when the watched directory disappears or a subdirectory is created, removed, or renamed.
 			gone := mask&(unix.IN_IGNORED|unix.IN_DELETE_SELF|unix.IN_MOVE_SELF|unix.IN_UNMOUNT) != 0
 			step := mask&unix.IN_ISDIR != 0 && mask&(unix.IN_CREATE|unix.IN_DELETE|unix.IN_MOVED_FROM|unix.IN_MOVED_TO) != 0
-			// They may also differ after a named entry appeared, because that entry can be a link into another folder
+			// Also rearm if a watched entry appears, since it may be a symlink to another directory.
 			came := mask&(unix.IN_CREATE|unix.IN_MOVED_TO) != 0
 			for _, dir := range dirs {
 				for s := range in.users {
@@ -276,7 +266,7 @@ func (in *notifier) read() {
 			}
 		}
 		in.mu.Unlock()
-		// Each watch looks for its folders again before it is told, so its caller's next look comes after the new folders are watched
+		// Rearm before signaling callers so subsequent checks see updated watches.
 		for s := range rearm {
 			s.w.rearm()
 		}
@@ -286,7 +276,7 @@ func (in *notifier) read() {
 	}
 }
 
-// end marks the instance as dead once it can't be read any more, and makes every remaining watch fall back to its caller's own timer.
+// end marks the shared instance dead and wakes all subscribers to fall back to polling.
 func (in *notifier) end() {
 	in.mu.Lock()
 	in.dead = true

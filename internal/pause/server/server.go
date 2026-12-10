@@ -20,8 +20,7 @@ type service struct {
 	pause  *pause.Pause
 }
 
-// The emergency stop as a service the windows ask, and as what the health of icebath tells beside whether it is well: a paused icebath is
-// well, as a user paused it on purpose and an orchestrator must not start it again for that
+// Register mounts the PauseService RPC handler and reports active stops as health remarks.
 func Register(host *server.Server, cfg *config.Config, ps *pause.Pause) {
 	host.Register(&service{config: cfg, pause: ps})
 }
@@ -30,7 +29,7 @@ func (s *service) Mount(services *connect.Server) {
 	pausev1connect.RegisterPauseServiceHandler(services, s)
 }
 
-// The stops in force, the one that holds the profile and what each feature holds of it
+// Get returns active stops, any stop covering the requested profile, and suspended work categories.
 func (s *service) Get(ctx context.Context, request *pausev1.GetRequest) (*pausev1.GetResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -49,12 +48,10 @@ func (s *service) Get(ctx context.Context, request *pausev1.GetRequest) (*pausev
 	return response, nil
 }
 
-// holdsEvery is how often a watch rereads the features' waiting work while a stop is in force. Work can come to wait without any stop
-// changing.
+// holdsEvery polls waiting work counts while a stop is active, since queue counts can change without stop changes.
 const holdsEvery = 5 * time.Second
 
-// Watch sends the stops now, and again each time a stop comes into force or is lifted, until the caller leaves.
-// While a stop is in force it rereads every holdsEvery, and sends only changes.
+// Watch streams pause state updates on stop changes and every holdsEvery while paused.
 func (s *service) Watch(ctx context.Context, request *pausev1.GetRequest, stream pausev1connect.PauseServiceWatchServerStream) error {
 	changed, stop := s.pause.Changes()
 	defer stop()
@@ -90,7 +87,7 @@ func (s *service) Watch(ctx context.Context, request *pausev1.GetRequest, stream
 	}
 }
 
-// Puts a stop in force over everything or over the profile, by the window that asked
+// Pause activates a global or per-profile emergency stop.
 func (s *service) Pause(ctx context.Context, request *pausev1.PauseRequest) (*pausev1.PauseResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -108,7 +105,7 @@ func (s *service) Pause(ctx context.Context, request *pausev1.PauseRequest) (*pa
 		Said: pause.Engaged(stop, already && request.GetReason() == "", stopped > 0)}, nil
 }
 
-// Lifts the stops of the scopes asked for, every stop that holds the profile when none is named
+// Unpause lifts the requested stops, or both global and profile stops when no scope is specified.
 func (s *service) Unpause(ctx context.Context, request *pausev1.UnpauseRequest) (*pausev1.UnpauseResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -134,7 +131,7 @@ func (s *service) Unpause(ctx context.Context, request *pausev1.UnpauseRequest) 
 	return response, nil
 }
 
-// What the health of icebath tells of each stop in force
+// Remarks reports active stops for server health checks.
 func (s *service) Remarks(context.Context) []server.Remark {
 	var remarks []server.Remark
 	for _, stop := range s.pause.Stops() {
@@ -143,7 +140,7 @@ func (s *service) Remarks(context.Context) []server.Remark {
 	return remarks
 }
 
-// Who a window that asked is, as a stop says it
+// who describes the local or remote caller for stop metadata.
 func who(ctx context.Context) string {
 	if server.Remote(ctx) {
 		return "an app window on another computer"

@@ -2,13 +2,13 @@ package tools
 
 import "bytes"
 
-// Kind of binary content by the bytes it starts with
+// Signature maps a magic-byte prefix to a human-readable file format name.
 type Signature struct {
 	Prefix string
 	Name   string
 }
 
-// Binary kinds the file and web tools tell apart, first match winning, longer prefixes sharing a first byte first
+// Signatures lists known binary magic prefixes in match priority order (longer shared prefixes first).
 var Signatures = []Signature{
 	{"\x89PNG\r\n\x1a\n", "PNG image data"},
 	{"\xff\xd8\xff", "JPEG image data"},
@@ -36,7 +36,8 @@ var Signatures = []Signature{
 	{"MM\x00*", "TIFF image data (big-endian)"},
 }
 
-// Name of the binary kind the bytes start as, empty when none. ISO media also needs ftyp at offset 4
+// Identify returns the matching format name for sample's leading magic bytes, or "" if unrecognized.
+// ISO media containers require "ftyp" at offset 4.
 func Identify(sample []byte) string {
 	for _, signature := range Signatures {
 		if !bytes.HasPrefix(sample, []byte(signature.Prefix)) {

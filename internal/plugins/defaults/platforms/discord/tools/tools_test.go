@@ -16,7 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools"
 )
 
-// A Discord of the test's own: what was asked of it, and what its application says the bot may see
+// discord mocks the Discord REST API and records issued requests.
 type discord struct {
 	mu     sync.Mutex
 	asked  []string
@@ -30,7 +30,7 @@ func (d *discord) calls() []string {
 	return append([]string(nil), d.asked...)
 }
 
-// How often a path was asked for
+// count returns how many times asked was recorded.
 func (d *discord) count(asked string) int {
 	n := 0
 	for _, each := range d.calls() {
@@ -145,35 +145,35 @@ func TestDiscordTools(t *testing.T) {
 		}
 	}
 
-	// The tools stay off until the profile turns them on, need a bot, and are never offered in a session of another chat app
+	// Tools remain disabled until enabled in config, require a token, and are hidden on other platforms.
 	set(discordconfig.Token, "TOKEN")
 	if chat, manage := on("discord"); chat || manage {
-		t.Error("the tools are offered before the profile turns them on")
+		t.Error("tools should be disabled before ServerTools is set")
 	}
 	set(discordconfig.ServerTools, discordconfig.ToolsChat)
 	if chat, manage := on("discord"); !chat || manage {
-		t.Errorf("with reading turned on the tools are offered as %v, %v", chat, manage)
+		t.Errorf("with ToolsChat enabled, got chat=%v, manage=%v", chat, manage)
 	}
 	set(discordconfig.ServerTools, discordconfig.ToolsManage)
 	for platform, want := range map[string]bool{"discord": true, "Discord": true, "tui": true, "": true, "telegram": false} {
 		if chat, manage := on(platform); chat != want || manage != want {
-			t.Errorf("in a %q session the tools are offered as %v, %v", platform, chat, manage)
+			t.Errorf("on platform %q, got chat=%v, manage=%v", platform, chat, manage)
 		}
 	}
 	set(discordconfig.Token, "")
 	if chat, manage := on("discord"); chat || manage {
-		t.Error("the tools are offered without a bot")
+		t.Error("tools should be disabled without a token")
 	}
 	set(discordconfig.Token, "TOKEN")
 
-	// The model is shown every action at first, and once Discord said the bot sees no members, the actions that need them are left out
+	// All actions appear initially. Once intents are detected without Guild Members, member actions are filtered out.
 	env := &tools.Env{Config: cfg, Platform: "discord"}
 	enum := func(name string) []string {
 		parameters := defs[name].For(env)["parameters"].(map[string]any)
 		return parameters["properties"].(map[string]any)["action"].(map[string]any)["enum"].([]string)
 	}
 	if got := enum("discord"); strings.Join(got, " ") != "search_members fetch_messages create_thread" {
-		t.Errorf("the actions of reading are %v at first", got)
+		t.Errorf("initial discord actions = %v", got)
 	}
 	for wait := time.Now().Add(5 * time.Second); time.Now().Before(wait); time.Sleep(10 * time.Millisecond) {
 		r.mu.Lock()
@@ -184,30 +184,30 @@ func TestDiscordTools(t *testing.T) {
 		}
 	}
 	if got := enum("discord"); strings.Join(got, " ") != "fetch_messages create_thread" {
-		t.Errorf("the actions of reading are %v for a bot that sees no members", got)
+		t.Errorf("filtered discord actions without members intent = %v", got)
 	}
 	if got := enum("discord_admin"); strings.Join(got, " ") != "list_guilds server_info list_channels channel_info list_roles list_pins pin_message "+
 		"unpin_message delete_message add_role remove_role" {
-		t.Errorf("the actions of managing are %v", got)
+		t.Errorf("discord_admin actions = %v", got)
 	}
 	described := defs["discord"].For(env)["description"].(string)
 	if !strings.HasPrefix(described, "Read and participate in a Discord server.\n\nAvailable actions:\n  fetch_messages(channel_id)  — recent messages") ||
 		!strings.Contains(described, "NOTE: Bot does NOT have the MESSAGE_CONTENT privileged intent. fetch_messages will return") {
-		t.Errorf("the tool of reading is described as %q", described)
+		t.Errorf("unexpected discord description: %q", described)
 	}
 	if managed := defs["discord_admin"].For(env)["description"].(string); !strings.Contains(managed, "  add_role(guild_id, user_id, role_id)  — assign a role") ||
 		!strings.Contains(managed, "list_pins will return") || strings.Contains(managed, "member_info") {
-		t.Errorf("the tool of managing is described as %q", managed)
+		t.Errorf("unexpected discord_admin description: %q", managed)
 	}
-	// What was found out is kept, so another start of icebath does not ask Discord again
+	// Detected intent capabilities are cached on disk across registrant instances.
 	if d.count("GET /applications/@me") != 1 {
-		t.Errorf("Discord was asked what the bot sees %d times", d.count("GET /applications/@me"))
+		t.Errorf("GET /applications/@me called %d times, want 1", d.count("GET /applications/@me"))
 	}
 	again := &registrant{apps: apps, seen: map[string]sight{}, asking: map[string]bool{}}
 	if seen := again.sight(cfg); !seen.Detected || seen.Members || seen.Content || d.count("GET /applications/@me") != 1 {
-		t.Errorf("what was kept of the bot is %+v after %d questions", seen, d.count("GET /applications/@me"))
+		t.Errorf("cached sight = %+v after %d calls", seen, d.count("GET /applications/@me"))
 	}
-	// A bot that sees everything is offered everything, with no note
+	// When all intents are enabled, all actions appear without a missing-intent note.
 	d.mu.Lock()
 	d.flags = 1<<14 | 1<<18
 	d.mu.Unlock()
@@ -215,7 +215,7 @@ func TestDiscordTools(t *testing.T) {
 	r.seen[mark("TOKEN")] = sight{Members: true, Content: true, Detected: true}
 	r.mu.Unlock()
 	if got := enum("discord"); len(got) != 3 || strings.Contains(defs["discord"].For(env)["description"].(string), "NOTE:") {
-		t.Errorf("a bot that sees everything is offered %v", got)
+		t.Errorf("unexpected actions with full intents: %v", got)
 	}
 
 	call := func(name string, args map[string]any) map[string]any {
@@ -233,14 +233,14 @@ func TestDiscordTools(t *testing.T) {
 	last := func() string { asked := d.calls(); return asked[len(asked)-1] }
 	sent := func() map[string]any { d.mu.Lock(); defer d.mu.Unlock(); return d.bodies[len(d.bodies)-1] }
 
-	// Looking at a server
+	// Server read actions
 	if got := call("discord_admin", map[string]any{"action": "list_guilds"}); got["count"] != float64(2) ||
 		got["guilds"].([]any)[0].(map[string]any)["name"] != "The Lab" || got["guilds"].([]any)[1].(map[string]any)["owner"] != false {
-		t.Errorf("the servers are %v", got)
+		t.Errorf("list_guilds = %v", got)
 	}
 	if got := call("discord_admin", map[string]any{"action": "server_info", "guild_id": "100"}); got["member_count"] != float64(42) ||
 		got["online_count"] != float64(5) || got["owner_id"] != "7" || last() != "GET /guilds/100?with_counts=true" {
-		t.Errorf("the server is %v, asked as %q", got, last())
+		t.Errorf("server_info = %v, request=%q", got, last())
 	}
 	listed := call("discord_admin", map[string]any{"action": "list_channels", "guild_id": "100"})
 	groups := listed["channel_groups"].([]any)
@@ -254,79 +254,79 @@ func TestDiscordTools(t *testing.T) {
 	if listed["total_channels"] != float64(4) || len(groups) != 3 || groups[0].(map[string]any)["category"] != nil ||
 		names(groups[0]) != "rules:text odd:unknown(99)" || groups[1].(map[string]any)["category"].(map[string]any)["name"] != "Archive" ||
 		names(groups[1]) != "" || names(groups[2]) != "general:text voice:voice" {
-		t.Errorf("the channels are %v", listed)
+		t.Errorf("list_channels = %v", listed)
 	}
 	if got := call("discord_admin", map[string]any{"action": "channel_info", "channel_id": "12"}); got["type"] != "text" || got["guild_id"] != "100" ||
 		got["rate_limit_per_user"] != float64(0) || got["last_message_id"] != "900" {
-		t.Errorf("the channel is %v", got)
+		t.Errorf("channel_info = %v", got)
 	}
 	roles := call("discord_admin", map[string]any{"action": "list_roles", "guild_id": "100"})["roles"].([]any)
 	if len(roles) != 3 || roles[0].(map[string]any)["name"] != "Admin" || roles[0].(map[string]any)["color"] != "#e74c3c" ||
 		roles[1].(map[string]any)["color"] != "#0000ff" || roles[2].(map[string]any)["color"] != nil || roles[1].(map[string]any)["managed"] != true {
-		t.Errorf("the roles are %v", roles)
+		t.Errorf("list_roles = %v", roles)
 	}
 	if got := call("discord_admin", map[string]any{"action": "member_info", "guild_id": "100", "user_id": "7"}); got["nickname"] != "The Countess" ||
 		got["display_name"] != "Ada" || got["avatar"] != "a1" || got["joined_at"] != "2024-01-01T00:00:00Z" || got["bot"] != false {
-		t.Errorf("the member is %v", got)
+		t.Errorf("member_info = %v", got)
 	}
 	found := call("discord", map[string]any{"action": "search_members", "guild_id": "100", "query": "ad a", "limit": 500})
 	if found["count"] != float64(2) || last() != "GET /guilds/100/members/search?limit=100&query=ad+a" {
-		t.Errorf("the members found are %v, asked as %q", found, last())
+		t.Errorf("search_members = %v, request=%q", found, last())
 	}
 	if first := found["members"].([]any)[0].(map[string]any); first["username"] != "ada" || first["avatar"] != nil || first["joined_at"] != nil {
-		t.Errorf("a member found is told of as %v", first)
+		t.Errorf("unexpected member summary: %v", first)
 	}
 
-	// Reading a channel
+	// Message read actions
 	read := call("discord", map[string]any{"action": "fetch_messages", "channel_id": "12", "before": "950", "limit": "5"})
 	if read["count"] != float64(2) || last() != "GET /channels/12/messages?before=950&limit=5" {
-		t.Errorf("the messages are %v, asked as %q", read, last())
+		t.Errorf("fetch_messages = %v, request=%q", read, last())
 	}
 	first := read["messages"].([]any)[0].(map[string]any)
 	if first["content"] != "ship it" || first["pinned"] != true || first["author"].(map[string]any)["display_name"] != "Ada" ||
 		first["attachments"].([]any)[0].(map[string]any)["filename"] != "plan.pdf" || first["attachments"].([]any)[0].(map[string]any)["proxy_url"] != nil ||
 		first["reactions"].([]any)[0].(map[string]any)["count"] != float64(3) {
-		t.Errorf("a message is told of as %v", first)
+		t.Errorf("unexpected message entry: %v", first)
 	}
 	if second := read["messages"].([]any)[1].(map[string]any); second["content"] != "" || second["author"].(map[string]any)["bot"] != true ||
 		len(second["attachments"].([]any)) != 0 {
-		t.Errorf("a message that says nothing is told of as %v", second)
+		t.Errorf("unexpected empty-content message entry: %v", second)
 	}
 	if call("discord", map[string]any{"action": "fetch_messages", "channel_id": "12"}); last() != "GET /channels/12/messages?limit=50" {
-		t.Errorf("messages without a number asked for are asked as %q", last())
+		t.Errorf("default fetch_messages request = %q", last())
 	}
 	pinned := call("discord_admin", map[string]any{"action": "list_pins", "channel_id": "12"})["pinned_messages"].([]any)[0].(map[string]any)
 	if len([]rune(pinned["content"].(string))) != 200 || pinned["author"] != "ada" {
-		t.Errorf("a pinned message is told of as %v", pinned)
+		t.Errorf("unexpected pinned message entry: %v", pinned)
 	}
 
-	// Changing things
+	// Mutating actions
 	if got := call("discord_admin", map[string]any{"action": "pin_message", "channel_id": "12", "message_id": "900"}); got["success"] != true ||
 		got["message"] != "Message 900 pinned." || last() != "PUT /channels/12/pins/900" {
-		t.Errorf("pinning gave %v, asked as %q", got, last())
+		t.Errorf("pin_message = %v, request=%q", got, last())
 	}
 	if got := call("discord_admin", map[string]any{"action": "unpin_message", "channel_id": "12", "message_id": "900"}); got["message"] != "Message 900 unpinned." ||
 		last() != "DELETE /channels/12/pins/900" {
-		t.Errorf("unpinning gave %v, asked as %q", got, last())
+		t.Errorf("unpin_message = %v, request=%q", got, last())
 	}
 	if got := call("discord_admin", map[string]any{"action": "delete_message", "channel_id": "12", "message_id": "900"}); got["message"] != "Message 900 deleted." ||
 		last() != "DELETE /channels/12/messages/900" {
-		t.Errorf("deleting gave %v, asked as %q", got, last())
+		t.Errorf("delete_message = %v, request=%q", got, last())
 	}
 	if got := call("discord_admin", map[string]any{"action": "remove_role", "guild_id": "100", "user_id": "7", "role_id": "200"}); got["message"] !=
 		"Role 200 removed from user 7." || last() != "DELETE /guilds/100/members/7/roles/200" {
-		t.Errorf("taking a role gave %v, asked as %q", got, last())
+		t.Errorf("remove_role = %v, request=%q", got, last())
 	}
 	if got := call("discord", map[string]any{"action": "create_thread", "channel_id": "12", "name": "Plans", "auto_archive_duration": 60}); got["thread_id"] != "950" ||
 		got["name"] != "Plans" || last() != "POST /channels/12/threads" || sent()["type"] != float64(11) || sent()["auto_archive_duration"] != float64(60) {
-		t.Errorf("a thread of its own gave %v, asked as %q with %v", got, last(), sent())
+		t.Errorf("standalone create_thread = %v, request=%q, body=%v", got, last(), sent())
 	}
 	if got := call("discord", map[string]any{"action": "create_thread", "channel_id": "12", "name": "Plans", "message_id": "900", "auto_archive_duration": 7}); got["success"] != true ||
 		last() != "POST /channels/12/messages/900/threads" || sent()["type"] != nil || sent()["auto_archive_duration"] != float64(1440) {
-		t.Errorf("a thread under a message gave %v, asked as %q with %v", got, last(), sent())
+		t.Errorf("message create_thread = %v, request=%q, body=%v", got, last(), sent())
 	}
 
-	// What fails says how, and what is malformed never reaches Discord
+	// Validation and API error formatting. Malformed IDs must not reach Discord.
 	before := len(d.calls())
 	for _, c := range []struct {
 		tool string
@@ -336,52 +336,52 @@ func TestDiscordTools(t *testing.T) {
 		{"discord", map[string]any{"action": "list_guilds"}, "Unknown action: list_guilds"},
 		{"discord_admin", map[string]any{}, "Unknown action: "},
 		{"discord_admin", map[string]any{"action": "add_role", "guild_id": "100"}, `Missing required parameters for "add_role": user_id, role_id`},
-		{"discord", map[string]any{"action": "fetch_messages", "channel_id": "12/../../guilds/100"}, `channel_id must be a Discord ID, which is digits alone, got "12/../../guilds/100"`},
-		{"discord", map[string]any{"action": "fetch_messages", "channel_id": "12", "after": "now"}, `after must be a Discord ID`},
+		{"discord", map[string]any{"action": "fetch_messages", "channel_id": "12/../../guilds/100"}, `channel_id must be a numeric Discord ID, got "12/../../guilds/100"`},
+		{"discord", map[string]any{"action": "fetch_messages", "channel_id": "12", "after": "now"}, `after must be a numeric Discord ID`},
 	} {
 		if got := call(c.tool, c.args); !strings.HasPrefix(got["error"].(string), c.want) {
 			t.Errorf("%v gave %v, want %q", c.args, got, c.want)
 		}
 	}
 	if unknown := call("discord", map[string]any{"action": "list_guilds"}); len(unknown["available_actions"].([]any)) != 3 {
-		t.Errorf("an action of the other tool gave %v", unknown)
+		t.Errorf("cross-tool action error = %v", unknown)
 	}
 	if len(d.calls()) != before {
-		t.Errorf("a malformed call reached Discord: %v", d.calls()[before:])
+		t.Errorf("malformed request reached Discord: %v", d.calls()[before:])
 	}
 	if got := call("discord_admin", map[string]any{"action": "add_role", "guild_id": "100", "user_id": "7", "role_id": "201"}); got["error"] !=
 		`Discord API 403 (forbidden) on "add_role". Either the bot lacks MANAGE_ROLES, or the target role sits higher than the bot's highest role. Roles `+
 			`can only be assigned below the bot's own position in the role hierarchy. (Raw: {"message":"Missing Permissions","code":50013}`+"\n)" {
-		t.Errorf("a role the bot may not give gave %v", got)
+		t.Errorf("forbidden add_role = %v", got)
 	}
 	if got := call("discord_admin", map[string]any{"action": "channel_info", "channel_id": "13"}); !strings.HasPrefix(got["error"].(string),
 		`Discord API 403 (forbidden) on "channel_info". Bot cannot view this channel (missing VIEW_CHANNEL). (Raw: `) {
-		t.Errorf("a channel the bot may not see gave %v", got)
+		t.Errorf("forbidden channel_info = %v", got)
 	}
 	if got := call("discord_admin", map[string]any{"action": "channel_info", "channel_id": "404"}); !strings.HasPrefix(got["error"].(string),
 		`Discord API error 404: {"message":"Unknown Channel","code":10003}`) {
-		t.Errorf("a channel that is not there gave %v", got)
+		t.Errorf("404 channel_info = %v", got)
 	}
 
-	// The profile may name the only actions the tools take
+	// ServerActions restricts which actions are offered and callable.
 	set(discordconfig.ServerActions, []string{"fetch_messages", " list_pins "})
 	if got := enum("discord"); strings.Join(got, " ") != "fetch_messages" {
-		t.Errorf("the allowed actions of reading are %v", got)
+		t.Errorf("filtered discord actions = %v", got)
 	}
 	if got := enum("discord_admin"); strings.Join(got, " ") != "list_pins" {
-		t.Errorf("the allowed actions of managing are %v", got)
+		t.Errorf("filtered discord_admin actions = %v", got)
 	}
 	if got := call("discord", map[string]any{"action": "create_thread", "channel_id": "12", "name": "x"}); got["error"] !=
 		`Action "create_thread" is not in Allowed actions in the Discord settings. Allowed: fetch_messages, list_pins` {
-		t.Errorf("an action the profile does not allow gave %v", got)
+		t.Errorf("disallowed action = %v", got)
 	}
 	set(discordconfig.ServerActions, []string{"list_pins"})
 	if chat, manage := on("discord"); chat || !manage {
-		t.Errorf("with one action of managing allowed the tools are offered as %v, %v", chat, manage)
+		t.Errorf("with only list_pins allowed, got chat=%v, manage=%v", chat, manage)
 	}
 	set(discordconfig.ServerActions, discordconfig.ServerActionNames)
 	set(discordconfig.Token, "WRONG")
 	if got := call("discord", map[string]any{"action": "fetch_messages", "channel_id": "12"}); !strings.HasPrefix(got["error"].(string), "Discord API error 401: ") {
-		t.Errorf("a token Discord does not know gave %v", got)
+		t.Errorf("401 error = %v", got)
 	}
 }

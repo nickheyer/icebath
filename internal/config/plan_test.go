@@ -12,7 +12,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
-// The settings of setup with a table of things whose entries hold groups of fields, a secret among them, and settings of each kind
+// grouped registers a test section containing a table with grouped fields, a secret, and typed settings.
 func grouped(t *testing.T) (*config.Config, string) {
 	t.Helper()
 	cfg, dir := setup(t)
@@ -35,7 +35,7 @@ func grouped(t *testing.T) (*config.Config, string) {
 	return cfg, dir
 }
 
-// Writes the file by hand, then has it written once as icebath writes it, so a write after it changes only what it writes
+// written seeds a hand-written config file then writes a setting through cfg so subsequent edits stay localized.
 func written(t *testing.T, cfg *config.Config, dir, text string) string {
 	t.Helper()
 	handWrite(t, dir, text+"agent:\n  max_turns: 5\n")
@@ -52,17 +52,17 @@ func TestWrittenKeepsReferences(t *testing.T) {
 	t.Setenv("KIT_COUNT", "7")
 	handWrite(t, dir, "kit:\n  wait: ${KIT_WAIT}\n  count: ${KIT_COUNT}\n  servers:\n    one:\n      command: run ${KIT_TOKEN}\n"+
 		"      headers:\n        Authorization: Bearer ${KIT_TOKEN}\n")
-	// What is used reads every reference as the variable it names
+	// Effective reads resolve variable references.
 	if got := cfg.Get("kit.servers.one.headers.Authorization"); got != "Bearer a-token-of-some-length" {
-		t.Fatalf("read for use, the header is %v", got)
+		t.Fatalf("effective header = %v", got)
 	}
 	if got := cfg.GetDuration("kit.wait"); got != 5*time.Minute {
-		t.Fatalf("read for use, the wait is %v", got)
+		t.Fatalf("effective wait = %v", got)
 	}
 	if got := cfg.GetInt("kit.count"); got != 7 {
-		t.Fatalf("read for use, the count is %v", got)
+		t.Fatalf("effective count = %v", got)
 	}
-	// What is shown keeps every reference as it is written, whatever the kind of the setting
+	// Written values preserve unexpanded references across all setting kinds.
 	for key, want := range map[string]any{
 		"kit.servers.one.headers.Authorization": "Bearer ${KIT_TOKEN}",
 		"kit.servers.one.command":               "run ${KIT_TOKEN}",
@@ -70,25 +70,25 @@ func TestWrittenKeepsReferences(t *testing.T) {
 		"kit.count":                             "${KIT_COUNT}",
 	} {
 		if got := cfg.Written(key); got != want {
-			t.Fatalf("as written, %s is %v rather than %v", key, got, want)
+			t.Fatalf("written %s = %v, want %v", key, got, want)
 		}
 	}
 	whole, _ := cfg.Written("kit.servers").(map[string]any)
 	if got := config.Dig(whole, "one.headers.Authorization"); got != "Bearer ${KIT_TOKEN}" {
-		t.Fatalf("as written, the table holds %v", whole)
+		t.Fatalf("written table = %v", whole)
 	}
-	// So does a reading of many keys, which keeps what it read for use apart from what it read as written
+	// Batch readings keep effective and raw written values distinct.
 	reading := cfg.Reading()
 	if reading.Get("kit.servers.one.command") != "run a-token-of-some-length" ||
 		reading.Written("kit.servers.one.command") != "run ${KIT_TOKEN}" {
-		t.Fatalf("a reading reads %v and %v", reading.Get("kit.servers.one.command"), reading.Written("kit.servers.one.command"))
+		t.Fatalf("reading returned effective=%v written=%v", reading.Get("kit.servers.one.command"), reading.Written("kit.servers.one.command"))
 	}
-	// Said in words, a reference is said as it is written
+	// Say renders unexpanded variable references verbatim.
 	_, wait, _ := cfg.Setting("kit.wait")
 	if said := wait.Say(cfg.Written("kit.wait")); said != "${KIT_WAIT}" {
-		t.Fatalf("the wait is said as %q", said)
+		t.Fatalf("wait.Say = %q", said)
 	}
-	// Listed, a declared secret is masked unless it is one reference to a variable, which shows no secret
+	// Masked redacts declared secrets unless the entire value is a single variable reference.
 	_, servers, _ := cfg.Setting("kit.servers")
 	listed := config.Masked(servers, map[string]any{"one": map[string]any{"headers": map[string]any{"A": "${KIT_TOKEN}",
 		"B": "Bearer ${KIT_TOKEN}",
@@ -96,7 +96,7 @@ func TestWrittenKeepsReferences(t *testing.T) {
 	want := map[string]any{"one": map[string]any{"headers": map[string]any{"A": "${KIT_TOKEN}", "B": config.Hidden, "C": config.Hidden},
 		"oauth": map[string]any{"client_id": "me", "client_secret": config.Hidden}}}
 	if !reflect.DeepEqual(listed, want) {
-		t.Fatalf("listed, the servers are %v", listed)
+		t.Fatalf("masked servers = %v", listed)
 	}
 }
 
@@ -113,23 +113,23 @@ func TestUnresolvedReferences(t *testing.T) {
 		t.Fatalf("unresolved: %v", got)
 	}
 	note := cfg.Unset(setting, value)
-	for _, part := range []string{"KIT_MISSING", "KIT_OTHER", "are not set", ".env", "the environment icebath started in",
+	for _, part := range []string{"KIT_MISSING", "KIT_OTHER", "are not set", ".env", "the launch environment",
 		"${bitwarden:item}"} {
 		if !strings.Contains(note, part) {
-			t.Fatalf("the note says %q, with no %q", note, part)
+			t.Fatalf("note %q missing %q", note, part)
 		}
 	}
 	if strings.Contains(note, "a-value-never-said") || strings.Contains(note, "KIT_SET") {
-		t.Fatalf("the note names what is set: %q", note)
+		t.Fatalf("note leaked resolved variable: %q", note)
 	}
-	// What the setting's reader supplies itself is no reference that stands for nothing, and where it is given is said
+	// Variables supplied by the reader itself are not flagged as unset, and their source description is included.
 	setting.Supplies = &config.Supply{Has: func(_ *config.Config, name string) bool { return name == "KIT_OTHER" },
-		Where: "the kit's own values"}
-	if note := cfg.Unset(setting, value); strings.Contains(note, "KIT_OTHER") || !strings.Contains(note, "the kit's own values") {
-		t.Fatalf("with a supply, the note says %q", note)
+		Where: "kit defaults"}
+	if note := cfg.Unset(setting, value); strings.Contains(note, "KIT_OTHER") || !strings.Contains(note, "kit defaults") {
+		t.Fatalf("unexpected note with Supply: %q", note)
 	}
 	if note := cfg.Unset(setting, map[string]any{"one": "${KIT_SET}"}); note != "" {
-		t.Fatalf("a value that names a variable that is set says %q", note)
+		t.Fatalf("expected empty note for set variable, got %q", note)
 	}
 }
 
@@ -140,21 +140,21 @@ func TestReferencesTypedAreKept(t *testing.T) {
 		_, setting, _ := cfg.Setting(key)
 		checked, err := setting.Check(typed)
 		if err != nil || checked != typed {
-			t.Fatalf("%s takes %q as %v: %v", key, typed, checked, err)
+			t.Fatalf("%s Check(%q) = %v, %v", key, typed, checked, err)
 		}
 		if located, err := setting.Located(checked); err != nil || located != typed {
-			t.Fatalf("%s locates %q as %v: %v", key, typed, located, err)
+			t.Fatalf("%s Located(%q) = %v, %v", key, typed, located, err)
 		}
 	}
-	// A path that holds a reference is kept as it is written, as what it names is known only once it is read
+	// Paths containing variable references are kept unexpanded until read.
 	folder := config.Setting{Title: "Folder", Default: "", Path: &config.Path{Kind: config.PathFolder, Exists: true}}
 	if located, err := folder.Located("${workspaceFolder}/tools"); err != nil || located != "${workspaceFolder}/tools" {
-		t.Fatalf("the folder is located as %v: %v", located, err)
+		t.Fatalf("folder.Located = %v, %v", located, err)
 	}
-	// Text that holds no reference is still checked as the setting checks it
+	// Plain text without references still undergoes normal type validation.
 	_, count, _ := cfg.Setting("kit.count")
 	if _, err := count.Check("many"); err == nil {
-		t.Fatal("a number takes text that is no reference")
+		t.Fatal("expected Check to reject non-numeric string")
 	}
 }
 
@@ -174,27 +174,26 @@ func TestPinnedReferences(t *testing.T) {
 	if err := cfg.Load(); err != nil {
 		t.Fatal(err)
 	}
-	// A pin reads the variables of the environment icebath started in and is judged by the one rule a file's value is: a number its text
-	// spells is taken, as it is from a file, and one the setting can't take gives way to the default
+	// Managed pins expand against the launch environment and fall back to defaults if invalid.
 	if got := cfg.Get("kit.count"); got != 9 {
-		t.Fatalf("a pinned reference reads as %v", got)
+		t.Fatalf("pinned count = %v, want 9", got)
 	}
 	if got := cfg.GetDuration("kit.wait"); got != 30*time.Second {
-		t.Fatalf("a pinned reference the setting can't take reads as %v", got)
+		t.Fatalf("invalid pinned wait = %v, want 30s default", got)
 	}
 	if got := cfg.Get("kit.address"); got != "https://example.test/mcp" {
-		t.Fatalf("a pinned address reads as %v", got)
+		t.Fatalf("pinned address = %v", got)
 	}
-	// As written, a pin is the text of the administrator's file, every reference kept
+	// Written returns the raw unexpanded managed pin text.
 	if got := cfg.Written("kit.address"); got != "https://${KIT_HOST}/mcp" {
-		t.Fatalf("a pinned address is written as %v", got)
+		t.Fatalf("written pinned address = %v", got)
 	}
 	if got := cfg.Written("kit.count"); got != "${KIT_COUNT}" {
-		t.Fatalf("a pinned count is written as %v", got)
+		t.Fatalf("written pinned count = %v", got)
 	}
 	_, wait, _ := cfg.Setting("kit.wait")
 	if got := cfg.Written("kit.wait"); !reflect.DeepEqual(got, wait.DefaultValue()) {
-		t.Fatalf("a pin that gives way to the default is written as %v", got)
+		t.Fatalf("written invalid pin = %v, want default", got)
 	}
 }
 
@@ -206,19 +205,19 @@ func TestRenameThroughTheSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got, want := own(t, dir), strings.Replace(before, "    one:", "    three:", 1); got != want || !strings.Contains(got, "# runs here") {
-		t.Fatalf("renamed, the file reads\n%s\nrather than\n%s", got, want)
+		t.Fatalf("after rename:\n%s\nwant:\n%s", got, want)
 	}
-	// The name an entry has already is refused, and so is a name that can't be one part of a key
+	// Reject existing names and dotted names.
 	if err := cfg.Rename("kit.servers.three", "two"); err == nil || !strings.Contains(err.Error(), "already") {
-		t.Fatalf("renamed over another entry: %v", err)
+		t.Fatalf("expected collision error on rename, got %v", err)
 	}
 	if err := cfg.Rename("kit.servers.three", "a.b"); err == nil {
-		t.Fatal("renamed to a name with a dot")
+		t.Fatal("expected error renaming to dotted key segment")
 	}
-	// An entry that is not there is no rename at all
+	// Renaming a missing entry is a no-op.
 	text := own(t, dir)
 	if err := cfg.Rename("kit.servers.none", "four"); err != nil || own(t, dir) != text {
-		t.Fatalf("renamed an entry that is not there: %v", err)
+		t.Fatalf("rename missing entry = %v", err)
 	}
 }
 
@@ -231,7 +230,7 @@ func TestRenameRespellsWhereNamesIgnoreCase(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got, want := own(t, dir), strings.Replace(before, "        Authorization:", "        authorization:", 1); got != want {
-		t.Fatalf("spelled again, the file reads\n%s\nrather than\n%s", got, want)
+		t.Fatalf("after recase:\n%s\nwant:\n%s", got, want)
 	}
 }
 
@@ -250,13 +249,13 @@ func TestRenameRefusedWhereLocked(t *testing.T) {
 	if err := cfg.Load(); err != nil {
 		t.Fatal(err)
 	}
-	// What the administrator pins under the old name would stay under it, so the rename is refused
+	// Managed keys under the old entry name block renaming.
 	err := cfg.Rename("kit.servers.one", "two")
 	if _, locked := errors.AsType[*config.LockedError](err); !locked {
-		t.Fatalf("renamed an entry the administrator pins keys under: %v", err)
+		t.Fatalf("expected LockedError renaming pinned entry, got %v", err)
 	}
 	if !strings.Contains(own(t, dir), "    one:") {
-		t.Fatalf("refused, the file reads\n%s", own(t, dir))
+		t.Fatalf("file changed despite refusal:\n%s", own(t, dir))
 	}
 }
 
@@ -267,25 +266,25 @@ func TestRenameGoesThroughTheGuard(t *testing.T) {
 	cfg.Guard("kit.servers", config.Guard{Check: func(_ *config.Config, key string, value any) error {
 		asked = append(asked, key)
 		if strings.HasSuffix(key, ".refused") {
-			return errors.New("not that name")
+			return errors.New("rejected name")
 		}
 		return nil
 	}})
 	if err := cfg.Rename("kit.servers.one", "refused"); err == nil || !strings.Contains(own(t, dir), "    one:") {
-		t.Fatalf("the guard's refusal renamed it all the same: %v", err)
+		t.Fatalf("expected guard rejection, got %v", err)
 	}
 	if err := cfg.Rename("kit.servers.one", "two"); err != nil || !strings.Contains(own(t, dir), "    two:") {
-		t.Fatalf("the guard's consent renamed nothing: %v", err)
+		t.Fatalf("expected guard-approved rename, got %v", err)
 	}
 	if want := []string{"kit.servers.refused", "kit.servers.two"}; !reflect.DeepEqual(asked, want) {
-		t.Fatalf("the guard checked %v, want %v", asked, want)
+		t.Fatalf("guard checked %v, want %v", asked, want)
 	}
-	// An owner that renames for itself is handed the rename whole
+	// Custom Guard.Rename handles the rename directly.
 	cfg.Guard("kit.servers", config.Guard{Rename: func(cfg *config.Config, key, to string) (bool, error) {
 		return true, cfg.Move(key, to+"-own")
 	}})
 	if err := cfg.Rename("kit.servers.two", "three"); err != nil || !strings.Contains(own(t, dir), "    three-own:") {
-		t.Fatalf("the owner's rename was not made: %v\n%s", err, own(t, dir))
+		t.Fatalf("custom Guard.Rename failed: %v\n%s", err, own(t, dir))
 	}
 }
 
@@ -302,28 +301,28 @@ func TestPlanWritesWhatChanged(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// Sent back as it is listed, nothing is written at all
+	// Round-tripping unchanged Listed values writes nothing.
 	keep(cfg.Listed(servers))
 	if got := own(t, dir); got != before {
-		t.Fatalf("sent as listed, the file reads\n%s", got)
+		t.Fatalf("unchanged write modified file:\n%s", got)
 	}
-	// One field of a group changed changes that line alone, every reference and secret of the rest as the file holds it
+	// Updating a single group field preserves surrounding references and secrets.
 	listed, _ := cfg.Listed(servers).(map[string]any)
 	listed["one"].(map[string]any)["oauth"].(map[string]any)["client_id"] = "you"
 	keep(listed)
 	if got, want := own(t, dir), strings.Replace(before, "client_id: me", "client_id: you", 1); got != want {
-		t.Fatalf("one field changed, the file reads\n%s\nrather than\n%s", got, want)
+		t.Fatalf("after field update:\n%s\nwant:\n%s", got, want)
 	}
-	// Renamed in a write of the whole table, the entry keeps its place, its comments, its secrets and its references
+	// Renaming a table entry preserves position, comments, secrets, and references.
 	before = own(t, dir)
 	listed, _ = cfg.Listed(servers).(map[string]any)
 	listed["three"] = listed["one"]
 	delete(listed, "one")
 	keep(listed)
 	if got, want := own(t, dir), strings.Replace(before, "    one:", "    three:", 1); got != want {
-		t.Fatalf("renamed, the file reads\n%s\nrather than\n%s", got, want)
+		t.Fatalf("after rename:\n%s\nwant:\n%s", got, want)
 	}
-	// Renamed with a field changed in the same write, it is renamed in place and then changed in that field alone
+	// Renaming and modifying an entry in one plan renames first, then updates the field.
 	before = own(t, dir)
 	listed, _ = cfg.Listed(servers).(map[string]any)
 	listed["four"] = listed["three"]
@@ -332,9 +331,9 @@ func TestPlanWritesWhatChanged(t *testing.T) {
 	keep(listed)
 	want := strings.Replace(strings.Replace(before, "    three:", "    four:", 1), "command: run ${KIT_TOKEN}", "command: walk", 1)
 	if got := own(t, dir); got != want {
-		t.Fatalf("renamed and changed, the file reads\n%s\nrather than\n%s", got, want)
+		t.Fatalf("after rename and edit:\n%s\nwant:\n%s", got, want)
 	}
-	// A header spelled again where names ignore case keeps its place and its comment-free neighbours, its secret as the file holds it
+	// Recasing a case-insensitive header keeps its position and stored secret.
 	before = own(t, dir)
 	listed, _ = cfg.Listed(servers).(map[string]any)
 	headers := listed["four"].(map[string]any)["headers"].(map[string]any)
@@ -342,9 +341,9 @@ func TestPlanWritesWhatChanged(t *testing.T) {
 	delete(headers, "X-Secret")
 	keep(listed)
 	if got, want := own(t, dir), strings.Replace(before, "X-Secret: plain-secret", "x-secret: plain-secret", 1); got != want {
-		t.Fatalf("spelled again, the file reads\n%s\nrather than\n%s", got, want)
+		t.Fatalf("after recase:\n%s\nwant:\n%s", got, want)
 	}
-	// A reference typed for a field is kept as typed, and a secret typed again is kept as typed too
+	// Explicit variable references for fields and secrets are written verbatim.
 	before = own(t, dir)
 	listed, _ = cfg.Listed(servers).(map[string]any)
 	listed["two"].(map[string]any)["command"] = "${KIT_COMMAND}"
@@ -353,68 +352,68 @@ func TestPlanWritesWhatChanged(t *testing.T) {
 	want = strings.Replace(strings.Replace(before, "command: go", "command: ${KIT_COMMAND}", 1), "client_secret: shh",
 		"client_secret: ${KIT_SECRET}", 1)
 	if got := own(t, dir); got != want {
-		t.Fatalf("references typed, the file reads\n%s\nrather than\n%s", got, want)
+		t.Fatalf("after reference update:\n%s\nwant:\n%s", got, want)
 	}
 }
 
 func TestGroupsOfFields(t *testing.T) {
 	cfg, dir := grouped(t)
 	_, servers, _ := cfg.Setting("kit.servers")
-	// A field of a group is a field of the entry under the group's name, its key declared in any case
+	// Group fields resolve case-insensitively to canonical field keys.
 	field, ok := servers.EntryField("one.OAuth.Client_Secret")
 	if !ok || field.Key != "kit.servers.one.oauth.client_secret" || !field.Secret {
-		t.Fatalf("the field of the group is %+v, %v", field, ok)
+		t.Fatalf("EntryField = %+v, %v", field, ok)
 	}
 	if part, ok := servers.Part("one.oauth.port"); !ok || part.Key != "kit.servers.one.oauth.port" {
-		t.Fatalf("the part of the group is %+v, %v", part, ok)
+		t.Fatalf("Part = %+v, %v", part, ok)
 	}
 	if _, ok := servers.EntryField("one.oauth"); ok {
-		t.Fatal("a group is a field of its own")
+		t.Fatal("expected EntryField to reject group prefix")
 	}
 	if got := cfg.Key("kit.servers.one.OAUTH.CLIENT_ID"); got != "kit.servers.one.oauth.client_id" {
-		t.Fatalf("the key is kept as %s", got)
+		t.Fatalf("Key = %s", got)
 	}
-	// Written under the group's name as declared, and read back from there
+	// Group fields write under canonical group and field names.
 	if err := cfg.Set("kit.servers.one.OAuth.Client_ID", "me"); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(own(t, dir), "      oauth:\n        client_id: me\n") || cfg.Get("kit.servers.one.oauth.client_id") != "me" {
-		t.Fatalf("the field of the group is kept as\n%s", own(t, dir))
+		t.Fatalf("unexpected group YAML:\n%s", own(t, dir))
 	}
 	part, group, declared := servers.Entry.Declared("OAUTH")
 	if !declared || !group || part.Key != "oauth" || len(part.Entry.Fields) != 3 || !config.Secretive(part) {
-		t.Fatalf("the group is declared as %+v", part)
+		t.Fatalf("Declared group = %+v", part)
 	}
 }
 
 func TestListItemsKeepTheirComments(t *testing.T) {
 	cfg, dir := grouped(t)
 	before := written(t, cfg, dir, "other:\n  items:\n    # the first\n    - a\n    # the second\n    - b\n    - c\n")
-	// An item taken out takes its comment with it, and the comments of the rest stay on their items
+	// Removing a list item removes its comment while keeping comments on remaining items.
 	if err := cfg.Set("other.items", []any{"b", "c"}); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := own(t, dir), strings.Replace(before, "    # the first\n    - a\n", "", 1); got != want {
-		t.Fatalf("an item taken out, the file reads\n%s\nrather than\n%s", got, want)
+		t.Fatalf("after item removal:\n%s\nwant:\n%s", got, want)
 	}
-	// An item changed where it stands keeps its comment, and one added goes where it was sent
+	// Updating an item in place preserves its comment; appended items follow in order.
 	before = own(t, dir)
 	if err := cfg.Set("other.items", []any{"x", "c", "d"}); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := own(t, dir), strings.Replace(before, "    - b\n    - c\n", "    - x\n    - c\n    - d\n", 1); got != want {
-		t.Fatalf("items changed and added, the file reads\n%s\nrather than\n%s", got, want)
+		t.Fatalf("after item update and append:\n%s\nwant:\n%s", got, want)
 	}
 }
 
 func TestRenameAndChangeThroughAGuard(t *testing.T) {
 	cfg, dir := grouped(t)
 	before := written(t, cfg, dir, "kit:\n  servers:\n    # the first\n    one:\n      command: run\n    two:\n      command: go\n")
-	// An owner that refuses a write inside an entry it does not hold, as one whose checks start from the entry does
+	// Guard rejecting writes inside non-existent entries.
 	cfg.Guard("kit.servers", config.Guard{Check: func(cfg *config.Config, key string, _ any) error {
 		rest, below := strings.CutPrefix(key, "kit.servers.")
 		if name, _, inside := strings.Cut(rest, "."); below && inside && cfg.Stored("kit.servers."+name) == nil {
-			return errors.New("there is no server " + name)
+			return errors.New("unknown server " + name)
 		}
 		return nil
 	}})
@@ -428,11 +427,11 @@ func TestRenameAndChangeThroughAGuard(t *testing.T) {
 	}
 	want := strings.Replace(strings.Replace(before, "    one:", "    three:", 1), "command: run", "command: walk", 1)
 	if got := own(t, dir); got != want {
-		t.Fatalf("renamed and changed, the file reads\n%s\nrather than\n%s", got, want)
+		t.Fatalf("after rename and edit:\n%s\nwant:\n%s", got, want)
 	}
-	// A rename only read into the write that the owner refuses gives way to the write as it was sent
+	// Inferred renames that fail Guard.Rename fall back to write + delete.
 	cfg.Guard("kit.servers", config.Guard{Rename: func(*config.Config, string, string) (bool, error) {
-		return true, errors.New("not that one")
+		return true, errors.New("rejected")
 	}})
 	listed, _ = cfg.Listed(servers).(map[string]any)
 	listed["four"] = listed["two"]
@@ -441,10 +440,10 @@ func TestRenameAndChangeThroughAGuard(t *testing.T) {
 		t.Fatal(err)
 	}
 	if held, _ := cfg.Stored("kit.servers").(map[string]any); held["two"] != nil || config.Dig(held, "four.command") != "go" {
-		t.Fatalf("the rename refused, the servers hold %v", held)
+		t.Fatalf("fallback servers = %v", held)
 	}
-	// A rename asked for keeps the refusal
+	// Explicit Rename propagates Guard.Rename errors.
 	if err := cfg.Rename("kit.servers.four", "five"); err == nil {
-		t.Fatal("a refused rename was made")
+		t.Fatal("expected explicit Rename to propagate guard error")
 	}
 }

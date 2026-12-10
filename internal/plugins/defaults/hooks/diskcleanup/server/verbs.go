@@ -17,25 +17,24 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Word of the slash command the verbs are typed after
+// Command is the /disk-cleanup slash command name.
 const Command = "disk-cleanup"
 
-// The words of /disk-cleanup as sessions, the screen and the Connect service run them, answered in text a user reads
+// Verbs handles /disk-cleanup subcommands across sessions, the UI, and the Connect service.
 type Verbs struct {
 	config  *config.Config
 	cleanup *cleanup.Cleanup
 }
 
-// Who runs words of /disk-cleanup: the profile they act on, whether a chat app limits the user to some of its commands, who then runs
-// only the verbs that read, and the folder the session works in, which a path typed without its folder is read from
+// From describes the caller context: target profile, whether write subcommands are restricted, and working directory for relative paths.
 type From struct {
 	Profile string
 	Limited bool
 	Cwd     string
 }
 
-// What /disk-cleanup help answers, alpha's words
-const guide = "/disk-cleanup — remove temporary files\n" +
+// guide is the /disk-cleanup help text.
+const guide = "/disk-cleanup: remove temporary files\n" +
 	"\n" +
 	"  status                  Show category totals and the ten largest items\n" +
 	"  dry-run                 Preview cleanup candidates\n" +
@@ -50,7 +49,7 @@ const guide = "/disk-cleanup — remove temporary files\n" +
 	"Cleanup tracks agent-created files in the profile folder, icebath- entries in the temporary folder, and configured cleanup folders. It excludes files you have since changed, Git-tracked files and files managed by icebath features.\n" +
 	"Agent-created test files are tracked as they are written and cleaned when the reply ends."
 
-// A verb of /disk-cleanup: its names, what it takes, whether it only reads, and what it does
+// verb defines one /disk-cleanup subcommand.
 type verb struct {
 	name    string
 	aliases []string
@@ -59,7 +58,7 @@ type verb struct {
 	run     func(c *call) (string, error)
 }
 
-// One run of a verb
+// call stores parsed state for a single subcommand invocation.
 type call struct {
 	ctx  context.Context
 	from From
@@ -67,7 +66,7 @@ type call struct {
 	slash.Given
 }
 
-// Every verb of /disk-cleanup, in the order help lists them
+// verbs returns all supported /disk-cleanup subcommands.
 func (v *Verbs) verbs() []verb {
 	return []verb{
 		{name: "status", reads: true, usage: "status", run: v.status},
@@ -81,7 +80,7 @@ func (v *Verbs) verbs() []verb {
 	}
 }
 
-// Runs the line for who typed it, help when it is empty. What it answered, or an error the user reads
+// Run parses and executes a /disk-cleanup command line.
 func (v *Verbs) Run(ctx context.Context, from From, line string) (string, error) {
 	cfg, err := v.config.Of(from.Profile)
 	if err != nil {
@@ -101,8 +100,7 @@ func (v *Verbs) Run(ctx context.Context, from From, line string) (string, error)
 	}
 	found := v.verbs()[at]
 	if from.Limited && !found.reads {
-		return "", errors.New("You may only read here: /disk-cleanup " + found.name + " changes what disk cleanup keeps or deletes, which the " +
-			"owner of this profile does.")
+		return "", errors.New("Read-only access here: /disk-cleanup " + found.name + " modifies tracked files and requires profile owner access.")
 	}
 	if slash.Asked(words[1:], 0) {
 		return "/disk-cleanup " + found.usage, nil
@@ -114,10 +112,10 @@ func (v *Verbs) Run(ctx context.Context, from From, line string) (string, error)
 	return found.run(&call{ctx: ctx, from: from, cfg: cfg, Given: given})
 }
 
-// The path a verb was given, made whole against the session's folder
+// path resolves the required path argument against the caller's working directory.
 func (c *call) path() (string, error) {
 	if len(c.Words) == 0 {
-		return "", c.Wrong("Name the path.")
+		return "", c.Wrong("Path is required.")
 	}
 	path := fsx.ExpandHome(c.Words[0])
 	if !filepath.IsAbs(path) && c.from.Cwd != "" {
@@ -126,15 +124,15 @@ func (c *call) path() (string, error) {
 	return filepath.Clean(path), nil
 }
 
-// A word that says disk cleanup is off, in front of what a verb says, while it is
+// off returns a notice prefix when disk cleanup tracking is disabled.
 func (c *call) off() string {
 	if c.cfg.GetBool(diskcleanupconfig.Enabled) {
 		return ""
 	}
-	return "Disk cleanup is off for this profile, so it tracks nothing new. Turn on Tracking in the Disk cleanup settings.\n\n"
+	return "Disk cleanup is disabled for this profile, so new files are not tracked. Enable Tracking in Disk cleanup settings.\n\n"
 }
 
-// The per-category breakdown and the ten largest, as alpha shows them, with what the cleanup freed and when it runs next
+// status formats category totals, the ten largest tracked files, and recent run details.
 func (v *Verbs) status(c *call) (string, error) {
 	s, err := v.cleanup.Status(c.cfg)
 	if err != nil {
@@ -164,7 +162,7 @@ func (v *Verbs) status(c *call) (string, error) {
 	return c.off() + strings.Join(lines, "\n"), nil
 }
 
-// What a run did, in alpha's words
+// summary formats a single-line summary of a cleanup run.
 func summary(run cleanup.Run) string {
 	said := fmt.Sprintf("cleaned %d files + %d empty dirs, freed %s", run.Deleted, run.Folders, cleanup.Size(run.Freed))
 	if len(run.Errors) > 0 {
@@ -173,7 +171,7 @@ func summary(run cleanup.Run) string {
 	return said
 }
 
-// A header with the count and size of the items, then a line of each
+// block formats a titled list of cleanup items.
 func block(header string, items []cleanup.Item, indent string) []string {
 	header = strings.NewReplacer("{n}", fmt.Sprint(len(items)), "{size}", cleanup.Size(cleanup.Bytes(items))).Replace(header)
 	lines := []string{header}
@@ -183,7 +181,7 @@ func block(header string, items []cleanup.Item, indent string) []string {
 	return lines
 }
 
-// What run and deep would delete, nothing deleted
+// dryRun previews files eligible for deletion without modifying disk.
 func (v *Verbs) dryRun(c *call) (string, error) {
 	plan, err := v.cleanup.Plan(c.ctx, c.cfg)
 	if err != nil {
@@ -211,7 +209,7 @@ func (v *Verbs) run(c *call) (string, error) {
 	return "[disk-cleanup] " + strs.Capital(summary(run)) + ".", nil
 }
 
-// Runs the cleanup, then lists what waits for a person to say so
+// deep runs automatic cleanup and lists items requiring manual confirmation.
 func (v *Verbs) deep(c *call) (string, error) {
 	said, err := v.run(c)
 	if err != nil {
@@ -246,7 +244,7 @@ func (v *Verbs) delete(c *call) (string, error) {
 	case len(run.Kept) > 0:
 		return "Not deleted, and no longer tracked: " + run.Kept[0], nil
 	}
-	return path + " is gone already, so it is no longer tracked.", nil
+	return path + " no longer exists and was removed from tracking.", nil
 }
 
 func (v *Verbs) track(c *call) (string, error) {
@@ -270,8 +268,8 @@ func (v *Verbs) track(c *call) (string, error) {
 	case entry.Path != "":
 		return fmt.Sprintf("Already tracked: %s (%s).", path, entry.Category), nil
 	}
-	return "Not tracked (missing, outside the folders disk cleanup may clean in, or never disk cleanup's to delete): " + path +
-		". /disk-cleanup status and cleanup.log say more.", nil
+	return "Not tracked (missing, outside cleanup folders, or protected): " + path +
+		". See /disk-cleanup status and cleanup.log for details.", nil
 }
 
 func (v *Verbs) forget(c *call) (string, error) {

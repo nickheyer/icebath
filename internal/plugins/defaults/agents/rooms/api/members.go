@@ -17,8 +17,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/runner"
 )
 
-// What other icebaths reach the rooms of this one at: the seats its profiles take in their rooms, under the grants this icebath gives,
-// and the syncs of the rooms they share with it
+// Peer federation endpoints for remote room member seating, file transfers, runs, approvals, and room sync
 type reached struct {
 	seats *seats.Seats
 	verbs *server.Verbs
@@ -50,7 +49,7 @@ func (m reached) Routes() []api.Route {
 	}
 }
 
-// A refusal of a request of another icebath, with the code it reads it by
+// Structured error returned to peer room requests
 type coded struct {
 	status        int
 	code, message string
@@ -58,10 +57,10 @@ type coded struct {
 
 func (c *coded) Error() string { return c.message }
 
-// A failure the API answers as it answers every route, such as a body that does not read
+// Wraps an error that should bypass peer error formatting and propagate directly to the API handler
 type passed struct{ error }
 
-// The status and the code a failure of a request of another icebath is answered with, by what it is
+// Maps internal seat and room errors to structured peer API error responses.
 func classified(err error) *coded {
 	if already, ok := errors.AsType[*coded](err); ok {
 		return already
@@ -107,8 +106,7 @@ func classified(err error) *coded {
 	return nil
 }
 
-// Answers a failure of a request of another icebath with its status, its code and its words, as the client of the seats reads them;
-// anything else as every route of the API answers it
+// Writes a structured peer error response or passes unmapped errors through to the API server.
 func told(w http.ResponseWriter, err error) error {
 	if through, ok := errors.AsType[*passed](err); ok {
 		return through.error
@@ -121,7 +119,7 @@ func told(w http.ResponseWriter, err error) error {
 	return nil
 }
 
-// A handler of a route the key of the profile guards, as every route of the API is
+// Wraps a peer-key-authenticated route handler with peer error formatting.
 func (m reached) keyed(handle func(w http.ResponseWriter, r *http.Request, cfg *config.Config) error) api.Handler {
 	return func(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 		if err := handle(w, r, cfg); err != nil {
@@ -131,13 +129,12 @@ func (m reached) keyed(handle func(w http.ResponseWriter, r *http.Request, cfg *
 	}
 }
 
-// A handler of a route a grant of a seat guards rather than the key of the profile: the grant the request carries under the IcebathRoom
-// scheme, refused when it carries none
+// Extracts and validates the seat grant token from the Authorization header using link.Scheme.
 func (m reached) granted(handle func(w http.ResponseWriter, r *http.Request, cfg *config.Config, grant string) error) api.Handler {
 	return func(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 		scheme, grant, _ := strings.Cut(r.Header.Get("Authorization"), " ")
 		if !strings.EqualFold(scheme, link.Scheme) || strings.TrimSpace(grant) == "" {
-			return told(w, &seats.Refused{Code: link.CodeGrant, Err: errors.New("The request has no seat grant.")})
+			return told(w, &seats.Refused{Code: link.CodeGrant, Err: errors.New("Missing seat grant in Authorization header.")})
 		}
 		if err := handle(w, r, cfg, strings.TrimSpace(grant)); err != nil {
 			return told(w, err)
@@ -146,7 +143,7 @@ func (m reached) granted(handle func(w http.ResponseWriter, r *http.Request, cfg
 	}
 }
 
-// Seats the profile in the room of another icebath that asks, with the key of the profile
+// Accepts a peer room member invitation for the authenticated profile.
 func (m reached) inviting(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 	var invitation link.Invitation
 	if err := api.Decode(w, r, &invitation); err != nil {
@@ -161,7 +158,7 @@ func (m reached) inviting(w http.ResponseWriter, r *http.Request, cfg *config.Co
 	return nil
 }
 
-// What this icebath offers of the profile, for a grant that checks out
+// Returns the seat claims and capability catalog for a valid seat grant.
 func (m reached) offering(w http.ResponseWriter, r *http.Request, cfg *config.Config, grant string) error {
 	claims, catalog, err := m.seats.Capabilities(r.Context(), cfg, grant)
 	if err != nil {
@@ -172,7 +169,7 @@ func (m reached) offering(w http.ResponseWriter, r *http.Request, cfg *config.Co
 	return nil
 }
 
-// A renewed grant of the seat
+// Refreshes a seat grant.
 func (m reached) renewing(w http.ResponseWriter, r *http.Request, cfg *config.Config, grant string) error {
 	renewed, err := m.seats.Refresh(r.Context(), cfg, grant)
 	if err != nil {
@@ -182,7 +179,7 @@ func (m reached) renewing(w http.ResponseWriter, r *http.Request, cfg *config.Co
 	return nil
 }
 
-// Revokes the seat of the grant
+// Revokes a seat grant.
 func (m reached) revoking(w http.ResponseWriter, r *http.Request, cfg *config.Config, grant string) error {
 	if err := m.seats.Revoke(r.Context(), cfg, grant); err != nil {
 		return err
@@ -191,7 +188,7 @@ func (m reached) revoking(w http.ResponseWriter, r *http.Request, cfg *config.Co
 	return nil
 }
 
-// Opens or takes up again a file of a reply the room hands the seat
+// Initializes or resumes an inbound attachment upload from the room host.
 func (m reached) offered(w http.ResponseWriter, r *http.Request, cfg *config.Config, grant string) error {
 	var file link.Handed
 	if err := api.Decode(w, r, &file); err != nil {
@@ -205,7 +202,7 @@ func (m reached) offered(w http.ResponseWriter, r *http.Request, cfg *config.Con
 	return nil
 }
 
-// Takes one chunk of a file at the offset given
+// Stores a base64-encoded chunk of an inbound attachment upload at the given offset.
 func (m reached) chunked(w http.ResponseWriter, r *http.Request, cfg *config.Config, grant string) error {
 	var piece struct {
 		Offset int64  `json:"offset"`
@@ -216,7 +213,7 @@ func (m reached) chunked(w http.ResponseWriter, r *http.Request, cfg *config.Con
 	}
 	data, err := base64.StdEncoding.DecodeString(piece.Data)
 	if err != nil {
-		return &coded{status: http.StatusBadRequest, code: "invalid_attachment", message: "The chunk is not base64."}
+		return &coded{status: http.StatusBadRequest, code: "invalid_attachment", message: "Attachment chunk must be valid base64."}
 	}
 	held, err := m.seats.Chunk(r.Context(), cfg, grant, r.PathValue("file_id"), piece.Offset, data)
 	if err != nil {
@@ -226,11 +223,11 @@ func (m reached) chunked(w http.ResponseWriter, r *http.Request, cfg *config.Con
 	return nil
 }
 
-// One chunk of a file a reply shared, from the offset the query names
+// Reads a chunk of an outbound shared file at the requested offset.
 func (m reached) reading(w http.ResponseWriter, r *http.Request, cfg *config.Config, grant string) error {
 	offset, err := strconv.ParseInt(strings.TrimSpace(r.URL.Query().Get("offset")), 10, 64)
 	if err != nil && r.URL.Query().Get("offset") != "" {
-		return &coded{status: http.StatusBadRequest, code: "invalid_attachment", message: "The offset is not a whole number."}
+		return &coded{status: http.StatusBadRequest, code: "invalid_attachment", message: "Query offset must be an integer."}
 	}
 	data, err := m.seats.Read(r.Context(), cfg, grant, r.PathValue("file_id"), offset)
 	if err != nil {
@@ -240,7 +237,7 @@ func (m reached) reading(w http.ResponseWriter, r *http.Request, cfg *config.Con
 	return nil
 }
 
-// Starts the reply the dispatch asks for, under its Idempotency-Key
+// Dispatches a remote member reply run idempotently via Idempotency-Key.
 func (m reached) dispatching(w http.ResponseWriter, r *http.Request, cfg *config.Config, grant string) error {
 	var dispatch link.Dispatch
 	if err := api.Decode(w, r, &dispatch); err != nil {
@@ -254,7 +251,7 @@ func (m reached) dispatching(w http.ResponseWriter, r *http.Request, cfg *config
 	return nil
 }
 
-// How a run of a reply stands, as the client of the seats reads it
+// Converts a room.GuestRun into the link.Standing wire payload.
 func standing(run room.GuestRun) link.Standing {
 	out := link.Standing{Run: run.Run, Status: run.Status, Output: run.Output, Error: run.Error, Approvals: run.Approvals, Cause: run.Cause,
 		Halt: run.Halt, Files: []link.Shared{}}
@@ -268,7 +265,7 @@ func standing(run room.GuestRun) link.Standing {
 	return out
 }
 
-// How the run of the path stands
+// Returns the current status of the specified guest run.
 func (m reached) standing(w http.ResponseWriter, r *http.Request, cfg *config.Config, grant string) error {
 	run, err := m.seats.Status(r.Context(), cfg, grant, r.PathValue("run_id"))
 	if err != nil {
@@ -278,11 +275,11 @@ func (m reached) standing(w http.ResponseWriter, r *http.Request, cfg *config.Co
 	return nil
 }
 
-// The run of the try of the task the path names
+// Looks up a guest run by task ID and attempt generation.
 func (m reached) trying(w http.ResponseWriter, r *http.Request, cfg *config.Config, grant string) error {
 	generation, err := strconv.ParseInt(r.PathValue("generation"), 10, 64)
 	if err != nil {
-		return &coded{status: http.StatusBadRequest, code: "invalid_room_request", message: "The try is not a whole number."}
+		return &coded{status: http.StatusBadRequest, code: "invalid_room_request", message: "Generation must be an integer."}
 	}
 	run, err := m.seats.Try(r.Context(), cfg, grant, r.PathValue("task_id"), generation)
 	if err != nil {
@@ -292,7 +289,7 @@ func (m reached) trying(w http.ResponseWriter, r *http.Request, cfg *config.Conf
 	return nil
 }
 
-// Stops the run of the path
+// Cancels an active guest run.
 func (m reached) stopping(w http.ResponseWriter, r *http.Request, cfg *config.Config, grant string) error {
 	var asked struct {
 		Reason string `json:"reason"`
@@ -308,7 +305,7 @@ func (m reached) stopping(w http.ResponseWriter, r *http.Request, cfg *config.Co
 	return nil
 }
 
-// Answers an approval the run of the path waits on
+// Delivers an approval response to a waiting guest run.
 func (m reached) approving(w http.ResponseWriter, r *http.Request, cfg *config.Config, grant string) error {
 	var answer struct {
 		Request string `json:"request"`
@@ -324,7 +321,7 @@ func (m reached) approving(w http.ResponseWriter, r *http.Request, cfg *config.C
 	return nil
 }
 
-// Takes one sync of a home that shares rooms with the profile
+// Processes a shared-room sync request from a peer host.
 func (m reached) syncing(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 	var raw json.RawMessage
 	if err := api.Decode(w, r, &raw); err != nil {

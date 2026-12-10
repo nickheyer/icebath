@@ -22,27 +22,25 @@ import (
 
 type landers struct {
 	sessions *sessions.Sessions
-	// transports name the carriers that keep checkpoints of a provider's own compaction, which a landing sheds from older live replies
+	// transports identifies carriers with provider compaction checkpoints to prune from older replies.
 	transports *transport.Registry
 }
 
-// Conversations of another agent, read by the session importer of that agent and kept as sessions of the profile, each once however often
-// its setup is brought in
+// Register registers the session migration lander.
 func Register(host *migrate.Migrate, s *sessions.Sessions, transports *transport.Registry) {
 	l := landers{sessions: s, transports: transports}
 	host.Register(migrate.Landers{{Kind: migrate.Sessions{}.Kind(), Plan: l.plan, Land: l.land, Undo: l.undo}})
 }
 
-// Most sessions files a batch of an import stores at once
+// Maximum number of session files stored in a single import batch.
 const batch = 50
 
-// A session file with when it last changed
 type file struct {
 	path     string
 	modified time.Time
 }
 
-// The files of the thing that are there, links followed, the newest first, at most as many as the settings let one import bring
+// newest returns existing regular session files (resolving symlinks), sorted newest first and capped by config.
 func newest(cfg *config.Config, paths []string) []file {
 	var files []file
 	seen := map[string]bool{}
@@ -63,11 +61,11 @@ func newest(cfg *config.Config, paths []string) []file {
 	return files
 }
 
-// The importer of the thing, the store of the profile, and the sessions imported from the agent before
+// open resolves the importer, target store, and previously imported sessions for the profile.
 func (l landers) open(ctx context.Context, cfg *config.Config, v migrate.Sessions) (sessions.Importer, sessions.Store, *sessions.Held, error) {
 	importer, ok := l.sessions.Registry.Importer(v.Importer)
 	if !ok {
-		return sessions.Importer{}, nil, nil, fmt.Errorf("This build can't read %s sessions.", v.Importer)
+		return sessions.Importer{}, nil, nil, fmt.Errorf("This build cannot read %s sessions.", v.Importer)
 	}
 	store, err := l.sessions.Registry.Of(cfg)
 	if err != nil {
@@ -90,9 +88,9 @@ func (l landers) plan(ctx context.Context, cfg *config.Config, thing migrate.Thi
 	files := newest(cfg, v.Paths)
 	if len(files) == 0 {
 		if cfg.GetInt(migrateconfig.Sessions) == 0 {
-			return migrate.Fit{State: migrate.Refused, Why: "Sessions brought in is 0 in /settings migrate, so none come."}
+			return migrate.Fit{State: migrate.Refused, Why: "Sessions to import is set to 0 in /settings migrate, so no sessions will be imported."}
 		}
-		return migrate.Fit{State: migrate.Same, Does: "There is no session to bring"}
+		return migrate.Fit{State: migrate.Same, Does: "No sessions to import"}
 	}
 	before := 0
 	for _, f := range files {
@@ -102,16 +100,16 @@ func (l landers) plan(ctx context.Context, cfg *config.Config, thing migrate.Thi
 	}
 	fit := migrate.Fit{To: "Sessions, as " + importer.Title + " sessions"}
 	if before == len(files) {
-		fit.State, fit.Does = migrate.Same, "Every one of its "+strs.Count(len(files), "session")+" was brought in before"
+		fit.State, fit.Does = migrate.Same, "All "+strs.Count(len(files), "session")+" already imported"
 		return fit
 	}
 	fit.State = migrate.Fresh
-	fit.Does = "Brings in " + strs.Count(len(files)-before, "session")
+	fit.Does = "Imports " + strs.Count(len(files)-before, "session")
 	if before > 0 {
-		fit.Does += ", " + strs.Number(float64(before)) + " imported earlier and left unchanged"
+		fit.Does += ", " + strs.Number(float64(before)) + " already imported and unchanged"
 	}
 	if all := len(v.Paths); all > len(files) {
-		fit.Note = fmt.Sprintf("The newest %d of %d come, as Sessions brought in says in /settings migrate.", len(files), all)
+		fit.Note = fmt.Sprintf("Importing the newest %d of %d (configured in /settings migrate).", len(files), all)
 	}
 	return fit
 }
@@ -160,7 +158,7 @@ func (l landers) land(ctx context.Context, cfg *config.Config, thing migrate.Thi
 		if _, before := held.Of(read); before || read.Turns() == 0 {
 			continue
 		}
-		// A conversation the import checks refuse is left out and counted, so the rest still come
+		// Skip conversations that fail import validation so valid ones still import.
 		transcript := read.Transcript(importer.Title, cfg.Profile())
 		if export.Check([]*sessionsv1.Transcript{transcript}) != nil {
 			refused++
@@ -176,20 +174,20 @@ func (l landers) land(ctx context.Context, cfg *config.Config, thing migrate.Thi
 	if err := flush(); err != nil {
 		return landed, err
 	}
-	landed.Said = "Brought in " + strs.Count(len(landed.Parts), "session") + " of " + importer.Title + "."
+	landed.Said = "Imported " + strs.Count(len(landed.Parts), "session") + " from " + importer.Title + "."
 	if unread > 0 {
 		landed.Said += " " + strs.Count(unread, "file") + " could not be read."
 	}
 	switch {
 	case refused == 1:
-		landed.Said += " 1 session was left out, because it breaks a limit or rule of an import."
+		landed.Said += " 1 session was skipped because it exceeds import limits or rules."
 	case refused > 1:
-		landed.Said += " " + strs.Count(refused, "session") + " were left out, because they break a limit or rule of an import."
+		landed.Said += " " + strs.Count(refused, "session") + " were skipped because they exceed import limits or rules."
 	}
 	return landed, nil
 }
 
-// Deletes the sessions the import brought in that nobody went on with since
+// undo deletes imported sessions that have had no new messages since migration.
 func (l landers) undo(ctx context.Context, cfg *config.Config, landed migrate.Landed, _ migrate.Earlier) (string, error) {
 	store, err := l.sessions.Registry.Of(cfg)
 	if err != nil {
@@ -211,9 +209,9 @@ func (l landers) undo(ctx context.Context, cfg *config.Config, landed migrate.La
 		}
 		deleted++
 	}
-	said := "Deleted " + strs.Count(deleted, "session") + " the import brought in."
+	said := "Deleted " + strs.Count(deleted, "session") + " imported by this migration."
 	if kept > 0 {
-		said += " " + strs.Count(kept, "session") + " went on since, so they stay."
+		said += " " + strs.Count(kept, "session") + " had new activity since import and were kept."
 	}
 	return said, nil
 }

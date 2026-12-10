@@ -1,5 +1,4 @@
-// The native engine of Impeccable, which its launchers and its hooks run: found where the launchers look for it, otherwise downloaded from
-// the project's releases and checked against the digests the skill pins, kept where the launchers find it again
+// Package engine locates, verifies, and downloads the Impeccable engine binary.
 package engine
 
 import (
@@ -25,58 +24,58 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// Address the releases of the engine are downloaded from, which IMPECCABLE_DOWNLOAD_BASE replaces
+// Releases is the default base URL for engine downloads, overridable via IMPECCABLE_DOWNLOAD_BASE.
 const Releases = "https://github.com/pbakaus/impeccable/releases/download"
 
-// How long a download may take, and a run of engine-probe
+// Timeouts for engine downloads and probes.
 const (
 	downloadLimit = 5 * time.Minute
 	probeLimit    = 15 * time.Second
 )
 
-// Where an engine was found
+// Engine resolution sources.
 const (
-	// The program a user named in the settings or in IMPECCABLE_BIN
+	// Configured in settings or IMPECCABLE_BIN.
 	Named = "named"
-	// The one the skill ships for this computer
+	// Bundled with the skill for this platform.
 	Bundled = "bundled"
-	// The one Impeccable's own installer puts in the home folder
+	// Installed in the user's home folder by Impeccable's installer.
 	Home = "home"
-	// A download kept for the pinned version and checked against its digest
+	// Cached download verified against the pinned checksum.
 	Cached = "cached"
-	// The one on the search path
+	// Found on PATH.
 	Path = "path"
-	// Downloaded now
+	// Downloaded during this install call.
 	Downloaded = "downloaded"
 )
 
-// An engine to run: the program, its version when it said one, and where it was found
+// Engine describes a resolved Impeccable engine binary.
 type Engine struct {
 	Program string
 	Version string
 	Source  string
 }
 
-// Why no engine can run, in lines a user reads
+// Error stores user-facing diagnostic lines when no engine is available.
 type Error struct {
 	Lines []string
 }
 
 func (e *Error) Error() string { return strings.Join(e.Lines, "\n") }
 
-// What finds the engine for the scripts of a rendered skill, as the launcher there does
+// Resolver locates, probes, and installs the Impeccable engine matching launcher rules.
 type Resolver struct {
-	// Folder of the launcher, holding VERSION and engine-checksums.txt
+	// Launcher folder containing VERSION and engine-checksums.txt.
 	Scripts string
-	// Environment the engine runs in, whose HOME, PATH and IMPECCABLE_ variables the search reads
+	// Process environment containing HOME, PATH, and IMPECCABLE_* variables.
 	Env map[string]string
-	// Program the settings name, IMPECCABLE_BIN's when set
+	// Configured binary path from settings or IMPECCABLE_BIN.
 	Named string
-	// Folder downloads are kept in, IMPECCABLE_HOME's when set, otherwise .impeccable in the home folder
+	// Cache root folder from settings, IMPECCABLE_HOME, or ~/.impeccable.
 	Folder string
-	// Operating system and architecture, this computer's when empty
+	// Target OS and architecture; defaults to runtime values when empty.
 	GOOS, GOARCH string
-	// Client downloads are made with, one of the environment's proxies when nil
+	// HTTP client used for downloads; defaults to environment proxy settings when nil.
 	Client *http.Client
 }
 
@@ -87,8 +86,8 @@ func (r *Resolver) goos() string {
 	return runtime.GOOS
 }
 
-// Names of the system and the architecture the release assets are named with, unknown for those the engine has no build for. On Windows
-// the processor decides, since an x64 build of icebath may run on an ARM64 one
+// platform maps GOOS and GOARCH to release asset OS and architecture names.
+// On Windows, processor environment variables select ARM64 even under x64 emulation.
 func (r *Resolver) platform() (string, string) {
 	system := "unknown"
 	switch r.goos() {
@@ -123,7 +122,7 @@ func (r *Resolver) exe() string {
 	return ""
 }
 
-// Home folder of the environment, as the launchers read it
+// home returns the user's home folder from the configured environment.
 func (r *Resolver) home() string {
 	if r.goos() == "windows" {
 		if home := r.Env["USERPROFILE"]; home != "" {
@@ -137,7 +136,7 @@ func (r *Resolver) home() string {
 	return home
 }
 
-// Folder downloads are kept in
+// root returns the base folder for cached engine downloads.
 func (r *Resolver) root() string {
 	if r.Folder != "" {
 		return fsx.ExpandHome(r.Folder)
@@ -145,7 +144,7 @@ func (r *Resolver) root() string {
 	return filepath.Join(r.home(), ".impeccable")
 }
 
-// Version of the engine the skill pins, the first line of VERSION
+// Pinned returns the engine version pinned in VERSION.
 func (r *Resolver) Pinned() string {
 	data, err := os.ReadFile(filepath.Join(r.Scripts, "VERSION"))
 	if err != nil {
@@ -155,18 +154,18 @@ func (r *Resolver) Pinned() string {
 	return strings.TrimSpace(line)
 }
 
-// Asset of the release this computer downloads
+// Asset returns the release asset filename for the target platform.
 func (r *Resolver) Asset() string {
 	system, arch := r.platform()
 	return "impeccable-" + system + "-" + arch + r.exe()
 }
 
-// Where the download of the pinned version is kept
+// Cache returns the expected local path for the pinned engine binary.
 func (r *Resolver) Cache() string {
 	return filepath.Join(r.root(), "bin", r.Pinned(), "impeccable"+r.exe())
 }
 
-// The launcher of the scripts, which the engine is told it runs for
+// launcher returns the launcher script path passed to the engine.
 func (r *Resolver) launcher() string {
 	if r.goos() == "windows" {
 		return filepath.Join(r.Scripts, "impeccable.cmd")
@@ -174,7 +173,7 @@ func (r *Resolver) launcher() string {
 	return filepath.Join(r.Scripts, "impeccable")
 }
 
-// Variables the launcher exports to the engine: the skill's folder, the launcher, and the folder and address of downloads
+// exports returns the IMPECCABLE_* environment variables required by the engine.
 func (r *Resolver) exports() map[string]string {
 	out := map[string]string{"IMPECCABLE_SKILL_DIR": r.Env["IMPECCABLE_SKILL_DIR"], "IMPECCABLE_SELF": r.Env["IMPECCABLE_SELF"],
 		"IMPECCABLE_HOME": r.root(), "IMPECCABLE_DOWNLOAD_BASE": r.base()}
@@ -194,7 +193,7 @@ func (r *Resolver) base() string {
 	return Releases
 }
 
-// The environment with the launcher's exports and more over it
+// environ merges r.Env, r.exports, and extra into a process environment slice.
 func (r *Resolver) environ(extra map[string]string) []string {
 	env := map[string]string{}
 	for k, v := range r.Env {
@@ -209,7 +208,7 @@ func (r *Resolver) environ(extra map[string]string) []string {
 	return proc.Environ(env)
 }
 
-// The engine run with the arguments, in the environment the launcher gives it
+// Command builds an exec.Cmd to run the engine with the launcher environment.
 func (r *Resolver) Command(ctx context.Context, engine Engine, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, engine.Program, args...)
 	cmd.Env = r.environ(nil)
@@ -217,7 +216,7 @@ func (r *Resolver) Command(ctx context.Context, engine Engine, args ...string) *
 	return cmd
 }
 
-// Version the program says it is when asked engine-probe, false when it does not answer as the engine
+// probe runs engine-probe on program and returns its reported version and whether it responded as the Impeccable engine.
 func (r *Resolver) probe(ctx context.Context, program string) (string, bool) {
 	ctx, cancel := context.WithTimeout(ctx, probeLimit)
 	defer cancel()
@@ -240,7 +239,7 @@ func (r *Resolver) probe(ctx context.Context, program string) (string, bool) {
 	return "", false
 }
 
-// Digest the skill pins for an asset of a version, empty when it pins none. The asset's name read in any case
+// digest returns the pinned SHA-256 hex digest for version and asset, or empty if unpinned.
 func (r *Resolver) digest(version, asset string) string {
 	f, err := os.Open(filepath.Join(r.Scripts, "engine-checksums.txt"))
 	if err != nil {
@@ -260,7 +259,7 @@ func (r *Resolver) digest(version, asset string) string {
 	return ""
 }
 
-// Digests a download may have: that of this computer's asset, and on ARM64 Windows that of the x64 one, which runs there too
+// digests returns the expected SHA-256 digests for the host platform, including x64 on Windows ARM64.
 func (r *Resolver) digests() (string, string) {
 	version := r.Pinned()
 	system, arch := r.platform()
@@ -297,7 +296,7 @@ func size(path string) string {
 	return strconv.FormatInt(info.Size(), 10)
 }
 
-// Digest and version of the file a verified stamp records, its last line read
+// stamp reads the digest and file version from a .verified stamp file.
 func stamp(path string) (string, string) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -317,8 +316,7 @@ func stamp(path string) (string, string) {
 	return digest, version
 }
 
-// Records that the download was checked: its digest and the version of the file it was read from (fsx.Version), which its time, size,
-// file and time of change make, in a stamp beside it
+// seal writes a .verified stamp alongside path with its SHA-256 digest and fsx.Version.
 func (r *Resolver) seal(path, digest, version string) {
 	end := "\n"
 	if r.goos() == "windows" {
@@ -327,9 +325,7 @@ func (r *Resolver) seal(path, digest, version string) {
 	_ = os.WriteFile(path+".verified", []byte(digest+" "+version+end), 0o644)
 }
 
-// Whether the cached download is the one the skill pins: its stamp says so for the version the file has now, otherwise its digest does. The
-// version is taken before the bytes are read and a stamp written only for a file settled then (fsx.Settled), as one changed a moment ago
-// may change again without its version moving. A file put in its place, whatever its time, moves its time of change and is read again
+// verified reports whether path matches a valid .verified stamp or the pinned SHA-256 digest, sealing settled files after verification.
 func (r *Resolver) verified(path string) bool {
 	own, x64 := r.digests()
 	version, settled := fsx.Settled(path)
@@ -350,9 +346,7 @@ func executable(path string) bool {
 	return path != "" && fsx.Executable(path)
 }
 
-// The engine to run without downloading one: the named program, the skill's own build for this computer when it says the pinned version,
-// the one Impeccable's installer put in the home folder, the checked download of the pinned version, then the one on the search path.
-// What it passed over and why, for a person to read, beside it
+// Find searches configured, bundled, home, cached, and PATH locations for a usable Impeccable engine and returns skipped candidates.
 func (r *Resolver) Find(ctx context.Context) (Engine, []string, error) {
 	var passed []string
 	if r.Named != "" {
@@ -361,7 +355,7 @@ func (r *Resolver) Find(ctx context.Context) (Engine, []string, error) {
 			version, _ := r.probe(ctx, named)
 			return Engine{Program: named, Version: version, Source: Named}, passed, nil
 		}
-		passed = append(passed, fmt.Sprintf("The engine program %s the settings name is not a program of this computer.", named))
+		passed = append(passed, fmt.Sprintf("Configured engine path %s is not executable.", named))
 	}
 	version := r.Pinned()
 	system, arch := r.platform()
@@ -371,9 +365,9 @@ func (r *Resolver) Find(ctx context.Context) (Engine, []string, error) {
 		if version == "" || ok && probed == version {
 			return Engine{Program: bundled, Version: probed, Source: Bundled}, passed, nil
 		}
-		said := fmt.Sprintf("%s says it is engine %s, but the skill pins %s.", bundled, probed, version)
+		said := fmt.Sprintf("%s reports engine %s, but the skill pins %s.", bundled, probed, version)
 		if probed == "" {
-			said = fmt.Sprintf("%s names no version, but the skill pins %s.", bundled, version)
+			said = fmt.Sprintf("%s did not report a version, but the skill pins %s.", bundled, version)
 		}
 		passed = append(passed, said)
 	}
@@ -382,13 +376,13 @@ func (r *Resolver) Find(ctx context.Context) (Engine, []string, error) {
 		if probed, ok := r.probe(ctx, home); ok {
 			return Engine{Program: home, Version: probed, Source: Home}, passed, nil
 		}
-		passed = append(passed, home+" does not answer as the engine of Impeccable.")
+		passed = append(passed, home+" did not respond as the Impeccable engine.")
 	}
 	if cached := r.Cache(); version != "" && executable(cached) {
 		if r.verified(cached) {
 			return Engine{Program: cached, Version: version, Source: Cached}, passed, nil
 		}
-		passed = append(passed, fmt.Sprintf("%s does not match the digest the skill pins for engine %s, so it is not run.", cached, version))
+		passed = append(passed, fmt.Sprintf("%s does not match the pinned checksum for engine %s and will not run.", cached, version))
 	}
 	found := packages.Lookup("impeccable", r.Env)
 	if found == "impeccable" {
@@ -398,21 +392,20 @@ func (r *Resolver) Find(ctx context.Context) (Engine, []string, error) {
 		if probed, ok := r.probe(ctx, found); ok {
 			return Engine{Program: found, Version: probed, Source: Path}, passed, nil
 		}
-		passed = append(passed, found+" on the search path does not answer as the engine of Impeccable.")
+		passed = append(passed, found+" on PATH did not respond as the Impeccable engine.")
 	}
-	return Engine{}, passed, &Error{Lines: append(passed, engineOf(version)+" is not on this computer.")}
+	return Engine{}, passed, &Error{Lines: append(passed, engineOf(version)+" is not installed.")}
 }
 
-// engineOf names the engine, with its version when one is known.
+// engineOf formats the engine name with an optional version.
 func engineOf(version string) string {
 	if version == "" {
-		return "The engine of Impeccable"
+		return "The Impeccable engine"
 	}
-	return "The engine " + version + " of Impeccable"
+	return "Impeccable engine " + version
 }
 
-// The engine to run: the one Find finds, otherwise the pinned version downloaded from the releases of Impeccable, checked against the
-// digest the skill pins and kept where its launchers find it again. A download cut short leaves nothing behind
+// Install returns an existing engine from Find or downloads, verifies, and caches the pinned release binary.
 func (r *Resolver) Install(ctx context.Context) (Engine, error) {
 	if engine, _, err := r.Find(ctx); err == nil {
 		return engine, nil
@@ -423,22 +416,22 @@ func (r *Resolver) Install(ctx context.Context) (Engine, error) {
 	folder := filepath.Dir(cached)
 	if version == "" || system == "unknown" || arch == "unknown" {
 		return Engine{}, &Error{Lines: []string{
-			"Impeccable has no engine for this computer.",
-			"Name an engine you built under Engine program in the Design skills settings, or set IMPECCABLE_BIN. Docs: https://impeccable.style"}}
+			"Impeccable does not provide a prebuilt engine for this platform.",
+			"Configure a custom executable under Engine executable in Design skills settings, or set IMPECCABLE_BIN. Docs: https://impeccable.style"}}
 	}
 	own, x64 := r.digests()
 	if own == "" && x64 == "" {
-		return Engine{}, &Error{Lines: []string{fmt.Sprintf("Engine %s (%s) was not downloaded because the skill has no pinned digest for it.",
+		return Engine{}, &Error{Lines: []string{fmt.Sprintf("Engine %s (%s) was not downloaded because no pinned checksum exists for it.",
 			version, r.Asset())}}
 	}
-	help := fmt.Sprintf("Setting up engine %s needs the network and a folder that can be written: choose another under Engine folder, or name "+
-		"an engine under Engine program.", version)
+	help := fmt.Sprintf("Installing engine %s requires network access and a writable folder: choose another Engine folder or configure "+
+		"Engine executable.", version)
 	if err := os.MkdirAll(folder, 0o755); err != nil {
-		return Engine{}, &Error{Lines: []string{fmt.Sprintf("%s could not be made: %s", folder, err), help}}
+		return Engine{}, &Error{Lines: []string{fmt.Sprintf("Failed to create %s: %s", folder, err), help}}
 	}
 	part, err := os.CreateTemp(folder, ".impeccable.part.*")
 	if err != nil {
-		return Engine{}, &Error{Lines: []string{fmt.Sprintf("%s can't be written: %s", folder, err), help}}
+		return Engine{}, &Error{Lines: []string{fmt.Sprintf("%s is not writable: %s", folder, err), help}}
 	}
 	tmp := part.Name()
 	part.Close()
@@ -454,46 +447,44 @@ func (r *Resolver) Install(ctx context.Context) (Engine, error) {
 		fetchErr = r.fetch(ctx, url, tmp)
 	}
 	if fetchErr != nil {
-		return Engine{}, &Error{Lines: []string{fmt.Sprintf("Engine %s could not be downloaded from %s: %s", version, url, fetchErr), help}}
+		return Engine{}, &Error{Lines: []string{fmt.Sprintf("Failed to download engine %s from %s: %s", version, url, fetchErr), help}}
 	}
 	if !fsx.IsFile(tmp) {
-		return Engine{}, &Error{Lines: []string{fmt.Sprintf("The file downloaded from %s was removed before it could be checked. Look in your "+
-			"antivirus quarantine, and do not turn off the protection.", url)}}
+		return Engine{}, &Error{Lines: []string{fmt.Sprintf("The file downloaded from %s disappeared before verification. Check "+
+			"antivirus quarantine without disabling protection.", url)}}
 	}
 	if size(tmp) == "0" {
-		return Engine{}, &Error{Lines: []string{fmt.Sprintf("The file downloaded from %s is empty, so it is not used.", url)}}
+		return Engine{}, &Error{Lines: []string{fmt.Sprintf("The file downloaded from %s is empty and cannot be used.", url)}}
 	}
 	actual := hash(tmp)
 	if actual == "" {
-		return Engine{}, &Error{Lines: []string{fmt.Sprintf("The file downloaded from %s could not be read for checking, so it is not used.", url)}}
+		return Engine{}, &Error{Lines: []string{fmt.Sprintf("The file downloaded from %s could not be read for verification.", url)}}
 	}
 	if !strings.EqualFold(actual, expected) {
-		return Engine{}, &Error{Lines: []string{fmt.Sprintf("The file downloaded from %s does not match the skill's pinned digest, so it is not used.",
-			url)}}
+		return Engine{}, &Error{Lines: []string{fmt.Sprintf("The file downloaded from %s failed checksum verification.", url)}}
 	}
 	if err := os.Chmod(tmp, 0o755); err != nil {
-		return Engine{}, &Error{Lines: []string{fmt.Sprintf("The checked file from %s could not be made executable: %s", url, err)}}
+		return Engine{}, &Error{Lines: []string{fmt.Sprintf("The verified file from %s could not be made executable: %s", url, err)}}
 	}
 	if err := os.Rename(tmp, cached); err != nil {
-		return Engine{}, &Error{Lines: []string{fmt.Sprintf("The checked file from %s could not be saved to %s: %s", url, cached, err)}}
+		return Engine{}, &Error{Lines: []string{fmt.Sprintf("Failed to save %s to %s: %s", url, cached, err)}}
 	}
 	if !fsx.IsFile(cached) {
-		return Engine{}, &Error{Lines: []string{fmt.Sprintf("%s was removed as soon as it was saved. Look in your antivirus quarantine, and "+
-			"do not turn off the protection.", cached)}}
+		return Engine{}, &Error{Lines: []string{fmt.Sprintf("%s disappeared immediately after saving. Check antivirus quarantine without "+
+			"disabling protection.", cached)}}
 	}
-	// No stamp is written for a file just kept: the next look reads its digest again and stamps it once it settled
+	// Defer writing the .verified stamp until the next verification check after the file settles.
 	return Engine{Program: cached, Version: version, Source: Downloaded}, nil
 }
 
-// A failed answer of the releases, by its status
+// status represents an HTTP error response from the release server.
 type status struct{ code int }
 
 func (s *status) Error() string {
-	return "the server answered " + strconv.Itoa(s.code) + " " + http.StatusText(s.code)
+	return "HTTP " + strconv.Itoa(s.code) + " " + http.StatusText(s.code)
 }
 
-// Downloads the address into the file, following redirects, tried three times while the server fails or asks to wait, as the launchers'
-// curl is
+// fetch downloads url into dest, retrying up to three times on transient server or timeout errors.
 func (r *Resolver) fetch(ctx context.Context, url, dest string) error {
 	client := r.Client
 	if client == nil {

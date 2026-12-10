@@ -10,20 +10,20 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/lang"
 )
 
-// Header a window names the language it speaks in, on every request of its connection
+// LanguageHeader specifies the client's preferred UI language on each request.
 const LanguageHeader = "Icebath-Language"
 
-// Has each request of a window speak the language this gives for the profile the window works on and the language it names
+// Speaking registers the resolver that selects a language for a window's profile and requested language.
 func (s *Server) Speaking(speak func(profile, named string) *lang.Language) {
 	s.speak = speak
 }
 
-// Has each request of the HTTP API speak the language this gives for its profile and the languages it accepts
+// Accepting registers the resolver that selects a language for an HTTP API request from Accept-Language.
 func (s *Server) Accepting(accept func(cfg *config.Config, accept string) *lang.Language) {
 	s.accept = accept
 }
 
-// Carries in the context of each request the language it speaks: the one its window names, otherwise what the profile it works on speaks
+// spoken attaches the resolved language for the request's profile and window header to the context.
 func (s *Server) spoken(next connect.ServerFunc) connect.ServerFunc {
 	return func(ctx context.Context, spec connect.Spec, stream connect.ServerStream) error {
 		info, ok := connect.CallInfoForServerContext(ctx)
@@ -36,13 +36,12 @@ func (s *Server) spoken(next connect.ServerFunc) connect.ServerFunc {
 	}
 }
 
-// A refusal whose message is the error's, which the request's language says where the error holds messages: what a handler returns for
-// an error a user reads
+// Refuse wraps err in a Connect error with code and preserves err as its cause for request-locale translation.
 func Refuse(code connect.Code, err error) *connect.Error {
 	return connect.NewError(code, err.Error()).WithCause(err)
 }
 
-// The refusal with its message said in the language of the request, where its cause holds what it says. A refusal of a peer as it came
+// said translates a local Connect error's cause message into the request language.
 func said(ctx context.Context, refused *connect.Error) *connect.Error {
 	cause := refused.Unwrap()
 	if cause == nil || refused.IsRemote() {

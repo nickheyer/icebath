@@ -13,9 +13,9 @@ func Register(cfg *config.Config) {
 		About:  "Image generation through your DeepInfra account",
 		Order:  70,
 		Settings: []config.Setting{
-			{Key: Model, Title: "Model", About: "DeepInfra image model.", Help: "Leave empty to use the first model that DeepInfra lists.",
+			{Key: Model, Title: "Model", About: "DeepInfra image model.", Help: "Leave blank to use the first model DeepInfra lists.",
 				Default: "", Empty: true, Env: []string{"DEEPINFRA_IMAGE_MODEL"}, Picks: generationconfig.ImageModelOf(Name)},
-			{Key: BaseURL, Title: "Address", About: "URL for DeepInfra image requests.", Help: "Leave empty to use the DeepInfra provider URL.",
+			{Key: BaseURL, Title: "Address", About: "URL for DeepInfra image requests.", Help: "Leave blank to use the DeepInfra provider URL.",
 				Default: "", Empty: true, Advanced: true},
 		},
 	}})
@@ -26,7 +26,7 @@ func Register(cfg *config.Config) {
 		About:  "Video generation through your DeepInfra account",
 		Order:  40,
 		Settings: []config.Setting{
-			{Key: VideoModel, Title: "Model", About: "DeepInfra video model.", Help: "Leave empty to use the first model that DeepInfra lists.",
+			{Key: VideoModel, Title: "Model", About: "DeepInfra video model.", Help: "Leave blank to use the first model DeepInfra lists.",
 				Default: "", Empty: true, Picks: generationconfig.VideoModelOf(Name)},
 		},
 	}})

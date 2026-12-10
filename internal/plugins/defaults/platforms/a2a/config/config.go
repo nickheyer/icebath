@@ -6,43 +6,39 @@ import (
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 )
 
-// Name of the app, which its sessions record as their source
+// Name is the platform identifier recorded in session metadata.
 const Name = "a2a"
 
-// Settings each profile has for serving its agent to other agents
+// A2A server and client configuration keys.
 const (
 	Key = gatewayconfig.Key + "." + Name
-	// Where the agent is served: the host and port icebath listens on, the part of the path the profile's agent sits under when several
-	// profiles share them, and the address other agents reach the host and port at
+	// Listener address, profile subpath, and external URL.
 	Host      = Key + ".host"
 	Port      = Key + ".port"
 	Path      = Key + ".path"
 	PublicURL = Key + ".public_url"
-	// What the agent says of itself to those who ask: its name, what it is for, which groups of its tools it lists, and who runs it
+	// Agent card metadata: display name, description, advertised toolsets, and provider info.
 	AgentName   = Key + ".agent_name"
 	Description = Key + ".agent_description"
 	Toolsets    = Key + ".advertised_toolsets"
 	ProviderOrg = Key + ".provider_org"
 	ProviderURL = Key + ".provider_url"
-	// Who may ask: the token any agent may hold, the tokens of agents known by name, the agents whose requests are taken, and whether
-	// every agent that holds a token is taken
+	// Peer authentication and authorization settings.
 	BearerToken  = Key + ".bearer_token"
 	PeerTokens   = Key + ".peer_tokens"
 	TrustedPeers = Key + ".trusted_peers"
 	AnyPeer      = Key + ".allow_all_users"
-	// How long a request waits for the agent's answer, how many requests one agent may make in a minute, and how many requests another
-	// agent may make in one talk before the talk is cut off
+	// Reply timeout, per-peer rate limit, and maximum exchange turns per context.
 	ReplyTimeout = Key + ".reply_timeout"
 	RateLimit    = Key + ".rate_limit"
 	MaxTurns     = Key + ".max_pingpong_turns"
-	// What the notices sent to an address a caller named are signed with
+	// HMAC secret for signing push notifications.
 	PushSecret = Key + ".push_secret"
-	// The other agents the profile's agent may ask, by the name it knows each by
+	// Configured outbound peer agents keyed by name.
 	Agents = Key + ".agents"
 )
 
-// Fields of one of the other agents: where it is reached, the token it is sent, what it is good at, how long one request to it may
-// take, and the name it goes by where several agents share its address
+// Peer entry field keys.
 const (
 	AgentURL          = "url"
 	AgentToken        = "token"
@@ -51,10 +47,10 @@ const (
 	AgentTenant       = "tenant"
 )
 
-// How long a request to another agent may take unless its entry says
+// DefaultAgentTimeout is the default timeout for outbound peer requests.
 const DefaultAgentTimeout = 2 * time.Minute
 
-// What the settings hold until a user sets them
+// Default A2A listener and agent card values.
 const (
 	DefaultHost        = "127.0.0.1"
 	DefaultPort        = 9900

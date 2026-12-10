@@ -20,7 +20,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/web"
 )
 
-// Pages of URLs that passed the safety checks: fresh cached ones as they are, the rest read by the backend, in the order asked
+// pages serves cached pages where available and fetches remaining URLs via backend, preserving order.
 func (r *registrant) pages(ctx context.Context, call *tools.Call, backend web.Backend, urls []string, format string) ([]*web.Page, error) {
 	cfg := call.Env.Config
 	cached := map[int]*web.Page{}
@@ -51,8 +51,7 @@ func (r *registrant) pages(ctx context.Context, call *tools.Call, backend web.Ba
 	return merge(len(urls), cached, positions, fetch, read), nil
 }
 
-// Pages the backend reads, a document among them read as text, every page under a URL that was not asked for checked again, and the
-// pages the backend itself read kept in the cache under the URL asked for
+// dispatch fetches URLs, validates redirected URLs, extracts text from document responses, and caches results.
 func (r *registrant) dispatch(ctx context.Context, call *tools.Call, backend web.Backend, urls []string, format string) ([]*web.Page, error) {
 	cfg := call.Env.Config
 	pages, rescued, err := r.read(ctx, cfg, backend, urls, format)
@@ -88,7 +87,7 @@ func (r *registrant) dispatch(ctx context.Context, call *tools.Call, backend web
 	return pages, nil
 }
 
-// The page refused when the URL it ended at after redirects is on the website blocklist or private, the page itself otherwise
+// recheck blocks redirected pages when the final URL violates the blocklist or private-IP policy.
 func recheck(cfg *config.Config, page *web.Page) *web.Page {
 	if block := web.Blocked(cfg, page.URL); block != nil {
 		return &web.Page{URL: page.URL, Title: page.Title, Error: block.Message, Blocked: block}
@@ -99,8 +98,7 @@ func recheck(cfg *config.Config, page *web.Page) *web.Page {
 	return page
 }
 
-// Pages the backend reads within the page read timeout, read once more on the free ring when the call fails as a whole and rescue
-// applies. Rescued says the ring read them
+// read runs readOnce under ExtractTimeout and falls back to RescueExtract on timeout or batch failure.
 func (r *registrant) read(ctx context.Context, cfg *config.Config, backend web.Backend, urls []string, format string) ([]*web.Page, bool, error) {
 	limit := cfg.GetDuration(webconfig.ExtractTimeout)
 	run, cancel := ctx, context.CancelFunc(func() {})
@@ -146,7 +144,7 @@ func (r *registrant) rescue(ctx context.Context, cfg *config.Config, backend web
 	return pages, err == nil, err
 }
 
-// One page read of the backend: on its free plan through the ring when its calls go there, otherwise through its own API
+// readOnce invokes either the backend's free-tier ring or its direct Extract implementation.
 func (r *registrant) readOnce(ctx context.Context, cfg *config.Config, backend web.Backend, urls []string, format string) ([]*web.Page, error) {
 	if ctx.Err() != nil {
 		return web.Unreadable(urls, "Interrupted"), nil
@@ -161,14 +159,12 @@ func (r *registrant) readOnce(ctx context.Context, cfg *config.Config, backend w
 	return backend.Extract(ctx, cfg, slices.Clone(urls), format)
 }
 
-// Whether every page failed and none of the failures is the page's own HTTP answer
+// wholeBatchFailed reports whether every page failed due to backend/transport errors rather than origin HTTP responses.
 func wholeBatchFailed(pages []*web.Page) bool {
 	return len(pages) > 0 && !slices.ContainsFunc(pages, func(page *web.Page) bool { return page.Error == "" || web.Origin(page.Error) })
 }
 
-// Reads a page that came back as a document file, a PDF or an office document, as text: its bytes downloaded through the same
-// safety checks and converted, local OCR running in the session's environment. A page that cannot be read so is left as it came, or
-// carries why the document could not be read
+// document downloads and converts PDF or office responses into text, replacing non-binary placeholders on failure.
 func (r *registrant) document(ctx context.Context, call *tools.Call, page *web.Page) {
 	cfg := call.Env.Config
 	if page.Error != "" || page.Content == "" {
@@ -197,7 +193,7 @@ func (r *registrant) document(ctx context.Context, call *tools.Call, page *web.P
 	}
 }
 
-// Bytes at the URL, fetched through the website blocklist and the private address checks at every redirect
+// download fetches raw document bytes after blocklist and safe-URL checks.
 func download(ctx context.Context, cfg *config.Config, raw string) ([]byte, error) {
 	if block := web.Blocked(cfg, raw); block != nil {
 		return nil, errors.New(block.Message)
@@ -221,7 +217,7 @@ func download(ctx context.Context, cfg *config.Config, raw string) ([]byte, erro
 	return io.ReadAll(io.LimitReader(response.Body, document.MaxBytes+1))
 }
 
-// File name of the document at the URL, given the extension of its kind when its own does not name one the reader knows
+// documentName derives a filename with a recognized extension from raw's path and kind.
 func documentName(raw, kind string) string {
 	name := "document"
 	if u, err := url.Parse(raw); err == nil && path.Base(u.Path) != "/" && path.Base(u.Path) != "." {

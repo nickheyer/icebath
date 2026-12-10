@@ -7,7 +7,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-// What the pointer did
+// MouseKind identifies the type of pointer event.
 type MouseKind int
 
 const (
@@ -17,7 +17,7 @@ const (
 	MouseWheel
 )
 
-// Pointer event in cell coordinates inside the grid
+// Mouse represents a pointer event in grid cell coordinates.
 type Mouse struct {
 	X, Y   int
 	Button uv.MouseButton
@@ -25,7 +25,7 @@ type Mouse struct {
 	Kind   MouseKind
 }
 
-// Bytes the program receives for the pointer event, false when it does not track it and the host keeps the event
+// Mouse encodes m for the program when mouse tracking is active, returning false if untracked.
 func (e *Emulator) Mouse(m Mouse) ([]byte, bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -83,7 +83,7 @@ func (e *Emulator) Mouse(m Mouse) ([]byte, bool) {
 	return []byte(ansi.MouseX10(b, min(x, 222), min(y, 222))), true
 }
 
-// Reports whether a wheel turn should reach the program as arrow keys, the alternate scroll of xterm
+// AltScroll reports whether mouse wheel events should translate to arrow keys on the alternate screen.
 func (e *Emulator) AltScroll() bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()

@@ -6,7 +6,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
-// What a schedule or an update may take, each as a user picks it
+// takes returns the mode options for scheduled and pre-update backups.
 func takes() func() []config.Option {
 	return config.Options(
 		config.Option{Value: Off, Title: "Off"},
@@ -15,7 +15,7 @@ func takes() func() []config.Option {
 	)
 }
 
-// Registers the settings of backups, left listing what of each profile an archive may leave out
+// Register defines the backup configuration section; left lists Data titles that can be excluded from archives.
 func Register(cfg *config.Config, left func(values *config.Config) []config.Option) {
 	cfg.Register(config.Sections{{
 		Key:    Key,

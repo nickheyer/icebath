@@ -11,7 +11,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/terminal/sandbox"
 )
 
-// The image instances start from is the one its variable names, and is told as the setting writes it, made a docker URL as the image is
+// TestTheImageIsToldAsWritten verifies that images returns the expanded reference for runtime use and the unexpanded setting for display.
 func TestTheImageIsToldAsWritten(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
@@ -31,7 +31,7 @@ func TestTheImageIsToldAsWritten(t *testing.T) {
 	}
 	t.Cleanup(func() { cfg.Close() })
 	if used, shown := images(cfg); used != "docker://"+sandbox.Image || shown != used {
-		t.Fatalf("with no image the sandbox starts from %s, told as %s", used, shown)
+		t.Fatalf("with no image configured, got used=%s, shown=%s", used, shown)
 	}
 	t.Setenv("ICEBATH_TEST_IMAGE", "registry.example/never-shown:1")
 	t.Setenv("ICEBATH_TEST_SIF", filepath.Join(dir, "never-shown.sif"))
@@ -43,7 +43,7 @@ func TestTheImageIsToldAsWritten(t *testing.T) {
 			t.Fatal(err)
 		}
 		if used, shown := images(cfg); used != want[0] || shown != want[1] {
-			t.Errorf("%s starts instances from %s, told as %s", written, used, shown)
+			t.Errorf("images(%q) = (%s, %s), want (%s, %s)", written, used, shown, want[0], want[1])
 		}
 	}
 }

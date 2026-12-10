@@ -13,20 +13,17 @@ import (
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
-// Shortest refresh interval of a widget
 const shortestRefresh = 100 * time.Millisecond
 
-// How a widget shows
+// Mode selects whether a widget renders alongside the UI or as a modal overlay.
 type Mode = protocolv1.Mode
 
 const (
-	// Beside the window
 	ModeAmbient = protocolv1.Mode_MODE_AMBIENT
-	// Over the windows, taking every key
-	ModeModal = protocolv1.Mode_MODE_MODAL
+	ModeModal   = protocolv1.Mode_MODE_MODAL
 )
 
-// Where an ambient widget sits
+// Zone selects where an ambient widget is anchored.
 type Zone = protocolv1.Zone
 
 const (
@@ -38,7 +35,7 @@ const (
 	ZoneDockBottom  = protocolv1.Zone_ZONE_DOCK_BOTTOM
 )
 
-// Role of the theme a span takes its color from, so widgets follow the theme
+// Role selects a semantic theme color for a Span.
 type Role = protocolv1.Role
 
 const (
@@ -52,7 +49,7 @@ const (
 	RoleWarn    = protocolv1.Role_ROLE_WARN
 )
 
-// Run of text in one role of the theme and one style, text when no role is set
+// Span is a styled text run within a widget Line.
 type Span struct {
 	Text      string
 	Role      Role
@@ -61,20 +58,17 @@ type Span struct {
 	Italic    bool
 	Underline bool
 	Inverse   bool
-	// Image of a line PictureLine made
-	picture []byte
+	picture   []byte
 }
 
-// One line of a widget, its spans side by side
+// Line represents a single horizontal row in a widget view.
 type Line []Span
 
-// A line that is a picture: the bytes of a PNG, JPEG, GIF, WebP, BMP, TIFF or ICO image, which the app draws from that line on in as many
-// rows of the box as it needs, as its terminal draws pictures
+// PictureLine creates a widget line containing an encoded image (PNG, JPEG, GIF, WebP, BMP, TIFF, or ICO).
 func PictureLine(data []byte) Line { return Line{{picture: data}} }
 
-// Key pressed or text typed in a modal widget
+// Key represents a keypress or text input event delivered to a modal widget.
 type Key struct {
-	// Text it typed, and its name such as esc, enter or up without its modifiers
 	Text  string
 	Name  string
 	Ctrl  bool
@@ -82,38 +76,28 @@ type Key struct {
 	Shift bool
 }
 
-// Size and state a widget renders for
+// WidgetFrame provides dimensions and current state to Widget.Render.
 type WidgetFrame[S any] struct {
 	Cols  int
 	Rows  int
 	State S
 }
 
-// View the terminal app shows by its slash command, its state of type S kept by the app between calls as JSON
+// Widget registers an interactive terminal UI widget backed by a slash command and JSON-serialized state S.
 type Widget[S any] struct {
-	// Name of its slash command
-	ID string
-	// What the slash list says of it, and what a refused argument prints
-	Help  string
-	Usage string
-	// ModeAmbient when unset
-	Mode Mode
-	// Where an ambient widget sits, ZoneTopRight when unset
-	Zone Zone
-	// Columns of its box, the app's choice when zero
-	Width int
-	// Interval the app refreshes it at, running Tick when set and rendering again, zero for input only. Shortest 100 ms
+	ID      string
+	Help    string
+	Usage   string
+	Mode    Mode
+	Zone    Zone
+	Width   int
 	Refresh time.Duration
-	// First state from what followed the command, open false printing the usage. Nil opens it with the zero state
-	Open func(ctx context.Context, argument string) (state S, open bool, err error)
-	// Next state after a key of a modal widget, open false closing it. Nil for esc, q and ctrl+c to close it
-	Input func(ctx context.Context, state S, key Key) (next S, open bool, err error)
-	// Next state at each refresh, nil for a widget that only renders again
-	Tick   func(ctx context.Context, state S) (next S, err error)
-	Render func(ctx context.Context, frame WidgetFrame[S]) ([]Line, error)
+	Open    func(ctx context.Context, argument string) (state S, open bool, err error)
+	Input   func(ctx context.Context, state S, key Key) (next S, open bool, err error)
+	Tick    func(ctx context.Context, state S) (next S, err error)
+	Render  func(ctx context.Context, frame WidgetFrame[S]) ([]Line, error)
 }
 
-// Reads a state the app kept, the zero state for none
 func decodeState[S any](data []byte) (S, error) {
 	var state S
 	if len(data) == 0 {
@@ -123,7 +107,6 @@ func decodeState[S any](data []byte) (S, error) {
 	return state, err
 }
 
-// Widget state as the app keeps it
 func encodeState[S any](state S, open bool) (*protocolv1.WidgetState, error) {
 	data, err := json.Marshal(state)
 	if err != nil {
@@ -145,16 +128,16 @@ func (w Widget[S]) bind() (*binding, error) {
 		zone = ZoneTopRight
 	}
 	if _, ok := protocolv1.Mode_name[int32(mode)]; !ok {
-		return nil, fmt.Errorf("widget %s has a mode that is neither ambient nor modal", id)
+		return nil, fmt.Errorf("widget %s specifies an invalid mode", id)
 	}
 	if _, ok := protocolv1.Zone_name[int32(zone)]; !ok {
-		return nil, fmt.Errorf("widget %s has a zone icebath does not know", id)
+		return nil, fmt.Errorf("widget %s specifies an unknown zone", id)
 	}
 	if w.Render == nil {
-		return nil, fmt.Errorf("widget %s has no render function", id)
+		return nil, fmt.Errorf("widget %s is missing a Render function", id)
 	}
 	if w.Tick != nil && w.Refresh <= 0 {
-		return nil, fmt.Errorf("widget %s ticks but has no refresh interval", id)
+		return nil, fmt.Errorf("widget %s sets Tick without a Refresh interval", id)
 	}
 	spec := &protocolv1.Widget{Id: id, Help: w.Help, Usage: w.Usage, Mode: mode, Zone: zone, Width: count(w.Width), Tick: w.Tick != nil,
 		Input: w.Input != nil}
@@ -218,7 +201,6 @@ func (w Widget[S]) bind() (*binding, error) {
 	}}, nil
 }
 
-// Lines of a widget as the app reads them
 func view(lines []Line) *protocolv1.WidgetView {
 	out := &protocolv1.WidgetView{Lines: make([]*protocolv1.WidgetLine, len(lines))}
 	for i, line := range lines {

@@ -9,8 +9,7 @@ import (
 	sessionsconfig "github.com/nickheyer/icebath/v2/internal/sessions/config"
 )
 
-// A reply a stop cut short is resumed by default for an hour, longer than a run may go by default without its reply moving, so a long reply
-// is still taken up again after the stop
+// Verify that interrupted replies remain eligible for recovery longer than the default run idle timeout.
 func TestResumeWithinOutlastsTheIdleLimit(t *testing.T) {
 	cfg := config.New(t.TempDir())
 	t.Cleanup(func() { cfg.Close() })
@@ -18,20 +17,20 @@ func TestResumeWithinOutlastsTheIdleLimit(t *testing.T) {
 	runnerconfig.Register(cfg)
 	_, fresh, ok := cfg.Setting(sessionsconfig.AutoContinueFreshness)
 	if !ok {
-		t.Fatal("Resume within is not a setting")
+		t.Fatal("Resume within setting not found")
 	}
 	_, idle, ok := cfg.Setting(runnerconfig.Idle)
 	if !ok {
-		t.Fatal("the idle limit of a run is not a setting")
+		t.Fatal("runner idle limit setting not found")
 	}
 	within, waits := fresh.Default.(time.Duration), idle.Default.(time.Duration)
 	if within != sessionsconfig.FreshnessDefault {
-		t.Fatalf("Resume within is %v by default, not the %v every reader of the default falls back to", fresh.Default, sessionsconfig.FreshnessDefault)
+		t.Fatalf("Resume within default = %v, want FreshnessDefault (%v)", fresh.Default, sessionsconfig.FreshnessDefault)
 	}
 	if within != time.Hour {
-		t.Fatalf("Resume within is %v by default, want an hour", fresh.Default)
+		t.Fatalf("Resume within default = %v, want 1h", fresh.Default)
 	}
 	if within <= waits {
-		t.Fatalf("Resume within is %v by default, not longer than the %v a run may go without its reply moving", within, waits)
+		t.Fatalf("Resume within default (%v) must exceed runner idle limit (%v)", within, waits)
 	}
 }

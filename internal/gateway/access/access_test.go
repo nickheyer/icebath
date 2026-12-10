@@ -16,16 +16,16 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/profile"
 )
 
-// Everything a chat app can have of access
+// full defines a chat app Shape with all access capabilities enabled.
 var full = Shape{Env: "TELEGRAM", Groups: true, Mentions: true, Bots: true, Roles: true, ID: "a number, such as 123456789"}
 
-// An app that itself lets in only who may write
+// relayed defines a trusted chat app Shape that enforces access control externally.
 var relayed = Shape{Env: "RELAY", Groups: true, Mentions: true, Bots: true, Trusted: true}
 
-// Section of the app the tests write to
+// telegram is the config section key used across tests.
 var telegram = gatewayconfig.Platform("telegram")
 
-// A clock a test moves by hand
+// clock provides a manually controlled time source for tests.
 type clock struct {
 	at time.Time
 }
@@ -34,8 +34,7 @@ func (c *clock) now() time.Time { return c.at }
 
 func (c *clock) pass(length time.Duration) { c.at = c.at.Add(length) }
 
-// Settings with the chat apps' area, the shared access section and two apps registered, the profile default in use, and an engine on a
-// clock of the test's own that records what the user was told
+// setup creates a config and Access instance with Telegram, Email, and Relay apps registered.
 func setup(t *testing.T) (*Access, *config.Config, *clock, *[]string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -78,12 +77,12 @@ func set(t *testing.T, cfg *config.Config, key string, value any) {
 	}
 }
 
-// A direct message of a person on telegram
+// direct constructs a Telegram direct-message Request.
 func direct(user string) Request {
 	return Request{Platform: "telegram", Chat: user, Kind: Direct, User: user, Name: "Ann"}
 }
 
-// A message of a person in a group of telegram
+// group constructs a Telegram group-message Request.
 func group(user string) Request {
 	return Request{Platform: "telegram", Chat: "-100200", Kind: Group, User: user, Name: "Ann"}
 }
@@ -97,7 +96,7 @@ func verdict(t *testing.T, a *Access, cfg *config.Config, request Request, want 
 	return got
 }
 
-// The code a pairing reply holds
+// codeIn extracts an 8-character pairing code from a pairing reply.
 var codeIn = regexp.MustCompile(`code is ([A-Z2-9]{8})\.`)
 
 func code(t *testing.T, reply string) string {
@@ -128,7 +127,7 @@ func TestForms(t *testing.T) {
 			"3bf0c63fcb93463407af97a5e5ee64fa883d107ef9e558472c4eb9aaaefa459d"},
 	} {
 		if !known(pair[0]).is(pair[1]) {
-			t.Errorf("%q and %q should be the same, forms %v and %v", pair[0], pair[1], forms(pair[0]), forms(pair[1]))
+			t.Errorf("%q and %q should match, forms %v and %v", pair[0], pair[1], forms(pair[0]), forms(pair[1]))
 		}
 	}
 	for _, pair := range [][2]string{
@@ -143,7 +142,7 @@ func TestForms(t *testing.T) {
 		}
 	}
 	if len(forms("  ")) != 0 {
-		t.Error("blank text has forms")
+		t.Error("whitespace-only input produced forms")
 	}
 }
 
@@ -173,23 +172,23 @@ func TestStrangerIsPairedThenApproved(t *testing.T) {
 	if !strings.Contains(got.Reply, "1 hour") || !strings.Contains(got.Reply, "/pairing") {
 		t.Fatalf("reply %q", got.Reply)
 	}
-	if len(*told) != 1 || !strings.Contains((*told)[0], "Ann with the id 111 wrote to you on Telegram") {
+	if len(*told) != 1 || !strings.Contains((*told)[0], "Ann (111) messaged you on Telegram") {
 		t.Fatalf("told %q", *told)
 	}
-	// A second message soon after gets nothing, and one after the wait a new code in the place of the old
+	// A quick repeat is throttled; after the interval a new code replaces the old one.
 	c.pass(time.Minute)
 	verdict(t, a, cfg, direct("111"), Ignore)
 	c.pass(10 * time.Minute)
 	again := code(t, verdict(t, a, cfg, direct("111"), Pair).Reply)
 	if again == given {
-		t.Fatal("the same code was given twice")
+		t.Fatal("duplicate pairing code returned")
 	}
 	pending, err := a.Pending(cfg)
 	if err != nil || len(pending) != 1 || pending[0].User != "111" || pending[0].Platform != "telegram" || pending[0].Name != "Ann" {
 		t.Fatalf("pending %+v, %v", pending, err)
 	}
 	if _, err := a.Redeem(ctx, cfg, given); err == nil {
-		t.Fatal("the code that was replaced still works")
+		t.Fatal("superseded pairing code remained redeemable")
 	}
 	var posted []string
 	a.Answering(func(_ context.Context, _ *config.Config, platform, chat, text string) error {
@@ -200,14 +199,14 @@ func TestStrangerIsPairedThenApproved(t *testing.T) {
 	if err != nil || person.User != "111" || person.Platform != "telegram" {
 		t.Fatalf("redeem %+v, %v", person, err)
 	}
-	if len(posted) != 1 || !strings.HasPrefix(posted[0], "telegram 111 You were let in.") {
+	if len(posted) != 1 || !strings.HasPrefix(posted[0], "telegram 111 You have been approved.") {
 		t.Fatalf("posted %q", posted)
 	}
 	verdict(t, a, cfg, direct("111"), Allow)
-	// In a group they are let in too, once they name the bot
+	// Approved users must still mention the bot in groups unless configured otherwise.
 	asked := group("111")
 	if got := verdict(t, a, cfg, asked, Ignore); !got.Unaddressed {
-		t.Fatalf("an unnamed message of someone let in is %+v", got)
+		t.Fatalf("unmentioned message from approved user = %+v", got)
 	}
 	asked.Mentioned = true
 	verdict(t, a, cfg, asked, Allow)
@@ -223,7 +222,7 @@ func TestStrangerIsPairedThenApproved(t *testing.T) {
 func TestTheApprovedAreToldByTheIcebathThatIsConnected(t *testing.T) {
 	a, cfg, c, _ := setup(t)
 	ctx := context.Background()
-	// The icebath that approves holds no connection, so the line waits for the one that does
+	// Unconnected instance queues approval confirmations for the connected host process.
 	var failed, posted []string
 	a.Answering(func(_ context.Context, _ *config.Config, platform, chat, _ string) error {
 		failed = append(failed, platform+" "+chat)
@@ -252,11 +251,11 @@ func TestTheApprovedAreToldByTheIcebathThatIsConnected(t *testing.T) {
 	if !slices.Equal(posted, []string{"telegram 1 " + welcomed}) {
 		t.Fatalf("posted %q", posted)
 	}
-	// A line nobody could post within the hour is let go
+	// Undelivered approval confirmations expire after one hour.
 	c.pass(61 * time.Minute)
 	connected.Greet(ctx, cfg)
 	if held, err := load[waiting](a.store(cfg), waitingFile); err != nil || len(held.Welcomes) != 0 {
-		t.Fatalf("still waiting %+v, %v", held.Welcomes, err)
+		t.Fatalf("stale welcome notices left: %+v, %v", held.Welcomes, err)
 	}
 }
 
@@ -287,17 +286,17 @@ func TestCodesRunOutAndAreBounded(t *testing.T) {
 	first := code(t, verdict(t, a, cfg, direct("1"), Pair).Reply)
 	verdict(t, a, cfg, direct("2"), Pair)
 	verdict(t, a, cfg, direct("3"), Pair)
-	// A fourth stranger finds every place taken, is told so once and then gets nothing
+	// A fourth request exceeds capacity: refused once, then ignored until slots expire.
 	if got := verdict(t, a, cfg, direct("4"), Refuse); got.Reply != busy {
 		t.Fatalf("reply %q", got.Reply)
 	}
 	verdict(t, a, cfg, direct("4"), Ignore)
 	c.pass(61 * time.Minute)
 	if pending, _ := a.Pending(cfg); len(pending) != 0 {
-		t.Fatalf("codes that ran out are listed: %+v", pending)
+		t.Fatalf("expired codes still pending: %+v", pending)
 	}
 	if _, err := a.Redeem(ctx, cfg, first); err == nil {
-		t.Fatal("a code that ran out still works")
+		t.Fatal("expired pairing code remained redeemable")
 	}
 	verdict(t, a, cfg, direct("4"), Pair)
 }
@@ -309,16 +308,16 @@ func TestWrongCodesLockOut(t *testing.T) {
 	for i := range accessconfig.DefaultFailures {
 		_, err := a.Redeem(ctx, cfg, "ZZZZ9999")
 		if err == nil {
-			t.Fatal("a wrong code was taken")
+			t.Fatal("invalid pairing code accepted")
 		}
-		if last := i == accessconfig.DefaultFailures-1; last != strings.Contains(err.Error(), "last of too many") {
+		if last := i == accessconfig.DefaultFailures-1; last != strings.Contains(err.Error(), "locked for") {
 			t.Fatalf("try %d: %v", i, err)
 		}
 	}
-	if _, err := a.Redeem(ctx, cfg, given); err == nil || !strings.Contains(err.Error(), "no code is taken") {
-		t.Fatalf("the right code during the lockout: %v", err)
+	if _, err := a.Redeem(ctx, cfg, given); err == nil || !strings.Contains(err.Error(), "locked for") {
+		t.Fatalf("valid code accepted during lockout: %v", err)
 	}
-	// No stranger is given a code meanwhile, and the request already waiting is approved from the list all the same
+	// New pairing requests are refused during lockout, while pending IDs can still be approved.
 	verdict(t, a, cfg, direct("2"), Refuse)
 	pending, _ := a.Pending(cfg)
 	if len(pending) != 1 {
@@ -342,13 +341,13 @@ func TestListsLetPeopleIn(t *testing.T) {
 	known := direct("222")
 	known.Aliases = []string{"handle"}
 	verdict(t, a, cfg, known, Allow)
-	// Once people are listed a stranger gets nothing, and the user is told of them once
+	// Once an allowlist is populated, unknown senders are ignored and reported once.
 	verdict(t, a, cfg, direct("333"), Ignore)
 	verdict(t, a, cfg, direct("333"), Ignore)
-	if len(*told) != 1 || !strings.Contains((*told)[0], "was not answered") {
+	if len(*told) != 1 || !strings.Contains((*told)[0], "received no reply") {
 		t.Fatalf("told %q", *told)
 	}
-	// Unless the app is set to pairing
+	// Explicit pairing policy overrides the allowlist auto mode.
 	set(t, cfg, accessconfig.Of(telegram, accessconfig.DirectPolicy), accessconfig.Pairing)
 	verdict(t, a, cfg, direct("333"), Pair)
 	set(t, cfg, accessconfig.Of(telegram, accessconfig.DirectPolicy), accessconfig.Allowlist)
@@ -358,7 +357,7 @@ func TestListsLetPeopleIn(t *testing.T) {
 	set(t, cfg, accessconfig.Of(telegram, accessconfig.DirectPolicy), accessconfig.Disabled)
 	verdict(t, a, cfg, direct("111"), Ignore)
 	set(t, cfg, accessconfig.Of(telegram, accessconfig.DirectPolicy), nil)
-	// The list every app shares, a star, and the switches that let everyone in
+	// Global allowlist, wildcard entries, and allow-all toggles admit users.
 	set(t, cfg, accessconfig.AllowedUsers, []string{"555"})
 	verdict(t, a, cfg, direct("555"), Allow)
 	set(t, cfg, accessconfig.Of(telegram, accessconfig.AllowFrom), []string{"*"})
@@ -373,7 +372,7 @@ func TestListsLetPeopleIn(t *testing.T) {
 	named := group("666")
 	named.Mentioned = true
 	verdict(t, a, cfg, named, Allow)
-	// Someone blocked is never answered, whatever lets them in
+	// Blocklists take precedence over all allow rules.
 	set(t, cfg, accessconfig.Of(telegram, accessconfig.BlockFrom), []string{"666"})
 	verdict(t, a, cfg, direct("666"), Ignore)
 	set(t, cfg, accessconfig.BlockedUsers, []string{"777"})
@@ -407,7 +406,7 @@ func TestStrangersChoice(t *testing.T) {
 	if len(*told) != 1 || !strings.Contains((*told)[0], "was declined") {
 		t.Fatalf("told %q", *told)
 	}
-	// The app's own choice wins over the shared one, and an app that never answers strangers on its own stays quiet
+	// App setting overrides shared default, and apps defaulting to ignore do not issue codes when global defaults change.
 	set(t, cfg, accessconfig.Of(telegram, accessconfig.AppStrangers), accessconfig.Pair)
 	verdict(t, a, cfg, direct("2"), Pair)
 	set(t, cfg, accessconfig.Strangers, accessconfig.Pair)
@@ -416,9 +415,9 @@ func TestStrangersChoice(t *testing.T) {
 	before := len(*told)
 	verdict(t, a, cfg, Request{Platform: "email", Chat: "q@y.z", Kind: Direct, User: "q@y.z"}, Ignore)
 	if len(*told) != before {
-		t.Fatalf("told with telling off: %q", (*told)[before:])
+		t.Fatalf("unexpected notification when Notify=false: %q", (*told)[before:])
 	}
-	// A sender nothing is known of never gets a code, nor one known by a handle alone, nor does a message of no app
+	// Requests without a primary user ID or without a valid platform never receive pairing codes.
 	verdict(t, a, cfg, Request{Platform: "telegram", Chat: "9", Kind: Direct}, Ignore)
 	verdict(t, a, cfg, Request{Platform: "telegram", Chat: "9", Kind: Direct, Aliases: []string{"@nine"}}, Ignore)
 	verdict(t, a, cfg, Request{Chat: "9", Kind: Direct, User: "9"}, Ignore)
@@ -432,15 +431,15 @@ func TestGroups(t *testing.T) {
 		request.Mentioned = true
 		return request
 	}
-	// A stranger in a group gets nothing, never a code
+	// Unapproved users in groups are ignored without pairing codes.
 	verdict(t, a, cfg, named("1"), Ignore)
 	if pending, _ := a.Pending(cfg); len(pending) != 0 {
-		t.Fatalf("a group gave a code: %+v", pending)
+		t.Fatalf("group message unexpectedly issued pairing code: %+v", pending)
 	}
 	set(t, cfg, key(accessconfig.GroupAllowFrom), []string{"1"})
 	verdict(t, a, cfg, named("1"), Allow)
 	verdict(t, a, cfg, direct("1"), Ignore)
-	// An open chat lets everyone in, by its id or one of its names
+	// Open chats admit all users by chat ID or alias.
 	set(t, cfg, key(accessconfig.OpenChats), []string{"-100200"})
 	verdict(t, a, cfg, named("2"), Allow)
 	set(t, cfg, key(accessconfig.OpenChats), []string{"#Family"})
@@ -454,7 +453,7 @@ func TestGroups(t *testing.T) {
 	set(t, cfg, key(accessconfig.GroupPolicy), accessconfig.Disabled)
 	verdict(t, a, cfg, named("1"), Ignore)
 	set(t, cfg, key(accessconfig.GroupPolicy), nil)
-	// Naming the bot: free chats and topics, chats that always need it, words that count
+	// Mention requirements: mention-free chats/topics, always-mention overrides, and regex mention words.
 	verdict(t, a, cfg, group("1"), Ignore)
 	set(t, cfg, key(accessconfig.FreeChats), []string{"-100200"})
 	verdict(t, a, cfg, group("1"), Allow)
@@ -475,7 +474,7 @@ func TestGroups(t *testing.T) {
 	set(t, cfg, key(accessconfig.RequireMention), false)
 	verdict(t, a, cfg, group("1"), Allow)
 	set(t, cfg, key(accessconfig.RequireMention), true)
-	// The chats and topics answered in, and the ones never read
+	// Chat and topic allowlists and blocklists.
 	set(t, cfg, key(accessconfig.AllowedChats), []string{"-100999"})
 	verdict(t, a, cfg, named("1"), Ignore)
 	set(t, cfg, key(accessconfig.Guests), true)
@@ -494,13 +493,13 @@ func TestGroups(t *testing.T) {
 	set(t, cfg, key(accessconfig.IgnoredChats), []string{"-100200"})
 	verdict(t, a, cfg, named("1"), Ignore)
 	set(t, cfg, key(accessconfig.IgnoredChats), nil)
-	// A message for other bots is theirs
+	// Messages explicitly mentioning other bots are ignored unless this bot is also mentioned.
 	others := group("1")
 	others.Others = true
 	set(t, cfg, key(accessconfig.RequireMention), false)
 	verdict(t, a, cfg, others, Ignore)
 	set(t, cfg, key(accessconfig.RequireMention), true)
-	// A role lets its holders in
+	// Allowed roles admit matching senders.
 	set(t, cfg, key(accessconfig.AllowedRoles), []string{"Admins", "42"})
 	holder := named("3")
 	holder.Roles = []string{"7", "admins"}
@@ -515,9 +514,9 @@ func TestAppsThatLetInOnlyWhoMayWrite(t *testing.T) {
 	stranger := Request{Platform: "relay", Chat: "room", Kind: Direct, User: "u1", Trusted: true}
 	verdict(t, a, cfg, stranger, Allow)
 	if pending, _ := a.Pending(cfg); len(pending) != 0 {
-		t.Fatalf("a code was given: %+v", pending)
+		t.Fatalf("trusted app issued pairing code: %+v", pending)
 	}
-	// What the profile shuts out and where the bot answers still hold there
+	// Blocklists and chat/mention filters still apply on trusted apps.
 	set(t, cfg, accessconfig.Of(relay, accessconfig.BlockFrom), []string{"u1"})
 	verdict(t, a, cfg, stranger, Ignore)
 	set(t, cfg, accessconfig.Of(relay, accessconfig.BlockFrom), nil)
@@ -528,20 +527,20 @@ func TestAppsThatLetInOnlyWhoMayWrite(t *testing.T) {
 	verdict(t, a, cfg, several, Allow)
 	set(t, cfg, accessconfig.Of(relay, accessconfig.IgnoredChats), []string{"room"})
 	verdict(t, a, cfg, several, Ignore)
-	// Its settings list nobody to let in
+	// Trusted apps omit user allowlist settings.
 	for _, setting := range Settings(relay, relayed) {
 		switch setting.Key {
 		case accessconfig.Of(relay, accessconfig.AllowFrom), accessconfig.Of(relay, accessconfig.DirectPolicy),
 			accessconfig.Of(relay, accessconfig.GroupAllowFrom), accessconfig.Of(relay, accessconfig.AllowedRoles):
-			t.Errorf("a trusted app lists %s", setting.Key)
+			t.Errorf("trusted app exposes allowlist setting %s", setting.Key)
 		case accessconfig.Of(relay, accessconfig.ChatRules):
 			for _, field := range setting.Entry.Fields {
 				if field.Key == accessconfig.RuleAllowFrom {
-					t.Errorf("rules of a chat of a trusted app list people: %+v", field)
+					t.Errorf("trusted app chat rule exposes allowlist field: %+v", field)
 				}
 			}
 			if last := setting.Entry.Fields[len(setting.Entry.Fields)-1]; last.Key != accessconfig.RuleMention {
-				t.Errorf("rules of a chat of a trusted app end with %s", last.Key)
+				t.Errorf("trusted app chat rule fields end with %s, want %s", last.Key, accessconfig.RuleMention)
 			}
 		}
 	}
@@ -583,18 +582,18 @@ func TestWhatChatsAreToldAndLoad(t *testing.T) {
 		chat, thread, title string
 		want                ChatRules
 	}{
-		// A chat with no rule of its own follows the star, and one with rules takes from the star what its own leave out
+		// Default chats inherit "*" rules; chats with rules inherit unset fields from "*".
 		{"5", "", "", ChatRules{Instructions: "Be brief.", Silence: accessconfig.MayNot}},
 		{"-100200", "", "", ChatRules{Instructions: "Be brief.", Skills: []string{"notes", "trips"}, Provider: "local", Model: "small",
 			Silence: accessconfig.MayNot}},
-		// A topic takes what its chat says and lays its own over it, named with its chat or alone
+		// Topic rules layer on top of chat rules, keyed by "<chat>:<topic>" or bare topic ID.
 		{"-100200", "7", "", ChatRules{Instructions: "Only the trip is talked of here.", Skills: []string{"notes", "trips"}, Provider: "local",
 			Model: "small", Silence: accessconfig.May}},
 		{"-100200", "9", "", ChatRules{Instructions: "Be brief.", Skills: []string{"cooking"}, Provider: "local", Model: "small",
 			Silence: accessconfig.MayNot}},
 		{"-100300", "11", "", ChatRules{Instructions: "Be brief.", Model: "large", Silence: accessconfig.MayNot}},
 		{"-100300", "12", "", ChatRules{Instructions: "Be brief.", Silence: accessconfig.MayNot}},
-		// A chat is known by what the app calls it too, and a choice that is none of the choices says nothing
+		// Chat aliases match rules, and unrecognized enum values fall back to inherited values.
 		{"-100400", "", "book club", ChatRules{Instructions: "Talk of books.", Silence: accessconfig.MayNot}},
 	} {
 		got := a.Rules(cfg, "Telegram", c.chat, c.thread, c.title)
@@ -604,9 +603,9 @@ func TestWhatChatsAreToldAndLoad(t *testing.T) {
 		}
 	}
 	if got := a.Rules(cfg, "no such app", "5", ""); got.Instructions != "" || got.Skills != nil {
-		t.Fatalf("rules of an app the profile has not: %+v", got)
+		t.Fatalf("expected empty rules for unknown app, got %+v", got)
 	}
-	// What lets people in is laid over the same way: the topic's people are let in there, the chat's elsewhere in it
+	// Topic-specific allowlists layer over chat allowlists without widening parent chat access.
 	set(t, cfg, accessconfig.Of(telegram, accessconfig.ChatRules), map[string]any{
 		"-100200":   map[string]any{accessconfig.RuleAllowFrom: []any{"5"}, accessconfig.RuleMention: accessconfig.Never},
 		"-100200:7": map[string]any{accessconfig.RuleAllowFrom: []any{"6"}},
@@ -614,16 +613,16 @@ func TestWhatChatsAreToldAndLoad(t *testing.T) {
 	inTopic := group("6")
 	inTopic.Thread = "7"
 	if got := verdict(t, a, cfg, inTopic, Allow); got.Named {
-		t.Fatalf("a message that did not name the bot: %+v", got)
+		t.Fatalf("unmentioned message unexpectedly marked Named: %+v", got)
 	}
 	verdict(t, a, cfg, group("6"), Ignore)
 	named := group("5")
 	named.Mentioned = true
 	if got := verdict(t, a, cfg, named, Allow); !got.Named {
-		t.Fatalf("a message that named the bot: %+v", got)
+		t.Fatalf("mentioned message missing Named=true: %+v", got)
 	}
 	if got := verdict(t, a, cfg, Request{Platform: "telegram", Chat: "1", Kind: Direct, User: "1", Trusted: true}, Allow); !got.Named {
-		t.Fatalf("a message written to the bot alone: %+v", got)
+		t.Fatalf("direct message missing Named=true: %+v", got)
 	}
 }
 
@@ -636,7 +635,7 @@ func TestThreadsTheBotTakesPartIn(t *testing.T) {
 	named := inThread
 	named.Mentioned = true
 	verdict(t, a, cfg, named, Allow)
-	// Once the bot was named there the thread needs it no more, in another icebath of the profile too
+	// Subsequent messages in an engaged thread require no mention across instances.
 	verdict(t, a, cfg, inThread, Allow)
 	other := New(cfg)
 	other.now = a.now
@@ -644,7 +643,7 @@ func TestThreadsTheBotTakesPartIn(t *testing.T) {
 	set(t, cfg, accessconfig.Of(telegram, accessconfig.ThreadMention), true)
 	verdict(t, a, cfg, inThread, Ignore)
 	set(t, cfg, accessconfig.Of(telegram, accessconfig.ThreadMention), false)
-	// The host says so when the bot answers into a thread, and the app when it knows
+	// Explicit Engage or platform-reported Joined flag also exempts the thread.
 	elsewhere := group("1")
 	elsewhere.Thread = "t2"
 	verdict(t, a, cfg, elsewhere, Ignore)
@@ -662,15 +661,15 @@ func TestBots(t *testing.T) {
 	verdict(t, a, cfg, bot, Ignore)
 	bot.Mentioned = true
 	verdict(t, a, cfg, bot, Allow)
-	// A bot is never given a pairing code, and one that writes directly is taken as naming the bot
+	// Bots never receive pairing codes; direct bot messages count as mentioned.
 	alone := Request{Platform: "telegram", Chat: "900", Kind: Direct, User: "900", Bot: true}
 	verdict(t, a, cfg, alone, Allow)
 	set(t, cfg, accessconfig.Of(telegram, accessconfig.AllowBots), accessconfig.BotsNone)
 	verdict(t, a, cfg, alone, Ignore)
 	if pending, _ := a.Pending(cfg); len(pending) != 0 {
-		t.Fatalf("a bot was given a code: %+v", pending)
+		t.Fatalf("bot message issued pairing code: %+v", pending)
 	}
-	// A bot on an allow list is answered even though bots are not, and allowing everyone does not admit bots
+	// Explicitly allowlisted bots are admitted; wildcards and allow-all toggles do not admit bots.
 	set(t, cfg, accessconfig.Of(telegram, accessconfig.AllowFrom), []string{"*"})
 	verdict(t, a, cfg, alone, Ignore)
 	set(t, cfg, accessconfig.Of(telegram, accessconfig.AllowEveryone), true)
@@ -679,7 +678,7 @@ func TestBots(t *testing.T) {
 	verdict(t, a, cfg, alone, Allow)
 	set(t, cfg, accessconfig.Of(telegram, accessconfig.AllowFrom), nil)
 	set(t, cfg, accessconfig.Of(telegram, accessconfig.AllowEveryone), false)
-	// Bots that keep writing trip the guard, which leaves the chat alone for the pause and no other chat
+	// Bot loop guard isolates only the offending chat during cooldown.
 	set(t, cfg, accessconfig.Of(telegram, accessconfig.AllowBots), accessconfig.BotsAll)
 	set(t, cfg, accessconfig.Of(telegram, accessconfig.RequireMention), false)
 	set(t, cfg, accessconfig.BotLoopEvents, 3)
@@ -706,12 +705,12 @@ func TestPeopleAreManaged(t *testing.T) {
 	a, cfg, _, _ := setup(t)
 	ctx := context.Background()
 	if _, err := a.Add(ctx, cfg, "nowhere", "1", ""); err == nil {
-		t.Fatal("a user was added on an app there is none of")
+		t.Fatal("added user on unknown chat app")
 	}
 	if _, err := a.Add(ctx, cfg, "telegram", " ", ""); err == nil {
-		t.Fatal("a user was added without an id")
+		t.Fatal("added user without user ID")
 	}
-	// Adding someone who waits on a code takes the code away and keeps what was known of them
+	// Adding a user clears their pending pairing code and preserves collected metadata.
 	waits := direct("1")
 	waits.Aliases = []string{"@ann"}
 	verdict(t, a, cfg, waits, Pair)
@@ -723,28 +722,27 @@ func TestPeopleAreManaged(t *testing.T) {
 		t.Fatalf("still pending %+v", pending)
 	}
 	verdict(t, a, cfg, direct("1"), Allow)
-	// A revoke takes them out of the people approved and out of the app's lists, names the setting it changed by its title, and says
-	// that something still lets them in, here the list every app shares
+	// Revoke removes approvals and writable app lists, reporting modified settings and remaining global access.
 	set(t, cfg, accessconfig.Of(telegram, accessconfig.AllowFrom), []string{"@Ann", "2"})
 	set(t, cfg, accessconfig.AllowedUsers, []string{"1"})
 	_, listed, ok := cfg.Setting(accessconfig.Of(telegram, accessconfig.AllowFrom))
 	if !ok {
-		t.Fatal("the app's list of people is no setting")
+		t.Fatal("missing AllowFrom setting definition")
 	}
 	revoked, err := a.Revoke(ctx, cfg, "telegram", "1")
 	if err != nil || revoked.Person.Name != "Ann" || !slices.Equal(revoked.Settings, []string{listed.Title}) || revoked.Still == "" {
 		t.Fatalf("revoked %+v, %v", revoked, err)
 	}
 	if left := cfg.GetStringSlice(accessconfig.Of(telegram, accessconfig.AllowFrom)); !slices.Equal(left, []string{"2"}) {
-		t.Fatalf("the list holds %v", left)
+		t.Fatalf("remaining allowlist %v, want [2]", left)
 	}
 	verdict(t, a, cfg, direct("1"), Allow)
 	set(t, cfg, accessconfig.AllowedUsers, nil)
 	verdict(t, a, cfg, direct("1"), Ignore)
 	if _, err := a.Revoke(ctx, cfg, "telegram", "1"); err == nil {
-		t.Fatal("someone not let in was revoked")
+		t.Fatal("revoking unknown user succeeded")
 	}
-	// Denying a request with a block shuts its sender out, until they are taken out of those blocked
+	// Denying a pending request with block=true keeps the user blocked until Unblock.
 	verdict(t, a, cfg, direct("3"), Ignore)
 	set(t, cfg, accessconfig.Of(telegram, accessconfig.AllowFrom), nil)
 	verdict(t, a, cfg, direct("3"), Pair)
@@ -756,7 +754,7 @@ func TestPeopleAreManaged(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := a.Deny(ctx, cfg, "telegram", pending[0].ID, false); err == nil {
-		t.Fatal("a request was denied twice")
+		t.Fatal("duplicate Deny succeeded")
 	}
 	set(t, cfg, accessconfig.Of(telegram, accessconfig.DirectPolicy), accessconfig.Open)
 	verdict(t, a, cfg, direct("3"), Ignore)
@@ -768,9 +766,9 @@ func TestPeopleAreManaged(t *testing.T) {
 	}
 	verdict(t, a, cfg, direct("3"), Allow)
 	if _, err := a.Unblock(ctx, cfg, "telegram", "3"); err == nil {
-		t.Fatal("someone not blocked was unblocked")
+		t.Fatal("unblocking non-blocked user succeeded")
 	}
-	// Blocking someone approved takes the approval, and approving someone blocked takes the block
+	// Block supersedes approval, and Add supersedes block.
 	set(t, cfg, accessconfig.Of(telegram, accessconfig.DirectPolicy), nil)
 	if _, err := a.Add(ctx, cfg, "telegram", "4", "Dee"); err != nil {
 		t.Fatal(err)
@@ -788,7 +786,7 @@ func TestPeopleAreManaged(t *testing.T) {
 	if approved, blocked, _ = a.People(cfg); len(approved) != 1 || len(blocked) != 0 {
 		t.Fatalf("people %+v %+v", approved, blocked)
 	}
-	// Clearing lets every code that waits go
+	// Clear removes all pending pairing codes.
 	set(t, cfg, accessconfig.MaxPending, 5)
 	for _, user := range []string{"11", "12", "13"} {
 		verdict(t, a, cfg, direct(user), Pair)
@@ -813,7 +811,7 @@ func TestTwoIcebathsShareTheFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	verdict(t, b, cfg, direct("1"), Ignore)
-	// The files are the user's alone, and one that does not read lets nobody in and is left as it is
+	// Stored files use 0600 permissions; unreadable JSON fails closed without overwriting the corrupt file.
 	path := filepath.Join(Folder(cfg), peopleFile)
 	if _, err := a.Add(ctx, cfg, "telegram", "2", ""); err != nil {
 		t.Fatal(err)
@@ -827,11 +825,11 @@ func TestTwoIcebathsShareTheFiles(t *testing.T) {
 	}
 	set(t, cfg, accessconfig.Of(telegram, accessconfig.DirectPolicy), accessconfig.Allowlist)
 	verdict(t, a, cfg, direct("2"), Ignore)
-	if _, err := a.Add(ctx, cfg, "telegram", "3", ""); err == nil || !strings.Contains(err.Error(), "can't be read") {
-		t.Fatalf("a change over a file that does not read: %v", err)
+	if _, err := a.Add(ctx, cfg, "telegram", "3", ""); err == nil || !strings.Contains(err.Error(), "cannot read") {
+		t.Fatalf("mutating corrupt store succeeded: %v", err)
 	}
 	if data, _ := os.ReadFile(path); string(data) != "{not json" {
-		t.Fatalf("the file was replaced by %q", data)
+		t.Fatalf("corrupt file was overwritten with %q", data)
 	}
 }
 
@@ -843,11 +841,11 @@ func TestSummary(t *testing.T) {
 		value any
 		want  string
 	}{
-		{"", nil, "Strangers get a pairing code."},
-		{key(accessconfig.AllowFrom), []string{"1"}, "Only approved users are answered."},
-		{accessconfig.Strangers, accessconfig.Decline, "Strangers are declined."},
-		{key(accessconfig.DirectPolicy), accessconfig.Open, "Anyone may write."},
-		{key(accessconfig.DirectPolicy), accessconfig.Disabled, "Direct chats are off."},
+		{"", nil, "Unknown senders get a pairing code."},
+		{key(accessconfig.AllowFrom), []string{"1"}, "Only approved users receive replies."},
+		{accessconfig.Strangers, accessconfig.Decline, "Unknown senders are declined."},
+		{key(accessconfig.DirectPolicy), accessconfig.Open, "Anyone can message."},
+		{key(accessconfig.DirectPolicy), accessconfig.Disabled, "Direct chats are disabled."},
 	} {
 		if step.key != "" {
 			set(t, cfg, step.key, step.value)
@@ -870,7 +868,7 @@ func TestProfilesMadeFromAnother(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// A copy of every file comes with the folder, the others with none
+	// All=true copies the whole profile directory, whereas selective clones start without pairing files.
 	if err := os.CopyFS(filepath.Join(cfg.ProfileDir("whole"), folder), os.DirFS(Folder(cfg))); err != nil {
 		t.Fatal(err)
 	}
@@ -897,12 +895,12 @@ func TestProfilesMadeFromAnother(t *testing.T) {
 		}
 	}
 	if approved, _, _ := a.People(cfg.In("without")); len(approved) != 0 {
-		t.Fatalf("people carried over without the chat apps: %+v", approved)
+		t.Fatalf("approved users carried over without channels: %+v", approved)
 	}
 	if pending, _ := a.Pending(cfg); len(pending) != 1 {
-		t.Fatalf("the source lost its codes: %+v", pending)
+		t.Fatalf("source profile lost pending codes: %+v", pending)
 	}
-	// A profile gone takes nothing in memory along, and nothing is written where its folder was
+	// Deleting a profile clears in-memory state and prevents recreating its directory.
 	if err := os.RemoveAll(cfg.ProfileDir("with")); err != nil {
 		t.Fatal(err)
 	}
@@ -910,17 +908,16 @@ func TestProfilesMadeFromAnother(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := a.Add(ctx, cfg.In("with"), "telegram", "9", ""); err == nil {
-		t.Fatal("a user was added to a profile that is gone")
+		t.Fatal("added user to deleted profile")
 	}
 	verdict(t, a, cfg.In("with"), direct("9"), Ignore)
 	if _, err := os.Stat(cfg.ProfileDir("with")); !os.IsNotExist(err) {
-		t.Fatalf("the folder of a profile that is gone came back: %v", err)
+		t.Fatalf("deleted profile directory was recreated: %v", err)
 	}
 }
 
 func TestHelpFitsWhateverAnIDLooksLike(t *testing.T) {
-	long := Shape{ID: "the address of a user as the app writes it, with the name of the server after a colon, as in @ann:example.org, " +
-		"which the page of the user in the app shows under the name"}
+	long := Shape{ID: "the user address format on this app, including the server domain after a colon such as @ann:example.org shown in user profiles"}
 	for _, setting := range Settings(telegram, long) {
 		if len(setting.Help) > helpLimit {
 			t.Errorf("%s: help of %d characters: %q", setting.Key, len(setting.Help), setting.Help)
@@ -931,7 +928,7 @@ func TestHelpFitsWhateverAnIDLooksLike(t *testing.T) {
 	}
 }
 
-// The lists of people let in are shown as the settings write them, ${NAME} and all, while who is let in is read from the variables
+// Listed and Shared preserve ${NAME} env placeholders while evaluation resolves them.
 func TestListsAreShownAsWritten(t *testing.T) {
 	a, cfg, _, _ := setup(t)
 	t.Setenv("ICEBATH_TEST_FRIEND", "111")
@@ -939,9 +936,9 @@ func TestListsAreShownAsWritten(t *testing.T) {
 	set(t, cfg, accessconfig.AllowedUsers, []string{"${ICEBATH_TEST_FRIEND}"})
 	verdict(t, a, cfg, direct("111"), Allow)
 	if got := a.Listed(cfg, "telegram"); !slices.Equal(got, []string{"${ICEBATH_TEST_FRIEND}", "222"}) {
-		t.Fatalf("the app's lists show %q", got)
+		t.Fatalf("Listed returned %q", got)
 	}
 	if got := a.Shared(cfg); !slices.Equal(got, []string{"${ICEBATH_TEST_FRIEND}"}) {
-		t.Fatalf("the shared list shows %q", got)
+		t.Fatalf("Shared returned %q", got)
 	}
 }

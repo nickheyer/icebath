@@ -6,26 +6,25 @@ const (
 	OutputMaxBytes      = Key + ".output.max_bytes"
 	OutputMaxLineLength = Key + ".output.max_line_length"
 	OutputMaxLines      = Key + ".output.max_lines"
-	// Mask API keys and tokens in tool output before the model reads it
+	// RedactSecrets masks API keys and tokens in tool output before passing it to the model.
 	RedactSecrets = Key + ".redact_secrets"
-	// Mask phone numbers in the model's replies and in text sent to chat apps; logs and tool output mask them whatever it says
+	// RedactPhones masks phone numbers in model replies and outgoing chat messages (logs and tool output always mask them).
 	RedactPhones = Key + ".redact_phone_numbers"
-	// Folders where linters and code checkers may run the folder's own toolchains, beside the git worktrees the user works in
+	// TrustedWorkspaces lists directories where linters and checkers may run project-local toolchains.
 	TrustedWorkspaces = Key + ".trusted_workspaces"
-	// Changes to files shown as a diff in the transcript
+	// InlineDiffs controls whether file edits render as diffs in the transcript.
 	InlineDiffs = Key + ".inline_diffs"
-	// Pictures tools made or looked at drawn in the transcript, and how: one of the ways pkg/pictures lists
+	// InlineImages selects the inline image rendering protocol (see pkg/pictures).
 	InlineImages = Key + ".inline_images"
-	// Largest result of an MCP tool kept in the session before it is saved to a file
+	// BudgetMCPResult sets the maximum MCP result size in characters before spilling to disk.
 	BudgetMCPResult = Key + ".budget.mcp_result_size_chars"
-	// Whether the agent asks before it changes a file, and when
+	// EditApproval controls when the agent prompts before modifying files.
 	EditApproval = Key + ".edit_approval"
-	// Timeout limit for a foreground command: a command asking for more runs in the background
+	// MaxForeground sets the timeout ceiling above which commands run in the background.
 	MaxForeground = Key + ".terminal.max_foreground_timeout"
 )
 
-// Tool search: when a large tool catalog is searched instead of being sent with every request, which tools it covers, and how much about
-// them the agent learns up front
+// Tool search configuration keys.
 const (
 	Search              = Key + ".tool_search"
 	SearchEnabled       = Search + ".enabled"
@@ -38,19 +37,18 @@ const (
 	SearchShare         = Search + ".threshold_pct"
 )
 
-// Toolsets: the composites a user makes, and the tools that sessions get in each place
+// Toolset and per-place configuration keys.
 const (
-	// A user's own toolsets by name, each made of toolsets, composites and single tools
+	// Toolsets maps custom toolset names to their member toolsets and tools.
 	Toolsets = Key + ".toolsets"
-	// Changes each place makes to the tools from its bundle, by place name: the toolset it starts from, and toolsets turned on and off
-	// there
+	// Places maps place names to their base toolset and enabled/disabled overrides.
 	Places = Key + ".platform_toolsets"
-	// Held keeps the session to the toolsets in Only instead of its place's toolsets, the same as a run that names toolsets
+	// Held restricts the session to the toolsets listed in Only.
 	Held = Key + ".held"
 	Only = Key + ".only"
 )
 
-// Fields in a user's own toolset and in a place's changes to its tools
+// Field keys inside custom toolset and place configuration entries.
 const (
 	SetAbout   = "about"
 	SetMembers = "members"
@@ -59,7 +57,7 @@ const (
 	PlaceOff   = "off"
 )
 
-// Ways tools.tool_search.enabled and tools.tool_search.listing take: as the size of the catalog says, always, never
+// Modes for tools.tool_search.enabled and tools.tool_search.listing.
 const (
 	SearchAuto = "auto"
 	SearchOn   = "on"

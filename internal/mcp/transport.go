@@ -15,26 +15,26 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Moves JSON-RPC messages between this side and the other
+// Transport exchanges JSON-RPC messages with an MCP server.
 type Transport interface {
-	// Delivers one message to the other side
+	// Send writes one message to the peer.
 	Send(ctx context.Context, msg *Message) error
-	// Messages from the other side, closed when the transport ends
+	// Receive returns incoming messages; the channel is closed when the transport stops.
 	Receive() <-chan *Message
-	// Why the transport ended, nil while it runs or after a clean close
+	// Err returns the stop reason, or nil while running or after a clean close.
 	Err() error
-	// Releases the connection and every process it owns
+	// Close tears down the connection and any owned child processes.
 	Close() error
-	// Name of the transport in messages, such as stdio or HTTP
+	// Label returns the transport name for diagnostics (such as "stdio" or "HTTP").
 	Label() string
 }
 
-// Largest body, and largest single event of a stream, read before any JSON is parsed
+// MaxBodyBytes is the maximum HTTP body or single SSE event size accepted before parsing.
 const MaxBodyBytes = 10 << 20
 
-var ErrBodyTooLarge = errors.New("the answer is too large to read")
+var ErrBodyTooLarge = errors.New("response exceeds size limit")
 
-// One server sent event
+// SSEEvent represents a single Server-Sent Event.
 type SSEEvent struct {
 	ID    string
 	Event string
@@ -42,7 +42,7 @@ type SSEEvent struct {
 	Retry string
 }
 
-// Reads a text/event-stream body one event at a time, each under a byte cap
+// SSEReader reads a text/event-stream body one event at a time up to a byte limit.
 type SSEReader struct {
 	r      *bufio.Reader
 	limit  int
@@ -54,7 +54,7 @@ func NewSSEReader(body io.Reader, limit int, source string) *SSEReader {
 	return &SSEReader{r: bufio.NewReaderSize(body, 64<<10), limit: limit, source: source}
 }
 
-// Next complete event: io.EOF at a clean end, ErrBodyTooLarge past the cap
+// Next returns the next complete event, io.EOF on clean end, or ErrBodyTooLarge if the limit is exceeded.
 func (s *SSEReader) Next() (*SSEEvent, error) {
 	event := &SSEEvent{}
 	var data []string
@@ -69,7 +69,7 @@ func (s *SSEReader) Next() (*SSEEvent, error) {
 			return nil, err
 		}
 		if counted += len(line) + 1; counted > s.limit {
-			return nil, fmt.Errorf("The server at %s sent an event larger than %s, and %w.", Redact(s.source), strs.Size(float64(s.limit)), ErrBodyTooLarge)
+			return nil, fmt.Errorf("server at %s sent an event larger than %s: %w", Redact(s.source), strs.Size(float64(s.limit)), ErrBodyTooLarge)
 		}
 		if len(line) == 0 {
 			if !seen {
@@ -101,7 +101,7 @@ func (s *SSEReader) Next() (*SSEEvent, error) {
 	}
 }
 
-// One line ended by CR, LF or CRLF, without its end
+// line reads one CR, LF, or CRLF-delimited line without its line ending.
 func (s *SSEReader) line() ([]byte, error) {
 	var buf []byte
 	for {
@@ -125,7 +125,7 @@ func (s *SSEReader) line() ([]byte, error) {
 			buf = append(buf, window...)
 			s.r.Discard(len(window))
 			if len(buf) > s.limit {
-				return nil, fmt.Errorf("The server at %s sent a line larger than %s, and %w.", Redact(s.source), strs.Size(float64(s.limit)), ErrBodyTooLarge)
+				return nil, fmt.Errorf("server at %s sent a line larger than %s: %w", Redact(s.source), strs.Size(float64(s.limit)), ErrBodyTooLarge)
 			}
 			continue
 		}
@@ -136,20 +136,19 @@ func (s *SSEReader) line() ([]byte, error) {
 	}
 }
 
-// Whole body, refused past the limit
+// readCapped reads a response body up to limit bytes, returning ErrBodyTooLarge if exceeded.
 func readCapped(body io.Reader, limit int, source string) ([]byte, error) {
 	data, err := io.ReadAll(io.LimitReader(body, int64(limit)+1))
 	if err != nil {
 		return nil, err
 	}
 	if len(data) > limit {
-		return nil, fmt.Errorf("The server at %s sent an answer larger than %s, and %w.", Redact(source), strs.Size(float64(limit)), ErrBodyTooLarge)
+		return nil, fmt.Errorf("server at %s sent a response larger than %s: %w", Redact(source), strs.Size(float64(limit)), ErrBodyTooLarge)
 	}
 	return data, nil
 }
 
-// Refuses an answer whose declared length is past the cap before its body is read, and hands each secret a request carries to the logs
-// before it goes, such as the token of the server's sign-in, which its own file keeps rather than the settings
+// capped rejects responses with Content-Length exceeding MaxBodyBytes and registers outbound request secrets with redact.
 type capped struct {
 	inner http.RoundTripper
 }
@@ -163,7 +162,7 @@ func (c capped) RoundTrip(req *http.Request) (*http.Response, error) {
 	if declared := resp.Header.Get("Content-Length"); declared != "" {
 		if n, err := strconv.ParseInt(strings.TrimSpace(declared), 10, 64); err == nil && n > MaxBodyBytes {
 			resp.Body.Close()
-			return nil, fmt.Errorf("The server at %s says its answer has %s bytes, more than %s, and %w.", Redact(req.URL.String()), declared,
+			return nil, fmt.Errorf("server at %s declared Content-Length of %s bytes (limit %s): %w", Redact(req.URL.String()), declared,
 				strs.Size(float64(MaxBodyBytes)), ErrBodyTooLarge)
 		}
 	}

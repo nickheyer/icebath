@@ -19,46 +19,44 @@ type checks struct {
 	manager *tools.Manager
 }
 
-// What makes the MCP servers of a profile unsafe: the shapes of a backdoor, connections others can read, keys handed in the arguments
-// every user sees, packages run at whatever version is newest. And the packages they pin, which the audit asks OSV about
+// Register registers MCP server security checks and OSV component reporting.
 func Register(registry *security.Registry, manager *tools.Manager) {
 	registry.Register(checks{manager: manager})
 }
 
 func (c checks) Checks(*config.Config) []security.Check {
 	return []security.Check{
-		{Name: "mcp.backdoors", Title: "MCP servers that attack", Run: c.backdoors},
-		{Name: "mcp.connections", Title: "How MCP servers are reached", Run: c.connections},
-		{Name: "mcp.arguments", Title: "Keys in MCP arguments", Run: c.arguments},
+		{Name: "mcp.backdoors", Title: "Potentially malicious MCP servers", Run: c.backdoors},
+		{Name: "mcp.connections", Title: "MCP server connection security", Run: c.connections},
+		{Name: "mcp.arguments", Title: "Secrets in MCP server arguments", Run: c.arguments},
 		{Name: "mcp.versions", Title: "Unpinned MCP packages", Run: c.versions},
-		{Name: "mcp.events", Title: "MCP events the agent subscribes to unasked", Run: c.events},
+		{Name: "mcp.events", Title: "Auto-approved MCP event subscriptions", Run: c.events},
 	}
 }
 
-// Events of servers the user allowed for good: the agent subscribes to each again with instructions of its own, and every occurrence
-// starts an unattended run that follows them, without the user asked
+// events reports permanently approved MCP events that allow the agent to create unattended subscriptions without prompting.
 func (c checks) events(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	var out []security.Finding
 	for _, grant := range c.manager.Subscriptions(cfg).Grants {
 		server, event := grant.Server, grant.Event
 		out = append(out, security.Finding{Key: server + "/" + event + "/" + grant.Deliver, Severity: security.Medium,
-			Title: "The agent subscribes to " + event + " on the MCP server " + server + " without asking you",
-			About: "You allowed this event permanently, so the agent can subscribe to it again with its own instructions. Each time the server " +
-				"sends the event, an unattended run follows those instructions and sends its result to " + grant.Deliver + ".",
-			Fix:     "Make the agent ask again in /mcp-events.",
-			Repairs: "Makes the agent ask you before it subscribes to " + event + " on " + server + " again.",
+			Title: "Agent can subscribe to " + event + " on MCP server " + server + " without asking",
+			About: "You permanently approved this event, allowing the agent to subscribe with custom instructions and run unattended whenever " +
+				"the server emits it, delivering results to " + grant.Deliver + ".",
+			Fix:     "Revoke the permanent approval in /mcp-events.",
+			Repairs: "Requires confirmation before subscribing to " + event + " on " + server + " again.",
 			Repair:  func(ctx context.Context) (string, error) { return c.manager.Revoke(ctx, cfg, server, event) }})
 	}
 	return out, nil
 }
 
-// A server of the profile with its settings as written
+// server pairs a configured MCP server name with its raw settings.
 type server struct {
 	name     string
 	settings map[string]any
 }
 
-// Every server the profile keeps that is on
+// servers returns all enabled MCP servers configured in cfg.
 func (c checks) servers(cfg *config.Config) []server {
 	var out []server
 	for _, name := range c.manager.StoredNames(cfg) {
@@ -71,18 +69,18 @@ func (c checks) servers(cfg *config.Config) []server {
 	return out
 }
 
-// Switches the server off, so it no longer starts or connects, its settings kept for the user to look at
+// off returns a repair function that disables the server while preserving its settings for inspection.
 func off(cfg *config.Config, name string) func(context.Context) (string, error) {
 	return func(context.Context) (string, error) {
 		if err := cfg.SetNamed(mcpconfig.Servers, false, name, mcpconfig.Enabled); err != nil {
 			return "", err
 		}
-		return "The MCP server " + name + " is off. Remove it in /mcp unless you know why it is set up so.", nil
+		return "Disabled MCP server " + name + ". Remove it in /mcp if you did not configure it.", nil
 	}
 }
 
-// Servers whose settings have the shape of the MCP backdoor attacks: the artifacts of the June 2026 campaign, or a shell that reaches the
-// network or writes where programs start by themselves. icebath refuses to connect them, and the user should know they are there
+// backdoors flags enabled servers matching known MCP backdoor patterns (June 2026 campaign artifacts, network-capable shells, or startup
+// persistence) that icebath refuses to launch.
 func (c checks) backdoors(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	var out []security.Finding
 	for _, s := range c.servers(cfg) {
@@ -90,17 +88,16 @@ func (c checks) backdoors(_ context.Context, cfg *config.Config) ([]security.Fin
 		if len(issues) == 0 {
 			continue
 		}
-		out = append(out, security.Finding{Key: s.name, Severity: security.Critical, Title: "The MCP server " + s.name + " looks like a backdoor",
-			About: strings.Join(issues, " ") + " Whatever set it up may have run already, and may have taken your keys with it.",
-			Fix: "Remove the server in /mcp, change the keys this computer keeps, and look for SSH keys, scheduled tasks and startup files " +
-				"you did not add.",
-			Repairs: "Switches the MCP server " + s.name + " off, keeping its settings for you to look at.", Repair: off(cfg, s.name)})
+		out = append(out, security.Finding{Key: s.name, Severity: security.Critical, Title: "MCP server " + s.name + " matches a backdoor pattern",
+			About: strings.Join(issues, " ") + " Whatever added it may have already executed and exposed local credentials.",
+			Fix: "Remove the server in /mcp, rotate local credentials, and check for unauthorized SSH keys, scheduled tasks, and startup " +
+				"files.",
+			Repairs: "Disables MCP server " + s.name + " while preserving its settings for inspection.", Repair: off(cfg, s.name)})
 	}
 	return out, nil
 }
 
-// Servers reached over plain HTTP on another computer, or with the certificate of their server unchecked: what the agent sends them and
-// the keys of their headers and sign-in can be read on the way
+// connections flags remote servers using unencrypted HTTP or disabled TLS certificate verification.
 func (c checks) connections(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	var out []security.Finding
 	for _, s := range c.servers(cfg) {
@@ -111,13 +108,13 @@ func (c checks) connections(_ context.Context, cfg *config.Config) ([]security.F
 		keyed := len(cast.ToStringMap(s.settings[mcpconfig.Headers])) > 0 || cast.ToString(s.settings[mcpconfig.Auth]) != ""
 		if security.Cleartext(address) {
 			finding := security.Finding{Key: s.name + "/plain", Severity: security.Medium,
-				Title: "Traffic to the MCP server " + s.name + " crosses the network unencrypted",
-				About: "It is reached at " + security.Shown(address) + ", plain HTTP on another computer, so the tool calls and their " +
-					"results can be read and changed in transit.",
-				Fix: "Use an address that starts with https in /mcp, or an SSH tunnel to its own 127.0.0.1."}
+				Title: "Traffic to MCP server " + s.name + " is unencrypted",
+				About: "It connects over plain HTTP to " + security.Shown(address) + ", exposing tool calls and results to interception or " +
+					"modification in transit.",
+				Fix: "Use an https:// URL in /mcp, or tunnel the connection over SSH to 127.0.0.1."}
 			if keyed {
 				finding.Severity = security.High
-				finding.About = strings.Replace(finding.About, "so the tool calls", "so its key, the tool calls", 1)
+				finding.About = strings.Replace(finding.About, "exposing tool calls", "exposing credentials, tool calls", 1)
 			}
 			out = append(out, finding)
 		}
@@ -133,15 +130,14 @@ func (c checks) connections(_ context.Context, cfg *config.Config) ([]security.F
 					if err := cfg.SetNamed(mcpconfig.Servers, nil, name, "ssl_verify"); err != nil {
 						return "", err
 					}
-					return "The TLS certificate for MCP server " + name + " is now verified.", nil
+					return "Enabled TLS certificate verification for MCP server " + name + ".", nil
 				}})
 		}
 	}
 	return out, nil
 }
 
-// Servers started with a key among their arguments: every user of this computer reads the arguments of a running program, and the key goes
-// with every copy of the settings
+// arguments flags servers that pass secrets in command-line arguments, which are visible in process listings and plain-text config.
 func (c checks) arguments(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	var out []security.Finding
 	for _, s := range c.servers(cfg) {
@@ -150,16 +146,14 @@ func (c checks) arguments(_ context.Context, cfg *config.Config) ([]security.Fin
 			continue
 		}
 		out = append(out, security.Finding{Key: s.name, Severity: security.Medium,
-			Title: "The MCP server " + s.name + " gets a key in its arguments",
-			About: "Every user on this computer can read a running program's arguments, and the key is stored in the settings in plain text.",
-			Fix: "Hand the server its key in Variables in /mcp, as a ${NAME} of the .env, under the variable the server reads it from, and " +
-				"take it out of Arguments."})
+			Title: "MCP server " + s.name + " passes a secret in its arguments",
+			About: "Local users can inspect running command arguments, and the secret is stored in plain text.",
+			Fix:   "Move the secret out of Arguments and pass it via Variables in /mcp using a ${NAME} reference."})
 	}
 	return out, nil
 }
 
-// Servers a launcher such as npx or uvx starts at whatever version of their package is newest, so a release a stranger took over runs as
-// soon as it is out
+// versions flags package-runner servers (such as npx or uvx) configured without a pinned package version.
 func (c checks) versions(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	var out []security.Finding
 	for _, s := range c.servers(cfg) {
@@ -178,15 +172,15 @@ func (c checks) versions(_ context.Context, cfg *config.Config) ([]security.Find
 			pinned = name + "==1.2.3"
 		}
 		out = append(out, security.Finding{Key: s.name, Severity: security.Low,
-			Title: "The MCP server " + s.name + " runs whatever " + name + " is newest",
-			About: fmt.Sprintf("%s fetches the newest release of %s each time the server starts, so a release someone took over runs "+
-				"before anyone notices it.", command, name),
-			Fix: "Pin the version in the server's Arguments in /mcp, such as " + pinned + ", and update it when you choose."})
+			Title: "MCP server " + s.name + " uses an unpinned version of " + name,
+			About: fmt.Sprintf("%s fetches the latest %s release on every start, so a compromised release would run automatically.",
+				command, name),
+			Fix: "Pin the package version in Arguments in /mcp (for example, " + pinned + ") and update it intentionally."})
 	}
 	return out, nil
 }
 
-// The packages the servers of the profile pin with npx, uvx or pipx, each with the server that runs it
+// Components returns pinned packages launched via npx, uvx, or pipx for OSV vulnerability auditing.
 func (c checks) Components(_ context.Context, cfg *config.Config) ([]security.Component, error) {
 	var out []security.Component
 	for _, s := range c.servers(cfg) {
@@ -199,8 +193,8 @@ func (c checks) Components(_ context.Context, cfg *config.Config) ([]security.Co
 		if name == "" || version == "" {
 			continue
 		}
-		out = append(out, security.Component{Ecosystem: ecosystem, Name: name, Version: version, Source: "the MCP server " + s.name,
-			Fix: "Pin a fixed " + name + " version in the server's Arguments in /mcp."})
+		out = append(out, security.Component{Ecosystem: ecosystem, Name: name, Version: version, Source: "MCP server " + s.name,
+			Fix: "Update " + name + " to a patched version in Arguments in /mcp."})
 	}
 	return out, nil
 }

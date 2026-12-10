@@ -7,8 +7,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
-// serverPages lists the MCP server pages that a Settings search finds, one page per server. Listing the servers reads the catalog and the
-// extension servers from disk, which takes time, so serverPages returns the last list it read while it reads the list again
+// serverPages returns cached Settings search entries for configured MCP servers.
 func serverPages(kit *tui.Kit, service mcpv1connect.McpServiceClient, name string) []tui.Page {
 	return tui.Remembered(Screen+":"+name, func() []tui.Page {
 		response, err := service.List(kit.Env.Ctx, &mcpv1.ListRequest{Profile: name})

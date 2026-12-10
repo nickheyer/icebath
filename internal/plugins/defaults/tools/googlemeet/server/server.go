@@ -30,7 +30,7 @@ func (s *service) Mount(services *connect.Server) {
 	googlemeetv1connect.RegisterMeetServiceHandler(services, s)
 }
 
-// Time as the screens take it, unset for none
+// Converts a non-zero time.Time to a protobuf Timestamp, returning nil if zero.
 func stamp(at time.Time) *timestamppb.Timestamp {
 	if at.IsZero() {
 		return nil
@@ -38,7 +38,7 @@ func stamp(at time.Time) *timestamppb.Timestamp {
 	return timestamppb.New(at)
 }
 
-// A call as the screens take it, its transcript's path that of this computer for one here
+// Call converts a meet.Status to its protobuf representation, populating local transcript paths when here is true.
 func Call(cfg *config.Config, st meet.Status, here bool) *googlemeetv1.Call {
 	call := &googlemeetv1.Call{Id: st.ID, Url: st.URL, Mode: st.Mode, Name: st.Name, State: st.State,
 		DurationSeconds: int64(st.Duration / time.Second), Headed: st.Headed, Summary: st.Summary, Deliver: st.Deliver, Session: st.Session,
@@ -53,7 +53,7 @@ func Call(cfg *config.Config, st meet.Status, here bool) *googlemeetv1.Call {
 	return call
 }
 
-// How the bot of the profile stands, as the screens take it
+// Standing converts a meet.Standing to its protobuf representation.
 func Standing(standing meet.Standing) *googlemeetv1.Standing {
 	out := &googlemeetv1.Standing{SignedIn: standing.Signed, SignedAt: stamp(standing.SignedAt), Identity: standing.Identity,
 		Signing: standing.Signing, Launches: standing.Launches, DeviceMissing: standing.DeviceMissing, Unserved: standing.Unserved,
@@ -65,7 +65,7 @@ func Standing(standing meet.Standing) *googlemeetv1.Standing {
 	return out
 }
 
-// Failure of a verb as the service answers it: a call that is not there as not found, anything else as a failed precondition
+// Maps meet errors to Connect status codes (NotFound for missing calls, FailedPrecondition otherwise).
 func refused(err error) error {
 	if _, missing := errors.AsType[*meet.Missing](err); missing {
 		return server.Refuse(connect.CodeNotFound, err)
@@ -103,7 +103,7 @@ func (s *service) Join(ctx context.Context, request *googlemeetv1.JoinRequest) (
 	default:
 		length, ok := runner.Interval(text)
 		if !ok {
-			return nil, server.Refuse(connect.CodeInvalidArgument, errors.New(text+" is not a duration. Give one such as 30m, 2h or 90s."))
+			return nil, server.Refuse(connect.CodeInvalidArgument, errors.New(text+" is not a valid duration. Use a format such as 30m, 2h, or 90s."))
 		}
 		joining.Duration = length
 	}
@@ -202,7 +202,7 @@ func (s *service) SignOut(ctx context.Context, request *googlemeetv1.ProfileRequ
 	return &googlemeetv1.SignInResponse{Said: meet.SignedOutSaid, Standing: Standing(s.calls.Standing(ctx, cfg))}, nil
 }
 
-// Runs the words of /meet as typed in the app at this computer
+// Executes a /meet command invoked from the local app.
 func (s *service) Command(ctx context.Context, request *googlemeetv1.CommandRequest) (*googlemeetv1.CommandResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {

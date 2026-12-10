@@ -22,18 +22,18 @@ import (
 )
 
 const (
-	// How long the answer of whether scopes can be made holds before it is asked again
+	// How long a systemd-run scope probe result is cached.
 	scopeProbeTTL = 60 * time.Second
 	// scopeMemoryMin caps the probe scope's memory.
 	scopeMemoryMin = 64 << 20
 )
 
-// Whether background commands go in transient scopes of the user's systemd, and how systemd-run is called for them
+// scopes tracks whether background commands run in transient systemd user scopes.
 type scopes struct {
 	mu        sync.Mutex
 	available *bool
 	probed    time.Time
-	// systemd-run of this machine knows --expand-environment, which keeps it from expanding the command's $ words itself
+	// Whether systemd-run supports --expand-environment to prevent $ expansion.
 	expand bool
 }
 
@@ -41,8 +41,7 @@ func newScopes() *scopes {
 	return &scopes{expand: true}
 }
 
-// Whether the background commands of this process go in scopes of their own: it serves others and systemd runs it, so a restart of its
-// unit would kill every command left in the unit's cgroup, and scopes can be made
+// scoped reports whether background commands should run in their own systemd scope so service restarts do not kill them.
 func (r *Jobs) scoped(label string) bool {
 	if !r.outlive || os.Getenv("INVOCATION_ID") == "" {
 		return false
@@ -55,7 +54,7 @@ func (r *Jobs) scoped(label string) bool {
 	return false
 }
 
-// Whether systemd-run --user --scope can make a cgroup here, probed at most once a minute
+// ready probes whether systemd-run --user --scope can create a cgroup, caching the result for scopeProbeTTL.
 func (s *scopes) ready() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -82,7 +81,7 @@ func (s *scopes) ready() bool {
 	return available
 }
 
-// Runs the probe within three seconds, answering its exit code and what it wrote on stderr
+// probeScope runs a short scope probe and returns its exit code and stderr.
 func probeScope(argv []string) (int, string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
@@ -99,7 +98,7 @@ func probeScope(argv []string) (int, string) {
 	return 0, stderr.String()
 }
 
-// Argv of systemd-run putting the rest in a transient scope of the unit name, with memory accounting and the cap
+// argv builds the systemd-run command line for a transient scope with memory limits.
 func (s *scopes) argv(binary, unit string, memory int64, argv ...string) []string {
 	out := []string{binary, "--user", "--scope", "--quiet"}
 	if s.expand {
@@ -109,8 +108,7 @@ func (s *scopes) argv(binary, unit string, memory int64, argv ...string) []strin
 	return append(out, argv...)
 }
 
-// Command wrapped in a scope of its own, its unit named after the suffix and recorded on the job, with the environment that reaches the
-// user's systemd. Unchanged when this process puts no command in a scope
+// scope wraps command in a transient systemd scope if enabled, recording the unit name on j.
 func (r *Jobs) scope(cfg *config.Config, j *Job, command Command, suffix, label string) Command {
 	if !r.scoped(label) {
 		return command
@@ -127,12 +125,12 @@ func (r *Jobs) scope(cfg *config.Config, j *Job, command Command, suffix, label 
 	return command
 }
 
-// scopeMemory returns the scope's memory cap in bytes, from the Cap setting or the fact it follows.
+// scopeMemory returns the scope memory limit in bytes from configuration.
 func scopeMemory(cfg *config.Config) int64 {
 	return int64(cfg.GetInt(terminalconfig.LocalMemoryMax)) << 20
 }
 
-// Environment with XDG_RUNTIME_DIR and the session bus that reach this user's systemd, even one that lingers with no sign-in of its own
+// userBus adds XDG_RUNTIME_DIR and DBUS_SESSION_BUS_ADDRESS so commands reach the user's systemd instance.
 func userBus(env []string) []string {
 	values := map[string]string{}
 	for _, entry := range env {
@@ -154,12 +152,12 @@ func userBus(env []string) []string {
 	return proc.Environ(values)
 }
 
-// Environment of systemd-run and systemctl reaching this user's systemd for no profile: the variables of this machine and its session bus
+// systemdEnv returns the minimal host environment needed for systemd-run and systemctl.
 func systemdEnv() []string {
 	return userBus(proc.Environ(proc.Machine("XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS")))
 }
 
-// Whether the folder is this user's and no one else may write in it
+// privateDir reports whether path is an existing directory owned by the current user with no group/other write bits.
 func privateDir(path string) bool {
 	st, err := os.Lstat(path)
 	if err != nil || !filepath.IsAbs(path) || !st.IsDir() {
@@ -169,7 +167,7 @@ func privateDir(path string) bool {
 	return ok && int(sys.Uid) == os.Getuid() && st.Mode().Perm()&0o022 == 0
 }
 
-// Whether the path is a socket of this user
+// ownSocket reports whether path is a socket owned by the current user.
 func ownSocket(path string) bool {
 	st, err := os.Lstat(path)
 	if err != nil {
@@ -179,7 +177,7 @@ func ownSocket(path string) bool {
 	return ok && st.Mode()&os.ModeSocket != 0 && int(sys.Uid) == os.Getuid()
 }
 
-// Stops a transient scope by its unit name, true once it stopped or was already gone
+// stopUnit stops a transient systemd scope and returns true if stopped or already absent.
 func stopUnit(unit string) bool {
 	binary, err := exec.LookPath("systemctl")
 	if err != nil {

@@ -20,15 +20,15 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// How often the host looks for a cell's result in a sandbox, each look one command through the backend
+// cellPoll is the polling interval for remote cell result files.
 const cellPoll = 500 * time.Millisecond
 
-// What a sandbox kernel serves: the session that owns it, its environment and backend, and the tools its module calls
+// remoteKey uniquely identifies a persistent remote sandbox kernel.
 type remoteKey struct {
 	owner, backend, env, tools string
 }
 
-// A kernel running detached in a sandbox, reached through request and result files
+// remoteKernel represents a detached Python kernel running inside a remote sandbox.
 type remoteKernel struct {
 	key   remoteKey
 	env   terminal.Environment
@@ -36,7 +36,7 @@ type remoteKernel struct {
 	pid   string
 	token string
 	reads reads
-	// Under the registry's lock
+	// Protected by remotes.mu.
 	used     time.Time
 	idle     time.Duration
 	count    int
@@ -54,13 +54,13 @@ func (k *remoteKernel) sh(command string, timeout time.Duration) (string, error)
 	return out.Output, nil
 }
 
-// Whether the runner still runs, a failure of the transport counting as no
+// alive reports whether the remote kernel process is still running.
 func (k *remoteKernel) alive() bool {
 	out, err := k.sh(fmt.Sprintf("kill -0 %s 2>/dev/null && echo ALIVE", strs.Quote(k.pid)), 15*time.Second)
 	return err == nil && strings.Contains(out, "ALIVE")
 }
 
-// Kills the runner and what it started, then removes its folder
+// kill terminates the remote kernel process and deletes its temporary directory.
 func (k *remoteKernel) kill() {
 	pid := strs.Quote(k.pid)
 	for _, step := range [][2]string{
@@ -73,7 +73,7 @@ func (k *remoteKernel) kill() {
 	}
 }
 
-// Sandbox kernels of the process
+// remotes tracks active remote sandbox kernels.
 type remotes struct {
 	mu    sync.Mutex
 	held  map[remoteKey]*remoteKernel
@@ -104,8 +104,7 @@ func (rs *remotes) discard(kernel *remoteKernel) {
 	kernel.kill()
 }
 
-// Folder for the run's files in the sandbox: the environment's temp folder when it is absolute, otherwise /tmp, which every sandbox the
-// scripts run in has. Never a folder of this machine, which the sandbox does not see
+// sandboxTemp returns the remote sandbox temp directory, defaulting to /tmp if unset or relative.
 func sandboxTemp(env terminal.Environment) string {
 	if dir := env.TempDir(); strings.HasPrefix(dir, "/") {
 		return cmp.Or(strings.TrimRight(dir, "/"), "/")
@@ -113,7 +112,7 @@ func sandboxTemp(env terminal.Environment) string {
 	return "/tmp"
 }
 
-// Ships the variables a sandboxed script runs with as a file and gives the command that sources it and launches
+// shipLaunch writes an env file inside the sandbox and returns the command to source and run it.
 func shipLaunch(ctx context.Context, call *tools.Call, env terminal.Environment, dir, name, launch, rpc, token string, extra ...[2]string) (string,
 	error) {
 	pairs := append([][2]string{{"ICEBATH_RPC_DIR", rpc}, {"ICEBATH_RPC_TOKEN", token}, {"PYTHONDONTWRITEBYTECODE", "1"}}, extra...)
@@ -130,7 +129,7 @@ func shipLaunch(ctx context.Context, call *tools.Call, env terminal.Environment,
 	return fmt.Sprintf("cd %s && ( set -a && . ./%s && set +a && %s )", strs.Quote(dir), name, launch), nil
 }
 
-// Starts a runner detached in the sandbox, nil with its folder removed when it could not be started
+// spawnRemote launches a detached Python kernel inside the sandbox, cleaning up on failure.
 func (r *registrant) spawnRemote(ctx context.Context, call *tools.Call, env terminal.Environment, k remoteKey, set []string, idle time.Duration) *remoteKernel {
 	dir := sandboxTemp(env) + "/icebath_rkernel_" + strs.Random(6)
 	var kernel *remoteKernel
@@ -163,7 +162,7 @@ func (r *registrant) spawnRemote(ctx context.Context, call *tools.Call, env term
 			}
 		}
 		if pid == "" || strings.IndexFunc(pid, func(r rune) bool { return !unicode.IsDigit(r) }) >= 0 {
-			log.Warn().Msg("A remote kernel spawn did not return a PID: " + strings.TrimSpace(started.Output))
+			log.Warn().Msg("Remote kernel spawn did not return a PID: " + strings.TrimSpace(started.Output))
 			return nil
 		}
 		candidate := &remoteKernel{key: k, env: env, dir: dir, pid: pid, token: secret, used: time.Now(), idle: idle, pinned: call.Env.Delegated != nil}
@@ -183,8 +182,7 @@ func (r *registrant) spawnRemote(ctx context.Context, call *tools.Call, env term
 	return kernel
 }
 
-// Kernel of the key, made again when reset asks for it or the old one is gone. Whether one was reused, reset or lost, nil when none could
-// be started
+// acquireRemote returns an existing or newly spawned remote kernel for k.
 func (r *registrant) acquireRemote(ctx context.Context, call *tools.Call, env terminal.Environment, k remoteKey, set []string, reset bool) (
 	kernel *remoteKernel, reused, reseted, lost bool) {
 	cfg := call.Env.Config
@@ -225,7 +223,7 @@ func (r *registrant) acquireRemote(ctx context.Context, call *tools.Call, env te
 	return kernel, reused, reseted, lost
 }
 
-// Attaches the call to the kernel, the least recently used of the others past the cap of kernels killed
+// attachRemote increments kernel's reference count and evicts LRU unpinned kernels past the cap.
 func (r *registrant) attachRemote(call *tools.Call, kernel *remoteKernel) {
 	limit := call.Env.Config.GetInt(codeconfig.MaxSessionKernels)
 	rs := &r.remotes
@@ -262,13 +260,13 @@ func (r *registrant) detachRemote(kernel *remoteKernel) {
 	r.remotes.mu.Unlock()
 }
 
-// Result file of one cell as the runner wrote it
+// remoteReply decodes a remote cell result JSON file.
 type remoteReply struct {
 	reply
 	StderrClipped bool `json:"stderr_clipped"`
 }
 
-// Ships the cell and waits for its result file: the status the runner gave, or timeout, interrupted or protocol-error
+// cell writes a cell request file and polls for the result file.
 func (k *remoteKernel) cell(ctx context.Context, rs *remotes, code string, timeout time.Duration) (string, remoteReply, error) {
 	rs.mu.Lock()
 	k.seq++
@@ -290,7 +288,7 @@ func (k *remoteKernel) cell(ctx context.Context, rs *remotes, code string, timeo
 			var raw any
 			if json.Unmarshal([]byte(strings.TrimSpace(out)), &raw) == nil {
 				if _, isObject := raw.(map[string]any); !isObject {
-					return "", remoteReply{}, fmt.Errorf("the kernel replied with %T instead of a mapping", raw)
+					return "", remoteReply{}, fmt.Errorf("kernel replied with %T instead of a JSON object", raw)
 				}
 				json.Unmarshal([]byte(strings.TrimSpace(out)), &got)
 				status = cmp.Or(got.Status, "error")
@@ -309,7 +307,7 @@ func (k *remoteKernel) cell(ctx context.Context, rs *remotes, code string, timeo
 	return "timeout", remoteReply{}, nil
 }
 
-// Runs the code in the session's sandbox kernel, nil when no kernel could be started there so the caller runs it as a script of its own
+// remoteCell executes code in a persistent remote kernel, returning nil if no kernel could be started.
 func (r *registrant) remoteCell(ctx context.Context, call *tools.Call, lease *terminal.Lease, code string, c cellRun, start time.Time) (*result,
 	error) {
 	set := slices.Sorted(slices.Values(c.set))
@@ -396,8 +394,7 @@ func (r *registrant) remoteCell(ctx context.Context, call *tools.Call, lease *te
 	return res, nil
 }
 
-// Runs the code in the session's sandbox: in its kernel there, otherwise as a script shipped with the tools module into a private folder of
-// its own, serving the script's calls through files while it runs
+// remote runs code in a remote sandbox kernel, falling back to a one-off script if kernel startup fails.
 func (r *registrant) remote(ctx context.Context, call *tools.Call, lease *terminal.Lease, code string, c cellRun) string {
 	start := time.Now()
 	env, backend := lease.Env, lease.Backend.Name
@@ -426,7 +423,7 @@ func (r *registrant) remoteFailure(err error, start time.Time, calls int) string
 	return failed(err.Error(), calls, seconds, "")
 }
 
-// Runs the code once as its own script in the sandbox, removing what it shipped afterwards
+// script runs code as a standalone script inside the sandbox and cleans up afterward.
 func (r *registrant) script(ctx context.Context, call *tools.Call, lease *terminal.Lease, code string, c cellRun, start time.Time) string {
 	env, backend := lease.Env, lease.Backend.Name
 	dir := sandboxTemp(env) + "/icebath_exec_" + strs.Random(6)

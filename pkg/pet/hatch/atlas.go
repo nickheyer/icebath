@@ -13,31 +13,30 @@ import (
 const (
 	cellWidth  = pet.FrameW
 	cellHeight = pet.FrameH
-	// Alpha at or under which a pixel counts as background
+	// Alpha threshold at or below which a pixel counts as background.
 	alphaFloor = 16
-	// Room a sprite fitted to a cell leaves around it, and the room every frame keeps once the frames are put on one scale
+	// Padding in pixels around fitted cell sprites and across normalized animation frames.
 	cellPad      = 10
 	normalizePad = 14
-	// Share of the heaviest part of a frame a part beside it must weigh to stay
+	// Minimum horizontal run mass ratio relative to the largest run to retain side fragments.
 	sideLobeRatio = 0.18
-	// Distance in color from the key under which a pixel of the border flood is background
+	// Maximum Euclidean RGB distance from the key color during border flood-fill.
 	keyThreshold = 90.0
 )
 
-// One row of the sheet: its state, its place and the frames it holds
+// RowSpec defines a sprite sheet row's state name, row index, and frame count.
 type RowSpec struct {
 	State       string
 	Row, Frames int
 }
 
-// Rows of a sheet in the order of petdex, a row of fewer frames than the sheet has columns leaving the rest transparent
+// RowSpecs defines the standard 9-row petdex sprite sheet layout.
 var RowSpecs = []RowSpec{
 	{"idle", 0, 6}, {"running-right", 1, 8}, {"running-left", 2, 8}, {"waving", 3, 4}, {"jumping", 4, 5},
 	{"failed", 5, 8}, {"waiting", 6, 6}, {"running", 7, 6}, {"review", 8, 6},
 }
 
-// Rows the second layout of petdex adds: the sixteen ways the pet looks, up first and on clockwise, eight to a row. And the cell of the
-// idle row that holds its neutral frame facing front, as pet.Sheet reads them
+// LookSpecs defines the two extra rows (16 directional gaze frames) for v2 looking sheets.
 var LookSpecs = []RowSpec{{"look-1-8", 9, 8}, {"look-9-16", 10, 8}}
 
 const (
@@ -45,14 +44,14 @@ const (
 	neutralCol   = 6
 )
 
-// Pixels of a sheet: eight cells across and a row for each state, two rows more for a pet that looks around
+// Pixel dimensions of standard and v2 looking sprite sheets.
 var (
 	AtlasWidth    = 8 * cellWidth
 	AtlasHeight   = len(RowSpecs) * cellHeight
 	LookingHeight = (len(RowSpecs) + len(LookSpecs)) * cellHeight
 )
 
-// Rows of a sheet of the layout: the nine, then the two of the ways the pet looks when it looks around
+// layout returns RowSpecs, appending LookSpecs when looking is true.
 func layout(looking bool) []RowSpec {
 	if looking {
 		return append(slices.Clone(RowSpecs), LookSpecs...)
@@ -62,14 +61,14 @@ func layout(looking bool) []RowSpec {
 
 var neighbours = [4][2]int{{1, 0}, {-1, 0}, {0, 1}, {0, -1}}
 
-// Middle of the values once sorted
+// median returns the middle value from a sorted copy of values.
 func median(values []int) int {
 	ordered := append([]int{}, values...)
 	sort.Ints(ordered)
 	return ordered[len(ordered)/2]
 }
 
-// Middle width and middle height of the boxes, each at least one
+// medianBoxSize returns the median width and height across boxes, clamped to at least 1x1.
 func medianBoxSize(boxes []Box) (int, int) {
 	ws, hs := make([]int, len(boxes)), make([]int, len(boxes))
 	for i, b := range boxes {
@@ -78,7 +77,7 @@ func medianBoxSize(boxes []Box) (int, int) {
 	return max(1, median(ws)), max(1, median(hs))
 }
 
-// Pixels a flood from the seeds reaches over the pixels it accepts, four ways, breadth first
+// flood performs a 4-connected breadth-first search from seeds over pixels accepted by accept.
 func flood(w, h int, visited []byte, seeds [][2]int, accept func(x, y int) bool) [][2]int {
 	queue := append([][2]int{}, seeds...)
 	var pixels [][2]int
@@ -99,7 +98,7 @@ func flood(w, h int, visited []byte, seeds [][2]int, accept func(x, y int) bool)
 	return pixels
 }
 
-// Pixels a flood from every accepted pixel of the border reaches: the region joined to the edge
+// borderFlood returns all 4-connected accepted pixels reachable from the image edges.
 func borderFlood(w, h int, visited []byte, accept func(x, y int) bool) [][2]int {
 	var border [][2]int
 	for x := range w {
@@ -118,7 +117,7 @@ func borderFlood(w, h int, visited []byte, accept func(x, y int) bool) [][2]int 
 	return flood(w, h, visited, seeds, accept)
 }
 
-// Each group of accepted pixels joined four ways that no flood reached yet, in the order of the pixels
+// unvisitedComponents returns all remaining 4-connected accepted components in scanline order.
 func unvisitedComponents(w, h int, visited []byte, accept func(x, y int) bool) [][][2]int {
 	var out [][][2]int
 	for start := range w * h {
@@ -134,7 +133,7 @@ func unvisitedComponents(w, h int, visited []byte, accept func(x, y int) bool) [
 	return out
 }
 
-// Picture with the masked pixels cleared and its alpha worn away by a pixel, which drops the ring the key blended into the edge
+// removeMasked clears masked pixels and erodes alpha by 1px to remove key-color fringe.
 func removeMasked(rgba *image.NRGBA, mask []bool) *image.NRGBA {
 	out := copyImage(rgba)
 	w, h := size(out)
@@ -150,9 +149,8 @@ func removeMasked(rgba *image.NRGBA, mask []bool) *image.NRGBA {
 	return out
 }
 
-// Picture with its flat background keyed out: a picture that has a real transparent background only has the holes in its subject
-// mended. A vivid key, such as the magenta or green the prompts ask for, is cleared wherever it is. Any other is cleared from the border
-// inward. The key is the one given, otherwise the color most of the four corners have
+// RemoveBackground removes flat backgrounds using chromaKey (or the dominant corner color),
+// or repairs internal alpha pinholes if the image already has transparency.
 func RemoveBackground(img *image.NRGBA, chromaKey *[3]int, threshold float64) *image.NRGBA {
 	rgba := copyImage(img)
 	w, h := size(rgba)
@@ -233,9 +231,8 @@ func RemoveBackground(img *image.NRGBA, chromaKey *[3]int, threshold float64) *i
 	return removeMasked(rgba, remove)
 }
 
-// repairInternalAlphaHoles fills each pinhole that the subject shuts in with the mean color of its surrounding subject pixels, in place: a
-// transparent island no larger than one ten-thousandth of the picture, which a service that returns transparent pictures leaves as noise.
-// Larger islands, such as the gap between an arm and the body, are meant to be transparent and stay transparent.
+// repairInternalAlphaHoles fills enclosed transparent pinholes (up to 0.01% of image area) with
+// the mean color of adjacent opaque pixels, leaving larger intentional cutouts transparent.
 func repairInternalAlphaHoles(rgba *image.NRGBA) *image.NRGBA {
 	w, h := size(rgba)
 	visited := make([]byte, w*h)
@@ -280,7 +277,7 @@ func repairInternalAlphaHoles(rgba *image.NRGBA) *image.NRGBA {
 	return rgba
 }
 
-// Sprite cut to what it shows, made smaller to fit a cell with its room around it, and set in the middle of a transparent cell
+// fitToCell trims side bleed, crops to opaque bounds, scales down if needed, and centers the sprite in a cell.
 func fitToCell(img *image.NRGBA) *image.NRGBA {
 	img = dropSideBleed(img)
 	bbox, ok := getbbox(img)
@@ -297,12 +294,12 @@ func fitToCell(img *image.NRGBA) *image.NRGBA {
 	return place(sprite, cellWidth, cellHeight, floorDiv(cellWidth-sw, 2), floorDiv(cellHeight-sh, 2))
 }
 
-// Columns of a picture that show something, with how much they show
+// contentRun represents a contiguous horizontal span of non-transparent columns and its alpha mass.
 type contentRun struct {
 	left, right, mass int
 }
 
-// Picture with small parts apart from its subject at its left and right cleared, a wide pose kept whole
+// dropSideBleed clears low-mass horizontal fragments separated from the main subject.
 func dropSideBleed(img *image.NRGBA) *image.NRGBA {
 	w, h := size(img)
 	runs := contentRuns(columnProfile(img), 2)
@@ -333,7 +330,7 @@ func dropSideBleed(img *image.NRGBA) *image.NRGBA {
 	return out
 }
 
-// Start and end of each run of indices one after another that is four long at most
+// thinGroups returns [start, end) ranges for contiguous index runs of length at most 4.
 func thinGroups(indices []int) [][2]int {
 	var out [][2]int
 	for i := 0; i < len(indices); {
@@ -349,7 +346,7 @@ func thinGroups(indices []int) [][2]int {
 	return out
 }
 
-// Picture with the thin lines that run across nearly all of it cleared: a floor, a guide or a divider the model drew
+// eraseLongAxisLines clears thin horizontal or vertical lines spanning at least 85% of the image.
 func eraseLongAxisLines(img *image.NRGBA) *image.NRGBA {
 	out := copyImage(img)
 	w, h := size(out)
@@ -391,13 +388,13 @@ func eraseLongAxisLines(img *image.NRGBA) *image.NRGBA {
 	return out
 }
 
-// A group of shown pixels joined together, with its box and how many pixels it has
+// component records the bounding box and pixel count of a connected opaque region.
 type component struct {
 	box  Box
 	mass int
 }
 
-// Groups of shown pixels of a picture, each as its box and its count of pixels
+// componentBoxes returns bounding boxes and pixel counts for all 4-connected opaque regions.
 func componentBoxes(img *image.NRGBA) []component {
 	bbox, ok := getbbox(img)
 	if !ok {
@@ -417,7 +414,7 @@ func componentBoxes(img *image.NRGBA) []component {
 	return out
 }
 
-// Picture of a slot with its subject kept, and what lies loose beside it, such as effects and specks, left out
+// isolateSlotSubject removes axis lines and retains only the primary subject and nearby components.
 func isolateSlotSubject(img *image.NRGBA) *image.NRGBA {
 	rgba := eraseLongAxisLines(img)
 	groups := componentBoxes(rgba)
@@ -446,14 +443,13 @@ func isolateSlotSubject(img *image.NRGBA) *image.NRGBA {
 	return out
 }
 
-// Whether the box leaves room on all four edges of a picture of w by h: a share of each side, at least 4 pixels, at most 12 across and 16
-// down
+// hasMargin reports whether b leaves proportional edge margins (4-12px horizontal, 4-16px vertical) inside w by h.
 func hasMargin(w, h int, b Box, fx, fy float64) bool {
 	minX, minY := max(4, min(12, roundHalfEven(float64(w)*fx))), max(4, min(16, roundHalfEven(float64(h)*fy)))
 	return b[0] >= minX && b[1] >= minY && w-b[2] >= minX && h-b[3] >= minY
 }
 
-// Boxes in rows as they lie on the picture, top first, each row left to right
+// groupComponentRows clusters boxes into top-to-bottom rows, sorted left-to-right within each row.
 func groupComponentRows(boxes []Box) [][]Box {
 	if len(boxes) == 0 {
 		return nil
@@ -499,7 +495,7 @@ func groupComponentRows(boxes []Box) [][]Box {
 	return out
 }
 
-// Boxes with the parts of one subject on one row joined, never across the gap between two poses
+// mergeRelatedBoxes combines horizontally adjacent boxes that overlap vertically.
 func mergeRelatedBoxes(boxes []Box) []Box {
 	related := func(a, b Box) bool {
 		vOverlap, minH := max(0, min(a[3], b[3])-max(a[1], b[1])), max(1, min(a[3]-a[1], b[3]-b[1]))
@@ -530,23 +526,21 @@ func mergeRelatedBoxes(boxes []Box) []Box {
 	return boxes
 }
 
-// componentCrops returns a strip's subjects in reading order as frames, each with room around it. It returns nil when the strip has fewer
-// subjects than frames, or when padding is required and a subject lacks room around it. Lines drawn across the strip are cleared for a
-// second try.
+// componentCrops extracts frameCount subjects in reading order, retrying after clearing axis lines if needed.
 func componentCrops(strip *image.NRGBA, frameCount int, requirePadding bool) []*image.NRGBA {
 	attempt := func(source *image.NRGBA) []*image.NRGBA {
 		subjects := significantSubjectBoxes(source, 64)
 		if len(subjects) < frameCount {
 			return nil
 		}
-		// A strip with more subjects than frames keeps its largest ones, so a loose speck never takes a pose's place
+		// Keep only the largest components when extra specks exceed frameCount.
 		if len(subjects) > frameCount {
 			sort.SliceStable(subjects, func(i, j int) bool { return boxArea(subjects[i]) > boxArea(subjects[j]) })
 			subjects = subjects[:frameCount]
 		}
 		rows := groupComponentRows(subjects)
 		var ordered []Box
-		// baselines has each subject's row baseline, the lowest bottom in its row, and rise the tallest run from a row's top to its baseline
+		// Track each row's bottom baseline and maximum row height (rise) for multi-row alignment.
 		var baselines []int
 		rise := 0
 		for _, row := range rows {
@@ -568,8 +562,7 @@ func componentCrops(strip *image.NRGBA, frameCount int, requirePadding bool) []*
 				}
 			}
 		}
-		// A strip drawn on one row keeps every pose at its height in the strip. A strip drawn on several rows sets each pose over its own
-		// row's baseline in frames that share one height, so the feet line up across rows and a jump keeps its lift
+		// Single-row strips keep original vertical positions. Multi-row strips align poses to a shared row baseline.
 		multirow := len(rows) > 1
 		padY := max(8, roundHalfEven(float64(rise)*0.08))
 		var frames []*image.NRGBA
@@ -594,7 +587,7 @@ func componentCrops(strip *image.NRGBA, frameCount int, requirePadding bool) []*
 	return attempt(eraseLongAxisLines(strip))
 }
 
-// Strip with narrow transparent bands cut where the frames are meant to part
+// severExpectedGutters cuts narrow transparent dividers at expected equal-width frame boundaries.
 func severExpectedGutters(strip *image.NRGBA, frameCount int) *image.NRGBA {
 	if frameCount <= 1 {
 		return strip
@@ -614,10 +607,10 @@ func severExpectedGutters(strip *image.NRGBA, frameCount int) *image.NRGBA {
 	return out
 }
 
-// A slot with its subject kept and what spills in from beside it left out
+// cleanSlot isolates the main subject and removes side bleed from a single frame slot.
 func cleanSlot(img *image.NRGBA) *image.NRGBA { return dropSideBleed(isolateSlotSubject(img)) }
 
-// Frames of a strip as slots of equal width, each cleaned on its own. nil when padding is asked for and one lacks room around it
+// slotCrops slices strip into frameCount equal-width slots, returning nil if requirePadding fails.
 func slotCrops(strip *image.NRGBA, frameCount int, requirePadding bool) []*image.NRGBA {
 	w, h := size(strip)
 	frames := make([]*image.NRGBA, frameCount)
@@ -638,7 +631,7 @@ func slotCrops(strip *image.NRGBA, frameCount int, requirePadding bool) []*image
 	return frames
 }
 
-// Runs of columns whose alpha passes the threshold, each with how much it shows
+// contentRuns finds contiguous column spans with alpha above threshold.
 func contentRuns(profile []int, threshold int) []contentRun {
 	var runs []contentRun
 	start := -1
@@ -663,8 +656,7 @@ func contentRuns(profile []int, threshold int) []contentRun {
 	return runs
 }
 
-// Columns each frame takes, from the gaps of the strip, the runs across the narrowest gaps joined until there are as many as frames; nil
-// for fewer
+// frameXRanges partitions strip columns into frameCount intervals by merging the narrowest gaps.
 func frameXRanges(strip *image.NRGBA, frameCount int) [][2]int {
 	runs := contentRuns(columnProfile(strip), 2)
 	most := 0
@@ -693,7 +685,7 @@ func frameXRanges(strip *image.NRGBA, frameCount int) [][2]int {
 	return groups
 }
 
-// Boxes of the groups of shown pixels that weigh at least the least given and an eighth of the heaviest, the parts of one subject joined
+// significantSubjectBoxes returns merged bounding boxes for components meeting the mass threshold.
 func significantSubjectBoxes(img *image.NRGBA, minMass int) []Box {
 	groups := componentBoxes(img)
 	if len(groups) == 0 {
@@ -712,25 +704,24 @@ func significantSubjectBoxes(img *image.NRGBA, minMass int) []Box {
 	return mergeRelatedBoxes(boxes)
 }
 
-// Whether a frame is several times wider than the middle frame and no taller in step, so several poses
+// isMultiPoseOutlier detects frames abnormally wide relative to median frame dimensions.
 func isMultiPoseOutlier(width, height, medW, medH int) bool {
 	return float64(width) > math.Max(float64(medW)*3.0, float64(medW+96)) && float64(height) <= float64(medH)*1.6
 }
 
-// validateExtractedFrames returns why a row's cut frames can't be used: the wrong count, an empty frame, a frame with separate subjects,
-// or a frame several poses wide.
+// validateExtractedFrames checks that extracted frames match frameCount and contain single non-empty poses.
 func validateExtractedFrames(frames []*image.NRGBA, frameCount int) error {
 	if len(frames) != frameCount {
-		return fmt.Errorf("The strip has %d frames instead of %d", len(frames), frameCount)
+		return fmt.Errorf("strip has %d frames, expected %d", len(frames), frameCount)
 	}
 	var boxes []Box
 	for i, f := range frames {
 		b, ok := getbbox(f)
 		if !ok {
-			return fmt.Errorf("Frame %d is empty", i+1)
+			return fmt.Errorf("frame %d is empty", i+1)
 		}
 		if len(significantSubjectBoxes(f, 32)) >= 3 {
-			return fmt.Errorf("Frame %d shows several separate subjects", i+1)
+			return fmt.Errorf("frame %d contains multiple separate subjects", i+1)
 		}
 		boxes = append(boxes, b)
 	}
@@ -740,21 +731,20 @@ func validateExtractedFrames(frames []*image.NRGBA, frameCount int) error {
 	medW, medH := medianBoxSize(boxes)
 	for i, b := range boxes {
 		if isMultiPoseOutlier(b[2]-b[0], b[3]-b[1], medW, medH) {
-			return fmt.Errorf("Frame %d is several poses wide", i+1)
+			return fmt.Errorf("frame %d spans multiple poses", i+1)
 		}
 	}
 	return nil
 }
 
-// How a strip is cut into frames: strictly, each subject with room around it, or by any means that gives the count
+// Extraction modes for splitting a generated strip into frames.
 const (
 	Strict  = "components"
 	Lenient = "auto"
 )
 
-// ExtractStripFrames cuts a drawn strip into frames: its background keyed out, then its subjects with room around them, otherwise equal
-// slots with room. A strict cut stops there, and a lenient cut continues with subjects without room, then with the columns between its
-// gaps. The frames are fitted to cells when fit is set.
+// ExtractStripFrames removes the strip background, slices out frameCount poses using method (Strict or Lenient),
+// validates them, and optionally fits each pose into a standard cell.
 func ExtractStripFrames(data []byte, frameCount int, method string, fit bool) ([]*image.NRGBA, error) {
 	loaded, err := decode(data)
 	if err != nil {
@@ -767,7 +757,7 @@ func ExtractStripFrames(data []byte, frameCount int, method string, fit bool) ([
 	}
 	if frames == nil {
 		if method == Strict {
-			return nil, fmt.Errorf("The strip does not have %d poses with room around each", frameCount)
+			return nil, fmt.Errorf("strip does not contain %d padded poses", frameCount)
 		}
 		frames = componentCrops(strip, frameCount, false)
 	}
@@ -787,8 +777,7 @@ func ExtractStripFrames(data []byte, frameCount int, method string, fit bool) ([
 	return out, nil
 }
 
-// Frames of a strip by the last means: the columns its gaps give, its expected gaps cut first where they give too few, otherwise equal
-// slots
+// salvageFrames splits strip using gap ranges, cutting expected gutters or falling back to equal slots.
 func salvageFrames(strip *image.NRGBA, frameCount int) []*image.NRGBA {
 	source, ranges := strip, frameXRanges(strip, frameCount)
 	if ranges == nil {
@@ -807,7 +796,7 @@ func salvageFrames(strip *image.NRGBA, frameCount int) []*image.NRGBA {
 	return out
 }
 
-// Shift of the profile that lines it up best with the reference, by their products, the smallest shift winning a tie
+// bestShift finds the horizontal offset maximizing dot-product correlation between prof and ref.
 func bestShift(ref, prof []int, window int) int {
 	n := len(ref)
 	best, bestScore := -window, int64(math.MinInt64)
@@ -823,14 +812,13 @@ func bestShift(ref, prof []int, window int) int {
 	return best
 }
 
-// The frames of one state, in the order they play
+// StateFrames pairs a state name with its ordered animation frames.
 type StateFrames struct {
 	State  string
 	Frames []*image.NRGBA
 }
 
-// Every frame put in a cell on one scale and one baseline shared by every state, each state's frames lined up with each other first, so
-// the pet never slides nor swells from frame to frame or state to state
+// NormalizeCells aligns per-state frames horizontally and scales all states onto a uniform cell baseline.
 func NormalizeCells(framesByState []StateFrames, pad int) map[string][]*image.NRGBA {
 	out := map[string][]*image.NRGBA{}
 	type prep struct {
@@ -861,8 +849,7 @@ func NormalizeCells(framesByState []StateFrames, pad int) map[string][]*image.NR
 			fw, fh := size(f)
 			w0, h0 = max(w0, fw), max(h0, fh)
 		}
-		// Smaller frames are centred across and set on the floor, so the column profiles start lined up and the feet share a baseline before
-		// the profiles are matched
+		// Center smaller frames horizontally on a shared bottom baseline before profile matching.
 		canvas := make([]*image.NRGBA, len(sf.Frames))
 		profiles := make([][]int, len(sf.Frames))
 		for i, f := range sf.Frames {
@@ -924,7 +911,7 @@ func NormalizeCells(framesByState []StateFrames, pad int) map[string][]*image.NR
 	return out
 }
 
-// One frame of a picture on its own, its background keyed out: fitted to a cell when fit, otherwise left for NormalizeCells
+// SingleFrame decodes a standalone image, removes its background, and optionally fits it to a cell.
 func SingleFrame(data []byte, fit bool) (*image.NRGBA, error) {
 	loaded, err := decode(data)
 	if err != nil {
@@ -937,7 +924,7 @@ func SingleFrame(data []byte, fit bool) (*image.NRGBA, error) {
 	return dropSideBleed(keyed), nil
 }
 
-// Copy of a picture whose fully transparent pixels hold no color, so nothing of the key shows at an edge
+// ClearTransparentRGB zeroes RGB channels on fully transparent pixels to prevent key-color bleeding.
 func ClearTransparentRGB(img *image.NRGBA) *image.NRGBA {
 	out := copyImage(img)
 	for i := 3; i < len(out.Pix); i += 4 {
@@ -948,7 +935,7 @@ func ClearTransparentRGB(img *image.NRGBA) *image.NRGBA {
 	return out
 }
 
-// Each frame mirrored left to right
+// MirrorFrames returns a horizontally flipped copy of each frame.
 func MirrorFrames(frames []*image.NRGBA) []*image.NRGBA {
 	out := make([]*image.NRGBA, len(frames))
 	for i, f := range frames {
@@ -957,8 +944,7 @@ func MirrorFrames(frames []*image.NRGBA) []*image.NRGBA {
 	return out
 }
 
-// Sheet of the frames of each state, each row's frames in its cells from the left, a row of fewer frames leaving the rest transparent; a
-// pet that looks around takes the two rows of the ways it looks and its neutral frame beside the frames of idle
+// ComposeAtlas arranges normalized state frames into a sprite sheet grid (including v2 look rows and neutral cell when looking is true).
 func ComposeAtlas(framesByState map[string][]*image.NRGBA, looking bool) *image.NRGBA {
 	height := AtlasHeight
 	if looking {
@@ -987,7 +973,7 @@ func ComposeAtlas(framesByState map[string][]*image.NRGBA, looking bool) *image.
 	return ClearTransparentRGB(atlas)
 }
 
-// AtlasValidation is a sheet check's result: whether the sheet can be used, its size, its errors and warnings, and its filled states.
+// AtlasValidation reports the dimensions, errors, warnings, and populated states of a sprite sheet.
 type AtlasValidation struct {
 	OK               bool
 	Width, Height    int
@@ -995,22 +981,21 @@ type AtlasValidation struct {
 	FilledStates     []string
 }
 
-// ValidateAtlas checks a sheet: its size for the first or the second layout, its filled states, that no state shrank or has a frame with
-// several poses, and that no clear pixel kept a color.
+// ValidateAtlas verifies sprite sheet dimensions, non-empty states, pose proportions, and transparent pixel cleanliness.
 func ValidateAtlas(atlas *image.NRGBA) AtlasValidation {
 	w, h := size(atlas)
 	v := AtlasValidation{Width: w, Height: h, Errors: []string{}, Warnings: []string{}, FilledStates: []string{}}
 	if w == AtlasWidth && (h == AtlasHeight || h == LookingHeight) {
 		v.Errors, v.Warnings, v.FilledStates = checkAtlasCells(atlas, h == LookingHeight)
 	} else {
-		v.Errors = []string{fmt.Sprintf("The sheet is %dx%d pixels instead of %dx%d or %dx%d.", w, h, AtlasWidth, AtlasHeight, AtlasWidth,
+		v.Errors = []string{fmt.Sprintf("Sprite sheet is %dx%d pixels, expected %dx%d or %dx%d.", w, h, AtlasWidth, AtlasHeight, AtlasWidth,
 			LookingHeight)}
 	}
 	v.OK = len(v.Errors) == 0
 	return v
 }
 
-// checkAtlasCells returns a correctly sized sheet's errors, warnings and filled states.
+// checkAtlasCells inspects each cell of a correctly sized sprite sheet for errors, warnings, and populated states.
 func checkAtlasCells(atlas *image.NRGBA, looking bool) ([]string, []string, []string) {
 	errs, warnings, filled := []string{}, []string{}, []string{}
 	type stateBoxes struct {
@@ -1032,11 +1017,11 @@ func checkAtlasCells(atlas *image.NRGBA, looking bool) ([]string, []string, []st
 			filled = append(filled, spec.State)
 			byState = append(byState, stateBoxes{spec.State, boxes})
 		} else {
-			warnings = append(warnings, fmt.Sprintf("The %s moves could not be drawn, so the pet rests there instead.", Words(spec.State)))
+			warnings = append(warnings, fmt.Sprintf("Missing %s animation. Falling back to idle.", Words(spec.State)))
 		}
 	}
 	if len(filled) == 0 {
-		errs = append(errs, "The sheet has no frames.")
+		errs = append(errs, "Sprite sheet contains no frames.")
 	}
 	var all []Box
 	for _, sb := range byState {
@@ -1046,7 +1031,7 @@ func checkAtlasCells(atlas *image.NRGBA, looking bool) ([]string, []string, []st
 	if len(all) > 0 {
 		globalW, globalH = medianBoxSize(all)
 		if globalH < max(56, roundHalfEven(float64(cellHeight)*0.28)) {
-			errs = append(errs, fmt.Sprintf("The pet came out too small: a typical frame is %d pixels high.", globalH))
+			errs = append(errs, fmt.Sprintf("Generated sprites are too small (median height %d pixels).", globalH))
 		}
 	}
 	for _, sb := range byState {
@@ -1059,11 +1044,11 @@ func checkAtlasCells(atlas *image.NRGBA, looking bool) ([]string, []string, []st
 			maxW, maxH = max(maxW, b[2]-b[0]), max(maxH, b[3]-b[1])
 		}
 		if isMultiPoseOutlier(maxW, maxH, medW, medH) {
-			errs = append(errs, fmt.Sprintf("The %s moves have a frame with several poses.", Words(sb.state)))
+			errs = append(errs, fmt.Sprintf("The %s animation contains a multi-pose frame.", Words(sb.state)))
 		}
 		collapsed := medW < max(32, roundHalfEven(float64(globalW)*0.42)) || medH < max(40, roundHalfEven(float64(globalH)*0.50))
 		if globalW != 0 && globalH != 0 && collapsed {
-			errs = append(errs, fmt.Sprintf("The %s moves came out smaller than the rest: %dx%d pixels instead of %dx%d.", Words(sb.state), medW,
+			errs = append(errs, fmt.Sprintf("The %s animation is undersized (%dx%d pixels vs. %dx%d median).", Words(sb.state), medW,
 				medH, globalW, globalH))
 		}
 	}
@@ -1074,7 +1059,7 @@ func checkAtlasCells(atlas *image.NRGBA, looking bool) ([]string, []string, []st
 		}
 	}
 	if residue > 0 {
-		errs = append(errs, fmt.Sprintf("%d clear pixels kept a color.", residue))
+		errs = append(errs, fmt.Sprintf("%d transparent pixels have non-zero RGB values.", residue))
 	}
 	return errs, warnings, filled
 }

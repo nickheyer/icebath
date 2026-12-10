@@ -16,10 +16,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Address of the API pastes are made through
+// api is the dpaste.com v2 API endpoint.
 const api = "https://dpaste.com/api/v2/"
 
-// Fewest and most days dpaste.com keeps a paste for
+// Minimum and maximum paste retention days supported by dpaste.com.
 const (
 	fewestDays = 1
 	mostDays   = 365
@@ -29,7 +29,7 @@ func Register(registry *debug.Registry) {
 	registry.Register(debug.Service{Name: "dpaste", Title: "dpaste.com", Site: "https://dpaste.com", Expiry: expiry, Upload: upload, Owns: owns})
 }
 
-// How long dpaste.com keeps a paste asked to stay for the time given: whole days, rounded up, between the fewest and the most it takes
+// expiry returns keep rounded up to whole days, clamped to [fewestDays, mostDays].
 func expiry(keep time.Duration) time.Duration {
 	return time.Duration(days(keep)) * 24 * time.Hour
 }
@@ -38,7 +38,7 @@ func days(keep time.Duration) int {
 	return min(max(int(math.Ceil(keep.Hours()/24)), fewestDays), mostDays)
 }
 
-// Uploads the text as a paste of plain text, kept as many whole days as the time given rounds up to, and gives its address
+// upload posts text as a plain-text paste with rounded-up day retention and returns its URL.
 func upload(ctx context.Context, client *http.Client, text string, keep time.Duration) (string, error) {
 	form := url.Values{"content": {text}, "syntax": {"text"}, "expiry_days": {strconv.Itoa(days(keep))}}
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, api, strings.NewReader(form.Encode()))
@@ -54,19 +54,19 @@ func upload(ctx context.Context, client *http.Client, text string, keep time.Dur
 	defer response.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(response.Body, 4096))
 	if response.StatusCode != http.StatusCreated && response.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("it answered %s: %s", response.Status, strs.Line(string(body)))
+		return "", fmt.Errorf("dpaste returned %s: %s", response.Status, strs.Line(string(body)))
 	}
 	address := strings.TrimSpace(response.Header.Get("Location"))
 	if !owns(address) {
 		address = strings.TrimSpace(string(body))
 	}
 	if !owns(address) {
-		return "", fmt.Errorf("it returned %q instead of a paste address", address)
+		return "", fmt.Errorf("dpaste returned %q instead of a paste URL", address)
 	}
 	return address, nil
 }
 
-// Whether the address is of a paste of dpaste.com
+// owns reports whether address is a dpaste.com paste URL.
 func owns(address string) bool {
 	for _, prefix := range []string{"https://dpaste.com/", "http://dpaste.com/"} {
 		if id, ok := strings.CutPrefix(strings.TrimSpace(address), prefix); ok && strings.Trim(id, "/") != "" {

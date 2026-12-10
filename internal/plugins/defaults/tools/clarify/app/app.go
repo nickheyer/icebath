@@ -18,12 +18,12 @@ func Register(registry *toolsapp.Registry) {
 	registry.Register(views{})
 }
 
-// Questions show as each question with its answer, and why they ended when they were not all answered
+// Views returns the clarify tool call renderer.
 func (views) Views() []toolsapp.View {
 	return []toolsapp.View{{Tool: clarifytools.Name, Line: line, Result: answers}}
 }
 
-// How many questions the call asks
+// line returns the question count summary for a clarify call.
 func line(call toolsapp.Call) string {
 	var args struct {
 		Questions []json.RawMessage `json:"questions"`
@@ -81,7 +81,7 @@ func answers(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 			}
 			answer = strings.Join(picked, ", ")
 		}
-		// A long question wraps under its own text, past the mark
+		// Wrap long question text cleanly under the status icon.
 		switch {
 		case answer != "":
 			shown.Rows = append(shown.Rows, render.Item(render.Good(look.Glyphs.Check, look), []string{response.Question + " → " + render.Good(answer, look)}, width)...)

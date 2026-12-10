@@ -9,11 +9,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// Host of Moonshot's coding endpoint, which takes requests from coding agents
+// Hostname for Moonshot's coding endpoint.
 const codingHost = "api.kimi.com"
 
-// shape returns the request's thinking switch and effort. Thinking turned on asks the provider to keep every replayed reasoning block,
-// and a provider that refuses the keep field learns to drop it.
+// shape configures thinking mode parameters, requesting keep="all" when enabled unless previously refused by the model.
 func shape(call *provider.Call) (map[string]any, map[string]any) {
 	extra, top := provider.ThinkingToggle(call.Facts, call.Ask, false)
 	if thinking, ok := extra[provider.FieldThinking].(map[string]any); ok && thinking["type"] == "enabled" {
@@ -25,7 +24,7 @@ func shape(call *provider.Call) (map[string]any, map[string]any) {
 	return extra, top
 }
 
-// User agent the coding endpoint takes
+// headers sets the User-Agent expected by Moonshot's coding endpoint.
 func headers(call *provider.Call) map[string]string {
 	if httpx.BaseHostMatches(call.Route.BaseURL, codingHost) {
 		return map[string]string{"User-Agent": "claude-code/0.1.0"}
@@ -36,10 +35,10 @@ func headers(call *provider.Call) map[string]string {
 // Key prefix of Moonshot's coding plan. Only the coding endpoint accepts these keys
 const codingKey = "sk-kimi-"
 
-// Moonshot's coding endpoint, which speaks the Anthropic Messages API
+// Moonshot's coding endpoint, which uses the Anthropic Messages API.
 const codingEndpoint = "https://api.kimi.com/coding"
 
-// A coding plan key goes to the coding endpoint over the Anthropic Messages API, unless the provider is set to its own address
+// codingRoute routes coding-plan keys (sk-kimi-) to the Anthropic-compatible coding endpoint unless a custom base URL is set.
 func codingRoute(r provider.Route, _ config.View) provider.Route {
 	if !r.Address.Set && strings.HasPrefix(strings.TrimSpace(r.APIKey), codingKey) {
 		r.BaseURL, r.Mode = codingEndpoint, provider.ModeAnthropicMessages
@@ -47,6 +46,5 @@ func codingRoute(r provider.Route, _ config.View) provider.Route {
 	return r
 }
 
-// keyHeaders gives the header Moonshot's Anthropic Messages API, the coding endpoint's, reads a key from, x-api-key. Its chat completions
-// API and its models listing read a bearer token
+// keyHeaders configures x-api-key authentication for Moonshot's Anthropic Messages endpoint.
 var keyHeaders = map[provider.APIMode]provider.KeyHeader{provider.ModeAnthropicMessages: provider.KeyXAPIKey}

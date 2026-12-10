@@ -8,7 +8,7 @@ source: https://dev.epicgames.com/documentation/unreal-engine/unreal-mcp-in-unre
 
 # Epic's official "Unreal MCP" plugin (internal id ModelContextProtocol)
 # embeds an MCP server inside the running Unreal Editor process and serves it
-# over local HTTP. There is nothing to install on the icebath side — the user
+# over local HTTP. Nothing is installed on the icebath side: the user
 # enables the plugin in-editor and the server binds to 127.0.0.1. icebath's
 # MCP client just connects to the URL.
 #
@@ -19,9 +19,8 @@ transport:
   type: http
   url: http://127.0.0.1:8000/mcp
 
-# The editor-embedded server accepts connections only from the same machine
-# and has no authentication of its own (Epic's experimental design — not for
-# remote use). Nothing to prompt for.
+# The editor-embedded server accepts only local connections and requires no
+# authentication (experimental plugin, local use only).
 auth:
   type: none
 
@@ -29,23 +28,23 @@ auth:
 # The plugin advertises engine tools (spawn actors, configure lighting, create
 # material instances, inspect Slate widgets, run automation tests) and is
 # user-extensible, so the exact surface depends on the project's enabled
-# toolsets. Leave default_enabled unset — the install-time probe lists whatever
-# the live editor exposes and pre-checks all of it; users prune from there.
+# toolsets. Leave default_enabled unset: the install-time probe lists whatever
+# the live editor exposes and pre-checks all tools; users can uncheck any they do not need.
 
 post_install: >-
-  It connects to Epic's Unreal MCP plugin, which runs inside the Unreal
-  Editor. Before it can connect:
+  Connects to Epic's Unreal MCP plugin running inside Unreal Editor. Before
+  connecting:
 
   1. Open your project in Unreal Editor 5.8 or later.
 
-  2. In Edit > Plugins, search for Unreal MCP, turn it on and restart the
-  editor. The Toolset Registry it needs turns on with it.
+  2. In Edit > Plugins, search for Unreal MCP, enable it, and restart the
+  editor (Toolset Registry is enabled automatically).
 
-  3. In Edit > Editor Preferences > General > Model Context Protocol, turn
-  on Auto Start Server, or run ModelContextProtocol.StartServer in the
-  editor console. It listens at http://127.0.0.1:8000/mcp. If you change
-  that there, set Address on its page in /mcp to match.
+  3. In Edit > Editor Preferences > General > Model Context Protocol, enable
+  Auto Start Server, or run ModelContextProtocol.StartServer in the editor
+  console. The server listens at http://127.0.0.1:8000/mcp. If you change
+  that URL in-editor, update Address on this server's page in /mcp to match.
 
-  If the editor starts its server after icebath, use Reconnect in /mcp. Epic
-  ships the plugin as experimental, and it runs tool calls one at a time on
-  the game thread, so leave Parallel off under Advanced on its page.
+  If the editor starts after icebath, use Reconnect in /mcp. The plugin is
+  experimental and executes tool calls sequentially on the game thread, so
+  leave Parallel off under Advanced on this server's page.

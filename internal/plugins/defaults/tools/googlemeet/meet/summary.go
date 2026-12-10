@@ -20,45 +20,42 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Helper task that writes the summary of a call
+// Task is the auxiliary task name for generating meeting summaries.
 const Task = "meeting_summary"
 
-// Most characters of a transcript the summary reads: its start and its end kept, the middle said to be left out
+// Character limits for the head and tail excerpts included in summary prompts.
 const (
 	summaryHead = 60_000
 	summaryTail = 140_000
 )
 
-// What the helper model is told of the summary it writes
-const summaryPrompt = "You summarize a Google Meet call from its transcript, which was written down from the call's live captions, so " +
-	"names may be missing and words misheard. Each line reads [HH:MM:SS] Speaker: text, and the notetaker's own lines are marked (this bot).\n\n" +
-	"Write, in the language most of the call was in:\n" +
-	"1. A two or three sentence overview: what the call was about and its outcome.\n" +
-	"2. Decisions: each decision made, and who made it when the transcript says.\n" +
-	"3. Action items: each task, who owns it and any date named, one per line as \"- owner: task (when)\".\n" +
+// System prompt for meeting summary generation.
+const summaryPrompt = "Summarize a Google Meet call from its live-caption transcript. Names may be missing and words may be misheard. " +
+	"Each line has the format [HH:MM:SS] Speaker: text, and the bot's own lines are marked (this bot).\n\n" +
+	"Write in the primary language of the call:\n" +
+	"1. Overview: two or three sentences covering the topic and outcome.\n" +
+	"2. Decisions: each decision made and who made it, if stated.\n" +
+	"3. Action items: each task, owner, and due date if mentioned, formatted as \"- owner: task (when)\".\n" +
 	"4. Open questions: what was raised and left unanswered.\n\n" +
-	"Say only what the transcript supports, quote figures and names exactly as they were said, and leave a section out when the call " +
-	"gave nothing for it. Use plain Markdown headings and lists."
+	"Include only facts supported by the transcript, quote figures and names verbatim, and omit empty sections. Use plain Markdown headings and lists."
 
-// The helper tasks the calls run on
+// Tasks returns the auxiliary tasks registered by Google Meet.
 func Tasks() []auxiliary.Task {
-	return []auxiliary.Task{{Name: Task, Title: "Meeting summaries", About: "Summaries of the Google Meet calls the bot sat in", Timeout: 120,
+	return []auxiliary.Task{{Name: Task, Title: "Meeting summaries", About: "Generates summaries of Google Meet call transcripts", Timeout: 120,
 		Least: time.Minute}}
 }
 
-// The transcript as the summary reads it: whole while it is short, otherwise its start and end with what was left out between them said
+// Formats the transcript for summarization, truncating the middle if it exceeds the character limit.
 func excerpt(lines []string) string {
 	text := strings.Join(lines, "\n")
 	if utf8.RuneCountInString(text) <= summaryHead+summaryTail {
 		return text
 	}
 	runes := []rune(text)
-	return string(runes[:summaryHead]) + "\n\n[... the middle of the call is left out ...]\n\n" + string(runes[len(runes)-summaryTail:])
+	return string(runes[:summaryHead]) + "\n\n[... middle of transcript omitted ...]\n\n" + string(runes[len(runes)-summaryTail:])
 }
 
-// Summarizes the call of the id with the profile's helper model and delivers the summary: to the places the call or the settings name,
-// otherwise to the chat that asked for it, posted there when a chat app talks to it and noted in its session either way. What became of it
-// is kept with the call. A failure leaves it owed for a later look
+// Generates and delivers a call summary, clearing SummaryOwed on success or leaving it set for retry on failure.
 func (m *Meet) summarize(ctx context.Context, cfg *config.Config, id string) {
 	st, ok := status(cfg, id)
 	if !ok || !st.SummaryOwed {
@@ -66,7 +63,7 @@ func (m *Meet) summarize(ctx context.Context, cfg *config.Config, id string) {
 	}
 	lines, err := readLines(TranscriptPath(cfg, id))
 	if err != nil || len(lines) == 0 {
-		m.summarized(cfg, id, "The call had nothing to summarize.")
+		m.summarized(cfg, id, "No transcript content to summarize.")
 		return
 	}
 	client := &auxiliary.Client{Tasks: m.helpers.Tasks, Config: cfg, Providers: m.helpers.Providers, Transports: m.helpers.Transports,
@@ -77,34 +74,32 @@ func (m *Meet) summarize(ctx context.Context, cfg *config.Config, id string) {
 	}})
 	if err != nil || strings.TrimSpace(text) == "" {
 		if ctx.Err() == nil {
-			log.Warn().Err(err).Str("call", id).Msg("A Google Meet call's summary could not be written, and is retried later")
+			log.Warn().Err(err).Str("call", id).Msg("Failed to generate Google Meet call summary; will retry")
 		}
 		return
 	}
 	body := strings.TrimSpace(text) + "\n\nTranscript: " + TranscriptPath(cfg, id)
 	writeSummary(cfg, id, body)
 	if st.Kept {
-		m.summarized(cfg, id, "Kept for the icebath that asked for the call, which delivers it.")
+		m.summarized(cfg, id, "Saved for the requesting peer to deliver.")
 		return
 	}
-	// No longer owed once it goes out: the runner tries a place that failed again by itself
-	m.summarized(cfg, id, "Being delivered.")
+	// Clear SummaryOwed once delivery starts; the runner retries individual failed destinations.
+	m.summarized(cfg, id, "Delivering summary.")
 	m.handOut(ctx, cfg, st.Deliver, st.Session, titleOf(st.URL), body, id, func(said string) { m.summarized(cfg, id, said) })
 }
 
-// What a summary of the call of the address is headed with
+// Formats the summary title for a Meet URL.
 func titleOf(address string) string {
 	return "Google Meet call " + codeOf(address)
 }
 
-// Delivers a summary: to the places named, otherwise those of the settings, otherwise to the chat of the session that asked for the call,
-// posted there when a chat app talks to it and noted in the session either way, otherwise as a notice of the profile's terminals. then is
-// told what became of it
+// Delivers a summary to configured destinations, the originating chat/session, or a notice, then invokes then with the outcome.
 func (m *Meet) handOut(ctx context.Context, cfg *config.Config, places, session, title, body, origin string, then func(said string)) {
 	places = cmp.Or(strings.TrimSpace(places), strings.TrimSpace(cfg.GetString(meetconfig.Deliver)))
 	posted := false
 	if places == "" && session != "" {
-		// The chat app the session talks through gets it in its chat, and the session a note its next reply reads
+		// Post directly to the originating chat app if available, and also deliver to the session.
 		if m.chats != nil && m.chats.Host() != nil {
 			if app, chat, found := m.chats.Host().Where(cfg.Profile(), session); found {
 				_, err := m.chats.Host().SayFrom(ctx, cfg.Profile(), app, chat, session, "**"+title+"**\n\n"+body)
@@ -114,30 +109,30 @@ func (m *Meet) handOut(ctx context.Context, cfg *config.Config, places, session,
 		places = "session:" + session
 	}
 	if places == "" {
-		// Asked in a terminal with nothing named: a line in the session in front in a terminal on the profile, or a toast
+		// Fall back to a profile notice when no destination or session is set.
 		places = "notice"
 	}
 	m.host.Deliver(nil, cfg, places, runner.Delivery{Title: title, Text: body, Source: Source, Origin: origin, Session: session},
 		func(problems string) {
 			said := "Delivered to " + places + "."
 			if posted {
-				said = "Posted to the chat that asked for the call, and delivered to " + places + "."
+				said = "Posted to the originating chat and delivered to " + places + "."
 			}
 			if problems != "" {
-				said = "Not delivered to every place: " + strs.Full(problems)
+				said = "Partial delivery failure: " + strs.Full(problems)
 			}
 			then(said)
 		})
 }
 
-// Keeps the summary beside the transcript of the call
+// Writes summary.md into the call directory.
 func writeSummary(cfg *config.Config, id, body string) {
 	if err := writeFile(callDir(cfg, id), "summary.md", body); err != nil {
-		log.Warn().Err(err).Str("call", id).Msg("The summary of a Google Meet call could not be kept")
+		log.Warn().Err(err).Str("call", id).Msg("Failed to save Google Meet call summary")
 	}
 }
 
-// Notes what became of the summary of the call, no longer owed
+// Clears SummaryOwed and records the summary outcome on the call status.
 func (m *Meet) summarized(cfg *config.Config, id, said string) {
 	st, ok := status(cfg, id)
 	if !ok {
@@ -147,12 +142,12 @@ func (m *Meet) summarized(cfg *config.Config, id, said string) {
 	writeJSON(statusPath(cfg, id), st)
 }
 
-// Chat apps of the profiles, which a summary posts to the chat that asked for its call through
+// Hears sets the gateway registry used to post summaries back to originating chats.
 func (m *Meet) Hears(chats *gateway.Registry) {
 	m.chats = chats
 }
 
-// Summary of the call kept beside its transcript, empty while it has none
+// Summary returns the saved summary text for call id, or an empty string if none exists.
 func Summary(cfg *config.Config, id string) string {
 	data, err := os.ReadFile(filepath.Join(callDir(cfg, id), "summary.md"))
 	if err != nil {

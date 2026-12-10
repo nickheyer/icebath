@@ -21,7 +21,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
-// A homeserver of the test's own: it takes the device's keys, tells one sync of an invite and a message, and keeps what is sent
+// Mock Matrix homeserver for gateway tests.
 type fake struct {
 	mu       sync.Mutex
 	uploaded bool
@@ -117,7 +117,7 @@ func TestMatrix(t *testing.T) {
 		matrixconfig.UserID: "@ice:example.org", matrixconfig.AccessToken: "TOKEN", matrixconfig.AutoJoin: true})
 	platform := gatewaytest.Platform(t, Register)
 	if !platform.Ready(cfg) {
-		t.Fatal("a profile with a homeserver, an account and a token is not ready")
+		t.Fatal("expected platform to be ready with homeserver, user ID, and access token")
 	}
 	link, heard := gatewaytest.Link(t, cfg, platform)
 	conn, err := platform.Connect(context.Background(), link)
@@ -126,21 +126,20 @@ func TestMatrix(t *testing.T) {
 	}
 	t.Cleanup(func() { conn.Close() })
 
-	// The room's history and the account's own message never arrive
+	// Historical messages and our own messages are ignored.
 	got := heard.Next(t)
 	if got.ID != "$m1" || got.Chat.ID != "!room:example.org" || got.Chat.Kind != gateway.Group || got.Chat.Title != "Lab" || got.Chat.Thread != "$root" {
-		t.Errorf("the message came as %+v", got)
+		t.Errorf("unexpected incoming message: %+v", got)
 	}
 	if got.Text != "what is new" || !got.Mentioned || got.From.ID != "@ada:example.org" || got.From.Name != "ada" || got.Reply != nil {
-		t.Errorf("the message read as %q from %+v, mentioned %v, reply %v", got.Text, got.From, got.Mentioned, got.Reply)
+		t.Errorf("unexpected parsed message: text=%q from=%+v mentioned=%v reply=%v", got.Text, got.From, got.Mentioned, got.Reply)
 	}
-	// A message its writer changed arrives as it stands now, under the id and in the thread of the one it replaces, and
-	// one taken out of the room as one that is gone
+	// Edits preserve the original event ID and thread; redactions emit Withdrawn=true.
 	if changed := heard.Next(t); changed.ID != "$m1" || !changed.Edited || changed.Text != "what is old" || !changed.Mentioned || changed.Chat.Thread != "$root" {
-		t.Errorf("the changed message came as %+v", changed)
+		t.Errorf("unexpected edited message: %+v", changed)
 	}
 	if gone := heard.Next(t); gone.ID != "$m1" || !gone.Withdrawn || gone.Chat.ID != "!room:example.org" || gone.Chat.Kind != gateway.Group || gone.Text != "" {
-		t.Errorf("the message taken back came as %+v", gone)
+		t.Errorf("unexpected redacted message: %+v", gone)
 	}
 	sent, err := conn.Send(context.Background(), got.Chat, gateway.Outgoing{Text: "**All** quiet.\n\n```go\nx := 1\ny := 2\n```", Reply: got.ID})
 	if err != nil || sent.ID() != "$sent" {
@@ -149,8 +148,7 @@ func TestMatrix(t *testing.T) {
 	if err := conn.(gateway.Typer).Typing(context.Background(), got.Chat); err != nil {
 		t.Fatal(err)
 	}
-	// The invitation is read after the messages of the rooms the account is in already, as the next sync shows, and is not taken up, as
-	// a connection no host keeps lets nobody in
+	// Invitations from unauthorized senders are not auto-joined.
 	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 		api.mu.Lock()
 		synced := api.synced
@@ -162,25 +160,25 @@ func TestMatrix(t *testing.T) {
 	api.mu.Lock()
 	defer api.mu.Unlock()
 	if !api.uploaded {
-		t.Error("the device's keys were never published")
+		t.Error("expected device keys to be uploaded")
 	}
 	if len(api.joined) != 0 {
-		t.Errorf("the rooms joined on the invitation of someone not let in are %v", api.joined)
+		t.Errorf("expected no rooms joined for unauthorized inviter, got %v", api.joined)
 	}
 	if len(api.sent) != 1 {
-		t.Fatalf("%d messages were sent", len(api.sent))
+		t.Fatalf("expected 1 sent message, got %d", len(api.sent))
 	}
 	message := api.sent[0]
 	if message["body"] != "All quiet.\n\nx := 1\ny := 2" || message["format"] != "org.matrix.custom.html" ||
 		message["formatted_body"] != `<b>All</b> quiet.<br><br><pre><code class="language-go">x := 1&#10;y := 2</code></pre>` {
-		t.Errorf("the message went as %v", message)
+		t.Errorf("unexpected sent message payload: %v", message)
 	}
 	relates := message["m.relates_to"].(map[string]any)
 	if relates["rel_type"] != "m.thread" || relates["event_id"] != "$root" || relates["m.in_reply_to"].(map[string]any)["event_id"] != "$m1" {
-		t.Errorf("the message hangs under %v", relates)
+		t.Errorf("unexpected thread relation: %v", relates)
 	}
 	if api.typing != 1 {
-		t.Errorf("writing was shown %d times", api.typing)
+		t.Errorf("expected 1 typing request, got %d", api.typing)
 	}
 }
 
@@ -192,7 +190,7 @@ func TestMatrixTokenRefused(t *testing.T) {
 	platform := gatewaytest.Platform(t, Register)
 	link, _ := gatewaytest.Link(t, cfg, platform)
 	if _, err := platform.Connect(context.Background(), link); err == nil || !strings.Contains(err.Error(), "access token") {
-		t.Errorf("a token the homeserver does not take gave %v", err)
+		t.Errorf("expected invalid access token error, got %v", err)
 	}
 }
 
@@ -201,13 +199,12 @@ func TestMatrixAddresses(t *testing.T) {
 	for address, want := range map[string]gateway.Chat{"!room:example.org": {ID: "!room:example.org"},
 		"!room:example.org:$event": {ID: "!room:example.org", Thread: "$event"}, " !room:example.org:8448 ": {ID: "!room:example.org:8448"}} {
 		if got := platform.Address(address); got != want {
-			t.Errorf("the address %q names %+v, want %+v", address, got, want)
+			t.Errorf("Address(%q) = %+v, want %+v", address, got, want)
 		}
 	}
 }
 
-// The keys of an account whose folder has a name holding ?, # or an escape are kept in matrix.db in that folder, and SQLite makes no file
-// cut short at the first of those characters
+// TestTheKeysAreKeptInAFolderOfAnyName verifies SQLite URI escaping for paths containing #, %, or ?.
 func TestTheKeysAreKeptInAFolderOfAnyName(t *testing.T) {
 	name := "a#b%20c"
 	if runtime.GOOS != "windows" {
@@ -239,9 +236,9 @@ func TestTheKeysAreKeptInAFolderOfAnyName(t *testing.T) {
 	var tables int
 	if err := own.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'marker'`).Scan(&tables); err != nil ||
 		tables != 1 {
-		t.Fatalf("the keys at %s hold %d tables named marker, %v; want the one written through the account's database", path, tables, err)
+		t.Fatalf("expected 1 marker table in %s, got %d (%v)", path, tables, err)
 	}
 	if _, err := os.Lstat(filepath.Join(parent, "a")); err == nil {
-		t.Fatal("SQLite made a file named as the folder cut short at #")
+		t.Fatal("SQLite truncated the URI path at # and created a stray file")
 	}
 }

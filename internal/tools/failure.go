@@ -9,7 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
-// Key a refusal of a redundant call carries, which no failure is
+// GuardrailRefusal marks a JSON refusal for a redundant call, which is not treated as an execution failure.
 const GuardrailRefusal = "guardrail_refusal"
 
 var (
@@ -17,7 +17,7 @@ var (
 	emptyValue    = regexp.MustCompile(`^\s*:\s*(?:null|false|0|""|\[\]|\{\})\s*(?:[,}\]]|$)`)
 )
 
-// Result of a tool read as a JSON object, nil when it is none
+// Object parses result as a JSON object, returning nil if invalid.
 func Object(result string) map[string]any {
 	var object map[string]any
 	if json.Unmarshal([]byte(strings.TrimSpace(result)), &object) != nil {
@@ -26,9 +26,8 @@ func Object(result string) map[string]any {
 	return object
 }
 
-// Whether a result says the call failed, and in a word how: a command's non zero exit, an error the result names, a failed status, every
-// result of a batch failing, otherwise an error marker near its start. A write that landed and a refusal of a redundant call are no
-// failures
+// Broke reports whether a tool result indicates failure and returns a short reason label.
+// Completed writes and guardrail refusals are not counted as failures.
 func Broke(tool, result string) (bool, string) {
 	if Wrote(tool, result) {
 		return false, ""
@@ -65,7 +64,7 @@ func Broke(tool, result string) (bool, string) {
 	return strings.HasPrefix(result, "Error"), "error"
 }
 
-// Whether an object result failed by its shape: a failed status, or every one of its results an error
+// shapeFailure reports whether a JSON object result failed via status ("failed"/"error") or if every item in results failed.
 func shapeFailure(object map[string]any) bool {
 	if status, ok := object["status"]; ok && status != nil {
 		if s := strings.ToLower(fmt.Sprint(status)); s == "failed" || s == "error" {
@@ -85,7 +84,7 @@ func shapeFailure(object map[string]any) bool {
 	return true
 }
 
-// Whether a file write's result proves it landed
+// Wrote reports whether a write_file or patch result indicates the file modification succeeded.
 func Wrote(tool, result string) bool {
 	object := Object(result)
 	if object == nil || config.Truthy(object["error"]) {
@@ -101,7 +100,7 @@ func Wrote(tool, result string) bool {
 	return false
 }
 
-// Error a result names, as text: a text as it is, any other value as the JSON it was written as. Empty when it names none
+// ErrorText extracts the non-empty "error" field from a JSON object result (as raw text or JSON), or "" if absent.
 func ErrorText(result string) string {
 	var body map[string]json.RawMessage
 	if json.Unmarshal([]byte(strings.TrimSpace(result)), &body) != nil {

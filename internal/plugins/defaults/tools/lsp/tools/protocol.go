@@ -15,20 +15,20 @@ import (
 	"unicode/utf8"
 )
 
-// Error codes the client acts on
+// JSON-RPC error codes handled by the client.
 const (
 	contentModified = -32801
 	methodNotFound  = -32601
 )
 
-// Bounds of one framed message
+// Size limits for framed LSP messages.
 const (
 	maxHeaderBytes = 8 << 10
 	maxBodyBytes   = 64 << 20
 	streamLimit    = 16 << 20
 )
 
-// Broken framing or a broken envelope, rather than an error response
+// protocolError represents invalid LSP framing or message structure.
 type protocolError struct{ text string }
 
 func (e *protocolError) Error() string { return e.text }
@@ -37,7 +37,7 @@ func protocolErrorf(format string, args ...any) error {
 	return &protocolError{text: fmt.Sprintf(format, args...)}
 }
 
-// Error response of a request
+// requestError represents a JSON-RPC error response from the server.
 type requestError struct {
 	code    int
 	message string
@@ -45,12 +45,12 @@ type requestError struct {
 
 func (e *requestError) Error() string { return fmt.Sprintf("LSP error %d: %s", e.code, e.message) }
 
-// Wait that ran out of its budget
+// timeoutError indicates an operation exceeded its deadline.
 type timeoutError struct{ text string }
 
 func (e *timeoutError) Error() string { return e.text }
 
-// Whether the error is the server's or the wait's, rather than the caller giving up
+// lspFailure reports whether err is a server, protocol, or timeout failure rather than caller cancellation.
 func lspFailure(err error) bool {
 	_, protocol := errors.AsType[*protocolError](err)
 	_, request := errors.AsType[*requestError](err)
@@ -58,7 +58,7 @@ func lspFailure(err error) bool {
 	return protocol || request || timeout
 }
 
-// Code of an error response, zero for any other error
+// errorCode returns the JSON-RPC error code if err is a requestError, or 0 otherwise.
 func errorCode(err error) int {
 	if re, ok := errors.AsType[*requestError](err); ok {
 		return re.code
@@ -66,7 +66,7 @@ func errorCode(err error) int {
 	return 0
 }
 
-// One message as it travels, its parts kept raw until the kind is known
+// envelope represents a raw JSON-RPC 2.0 message.
 type envelope struct {
 	JSONRPC string          `json:"jsonrpc"`
 	ID      json.RawMessage `json:"id,omitempty"`
@@ -79,7 +79,7 @@ type envelope struct {
 	} `json:"error,omitempty"`
 }
 
-// Kinds of message a server sends
+// JSON-RPC message kinds.
 const (
 	invalid = iota
 	request
@@ -106,7 +106,7 @@ func (e *envelope) kind() int {
 	return invalid
 }
 
-// Id of a response as the pending requests are keyed, false for one no request of ours has
+// id extracts an integer request ID from the envelope.
 func (e *envelope) id() (int64, bool) {
 	var n json.Number
 	if json.Unmarshal(e.ID, &n) != nil {
@@ -121,7 +121,7 @@ func (e *envelope) id() (int64, bool) {
 	return 0, false
 }
 
-// Message framed as UTF-8 JSON behind its exact Content-Length
+// encode serializes a JSON-RPC message with an LSP Content-Length header.
 func encode(message map[string]any) ([]byte, error) {
 	body, err := json.Marshal(message)
 	if err != nil {
@@ -154,7 +154,7 @@ func errorMessage(id json.RawMessage, code int, text string) map[string]any {
 	return map[string]any{"jsonrpc": "2.0", "id": id, "error": map[string]any{"code": code, "message": text}}
 }
 
-// Bytes up to and including the next CRLF, the bytes read with io.EOF when the stream ends first
+// crlfLine reads up to and including the next CRLF sequence.
 func crlfLine(r *bufio.Reader) ([]byte, error) {
 	var line []byte
 	for {
@@ -172,7 +172,7 @@ func crlfLine(r *bufio.Reader) ([]byte, error) {
 	}
 }
 
-// Header fields of the next message by lower case name, false on a clean end of the stream between messages
+// headers parses LSP header lines into a lowercase map, returning false on clean EOF.
 func headers(r *bufio.Reader) (map[string]string, bool, error) {
 	fields := map[string]string{}
 	size := 0
@@ -207,7 +207,7 @@ func headers(r *bufio.Reader) (map[string]string, bool, error) {
 	}
 }
 
-// Next framed message, false on a clean end of the stream between messages. A message that is JSON but no object comes back nil
+// readMessage reads and decodes the next LSP message, returning false on clean EOF.
 func readMessage(r *bufio.Reader) (*envelope, bool, error) {
 	fields, ok, err := headers(r)
 	if err != nil || !ok {
@@ -246,7 +246,7 @@ func readMessage(r *bufio.Reader) (*envelope, bool, error) {
 	return &e, true, nil
 }
 
-// Position in a document, its character counted in UTF-16 units
+// position represents a zero-based LSP document position in UTF-16 code units.
 type position struct {
 	Line      int `json:"line"`
 	Character int `json:"character"`
@@ -257,7 +257,7 @@ type span struct {
 	End   position `json:"end"`
 }
 
-// Text of a field a server sends as a string, a number, or markup with a value
+// text decodes a diagnostic field sent as a string, number, or MarkupContent object.
 type text string
 
 func (t *text) UnmarshalJSON(data []byte) error {
@@ -284,10 +284,10 @@ func (t *text) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// One problem a server reports
+// diagnostic represents an LSP diagnostic item.
 type diagnostic struct {
 	Range span `json:"range"`
-	// 1 error, 2 warning, 3 information, 4 hint. None counting as an error
+	// 1=error, 2=warning, 3=info, 4=hint; 0 defaults to error.
 	Severity int  `json:"severity,omitempty"`
 	Code     text `json:"code,omitempty"`
 	Source   text `json:"source,omitempty"`
@@ -301,13 +301,13 @@ func (d diagnostic) severity() int {
 	return d.Severity
 }
 
-// Equality of two diagnostics by their content: severity, code, source, message and range
+// key returns a deduplication key covering severity, code, source, message, and range.
 func (d diagnostic) key() string {
 	return fmt.Sprintf("%d\x00%s\x00%s\x00%s\x00%d:%d-%d:%d", d.severity(), d.Code, d.Source, strings.TrimSpace(string(d.Message)),
 		d.Range.Start.Line, d.Range.Start.Character, d.Range.End.Line, d.Range.End.Character)
 }
 
-// Diagnostics of a list a server sent, entries that are no diagnostic left out
+// diagnostics unmarshals raw JSON diagnostic items, skipping malformed entries.
 func diagnostics(raw []json.RawMessage) []diagnostic {
 	out := []diagnostic{}
 	for _, item := range raw {
@@ -319,7 +319,7 @@ func diagnostics(raw []json.RawMessage) []diagnostic {
 	return out
 }
 
-// Union of diagnostic lists, each content once
+// dedupe merges diagnostic lists while preserving order and removing duplicates.
 func dedupe(lists ...[]diagnostic) []diagnostic {
 	seen := map[string]bool{}
 	out := []diagnostic{}
@@ -334,7 +334,7 @@ func dedupe(lists ...[]diagnostic) []diagnostic {
 	return out
 }
 
-// Diagnostics not in the baseline
+// without returns diagnostics from diags that do not appear in baseline.
 func without(diags, baseline []diagnostic) []diagnostic {
 	seen := map[string]bool{}
 	for _, d := range baseline {
@@ -349,7 +349,7 @@ func without(diags, baseline []diagnostic) []diagnostic {
 	return out
 }
 
-// File URI of a path, spaces, unicode and drive letters encoded
+// fileURI converts a filesystem path to a percent-encoded file:// URI.
 func fileURI(path string) (string, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
@@ -374,7 +374,7 @@ func fileURI(path string) (string, error) {
 	return b.String(), nil
 }
 
-// Path of a file URI, anything else as it is
+// uriPath converts a file:// URI back to a local filesystem path.
 func uriPath(uri string) string {
 	raw, ok := strings.CutPrefix(uri, "file://")
 	if !ok {
@@ -389,13 +389,13 @@ func uriPath(uri string) string {
 	return filepath.Clean(filepath.FromSlash(raw))
 }
 
-// Text as a read of its file sees it: invalid UTF-8 replaced, the byte order mark dropped, line ends as \n
+// asDiskRead normalizes UTF-8, strips BOM, and converts line endings to \n.
 func asDiskRead(s string) string {
 	s = strings.TrimPrefix(strings.ToValidUTF8(s, "\uFFFD"), "\uFEFF")
 	return strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\r", "\n")
 }
 
-// Lines of a text as a server counts them
+// linesOf splits normalized text into lines matching LSP line numbering.
 func linesOf(s string) []string {
 	s = asDiskRead(s)
 	if s == "" {
@@ -404,7 +404,7 @@ func linesOf(s string) []string {
 	return strings.Split(strings.TrimSuffix(s, "\n"), "\n")
 }
 
-// Position at the end of a text, for a whole document replace range
+// endOf returns the UTF-16 end position of s for full-document replacement ranges.
 func endOf(s string) position {
 	last := s[strings.LastIndexByte(s, '\n')+1:]
 	units := 0

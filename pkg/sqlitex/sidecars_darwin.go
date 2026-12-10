@@ -17,40 +17,32 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// sidecarBudget bounds one pass over the open files of every process. One question about one open file can block in the kernel for good,
-// for example on a network share whose server went away, and no check between questions can end that wait. The pass therefore runs on a
-// goroutine of its own, and the caller stops waiting for it at the budget
+// sidecarBudget caps how long a proc_info scan over process file descriptors waits before timing out.
 const sidecarBudget = 5 * time.Second
 
-// The proc_info system call of macOS, which libproc's proc_listpids, proc_pidinfo and proc_pidfdinfo call, and the record layout it
-// returns for a descriptor. The offsets are those of struct vnode_fdinfowithpath in <sys/proc_info.h>: a 24-byte proc_fileinfo, then
-// vinfo_stat with the 32-bit device number first and the 64-bit inode number at its offset 8, then the path at offset 152 of
-// vnode_info_path. They hold on both amd64 and arm64, which share one layout and little-endian byte order
+// macOS proc_info constants and struct vnode_fdinfowithpath offsets (<sys/proc_info.h>) for amd64 and arm64.
 const (
-	// darwinListPids, darwinPidInfo and darwinPidFDInfo are the PROC_INFO_CALL_LISTPIDS, PROC_INFO_CALL_PIDINFO and
-	// PROC_INFO_CALL_PIDFDINFO calls
+	// PROC_INFO_CALL_* syscalls.
 	darwinListPids  = 1
 	darwinPidInfo   = 2
 	darwinPidFDInfo = 3
-	// darwinAllPids is PROC_ALL_PIDS, the list of every process the caller may see
+	// PROC_ALL_PIDS flavor.
 	darwinAllPids = 1
-	// darwinListFDs is PROC_PIDLISTFDS, the descriptors of one process as struct proc_fdinfo records of 8 bytes: the descriptor number,
-	// then its type
+	// PROC_PIDLISTFDS flavor and 8-byte struct proc_fdinfo size.
 	darwinListFDs = 1
 	darwinFDSize  = 8
-	// darwinVnodeType is PROX_FDTYPE_VNODE, the type of a descriptor on a file
+	// PROX_FDTYPE_VNODE file descriptor type.
 	darwinVnodeType = 1
-	// darwinVnodePath is PROC_PIDFDVNODEPATHINFO, the record that describes a file descriptor with its path
+	// PROC_PIDFDVNODEPATHINFO flavor.
 	darwinVnodePath = 2
-	// darwinRecordSize is PROC_PIDFDVNODEPATHINFO_SIZE, and darwinDevAt, darwinInoAt and darwinPathAt are where the record keeps the
-	// device number, the inode number and the path
+	// PROC_PIDFDVNODEPATHINFO_SIZE and field offsets for dev, ino, and path.
 	darwinRecordSize = 1200
 	darwinDevAt      = 24
 	darwinInoAt      = 32
 	darwinPathAt     = 176
 )
 
-// sidecarIdentity returns the identity of the file at path, following links. False when the file can't be found or read
+// sidecarIdentity returns the device and inode numbers for path (following symlinks), or false on error.
 func sidecarIdentity(path string) (Identity, bool) {
 	var st unix.Stat_t
 	err := unix.Stat(path, &st)
@@ -63,11 +55,7 @@ func sidecarIdentity(path string) (Identity, bool) {
 	return Identity{Dev: uint64(st.Dev), Ino: uint64(st.Ino)}, true
 }
 
-// sidecarScan asks the kernel for every open file of every process, or of this process alone with own set, and keeps the files whose
-// last path names a log file of the database at path while the path no longer holds their identity. macOS keeps the last path of a
-// removed file and marks nothing, so only the identity tells a removed generation from the file now at the path. The kernel reports the
-// path with every link resolved, such as /private/var for /var, and macOS file systems ignore case by default, so the watched paths are
-// resolved and compared without regard to case
+// sidecarScan checks open files across all processes (or only this process when own is true) for unlinked/replaced WAL or SHM files.
 func sidecarScan(path string, own bool) ([]SidecarHolder, error) {
 	base := sidecarResolved(path)
 	watched := []string{base + "-wal", base + "-shm"}
@@ -83,8 +71,7 @@ func sidecarScan(path string, own bool) ([]SidecarHolder, error) {
 	return out, err
 }
 
-// sidecarCount counts the processes with an open file whose identity is that of the database file, its links followed. The kernel gives
-// the path the way the opener spelled it, so the identity decides and not the path
+// sidecarCount counts distinct processes with an open descriptor matching the resolved database identity.
 func sidecarCount(path string) (int, bool) {
 	database, ok := sidecarIdentity(sidecarResolved(path))
 	if !ok {
@@ -101,9 +88,7 @@ func sidecarCount(path string) (int, bool) {
 	return len(pids), true
 }
 
-// darwinPass runs darwinWalk on a goroutine of its own and waits for it at most sidecarBudget. visit runs on that goroutine under a mutex,
-// and never again once darwinPass returned, so the caller reads what visit gathered without a race. After the budget the walk stops at
-// its next check of its context, which comes as soon as the kernel answers the question it waits on
+// darwinPass runs darwinWalk with a sidecarBudget timeout, synchronizing visit calls so nothing runs after timeout.
 func darwinPass(own bool, visit func(pid int, id Identity, name string)) error {
 	ctx, cancel := context.WithTimeout(context.Background(), sidecarBudget)
 	defer cancel()
@@ -132,18 +117,16 @@ func darwinPass(own bool, visit func(pid int, id Identity, name string)) error {
 	default:
 	}
 	stopped = true
-	return fmt.Errorf("The open files of the processes on this computer could not be read within %s, because the system did not answer "+
-		"about one of them, so the scan stopped early.", sidecarBudget)
+	return fmt.Errorf("Open-file scan timed out after %s while waiting for a kernel response.", sidecarBudget)
 }
 
-// darwinWalk calls visit with every open file of every process the kernel lists, or of this process alone with own set, and stops when
-// ctx is done. A process that ended, or that this user may not inspect, is passed over, and so is a descriptor that is not a file
+// darwinWalk invokes visit for each open vnode descriptor across visible processes (or this process when own is true).
 func darwinWalk(ctx context.Context, own bool, visit func(pid int, id Identity, name string)) error {
 	pids := []int{os.Getpid()}
 	if !own {
 		var err error
 		if pids, err = darwinPids(); err != nil {
-			return fmt.Errorf("The processes on this computer can't be listed: %w.", err)
+			return fmt.Errorf("Failed to list running processes: %w.", err)
 		}
 	}
 	record := make([]byte, darwinRecordSize)
@@ -154,7 +137,7 @@ func darwinWalk(ctx context.Context, own bool, visit func(pid int, id Identity, 
 		fds, err := darwinFDs(pid)
 		if err != nil {
 			if own {
-				return fmt.Errorf("The open files of this process can't be listed: %w.", err)
+				return fmt.Errorf("Failed to list open files for current process: %w.", err)
 			}
 			continue
 		}
@@ -170,7 +153,7 @@ func darwinWalk(ctx context.Context, own bool, visit func(pid int, id Identity, 
 	return nil
 }
 
-// darwinProcInfo runs one proc_info call with buf as its buffer and returns the bytes the kernel wrote
+// darwinProcInfo invokes the macOS proc_info syscall with buf and returns the byte count written.
 func darwinProcInfo(call, pid, flavor int, arg uint64, buf []byte) (int, error) {
 	n, _, errno := unix.Syscall6(unix.SYS_PROC_INFO, uintptr(call), uintptr(pid), uintptr(flavor), uintptr(arg),
 		uintptr(unsafe.Pointer(unsafe.SliceData(buf))), uintptr(len(buf)))
@@ -180,7 +163,7 @@ func darwinProcInfo(call, pid, flavor int, arg uint64, buf []byte) (int, error) 
 	return int(n), nil
 }
 
-// darwinPids lists the id of every process the kernel names to this user, through a buffer that doubles from 32 KiB until the list fits
+// darwinPids lists visible process IDs, doubling the buffer from 32 KiB until the full list fits.
 func darwinPids() ([]int, error) {
 	for size := 32 << 10; ; size *= 2 {
 		buf := make([]byte, size)
@@ -201,7 +184,7 @@ func darwinPids() ([]int, error) {
 	}
 }
 
-// darwinFDs lists the descriptors of the process that refer to files, through a buffer that doubles from 4 KiB until the list fits
+// darwinFDs lists vnode file descriptors for pid, doubling the buffer from 4 KiB until the list fits.
 func darwinFDs(pid int) ([]int, error) {
 	for size := 4096; ; size *= 2 {
 		buf := make([]byte, size)
@@ -222,10 +205,7 @@ func darwinFDs(pid int) ([]int, error) {
 	}
 }
 
-// darwinVnode reads the identity and the last path of the file behind one descriptor of the process into record, which holds
-// darwinRecordSize bytes. Both stay readable after the file's name is removed. The device number is widened the way Stat_t's signed
-// device number is, so the identity equals the one sidecarIdentity gives for the same file. False when the descriptor closed or is not a
-// file
+// darwinVnode reads the file identity and path for (pid, fd) into record, sign-extending the 32-bit device ID to match Stat_t.
 func darwinVnode(pid, fd int, record []byte) (Identity, string, bool) {
 	n, err := darwinProcInfo(darwinPidFDInfo, pid, darwinVnodePath, uint64(fd), record)
 	if err != nil || n < darwinPathAt {
@@ -242,7 +222,7 @@ func darwinVnode(pid, fd int, record []byte) (Identity, string, bool) {
 	return id, string(name), true
 }
 
-// sidecarStat returns the identity and the size of the file behind a descriptor of this process
+// sidecarStat returns the identity and size of the file behind fd.
 func sidecarStat(fd int) (Identity, int64, error) {
 	var st unix.Stat_t
 	err := unix.Fstat(fd, &st)
@@ -255,8 +235,7 @@ func sidecarStat(fd int) (Identity, int64, error) {
 	return Identity{Dev: uint64(st.Dev), Ino: uint64(st.Ino)}, int64(st.Size), nil
 }
 
-// sidecarRead reads into p from offset off of the file behind a descriptor of this process. A positioned read moves no file offset, so the
-// connection that owns the descriptor reads and writes on as before, and nothing here ever closes the descriptor
+// sidecarRead performs a positioned read (pread) on fd without altering its file offset or closing fd.
 func sidecarRead(fd int, p []byte, off int64) (int, error) {
 	n, err := unix.Pread(fd, p, off)
 	for errors.Is(err, unix.EINTR) {

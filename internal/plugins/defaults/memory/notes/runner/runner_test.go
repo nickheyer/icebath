@@ -13,14 +13,12 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// on returns a helper call of the review on the route, made under the default profile, with nothing counted yet
+// on builds an AuxiliaryCall under the default profile.
 func on(model, provider, base string) sessions.AuxiliaryCall {
 	return sessions.AuxiliaryCall{Model: model, Provider: provider, BaseURL: base, Profile: "default"}
 }
 
-// Every usage row of the review's session goes over on its own route: its own turns, the voice mode model's turns, what its subagents cost
-// and its helper models. A helper row's calls whose cost was unknown and those a subscription covered go as calls of their own, so both
-// counts stay. The counters hold nothing beyond the rows they count, so nothing else goes over
+// Verifies that carried maps each usage row onto its own route and splits unpriced and included calls.
 func TestCarriedTakesEveryRowOnItsRoute(t *testing.T) {
 	session := &sessionsv1.Session{Model: "model-a", Provider: "provider-a", BaseUrl: "https://a.example",
 		Usage: &sessionsv1.Usage{Input: 120, Output: 12, CacheRead: 5, ApiCalls: 4, EstimatedCost: 0.85, CostStatus: insights.Estimated,
@@ -50,13 +48,11 @@ func TestCarriedTakesEveryRowOnItsRoute(t *testing.T) {
 		insights.Estimated
 	want := []sessions.AuxiliaryCall{turns, voice, subagents, unknown, covered, helper}
 	if got := carried(session, rows, "default"); !slices.Equal(got, want) {
-		t.Errorf("the review carries %+v, want %+v", got, want)
+		t.Errorf("carried() = %+v, want %+v", got, want)
 	}
 }
 
-// What the review's counters hold beyond the rows they count, such as usage a worker reported as totals, goes over on the session's own
-// model and route as written, priced as its counters say. A helper row's tokens never count toward the counters, and a helper row whose
-// every call went over as unpriced leaves its tokens without a status
+// Verifies that counter totals exceeding row sums are emitted on the session's model and route.
 func TestCarriedTakesWhatTheCountersHoldBeyondTheRows(t *testing.T) {
 	total, first := 0.3, 0.1
 	session := &sessionsv1.Session{Model: "model-a", Provider: "provider-a", BaseUrl: "${A_URL}",
@@ -76,12 +72,11 @@ func TestCarriedTakesWhatTheCountersHoldBeyondTheRows(t *testing.T) {
 	rest.CostStatus, rest.CostSource = insights.Unpriced, "none"
 	want := []sessions.AuxiliaryCall{turns, unknown, tokens, rest}
 	if got := carried(session, rows, "default"); !slices.Equal(got, want) {
-		t.Errorf("the review carries %+v, want %+v", got, want)
+		t.Errorf("carried() = %+v, want %+v", got, want)
 	}
 }
 
-// A row that counted tokens without a call keeps them under the status it counted them by, and a review that spent nothing carries
-// nothing
+// Verifies that rows without calls preserve token status and empty reviews emit nothing.
 func TestCarriedRowsWithoutCalls(t *testing.T) {
 	rows := []insights.Row{
 		{Model: "model-h", Task: "title", Usage: insights.Usage{Input: 5, Unpriced: 1}},
@@ -94,27 +89,26 @@ func TestCarriedRowsWithoutCalls(t *testing.T) {
 	plain.Tokens = sessions.TokenCounts{Input: 7}
 	want := []sessions.AuxiliaryCall{unknown, covered, plain}
 	if got := carried(&sessionsv1.Session{}, rows, "default"); !slices.Equal(got, want) {
-		t.Errorf("the review carries %+v, want %+v", got, want)
+		t.Errorf("carried() = %+v, want %+v", got, want)
 	}
 	if got := carried(&sessionsv1.Session{Model: "model-a"}, nil, "default"); got != nil {
-		t.Errorf("a review that spent nothing carries %+v", got)
+		t.Errorf("empty review carried %+v, want nil", got)
 	}
 }
 
-// The run of a review goes on as a background review of skills, which writes held for approval name as a review's. One the user asked
-// for, such as from the Memory screen, is attended, so only the gates for reviews nobody asked for stand down; one nobody asked for is not
+// Verifies that review scopes set attended and review context flags properly.
 func TestAReviewRunsAsAttendedAsTheUserAskedForIt(t *testing.T) {
 	for _, attended := range []bool{true, false} {
 		held := &review{Review: Review{Session: "s1", Attended: attended}, profile: "default"}
 		ctx := held.scoped(context.Background())
 		if !skills.Reviewing(ctx) || skills.Origin(ctx) != pending.Review {
-			t.Errorf("asked for %t: the run reviews %t, its writes held as %q's", attended, skills.Reviewing(ctx), skills.Origin(ctx))
+			t.Errorf("attended=%t: reviewing=%t, origin=%q", attended, skills.Reviewing(ctx), skills.Origin(ctx))
 		}
 		if skills.Unattended(ctx) == attended {
-			t.Errorf("asked for %t: the run counts as unattended %t", attended, skills.Unattended(ctx))
+			t.Errorf("attended=%t: unattended=%t", attended, skills.Unattended(ctx))
 		}
 	}
 	if skills.Reviewing(context.Background()) || skills.Unattended(context.Background()) {
-		t.Error("a context of no review counts as a review")
+		t.Error("plain context should not be marked as a review")
 	}
 }

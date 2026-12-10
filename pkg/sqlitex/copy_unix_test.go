@@ -14,8 +14,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// A copy is made for its owner alone and goes through under a umask that takes the owner's own write away, because the mode is set again
-// through the new file's descriptor
+// TestCopyIsPrivateUnderAnyUmask verifies Copy produces a 0600 file even when process umask clears owner write permission.
 func TestCopyIsPrivateUnderAnyUmask(t *testing.T) {
 	dir := t.TempDir()
 	src, dst := filepath.Join(dir, "state.db"), filepath.Join(dir, "copy.db")
@@ -24,21 +23,21 @@ func TestCopyIsPrivateUnderAnyUmask(t *testing.T) {
 	err := Copy(t.Context(), src, dst, time.Second)
 	unix.Umask(old)
 	if err != nil {
-		t.Fatalf("the copy under a umask without the owner's write failed: %v", err)
+		t.Fatalf("Copy under restrictive umask failed: %v", err)
 	}
 	info, err := os.Stat(dst)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if info.Mode().Perm() != 0o600 {
-		t.Fatalf("the copy is made %v", info.Mode().Perm())
+		t.Fatalf("copy permissions = %v; expected 0600", info.Mode().Perm())
 	}
 	if got := copyCount(t, dst); got != 10 {
-		t.Fatalf("the copy holds %d rows", got)
+		t.Fatalf("copy row count = %d; expected 10", got)
 	}
 }
 
-// A copy refuses a symbolic link at its name, one to a file and one to nothing, and writes through neither
+// TestCopyRefusesALinkAtItsName verifies Copy refuses to overwrite or follow symlinks at dst.
 func TestCopyRefusesALinkAtItsName(t *testing.T) {
 	dir := t.TempDir()
 	src := filepath.Join(dir, "state.db")
@@ -51,34 +50,33 @@ func TestCopyRefusesALinkAtItsName(t *testing.T) {
 			t.Fatal(err)
 		}
 		if err := Copy(t.Context(), src, link, time.Second); err == nil {
-			t.Fatalf("a copy wrote through a link to %s", to)
+			t.Fatalf("Copy followed symlink to %s", to)
 		}
 		if info, err := os.Lstat(link); err != nil || info.Mode()&fs.ModeSymlink == 0 {
-			t.Fatalf("the link at the copy's name is gone: %v", err)
+			t.Fatalf("symlink at dst was modified: %v", err)
 		}
 	}
 	if got, err := os.ReadFile(target); err != nil || string(got) != "kept" {
-		t.Fatalf("the link's target holds %q: %v", got, err)
+		t.Fatalf("symlink target = %q (err=%v); expected \"kept\"", got, err)
 	}
 	if _, err := os.Lstat(missing); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("a copy made the missing target of a link: %v", err)
+		t.Fatalf("Copy created dangling symlink target: %v", err)
 	}
 }
 
-// The header of a database another connection of this process holds a write lock on is read through a descriptor already open on it,
-// so the lock the kernel lists stays where it was. A file nobody holds and a file a plain descriptor holds read the same
+// TestHeaderOfKeepsTheLocksOfThisProcess verifies headerOf reads through an existing descriptor so POSIX locks stay intact.
 func TestHeaderOfKeepsTheLocksOfThisProcess(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.db")
 	copyDatabase(t, path, "delete", 10)
 	head, ok := headerOf(path, len(headerMagic))
 	if _, listed := OwnDescriptors(); !listed {
 		if ok {
-			t.Fatal("the header was read where the descriptors of this process can't be listed")
+			t.Fatal("headerOf succeeded when OwnDescriptors is unsupported")
 		}
 		return
 	}
 	if !ok || string(head) != headerMagic {
-		t.Fatalf("the header of a file nobody holds reads %q, %v", head, ok)
+		t.Fatalf("headerOf on unlocked file = (%q, %v)", head, ok)
 	}
 	conn, release := walConnect(t, path, "_pragma=busy_timeout(0)")
 	defer release()
@@ -86,10 +84,10 @@ func TestHeaderOfKeepsTheLocksOfThisProcess(t *testing.T) {
 	defer walExec(t, conn, "ROLLBACK")
 	held, listed := WriteLocks(path)
 	if head, ok := headerOf(path, 20); !ok || len(head) < 20 || string(head[:len(headerMagic)]) != headerMagic || head[18] != 1 {
-		t.Fatalf("the header of a held database reads %q, %v", head, ok)
+		t.Fatalf("headerOf on locked file = (%q, %v)", head, ok)
 	}
 	if after, _ := WriteLocks(path); listed && len(after) != len(held) {
-		t.Fatalf("the read of the header released locks: %v before it, %v after", held, after)
+		t.Fatalf("headerOf released locks: before=%v, after=%v", held, after)
 	}
 	plain, err := os.Open(path)
 	if err != nil {
@@ -97,23 +95,23 @@ func TestHeaderOfKeepsTheLocksOfThisProcess(t *testing.T) {
 	}
 	defer plain.Close()
 	if head, ok := headerOf(path, len(headerMagic)); !ok || string(head) != headerMagic {
-		t.Fatalf("the header of a file a plain descriptor holds reads %q, %v", head, ok)
+		t.Fatalf("headerOf with plain descriptor = (%q, %v)", head, ok)
 	}
 }
 
-// A database is held by this process while a descriptor of it is open on the file or on a journal beside it, and free otherwise
+// TestHeldHereSeesTheFilesOfThisProcess verifies heldHere detects open descriptors in this process on the database or its journals.
 func TestHeldHereSeesTheFilesOfThisProcess(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.db")
 	copyDatabase(t, path, "delete", 1)
 	writeFiles(t, map[string]string{path + "-journal": "journal"})
 	if _, listed := OwnDescriptors(); !listed {
 		if held, known := heldHere(path); held || known {
-			t.Fatalf("a system without a descriptor listing answered held %v, known %v", held, known)
+			t.Fatalf("heldHere without descriptor listing = (%v, %v); expected (false, false)", held, known)
 		}
 		return
 	}
 	if held, known := heldHere(path); held || !known {
-		t.Fatalf("a database nothing holds answered held %v, known %v", held, known)
+		t.Fatalf("heldHere on unlocked database = (%v, %v); expected (false, true)", held, known)
 	}
 	for _, name := range []string{path, path + "-journal"} {
 		f, err := os.Open(name)
@@ -123,14 +121,12 @@ func TestHeldHereSeesTheFilesOfThisProcess(t *testing.T) {
 		held, known := heldHere(path)
 		f.Close()
 		if !held || !known {
-			t.Fatalf("a database with %s open answered held %v, known %v", filepath.Base(name), held, known)
+			t.Fatalf("heldHere with %s open = (%v, %v); expected (true, true)", filepath.Base(name), held, known)
 		}
 	}
 }
 
-// A header this process can't read without closing a descriptor of its own on the file, as with a descriptor already open for writing
-// only, leaves the verdict to SQLite: a whole database is Good with the reason noted, and without the integrity check the verdict is
-// Unknown, never Bad (upstream test_locked_live_db_is_never_rolled_back)
+// TestCheckLeavesTheVerdictToSQLiteWhenTheHeaderCantBeRead verifies Check delegates to SQLite when headerOf cannot read without dropping locks.
 func TestCheckLeavesTheVerdictToSQLiteWhenTheHeaderCantBeRead(t *testing.T) {
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "state.db")
@@ -141,20 +137,18 @@ func TestCheckLeavesTheVerdictToSQLiteWhenTheHeaderCantBeRead(t *testing.T) {
 	}
 	defer held.Close()
 	if head, ok := headerOf(path, len(headerMagic)); ok {
-		t.Fatalf("the header was read as %q beside a descriptor open for writing only", head)
+		t.Fatalf("headerOf succeeded with write-only descriptor: %q", head)
 	}
 	verdict := Check(ctx, path, true, true, 0)
 	if verdict.Valid != Good || !strings.Contains(verdict.Message, "could not be read") || !strings.Contains(verdict.Message, "passed") {
-		t.Fatalf("a whole database whose header can't be read answered %v, %q", verdict.Valid, verdict.Message)
+		t.Fatalf("Check with unreadable header = (%v, %q); expected Good", verdict.Valid, verdict.Message)
 	}
 	if verdict := Check(ctx, path, true, false, 0); verdict.Valid != Unknown {
-		t.Fatalf("a header that can't be read, with no integrity check, answered %v, %q", verdict.Valid, verdict.Message)
+		t.Fatalf("Check without pragma and unreadable header = (%v, %q); expected Unknown", verdict.Valid, verdict.Message)
 	}
 }
 
-// A file this process may not open is Unknown, since nothing about its bytes is known, and a file in a folder this process may not search
-// can't be measured, which is Bad with no size. A process that reads every file, as root does, finds both the whole databases they are
-// (upstream test_unreadable_and_unopenable_db_is_indeterminate, test_live_db_that_could_not_be_stat_is_never_rolled_back)
+// TestCheckOfFilesThisProcessMayNotRead verifies Check returns Unknown for unreadable files and Bad (unsized) for unsearchable directories.
 func TestCheckOfFilesThisProcessMayNotRead(t *testing.T) {
 	ctx := t.Context()
 	dir := t.TempDir()
@@ -175,13 +169,13 @@ func TestCheckOfFilesThisProcessMayNotRead(t *testing.T) {
 		want = Good
 	}
 	if verdict := Check(ctx, closed, true, true, 0); verdict.Valid != want || verdict.Sized != sized {
-		t.Fatalf("a file this process may not open answered %v, %q, sized %v", verdict.Valid, verdict.Message, verdict.Sized)
+		t.Fatalf("Check(closed) = (%v, %q, sized=%v); expected (%v, sized=%v)", verdict.Valid, verdict.Message, verdict.Sized, want, sized)
 	}
 	want, sized = Bad, false
 	if _, err := os.Stat(hidden); err == nil {
 		want, sized = Good, true
 	}
 	if verdict := Check(ctx, hidden, true, true, 0); verdict.Valid != want || verdict.Sized != sized {
-		t.Fatalf("a file in a folder this process may not search answered %v, %q, sized %v", verdict.Valid, verdict.Message, verdict.Sized)
+		t.Fatalf("Check(hidden) = (%v, %q, sized=%v); expected (%v, sized=%v)", verdict.Valid, verdict.Message, verdict.Sized, want, sized)
 	}
 }

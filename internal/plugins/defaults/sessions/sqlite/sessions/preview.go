@@ -11,43 +11,37 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
-// Tool result previews. A read that asks for previews cuts the text of a long tool result inside SQLite, so a page of a transcript that
-// holds megabytes of command output never carries that output out of the database. The tools come from the caller: the store names none.
-// A tool result is cut when its text is longer than the preview length and none of these keep it whole: its tool draws a card (Whole) or
-// has no name, its text holds a MEDIA: reference, the message carries media of its own beside its text, it is the result of a call of a
-// tool that runs commands (Commands) that delivered a message to another agent on the command line, or its tool is not one with long text
-// results (Long) and an agent reply of its turn holds a MEDIA: reference. A result of a tool with an envelope whose text is a JSON object keeps the envelope: each body key cut
-// to the preview length, stdout and stderr to half of it when both are text, the error key cut to the preview length and each scalar key
-// cut to scalarChars, with absent keys left out. Any other result keeps the first characters of its text. A cut message carries the size
-// of its whole text in bytes and in characters and no version, since its text is not the stored text
+// Tool result previews truncate oversized tool results inside SQLite so transcript page loads skip megabytes of output.
+// A tool result is truncated when its text exceeds the preview length unless excluded by Whole, MEDIA: references, attached media,
+// agent-delivery Commands, or non-Long tools in turns with assistant MEDIA: replies.
+// Envelope tools keep top-level JSON structure with bounded fields; other results keep a prefix and record original byte/char counts.
 
-// scalarChars is the most characters a text value of a scalar key of an envelope keeps
+// scalarChars caps the character length of scalar string fields in preview envelopes.
 const scalarChars = 256
 
-// deliveryCommand is the LIKE pattern of a command line that sends a message to another agent's chat with the sender's signature
+// deliveryCommand matches CLI commands that deliver a message to another agent chat.
 const deliveryCommand = `'%-p %chat%-q%Message from%'`
 
-// fragment is SQL text with the values of its ? marks, in the order the marks come in the text
+// fragment pairs a SQL snippet with its positional ? arguments.
 type fragment struct {
 	text string
 	args []any
 }
 
-// add appends the text and the values of the marks it holds
+// add appends SQL text and its positional arguments.
 func (f *fragment) add(text string, args ...any) *fragment {
 	f.text += text
 	f.args = append(f.args, args...)
 	return f
 }
 
-// join appends another fragment with its values
+// join appends another SQL fragment and its arguments.
 func (f *fragment) join(other fragment) *fragment {
 	return f.add(other.text, other.args...)
 }
 
-// previewByIDs reads the messages with the ids, in the order of the ids, and leaves out an id the store does not have. With previews it
-// cuts long tool results the way the previews ask and marks each cut message, and a cut message that carries media of its own is read
-// again whole. Without previews every text is read whole
+// previewByIDs loads messages matching ids in order, optionally truncating tool results in SQL according to previews.
+// Truncated messages with separate media attachments are re-read in full.
 func previewByIDs(ctx context.Context, q querier, ids []int64, previews *sessions.Previews) ([]*sessionsv1.Message, error) {
 	if len(ids) == 0 {
 		return nil, nil
@@ -87,8 +81,7 @@ func previewByIDs(ctx context.Context, q querier, ids []int64, previews *session
 	return out, nil
 }
 
-// readCut runs a query that selects messageColumns and then the three preview columns, and returns the messages by id. A cut message is
-// marked truncated with the size of its whole text, and its version is cleared
+// readCut executes a query selecting messageColumns plus preview metadata columns, marking truncated messages and clearing their versions.
 func readCut(ctx context.Context, q querier, text string, args ...any) (map[int64]*sessionsv1.Message, error) {
 	rows, err := q.QueryContext(ctx, text, args...)
 	if err != nil {
@@ -111,8 +104,7 @@ func readCut(ctx context.Context, q querier, text string, args ...any) (map[int6
 	return byID, rows.Err()
 }
 
-// cutColumns reads the three preview columns that follow the message columns of a row: whether the text was cut, and the size of the whole
-// text in bytes and in characters, NULL when it was not cut
+// cutColumns scans the trailing preview metadata columns (preview_cut, preview_bytes, preview_chars) after messageColumns.
 type cutColumns struct {
 	row          scanner
 	cut          *int64
@@ -123,7 +115,7 @@ func (c cutColumns) Scan(dest ...any) error {
 	return c.row.Scan(append(dest, c.cut, c.bytes, c.chars)...)
 }
 
-// messageTableColumns returns the names of the columns of the messages table, in the order of the table
+// messageTableColumns returns the column names of the messages table in schema order.
 func messageTableColumns(ctx context.Context, q querier) ([]string, error) {
 	rows, err := q.QueryContext(ctx, `SELECT name FROM pragma_table_info('messages') ORDER BY cid`)
 	if err != nil {
@@ -132,10 +124,7 @@ func messageTableColumns(ctx context.Context, q querier) ([]string, error) {
 	return collect(rows)
 }
 
-// previewColumns returns the select list of a read with previews over the messages table under the alias: every column of columns under
-// its own name, the content column cut where the previews cut it, and then preview_cut (1 for a cut text, else 0), preview_bytes and
-// preview_chars (the size of the whole text in bytes and in characters, NULL when the text was not cut). It returns the values of the
-// list's marks in their order
+// previewColumns builds the SELECT projection and bound arguments for reading messages with truncated previews.
 func previewColumns(alias string, p sessions.Previews, columns []string) (string, []any) {
 	cut, body := previewCut(alias, p), previewBody(alias, p)
 	content := alias + ".content"
@@ -158,24 +147,20 @@ func previewColumns(alias string, p sessions.Previews, columns []string) (string
 	return out.text, out.args
 }
 
-// previewCut returns the SQL condition under which the previews cut the text of the row under the alias: a tool result whose text is
-// longer than the preview length that nothing keeps whole
+// previewCut builds the SQL predicate identifying tool result rows eligible for truncation.
 func previewCut(alias string, p sessions.Previews) fragment {
 	content, tool := alias+".content", `COALESCE(`+alias+`.tool_name, '')`
 	var f fragment
 	f.add(`(`+alias+`.role = 'tool' AND typeof(`+content+`) = 'text' AND length(`+content+`) > ?`, p.Chars)
 	f.add(` AND `+tool+` NOT IN (''`+strings.Repeat(", ?", len(p.Whole))+`)`, strings2any(p.Whole)...)
 	f.add(` AND instr(` + content + `, 'MEDIA:') = 0`)
-	// Only a tool that runs commands delivers a message on the command line, and with no such tool no result is a delivery
+	// Only command-runner tools can issue CLI delivery commands.
 	f.add(` AND NOT (`+alias+`.tool_name IN (`+marks(len(p.Commands))+`) AND `+delivered(alias)+`)`, strings2any(p.Commands)...)
 	f.add(` AND NOT (`+tool+` NOT IN (`+marks(len(p.Long))+`) AND `+mediaInTurn(alias)+`))`, strings2any(p.Long)...)
 	return f
 }
 
-// delivered returns the SQL condition that the row under the alias is the result of the call that sent a message to another agent's chat on
-// the command line. The call is one of the tool calls of the nearest earlier assistant row of the session whose own text holds the delivery
-// command, and it answers the result by the uid of the call or by a spelling of the call id, the whole id or a part around its first |.
-// Row ids run over every session of the store, so the earlier row is looked for in the result's session alone
+// delivered returns a SQL predicate matching tool results paired with the preceding assistant call in the same session that ran a delivery command.
 func delivered(alias string) string {
 	return `(` + alias + `.tool_call_id IS NOT NULL AND EXISTS (SELECT 1 FROM messages AS pv_issuer WHERE pv_issuer.id = (SELECT pv_prior.id FROM
 		messages AS pv_prior WHERE pv_prior.session_id = ` + alias + `.session_id AND pv_prior.id < ` + alias + `.id AND pv_prior.role = 'assistant'
@@ -188,8 +173,7 @@ func delivered(alias string) string {
 		END))`
 }
 
-// spellingsSQL returns the SQL for the spellings of a tool call id that a result and its call pair by: the whole id trimmed, and when it
-// holds a |, the part before the first | and the part after it, each trimmed, NULL when it holds none
+// spellingsSQL returns SQL expressions for matching a tool call ID in full or split around its first '|'.
 func spellingsSQL(id string) []string {
 	bar := `instr(` + id + `, '|')`
 	return []string{
@@ -199,8 +183,7 @@ func spellingsSQL(id string) []string {
 	}
 }
 
-// mediaInTurn returns the SQL condition that an agent reply of the turn of the row under the alias holds a MEDIA: reference. The turn runs
-// from the row to the next user row of the session, or to the end of the session
+// mediaInTurn returns a SQL predicate checking whether an assistant reply in the current turn contains a MEDIA: reference.
 func mediaInTurn(alias string) string {
 	return `EXISTS (SELECT 1 FROM messages AS pv_reply WHERE pv_reply.session_id = ` + alias + `.session_id AND pv_reply.id > ` + alias + `.id AND
 		pv_reply.id < COALESCE((SELECT pv_user.id FROM messages AS pv_user WHERE pv_user.session_id = ` + alias + `.session_id AND pv_user.id > ` +
@@ -208,9 +191,7 @@ func mediaInTurn(alias string) string {
 		pv_reply.content IS NOT NULL AND instr(pv_reply.content, 'MEDIA:') > 0)`
 }
 
-// previewBody returns the SQL for the cut text of the row under the alias: the envelope of a tool whose results have one when the text is a
-// JSON object with a body key that holds text, and otherwise the first characters of the text. The JSON functions run only once the text
-// is valid JSON, since SQLite may evaluate every part of an AND
+// previewBody builds the SQL expression for truncating tool result text, preserving envelope JSON structure when applicable.
 func previewBody(alias string, p sessions.Previews) fragment {
 	content := alias + ".content"
 	var f fragment
@@ -253,8 +234,7 @@ func previewBody(alias string, p sessions.Previews) fragment {
 	return *out.add(`CASE`).join(f).add(` ELSE substr(`+content+`, 1, ?) END`, p.Chars)
 }
 
-// envelopeBody returns the SQL for a body key of an envelope: its text cut to chars, NULL when the key holds no text. stdout and stderr keep
-// half of chars, at least one character, when the other of the two holds text too
+// envelopeBody builds the SQL expression truncating an envelope body field, halving the budget when both stdout and stderr are text.
 func envelopeBody(content, key string, chars int) fragment {
 	path, _ := keyPath(key)
 	var limit fragment
@@ -268,8 +248,7 @@ func envelopeBody(content, key string, chars int) fragment {
 	return *f.add(`CASE WHEN json_type(`+content+`, ?) = 'text' THEN substr(json_extract(`+content+`, ?), 1, `, path, path).join(limit).add(`) END`)
 }
 
-// envelopeScalar returns the SQL for a scalar key of an envelope: true and false as JSON, a number as it is, text cut to chars, and NULL
-// for an absent key or any other value
+// envelopeScalar builds the SQL expression preserving booleans and numbers while truncating scalar strings to chars.
 func envelopeScalar(content, key string, chars int) fragment {
 	path, _ := keyPath(key)
 	var f fragment
@@ -278,7 +257,7 @@ func envelopeScalar(content, key string, chars int) fragment {
 		path, chars)
 }
 
-// keyPath returns the JSON path of a top-level key, and false for a key that holds a double quote, which no JSON path of SQLite can name
+// keyPath returns the SQLite JSON path for a top-level key, or false if the key contains a double quote.
 func keyPath(key string) (string, bool) {
 	if strings.Contains(key, `"`) {
 		return "", false

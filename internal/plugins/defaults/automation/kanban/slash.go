@@ -23,9 +23,7 @@ func (c commands) Commands(*config.Config) []slash.Command {
 	}
 }
 
-// Runs the words after /kanban on the board as the profile of the session they were typed in, as words typed in a session: the session
-// follows what they make, and a person a chat app limits to some of its commands runs only the verbs that read. A usage error is the
-// answer itself, so the session shows it as it is rather than under the mark of a refusal
+// kanban executes a /kanban command in the session's profile, returning usage errors as plain answers.
 func (c commands) kanban(ctx context.Context, call *slash.Call) (string, error) {
 	return slash.Answered(c.verbs.Run(ctx, server.From{Profile: call.Config.Profile(), Session: call.SessionID,
 		Limited: call.Commands != nil, Chat: true}, "", call.Argument))

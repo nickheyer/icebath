@@ -21,28 +21,27 @@ import (
 )
 
 const (
-	// Archive of the official optional skills of the repository's default branch, which icebath.app publishes: the skills newer than this
-	// build are read from it
+	// OptionalArchive is the published archive of official optional skills on the default branch.
 	OptionalArchive = "https://icebath.app/api/optional-skills.tar.zst"
-	// Largest archive read, and the longest its download may take
+	// Download size limit and timeout for OptionalArchive.
 	optionalArchiveMax  = 64 << 20
 	optionalArchiveWait = 30 * time.Second
 )
 
-// The official optional skills icebath ships, with those its repository has since added
+// official serves bundled optional icebath skills and newer additions from OptionalArchive.
 type official struct {
 	r *run
 
 	once sync.Once
-	// Files of the archive icebath.app publishes, nil when it could not be had
+	// Extracted filesystem from OptionalArchive, or nil if unavailable.
 	published fs.FS
-	// Folders of the optional skills of that archive, relative to its root
+	// Relative skill directories present in the published archive.
 	remote map[string]bool
 }
 
 func (o *official) ID() string { return "official" }
 
-// Skills of the official offered source
+// offers returns official skill offers from scope.
 func (o *official) offers() []skills.Offer {
 	return slices.DeleteFunc(o.r.scope.Offers(), func(offer skills.Offer) bool { return offer.Source.Name != "official" })
 }
@@ -51,7 +50,7 @@ func officialMeta(rel, name, description string, tags []string) Meta {
 	return Meta{Name: name, Description: description, Source: "official", Identifier: "official/" + rel, Trust: "builtin", Tags: tags}
 }
 
-// What an offered skill's SKILL.md says of it, false when it can't be read
+// offerMeta parses SKILL.md metadata for an offered skill.
 func offerMeta(offer skills.Offer) (Meta, bool) {
 	data, err := fs.ReadFile(offer.Files, offer.Dir+"/SKILL.md")
 	if err != nil || !utf8.Valid(data) {
@@ -79,7 +78,7 @@ func (o *official) metas() []Meta {
 	return out
 }
 
-// Skills shipped here matching the query, then those of the repository's default branch not shipped here
+// Search searches bundled official skills first, then non-bundled skills in OptionalArchive.
 func (o *official) Search(ctx context.Context, query string, limit int, _ string) []Meta {
 	q := strings.ToLower(query)
 	var results []Meta
@@ -111,7 +110,7 @@ func (o *official) Search(ctx context.Context, query string, limit int, _ string
 	return results
 }
 
-// Folder of an official identifier, false when it climbs out of the tree
+// officialRel validates and normalizes an official/<rel> identifier.
 func officialRel(identifier string) (string, bool) {
 	rel := path.Clean(strings.TrimPrefix(identifier, "official/"))
 	if strings.HasPrefix(rel, "/") || rel == ".." || strings.HasPrefix(rel, "../") {
@@ -120,7 +119,7 @@ func officialRel(identifier string) (string, bool) {
 	return rel, true
 }
 
-// The skill shipped here at its folder, or of its name. Its upstream when it points at one. Otherwise the repository's copy
+// Fetch loads a bundled official skill, its upstream GitHub skill if pointed to, or a skill from OptionalArchive.
 func (o *official) Fetch(ctx context.Context, identifier string) *Bundle {
 	rel, ok := officialRel(identifier)
 	if !ok {
@@ -163,7 +162,7 @@ func (o *official) Fetch(ctx context.Context, identifier string) *Bundle {
 	return bundle
 }
 
-// What a skill shipped here says of itself by its name, otherwise the repository's one folder of the name
+// Inspect returns metadata for a bundled official skill or a unique archive match.
 func (o *official) Inspect(ctx context.Context, identifier string) *Meta {
 	name := path.Base(strings.TrimPrefix(identifier, "official/"))
 	for _, m := range o.metas() {
@@ -181,7 +180,7 @@ func (o *official) Inspect(ctx context.Context, identifier string) *Meta {
 
 func (o *official) Revision(context.Context, string) string { return "" }
 
-// Folders of the repository's optional skills whose name is the one given
+// remoteMatches returns sorted archive skill directories matching name.
 func (o *official) remoteMatches(ctx context.Context, name string) []string {
 	var out []string
 	for rel := range o.remoteDirs(ctx) {
@@ -193,8 +192,7 @@ func (o *official) remoteMatches(ctx context.Context, name string) []string {
 	return out
 }
 
-// Folders of the optional skills on the repository's default branch, read once per operation from the archive icebath.app publishes;
-// none offline
+// remoteDirs indexes SKILL.md directories in OptionalArchive once per operation.
 func (o *official) remoteDirs(ctx context.Context) map[string]bool {
 	o.once.Do(func() {
 		o.remote = map[string]bool{}
@@ -211,15 +209,14 @@ func (o *official) remoteDirs(ctx context.Context) map[string]bool {
 			return nil
 		})
 		if err != nil {
-			log.Warn().Err(err).Msg("The archive of the optional skills icebath.app publishes can't be read")
+			log.Warn().Err(err).Msg("Failed to read published optional skills archive")
 			o.published, o.remote = nil, map[string]bool{}
 		}
 	})
 	return o.remote
 }
 
-// Files of the archive of the official optional skills icebath.app publishes: the copy kept in the last six hours, otherwise the one there
-// now, otherwise the kept copy however old. nil when none can be had
+// archive returns OptionalArchive from a fresh cache, a live download, or a stale cache.
 func (o *official) archive(ctx context.Context) fs.FS {
 	file := filepath.Join(o.r.cacheDir(), "optional-skills.tar.zst")
 	if info, err := os.Stat(file); err == nil && time.Since(info.ModTime()) <= indexTTL {
@@ -230,12 +227,12 @@ func (o *official) archive(ctx context.Context) fs.FS {
 	resp, err := o.r.get(ctx, OptionalArchive, request{timeout: optionalArchiveWait, follow: true, limit: optionalArchiveMax})
 	switch {
 	case err != nil:
-		log.Debug().Err(err).Msg("The archive of the optional skills could not be fetched")
+		log.Debug().Err(err).Msg("Failed to fetch optional skills archive")
 	case !resp.ok():
-		log.Debug().Msgf("The archive of the optional skills was answered with %d", resp.status)
+		log.Debug().Msgf("Optional skills archive request returned status %d", resp.status)
 	default:
 		if err := fsx.Write(file, resp.body, 0o644); err != nil {
-			log.Debug().Err(err).Msg("Could not keep the archive of the optional skills")
+			log.Debug().Err(err).Msg("Failed to cache optional skills archive")
 		}
 		return skills.Archive(resp.body)
 	}
@@ -245,7 +242,7 @@ func (o *official) archive(ctx context.Context) fs.FS {
 	return nil
 }
 
-// The repository's copy of an optional skill this build does not ship, found by its folder's name when no category matches
+// live loads an optional skill from OptionalArchive when not bundled in this build.
 func (o *official) live(ctx context.Context, rel string) *Bundle {
 	var parts []string
 	for _, part := range strings.Split(strings.Trim(rel, "/"), "/") {
@@ -281,7 +278,7 @@ func (o *official) live(ctx context.Context, rel string) *Bundle {
 		return nil
 	})
 	if err != nil {
-		log.Warn().Err(err).Msg("The optional skill " + rel + " can't be read from the archive icebath.app publishes")
+		log.Warn().Err(err).Msg("Failed to read optional skill " + rel + " from published archive")
 		return nil
 	}
 	data, ok := bundle.file("SKILL.md")
@@ -291,11 +288,11 @@ func (o *official) live(ctx context.Context, rel string) *Bundle {
 	if repo, upstreamPath, ok := upstream(data); ok {
 		return o.upstream(ctx, repo, upstreamPath, rel)
 	}
-	log.Info().Msgf("Optional skill '%s' read from the archive icebath.app publishes (not shipped with this build)", rel)
+	log.Info().Msgf("Loaded optional skill %q from published archive (not bundled in this build)", rel)
 	return bundle
 }
 
-// Repository and path a catalog entry's SKILL.md points at through metadata.icebath.upstream, false for a skill kept here whole
+// upstream parses metadata.icebath.upstream repo and path from SKILL.md frontmatter.
 func upstream(content []byte) (string, string, bool) {
 	if !utf8.Valid(content) {
 		return "", "", false
@@ -327,7 +324,7 @@ func upstream(content []byte) (string, string, bool) {
 	return repo, strings.Join(parts, "/"), true
 }
 
-// A skill its upstream maintains, fetched from GitHub and kept as an official one of trusted rather than built in trust
+// upstream fetches an upstream-backed official skill from GitHub with trusted level.
 func (o *official) upstream(ctx context.Context, repo, upstreamPath, rel string) *Bundle {
 	b := o.r.gh.fetch(ctx, repo+"/"+upstreamPath)
 	if b == nil {

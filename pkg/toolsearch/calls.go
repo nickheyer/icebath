@@ -7,14 +7,13 @@ import (
 	"strings"
 )
 
-// One tool a tool_call runs: its name and its arguments as a JSON object, every number as the model wrote it
+// Call represents a parsed tool invocation with its name and compact JSON object arguments.
 type Call struct {
 	Name      string
 	Arguments string
 }
 
-// What the arguments of a tool_call run, in their order: its calls, a JSON text of them, or the single name and arguments of the shape
-// before calls. A blank arguments is an object of none. Else why they can't run, as the model reads it
+// Calls parses tool_call arguments into an ordered slice of Call values or returns a model-facing error string.
 func Calls(raw string) ([]Call, string) {
 	var top map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(strings.TrimSpace(raw)), &top); err != nil || top == nil {
@@ -55,7 +54,7 @@ func Calls(raw string) ([]Call, string) {
 			return nil, fmt.Sprintf("tool_call calls[%d] requires a 'name'", i)
 		}
 		if Bridge(called) {
-			return nil, fmt.Sprintf("tool_call cannot invoke '%s' (it is itself a bridge tool)", called)
+			return nil, fmt.Sprintf("tool_call cannot invoke '%s' because it is a bridge tool", called)
 		}
 		arguments := bytes.TrimSpace(entry["arguments"])
 		if json.Unmarshal(arguments, &text) == nil {
@@ -84,13 +83,13 @@ func Calls(raw string) ([]Call, string) {
 	return calls, ""
 }
 
-// Whether a JSON value is absent or null
+// empty reports whether value is absent or JSON null.
 func empty(value json.RawMessage) bool {
 	trimmed := bytes.TrimSpace(value)
 	return len(trimmed) == 0 || string(trimmed) == "null"
 }
 
-// The value, null when absent
+// orNull returns value, or JSON null if value is empty.
 func orNull(value json.RawMessage) json.RawMessage {
 	if len(bytes.TrimSpace(value)) == 0 {
 		return json.RawMessage("null")
@@ -98,7 +97,7 @@ func orNull(value json.RawMessage) json.RawMessage {
 	return value
 }
 
-// Name a JSON value gives a tool: text trimmed, a number other than zero as written, nothing for any other value
+// name extracts a tool name from a JSON string or nonzero number, returning "" otherwise.
 func name(value json.RawMessage) string {
 	trimmed := bytes.TrimSpace(value)
 	if len(trimmed) == 0 {
@@ -117,7 +116,7 @@ func name(value json.RawMessage) string {
 	return ""
 }
 
-// What a JSON decoder said of a text, without the prefix that names the package
+// reason returns err's message without the "json: " prefix.
 func reason(err error) string {
 	if err == nil {
 		return "unexpected end of JSON input"

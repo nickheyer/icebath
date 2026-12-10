@@ -12,7 +12,7 @@ var (
 	black = color.NRGBA{A: 0xff}
 )
 
-// picture returns a w by h picture with each pixel set to the color that in returns for its coordinates.
+// picture creates a w by h NRGBA image using pixel generator in.
 func picture(w, h int, in func(x, y int) color.NRGBA) *image.NRGBA {
 	img := image.NewNRGBA(image.Rect(0, 0, w, h))
 	for y := range h {
@@ -23,7 +23,7 @@ func picture(w, h int, in func(x, y int) color.NRGBA) *image.NRGBA {
 	return img
 }
 
-// shape returns a picture of one cell, one pixel per sample, white where in returns true and black elsewhere.
+// shape creates a 1-cell (Sub x Sub) mask image from predicate in.
 func shape(in func(x, y int) bool) *image.NRGBA {
 	return picture(Sub, Sub, func(x, y int) color.NRGBA {
 		if in(x, y) {
@@ -43,7 +43,7 @@ func TestCanvasWithNothingOnItIsClear(t *testing.T) {
 	for y, row := range cells {
 		for x, cell := range row {
 			if !cell.Clear() || cell.Glyph != " " {
-				t.Errorf("cell %d,%d is %+v, want a clear space", x, y, cell)
+				t.Errorf("cell (%d, %d) = %+v, want clear space", x, y, cell)
 			}
 		}
 	}
@@ -103,17 +103,17 @@ func TestSampleIsTheAverageOfItsPixelsInLinearLight(t *testing.T) {
 	}), image.Rect(0, 0, 2, 2), 0, 0, 1, 1)
 	for k, want := range []float32{0.5, 0.5, 0.5, 1} {
 		if got := canvas.pix[k]; math.Abs(float64(got-want)) > 1e-6 {
-			t.Errorf("part %d of the sample is %v, want %v", k, got, want)
+			t.Errorf("channel %d = %v, want %v", k, got, want)
 		}
 	}
-	// Half the light of white is a good deal lighter than the middle of the values a file keeps
+	// Linear 0.5 maps to ~0.7354 in sRGB.
 	if got := screened(0.5); math.Abs(float64(got)-0.7354) > 1e-3 {
-		t.Errorf("half the light of white shows as %v, want 0.7354", got)
+		t.Errorf("screened(0.5) = %v, want 0.7354", got)
 	}
 }
 
 func TestSampleOfUnevenSharesWeighsItsPixelsByWhatLiesUnderIt(t *testing.T) {
-	// Three pixels to two samples: each sample covers one full pixel and half of the middle pixel
+	// Three pixels across two samples: each sample gets one full pixel and half the middle pixel.
 	canvas := New(1, 1)
 	canvas.Draw(picture(3, 1, func(x, _ int) color.NRGBA {
 		if x == 1 {
@@ -123,7 +123,7 @@ func TestSampleOfUnevenSharesWeighsItsPixelsByWhatLiesUnderIt(t *testing.T) {
 	}), image.Rect(0, 0, 3, 1), 0, 0, 2, 1)
 	for i := range 2 {
 		if got := canvas.pix[4*i]; math.Abs(float64(got)-1.0/3) > 1e-6 {
-			t.Errorf("the light in sample %d is %v, want a third", i, got)
+			t.Errorf("sample %d light = %v, want 1/3", i, got)
 		}
 	}
 }
@@ -138,7 +138,7 @@ func TestPictureDrawnOverAnotherCoversItByItsCover(t *testing.T) {
 	cover := float32(0x80) / 255
 	for k, want := range []float32{cover, 0, 1 - cover, 1} {
 		if got := canvas.pix[k]; math.Abs(float64(got-want)) > 1e-6 {
-			t.Errorf("part %d of the sample is %v, want %v", k, got, want)
+			t.Errorf("channel %d = %v, want %v", k, got, want)
 		}
 	}
 }
@@ -149,15 +149,15 @@ func TestWhatAPictureLeavesUncoveredShowsTheSurface(t *testing.T) {
 	canvas.Draw(picture(4, 8, func(int, int) color.NRGBA { return white }), image.Rect(0, 0, 4, 8), 0, 0, Sub/2, Sub)
 	cells := canvas.Cells(surface)[0]
 	if want := (Cell{Glyph: "▌", Fg: opaque(white), Bg: surface}); cells[0] != want {
-		t.Errorf("the cell half under the picture is %+v, want %+v", cells[0], want)
+		t.Errorf("partially covered cell = %+v, want %+v", cells[0], want)
 	}
 	if !cells[1].Clear() {
-		t.Errorf("the cell the picture does not reach is %+v, want it clear", cells[1])
+		t.Errorf("uncovered cell = %+v, want clear", cells[1])
 	}
 }
 
 func TestPictureIsCutToItsPartAndToTheCanvas(t *testing.T) {
-	// Only the white right half of the picture is drawn, with one cell beyond the canvas on the left and one cell past its right edge
+	// Draw only the white right half, clipped by one cell on each side.
 	img := picture(16, 8, func(x, _ int) color.NRGBA {
 		if x >= 8 {
 			return white
@@ -168,22 +168,22 @@ func TestPictureIsCutToItsPartAndToTheCanvas(t *testing.T) {
 	canvas.Draw(img, image.Rect(8, 0, 16, 8), -Sub, 0, 4*Sub, Sub)
 	for x, cell := range canvas.Cells(black)[0] {
 		if want := (Cell{Glyph: " ", Bg: opaque(white)}); cell != want {
-			t.Errorf("cell %d is %+v, want %+v", x, cell, want)
+			t.Errorf("cell %d = %+v, want %+v", x, cell, want)
 		}
 	}
-	// A picture drawn fully outside the canvas, or into zero samples, leaves the canvas clear
+	// Out-of-bounds or zero-size draws leave the canvas clear.
 	empty := New(1, 1)
 	empty.Draw(img, img.Bounds(), 5*Sub, 0, Sub, Sub)
 	empty.Draw(img, img.Bounds(), 0, -2*Sub, Sub, Sub)
 	empty.Draw(img, img.Bounds(), 0, 0, 0, Sub)
 	empty.Draw(img, image.Rect(40, 40, 50, 50), 0, 0, Sub, Sub)
 	if cell := empty.Cells(black)[0][0]; !cell.Clear() {
-		t.Errorf("the cell is %+v, want it clear", cell)
+		t.Errorf("cell = %+v, want clear", cell)
 	}
 }
 
 func TestSoftEdgeKeepsTheTonesOnEachSideOfIt(t *testing.T) {
-	// A ramp from black at the left to white at the right splits down the middle, each side in the tone it averages to
+	// A horizontal black-to-white ramp splits into dark left and light right halves.
 	canvas := New(1, 1)
 	canvas.Draw(picture(Sub, 1, func(x, _ int) color.NRGBA {
 		v := uint8(x * 255 / (Sub - 1))
@@ -191,9 +191,9 @@ func TestSoftEdgeKeepsTheTonesOnEachSideOfIt(t *testing.T) {
 	}), image.Rect(0, 0, Sub, 1), 0, 0, Sub, Sub)
 	got := canvas.Cells(black)[0][0]
 	if got.Glyph != "▌" {
-		t.Fatalf("the ramp is drawn with %q, want it split down the middle", got.Glyph)
+		t.Fatalf("ramp glyph = %q, want %q", got.Glyph, "▌")
 	}
 	if got.Fg.R >= got.Bg.R || got.Fg.R == 0 || got.Bg.R == 0xff {
-		t.Errorf("the ramp is drawn %v beside %v, want the dark half at the left and neither end's own tone", got.Fg, got.Bg)
+		t.Errorf("ramp colors = (%v, %v), want dark fg < light bg without clamping", got.Fg, got.Bg)
 	}
 }

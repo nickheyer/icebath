@@ -4,7 +4,7 @@ package running
 
 import "golang.org/x/sys/unix"
 
-// Name the system gives this computer, which tells it from another of the same name. Empty where it gives none
+// machineID returns the OS-provided machine identifier to distinguish hosts with identical hostnames, or empty if unavailable.
 func machineID() string {
 	for _, name := range []string{"kern.hostuuid", "kern.uuid", "hw.uuid"} {
 		if id, err := unix.Sysctl(name); err == nil && id != "" {
@@ -14,7 +14,7 @@ func machineID() string {
 	return ""
 }
 
-// Name the system gives this boot, as macOS does. Empty where it gives none
+// bootSession returns the OS boot UUID (such as on macOS), or empty if unavailable.
 func bootSession() string {
 	id, _ := unix.Sysctl("kern.bootsessionuuid")
 	return id

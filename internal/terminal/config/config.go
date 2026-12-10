@@ -2,49 +2,49 @@ package config
 
 import "github.com/nickheyer/icebath/v2/internal/config"
 
-// HalfMemory is the fact an empty Cap follows: half this computer's memory in MB, within bounds.
+// HalfMemory returns half the host memory in MB (clamped to 64 MB - 4 GB) as the default cap.
 var HalfMemory = config.Fact("memory_half_mb", halfMemory)
 
 const (
 	Key = "terminal"
-	// Backend the agent's commands run on
+	// Command execution backend.
 	Backend = Key + ".backend"
-	// Folder commands start in, the session's folder for one of the placeholders
+	// Initial working directory for commands, or session directory if empty.
 	Cwd = Key + ".cwd"
-	// Seconds a foreground command may run
+	// Foreground command timeout in seconds.
 	Timeout = Key + ".timeout"
-	// Seconds an unused environment is kept before it is cleaned up
+	// Idle environment retention duration in seconds.
 	Lifetime = Key + ".lifetime_seconds"
-	// Names of variables commands may see although they look like credentials
+	// Environment variable names exempt from credential filtering.
 	EnvPassthrough = Key + ".env_passthrough"
-	// Names of variables of the client's shell a session's commands take, besides its toolchain
+	// Additional client environment variables passed to session commands.
 	ClientEnvPassthrough = Key + ".client_env_passthrough"
-	// Seconds a one-shot session waits for its background processes that notify on completion before it ends
+	// Seconds a single-prompt run waits for notifying background jobs before exiting.
 	OneshotWait = Key + ".oneshot_completion_wait_seconds"
-	// Megabytes a background command's systemd scope may use, HalfMemory while empty
+	// Memory limit in MB for Linux systemd background scopes (defaults to HalfMemory).
 	LocalMemoryMax = Key + ".local_memory_max_mb"
-	// Files under the profile folder copied into remote sandboxes
+	// Profile-relative files copied into remote sandboxes.
 	CredentialFiles = Key + ".credential_files"
-	// Which home folder commands see
+	// Home directory mode exposed to commands.
 	HomeMode = Key + ".home_mode"
-	// Folder commands keep their temporary files in
+	// Temporary directory for local commands.
 	TempDir = Key + ".temp_dir"
-	// Host folder sandbox files are kept in
+	// Host directory for sandbox files.
 	SandboxDir = Key + ".sandbox_dir"
-	// Seconds between asking a background process to stop and killing it
+	// Grace period in seconds between SIGTERM and SIGKILL for background processes.
 	TermGrace = Key + ".daemon_term_grace_seconds"
-	// Resources and persistence of container and cloud sandboxes
+	// Resource limits and persistence for container and cloud sandboxes.
 	ContainerCPU        = Key + ".container_cpu"
 	ContainerMemory     = Key + ".container_memory"
 	ContainerDisk       = Key + ".container_disk"
 	ContainerPersistent = Key + ".container_persistent"
-	// docker or podman program container sandboxes run and build their images with
+	// Container CLI binary (docker or podman) for building and running sandboxes.
 	ContainerProgram = Key + ".container_program"
-	// Largest archive copied back from a remote sandbox
+	// Maximum archive size in bytes copied back from a remote sandbox.
 	SyncBackMax = Key + ".sync_back_max_bytes"
-	// Password sudo is fed, asked for once per session when empty
+	// Sudo password, or empty to prompt per session.
 	SudoPassword = Key + ".sudo_password"
-	// How much the user is told of background processes, and whether the agent is
+	// Background job notification verbosity.
 	Notifications = Key + ".notifications"
 )
 

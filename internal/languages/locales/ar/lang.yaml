@@ -1,10 +1,9 @@
-# Arabic words of pkg/lang: what a catalog that does not read says, and the forms of numbers, lengths of time, sizes, lists and dates
-"The catalog is not YAML that reads: %w": "الفهرس ليس ملف YAML يمكن قراءته: %w"
-"A catalog is one mapping of texts to their words, and line %d holds something else.": "الفهرس جدول واحد يربط كل نص بكلماته، والسطر %d يحمل شيئًا آخر."
-"%q is in the catalog twice, the second time on line %d.": "%q موجود في الفهرس مرتين، والمرة الثانية في السطر %d."
-"Line %d gives %q a form named %q, and a plural has only zero, one, two, few, many and other, each with its words.": "يعطي السطر %d النص %q صيغة اسمها %q، وللجمع الصيغ zero وone وtwo وfew وmany وother فقط، ولكل منها كلماتها."
-"%q on line %d has no words for other, which every plural needs.": "ليس للنص %q في السطر %d كلمات للصيغة other، وكل جمع يحتاج إليها."
-"%q on line %d holds neither words nor the forms of a plural.": "النص %q في السطر %d لا يحمل كلمات ولا صيغ جمع."
+"The catalog is not valid YAML: %w": "الفهرس ليس ملف YAML صالحًا: %w"
+"A catalog must be a YAML mapping, but line %d is not.": "يجب أن يكون الفهرس جدول ربط YAML، لكن السطر %d ليس كذلك."
+"Duplicate catalog key %q on line %d.": "مفتاح الفهرس %q مكرر في السطر %d."
+"Line %d gives entry %q invalid plural form %q. Valid forms are zero, one, two, few, many, and other.": "السطر %d يعطي المدخل %q صيغة جمع غير صالحة %q. الصيغ الصالحة هي zero وone وtwo وfew وmany وother."
+"Plural entry %q on line %d is missing the required 'other' form.": "مدخل الجمع %q في السطر %d يفتقد الصيغة المطلوبة 'other'."
+"Entry %q on line %d must be a string or a plural-form mapping.": "يجب أن يكون المدخل %q في السطر %d نصًا أو جدول صيغ جمع."
 "%s day ⟨plural⟩ %s days":
   zero: "%s يوم"
   one: "يوم واحد"

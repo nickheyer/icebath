@@ -9,9 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/jsonx"
 )
 
-// TestStripANSI checks the upstream ECMA-48 vectors: every sequence shape goes, the text between sequences stays, and an OSC with no
-// terminator or an ESC before a character outside 0x20 to 0x7E keeps the text after it. A C1 control is a code point, so U+009B is
-// the 8-bit CSI and a raw 0x9b byte stays untouched.
+// Verify ECMA-48 sequence stripping, preservation of non-escape text, and zero allocations on clean input.
 func TestStripANSI(t *testing.T) {
 	for in, want := range map[string]string{
 		"\x1b[0m":             "",
@@ -57,12 +55,11 @@ func TestStripANSI(t *testing.T) {
 	}
 	clean := "plain output with [brackets] and \U000000FCn\U000000EFcode \U00002714"
 	if allocs := testing.AllocsPerRun(100, func() { StripANSI(clean) }); allocs != 0 {
-		t.Errorf("clean text costs %v allocations, want the input back without an allocation", allocs)
+		t.Errorf("StripANSI(%q) allocated %v times, want 0", clean, allocs)
 	}
 }
 
-// TestScrubANSI checks the secret manager scrub: CSI and OSC go, an OSC with no terminator goes up to the next BEL or ESC, and the
-// other escape shapes stay because the scrub covers only those two.
+// Verify CSI/OSC scrubbing for secret-manager output, including unterminated OSC sequences.
 func TestScrubANSI(t *testing.T) {
 	for in, want := range map[string]string{
 		"":                         "",
@@ -86,12 +83,11 @@ func TestScrubANSI(t *testing.T) {
 	}
 	clean := "Vault is locked."
 	if allocs := testing.AllocsPerRun(100, func() { ScrubANSI(clean) }); allocs != 0 {
-		t.Errorf("clean text costs %v allocations, want the input back without an allocation", allocs)
+		t.Errorf("ScrubANSI(%q) allocated %v times, want 0", clean, allocs)
 	}
 }
 
-// TestSanitizeDisplay checks the upstream fixtures for replayed text: sequences and bare controls go, TAB and LF stay, CR becomes LF,
-// bidirectional controls are left to StripToolMetadata, and an invalid byte becomes U+FFFD.
+// Verify display sanitization: strip ANSI and bare controls, keep TAB/LF, normalize CR to LF, and replace invalid UTF-8.
 func TestSanitizeDisplay(t *testing.T) {
 	for in, want := range map[string]string{
 		"": "",
@@ -116,11 +112,11 @@ func TestSanitizeDisplay(t *testing.T) {
 	}
 	clean := "a stored message\twith a tab\nand a newline"
 	if allocs := testing.AllocsPerRun(100, func() { SanitizeDisplay(clean) }); allocs != 0 {
-		t.Errorf("clean text costs %v allocations, want the input back without an allocation", allocs)
+		t.Errorf("SanitizeDisplay(%q) allocated %v times, want 0", clean, allocs)
 	}
 }
 
-// tagged spells text in Unicode TAG characters, the form a smuggled instruction takes
+// tagged encodes ASCII text using Unicode TAG code points.
 func tagged(text string) string {
 	var b strings.Builder
 	for _, r := range text {
@@ -129,8 +125,7 @@ func tagged(text string) string {
 	return b.String()
 }
 
-// TestStripTags checks the upstream vectors: TAG characters go, a valid emoji tag sequence stays, and the ZWJ in an emoji family is
-// not touched.
+// Verify Unicode TAG stripping while preserving valid emoji tag sequences and ZWJ families.
 func TestStripTags(t *testing.T) {
 	scotland := "\U0001F3F4" + tagged("gbsct") + "\U000E007F"
 	wales := "\U0001F3F4" + tagged("gbwls") + "\U000E007F"
@@ -160,12 +155,11 @@ func TestStripTags(t *testing.T) {
 	}
 	clean := "Hello, World! 123 \U000000FCn\U000000EFcode \U00002714 " + family
 	if allocs := testing.AllocsPerRun(100, func() { StripTags(clean) }); allocs != 0 {
-		t.Errorf("clean text costs %v allocations, want the input back without an allocation", allocs)
+		t.Errorf("StripTags(%q) allocated %v times, want 0", clean, allocs)
 	}
 }
 
-// TestStripToolMetadata checks that tool metadata loses TAG characters and the bidirectional embedding, override and isolate
-// controls, and keeps ZWJ, ZWNJ, the direction marks and the characters on either side of the two ranges.
+// Verify that tool metadata loses TAG and bidirectional embedding/override/isolate controls while preserving ZWJ, ZWNJ, and direction marks.
 func TestStripToolMetadata(t *testing.T) {
 	for in, want := range map[string]string{
 		"":                                     "",
@@ -184,15 +178,14 @@ func TestStripToolMetadata(t *testing.T) {
 	}
 	clean := "Reads a file and returns the text."
 	if got := StripToolMetadata(clean); got != clean {
-		t.Errorf("%q strips to %q, want it unchanged", clean, got)
+		t.Errorf("StripToolMetadata(%q) = %q, want unchanged", clean, got)
 	}
 }
 
-// label is a named string type, to check that StripTagsDeep keeps the type of what it copies
+// label is a named string type used to verify that StripTagsDeep preserves concrete Go types.
 type label string
 
-// TestStripTagsDeep checks the deep strip over JSON values and typed Go containers: every string and string key loses its TAG
-// characters, other values come back unchanged, the source is never modified, and colliding keys resolve the same way on every run.
+// Verify recursive TAG stripping across JSON values and Go containers without mutating sources or losing determinism.
 func TestStripTagsDeep(t *testing.T) {
 	x := "\U000E0041"
 	in := map[string]any{
@@ -227,50 +220,49 @@ func TestStripTagsDeep(t *testing.T) {
 	}
 	got := StripTagsDeep(in)
 	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("deep strip gives %#v, want %#v", got, want)
+		t.Fatalf("StripTagsDeep() = %#v, want %#v", got, want)
 	}
 	if in["name"+x] != "tool"+x || in["list"].([]any)[0] != "a"+x {
-		t.Fatalf("deep strip changed its source: %#v", in)
+		t.Fatalf("StripTagsDeep mutated source: %#v", in)
 	}
 	for _, v := range []any{nil, 3, 2.5, false, json.Number("1")} {
 		if got := StripTagsDeep(v); got != v {
-			t.Errorf("%#v comes back as %#v", v, got)
+			t.Errorf("StripTagsDeep(%#v) = %#v, want unchanged", v, got)
 		}
 	}
 	if got := StripTagsDeep("plain" + x); got != "plain" {
-		t.Errorf("a string strips to %#v", got)
+		t.Errorf("StripTagsDeep(%q) = %#v, want \"plain\"", "plain"+x, got)
 	}
 
 	type note struct{ Text string }
 	if got := StripTagsDeep(note{"kept" + x}); got != (note{"kept" + x}) {
-		t.Errorf("a struct comes back as %#v, want it unchanged", got)
+		t.Errorf("StripTagsDeep(struct) = %#v, want unchanged", got)
 	}
 	raw := []byte("bytes" + x)
 	if got := StripTagsDeep(raw).([]byte); &got[0] != &raw[0] {
-		t.Errorf("a byte slice was copied, want it back unchanged")
+		t.Errorf("StripTagsDeep([]byte) returned a copy, want original slice")
 	}
 	text := "pointer" + x
 	if got := StripTagsDeep(&text).(*string); got != &text || *got != "pointer"+x {
-		t.Errorf("a string pointer comes back as %v, want it unchanged", got)
+		t.Errorf("StripTagsDeep(*string) = %v, want original pointer", got)
 	}
 
 	for range 20 {
 		collided := StripTagsDeep(map[string]any{"a" + x: 1, "a": 2, "b": 3}).(map[string]any)
 		if !reflect.DeepEqual(collided, map[string]any{"a": 1, "b": 3}) {
-			t.Fatalf("colliding keys give %v, want the key that sorts later to win", collided)
+			t.Fatalf("colliding keys produced %v, want later key in sorted order to win", collided)
 		}
 	}
 }
 
-// TestStripTagsDeepObject checks the ordered object: keys keep their order, a key that strips onto an earlier key replaces its value
-// in the earlier place, and nested objects and lists are stripped too.
+// Verify StripTagsDeep on *jsonx.Object: preserve key order, handle key collisions, and recurse into nested values.
 func TestStripTagsDeepObject(t *testing.T) {
 	x := "\U000E0041"
 	inner := jsonx.NewObject("v"+x, "w"+x)
 	in := jsonx.NewObject("b", 1, "a"+x, 2, "a", 3, "c"+x, []any{inner, "z" + x}, "d", nil)
 	got, ok := StripTagsDeep(in).(*jsonx.Object)
 	if !ok {
-		t.Fatalf("an object strips to %T", StripTagsDeep(in))
+		t.Fatalf("StripTagsDeep(*jsonx.Object) returned %T", StripTagsDeep(in))
 	}
 	if keys := got.Keys(); !reflect.DeepEqual(keys, []string{"b", "a", "c", "d"}) {
 		t.Fatalf("keys are %q, want b, a, c, d", keys)
@@ -284,16 +276,15 @@ func TestStripTagsDeepObject(t *testing.T) {
 		t.Fatalf("nested values are %v and %v", nested.Keys(), list)
 	}
 	if !reflect.DeepEqual(in.Keys(), []string{"b", "a" + x, "a", "c" + x, "d"}) || inner.Value("v"+x) != "w"+x {
-		t.Fatalf("deep strip changed its source: %v", in.Keys())
+		t.Fatalf("StripTagsDeep mutated source object: %v", in.Keys())
 	}
 	var empty *jsonx.Object
 	if got := StripTagsDeep(empty); got != any(empty) {
-		t.Fatalf("a nil object comes back as %#v", got)
+		t.Fatalf("StripTagsDeep(nil *jsonx.Object) = %#v", got)
 	}
 }
 
-// TestStripTagsDeepCycles checks that a map, slice or object that contains itself is copied into the same cycle instead of being
-// walked forever, and that a value reached twice is copied once.
+// Verify that StripTagsDeep preserves cyclic references and shared containers without infinite recursion.
 func TestStripTagsDeepCycles(t *testing.T) {
 	x := "\U000E0041"
 	looped := map[string]any{"name" + x: "loop" + x}
@@ -301,7 +292,7 @@ func TestStripTagsDeepCycles(t *testing.T) {
 	out := StripTagsDeep(looped).(map[string]any)
 	self, ok := out["self"].(map[string]any)
 	if !ok || reflect.ValueOf(self).Pointer() != reflect.ValueOf(out).Pointer() || out["name"] != "loop" {
-		t.Fatalf("a map in a cycle copies to a name %v and a self link %t", out["name"], ok)
+		t.Fatalf("cyclic map gave name=%v self=%t", out["name"], ok)
 	}
 
 	circle := []any{"item" + x, nil}
@@ -309,20 +300,20 @@ func TestStripTagsDeepCycles(t *testing.T) {
 	copied := StripTagsDeep(circle).([]any)
 	back, ok := copied[1].([]any)
 	if !ok || &back[0] != &copied[0] || copied[0] != "item" {
-		t.Fatalf("a slice in a cycle copies to %v", copied[0])
+		t.Fatalf("cyclic slice gave element %v", copied[0])
 	}
 
 	ring := jsonx.NewObject("k"+x, "v"+x)
 	ring.Set("self", ring)
 	object := StripTagsDeep(ring).(*jsonx.Object)
 	if object.Value("self") != object || object.Value("k") != "v" {
-		t.Fatalf("an object in a cycle copies to %v", object.Keys())
+		t.Fatalf("cyclic object gave keys %v", object.Keys())
 	}
 
 	shared := []string{"shared" + x}
 	pair := StripTagsDeep([]any{shared, shared}).([]any)
 	first, second := pair[0].([]string), pair[1].([]string)
 	if &first[0] != &second[0] || first[0] != "shared" {
-		t.Fatalf("a slice reached twice copies to %q and %q", first, second)
+		t.Fatalf("shared slice copied to %q and %q, want shared backing array", first, second)
 	}
 }

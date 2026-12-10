@@ -23,33 +23,33 @@ import (
 )
 
 const (
-	// Value of terminal.backend that picks the backend
+	// Backend identifier for terminal.backend.
 	name = "singularity"
-	// Where to get Apptainer
+	// Apptainer installation documentation URL.
 	installURL = "https://apptainer.org/docs/admin/main/installation.html"
-	// Where an instance sees the profile folder: one any user reaches, as instances run as the user
+	// Container mount path for the profile directory, accessible by any invoking user.
 	home = "/opt/icebath"
 )
 
-// The Singularity backend, and what it keeps across its instances
+// registrant implements the Singularity/Apptainer terminal backend.
 type registrant struct {
-	// Host whose environment of a profile the program runs in
+	// Host terminal providing the profile environment.
 	host *terminal.Terminal
-	// Skills whose folders and needs an instance is handed
+	// Skill registry providing mounts and dependencies.
 	skills *skills.Registry
 
 	mu sync.Mutex
-	// Scratch folders instances of this run used, swept as icebath stops
+	// Scratch directories used in this run, cleaned up on exit.
 	scratches []string
-	// Last verdict on the scratch folder's size, and when it was taken
+	// Cached scratch disk usage check result.
 	usage struct {
 		stamp time.Time
 		set   bool
 		over  bool
 	}
-	// Held while a .sif image is built
+	// Serializes .sif image builds.
 	building sync.Mutex
-	// What `--version` of the program last came to for the page of the place, by what it asked
+	// Cached --version probe results for doctor checks.
 	versions *terminal.Probes[told]
 }
 
@@ -58,7 +58,7 @@ func Register(registry *terminal.Registry, skillset *skills.Registry) {
 	registry.Register(&registrant{host: host, skills: skillset, versions: terminal.NewProbes[told](host)})
 }
 
-// What one run of `--version` came to: what it printed and how it ended, or why it did not run
+// told stores the captured output or error from running --version.
 type told struct {
 	captured *terminal.Captured
 	err      error
@@ -68,7 +68,7 @@ func (r *registrant) Backends() []terminal.Backend {
 	return []terminal.Backend{{
 		Name:      name,
 		Title:     "Singularity/Apptainer",
-		About:     "A rootless Apptainer container, as on shared clusters",
+		About:     "A rootless Apptainer container for shared clusters",
 		Where:     "a Singularity container (Linux)",
 		Remote:    true,
 		Container: true,
@@ -84,13 +84,13 @@ func (r *registrant) Backends() []terminal.Backend {
 	}}
 }
 
-// Apptainer or Singularity program of a profile and the environment it runs in, the profile's own, whose variables its settings read
+// apptainer pairs the resolved binary path with the profile environment.
 type apptainer struct {
 	exe string
 	env map[string]string
 }
 
-// The apptainer or singularity program on the PATH of the profile's environment, apptainer first. Exe empty when neither is installed
+// program locates apptainer or singularity on the profile PATH (preferring apptainer).
 func (r *registrant) program(cfg *config.Config) apptainer {
 	env := r.host.ChildEnv(cfg, nil)
 	for _, candidate := range []string{"apptainer", "singularity"} {
@@ -101,18 +101,17 @@ func (r *registrant) program(cfg *config.Config) apptainer {
 	return apptainer{env: env}
 }
 
-// Runs the program with the arguments to its end in the profile's environment, its output captured
+// capture executes the binary with args in the profile environment and returns captured output.
 func (a apptainer) capture(ctx context.Context, timeout time.Duration, args ...string) (*terminal.Captured, error) {
 	return terminal.Capture(ctx, append([]string{a.exe}, args...), timeout, proc.Environ(a.env))
 }
 
-// Whether the profile's commands run in Singularity, which its checks are logged for. Listing the backends checks the others too
+// selected reports whether Singularity is the active terminal backend in cfg.
 func selected(cfg *config.Config) bool {
 	return cfg != nil && strings.EqualFold(strings.TrimSpace(cfg.GetString(terminalconfig.Backend)), name)
 }
 
-// Why the backend can't run: no program, or one that fails to tell its version. Logged when it is the backend in use, as a listing of
-// every backend checks it too
+// check verifies that apptainer or singularity is installed and responds to --version.
 func (r *registrant) check(cfg *config.Config) error {
 	found := r.program(cfg)
 	if found.exe == "" {
@@ -121,7 +120,7 @@ func (r *registrant) check(cfg *config.Config) error {
 	return broken(cfg, found.exe, found.version(context.Background()))
 }
 
-// Refusal of a computer with neither program, logged when it is the backend in use
+// notInstalled logs and returns a MissingError when neither apptainer nor singularity is available.
 func notInstalled(cfg *config.Config) error {
 	if selected(cfg) {
 		log.Error().
@@ -130,25 +129,25 @@ func notInstalled(cfg *config.Config) error {
 	return &terminal.MissingError{Reason: "Neither apptainer nor singularity is on your PATH. Install Apptainer from " + installURL + "."}
 }
 
-// Runs `--version` of the program, waited for five seconds
+// version runs --version with a 5-second timeout.
 func (a apptainer) version(ctx context.Context) told {
 	captured, err := a.capture(ctx, 5*time.Second, "--version")
 	return told{captured: captured, err: err}
 }
 
-// What `--version` of the program says for the page of the place, an answer a few seconds old taken where recent allows
+// version queries --version via the probe cache, reusing recent results when allowed.
 func (r *registrant) version(found apptainer, recent bool) told {
 	return r.versions.Ask(terminal.ProbeKey([]string{found.exe, "--version"}, found.env), recent, func(ctx context.Context) told {
 		return found.version(ctx)
 	})
 }
 
-// Why the program at exe looks broken from what its `--version` came to, logged when it is the backend in use. nil when it answered
+// broken returns an error if the --version probe timed out, failed to start, or exited non-zero.
 func broken(cfg *config.Config, exe string, run told) error {
 	why := ""
 	switch {
 	case errors.Is(run.err, terminal.ErrTimedOut):
-		why = "did not answer within 5 seconds"
+		why = "timed out after 5 seconds"
 	case run.err != nil:
 		why = "could not run: " + strings.TrimRight(run.err.Error(), ".")
 	case run.captured.Code != 0:
@@ -165,20 +164,20 @@ func broken(cfg *config.Config, exe string, run told) error {
 	return errors.New(text)
 }
 
-// The program of the profile when it answers, otherwise why it can't be used
+// available verifies that apptainer or singularity is on PATH and responds to version.
 func (r *registrant) available(ctx context.Context, cfg *config.Config) (apptainer, error) {
 	found := r.program(cfg)
 	exe := found.exe
 	if exe == "" {
 		return apptainer{}, &terminal.MissingError{Reason: "Neither apptainer nor singularity is on your PATH. Install Apptainer from " + installURL +
-			", or Singularity, so its program is on your PATH."}
+			" or ensure Singularity is on your PATH."}
 	}
 	captured, err := found.capture(ctx, 10*time.Second, "version")
 	switch {
 	case errors.Is(err, terminal.ErrTimedOut):
-		return apptainer{}, fmt.Errorf("`%s version` did not answer within 10 seconds.", filepath.Base(exe))
+		return apptainer{}, fmt.Errorf("`%s version` timed out after 10 seconds.", filepath.Base(exe))
 	case errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist):
-		return apptainer{}, fmt.Errorf("The %s program could not be run.", filepath.Base(exe))
+		return apptainer{}, fmt.Errorf("Could not execute %s.", filepath.Base(exe))
 	case err != nil:
 		return apptainer{}, fmt.Errorf("`%s version` could not run: %w", filepath.Base(exe), err)
 	case captured.Code != 0:
@@ -188,7 +187,7 @@ func (r *registrant) available(ctx context.Context, cfg *config.Config) (apptain
 	return found, nil
 }
 
-// The program found, or where to install it. And why the backend can't run as check says it, from the same look for the program
+// doctor checks whether Apptainer or Singularity is installed and functioning.
 func (r *registrant) doctor(cfg *config.Config, _ string, recent bool) ([]terminal.Check, error) {
 	found := r.program(cfg)
 	if found.exe == "" {
@@ -199,7 +198,7 @@ func (r *registrant) doctor(cfg *config.Config, _ string, recent bool) ([]termin
 		broken(cfg, found.exe, r.version(found, recent))
 }
 
-// Finds the program and builds the .sif image instances start from
+// prepare verifies the binary and prebuilds the configured .sif sandbox image.
 func (r *registrant) prepare(ctx context.Context, cfg *config.Config, _ string, say func(line string)) error {
 	found, err := r.available(ctx, cfg)
 	if err != nil {
@@ -211,7 +210,7 @@ func (r *registrant) prepare(ctx context.Context, cfg *config.Config, _ string, 
 	if err != nil {
 		return err
 	}
-	// The image as the settings write it while it is the one they give, otherwise the .sif made of it
+	// Display the unexpanded configured image if no separate .sif file was built.
 	if image == used {
 		image = shown
 	}
@@ -219,7 +218,7 @@ func (r *registrant) prepare(ctx context.Context, cfg *config.Config, _ string, 
 	return nil
 }
 
-// Removes what instances of this run left in their scratch folders, persistent overlays included, as icebath stops
+// Sweep removes icebath scratch entries and persistent overlays created during this run.
 func (r *registrant) Sweep() {
 	r.mu.Lock()
 	scratches := r.scratches

@@ -23,7 +23,7 @@ const (
 
 type AttendRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile the terminal is on, the one its requests name when empty
+	// Target profile name; defaults to the terminal's current profile if empty.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -66,7 +66,7 @@ func (x *AttendRequest) GetProfile() string {
 	return ""
 }
 
-// What became of the profile a terminal is on
+// Profile lifecycle change event affecting the attached terminal.
 type AttendResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to Change:
@@ -138,12 +138,12 @@ type isAttendResponse_Change interface {
 }
 
 type AttendResponse_Renamed struct {
-	// It was renamed to this name, which the terminal is on from now on
+	// New profile name after a rename; the terminal switches to this name.
 	Renamed string `protobuf:"bytes,1,opt,name=renamed,proto3,oneof"`
 }
 
 type AttendResponse_Deleted struct {
-	// It was deleted, and the terminal is on the default profile from now on
+	// True if the profile was deleted; the terminal falls back to the default profile.
 	Deleted bool `protobuf:"varint,2,opt,name=deleted,proto3,oneof"`
 }
 
@@ -154,33 +154,32 @@ func (*AttendResponse_Deleted) isAttendResponse_Change() {}
 type Profile struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	// The profile the terminal that asks is on, the one the server started on for a caller that names no terminal
+	// True if this is the active profile for the requesting terminal (or server startup profile if no terminal is specified).
 	Active bool `protobuf:"varint,2,opt,name=active,proto3" json:"active,omitempty"`
-	// The profile that is always there and can't be deleted
+	// True for the permanent default profile.
 	Default bool   `protobuf:"varint,3,opt,name=default,proto3" json:"default,omitempty"`
 	Path    string `protobuf:"bytes,4,opt,name=path,proto3" json:"path,omitempty"`
-	// The profile a new terminal opens with when nothing picks one
+	// True if new terminals open this profile by default.
 	Sticky   bool   `protobuf:"varint,5,opt,name=sticky,proto3" json:"sticky,omitempty"`
 	Model    string `protobuf:"bytes,6,opt,name=model,proto3" json:"model,omitempty"`
 	Provider string `protobuf:"bytes,7,opt,name=provider,proto3" json:"provider,omitempty"`
 	Skills   int32  `protobuf:"varint,8,opt,name=skills,proto3" json:"skills,omitempty"`
 	HasEnv   bool   `protobuf:"varint,9,opt,name=has_env,json=hasEnv,proto3" json:"has_env,omitempty"`
 	HasSoul  bool   `protobuf:"varint,10,opt,name=has_soul,json=hasSoul,proto3" json:"has_soul,omitempty"`
-	// Distribution it was installed from, empty for one made here
+	// Source distribution name; empty for locally created profiles.
 	Distribution        string   `protobuf:"bytes,11,opt,name=distribution,proto3" json:"distribution,omitempty"`
 	DistributionVersion string   `protobuf:"bytes,12,opt,name=distribution_version,json=distributionVersion,proto3" json:"distribution_version,omitempty"`
 	DistributionSource  string   `protobuf:"bytes,13,opt,name=distribution_source,json=distributionSource,proto3" json:"distribution_source,omitempty"`
 	DisplayName         string   `protobuf:"bytes,16,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
 	BotTitle            string   `protobuf:"bytes,17,opt,name=bot_title,json=botTitle,proto3" json:"bot_title,omitempty"`
 	PreviousNames       []string `protobuf:"bytes,18,rep,name=previous_names,json=previousNames,proto3" json:"previous_names,omitempty"`
-	// It gets every skill that comes with icebath, not only the essential ones
+	// True if all bundled icebath skills are installed rather than only essential skills.
 	Bundled bool `protobuf:"varint,19,opt,name=bundled,proto3" json:"bundled,omitempty"`
-	// It keeps pulling what another profile imports from other agents
+	// True if imported external agent configs are continuously synced.
 	SyncImports bool `protobuf:"varint,20,opt,name=sync_imports,json=syncImports,proto3" json:"sync_imports,omitempty"`
-	// Terminals on it now, counted across every process of the settings folder, besides the one that asks
+	// Count of other active terminals attached to this profile across processes.
 	Windows int32 `protobuf:"varint,21,opt,name=windows,proto3" json:"windows,omitempty"`
-	// Why no terminal can be on it, such as a folder made by hand under a name no profile can have. Empty when one can. It can still be
-	// renamed and deleted
+	// Reason terminals cannot attach (for example, an invalid directory name), if any; the profile can still be renamed or deleted.
 	Unusable      string `protobuf:"bytes,22,opt,name=unusable,proto3" json:"unusable,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -395,7 +394,7 @@ func (*ListRequest) Descriptor() ([]byte, []int) {
 type ListResponse struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Profiles []*Profile             `protobuf:"bytes,1,rep,name=profiles,proto3" json:"profiles,omitempty"`
-	// Profile the terminal that asks is on, the one the server started on for a caller that names no terminal
+	// Active profile name for the requesting terminal (or server startup profile if no terminal is specified).
 	Active        string `protobuf:"bytes,2,opt,name=active,proto3" json:"active,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -536,18 +535,17 @@ func (x *ShowResponse) GetProfile() *Profile {
 type CreateRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	// Profile whose settings the new one starts with, the terminal's when clone is set and this is empty
+	// Source profile to clone settings from; defaults to the terminal's profile when clone is true and empty.
 	From  string `protobuf:"bytes,2,opt,name=from,proto3" json:"from,omitempty"`
 	Clone bool   `protobuf:"varint,3,opt,name=clone,proto3" json:"clone,omitempty"`
-	// Copies every file of the source but its history
+	// Copy all files from the source profile except session history.
 	All bool `protobuf:"varint,4,opt,name=all,proto3" json:"all,omitempty"`
-	// Copies the messaging channels of the source too
+	// Copy messaging channel configurations from the source profile.
 	Channels    bool   `protobuf:"varint,5,opt,name=channels,proto3" json:"channels,omitempty"`
 	SyncImports bool   `protobuf:"varint,6,opt,name=sync_imports,json=syncImports,proto3" json:"sync_imports,omitempty"`
 	NoSkills    bool   `protobuf:"varint,7,opt,name=no_skills,json=noSkills,proto3" json:"no_skills,omitempty"`
 	Soul        string `protobuf:"bytes,9,opt,name=soul,proto3" json:"soul,omitempty"`
-	// no_credentials skips copying keys, sign-ins and the model: from the terminal's profile for a new profile, or from the source for a
-	// copy.
+	// Skip copying API keys, sign-ins, and model settings from the source or terminal profile.
 	NoCredentials bool   `protobuf:"varint,10,opt,name=no_credentials,json=noCredentials,proto3" json:"no_credentials,omitempty"`
 	Model         string `protobuf:"bytes,11,opt,name=model,proto3" json:"model,omitempty"`
 	Provider      string `protobuf:"bytes,12,opt,name=provider,proto3" json:"provider,omitempty"`
@@ -666,17 +664,17 @@ type CreateResponse struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile *Profile               `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Path    string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
-	// Profile it was cloned from, or took keys from
+	// Source profile used for cloning or credential seeding.
 	Source string `protobuf:"bytes,3,opt,name=source,proto3" json:"source,omitempty"`
-	// What each feature did for it
+	// Per-feature setup notes.
 	Notes []string `protobuf:"bytes,4,rep,name=notes,proto3" json:"notes,omitempty"`
-	// Steps that failed, the profile made all the same
+	// Non-fatal warnings from steps that failed during creation.
 	Warnings []string `protobuf:"bytes,5,rep,name=warnings,proto3" json:"warnings,omitempty"`
-	// Keys of the terminal's profile were copied into its .env
+	// True if API keys were copied from the terminal's profile into .env.
 	Keys bool `protobuf:"varint,6,opt,name=keys,proto3" json:"keys,omitempty"`
-	// What features put into it, said before its alias
+	// Feature data seeded into the profile.
 	Seeded []string `protobuf:"bytes,7,rep,name=seeded,proto3" json:"seeded,omitempty"`
-	// Profile the request came from, whose keys, accounts and model a fresh profile takes
+	// Originating profile that supplied keys, accounts, and model settings for a fresh profile.
 	Launch        string `protobuf:"bytes,8,opt,name=launch,proto3" json:"launch,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -771,7 +769,7 @@ func (x *CreateResponse) GetLaunch() string {
 type DeleteRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	// Deletes it while other terminals work on it, which move to the default profile. Refused without it while any does
+	// Force deletion while other terminals are attached, moving them to the default profile.
 	Others        bool `protobuf:"varint,2,opt,name=others,proto3" json:"others,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -824,13 +822,13 @@ func (x *DeleteRequest) GetOthers() bool {
 type DeleteResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Path  string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
-	// What the delete did besides deleting, each a sentence
+	// Cleanup actions performed alongside deletion.
 	Done []string `protobuf:"bytes,2,rep,name=done,proto3" json:"done,omitempty"`
-	// What failed, each a sentence, the profile deleted all the same. Every terminal tries it again
+	// Cleanup steps that failed after deletion; remaining terminals will retry.
 	Failed []string `protobuf:"bytes,3,rep,name=failed,proto3" json:"failed,omitempty"`
-	// Why the folder would not go, the rest done all the same
+	// Error preventing directory removal after other cleanup succeeded.
 	Failure string `protobuf:"bytes,5,opt,name=failure,proto3" json:"failure,omitempty"`
-	// Other terminals are on it, so nothing changed: asked again with others, the delete goes ahead
+	// Number of other attached terminals blocking deletion unless others is true.
 	Windows       int32 `protobuf:"varint,6,opt,name=windows,proto3" json:"windows,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -905,7 +903,7 @@ type RenameRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Old   string                 `protobuf:"bytes,1,opt,name=old,proto3" json:"old,omitempty"`
 	New   string                 `protobuf:"bytes,2,opt,name=new,proto3" json:"new,omitempty"`
-	// Renames it while other terminals work on it, which follow it to the new name. Refused without it while any does
+	// Force rename while other terminals are attached, migrating them to the new name.
 	Others        bool `protobuf:"varint,3,opt,name=others,proto3" json:"others,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -965,13 +963,13 @@ func (x *RenameRequest) GetOthers() bool {
 type RenameResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Path  string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
-	// Name the profile has now, or the name the default profile shows
+	// Effective profile name, or display name for the default profile.
 	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	// What the rename did besides renaming, each a sentence
+	// Side-effect actions performed alongside the rename.
 	Done []string `protobuf:"bytes,3,rep,name=done,proto3" json:"done,omitempty"`
-	// What failed, each a sentence, the profile renamed all the same. Every terminal tries it again
+	// Side-effect steps that failed after renaming; remaining terminals will retry.
 	Failed []string `protobuf:"bytes,4,rep,name=failed,proto3" json:"failed,omitempty"`
-	// Other terminals are on it, so nothing changed: asked again with others, the rename goes ahead
+	// Number of other attached terminals blocking the rename unless others is true.
 	Windows       int32 `protobuf:"varint,6,opt,name=windows,proto3" json:"windows,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1044,7 +1042,7 @@ func (x *RenameResponse) GetWindows() int32 {
 
 type ExportRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile to export, the terminal's when empty
+	// Profile to export; defaults to the terminal's profile if empty.
 	Name          string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1090,7 +1088,7 @@ func (x *ExportRequest) GetName() string {
 type ExportResponse struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Archive []byte                 `protobuf:"bytes,1,opt,name=archive,proto3" json:"archive,omitempty"`
-	// Name the archive takes when no output is given
+	// Default filename for the archive.
 	FileName      string `protobuf:"bytes,2,opt,name=file_name,json=fileName,proto3" json:"file_name,omitempty"`
 	Name          string `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1151,7 +1149,7 @@ func (x *ExportResponse) GetName() string {
 type ImportRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Archive []byte                 `protobuf:"bytes,1,opt,name=archive,proto3" json:"archive,omitempty"`
-	// Name of the new profile, the archive's top folder when empty
+	// Target profile name; defaults to the archive root directory name if empty.
 	Name          string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1258,9 +1256,9 @@ type Requirement struct {
 	Name        string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Description string                 `protobuf:"bytes,2,opt,name=description,proto3" json:"description,omitempty"`
 	Required    bool                   `protobuf:"varint,3,opt,name=required,proto3" json:"required,omitempty"`
-	// Default the manifest gives, as YAML
+	// Default value as YAML.
 	Default string `protobuf:"bytes,4,opt,name=default,proto3" json:"default,omitempty"`
-	// The environment or the profile's .env sets it
+	// True if satisfied by the process environment or profile .env.
 	Set           bool `protobuf:"varint,5,opt,name=set,proto3" json:"set,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1452,9 +1450,9 @@ type Plan struct {
 	Manifest   *Manifest              `protobuf:"bytes,1,opt,name=manifest,proto3" json:"manifest,omitempty"`
 	Provenance string                 `protobuf:"bytes,2,opt,name=provenance,proto3" json:"provenance,omitempty"`
 	Target     string                 `protobuf:"bytes,3,opt,name=target,proto3" json:"target,omitempty"`
-	// The profile is there already
+	// True if the target profile already exists.
 	Existing bool `protobuf:"varint,4,opt,name=existing,proto3" json:"existing,omitempty"`
-	// The profile there is a distribution itself
+	// True if the existing profile was installed from a distribution.
 	Distribution    bool `protobuf:"varint,5,opt,name=distribution,proto3" json:"distribution,omitempty"`
 	PreservesConfig bool `protobuf:"varint,6,opt,name=preserves_config,json=preservesConfig,proto3" json:"preserves_config,omitempty"`
 	HasCron         bool `protobuf:"varint,7,opt,name=has_cron,json=hasCron,proto3" json:"has_cron,omitempty"`
@@ -1883,7 +1881,7 @@ func (x *InfoRequest) GetName() string {
 
 type InfoResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Whether the profile is a distribution
+	// True if the profile has an installed distribution manifest.
 	Found         bool      `protobuf:"varint,1,opt,name=found,proto3" json:"found,omitempty"`
 	Manifest      *Manifest `protobuf:"bytes,2,opt,name=manifest,proto3" json:"manifest,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1988,7 +1986,7 @@ func (x *BundledRequest) GetOn() bool {
 
 type BundledResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What changed, as a sentence
+	// Summary of the configuration change.
 	Note          string `protobuf:"bytes,1,opt,name=note,proto3" json:"note,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2217,7 +2215,7 @@ func (x *SwitchResponse) GetProfile() *Profile {
 
 type SetOpeningRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile a new terminal opens with, the default one for empty
+	// Profile name for new terminals; empty resets to the default profile.
 	Name          string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

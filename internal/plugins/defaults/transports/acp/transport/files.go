@@ -17,20 +17,19 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Most bytes of a file a program is handed or may write through icebath
+// fileLimit caps the size of files read or written via ACP.
 const fileLimit = 8 << 20
 
-// The file a program names, as it is on this computer once every link in the path is followed. A program reads and writes only inside
-// the folder its session works in, by full paths
+// within resolves symlinks in named and verifies that the target stays inside the session directory dir.
 func within(named, dir string) (string, error) {
 	if strings.TrimSpace(named) == "" || !filepath.IsAbs(filepath.Clean(named)) {
-		return "", acp.InvalidParams("The path of a file must be a full path.")
+		return "", acp.InvalidParams("File path must be absolute.")
 	}
 	root, err := filepath.EvalSymlinks(dir)
 	if err != nil {
-		return "", acp.InternalError("The folder of the session can't be read: " + err.Error())
+		return "", acp.InternalError("Failed to resolve session directory: " + err.Error())
 	}
-	// A file to be written need not be there yet, so the folders above it are what is followed
+	// Target files may not exist yet, so resolve the deepest existing ancestor directory.
 	path, rest := filepath.Clean(named), ""
 	for {
 		resolved, err := filepath.EvalSymlinks(path)
@@ -39,23 +38,22 @@ func within(named, dir string) (string, error) {
 			break
 		}
 		if !errors.Is(err, fs.ErrNotExist) || path == filepath.Dir(path) {
-			return "", acp.InvalidParams("The path can't be read: " + err.Error())
+			return "", acp.InvalidParams("Failed to resolve path: " + err.Error())
 		}
 		path, rest = filepath.Dir(path), filepath.Join(filepath.Base(path), rest)
 	}
 	if inside, err := filepath.Rel(root, path); err != nil || inside == ".." || strings.HasPrefix(inside, ".."+string(filepath.Separator)) {
-		return "", acp.InvalidParams("The path " + path + " is outside the folder of the session, " + root + ".")
+		return "", acp.InvalidParams("Path " + path + " is outside the session directory " + root + ".")
 	}
 	return path, nil
 }
 
-// Folders of icebath's own as this computer has them, whose files hold its keys
+// ownFolders returns the resolved icebath profile and config directories that store credentials.
 func ownFolders(cfg *config.Config) []string {
 	return []string{fsx.Resolved(cfg.ProfileDir(cfg.Profile())), fsx.Resolved(cfg.Dir())}
 }
 
-// Text of a file a program reads, as the model reads it through the file tools: what the vault filled for the profile taken out, and the
-// secrets masked where the profile hides them, always in a file of icebath's own that holds them
+// masked strips resolved vault values and redacts secrets when configured or when reading icebath's own files.
 func masked(cfg *config.Config, path, text string) string {
 	text = redact.Filled(cfg.Profile(), text)
 	folders := ownFolders(cfg)
@@ -67,8 +65,7 @@ func masked(cfg *config.Config, path, text string) string {
 	return redact.File(text, secret)
 }
 
-// Hands a program the text of a file of the session's folder, from a line on and for so many lines when it says so, its secrets masked
-// as the model's reads mask them. A file that is not there reads as nothing
+// readFile reads a text file within dir (returning empty content if missing) and applies secret masking.
 func readFile(cfg *config.Config, toolset *tools.Registry, dir string, request acp.ReadTextFileRequest) (*acp.ReadTextFileResponse, error) {
 	path, err := within(request.Path, dir)
 	if err != nil {
@@ -86,16 +83,16 @@ func readFile(cfg *config.Config, toolset *tools.Registry, dir string, request a
 	case err != nil:
 		return nil, acp.InternalError(err.Error())
 	case info.IsDir():
-		return nil, acp.InvalidParams(path + " is a folder.")
+		return nil, acp.InvalidParams(path + " is a directory.")
 	case info.Size() > fileLimit:
-		return nil, acp.InvalidParams(path + " is too large to hand over whole.")
+		return nil, acp.InvalidParams(path + " exceeds the file size limit.")
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, acp.InternalError(err.Error())
 	}
 	if !utf8.Valid(data) {
-		return nil, acp.InvalidParams(path + " holds no text.")
+		return nil, acp.InvalidParams(path + " is not valid UTF-8 text.")
 	}
 	text := strings.ReplaceAll(strings.ReplaceAll(strings.TrimPrefix(string(data), string(rune(0xFEFF))), "\r\n", "\n"), "\r", "\n")
 	if request.Line != nil && *request.Line > 1 || request.Limit != nil && *request.Limit > 0 {
@@ -113,15 +110,14 @@ func readFile(cfg *config.Config, toolset *tools.Registry, dir string, request a
 	return &acp.ReadTextFileResponse{Content: masked(cfg, path, text)}, nil
 }
 
-// Writes the text a program hands over into a file of the session's folder, making the folders above it. A file that is there keeps
-// the line ends of Windows and the mark of its encoding where it had them, which what the program read of it left out
+// writeFile writes text to a file within dir, creating parent directories and preserving any existing CRLF line endings or UTF-8 BOM.
 func writeFile(cfg *config.Config, toolset *tools.Registry, dir string, request acp.WriteTextFileRequest) error {
 	path, err := within(request.Path, dir)
 	if err != nil {
 		return err
 	}
 	if len(request.Content) > fileLimit {
-		return acp.InvalidParams("The text is too large to write at once.")
+		return acp.InvalidParams("Content exceeds the file size limit.")
 	}
 	if toolset != nil {
 		if refusal := toolset.Unwritable(cfg, path); refusal != "" {
@@ -131,7 +127,7 @@ func writeFile(cfg *config.Config, toolset *tools.Registry, dir string, request 
 	content, mode := request.Content, fs.FileMode(0o644)
 	if info, err := os.Stat(path); err == nil {
 		if info.IsDir() {
-			return acp.InvalidParams(path + " is a folder.")
+			return acp.InvalidParams(path + " is a directory.")
 		}
 		mode = info.Mode().Perm()
 		if info.Size() <= fileLimit {

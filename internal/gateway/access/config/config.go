@@ -6,168 +6,165 @@ import (
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 )
 
-// Settings of who may write to a profile's chat apps that every app shares
+// Shared chat app access settings across all apps.
 const (
 	Key = gatewayconfig.Key + ".access"
-	// People every chat app lets in, each by an id, a handle, a phone number or an email address of theirs on any app
+	// AllowedUsers lists user IDs, handles, phone numbers, or emails allowed on all chat apps.
 	AllowedUsers = Key + ".allowed_users"
-	// Anyone may write to every chat app
+	// AllowAll permits anyone to message all chat apps.
 	AllowAll = Key + ".allow_all_users"
-	// People no chat app answers, whatever else lets them in
+	// BlockedUsers lists users blocked on all chat apps regardless of other rules.
 	BlockedUsers = Key + ".blocked_users"
-	// What someone not let in gets for writing directly: Pair, Ignore or Decline
+	// Strangers configures how direct messages from unknown users are handled: Pair, Ignore, or Decline.
 	Strangers = Key + ".unauthorized_dm_behavior"
-	// What a stranger who is declined is told, the usual words when it holds none
+	// DeclineMessage overrides the default reply sent when declining unknown users.
 	DeclineMessage = Key + ".unauthorized_dm_decline_message"
-	// The user is told in icebath when a stranger writes
+	// Notify enables in-app notifications when an unknown user sends a message.
 	Notify = Key + ".notify_strangers"
-	// People who may approve, deny and revoke others from a direct chat of a chat app, each the name of an app, a colon and an id there
+	// Admins lists approvers formatted as app:user_id who can manage access via direct chat.
 	Admins = Key + ".admins"
-	// How long a pairing code is good for
+	// CodeLifetime sets how long a pairing code remains valid.
 	CodeLifetime = Key + ".pairing_code_lifetime"
-	// Least time between two pairing codes of one sender
+	// CodeInterval sets the minimum cooldown between pairing codes for a single sender.
 	CodeInterval = Key + ".pairing_interval"
-	// Most pairing codes of one app that wait at a time
+	// MaxPending limits concurrent pending pairing codes per chat app.
 	MaxPending = Key + ".pairing_max_pending"
-	// Wrong codes typed in a row before no code is taken for a while, and how long that while is
+	// MaxFailures and Lockout limit consecutive invalid pairing code attempts before locking out.
 	MaxFailures = Key + ".pairing_max_failures"
 	Lockout     = Key + ".pairing_lockout"
-	// Bots that keep answering each other in one chat are left unanswered for a while
+	// BotLoopGuard temporarily pauses replies when bots repeatedly trigger one another.
 	BotLoopGuard = Key + ".bot_loop_guard"
-	// Messages of bots one chat may bring within the window before the guard trips, and how long the chat is then left alone
+	// BotLoopEvents, BotLoopWindow, and BotLoopCooldown configure bot-loop detection and pause duration.
 	BotLoopEvents   = Key + ".bot_loop_max_events"
 	BotLoopWindow   = Key + ".bot_loop_window"
 	BotLoopCooldown = Key + ".bot_loop_cooldown"
 )
 
-// Names of the settings of who may write to one chat app, each kept under the app's own section
+// Per-app access setting keys stored under each chat app's configuration section.
 const (
-	// People the app lets in, a star for everyone
+	// AllowFrom lists allowed user IDs for the app, or * to allow everyone.
 	AllowFrom = "allow_from"
-	// Anyone may write to the app
+	// AllowEveryone accepts messages from any user on the app.
 	AllowEveryone = "allow_all_users"
-	// People the app never answers
+	// BlockFrom lists users blocked on the app.
 	BlockFrom = "block_from"
-	// Who may write in direct chats: Auto, Pairing, Allowlist, Open or Disabled
+	// DirectPolicy sets direct message access policy: Auto, Pairing, Allowlist, Open, or Disabled.
 	DirectPolicy = "dm_policy"
-	// What a stranger gets on this app, the shared choice when it holds none
+	// AppStrangers overrides Strangers for this app when set.
 	AppStrangers = "unauthorized_dm_behavior"
-	// Who may write in chats of several people: Allowlist, Open or Disabled
+	// GroupPolicy sets group chat access policy: Allowlist, Open, or Disabled.
 	GroupPolicy = "group_policy"
-	// People let in in chats of several people besides those let in everywhere
+	// GroupAllowFrom lists additional users allowed in group chats.
 	GroupAllowFrom = "group_allow_from"
-	// Chats of several people where everyone may write
+	// OpenChats lists group chats where any member can message the bot.
 	OpenChats = "group_allowed_chats"
-	// The only chats of several people answered in, every chat when it holds none
+	// AllowedChats restricts replies to the listed group chats when non-empty.
 	AllowedChats = "allowed_chats"
-	// Chats never read
+	// IgnoredChats lists chats where all messages are ignored.
 	IgnoredChats = "ignored_chats"
-	// The only topics answered in and the topics never read, each a topic or a chat and a topic with a colon between
+	// AllowedTopics and IgnoredTopics filter topics by topic ID or chat:topic.
 	AllowedTopics = "allowed_topics"
 	IgnoredTopics = "ignored_topics"
-	// Rules of single chats, by the id of each
+	// ChatRules stores per-chat rule overrides keyed by chat ID.
 	ChatRules = "chats"
-	// Messages in chats of several people are answered only when they name the bot
+	// RequireMention requires mentioning the bot before replying in group chats.
 	RequireMention = "require_mention"
-	// Chats and topics answered without being named, and chats that always need it
+	// FreeChats, FreeTopics, and MentionChats override RequireMention for specific chats or topics.
 	FreeChats    = "free_response_chats"
 	FreeTopics   = "free_response_topics"
 	MentionChats = "require_mention_chats"
-	// A thread the bot already takes part in still needs the bot named
+	// ThreadMention requires mentions even in threads where the bot already participates.
 	ThreadMention = "thread_require_mention"
-	// Patterns of text that count as naming the bot
+	// MentionWords defines custom text patterns treated as bot mentions.
 	MentionWords = "mention_patterns"
-	// A message that names the bot is answered in chats outside the allowed ones too
+	// Guests allows replies to mentions even in chats outside the allowlist.
 	Guests = "guest_mode"
-	// A message that names other bots and not this one is left to them
+	// ExclusiveMentions ignores messages that mention other bots without mentioning this bot.
 	ExclusiveMentions = "exclusive_bot_mentions"
-	// Which messages of other bots are answered: None, Mentions or All
+	// AllowBots controls handling of other bots' messages: None, Mentions, or All.
 	AllowBots = "allow_bots"
-	// Roles whose holders are let in
+	// AllowedRoles lists chat roles granted access.
 	AllowedRoles = "allowed_roles"
-	// People who may run every command in direct chats and in chats of several people, and the commands everyone else may run there
-	// besides /help and /whoami. While a list of people names nobody, everyone let in may run every command there
+	// CommandAdmins, UserCommands, GroupCommandAdmins, and GroupUserCommands restrict slash commands
+	// beyond /help and /whoami. When an admin list is empty, all allowed users can run every command.
 	CommandAdmins      = "allow_admin_from"
 	UserCommands       = "user_allowed_commands"
 	GroupCommandAdmins = "group_allow_admin_from"
 	GroupUserCommands  = "group_user_allowed_commands"
 )
 
-// Fields of the rules of one chat
+// Per-chat rule fields.
 const (
-	// Who may write in the chat: the app's own settings when it holds none, otherwise Open, Allowlist, Disabled or Approvers
+	// RulePolicy overrides the chat access policy: Open, Allowlist, Disabled, or Approvers.
 	RulePolicy = "policy"
-	// People let in in the chat besides those let in everywhere
+	// RuleAllowFrom adds allowed users for this chat.
 	RuleAllowFrom = "allow_from"
-	// People the bot never answers in the chat
+	// RuleBlockFrom blocks specific users in this chat.
 	RuleBlockFrom = "block_from"
-	// Whether the chat needs the bot named: the app's own rule when it holds none, otherwise Always or Never
+	// RuleMention overrides mention requirements for this chat: Always or Never.
 	RuleMention = "mention"
-	// What the agent is told in the chat on top of what every session is told
+	// RuleInstructions appends chat-specific system instructions.
 	RuleInstructions = "instructions"
-	// Skills the sessions of the chat load
+	// RuleSkills specifies skills loaded for sessions in this chat.
 	RuleSkills = "skills"
-	// The provider and the model that answer in the chat, in place of those of new sessions
+	// RuleProvider and RuleModel override the default provider and model for this chat.
 	RuleProvider = "provider"
 	RuleModel    = "model"
-	// Whether the agent may leave a message of the chat without a reply: May or MayNot, otherwise as the rules of every chat say
+	// RuleSilence sets whether the agent can skip replying in this chat: May or MayNot.
 	RuleSilence = "silence"
-	// RuleWritable lists the folders the chat's sessions change without asking, besides the session's folder.
+	// RuleWritable lists additional folders that sessions in this chat can modify without approval.
 	RuleWritable = "writable"
 )
 
-// Who may write in direct chats
+// Direct chat access policies.
 const (
-	// Strangers get a pairing code until people are listed, and are ignored once some are
+	// Auto issues pairing codes until users are allowlisted, then ignores unknown users.
 	Auto = "auto"
-	// Strangers get a pairing code the user approves
+	// Pairing issues pairing codes for manual approval.
 	Pairing = "pairing"
-	// Only people listed or approved
+	// Allowlist allows only listed or approved users.
 	Allowlist = "allowlist"
-	// Anyone
+	// Open allows anyone.
 	Open = "open"
-	// Nobody
+	// Disabled rejects all direct messages.
 	Disabled = "disabled"
 )
 
-// Who may write in one chat whose rule lets in the approvers of the profile alone
+// Approvers restricts a chat rule to profile approvers only.
 const Approvers = "approvers"
 
-// What a stranger gets for writing directly
+// Unknown direct-message behaviors.
 const (
 	Pair    = "pair"
 	Ignore  = "ignore"
 	Decline = "decline"
 )
 
-// Which messages of other bots are answered
+// Bot message handling modes.
 const (
 	BotsNone     = "none"
 	BotsMentions = "mentions"
 	BotsAll      = "all"
 )
 
-// Whether one chat needs the bot named
+// Per-chat mention requirements.
 const (
 	Always = "always"
 	Never  = "never"
 )
 
-// Whether the agent may leave a message of one chat without a reply
+// Per-chat silent-reply policies.
 const (
 	May    = "allow"
 	MayNot = "deny"
-	// Unnamed lets a message without the bot's name go unanswered.
+	// Unnamed skips messages that do not mention the bot.
 	Unnamed = "unnamed"
 )
 
 // DefaultDecline is the default decline message.
 const DefaultDecline = "Sorry, I only reply to approved users."
 
-// Defaults of the settings, which the engine falls back to for a value that is no number: how long a pairing code is good for, the
-// least time between two codes of one sender, the codes of one app that may wait, the wrong codes in a row before none is taken and for
-// how long none is, then the messages of bots one chat may bring within the window and how long the chat is left alone once it brought
-// more
+// Default pairing and bot-loop protection thresholds used when configured values are invalid.
 const (
 	DefaultLifetime     = time.Hour
 	DefaultInterval     = 10 * time.Minute
@@ -179,7 +176,7 @@ const (
 	DefaultLoopCooldown = 10 * time.Minute
 )
 
-// Key of a setting of who may write to one chat app, by the key of the app's section and the name of the setting
+// Full config key for an app-scoped access setting under section.
 func Of(section, name string) string {
 	return section + "." + name
 }

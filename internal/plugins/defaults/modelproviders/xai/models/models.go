@@ -14,7 +14,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// Facts.Extra keys that xAI's language models listing fills, each with its listing field.
+// Extra metadata keys populated from xAI's /language-models endpoint.
 const (
 	ExtraAliases     = "aliases"
 	ExtraVersion     = "version"
@@ -36,8 +36,7 @@ func (lister) Kinds() []string {
 	return []string{xaiconfig.Name}
 }
 
-// List returns the models xAI lists for the route's key: its models listing's ids, merged by id and alias with each model's facts from its
-// language models listing, when the key can read it.
+// List fetches xAI models and merges metadata from /language-models by ID or alias.
 func (lister) List(ctx context.Context, env *models.Env) ([]provider.Facts, bool) {
 	route := env.Route
 	var rows []provider.Facts
@@ -55,8 +54,7 @@ func (lister) List(ctx context.Context, env *models.Env) ([]provider.Facts, bool
 	return rows, len(rows) > 0
 }
 
-// Merge fills each listed row with the language models row with the same id, or the one that lists the row's id among its aliases, and
-// appends each language models row no listed row matched.
+// Merge enriches listed models with matching language-model metadata and appends unmatched entries.
 func Merge(listed, language []provider.Facts) []provider.Facts {
 	used := make([]bool, len(language))
 	for i := range listed {
@@ -97,8 +95,7 @@ func aliases(row provider.Facts) []string {
 	return out
 }
 
-// ReadLanguage adds the facts only xAI's language models listing states: its prices, which it gives in US cents for 100 million tokens,
-// and its aliases, version and fingerprint under Facts.Extra. A price that is not a number is logged and left out.
+// ReadLanguage populates Facts.Extra metadata and token prices (converted from cents per 100M tokens) from an xAI language-model entry.
 func ReadLanguage(item map[string]any, facts *provider.Facts) {
 	facts.Kind = cmp.Or(facts.Kind, "chat")
 	for key, field := range map[string]string{ExtraAliases: "aliases", ExtraVersion: "version", ExtraFingerprint: "fingerprint",
@@ -117,7 +114,7 @@ func ReadLanguage(item map[string]any, facts *provider.Facts) {
 		}
 		value, ok := raw.(float64)
 		if !ok || value < 0 {
-			log.Debug().Str("model", facts.ID).Str("price", field).Msg("An xAI language model row has a price that is not a number, so it was left out")
+			log.Debug().Str("model", facts.ID).Str("price", field).Msg("Ignoring non-numeric or negative price in xAI language model")
 			return ""
 		}
 		dollars := new(big.Rat).SetFloat64(value)

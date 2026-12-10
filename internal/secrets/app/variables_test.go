@@ -22,12 +22,12 @@ func TestRenameSendsTheTableAsWritten(t *testing.T) {
 	}
 	want := map[string]any{"OPENAI_API_KEY": "op://${OP_VAULT}/OpenAI/credential", "OTHER": "op://Private/Other/credential"}
 	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("the table sent is %v", got)
+		t.Fatalf("got table %v, want %v", got, want)
 	}
-	// checkRename refuses an invalid variable name and a name that the store already fills, and accepts the variable's current name
+	// checkRename rejects invalid names and duplicates while allowing the variable's current name.
 	for typed, ok := range map[string]bool{"OPENAI_API_KEY": true, "API_KEY": true, "OTHER": false, "1BAD": false, "two words": false} {
 		if said := checkRename(source, "API_KEY", typed); (said == "") != ok {
-			t.Fatalf("the name %q is judged %q", typed, said)
+			t.Fatalf("checkRename(%q) = %q, want ok=%v", typed, said, ok)
 		}
 	}
 }
@@ -35,9 +35,9 @@ func TestRenameSendsTheTableAsWritten(t *testing.T) {
 func TestReferenceFieldTakesWrittenReferences(t *testing.T) {
 	source := &secretsv1.Source{Label: "1Password", Scheme: "op", Example: "op://Private/OpenAI/credential"}
 	field := referenceField(source, "op://${OP_VAULT}/OpenAI/credential")
-	// The field offers the reference in use verbatim
+	// Preserve the unexpanded reference string in the field value.
 	if field.Value != "op://${OP_VAULT}/OpenAI/credential" {
-		t.Fatalf("the field has %q", field.Value)
+		t.Fatalf("got field value %q", field.Value)
 	}
 	for typed, ok := range map[string]bool{
 		"op://Private/OpenAI/credential": true,
@@ -45,7 +45,7 @@ func TestReferenceFieldTakesWrittenReferences(t *testing.T) {
 		"Private/OpenAI/credential":      false,
 	} {
 		if got := field.Check(typed); (got == "") != ok {
-			t.Fatalf("the reference %q is judged %q", typed, got)
+			t.Fatalf("field.Check(%q) = %q, want ok=%v", typed, got, ok)
 		}
 	}
 }

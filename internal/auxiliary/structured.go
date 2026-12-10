@@ -20,34 +20,31 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// The picture limits for one helper model call: the most pictures, and the most bytes for all of them.
+// Per-call image limits for helper model requests.
 const (
 	MostImages     = 16
 	MostImageBytes = 20 << 20
 )
 
-// quotedAnswer is the budget for the model's own answer quoted back to it when the answer is asked to be mended: a longer answer is cut
-// and ends with "...".
+// quotedAnswer is the maximum character length quoted back to the model when requesting JSON repair.
 const quotedAnswer = 300
 
-// Body of a code fence an answer may hold its JSON in
+// fence matches a Markdown code block containing a JSON payload.
 var fence = regexp.MustCompile("(?s)```[A-Za-z0-9_-]*\\s*(.*?)```")
 
-// An answer that is not the JSON its schema asks for, even once it was sent back to be mended, said in words. Another route may answer
-// it as asked
+// Unshaped indicates a response still did not match the requested JSON schema after one repair attempt.
 type Unshaped struct{ Text string }
 
 func (e *Unshaped) Error() string { return e.Text }
 
-// Messages of a request for structured output on a route that takes no format of its own: what the answer must be, told at the end of the
-// system message, or in one put first when there is none. The messages given left as they are
+// instructed returns a cloned message list with JSON schema instructions appended to the system prompt (or prepended if none exists).
 func instructed(messages []*sessionsv1.Message, format *provider.Format) []*sessionsv1.Message {
 	shape, _ := json.MarshalIndent(format.Schema, "", "  ")
 	named := ""
 	if format.Name != "" {
 		named = " named " + format.Name
 	}
-	words := "Answer with one JSON value and nothing else: no words before or after it and no code fences. It must follow this JSON schema" +
+	words := "Answer with one JSON value and nothing else: no surrounding text and no code fences. It must follow this JSON schema" +
 		named + ":\n" + string(shape)
 	out := slices.Clone(messages)
 	if len(out) > 0 && out[0].GetRole() == sessionsv1.Role_ROLE_SYSTEM {
@@ -59,16 +56,14 @@ func instructed(messages []*sessionsv1.Message, format *provider.Format) []*sess
 	return append([]*sessionsv1.Message{{Role: sessionsv1.Role_ROLE_SYSTEM, Text: words}}, out...)
 }
 
-// What the model is told of an answer that is not the JSON asked for, as it is asked again
+// mending formats a follow-up prompt asking the model to fix an invalid structured-output response.
 func mending(why string, format *provider.Format) string {
 	shape, _ := json.MarshalIndent(format.Schema, "", "  ")
-	return "That answer can't be used: " + why + ". Answer again with one JSON value and nothing else, no words around it and no code " +
-		"fences, that follows this JSON schema:\n" + string(shape)
+	return "That answer cannot be used: " + why + ". Reply again with one JSON value and nothing else, no surrounding text and no code " +
+		"fences, matching this JSON schema:\n" + string(shape)
 }
 
-// The first whole JSON value of an answer: the answer itself, the body of a code fence, or the first value that starts at a brace or a
-// bracket, each tried in order, so a stray brace in the words before the JSON never hides it. Words after the value are dropped. false
-// when it holds none
+// jsonIn extracts the first valid JSON object or array from text (raw, inside a code fence, or starting at the first '{' or '[').
 func jsonIn(text string) (json.RawMessage, bool) {
 	text = strings.TrimSpace(text)
 	if json.Valid([]byte(text)) {
@@ -93,9 +88,7 @@ func jsonIn(text string) (json.RawMessage, bool) {
 	return nil, false
 }
 
-// judged returns a structured output answer's outcome: its JSON when it fits the schema, or the reason it does not, which goes to the model
-// with a request to fix it, or an error in words that ends the request, for a refusal or an answer cut at its token cap, or broken off,
-// before its JSON ended.
+// judged validates a structured response against shape, returning extracted JSON, a repair reason, or a terminal error.
 func judged(response *provider.Response, text string, most int, shape map[string]any) (string, string, error) {
 	if response.FinishReason == "content_filter" {
 		said := strs.Line(text)
@@ -110,13 +103,13 @@ func judged(response *provider.Response, text string, most int, shape map[string
 	case !found && strs.Line(text) == "":
 		why = "it is empty"
 	case !found:
-		why = "it has no JSON value: " + strs.Fit(strs.Line(text), quotedAnswer, "...")
+		why = "no JSON value was found: " + strs.Fit(strs.Line(text), quotedAnswer, "...")
 	default:
 		var value any
 		if err := json.Unmarshal(raw, &value); err != nil {
-			why = "its JSON is invalid: " + err.Error()
+			why = "the JSON is invalid: " + err.Error()
 		} else if misfit := schema.Misfit(shape, value); misfit != "" {
-			why = "it does not fit the schema: " + misfit
+			why = "it does not match the schema: " + misfit
 		}
 	}
 	cut := response.FinishReason == "length" || response.Cut != nil
@@ -124,18 +117,15 @@ func judged(response *provider.Response, text string, most int, shape map[string
 	case why == "":
 		return string(raw), "", nil
 	case cut && most > 0:
-		return "", "", fmt.Errorf("The model's answer was cut off at its cap of %d tokens before its JSON ended. Ask for a smaller answer or "+
+		return "", "", fmt.Errorf("The model response was truncated at the %d-token limit before completing JSON. Request a smaller answer or "+
 			"allow more tokens.", most)
 	case cut:
-		return "", "", errors.New("The model's answer was cut off before its JSON ended. Ask for a smaller answer or allow more tokens.")
+		return "", "", errors.New("The model response was truncated before completing JSON. Request a smaller answer or allow more tokens.")
 	}
 	return "", why, nil
 }
 
-// Makes sure a request for structured output was answered as asked: the JSON read out of the answer, words and code fences around it
-// dropped, and checked against the schema. An answer that is no JSON or does not fit sent back once with why, one that still is not an
-// *Unshaped error. A refusal or an answer cut before its JSON ended an error in words. The answer's text is the JSON alone, and its usage
-// what both calls took. A mended reply with tool calls comes back with its calls and text unchecked, since the JSON comes after them
+// shaped validates a structured-output response against request.Format, retrying once for repair if needed.
 func (c *Client) shaped(ctx context.Context, task Task, client provider.Client, call *provider.Request, request Request, response *provider.Response,
 	out Answer, window, stall time.Duration) (Answer, error) {
 	format := request.Format
@@ -150,8 +140,7 @@ func (c *Client) shaped(ctx context.Context, task Task, client provider.Client, 
 	again := *call
 	again.Messages = append(slices.Clone(call.Messages), &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: out.Text},
 		&sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: mending(why, format)})
-	// A transport that learns during the call that the model has no tool support sends the call again without the tools, so the call
-	// compares the lesson before and after the answer, as the first call does
+	// Track whether tools were already known unsupported so we can detect if the transport strips them mid-call.
 	refused := len(again.Tools) > 0 && c.refusesTools(out.Route)
 	watched := c.preCall(ctx, task, out.Route, &again)
 	mended, err := c.stream(helping(ctx, task), client, &again, window, stall, request.Progress)
@@ -174,7 +163,7 @@ func (c *Client) shaped(ctx context.Context, task Task, client provider.Client, 
 		return Answer{}, err
 	}
 	out.Reasoning = mended.Message.GetReasoning()
-	// A mended reply with tool calls is a step toward the answer, so it comes back without the schema check
+	// Skip schema validation if the repair turn returned tool calls instead of the final answer.
 	if calls := mended.Message.GetToolCalls(); len(calls) > 0 {
 		out.Text, out.Calls, out.Finish, out.Model = text, calls, mended.FinishReason, cmp.Or(mended.Model, out.Model)
 		return out, nil
@@ -184,32 +173,31 @@ func (c *Client) shaped(ctx context.Context, task Task, client provider.Client, 
 	case err != nil:
 		return Answer{}, err
 	case why != "":
-		return Answer{}, &Unshaped{Text: "The model's answer is not the JSON asked for, even when it was asked again: " + why + "."}
+		return Answer{}, &Unshaped{Text: "The model response did not match the requested JSON schema after a repair attempt: " + why + "."}
 	}
 	out.Text, out.Finish, out.Model = raw, mended.FinishReason, cmp.Or(mended.Model, out.Model)
 	return out, nil
 }
 
-// One picture a call hands a helper model: its bytes, and the type it is said to be, such as image/png, empty to tell it from the bytes
+// Picture holds raw image bytes and an optional MIME type (sniffed from data when empty).
 type Picture struct {
 	Mime string
 	Data []byte
 }
 
-// Pictured returns the media for the pictures a call gives a helper model, each typed from its bytes when it has no type. It refuses in
-// words when a picture is empty or not a picture, or when the call has more pictures, or more picture bytes, than one call accepts.
+// Pictured validates and converts images into session media entries, enforcing count and byte-size limits.
 func Pictured(pictures []Picture) ([]*sessionsv1.Media, error) {
 	if len(pictures) > MostImages {
-		return nil, fmt.Errorf("The call has %d pictures, more than the limit of %d.", len(pictures), MostImages)
+		return nil, fmt.Errorf("Too many images: %d provided, maximum is %d per call.", len(pictures), MostImages)
 	}
 	var out []*sessionsv1.Media
 	total := 0
 	for i, picture := range pictures {
 		if len(picture.Data) == 0 {
-			return nil, fmt.Errorf("Picture %d is empty.", i+1)
+			return nil, fmt.Errorf("Image %d is empty.", i+1)
 		}
 		if total += len(picture.Data); total > MostImageBytes {
-			return nil, fmt.Errorf("The pictures total more than the %d MB limit per call.", MostImageBytes>>20)
+			return nil, fmt.Errorf("Total image size exceeds the %d MB limit per call.", MostImageBytes>>20)
 		}
 		sniffed := http.DetectContentType(picture.Data)
 		mime := strings.ToLower(strings.TrimSpace(picture.Mime))
@@ -218,9 +206,9 @@ func Pictured(pictures []Picture) ([]*sessionsv1.Media, error) {
 		}
 		switch {
 		case !strings.HasPrefix(mime, "image/"):
-			return nil, fmt.Errorf("Picture %d has the type %s. Send pictures as image/png, image/jpeg or similar.", i+1, mime)
+			return nil, fmt.Errorf("Image %d has MIME type %s. Provide images as image/png, image/jpeg, or similar.", i+1, mime)
 		case strings.HasPrefix(sniffed, "text/") && mime != "image/svg+xml":
-			return nil, fmt.Errorf("Picture %d is declared as %s but contains text, not a picture.", i+1, mime)
+			return nil, fmt.Errorf("Image %d is labeled %s but contains text instead of image data.", i+1, mime)
 		}
 		out = append(out, &sessionsv1.Media{MimeType: mime, Data: picture.Data})
 	}

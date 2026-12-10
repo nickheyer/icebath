@@ -20,8 +20,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// viewStore returns an agent over a SQLite store in a temporary folder, the store, its settings, and a session of the profile default
-// that this process runs
+// viewStore creates an Agent backed by a temporary SQLite store and an owned "default" session.
 func viewStore(t *testing.T) (*Agent, sessions.Store, *config.Config, string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -59,8 +58,7 @@ func viewStore(t *testing.T) (*Agent, sessions.Store, *config.Config, string) {
 	return &Agent{ctx: t.Context(), config: cfg, sessions: &host.Registry}, store, cfg, session.GetId()
 }
 
-// viewMessages returns count messages with the texts prefix-from and on, a user message at each even number and an agent reply at each
-// odd one
+// viewMessages generates count alternating user/assistant test messages prefixed with prefix-from..prefix-(from+count-1).
 func viewMessages(prefix string, from, count int) []*sessionsv1.Message {
 	out := make([]*sessionsv1.Message, count)
 	for i := range out {
@@ -73,7 +71,7 @@ func viewMessages(prefix string, from, count int) []*sessionsv1.Message {
 	return out
 }
 
-// viewedTexts returns the texts of the messages in their order
+// viewedTexts returns the message texts in order.
 func viewedTexts(messages []*sessionsv1.Message) []string {
 	out := make([]string, len(messages))
 	for i, m := range messages {
@@ -82,7 +80,7 @@ func viewedTexts(messages []*sessionsv1.Message) []string {
 	return out
 }
 
-// viewAppend stores the messages at the end of the session and fails the test on an error
+// viewAppend appends messages to session id or fails the test.
 func viewAppend(t *testing.T, store sessions.Store, id string, messages ...*sessionsv1.Message) {
 	t.Helper()
 	if err := store.Append(t.Context(), id, messages...); err != nil {
@@ -90,7 +88,7 @@ func viewAppend(t *testing.T, store sessions.Store, id string, messages ...*sess
 	}
 }
 
-// viewPeek looks at the session from the cursor and fails the test on an error
+// viewPeek runs Agent.peek from at or fails the test.
 func viewPeek(t *testing.T, a *Agent, store sessions.Store, id string, at *viewCursor) viewLook {
 	t.Helper()
 	seen, err := a.peek(t.Context(), store, id, at)
@@ -100,47 +98,45 @@ func viewPeek(t *testing.T, a *Agent, store sessions.Store, id string, at *viewC
 	return seen
 }
 
-// The first look at a viewed session reads every message it shows and leaves a proved cursor at its newest message. A look from that
-// cursor reads nothing while nothing changed, then only the messages appended since, over as many keyset pages as they fill, and the
-// notices stored since come with the look that follows them. A session the store does not have fails the look as not found
+// TestPeekReadsOnlyWhatWasAppended checks initial full reads, no-op polls, incremental keyset pagination across pages, stored notices, and ErrNotFound.
 func TestPeekReadsOnlyWhatWasAppended(t *testing.T) {
 	a, store, _, id := viewStore(t)
 	first := viewMessages("first", 0, 3)
 	viewAppend(t, store, id, first...)
 	seen := viewPeek(t, a, store, id, nil)
 	if !seen.reset || !slices.Equal(viewedTexts(seen.messages), []string{"first-0", "first-1", "first-2"}) {
-		t.Fatalf("the first look read %q, reset %v", viewedTexts(seen.messages), seen.reset)
+		t.Fatalf("initial peek read %q, reset=%v", viewedTexts(seen.messages), seen.reset)
 	}
 	if c := seen.cursor; !c.proven || c.whole || c.session != id || c.through != first[2].GetId() || c.edge == nil ||
 		c.edge.Position != first[2].GetId() {
-		t.Fatalf("the first look left the cursor %+v", *c)
+		t.Fatalf("unexpected initial cursor %+v", *c)
 	}
 
 	still := viewPeek(t, a, store, id, seen.cursor)
 	if still.reset || len(still.messages) != 0 || still.cursor.through != seen.cursor.through || still.cursor.state != seen.cursor.state ||
 		*still.cursor.edge != *seen.cursor.edge {
-		t.Fatalf("a look with nothing changed read %q, reset %v, cursor %+v", viewedTexts(still.messages), still.reset, *still.cursor)
+		t.Fatalf("idle peek read %q, reset=%v, cursor=%+v", viewedTexts(still.messages), still.reset, *still.cursor)
 	}
 
 	more := viewMessages("first", 3, 2)
 	viewAppend(t, store, id, more...)
 	added := viewPeek(t, a, store, id, still.cursor)
 	if added.reset || !slices.Equal(viewedTexts(added.messages), []string{"first-3", "first-4"}) {
-		t.Fatalf("a look after two appends read %q, reset %v", viewedTexts(added.messages), added.reset)
+		t.Fatalf("incremental peek read %q, reset=%v", viewedTexts(added.messages), added.reset)
 	}
 	if c := added.cursor; !c.proven || c.through != more[1].GetId() || c.edge == nil || c.edge.Position != more[1].GetId() {
-		t.Fatalf("a look after two appends left the cursor %+v", *c)
+		t.Fatalf("unexpected incremental cursor %+v", *c)
 	}
 
-	// More messages than one page holds come over several pages, each once and in order
+	// Verify multi-page append fetches all messages in order.
 	burst := viewMessages("burst", 0, viewPage+5)
 	viewAppend(t, store, id, burst...)
 	paged := viewPeek(t, a, store, id, added.cursor)
 	if paged.reset || !slices.Equal(viewedTexts(paged.messages), viewedTexts(burst)) {
-		t.Fatalf("a look after %d appends read %d messages, reset %v", len(burst), len(paged.messages), paged.reset)
+		t.Fatalf("multi-page peek after %d appends read %d messages, reset=%v", len(burst), len(paged.messages), paged.reset)
 	}
 	if paged.cursor.through != burst[len(burst)-1].GetId() {
-		t.Fatalf("a look after a burst stands at row %d, want %d", paged.cursor.through, burst[len(burst)-1].GetId())
+		t.Fatalf("multi-page peek stopped at row %d, want %d", paged.cursor.through, burst[len(burst)-1].GetId())
 	}
 
 	if err := store.Note(t.Context(), id, burst[len(burst)-1].GetId(), "a notice"); err != nil {
@@ -149,17 +145,15 @@ func TestPeekReadsOnlyWhatWasAppended(t *testing.T) {
 	noticed := viewPeek(t, a, store, id, paged.cursor)
 	if noticed.reset || len(noticed.messages) != 0 || len(noticed.notes) != 1 || noticed.notes[0].Text != "a notice" ||
 		noticed.notes[0].After != burst[len(burst)-1].GetId() {
-		t.Fatalf("a look after a notice read %q, reset %v, notices %+v", viewedTexts(noticed.messages), noticed.reset, noticed.notes)
+		t.Fatalf("notice peek read %q, reset=%v, notes=%+v", viewedTexts(noticed.messages), noticed.reset, noticed.notes)
 	}
 
 	if _, err := a.peek(t.Context(), store, "no-such-session", nil); !errors.Is(err, sessions.ErrNotFound) {
-		t.Fatalf("a look at a session the store does not have failed with %v", err)
+		t.Fatalf("missing session peek returned %v, want ErrNotFound", err)
 	}
 }
 
-// Any change besides an append reads every message again: a reaction to a message shown before, with the reaction on it, and a rewind,
-// without the messages it took back. A cursor that no look proved reads every message again too, while nothing changed, and the look
-// leaves a proved cursor
+// Non-append changes (reactions, unproven cursors, rewinds) trigger a full reset reload and restore a proven cursor.
 func TestPeekReadsEverythingAgainAfterAnyOtherChange(t *testing.T) {
 	a, store, _, id := viewStore(t)
 	said := viewMessages("said", 0, 4)
@@ -168,21 +162,21 @@ func TestPeekReadsEverythingAgainAfterAnyOtherChange(t *testing.T) {
 	all := []string{"said-0", "said-1", "said-2", "said-3"}
 
 	if _, ok, err := store.React(t.Context(), id, said[1].GetId(), ":+1:", "user"); err != nil || !ok {
-		t.Fatalf("the reaction was stored %v, %v", ok, err)
+		t.Fatalf("store.React = %v, %v", ok, err)
 	}
 	reacted := viewPeek(t, a, store, id, seen.cursor)
 	if !reacted.reset || !slices.Equal(viewedTexts(reacted.messages), all) {
-		t.Fatalf("a look after a reaction read %q, reset %v", viewedTexts(reacted.messages), reacted.reset)
+		t.Fatalf("peek after reaction read %q, reset=%v", viewedTexts(reacted.messages), reacted.reset)
 	}
 	if reactions := reacted.messages[1].GetReactions(); len(reactions) != 1 || reactions[0].GetEmoji() != ":+1:" {
-		t.Fatalf("the message reacted to reads with the reactions %v", reactions)
+		t.Fatalf("unexpected reactions %v", reactions)
 	}
 
 	unproven := *reacted.cursor
 	unproven.proven = false
 	again := viewPeek(t, a, store, id, &unproven)
 	if !again.reset || !slices.Equal(viewedTexts(again.messages), all) || !again.cursor.proven {
-		t.Fatalf("a look from a cursor no look proved read %q, reset %v, proved %v", viewedTexts(again.messages), again.reset,
+		t.Fatalf("unproven cursor peek read %q, reset=%v, proven=%v", viewedTexts(again.messages), again.reset,
 			again.cursor.proven)
 	}
 
@@ -191,17 +185,14 @@ func TestPeekReadsEverythingAgainAfterAnyOtherChange(t *testing.T) {
 	}
 	rewound := viewPeek(t, a, store, id, again.cursor)
 	if !rewound.reset || !slices.Equal(viewedTexts(rewound.messages), []string{"said-0", "said-1"}) {
-		t.Fatalf("a look after a rewind read %q, reset %v", viewedTexts(rewound.messages), rewound.reset)
+		t.Fatalf("peek after rewind read %q, reset=%v", viewedTexts(rewound.messages), rewound.reset)
 	}
 	if rewound.cursor.state == again.cursor.state {
-		t.Fatalf("the rewind left the cursor state %+v", rewound.cursor.state)
+		t.Fatalf("rewind did not update cursor state %+v", rewound.cursor.state)
 	}
 }
 
-// A window is shown the whole compression lineage of a session while its shown messages are within the reopen limit, each message a
-// continuation carried once at the place of the message it copies, and an append to the continuation is read alone. Past the limit, a
-// first look shows the continuation alone. A window that was shown the whole lineage keeps being shown it when a later look reads every
-// message again
+// Compression lineages stay visible within MaxResumeMessages, keep incremental tip appends, and preserve prior full-lineage views after the limit is lowered.
 func TestPeekShowsTheLineageWithinTheReopenLimit(t *testing.T) {
 	a, store, cfg, parent := viewStore(t)
 	ctx := t.Context()
@@ -228,13 +219,13 @@ func TestPeekShowsTheLineageWithinTheReopenLimit(t *testing.T) {
 	whole := []string{"before-0", "before-1", "before-2", "before-3", "after-4"}
 	if !seen.reset || !seen.cursor.whole || !slices.Equal(seen.cursor.lineage, []string{parent, id}) ||
 		!slices.Equal(viewedTexts(seen.messages), whole) {
-		t.Fatalf("the first look read %q, whole %v over %q", viewedTexts(seen.messages), seen.cursor.whole, seen.cursor.lineage)
+		t.Fatalf("initial lineage peek read %q, whole=%v, lineage=%q", viewedTexts(seen.messages), seen.cursor.whole, seen.cursor.lineage)
 	}
 
 	viewAppend(t, store, id, viewMessages("after", 5, 1)...)
 	added := viewPeek(t, a, store, id, seen.cursor)
 	if added.reset || !slices.Equal(viewedTexts(added.messages), []string{"after-5"}) || !added.cursor.whole {
-		t.Fatalf("a look after an append to the continuation read %q, reset %v", viewedTexts(added.messages), added.reset)
+		t.Fatalf("incremental continuation peek read %q, reset=%v", viewedTexts(added.messages), added.reset)
 	}
 
 	if err := cfg.Set(sessionsconfig.MaxResumeMessages, 3); err != nil {
@@ -243,21 +234,19 @@ func TestPeekShowsTheLineageWithinTheReopenLimit(t *testing.T) {
 	alone := viewPeek(t, a, store, id, nil)
 	tip := []string{"before-2", "before-3", "after-4", "after-5"}
 	if !alone.reset || alone.cursor.whole || !slices.Equal(viewedTexts(alone.messages), tip) {
-		t.Fatalf("a first look past the reopen limit read %q, whole %v", viewedTexts(alone.messages), alone.cursor.whole)
+		t.Fatalf("limited peek read %q, whole=%v", viewedTexts(alone.messages), alone.cursor.whole)
 	}
 
 	if _, ok, err := store.React(ctx, id, before[0].GetId(), ":+1:", "user"); err != nil || !ok {
-		t.Fatalf("the reaction to a message of the earlier session was stored %v, %v", ok, err)
+		t.Fatalf("store.React on ancestor = %v, %v", ok, err)
 	}
 	kept := viewPeek(t, a, store, id, added.cursor)
 	if !kept.reset || !kept.cursor.whole || !slices.Equal(viewedTexts(kept.messages), append(whole, "after-5")) {
-		t.Fatalf("a look of a window shown the whole lineage read %q, whole %v", viewedTexts(kept.messages), kept.cursor.whole)
+		t.Fatalf("retained lineage peek read %q, whole=%v", viewedTexts(kept.messages), kept.cursor.whole)
 	}
 }
 
-// viewProbe is the store of a test whose views answer as the test sets them: one read transaction each or not, and the first broken of
-// them not holding, a view that is one read transaction ending early and one that is not seeing write, when set, land while it reads. It
-// counts the views it ran
+// viewProbe wraps a Store to simulate aborted pinned transactions or concurrent writes during unpinned reads.
 type viewProbe struct {
 	sessions.Store
 	pinned bool
@@ -280,33 +269,30 @@ func (p *viewProbe) OneRead(ctx context.Context, read func(ctx context.Context) 
 	return consistent && p.views > p.broken, p.pinned, err
 }
 
-// A look whose view is one read transaction sees one state, and one whose view ended early is read again in a view, up to four times,
-// after which the look fails with a storage_unavailable refusal and shows nothing (upstream's stored read poll)
+// Pinned read transactions retry up to viewReads times before returning ReasonStorageUnavailable.
 func TestPeekReadsAPinnedViewAgainUntilItHolds(t *testing.T) {
 	a, store, _, id := viewStore(t)
 	viewAppend(t, store, id, viewMessages("said", 0, 2)...)
 	probe := &viewProbe{Store: store, pinned: true}
 	seen := viewPeek(t, a, probe, id, nil)
 	if probe.views != 1 || !seen.reset || !seen.cursor.proven || !slices.Equal(viewedTexts(seen.messages), []string{"said-0", "said-1"}) {
-		t.Fatalf("a look in a view that held read %q in %d views, proved %v", viewedTexts(seen.messages), probe.views, seen.cursor.proven)
+		t.Fatalf("pinned peek read %q in %d views, proven=%v", viewedTexts(seen.messages), probe.views, seen.cursor.proven)
 	}
 	probe.views, probe.broken = 0, 3
 	again := viewPeek(t, a, probe, id, nil)
 	if probe.views != 4 || !again.cursor.proven || !slices.Equal(viewedTexts(again.messages), []string{"said-0", "said-1"}) {
-		t.Fatalf("a look whose view ended early three times read %q in %d views, proved %v", viewedTexts(again.messages), probe.views,
+		t.Fatalf("retried pinned peek read %q in %d views, proven=%v", viewedTexts(again.messages), probe.views,
 			again.cursor.proven)
 	}
 	probe.views, probe.broken = 0, viewReads
 	_, err := a.peek(t.Context(), probe, id, seen.cursor)
 	if refusal, ok := fault.Refused(err); !ok || refusal.Reason != fault.ReasonStorageUnavailable || probe.views != viewReads {
-		t.Fatalf("a look whose view ended early every time failed with %v after %d views, want storage_unavailable after %d", err,
+		t.Fatalf("exhausted pinned peek failed with %v after %d views; want storage_unavailable after %d", err,
 			probe.views, viewReads)
 	}
 }
 
-// A look whose view is no read transaction and that a write broke into is read once more, and when a write broke into that one too no
-// look is proven: every message is read again, the write's among them, with a cursor no look proved, and the next look reads every message
-// again and proves its cursor
+// Unpinned views interrupted twice by concurrent writes return an unproven full read so the next poll reloads cleanly.
 func TestPeekLeavesAnUnpinnedViewAWriteBrokeIntoUnproven(t *testing.T) {
 	a, store, _, id := viewStore(t)
 	viewAppend(t, store, id, viewMessages("said", 0, 2)...)
@@ -320,20 +306,20 @@ func TestPeekLeavesAnUnpinnedViewAWriteBrokeIntoUnproven(t *testing.T) {
 	}
 	held := viewPeek(t, a, probe, id, seen.cursor)
 	if probe.views != 2 || held.reset || !held.cursor.proven || !slices.Equal(viewedTexts(held.messages), []string{"said-2"}) {
-		t.Fatalf("a look a write broke into once read %q in %d views, reset %v, proved %v", viewedTexts(held.messages), probe.views,
+		t.Fatalf("retried unpinned peek read %q in %d views, reset=%v, proven=%v", viewedTexts(held.messages), probe.views,
 			held.reset, held.cursor.proven)
 	}
 	probe.views, probe.broken = 0, 2
 	broken := viewPeek(t, a, probe, id, held.cursor)
 	all := []string{"said-0", "said-1", "said-2", "said-3", "said-4"}
 	if probe.views != 2 || !broken.reset || broken.cursor.proven || !slices.Equal(viewedTexts(broken.messages), all) {
-		t.Fatalf("a look writes broke into twice read %q in %d views, reset %v, proved %v", viewedTexts(broken.messages), probe.views,
+		t.Fatalf("twice-broken unpinned peek read %q in %d views, reset=%v, proven=%v", viewedTexts(broken.messages), probe.views,
 			broken.reset, broken.cursor.proven)
 	}
 	probe.views, probe.broken = 0, 0
 	next := viewPeek(t, a, probe, id, broken.cursor)
 	if probe.views != 1 || !next.reset || !next.cursor.proven || !slices.Equal(viewedTexts(next.messages), all) {
-		t.Fatalf("the look after an unproven one read %q in %d views, reset %v, proved %v", viewedTexts(next.messages), probe.views,
+		t.Fatalf("recovery peek read %q in %d views, reset=%v, proven=%v", viewedTexts(next.messages), probe.views,
 			next.reset, next.cursor.proven)
 	}
 }

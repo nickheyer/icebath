@@ -27,18 +27,16 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// goneWait bounds the wait on the way out for ended programs to be gone.
+// Shutdown timeout waiting for app server processes to exit.
 const goneWait = 5 * time.Second
 
-// Work asked of the Codex app as icebath goes
-var errClosing = errors.New("icebath is on its way out, so the Codex app takes no more work.")
+// Returned when new Codex app work arrives after shutdown begins.
+var errClosing = errors.New("icebath is shutting down and cannot accept new Codex app work.")
 
-// A session's turn refused while the profile requires a checkpoint before every compaction
-var errCheckpointed = errors.New("compression requires a checkpoint, which the Codex app's own compaction skips")
+// Underlying error when a profile requires checkpoints before compaction.
+var errCheckpointed = errors.New("compaction requires a checkpoint, which built-in Codex compaction skips")
 
-// The Codex app: the Codex program's app server doing the agent's work for the sessions whose provider's request format names it, one
-// app server and one Codex thread for each session, kept while the session works and ended once it served nothing for a while or icebath
-// goes
+// Codex manages long-lived Codex app server subprocesses and session threads for providers using ModeCodexAppServer.
 type Codex struct {
 	config     *config.Config
 	providers  *provider.Registry
@@ -49,51 +47,51 @@ type Codex struct {
 	terminal   *terminal.Registry
 
 	mu sync.Mutex
-	// threads has the Codex app thread for each session that used Codex, keyed by profile and session
+	// Active session threads keyed by profile and session ID.
 	threads map[string]*thread
-	// Whether icebath is on its way out, so no app server starts from now on
+	// True after Close begins so no new app servers launch.
 	closed bool
-	// Releases of the programs looked at, by path, with when each was looked at
+	// Codex binary versions cached by binary path.
 	versions map[string]checked
-	// Told of what happens to the app servers, for the measures of the install. nil until they are wired
+	// Optional telemetry callback for turn and exit events.
 	tell func(event Event)
-	// Sign-ins of Codex's own running, one for each profile
+	// In-progress interactive sign-in flows keyed by profile.
 	signing signings
-	// Short-lived app servers of the profiles' errands running now, which end as icebath goes
+	// Short-lived app server processes tracked for cleanup on shutdown.
 	errands map[*appserver.Program]bool
-	// The threads the sessions of each profile were bound to, kept in its folder
+	// Per-profile index mapping session IDs to bound Codex threads.
 	index threadIndex
-	// The models Codex offered each profile's own sign-in, read a while ago
+	// Cached model lists per profile.
 	lists modelLists
-	// The models host, which knows the efforts each model takes
+	// Models registry providing per-model reasoning effort constraints.
 	listing *models.Registry
-	// Starts the look at idle app servers once the first one starts, and ends it as icebath goes
+	// Idle-reaper goroutine coordination.
 	sweeping sync.Once
 	stop     chan struct{}
-	// idled wakes the look at idle app servers as one stops serving.
+	// Signals the idle reaper when a server stops serving or settings change.
 	idled chan struct{}
 }
 
-// What happened to an app server or a turn of one, as the measures of the install count it
+// Event describes a Codex app server turn completion or unexpected exit for telemetry.
 type Event struct {
-	// Turned or Exited
+	// Event kind: Turned or Exited.
 	Kind    string
 	Profile string
-	// How a turn ended: completed, interrupted, failed, tools (it waits on tools of icebath's)
+	// Turn outcome: completed, interrupted, failed, or tools.
 	Outcome string
-	// Seconds a turn that ended took from its start, the waits on icebath's tools within it. Zero for one handed to them
+	// Turn duration in seconds (0 when returning control to icebath tools).
 	Seconds float64
-	// What went wrong, in words, for a failure
+	// Failure reason for failed turns or unexpected exits.
 	Failure string
 }
 
-// Kinds of events
+// Telemetry event kind constants.
 const (
 	Turned = "turn"
 	Exited = "exited"
 )
 
-// Release of a program as it was looked at, with the version of the program's file it was read for (fsx.Version)
+// checked caches a Codex version probe result against the binary's file stamp.
 type checked struct {
 	version appserver.Version
 	failure error
@@ -101,9 +99,7 @@ type checked struct {
 	stamp   string
 }
 
-// Makes the Codex app and registers it as the transport of its request format, the keeper of its sessions' messages, and a
-// registrant of the server, which closes it as icebath goes so no app server outlives icebath. A session closed or deleted ends its app
-// server, and the threads of sessions deleted go from Codex's folder, those deleted while icebath was not running once it starts
+// Register creates and registers the Codex app transport, session cleanup hooks, and model lister.
 func Register(registry *transport.Registry, cfg *config.Config, providers *provider.Registry, stores *sessions.Registry, toolset *tools.Registry,
 	pk *packages.Registry, tm *terminal.Registry, served *server.Registry, listing *models.Registry) *Codex {
 	c := &Codex{config: cfg, providers: providers, transports: registry, sessions: stores, tools: toolset, packages: pk, terminal: tm,
@@ -116,14 +112,14 @@ func Register(registry *transport.Registry, cfg *config.Config, providers *provi
 	return c
 }
 
-// Has what happens to the app servers told to the measures of the install
+// Telling registers a callback to receive Codex app server telemetry events.
 func (c *Codex) Telling(tell func(event Event)) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.tell = tell
 }
 
-// Tells the measures what happened, when they listen
+// told dispatches event to the registered telemetry callback if present.
 func (c *Codex) told(event Event) {
 	c.mu.Lock()
 	tell := c.tell
@@ -139,15 +135,15 @@ func (c *Codex) Factories() map[provider.APIMode]provider.Factory {
 	}
 }
 
-// A route of the Codex app keeps the messages of its sessions in its Codex thread
+// Holds reports whether route stores session conversation state inside a Codex thread.
 func (c *Codex) Holds(route provider.Route) bool {
 	return route.Mode == provider.ModeCodexAppServer
 }
 
-// Serves nothing: the Codex app is registered with the server to be closed with it
+// Mount is a no-op because Codex registers as a server component only for shutdown cleanup via Close.
 func (c *Codex) Mount(*connect.Server) {}
 
-// Ends every app server as icebath goes, waiting a moment for them to be gone
+// Close shuts down all active session and errand app servers and waits up to goneWait for exit.
 func (c *Codex) Close() error {
 	c.mu.Lock()
 	if c.closed {
@@ -165,7 +161,7 @@ func (c *Codex) Close() error {
 			running = append(running, prog)
 		}
 	}
-	// The short-lived app servers of the profiles' errands, a sign-in waiting on the user among them, end with icebath too
+	// Terminate short-lived errand app servers (such as active login flows) alongside session servers.
 	for _, prog := range errands {
 		go prog.Close()
 		running = append(running, prog)
@@ -175,13 +171,13 @@ func (c *Codex) Close() error {
 		select {
 		case <-prog.Done():
 		case <-gone:
-			return fmt.Errorf("%s of the Codex app still ran %s after they were ended", strs.Count(len(running), "app server"), goneWait)
+			return fmt.Errorf("%s did not exit within %s of shutdown", strs.Count(len(running), "Codex app server"), goneWait)
 		}
 	}
 	return nil
 }
 
-// The Codex app of the session of the profile, made the first time it is asked for
+// thread returns or creates the thread state for profile and session.
 func (c *Codex) thread(profile, session string) (*thread, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -198,7 +194,7 @@ func (c *Codex) thread(profile, session string) (*thread, error) {
 	return t, nil
 }
 
-// The Codex apps of the sessions of the profile, and of every profile when empty, in no order
+// threadsOf returns active threads for profile, or all threads if profile is empty.
 func (c *Codex) threadsOf(profile string) []*thread {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -211,9 +207,9 @@ func (c *Codex) threadsOf(profile string) []*thread {
 	return out
 }
 
-// sweep ends idle app servers, sleeping until one is due or something changes.
+// sweep periodically terminates idle Codex app servers and reacts to profile idle-timeout changes.
 func (c *Codex) sweep() {
-	// Settings changes wake the sweep, for each profile with an app server running
+	// Watch profile configs for idle timeout updates while servers are running.
 	follows := map[string]func(){}
 	defer func() {
 		for _, stop := range follows {
@@ -235,7 +231,7 @@ func (c *Codex) sweep() {
 				followed = true
 			}
 		}
-		// A change between the pass and the follow is caught by one more pass
+		// Re-check once after adding a watcher so updates between passes are not missed.
 		if followed {
 			c.poke()
 		}
@@ -282,7 +278,7 @@ func (c *Codex) retireIdle() (time.Time, map[string]bool) {
 	return next, running
 }
 
-// poke wakes the sweep, as an app server stopped serving or a setting changed.
+// poke wakes the sweep when an app server stops serving or a setting changes.
 func (c *Codex) poke() {
 	select {
 	case c.idled <- struct{}{}:
@@ -290,7 +286,7 @@ func (c *Codex) poke() {
 	}
 }
 
-// Settings a request is read with: its own, otherwise those of the profile in use
+// settings returns request-specific configuration or falls back to the transport default.
 func (c *Codex) settings(request *provider.Request) *config.Config {
 	return cmp.Or(request.Config, c.config)
 }
@@ -302,19 +298,17 @@ type client struct {
 
 func (cl *client) Route() provider.Route { return cl.route }
 
-// Runs the request: a request of a session's turn on the session's Codex app, anything else, such as a helper's request that runs on the
-// session's model, over the provider's Responses API, as a request of no turn has nothing for Codex to do
+// Stream executes a session turn on the Codex app server, delegating sessionless requests to the Responses transport.
 func (cl *client) Stream(ctx context.Context, request *provider.Request, fn provider.StreamFunc) (*provider.Response, error) {
 	if request.Session == nil || request.SessionID == "" {
 		return cl.responses(ctx, request, fn)
 	}
 	cfg := cl.c.settings(request)
-	// Codex shortens the thread it keeps on its own, before any checkpoint of the memory service can be saved, so a profile that requires
-	// one sends no session's turn to it (upstream _refuse_checkpoint_required_on_codex_app_server)
+	// Codex compacts threads automatically without saving a memory checkpoint, so reject turns when checkpoints are required.
 	if cfg.GetBool(contextsconfig.CheckpointRequired) {
 		return nil, &provider.APIError{Provider: cl.route.Provider, Model: cmp.Or(request.Model, cl.route.Model), Kind: provider.ErrInvalidRequest,
-			Own: true, Err: errCheckpointed, Message: fmt.Sprintf("%s is on, and the Codex app shortens its thread on its own with no checkpoint "+
-				"saved first, so this turn was not sent to it. Turn %s off, or pick a route that does not run the Codex app.",
+			Own: true, Err: errCheckpointed, Message: fmt.Sprintf("%s is enabled, and the Codex app compacts threads automatically without saving a checkpoint first. "+
+				"Disable %s or select a route that does not use the Codex app.",
 				contextsconfig.CheckpointRequired, contextsconfig.CheckpointRequired)}
 	}
 	t, err := cl.c.thread(cfg.Profile(), request.SessionID)
@@ -324,11 +318,11 @@ func (cl *client) Stream(ctx context.Context, request *provider.Request, fn prov
 	return t.stream(ctx, cfg, cl.route, request, fn)
 }
 
-// Sends the request over the provider's Responses API, the wire its requests take when the Codex app does not run them
+// responses routes sessionless helper requests over the OpenAI Responses API transport.
 func (cl *client) responses(ctx context.Context, request *provider.Request, fn provider.StreamFunc) (*provider.Response, error) {
 	factory, ok := cl.c.transports.Factories()[provider.ModeCodexResponses]
 	if !ok {
-		return nil, fmt.Errorf("%s needs the OpenAI responses wire for requests of no session, and this build has none.", cl.route.Provider)
+		return nil, fmt.Errorf("%s requires the OpenAI Responses transport for sessionless requests, which is unavailable in this build.", cl.route.Provider)
 	}
 	route := cl.route
 	route.Mode = provider.ModeCodexResponses

@@ -6,13 +6,12 @@ import (
 	"sync"
 )
 
-// Whether this process runs in a container: a Docker or Podman marker file, a Kubernetes pod, a container runtime in the first process's
-// control group or under the root mount. Looked at once, as where a process runs does not change while it runs
+// Contained reports whether this process is running inside a container, cached after the first check.
 func Contained() bool {
 	return contained()
 }
 
-// Whether this process runs in a container, looked at the first time it is asked
+// contained caches container environment detection.
 var contained = sync.OnceValue(func() bool {
 	for _, marker := range []string{"/.dockerenv", "/run/.containerenv"} {
 		if _, err := os.Stat(marker); err == nil {

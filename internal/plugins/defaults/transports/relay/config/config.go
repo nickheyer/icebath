@@ -1,33 +1,32 @@
 package config
 
-// Settings of the relay, the profile's providers served over HTTP to programs of the user's that hold a key of it
+// Settings keys for the HTTP relay.
 const (
 	Key = "relay"
-	// The relay takes requests while icebath runs
+	// Enables the relay HTTP server while icebath runs.
 	Enabled = Key + ".enabled"
-	// Address and port it takes them at, and whether one other computers reach may be taken
+	// Listen address and remote-access toggle.
 	Address = Key + ".address"
 	Remote  = Key + ".remote"
-	// Providers of the profile programs may reach through it, every one when empty
+	// Allowed provider IDs; empty allows all profile providers.
 	Providers = Key + ".providers"
 )
 
-// Address the relay takes when the settings name none
+// DefaultAddress is the default listen address for the relay.
 const DefaultAddress = "127.0.0.1:8652"
 
-// Name of the relay as a service of the runner, and of its screen and slash word
+// Name is the relay service, screen, and slash command name.
 const Name = "relay"
 
-// Folder of a profile the relay keeps its clients in, the file of them, and the log of the requests it served
+// Profile subdirectories and filenames used by the relay.
 const (
 	Folder      = "relay"
 	ClientsName = "clients.json"
 	LogName     = "relay.log"
 )
 
-// Start of every key the relay makes
+// KeyPrefix is the prefix for generated relay client API keys.
 const KeyPrefix = "icebath-relay-"
 
-// What every page and answer about the relay tells of the terms of the providers
-const Notice = "Your providers' terms decide whether their subscriptions may serve other programs. You answer for what goes through " +
-	"the relay."
+// Notice warns that provider terms govern external use of subscriptions.
+const Notice = "Your providers' terms govern whether subscriptions may be used by external applications. You are responsible for all relay traffic."

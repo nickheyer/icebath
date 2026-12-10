@@ -1,7 +1,7 @@
 package memory
 
-// Toolset of the memory tool and of the tools of outside services
+// Toolset is the toolset identifier for the memory tool and external memory service tools.
 const Toolset = "memory"
 
-// Heading the tools of memory are listed under
+// Group is the display heading under which memory tools are grouped.
 const Group = "Memory"

@@ -8,8 +8,7 @@ import (
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 )
 
-// What of access Teams has: group chats and channels with threads, names people call the bot by, and the ids an organisation gives
-// its people
+// Shape defines Teams access rules: group chats, channel threads, bot mentions, and organization object IDs.
 var Shape = access.Shape{Env: "TEAMS", Groups: true, Mentions: true, ID: "a user's organization object ID"}
 
 func Register(cfg *config.Config) {

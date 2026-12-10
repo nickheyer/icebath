@@ -12,8 +12,7 @@ func Register(host *backup.Backup) {
 	host.Register(kept{})
 }
 
-// The record of what the first start after an install finished, which says what this computer's install did and so is never in a backup:
-// a restore elsewhere would leave what the install there owes undone
+// Keeps excludes the per-machine first-start install record from backups so restores elsewhere run local post-install steps.
 func (kept) Keeps(*config.Config) []backup.Kept {
 	return []backup.Kept{{Path: install.SettledName, Shared: true, Kind: backup.Never}}
 }

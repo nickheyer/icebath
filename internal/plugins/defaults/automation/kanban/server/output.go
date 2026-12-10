@@ -16,22 +16,22 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Mark of each status in a list of tasks, the dash of an archived task among them
+// Status glyph markers used in task list rows.
 var marks = map[string]string{board.Triage: "◇", board.Todo: "◻", board.Scheduled: "⏱", board.Ready: "▶", board.Running: "●",
 	board.Blocked: "⊘", board.Review: "◎", board.Done: "✓", board.Archived: "—"}
 
-// Severities of a warning, the least urgent first
+// Diagnostic severity levels in ascending urgency order.
 var severities = []string{board.Warning, board.Error, board.Critical}
 
-// Outcomes --outcome takes: running for the runs that go on, then each way a run ends
+// Valid --outcome filter values for run listings.
 var endings = []string{"running", board.OutcomeCompleted, board.OutcomeBlocked, board.OutcomeDependency, board.OutcomeReview,
 	board.OutcomeChanges, board.OutcomeScheduled, board.OutcomeCrashed, board.OutcomeTimedOut, board.OutcomeStale, board.OutcomeSpawnFailed,
 	board.OutcomeRateLimited, board.OutcomeGaveUp, board.OutcomeReclaimed, board.OutcomeInterrupted}
 
-// Mark of each severity of a warning, the longer the more urgent
+// Text markers for diagnostic severity levels.
 var alarms = map[string]string{board.Warning: "⚠", board.Error: "!!", board.Critical: "!!!"}
 
-// Time as the lines of /kanban give it, to the minute in the zone of this computer. Empty for none
+// when formats a timestamp in local time, or returns empty when at is zero.
 func when(at time.Time) string {
 	if at.IsZero() {
 		return ""
@@ -39,7 +39,7 @@ func when(at time.Time) string {
 	return at.Local().Format("2006-01-02 15:04")
 }
 
-// One line of a task in a list: the mark of its status, its id, status, assignee and tenant, then its title
+// entry formats one summary line for a task list.
 func entry(task board.Task) string {
 	mark, ok := marks[task.Status]
 	if !ok {
@@ -52,7 +52,7 @@ func entry(task board.Task) string {
 	return fmt.Sprintf("%s %s  %-8s  %-20s%s  %s", mark, task.ID, task.Status, cmp.Or(task.Assignee, "(unassigned)"), tenant, task.Title)
 }
 
-// Ids of the tasks, in their order
+// ids extracts task IDs in slice order.
 func ids(tasks []board.Task) []string {
 	out := make([]string, len(tasks))
 	for i, task := range tasks {
@@ -61,7 +61,7 @@ func ids(tasks []board.Task) []string {
 	return out
 }
 
-// Counts as name=n pairs in the order of their names, the text given when there are none
+// tally formats sorted name=count pairs, or returns none if empty.
 func tally(counts map[string]int, none string) string {
 	parts := make([]string, 0, len(counts))
 	for _, name := range slices.Sorted(maps.Keys(counts)) {
@@ -73,7 +73,7 @@ func tally(counts map[string]int, none string) string {
 	return strings.Join(parts, ", ")
 }
 
-// Sum of the counts
+// total sums all map values.
 func total(counts map[string]int) int {
 	sum := 0
 	for _, n := range counts {
@@ -82,8 +82,7 @@ func total(counts map[string]int) int {
 	return sum
 }
 
-// Size of a file as an export tells it: bytes under a kilobyte, otherwise to one decimal in the largest unit of 1024 that keeps it under
-// 1024
+// bytesOf formats a byte count using binary IEC thresholds with decimal units.
 func bytesOf(n int64) string {
 	size := float64(n)
 	if size < 1024 {
@@ -98,7 +97,7 @@ func bytesOf(n int64) string {
 	return fmt.Sprintf("%.1f TB", size/1024)
 }
 
-// Value as JSON on one line, its characters kept as they are. Empty when it can't be written
+// jsonOf encodes value as compact single-line JSON without HTML escaping, returning empty on error.
 func jsonOf(value any) string {
 	text, err := plain(value)
 	if err != nil {
@@ -107,7 +106,7 @@ func jsonOf(value any) string {
 	return string(text)
 }
 
-// Value as JSON on one line, nothing in it escaped for HTML
+// plain encodes value as compact JSON without HTML escaping.
 func plain(value any) ([]byte, error) {
 	var out bytes.Buffer
 	encoder := json.NewEncoder(&out)
@@ -118,10 +117,10 @@ func plain(value any) ([]byte, error) {
 	return bytes.TrimSuffix(out.Bytes(), []byte("\n")), nil
 }
 
-// A JSON object whose keys keep the order they are given in, so every answer of --json lists the keys of an object in the same order
+// object marshals JSON object key-value pairs in deterministic insertion order.
 type object []pair
 
-// A key of a JSON object and its value
+// pair is one key-value entry in an ordered JSON object.
 type pair struct {
 	key   string
 	value any
@@ -149,8 +148,7 @@ func (o object) MarshalJSON() ([]byte, error) {
 	return out.Bytes(), nil
 }
 
-// What a verb answers with --json: the value with its objects' keys in their order, two spaces of indent and nothing escaped for HTML,
-// with no line break after it, as the other answers have none
+// jsonText encodes value as pretty-printed JSON without HTML escaping or a trailing newline.
 func jsonText(value any) (string, error) {
 	var out bytes.Buffer
 	encoder := json.NewEncoder(&out)
@@ -162,7 +160,7 @@ func jsonText(value any) (string, error) {
 	return strings.TrimSuffix(out.String(), "\n"), nil
 }
 
-// The answer of a verb run over one task or several: the object of the one alone, otherwise the list of the objects
+// oneOrMany unwraps a single-element slice to its element for --json command output.
 func oneOrMany(values []object) any {
 	if len(values) == 1 {
 		return values[0]
@@ -170,7 +168,7 @@ func oneOrMany(values []object) any {
 	return values
 }
 
-// A time as the answers of --json give it: seconds since 1970, null for none
+// seconds converts a timestamp to Unix seconds, or nil if zero.
 func seconds(at time.Time) any {
 	if at.IsZero() {
 		return nil
@@ -178,7 +176,7 @@ func seconds(at time.Time) any {
 	return at.Unix()
 }
 
-// A number that may be unset as the answers of --json give it: the number, null for zero, which means unset
+// some returns n, or nil when zero.
 func some[T int | int64](n T) any {
 	if n == 0 {
 		return nil
@@ -186,7 +184,7 @@ func some[T int | int64](n T) any {
 	return n
 }
 
-// A map that may be unset as the answers of --json give it: the map, null for an empty one, which means unset
+// held returns values, or nil when empty.
 func held[T any](values map[string]T) any {
 	if len(values) == 0 {
 		return nil
@@ -194,8 +192,7 @@ func held[T any](values map[string]T) any {
 	return values
 }
 
-// Counts of the tables of a board an export or an import tells: the tasks, their links, comments, events, runs and attachments, then the
-// attachment files and log files, then any other by name
+// tables formats board export/import row counts in canonical table order.
 func tables(counts map[string]int) object {
 	order := []string{"tasks", "task_links", "task_comments", "task_events", "task_runs", "task_attachments", "attachment_files", "log_files"}
 	out := object{}
@@ -212,10 +209,7 @@ func tables(counts map[string]int) object {
 	return out
 }
 
-// A task as the answers of --json give it: the fields every task has first, its text, who and when, its workspace and project, its limits
-// and the model it is held to, null for each it leaves unset. Then its effort, block kind, failures, wake time and role under the names the
-// rows of the screen use, its goal loop under those of the kanban tools, and whether an attempt of it runs in some icebath at this moment
-// and whether in this one
+// taskDict builds the --json representation of a task, including live lock and local-dispatcher status.
 func (v *Verbs) taskDict(store *board.Store, task board.Task) object {
 	return object{{"id", task.ID}, {"title", task.Title}, {"body", strs.Nullable(task.Body)}, {"assignee", strs.Nullable(task.Assignee)},
 		{"status", task.Status}, {"priority", task.Priority}, {"tenant", strs.Nullable(task.Tenant)},
@@ -233,8 +227,7 @@ func (v *Verbs) taskDict(store *board.Store, task board.Task) object {
 		{"live", task.Status == board.Running && store.Alive(task.ID)}, {"here", v.dispatcher.Running(store.Slug(), task.ID)}}
 }
 
-// A run as the answers of --json give it: its number, profile and outcome. Then for show its summary, error and metadata followed by its
-// times, and listed by runs its times followed by its summary, error and metadata. Then its session and its lane
+// runDict builds the --json representation of a run; listed places timestamps before summary/error fields.
 func runDict(run board.Run, listed bool) object {
 	if listed {
 		return object{{"id", run.ID}, {"profile", strs.Nullable(run.Profile)}, {"outcome", strs.Nullable(run.Outcome)},
@@ -248,8 +241,7 @@ func runDict(run board.Run, listed bool) object {
 		{"lane", run.Lane}}
 }
 
-// A warning as the answers of --json give it: kind, severity, title, detail, the actions with each one's /kanban words as the command of
-// its payload, when it was first and last seen and how often, the run it is of, null for none, and its data
+// diagnosisDict builds the --json representation of a task diagnostic warning.
 func diagnosisDict(diagnosis board.Diagnosis) object {
 	actions := make([]object, len(diagnosis.Actions))
 	for i, action := range diagnosis.Actions {
@@ -268,8 +260,7 @@ func diagnosisDict(diagnosis board.Diagnosis) object {
 		{"count", diagnosis.Count}, {"run_id", some(diagnosis.Run)}, {"data", data}}
 }
 
-// A board as the answers of --json list it: what its board.json holds, the repository of its worktrees and the project it is bound to each
-// null for none, its file, whether it is in use, and its tasks by status, the archived ones too, and in all
+// boardDict builds the --json representation of a board for boards list.
 func (v *Verbs) boardDict(ctx context.Context, found board.Board, current string) object {
 	counts := v.counts(ctx, found, true)
 	if counts == nil {
@@ -282,7 +273,7 @@ func (v *Verbs) boardDict(ctx context.Context, found board.Board, current string
 		{"total", total(counts)}}
 }
 
-// What an event carries, as JSON after a space. Empty when it carries nothing
+// carried formats an event payload as a space-prefixed JSON string, or empty if nil/empty.
 func carried(payload map[string]any) string {
 	if len(payload) == 0 {
 		return ""
@@ -290,12 +281,12 @@ func carried(payload map[string]any) string {
 	return " " + jsonOf(payload)
 }
 
-// indented gives the full text after the lead, with its later lines set in under its first line.
+// indented prefixes text with lead and aligns subsequent lines under the start of text.
 func indented(lead, text string) string {
 	return lead + strings.ReplaceAll(strings.TrimSpace(text), "\n", "\n"+strings.Repeat(" ", utf8.RuneCountInString(lead)))
 }
 
-// A value of the data of a warning as its line shows it: the items of a list joined by commas, null for none
+// datum formats a diagnostic data field value for CLI display.
 func datum(value any) string {
 	switch v := value.(type) {
 	case nil:
@@ -314,8 +305,7 @@ func datum(value any) string {
 	return fmt.Sprint(value)
 }
 
-// Lines of the warnings under the indent: the mark, severity and title of each, its kind ahead of the title when asked, then its data and
-// the actions it suggests
+// warned formats diagnostic entries, data fields, and suggested actions as indented CLI lines.
 func warned(diagnoses []board.Diagnosis, indent string, kinds bool) []string {
 	var lines []string
 	for _, diagnosis := range diagnoses {
@@ -344,7 +334,7 @@ func warned(diagnoses []board.Diagnosis, indent string, kinds bool) []string {
 	return lines
 }
 
-// How long a run took as /kanban runs gives it: seconds under a minute, minutes under an hour, otherwise hours to one decimal
+// took formats a duration compactly in seconds, minutes, or tenths of an hour.
 func took(length time.Duration) string {
 	seconds := int64(max(length, 0) / time.Second)
 	switch {
@@ -356,7 +346,7 @@ func took(length time.Duration) string {
 	return fmt.Sprintf("%.1fh", float64(seconds)/3600)
 }
 
-// Ending of a noun counted n times: s for any number but one
+// plural returns "s" unless n is 1.
 func plural(n int) string {
 	if n == 1 {
 		return ""
@@ -364,12 +354,12 @@ func plural(n int) string {
 	return "s"
 }
 
-// The words joined by spaces, trimmed
+// joined joins words with single spaces and trims outer whitespace.
 func joined(words []string) string {
 	return strings.TrimSpace(strings.Join(words, " "))
 }
 
-// Why a user moved a task, after the colon the lines of a move give it. Empty for none
+// suffix prefixes a non-empty reason with ": ".
 func suffix(reason string) string {
 	if reason == "" {
 		return ""

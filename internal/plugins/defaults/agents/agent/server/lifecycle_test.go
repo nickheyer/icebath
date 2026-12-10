@@ -21,9 +21,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// halting is a store that refuses every write the way a halted store does and still answers reads: it has the sessions in live, fails
-// each read with read when that is set, and keeps the notices stored for each session in notes. looked runs once, inside the next read,
-// after the read found whether the store has the session
+// halting stubs a read-only sessions.Store that rejects writes as halted while serving Get and recording Note calls.
 type halting struct {
 	sessions.Store
 	mu     sync.Mutex
@@ -59,8 +57,7 @@ func (h *halting) Note(_ context.Context, id string, _ int64, text string) error
 	return nil
 }
 
-// remove deletes the session the way a delete does: the store no longer has it once the delete commits, and then the files that the
-// session left beside the store go
+// remove simulates session deletion and cleans up associated files.
 func (h *halting) remove(host *sessions.Sessions, cfg *config.Config, id string) {
 	h.mu.Lock()
 	delete(h.live, id)
@@ -68,8 +65,7 @@ func (h *halting) remove(host *sessions.Sessions, cfg *config.Config, id string)
 	host.Deleted(context.Background(), cfg, []string{id}, "delete", id)
 }
 
-// haltingAgent returns an agent over a store that has the session s1 and refuses every write, the host that removes the files of the
-// sessions a delete removed, and the run for s1. The notices that a divert stores in the background are stored before the test ends
+// haltingAgent returns a test agent, run, registry, halting store, and config.
 func haltingAgent(t *testing.T) (*Agent, *run, *sessions.Sessions, *halting, *config.Config) {
 	t.Helper()
 	cfg := config.New(t.TempDir())
@@ -85,7 +81,7 @@ func haltingAgent(t *testing.T) (*Agent, *run, *sessions.Sessions, *halting, *co
 	return a, runFor("s1"), host, store, cfg
 }
 
-// runFor returns a run for the session id on the profile default, with no id for an empty one
+// runFor returns a run for id on the default profile.
 func runFor(id string) *run {
 	r := &run{profile: "default"}
 	if id != "" {
@@ -94,17 +90,17 @@ func runFor(id string) *run {
 	return r
 }
 
-// replaced returns the refusal of a store that takes no more writes
+// replaced returns a halted store error.
 func replaced() error {
 	return sessions.Halted(errors.New("The session database file was replaced, so it takes no more writes."))
 }
 
-// asideFile returns the set-aside file for the session, in the folder that every profile shares
+// asideFile returns the set-aside file path for id.
 func asideFile(cfg *config.Config, id string) string {
 	return filepath.Join(cfg.Dir(), "set-aside", id+".jsonl")
 }
 
-// asideLines returns the text of each message that the set-aside file at path keeps, in file order
+// asideLines reads all message texts from the set-aside file at path.
 func asideLines(t *testing.T, path string) []string {
 	t.Helper()
 	data, err := os.ReadFile(path)
@@ -122,16 +118,14 @@ func asideLines(t *testing.T, path string) []string {
 	return texts
 }
 
-// asideNotices returns whether the run marked its session as diverted and the notices it gave
+// asideNotices returns whether r was marked diverted and a copy of its notices.
 func asideNotices(r *run) (bool, []notice) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.life.diverted, slices.Clone(r.notices)
 }
 
-// TestDivertKeepsLiveSession checks that a message the store refused for a session the store still has goes to the set-aside file for the
-// session in the folder that every profile shares, after the store was asked whether it has the session, that a second message goes to
-// the same file, and that the session is told about the file once
+// TestDivertKeepsLiveSession verifies that refused writes for a live session are diverted to the shared set-aside file and notified once.
 func TestDivertKeepsLiveSession(t *testing.T) {
 	a, r, _, store, cfg := haltingAgent(t)
 	looked := false
@@ -140,54 +134,50 @@ func TestDivertKeepsLiveSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !looked {
-		t.Fatal("the message was set aside without asking the store whether it still has the session")
+		t.Fatal("message was diverted without checking if the session still exists")
 	}
 	if err := a.divert(r, replaced(), &sessionsv1.Message{Text: "second"}); err != nil {
 		t.Fatal(err)
 	}
 	path := asideFile(cfg, "s1")
 	if got := asideLines(t, path); !slices.Equal(got, []string{"first", "second"}) {
-		t.Fatalf("the set-aside file %s keeps %v, want both messages", path, got)
+		t.Fatalf("set-aside file %s = %v, want [first second]", path, got)
 	}
 	diverted, notices := asideNotices(r)
 	if !diverted || len(notices) != 1 || !strings.Contains(notices[0].text, path) {
-		t.Fatalf("the session was told %v about its set-aside file, want one notice naming %s", notices, path)
+		t.Fatalf("notices = %v, want one notice mentioning %s", notices, path)
 	}
 	a.working.Wait()
 	store.mu.Lock()
 	notes := slices.Clone(store.notes["s1"])
 	store.mu.Unlock()
 	if !slices.Equal(notes, []string{notices[0].text}) {
-		t.Fatalf("the store keeps the notices %v, want the one notice", notes)
+		t.Fatalf("stored notes = %v, want [%q]", notes, notices[0].text)
 	}
 }
 
-// TestDivertRefusesDeletedSession checks that a message for a session that a delete removed after the store refused the write, and before
-// the message was set aside, is refused with both reasons, and that it leaves no file and tells the session nothing
+// TestDivertRefusesDeletedSession verifies that diverting a message for a deleted session returns an error without creating a file or notice.
 func TestDivertRefusesDeletedSession(t *testing.T) {
 	a, r, host, store, cfg := haltingAgent(t)
 	store.remove(host, cfg.In("default"), "s1")
 	err := a.divert(r, replaced(), &sessionsv1.Message{Text: "lost"})
-	if !errors.Is(err, sessions.ErrHalted) || !strings.Contains(err.Error(), "The session was deleted, so its messages were not set aside.") {
-		t.Fatalf("setting aside a message for a deleted session gives %v, want the store's refusal and the deleted session", err)
+	if !errors.Is(err, sessions.ErrHalted) || !strings.Contains(err.Error(), "The session was deleted, so its messages were not preserved.") {
+		t.Fatalf("divert(deleted) = %v, want ErrHalted and deleted message", err)
 	}
 	if _, err := os.Lstat(filepath.Join(cfg.Dir(), "set-aside")); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("a message for a deleted session made the set-aside folder: %v", err)
+		t.Fatalf("unexpected set-aside directory created for deleted session: %v", err)
 	}
 	if diverted, notices := asideNotices(r); diverted || len(notices) != 0 {
-		t.Fatalf("the deleted session was told %v about a set-aside file", notices)
+		t.Fatalf("unexpected diverted=%v notices=%v for deleted session", diverted, notices)
 	}
 }
 
-// TestDeleteWaitsForDivert checks that a delete that commits while a message is being set aside, after the store was found to have the
-// session, waits to remove the session's files until the message is written, and then removes the set-aside file with them, so no file
-// outlives the session
+// TestDeleteWaitsForDivert verifies that concurrent deletion waits for an active divert write and removes the set-aside file.
 func TestDeleteWaitsForDivert(t *testing.T) {
 	a, r, host, store, cfg := haltingAgent(t)
 	deleted := make(chan struct{})
 	parked := false
-	// The delete starts right after the read found the session. The read goes on once the delete waits on the lock to remove the files,
-	// or once the delete is over when nothing holds it back, so the order is the same on every run
+	// Start deletion right after Get confirms the session exists and wait until Deleted blocks on the registry lock.
 	store.looked = func() {
 		go func() {
 			defer close(deleted)
@@ -210,16 +200,15 @@ func TestDeleteWaitsForDivert(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !parked {
-		t.Fatal("the delete removed the session's files while its message was being set aside")
+		t.Fatal("delete removed session files while divert was in progress")
 	}
 	<-deleted
 	if _, err := os.Lstat(asideFile(cfg, "s1")); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("the set-aside file outlived the delete that waited for it: %v", err)
+		t.Fatalf("set-aside file survived delete: %v", err)
 	}
 }
 
-// TestDivertKeepsMessageWhenTheStoreCantBeRead checks that a read of the session that fails, and settings that name no store, keep the
-// message in the set-aside file, because only a store that answers that it has no such session refuses it
+// TestDivertKeepsMessageWhenTheStoreCantBeRead verifies that divert writes the set-aside file when Get fails or no store is configured.
 func TestDivertKeepsMessageWhenTheStoreCantBeRead(t *testing.T) {
 	a, r, _, store, cfg := haltingAgent(t)
 	store.read = errors.New("The session database could not be read.")
@@ -227,7 +216,7 @@ func TestDivertKeepsMessageWhenTheStoreCantBeRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := asideLines(t, asideFile(cfg, "s1")); !slices.Equal(got, []string{"unread"}) {
-		t.Fatalf("the set-aside file keeps %v after a failed read, want the message", got)
+		t.Fatalf("set-aside file after failed read = %v, want [unread]", got)
 	}
 	bare := config.New(t.TempDir())
 	t.Cleanup(func() { bare.Close() })
@@ -238,35 +227,33 @@ func TestDivertKeepsMessageWhenTheStoreCantBeRead(t *testing.T) {
 	b := &Agent{ctx: t.Context(), config: bare, sessions: &host.Registry}
 	t.Cleanup(b.working.Wait)
 	if _, err := b.store(); err == nil {
-		t.Fatal("settings with no store registered found a store")
+		t.Fatal("expected error when no store is registered")
 	}
 	if err := b.divert(runFor("s2"), replaced(), &sessionsv1.Message{Text: "storeless"}); err != nil {
 		t.Fatal(err)
 	}
 	if got := asideLines(t, asideFile(bare, "s2")); !slices.Equal(got, []string{"storeless"}) {
-		t.Fatalf("the set-aside file keeps %v with no store, want the message", got)
+		t.Fatalf("set-aside file without store = %v, want [storeless]", got)
 	}
 }
 
-// TestDivertWithoutSession checks that a run without a session gets the store's refusal back as it is, writes nothing and is told
-// nothing, since there is no file to keep its message in
+// TestDivertWithoutSession verifies that divert returns the store error directly when the run has no session ID.
 func TestDivertWithoutSession(t *testing.T) {
 	a, _, _, _, cfg := haltingAgent(t)
 	r := runFor("")
 	refused := replaced()
 	if err := a.divert(r, refused, &sessionsv1.Message{Text: "nowhere"}); err != refused {
-		t.Fatalf("setting aside a message for a run without a session gives %v, want the store's refusal alone", err)
+		t.Fatalf("divert without session = %v, want %v", err, refused)
 	}
 	if _, err := os.Lstat(filepath.Join(cfg.Dir(), "set-aside")); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("a message for a run without a session made the set-aside folder: %v", err)
+		t.Fatalf("unexpected set-aside directory created without session: %v", err)
 	}
 	if diverted, notices := asideNotices(r); diverted || len(notices) != 0 {
-		t.Fatalf("a run without a session was told %v about a set-aside file", notices)
+		t.Fatalf("unexpected notices=%v without session", notices)
 	}
 }
 
-// A resumed session runs the pick stored through the store verbs, a chosen route or a client's model lock, unless its own settings name a
-// model, and a session whose settings hold neither, or are no JSON, runs as its record says
+// TestStoredPick verifies that storedPick honors chosen routes and model locks unless overridden by session settings.
 func TestStoredPick(t *testing.T) {
 	settings := func(values map[string]any) string {
 		t.Helper()
@@ -280,12 +267,12 @@ func TestStoredPick(t *testing.T) {
 	model, route, ok := storedPick(&sessionsv1.Session{Model: "model-a", Provider: "vendor-c",
 		ModelConfig: settings(map[string]any{sessions.ChosenRouteKey: chosen})})
 	if !ok || model != "model-b" || route.Provider == nil || *route.Provider != "vendor-a" {
-		t.Errorf("a chosen route resumes on %q, %v, %v", model, route.Provider, ok)
+		t.Errorf("chosen route pick = (%q, %v, %v)", model, route.Provider, ok)
 	}
 	model, route, ok = storedPick(&sessionsv1.Session{Model: "model-a", Provider: "vendor-c",
 		ModelConfig: settings(map[string]any{sessions.ModelLockKey: map[string]any{"confirmed": true, "model": "model-a"}})})
 	if !ok || model != "model-a" || route.Provider == nil || *route.Provider != "vendor-c" {
-		t.Errorf("a model lock resumes on %q, %v, %v", model, route.Provider, ok)
+		t.Errorf("model lock pick = (%q, %v, %v)", model, route.Provider, ok)
 	}
 	for name, cell := range map[string]string{
 		"its own model": settings(map[string]any{sessions.ChosenRouteKey: chosen,
@@ -294,7 +281,7 @@ func TestStoredPick(t *testing.T) {
 		"no JSON":        "{",
 	} {
 		if model, _, ok := storedPick(&sessionsv1.Session{Model: "model-a", ModelConfig: cell}); ok {
-			t.Errorf("a session with %s resumes on the stored pick %q", name, model)
+			t.Errorf("storedPick(%s) unexpectedly returned (%q, ok=true)", name, model)
 		}
 	}
 }

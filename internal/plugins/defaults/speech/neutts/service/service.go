@@ -1,4 +1,4 @@
-// NeuTTS, a voice cloning model run by its Python set in a helper process, so the large model leaves memory after each use
+// Package service runs NeuTTS voice cloning in a short-lived Python helper process so the model unloads after each synthesis.
 package service
 
 import (
@@ -16,12 +16,12 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Sample voice the model copies when none is set, with the words it speaks
+// samples embeds the default reference audio and transcript used when no custom sample is configured.
 //
 //go:embed samples/sample.wav samples/sample.txt
 var samples embed.FS
 
-// script is the helper that speaks the text in the sample's voice into a WAV at 24 kHz
+// script runs NeuTTS synthesis in Python and writes a 24 kHz WAV file.
 const script = `import argparse
 import struct
 import sys
@@ -99,12 +99,12 @@ def main():
 main()
 `
 
-// deadline is the time limit for one synthesis
+// deadline is the timeout for a single synthesis run.
 const deadline = 120 * time.Second
 
 func Register(registry *speech.Registry) {
 	registry.Register(speech.Services{Speakers: []speech.Voice{{
-		Name: config.Name, Title: "NeuTTS", Label: "NeuTTS (local)", About: "Speaks in a sample's voice, on this computer",
+		Name: config.Name, Title: "NeuTTS", Label: "NeuTTS (local)", About: "Clones a voice from an audio sample locally",
 		Local:      true,
 		Ready:      func(job *speech.Job) bool { return job.Provisioned(config.Extra) },
 		Limit:      func(*speech.Job) int { return config.DefaultLimit },
@@ -117,7 +117,7 @@ func Register(registry *speech.Registry) {
 	}}})
 }
 
-// writeSample writes the bundled sample to the profile's cache when it is missing or changed.
+// writeSample copies the bundled reference sample to the profile cache if missing or outdated.
 func writeSample(job *speech.Job) error {
 	dir := filepath.Join(job.Config.ProfileDir(job.Config.Profile()), config.SampleFolder)
 	for _, name := range []string{"sample.wav", "sample.txt"} {
@@ -138,7 +138,7 @@ func writeSample(job *speech.Job) error {
 
 func synthesize(ctx context.Context, job *speech.Job, request speech.Request) (string, error) {
 	if !job.Provisioned(config.Extra) {
-		return "", speech.Absent("NeuTTS is not installed. Install it in Settings › Voice › Text to speech › NeuTTS. It needs espeak-ng too.")
+		return "", speech.Absent("NeuTTS is not installed. Install it in Settings › Voice › Text to speech › NeuTTS. Also requires espeak-ng.")
 	}
 	if err := writeSample(job); err != nil {
 		return "", err

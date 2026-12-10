@@ -5,23 +5,22 @@ import (
 	"sync"
 )
 
-// Loaded models a local voice keeps at once
+// Maximum number of local voice models kept loaded concurrently.
 const residentMax = 3
 
-// Model of a local voice that holds memory until closed
+// Model represents a loaded local voice model that releases resources on Close.
 type Model interface {
 	Close()
 }
 
-// Models a local voice keeps loaded by what they were loaded with, the least recently used closed once more than three are held, each
-// closed after the request it serves
+// Resident caches up to residentMax loaded voice models by key with LRU eviction.
 type Resident[T Model] struct {
 	mu   sync.Mutex
 	keys []string
 	held map[string]T
 }
 
-// Model of the key, loaded now when it isn't held
+// Load returns the cached model for key, or loads and caches it while evicting the least recently used entry if over residentMax.
 func (r *Resident[T]) Load(key string, load func() (T, error)) (T, error) {
 	r.mu.Lock()
 	if model, ok := r.held[key]; ok {
@@ -56,7 +55,7 @@ func (r *Resident[T]) Load(key string, load func() (T, error)) (T, error) {
 	return model, nil
 }
 
-// Closes every model held, how many there were
+// Clear closes all cached models and returns the number of evicted models.
 func (r *Resident[T]) Clear() int {
 	r.mu.Lock()
 	held := r.held

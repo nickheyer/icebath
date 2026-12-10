@@ -11,42 +11,40 @@ import (
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
-// A question to the user of a session, one of a set AskUser asks at once
+// Question defines a user prompt passed to Host.AskUser.
 type Question struct {
-	// Key of its answer, stable within the set. Its place in the set, from 1, when empty
-	ID string
-	// Short heading of the question, and the question itself
+	// ID keys the answer and defaults to the 1-based index when empty.
+	ID           string
 	Header, Text string
-	// Choices to pick from as shown, the recommended one first. None for an open question, which takes typed text
+	// Choices lists selectable options (recommended first), or empty for free-form text input.
 	Choices []string
-	// Any number of the choices may be picked
+	// Many allows selecting multiple choices.
 	Many bool
-	// The answer is a secret, such as a password: masked as it is typed, never shown again, and never logged or kept by icebath
+	// Secret masks user input and prevents icebath from logging or persisting the answer.
 	Secret bool
 }
 
-// How the user answered a set of questions
+// Answers contains the responses to a batch of user questions.
 type Answers struct {
-	// The picked choices or the typed text by question id, none for a question skipped. No entry for a question never answered
-	Values map[string][]string
-	// Submitted, Cancelled or TimedOut, the answers locked before kept either way
+	// Values maps question ID to selected choices or typed text (empty slice if skipped, absent if unanswered).
+	Values  map[string][]string
 	Outcome string
 }
 
-// How a set of questions ended
+// Outcomes for Host.AskUser.
 const (
-	// The user answered or skipped every question
+	// Submitted means the user answered or skipped all questions.
 	Submitted = "submitted"
-	// The user dismissed the questions
+	// Cancelled means the user dismissed the prompt.
 	Cancelled = "cancelled"
-	// No answer came in time
+	// TimedOut means the timeout elapsed before submission.
 	TimedOut = "timed_out"
 )
 
-// What the agent answered to a side question, and the tokens it took
+// SideAnswer contains the response and token usage for Host.SideQuestion.
 type SideAnswer struct {
 	Text string
-	// It was answered over the session's own request rather than a transcript of it
+	// Forked reports whether the answer used the session's live request context rather than a transcript.
 	Forked                               bool
 	Input, Output, CacheRead, CacheWrite int64
 }
@@ -64,23 +62,19 @@ func (h *host) SideQuestion(ctx context.Context, sessionID, question string, max
 		CacheRead: out.GetCacheRead(), CacheWrite: out.GetCacheWrite()}, nil
 }
 
-// What a tool of an MCP server gave
+// MCPResult contains the output of an MCP tool call.
 type MCPResult struct {
-	// Text of its result, or why the call failed
-	Text   string
-	Failed bool
-	// Structured content the tool gave, nil when it gave none
+	Text       string
+	Failed     bool
 	Structured any
-	// The result as icebath hands it the model, an object of JSON
+	// Raw contains the JSON object passed to the model.
 	Raw string
 }
 
-// A tool of an MCP server the extension may call
+// MCPTool describes a tool exposed by an allowed MCP server.
 type MCPTool struct {
-	// Server and the tool's own name, which CallMCP names it by, and what a user calls it and what it does
 	Server, Name, Title, About string
-	// The server marks it read-only, so it changes nothing
-	ReadOnly bool
+	ReadOnly                   bool
 }
 
 func (h *host) CallMCP(ctx context.Context, sessionID, server, tool string, args map[string]any, timeout time.Duration) (MCPResult, error) {
@@ -118,7 +112,7 @@ func (h *host) MCPTools(ctx context.Context) ([]MCPTool, error) {
 
 func (h *host) AskUser(ctx context.Context, sessionID string, questions []Question, timeout time.Duration) (Answers, error) {
 	if len(questions) == 0 {
-		return Answers{}, errors.New("ask at least one question")
+		return Answers{}, errors.New("at least one question is required")
 	}
 	request := &protocolv1.AskUser{Session: sessionID}
 	if timeout > 0 {

@@ -12,22 +12,20 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// The other icebath processes of the install and what the update does with each: a server its service manager runs is started again
-// through it once the new program is in place. Every other terminal and server ends once its work is done when the new program keeps things
-// in a way the old one can't read, and is told to start again when it does not
+// handover coordinates restarting supervised servers and stopping incompatible processes during an update.
 type handover struct {
-	// The processes, and what the update wants of each
+	// Other installation processes and their requested handover actions.
 	processes []install.Process
 	wants     map[int]install.Want
-	// The new program keeps things in a way the old one can't read
+	// epoch is true when the new binary uses an incompatible data format.
 	epoch bool
-	// This process: started again by its service manager, or ended once the update is over
+	// State for the current process: restart via supervisor or exit after update.
 	restartSelf, endSelf bool
 	self                 install.Process
 	asked                *install.Asked
 }
 
-// What the update does with each process of the install, the new program's build decided
+// handover determines the handover plan for all processes in the installation.
 func (r *run) handover(built install.Build) *handover {
 	h := &handover{wants: map[int]install.Want{}, epoch: built.Epoch != r.plan.Build.Epoch}
 	restarts := r.u.config.GetBool(updatesconfig.Restart) && !r.opts.NoRestart
@@ -55,7 +53,7 @@ func (r *run) handover(built install.Build) *handover {
 	return h
 }
 
-// The processes the update ends, this one among them when it does
+// ending returns processes that the update will ask to exit.
 func (h *handover) ending() []install.Process {
 	var out []install.Process
 	for _, p := range h.processes {
@@ -66,7 +64,7 @@ func (h *handover) ending() []install.Process {
 	return out
 }
 
-// What the user agrees to before an update that ends processes goes ahead. Empty when it ends none
+// question returns a confirmation prompt when the update will close processes.
 func (h *handover) question(version string) string {
 	ending := h.ending()
 	if len(ending) == 0 && !h.endSelf {
@@ -79,11 +77,11 @@ func (h *handover) question(version string) string {
 	if h.endSelf {
 		named = append(named, "this "+purposeSaid(h.self.Purpose))
 	}
-	return fmt.Sprintf("icebath %s stores data in a format that this version can't read, so the update closes %s when their current work "+
-		"finishes, and they run %s the next time they start.", version, strs.And(named), version)
+	return fmt.Sprintf("icebath %s uses an incompatible data format, so %s will close after active work finishes and run %s on next "+
+		"startup.", version, strs.And(named), version)
 }
 
-// A process as a user names it
+// processSaid formats a process label for user-facing messages.
 func processSaid(p install.Process) string {
 	said := purposeSaid(p.Purpose) + " " + fmt.Sprint(p.PID)
 	if p.Profile != "" {
@@ -99,7 +97,7 @@ func purposeSaid(purpose install.Purpose) string {
 	return "window"
 }
 
-// Asks the processes to wait and, those the update ends, to finish their work, waiting for them at most the drain deadline
+// ask notifies other processes of the pending update and waits for incompatible processes to drain.
 func (r *run) ask(ctx context.Context, h *handover, version string) error {
 	if len(h.processes) == 0 {
 		return nil
@@ -109,9 +107,9 @@ func (r *run) ask(ctx context.Context, h *handover, version string) error {
 		return nil
 	}
 	until := time.Now().Add(r.u.config.GetDuration(updatesconfig.Drain))
-	coming := "icebath is updating to " + version + ", from " + purposeSaid(h.self.Purpose) + " " + fmt.Sprint(h.self.PID) + "."
+	coming := "Updating icebath to " + version + " from " + purposeSaid(h.self.Purpose) + " " + fmt.Sprint(h.self.PID) + "."
 	if len(h.ending()) > 0 {
-		coming += " This icebath closes once its work is done, as " + version + " keeps things in a way it can't read."
+		coming += " This process will exit after its current work finishes because " + version + " uses an incompatible data format."
 	}
 	asked, err := here.Asking(install.Ask{Reason: install.Updating, Install: r.id, Want: install.Notice, Wants: h.wants, Until: until,
 		Coming: coming})
@@ -124,19 +122,19 @@ func (r *run) ask(ctx context.Context, h *handover, version string) error {
 			Supervisor: p.Supervisor.Said(), Want: string(h.wants[p.PID])})
 	}
 	if ending := h.ending(); len(ending) > 0 {
-		r.say(fmt.Sprintf("Waiting up to %[2]s for %[1]s to finish current work...", strs.Count(len(ending), "other icebath"),
+		r.say(fmt.Sprintf("Waiting up to %[2]s for %[1]s to finish active work...", strs.Count(len(ending), "other icebath"),
 			strs.Span(time.Until(until).Round(time.Second))))
 		for _, ack := range asked.Wait(ctx) {
 			r.answered(ack)
 			if ack.State == install.Busy {
-				r.say(fmt.Sprintf("Process %d is still busy (%s), and closes with that work cut short.", ack.PID, ack.Doing))
+				r.say(fmt.Sprintf("Process %d is still busy (%s) and will exit immediately.", ack.PID, ack.Doing))
 			}
 		}
 	}
 	return ctx.Err()
 }
 
-// Records how a process answered
+// answered records an acknowledgment from another process.
 func (r *run) answered(ack install.Ack) {
 	for i := range r.receipt.Processes {
 		if r.receipt.Processes[i].PID == ack.PID {
@@ -145,24 +143,22 @@ func (r *run) answered(ack install.Ack) {
 	}
 }
 
-// Settles the ask once the new program is in place: the processes the update ends end, the others are told. The servers their service
-// managers run started again on the new program and awaited. What is owed by the user recorded
+// handOver notifies processes that the new binary is in place, waits for exiting processes, and restarts supervised servers.
 func (r *run) handOver(ctx context.Context, h *handover, built install.Build, since time.Time) {
 	if h.asked == nil {
 		return
 	}
-	words := "icebath was updated to " + built.Shown() + " from " + purposeSaid(h.self.Purpose) + " " + fmt.Sprint(h.self.PID) + "."
+	words := "icebath updated to " + built.Shown() + " from " + purposeSaid(h.self.Purpose) + " " + fmt.Sprint(h.self.PID) + "."
 	if h.epoch {
-		words += " It keeps things in a way the old version can't read, so this icebath closed. Open icebath again, or start icebath " +
-			"server again, to run " + built.Shown() + "."
+		words += " Data format changed, so this process exited. Restart icebath or icebath server to run " + built.Shown() + "."
 	} else {
-		words += " Close this window and open icebath again, or stop icebath server and start it again, to run it."
+		words += " Restart this window or icebath server to run the new version."
 	}
 	if err := h.asked.Go(words); err != nil {
-		r.say("The other processes could not be notified that the update finished: " + err.Error())
+		r.say("Failed to notify other processes of update completion: " + err.Error())
 	}
 	defer h.asked.Close()
-	// Those that end are given a moment to close before what started them again looks
+	// Allow exiting processes a brief grace period before checking status.
 	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) && len(gone(h.asked.Gone(), h.ending())) < len(h.ending()) {
 		select {
@@ -184,14 +180,14 @@ func (r *run) handOver(ctx context.Context, h *handover, built install.Build, si
 			if slices.ContainsFunc(ended, func(e install.Process) bool { return e.PID == p.PID }) {
 				r.receipt.Processes[i].Outcome = "closed"
 			} else {
-				r.receipt.Processes[i].Outcome = "still running the old version"
-				r.receipt.ask(StepRestart, fmt.Sprintf("%s did not close and runs the old version until it is stopped and started again.",
+				r.receipt.Processes[i].Outcome = "still running old version"
+				r.receipt.ask(StepRestart, fmt.Sprintf("%s did not exit and is still running the old version until restarted.",
 					processSaid(p)))
 			}
 		case install.Notice:
-			r.receipt.Processes[i].Outcome = "told"
+			r.receipt.Processes[i].Outcome = "notified"
 			if p.Purpose == install.Server {
-				r.receipt.ask(StepRestart, fmt.Sprintf("icebath server %d runs the old version until it is stopped and started again.", p.PID))
+				r.receipt.ask(StepRestart, fmt.Sprintf("icebath server %d is running the old version until restarted.", p.PID))
 			}
 		case install.Spare:
 			r.restartServer(ctx, p, built, since, i)
@@ -199,7 +195,7 @@ func (r *run) handOver(ctx context.Context, h *handover, built install.Build, si
 	}
 }
 
-// Those of the processes that are gone
+// gone returns the subset of processes present in ended.
 func gone(ended, of []install.Process) []install.Process {
 	var out []install.Process
 	for _, p := range of {
@@ -210,7 +206,7 @@ func gone(ended, of []install.Process) []install.Process {
 	return out
 }
 
-// A program run with sudo as it can run here, by what the updater was handed. Through sudo -n where it was handed none
+// sudo wraps argv using the configured sudo helper, or defaults to sudo -n.
 func (r *run) sudo(ctx context.Context, argv []string) ([]string, string, error) {
 	if r.u.sudo == nil {
 		return append([]string{"sudo", "-n"}, argv[1:]...), "", nil
@@ -218,22 +214,22 @@ func (r *run) sudo(ctx context.Context, argv []string) ([]string, string, error)
 	return r.u.sudo(ctx, r.u.config, argv)
 }
 
-// Starts a server again through its service manager and waits for it to run the new program
+// restartServer restarts a supervised server and waits for it to return on the new build.
 func (r *run) restartServer(ctx context.Context, p install.Process, built install.Build, since time.Time, i int) {
-	r.say("Starting icebath server " + fmt.Sprint(p.PID) + " again through " + p.Supervisor.Said() + "...")
+	r.say("Restarting icebath server " + fmt.Sprint(p.PID) + " via " + p.Supervisor.Said() + "...")
 	if err := restart(ctx, p.Supervisor, false, r.sudo); err != nil {
-		r.receipt.Processes[i].Outcome = "not started again"
-		r.receipt.ask(StepRestart, fmt.Sprintf("icebath server %d was not started again (%v). Start it with %s.", p.PID, err,
+		r.receipt.Processes[i].Outcome = "restart failed"
+		r.receipt.ask(StepRestart, fmt.Sprintf("Failed to restart icebath server %d (%v). Run: %s", p.PID, err,
 			restartCommand(p.Supervisor)))
 		r.say(err.Error())
 		return
 	}
 	if cameBack(ctx, r.id, p.Supervisor, built, since) {
-		r.receipt.Processes[i].Outcome = "started again on " + built.Shown()
-		r.step(StepRestart, true, "icebath server runs "+built.Shown()+" under "+p.Supervisor.Said()+".")
+		r.receipt.Processes[i].Outcome = "restarted on " + built.Shown()
+		r.step(StepRestart, true, "icebath server is running "+built.Shown()+" under "+p.Supervisor.Said()+".")
 		return
 	}
-	r.receipt.Processes[i].Outcome = "not seen again"
-	r.receipt.owe(StepRestart, fmt.Sprintf("icebath server under %s was asked to start again and was not seen running %s.",
-		p.Supervisor.Said(), built.Shown()), "Doctor looks again, and "+restartCommand(p.Supervisor)+" starts it.")
+	r.receipt.Processes[i].Outcome = "restart unconfirmed"
+	r.receipt.owe(StepRestart, fmt.Sprintf("Requested restart of icebath server under %s, but %s was not detected running.",
+		p.Supervisor.Said(), built.Shown()), "Run /doctor to check again, or run: "+restartCommand(p.Supervisor))
 }

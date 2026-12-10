@@ -6,34 +6,30 @@ import (
 	serverconfig "github.com/nickheyer/icebath/v2/internal/server/config"
 )
 
-// What the system lets this process have of what Open files and Memory arenas ask, as Limit left it
+// Limits records the OS open-file and glibc arena limits applied at startup.
 type Limits struct {
-	// Files and connections the process may hold open at once, and the most it may raise that to; -1 where the system sets no bound or
-	// says none, as Windows
+	// Effective and hard open-file limits (-1 if unlimited or unavailable on this OS).
 	Files, FilesMost int64
-	// Files Open files asks for, zero for none, and those the process started with
+	// Requested open-file limit (0 if unset) and the initial limit before startup.
 	FilesAsked, FilesBefore int64
-	// Why the files could not be raised to what was asked, in a sentence. Empty when they were or nothing was asked
+	// Reason the requested open-file limit could not be applied, or empty if satisfied.
 	FilesWhy string
-	// The process holds the allocator of glibc, which the C code it runs takes its memory from, and the most arenas that allocator makes as
-	// it was capped, zero where it was not
+	// Whether glibc is loaded and the effective arena cap (0 if uncapped).
 	Glibc  bool
 	Arenas int
-	// What gave the cap: the setting, or MALLOC_ARENA_MAX
+	// Source of the arena cap ("Memory arenas" or "MALLOC_ARENA_MAX").
 	ArenasBy string
-	// Why the arenas were not capped as asked, in a sentence. Empty when they were or nothing was asked
+	// Reason the requested arena cap could not be applied, or empty if satisfied.
 	ArenasWhy string
 }
 
-// What gave the cap on arenas
+// Arena cap sources.
 const (
 	bySetting  = "Memory arenas"
 	byVariable = "MALLOC_ARENA_MAX"
 )
 
-// Asks the system once for what Open files and Memory arenas set, as the process starts and before the features open their stores: the
-// files the process may hold open raised toward the setting, the most they may be with them where the process may raise that, as root
-// may, and the arenas of the allocator of glibc capped. What came of it is kept for Limits, and what fell short is said in the log
+// Limit applies the configured Open files and Memory arenas limits once at startup and logs any warnings.
 func (s *Server) Limit() {
 	limits := Limits{FilesAsked: int64(max(s.config.GetInt(serverconfig.OpenFiles), 0))}
 	limits.FilesBefore, limits.FilesMost = openFiles()
@@ -52,11 +48,11 @@ func (s *Server) Limit() {
 		log.Warn().Msg(limits.ArenasWhy)
 	}
 	if limits.Arenas > 0 {
-		log.Debug().Int("arenas", limits.Arenas).Str("by", limits.ArenasBy).Msg("The glibc allocator arenas are capped")
+		log.Debug().Int("arenas", limits.Arenas).Str("by", limits.ArenasBy).Msg("Configured glibc allocator arena cap")
 	}
 }
 
-// What the system lets this process have of what the settings ask, as Limit left it. The zero Limits before it ran
+// Limits returns the startup resource limits recorded by Limit, or a zero Limits before it runs.
 func (s *Server) Limits() Limits {
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -1,4 +1,4 @@
-// Python set Picovoice Porcupine's library, model and keywords come in: pvporcupine
+// Package packages registers the Python environment for Picovoice Porcupine.
 package packages
 
 import (
@@ -12,6 +12,6 @@ var extras []byte
 
 func Register(registry *packages.Registry) {
 	registry.Register(packages.Declared{Sets: packages.Extras(extras, map[string]packages.Shown{
-		"wake-porcupine": {Title: "Porcupine", About: "Hears the wake word", Feature: "Voice"},
+		"wake-porcupine": {Title: "Porcupine", About: "Detects the wake word locally", Feature: "Voice"},
 	})})
 }

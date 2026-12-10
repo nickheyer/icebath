@@ -25,14 +25,14 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 	}
 }
 
-// Whether the folder the trajectories of the profile go to takes writes, while sessions are saved or it holds some
+// folder checks whether the profile trajectories directory is writable.
 func folder(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	dir := trajectories.Folder(cfg)
 	_, err := os.Stat(dir)
 	if !trajectories.Saving(cfg) && os.IsNotExist(err) {
 		return nil, nil
 	}
-	// A folder not made yet is made in the nearest folder above it that is there, which then must take writes
+	// If the target folder does not exist yet, check writability of its nearest existing ancestor.
 	at := dir
 	for os.IsNotExist(err) && filepath.Dir(at) != at {
 		at = filepath.Dir(at)
@@ -40,33 +40,33 @@ func folder(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	}
 	probe, err := os.CreateTemp(at, ".probe-*")
 	if err != nil {
-		return []doctor.Finding{{Status: doctor.Fail, Text: "The trajectories folder is not writable", Detail: doctor.Said(err),
-			Fix: "Make " + dir + " writable by the user icebath runs as, free some disk space, or choose another Folder under " +
+		return []doctor.Finding{{Status: doctor.Fail, Text: "Trajectories folder is not writable", Detail: doctor.Said(err),
+			Fix: "Make " + dir + " writable by the icebath user, free disk space, or choose another Folder under " +
 				"Trajectories in /settings.", Key: "unwritable"}}, nil
 	}
 	probe.Close()
 	os.Remove(probe.Name())
-	return []doctor.Finding{{Status: doctor.Good, Text: "The trajectories folder is writable", Detail: dir}}, nil
+	return []doctor.Finding{{Status: doctor.Good, Text: "Trajectories folder is writable", Detail: dir}}, nil
 }
 
-// Compressions that were going on when the icebath that ran them ended, which go on where they were, and those that failed
+// jobs reports interrupted or failed compression jobs.
 func (c checks) jobs(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	var out []doctor.Finding
 	for _, job := range c.trajectories.Jobs(cfg) {
 		id := job.ID
 		switch job.State {
 		case trajectories.Cut:
-			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The compression " + id + " was cut short", Detail: job.Input,
-				Fix: "Continue it on the Trajectories screen, or with /trajectory continue " + id + ".", Key: "cut:" + id,
+			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Compression " + id + " was interrupted", Detail: job.Input,
+				Fix: "Resume it on the Trajectories screen, or run /trajectory continue " + id + ".", Key: "cut:" + id,
 				Repair: func(context.Context) (string, error) {
 					if _, err := c.trajectories.Continue(cfg, id); err != nil {
 						return "", err
 					}
-					return "The compression " + id + " resumed from its last checkpoint.", nil
+					return "Resumed compression " + id + " from its last checkpoint.", nil
 				}})
 		case trajectories.Failed:
-			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The compression " + id + " failed", Detail: job.Reason,
-				Fix: "Resolve the reported error, then resume on the Trajectories screen or with /trajectory continue " + id + ".",
+			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Compression " + id + " failed", Detail: job.Reason,
+				Fix: "Resolve the reported error, then resume on the Trajectories screen or run /trajectory continue " + id + ".",
 				Key: "failed:" + id})
 		}
 	}

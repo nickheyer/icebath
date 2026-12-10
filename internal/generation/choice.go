@@ -9,21 +9,21 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// How a service stands for a profile, in the words every page and message says it in
+// State represents the readiness status of a generation service for a profile.
 type State int
 
 const (
-	// Makes things of the kind for the agent now
+	// InUse indicates the service is currently active for this media kind.
 	InUse State = iota
-	// Its key or account is there
+	// Ready indicates the service is configured and available.
 	Ready
-	// Ready, and costs nothing
+	// Free indicates the service is ready and free to use.
 	Free
-	// Lacks the API key of its own it asks for
+	// NeedsKey indicates the service requires an API key.
 	NeedsKey
-	// Lacks the account at a provider it uses
+	// NotConnected indicates the service requires a connected provider account.
 	NotConnected
-	// Lacks variables of the profile it needs, such as those an extension asks for
+	// NeedsSetup indicates the service requires additional profile variables or extension setup.
 	NeedsSetup
 )
 
@@ -43,27 +43,26 @@ func (s State) String() string {
 	return "Not connected"
 }
 
-// Whether the agent makes things of the kind at all: images always, videos only while Videos is on
+// On reports whether generation is enabled for kind.
 func On(cfg *config.Config, kind Kind) bool {
 	return kind != Video || cfg.GetBool(generationconfig.VideoEnabled)
 }
 
-// How the services of a kind stand for a profile, read once: the services that make it, each asked once whether it is set up, and the
-// one Active picks among them
+// Standing summarizes available services and active selection for a media kind.
 type Standing struct {
-	// Services of the profile that make the kind, in their order
+	// Services lists all registered services for the kind.
 	Services []Service
-	// Whether each service is set up, by its place in Services
+	// Set reports whether each corresponding entry in Services is configured.
 	Set  []bool
 	kind Kind
-	// Whether the agent makes things of the kind at all, and the service the settings choose, empty for none
+	// on reports whether the kind is enabled; chosen is the configured provider name.
 	on     bool
 	chosen string
-	// Place in Services of the service Active picks, -1 when the one chosen is not there or, with none chosen, none is set up
+	// active is the index of the selected service in Services, or -1 if unavailable.
 	active int
 }
 
-// How the services of the kind stand for the profile, every service of it listed and asked whether it is set up once
+// Standing evaluates all services for kind against cfg and returns their current readiness.
 func (r *Registry) Standing(cfg *config.Config, kind Kind) Standing {
 	making := r.Making(cfg, kind)
 	set := make([]bool, len(making))
@@ -75,8 +74,7 @@ func (r *Registry) Standing(cfg *config.Config, kind Kind) Standing {
 		active: pick(making, chosen, func(i int) bool { return set[i] })}
 }
 
-// Place in the list of the service that makes the kind with the settings: the one chosen, set up or not, otherwise the first set up; -1
-// when the one chosen is not in the list or, with none chosen, none is set up
+// pick returns the index of the chosen service, or the first configured service if none is chosen (or -1 if unavailable).
 func pick(making []Service, chosen string, set func(i int) bool) int {
 	for i, service := range making {
 		if chosen != "" && service.Matches(chosen) || chosen == "" && set(i) {
@@ -86,8 +84,7 @@ func pick(making []Service, chosen string, set func(i int) bool) int {
 	return -1
 }
 
-// Name of the service that makes things of the kind for the agent now, empty while none does: videos turned off, the service chosen not
-// there or not ready, or none ready
+// Serving returns the name of the active, ready service for kind, or an empty string if none is usable.
 func (s Standing) Serving() string {
 	if !s.on || s.active < 0 || !s.Set[s.active] {
 		return ""
@@ -95,8 +92,7 @@ func (s Standing) Serving() string {
 	return s.Services[s.active].Name
 }
 
-// How the service at the place in Services stands: in use while it makes things of the kind for the agent, otherwise ready, free or what it
-// lacks
+// State returns the readiness status of the service at index i.
 func (s Standing) State(i int) State {
 	service, set := s.Services[i], s.Set[i]
 	switch {
@@ -114,7 +110,7 @@ func (s Standing) State(i int) State {
 	return NotConnected
 }
 
-// What keeps the agent from making things of the kind, a sentence. Empty when nothing does or the user turned them off
+// Hindrance returns an actionable message explaining why generation is unavailable, or an empty string if ready or disabled.
 func (s Standing) Hindrance() string {
 	if !s.on {
 		return ""
@@ -122,63 +118,61 @@ func (s Standing) Hindrance() string {
 	noun := s.kind.noun()
 	if s.active < 0 {
 		if s.chosen != "" {
-			return fmt.Sprintf("Your settings use the %s service %s, which is not available. Pick one below.", s.kind, s.chosen)
+			return fmt.Sprintf("The selected %s service %s is not available. Pick one below.", s.kind, s.chosen)
 		}
-		return "The agent can't make " + noun + " until a service is ready. Pick one below."
+		return "No " + string(s.kind) + " service is ready yet. Pick one below."
 	}
 	service := s.Services[s.active]
 	switch {
 	case s.Set[s.active]:
 		return ""
 	case service.Setup.Key != "":
-		return service.Title + " can't make " + noun + " until it has an API key."
+		return service.Title + " requires an API key to generate " + noun + "."
 	case len(service.Setup.Needs) > 0:
-		return service.Title + " can't make " + noun + " until its extension has the values it asks for."
+		return service.Title + " requires additional configuration values before generating " + noun + "."
 	}
-	return service.Title + " can't make " + noun + " until its account is connected."
+	return service.Title + " requires a connected account to generate " + noun + "."
 }
 
-// Uses the service of the name for things of the kind, the model it has kept as it was. Automatic for auto, and for no name, which a
-// reset of the setting writes. A name no service of the kind has is refused in a user's words
+// Choose selects the named service for kind (or Automatic for "auto" or empty string).
 func (r *Registry) Choose(cfg *config.Config, kind Kind, name string) error {
 	name = strings.ToLower(strings.TrimSpace(name))
 	if name == "" || name == generationconfig.Auto {
 		return cfg.Set(kind.choice(), generationconfig.Auto)
 	}
 	if _, ok := r.Service(cfg, kind, name); !ok {
-		return fmt.Errorf("No %s service is called %s.", kind, name)
+		return fmt.Errorf("Unknown %s service %q.", kind, name)
 	}
 	return cfg.Set(kind.choice(), name)
 }
 
-// Turns the making of videos on or off, the one control of whether the agent makes them
+// SetVideos enables or disables video generation.
 func SetVideos(cfg *config.Config, on bool) error {
 	return cfg.Set(generationconfig.VideoEnabled, on)
 }
 
-// What a choice of service says once it is kept, Automatic for no name
+// Note returns a status message describing the active service selection for kind.
 func (r *Registry) Note(cfg *config.Config, kind Kind, name string) string {
 	noun := strs.Capital(kind.noun())
 	if name == "" {
-		return noun + " now come from the first service that is ready."
+		return noun + " will use the first ready service."
 	}
 	service, _ := r.Service(cfg, kind, name)
 	switch {
 	case !On(cfg, kind):
-		return noun + " now come from " + service.Title + " once videos are on."
+		return noun + " will use " + service.Title + " once videos are enabled."
 	case !service.Set(cfg):
-		return noun + " now come from " + service.Title + " once it is ready."
+		return noun + " will use " + service.Title + " once it is ready."
 	}
-	return service.Title + " makes " + kind.noun() + " now."
+	return noun + " will use " + service.Title + "."
 }
 
-// Plural of what the kind makes, lower case
+// noun returns the lowercase plural name for kind.
 func (k Kind) noun() string {
 	return strs.Plural(string(k))
 }
 
-// Takes every write a user asks for of the choice of service and of the switch of videos through the functions the pages use. A value
-// written as a reference to a variable is judged by what the variable gives and kept as it is written
+// guard registers config write guards for provider selection and video enablement, preserving env var references.
 func (r *Registry) guard(cfg *config.Config) {
 	for _, kind := range []Kind{Image, Video} {
 		cfg.Guard(kind.choice(), config.Guard{Write: func(cfg *config.Config, key string, value any) (bool, error) {
@@ -189,7 +183,7 @@ func (r *Registry) guard(cfg *config.Config) {
 			used, _ := cfg.Expanded(name).(string)
 			used = strings.ToLower(strings.TrimSpace(used))
 			if _, ok := r.Service(cfg, kind, used); !ok && used != generationconfig.Auto {
-				return true, fmt.Errorf("No %s service is called %s.", kind, strings.TrimSpace(name))
+				return true, fmt.Errorf("Unknown %s service %s.", kind, strings.TrimSpace(name))
 			}
 			return true, cfg.Set(key, name)
 		}})

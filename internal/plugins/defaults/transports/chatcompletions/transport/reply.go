@@ -18,7 +18,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// Whether a reply is a router's timeout sentinel sent as an answer
+// shim reports whether the response is an upstream router's timeout placeholder.
 func shim(content string, calls int, usage map[string]any) bool {
 	if strings.TrimSpace(content) != routerShim || calls > 0 {
 		return false
@@ -26,22 +26,20 @@ func shim(content string, calls int, usage map[string]any) bool {
 	return usageOf(usage, "") == nil || usageOf(usage, "").Output <= 0
 }
 
-// Reply of a chat completion payload that came with a success status
+// normalize converts a successful chat completion payload into a provider response.
 func (c *client) normalize(p *prepared, payload map[string]any, header http.Header) (*provider.Response, error) {
 	return c.reply(p, payload, header, http.StatusOK)
 }
 
-// Reply of a chat completion payload, a streamed one put together or one that came whole, with the status and headers of its answer. A
-// payload with no choice is refused
+// reply parses a chat completion payload and rejects responses that contain no choices.
 func (c *client) reply(p *prepared, payload map[string]any, header http.Header, status int) (*provider.Response, error) {
 	if choices, _ := payload["choices"].([]any); len(choices) == 0 {
-		return nil, p.refused.Empty("The provider sent back a reply with nothing in it. Send your message again.", nil)
+		return nil, p.refused.Empty("Provider returned an empty response. Please try again.", nil)
 	}
 	return c.replied(p, payload, header, status)
 }
 
-// Reply of a chat completion payload as reply reads it, a payload with no choice read as an empty reply that stopped, for an answer whose
-// usage counts whatever it holds, as a keep-alive replay's does. A router's stand-in for a reply is refused
+// replied parses a chat completion payload, accepting empty choices when called for bounded replay usage accounting.
 func (c *client) replied(p *prepared, payload map[string]any, header http.Header, status int) (*provider.Response, error) {
 	var choice map[string]any
 	if choices, _ := payload["choices"].([]any); len(choices) > 0 {
@@ -92,8 +90,8 @@ func (c *client) replied(p *prepared, payload map[string]any, header http.Header
 	}
 	text := flatten(content)
 	if shim(text, len(calls), usage) {
-		return nil, p.refused.Empty("A router in front of the provider gave up waiting and sent its own stand-in instead of a reply: "+routerShim+
-			". Send your message again.", nil)
+		return nil, p.refused.Empty("An upstream router timed out and returned a placeholder error: "+routerShim+
+			". Please try again.", nil)
 	}
 	plain, _ := message[reasoningField].(string)
 	if plain == "" {
@@ -119,8 +117,7 @@ func (c *client) replied(p *prepared, payload map[string]any, header http.Header
 	}
 	kept.Reasoning = cmp.Or(reasoning, plain)
 	shown := extractReasoning(plain, reasoning, details, content)
-	// The model the provider says served the request, which a router may pick other than the one asked for, or the deployment a routing
-	// proxy names in its headers
+	// Extract the actual model or deployment that served the request from the payload or response headers.
 	served, _ := payload["model"].(string)
 	names := p.spec.ServedHeaders
 	if p.hosted.Name != p.spec.Name {
@@ -132,8 +129,7 @@ func (c *client) replied(p *prepared, payload map[string]any, header http.Header
 		Sealed: sealed(details)}, nil
 }
 
-// sealed reports reasoning detail entries that came signed or as a native assistant carrier: thinking signed or redacted by its model, a
-// summary of reasoning another model wrote, never the answer
+// sealed reports whether details include signed/redacted thinking blocks or native assistant markers.
 func sealed(details []any) bool {
 	return slices.ContainsFunc(details, func(item any) bool {
 		detail, ok := item.(map[string]any)
@@ -146,14 +142,13 @@ func sealed(details []any) bool {
 	})
 }
 
-// Detail types whose readable text is kept with the secrets in it masked, and the field holding it
+// redactable maps detail types with readable text to their text field name.
 var redactable = map[string]string{"reasoning.text": "text", "reasoning.summary": "summary", "thinking": "thinking"}
 
-// Keys of a detail entry whose material the provider checks when it goes back
+// opaqueKeys lists detail fields verified byte-for-byte by providers on replay.
 var opaqueKeys = []string{"signature", "encrypted_content", "data"}
 
-// redacted returns a reasoning detail as the session keeps it: an unsigned entry's readable text with the secrets in it masked as a reply's
-// text is, in a copy. A signed or opaque entry, or one with no readable text, is the entry itself, since providers check it byte for byte
+// redacted masks secrets in unsigned readable detail entries while leaving signed or opaque entries untouched.
 func redacted(cfg *config.Config, detail map[string]any) map[string]any {
 	if slices.ContainsFunc(opaqueKeys, func(key string) bool { return config.Truthy(detail[key]) }) {
 		return detail
@@ -176,8 +171,7 @@ func redacted(cfg *config.Config, detail map[string]any) map[string]any {
 	return out
 }
 
-// Reasoning a reply shows, each part once: its plain and reasoning_content fields, the text of its detail entries, otherwise the thinking
-// blocks of its content parts, otherwise the reasoning tags in its text
+// extractReasoning collects unique reasoning segments from explicit fields, details, content blocks, or inline tags.
 func extractReasoning(plain, reasoning string, details []any, content any) string {
 	var parts []string
 	add := func(text string) {
@@ -218,12 +212,12 @@ func extractReasoning(plain, reasoning string, details []any, content any) strin
 	return strings.Join(parts, "\n\n")
 }
 
-// Stored message of a reply: the text the user was shown, the reasoning, the calls, and what the provider wants back on replay
+// message builds the stored assistant message, redacting secrets in preserved replay fields.
 func (c *client) message(p *prepared, content, reasoning string, calls []*sessionsv1.ToolCall, kept carried) *sessionsv1.Message {
 	scrub := transport.NewScrubber()
 	visible := strings.TrimLeft(scrub.Feed(content)+scrub.Flush(), "\n")
 	message := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Text: visible, Reasoning: reasoning, ToolCalls: calls}
-	// The copies of the reply's text and reasoning kept for replay have the secrets in them masked, as the stored text and reasoning do
+	// Redact secrets in preserved replay fields to match stored message text and reasoning.
 	cfg := p.call.Config
 	if visible != content {
 		kept.Content = terminal.RedactReply(cfg, content)
@@ -250,7 +244,7 @@ func (c *client) message(p *prepared, content, reasoning string, calls []*sessio
 	return message
 }
 
-// Where each count of a usage report may be found, the first one there winning
+// Field paths checked in priority order when extracting token usage counts.
 var (
 	promptCounts     = [][]string{{"prompt_tokens"}, {"input_tokens"}}
 	outputCounts     = [][]string{{"completion_tokens"}, {"output_tokens"}}
@@ -260,7 +254,7 @@ var (
 	reasoningCounts = [][]string{{"completion_tokens_details", "reasoning_tokens"}, {"output_tokens_details", "reasoning_tokens"}}
 )
 
-// Tokens a usage report gives, the input counted without its cached part. nil without a report
+// usageOf parses token usage counts from report, excluding cached tokens from Input.
 func usageOf(report map[string]any, tier string) *provider.Usage {
 	if len(report) == 0 {
 		return nil
@@ -289,8 +283,7 @@ func usageOf(report map[string]any, tier string) *provider.Usage {
 	return u
 }
 
-// Where a usage report splits the cache writes of its reply by the lifetime the provider keeps them for, by lifetime: the split of the
-// Messages API that a server passes on when a model of that API serves the request, and the split of the Responses API
+// writeSplits maps cache TTL labels to their token breakdown paths in Messages and Responses usage payloads.
 var writeSplits = map[string][]string{
 	"5m":  {"cache_creation", "ephemeral_5m_input_tokens"},
 	"1h":  {"cache_creation", "ephemeral_1h_input_tokens"},
@@ -298,9 +291,7 @@ var writeSplits = map[string][]string{
 	"12h": {"input_tokens_details", "cache_write_tokens_details", "ttl_12h_tokens"},
 }
 
-// shortened learns that the provider keeps the model's prompt cache writes five minutes whatever lifetime a marker asks: a request whose
-// markers asked an hour got a reply that counts its cache writes at five minutes and none at an hour. Later requests for the model then
-// ask five minutes, which the provider keeps and prices
+// shortened records a 5-minute cache TTL preference when a 1-hour cache request is billed at the 5-minute tier.
 func shortened(known *transport.Model, body map[string]any, usage *provider.Usage) {
 	if usage == nil || usage.Writes.Of(transportconfig.CacheShort) <= 0 || usage.Writes.Of(transportconfig.CacheLong) > 0 {
 		return
@@ -313,11 +304,10 @@ func shortened(known *transport.Model, body map[string]any, usage *provider.Usag
 	})
 	route := known.Route()
 	log.Info().Str("provider", route.Provider).Str("model", route.Model).
-		Msg("The provider kept a prompt cache write asked for an hour only five minutes, so later requests for the model ask five minutes")
+		Msg("Provider downgraded 1h prompt cache write to 5m; using 5m for subsequent requests to this model")
 }
 
-// asksHour reports whether the cache markers of a body ask the provider to keep the prompt an hour, read where the planner places them: the
-// first two and the last four messages with their content parts, and the last tool
+// asksHour reports whether any cache_control marker in body requests a 1-hour TTL.
 func asksHour(body map[string]any) bool {
 	messages, tools := listOf(body["messages"]), listOf(body["tools"])
 	for _, block := range slices.Concat(messages[:min(2, len(messages))], messages[max(0, len(messages)-4):], tools[max(0, len(tools)-1):]) {
@@ -332,8 +322,7 @@ func asksHour(body map[string]any) bool {
 	return false
 }
 
-// listOf returns a list of a body as a list of values, the messages and tools the wire builds as lists of objects among them. nil for any
-// other value
+// listOf converts []any or []map[string]any fields into a uniform []any slice.
 func listOf(value any) []any {
 	switch list := value.(type) {
 	case []any:

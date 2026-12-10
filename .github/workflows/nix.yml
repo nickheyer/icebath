@@ -1,5 +1,4 @@
-# Builds the flake's packages whenever the Go modules or the Nix files change, and writes the digest of the vendored modules Nix reports into
-# nix/vendor-hash when go.sum moved it, so the flake builds from main with no hand edit
+# Rebuilds the Nix flake on Go/Nix changes and updates nix/vendor-hash on main when go.sum changes.
 name: nix
 
 on:
@@ -31,7 +30,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: cachix/install-nix-action@v31
-      - name: Build, and take the digest Nix reports for the vendored modules when nix/vendor-hash is not it
+      - name: Build flake and detect vendorHash changes
         id: hash
         run: |
           set +e
@@ -45,14 +44,14 @@ jobs:
           got=$(printf '%s\n' "$out" | sed -n 's/^[[:space:]]*got:[[:space:]]*\(sha256-[A-Za-z0-9+/=]*\).*$/\1/p' | tail -n 1)
           if [ -z "$got" ]; then
             printf '%s\n' "$out" | tail -n 80
-            echo "::error::The flake does not build, and not for its vendor hash."
+            echo "::error::Nix flake build failed (unrelated to vendorHash)."
             exit 1
           fi
           printf '%s\n' "$got" > nix/vendor-hash
           echo "changed=true" >> "$GITHUB_OUTPUT"
-      - name: Build with the digest
+      - name: Verify build with updated vendorHash
         run: nix build .#icebath --no-link -L
-      - name: Commit the digest to main
+      - name: Commit updated nix/vendor-hash
         if: steps.hash.outputs.changed == 'true' && github.ref == 'refs/heads/main'
         run: |
           git config user.name "github-actions[bot]"

@@ -12,10 +12,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Anthropic's messages, which programs made for Anthropic's API speak
+// messages implements the Anthropic Messages API dialect.
 type messages struct{}
 
-// One block of the content of a message, of any kind the relay reads
+// block represents a content block in an Anthropic Messages payload.
 type block struct {
 	Type      string          `json:"type"`
 	Text      string          `json:"text"`
@@ -33,7 +33,7 @@ type block struct {
 	} `json:"source"`
 }
 
-// The blocks of content written as text or as a list
+// blocks decodes a message content field as a string or block array.
 func blocks(raw json.RawMessage) ([]block, error) {
 	if len(raw) == 0 || string(raw) == "null" {
 		return nil, nil
@@ -44,12 +44,12 @@ func blocks(raw json.RawMessage) ([]block, error) {
 	}
 	var list []block
 	if err := json.Unmarshal(raw, &list); err != nil {
-		return nil, invalid("The content of a message is neither text nor a list of blocks.")
+		return nil, invalid("Message content must be a string or an array of content blocks.")
 	}
 	return list, nil
 }
 
-// The text and pictures of blocks of text and images
+// shown extracts text and media from Anthropic content blocks.
 func (messages) shown(list []block) (string, []*sessionsv1.Media, error) {
 	var texts []string
 	var media []*sessionsv1.Media
@@ -59,7 +59,7 @@ func (messages) shown(list []block) (string, []*sessionsv1.Media, error) {
 			texts = append(texts, b.Text)
 		case "image":
 			if b.Source == nil || b.Source.Type != "base64" {
-				return "", nil, invalid("The relay takes pictures as base64 alone, as it reaches nothing but the providers.")
+				return "", nil, invalid("Only base64 image sources are supported.")
 			}
 			shown, err := picture("data:" + b.Source.MediaType + ";base64," + b.Source.Data)
 			if err != nil {
@@ -93,10 +93,10 @@ func (m messages) read(raw []byte) (*provider.Request, string, bool, error) {
 		} `json:"thinking"`
 	}
 	if err := json.Unmarshal(raw, &body); err != nil {
-		return nil, "", false, invalid("The body of the request is no JSON of messages.")
+		return nil, "", false, invalid("Invalid Anthropic Messages JSON request body.")
 	}
 	if len(body.Messages) == 0 {
-		return nil, "", false, invalid("The request has no messages. Send them as a list under messages.")
+		return nil, "", false, invalid("Request requires a non-empty messages array.")
 	}
 	request := &provider.Request{MaxTokens: body.MaxTokens, Temperature: body.Temperature}
 	if thinking := body.Thinking; thinking != nil {
@@ -176,13 +176,13 @@ func (m messages) read(raw []byte) (*provider.Request, string, bool, error) {
 				request.Messages = append(request.Messages, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: text, Media: media})
 			}
 		default:
-			return nil, "", false, invalid("A message's role is user or assistant, not %s.", said.Role)
+			return nil, "", false, invalid("Unsupported message role %q; expected user or assistant.", said.Role)
 		}
 	}
 	return request, body.Model, flag(body.Stream), nil
 }
 
-// Why the answer ended, as Anthropic's clients read it
+// stopReason maps response.FinishReason to an Anthropic stop_reason.
 func stopReason(response *provider.Response) string {
 	switch {
 	case len(response.Message.GetToolCalls()) > 0:
@@ -193,7 +193,7 @@ func stopReason(response *provider.Response) string {
 	return "end_turn"
 }
 
-// What an answer used, as Anthropic writes it
+// anthropicUsage formats provider.Usage as an Anthropic usage object.
 func anthropicUsage(used *provider.Usage) map[string]any {
 	if used == nil {
 		return map[string]any{"input_tokens": 0, "output_tokens": 0}
@@ -202,7 +202,7 @@ func anthropicUsage(used *provider.Usage) map[string]any {
 		"cache_creation_input_tokens": used.CacheWrite}
 }
 
-// The arguments of a call as the object Anthropic writes as its input
+// input decodes JSON tool call arguments for Anthropic tool_use blocks.
 func input(arguments string) any {
 	var value any
 	if json.Unmarshal([]byte(cmp.Or(arguments, "{}")), &value) != nil {
@@ -226,7 +226,7 @@ func (messages) answer(w http.ResponseWriter, model string, response *provider.R
 		"content": content, "stop_reason": stopReason(response), "stop_sequence": nil, "usage": anthropicUsage(response.Usage)})
 }
 
-// What the error of an answer says, in Anthropic's shape
+// anthropicError formats a failure as an Anthropic error payload.
 func anthropicError(f *failure) map[string]any {
 	kinds := map[string]string{"invalid_request": "invalid_request_error", "authentication": "authentication_error",
 		"permission": "permission_error", "not_found": "not_found_error", "rate_limit": "rate_limit_error", "overloaded": "overloaded_error"}
@@ -240,7 +240,7 @@ func (messages) fail(w http.ResponseWriter, f *failure) {
 
 type messagesStream struct {
 	out *httpx.Events
-	// Place of the next block, and the kind of the block open now, empty for none
+	// Next block index and currently open block type.
 	index int
 	open  string
 	wrote bool
@@ -253,7 +253,7 @@ func (messages) stream(w http.ResponseWriter, model string) streaming {
 	return s
 }
 
-// Opens a block of the kind, ending the one open when it is of another
+// begin starts a new content block of kind, closing any open block of a different kind.
 func (s *messagesStream) begin(kind string, start map[string]any) {
 	if s.open == kind {
 		return

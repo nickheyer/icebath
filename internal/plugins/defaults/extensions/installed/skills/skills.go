@@ -1,4 +1,4 @@
-// Skills the extensions of a profile ship, served under each extension's name: the folders its manifest names, and those its code registered
+// Package skills exposes skill directories shipped by enabled profile extensions.
 package skills
 
 import (
@@ -24,8 +24,7 @@ func Register(registry *skills.Registry, kinds *extensions.Registry) {
 	registry.Register(sources{host: kinds.Host()})
 }
 
-// Skills folders of the extensions of the profile that are on, each inside its extension's folder. Those an extension's code registered
-// while it runs, none started for them
+// Sources returns skill directories from manifest declarations and running extensions for the profile.
 func (s sources) Sources(cfg *config.Config) []skills.Source {
 	var out []skills.Source
 	for _, e := range s.host.Active(cfg) {
@@ -48,8 +47,7 @@ func (s sources) Sources(cfg *config.Config) []skills.Source {
 	return out
 }
 
-// Files of a skills folder as a source reads them, category folders over skill folders: a folder whose skills sit right in it is its own
-// one category, the folder holding it showing nothing else
+// categories returns an fs.FS rooted at the category level, wrapping a flat skill directory as its own category.
 func categories(root string) fs.FS {
 	entries, _ := os.ReadDir(root)
 	for _, entry := range entries {
@@ -60,7 +58,7 @@ func categories(root string) fs.FS {
 	return os.DirFS(root)
 }
 
-// Files of a folder showing one of its folders alone
+// only wraps an fs.FS to expose a single named subdirectory.
 type only struct {
 	inner fs.FS
 	name  string

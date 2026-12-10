@@ -18,10 +18,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen listing the standing goals in the profile's sessions
+// goalScreen is the screen ID for the Goals list.
 const goalScreen = "goals"
 
-// The goal's state in a word
+// goalWord returns a short status label for goal.
 func goalWord(goal *agentv1.Goal) string {
 	switch {
 	case goal.GetStatus() == agentconfig.GoalActive && goal.GetWaiting() != "":
@@ -36,13 +36,12 @@ func goalWord(goal *agentv1.Goal) string {
 	return "Reached"
 }
 
-// Whether the goal is still worked on, active or paused, rather than reached or cleared
+// goalHeld reports whether goal is active or paused.
 func goalHeld(goal *agentv1.Goal) bool {
 	return goal.GetStatus() == agentconfig.GoalActive || goal.GetStatus() == agentconfig.GoalPaused
 }
 
-// The judge's finding and its reason from the last time it checked the goal, empty before its first check. The reason is a model's words,
-// so it goes through safeLine
+// goalJudged formats the last judge verdict and sanitized reason, or "" if unjudged.
 func goalJudged(goal *agentv1.Goal) string {
 	found := map[string]string{"done": "done", "continue": "not done yet", "blocked": "blocked", "wait": "waiting on something"}[goal.GetLastVerdict()]
 	switch reason := safeLine(goal.GetLastReason()); {
@@ -51,12 +50,12 @@ func goalJudged(goal *agentv1.Goal) string {
 	case found != "":
 		return "The judge found it " + found + "."
 	case reason != "":
-		return "The judge said last: " + strs.Sentence(reason)
+		return "Last judge note: " + strs.Sentence(reason)
 	}
 	return ""
 }
 
-// When the goal was set and when it last changed, as a line of its detail. Empty when neither is known
+// goalTimes formats creation and update timestamps for goal details.
 func goalTimes(goal *agentv1.Goal) string {
 	var parts []string
 	if at := goal.GetCreated(); at != nil && at.GetSeconds() > 0 {
@@ -68,7 +67,7 @@ func goalTimes(goal *agentv1.Goal) string {
 	return strs.Capital(strings.Join(parts, " · "))
 }
 
-// A goal's counts in words: turns, subgoals, gates
+// goalCounts summarizes turn usage, subgoals, and quality gates.
 func goalCounts(goal *agentv1.Goal) string {
 	parts := []string{fmt.Sprintf("%d of %d turns", goal.GetTurnsUsed(), goal.GetMaxTurns())}
 	if n := len(goal.GetSubgoals()); n > 0 {
@@ -80,7 +79,7 @@ func goalCounts(goal *agentv1.Goal) string {
 	return strings.Join(parts, " · ")
 }
 
-// A window's goal line as last drawn: the goal it shows from the session's last state, with the width and the look used to draw it
+// goalLine caches the rendered goal header row above the composer.
 type goalLine struct {
 	goal  *agentv1.Goal
 	width int
@@ -88,8 +87,7 @@ type goalLine struct {
 	rows  []string
 }
 
-// The row above the prompt that shows the session's goal, none while it has no goal set. The dock asks for it on every frame, so it is
-// drawn again only once the state has another goal, the width or the look changed
+// goalRow renders the goal summary row above the composer, caching by goal, width, and theme.
 func (c *chat) goalRow(w int) []string {
 	goal := c.log.state.GetGoal()
 	if goal == nil {
@@ -100,7 +98,7 @@ func (c *chat) goalRow(w int) []string {
 	if kept := c.goalRows; kept != nil && kept.goal == goal && kept.width == w && kept.look == t.ID() {
 		return kept.rows
 	}
-	// The goal, what it waits on and why it paused are stored text
+	// Sanitize stored goal text and status reasons.
 	line := goalWord(goal) + " goal · " + goalCounts(goal)
 	switch {
 	case goal.GetWaiting() != "":
@@ -113,8 +111,7 @@ func (c *chat) goalRow(w int) []string {
 	return rows
 }
 
-// The Goals screen: every standing goal in the profile's sessions, each opening a page to see it whole, change it, pause, resume or clear
-// it, change its subgoals and gates, and open its session
+// goalList returns the Goals screen definition.
 func (d *desk) goalList() tui.Screen {
 	return tui.Screen{
 		ID:    goalScreen,
@@ -142,15 +139,15 @@ type goalBoard struct {
 	hub     *cards.Hub
 	list    *cards.List
 	goals   []*agentv1.Goal
-	// Process running each goal's session, by session id, read from the session store with the goals
+	// Session owners keyed by session ID.
 	owners map[string]*sessionsv1.Owner
 	all    bool
 	loaded bool
 	failed error
-	// moved counts changes to what the rows show. asked counts the reads asked for, so an answer to an older read is dropped
+	// Version counter for row changes and async request counter to drop stale responses.
 	moved uint64
 	asked int
-	// The note under the list says the goals are being read again, until the read asked for last is in
+	// True while a manual refresh status message is active.
 	noted bool
 }
 
@@ -187,7 +184,7 @@ func (b *goalBoard) open() tea.Cmd {
 		made:    func() uint64 { return b.moved + b.desk.registry.version },
 	})
 	b.hub = kit.Hub(goalScreen, b.list)
-	// Who runs each session follows what the server runs while the screen shows
+	// Refresh owner labels as live sessions change.
 	unwatch := b.desk.registry.watch(func() tea.Cmd { return kit.WM.Touch(b.hub) })
 	b.hub.OnClose(func() tea.Cmd {
 		unwatch()
@@ -196,14 +193,14 @@ func (b *goalBoard) open() tea.Cmd {
 	return tea.Batch(kit.WM.ShowOverlay(b.hub), b.load())
 }
 
-// Reads the goals again at the user's asking, the note under the list saying so until they are in
+// reread triggers a manual reload of the goals list.
 func (b *goalBoard) reread() tea.Cmd {
-	b.hub.Busy("Reading the goals...")
+	b.hub.Busy("Refreshing goals...")
 	b.noted = true
 	return b.load()
 }
 
-// Who runs the goal's session when this terminal may not write it, empty when this terminal may write it
+// runBy returns the owner notice if goal's session is read-only to this terminal.
 func (b *goalBoard) runBy(goal *agentv1.Goal) string {
 	return b.desk.runByOf(goal.GetSessionId(), b.owners[goal.GetSessionId()])
 }
@@ -215,7 +212,7 @@ func (b *goalBoard) load() tea.Cmd {
 	asked := b.asked
 	return tui.Async(func() func() tea.Cmd {
 		response, err := b.desk.agents.Goals(kit.Env.Ctx, &agentv1.GoalsRequest{Profile: profile, All: all})
-		// The processes that run the goals' sessions, left unsaid when the store can't be read
+		// Fetch session owners; omit if the session store query fails.
 		owners := map[string]*sessionsv1.Owner{}
 		var ids []string
 		for _, goal := range response.GetGoals() {
@@ -231,7 +228,7 @@ func (b *goalBoard) load() tea.Cmd {
 			}
 		}
 		return func() tea.Cmd {
-			// A read asked for since, such as with past goals switched, answers in its place
+			// Drop stale responses superseded by newer requests.
 			if asked != b.asked {
 				return nil
 			}
@@ -242,7 +239,7 @@ func (b *goalBoard) load() tea.Cmd {
 				}
 			}
 			b.moved++
-			// Goals already listed stay listed when they could not be read again, and a failed read raises its reason as a toast
+			// Preserve existing rows on refresh failure and display the error in a toast.
 			if err != nil && b.goals != nil {
 				b.list.Refresh()
 				return b.hub.Fail(lang.Reason(err))
@@ -259,7 +256,7 @@ func (b *goalBoard) load() tea.Cmd {
 	})
 }
 
-// session returns the name a goal's session goes by everywhere here (desk.nameFor), never its id.
+// session returns the display name for goal's session.
 func (b *goalBoard) session(goal *agentv1.Goal) string {
 	return b.desk.nameFor(goal.GetSessionId(), goal.GetSessionTitle(), "")
 }
@@ -288,21 +285,21 @@ func (b *goalBoard) row(goal *agentv1.Goal) pageRow {
 		use: func(*cards.List) tea.Cmd { return b.hub.Push(b.page(goal)) }}
 }
 
-// Answer to a goal change: the text shown to the user, and the goal after the change, nil once the session has no goal
+// goalChange holds the response message and updated goal from a goal mutation.
 type goalChange struct {
 	said string
 	goal *agentv1.Goal
 }
 
-// A page for one goal: what it is and its state, its contract, subgoals and gates, and what can be done with it
+// page builds the detail and action subpage for a single goal.
 func (b *goalBoard) page(goal *agentv1.Goal) *cards.List {
 	kit := b.desk.kit
-	// The goal's session runs on the board's profile
+	// Query using the board's profile.
 	ctx, id, on := kit.Env.Ctx, goal.GetSessionId(), b.profile
 	var list *cards.List
-	// Count that moves as the goal the page shows changes
+	// Increments when the goal is mutated.
 	var moved uint64
-	// Runs a goal change off the app's loop, then shows the changed goal on the page
+	// Executes a goal mutation off the UI thread and refreshes the page.
 	change := func(call func() (goalChange, error)) tea.Cmd {
 		b.hub.Busy("Saving...")
 		return tui.Call(b.hub, call, func(changed goalChange) tea.Cmd {
@@ -325,7 +322,7 @@ func (b *goalBoard) page(goal *agentv1.Goal) *cards.List {
 		intro: func() []string { return []string{safe(goal.GetText())} },
 		made:  func() uint64 { return moved + b.desk.registry.version },
 		rows: func() []pageRow {
-			// A goal in a session this terminal may not write is read, and its session viewed or cloned, never changed
+			// Goals in read-only sessions cannot be modified.
 			fixed := b.runBy(goal) != ""
 			held := goalHeld(goal) && !fixed
 			state := []string{goalState(goal)}
@@ -335,7 +332,7 @@ func (b *goalBoard) page(goal *agentv1.Goal) *cards.List {
 				}
 			}
 			rows := []pageRow{{group: "State", cells: []string{"State", goalWord(goal), goalCounts(goal)}, detail: state}}
-			// The contract terms, the subgoals and the gate commands are a model's or a user's words, stored with the goal
+			// Sanitize user- and model-provided contract terms, subgoals, and gate commands.
 			for _, term := range goal.GetContract() {
 				rows = append(rows, pageRow{group: "Completion contract", cells: []string{safeLine(term.GetTitle()), safeLine(term.GetText()), ""},
 					detail: []string{safe(term.GetText())}, words: term.GetText()})
@@ -403,7 +400,7 @@ func (b *goalBoard) page(goal *agentv1.Goal) *cards.List {
 					})
 				}))
 				if goal.GetWaiting() != "" {
-					rows = append(rows, action("Continue", "continue", "Go on toward the goal now, without waiting on "+safeLine(goal.GetWaiting())+".",
+					rows = append(rows, action("Continue", "continue", "Continue toward the goal now without waiting on "+safeLine(goal.GetWaiting())+".",
 						func(*cards.List) tea.Cmd {
 							return change(func() (goalChange, error) {
 								response, err := agents.UnwaitGoal(ctx, &agentv1.UnwaitGoalRequest{SessionId: id, Profile: on})
@@ -423,9 +420,9 @@ func (b *goalBoard) page(goal *agentv1.Goal) *cards.List {
 				return rows
 			}
 			rows = append(rows,
-				action("Change", "change", "Reset the goal and turn count. Keep its contract, subgoals and quality gates.",
+				action("Change", "change", "Reset the goal and turn count while keeping its contract, subgoals, and quality gates.",
 					func(*cards.List) tea.Cmd {
-						return ask("Goal", "Goal", safe(goal.GetText()), "Its completion contract, subgoals and quality gates are not changed.",
+						return ask("Goal", "Goal", safe(goal.GetText()), "Completion contract, subgoals, and quality gates remain unchanged.",
 							func(text string) func() (goalChange, error) {
 								return func() (goalChange, error) {
 									response, err := agents.SetGoal(ctx, &agentv1.SetGoalRequest{SessionId: id, Text: text, Profile: on, Keep: true})
@@ -450,7 +447,7 @@ func (b *goalBoard) page(goal *agentv1.Goal) *cards.List {
 					})
 				}),
 				action("Gate", "add", "Add a command that must pass before the goal counts as done.", func(*cards.List) tea.Cmd {
-					return ask("Gate", "Command", "", "It runs where the session's commands run.",
+					return ask("Gate", "Command", "", "Runs in the session's command environment.",
 						func(text string) func() (goalChange, error) {
 							return func() (goalChange, error) {
 								response, err := agents.AddGate(ctx, &agentv1.AddGateRequest{SessionId: id, Command: text, Profile: on})
@@ -494,11 +491,11 @@ func (b *goalBoard) page(goal *agentv1.Goal) *cards.List {
 	return list
 }
 
-// The goal's state, in a sentence or two
+// goalState returns a human-readable summary of goal's current state.
 func goalState(goal *agentv1.Goal) string {
 	switch {
 	case goal.GetWaiting() != "":
-		return "The goal waits on " + safeLine(goal.GetWaiting()) + "."
+		return "Waiting on " + safeLine(goal.GetWaiting()) + "."
 	case goal.GetStatus() == agentconfig.GoalPaused && goal.GetPausedReason() != "":
 		return "The goal is paused because " + strs.Sentence(safeLine(goal.GetPausedReason()))
 	case goal.GetStatus() == agentconfig.GoalPaused:

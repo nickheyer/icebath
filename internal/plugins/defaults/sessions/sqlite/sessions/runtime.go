@@ -6,10 +6,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
 )
 
-// runtimes is the runtime authority of the store, the facet that Runtime returns: the receipted mutation commands, the deferred and chat
-// picks, the refresh of frozen launch settings, the viewer closes, the ends that wait for the input ledger, and the reads of retirement and
-// of what a delete reaches. Each method runs the *store body of the same name, which is one transaction and returns its refusals in their
-// authority class. The package imports the runtime package in other files, so the facet type takes the plural name
+// runtimes implements authority.Runtime by delegating each operation to the matching *store method.
 type runtimes struct{ s *store }
 
 func (r runtimes) PrepareMutation(ctx context.Context, epoch authority.Epoch, request authority.MutationRequest) (*authority.LocalSnapshot,

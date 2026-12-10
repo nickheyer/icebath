@@ -20,9 +20,7 @@ func Register(registry *status.Registry, shell *hooks.Registrant) {
 	registry.Register(report{shell: shell})
 }
 
-// The hook folders of the profile: how many there are, how many run and how many wait to be allowed, can't be read, keep failing or name
-// events nothing in this icebath fires, at every depth while there are any. Each folder with where it is, its events, how it stands and
-// its last run in the full report
+// Sections reports status summaries and per-folder details for configured hook folders.
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	cfg := ask.Config
 	if !cfg.GetBool(shellconfig.Folders) {
@@ -37,14 +35,14 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 			return nil
 		}
 		return []status.Section{{Name: status.Extensions, Rows: []status.Row{{Label: "Hook folders", Value: strs.Count(0, "folder"), Mark: status.Off,
-			Notes: []string{"A folder with a HOOK.yaml dropped in " + strings.Join(hooks.Roots(cfg), " or ") + " runs once you allow it."}}}}}
+			Notes: []string{"Place a folder containing HOOK.yaml in " + strings.Join(hooks.Roots(cfg), " or ") + " and approve it to run."}}}}}
 	}
 	runs := r.shell.Runs(cfg)
 	running, waiting, broken, failing, unfired := 0, 0, 0, 0, 0
 	row := status.Row{Label: "Hook folders"}
 	for _, f := range found {
 		ran, ok := runs[hooks.FolderKey(f.Dir)]
-		// Events of the folder nothing in this icebath fires, on which it never runs
+		// Events declared by this folder that no registered component emits.
 		idle := r.shell.Idle(f)
 		if f.Err == nil && !f.Off && len(idle) > 0 {
 			unfired++
@@ -70,7 +68,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		}
 		where := f.Dir
 		if f.From == hooks.FromShared {
-			where += ", shared by every profile"
+			where += " (shared across profiles)"
 		}
 		item.Rows = append(item.Rows, status.Row{Label: "Folder", Value: where})
 		if f.Err == nil {
@@ -81,7 +79,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 			named := status.Row{Label: "Events", Value: strings.Join(events, ", ")}
 			if len(idle) > 0 {
 				named.Mark = status.Warn
-				named.Notes = []string{"Nothing in this icebath fires " + strs.And(idle) + ", so it never runs on " + them(len(idle)) + "."}
+				named.Notes = []string{"No component emits " + strs.And(idle) + ", so this hook folder will not trigger."}
 			}
 			item.Rows = append(item.Rows, named, status.Row{Label: "Command", Value: f.Folder.Command})
 		}
@@ -96,16 +94,16 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	}
 	parts := []string{strs.Count(len(found), "folder"), strconv.Itoa(running) + " running"}
 	if waiting > 0 {
-		parts = append(parts, strconv.Itoa(waiting)+" waiting to be allowed")
+		parts = append(parts, strconv.Itoa(waiting)+" pending approval")
 	}
 	if broken > 0 {
-		parts = append(parts, strconv.Itoa(broken)+" that can't be read")
+		parts = append(parts, strconv.Itoa(broken)+" unreadable")
 	}
 	if failing > 0 {
 		parts = append(parts, strconv.Itoa(failing)+" failing")
 	}
 	if unfired > 0 {
-		parts = append(parts, strconv.Itoa(unfired)+" naming events nothing fires")
+		parts = append(parts, strconv.Itoa(unfired)+" with unfired events")
 	}
 	row.Value = strings.Join(parts, ", ")
 	row.Mark = status.Good
@@ -115,15 +113,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	return []status.Section{{Name: status.Extensions, Rows: []status.Row{row}}}
 }
 
-// It for one thing and them for several
-func them(n int) string {
-	if n == 1 {
-		return "it"
-	}
-	return "them"
-}
-
-// How a folder stands as a mark: bad while it can't be read or keeps failing, a warning while it waits to be allowed, off while turned off
+// mark maps folder state and recent failures to a status indicator.
 func mark(f hooks.Folder, ran hooks.Ran, ok bool) status.Mark {
 	switch {
 	case f.Err != nil, ok && ran.Failures >= hooks.Late:
@@ -136,13 +126,13 @@ func mark(f hooks.Folder, ran hooks.Ran, ok bool) status.Mark {
 	return status.Good
 }
 
-// How a run ended, in words
+// words returns a short label describing a hook run outcome.
 func words(outcome string) string {
 	switch outcome {
 	case hooks.RanLate:
-		return "ran out of time"
+		return "timed out"
 	case hooks.RanFailed:
 		return "failed"
 	}
-	return "went well"
+	return "succeeded"
 }

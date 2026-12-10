@@ -76,16 +76,15 @@ var (
 
 // RelayServiceClient is a client for the icebath.plugins.relay.v1.RelayService service.
 type RelayServiceClient interface {
-	// How the relay of the profile stands: on or off, where it takes requests, whether it does, its clients with what they used, and the
-	// providers it offers
+	// Returns relay status, listen address, clients with usage totals, and available providers.
 	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
-	// Makes a client and answers its key, which is never shown again
+	// Creates a relay client and returns its API key (shown only once).
 	AddClient(context.Context, *v1.AddClientRequest) (*v1.KeyResponse, error)
-	// Makes a client a new key, the old one refused from then on
+	// Rotates a client's API key, invalidating the previous key immediately.
 	RenewClient(context.Context, *v1.ClientRequest) (*v1.KeyResponse, error)
-	// Removes a client, whose key is refused from then on
+	// Deletes a client and invalidates its API key.
 	RemoveClient(context.Context, *v1.ClientRequest) (*v1.RemoveClientResponse, error)
-	// The models the relay offers, as requests name them
+	// Lists model identifiers exposed by the relay.
 	Models(context.Context, *v1.ModelsRequest) (*v1.ModelsResponse, error)
 }
 
@@ -97,16 +96,15 @@ func NewRelayServiceClient(client *connect.Client) RelayServiceClient {
 
 // RelayServiceHandler is an implementation of the icebath.plugins.relay.v1.RelayService service.
 type RelayServiceHandler interface {
-	// How the relay of the profile stands: on or off, where it takes requests, whether it does, its clients with what they used, and the
-	// providers it offers
+	// Returns relay status, listen address, clients with usage totals, and available providers.
 	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
-	// Makes a client and answers its key, which is never shown again
+	// Creates a relay client and returns its API key (shown only once).
 	AddClient(context.Context, *v1.AddClientRequest) (*v1.KeyResponse, error)
-	// Makes a client a new key, the old one refused from then on
+	// Rotates a client's API key, invalidating the previous key immediately.
 	RenewClient(context.Context, *v1.ClientRequest) (*v1.KeyResponse, error)
-	// Removes a client, whose key is refused from then on
+	// Deletes a client and invalidates its API key.
 	RemoveClient(context.Context, *v1.ClientRequest) (*v1.RemoveClientResponse, error)
-	// The models the relay offers, as requests name them
+	// Lists model identifiers exposed by the relay.
 	Models(context.Context, *v1.ModelsRequest) (*v1.ModelsResponse, error)
 }
 

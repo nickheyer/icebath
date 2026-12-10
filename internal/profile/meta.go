@@ -18,29 +18,29 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// File in a profile's folder that tells about the profile: the name it shows and the names it had
+// Metadata filename in each profile directory.
 const metaFile = "profile.yaml"
 
-// What profile.yaml tells about a profile
+// Meta stores display name, bot identity, and previous names from profile.yaml.
 type Meta struct {
 	DisplayName string
-	// It is one of the bots of icebath, and the title its bot shows, kept by the bots of icebath
+	// True if this profile is managed by icebath-bots, along with its bot title.
 	Bot      bool
 	BotTitle string
-	// Names it had before it was renamed, oldest first
+	// Previous names from past renames, oldest first.
 	PreviousNames []string
 }
 
-// Fields of profile.yaml to change, nil keeping what it holds
+// MetaUpdate specifies fields to update in profile.yaml; nil fields are left unchanged.
 type MetaUpdate struct {
 	DisplayName   *string
 	PreviousNames *[]string
-	// Whether it is one of the bots of icebath, false taking the block of the bots out, and the title its bot shows
+	// Setting Bot to false removes the bot block; non-nil true or BotTitle updates it.
 	Bot      *bool
 	BotTitle *string
 }
 
-// Key of profile.yaml under which the apps of icebath keep what they know of a profile, and the block of the bots within it
+// YAML keys in profile.yaml for UI metadata and bot metadata.
 const (
 	uiMeta  = "ui_meta"
 	botMeta = "icebath-bots"
@@ -48,7 +48,7 @@ const (
 
 var bom = []byte("\xef\xbb\xbf")
 
-// Mapping a YAML file holds, nil when it is not there, does not read or holds no mapping
+// readYAML parses a YAML mapping file, returning nil if missing, invalid, or not a mapping.
 func readYAML(path string) map[string]any {
 	data, err := os.ReadFile(path)
 	if err != nil || !utf8.Valid(data) {
@@ -65,7 +65,7 @@ func readYAML(path string) map[string]any {
 	return m
 }
 
-// Whether a YAML value is set: not null, false, a zero number, or an empty text, list or mapping
+// truthy reports whether a decoded YAML value is non-null, non-false, and non-zero/non-empty.
 func truthy(v any) bool {
 	if v == nil {
 		return false
@@ -86,7 +86,7 @@ func truthy(v any) bool {
 	return true
 }
 
-// Text of a YAML value that is set, empty for one that is not
+// text returns v as a non-empty string if truthy, or empty otherwise.
 func text(v any) string {
 	if !truthy(v) {
 		return ""
@@ -97,7 +97,7 @@ func text(v any) string {
 	return fmt.Sprint(v)
 }
 
-// Names of a list of previous names, trimmed and each once
+// cleanNames trims and deduplicates a list of previous profile names.
 func cleanNames(raw any) []string {
 	items, _ := raw.([]any)
 	var out []string
@@ -109,7 +109,7 @@ func cleanNames(raw any) []string {
 	return out
 }
 
-// What the profile folder's profile.yaml tells, empty for one missing or broken
+// ReadMeta reads profile.yaml from dir, returning an empty Meta if missing or invalid.
 func ReadMeta(dir string) Meta {
 	path := filepath.Join(dir, metaFile)
 	meta, _ := keptMeta.of(path, func() (Meta, error) {
@@ -126,21 +126,20 @@ func ReadMeta(dir string) Meta {
 	return meta
 }
 
-// What the profile.yaml files read told, kept until a file changes
+// keptMeta caches parsed profile.yaml metadata until the file changes.
 var keptMeta kept[Meta]
 
-// What tells whether a file was written since it was read: its version just before it was read (fsx.Settled), kept only from a settled
-// file, as one changed a moment ago may change again without its version moving, and when it was read
+// stamp records the settled version stamp and read time of a cached file.
 type stamp struct {
 	version string
 	read    time.Time
 }
 
-// Most files whose readings one memo keeps
+// keptFiles is the maximum number of entries cached in kept.
 const keptFiles = 256
 
-// What was made of files by their paths, each kept with the stamp of its file and made again once the file changed. Every caller shares a
-// value kept, so a caller that changes what it got changes a copy of it
+// kept caches derived file values by path and invalidates them when the file version changes.
+// Callers share cached values and must copy any mutable slices before modifying them.
 type kept[T any] struct {
 	mu    sync.Mutex
 	files map[string]keptFile[T]
@@ -151,8 +150,8 @@ type keptFile[T any] struct {
 	value T
 }
 
-// What read makes of the file at the path, made again only once the file changed since. Read runs each time for a file that is not there,
-// saying what that is, and a failure of read is never kept
+// of returns the cached value for path if its settled version is unchanged, otherwise recomputing via read.
+// Errors and unsettled files are not cached.
 func (k *kept[T]) of(path string, read func() (T, error)) (T, error) {
 	version, settled := fsx.Settled(path)
 	if version == "" {
@@ -187,8 +186,7 @@ func (k *kept[T]) of(path string, read func() (T, error)) (T, error) {
 	return value, nil
 }
 
-// Top mapping of a YAML file's text as a node, so a change keeps the order and comments of the rest. An empty one for text that is empty,
-// broken or holds no mapping
+// mappingNode parses data into its root YAML mapping node, preserving key order and comments, or returns an empty mapping.
 func mappingNode(data []byte) *yaml.Node {
 	var doc yaml.Node
 	if utf8.Valid(data) && yaml.Unmarshal(bytes.TrimPrefix(data, bom), &doc) == nil && len(doc.Content) == 1 &&
@@ -198,7 +196,7 @@ func mappingNode(data []byte) *yaml.Node {
 	return &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
 }
 
-// Sets the key of a mapping node to the value, in its place when it is there and last when not. nil removes it
+// put sets key in mapping to value (or removes it if value is nil), updating in place or appending at the end.
 func put(mapping *yaml.Node, key string, value any) error {
 	for i := 0; i+1 < len(mapping.Content); i += 2 {
 		if mapping.Content[i].Value != key {
@@ -221,7 +219,7 @@ func put(mapping *yaml.Node, key string, value any) error {
 	return nil
 }
 
-// Whether the mapping node holds the key
+// holds reports whether mapping contains key.
 func holds(mapping *yaml.Node, key string) bool {
 	for i := 0; i+1 < len(mapping.Content); i += 2 {
 		if mapping.Content[i].Value == key {
@@ -231,8 +229,7 @@ func holds(mapping *yaml.Node, key string) bool {
 	return false
 }
 
-// Mapping node the key of a mapping node holds: the one there, an empty one in place of anything else it holds, otherwise an empty one made
-// last in the mapping
+// nested returns the mapping node at key in mapping, creating or replacing it with an empty mapping if missing or non-mapping.
 func nested(mapping *yaml.Node, key string) *yaml.Node {
 	for i := 0; i+1 < len(mapping.Content); i += 2 {
 		if mapping.Content[i].Value != key {
@@ -248,17 +245,17 @@ func nested(mapping *yaml.Node, key string) *yaml.Node {
 	return node
 }
 
-// Changes the fields given of the profile folder's profile.yaml under the lock beside it, keeping everything else it holds in its order
+// WriteMeta updates the specified fields in dir/profile.yaml under a file lock while preserving other keys and ordering.
 func WriteMeta(dir string, update MetaUpdate) error {
 	if !fsx.IsDir(dir) {
-		return &NotFoundError{fmt.Sprintf("The profile folder %s does not exist.", dir)}
+		return &NotFoundError{fmt.Sprintf("Profile directory %s does not exist.", dir)}
 	}
 	return fsx.Update(filepath.Join(dir, metaFile), 0o644, func(data []byte) ([]byte, error) {
 		return changedMeta(data, update)
 	})
 }
 
-// The text of profile.yaml with the fields given changed
+// changedMeta applies update to raw profile.yaml bytes and marshals the result.
 func changedMeta(data []byte, update MetaUpdate) ([]byte, error) {
 	mapping := mappingNode(data)
 	var errs []error
@@ -282,7 +279,7 @@ func changedMeta(data []byte, update MetaUpdate) ([]byte, error) {
 	}
 	switch {
 	case update.Bot != nil && !*update.Bot:
-		// The block of the bots goes, and the key of the apps with it once nothing else is under it
+		// Remove the bot metadata block, and prune ui_meta if it becomes empty.
 		if holds(mapping, uiMeta) {
 			ui := nested(mapping, uiMeta)
 			errs = append(errs, put(ui, botMeta, nil))
@@ -291,7 +288,7 @@ func changedMeta(data []byte, update MetaUpdate) ([]byte, error) {
 			}
 		}
 	case update.Bot != nil, update.BotTitle != nil && holds(mapping, uiMeta) && holds(nested(mapping, uiMeta), botMeta):
-		// What else the block holds, such as what another app of icebath keeps there, stays as it is
+		// Preserve any sibling keys inside ui_meta.
 		bots := nested(nested(mapping, uiMeta), botMeta)
 		if update.BotTitle != nil {
 			var value any

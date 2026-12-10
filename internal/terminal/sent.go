@@ -12,40 +12,38 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Folders of a sandbox, and of this computer, no file is sent to a person from: where a system keeps what is its own, and the folders and
-// files of a home that hold keys and passwords, by their place in the home
+// System and user credential paths excluded from host delivery.
 var (
 	KeptFolders = []string{"/etc", "/proc", "/sys", "/dev", "/root", "/boot", "/var/log", "/var/lib", "/var/run"}
 	KeyFolders  = []string{".ssh", ".aws", ".gnupg", ".kube", ".docker", ".config", ".azure", ".gcloud", "Library/Keychains", ".netrc",
 		".pgpass", ".npmrc", ".pypirc", ".git-credentials"}
 )
 
-// Why a file a reply names in a sandbox is not had on this computer, which whoever sends it on words for who reads it
+// Reasons a sandbox file path cannot be fetched to the host.
 const (
-	// The path is neither whole nor from the home of the sandbox
+	// UnsentPartial indicates a relative path or an unexpanded ~ without a known sandbox home.
 	UnsentPartial = "partial"
-	// There is no such file
+	// UnsentMissing indicates the file does not exist.
 	UnsentMissing = "missing"
-	// No sandbox runs for the session the reply was written in, or the reply has none
+	// UnsentStopped indicates no active sandbox exists for the session.
 	UnsentStopped = "stopped"
-	// Strict sending is on, so nothing is read out of a sandbox
+	// UnsentStrict indicates strict sending is enabled and blocks reading from sandboxes.
 	UnsentStrict = "strict"
-	// It is in a folder no file is sent from, or a link leads there
+	// UnsentKept indicates the path or its symlink target is inside a restricted directory.
 	UnsentKept = "kept"
-	// It could not be read out of the sandbox
+	// UnsentUnread indicates the file could not be read from the sandbox.
 	UnsentUnread = "unread"
 )
 
-// A file a reply names in a sandbox that is not had on this computer
+// Unsent describes why a sandbox file path was not fetched.
 type Unsent struct {
-	// Why, one of the kinds above
+	// Reason code (one of the Unsent* constants).
 	Kind string
-	// What the backend or the file system said of a file that could not be read out, empty when it said nothing
+	// Underlying backend or filesystem error detail, if any.
 	Reason string
 }
 
-// Whether a path of a sandbox is one no file is sent to a person from. Home is the home of the sandbox's user, where that is known, and
-// profile is where the sandbox sees the profile's folder, which holds the credential files it was handed
+// Withheld reports whether p is inside a restricted system, credential, or profile directory.
 func Withheld(p, home, profile string) bool {
 	under := func(root string) bool {
 		root = strings.TrimSuffix(root, "/")
@@ -68,7 +66,7 @@ func Withheld(p, home, profile string) bool {
 		}
 		return false
 	}
-	// A home nobody knows may be any folder, so the folders of a home are refused wherever they turn up
+	// When sandbox home is unknown, reject matching credential directory segments anywhere in the path.
 	padded := p + "/"
 	for _, kept := range KeyFolders {
 		if strings.Contains(padded, "/"+kept+"/") {
@@ -78,10 +76,8 @@ func Withheld(p, home, profile string) bool {
 	return false
 }
 
-// Leased leases the session's current command sandbox, if any, for the files that a single reply from the session mentions. The first
-// held call takes the lease and later calls return the same lease. held returns nil when the session has no sandbox or there is no
-// session, and release releases the lease. folder returns the session's working folder, read at the first held call, and an error from
-// folder, such as for a missing session, means there is no sandbox
+// Leased lazily acquires the session's active sandbox lease on the first held call and returns a release function.
+// Returns nil if there is no session, no sandbox, or folder returns an error.
 func (t *Terminal) Leased(cfg *config.Config, session string, folder func() (string, error)) (held func() *Lease, release func()) {
 	var lease *Lease
 	asked := false
@@ -105,11 +101,8 @@ func (t *Terminal) Leased(cfg *config.Config, session string, folder func() (str
 	return held, release
 }
 
-// The file of this computer that holds what a path the commands of the profile named stands for, where they run in a sandbox: a file of
-// the profile's caches where it is kept here, one of the folder the sandbox shares with this computer by its place in that folder, and any
-// other read out of the sandbox the reply's session runs in, which sandbox gives as Leased does, into the media cache, limit bytes of it
-// at most. Never one of the folders Withheld keeps back nor one a link leads into, and nothing read out of a sandbox with strict on;
-// else why it is not had
+// Fetched resolves named to a host file path, copying from the sandbox into the media cache if needed (up to limit bytes).
+// Returns an Unsent reason if blocked, missing, or unreadable.
 func (t *Terminal) Fetched(ctx context.Context, cfg *config.Config, sandbox func() *Lease, named string, strict bool,
 	limit int) (string, *Unsent) {
 	if host := t.Hosted(cfg, named); host != "" {
@@ -134,20 +127,20 @@ func (t *Terminal) Fetched(ctx context.Context, cfg *config.Config, sandbox func
 		return "", &Unsent{Kind: UnsentPartial}
 	}
 	at = path.Clean(at)
-	// A file of the folder the sandbox shares with this computer is here already
+	// Files inside the shared mount directory are already accessible on the host.
 	if shared, mount := lease.Env.Mount(); shared != "" {
 		if host := Unmounted(at, shared, mount); host != "" && fsx.IsFile(host) {
 			return host, nil
 		}
 	}
-	// A sandbox is none of the folders strict sending sends from
+	// Strict mode blocks copying files directly from sandboxes.
 	if strict {
 		return "", &Unsent{Kind: UnsentStrict}
 	}
 	if Withheld(at, home, lease.Backend.Home) {
 		return "", &Unsent{Kind: UnsentKept}
 	}
-	// Where the path leads decides, so a link into a folder nothing is sent from is refused as the folder is
+	// Resolve symlinks before checking restricted paths so links cannot bypass Withheld.
 	real := lease.Env.FetchRealpath(ctx, at)
 	if real == "" {
 		return "", &Unsent{Kind: UnsentMissing}

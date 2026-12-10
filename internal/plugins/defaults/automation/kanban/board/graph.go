@@ -13,18 +13,17 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/projects"
 )
 
-// What a link did: whether the child waits on the parent now
+// Linked reports whether a new dependency currently gates or demoted the child task.
 type Linked struct {
 	Gated   bool
 	Demoted bool
 }
 
-// Makes the child wait on the parent, a ready child going back to todo while the parent is not done. Run is the run of a worker that links
-// its own running task as the child, which may then block on the parent. A link already there is recorded and followed only once
+// Link adds a dependency from parent to child, demoting a ready child to todo if parent is incomplete.
 func (s *Store) Link(ctx context.Context, parent, child string, run int64, actor string) (Linked, error) {
 	parent, child = strings.TrimSpace(parent), strings.TrimSpace(child)
 	if parent == child {
-		return Linked{}, errors.New("A task can't wait on itself.")
+		return Linked{}, errors.New("A task cannot depend on itself.")
 	}
 	var linked Linked
 	err := s.write(ctx, func(t *tx) error {
@@ -45,17 +44,17 @@ func (s *Store) Link(ctx context.Context, parent, child string, run int64, actor
 			missing = append(missing, child)
 		}
 		if len(missing) > 0 {
-			return fmt.Errorf("There is no task %s on the board. /kanban list shows its tasks.", strings.Join(missing, " or "))
+			return fmt.Errorf("Task %s not found on the board. Run /kanban list to view tasks.", strings.Join(missing, " or "))
 		}
 		if below.Status == Running && (run == 0 || below.Run != run) {
-			return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("the task %s is running, so it can't start waiting on %s now. Link them after "+
+			return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("task %s is currently running and cannot depend on %s until "+
 				"its worker finishes", child, parent)}
 		}
 		var loop int
 		err = t.QueryRow(`WITH RECURSIVE below(id) AS (SELECT ? UNION SELECT l.child_id FROM task_links l JOIN below b ON l.parent_id = b.id) `+
 			`SELECT 1 FROM below WHERE id = ? LIMIT 1`, child, parent).Scan(&loop)
 		if err == nil {
-			return fmt.Errorf("The task %s already waits on %s, so linking them this way would make a loop.", parent, child)
+			return fmt.Errorf("Task %s already depends on %s; adding this link would create a cycle.", parent, child)
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
 			return err
@@ -88,7 +87,7 @@ func (s *Store) Link(ctx context.Context, parent, child string, run int64, actor
 	return linked, err
 }
 
-// Lets the child stop waiting on the parent, moving on the tasks nothing holds back now. Whether it waited on it
+// Unlink removes a dependency from parent to child and promotes newly unblocked tasks; returns whether a link existed.
 func (s *Store) Unlink(ctx context.Context, parent, child, actor string) (bool, error) {
 	parent, child = strings.TrimSpace(parent), strings.TrimSpace(child)
 	removed := false
@@ -110,8 +109,7 @@ func (s *Store) Unlink(ctx context.Context, parent, child, actor string) (bool, 
 	return removed, err
 }
 
-// Moves todo tasks whose parents are done, and blocked ones the breaker let go, to ready or review. How many, with the failure limit
-// of a task that names none
+// Recompute promotes eligible todo and non-sticky blocked tasks with all parents finished.
 func (s *Store) Recompute(ctx context.Context, limit int) (int, error) {
 	var promoted int
 	err := s.write(ctx, func(t *tx) error {
@@ -122,7 +120,7 @@ func (s *Store) Recompute(ctx context.Context, limit int) (int, error) {
 	return promoted, err
 }
 
-// Moves a triage task with its write-up to todo, then on as its parents allow
+// Specified moves a triage task to todo (and ready if unblocked), optionally updating title and body.
 func (s *Store) Specified(ctx context.Context, id, title, body, actor string) (Landed, error) {
 	title = strings.TrimSpace(title)
 	var landed Landed
@@ -133,7 +131,7 @@ func (s *Store) Specified(ctx context.Context, id, title, body, actor string) (L
 			return err
 		}
 		if task.Status != Triage {
-			return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("the task %s is %s, not in triage, so it was not written up", id, task.Status)}
+			return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("task %s is %s, not in triage", id, task.Status)}
 		}
 		sets, args := []string{"status = ?"}, []any{Todo}
 		var changed []string
@@ -148,7 +146,7 @@ func (s *Store) Specified(ctx context.Context, id, title, body, actor string) (L
 			return err
 		}
 		if n, _ := result.RowsAffected(); n == 0 {
-			return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("the task %s moved out of triage while it was written up", id)}
+			return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("task %s left triage while being specified", id)}
 		}
 		if len(changed) > 0 && strings.TrimSpace(actor) != "" {
 			words := "Specified: updated " + strings.Join(changed, ", ") + ". It moves on when its parents are done."
@@ -175,27 +173,26 @@ func (s *Store) Specified(ctx context.Context, id, title, body, actor string) (L
 	return landed, err
 }
 
-// A split of a triage task: its children with their parents by index, and the profile that owns the task once split
+// Plan defines subtasks and an optional root assignee produced when decomposing a triage task.
 type Plan struct {
 	Children []Child
 	Owner    string
 }
 
-// One task of a split, with the tasks of the split it waits on by their index
+// Child defines one subtask in a decomposition Plan, referencing sibling dependencies by slice index.
 type Child struct {
 	Title, Body, Assignee string
 	Parents               []int
 }
 
-// Makes the children of a triage task, which waits on them in todo, each linked to the project the task is of. Their ids
+// Decomposed creates subtasks for a triage task, links dependencies, and moves the root task to todo.
 func (s *Store) Decomposed(ctx context.Context, id string, plan Plan, promote bool, actor string) ([]string, error) {
 	children, err := checked(plan.Children)
 	if err != nil {
 		return nil, err
 	}
 	owner := strings.TrimSpace(plan.Owner)
-	// The children are linked to the root's project, and those of a root that works in a worktree each get a tree of their own in the
-	// project's repository
+	// Resolve project inheritance and per-child worktree paths before the write transaction.
 	project, repo, slug, err := s.childProject(ctx, id)
 	if err != nil {
 		return nil, err
@@ -208,12 +205,12 @@ func (s *Store) Decomposed(ctx context.Context, id string, plan Plan, promote bo
 			return err
 		}
 		if root.Status != Triage {
-			return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("the task %s is %s, not in triage, so it was not split", id, root.Status)}
+			return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("task %s is %s, not in triage", id, root.Status)}
 		}
 		var one int
 		err = t.QueryRow(`SELECT 1 FROM task_events WHERE task_id = ? AND kind = ? LIMIT 1`, id, EventDecomposed).Scan(&one)
 		if err == nil {
-			return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("the task %s was split already", id)}
+			return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("task %s was already decomposed", id)}
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
 			return err
@@ -271,7 +268,7 @@ func (s *Store) Decomposed(ctx context.Context, id string, plan Plan, promote bo
 			return err
 		}
 		if n, _ := result.RowsAffected(); n == 0 {
-			return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("the task %s moved out of triage while it was split", id)}
+			return &Refusal{Kind: RefusedState, Message: fmt.Sprintf("task %s left triage during decomposition", id)}
 		}
 		if strings.TrimSpace(actor) != "" {
 			if _, err := t.comment(id, actor, "Decomposed into "+strings.Join(made, ", ")+". Root will wake when all children complete."); err != nil {
@@ -296,11 +293,10 @@ func (s *Store) Decomposed(ctx context.Context, id string, plan Plan, promote bo
 	return ids, err
 }
 
-// The children of a split trimmed and checked: each with a title, waiting only on other tasks of the split, each of them once, and never on
-// each other in a loop
+// checked validates and normalizes subtask definitions, rejecting empty titles, bad indices, and cycles.
 func checked(children []Child) ([]Child, error) {
 	if len(children) == 0 {
-		return nil, errors.New("A split needs at least one task.")
+		return nil, errors.New("Decomposition requires at least one subtask.")
 	}
 	out := make([]Child, len(children))
 	next := make([][]int, len(children))
@@ -308,12 +304,12 @@ func checked(children []Child) ([]Child, error) {
 	for i, child := range children {
 		child.Title, child.Assignee = strings.TrimSpace(child.Title), strings.ToLower(strings.TrimSpace(child.Assignee))
 		if child.Title == "" {
-			return nil, fmt.Errorf("Task %d of the split has no title.", i+1)
+			return nil, fmt.Errorf("Subtask %d is missing a title.", i+1)
 		}
 		var parents []int
 		for _, parent := range child.Parents {
 			if parent < 0 || parent >= len(children) || parent == i {
-				return nil, fmt.Errorf("Split task %d waits on task %d, which is not another task in the split.", i+1, parent+1)
+				return nil, fmt.Errorf("Subtask %d references invalid parent subtask %d.", i+1, parent+1)
 			}
 			if !slices.Contains(parents, parent) {
 				parents = append(parents, parent)
@@ -342,13 +338,12 @@ func checked(children []Child) ([]Child, error) {
 		}
 	}
 	if seen != len(children) {
-		return nil, errors.New("The split's tasks depend on each other in a loop, so none could start.")
+		return nil, errors.New("Subtask dependencies contain a cycle.")
 	}
 	return out, nil
 }
 
-// Moves the todo tasks whose parents are done or archived, and the blocked ones the breaker let go once their failures fell below the
-// limit, to where they go back to. How many. A limit of zero or less is the shared setting's
+// recompute promotes eligible todo and non-sticky blocked tasks with satisfied dependencies.
 func (t *tx) recompute(limit int) (int, error) {
 	if limit <= 0 {
 		limit = t.store.failureLimit()
@@ -419,7 +414,7 @@ func (t *tx) recompute(limit int) (int, error) {
 	return promoted, nil
 }
 
-// Parents of the task that are not done nor archived, by id
+// open returns incomplete (non-done, non-archived) parent tasks of task.
 func (t *tx) open(task string) ([]Task, error) {
 	rows, err := t.Query(`SELECT `+taskColumns+` FROM tasks WHERE id IN (SELECT parent_id FROM task_links WHERE child_id = ?) `+
 		`AND status NOT IN (?, ?) ORDER BY id`, task, Done, Archived)
@@ -438,13 +433,12 @@ func (t *tx) open(task string) ([]Task, error) {
 	return open, rows.Err()
 }
 
-// Kinds of event that say where a task goes back to once it is let go of
+// Event kinds checked to determine a task's resume column.
 var lifecycle = []string{EventBlocked, EventBlockLoop, EventDependency, EventGaveUp, EventUnblocked, EventChanges, EventReviewReopened,
 	EventStatus, EventReclaimed, EventStale, EventTimedOut, EventCrashed, EventViolation, EventSpawnFailed, EventRateLimited, EventInterrupted,
 	EventScheduled, EventReconciled}
 
-// Where a task let go of goes back to: review when the newest event that says so carries review as the status it resumes, retries or came
-// from, otherwise ready
+// resume determines whether a task returns to review or ready based on its latest lifecycle event.
 func (t *tx) resume(task string) (string, error) {
 	args := []any{task}
 	for _, kind := range lifecycle {
@@ -468,8 +462,7 @@ func (t *tx) resume(task string) (string, error) {
 	return Ready, nil
 }
 
-// Whether the block of a blocked task waits for a person: the newest event that blocked it is a block a worker or a user asked, or a
-// trip of the breaker for good. A trip the breaker lets go of once the failures fall below the limit is not
+// sticky reports whether a blocked task requires manual intervention rather than automatic retry.
 func (t *tx) sticky(task string) (bool, error) {
 	var kind, text string
 	err := t.QueryRow(`SELECT kind, payload FROM task_events WHERE task_id = ? AND kind IN (?, ?) ORDER BY id DESC LIMIT 1`, task,

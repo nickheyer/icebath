@@ -2,15 +2,15 @@ package config
 
 const (
 	Key = "security"
-	// Interval is how often a server audits the profile, from its start. Zero never audits on its own.
+	// Interval sets how often a server audits the profile (0 disables periodic audits).
 	Interval = Key + ".audit_interval"
-	// Least severity of a finding the user is told of without opening the audit, or never
+	// Notify sets the minimum finding severity for automatic user notifications, or "never".
 	Notify = Key + ".notify"
-	// Checks the audit never runs, each by its name or the start of names before a dot
+	// Skip lists check names or dot prefixes to exclude from audits.
 	Skip = Key + ".skip"
-	// Findings the user looked at and chose to keep, by their ids, which count for nothing
+	// Dismissed lists accepted finding IDs excluded from totals.
 	Dismissed = Key + ".dismissed"
 )
 
-// Value of Notify that tells the user of nothing
+// Never disables automatic security audit notifications.
 const Never = "never"

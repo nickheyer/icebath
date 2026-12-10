@@ -1,5 +1,4 @@
-// The secrets command: the commands that each secret store registers, and what every store shares: the state of each, turning one on or
-// off, and the order in which the stores are asked
+// Package cli implements the secrets CLI commands for status, toggling stores, and priority order.
 package cli
 
 import (
@@ -23,7 +22,7 @@ import (
 const about = "Secret stores load your API keys each time icebath starts, so you do not have to keep them in the keys file. icebath works " +
 	"with Bitwarden Secrets Manager, 1Password and your own helper command. In the app, /secrets shows them."
 
-// Commands that the secret stores register under icebath secrets
+// Commands aggregates CLI subcommands registered by secret stores.
 type Commands struct {
 	cli.Registry
 }
@@ -44,9 +43,7 @@ func (c *Commands) Commands(conn *connect.Client) []*cobra.Command {
 	return []*cobra.Command{root}
 }
 
-// Profile settings written as a reference to a variable, by key, each with the text shown for it in the settings list. A store's status
-// rows show this text instead of the value from the store's state, so no variable's value appears beside a reference to it. A setting
-// with no reference, or one that can't be read, is left out, and its row shows what the state says
+// References returns unexpanded ${NAME} strings for settings written as variable references.
 func References(ctx context.Context, settings configv1connect.ConfigServiceClient, profile string, keys ...string) map[string]string {
 	out := map[string]string{}
 	for _, key := range keys {
@@ -61,7 +58,7 @@ func References(ctx context.Context, settings configv1connect.ConfigServiceClien
 	return out
 }
 
-// State of a store in the words its page uses: On with the count of variables it fills, Off, or what it needs
+// standing formats a store's current status summary.
 func standing(source *secretsv1.Source) string {
 	switch {
 	case !source.GetEnabled():
@@ -72,12 +69,12 @@ func standing(source *secretsv1.Source) string {
 	return "On · " + strs.Count(int(source.GetFills()), "variable")
 }
 
-// Prints every store with its state and what its last fetch did, fetching them again when asked
+// status returns the command that prints each store's state and last fetch results.
 func status(service secretsv1connect.SecretServiceClient) *cobra.Command {
 	reload := false
 	command := &cobra.Command{Use: "status", Short: "Show each secret store and what it loaded",
-		Long: "Shows every secret store in lookup order, with its status and the variables it set. Variables that a store skipped " +
-			"are listed with the reason. With --reload, every store loads again first.",
+		Long: "Lists every secret store in lookup order, showing its status and the variables it set. Skipped variables include " +
+			"the reason. Pass --reload to re-fetch all stores first.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c := cli.NewConsole(cmd)
@@ -115,7 +112,7 @@ func status(service secretsv1connect.SecretServiceClient) *cobra.Command {
 				if source.GetError() != "" {
 					rows = append(rows, [2]string{"Last fetch failed", c.Paint(strs.Sentence(source.GetError()), cli.Red)})
 					if source.GetRemedy() != "" {
-						rows = append(rows, [2]string{"What to do", strs.Sentence(source.GetRemedy())})
+						rows = append(rows, [2]string{"Fix", strs.Sentence(source.GetRemedy())})
 					}
 				}
 				for _, warning := range source.GetWarnings() {
@@ -135,11 +132,11 @@ func status(service secretsv1connect.SecretServiceClient) *cobra.Command {
 	return command
 }
 
-// Turns a store on or off, the same way its page does
+// turn returns a command that enables or disables a secret store.
 func turn(service secretsv1connect.SecretServiceClient, on bool) *cobra.Command {
-	use, short, long := "on <store>", "Turn a secret store on", "Turns the store on, so it fills its variables from now on and each time icebath starts."
+	use, short, long := "on <store>", "Turn a secret store on", "Turns a secret store on so it populates its variables immediately and on startup."
 	if !on {
-		use, short, long = "off <store>", "Turn a secret store off", "Turns the store off. Its settings and token stay for when you turn it on."
+		use, short, long = "off <store>", "Turn a secret store off", "Turns a secret store off while preserving its settings and token."
 	}
 	return &cobra.Command{Use: use, Short: short, Long: long, Example: "  icebath secrets " + strings.Fields(use)[0] + " onepassword", Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -153,11 +150,11 @@ func turn(service secretsv1connect.SecretServiceClient, on bool) *cobra.Command 
 		}}
 }
 
-// Shows the order the stores are asked in, or asks them in the order named
+// order returns a command that displays or updates secret store priority order.
 func order(service secretsv1connect.SecretServiceClient) *cobra.Command {
 	return &cobra.Command{Use: "order [store...]", Short: "Show or change secret store priority",
-		Long: "With no store named, shows the order the stores are asked in. The first store to give a variable wins it. Naming stores asks " +
-			"them first in that order, and the others after them.",
+		Long: "Shows the secret store lookup order when called with no arguments. The first store to provide a variable wins. " +
+			"Pass store names to place them first in that order.",
 		Example: "  icebath secrets order bitwarden onepassword",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c := cli.NewConsole(cmd)

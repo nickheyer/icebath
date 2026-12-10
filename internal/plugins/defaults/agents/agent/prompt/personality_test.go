@@ -8,12 +8,12 @@ import (
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
 )
 
-// A personality of the user's own is listed as it is written, every ${NAME} kept, while what the agent is told reads the variable
+// Verifies custom personalities preserve ${NAME} placeholders in listings while expanding them in Instructions.
 func TestPersonalitiesAreListedAsWritten(t *testing.T) {
 	cfg := config.New(t.TempDir())
 	cfg.Register(config.Sections{{Key: agentconfig.Key, Title: "Agent"}, {Key: agentconfig.PromptKey, Parent: agentconfig.Key, Title: "Prompt",
 		Settings: []config.Setting{
-			{Key: agentconfig.Personalities, Title: "Your personalities", About: "Personalities of your own.", Default: map[string]any{}, Custom: true},
+			{Key: agentconfig.Personalities, Title: "Your personalities", About: "Custom personalities.", Default: map[string]any{}, Custom: true},
 		}}})
 	if err := cfg.Load(); err != nil {
 		t.Fatal(err)
@@ -37,22 +37,22 @@ func TestPersonalitiesAreListedAsWritten(t *testing.T) {
 	} {
 		found, ok := Find(cfg, name)
 		if !ok {
-			t.Fatalf("there is no personality %s", name)
+			t.Fatalf("Find(cfg, %q) returned false", name)
 		}
 		if about := found.About(); about != want[0] {
-			t.Errorf("%s is listed as %q", name, about)
+			t.Errorf("%s.About() = %q, want %q", name, about, want[0])
 		}
 		if told := found.Instructions(); told != want[1] {
-			t.Errorf("%s tells the agent %q", name, told)
+			t.Errorf("%s.Instructions() = %q, want %q", name, told, want[1])
 		}
 	}
-	// The choices of the personality setting say the same, and a built in one keeps its own line
+	// Config options must also preserve placeholders, and built-in options keep their descriptions.
 	for _, option := range Options(cfg)() {
 		if strings.Contains(option.About, "never-shown") {
-			t.Errorf("the choice %s says %q", option.Value, option.About)
+			t.Errorf("option %s leaked env value: %q", option.Value, option.About)
 		}
 		if option.Value == "helpful" && option.About != "Friendly and helpful" {
-			t.Errorf("the built in choice says %q", option.About)
+			t.Errorf("helpful option About = %q, want %q", option.About, "Friendly and helpful")
 		}
 	}
 }

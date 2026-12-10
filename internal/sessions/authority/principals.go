@@ -8,42 +8,40 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Principal identifies who sent an input: a sender kind, a colon and the sender within that kind, or only the kind when the kind has one
-// sender. The ledger keys each input by principal, session and request id, so the same request id from two principals is two inputs. A
-// principal never changes once a row stores it.
+// Principal identifies an input sender as "<kind>:<subject>" or "<kind>" for singleton kinds.
+// Admissions are keyed by (principal, session, request_id), and the principal is immutable once stored.
 type Principal string
 
-// PrincipalKind is the part before the first colon in a principal.
+// PrincipalKind is the prefix before the first colon in a Principal.
 type PrincipalKind string
 
-// The sender kinds for icebath inputs. A kind with one sender is a whole principal without a subject, and each other kind takes the
-// sender after a colon
+// Input sender kinds. Singleton kinds form a complete Principal without a subject; others append ":<subject>".
 const (
-	// PrincipalLocal is a terminal app or a command client, by its running process key
+	// PrincipalLocal identifies a terminal app or CLI client by its running process key.
 	PrincipalLocal PrincipalKind = "local"
-	// PrincipalMessaging is a chat app, by its platform
+	// PrincipalMessaging identifies a chat platform by platform name.
 	PrincipalMessaging PrincipalKind = "messaging"
-	// PrincipalAPI is an API server client, by its key id
+	// PrincipalAPI identifies an API server client by key ID.
 	PrincipalAPI PrincipalKind = "api"
-	// PrincipalCron is the scheduler, with one sender
+	// PrincipalCron identifies the scheduler singleton.
 	PrincipalCron PrincipalKind = "cron-owner"
-	// PrincipalKanban is a kanban dispatch, by its board
+	// PrincipalKanban identifies a kanban dispatch by board.
 	PrincipalKanban PrincipalKind = "kanban"
-	// PrincipalWebhook is a webhook, by its route
+	// PrincipalWebhook identifies a webhook by route.
 	PrincipalWebhook PrincipalKind = "webhook"
-	// PrincipalSubagent is a subagent run, by its parent session
+	// PrincipalSubagent identifies a subagent run by parent session.
 	PrincipalSubagent PrincipalKind = "subagent"
-	// PrincipalInternal is a notice the process writes for itself, by the notice kind
+	// PrincipalInternal identifies an internal process notice by notice kind.
 	PrincipalInternal PrincipalKind = "internal"
 )
 
-// CronPrincipal is the principal for every scheduled run. Its request ids start with CronRequestPrefix.
+// CronPrincipal is the Principal for scheduled runs.
 const CronPrincipal = Principal(PrincipalCron)
 
-// CronRequestPrefix starts the request id for each scheduled run: cron:, the job id, a colon and the execution id.
+// CronRequestPrefix prefixes scheduled-run request IDs: "cron:<job_id>:<execution_id>".
 const CronRequestPrefix = "cron:"
 
-// With returns the principal for subject within kind k, and only the kind when subject is empty, which is the form CronPrincipal has.
+// With returns "<kind>:<subject>", or "<kind>" when subject is empty.
 func (k PrincipalKind) With(subject string) Principal {
 	if subject == "" {
 		return Principal(k)
@@ -51,44 +49,41 @@ func (k PrincipalKind) With(subject string) Principal {
 	return Principal(string(k) + ":" + subject)
 }
 
-// Prefix returns the leading text for every principal with a subject in kind k. A verb that selects inputs by sender kind, such as a
-// rehome of queued chat app inputs, compares principals with it.
+// Prefix returns "<kind>:" for matching principals within kind k.
 func (k PrincipalKind) Prefix() string { return string(k) + ":" }
 
-// Kind returns the part before the first colon in p, and the whole principal when p has no colon.
+// Kind returns the portion of p before the first colon, or all of p if no colon is present.
 func (p Principal) Kind() PrincipalKind {
 	kind, _, _ := strings.Cut(string(p), ":")
 	return PrincipalKind(kind)
 }
 
-// Subject returns the part after the first colon in p, and an empty string when p has no colon.
+// Subject returns the portion of p after the first colon, or "" if no colon is present.
 func (p Principal) Subject() string {
 	_, subject, _ := strings.Cut(string(p), ":")
 	return subject
 }
 
-// Check returns nil when p is an identity text that verbs accept, and an invalid_params refusal for principal_id otherwise.
+// Check validates p as an identity string for principal_id.
 func (p Principal) Check() error { return Identity("principal_id", string(p)) }
 
-// IdentityMax caps the characters in each identity text a verb takes: a principal, a session id, a request id and a process instance.
+// IdentityMax limits character length for principal, session, request, and instance identity strings.
 const IdentityMax = 1024
 
-// Identity returns nil when value is an identity text that verbs accept: UTF-8 text with 1 to 1024 characters. Otherwise it returns an
-// invalid_params refusal for field. Every verb checks its identity texts before it opens a transaction.
+// Identity validates that value is non-empty valid UTF-8 within IdentityMax runes, returning invalid_params for field otherwise.
 func Identity(field, value string) error {
 	switch {
 	case value == "":
-		return fault.Refuse(fault.ReasonInvalidParams, field, "the value is empty")
+		return fault.Refuse(fault.ReasonInvalidParams, field, "value is empty")
 	case !utf8.ValidString(value):
-		return fault.Refuse(fault.ReasonInvalidParams, field, "the value is not UTF-8 text")
+		return fault.Refuse(fault.ReasonInvalidParams, field, "value is not valid UTF-8")
 	case utf8.RuneCountInString(value) > IdentityMax:
-		return fault.Refuse(fault.ReasonInvalidParams, field, "the value is longer than 1024 characters")
+		return fault.Refuse(fault.ReasonInvalidParams, field, "value exceeds 1024 characters")
 	}
 	return nil
 }
 
-// RequestID returns given when a client sent a request id, and a fresh random id with 32 hex digits when given is empty. The principal,
-// the session and the request id together are the dedup key for an input, so a retry that carries the same id answers the same.
+// RequestID returns given if non-empty, or generates a 32-character lowercase hex ID for request deduplication.
 func RequestID(given string) string {
 	if given != "" {
 		return given

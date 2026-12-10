@@ -6,8 +6,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
-// Default of AutoContinueFreshness, which a reader that can't read the setting takes too. It exceeds the 30 minutes runner.idle_limit gives
-// a run by default, so a long reply cut short by a stop is still resumed
+// FreshnessDefault is the fallback age limit for resuming interrupted replies.
+// It exceeds runner.idle_limit's 30-minute default so long interrupted replies still resume.
 const FreshnessDefault = 60 * time.Minute
 
 func Register(cfg *config.Config, stores func() []config.Option) {
@@ -33,9 +33,9 @@ func Register(cfg *config.Config, stores func() []config.Option) {
 					Apply: config.Restart},
 				{Key: ShowSubagents, Title: "Show subagents", About: "Include subagent sessions in session lists.", Default: false},
 				{Key: TerminalContinue, Title: "Remember sessions", About: "Remember the last session in each terminal.", Default: true},
-				{Key: ResumeLast, Title: "Resume latest", About: "Resume the profile's latest session at startup.",
+				{Key: ResumeLast, Title: "Resume latest", About: "Resume the latest session for the profile at startup.",
 					Help: "An explicitly requested session takes priority.", Default: false},
-				{Key: Store, Title: "Storage", About: "Session storage backend.", Default: "sqlite", Options: stores, Apply: config.Restart,
+				{Key: Store, Title: "Storage", About: "Session storage engine.", Default: "sqlite", Options: stores, Apply: config.Restart,
 					Advanced: true},
 				{Key: PruneAsk, Title: "Disk cleanup reminder", About: "Time before asking again to free disk space by deleting old sessions.", Default: "",
 					Internal: true},
@@ -45,9 +45,9 @@ func Register(cfg *config.Config, stores func() []config.Option) {
 					Default: 30 * 24 * time.Hour, Unit: 24 * time.Hour, Apply: config.Restart, Advanced: true},
 				{Key: MinIntervalHours, Title: "Cleanup interval", About: "Minimum time between automatic cleanups.", Default: 24 * time.Hour,
 					Unit: time.Hour, Apply: config.Restart, Advanced: true},
-				{Key: KeptAfterWindow, Title: "Window close delay", About: "How long a session keeps running after its last window closes.",
+				{Key: KeptAfterWindow, Title: "Window close delay", About: "How long a session stays open after the last window closes.",
 					Default: 20 * time.Second, Empty: true, Advanced: true},
-				{Key: KeptAfterReply, Title: "Reply close delay", About: "How long a session with no window keeps running after a reply.",
+				{Key: KeptAfterReply, Title: "Reply close delay", About: "How long a session stays open after a reply with no window.",
 					Default: 10 * time.Minute, Empty: true, Advanced: true},
 				{Key: MaxOpenPerTerminal, Title: "Terminal session limit", About: "Maximum open sessions per terminal, across all windows.",
 					Help: "An editor counts as one terminal. New sessions are blocked at this limit.", Default: 12, Counts: "sessions",

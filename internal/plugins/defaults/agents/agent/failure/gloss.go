@@ -7,8 +7,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// The clause each reason, failure kind or code is told in when a notice says why something failed, with who asked in place of {subject}
-// and whose request it was in place of {possessive}
+// Reason clauses used after "because" in failure summaries, substituting {subject} and {possessive}.
 var glosses = map[string]string{
 	string(provider.ReasonTimeout):           "the provider did not answer in time",
 	string(provider.ErrNetwork):              "the provider did not answer in time",
@@ -30,14 +29,13 @@ var glosses = map[string]string{
 	string(provider.ReasonContentPolicy):     "the provider's safety filter refused the request",
 	string(provider.ErrContentFilter):        "the provider's safety filter refused the request",
 	string(provider.ReasonPolicyBlocked):     "the provider refused the request because of a policy on the account",
-	string(provider.ReasonDataPolicy):        "{possessive} content may only go to models within its data use limits, and the provider has none",
+	string(provider.ReasonDataPolicy):        "{possessive} content may only go to models within its data use limits, which this provider does not satisfy",
 	string(provider.ReasonContextOverflow):   "{possessive} request grew too large for the model",
 	string(provider.ReasonPayloadTooLarge):   "{possessive} request grew too large for the model",
 }
 
-// Gloss returns the clause a failure's reason, kind or code is told in after "because", such as "the provider is overloaded right now",
-// with subject for who asked, "it" when empty, and possessive for whose request it was, "its" when empty. Empty for a reason with no
-// clause, where the caller tells the failure in its own words
+// Gloss returns a "because <clause>" fragment for a failure reason, or "" if no template matches.
+// Empty subject and possessive default to "it" and "its".
 func Gloss(reason, subject, possessive string) string {
 	gloss, ok := glosses[strings.ToLower(strings.TrimSpace(reason))]
 	if !ok {

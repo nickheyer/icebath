@@ -2,6 +2,6 @@ package config
 
 const (
 	Key = "shellpath"
-	// Whether setting up the shells, and the first start after an install, write the completions of icebath for them
+	// Completions controls whether shell setup and first-start configuration write shell completion scripts.
 	Completions = Key + ".completions"
 )

@@ -17,24 +17,24 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// Why the profile's computer_use.backend names no provider there is, nil for the built-in one
+// Unknown returns an error if computer_use.backend specifies an unsupported provider, or nil when using the built-in driver.
 func Unknown(cfg *config.Config) error {
 	name := strings.TrimSpace(cfg.GetString(cuconfig.Backend))
 	if name == "" || name == cuconfig.Cua {
 		return nil
 	}
-	return fmt.Errorf("Computer use is set to the driver “%s”, which icebath does not have. Choose cua-driver as the Driver of computer use.",
+	return fmt.Errorf("Computer use driver %q is not supported. Select cua-driver as the computer use driver.",
 		name)
 }
 
-// One probe of the driver's own doctor
+// Probe represents a single check from cua-driver doctor.
 type Probe struct {
 	Label   string `json:"label"`
 	Status  string `json:"status"`
 	Message string `json:"message"`
 }
 
-// How ready computer use is on this machine, as the permissions command and the status show it
+// Status describes computer use readiness, installation state, and platform permissions.
 type Status struct {
 	Platform                  string  `json:"platform"`
 	PlatformSupported         bool    `json:"platform_supported"`
@@ -50,7 +50,7 @@ type Status struct {
 	ScreenRecordingCapturable *bool   `json:"screen_recording_capturable"`
 }
 
-// Readiness of the profile's provider: for the driver its version, its doctor's probes, and on macOS its privacy grants
+// Status collects driver installation, version, doctor probes, and macOS privacy permissions.
 func (d *Driver) Status(ctx context.Context, cfg *config.Config, given string) (*Status, error) {
 	st := &Status{Platform: runtime.GOOS, PlatformSupported: Supported(), CanGrant: darwin, Checks: []Probe{}}
 	if err := Unknown(cfg); err != nil {
@@ -87,7 +87,7 @@ func (d *Driver) Status(ctx context.Context, cfg *config.Config, given string) (
 	return st, nil
 }
 
-// Verdict and probes of `cua-driver doctor --json`, found false when it gave none
+// doctorProbes runs cua-driver doctor --json and returns its ok flag, probes, and whether output was valid.
 func (d *Driver) doctorProbes(ctx context.Context, cfg *config.Config, binary string) (bool, []Probe, bool) {
 	out, err := d.run(ctx, cfg, binary, 12*time.Second, "doctor", "--json")
 	if err != nil {
@@ -116,13 +116,13 @@ func textField(m map[string]any, key string) string {
 	return ""
 }
 
-// The macOS grants `cua-driver permissions status --json` reports
+// grants populates macOS Accessibility and Screen Recording permissions from cua-driver permissions status --json.
 func (d *Driver) grants(ctx context.Context, cfg *config.Config, binary string, st *Status) {
 	out, err := d.run(ctx, cfg, binary, 10*time.Second, "permissions", "status", "--json")
 	if err != nil {
-		text := "Could not read the permissions from cua-driver: " + err.Error() + "."
+		text := "Could not read permissions from cua-driver: " + err.Error() + "."
 		if _, timedOut := errors.AsType[*timeoutError](err); timedOut {
-			text = "cua-driver took too long to report its permissions."
+			text = "cua-driver timed out reporting permissions."
 		}
 		st.Error = &text
 		return
@@ -139,10 +139,10 @@ func (d *Driver) grants(ctx context.Context, cfg *config.Config, binary string, 
 	}
 }
 
-// Rows of the grants macOS keeps for the driver, by the field of the status that reports them
+// tcc maps status permission fields to macOS TCC service names.
 var tcc = []struct{ field, service string }{{"accessibility", "Accessibility"}, {"screen_recording", "ScreenCapture"}}
 
-// How to reset grants System Settings shows on that no longer match the installed driver's signature
+// staleGrantHint returns reset instructions when System Settings grants belong to an older driver signature.
 func staleGrantHint(missing ...string) string {
 	var resets []string
 	for _, f := range missing {
@@ -155,11 +155,11 @@ func staleGrantHint(missing ...string) string {
 	if len(resets) == 0 {
 		return ""
 	}
-	return "If System Settings already shows CuaDriver as on, that grant belongs to an older copy of the driver. Run " +
+	return "If System Settings already shows CuaDriver enabled, that grant belongs to an older driver build. Run " +
 		strings.Join(resets, " && ") + ", then use Grant in /computer."
 }
 
-// Says what a provider other than the driver is, ending the command, false for the driver
+// unknownProvider reports an unsupported backend error via say and returns exit code 2, true if handled.
 func unknownProvider(cfg *config.Config, say Say) (int, bool) {
 	if err := Unknown(cfg); err != nil {
 		say(err.Error(), Bad)
@@ -168,7 +168,7 @@ func unknownProvider(cfg *config.Config, say Say) (int, bool) {
 	return 0, false
 }
 
-// `computer-use status`: the driver selected, where it came from, its contract, and on Linux the serve daemons that are not listening
+// StatusCommand prints driver installation, contract status, and Linux daemon socket state.
 func (d *Driver) StatusCommand(ctx context.Context, cfg *config.Config, say Say) (int, error) {
 	if code, ended := unknownProvider(cfg, say); ended {
 		return code, nil
@@ -193,15 +193,15 @@ func (d *Driver) StatusCommand(ctx context.Context, cfg *config.Config, say Say)
 	}
 	say(line, Plain)
 	if override != "" {
-		say("  It is your own copy, named by the variable "+cuconfig.DriverCommandEnv+".", Dim)
+		say("  Using custom binary configured via "+cuconfig.DriverCommandEnv+".", Dim)
 	}
 	if !c.Ready {
-		say("  cua-driver cannot be used yet: "+cmp.Or(c.Reason, "it does not offer everything icebath needs")+".", Warn)
+		say("  cua-driver is not ready yet: "+cmp.Or(c.Reason, "missing required capabilities")+".", Warn)
 		if override != "" {
-			say("    Update the program "+cuconfig.DriverCommandEnv+" names, or unset "+cuconfig.DriverCommandEnv+" and install cua-driver in /programs.",
+			say("    Update the binary specified by "+cuconfig.DriverCommandEnv+", or unset "+cuconfig.DriverCommandEnv+" and install cua-driver in /programs.",
 				Dim)
 		} else {
-			say("    Update it on the page of cua-driver in /programs, or choose Check there, which installs it again.", Dim)
+			say("    Update it on the cua-driver page in /programs, or select Check there to reinstall it.", Dim)
 		}
 		return 1, nil
 	}
@@ -213,21 +213,21 @@ func (d *Driver) StatusCommand(ctx context.Context, cfg *config.Config, say Say)
 			}
 			if listening, known := d.listening(ctx, cfg, binary, u.socket); known && !listening {
 				where := cmp.Or(u.socket, "the default socket")
-				say(fmt.Sprintf("  The background service %s is not running. Nothing answers on %s.", u.unit, where), Bad)
-				say(fmt.Sprintf("    Check it with systemctl --user status %s. Installing the driver again does not start it.", u.unit), Dim)
+				say(fmt.Sprintf("  Background service %s is not running (nothing is listening on %s).", u.unit, where), Bad)
+				say(fmt.Sprintf("    Check it with systemctl --user status %s. Reinstalling the driver does not start this service.", u.unit), Dim)
 				code = 1
 			}
 		}
 	}
 	if override != "" {
-		say("  cua-driver is ready. You keep this copy up to date yourself.", Good)
+		say("  cua-driver is ready (custom binary, manual updates required).", Good)
 	} else {
-		say("  cua-driver is ready. It is the version icebath installs and keeps up to date.", Good)
+		say("  cua-driver is ready (managed by icebath).", Good)
 	}
 	return code, nil
 }
 
-// firstLine returns the first line of text that is not blank, whole.
+// firstLine returns the first non-empty trimmed line of text.
 func firstLine(text string) string {
 	for _, line := range strings.Split(text, "\n") {
 		if s := strings.TrimSpace(line); s != "" {
@@ -237,7 +237,7 @@ func firstLine(text string) string {
 	return ""
 }
 
-// Whether a serve daemon answers on the socket, unknown when the probe itself failed
+// listening reports whether a cua-driver serve daemon is listening on socket, returning false, false on probe error.
 func (d *Driver) listening(ctx context.Context, cfg *config.Config, binary, socket string) (bool, bool) {
 	args := []string{"status"}
 	if socket != "" {
@@ -255,11 +255,11 @@ func (d *Driver) listening(ctx context.Context, cfg *config.Config, binary, sock
 	return false, false
 }
 
-// Says whether macOS granted a permission: granted, not granted or unknown
+// granted prints whether a macOS permission is granted, denied, or unknown.
 func granted(say Say, name string, v *bool) {
 	switch {
 	case v == nil:
-		say("  Could not tell whether "+name+" is granted.", Warn)
+		say("  Could not determine whether "+name+" is granted.", Warn)
 	case *v:
 		say("  "+name+" is granted.", Good)
 	default:
@@ -267,7 +267,7 @@ func granted(say Say, name string, v *bool) {
 	}
 }
 
-// Name of an operating system as a user knows it
+// system returns a display name for GOOS.
 func system(goos string) string {
 	switch goos {
 	case "darwin":
@@ -282,7 +282,7 @@ func system(goos string) string {
 	return goos
 }
 
-// `computer-use permissions status`: the grants of the provider as JSON written to out, or said as a checklist
+// PermissionsCommand writes JSON permission status to out or prints a human-readable checklist.
 func (d *Driver) PermissionsCommand(ctx context.Context, cfg *config.Config, say Say, out io.Writer, asJSON bool) (int, error) {
 	if !asJSON {
 		if code, ended := unknownProvider(cfg, say); ended {
@@ -337,11 +337,11 @@ func (d *Driver) PermissionsCommand(ctx context.Context, cfg *config.Config, say
 	} else {
 		switch {
 		case st.Ready == nil:
-			say(fmt.Sprintf("  Could not tell whether cua-driver works. %s has no permissions to grant.", system(st.Platform)), Warn)
+			say(fmt.Sprintf("  Could not determine cua-driver status. %s does not require separate OS permissions.", system(st.Platform)), Warn)
 		case *st.Ready:
-			say(fmt.Sprintf("  cua-driver works. %s has no permissions to grant.", system(st.Platform)), Good)
+			say(fmt.Sprintf("  cua-driver is working. %s does not require separate OS permissions.", system(st.Platform)), Good)
 		default:
-			say(fmt.Sprintf("  cua-driver does not work. %s has no permissions to grant, so run Health in /computer to see why.", system(st.Platform)),
+			say(fmt.Sprintf("  cua-driver is not working. %s does not require separate OS permissions. Run Health in /computer to diagnose.", system(st.Platform)),
 				Bad)
 		}
 	}
@@ -368,7 +368,7 @@ func sortedStrings(items []string) []string {
 	return out
 }
 
-// Value as indented JSON with its keys sorted
+// sortedJSON marshals v as indented JSON with sorted object keys.
 func sortedJSON(v any) (string, error) {
 	raw, err := json.Marshal(v)
 	if err != nil {
@@ -382,14 +382,13 @@ func sortedJSON(v any) (string, error) {
 	return string(text), err
 }
 
-// `computer-use permissions grant`: asks macOS for the grants, the dialog attributed to the driver, what the driver prints written to out
-// and errOut as it is
+// GrantCommand prompts macOS for Accessibility and Screen Recording permissions for CuaDriver.
 func (d *Driver) GrantCommand(ctx context.Context, cfg *config.Config, say Say, out, errOut io.Writer) (int, error) {
 	if code, ended := unknownProvider(cfg, say); ended {
 		return code, nil
 	}
 	if !darwin {
-		say("Only macOS asks for permissions for computer use, so there is nothing to grant here.", Plain)
+		say("Only macOS requires explicit OS permissions for computer use.", Plain)
 		return 64, nil
 	}
 	binary, err := d.Command(cfg, "")
@@ -401,7 +400,7 @@ func (d *Driver) GrantCommand(ctx context.Context, cfg *config.Config, say Say, 
 		return 2, nil
 	}
 	say("Asking macOS to grant Accessibility and Screen Recording to CuaDriver.", Plain)
-	say("macOS shows a dialog from CuaDriver, whose ID is "+bundleID+". Approve it, then come back here.", Dim)
+	say("macOS will show a prompt from CuaDriver ("+bundleID+"). Approve it and return here.", Dim)
 	cmd := exec.CommandContext(ctx, binary, "permissions", "grant")
 	cmd.Env = proc.Environ(d.Env(cfg))
 	cmd.Stdout, cmd.Stderr = out, errOut
@@ -410,7 +409,7 @@ func (d *Driver) GrantCommand(ctx context.Context, cfg *config.Config, say Say, 
 		return proc.ExitCode(exit.ProcessState), nil
 	}
 	if err != nil {
-		say(fmt.Sprintf("Could not run cua-driver to ask for the permissions: %s.", err), Bad)
+		say(fmt.Sprintf("Could not run cua-driver to request permissions: %s.", err), Bad)
 		return 2, nil
 	}
 	return 0, nil

@@ -28,18 +28,18 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen ID for the task board
+// Screen ID for the task board.
 const Screen = "kanban"
 
 const boardContext = "kanban"
 
-// How often the board, or a task page open over it, is read again while it is the topmost view on the shown screen
+// Poll interval for refreshing the active board or task sheet.
 const refresh = 3 * time.Second
 
-// Screen argument that opens the event feed over the board. Any other argument runs as a /kanban command
+// Screen argument that opens the event feed; any other argument runs as a /kanban command.
 const argEvents = "events"
 
-// Statuses and moves the screen checks for, spelled exactly like the service sends them
+// Task statuses and move verbs matching the service values.
 const (
 	scheduled     = "scheduled"
 	running       = "running"
@@ -60,9 +60,9 @@ var kanbanKeys = []keys.Action{
 	{ID: "kanban.move", Context: boardContext, Label: "move", Doc: "Move the selected task to another column", Default: []string{"m"}},
 	{ID: "kanban.comment", Context: boardContext, Label: "comment", Doc: "Add a note to the selected task", Default: []string{"c"}},
 	{ID: "kanban.assign", Context: boardContext, Label: "assign", Doc: "Assign the selected task to a profile", Default: []string{"p"}},
-	{ID: "kanban.boards", Context: boardContext, Label: "boards", Doc: "Switch to another board or make a new one", Default: []string{"b"}},
-	{ID: "kanban.archived", Context: boardContext, Label: "archived", Doc: "Show or hide the archived tasks", Default: []string{"tab"}},
-	{ID: "kanban.events", Context: boardContext, Label: "events", Doc: "Follow the board's events as they happen", Default: []string{"w"}},
+	{ID: "kanban.boards", Context: boardContext, Label: "boards", Doc: "Switch to another board or create a new one", Default: []string{"b"}},
+	{ID: "kanban.archived", Context: boardContext, Label: "archived", Doc: "Show or hide archived tasks", Default: []string{"tab"}},
+	{ID: "kanban.events", Context: boardContext, Label: "events", Doc: "Follow live board events", Default: []string{"w"}},
 	{ID: "kanban.done", Context: boardContext, Label: "done", Doc: "Mark the selected task done, or reopen it", Default: []string{"d"}},
 	{ID: "kanban.session", Context: boardContext, Label: "session", Doc: "Open the selected task's worker session", Default: []string{"s"}},
 }
@@ -95,7 +95,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	}}
 }
 
-// Session in the front window when the screen opens, which follows the tasks made from it. Empty when no window is open
+// front returns the active window's session ID to subscribe to new tasks, or empty if no window is open.
 func front(kit *tui.Kit) string {
 	if sessions := kit.Sessions(); len(sessions) > 0 {
 		return sessions[0]
@@ -103,23 +103,22 @@ func front(kit *tui.Kit) string {
 	return ""
 }
 
-// Board page for one profile, read again while it is shown, with the moves the service reported for each task status
+// page holds the kanban board view state for a profile.
 type page struct {
 	kit     *tui.Kit
 	service kanbanv1connect.KanbanServiceClient
 	// skills lists the skills for a new task.
 	skills skillsv1connect.SkillsServiceClient
-	// Profile chosen when the screen opened. Empty means the profile in use
+	// Target profile passed at screen open; empty uses the active profile.
 	profile string
-	// Session in the front window when the screen opened, which follows the tasks made here. Empty when no window was open
+	// Originating session ID to subscribe to new tasks; empty if no window was open.
 	chat string
 	hub  *cards.Hub
 	list *cards.List
-	// Board shown: the board in use until the first read returns its name, then that board until another is picked
+	// Active board slug; defaults to the current board until loaded or switched.
 	board string
 	view  *kanbanv1.TasksResponse
-	// Tasks in list order with each column's tasks under its heading, each task's heading, and the words a search matches for each task
-	// besides its cells. The look the headings were made in, and how many times the tasks were put in order
+	// Ordered task rows, section headings, extra search terms, cached theme ID, and sort generation.
 	rows     []*kanbanv1.Row
 	groups   []string
 	words    []string
@@ -130,16 +129,16 @@ type page struct {
 	loaded   bool
 	err      error
 	watching bool
-	// A board read was skipped while another view covered the board or the screen was out of view, so the board is read once it is back on top
+	// True when a background refresh was skipped while covered or hidden.
 	stale bool
-	// How many board reads were asked, and the number of the newest read shown, so a read that answers after a later one is dropped
+	// Request counter and latest applied response sequence to discard stale responses.
 	asked, heard int
-	// rereading is the number of the read that the user asked for last. Its failure is raised even when the read before it failed too
+	// Sequence number of the last user-initiated refresh so its errors always surface.
 	rereading int
-	// Moves a task can make in each status, keyed by status and learned from full task reads, and the statuses being learned now
+	// Cached valid moves per task status and in-flight status fetches.
 	moves    map[string][]*kanbanv1.Move
 	learning map[string]bool
-	// Task pages opened over the board, which show a change to their task at once
+	// Open task detail sheets updated immediately on local edits.
 	sheets []*sheet
 }
 
@@ -153,8 +152,7 @@ func (p *page) open(argument string) tea.Cmd {
 		Shared:  []string{boardContext},
 		Primary: "hub.use",
 		Columns: []render.Column{{}, {Flex: 1, Rank: render.Stays}, {Rank: -1}, {Right: true}},
-		// The rows are made again only once the tasks or the look changed, and once a second for how long ago each task was made. Rows that
-		// read the same as before come back as the very same slice
+		// Rebuild rows only when tasks or theme change, or once per second for relative timestamps.
 		Rows: func() [][]string {
 			if p.look != p.kit.Env.Theme.ID() {
 				p.order()
@@ -162,7 +160,7 @@ func (p *page) open(argument string) tea.Cmd {
 			return p.table.of(p.gen, p.look, true, p.made)
 		},
 		Group: func(i int) string { return p.groups[i] },
-		// A search finds a task by its id, tenant, project, maker, skills and column too. Column headings drop out while it narrows
+		// Include ID, tenant, project, creator, skills, and column in search matching.
 		Words: func(i int) string {
 			if i < 0 || i >= len(p.words) {
 				return ""
@@ -184,12 +182,12 @@ func (p *page) open(argument string) tea.Cmd {
 		Status: p.status,
 		Empty: func() string {
 			if !p.loaded {
-				// The hub's foot shows the first read's spinner.
+				// The hub footer shows the initial loading spinner.
 				return ""
 			}
 			return tui.Waiting(p.loaded, p.err, "No tasks yet.")
 		},
-		// The board back on top is read at once when a read passed it by while it was covered
+		// Refresh immediately on focus if a background poll was skipped.
 		OnFocus: func(*cards.List) tea.Cmd {
 			if !p.stale {
 				return p.watch()
@@ -223,7 +221,7 @@ func (p *page) open(argument string) tea.Cmd {
 	p.list.ToggleDetail()
 	hub, cmd := p.kit.Show(Screen, p.list)
 	p.hub = hub
-	p.hub.Busy("Reading the board...")
+	p.hub.Busy("Loading board...")
 	var then func() tea.Cmd
 	switch words := strings.TrimSpace(argument); words {
 	case "":
@@ -235,7 +233,7 @@ func (p *page) open(argument string) tea.Cmd {
 	return tea.Batch(cmd, p.load(then), p.watch())
 }
 
-// Action on the selected row's task, which does nothing when no row is selected
+// with runs a task action for the selected row, or returns nil if no row is selected.
 func (p *page) with(do func(task *kanbanv1.Row) tea.Cmd) func(*cards.List, int) tea.Cmd {
 	return func(_ *cards.List, i int) tea.Cmd {
 		if i < 0 || i >= len(p.rows) {
@@ -245,9 +243,8 @@ func (p *page) with(do func(task *kanbanv1.Row) tea.Cmd) func(*cards.List, int) 
 	}
 }
 
-// load reads the board again, with the cursor kept on its task, then runs then. A read for a board or for tasks no longer on the screen
-// is dropped, and so is a read that answers after a later read was asked. A failed read raises its reason once as a toast: the
-// first failure after a good read, or a read the user asked for, so the watch's reads do not repeat it.
+// load fetches board tasks while preserving the selected task cursor, then runs then. Stale or superseded responses are discarded, and
+// errors surface once per failure streak or on explicit refresh.
 func (p *page) load(then func() tea.Cmd) tea.Cmd {
 	p.asked++
 	at := p.asked
@@ -255,7 +252,7 @@ func (p *page) load(then func() tea.Cmd) tea.Cmd {
 	before := p.view
 	return tui.AsyncTo(p.hub, func() func() tea.Cmd {
 		read, err := p.service.Tasks(p.kit.Env.Ctx, request)
-		// A read equal to the board shown when it was asked changes nothing. The comparison runs here, off the UI loop
+		// Compare off the UI thread to skip unnecessary refreshes.
 		same := err == nil && before != nil && proto.Equal(read, before)
 		return func() tea.Cmd {
 			var cmds []tea.Cmd
@@ -294,9 +291,9 @@ func (p *page) load(then func() tea.Cmd) tea.Cmd {
 	})
 }
 
-// reread reads the board again because the user asked, with a spinner in the hub's foot until the newest read answers.
+// reread triggers a user-initiated refresh with a busy spinner until the latest request finishes.
 func (p *page) reread() tea.Cmd {
-	p.hub.Busy("Reading the board...")
+	p.hub.Busy("Loading board...")
 	asked := 0
 	cmd := p.load(func() tea.Cmd {
 		if asked == p.asked {
@@ -309,9 +306,7 @@ func (p *page) reread() tea.Cmd {
 	return cmd
 }
 
-// Reads the board again every little while it is the topmost view on the shown screen, and a task page while that page is on top. It stops
-// once the screen left, and the board coming back into view starts it again. Only the tick ends the chain and clears the flag, so a screen
-// that leaves and comes back before the tick wakes keeps a single chain
+// watch starts a single polling loop that refreshes the active board or task sheet while visible.
 func (p *page) watch() tea.Cmd {
 	if p.watching {
 		return nil
@@ -332,13 +327,13 @@ func (p *page) tick() tea.Cmd {
 				return p.tick()
 			}
 			cmds := []tea.Cmd{p.tick()}
-			// The board is read while it is the view on top. One covered by another view is read once it is back on top
+			// Poll only when the board is the top card; otherwise mark it stale for OnFocus.
 			if p.hub.Top() == wm.Card(p.list) {
 				cmds = append(cmds, p.load(nil))
 			} else {
 				p.stale = true
 			}
-			// A task a worker runs shows new attempts, comments and column moves while its page is on top
+			// Refresh the visible task sheet to show live attempts, comments, and status changes.
 			for _, s := range p.shown() {
 				if p.hub.Top() == wm.Card(s.list) {
 					cmds = append(cmds, s.load(false))
@@ -349,7 +344,7 @@ func (p *page) tick() tea.Cmd {
 	})
 }
 
-// Board columns in board order, with the archived column after them while archived tasks show
+// columns returns board columns in order, appending Archived when archived tasks are shown.
 func (p *page) columns() []*kanbanv1.Column {
 	columns := p.view.GetColumns()
 	if p.archived && !slices.ContainsFunc(columns, func(column *kanbanv1.Column) bool { return column.GetKey() == archived }) {
@@ -358,8 +353,7 @@ func (p *page) columns() []*kanbanv1.Column {
 	return columns
 }
 
-// Puts the tasks under their columns in board order, each column in the service's priority order, and tasks with a status no column has
-// after them, under that status. Each task's heading and search words are made once here, in the current look
+// order groups tasks by column in board order, appending any unknown statuses, and builds section headings and search terms.
 func (p *page) order() {
 	tasks := p.view.GetTasks()
 	known := map[string]bool{}
@@ -390,7 +384,7 @@ func (p *page) order() {
 	}
 }
 
-// Cells for every board row, from the current tasks
+// made builds display table cells for all ordered tasks.
 func (p *page) made() [][]string {
 	rows := make([][]string, len(p.rows))
 	for i, task := range p.rows {
@@ -399,9 +393,7 @@ func (p *page) made() [][]string {
 	return rows
 }
 
-// Last rows made for a list and their sources: the generation they show and the look. Rows that tell how long ago something was are made
-// again once a second. Rows made again that read the same as before are returned as the earlier slice, so the list finds nothing changed,
-// until the minute turns, when the new rows go out so the lines under the list that tell the time are asked for again
+// table caches rendered list rows and avoids rebuilding until generation, theme, or elapsed minute changes.
 type table struct {
 	ok   bool
 	gen  int
@@ -410,8 +402,7 @@ type table struct {
 	rows [][]string
 }
 
-// The rows, made by build only once the generation or the look changed since they were last made or, for rows that follow the clock, a
-// second went by
+// of returns cached rows unless generation, theme, or a 1-second clock tick invalidates them.
 func (t *table) of(gen int, look theme.ID, clocked bool, build func() [][]string) [][]string {
 	now := time.Now()
 	same := t.ok && t.gen == gen && t.look == look
@@ -428,8 +419,7 @@ func (t *table) of(gen int, look theme.ID, clocked bool, build func() [][]string
 	return rows
 }
 
-// Reads one task for each status on the board with moves the screen has not learned yet, so a row's buttons offer only what its task
-// can do
+// learn fetches one sample task per uncached status to learn its valid moves.
 func (p *page) learn() tea.Cmd {
 	var cmds []tea.Cmd
 	for _, task := range p.rows {
@@ -453,15 +443,14 @@ func (p *page) learn() tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-// Keeps the moves the read task's status allows
+// taught caches the valid moves for the fetched task's status.
 func (p *page) taught(read *kanbanv1.TaskResponse) {
 	if task := read.GetTask(); task != nil {
 		p.moves[task.GetStatus()] = read.GetMoves()
 	}
 }
 
-// Done or reopen, whichever a task in the status can make according to the learned moves. Empty when it can make neither or the moves
-// are not learned yet
+// toggled returns "complete" or "reopen" if valid for the given status, or empty.
 func (p *page) toggled(status string) string {
 	if move := toggleOf(p.moves[status]); move != nil {
 		return move.GetVerb()
@@ -469,7 +458,7 @@ func (p *page) toggled(status string) string {
 	return ""
 }
 
-// The move to done or the reopen, whichever the moves offer. nil for neither
+// toggleOf returns the complete or reopen move from moves, or nil if neither is available.
 func toggleOf(moves []*kanbanv1.Move) *kanbanv1.Move {
 	for _, verb := range []string{complete, reopen} {
 		if at := slices.IndexFunc(moves, func(move *kanbanv1.Move) bool { return move.GetVerb() == verb }); at >= 0 {
@@ -479,12 +468,12 @@ func toggleOf(moves []*kanbanv1.Move) *kanbanv1.Move {
 	return nil
 }
 
-// Name of the board shown, safe to draw on one line
+// name returns the sanitized single-line display name of the active board.
 func (p *page) name() string {
 	return plain(cmp.Or(p.view.GetName(), p.view.GetBoard(), p.board, "the board"))
 }
 
-// Name of a column in the board's own words, safe to draw on one line
+// label returns the sanitized display label for a column status.
 func (p *page) label(status string) string {
 	for _, column := range p.view.GetColumns() {
 		if column.GetKey() == status && column.GetLabel() != "" {
@@ -497,21 +486,17 @@ func (p *page) label(status string) string {
 	return strs.Capital(plain(status))
 }
 
-// drawable returns text from the board, a task, its comments, attempts and events, a worker or the kanban service that is safe to draw
-// with its line breaks kept. term.SanitizeDisplay removes the escape sequences and control characters that could restyle the screen or
-// hide a line behind a carriage return, and term.StripToolMetadata removes the bidi controls that would turn the text around and the TAG
-// characters a terminal never shows.
+// drawable strips terminal escape sequences, control characters, bidi overrides, and TAG runes while preserving newlines.
 func drawable(text string) string {
 	return term.StripToolMetadata(term.SanitizeDisplay(text))
 }
 
-// plain returns such text as one line that is safe to draw, as drawable makes it, with every run of spaces and line breaks as one space.
+// plain returns drawable text collapsed onto a single line.
 func plain(text string) string {
 	return strs.Line(drawable(text))
 }
 
-// safeChoices returns choices that another service listed, such as the profile's skills, with each label on one line and each meaning safe
-// to draw. The values stay as they are, because the form sends them
+// safeChoices sanitizes choice labels and descriptions for display while keeping raw values intact.
 func safeChoices(choices []cards.Choice) []cards.Choice {
 	out := make([]cards.Choice, len(choices))
 	for i, c := range choices {
@@ -520,7 +505,7 @@ func safeChoices(choices []cards.Choice) []cards.Choice {
 	return out
 }
 
-// Column glyph for a status, taken from the theme so the plain style has them too
+// glyph returns the theme glyph for a task status.
 func glyph(g theme.Glyphs, status string) string {
 	switch status {
 	case "triage":
@@ -543,7 +528,7 @@ func glyph(g theme.Glyphs, status string) string {
 	return g.None
 }
 
-// Board trailer: its name, the project linked to its new tasks, how many tasks it shows, and whether archived tasks are shown
+// status formats the board footer with name, linked project, task count, and archive state.
 func (p *page) status() string {
 	if !p.loaded || p.view == nil {
 		return ""
@@ -559,7 +544,7 @@ func (p *page) status() string {
 	return text
 }
 
-// Time of a stamp, zero when the stamp is nil
+// timeOf converts a protobuf timestamp to time.Time, returning zero if nil.
 func timeOf(stamp *timestamppb.Timestamp) time.Time {
 	if stamp == nil {
 		return time.Time{}
@@ -567,7 +552,7 @@ func timeOf(stamp *timestamppb.Timestamp) time.Time {
 	return stamp.AsTime()
 }
 
-// How long ago a time was, short: minutes, hours or days. Empty when the stamp is nil
+// ago formats a compact relative age (minutes, hours, or days), or empty if nil.
 func ago(stamp *timestamppb.Timestamp) string {
 	at := timeOf(stamp)
 	if at.IsZero() {
@@ -583,8 +568,7 @@ func ago(stamp *timestamppb.Timestamp) string {
 	}
 }
 
-// Cells for a task row: its column glyph coloured by state, its title plus the block kind for a blocked task, the assignee, and how long
-// ago it was made, or started for a running task
+// cells formats the table row cells for a task.
 func (p *page) cells(task *kanbanv1.Row) []string {
 	t := p.kit.Env.Theme
 	title := plain(task.GetTitle())
@@ -598,8 +582,7 @@ func (p *page) cells(task *kanbanv1.Row) []string {
 	return []string{p.mark(task), title, plain(task.GetAssignee()), render.Dim(since, t)}
 }
 
-// Column glyph for a task: cool when a live worker runs it, warm for a blocked task or a running task with no live worker, good for a done
-// task
+// mark colors the task status glyph based on live worker and completion state.
 func (p *page) mark(task *kanbanv1.Row) string {
 	t := p.kit.Env.Theme
 	g := glyph(t.Glyphs, task.GetStatus())
@@ -617,22 +600,21 @@ func (p *page) mark(task *kanbanv1.Row) string {
 	return render.Dim(g, t)
 }
 
-// about returns the lines that say what a task is: its title with its column and id, who is working on it, its failures and its full
-// details. Its facts follow.
+// about formats the task detail header, worker status, failure count, and body.
 func (p *page) about(task *kanbanv1.Row) []string {
 	t := p.kit.Env.Theme
 	lines := []string{render.Heading(plain(task.GetTitle()), t) + render.Dim(" · "+p.label(task.GetStatus())+" · "+plain(task.GetId()), t)}
 	switch {
 	case task.GetStatus() != running:
 	case task.GetHere():
-		lines = append(lines, render.Cool("A worker in this icebath is working on it.", t))
+		lines = append(lines, render.Cool("Running on a worker in this instance.", t))
 	case task.GetLive():
-		lines = append(lines, render.Cool("A worker in another icebath on this computer is working on it.", t))
+		lines = append(lines, render.Cool("Running on a worker in another local instance.", t))
 	default:
-		lines = append(lines, render.Warm("No worker holds it now. The board puts it back once it passes over it again.", t))
+		lines = append(lines, render.Warm("No active worker; the scheduler will return it to ready on the next pass.", t))
 	}
 	if n := task.GetFailures(); n > 0 {
-		lines = append(lines, render.Warm("Its last "+strs.Count(int(n), "run")+" failed in a row.", t))
+		lines = append(lines, render.Warm("Last "+strs.Count(int(n), "run")+" failed consecutively.", t))
 	}
 	body := render.Untab(strings.TrimSpace(drawable(task.GetBody())))
 	if body == "" {
@@ -641,9 +623,7 @@ func (p *page) about(task *kanbanv1.Row) []string {
 	return render.Blocks(lines, strings.Split(body, "\n"))
 }
 
-// taskFacts returns a task's labeled values: who takes it and how, who created it and when, when it was done or wakes, how many tasks it
-// depends on and how many need it, and its full result and last error. The rows on the task's own page pass short, which leaves the
-// links to the page's rows. Every value from the board reads safe to draw, the result and the last error with their line breaks.
+// taskFacts builds sanitized fact pairs for a task; short omits dependency counts.
 func (p *page) taskFacts(task *kanbanv1.Row, short bool) []render.Fact {
 	t := p.kit.Env.Theme
 	priority, model, made, done, wakes, parents, children := "", plain(task.GetModel()), "", "", "", "", ""
@@ -685,7 +665,7 @@ func (p *page) taskFacts(task *kanbanv1.Row, short bool) []render.Fact {
 		{Label: "Result", Value: result}, {Label: "Last error", Value: failure}}
 }
 
-// Buttons for the selected task, then the board buttons
+// hints returns key hints for the selected task followed by board-level hints.
 func (p *page) hints(i int) []wm.Hint {
 	board := []wm.Hint{{Action: "hub.add", Label: "add"}, {Action: "kanban.boards"}, {Action: "kanban.archived"}, {Action: "kanban.events"}}
 	if i < 0 || i >= len(p.rows) {
@@ -712,9 +692,9 @@ func (p *page) hints(i int) []wm.Hint {
 	return append(hints, board...)
 }
 
-// Reads the full task, keeps the moves for its status, then passes the task to then
+// read fetches full details for a task, caches its moves, and invokes then.
 func (p *page) read(id string, then func(read *kanbanv1.TaskResponse) tea.Cmd) tea.Cmd {
-	p.hub.Busy("Reading the task...")
+	p.hub.Busy("Loading task...")
 	return tui.Call(p.hub, func() (*kanbanv1.TaskResponse, error) {
 		return p.service.Task(p.kit.Env.Ctx, &kanbanv1.TaskRequest{Profile: p.profile, Board: p.board, Id: id})
 	}, func(read *kanbanv1.TaskResponse) tea.Cmd {
@@ -724,16 +704,14 @@ func (p *page) read(id string, then func(read *kanbanv1.TaskResponse) tea.Cmd) t
 	})
 }
 
-// Changes a task through call with busy shown meanwhile, returns to the given view, and reports the outcome that said builds from the
-// changed task, plus any message the board added. The board is read again and every open page for the task shows the change
+// change executes a task mutation with a busy indicator and applies the response.
 func (p *page) change(on wm.Card, busy string, call func() (*kanbanv1.TaskResponse, error),
 	said func(changed *kanbanv1.TaskResponse) string) tea.Cmd {
 	p.hub.Busy(busy)
 	return tui.Call(p.hub, call, func(changed *kanbanv1.TaskResponse) tea.Cmd { return p.applied(on, changed, said) })
 }
 
-// Change sent from a form: the form refuses a second send until the board answers, and when the board refuses the change, the form
-// stays open with the typed values and shows the refusal along the bottom
+// sent submits a form mutation, keeping the form open on error so edits are preserved.
 func (p *page) sent(form *cards.Form, on wm.Card, call func() (*kanbanv1.TaskResponse, error),
 	said func(changed *kanbanv1.TaskResponse) string) tea.Cmd {
 	form.SetBusy(true)
@@ -750,8 +728,7 @@ func (p *page) sent(form *cards.Form, on wm.Card, call func() (*kanbanv1.TaskRes
 	})
 }
 
-// Applies a change the board made: keeps the moves for the task's status, updates every open page for the task, closes the views above
-// the given view, reports the outcome, and reads the board again
+// applied updates cached moves and open task sheets, pops to on, shows a toast, and reloads the board.
 func (p *page) applied(on wm.Card, changed *kanbanv1.TaskResponse, said func(changed *kanbanv1.TaskResponse) string) tea.Cmd {
 	p.taught(changed)
 	for _, s := range p.shown() {
@@ -762,18 +739,18 @@ func (p *page) applied(on wm.Card, changed *kanbanv1.TaskResponse, said func(cha
 	return tea.Batch(p.hub.PopTo(on), p.hub.Done(told(said(changed), changed.GetMessage())), p.load(nil))
 }
 
-// Fixed outcome text for a change, ignoring the changed task
+// saying returns a constant completion message builder.
 func saying(text string) func(changed *kanbanv1.TaskResponse) string {
 	return func(*kanbanv1.TaskResponse) string { return text }
 }
 
-// Task pages still open in the hub, after forgetting pages the hub closed
+// shown returns open task sheets after pruning any closed by the hub.
 func (p *page) shown() []*sheet {
 	p.sheets = slices.DeleteFunc(p.sheets, func(s *sheet) bool { return !p.hub.Holds(s.list) })
 	return p.sheets
 }
 
-// Outcome text for a change, followed on the same line by any message the board added
+// told appends any trailing service message onto the outcome summary.
 func told(said, more string) string {
 	if more = strs.Line(more); more != "" {
 		return strings.TrimSpace(said + " " + strs.Sentence(more))
@@ -781,8 +758,7 @@ func told(said, more string) string {
 	return said
 }
 
-// command runs /kanban arguments on the board, or on the board in use when board is empty. Output shows on its own page over the board.
-// A command that fails with a one-line output, or that succeeds without output, reports through a toast instead of a page.
+// command executes a /kanban subcommand and displays output in a page or toast.
 func (p *page) command(words, board string) tea.Cmd {
 	first, _, _ := strings.Cut(strings.TrimSpace(words), " ")
 	title := "/kanban " + plain(first)
@@ -810,8 +786,7 @@ func (p *page) command(words, board string) tea.Cmd {
 	})
 }
 
-// output returns the page with a /kanban command's output, line by line. The output quotes the board's tasks, comments and worker logs,
-// so it is made safe to draw first.
+// output creates a read-only page displaying sanitized /kanban command output.
 func (p *page) output(title, text string) *cards.Page {
 	lines := strings.Split(drawable(text), "\n")
 	return cards.NewPage(p.kit.Env, cards.PageSpec{Title: plain(title), Key: "kanban.output", Lines: func(int) []string { return lines }})

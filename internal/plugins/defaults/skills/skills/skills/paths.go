@@ -11,12 +11,11 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Path a registry gave, with slashes, without empty and dot parts. An error for an empty, absolute or traversing path, one with a colon,
-// or a nested one where a single name is wanted
+// clean normalizes a registry-provided path and rejects empty, absolute, traversing, colon-containing, or unexpectedly nested paths.
 func clean(value, field string, nested bool) (string, error) {
 	raw := strings.TrimSpace(value)
 	if raw == "" {
-		return "", fmt.Errorf("The %s is empty, so it is not safe to use.", field)
+		return "", fmt.Errorf("%s cannot be empty", field)
 	}
 	normalized := strings.ReplaceAll(raw, `\`, "/")
 	var parts []string
@@ -27,22 +26,22 @@ func clean(value, field string, nested bool) (string, error) {
 	}
 	if strings.HasPrefix(normalized, "/") || len(parts) == 0 || slices.Contains(parts, "..") ||
 		slices.ContainsFunc(parts, func(p string) bool { return strings.Contains(p, ":") }) || !nested && len(parts) != 1 {
-		return "", fmt.Errorf("The %s %s is not safe, because it leaves its folder or is not a plain name.", field, value)
+		return "", fmt.Errorf("%s %q is unsafe: escapes directory or is not a plain name", field, value)
 	}
 	return strings.Join(parts, "/"), nil
 }
 
-// Name a skill installs under, one safe folder name
+// skillName validates a single safe skill directory name.
 func skillName(name string) (string, error) {
 	return clean(name, "skill name", false)
 }
 
-// Path of a file of a bundle within the skill's folder
+// bundlePath validates a relative file path within a skill bundle.
 func bundlePath(rel string) (string, error) {
 	return clean(rel, "bundle file path", true)
 }
 
-// Install path a lock records: relative, without traversal, ending in the skill's name
+// lockPath validates a relative install path ending with the skill name.
 func lockPath(installPath, name string) (string, error) {
 	safe, err := skillName(name)
 	if err != nil {
@@ -53,12 +52,12 @@ func lockPath(installPath, name string) (string, error) {
 		return "", err
 	}
 	if parts := strings.Split(normalized, "/"); parts[len(parts)-1] != safe {
-		return "", fmt.Errorf("The install path %s is not safe, because it leaves the skills folder or passes through a link.", installPath)
+		return "", fmt.Errorf("install path %q is unsafe: escapes skills directory or traverses a symlink", installPath)
 	}
 	return normalized, nil
 }
 
-// Folder of an install path strictly inside the skills folder, refused when a part of it is a link or it is the skills folder itself
+// installDir resolves an install path strictly inside the skills directory, rejecting symlinks.
 func (r *run) installDir(installPath, name string) (string, error) {
 	normalized, err := lockPath(installPath, name)
 	if err != nil {
@@ -69,23 +68,23 @@ func (r *run) installDir(installPath, name string) (string, error) {
 	for _, part := range strings.Split(normalized, "/") {
 		target = filepath.Join(target, part)
 		if redirect(target) {
-			return "", fmt.Errorf("The install path %s is not safe, because it leaves the skills folder or passes through a link.", installPath)
+			return "", fmt.Errorf("install path %q is unsafe: escapes skills directory or traverses a symlink", installPath)
 		}
 	}
 	dir := fsx.Resolved(target)
 	if !fsx.Below(dir, root) {
-		return "", fmt.Errorf("The install path %s is not safe, because it leaves the skills folder or passes through a link.", installPath)
+		return "", fmt.Errorf("install path %q is unsafe: escapes skills directory or traverses a symlink", installPath)
 	}
 	return dir, nil
 }
 
-// Whether the path is a link, or a junction on Windows, that leads a walk or a removal elsewhere
+// redirect reports whether p is a symlink (or Windows junction) that could redirect traversal or deletion.
 func redirect(p string) bool {
 	info, err := os.Lstat(p)
 	return err == nil && (info.Mode()&os.ModeSymlink != 0 || runtime.GOOS == "windows" && info.Mode()&os.ModeIrregular != 0)
 }
 
-// Every file under a folder by its path relative to it, with slashes, sorted
+// walkFiles returns sorted slash-separated relative file paths under root.
 func walkFiles(root string) []string {
 	var out []string
 	filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
@@ -101,7 +100,7 @@ func walkFiles(root string) []string {
 	return out
 }
 
-// Whether a file of a skill never ships in a bundle: a dot file, Python bytecode or its cache
+// skipped reports whether a skill file should be excluded from bundles (dotfiles, .pyc, or __pycache__).
 func skipped(rel string) bool {
 	base := rel[strings.LastIndex(rel, "/")+1:]
 	return strings.HasPrefix(base, ".") || strings.HasSuffix(base, ".pyc") || slices.Contains(strings.Split(rel, "/"), "__pycache__")

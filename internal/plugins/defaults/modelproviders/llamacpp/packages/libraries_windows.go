@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 )
 
-// Files of each system library a backend loads, a name ending in * standing for any version of it
+// libraryFiles maps backend dependency names to DLL glob patterns.
 var libraryFiles = map[string][]string{
 	"cuda":      {"nvcuda.dll"},
 	"vulkan":    {"vulkan-1.dll"},
@@ -16,7 +16,7 @@ var libraryFiles = map[string][]string{
 	"opencl":    {"OpenCL.dll"},
 }
 
-// Whether Windows has the library the backends name so: in System32, where drivers put them, or for ROCm in the HIP SDK HIP_PATH names
+// Library reports whether the named DLL exists in System32 or HIP_PATH.
 func Library(name string) bool {
 	root := os.Getenv("SystemRoot")
 	if root == "" {

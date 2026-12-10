@@ -11,16 +11,16 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
-// Keys of the OpenAPI subset Gemini's parameters field takes
+// OpenAPI schema keys accepted by Gemini's parameters field.
 var geminiKeys = []string{"type", "format", "title", "description", "nullable", "enum", "maxItems", "minItems", "properties", "required",
 	"minProperties", "maxProperties", "minLength", "maxLength", "pattern", "example", "anyOf", "propertyOrdering", "default", "items", "minimum",
 	"maximum"}
 
-// Keys that belong on a branch of a type union, by the branch's type
+// Structural keywords moved onto individual anyOf branches by type.
 var structural = map[string][]string{"array": {"items", "minItems", "maxItems"}, "object": {"properties", "required", "minProperties",
 	"maxProperties", "propertyOrdering"}}
 
-// Enum entry as the text Gemini takes, false for one that is dropped
+// enumText formats an enum entry as a string for Gemini, or returns false to drop it.
 func enumText(item any) (string, bool) {
 	switch v := item.(type) {
 	case bool:
@@ -38,9 +38,8 @@ func enumText(item any) (string, bool) {
 	return "", false
 }
 
-// Schema kept to the subset Gemini's parameters field takes, its type unions as anyOf branches with their own constraints, enums of numbers
-// and booleans as text, required naming only properties it has. Read as JSON reads it back, so a list of any Go type, such as an enum of
-// integers a tool builds, is seen as the list it is
+// Gemini restricts schema to the OpenAPI subset accepted by Gemini's parameters field.
+// Type unions expand to anyOf branches, numeric/boolean enums become strings, and required only lists existing properties.
 func Gemini(schema any) map[string]any {
 	m, ok := copyOf(schema).(map[string]any)
 	if !ok {
@@ -52,7 +51,7 @@ func Gemini(schema any) map[string]any {
 	return map[string]any{"type": "object", "properties": map[string]any{}}
 }
 
-// One schema kept to Gemini's subset
+// gemini recursively restricts a schema map to Gemini's supported subset.
 func gemini(m map[string]any) map[string]any {
 	cleaned := map[string]any{}
 	for key, value := range m {
@@ -125,7 +124,7 @@ func gemini(m map[string]any) map[string]any {
 	return cleaned
 }
 
-// A type union folded into one type or into anyOf branches, each with the constraints of its own type, nullable for a null member
+// unionTypes converts a type array into a single type or typed anyOf branches, setting nullable if "null" is present.
 func unionTypes(types []any, cleaned map[string]any) {
 	null := false
 	var kinds []string
@@ -176,11 +175,11 @@ func unionTypes(types []any, cleaned map[string]any) {
 	}
 }
 
-// Same document refs a schema may expand before inlining gives up
+// Maximum local $ref expansions before inlining aborts.
 const refExpansions = 256
 
-// Full JSON schema with its $schema dropped, its local refs put in place and an object at its root, as Gemini's parametersJsonSchema and
-// responseJsonSchema take it. Kept as it is, but for $schema, when a ref can't be put in place
+// Inlined expands local $ref pointers, drops $schema and definitions, and ensures an object root.
+// If inlining fails, the schema is returned with only $schema removed.
 func Inlined(parameters map[string]any) map[string]any {
 	if len(parameters) == 0 {
 		return map[string]any{"type": "object", "properties": map[string]any{}}
@@ -190,7 +189,7 @@ func Inlined(parameters map[string]any) map[string]any {
 	budget := refExpansions
 	inlined, err := inlineRefs(schema, schema, &budget, nil)
 	if err != nil {
-		log.Debug().Msg("A tool's schema is sent with its $ref unresolved because inlining failed: " + err.Error())
+		log.Debug().Msg("Schema $ref inlining failed, sending unresolved $ref: " + err.Error())
 		return schema
 	}
 	schema = inlined.(map[string]any)
@@ -205,7 +204,7 @@ func Inlined(parameters map[string]any) map[string]any {
 	return schema
 }
 
-// Value as JSON reads it back
+// copyOf deep-copies a value via JSON round-trip.
 func copyOf(v any) any {
 	raw, err := json.Marshal(v)
 	if err != nil {
@@ -218,7 +217,7 @@ func copyOf(v any) any {
 	return out
 }
 
-// Schema a same document ref points at, nil for one that points at none
+// resolve looks up a document-local JSON pointer (such as "#/$defs/Item").
 func resolve(root map[string]any, ref string) map[string]any {
 	if !strings.HasPrefix(ref, "#/") {
 		return nil
@@ -239,7 +238,7 @@ func resolve(root map[string]any, ref string) map[string]any {
 	return out
 }
 
-// Schema with its same document refs put in place, failing on one that doesn't resolve, one that refers to itself, or too many
+// inlineRefs recursively resolves local $ref pointers, failing on cycles, missing targets, or budget exhaustion.
 func inlineRefs(node any, root map[string]any, budget *int, stack []string) (any, error) {
 	switch t := node.(type) {
 	case []any:
@@ -301,28 +300,25 @@ func inlineRefs(node any, root map[string]any, budget *int, stack []string) (any
 	return node, nil
 }
 
-// Keywords of a JSON schema a llama.cpp server, or xAI's Responses API, may fail to turn into a grammar: regular expressions and named
-// formats
+// Keywords that llama.cpp grammars and xAI's Responses API can fail to compile.
 var ungrammatical = map[string]bool{"pattern": true, "format": true, "patternProperties": true}
 
-// Keywords whose value maps names to schemas, whose names are kept whatever they are
+// Keywords mapping property or definition names to subschemas.
 var named = map[string]bool{"properties": true, "$defs": true, "definitions": true, "dependentSchemas": true}
 
-// Keywords whose value is one schema, and those whose value is a list of them
+// Keywords holding a single subschema or a slice of subschemas.
 var (
 	single = map[string]bool{"items": true, "additionalProperties": true, "not": true, "if": true, "then": true, "else": true,
 		"contains": true, "propertyNames": true, "additionalItems": true, "unevaluatedProperties": true, "unevaluatedItems": true}
 	several = map[string]bool{"allOf": true, "anyOf": true, "oneOf": true, "prefixItems": true}
 )
 
-// A copy of a schema without the keywords a grammar can't take at any depth, and whether it held any: what is sent again to a llama.cpp
-// server that refused a schema it could not turn into a grammar, and always to xAI's Responses API. The schema given left as it was
+// Plain returns a copy of schema with regex and format keywords removed, and reports whether any changed.
 func Plain(schema map[string]any) (map[string]any, bool) {
 	return walked(schema, func(key string, _ any) bool { return ungrammatical[key] })
 }
 
-// A copy of a schema without each enum one of whose values holds a slash at any depth, which xAI's Responses API fails to compile into a
-// grammar, and whether it held any. The schema given left as it was
+// Slashless returns a copy of schema without enum lists containing "/" values (unsupported by xAI grammars).
 func Slashless(schema map[string]any) (map[string]any, bool) {
 	return walked(schema, func(key string, value any) bool {
 		if key != "enum" {
@@ -336,7 +332,7 @@ func Slashless(schema map[string]any) (map[string]any, bool) {
 	})
 }
 
-// A copy of a schema without the keywords leave says go, at any depth of its schemas, and whether any went. Data is never walked into
+// walked recursively copies schema, omitting keys matched by leave while leaving data keywords untouched.
 func walked(node map[string]any, leave func(key string, value any) bool) (map[string]any, bool) {
 	out := make(map[string]any, len(node))
 	changed := false

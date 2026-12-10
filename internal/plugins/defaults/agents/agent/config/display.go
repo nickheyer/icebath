@@ -5,10 +5,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/display"
 )
 
-// Values for the Status fields setting, one for each fact that a session's status line can show. They cover alpha's
-// display.status_bar.fields and a few more: the profile, the project, the model, the account, the effort, the speed, skipped approvals, the context used as a share, in tokens or both,
-// the cost, the session time, the summaries, the share read from the cache, the model's latency and writing speed, the mixture, the
-// background tasks, the subagents, the saved drafts, the voice and the battery
+// StatusFields field identifiers shown in the session status line.
 const (
 	FieldProfile       = "profile"
 	FieldProject       = "cwd"
@@ -35,7 +32,7 @@ const (
 	FieldBattery       = "battery"
 )
 
-// Status line facts in the order they show, most important first, then what the session is doing
+// Fields returns all available status-line fields in display order.
 func Fields() []config.Option {
 	return []config.Option{
 		{Value: FieldProfile, Title: "Profile", About: "Session profile"},
@@ -69,7 +66,7 @@ func DefaultFields() []string {
 	return []string{FieldModel, FieldContextShare, FieldApprovals, FieldProject, FieldReplyTokens, FieldSubagents}
 }
 
-// FieldNames returns the name of every fact a status line can say, in the order they show.
+// FieldNames returns all status-line field identifiers in display order.
 func FieldNames() []string {
 	var out []string
 	for _, field := range Fields() {
@@ -78,7 +75,7 @@ func FieldNames() []string {
 	return out
 }
 
-// Section for how terminal app sessions show their messages and status lines, the same for every profile
+// shown returns the global session display settings section.
 func shown() config.Section {
 	return config.Section{
 		Key:    DisplayKey,
@@ -136,7 +133,7 @@ func shown() config.Section {
 	}
 }
 
-// How a part starts: by the detail level, or hidden, folded or open
+// foldings returns expansion options for transcript sections.
 func foldings() []config.Option {
 	return []config.Option{
 		{Value: display.FoldDetail, Title: "Detail level", About: "Use the detail level setting"},
@@ -146,7 +143,7 @@ func foldings() []config.Option {
 	}
 }
 
-// Parts of a session that fold each on its own
+// parts returns foldable transcript section options.
 func parts() []config.Option {
 	return []config.Option{
 		{Value: PartTools, Title: "Tool calls", About: "Tool calls and results"},

@@ -12,8 +12,7 @@ type held struct {
 	hooks *server.Service
 }
 
-// Registers what the webhooks hold while icebath is paused, and hands them the stop: an event that comes is kept as it came, its sender
-// told so, and runs once the stop is lifted
+// registerPause registers the pause handler so incoming webhook events are queued while paused.
 func registerPause(registry *pause.Registry, hooks *server.Service) {
 	registry.Register(held{hooks: hooks})
 	host := registry.Host()
@@ -23,13 +22,13 @@ func registerPause(registry *pause.Registry, hooks *server.Service) {
 	})
 }
 
-// The events of the profile kept now
+// Holds reports the count of webhook events currently queued during pause.
 func (h held) Holds(cfg *config.Config) []pause.Hold {
 	return []pause.Hold{{Title: "Webhooks", Waiting: h.hooks.Held(cfg),
-		Resume: "Events received in the meantime are kept and run oldest first when the stop is lifted."}}
+		Resume: "Events received while paused are queued and processed oldest first when pause is lifted."}}
 }
 
-// Runs the events the lifted stop held
+// Resume processes webhook events queued while paused.
 func (h held) Resume(ctx context.Context, lifted pause.Stop) {
 	h.hooks.RunHeld(ctx, lifted.Profile)
 }

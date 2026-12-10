@@ -20,32 +20,31 @@ import (
 
 const liveLimit = 10 * time.Second
 
-// Extra keys for the length limits that a refusal stated for one kind of video request, besides the model's own MaxDuration.
+// Extra keys for per-operation video duration limits learned from API errors.
 const (
-	// referenceLength is the longest video in seconds made from reference pictures.
+	// referenceLength caps video duration in seconds for reference-image requests.
 	referenceLength = "reference_max_duration"
-	// extensionLength is the longest extension in seconds.
+	// extensionLength caps video extension duration in seconds.
 	extensionLength = "extension_max_duration"
 )
 
-// imageList returns xAI's image model listing for the bearer.
+// imageList builds a generation.Listing for xAI image models.
 func (s *Services) imageList(cfg *config.Config, bearer web.XAI) generation.Listing {
 	return generation.Listing{Service: xaiconfig.Name, Name: "image", Source: []string{bearer.BaseURL, bearer.Key},
 		Read: reader(cfg, bearer, "/image-generation-models", generation.Image)}
 }
 
-// videoList returns xAI's video model listing for the bearer.
+// videoList builds a generation.Listing for xAI video models.
 func (s *Services) videoList(cfg *config.Config, bearer web.XAI) generation.Listing {
 	return generation.Listing{Service: xaiconfig.Name, Name: "video", Source: []string{bearer.BaseURL, bearer.Key},
 		Read: reader(cfg, bearer, "/video-generation-models", generation.Video)}
 }
 
-// reader returns the reader for one xAI model listing: every listed model with all its fields. A reply in an unknown shape is logged and
-// gives an empty list.
+// reader fetches and parses an xAI model listing endpoint.
 func reader(cfg *config.Config, bearer web.XAI, path string, kind generation.Kind) func(ctx context.Context) ([]generation.Model, error) {
 	return func(ctx context.Context) ([]generation.Model, error) {
 		if bearer.Key == "" {
-			return nil, errors.New("xAI lists its models only with an API key or a Grok sign-in")
+			return nil, errors.New("xAI model listing requires an API key or Grok sign-in")
 		}
 		address := bearer.BaseURL + path
 		reply, err := generation.Get(ctx, cfg.Getenv, address, map[string]string{"Authorization": "Bearer " + bearer.Key}, liveLimit)
@@ -72,7 +71,7 @@ func reader(cfg *config.Config, bearer web.XAI, path string, kind generation.Kin
 	}
 }
 
-// listed returns a listed model's row: its id, inputs, aliases, prompt limit, price and every other field.
+// listed converts an xAI model JSON entry into a generation.Model.
 func listed(item map[string]any, kind generation.Kind) (generation.Model, bool) {
 	id := generation.Text(item, "id")
 	if id == "" {
@@ -93,7 +92,7 @@ func listed(item map[string]any, kind generation.Kind) (generation.Model, bool) 
 	return row, true
 }
 
-// price returns a listed model's prices, each with the unit in its key. xAI states prices in units of 0.0001 dollars.
+// price formats xAI *_price fields, which are denominated in 0.0001 USD units.
 func price(item map[string]any) string {
 	var parts []string
 	for _, key := range slices.Sorted(maps.Keys(item)) {
@@ -117,7 +116,7 @@ func price(item map[string]any) string {
 	return strings.Join(parts, ", ")
 }
 
-// inputs returns the test that a listed model takes every one of the inputs, or does not state its inputs.
+// inputs returns a predicate matching models that support all required input modalities.
 func inputs(wanted ...string) func(generation.Model) bool {
 	return func(row generation.Model) bool {
 		for _, input := range wanted {
@@ -129,9 +128,7 @@ func inputs(wanted ...string) func(generation.Model) bool {
 	}
 }
 
-// pick returns the model for an xAI request: the requested model when it takes the inputs or its inputs are unstated, otherwise the
-// first listed model stated to take them, otherwise the requested model, and xAI's refusal then speaks. Without a requested model it is
-// the setting, otherwise the first listed model that fits. The note gives the reason for replacing the requested model.
+// pick selects a compatible xAI model for the requested modalities, substituting another listed model with a note if needed.
 func pick(ctx context.Context, cfg *config.Config, list generation.Listing, setting, asked string, wanted ...string) (string, generation.Model, string, error) {
 	rows, _ := generation.Listed(ctx, cfg, list, false)
 	usable, takes := shaping.Fits(cfg, xaiconfig.Name, generation.Kind(list.Name)), inputs(wanted...)
@@ -151,7 +148,7 @@ func pick(ctx context.Context, cfg *config.Config, list generation.Listing, sett
 	}
 	model, err := generation.Choose(ctx, cfg, setting, list, fits)
 	if err != nil {
-		// No listed model states the inputs, so the first usable one is asked, and its refusal speaks
+		// Fall back to the first usable model when none declares the required inputs.
 		if model = generation.Default(ctx, cfg, list, usable); model == "" {
 			return "", generation.Model{}, "", err
 		}
@@ -163,26 +160,26 @@ func pick(ctx context.Context, cfg *config.Config, list generation.Listing, sett
 	return model, row, "", nil
 }
 
-// imageRow returns the known facts for the given image model, otherwise for the configured image model.
+// imageRow returns metadata for model or the configured xAI image model.
 func (s *Services) imageRow(ctx context.Context, cfg *config.Config, bearer web.XAI, model string) generation.Model {
 	_, row, _, _ := pick(ctx, cfg, s.imageList(cfg, bearer), xaiconfig.ImageModel, model)
 	return row
 }
 
-// videoRow returns the known facts for the configured video model for a video made from text.
+// videoRow returns metadata for the configured xAI text-to-video model.
 func (s *Services) videoRow(ctx context.Context, cfg *config.Config, bearer web.XAI) generation.Model {
 	_, row, _, _ := pick(ctx, cfg, s.videoList(cfg, bearer), xaiconfig.VideoModel, cfg.GetString(xaiconfig.VideoModel), "text")
 	return row
 }
 
-// Resolutions returns the image resolutions that xAI's listing or refusals state for the image model the settings choose.
+// Resolutions returns available image resolutions for the active xAI image model.
 func (s *Services) Resolutions(cfg *config.Config) []config.Option {
 	ctx, cancel := waiting()
 	defer cancel()
 	return shaping.Options(s.imageRow(ctx, cfg, s.viewed(cfg), cfg.GetString(xaiconfig.ImageModel)).Resolutions)
 }
 
-// ExtensionLimit returns the longest extension in seconds that a refusal stated for the video model, 0 while none has.
+// ExtensionLimit returns the learned maximum video extension duration in seconds, or 0 if unknown.
 func (s *Services) ExtensionLimit(cfg *config.Config) int {
 	ctx, cancel := waiting()
 	defer cancel()
@@ -191,8 +188,7 @@ func (s *Services) ExtensionLimit(cfg *config.Config) int {
 	return int(most)
 }
 
-// videoTakes returns the configured video model's takes from its listing and refusals, and the inputs that some listed model takes. A
-// model with unstated inputs takes text and an image.
+// videoTakes returns supported modalities, options, and notes for the active xAI video model.
 func (s *Services) videoTakes(cfg *config.Config) generation.VideoTakes {
 	ctx, cancel := waiting()
 	defer cancel()
@@ -202,7 +198,7 @@ func (s *Services) videoTakes(cfg *config.Config) generation.VideoTakes {
 	if notice := storageOf(cfg, xaiconfig.VideoKey).notice("video_gen"); notice != "" {
 		lines = append(lines, "storage: "+notice)
 	}
-	// A video from a still goes to the first listed model that takes images, so the service takes every input some listed model takes
+	// Aggregate supported modalities across listed models since pick can route image inputs to another compatible model.
 	rows, _ := generation.Listed(ctx, cfg, s.videoList(cfg, s.viewed(cfg)), false)
 	var modalities []string
 	for _, listed := range append(rows, row) {

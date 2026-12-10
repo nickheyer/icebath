@@ -11,7 +11,7 @@ func registerBackup(registry *backup.Registry) {
 	registry.Register(kept{})
 }
 
-// The copies of the user's own browser profiles the browser tools drive, with their cookies and sign-ins, which no backup carries off
+// Keeps excludes copied user browser profiles (containing cookies and sessions) from backups.
 func (kept) Keeps(*config.Config) []backup.Kept {
 	return []backup.Kept{{Path: "browser-profile", Kind: backup.Never}}
 }

@@ -9,11 +9,11 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// Extra keys a listed row carries, for the API note.
+// Extra metadata keys extracted from NovitaAI model listings.
 const (
-	// ExtraEndpoints is the list of NovitaAI API surfaces that serve the model, such as chat/completions and anthropic.
+	// ExtraEndpoints lists the NovitaAI API endpoints serving the model (e.g., chat/completions, anthropic).
 	ExtraEndpoints = "endpoints"
-	// ExtraFeatures is the list of features NovitaAI names for the model, and ExtraTags its tags.
+	// ExtraFeatures and ExtraTags store the feature flags and tags from the NovitaAI listing.
 	ExtraFeatures = "features"
 	ExtraTags     = "tags"
 )
@@ -22,8 +22,7 @@ func Register(registry *models.Registry) {
 	registry.Register(models.Listing{Provider: novitaconfig.Name, Read: Read})
 }
 
-// Read takes the facts that only NovitaAI's listing states from one listed item: its kind, features, API surfaces and prices, with
-// every context tier for a model billed by tiers.
+// Read extracts model kind, capabilities, API modes, tags, and tiered pricing from a NovitaAI model entry.
 func Read(item map[string]any, facts *provider.Facts) {
 	extra := map[string]any{}
 	switch kind := strings.ToLower(text(item["model_type"])); kind {
@@ -46,7 +45,7 @@ func Read(item map[string]any, facts *provider.Facts) {
 	if endpoints, ok := item["endpoints"].([]any); ok {
 		named := words(endpoints)
 		extra[ExtraEndpoints] = named
-		// Only surfaces under the route's OpenAI compatible address count. The Anthropic compatible surface has its own address.
+		// Exclude Anthropic endpoints since they use a separate base URL rather than this OpenAI-compatible route.
 		for _, endpoint := range named {
 			if api := provider.APIOfEndpoint(endpoint); api != "" && api != provider.ModeAnthropicMessages && !slices.Contains(facts.APIs, api) {
 				facts.APIs = append(facts.APIs, api)
@@ -64,8 +63,7 @@ func Read(item map[string]any, facts *provider.Facts) {
 	}
 }
 
-// listedPrice returns the model's price in USD for a million tokens: the tiers chained by the prompt size each ends at for a model billed
-// by tiers, otherwise its single price. nil when the item does not state a price in either form.
+// listedPrice parses flat or context-tiered USD-per-million-token pricing from item, returning nil if absent.
 func listedPrice(item map[string]any) *provider.Price {
 	if tiered, _ := item["is_tiered_billing"].(bool); tiered {
 		configs, _ := item["tiered_billing_configs"].([]any)
@@ -96,8 +94,7 @@ func listedPrice(item map[string]any) *provider.Price {
 	return priced(pricing)
 }
 
-// priced returns the price from a pricing object with a decimal price for a million tokens in each entry. nil when it states
-// neither an input nor an output price.
+// priced extracts per-million-token rates from a pricing object, returning nil if both input and output rates are missing.
 func priced(pricing map[string]any) *provider.Price {
 	amount := func(key string) string {
 		entry, _ := pricing[key].(map[string]any)
@@ -121,7 +118,7 @@ func text(v any) string {
 	return s
 }
 
-// words returns the non-empty lower case texts in a decoded list.
+// words returns trimmed, lowercase non-empty strings from a decoded JSON array.
 func words(v any) []string {
 	list, _ := v.([]any)
 	var out []string

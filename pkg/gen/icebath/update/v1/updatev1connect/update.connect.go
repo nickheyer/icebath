@@ -130,28 +130,27 @@ var (
 
 // UpdateServiceClient is a client for the icebath.update.v1.UpdateService service.
 type UpdateServiceClient interface {
-	// How the updates of this install stand: the build, how it came here and who updates it, the channel, the last look for a newer
-	// version, the update going on, the last update and what it still owes
+	// Returns current build, installation method, update channel, latest check, active update, and pending follow-ups.
 	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
-	// Looks for a newer version of the channel now
+	// Checks for a newer version on the current channel.
 	Check(context.Context, *v1.CheckRequest) (*v1.CheckResponse, error)
-	// What an update would do now, changing nothing
+	// Previews the actions an update would take without making changes.
 	Plan(context.Context, *v1.PlanRequest) (*v1.PlanResponse, error)
-	// Updates icebath, each step told as it happens, then its receipt. A question when the user must agree first
+	// Applies an update, streaming progress lines, confirmation prompts, and the final receipt.
 	Apply(context.Context, *v1.ApplyRequest) (UpdateServiceApplyClientStream, error)
-	// Keeps the channel this install follows
+	// Updates the configured release channel.
 	Channel(context.Context, *v1.ChannelRequest) (*v1.ChannelResponse, error)
-	// Channels a user may pick: stable, main and those the channel archive lists
+	// Lists available update channels (stable, main, and channels from the archive).
 	Channels(context.Context, *v1.ChannelsRequest) (*v1.ChannelsResponse, error)
-	// Updates of this install kept, newest first
+	// Lists past update receipts, newest first.
 	History(context.Context, *v1.HistoryRequest) (*v1.HistoryResponse, error)
-	// One update whole, by its id or the start of it
+	// Returns a single update receipt by full ID or ID prefix.
 	Receipt(context.Context, *v1.ReceiptRequest) (*v1.ReceiptResponse, error)
-	// What befalls the updates as it happens. With mine, what an update of another process tells this one
+	// Streams real-time update lifecycle events, optionally scoped to cross-process notifications for this process.
 	Watch(context.Context, *v1.WatchRequest) (UpdateServiceWatchClientStream, error)
-	// Settles now what an update left part way or still owes
+	// Executes pending post-update or interrupted follow-up steps.
 	Settle(context.Context, *v1.SettleRequest) (*v1.SettleResponse, error)
-	// Runs words of /update and gives what they answered
+	// Executes a /update slash command and returns its output.
 	Command(context.Context, *v1.CommandRequest) (*v1.CommandResponse, error)
 }
 
@@ -203,28 +202,27 @@ func (s UpdateServiceWatchClientStream) Close() error {
 
 // UpdateServiceHandler is an implementation of the icebath.update.v1.UpdateService service.
 type UpdateServiceHandler interface {
-	// How the updates of this install stand: the build, how it came here and who updates it, the channel, the last look for a newer
-	// version, the update going on, the last update and what it still owes
+	// Returns current build, installation method, update channel, latest check, active update, and pending follow-ups.
 	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
-	// Looks for a newer version of the channel now
+	// Checks for a newer version on the current channel.
 	Check(context.Context, *v1.CheckRequest) (*v1.CheckResponse, error)
-	// What an update would do now, changing nothing
+	// Previews the actions an update would take without making changes.
 	Plan(context.Context, *v1.PlanRequest) (*v1.PlanResponse, error)
-	// Updates icebath, each step told as it happens, then its receipt. A question when the user must agree first
+	// Applies an update, streaming progress lines, confirmation prompts, and the final receipt.
 	Apply(context.Context, *v1.ApplyRequest, UpdateServiceApplyServerStream) error
-	// Keeps the channel this install follows
+	// Updates the configured release channel.
 	Channel(context.Context, *v1.ChannelRequest) (*v1.ChannelResponse, error)
-	// Channels a user may pick: stable, main and those the channel archive lists
+	// Lists available update channels (stable, main, and channels from the archive).
 	Channels(context.Context, *v1.ChannelsRequest) (*v1.ChannelsResponse, error)
-	// Updates of this install kept, newest first
+	// Lists past update receipts, newest first.
 	History(context.Context, *v1.HistoryRequest) (*v1.HistoryResponse, error)
-	// One update whole, by its id or the start of it
+	// Returns a single update receipt by full ID or ID prefix.
 	Receipt(context.Context, *v1.ReceiptRequest) (*v1.ReceiptResponse, error)
-	// What befalls the updates as it happens. With mine, what an update of another process tells this one
+	// Streams real-time update lifecycle events, optionally scoped to cross-process notifications for this process.
 	Watch(context.Context, *v1.WatchRequest, UpdateServiceWatchServerStream) error
-	// Settles now what an update left part way or still owes
+	// Executes pending post-update or interrupted follow-up steps.
 	Settle(context.Context, *v1.SettleRequest) (*v1.SettleResponse, error)
-	// Runs words of /update and gives what they answered
+	// Executes a /update slash command and returns its output.
 	Command(context.Context, *v1.CommandRequest) (*v1.CommandResponse, error)
 }
 

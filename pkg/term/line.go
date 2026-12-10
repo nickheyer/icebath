@@ -1,11 +1,11 @@
-// Terminal emulator interpreting xterm control sequences into a cell grid with scrollback, driving a program on a pty
+// Package term implements a VT/xterm terminal emulator, scrollback grid, and PTY session runner.
 package term
 
 import (
 	uv "github.com/charmbracelet/ultraviolet"
 )
 
-// Shell integration marks a row may carry, set through OSC 133
+// Shell integration marks recorded on a row via OSC 133.
 const (
 	MarkPrompt uint8 = 1 << iota
 	MarkInput
@@ -13,18 +13,18 @@ const (
 	MarkEnd
 )
 
-// Row of cells with whether it continues on the row below and the shell marks it carries
+// Line represents a grid row of cells, wrap state, and shell integration marks.
 type Line struct {
 	Cells   []uv.Cell
 	Wrapped bool
 	Marks   uint8
-	// Exit code of the command that ended on this row when MarkEnd is set
+	// Exit is the command exit status when MarkEnd is set.
 	Exit int
-	// Cells protected from selective erase, nil while none are
+	// guard tracks cells protected from selective erase, allocated lazily.
 	guard []bool
 }
 
-// Marks or clears the protection of column x
+// setGuard marks or clears selective-erase protection on column x.
 func (l *Line) setGuard(x int, on bool) {
 	if l.guard == nil {
 		if !on {
@@ -37,12 +37,12 @@ func (l *Line) setGuard(x int, on bool) {
 	}
 }
 
-// Reports whether column x is protected from selective erase
+// guarded reports whether column x is protected from selective erase.
 func (l *Line) guarded(x int) bool {
 	return l.guard != nil && x >= 0 && x < len(l.guard) && l.guard[x]
 }
 
-// Row of w blank cells
+// newLine allocates a blank row of w empty cells.
 func newLine(w int) Line {
 	cells := make([]uv.Cell, w)
 	for i := range cells {
@@ -51,7 +51,7 @@ func newLine(w int) Line {
 	return Line{Cells: cells}
 }
 
-// Row with its cells copied
+// clone returns a deep copy of the row.
 func (l Line) clone() Line {
 	out := l
 	out.Cells = append([]uv.Cell(nil), l.Cells...)
@@ -61,7 +61,7 @@ func (l Line) clone() Line {
 	return out
 }
 
-// Blank cell painted with the background of the pen, as erasing leaves it
+// blank returns an empty cell inheriting the background color of pen.
 func blank(pen uv.Style) uv.Cell {
 	c := uv.EmptyCell
 	if pen.Bg != nil {
@@ -70,12 +70,12 @@ func blank(pen uv.Style) uv.Cell {
 	return c
 }
 
-// Reports whether the cell holds a space with no style or link
+// plain reports whether cell c is an unstyled space with no hyperlink.
 func plain(c *uv.Cell) bool {
 	return c.Width == 1 && c.Content == " " && c.Style.IsZero() && c.Link.IsZero()
 }
 
-// Column after the last cell that is not a plain blank, zero for an empty row
+// used returns the column index after the last non-plain-blank cell, or 0 if empty.
 func (l Line) used() int {
 	n := len(l.Cells)
 	for n > 0 {
@@ -88,7 +88,7 @@ func (l Line) used() int {
 	return n
 }
 
-// Fills columns from through to inclusive with the cell, splitting wide characters cut by the span
+// fill fills columns [from, to] with c and clears selective-erase guards.
 func (l Line) fill(from, to int, c uv.Cell) {
 	from, to = max(from, 0), min(to, len(l.Cells)-1)
 	for x := from; x <= to; x++ {
@@ -99,12 +99,12 @@ func (l Line) fill(from, to int, c uv.Cell) {
 	}
 }
 
-// Sets the cell at x, blanking the halves of any wide character it cuts through
+// set writes c at column x, clearing broken halves of any split wide character.
 func (l Line) set(x int, c uv.Cell) {
 	uv.Line(l.Cells).Set(x, &c)
 }
 
-// Moves cells from the span starting at from to the span starting at to, both n long, inside the row
+// move copies n cells and their guards from from to to within the row.
 func (l Line) move(to, from, n int) {
 	copy(l.Cells[to:to+n], l.Cells[from:from+n])
 	if l.guard != nil {

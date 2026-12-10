@@ -47,20 +47,20 @@ func Register(registries *plugins.Registries) {
 	)
 	agent.Hears(registries.Gateway)
 	agent.Attended(registries.Windows)
-	// A sudo password that a session's command needs is asked only from the window with that session
+	// Prompt only the originating window when a session command requests a sudo password.
 	registries.Terminal.Host().Holding(agent.HeldBy)
-	// A profile's sessions are not started while an action moves or removes the profile's folder
+	// Prevent starting sessions while the profile directory is being moved or deleted.
 	agent.Halting(registries.Profile.Halted)
-	// A worktree an active goal works in stays until the goal stops
+	// Preserve git worktrees used by active goals until the goal completes.
 	registries.Worktrees.Register(agent.GoalTrees())
 	registerHooks(registries.Hooks)
 	agent.Counts(registries.Tokenizers.Host())
 	agent.Refers(registries.References.Host())
-	// A request without a language is answered in the language the session's settings choose
+	// Fall back to the session's configured language when a request omits one.
 	agent.Speaking(registries.Languages.Host().For)
-	// The agent tells post-turn hooks the review cadence the memory plugin keeps
+	// Supply memory plugin review cadence to post-turn hooks.
 	agent.Remembers(registries.Memory)
-	// The transcripts show the notes a model writes between steps apart from its reasoning as the agent's setting says
+	// Control whether session transcripts display intermediate model commentary separately from reasoning.
 	registerSessions(registries.Sessions)
 	references.Register(registries.References, registries.Tools, registries.Gateway, registries.Web, registries.Terminal.Host())
 	hints := tools.Register(registries.Tools, registries.Sessions)
@@ -83,7 +83,7 @@ func Register(registries *plugins.Registries) {
 	registerAcp(registries.ACP, agent)
 	extensions.Register(registries.Extensions, agent)
 	asked := launch.Register(registries.Launch)
-	// Keeps the launch's flags for the screens a terminal app registers later
+	// Store launch flags for terminal app screens registered later.
 	registries.Made.Keep(asked)
 	cli.Register(registries.CLI, registries.Launch, asked)
 }

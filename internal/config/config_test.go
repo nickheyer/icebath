@@ -15,7 +15,7 @@ import (
 func setup(t *testing.T) (*config.Config, string) {
 	t.Helper()
 	dir := t.TempDir()
-	// The administrator's folder is one of the test's own, empty until a test fills it, and no package manager keeps the settings
+	// Point managed dir to an isolated empty temp directory with no package-manager lock.
 	t.Setenv(config.ManagedDirEnv, filepath.Join(dir, "managed"))
 	t.Setenv(config.ManagedSystemEnv, "")
 	cfg := config.New(dir)
@@ -59,40 +59,40 @@ func TestScopes(t *testing.T) {
 	shared, _ := os.ReadFile(filepath.Join(dir, "config.yaml"))
 	own, _ := os.ReadFile(filepath.Join(dir, "profiles", "default", "config.yaml"))
 	if !strings.Contains(string(shared), "style: light") || strings.Contains(string(shared), "max_turns") {
-		t.Fatalf("shared file holds %q", shared)
+		t.Fatalf("unexpected shared config:\n%s", shared)
 	}
 	if !strings.Contains(string(own), "max_turns: 5") || strings.Contains(string(own), "style") {
-		t.Fatalf("profile file holds %q", own)
+		t.Fatalf("unexpected profile config:\n%s", own)
 	}
 	if err := cfg.Use("work"); err != nil {
 		t.Fatal(err)
 	}
 	if got := cfg.GetInt("agent.max_turns"); got != 0 {
-		t.Fatalf("another profile sees max_turns %d", got)
+		t.Fatalf("work profile max_turns = %d, want 0", got)
 	}
 	if got := cfg.GetString("theme.style"); got != "light" {
-		t.Fatalf("another profile sees style %q", got)
+		t.Fatalf("work profile theme.style = %q, want light", got)
 	}
 }
 
 func TestEnvironmentDefaultsAndRemoval(t *testing.T) {
 	cfg, _ := setup(t)
 	if got := cfg.GetString("agent.approvals.mode"); got != "manual" {
-		t.Fatalf("default is %q", got)
+		t.Fatalf("default mode = %q, want manual", got)
 	}
 	if err := cfg.Set("agent.model", "a"); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("ICEBATH_TEST_MODEL", "b")
 	if got := cfg.GetString("agent.model"); got != "b" {
-		t.Fatalf("environment gives %q", got)
+		t.Fatalf("env override model = %q, want b", got)
 	}
 	view := cfg.View("agent")
 	if err := view.Remove(); err != nil {
 		t.Fatal(err)
 	}
 	if view.Exists() {
-		t.Fatal("agent is still kept after its removal")
+		t.Fatal("agent view still exists after removal")
 	}
 }
 
@@ -110,7 +110,7 @@ func TestKeysFollowTheTree(t *testing.T) {
 			cfg, _ := setup(t)
 			defer func() {
 				if recover() == nil {
-					t.Fatal("registered without a panic")
+					t.Fatal("expected Register to panic")
 				}
 			}()
 			cfg.Register(config.Sections{section})
@@ -120,7 +120,7 @@ func TestKeysFollowTheTree(t *testing.T) {
 
 type moving struct{}
 
-// One section for each table under items, made from what is stored only
+// moving generates one dynamic subsection per stored entry under items.
 func (moving) Sections(values *config.Config) []config.Section {
 	var sections []config.Section
 	for _, name := range values.View("items").Names() {
@@ -136,20 +136,20 @@ func TestSectionsThatComeAndGo(t *testing.T) {
 	cfg.Register(config.Sections{{Key: "items", Title: "Items"}})
 	cfg.Register(moving{})
 	if _, _, ok := cfg.Setting("items.one.size"); ok {
-		t.Fatal("setting of an item that isn't there")
+		t.Fatal("unexpected setting for absent item")
 	}
 	if err := cfg.View("items").View("one").Set("name", "One"); err != nil {
 		t.Fatal(err)
 	}
 	if got := cfg.GetInt("items.one.size"); got != 3 {
-		t.Fatalf("default of an item is %d", got)
+		t.Fatalf("dynamic setting default = %d, want 3", got)
 	}
 	if _, ok := cfg.Section("items.one"); !ok {
-		t.Fatal("no section for the item")
+		t.Fatal("missing dynamic section for items.one")
 	}
 }
 
-// Counts how often its sections are made, and keeps the settings it was last handed to make them from
+// counted records how many times Sections is invoked and captures the Config passed in.
 type counted struct {
 	made   *int
 	handed **config.Config
@@ -161,7 +161,7 @@ func (c counted) Sections(values *config.Config) []config.Section {
 	return moving{}.Sections(values)
 }
 
-// One reading of many keys makes the sections that come and go once, and reads through them what reading each key again reads
+// Verifies that Reading() builds dynamic sections once and serves cached results consistently.
 func TestReadingMakesSectionsOnce(t *testing.T) {
 	cfg, dir := setup(t)
 	cfg.Register(config.Sections{{Key: "items", Title: "Items"}})
@@ -181,76 +181,76 @@ func TestReadingMakesSectionsOnce(t *testing.T) {
 	for _, name := range []string{"one", "two", "three"} {
 		key := "items." + name + ".size"
 		if got := reading.GetInt(key); got != 7 {
-			t.Fatalf("%s reads %d through the reading", key, got)
+			t.Fatalf("reading %s = %d, want 7", key, got)
 		}
 		if locked := reading.Lock(key); locked != nil {
-			t.Fatalf("%s is locked through the reading: %v", key, locked)
+			t.Fatalf("reading %s locked: %v", key, locked)
 		}
 		if _, setting, ok := reading.Setting(key); !ok || setting.Key != key {
-			t.Fatalf("%s is not found through the reading", key)
+			t.Fatalf("reading missed setting %s", key)
 		}
 	}
 	if made != 1 {
-		t.Fatalf("the sections were made %d times for one reading", made)
+		t.Fatalf("dynamic sections built %d times for one Reading()", made)
 	}
-	// A lookup of the fixed sections alone finds none of those made for the reading
+	// Fixed checks ignore dynamic sections even inside a Reading().
 	if reading.Fixed("items.one.size") {
-		t.Fatal("a setting of a section that comes and goes counts as fixed through the reading")
+		t.Fatal("dynamic setting reported as fixed")
 	}
 	if !reading.Fixed("agent.model") {
-		t.Fatal("a fixed setting is not found through the reading")
+		t.Fatal("fixed setting not found through Reading()")
 	}
-	// A key typed in another case is found through the reading as the settings find it
+	// Case-insensitive keys resolve through Reading().
 	if got := reading.GetInt("ITEMS.Two.SIZE"); got != 7 {
-		t.Fatalf("a key typed in another case reads %d through the reading", got)
+		t.Fatalf("case-insensitive reading = %d, want 7", got)
 	}
-	// The settings handed to make the sections find keys in those sections once they are made, and so does a reading of them
+	// The Config passed to dynamic registrants sees dynamic sections once built.
 	if got := handed.GetInt("items.three.size"); got != 7 {
-		t.Fatalf("the settings handed to make the sections read %d", got)
+		t.Fatalf("passed config read %d, want 7", got)
 	}
 	if got := handed.Reading().GetInt("items.one.size"); got != 7 {
-		t.Fatalf("a reading of the settings handed to make the sections reads %d", got)
+		t.Fatalf("passed Reading() = %d, want 7", got)
 	}
-	// A reading of the reading reads in the sections the reading made while nothing was written through it
+	// Nested Reading() on an unmodified Reading() reuses the existing dynamic sections.
 	if got := reading.Reading().GetInt("items.two.size"); got != 7 {
-		t.Fatalf("a reading of the reading reads %d", got)
+		t.Fatalf("nested reading = %d, want 7", got)
 	}
-	// The sections of the reading are those made for it, in the order the settings list theirs
+	// Reading.Sections matches cfg.Sections in registration order.
 	var keys []string
 	for _, section := range reading.Sections() {
 		keys = append(keys, section.Key)
 	}
 	if made != 1 {
-		t.Fatalf("the sections were made %d times for one reading, a reading of it and the settings it handed out", made)
+		t.Fatalf("dynamic sections built %d times across Reading() calls", made)
 	}
 	var want []string
 	for _, section := range cfg.Sections() {
 		want = append(want, section.Key)
 	}
 	if !slices.Equal(keys, want) {
-		t.Fatalf("the reading has the sections %v, the settings %v", keys, want)
+		t.Fatalf("reading sections = %v, want %v", keys, want)
 	}
-	// A reading of settings handed to make the sections of no reading makes them the first time one of its reads needs them, once for all
+	// A fresh Reading() on the passed config initializes dynamic sections once lazily.
 	made = 0
 	making := handed.Reading()
 	if making.GetInt("items.one.size") != 7 || making.GetInt("items.two.size") != 7 || made != 1 {
-		t.Fatalf("a reading of the settings handed to make sections made them %d times for two reads", made)
+		t.Fatalf("handed.Reading() built dynamic sections %d times", made)
 	}
-	// A part of a table read through the reading is a copy of its own, which changes nothing the reading reads after it
+	// Maps returned from Reading() are isolated deep copies.
 	server, _ := reading.Get("net.servers.one").(map[string]any)
 	if server["command"] != "run" {
-		t.Fatalf("the server reads %v through the reading", server)
+		t.Fatalf("reading server = %v", server)
 	}
 	server["command"] = "changed"
 	if got := reading.Get("net.servers.one.command"); got != "run" {
-		t.Fatalf("the command of the server reads %v through the reading once a copy of the server changed", got)
+		t.Fatalf("reading cache mutated via map: got %v", got)
 	}
-	// What changes behind the reading, a file or the administrator's pins, is read through it as it stood when the reading began
+	// Reading() stays isolated from external config and managed-pin writes until a write happens on reading itself.
 	if err := cfg.Set("items.one.size", 9); err != nil {
 		t.Fatal(err)
 	}
 	if got := reading.GetInt("items.one.size"); got != 7 {
-		t.Fatalf("the reading reads %d of a change made behind it", got)
+		t.Fatalf("reading saw external write: %d", got)
 	}
 	managed := filepath.Join(dir, "managed")
 	if err := os.MkdirAll(managed, 0o700); err != nil {
@@ -260,37 +260,37 @@ func TestReadingMakesSectionsOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	if reading.GetInt("agent.max_turns") != 0 || reading.Lock("agent.max_turns") != nil {
-		t.Fatal("the reading reads a pin made after it began")
+		t.Fatal("reading observed managed pin written after snapshot")
 	}
 	if cfg.GetInt("agent.max_turns") != 9 || cfg.GetInt("items.one.size") != 9 {
-		t.Fatal("the settings do not read what changed")
+		t.Fatal("root config missed updated values")
 	}
-	// A write through the reading is decided by the settings as they are, and a read after it reads them again
+	// Writes through reading enforce current locks/pins and invalidate reading's snapshot for subsequent reads.
 	if reading.Set("agent.max_turns", 3) == nil {
-		t.Fatal("a write through the reading went past a pin made after the reading began")
+		t.Fatal("reading write bypassed newly written managed pin")
 	}
 	if got := reading.GetInt("agent.max_turns"); got != 9 {
-		t.Fatalf("after a write through the reading the pinned key reads %d", got)
+		t.Fatalf("after failed write, max_turns = %d, want 9", got)
 	}
 	if err := reading.Set("items.two.size", 8); err != nil {
 		t.Fatal(err)
 	}
 	if reading.GetInt("items.two.size") != 8 || reading.GetInt("items.one.size") != 9 {
-		t.Fatal("a read after a write through the reading does not read the settings again")
+		t.Fatal("reads after write through reading missed updated snapshot")
 	}
-	// A reading of a reading something was written through makes its sections again, as does the listing of its sections
+	// Both nested Reading() and Sections() rebuild dynamic sections after a write on reading.
 	before := made
 	if got := reading.Reading().GetInt("items.two.size"); got != 8 || made != before+1 {
-		t.Fatalf("a reading of a reading written through reads %d, the sections made %d times for it", got, made-before)
+		t.Fatalf("reading.Reading() after write got=%d builds=%d", got, made-before)
 	}
 	before = made
 	reading.Sections()
 	if made != before+1 {
-		t.Fatalf("the sections of a reading written through were made %d times for their listing", made-before)
+		t.Fatalf("reading.Sections() after write builds=%d, want 1", made-before)
 	}
-	// A read after a variable is saved through the reading reads the variable
+	// Saving an environment variable through reading invalidates cached env values.
 	if got := reading.GetString("agent.model"); got != "" {
-		t.Fatalf("the model reads %q through the reading", got)
+		t.Fatalf("initial model = %q", got)
 	}
 	if err := reading.SaveEnv("ICEBATH_TEST_MODEL", "saved"); err != nil {
 		t.Fatal(err)
@@ -298,12 +298,11 @@ func TestReadingMakesSectionsOnce(t *testing.T) {
 	_, model, _ := reading.Setting("agent.model")
 	if source, variable := reading.Source(model); reading.GetString("agent.model") != "saved" || source != config.FromEnvironment ||
 		variable != "ICEBATH_TEST_MODEL" {
-		t.Fatalf("after the variable is saved through the reading the model reads %q from %v %s", reading.GetString("agent.model"), source,
-			variable)
+		t.Fatalf("after SaveEnv: model=%q source=%v var=%s", reading.GetString("agent.model"), source, variable)
 	}
 }
 
-// One section for each table under things, with a section of its accounts and one for each account, as the providers have
+// things generates nested dynamic subsections for things -> accounts, mirroring provider registration.
 type things struct{}
 
 func (things) Sections(values *config.Config) []config.Section {
@@ -341,7 +340,7 @@ func TestThingsWrittenWhole(t *testing.T) {
 	thing := cfg.View("things").View("acme").Within()
 	kept, _ := thing.Stored("").(map[string]any)
 	if kept["kind"] != "acme" {
-		t.Fatalf("the thing holds %v", kept)
+		t.Fatalf("stored thing = %v", kept)
 	}
 	kept["accounts"] = map[string]any{"work": map[string]any{"api_key": "work-key"}}
 	kept["account"] = "work"
@@ -350,13 +349,13 @@ func TestThingsWrittenWhole(t *testing.T) {
 	}
 	file, _ := os.ReadFile(filepath.Join(dir, "profiles", "default", "config.yaml"))
 	if names := thing.View("accounts").Names(); len(names) != 1 || names[0] != "work" {
-		t.Fatalf("accounts are %v, the file holds:\n%s", names, file)
+		t.Fatalf("accounts = %v, file:\n%s", names, file)
 	}
 	if got := cfg.GetString("things.acme.accounts.work.api_key"); got != "work-key" {
-		t.Fatalf("the key of the account is %q, the file holds:\n%s", got, file)
+		t.Fatalf("account api_key = %q, file:\n%s", got, file)
 	}
 	if got := cfg.GetString("things.acme.account"); got != "work" {
-		t.Fatalf("the account in use is %q, the file holds:\n%s", got, file)
+		t.Fatalf("selected account = %q, file:\n%s", got, file)
 	}
 }
 
@@ -375,26 +374,26 @@ func TestProfilesAtOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := cfg.GetInt("agent.max_turns"); got != 0 {
-		t.Fatalf("the profile in use sees %d", got)
+		t.Fatalf("active profile max_turns = %d", got)
 	}
 	if got := work.GetInt("agent.max_turns"); got != 7 {
-		t.Fatalf("work sees %d", got)
+		t.Fatalf("work profile max_turns = %d", got)
 	}
 	if _, ok := cfg.Section("items.two"); ok {
-		t.Fatal("the profile in use has the item of work")
+		t.Fatal("active profile saw dynamic section from work profile")
 	}
 	if got := work.GetInt("items.two.size"); got != 3 {
-		t.Fatalf("the item of work has size %d", got)
+		t.Fatalf("work items.two.size = %d", got)
 	}
 	if err := cfg.Use("work"); err != nil {
 		t.Fatal(err)
 	}
 	if got := cfg.GetInt("agent.max_turns"); got != 7 || cfg.In("default").GetInt("agent.max_turns") != 0 {
-		t.Fatal("switching the profile in use mixed up the profiles")
+		t.Fatal("profile values mixed up after switching profile")
 	}
 }
 
-// Text of the profile's settings file
+// own returns the raw YAML text of the default profile's config.yaml.
 func own(t *testing.T, dir string) string {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join(dir, "profiles", "default", "config.yaml"))
@@ -404,7 +403,7 @@ func own(t *testing.T, dir string) string {
 	return string(data)
 }
 
-// Writes the profile's settings file by hand
+// handWrite writes raw YAML to the default profile's config.yaml.
 func handWrite(t *testing.T, dir, text string) {
 	t.Helper()
 	path := filepath.Join(dir, "profiles", "default", "config.yaml")
@@ -423,20 +422,20 @@ func TestNamesKeepTheirCase(t *testing.T) {
 	}
 	headers, _ := cfg.Get("net.headers").(map[string]any)
 	if headers["X-Test"] != "a" || !strings.Contains(own(t, dir), "X-Test: a") {
-		t.Fatalf("headers read %v, the file holds:\n%s", headers, own(t, dir))
+		t.Fatalf("headers = %v, file:\n%s", headers, own(t, dir))
 	}
-	// A header is found in any case, and a header written in another case is the same header
+	// Headers match case-insensitively and updates recase the stored header key.
 	if got := cfg.Get("net.headers.x-test"); got != "a" {
-		t.Fatalf("x-test reads %v", got)
+		t.Fatalf("x-test = %v", got)
 	}
 	if err := cfg.Set("net.headers.x-test", "b"); err != nil {
 		t.Fatal(err)
 	}
 	headers, _ = cfg.Get("net.headers").(map[string]any)
 	if len(headers) != 1 || headers["x-test"] != "b" || strings.Contains(own(t, dir), "X-Test") {
-		t.Fatalf("one header written in two cases reads %v, the file holds:\n%s", headers, own(t, dir))
+		t.Fatalf("headers after recase = %v, file:\n%s", headers, own(t, dir))
 	}
-	// Variables are told apart by case
+	// Environment variable keys are case-sensitive.
 	for name, value := range map[string]string{"http_proxy": "lower", "HTTP_PROXY": "upper", "GOFLAGS": "-mod=mod"} {
 		if err := cfg.Set("net.env."+name, value); err != nil {
 			t.Fatal(err)
@@ -444,17 +443,17 @@ func TestNamesKeepTheirCase(t *testing.T) {
 	}
 	env, _ := cfg.Get("net.env").(map[string]any)
 	if len(env) != 3 || env["http_proxy"] != "lower" || env["HTTP_PROXY"] != "upper" || env["GOFLAGS"] != "-mod=mod" {
-		t.Fatalf("variables read %v", env)
+		t.Fatalf("env = %v", env)
 	}
 	if cfg.Get("net.env.goflags") != nil || cfg.Get("net.env.http_proxy") != "lower" {
-		t.Fatal("a variable answered to a name in another case")
+		t.Fatal("env lookup matched wrong case")
 	}
 	for _, line := range []string{"http_proxy: lower", "HTTP_PROXY: upper", "GOFLAGS: -mod=mod"} {
 		if !strings.Contains(own(t, dir), line) {
-			t.Fatalf("the file lacks %q:\n%s", line, own(t, dir))
+			t.Fatalf("file missing %q:\n%s", line, own(t, dir))
 		}
 	}
-	// A group of values comes back name for name
+	// Undeclared free-form maps preserve exact key casing.
 	options := map[string]any{"usePlaceholders": true, "inlayHints": map[string]any{"parameterNames": "all"}}
 	if err := cfg.Set("net.options", options); err != nil {
 		t.Fatal(err)
@@ -462,9 +461,9 @@ func TestNamesKeepTheirCase(t *testing.T) {
 	got, _ := cfg.Get("net.options").(map[string]any)
 	hints, _ := got["inlayHints"].(map[string]any)
 	if got["usePlaceholders"] != true || hints["parameterNames"] != "all" || !strings.Contains(own(t, dir), "usePlaceholders: true") {
-		t.Fatalf("options read %v, the file holds:\n%s", got, own(t, dir))
+		t.Fatalf("options = %v, file:\n%s", got, own(t, dir))
 	}
-	// The declared fields of an entry answer in any case, its name and the names of a table inside it only exactly
+	// Declared entry fields match case-insensitively while entry names and nested env keys require exact case.
 	if err := cfg.Set("net.servers.MyServer.COMMAND", "run"); err != nil {
 		t.Fatal(err)
 	}
@@ -474,10 +473,10 @@ func TestNamesKeepTheirCase(t *testing.T) {
 	servers, _ := cfg.Get("net.servers").(map[string]any)
 	server, _ := servers["MyServer"].(map[string]any)
 	if server["command"] != "run" || cfg.Get("net.servers.myserver.command") != nil || cfg.Get("net.servers.MyServer.env.camelcase") != nil {
-		t.Fatalf("servers read %v", servers)
+		t.Fatalf("servers = %v", servers)
 	}
 	if key := cfg.Key("NET.Servers.MyServer.Command"); key != "net.servers.MyServer.command" {
-		t.Fatalf("the key is spelled %q", key)
+		t.Fatalf("canonical key = %q", key)
 	}
 }
 
@@ -485,17 +484,17 @@ func TestDeclaredKeysInAnyCase(t *testing.T) {
 	cfg, dir := setup(t)
 	handWrite(t, dir, "# My settings\nAgent:\n  # How long it runs\n  Max_Turns: 5\n  Mine:\n    CamelName: 1\nNet:\n  Headers:\n    X-Mine: v\n")
 	if got := cfg.GetInt("agent.max_turns"); got != 5 {
-		t.Fatalf("a key written in another case reads %d", got)
+		t.Fatalf("agent.max_turns = %d", got)
 	}
 	if got := cfg.GetInt("AGENT.Max_Turns"); got != 5 {
-		t.Fatalf("a key typed in another case reads %d", got)
+		t.Fatalf("AGENT.Max_Turns = %d", got)
 	}
 	if got := cfg.Get("net.headers.X-Mine"); got != "v" {
-		t.Fatalf("a header under keys written in another case reads %v", got)
+		t.Fatalf("net.headers.X-Mine = %v", got)
 	}
 	agent, _ := cfg.Stored("agent").(map[string]any)
 	if agent["max_turns"] != 5 {
-		t.Fatalf("the section reads %v", agent)
+		t.Fatalf("stored agent = %v", agent)
 	}
 	if err := cfg.Set("agent.model", "m"); err != nil {
 		t.Fatal(err)
@@ -504,16 +503,16 @@ func TestDeclaredKeysInAnyCase(t *testing.T) {
 	for _, line := range []string{"# My settings", "# How long it runs", "agent:", "max_turns: 5", "model: m", "Mine:", "CamelName: 1", "net:",
 		"headers:", "X-Mine: v"} {
 		if !strings.Contains(text, line) {
-			t.Fatalf("the file lacks %q:\n%s", line, text)
+			t.Fatalf("file missing %q:\n%s", line, text)
 		}
 	}
 	for _, gone := range []string{"Agent:", "Max_Turns", "Net:", "Headers:"} {
 		if strings.Contains(text, gone) {
-			t.Fatalf("the file still spells %q so:\n%s", gone, text)
+			t.Fatalf("file retained non-canonical key %q:\n%s", gone, text)
 		}
 	}
 	if strings.Index(text, "max_turns") > strings.Index(text, "model") {
-		t.Fatalf("the order of the file changed:\n%s", text)
+		t.Fatalf("key order changed:\n%s", text)
 	}
 }
 
@@ -521,7 +520,7 @@ func TestSpellingsMergeIntoOne(t *testing.T) {
 	cfg, dir := setup(t)
 	handWrite(t, dir, "Agent:\n  max_turns: 1\nagent:\n  max_turns: 2\n  model: kept\n")
 	if got := cfg.GetInt("agent.max_turns"); got != 2 {
-		t.Fatalf("the key spelled as declared should win, it reads %d", got)
+		t.Fatalf("canonical section key did not win: got %d", got)
 	}
 	if err := cfg.Set("agent.approvals.mode", "auto"); err != nil {
 		t.Fatal(err)
@@ -529,7 +528,7 @@ func TestSpellingsMergeIntoOne(t *testing.T) {
 	text := own(t, dir)
 	if strings.Count(text, "agent:") != 1 || strings.Contains(text, "Agent:") || !strings.Contains(text, "max_turns: 2") ||
 		!strings.Contains(text, "model: kept") || !strings.Contains(text, "mode: auto") {
-		t.Fatalf("the file holds:\n%s", text)
+		t.Fatalf("unexpected merged file:\n%s", text)
 	}
 }
 
@@ -541,7 +540,7 @@ func TestCommentsOnlyFileKept(t *testing.T) {
 	}
 	text := own(t, dir)
 	if !strings.Contains(text, "# every setting at its default") || !strings.Contains(text, "max_turns: 3") || cfg.GetInt("agent.max_turns") != 3 {
-		t.Fatalf("the file holds:\n%s", text)
+		t.Fatalf("unexpected file:\n%s", text)
 	}
 }
 
@@ -556,20 +555,20 @@ func TestAdministratorPins(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := cfg.GetInt("agent.max_turns"); got != 9 {
-		t.Fatalf("the pin reads %d", got)
+		t.Fatalf("pinned max_turns = %d", got)
 	}
 	if cfg.Lock("agent.max_turns") == nil || cfg.Set("agent.max_turns", 3) == nil {
-		t.Fatal("a pinned key is not locked")
+		t.Fatal("pinned key was not locked")
 	}
 	if cfg.Lock("net.env.HTTP_PROXY") == nil || cfg.Lock("net.env.http_proxy") != nil {
-		t.Fatal("a pinned variable locks another of the same letters, or not itself")
+		t.Fatal("pinned env key lock check failed")
 	}
 	if err := cfg.Set("net.env.http_proxy", "mine"); err != nil {
 		t.Fatal(err)
 	}
-	// A header is the pinned one in any case
+	// Headers lock case-insensitively.
 	if cfg.Set("net.headers.x-pinned", "mine") == nil {
-		t.Fatal("a pinned header written in another case is not locked")
+		t.Fatal("pinned header was not locked case-insensitively")
 	}
 	if err := cfg.Set("net.headers.X-Other", "mine"); err != nil {
 		t.Fatal(err)
@@ -577,10 +576,10 @@ func TestAdministratorPins(t *testing.T) {
 	env, _ := cfg.Get("net.env").(map[string]any)
 	headers, _ := cfg.Get("net.headers").(map[string]any)
 	if env["HTTP_PROXY"] != "pinned" || env["http_proxy"] != "mine" || len(headers) != 2 || headers["X-Pinned"] != "p" || headers["X-Other"] != "mine" {
-		t.Fatalf("variables read %v and headers %v", env, headers)
+		t.Fatalf("env=%v headers=%v", env, headers)
 	}
 	if keys := cfg.ManagedKeys(); !slices.Equal(keys, []string{"agent.max_turns", "net.env.HTTP_PROXY", "net.headers.X-Pinned"}) {
-		t.Fatalf("the pinned keys read %v", keys)
+		t.Fatalf("ManagedKeys = %v", keys)
 	}
 }
 
@@ -588,14 +587,14 @@ func TestNamesThatCantBeKeys(t *testing.T) {
 	cfg, _ := setup(t)
 	for _, name := range []string{"", " ", "a.b"} {
 		if config.KeyName(name) == nil {
-			t.Fatalf("%q is taken as a name", name)
+			t.Fatalf("expected KeyName to reject %q", name)
 		}
 	}
 	if config.KeyName("X-Test") != nil {
-		t.Fatal("X-Test is refused")
+		t.Fatal("KeyName rejected valid key X-Test")
 	}
 	if cfg.Set("net.headers.", "x") == nil || cfg.Set("net..headers", "x") == nil {
-		t.Fatal("a key with an empty part is written")
+		t.Fatal("expected error for key with empty segment")
 	}
 }
 
@@ -613,7 +612,7 @@ func TestGuardsGetTheKeyAsWritten(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !slices.Equal(handed, []string{"net.env.http_Proxy", "net.env.GOFLAGS"}) {
-		t.Fatalf("the guard was handed %v", handed)
+		t.Fatalf("guard received %v", handed)
 	}
 }
 
@@ -623,23 +622,23 @@ func TestThingsAnswerInAnyCase(t *testing.T) {
 	cfg.Register(things{})
 	handWrite(t, dir, "things:\n  acme:\n    Kind: rocket\n    Headers:\n      X-Mine: v\n")
 	if got := cfg.GetString("things.ACME.kind"); got != "rocket" {
-		t.Fatalf("a thing typed in another case reads %q", got)
+		t.Fatalf("case-insensitive dynamic section lookup = %q", got)
 	}
 	thing, _ := cfg.Stored("things.acme").(map[string]any)
 	if thing["kind"] != "rocket" {
-		t.Fatalf("the thing reads %v", thing)
+		t.Fatalf("stored thing = %v", thing)
 	}
 	if got := cfg.Get("things.acme.headers.x-mine"); got != "v" {
-		t.Fatalf("a header of the thing reads %v", got)
+		t.Fatalf("dynamic entry header = %v", got)
 	}
 	if err := cfg.Set("things.acme.account", "work"); err != nil {
 		t.Fatal(err)
 	}
 	text := own(t, dir)
 	if !strings.Contains(text, "kind: rocket") || !strings.Contains(text, "headers:") || !strings.Contains(text, "X-Mine: v") {
-		t.Fatalf("the file holds:\n%s", text)
+		t.Fatalf("unexpected file:\n%s", text)
 	}
-	// A write made within a thing makes nothing once the thing is gone
+	// Writes scoped with Within are skipped after the enclosing table entry is removed.
 	within := cfg.View("things").View("acme").Within()
 	if err := cfg.View("things").View("acme").Remove(); err != nil {
 		t.Fatal(err)
@@ -648,7 +647,7 @@ func TestThingsAnswerInAnyCase(t *testing.T) {
 		t.Fatal(err)
 	}
 	if cfg.View("things").View("acme").Exists() {
-		t.Fatalf("a write within the removed thing made it again:\n%s", own(t, dir))
+		t.Fatalf("Within write recreated removed entry:\n%s", own(t, dir))
 	}
 }
 
@@ -656,26 +655,26 @@ func TestOrderAsWritten(t *testing.T) {
 	cfg, dir := setup(t)
 	handWrite(t, dir, "net:\n  servers:\n    zeta:\n      command: z\n    Alpha:\n      command: a\n    mid:\n      command: m\n")
 	if got := cfg.Order("net.servers"); !slices.Equal(got, []string{"zeta", "Alpha", "mid"}) {
-		t.Fatalf("the servers are in the order %v", got)
+		t.Fatalf("initial order = %v", got)
 	}
 	if err := cfg.Set("net.servers.beta.command", "b"); err != nil {
 		t.Fatal(err)
 	}
 	if got := cfg.Order("NET.Servers"); !slices.Equal(got, []string{"zeta", "Alpha", "mid", "beta"}) {
-		t.Fatalf("after a write the servers are in the order %v, the file holds:\n%s", got, own(t, dir))
+		t.Fatalf("order after write = %v, file:\n%s", got, own(t, dir))
 	}
 }
 
 func TestMergedNamesKept(t *testing.T) {
 	cfg, dir := setup(t)
-	// The value of first spells the name of the key after it
+	// Ensure value of first key is not confused with the following key name.
 	handWrite(t, dir, "net:\n  base: &base\n    first: second\n    second: kept\n  options:\n    <<: *base\n")
 	if err := cfg.Set("net.options.extra", "x"); err != nil {
 		t.Fatal(err)
 	}
 	options, _ := cfg.Get("net.options").(map[string]any)
 	if options["first"] != "second" || options["second"] != "kept" || options["extra"] != "x" {
-		t.Fatalf("the options are %v, the file holds:\n%s", options, own(t, dir))
+		t.Fatalf("options = %v, file:\n%s", options, own(t, dir))
 	}
 }
 
@@ -702,11 +701,11 @@ func TestAliasesOutliveTheirAnchors(t *testing.T) {
 				t.Fatal(err)
 			}
 			if err := cfg.Writable(tc.key); err != nil {
-				t.Fatalf("the file no longer reads: %v\n%s", err, own(t, dir))
+				t.Fatalf("file became invalid: %v\n%s", err, own(t, dir))
 			}
 			for key, want := range tc.reads {
 				if got := cfg.Get(key); got != want {
-					t.Fatalf("%s reads %v, not %v, the file holds:\n%s", key, got, want, own(t, dir))
+					t.Fatalf("%s = %v, want %v, file:\n%s", key, got, want, own(t, dir))
 				}
 			}
 		})
@@ -721,7 +720,7 @@ func TestMergesWrittenAsTheyWere(t *testing.T) {
 	}
 	options, _ := cfg.Get("net.options").(map[string]any)
 	if text := own(t, dir); !strings.Contains(text, "    <<: *base\n") || options["a"] != "b" {
-		t.Fatalf("the options are %v, the file holds:\n%s", options, text)
+		t.Fatalf("options = %v, file:\n%s", options, text)
 	}
 }
 
@@ -739,18 +738,18 @@ func TestPartsOfTables(t *testing.T) {
 	} {
 		table, path, under := cfg.Under(key)
 		if !under {
-			t.Fatalf("%s is under no table", key)
+			t.Fatalf("%s not matched under any table", key)
 		}
 		part, ok := table.Part(path)
 		if ok != (want != "") || part.Key != want {
-			t.Fatalf("the part at %s is %q, declared %v, not %q", key, part.Key, ok, want)
+			t.Fatalf("Part(%s) = %q (%v), want %q", key, part.Key, ok, want)
 		}
 	}
 }
 
 func TestNamesWithDots(t *testing.T) {
 	cfg, dir := setup(t)
-	// A dotted key splits the name, so it is no way to keep a thing named with a dot
+	// SetNamed writes keys containing dots as single segments instead of splitting on dots.
 	if err := cfg.SetNamed("net.options", map[string]any{"limit": 3}, "acme", "model-4.1"); err != nil {
 		t.Fatal(err)
 	}
@@ -760,14 +759,14 @@ func TestNamesWithDots(t *testing.T) {
 	options, _ := cfg.Get("net.options").(map[string]any)
 	acme, _ := options["acme"].(map[string]any)
 	if entry, _ := acme["model-4.1"].(map[string]any); entry["limit"] != 3 || acme["other"] != "kept" || len(acme) != 2 {
-		t.Fatalf("the options are %v, the file holds:\n%s", options, own(t, dir))
+		t.Fatalf("options = %v, file:\n%s", options, own(t, dir))
 	}
 	if err := cfg.SetNamed("net.options", nil, "acme", "model-4.1"); err != nil {
 		t.Fatal(err)
 	}
 	acme, _ = cfg.Get("net.options.acme").(map[string]any)
 	if len(acme) != 1 || acme["other"] != "kept" {
-		t.Fatalf("after the removal acme holds %v, the file holds:\n%s", acme, own(t, dir))
+		t.Fatalf("after removal, acme = %v, file:\n%s", acme, own(t, dir))
 	}
 }
 
@@ -782,16 +781,16 @@ func TestTakenOutWithItsAliases(t *testing.T) {
 	}
 	for _, want := range []string{"# mine", "    max_turns: 3", "    - stays"} {
 		if !strings.Contains(string(got), want) {
-			t.Fatalf("%q is gone from:\n%s", want, got)
+			t.Fatalf("missing %q in:\n%s", want, got)
 		}
 	}
 	for _, gone := range []string{"secret", "other", "kept-elsewhere"} {
 		if strings.Contains(string(got), gone) {
-			t.Fatalf("%q is still in:\n%s", gone, got)
+			t.Fatalf("unexpected %q in:\n%s", gone, got)
 		}
 	}
 	if err := config.Problem(got); err != nil {
-		t.Fatalf("the text no longer reads: %v\n%s", err, got)
+		t.Fatalf("output failed Problem check: %v\n%s", err, got)
 	}
 }
 
@@ -851,7 +850,7 @@ func TestScopedRegistrantAndSinglePassGet(t *testing.T) {
 		t.Fatalf("items.one.size: got=%d items=%d other=%d", got, itemsCalls, otherCalls)
 	}
 
-	// Case-insensitive Get on items calls items once and other zero times.
+	// A case-insensitive Get on items calls items once and other zero times.
 	itemsCalls, otherCalls = 0, 0
 	if got := cfg.GetInt("ITEMS.ONE.SIZE"); got != 7 || itemsCalls != 1 || otherCalls != 0 {
 		t.Fatalf("ITEMS.ONE.SIZE: got=%d items=%d other=%d", got, itemsCalls, otherCalls)

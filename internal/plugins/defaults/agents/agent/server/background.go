@@ -12,12 +12,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Source of the sessions /bg starts
+// backgroundSource is the session source tag for /bg tasks.
 const backgroundSource = "background"
 
-// Starts the prompt through the runner host in a session of its own on the same profile, model and folder, which works on it without
-// anyone watching: it waits for a place under the profile's limit of runs, shows in Runs while it goes and can be stopped there. When it
-// ends its answer, or why it did not finish, is noted in this session with the session to open for the rest
+// Background handles /bg by launching prompt as an unattended run on the same profile, model, and directory, delivering its result back to the session.
 func (a *Agent) Background(ctx context.Context, id, prompt string) (string, error) {
 	if prompt = strings.TrimSpace(prompt); prompt == "" {
 		return "", connect.NewError(connect.CodeInvalidArgument, "Type what the background agent should do after /bg, such as /bg run the tests and fix what fails.")
@@ -37,7 +35,7 @@ func (a *Agent) Background(ctx context.Context, id, prompt string) (string, erro
 	if err != nil {
 		return "", err
 	}
-	// The task runs on the session's own model, effort and speed, never on a fallback or a model picked for one reply
+	// Run using the session's own model, effort, and speed rather than temporary overrides.
 	route, effort := a.own(r)
 	speed := a.ownSettings(r).GetString(agentconfig.ServiceTier)
 	if route.Model == "" && route.Provider == "" {
@@ -48,7 +46,7 @@ func (a *Agent) Background(ctx context.Context, id, prompt string) (string, erro
 	shown := strs.Line(prompt)
 	request := runs.Request{Profile: r.profileName(), Source: backgroundSource, Origin: id, Parent: id, Title: "Background: " + strs.Line(prompt),
 		Directory: session.GetDirectory(), Text: prompt, Model: route.Model, Provider: route.Provider, Effort: effort, Speed: speed, Unattended: true}
-	// The task counts among those the session runs from before it is handed on, as it may end before the hand-over returns
+	// Incrementing before dispatch avoids missing tasks that finish before Dispatch returns.
 	a.backgrounding(r, 1)
 	_, err = a.runner.Dispatch(ctx, request, func(run *runs.Run) {
 		a.backgrounded(run, id, shown)
@@ -61,7 +59,7 @@ func (a *Agent) Background(ctx context.Context, id, prompt string) (string, erro
 	return "Started a background task: “" + shown + "”. Its answer is noted here when it ends, and Runs shows it meanwhile.", nil
 }
 
-// Counts a background task of the session in or out, its windows told the count its status line says
+// backgrounding adjusts the session's active background task count and publishes a state update.
 func (a *Agent) backgrounding(r *run, by int) {
 	r.mu.Lock()
 	r.background = max(r.background+by, 0)
@@ -69,7 +67,7 @@ func (a *Agent) backgrounding(r *run, by int) {
 	a.changed(r)
 }
 
-// Notes in the session that started the background task what it answered, or why it did not finish, and the session to open for the rest
+// backgrounded delivers the result or failure from /bg back to the originating session.
 func (a *Agent) backgrounded(run *runs.Run, chat, shown string) {
 	reply := run.Reply
 	var text string
@@ -82,7 +80,7 @@ func (a *Agent) backgrounded(run *runs.Run, chat, shown string) {
 		text = strs.Full(cmp.Or(reply.Failure, "It was stopped."))
 	}
 	if reply.Session != "" {
-		// The session is named by its title, its id only while it has none
+		// The session title is preferred over its ID when available.
 		name := reply.Session
 		if store, err := a.store(); err == nil {
 			if session, err := store.Get(a.ctx, reply.Session); err == nil && session.GetTitle() != "" {

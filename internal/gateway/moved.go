@@ -7,16 +7,12 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 )
 
-// What a chat is told once the session it talked to moved to another profile, which the chats of its own profile reach no more
-const movedAway = "This chat's session moved to another profile, so the next message here goes on in a session of the profile this chat " +
-	"belongs to."
+// movedAway notifies a chat when its linked session moves to another profile.
+const movedAway = "This chat's session moved to another profile, so your next message will start a session in this chat's " +
+	"profile."
 
-// Moved forgets the chats of the profile from that talk to sessions moved to the profile to, stops following those sessions for them and
-// tells each such chat, because the store carried each route into such a session into the chat namespace of the profile it moved to. A
-// forgotten chat is never kept or followed again, so no late save writes its old route back, and a chat that was finding its session
-// while the move ran finds it again. The next message of such a chat finds its session again in its own profile. A move that keeps the
-// sessions on their profile forgets nothing. It runs inside the store's move, so it takes each lock only briefly, never the lock of a chat
-// while it holds the lock of the host, holds no lock while it calls out, and tells the chats in the background
+// Moved evicts routes and stops following sessions moved from profile from to profile to, notifying affected chats.
+// Safe to invoke inside store move hooks without holding gateway locks across external calls.
 func (g *Gateway) Moved(from, to string, ids []string) {
 	if from == to || len(ids) == 0 {
 		return
@@ -44,7 +40,7 @@ func (g *Gateway) Moved(from, to string, ids []string) {
 		if g.routes[key] == r {
 			delete(g.routes, key)
 		}
-		// Only a follower for a chat of the profile left stops: a chat of the profile the session moved to may follow it already
+		// Only stop followers bound to from; a chat in the target profile may already follow the session.
 		f := g.follows[session]
 		if f != nil && f.route != nil && f.route.Profile == from {
 			delete(g.follows, session)
@@ -59,8 +55,7 @@ func (g *Gateway) Moved(from, to string, ids []string) {
 	}
 }
 
-// Tells the chat in the background that its session moved to another profile, through the connection that answers the chat in this
-// icebath. Nothing is told while no connection answers it
+// tellMoved notifies r's chat in the background that its session moved to another profile.
 func (g *Gateway) tellMoved(r *route) {
 	link, ok := g.linked(r.Profile, r.Platform)
 	if !ok || link.ctx.Err() != nil {
@@ -69,9 +64,8 @@ func (g *Gateway) tellMoved(r *route) {
 	g.background(func() { g.tell(link.ctx, link, r, movedAway) })
 }
 
-// hygieneKey returns the key the store keeps the cleanup streak of the chat's session under: the key of the chat, or, once the session
-// moved to another profile, that key in the chat namespace of that profile, where the move carried the streak. A key outside the namespace
-// of the chat's profile stays as it is, as the move leaves it. Called while r.mu is held
+// hygieneKey returns the store key for the route's cleanup failure streak, translating namespaces if the session moved.
+// Caller must hold r.mu.
 func (r *route) hygieneKey() string {
 	if r.moved == "" {
 		return r.Key

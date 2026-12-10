@@ -2,48 +2,46 @@ syntax = "proto3";
 
 package icebath.plugins.browser.v1;
 
-// The browser the agent's browser tools drive: a live Chromium attached over DevTools, and the user's own browser that holds their profile
+// Controls live Chromium DevTools browser connections and local browser profile copying.
 service BrowserService {
-  // The endpoint the profile's browser tools attach to, none when they launch their own browser
+  // Returns the attached browser endpoint, or disconnected status when launching managed browsers.
   rpc Status(StatusRequest) returns (StatusResponse);
-  // Reaches, finds or launches a debuggable browser at the address and attaches the profile's browser tools to it, keeping the address in
-  // its settings so every session uses it. Each step told as it goes and the outcome last
+  // Connects to or launches a debuggable browser at the target address and saves the endpoint in profile settings.
   rpc Connect(ConnectRequest) returns (stream ConnectEvent);
-  // Detaches the profile's browser tools from the endpoint they were attached to and forgets its address
+  // Detaches browser tools from the current endpoint and clears the saved address.
   rpc Disconnect(DisconnectRequest) returns (DisconnectResponse);
-  // Ends the browser that holds the user's own profile, so its sign-ins can be copied for the agent
+  // Closes the user's local browser so its profile data and sessions can be copied for agent use.
   rpc CloseProfile(CloseProfileRequest) returns (CloseProfileResponse);
-  // Where pages can open: this computer, the cloud services and the browsers that hold pages of their own, each with how it stands
+  // Lists local, cloud, and managed browser providers with their configuration status.
   rpc Services(ServicesRequest) returns (ServicesResponse);
-  // Browsers installed on the machine the server runs on, and the profiles of the default one, which your own profile is copied from
+  // Lists browsers installed on the server host and profiles available in the default browser.
   rpc Installed(InstalledRequest) returns (InstalledResponse);
 }
 
-// InstalledRequest has no profile field: the installed list describes the server's computer, does not depend on any profile's settings,
-// and is the same for every terminal.
+// Empty request because installed browsers describe the server host rather than a specific profile.
 message InstalledRequest {}
 
-// A browser installed on this computer
+// Browser binary detected on the host machine.
 message Program {
   string title = 1;
   string path = 2;
-  // Name CloseProfile takes for it, such as chrome or brave
+  // Identifier accepted by CloseProfile (for example, "chrome" or "brave").
   string key = 3;
 }
 
-// A profile of your own browser
+// Profile directory within a local browser installation.
 message OwnProfile {
-  // Folder of the profile inside the browser's data, such as Default or Profile 2
+  // Directory name inside the browser data folder (for example, "Default" or "Profile 2").
   string folder = 1;
-  // Name the browser shows for it
+  // Display name shown by the browser.
   string name = 2;
-  // The one the browser used last
+  // True if this profile was used most recently.
   bool last = 3;
 }
 
 message InstalledResponse {
   repeated Program programs = 1;
-  // Title of the default browser, empty when it is none icebath knows
+  // Display name of the default browser; empty if unrecognized.
   string browser = 2;
   repeated OwnProfile profiles = 3;
 }
@@ -52,55 +50,55 @@ message ServicesRequest {
   string profile = 1;
 }
 
-// One place pages can open
+// Available browser execution backend.
 message Service {
-  // Value of browser.cloud_provider that picks it
+  // Provider identifier assigned to browser.cloud_provider.
   string name = 1;
   string title = 2;
   string about = 3;
-  // How it stands in the state words, such as Ready or Needs an API key
+  // Human-readable readiness label (for example, "Ready" or "Needs an API key").
   string state = 4;
   bool ready = 5;
-  // Key of the section of its own settings, empty when it has none
+  // Configuration section key for this provider; empty if none exists.
   string section = 6;
-  // Pages open there now
+  // True if this backend is currently active.
   bool chosen = 7;
-  // Settings that keep its keys outside its own section, such as the key of an account it shares
+  // Additional config keys outside the provider's section, such as shared account credentials.
   repeated string keys = 8;
-  // Heading it is listed under: this computer, the cloud services, or the browsers that bring tools of their own
+  // Display group ("this computer", cloud services, or external tool-bringing browsers).
   string group = 9;
-  // Address a user watches its browser at, empty when it shows none
+  // Live viewer URL for inspecting the remote browser; empty if unavailable.
   string watch = 10;
-  // What a user pays for its browsers, whole sentences, empty when it says nothing
+  // Pricing summary sentences; empty if none.
   string cost = 11;
 }
 
 message ServicesResponse {
   repeated Service services = 1;
-  // Value of browser.cloud_provider kept, empty while none was chosen and the keys decide
+  // Configured browser.cloud_provider value; empty when auto-selected from credentials.
   string chosen = 2;
 }
 
 message StatusRequest {
-  // Profile asked about, the one in use when empty
+  // Profile name; defaults to the active profile when empty.
   string profile = 1;
 }
 
 message StatusResponse {
   bool connected = 1;
-  // Endpoint attached, its credentials masked
+  // Attached endpoint URL with credentials redacted.
   string url = 2;
-  // Environment variable that names the endpoint over the settings, empty when none does
+  // Environment variable overriding the configured endpoint; empty if unset.
   string variable = 3;
 }
 
 message ConnectRequest {
   string profile = 1;
-  // Address of the browser, the default local debugging port when empty
+  // Browser debugging address; defaults to the local debugging port when empty.
   string url = 2;
 }
 
-// One step of a connect, or its outcome
+// Connection progress update or final result.
 message ConnectEvent {
   oneof event {
     Progress progress = 1;
@@ -110,16 +108,16 @@ message ConnectEvent {
 
 message Progress {
   string message = 1;
-  // info or error
+  // Log severity ("info" or "error").
   string level = 2;
 }
 
 message Connected {
-  // Whether the browser tools are attached now
+  // True if browser tools are now attached.
   bool connected = 1;
-  // Endpoint attached, or the one that was tried
+  // Attached or attempted endpoint URL.
   string url = 2;
-  // What happened, in one or two sentences
+  // Summary of the connection outcome.
   string note = 3;
 }
 
@@ -128,15 +126,15 @@ message DisconnectRequest {
 }
 
 message DisconnectResponse {
-  // What happened, in one or two sentences
+  // Summary of the disconnect outcome.
   string note = 1;
-  // Still attached to the endpoint a variable of the environment names
+  // True if still attached because an environment variable overrides the setting.
   bool held = 2;
 }
 
 message CloseProfileRequest {
   string profile = 1;
-  // Browser whose profile is closed: chrome, chromium, brave, brave-origin or edge. The default one when empty
+  // Target browser key (chrome, chromium, brave, brave-origin, or edge); defaults to the system default browser when empty.
   string browser = 2;
 }
 

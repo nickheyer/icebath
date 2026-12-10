@@ -25,14 +25,14 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Keymap contexts for a form: the keys on every row, on a typed row, and on a choice row
+// Keymap contexts for a form: every row, typed rows, and choice rows
 const (
 	FormContext     = "form"
 	FormTextContext = "form.text"
 	FormPickContext = "form.pick"
 )
 
-// registerFormKeys registers the form keys, together with the hub keys.
+// registerFormKeys registers the form and hub keys.
 func registerFormKeys(km *keys.Map) {
 	for name, doc := range map[string]string{FormContext: "forms", FormTextContext: "form text fields", FormPickContext: "form choice fields"} {
 		if keys.ContextDocs[name] == "" {
@@ -58,171 +58,164 @@ func registerFormKeys(km *keys.Map) {
 	}
 }
 
-// FieldKind is the kind of value in a form field.
+// FieldKind specifies the value type of a form field.
 type FieldKind int
 
 const (
-	// One line of text
+	// Single-line text input
 	FieldText FieldKind = iota
-	// Text shown as dots
+	// Masked password or secret input
 	FieldSecret
-	// Whole or decimal number typed as text
+	// Integer or decimal number input
 	FieldNumber
-	// Yes or no
+	// Boolean toggle
 	FieldBool
-	// A choice from a set
+	// Selection from a list of choices
 	FieldChoice
-	// A line of text without an answer
+	// Read-only text row
 	FieldNote
-	// A button that runs a caller action when pressed
+	// Action button row
 	FieldButton
-	// FieldList is a list of items, changed in an editor over the form.
-	// Items from a known set are ticked, and any other item is typed.
-	// Its value is what ItemsValue makes, and ItemsOf reads it.
+	// FieldList opens a list editor overlay for selecting known items or entering custom ones.
+	// Its value is encoded by ItemsValue and decoded by ItemsOf.
 	FieldList
 )
 
-// Choice is one of a field's choices: the sent value and the shown words.
+// Choice represents a field option with its underlying value and display label.
 type Choice struct {
 	Value   string
 	Label   string
 	Meaning string
 }
 
-// Field is one form field. A form shows the label, the help, the unit, the add row's words, each choice's label and meaning and what
-// Says returns as plain words (drawn, named), so a screen may fill them with stored text or with what a service said.
+// Field defines a single form field. Display strings (label, help, unit, add label, choice labels, and Says output)
+// are rendered as plain text with escape sequences stripped.
 type Field struct {
 	ID    string
 	Label string
-	// Help says what to enter. It shows in the form's help pane while the field has the cursor, and a choice's help shows there above the
-	// meaning of the choice that the field has
+	// Help describes what to enter and appears in the help pane while focused, above any selected choice help.
 	Help string
 	Kind FieldKind
-	// Value is the field's text, a choice's value, or a switch's true or false
+	// Value is the field text, selected choice value, or boolean state.
 	Value    string
 	Choices  []Choice
 	Required bool
-	// Unset lets the empty key leave a choice without a value.
+	// Unset allows clearing a choice field back to an empty value.
 	Unset bool
-	// Unit is the unit for a typed number or duration, shown dim after the field.
+	// Unit is a dim suffix shown after a numeric or duration field.
 	Unit string
-	// More keeps the field behind the more options row until that row opens
+	// More hides the field under the "more options" row until expanded.
 	More bool
-	// Picked makes the caller's picker choose the value regardless of the choice count, such as a picker that ticks several values
+	// Picked forces the caller picker regardless of choice count (e.g. for multi-select pickers).
 	Picked bool
-	// Says returns a choice's text for a value outside its choices. When nil, the choice shows the value itself
+	// Says formats a choice value that does not match any Choice entry; if nil, the raw value is shown.
 	Says func(value string) string
-	// Select selects the opening text, so the first typed key replaces it and a cursor key keeps it
+	// Select highlights the initial text so the first typed character replaces it, while cursor keys preserve it.
 	Select bool
-	// Check says what is wrong with a value, empty when it is fine. The refusal shows on the value's row while it fits beside the value,
-	// and otherwise the value turns the bad color and the refusal is raised as an error toast. A list field checks each typed item with it.
+	// Check validates a value and returns an error message or empty string. Errors appear inline when space permits,
+	// or highlight the value and raise an error toast. List fields also run Check on each typed item.
 	Check func(value string) string
-	// Ordered lets a list's items move up and down.
-	// Adding is what a list's add row says, such as "Add a skill".
+	// Ordered enables reordering items in a list field.
+	// Adding sets the prompt text on the list add row, such as "Add a skill".
 	Ordered bool
 	Adding  string
-	// Path is the kind of local path in the field, which tab completes. For text with several paths separated like PATH, tab completes the
-	// last one. PathNone means the text is not a path
+	// Path enables Tab path completion for this field. For PATH-separated strings, Tab completes the last segment.
 	Path PathKind
-	// Base is the folder for reading and completing a typed relative path, such as a session's working folder. Empty means the terminal's
-	// folder
+	// Base is the working directory used to resolve relative paths during completion; empty defaults to the process directory.
 	Base string
 }
 
-// FormSpec describes a form: its fields, the action that sending runs, and the form's own keys.
+// FormSpec configures a form's fields, submission handler, and custom actions.
 type FormSpec struct {
 	Title string
-	// Intro has the lines above the fields, such as a command's usage line. The lines must not change while the form is open, because
-	// every field sits under them. The request for each field goes in its Help, which shows in the help pane. A line keeps the colors
-	// its screen painted and loses every other escape sequence and control character (painted), so a screen that quotes stored text in
-	// a line makes that text plain itself where the text's own colors must go too
+	// Intro provides static header lines above the fields (such as usage text) that remain fixed while the form is open.
+	// Lines preserve theme colors while stripping other control sequences; callers must sanitize untrusted text explicitly.
 	Intro  []string
 	Fields []Field
-	// Submit is the send button's word
+	// Submit is the submit button label.
 	Submit string
-	// Done receives the values by field id after every field passes its checks
+	// Done receives field values by ID once all fields pass validation.
 	Done func(f *Form, values map[string]string) tea.Cmd
-	// Cancel runs on the cancel key. When nil, the form closes nothing on its own
+	// Cancel runs on cancel; if nil, the form does not close automatically.
 	Cancel func(f *Form) tea.Cmd
-	// Closed runs after the form leaves its hub, sent or not, such as to stop waiting for an answer that can no longer arrive
+	// Closed runs after the form is removed from the hub to clean up pending callbacks.
 	Closed func(f *Form) tea.Cmd
-	// Pick opens a long choice list in the caller's picker. When nil, the field cycles through its choices in place
+	// Pick opens a caller-provided picker for long choice lists; if nil, choices cycle inline.
 	Pick func(f *Form, field Field) tea.Cmd
-	// Changed runs after a field gets an answer: a flipped switch, a made choice, or text saved when the cursor leaves the field
+	// Changed runs when a field commits a value (switch toggle, choice change, or text field blur).
 	Changed func(f *Form, field Field) tea.Cmd
-	// Press runs a button field when it is pressed
+	// Press runs when a button field is activated.
 	Press func(f *Form, field Field) tea.Cmd
-	// Item returns how the caller asks for a list field's item, such as with a picker.
-	// A nil asker has the item typed.
+	// Item returns a prompt handler for adding items to a list field; nil falls back to text entry.
 	Item func(f *Form, field Field) func(heading, was string, done func(item string) tea.Cmd) tea.Cmd
-	// Context is the keymap context for the form's own actions, and Actions has those actions by id
+	// Context is the keymap context for form-specific actions, and Actions maps action IDs to handlers.
 	Context string
 	Actions map[string]func(f *Form) tea.Cmd
-	// Hints has the buttons for the form's own actions
+	// Hints defines button labels for form-specific actions.
 	Hints []wm.Hint
 }
 
-// formRow is a form row: a field, the row that shows the extra fields, or the send button.
+// formRow identifies a rendered row: a field, the "more options" toggle, or the submit button.
 type formRow struct {
 	field  int
 	more   bool
 	submit bool
 }
 
-// Form is a card of typed and picked fields, checked and sent with one key.
+// Form is a card for editing, validating, and submitting structured fields.
 type Form struct {
 	env    *Env
 	spec   FormSpec
 	fields []Field
-	// edits has each typed field's line editor, and nil at the other fields
+	// edits stores a line editor per text field (nil for non-text fields).
 	edits []*field.Field
-	// kept has each typed field's text from its last Changed call
+	// kept caches the last text committed via Changed for each field.
 	kept  map[string]string
 	focus int
 	more  bool
 	busy  bool
 	errs  map[string]string
-	// told has the refusals raised as toasts, by field id, so each refusal that does not fit beside its value is raised once
+	// told tracks field IDs whose inline validation error overflowed and already triggered a toast.
 	told map[string]string
 	top  int
-	// w is the width at the last paint, and h is the row count of the fields' lines then, above the help pane
+	// w is the width at the last paint, and h is the height of the field area above the help pane.
 	w, h int
-	// cx and cy are the cursor's cell at the last paint, with cx below zero when there is no cursor
+	// cx and cy store the last cursor position (cx < 0 when hidden).
 	cx, cy int
-	// found is the last tab's result for the focused field's path, shown in the help pane until the text changes
+	// found stores the active Tab completion results for the focused path field until the text changes.
 	found pathOffers
-	// paths has the folders read for path completion. waiting is the field and text of a tab that waits on a folder, empty while nothing
-	// waits, since is the wait's start, and spun is the spinner's last drawn frame
+	// paths caches directory listings for completion. waiting tracks a pending directory read
+	// (start time since and last spinner frame spun).
 	paths   Folders
 	waiting string
 	since   time.Time
 	spun    int
-	// rev is the form content's revision, which moves with every message and every change. laid and drawn are the last layout and drawing
+	// rev increments on content changes; laid and drawn cache the last layout and rendered frame.
 	rev   uint64
 	laid  formLayout
 	drawn formShot
-	// railed reports whether the lines ran past the rows at the last paint, beside a scrollbar, and n is the line count then. grip is the
-	// scrollbar's pointer state, and side has the rows laid beside the scrollbar at the last paint.
+	// railed indicates whether lines overflowed the viewport beside a scrollbar of n lines;
+	// grip tracks pointer state and side stores row rects beside the scrollbar.
 	railed bool
 	n      int
 	grip   Grip
 	side   render.Scrolled
 	turns  *wheel.Wheel
 	reveal bool
-	// pane is the help pane under the fields, which shows the focused field's help and scrolls beside its own scrollbar like a list's
-	// detail. placed counts the field changes, and need is the longest help's row count at a width for the fields at a count
+	// pane renders the focused field help below the fields with an independent scrollbar.
+	// placed tracks field changes; need caches the maximum help line count for a given width and field count.
 	pane   detailPane
 	placed uint64
 	need   formNeed
-	// introW and introN are the width and the row count that the intro first took at that width
+	// introW and introN cache the wrapped intro line count at width introW.
 	introW, introN int
-	// status is the help pane's status row count at the last measured width
+	// status caches the help pane status row count at the last measured width.
 	status formStatus
 }
 
-// pathOffers is what a tab found for the focused field's path: every offer's name and the text it puts in the field after before, the
-// field's text when they were found, and the offer that the last tab put in the field, -1 before any. Each tab after that puts the next
-// offer in the field, so every offer is reached. It shows while shown is true, and says that nothing matches when it has no names.
+// pathOffers stores Tab completion candidates for a path field: the candidate names,
+// the base prefix before the completed segment, the original field text before completion,
+// and the active candidate index (-1 initially). Subsequent Tab presses cycle through offers.
 type pathOffers struct {
 	shown  bool
 	names  []string
@@ -232,9 +225,8 @@ type pathOffers struct {
 	at     int
 }
 
-// line returns the offers as one line at most tw columns wide: the names from the offer in the field on, or from the first, as many as fit
-// whole, two blanks apart, then the offer's place among them, or their count before a tab put one in. A name that does not fit whole
-// beside the count is left out, and the offer in the field shows there in full.
+// line formats completion offers onto a single line within tw columns, starting from the active offer
+// and appending the position or total count; offers that do not fit completely are omitted.
 func (o pathOffers) line(tw int) string {
 	if len(o.names) == 0 {
 		return lang.T("Nothing matches.")
@@ -255,7 +247,7 @@ func (o pathOffers) line(tw int) string {
 	return text + count
 }
 
-// formNeed is the longest field help's row count, wrapped at the help pane's text width, for a width and a field count.
+// formNeed caches the maximum wrapped help height for a width and field count.
 type formNeed struct {
 	ok     bool
 	w      int
@@ -263,14 +255,14 @@ type formNeed struct {
 	n      int
 }
 
-// formKey is the state a form's layout depends on: its revision, the card change count, the width and the theme.
+// formKey identifies the cached state for a form layout.
 type formKey struct {
 	rev, news uint64
 	w         int
 	look      look
 }
 
-// formLayout is a form's last layout, with the field ids for the refusals that did not fit beside their values.
+// formLayout stores a form's cached layout and any field IDs whose errors overflowed.
 type formLayout struct {
 	ok    bool
 	key   formKey
@@ -278,8 +270,7 @@ type formLayout struct {
 	unfit []string
 }
 
-// formShot is a form's last drawn view at its drawing height: head has every row but the help pane's status row, which status reports,
-// and view adds that row for the spinner frame spin.
+// formShot caches the last rendered form lines and status row for animation updates.
 type formShot struct {
 	ok     bool
 	key    formKey
@@ -290,12 +281,12 @@ type formShot struct {
 	view   string
 }
 
-// key returns the state the form's layout and drawing depend on now.
+// key returns the current layout cache key.
 func (f *Form) key(w int) formKey {
 	return formKey{rev: f.rev, news: news.Load(), w: w, look: lookOf(f.env.Theme)}
 }
 
-// Window manager interfaces that the form answers
+// Card interface implementation
 var _ interface {
 	wm.Card
 	wm.Contexter
@@ -309,17 +300,16 @@ var _ interface {
 	Closer
 } = (*Form)(nil)
 
-// formReading is the text in the help pane's status row while a tab waits on a folder read.
+// formReading is the help pane status text while waiting on a directory read.
 const formReading = "Reading the folder..."
 
-// reading reports whether a tab waits on a folder for the focused field's text.
+// reading reports whether a directory read is pending for the focused field.
 func (f *Form) reading() bool {
 	fd := f.field()
 	return f.waiting != "" && fd != nil && f.waiting == fd.ID+"\x00"+fd.Value
 }
 
-// Animate turns the spinner while a tab waits on a folder read, and the form draws again only when the frame moved. A frame paints the
-// help pane's status row again and lays out nothing.
+// Animate advances the loading spinner during a pending directory read and repaints only the status row.
 func (f *Form) Animate(float64) bool {
 	if !f.reading() {
 		return false
@@ -332,10 +322,10 @@ func (f *Form) Animate(float64) bool {
 	return true
 }
 
-// Awake keeps the frames coming while a tab waits on a folder.
+// Awake keeps animation frames running during a pending directory read.
 func (f *Form) Awake() bool { return f.reading() }
 
-// Closed runs when the hub reports that the form left it.
+// Closed invokes Spec.Closed when the form is removed from the hub.
 func (f *Form) Closed() tea.Cmd {
 	if f.spec.Closed != nil {
 		return f.spec.Closed(f)
@@ -343,11 +333,10 @@ func (f *Form) Closed() tea.Cmd {
 	return nil
 }
 
-// pathLook is the number of paths a tab checks to complete one, so a folder of many entries completes fast. Typing more of the name narrows
-// the paths to the ones it starts.
+// pathLook limits how many directory entries Tab inspects to keep completion fast.
 const pathLook = 400
 
-// Answers reports whether the form uses the action: tab completes only in a path field, and moves to the next field in any other field.
+// Answers reports whether the form handles the action (Tab completes in path fields, otherwise advances focus).
 func (f *Form) Answers(id string) bool {
 	if id != "form.complete" {
 		return true
@@ -356,9 +345,8 @@ func (f *Form) Answers(id string) bool {
 	return fd != nil && typed(fd.Kind) && fd.Path != PathNone
 }
 
-// complete completes the focused field's path. It puts a single match into the field, or the common start of several matches, and it shows
-// their names in the help pane when that start is already typed, after which each tab puts the next match in the field. Folders are read
-// off the UI loop: for a folder that is not read yet, the tab completes after the read, unless the text changed in the meantime.
+// complete performs Tab path completion on the focused field, inserting a single match or common prefix,
+// or cycling through matches in the help pane. Uncached directories are read asynchronously.
 func (f *Form) complete() tea.Cmd {
 	fd := f.field()
 	if fd == nil || fd.Path == PathNone {
@@ -371,13 +359,13 @@ func (f *Form) complete() tea.Cmd {
 	if fd.Base != "" {
 		base = fd.Base
 	}
-	// A tab right after a tab that offered several paths puts the next offer in the field
+	// Pressing Tab immediately after showing multiple matches cycles to the next offer.
 	if o := &f.found; o.shown && len(o.texts) > 1 && (fd.Value == o.typed || o.at >= 0 && fd.Value == o.before+o.texts[o.at]) {
 		o.at = (o.at + 1) % len(o.texts)
 		f.SetValue(fd.ID, o.before+o.texts[o.at])
 		return nil
 	}
-	// Text with several paths separated like PATH has its last path completed, and the paths before it stay unchanged
+	// For PATH-separated text, complete only the trailing segment and leave earlier segments intact.
 	before, word := "", fd.Value
 	offers, ready, read := f.paths.Offers(f, word, base, fd.Path, pathLook)
 	if at := strings.LastIndexByte(word, os.PathListSeparator); ready && len(offers) == 0 && at >= 0 {
@@ -388,7 +376,7 @@ func (f *Form) complete() tea.Cmd {
 	}
 	f.found = pathOffers{}
 	if wait := fd.ID + "\x00" + fd.Value; !ready {
-		// A repeated wait for the same text keeps its spinner turning from its current frame
+		// Preserve the current spinner frame when waiting on the same text.
 		if f.waiting != wait {
 			f.since, f.spun = time.Now(), 0
 		}
@@ -406,7 +394,7 @@ func (f *Form) complete() tea.Cmd {
 	}
 	common := offers[0].Text
 	for _, offer := range offers[1:] {
-		// Trim whole letters, never part of one
+		// Trim complete runes only, never partial UTF-8 sequences.
 		for !strings.HasPrefix(offer.Text, common) {
 			_, size := utf8.DecodeLastRuneInString(common)
 			common = common[:len(common)-size]
@@ -424,8 +412,8 @@ func (f *Form) complete() tea.Cmd {
 	return read
 }
 
-// NewForm builds a form from the spec, with the cursor on its first field. The title and the send button's word are kept as one line
-// of plain words, and each intro line as its screen painted it.
+// NewForm constructs a Form from spec with the cursor on its first field.
+// The title and submit label are sanitized to single-line plain text; intro lines retain styling.
 func NewForm(env *Env, spec FormSpec) *Form {
 	spec.Title, spec.Submit = named(spec.Title), named(spec.Submit)
 	intro := make([]string, len(spec.Intro))
@@ -439,25 +427,22 @@ func NewForm(env *Env, spec FormSpec) *Form {
 	return f
 }
 
-// drawn returns text that a form shows as plain words: without escape sequences and control characters, which could restyle the screen,
-// retitle the window or hide a line behind a carriage return, and without bidirectional controls and Unicode TAG characters, which show
-// one text while they hold another. A form's labels, help, choices and refusals often quote stored text or what a service said.
+// drawn strips escape sequences, control characters, bidirectional controls, and Unicode tag characters
+// from untrusted display strings rendered in labels, help, choices, and validation errors.
 func drawn(text string) string {
 	return term.StripToolMetadata(term.SanitizeDisplay(text))
 }
 
-// named returns text as drawn returns it with each line break folded into a space, for a site that has one row: a title, a button's
-// word, a field's label and unit, a choice's label, a list item and a refusal. The spaces inside the text stay, so a label a screen
-// set in columns keeps them.
+// named sanitizes text like drawn and collapses line breaks into spaces for single-line slots
+// (titles, buttons, labels, units, choices, list items, and validation errors).
 func named(text string) string {
 	return strings.ReplaceAll(strings.Trim(drawn(text), "\n"), "\n", " ")
 }
 
-// colored matches one color or text style sequence, the only escape sequence a line that a screen painted keeps
+// colored matches a single SGR color or text style escape sequence.
 var colored = regexp.MustCompile(`\x1b\[[0-9;:]*m`)
 
-// painted returns a line that a screen painted with its colors and text styles kept, and with everything else between them as drawn
-// returns it, so the line can color its words and can do nothing else to the screen.
+// painted preserves SGR color and style sequences while sanitizing all surrounding text with drawn.
 func painted(line string) string {
 	if !strings.ContainsRune(line, 0x1b) {
 		return drawn(line)
@@ -473,9 +458,7 @@ func painted(line string) string {
 	return b.String()
 }
 
-// place takes the fields in, with a line editor for each typed field. Every text of a field that the form shows is kept as plain words,
-// on one line where the site has one row and with its line breaks in a note, a help and a meaning. A field's value stays as given: a
-// typed value goes through its editor, and a choice's or a list's value is made plain where it shows.
+// place initializes fields and their line editors, sanitizing display text according to whether each slot is single-line or multi-line.
 func (f *Form) place(fields []Field) {
 	f.fields = slices.Clone(fields)
 	f.edits = make([]*field.Field, len(f.fields))
@@ -512,7 +495,7 @@ func (f *Form) place(fields []Field) {
 	f.placed++
 }
 
-// SetFields replaces the fields, such as when an answer shows or hides other fields, and the cursor stays on its field.
+// SetFields replaces the fields while preserving focus on the current field.
 func (f *Form) SetFields(fields []Field) {
 	at := ""
 	if fd := f.field(); fd != nil {
@@ -528,7 +511,7 @@ func (f *Form) SetFields(fields []Field) {
 	f.focus = f.next(min(f.focus, len(f.rows())-1)-1, 1)
 }
 
-// Commit sets a field's value and passes it to Changed, like a choice made in the caller's picker.
+// Commit sets a field's value and triggers Changed (used by external pickers).
 func (f *Form) Commit(id, value string) tea.Cmd {
 	f.SetValue(id, value)
 	for _, fd := range f.fields {
@@ -539,7 +522,7 @@ func (f *Form) Commit(id, value string) tea.Cmd {
 	return nil
 }
 
-// changed passes an answer to Changed.
+// changed invokes Spec.Changed if configured.
 func (f *Form) changed(fd Field) tea.Cmd {
 	if typed(fd.Kind) {
 		f.kept[fd.ID] = fd.Value
@@ -550,7 +533,7 @@ func (f *Form) changed(fd Field) tea.Cmd {
 	return f.spec.Changed(f, fd)
 }
 
-// leave passes the focused field's text to Changed when it differs from the text passed last.
+// leave invokes Changed for the focused field if its text changed since the last call.
 func (f *Form) leave() tea.Cmd {
 	if fd := f.field(); fd != nil && typed(fd.Kind) && f.kept[fd.ID] != fd.Value {
 		return f.changed(*fd)
@@ -558,7 +541,7 @@ func (f *Form) leave() tea.Cmd {
 	return nil
 }
 
-// moveTo moves the cursor to row i and saves the text of the field it leaves.
+// moveTo moves focus to row i and commits any pending text edit on the previous field.
 func (f *Form) moveTo(i int) tea.Cmd {
 	if i == f.focus {
 		f.reveal = true
@@ -569,7 +552,7 @@ func (f *Form) moveTo(i int) tea.Cmd {
 	return cmd
 }
 
-// edit returns the focused field's line editor, nil when the field is not typed.
+// edit returns the focused field's line editor, or nil if it is not a text field.
 func (f *Form) edit() *field.Field {
 	if r := f.row(); r.field >= 0 {
 		return f.edits[r.field]
@@ -577,7 +560,7 @@ func (f *Form) edit() *field.Field {
 	return nil
 }
 
-// sync copies the focused field's text out of its editor.
+// sync copies the focused field's text from its editor.
 func (f *Form) sync() {
 	if r := f.row(); r.field >= 0 && f.edits[r.field] != nil {
 		fd := &f.fields[r.field]
@@ -592,13 +575,12 @@ func (f *Form) sync() {
 func (f *Form) Title() string { return f.spec.Title }
 func (f *Form) Init() tea.Cmd { return nil }
 
-// typedOnly reports whether every field is typed. Such a form has neither a button row nor a more options row: enter moves from field to
-// field and sends from the last field.
+// typedOnly reports whether all fields are text inputs, omitting the submit and more-options rows.
 func (f *Form) typedOnly() bool {
 	return len(f.fields) > 0 && !slices.ContainsFunc(f.fields, func(fd Field) bool { return !typed(fd.Kind) })
 }
 
-// rows returns the rows in display order, with the extra fields only after they are opened.
+// rows returns visible rows in display order, excluding hidden "more" fields until expanded.
 func (f *Form) rows() []formRow {
 	var out []formRow
 	if f.typedOnly() {
@@ -621,10 +603,10 @@ func (f *Form) rows() []formRow {
 	return append(out, formRow{field: -1, submit: true})
 }
 
-// focusable reports whether a row takes the cursor. Notes are read-only.
+// focusable reports whether row i can receive focus (notes are read-only).
 func (f *Form) focusable(r formRow) bool { return r.field < 0 || f.fields[r.field].Kind != FieldNote }
 
-// next returns the next focusable row from i in direction d, and i when no row is focusable.
+// next returns the next focusable row from i in direction d, or i if none exist.
 func (f *Form) next(i, d int) int {
 	rows := f.rows()
 	for j := i + d; j >= 0 && j < len(rows); j += d {
@@ -645,7 +627,7 @@ func (f *Form) row() formRow {
 	return rows[f.focus]
 }
 
-// field returns the focused field, nil on the more options and send rows.
+// field returns the focused field, or nil on the more-options or submit row.
 func (f *Form) field() *Field {
 	if r := f.row(); r.field >= 0 {
 		return &f.fields[r.field]
@@ -653,11 +635,10 @@ func (f *Form) field() *Field {
 	return nil
 }
 
-// typed reports whether a field kind is typed.
+// typed reports whether kind uses a text editor.
 func typed(k FieldKind) bool { return k == FieldText || k == FieldSecret || k == FieldNumber }
 
-// Contexts returns the form's keymap contexts: its own, then the help pane's paging keys while the focused field's help has more lines than
-// the pane shows, then the focused row's keys.
+// Contexts returns active keymap contexts: form context, help paging when overflowing, and row context.
 func (f *Form) Contexts() []string {
 	out := []string{}
 	if f.spec.Context != "" {
@@ -672,11 +653,10 @@ func (f *Form) Contexts() []string {
 	return append(out, FormPickContext, FormContext)
 }
 
-// last reports whether the focused row is the last focusable row, where enter sends a form of typed fields.
+// last reports whether the focused row is the last focusable row.
 func (f *Form) last() bool { return f.next(f.focus, 1) == f.focus }
 
-// Hints returns the form's buttons: enter's action on the focused row, then sending the form when enter does something else, then the
-// form's own buttons. A form of typed fields shows only enter's action, which moves to the next field or sends from the last field.
+// Hints returns active action hints for the focused row and form.
 func (f *Form) Hints() []wm.Hint {
 	send := f.spec.Submit
 	if send == "" {
@@ -705,14 +685,14 @@ func (f *Form) Hints() []wm.Hint {
 	default:
 		hints = []wm.Hint{{Action: "form.toggle", Label: lang.T("change")}, {Action: "form.submit", Label: send}}
 	}
-	// A choice or a list has no text to delete, so a button empties it
+	// Non-text fields clear their value via button rather than text deletion.
 	if fd := f.field(); fd != nil && (fd.Kind == FieldChoice || fd.Kind == FieldList) && emptiable(fd) {
 		hints = append(hints, wm.Hint{Action: "form.empty"})
 	}
 	return append(hints, f.spec.Hints...)
 }
 
-// Value returns a field's value by id, and empty text when no field has the id.
+// Value returns a field value by ID, or empty string if not found.
 func (f *Form) Value(id string) string {
 	for _, fd := range f.fields {
 		if fd.ID == id {
@@ -722,7 +702,7 @@ func (f *Form) Value(id string) string {
 	return ""
 }
 
-// SetValue sets a field's value by id.
+// SetValue updates a field value by ID.
 func (f *Form) SetValue(id, value string) {
 	f.rev++
 	for i := range f.fields {
@@ -737,9 +717,8 @@ func (f *Form) SetValue(id, value string) {
 	}
 }
 
-// SetError refuses a field's value, such as a value that the caller could not save, and puts the cursor on the field. The refusal shows on
-// the value's row while it fits beside the value without moving anything. A refusal that does not fit turns the value the bad color and is
-// raised as an error toast, once for each refusal. The refusal clears when the value changes.
+// SetError attaches a validation error to a field and moves focus to it.
+// Errors appear inline if space allows, or highlight the value and emit a toast once per error.
 func (f *Form) SetError(id, text string) {
 	f.rev++
 	f.errs[id] = named(text)
@@ -752,10 +731,10 @@ func (f *Form) SetError(id, text string) {
 	}
 }
 
-// SetBusy ignores sending while the caller waits on the last send.
+// SetBusy toggles submission blocking while an async submit is in flight.
 func (f *Form) SetBusy(on bool) { f.busy = on }
 
-// Values returns every field's value by id.
+// Values returns all field values keyed by ID.
 func (f *Form) Values() map[string]string {
 	out := make(map[string]string, len(f.fields))
 	for _, fd := range f.fields {
@@ -766,13 +745,13 @@ func (f *Form) Values() map[string]string {
 	return out
 }
 
-// submit checks every field and passes the values on, with the cursor going to the first invalid field.
+// submit validates all fields, focuses the first invalid field, and calls Spec.Done on success.
 func (f *Form) submit() tea.Cmd {
 	if f.busy {
 		return nil
 	}
 	kept := f.leave()
-	// Each refusal from this send is new, so it is raised again when it does not fit beside its value
+	// Treat each submission's validation errors as fresh so overflowing errors toast again.
 	f.errs, f.told = map[string]string{}, map[string]string{}
 	first := ""
 	for _, fd := range f.fields {
@@ -813,12 +792,12 @@ func (f *Form) submit() tea.Cmd {
 	return tea.Batch(kept, f.spec.Done(f, f.Values()))
 }
 
-// choiceAt returns the index of the choice with the field's value, -1 when no choice has it.
+// choiceAt returns the index of the choice matching the field's value, or -1 if missing.
 func choiceAt(fd *Field) int {
 	return slices.IndexFunc(fd.Choices, func(c Choice) bool { return c.Value == fd.Value })
 }
 
-// cycle moves a choice field by d choices, wrapping around.
+// cycle advances a choice field by d steps with wrap-around.
 func (f *Form) cycle(fd *Field, d int) {
 	if len(fd.Choices) == 0 {
 		return
@@ -831,10 +810,10 @@ func (f *Form) cycle(fd *Field, d int) {
 	delete(f.errs, fd.ID)
 }
 
-// pickAbove is the most choices that a field cycles through in place before a picker opens instead.
+// pickAbove is the maximum number of choices cycled inline before opening a picker.
 const pickAbove = 8
 
-// toggle changes the focused row: a switch flips, a choice moves on or opens its picker, the more options row opens and the button sends.
+// toggle activates the focused row (toggles booleans, cycles/picks choices, expands options, or submits).
 func (f *Form) toggle() tea.Cmd {
 	r := f.row()
 	switch {
@@ -866,8 +845,7 @@ func (f *Form) toggle() tea.Cmd {
 	return nil
 }
 
-// openList opens a list field's editor over the form.
-// Each change goes into the field at once.
+// openList opens a list field editor overlay and applies edits immediately.
 func (f *Form) openList(fd Field) tea.Cmd {
 	id := fd.ID
 	spec := ItemsSpec{Title: fd.Label, Glyph: f.env.Theme.Glyphs.Settings, Key: "form:" + f.spec.Title + ":" + id, Adding: fd.Adding,
@@ -894,8 +872,7 @@ func (f *Form) openList(fd Field) tea.Cmd {
 	return stack(f, NewItems(f.env, spec))
 }
 
-// itemWords returns how a list field's item reads, as one line of plain words.
-// A choice's label comes first, then what Says makes, then the item itself.
+// itemWords formats a list item as sanitized single-line text using Choice label, Says, or the raw item.
 func itemWords(fd Field, item string) string {
 	if at := slices.IndexFunc(fd.Choices, func(c Choice) bool { return c.Value == item }); at >= 0 && fd.Choices[at].Label != "" {
 		return named(fd.Choices[at].Label)
@@ -906,8 +883,8 @@ func itemWords(fd Field, item string) string {
 	return named(item)
 }
 
-// Update takes a message. Any message may change the form's content and, through the callbacks it runs, other cards' content, except the
-// pointer moving over the form or releasing, which changes nothing outside the form.
+// Update processes Bubble Tea messages and runs form callbacks. Pointer motion and release
+// do not trigger external card mutations.
 func (f *Form) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 	f.rev++
 	switch msg.(type) {
@@ -921,7 +898,7 @@ func (f *Form) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 	}
 	switch msg := msg.(type) {
 	case FolderRead:
-		// A tab that waited on a folder completes now, unless its text changed in the meantime
+		// Complete a pending directory read unless the field text changed meanwhile.
 		if msg.Card == f && f.reading() {
 			return f, f.complete()
 		}
@@ -939,7 +916,7 @@ func (f *Form) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 		if msg.Text == "" || fd == nil || fd.Kind != FieldChoice {
 			return f, nil
 		}
-		// A typed letter jumps to the next choice with words starting with it
+		// Typing a letter jumps to the next choice starting with that character.
 		lower := strings.ToLower(msg.Text)
 		start := choiceAt(fd)
 		for k := 1; k <= len(fd.Choices); k++ {
@@ -988,12 +965,12 @@ func (f *Form) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 	return f, nil
 }
 
-// act runs a form action, checking the caller's own actions first.
+// act runs a form action, checking caller actions before built-in handlers.
 func (f *Form) act(id string) tea.Cmd {
 	if fn, ok := f.spec.Actions[id]; ok {
 		return fn(f)
 	}
-	// The help pane's paging keys scroll the help and leave the fields unchanged
+	// Help pane paging keys scroll only the help text.
 	if f.pane.act(id) {
 		return nil
 	}
@@ -1047,7 +1024,7 @@ func (f *Form) act(id string) tea.Cmd {
 	return nil
 }
 
-// CopySelection copies the selected field's text while all of it is selected, and reports false otherwise.
+// CopySelection copies the focused field text when all of it is selected.
 func (f *Form) CopySelection() (tea.Cmd, bool) {
 	e := f.edit()
 	if e == nil {
@@ -1060,7 +1037,7 @@ func (f *Form) CopySelection() (tea.Cmd, bool) {
 	return cmd, ok
 }
 
-// SelectAll selects the text of the selected field, so the next key replaces it.
+// SelectAll selects all text in the focused field so the next key replaces it.
 func (f *Form) SelectAll() {
 	if e := f.edit(); e != nil {
 		e.SelectAll()
@@ -1068,12 +1045,12 @@ func (f *Form) SelectAll() {
 	}
 }
 
-// emptiable reports whether the empty key clears the field, a choice only when it may be left unset and a list when it is not required.
+// emptiable reports whether the clear action applies to the focused field.
 func emptiable(fd *Field) bool {
 	return fd != nil && fd.Value != "" && (typed(fd.Kind) || fd.Kind == FieldChoice && fd.Unset || fd.Kind == FieldList && !fd.Required)
 }
 
-// empty clears the selected field: its typed text or its choice.
+// empty clears the focused field's text or choice value.
 func (f *Form) empty() tea.Cmd {
 	fd := f.field()
 	if !emptiable(fd) {
@@ -1089,8 +1066,8 @@ func (f *Form) empty() tea.Cmd {
 	return f.changed(*fd)
 }
 
-// click places the cursor on the row painted at line y, and a second click changes the row. A click on the scrollbar pages or jumps, and a
-// click on the help pane pages or grabs the pane's scrollbar. The rule between the fields and the pane ignores clicks.
+// click focuses or toggles the row at row y, or handles scrollbar and help pane clicks.
+// Clicks on the separator rule between fields and help are ignored.
 func (f *Form) click(x, y int) tea.Cmd {
 	if f.pane.click(x, y, f.w, f.env) {
 		return nil
@@ -1115,28 +1092,24 @@ func (f *Form) click(x, y int) tea.Cmd {
 	return nil
 }
 
-// formLine is one painted form line and its row, -1 for the intro and gaps.
+// formLine represents a single rendered form line and its associated row index (-1 for intro or gap lines).
 type formLine struct {
 	text string
 	row  int
-	// cursor is the cursor's column on a typed field, -1 when there is no cursor
+	// cursor is the caret column on a typed field, or -1 if none.
 	cursor int
-	// lit reports whether the line is highlighted, which makes it as wide as a highlighted row instead of ending at the last text column
+	// lit highlights the line across the full row width rather than stopping at the last text column.
 	lit bool
 }
 
-// valueLeast is the narrowest value beside a label, and labelLeast is the narrowest label column before its labels wrap.
+// valueLeast is the minimum width for an inline value; labelLeast is the minimum label column width before wrapping.
 const valueLeast, labelLeast = 8, 8
 
-// choiceOpen and choiceClose are the marks around a focused choice's or list's words, pointing at the keys that change it.
+// choiceOpen and choiceClose bracket a focused choice or list value to indicate left/right cycling keys.
 const choiceOpen, choiceClose = "‹ ", " ›"
 
-// columns returns the form's columns in text tw columns wide. Side by side, the label column is as wide as the widest label, shown or behind
-// the more options row, so the values hold still when that row opens, less the room that a value needs beside it, and a longer label wraps
-// in it. The values start a column gap after it. A text too narrow for the narrowest label and value side by side stacks each value under
-// its label instead, where the values start after the room for a focused choice's opening mark, the room that the column gap gives that
-// mark side by side. A text too narrow even for that room and a value with its closing mark starts the values at the text column, and the
-// values then show without the marks.
+// columns computes the label and value column layout within tw columns. Side-by-side mode sizes the label column
+// to the widest visible or hidden label; narrower widths stack values below labels with room for choice markers.
 func (f *Form) columns(tw int) (labelW, gapW, valueW int, stacked bool) {
 	if tw < labelLeast+render.ColumnGap+valueLeast {
 		gapW = ansi.StringWidth(choiceOpen)
@@ -1155,7 +1128,7 @@ func (f *Form) columns(tw int) (labelW, gapW, valueW int, stacked bool) {
 	return labelW, render.ColumnGap, tw - labelW - render.ColumnGap, false
 }
 
-// layout returns every form line at width w, laid out again only when the form changed, a card took a message or the theme changed.
+// layout returns all rendered lines at width w, recomputing only when form state or theme changed.
 func (f *Form) layout(w int) []formLine {
 	key := f.key(w)
 	if f.laid.ok && f.laid.key == key {
@@ -1166,20 +1139,15 @@ func (f *Form) layout(w int) []formLine {
 	return lines
 }
 
-// lay returns every form line in a pane w columns wide, and the field ids for the refusals that do not fit beside their values. The
-// intro, the labels and the notes start at the text column, and every value starts at the value column after the labels, or under its
-// label in a pane too narrow for both side by side. The cursor's mark sits in the mark column, and the focused field's rows are lit as wide
-// as a highlighted row. Blocks are a gap apart: the intro, a note, the send button, and a field with its unit under its value. Nothing else
-// shows under a field: the help, a choice's meaning and what a tab found show in the help pane, so a field's rows depend only on its label
-// and its value, and nothing moves when the cursor moves. The scrollbar's rail at the right stays clear whether or not a scrollbar shows,
-// so nothing moves when one comes and goes.
+// lay builds all form lines for width w and collects IDs of fields whose validation errors overflow inline space.
+// Help text and completion offers render in the help pane so field heights remain stable across focus changes.
 func (f *Form) lay(w int) ([]formLine, []string) {
 	t := f.env.Theme
 	tw, hw := textWidth(w), lineWidth(w)
 	blank := formLine{row: -1, cursor: -1}
 	var out []formLine
 	var unfit []string
-	// gapped reports whether the lines end in a gap or there are no lines yet, so a block that needs a gap before it adds one only once
+	// gapped tracks whether a blank separator line already precedes the next block.
 	gapped := true
 	sep := func() {
 		if !gapped {
@@ -1199,8 +1167,7 @@ func (f *Form) lay(w int) ([]formLine, []string) {
 			intro = append(intro, leadPad+dimmed(part, t))
 		}
 	}
-	// The intro keeps its largest row count at this width, so nothing under it moves up while the form is open, and every intro line
-	// shows whole
+	// Lock intro height to its initial row count at this width so content below never shifts upward.
 	f.introW, f.introN = w, heldCount(f.introW == w, f.introN, len(intro))
 	for k := range f.introN {
 		line := ""
@@ -1218,7 +1185,7 @@ func (f *Form) lay(w int) ([]formLine, []string) {
 	accent := lipgloss.NewStyle().Foreground(t.Accent)
 	lit := lipgloss.NewStyle().Background(t.Ghost)
 	toValue := strings.Repeat(" ", vx-space.Lead)
-	// owed reports whether the row before left lines under it, so the next row starts after a gap
+	// pendingGap tracks whether the preceding row added lines underneath, requiring a blank separator before the next row.
 	owed := false
 	for i, r := range f.rows() {
 		focused := i == f.focus
@@ -1226,14 +1193,14 @@ func (f *Form) lay(w int) ([]formLine, []string) {
 		if focused {
 			mark = markLead(t.Glyphs.Cursor, func(s string) string { return render.Paint(accent, s) })
 		}
-		// first returns one line for a row without a value column, such as a button row or the more options row, lit while the row has the cursor
+		// first builds a single full-width row without a value column (more-options or button row).
 		first := func(text string) formLine {
 			if focused {
 				text = render.Paint(lit, padRight(text, hw))
 			}
 			return formLine{text: text, row: i, cursor: -1, lit: focused}
 		}
-		// button adds a button's rows at the value column, with the cursor's mark on the first row
+		// button appends a button row at the value column with the focus marker on its first line.
 		button := func(label string) {
 			lead := mark
 			for _, part := range f.button(label, focused, vw) {
@@ -1274,10 +1241,8 @@ func (f *Form) lay(w int) ([]formLine, []string) {
 			button(fd.Label)
 			continue
 		}
-		// A number's unit follows the value on its first row while it leaves the value its narrowest width, and goes under the value
-		// otherwise, at every width the same way, so the unit never moves anything. A refusal follows the value on its first row only while
-		// it leaves the value its narrowest width and the value's row count without it, so nothing below moves. A refusal that does
-		// not fit paints the value in the bad color instead and is raised as a toast
+		// Place numeric units inline when width permits, otherwise on a sub-row so height stays invariant.
+		// Inline validation errors appear only when they fit without altering value wrapping; otherwise color the value and emit a toast.
 		least := min(valueLeast, vw)
 		tail := ""
 		var below []string
@@ -1314,7 +1279,7 @@ func (f *Form) lay(w int) ([]formLine, []string) {
 		if focused {
 			label = lipgloss.NewStyle().Foreground(t.Text).Bold(true)
 		}
-		// row returns one line of the field, lit while the field has the cursor and the line shows its label or its value
+		// row builds a single form line, highlighted when focused and containing a label or value.
 		row := func(text string, k int, shown bool) formLine {
 			line := formLine{text: text, row: i, cursor: -1, lit: focused && shown}
 			if line.lit {
@@ -1325,8 +1290,7 @@ func (f *Form) lay(w int) ([]formLine, []string) {
 			}
 			return line
 		}
-		// The gap before the value ends in the opening mark on the value's first row. A value that shows selected has its box's blank in
-		// the gap's last column on every value row
+		// Prefix the value gap with the opening marker on the first row, or selected padding on selected text rows.
 		opening := strings.Repeat(" ", max(gapW-ansi.StringWidth(before), 0)) + before
 		between := strings.Repeat(" ", gapW)
 		gapAt := func(k int) string {
@@ -1374,13 +1338,12 @@ func (f *Form) lay(w int) ([]formLine, []string) {
 	return out, unfit
 }
 
-// helpLines returns a field's lines in the help pane: its help, then for a choice the meaning of the choice it has, a gap apart. Notes
-// have no help.
+// helpLines builds the help pane lines for a field (help text followed by choice description if present). Notes have no help.
 func (f *Form) helpLines(fd Field) []string {
 	return f.helpWith(fd, choiceAt(&fd))
 }
 
-// helpWith returns a field's lines in the help pane while it has choice c, -1 for a value that no choice has.
+// helpWith builds help pane lines for a field with choice index c (-1 if unmatched).
 func (f *Form) helpWith(fd Field, c int) []string {
 	if fd.Kind == FieldNote {
 		return nil
@@ -1396,15 +1359,12 @@ func (f *Form) helpWith(fd Field, c int) []string {
 	return render.Blocks(help, meaning)
 }
 
-// statused reports whether the help pane keeps rows for a typed path field's state: the spinner while a tab reads a folder, and the
-// names that a tab found. A form without a typed path field does not keep those rows.
+// statused reports whether the form contains any path-completing text field that needs help pane status rows.
 func (f *Form) statused() bool {
 	return slices.ContainsFunc(f.fields, func(fd Field) bool { return typed(fd.Kind) && fd.Path != PathNone })
 }
 
-// statusRows returns the help pane's row count for a typed path field's state in a pane w columns wide: its longest text's row count at
-// the text width, so the state shows in full and the rows above it never move. The names that a tab found fit one row with their count,
-// which shows alone where no name fits whole beside it. A form without a typed path field has no status rows.
+// statusRows returns the fixed row count reserved for path field completion status in the help pane at width w.
 func (f *Form) statusRows(w int) int {
 	if !f.statused() {
 		return 0
@@ -1422,7 +1382,7 @@ func (f *Form) statusRows(w int) int {
 	return n
 }
 
-// formStatus is the help pane's status row count for a text width and a theme.
+// formStatus caches the help pane status row count for a text width and theme.
 type formStatus struct {
 	ok   bool
 	tw   int
@@ -1430,9 +1390,7 @@ type formStatus struct {
 	n    int
 }
 
-// needed returns the longest field help's row count, for the fields shown and behind the more options row, wrapped at the help pane's
-// text width in a pane w columns wide. A choice counts its help with the meaning of each of its choices. It is measured again only for
-// another width or after the fields changed.
+// needed computes and caches the maximum help line count across all visible and hidden fields at width w.
 func (f *Form) needed(w int) int {
 	if n := &f.need; n.ok && n.w == w && n.placed == f.placed {
 		return n.n
@@ -1450,9 +1408,7 @@ func (f *Form) needed(w int) int {
 	return most
 }
 
-// paneRows returns the help pane's rows in a form w columns wide and h rows tall: the rows for the help, which are the longest help's row
-// count up to the limits that a list's detail pane has, so the fields hold still while the cursor moves, and the status row for a typed
-// path field. A form without help or a path field has no pane.
+// paneRows computes the help pane height at width w and total height h so fields stay aligned as focus moves.
 func (f *Form) paneRows(w, h int) (help, status int) {
 	status = f.statusRows(w)
 	if need := f.needed(w); need > 0 {
@@ -1461,8 +1417,7 @@ func (f *Form) paneRows(w, h int) (help, status int) {
 	return help, status
 }
 
-// statusRow returns the help pane's status rows in a pane w columns wide, wrapped to the text width: the spinner while a tab reads a folder
-// for the focused field, the names that a tab found, or blank rows.
+// statusRow returns the wrapped help pane status lines (spinner while reading, completion matches, or blank rows).
 func (f *Form) statusRow(w int) string {
 	t := f.env.Theme
 	text := ""
@@ -1483,13 +1438,10 @@ func (f *Form) statusRow(w int) string {
 	return strings.Join(rows, "\n")
 }
 
-// buttonPad is the number of blank columns inside a button's box on each side of its label.
+// buttonPad is the horizontal padding inside each side of a button box.
 const buttonPad = 1
 
-// button returns a button's rows, at most vw columns wide: its label in its colors, lit in the accent while it has the cursor, with a blank
-// inside the box before and after the label. A label too long for one row wraps inside the box, and the box's rows all take the widest
-// row's width, so the box stays one block. A value column too narrow for the box's blanks and a wide character shows the label without a
-// box.
+// button renders a uniformly padded button block within vw columns, falling back to unboxed text on very narrow widths.
 func (f *Form) button(label string, focused bool, vw int) []string {
 	t := f.env.Theme
 	style := lipgloss.NewStyle().Foreground(t.On(t.SteelBright)).Background(t.SteelBright)
@@ -1497,7 +1449,7 @@ func (f *Form) button(label string, focused bool, vw int) []string {
 		style = lipgloss.NewStyle().Foreground(t.Bg).Background(t.Accent).Bold(true)
 	}
 	if vw-2*buttonPad < textLeast {
-		// A value column too narrow for the box's blanks and a wide character shows the label without a box, in the button's color
+		// Fall back to unboxed button text when the column cannot fit side padding and a wide rune.
 		ink := lipgloss.NewStyle().Foreground(t.SteelBright)
 		if focused {
 			ink = lipgloss.NewStyle().Foreground(t.Accent).Bold(true)
@@ -1521,15 +1473,15 @@ func (f *Form) button(label string, focused bool, vw int) []string {
 	return rows
 }
 
-// selectedStyle returns the selected look: a typed value's look while the next key replaces it.
+// selectedStyle returns the highlight style for pre-selected text values.
 func selectedStyle(t theme.Theme) lipgloss.Style {
 	return lipgloss.NewStyle().Foreground(t.Bg).Background(t.Ice)
 }
 
-// selectedBlank returns a blank in the selected look, which a selected value's box starts with in the gap before the value.
+// selectedBlank returns a padded blank using the pre-selected highlight style.
 func selectedBlank(t theme.Theme) string { return selectedStyle(t).Render(" ") }
 
-// dimLines dims text line by line, so each line of a multi-line help keeps its color after a split.
+// dimLines dims each line individually so multi-line help text retains styling across wraps.
 func dimLines(text string, t theme.Theme) string {
 	lines := strings.Split(text, "\n")
 	for i, line := range lines {
@@ -1538,14 +1490,8 @@ func dimLines(text string, t theme.Theme) string {
 	return strings.Join(lines, "\n")
 }
 
-// valueCells returns a field's value in rows at most cw columns wide, wrapped so it reads in full, with the same rows whether or not the
-// field has the cursor, after a gap gapW columns wide. A focused choice or list shows its marks around its words while the gap has room
-// for the opening mark and the rows for the closing mark: before is the mark for the gap before the value, and the last row ends in the
-// other mark. A typed field wraps one column short, leaving the caret a cell at the end of a full row, while that leaves a wide character
-// room. Its text that the next key replaces shows in a box from the gap's last column, which before then has, over the caret's column,
-// so the box has a blank inside it on each side, and a gap or a value too narrow for those blanks shows the text in the selected color
-// without a box. A focused typed field also returns the caret's column and row, and other fields return a negative column. A bad value,
-// refused by a reason that does not fit beside it, is painted in the bad color.
+// valueCells wraps and styles a field value within cw columns, returning display rows, choice prefix marker,
+// and caret coordinates (cx < 0 for non-text or unfocused fields).
 func (f *Form) valueCells(fd Field, cw, gapW int, focused, bad bool) (cells []string, before string, cx, cy int) {
 	t := f.env.Theme
 	accent := lipgloss.NewStyle().Foreground(t.Accent)
@@ -1570,7 +1516,7 @@ func (f *Form) valueCells(fd Field, cw, gapW int, focused, bad bool) (cells []st
 	}
 	switch fd.Kind {
 	case FieldBool:
-		// Both answers keep the row count of the longer one, so flipping the switch moves nothing under it
+		// Keep both boolean labels the same height so toggling does not shift rows below.
 		off, on := wrapWords("[ ] "+lang.T("No"), cw), wrapWords("[x] "+lang.T("Yes"), cw)
 		rows := off
 		if fd.Value == "true" {
@@ -1646,7 +1592,7 @@ func (f *Form) valueCells(fd Field, cw, gapW int, focused, bad bool) (cells []st
 	return rows, "", x, y
 }
 
-// editOf returns the line editor for the field with the id, nil when the field is not typed.
+// editOf returns the line editor for field id, or nil if it is not a text field.
 func (f *Form) editOf(id string) *field.Field {
 	for i, fd := range f.fields {
 		if fd.ID == id {
@@ -1656,12 +1602,10 @@ func (f *Form) editOf(id string) *field.Field {
 	return nil
 }
 
-// View returns the visible lines over the help pane, drawn again only when the form changed, a card took a message, or the size or the
-// theme changed. A frame that only turns the spinner in the help pane's status row paints that row again and keeps the rest, and a frame
-// that only moves a spinner beside the form draws nothing in the form.
+// View renders the form and help pane, repainting only the status row for spinner ticks or skipping unchanged frames.
 func (f *Form) View(w, h int) string {
 	if narrow(w) {
-		// A pane too narrow for text forgets the last paint's rows, so no click, grab or cursor lands on a field that is not drawn
+		// Clear hit-test state when the viewport is too narrow to render fields cleanly.
 		f.w, f.h, f.railed, f.cx = w, 0, false, -1
 		f.grip.Drop()
 		f.pane.hide()
@@ -1687,10 +1631,7 @@ func (f *Form) View(w, h int) string {
 	return d.view
 }
 
-// draw returns the visible lines at the size, keeping the focused field's rows visible, beside a scrollbar while the lines run past their
-// rows, then under a rule the help pane with the focused field's help, beside its own scrollbar while the help runs past its rows. It
-// reports whether the pane's status row follows, which View paints. A pane without room for a row of fields above it shows neither the
-// pane nor its rule. A refusal that does not fit beside its value is raised as an error toast here, once, at the painted width.
+// draw renders the scrollable field list and help pane at size (w, h), emitting any overflowing error toasts.
 func (f *Form) draw(w, h int) (string, bool) {
 	f.w = w
 	lines := f.layout(w)
@@ -1763,8 +1704,7 @@ func (f *Form) draw(w, h int) (string, bool) {
 	return strings.Join(out, "\n"), status > 0
 }
 
-// tell raises each refusal that does not fit beside its value as an error toast, once for each refusal, with the field's label before it.
-// A refusal that cleared, or that another refusal replaced, is forgotten, so that field's next refusal is raised again.
+// tell emits one error toast per overflowing field validation error, resetting once the error clears or changes.
 func (f *Form) tell() {
 	for id, text := range f.told {
 		if f.errs[id] != text {
@@ -1787,15 +1727,15 @@ func (f *Form) tell() {
 	}
 }
 
-// rail returns the scrollbar beside the form's lines while they run past its rows, lit where the pointer is on it.
+// rail returns the scrollbar for overflowing field lines, highlighted under the pointer.
 func (f *Form) rail() Scrollbar {
 	return f.grip.On(Scrollbar{Height: f.h, Total: f.n, Offset: f.top, Visible: f.h})
 }
 
-// onRail reports whether the cell lies on the scrollbar's rail beside the fields while they run past the rows.
+// onRail reports whether the cell lies on the field scrollbar rail while overflowing.
 func (f *Form) onRail(x, y int) bool { return f.railed && x >= f.w-space.Rail && y >= 0 && y < f.h }
 
-// Grabs reports whether a press at the cell grabs the thumb on the scrollbar beside the fields or beside the help.
+// Grabs reports whether a press grabs the field or help pane scrollbar thumb.
 func (f *Form) Grabs(x, y int) bool {
 	if f.onRail(x, y) && f.rail().OnTrack(y) {
 		return true
@@ -1803,7 +1743,7 @@ func (f *Form) Grabs(x, y int) bool {
 	return f.pane.grabs(x, y, f.w, f.env)
 }
 
-// Hover lights the part of a scrollbar under the pointer, beside the fields or beside the help, and reports whether the lit part changed.
+// Hover updates scrollbar hover state for the field and help panes, returning true if the highlight changed.
 func (f *Form) Hover(x, y int) bool {
 	rows := f.grip.Hover(f.rail(), y, x >= 0 && f.onRail(x, y))
 	help := f.pane.hover(x, y, f.w, f.env)
@@ -1814,12 +1754,12 @@ func (f *Form) Hover(x, y int) bool {
 	return false
 }
 
-// Wheels reports whether a wheel turn at the cell scrolls an overflowing form pane: the fields or the help pane.
+// Wheels scrolls an overflowing field or help pane on mouse wheel input.
 func (f *Form) Wheels(x, y int) bool {
 	return f.railed && y >= 0 && y < f.h || f.pane.overflows() && f.pane.covers(y)
 }
 
-// railClick pages the lines for a click on a scrollbar cap and grabs the thumb for a click on its track.
+// railClick handles scrollbar cap clicks (page) and track clicks (thumb grab).
 func (f *Form) railClick(y int) tea.Cmd {
 	switch hit, top := f.grip.Press(f.rail(), y); hit {
 	case ScrollPageUp:
@@ -1832,7 +1772,7 @@ func (f *Form) railClick(y int) tea.Cmd {
 	return nil
 }
 
-// scrollTo shows the lines from top on without forcefully resetting focus.
+// scrollTo jumps to top without forcing focus onto the visible region.
 func (f *Form) scrollTo(top int) tea.Cmd {
 	lines := f.layout(f.w)
 	f.top = min(max(top, 0), max(len(lines)-f.h, 0))
@@ -1840,8 +1780,7 @@ func (f *Form) scrollTo(top int) tea.Cmd {
 	return nil
 }
 
-// Rows returns the form's row count at width w: its lines, then the help pane under its rule, as tall as the longest help up to a list's
-// detail limit, with the status row for a typed path field.
+// Rows returns the total form height at width w, including fields, divider rule, help pane, and path status row.
 func (f *Form) Rows(w int) int {
 	n := len(f.layout(w))
 	if help, status := f.paneRows(w, 2*detailRows); help+status > 0 {
@@ -1850,8 +1789,7 @@ func (f *Form) Rows(w int) int {
 	return n
 }
 
-// Cursor returns the terminal cursor at the caret in the focused typed field, and none while no typed field has the cursor or the field's
-// caret row is out of view.
+// Cursor returns the terminal cursor position inside the focused text field, or nil if hidden or scrolled out of view.
 func (f *Form) Cursor() *tea.Cursor {
 	if f.cx < 0 {
 		return nil
@@ -1859,9 +1797,8 @@ func (f *Form) Cursor() *tea.Cursor {
 	return tea.NewCursor(f.cx, f.cy)
 }
 
-// wrapWords returns text broken between words to fit width cells, and a word longer than the width is broken too. The first line keeps its
-// indent, the other lines lose theirs, and the styling carries over the breaks. Tabs become blanks first, because a tab has no width until
-// the terminal draws it.
+// wrapWords wraps text at word boundaries (and breaks long words) within width cells, preserving leading indentation
+// only on the first line and converting tabs to spaces so width measurement matches terminal output.
 func wrapWords(text string, width int) []string {
 	lines := strings.Split(ansi.Wrap(render.Untab(text), width, ""), "\n")
 	for i := 1; i < len(lines); i++ {

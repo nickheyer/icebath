@@ -8,10 +8,10 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// The CUDA driver NVIDIA's driver for Windows puts in System32
+// NVIDIA CUDA driver DLL in System32.
 var nvcuda = windows.NewLazySystemDLL("nvcuda.dll")
 
-// Newest CUDA the installed driver runs, as cuDriverGetVersion of its CUDA driver gives it, which starts no CUDA in the process
+// cudaDriver queries cuDriverGetVersion without initializing a CUDA context.
 func cudaDriver() (string, bool) {
 	get := nvcuda.NewProc("cuDriverGetVersion")
 	if get.Find() != nil {
@@ -24,8 +24,7 @@ func cudaDriver() (string, bool) {
 	return cudaOf(int(code))
 }
 
-// Whether the first NVIDIA processor works in the computer's memory, as the CUDA driver's integrated attribute says. This starts the
-// driver in the process, so it is asked only where nvidia-smi does not settle it
+// cudaIntegrated checks CU_DEVICE_ATTRIBUTE_INTEGRATED on device 0 (initializes CUDA in-process).
 func cudaIntegrated() (bool, bool) {
 	start, get, attribute := nvcuda.NewProc("cuInit"), nvcuda.NewProc("cuDeviceGet"), nvcuda.NewProc("cuDeviceGetAttribute")
 	if start.Find() != nil || get.Find() != nil || attribute.Find() != nil {

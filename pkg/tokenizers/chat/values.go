@@ -9,14 +9,14 @@ import (
 	"strings"
 )
 
-// A list, shared by every name it is bound to so appending through one is seen through all, as Python's lists are
+// List represents a mutable Python list (or tuple when Tuple is true) with shared reference semantics.
 type List struct {
 	Items []any
-	// Written with parentheses, as a tuple
+	// Tuple marks values created with tuple syntax.
 	Tuple bool
 }
 
-// A mapping in the order its keys were put in, as Python's dicts are
+// Dict is an insertion-ordered mapping matching Python dict semantics.
 type Dict struct {
 	keys   []any
 	values map[any]any
@@ -24,7 +24,7 @@ type Dict struct {
 
 func NewDict() *Dict { return &Dict{values: map[any]any{}} }
 
-// The key as a dict holds it: whole numbers as int64, so 1 and 1.0 are one key
+// dictKey normalizes integer and integral float keys to int64 so 1 and 1.0 share one slot.
 func dictKey(k any) any {
 	switch v := k.(type) {
 	case int:
@@ -64,16 +64,16 @@ func (d *Dict) Keys() []any { return slices.Clone(d.keys) }
 
 func (d *Dict) Len() int { return len(d.keys) }
 
-// A namespace() object, whose attributes a set statement may change from inside a loop
+// Namespace is a mutable attribute container that can be updated from inside loops.
 type Namespace struct{ *Dict }
 
-// A name nothing defines, which prints as nothing and is false
+// Undefined represents an unset template variable, which renders as empty and evaluates falsy.
 type Undefined struct{ Name string }
 
-// Something a template calls: a global, a macro or a bound method
+// Callable is a template function, macro, or bound method.
 type Callable func(c *call) (any, error)
 
-// The arguments of a call, positional and by name
+// call stores positional and keyword arguments for a Callable invocation.
 type call struct {
 	args   []any
 	kwargs *Dict
@@ -81,7 +81,7 @@ type call struct {
 	caller any
 }
 
-// The value of a Go value of JSON's kinds: maps and slices as dicts and lists, numbers as int64 or float64
+// FromGo converts Go/JSON values into chat template runtime values (*Dict, *List, int64, float64, etc.).
 func FromGo(v any) any {
 	switch x := v.(type) {
 	case nil, bool, string, int64, float64, *List, *Dict, *Namespace, Undefined, Callable:
@@ -140,7 +140,7 @@ func FromGo(v any) any {
 	return FromGo(decoded)
 }
 
-// Python's truth of a value
+// truthy evaluates Python truthiness for v.
 func truthy(v any) bool {
 	switch x := v.(type) {
 	case nil, Undefined:
@@ -161,7 +161,7 @@ func truthy(v any) bool {
 	return true
 }
 
-// A float as Python writes it: the shortest digits that read back the same, an exponent past 1e16 or below 1e-4, a .0 on whole numbers
+// pyFloat formats f using Python float formatting rules.
 func pyFloat(f float64) string {
 	switch {
 	case math.IsInf(f, 1):
@@ -188,7 +188,7 @@ func pyFloat(f float64) string {
 	return s
 }
 
-// A string as Python's repr writes it
+// pyRepr formats s using Python repr() quoting.
 func pyRepr(s string) string {
 	quote := byte('\'')
 	if strings.Contains(s, "'") && !strings.Contains(s, "\"") {
@@ -217,7 +217,7 @@ func pyRepr(s string) string {
 	return b.String()
 }
 
-// A value as Python's str writes it, which is what {{ }} prints
+// toString formats v using Python str() semantics for {{ }} output.
 func toString(v any) string {
 	switch x := v.(type) {
 	case nil:
@@ -239,7 +239,7 @@ func toString(v any) string {
 	return repr(v)
 }
 
-// A value as Python's repr writes it, which is how lists and dicts print what they hold
+// repr formats v using Python repr() semantics for containers and strings.
 func repr(v any) string {
 	switch x := v.(type) {
 	case string:
@@ -270,8 +270,7 @@ func repr(v any) string {
 	return toString(v)
 }
 
-// A value as Python's json.dumps writes it, with indent and separators as asked and non-ASCII kept, the way transformers' chat templates
-// call tojson
+// toJSON serializes v using Python json.dumps formatting while preserving non-ASCII characters.
 func toJSON(v any, indent string, item, key string, sortKeys bool, depth int) string {
 	switch x := v.(type) {
 	case nil, Undefined:
@@ -332,7 +331,7 @@ func wrapJSON(open, shut string, parts []string, indent, item string, depth int)
 	return open + inner + strings.Join(parts, strings.TrimRight(item, " ")+inner) + "\n" + strings.Repeat(indent, depth) + shut
 }
 
-// A string as JSON writes it with non-ASCII characters kept as they are
+// jsonString encodes s as a JSON string literal without escaping non-ASCII runes.
 func jsonString(s string) string {
 	var b strings.Builder
 	b.WriteByte('"')
@@ -364,7 +363,7 @@ func jsonString(s string) string {
 	return b.String()
 }
 
-// The kind of a value as an error names it
+// kind returns the Python-style type name of v for error messages.
 func kind(v any) string {
 	switch v.(type) {
 	case nil:

@@ -8,22 +8,20 @@ import (
 	"syscall"
 )
 
-// A log file is held open between records, its identity looked at before each, since moving it under a writer takes nothing from it
+// held indicates log files stay open between writes on Unix.
 const held = true
 
-// Opens the file at the path to append to, made owner-only when missing, refusing a link put in its place, which would have the log
-// written to a file it names
+// openAppend opens path for appending with 0600 permissions, refusing symlinks.
 func openAppend(path string) (*os.File, error) {
 	return os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY|syscall.O_NOFOLLOW, 0o600)
 }
 
-// Opens the log file at the path to read, the processes that write it turning it over meanwhile as they would
+// Open opens a log file for reading.
 func Open(path string) (*os.File, error) {
 	return os.Open(path)
 }
 
-// Gives the file or folder at the path the owner of the folder it is in, when this process runs as root and that folder is another user's,
-// so the user icebath runs as can write it later, as when icebath ran under sudo
+// Adopt sets ownership of path to match its parent directory when running as root (for example under sudo).
 func Adopt(path string) error {
 	if os.Geteuid() != 0 {
 		return nil
@@ -39,7 +37,7 @@ func Adopt(path string) error {
 	return os.Lchown(path, int(owner.Uid), int(owner.Gid))
 }
 
-// Whether the file or folder at the path belongs to a user other than the one this process runs as, who then may not write it
+// Foreign reports whether path is owned by a different user than the current effective UID.
 func Foreign(path string) bool {
 	info, err := os.Lstat(path)
 	if err != nil {

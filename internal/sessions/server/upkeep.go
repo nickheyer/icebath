@@ -29,8 +29,7 @@ func (s *service) Prune(ctx context.Context, request *sessionsv1.PruneRequest) (
 	}
 	request = proto.Clone(request).(*sessionsv1.PruneRequest)
 	request.Filter = filter
-	// The counts are read before anything is deleted. A prune of the sessions that never ran a turn picks them by its days and not by the
-	// filter, so it has none
+	// Read counts before deleting anything. Unentered-turn pruning selects by age rather than filter, so omit the filter here.
 	var counts *sessionsv1.PruneCounts
 	if request.NeverActiveDays == nil {
 		if counts, err = store.CountPrune(ctx, filter); err != nil {
@@ -49,8 +48,7 @@ func (s *service) Prune(ctx context.Context, request *sessionsv1.PruneRequest) (
 		return nil, failure(err)
 	}
 	response.Counts = counts
-	// Every session the prune deleted is let go here, the listed newest session of each conversation and every other one that went with
-	// it, also when a later write failed after some went
+	// Release every deleted session (listed heads and any dependent rows), even if a later delete fails partway through.
 	if !request.GetDryRun() {
 		gone := slices.Clone(response.GetDeletedIds())
 		for _, session := range response.GetSessions() {
@@ -73,8 +71,7 @@ func (s *service) Archive(ctx context.Context, request *sessionsv1.ArchiveReques
 	if err != nil {
 		return nil, err
 	}
-	// An archive that includes sessions a live process runs archives only those this server may write. Sessions held by another window are
-	// not archived from under it, so the filter keeps only the ids the guard allows.
+	// Only archive sessions this server can write, excluding sessions locked by other windows.
 	if filter.GetIncludeOwned() && !request.GetDryRun() {
 		planned, err := store.Archive(ctx, filter, true)
 		if err != nil {
@@ -100,12 +97,9 @@ func (s *service) Archive(ctx context.Context, request *sessionsv1.ArchiveReques
 	return response, failure(err)
 }
 
-// archiveReceipted commits the archive of each session the filter matches as a receipted change of its own, under the request id the
-// client sent, so the same archive sent again changes no session twice. The sessions are those a plain archive takes. With
-// include_archived set, the sessions of the profile that the filter names by id, are archived already and this server may write are sent
-// again too, so a repeat of an archive of named sessions answers each session the first one archived from its receipt, as that archive
-// answered. The revision and generation the client read fit one session, so either fence on a filter that matches more is refused before
-// anything changes
+// archiveReceipted archives each matching session via a separate receipted mutation under the request ID so duplicate requests do not
+// re-apply. With include_archived set, explicitly named archived writable sessions are replayed from their receipts. Expected revision or
+// generation fences are rejected when the filter matches multiple sessions.
 func (s *service) archiveReceipted(ctx context.Context, store sessions.Store, filter *sessionsv1.Filter,
 	request *sessionsv1.ArchiveRequest) (*sessionsv1.ArchiveResponse, error) {
 	planned, err := store.Archive(ctx, filter, true)
@@ -127,7 +121,7 @@ func (s *service) archiveReceipted(ctx context.Context, store sessions.Store, fi
 	}
 	if (request.ExpectedRevision != nil || request.ExpectedGeneration != nil) && len(targets) > 1 {
 		return nil, failure(fault.Refuse(fault.ReasonInvalidParams, "expected_revision",
-			"The revision and generation of an archive fit one session, and the filter matches more."))
+			"Expected revision and generation apply to one session, but the filter matches multiple."))
 	}
 	out := &sessionsv1.ArchiveResponse{Owned: planned.GetOwned(), Pinned: planned.GetPinned()}
 	writer := s.writer()
@@ -169,7 +163,7 @@ func (s *service) Stats(ctx context.Context, request *sessionsv1.StatsRequest) (
 		Receipts:     caps.Receipts,
 		Admin:        caps.Admin,
 	}
-	// The probe runs before the state is read, because a probe that meets structural damage latches the state
+	// Run the probe before reading state so any detected structural damage latches into the state first.
 	probe := health.Probe(ctx)
 	response.Health = &sessionsv1.Probe{Status: string(probe.Status), Detail: probe.Detail, State: string(health.State())}
 	return response, nil

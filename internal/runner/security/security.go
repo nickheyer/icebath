@@ -14,7 +14,7 @@ import (
 
 type checks struct{}
 
-// Whether others can change the scripts that scheduled jobs and webhooks run, which then run their code as the user with nobody watching
+// Register registers security checks for automation scripts and the run ledger.
 func Register(host *security.Security) {
 	host.Register(checks{})
 }
@@ -24,7 +24,7 @@ func (checks) Checks(*config.Config) []security.Check {
 		{Name: "runner.ledger", Title: "Run ledger", Run: ledger}}
 }
 
-// Whether others can read the ledger of the profile's runs, which holds the results waiting to be delivered and what each attempt was of
+// ledger checks whether other local users can read the profile run ledger database.
 func ledger(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	path := filepath.Join(cfg.ProfileDir(cfg.Profile()), "runs", "executions.db")
 	if !fsx.IsFile(path) {
@@ -45,8 +45,8 @@ func ledger(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 		}}}, nil
 }
 
-// The scripts folder of the profile and every file in it that others can change: a scheduled job or a webhook runs what such a file holds
-// next time, as the user. Where a folder above shuts others out, as it does on Linux and macOS, it is told as hygiene alone
+// scripts checks whether other local users can write to the automation scripts directory or files, downgrading to Low severity if a
+// parent directory already blocks access.
 func scripts(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	dir := runner.Scripts(cfg)
 	if !fsx.IsDir(dir) {
@@ -72,26 +72,26 @@ func scripts(_ context.Context, cfg *config.Config) ([]security.Finding, error) 
 			return nil
 		}
 		rel, _ := filepath.Rel(dir, path)
-		finding := security.Finding{Key: filepath.ToSlash(rel), Severity: security.High, Title: "Others can change the script " + rel,
-			About: reach.Subject() + " may change " + path + ", which scheduled jobs and webhooks run as you with nobody watching.",
-			Fix:   "Let only you change " + path + ".", Repairs: "Takes the right to change " + path + " away from everyone but you."}
+		finding := security.Finding{Key: filepath.ToSlash(rel), Severity: security.High, Title: "Others can modify script " + rel,
+			About: reach.Subject() + " can modify " + path + ", which scheduled jobs and webhooks execute unattended as your user.",
+			Fix:   "Restrict write access on " + path + " to your user.", Repairs: "Restricts write access on " + path + " to your user."}
 		if entry.IsDir() {
-			finding.Title = "Others can change the folder " + rel + " of the scripts"
+			finding.Title = "Others can modify scripts directory " + rel
 			if rel == "." {
-				finding.Key, finding.Title = "folder", "Others can change the scripts folder"
+				finding.Key, finding.Title = "folder", "Others can modify the scripts directory"
 			}
-			finding.About = reach.Subject() + " may add and change scripts in " + path + ", which scheduled jobs and webhooks run as you " +
-				"with nobody watching."
+			finding.About = reach.Subject() + " can add or modify scripts in " + path + ", which scheduled jobs and webhooks execute " +
+				"unattended as your user."
 		}
 		if closed {
 			finding.Severity = security.Low
-			finding.About += " The parent folders currently block them."
+			finding.About += " The parent directories currently block them."
 		}
 		finding.Repair = func(context.Context) (string, error) {
 			if err := security.Unwritable(path); err != nil {
 				return "", err
 			}
-			return "Only you may change " + path + " now.", nil
+			return "Only your user can modify " + path + " now.", nil
 		}
 		out = append(out, finding)
 		return nil

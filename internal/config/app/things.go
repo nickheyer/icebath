@@ -16,13 +16,12 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// things reports whether table entries are things with several named fields, which the user changes on the entry page
+// things reports whether table entries are multi-field objects edited on a dedicated entry page.
 func things(setting *configv1.Setting) bool {
 	return slices.ContainsFunc(setting.GetEntry().GetFields(), func(field *configv1.Setting) bool { return field.GetKey() != "" })
 }
 
-// entryAdvanced returns the row that opens the advanced fields for one entry and the action that opens their list. It returns false when
-// there are too few advanced fields to put behind a row
+// entryAdvanced returns the Advanced row cells and open callback for one entry, or false if too few fields are advanced.
 func (s *settings) entryAdvanced(table, name string) ([]string, func() tea.Cmd, bool) {
 	own, rare := s.fields(table, name)
 	if !apart(own, rare) {
@@ -31,7 +30,7 @@ func (s *settings) entryAdvanced(table, name string) ([]string, func() tea.Cmd, 
 	return s.advancedCells(rare), func() tea.Cmd { return s.entryBehind(table, name) }, true
 }
 
-// entryBehind opens the advanced fields for one entry over the hub
+// entryBehind opens the advanced fields page for a table entry.
 func (s *settings) entryBehind(table, name string) tea.Cmd {
 	said := s.thingName(table, name)
 	about := "Advanced " + said + " settings"
@@ -41,14 +40,13 @@ func (s *settings) entryBehind(table, name string) tea.Cmd {
 	}))
 }
 
-// thingName returns the table entry name that the user sees
+// thingName returns the display name for a table entry.
 func (s *settings) thingName(table, name string) string {
 	setting := s.find(table)
 	return s.entryName(setting, setting.GetEntry(), name, true)
 }
 
-// thingRow is one row on a thing page: one field, a group of fields that opens its own page, the Advanced row for rarely changed fields,
-// the Rename row or the Remove row
+// thingRow represents one row on an entry page: a field, field group, Advanced row, Rename row, or Remove row.
 type thingRow struct {
 	setting          *configv1.Setting
 	group            string
@@ -56,13 +54,12 @@ type thingRow struct {
 	rename, removing bool
 }
 
-// groupTitle returns the title for a group of entry fields, made from the group key because no setting gives the group a title
+// groupTitle derives a display title from an entry field group key.
 func groupTitle(group string) string {
 	return strs.Capital(strings.ReplaceAll(strings.ReplaceAll(group, "_", " "), "-", " "))
 }
 
-// groupPage returns the page for a group of entry fields at the given group path, with each field as an option row with the control for
-// its kind
+// groupPage builds the settings list page for a nested entry field group.
 func (s *settings) groupPage(table, name string, path []string) *cards.List {
 	said := s.thingName(table, name) + " " + s.kit.Env.Theme.Glyphs.Forward + " " + groupTitle(path[len(path)-1])
 	key := "setting:" + table + ":" + name + ":" + strings.Join(path, ".")
@@ -72,9 +69,8 @@ func (s *settings) groupPage(table, name string, path []string) *cards.List {
 	})
 }
 
-// thing returns the page for one entry in a things table: its fields as option rows with their kinds' controls, each group of fields as a
-// row that opens their page, the rarely changed fields behind Advanced, then Rename and Remove. Moved receives the new name when the
-// thing is renamed.
+// thing builds the detail page for one structured table entry (fields, field groups, Advanced, Rename, and Remove).
+// moved is invoked with the new name if the entry is renamed.
 func (s *settings) thing(setting *configv1.Setting, name string, moved func(to string)) *cards.List {
 	t := s.kit.Env.Theme
 	table := setting.GetKey()
@@ -189,10 +185,9 @@ func (s *settings) thing(setting *configv1.Setting, name string, moved func(to s
 	return list
 }
 
-// renameThing renames a thing the way renameEntry renames an entry. The thing page closes, and moved receives the new name once it is saved
+// renameThing renames a structured table entry, closing its page and invoking moved after saving.
 func (s *settings) renameThing(setting *configv1.Setting, name string, page *cards.List, moved func(to string)) tea.Cmd {
-	// The table value is decoded once per stored text because each key press checks the typed name against it. The value is shared, so a
-	// caller that changes it must change a copy
+	// Parse once per stored string because each keystroke validates against it; treat the decoded map as read-only.
 	var read parsed
 	held := func() map[string]any {
 		entries, _ := read.of(s.current(setting).GetValue()).(map[string]any)
@@ -201,11 +196,7 @@ func (s *settings) renameThing(setting *configv1.Setting, name string, page *car
 	return s.renameEntry(setting, setting.GetEntry(), "", name, held, func() tea.Cmd { return s.hub.Close(page) }, moved)
 }
 
-// renameEntry renames a table entry, or a value in a group of values under the path inside a free-form table entry. The new name is picked
-// from a things table's things or a table's known names, otherwise typed, and a table with case-insensitive names also accepts the same
-// name with different case. The whole table, or the group, is written in one write with the entry under its new name: the service
-// recognizes the rename and renames the entry in place, so it keeps its position, its comments, its contents, its secrets and its variable
-// references. Closing runs with the write when given, and moved receives the new name once it is saved.
+// renameEntry prompts for a new name and saves the table or group with the renamed entry in place to preserve YAML comments, ordering, secrets, and references.
 func (s *settings) renameEntry(setting *configv1.Setting, schema *configv1.Entry, path, name string, held func() map[string]any,
 	closing func() tea.Cmd, moved func(to string)) tea.Cmd {
 	key := setting.GetKey()
@@ -216,7 +207,7 @@ func (s *settings) renameEntry(setting *configv1.Setting, schema *configv1.Entry
 	named := func(entry string) string { return s.entryName(setting, schema, entry, path == "") }
 	taken := func(to string) string {
 		if have, there := holding(schema, held(), to); there && have != name {
-			return "There is " + article(what) + " " + what + " named " + named(have) + " already."
+			return strs.Capital(article(what)) + " " + what + " named " + named(have) + " already exists."
 		}
 		return ""
 	}
@@ -260,7 +251,7 @@ func (s *settings) renameEntry(setting *configv1.Setting, schema *configv1.Entry
 				}
 			}
 			if len(choices) == 0 {
-				return s.hub.Say(said+" was not renamed because every "+what+" is in the list already.", cards.NoteInfo)
+				return s.hub.Say(said+" was not renamed because every "+what+" is already in the list.", cards.NoteInfo)
 			}
 			return s.kit.Pick(s.hub, title, "Rename", choices, "", func(choice tui.Choice) tea.Cmd { return move(choice.ID) })
 		}
@@ -273,10 +264,7 @@ func (s *settings) renameEntry(setting *configv1.Setting, schema *configv1.Entry
 	return s.kit.Ask(s.hub, title, field, "Rename", func(typed string) tea.Cmd { return move(strings.TrimSpace(typed)) })
 }
 
-// addThing adds a thing to a table as a job: its name, picked from the table's things, from its known names, or typed, then only the fields
-// the thing needs: the typed fields in one form, each choice from its list, and each field with a picker from that picker. The thing is
-// saved after the last step, and shown receives its name. Typing a name that is already in the table opens that thing's page. So does a
-// thing with a field that no step can set, and the page opens ready to set that field.
+// addThing runs a multi-step creation flow for a new table entry (name + required fields), opening an existing entry if its name is already present.
 func (s *settings) addThing(setting *configv1.Setting, title string, held func() map[string]any, shown func(name string), open func(name string) tea.Cmd) tea.Cmd {
 	schema := setting.GetEntry()
 	what := noun(setting)
@@ -300,12 +288,12 @@ func (s *settings) addThing(setting *configv1.Setting, title string, held func()
 	}
 	values := map[string]any{}
 	finish := func(name string) tea.Cmd {
-		// A dotted field key puts the value inside its group
+		// Store dotted field keys under nested group maps.
 		entry := map[string]any{}
 		for key, value := range values {
 			entry = putAt(entry, key, value)
 		}
-		// The settings file does not keep an empty entry, so a thing with no asked fields is saved with the field defaults
+		// Seed field defaults when no required fields were collected so the non-empty entry persists in YAML.
 		if len(entry) == 0 {
 			for _, field := range schema.GetFields() {
 				if value := decode(field.GetDefaultValue()); field.GetKey() != "" && value != nil {
@@ -318,16 +306,15 @@ func (s *settings) addThing(setting *configv1.Setting, title string, held func()
 		if len(later) == 0 {
 			return tea.Batch(flow.End(), s.keepEntry(setting, name, entry, told, func() { shown(name) }))
 		}
-		// A field no step can ask is set on the thing's page, which opens once the thing is kept
+		// Open the entry page when remaining required fields must be configured there.
 		var titles []string
 		for _, field := range later {
 			titles = append(titles, field.GetTitle())
 		}
-		told = "Added " + said + ", which still needs " + strs.And(titles) + "."
+		told = "Added " + said + ". Set " + strs.And(titles) + " on its page."
 		return tea.Batch(flow.End(), s.keepEntry(setting, name, entry, told, func() { shown(name) }), open(name))
 	}
-	// Each field with a picker is picked from that picker. Every answer goes into the entry under its field key, and an empty answer removes
-	// that key
+	// Collect picker-backed required fields one step at a time (clearing empty values).
 	var choosing func(name string, at int) tea.Cmd
 	choosing = func(name string, at int) tea.Cmd {
 		if at == len(chosen) {
@@ -403,7 +390,7 @@ func (s *settings) addThing(setting *configv1.Setting, title string, held func()
 			return choose(name, 0)
 		})
 	}
-	// The name is the last step when the thing needs nothing else, so its button says the job's verb
+	// Use "Add" on the final button when no further steps follow the name prompt.
 	last := ""
 	if len(typed)+len(picked)+len(chosen) == 0 {
 		last = "Add"
@@ -419,20 +406,20 @@ func (s *settings) addThing(setting *configv1.Setting, title string, held func()
 			}
 		}
 		if len(choices) == 0 {
-			return s.hub.Say("Every "+what+" is in the list already.", cards.NoteInfo)
+			return s.hub.Say("Every "+what+" is already in the list.", cards.NoteInfo)
 		}
 		return flow.PickVerb("", choices, "", last, func(choice tui.Choice) tea.Cmd { return ask(choice.ID) })
 	}
 	name := nameField(schema, what, func(typed string) string {
 		if have, taken := holding(schema, held(), strings.TrimSpace(typed)); taken {
-			return "There is " + article(what) + " " + what + " named " + s.entryName(setting, schema, have, true) + " already."
+			return strs.Capital(article(what)) + " " + what + " named " + s.entryName(setting, schema, have, true) + " already exists."
 		}
 		return ""
 	})
 	return flow.Ask("", []cards.Field{name}, "Next", func(answers map[string]string) tea.Cmd { return ask(strings.TrimSpace(answers["name"])) })
 }
 
-// optionTitle returns a setting option's title, or its value when it has no title.
+// optionTitle returns an option's title, falling back to title(setting, value).
 func optionTitle(setting *configv1.Setting, option *configv1.Option) string {
 	if option.GetTitle() != "" {
 		return option.GetTitle()
@@ -440,8 +427,7 @@ func optionTitle(setting *configv1.Setting, option *configv1.Option) string {
 	return title(setting, option.GetValue())
 }
 
-// thingSummary returns a thing's contents for its row: every field it sets, each by title with its full value in words. It is empty until
-// its fields are read.
+// thingSummary formats non-default field values for an entry row, or the field count when all fields use defaults.
 func (s *settings) thingSummary(table, name string) string {
 	every := s.allFields(table, name)
 	var parts []string
@@ -450,23 +436,20 @@ func (s *settings) thingSummary(table, name string) string {
 			parts = append(parts, r.setting.GetTitle()+": "+s.shown(r.setting))
 		}
 	}
-	// A thing with every field at its default shows the field count, like a section row
+	// Show the field count when every field is at its default, matching section rows.
 	if len(parts) == 0 && len(every) > 0 {
 		return s.tally(every)
 	}
 	return strings.Join(parts, " · ")
 }
 
-// cleared returns the value that resetting a setting writes: null, or the field default when the field is the last field in its entry,
-// because the settings file does not keep an empty entry and the thing would disappear. A field inside a group counts as the last field
-// when the entry has only that group and the group has only that field
+// cleared returns the YAML value used to reset an entry field ("null", or the field's default if removing it would empty and delete the entry).
 func (s *settings) cleared(setting *configv1.Setting) string {
 	table := s.find(setting.GetEntryOf())
 	if table == nil {
 		return "null"
 	}
-	// The field key joins the table key, the entry name and the field key path through its groups, and each part keeps the spelling from
-	// the settings file. An entry name with listed fields has no dot
+	// Extract the entry name and field path after "<table_key>.". Entry names with declared fields contain no dots.
 	rest, below := strings.CutPrefix(setting.GetKey(), table.GetKey()+".")
 	name, field, ok := strings.Cut(rest, ".")
 	if !below || !ok {

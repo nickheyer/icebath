@@ -16,17 +16,17 @@ func TestTheGatewaysTagsStateAbilities(t *testing.T) {
 		map[string]any{"id": "vendor/model-c", "tags": "unknown"},
 	}, read)
 	if len(rows) != 3 {
-		t.Fatalf("the rows are %+v", rows)
+		t.Fatalf("got %d rows (%+v), want 3", len(rows), rows)
 	}
 	a := rows[0]
 	if a.Kind != "chat" || a.Window != 200000 || a.MaxOutput != 8000 || a.Tools != provider.Yes || !a.Reasoning.Takes || !a.Takes("image") ||
 		a.Caching != provider.Yes || a.Released.IsZero() || a.Price == nil || a.Price.Input != "1" {
-		t.Errorf("the first row is %+v", a)
+		t.Errorf("first row = %+v", a)
 	}
 	if b := rows[1]; b.Kind != "embedding" || b.Tools != provider.No || b.Reasoning.Takes {
-		t.Errorf("the second row is %+v", b)
+		t.Errorf("second row = %+v", b)
 	}
 	if c := rows[2]; c.Tools != provider.Unknown || c.Reasoning.Known {
-		t.Errorf("tags of an unknown shape stated %+v", c)
+		t.Errorf("non-array tags produced unexpected capabilities: %+v", c)
 	}
 }

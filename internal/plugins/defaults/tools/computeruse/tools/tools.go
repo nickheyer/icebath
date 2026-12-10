@@ -18,13 +18,13 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools"
 )
 
-// Name of the tool, which its view in a window names too
+// Name is the computer_use tool identifier.
 const Name = "computer_use"
 
 //go:embed schema.json
 var schemaJSON []byte
 
-// Schema of the tool, as every function calling model is sent it
+// Decoded JSON schema exposed to function-calling models.
 var schema = func() map[string]any {
 	var s map[string]any
 	if err := json.Unmarshal(schemaJSON, &s); err != nil {
@@ -39,11 +39,11 @@ type registrant struct {
 	approvals *approvals.Approvals
 
 	mu sync.Mutex
-	// Backend each session drives, the one call at a time it takes, and the permission mode and display it was made for
+	// Active backends keyed by session ID.
 	held map[string]*held
-	// Sessions told that yolo widened the driver's permissions
+	// Sessions already warned about yolo mode escalating driver permissions.
 	warned map[string]bool
-	// Last screenshot each session was shown, so an unchanged one is left out
+	// Most recent screenshot digest per session to omit duplicate captures.
 	shots map[string]*shot
 }
 
@@ -54,14 +54,14 @@ type held struct {
 	display string
 }
 
-// Screenshot a session was shown last, of which window, and how many times in a row it was left out since
+// shot tracks the last screenshot shown to a session and consecutive omitted duplicates.
 type shot struct {
 	digest string
 	target [2]string
 	streak int
 }
 
-// Times in a row an unchanged screenshot is left out before it is shown again anyway
+// Maximum consecutive unchanged screenshots omitted before sending an image again.
 const omittedMax = 2
 
 func Register(registry *tools.Registry, stores *sessions.Registry, driver *cua.Driver, checks *approvals.Approvals) {
@@ -71,7 +71,7 @@ func Register(registry *tools.Registry, stores *sessions.Registry, driver *cua.D
 	checks.OnYolo(r.release)
 }
 
-// Kinds of action the tool asks approval for, by action and delivery
+// risks returns approval risk keys for all destructive actions across background and foreground modes.
 func risks() []string {
 	var out []string
 	for _, action := range append(slices.Sorted(func(yield func(string) bool) {
@@ -101,15 +101,14 @@ func (r *registrant) Tools() []tools.Def {
 		Check:   r.available,
 		Lacks:   r.lacks,
 		Effect:  tools.MayChange,
-		// Desktop control has nothing to do with code
+		// Desktop control is independent of code editing.
 		Unfocused: true,
 		Search:    tools.Rare,
 		Live:      true,
 	}}
 }
 
-// Whether the profile's provider can run here: the driver on a desktop platform, installed, or the screen in the terminal backend's sandbox;
-// any provider icebath has none of is offered so the call can say why
+// available reports whether computer_use can run (or is enabled with an invalid backend so the call can explain why).
 func (r *registrant) available(env *tools.Env) bool {
 	if cua.Unknown(env.Config) != nil {
 		return true
@@ -121,11 +120,11 @@ func (r *registrant) available(env *tools.Env) bool {
 	if err != nil {
 		log.Debug().Err(err).Msg("computer_use: driver lookup failed")
 	}
-	// A screen in the terminal backend's sandbox is driven by the driver inside it, so none is needed here
+	// Sandboxed desktops provide cua-driver inside the container.
 	return installed || r.driver.Desktop.InSandbox(env.Config)
 }
 
-// Permission mode the session's driver runs in: the profile's, unrestricted while its approvals are bypassed, said once a session
+// mode returns the effective cua-driver permission mode, escalating to unrestricted when approvals are bypassed.
 func (r *registrant) mode(cfg *config.Config, session string) string {
 	configured := cuconfig.Standard
 	if strings.ToLower(strings.TrimSpace(cfg.GetString(cuconfig.PermissionMode))) == cuconfig.Bounded {
@@ -147,7 +146,7 @@ func (r *registrant) mode(cfg *config.Config, session string) string {
 	return cuconfig.Unrestricted
 }
 
-// The session's backend with its call held, made when there is none and made again when the permission mode or the display changed
+// backend returns the session's locked driver backend, creating or recreating it if mode or display changed.
 func (r *registrant) backend(ctx context.Context, cfg *config.Config, session string) (*held, error) {
 	for {
 		mode, display := r.mode(cfg, session), r.driver.Display(cfg)
@@ -184,7 +183,7 @@ func (r *registrant) backend(ctx context.Context, cfg *config.Config, session st
 	}
 }
 
-// Stops a backend once its call in flight finished, a failure only logged
+// stop waits for any in-flight call on h and shuts down its backend.
 func stop(h *held, what string) {
 	h.call.Lock()
 	defer h.call.Unlock()
@@ -193,8 +192,7 @@ func stop(h *held, what string) {
 	}
 }
 
-// release releases the session's backend when the session ends or its yolo mode changes, so the next call creates a backend in the
-// current mode
+// release tears down a session's backend when the session closes or yolo mode changes.
 func (r *registrant) release(session string) {
 	r.mu.Lock()
 	h := r.held[session]
@@ -209,7 +207,7 @@ func (r *registrant) release(session string) {
 	}
 }
 
-// Stops every backend so no driver outlives icebath
+// Close stops all active driver backends on shutdown.
 func (r *registrant) Close() error {
 	r.mu.Lock()
 	all := r.held
@@ -221,15 +219,14 @@ func (r *registrant) Close() error {
 	return nil
 }
 
-// Forgets the session's last screenshot once its context was compacted, so the next capture shows the screen again
+// Compacted clears the cached screenshot state for session after context compaction.
 func (r *registrant) Compacted(_ *config.Config, session string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	delete(r.shots, session)
 }
 
-// Whether the frame repeats the session's last one of the same window, within the streak it may be left out for. Any other frame kept as
-// the last
+// unchanged reports whether digest repeats the previous capture for the same target within the omission streak limit.
 func (r *registrant) unchanged(session, digest string, target [2]string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -241,15 +238,15 @@ func (r *registrant) unchanged(session, digest string, target [2]string) bool {
 	return false
 }
 
-// What computer use lacks to run: a computer it can drive, or the program that drives it
+// lacks returns a human-readable reason why computer_use is unavailable.
 func (r *registrant) lacks(*tools.Env) string {
 	if !cua.Supported() {
-		return "icebath can't control this computer's screen."
+		return "Computer use is not supported on this platform."
 	}
-	return "It needs the program that drives the screen, which is not installed."
+	return "cua-driver is not installed."
 }
 
-// The group of computer use, whose options are the computer use section
+// Groups registers the Computer use settings group.
 func (r *registrant) Groups() []tools.Group {
 	return []tools.Group{{Title: "Computer use", Sections: []string{cuconfig.Key}, Order: 70}}
 }

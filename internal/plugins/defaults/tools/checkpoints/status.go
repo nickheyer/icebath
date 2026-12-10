@@ -14,8 +14,7 @@ func registerStatus(registry *status.Registry) {
 	registry.Register(report{})
 }
 
-// The snapshots of files taken before the agent changes them, in the full report: whether they are taken, the room they take, and how many
-// folders have some
+// Sections reports checkpoint status, disk usage, and project count for full status output.
 func (report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	if ask.Depth == status.Brief {
 		return nil

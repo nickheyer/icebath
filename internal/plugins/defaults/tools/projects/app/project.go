@@ -18,25 +18,19 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/lang"
 )
 
-// Describes how the screen handles a change once the service made it
+// Configures UI handling after a project mutation succeeds
 type outcome struct {
-	// Project as shown in its row before the change, used to report what was done when the answer does not list it
+	// Project state before the change, used as a fallback if omitted from the response
 	was *projectsv1.Project
-	// The terminal moves into the project's main folder when no focused window has a session, because the profile works in the project
-	// after the change
+	// Move the terminal to the main folder when no focused window has a session
 	window bool
-	// The change moves the focused session, so it is not sent again without a session once that session is gone
+	// Skip retrying without a session because this change targets the session itself
 	entering bool
-	// Builds the report of what was done to the project, using the project from the answer and adding the service message. It also reports
-	// whether the answer shows part of the change left undone, which then shows as a failure
+	// Formats the result message and reports whether any part of the operation remained incomplete
 	said func(now *projectsv1.Project, changed *projectsv1.ChangeResponse) (string, bool)
 }
 
-// Makes a change through the call, passing it the focused window's session, shows that it is saving meanwhile, then shows what the service
-// answered. One change goes at a time, so a key pressed again while one is in flight does nothing. The form the change came from cannot be
-// sent twice and stays open with its typed values when the service refused the change. A refusal shows along the bottom and the projects
-// are read again, because a change refused partway may have changed them. A change refused because the focused session is gone, for
-// example deleted from another terminal, is sent again without a session, unless the change moves that session
+// Executes a single project mutation, retries without the session if deleted, and applies the result
 func (p *page) change(form *cards.Form, call func(session string) (*projectsv1.ChangeResponse, error), after outcome) tea.Cmd {
 	if p.saving {
 		return nil
@@ -53,8 +47,7 @@ func (p *page) change(form *cards.Form, call func(session string) (*projectsv1.C
 		if lost && !after.entering {
 			changed, err = call("")
 		}
-		// Whether the changed project's main folder exists on this computer, checked here off the UI loop for a change that moves the
-		// terminal there
+		// Check off the UI thread whether the target folder exists locally
 		there := err == nil && after.window && fsx.IsDir(mainOf(after.now(changed)))
 		return func() tea.Cmd {
 			p.saving = false
@@ -66,7 +59,7 @@ func (p *page) change(form *cards.Form, call func(session string) (*projectsv1.C
 			}
 			switch {
 			case lost && after.entering:
-				return tea.Batch(p.hub.Fail("This session is gone, perhaps deleted from another terminal, so nothing moved into "+
+				return tea.Batch(p.hub.Fail("This session no longer exists, so nothing moved into "+
 					after.was.GetTitle()+"."), p.load(nil))
 			case err != nil:
 				return tea.Batch(p.hub.Fail(strs.Full(lang.Reason(err))), p.load(nil))
@@ -76,12 +69,12 @@ func (p *page) change(form *cards.Form, call func(session string) (*projectsv1.C
 	})
 }
 
-// Returns the changed project's ID: the one in the service answer, otherwise the ID from the row the change came from
+// Returns the updated project ID, falling back to the pre-change ID
 func (o outcome) id(changed *projectsv1.ChangeResponse) string {
 	return cmp.Or(changed.GetProject(), o.was.GetId())
 }
 
-// Returns the changed project from the service answer, otherwise the project shown in its row before the change
+// Returns the updated project from the response, or the pre-change snapshot
 func (o outcome) now(changed *projectsv1.ChangeResponse) *projectsv1.Project {
 	if now := find(changed.GetList(), o.id(changed)); now != nil {
 		return now
@@ -89,11 +82,7 @@ func (o outcome) now(changed *projectsv1.ChangeResponse) *projectsv1.Project {
 	return o.was
 }
 
-// Finishes a change the service made: it shows the answered rows with the cursor on the changed project, closes the form the change came
-// from, moves the terminal into the main folder when asked and no session is focused, and reports what was done along with the service
-// message, as a failure when part of the change was left undone or the terminal could not move. A focused session that moved takes the
-// terminal with it, like every session move, once its state says where it works, so the terminal is not moved here a second time. The there
-// argument says whether the main folder exists on this computer, as checked off the UI loop
+// Updates the list, closes any form, moves the terminal if requested, and shows the outcome toast
 func (p *page) applied(form *cards.Form, changed *projectsv1.ChangeResponse, after outcome, there bool) tea.Cmd {
 	listed := changed.GetList()
 	var cmds []tea.Cmd
@@ -118,7 +107,7 @@ func (p *page) applied(form *cards.Form, changed *projectsv1.ChangeResponse, aft
 	return tea.Batch(append(cmds, p.hub.Done(said))...)
 }
 
-// Builds the report of a change: the screen's sentence, followed by the service message as a separate sentence
+// Appends the server's message to the primary status sentence
 func told(said, more string) string {
 	if more = strs.Line(more); more != "" {
 		return said + " " + strs.Full(more)
@@ -126,24 +115,19 @@ func told(said, more string) string {
 	return said
 }
 
-// Whether the answered task boards show that the board did not end up bound to the project with the given id. It returns false when the
-// answer does not list the board, since nothing is known about it
+// Reports whether board is present in listed and not bound to project id
 func unbound(listed *projectsv1.ListResponse, board, id string) bool {
 	boards := listed.GetBoards()
 	at := slices.IndexFunc(boards, func(each *projectsv1.Board) bool { return strings.EqualFold(each.GetSlug(), board) })
 	return at >= 0 && boards[at].GetProject() != id
 }
 
-// Whether the answered task boards show a board still bound to the project with the given id
+// Reports whether any listed board is bound to project id
 func bound(listed *projectsv1.ListResponse, id string) bool {
 	return slices.ContainsFunc(listed.GetBoards(), func(board *projectsv1.Board) bool { return board.GetProject() == id })
 }
 
-// Moves the terminal into the folder, the same way the worktrees screen moves it into a worktree and a window moves it with its session. A
-// folder that is not on this computer, as with a server on another machine, is not entered and nothing is reported, and a window reports
-// nothing in that case either. A terminal that could not enter a folder on this computer stays where it was. The there argument says
-// whether the folder is on this computer, checked off the UI loop beforehand. It returns the reason as sentences to add to the report, or
-// an empty string when the terminal moved or stays because the folder is elsewhere
+// Moves the terminal into folder when it exists locally, returning an error sentence on failure
 func moveWindow(kit *tui.Kit, folder string, there bool) string {
 	if !there {
 		return ""
@@ -154,8 +138,7 @@ func moveWindow(kit *tui.Kit, folder string, there bool) string {
 	return ""
 }
 
-// Opens the long choice list for a form field in a picker, showing what each choice means beside it, and keeps the picked choice in the
-// field
+// Opens a picker for a form choice field and commits the selection
 func (p *page) choose(f *cards.Form, field cards.Field) tea.Cmd {
 	choices := make([]tui.Choice, len(field.Choices))
 	for i, choice := range field.Choices {
@@ -166,7 +149,7 @@ func (p *page) choose(f *cards.Form, field cards.Field) tea.Cmd {
 	})
 }
 
-// Asks one thing over the list in a form of the one field, its help under it, enter sending what was typed, trimmed
+// Pushes a single-field form modal and passes the trimmed input to send
 func (p *page) question(title string, field cards.Field, submit string, send func(f *cards.Form, text string) tea.Cmd) tea.Cmd {
 	form := cards.NewForm(p.kit.Env, cards.FormSpec{
 		Title:  title,
@@ -179,12 +162,12 @@ func (p *page) question(title string, field cards.Field, submit string, send fun
 	return p.hub.Push(form)
 }
 
-// Returns the focused session's working folder, otherwise the terminal folder. Relative folder paths are resolved against it
+// Returns the base directory for resolving relative folder paths
 func (p *page) base() string {
 	return cmp.Or(p.view.GetFolder(), p.kit.Env.WorkDir())
 }
 
-// Says who works in the base folder for relative paths, in words for a message: this session, otherwise this terminal
+// Returns the display subject ("this session" or "this terminal") for the base folder
 func (p *page) whose() string {
 	if p.view.GetFolder() != "" {
 		return "this session"
@@ -192,9 +175,7 @@ func (p *page) whose() string {
 	return "this terminal"
 }
 
-// Returns the folder a form offers to add, written with ~ for the home folder: the focused session's folder, otherwise the terminal folder.
-// The offer stays empty when the base folder is unfit for a project: the home folder, a folder that contains it, or the top of a disk. The
-// offer is made again only once its base folder changed, because the list asks for it again while it has no rows
+// Suggests the base folder for project creation forms, omitting root and home directories
 func (p *page) offered() string {
 	base := p.base()
 	if o := &p.offer; o.ok && o.base == base {
@@ -208,9 +189,7 @@ func (p *page) offered() string {
 	return said
 }
 
-// Builds the full path for a typed folder: trimmed, with a leading ~ expanded to the home folder, a relative path joined to the base folder
-// its field completed it from, and cleaned. It returns an empty string for empty text. A path starting with ~name, another user's home
-// folder, stays as typed for the service to expand
+// Resolves text against base, expanding ~ and cleaning the path
 func whole(base, text string) string {
 	if text = strings.TrimSpace(text); text == "" {
 		return ""
@@ -221,8 +200,7 @@ func whole(base, text string) string {
 	return filepath.Clean(text)
 }
 
-// Splits typed folders on the PATH list separator into full paths, joining each relative path to the base folder and leaving out empty
-// entries
+// Splits separator-delimited folder entries and resolves each path against base
 func split(base, text string) []string {
 	var paths []string
 	for _, part := range strings.Split(text, string(os.PathListSeparator)) {
@@ -233,7 +211,7 @@ func split(base, text string) []string {
 	return paths
 }
 
-// Builds picker choices for the project's folders, main folder first, each shown with ~ for the home folder and its role in the project
+// Formats picker choices for a project's folders
 func folderChoices(project *projectsv1.Project) []tui.Choice {
 	folders := project.GetFolders()
 	choices := make([]tui.Choice, len(folders))
@@ -246,15 +224,14 @@ func folderChoices(project *projectsv1.Project) []tui.Choice {
 			about = append(about, label)
 		}
 		if folder.GetMissing() {
-			about = append(about, "gone from this computer")
+			about = append(about, "missing from this computer")
 		}
 		choices[i] = tui.Choice{ID: folder.GetPath(), Title: fsx.Tilde(folder.GetPath()), Detail: strings.Join(about, " · ")}
 	}
 	return choices
 }
 
-// Returns the folder a change added to the project as stored by the service, with links resolved, or the typed folder when the answer
-// does not show it
+// Finds the newly added folder path in now, falling back to typed
 func added(was, now *projectsv1.Project, typed string) string {
 	for _, folder := range now.GetFolders() {
 		if !slices.ContainsFunc(was.GetFolders(), func(old *projectsv1.Folder) bool { return old.GetPath() == folder.GetPath() }) {
@@ -264,7 +241,7 @@ func added(was, now *projectsv1.Project, typed string) string {
 	return typed
 }
 
-// Returns the label the service stored for the project folder at the path, or the given label when the answer does not show the folder
+// Returns the stored label for path in project, falling back to given
 func labelled(project *projectsv1.Project, path, given string) string {
 	folders := project.GetFolders()
 	if at := slices.IndexFunc(folders, func(folder *projectsv1.Folder) bool { return folder.GetPath() == path }); at >= 0 {
@@ -273,9 +250,7 @@ func labelled(project *projectsv1.Project, path, given string) string {
 	return given
 }
 
-// Opens the form for a new project: its name, its folders with the session folder filled in, its purpose, and under more options the task
-// board bound to it, its mark and its slug. Then whether the profile works in it at once, moving the focused session and the terminal into
-// it. The form cannot be sent twice while the service has not answered, and stays open with its typed values when the service refused
+// Pushes the form to create a new project
 func (p *page) create() tea.Cmd {
 	base := p.base()
 	fields := []cards.Field{
@@ -289,7 +264,7 @@ func (p *page) create() tea.Cmd {
 		for _, board := range boards {
 			choice := cards.Choice{Value: board.GetSlug(), Label: cmp.Or(board.GetName(), board.GetSlug())}
 			if other := board.GetProject(); other != "" {
-				choice.Meaning = "Bound to " + p.titled(other) + " now"
+				choice.Meaning = "Currently bound to " + p.titled(other)
 			}
 			choices = append(choices, choice)
 		}
@@ -297,7 +272,7 @@ func (p *page) create() tea.Cmd {
 			Help: "A task board to link new tasks from"})
 	}
 	fields = append(fields,
-		cards.Field{ID: "icon", Label: "Mark", More: true, Help: "A short mark shown before its name"},
+		cards.Field{ID: "icon", Label: "Mark", More: true, Help: "Short icon or mark shown before the project name"},
 		cards.Field{ID: "slug", Label: "Slug", More: true, Help: "Short name commands and branches use"},
 		cards.Field{ID: "use", Label: "Use project", Kind: cards.FieldBool, Value: "true", Help: p.moves(nil)})
 	form := cards.NewForm(p.kit.Env, cards.FormSpec{
@@ -316,8 +291,7 @@ func (p *page) create() tea.Cmd {
 			}, outcome{
 				was:    &projectsv1.Project{Name: name, Title: name},
 				window: use,
-				// The project exists even when other parts were refused: a board left unbound, a profile that does not work in it, or a session
-				// that did not move
+				// Flag partial failures even when the project itself was created
 				said: func(now *projectsv1.Project, changed *projectsv1.ChangeResponse) (string, bool) {
 					undone := false
 					switch listed, id := changed.GetList(), changed.GetProject(); {
@@ -327,7 +301,7 @@ func (p *page) create() tea.Cmd {
 					case use:
 						undone = listed.GetActive() != id || p.session != "" && listed.GetHere() != id
 					}
-					return told("Made "+now.GetTitle()+".", changed.GetMessage()), undone
+					return told("Created "+now.GetTitle()+".", changed.GetMessage()), undone
 				},
 			})
 		},
@@ -335,8 +309,7 @@ func (p *page) create() tea.Cmd {
 	return p.hub.Push(form)
 }
 
-// Opens a form for the project's name, purpose and mark that sends only what changed. With nothing changed it just closes. The form cannot
-// be sent twice while the service has not answered, and stays open with its typed values when the service refused
+// Pushes the edit form for project, sending only modified fields
 func (p *page) edit(project *projectsv1.Project) tea.Cmd {
 	id := project.GetId()
 	form := cards.NewForm(p.kit.Env, cards.FormSpec{
@@ -344,7 +317,7 @@ func (p *page) edit(project *projectsv1.Project) tea.Cmd {
 		Fields: []cards.Field{
 			{ID: "name", Label: "Name", Value: project.GetName(), Required: true},
 			{ID: "about", Label: "Purpose", Value: project.GetDescription()},
-			{ID: "icon", Label: "Mark", Value: project.GetIcon(), Help: "A short mark shown before its name"},
+			{ID: "icon", Label: "Mark", Value: project.GetIcon(), Help: "Short icon or mark shown before the project name"},
 		},
 		Submit: "Save",
 		Done: func(f *cards.Form, values map[string]string) tea.Cmd {
@@ -375,8 +348,7 @@ func (p *page) edit(project *projectsv1.Project) tea.Cmd {
 	return p.hub.Push(form)
 }
 
-// Asks for the project's new name and renames the project. Keeping the current name does nothing. The question cannot be sent twice while
-// the service has not answered, and stays open with its typed values when the service refused
+// Prompts for a new name for project
 func (p *page) rename(project *projectsv1.Project) tea.Cmd {
 	id := project.GetId()
 	field := cards.Field{ID: "name", Label: "Name", Value: project.GetName(), Required: true, Select: true}
@@ -391,15 +363,13 @@ func (p *page) rename(project *projectsv1.Project) tea.Cmd {
 		}, outcome{
 			was: project,
 			said: func(now *projectsv1.Project, changed *projectsv1.ChangeResponse) (string, bool) {
-				return told("Renamed it "+now.GetTitle()+".", changed.GetMessage()), false
+				return told("Renamed to "+now.GetTitle()+".", changed.GetMessage()), false
 			},
 		})
 	})
 }
 
-// Opens a form for a folder to add to the project, with the session folder filled in, its role in the project, and whether it becomes the
-// main folder. The form cannot be sent twice while the service has not answered, and stays open with its typed values when the service
-// refused
+// Pushes a form to add a folder to project
 func (p *page) addFolder(project *projectsv1.Project) tea.Cmd {
 	id, base := project.GetId(), p.base()
 	form := cards.NewForm(p.kit.Env, cards.FormSpec{
@@ -421,7 +391,7 @@ func (p *page) addFolder(project *projectsv1.Project) tea.Cmd {
 				said: func(now *projectsv1.Project, changed *projectsv1.ChangeResponse) (string, bool) {
 					said := "Added " + fsx.Tilde(added(project, now, path)) + " to " + now.GetTitle() + "."
 					if main {
-						said += " It is the main folder now."
+						said += " Set as the main folder."
 					}
 					return told(said, changed.GetMessage()), false
 				},
@@ -431,7 +401,7 @@ func (p *page) addFolder(project *projectsv1.Project) tea.Cmd {
 	return p.hub.Push(form)
 }
 
-// Removes a folder picked from the project's folders after the question, leaving the folder itself on disk
+// Prompts to remove a folder from project without deleting it on disk
 func (p *page) removeFolder(project *projectsv1.Project) tea.Cmd {
 	id := project.GetId()
 	title := "Remove a folder from " + project.GetTitle()
@@ -446,7 +416,7 @@ func (p *page) removeFolder(project *projectsv1.Project) tea.Cmd {
 			}, outcome{
 				was: project,
 				said: func(now *projectsv1.Project, changed *projectsv1.ChangeResponse) (string, bool) {
-					return told("Took "+fsx.Tilde(path)+" out of "+now.GetTitle()+".", changed.GetMessage()), false
+					return told("Removed "+fsx.Tilde(path)+" from "+now.GetTitle()+".", changed.GetMessage()), false
 				},
 			})
 		})
@@ -454,7 +424,7 @@ func (p *page) removeFolder(project *projectsv1.Project) tea.Cmd {
 	})
 }
 
-// Makes a folder picked from the project's folders its main folder. The list opens on the current main folder, and picking it does nothing
+// Prompts to choose a new main folder for project
 func (p *page) setMain(project *projectsv1.Project) tea.Cmd {
 	id, current := project.GetId(), mainOf(project)
 	title := project.GetTitle() + " main folder"
@@ -475,8 +445,7 @@ func (p *page) setMain(project *projectsv1.Project) tea.Cmd {
 	})
 }
 
-// Picks a project folder to label with its role in the project, such as web, or to clear its label. A project with a single folder asks
-// about that folder at once
+// Picks a folder in project to label, skipping the picker if only one folder exists
 func (p *page) label(project *projectsv1.Project) tea.Cmd {
 	folders := project.GetFolders()
 	if len(folders) == 1 {
@@ -492,9 +461,7 @@ func (p *page) label(project *projectsv1.Project) tea.Cmd {
 	})
 }
 
-// Asks for a new label for the project folder, with its current label filled in, and applies it. An empty answer clears the label, and
-// keeping the current label does nothing. The question cannot be sent twice while the service has not answered, and stays open with its
-// typed values when the service refused
+// Prompts to set or clear the label for folder
 func (p *page) relabel(project *projectsv1.Project, folder *projectsv1.Folder) tea.Cmd {
 	id, path := project.GetId(), folder.GetPath()
 	field := cards.Field{ID: "label", Label: "Label", Value: folder.GetLabel(), Select: true, Help: "The folder's role in the project, such as web"}
@@ -509,9 +476,9 @@ func (p *page) relabel(project *projectsv1.Project, folder *projectsv1.Folder) t
 		}, outcome{
 			was: project,
 			said: func(now *projectsv1.Project, changed *projectsv1.ChangeResponse) (string, bool) {
-				said := fsx.Tilde(path) + " of " + now.GetTitle() + " has no label now."
+				said := "Cleared label for " + fsx.Tilde(path) + " in " + now.GetTitle() + "."
 				if kept := labelled(now, path, label); kept != "" {
-					said = fsx.Tilde(path) + " of " + now.GetTitle() + " is labelled " + kept + " now."
+					said = "Labeled " + fsx.Tilde(path) + " in " + now.GetTitle() + " as " + kept + "."
 				}
 				return told(said, changed.GetMessage()), false
 			},
@@ -519,8 +486,7 @@ func (p *page) relabel(project *projectsv1.Project, folder *projectsv1.Folder) t
 	})
 }
 
-// Binds a task board picked from the boards that are not bound to the project, each listed with its current project, so new tasks on that board
-// link to the project afterwards
+// Prompts to bind an available task board to project
 func (p *page) bind(project *projectsv1.Project) tea.Cmd {
 	id := project.GetId()
 	var choices []tui.Choice
@@ -545,7 +511,7 @@ func (p *page) bind(project *projectsv1.Project) tea.Cmd {
 	})
 }
 
-// Unbinds a task board picked from those bound to the project, so new tasks on that board link to no project afterwards
+// Prompts to unbind a task board from project
 func (p *page) unbind(project *projectsv1.Project) tea.Cmd {
 	var choices []tui.Choice
 	for _, slug := range project.GetBoards() {
@@ -569,7 +535,7 @@ func (p *page) unbind(project *projectsv1.Project) tea.Cmd {
 	})
 }
 
-// Archives the project after the question, or deletes an archived one for good after its own
+// Archives an active project or permanently deletes an archived one
 func (p *page) remove(project *projectsv1.Project) tea.Cmd {
 	if project.GetArchived() {
 		return p.erase(project)
@@ -577,17 +543,16 @@ func (p *page) remove(project *projectsv1.Project) tea.Cmd {
 	return p.archive(project)
 }
 
-// Archives the project after the question: sessions in its folders are no longer in it, its boards are bound to none and no profile works
-// in it any longer
+// Confirms and archives project
 func (p *page) archive(project *projectsv1.Project) tea.Cmd {
 	id := project.GetId()
-	text := "Archive " + project.GetTitle() + "? Sessions in its folders are no longer in it"
+	text := "Archive " + project.GetTitle() + "? Its sessions will leave the project"
 	if len(project.GetBoards()) > 0 {
-		text += ", and its boards are unbound"
+		text += ", and its boards will be unbound"
 	}
 	text += "."
 	if p.active(project) {
-		text += " New sessions on " + p.named + " start in your home folder again."
+		text += " New sessions on " + p.named + " will start in your home folder."
 	}
 	p.list.Confirm(cards.Question{Text: text, Verb: "Archive"}, func() tea.Cmd {
 		return p.change(nil, func(session string) (*projectsv1.ChangeResponse, error) {
@@ -603,7 +568,7 @@ func (p *page) archive(project *projectsv1.Project) tea.Cmd {
 	return p.hub.PopTo(p.list)
 }
 
-// Restores the archived project, so its folders are matched again
+// Restores an archived project
 func (p *page) restore(project *projectsv1.Project) tea.Cmd {
 	id := project.GetId()
 	return p.change(nil, func(session string) (*projectsv1.ChangeResponse, error) {
@@ -617,7 +582,7 @@ func (p *page) restore(project *projectsv1.Project) tea.Cmd {
 	})
 }
 
-// Deletes the archived project for good after the question, leaving its folders and linked tasks untouched
+// Confirms and permanently deletes an archived project
 func (p *page) erase(project *projectsv1.Project) tea.Cmd {
 	id := project.GetId()
 	question := cards.Question{Verb: "Delete", Deletes: true,
@@ -636,8 +601,7 @@ func (p *page) erase(project *projectsv1.Project) tea.Cmd {
 	return p.hub.PopTo(p.list)
 }
 
-// Makes the project active for the profile, or clears the active project when it is this project already. It does nothing when the
-// project is archived and not active
+// Toggles project as the profile's default project
 func (p *page) toggle(project *projectsv1.Project) tea.Cmd {
 	switch {
 	case p.active(project):
@@ -648,9 +612,7 @@ func (p *page) toggle(project *projectsv1.Project) tea.Cmd {
 	return nil
 }
 
-// Makes the profile's new sessions start in the project's main folder, and moves the focused session there, with the terminal when it
-// works where the session does. With no focused session only the terminal moves there. A session the answer shows elsewhere did not move,
-// and that is reported as a failure
+// Sets project as the profile's default and moves the focused session or terminal into it
 func (p *page) use(project *projectsv1.Project) tea.Cmd {
 	id := project.GetId()
 	return p.change(nil, func(session string) (*projectsv1.ChangeResponse, error) {
@@ -661,7 +623,7 @@ func (p *page) use(project *projectsv1.Project) tea.Cmd {
 		said: func(now *projectsv1.Project, changed *projectsv1.ChangeResponse) (string, bool) {
 			said := "Working in " + now.GetTitle() + ": new sessions start in " + fsx.Tilde(mainOf(now)) + "."
 			if gone(now) {
-				// New sessions cannot start in a main folder gone from this computer, and the service message after this explains that
+				// The server message explains why new sessions cannot start in a missing main folder
 				said = "Working in " + now.GetTitle() + "."
 			}
 			listed := changed.GetList()
@@ -670,7 +632,7 @@ func (p *page) use(project *projectsv1.Project) tea.Cmd {
 	})
 }
 
-// Makes the profile's new sessions start in the home folder again, and leaves the project it worked in unchanged
+// Clears the profile's default project so new sessions start in the home folder
 func (p *page) clear(project *projectsv1.Project) tea.Cmd {
 	return p.change(nil, func(session string) (*projectsv1.ChangeResponse, error) {
 		return p.service.Use(p.kit.Env.Ctx, &projectsv1.UseRequest{Profile: p.profile, Session: session, Archived: true})
@@ -682,9 +644,7 @@ func (p *page) clear(project *projectsv1.Project) tea.Cmd {
 	})
 }
 
-// Moves the focused session into the project's main folder, with the terminal when it works where the session does, while new sessions
-// keep starting where they did. It does nothing when the session cannot move there: with no focused session, for an archived project, or
-// when the session works in it already
+// Moves the focused session into project without changing the profile's default project
 func (p *page) enter(project *projectsv1.Project) tea.Cmd {
 	if !p.enters(project) {
 		return nil
@@ -695,13 +655,12 @@ func (p *page) enter(project *projectsv1.Project) tea.Cmd {
 	}, outcome{
 		was:      project,
 		entering: true,
-		// The service message explains what the move did besides changing the session's working folder. A session already in one of the
-		// project's folders stays
+		// Report the session's new or unchanged working folder along with the server note
 		said: func(now *projectsv1.Project, changed *projectsv1.ChangeResponse) (string, bool) {
-			said := "This session works in " + now.GetTitle() + " now, in " + fsx.Tilde(changed.GetFolder()) + "."
+			said := "This session now works in " + now.GetTitle() + " (" + fsx.Tilde(changed.GetFolder()) + ")."
 			if changed.GetFolder() == "" {
 				folder := cmp.Or(changed.GetList().GetFolder(), mainOf(now))
-				said = "This session works in " + now.GetTitle() + " already, in " + fsx.Tilde(folder) + "."
+				said = "This session already works in " + now.GetTitle() + " (" + fsx.Tilde(folder) + ")."
 			}
 			return told(said, changed.GetMessage()), false
 		},

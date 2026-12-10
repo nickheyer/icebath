@@ -13,14 +13,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// One call of the memory tool or skill_manage a review made, with its arguments
+// call stores a parsed memory or skill_manage tool invocation.
 type call struct {
 	name string
 	args map[string]any
 }
 
-// What a review saved, read from the results of its memory and skill_manage calls: a short line of each change, or with verbose the text
-// of each. None when notices are off or nothing was saved
+// Saved formats summary lines for memory and skill_manage operations that succeeded in messages.
 func Saved(messages []*sessionsv1.Message, mode string) []string {
 	if mode == memoryconfig.NoticesOff {
 		return nil
@@ -55,7 +54,7 @@ func Saved(messages []*sessionsv1.Message, mode string) []string {
 	return strs.Unique(lines)
 }
 
-// The note a review's lines make in the session, empty for none
+// SavedNote formats a session transcript notice from summary lines.
 func SavedNote(lines []string, verbose bool) string {
 	switch {
 	case len(lines) == 0:
@@ -72,9 +71,9 @@ func savedLines(made call, data map[string]any, verbose bool) []string {
 	}
 	target, _ := made.args["target"].(string)
 	label := memory.Title(target)
-	// The files are named as the Memory screen names them
+	// Match the Memory screen's file labels.
 	if data["staged"] == true {
-		return []string{"a change to " + label + " that waits for you on the Memory screen"}
+		return []string{"a pending change to " + label + " on the Memory screen"}
 	}
 	if !verbose {
 		return []string{label + " updated"}
@@ -90,7 +89,7 @@ func savedLines(made call, data map[string]any, verbose bool) []string {
 		case memory.OpAdd:
 			lines = append(lines, fmt.Sprintf("%s: added “%s”", label, strs.Line(content)))
 		case memory.OpPatch:
-			lines = append(lines, fmt.Sprintf("%s: “%s” is now “%s”", label, strs.Line(old), strs.Line(content)))
+			lines = append(lines, fmt.Sprintf("%s: replaced “%s” with “%s”", label, strs.Line(old), strs.Line(content)))
 		case memory.OpRemove:
 			lines = append(lines, fmt.Sprintf("%s: removed “%s”", label, strs.Line(old)))
 		}
@@ -101,12 +100,12 @@ func savedLines(made call, data map[string]any, verbose bool) []string {
 	return lines
 }
 
-// Lines of a call of skill_manage: one for each of its operations that went through, with verbose the text a patch put in place
+// skillLines formats summary lines for each successful operation in a skill_manage call.
 func skillLines(args, data map[string]any, verbose bool) []string {
 	ops, _ := args["operations"].([]any)
 	results, batched := data["results"].([]any)
 	if !batched {
-		// A call answered with no list of results made one operation, a delete
+		// Single-operation calls (such as delete) omit the results array.
 		if len(ops) != 1 {
 			return nil
 		}
@@ -126,7 +125,7 @@ func skillLines(args, data map[string]any, verbose bool) []string {
 		action := cmp.Or(field(result, "action"), field(op, "action"))
 		path := cmp.Or(field(result, "file_path"), field(op, "file_path"))
 		if old, now := field(op, "old_string"), field(op, "new_string"); verbose && action == "patch" && (old != "" || now != "") {
-			lines = append(lines, fmt.Sprintf("skill %s: “%s” is now “%s”", name, strs.Line(old), strs.Line(now)))
+			lines = append(lines, fmt.Sprintf("skill %s: replaced “%s” with “%s”", name, strs.Line(old), strs.Line(now)))
 			continue
 		}
 		if line := skillLine(name, action, path); line != "" {
@@ -136,7 +135,7 @@ func skillLines(args, data map[string]any, verbose bool) []string {
 	return lines
 }
 
-// Text of a field of decoded arguments or results, empty when it is missing or not text
+// field returns the string value for key, or empty if missing.
 func field(values map[string]any, key string) string {
 	text, _ := values[key].(string)
 	return text

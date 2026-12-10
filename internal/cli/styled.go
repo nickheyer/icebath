@@ -9,27 +9,25 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Markdown draws markdown for a terminal in the style a profile uses. With no frontend the host draws plain text: the marks come out, and
-// the words and the lines stay. A frontend gives the host a styled drawing through Draw.
+// Markdown renders markdown for terminal output using a profile's theme, or strips formatting when no renderer is set.
 type Markdown interface {
-	// Styled reads the style the profile uses through the connection once, and returns a drawing in that style. The drawing turns a
-	// markdown text into the lines that a terminal shows at the given width, without the blank lines around them.
+	// Styled returns a function that renders markdown to terminal lines wrapped to width, trimming outer blank lines.
 	Styled(ctx context.Context, conn *connect.Client, profile string) func(markdown string, width int) string
 }
 
-// Draw gives every command the drawing of markdown that a frontend offers, in place of plain text
+// Draw configures the markdown renderer used by commands.
 func (c *CLI) Draw(markdown Markdown) {
 	c.markdown = markdown
 }
 
 type markdownKey struct{}
 
-// WithMarkdown returns a context that carries the drawing of markdown for the commands run under it
+// WithMarkdown attaches a markdown renderer to ctx.
 func WithMarkdown(ctx context.Context, markdown Markdown) context.Context {
 	return context.WithValue(ctx, markdownKey{}, markdown)
 }
 
-// MarkdownOf returns the drawing of markdown that the context carries, and the plain drawing when no frontend gave the host a drawing
+// MarkdownOf returns the markdown renderer from ctx, or a plain-text fallback.
 func MarkdownOf(ctx context.Context) Markdown {
 	if markdown, ok := ctx.Value(markdownKey{}).(Markdown); ok {
 		return markdown
@@ -37,7 +35,7 @@ func MarkdownOf(ctx context.Context) Markdown {
 	return plain{}
 }
 
-// plain draws markdown as plain text for a command line with no frontend. It takes the marks out and keeps the words and the lines.
+// plain strips markdown formatting for CLI output without a renderer.
 type plain struct{}
 
 func (plain) Styled(context.Context, *connect.Client, string) func(markdown string, width int) string {

@@ -9,12 +9,11 @@ import (
 	"unicode/utf8"
 )
 
-// Blocks and spans of code in words, whose paths name no file for a person
+// fenced matches Markdown code fences and inline code spans so embedded paths are ignored.
 var fenced = regexp.MustCompile("(?s)```[^\\n]*\\n.*?```|`[^`\\n]+`")
 
-// Paths of this computer the words name outside their blocks and spans of code, each once in the order named, cleaned and a leading ~
-// written out: whole from the root, the home folder or a drive, the name ending in one of the endings in any case, such as png or tar.gz.
-// A path inside a word, an address or another path is none. None for no endings
+// Mentioned returns unique absolute paths mentioned outside code blocks in words matching any extension in endings.
+// Leading "~" prefixes are expanded and paths are cleaned; returns nil if endings is empty.
 func Mentioned(words string, endings ...string) []string {
 	var out []string
 	for _, mention := range Mentions(words, endings...) {
@@ -25,14 +24,14 @@ func Mentioned(words string, endings ...string) []string {
 	return out
 }
 
-// One place words name a path of this computer, as Mentions finds it
+// Mention describes a filesystem path occurrence matched by Mentions.
 type Mention struct {
-	// The path cleaned with a leading ~ written out, and as the words have it, which is what the words hold from Start up to End
+	// Path is the cleaned, tilde-expanded path; Named is the raw substring from words[Start:End].
 	Path, Named string
 	Start, End  int
 }
 
-// Every place the words name a path of this computer the way Mentioned finds them, in order, a path named twice found twice
+// Mentions returns all absolute path occurrences outside code blocks in words matching any extension in endings, in order.
 func Mentions(words string, endings ...string) []Mention {
 	if len(endings) == 0 {
 		return nil

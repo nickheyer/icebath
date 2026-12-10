@@ -19,10 +19,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Times a worker that ends its turn before it handed its task back is sent back to hand it in
+// Maximum number of finish nudges sent to a worker that ends a turn without calling a handoff tool.
 const nudges = 2
 
-// What a worker that ends its turn before it handed its task back is sent back with, the task's id filled in
+// Nudge prompt returned by Hold when a worker ends its turn without a terminal board tool call.
 const handIn = "[System: You are an icebath board worker. A plain-text reply is NOT a terminal state for the board.\n\n" +
 	"Task `%s` has not been handed off: this session did not make a terminal board call (`kanban_complete` / `kanban_request_review` / " +
 	"`kanban_block`). Ending now causes a protocol violation (clean exit with the card still `running`).\n\n" +
@@ -34,13 +34,12 @@ const handIn = "[System: You are an icebath board worker. A plain-text reply is 
 	"Never end a turn with only a promise of future action. Repeated protocol violations will block this task and require manual " +
 	"intervention.]"
 
-// What a worker is told of handing its task back as the steps of one reply run low
+// Reminder appended to the low-step-budget warning for board workers.
 const remind = "While tools are still available, call kanban_complete only if all task requirements are verified, or " +
 	"kanban_request_review if it is ready for review. Otherwise persist a kanban_comment handoff and continue. A diff or commit alone is " +
 	"not completion evidence."
 
-// Sends a worker of the board back to hand its task in when it is about to end a turn of its own session with the task's run still open,
-// twice at most, while the finish reminder of its profile is on
+// Hold nudges a board worker up to nudges times if it ends a turn while its task run is still open and StopNudge is enabled.
 func (r registrant) Hold(ctx context.Context, env *tools.Env, ending tools.Ending) string {
 	attempt, ok := board.AttemptOf(ctx)
 	if !ok || !worker(env) || env.Config == nil || !env.Config.GetBool(kanbanconfig.StopNudge) || ending.Attempt >= nudges {
@@ -49,28 +48,28 @@ func (r registrant) Hold(ctx context.Context, env *tools.Env, ending tools.Endin
 	store, err := r.boards.Open(attempt.Board)
 	if err != nil {
 		log.Debug().Str("board", attempt.Board).Err(err).
-			Msg("A worker's board could not be opened to check for a handoff")
+			Msg("Failed to open board while checking worker handoff")
 		return ""
 	}
 	run, open, err := store.Current(ctx, attempt.Task, attempt.Run)
 	if err != nil {
 		log.Debug().Str("board", attempt.Board).Str("task", attempt.Task).Int64("run", attempt.Run).Err(err).
-			Msg("A worker's run could not be read to check for a handoff")
+			Msg("Failed to read run while checking worker handoff")
 		return ""
 	}
-	// A session other than the one the run is bound to holds no turn of the worker, whatever its context carries
+	// Ignore turns from sessions other than the one bound to this run.
 	if !open || run.Session != "" && ending.Session != "" && run.Session != ending.Session {
 		return ""
 	}
 	log.Info().Str("board", attempt.Board).Str("task", attempt.Task).Int("attempt", ending.Attempt+1).
-		Msg("A board worker was sent back to finish its handoff")
+		Msg("Nudged board worker to submit terminal handoff")
 	return fmt.Sprintf(handIn, attempt.Task)
 }
 
-// Share of its steps at which a worker of the board is given the notice of steps running low while its profile sets none
+// Default fraction of step budget at which board workers receive a low-budget reminder.
 const warnAt = 0.9
 
-// Whether the turn is one of a worker of the board that has kanban_complete among its tools
+// completes reports whether the caller is a board worker with kanban_complete enabled.
 func completes(ctx context.Context, env *tools.Env) bool {
 	if _, ok := board.AttemptOf(ctx); !ok || !worker(env) {
 		return false
@@ -78,7 +77,7 @@ func completes(ctx context.Context, env *tools.Env) bool {
 	return env.Config == nil || !slices.Contains(env.Config.GetStringSlice(toolsconfig.Disabled), "kanban_complete")
 }
 
-// How a worker of the board hands its task back, added to the notice of steps running low while kanban_complete is one of its tools
+// Remind returns the kanban handoff reminder for low-step-budget warnings in board worker turns.
 func (registrant) Remind(ctx context.Context, env *tools.Env, used, limit int) string {
 	if !completes(ctx, env) {
 		return ""
@@ -86,8 +85,7 @@ func (registrant) Remind(ctx context.Context, env *tools.Env, used, limit int) s
 	return remind
 }
 
-// A worker of the board is given the notice of steps running low at nine tenths of its steps while its profile sets no point of its own,
-// as nobody is there to tell it to save what it did. No other session is spoken for
+// Warns returns warnAt for board workers when their profile does not configure a custom step-budget threshold.
 func (registrant) Warns(ctx context.Context, env *tools.Env) float64 {
 	if !completes(ctx, env) {
 		return 0
@@ -95,8 +93,7 @@ func (registrant) Warns(ctx context.Context, env *tools.Env) float64 {
 	return warnAt
 }
 
-// The task whole: its fields, the tasks around it, its comments, its last fifty events, its runs, the context its worker reads first,
-// whether an attempt holds it, and its warnings
+// show returns full task details, dependency relations, comments, recent events, runs, worker context, and diagnostics.
 func (r registrant) show(ctx context.Context, c *call) (string, error) {
 	id, ok := c.target()
 	if !ok {
@@ -135,11 +132,11 @@ func (r registrant) show(ctx context.Context, c *call) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	// The warnings tell more of the task, so warnings that can't be worked out are left out rather than the task
+	// Diagnostics are supplemental; omit them on failure instead of failing kanban_show.
 	diagnoses, err := store.Diagnose(ctx, id, r.plans.Health())
 	if err != nil {
 		log.Debug().Str("board", store.Slug()).Str("task", id).Err(err).
-			Msg("The warnings of a task could not be worked out for kanban_show")
+			Msg("Failed to compute task diagnostics for kanban_show")
 	}
 	open := []ordered{}
 	for _, parent := range parents {
@@ -182,7 +179,7 @@ func (r registrant) show(ctx context.Context, c *call) (string, error) {
 		{"live", task.Status == board.Running && store.Alive(id)}, {"warnings", warnings}}), nil
 }
 
-// A task as kanban_show gives it, the fields it leaves empty null
+// fields formats a board.Task into the ordered JSON map returned by kanban_show.
 func fields(task board.Task) ordered {
 	return ordered{{"id", task.ID}, {"title", task.Title}, {"body", strs.Nullable(task.Body)}, {"assignee", strs.Nullable(task.Assignee)},
 		{"status", task.Status}, {"tenant", strs.Nullable(task.Tenant)}, {"priority", task.Priority},
@@ -196,7 +193,7 @@ func fields(task board.Task) ordered {
 		{"block_kind", strs.Nullable(task.BlockKind)}, {"last_failure_error", strs.Nullable(task.LastFailure)}}
 }
 
-// Ids of the tasks, an empty list for none
+// ids extracts task IDs from a slice of tasks.
 func ids(tasks []board.Task) []string {
 	out := make([]string, len(tasks))
 	for i, task := range tasks {
@@ -205,7 +202,7 @@ func ids(tasks []board.Task) []string {
 	return out
 }
 
-// Marks the task done with its handoff, the files it declares kept as attachments. The attachments the task has then
+// complete marks a task done with its summary, result, metadata, and preserved artifacts.
 func (r registrant) complete(ctx context.Context, c *call) (string, error) {
 	id, err := c.task(noTask)
 	if err != nil {
@@ -259,17 +256,16 @@ func (r registrant) complete(ctx context.Context, c *call) (string, error) {
 	if err != nil {
 		return "", completion(id, err)
 	}
-	// The task is done whatever a read of its files says now, so the copies the completion made stand for them when the read fails
+	// Fall back to the attachments created during Complete if reloading the attachment list fails.
 	kept, err := store.Attachments(ctx, id)
 	if err != nil {
-		log.Debug().Str("board", store.Slug()).Str("task", id).Err(err).Msg("A completed task's attachments could not be read")
+		log.Debug().Str("board", store.Slug()).Str("task", id).Err(err).Msg("Failed to reload attachments after task completion")
 		kept = made
 	}
 	return succeeded(field{"task_id", id}, field{"run_id", number(newest(ctx, store, landed))}, field{"attachments", files(kept)}), nil
 }
 
-// What a completion the board refused is told, each kind of refusal in words of its own, a task not on the board said so. Any other
-// error as it is
+// completion maps board completion refusals to model-facing error messages.
 func completion(id string, err error) error {
 	refusal, ok := errors.AsType[*board.Refusal](err)
 	if !ok {
@@ -299,7 +295,7 @@ func completion(id string, err error) error {
 	return refused(fmt.Sprintf("could not complete %s: %s", id, refusal.Message))
 }
 
-// Stops work on the task for the reason given, routed by the kind of wait. A goal task waits only on a parent or on a person
+// block stops work on a task and routes it by block kind; goal-mode tasks only allow dependency or needs_input.
 func (r registrant) block(ctx context.Context, c *call) (string, error) {
 	id, err := c.task(noTask)
 	if err != nil {
@@ -344,7 +340,7 @@ func (r registrant) block(ctx context.Context, c *call) (string, error) {
 	return moved(ctx, store, landed, more...), nil
 }
 
-// Parks the task as scheduled until the time given, or until someone unblocks it
+// schedule defers a task until a specified future timestamp or manual unblock.
 func (r registrant) schedule(ctx context.Context, c *call) (string, error) {
 	id, err := c.task(noTask)
 	if err != nil {
@@ -390,10 +386,10 @@ func (r registrant) schedule(ctx context.Context, c *call) (string, error) {
 	return moved(ctx, store, landed, more...), nil
 }
 
-// Ways a time of day the until argument names may be written without its zone, read in the zone of this computer
+// Supported timestamp layouts without timezone suffixes (interpreted in local time).
 var moments = []string{"2006-01-02T15:04:05", "2006-01-02T15:04", "2006-01-02 15:04:05", "2006-01-02 15:04", "2006-01-02"}
 
-// Time the until argument names, which must be still to come. Zero when it is left out
+// until parses the optional until argument and ensures it lies in the future.
 func (c *call) until() (time.Time, error) {
 	text := c.text("until")
 	if text == "" {
@@ -402,17 +398,17 @@ func (c *call) until() (time.Time, error) {
 	at, ok := when(text)
 	switch {
 	case !ok:
-		return time.Time{}, refused("until must be an RFC 3339 time such as 2026-12-01T09:00:00Z, or a length from now such as 2h or 3d, " +
+		return time.Time{}, refused("until must be an RFC 3339 time such as 2026-12-01T09:00:00Z, or a duration from now such as 2h or 3d, " +
 			"not " + text)
 	case !at.After(time.Now()):
-		// A time gone by would wake the task on the next pass of the board, so the park would end as it began
-		return time.Time{}, refused("until must be a time still to come, and " + text + " has passed. Give a later time, or a length " +
-			"from now such as 2h or 3d.")
+		// Reject past timestamps because they would wake immediately on the next dispatch pass.
+		return time.Time{}, refused("until must be in the future; " + text + " has already passed. Provide a future time or a duration " +
+			"such as 2h or 3d.")
 	}
 	return at, nil
 }
 
-// Time the text names: an RFC 3339 time, one with no zone read in the zone of this computer, or a length from now. false for none
+// when parses an RFC 3339 timestamp, local date/time layout, or relative duration string.
 func when(text string) (time.Time, bool) {
 	if at, err := time.Parse(time.RFC3339, text); err == nil {
 		return at, true
@@ -428,7 +424,7 @@ func when(text string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-// Hands the task to review, to the reviewer named or the one whose review last sent it back, the files it declares kept as attachments
+// review submits a task to the review lane, assigning an optional reviewer profile and preserving declared artifacts.
 func (r registrant) review(ctx context.Context, c *call) (string, error) {
 	id, err := c.task(noTask)
 	if err != nil {
@@ -456,18 +452,18 @@ func (r registrant) review(ctx context.Context, c *call) (string, error) {
 	if len(artifacts) > 0 {
 		metadata = folded(metadata, artifacts)
 	}
-	// The worker's session is kept on the run it closes, as a completion keeps it
+	// Record the worker session ID on the review run metadata just as completion does.
 	if c.worker && c.SessionID != "" {
 		if metadata == nil {
 			metadata = map[string]any{}
 		}
 		metadata["worker_session_id"] = c.SessionID
 	}
-	// A profile is named in lower case, so a review given to Coder is one of coder
+	// Normalize reviewer profile names to lowercase.
 	reviewer := strings.ToLower(c.text("reviewer"))
 	if reviewer != "" {
 		if profiles := r.boards.Profiles(); !slices.Contains(profiles, reviewer) {
-			return "", refused(fmt.Sprintf("reviewer profile %s is not on this computer. Profiles: %s", reviewer,
+			return "", refused(fmt.Sprintf("reviewer profile %s does not exist locally. Profiles: %s", reviewer,
 				strings.Join(profiles, ", ")))
 		}
 	}
@@ -495,7 +491,7 @@ func (r registrant) review(ctx context.Context, c *call) (string, error) {
 	return moved(ctx, store, landed), nil
 }
 
-// Sends the task a review runs back to its implementer with the changes to make
+// changes returns a reviewed task to its implementer with required rework instructions.
 func (r registrant) changes(ctx context.Context, c *call) (string, error) {
 	id, err := c.task(noTask)
 	if err != nil {
@@ -523,8 +519,7 @@ func (r registrant) changes(ctx context.Context, c *call) (string, error) {
 	return moved(ctx, store, landed, field{"implementer", strs.Nullable(implementer)}), nil
 }
 
-// Notes that the work on the task goes on, with an event of the board that carries the note. A task a worker runs now only from the
-// session of its run
+// heartbeat records worker liveness on the task run, rejecting non-owning callers while a live worker holds the task.
 func (r registrant) heartbeat(ctx context.Context, c *call) (string, error) {
 	id, err := c.task(noTask)
 	if err != nil {
@@ -537,8 +532,7 @@ func (r registrant) heartbeat(ctx context.Context, c *call) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	// While a worker runs the task only the session of its run says the work goes on, so no other caller hides a worker that is stuck; the
-	// beat is then guarded on that run
+	// Require the heartbeat to come from the bound run's session while a live worker is running.
 	run := c.attempt.Run
 	if !c.worker {
 		task, err := store.Task(ctx, id)
@@ -551,7 +545,7 @@ func (r registrant) heartbeat(ctx context.Context, c *call) (string, error) {
 				return "", err
 			}
 			if held.Session == "" || held.Session != c.SessionID {
-				return "", refused(fmt.Sprintf("could not heartbeat %s: a worker is running it now, and only that worker can send "+
+				return "", refused(fmt.Sprintf("could not heartbeat %s: a live worker is running it and only that worker can send "+
 					"its heartbeat", id))
 			}
 			run = task.Run

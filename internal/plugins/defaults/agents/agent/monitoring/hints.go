@@ -5,13 +5,13 @@ import (
 	agenttools "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/tools"
 )
 
-// Name of the event of a hint of a folder given or held back
+// Event name for folder instruction hint delivery.
 const hint = "icebath.agent.hint"
 
-// What came of a hint
+// Possible outcomes for a folder instruction hint.
 var hintOutcomes = []string{agenttools.OutcomeGiven, agenttools.OutcomeBlocked, agenttools.OutcomeCut, agenttools.OutcomeRepeated}
 
-// What the hints of the folders the agent's work first enters measure: each hint by what came of it, told as an event as it happens
+// Metrics and events tracking instruction hints loaded when tools first enter a directory.
 type hints struct{}
 
 func hinted(registry *monitoring.Registry, given *agenttools.Hints) {
@@ -25,14 +25,14 @@ func hinted(registry *monitoring.Registry, given *agenttools.Hints) {
 
 func (hints) Metrics() []monitoring.Metric {
 	return []monitoring.Metric{
-		{Name: "icebath.agent.hints", About: "Instruction files found when the agent's tools first entered a folder, by outcome", Unit: "{hint}",
+		{Name: "icebath.agent.hints", About: "Instruction files discovered when tools first enter a directory, by outcome", Unit: "{hint}",
 			Kind: monitoring.Counter, Labels: []monitoring.Label{{Name: "outcome", Values: hintOutcomes}}, From: hint},
 	}
 }
 
 func (hints) Happenings() []monitoring.Happening {
 	return []monitoring.Happening{
-		{Name: hint, About: "A newly entered folder's instruction file was given to the agent or withheld", Severity: monitoring.Info,
+		{Name: hint, About: "An instruction file in a newly entered directory was delivered or withheld", Severity: monitoring.Info,
 			Labels: []monitoring.Label{{Name: "outcome", Values: hintOutcomes}}},
 	}
 }

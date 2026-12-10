@@ -28,25 +28,25 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Pause after output arrives before the window draws it, so bursts coalesce into one frame
+// Coalesce delay before painting arriving output so bursts render in a single frame.
 const termFrame = 8 * time.Millisecond
 
-// Minimum time between two takes of output while it keeps coming, so a program that writes fast reaches the UI loop once a frame
+// Minimum interval between consecutive output reads under sustained output so the UI loop processes one update per frame.
 const termPace = time.Second / 30
 
-// Quiet period after the last size change before the new size reaches the program and reflows the scrollback, so a drag reflows once
+// Debounce delay after window resize before forwarding dimensions and reflowing scrollback.
 const resizeQuiet = 120 * time.Millisecond
 
-// Window for a second or third click to extend a selection to the word or the row
+// Multi-click window for extending a selection to a word or full row.
 const clickSpan = 400 * time.Millisecond
 
-// Columns and rows a terminal starts with before its window has a size
+// Initial terminal dimensions before the viewport size is known.
 const (
 	termCols = 80
 	termRows = 24
 )
 
-// Terminal is a window that runs a shell on a pseudo terminal. Every key goes to the shell, while the window keys still reach the manager.
+// Terminal embeds an interactive PTY shell card, forwarding keys to the shell while allowing window-manager shortcuts.
 type Terminal struct {
 	env   *Env
 	id    int
@@ -54,20 +54,19 @@ type Terminal struct {
 	err   error
 	dir   string
 	title string
-	// titles has the title forms as last made, for the program's title and the window's language at that time
+	// titles caches rendered title forms keyed by program title and UI locale.
 	titles     []string
 	titlesFor  string
 	titlesLang uint64
-	// Rows scrolled back into the scrollback, zero to show the live screen
+	// Number of lines scrolled into scrollback (0 displays the live screen).
 	scroll int
-	// Wheel steps over the window so far and their pace, which sets how far the next step scrolls. nil before the first step
+	// Wheel accumulator and velocity state for smooth scroll step scaling; nil until first scroll event.
 	turns *wheel.Wheel
-	// Rows ever scrolled out as of the last frame, so the view keeps its place while output flows
+	// Total scrolled-out line count at the last frame to preserve scroll offset during live output.
 	scrolled uint64
 	sel      *term.Selection
 	drag     bool
-	// grip is the scrollbar's pointer state: the part under the pointer and the thumb held through a drag. bars has the scrollbar's cells
-	// as last drawn, with the scrollbar and the look at that drawing.
+	// grip tracks scrollbar hover/drag state; bars caches rendered scrollbar cells along with scrollbar config and theme look.
 	grip Grip
 	bars struct {
 		ok   bool
@@ -75,11 +74,10 @@ type Terminal struct {
 		look look
 		col  []string
 	}
-	// paneW and paneH are the size of the window's content at the last paint: the program's columns and the scrollbar's rail, and the
-	// program's rows plus a foot band's rows with the blank rows above it.
+	// paneW and paneH cache last painted content size (program columns + rail, program rows + footer band and gap).
 	paneW int
 	paneH int
-	// notes is the notice band's last layout (the question, or how the program ended)
+	// notes caches the last notice band layout (confirmation prompt or exit status).
 	notes     noticeShot
 	clicks    int
 	clickAt   time.Time
@@ -87,92 +85,88 @@ type Terminal struct {
 	focused   bool
 	hostFocus bool
 	locked    bool
-	// led is true when the last key a locked window sent on was the leader.
+	// led is true when the previous key forwarded by a locked terminal was the leader key.
 	led bool
-	// ask is the question on the bottom row, or nil.
+	// ask stores the active confirmation prompt on the footer row, or nil.
 	ask       *question
 	searching bool
-	// Text searched for, edited with the keys every field shares
+	// Active search query text, using shared field editing bindings.
 	query *field.Field
-	// Query matches sorted by row, the index of the current match, and the first screen row at the time of the search. Rows above that row
-	// count as unchanged since the search
+	// Sorted match rows, active match index, and top screen row at search time (rows above remain fixed).
 	matches  []term.Match
 	current  int
 	found    uint64
 	exit     *term.Exit
 	starting bool
 	closed   bool
-	// Start time, last drawn spinner frame and program name for the start screen
+	// Launch start timestamp, last spinner frame, and target program name for the startup screen.
 	startAt time.Time
 	spun    int
 	program string
-	// Directory from a saved layout for the next shell to start in. The shell starts in the usual directory when this one no longer exists
+	// Saved layout working directory for the next shell launch; falls back to the default directory if missing.
 	saved string
-	// Paints made as of the output last taken and when it was taken: output taken with no paint since says the window is out of sight, so it
-	// parks, taking no more output until it is drawn again
+	// Paint counter and timestamp of the last output batch; if no paint occurs between reads, reading pauses until redrawn.
 	woke   uint64
 	wokeAt time.Time
 	parked bool
-	// Columns and rows the program was last told, and when the window last changed size, a size that keeps changing told once it rests
+	// Last dimensions sent to the program and timestamp of the last resize (debounced when resizing continuously).
 	cols, rows int
 	sized      time.Time
 	fitting    bool
-	// Progress state and percent as of the output last taken, state zero when no progress shows
+	// Progress indicator state and percentage from the latest output (0 hides progress).
 	progress, percent int
-	// Working directory shortened for the status line, and the full directory it came from
+	// Shortened working directory for the status line and its full original path.
 	shown, shownOf string
-	// Line to type once the shell is up again
+	// Command line queued to type once the shell becomes ready.
 	pending string
 	paste   bool
 	w, h    int
-	// Last frame painted, shown again while the program holds a synchronized update
+	// Cached last frame displayed while the program maintains a synchronized update lock.
 	frame *uv.Buffer
-	// Theme ID last given to the emulator for color queries, which changes when a style loads again under the same name
+	// Theme ID last reported to the emulator for color queries.
 	themed theme.ID
-	// Command line the window runs in place of an interactive shell, empty to run the shell
+	// Shell command string to run instead of an interactive shell (empty for interactive).
 	line string
-	// Program and arguments the window runs directly in place of a shell, empty to run the shell or a command line
+	// Program and arguments executed directly without a shell (empty for shell or command line).
 	argv []string
-	// Called once when the program ends, the window closes first or the program fails to start. It gets how the program ended and the text it
-	// left on screen
+	// Optional callback invoked once when the process exits, closes early, or fails to start.
 	OnEnd func(TerminalEnd) tea.Cmd
 	ended bool
-	// Reading mode over the scrollback and the screen, made on first use
+	// Lazy-initialized reader mode overlay over scrollback and screen buffer.
 	reader *Reader
-	// Paints made so far, whether anything the window paints changed since the last paint, and the look that paint used: a window drawn
-	// again with nothing new, such as for a message every card takes, copies its last frame instead of drawing the screen again
+	// Paint revision, dirty flag, and last theme look used to avoid redundant screen redraws.
 	paints uint64
 	dirty  bool
 	look   look
-	// The last frame as text for a window drawn from text, and the paint it was made from
+	// Cached string frame and paint counter for text-based View rendering.
 	text   string
 	textOf uint64
 	textOK bool
-	// Shell working directory read off the UI loop with the last output, empty before any output
+	// Working directory read asynchronously with the last output batch; empty before first output.
 	cwd string
 }
 
-// How a terminal program ended: the text it left on screen and in the scrollback, and its exit, nil when it never got to exit
+// TermDone describes how a terminal process ended along with its captured screen and scrollback text.
 type TerminalEnd struct {
 	Output string
 	Exit   *term.Exit
-	// Error that kept the program from starting
+	// Startup error preventing process launch.
 	Err error
-	// Whether the window was closed while the program still ran
+	// Whether the terminal card closed while the process was still running.
 	Closed bool
 }
 
-// Output arrived in a terminal session
+// termOutputMsg delivers PTY output and asynchronously read working directory to the UI loop.
 type termWakeMsg struct {
 	t *Terminal
 	s *term.Session
-	// Shell working directory when the output arrived, read off the UI loop
+	// Shell working directory sampled asynchronously when output arrived.
 	cwd string
 }
 
 func (m termWakeMsg) Addressee() wm.Card { return m.t }
 
-// A terminal program ended
+// termExitMsg reports process exit status.
 type termExitMsg struct {
 	t    *Terminal
 	s    *term.Session
@@ -181,27 +175,27 @@ type termExitMsg struct {
 
 func (m termExitMsg) Addressee() wm.Card { return m.t }
 
-// A terminal started its program, or failed to
+// termStartMsg delivers the launched PTY session or startup error.
 type termStartMsg struct {
 	t   *Terminal
 	s   *term.Session
 	err error
-	// Program start directory when a saved layout chose it, empty otherwise
+	// Selected startup directory from a saved layout, or empty.
 	dir string
-	// Columns and rows the program started with
+	// Initial dimensions passed to the launched program.
 	cols, rows int
 }
 
 func (m termStartMsg) Addressee() wm.Card { return m.t }
 
-// Time for a terminal to look whether the size of its window rested
+// termResizeMsg triggers a debounced resize check.
 type termFitMsg struct {
 	t *Terminal
 }
 
 func (m termFitMsg) Addressee() wm.Card { return m.t }
 
-// termBusyMsg reports whether the window ran more than an idle shell at a restart.
+// termBusyMsg reports whether the window ran more than an idle shell on restart.
 type termBusyMsg struct {
 	t    *Terminal
 	s    *term.Session
@@ -210,31 +204,28 @@ type termBusyMsg struct {
 
 func (m termBusyMsg) Addressee() wm.Card { return m.t }
 
-// Builds terminal number id starting its shell in dir, the agent shell directory when empty
+// NewTerminal creates terminal id starting a shell in dir (or the agent shell directory if empty).
 func NewTerminal(env *Env, id int, dir string) *Terminal {
 	return &Terminal{env: env, id: id, dir: dir}
 }
 
-// Builds terminal number id running one command line through the shell in dir. The window closes when the command ends
+// NewTerminalCommand creates terminal id running a single command via the shell in dir, closing on exit.
 func NewTerminalCommand(env *Env, id int, dir, line string) *Terminal {
 	return &Terminal{env: env, id: id, dir: dir, line: strings.TrimSpace(line)}
 }
 
-// Builds terminal number id running a program with its arguments in dir without a shell. The window closes when the program ends well
-// and stays open with its output when it fails
+// NewTerminalProgram creates terminal id running an executable directly in dir, closing on exit 0 or remaining open on failure.
 func NewTerminalArgv(env *Env, id int, dir string, argv []string) *Terminal {
 	return &Terminal{env: env, id: id, dir: dir, argv: append([]string(nil), argv...)}
 }
 
-// The program in the terminal lays out its own screen, so a window drawn right to left keeps the program's column order
+// Keep program column ordering left-to-right even when the UI renders right-to-left.
 func (t *Terminal) KeepsOrder() bool { return true }
 
-// Title returns the terminal's full title: the title that its program set, otherwise its command line, otherwise its number.
+// Title returns the terminal title: program title, command line, or terminal number.
 func (t *Terminal) Title() string { return t.Titles()[0] }
 
-// Titles returns the terminal's title forms, longest first (wm.Titled): the title that its program set or its full command line, then the
-// program's name alone, then the terminal's number, so the frame shows the longest form that fits whole. The forms are made again only
-// after the program set another title or the window's language changed.
+// Titles returns candidate title strings from longest to shortest, cached until title or locale changes.
 func (t *Terminal) Titles() []string {
 	if t.titles != nil && t.titlesFor == t.title && t.titlesLang == lang.Version() {
 		return t.titles
@@ -263,21 +254,18 @@ func (t *Terminal) MinSize() (int, int) { return 20, 5 }
 func (t *Terminal) Selectable() bool    { return false }
 func (t *Terminal) Tracks() bool        { return true }
 
-// Raw reports whether the terminal takes every key as typed.
-// It does while the shell runs and no search, reading mode or question is open.
+// Raw reports whether keystrokes pass straight to the running shell rather than being intercepted for search, read mode, or prompts.
 func (t *Terminal) Raw() bool { return t.ask == nil && t.live() && !t.searching && !t.reading() }
 
-// Whether reading mode holds the keys
+// Reading reports whether read mode currently owns keyboard focus.
 func (t *Terminal) reading() bool { return t.reader != nil && t.reader.Active() }
 
-// Answers reports whether the terminal has a use for the action.
-// While the keys are locked, the shell gets every key the lock does not use.
+// Answers reports whether the terminal handles action; when locked, unbound keys still reach the shell.
 func (t *Terminal) Answers(action string) bool {
 	return !t.locked || !t.Raw() || action == "terminal.lock"
 }
 
-// CopySelection copies the rows read mode selected, or the cells the mouse selected.
-// A live shell with nothing selected gets the interrupt key instead. An ended one copies its screen.
+// CopySelection copies the read-mode or mouse selection, interrupts an active shell if nothing is selected, or copies an exited screen.
 func (t *Terminal) CopySelection() (tea.Cmd, bool) {
 	if t.reading() {
 		return t.reader.CopySelection()
@@ -289,15 +277,14 @@ func (t *Terminal) CopySelection() (tea.Cmd, bool) {
 	return t.copy(), true
 }
 
-// SelectAll selects the screen and the scrollback.
+// SelectAll selects the entire screen and scrollback buffer.
 func (t *Terminal) SelectAll() {
 	t.selectAll()
 	t.dirty = true
 }
 
-// Passes reports whether the window manager takes the key: the leader, and an alt key a global key binds.
-// Every other key goes to the program, so readline's meta keys reach the shell.
-// While the keys are locked, no key passes, and the window reads the key after the leader.
+// Passes reports whether the window manager should intercept key (leader or bound Alt shortcut);
+// when locked, all keys remain local so the key following leader can unlock.
 func (t *Terminal) Passes(k tea.KeyPressMsg) bool {
 	if t.locked {
 		return false
@@ -305,7 +292,7 @@ func (t *Terminal) Passes(k tea.KeyPressMsg) bool {
 	if t.env.Keys.Leads(k) {
 		return true
 	}
-	// The interrupt key copies a selection the window drew, and reaches the shell while nothing is selected
+	// Interrupt copies an active selection instead of interrupting the shell.
 	if t.sel != nil && slices.Contains(t.env.Keys.Lookup([]string{keys.Global}, k), "interrupt") {
 		return true
 	}
@@ -315,7 +302,7 @@ func (t *Terminal) Passes(k tea.KeyPressMsg) bool {
 	return len(t.env.Keys.Lookup([]string{keys.Global}, k)) > 0
 }
 
-// Keymap contexts, the search bar ahead of the terminal keys and the field keys after them while it is open
+// Contexts returns active keymap contexts, placing search bar contexts ahead of and behind terminal keys when searching.
 func (t *Terminal) Contexts() []string {
 	if t.ask != nil {
 		return []string{keys.Confirm}
@@ -329,18 +316,18 @@ func (t *Terminal) Contexts() []string {
 	return []string{keys.Terminal}
 }
 
-// Reports whether the shell is running
+// Running reports whether the shell process is active.
 func (t *Terminal) live() bool { return t.sess != nil && t.exit == nil && t.err == nil }
 
-// Starts the shell
+// Init launches the terminal shell process.
 func (t *Terminal) Init() tea.Cmd { return t.start() }
 
-// Window state kept in a saved layout: the shell working directory, or the start directory while the shell is not up
+// StateDir returns the directory to persist in saved layouts (current shell directory, or start directory while stopped).
 type terminalState struct {
 	Dir string `json:"dir,omitempty"`
 }
 
-// Shell working directory for the next run. A window that runs one command saves nothing, since it does not come back
+// persistDir returns the working directory to save for restart; one-off command cards save nothing.
 func (t *Terminal) State() any {
 	if t.line != "" || len(t.argv) > 0 {
 		return nil
@@ -348,7 +335,7 @@ func (t *Terminal) State() any {
 	return terminalState{Dir: t.Cwd()}
 }
 
-// Starts the next shell in the saved directory when it still exists, which the start looks at off the UI loop
+// SetStartDir sets a saved directory to try when launching the next shell.
 func (t *Terminal) SetState(raw json.RawMessage) error {
 	var st terminalState
 	if err := json.Unmarshal(raw, &st); err != nil {
@@ -358,8 +345,7 @@ func (t *Terminal) SetState(raw json.RawMessage) error {
 	return nil
 }
 
-// Shell working directory: what the shell announced, otherwise what the kernel reported. The window reads both off the UI loop with the
-// last output, because the frame asks for the directory on every draw. Until a running shell reports a directory, the directory it starts in
+// WorkDir returns the current shell working directory reported via OSC 7 or OS lookup, falling back to the start directory.
 func (t *Terminal) Cwd() string {
 	if t.sess != nil && t.cwd != "" {
 		return t.cwd
@@ -367,7 +353,7 @@ func (t *Terminal) Cwd() string {
 	return t.startDir()
 }
 
-// Start directory for a fresh shell: the saved layout directory when there is one, otherwise the window directory
+// launchDir returns the target launch directory (saved directory if set, otherwise base directory).
 func (t *Terminal) startDir() string {
 	if t.saved != "" {
 		return t.saved
@@ -375,7 +361,7 @@ func (t *Terminal) startDir() string {
 	return t.ownDir()
 }
 
-// Directory given to the window, otherwise the agent shell directory, otherwise the project root
+// baseDir returns the explicit terminal directory, agent shell directory, or project root.
 func (t *Terminal) ownDir() string {
 	if t.dir != "" {
 		return t.dir
@@ -386,20 +372,20 @@ func (t *Terminal) ownDir() string {
 	return t.env.Root
 }
 
-// Window and app values the program start needs, read on the UI loop so the start off the loop reads neither
+// termLaunch stores snapshot launch parameters read on the UI loop so background launch never touches UI state.
 type launch struct {
-	// Shell named in the settings, empty to use the default shell, which the start looks for off the UI loop because that reads the disk
+	// Configured shell override (empty uses the default shell, resolved off the UI loop).
 	shell term.Command
 	line  string
 	argv  []string
-	// Directory to start in, and the fallback directory when that one no longer exists, empty unless a saved layout chose the first
+	// Target start directory and fallback directory when the primary path no longer exists.
 	dir, fallback string
-	// Extra variables the app adds on top of this process environment, and the icebath version passed to the shell
+	// Extra environment variables and icebath version appended to the process environment.
 	env     []string
 	version string
 }
 
-// Collects the launch values from the window and the app on the UI loop when the program starts
+// launchProps snapshots launch parameters on the UI loop before starting the process.
 func (t *Terminal) plan() launch {
 	l := launch{line: t.line, argv: t.argv, dir: t.startDir(), version: t.env.Version}
 	if len(t.argv) == 0 {
@@ -416,7 +402,7 @@ func (t *Terminal) plan() launch {
 	return l
 }
 
-// Program name for the start screen, empty while the default shell is still unknown
+// startName returns the target program name for the startup screen, or empty while resolving the default shell.
 func (l launch) name() string {
 	switch {
 	case len(l.argv) > 0:
@@ -427,9 +413,7 @@ func (l launch) name() string {
 	return ""
 }
 
-// Builds the command the window runs: the given program, otherwise the shell on its own or running the line, in the start directory or in
-// the fallback once the start directory is gone, with this process environment and the terminal variables. It reads the disk, so it runs
-// off the UI loop
+// buildCommand constructs the exec.Cmd off the UI loop from launch snapshot parameters and resolves missing start directories.
 func (l launch) command() term.Command {
 	var cmd term.Command
 	if len(l.argv) > 0 {
@@ -452,7 +436,7 @@ func (l launch) command() term.Command {
 	return cmd
 }
 
-// The shell running one command line and ending with it, in the flag form each shell family takes
+// shellCommand builds an exec.Cmd to run command line cmd under shell using shell-specific execution flags.
 func lineCommand(shell term.Command, line string) term.Command {
 	base := strings.ToLower(filepath.Base(shell.Path))
 	switch {
@@ -466,7 +450,7 @@ func lineCommand(shell term.Command, line string) term.Command {
 	return shell
 }
 
-// App setting value for the key, empty when the app has no such setting
+// setting reads an app setting value, returning empty if Settings is nil.
 func (t *Terminal) setting(key string) string {
 	if t.env.Settings == nil {
 		return ""
@@ -474,7 +458,7 @@ func (t *Terminal) setting(key string) string {
 	return t.env.Settings()[key]
 }
 
-// Scrollback rows the settings ask for, the terminal default when the setting is missing or not a count
+// scrollbackRows returns configured scrollback lines or the default when unset or invalid.
 func (t *Terminal) scrollback() int {
 	if n, err := strconv.Atoi(t.setting(TerminalScrollback)); err == nil && n >= 0 {
 		return n
@@ -482,8 +466,7 @@ func (t *Terminal) scrollback() int {
 	return term.DefaultScrollback
 }
 
-// Starts the shell off the event loop at the window size while the window shows a spinner. The program, its folder and its environment are
-// looked up off the loop too, because that reads the disk
+// start launches the terminal process and resolves paths/environment off the UI loop while showing a startup spinner.
 func (t *Terminal) start() tea.Cmd {
 	if t.starting {
 		return nil
@@ -507,14 +490,14 @@ func (t *Terminal) start() tea.Cmd {
 	}
 }
 
-// Ends the shell off the event loop and starts it again in its directory. The new shell starts while the old one ends
+// restart terminates the current shell asynchronously and starts a new one in its directory.
 func (t *Terminal) restart() tea.Cmd {
 	if t.starting {
 		return nil
 	}
 	old := t.sess
 	if old != nil {
-		// The folder the shell was last in wins over one a saved layout asked for, which the start otherwise takes
+		// Prefer current shell directory over any previously saved layout directory.
 		if t.cwd != "" {
 			t.dir, t.saved = t.cwd, ""
 		}
@@ -528,9 +511,7 @@ func (t *Terminal) restart() tea.Cmd {
 	return t.start()
 }
 
-// Waits off the event loop for output, then lets a frame pass before the window takes it. While output keeps coming, each take also waits
-// until a full frame has passed since the previous take, so a burst draws once and a fast writer reaches the UI loop once a frame. finish
-// reports when the program ends
+// waitOutput reads PTY output off the UI loop, coalescing bursts into one frame and rate-limiting sustained streams.
 func (t *Terminal) wait(s *term.Session, last time.Time) tea.Cmd {
 	return func() tea.Msg {
 		select {
@@ -543,7 +524,7 @@ func (t *Terminal) wait(s *term.Session, last time.Time) tea.Cmd {
 	}
 }
 
-// Waits off the event loop for the program to end, which the window hears of even while it is out of sight and takes no output
+// waitExit waits for process termination off the UI loop even while the terminal is hidden.
 func (t *Terminal) finish(s *term.Session) tea.Cmd {
 	return func() tea.Msg {
 		<-s.Done()
@@ -551,7 +532,7 @@ func (t *Terminal) finish(s *term.Session) tea.Cmd {
 	}
 }
 
-// Takes up the output left untaken while the window was out of sight once the window is drawn again, then waits for more
+// resumeOutput restarts output polling once an off-screen terminal is painted again.
 func (t *Terminal) unpark() {
 	t.parked = false
 	if !t.live() {
@@ -561,7 +542,7 @@ func (t *Terminal) unpark() {
 	t.env.run(tea.Batch(t.drain(), t.wait(t.sess, t.wokeAt)))
 }
 
-// Returns the text the program left in the scrollback and on the screen, with soft wrapped rows joined and trailing blank rows dropped
+// finishText extracts final screen and scrollback text, joining soft wraps and trimming trailing blank rows.
 func (t *Terminal) Output() string {
 	if t.sess == nil {
 		return ""
@@ -574,7 +555,7 @@ func (t *Terminal) Output() string {
 	return strings.TrimRight(text, " \n")
 }
 
-// Reports how the program ended to the owner once, reading the text the program left only when an owner exists
+// finishOnce delivers the exit notification to onExit once.
 func (t *Terminal) end(e TerminalEnd) tea.Cmd {
 	if t.ended || t.OnEnd == nil {
 		return nil
@@ -584,7 +565,7 @@ func (t *Terminal) end(e TerminalEnd) tea.Cmd {
 	return t.OnEnd(e)
 }
 
-// Ends the shell and waits for it, for a program shutting down
+// Close terminates the running process and blocks until cleanup completes.
 func (t *Terminal) Close() {
 	t.closed = true
 	if t.sess != nil {
@@ -592,7 +573,7 @@ func (t *Terminal) Close() {
 	}
 }
 
-// Types a line into the shell, starting it again first when it has ended
+// SendLine queues line to execute in the shell, restarting it first if exited.
 func (t *Terminal) Run(line string) tea.Cmd {
 	line = strings.TrimSpace(line)
 	if line == "" {
@@ -607,9 +588,7 @@ func (t *Terminal) Run(line string) tea.Cmd {
 	return nil
 }
 
-// Counts a message before the window takes it: the window paints differently after program output and after user input in the window, and
-// an ended program and messages the window does not take may change what other cards show. A pointer moving over the window changes the
-// paint only while it drags a selection, which motion marks itself
+// Affects tracks whether a message alters terminal rendering; pointer motion marks dirty only when dragging a selection.
 func (t *Terminal) count(msg tea.Msg) {
 	switch msg.(type) {
 	case termWakeMsg, wm.ActionMsg, SettingChangedMsg, keys.ChangedMsg, tea.KeyPressMsg, tea.PasteMsg, tea.ClipboardMsg, tea.MouseClickMsg,
@@ -638,7 +617,7 @@ func (t *Terminal) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 		}
 		t.cwd = msg.cwd
 		drained := t.drain()
-		// A line waiting for the shell goes in once its prompt is out, so the line is echoed once and after the prompt
+		// Send queued line once the initial prompt arrives so it echoes cleanly after the prompt.
 		if t.pending != "" {
 			msg.s.Input([]byte(t.pending + "\r"))
 			t.pending = ""
@@ -646,8 +625,7 @@ func (t *Terminal) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 		if t.exit != nil {
 			return t, drained
 		}
-		// Output taken with no paint since says the window is out of sight: it takes no more until it is drawn again, costing nothing
-		// meanwhile, while finish still reports when the program ends
+		// Pause reading output when no paint has occurred since the last batch until the next Paint resumes.
 		if t.paints == t.woke && t.env.Send != nil {
 			t.parked = true
 			return t, drained
@@ -686,7 +664,7 @@ func (t *Terminal) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 		return t, t.restartAsked(msg)
 	case wm.FocusMsg:
 		t.focused = msg.Focused
-		// A window that loses the focus drops its question and its held leader.
+		// Clear active confirmation prompts and held leader state on focus loss.
 		if !msg.Focused {
 			t.led = false
 			if t.ask != nil {
@@ -772,7 +750,7 @@ func (t *Terminal) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 	return t, nil
 }
 
-// Adopts the started session, typing the line waiting for it, or keeps the error that stopped it
+// started adopts the launched PTY session or records and displays startup failure errors.
 func (t *Terminal) started(msg termStartMsg) tea.Cmd {
 	t.starting = false
 	if msg.dir != "" {
@@ -780,7 +758,7 @@ func (t *Terminal) started(msg termStartMsg) tea.Cmd {
 	}
 	if msg.err != nil {
 		t.err = msg.err
-		// The owner of a program run here with no shell gets the start error and reports it, so the window skips its own notice
+		// Direct program cards report start errors via onExit instead of displaying a notice.
 		if len(t.argv) > 0 && t.OnEnd != nil {
 			return t.end(TerminalEnd{Err: msg.err})
 		}
@@ -803,7 +781,7 @@ func (t *Terminal) started(msg termStartMsg) tea.Cmd {
 	return tea.Batch(t.wait(msg.s, t.wokeAt), t.finish(msg.s))
 }
 
-// Takes the events the program raised and keeps the view in place as rows scroll out, reading the emulator once
+// drain absorbs emulator updates under a single lock and adjusts scrollback offset as rows scroll off.
 func (t *Terminal) drain() tea.Cmd {
 	if t.sess == nil {
 		return nil
@@ -850,12 +828,12 @@ func (t *Terminal) drain() tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-// Converts a key event for the emulator to encode
+// encodeKey converts a Bubble Tea key event into a terminal emulator key input.
 func keyOf(k tea.Key, release bool) term.Key {
 	return term.Key{Code: k.Code, Shifted: k.ShiftedCode, Base: k.BaseCode, Text: k.Text, Mod: uv.KeyMod(k.Mod), Repeat: k.IsRepeat, Release: release}
 }
 
-// Sends a key to the shell, types into the search bar, or starts the shell again with enter once it ended
+// handleKey routes key presses to the active search bar, running shell, or exited restart handler.
 func (t *Terminal) key(msg tea.KeyPressMsg) tea.Cmd {
 	if t.reading() {
 		t.reader.Take(msg)
@@ -876,8 +854,7 @@ func (t *Terminal) key(msg tea.KeyPressMsg) tea.Cmd {
 		}
 		return nil
 	}
-	// A locked window sends the leader on at once.
-	// The lock's key right after it unlocks the window instead of reaching the shell.
+	// Forward the leader key while locked; the next lock key unlocks without reaching the shell.
 	if t.locked {
 		if t.led && slices.Contains(t.env.Keys.After(msg).Targets, "terminal.lock") {
 			t.led = false
@@ -889,7 +866,7 @@ func (t *Terminal) key(msg tea.KeyPressMsg) tea.Cmd {
 	return nil
 }
 
-// sendKey sends a key to the shell as typed.
+// sendKey encodes and writes a key press to the shell.
 func (t *Terminal) sendKey(msg tea.KeyPressMsg) {
 	b := t.sess.Emu.Key(keyOf(tea.Key(msg), false))
 	if len(b) == 0 {
@@ -900,7 +877,7 @@ func (t *Terminal) sendKey(msg tea.KeyPressMsg) {
 	t.sel = nil
 }
 
-// Sends pasted text to the shell, bracketed when the shell asked for bracketed paste
+// handlePaste writes pasted text to the shell, wrapping with bracketed paste escapes when enabled.
 func (t *Terminal) pasteText(text string) tea.Cmd {
 	if !t.live() || text == "" {
 		return nil
@@ -910,7 +887,7 @@ func (t *Terminal) pasteText(text string) tea.Cmd {
 	return nil
 }
 
-// Carries out a keymap action
+// handleAction dispatches keymap actions.
 func (t *Terminal) act(id string) tea.Cmd {
 	switch {
 	case id == "view.start":
@@ -980,18 +957,18 @@ func (t *Terminal) act(id string) tea.Cmd {
 			t.find(false)
 		}
 	case "terminal.restart":
-		// A restart ends any program the shell runs, so the window may ask first.
+		// Confirm before terminating a foreground command running inside the shell.
 		if !t.live() {
 			return t.restart()
 		}
-		// A window started on a program always asks. Only an idle shell restarts at once.
+		// Direct-program cards always prompt before restart; idle shells restart immediately.
 		s, program := t.sess, t.line != "" || len(t.argv) > 0
 		return func() tea.Msg { return termBusyMsg{t: t, s: s, busy: program || s.Busy()} }
 	}
 	return nil
 }
 
-// restartAsked restarts an idle shell at once and asks first for anything else.
+// restartAsked restarts an idle shell directly or opens a confirmation prompt for active processes.
 func (t *Terminal) restartAsked(msg termBusyMsg) tea.Cmd {
 	if msg.s != t.sess {
 		return nil
@@ -1003,7 +980,7 @@ func (t *Terminal) restartAsked(msg termBusyMsg) tea.Cmd {
 	return nil
 }
 
-// Moves the view by n rows into the scrollback, negative toward the live screen
+// scrollBy scrolls the viewport n lines into scrollback (negative moves toward live screen).
 func (t *Terminal) scrollBy(n int) {
 	if t.sess == nil || t.sess.Emu.AltScreen() {
 		t.scroll = 0
@@ -1012,12 +989,12 @@ func (t *Terminal) scrollBy(n int) {
 	t.scroll = min(max(t.scroll+n, 0), t.sess.Emu.ScrollbackLen())
 }
 
-// Absolute row at the top of the view
+// topRow returns the absolute row index at the top of the viewport.
 func (t *Terminal) top() uint64 {
 	return t.sess.Emu.Base() - uint64(t.scroll)
 }
 
-// Scrolls so that the row sits at the top of the view
+// scrollTo scrolls so row is at the top of the viewport.
 func (t *Terminal) show(row uint64) {
 	e := t.sess.Emu
 	base := e.Base()
@@ -1029,7 +1006,7 @@ func (t *Terminal) show(row uint64) {
 	}
 }
 
-// Scrolls to the previous or next shell prompt
+// scrollPrompt jumps to the previous or next shell prompt row.
 func (t *Terminal) jumpPrompt(d int) tea.Cmd {
 	if t.sess == nil {
 		return nil
@@ -1042,7 +1019,7 @@ func (t *Terminal) jumpPrompt(d int) tea.Cmd {
 	return nil
 }
 
-// Selects every row kept
+// selectAll selects the entire scrollback and screen.
 func (t *Terminal) selectAll() {
 	if t.sess == nil {
 		return
@@ -1053,7 +1030,7 @@ func (t *Terminal) selectAll() {
 	t.sel = &term.Selection{Anchor: term.Pos{Row: first, Col: 0}, Head: term.Pos{Row: last, Col: max(t.w-1, 0)}, Mode: term.SelLines}
 }
 
-// Copies the selection, or the screen when nothing is selected
+// copySelection copies the current selection, or the full screen if nothing is selected.
 func (t *Terminal) copy() tea.Cmd {
 	if t.sess == nil {
 		return nil
@@ -1072,23 +1049,22 @@ func (t *Terminal) copy() tea.Cmd {
 	return tea.Batch(clip.Copy(text), wm.Notify(lang.N(n, "Copied %d line.", "Copied %d lines.", n), wm.Success))
 }
 
-// posAt returns a content cell's position in absolute rows: a rail cell counts as the program's last column, and a cell in a foot band's
-// rows as the program's last row.
+// posAt maps a viewport coordinate to an absolute cell position, clamping rail and footer cells inside the program area.
 func (t *Terminal) posAt(x, y int) term.Pos {
 	return term.Pos{Row: t.top() + uint64(min(max(y, 0), max(t.h-1, 0))), Col: min(max(x, 0), max(t.w-1, 0))}
 }
 
-// Converts a pointer event for the emulator to encode
+// encodeMouse converts a Bubble Tea mouse event for the terminal emulator.
 func mouseOf(mo tea.Mouse, kind term.MouseKind) term.Mouse {
 	return term.Mouse{X: mo.X, Y: mo.Y, Button: mo.Button, Mod: uv.KeyMod(mo.Mod), Kind: kind}
 }
 
-// Sends a pointer event to the program when it tracks the mouse, reporting whether the program took it
+// forwardMouse forwards a mouse event to the program when mouse tracking is active.
 func (t *Terminal) track(mo tea.Mouse, kind term.MouseKind) bool {
 	if !t.live() || t.scroll > 0 {
 		return false
 	}
-	// A cell in the scrollbar's rail reaches the program as its last column, and a cell in a band's rows at the foot as its last row
+	// Clamp rail and footer clicks to the boundary of the program grid.
 	mo.X, mo.Y = min(mo.X, max(t.w-1, 0)), min(mo.Y, max(t.h-1, 0))
 	b, ok := t.sess.Emu.Mouse(mouseOf(mo, kind))
 	if ok {
@@ -1097,8 +1073,7 @@ func (t *Terminal) track(mo tea.Mouse, kind term.MouseKind) bool {
 	return ok
 }
 
-// click takes a press: on the scrollbar it pages or holds the thumb, and elsewhere it starts a selection, extends it to the word or row on
-// repeated clicks, or pastes on the right button, unless the program tracks the mouse.
+// click handles mouse presses (scrollbar paging/thumb grab, selection start/word/line expansion, or paste).
 func (t *Terminal) click(msg tea.MouseClickMsg) tea.Cmd {
 	mo := tea.Mouse(msg)
 	if t.sess == nil {
@@ -1142,7 +1117,7 @@ func (t *Terminal) click(msg tea.MouseClickMsg) tea.Cmd {
 	return nil
 }
 
-// Moves the head of the selection to the position. In word and line modes both ends snap to word or row edges
+// dragSelection updates the selection endpoint, snapping both ends in word and line selection modes.
 func (t *Terminal) extend(pos term.Pos) {
 	if t.sel == nil {
 		return
@@ -1170,7 +1145,7 @@ func (t *Terminal) extend(pos term.Pos) {
 	}
 }
 
-// motion moves the held scrollbar thumb, extends the dragged selection, or reports the motion to the program.
+// motion updates a dragged scrollbar thumb, selection, or mouse-tracked program position.
 func (t *Terminal) motion(msg tea.MouseMotionMsg) tea.Cmd {
 	mo := tea.Mouse(msg)
 	if t.sess != nil {
@@ -1188,7 +1163,7 @@ func (t *Terminal) motion(msg tea.MouseMotionMsg) tea.Cmd {
 	return nil
 }
 
-// release ends a drag: it releases the scrollbar's thumb, or drops an empty selection and copies a real selection to the primary clipboard.
+// release ends a scrollbar drag or completes a selection, copying non-empty selections to the primary clipboard.
 func (t *Terminal) release(msg tea.MouseReleaseMsg) tea.Cmd {
 	mo := tea.Mouse(msg)
 	if t.grip.Release() {
@@ -1212,13 +1187,13 @@ func (t *Terminal) release(msg tea.MouseReleaseMsg) tea.Cmd {
 	return nil
 }
 
-// Scrolls the view, or the program when it tracks the mouse or scrolls the alternate screen with arrows
+// wheel scrolls the viewport, or forwards scroll events to mouse-tracking programs or alternate-screen arrows.
 func (t *Terminal) wheel(msg tea.MouseWheelMsg) tea.Cmd {
 	mo := tea.Mouse(msg)
 	if t.sess == nil {
 		return nil
 	}
-	// The wheel over the scrollbar scrolls the view, even for a program that follows the mouse
+	// Wheel events over the scrollbar always scroll the viewport even when the program tracks the mouse.
 	if !t.onBar(mo.X, mo.Y) && t.track(mo, term.MouseWheel) {
 		return nil
 	}
@@ -1226,7 +1201,7 @@ func (t *Terminal) wheel(msg tea.MouseWheelMsg) tea.Cmd {
 	if !up && msg.Button != tea.MouseWheelDown {
 		return nil
 	}
-	// As far as Scroll speed and how fast the wheel turns say, a row a frame with a modifier held
+	// Scale scroll delta by configured scroll speed and velocity; hold modifier for single-row steps.
 	if t.turns == nil {
 		t.turns = wheel.New()
 	}
@@ -1254,7 +1229,7 @@ func (t *Terminal) wheel(msg tea.MouseWheelMsg) tea.Cmd {
 	return nil
 }
 
-// Carries out a search bar action
+// searchAction handles search bar actions.
 func (t *Terminal) searchAction(id string) tea.Cmd {
 	switch id {
 	case "search.accept":
@@ -1270,7 +1245,7 @@ func (t *Terminal) searchAction(id string) tea.Cmd {
 	return nil
 }
 
-// Search query field, made on first use
+// searchInput lazily creates and returns the search query text input.
 func (t *Terminal) input() *field.Field {
 	if t.query == nil {
 		t.query = field.New("")
@@ -1278,7 +1253,7 @@ func (t *Terminal) input() *field.Field {
 	return t.query
 }
 
-// Text searched for, empty while no search is set
+// searchQuery returns the active search query string, or empty if unset.
 func (t *Terminal) searched() string {
 	if t.query == nil {
 		return ""
@@ -1286,7 +1261,7 @@ func (t *Terminal) searched() string {
 	return t.query.Value()
 }
 
-// Finds the query again in every row, moving to the match nearest the view when asked
+// runSearch scans all rows for the query and optionally jumps to the match nearest the viewport.
 func (t *Terminal) find(move bool) {
 	if t.sess == nil || t.searched() == "" {
 		t.matches = nil
@@ -1311,15 +1286,14 @@ func (t *Terminal) find(move bool) {
 	t.current = min(t.current, len(t.matches)-1)
 }
 
-// Brings the matches up to date with the output since they were found, searching only the rows that may have changed since. The current
-// match keeps its place as older matches drop off the front
+// refreshSearch incrementally updates search matches on new output while adjusting the current match index as older matches drop off.
 func (t *Terminal) refind() {
 	matches, gone, since := t.sess.Emu.Refind(t.searched(), t.matches, t.found)
 	t.matches, t.found = matches, since
 	t.current = min(max(t.current-gone, 0), max(len(t.matches)-1, 0))
 }
 
-// Moves to the next or previous match, wrapping around
+// stepMatch moves to the next or previous search match with wrap-around.
 func (t *Terminal) step(d int) {
 	n := len(t.matches)
 	if n == 0 {
@@ -1329,7 +1303,7 @@ func (t *Terminal) step(d int) {
 	t.reveal()
 }
 
-// Scrolls the least that brings the current match into view
+// revealMatch scrolls by the minimum amount needed to bring the current match into view.
 func (t *Terminal) reveal() {
 	if t.current >= len(t.matches) {
 		return
@@ -1342,8 +1316,7 @@ func (t *Terminal) reveal() {
 	t.show(row - uint64(min(int(row-(t.sess.Emu.Base()-uint64(t.sess.Emu.ScrollbackLen()))), t.h/2)))
 }
 
-// Takes the new window size. The program gets the size at once when the size had rested and otherwise once it rests again, so a drag
-// through many sizes reflows the scrollback for the final size and not for every size on the way
+// Resize updates terminal dimensions, applying immediately after an idle window or debouncing during active drags to coalesce scrollback reflow.
 func (t *Terminal) fit(w, h int) {
 	if w == t.w && h == t.h {
 		return
@@ -1361,13 +1334,12 @@ func (t *Terminal) fit(w, h int) {
 	}
 }
 
-// Asks again once the wait is over whether the size of the window rested
+// resizeTick re-checks whether a debounced resize has settled.
 func (t *Terminal) settle(wait time.Duration) tea.Cmd {
 	return tea.Tick(wait, func(time.Time) tea.Msg { return termFitMsg{t: t} })
 }
 
-// resize sends the program its area's size when it differs from the size sent last, forgetting what the old width placed, and reports
-// whether it sent one. An ended program gets nothing, and its last screen stays unchanged.
+// resize sends updated dimensions to the active PTY and resets layout caches.
 func (t *Terminal) resize() bool {
 	if !t.live() || t.closed || t.w <= 0 || t.h <= 0 || (t.w == t.cols && t.h == t.rows) {
 		return false
@@ -1384,18 +1356,16 @@ func (t *Terminal) resize() bool {
 	return true
 }
 
-// Whether the last frame painted still shows the window: nothing it paints changed since, at the same size and in the same theme
+// frameValid reports whether the last painted frame still matches current content, size, and theme.
 func (t *Terminal) kept(w, h int, look look) bool {
 	return !t.dirty && t.sess != nil && t.frame != nil && t.frame.Width() == w && t.frame.Height() == h && t.look == look
 }
 
-// Paint paints the screen with the search, the selection, the scrollbar and the notice band over it, and copies the last frame while it
-// still shows the window. A window parked out of sight takes its output again here, because a paint means the window is in sight.
+// Paint renders the terminal buffer, overlays (search, selection, scrollbar, footer band), and resumes paused output polling.
 func (t *Terminal) Paint(buf *uv.Buffer) {
 	w, h := buf.Width(), buf.Height()
 	t.paneW, t.paneH = w, h
-	// The program never draws in the scrollbar's rail, so the scrollbar never covers its text, and nothing moves when it appears or
-	// leaves. A band at the foot takes its rows and the blank rows above it from the program, which gets the real row count
+	// Reserve the right scrollbar rail and footer band rows outside the program grid so scrollbars never shift text.
 	band := t.bandRows()
 	t.fit(t.columns(w), max(h-band, 1))
 	if t.parked {
@@ -1422,7 +1392,7 @@ func (t *Terminal) Paint(buf *uv.Buffer) {
 		t.themed = th.ID()
 	}
 	if e.Synchronized() && t.frame != nil && t.frame.Width() == w && t.frame.Height() == h {
-		// The screen held back is still owed, so the next paint looks again, and the hold ends on its own once it ran too long
+		// Re-check held synchronized updates on the next paint and expire after timeout.
 		t.dirty = true
 		copyBuffer(buf, t.frame)
 		return
@@ -1446,11 +1416,10 @@ func (t *Terminal) Paint(buf *uv.Buffer) {
 	} else {
 		t.grip.Drop()
 	}
-	// One band sits at the foot, under the blank rows that part it from the program's rows: the reading band, the search bar, the question
-	// until it is answered, or how the program ended
+	// Render at most one footer band below the separator gap (reader mode, search, question, or exit notice).
 	switch {
 	case t.reading():
-		// The reading band spans the columns the window's other bands span, so its caret lands where Cursor puts it
+		// Align reader band columns with other bands so Cursor matches the rendered caret.
 		line, _ := t.reader.Line(t.bandW(), th)
 		t.paintText(buf, h-1, line)
 	case t.searching:
@@ -1467,18 +1436,17 @@ func (t *Terminal) Paint(buf *uv.Buffer) {
 	copyBuffer(t.frame, buf)
 }
 
-// columns returns the program's columns in a window w cells wide, short of the scrollbar's rail: the columns every pane gives its text.
+// columns returns program column width inside a pane of width w, reserving the scrollbar rail.
 func (t *Terminal) columns(w int) int { return paneLine(w) }
 
-// Copies every cell of src into dst, both the same size
+// copyCells copies cells from src to dst of identical dimensions.
 func copyBuffer(dst, src *uv.Buffer) {
 	for y := range src.Lines {
 		copy(dst.Lines[y], src.Lines[y])
 	}
 }
 
-// clearOutside blanks every buffer cell outside the program's area, which is the first cols columns in the first rows rows, so the rail and
-// the foot rows stay blank regardless of the program's lines.
+// clearOutside blanks buffer cells outside the program area (cols x rows) so rail and footer areas remain clean.
 func clearOutside(buf *uv.Buffer, cols, rows int) {
 	for y, line := range buf.Lines {
 		for x := range line {
@@ -1489,8 +1457,7 @@ func clearOutside(buf *uv.Buffer, cols, rows int) {
 	}
 }
 
-// startText returns the rows shown before the shell is up, beside a spinner while it starts: the mark in the mark column and the words at
-// space.Lead, wrapped under themselves to the pane's last text column.
+// startText builds the startup placeholder lines beside an active spinner.
 func (t *Terminal) startText() []string {
 	th := t.env.Theme
 	mark, words := "", ""
@@ -1524,13 +1491,10 @@ func (t *Terminal) startText() []string {
 	return lines
 }
 
-// bandW returns the columns that a band at the foot spans, by the last paint's layout: the program's columns, which end short of the
-// scrollbar's rail, so the rail's blank parts the band from the bar. A band's words end a blank short of its right end inside it.
+// bandW returns the column span of a footer band based on the last painted width.
 func (t *Terminal) bandW() int { return max(t.columns(t.paneW), 1) }
 
-// bandRows returns the rows at the foot that a band takes with the space.Gap blank rows that part it from the program's rows: one row for
-// the reading band and the search bar, as many rows as their words wrap to for the question and for how the program ended, and none while
-// no band shows.
+// bandRows returns the total height in rows of the active footer band plus its separator gap.
 func (t *Terminal) bandRows() int {
 	switch {
 	case t.reading(), t.searching:
@@ -1541,8 +1505,7 @@ func (t *Terminal) bandRows() int {
 	return 0
 }
 
-// noticeKey is what a notice band is laid out for: the band's width, the look, the language, the question, how the program ended and
-// whether the window closes on enter.
+// noticeKey caches the inputs that affect notice band layout.
 type noticeKey struct {
 	w        int
 	look     theme.ID
@@ -1553,15 +1516,14 @@ type noticeKey struct {
 	ended    bool
 }
 
-// noticeShot is a notice band's last layout and its key.
+// noticeShot caches a notice band layout and its cache key.
 type noticeShot struct {
 	ok   bool
 	key  noticeKey
 	rows []string
 }
 
-// notice returns the band rows with the window's question, or else the program's end, laid out again only after their words, the band's
-// width, the look or the language changed.
+// notice returns the cached footer band rows for the active confirmation prompt or exit status.
 func (t *Terminal) notice() []string {
 	th := t.env.Theme
 	key := noticeKey{w: t.bandW(), look: th.ID(), language: lang.Version(), ask: t.ask, exit: t.exit, ended: t.ended}
@@ -1582,9 +1544,7 @@ func (t *Terminal) notice() []string {
 	return rows
 }
 
-// bandRoom returns a band's layout at the band's width: the columns before its words, its mark column and the blank after it, and the
-// columns its words take before the blank that ends it. A band too narrow for a column of words past space.Lead and that blank leaves its
-// mark column out, and then its blank.
+// bandRoom computes left offset, mark column, and text width inside a footer band of width w.
 func (t *Terminal) bandRoom() (lead, room int) {
 	w, edge := t.bandW(), space.Lead-space.Mark
 	switch {
@@ -1596,10 +1556,7 @@ func (t *Terminal) bandRoom() (lead, room int) {
 	return 0, w
 }
 
-// band lays out a band across the band's columns on its background: the mark in the mark column, the left words at space.Lead and the right
-// words at the band's right, ending a blank short of its end, which mirrors the blank before the words, render.ColumnGap columns apart.
-// Right words without room beside the left ones go on their own rows under them, and words too long for one row wrap under themselves.
-// The words come styled on the background.
+// band lays out a full-width footer band with a leading mark, left label, and right-aligned hint text.
 func (t *Terminal) band(base lipgloss.Style, mark, left, right string) []string {
 	w := t.bandW()
 	lead, room := t.bandRoom()
@@ -1631,7 +1588,7 @@ func (t *Terminal) band(base lipgloss.Style, mark, left, right string) []string 
 	return rows
 }
 
-// Turns the spinner while the program starts, the window drawn again only when its frame moved
+// Animate advances the startup spinner when launching and requests redraw only on frame change.
 func (t *Terminal) Animate(float64) bool {
 	if !t.Awake() {
 		return false
@@ -1644,10 +1601,10 @@ func (t *Terminal) Animate(float64) bool {
 	return true
 }
 
-// Keeps the frames coming while the program starts, for the spinner
+// Awake reports whether the startup spinner is active.
 func (t *Terminal) Awake() bool { return t.starting && t.sess == nil }
 
-// Plain words of how the program ended, for the notice the window leaves as it closes
+// exitNote returns a plain-text summary of how the process exited for close notices.
 func (t *Terminal) endedText() string {
 	switch {
 	case t.exit.Err != nil:
@@ -1658,7 +1615,7 @@ func (t *Terminal) endedText() string {
 	return lang.T("exit %d", t.exit.Code)
 }
 
-// exitRows returns the band naming how the shell ended, its mark in the mark column, and how to start it again at its right.
+// exitRows builds the footer notice band showing how the shell exited and the restart prompt.
 func (t *Terminal) exitRows(base lipgloss.Style) []string {
 	th := t.env.Theme
 	bad := base.Foreground(th.Over(th.Steel, th.Alarm))
@@ -1684,8 +1641,7 @@ func (t *Terminal) exitRows(base lipgloss.Style) []string {
 	return t.band(base, mark, state, base.Foreground(th.Over(th.Steel, th.TextDim)).Render(next))
 }
 
-// paintText writes styled text on one buffer row across the band's columns, from the left edge. The band lays its rows out to fit the
-// band's width, and the drawing area only guards the buffer's edge.
+// paintText renders styled text across a single footer band row, clipped to the band width.
 func (t *Terminal) paintText(buf *uv.Buffer, y int, text string) {
 	if y < 0 || y >= buf.Height() {
 		return
@@ -1693,8 +1649,7 @@ func (t *Terminal) paintText(buf *uv.Buffer, y int, text string) {
 	uv.NewStyledString(unreturned(text)).Draw(cells{buf}, uv.Rect(0, y, min(t.bandW(), buf.Width()), 1))
 }
 
-// searchRoom returns the search query's columns and whether the match count shows beside the query: the band's room for words less the
-// count and the render.ColumnGap columns before it, or the whole room with the count left out where the two do not fit.
+// searchRoom returns the search query width and whether the match counter fits beside it.
 func (t *Terminal) searchRoom() (int, bool) {
 	_, room := t.bandRoom()
 	if rest := room - render.ColumnGap - ansi.StringWidth(t.searchCount()); rest >= 1 {
@@ -1703,8 +1658,7 @@ func (t *Terminal) searchRoom() (int, bool) {
 	return room, false
 }
 
-// paintSearch draws the search bar at the foot: the search mark in the mark column, the query at space.Lead and the match count at the
-// band's right.
+// paintSearch renders the footer search bar with mark, query text, and right-aligned match count.
 func (t *Terminal) paintSearch(buf *uv.Buffer) {
 	th := t.env.Theme
 	base := lipgloss.NewStyle().Background(th.Steel)
@@ -1719,7 +1673,7 @@ func (t *Terminal) paintSearch(buf *uv.Buffer) {
 	t.paintText(buf, buf.Height()-1, rows[0])
 }
 
-// Match count with the current match number, or a note that nothing matches
+// searchStatus formats the active match index/total or no-match message.
 func (t *Terminal) searchCount() string {
 	if n := len(t.matches); n > 0 {
 		return lang.Window().Number(t.current+1) + "/" + lang.Window().Number(n)
@@ -1727,9 +1681,7 @@ func (t *Terminal) searchCount() string {
 	return lang.T("Nothing matches.")
 }
 
-// scrollbar returns the scrollbar beside the program's columns while the window keeps a scrollback, as tall as the window's content at the
-// last paint. Its track has the scrollback and the program's rows with search matches ticked, its thumb shows the view, its caps show the
-// scrollback's paging keys, and the part under the pointer lights. Every pane draws the same scrollbar.
+// scrollbar builds the terminal scrollbar state for scrollback history, marking search matches on the track.
 func (t *Terminal) scrollbar() Scrollbar {
 	e := t.sess.Emu
 	n := e.ScrollbackLen()
@@ -1744,21 +1696,20 @@ func (t *Terminal) scrollbar() Scrollbar {
 	return bar
 }
 
-// barShown reports whether the scrollbar shows in the rail: the window keeps a scrollback above the program's screen, and the program is
-// not on its alternate screen, which has no scrollback.
+// barShown reports whether the scrollbar is displayed (non-empty scrollback and not on alternate screen).
 func (t *Terminal) barShown() bool {
 	return t.sess != nil && t.paneW > t.w && !t.sess.Emu.AltScreen() && t.sess.Emu.ScrollbackLen() > 0
 }
 
-// onBar reports whether a content cell lies on the scrollbar's rail while it shows.
+// onBar reports whether (x, y) is on the scrollbar rail while displayed.
 func (t *Terminal) onBar(x, y int) bool {
 	return t.barShown() && x >= t.w && x < t.paneW && y >= 0 && y < t.paneH
 }
 
-// Grabs reports whether a press at the content cell grabs the scrollbar's thumb, which then follows the drag wherever the pointer goes.
+// Grabs reports whether a press at (x, y) grabs the scrollbar thumb.
 func (t *Terminal) Grabs(x, y int) bool { return t.onBar(x, y) && t.scrollbar().OnTrack(y) }
 
-// Hover lights the part of the scrollbar under the pointer and reports whether the lit part changed, which draws the window again.
+// Hover updates scrollbar hover state and reports whether the highlighted part changed.
 func (t *Terminal) Hover(x, y int) bool {
 	if t.sess == nil || !t.grip.Hover(t.scrollbar(), y, x >= 0 && t.onBar(x, y)) {
 		return false
@@ -1767,8 +1718,7 @@ func (t *Terminal) Hover(x, y int) bool {
 	return true
 }
 
-// paintScrollbar paints the scrollbar in the rail's last column. Its cells are drawn again only after the scrollbar, its lit part or the
-// look changed.
+// paintScrollbar draws the scrollbar in the rail column, skipping redraws when scrollbar state and look are unchanged.
 func (t *Terminal) paintScrollbar(buf *uv.Buffer) {
 	w, h := buf.Width(), buf.Height()
 	if w <= t.w {
@@ -1786,8 +1736,7 @@ func (t *Terminal) paintScrollbar(buf *uv.Buffer) {
 	}
 }
 
-// pressBar takes a left press on the scrollbar at row y: a cap pages the scrollback, and a press on the track grabs the thumb, which the
-// drag then moves.
+// pressBar handles scrollbar presses: caps page scrollback and tracks grab the thumb.
 func (t *Terminal) pressBar(y int) {
 	switch hit, top := t.grip.Press(t.scrollbar(), y); hit {
 	case ScrollPageUp:
@@ -1800,14 +1749,14 @@ func (t *Terminal) pressBar(y int) {
 	t.dirty = true
 }
 
-// scrollTop moves the view so its first row is row top of the scrollback and the screen, counted from the oldest row kept.
+// scrollTop jumps so that row top (counted from oldest retained line) is at the top of the viewport.
 func (t *Terminal) scrollTop(top int) {
 	n := t.sess.Emu.ScrollbackLen()
 	t.scroll = min(max(n-top, 0), n)
 	t.dirty = true
 }
 
-// Screen as a string, for frames composed from text, made again only from a frame painted since the last
+// View renders the terminal screen as a string, reusing the cached frame until repainted.
 func (t *Terminal) View(w, h int) string {
 	if t.textOK && t.textOf == t.paints && t.kept(w, h, lookOf(t.env.Theme)) {
 		return t.text
@@ -1818,8 +1767,7 @@ func (t *Terminal) View(w, h int) string {
 	return t.text
 }
 
-// Cursor returns the shell's cursor, or the foot band's caret while a search query or a reading query is typed in the band, where the
-// band's last paint drew the caret. It returns nil while the view is scrolled back or the shell ended.
+// Cursor returns the shell cursor or the active search/reader caret, or nil when scrolled back or exited.
 func (t *Terminal) Cursor() *tea.Cursor {
 	band, foot := t.bandW(), max(t.paneH-1, 0)
 	if t.reading() {
@@ -1856,8 +1804,7 @@ func (t *Terminal) Cursor() *tea.Cursor {
 	return out
 }
 
-// Status line parts: directory, progress from the output last taken, scroll position, lock and how the shell ended. The directory is
-// shortened again only after it changed
+// StatusParts formats directory, progress, scroll position, lock state, and exit status for the status bar.
 func (t *Terminal) Status() string {
 	th := t.env.Theme
 	var parts []string
@@ -1885,8 +1832,7 @@ func (t *Terminal) Status() string {
 	return strings.Join(parts, " "+th.Glyphs.Sep+" ")
 }
 
-// Buttons for a question, reading mode, a selection in a running shell, or an ended shell. A running shell otherwise takes every key, so
-// the list is empty
+// Hints returns active action hints for prompts, reader mode, selections, or exited shells.
 func (t *Terminal) Hints() []wm.Hint {
 	switch {
 	case t.ask != nil:
@@ -1894,7 +1840,7 @@ func (t *Terminal) Hints() []wm.Hint {
 	case t.reading():
 		return t.reader.Hints()
 	case t.live() && !t.searching && !t.locked && t.sel != nil:
-		// The interrupt key copies the selection, so its button shows only while one exists
+		// Interrupt acts as copy only while a selection exists.
 		return []wm.Hint{{Action: "interrupt", Label: lang.T("copy")}}
 	case t.searching || t.live():
 		return nil
@@ -1902,13 +1848,13 @@ func (t *Terminal) Hints() []wm.Hint {
 	return []wm.Hint{{Action: "terminal.restart"}, {Action: "interrupt", Label: lang.T("copy")}}
 }
 
-// Absolute row number of the first row still in the scrollback
+// ScrollBase returns the absolute index of the oldest retained scrollback line.
 func (t *Terminal) firstRow() uint64 {
 	e := t.sess.Emu
 	return e.Base() - uint64(e.ScrollbackLen())
 }
 
-// Total rows in the scrollback and on the screen
+// ScrollLines returns the total number of scrollback and screen rows.
 func (t *Terminal) ReadRows() int {
 	if t.sess == nil {
 		return 0
@@ -1916,7 +1862,7 @@ func (t *Terminal) ReadRows() int {
 	return t.sess.Emu.ScrollbackLen() + t.h
 }
 
-// Plain text of a row counted from the oldest one kept
+// ScrollRow returns plain text for row i counted from the oldest retained line.
 func (t *Terminal) ReadRow(i int) string {
 	if t.sess == nil {
 		return ""
@@ -1925,8 +1871,7 @@ func (t *Terminal) ReadRow(i int) string {
 	return t.sess.Emu.Text(term.Selection{Anchor: term.Pos{Row: row}, Head: term.Pos{Row: row, Col: max(t.w-1, 0)}, Mode: term.SelLines})
 }
 
-// Returns the row count and a function that reads any row counted from the oldest row kept. The window takes both on the UI loop at the
-// same moment, and the function reads only through the emulator, so a search over a long scrollback runs away from the UI loop
+// ScrollSnapshot atomically captures total row count and an emulator-locked row reader for off-UI search.
 func (t *Terminal) ReadAll() (int, func(i int) string) {
 	if t.sess == nil {
 		return 0, func(int) string { return "" }
@@ -1938,7 +1883,7 @@ func (t *Terminal) ReadAll() (int, func(i int) string) {
 	}
 }
 
-// First visible row counted from the oldest row kept, and the window height in rows
+// ScrollView returns the first visible row index (from oldest retained) and viewport height.
 func (t *Terminal) ReadWindow() (int, int) {
 	if t.sess == nil {
 		return 0, t.h
@@ -1946,7 +1891,7 @@ func (t *Terminal) ReadWindow() (int, int) {
 	return t.sess.Emu.ScrollbackLen() - t.scroll, t.h
 }
 
-// Scrolls so that the row is the first visible row, as far as the scrollback goes
+// ScrollTo scrolls to row, clamped to scrollback bounds.
 func (t *Terminal) ReadScroll(top int) {
 	if t.sess == nil {
 		return
@@ -1955,7 +1900,7 @@ func (t *Terminal) ReadScroll(top int) {
 	t.scroll, t.dirty = min(max(n-top, 0), n), true
 }
 
-// Finds the shell prompt row before or after a row, for shells that mark their prompts
+// ScrollPrompt finds the previous or next shell prompt row relative to row.
 func (t *Terminal) ReadPrompt(from, d int) (int, bool) {
 	if t.sess == nil {
 		return 0, false
@@ -1968,8 +1913,7 @@ func (t *Terminal) ReadPrompt(from, d int) (int, bool) {
 	return int(row - first), true
 }
 
-// Returns the span of command output around a row, from the prompt at or before it up to the next prompt. Where shells mark no prompts the
-// span is the row itself
+// ScrollCommand returns the command output span around row (from preceding prompt to the next prompt, or row itself if unmarked).
 func (t *Terminal) ReadBlock(row int) (int, int) {
 	start, ok := t.ReadPrompt(row+1, -1)
 	if !ok || start > row {

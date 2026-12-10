@@ -36,7 +36,7 @@ func TestWhatAMessageCarries(t *testing.T) {
 		}
 	}))
 	defer files.Close()
-	// The files of the test are served from this computer, which a profile reads from only when it lets private addresses be read
+	// Test file URLs resolve to localhost, so allow private URLs in this test profile.
 	cfg := base.With(&config.Layer{Values: map[string]any{webconfig.PrivateURLs: true}})
 	ctx := context.Background()
 	read := func(cfg *config.Config, body any, textOnly bool) (content, error) {
@@ -48,54 +48,54 @@ func TestWhatAMessageCarries(t *testing.T) {
 		return a.content(ctx, cfg, raw, textOnly)
 	}
 	inline := "data:image/png;base64," + base64.StdEncoding.EncodeToString(png)
-	// Text is text, however it is written
+	// Verify plain text and multi-part text dialects.
 	for what, body := range map[string]any{"plain text": "hello there", "one part": []any{map[string]any{"type": "text", "text": "hello there"}},
-		"a part of another dialect": []any{map[string]any{"type": "input_text", "text": "hello there"}}, "bare parts": []any{"hello there"}} {
+		"input_text dialect": []any{map[string]any{"type": "input_text", "text": "hello there"}}, "bare parts": []any{"hello there"}} {
 		if got, err := read(cfg, body, false); err != nil || got.text != "hello there" || len(got.media) != 0 || !got.visible() {
-			t.Errorf("%s read as %+v, %v", what, got, err)
+			t.Errorf("%s parsed as %+v, %v", what, got, err)
 		}
 	}
 	if got, err := read(cfg, nil, false); err != nil || got.visible() {
-		t.Errorf("nothing read as %+v, %v", got, err)
+		t.Errorf("nil content parsed as %+v, %v", got, err)
 	}
 	if got, _ := read(cfg, strings.Repeat("é", fileLimit+50), false); len([]rune(got.text)) != fileLimit+50 {
-		t.Errorf("a long text was cut to %d characters", len([]rune(got.text)))
+		t.Errorf("inline text truncated to %d runes", len([]rune(got.text)))
 	}
-	// Images are shown to the model, whether they come in the message or are read from an address
+	// Verify inline data URLs and remote HTTP image URLs attach media.
 	got, err := read(cfg, []any{map[string]any{"type": "text", "text": "What is this?"}, map[string]any{"type": "image_url", "image_url": map[string]any{"url": inline, "detail": "high"}},
 		map[string]any{"type": "input_image", "image_url": files.URL + "/cat.png"}, map[string]any{"type": "image_url", "image_url": map[string]any{"url": files.URL + "/untyped"}}}, false)
 	if err != nil || got.text != "What is this?" || len(got.media) != 3 {
-		t.Fatalf("a message with images read as %+v, %v", got, err)
+		t.Fatalf("message with images parsed as %+v, %v", got, err)
 	}
 	for i, image := range got.media {
 		if image.GetMimeType() != "image/png" || string(image.GetData()) != string(png) {
-			t.Errorf("image %d is %s of %d bytes", i, image.GetMimeType(), len(image.GetData()))
+			t.Errorf("image %d = %s (%d bytes)", i, image.GetMimeType(), len(image.GetData()))
 		}
 	}
-	// A file that is an image is shown too, and any other file is kept where the agent's tools read it and told with what it says
+	// Verify image files attach as media and text files are cached to disk and inlined.
 	got, err = read(cfg, []any{map[string]any{"type": "file", "file": map[string]any{"file_data": inline, "filename": "shot.png"}},
 		map[string]any{"type": "input_file", "file_data": base64.StdEncoding.EncodeToString([]byte("line one\nline two")), "filename": "../notes final.txt"},
 		map[string]any{"type": "file", "file": map[string]any{"file_url": files.URL + "/notes.txt"}}}, false)
 	if err != nil || len(got.media) != 1 {
-		t.Fatalf("a message with files read as %+v, %v", got, err)
+		t.Fatalf("message with files parsed as %+v, %v", got, err)
 	}
 	kept, _ := filepath.Glob(filepath.Join(base.ProfileDir("default"), "cache", "documents", "doc_*_notes_final.txt"))
 	if len(kept) != 1 {
-		t.Fatalf("the file was kept as %q", kept)
+		t.Fatalf("expected 1 cached document file, got %q", kept)
 	}
 	if data, _ := os.ReadFile(kept[0]); string(data) != "line one\nline two" {
-		t.Errorf("the kept file holds %q", data)
+		t.Errorf("cached file contents = %q", data)
 	}
-	if !strings.HasPrefix(got.text, "[A file came with the message: notes_final.txt, kept at "+kept[0]+". Its contents follow.]\nline one\nline two\n[A file came with the message: document") ||
-		!strings.HasSuffix(got.text, "Its contents follow.]\nremember the milk") {
-		t.Errorf("the files are told as %q", got.text)
+	if !strings.HasPrefix(got.text, "[Attached file notes_final.txt saved at "+kept[0]+"]\nline one\nline two\n[Attached file document") ||
+		!strings.HasSuffix(got.text, "]\nremember the milk") {
+		t.Errorf("file attachment text = %q", got.text)
 	}
-	// A message of the conversation so far is read for what it says alone
+	// When textOnly is true, non-text parts are ignored.
 	if got, err := read(cfg, []any{map[string]any{"type": "text", "text": "earlier"}, map[string]any{"type": "image_url", "image_url": "nonsense"},
 		map[string]any{"type": "hologram"}}, true); err != nil || got.text != "earlier" || len(got.media) != 0 {
-		t.Errorf("an earlier message read as %+v, %v", got, err)
+		t.Errorf("textOnly message parsed as %+v, %v", got, err)
 	}
-	// What can't be read is refused, each with the code a client tells it by
+	// Verify error codes for malformed or unsupported parts.
 	for code, body := range map[string]any{
 		"invalid_content":          map[string]any{"type": "text"},
 		"unsupported_content_type": []any{map[string]any{"type": "hologram"}},
@@ -107,20 +107,20 @@ func TestWhatAMessageCarries(t *testing.T) {
 	} {
 		_, err := read(cfg, body, false)
 		if refused, ok := errors.AsType[*failure](err); !ok || refused.Code != code || refused.Status != http.StatusBadRequest {
-			t.Errorf("%v gave %v, want %s", body, err, code)
+			t.Errorf("%v returned %v, want code %s", body, err, code)
 		}
 	}
-	for what, body := range map[string]any{"an image with no address": []any{map[string]any{"type": "image_url"}},
-		"data that is no image":    []any{map[string]any{"type": "image_url", "image_url": "data:text/plain;base64,aGk="}},
-		"an address of no image":   []any{map[string]any{"type": "image_url", "image_url": files.URL + "/page"}},
-		"a file with nothing sent": []any{map[string]any{"type": "file", "file": map[string]any{}}}} {
+	for what, body := range map[string]any{"missing image URL": []any{map[string]any{"type": "image_url"}},
+		"non-image data URL": []any{map[string]any{"type": "image_url", "image_url": "data:text/plain;base64,aGk="}},
+		"non-image HTTP URL": []any{map[string]any{"type": "image_url", "image_url": files.URL + "/page"}},
+		"empty file part":    []any{map[string]any{"type": "file", "file": map[string]any{}}}} {
 		if _, err := read(cfg, body, false); err == nil {
-			t.Errorf("%s was read", what)
+			t.Errorf("%s unexpectedly succeeded", what)
 		}
 	}
-	// An address that leads into a private network is read from by no profile that did not say so
+	// Private network URLs are blocked unless PrivateURLs is enabled.
 	_, err = read(base, []any{map[string]any{"type": "image_url", "image_url": files.URL + "/cat.png"}}, false)
 	if refused, ok := errors.AsType[*failure](err); !ok || refused.Code != "invalid_file_url" {
-		t.Errorf("an image of a private network gave %v", err)
+		t.Errorf("private network image returned %v", err)
 	}
 }

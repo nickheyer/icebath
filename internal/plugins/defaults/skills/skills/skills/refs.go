@@ -8,12 +8,12 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
-// Folders of a skill whose files its SKILL.md may name for the hub to fetch with it
+// supportFolders lists subdirectories containing referenced files that are fetched alongside SKILL.md.
 var supportFolders = map[string]bool{"references": true, "templates": true, "scripts": true, "assets": true, "examples": true}
 
 var (
 	localLink = regexp.MustCompile("(?m)(?:\\]\\(|`|(?:^|[\\s\"']))((?:references|templates|scripts|assets|examples)/[^\\s)`\"'<>]+)")
-	// A path into a support folder that climbs back out of it
+	// Path into a support folder containing parent traversal.
 	climbing    = regexp.MustCompile("(?:references|templates|scripts|assets|examples)/(?:[^\\s)`\"'<>]*/)?\\.\\.(?:/|$)")
 	flagOnly    = regexp.MustCompile(`^(?:[A-Za-z0-9_~-]|%[0-9A-Fa-f]{2})+$`)
 	sameDirLink = regexp.MustCompile(`\]\(([^)\s"'<>]+)`)
@@ -22,14 +22,14 @@ var (
 	alnumEnd    = regexp.MustCompile(`[A-Za-z0-9]$`)
 )
 
-// Path and query of a link, the fragment dropped
+// splitLink separates URL path and query string, stripping any fragment.
 func splitLink(link string) (string, string) {
 	link, _, _ = strings.Cut(link, "#")
 	path, query, _ := strings.Cut(link, "?")
 	return path, query
 }
 
-// Text with its percent escapes decoded, as it is when one is malformed
+// unescape decodes percent-escapes, returning text unchanged if malformed.
 func unescape(text string) string {
 	if decoded, err := url.PathUnescape(text); err == nil {
 		return decoded
@@ -37,7 +37,7 @@ func unescape(text string) string {
 	return text
 }
 
-// Whether a link's query is real key=value or flag syntax rather than a glob in prose
+// concrete reports whether query uses key=value or flag syntax rather than prose wildcards.
 func concrete(query string) bool {
 	for _, part := range strings.Split(query, "&") {
 		if key, _, ok := strings.Cut(part, "="); ok && key != "" {
@@ -50,8 +50,7 @@ func concrete(query string) bool {
 	return true
 }
 
-// Files beside a SKILL.md it names for the hub to fetch with it: in its support folders, or in its own folder. false when it tries to
-// climb out of them. Names that differ only in case are dropped, since they would land on one file of a case blind disk
+// referenced extracts relative support and sibling file paths linked from skillMD, rejecting parent traversal and case collisions.
 func referenced(skillMD string) (map[string]bool, bool) {
 	text := strings.ReplaceAll(skillMD, `\`, "/")
 	if climbing.MatchString(text) {

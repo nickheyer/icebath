@@ -14,24 +14,24 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// Least wait between two trims a closing session asks for, so many sessions that close at once give memory back once
+// trimFloor is the minimum interval between forced memory trims when sessions close concurrently.
 const trimFloor = 5 * time.Second
 
-// How long nothing must run before the memory is given back for the quiet that follows
+// quietAfter is the idle duration required before automatic memory trimming runs.
 const quietAfter = 5 * time.Minute
 
-// Characters of one tool result from which the memory it took is given back once its batch is done
+// LargeResult is the character threshold above which a tool result batch triggers memory trimming.
 const LargeResult = 1_000_000
 
-// What asks for the memory icebath let go of to be given back to the system
+// Trimming configures a memory release request.
 type Trimming struct {
-	// Why, as the log says it: a session closed, a summary was stored, a tool gave a large result, nothing ran for a while
+	// Reason describes what triggered the trim in log output.
 	Reason string
-	// Asked by something that closed, which waits the short floor alone rather than Least wait, and is always said in the log
+	// Force bypasses the configured cooldown (using trimFloor) and always logs the trim.
 	Force bool
 }
 
-// Reasons memory is given back for
+// Standard Trim reason labels.
 const (
 	TrimClosed  = "a session closed"
 	TrimSummary = "a summary was stored"
@@ -39,40 +39,38 @@ const (
 	TrimQuiet   = "nothing ran for a while"
 )
 
-// What the trims of this process came to
+// Trimmed summarizes cumulative process memory trim statistics.
 type Trimmed struct {
-	// Times memory was given back, and the bytes the system took back in all
+	// Count and Released track total trims and bytes returned to the OS.
 	Count    int
 	Released int64
-	// When it was last given back and why
+	// Last and Reason record the timestamp and trigger of the most recent trim.
 	Last   time.Time
 	Reason string
 }
 
-// The trims of this process and the quiet they wait for
+// trimmer coordinates rate-limited heap release and idle-time detection.
 type trimmer struct {
 	mu sync.Mutex
-	// When memory was last given back
+	// last records the timestamp of the most recent trim.
 	last time.Time
 	done Trimmed
-	// Says what runs in this process, empty when nothing does. nil until it is handed over, every while then counting as quiet
+	// busy returns a non-empty status string while work is active, or nil before initialization.
 	busy func() string
-	// Since when nothing has run, zero while something does, the quiet the memory was last given back for, and whether a session closed
-	// since
+	// quiet marks when the process became idle; given marks the idle period already trimmed; closed forces re-trimming after session close.
 	quiet, given time.Time
 	closed       bool
 }
 
-// Takes what says what runs in this process, which the giving back of memory for a quiet waits on
+// Quieting registers the busy-check callback used by Tidy to detect idle periods.
 func (c *Contexts) Quieting(busy func() string) {
 	c.trims.mu.Lock()
 	defer c.trims.mu.Unlock()
 	c.trims.busy = busy
 }
 
-// Gives the memory this process holds and no longer uses back to the system, as the profile of the settings says: not while Give memory
-// back is off, nor before Least wait passed since the last time, or the short floor for what closed. Whether any went back. What went is
-// said in the log as Logged from and Logged once in let it
+// Trim returns unused Go heap memory to the OS via debug.FreeOSMemory when enabled and past the cooldown.
+// Reports whether any heap bytes were released.
 func (c *Contexts) Trim(cfg *config.Config, ask Trimming) bool {
 	if !cfg.GetBool(contextsconfig.TrimEnabled) {
 		return false
@@ -106,13 +104,12 @@ func (c *Contexts) Trim(cfg *config.Config, ask Trimming) bool {
 	change := float64(after.Resident - before.Resident)
 	if ask.Force || t.done.Count%every == 0 && (before.Resident < 0 || after.Resident < 0 || change >= least || -change >= least) {
 		log.Info().Str("reason", ask.Reason).Int64("released", max(freed, 0)).Int64("resident_before", before.Resident).
-			Int64("resident_after", after.Resident).Dur("took", took).Msg("Memory icebath no longer used went back to the system")
+			Int64("resident_after", after.Resident).Dur("took", took).Msg("Released unused Go heap memory to the OS")
 	}
 	return freed > 0
 }
 
-// Gives memory back for the quiet once nothing has run for five minutes, once in each stretch of quiet unless a session closed since:
-// what the service of the trims does every minute
+// Tidy triggers a forced memory trim once the process has been idle for quietAfter (or after a session close during idle).
 func (c *Contexts) Tidy() {
 	t := &c.trims
 	t.mu.Lock()
@@ -134,14 +131,14 @@ func (c *Contexts) Tidy() {
 	}
 }
 
-// What the trims of this process came to so far
+// Trims returns a snapshot of cumulative process memory trim statistics.
 func (c *Contexts) Trims() Trimmed {
 	c.trims.mu.Lock()
 	defer c.trims.mu.Unlock()
 	return c.trims.done
 }
 
-// Bytes of the heap the Go runtime gave back to the system so far
+// released reads the Go runtime's cumulative heap bytes released to the OS.
 func released() int64 {
 	sample := []runtimemetrics.Sample{{Name: "/memory/classes/heap/released:bytes"}}
 	runtimemetrics.Read(sample)

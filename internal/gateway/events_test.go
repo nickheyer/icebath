@@ -9,9 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions"
 )
 
-// An app that tells the same reaction twice leaves it stored, as the store would take a reaction set again back. An emoji with or without
-// the mark that asks for its coloured form is one emoji, so its removal written the other way takes it back. A removal of a reaction the
-// row does not hold, and a reaction on an app message that carries no reply, store nothing
+// Duplicate reaction additions remain stored, variation selectors match plain emoji, and unmatched removals or off-reply reactions are ignored.
 func TestAReactionToldTwiceStaysOnTheReply(t *testing.T) {
 	g, link, _, _ := owedHost(t)
 	cfg := link.Config
@@ -34,7 +32,7 @@ func TestAReactionToldTwiceStaysOnTheReply(t *testing.T) {
 		g.reacted(g.ctx, link, Message{Chat: Chat{ID: "c-u1", Kind: Direct}, From: Person{ID: "u1", Name: "Person u1"},
 			Reaction: &Reaction{Message: message, Emoji: emoji, Removed: removed}})
 	}
-	// The reactions the display shows on the reply's row, as author:emoji
+	// shown returns stored display reactions on row as "author:emoji".
 	shown := func() []string {
 		t.Helper()
 		messages, err := store.Messages(g.ctx, session, sessions.Display)
@@ -56,32 +54,32 @@ func TestAReactionToldTwiceStaysOnTheReply(t *testing.T) {
 	react("f1", heart, false)
 	react("f1", heart, false)
 	if got := shown(); !slices.Equal(got, []string{"user:" + heart}) {
-		t.Fatalf("after the same reaction told twice the row shows %q", got)
+		t.Fatalf("after duplicate reaction, row shows %q", got)
 	}
-	// The same emoji without the mark counts as the stored one, both set again and taken off
+	// Variation-selector-free emoji match the stored reaction for both add and remove.
 	react("f1", plain, false)
 	if got := shown(); !slices.Equal(got, []string{"user:" + heart}) {
-		t.Fatalf("after the emoji set again without its mark the row shows %q", got)
+		t.Fatalf("after plain emoji re-add, row shows %q", got)
 	}
 	react("f1", plain, true)
 	if got := shown(); len(got) != 0 {
-		t.Fatalf("after the removal of the emoji without its mark the row shows %q", got)
+		t.Fatalf("after plain emoji removal, row shows %q", got)
 	}
 	react("f1", heart, true)
 	if got := shown(); len(got) != 0 {
-		t.Fatalf("a removal with no reaction stored left %q", got)
+		t.Fatalf("removal without stored reaction left %q", got)
 	}
-	// A reaction on an app message that carries no reply of the session is stored nowhere
+	// Reactions on non-reply messages are not stored.
 	react("elsewhere", heart, false)
 	if got := shown(); len(got) != 0 {
-		t.Fatalf("a reaction on another message left %q on the reply", got)
+		t.Fatalf("reaction on unrelated message left %q", got)
 	}
-	// A reaction set and taken back before the next user turn is never told to the agent
+	// Added and removed reactions before the next turn leave no pending agent notifications.
 	pending, err := store.UnseenReactions(g.ctx, session, reactionAuthor)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(pending) != 0 {
-		t.Fatalf("the agent would be told %+v", pending)
+		t.Fatalf("unexpected pending reactions: %+v", pending)
 	}
 }

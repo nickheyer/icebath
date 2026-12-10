@@ -15,7 +15,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Longest a send asked for now waits for Langfuse
+// flushLimit bounds manual /langfuse flush operations.
 const flushLimit = 30 * time.Second
 
 type service struct {
@@ -31,7 +31,7 @@ func (s *service) Mount(services *connect.Server) {
 	langfusev1connect.RegisterLangfuseServiceHandler(services, s)
 }
 
-// Time as the screens take it, unset for none
+// stamp converts a time.Time to a protobuf Timestamp, returning nil for zero.
 func stamp(at time.Time) *timestamppb.Timestamp {
 	if at.IsZero() {
 		return nil
@@ -39,7 +39,7 @@ func stamp(at time.Time) *timestamppb.Timestamp {
 	return timestamppb.New(at)
 }
 
-// How the traces of the profile stand, as the screens show them
+// Standing converts an internal traces.Standing into its protobuf representation.
 func Standing(standing traces.Standing) *langfusev1.Standing {
 	return &langfusev1.Standing{Enabled: standing.Enabled, On: standing.On, Off: standing.Off, Address: standing.Shown, Cloud: standing.Cloud,
 		PublicKey: standing.Public, SecretKeySet: standing.Secret != "", Problems: standing.Problems, Warnings: standing.Warnings,
@@ -81,7 +81,7 @@ func (s *service) Test(ctx context.Context, request *langfusev1.ProfileRequest) 
 		return &langfusev1.TestResponse{Message: strs.Full(err.Error()), Milliseconds: took.Milliseconds()}, nil
 	}
 	return &langfusev1.TestResponse{Ok: true, Milliseconds: took.Milliseconds(), Message: "Langfuse at " + traces.Of(cfg).Shown +
-		" took a test trace in " + strs.Span(took) + ". Look for icebath connection test among the traces of the project."}, nil
+		" accepted a test trace in " + strs.Span(took) + ". Look for \"icebath connection test\" in your project traces."}, nil
 }
 
 func (s *service) Flush(ctx context.Context, request *langfusev1.ProfileRequest) (*langfusev1.ChangeResponse, error) {
@@ -92,14 +92,14 @@ func (s *service) Flush(ctx context.Context, request *langfusev1.ProfileRequest)
 	ctx, cancel := context.WithTimeout(ctx, flushLimit)
 	defer cancel()
 	sent, err := s.traces.Send(ctx, cfg.Profile())
-	said := "Langfuse took " + strs.Count(sent, "observation") + "."
+	said := "Exported " + strs.Count(sent, "observation") + " to Langfuse."
 	switch {
 	case err != nil && sent == 0:
 		said = strs.Full(err.Error())
 	case err != nil:
 		said += " " + strs.Full(err.Error())
 	case sent == 0:
-		said = "Nothing waited to be sent."
+		said = "No traces queued for export."
 	}
 	return &langfusev1.ChangeResponse{Message: said, Standing: Standing(s.traces.Standing(cfg))}, nil
 }

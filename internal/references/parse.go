@@ -7,19 +7,19 @@ import (
 	"unicode/utf8"
 )
 
-// Marks a value may be quoted between, the same one on both sides, on one line
+// Quote characters supported around reference values on a single line.
 const quotes = "`\"'"
 
-// Punctuation a sentence puts after a reference, which a bare value does not end with
+// Sentence punctuation trimmed from the end of unquoted reference values.
 const trailing = ",.;!?"
 
-// Closers a bare value drops from its end while it holds more of them than of what opens them, as in (see @file:main.go)
+// Closing delimiters stripped from unquoted values when unmatched, e.g. (see @file:main.go).
 var openers = map[byte]byte{')': '(', ']': '[', '}': '{'}
 
-// The references of the text by the prefixes known, in the order written. A bare prefix is written @name, any other @name:value, its value
-// a quoted text on one line or the run of what is no space, a space after a backslash taken into it; an @ right after a letter, a digit,
-// an underscore or a slash starts none, as in an address or a path. A prefix that takes a line range ends its value with :start or
-// :start-end
+// Parse extracts @ references matching known prefixes from text in order of appearance.
+// Bare prefixes take the form @name; parameterized prefixes take @name:value (quoted on one line
+// or unquoted with optional backslash-escaped spaces and :start or :start-end line ranges).
+// An '@' immediately preceded by a letter, digit, underscore, or '/' does not start a reference.
 func Parse(text string, known map[string]Prefix) []Reference {
 	var out []Reference
 	for i := 0; i < len(text); i++ {
@@ -36,8 +36,7 @@ func Parse(text string, known map[string]Prefix) []Reference {
 	return out
 }
 
-// Whether an @ at the place can start a reference: first in the text, or after something other than a letter, a digit, an underscore or a
-// slash
+// opens reports whether an '@' at index at can begin a reference.
 func opens(text string, at int) bool {
 	if at == 0 {
 		return true
@@ -46,12 +45,12 @@ func opens(text string, at int) bool {
 	return !word(before) && before != '/'
 }
 
-// A letter, a digit or an underscore
+// word reports whether r is a letter, digit, or underscore.
 func word(r rune) bool {
 	return r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r)
 }
 
-// The reference starting at the @ of the place, false when none of the known prefixes starts there
+// parseAt parses the reference starting at index at, or returns false if no known prefix matches.
 func parseAt(text string, at int, known map[string]Prefix) (Reference, bool) {
 	end := at + 1
 	if end >= len(text) || !isLetter(text[end]) {
@@ -63,7 +62,7 @@ func parseAt(text string, at int, known map[string]Prefix) (Reference, bool) {
 	name := strings.ToLower(text[at+1 : end])
 	prefix, ok := known[name]
 	if !ok || prefix.Bare {
-		// A bare prefix ends where no letter, digit or underscore follows, so @diff-only still reads @diff. The longest that does wins
+		// Match the longest bare prefix that ends at a non-word boundary (so @diff-only still matches @diff).
 		longest := ""
 		for _, candidate := range known {
 			if candidate.Bare && len(candidate.Name) > len(longest) && strings.HasPrefix(name, candidate.Name) &&
@@ -89,12 +88,12 @@ func parseAt(text string, at int, known map[string]Prefix) (Reference, bool) {
 	return bare(text, at, start, prefix)
 }
 
-// An ASCII letter
+// isLetter reports whether c is an ASCII letter.
 func isLetter(c byte) bool {
 	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
 }
 
-// Whether a bare prefix ends at the place: the text ends there or what follows is no letter, digit or underscore
+// bareEnd reports whether a bare prefix ends cleanly at index at.
 func bareEnd(text string, at int) bool {
 	if at >= len(text) {
 		return true
@@ -103,8 +102,7 @@ func bareEnd(text string, at int) bool {
 	return !word(next)
 }
 
-// quoted reads a quoted value at the position, and the line range after it for a prefix that accepts line ranges. It returns false when
-// the quote does not close on its line or the value is empty
+// quoted reads a quoted reference value and optional trailing line range.
 func quoted(text string, at, start int, prefix Prefix) (Reference, bool) {
 	mark := text[start]
 	closing := strings.IndexByte(text[start+1:], mark)
@@ -127,9 +125,7 @@ func quoted(text string, at, start int, prefix Prefix) (Reference, bool) {
 	return ref, true
 }
 
-// bare reads an unquoted value at the position: the characters up to a space, with a backslash-escaped space included, and without
-// trailing sentence punctuation. A prefix that accepts line ranges also reads the range at its end. It returns false when the value is
-// empty without that punctuation
+// bare reads an unquoted reference value up to whitespace, handling escaped spaces, trailing punctuation, and optional line ranges.
 func bare(text string, at, start int, prefix Prefix) (Reference, bool) {
 	var value strings.Builder
 	end := start
@@ -171,7 +167,7 @@ func bare(text string, at, start int, prefix Prefix) (Reference, bool) {
 	return ref, true
 }
 
-// The line range a text starts with, :start or :start-end, its first and last line and the bytes it takes; 0 bytes when it starts with none
+// lineRange parses a leading :start or :start-end suffix, returning start, end, and consumed byte length.
 func lineRange(text string) (int, int, int) {
 	if !strings.HasPrefix(text, ":") {
 		return 0, 0, 0
@@ -190,7 +186,7 @@ func lineRange(text string) (int, int, int) {
 	return first, last, taken
 }
 
-// The number the text starts with and the bytes it takes, 0 bytes for none or for one too large to be a line
+// digits parses a leading decimal integer and returns its value and byte length.
 func digits(text string) (int, int) {
 	size := 0
 	for size < len(text) && text[size] >= '0' && text[size] <= '9' {

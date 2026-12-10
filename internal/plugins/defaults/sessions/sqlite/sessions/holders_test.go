@@ -16,8 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
-// The refusal lists each process once with every file it holds, the mark of a removed name dropped, and each thing the scan could not
-// inspect once, and a forced task or a quiet file gets none (upstream held_store_refusal)
+// Verifies that refusal deduplicates PIDs/files, strips " (deleted)" suffixes, deduplicates unsure reasons, and honors force.
 func TestRefusalGroupsTheHolders(t *testing.T) {
 	t.Parallel()
 	own := os.Getpid()
@@ -26,23 +25,23 @@ func TestRefusalGroupsTheHolders(t *testing.T) {
 		{pid: own, target: path + "-wal" + " (deleted)"},
 		{pid: own, target: path},
 		{pid: own, target: path},
-		{unsure: true, target: "the list of processes in /proc can't be read"},
-		{pid: 7, unsure: true, target: "the list of processes in /proc can't be read"},
+		{unsure: true, target: "cannot read process list in /proc"},
+		{pid: 7, unsure: true, target: "cannot read process list in /proc"},
 	}
 	refused := refusal("Freeing space", path, holders, false)
 	want := "  " + sqlitex.Describe(own) + " has sessions.db, sessions.db-wal open."
-	if strings.Count(refused, want) != 1 || !strings.HasPrefix(refused, "Freeing space did not start, because another process is using "+path) {
-		t.Fatalf("refusal = %q; want it to start with the task and list %q once", refused, want)
+	if strings.Count(refused, want) != 1 || !strings.HasPrefix(refused, "Freeing space did not start because another process is using "+path) {
+		t.Fatalf("refusal = %q; want prefix with task and %q once", refused, want)
 	}
-	if strings.Count(refused, "because the list of processes in /proc can't be read.") != 1 {
-		t.Fatalf("refusal = %q; want the unsure entry once", refused)
+	if strings.Count(refused, "cannot read process list in /proc.") != 1 {
+		t.Fatalf("refusal = %q; want unsure entry once", refused)
 	}
 	if refusal("Freeing space", path, holders, true) != "" || refusal("Freeing space", path, nil, false) != "" {
-		t.Fatal("a forced task or a file nothing holds got a refusal")
+		t.Fatal("forced task or empty holder list unexpectedly produced a refusal")
 	}
 }
 
-// A file nothing holds passes; a scan that can't prove that refuses with a held error the task's force goes past
+// Verifies exclusive behavior when no holders exist vs when only unsure holders exist.
 func TestExclusiveFollowsTheScan(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "sessions.db")
@@ -53,18 +52,18 @@ func TestExclusiveFollowsTheScan(t *testing.T) {
 	err := exclusive("Repairing", path, false)
 	switch {
 	case len(holders) == 0 && err != nil:
-		t.Fatalf("exclusive on a file nothing holds = %v", err)
+		t.Fatalf("exclusive with no holders = %v", err)
 	case len(holders) > 0:
 		if _, held := errors.AsType[*sessions.HeldError](err); !held {
-			t.Fatalf("exclusive with only unsure holders %v = %v; want a held error", holders, err)
+			t.Fatalf("exclusive with unsure holders %v = %v, want *sessions.HeldError", holders, err)
 		}
 		if err := exclusive("Repairing", path, true); err != nil {
-			t.Fatalf("forced exclusive with only unsure holders = %v", err)
+			t.Fatalf("forced exclusive with unsure holders = %v", err)
 		}
 	}
 }
 
-// The evidence about a process whose open files can't be read is weighed in upstream's order, mapped onto settings folders
+// Verifies holdScope.holds precedence across live PIDs, argv paths, ICEBATH_HOME, and missing process registries.
 func TestHoldScopeWeighsTheEvidence(t *testing.T) {
 	t.Parallel()
 	settings := fsx.Resolved(t.TempDir())
@@ -78,18 +77,18 @@ func TestHoldScopeWeighsTheEvidence(t *testing.T) {
 		e      heldEvidence
 		holder bool
 	}{
-		{"a live process of the folder", scope, heldEvidence{pid: 10}, true},
-		{"no command line", scope, heldEvidence{pid: 11}, false},
-		{"another program", scope, heldEvidence{pid: 11, argv: []string{"/usr/bin/python3", database}}, false},
-		{"names the log", scope, heldEvidence{pid: 11, argv: []string{"icebath", database + "-wal"}}, true},
-		{"its folder is ours", scope, heldEvidence{pid: 11, argv: []string{"icebath"}, env: map[string]string{"ICEBATH_HOME": settings}}, true},
-		{"its folder is another", scope, heldEvidence{pid: 11, argv: []string{"ICEBATH.EXE"}, env: map[string]string{"ICEBATH_HOME": other}},
+		{"live process in config dir", scope, heldEvidence{pid: 10}, true},
+		{"no argv", scope, heldEvidence{pid: 11}, false},
+		{"non-icebath binary", scope, heldEvidence{pid: 11, argv: []string{"/usr/bin/python3", database}}, false},
+		{"argv references WAL", scope, heldEvidence{pid: 11, argv: []string{"icebath", database + "-wal"}}, true},
+		{"matching ICEBATH_HOME", scope, heldEvidence{pid: 11, argv: []string{"icebath"}, env: map[string]string{"ICEBATH_HOME": settings}}, true},
+		{"different ICEBATH_HOME", scope, heldEvidence{pid: 11, argv: []string{"ICEBATH.EXE"}, env: map[string]string{"ICEBATH_HOME": other}},
 			false},
-		{"an option names our folder", scope, heldEvidence{pid: 11, argv: []string{"icebath", "--notes=" + filepath.Join(settings, "x")}}, true},
-		{"missing from the records", scope, heldEvidence{pid: 11, argv: []string{"icebath", "serve"}}, false},
-		{"no records to read", holdScope{settings: settings, database: database, live: map[int]bool{}}, heldEvidence{pid: 11,
+		{"flag references config dir", scope, heldEvidence{pid: 11, argv: []string{"icebath", "--notes=" + filepath.Join(settings, "x")}}, true},
+		{"absent from process registry", scope, heldEvidence{pid: 11, argv: []string{"icebath", "serve"}}, false},
+		{"unreadable process registry", holdScope{settings: settings, database: database, live: map[int]bool{}}, heldEvidence{pid: 11,
 			argv: []string{"icebath", "serve"}}, true},
-		{"a folder of its own and no store folder", holdScope{database: database, live: map[int]bool{}}, heldEvidence{pid: 11,
+		{"unmatched ICEBATH_HOME without store dir", holdScope{database: database, live: map[int]bool{}}, heldEvidence{pid: 11,
 			argv: []string{"icebath"}, env: map[string]string{"ICEBATH_HOME": other}}, true},
 	} {
 		if got := test.scope.holds(test.e); got != test.holder {
@@ -98,8 +97,7 @@ func TestHoldScopeWeighsTheEvidence(t *testing.T) {
 	}
 }
 
-// The scope takes the settings folder from a store of this process with the file, or from the database's folder when it keeps process
-// records, and lists the live processes of that folder
+// Verifies that heldScope resolves the config directory and live PIDs from process records or in-process stores.
 func TestHeldScopeReadsTheRecords(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -110,25 +108,24 @@ func TestHeldScopeReadsTheRecords(t *testing.T) {
 	defer self.Close()
 	scope := heldScope(filepath.Join(dir, "sessions.db"))
 	if scope.settings != fsx.Resolved(dir) || !scope.listed || !scope.live[os.Getpid()] {
-		t.Fatalf("heldScope = %+v; want the folder %s with this process live", scope, dir)
+		t.Fatalf("heldScope = %+v; want settings %s with current PID live", scope, dir)
 	}
 	elsewhere := filepath.Join(t.TempDir(), "custom.db")
 	if scope := heldScope(elsewhere); scope.settings != "" || scope.listed {
-		t.Fatalf("heldScope of a database with no store and no records = %+v; want no folder", scope)
+		t.Fatalf("heldScope for isolated db = %+v; want empty settings", scope)
 	}
 	cfg := config.New(dir)
 	defer cfg.Close()
 	st := &store{config: cfg}
 	st.holding(elsewhere)
 	if scope := heldScope(elsewhere); scope.settings != fsx.Resolved(dir) || !scope.live[os.Getpid()] {
-		t.Fatalf("heldScope of the database a store of this process opened = %+v; want the store's folder", scope)
+		t.Fatalf("heldScope for registered store = %+v; want store settings dir", scope)
 	}
-	// The registry keeps the store only while something else does
+	// Keep st alive so its weak pointer remains in heldStores.
 	runtime.KeepAlive(st)
 }
 
-// Another live store of this process on the file is an in-process holder, and one that closed its file or found it replaced is not
-// (upstream in_process_state_db_holders and its retired generation)
+// Verifies that inProcessHolders detects other live in-process stores on the same path and ignores closed or halted stores.
 func TestInProcessHolders(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -148,15 +145,15 @@ func TestInProcessHolders(t *testing.T) {
 	first.holding(path)
 	second.holding(path)
 	if held := first.inProcessHolders(path); len(held) != 1 || held[0].pid != os.Getpid() {
-		t.Fatalf("inProcessHolders = %+v; want the second store, in this process", held)
+		t.Fatalf("inProcessHolders = %+v; want second store in current process", held)
 	}
 	if held := second.inProcessHolders(path); len(held) != 0 {
-		t.Fatalf("inProcessHolders of the open store = %+v; want none, as the first store has no file open", held)
+		t.Fatalf("inProcessHolders for open store = %+v; want empty when sibling is closed", held)
 	}
 	second.halted = errors.New("replaced")
 	if held := first.inProcessHolders(path); len(held) != 0 {
-		t.Fatalf("inProcessHolders = %+v; want none for a store whose file was replaced", held)
+		t.Fatalf("inProcessHolders = %+v; want empty for halted store", held)
 	}
-	// The registry keeps the stores only while something else does
+	// Keep second alive so its weak pointer remains in heldStores.
 	runtime.KeepAlive(second)
 }

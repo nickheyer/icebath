@@ -7,8 +7,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// NormalizeBaseURL returns the base URL for an Actual account: the default URL when the setting is empty, and otherwise the given URL,
-// with /v1 added when the URL has no path and points at the Actual API host or at this machine.
+// NormalizeBaseURL returns the configured base URL or DefaultBaseURL, appending /v1 for pathless Actual or loopback URLs.
 func NormalizeBaseURL(baseURL string) string {
 	trimmed := strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	if trimmed == "" {
@@ -20,7 +19,7 @@ func NormalizeBaseURL(baseURL string) string {
 	return trimmed
 }
 
-// Loopback reports whether the base URL points at a server on this machine
+// Loopback reports whether baseURL targets a loopback or local address.
 func Loopback(baseURL string) bool {
 	switch httpx.BaseHost(baseURL) {
 	case "localhost", "127.0.0.1", "::1", "0.0.0.0":

@@ -16,23 +16,21 @@ var tones = map[skillsv1.Tone]tui.Tone{skillsv1.Tone_TONE_DIM: tui.ToneDim, skil
 	skillsv1.Tone_TONE_WARN: tui.ToneWarn, skillsv1.Tone_TONE_BAD: tui.ToneBad, skillsv1.Tone_TONE_HEADING: tui.ToneStep,
 	skillsv1.Tone_TONE_ACCENT: tui.ToneNote}
 
-// said returns a function that writes each hub line to the job page output in the line's tone. A hub line quotes a remote skill's name,
-// its description and what a scan found in it, so it is made safe to draw first
+// said returns a line writer that sanitizes hub output lines and renders them with the matching tone.
 func said(out tui.Output) func(*skillsv1.Line) {
 	return func(l *skillsv1.Line) { out.Line(drawable(l.GetText()), tones[l.GetTone()]) }
 }
 
-// errEarly is the error for a stream that stops before its last message
-var errEarly = errors.New("The server stopped before it finished. Try again.")
+// errEarly is the error for a stream that stops before its last message.
+var errEarly = errors.New("The server closed the stream before finishing. Try again.")
 
-// streamed is a message in a hub line stream: GetLine returns the line to show, and GetDone reports whether the stream ends with it
+// streamed represents a server stream message with a line and completion flag.
 type streamed interface {
 	GetLine() *skillsv1.Line
 	GetDone() bool
 }
 
-// receive reads a hub line stream to its end and passes each line to say. It returns the final message, or the error that explains why the
-// stream has no final message
+// receive consumes a hub line stream, forwards each line to say, and returns the final message.
 func receive[R streamed](recv func() (R, error), say func(*skillsv1.Line)) (R, error) {
 	var final, none R
 	ended := false
@@ -53,8 +51,7 @@ func receive[R streamed](recv func() (R, error), say func(*skillsv1.Line)) (R, e
 	return final, nil
 }
 
-// checkedJob runs a hub line stream on a job page: an update, a scan or a publish. run reads the stream and reports whether everything went
-// through. done is the closing note when everything went through. ended runs on the UI loop once the job is over
+// checkedJob runs a hub stream operation on a job page and reports success or failure.
 func (s *screen) checkedJob(title, done string, run func(say func(*skillsv1.Line)) (bool, error), ended func() tea.Cmd) tea.Cmd {
 	return s.kit.Job(s.hub, title, func(out tui.Output) tui.Outcome {
 		ok, err := run(said(out))
@@ -62,14 +59,13 @@ func (s *screen) checkedJob(title, done string, run func(say func(*skillsv1.Line
 		case err != nil:
 			return tui.Outcome{Err: err}
 		case !ok:
-			return tui.Outcome{Problems: true, Note: "Not everything went through. The lines above say why."}
+			return tui.Outcome{Problems: true, Note: "Some operations failed. See details above."}
 		}
 		return tui.Outcome{Note: done}
 	}, ended)
 }
 
-// update updates every hub skill, or only the named skill. With force, the update overwrites the changes the user made. after runs once the
-// update is over, even when part of it failed, because the parts that went through still change the skills
+// update updates all hub skills or a single named skill, optionally overwriting local edits.
 func (s *screen) update(name string, force bool, after func() tea.Cmd) tea.Cmd {
 	title, done := "Updating every skill", "Updated your skills from the hub."
 	if name != "" {
@@ -90,7 +86,7 @@ func (s *screen) update(name string, force bool, after func() tea.Cmd) tea.Cmd {
 	})
 }
 
-// audit scans every hub skill again for danger, or only the named skill, and runs the deep scan on their Python code
+// audit re-runs security and deep Python scans on all hub skills or a named skill.
 func (s *screen) audit(name string) tea.Cmd {
 	title, done := "Scanning your skills", "Scanned your skills from the hub."
 	if name != "" {
@@ -108,8 +104,7 @@ func (s *screen) audit(name string) tea.Cmd {
 	}, nil)
 }
 
-// drawnPage pushes a page with the lines that draw makes for the page width and theme. It draws the lines again only when the width or the
-// theme changes, so long text is not drawn on every frame. The title, which can name a skill, reads safe to draw
+// drawnPage pushes a fitted text page and caches rendered lines by width and theme.
 func (s *screen) drawnPage(title, key string, draw func(w int, t theme.Theme) []string) tea.Cmd {
 	var drawn struct {
 		made  bool
@@ -125,8 +120,7 @@ func (s *screen) drawnPage(title, key string, draw func(w int, t theme.Theme) []
 	}}))
 }
 
-// trust trusts a folder that has its own skills, or stops trusting the folder. Once the skills are read again, after selects the new row
-// when it is set, and the note reports what happened
+// trust toggles project trust for path, refreshes skills, and runs any selection callback.
 func (s *screen) trust(path string, untrust bool, after func()) tea.Cmd {
 	s.hub.Busy("Saving...")
 	request := &skillsv1.TrustRequest{Scope: s.scope(), Path: path, Untrust: untrust}

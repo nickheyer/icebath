@@ -57,25 +57,25 @@ func (*ReportRequest) Descriptor() ([]byte, []int) {
 	return file_icebath_shellpath_v1_shellpath_proto_rawDescGZIP(), []int{0}
 }
 
-// One thing the report says
+// Single audit check result.
 type Item struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Part of the report: icebath, Shells, Commands of profiles, Completions, Programs or This computer
+	// Report section: "icebath", "Shells", "Commands of profiles", "Completions", "Programs", or "This computer".
 	Group string `protobuf:"bytes,1,opt,name=group,proto3" json:"group,omitempty"`
 	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
-	// What it is of, such as a file or a folder, as a user reads it
+	// Display target such as a file or directory path.
 	Value string `protobuf:"bytes,3,opt,name=value,proto3" json:"value,omitempty"`
-	// good, warn, bad or note
+	// Check state: "good", "warn", "bad", or "note".
 	State string `protobuf:"bytes,4,opt,name=state,proto3" json:"state,omitempty"`
-	// More about it, whole sentences
+	// Detailed explanation in full sentences.
 	Detail string `protobuf:"bytes,5,opt,name=detail,proto3" json:"detail,omitempty"`
-	// What to do about it, whole sentences. Empty when nothing is to be done
+	// Recommended remediation steps; empty when no action is needed.
 	Fix string `protobuf:"bytes,6,opt,name=fix,proto3" json:"fix,omitempty"`
-	// Setting up puts it right
+	// True if SetUp can automatically fix this item.
 	Repairs bool `protobuf:"varint,7,opt,name=repairs,proto3" json:"repairs,omitempty"`
-	// Name of the row, the same from one look to the next
+	// Stable item identifier across reports.
 	Key string `protobuf:"bytes,8,opt,name=key,proto3" json:"key,omitempty"`
-	// Every file setting up writes for the row, the user PATH of Windows named by its registry value
+	// Files modified by SetUp for this item (Windows user PATH is identified by its registry value).
 	Files         []string `protobuf:"bytes,9,rep,name=files,proto3" json:"files,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -177,11 +177,11 @@ func (x *Item) GetFiles() []string {
 type ReportResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Items []*Item                `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty"`
-	// What the user does for the shell they are in, empty when it finds this icebath already
+	// Shell reload command for the current shell; empty if already configured.
 	Running string `protobuf:"bytes,2,opt,name=running,proto3" json:"running,omitempty"`
-	// What the first start after an install does now, empty when nothing
+	// Post-install initialization status; empty when idle.
 	Settling string `protobuf:"bytes,3,opt,name=settling,proto3" json:"settling,omitempty"`
-	// The terminal that asked runs on the computer the report is of
+	// True if the client runs on the same host as the server.
 	Here          bool `protobuf:"varint,4,opt,name=here,proto3" json:"here,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -247,7 +247,7 @@ func (x *ReportResponse) GetHere() bool {
 
 type SetUpRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The files the user saw named and agreed to, the only ones setting up writes
+	// Approved target file paths; SetUp modifies only these files.
 	Files         []string `protobuf:"bytes,1,rep,name=files,proto3" json:"files,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -290,11 +290,11 @@ func (x *SetUpRequest) GetFiles() []string {
 	return nil
 }
 
-// One thing setting up did or could not do
+// Single SetUp outcome line.
 type Line struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Text  string                 `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
-	// good, warn or bad
+	// Outcome state: "good", "warn", or "bad".
 	State         string `protobuf:"bytes,2,opt,name=state,proto3" json:"state,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -347,7 +347,7 @@ func (x *Line) GetState() string {
 type SetUpResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Lines []*Line                `protobuf:"bytes,1,rep,name=lines,proto3" json:"lines,omitempty"`
-	// What the user does for the shell they are in, empty when it finds this icebath
+	// Shell reload command for the current shell; empty if already configured.
 	Running       string `protobuf:"bytes,2,opt,name=running,proto3" json:"running,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

@@ -2,85 +2,82 @@ syntax = "proto3";
 
 package icebath.plugins.generate.v1;
 
-// The services that make images and videos for image_generate and video_generate, how each of them stands for a profile, and the choice of
-// them
+// Manages image and video generation providers for image_generate and video_generate.
 service GenerateService {
-  // Services of a kind with how each stands, the one chosen, and whether the agent makes things of the kind
+  // Lists generation services for a media kind along with readiness status and active selection.
   rpc List(ListRequest) returns (ListResponse);
-  // Models of one service, read live where the service lists its own
+  // Lists available models for a generation service, fetching live where supported.
   rpc Models(ModelsRequest) returns (ModelsResponse);
-  // Uses a service for a kind, the model it has kept as it was. The first service that is ready for none
+  // Selects a service for a media kind while preserving its existing model setting; clears selection to auto-select the first ready service when empty.
   rpc Choose(ChooseRequest) returns (ChooseResponse);
-  // Turns the making of videos on or off
+  // Enables or disables video generation.
   rpc Videos(VideosRequest) returns (ChooseResponse);
 }
 
-// What a service makes
+// Generated media type.
 enum Kind {
   KIND_UNSPECIFIED = 0;
   KIND_IMAGE = 1;
   KIND_VIDEO = 2;
 }
 
-// How a service stands for the profile
+// Readiness state of a generation service for the profile.
 enum State {
   STATE_UNSPECIFIED = 0;
-  // Makes things of the kind for the agent now
+  // Currently active for the agent.
   STATE_IN_USE = 1;
   STATE_READY = 2;
-  // Ready, and costs nothing
+  // Ready and free to use.
   STATE_FREE = 3;
   STATE_NEEDS_KEY = 4;
   STATE_NOT_CONNECTED = 5;
-  // Lacks variables of the profile it needs, such as those an extension asks for
+  // Missing required profile variables (such as extension settings).
   STATE_NEEDS_SETUP = 6;
 }
 
 message Service {
-  // As image_gen.provider and video_gen.provider name it
+  // Service identifier matching image_gen.provider or video_gen.provider.
   string name = 1;
   string title = 2;
-  // What it makes and how
+  // Capabilities and generation method summary.
   string description = 3;
   State state = 4;
-  // The state in the words every page says it in
+  // Standardized UI label for the current state.
   string words = 5;
-  // Chosen in the settings
+  // True if explicitly selected in settings.
   bool chosen = 6;
-  // Section of its settings for the kind, whose page is its page
+  // Settings section key for this service and media kind.
   string section = 7;
-  // model_setting is the setting for the service's own model for the kind.
+  // Settings key for the service's model selection for this media kind.
   string model_setting = 8;
-  // key is the setting for the service's own API key, and link is where to get a key. Both are empty for a service that uses a provider
-  // account.
+  // API key setting name and signup URL; both empty if authenticated via a provider account.
   string key = 9;
   string link = 10;
-  // Provider of the profile whose account it uses and its name, empty while the profile has none. The kind of provider a user adds
-  // otherwise
+  // Linked provider name and title if authenticated via a profile provider account; otherwise empty, with provider_kind indicating the required provider type.
   string provider = 11;
   string provider_title = 12;
   string provider_kind = 13;
-  // What it says of itself as the settings have it, such as what its storage keeps
+  // Configuration notes derived from current settings (such as storage location).
   repeated string notes = 14;
 }
 
 message ListRequest {
-  // Profile to read, the one in use when empty
+  // Target profile name; defaults to the active profile when empty.
   string profile = 1;
   Kind kind = 2;
-  // Only what each service is, its name, title, description, section and key setting, with nothing that takes time to find
+  // If true, returns only static metadata (name, title, description, section, key) without slow readiness checks.
   bool bare = 3;
 }
 
 message ListResponse {
   repeated Service services = 1;
-  // Service chosen in the settings, empty for the first that is ready
+  // Explicitly configured service name, or empty for automatic selection.
   string chosen = 2;
-  // Whether the agent makes things of the kind: images always, videos while Make videos is on
+  // True if generation is enabled for this kind (always true for images; depends on video toggle for video).
   bool on = 3;
-  // What keeps the agent from making them, a sentence. Empty when nothing does
+  // Blocking reason preventing generation, or empty if ready.
   string hindrance = 4;
-  // Title of the service that makes them now, empty while none does
+  // Title of the currently active service, or empty if none is active.
   string serving = 5;
 }
 
@@ -90,7 +87,7 @@ message Model {
   string speed = 3;
   string strengths = 4;
   string price = 5;
-  // What a video model makes videos from, and its lengths in seconds
+  // Supported input modalities and duration bounds in seconds for video models.
   repeated string modalities = 6;
   int32 min_duration = 7;
   int32 max_duration = 8;
@@ -104,18 +101,18 @@ message ModelsRequest {
 
 message ModelsResponse {
   repeated Model models = 1;
-  // Model the service uses when its setting names none
+  // Default model ID used when the model setting is unset.
   string default = 2;
 }
 
 message ChooseRequest {
   string profile = 1;
   Kind kind = 2;
-  // Name of the service, empty for the first that is ready
+  // Service name, or empty to automatically use the first ready service.
   string service = 3;
 }
 
-// What the change says once it is kept
+// Confirmation note after updating selection.
 message ChooseResponse {
   string note = 1;
 }

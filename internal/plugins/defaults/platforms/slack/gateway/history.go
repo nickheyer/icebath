@@ -16,12 +16,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// threadPages caps the pages read from a thread to find the messages before one message. Each page asks Slack for 200 replies, its
-// limit for one page
+// threadPages caps thread history pagination at 10 pages (200 replies per page).
 const threadPages = 10
 
-// slackOrigin reports whether an address is an https address at port 443 on one of Slack's own hosts. Only such an address gets the
-// app's token
+// slackOrigin reports whether an address is an HTTPS URL on port 443 of a Slack host eligible for the app token.
 func slackOrigin(address *url.URL) bool {
 	origin := httpx.BaseOrigin(address.String())
 	if origin.Scheme != "https" || origin.Port != 443 {
@@ -35,7 +33,7 @@ func slackOrigin(address *url.URL) bool {
 	return false
 }
 
-// fileTeam returns the workspace id in a Slack file address, or an empty string when the path lacks a workspace id
+// fileTeam returns the workspace ID embedded in a Slack file path, or empty if absent.
 func fileTeam(address *url.URL) string {
 	for _, part := range strings.Split(address.Path, "/") {
 		if team, _, ok := strings.Cut(part, "-"); ok && len(team) > 1 && (team[0] == 'T' || team[0] == 'E') && strings.ToUpper(team) == team {
@@ -45,19 +43,14 @@ func fileTeam(address *url.URL) string {
 	return ""
 }
 
-// Reasons a download with one token fails: Slack refused the token, and a token from another app workspace may still read the file, or
-// the file is gone
+// File download failure sentinels; errUnread and errSignIn trigger retries with other workspace tokens.
 var (
-	errUnread  = errors.New("Slack refused the app's file download. Give the app the files read scope and install it again.")
-	errSignIn  = errors.New("Slack answered with its sign-in page in place of the file. Give the app the files read scope and install it again.")
-	errMissing = errors.New("Slack has the file no more.")
+	errUnread  = errors.New("Slack refused the file download. Grant the files:read scope and reinstall the app.")
+	errSignIn  = errors.New("Slack returned a sign-in page instead of the file. Grant the files:read scope and reinstall the app.")
+	errMissing = errors.New("Slack file no longer exists.")
 )
 
-// Fetch reads the bytes of a file a user sent. Slack gives a file only to an app token: first the token for the workspace in the file
-// address, then the tokens for the app's other workspaces when Slack refuses one. A token goes only to https addresses on Slack's own
-// hosts at port 443, through three redirects at most, and never again once a redirect leaves them. An https address outside Slack's
-// hosts never gets a token, so the gateway reads it the way it reads any file address, and refuses an address that leads into a
-// private network
+// Fetch downloads a user-sent file, trying the file's workspace token and then other workspace tokens for Slack-hosted HTTPS URLs.
 func (a *app) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, error) {
 	address, err := url.Parse(file.ID)
 	if err != nil || address.Scheme != "https" {
@@ -87,7 +80,7 @@ func (a *app) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, erro
 	return nil, gateway.Refuse(errUnread)
 }
 
-// fetch reads the bytes at the address with the token
+// fetch downloads the file at address using token.
 func (a *app) fetch(ctx context.Context, address *url.URL, token string) (io.ReadCloser, error) {
 	request, err := download(ctx, address, token)
 	if err != nil {
@@ -107,7 +100,7 @@ func (a *app) fetch(ctx context.Context, address *url.URL, token string) (io.Rea
 	case response.StatusCode/100 != 2:
 		response.Body.Close()
 		return nil, &gateway.StatusError{Address: address.Host + address.Path, Code: response.StatusCode, Status: response.Status}
-	// Slack answers a token that may not read files with its sign-in page rather than a refusal
+	// Slack returns an HTML sign-in page when the token lacks file-read permission.
 	case strings.HasPrefix(response.Header.Get("Content-Type"), "text/html"):
 		response.Body.Close()
 		return nil, errSignIn
@@ -115,7 +108,7 @@ func (a *app) fetch(ctx context.Context, address *url.URL, token string) (io.Rea
 	return response.Body, nil
 }
 
-// download returns the request for the file at the address, with the token when the address is a Slack origin
+// download constructs a GET request for address, attaching token for Slack origins.
 func download(ctx context.Context, address *url.URL, token string) (*http.Request, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address.String(), nil)
 	if err != nil {
@@ -127,24 +120,18 @@ func download(ctx context.Context, address *url.URL, token string) (*http.Reques
 	return request, nil
 }
 
-// downloader returns the client for a file download with the token: the app client on the profile proxy and authorities, with no time
-// limit, and the redirect check for the token
+// downloader returns an HTTP client configured with Slack redirect and token-stripping checks.
 func (a *app) downloader(token string) *http.Client {
 	client := a.link.Client(0)
 	client.CheckRedirect = redirect(token)
 	return client
 }
 
-// redirect returns the check that a download with the token runs on each redirect. Two parts are specific to Slack. A download follows
-// three redirects at most, fewer than httpx.Redirect allows. A Slack file moves between Slack's hosts (files.slack.com to
-// files-origin.slack.com, for example), so the token goes to every hop while each address in the chain is a Slack origin, and the
-// check sets the token again on such a hop because Go drops Authorization on a change of host. Once the chain leaves Slack's origins,
-// httpx.Redirect applies the credential rule: that hop and every later hop, back on Slack too, lose the token, every other header that
-// is not portable, the Referer, the user info and each repeated credential query parameter, such as pub_secret in a public file link
+// redirect caps downloads at 3 redirects and strips the Authorization token once a hop leaves Slack origins.
 func redirect(token string) func(*http.Request, []*http.Request) error {
 	return func(next *http.Request, via []*http.Request) error {
 		if len(via) > 3 {
-			return errors.New("Slack sent the download on too many times.")
+			return errors.New("Slack file download exceeded maximum redirects.")
 		}
 		if slackOrigin(next.URL) && !slices.ContainsFunc(via, func(hop *http.Request) bool { return !slackOrigin(hop.URL) }) {
 			next.Header.Set("Authorization", "Bearer "+token)
@@ -154,8 +141,7 @@ func redirect(token string) func(*http.Request, []*http.Request) error {
 	}
 }
 
-// Describe returns what Slack knows about a chat: a channel by its id, or a person by their id, after opening their direct chat with the
-// app. It asks each app workspace in turn, starting with the workspace where the chat was heard
+// Describe resolves metadata for a channel or opens a DM for a user ID across configured workspaces.
 func (a *app) Describe(ctx context.Context, id string) (gateway.Chat, error) {
 	var last error
 	for _, w := range a.reaching(id) {
@@ -178,7 +164,7 @@ func (a *app) Describe(ctx context.Context, id string) (gateway.Chat, error) {
 	return a.place(a.at(gateway.Chat{ID: id}), id, ""), nil
 }
 
-// reaching returns the workspaces to ask about a chat, starting with the workspace where it was heard
+// reaching returns configured workspaces ordered with id's home workspace first.
 func (a *app) reaching(id string) []workspace {
 	first := a.at(gateway.Chat{ID: id})
 	out := []workspace{first}
@@ -190,8 +176,7 @@ func (a *app) reaching(id string) []workspace {
 	return out
 }
 
-// Chats returns the app's channels, direct chats and group chats in every workspace where it is installed. The chats it could read come
-// back even when Slack refused the rest
+// Chats returns accessible channels, DMs, and group DMs across all installed workspaces.
 func (a *app) Chats(ctx context.Context) ([]gateway.Chat, error) {
 	var out []gateway.Chat
 	var failed []error
@@ -224,20 +209,18 @@ func (a *app) Chats(ctx context.Context) ([]gateway.Chat, error) {
 		if len(out) == 0 {
 			return nil, settled(errors.Join(failed...))
 		}
-		a.link.Log().Warn().Err(errors.Join(failed...)).Msg("Slack only returned some of the app's chats")
+		a.link.Log().Warn().Err(errors.Join(failed...)).Msg("Slack returned partial chat list")
 	}
 	return out, nil
 }
 
-// History returns the earlier messages in the chat or its thread, oldest first, in the form the agent sees: Slack's marks spelled out,
-// the text in their blocks, previews and files, and the reactions on them. Notices that Slack itself writes into a chat are left out. A
-// thread always includes its root message, since the root says what the thread is about
+// History returns earlier messages in a channel or thread oldest-first, preserving the thread root when capped.
 func (a *app) History(ctx context.Context, place gateway.Chat, limit int, before string) ([]gateway.Message, error) {
 	w := a.at(place)
 	var found []slack.Message
 	limit = min(max(limit, 1), 200)
 	if place.Thread != "" {
-		// A thread lists its replies oldest first, so they are read up to the message given and the last ones are kept
+		// Thread replies are returned oldest-first up to the requested cutoff.
 		cursor := ""
 		for page := 0; page < threadPages; page++ {
 			replies, more, next, err := w.api.GetConversationRepliesContext(ctx, &slack.GetConversationRepliesParameters{ChannelID: place.ID,
@@ -266,7 +249,7 @@ func (a *app) History(ctx context.Context, place gateway.Chat, limit int, before
 		if err != nil {
 			return nil, settled(err)
 		}
-		// The history of a channel comes newest first
+		// Channel history is returned newest-first.
 		for i := len(history.Messages) - 1; i >= 0; i-- {
 			found = append(found, history.Messages[i])
 		}
@@ -279,7 +262,7 @@ func (a *app) History(ctx context.Context, place gateway.Chat, limit int, before
 		default:
 			continue
 		}
-		// The app's own messages come from the app, under the id it has in every workspace
+		// Map app messages to the shared bot identity across workspaces.
 		from := a.Identity()
 		if !a.ours(m.User, m.BotID) {
 			from = a.writer(w, m)

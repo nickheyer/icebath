@@ -17,11 +17,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// Access to the interpreter's process that puts it in a job
+// holding requests process access rights needed to assign the command to a Windows Job object.
 const holding = windows.PROCESS_SET_QUOTA | windows.PROCESS_TERMINATE
 
-// The command interpreter running the line as written, which cmd parses itself, with no AutoRun command of the registry run before it
-// and no console window shown
+// shell runs line via cmd.exe without AutoRun scripts or a visible console window.
 func shell(ctx context.Context, line string) *exec.Cmd {
 	program := interpreter()
 	cmd := exec.CommandContext(ctx, program)
@@ -30,7 +29,7 @@ func shell(ctx context.Context, line string) *exec.Cmd {
 	return cmd
 }
 
-// The command interpreter ComSpec names, otherwise the one in the system folder
+// interpreter returns the path to cmd.exe from ComSpec or the Windows system directory.
 func interpreter() string {
 	if program := os.Getenv("ComSpec"); program != "" {
 		return program
@@ -41,8 +40,7 @@ func interpreter() string {
 	return "cmd.exe"
 }
 
-// Runs the command to its end. It starts held, enters a job of its own and only then runs, so every process it starts is in the job from
-// the first and stopping it ends the job whole. Where no job can be had, stopping it ends the interpreter alone
+// run starts cmd suspended, assigns it to a Job object so cancellation terminates child processes, then resumes it.
 func run(cmd *exec.Cmd) error {
 	var job atomic.Uintptr
 	cmd.Cancel = func() error {
@@ -56,7 +54,7 @@ func run(cmd *exec.Cmd) error {
 		return err
 	}
 	if held, err := hold(cmd.Process.Pid); err != nil {
-		log.Debug().Err(err).Msg("A key command runs in no job of its own, so stopping it ends only its command interpreter")
+		log.Debug().Err(err).Msg("Key command running without a Windows Job object; cancellation terminates only the shell")
 	} else {
 		job.Store(uintptr(held))
 		defer windows.CloseHandle(held)
@@ -69,8 +67,7 @@ func run(cmd *exec.Cmd) error {
 	return cmd.Wait()
 }
 
-// A job of its own holding the process. A process in it that asks to leave it may, as one may leave its group on the other systems, and
-// closing the job leaves what it holds running
+// hold creates a Windows Job object allowing breakaway and assigns pid to it.
 func hold(pid int) (windows.Handle, error) {
 	process, err := windows.OpenProcess(holding, false, uint32(pid))
 	if err != nil {
@@ -94,7 +91,7 @@ func hold(pid int) (windows.Handle, error) {
 	return job, nil
 }
 
-// Runs the thread of a process that started held, the one thread such a process has
+// resume resumes the main thread of suspended process pid.
 func resume(pid int) error {
 	snapshot, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPTHREAD, 0)
 	if err != nil {

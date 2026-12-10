@@ -17,16 +17,16 @@ func Register(host *status.Status, dl *delegation.Delegation) {
 	host.Register(report{delegation: dl})
 }
 
-// Where the subagents of delegate_task run, in the full report: the backend in use and whether it can run here, then every other one
+// Sections reports the active delegation method and available alternatives in the full status view.
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	if ask.Depth == status.Brief {
 		return nil
 	}
 	cfg := ask.Config
-	row := status.Row{Label: "Subagents run", Mark: status.Good}
+	row := status.Row{Label: "Subagents", Mark: status.Good}
 	active, err := r.delegation.Active(cfg)
 	if err != nil {
-		row.Value, row.Mark, row.Notes = "Nowhere", status.Bad, []string{strs.Full(err.Error())}
+		row.Value, row.Mark, row.Notes = "Unavailable", status.Bad, []string{strs.Full(err.Error())}
 	} else {
 		row.Value = active.Title
 	}
@@ -37,9 +37,9 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		if err == nil && info.Name == active.Name {
 			continue
 		}
-		other := status.Row{Label: info.Title, Value: "Can run here", Mark: status.Off}
+		other := status.Row{Label: info.Title, Value: "Available", Mark: status.Off}
 		if !info.Available {
-			other.Value = "Can't run here"
+			other.Value = "Unavailable"
 			if info.Reason != "" {
 				other.Notes = []string{strs.Full(info.Reason)}
 			}

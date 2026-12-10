@@ -7,9 +7,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// Roles returns the messages with the role of each one the provider refused for the model changed the way the refusal taught: sent under
-// the role the refusal named, or, with the role refused outright, its text put at the start of the first user message. Messages with roles
-// nothing refused stay as they are.
+// Roles rewrites or folds message roles rejected by the model according to learned remedies in facts:
+// RemedyValue renames the role, while RemedyDrop prepends the message text to the first user message.
 func Roles(messages []map[string]any, facts provider.Facts) []map[string]any {
 	var folded []string
 	out := make([]map[string]any, 0, len(messages))
@@ -54,7 +53,7 @@ func Roles(messages []map[string]any, facts provider.Facts) []map[string]any {
 	return append([]map[string]any{{"role": "user", "content": lead}}, out...)
 }
 
-// messageText returns the text of a message's content: the text itself, or its text parts joined.
+// messageText extracts plain text from a string or content-part slice.
 func messageText(content any) string {
 	if text, ok := content.(string); ok {
 		return text

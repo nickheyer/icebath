@@ -14,10 +14,10 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// Key of the model settings of a session holding the skills a launch loaded into its prompt
+// skillsKey stores CLI-launched skills inside a session's model_config JSON.
 const skillsKey = "_skills"
 
-// Skills a launch loaded into the session's prompt, as it keeps them
+// storedSkills returns the skills persisted in session's model_config.
 func storedSkills(session *sessionsv1.Session) []string {
 	var recorded struct {
 		Skills []string `json:"_skills"`
@@ -28,7 +28,7 @@ func storedSkills(session *sessionsv1.Session) []string {
 	return recorded.Skills
 }
 
-// Names of the skills of a launch, comma separated or one by one, each once in order
+// skillNames splits comma-separated and repeated skill flags into deduplicated names in order.
 func skillNames(given []string) []string {
 	var names []string
 	for _, item := range given {
@@ -41,8 +41,7 @@ func skillNames(given []string) []string {
 	return names
 }
 
-// Takes what a launch of the command line asks of the session from now on: the settings it sets over the profile's and the skills its
-// prompt loads, kept with the session so a later run of it keeps them, each part given replacing what it held
+// launched applies CLI launch flags as session overrides and persisted skills.
 func (a *Agent) launched(ctx context.Context, id string, launch *agentv1.Launch) error {
 	if launch == nil {
 		return nil

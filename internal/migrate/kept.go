@@ -16,48 +16,48 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// planFile returns how a kept file would be written: in the import's folder, with its secrets masked.
+// planFile plans saving a preserved file in the import directory with secrets redacted.
 func (m *Migrate) planFile(_ context.Context, cfg *config.Config, thing Thing) Fit {
 	file, _ := thing.Value.(File)
 	if !filepath.IsLocal(filepath.FromSlash(file.Name)) {
-		return Fit{State: Refused, Why: "Its name points outside the import folder."}
+		return Fit{State: Refused, Why: "The filename escapes the import directory."}
 	}
-	return Fit{State: Fresh, Does: "Keeps " + file.Name + " for you to look at", To: filepath.Join(importsFolder(cfg), "<import id>", file.Name)}
+	return Fit{State: Fresh, Does: "Saves " + file.Name + " for review", To: filepath.Join(importsFolder(cfg), "<import id>", file.Name)}
 }
 
-// landFile writes a kept file into the current import's folder, with its secrets masked and only its owner able to read it.
+// landFile writes a preserved file into the import directory with 0600 permissions and secrets redacted.
 func (m *Migrate) landFile(ctx context.Context, _ *config.Config, thing Thing, _ Settle) (Landed, error) {
 	file, _ := thing.Value.(File)
 	folder := folderIn(ctx)
 	if folder == "" {
-		return Landed{}, errors.New("A kept file needs an import to keep it in.")
+		return Landed{}, errors.New("Saving a preserved file requires an active import directory.")
 	}
 	path := filepath.Join(folder, filepath.FromSlash(file.Name))
 	if !fsx.Inside(path, folder) {
-		return Landed{}, fmt.Errorf("%s points outside the import folder.", file.Name)
+		return Landed{}, fmt.Errorf("%s escapes the import directory.", file.Name)
 	}
 	data := Masked(file.Name, file.Data)
 	if err := fsx.Write(path, data, 0o600); err != nil {
 		return Landed{}, err
 	}
-	return Landed{Did: Added, Name: path, Digest: Digest(data), Said: "Kept in " + filepath.Clean(path) + "."}, nil
+	return Landed{Did: Added, Name: path, Digest: Digest(data), Said: "Saved to " + filepath.Clean(path) + "."}, nil
 }
 
-// Removes a kept file, unless it changed since
+// Removes a saved file unless its contents have changed since import.
 func (m *Migrate) undoFile(_ context.Context, _ *config.Config, landed Landed, _ Earlier) (string, error) {
 	data, err := os.ReadFile(landed.Name)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return "It was gone already.", nil
+		return "Already removed.", nil
 	case err != nil:
 		return "", err
 	case Digest(data) != landed.Digest:
-		return "It changed since, so it stays at " + filepath.Clean(landed.Name) + ".", nil
+		return "Modified since import; kept at " + filepath.Clean(landed.Name) + ".", nil
 	}
 	if err := os.Remove(landed.Name); err != nil {
 		return "", err
 	}
-	// Folders the file was in inside the import's folder go once they hold nothing
+	// Remove empty subdirectories inside the import directory.
 	for dir := filepath.Dir(landed.Name); dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
 		if os.Remove(dir) != nil || filepath.Base(filepath.Dir(dir)) == "migrate" {
 			break
@@ -66,10 +66,10 @@ func (m *Migrate) undoFile(_ context.Context, _ *config.Config, landed Landed, _
 	return "Removed " + filepath.Clean(landed.Name) + ".", nil
 }
 
-// Words of a name that say what it holds, split at underscores, dashes, dots and the capitals of a name written in camel case
+// Matches identifier words split by underscores, dashes, dots, or camelCase boundaries.
 var nameWords = regexp.MustCompile(`[A-Z]?[a-z0-9]+|[A-Z]+(?:[^a-z]|$)`)
 
-// Whether a name of a field or a variable says its value is a secret, in any way it is written: OPENAI_API_KEY, apiKey, bot-token
+// SecretKey reports whether a field or variable name indicates a secret (for example OPENAI_API_KEY, apiKey, or bot-token).
 func SecretKey(name string) bool {
 	var words []string
 	for _, word := range nameWords.FindAllString(strings.NewReplacer("-", "_", ".", "_").Replace(name), -1) {
@@ -79,11 +79,10 @@ func SecretKey(name string) bool {
 	return redact.SecretName(joined) || strings.Contains(joined, "PASSWORD") || strings.HasSuffix(joined, "APIKEY")
 }
 
-// What masks a secret in a kept file
+// Placeholder used to redact secret values in saved files.
 const mask = "[masked]"
 
-// A file as it is kept for the user: JSON with the values of secret named fields and the token shaped values masked, any other text
-// with what reads as a secret masked
+// Masked redacts secret fields and token-like values in JSON or plain text files.
 func Masked(name string, data []byte) []byte {
 	if strings.HasSuffix(strings.ToLower(name), ".json") {
 		var value any
@@ -96,7 +95,7 @@ func Masked(name string, data []byte) []byte {
 	return []byte(redact.File(string(data), true))
 }
 
-// A value with what is secret in it masked. Secret says the field holding it is named as one
+// Recursively redacts secret values in decoded JSON structures; secret indicates a secret-named parent key.
 func masking(value any, secret bool) any {
 	switch v := value.(type) {
 	case map[string]any:

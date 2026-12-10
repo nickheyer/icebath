@@ -12,39 +12,39 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Words of each kind of text the scanner reads, as the report counts its findings, in the order it lists them
+// kinds maps prompt threat sources to singular display nouns in report order.
 var kinds = []struct{ source, noun string }{{prompt.SourceTool, "tool result"}, {prompt.SourceContext, "instruction file"},
 	{prompt.SourceProject, "project label"}, {prompt.SourceMemory, "memory note"}, {prompt.SourceSchedule, "job prompt"}}
 
-// What was done with the text of a finding, in words
-var dids = map[string]string{prompt.DidFence: "fenced off as data", prompt.DidRemove: "left out", prompt.DidRefuse: "not kept",
-	prompt.DidKeep: "loaded, being your own"}
+// dids maps threat mitigation actions to display phrases.
+var dids = map[string]string{prompt.DidFence: "fenced as data", prompt.DidRemove: "omitted", prompt.DidRefuse: "rejected",
+	prompt.DidKeep: "loaded anyway, owned by you"}
 
-// Most findings the report names one by one, the newest
+// named caps the number of recent findings shown in detailed status output.
 const named = 5
 
-// The findings of the scanner of injected instructions heard since this process started, by profile
+// tally tracks prompt-injection findings per profile since startup.
 type tally struct {
 	mu       sync.Mutex
 	profiles map[string]*heard
 }
 
-// Findings of one profile: how many of each kind, and the newest with when they were heard
+// heard stores per-source counts and recent findings for one profile.
 type heard struct {
 	counts map[string]int
 	newest []heardAt
 }
 
-// A finding as the report names it, and when it was heard
+// heardAt pairs a threat finding with its timestamp.
 type heardAt struct {
 	found prompt.Found
 	at    time.Time
 }
 
-// The prompt host's hearer that counts each finding
+// hearing records prompt findings into tally.
 type hearing struct{ tally *tally }
 
-// The findings in the Safety section of the report of the install
+// report renders prompt threat counts and recent findings in the Safety section.
 type report struct{ tally *tally }
 
 func Register(host *status.Status, pm *prompt.Prompt) {
@@ -71,8 +71,7 @@ func (h hearing) Heard(_ context.Context, found prompt.Found) {
 	}
 }
 
-// How many findings of injected instructions this process heard of the profile asked about, by kind. In the full report the newest one by
-// one, what each came from, what was found and what was done, never the text
+// Sections returns Safety status rows summarizing prompt threat findings for the active profile.
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	t := r.tally
 	t.mu.Lock()

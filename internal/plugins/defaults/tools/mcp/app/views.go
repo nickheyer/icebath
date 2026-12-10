@@ -14,11 +14,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// Words a settled operation's head ends with, by how it settled
+// Suffixes appended to the header when an operation settles.
 var settledWords = map[string]string{"continue": "the agent continued", "deadline": "time ran out", "interrupt": "it was stopped"}
 
-// results shows the MCP tool calls in a window. A server tool call shows the MCP content in its result and draws its pictures. A
-// manage_connections call shows its action and servers on its line, and the outcome for each server under that line
+// results renders MCP tool calls and manage_connections calls in the conversation view.
 type results struct{}
 
 func (r *results) Views() []toolsapp.View {
@@ -28,8 +27,7 @@ func (r *results) Views() []toolsapp.View {
 	}
 }
 
-// content shows what a server tool returned. It renders the MCP content types that the call kept for the user, and otherwise the text and
-// structured content that the model received. A call that failed before the server answered shows the sentence that explains the failure
+// content renders an MCP tool result or call failure.
 func (r *results) content(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	var result mcp.CallToolResult
 	if strings.TrimSpace(call.Display) != "" && json.Unmarshal([]byte(call.Display), &result) == nil {
@@ -91,9 +89,7 @@ type manageOutcome struct {
 	} `json:"targets"`
 }
 
-// targetLine returns a connection target's mark and line, colored by state. The line holds its name, its state in words, its tool count
-// for a connected target, and its detail. The tool result and the connection card both use it, so targets look the same in both. The
-// name, the state and the detail come from the server and the model, so each is made safe to draw on one line.
+// targetLine formats a connection target status row, sanitized for single-line display.
 func targetLine(name, state, detail string, tools int, look theme.Theme) (string, string) {
 	line, mark := plain(name)+" · "+cmp.Or(targetWords[state], plain(state)), look.Glyphs.Bullet
 	if state == "connected" && tools > 0 {
@@ -135,7 +131,7 @@ func manageResult(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Sho
 		if failure := plain(target.DiscoveryError); failure != "" {
 			lines = append(lines, render.Dim(failure, look))
 		}
-		// The address to sign in at and the discovery error hang under the server's name, past its mark
+		// Indent OAuth links and discovery errors under the server row.
 		shown.Rows = append(shown.Rows, render.Item(mark, lines, width)...)
 	}
 	shown.Head = fmt.Sprintf("%d of %d connected", connected, len(outcome.Targets))

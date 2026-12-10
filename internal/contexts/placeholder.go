@@ -8,10 +8,10 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// Text the model reads in place of a message that holds nothing: a label, never prose, which the model would repeat word for word
+// NoOutput is a structured placeholder sent to the model when an assistant or user message has no content.
 const NoOutput = "[interrupt: no assistant output for this turn]"
 
-// Whether a message carries anything a provider counts as content: text, a picture, a tool call, reasoning or the provider's own record
+// Payload reports whether m has any provider-visible content (text, media, tool calls, reasoning, or provider carriers).
 func Payload(m *sessionsv1.Message) bool {
 	if strings.TrimSpace(Text(m)) != "" || len(m.GetMedia()) > 0 || len(m.GetToolCalls()) > 0 || strings.TrimSpace(m.GetReasoning()) != "" {
 		return true
@@ -24,13 +24,13 @@ func Payload(m *sessionsv1.Message) bool {
 	return false
 }
 
-// Hidden reply of a call that was interrupted before it produced anything, which the model reads as NoOutput
+// Interrupt constructs a hidden interrupted assistant reply using NoOutput.
 func Interrupt() *sessionsv1.Message {
 	return &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, Sent: NoOutput, Display: "hidden", FinishReason: sessions.StatusInterrupted}
 }
 
-// Messages of a request with each user message and reply but the last that has no Payload copied with NoOutput as its text, and how many.
-// The input itself when none was
+// Heal replaces empty non-trailing user/assistant messages with NoOutput copies and returns the updated slice and replacement count.
+// Returns the input slice unchanged if no messages needed healing.
 func Heal(messages []*sessionsv1.Message) ([]*sessionsv1.Message, int) {
 	if len(messages) < 2 {
 		return messages, 0

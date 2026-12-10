@@ -14,9 +14,8 @@ import (
 	"golang.org/x/sys/windows/registry"
 )
 
-// lifeOf reports what Windows says about the process with the pid: whether it ended, and its creation time in the 100-nanosecond units
-// that Windows counts from 1601. When this process may not wait on that process, the exit code decides, and a process that exited with
-// the code Windows reports for a running process then counts as running
+// lifeOf checks whether pid has exited and returns its creation time in 100-nanosecond intervals since 1601.
+// If SYNCHRONIZE access is denied, it falls back to GetExitCodeProcess (treating STILL_ACTIVE as running).
 func lifeOf(pid int) (ended bool, start int64, known bool) {
 	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.SYNCHRONIZE, false, uint32(pid))
 	waits := err == nil
@@ -44,9 +43,7 @@ func lifeOf(pid int) (ended bool, start int64, known bool) {
 	return false, int64(created.HighDateTime)<<32 | int64(created.LowDateTime), true
 }
 
-// namespace returns where this process's pids are unique on Windows, which has no pid namespaces: the computer, by the id that
-// Windows keeps for it in the registry. The id is empty when the registry cannot be read. The second result is true because the
-// computer id is always there to read
+// namespace returns the Windows MachineGuid from the registry to scope PID uniqueness to this host.
 func namespace() (string, bool) {
 	key, err := registry.OpenKey(registry.LOCAL_MACHINE, `SOFTWARE\Microsoft\Cryptography`, registry.QUERY_VALUE|registry.WOW64_64KEY)
 	if err != nil {
@@ -60,8 +57,7 @@ func namespace() (string, bool) {
 	return id, true
 }
 
-// openRecord opens the lock file at path for a recorded lock, made with its folder when missing. Every handle shares the file for
-// deletion, so a process that finds the holder dead can move the file away while a handle that a child inherited keeps it open
+// openRecord opens path with FILE_SHARE_DELETE so dead-holder lock files can be renamed away while held by inherited descriptors.
 func openRecord(path string) (*os.File, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o777); err != nil {
 		return nil, err
@@ -78,8 +74,7 @@ func openRecord(path string) (*os.File, error) {
 	return os.NewFile(uintptr(h), path), nil
 }
 
-// discard removes the name at path after a dead holder's lock file. Windows frees the name of an open file only through a rename, so the
-// file moves to a new name in the same folder first. The delete after the rename completes when the inherited handle closes
+// discard renames path to a temporary name before deleting it so path is freed immediately while open handles remain.
 func discard(path string) error {
 	var tag [8]byte
 	rand.Read(tag[:])

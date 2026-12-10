@@ -14,10 +14,7 @@ import (
 	"time"
 )
 
-// The reserve stays free: a count that leaves fdReserve descriptors or fewer below the limit has no room, one that leaves more has room, a
-// count past the limit has none, a count the system gives no way to take leaves room, and a count that found no descriptor for itself
-// leaves none (upstream test_no_read_connection_is_opened_without_descriptor_headroom with 250 of 256 open, and
-// test_fd_headroom_guard_fails_open_where_it_cannot_measure)
+// fdSpare enforces fdReserve headroom below limit, fails open on unknown counts, and fails closed on count == -1.
 func TestDescriptorRoomKeepsTheReserveFree(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -40,12 +37,11 @@ func TestDescriptorRoomKeepsTheReserveFree(t *testing.T) {
 	}
 }
 
-// The count of the open descriptors follows the files this process opens. Other goroutines of the test process may close a descriptor
-// meanwhile, so the count after 32 more files is checked against half of them
+// Open file descriptor count tracks newly opened files within tolerance for concurrent background activity.
 func TestDescriptorCountFollowsTheOpenFiles(t *testing.T) {
 	before, known := countDescriptors()
 	if !known || before < 3 {
-		t.Fatalf("the process counted %d open descriptors, known %t", before, known)
+		t.Fatalf("openDescriptors = %d, known=%t", before, known)
 	}
 	dir := t.TempDir()
 	var files []*os.File
@@ -62,13 +58,11 @@ func TestDescriptorCountFollowsTheOpenFiles(t *testing.T) {
 		files = append(files, f)
 	}
 	if after, _ := countDescriptors(); after < before+16 {
-		t.Fatalf("the count went from %d to %d after 32 files opened", before, after)
+		t.Fatalf("descriptor count moved from %d to %d after opening 32 files", before, after)
 	}
 }
 
-// Close to the limit on open files the readers stop growing: a read that finds every open reader busy waits for one instead of opening
-// another, and the read still runs once one is free. When the process has files to spare again, the next read that takes a reader lets
-// the pool grow back to readPool, and a new reader opens (upstream test_no_read_connection_is_opened_without_descriptor_headroom)
+// Reader pool stops opening new connections under low descriptor headroom, queues reads until a reader finishes, and resumes growth once headroom recovers.
 func TestReadersStopGrowingNearTheLimitOnOpenFiles(t *testing.T) {
 	st, _ := openTestStore(t, t.TempDir())
 	ctx := t.Context()
@@ -97,7 +91,7 @@ func TestReadersStopGrowingNearTheLimitOnOpenFiles(t *testing.T) {
 	}
 	open, known := countDescriptors()
 	if !known {
-		t.Fatal("the process can't count its open descriptors")
+		t.Fatal("process cannot count open file descriptors")
 	}
 	lowered := limit
 	lowered.Cur = uint64(open + fdReserve/2)
@@ -116,25 +110,25 @@ func TestReadersStopGrowingNearTheLimitOnOpenFiles(t *testing.T) {
 	}
 	defer restore()
 	if fdRoom() {
-		t.Fatalf("the process sees room for readers with %d descriptors open under a limit of %d", open, lowered.Cur)
+		t.Fatalf("unexpected headroom with %d open descriptors under limit %d", open, lowered.Cur)
 	}
 	waiting, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
 	extra, err := db.Conn(waiting)
 	cancel()
 	if err == nil {
 		extra.Close()
-		t.Fatal("a reader opened while the process was short of descriptors")
+		t.Fatal("opened new reader despite low descriptor headroom")
 	}
 	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("a read that found every open reader busy answered %v, want a wait for one", err)
+		t.Fatalf("contended read = %v, want timeout waiting for reader", err)
 	}
 	if stats := db.Stats(); stats.OpenConnections != len(held) || stats.MaxOpenConnections != len(held) {
-		t.Fatalf("short of descriptors the pool has %d readers open under a limit of %d, want %d under %d", stats.OpenConnections,
+		t.Fatalf("pool open connections = %d (max %d), want %d (max %d)", stats.OpenConnections,
 			stats.MaxOpenConnections, len(held), len(held))
 	}
 	restore()
 	if !fdRoom() {
-		t.Fatal("the process sees no room for readers under its own limit")
+		t.Fatal("unexpected lack of descriptor headroom under restored limit")
 	}
 	if err := held[0].Close(); err != nil {
 		t.Fatal(err)
@@ -143,7 +137,7 @@ func TestReadersStopGrowingNearTheLimitOnOpenFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	if most := db.Stats().MaxOpenConnections; most != readPool {
-		t.Fatalf("with files to spare again the pool opens %d readers at most, want %d", most, readPool)
+		t.Fatalf("recovered pool opened %d readers max, want %d", most, readPool)
 	}
 	grown, err := db.Conn(ctx)
 	if err != nil {
@@ -151,6 +145,6 @@ func TestReadersStopGrowingNearTheLimitOnOpenFiles(t *testing.T) {
 	}
 	held = append(held, grown)
 	if n := db.Stats().OpenConnections; n != len(held) {
-		t.Fatalf("the pool has %d readers open after it grew, want %d", n, len(held))
+		t.Fatalf("pool opened %d connections after growth, want %d", n, len(held))
 	}
 }

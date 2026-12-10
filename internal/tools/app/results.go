@@ -15,11 +15,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/theme"
 )
 
-// failureOpen is the row limit for a failure that shows unfolded. The limit does not count the head sentence
+// failureOpen is the body row threshold above which failure output starts collapsed.
 const failureOpen = 6
 
-// Decode reads the JSON value at the start of the result into the given value and ignores the notes that the agent added after the
-// value. It returns false when the result does not start with a complete JSON object or list, for example when the result was cut short
+// Decode unmarshals a leading JSON object or array from Result into into, ignoring trailing agent notes.
 func (c Call) Decode(into any) bool {
 	text := strings.TrimSpace(tools.Unwrapped(c.Result))
 	if text == "" || text[0] != '{' && text[0] != '[' {
@@ -28,18 +27,12 @@ func (c Call) Decode(into any) bool {
 	return json.NewDecoder(strings.NewReader(text)).Decode(into) == nil
 }
 
-// Args reads the call arguments from the model into the given value, and treats empty arguments as an empty object. It returns false
-// when the arguments are not a JSON object
+// Args unmarshals Arguments into into, treating empty input as an empty JSON object.
 func (c Call) Args(into any) bool {
 	return json.Unmarshal([]byte(cmp.Or(strings.TrimSpace(c.Arguments), "{}")), into) == nil
 }
 
-// Text splits text into the rows that a window shows. It strips escape sequences, keeps only the text after the last carriage return in
-// each line, which is what a terminal shows when a program draws over the line, turns tabs into spaces, trims trailing spaces, and drops
-// blank lines at both ends. The text comes from a tool, a peer or a stored session, so after the carriage return cut each row also goes
-// through term.SanitizeDisplay: the bell, a backspace, a C1 control or an escape sequence that ansi.Strip missed would still act on
-// the terminal, and a byte that is not UTF-8 becomes U+FFFD. Then term.StripToolMetadata removes the bidi controls that would turn the
-// row around and the TAG characters a terminal never shows, which keeps a valid emoji tag sequence whole. It returns nil when text is blank
+// Text normalizes and splits text into terminal-safe display rows, stripping ANSI escapes, CR-overwritten prefixes, bidi controls, and trailing blanks.
 func Text(text string) []string {
 	lines := strings.Split(ansi.Strip(strings.ReplaceAll(strings.ToValidUTF8(text, "\uFFFD"), "\r\n", "\n")), "\n")
 	for i, line := range lines {
@@ -60,8 +53,7 @@ func Text(text string) []string {
 	return lines[start:end]
 }
 
-// Notes returns rows in the accent tone for notes that the tool added for the model and that the user should read too, for example a
-// warning
+// Notes formats tool warnings or notes in the accent tone.
 func Notes(look theme.Theme, notes ...string) []string {
 	var rows []string
 	for _, note := range notes {
@@ -72,18 +64,14 @@ func Notes(look theme.Theme, notes ...string) []string {
 	return rows
 }
 
-// Failure returns the view for a failed call. The sentence that explains the failure is the head, and the remaining lines go under it. The
-// text comes from the tool Display text, then the error in the result, then the result message, then the result text when that text is
-// not JSON. For a call that did not fail and that its view could not read, Failure shows the saved file when the result was too long and
-// went to a file, then the tool display text, then the result text when that text is not JSON. It returns nil when the call has no text
-// that the user can read
+// Failure formats the view for a failed call (or an unhandled non-JSON call), falling back to Display text, JSON error fields, or raw output.
 func Failure(call Call, look theme.Theme) *Shown {
 	if !call.Failed {
 		return unread(call, look)
 	}
 	lines := Text(reason(call))
 	if len(lines) == 0 {
-		lines = []string{"It failed without saying why."}
+		lines = []string{"Failed with no error message."}
 	}
 	rows := make([]string, len(lines)-1)
 	for i, line := range lines[1:] {
@@ -92,8 +80,7 @@ func Failure(call Call, look theme.Theme) *Shown {
 	return &Shown{Head: render.Bad(strs.Full(lines[0]), look), Rows: rows, Open: len(rows) <= failureOpen}
 }
 
-// reason returns the words that explain why a call failed: the tool Display text, otherwise the error or message in the result JSON,
-// otherwise the result text when that text is not JSON
+// reason extracts an error message from Display, JSON error/message fields, or plain Result text.
 func reason(call Call) string {
 	if display := strings.TrimSpace(call.Display); display != "" && !structured(display) && !strings.HasPrefix(display, "data:") {
 		return display
@@ -118,9 +105,7 @@ func reason(call Call) string {
 	return ""
 }
 
-// said returns the words in an error value: a string unchanged, for an object the text under a common API name such as message, detail or
-// error, otherwise the object fields in words, and for a list the words from each item on separate lines. It returns an empty string when
-// the value has no words
+// said extracts readable text from a decoded JSON error value.
 func said(value any) string {
 	switch v := value.(type) {
 	case nil:
@@ -153,15 +138,13 @@ func said(value any) string {
 	return text
 }
 
-// structured reports whether text starts like a JSON object or list, complete, cut short or followed by notes. The user never sees such
-// text unchanged
+// structured reports whether text begins with a JSON object or array.
 func structured(text string) bool {
 	text = strings.TrimSpace(text)
 	return text != "" && (text[0] == '{' || text[0] == '[')
 }
 
-// Displayed returns the text that the tool showed the user instead of its result, for a view that shows nothing else about the call. The
-// first line is the head and the remaining lines go under it. It returns nil when the display text is missing, is JSON or is a data URL
+// Displayed formats plain-text Display output into a Shown view, returning nil if Display is empty, JSON, or a data URL.
 func Displayed(call Call, look theme.Theme) *Shown {
 	display := strings.TrimSpace(call.Display)
 	if display == "" || structured(display) || strings.HasPrefix(display, "data:") {
@@ -178,7 +161,7 @@ func Displayed(call Call, look theme.Theme) *Shown {
 	return &Shown{Head: lines[0], Rows: rows, Open: len(rows) <= contentOpen}
 }
 
-// unread returns the view for a call that did not fail but has a result that its view could not read
+// unread formats a fallback view when a call's custom view returned nil.
 func unread(call Call, look theme.Theme) *Shown {
 	if shown := spilled(call, look); shown != nil {
 		return shown
@@ -194,8 +177,7 @@ func unread(call Call, look theme.Theme) *Shown {
 	return &Shown{Head: render.Dim(strs.Count(len(lines), "line"), look), Rows: lines, Open: len(lines) <= contentOpen}
 }
 
-// Saved returns the view for a result that went to a file because it was too long for the session. It returns nil when the result stayed
-// in the session or when the tool showed the user its own display text instead of the result
+// Saved formats a view for results spilled to disk, unless custom Display text is set.
 func Saved(call Call, look theme.Theme) *Shown {
 	if call.Display != "" {
 		return nil
@@ -203,15 +185,13 @@ func Saved(call Call, look theme.Theme) *Shown {
 	return spilled(call, look)
 }
 
-// spilled returns the view for a result that went to a file because it was too long for the session, even when the tool has its own
-// display text. The view folds under a head that reports the move and the file size. Its rows are the start of the result that the model
-// got, and it keeps the saved file, which the window reads and shows in full once the fold opens
+// spilled formats a collapsible view for results spilled to a file, loading the full file on expand.
 func spilled(call Call, look theme.Theme) *Shown {
 	path, size, preview, ok := tools.Saved(tools.Unwrapped(call.Result))
 	if !ok {
 		return nil
 	}
-	head := "Too long for the session, so it went to a file"
+	head := "Output saved to file"
 	if size != "" {
 		head += " · " + size
 	}

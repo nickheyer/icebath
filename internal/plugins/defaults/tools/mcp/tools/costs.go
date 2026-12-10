@@ -11,21 +11,21 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Declared spend of one tool call, a range or a single figure
+// toolCost defines the declared cost range and optional note for one tool.
 type toolCost struct {
 	low, high float64
 	note      string
 }
 
-// Tool costs a server declares, its spend limit per session and the unit both count in
+// costPolicy defines per-tool costs, session spending limits, and the billing unit for a server.
 type costPolicy struct {
-	// By tool name, lower cased since the settings file keeps names so
+	// Keyed by lowercase tool name to match config keys.
 	costs map[string]toolCost
 	limit float64
 	unit  string
 }
 
-// Non negative finite number, or the error naming where it was declared
+// costNumber parses a non-negative finite number or returns an error naming where.
 func costNumber(v any, where string) (float64, error) {
 	var f float64
 	switch n := v.(type) {
@@ -46,7 +46,7 @@ func costNumber(v any, where string) (float64, error) {
 	return f, nil
 }
 
-// One declared cost: a number, a [min, max] range, or a block of credits and a note
+// parseCost parses a cost value: a number, a [min, max] range, or a {credits, note} map.
 func parseCost(v any, where string) (toolCost, error) {
 	note := ""
 	if block, ok := v.(map[string]any); ok {
@@ -81,7 +81,7 @@ func parseCost(v any, where string) (toolCost, error) {
 			return toolCost{}, err
 		}
 		if low > high {
-			return toolCost{}, fmt.Errorf("%s must be a range [min, max] whose first number is not above the second.", where)
+			return toolCost{}, fmt.Errorf("%s must be a range [min, max] with min <= max.", where)
 		}
 		return toolCost{low: low, high: high, note: strings.TrimSpace(note)}, nil
 	}
@@ -92,20 +92,20 @@ func parseCost(v any, where string) (toolCost, error) {
 	return toolCost{low: amount, high: amount, note: strings.TrimSpace(note)}, nil
 }
 
-// Cost policy of a server's settings, nil when it declares no cost, an error naming the bad key otherwise
+// parseCosts parses tool cost and spend limit settings for a server, returning nil if no positive costs are configured.
 func parseCosts(server string, cfg map[string]any) (*costPolicy, error) {
-	where := "the MCP server " + server
+	where := "MCP server " + server
 	policy := &costPolicy{costs: map[string]toolCost{}, unit: mcpconfig.CostUnit}
 	if raw := cfg["tool_costs"]; raw != nil {
 		table, ok := raw.(map[string]any)
 		if !ok {
-			return nil, fmt.Errorf("tool_costs of %s must be a table of tool names and their costs.", where)
+			return nil, fmt.Errorf("tool_costs for %s must be a map of tool names to costs.", where)
 		}
 		for tool, v := range table {
 			if tool == "" {
-				return nil, fmt.Errorf("tool_costs of %s holds a cost for a tool with no name.", where)
+				return nil, fmt.Errorf("tool_costs for %s contains an empty tool name.", where)
 			}
-			cost, err := parseCost(v, fmt.Sprintf("The cost of %s on %s", tool, where))
+			cost, err := parseCost(v, fmt.Sprintf("The cost for %s on %s", tool, where))
 			if err != nil {
 				return nil, err
 			}
@@ -113,7 +113,7 @@ func parseCosts(server string, cfg map[string]any) (*costPolicy, error) {
 		}
 	}
 	if raw := cfg["spend_limit"]; raw != nil {
-		limit, err := costNumber(raw, "spend_limit of "+where)
+		limit, err := costNumber(raw, "spend_limit for "+where)
 		if err != nil {
 			return nil, err
 		}
@@ -122,7 +122,7 @@ func parseCosts(server string, cfg map[string]any) (*costPolicy, error) {
 	if raw := cfg["cost_unit"]; raw != nil {
 		unit, ok := raw.(string)
 		if !ok || strings.TrimSpace(unit) == "" || len([]rune(unit)) > 32 {
-			return nil, fmt.Errorf("cost_unit of %s must be a short word, not “%v”.", where, raw)
+			return nil, fmt.Errorf("cost_unit for %s must be a short string, not “%v”.", where, raw)
 		}
 		policy.unit = strings.TrimSpace(unit)
 	}
@@ -140,7 +140,7 @@ func mapsValues(m map[string]toolCost) []toolCost {
 	return out
 }
 
-// Names the policy declares that the server does not offer, sorted
+// unknown returns sorted configured tool names that the server does not offer.
 func (p *costPolicy) unknown(offered []string) []string {
 	if p == nil {
 		return nil
@@ -155,24 +155,24 @@ func (p *costPolicy) unknown(offered []string) []string {
 	return out
 }
 
-// Amount with thousands separators, whole numbers without decimals and fractions to two places
+// amount formats a cost value with thousands separators and up to two decimal places.
 func amount(f float64) string {
 	return strs.Number(math.Round(f*100) / 100)
 }
 
-// Amount and unit, a plural unit said in the singular for exactly one
+// qty formats a cost value with a singular or plural unit label.
 func qty(f float64, unit string) string {
 	return strs.Counted(math.Round(f*100)/100, unit)
 }
 
-// Spend of each session on each server of a profile, and the slot one prompt about it holds
+// tallies tracks per-session spend and serializes over-limit approval prompts per server.
 type tallies struct {
 	mu    sync.Mutex
 	spent map[[2]string]float64
 	asks  map[[2]string]*sync.Mutex
 }
 
-// One costed call about to be let through: what it costs and whose tally it lands on
+// charge represents a pending cost deduction for one tool invocation.
 type charge struct {
 	tallies *tallies
 	key     [2]string
@@ -182,7 +182,7 @@ type charge struct {
 	policy  *costPolicy
 }
 
-// Charge a call adds, nil for a tool that declares no cost
+// charge creates a pending charge for a costed tool, or returns nil if the tool has no cost.
 func (t *tallies) charge(policy *costPolicy, server, tool, session string) *charge {
 	if policy == nil {
 		return nil
@@ -194,7 +194,7 @@ func (t *tallies) charge(policy *costPolicy, server, tool, session string) *char
 	return &charge{tallies: t, key: [2]string{server, session}, server: server, tool: tool, cost: cost, policy: policy}
 }
 
-// Spend the session booked so far on the server
+// spent returns the amount already recorded for this session and server.
 func (c *charge) spent() float64 {
 	c.tallies.mu.Lock()
 	defer c.tallies.mu.Unlock()
@@ -205,7 +205,7 @@ func (c *charge) over(already float64) bool {
 	return c.policy.limit > 0 && already+c.cost.high > c.policy.limit
 }
 
-// Books the estimate when it keeps the session within its limit, whether it did and the spend before
+// reserve records the estimated cost if within the session limit, returning success and prior spend.
 func (c *charge) reserve() (bool, float64) {
 	c.tallies.mu.Lock()
 	defer c.tallies.mu.Unlock()
@@ -227,7 +227,7 @@ func (c *charge) add(f float64) {
 	c.tallies.spent[c.key] = math.Max(0, c.tallies.spent[c.key]+f)
 }
 
-// Holds the session's prompt slot for the server until the returned release
+// asking acquires the per-session prompt mutex for this server and returns an unlock function.
 func (c *charge) asking() func() {
 	c.tallies.mu.Lock()
 	slot := c.tallies.asks[c.key]
@@ -266,12 +266,12 @@ func (c *charge) spendSentence(already float64) string {
 	return ""
 }
 
-// Cost and spend sentences of a prompt, empty ones left out
+// lines returns the non-empty cost and spend summary sentences for a prompt.
 func (c *charge) lines(already float64) []string {
 	return slices.DeleteFunc([]string{c.costSentence(), c.spendSentence(already)}, func(s string) bool { return s == "" })
 }
 
-// Result text of a call refused at the spend limit
+// refusal formats the error text for a call rejected by the session spend limit.
 func (c *charge) refusal(already float64) string {
 	unit := c.policy.unit
 	return fmt.Sprintf("MCP tool '%s' on server '%s' was NOT run: this session has used about %s on '%s' and its spend limit is %s. "+

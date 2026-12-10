@@ -11,8 +11,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Facts of the regular file at the path, through links, its version taken first. false for a path that is no regular file or can't be
-// looked at
+// factsOf returns metadata for the regular file at path (following symlinks), or false if missing or not a regular file.
 func factsOf(path string) (facts, bool) {
 	version, settled := fsx.Settled(path)
 	var st unix.Stat_t

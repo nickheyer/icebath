@@ -14,10 +14,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// The plugins file the runtime of the profile reads in place of the user's: the user's own while nothing is kept off and it is there,
-// otherwise a copy of it written beside it, so what it names relative to its folder reads the same, with every plugin kept off taken out.
-// Relay reads an explicit file in place of discovering the user's, so a plugin kept off never reaches it from either. The report is a
-// reading of the user's file, which names the id and manifest of each dynamic plugin. Empty for no copy
+// Copied returns the plugins file path for profile, writing a filtered copy beside it when plugins are disabled.
 func Copied(file, profile string, off []string, report bridge.Report) (string, error) {
 	if len(off) == 0 && fsx.IsFile(file) {
 		return file, nil
@@ -30,10 +27,10 @@ func Copied(file, profile string, off []string, report bridge.Report) (string, e
 		return "", err
 	default:
 		if err := toml.Unmarshal(data, &document); err != nil {
-			return "", fmt.Errorf("The plugins file %s does not read as TOML: %v", file, err)
+			return "", fmt.Errorf("The plugins file %s is not valid TOML: %v", file, err)
 		}
 	}
-	// What names a dynamic plugin kept off in its record: its id and its manifest as the reading gave them
+	// Collect both IDs and manifest names for disabled dynamic plugins.
 	named := slices.Clone(off)
 	for _, plugin := range report.Dynamic {
 		if slices.Contains(off, plugin.ID) || slices.Contains(off, plugin.Manifest) {
@@ -47,19 +44,18 @@ func Copied(file, profile string, off []string, report bridge.Report) (string, e
 	}
 	copied := CopyOf(file, profile)
 	if err := fsx.Write(copied, out, 0o600); err != nil {
-		return "", fmt.Errorf("A copy of the plugins file without the plugins kept off could not be written beside it, at %s: %v", copied, err)
+		return "", fmt.Errorf("Failed to write filtered plugins file at %s: %v", copied, err)
 	}
 	return copied, nil
 }
 
-// Where the copy of a plugins file without the plugins kept off for the profile is written: beside it, hidden, named for the profile
+// CopyOf returns the hidden per-profile filtered plugins file path beside file.
 func CopyOf(file, profile string) string {
 	base := strings.TrimSuffix(filepath.Base(file), filepath.Ext(file))
 	return filepath.Join(filepath.Dir(file), "."+base+".icebath-"+profile+".toml")
 }
 
-// Takes out of a plugins document, at any depth, every component whose kind is kept off, and every dynamic plugin record that names a plugin
-// kept off by any of its values: its id, its manifest or a name it was kept off by
+// prune recursively removes disabled components and dynamic plugins from the parsed TOML document.
 func prune(value any, off, named []string) {
 	table, ok := value.(map[string]any)
 	if !ok {
@@ -87,7 +83,7 @@ func prune(value any, off, named []string) {
 	}
 }
 
-// Whether a record names one of the names by a value of its own
+// names reports whether any string value in record matches named.
 func names(record map[string]any, named []string) bool {
 	for _, value := range record {
 		if s := text(value); s != "" && slices.Contains(named, s) {

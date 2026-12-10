@@ -8,9 +8,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tui"
 )
 
-// providerPages returns the pages inside Providers that a Settings search finds: each provider's page, and each account's page under it.
-// Listing the providers checks every provider and account credential, which takes time, so the pages from the last listing are returned
-// while a new listing runs. The listed display names are saved for Settings rows that mention a provider.
+// providerPages returns Settings search entries for providers, plugin subpages, and accounts, caching previous results during refresh.
 func providerPages(kit *tui.Kit, service providerv1connect.ProviderServiceClient, kept *names, connectors []Connector, name string) []tui.Page {
 	return tui.Remembered(Screen+":"+name, func() []tui.Page {
 		listed, err := service.List(kit.Env.Ctx, &providerv1.ListRequest{Profile: name})
@@ -41,7 +39,7 @@ func providerPages(kit *tui.Kit, service providerv1connect.ProviderServiceClient
 					Keys: []string{key + ".accounts." + account.GetName() + "."}})
 			}
 		}
-		// Connector pages with Keys that have no added provider yet are still reachable from Settings search.
+		// Connector pages with Keys without an added provider yet are still reachable from Settings search.
 		for spec, specPages := range bySpec {
 			if seenSpec[spec] {
 				continue
@@ -56,9 +54,7 @@ func providerPages(kit *tui.Kit, service providerv1connect.ProviderServiceClient
 	})
 }
 
-// limitPages returns the pages inside Model list that a Settings search finds: each model or provider limit you set. Reading the limits
-// reads every model family in the model registry, which takes time, so the pages from the last reading are returned while a new
-// reading runs.
+// limitPages returns Settings search entries for configured model and provider limits, caching previous results during refresh.
 func limitPages(kit *tui.Kit, service providerv1connect.ProviderServiceClient, name string) []tui.Page {
 	return tui.Remembered(ModelList+":"+name, func() []tui.Page {
 		limits, err := service.Limits(kit.Env.Ctx, &providerv1.LimitsRequest{Profile: name})

@@ -4,71 +4,69 @@ package icebath.speech.v1;
 
 import "icebath/config/v1/config.proto";
 
-// Speech of each profile on the machine the server runs on: replies read aloud, recordings turned into text and live transcription, with
-// what the voice input of a client needs to know of them
+// Manages profile speech synthesis, audio transcription, live recognition, and voice input configuration.
 service SpeechService {
-  // Voice settings of the profile and how its voice, its recognizer and its wake word stand
+  // Returns voice settings and status for TTS, STT, and wake-word detection.
   rpc Voice(VoiceRequest) returns (VoiceReply);
-  // One piece of text read aloud in the profile's voice: as PCM while it is made when live and the voice streams, otherwise as whole audio files
+  // Synthesizes text to speech, streaming PCM when live and supported, or returning complete audio files.
   rpc Speak(SpeakRequest) returns (stream Audio);
-  // A recording turned into text by the profile's recognizer, a known hallucination on silence read as nothing said
+  // Transcribes an audio recording, filtering known silence hallucinations.
   rpc Transcribe(TranscribeRequest) returns (Transcript);
-  // A live transcription by the profile's recognizer: first the session audio is fed to, none when it transcribes whole files only, then
-  // the partial text as it changes, then the final transcript
+  // Opens a live STT stream, returning an input session ID (if supported), partial transcripts, and the final transcript.
   rpc Listen(ListenRequest) returns (stream Heard);
-  // Audio for a live transcription, or its end, after which its final transcript follows on Listen, or its cancellation
+  // Feeds PCM audio chunks, end-of-stream signals, or cancellations to an active Listen session.
   rpc Feed(FeedRequest) returns (FeedReply);
-  // Readies the profile's voice under a lease ahead of spoken replies, or drops the lease
+  // Acquires or releases a pre-warming TTS lease for upcoming spoken replies.
   rpc Lease(LeaseRequest) returns (LeaseReply);
-  // Voices and recognizers of the profile with how each stands, and the fields of the programs of yours among them, for the pages of Voice
+  // Lists available TTS voices and STT recognizers, including custom user programs.
   rpc Services(ServicesRequest) returns (ServicesReply);
-  // Adds a program of yours, refused when its name is taken or its command can't run
+  // Adds a custom TTS or STT program, validating name uniqueness and command executability.
   rpc AddProgram(AddProgramRequest) returns (ProgramReply);
-  // Changes one field of a program of yours, or its name, refused when the program could then not run
+  // Updates a field or renames a custom TTS or STT program, validating executability.
   rpc ChangeProgram(ChangeProgramRequest) returns (ProgramReply);
-  // Removes a program of yours, and the choice of it with it
+  // Removes a custom TTS or STT program and clears any active selection of it.
   rpc RemoveProgram(RemoveProgramRequest) returns (ProgramReply);
-  // Microphones of the machine the server runs on, which the wake word listens on
+  // Lists local microphone input devices available for wake-word detection.
   rpc Microphones(MicrophonesRequest) returns (MicrophonesReply);
-  // Values one setting of a service may be picked from, read when its list is opened
+  // Lists selectable option values for a voice or recognizer setting.
   rpc Values(ValuesRequest) returns (ValuesReply);
 }
 
-// What keeps a part of voice from working, and the kind of thing that fixes it
+// Issue preventing a speech component from functioning and its remediation type.
 message Hindrance {
-  // What is wrong, a clause in a user's words, such as the local speech engine is not installed
+  // User-facing description of the problem (for example, "local speech engine is not installed").
   string cause = 1;
   Lack lack = 2;
-  // Service it is about, empty for none in particular
+  // Affected service name, if specific to one service.
   string service = 3;
-  // Command that installs the program of the system it lacks
+  // Shell command to install a missing system program.
   string install = 4;
 }
 
-// Kind of thing that fixes a hindrance
+// Category of prerequisite needed to resolve a hindrance.
 enum Lack {
-  // Nothing a page of Voice does
+  // Not actionable from the Voice settings UI.
   LACK_UNSPECIFIED = 0;
-  // Its Python set, which its page installs
+  // Requires installing a Python package set.
   LACK_INSTALL = 1;
-  // An API key, which its page takes
+  // Requires an API key.
   LACK_KEY = 2;
-  // A sign-in at a provider
+  // Requires provider sign-in.
   LACK_SIGN_IN = 3;
-  // A program of the system, which the install command installs
+  // Requires installing a system program via the install command.
   LACK_PROGRAM = 4;
-  // A build for this computer, so another service is needed
+  // No compatible build for this machine; select another service.
   LACK_BUILD = 5;
-  // A setting of its own, set on its page
+  // Requires configuring a service setting.
   LACK_SETUP = 6;
-  // The switch that turns it on
+  // Requires enabling the feature toggle.
   LACK_SWITCH = 7;
-  // A service: the one chosen does not exist, or none is chosen and none is ready
+  // Selected service does not exist, or no service is selected and ready.
   LACK_SERVICE = 8;
 }
 
 message VoiceRequest {
-  // Profile of the settings, the one in use when empty
+  // Target profile name; defaults to the active profile if empty.
   string profile = 1;
 }
 
@@ -80,104 +78,103 @@ message VoiceReply {
   Wake wake = 5;
 }
 
-// Settings of voice input
+// Voice input configuration.
 message Mode {
-  // Voice input is on
+  // Enables voice input.
   bool input = 1;
-  // Replies are read aloud
+  // Enables reading replies aloud.
   bool speak = 2;
   reserved 3;
   reserved "record_key";
-  // direct sends a transcript, draft puts it in the prompt to edit
+  // Transcript handling: "direct" submits immediately, "draft" populates the input box.
   string submit_mode = 4;
-  // Speaking over a reply cuts it off
+  // Interrupts spoken playback when user speech is detected.
   bool barge_in = 5;
-  // Seconds after speech starts playing in which a barge in is not heard
+  // Grace period in seconds after playback starts before barge-in detection activates.
   double barge_in_grace = 6;
-  // How far over the quiet floor of the room a voice must rise to barge in
+  // Volume multiplier above ambient noise floor required to trigger barge-in.
   double barge_in_multiplier = 7;
-  // Beeps mark the start and end of a recording
+  // Plays audible tones at recording start and end.
   bool beep = 8;
-  // Loudness of the beeps, 0 to 1
+  // Beep volume from 0 to 1.
   double beep_volume = 9;
-  // Voice input traces itself on standard error
+  // Writes voice input debug traces to stderr.
   bool debug = 10;
-  // Longest recording in seconds, 0 for no cap
+  // Maximum recording duration in seconds; 0 disables the limit.
   double max_recording = 11;
-  // Seconds of silence after speech that end a recording
+  // Trailing silence duration in seconds that ends recording.
   double silence_duration = 12;
-  // Level under which audio counts as silence
+  // Audio amplitude threshold below which input counts as silence.
   int32 silence_threshold = 13;
-  // Phrases that end voice mode when said alone, lower case
+  // Lowercase phrases that exit voice mode when spoken alone.
   repeated string stop_phrases = 14;
-  // Soft blips play while the agent works
+  // Plays subtle audio cues while the agent is processing.
   bool thinking_sound = 15;
-  // Transcripts show in the session before they are sent
+  // Displays transcripts in the session before submission.
   bool echo_transcripts = 16;
 }
 
-// How the profile's speech recognition stands
+// Speech-to-text status for the profile.
 message Recognition {
-  // stt.enabled
+  // Configured stt.enabled state.
   bool enabled = 1;
-  // Recognizer in use: the one chosen, its fallback while that one can't and the fallback can, otherwise the first that is ready. None when
-  // none is chosen and none is ready
+  // Active recognizer ID: configured provider, its fallback if unavailable, or first ready provider; empty if none.
   string provider = 2;
-  // Its short name for the logs, empty for none
+  // Short provider label for logs, if any.
   string label = 3;
-  // Recordings stream to it as they are made
+  // True if the active recognizer supports live audio streaming.
   bool live = 4;
-  // stt.provider as written, empty for Automatic
+  // Configured stt.provider value; empty for Automatic.
   string chosen = 5;
-  // Title of the recognizer in use, empty for none
+  // Display title of the active recognizer, if any.
   string title = 6;
-  // Its state in the words every page shows
+  // Standardized UI status label.
   string state = 7;
-  // What keeps speech from being turned into text, unset while nothing does
+  // Active hindrance blocking transcription, if any.
   Hindrance hindrance = 8;
 }
 
-// How the profile's voice stands
+// Text-to-speech status for the profile.
 message Speaking {
-  // Voice tts.provider names
+  // Configured tts.provider identifier.
   string voice = 1;
   string title = 2;
-  // It can speak now
+  // True if the voice is ready for synthesis.
   bool ready = 3;
-  // It streams PCM while it speaks
+  // True if the voice supports streaming PCM audio.
   bool streams = 4;
-  // Smallest piece of a reply in characters spoken at once, tts.streaming.min_len
+  // Minimum character length synthesized per streaming chunk (tts.streaming.min_len).
   int32 least = 5;
-  // Its state in the words every page shows
+  // Standardized UI status label.
   string state = 6;
-  // What keeps replies from being read aloud, unset while nothing does
+  // Active hindrance blocking speech synthesis, if any.
   Hindrance hindrance = 7;
 }
 
-// Wake word settings of the profile, which the client that owns the microphone listens with
+// Wake-word configuration for microphone-owning clients.
 message Wake {
   bool enabled = 1;
-  // Screen allowed to host the listener: auto, cli, tui or gui
+  // Allowed client UI for hosting the listener: "auto", "cli", "tui", or "gui".
   string surface = 2;
-  // Microphone by number or name, empty for the default
+  // Microphone device index or name; empty for system default.
   string input_device = 3;
-  // Engine as wake_word.provider names it, auto for the automatic choice
+  // Configured wake_word.provider engine; "auto" for automatic selection.
   string provider = 4;
-  // Phrase in effect: the one set, otherwise hey and the profile's name while each profile has its own, otherwise hey icebath
+  // Effective wake phrase (configured phrase, per-profile "hey <profile>", or "hey icebath").
   string phrase = 5;
-  // 0 to 1, higher catching more
+  // Detection sensitivity (0 to 1; higher values increase sensitivity).
   double sensitivity = 6;
-  // Over threshold frames in a row that fire, 1 to 10
+  // Consecutive frames above threshold required to trigger (1 to 10).
   int32 frames = 7;
-  // A detection starts a new session
+  // Starts a new session on wake-word detection.
   bool new_session = 8;
-  // The phrases other wake enabled profiles chose are heard too
+  // Enables listening for wake phrases of other wake-enabled profiles.
   bool routing = 9;
-  // Every wake_word setting by key, the engines' own among them
+  // All wake_word configuration entries by key, including engine-specific settings.
   map<string, string> settings = 10;
-  // PORCUPINE_ACCESS_KEY of the profile's environment
+  // PORCUPINE_ACCESS_KEY from the profile environment.
   string access_key = 11;
-  // Phrase of every wake enabled profile when routing is on
+  // Wake phrases for all wake-enabled profiles when routing is enabled.
   repeated Phrase profiles = 12;
 }
 
@@ -188,46 +185,46 @@ message Phrase {
 
 message SpeakRequest {
   string profile = 1;
-  // Speech text, cleaned with the whole of the reply it was cut from: read as it is
+  // Pre-cleaned speech text ready for direct synthesis.
   string text = 2;
-  // PCM while it is made when the voice streams
+  // Stream PCM audio chunks as generated when supported by the voice.
   bool live = 3;
-  // Session whose approvals ask before a missing program installs
+  // Session ID used for interactive install approval prompts.
   string session = 4;
 }
 
-// One part of the speech: the start of a clip, then its bytes
+// Streamed audio chunk or install prompt.
 message Audio {
   oneof part {
     Clip clip = 1;
     bytes data = 2;
-    // A program the user did not let the speech install
+    // Missing program prompt declined by the user.
     Install install = 3;
   }
 }
 
 message Clip {
-  // pcm for 16 bit little endian mono PCM, otherwise the extension of an audio file
+  // "pcm" for 16-bit little-endian mono PCM, or audio file extension.
   string format = 1;
-  // Sample rate of PCM
+  // PCM sample rate in Hz.
   int32 rate = 2;
 }
 
-// A program the user did not let a voice action install, which turns voice off in the app
+// Program installation declined by the user, which disables voice features in the app.
 message Install {
-  // Name of the program, as Programs and PackageService.Install know it
+  // Program identifier used by PackageService.Install.
   string program = 1;
-  // What it is and its download size, for the question
+  // Program summary and download size for the approval prompt.
   string about = 2;
 }
 
 message TranscribeRequest {
   string profile = 1;
-  // The recording's bytes
+  // Raw recording bytes.
   bytes audio = 2;
-  // Its file extension, such as wav or aac
+  // Audio file extension, such as "wav" or "aac".
   string format = 3;
-  // Session whose approvals ask before a missing program installs
+  // Session ID used for interactive install approval prompts.
   string session = 4;
 }
 
@@ -235,52 +232,52 @@ message Transcript {
   bool success = 1;
   string text = 2;
   string error = 3;
-  // Recognizer that answered
+  // Recognizer provider that processed the audio.
   string provider = 4;
-  // Nothing was said
+  // True if no speech was detected.
   bool no_speech = 5;
-  // What was heard was a known hallucination on silence, so it reads as nothing
+  // True if output matched a known silence hallucination and was cleared.
   bool filtered = 6;
-  // Pieces an upload too large for one request was cut into
+  // Number of segments if the audio exceeded single-request upload limits.
   int32 segments = 7;
-  // Why nothing claimed the configured recognizer
+  // Failure category when no recognizer handled the request.
   string kind = 8;
-  // A program the user did not let the recognition install
+  // Missing program prompt declined by the user.
   Install install = 9;
 }
 
 message ListenRequest {
   string profile = 1;
-  // Sample rate of the PCM the client feeds, 16 bit little endian mono
+  // Sample rate of 16-bit little-endian mono PCM input in Hz.
   int32 rate = 2;
 }
 
 message Heard {
   oneof event {
     Opened opened = 1;
-    // Partial text as it changes
+    // Intermediate partial transcript text.
     string partial = 2;
     Transcript final = 3;
-    // The recognizer heard the speaker stop, so the recording ends here rather than at the silence the microphone hears
+    // End-of-speech signal from the recognizer to stop recording early.
     bool ended = 4;
   }
 }
 
 message Opened {
-  // Session audio is fed to, empty when the recognizer has no live transcription or it could not open
+  // Session ID for Feed requests; empty if live transcription is unsupported or failed to open.
   string id = 1;
-  // Recognizer of the session
+  // Active recognizer provider for the session.
   string provider = 2;
 }
 
 message FeedRequest {
   string id = 1;
   bytes pcm = 2;
-  // The audio ended: the final transcript follows on Listen
+  // Marks end of audio input; triggers final transcript delivery on Listen.
   bool end = 3;
-  // The session is dropped
+  // Cancels and discards the session.
   bool cancel = 4;
-  // Seconds the final transcript is waited for after the end, 20 when 0
+  // Timeout in seconds waiting for the final transcript after end; defaults to 20 if 0.
   double timeout = 5;
 }
 
@@ -288,9 +285,9 @@ message FeedReply {}
 
 message LeaseRequest {
   string profile = 1;
-  // Name of the lease, such as the terminal that holds it
+  // Lease identifier, such as the holding terminal ID.
   string lease = 2;
-  // Takes the lease, otherwise drops it
+  // Acquires the lease if true, releases it if false.
   bool active = 3;
 }
 
@@ -303,42 +300,41 @@ message ServicesRequest {
 message ServicesReply {
   repeated Service voices = 1;
   repeated Service recognizers = 2;
-  // Voice tts.provider names and recognizer stt.provider names, empty for Automatic
+  // Configured tts.provider and stt.provider values; empty for Automatic.
   string voice = 3;
   string recognizer = 4;
-  // Recognizer Automatic stands for now, empty while none is ready
+  // Currently resolved recognizer for Automatic; empty if none is ready.
   string automatic = 5;
 }
 
-// A voice or recognizer and how it stands
+// Voice or recognizer service metadata and status.
 message Service {
   string name = 1;
   string title = 2;
   string about = 3;
-  // Runs on this machine
+  // True if execution runs locally on this machine.
   bool local = 4;
-  // Can run now
+  // True if the service is ready to run.
   bool ready = 5;
-  // What it says it lacks, in its own words. Empty when it lacks nothing
+  // Unmet requirement summary; empty if ready.
   string missing = 6;
   Setup setup = 7;
-  // Settings of it picked from a list, such as its voice or model
+  // Configurable list-based settings such as voice or model.
   repeated Choice choices = 8;
-  // State in the words every page shows: In use, Ready, Free, Not installed, Needs an API key, Needs a sign-in, Needs and a program, Can't
-  // run here
+  // UI status label (for example, "In use", "Ready", "Free", "Not installed", "Needs an API key", "Needs a sign-in", "Needs a program", or "Can't run here").
   string state = 9;
-  // What keeps it from running, unset while nothing does
+  // Active hindrance blocking execution, if any.
   Hindrance hindrance = 10;
-  // The profile uses it now
+  // True if currently used by the profile.
   bool in_use = 11;
-  // A program of yours, its entry's fields with their values in fields
+  // True for custom user programs; editable config entries are populated in fields.
   bool program = 12;
   repeated icebath.config.v1.Setting fields = 13;
-  // Section of its own settings, empty when it has none
+  // Dedicated configuration section key, if any.
   string section = 14;
 }
 
-// Voices or recognizers
+// Speech service category.
 enum Kind {
   KIND_UNSPECIFIED = 0;
   KIND_VOICE = 1;
@@ -356,10 +352,10 @@ message ChangeProgramRequest {
   string profile = 1;
   Kind kind = 2;
   string name = 3;
-  // Field of its entry and its value as YAML, null putting the field's default back. None when it is renamed
+  // Entry field name and YAML value ("null" restores default); empty when renaming.
   string field = 4;
   string value = 5;
-  // New name, empty to keep it
+  // New program name; empty preserves the existing name.
   string rename = 6;
 }
 
@@ -370,9 +366,9 @@ message RemoveProgramRequest {
 }
 
 message ProgramReply {
-  // Name the program has now
+  // Current program name.
   string name = 1;
-  // The settings chose it, and a removal or a rename moved the choice with it
+  // True if the program was selected and the selection was updated on rename or removal.
   bool chosen = 2;
 }
 
@@ -380,61 +376,61 @@ message MicrophonesRequest {}
 
 message MicrophonesReply {
   repeated Microphone microphones = 1;
-  // Why none could be listed, empty when they were
+  // Error message if device enumeration failed, if any.
   string error = 2;
 }
 
-// An input device
+// Audio input device.
 message Microphone {
   string name = 1;
-  // Sound system it is reached through, such as ALSA
+  // Audio backend, such as ALSA.
   string host = 2;
-  // The device the system records with by default
+  // True if this is the system default input device.
   bool default = 3;
-  // What wake_word.input_device holds to name it: its name, with its sound system where another device has the same name
+  // Identifier stored in wake_word.input_device (disambiguated with host name on duplicates).
   string value = 4;
 }
 
-// One setting of a service picked from a list, which Values reads when it is opened
+// Service setting populated by Values when opened.
 message Choice {
   string setting = 1;
   reserved 2;
   reserved "values";
-  // Value it holds now
+  // Current setting value.
   string value = 3;
-  // Title and description of the setting
+  // Display title and description of the setting.
   string title = 4;
   string about = 5;
 }
 
-// What a user sets up to use a service
+// Setup requirements and installation state for a service.
 message Setup {
-  // Variables of the profile's environment that hold its key
+  // Environment variable names accepting an API key.
   repeated string keys = 1;
-  // Provider kind whose sign in serves it
+  // Provider type supplying sign-in credentials for authentication.
   string sign_in = 2;
-  // Python set it runs in
+  // Required Python package set name.
   string extra = 3;
-  // Programs of this machine it needs besides
+  // Required system programs.
   repeated string programs = 4;
-  // Where to get a key
+  // Documentation or API key signup URL.
   string link = 5;
   reserved 6;
-  // Variables of its key that are set
+  // Key environment variables currently configured.
   repeated string set = 7;
-  // The Python set is installed
+  // True if the required Python package set is installed.
   bool installed = 8;
-  // Why the Python set can't run on this machine, empty when it can
+  // Reason the Python package set cannot run on this machine, if unsupported.
   string unsupported = 9;
-  // Programs it needs that this machine lacks
+  // Required system programs missing from this machine.
   repeated Program absent = 10;
-  // What it costs and whether it is the one to start with, such as ★ recommended · free
+  // Cost and recommendation badge (for example, "★ recommended · free").
   string badge = 11;
-  // Provider of the profile of the kind whose sign-in serves it, empty while the profile has none
+  // Profile provider ID matching sign_in, if configured.
   string sign_in_provider = 12;
 }
 
-// A program of the machine and the command that installs it
+// System program requirement and installation command.
 message Program {
   string name = 1;
   string install = 2;
@@ -449,14 +445,14 @@ message ValuesRequest {
 
 message ValuesReply {
   repeated Value values = 1;
-  // Why the values could not be read, empty when they were
+  // Error message if loading values failed, if any.
   string error = 2;
 }
 
-// One value a setting may be picked as
+// Selectable option for a service setting.
 message Value {
   string value = 1;
-  // Name a user knows it by and what it is, empty for a value that says it all
+  // Display title and description; empty if the raw value is self-explanatory.
   string title = 2;
   string about = 3;
 }

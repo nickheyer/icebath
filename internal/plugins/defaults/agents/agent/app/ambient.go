@@ -12,21 +12,18 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wheel"
 )
 
-// flanking is the last drawing of the boxes that plugins show beside the transcript. It has their rows, the gutter's columns or the band's
-// rows, the content cell where the first row starts, and the screen cell where the content starts. The first row is above the window's
-// first row while the gutter is scrolled down. A stack taller than the transcript scrolls beside the gutter's own scrollbar, and the scroll
-// position stays across drawings.
+// flanking tracks the layout and scroll state of plugin boxes rendered beside the transcript.
 type flanking struct {
 	rows         []string
 	gutter, band int
 	at, origin   [2]int
 	scroll       toolsapp.Scroller
 	wheel        *wheel.Wheel
-	// top and bottom are the window rows that show the stack, from the first up to one past the last
+	// top and bottom are the window row bounds [top, bottom) for the rendered stack.
 	top, bottom int
 }
 
-// around returns the rows that plugin boxes take above and under the transcript. Only the visible window shows them.
+// around returns plugin dock rows above and below the transcript for the focused window.
 func (c *chat) around(w int) (top, bottom []string) {
 	if c.desk.front != c || c.desk.around.Empty() {
 		return nil, nil
@@ -35,8 +32,7 @@ func (c *chat) around(w int) (top, bottom []string) {
 	return c.desk.around.Band(toolsapp.DockTop, w, t), c.desk.around.Band(toolsapp.DockBottom, w, t)
 }
 
-// cornered returns the transcript's rows with the boxes that plugins show in its corners laid over them, each set off from the transcript
-// by a margin as wide as the current frame inset. Only the visible window shows them.
+// cornered overlays corner plugin boxes onto the transcript rows with the current frame inset.
 func (c *chat) cornered(body []string, w int) []string {
 	if c.desk.front != c || c.desk.around.Empty() {
 		return body
@@ -44,8 +40,7 @@ func (c *chat) cornered(body []string, w int) []string {
 	return c.desk.around.Corners(body, w, c.kit.Env.InsetX(), c.kit.Env.Theme)
 }
 
-// flank reads the boxes that plugins show beside a transcript w columns wide and rows tall, for the focused window only, and keeps their
-// rows and the room they take. A band under the transcript takes space.Gap more rows above its boxes, to part it from the transcript.
+// flank computes and caches beside-transcript plugin layout for the focused window.
 func (c *chat) flank(w, rows int) {
 	c.flanked = flanking{origin: c.flanked.origin, scroll: c.flanked.scroll, wheel: c.flanked.wheel}
 	if c.desk.front != c || c.desk.around.Empty() {
@@ -57,10 +52,7 @@ func (c *chat) flank(w, rows int) {
 	}
 }
 
-// besides returns the transcript region's rows, the transcript wide columns across, with the plugins' boxes laid in the room they took: in
-// the gutter at the transcript's right, toolsapp.FlankPad blank columns at their left and the gutter's scrollbar rail at their right, or in
-// the band under the transcript, ending at the transcript's last text column, short of the scrollbar's rail. The boxes sit at the gutter's
-// foot while they fit, and scroll beside the gutter's scrollbar while they are taller than the transcript.
+// besides lays out cached plugin boxes in the right gutter or bottom band alongside the transcript.
 func (c *chat) besides(body []string, wide, tall int) []string {
 	f := &c.flanked
 	if f.gutter == 0 {
@@ -97,11 +89,10 @@ func (c *chat) besides(body []string, wide, tall int) []string {
 	return body
 }
 
-// aroundRegions lists the regions around the transcript with ambients that take the pointer.
+// aroundRegions lists transcript-adjacent regions that accept pointer input.
 var aroundRegions = []string{toolsapp.DockTop, toolsapp.RegionCorners, toolsapp.DockBottom}
 
-// regionAt returns the window cell where a region around the transcript starts in the last drawing: the band above the transcript at the
-// window's top, the corners over the transcript's rows, and the band under the transcript where the docks start.
+// regionAt returns the window coordinates where a transcript-adjacent region begins.
 func (c *chat) regionAt(region string) (int, int) {
 	switch region {
 	case toolsapp.RegionCorners:
@@ -112,8 +103,7 @@ func (c *chat) regionAt(region string) (int, int) {
 	return 0, 0
 }
 
-// aroundAt returns the region around the transcript with ambient rows that take the pointer on the window cell x, y, and the cell counted
-// in the region. It returns "" when no such rows are there, and always for a window that does not show the plugins' boxes.
+// aroundAt returns the region and local coordinates under (x, y), or "" if outside all regions.
 func (c *chat) aroundAt(x, y int) (string, int, int) {
 	if c.desk.front != c || c.desk.around.Empty() {
 		return "", 0, 0
@@ -127,8 +117,7 @@ func (c *chat) aroundAt(x, y int) (string, int, int) {
 	return "", 0, 0
 }
 
-// aroundMouse delivers a mouse message to the ambient with rows under the pointer. A move or a release goes to the ambient that has a drag.
-// It reports whether an ambient took the message. A press that an ambient grabs keeps the drag with that ambient until the button comes up.
+// aroundMouse dispatches pointer events to the hovered or dragging transcript-adjacent region.
 func (c *chat) aroundMouse(msg tea.MouseMsg) bool {
 	mo := msg.Mouse()
 	switch msg.(type) {
@@ -155,8 +144,7 @@ func (c *chat) aroundMouse(msg tea.MouseMsg) bool {
 	return true
 }
 
-// Origin records the screen cell where the window content starts, before the window is drawn, and gives the plugin boxes beside the
-// transcript their screen position.
+// Origin records the window origin and updates the screen coordinates of beside-transcript plugin boxes.
 func (c *chat) Origin(x, y int) {
 	c.flanked.origin = [2]int{x, y}
 	if c.desk.front != c || c.desk.around.Empty() {

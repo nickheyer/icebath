@@ -1,5 +1,4 @@
-// The builds of llama.cpp's server the local models run on, one package for each backend: CPU, CUDA, Vulkan, Metal, ROCm, SYCL, OpenVINO,
-// Adreno and Snapdragon, each with the runtime libraries it loads beside it, from the releases of ggml-org/llama.cpp
+// Package packages declares llama.cpp server backend packages and stages release archives.
 package packages
 
 import (
@@ -29,31 +28,30 @@ import (
 //go:embed lock.json
 var lock []byte
 
-// Repository llama.cpp publishes its builds in, every build a release tagged b and its number
+// GitHub repository publishing llama.cpp releases.
 const repository = "ggml-org/llama.cpp"
 
-// Pointer of llama.app's installer to the build it installs, which an update takes before newer builds that may still lack files, and
-// the number of the build it names
+// Official installer pointer used to select the latest verified release build.
 const installerLatest = "https://huggingface.co/buckets/ggml-org/install.sh/resolve/latest"
 
 var buildNumber = regexp.MustCompile(`[0-9]+`)
 
-// The OpenMP library of Ubuntu 22.04 the Ubuntu builds load, by target: a release whose C library every build runs on
+// Ubuntu 22.04 OpenMP runtime packages bundled alongside Linux builds.
 var openMP = map[string]string{
 	"linux-x64":   "https://archive.ubuntu.com/ubuntu/pool/main/g/gcc-12/libgomp1_12-20220319-1ubuntu1_amd64.deb",
 	"linux-arm64": "https://ports.ubuntu.com/ubuntu-ports/pool/main/g/gcc-12/libgomp1_12-20220319-1ubuntu1_arm64.deb",
 }
 
-// Folders the archives beside the build unpack into, so no file of theirs meets one of the build's before Stage takes what it needs
+// Staging subdirectories for unpacking companion runtime archives.
 const (
 	runtimeDir = ".runtime"
 	openMPDir  = ".openmp"
 )
 
-// Feature the backends are listed under
+// Feature groups llama.cpp packages in the package manager.
 const Feature = "llama.cpp"
 
-// Declares every backend to the package manager, each pinned as the lock pins it
+// Register declares all llama.cpp backend packages with their lockfile pins.
 func Register(registry *packages.Registry) {
 	pins := packages.Pins(lock)
 	var tools []packages.Package
@@ -63,7 +61,7 @@ func Register(registry *packages.Registry) {
 	registry.Register(packages.Declared{Tools: tools})
 }
 
-// File name of llama.cpp's server on the target
+// ServerName returns the llama-server executable name for target.
 func ServerName(target string) string {
 	if strings.HasPrefix(target, "win32") {
 		return "llama-server.exe"
@@ -71,23 +69,22 @@ func ServerName(target string) string {
 	return "llama-server"
 }
 
-// The backend as a package: optional, off PATH, its server at the root of its entry once Stage laid it out
+// declare constructs the package manager definition for backend b.
 func declare(b Backend, pin packages.Pin) packages.Package {
 	gaps := map[string]string{}
 	for _, target := range packages.Targets {
 		if _, ok := b.Builds[target]; !ok {
-			gaps[target] = fmt.Sprintf("llama.cpp does not publish the %s build for %s", b.Title, Words(target))
+			gaps[target] = fmt.Sprintf("No %s build of llama.cpp is published for %s", b.Title, Words(target))
 		}
 	}
-	// Termux on the processors ggml-org builds nothing for: Termux's own llama.cpp serves on x86_64, the one of them its repository builds
-	// it for besides aarch64
+	// Termux provides its own llama-cpp package on x86_64.
 	for _, target := range packages.AndroidTargets {
 		if _, ok := b.Builds[target]; ok || gaps[target] != "" {
 			continue
 		}
-		gaps[target] = fmt.Sprintf("llama.cpp does not publish the %s build for %s", b.Title, Words(target))
+		gaps[target] = fmt.Sprintf("No %s build of llama.cpp is published for %s", b.Title, Words(target))
 		if target == "linux-x64-bionic" {
-			gaps[target] += ", and Termux's own llama.cpp installs in Termux with " + termux.Install("llama-cpp")
+			gaps[target] += ", or install Termux's llama-cpp with " + termux.Install("llama-cpp")
 		}
 	}
 	return packages.Package{
@@ -110,13 +107,11 @@ func declare(b Backend, pin packages.Pin) packages.Package {
 	}
 }
 
-// files returns the download addresses for a backend version on the target, in unpack order: the build, its toolkit runtime when the
-// build uses a toolkit, and the OpenMP library for an Ubuntu build. A version is the build number, followed by a plus and the toolkit
-// version when that differs from the backend's declared toolkit version.
+// files returns release download URLs for backend version and target in unpack order.
 func files(b Backend, version, target string) ([]string, error) {
 	build, ok := b.Builds[target]
 	if !ok {
-		return nil, fmt.Errorf("llama.cpp does not publish the %s build for %s.", b.Title, Words(target))
+		return nil, fmt.Errorf("No %s build of llama.cpp is published for %s.", b.Title, Words(target))
 	}
 	number, toolkit, _ := strings.Cut(version, "+")
 	if toolkit == "" {
@@ -142,8 +137,7 @@ func files(b Backend, version, target string) ([]string, error) {
 	return urls, nil
 }
 
-// Newest first versions of the backend llama.cpp publishes whole for the target, the build and its toolkit's runtime both there: the one
-// llama.app's installer points at when it is among them, otherwise every one GitHub lists
+// latest returns available release versions for b and target, preferring the installer-pinned build.
 func latest(cfg *config.Config, b Backend, target string) ([]string, error) {
 	build, ok := b.Builds[target]
 	if !ok {
@@ -191,7 +185,7 @@ func latest(cfg *config.Config, b Backend, target string) ([]string, error) {
 	return versions, nil
 }
 
-// Whether the release carries every file of the addresses that are its own
+// carries reports whether release contains all assets expected for urls.
 func carries(release packages.Release, urls []string) bool {
 	prefix := "https://github.com/" + repository + "/releases/download/" + release.Tag + "/"
 	for _, u := range urls {
@@ -202,7 +196,7 @@ func carries(release packages.Release, urls []string) bool {
 	return true
 }
 
-// Digest GitHub publishes for a file of a release of llama.cpp, so pinning it downloads nothing. Empty for any other file, which is hashed
+// digest fetches the GitHub asset SHA-256 digest for release files, or empty for non-GitHub URLs.
 func digest(cfg *config.Config, version, url string) (string, error) {
 	number, _, _ := strings.Cut(version, "+")
 	tag := "b" + number
@@ -217,7 +211,7 @@ func digest(cfg *config.Config, version, url string) (string, error) {
 	return digests[name], nil
 }
 
-// Unpacks one archive: the build into the staged tree, the runtime of its toolkit and the OpenMP package each into a folder of its own
+// unpack extracts build, CUDA runtime, and OpenMP archives into separate staging directories.
 func unpack(b *packages.Build, archive string) error {
 	name := filepath.Base(archive)
 	switch {
@@ -229,8 +223,7 @@ func unpack(b *packages.Build, archive string) error {
 	return packages.Extract(archive, b.Dir)
 }
 
-// Lays the entry out with the server at its root: the folder that holds it hoisted, the runtime libraries of its toolkit and OpenMP put
-// beside it, the folders they came in removed
+// stage moves the server binary to the package root and merges companion runtime libraries.
 func stage(b Backend, build *packages.Build) error {
 	server := ServerName(build.Target)
 	found := ""
@@ -250,7 +243,7 @@ func stage(b Backend, build *packages.Build) error {
 		return err
 	}
 	if found == "" {
-		return packages.Failure(b.Package, "The archive of llama.cpp holds no "+server+".", "Pin another version on its page in /programs.")
+		return packages.Failure(b.Package, "llama.cpp archive does not contain "+server+".", "Pin another version on its page in /programs.")
 	}
 	if err := hoist(filepath.Dir(found), build.Dir); err != nil {
 		return err
@@ -280,7 +273,7 @@ func stage(b Backend, build *packages.Build) error {
 	return nil
 }
 
-// Moves what the folder holds into root, which holds it, the folders left empty on the way removed. Nothing for the root itself
+// hoist moves contents of dir into root and removes empty parent directories.
 func hoist(dir, root string) error {
 	if filepath.Clean(dir) == filepath.Clean(root) {
 		return nil
@@ -292,7 +285,7 @@ func hoist(dir, root string) error {
 	for _, item := range items {
 		target := filepath.Join(root, item.Name())
 		if fsx.Lexists(target) {
-			return fmt.Errorf("The archive of llama.cpp has %s both beside its server and above it.", item.Name())
+			return fmt.Errorf("llama.cpp archive has duplicate %s in server and root directories.", item.Name())
 		}
 		if err := fsx.Retry(func() error { return os.Rename(filepath.Join(dir, item.Name()), target) }); err != nil {
 			return err
@@ -306,7 +299,7 @@ func hoist(dir, root string) error {
 	return nil
 }
 
-// The folder an archive's lone top folder is, otherwise the folder itself
+// lone unwraps a single top-level directory inside dir if present.
 func lone(dir string) string {
 	items, err := os.ReadDir(dir)
 	if err == nil && len(items) == 1 && items[0].IsDir() {
@@ -315,7 +308,7 @@ func lone(dir string) string {
 	return dir
 }
 
-// Moves the files of src into root at the same places below it, a file root already holds kept as the build has it
+// spread moves files from src into root without overwriting existing files.
 func spread(src, root string) error {
 	return filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
@@ -336,8 +329,7 @@ func spread(src, root string) error {
 	})
 }
 
-// Variables the server of an entry runs with: the variables given, with the entry first where the system's loader looks for libraries, so
-// it loads those it came with rather than others of the computer
+// Environment prepends entry to the platform dynamic library search path.
 func Environment(entry string, base map[string]string) map[string]string {
 	env := maps.Clone(base)
 	if env == nil {
@@ -356,7 +348,7 @@ func Environment(entry string, base map[string]string) map[string]string {
 	return env
 }
 
-// Why the entry's server does not run on this computer, from a run of its --version in its own folder. Empty when it answers
+// smoke runs llama-server --version in entry and returns an error description on failure.
 func smoke(entry, target string) string {
 	server := filepath.Join(entry, ServerName(target))
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
@@ -371,21 +363,21 @@ func smoke(entry, target string) string {
 	said := strings.TrimSpace(strings.ToValidUTF8(out.String(), "�"))
 	switch {
 	case ctx.Err() != nil:
-		return "`llama-server --version` did not finish within 60 seconds"
+		return "`llama-server --version` timed out after 60 seconds"
 	case err == nil:
 		return ""
 	}
-	reason := "`llama-server --version` could not run: " + err.Error()
+	reason := "Failed to run `llama-server --version`: " + err.Error()
 	if exit, ok := errors.AsType[*exec.ExitError](err); ok {
-		reason = fmt.Sprintf("`llama-server --version` ended with exit code %d", exit.ExitCode())
+		reason = fmt.Sprintf("`llama-server --version` exited with code %d", exit.ExitCode())
 	}
 	if said != "" {
-		reason += " and said: " + said
+		reason += ": " + said
 	}
 	return reason
 }
 
-// What a user does about a backend that did not pass its check, from what it said
+// remedy returns troubleshooting advice based on a verification failure message.
 func remedy(b Backend, reason string) string {
 	lower := strings.ToLower(reason)
 	switch {
@@ -400,9 +392,9 @@ func remedy(b Backend, reason string) string {
 	case strings.Contains(lower, "opencl"):
 		return missing("opencl")
 	case strings.Contains(lower, "glibc_") || strings.Contains(lower, "glibcxx_"):
-		return "This system's C library is older than the one llama.cpp's builds need. Use a newer system to run local models."
+		return "System C library is older than required by llama.cpp builds. Upgrade the OS to run local models."
 	case strings.Contains(lower, "libgomp"):
-		return "The OpenMP library that came with it is missing. Choose Check on its page in /programs, which installs it again."
+		return "Bundled OpenMP library is missing. Run Check on this package in /programs to reinstall it."
 	}
-	return "Choose Check on its page in /programs, which installs it again, or pick another backend in /llamacpp."
+	return "Run Check on this package in /programs to reinstall it, or select another backend in /llamacpp."
 }

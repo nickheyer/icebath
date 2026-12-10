@@ -33,7 +33,7 @@ const (
 )
 
 func TestBuzzKeys(t *testing.T) {
-	// The signatures the standard itself works out
+	// BIP-340 Schnorr test vectors.
 	for _, vector := range [][5]string{
 		{"0000000000000000000000000000000000000000000000000000000000000003", "F9308A019258C31049344F85F89D5229B531C845836F99B08601F113BCE036F9",
 			"0000000000000000000000000000000000000000000000000000000000000000", "0000000000000000000000000000000000000000000000000000000000000000",
@@ -44,54 +44,54 @@ func TestBuzzKeys(t *testing.T) {
 	} {
 		public, err := publicKey(vector[0])
 		if err != nil || !strings.EqualFold(public, vector[1]) {
-			t.Errorf("the public key for %s is %s, %v", vector[0], public, err)
+			t.Errorf("publicKey(%s) = %s, err %v", vector[0], public, err)
 		}
 		aux, _ := hex.DecodeString(vector[2])
 		message, _ := hex.DecodeString(vector[3])
 		signature, err := sign(message, vector[0], aux)
 		if err != nil || !strings.EqualFold(hex.EncodeToString(signature), vector[4]) {
-			t.Errorf("the signature of %s is %x, %v", vector[0], signature, err)
+			t.Errorf("sign(%s) = %x, err %v", vector[0], signature, err)
 		}
 	}
-	// A key written as an nsec is the key it holds, in either case and never in both
+	// Verify nsec/hex key decoding (case-consistent bech32 only).
 	want := "67dea2ed018072d675f5415ecfaed7d2597555e202d85b3d65ea4e58d2d92ffa"
 	for _, written := range []string{"nsec1vl029mgpspedva04g90vltkh6fvh240zqtv9k0t9af8935ke9laqsnlfe5", "  NSEC1VL029MGPSPEDVA04G90VLTKH6FVH240ZQTV9K0T9AF8935KE9LAQSNLFE5 ",
 		want, "67de a2ed018072d675f5415ecfaed7d2597555e202d85b3d65ea4e58d2d92ffa"} {
 		key, err := secret(written)
 		if err != nil || hex.EncodeToString(wide(key)) != want {
-			t.Errorf("the key %q reads as %v, %v", written, key, err)
+			t.Errorf("secret(%q) = %v, err %v", written, key, err)
 		}
 	}
 	for _, wrong := range []string{"nsec1VL029mgpspedva04g90vltkh6fvh240zqtv9k0t9af8935ke9laqsnlfe5", "nsec1vl029mgpspedva04g90vltkh6fvh240zqtv9k0t9af8935ke9laqsnlfe6",
 		"npub1vl029mgpspedva04g90vltkh6fvh240zqtv9k0t9af8935ke9laqsnlfe5", "abcd", strings.Repeat("0", 64)} {
 		if _, err := secret(wrong); err == nil {
-			t.Errorf("%q was taken for a private key", wrong)
+			t.Errorf("expected invalid key %q to fail", wrong)
 		}
 	}
 	if written := npub(botPub); person(written) != botPub || person(strings.ToUpper(botPub)) != botPub || person("nobody") != "" {
-		t.Errorf("the public key is written %q and read back as %q", written, person(written))
+		t.Errorf("npub/person round-trip = %q -> %q", written, person(written))
 	}
-	// The answer to a relay's challenge names the relay and the challenge, and its id is the hash of what it says
+	// Verify NIP-42 AUTH challenge event construction.
 	event, err := answerChallenge(botKey, "CHALLENGE", "wss://relay.example.com", `["auth","owner","x","y"]`, time.Unix(1700000000, 0), make([]byte, 32))
 	if err != nil {
 		t.Fatal(err)
 	}
 	id := sha256.Sum256([]byte(`[0,"` + botPub + `",1700000000,22242,[["relay","wss://relay.example.com"],["challenge","CHALLENGE"],["auth","owner","x","y"]],""]`))
 	if event.ID != hex.EncodeToString(id[:]) || event.Pubkey != botPub || event.Kind != 22242 || len(event.Sig) != 128 {
-		t.Errorf("the answer to the challenge reads %+v", event)
+		t.Errorf("challenge event = %+v", event)
 	}
 	if _, err := answerChallenge(botKey, "C", "wss://r", `["auth","only three"]`, time.Now(), nil); err == nil {
-		t.Error("an owner's leave of the wrong shape was taken")
+		t.Error("expected malformed auth tag to fail")
 	}
 }
 
-// A buzz program of the test's own: it answers each command the way the program does, and keeps what it was run with
+// fake simulates the buzz CLI and records executed commands and stdin inputs.
 type fake struct {
 	mu     sync.Mutex
 	ran    []string
 	inputs []string
 	queued map[string][]map[string]any
-	// Names after an at sign the program refuses once, as the community knows nobody of that name
+	// Mention name that triggers a single "not a current channel member" CLI error.
 	unknown string
 }
 
@@ -166,7 +166,7 @@ func event(id, from, content string, at int64, tags ...[]any) map[string]any {
 	return map[string]any{"id": id, "pubkey": from, "kind": chatKind, "content": content, "created_at": at, "tags": rows}
 }
 
-// An account connected through the fake program, with what the test hears of it
+// connected connects a Buzz test account backed by the fake CLI.
 func connected(t *testing.T, program *fake, values map[string]any) (*account, *gatewaytest.Heard) {
 	t.Helper()
 	before, ran := locate, invoke
@@ -186,22 +186,21 @@ func connected(t *testing.T, program *fake, values map[string]any) (*account, *g
 func TestBuzz(t *testing.T) {
 	files := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "attached bytes") }))
 	defer files.Close()
-	program := &fake{queued: map[string][]map[string]any{"c1": {event("old1", botPub, "what the account said before", 100)}}}
+	program := &fake{queued: map[string][]map[string]any{"c1": {event("old1", botPub, "earlier message from the account", 100)}}}
 	a, heard := connected(t, program, map[string]any{buzzconfig.RelayURL: "https://relay.example.com", buzzconfig.PrivateKey: botKey,
 		buzzconfig.Transport: buzzconfig.TransportPoll, buzzconfig.PollInterval: time.Second, buzzconfig.AttachmentHosts: []string{files.URL},
 		buzzconfig.ReactionOnly: []string{npub(bob)}})
 	if who := a.Identity(); who.ID != botPub || who.Name != "Ice" || who.Aliases[0] != npub(botPub) {
-		t.Errorf("the account says it is %+v", who)
+		t.Errorf("Identity() = %+v", who)
 	}
 	chats, _ := a.Chats(context.Background())
 	if len(chats) != 2 || chats[0].ID != "c1" || chats[0].Kind != gateway.Group || chats[0].Title != "general" || chats[1].ID != "d1" || chats[1].Kind != gateway.Direct {
-		t.Errorf("the account hears in %+v", chats)
+		t.Errorf("Chats() = %+v", chats)
 	}
-	// What was written before the account connected counts as heard. A message that answers the account's own and carries files is
-	// handed on with them, the name that calls the account gone from its words
+	// Pre-existing messages are skipped; replies with attachments and mentions strip leading bot mention.
 	digest := sha256.Sum256([]byte("attached bytes"))
 	relayFile := "https://relay.example.com/media/" + strings.Repeat("c", 64) + ".png"
-	program.queue("c1", event("old1", botPub, "what the account said before", 100),
+	program.queue("c1", event("old1", botPub, "earlier message from the account", 100),
 		event("m1", ada, "@Ice look at ![the chart]("+relayFile+") and this", 200, []any{"e", "old1", "", "reply"}, []any{"p", botPub},
 			[]any{"imeta", "url " + files.URL + "/notes.txt", "x " + hex.EncodeToString(digest[:]), "size 14", "filename ../notes.txt", "m text/plain"},
 			[]any{"imeta", "url http://elsewhere.example.com/x", "x " + hex.EncodeToString(digest[:]), "size 14"}),
@@ -210,16 +209,15 @@ func TestBuzz(t *testing.T) {
 	got := heard.Next(t)
 	if got.ID != "m1" || got.Chat.ID != "c1" || got.Chat.Kind != gateway.Group || got.Chat.Thread != "old1" || got.From.ID != ada || got.From.Name != "Ada" ||
 		!got.Mentioned || got.Text != "look at the chart and this\n[1 Buzz attachment(s) rejected as malformed or over limits.]" || got.Time.Unix() != 200 {
-		t.Errorf("the message came as %+v, text %q", got, got.Text)
+		t.Errorf("inbound message = %+v, text %q", got, got.Text)
 	}
-	if got.Reply == nil || got.Reply.ID != "old1" || !got.Reply.Own || got.Reply.Text != "what the account said before" {
-		t.Errorf("what the message answers came as %+v", got.Reply)
+	if got.Reply == nil || got.Reply.ID != "old1" || !got.Reply.Own || got.Reply.Text != "earlier message from the account" {
+		t.Errorf("reply quote = %+v", got.Reply)
 	}
 	if len(got.Files) != 2 || got.Files[0].Name != "notes.txt" || got.Files[0].Size != 14 || got.Files[1].Kind != gateway.Image {
-		t.Fatalf("the message's files came as %+v", got.Files)
+		t.Fatalf("files = %+v", got.Files)
 	}
-	// The link's own client does not trust the test's server, so the file of another host is read through the account alone when it
-	// is the relay's. The relay's file is fetched by the program and checked against what the message said
+	// Relay media is fetched via CLI and verified against the expected SHA-256 digest.
 	a.mu.Lock()
 	relayDigest := sha256.Sum256([]byte("relay bytes"))
 	a.digests[relayFile] = hex.EncodeToString(relayDigest[:])
@@ -229,31 +227,31 @@ func TestBuzz(t *testing.T) {
 		t.Fatal(err)
 	}
 	if data, _ := io.ReadAll(body); string(data) != "relay bytes" {
-		t.Errorf("the relay's file came as %q", data)
+		t.Errorf("relay file content = %q", data)
 	}
 	body.Close()
 	a.mu.Lock()
 	a.digests[relayFile] = strings.Repeat("0", 64)
 	a.mu.Unlock()
 	if _, err := a.Fetch(context.Background(), got.Files[1]); err == nil {
-		t.Error("a file that is not the one the message named was taken")
+		t.Error("expected digest mismatch to fail")
 	}
-	// A message that names nobody is still handed on, for the host to keep. Someone who gets a mark and no answer gets the mark
+	// Unmentioned messages are still delivered for context; reaction-only users receive an emoji reaction instead of a reply.
 	if unaddressed := heard.Next(t); unaddressed.ID != "m2" || unaddressed.Mentioned {
-		t.Errorf("the message that names nobody came as %+v", unaddressed)
+		t.Errorf("unmentioned message = %+v", unaddressed)
 	}
 	for deadline := time.Now().Add(5 * time.Second); len(program.lines("reactions add --event m3")) == 0; time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(deadline) {
-			t.Fatal("someone who gets a mark and no answer got none")
+			t.Fatal("timed out waiting for reaction-only acknowledgment")
 		}
 	}
-	// A chat the relay lists like a channel is the chat with one person it is once a message there is written to the account
+	// DM channels start out labeled like channels and latch to Direct after receiving a DM event.
 	program.queue("d1", event("dm1", ada, "just between us", 300, []any{"p", botPub}))
 	if direct := heard.Next(t); direct.ID != "dm1" || direct.Chat.Kind != gateway.Direct || direct.Chat.Title != "Ada" || !direct.Mentioned || direct.Chat.Thread != "" {
-		t.Errorf("the direct message came as %+v", direct)
+		t.Errorf("direct message = %+v", direct)
 	}
 
-	// An answer goes into the thread of the message answered and calls the people it names, by one name each
+	// Replies thread under the thread root and resolve valid @mentions once each.
 	ctx := context.Background()
 	sent, err := a.Send(ctx, got.Chat, gateway.Outgoing{Text: "thanks @Ada and @bob stone, not @Adam", Reply: "m1"})
 	if err != nil || sent.ID() == "" {
@@ -261,9 +259,9 @@ func TestBuzz(t *testing.T) {
 	}
 	sends := program.lines("messages send ")
 	if len(sends) != 1 || sends[0] != "messages send --channel c1 --content - --reply-to old1 --mention "+bob+" --mention "+ada {
-		t.Errorf("the answer went as %q", sends)
+		t.Errorf("send commands = %q", sends)
 	}
-	// A name the community knows nobody of goes as plain words
+	// Unknown @mentions are escaped with a zero-width space so they are sent as plain text.
 	program.mu.Lock()
 	program.unknown = "channel"
 	program.mu.Unlock()
@@ -275,7 +273,7 @@ func TestBuzz(t *testing.T) {
 	program.unknown = ""
 	program.mu.Unlock()
 	if last != "hello @"+unbound+"channel" {
-		t.Errorf("a name nobody has went as %q", last)
+		t.Errorf("escaped mention input = %q", last)
 	}
 	note := filepath.Join(t.TempDir(), "note.txt")
 	os.WriteFile(note, []byte("seeds"), 0o600)
@@ -283,7 +281,7 @@ func TestBuzz(t *testing.T) {
 		t.Fatal(err)
 	}
 	if sends = program.lines("messages send --channel d1"); len(sends) != 1 || sends[0] != "messages send --channel d1 --file "+note+" --content -" {
-		t.Errorf("the file went as %q", sends)
+		t.Errorf("file send commands = %q", sends)
 	}
 	if err := a.Edit(ctx, got.Chat, "sent1", gateway.Outgoing{Text: "thanks, all"}); err != nil {
 		t.Fatal(err)
@@ -294,33 +292,33 @@ func TestBuzz(t *testing.T) {
 	if err := a.React(ctx, got.Chat, "m1", "👍"); err != nil {
 		t.Fatal(err)
 	}
-	// A program that can't take a mark off says so, so nothing is told a mark is gone that still stands
+	// Propagate CLI failures on reactions remove instead of reporting false success.
 	if err := a.Unreact(ctx, got.Chat, "m1", "👍"); err == nil {
-		t.Error("a mark the program can't take off is said to be off")
+		t.Error("expected Unreact to propagate CLI error")
 	}
 	for _, want := range []string{"messages edit --event sent1 --content=thanks, all", "messages delete --event sent1", "reactions add --event m1 --emoji 👍"} {
 		if len(program.lines(want)) != 1 {
-			t.Errorf("the program was never run with %q", want)
+			t.Errorf("missing CLI invocation %q", want)
 		}
 	}
 	if chat, err := a.Describe(ctx, "c1"); err != nil || chat.Title != "general" {
 		t.Errorf("Describe = %+v, %v", chat, err)
 	}
-	// Where each channel was left off is kept, and the next round asks from there
+	// Verify channel cursors are persisted and used on subsequent poll rounds.
 	a.keep()
 	var kept marks
 	raw, _ := os.ReadFile(a.cursors())
 	if json.Unmarshal(raw, &kept) != nil || kept.Channels["c1"].Last != 202 || !kept.Channels["d1"].Direct || kept.Channels["d1"].Last != 300 {
-		t.Errorf("where the channels were left off is kept as %s", raw)
+		t.Errorf("persisted cursors = %s", raw)
 	}
 	for deadline := time.Now().Add(5 * time.Second); len(program.lines("messages get --channel c1 --limit 50 --since 202")) == 0; time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(deadline) {
-			t.Fatalf("the relay was never asked from where the channel was left off: %q", program.lines("messages get --channel c1"))
+			t.Fatalf("timed out waiting for cursor-based poll: %q", program.lines("messages get --channel c1"))
 		}
 	}
 	select {
 	case stray := <-heard.Messages:
-		t.Errorf("a message nobody wrote came: %+v", stray)
+		t.Errorf("unexpected duplicate message: %+v", stray)
 	default:
 	}
 }
@@ -368,37 +366,37 @@ func TestBuzzSocket(t *testing.T) {
 			if tagged, ok := filter["#h"].([]any); ok {
 				names[tagged[0].(string)] = frame[1].(string)
 			} else if filter["#p"].([]any)[0] != botPub {
-				t.Errorf("the account asked for word of channels as %v", frame)
+				t.Errorf("unexpected subscription request: %v", frame)
 			}
 		case <-time.After(10 * time.Second):
-			t.Fatalf("the account asked the relay for %v", names)
+			t.Fatalf("timed out waiting for subscriptions: %v", names)
 		}
 	}
 	if names["c1"] == "" || names["d1"] == "" {
-		t.Fatalf("the account asked for its channels as %v", names)
+		t.Fatalf("missing channel subscriptions: %v", names)
 	}
 	push <- []any{"EVENT", names["c1"], event("w1", ada, "hello over the socket, "+npub(botPub), 500)}
 	if got := heard.Next(t); got.ID != "w1" || !got.Mentioned || got.Chat.ID != "c1" {
-		t.Errorf("the message came as %+v", got)
+		t.Errorf("socket message = %+v", got)
 	}
-	// A channel the relay will not tell of is heard in no more, and nothing asked by asking the program reaches the host
+	// Closed subscriptions stop tracking that channel, and polling stays disabled while WebSocket is active.
 	push <- []any{"CLOSED", names["d1"], "restricted: not a channel member"}
 	push <- []any{"EVENT", names["c1"], event("w2", ada, "still here", 501)}
 	if got := heard.Next(t); got.ID != "w2" {
-		t.Errorf("the message after a closed channel came as %+v", got)
+		t.Errorf("post-closed message = %+v", got)
 	}
 	if polled := program.lines("messages get --channel c1 --limit 50 --since"); len(polled) != 0 {
-		t.Errorf("the relay was asked by the program while the connection stood: %q", polled)
+		t.Errorf("unexpected polling while WebSocket connected: %q", polled)
 	}
 	close(push)
 }
 
-// The buzz program is run with the relay and the key of the account although no command of the profile gets a variable of Buzz's own,
-// and with the owner's approval only where the account has one
+// TestBuzzProgramGetsWhatCommandsGoWithout verifies that Buzz CLI env vars are injected for the buzz CLI
+// while stripped from normal profile commands.
 func TestBuzzProgramGetsWhatCommandsGoWithout(t *testing.T) {
 	t.Setenv("BUZZ_RELAY_URL", "wss://relay.example")
 	t.Setenv("BUZZ_PRIVATE_KEY", botKey)
-	t.Setenv("BUZZ_AUTH_TAG", "an approval of the environment")
+	t.Setenv("BUZZ_AUTH_TAG", "environment auth tag")
 	var commands *terminal.Terminal
 	cfg := gatewaytest.Config(t, func(cfg *config.Config) {
 		buzzconfig.Register(cfg)
@@ -410,19 +408,19 @@ func TestBuzzProgramGetsWhatCommandsGoWithout(t *testing.T) {
 	bare := commands.ChildEnv(cfg, nil)
 	for _, name := range []string{"BUZZ_RELAY_URL", "BUZZ_PRIVATE_KEY", "BUZZ_AUTH_TAG"} {
 		if value, ok := bare[name]; ok {
-			t.Errorf("a command of the profile has %s=%q", name, value)
+			t.Errorf("profile command environment leaked %s=%q", name, value)
 		}
 	}
 	a := &account{link: link, terminal: commands, relay: "wss://relay.example", key: botKey}
 	env := a.environ()
 	if env["BUZZ_RELAY_URL"] != "wss://relay.example" || env["BUZZ_PRIVATE_KEY"] != botKey {
-		t.Errorf("the buzz program has the relay %q and the key %q", env["BUZZ_RELAY_URL"], env["BUZZ_PRIVATE_KEY"])
+		t.Errorf("buzz CLI env = relay %q, key %q", env["BUZZ_RELAY_URL"], env["BUZZ_PRIVATE_KEY"])
 	}
 	if value, ok := env["BUZZ_AUTH_TAG"]; ok {
-		t.Errorf("the buzz program of an account without an approval has BUZZ_AUTH_TAG=%q", value)
+		t.Errorf("unexpected BUZZ_AUTH_TAG=%q when approval is unset", value)
 	}
 	a.approval = `["auth","owner","conditions","signature"]`
 	if got := a.environ()["BUZZ_AUTH_TAG"]; got != a.approval {
-		t.Errorf("the buzz program has the approval %q, want %q", got, a.approval)
+		t.Errorf("BUZZ_AUTH_TAG = %q, want %q", got, a.approval)
 	}
 }

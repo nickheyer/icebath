@@ -16,17 +16,17 @@ import (
 )
 
 const (
-	// Floor of the trigger while speech plays, above the speaker's own sound in the room
+	// Minimum RMS trigger during audio playback to exceed speaker bleed
 	playbackTrigger = 1500.0
 	triggerCeiling  = 4000.0
-	// Length of one listening block
+	// Duration of each audio analysis block in milliseconds
 	blockMS = 30
 )
 
-// Blocks of 30 ms in a span of milliseconds
+// blocks converts milliseconds to a count of 30 ms blocks.
 func blocks(ms int) int { return ms / blockMS }
 
-// Bounded queue dropping its oldest entry when full
+// ring is a fixed-capacity buffer that drops the oldest item when full.
 type ring[T any] struct {
 	items []T
 	limit int
@@ -39,7 +39,7 @@ func (r *ring[T]) add(v T) {
 	}
 }
 
-// Percentile of values with linear interpolation between ranks
+// percentile returns the p-th percentile of values using linear interpolation.
 func percentile(values []float64, p float64) float64 {
 	sorted := slices.Clone(values)
 	slices.Sort(sorted)
@@ -51,7 +51,7 @@ func percentile(values []float64, p float64) float64 {
 	return sorted[lo] + (sorted[lo+1]-sorted[lo])*(rank-float64(lo))
 }
 
-// Barge in detector: the room's quiet floor locked at calibration, a grace window as playback starts and a sliding trip window
+// barge detects user speech interrupting audio playback using a calibrated noise floor and sliding window.
 type barge struct {
 	mode        *Mode
 	mult        float64
@@ -74,7 +74,7 @@ func newBarge(m *Mode, mult float64, calibration, trip, grace int) *barge {
 		ambient: &ring[float64]{limit: 100}, recent: &ring[bool]{limit: trip}, floor: silenceRMS, since: 10_000}
 }
 
-// Step of hearing a person talk over a reply, kept in the log, at the level the log keeps while Debug is on
+// log writes a barge-in trace message at info level when voice debug is enabled, or debug level otherwise.
 func (b *barge) log(text string) {
 	if b.mode.mode().GetDebug() {
 		log.Info().Msg("Voice interrupt: " + text)
@@ -83,7 +83,7 @@ func (b *barge) log(text string) {
 	log.Debug().Msg(text)
 }
 
-// The 90th percentile of the quiet blocks and the floor it gives, never under the silence level
+// measure returns the 90th percentile of ambient blocks and the effective noise floor.
 func (b *barge) measure() (float64, float64) {
 	pct := float64(silenceRMS)
 	if len(b.ambient.items) > 0 {
@@ -92,7 +92,7 @@ func (b *barge) measure() (float64, float64) {
 	return pct, max(pct, float64(silenceRMS))
 }
 
-// Collects quiet blocks until the floor locks, early once playback starts
+// calibrate collects ambient blocks until the noise floor locks or playback begins.
 func (b *barge) calibrate(level float64, playing bool) bool {
 	if !playing {
 		b.ambient.add(level)
@@ -107,7 +107,7 @@ func (b *barge) calibrate(level float64, playing bool) bool {
 	return b.locked
 }
 
-// Opens the grace window as a fresh playback starts
+// track starts the post-playback grace window when new audio playback begins.
 func (b *barge) track(playing bool) {
 	if playing && !b.wasPlaying {
 		if !b.seen || b.since > 33 {
@@ -124,7 +124,7 @@ func (b *barge) track(playing bool) {
 	}
 }
 
-// Feeds one block's level: the phase that tripped, playback or generation, otherwise empty
+// feed processes one audio block and returns the interrupted phase ("playback" or "generation"), or an empty string.
 func (b *barge) feed(level float64, playing bool) string {
 	b.index++
 	if !b.locked && !b.calibrate(level, playing) {
@@ -171,9 +171,7 @@ func (b *barge) feed(level float64, playing bool) string {
 	return phase
 }
 
-// Listens on its own stream while a reply is written or speech is to say or sounds: talking over it cuts the speech and, while the reply is
-// still written, stops the turn. What was said goes in as the next message. One listener at a time, there is one microphone, carried on
-// across the replies that follow
+// listen monitors microphone input during response generation or playback to handle barge-in speech as the next user message.
 func (m *Mode) listen(ctx context.Context) {
 	m.mu.Lock()
 	if m.duplex {
@@ -191,7 +189,7 @@ func (m *Mode) listen(ctx context.Context) {
 			m.duplex = false
 			m.mu.Unlock()
 		}()
-		// Talking over a reply is part of voice input, so the listener gives up the microphone once voice input is off
+		// Stop listening once voice input is turned off or the response finishes
 		live := func() bool {
 			if !m.mode().GetInput() {
 				return false
@@ -226,7 +224,7 @@ func (m *Mode) listen(ctx context.Context) {
 		said := string(m.spoken)
 		m.mu.Unlock()
 		if phase == "playback" && speech.Echo(text, said) {
-			log.Debug().Msg("full-duplex listener: capture during playback repeats the spoken reply, dropped as speaker bleed")
+			log.Debug().Msg("full-duplex listener: dropped capture matching spoken reply (speaker bleed)")
 			return
 		}
 		if m.StopPhrase(text) {
@@ -240,7 +238,7 @@ func (m *Mode) listen(ctx context.Context) {
 	}()
 }
 
-// Listens in 30 ms blocks while live holds. A trip cuts every speech, stops a reply still written, and records until quiet
+// overheard reads 30 ms blocks while live returns true, interrupting playback on speech and recording until silence.
 func (m *Mode) overheard(live func() bool, mult float64, graceMS int) (string, string) {
 	pa, err := audio()
 	if err != nil {
@@ -285,12 +283,12 @@ func (m *Mode) overheard(live func() bool, mult float64, graceMS int) (string, s
 	return "", ""
 }
 
-// Latches the interruption and cuts every speech. While the reply was still written the app stops it
+// tripped marks the session interrupted, cuts active speech, and notifies the interrupt callback.
 func (m *Mode) tripped(phase string) {
 	if phase == "playback" {
 		log.Debug().Msg("TTS CUT: full-duplex listener tripped during playback")
 	} else {
-		log.Debug().Msg("the full-duplex listener tripped during generation, so the running turn is interrupted")
+		log.Debug().Msg("full-duplex listener tripped during generation; interrupting turn")
 	}
 	m.mu.Lock()
 	m.interrupted = true
@@ -301,7 +299,7 @@ func (m *Mode) tripped(phase string) {
 	}
 }
 
-// Reads blocks after the pre roll until the closing silence or the cap, then writes the WAV
+// untilQuiet records audio after the pre-roll until trailing silence or limit, then writes a WAV file.
 func (m *Mode) untilQuiet(stream *portaudio.Stream, block int, preRoll [][]int16, closing, limit int) (string, error) {
 	frames := slices.Clone(preRoll)
 	quiet := 0

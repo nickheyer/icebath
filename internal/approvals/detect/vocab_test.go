@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// Each command on the lowered text the rules read, with whether the pattern matches it
+// vocabCase pairs lowercased rule-input text with its expected match result.
 type vocabCase struct {
 	text string
 	want bool
@@ -22,7 +22,7 @@ func checkVocab(t *testing.T, name, pattern string, cases []vocabCase) {
 }
 
 func TestCommandPositionAnchorsProgramRules(t *testing.T) {
-	// The shutdown row of the hardline table, built on the command position
+	// Hardline shutdown pattern anchored at command position.
 	checkVocab(t, "shutdown", cmdPos+`(shutdown|reboot|halt|poweroff)\b(?!-|\.(?!exe\b))`, []vocabCase{
 		{"reboot", true},
 		{"sudo reboot", true},

@@ -27,16 +27,16 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// messageLimit is the most characters icebath puts in one DingTalk message. The host splits a longer reply into several messages.
+// messageLimit is the maximum characters per DingTalk message before splitting.
 const messageLimit = 5000
 
-// Longest a call of the open platform may take
+// callLimit bounds DingTalk HTTP API requests.
 const callLimit = 60 * time.Second
 
-// What the socket is asked to carry: the messages people write to the robot
+// messagesTopic is the DingTalk Stream callback topic for incoming bot messages.
 const messagesTopic = "/v1.0/im/bot/messages/get"
 
-// How often the socket is checked, and how long the choices under a message wait to be tapped
+// Stream heartbeat interval and button choice expiration TTL.
 const (
 	pingEvery  = 30 * time.Second
 	choicesFor = 24 * time.Hour
@@ -65,11 +65,10 @@ func Register(registry *gateway.Registry) {
 	})
 }
 
-// A line that is an item of a numbered list
+// numbered matches numbered list items so blank lines can be inserted for DingTalk Markdown rendering.
 var numbered = regexp.MustCompile(`^\d+\.\s`)
 
-// Markdown the way DingTalk draws it: a numbered list set apart from the line before it by a blank line, without which DingTalk draws
-// no list, and the fence of a block of code at the start of its line
+// drawn normalizes Markdown for DingTalk by separating numbered lists with blank lines and unindenting code fences.
 func drawn(markdown string) string {
 	lines := strings.Split(markdown, "\n")
 	out := make([]string, 0, len(lines))
@@ -88,23 +87,23 @@ func drawn(markdown string) string {
 	return strings.Join(out, "\n")
 }
 
-// A chat the robot heard from, with what it takes to write there
+// conversation stores cached metadata required to reply to a DingTalk chat.
 type conversation struct {
 	Kind  string `json:"kind"`
 	Title string `json:"title,omitempty"`
-	// For a chat with one person, the staff id of that person, which a message for them is addressed to
+	// Staff ID for direct chats.
 	Staff string `json:"staff,omitempty"`
 }
 
-// The choices under a message, which a user answers by tapping one: the tap writes the label of the choice into the chat
+// choices tracks pending quick-reply button labels and their associated callback data.
 type choices struct {
 	message string
-	// What each label sends back
+	// Callback payload mapped by button label.
 	data map[string]string
 	at   time.Time
 }
 
-// A profile's robot in DingTalk
+// robot represents a connected DingTalk Stream bot instance.
 type robot struct {
 	link                        *gateway.Link
 	api, oapi, id, secret, code string
@@ -113,20 +112,20 @@ type robot struct {
 	token                       *wire.Token
 
 	mu sync.Mutex
-	// Chats the robot heard from, kept in the profile's folder so they can be written to after a restart
+	// Persisted chat metadata keyed by conversation ID.
 	chats map[string]conversation
-	// Choices that wait to be tapped, by chat
+	// Pending button choices keyed by chat ID.
 	waiting map[string]choices
-	// Cards of replies, each closed a while after its last change, as DingTalk shows a card as being written until it is
+	// Active streaming AI cards keyed by track ID, finalized after inactivity.
 	cards map[string]*card
 	stop  context.CancelFunc
 	done  chan struct{}
 }
 
-// A robot with a card template, whose replies are shown in cards that can be changed while they are written
+// cardRobot wraps robot to enable streaming replies via DingTalk AI cards.
 type cardRobot struct{ *robot }
 
-// Signs the robot in, which says whether DingTalk takes the app's secret, and opens the socket it hears on
+// connect authenticates the DingTalk robot, opens the initial Stream WebSocket, and starts listening.
 func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error) {
 	cfg := link.Config
 	r := &robot{link: link, api: strings.TrimRight(cfg.GetString(dingconfig.APIURL), "/"),
@@ -138,14 +137,14 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 	r.token = &wire.Token{Fetch: r.signIn}
 	if _, err := r.token.Get(ctx); err != nil {
 		if failed, ok := errors.AsType[*wire.Error](err); ok && failed.Status/100 == 4 {
-			return nil, fmt.Errorf("DingTalk does not take the app's client id and secret: %s. Check them in /settings dingtalk.", said(failed))
+			return nil, fmt.Errorf("DingTalk rejected client ID and secret: %s. Check them in /settings dingtalk.", said(failed))
 		}
-		return nil, fmt.Errorf("DingTalk can't be reached to sign the robot in: %w. Check that this computer reaches the internet.", err)
+		return nil, fmt.Errorf("Cannot reach DingTalk to sign in: %w. Check internet connectivity.", err)
 	}
 	if data, err := os.ReadFile(r.chatsPath()); err == nil {
 		json.Unmarshal(data, &r.chats)
 	}
-	// The first socket is opened here, so an app that may not open one fails the connection with why
+	// Open the initial WebSocket synchronously so permission/config errors fail connect immediately.
 	conn, err := r.dial(ctx)
 	if err != nil {
 		if fatal, ok := errors.AsType[*wire.Fatal](err); ok {
@@ -159,14 +158,14 @@ func connect(ctx context.Context, link *gateway.Link) (gateway.Connection, error
 		defer close(r.done)
 		r.listen(running, conn)
 	}()
-	// A reply is shown in a card while it is written only where the profile has a template to make cards from
+	// Enable streaming card replies only when a card template ID is configured.
 	if r.template != "" {
 		return cardRobot{r}, nil
 	}
 	return r, nil
 }
 
-// What DingTalk said went wrong, in its own words where it gave any
+// said extracts a concise error message from a DingTalk API error body.
 func said(failed *wire.Error) string {
 	var body struct {
 		Message string `json:"message"`
@@ -176,7 +175,7 @@ func said(failed *wire.Error) string {
 	return strs.Line(strs.Filled(body.Message, body.Code, failed.Error()))
 }
 
-// Asks DingTalk for a token of the app
+// signIn fetches an OAuth access token from DingTalk.
 func (r *robot) signIn(ctx context.Context) (string, time.Duration, error) {
 	ctx, cancel := context.WithTimeout(ctx, callLimit)
 	defer cancel()
@@ -189,7 +188,7 @@ func (r *robot) signIn(ctx context.Context) (string, time.Duration, error) {
 	return granted.Token, time.Duration(granted.Seconds) * time.Second, err
 }
 
-// Calls the open platform with the robot's token, once more with a new token when DingTalk no longer takes the one kept
+// call invokes the DingTalk API with bearer auth, refreshing the cached token once on 401.
 func (r *robot) call(ctx context.Context, method, path string, body, out any) error {
 	ctx, cancel := context.WithTimeout(ctx, callLimit)
 	defer cancel()
@@ -207,7 +206,7 @@ func (r *robot) call(ctx context.Context, method, path string, body, out any) er
 	}
 }
 
-// File of the profile the chats the robot heard from are kept in
+// chatsPath returns the path to the persisted chat metadata file.
 func (r *robot) chatsPath() string {
 	return filepath.Join(r.link.Folder(), "conversations.json")
 }
@@ -230,7 +229,7 @@ func (r *robot) Close() error {
 	return nil
 }
 
-// Asks DingTalk where the robot's socket is and opens it. A refusal no later try mends is a *wire.Fatal
+// dial opens a DingTalk Stream WebSocket connection; 4xx errors (except 429) are marked fatal.
 func (r *robot) dial(ctx context.Context) (*websocket.Conn, error) {
 	var opened struct {
 		Endpoint string `json:"endpoint"`
@@ -241,23 +240,23 @@ func (r *robot) dial(ctx context.Context) (*websocket.Conn, error) {
 	err := wire.JSON(asking, r.client, http.MethodPost, r.api+"/v1.0/gateway/connections/open", nil, map[string]any{"clientId": r.id,
 		"clientSecret": r.secret, "ua": "icebath", "subscriptions": []map[string]string{{"type": "CALLBACK", "topic": messagesTopic}}}, &opened)
 	if failed, ok := errors.AsType[*wire.Error](err); ok && failed.Status/100 == 4 && failed.Status != http.StatusTooManyRequests {
-		return nil, &wire.Fatal{Err: fmt.Errorf("DingTalk gave the robot no connection: %s. Turn on Stream mode for the robot in the "+
+		return nil, &wire.Fatal{Err: fmt.Errorf("DingTalk refused stream connection: %s. Enable Stream mode for the robot in the "+
 			"developer console.", said(failed))}
 	}
 	if err != nil {
-		return nil, fmt.Errorf("DingTalk can't be asked for a connection: %w. It is asked again after a wait.", err)
+		return nil, fmt.Errorf("Failed to request DingTalk stream connection: %w; retrying.", err)
 	}
 	if opened.Endpoint == "" {
-		return nil, errors.New("DingTalk did not return an address for the robot's connection.")
+		return nil, errors.New("DingTalk returned an empty stream endpoint.")
 	}
 	conn, err := wire.Dial(ctx, r.link.Env(), opened.Endpoint+"?ticket="+url.QueryEscape(opened.Ticket), nil)
 	if err != nil {
-		return nil, fmt.Errorf("The connection to DingTalk can't be opened: %w. It is opened again after a wait.", err)
+		return nil, fmt.Errorf("Failed to connect to DingTalk stream: %w; retrying.", err)
 	}
 	return conn, nil
 }
 
-// Hears on the socket until the connection ends, opening a new one after a wait each time it falls
+// listen reads Stream frames and reconnects with exponential backoff on disconnect.
 func (r *robot) listen(ctx context.Context, conn *websocket.Conn) {
 	for {
 		began := time.Now()
@@ -267,13 +266,13 @@ func (r *robot) listen(ctx context.Context, conn *websocket.Conn) {
 			return
 		}
 		for tries := 1; ; tries++ {
-			// A socket DingTalk asked to be opened again, or one that held for a while, is opened again at once
+			// Reconnect quickly after a clean server-requested disconnect or a long-lived connection.
 			wait := wire.Backoff(tries, 2*time.Minute)
 			if tries == 1 && (err == nil || time.Since(began) > time.Minute) {
 				wait = time.Second
 			}
 			if err != nil {
-				r.link.Log().Warn().Err(err).Str("again", strs.Span(wait)).Msg("The connection to DingTalk fell")
+				r.link.Log().Warn().Err(err).Str("again", strs.Span(wait)).Msg("DingTalk Stream disconnected")
 			}
 			if !wire.Sleep(ctx, wait) {
 				return
@@ -289,7 +288,7 @@ func (r *robot) listen(ctx context.Context, conn *websocket.Conn) {
 	}
 }
 
-// One frame of the socket
+// frame represents a DingTalk Stream protocol frame.
 type frame struct {
 	Type    string `json:"type"`
 	Headers struct {
@@ -299,8 +298,7 @@ type frame struct {
 	Data string `json:"data"`
 }
 
-// Reads one socket until it fails, nil when DingTalk asked for it to be opened again. Every frame is answered, as DingTalk sends
-// again what it got no answer for
+// serve processes Stream frames and sends acknowledgments, returning nil on server disconnect requests.
 func (r *robot) serve(ctx context.Context, conn *websocket.Conn) error {
 	var writing sync.Mutex
 	serving, stop := context.WithCancel(ctx)
@@ -311,7 +309,7 @@ func (r *robot) serve(ctx context.Context, conn *websocket.Conn) error {
 		for {
 			select {
 			case <-serving.Done():
-				// Closing the socket ends the read that waits on it
+				// Closing the socket unblocks the concurrent ReadMessage call.
 				conn.Close()
 				return
 			case <-ticker.C:
@@ -321,7 +319,7 @@ func (r *robot) serve(ctx context.Context, conn *websocket.Conn) error {
 			}
 		}
 	}()
-	// The answer to a check shows the socket is alive, as any frame does
+	// Reset read deadline on pongs as well as regular frames.
 	alive := func(string) error { return conn.SetReadDeadline(time.Now().Add(3 * pingEvery)) }
 	conn.SetPongHandler(alive)
 	for {
@@ -356,7 +354,7 @@ func (r *robot) serve(ctx context.Context, conn *websocket.Conn) error {
 	}
 }
 
-// A message a user wrote to the robot, as DingTalk tells of it
+// incoming represents an inbound DingTalk bot message payload.
 type incoming struct {
 	ID           string `json:"msgId"`
 	Type         string `json:"msgtype"`
@@ -376,7 +374,7 @@ type incoming struct {
 		Name        string  `json:"fileName"`
 		Recognition string  `json:"recognition"`
 		Duration    float64 `json:"duration"`
-		// What a card of a document is called and the address it opens
+		// Document card title and custom action URL.
 		Title  string `json:"title"`
 		Action string `json:"biz_custom_action_url"`
 		Rich   []struct {
@@ -386,14 +384,14 @@ type incoming struct {
 			Code    string `json:"downloadCode"`
 		} `json:"richText"`
 	} `json:"content"`
-	// A document shared in the chat: its title, and its address or what holds the address
+	// Shared document card payload.
 	Card *struct {
 		Title   string          `json:"title"`
 		Content json.RawMessage `json:"content"`
 	} `json:"card"`
 }
 
-// The address a shared document opens: the text of the content, or the address the JSON in it names
+// opens extracts the URL from a DingTalk card content payload.
 func opens(content json.RawMessage) string {
 	var named struct {
 		URL string `json:"url"`
@@ -408,7 +406,7 @@ func opens(content json.RawMessage) string {
 	return strs.Filled(named.URL, named.Doc)
 }
 
-// The kind of file a piece of a message of rich text is, by the type DingTalk gives it, with the name it is kept under
+// piece maps a DingTalk rich-text media type to a gateway file kind and default filename.
 func piece(kind string) (string, string) {
 	switch kind {
 	case "video":
@@ -423,7 +421,7 @@ func piece(kind string) (string, string) {
 	return gateway.Image, "image.png"
 }
 
-// Hands a message a user wrote to the host. A message that is the label of a choice that waits in the chat is the tap of that choice
+// arrived normalizes an inbound DingTalk message and dispatches it (or a button press) to the gateway link.
 func (r *robot) arrived(data []byte) {
 	var m incoming
 	if json.Unmarshal(data, &m) != nil || m.Conversation == "" {
@@ -468,7 +466,7 @@ func (r *robot) arrived(data []byte) {
 		}
 	case "audio":
 		out.Files = []gateway.File{{Kind: gateway.Voice, Name: "voice.amr", Seconds: m.Content.Duration / 1000, ID: m.Content.Code}}
-		// DingTalk writes down what it heard in a voice message
+		// Include DingTalk's automatic speech-to-text transcript if available.
 		if heard := strings.TrimSpace(m.Content.Recognition); heard != "" {
 			out.Text = heard
 		}
@@ -477,7 +475,7 @@ func (r *robot) arrived(data []byte) {
 	case "file":
 		out.Files = []gateway.File{{Kind: gateway.KindOf(m.Content.Name), Name: m.Content.Name, ID: m.Content.Code}}
 	default:
-		out.Text = "[The user sent a " + m.Type + " message, which can't be read here]"
+		out.Text = "[Unsupported " + m.Type + " message]"
 	}
 	if out.Text == "" && len(out.Files) == 0 {
 		return
@@ -497,7 +495,7 @@ func (r *robot) arrived(data []byte) {
 	r.link.Receive(out)
 }
 
-// Remembers a chat the robot heard from
+// learn persists updated chat metadata when a conversation changes.
 func (r *robot) learn(chat gateway.Chat, staff string) {
 	known := conversation{Kind: chat.Kind, Title: chat.Title}
 	if chat.Kind == gateway.Direct {
@@ -513,28 +511,28 @@ func (r *robot) learn(chat gateway.Chat, staff string) {
 	r.mu.Unlock()
 	if changed {
 		if err := fsx.Write(r.chatsPath(), data, 0o600); err != nil {
-			r.link.Log().Warn().Err(err).Msg("The DingTalk chats could not be saved")
+			r.link.Log().Warn().Err(err).Msg("Failed to save DingTalk chats")
 		}
 	}
 }
 
-// Reads the bytes of a file a user sent, which DingTalk hands out an address for by the code the message carried
+// Fetch downloads an inbound DingTalk file attachment by its download code.
 func (r *robot) Fetch(ctx context.Context, file gateway.File) (io.ReadCloser, error) {
 	var found struct {
 		URL string `json:"downloadUrl"`
 	}
 	if err := r.call(ctx, http.MethodPost, "/v1.0/robot/messageFiles/download", map[string]string{"downloadCode": file.ID,
 		"robotCode": r.code}, &found); err != nil {
-		return nil, fmt.Errorf("DingTalk refused the file download: %w.", err)
+		return nil, fmt.Errorf("DingTalk rejected file download: %w.", err)
 	}
 	if found.URL == "" {
-		return nil, errors.New("DingTalk did not return an address for the file.")
+		return nil, errors.New("DingTalk returned an empty file download URL.")
 	}
 	body, _, err := r.link.Open(ctx, gateway.File{URL: found.URL})
 	return body, err
 }
 
-// What the robot knows of a chat: the one it heard from, otherwise a group by its id or the user a staff id names
+// Describe returns metadata for chat id.
 func (r *robot) Describe(_ context.Context, id string) (gateway.Chat, error) {
 	r.mu.Lock()
 	known, ok := r.chats[id]
@@ -548,7 +546,7 @@ func (r *robot) Describe(_ context.Context, id string) (gateway.Chat, error) {
 	return gateway.Chat{ID: id, Kind: gateway.Direct}, nil
 }
 
-// The chats the robot heard from
+// Chats returns all tracked DingTalk conversations.
 func (r *robot) Chats(context.Context) ([]gateway.Chat, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

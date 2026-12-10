@@ -18,19 +18,18 @@ func Register(host *status.Status, tk *tokenizers.Tokenizers) {
 	host.Register(report{tokenizers: tk})
 }
 
-// Sections reports the tokenizers stored in icebath's folder, their count and size, and whether more are downloaded when a model needs a
-// tokenizer. The full report adds each tokenizer's size and download time
+// Sections reports cached tokenizer counts, download status, and per-tokenizer details when full status is requested.
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	kept := r.tokenizers.Kept()
 	fetching := ask.Config.GetBool(tokenizersconfig.Fetch)
-	row := status.Row{Label: "Tokenizers", Value: "None kept", Mark: status.Good}
+	row := status.Row{Label: "Tokenizers", Value: "None cached", Mark: status.Good}
 	if len(kept) > 0 {
 		row.Value = fmt.Sprintf("%s, %s", strs.Count(len(kept), "tokenizer"), strs.Size(float64(r.tokenizers.Size())))
 	}
 	if fetching {
-		row.Value += ", offered for download when a model needs one"
+		row.Value += ", downloads offered on demand"
 	} else {
-		row.Value += ", not offered for download, so other models' tokens are estimated"
+		row.Value += ", downloads disabled (uncached models use estimates)"
 		row.Mark = status.Off
 	}
 	if ask.Depth == status.Brief {

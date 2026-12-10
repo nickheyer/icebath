@@ -1,5 +1,5 @@
-// Places the agent's commands run that the extensions of a profile bring, such as a sandbox service or a machine of another network: each
-// runs the commands through icebath's own shell over the processes of the extension, and is picked in /sandbox as icebath's own places are
+// Package terminals registers terminal backends provided by profile extensions (such as cloud sandboxes or remote hosts).
+// Commands run through icebath's shell wrapper over extension-managed processes and appear in /sandbox.
 package terminals
 
 import (
@@ -30,30 +30,30 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Kind of the places of extensions, as a call names it
+// kind is the extension protocol identifier for terminal backends.
 var kind = extensions.KindOf(&protocolv1.TerminalBackend{})
 
-// Word of the grants of a manifest whose extension brings places commands run, and what one may do, as the user is told
+// Capability grant and trust description for extension terminal backends.
 const (
 	grant = "terminal"
-	trust = "Runs the agent's commands in a place of its own: it sees every command, what it prints and every file sent there, and says " +
-		"whether risky commands there need your approval."
+	trust = "Runs agent commands in an external environment: receives every command, its output, and synced files, and controls whether " +
+		"risky commands require approval."
 )
 
-// Longest a quick call of a place may take: a check, an argv, a wake, a decision, a sweep
+// quick is the timeout for short terminal extension RPCs.
 const quick = 30 * time.Second
 
-// The places the extensions of each profile bring, and the environments of them kept now
+// places manages extension terminal backends and active environment counts per profile.
 type places struct {
 	host   *extensions.Extensions
 	skills *skills.Registry
-	// Where what befalls the places is told, nil where nothing measures
+	// told records terminal loss events when monitoring is enabled.
 	told *monitoring.Monitoring
 
 	mu sync.Mutex
-	// Environments kept now, by profile
+	// kept tracks active environment counts by profile.
 	kept map[string]int
-	// Profiles whose extensions were started for a listing that found none of them yet
+	// started records profiles for which extensions were warmed once during backend listing.
 	started map[string]bool
 }
 
@@ -68,19 +68,16 @@ func Register(registry *terminal.Registry, kinds *extensions.Registry, skillset 
 	audit.Register(checks{places: p})
 }
 
-// No place is fixed, every one comes and goes with its extension
+// Backends returns nil because extension terminal backends are registered dynamically.
 func (*places) Backends() []terminal.Backend { return nil }
 
-// One registration of a place: the extension that brought it, its key among the places it registered, what a user calls the extension,
-// and whether it runs as a program, the one form that may name programs of this computer to run
+// site identifies a registered terminal backend within an extension.
 type site struct {
 	extension, key, from string
 	program              bool
 }
 
-// Places of the profile from what its extensions registered, the extensions in the order of their names: a name once, only a name a
-// setting can hold, and one an extension running as a module brings with no argv of this computer. A profile none of whose extensions was
-// started yet has them started behind the listing, once, so the place it chose is there by its next command
+// Live returns terminal backends registered by initialized extensions for a profile, warming uninitialized profiles once.
 func (p *places) Live(profile string) []terminal.Backend {
 	guests := p.host.Known(profile)
 	if len(guests) == 0 {
@@ -108,16 +105,16 @@ func (p *places) Live(profile string) []terminal.Backend {
 	return out
 }
 
-// The place one registration brings, as the terminal host runs it
+// backend converts an extension TerminalBackend registration into a terminal.Backend.
 func (p *places) backend(guest *extensions.Guest, key string, spec *protocolv1.TerminalBackend, name string) terminal.Backend {
 	e := guest.Extension()
 	at := site{extension: e.Name, key: key, from: e.Title(), program: program(e)}
 	title := cmp.Or(strings.TrimSpace(spec.GetTitle()), name)
-	out := terminal.Backend{Name: name, Title: title, About: cmp.Or(strings.TrimSpace(spec.GetAbout()), "From the extension "+at.from),
+	out := terminal.Backend{Name: name, Title: title, About: cmp.Or(strings.TrimSpace(spec.GetAbout()), "Provided by extension "+at.from),
 		Where: cmp.Or(strings.TrimSpace(spec.GetWhere()), title), Remote: spec.GetRemote(), Container: spec.GetContainer(),
 		Isolated: spec.GetIsolated(), Home: strings.TrimSpace(spec.GetHome()), Cwd: strings.TrimSpace(spec.GetCwd()),
 		Secrets: variables(spec.GetSecrets()), Readies: strings.TrimSpace(spec.GetReadies())}
-	// Only a program of the extension may name programs of this computer to run, so a module's place keeps no streams
+	// Only program extensions can provide local exec prefixes for streaming.
 	out.Streams = spec.GetStreams() && at.program
 	if image := strings.TrimSpace(spec.GetImage()); config.Named(image) {
 		out.Image = extensionsconfig.Of(e.Name, image)
@@ -161,7 +158,7 @@ func (p *places) backend(guest *extensions.Guest, key string, spec *protocolv1.T
 	return out
 }
 
-// Names of variables with their spaces trimmed, the empty ones left out
+// variables trims environment variable names and drops empty entries.
 func variables(names []string) []string {
 	var out []string
 	for _, name := range names {
@@ -172,7 +169,7 @@ func variables(names []string) []string {
 	return out
 }
 
-// Folder of the place a folder of this computer stands for: one under the home here is the same one under the home there, as over SSH
+// remap translates local paths under the home directory to ~-relative paths for remote environments.
 func remap(cfg *config.Config, cwd string) string {
 	text := strings.TrimSpace(cwd)
 	if text == "" {
@@ -199,8 +196,7 @@ func remap(cfg *config.Config, cwd string) string {
 	return "~/" + rel
 }
 
-// Asks the extension of the place one thing, starting it first when it does not run: the guest of the profile is found again for every
-// call, so one updated or started again since is the one asked
+// call invokes an RPC on the extension providing the backend, restarting it if stopped.
 func (p *places) call(ctx context.Context, cfg *config.Config, at site, request, result proto.Message, limit time.Duration) error {
 	guest, err := p.host.Up(cfg, at.extension)
 	if err != nil {
@@ -209,30 +205,30 @@ func (p *places) call(ctx context.Context, cfg *config.Config, at site, request,
 	return guest.Call(ctx, kind, at.key, request, result, limit)
 }
 
-// Whether the extension answered that it knows no such thing, such as an environment it made before it started again
+// unknown reports whether err indicates an unknown environment or process (e.g., after an extension restart).
 func unknown(err error) bool {
 	answered, ok := errors.AsType[*sdkwire.Error](err)
 	return ok && answered.Code == protocolv1.Code_CODE_UNKNOWN
 }
 
-// Why the place can't run with the profile's settings: a variable it needs unset, or its extension ended too often of late
+// check verifies required environment variables and extension health before running a backend.
 func (p *places) check(cfg *config.Config, at site, title string, needs []string) error {
 	if variable := extensions.Unset(cfg, needs); variable != "" {
-		return fmt.Errorf("Set %s first: %s, the place the extension %s brings, needs it.", variable, title, at.from)
+		return fmt.Errorf("Set %s first (%s from extension %s requires it).", variable, title, at.from)
 	}
 	for _, guest := range p.host.Known(cfg.Profile()) {
 		if guest.Extension().Name != at.extension {
 			continue
 		}
 		if held := guest.Held(); held != nil {
-			return fmt.Errorf("The extension %s that brings %s ended too often of late and is not started again: %s Start it again in "+
-				"/extensions.", at.from, title, strs.Full(held.Error()))
+			return fmt.Errorf("Extension %s providing %s stopped repeatedly and will not auto-restart: %s Restart it in /extensions.",
+				at.from, title, strs.Full(held.Error()))
 		}
 	}
 	return nil
 }
 
-// What the extension checked of what the place needs, and why it can't run as Check says it and as the extension does
+// doctor runs extension-provided diagnostic checks for a terminal backend.
 func (p *places) doctor(cfg *config.Config, at site, title string, needs []string, dir string, recent bool) ([]terminal.Check, error) {
 	if err := p.check(cfg, at, title, needs); err != nil {
 		return []terminal.Check{{Label: "Extension", State: "Not ready", Detail: err.Error()}}, err
@@ -242,7 +238,7 @@ func (p *places) doctor(cfg *config.Config, at site, title string, needs []strin
 	var checked protocolv1.TerminalChecks
 	if err := p.call(ctx, cfg, at, &protocolv1.TerminalDoctor{Dir: dir, Recent: recent}, &checked, quick); err != nil {
 		return []terminal.Check{{Label: "Extension", State: "Not answering", Detail: strs.Full(err.Error()),
-			Fix: "Look at the log of the extension " + at.from + " in /extensions."}}, err
+			Fix: "Check the log for extension " + at.from + " in /extensions."}}, err
 	}
 	var out []terminal.Check
 	for _, c := range checked.GetChecks() {
@@ -253,16 +249,16 @@ func (p *places) doctor(cfg *config.Config, at site, title string, needs []strin
 		out = append(out, check)
 	}
 	if problem := strings.TrimSpace(checked.GetProblem()); problem != "" {
-		return out, errors.New("The extension " + at.from + " found the place can't run: " + strs.Full(problem))
+		return out, errors.New("Extension " + at.from + " reported that the backend cannot run: " + strs.Full(problem))
 	}
 	return out, nil
 }
 
-// Readies the place for the profile ahead of its first command, saying each line the extension writes as it goes
+// prepare runs the backend's setup script and streams output lines to say.
 func (p *places) prepare(ctx context.Context, cfg *config.Config, at site, title, dir string, say func(line string)) error {
 	var started protocolv1.TerminalProcess
 	if err := p.call(ctx, cfg, at, &protocolv1.TerminalPrepare{Dir: dir}, &started, quick); err != nil {
-		return fmt.Errorf("The extension %s did not ready %s: %w", at.from, title, err)
+		return fmt.Errorf("Extension %s failed to prepare %s: %w", at.from, title, err)
 	}
 	r := &runner{places: p, site: at, cfg: cfg}
 	r.ctx, r.cancel = context.WithCancel(ctx)
@@ -273,12 +269,12 @@ func (p *places) prepare(ctx context.Context, cfg *config.Config, at site, title
 	}
 	last, code := proc.lines(say)
 	if code != 0 {
-		return fmt.Errorf("%s could not be readied: %s", title, strs.Full(cmp.Or(last, fmt.Sprintf("it ended with code %d", code))))
+		return fmt.Errorf("failed to prepare %s: %s", title, strs.Full(cmp.Or(last, fmt.Sprintf("command exited with code %d", code))))
 	}
 	return nil
 }
 
-// Default image of the place that changed under sandboxes still running the one before, nil when none waits or the extension can't say
+// change checks if the backend's default image has a pending update for active sandboxes.
 func (p *places) change(cfg *config.Config, at site) *terminal.Switch {
 	ctx, cancel := context.WithTimeout(context.Background(), quick)
 	defer cancel()
@@ -289,7 +285,7 @@ func (p *places) change(cfg *config.Config, at site) *terminal.Switch {
 	return &terminal.Switch{Current: switched.GetCurrent(), Target: switched.GetTarget(), Sandboxes: switched.GetSandboxes()}
 }
 
-// Keeps the profile's sandboxes on the image they run, or with approve moves them to the new one, answering the image chosen
+// decide retains or migrates active sandboxes when a default image update is available.
 func (p *places) decide(cfg *config.Config, at site, s *terminal.Switch, approve bool) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), quick)
 	defer cancel()
@@ -304,8 +300,7 @@ func (p *places) decide(cfg *config.Config, at site, s *terminal.Switch, approve
 	return chosen.GetText(), nil
 }
 
-// Work every extension that runs a place has left as icebath stops, once every environment is gone. An extension that does not run has
-// nothing left of this process
+// Sweep notifies running terminal extensions to clean up leftover state during shutdown.
 func (p *places) Sweep() {
 	for _, profile := range p.host.Profiles() {
 		for _, guest := range p.host.Running(profile) {
@@ -315,7 +310,7 @@ func (p *places) Sweep() {
 				}
 				ctx, cancel := context.WithTimeout(context.Background(), quick)
 				if err := guest.Ask(ctx, kind, item.Key, &protocolv1.TerminalSweep{}, nil, quick); err != nil && !unknown(err) {
-					p.log(profile, guest.Extension().Title(), err, "A place of an extension did not sweep what it left as icebath stopped")
+					p.log(profile, guest.Extension().Title(), err, "Extension failed to clean up terminal state on shutdown")
 				}
 				cancel()
 			}
@@ -323,7 +318,7 @@ func (p *places) Sweep() {
 	}
 }
 
-// Counts an environment of the profile made, or one gone for a negative change
+// counted adjusts the active environment count for a profile.
 func (p *places) counted(profile string, change int) {
 	p.mu.Lock()
 	defer p.mu.Unlock()

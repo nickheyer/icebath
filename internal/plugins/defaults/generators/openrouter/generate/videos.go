@@ -36,14 +36,13 @@ const (
 
 var videoEnded = strs.Set("completed", "failed", "cancelled", "canceled", "expired")
 
-// videoList returns OpenRouter's video models, read with the route's key when the route has a key, each with every listed field.
+// videoList builds a generation.Listing for OpenRouter's video models.
 func (s *Services) videoList(cfg *config.Config, route provider.Route) generation.Listing {
 	return generation.Listing{Service: openrouterconfig.Name, Name: "video", Source: []string{route.BaseURL, route.APIKey},
 		Read: func(ctx context.Context) ([]generation.Model, error) { return readVideos(ctx, cfg, route) }}
 }
 
-// readVideos reads OpenRouter's video listing. Each model has its listed lengths, resolutions, aspect ratios, frames, audio and seed
-// switches, and price. A reply in an unknown shape is logged and gives an empty list.
+// readVideos fetches OpenRouter's /videos/models listing and parses capabilities and pricing.
 func readVideos(ctx context.Context, cfg *config.Config, route provider.Route) ([]generation.Model, error) {
 	reply, err := generation.Get(ctx, cfg.Getenv, route.BaseURL+"/videos/models", authorized(route), videoCatalogLimit)
 	if err != nil {
@@ -77,8 +76,7 @@ func readVideos(ctx context.Context, cfg *config.Config, route provider.Route) (
 	return rows, nil
 }
 
-// stating reports whether a video model takes a switch such as generate_audio or seed. An unstated switch is offered, and its refusal
-// teaches.
+// stating reports whether a boolean feature such as generate_audio or seed is enabled for row.
 func stating(row generation.Model, name string) bool {
 	if _, refused := row.Refused[name]; refused {
 		return false
@@ -89,7 +87,7 @@ func stating(row generation.Model, name string) bool {
 	return true
 }
 
-// price returns the listed price per second. A model priced by tokens or megapixels gets an empty price.
+// price formats per-second pricing from pricing_skus, or returns empty for other billing models.
 func price(skus any) string {
 	var perSecond []float64
 	for key, value := range generation.Object(skus) {
@@ -114,8 +112,7 @@ func price(skus any) string {
 	return "$" + strconv.FormatFloat(lo, 'f', 2, 64) + " to $" + strconv.FormatFloat(hi, 'f', 2, 64) + "/s"
 }
 
-// videoTakes returns the configured video model's takes from its listing and refusals. An unlisted model takes text and a still, and the
-// switches are offered.
+// videoTakes returns supported modalities, ratios, resolutions, durations, and flags for the active video model.
 func (s *Services) videoTakes(cfg *config.Config) generation.VideoTakes {
 	ctx, cancel := waiting()
 	defer cancel()
@@ -133,7 +130,7 @@ func (s *Services) videoTakes(cfg *config.Config) generation.VideoTakes {
 		MaxDuration: row.MaxDuration, Audio: stating(row, "generate_audio"), Seed: stating(row, "seed"), References: shaping.References(row)}
 }
 
-// height returns a resolution's pixel height, such as 720 for 720p and 2000 for 2K, and whether the value states a height.
+// height parses a resolution string such as 720p or 2K into its pixel height.
 func height(value string) (float64, bool) {
 	lower := strings.ToLower(strings.TrimSpace(value))
 	scale := 1.0
@@ -147,8 +144,7 @@ func height(value string) (float64, bool) {
 	return n * scale, err == nil && n > 0
 }
 
-// nearest returns the listed value nearest the requested value: by pixel height for resolutions, by proportion for ratios. It is the
-// requested value when the list is empty or has it.
+// nearest picks the closest supported resolution or aspect ratio to value.
 func nearest(value string, supported []string, heights bool) string {
 	if len(supported) == 0 || slices.Contains(supported, value) {
 		return value
@@ -166,7 +162,7 @@ func nearest(value string, supported []string, heights bool) string {
 	return best
 }
 
-// nearestLength returns the listed length nearest the requested length, the shorter length on a tie.
+// nearestLength returns the closest supported duration to asked, preferring shorter durations on ties.
 func nearestLength(asked int, supported []int) int {
 	if len(supported) == 0 || slices.Contains(supported, asked) {
 		return asked
@@ -187,8 +183,7 @@ func abs(n int) int {
 	return n
 }
 
-// videoPayload returns the request with every value moved to the nearest one the model's listing and refusals take, the switches it does
-// not take left out.
+// videoPayload builds a video generation payload clamped to the model's supported options.
 func videoPayload(row generation.Model, request generation.VideoRequest, image string, refs []string) (map[string]any, []string) {
 	var notes []string
 	prompt, cut := shaping.Prompt(row, request.Prompt)
@@ -237,8 +232,7 @@ func videoPayload(row generation.Model, request generation.VideoRequest, image s
 	return payload, notes
 }
 
-// makeVideo makes one video with the model the settings choose, otherwise the first listed model that takes the input: it submits, waits
-// for the job and downloads the output from the configured address with the key, never from an address the service returns.
+// makeVideo submits an OpenRouter video job, polls for completion, and downloads the output from the configured base URL.
 func (s *Services) makeVideo(ctx context.Context, job *generation.Job, request generation.VideoRequest) generation.Result {
 	cfg := job.Config
 	prompt := strings.TrimSpace(request.Prompt)
@@ -318,14 +312,13 @@ func (s *Services) makeVideo(ctx context.Context, job *generation.Job, request g
 	return made
 }
 
-// videoRefusal is a submitted request that OpenRouter refused: its status and its whole body.
+// videoRefusal records a rejected video submit HTTP status and response body.
 type videoRefusal struct {
 	status int
 	body   string
 }
 
-// runVideo submits the job, waits for it and saves its output. It returns the job id, its last state and the saved file, or the failure
-// the model reads with the refusal it came from.
+// runVideo submits a video generation job, polls until completion, and downloads the resulting video.
 func (s *Services) runVideo(ctx context.Context, job *generation.Job, route provider.Route, payload map[string]any) (string, map[string]any, string, string,
 	string, *videoRefusal, error) {
 	headers := requestHeaders(route.APIKey)
@@ -378,7 +371,7 @@ func (s *Services) runVideo(ctx context.Context, job *generation.Job, route prov
 			break
 		}
 		if last != "" {
-			job.Report(-1, "The video is "+strings.ReplaceAll(last, "_", " ")+" at OpenRouter")
+			job.Report(-1, "OpenRouter video status: "+strings.ReplaceAll(last, "_", " "))
 		}
 		select {
 		case <-ctx.Done():
@@ -405,9 +398,7 @@ func (s *Services) runVideo(ctx context.Context, job *generation.Job, route prov
 	return id, reply, path, "", "", nil, nil
 }
 
-// request sends one videos API request through the environment's proxy, with a limit on each wait, and returns the status and the body.
-// The client follows redirects with httpx.Redirect, so the OpenRouter key and the request body stay on the OpenRouter origin. A redirect
-// that the rule stops, or one without a Location, fails with its status.
+// request sends an OpenRouter videos API request using httpx.Redirect to prevent credential or body leakage across origins.
 func request(ctx context.Context, env httpx.Env, method, address string, headers map[string]string, body []byte, limit time.Duration) (int, []byte, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -434,7 +425,7 @@ func request(ctx context.Context, env httpx.Env, method, address string, headers
 	}
 	defer response.Body.Close()
 	if response.StatusCode >= 300 && response.StatusCode < 400 {
-		return response.StatusCode, nil, fmt.Errorf("OpenRouter answered with a redirect, HTTP %d, that icebath did not follow.",
+		return response.StatusCode, nil, fmt.Errorf("OpenRouter returned a redirect (HTTP %d) that was not followed.",
 			response.StatusCode)
 	}
 	raw, err := generation.Idle(response.Body, limit, cancel)

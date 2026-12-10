@@ -16,8 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// How a result stands at a place, as the queue keeps it: waiting for its next try, being sent, delivered, given up, or of unknown arrival
-// as icebath ended while it was sent
+// Delivery queue states. DeliveryUnknown marks a non-keyed delivery interrupted mid-send.
 const (
 	DeliveryWaiting   = "waiting"
 	DeliverySending   = "sending"
@@ -26,30 +25,29 @@ const (
 	DeliveryUnknown   = "unknown"
 )
 
-// Most results the keeper takes from the queue of one profile in one pass
+// takenAtOnce caps the number of queued deliveries claimed per pass.
 const takenAtOnce = 20
 
-// One result for one place, as the queue keeps it
+// Queued represents a persisted delivery queue entry.
 type Queued struct {
 	ID string
-	// Call of Deliver it came from, the run it is of, empty for one of no run, what started that and what of it, and its title
+	// Batch, Run, Source, Origin, and Title identify the originating delivery batch and run (Run is empty if standalone).
 	Batch, Run, Source, Origin, Title string
 	Address                           string
-	// It tells why the run failed, and its place refuses it a second time
+	// Failure marks run failure notices; Keyed marks targets that deduplicate by delivery ID.
 	Failure, Keyed bool
-	// One of the Delivery states, the tries made, and when the next goes, zero for none
+	// State is one of the Delivery* constants; Tries is the attempt count; Next is the next retry time.
 	State string
 	Tries int
 	Next  time.Time
-	// Why the last try failed, or why it was given up
+	// Err records the last failure or abandonment reason.
 	Err string
-	// Why it waits without being tried now, such as icebath being paused. Empty when it does not
+	// Held gives the reason delivery is paused (for example, profile paused), or empty if active.
 	Held             string
 	Created, Updated time.Time
 }
 
-// Keeps the places of the call in the profile's queue before any is sent, those that go now taken by this icebath, each with a try of it
-// in the ledger
+// enqueue persists all batch parcels to the profile delivery queue and creates initial ledger attempt rows for active deliveries.
 func (r *Runner) enqueue(cfg *config.Config, call *batch) error {
 	if err := r.presence(); err != nil {
 		return err
@@ -80,7 +78,7 @@ func (r *Runner) enqueue(cfg *config.Config, call *batch) error {
 	})
 }
 
-// Writes the try of the place about to go into the ledger, as this icebath's, answering its id
+// trying inserts a claimed delivery attempt into the ledger and returns its attempt ID.
 func (r *Runner) trying(tx *sql.Tx, p *parcel, now time.Time) (string, error) {
 	id := strs.Random(16)
 	_, err := tx.Exec(`INSERT INTO attempts (id, kind, run, source, origin, title, attempt, owner, pid, status, claimed_at, started_at, address,
@@ -89,8 +87,7 @@ func (r *Runner) trying(tx *sql.Tx, p *parcel, now time.Time) (string, error) {
 	return id, err
 }
 
-// Writes how the results of the run came out into its newest attempt: delivered, waiting, given up, partly delivered or of unknown
-// arrival. Nothing for a delivery of no run
+// summarize updates the aggregate delivery outcome on the latest run attempt in the ledger.
 func summarize(tx *sql.Tx, run string) error {
 	if run == "" {
 		return nil
@@ -130,8 +127,7 @@ func summarize(tx *sql.Tx, run string) error {
 	return err
 }
 
-// Takes the results of the profile due now that no stop holds and whose service no person took down, each moved to being sent by this
-// icebath in one transaction, so no two icebaths send one
+// claimDue atomically claims up to takenAtOnce due, unpaused deliveries for active services.
 func (r *Runner) claimDue(cfg *config.Config) ([]*parcel, error) {
 	if err := r.presence(); err != nil {
 		return nil, err
@@ -184,7 +180,7 @@ func (r *Runner) claimDue(cfg *config.Config) ([]*parcel, error) {
 	return out, err
 }
 
-// Sends the results of the profile due now, as the keeper does, each told to the call of this icebath it came from when there is one
+// sendDue claims and delivers all due queued items for cfg, updating any waiting in-memory batch.
 func (r *Runner) sendDue(ctx context.Context, cfg *config.Config) {
 	for {
 		due, err := r.claimDue(cfg)
@@ -213,8 +209,8 @@ func (r *Runner) sendDue(ctx context.Context, cfg *config.Config) {
 	}
 }
 
-// Settles the results an icebath that ended was sending: one for a place that refuses a second time goes again, any other is of unknown
-// arrival and is not sent again, so it never arrives twice, which the profile's windows are told
+// orphaned resolves deliveries stuck in DeliverySending from exited runner instances: keyed deliveries are re-queued, and non-keyed
+// deliveries become DeliveryUnknown so they are never sent twice.
 func (r *Runner) orphaned(cfg *config.Config) {
 	type left struct {
 		id, owner, run, source, title, address string
@@ -240,12 +236,11 @@ func (r *Runner) orphaned(cfg *config.Config) {
 	for _, l := range found {
 		now := time.Now()
 		state, status, outcome := DeliveryWaiting, AttemptFailed, "waiting"
-		why := "icebath ended while it was being sent, so it goes again, and the place refuses it if it took it already."
+		why := "icebath exited during delivery; retrying because the target deduplicates deliveries."
 		next := stamp(now)
 		if !l.keyed {
 			state, status, outcome, next = DeliveryUnknown, AttemptUnknown, "unknown", nil
-			why = "icebath ended while it was being sent, so whether it reached the place is not known. It was not sent again, so it " +
-				"never arrives twice."
+			why = "icebath exited during delivery, so arrival is unknown. It was not retried to avoid duplicates."
 		}
 		changed := false
 		r.ledgered(cfg.Profile(), "orphaned delivery", func(tx *sql.Tx) error {
@@ -269,11 +264,11 @@ func (r *Runner) orphaned(cfg *config.Config) {
 		}
 		sending := Sending{ID: l.id, Address: l.address, Err: why, Unknown: true, Failure: l.failure}
 		r.followed(func(follower Follower) { follower.Delivered(l.source, sending) })
-		r.Tell(cfg, "A result of "+strs.Filled(l.title, "a run")+" may not have reached "+l.address+". "+why)
+		r.Tell(cfg, "Delivery status for "+strs.Filled(l.title, "a run")+" to "+l.address+" is unknown. "+why)
 	}
 }
 
-// Closes the attempts of runs an icebath that ended left going with nothing to take them up from, their live record gone: interrupted
+// stranded marks run attempts from exited runner instances as interrupted when their live record file is missing.
 func (r *Runner) stranded(cfg *config.Config) {
 	db, err := r.ledger(cfg.Profile())
 	if err != nil {
@@ -298,15 +293,14 @@ func (r *Runner) stranded(cfg *config.Config) {
 	for _, l := range found {
 		r.ledgered(cfg.Profile(), "stranded run", func(tx *sql.Tx) error {
 			_, err := tx.Exec(`UPDATE attempts SET status = ?, finished_at = ?, error = ? WHERE id = ? AND status IN (?, ?) AND owner = ?`,
-				AttemptInterrupted, stamp(time.Now()), "The icebath that ran it ended before it did, and left nothing to take it up from.", l.id,
+				AttemptInterrupted, stamp(time.Now()), "The icebath process exited before the run finished and left no recovery record.", l.id,
 				AttemptClaimed, AttemptRunning, l.owner)
 			return err
 		})
 	}
 }
 
-// How many results of the profile wait to be delivered or are being sent, and when the first that may go now is due: zero while a stop
-// holds the profile or none waits but those whose service a user took down
+// queued returns the count of pending/in-flight deliveries and the earliest actionable retry timestamp (zero if paused or none eligible).
 func (r *Runner) queued(cfg *config.Config) (int, time.Time) {
 	db, err := r.ledger(cfg.Profile())
 	if err != nil {
@@ -338,7 +332,7 @@ func (r *Runner) queued(cfg *config.Config) (int, time.Time) {
 	return count, due
 }
 
-// Results of the profile of the settings in the states given, every state for none, the newest first, at most the limit, 100 when zero
+// Deliveries returns queued deliveries for cfg matching run and states (or all states if empty), newest first, up to limit (default 100).
 func (r *Runner) Deliveries(cfg *config.Config, run string, limit int, states ...string) ([]Queued, error) {
 	db, err := r.ledger(cfg.Profile())
 	if err != nil {
@@ -386,8 +380,7 @@ func (r *Runner) Deliveries(cfg *config.Config, run string, limit int, states ..
 	return out, rows.Err()
 }
 
-// Sends again, as a user asks, a result given up or one whose arrival is not known, its tries and its time counted again: a place that does
-// not refuse a result it took may get it twice, which the user takes on by asking
+// Resend re-queues a failed or unconfirmed delivery by resetting its attempt counter and window.
 func (r *Runner) Resend(cfg *config.Config, id string) (string, error) {
 	now := time.Now()
 	changed := false
@@ -405,22 +398,22 @@ func (r *Runner) Resend(cfg *config.Config, id string) (string, error) {
 	case err != nil:
 		return "", err
 	case !changed:
-		return "", fmt.Errorf("There is no abandoned or unconfirmed result %s. Reopen the delivery list to refresh it.", id)
+		return "", fmt.Errorf("No failed or unconfirmed delivery %s was found. Reopen the delivery list to refresh.", id)
 	}
 	r.nudge()
 	if r.Held(cfg.Profile()) != "" {
-		return "It is sent again once icebath is no longer paused.", nil
+		return "Delivery will retry once icebath is resumed.", nil
 	}
-	return "It is sent again within a few seconds.", nil
+	return "Delivery will retry within a few seconds.", nil
 }
 
-// Lets go, as a user asks, of a result waiting to be delivered: given up, and never sent
+// Drop cancels a pending delivery so it will not be sent.
 func (r *Runner) Drop(cfg *config.Config, id string) (string, error) {
 	now := time.Now()
 	changed := false
 	err := r.write(cfg.Profile(), func(tx *sql.Tx) error {
 		result, err := tx.Exec(`UPDATE deliveries SET state = ?, next_at = NULL, error = ?, updated_at = ? WHERE id = ? AND state = ?`,
-			DeliveryFailed, "A user dropped it, so it was not delivered.", stamp(now), id, DeliveryWaiting)
+			DeliveryFailed, "Dropped by user before delivery.", stamp(now), id, DeliveryWaiting)
 		if err != nil {
 			return err
 		}
@@ -439,13 +432,12 @@ func (r *Runner) Drop(cfg *config.Config, id string) (string, error) {
 	case err != nil:
 		return "", err
 	case !changed:
-		return "", fmt.Errorf("There is no result %s waiting for delivery. Reopen the delivery list to refresh it.", id)
+		return "", fmt.Errorf("No pending delivery %s was found. Reopen the delivery list to refresh.", id)
 	}
-	return "It was dropped and is not delivered.", nil
+	return "Delivery dropped.", nil
 }
 
-// The records with how their results stand at each place as the queue keeps them now, for records whose results the queue holds: a record
-// written before a result settled, or by an icebath that ended, says no more than it knew then
+// overlay refreshes Sent on records from the delivery queue so stale snapshots reflect subsequent retries or drops.
 func (r *Runner) overlay(profile string, records []Record) {
 	if len(records) == 0 || !fsx.IsFile(filepath.Join(r.folder(profile), ledgerFile)) {
 		return

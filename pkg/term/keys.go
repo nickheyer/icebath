@@ -9,7 +9,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-// Key event from the host, codes as ultraviolet names them
+// Key represents a host key event using ultraviolet key codes.
 type Key struct {
 	Code    rune
 	Shifted rune
@@ -20,7 +20,7 @@ type Key struct {
 	Release bool
 }
 
-// Modes and flags a key is encoded under
+// keyState captures terminal modes relevant to key encoding.
 type keyState struct {
 	cursorKeys  bool
 	keypadApp   bool
@@ -30,7 +30,7 @@ type keyState struct {
 	modify      int
 }
 
-// Bytes the program receives for the key, none when the key sends nothing
+// Key encodes k according to active terminal modes, returning nil if keyboard input is locked or unbound.
 func (e *Emulator) Key(k Key) []byte {
 	e.mu.Lock()
 	st := keyState{cursorKeys: e.modes.cursorKeys, keypadApp: e.modes.keypadApp, newline: e.modes.newline, backspaceBS: e.modes.backspaceBS, kitty: e.kittyFlags(), modify: e.modifyKeys}
@@ -42,7 +42,7 @@ func (e *Emulator) Key(k Key) []byte {
 	return encodeKey(k, st)
 }
 
-// Bytes the program receives for pasted text, bracketed when it asked for that
+// Paste formats pasted text, wrapping it in bracketed-paste sequences when enabled.
 func (e *Emulator) Paste(text string) []byte {
 	e.mu.Lock()
 	bracketed := e.modes.bracketedPaste
@@ -54,7 +54,7 @@ func (e *Emulator) Paste(text string) []byte {
 	return []byte(cleanPaste(text, false))
 }
 
-// Pasted text without control characters, line breaks kept inside brackets and sent as returns otherwise
+// cleanPaste strips unsafe control characters from pasted text, converting newlines to CR unless bracketed.
 func cleanPaste(text string, bracketed bool) string {
 	text = strings.ReplaceAll(text, "\r\n", "\n")
 	var sb strings.Builder
@@ -73,7 +73,7 @@ func cleanPaste(text string, bracketed bool) string {
 	return sb.String()
 }
 
-// Bytes the program receives when the terminal gains or loses focus, none unless it asked
+// Focus encodes a focus-in or focus-out sequence if focus reporting is enabled.
 func (e *Emulator) Focus(in bool) []byte {
 	e.mu.Lock()
 	want := e.modes.focus
@@ -87,7 +87,7 @@ func (e *Emulator) Focus(in bool) []byte {
 	return []byte("\x1b[O")
 }
 
-// Keypad keys folded onto the keys they stand for outside application keypad mode
+// keypadPlain maps keypad keys to standard keys when application keypad mode is off.
 var keypadPlain = map[rune]rune{
 	uv.KeyKpEnter: uv.KeyEnter, uv.KeyKpUp: uv.KeyUp, uv.KeyKpDown: uv.KeyDown, uv.KeyKpLeft: uv.KeyLeft, uv.KeyKpRight: uv.KeyRight,
 	uv.KeyKpPgUp: uv.KeyPgUp, uv.KeyKpPgDown: uv.KeyPgDown, uv.KeyKpHome: uv.KeyHome, uv.KeyKpEnd: uv.KeyEnd, uv.KeyKpInsert: uv.KeyInsert,
@@ -96,27 +96,27 @@ var keypadPlain = map[rune]rune{
 	uv.KeyKp5: '5', uv.KeyKp6: '6', uv.KeyKp7: '7', uv.KeyKp8: '8', uv.KeyKp9: '9',
 }
 
-// Final bytes of the SS3 sequences keypad keys send in application keypad mode
+// keypadApp maps keypad keys to SS3 final bytes in application keypad mode.
 var keypadApp = map[rune]byte{
 	uv.KeyKpEnter: 'M', uv.KeyKpEqual: 'X', uv.KeyKpMultiply: 'j', uv.KeyKpPlus: 'k', uv.KeyKpComma: 'l', uv.KeyKpMinus: 'm', uv.KeyKpDecimal: 'n',
 	uv.KeyKpDivide: 'o', uv.KeyKp0: 'p', uv.KeyKp1: 'q', uv.KeyKp2: 'r', uv.KeyKp3: 's', uv.KeyKp4: 't', uv.KeyKp5: 'u', uv.KeyKp6: 'v', uv.KeyKp7: 'w',
 	uv.KeyKp8: 'x', uv.KeyKp9: 'y',
 }
 
-// Final letters of cursor style keys
+// cursorKeys maps cursor navigation keys to CSI/SS3 final bytes.
 var cursorKeys = map[rune]byte{uv.KeyUp: 'A', uv.KeyDown: 'B', uv.KeyRight: 'C', uv.KeyLeft: 'D', uv.KeyHome: 'H', uv.KeyEnd: 'F', uv.KeyBegin: 'E'}
 
-// Numbers of tilde style keys
+// tildeKeys maps navigation and function keys to CSI ~ numeric codes.
 var tildeKeys = map[rune]int{
 	uv.KeyFind: 1, uv.KeyInsert: 2, uv.KeyDelete: 3, uv.KeySelect: 4, uv.KeyPgUp: 5, uv.KeyPgDown: 6,
 	uv.KeyF5: 15, uv.KeyF6: 17, uv.KeyF7: 18, uv.KeyF8: 19, uv.KeyF9: 20, uv.KeyF10: 21, uv.KeyF11: 23, uv.KeyF12: 24,
 	uv.KeyF13: 25, uv.KeyF14: 26, uv.KeyF15: 28, uv.KeyF16: 29, uv.KeyF17: 31, uv.KeyF18: 32, uv.KeyF19: 33, uv.KeyF20: 34,
 }
 
-// Final letters of the first four function keys
+// fnKeys maps F1-F4 to SS3/CSI final bytes.
 var fnKeys = map[rune]byte{uv.KeyF1: 'P', uv.KeyF2: 'Q', uv.KeyF3: 'R', uv.KeyF4: 'S'}
 
-// Kitty key codes of keys without a legacy form
+// kittyCodes maps keys without legacy sequences to Kitty Unicode key codes.
 var kittyCodes = map[rune]int{
 	uv.KeyCapsLock: 57358, uv.KeyScrollLock: 57359, uv.KeyNumLock: 57360, uv.KeyPrintScreen: 57361, uv.KeyPause: 57362, uv.KeyMenu: 57363,
 	uv.KeyF13: 57376, uv.KeyF14: 57377, uv.KeyF15: 57378, uv.KeyF16: 57379, uv.KeyF17: 57380, uv.KeyF18: 57381, uv.KeyF19: 57382, uv.KeyF20: 57383,
@@ -133,12 +133,12 @@ var kittyCodes = map[rune]int{
 	uv.KeyIsoLevel3Shift: 57453, uv.KeyIsoLevel5Shift: 57454,
 }
 
-// Reports whether the code is a modifier key on its own
+// modifierKey reports whether code is a standalone modifier key.
 func modifierKey(code rune) bool {
 	return code >= uv.KeyLeftShift && code <= uv.KeyIsoLevel5Shift
 }
 
-// Modifier parameter of xterm style sequences, one plus the modifier bits
+// xtermMod returns the 1-based xterm modifier parameter.
 func xtermMod(mod uv.KeyMod) int {
 	n := 1
 	if mod&uv.ModShift != 0 {
@@ -153,7 +153,7 @@ func xtermMod(mod uv.KeyMod) int {
 	return n
 }
 
-// Modifier parameter of kitty sequences, one plus the kitty modifier bits
+// kittyMod returns the 1-based Kitty modifier parameter.
 func kittyMod(mod uv.KeyMod) int {
 	n := 1
 	pairs := []struct {
@@ -168,7 +168,7 @@ func kittyMod(mod uv.KeyMod) int {
 	return n
 }
 
-// Encodes a key for the program under the modes in force
+// encodeKey encodes k using Kitty or xterm rules based on keyState.
 func encodeKey(k Key, st keyState) []byte {
 	if k.Release && st.kitty&ansi.KittyReportEventTypes == 0 {
 		return nil
@@ -182,7 +182,7 @@ func encodeKey(k Key, st keyState) []byte {
 	return legacyEncode(k, st)
 }
 
-// Control byte a printable key sends with ctrl held, false when it has none
+// ctrlByte returns the C0 control byte produced by Ctrl+r, or false if none.
 func ctrlByte(r rune) (byte, bool) {
 	r = unicode.ToLower(r)
 	switch {
@@ -208,7 +208,7 @@ func ctrlByte(r rune) (byte, bool) {
 	return 0, false
 }
 
-// Encodes a key the xterm way, with modifyOtherKeys forms when that is turned on
+// legacyEncode encodes a key using xterm sequences and modifyOtherKeys.
 func legacyEncode(k Key, st keyState) []byte {
 	mod := k.Mod &^ (uv.ModCapsLock | uv.ModNumLock | uv.ModScrollLock)
 	alt := mod&(uv.ModAlt|uv.ModMeta) != 0
@@ -327,7 +327,7 @@ func legacyEncode(k Key, st keyState) []byte {
 	return prefix([]byte(text))
 }
 
-// Encodes a key under the kitty keyboard protocol with the flags in force
+// kittyEncode encodes a key using the Kitty keyboard protocol.
 func kittyEncode(k Key, st keyState) []byte {
 	flags := st.kitty
 	mod := k.Mod &^ uv.ModScrollLock
@@ -404,7 +404,7 @@ func kittyEncode(k Key, st keyState) []byte {
 	return kittyCSI(int(key), shifted, base, 'u', mod, event, assoc)
 }
 
-// Unicode key code the kitty protocol names a text key by, letters lower case
+// kittyKey returns the normalized Unicode key code for a text key under the Kitty protocol.
 func kittyKey(k Key) rune {
 	if unicode.IsUpper(k.Code) && k.Mod&uv.ModShift != 0 {
 		return unicode.ToLower(k.Code)
@@ -415,7 +415,7 @@ func kittyKey(k Key) rune {
 	return k.Code
 }
 
-// Kitty sequence with the key and alternates, the modifiers with the event type, the text and the final byte
+// kittyCSI builds a Kitty CSI key sequence.
 func kittyCSI(code int, shifted, base rune, final byte, mod uv.KeyMod, event int, text string) []byte {
 	var sb strings.Builder
 	sb.WriteString("\x1b[")

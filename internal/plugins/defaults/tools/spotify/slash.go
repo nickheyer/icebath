@@ -23,8 +23,7 @@ func (c commands) Commands(*config.Config) []slash.Command {
 	}
 }
 
-// Runs the words after /spotify on the Spotify account of the session's profile: a person a chat app limits to some of its commands only
-// reads, everyone else controls playback and signs in and out. A usage error is the answer itself
+// Executes /spotify commands for the active profile, restricting limited chat callers to read-only actions
 func (c commands) spotify(ctx context.Context, call *slash.Call) (string, error) {
 	return slash.Answered(c.verbs.Run(ctx, server.From{Profile: call.Config.Profile(), Limited: call.Commands != nil}, call.Argument))
 }

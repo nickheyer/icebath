@@ -27,8 +27,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What programs do with the sessions of a profile: list them, make, read, change, delete and branch one, read what was said in it,
-// and have the agent answer a message in it
+// sessionRoutes returns session CRUD, transcript, chat, model-lock, and analytics routes.
 func (a *API) sessionRoutes() []Route {
 	return []Route{
 		{Name: "sessions", Method: http.MethodGet, Path: "/api/sessions", Handle: a.listSessions},
@@ -49,7 +48,7 @@ func (a *API) sessionRoutes() []Route {
 	}
 }
 
-// Seconds since 1970 of a time a session keeps, nil for one it has none of
+// stamp converts a protobuf timestamp to fractional Unix seconds, or nil if unset.
 func stamp(at *timestamppb.Timestamp) any {
 	if at == nil || at.AsTime().IsZero() || at.AsTime().Unix() <= 0 {
 		return nil
@@ -57,8 +56,7 @@ func stamp(at *timestamppb.Timestamp) any {
 	return float64(at.AsTime().UnixMilli()) / 1000
 }
 
-// Every field a usage row can tell, under the name the usage dashboard gives it: a sum or average over no value is null, and so is a time
-// of last use the store does not know
+// usageFields formats a usage analytics row into the response field map.
 func usageFields(row sessions.UsageRow) map[string]any {
 	sum := func(n *int64) any {
 		if n == nil {
@@ -79,9 +77,7 @@ func usageFields(row sessions.UsageRow) map[string]any {
 		"api_calls": sum(row.Calls), "tool_calls": sum(row.ToolCalls), "last_used_at": last, "avg_tokens_per_session": mean}
 }
 
-// Tells what the sessions of the profile used over the last days, 30 unless the request asks for 1 to 365, as the usage dashboard reads
-// it: by day, by model, in total, by model and provider from the session counters and from the model call records, and by helper task.
-// With model_rows_only the totals count only the sessions with a model
+// usageAnalytics returns profile usage breakdowns over the requested day window (default 30, max 365).
 func (a *API) usageAnalytics(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 	store, err := a.runner.Store(cfg)
 	if err != nil {
@@ -98,7 +94,7 @@ func (a *API) usageAnalytics(w http.ResponseWriter, r *http.Request, cfg *config
 		"total_input": summed["input_tokens"], "total_output": summed["output_tokens"], "total_cache_read": summed["cache_read_tokens"],
 		"total_reasoning": summed["reasoning_tokens"], "total_estimated_cost": summed["estimated_cost"],
 		"total_actual_cost": summed["actual_cost"], "total_sessions": summed["sessions"], "total_api_calls": summed["api_calls"]}}
-	// Each read under the name of its list, with the fields its rows tell
+	// Populate each breakdown slice with its projected fields.
 	for _, read := range []struct {
 		name   string
 		rows   func(sessions.Store, context.Context, string, time.Time) ([]sessions.UsageRow, error)
@@ -133,8 +129,7 @@ func (a *API) usageAnalytics(w http.ResponseWriter, r *http.Request, cfg *config
 	return nil
 }
 
-// A session as programs are told it: the model is the one it is held to, otherwise the one that answered in it last. The runtime revision
-// and generation are what a program sends back as expected_revision and expected_generation with a change it makes
+// sessionTold formats a session record for API responses, including effective model lock and concurrency fences.
 func (a *API) sessionTold(session *sessionsv1.Session) map[string]any {
 	used := session.GetUsage()
 	provider, model, held := session.GetProvider(), session.GetModel(), Hold{}
@@ -164,12 +159,12 @@ func (a *API) sessionTold(session *sessionsv1.Session) map[string]any {
 		"runtime_revision": session.GetRuntimeRevision(), "runtime_generation": session.GetRuntimeGeneration()}
 }
 
-// Answers with one session
+// sessionAnswer writes a single session JSON response.
 func (a *API) sessionAnswer(w http.ResponseWriter, status int, session *sessionsv1.Session) {
 	Write(w, status, map[string]any{"object": "icebath.session", "session": a.sessionTold(session)})
 }
 
-// A number of the query of a request that is zero or more, the default for one that is none, and at most the most it may be
+// counted parses a non-negative integer query parameter, falling back to otherwise and clamping to most.
 func counted(r *http.Request, name string, otherwise, most int) int {
 	n, err := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get(name)))
 	if err != nil || n < 0 {
@@ -178,7 +173,7 @@ func counted(r *http.Request, name string, otherwise, most int) int {
 	return min(n, most)
 }
 
-// The tool registry of the API, nil for an API served without tools
+// registry returns the tool registry, or nil when tools are unconfigured.
 func (a *API) registry() *tools.Registry {
 	if a.tools == nil {
 		return nil
@@ -194,8 +189,7 @@ func (a *API) show(cfg *config.Config, message *sessionsv1.Message) *sessionsv1.
 	return message
 }
 
-// seen returns what a program reading what was said in a session of the profile of cfg is told of each message: the message with the
-// notes the model wrote between steps shown as the session service shows them, and its hidden tool call arguments redacted
+// seen projects a stored message with intermediate commentary and redacted hidden tool arguments.
 func (a *API) seen(cfg *config.Config) func(*sessionsv1.Message) *sessionsv1.Message {
 	project := sessionsserver.Projection(cfg, a.sessions)
 	return func(message *sessionsv1.Message) *sessionsv1.Message {
@@ -203,8 +197,7 @@ func (a *API) seen(cfg *config.Config) func(*sessionsv1.Message) *sessionsv1.Mes
 	}
 }
 
-// The previews a request asks for with tool_preview_chars, nil when it names none. A length that is not a whole number is refused, and
-// the store refuses one that is not positive
+// previewed parses tool_preview_chars and returns a tool preview configuration, or nil if unset.
 func previewed(r *http.Request, registry *tools.Registry, profile string) (*sessions.Previews, error) {
 	text := strings.TrimSpace(r.URL.Query().Get("tool_preview_chars"))
 	if text == "" {
@@ -217,7 +210,7 @@ func previewed(r *http.Request, registry *tools.Registry, profile string) (*sess
 	return sessionsserver.Previews(registry, profile, chars), nil
 }
 
-// A whole number the query or path names, false when it names none, and an invalid_params refusal of the name when it is no number
+// wholeNumber parses an optional 64-bit integer parameter, returning an invalid_params refusal on parse failure.
 func wholeNumber(text, name string) (int64, bool, error) {
 	if text = strings.TrimSpace(text); text == "" {
 		return 0, false, nil
@@ -229,31 +222,26 @@ func wholeNumber(text, name string) (int64, bool, error) {
 	return n, true, nil
 }
 
-// The session of a request is not there for the program when the store finds it in no transcript the profile may read, the same as one it
-// does not have at all
+// notThere translates sessions.ErrNotFound into a 404 session_not_found failure.
 func notThere(err error, ref string) error {
 	if errors.Is(err, sessions.ErrNotFound) {
-		return missing("session_not_found", "There is no session %s.", ref)
+		return missing("session_not_found", "Session %s was not found.", ref)
 	}
 	return err
 }
 
-// The session whose rows a read of what was said in the session reads, as the session service picks it: the current transcript of its
-// creation receipt, otherwise the session a resume of it loads
+// readTarget resolves the session ID from which transcript reads should pull messages.
 func readTarget(r *http.Request, store sessions.Store, cfg *config.Config, session *sessionsv1.Session) (string, error) {
 	target, err := sessionsserver.ReadTarget(r.Context(), store, cfg.Profile(), session.GetId())
 	return target, notThere(err, session.GetId())
 }
 
-// The writer of the receipted changes a request makes to sessions: the API client of the key the request came with, the principal its
-// messages are admitted for too, so the same change sent again by the same client answers from its receipt
+// writer returns a receipted session writer scoped to the authenticated API client.
 func (a *API) writer(ctx context.Context) sessionsserver.Writer {
 	return sessionsserver.Writer{Principal: authority.PrincipalAPI.With(server.KeyID(ctx)), Sessions: a.sessions}
 }
 
-// The fences a program sends with a change of a session: the request id it sends the same change again under, and the runtime revision and
-// generation of the session it read, nil for those it sent none of. The session service takes the session's own counters for those, and
-// a new request id when the program sent none
+// fences holds optional idempotency and optimistic concurrency fields for session mutations.
 type fences struct {
 	request              string
 	revision, generation *int64
@@ -272,7 +260,7 @@ func (f fences) check() error {
 	return nil
 }
 
-// The fences of the query of a request
+// queryFences parses request_id, expected_revision, and expected_generation from URL query parameters.
 func queryFences(r *http.Request) (fences, error) {
 	query := r.URL.Query()
 	out := fences{request: strings.TrimSpace(query.Get("request_id"))}
@@ -291,7 +279,7 @@ func queryFences(r *http.Request) (fences, error) {
 	return out, out.check()
 }
 
-// The fences of the fields of a request body. A request id that is not text and a counter that is not a whole number are refused
+// bodyFences parses request_id, expected_revision, and expected_generation from a JSON request body.
 func bodyFences(body map[string]json.RawMessage) (fences, error) {
 	var out fences
 	if raw, ok := body["request_id"]; ok && string(raw) != "null" {
@@ -318,7 +306,7 @@ func bodyFences(body map[string]json.RawMessage) (fences, error) {
 	return out, out.check()
 }
 
-// The session of the profile the path of a request names, with the store it is kept in
+// pathSession resolves the session store and target session from the session_id path parameter.
 func (a *API) pathSession(r *http.Request, cfg *config.Config) (sessions.Store, *sessionsv1.Session, error) {
 	store, err := a.runner.Store(cfg)
 	if err != nil {
@@ -328,7 +316,7 @@ func (a *API) pathSession(r *http.Request, cfg *config.Config) (sessions.Store, 
 	return store, session, err
 }
 
-// Lists the sessions of the profile, those last active first
+// listSessions returns paginated sessions for the profile ordered by recent activity.
 func (a *API) listSessions(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 	store, err := a.runner.Store(cfg)
 	if err != nil {
@@ -346,7 +334,7 @@ func (a *API) listSessions(w http.ResponseWriter, r *http.Request, cfg *config.C
 	if err != nil {
 		return err
 	}
-	// A session in whose conversation a turn of a live process runs now is told as running one, as the session service lists it
+	// Annotate sessions that currently have an active turn running in a live process.
 	sessionsserver.MarkRunning(r.Context(), store, cfg.Profile(), listed...)
 	data := make([]any, 0, len(listed))
 	for _, session := range listed {
@@ -356,10 +344,10 @@ func (a *API) listSessions(w http.ResponseWriter, r *http.Request, cfg *config.C
 	return nil
 }
 
-// Key of a session's settings that holds what the agent is told for every answer in the session, as the program that made it set it
+// ModelConfig key storing a per-session custom system prompt.
 const promptKey = "api_system_prompt"
 
-// What the agent is told for every answer in the session, nothing for a session no program set it for
+// sessionPrompt extracts the custom system prompt from a session's ModelConfig, or empty if unset.
 func sessionPrompt(session *sessionsv1.Session) string {
 	var held map[string]any
 	if json.Unmarshal([]byte(session.GetModelConfig()), &held) != nil {
@@ -369,11 +357,10 @@ func sessionPrompt(session *sessionsv1.Session) string {
 	return prompt
 }
 
-// Ids a program may give a session it makes: a word with nothing in it that could name a file elsewhere or break a header
+// Allowed pattern for client-supplied session IDs (safe for filenames and HTTP headers).
 var sessionID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$`)
 
-// createSession creates a session in the profile for a program to chat with the agent. It uses the id, title, folder, model and system
-// prompt from the request when the request sets them.
+// createSession creates a session in the profile using optional id, title, directory, model, and system prompt fields.
 func (a *API) createSession(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 	var body map[string]json.RawMessage
 	if r.ContentLength != 0 {
@@ -381,7 +368,7 @@ func (a *API) createSession(w http.ResponseWriter, r *http.Request, cfg *config.
 			return err
 		}
 	}
-	// A field that is there says something, of the kind the field takes
+	// Parse optional string fields strictly as JSON strings.
 	text := func(name, code string) (string, error) {
 		raw, ok := body[name]
 		if !ok || string(raw) == "null" {
@@ -390,7 +377,7 @@ func (a *API) createSession(w http.ResponseWriter, r *http.Request, cfg *config.
 		var value string
 		if json.Unmarshal(raw, &value) != nil {
 			return "", &failure{Status: http.StatusBadRequest, Kind: invalidRequest, Code: code, Param: name,
-				Message: "The request's " + name + " is not a string. Send it as a string."}
+				Message: name + " must be a string."}
 		}
 		return value, nil
 	}
@@ -413,8 +400,8 @@ func (a *API) createSession(w http.ResponseWriter, r *http.Request, cfg *config.
 	if id != "" {
 		if !sessionID.MatchString(id) {
 			return &failure{Status: http.StatusBadRequest, Kind: invalidRequest, Code: "invalid_session_id",
-				Message: "The id is none a session may have. Send up to 256 letters, digits, dots, colons, dashes or underscores, starting " +
-					"with a letter or a digit."}
+				Message: "Invalid session id. Use 1 to 256 letters, digits, dots, colons, hyphens, or underscores, starting " +
+					"with a letter or digit."}
 		}
 		if _, err := store.Get(ctx, id); err == nil {
 			return claimed(id)
@@ -461,13 +448,13 @@ func (a *API) createSession(w http.ResponseWriter, r *http.Request, cfg *config.
 	}
 	session, err := store.Create(ctx, made)
 	if err != nil {
-		// Another request made a session under the id meanwhile
+		// Detect concurrent creation with the same custom ID.
 		if _, there := store.Get(ctx, id); id != "" && there == nil {
 			return claimed(id)
 		}
 		return err
 	}
-	// A session made for a model is held to it from the first answer on, and is not made at all when it can't be
+	// Apply the requested model lock immediately and roll back session creation if locking fails.
 	if held != (modelRoute{}) {
 		if err := a.holding(ctx, session.GetId(), held); err != nil {
 			return errors.Join(err, a.drop(ctx, store, session.GetId()))
@@ -480,13 +467,13 @@ func (a *API) createSession(w http.ResponseWriter, r *http.Request, cfg *config.
 	return nil
 }
 
-// Told a program that makes a session under an id another session has
+// claimed returns a 409 Conflict failure when a session ID already exists.
 func claimed(id string) *failure {
 	return &failure{Status: http.StatusConflict, Kind: invalidRequest, Code: "session_exists",
-		Message: "There is a session " + id + " already. Make the session under another id, or none."}
+		Message: "Session " + id + " already exists. Choose a different id or omit it."}
 }
 
-// Has the agent hold the session to the model, or let go of the hold for no model: every later answer in the session comes from it
+// holding locks a session to a model route or clears the lock when held is zero.
 func (a *API) holding(ctx context.Context, session string, held modelRoute) error {
 	agent, err := a.agent()
 	if err != nil {
@@ -494,12 +481,12 @@ func (a *API) holding(ctx context.Context, session string, held modelRoute) erro
 	}
 	if err := agent.Hold(ctx, session, Hold{Provider: held.Provider, Model: held.Model, Effort: held.Effort, Speed: held.Speed}); err != nil {
 		return &failure{Status: http.StatusConflict, Kind: invalidRequest, Code: "model_lock_unavailable",
-			Message: "The session can't be held to the model. " + strs.Full(err.Error())}
+			Message: "Failed to lock session model. " + strs.Full(err.Error())}
 	}
 	return nil
 }
 
-// Tells one session
+// getSession returns metadata for a single session.
 func (a *API) getSession(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 	store, session, err := a.pathSession(r, cfg)
 	if err != nil {
@@ -510,10 +497,7 @@ func (a *API) getSession(w http.ResponseWriter, r *http.Request, cfg *config.Con
 	return nil
 }
 
-// Changes what a program may change of a session: its title, whether it is pinned, archived or hidden, whether it was read, and that it
-// ended. The title and the marks are one receipted change of the session under the request id, the revision and the generation the
-// request sends, so the same change sent again answers from its receipt, and a change of a session that moved past the revision it names
-// is refused with revision_conflict
+// patchSession updates session title, flags, system prompt, or end reason with optional receipted fences.
 func (a *API) patchSession(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 	store, session, err := a.pathSession(r, cfg)
 	if err != nil {
@@ -533,7 +517,7 @@ func (a *API) patchSession(w http.ResponseWriter, r *http.Request, cfg *config.C
 	}
 	if slices.Sort(unknown); len(unknown) > 0 {
 		return &failure{Status: http.StatusBadRequest, Kind: invalidRequest, Code: "unsupported_session_fields",
-			Message: "A program can't change " + strs.And(unknown) + " of a session. It changes " + strs.And(allowed) + "."}
+			Message: "Unsupported session fields: " + strs.And(unknown) + ". Supported fields: " + strs.And(allowed) + "."}
 	}
 	fenced, err := bodyFences(body)
 	if err != nil {
@@ -542,10 +526,9 @@ func (a *API) patchSession(w http.ResponseWriter, r *http.Request, cfg *config.C
 	ctx := r.Context()
 	mark := &sessionsv1.MarkRequest{Id: session.GetId(), Profile: cfg.Profile(), RequestId: fenced.request, ExpectedRevision: fenced.revision,
 		ExpectedGeneration: fenced.generation}
-	// A switch of the session is true or false, which is told for each that is neither
 	notSwitch := func(name string) *failure {
 		return &failure{Status: http.StatusBadRequest, Kind: invalidRequest, Code: "invalid_session_field", Param: name,
-			Message: "The " + name + " of the request is neither true nor false. Send one of them."}
+			Message: name + " must be true or false."}
 	}
 	for _, flag := range []struct {
 		name string
@@ -573,7 +556,7 @@ func (a *API) patchSession(w http.ResponseWriter, r *http.Request, cfg *config.C
 		var text string
 		if json.Unmarshal(raw, &text) != nil || strings.TrimSpace(text) == "" {
 			return &failure{Status: http.StatusBadRequest, Kind: invalidRequest, Code: "invalid_title", Param: "title",
-				Message: "The title of the request says nothing. Send the title as text."}
+				Message: "title must be a non-empty string."}
 		}
 		clean, err := sessions.SanitizeTitle(strings.TrimSpace(text))
 		if err != nil {
@@ -582,7 +565,7 @@ func (a *API) patchSession(w http.ResponseWriter, r *http.Request, cfg *config.C
 		title = &clean
 	}
 	if _, err := a.writer(ctx).Mark(ctx, store, session, mark, title); err != nil {
-		// A title another session holds, or the title of a bot's Bot Session, is a title the program can't give
+		// Map duplicate title or locked bot session errors to 400 invalid_title.
 		_, taken := errors.AsType[*sessions.TitleConflict](err)
 		_, locked := errors.AsType[*sessions.BotChatLocked](err)
 		if taken || locked {
@@ -591,11 +574,11 @@ func (a *API) patchSession(w http.ResponseWriter, r *http.Request, cfg *config.C
 		return err
 	}
 	if raw, ok := body["system_prompt"]; ok {
-		// Nothing, or text that says nothing, has the agent told nothing more in the session
+		// Clear the per-session system prompt when null or whitespace-only.
 		var prompt *string
 		if json.Unmarshal(raw, &prompt) != nil {
 			return &failure{Status: http.StatusBadRequest, Kind: invalidRequest, Code: "invalid_system_prompt", Param: "system_prompt",
-				Message: "The request's system_prompt is not a string. Send it as a string."}
+				Message: "system_prompt must be a string."}
 		}
 		var value any
 		if prompt != nil && strings.TrimSpace(*prompt) != "" {
@@ -622,11 +605,8 @@ func (a *API) patchSession(w http.ResponseWriter, r *http.Request, cfg *config.C
 	return nil
 }
 
-// Deletes a session, with the sessions it continued and those its agent delegated to, as one receipted change under the request id, the
-// revision and the generation the query sends. With keep_pinned, a pinned session among them refuses the delete with session_pinned and
-// nothing is removed. The same delete sent again under its request id answers from its receipt, also once the session is gone, and a
-// delete of a session the store does not have at all is done already: it answers already_absent, so a program that took the session off
-// its list never puts it back (upstream delete_session_endpoint). A session of another profile is not found
+// deleteSession deletes a session lineage with optional receipted idempotency and keep_pinned checks.
+// Deleting an already absent session returns already_absent: true; sessions in other profiles return 404.
 func (a *API) deleteSession(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 	fenced, err := queryFences(r)
 	if err != nil {
@@ -641,7 +621,7 @@ func (a *API) deleteSession(w http.ResponseWriter, r *http.Request, cfg *config.
 		if fenced.request == "" {
 			return absent(w, ctx, store, ref, err)
 		}
-		// The receipt of a delete is kept under the id the program named, so a delete sent again after it removed the session still finds it
+		// Look up the prior delete receipt using the requested ID so retries return the recorded session list.
 		session = &sessionsv1.Session{Id: ref, Profile: cfg.Profile()}
 		if fenced.revision == nil {
 			result, ok, receiptErr := store.Runtime().MutationReceipt(ctx, a.writer(ctx).Principal, ref, fenced.request)
@@ -661,7 +641,7 @@ func (a *API) deleteSession(w http.ResponseWriter, r *http.Request, cfg *config.
 		RequestId: fenced.request, ExpectedRevision: fenced.revision, ExpectedGeneration: fenced.generation,
 		KeepPinned: Flag(r.URL.Query().Get("keep_pinned"), false)})
 	if deleteErr != nil {
-		// A session gone with no receipt of this delete is answered as one that was never asked about
+		// Return already_absent if the session disappeared before the delete ran and left no receipt.
 		if refusal, refused := fault.Refused(deleteErr); err != nil && (errors.Is(deleteErr, sessions.ErrNotFound) ||
 			refused && refusal.Reason == fault.ReasonNotFound) {
 			return absent(w, ctx, store, ref, err)
@@ -672,8 +652,7 @@ func (a *API) deleteSession(w http.ResponseWriter, r *http.Request, cfg *config.
 	return nil
 }
 
-// absent answers a delete of a session the store does not have at all as done already, and passes on missed, the not found of the
-// profile, for a session the store has on another profile or can't read
+// absent returns already_absent when ref does not exist anywhere in the store, or forwards missed when it belongs to another profile.
 func absent(w http.ResponseWriter, ctx context.Context, store sessions.Store, ref string, missed error) error {
 	if _, err := store.Get(ctx, ref); !errors.Is(err, sessions.ErrNotFound) {
 		return missed
@@ -683,7 +662,7 @@ func absent(w http.ResponseWriter, ctx context.Context, store sessions.Store, re
 	return nil
 }
 
-// A message of a session as programs are told it
+// messageTold formats a session message for API responses.
 func messageTold(session string, message *sessionsv1.Message) map[string]any {
 	role := strings.ToLower(strings.TrimPrefix(message.GetRole().String(), "ROLE_"))
 	out := map[string]any{"id": message.GetId(), "session_id": session, "role": role, "content": message.GetText(),
@@ -715,15 +694,15 @@ func messageTold(session string, message *sessionsv1.Message) map[string]any {
 	if message.GetCompacted() {
 		out["compacted"] = true
 	}
-	// A message the store read cut short says so, with the size of its whole content in bytes and in characters
+	// Include byte/char sizes when the store truncated the message content.
 	if message.GetTruncated() {
 		out["content_truncated"], out["content_bytes"], out["content_chars"] = true, message.GetContentBytes(), message.GetContentChars()
 	}
-	// A compaction handoff row of a stored read names how many messages it summarized
+	// Include summarized message count on compaction rows.
 	if message.GetDisplay() == "compaction" {
 		out["compacted_messages"] = message.GetCompactedMessages()
 	}
-	// Each image the message shows is told by its type, with a data URL of its bytes when the read kept them
+	// Include image MIME types and optional inline base64 data URLs.
 	if media := message.GetMedia(); len(media) > 0 {
 		told := make([]any, 0, len(media))
 		for _, item := range media {
@@ -738,11 +717,7 @@ func messageTold(session string, message *sessionsv1.Message) map[string]any {
 	return out
 }
 
-// Tells what was said in a session, a page at a time, read from the session a resume of it loads: the shown messages with
-// include_compacted, else the active ones, across the compression lineage unless include_lineage is false. order desc or latest, latest,
-// and a before cursor page back from the newest end, and so does a request that names no order, no limit and no cursor, as a reader
-// opening the conversation shows it; desc lists the page newest first, every other page is oldest first. A page from the newest end that
-// left older messages gives next_cursor for the page before it. tool_preview_chars cuts long tool results to previews
+// sessionMessages returns a paginated slice of visible session messages with optional ordering, lineage, and tool previews.
 func (a *API) sessionMessages(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 	store, session, err := a.pathSession(r, cfg)
 	if err != nil {
@@ -804,8 +779,7 @@ func (a *API) sessionMessages(w http.ResponseWriter, r *http.Request, cfg *confi
 	return nil
 }
 
-// One shown message of a session with its whole content, found across its resume lineage, such as a tool result a page cut to its
-// preview. A message the transcript does not show is not found
+// sessionMessage expands and returns a single visible message from the session's resume lineage.
 func (a *API) sessionMessage(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 	store, session, err := a.pathSession(r, cfg)
 	if err != nil {
@@ -824,15 +798,14 @@ func (a *API) sessionMessage(w http.ResponseWriter, r *http.Request, cfg *config
 		return err
 	}
 	if message == nil {
-		return fault.Refuse(fault.ReasonNotFound, "message", "The transcript of the session shows no message with that id.")
+		return fault.Refuse(fault.ReasonNotFound, "message", "Message not found in session transcript.")
 	}
 	Write(w, http.StatusOK, map[string]any{"object": "icebath.session.message", "session_id": session.GetId(), "profile": cfg.Profile(),
 		"message": messageTold(session.GetId(), a.seen(cfg)(message))})
 	return nil
 }
 
-// Lists the prompts a person sent in a session and the sessions it continues, oldest first, read from the session a resume of it loads:
-// limit, 500 unless given, after after_row_id, the next_cursor of the page before
+// sessionTimeline lists user prompts and compaction markers in chronological order across the resume lineage.
 func (a *API) sessionTimeline(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 	store, session, err := a.pathSession(r, cfg)
 	if err != nil {
@@ -873,9 +846,7 @@ func (a *API) sessionTimeline(w http.ResponseWriter, r *http.Request, cfg *confi
 	return nil
 }
 
-// The page of shown messages that starts at one prompt of a session, a row_id of its timeline: limit, 120 unless given, with long tool
-// results cut to tool_preview_chars. next_cursor is the before cursor of the /messages page of the display view right before the prompt.
-// A message that is not a shown prompt of the conversation is not found
+// sessionPromptPage returns the page of visible messages starting at a given timeline prompt row ID.
 func (a *API) sessionPromptPage(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 	store, session, err := a.pathSession(r, cfg)
 	if err != nil {
@@ -905,7 +876,7 @@ func (a *API) sessionPromptPage(w http.ResponseWriter, r *http.Request, cfg *con
 		return err
 	}
 	if page == nil {
-		return fault.Refuse(fault.ReasonNotFound, "message", "No prompt the conversation shows has that id.")
+		return fault.Refuse(fault.ReasonNotFound, "message", "Prompt not found in session transcript.")
 	}
 	data := make([]any, 0, len(page.Messages))
 	seen := a.seen(cfg)
@@ -922,14 +893,7 @@ func (a *API) sessionPromptPage(w http.ResponseWriter, r *http.Request, cfg *con
 	return nil
 }
 
-// Reads one page of what was said in a session as it is stored, without the agent: the shown messages of the conversation, each compaction
-// handoff as a row of its own, row_kind compaction, right before the message that holds it, and before them the calls of tool results on
-// the page whose calls are on an earlier page. order oldest, the default, polls forward from cursor and always gives next_cursor, so a
-// reader that caught up polls on with it and reads what was appended since; reset tells that the read started over from the first page,
-// because the transcript changed other than by appends or the cursor no longer fits. order latest pages back from the newest message and
-// gives no next_cursor past the oldest page. A page holds limit rows, 100 unless given and 1 to 500, and at most two MiB. Images keep
-// their type and drop their bytes, which /messages/{message} reads whole, unless inline_images asks for them on the page. A compaction row
-// names the count of messages it summarized as compacted_messages
+// sessionTranscript returns stored transcript pages with compaction rows, cursor polling, and optional inline images.
 func (a *API) sessionTranscript(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 	store, session, err := a.pathSession(r, cfg)
 	if err != nil {
@@ -946,9 +910,9 @@ func (a *API) sessionTranscript(w http.ResponseWriter, r *http.Request, cfg *con
 	if err != nil {
 		return err
 	}
-	// A limit the program names is 1 at least, since 0 is the store's word for none; one past 500 the session service refuses
+	// Reject explicit limits below 1 because 0 means unset in the store RPC.
 	if named && limit < 1 {
-		return fault.Refuse(fault.ReasonInvalidParams, "limit", "A page holds 1 to 500 rows.")
+		return fault.Refuse(fault.ReasonInvalidParams, "limit", "limit must be between 1 and 500.")
 	}
 	page, err := sessionsserver.StoredPage(r.Context(), store, cfg, &sessionsv1.StoredRequest{Id: session.GetId(), Profile: cfg.Profile(),
 		Cursor: strings.TrimSpace(query.Get("cursor")), Limit: int32(min(limit, math.MaxInt32)), Latest: order == "latest",
@@ -974,9 +938,7 @@ func (a *API) sessionTranscript(w http.ResponseWriter, r *http.Request, cfg *con
 	return nil
 }
 
-// Branches a session: the branch holds what was said so far and goes its own way from there. A branch that sends a request id is a
-// receipted change of the session, which copies the active messages before before_message_id and answers the same branch when it is sent
-// again, under the revision and the generation the request sends
+// forkSession branches a session at an optional before_message_id cutoff, supporting receipted retries.
 func (a *API) forkSession(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 	store, session, err := a.pathSession(r, cfg)
 	if err != nil {
@@ -1005,13 +967,13 @@ func (a *API) forkSession(w http.ResponseWriter, r *http.Request, cfg *config.Co
 	if err != nil {
 		return err
 	}
-	// The same receipted fork sent again answers the copy it made before, in which a turn may run now
+	// Refresh running state on the forked session in case a replayed receipt returns an already-active fork.
 	sessionsserver.MarkRunning(ctx, store, cfg.Profile(), branch.GetSession())
 	a.sessionAnswer(w, http.StatusCreated, branch.GetSession())
 	return nil
 }
 
-// A request that has the agent answer a message in a session
+// sessionChatRequest is the JSON request body for session chat endpoints.
 type sessionChatRequest struct {
 	Message      json.RawMessage `json:"message"`
 	Input        json.RawMessage `json:"input"`
@@ -1021,7 +983,7 @@ type sessionChatRequest struct {
 	Provider     string          `json:"provider"`
 }
 
-// What a request to answer in a session asks of the agent
+// sessionAsk validates and extracts the asking parameters for a session chat request.
 func (a *API) sessionAsk(w http.ResponseWriter, r *http.Request, cfg *config.Config) (*sessionsv1.Session, asking, string, error) {
 	_, session, err := a.pathSession(r, cfg)
 	if err != nil {
@@ -1049,7 +1011,7 @@ func (a *API) sessionAsk(w http.ResponseWriter, r *http.Request, cfg *config.Con
 	}
 	if !read.visible() {
 		return nil, asking{}, "", &failure{Status: http.StatusBadRequest, Kind: invalidRequest, Code: "invalid_message",
-			Message: "The request has no message that says or shows anything. Send it as message."}
+			Message: "Message content cannot be empty."}
 	}
 	model := strs.Filled(strings.TrimSpace(body.Model), session.GetModel(), modelName(cfg))
 	return session, asking{session: session.GetId(), text: strs.Filled(strings.TrimSpace(read.text), lookAt),
@@ -1057,7 +1019,7 @@ func (a *API) sessionAsk(w http.ResponseWriter, r *http.Request, cfg *config.Con
 		route: a.route(cfg, body.Model, body.Provider), model: model, tuning: tuning}, strings.TrimSpace(read.text), nil
 }
 
-// The provider and the model a session answers with after an answer, as far as the session keeps them
+// runtime returns the session's current provider and model for chat response metadata.
 func (a *API) runtime(ctx context.Context, cfg *config.Config, session string) map[string]any {
 	out := map[string]any{"provider": "", "model": ""}
 	if store, err := a.runner.Store(cfg); err == nil {
@@ -1068,7 +1030,7 @@ func (a *API) runtime(ctx context.Context, cfg *config.Config, session string) m
 	return out
 }
 
-// Has the agent answer a message in a session, and answers with what it wrote
+// sessionChat runs a turn in the target session and returns the completed response.
 func (a *API) sessionChat(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 	session, ask, _, err := a.sessionAsk(w, r, cfg)
 	if err != nil {
@@ -1105,7 +1067,7 @@ func (a *API) sessionChat(w http.ResponseWriter, r *http.Request, cfg *config.Co
 	return nil
 }
 
-// Has the agent answer a message in a session, telling what it does as it happens
+// sessionChatStream runs a turn in the target session and streams SSE events.
 func (a *API) sessionChatStream(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 	session, ask, said, err := a.sessionAsk(w, r, cfg)
 	if err != nil {
@@ -1153,8 +1115,7 @@ func (a *API) sessionChatStream(w http.ResponseWriter, r *http.Request, cfg *con
 				turned = append(turned, messageTold(session.GetId(), said))
 				switch said.GetRole() {
 				case sessionsv1.Role_ROLE_ASSISTANT:
-					// The notes the model wrote between steps streamed as reasoning, and stand in for the text beside them, which can be an
-					// answer begun while tools are pending
+					// Emit model commentary alongside reasoning if any was produced before tool calls.
 					for _, note := range said.GetCommentary() {
 						out.send("assistant.commentary", map[string]any{"message_id": message, "text": note, "already_streamed": false})
 					}
@@ -1163,7 +1124,7 @@ func (a *API) sessionChatStream(w http.ResponseWriter, r *http.Request, cfg *con
 						out.send("assistant.commentary", map[string]any{"message_id": message, "text": text, "already_streamed": true})
 					}
 					for _, call := range step.Message.GetToolCalls() {
-						// A call through tool search is told as a call of the tool it runs
+						// Unwrap tool_search proxy calls to report the underlying tool.
 						call = tools.Shown(call)
 						arguments := cmp.Or(call.GetShown(), call.GetArguments())
 						title, label, sign := a.shown(call.GetName(), arguments)
@@ -1205,9 +1166,7 @@ func (a *API) sessionChatStream(w http.ResponseWriter, r *http.Request, cfg *con
 	return nil
 }
 
-// hold resolves the model a program asks to lock a session to, and the source of that choice. A model name from the profile maps to its
-// configured model. The agent's name, or an empty model, removes the lock. Any other name is the model itself when the profile allows
-// other models, and is refused otherwise, so a session is never reported as locked while the profile's model still answers in it.
+// hold resolves the model route and source for locking a session, or clears the lock when matching the agent name or empty.
 func (a *API) hold(cfg *config.Config, model, provider string) (modelRoute, string, error) {
 	model, provider = strings.TrimSpace(model), strings.TrimSpace(provider)
 	if model == "" && provider == "" || agentNamed(cfg, model) && provider == "" {
@@ -1216,8 +1175,8 @@ func (a *API) hold(cfg *config.Config, model, provider string) (modelRoute, stri
 	route := a.route(cfg, model, provider)
 	if route == (modelRoute{}) {
 		return modelRoute{}, "", &failure{Status: http.StatusConflict, Kind: invalidRequest, Code: "model_lock_unavailable",
-			Message: "The session can't be locked to " + strs.Filled(model, provider) + ": it is not one of the profile's model names, and the profile " +
-				"does not allow other models. Add the name to Other model names in /settings api, or turn on Any model there."}
+			Message: "Cannot lock session to " + strs.Filled(model, provider) + ": not a configured model alias, and direct model requests " +
+				"are disabled. Add an alias or enable Any model in /settings api."}
 	}
 	source := "request"
 	if _, routes := modelRoutes(cfg); routes[model] != (modelRoute{}) {
@@ -1226,8 +1185,7 @@ func (a *API) hold(cfg *config.Config, model, provider string) (modelRoute, stri
 	return route, source, nil
 }
 
-// Holds a session to a model: every later answer in it comes from that model, until a program names another. The name the agent goes
-// by lets go of the hold, so the model of the profile answers again
+// sessionModel locks a session to a model route or clears the lock when the profile agent name is passed.
 func (a *API) sessionModel(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 	_, session, err := a.pathSession(r, cfg)
 	if err != nil {
@@ -1246,13 +1204,13 @@ func (a *API) sessionModel(w http.ResponseWriter, r *http.Request, cfg *config.C
 	}
 	if strings.TrimSpace(body.Model) == "" && strings.TrimSpace(body.Provider) == "" {
 		return &failure{Status: http.StatusBadRequest, Kind: invalidRequest, Code: "missing_model", Param: "model",
-			Message: "The request has no model. Send the model to lock the session to, or the agent's name to remove the lock."}
+			Message: "Request is missing model. Specify a model to lock or the agent name to clear the lock."}
 	}
 	held, source, err := a.hold(cfg, body.Model, body.Provider)
 	if err != nil {
 		return err
 	}
-	// How hard the model thinks and how fast it answers in the session, where the request says: over what the name stands for
+	// Apply explicit reasoning effort and speed overrides on top of the resolved route.
 	tuning, err := tuned(raw)
 	if err != nil {
 		return err

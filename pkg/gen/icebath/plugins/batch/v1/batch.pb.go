@@ -22,44 +22,44 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// What a batch runs and how
+// Configuration options for a batch run.
 type Options struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Name of the batch and of its folder
+	// Batch name and directory name.
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	// JSONL file of the rows, each an object with a prompt
+	// Path to the input JSONL dataset where each row object has a prompt.
 	Dataset string `protobuf:"bytes,2,opt,name=dataset,proto3" json:"dataset,omitempty"`
-	// Rows of one batch of the dataset, which one worker runs in turn, and the batches run at the same time
+	// Sub-batch size per worker and number of concurrent workers.
 	BatchSize int32 `protobuf:"varint,3,opt,name=batch_size,json=batchSize,proto3" json:"batch_size,omitempty"`
 	Workers   int32 `protobuf:"varint,4,opt,name=workers,proto3" json:"workers,omitempty"`
-	// Distribution the toolsets of each row are sampled from
+	// Toolset distribution name used to sample per-row toolsets.
 	Distribution string `protobuf:"bytes,5,opt,name=distribution,proto3" json:"distribution,omitempty"`
-	// Toolsets every row is held to when restricted, the distribution unused
+	// Fixed toolsets applied to every row when restricted is true (overrides distribution).
 	Toolsets   []string `protobuf:"bytes,6,rep,name=toolsets,proto3" json:"toolsets,omitempty"`
 	Restricted bool     `protobuf:"varint,7,opt,name=restricted,proto3" json:"restricted,omitempty"`
-	// Most model calls of a row, zero for the profile's own limit
+	// Maximum model turns per row; 0 uses the profile default.
 	MaxTurns int32 `protobuf:"varint,8,opt,name=max_turns,json=maxTurns,proto3" json:"max_turns,omitempty"`
-	// Provider and model the rows run on, and how hard the model thinks. The profile's own when empty
+	// Provider, model, and reasoning effort; empty values use the profile defaults.
 	Provider string `protobuf:"bytes,9,opt,name=provider,proto3" json:"provider,omitempty"`
 	Model    string `protobuf:"bytes,10,opt,name=model,proto3" json:"model,omitempty"`
 	Effort   string `protobuf:"bytes,11,opt,name=effort,proto3" json:"effort,omitempty"`
-	// What the agent is told on top of what every session is told, kept out of the trajectories
+	// Additional system instructions excluded from exported trajectories.
 	Instructions string `protobuf:"bytes,12,opt,name=instructions,proto3" json:"instructions,omitempty"`
-	// JSON file of messages every model call sends ahead of a row's conversation
+	// Path to a JSON file of prefill messages prepended to every model call.
 	Prefill string `protobuf:"bytes,13,opt,name=prefill,proto3" json:"prefill,omitempty"`
-	// First rows of the dataset run, zero for all of them
+	// Maximum number of initial dataset rows to run; 0 runs all rows.
 	MaxSamples int32 `protobuf:"varint,14,opt,name=max_samples,json=maxSamples,proto3" json:"max_samples,omitempty"`
-	// Longest a row may take in seconds, zero for no limit
+	// Per-row timeout in seconds; 0 disables the timeout.
 	RowTimeout int32 `protobuf:"varint,15,opt,name=row_timeout,json=rowTimeout,proto3" json:"row_timeout,omitempty"`
-	// Times a row that failed is tried again before the batch goes on
+	// Number of retries for a failed row before moving on.
 	Retries int32 `protobuf:"varint,16,opt,name=retries,proto3" json:"retries,omitempty"`
-	// A row none of whose replies holds reasoning is discarded
+	// Discard rows if no reply contains reasoning content.
 	RequireReasoning bool `protobuf:"varint,17,opt,name=require_reasoning,json=requireReasoning,proto3" json:"require_reasoning,omitempty"`
-	// The trajectories are compressed to the token budget once the batch ends
+	// Compress output trajectories to the target token budget after batch completion.
 	Compress bool `protobuf:"varint,18,opt,name=compress,proto3" json:"compress,omitempty"`
-	// How fast the provider serves the rows: normal, slow, fast or ultrafast. Empty for Speed of the batch settings
+	// Provider speed tier ("normal", "slow", "fast", or "ultrafast"); empty uses the batch settings default.
 	Speed string `protobuf:"bytes,19,opt,name=speed,proto3" json:"speed,omitempty"`
-	// Folders its rows change without asking, besides each row's folder
+	// Additional writable directories beyond each row's working directory.
 	Writable      []string `protobuf:"bytes,20,rep,name=writable,proto3" json:"writable,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -235,7 +235,7 @@ func (x *Options) GetWritable() []string {
 	return nil
 }
 
-// Tokens and money a batch or a row took
+// Token counts, API call count, and cost for a batch or row.
 type Usage struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Input         int64                  `protobuf:"varint,1,opt,name=input,proto3" json:"input,omitempty"`
@@ -331,32 +331,32 @@ func (x *Usage) GetCost() float64 {
 type Batch struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Options *Options               `protobuf:"bytes,1,opt,name=options,proto3" json:"options,omitempty"`
-	// running, stopped, done, failed, or cut when the icebath that ran it ended first
+	// Batch state: "running", "stopped", "done", "failed", or "cut".
 	State   string                 `protobuf:"bytes,2,opt,name=state,proto3" json:"state,omitempty"`
 	Started *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=started,proto3" json:"started,omitempty"`
 	Ended   *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=ended,proto3" json:"ended,omitempty"`
-	// Why it stopped or failed
+	// Stop or failure reason.
 	Reason string `protobuf:"bytes,5,opt,name=reason,proto3" json:"reason,omitempty"`
-	// Rows of the dataset, and how many ended each way
+	// Total dataset rows and counts per terminal/active state.
 	Total     int32 `protobuf:"varint,6,opt,name=total,proto3" json:"total,omitempty"`
 	Done      int32 `protobuf:"varint,7,opt,name=done,proto3" json:"done,omitempty"`
 	Discarded int32 `protobuf:"varint,8,opt,name=discarded,proto3" json:"discarded,omitempty"`
 	Failed    int32 `protobuf:"varint,9,opt,name=failed,proto3" json:"failed,omitempty"`
 	Running   int32 `protobuf:"varint,10,opt,name=running,proto3" json:"running,omitempty"`
-	// Rows done before this run of it, which it did not run again
+	// Rows already completed in an earlier run and skipped during resume.
 	Skipped int32 `protobuf:"varint,11,opt,name=skipped,proto3" json:"skipped,omitempty"`
-	// Batches of this run of it, and how many ended
+	// Total sub-batches in this run and count completed.
 	Batches     int32  `protobuf:"varint,12,opt,name=batches,proto3" json:"batches,omitempty"`
 	BatchesDone int32  `protobuf:"varint,13,opt,name=batches_done,json=batchesDone,proto3" json:"batches_done,omitempty"`
 	Usage       *Usage `protobuf:"bytes,14,opt,name=usage,proto3" json:"usage,omitempty"`
-	// Folder of its files
+	// Batch output directory.
 	Folder string `protobuf:"bytes,15,opt,name=folder,proto3" json:"folder,omitempty"`
-	// It runs in this icebath
+	// True if the batch is running in the current icebath instance.
 	Here bool `protobuf:"varint,16,opt,name=here,proto3" json:"here,omitempty"`
-	// File of every trajectory combined, and the compressed one, once written
+	// Paths to the combined trajectory file and compressed trajectory file once written.
 	Trajectories string `protobuf:"bytes,17,opt,name=trajectories,proto3" json:"trajectories,omitempty"`
 	Compressed   string `protobuf:"bytes,18,opt,name=compressed,proto3" json:"compressed,omitempty"`
-	// Id of the compression of its trajectories, which the Trajectories screen and /trajectory show follow
+	// Compression job ID for this batch's trajectories.
 	Compression   string `protobuf:"bytes,19,opt,name=compression,proto3" json:"compression,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -525,29 +525,29 @@ func (x *Batch) GetCompression() string {
 	return ""
 }
 
-// One row of a batch as it came out
+// Result state for a single dataset row.
 type Row struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Place of the row in the dataset, from 0
+	// Zero-based row index in the dataset.
 	Index int32 `protobuf:"varint,1,opt,name=index,proto3" json:"index,omitempty"`
-	// running, done, discarded, failed or stopped
+	// Row state: "running", "done", "discarded", "failed", or "stopped".
 	State string `protobuf:"bytes,2,opt,name=state,proto3" json:"state,omitempty"`
-	// Session the row ran in, and its run
+	// Session ID and run ID for the row.
 	Session  string `protobuf:"bytes,3,opt,name=session,proto3" json:"session,omitempty"`
 	Run      string `protobuf:"bytes,4,opt,name=run,proto3" json:"run,omitempty"`
 	Attempts int32  `protobuf:"varint,5,opt,name=attempts,proto3" json:"attempts,omitempty"`
-	// Why it failed or was discarded
+	// Failure or discard reason.
 	Error   string                 `protobuf:"bytes,6,opt,name=error,proto3" json:"error,omitempty"`
 	Started *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=started,proto3" json:"started,omitempty"`
 	Ended   *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=ended,proto3" json:"ended,omitempty"`
 	Usage   *Usage                 `protobuf:"bytes,9,opt,name=usage,proto3" json:"usage,omitempty"`
-	// Toolsets it was given
+	// Toolsets assigned to the row.
 	Toolsets []string `protobuf:"bytes,10,rep,name=toolsets,proto3" json:"toolsets,omitempty"`
-	// Its last reply ended in an answer, or used every model call it may make
+	// Flags indicating whether the row finished with a final answer or hit the turn limit.
 	Completed bool  `protobuf:"varint,11,opt,name=completed,proto3" json:"completed,omitempty"`
 	Partial   bool  `protobuf:"varint,12,opt,name=partial,proto3" json:"partial,omitempty"`
 	ToolCalls int32 `protobuf:"varint,13,opt,name=tool_calls,json=toolCalls,proto3" json:"tool_calls,omitempty"`
-	// Start of its prompt
+	// Truncated prefix of the row prompt.
 	Prompt        string `protobuf:"bytes,14,opt,name=prompt,proto3" json:"prompt,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -681,14 +681,14 @@ func (x *Row) GetPrompt() string {
 	return ""
 }
 
-// Calls of one tool across the rows
+// Aggregated call metrics for a single tool.
 type ToolStat struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Name    string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Count   int32                  `protobuf:"varint,2,opt,name=count,proto3" json:"count,omitempty"`
 	Success int32                  `protobuf:"varint,3,opt,name=success,proto3" json:"success,omitempty"`
 	Failure int32                  `protobuf:"varint,4,opt,name=failure,proto3" json:"failure,omitempty"`
-	// Percent of the calls judged that succeeded and failed
+	// Success and failure rates as percentages of evaluated calls.
 	SuccessRate   float64 `protobuf:"fixed64,5,opt,name=success_rate,json=successRate,proto3" json:"success_rate,omitempty"`
 	FailureRate   float64 `protobuf:"fixed64,6,opt,name=failure_rate,json=failureRate,proto3" json:"failure_rate,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -769,9 +769,9 @@ func (x *ToolStat) GetFailureRate() float64 {
 
 type Statistics struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Busiest first
+	// Per-tool statistics ordered by call count descending.
 	Tools []*ToolStat `protobuf:"bytes,1,rep,name=tools,proto3" json:"tools,omitempty"`
-	// Replies of the agent, and how many held reasoning
+	// Total assistant turns and counts with/without reasoning.
 	AssistantTurns   int32   `protobuf:"varint,2,opt,name=assistant_turns,json=assistantTurns,proto3" json:"assistant_turns,omitempty"`
 	WithReasoning    int32   `protobuf:"varint,3,opt,name=with_reasoning,json=withReasoning,proto3" json:"with_reasoning,omitempty"`
 	WithoutReasoning int32   `protobuf:"varint,4,opt,name=without_reasoning,json=withoutReasoning,proto3" json:"without_reasoning,omitempty"`
@@ -861,13 +861,13 @@ func (x *Statistics) GetUsage() *Usage {
 	return nil
 }
 
-// A toolset distribution: the chance each toolset is given to a row
+// Weighted toolset sampling distribution.
 type Distribution struct {
 	state       protoimpl.MessageState `protogen:"open.v1"`
 	Name        string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Description string                 `protobuf:"bytes,2,opt,name=description,proto3" json:"description,omitempty"`
 	Chances     []*Chance              `protobuf:"bytes,3,rep,name=chances,proto3" json:"chances,omitempty"`
-	// One of the user's own rather than built in
+	// True for user-defined distributions rather than built-in ones.
 	Own           bool `protobuf:"varint,4,opt,name=own,proto3" json:"own,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -933,7 +933,7 @@ func (x *Distribution) GetOwn() bool {
 
 type Chance struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Toolsets or tools given together, joined by +
+	// Toolsets or tools combined with "+".
 	Toolsets      string `protobuf:"bytes,1,opt,name=toolsets,proto3" json:"toolsets,omitempty"`
 	Percent       int32  `protobuf:"varint,2,opt,name=percent,proto3" json:"percent,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -986,7 +986,7 @@ func (x *Chance) GetPercent() int32 {
 
 type ListRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile of the batches, the one in use when empty
+	// Target profile name; defaults to the active profile when empty.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1033,7 +1033,7 @@ type ListResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Batches       []*Batch               `protobuf:"bytes,1,rep,name=batches,proto3" json:"batches,omitempty"`
 	Distributions []*Distribution        `protobuf:"bytes,2,rep,name=distributions,proto3" json:"distributions,omitempty"`
-	// What a batch takes when it names nothing, as the settings say
+	// Default batch options from settings.
 	Defaults      *Options `protobuf:"bytes,3,opt,name=defaults,proto3" json:"defaults,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1146,7 +1146,7 @@ type GetResponse struct {
 	state      protoimpl.MessageState `protogen:"open.v1"`
 	Batch      *Batch                 `protobuf:"bytes,1,opt,name=batch,proto3" json:"batch,omitempty"`
 	Statistics *Statistics            `protobuf:"bytes,2,opt,name=statistics,proto3" json:"statistics,omitempty"`
-	// Last lines of its log, oldest first
+	// Trailing log lines in chronological order.
 	Log           []string `protobuf:"bytes,3,rep,name=log,proto3" json:"log,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1207,10 +1207,10 @@ type RowsRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Name    string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	// One state alone, every row when empty
+	// Optional state filter; empty returns all rows.
 	State  string `protobuf:"bytes,3,opt,name=state,proto3" json:"state,omitempty"`
 	Offset int32  `protobuf:"varint,4,opt,name=offset,proto3" json:"offset,omitempty"`
-	// Rows at most, 200 when zero
+	// Maximum rows to return; defaults to 200 when 0.
 	Limit         int32 `protobuf:"varint,5,opt,name=limit,proto3" json:"limit,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1284,7 +1284,7 @@ func (x *RowsRequest) GetLimit() int32 {
 type RowsResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Rows  []*Row                 `protobuf:"bytes,1,rep,name=rows,proto3" json:"rows,omitempty"`
-	// Rows that match in all
+	// Total number of matching rows.
 	Total         int32 `protobuf:"varint,2,opt,name=total,proto3" json:"total,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1337,7 +1337,7 @@ func (x *RowsResponse) GetTotal() int32 {
 type StartRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// What the batch runs. What it leaves empty the settings give
+	// Batch options; unset fields fall back to settings defaults.
 	Options       *Options `protobuf:"bytes,2,opt,name=options,proto3" json:"options,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1433,7 +1433,7 @@ func (x *BatchResponse) GetBatch() *Batch {
 
 type ChangeResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What a user is told of it
+	// Status summary message.
 	Message       string `protobuf:"bytes,1,opt,name=message,proto3" json:"message,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

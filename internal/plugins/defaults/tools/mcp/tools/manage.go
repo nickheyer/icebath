@@ -12,22 +12,20 @@ import (
 	mcpconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/tools/mcp/config"
 )
 
-// Takes every write a user asks for of the servers and of the values they read, so the page, icebath mcp and the settings service end in
-// the same functions and none keeps what another would refuse
+// guard registers config write guards for MCP servers and variables so all write paths share the same validation and persistence rules.
 func guard(cfg *config.Config, m *Manager) {
 	cfg.Guard(mcpconfig.Servers, config.Guard{Check: m.checkWrite, Write: m.write, Rename: m.rename})
 	cfg.Guard(mcpconfig.Values, config.Guard{Check: m.checkValue, Write: m.writeValue})
 }
 
-// Name of the server and the path of a field inside its settings of a key under the servers or the values, both empty for the whole table.
-// The key comes as the settings keep it: the prefix spelled as declared, the name as written
+// placed splits a config key under prefix into server/value name and nested field path.
 func placed(prefix, key string) (name, path string) {
 	rest := strings.TrimPrefix(strings.TrimPrefix(key, prefix), ".")
 	name, path, _ = strings.Cut(rest, ".")
 	return name, path
 }
 
-// Settings with the value put under the dotted path inside them, nil taking it out, a table left empty by it taken out with it
+// put sets or deletes value at a dotted path in settings, pruning empty parent maps.
 func put(settings map[string]any, path string, value any) map[string]any {
 	parts := strings.Split(path, ".")
 	node := settings
@@ -56,18 +54,16 @@ func put(settings map[string]any, path string, value any) map[string]any {
 	return settings
 }
 
-// Settings of a server once the write of a field is made, from those it starts from, as written
+// merged returns a server's base configuration updated with a pending field write.
 func (m *Manager) merged(cfg *config.Config, name, path string, value any) (map[string]any, error) {
 	entry := m.base(cfg, name)
 	if entry == nil {
-		return nil, fmt.Errorf("No MCP server is called “%s”.", name)
+		return nil, fmt.Errorf("No MCP server named %q exists.", name)
 	}
 	return put(entry, path, value), nil
 }
 
-// Why a server's settings would be refused, judged as they are written and as they read once every ${NAME} in them is put in: a name the
-// settings can't hold, a backdoor shape, or costs that don't parse. A reference can't hide what it stands for, and what is said of the
-// server names its references as written, never the values they stand for
+// refused validates a server configuration both as written and after variable expansion, returning any error.
 func (m *Manager) refused(cfg *config.Config, name string, settings map[string]any) error {
 	issues := m.Check(name, normal(settings, nil))
 	if len(issues) == 0 {
@@ -84,9 +80,7 @@ func (m *Manager) refused(cfg *config.Config, name string, settings map[string]a
 	return nil
 }
 
-// Signs of a backdoor in a server's settings as they are written, then as they read once every ${NAME} in them is put in with the values
-// given over those the profile keeps, each said with the references as written. None for a server of no such shape. What the connect, the
-// save and the security audit all judge a server by
+// Attacks checks a server configuration for security issues before and after variable expansion, preserving original ${NAME} references in messages.
 func (m *Manager) Attacks(cfg *config.Config, name string, settings map[string]any, values map[string]string) []string {
 	if issues := validate(name, settings); len(issues) > 0 {
 		return issues
@@ -101,14 +95,13 @@ func (m *Manager) Attacks(cfg *config.Config, name string, settings map[string]a
 	return issues
 }
 
-// Settings of a server as they read once every ${NAME} in them is put in, as its connection reads them
+// rendered expands ${NAME} variable references in settings using the profile's values.
 func (m *Manager) rendered(cfg *config.Config, settings map[string]any) map[string]any {
 	out, _ := renderWith(cfg, "", table(cfg.Get(mcpconfig.Values)), nil).render(settings, "").(map[string]any)
 	return out
 }
 
-// Why a write of a key under the servers would be refused, nil when it would be kept: the name and the shape of every server it saves, each
-// as it would be once the write is made
+// checkWrite validates a pending write to tools.mcp.servers or any nested server key.
 func (m *Manager) checkWrite(cfg *config.Config, key string, value any) error {
 	name, path := placed(mcpconfig.Servers, key)
 	switch {
@@ -134,8 +127,7 @@ func (m *Manager) checkWrite(cfg *config.Config, key string, value any) error {
 	return m.refused(cfg, name, entry)
 }
 
-// Value a write of one field of a server keeps: the words of its command as one line a shell splits, its variables written as a list of
-// NAME=value as a table of names and values, anything else as it is
+// fieldValue normalizes args and env values before storing a single server field.
 func fieldValue(path string, value any) any {
 	switch path {
 	case mcpconfig.Args, mcpconfig.Env:
@@ -144,9 +136,7 @@ func fieldValue(path string, value any) any {
 	return value
 }
 
-// Makes a write of a key under the servers through the functions of what it changes: one field of a server, which is written alone once
-// the server as it would be checks out. A server saved whole or removed. Or every server at once. A field of a server only an extension
-// ships keeps the whole server from then on, as the profile's own settings of a server win over the extension's
+// write handles config writes under tools.mcp.servers, supporting single fields, whole servers, removals, and table replacements.
 func (m *Manager) write(cfg *config.Config, key string, value any) (bool, error) {
 	name, path := placed(mcpconfig.Servers, key)
 	switch {
@@ -179,14 +169,11 @@ func (m *Manager) write(cfg *config.Config, key string, value any) (bool, error)
 	return true, m.keepFields(cfg, name, map[string]any{path: value})
 }
 
-// Keeps fields of a server under their dotted paths inside it, nil taking one out, once the server as it would be checks out. A server the
-// profile keeps is changed in those fields alone, each by its own key, so every other part of it stays exactly as the settings file holds
-// it, references, comments and order among them. A group of fields left empty goes with its last field. A server only an extension ships
-// is kept whole from then on, with what the extension gives it
+// keepFields updates specific dotted fields for a server while preserving unrelated fields, comments, and key ordering.
 func (m *Manager) keepFields(cfg *config.Config, name string, fields map[string]any) error {
 	entry := m.base(cfg, name)
 	if entry == nil {
-		return fmt.Errorf("No MCP server is called “%s”. Your servers are in /mcp.", name)
+		return fmt.Errorf("No MCP server named %q exists. Check your servers in /mcp.", name)
 	}
 	for _, path := range slices.Sorted(maps.Keys(fields)) {
 		entry = put(entry, path, fieldValue(path, fields[path]))
@@ -194,7 +181,7 @@ func (m *Manager) keepFields(cfg *config.Config, name string, fields map[string]
 	if err := m.refused(cfg, name, entry); err != nil {
 		return err
 	}
-	// Written through the view the caller gave, so a plan's group of writes covers these too
+	// Write through the caller's config view so planned batches include these changes.
 	own := cfg.In(cfg.Profile())
 	if m.Stored(cfg, name) == nil {
 		return m.saved(cfg, name, entry)
@@ -208,7 +195,7 @@ func (m *Manager) keepFields(cfg *config.Config, name string, fields map[string]
 		if err := own.Set(key+"."+path, value); err != nil {
 			return err
 		}
-		// A group the field was the last of goes with it, so the file keeps no empty group
+		// Remove empty parent groups after deleting their last child field.
 		for at := strings.LastIndex(path, "."); value == nil && at > 0; at = strings.LastIndex(path, ".") {
 			path = path[:at]
 			if group, held := own.Stored(key + "." + path).(map[string]any); !held || len(group) > 0 {
@@ -222,9 +209,7 @@ func (m *Manager) keepFields(cfg *config.Config, name string, fields map[string]
 	return nil
 }
 
-// Gives a server, or an entry inside one such as a header, another name in place, once the server as it would be checks out: a server
-// renamed keeps its place in the settings file, its comments and every reference in it, and takes its sign-in along, its connection
-// stopped under the old name. A server only an extension ships has a name of the extension's, which no rename changes
+// rename renames a profile-configured MCP server or validates an inner field rename, moving its stored OAuth credentials and stopping the old connection.
 func (m *Manager) rename(cfg *config.Config, key, to string) (bool, error) {
 	name, path := placed(mcpconfig.Servers, key)
 	if name == "" {
@@ -233,7 +218,7 @@ func (m *Manager) rename(cfg *config.Config, key, to string) (bool, error) {
 	if path != "" {
 		entry := m.base(cfg, name)
 		if entry == nil {
-			return true, fmt.Errorf("No MCP server is called “%s”. Your servers are in /mcp.", name)
+			return true, fmt.Errorf("No MCP server named %q exists. Check your servers in /mcp.", name)
 		}
 		parent, last := "", path
 		if at := strings.LastIndex(path, "."); at >= 0 {
@@ -252,24 +237,24 @@ func (m *Manager) rename(cfg *config.Config, key, to string) (bool, error) {
 		return false, m.refused(cfg, name, entry)
 	}
 	if strings.EqualFold(name, to) && name != to || !config.Named(to) {
-		return true, fmt.Errorf("“%s” is not a valid MCP server name. Use lower case letters, digits, dashes and underscores.", to)
+		return true, fmt.Errorf("“%s” is not a valid MCP server name. Use lowercase letters, digits, dashes, and underscores.", to)
 	}
 	stored := m.Stored(cfg, name)
 	if stored == nil {
 		if m.base(cfg, name) != nil {
-			return true, fmt.Errorf("The MCP server %s comes with an extension, so it can't be renamed. Add your own server instead.", name)
+			return true, fmt.Errorf("MCP server %s is bundled by an extension and cannot be renamed. Add a custom server instead.", name)
 		}
-		return true, fmt.Errorf("No MCP server is called “%s”. Your servers are in /mcp.", name)
+		return true, fmt.Errorf("No MCP server named %q exists. Check your servers in /mcp.", name)
 	}
 	if m.base(cfg, to) != nil {
-		return true, fmt.Errorf("There is an MCP server called %s already, so %s was not renamed.", to, name)
+		return true, fmt.Errorf("An MCP server named %s already exists, so %s was not renamed.", to, name)
 	}
 	if err := m.refused(cfg, to, stored); err != nil {
 		return true, err
 	}
 	p := m.pool(cfg)
 	if store := p.store(to); store.HasTokens() || store.Client() != nil {
-		return true, fmt.Errorf("The MCP server %s already has its own sign-in, so %s was not renamed.", to, name)
+		return true, fmt.Errorf("MCP server %s already has saved credentials, so %s was not renamed.", to, name)
 	}
 	if err := cfg.In(cfg.Profile()).Move(key, to); err != nil {
 		return true, err
@@ -280,7 +265,7 @@ func (m *Manager) rename(cfg *config.Config, key, to string) (bool, error) {
 	return true, p.store(name).Move(to)
 }
 
-// Saves a server, its issues as the error that refused it
+// saved persists a server configuration and converts validation issues into an error.
 func (m *Manager) saved(cfg *config.Config, name string, settings map[string]any) error {
 	issues, err := m.Save(cfg, name, settings)
 	if err == nil && len(issues) > 0 {
@@ -289,7 +274,7 @@ func (m *Manager) saved(cfg *config.Config, name string, settings map[string]any
 	return err
 }
 
-// Why a write of a key under the values would be refused: a name a value can't have
+// checkValue validates variable names written under tools.mcp.values.
 func (m *Manager) checkValue(_ *config.Config, key string, value any) error {
 	name, _ := placed(mcpconfig.Values, key)
 	if name != "" {
@@ -306,12 +291,12 @@ func (m *Manager) checkValue(_ *config.Config, key string, value any) error {
 
 func checkName(name string) error {
 	if !envName.MatchString(name) {
-		return fmt.Errorf("“%s” is not a valid value name. Use letters, digits and underscores, and do not start with a digit.", name)
+		return fmt.Errorf("“%s” is not a valid variable name. Use letters, digits, and underscores, and do not start with a digit.", name)
 	}
 	return nil
 }
 
-// Makes a write of a key under the values through the one function that sets and removes them
+// writeValue applies writes under tools.mcp.values via SetValue.
 func (m *Manager) writeValue(cfg *config.Config, key string, value any) (bool, error) {
 	name, _ := placed(mcpconfig.Values, key)
 	if name != "" {
@@ -341,9 +326,7 @@ func (m *Manager) writeValue(cfg *config.Config, key string, value any) (bool, e
 	return true, nil
 }
 
-// One settings section for each server of the profile, holding the fields of its settings by the way it connects, and one for each group
-// of its fields with a page of its own. Made from what the file keeps and what the extensions shipped when the servers were last read, since
-// reading any setting looks through these sections
+// sections dynamically generates config sections and field schemas for each configured or extension-bundled MCP server.
 type sections struct{ m *Manager }
 
 func (sections) Prefixes() []string {
@@ -370,11 +353,11 @@ func (s sections) Sections(values *config.Config) []config.Section {
 	for place, name := range slices.Sorted(maps.Keys(servers)) {
 		raw := servers[name]
 		key := mcpconfig.Servers + "." + name
-		// The address of a server the file keeps read by its key, which answers to it in any case while these sections are made
+		// Determine remote vs stdio using either raw entry or stored URL key.
 		remote := raw[mcpconfig.URL] != nil || extensions[name] == "" && values.Stored(key+"."+mcpconfig.URL) != nil
-		about := "An MCP server you added"
+		about := "User-configured MCP server"
 		if extension := extensions[name]; extension != "" {
-			about = "An MCP server the extension " + extension + " ships"
+			about = "MCP server bundled by " + extension
 		}
 		fields := mcpconfig.Fields(key, remote)
 		if extensions[name] != "" {
@@ -389,7 +372,7 @@ func (s sections) Sections(values *config.Config) []config.Section {
 	return out
 }
 
-// Fields of a server an extension ships, each defaulting to what the extension gives it, so what is shown is what runs until it is changed
+// shipped sets field defaults on bundled server settings so the UI shows effective values prior to user overrides.
 func shipped(fields []config.Setting, key string, raw map[string]any) []config.Setting {
 	out := slices.Clone(fields)
 	for i, field := range out {
@@ -413,14 +396,14 @@ func shipped(fields []config.Setting, key string, raw map[string]any) []config.S
 	return out
 }
 
-// Entries of the catalog extensions ship that the profile's servers were last read with
+// shipped returns the catalog entries bundled by extensions from the last config evaluation.
 func (p *pool) shipped() []mcp.Entry {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return slices.Clone(p.bundled)
 }
 
-// How a server stands, in the words every page, command and message says it
+// Words returns the user-facing status label for the server.
 func (s Status) Words() string {
 	switch {
 	case s.State == "disabled":
@@ -438,7 +421,7 @@ func (s Status) Words() string {
 		"recycled": "Resting until used"}[s.State]
 }
 
-// Names of the values a server's settings read as ${NAME}, the names of the context and of its folders left out, each once
+// reads returns sorted ${NAME} variable names referenced in raw, excluding built-in context variables.
 func reads(raw any) []string {
 	var out []string
 	var walk func(v any)

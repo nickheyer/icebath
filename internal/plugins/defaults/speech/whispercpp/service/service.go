@@ -1,5 +1,4 @@
-// A whisper program on this machine: the one stt.local_command names, otherwise the bundled whisper.cpp engine, otherwise a whisper command
-// on PATH
+// Package service implements local speech-to-text via stt.local_command, bundled whisper.cpp, or a whisper binary on PATH.
 package service
 
 import (
@@ -29,14 +28,14 @@ import (
 // native lists the formats that a local program reads directly
 var native = strs.Set(".wav", ".aiff", ".aif")
 
-// deadline is a transcription's time limit
+// deadline is the timeout for a local transcription run.
 const deadline = 300 * time.Second
 
-// absent is a transcription's answer when there is no program to run
-const absent = "No whisper program was found on this computer. Install whisper.cpp or whisper, or give its command in Settings › Voice › " +
+// absent is the error message returned when no local whisper binary is configured or installed.
+const absent = "No whisper binary found. Install whisper.cpp or whisper, or configure a command in Settings › Voice › " +
 	"Speech to text › Command."
 
-// exitedError is a program's failed exit, with its error output, otherwise its output, otherwise its exit status
+// exitedError reports a non-zero exit status from a local transcription command.
 type exitedError struct{ detail string }
 
 func (e *exitedError) Error() string { return e.detail }
@@ -44,7 +43,7 @@ func (e *exitedError) Error() string { return e.detail }
 func Register(registry *speech.Registry, host *packages.Packages) {
 	w := &whisper{packages: host}
 	registry.Register(speech.Services{Recognizing: []speech.Recognizer{{
-		Name: config.Name, Title: "Local command", About: "A program you name or whisper.cpp, on this computer",
+		Name: config.Name, Title: "Local command", About: "Custom command or bundled whisper.cpp locally",
 		Local: true, Rank: 2, Fallback: localconfig.Name, Label: "local command", Warning: "STT provider 'local_command' configured but unavailable",
 		Instead: "Local STT command unavailable, using local faster-whisper",
 		Missing: func(_ context.Context, job *speech.Job) string {
@@ -72,7 +71,7 @@ type whisper struct {
 	packages *packages.Packages
 }
 
-// bundled returns the bundled engine's binary, empty when it is not installed
+// bundled returns the path to the bundled whisper.cpp binary, or "" if not installed.
 func (w *whisper) bundled() string {
 	installed, err := w.packages.Installed(whisperpackages.WhisperCpp, false)
 	if err != nil || installed == nil {
@@ -81,22 +80,21 @@ func (w *whisper) bundled() string {
 	return installed.Binary
 }
 
-// managed returns the template the bundled engine runs with the model and voice detection files at their paths.
+// managed builds the command template for the bundled whisper.cpp binary.
 func managed(binary, model, vad string) string {
 	quote := func(p string) string { return strs.Quote(filepath.ToSlash(p)) }
 	return quote(binary) + " -m " + quote(model) + " -f {input_path} -l {language} -t 4 -bs 5 -bo 5 -ng -nt -otxt -of {output_dir}/transcript --vad -vm " +
 		quote(vad) + " -vsd 500"
 }
 
-// command is what the service runs: the template of stt.local_command, otherwise the bundled engine's binary, otherwise a whisper program
-// on PATH.
+// command identifies the local transcription runner: custom template, bundled binary, or PATH executable.
 type command struct {
 	own, bundled, program string
 }
 
 func (c command) none() bool { return c.own == "" && c.bundled == "" && c.program == "" }
 
-// command returns what the service runs with the profile's settings.
+// command selects the transcription runner for job.
 func (w *whisper) command(job *speech.Job) command {
 	if own := job.Text(speechconfig.LocalCommand, ""); own != "" {
 		return command{own: own}
@@ -112,8 +110,7 @@ func (w *whisper) command(job *speech.Job) command {
 	return command{program: job.Which("whisper")}
 }
 
-// template returns the command template to run: the own one as set, the bundled engine with its model files downloaded on first use, or
-// the whisper program on PATH, which is given a model only when one is set and otherwise runs its own default.
+// template resolves the command-line template, downloading bundled whisper.cpp model and VAD files when needed.
 func (w *whisper) template(ctx context.Context, job *speech.Job, c command, language, model string) (string, error) {
 	switch {
 	case c.own != "":
@@ -139,12 +136,12 @@ func (w *whisper) template(ctx context.Context, job *speech.Job, c command, lang
 	return template + " --output_format txt --output_dir {output_dir} --language {language}", nil
 }
 
-// A placeholder a template names that is not one of those given
+// missingError reports an unknown template placeholder.
 type missingError struct{ name string }
 
 func (e *missingError) Error() string { return "missing placeholder: " + e.name }
 
-// A template with each {name} replaced by its value and doubled braces made single. A name it does not know is an error
+// format substitutes {name} placeholders in template and unescapes doubled braces.
 func format(template string, values map[string]string) (string, error) {
 	var out strings.Builder
 	for i := 0; i < len(template); i++ {
@@ -208,7 +205,7 @@ func (w *whisper) transcribe(ctx context.Context, job *speech.Job, path string, 
 	return r.Failure(fmt.Sprintf("Local transcription failed: %v", err))
 }
 
-// run returns the text in the program's first .txt file, or the failure reason when the program did not write a .txt file.
+// run executes the transcription command, converting non-WAV audio with ffmpeg first, and returns the generated transcript.
 func (w *whisper) run(ctx context.Context, job *speech.Job, path string, c command, language, model string) (string, string, error) {
 	template, err := w.template(ctx, job, c, language, model)
 	if err != nil {

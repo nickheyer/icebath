@@ -9,7 +9,7 @@ import (
 	webconfig "github.com/nickheyer/icebath/v2/internal/web/config"
 )
 
-// A service that searches and reads pages
+// acme is a test backend supporting both search and page extraction.
 type acme struct{}
 
 func (acme) Backends(*config.Config) []Backend {
@@ -18,7 +18,7 @@ func (acme) Backends(*config.Config) []Backend {
 		Extract: func(context.Context, *config.Config, []string, string) ([]*Page, error) { return nil, nil }}}
 }
 
-// Choosing a plan for one service writes the plans of the others back as the settings write them, every reference kept
+// Choosing a plan for one service preserves other services' written plans and variable references.
 func TestAPlanKeepsTheOthersAsWritten(t *testing.T) {
 	cfg := config.New(t.TempDir())
 	cfg.Register(config.Sections{{Key: webconfig.Key, Title: "Web search", Settings: []config.Setting{
@@ -45,6 +45,6 @@ func TestAPlanKeepsTheOthersAsWritten(t *testing.T) {
 	}
 	want := map[string]any{"other": "${ICEBATH_TEST_PLAN}", "acme": webconfig.Paid}
 	if got := cfg.Written(webconfig.ProviderTier); !reflect.DeepEqual(got, want) {
-		t.Fatalf("the plans are written as %v", got)
+		t.Fatalf("written provider tiers = %v, want %v", got, want)
 	}
 }

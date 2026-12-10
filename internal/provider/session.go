@@ -2,54 +2,48 @@ package provider
 
 import "context"
 
-// What the session of a request does for a provider that runs a turn of its own, such as an agent program that runs commands and changes
-// files itself: its asks go through the session as the agent's own steps would, its approvals deciding and its questions waiting for the
-// person, and the guidance the user sends while the reply runs reaches it as it comes
+// Session exposes session callbacks for providers that execute turns autonomously (such as running commands or editing files).
 type Session struct {
-	// Folder the session works in
+	// Folder is the working directory for the session.
 	Folder string
-	// Whether the command may run from the folder, the session's when empty, as the session's rules and approvals decide before the
-	// agent's own commands: whether the user was asked, and nil when it may run, otherwise the refusal as the model reads it
+	// Command checks whether command may run in cwd (defaulting to Folder), reporting whether the user was prompted.
 	Command func(ctx context.Context, command, cwd string) (bool, error)
-	// Whether the action may go ahead, asked through the session's approvals unless an answer of theirs or the session's mode settles it:
-	// nil when it may, otherwise the refusal as the model reads it
+	// Approve requests permission for action using session approval rules, returning nil if approved.
 	Approve func(ctx context.Context, action Action) error
-	// The user's answers to the questions by the id of each, an error when nobody can answer them here
+	// Ask prompts the user with questions and returns selected answers by question ID.
 	Ask func(ctx context.Context, questions []Question) (map[string][]string, error)
-	// Guidance the user sent since it was last asked, each text as the model reads it, stored in the session as it is handed over; none
-	// when none waits
+	// Guidance drains and persists any queued user guidance messages since the last check.
 	Guidance func(ctx context.Context) ([]string, error)
 }
 
-// An action a provider asks the user's leave for
+// Action describes a pending provider operation requiring user approval.
 type Action struct {
-	// Name the answer is remembered under, for the session or always. The description when empty
+	// Key is the identifier used to remember approval decisions (defaults to Description).
 	Key string
-	// What it is, as the user reads it
+	// Description summarizes the action for the user.
 	Description string
-	// What would run or change, as shown to the user
+	// Target shows the command or target path for the pending action.
 	Target string
-	// Changes to files the action makes, which a surface that draws changes shows as such
+	// Edits lists proposed file diffs for preview.
 	Edits []Edit
 }
 
-// One change to a file an action makes: what the file holds before, nil for one that is not there, and what it would hold, nil for one
-// that goes
+// Edit represents a file content change (nil Before indicates creation, and nil After indicates deletion).
 type Edit struct {
 	Path          string
 	Before, After *string
 }
 
-// A question a provider asks the user
+// Question represents an interactive prompt from a provider to the user.
 type Question struct {
-	// Stable within the set, the key of its answer
+	// ID uniquely identifies the question within a batch.
 	ID string
-	// Short heading of the question, and the question itself
+	// Header is a short heading, and Text is the prompt text.
 	Header, Text string
-	// Choices to pick from, none for an open question that takes typed text
+	// Choices lists selectable options, or empty for free-text input.
 	Choices []string
-	// Any number of the choices may be picked
+	// Many allows selecting multiple choices.
 	Many bool
-	// The answer is a secret, such as a password: masked as it is typed and never shown again
+	// Secret masks user input and hides it from transcripts.
 	Secret bool
 }

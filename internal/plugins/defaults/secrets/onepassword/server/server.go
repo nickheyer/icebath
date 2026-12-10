@@ -36,24 +36,23 @@ func refuse(text string) error {
 	return connect.NewError(connect.CodeFailedPrecondition, text)
 }
 
-// The op program the profile pins as it reads, empty for none
+// pinned returns the expanded configured op binary path, or "" if unset.
 func pinned(cfg *config.Config) string {
 	read, _ := onepasswordsecrets.Pinned(cfg)
 	return read
 }
 
-// The account op signs in to as it reads, empty for the one op uses by default
+// account returns the configured 1Password account, or "" to use op's default.
 func account(cfg *config.Config) string {
 	return strings.TrimSpace(cfg.GetString(onepasswordconfig.Account))
 }
 
-// Text of a setting of the profile as a user wrote it, every ${NAME} kept: what a user is shown of it and what is sent back to keep it
+// written returns the unexpanded config value for key.
 func written(cfg *config.Config, key string) string {
 	return strings.TrimSpace(cast.ToString(cfg.Written(key)))
 }
 
-// What the profile's settings hold now and whether a service account token is set: the account, the variable of the token, the program
-// and the references each as it is written
+// settings populates a StateResponse with raw configured values and token status.
 func (s *service) settings(cfg *config.Config, env map[string]string) *onepasswordv1.StateResponse {
 	state := &onepasswordv1.StateResponse{Enabled: cfg.GetBool(onepasswordconfig.Enabled), Account: written(cfg, onepasswordconfig.Account),
 		TokenEnv: s.store.WrittenTokenEnv(cfg), TokenSet: env[s.store.TokenEnv(cfg)] != "", Override: cfg.GetBool(onepasswordconfig.Override),
@@ -108,8 +107,7 @@ func (s *service) Setup(ctx context.Context, request *onepasswordv1.SetupRequest
 	if err != nil {
 		return nil, err
 	}
-	// The program, the variable of the token and the account are sent as a user writes them, the state having said them so, and read as a
-	// fetch reads them. Each is kept as it was sent
+	// Preserve raw unexpanded values sent by the caller while expanding them for execution.
 	path := strings.TrimSpace(request.GetBinaryPath())
 	if path == "" {
 		path = written(cfg, onepasswordconfig.Binary)
@@ -130,7 +128,7 @@ func (s *service) Setup(ctx context.Context, request *onepasswordv1.SetupRequest
 	if !given {
 		token = strings.TrimSpace(env[variable])
 	}
-	// A token signs in to its own account, so an account is kept only for the sign-in of op
+	// Service account tokens authenticate directly, so clear account when using a token.
 	account := strings.TrimSpace(request.GetAccount())
 	if token != "" {
 		account = ""
@@ -143,7 +141,7 @@ func (s *service) Setup(ctx context.Context, request *onepasswordv1.SetupRequest
 		return response, nil
 	}
 	response.Identity = identity
-	// Kept only once op signed in, the token before the store is turned on so a token that could not be kept leaves the settings as they were
+	// Save the token before updating config so a save failure leaves settings unchanged.
 	if given {
 		if err := cfg.SaveEnv(variable, token); err != nil {
 			return nil, err
@@ -160,9 +158,7 @@ func (s *service) Setup(ctx context.Context, request *onepasswordv1.SetupRequest
 	return response, nil
 }
 
-// Keeps what a setup chose: 1Password on, signing in to the account, none for the one op uses by default, with the variable of the token
-// and the program when a user named them, each as it was sent. One sent as the profile writes it now leaves the settings file as it is,
-// a reference and all
+// chosen persists 1Password setup choices, preserving any raw variable references sent by the caller.
 func chosen(cfg *config.Config, account, tokenEnv, program string) error {
 	var kept any
 	if account != "" {
@@ -185,7 +181,7 @@ func (s *service) Token(ctx context.Context, request *onepasswordv1.TokenRequest
 	}
 	token := strings.TrimSpace(request.GetToken())
 	if token == "" {
-		return nil, refuse("1Password needs a service account token. Create a token at https://my.1password.com under Developer › Service accounts.")
+		return nil, refuse("1Password requires a service account token. Create a token at https://my.1password.com under Developer › Service accounts.")
 	}
 	tokenEnv := s.store.TokenEnv(cfg)
 	response := &onepasswordv1.TokenResponse{TokenEnv: s.store.WrittenTokenEnv(cfg), EnvPath: cfg.EnvPath(),

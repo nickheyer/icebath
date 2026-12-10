@@ -28,20 +28,20 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/skills"
 )
 
-// Folder of the checkout the documents are written into unless ICEBATH_SITE_OUT names another, the folder the site's worker serves
+// defaultOut is the output directory served by the worker unless ICEBATH_SITE_OUT overrides it.
 const defaultOut = "dist/site"
 
-// Address the site answers at, under which every document the program asks for is written
+// site is the canonical host for published metadata URLs.
 const site = "icebath.app"
 
-// Largest file the host of the site serves, which the skills index stays below as gzip
+// assetMax is the 25 MiB per-file asset limit for Cloudflare Workers.
 const assetMax = 25 << 20
 
-// Longest the whole of it may take, the rebuild of the skills index nearly all of it
+// budget caps the total runtime, mostly spent rebuilding the skills index.
 const budget = 45 * time.Minute
 
 func main() {
-	// What the packages log as they work, warnings and worse, as lines of the build's output
+	// Log package warnings and errors to stderr.
 	log.Logger = zerolog.New(zerolog.ConsoleWriter{Out: os.Stderr, NoColor: true}).With().Timestamp().Logger()
 	zerolog.SetGlobalLevel(zerolog.WarnLevel)
 	ctx, cancel := context.WithTimeout(context.Background(), budget)
@@ -53,7 +53,7 @@ func main() {
 	}
 }
 
-// Writes every document into the folder, the first problem ending it with nothing more written
+// write generates all site documents in out, stopping on the first error.
 func write(ctx context.Context, out string) error {
 	for _, step := range []func(context.Context, string) error{catalogs, skillsIndex, metadata, releaseKeys} {
 		if err := step(ctx, out); err != nil {
@@ -67,13 +67,13 @@ func write(ctx context.Context, out string) error {
 func catalogs(_ context.Context, out string) error {
 	extension := extensions.ShippedCatalog()
 	if err := extensions.CheckCatalog(extension); err != nil {
-		return fmt.Errorf("The catalog of extensions, internal/extensions/extension-catalog.json, can't be published. %w", err)
+		return fmt.Errorf("invalid extension catalog (internal/extensions/extension-catalog.json): %w", err)
 	}
 	packed := optional.Packed()
 	if n, err := skillsIn(packed); err != nil {
-		return fmt.Errorf("The optional skills archive is unreadable, so it can't be published: %w", err)
+		return fmt.Errorf("read optional skills archive: %w", err)
 	} else if n == 0 {
-		return errors.New("The optional skills archive has no skills, so it can't be published.")
+		return errors.New("optional skills archive is empty")
 	}
 	for _, document := range []struct {
 		name string
@@ -86,7 +86,7 @@ func catalogs(_ context.Context, out string) error {
 	return nil
 }
 
-// How many skills an archive of skills holds, each a folder with a SKILL.md, as the hub reads it
+// skillsIn counts skills (directories containing SKILL.md) in a packed archive.
 func skillsIn(packed []byte) (int, error) {
 	n := 0
 	err := fs.WalkDir(skills.Archive(packed), ".", func(p string, d fs.DirEntry, err error) error {
@@ -98,7 +98,7 @@ func skillsIn(packed []byte) (int, error) {
 	return n, err
 }
 
-// The skills index rebuilt from the registries it covers, as gzip, saying what came of each registry
+// skillsIndex rebuilds the registry skills index and writes it as gzip.
 func skillsIndex(ctx context.Context, out string) error {
 	client := &http.Client{Transport: http.DefaultTransport.(*http.Transport).Clone()}
 	data, listed, err := hub.Rebuild(ctx, client, os.Getenv("GITHUB_TOKEN"))
@@ -108,14 +108,14 @@ func skillsIndex(ctx context.Context, out string) error {
 	for _, found := range listed {
 		switch {
 		case found.Whole:
-			fmt.Printf("%s: %d skills currently listed\n", found.Title, found.Skills)
+			fmt.Printf("%s: %d skills listed\n", found.Title, found.Skills)
 		case found.Kept == 0:
-			warn("%s did not answer whole, and no index before held more of it, so the index holds the %d skills it listed",
+			warn("%s returned a partial response and has no cached fallback (using %d listed skills)",
 				found.Title, found.Skills)
 		case found.Kept == found.Skills:
-			warn("%s did not answer, so its %d skills are as %s had them", found.Title, found.Skills, found.From)
+			warn("%s did not respond (keeping %d cached skills from %s)", found.Title, found.Skills, found.From)
 		default:
-			warn("%s did not answer whole, so %d of its %d skills are as %s had them", found.Title, found.Kept, found.Skills, found.From)
+			warn("%s returned a partial response (keeping %d of %d cached skills from %s)", found.Title, found.Kept, found.Skills, found.From)
 		}
 	}
 	var packed bytes.Buffer
@@ -130,12 +130,12 @@ func skillsIndex(ctx context.Context, out string) error {
 		return err
 	}
 	if packed.Len() > assetMax {
-		return fmt.Errorf("The skills index is %d bytes as gzip, more than the %d the site's host serves in one file.", packed.Len(), assetMax)
+		return fmt.Errorf("compressed skills index is %d bytes, exceeding the %d-byte asset limit", packed.Len(), assetMax)
 	}
 	return put(out, "api/skills-index.json.gz", packed.Bytes())
 }
 
-// The client ID metadata document of the sign-ins to MCP servers, at the place of the site its own client_id names
+// metadata writes the MCP OAuth client metadata document to the path specified by its client_id.
 func metadata(_ context.Context, out string) error {
 	data := mcp.ClientMetadata()
 	var document struct {
@@ -143,26 +143,25 @@ func metadata(_ context.Context, out string) error {
 		Redirects []string `json:"redirect_uris"`
 	}
 	if err := json.Unmarshal(data, &document); err != nil {
-		return fmt.Errorf("The MCP sign-in client metadata document is unreadable: %w", err)
+		return fmt.Errorf("parse MCP client metadata: %w", err)
 	}
 	address, err := url.Parse(document.ClientID)
 	if err != nil || address.Scheme != "https" || address.Host != site || !strings.HasSuffix(address.Path, ".json") ||
 		len(document.Redirects) == 0 {
-		return fmt.Errorf("The MCP sign-in client metadata document has the client id %q, which is not an address on %s, or it has no "+
-			"callback, so it can't be published.", document.ClientID, site)
+		return fmt.Errorf("invalid MCP client metadata: client_id %q must be an https://%s/*.json URL with at least one redirect_uri",
+			document.ClientID, site)
 	}
 	return put(out, strings.TrimPrefix(address.Path, "/"), data)
 }
 
-// The public keys this build trusts to have signed a release, each under the day it was added, and the newest in use as release.pub;
-// none while no key is trusted, which the site's build reads from release.pub being absent
+// releaseKeys writes trusted release public keys by date and publishes the active key as keys/release.pub.
 func releaseKeys(_ context.Context, out string) error {
 	trusted, err := install.Trusted()
 	if err != nil {
 		return err
 	}
 	if len(trusted) == 0 {
-		fmt.Println("No key is trusted in internal/install/keys.go, so no release key is published")
+		fmt.Println("No trusted keys in internal/install/keys.go, skipping release key export")
 		return nil
 	}
 	days := map[string]int{}
@@ -183,12 +182,12 @@ func releaseKeys(_ context.Context, out string) error {
 		}
 	}
 	if newest == nil {
-		return errors.New("Every key of internal/install/keys.go is retired, so no key signs the releases now.")
+		return errors.New("all release keys in internal/install/keys.go are retired")
 	}
 	return put(out, "keys/release.pub", newest)
 }
 
-// Writes one document below the folder, its folders made, and says so
+// put writes data to name under out, creating parent directories as needed.
 func put(out, name string, data []byte) error {
 	file := filepath.Join(out, filepath.FromSlash(name))
 	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
@@ -201,7 +200,7 @@ func put(out, name string, data []byte) error {
 	return nil
 }
 
-// Says a problem the build goes on despite, as a warning of the workflow when it runs in GitHub Actions
+// warn prints a non-fatal build warning, formatted for GitHub Actions when running in CI.
 func warn(format string, args ...any) {
 	line := fmt.Sprintf(format, args...)
 	if os.Getenv("GITHUB_ACTIONS") == "true" {

@@ -18,19 +18,19 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// followPoll is how often the acts journal is read while an act is pending or owed, and whenever the journal's watch is not trusted.
+// followPoll is how often the acts journal is polled while an operation is pending or owed, or when the watcher is untrusted.
 const followPoll = time.Second
 
-// Id a window names itself with: hex digits
+// windowShape matches valid hexadecimal window IDs.
 var windowShape = regexp.MustCompile(`^[0-9a-f]{1,64}$`)
 
-// What became of the profile a window is on: it was renamed to a name, or it was deleted, which moves the window to the default profile
+// Change describes a profile rename or deletion affecting an active window.
 type Change struct {
 	Renamed string
 	Deleted bool
 }
 
-// A window on a profile through this server, kept in this process's record and told when its profile is renamed or deleted
+// Attendance tracks an open terminal window attached to a profile and receives notifications on rename or deletion.
 type Attendance struct {
 	p      *Profiles
 	window string
@@ -38,39 +38,37 @@ type Attendance struct {
 	on     string
 	told   []Change
 	closed bool
-	// Signals a change without blocking the sender
+	// Buffered channel signaling pending changes without blocking senders.
 	ready chan struct{}
 }
 
-// Windows on profiles through this server, and the profiles this process works on
+// windows tracks local window attendances, active session profiles, and peer-install warnings.
 type windows struct {
 	mu   sync.Mutex
 	here []*Attendance
-	// Profiles in use whose User hooks already ran
+	// Profiles with User.Use hooks already run in this process.
 	using map[string]bool
-	// Profiles of the sessions this process runs, from the last check
+	// Profiles with active sessions in this process from the latest refresh.
 	sessions []string
-	// Called with the windows here each time they change. nil for none
+	// Callback invoked whenever the local window list updates (nil if unset).
 	recorded func(windows []running.Window)
-	// Ends the watch, nil before it starts. And whether the profiles were closed, after which no watch starts and no window attends
+	// Watcher shutdown controls and closed state.
 	stop   context.CancelFunc
 	done   chan struct{}
 	closed bool
-	// Tells the watch that this process took a session to run or let one go, without blocking the sender
+	// Buffered channel notifying the watcher when local session profiles change.
 	worked chan struct{}
-	// Held by one refresh at a time from finding the profiles of the sessions to keeping what it found, so of two at once the one that
-	// found last keeps last
+	// Serializes session profile refresh checks so stale reads cannot overwrite newer ones.
 	refreshing sync.Mutex
-	// Other installs already reported on a profile, by install and profile
+	// Peer install+profile pairs already warned about.
 	told map[string]bool
-	// Stamp of the records of the processes and the profiles in use here as the last look for other installs found them, and whether the
-	// folder was settled then (fsx.Settled): a look at one that changed too lately to tell is taken again
+	// Last observed process-directory stamp, settled state, and in-use profile list.
 	looked  string
 	trusted bool
 	inUse   []string
 }
 
-// Puts the window on the profile until the attendance closes
+// Attend registers a window on profile name until Close is called.
 func (p *Profiles) Attend(window, name string) (*Attendance, error) {
 	canon, err := Canon(name)
 	if err != nil {
@@ -86,7 +84,7 @@ func (p *Profiles) Attend(window, name string) (*Attendance, error) {
 	p.windows.mu.Lock()
 	if p.windows.closed {
 		p.windows.mu.Unlock()
-		return nil, errors.New("This icebath is stopping, so no terminal can be put on a profile through it now.")
+		return nil, errors.New("icebath is shutting down, so new terminals cannot attach to a profile.")
 	}
 	p.windows.here = append(p.windows.here, a)
 	p.windows.mu.Unlock()
@@ -96,19 +94,19 @@ func (p *Profiles) Attend(window, name string) (*Attendance, error) {
 	return a, nil
 }
 
-// Profile the window is on now
+// Profile returns the active profile attached to this window.
 func (a *Attendance) Profile() string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.on
 }
 
-// Signals each change of the window's profile. Changes returns them
+// Ready returns a channel signaled when profile changes are queued for this window.
 func (a *Attendance) Ready() <-chan struct{} {
 	return a.ready
 }
 
-// Changes of the window's profile since the last call, oldest first
+// Changes returns and clears queued profile changes for this window in chronological order.
 func (a *Attendance) Changes() []Change {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -117,7 +115,7 @@ func (a *Attendance) Changes() []Change {
 	return told
 }
 
-// Moves the window to the profile and reports the change, if any
+// tell updates the attached profile and queues change for the window if non-empty.
 func (a *Attendance) tell(change Change, to string) {
 	a.mu.Lock()
 	if a.closed {
@@ -138,7 +136,7 @@ func (a *Attendance) tell(change Change, to string) {
 	}
 }
 
-// Ends the attendance. Closing again does nothing
+// Close detaches this window from its profile (subsequent calls are no-ops).
 func (a *Attendance) Close() {
 	a.mu.Lock()
 	if a.closed {
@@ -154,7 +152,7 @@ func (a *Attendance) Close() {
 	a.p.refresh()
 }
 
-// Writes the windows here and their profiles into this process's record, which every process of the settings folder reads
+// writeWindows publishes this process's attached windows to its shared running-process record.
 func (p *Profiles) writeWindows() {
 	self := p.Self()
 	if self == nil {
@@ -170,7 +168,7 @@ func (p *Profiles) writeWindows() {
 		record.Windows = list
 	})
 	if err != nil {
-		log.Warn().Err(err).Msg("This process's windows could not be written to its record")
+		log.Warn().Err(err).Msg("Failed to write window list to process record")
 	}
 	p.windows.mu.Lock()
 	recorded := p.windows.recorded
@@ -180,14 +178,14 @@ func (p *Profiles) writeWindows() {
 	}
 }
 
-// Calls fn with the windows here each time they change
+// OnRecord registers fn to be invoked whenever this process's window list updates.
 func (p *Profiles) OnRecord(fn func(windows []running.Window)) {
 	p.windows.mu.Lock()
 	defer p.windows.mu.Unlock()
 	p.windows.recorded = fn
 }
 
-// Count of windows on each profile across all processes, leaving out the window named
+// Windows counts open windows per profile across all live processes, excluding window ID except.
 func (p *Profiles) Windows(except string) map[string]int {
 	counts := map[string]int{}
 	for _, process := range running.List(p.config.Dir()) {
@@ -204,7 +202,7 @@ func (p *Profiles) Windows(except string) map[string]int {
 	return counts
 }
 
-// Windows here on the profile
+// attending returns local window attendances currently on profile name.
 func (p *Profiles) attending(name string) []*Attendance {
 	p.windows.mu.Lock()
 	defer p.windows.mu.Unlock()
@@ -217,7 +215,7 @@ func (p *Profiles) attending(name string) []*Attendance {
 	return out
 }
 
-// Moves the windows here to the renamed profile and tells each one, except the window that asked for the rename
+// moved updates local windows from old to renamed and notifies all windows except asker.
 func (p *Profiles) moved(old, renamed, asker string) {
 	for _, a := range p.attending(old) {
 		change := Change{Renamed: renamed}
@@ -230,7 +228,7 @@ func (p *Profiles) moved(old, renamed, asker string) {
 	p.refresh()
 }
 
-// Moves the windows here from a deleted profile to the default profile and tells each one
+// gone moves local windows on a deleted profile to the default profile and notifies them.
 func (p *Profiles) gone(name string) {
 	for _, a := range p.attending(name) {
 		a.tell(Change{Deleted: true}, Default)
@@ -239,7 +237,7 @@ func (p *Profiles) gone(name string) {
 	p.refresh()
 }
 
-// Profiles this process works on: the one it started on, its windows' profiles and its sessions' profiles
+// InUse returns the sorted list of profiles used by this process (startup, windows, or active sessions).
 func (p *Profiles) InUse() []string {
 	set := map[string]bool{}
 	if start := p.config.Profile(); start != "" {
@@ -256,19 +254,19 @@ func (p *Profiles) InUse() []string {
 	return slices.Sorted(maps.Keys(set))
 }
 
-// Whether this process works on the profile
+// Using reports whether profile name is currently in use by this process.
 func (p *Profiles) Using(name string) bool {
 	return slices.Contains(p.InUse(), name)
 }
 
-// Sets how to find the profiles of the sessions this process runs, which are found again each time Worked says they changed
+// Working registers the callback used to discover profiles with active sessions in this process.
 func (p *Profiles) Working(working func() []string) {
 	p.windows.mu.Lock()
 	defer p.windows.mu.Unlock()
 	p.working = working
 }
 
-// Tells that this process took a session to run or let one go, so the watch finds the profiles of its sessions again. Returns at once
+// Worked signals the watcher to refresh active session profiles without blocking.
 func (p *Profiles) Worked() {
 	select {
 	case p.windows.worked <- struct{}{}:
@@ -276,9 +274,7 @@ func (p *Profiles) Worked() {
 	}
 }
 
-// Runs the User hooks of each profile that came into use since the last check. A profile that left use runs them again when it comes back.
-// One refresh at a time finds and keeps the profiles, so one that found them before a change never keeps them after one that found them
-// since. The hooks run outside, as they may refresh in turn
+// refresh updates active profiles and invokes User.Use hooks for newly active profiles.
 func (p *Profiles) refresh() {
 	p.windows.refreshing.Lock()
 	p.windows.mu.Lock()
@@ -289,7 +285,7 @@ func (p *Profiles) refresh() {
 		p.windows.mu.Lock()
 		p.windows.sessions = sessions
 		p.windows.mu.Unlock()
-		// A process that owns a session looks at its lock file for as long, so a lock file deleted by hand never reads as its end
+		// Keep our lock file active while owning sessions so manual lock deletion does not appear as process exit.
 		p.Self().Keep("sessions", len(sessions) > 0)
 	}
 	now := p.InUse()
@@ -311,17 +307,12 @@ func (p *Profiles) refresh() {
 			continue
 		}
 		if err := p.Registry.Use(name); err != nil {
-			log.Warn().Str("profile", name).Err(err).Msg("Some feature state for an active profile could not be loaded")
+			log.Warn().Str("profile", name).Err(err).Msg("Failed to initialize feature state for active profile")
 		}
 	}
 }
 
-// Starts the watch, if it is not running yet and the profiles were not closed: a look at the journal of acts and one at the folder of the
-// records of the processes as the system tells that either changed (fsx.Watch), each read further only once it changed, and once a second
-// while an act another process left under way is tested for whether that process still runs. The profiles of the sessions here are found
-// again each time Worked says they changed. A session of
-// this process that another one took over, as it found this one ended, is let go here as this process next touches it and is refused,
-// which says so through Worked
+// watch starts the background watcher for journal updates, process directory changes, and session activity.
 func (p *Profiles) watch() {
 	p.windows.mu.Lock()
 	defer p.windows.mu.Unlock()
@@ -338,8 +329,7 @@ func (p *Profiles) watch() {
 		p.follow()
 		p.strangers()
 		for {
-			// A timer runs while another process's act is pending, while this process owes an act to the journal, and whenever the watch
-			// is not trusted (a share, or a watch that has not passed its proof), so an act is still followed within followPoll
+			// Poll periodically while a peer operation is pending, an outcome is queued, or the filesystem watch is untrusted.
 			var timer *time.Timer
 			var tick <-chan time.Time
 			if p.followDue() || !watch.Trusted() {
@@ -368,16 +358,14 @@ func (p *Profiles) watch() {
 	}()
 }
 
-// followDue reports whether the journal is looked at again on a timer: an act of another process is under way, whose end no file may
-// tell, or an act of this one is owed to the journal.
+// followDue reports whether the journal needs periodic polling due to a pending peer operation or queued local outcome.
 func (p *Profiles) followDue() bool {
 	p.journal.mu.Lock()
 	defer p.journal.mu.Unlock()
 	return p.journal.blocker != "" || len(p.journal.owed) > 0
 }
 
-// Warns once per profile in use when another install of icebath also runs on it. The records are read again only once their folder
-// changed or the profiles in use here did: an install that comes, or a process that puts a window on another profile, writes its record
+// strangers warns once per active profile if another icebath installation is concurrently running on it.
 func (p *Profiles) strangers() {
 	self := p.Self()
 	if self == nil {
@@ -393,7 +381,7 @@ func (p *Profiles) strangers() {
 	if same {
 		return
 	}
-	// The folder of the records changed: a lock file or record of this process deleted by hand is put back
+	// Restore our lock or process record if manually removed while running.
 	self.Mend()
 	for _, other := range running.List(p.config.Dir()) {
 		if other.Install == mine || other.Install == "" {
@@ -417,13 +405,13 @@ func (p *Profiles) strangers() {
 			if told || teller == nil {
 				continue
 			}
-			teller(name, "Another icebath install ("+programOf(other)+") is also running on "+name+". Close one of them before "+
-				"you change settings, or they may undo each other's changes.")
+			teller(name, "Another icebath installation ("+programOf(other)+") is also running on "+name+". Close one before "+
+				"changing settings so they do not overwrite each other.")
 		}
 	}
 }
 
-// Program path of a process, or its install id when the path is unknown
+// programOf returns the executable path of p, falling back to its install ID.
 func programOf(p running.Process) string {
 	if p.Program != "" {
 		return p.Program
@@ -431,7 +419,7 @@ func programOf(p running.Process) string {
 	return p.Install
 }
 
-// Stops the check and ends the attendance of every window still here. No watch starts and no window attends after
+// Close stops the watcher, detaches all open windows, and finalizes directory ownership if running as root.
 func (p *Profiles) Close() error {
 	p.windows.mu.Lock()
 	stop, done := p.windows.stop, p.windows.done
@@ -445,7 +433,7 @@ func (p *Profiles) Close() error {
 	for _, a := range attending {
 		a.Close()
 	}
-	// A process running as root gives what it wrote meanwhile to the owner its settings folder names, as it did when it started
+	// Re-apply configured ownership when running as root so newly written files belong to the target user.
 	if h := Settled(p.config); h.Owned() && os.Geteuid() == 0 {
 		if _, problems := Settle(p.config, nil); len(problems) > 0 {
 			return errors.New(strings.Join(problems, " "))

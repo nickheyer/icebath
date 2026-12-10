@@ -22,27 +22,27 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// One step of setting icebath up, as a feature offers it
+// Individual onboarding setup step contributed by a feature.
 type Step struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Title string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
-	// What it is for, a sentence
+	// One-sentence description of the step's purpose.
 	About string `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
 	Order int32  `protobuf:"varint,4,opt,name=order,proto3" json:"order,omitempty"`
-	// The agent does not work without it
+	// Indicates whether the agent requires this step to operate.
 	Needed bool `protobuf:"varint,5,opt,name=needed,proto3" json:"needed,omitempty"`
-	// Asked before every other step
+	// Indicates whether this step should appear before all others.
 	First bool `protobuf:"varint,6,opt,name=first,proto3" json:"first,omitempty"`
-	// Ways through the first run that show it besides the full one
+	// Onboarding paths that include this step in addition to "full".
 	Ways []string `protobuf:"bytes,7,rep,name=ways,proto3" json:"ways,omitempty"`
-	// What opens its page: the key of a setting changed with its own control, otherwise a section of the settings menu, otherwise a slash line
+	// UI target for configuring this step: direct setting key, settings area name, or slash command.
 	Setting string `protobuf:"bytes,8,opt,name=setting,proto3" json:"setting,omitempty"`
 	Area    string `protobuf:"bytes,9,opt,name=area,proto3" json:"area,omitempty"`
 	Slash   string `protobuf:"bytes,10,opt,name=slash,proto3" json:"slash,omitempty"`
-	// Of the computer the terminal runs on, read by the terminal
+	// Indicates that local state for this step resides on the terminal host and is inspected client-side.
 	Here bool `protobuf:"varint,11,opt,name=here,proto3" json:"here,omitempty"`
-	// It can be tried
+	// Indicates whether this step supports live verification via Prove.
 	Proves        bool   `protobuf:"varint,12,opt,name=proves,proto3" json:"proves,omitempty"`
 	Found         *Found `protobuf:"bytes,13,opt,name=found,proto3" json:"found,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -170,18 +170,18 @@ func (x *Step) GetFound() *Found {
 	return nil
 }
 
-// What a feature found of its step on this computer and profile, read without sending anything anywhere
+// Local detection result for a setup step, inspected without network requests.
 type Found struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Set up here already
+	// Indicates whether the step is already configured.
 	Done bool `protobuf:"varint,1,opt,name=done,proto3" json:"done,omitempty"`
-	// On, and lacking something to work
+	// Indicates the feature is enabled but missing required configuration.
 	Lacks bool `protobuf:"varint,2,opt,name=lacks,proto3" json:"lacks,omitempty"`
-	// It does not apply here
+	// Indicates the step is not applicable in this environment.
 	Absent bool `protobuf:"varint,3,opt,name=absent,proto3" json:"absent,omitempty"`
-	// What was found, one line a user reads
+	// One-line human-readable status summary.
 	Said string `protobuf:"bytes,4,opt,name=said,proto3" json:"said,omitempty"`
-	// What was found that the step can take, each a phrase
+	// Detected local options applicable to this step.
 	Offers        []string `protobuf:"bytes,5,rep,name=offers,proto3" json:"offers,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -252,19 +252,19 @@ func (x *Found) GetOffers() []string {
 	return nil
 }
 
-// What the user did of the first run of the profile
+// First-run onboarding progress for a profile.
 type Progress struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Way chosen: quick, full, blank or import. Quick when empty
+	// Selected onboarding path: "quick", "full", "blank", or "import" (defaults to "quick" if empty).
 	Way string `protobuf:"bytes,1,opt,name=way,proto3" json:"way,omitempty"`
-	// Step in view when the user last moved
+	// Last focused step ID.
 	At      string   `protobuf:"bytes,2,opt,name=at,proto3" json:"at,omitempty"`
 	Skipped []string `protobuf:"bytes,3,rep,name=skipped,proto3" json:"skipped,omitempty"`
-	// Steps whose page the user went through
+	// Step IDs with visited configuration screens.
 	Gone []string `protobuf:"bytes,4,rep,name=gone,proto3" json:"gone,omitempty"`
-	// Steps whose try worked since they were set up
+	// Step IDs that passed live verification since configuration.
 	Proved []string `protobuf:"bytes,5,rep,name=proved,proto3" json:"proved,omitempty"`
-	// Absent for not yet
+	// Onboarding start and completion timestamps, or unset if not reached.
 	Started       *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=started,proto3" json:"started,omitempty"`
 	Finished      *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=finished,proto3" json:"finished,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -352,7 +352,7 @@ func (x *Progress) GetFinished() *timestamppb.Timestamp {
 
 type PlanRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile asked about, the one in use when empty
+	// Target profile name; defaults to the active profile if empty.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -450,9 +450,9 @@ func (x *PlanResponse) GetProgress() *Progress {
 type MarkRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// What the user did: view, skip, unskip, gone, way, finish or again
+	// Progress action: "view", "skip", "unskip", "gone", "way", "finish", or "again".
 	Mark string `protobuf:"bytes,2,opt,name=mark,proto3" json:"mark,omitempty"`
-	// Id of the step it is about, or the way chosen
+	// Target step ID or selected onboarding path.
 	About         string `protobuf:"bytes,3,opt,name=about,proto3" json:"about,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -512,7 +512,7 @@ func (x *MarkRequest) GetAbout() string {
 type ProveRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Id of the step tried
+	// Target step ID to verify.
 	Step          string `protobuf:"bytes,2,opt,name=step,proto3" json:"step,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -565,7 +565,7 @@ func (x *ProveRequest) GetStep() string {
 type ProveResponse struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Worked bool                   `protobuf:"varint,1,opt,name=worked,proto3" json:"worked,omitempty"`
-	// What the try found, a sentence or two a user reads
+	// Human-readable verification result summary.
 	Said          string `protobuf:"bytes,2,opt,name=said,proto3" json:"said,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -618,7 +618,7 @@ func (x *ProveResponse) GetSaid() string {
 type BlankRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Turn off what the blank slate turns off. Else only say what it would
+	// Applies the blank-slate settings when true; previews changes only when false.
 	Apply         bool `protobuf:"varint,2,opt,name=apply,proto3" json:"apply,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -670,9 +670,9 @@ func (x *BlankRequest) GetApply() bool {
 
 type BlankResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Everything the blank slate turns off, each with whether it is off already
+	// Settings affected by the blank-slate preset and whether each is already off.
 	Blanks []*Blanked `protobuf:"bytes,1,rep,name=blanks,proto3" json:"blanks,omitempty"`
-	// What was done, when asked to apply
+	// Summary of applied changes when apply=true.
 	Said          string `protobuf:"bytes,2,opt,name=said,proto3" json:"said,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -722,16 +722,16 @@ func (x *BlankResponse) GetSaid() string {
 	return ""
 }
 
-// One thing the blank slate turns off
+// Single setting disabled by the blank-slate preset.
 type Blanked struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Setting it writes
+	// Configuration setting key.
 	Key string `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
-	// What it is, such as Memory
+	// Human-readable feature title, such as "Memory".
 	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
-	// What becomes of it, a phrase such as off
+	// Target state phrase, such as "off".
 	Said string `protobuf:"bytes,3,opt,name=said,proto3" json:"said,omitempty"`
-	// It holds that value already
+	// Indicates whether the setting already has this target value.
 	Already       bool `protobuf:"varint,4,opt,name=already,proto3" json:"already,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

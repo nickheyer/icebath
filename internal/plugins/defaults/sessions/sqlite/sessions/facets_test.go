@@ -12,9 +12,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// Targets lists what a delete would take, in the order a preview shows it: the session, the rest of its own conversation by id, then
-// every session of its subagent conversations by id, a subagent's continuation among them. A session the store does not have lists
-// nothing (upstream get_session_delete_targets; test_sessions_contract.py delete cascades the delegate chain)
+// Targets returns deletion cascade IDs ordered as: target session, conversation tree by ID, then subagent trees by ID; missing sessions return nil.
 func TestTargetsListWhatDeleteRemoves(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -41,8 +39,7 @@ func TestTargetsListWhatDeleteRemoves(t *testing.T) {
 	}
 }
 
-// Descendants walks continuations only, never a branch or a subagent, and gives each session with its parent and its trusted start, the
-// session first; a session the store does not have gives nothing (upstream descendants, _DESCENDANTS_SQL)
+// Descendants walks continuation edges (excluding branches and subagents), returning parent and trusted start times; missing sessions return empty.
 func TestDescendantsFollowContinuationsOnly(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -66,14 +63,11 @@ func TestDescendantsFollowContinuationsOnly(t *testing.T) {
 		t.Errorf("Descendants(root) = %+v, want %+v", got, want)
 	}
 	if got, err := st.Descendants(ctx, "missing"); err != nil || len(got) != 0 {
-		t.Errorf("Descendants of a missing session = %v, %v", got, err)
+		t.Errorf("missing Descendants = %v, %v", got, err)
 	}
 }
 
-// The bots roster reads the bot's Bot Session when it belongs to the user and is not archived, the newest session at this computer that
-// belongs to the user, with its compression tip, the title of its conversation's first session and the latest line a person is shown cut
-// after 80 characters, and the freshest worker session whoever runs it; the operator sees every owner's sessions (upstream
-// _read_bot_sessions; test_sessions_contract.py roster)
+// Roster returns non-archived matching Bot Session, newest local session with tip/title/truncated preview, and latest worker session; empty user sees all owners.
 func TestRosterReadsTheBotTheLastSessionAndTheWorker(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -100,35 +94,33 @@ func TestRosterReadsTheBotTheLastSessionAndTheWorker(t *testing.T) {
 		t.Fatal(err)
 	}
 	if roster.Bot == nil || roster.Bot.Session.GetId() != bot || roster.Bot.Tip.GetId() != bot {
-		t.Errorf("the roster's Bot Session is %+v, want %s", roster.Bot, bot)
+		t.Errorf("Roster.Bot = %+v, want %s", roster.Bot, bot)
 	}
 	last := roster.Last
 	if last == nil || last.Session.GetId() != first || last.Tip.GetId() != "first-tip" || last.RootTitle != "First words" {
-		t.Fatalf("the roster's last session is %+v, want %s at its tip with its first title", last, first)
+		t.Fatalf("Roster.Last = %+v, want %s with tip and root title", last, first)
 	}
 	if want := strings.TrimSpace(long)[:80] + "..."; last.Preview != want {
-		t.Errorf("the roster's preview is %q, want %q", last.Preview, want)
+		t.Errorf("Roster preview = %q, want %q", last.Preview, want)
 	}
 	if roster.Worker == nil || roster.Worker.GetId() != worker {
-		t.Errorf("the roster's worker session is %v, want %s", roster.Worker, worker)
+		t.Errorf("Roster.Worker = %v, want %s", roster.Worker, worker)
 	}
 	stranger, err := st.Roster(ctx, sessions.RosterAsk{Profile: "default", User: "u3"})
 	if err != nil || stranger.Bot != nil || stranger.Last != nil || stranger.Worker != nil {
-		t.Errorf("a stranger's roster is %+v, %v, want nothing", stranger, err)
+		t.Errorf("stranger Roster = %+v, %v, want nil fields", stranger, err)
 	}
 	operator, err := st.Roster(ctx, sessions.RosterAsk{Workers: []string{"kanban"}})
 	if err != nil || operator.Last == nil || operator.Last.Session.GetId() != other || operator.Bot == nil {
-		t.Errorf("the operator's roster is %+v, %v, want the newest session of any owner", operator, err)
+		t.Errorf("operator Roster = %+v, %v, want newest session across owners", operator, err)
 	}
 	storedExec(t, st, `UPDATE sessions SET archived = 1 WHERE id = ?`, bot)
 	if archived, err := st.Roster(ctx, sessions.RosterAsk{User: "u1"}); err != nil || archived.Bot != nil {
-		t.Errorf("an archived Bot Session is still on the roster: %+v, %v", archived.Bot, err)
+		t.Errorf("archived Bot Session still returned in Roster: %+v, %v", archived.Bot, err)
 	}
 }
 
-// The live listing reads the record of each session asked for with its runtime revision and generation, when the session its local
-// receipt names ended, and its queued, started and unknown inputs in the order they were admitted, in one read (upstream
-// live_listing_facts)
+// LiveFacts returns session rows, runtime counters, receipt target end times, and ordered non-terminal admissions in one read.
 func TestLiveFactsReadRowsEndsAndPendingInputs(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -155,14 +147,14 @@ func TestLiveFactsReadRowsEndsAndPendingInputs(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(facts.Rows) != 2 || facts.Rows[held].GetRuntimeRevision() != 3 || facts.Rows[held].GetRuntimeGeneration() != 2 || facts.Rows[idle] == nil {
-		t.Errorf("the live rows are %v, want the two stored sessions with their runtime counters", facts.Rows)
+		t.Errorf("LiveFacts.Rows = %v, want stored sessions with runtime counters", facts.Rows)
 	}
 	if ended, ok := facts.Ended[held]; !ok || ended.Unix() != 1234 || len(facts.Ended) != 1 {
-		t.Errorf("the ends are %v, want when the receipt's target ended", facts.Ended)
+		t.Errorf("LiveFacts.Ended = %v, want target end timestamp", facts.Ended)
 	}
 	pending := facts.Pending[held]
 	if len(pending) != 3 || len(facts.Pending) != 1 {
-		t.Fatalf("the pending inputs are %v, want three of one session", facts.Pending)
+		t.Fatalf("LiveFacts.Pending = %v, want 3 entries", facts.Pending)
 	}
 	for i, want := range []struct{ id, status, text string }{{"a2", "started", "running"}, {"a3", "queued", "next"}, {"a4", "unknown", ""}} {
 		got := pending[i]
@@ -172,17 +164,14 @@ func TestLiveFactsReadRowsEndsAndPendingInputs(t *testing.T) {
 		}
 	}
 	if pending[0].GetStarted().AsTime().Unix() != 101 || pending[0].GetOwnerEpoch() != 1 || pending[1].GetStarted() != nil {
-		t.Errorf("the started input reads %v and the queued one %v", pending[0], pending[1])
+		t.Errorf("started=%v queued=%v", pending[0], pending[1])
 	}
 	if empty, err := st.LiveFacts(ctx, nil); err != nil || len(empty.Rows)+len(empty.Ended)+len(empty.Pending) != 0 {
-		t.Errorf("no ids give %+v, %v", empty, err)
+		t.Errorf("empty LiveFacts = %+v, %v", empty, err)
 	}
 }
 
-// The recent browse lists each recent conversation once, at its freshest tip that did not end, with the first session's title, start and
-// id, leaves out archived, hidden and subagent conversations and the excluded sources, keeps to its limit, and a read with no time left
-// fails with a *RecentTimeout that callers may try again (upstream list_recent_sessions_bounded, RecentBrowseTimeout; test_sessions.py
-// recent browse projection and bound normalization)
+// Recent lists conversations once at their freshest non-ended tip with root title/start/ID, respects exclusions and limits, and fails expired contexts with *RecentTimeout.
 func TestRecentListsConversationsAtTheirTips(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -211,32 +200,31 @@ func TestRecentListsConversationsAtTheirTips(t *testing.T) {
 	}
 	list := recent(sessions.RecentAsk{Exclude: []string{"cron"}})
 	if len(list) != 2 || list[0].GetId() != "tip-live" || list[1].GetId() != "plain" {
-		t.Fatalf("the recent browse lists %v, want the live tip then plain", list)
+		t.Fatalf("Recent = %v, want tip-live then plain", list)
 	}
 	tip := list[0]
 	if tip.GetTitle() != "Root title" || tip.GetConversationId() != "root" || tip.GetCreated().AsTime().Unix() != 10 ||
 		tip.GetUpdated().AsTime().Unix() != 500 {
-		t.Errorf("the tip reads %q, %q, %v, %v, want the first session's title, id and start and its own recency", tip.GetTitle(),
+		t.Errorf("tip = %q, %q, %v, %v, want root title, id, start and tip recency", tip.GetTitle(),
 			tip.GetConversationId(), tip.GetCreated(), tip.GetUpdated())
 	}
 	if got := recent(sessions.RecentAsk{}); len(got) != 3 || got[0].GetId() != "cron" {
-		t.Errorf("without exclusions the browse lists %v, want cron first", got)
+		t.Errorf("unfiltered Recent = %v, want cron first", got)
 	}
 	if got := recent(sessions.RecentAsk{Limit: 1, Exclude: []string{"cron"}}); len(got) != 1 || got[0].GetId() != "tip-live" {
-		t.Errorf("a limit of one lists %v", got)
+		t.Errorf("Recent(Limit=1) = %v", got)
 	}
 	if got := recent(sessions.RecentAsk{Profile: "other"}); len(got) != 0 {
-		t.Errorf("another profile lists %v", got)
+		t.Errorf("other profile Recent = %v", got)
 	}
 	_, err := st.Recent(ctx, sessions.RecentAsk{Timeout: -time.Second})
 	timeout, ok := errors.AsType[*sessions.RecentTimeout](err)
 	if !ok || timeout.Timeout != -time.Second || !errors.Is(err, fault.ErrTransient) {
-		t.Errorf("a read with no time left gave %v, want a *RecentTimeout", err)
+		t.Errorf("expired context error = %v, want *RecentTimeout", err)
 	}
 }
 
-// Routed lists the sessions that started last on each chat key of the profile, most recently active first, keeps only the sessions whose
-// surface is the platform without regard to ASCII case, and with active only the ones that did not end (upstream list_gateway_sessions)
+// Routed returns latest session per chat key sorted by recency, filtering platform case-insensitively (ASCII) and active-only when requested.
 func TestRoutedListsTheNewestSessionOfEachKey(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -274,14 +262,11 @@ func TestRoutedListsTheNewestSessionOfEachKey(t *testing.T) {
 		t.Errorf("Routed on telegram, active only = %v, want %v", got, want)
 	}
 	if list, err := st.Routed(ctx, "other", "", false); err != nil || len(list) != 0 {
-		t.Errorf("another profile routes %v, %v", list, err)
+		t.Errorf("other profile Routed = %v, %v", list, err)
 	}
 }
 
-// Routed lists every session that started last on a chat key when two started at once and leaves out the older one, and each record's
-// Updated is its recency by the rule of LastActive: its newest stored message when that is later than its activity time, also when the
-// message is older than its start (upstream test_gateway_listing_keeps_started_at_ties and
-// test_gateway_listing_last_active_is_newest_transcript_row_of_any_visibility)
+// Routed preserves tied started_at sessions and sets Updated from LastActive recency (max trusted activity or message timestamp).
 func TestRoutedKeepsTiesAndShowsTheirRecency(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -312,10 +297,7 @@ func TestRoutedKeepsTiesAndShowsTheirRecency(t *testing.T) {
 	}
 }
 
-// LastActive is the later of the trusted activity time and the newest trusted message time, else the trusted start, else no time;
-// FirstStarted is the earliest trusted start of the profile; Longest names the session that stores the most messages; EmptyCandidate
-// holds for a session without a title, messages or children only (upstream last_active, first_session_started_at, longest_session_id,
-// is_empty_candidate; test_recency_precision.py)
+// LastActive, FirstStarted, Longest, and EmptyCandidate enforce trusted timestamps, message counts, and empty-session checks.
 func TestRecencyExtremesAndEmptyCandidates(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -342,13 +324,13 @@ func TestRecencyExtremesAndEmptyCandidates(t *testing.T) {
 		t.Errorf("FirstStarted = %v, %v, want 50", first, err)
 	}
 	if first, err := st.FirstStarted(ctx, "other"); err != nil || !first.IsZero() {
-		t.Errorf("FirstStarted of another profile = %v, %v", first, err)
+		t.Errorf("other profile FirstStarted = %v, %v", first, err)
 	}
 	if longest, err := st.Longest(ctx, ""); err != nil || longest != talked {
 		t.Errorf("Longest = %q, %v, want %s", longest, err, talked)
 	}
 	if longest, err := st.Longest(ctx, "other"); err != nil || longest != "" {
-		t.Errorf("Longest of another profile = %q, %v", longest, err)
+		t.Errorf("other profile Longest = %q, %v", longest, err)
 	}
 	for id, want := range map[string]bool{quiet: true, talked: false, parent: false, titled: false, "missing": false} {
 		if got, err := st.EmptyCandidate(ctx, id); err != nil || got != want {

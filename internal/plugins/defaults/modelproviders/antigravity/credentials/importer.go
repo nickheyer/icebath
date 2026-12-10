@@ -24,37 +24,36 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
-// Where Antigravity keeps its sign-in: the keyring entry and token files of its CLI, and the state database of its IDE
+// Local Antigravity credential storage identifiers.
 const (
 	keyringService = "gemini"
 	keyringAccount = "antigravity"
-	// Keys of the IDE's state database that hold the sign-in: the present one and the one of releases before 1.16.5
+	// Keys in the IDE SQLite state database for current and pre-1.16.5 releases.
 	unifiedKey = "antigravityUnifiedStateSync.oauthToken"
 	legacyKey  = "jetskiStateSync.agentManagerInitState"
-	// Key of the entry of the unified state that holds the token
+	// Key within the unified state entry containing the OAuth token.
 	sentinelKey = "oauthTokenInfoSentinelKey"
 )
 
-// Token files of Antigravity's CLI in its folder, the present name first
+// CLI token filenames in priority order.
 var tokenFiles = []string{"jetski-standalone-oauth-token", "antigravity-oauth-token"}
 
-// Names of Antigravity's IDE, whose folders hold its state
+// Antigravity IDE product directory names.
 var products = []string{"Antigravity", "Antigravity IDE"}
 
-// How long one read of Antigravity's sign-in is used before it is read again
+// readFor is the cache duration for local Antigravity credential lookups.
 const readFor = 30 * time.Second
 
-// Importer reads the sign-in Antigravity keeps on this computer: its CLI's keyring entry or token file, or its IDE's state, the first that
-// holds a refresh token
+// Importer locates the local Antigravity sign-in from the keyring, CLI token files, or IDE state database.
 var Importer = codeassist.Importer{Program: "Antigravity", Read: cached(read), Places: places,
 	Login: "Sign in to Antigravity, or run `agy` and sign in, then try again."}
 
-// Folder of the Google programs' files: .gemini in the home folder
+// gemini returns the ~/.gemini directory path.
 func gemini(getenv func(string) string) string {
 	return filepath.Join(fsx.ExpandFrom("~", getenv), ".gemini")
 }
 
-// Folder Antigravity's CLI keeps its files in: ANTIGRAVITY_CONFIG_DIR, otherwise antigravity-cli in .gemini
+// cliFolder returns ANTIGRAVITY_CONFIG_DIR or the default antigravity-cli directory.
 func cliFolder(getenv func(string) string) string {
 	if dir := strings.TrimSpace(getenv("ANTIGRAVITY_CONFIG_DIR")); dir != "" {
 		return fsx.ExpandFrom(dir, getenv)
@@ -62,7 +61,7 @@ func cliFolder(getenv func(string) string) string {
 	return filepath.Join(gemini(getenv), "antigravity-cli")
 }
 
-// Token files the CLI and the hub keep, in the order they are read
+// files returns the CLI and Hub token file paths in lookup order.
 func files(getenv func(string) string) []string {
 	var out []string
 	for _, name := range tokenFiles {
@@ -71,7 +70,7 @@ func files(getenv func(string) string) []string {
 	return append(out, filepath.Join(gemini(getenv), "antigravity", "antigravity-oauth-token"))
 }
 
-// State databases of the IDE, for each of its names
+// databases returns the candidate Antigravity IDE state.vscdb paths for the current OS.
 func databases(getenv func(string) string) []string {
 	var base string
 	switch runtime.GOOS {
@@ -100,14 +99,14 @@ func places(getenv func(string) string) []string {
 	return out
 }
 
-// What one read found, and when
+// Cached result and timestamp of a local credential lookup.
 type reading struct {
 	at       time.Time
 	imported codeassist.Imported
 	ok       bool
 }
 
-// cached reads the sign-in through read once for each home folder while a read is fresh
+// cached memoizes read results per home/config directory for readFor.
 func cached(read func(getenv func(string) string) (codeassist.Imported, bool)) func(getenv func(string) string) (codeassist.Imported, bool) {
 	var mu sync.Mutex
 	readings := map[string]reading{}
@@ -152,7 +151,7 @@ func read(getenv func(string) string) (codeassist.Imported, bool) {
 	return codeassist.Imported{}, false
 }
 
-// Value of a keyring entry go-keyring wrote on macOS, which wraps it in base64 or hex under a prefix of its own
+// unwrapKeyring decodes go-keyring base64 or hex-encoded entries.
 func unwrapKeyring(value string) string {
 	if encoded, ok := strings.CutPrefix(value, "go-keyring-base64:"); ok {
 		if data, err := base64.StdEncoding.DecodeString(encoded); err == nil {
@@ -167,7 +166,7 @@ func unwrapKeyring(value string) string {
 	return value
 }
 
-// Sign-in of a token file or keyring entry of Antigravity's CLI: its token, or the token's fields at its top, with the email it names
+// tokenJSON parses a nested or flat CLI token file or keyring entry.
 func tokenJSON(data []byte) (codeassist.Imported, bool) {
 	type token struct {
 		Access  string `json:"access_token"`
@@ -198,8 +197,7 @@ func tokenJSON(data []byte) (codeassist.Imported, bool) {
 	return imported, true
 }
 
-// Sign-in kept in a state database of Antigravity's IDE, read without changing it: the token of its unified state, otherwise the refresh
-// token of the state of releases before 1.16.5
+// ideState reads Antigravity credentials from an IDE SQLite state database in read-only mode.
 func ideState(path string) (codeassist.Imported, bool) {
 	if !fsx.Exists(path) {
 		return codeassist.Imported{}, false
@@ -232,7 +230,7 @@ func ideState(path string) (codeassist.Imported, bool) {
 		}
 	}
 	if state := value(legacyKey); state != nil {
-		// The legacy state holds the token's message at field 6, its refresh token at field 3 of that
+		// Pre-1.16.5 state stores the token message at field 6 and refresh token at field 3.
 		if info := field(state, 6); info != nil {
 			if refresh := string(field(info, 3)); refresh != "" {
 				return codeassist.Imported{Refresh: refresh}, true
@@ -242,8 +240,7 @@ func ideState(path string) (codeassist.Imported, bool) {
 	return codeassist.Imported{}, false
 }
 
-// Sign-in of the IDE's unified state: entries at field 1, each a key at field 1 and a row at field 2, whose field 1 holds the token
-// information in base64: its access token at 1, refresh token at 3, expiry at 4 as seconds at 1 and nanoseconds at 2, and id token at 5
+// unified decodes the base64 protobuf payload from the IDE unified state.
 func unified(state []byte) (codeassist.Imported, bool) {
 	for _, entry := range fields(state, 1) {
 		if string(field(entry, 1)) != sentinelKey {
@@ -269,7 +266,7 @@ func unified(state []byte) (codeassist.Imported, bool) {
 	return codeassist.Imported{}, false
 }
 
-// The bytes of each length-delimited field of the number in a protobuf message
+// fields extracts all length-delimited byte slices for the given protobuf field number.
 func fields(message []byte, number protowire.Number) [][]byte {
 	var out [][]byte
 	for len(message) > 0 {
@@ -296,7 +293,7 @@ func fields(message []byte, number protowire.Number) [][]byte {
 	return out
 }
 
-// The bytes of the first length-delimited field of the number, nil for none
+// field returns the first length-delimited byte slice for number, or nil.
 func field(message []byte, number protowire.Number) []byte {
 	if found := fields(message, number); len(found) > 0 {
 		return found[0]
@@ -304,7 +301,7 @@ func field(message []byte, number protowire.Number) []byte {
 	return nil
 }
 
-// The first varint field of the number, 0 for none
+// varint returns the first varint value for number, or 0.
 func varint(message []byte, number protowire.Number) uint64 {
 	for len(message) > 0 {
 		num, kind, n := protowire.ConsumeTag(message)
@@ -328,7 +325,7 @@ func varint(message []byte, number protowire.Number) uint64 {
 	return 0
 }
 
-// Account the Google programs' accounts file names as the one signed in, empty for none
+// activeAccount reads the active email from google_accounts.json.
 func activeAccount(path string) string {
 	data, err := os.ReadFile(path)
 	if err != nil {

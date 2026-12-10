@@ -21,24 +21,22 @@ import (
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 )
 
-// One request a client sends its provider over HTTP, as it is about to go out
+// Exchange describes an outgoing HTTP model request and its mutable body.
 type Exchange struct {
 	Route provider.Route
-	// Request of the session as the client was handed it
+	// Original session request passed to the client.
 	Request *provider.Request
-	// HTTP request as the client made it, and its body
+	// Constructed HTTP request and serialized body.
 	Call *http.Request
 	Body []byte
-	// The client reads the answer as a stream of events
+	// True if the client reads the response as an event stream.
 	Stream bool
-	// What each registrant that changed the request did to it, in order, which a request middleware appends to and the attempt recorded
-	// when it goes out carries
+	// Ordered log of middleware and pin mutations recorded on the outgoing attempt.
 	Trace *[]map[string]any
 }
 
-// Whether the route's wire sends each request over HTTP through Send, so every attempt is recorded as it goes out and told to the request's
-// Sending. A program run on this computer, such as an agent over the Agent Client Protocol or a coding agent's app server, and a wire an
-// extension adds send no recorded attempt
+// Exchanges reports whether route sends HTTP requests through Send and records outgoing attempts.
+// Local subprocess transports (ACP, app servers) and custom extensions return false.
 func Exchanges(route provider.Route) bool {
 	switch route.Mode {
 	case provider.ModeChatCompletions, provider.ModeAnthropicMessages, provider.ModeCodexResponses, provider.ModeGeminiNative,
@@ -48,15 +46,13 @@ func Exchanges(route provider.Route) bool {
 	return false
 }
 
-// Registrant that stands between the clients and their providers on the wire, such as a runtime whose plugins may rewrite what goes out and
-// what comes back: handed each exchange and what sends a request of it, it answers with the provider's answer or one in its place
+// Exchanger intercepts outgoing HTTP exchanges to inspect or rewrite requests and responses.
 type Exchanger interface {
 	Exchange(ctx context.Context, exchange *Exchange, send func(ctx context.Context, call *http.Request, body []byte) (*http.Response, error)) (*http.Response,
 		error)
 }
 
-// A registrant that stands on the wire refused the request before it went out, in words a user reads: the client's call fails with them
-// as they are, and the request is not sent again
+// Refusal reports a request blocked by an Exchanger before sending; it fails immediately without retrying.
 type Refusal struct {
 	Message string
 }
@@ -65,7 +61,7 @@ func (e *Refusal) Error() string {
 	return e.Message
 }
 
-// Registrants that stand on the wire, those of the registries nested in this one in their place, in the order they were registered
+// exchangers collects all Exchanger registrants from nested registries in registration order.
 func (r *Registry) exchangers(into []Exchanger) []Exchanger {
 	for _, registrant := range r.registrants.All() {
 		if nested, ok := registrant.(*Registry); ok {
@@ -79,8 +75,7 @@ func (r *Registry) exchangers(into []Exchanger) []Exchanger {
 	return into
 }
 
-// What a client of the host puts on the context of each request it streams: its route and request, and the registrants that stand on the
-// wire then, which Send puts between the client and its provider
+// exchanging stores the active route, request, and exchangers on the request context for Send.
 type exchanging struct {
 	route      provider.Route
 	request    *provider.Request
@@ -89,10 +84,9 @@ type exchanging struct {
 
 type exchangingKey struct{}
 
-// Client handing the context of each request it streams what Send needs of it, while a registrant of its host stands on the wire, and
-// asking the key of a route whose key is minted as requests go out before each request, made again by its factory when the key changed
+// exchanged wraps a client to attach active exchangers to the context and refresh dynamic route tokens before requests.
 type exchanged struct {
-	// Registry of the host whose registrants stand on the wire, nil for a client of no host
+	// Root registry supplying Exchanger registrants, or nil if standalone.
 	root    *Registry
 	factory provider.Factory
 	mu      sync.Mutex
@@ -109,9 +103,7 @@ func (e *exchanged) current() provider.Client {
 	return e.client
 }
 
-// Client the next request goes out with. A route whose key is minted as requests go out is asked its key first, and the client is made
-// again with it when it is not the key the client holds, so the wire builds its credential header from the key of this request. A failed
-// mint ends the request with its own error, which no provider refused, so no account is benched for it
+// keyed refreshes the client if route.Token mints a new API key. Token mint errors are returned directly without benching credentials.
 func (e *exchanged) keyed(ctx context.Context) (provider.Client, error) {
 	client := e.current()
 	route := client.Route()
@@ -149,7 +141,7 @@ func (e *exchanged) Stream(ctx context.Context, request *provider.Request, fn pr
 	return client.Stream(ctx, request, fn)
 }
 
-// A count goes to the provider as the wire sends it, with the key of this request: no registrant stands on the wire for it
+// Count bypasses exchangers and queries the provider directly using the latest minted token.
 func (e *exchanged) Count(ctx context.Context, request *provider.Request) (int, error) {
 	client, err := e.keyed(ctx)
 	if err != nil {
@@ -158,12 +150,8 @@ func (e *exchanged) Count(ctx context.Context, request *provider.Request) (int, 
 	return counted(ctx, client, request)
 }
 
-// Sends what a client hands its provider through the registrants of the host that made the client which stand on the wire, the first
-// registered outermost, as Do would send it when none does or the client was made by no host. A body a registrant changed goes out in place
-// of the client's, signed again for a route that signs its requests. The fields and headers Pin marked the request with are laid over the
-// client's request before any registrant reads it and over each request a registrant sends in its place, and a request whose body can't be
-// read to lay them over is not sent. The request, its headers and body as they finally go out and what the registrants did to it are
-// recorded for the client that streams it, and told to its Sending, right before it is sent
+// Send dispatches call through registered Exchanger middleware while enforcing pinned data-use fields and headers.
+// It re-signs modified bodies when needed and records the final outgoing attempt before calling client.Do.
 func Send(client *http.Client, call *http.Request, body []byte, stream bool) (*http.Response, error) {
 	attempt, _ := call.Context().Value(recordingKey{}).(*attempts)
 	found, _ := call.Context().Value(exchangingKey{}).(*exchanging)
@@ -177,11 +165,10 @@ func Send(client *http.Client, call *http.Request, body []byte, stream bool) (*h
 		attempt.record(call, body, *trace)
 		return client.Do(call)
 	}
-	// What the registrant that changed the body last put on the trace as it did
+	// Trace entries added by the last exchanger that modified the body.
 	var changer []map[string]any
 	send := func(ctx context.Context, next *http.Request, given []byte) (*http.Response, error) {
-		// A call with pins takes the way below also when the registrant hands on the request it was given, which it may have changed in
-		// place: its headers, or the bytes of its body
+		// Calls with pinned data-use rules must still pass through pinning in case middleware mutated headers or body bytes in place.
 		if held == nil && next == call && bytes.Equal(given, body) && ctx == call.Context() {
 			attempt.record(call, body, *trace)
 			return client.Do(call)
@@ -218,7 +205,7 @@ func Send(client *http.Client, call *http.Request, body []byte, stream bool) (*h
 	return send(call.Context(), call, body)
 }
 
-// The request with the body in place of its own, signed again with sign when the route signs its requests
+// carrying attaches body to out and re-signs the request if sign is non-nil.
 func carrying(out *http.Request, body []byte, sign func(request *http.Request, body []byte) error) (*http.Request, error) {
 	out.Body, out.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))
 	out.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(body)), nil }
@@ -232,18 +219,14 @@ func carrying(out *http.Request, body []byte, sign func(request *http.Request, b
 
 type pinnedKey struct{}
 
-// Fields every body of a request keeps whatever changes it on the way to the provider, headers it keeps the same way, and how the
-// request's route signs a request
+// pinning stores mandatory data-use body fields, headers, and signing logic enforced across Send middleware.
 type pinning struct {
 	fields  map[string]any
 	headers map[string]string
 	sign    func(request *http.Request, body []byte) error
 }
 
-// Pin marks the request with the fields the kinds pin for the call through Spec.Pinned, the route's own kind first and then the kind
-// claiming its address, and with the headers their extra_headers field holds: Send lays them over the wire's body and headers and over
-// every body and headers a registrant standing on the wire puts in their place, so no request middleware, setting or field of the request
-// takes off what the request's data use limits ask. The request as it is when no kind pins anything
+// Pin attaches mandatory data-use fields and headers from kinds onto request's context so Send enforces them over middleware mutations.
 func Pin(request *http.Request, call *provider.Call, kinds ...provider.Spec) *http.Request {
 	if call == nil {
 		return request
@@ -270,7 +253,7 @@ func Pin(request *http.Request, call *provider.Call, kinds ...provider.Spec) *ht
 		sign: call.Route.Sign}))
 }
 
-// The headers an extra_headers field holds, by name, a header without a value left out
+// headerValues extracts canonical header string values from extra_headers, skipping nil entries.
 func headerValues(value any) map[string]string {
 	out := map[string]string{}
 	switch table := value.(type) {
@@ -286,7 +269,7 @@ func headerValues(value any) map[string]string {
 	return out
 }
 
-// heads reports whether the headers hold each pinned header as it is pinned, and only that value of it
+// heads reports whether header contains exact single values for all pinned headers.
 func (p *pinning) heads(header http.Header) bool {
 	for name, value := range p.headers {
 		if held := header.Values(name); len(held) != 1 || held[0] != value {
@@ -296,7 +279,7 @@ func (p *pinning) heads(header http.Header) bool {
 	return true
 }
 
-// head sets the pinned headers over those given, and reports whether that changed one. Nil sets none
+// head applies all pinned headers to header, returning true if any value changed.
 func (p *pinning) head(header http.Header) bool {
 	if p == nil || p.heads(header) {
 		return false
@@ -307,7 +290,7 @@ func (p *pinning) head(header http.Header) bool {
 	return true
 }
 
-// laidOver returns the fields laid over those held, a map key by key over a map held under its key, neither of them changed
+// laidOver recursively merges fields onto held without mutating either map.
 func laidOver(held, fields map[string]any) map[string]any {
 	if len(fields) == 0 {
 		return held
@@ -328,9 +311,8 @@ func laidOver(held, fields map[string]any) map[string]any {
 	return out
 }
 
-// kept lays the pinned fields and headers over the wire's own body and headers, which a setting or a field of the request may have laid
-// other values over: the request as it is when it holds them, otherwise one that carries them, signed again as the route signs. Nil keeps
-// nothing. A body that can't be read to lay them over is refused, and nothing is sent
+// kept applies pinned fields and headers to the initial request, re-signing if modified.
+// It refuses to send if a pinned body cannot be decoded as a JSON object.
 func (p *pinning) kept(call *http.Request, body []byte, trace *[]map[string]any) (*http.Request, []byte, error) {
 	if p == nil {
 		return call, body, nil
@@ -338,8 +320,8 @@ func (p *pinning) kept(call *http.Request, body []byte, trace *[]map[string]any)
 	laid, changed, err := p.laid(call, body)
 	switch {
 	case errors.Is(err, errUnread):
-		return nil, nil, &Refusal{Message: "This request wasn't sent because its body can't be read to keep the routing its data use limits " +
-			"ask for. Remove any Content-Encoding header your provider settings add."}
+		return nil, nil, &Refusal{Message: "Request blocked because its body could not be decoded to enforce data-use routing. " +
+			"Remove any Content-Encoding header added by your provider settings."}
 	case err != nil:
 		return nil, nil, err
 	case !changed && p.heads(call.Header):
@@ -354,10 +336,7 @@ func (p *pinning) kept(call *http.Request, body []byte, trace *[]map[string]any)
 	return out, laid, nil
 }
 
-// repinned lays the pinned fields over a body a registrant standing on the wire put in place of the request's own, and reports whether
-// that changed it: the body as given when it holds them or nothing is pinned, no byte of it read then. A body that can't be read to lay
-// them over is refused in words that name the request middleware whose entries on the trace, by, say it changed the body last, and
-// nothing is sent
+// repinned applies pinned fields to a middleware-modified body, failing with a plugin-specific Refusal if unreadable.
 func (p *pinning) repinned(call *http.Request, given []byte, by []map[string]any) ([]byte, bool, error) {
 	if p == nil || len(p.fields) == 0 {
 		return given, false, nil
@@ -372,26 +351,25 @@ func (p *pinning) repinned(call *http.Request, given []byte, by []map[string]any
 	return laid, changed, nil
 }
 
-// A body that is no JSON object of an encoding the request names, which no pinned field can be laid over
-var errUnread = errors.New("the request's body can't be read")
+// errUnread indicates a request body is not a decodable JSON object in a supported encoding.
+var errUnread = errors.New("request body cannot be decoded")
 
-// The refusal of a body a registrant standing on the wire changed into one that can't be read, so the routing the request's data use
-// limits ask can't be laid over it: it names the request middleware whose entries on the trace, by, say it changed the body
+// unread constructs a Refusal blaming the last middleware recorded on by that modified the body.
 func unread(by []map[string]any) *Refusal {
-	cause, fix := "A plugin that changes requests on their way to the provider", "Change the plugin or turn it off"
+	cause, fix := "A request middleware plugin", "Update the plugin or disable it"
 	for _, entry := range slices.Backward(by) {
 		title, _ := entry["title"].(string)
 		extension, _ := entry["extension"].(string)
 		if entry["body"] == true && title != "" && extension != "" {
-			cause, fix = "The request middleware "+title+" of the extension "+extension, "Change the middleware or turn its extension off"
+			cause, fix = "The request middleware "+title+" from extension "+extension, "Update the middleware or disable its extension"
 			break
 		}
 	}
-	return &Refusal{Message: cause + " changed this request's body into one that can't be read, so the routing its data use limits ask " +
-		"for couldn't be kept and the request wasn't sent. " + fix + " to send requests like this one."}
+	return &Refusal{Message: cause + " transformed this request body into an unreadable format, preventing data-use routing enforcement. " +
+		fix + " to send requests like this."}
 }
 
-// Notes on the trace that the pinned fields and headers were laid over the request again
+// traced appends a trace entry recording re-applied data-use pins and headers.
 func (p *pinning) traced(trace *[]map[string]any) {
 	if p == nil || trace == nil {
 		return
@@ -406,9 +384,7 @@ func (p *pinning) traced(trace *[]map[string]any) {
 	*trace = append(*trace, entry)
 }
 
-// laid returns the body with the pinned fields laid over it, in the encoding the request's headers name, and whether that changed it: the
-// body as given when it held them or no field is pinned, no byte of it read then. errUnread for a body that is no JSON object of an
-// encoding the request names
+// laid decodes body, overlays pinned fields, and re-encodes using the request's Content-Encoding if changed.
 func (p *pinning) laid(call *http.Request, body []byte) ([]byte, bool, error) {
 	if len(p.fields) == 0 {
 		return body, false, nil
@@ -431,11 +407,8 @@ func (p *pinning) laid(call *http.Request, body []byte) ([]byte, bool, error) {
 	return encoded, true, nil
 }
 
-// overlaid lays the fields over the raw JSON object: a map over an object the raw holds under its key, key by key, any other field in
-// place of the value there, a field the raw does not hold after its last member. Every other member keeps its bytes and its place, and a
-// value that already is the field keeps its bytes. A key the raw holds more than once, or spelled in other letter case, has the field laid
-// over each member under it, so a reader that takes the first, the last or a key in any case reads the field. false when the raw is no
-// JSON object
+// overlaid patches fields into raw JSON bytes while preserving unmodified member bytes and order.
+// Duplicate or case-variant keys are all patched so downstream parsers see the pinned value regardless of precedence.
 func overlaid(raw []byte, fields map[string]any) ([]byte, bool) {
 	members, ok := spans(raw)
 	if !ok {
@@ -484,8 +457,7 @@ func overlaid(raw []byte, fields map[string]any) ([]byte, bool) {
 	return out.Bytes(), true
 }
 
-// pinnedAs returns the key of the fields a member's key names: the same key, else one spelled in other letter case, the first of them in
-// order. false when it names none
+// pinnedAs matches key against fields exactly or case-insensitively in sorted key order.
 func pinnedAs(fields map[string]any, key string) (string, bool) {
 	if _, ok := fields[key]; ok {
 		return key, true
@@ -498,8 +470,7 @@ func pinnedAs(fields map[string]any, key string) (string, bool) {
 	return "", false
 }
 
-// placed returns the raw JSON value with the field laid over it: a map key by key over an object, any other field in its place. The raw
-// value as it is when it already is the field
+// placed returns raw unchanged if it already equals field, otherwise the marshaled or recursively overlaid JSON value.
 func placed(raw []byte, field any) ([]byte, bool) {
 	if nested, ok := field.(map[string]any); ok && len(raw) > 0 && raw[0] == '{' {
 		return overlaid(raw, nested)
@@ -515,14 +486,13 @@ func placed(raw []byte, field any) ([]byte, bool) {
 	return value, true
 }
 
-// One member of a raw JSON object: its key as a reader of the object reads it, and where in the object its value starts and ends
+// span records the decoded key and value byte bounds of a top-level JSON object member.
 type span struct {
 	key        string
 	value, end int
 }
 
-// spans returns the members of the raw JSON object in the order it has them, a key it has twice each time. false when the raw is no single
-// JSON object, with nothing around it
+// spans parses top-level member spans from a single valid JSON object, preserving duplicate keys.
 func spans(raw []byte) ([]span, bool) {
 	if len(raw) < 2 || raw[0] != '{' || raw[len(raw)-1] != '}' || !json.Valid(raw) {
 		return nil, false
@@ -562,7 +532,7 @@ func spans(raw []byte) ([]span, bool) {
 	return nil, false
 }
 
-// spaced returns where the first byte at or after i that is no JSON whitespace is, the length of the raw when none is
+// spaced returns the index of the next non-whitespace JSON byte at or after i.
 func spaced(raw []byte, i int) int {
 	for i < len(raw) && (raw[i] == ' ' || raw[i] == '\t' || raw[i] == '\n' || raw[i] == '\r') {
 		i++
@@ -570,7 +540,7 @@ func spaced(raw []byte, i int) int {
 	return i
 }
 
-// stringEnd returns where the JSON string whose opening quote is at i ends, just after its closing quote
+// stringEnd returns the byte index immediately after the JSON string starting at i.
 func stringEnd(raw []byte, i int) int {
 	for j := i + 1; j < len(raw); j++ {
 		switch raw[j] {
@@ -583,7 +553,7 @@ func stringEnd(raw []byte, i int) int {
 	return len(raw)
 }
 
-// valueEnd returns where the JSON value that starts at i of valid JSON ends
+// valueEnd returns the byte index immediately after the valid JSON value starting at i.
 func valueEnd(raw []byte, i int) int {
 	switch raw[i] {
 	case '"':
@@ -611,8 +581,7 @@ func valueEnd(raw []byte, i int) int {
 	return j
 }
 
-// One AWS event stream frame of the headers in order and the payload, as NewEventStream reads it back, bytes written as bytes. A header
-// whose value is of no type the wire takes is left out
+// EventFrame encodes headers and payload into a binary AWS event stream frame, omitting unsupported header value types.
 func EventFrame(headers []EventHeader, payload []byte) []byte {
 	var block bytes.Buffer
 	for _, h := range headers {

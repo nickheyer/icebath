@@ -6,18 +6,17 @@ import (
 	"time"
 )
 
-// Why a stop of icebath stopped a run going on, which features that start runs read as work cut off that waits its turn again
+// HaltPaused indicates a run was stopped because icebath was paused.
 const HaltPaused = "paused"
 
-// Hands over what holds the work of a profile while icebath is paused, the emergency stop: why the work of the profile waits, a sentence,
-// empty while nothing holds it. Runs then wait for their turn and deliveries wait to go
+// Pausing registers the callback that returns the pause reason for a profile, or empty if not paused.
 func (r *Runner) Pausing(held func(profile string) string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.holding = held
 }
 
-// Why the work of the profile waits now, a sentence. Empty while nothing holds it
+// Held returns the pause reason for profile, or empty if the profile is not paused.
 func (r *Runner) Held(profile string) string {
 	r.mu.Lock()
 	held := r.holding
@@ -28,12 +27,12 @@ func (r *Runner) Held(profile string) string {
 	return held(profile)
 }
 
-// Whether this icebath starts work of the profile on its own now: its schedules are this icebath's to run, and no stop holds it
+// Starts reports whether this process owns schedules for profile and the profile is not paused.
 func (r *Runner) Starts(profile string) bool {
 	return r.Scheduling(profile) && r.Held(profile) == ""
 }
 
-// Profiles whose schedules this icebath runs and whose work no stop holds now: those its schedules start work for
+// Starting returns the profiles that have schedules owned by this process and are not paused.
 func (r *Runner) Starting() []string {
 	var out []string
 	for _, profile := range r.Scheduled() {
@@ -50,8 +49,7 @@ func (r *Runner) Starting() []string {
 	return out
 }
 
-// Shifted returns a channel that closes once the profiles Starting lists change or a watched file changes.
-// A new profile, a claim that moved, a lifted stop and another icebath that starts or ends each close it.
+// Shifted returns a channel that closes when the list from Starting changes or a watched file changes.
 func (r *Runner) Shifted() <-chan struct{} {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -61,16 +59,14 @@ func (r *Runner) Shifted() <-chan struct{} {
 	return r.shifted
 }
 
-// Watch adds files that close Shifted when they change, such as a jobs file another icebath may write.
-// The services watch looks at each file when the system reports a change, or every two seconds without a trusted watch.
+// Watch registers a callback returning files that close Shifted when modified.
 func (r *Runner) Watch(files func() []string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.watching = append(r.watching, files)
 }
 
-// WatchDatabases adds database files that close Shifted when they change, and that the watch never opens.
-// Closing a second handle on a SQLite file drops the locks SQLite holds on it, so these files get a name watch.
+// WatchDatabases registers database files monitored by path name (without opening handles) to close Shifted on change.
 func (r *Runner) WatchDatabases(files func() []string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -110,8 +106,7 @@ func joinedFiles(lists []func() []string) []string {
 	return files
 }
 
-// Stops the runs of the profile going on in this icebath, every profile's for an empty one, as a stop of icebath comes into force, why as
-// the stop says it. How many it stopped. Runs waiting for their turn wait on
+// Halt stops all running runs for profile (or all profiles if empty) with HaltPaused and returns the count stopped.
 func (r *Runner) Halt(profile, why string) int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -125,18 +120,18 @@ func (r *Runner) Halt(profile, why string) int {
 	return stopped
 }
 
-// Wakes the runs waiting for their turn and the deliveries waiting to go, as a stop is lifted
+// Unheld wakes queued runs and pending deliveries after a pause is lifted.
 func (r *Runner) Unheld() {
 	r.mu.Lock()
 	close(r.freed)
 	r.freed = make(chan struct{})
-	// The profiles the stop held start work again, so Shifted tells those that sleep
+	// Notify watchers that paused profiles can resume scheduling.
 	r.shift()
 	r.mu.Unlock()
 	r.nudge()
 }
 
-// Runs of the profile waiting for their turn now in this icebath, by the source that started each
+// Awaiting returns the count of queued runs for profile grouped by source.
 func (r *Runner) Awaiting(profile string) map[string]int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -149,7 +144,7 @@ func (r *Runner) Awaiting(profile string) map[string]int {
 	return waiting
 }
 
-// Waits until no stop holds the profile, or the context ended. Whether it may go on
+// unheld blocks until profile is no longer paused or ctx is canceled, returning false on cancellation.
 func (r *Runner) unheld(ctx context.Context, profile string) bool {
 	for r.Held(profile) != "" {
 		r.mu.Lock()

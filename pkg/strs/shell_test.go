@@ -16,15 +16,15 @@ func TestShellWords(t *testing.T) {
 	} {
 		got, err := Shell(line)
 		if err != nil || !slices.Equal(got, want) {
-			t.Fatalf("%q splits to %q, %v", line, got, err)
+			t.Fatalf("Shell(%q) = %q, %v (want %q)", line, got, err, want)
 		}
 		if again, err := Shell(Quote(got...)); err != nil || !slices.Equal(again, got) {
-			t.Fatalf("%q quoted reads back as %q, %v", got, again, err)
+			t.Fatalf("Shell(Quote(%q)) = %q, %v", got, again, err)
 		}
 	}
 	for _, line := range []string{`"open`, `'open`, `ends\`} {
 		if _, err := Shell(line); err == nil {
-			t.Fatalf("%q split without an error", line)
+			t.Fatalf("Shell(%q) succeeded, want error", line)
 		}
 	}
 }

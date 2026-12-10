@@ -1,5 +1,4 @@
-// The three upstream design projects icebath carries, Google's Elephant-Goldfish Model, Nutlope's Hallmark and Paul Bakaus's Impeccable,
-// as alpha packed them, and the tree written from them to disk: the projects as they are, and the layout of the skills icebath serves
+// Package payload embeds the upstream design skill packs (EGM, Hallmark, Impeccable) and materializes them to disk.
 package payload
 
 import (
@@ -21,44 +20,44 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// The projects, one folder each, packed with their modes: alpha's payload.tar.zst as it is
+// Embedded archive of upstream design packs.
 //
 //go:embed payload.tar.zst
 var archive []byte
 
-// The projects as files
+// Files exposes the embedded payload archive as an fs.FS.
 var Files = skills.Archive(archive)
 
-// Version of the layout written beside the projects, raised whenever its shape changes
+// Layout version incremented when the materialized tree structure changes.
 const layout = "1"
 
-// Folder of the settings folder the trees are written under, and the mark a tree is whole
+// Cache subfolder under the config folder and the completion marker filename.
 const (
 	Cache    = "cache/design"
 	complete = ".complete"
 )
 
-// A tree written to disk: the projects under payload, the skills icebath serves under host
+// Tree represents a materialized design packs folder on disk.
 type Tree struct {
 	Root string
 }
 
-// Path of a file of the projects, given below their folder
+// Payload returns the path to a file under payload/.
 func (t *Tree) Payload(rel string) string {
 	return filepath.Join(t.Root, "payload", filepath.FromSlash(rel))
 }
 
-// Path of a file of the layout icebath serves, given below its folder
+// Host returns the path to a file under host/.
 func (t *Tree) Host(rel string) string {
 	return filepath.Join(t.Root, "host", filepath.FromSlash(rel))
 }
 
-// Bytes of a file of the projects
+// File reads a file from the embedded payload archive.
 func File(rel string) ([]byte, error) {
 	return fs.ReadFile(Files, rel)
 }
 
-// Files of the projects below a folder, sorted
+// Under returns sorted file paths under prefix in the embedded archive.
 func Under(prefix string) []string {
 	var out []string
 	fs.WalkDir(Files, prefix, func(p string, d fs.DirEntry, err error) error {
@@ -71,7 +70,7 @@ func Under(prefix string) []string {
 	return out
 }
 
-// Sixteen hex digits naming the archive and the layout, the folder a tree is written in. Summed once, the archive being megabytes
+// Digest returns a 16-character hex digest of the layout version and embedded archive.
 var Digest = sync.OnceValue(func() string {
 	sum := sha256.New()
 	fmt.Fprintf(sum, "%s\x00", layout)
@@ -79,14 +78,13 @@ var Digest = sync.OnceValue(func() string {
 	return hex.EncodeToString(sum.Sum(nil))[:16]
 })
 
-// A file of a tree: its bytes and its permission bits
+// file stores file contents and permissions.
 type file struct {
 	data []byte
 	mode fs.FileMode
 }
 
-// Ending of the lock files a process keeps locked for as long as it serves a tree, one each, named for the tree's digest. And the age
-// past which the folder of a write of this digest that never finished goes, a write taking seconds
+// Lock file suffix for active readers and expiration age for abandoned temp folders.
 const (
 	serving = ".serving"
 	stale   = time.Hour
@@ -95,18 +93,17 @@ const (
 var (
 	mu   sync.Mutex
 	made = map[string]*Tree{}
-	// The lock file this process holds in each folder of trees
+	// Active lock files acquired by this process per cache root.
 	held = map[string]*os.File{}
 )
 
-// Folder of the trees of the settings folder of the settings
+// Folder returns the design pack cache folder for cfg.
 func Folder(cfg *config.Config) string {
 	return filepath.Join(cfg.Dir(), filepath.FromSlash(Cache))
 }
 
-// Materialize writes the settings folder's tree once per digest, into a sibling folder that is renamed into place when complete, and
-// keeps a tree that another process wrote in the meantime. It removes unused data: trees for other digests without a process lock, so an
-// icebath with other packs never removes a tree that another running icebath serves, and folders from unfinished writes
+// Materialize writes the design pack tree for the current Digest if missing, acquires a serving lock, and cleans up unlocked caches and
+// stale temporary folders.
 func Materialize(cfg *config.Config) (*Tree, error) {
 	root := Folder(cfg)
 	digest := Digest()
@@ -128,9 +125,7 @@ func Materialize(cfg *config.Config) (*Tree, error) {
 	return t, nil
 }
 
-// Keeps a lock file of the digest locked in the folder for as long as this process runs, taken before its tree is written, so no other
-// process takes out the tree or the write. One another process's sweep took out just as this one locked it is made again. When none can be
-// held the tree is served all the same, and the next call tries again
+// hold acquires a serving lock file for digest so concurrent processes do not delete the active cache.
 func hold(root, digest string) {
 	if held[root] != nil || os.MkdirAll(root, 0o700) != nil {
 		return
@@ -159,8 +154,7 @@ func hold(root, digest string) {
 	}
 }
 
-// sweep removes unused entries from the folder: lock files from ended processes, trees for other digests without a process lock file,
-// their write folders, and old abandoned write folders for this digest
+// sweep removes stale lock files, unlocked caches for other digests, and abandoned temporary folders.
 func sweep(root, digest string) {
 	entries, err := os.ReadDir(root)
 	if err != nil {
@@ -190,8 +184,7 @@ func sweep(root, digest string) {
 	}
 }
 
-// Takes out a lock file no process holds, while holding it where the system allows, so a process locking it meanwhile finds it gone and
-// makes another. false while a process holds it, or when it can't be told
+// release deletes an unlocked lock file; returns false if another process owns it.
 func release(path string) bool {
 	f, free, err := fsx.OpenLocked(path, false)
 	if err != nil || !free {
@@ -201,18 +194,18 @@ func release(path string) bool {
 		f.Close()
 		return true
 	}
-	// Windows takes out no file open, and one another process opened meanwhile to lock it stays
+	// Windows prevents deleting an open file; close first, then remove.
 	f.Close()
 	return os.Remove(path) == nil
 }
 
-// Whether the folder was last changed longer ago than a write takes
+// old reports whether entry was modified more than stale ago.
 func old(entry fs.DirEntry) bool {
 	info, err := entry.Info()
 	return err == nil && time.Since(info.ModTime()) > stale
 }
 
-// Writes the tree in a folder of its own beside it, then renames that into place
+// write writes the materialized tree to a temporary folder and renames it into place.
 func write(t *Tree) error {
 	files, err := tree(t)
 	if err != nil {
@@ -252,7 +245,7 @@ func write(t *Tree) error {
 	return nil
 }
 
-// Every file of the tree by its slash path below it: the projects, then the layouts of EGM and Impeccable built from them
+// tree builds the full file map for the embedded payload and generated EGM and Impeccable layouts.
 func tree(t *Tree) (map[string]file, error) {
 	files := map[string]file{}
 	err := fs.WalkDir(Files, ".", func(p string, d fs.DirEntry, err error) error {
@@ -281,7 +274,7 @@ func tree(t *Tree) (map[string]file, error) {
 	return files, nil
 }
 
-// Name, version, description, licence and home of a project as its plugin manifest says them
+// Manifest stores metadata parsed from a plugin manifest.
 type Manifest struct {
 	Name        string `json:"name"`
 	Version     string `json:"version"`

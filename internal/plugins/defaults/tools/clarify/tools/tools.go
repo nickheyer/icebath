@@ -13,7 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools"
 )
 
-// Name of the tool, which its view in a window names too
+// Name is the registered clarify tool name.
 const Name = "clarify"
 
 const (
@@ -45,7 +45,7 @@ func (registrant) Tools() []tools.Def {
 		Name:    Name,
 		Toolset: "clarify",
 		Title:   "Ask",
-		About:   "Ask you questions and wait for your answers",
+		About:   "Ask the user questions and wait for answers",
 		Group:   "Questions",
 		Icon:    tools.IconAsk,
 		Schema: tools.Schema(description, []string{"questions"}, map[string]any{
@@ -68,16 +68,16 @@ func (registrant) Tools() []tools.Def {
 		}),
 		Handler: tools.Bind(clarify),
 		Search:  tools.Listed,
-		// The results draw a card of the questions asked and the answers given, so they are never cut
+		// Whole prevents transcript previews from truncating question/answer cards.
 		Preview: tools.Preview{Whole: true},
 		Summary: answerSummary,
 	}}
 }
 
-// Most characters of the line a pruned result is kept as, under the shortest result a prune cuts down so no later prune cuts the line
+// summaryChars caps pruned clarify summaries below the shortest truncation threshold.
 const summaryChars = 199
 
-// Line a pruned result of the questions is kept as: the answers the user gave, or that a question was asked when none was answered
+// answerSummary formats a one-line summary of answered clarify questions.
 func answerSummary(_ map[string]any, content string, _, _ int) string {
 	var payload struct {
 		Responses []struct {
@@ -113,12 +113,12 @@ func answerSummary(_ map[string]any, content string, _, _ int) string {
 	return contexts.Elide("[clarify] user responded: "+string(data), summaryChars)
 }
 
-// One question as the model asked it, its choices cleaned
+// question stores a validated clarify question and its cleaned choices.
 type question struct {
 	id    string
 	text  string
 	multi bool
-	// Choices as the model sent them, trimmed, blank ones dropped
+	// Trimmed, non-empty choice labels.
 	offered []string
 }
 
@@ -143,7 +143,7 @@ func clarify(ctx context.Context, call *tools.Call, args struct {
 	return result(asked, form, reply), nil
 }
 
-// Validates the questions argument, the error telling the model how to fix it
+// normalize validates and normalizes the questions parameter.
 func normalize(raw any) ([]question, error) {
 	list, ok := raw.([]any)
 	if !ok || len(list) == 0 {
@@ -197,7 +197,7 @@ func normalize(raw any) ([]question, error) {
 	return out, nil
 }
 
-// Text of a question: a string as it is, anything else but null as its JSON
+// textOf converts a question value to string, JSON-encoding non-string values.
 func textOf(value any) string {
 	switch value := value.(type) {
 	case nil:
@@ -209,7 +209,7 @@ func textOf(value any) string {
 	return string(text)
 }
 
-// Choices as the user sees them: made visible, kept distinct when two read alike, the first of several marked as recommended
+// labels formats user-visible choice labels, deduplicating identical entries and marking the first as recommended.
 func labels(offered []string) []string {
 	if offered == nil {
 		return nil
@@ -229,7 +229,7 @@ func labels(offered []string) []string {
 	return shown
 }
 
-// Choice without the recommendation label, so presentation never reaches the model
+// strip removes the "(Recommended)" suffix from a choice label.
 func strip(text string) string {
 	text = strings.TrimSpace(text)
 	if strings.HasSuffix(strings.ToLower(text), strings.ToLower(recommended)) {
@@ -245,7 +245,7 @@ type response struct {
 	UserResponse   any      `json:"user_response"`
 }
 
-// Result the model reads: every question in order with its status and answer, a picked label mapped back to the choice the model sent
+// result builds the JSON tool response mapping selected labels back to original choices.
 func result(asked []question, form []tools.Question, reply tools.Reply) string {
 	responses := make([]response, len(asked))
 	for i, q := range asked {

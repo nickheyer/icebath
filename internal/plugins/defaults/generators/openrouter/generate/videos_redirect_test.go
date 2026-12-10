@@ -14,7 +14,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// heard is one request that a loopback test server took: the method, the path, the headers and the body
+// heard records an HTTP request received by a loopback test server.
 type heard struct {
 	method string
 	path   string
@@ -22,13 +22,13 @@ type heard struct {
 	body   string
 }
 
-// move is the redirect that a relay answers for one path: the status and the Location
+// move configures a redirect status and Location target for a path.
 type move struct {
 	status int
 	to     string
 }
 
-// relay is a loopback test server that records each request, answers a path in moves with its redirect and every other path with a job
+// relay is a loopback test server that records requests and serves configured redirects or a stub job.
 type relay struct {
 	server *httptest.Server
 	mu     sync.Mutex
@@ -36,7 +36,7 @@ type relay struct {
 	moves  map[string]move
 }
 
-// newRelay starts a relay that the test closes when it ends
+// newRelay starts a relay server and registers its cleanup.
 func newRelay(t *testing.T) *relay {
 	t.Helper()
 	r := &relay{moves: map[string]move{}}
@@ -57,14 +57,14 @@ func newRelay(t *testing.T) *relay {
 	return r
 }
 
-// bounce sets the redirect that the relay answers for the path
+// bounce configures a redirect response for path.
 func (r *relay) bounce(path string, status int, to string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.moves[path] = move{status: status, to: to}
 }
 
-// take returns the recorded requests and forgets them
+// take returns and clears all recorded requests.
 func (r *relay) take() []heard {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -73,13 +73,10 @@ func (r *relay) take() []heard {
 	return taken
 }
 
-// keyed lists the headers that the OpenRouter requests carry and that only the OpenRouter origin gets, with the Referer
+// keyed lists sensitive auth and attribution headers that must stay on the OpenRouter origin.
 var keyed = []string{"Authorization", "Http-Referer", "X-Title", "Referer"}
 
-// TestRequestKeepsTheKeyOnItsOrigin checks that request sends the key and the attribution headers on a redirect within the OpenRouter
-// origin, that a poll redirected to another origin, or back again, goes there without them and without a Referer, that a submit
-// redirected there with 307 or 308 stops with that status before the body leaves, and that one redirected with 302 or 303 reaches the
-// other origin as a GET without its body or its key
+// TestRequestKeepsTheKeyOnItsOrigin verifies that credentials stay on the OpenRouter origin across redirects and that 307/308 cross-origin redirects are blocked.
 func TestRequestKeepsTheKeyOnItsOrigin(t *testing.T) {
 	none := httpx.Env(func(string) string { return "" })
 	headers := requestHeaders("key-a")
@@ -91,15 +88,15 @@ func TestRequestKeepsTheKeyOnItsOrigin(t *testing.T) {
 		home := newRelay(t)
 		home.bounce("/videos/job-a", http.StatusFound, home.server.URL+"/videos/job-a/moved")
 		if status, _, err := call(http.MethodGet, home.server.URL+"/videos/job-a", nil); err != nil || status != http.StatusOK {
-			t.Fatalf("the poll answered %d with %v", status, err)
+			t.Fatalf("poll returned status=%d err=%v", status, err)
 		}
 		hops := home.take()
 		if len(hops) != 2 || hops[1].path != "/videos/job-a/moved" {
-			t.Fatalf("the OpenRouter server took %+v", hops)
+			t.Fatalf("unexpected OpenRouter requests: %+v", hops)
 		}
 		for i, hop := range hops {
 			if hop.header.Get("Authorization") != "Bearer key-a" || hop.header.Get("X-Title") == "" {
-				t.Errorf("request %d on the OpenRouter origin went with %v", i, hop.header)
+				t.Errorf("same-origin hop %d missing expected headers: %v", i, hop.header)
 			}
 		}
 	})
@@ -109,16 +106,16 @@ func TestRequestKeepsTheKeyOnItsOrigin(t *testing.T) {
 		other.bounce("/away", http.StatusFound, home.server.URL+"/back")
 		status, raw, err := call(http.MethodGet, home.server.URL+"/videos/job-a", nil)
 		if err != nil || status != http.StatusOK || !strings.Contains(string(raw), "job-a") {
-			t.Fatalf("the poll answered %d and %q with %v", status, raw, err)
+			t.Fatalf("poll returned status=%d body=%q err=%v", status, raw, err)
 		}
 		first, away := home.take(), other.take()
 		if len(first) != 2 || first[0].header.Get("Authorization") != "Bearer key-a" || len(away) != 1 {
-			t.Fatalf("the OpenRouter server took %+v and the other server took %+v", first, away)
+			t.Fatalf("unexpected hop counts: home=%+v other=%+v", first, away)
 		}
-		for name, hop := range map[string]heard{"the other origin": away[0], "the return": first[1]} {
+		for name, hop := range map[string]heard{"other origin": away[0], "return hop": first[1]} {
 			for _, header := range keyed {
 				if value := hop.header.Get(header); value != "" {
-					t.Errorf("%s got %s = %q", name, header, value)
+					t.Errorf("%s unexpectedly received %s = %q", name, header, value)
 				}
 			}
 		}
@@ -130,19 +127,19 @@ func TestRequestKeepsTheKeyOnItsOrigin(t *testing.T) {
 			got, _, err := call(http.MethodPost, home.server.URL+"/videos", submit)
 			first, away := home.take(), other.take()
 			if len(first) != 1 || first[0].header.Get("Authorization") != "Bearer key-a" || first[0].body != string(submit) {
-				t.Fatalf("%d: the OpenRouter server took %+v", status, first)
+				t.Fatalf("%d: unexpected OpenRouter request: %+v", status, first)
 			}
 			resent := status == http.StatusTemporaryRedirect || status == http.StatusPermanentRedirect
 			switch {
 			case resent && (err == nil || got != status || len(away) != 0 ||
-				!strings.Contains(err.Error(), fmt.Sprintf("answered with a redirect, HTTP %d,", status))):
-				t.Errorf("%d: the submit answered %d with %v after the other server took %+v", status, got, err, away)
+				!strings.Contains(err.Error(), fmt.Sprintf("returned a redirect (HTTP %d)", status))):
+				t.Errorf("%d: submit returned status=%d err=%v, other=%+v", status, got, err, away)
 			case !resent && (err != nil || len(away) != 1 || away[0].method != http.MethodGet || away[0].body != ""):
-				t.Errorf("%d: the submit answered %d with %v after the other server took %+v", status, got, err, away)
+				t.Errorf("%d: submit returned status=%d err=%v, other=%+v", status, got, err, away)
 			case !resent:
 				for _, header := range keyed {
 					if value := away[0].header.Get(header); value != "" {
-						t.Errorf("%d: the other origin got %s = %q", status, header, value)
+						t.Errorf("%d: other origin unexpectedly received %s = %q", status, header, value)
 					}
 				}
 			}

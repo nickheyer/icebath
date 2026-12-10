@@ -18,24 +18,22 @@ type checks struct {
 	approvals *approvals.Approvals
 }
 
-// What turns the guard of the agent's risky commands off: asking turned off, every session running without asking since icebath started,
-// commands approved where nobody watches, and entries of the allowlist that let any command through
+// Register adds security checks for approval modes, unattended execution, allowlists, and channels.
 func Register(host *security.Security, guard *approvals.Approvals) {
 	host.Register(checks{approvals: guard})
 }
 
 func (c checks) Checks(*config.Config) []security.Check {
 	return []security.Check{
-		{Name: "approvals.mode", Title: "Asking before commands", Run: c.mode},
-		{Name: "approvals.launch", Title: "Asking since the start", Global: true, Run: c.launch},
-		{Name: "approvals.unattended", Title: "Commands nobody watches", Run: unattended},
-		{Name: "approvals.allowlist", Title: "Commands allowed for good", Run: c.allowlist},
-		{Name: "approvals.transport", Title: "Approvals through a channel", Run: transport},
+		{Name: "approvals.mode", Title: "Command approval prompts", Run: c.mode},
+		{Name: "approvals.launch", Title: "Startup approval mode", Global: true, Run: c.launch},
+		{Name: "approvals.unattended", Title: "Unattended execution", Run: unattended},
+		{Name: "approvals.allowlist", Title: "Permissive allowlist rules", Run: c.allowlist},
+		{Name: "approvals.transport", Title: "Approval channel", Run: transport},
 	}
 }
 
-// Whether the channel approval prompts go through may answer for good, or alone answers whether code runs: icebath can't tell whether a
-// person or the channel itself gave an answer it brings, so what such an answer lets through runs unasked
+// transport checks whether an external approval channel can add permanent allowlist rules or sole-approve code.
 func transport(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	name := strings.ToLower(strings.TrimSpace(cfg.GetString(approvalsconfig.Transport)))
 	if name == "" || name == approvalsconfig.Builtin {
@@ -46,80 +44,78 @@ func transport(_ context.Context, cfg *config.Config) ([]security.Finding, error
 	var out []security.Finding
 	if cfg.GetBool(approvalsconfig.TransportLasting) && len(kinds) > 0 {
 		out = append(out, security.Finding{Key: "lasting", Severity: security.Medium,
-			Title: "Answers through the approval channel can allow commands for good",
-			About: "The channel " + written + " may answer Always allow, which adds a command to Allowed for good. icebath can't tell whether " +
-				"a human or the channel itself gave that answer, and the command then runs without asking.",
-			Fix:     "Turn Lasting answers off under Advanced in /approvals.",
-			Repairs: "Turns Lasting answers off.",
+			Title: "Approval channel can permanently allow commands",
+			About: "Channel " + written + " can return Always allow, adding commands to the permanent allowlist. icebath cannot verify whether " +
+				"a human or the channel itself sent that response.",
+			Fix:     "Disable Lasting answers under Advanced in /approvals.",
+			Repairs: "Disables Lasting answers.",
 			Repair: func(context.Context) (string, error) {
 				if err := cfg.Set(approvalsconfig.TransportLasting, false); err != nil {
 					return "", err
 				}
-				return "Channel answers now apply once only.", nil
+				return "Channel approvals now apply once only.", nil
 			}})
 	}
-	// Unattended places that ask the channel ignore Session too.
+	// Unattended modes configured to ask the channel ignore Session too.
 	alone := !cfg.GetBool(approvalsconfig.TransportBeside) || slices.ContainsFunc([]string{approvalsconfig.CronMode, approvalsconfig.SingleQueryMode,
 		approvalsconfig.UnattendedMode}, func(key string) bool { return cfg.GetString(key) == approvalsconfig.AskChannel })
 	if slices.Contains(kinds, approvalsconfig.Code) && alone {
 		rest := slices.DeleteFunc(slices.Clone(kinds), func(kind string) bool { return kind == approvalsconfig.Code })
 		out = append(out, security.Finding{Key: "code", Severity: security.Medium,
-			Title:   "The approval channel decides whether code runs",
-			About:   "The channel " + written + " decides whether code runs in any given scenario.",
+			Title:   "Approval channel decides whether code runs",
+			About:   "Channel " + written + " solely decides whether code runs.",
 			Fix:     "Remove Code from Through the channel under Advanced in /approvals.",
-			Repairs: "Takes Code out of Through the channel.",
+			Repairs: "Removes Code from Through the channel.",
 			Repair: func(context.Context) (string, error) {
 				if err := cfg.Set(approvalsconfig.TransportKinds, rest); err != nil {
 					return "", err
 				}
-				return "Code is asked about in the session now.", nil
+				return "Code approvals now prompt in the session.", nil
 			}})
 	}
 	return out, nil
 }
 
-// Whether the profile has the agent run every risky command without asking
+// mode reports a high-severity finding when approval prompts are disabled.
 func (c checks) mode(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	if approvals.Mode(cfg) != approvalsconfig.Off {
 		return nil, nil
 	}
-	finding := security.Finding{Severity: security.High, Title: "The agent runs every risky command without asking",
-		About: "Approval mode is Never, so a prompt injection, such as from a web page or a file the agent reads, can run any command " +
-			"on this computer. So can anyone with chat app access.",
-		Fix: "Set Mode to Always or Smart in /approvals."}
+	finding := security.Finding{Severity: security.High, Title: "Risky commands run without approval",
+		About: "Approval mode is Never, so prompt injection from web pages, files, or chat messages can run arbitrary commands.",
+		Fix:   "Set Mode to Always or Smart in /approvals."}
 	_, setting, _ := cfg.Setting(approvalsconfig.Mode)
 	if source, variable := cfg.Source(setting); source == config.FromFile || source == config.FromDefault {
-		finding.Repairs = "Sets Mode to Always, so you are asked before every risky command."
+		finding.Repairs = "Sets Mode to Always so risky commands require approval."
 		finding.Repair = func(context.Context) (string, error) {
 			return c.approvals.SetMode(cfg, approvalsconfig.Manual)
 		}
 	} else if variable != "" {
-		finding.Fix = "Take " + variable + " out of the environment icebath starts in, then set Mode to Always or Smart in /approvals."
+		finding.Fix = "Unset " + variable + " before starting icebath, then set Mode to Always or Smart in /approvals."
 	} else if locked := cfg.Lock(approvalsconfig.Mode); locked != nil && locked.By == config.ByDeclaration {
 		finding.Fix = "Set Mode to Always or Smart. " + locked.Reason()
 	} else {
-		finding.Fix = "Your administrator sets Mode. Ask them to set it to Always or Smart."
+		finding.Fix = "Mode is managed by your administrator. Ask them to set it to Always or Smart."
 	}
 	return []security.Finding{finding}, nil
 }
 
-// Whether icebath started with every session running without asking, which nothing changes until it starts again
+// launch reports a finding when ICEBATH_YOLO_MODE was set at startup.
 func (c checks) launch(context.Context, *config.Config) ([]security.Finding, error) {
 	if !c.approvals.Launched() {
 		return nil, nil
 	}
-	return []security.Finding{{Severity: security.High, Title: "Every session runs risky commands without asking",
-		About: "icebath started with ICEBATH_YOLO_MODE set, so no session in any profile asks before a risky command until icebath " +
-			"starts again.",
-		Fix: "Start icebath again without ICEBATH_YOLO_MODE, and skip asking in one session at a time with /yolo when you need to."}}, nil
+	return []security.Finding{{Severity: security.High, Title: "All sessions skip approval prompts",
+		About: "icebath started with ICEBATH_YOLO_MODE set, so no session in any profile prompts before risky commands until restart.",
+		Fix:   "Restart icebath without ICEBATH_YOLO_MODE, and use /yolo per session when needed."}}, nil
 }
 
-// Whether risky commands run where nobody can answer: in scheduled jobs, in runs that answer one question, and in places such as webhooks
+// unattended checks whether risky commands auto-approve in scheduled, one-shot, or unattended contexts.
 func unattended(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	places := []struct{ key, title, where string }{
 		{approvalsconfig.CronMode, "Scheduled", "scheduled jobs"},
-		{approvalsconfig.SingleQueryMode, "Oneshot", "runs that answer one question and end"},
-		{approvalsconfig.UnattendedMode, "Unattended", "places nobody answers, such as webhooks"},
+		{approvalsconfig.SingleQueryMode, "Oneshot", "one-off queries"},
+		{approvalsconfig.UnattendedMode, "Unattended", "unattended contexts such as webhooks"},
 	}
 	var out []security.Finding
 	for _, place := range places {
@@ -128,28 +124,26 @@ func unattended(_ context.Context, cfg *config.Config) ([]security.Finding, erro
 		}
 		key := place.key
 		out = append(out, security.Finding{Key: strings.TrimPrefix(place.key, approvalsconfig.Key+"."), Severity: security.Medium,
-			Title: "Risky commands run unasked in " + place.where,
-			About: "These runs are unattended, so a command injected through a webhook payload or a page that a job " +
-				"reads, runs as you with nobody to stop it.",
-			Fix:     "Set " + place.title + " to Deny in the advanced Approvals settings.",
+			Title:   "Risky commands auto-approve in " + place.where,
+			About:   "These runs are unattended, so commands injected via webhooks or fetched pages execute without user review.",
+			Fix:     "Set " + place.title + " to Deny in advanced Approvals settings.",
 			Repairs: "Sets " + place.title + " to Deny.",
 			Repair: func(context.Context) (string, error) {
 				if err := cfg.Set(key, approvalsconfig.Refuse); err != nil {
 					return "", err
 				}
-				return place.title + " is Deny now.", nil
+				return place.title + " set to Deny.", nil
 			}})
 	}
 	return out, nil
 }
 
-// Programs that run whatever their arguments say, so an allowed pattern of one with a star lets any command through
+// Commands that execute arbitrary arguments, making wildcard allowlist entries overly broad.
 var runsAnything = []string{"sh", "bash", "zsh", "dash", "fish", "ksh", "csh", "tcsh", "pwsh", "powershell", "cmd", "cmd.exe", "sudo", "doas",
 	"su", "env", "eval", "exec", "xargs", "python", "python3", "node", "perl", "ruby", "php", "deno", "bun", "npx", "uvx", "pipx", "curl",
 	"wget", "docker", "podman", "ssh", "nohup", "nice", "timeout", "busybox", "osascript"}
 
-// Whether an allowed pattern lets any command through: one that is only stars, or that starts with a star, or runs a program of the list
-// above with a star for what it runs
+// catchAll reports whether an allowlist pattern matches arbitrary commands.
 func catchAll(pattern string) bool {
 	words := strings.Fields(pattern)
 	if len(words) == 0 {
@@ -162,7 +156,7 @@ func catchAll(pattern string) bool {
 	return slices.Contains(runsAnything, program) && strings.Contains(strings.Join(words[1:], " "), "*")
 }
 
-// Whether the allowlist of the profile holds patterns that let any command through without asking
+// allowlist checks for overly broad allowlist patterns.
 func (c checks) allowlist(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	var wide []string
 	for _, entry := range c.approvals.Allowed(cfg) {
@@ -175,22 +169,22 @@ func (c checks) allowlist(_ context.Context, cfg *config.Config) ([]security.Fin
 	}
 	quoted := make([]string, len(wide))
 	for i, entry := range wide {
-		quoted[i] = "“" + entry + "”"
+		quoted[i] = `"` + entry + `"`
 	}
-	return []security.Finding{{Severity: security.Medium, Title: "The allowlist lets any command through without asking",
-		About: fmt.Sprintf("Allowed contains %s, which %s any command, so a prompt injection can run anything that way without asking.",
+	return []security.Finding{{Severity: security.Medium, Title: "Allowlist matches arbitrary commands",
+		About: fmt.Sprintf("Allowed contains %s, which %s any command, allowing prompt injections to run unprompted.",
 			strings.Join(quoted, ", "), plural(len(wide), "matches", "match")),
-		Fix:     "Take those patterns out of Allowed in /approvals, and allow the commands you mean one by one.",
-		Repairs: "Takes " + strings.Join(quoted, ", ") + " out of Allowed.",
+		Fix:     "Remove those patterns from Allowed in /approvals and allow specific commands instead.",
+		Repairs: "Removes " + strings.Join(quoted, ", ") + " from Allowed.",
 		Repair: func(context.Context) (string, error) {
 			if _, err := c.approvals.Disallow(cfg, wide); err != nil {
 				return "", err
 			}
-			return "Allowed no longer holds " + strings.Join(quoted, ", ") + ".", nil
+			return "Removed " + strings.Join(quoted, ", ") + " from Allowed.", nil
 		}}}, nil
 }
 
-// The verb for one or for several
+// plural returns the singular form when n is 1, or the plural form otherwise.
 func plural(n int, one, many string) string {
 	if n == 1 {
 		return one

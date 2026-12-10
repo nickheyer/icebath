@@ -14,7 +14,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// MSALRUNTIME_RESPONSE_STATUS of an error handle
+// Status represents an MSALRUNTIME_RESPONSE_STATUS value from an error handle.
 type Status int32
 
 const (
@@ -49,7 +49,7 @@ var statusNames = [...]string{"Status_Unexpected", "Status_Reserved", "Status_In
 	"Status_KeyNotFound", "Status_AccountNotFound", "Status_TransientError", "Status_AccountSwitch",
 	"Status_RequiredBrokerMissing", "Status_DeviceNotRegistered", "Status_FallbackToNativeMsal"}
 
-// Python enum text pymsalruntime formats, Response_Status.Status_Name or the bare number outside the enum
+// String formats the status like pymsalruntime (Response_Status.Status_Name), or as a number if unknown.
 func (s Status) String() string {
 	if s >= 0 && int(s) < len(statusNames) {
 		return "Response_Status." + statusNames[s]
@@ -57,7 +57,7 @@ func (s Status) String() string {
 	return fmt.Sprint(int32(s))
 }
 
-// MSALRUNTIME_LOG_LEVEL of a log callback entry
+// LogLevel represents an MSALRUNTIME_LOG_LEVEL value from a log callback.
 type LogLevel int32
 
 const (
@@ -69,10 +69,10 @@ const (
 	LogFatal
 )
 
-// Window handle the interactive calls parent their UI on, HWND on Windows and int64 elsewhere
+// WindowHandle is the parent window handle for interactive broker UI (HWND on Windows, int64 elsewhere).
 type WindowHandle uintptr
 
-// Contents of an MSALRUNTIME_ERROR_HANDLE read before the handle is released
+// Error stores the fields read from an MSALRUNTIME_ERROR_HANDLE before release.
 type Error struct {
 	Status  Status
 	Code    int64
@@ -81,10 +81,10 @@ type Error struct {
 }
 
 func (e *Error) Error() string {
-	return fmt.Sprintf("%s The sign-in broker gave the state %s, error code %d and tag %d.", strs.Sentence(e.Context), e.Status, e.Code, e.Tag)
+	return fmt.Sprintf("%s The sign-in broker returned status %s, error code %d, and tag %d.", strs.Sentence(e.Context), e.Status, e.Code, e.Tag)
 }
 
-// Library cannot be loaded on this machine, naming the file and the reason
+// LoadError reports that the native library could not be loaded.
 type LoadError struct {
 	Path   string
 	Detail string
@@ -94,14 +94,14 @@ func (e *LoadError) Error() string {
 	return fmt.Sprintf("The msalruntime library %s could not be loaded: %s", e.Path, e.Detail)
 }
 
-// MSALRUNTIME_Startup failed, the condition msal answers by turning the broker off
+// StartupError reports that MSALRUNTIME_Startup failed, causing MSAL to disable the broker.
 type StartupError struct{ Err *Error }
 
 func (e *StartupError) Error() string {
 	return "The msalruntime library could not start: " + e.Err.Error()
 }
 
-// Every C function the binding calls, resolved from the library by name
+// functions stores the resolved C function pointers from the msalruntime library.
 type functions struct {
 	startup, shutdown                                                          uintptr
 	readAccountByIDAsync, signInSilentlyAsync, signInInteractivelyAsync        uintptr
@@ -137,7 +137,7 @@ func (f *functions) table() map[string]*uintptr {
 	}
 }
 
-// A started MSALRuntime with its log callback registered, shared by the whole process
+// Runtime represents an initialized msalruntime instance shared across the process.
 type Runtime struct {
 	Path string
 	fn   functions
@@ -152,7 +152,7 @@ var (
 	cbLog  uintptr
 )
 
-// Loads the library at path, starts the runtime and registers the log callback, retried until a start succeeds
+// Load opens the library at path, initializes the runtime, and registers the log callback.
 func Load(path string) (*Runtime, error) {
 	loadMu.Lock()
 	defer loadMu.Unlock()
@@ -209,8 +209,7 @@ func load(path string) (*Runtime, error) {
 	return r, nil
 }
 
-// Log entries routed into the log the way msal routes them, fatal at the fatal level, which ends nothing here, and everything else as
-// debug
+// logEntry forwards msalruntime log entries to zerolog, using FatalLevel for LogFatal and DebugLevel otherwise.
 func logEntry(message uintptr, level int32, _ uintptr) {
 	text := decodeOSString(message)
 	logger := pkgLog()
@@ -221,14 +220,14 @@ func logEntry(message uintptr, level int32, _ uintptr) {
 	logger.Debug().Msg(text)
 }
 
-// Operations waiting for their completion callback, keyed by the callbackData each one passed
+// Pending async operations awaiting completion callbacks, keyed by callbackData ID.
 var (
 	pendingMu sync.Mutex
 	pending   = map[uintptr]chan uintptr{}
 	nextID    uintptr
 )
 
-// Completion callback body, handing the result handle to the waiting call named by callbackData
+// deliver passes the async result handle to the channel waiting on callbackData.
 func deliver(result, data uintptr) {
 	pendingMu.Lock()
 	ch, ok := pending[data]
@@ -254,7 +253,7 @@ func unregister(id uintptr) {
 	pendingMu.Unlock()
 }
 
-// Reads status, code, tag and context of an error handle, then releases it
+// takeError extracts status, code, tag, and context from an error handle and releases it.
 func (r *Runtime) takeError(eh uintptr) *Error {
 	e := &Error{}
 	var status int32
@@ -282,7 +281,7 @@ func (r *Runtime) releaseErrorHandle(eh uintptr) {
 	}
 }
 
-// Status of an error handle a getter returned, released at once
+// statusOf reads the status code from an error handle.
 func (r *Runtime) statusOf(eh uintptr) Status {
 	var status int32
 	if x := call(r.fn.getStatus, eh, uintptr(unsafe.Pointer(&status))); x != 0 {
@@ -296,7 +295,7 @@ func (r *Runtime) getString(fn, handle uintptr) (string, error) {
 	return r.readString(fn, handle, true)
 }
 
-// String getter with the two call length protocol, a getter failure read whole only outside error context reads
+// readString calls a two-step C string getter and optionally reads full error details on failure.
 func (r *Runtime) readString(fn, handle uintptr, full bool) (string, error) {
 	fail := func(eh uintptr) error {
 		if full {
@@ -323,7 +322,7 @@ func (r *Runtime) readString(fn, handle uintptr, full bool) (string, error) {
 	return buf.text(), nil
 }
 
-// Error-returning call whose error handle becomes a Go error
+// check converts a non-zero error handle into a Go error.
 func (r *Runtime) check(eh uintptr) error {
 	if eh == 0 {
 		return nil
@@ -331,7 +330,7 @@ func (r *Runtime) check(eh uintptr) error {
 	return r.takeError(eh)
 }
 
-// Waits for the completion callback of a started operation, cancelling it when ctx ends first
+// await waits for an async operation's completion callback, cancelling it if ctx is canceled first.
 func (r *Runtime) await(ctx context.Context, interactive bool, ch chan uintptr, async uintptr) uintptr {
 	defer func() {
 		if async != 0 {
@@ -350,7 +349,7 @@ func (r *Runtime) await(ctx context.Context, interactive bool, ch chan uintptr, 
 	}
 }
 
-// Interactive wait on macOS, running the runtime's run loop on this thread until the callback stops it
+// awaitRunloop drives the macOS run loop on the locked OS thread until the callback completes.
 func (r *Runtime) awaitRunloop(ctx context.Context, ch chan uintptr, async uintptr) uintptr {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
@@ -366,7 +365,7 @@ func (r *Runtime) awaitRunloop(ctx context.Context, ch chan uintptr, async uintp
 	}
 }
 
-// Starts one asynchronous operation and returns the result handle its callback delivers
+// run starts an async operation and waits for its callback result handle.
 func (r *Runtime) run(ctx context.Context, interactive bool, cb uintptr, start func(cb, data, asyncOut uintptr) uintptr) (uintptr, error) {
 	id, ch := register()
 	var async uintptr
@@ -386,13 +385,13 @@ func (r *Runtime) run(ctx context.Context, interactive bool, cb uintptr, start f
 	return r.await(ctx, interactive, ch, async), nil
 }
 
-// MSALRUNTIME_AUTH_PARAMETERS_HANDLE with its setters
+// AuthParameters wraps an MSALRUNTIME_AUTH_PARAMETERS_HANDLE.
 type AuthParameters struct {
 	r *Runtime
 	h uintptr
 }
 
-// Creates auth parameters for a client id and an authority URL
+// NewAuthParameters creates auth parameters for a client ID and authority URL.
 func (r *Runtime) NewAuthParameters(clientID, authority string) (*AuthParameters, error) {
 	var h uintptr
 	c, a := encodeOSString(clientID), encodeOSString(authority)
@@ -404,7 +403,7 @@ func (r *Runtime) NewAuthParameters(clientID, authority string) (*AuthParameters
 	return &AuthParameters{r: r, h: h}, nil
 }
 
-// Releases the parameters handle
+// Release frees the underlying auth parameters handle.
 func (p *AuthParameters) Release() {
 	if p.h != 0 {
 		p.r.releaseErrorHandle(call(p.r.fn.releaseAuthParameters, p.h))
@@ -424,7 +423,7 @@ func (p *AuthParameters) set(fn uintptr, values ...string) error {
 	return err
 }
 
-// Requested scopes, joined with spaces into the single string the C API takes
+// SetRequestedScopes sets the space-delimited scope list expected by the C API.
 func (p *AuthParameters) SetRequestedScopes(scopes []string) error {
 	return p.set(p.r.fn.setRequestedScopes, strings.Join(scopes, " "))
 }
@@ -435,13 +434,13 @@ func (p *AuthParameters) SetAdditionalParameter(key, value string) error {
 	return p.set(p.r.fn.setAdditionalParameter, key, value)
 }
 
-// MSALRUNTIME_ACCOUNT_HANDLE with its getters
+// Account wraps an MSALRUNTIME_ACCOUNT_HANDLE.
 type Account struct {
 	r *Runtime
 	h uintptr
 }
 
-// Releases the account handle
+// Release frees the underlying account handle.
 func (a *Account) Release() {
 	if a != nil && a.h != 0 {
 		a.r.releaseErrorHandle(call(a.r.fn.releaseAccount, a.h))
@@ -452,7 +451,7 @@ func (a *Account) Release() {
 func (a *Account) AccountID() (string, error)  { return a.r.getString(a.r.fn.getAccountID, a.h) }
 func (a *Account) ClientInfo() (string, error) { return a.r.getString(a.r.fn.getClientInfo, a.h) }
 
-// Account handle written to an out parameter, nil for a null handle
+// takeAccount reads an Account handle from an out-parameter, returning nil if the handle is null.
 func (r *Runtime) takeAccount(fn, handle uintptr) (*Account, error) {
 	var h uintptr
 	if err := r.check(call(fn, handle, uintptr(unsafe.Pointer(&h)))); err != nil {
@@ -464,7 +463,7 @@ func (r *Runtime) takeAccount(fn, handle uintptr) (*Account, error) {
 	return &Account{r: r, h: h}, nil
 }
 
-// Error handle written to an out parameter, nil when the operation reported none
+// takeFailure reads an error handle from an out-parameter, returning nil when none is present.
 func (r *Runtime) takeFailure(fn, handle uintptr) (*Error, error) {
 	var eh uintptr
 	if err := r.check(call(fn, handle, uintptr(unsafe.Pointer(&eh)))); err != nil {
@@ -476,7 +475,7 @@ func (r *Runtime) takeFailure(fn, handle uintptr) (*Error, error) {
 	return r.takeError(eh), nil
 }
 
-// Telemetry JSON object of a result as the string map pymsalruntime returns
+// telemetry parses a result's JSON telemetry object into a string map.
 func (r *Runtime) telemetry(fn, handle uintptr) (map[string]string, error) {
 	raw, err := r.getString(fn, handle)
 	if err != nil {
@@ -501,7 +500,7 @@ func (r *Runtime) telemetry(fn, handle uintptr) (map[string]string, error) {
 	return out, nil
 }
 
-// MSALRUNTIME_AUTH_RESULT_HANDLE with its getters
+// AuthResult wraps an MSALRUNTIME_AUTH_RESULT_HANDLE.
 type AuthResult struct {
 	r *Runtime
 	h uintptr
@@ -526,7 +525,7 @@ func (a *AuthResult) Telemetry() (map[string]string, error) {
 	return a.r.telemetry(a.r.fn.getTelemetryData, a.h)
 }
 
-// Granted scopes split on spaces, empty when the runtime reports none
+// GrantedScopes returns the space-split granted scopes, or nil if none are reported.
 func (a *AuthResult) GrantedScopes() ([]string, error) {
 	s, err := a.r.getString(a.r.fn.getGrantedScopes, a.h)
 	if err != nil {
@@ -543,7 +542,7 @@ func (a *AuthResult) IsPopAuthorization() (bool, error) {
 	return v != 0, nil
 }
 
-// Access token expiry as epoch seconds
+// ExpiresOn returns the access token expiration time in Unix epoch seconds.
 func (a *AuthResult) ExpiresOn() (int64, error) {
 	var v int64
 	if err := a.r.check(call(a.r.fn.getExpiresOn, a.h, uintptr(unsafe.Pointer(&v)))); err != nil {
@@ -552,7 +551,7 @@ func (a *AuthResult) ExpiresOn() (int64, error) {
 	return v, nil
 }
 
-// MSALRUNTIME_READ_ACCOUNT_RESULT_HANDLE with its getters
+// ReadAccountResult wraps an MSALRUNTIME_READ_ACCOUNT_RESULT_HANDLE.
 type ReadAccountResult struct {
 	r *Runtime
 	h uintptr
@@ -573,7 +572,7 @@ func (a *ReadAccountResult) Failure() (*Error, error) {
 	return a.r.takeFailure(a.r.fn.getReadAccountError, a.h)
 }
 
-// Reads the broker account with this id
+// ReadAccountByID fetches the broker account matching accountID.
 func (r *Runtime) ReadAccountByID(ctx context.Context, accountID, correlationID string) (*ReadAccountResult, error) {
 	id, corr := encodeOSString(accountID), encodeOSString(correlationID)
 	h, err := r.run(ctx, false, cbRead, func(cb, data, out uintptr) uintptr {
@@ -595,7 +594,7 @@ func (r *Runtime) authOperation(ctx context.Context, interactive bool, start fun
 	return &AuthResult{r: r, h: h}, nil
 }
 
-// Signs in the default broker account without UI
+// SignInSilently signs in the default broker account without UI.
 func (r *Runtime) SignInSilently(ctx context.Context, params *AuthParameters, correlationID string) (*AuthResult, error) {
 	corr := encodeOSString(correlationID)
 	defer runtime.KeepAlive(corr)
@@ -604,7 +603,7 @@ func (r *Runtime) SignInSilently(ctx context.Context, params *AuthParameters, co
 	})
 }
 
-// Signs in through the broker UI parented on the window handle
+// SignInInteractively prompts for sign-in through the broker UI parented on parent.
 func (r *Runtime) SignInInteractively(ctx context.Context, parent WindowHandle, params *AuthParameters, correlationID, accountHint string) (*AuthResult, error) {
 	corr, hint := encodeOSString(correlationID), encodeOSString(accountHint)
 	defer runtime.KeepAlive(hint)
@@ -614,7 +613,7 @@ func (r *Runtime) SignInInteractively(ctx context.Context, parent WindowHandle, 
 	})
 }
 
-// Acquires a token for a broker account without UI
+// AcquireTokenSilently acquires a token for a broker account without UI.
 func (r *Runtime) AcquireTokenSilently(ctx context.Context, params *AuthParameters, correlationID string, account *Account) (*AuthResult, error) {
 	corr := encodeOSString(correlationID)
 	defer runtime.KeepAlive(corr)

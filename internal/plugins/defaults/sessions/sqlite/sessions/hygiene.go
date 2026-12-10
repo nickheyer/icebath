@@ -5,8 +5,7 @@ import (
 	"database/sql"
 )
 
-// IncrementHygiene adds one failed cleanup to the streak of the chat with the key and reads the new streak back, in one write, so two
-// processes that count at once read two consecutive values. An empty key answers 1 and writes nothing.
+// IncrementHygiene atomically increments the cleanup failure streak for key and returns the updated count (or 1 if key is empty).
 func (c coordination) IncrementHygiene(ctx context.Context, key string) (int, error) {
 	if key == "" {
 		return 1, nil
@@ -22,7 +21,7 @@ func (c coordination) IncrementHygiene(ctx context.Context, key string) (int, er
 	return streak, err
 }
 
-// ResetHygiene deletes the streak of the chat with the key, after a cleanup shortened the chat. An empty key writes nothing.
+// ResetHygiene deletes the cleanup failure streak for key, ignoring an empty key.
 func (c coordination) ResetHygiene(ctx context.Context, key string) error {
 	if key == "" {
 		return nil
@@ -33,8 +32,7 @@ func (c coordination) ResetHygiene(ctx context.Context, key string) error {
 	})
 }
 
-// HygieneStreaks maps each chat key that starts with the namespace and has a streak above zero to its streak. SQLite measures both the
-// namespace and the start of each key in characters, so a namespace with letters outside ASCII finds exactly its own keys.
+// HygieneStreaks returns non-zero cleanup failure streaks for session keys matching namespace by character length.
 func (c coordination) HygieneStreaks(ctx context.Context, namespace string) (map[string]int, error) {
 	s := c.s
 	db, done, err := s.read(ctx)

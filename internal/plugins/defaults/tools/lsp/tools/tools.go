@@ -1,6 +1,4 @@
-// Language servers that check the files the agent writes: the servers icebath knows and those the settings declare, found, installed and
-// started per workspace root, the diagnostics an edit brought in handed back with the write or, when they come late, with what the
-// session does next
+// Package tools manages language server lifecycles and post-edit diagnostics.
 package tools
 
 import (
@@ -21,7 +19,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/worktrees"
 )
 
-// Language servers of every profile, with what they share: installs, announcements and the notes of sessions
+// Manager coordinates language server processes, installations, and session notes across profiles.
 type Manager struct {
 	ctx      context.Context
 	stop     context.CancelFunc
@@ -34,15 +32,13 @@ type Manager struct {
 	mu       sync.Mutex
 	services map[string]*service
 
-	// Where the programs of each profile's servers were last found for the status of its servers, and the bin folder made of each profile,
-	// both by profile
+	// Cached binary lookups and LSP bin directories keyed by profile.
 	looksMu sync.Mutex
 	looks   map[string]*look
 	bins    map[string]string
 }
 
-// Registers the language servers with the hosts they join: the checks of what the file tools write, the profiles and worktrees whose
-// servers stop with them, a settings section for each server, and the guard every write of the servers goes through
+// Register wires the LSP manager into tool, profile, worktree, config, and session registries.
 func Register(cfg *config.Config, registry *tools.Registry, profiles *profile.Registry, stores *sessions.Registry, trees *worktrees.Registry,
 	host *terminal.Terminal, pm *packages.Packages) *Manager {
 	m := newManager(host, pm)
@@ -55,7 +51,7 @@ func Register(cfg *config.Config, registry *tools.Registry, profiles *profile.Re
 	return m
 }
 
-// Language servers of every profile, started on the host and installed with the package manager, holding nothing yet
+// newManager constructs an initialized LSP Manager.
 func newManager(host *terminal.Terminal, pm *packages.Packages) *Manager {
 	ctx, stop := context.WithCancel(context.Background())
 	m := &Manager{ctx: ctx, stop: stop, terminal: host, packages: pm, notes: newNotes(), services: map[string]*service{},
@@ -67,10 +63,10 @@ func newManager(host *terminal.Terminal, pm *packages.Packages) *Manager {
 	return m
 }
 
-// Language servers give the agent no tools of their own: they check what the file tools write
+// Tools returns nil because LSP integration runs as edit hooks rather than agent tools.
 func (m *Manager) Tools() []tools.Def { return nil }
 
-// Service of the profile, made again once its settings changed, the one before shut down
+// service returns the active service for cfg's profile, recreating it if settings changed.
 func (m *Manager) service(cfg *config.Config) *service {
 	cfg = cfg.In(cfg.Profile())
 	s := m.read(cfg)
@@ -89,7 +85,7 @@ func (m *Manager) service(cfg *config.Config) *service {
 	return fresh
 }
 
-// Service of the profile when language servers check its files, nil when they are off
+// active returns the profile's service if LSP checking is enabled, or nil.
 func (m *Manager) active(cfg *config.Config) *service {
 	if s := m.service(cfg); s.settings.enabled {
 		return s
@@ -97,7 +93,7 @@ func (m *Manager) active(cfg *config.Config) *service {
 	return nil
 }
 
-// Whether a server takes files of the extension, so a write keeps the text it replaces. The built in servers answer while checking is off
+// Handles reports whether any active server handles extension, falling back to built-in servers when disabled.
 func (m *Manager) Handles(cfg *config.Config, extension string) bool {
 	if s := m.active(cfg); s != nil {
 		return s.handles(extension)
@@ -105,14 +101,13 @@ func (m *Manager) Handles(cfg *config.Config, extension string) bool {
 	return builtinHandles(strings.ToLower(extension))
 }
 
-// Whether a server checks the file
+// Checks reports whether LSP diagnostics are active for path.
 func (m *Manager) Checks(cfg *config.Config, path string) bool {
 	s := m.active(cfg)
 	return s != nil && s.enabledFor(path)
 }
 
-// Diagnostics the edit brought in as a block the model reads. Empty when there are none, or when the verdict comes after the write's
-// budget, which then goes to the owner's notes
+// Check runs diagnostics for an edit within the write budget, queuing late results as session notes.
 func (m *Manager) Check(_ context.Context, cfg *config.Config, path string, before, after *string, owner string, started time.Time) string {
 	s := m.active(cfg)
 	if s == nil || !s.enabledFor(path) {
@@ -170,10 +165,10 @@ func (m *Manager) offer(s *service, path, owner string) string {
 	if !m.once(announceOffer, [2]string{owner, srv.id}) {
 		return ""
 	}
-	return "No language server checked this file because " + srv.id + " is not installed. Offer the user to install it in /lsp."
+	return "File not checked because " + srv.id + " is not installed. You can offer to install it in /lsp."
 }
 
-// Keeps a verdict that came after its write returned for the owner. A superseded check keeps nothing, a failed one hands its notes back
+// late stores delayed diagnostic results as session notes, or restores carried notes on failure.
 func (m *Manager) late(owner, abs string, res *result, cancelled bool, err error, carry []carried) {
 	if err != nil || cancelled || res == nil {
 		m.notes.restore(owner, abs, carry)
@@ -186,20 +181,18 @@ func (m *Manager) late(owner, abs string, res *result, cancelled bool, err error
 		m.notes.restore(owner, abs, res.carry)
 		return
 	}
-	text := note(abs, res.diags, "LSP diagnostics introduced by your earlier edit to "+abs+" (the language server answered after that tool result "+
-		"returned):\n")
+	text := note(abs, res.diags, "LSP diagnostics from earlier edit to "+abs+" (received after tool result returned):\n")
 	if text != "" {
 		m.notes.post(owner, abs, text, res.before)
 	}
 }
 
-// Late verdicts of the session's edits, after waiting until the deadline for its checks still running
+// Notes waits until deadline for pending checks for session and returns any queued diagnostic notes.
 func (m *Manager) Notes(ctx context.Context, session string, deadline time.Time) []string {
 	return m.notes.settle(ctx, session, deadline)
 }
 
-// A call is about to run: the folder its session works in is trusted for the profile's servers, unless its surface is one whose folder
-// vouches for nothing, such as a scheduled job or a kanban worker
+// Dispatched trusts the active working directory when the platform vouches for its workspace.
 func (m *Manager) Dispatched(call *tools.Call) {
 	env := call.Env
 	if env == nil || env.Config == nil || env.Cwd == "" || !tools.Vouches(env.Platform) {
@@ -210,7 +203,7 @@ func (m *Manager) Dispatched(call *tools.Call) {
 	}
 }
 
-// Stops the servers of a deleted profile and forgets where its programs were found and that its bin folder was made, as its folder goes
+// Delete shuts down services and clears cached lookups for a deleted profile.
 func (m *Manager) Delete(name string) error {
 	m.mu.Lock()
 	s := m.services[name]
@@ -226,17 +219,17 @@ func (m *Manager) Delete(name string) error {
 	return nil
 }
 
-// Stops the servers of a profile before its folder moves to a new name, where they start again as files are next checked
+// Stop shuts down services for a profile before it is renamed.
 func (m *Manager) Stop(name string) error {
 	return m.Delete(name)
 }
 
-// What language servers add to the upkeep of worktrees: they let go of a tree before it is removed
+// Hooks returns worktree lifecycle hooks that release LSP clients before worktree removal.
 func (m *Manager) Hooks() worktrees.Hooks {
 	return worktrees.Hooks{Release: func(tree string) { m.Release(tree) }}
 }
 
-// Stops the servers of a worktree about to be removed, and of every root under it, in every profile. How many
+// Release stops all LSP clients under tree across every profile and returns the stopped count.
 func (m *Manager) Release(tree string) int {
 	released := 0
 	for _, s := range m.all() {
@@ -251,7 +244,7 @@ func (m *Manager) all() []*service {
 	return slices.Collect(maps.Values(m.services))
 }
 
-// Stops every server of every profile
+// Restart stops all running LSP services across all profiles.
 func (m *Manager) Restart() {
 	m.mu.Lock()
 	services := m.services
@@ -264,7 +257,7 @@ func (m *Manager) Restart() {
 	wg.Wait()
 }
 
-// Stops every server as icebath ends, and what still installs
+// Close shuts down all running LSP services and cancels background work.
 func (m *Manager) Close() error {
 	m.Restart()
 	m.stop()

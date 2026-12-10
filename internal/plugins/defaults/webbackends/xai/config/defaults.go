@@ -17,7 +17,7 @@ func Register(cfg *config.Config) {
 		Order:  100,
 		Settings: []config.Setting{
 			{Key: Model, Title: "Model", About: "Model for web searches.",
-				Help: "Leave empty to use the first model your xAI account lists that runs web search.", Default: "", Empty: true,
+				Help: "Leave blank to use the first listed xAI model that supports web search.", Default: "", Empty: true,
 				Picks: providerconfig.ModelOf("xai")},
 			{Key: AllowedDomains, Title: "Allowed sites", About: "Restrict searches to these sites.",
 				Help: "Maximum five sites. Cannot be combined with Excluded sites.", Default: []string{}, Entry: &config.Entry{Noun: "site"}},

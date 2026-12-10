@@ -24,58 +24,51 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/transport"
 )
 
-// How the replies of rooms are run
+// Runtime worker pool, polling, retry, and cleanup constants.
 const (
-	// Rooms worked on at once
+	// Maximum concurrent room workers.
 	workers = 4
-	// How long between two looks at the rooms: while nothing goes on, and while a room is worked on
+	// Polling intervals when idle vs. actively working on rooms.
 	idlePoll   = 5 * time.Second
 	activePoll = 250 * time.Millisecond
-	// Wait before a room whose reply could not be started is tried again, doubled each time up to the most
+	// Exponential backoff bounds when a room reply fails to start.
 	routeBackoff     = time.Second
 	routeBackoffMost = 30 * time.Second
-	// Times a run elsewhere is asked to stop before its task is left for the next look, and times a stop is tried again on a reply that
-	// changed first
+	// Retry limits for remote stop requests and stopping-task status races.
 	stopTries = 8
-	// Times a write fenced on the log is tried again once the log moved on first
+	// Retry limit for log appends hitting concurrent updates.
 	appendTries = 3
-	// How long a lost reply waits for a record of its run before it is put off
+	// Grace period before deferring an indeterminate reply with no run record.
 	lostGrace = 60 * time.Second
-	// Most characters kept of why a reply failed, and of why one that could not be started waits. Every icebath that holds a copy of the
-	// room refuses a longer wait reason (room.maxReason) and a reply's result past its size limit beside the reply's text, so a longer
-	// failure is cut with "..." and the result marked Truncated, which the room shows
+	// Truncation limits for stored reply errors and deferral reasons. Replicas enforce room.maxReason.
 	maxError  = 4096
 	maxReason = 1000
-	// Tries of a reply cut off as the icebath that ran it went away after which it is put off for the user rather than started again,
-	// so a reply that takes its icebath down with it does not do so for ever
+	// Maximum process-cutoff restarts before deferring the reply for user review.
 	cutTries = 3
-	// How often what the rooms keep is tidied: disbanded rooms and ended replies past their time, and files nothing lists any more
+	// Interval for pruning expired rooms, files, and old finished tasks.
 	upkeepEvery = time.Hour
-	// How long no reply of a profile is started once its folder was asked to move or go, as long as the runner host lets go of its
-	// schedules for
+	// Hold duration blocking new replies for a profile while its directory is moved or removed.
 	profileHold = time.Minute
-	// Longest a stop of a profile waits for its replies to be back in the queue, and longest icebath waits, as it stops, for the rooms
-	// worked on to be let go
+	// Shutdown and profile-stop timeouts.
 	stopWait  = 30 * time.Second
 	closeWait = 10 * time.Second
 )
 
-// How the router call of a room that routes automatically runs
+// Automatic room router model task constants.
 const (
-	// Name of its helper model task, under which the settings keep its provider and its model
+	// Auxiliary task name for room routing model configuration.
 	routerTask = "room_router"
-	// Seconds a call may go without output while its setting is unset, and the most tokens of its answer
+	// Default router timeout and max output tokens.
 	routerTimeout = 20
 	routerTokens  = 200
-	// How long the claim on the router call of one message holds: longer than any call takes, so a claim an icebath left as it went away
-	// runs out and the next preparation asks again
+	// Cross-process claim lease duration for a single message routing call.
 	routerHold = 2 * time.Minute
-	// Messages before the routed one the router reads at most, and the events before it they are looked for in
+	// Maximum recent messages included in router context, scanned from the last routerLookback events.
 	routerRecent   = 5
 	routerLookback = 64
 )
 
-// The registries the router call of a room runs on: the helper model tasks, the providers, the transports and the credentials
+// Helpers supplies registries needed by the automatic room router model task.
 type Helpers struct {
 	Tasks       *auxiliary.Registry
 	Providers   *provider.Registry
@@ -83,8 +76,7 @@ type Helpers struct {
 	Credentials *credentials.Registry
 }
 
-// The helper model task of the rooms: the router call that picks who answers a message that names nobody, in a room that routes
-// automatically
+// Router registers the auxiliary model task used by automatic room routing.
 type Router struct{}
 
 func (Router) Tasks() []auxiliary.Task {
@@ -92,22 +84,20 @@ func (Router) Tasks() []auxiliary.Task {
 		Order: 85, Timeout: routerTimeout, Critical: true}}
 }
 
-// Why this icebath stops a run of a member itself, as the run records it
+// Internal stop reasons recorded on interrupted member runs.
 const (
 	stopWhy  = "The room's work was stopped."
-	goneWhy  = "The reply was let go in its room."
+	goneWhy  = "The reply was discarded in its room."
 	lostWhy  = "Another icebath is running the room's replies now, so this reply was stopped here."
 	movedWhy = "The member's profile folder is being moved or removed, so the reply was stopped and requeued."
-	shutWhy  = "icebath stopped, so the reply was stopped and waits its turn again."
-	downWhy  = "The rooms were taken down in this icebath, so the reply was stopped and waits its turn again."
+	shutWhy  = "icebath stopped, so the reply was stopped and requeued."
+	downWhy  = "The rooms service stopped, so the reply was stopped and requeued."
 )
 
-// Why the replies of the rooms can't run again in this icebath once their runtime closed
-var errClosed = errors.New("The rooms runtime is closed in this icebath, so replies can't run until icebath restarts.")
+// errClosed is returned when starting the runtime after it has been closed.
+var errClosed = errors.New("The rooms runtime is closed. Replies cannot run until icebath restarts.")
 
-// What runs the replies of the rooms this installation hosts: while icebath runs it looks at the rooms that have something to do,
-// writes how the replies that ended came out, queues the next one, and has it answered in a hidden session of its member's profile.
-// Every icebath of this computer runs one over the same file, the lease of a room deciding which of them runs its replies
+// Runtime coordinates room preparation, reply execution, lease management, and periodic upkeep for locally hosted rooms.
 type Runtime struct {
 	config *config.Config
 	store  *room.Store
@@ -115,56 +105,51 @@ type Runtime struct {
 	shells *terminal.Terminal
 	gate   *approvals.Approvals
 	fire   *hooks.Hooks
-	// Peers of the profiles of this computer, through which a member of another icebath is seated again. nil where there are none
+	// Peer registry used to re-authorize remote members (nil if peer support is disabled).
 	peers *peers.Peers
-	// What the router call of a room that routes automatically runs on. With no helper model tasks every member answers such a message
+	// Auxiliary task registries used for automatic routing (falls back to all members if nil).
 	helpers Helpers
-	// Id of this run of icebath, which the leases it takes, the replies it starts and the router calls it claims carry
+	// Unique ID for this runtime instance used on room leases, runs, and router claims.
 	process string
-	// When this run of icebath began, which tells a stall noted before it from one it noted itself
+	// Startup timestamp used to distinguish prior-process stalls from current-process stalls.
 	born time.Time
-	// Wakes the look at the rooms before its time, and ends it as the runtime closes
+	// Wake and shutdown signals.
 	wake chan struct{}
 	quit chan struct{}
-	// The look at the rooms and the workers, which Close waits for
+	// Tracks active loop and worker goroutines awaited by Close.
 	group sync.WaitGroup
 
 	mu sync.Mutex
-	// Gives the process key of this icebath, empty while the process has no record. The rooms keep it as the home of the members this
-	// icebath serves and of the tries it admits. nil in a runtime nobody keyed
+	// Returns the current process key for host tracking, or "" if unrecorded (nil if unkeyed).
 	key func() string
-	// Context of the host, which ends as icebath stops. nil until the host started the runtime
+	// Host context active while the service is running.
 	ctx context.Context
-	// icebath stops, so nothing new is started
+	// True once Close begins so no new work starts.
 	closing bool
-	// Rooms a worker works on now
+	// Rooms currently assigned to a worker goroutine.
 	working map[string]bool
-	// Replies running in this icebath, by the origin of their runs
+	// Active reply attempts keyed by run origin.
 	attempts map[string]*attempt
-	// Generation of the lease each room was last looked over under for replies an earlier holder left running
+	// Last recovered lease generation per room ID.
 	recovered map[string]int64
-	// Rooms not looked at again before a time, which a wake forgets, and how often the rooms were woken
+	// Earliest retry timestamps per room ID (cleared on Wake) and total wake counter.
 	later map[string]time.Time
 	wakes int64
-	// Wait before the next try at starting a reply of a room, by room
+	// Per-room exponential backoff state after failed starts.
 	backoff map[string]delay
-	// Profiles whose replies are not started before a time, their folder about to move or go
+	// Temporary hold deadlines per profile during directory moves/removals.
 	held map[string]time.Time
-	// One preparation of a room at a time in this icebath, by room
+	// Per-room mutexes serializing Prepare and Edit calls.
 	gates map[string]*sync.Mutex
-	// Router calls running in this icebath, by room and message, and the rooms whose message waits for a router call that another
-	// icebath claimed or that could not start yet, by room. Those rooms are looked at again, as nothing in the store says they have work
-	// to do, until the pick is written or the claim ran out and this icebath runs the call
+	// Active local router calls and rooms awaiting retry after remote/deferred routing claims.
 	routing  map[string]bool
 	unrouted map[string]room.Binding
-	// Events of one discussion the index was last asked to hold
+	// Highest snapshot index capacity requested so far.
 	widened int64
-	// When what the rooms keep was last tidied, and where the last look started among the rooms that had something to do
+	// Last upkeep run timestamp and round-robin room cursor.
 	tidied time.Time
 	cursor int
-	// How long between two looks while nothing goes on, how long a lost reply waits for a record of its run, and how long no reply of a
-	// profile whose folder moves is started: idlePoll, lostGrace and profileHold, each a field so a test of the runtime need not wait them
-	// out
+	// Configurable durations overriding idlePoll, lostGrace, and profileHold in tests.
 	idle, grace, holdFor time.Duration
 }
 
@@ -177,27 +162,25 @@ func New(cfg *config.Config, store *room.Store, host *runner.Runner, shells *ter
 		idle: idlePoll, grace: lostGrace, holdFor: profileHold}
 }
 
-// Hands the runtime what gives the process key of this icebath. The rooms keep the key as the home of each member this icebath serves
-// and of each try it admits, so a lost reply that no icebath can still run is told apart from one whose run may yet show
+// Keyed configures the process key lookup function used to track which instance admitted an attempt.
 func (r *Runtime) Keyed(key func() string) {
 	r.mu.Lock()
 	r.key = key
 	r.mu.Unlock()
 }
 
-// The source of the runs members answer in
+// Sources returns the runner source descriptor for rooms.
 func (r *Runtime) Sources() []runner.Source {
 	return []runner.Source{{Name: room.Source, Title: "Rooms"}}
 }
 
-// The replies of the rooms as a service of this icebath
+// Service returns the background service descriptor for the rooms runtime.
 func (r *Runtime) Service() runner.Service {
 	return runner.Service{Name: "rooms", Title: "Rooms", About: "Runs member replies for the rooms hosted by this icebath",
 		Limit: closeWait + time.Second}
 }
 
-// Looks at the rooms while the service runs, until the context ends: at once, then every poll, sooner when woken. As the service stops
-// the replies running here stop and wait their turn again, and every room worked on is let go
+// Start runs the room polling loop until ctx is canceled, then stops active runs and releases leases.
 func (r *Runtime) Start(ctx context.Context, _ *runner.Runner) error {
 	r.mu.Lock()
 	if r.closing {
@@ -209,7 +192,7 @@ func (r *Runtime) Start(ctx context.Context, _ *runner.Runner) error {
 	r.mu.Unlock()
 	r.loop(ctx)
 	if ctx.Err() == nil {
-		// The runtime closed under it, which lets the rooms go itself, and it can't look at them again in this icebath
+		// Runtime was closed externally while loop exited before ctx was canceled.
 		return runner.Down(errClosed)
 	}
 	why := downWhy
@@ -219,7 +202,7 @@ func (r *Runtime) Start(ctx context.Context, _ *runner.Runner) error {
 	return r.wind(why, r.unworked())
 }
 
-// Looks at the rooms now rather than at the next poll, those put off for a while too
+// Wake clears per-room backoff delays and triggers an immediate poll.
 func (r *Runtime) Wake() {
 	r.mu.Lock()
 	r.wakes++
@@ -228,7 +211,7 @@ func (r *Runtime) Wake() {
 	r.signal()
 }
 
-// Has the look at the rooms go now
+// signal sends a non-blocking wake notification to the polling loop.
 func (r *Runtime) signal() {
 	select {
 	case r.wake <- struct{}{}:
@@ -236,28 +219,25 @@ func (r *Runtime) signal() {
 	}
 }
 
-// Whether icebath stops, so nothing new is started
+// stopping reports whether the runtime is closing or its host context has been canceled.
 func (r *Runtime) stopping() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.closing || r.ctx != nil && r.ctx.Err() != nil
 }
 
-// Whether the look at the rooms runs in this icebath: the service started it, and neither did icebath stop it nor did the runtime
-// close. Only while it runs are the seats a room gave members of other icebaths taken back
+// Looking reports whether the room runtime loop is actively running.
 func (r *Runtime) Looking() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.ctx != nil && r.ctx.Err() == nil && !r.closing
 }
 
-// The look at the rooms: the index made as wide as the settings ask and what the rooms keep tidied before the first look, so a file a
-// reply is owed is held again before any room is prepared. Then one look after another, each of which also sends the grant revokes
-// owed to members of other icebaths that are due, those that Disband owes and those of grants never kept as a link among them
+// loop runs periodic upkeep, room dispatch passes, and owed grant revocations until shutdown.
 func (r *Runtime) loop(ctx context.Context) {
 	defer r.group.Done()
 	if _, err := r.limits(ctx); err != nil {
-		r.troubled(ctx, err, "The rooms could not be set up for the configured discussion limits. This is retried when a room is prepared")
+		r.troubled(ctx, err, "Failed to apply configured discussion limits, retrying during room preparation")
 	}
 	for {
 		r.upkeep(ctx)
@@ -278,8 +258,7 @@ func (r *Runtime) loop(ctx context.Context) {
 	}
 }
 
-// How long until the next look at the rooms: the active poll while a room is worked on, otherwise the idle one, and no longer than until
-// a room put off is due again
+// period returns the wait duration until the next polling pass, clamped to any pending room retry deadlines.
 func (r *Runtime) period() time.Duration {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -295,19 +274,14 @@ func (r *Runtime) period() time.Duration {
 	return period
 }
 
-// pass checks the rooms once: each room with pending work and no worker gets a worker, four at a time, starting one room further on
-// each pass so no room waits behind the others forever. A room whose message waits for a router call this icebath did not start counts
-// as one with pending work. Only a room with an owner is worked on, as no one asks anything of a room no one owns: the owned rooms are
-// read once some room has something to do, and with no room owned at all nothing more is read. A delayed room is skipped until its
-// time, and a room with a preparation that stalled while this icebath ran is left alone until the user resumes it, unless a reply in
-// that room is waiting to be run, stopped or found
+// pass dispatches workers in round-robin order for owned rooms with due work or pending unrouted messages.
 func (r *Runtime) pass(ctx context.Context) {
 	if r.stopping() {
 		return
 	}
 	due, err := r.store.Due(ctx)
 	if err != nil {
-		r.troubled(ctx, err, "The rooms that have something to do could not be listed")
+		r.troubled(ctx, err, "Failed to list rooms with pending work")
 		return
 	}
 	r.mu.Lock()
@@ -322,13 +296,13 @@ func (r *Runtime) pass(ctx context.Context) {
 	}
 	owned, err := r.store.Owned(ctx)
 	if err != nil {
-		r.troubled(ctx, err, "The rooms that have an owner could not be listed")
+		r.troubled(ctx, err, "Failed to list owned rooms")
 		return
 	}
 	if len(owned) == 0 {
 		return
 	}
-	// Owned gives the ids sorted
+	// Owned returns room IDs sorted for binary search.
 	due = slices.DeleteFunc(due, func(binding room.Binding) bool {
 		_, kept := slices.BinarySearch(owned, binding.Room)
 		return !kept
@@ -338,7 +312,7 @@ func (r *Runtime) pass(ctx context.Context) {
 	}
 	standings, err := r.store.Standings(ctx)
 	if err != nil {
-		r.troubled(ctx, err, "The rooms' work status could not be read")
+		r.troubled(ctx, err, "Failed to read room work standings")
 		return
 	}
 	r.mu.Lock()
@@ -360,7 +334,7 @@ func (r *Runtime) pass(ctx context.Context) {
 		if !r.claim(binding.Room) {
 			continue
 		}
-		// The worker's preparation routes the room's message again when it still waits for a router call
+		// Worker preparation will re-trigger routing if the message is still waiting.
 		r.mu.Lock()
 		delete(r.unrouted, binding.Room)
 		r.mu.Unlock()
@@ -368,23 +342,21 @@ func (r *Runtime) pass(ctx context.Context) {
 	}
 }
 
-// Forgets the stall of a room that stalled before this icebath started, so an icebath started since tries its preparation again,
-// once. false for a stall noted since, which holds until the user moves the room on
+// revive clears stalls recorded before this process started so they are retried once on startup.
 func (r *Runtime) revive(ctx context.Context, id string) bool {
 	stall, err := r.store.Stalled(ctx, id)
 	if err != nil || !stall.Stalled || !stall.At.Before(r.born) {
 		return false
 	}
 	if err := r.store.Unstall(ctx, id); err != nil {
-		r.troubled(ctx, err, "A room's stall from before icebath started could not be cleared")
+		r.troubled(ctx, err, "Failed to clear prior-process room stall")
 		return false
 	}
-	log.Info().Str("room", id).Str("error", stall.Error).Msg("A room that stalled before icebath started is prepared again")
+	log.Info().Str("room", id).Str("error", stall.Error).Msg("Retrying room stalled before startup")
 	return true
 }
 
-// Takes the room for a worker: false when one works on it already, as many rooms are worked on as may be, the room is put off, or
-// icebath stops
+// claim reserves a room for a worker if capacity allows and it is not already active or backed off.
 func (r *Runtime) claim(id string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -397,16 +369,14 @@ func (r *Runtime) claim(id string) bool {
 	return true
 }
 
-// How often the rooms were woken so far, by which a worker tells that something of its room may have changed under its last round
+// woken returns the current wake counter used by workers to detect concurrent wakes.
 func (r *Runtime) woken() int64 {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.wakes
 }
 
-// Lets the room go once its worker ended, not to be looked at again before the time given when one is. The rooms are looked at now
-// when another room waited for the place, or when the rooms were woken since the worker last looked at its own, which then is not
-// put off either
+// leave releases a room from active worker tracking, scheduling a retry delay unless woken concurrently.
 func (r *Runtime) leave(id string, until time.Time, seen int64) {
 	r.mu.Lock()
 	again := len(r.working) >= workers || r.wakes != seen
@@ -421,9 +391,7 @@ func (r *Runtime) leave(id string, until time.Time, seen int64) {
 	r.group.Done()
 }
 
-// Tidies what the rooms keep, as icebath starts and every hour after: disbanded rooms past their time, files a reply is still owed
-// held on and those of messages never written let go, files past their time and bytes nothing lists removed, and the replies of each
-// room that ended long ago
+// upkeep periodically prunes expired rooms, orphaned files, expired replicas, and old finished tasks.
 func (r *Runtime) upkeep(ctx context.Context) {
 	r.mu.Lock()
 	due := r.tidied.IsZero() || time.Since(r.tidied) >= upkeepEvery
@@ -435,50 +403,50 @@ func (r *Runtime) upkeep(ctx context.Context) {
 		return
 	}
 	if gone, err := r.store.Prune(ctx); err != nil {
-		r.troubled(ctx, err, "The disbanded rooms past their time could not be removed")
+		r.troubled(ctx, err, "Failed to prune expired disbanded rooms")
 	} else if gone > 0 {
-		log.Info().Int("rooms", gone).Msg("Removed the logs of disbanded rooms past their time")
+		log.Info().Int("rooms", gone).Msg("Pruned expired disbanded rooms")
 	}
 	if changed, err := r.store.Reconcile(ctx); err != nil {
-		r.troubled(ctx, err, "The room files could not be matched with their messages")
+		r.troubled(ctx, err, "Failed to reconcile room files")
 	} else if changed > 0 {
-		log.Debug().Int("files", changed).Msg("Matched the room files with their messages")
+		log.Debug().Int("files", changed).Msg("Reconciled room files")
 	}
 	if gone, err := r.store.Sweep(ctx); err != nil {
-		r.troubled(ctx, err, "Expired room files could not be removed")
+		r.troubled(ctx, err, "Failed to sweep expired room files")
 	} else if gone > 0 {
-		log.Debug().Int("files", gone).Msg("Removed expired room files")
+		log.Debug().Int("files", gone).Msg("Swept expired room files")
 	}
 	if gone, err := r.store.PruneGuests(ctx); err != nil {
-		r.troubled(ctx, err, "Expired replies for rooms on other icebaths could not be removed")
+		r.troubled(ctx, err, "Failed to prune expired guest replies")
 	} else if gone > 0 {
-		log.Debug().Int("replies", gone).Msg("Removed expired replies for rooms on other icebaths")
+		log.Debug().Int("replies", gone).Msg("Pruned expired guest replies")
 	}
 	if gone, err := r.store.SweepGuests(ctx); err != nil {
-		r.troubled(ctx, err, "Expired files for rooms on other icebaths could not be removed")
+		r.troubled(ctx, err, "Failed to sweep expired guest files")
 	} else if gone > 0 {
-		log.Debug().Int("files", gone).Msg("Removed expired files for rooms on other icebaths")
+		log.Debug().Int("files", gone).Msg("Swept expired guest files")
 	}
 	if gone, err := r.store.PruneReplicas(ctx); err != nil {
-		r.troubled(ctx, err, "The copies of rooms disbanded at their home could not be removed")
+		r.troubled(ctx, err, "Failed to prune disbanded room replicas")
 	} else if gone > 0 {
-		log.Info().Int("rooms", gone).Msg("Removed the copies of rooms disbanded at their home")
+		log.Info().Int("rooms", gone).Msg("Pruned disbanded room replicas")
 	}
 	hosted, err := r.store.Hosted(ctx)
 	if err != nil {
-		r.troubled(ctx, err, "The rooms could not be listed to remove the replies that ended long ago")
+		r.troubled(ctx, err, "Failed to list hosted rooms for task pruning")
 		return
 	}
 	for _, binding := range hosted {
 		if gone, err := r.store.PruneTasks(ctx, binding.Room); err != nil {
-			r.troubled(ctx, err, "A room's old finished replies could not be removed")
+			r.troubled(ctx, err, "Failed to prune old finished tasks for room")
 		} else if gone > 0 {
-			log.Debug().Str("room", binding.Room).Int("replies", gone).Msg("Removed a room's old finished replies")
+			log.Debug().Str("room", binding.Room).Int("replies", gone).Msg("Pruned old finished tasks for room")
 		}
 	}
 }
 
-// Writes that something of the rooms failed, unless it failed because icebath stops
+// troubled logs a warning unless the error is due to shutdown or a closed store.
 func (r *Runtime) troubled(ctx context.Context, err error, what string) {
 	if ctx.Err() != nil || errors.Is(err, room.ErrClosed) || errors.Is(err, context.Canceled) {
 		return
@@ -486,7 +454,7 @@ func (r *Runtime) troubled(ctx context.Context, err error, what string) {
 	log.Warn().Err(err).Msg(what)
 }
 
-// The lock of the preparations of the room in this icebath
+// gateOf returns the per-room preparation/edit mutex.
 func (r *Runtime) gateOf(id string) *sync.Mutex {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -498,8 +466,7 @@ func (r *Runtime) gateOf(id string) *sync.Mutex {
 	return lock
 }
 
-// Runs the change of the room while no preparation of the room runs in this icebath, so the change reads the work of the room as the
-// last preparation left it and no reply is queued while it runs
+// Edit runs change under the room's preparation lock so roster edits cannot race with planning.
 func (r *Runtime) Edit(id string, change func() error) error {
 	lock := r.gateOf(id)
 	lock.Lock()
@@ -507,9 +474,7 @@ func (r *Runtime) Edit(id string, change func() error) error {
 	return change()
 }
 
-// planned returns what the policy decides for the room from the snapshot, with the room settings it decided under: the roster that the
-// room seated when each snapshot event was written, and the settings saved before the message of the discussion, so a change of the
-// settings applies from the next message and never moves a reply planned already
+// planned computes the policy decision using historical event rosters and settings active when the discussion started.
 func (r *Runtime) planned(ctx context.Context, found room.Room, shot room.Snapshot, limits policy.Limits) (policy.Decision,
 	room.Settings, error) {
 	rosters, err := r.store.Rosters(ctx, found.ID, shot.Events)
@@ -524,8 +489,7 @@ func (r *Runtime) planned(ctx context.Context, found room.Room, shot room.Snapsh
 	return decision, settings, err
 }
 
-// settingsAt returns the room settings saved before the newest message of the user in the snapshot, which is the message of its
-// discussion. A room that saved none before it, and a snapshot with no message, have the default settings
+// settingsAt returns the room settings active prior to the newest user message in shot, or default settings if none were saved.
 func (r *Runtime) settingsAt(ctx context.Context, id string, shot room.Snapshot) (room.Settings, error) {
 	settings := room.Settings{Routing: room.RoutingEveryone}
 	var source int64
@@ -543,16 +507,12 @@ func (r *Runtime) settingsAt(ctx context.Context, id string, shot room.Snapshot)
 	}
 	saved, ok := payload.(room.Settings)
 	if !ok {
-		return settings, errors.New("The room's settings could not be read, so the room was left alone. Save its settings again.")
+		return settings, errors.New("Failed to read room settings. Save the room settings again.")
 	}
 	return saved, nil
 }
 
-// route starts the router call that picks who answers the message of the decision, on a goroutine of its own, so no preparation and no
-// request waits on a model. One call runs for a message at a time across every icebath of this computer: this one runs it only while it
-// holds the claim on the message, and lets the claim go once the pick is written. A message whose call another icebath claimed, or
-// that comes before the runtime started, is looked at again until its pick is written. Nothing starts once the runtime closes, as the
-// next run of icebath plans the message again
+// route asynchronously runs automatic routing for a message after claiming a cross-process router lock.
 func (r *Runtime) route(ctx context.Context, found room.Room, shot room.Snapshot, settings room.Settings, decision policy.Decision) {
 	asked, _ := decision.Draft.Payload.(room.Routed)
 	at := slices.IndexFunc(shot.Events, func(event room.Event) bool { return event.ID == asked.Discussion })
@@ -568,7 +528,7 @@ func (r *Runtime) route(ctx context.Context, found room.Room, shot room.Snapshot
 	base := r.ctx
 	switch {
 	case r.closing || r.routing[key]:
-		// A call running here writes its pick and wakes the rooms
+		// An active local call will write its selection and wake rooms when finished.
 		r.mu.Unlock()
 		return
 	case base == nil || base.Err() != nil:
@@ -589,7 +549,7 @@ func (r *Runtime) route(ctx context.Context, found room.Room, shot room.Snapshot
 	claimed, err := r.store.ClaimRouter(ctx, found.ID, asked.Discussion, r.process, time.Now().Add(routerHold))
 	if err != nil || !claimed {
 		if err != nil {
-			r.troubled(ctx, err, "A room's router call could not be claimed, so the next look at the room asks again")
+			r.troubled(ctx, err, "Failed to claim room router call, retrying on next poll")
 		}
 		r.mu.Lock()
 		r.unrouted[found.ID] = found.Binding()
@@ -601,7 +561,7 @@ func (r *Runtime) route(ctx context.Context, found room.Room, shot room.Snapshot
 		defer done()
 		call, cancel := context.WithCancel(base)
 		defer cancel()
-		// The call ends as the runtime closes, as well as when icebath stops
+		// Cancel the router call if the runtime closes or the host context exits.
 		go func() {
 			select {
 			case <-r.quit:
@@ -614,23 +574,20 @@ func (r *Runtime) route(ctx context.Context, found room.Room, shot room.Snapshot
 			r.routed(call, found.Binding(), decision.Draft, picked, answered)
 		}
 		if err := r.store.ReleaseRouter(context.WithoutCancel(call), found.ID, asked.Discussion, r.process); err != nil {
-			r.troubled(base, err, "A room's router claim could not be let go, so it runs out by itself")
+			r.troubled(base, err, "Failed to release room router claim. It will expire automatically")
 		}
 		r.Wake()
 	}()
 }
 
-// pick asks the router model who answers the message: the members it names by their ids in roster order, none when it gives the message
-// to every member. false when the call failed or its answer is no valid pick, which gives the message to every member, as it does in an
-// icebath with no helper model tasks. The call runs as the helper model task of the rooms, under the settings of this icebath's profile,
-// and reads the room, its settings, the role each member of this computer has in its profile, and the messages before this one
+// pick invokes the auxiliary router model to select which members should respond, falling back to all members on failure.
 func (r *Runtime) pick(ctx context.Context, found room.Room, settings room.Settings, source room.Event) ([]string, bool) {
 	if r.helpers.Tasks == nil {
 		return nil, false
 	}
 	recent, err := r.recent(ctx, found.ID, source.Seq)
 	if err != nil {
-		r.troubled(ctx, err, "A room's recent messages could not be read for its router call, which asks without them")
+		r.troubled(ctx, err, "Failed to read recent messages for router, proceeding without context")
 	}
 	roles := map[string]string{}
 	for _, member := range found.Members {
@@ -645,21 +602,19 @@ func (r *Runtime) pick(ctx context.Context, found room.Room, settings room.Setti
 		policy.RouterPrompt(found, settings, roles, recent, source)), MaxTokens: routerTokens, Temperature: &zero})
 	if err != nil {
 		if ctx.Err() == nil {
-			log.Warn().Str("room", found.ID).Err(err).Msg("A room's router call failed, so every member answers the message")
+			log.Warn().Str("room", found.ID).Err(err).Msg("Room router call failed, defaulting to all members")
 		}
 		return nil, false
 	}
 	picked, ok := policy.Picked(text, found.Members)
 	if !ok {
-		// Only the size of the answer is written, as its text may quote the message
-		log.Warn().Str("room", found.ID).Int("chars", len(text)).Msg("A room's router call gave no valid pick, so every member answers the " +
-			"message")
+		// Log only response length to avoid leaking message content.
+		log.Warn().Str("room", found.ID).Int("chars", len(text)).Msg("Room router returned an invalid selection, defaulting to all members")
 	}
 	return picked, ok
 }
 
-// recent returns the messages of the user and the replies of members the router reads before the message at the seq, oldest first: the
-// newest routerRecent of those among the routerLookback events before it
+// recent returns up to routerRecent user messages or member replies preceding seq before, in chronological order.
 func (r *Runtime) recent(ctx context.Context, id string, before int64) ([]room.Event, error) {
 	page, err := r.store.Events(ctx, id, max(0, before-routerLookback), routerLookback, false)
 	if err != nil {
@@ -677,10 +632,7 @@ func (r *Runtime) recent(ctx context.Context, id string, before int64) ([]room.E
 	return out[max(0, len(out)-routerRecent):], nil
 }
 
-// routed writes the router's pick as the room.routed event the decision asked for, only while the room still waits for exactly that
-// pick: a stop, a newer message on the thread, or the pick of another icebath written meanwhile leaves this pick unwritten. It writes
-// while no preparation of the room runs here, fenced on the log as the plan read it, and plans again when the log moved first, a few
-// times at most
+// routed appends the router's member selection under the room lock if the room is still awaiting that routing decision.
 func (r *Runtime) routed(ctx context.Context, binding room.Binding, asked room.Draft, picked []string, answered bool) {
 	lock := r.gateOf(binding.Room)
 	lock.Lock()
@@ -692,23 +644,23 @@ func (r *Runtime) routed(ctx context.Context, binding room.Binding, asked room.D
 		}
 		if err != nil {
 			if !gone(err) {
-				r.troubled(ctx, err, "A room could not be read to write its router's pick")
+				r.troubled(ctx, err, "Failed to read room before writing router selection")
 			}
 			return
 		}
 		limits, err := r.limits(ctx)
 		if err != nil {
-			r.troubled(ctx, err, "The discussion limits could not be read to write a room's router pick")
+			r.troubled(ctx, err, "Failed to read discussion limits before writing router selection")
 			return
 		}
 		shot, err := r.store.Snapshot(ctx, binding.Room)
 		if err != nil {
-			r.troubled(ctx, err, "A room's index could not be read to write its router's pick")
+			r.troubled(ctx, err, "Failed to read room snapshot before writing router selection")
 			return
 		}
 		decision, _, err := r.planned(ctx, found, shot, limits)
 		if err != nil {
-			r.troubled(ctx, err, "A room could not be planned to write its router's pick")
+			r.troubled(ctx, err, "Failed to re-plan room before writing router selection")
 			return
 		}
 		if decision.Kind != policy.Route || decision.Draft.ID != asked.ID {
@@ -719,15 +671,13 @@ func (r *Runtime) routed(ctx context.Context, binding room.Binding, asked room.D
 			continue
 		}
 		if err != nil {
-			r.troubled(ctx, err, "A room's router pick could not be written, so the next look at the room asks again")
+			r.troubled(ctx, err, "Failed to append router selection, retrying on next poll")
 		}
 		return
 	}
 }
 
-// Stops the replies of members of the profile running in this icebath before its folder moves or goes, each put back in the queue
-// by the worker of its room, and starts none of the profile for a while: a renamed profile is seated under its new name by then, and
-// a reply that waited is started under it
+// Stop holds new replies for profile and cancels its locally running attempts before a profile directory move or removal.
 func (r *Runtime) Stop(profile string) error {
 	r.hold(profile)
 	held := r.running(func(a *attempt) bool { return !a.remote && a.member.Profile == profile })
@@ -735,21 +685,20 @@ func (r *Runtime) Stop(profile string) error {
 		a.halt(movedWhy)
 	}
 	if !settled(held, stopWait) {
-		log.Warn().Str("profile", profile).Msg("Room member replies did not stop in time when their profile's folder was moved or removed")
-		return errors.New("Room member replies were still running when their profile's folder was moved or removed. They are put " +
-			"back in the queue once they stopped.")
+		log.Warn().Str("profile", profile).Msg("Room member replies did not stop in time for profile directory change")
+		return errors.New("Room member replies were still running when the profile directory was moved or removed. They will be requeued once stopped.")
 	}
 	return nil
 }
 
-// Has no reply of the profile started for a while
+// hold blocks new reply starts for profile until holdFor elapses.
 func (r *Runtime) hold(profile string) {
 	r.mu.Lock()
 	r.held[profile] = time.Now().Add(r.holdFor)
 	r.mu.Unlock()
 }
 
-// Replies running in this icebath that the test picks, every one when it is nil
+// running returns active attempts matching pick (or all active attempts if pick is nil).
 func (r *Runtime) running(pick func(a *attempt) bool) []*attempt {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -762,7 +711,7 @@ func (r *Runtime) running(pick func(a *attempt) bool) []*attempt {
 	return out
 }
 
-// Waits until nothing more is done for the replies, at most the time given. false when one was still worked on by then
+// settled waits up to wait for every attempt in held to finish teardown.
 func settled(held []*attempt, wait time.Duration) bool {
 	deadline := time.NewTimer(wait)
 	defer deadline.Stop()
@@ -776,7 +725,7 @@ func settled(held []*attempt, wait time.Duration) bool {
 	return true
 }
 
-// Stops looking at the rooms as icebath stops, and lets every room go as wind does
+// Close shuts down the runtime, waits for active loops and workers, and releases remaining rooms on timeout.
 func (r *Runtime) Close() error {
 	r.mu.Lock()
 	first := !r.closing
@@ -785,7 +734,7 @@ func (r *Runtime) Close() error {
 	if first {
 		close(r.quit)
 	}
-	// Nothing is added to the group once the runtime closes, so it is waited for whole: the look at the rooms and every worker
+	// No new goroutines can join the WaitGroup once closing is set.
 	ended := make(chan struct{})
 	go func() {
 		r.group.Wait()
@@ -794,7 +743,7 @@ func (r *Runtime) Close() error {
 	return r.wind(shutWhy, ended)
 }
 
-// Closed once no room is worked on here any more, or the time a stop waits for the workers passed
+// unworked returns a channel that closes when all workers finish or after closeWait.
 func (r *Runtime) unworked() <-chan struct{} {
 	ended := make(chan struct{})
 	go func() {
@@ -811,12 +760,10 @@ func (r *Runtime) unworked() <-chan struct{} {
 	return ended
 }
 
-// How often a stop of the service looks whether the workers of the rooms ended
+// workedPoll is the polling interval when waiting for workers to exit during shutdown.
 const workedPoll = 50 * time.Millisecond
 
-// Lets the rooms worked on here go once the look at them ended: the replies still running here are stopped saying why and put back in
-// the queue by the workers of their rooms, each of which lets the lease of its room go as it ends, which closes ended. A room whose worker
-// did not end in time has its reply put back and its lease let go here. A lease that could not be let go runs out by itself
+// wind halts active local runs and requeues any attempts with workers that do not exit within closeWait.
 func (r *Runtime) wind(why string, ended <-chan struct{}) error {
 	for _, a := range r.running(nil) {
 		a.halt(why)
@@ -828,7 +775,7 @@ func (r *Runtime) wind(why string, ended <-chan struct{}) error {
 	}
 	var errs []error
 	for _, a := range r.running(nil) {
-		// A reply of a member of another icebath goes on there, for whoever holds the room next to find by its receipt
+		// Remote member replies continue running on the peer host for the next lease holder to recover via receipt.
 		if !a.abandon() || a.remote {
 			continue
 		}

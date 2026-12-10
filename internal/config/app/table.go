@@ -21,7 +21,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// noun returns the word for one table entry: the noun that the setting declares, or "entry" when the setting has no noun
+// noun returns the singular noun for one table entry, defaulting to "entry".
 func noun(setting *configv1.Setting) string {
 	if name := setting.GetEntry().GetNoun(); name != "" {
 		return name
@@ -29,16 +29,15 @@ func noun(setting *configv1.Setting) string {
 	return "entry"
 }
 
-// entries lists a table setting's entries by name, to change, rename in place, add or remove on the hub, and path selects a group of values
-// inside a free-form table entry. An entry is changed in the fields its setting declares. An entry in a table without declared fields is
-// one value typed as text, or a group of values that opens in its own list. A thing opens its page, where it can be renamed.
+// entries lists table entries by name for editing, renaming, adding, or removing; path drills into an untyped map entry.
+// Entries edit via declared fields, inline text, a nested map list, or a dedicated page for multi-field objects.
 func (s *settings) entries(setting *configv1.Setting, path string) *cards.List {
 	t := s.kit.Env.Theme
 	schema := setting.GetEntry()
 	if path != "" {
 		schema = nil
 	}
-	// The table value is decoded once per stored text and shared, so a caller that changes it must change a copy
+	// Table values are decoded once per stored string and shared, so callers must copy before mutating.
 	var read parsed
 	held := func() map[string]any {
 		whole := read.of(s.current(setting).GetValue())
@@ -59,7 +58,7 @@ func (s *settings) entries(setting *configv1.Setting, path string) *cards.List {
 	said := func(name string) string { return s.entryName(setting, schema, name, path == "") }
 	var names []string
 	var view *cards.List
-	// A thing with several named fields opens its own page, with one row per field
+	// Multi-field entries open their own page with one row per field.
 	thing := path == "" && things(setting)
 	inHand := func(name string) { view.Select(slices.Index(names, name)) }
 	open := func(name string, adding bool) tea.Cmd {
@@ -67,14 +66,14 @@ func (s *settings) entries(setting *configv1.Setting, path string) *cards.List {
 			return s.hub.Push(s.thing(setting, name, inHand))
 		}
 		value := held()[name]
-		// A value group without declared fields opens in its own list
+		// Untyped map entries open a nested entries list.
 		if group, grouped := value.(map[string]any); grouped && len(schema.GetFields()) == 0 && group != nil && !strings.Contains(name, ".") {
 			return s.hub.Push(s.entries(setting, strings.TrimPrefix(path+"."+name, ".")))
 		}
 		put := func(next any, from wm.Card, told string) tea.Cmd {
 			return s.write(setting, path, name, next, from, told)
 		}
-		// An entry that is a list of records opens as that list
+		// Record-list entries open a record list view.
 		if fields := schema.GetFields(); len(fields) == 1 && fields[0].GetKey() == "" && recorded(fields[0]) {
 			return s.hub.Push(s.records(setting.GetKey()+":"+path+":"+name, said(name), fields[0].GetDescription(), fields[0].GetEntry(),
 				func() []any {
@@ -89,8 +88,7 @@ func (s *settings) entries(setting *configv1.Setting, path string) *cards.List {
 		if thing {
 			return s.addThing(setting, adding, held, inHand, func(name string) tea.Cmd { return open(name, false) })
 		}
-		// A table with entries named after things picks the name from those things. Names inside a group of values are free, and pickName
-		// opens the picker whenever the setting has a picker, so only the top-level table calls it
+		// Tables with picker-backed keys pick entry names from the picker at the top level; nested keys are free-form.
 		if path == "" {
 			if cmd, ok := s.pickName(setting, adding, "", func(name string) tea.Cmd {
 				_, taken := held()[name]
@@ -99,7 +97,7 @@ func (s *settings) entries(setting *configv1.Setting, path string) *cards.List {
 				return cmd
 			}
 		}
-		// A table that knows the names its entries may have offers the ones it does not hold yet
+		// Offer only preset names not yet present in the table.
 		if known := schema.GetNames(); len(known) > 0 {
 			var choices []tui.Choice
 			for _, option := range known {
@@ -108,7 +106,7 @@ func (s *settings) entries(setting *configv1.Setting, path string) *cards.List {
 				}
 			}
 			if len(choices) == 0 {
-				return s.hub.Say("Every "+what+" is in the list already.", cards.NoteInfo)
+				return s.hub.Say("Every "+what+" is already in the list.", cards.NoteInfo)
 			}
 			return s.kit.Pick(s.hub, adding, "choose", choices, "", func(choice tui.Choice) tea.Cmd { return open(choice.ID, true) })
 		}
@@ -155,7 +153,7 @@ func (s *settings) entries(setting *configv1.Setting, path string) *cards.List {
 			case i >= len(names):
 				return []wm.Hint{{Action: "hub.use", Label: "add"}}
 			}
-			// A thing opens its own page, where the user renames it. Any other entry is changed and renamed here
+			// Multi-field entries rename on their own page; other entries edit and rename inline.
 			if thing {
 				return []wm.Hint{{Action: "hub.use", Label: "open"}, {Action: "hub.add"}, {Action: "hub.remove"}}
 			}
@@ -195,7 +193,7 @@ func (s *settings) entries(setting *configv1.Setting, path string) *cards.List {
 }
 
 // groupList edits a declared group field in an entry's form.
-// held reads the field's group, and put puts a changed group back for the form to save.
+// held reads the current map, and put writes the updated map back to the form.
 func (s *settings) groupList(field *configv1.Setting, held func() map[string]any, put func(next map[string]any) tea.Cmd) *cards.List {
 	t := s.kit.Env.Theme
 	schema := field.GetEntry()
@@ -229,7 +227,7 @@ func (s *settings) groupList(field *configv1.Setting, held func() map[string]any
 	rename := func(name string) tea.Cmd {
 		return s.kit.Ask(s.hub, "Rename "+said(name), nameField(schema, what, func(typed string) string {
 			if have, there := holding(schema, held(), strings.TrimSpace(typed)); there && have != name {
-				return "There is " + article(what) + " " + what + " named " + said(have) + " already."
+				return strs.Capital(article(what)) + " " + what + " named " + said(have) + " already exists."
 			}
 			return ""
 		}), "Rename", func(to string) tea.Cmd {
@@ -303,7 +301,7 @@ func (s *settings) groupList(field *configv1.Setting, held func() map[string]any
 	return view
 }
 
-// groupWords returns a group field's count of entries, in a few words.
+// groupWords summarizes the entry count of a group field.
 func groupWords(field *configv1.Setting, value string) string {
 	group, _ := entryValue(value).(map[string]any)
 	if len(group) == 0 {
@@ -312,8 +310,7 @@ func groupWords(field *configv1.Setting, value string) string {
 	return strs.Count(len(group), noun(field))
 }
 
-// nameField returns the form field that asks for a new table entry name, with the label that the table declares for names. It refuses a
-// name that cannot be one part of a key, then calls check, which refuses a name that the table has already
+// nameField builds the form field for a table entry name, validating key-segment syntax and duplicates via check.
 func nameField(schema *configv1.Entry, what string, check func(typed string) string) cards.Field {
 	return cards.Field{ID: "name", Label: cmp.Or(schema.GetName(), strs.Capital(what)+" name"), Required: true,
 		Check: func(typed string) string {
@@ -327,8 +324,7 @@ func nameField(schema *configv1.Entry, what string, check func(typed string) str
 		}}
 }
 
-// holding returns the table key for a typed name: the same name, or, when the table ignores case in names, the first key in sorted order
-// that differs from the name only in case. It returns false when the table has no matching key
+// holding finds the existing table key matching name (case-insensitively if configured), returning false if missing.
 func holding(schema *configv1.Entry, held map[string]any, name string) (string, bool) {
 	if _, ok := held[name]; ok {
 		return name, true
@@ -343,8 +339,8 @@ func holding(schema *configv1.Entry, held map[string]any, name string) (string, 
 	return "", false
 }
 
-// write saves one table entry under its own key, and nil removes it, so a pinned part of the table is refused on its own and the rest of
-// the table is never copied over. An entry with a dot in its name, which a key can't express, is written with the whole table.
+// write saves or removes (nil value) a single table entry by key so locked entries fail individually without rewriting sibling entries.
+// Entries with dots in their names must be written as part of the full table because dots separate key segments.
 func (s *settings) write(setting *configv1.Setting, path, name string, value any, from wm.Card, told string) tea.Cmd {
 	key := setting.GetKey() + "." + strings.TrimPrefix(path+"."+name, ".")
 	if strings.Contains(name, ".") {
@@ -375,7 +371,7 @@ func (s *settings) write(setting *configv1.Setting, path, name string, value any
 	return s.save(setting, key, encoded, from, told)
 }
 
-// cloned returns a copy of group that the caller may change, or an empty map when group is nil
+// cloned returns a shallow copy of group, or an empty map if group is nil.
 func cloned(group map[string]any) map[string]any {
 	if group == nil {
 		return map[string]any{}
@@ -383,9 +379,8 @@ func cloned(group map[string]any) map[string]any {
 	return maps.Clone(group)
 }
 
-// entry returns the form for one table entry or list record, titled with said: the fields its setting declares, or one field for an
-// entry that is a single value. An empty field is left out of the entry, so its default applies. An empty secret keeps its current value.
-// A saved entry's field that the user did not change keeps the entry's value. Put writes the form's values.
+// entry opens the edit form for a table entry or record titled said, omitting blank non-secret fields and leaving blank secrets unchanged.
+// Unchanged fields retain their existing values so put writes only modified fields.
 func (s *settings) entry(schema *configv1.Entry, said string, value any, adding bool, put func(value any, from wm.Card, told string) tea.Cmd) *cards.Form {
 	submit, told := "Save", "Saved "+said+"."
 	if adding {
@@ -411,7 +406,7 @@ func (s *settings) entry(schema *configv1.Entry, said string, value any, adding 
 		Title:  said,
 		Fields: fields,
 		Submit: submit,
-		// A list that names things picks each item with their picker.
+		// Option lists pick items via the option picker.
 		Item: func(_ *cards.Form, field cards.Field) func(heading, was string, done func(item string) tea.Cmd) tea.Cmd {
 			for _, declared := range declared {
 				if cmp.Or(declared.GetKey(), "value") == field.ID {
@@ -432,11 +427,11 @@ func (s *settings) entry(schema *configv1.Entry, said string, value any, adding 
 				kind := declared.GetKind()
 				switch {
 				case !declared.GetSecret() && masks(declared, had):
-					// A group of values that holds a secret kept is changed in the settings file, as no field here shows its secrets
-					return s.hub.Say(declared.GetTitle()+" can't be changed here because it contains saved secrets. Edit it in Settings files.",
+					// Nested maps containing masked secrets must be edited directly in config files.
+					return s.hub.Say(declared.GetTitle()+" cannot be changed here because it contains saved secrets. Edit it in Settings files.",
 						cards.NoteInfo)
 				case kind == configv1.Kind_KIND_TABLE && declared.GetEntry() != nil:
-					// A declared group opens its entries' editor, and each change goes into the field.
+					// Declared group fields open the nested entries editor.
 					held := func() map[string]any {
 						entries, _ := entryValue(f.Values()[field.ID]).(map[string]any)
 						return entries
@@ -460,8 +455,7 @@ func (s *settings) entry(schema *configv1.Entry, said string, value any, adding 
 			})
 		},
 		Done: func(_ *cards.Form, values map[string]string) tea.Cmd {
-			// A saved entry field that the user left unchanged keeps the value from the listing, so the service sees no change and leaves
-			// the field untouched in the settings file
+			// Leave unchanged existing fields untouched so the service preserves original file formatting and comments.
 			untouched := func(i int) bool { return !adding && values[fields[i].ID] == fields[i].Value }
 			switch {
 			case single && untouched(0):
@@ -486,7 +480,7 @@ func (s *settings) entry(schema *configv1.Entry, said string, value any, adding 
 	return form
 }
 
-// titles returns the option titles for values in a list setting with named options, joined for a row or a field
+// titles joins option titles for list values using named options.
 func titles(field *configv1.Setting, values []string) string {
 	said := make([]string, len(values))
 	for i, value := range values {
@@ -495,13 +489,12 @@ func titles(field *configv1.Setting, values []string) string {
 	return strings.Join(said, ", ")
 }
 
-// fieldWords returns a short summary of the entry value for a declared field. A secret shows the hidden mark once it is set, like a
-// secret setting row, and a secret that refers to a variable shows the reference. A list with named options shows the option titles
+// fieldWords summarizes a declared entry field's value, masking saved secrets while showing variable references and option titles.
 func fieldWords(field *configv1.Setting, value any) string {
 	text, _ := value.(string)
 	switch items, listed := value.([]any); {
 	case field.GetSecret() && config.Reference(text):
-		// A secret that refers to a variable shows the reference, which is safe to show
+		// Variable references are safe to display verbatim.
 		return text
 	case field.GetSecret() && kept(value):
 		return config.Hidden
@@ -517,19 +510,18 @@ func fieldWords(field *configv1.Setting, value any) string {
 	return entryWords(value)
 }
 
-// Whether a list setting or field holds records, each a group of declared fields, rather than text
+// recorded reports whether a list setting or field contains structured records rather than strings.
 func recorded(setting *configv1.Setting) bool {
 	return setting.GetKind() == configv1.Kind_KIND_LIST && len(setting.GetEntry().GetFields()) > 0
 }
 
-// kept reports whether a secret has a value, which the service sends as the mask
+// kept reports whether a secret value is set (sent masked by the service).
 func kept(value any) bool {
 	text, isText := value.(string)
 	return value != nil && (!isText || text != "")
 }
 
-// masks reports whether a value contains a saved secret, which the service sends as the mask, where the setting declares a secret: the
-// value itself for a secret setting, otherwise any table entry or list record with a secret field, at any depth
+// masks reports whether value contains any masked saved secret according to setting's schema.
 func masks(setting *configv1.Setting, value any) bool {
 	if setting.GetSecret() {
 		return value == config.Hidden
@@ -556,9 +548,7 @@ func masks(setting *configv1.Setting, value any) bool {
 	return false
 }
 
-// entryMasks reports whether one table entry or list record contains a saved secret in a field that the schema marks secret. A
-// single-value entry is checked as one value, and other entries are checked field by field, including fields inside groups, with keys
-// matched in any case like heldAt
+// entryMasks reports whether a table entry or record has a saved secret in any schema-marked field (matching keys case-insensitively).
 func entryMasks(fields []*configv1.Setting, entry any) bool {
 	if len(fields) == 1 && fields[0].GetKey() == "" {
 		return masks(fields[0], entry)
@@ -572,8 +562,7 @@ func entryMasks(fields []*configv1.Setting, entry any) bool {
 	return false
 }
 
-// heldAt returns the entry value for a declared field key. A dotted key reaches into a group, with the group name first and the rest of
-// the key after it. Each name matches in any case, like a declared key. It returns nil when the entry has no value for the key
+// heldAt reads a declared (possibly dotted) field value from entry using case-insensitive key lookup, returning nil if missing.
 func heldAt(entry map[string]any, key string) any {
 	var node any = entry
 	for part := range strings.SplitSeq(key, ".") {
@@ -593,8 +582,7 @@ func heldAt(entry map[string]any, key string) any {
 	return node
 }
 
-// putAt returns a copy of entry with value set under the declared field key, and a nil value removes the key. A dotted key reaches into a
-// group, which putAt copies before the change, and putAt removes a group that the change leaves empty
+// putAt returns a copy of entry with value set at a possibly dotted key, deleting the key (and empty parent groups) when value is nil.
 func putAt(entry map[string]any, key string, value any) map[string]any {
 	out := cloned(entry)
 	head, rest, grouped := strings.Cut(key, ".")
@@ -615,7 +603,7 @@ func putAt(entry map[string]any, key string, value any) map[string]any {
 	return out
 }
 
-// heldWords counts the values in a group field or the records in a list field and returns the count in a few words
+// heldWords summarizes the entry or value count of a group or record list field.
 func heldWords(field *configv1.Setting, value any) string {
 	noun := field.GetEntry().GetNoun()
 	switch held := value.(type) {
@@ -627,13 +615,12 @@ func heldWords(field *configv1.Setting, value any) string {
 	return entryWords(value)
 }
 
-// records shows a list's records, each a group of the fields the list declares, to change, add or remove on the hub. Key identifies the
-// view, heading and about describe the list, held reads the current records and put writes them all.
+// records displays a list of structured records for editing, adding, and removing on the hub.
+// held reads the current slice, and put writes the updated slice back.
 func (s *settings) records(key, heading, about string, schema *configv1.Entry, held func() []any, put func(next []any, from wm.Card, told string) tea.Cmd) *cards.List {
 	t := s.kit.Env.Theme
 	what := cmp.Or(schema.GetNoun(), "entry")
-	// named labels a record in a note or a question with the text in its first field, unless that field is secret or empty, and otherwise
-	// with the noun and the record position
+	// named labels each record by its non-secret first field if non-empty, falling back to the noun and 1-based index.
 	named := func(i int, record any) string {
 		if group, ok := record.(map[string]any); ok && len(schema.GetFields()) > 0 && !schema.GetFields()[0].GetSecret() {
 			if text, ok := heldAt(group, schema.GetFields()[0].GetKey()).(string); ok && strings.TrimSpace(text) != "" {
@@ -722,10 +709,9 @@ func (s *settings) records(key, heading, about string, schema *configv1.Entry, h
 	return view
 }
 
-// entryField returns the form field for one declared entry field. It opens with the entry value for that field and shows the field
-// description and help below it and the unit after it. A field left empty is left out of the entry
+// entryField builds a form field initialized with the entry's value, description, help, and unit; empty fields are omitted on save.
 func entryField(field *configv1.Setting, id string, value any) cards.Field {
-	// A field the entry leaves out opens with its default, selected, unless it follows another setting or is left empty by default
+	// Select the default value for omitted fields unless following another setting or empty by default.
 	fromDefault := false
 	if value == nil && !field.GetSecret() {
 		value, fromDefault = defaultOf(field), true
@@ -741,12 +727,12 @@ func entryField(field *configv1.Setting, id string, value any) cards.Field {
 	switch {
 	case field.GetSecret():
 		out.Kind = cards.FieldSecret
-		// A secret kept is never shown, and the field left empty keeps it
+		// Saved secrets are never displayed; leaving the field empty preserves the existing secret.
 		if kept(value) {
 			out.Required = false
 		}
 	case masks(field, value):
-		// A group of values with a saved secret is never shown as editable text. The field shows a summary of its contents and stays unchanged
+		// Nested maps containing saved secrets are summarized read-only rather than editable as text.
 		out.Kind, out.Picked, out.Value = cards.FieldChoice, true, entryText(value)
 		out.Says = func(string) string { return heldWords(field, value) }
 	case field.GetKind() == configv1.Kind_KIND_TOGGLE:
@@ -754,19 +740,18 @@ func entryField(field *configv1.Setting, id string, value any) cards.Field {
 		on, _ := value.(bool)
 		out.Value = strconv.FormatBool(on)
 	case field.GetKind() == configv1.Kind_KIND_CHOICE:
-		// An emptied choice is left out of the entry, the same as an empty field
+		// Clearing a choice omits the field from the entry.
 		out.Kind, out.Unset = cards.FieldChoice, !field.GetNeed()
 		out.Value, _ = value.(string)
 		for _, option := range field.GetOptions() {
 			out.Choices = append(out.Choices, cards.Choice{Value: option.GetValue(), Label: title(field, option.GetValue()), Meaning: option.GetDescription()})
 		}
 	case field.GetKind() == configv1.Kind_KIND_LIST:
-		// The form's list editor changes it. Named values are ticked, and other items typed or picked.
+		// Lists use the form list editor; named options use checkboxes and free lists use items or a picker.
 		out.Kind, out.Value, out.Ordered = cards.FieldList, fieldInput(field, value), field.GetOrdered()
 		out.Adding, out.Choices = adds(field.GetEntry().GetNoun(), field.GetTitle()), optionChoices(field)
 	case field.GetKind() == configv1.Kind_KIND_NUMBER, field.GetKind() == configv1.Kind_KIND_DURATION:
-		// A number opens as a setting's field does.
-		// A share opens in percent, a size in its unit, and a length as 90s or 1h.
+		// Numeric, share, size, and duration inputs use their respective setting formats.
 		out.Value, _ = inputOf(field, value)
 	case field.GetKind() == configv1.Kind_KIND_TABLE:
 		out.Value = entryText(value)
@@ -780,7 +765,7 @@ func entryField(field *configv1.Setting, id string, value any) cards.Field {
 	return out
 }
 
-// fieldInput returns the text an entry's field opens with in entryField.
+// fieldInput formats an entry's existing value for display in entryField.
 func fieldInput(field *configv1.Setting, value any) string {
 	switch field.GetKind() {
 	case configv1.Kind_KIND_NUMBER, configv1.Kind_KIND_DURATION:
@@ -797,8 +782,7 @@ func fieldInput(field *configv1.Setting, value any) string {
 	return entryText(value)
 }
 
-// defaultOf returns the default an entry's field opens with.
-// A follower, a secret and a field empty by default get nil.
+// defaultOf returns the default display text for an entry field, or nil for followers, secrets, and empty defaults.
 func defaultOf(field *configv1.Setting) any {
 	if field.GetFrom() != "" || field.GetSecret() {
 		return nil
@@ -830,12 +814,10 @@ func defaultOf(field *configv1.Setting) any {
 	return value
 }
 
-// fieldValue returns the value an entry saves for a declared field from its form field's text. An empty field gives nil, and the entry then
-// leaves the field out. An empty secret keeps its previous value, which the service sends masked once it is set, and so does a group of
-// values that contains such a secret.
+// fieldValue parses a form field value back into the entry field type, omitting empty fields and preserving masked secrets or maps with secrets.
 func fieldValue(field *configv1.Setting, typed string, had any) any {
 	typed = strings.TrimSpace(typed)
-	// A field the entry left out and saved as it opened, with its default, stays out
+	// Leave omitted fields unset when unchanged from the preselected default.
 	opened := had
 	if def := defaultOf(field); had == nil && def != nil {
 		if typed == fieldInput(field, def) {
@@ -845,7 +827,7 @@ func fieldValue(field *configv1.Setting, typed string, had any) any {
 	}
 	switch {
 	case field.GetKind() == configv1.Kind_KIND_TOGGLE:
-		// A switch left at its default is left out of the entry, like any other unchanged field
+		// Omit booleans left at their default value.
 		if on, _ := decode(field.GetDefaultValue()).(bool); on == (typed == "true") {
 			return nil
 		}
@@ -853,14 +835,14 @@ func fieldValue(field *configv1.Setting, typed string, had any) any {
 	case typed == "" && field.GetSecret():
 		return had
 	case !field.GetSecret() && masks(field, had) && typed == entryText(had):
-		// A group of values with a saved secret goes back unchanged, and the service matches each masked secret to the value it stores
+		// Return unchanged maps with saved secrets so the service preserves masked secret fields.
 		return had
 	case typed == "":
 		return nil
 	}
 	switch field.GetKind() {
 	case configv1.Kind_KIND_NUMBER, configv1.Kind_KIND_DURATION:
-		// The field's tag comes from the value it opened with.
+		// Preserve the initial list formatting tag.
 		_, tag := inputOf(field, opened)
 		if number, err := typedOf(field, typed, tag); err == nil {
 			return number
@@ -877,9 +859,9 @@ func fieldValue(field *configv1.Setting, typed string, had any) any {
 	return typed
 }
 
-// summary returns an entry's contents for its row: its whole value, or every field it sets, with declared fields shown by title.
+// summary formats a short preview of an entry's fields or value for list rows.
 func summary(schema *configv1.Entry, value any) string {
-	// An entry that is a list of records shows the record count
+	// Record-list entries display only the record count.
 	if fields := schema.GetFields(); len(fields) == 1 && fields[0].GetKey() == "" && recorded(fields[0]) {
 		records, _ := value.([]any)
 		if len(records) == 0 {
@@ -911,8 +893,7 @@ func summary(schema *configv1.Entry, value any) string {
 	return strings.Join(parts, " · ")
 }
 
-// entryText returns the text that edits a table entry: an empty string for nil, a string unchanged, and any other value as the JSON text
-// that the field reads back
+// entryText formats an untyped entry value as editable text (empty for nil, strings verbatim, other values as JSON).
 func entryText(value any) string {
 	if value == nil {
 		return ""
@@ -924,7 +905,7 @@ func entryText(value any) string {
 	return string(data)
 }
 
-// Value of an entry from the text of its field: JSON taken as JSON, anything else as text
+// entryValue parses edited entry text as JSON if valid, otherwise as a raw string.
 func entryValue(text string) any {
 	var value any
 	if json.Unmarshal([]byte(text), &value) == nil {
@@ -933,7 +914,7 @@ func entryValue(text string) any {
 	return strings.TrimSpace(text)
 }
 
-// Value of an entry as a few words
+// entryWords formats an entry value concisely for row previews.
 func entryWords(value any) string {
 	switch v := value.(type) {
 	case nil:
@@ -960,7 +941,7 @@ func entryWords(value any) string {
 	return entryText(value)
 }
 
-// single reports whether table entries are single values typed as text, such as headers or variables: one declared field without a key
+// single reports whether a table has a single unnamed scalar field (such as headers or variables).
 func single(setting *configv1.Setting) bool {
 	fields := setting.GetEntry().GetFields()
 	if len(fields) != 1 || fields[0].GetKey() != "" {
@@ -973,14 +954,13 @@ func single(setting *configv1.Setting) bool {
 	return fields[0].GetSecret()
 }
 
-// pairs lists a table of single values, such as headers or variables: a row per name with its full value, enter to change the value,
-// rename to rename it in place, alt+n to ask for the name and then the value as one job, and ctrl+d to remove a pair after a confirmation.
+// pairs lists single-value table entries for editing, renaming, adding via a two-step flow, and removing.
 func (s *settings) pairs(setting *configv1.Setting) *cards.List {
 	t := s.kit.Env.Theme
 	schema := setting.GetEntry()
 	field := schema.GetFields()[0]
 	what := noun(setting)
-	// The table value is decoded once per stored text and shared, so a caller that changes it must change a copy
+	// Table values are decoded once per stored string and shared, so callers must copy before mutating.
 	var read parsed
 	held := func() map[string]any {
 		entries, _ := read.of(s.current(setting).GetValue()).(map[string]any)
@@ -998,15 +978,15 @@ func (s *settings) pairs(setting *configv1.Setting) *cards.List {
 		flow := s.kit.Flow(s.hub, "Add "+article(what)+" "+what)
 		value := func(name string) tea.Cmd {
 			asked := entryField(field, "value", nil)
-			// The value of a named entry is asked under that name, never as a value alone
+			// Prompt for the entry value using the chosen entry name.
 			asked.Label, asked.Required = said(name), true
 			return flow.Ask("", []cards.Field{asked}, "Add", func(values map[string]string) tea.Cmd {
 				kept := fieldValue(field, values["value"], nil)
-				// The list selects the new entry once it is saved
+				// Select the newly saved entry in the list.
 				return tea.Batch(flow.End(), s.keepEntry(setting, name, kept, "Added "+said(name)+".", func() { view.Select(slices.Index(names, name)) }))
 			})
 		}
-		// A table with entries named after things picks the name from those things
+		// Tables with picker-backed names choose from the picker.
 		if cmd, ok := s.pickName(setting, "Add "+article(what)+" "+what, "", value); ok {
 			return cmd
 		}
@@ -1018,13 +998,13 @@ func (s *settings) pairs(setting *configv1.Setting) *cards.List {
 				}
 			}
 			if len(choices) == 0 {
-				return s.hub.Say("Every "+what+" is in the list already.", cards.NoteInfo)
+				return s.hub.Say("Every "+what+" is already in the list.", cards.NoteInfo)
 			}
 			return flow.Pick("", choices, "", func(choice tui.Choice) tea.Cmd { return value(choice.ID) })
 		}
 		name := nameField(schema, what, func(typed string) string {
 			if have, taken := holding(schema, held(), strings.TrimSpace(typed)); taken {
-				return "There is " + article(what) + " " + what + " named " + said(have) + " already."
+				return strs.Capital(article(what)) + " " + what + " named " + said(have) + " already exists."
 			}
 			return ""
 		})
@@ -1070,8 +1050,7 @@ func (s *settings) pairs(setting *configv1.Setting) *cards.List {
 				return s.hub.Push(s.entry(schema, said(name), held()[name], false, put(name)))
 			},
 			"hub.add": func(*cards.List, int) tea.Cmd { return add() },
-			// Rename changes the entry name in place and keeps the entry position, comments and value from the settings file unchanged,
-			// including a secret and any variable references. Where names ignore case, the new name may differ only in case
+			// Rename updates the key in place while preserving position, comments, value, secrets, and variable references.
 			"hub.rename": func(_ *cards.List, i int) tea.Cmd {
 				if i < 0 || i >= len(names) {
 					return nil
@@ -1093,7 +1072,7 @@ func (s *settings) pairs(setting *configv1.Setting) *cards.List {
 	return view
 }
 
-// keepEntry saves one table entry under its own key, reports what was created, then runs then.
+// keepEntry writes a single table entry by key and runs then after confirmation.
 func (s *settings) keepEntry(setting *configv1.Setting, name string, value any, told string, then func()) tea.Cmd {
 	if strings.Contains(name, ".") {
 		return s.write(setting, "", name, value, nil, told)
@@ -1105,8 +1084,7 @@ func (s *settings) keepEntry(setting *configv1.Setting, name string, value any, 
 	return s.keep(setting, map[string]string{setting.GetKey() + "." + name: encoded}, nil, false, told, then)
 }
 
-// entryName returns the table entry name that the user sees: the title that the schema gives the name, then, for a top-level entry, the
-// title that the setting or its picker shows for the named thing, and otherwise the name unchanged
+// entryName returns the display title for a table entry from schema options, setting options, picker formatting, or the raw name.
 func (s *settings) entryName(setting *configv1.Setting, schema *configv1.Entry, name string, top bool) string {
 	for _, known := range schema.GetNames() {
 		if known.GetValue() == name && known.GetTitle() != "" {
@@ -1129,8 +1107,7 @@ func (s *settings) entryName(setting *configv1.Setting, schema *configv1.Entry, 
 	return name
 }
 
-// pickName opens the picker that lists names for table entries and passes the picked name to done. It returns false when the table has
-// free names, so the caller asks for a name in a field
+// pickName opens a picker for tables with preset item names, or returns false if entry names are free-form.
 func (s *settings) pickName(setting *configv1.Setting, title, verb string, done func(name string) tea.Cmd) (tea.Cmd, bool) {
 	picker, ok := s.kit.Picker(setting.GetPicks())
 	if !ok {

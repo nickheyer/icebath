@@ -224,46 +224,46 @@ var (
 // LocalModelsServiceClient is a client for the icebath.plugins.llamacpp.v1.LocalModelsService
 // service.
 type LocalModelsServiceClient interface {
-	// How the local models stand: the computer, the engines, the server and what it holds, the models of the folder and the jobs
+	// Returns host hardware info, engine ladder, server state, local models, and background jobs.
 	Overview(context.Context, *v1.OverviewRequest) (*v1.OverviewResponse, error)
-	// Models of the catalog with how each fits this computer and why, the pick for it marked
+	// Returns catalog models annotated with hardware fit estimates and the top recommendation.
 	Catalog(context.Context, *v1.CatalogRequest) (*v1.CatalogResponse, error)
-	// Reads the catalog again from icebath.app
+	// Refreshes the model catalog from icebath.app.
 	Refresh(context.Context, *v1.RefreshRequest) (*v1.ActionResponse, error)
-	// Repositories of GGUF models on Hugging Face that match the words
+	// Searches Hugging Face for GGUF model repositories matching the query.
 	Search(context.Context, *v1.SearchRequest) (*v1.SearchResponse, error)
-	// Builds of a repository of Hugging Face with how each fits, and its licence
+	// Lists quantizations/builds in a Hugging Face repository with hardware fit estimates and license info.
 	Files(context.Context, *v1.FilesRequest) (*v1.FilesResponse, error)
-	// Licence the card of a repository of Hugging Face gives its models, such as the repository of a model of the catalog
+	// Returns the license declared on a Hugging Face repository model card.
 	License(context.Context, *v1.LicenseRequest) (*v1.LicenseResponse, error)
-	// Other servers of models that run on this computer, and the models they serve
+	// Discovers other local model servers running on this host and their available models.
 	Servers(context.Context, *v1.ServersRequest) (*v1.ServersResponse, error)
-	// Adds one of them to the profile as a provider
+	// Registers a discovered local model server as a profile provider.
 	AddServer(context.Context, *v1.AddServerRequest) (*v1.ActionResponse, error)
-	// Installs the engine this computer runs, down its ladder
+	// Starts a background job to install the best compatible llama.cpp engine from the backend ladder.
 	Install(context.Context, *v1.InstallRequest) (*v1.JobResponse, error)
-	// Downloads a model of the catalog, or a build of a repository of Hugging Face
+	// Starts a background job to download a catalog model or Hugging Face repository build.
 	Download(context.Context, *v1.DownloadRequest) (*v1.JobResponse, error)
-	// Makes a model the one of new sessions: the engine and the model brought where they are missing, the server started and the model loaded
+	// Sets a model as the default for new sessions, installing the engine, downloading the model, starting the server, and loading it as needed.
 	Use(context.Context, *v1.ModelRequest) (*v1.JobResponse, error)
-	// Makes a model on disk the one of new sessions, starting nothing
+	// Sets an already-downloaded model as the default for new sessions without starting the server.
 	Choose(context.Context, *v1.ModelRequest) (*v1.ActionResponse, error)
-	// Checks the files of a model against the sha256 they were downloaded with
+	// Verifies downloaded model files against their expected SHA-256 checksums.
 	Check(context.Context, *v1.ModelRequest) (*v1.JobResponse, error)
-	// Loads a model into the server, starting the server where it is not running
+	// Loads a model into the local llama.cpp server, starting the server if stopped.
 	Load(context.Context, *v1.ModelRequest) (*v1.JobResponse, error)
-	// Unloads a model from the server
+	// Unloads a model from the local llama.cpp server.
 	Unload(context.Context, *v1.ModelRequest) (*v1.ActionResponse, error)
-	// Deletes a model from the folder, unloading it first
+	// Unloads and deletes a model from the local models directory.
 	Delete(context.Context, *v1.ModelRequest) (*v1.ActionResponse, error)
-	// Starts the server, and stops it
+	// Starts or stops the local llama.cpp server.
 	Start(context.Context, *v1.StartRequest) (*v1.JobResponse, error)
 	Stop(context.Context, *v1.StopRequest) (*v1.ActionResponse, error)
-	// Lets an engine that did not start be tried again
+	// Clears failure state so a previously failed backend engine can be retried.
 	Retry(context.Context, *v1.RetryRequest) (*v1.ActionResponse, error)
-	// Jobs of the server, those running and those that ended lately
+	// Lists active and recently completed background jobs.
 	Jobs(context.Context, *v1.JobsRequest) (*v1.JobsResponse, error)
-	// Pauses a job, a download keeping what came down
+	// Pauses a running job, preserving partial download progress.
 	Pause(context.Context, *v1.JobRequest) (*v1.ActionResponse, error)
 }
 
@@ -277,46 +277,46 @@ func NewLocalModelsServiceClient(client *connect.Client) LocalModelsServiceClien
 // LocalModelsServiceHandler is an implementation of the
 // icebath.plugins.llamacpp.v1.LocalModelsService service.
 type LocalModelsServiceHandler interface {
-	// How the local models stand: the computer, the engines, the server and what it holds, the models of the folder and the jobs
+	// Returns host hardware info, engine ladder, server state, local models, and background jobs.
 	Overview(context.Context, *v1.OverviewRequest) (*v1.OverviewResponse, error)
-	// Models of the catalog with how each fits this computer and why, the pick for it marked
+	// Returns catalog models annotated with hardware fit estimates and the top recommendation.
 	Catalog(context.Context, *v1.CatalogRequest) (*v1.CatalogResponse, error)
-	// Reads the catalog again from icebath.app
+	// Refreshes the model catalog from icebath.app.
 	Refresh(context.Context, *v1.RefreshRequest) (*v1.ActionResponse, error)
-	// Repositories of GGUF models on Hugging Face that match the words
+	// Searches Hugging Face for GGUF model repositories matching the query.
 	Search(context.Context, *v1.SearchRequest) (*v1.SearchResponse, error)
-	// Builds of a repository of Hugging Face with how each fits, and its licence
+	// Lists quantizations/builds in a Hugging Face repository with hardware fit estimates and license info.
 	Files(context.Context, *v1.FilesRequest) (*v1.FilesResponse, error)
-	// Licence the card of a repository of Hugging Face gives its models, such as the repository of a model of the catalog
+	// Returns the license declared on a Hugging Face repository model card.
 	License(context.Context, *v1.LicenseRequest) (*v1.LicenseResponse, error)
-	// Other servers of models that run on this computer, and the models they serve
+	// Discovers other local model servers running on this host and their available models.
 	Servers(context.Context, *v1.ServersRequest) (*v1.ServersResponse, error)
-	// Adds one of them to the profile as a provider
+	// Registers a discovered local model server as a profile provider.
 	AddServer(context.Context, *v1.AddServerRequest) (*v1.ActionResponse, error)
-	// Installs the engine this computer runs, down its ladder
+	// Starts a background job to install the best compatible llama.cpp engine from the backend ladder.
 	Install(context.Context, *v1.InstallRequest) (*v1.JobResponse, error)
-	// Downloads a model of the catalog, or a build of a repository of Hugging Face
+	// Starts a background job to download a catalog model or Hugging Face repository build.
 	Download(context.Context, *v1.DownloadRequest) (*v1.JobResponse, error)
-	// Makes a model the one of new sessions: the engine and the model brought where they are missing, the server started and the model loaded
+	// Sets a model as the default for new sessions, installing the engine, downloading the model, starting the server, and loading it as needed.
 	Use(context.Context, *v1.ModelRequest) (*v1.JobResponse, error)
-	// Makes a model on disk the one of new sessions, starting nothing
+	// Sets an already-downloaded model as the default for new sessions without starting the server.
 	Choose(context.Context, *v1.ModelRequest) (*v1.ActionResponse, error)
-	// Checks the files of a model against the sha256 they were downloaded with
+	// Verifies downloaded model files against their expected SHA-256 checksums.
 	Check(context.Context, *v1.ModelRequest) (*v1.JobResponse, error)
-	// Loads a model into the server, starting the server where it is not running
+	// Loads a model into the local llama.cpp server, starting the server if stopped.
 	Load(context.Context, *v1.ModelRequest) (*v1.JobResponse, error)
-	// Unloads a model from the server
+	// Unloads a model from the local llama.cpp server.
 	Unload(context.Context, *v1.ModelRequest) (*v1.ActionResponse, error)
-	// Deletes a model from the folder, unloading it first
+	// Unloads and deletes a model from the local models directory.
 	Delete(context.Context, *v1.ModelRequest) (*v1.ActionResponse, error)
-	// Starts the server, and stops it
+	// Starts or stops the local llama.cpp server.
 	Start(context.Context, *v1.StartRequest) (*v1.JobResponse, error)
 	Stop(context.Context, *v1.StopRequest) (*v1.ActionResponse, error)
-	// Lets an engine that did not start be tried again
+	// Clears failure state so a previously failed backend engine can be retried.
 	Retry(context.Context, *v1.RetryRequest) (*v1.ActionResponse, error)
-	// Jobs of the server, those running and those that ended lately
+	// Lists active and recently completed background jobs.
 	Jobs(context.Context, *v1.JobsRequest) (*v1.JobsResponse, error)
-	// Pauses a job, a download keeping what came down
+	// Pauses a running job, preserving partial download progress.
 	Pause(context.Context, *v1.JobRequest) (*v1.ActionResponse, error)
 }
 

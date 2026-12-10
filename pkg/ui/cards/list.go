@@ -14,110 +14,90 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// ListSpec describes a table panel that an extension builds. Its rows and details are read again only when something may have changed them.
-// That happens when a card took a message other than the list's own cursor or scroll moves, when the list gained the focus, when its filter
-// changed, when it was refreshed, or, for cells that follow the clock, when a second passed since the last read.
+// ListSpec configures a filterable table card with columns, detail pane, and keymap actions.
 type ListSpec struct {
 	Title, Glyph, Key string
-	// Context is the keymap context for the list's own actions
+	// Context is the list's primary keymap context.
 	Context string
-	// Shared has the keymap contexts active on every row besides Context, including the input row
+	// Shared lists keymap contexts active on all rows, including input rows.
 	Shared []string
-	// Primary is the action that a click on the selected row runs
+	// Primary is the action invoked when clicking the selected row.
 	Primary string
 	Columns []render.Column
-	// Rows returns the table's rows. Returning the same slice again says that nothing changed: neither the rows nor the Group, Detail and
-	// Words results for them, so the list keeps its sifting, measuring and painting without looking at a cell, which keeps a long list
-	// quick. A spec that changes rows returns them in another slice and never changes a returned row in place. Rows read again with the
-	// same cells keep their measuring and painting
+	// Rows returns table rows; returning the same slice signals no changes so sorting, measuring, and painting are skipped.
 	Rows   func() [][]string
 	Detail func(i int) []string
-	// Facts returns row i's labeled values, which the detail pane lays out in two columns at its text width (render.Facts), a gap under
-	// the row's Detail lines. A list without facts leaves it nil
+	// Facts returns labeled key-value metadata for row i, rendered in two columns below Detail.
 	Facts   func(i int) []render.Fact
 	Actions map[string]func(l *List, i int) tea.Cmd
-	// Free marks the actions that apply without a row under the cursor
+	// Free marks actions that apply without a selected row.
 	Free map[string]bool
-	// Hints returns the buttons for the cursor's row, -1 when there is no row, and enter presses the first button. Enter presses a later
-	// button instead while the keymap binds enter to that button's action in the list's contexts. When nil, every action in the context is
-	// a button
+	// Hints returns footer action hints for row i (-1 if empty); nil exposes all context actions.
 	Hints func(l *List, i int) []wm.Hint
-	// Empty returns the static text in place of the rows while there are none, such as "No jobs yet.", or cards.Loading while the rows are
-	// read, which shows beside a spinner. It never has an error's words: a read that failed shows a static text, such as tui.Waiting
-	// gives, and the screen raises the reason as a toast
+	// Empty returns static placeholder text when empty (or cards.Loading for a spinner), never error text.
 	Empty   func() string
 	OnFocus func(l *List) tea.Cmd
-	// Follow keeps the cursor on the newest row while it sits there
+	// Follow keeps the cursor anchored on the newest row while positioned there.
 	Follow bool
-	// Status returns the frame's trailer text, before the hidden row counts of a scrolled table
+	// Status returns summary text placed before hidden scroll counts in the frame footer.
 	Status func() string
-	// Typed takes text typed or pasted while the table has the keys: an unbound printable key or a paste
+	// Typed handles unbound printable keys or pastes when the table is active.
 	Typed func(l *List, text string, pasted bool) tea.Cmd
-	// Input is a row that takes typing in place while the cursor sits on it. A table without such a row leaves it nil
+	// Input configures an inline editable row active while selected.
 	Input *ListInput
-	// Searched runs when the search words change: when a search starts, when its words change, or when the search clears
+	// Searched runs whenever the filter query changes.
 	Searched func(l *List, query string) tea.Cmd
-	// Pick makes a pick list: typing filters it from the first letter, and enter runs Primary on the highlighted row. While the filter is
-	// empty, a number presses a numbered button
+	// Pick enables pick-list mode where typing filters rows and Enter runs Primary on the selection.
 	Pick bool
-	// Intro returns the lines above the rows about the list, such as the item being chosen, wrapped to the width. The lines should not
-	// change while the list is open, because every row sits under them: the list keeps their largest row count at a width and pads shorter
-	// lines, so text that changes goes in the rows, the detail, the frame's status or a toast
+	// Intro returns static header lines above the table; its row count at a given width is preserved while open.
 	Intro func() []string
-	// IntroFacts returns labeled values about the list, which the list lays out in two columns at its text width under the Intro lines
-	// (render.Facts). Like Intro, they must not change while the list is open, and they share the row count that the Intro lines keep. A
-	// list without them leaves it nil
+	// IntroFacts returns static labeled key-value metadata laid out in two columns below Intro.
 	IntroFacts func() []render.Fact
-	// Group returns row i's group heading, and consecutive rows with one heading sit under it. Empty text means the row has no heading. A
-	// filter drops the headings
+	// Group returns row i's group heading; consecutive rows sharing a heading are grouped unless filtered.
 	Group func(i int) string
-	// Words returns extra words that the filter reads for row i besides its cells, such as a description that the row does not show
+	// Words returns extra searchable text for row i beyond its visible cells.
 	Words func(i int) string
-	// Layout returns the current columns, for a list with columns that change with its content, such as during a search. When nil, the
-	// list uses Columns
+	// Layout returns dynamic column definitions; nil uses Columns.
 	Layout func() []render.Column
 }
 
-// ListInput is a list row that takes typing instead of the table keys while the cursor sits on it.
+// ListInput configures an inline editable row inside a List.
 type ListInput struct {
-	// Row reports whether row i is the typed row
+	// Row reports whether data row i is the editable input row.
 	Row func(i int) bool
-	// Col is the text's column
+	// Col is the editable cell column index.
 	Col int
-	// Contexts has the keymap contexts active on the row before the cell keys, and their actions run from the spec's Actions
+	// Contexts lists keymap contexts active on the input row before cell editing keys.
 	Contexts []string
-	// Done receives the trimmed text on the apply key
+	// Done receives the trimmed input text on submit.
 	Done func(l *List, text string) tea.Cmd
-	// Runs on the cancel key, which clears the text when nil
+	// Cancel runs on edit cancel, or clears the text if nil.
 	Cancel func(l *List) tea.Cmd
 }
 
-// List is a table card with a filter bar, a detail pane and keymap actions, which an extension drives through its spec.
+// List is a table card with filtering, detail pane, and keymap actions.
 type List struct {
 	*lister
-	// searched runs when the search words change, and it is nil when the list's owner ignores them
+	// searched handles filter query changes when configured.
 	searched func(l *List, query string) tea.Cmd
 	pick     bool
-	// layout returns the current columns and stays nil while the columns are fixed
+	// layout returns dynamic column specs, or nil if static.
 	layout func() []render.Column
-	// watched redraws the list with others while it is on a hub, and left reports whether the hub said that the list left since it last showed
+	// watched tracks Watched groups containing this list; left tracks removal on close.
 	watched []*Watched
 	left    bool
-	// firsts has each row's lower case first word cell, which picking the best match reads, firstsRead marks the read cells, and firstsOf
-	// is the rows' version at the read
+	// firsts caches lowercase first word cells for pick-list best-match ranking.
 	firsts     []string
 	firstsRead []bool
 	firstsOf   uint64
 }
 
-// Watched has lists for a page to redraw whenever their content changes. Each list stays watched from its addition until its hub says that
-// it left, so a page never keeps or draws closed views' lists. A list still on a hub that shows again, like a menu's pages, draws again the
-// moment it is visible again, and with the others after that.
+// Watched groups active lists for bulk refresh until they close.
 type Watched struct {
 	lists []*List
 }
 
-// Add draws the list again with the others, starting now.
+// Add registers list for bulk refresh.
 func (w *Watched) Add(list *List) {
 	if !slices.Contains(list.watched, w) {
 		list.watched = append(list.watched, w)
@@ -127,20 +107,19 @@ func (w *Watched) Add(list *List) {
 	}
 }
 
-// Refresh recomputes every watched list's rows.
+// Refresh recomputes rows on all watched lists.
 func (w *Watched) Refresh() {
 	for _, list := range slices.Clone(w.lists) {
 		list.Refresh()
 	}
 }
 
-// Lists returns the watched lists in the order they were added.
+// Lists returns a copy of currently watched lists.
 func (w *Watched) Lists() []*List {
 	return slices.Clone(w.lists)
 }
 
-// Closed runs when the list's hub says that the list left, and the watchers that redrew it with other lists forget it. The opening rows
-// take their count again the next time the list shows, because the list opens again then.
+// Closed unregisters the list from watchers and resets open intro row height.
 func (l *List) Closed() tea.Cmd {
 	for _, w := range l.watched {
 		w.lists = slices.DeleteFunc(w.lists, func(have *List) bool { return have == l })
@@ -150,7 +129,7 @@ func (l *List) Closed() tea.Cmd {
 	return nil
 }
 
-// Window manager interfaces that the list answers through its table
+// Window manager interfaces implemented by List.
 var _ interface {
 	wm.Card
 	wm.Keyed
@@ -168,7 +147,7 @@ var _ interface {
 	Closer
 } = (*List)(nil)
 
-// NewList builds the table from the spec, and each action receives the list and the cursor's row.
+// NewList creates a List from spec.
 func NewList(env *Env, spec ListSpec) *List {
 	l := &List{lister: &lister{env: env, title: spec.Title, glyph: spec.Glyph, id: spec.Key, ctx: spec.Context, primary: spec.Primary, cols: spec.Columns, rows: spec.Rows, detail: spec.Detail, free: spec.Free, empty: spec.Empty, follow: spec.Follow, reveal: true},
 		pick: spec.Pick}
@@ -176,7 +155,7 @@ func NewList(env *Env, spec ListSpec) *List {
 	if spec.Facts != nil {
 		l.detail = func(i int) []string { return l.withFacts(spec.Detail, spec.Facts(i), i) }
 	}
-	// A search reads every cell, a left column's cells too, because a row's content does not change with the width
+	// Search reads all cells including columns hidden by narrow widths.
 	l.intro, l.introFacts, l.group, l.words = spec.Intro, spec.IntroFacts, spec.Group, spec.Words
 	l.layout = spec.Layout
 	l.actions = make(map[string]func(*lister, int) tea.Cmd, len(spec.Actions))
@@ -206,9 +185,7 @@ func NewList(env *Env, spec ListSpec) *List {
 	return l
 }
 
-// withFacts returns row i's detail lines, then a gap and the row's facts laid out at the text width of the pane being drawn. The list
-// reads a detail only while it draws, after it took the pane's width, and a new width lays the columns out again, which reads every detail
-// again.
+// withFacts combines row i's detail lines with two-column rendered facts at the current width.
 func (l *List) withFacts(detail func(int) []string, facts []render.Fact, i int) []string {
 	var lines []string
 	if detail != nil {
@@ -217,12 +194,10 @@ func (l *List) withFacts(detail func(int) []string, facts []render.Fact, i int) 
 	return render.Blocks(lines, render.Facts(facts, textWidth(l.w), l.env.Theme))
 }
 
-// Update passes the message to the table and keeps the list as the window manager's card. A pick list picks from its filter bar and moves
-// the cursor to the row with the first cell that best matches the typed text.
+// Update processes messages and updates pick-list best-match selection as the filter changes.
 func (l *List) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 	l.count(msg)
-	// A list that is visible again after its hub said that it left missed the changes in the meantime: it reads its rows now, and draws
-	// again with its fellow watched lists after this
+	// Re-register and refresh when a closed watched list regains focus.
 	if focus, ok := msg.(wm.FocusMsg); ok && focus.Focused && l.left {
 		l.left = false
 		for _, w := range l.watched {
@@ -235,8 +210,7 @@ func (l *List) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 	return card, tea.Batch(cmd, l.searchedSince(before))
 }
 
-// count counts the message before the list takes it. A message that the list answers draws it again, and any message except the list's own
-// cursor or scroll moves may have changed every card's content, which the cards read again the next time they are drawn.
+// count increments revision on input events and triggers Stir for non-navigation messages.
 func (l *List) count(msg tea.Msg) {
 	switch msg.(type) {
 	case wm.FocusMsg, wm.ActionMsg, tea.KeyPressMsg, tea.PasteMsg, tea.ClipboardMsg, tea.MouseClickMsg, tea.MouseMotionMsg, tea.MouseReleaseMsg,
@@ -248,7 +222,7 @@ func (l *List) count(msg tea.Msg) {
 	}
 }
 
-// searchedSince returns the owner's command for changed search words, nil when the words did not change.
+// searchedSince invokes l.searched if the filter query changed since before.
 func (l *List) searchedSince(before string) tea.Cmd {
 	if l.searched == nil || l.bar.Query() == before {
 		return nil
@@ -282,11 +256,10 @@ func (l *List) update(msg tea.Msg) (wm.Card, tea.Cmd) {
 	return l, cmd
 }
 
-// pickAccept is the search bar's accept action. A pick list's bar never closes, so the list runs a row button on that action instead.
+// pickAccept is the search bar accept action used by pick lists to invoke the primary row action.
 const pickAccept = "search.accept"
 
-// accepted returns the action that a pick list runs on pickAccept, given the buttons for the cursor's row: the first of the list's own
-// buttons, which is lit, otherwise the primary action. It is empty when the first button is only a word, such as a locked row button.
+// accepted returns the action ID invoked by pickAccept, or empty if the first button is label-only.
 func (l *List) accepted(buttons []wm.Hint) string {
 	if l.hints != nil && len(buttons) > 0 {
 		return buttons[0].Action
@@ -294,8 +267,7 @@ func (l *List) accepted(buttons []wm.Hint) string {
 	return l.primary
 }
 
-// Hints returns the table's buttons. In a pick list, the button that pickAccept runs (accepted) names that action as its second action
-// (wm.Hint.By), so the button shows the key that the keymap gives the action while that key reaches it.
+// Hints returns footer action hints, attaching pickAccept as a secondary shortcut on the accepted button in pick lists.
 func (l *List) Hints() []wm.Hint {
 	if hints, up := l.prompt(); up {
 		return hints
@@ -309,16 +281,13 @@ func (l *List) Hints() []wm.Hint {
 	if run == "" || at < 0 {
 		return hints
 	}
-	// The list's own buttons may be the same slice on every call, so the button is changed in a copy
+	// Clone hints before modifying because the caller may reuse the same slice.
 	hints = slices.Clone(hints)
 	hints[at].By = pickAccept
 	return hints
 }
 
-// Answers reports whether the list uses the keymap action. An action in the list's own context that applies without a selected row always
-// counts when the list has it. Another action in that context counts only while the list shows its button, or, for a list without its own
-// buttons, while the list has that action and a row for it. Every action outside the context counts. A key with an unused action goes to
-// the next action bound to that key, such as the filter's text keys.
+// Answers reports whether action id is handled by the list in its current state.
 func (l *List) Answers(id string) bool {
 	if l.ctx == "" {
 		return true
@@ -326,7 +295,7 @@ func (l *List) Answers(id string) bool {
 	if a, ok := l.env.Keys.Action(id); !ok || a.Context != l.ctx {
 		return true
 	}
-	// An action that applies without a selected row, such as adding a row, applies on every row, whether or not its button shows
+	// Free actions apply regardless of row selection or hint visibility.
 	if _, has := l.actions[id]; has && l.free[id] {
 		return true
 	}
@@ -342,10 +311,9 @@ func (l *List) Answers(id string) bool {
 	return has && (l.free[id] || l.index() >= 0)
 }
 
-// selectBest puts the cursor on the shown row with a first word cell that equals the query, otherwise starts with it, otherwise has a word
-// starting with it. A cell with only a mark, such as the mark before the current choice, does not count as a word cell.
+// selectBest selects the shown row whose first word cell best matches q (exact, prefix, then word prefix).
 func (l *List) selectBest(q string) {
-	// A row's first word cell is read once per rows version, so a key typed into a long list reads none of these cells again
+	// Cache each row's first word cell once per rows version.
 	if l.firstsOf != l.data.ver || len(l.firsts) != len(l.data.rows) {
 		l.firsts, l.firstsRead, l.firstsOf = make([]string, len(l.data.rows)), make([]bool, len(l.data.rows)), l.data.ver
 	}
@@ -387,8 +355,7 @@ func (l *List) selectBest(q string) {
 // Picks reports whether the list is a pick list.
 func (l *List) Picks() bool { return l.pick }
 
-// View paints the list. A list with columns that change with its content takes its current columns first, and the lister fits them to
-// the width: every column whole, the columns that do not fit leaving by rank with their cells shown in the selected row's detail pane.
+// View updates dynamic columns if needed and renders the table.
 func (l *List) View(w, h int) string {
 	if l.layout != nil {
 		if cols := l.layout(); !slices.Equal(cols, l.cols) {
@@ -401,13 +368,12 @@ func (l *List) View(w, h int) string {
 	return l.lister.View(w, h)
 }
 
-// Shows reports whether spec column c showed at the last paint, false once it left the width. Before the first paint, every column counts
-// as shown.
+// Shows reports whether column c is currently visible within the pane width.
 func (l *List) Shows(c int) bool {
 	return c < 0 || c >= len(l.lay.Left) || !l.lay.Left[c]
 }
 
-// Filter opens the filter bar with the text, and narrows the rows to the rows that contain it.
+// Filter opens the filter bar with text and updates shown rows.
 func (l *List) Filter(text string) {
 	l.bar.Open()
 	l.bar.input().Insert(text)
@@ -415,38 +381,38 @@ func (l *List) Filter(text string) {
 	l.refresh()
 }
 
-// Filtered reports whether the filter narrows the rows.
+// Filtered reports whether a non-empty filter query is active.
 func (l *List) Filtered() bool { return l.bar.Query() != "" }
 
-// Query returns the filter's text.
+// Query returns the current filter text.
 func (l *List) Query() string { return l.bar.Query() }
 
-// Found returns the filter's shown rows as row indexes, every row while nothing is searched.
+// Found returns the data row indices matching the current filter.
 func (l *List) Found() []int { return slices.Clone(l.shown) }
 
-// Retitle renames the list, which its hub then uses in its trail, after its content was renamed.
+// Retitle updates the list title shown in its hub breadcrumb trail.
 func (l *List) Retitle(title string) { l.title = title }
 
-// Refresh recomputes the rows now.
+// Refresh recomputes the table rows.
 func (l *List) Refresh() { l.refresh() }
 
-// Index returns the cursor's row as a row index, -1 when there is no row.
+// Index returns the selected data row index, or -1 if empty.
 func (l *List) Index() int { return l.index() }
 
-// Select moves the cursor to row i and reports whether the filter shows that row.
+// Select moves the cursor to data row i and reports whether it is visible.
 func (l *List) Select(i int) bool { return l.selectRow(i) }
 
-// Move moves the cursor by d rows within the filter's shown rows.
+// Move shifts the cursor by d rows within shown rows.
 func (l *List) Move(d int) {
 	l.sel = min(max(l.sel+d, 0), max(len(l.shown)-1, 0))
 	l.reveal = true
 	l.rev++
 }
 
-// DetailShown reports whether the selected row's detail pane is open.
+// DetailShown reports whether the detail pane is open.
 func (l *List) DetailShown() bool { return l.detailShown() }
 
-// Typed returns the input row's typed text so far.
+// Typed returns the current input row text.
 func (l *List) Typed() string {
 	if l.input == nil {
 		return ""
@@ -454,7 +420,7 @@ func (l *List) Typed() string {
 	return l.input.text
 }
 
-// SetTyped replaces the input row's text.
+// SetTyped replaces the input row text.
 func (l *List) SetTyped(text string) {
 	if l.input != nil {
 		l.input.text = text
@@ -462,12 +428,10 @@ func (l *List) SetTyped(text string) {
 	}
 }
 
-// ToggleDetail opens the selected row's detail pane when it is closed, and closes it when it is open.
+// ToggleDetail toggles the selected row's detail pane.
 func (l *List) ToggleDetail() tea.Cmd { return toggleDetail(l.lister, l.index()) }
 
-// Rows returns the list's row count at width w: its opening rows, the filter field and its gap, the head, every row under the head with
-// the headings between them, the detail pane under its rule, and the rows kept for the foot. A list without rows counts its opening rows,
-// its empty text and the rows kept for the foot, and at least a hub's smallest height.
+// Rows returns the total row height of the list at width w, or at least hubLeast when empty.
 func (l *List) Rows(w int) int {
 	l.fresh()
 	keep := l.footing()
@@ -483,20 +447,20 @@ func (l *List) Rows(w int) int {
 	return n + keep
 }
 
-// detailRows is the row limit that a list leaves under its table for the highlighted row's detail when it sizes itself.
+// detailRows is the maximum height reserved for the detail pane during auto-sizing.
 const detailRows = 8
 
-// Capture takes the next pressed key, under the asking text, and passes its chord to done.
+// Capture prompts for a single key chord and passes it to done.
 func (l *List) Capture(asking string, done func(chord string) tea.Cmd) {
 	l.asking = asking
 	l.capture = func(_ *lister, chord string) tea.Cmd { return done(chord) }
 	l.rev++
 }
 
-// Confirm asks a question along the list's bottom, and its act runs yes.
+// Confirm displays an inline confirmation prompt along the bottom and runs yes on confirm.
 func (l *List) Confirm(q Question, yes func() tea.Cmd) { l.confirm(q, yes) }
 
-// Rest marks the selected row instead of lighting it while on, for a list that does not have the keys now.
+// Rest dims the selection highlight into a passive marker when the list is unfocused.
 func (l *List) Rest(on bool) {
 	if l.rest != on {
 		l.rest = on
@@ -504,7 +468,7 @@ func (l *List) Rest(on bool) {
 	}
 }
 
-// idle reports whether the list ignores typing now: it has no question, key capture, typed cell or row, or filter text.
+// idle reports whether the list has no active prompt, key capture, edit, or filter text.
 func (l *List) idle() bool {
 	return l.ask == nil && l.capture == nil && l.edit == nil && !l.typing() && l.Query() == ""
 }

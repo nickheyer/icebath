@@ -11,9 +11,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// The last stored message decides the status of a session as upstream's classify_session_status does: an error finish wins over every
-// role, an interrupted finish or a turn left to the user, a tool or an assistant's calls reads interrupted, and the finish reason is
-// read trimmed and in any case
+// TestTurnStatus verifies turn status derivation from the last message's role, tool-call flag, and finish reason.
 func TestTurnStatus(t *testing.T) {
 	user, assistant, tool := sessionsv1.Role_ROLE_USER, sessionsv1.Role_ROLE_ASSISTANT, sessionsv1.Role_ROLE_TOOL
 	for _, c := range []struct {
@@ -36,14 +34,12 @@ func TestTurnStatus(t *testing.T) {
 		{tool, false, "content_filter", StatusError},
 	} {
 		if got := TurnStatus(c.role, c.calls, c.finish); got != c.want {
-			t.Errorf("a last %v message with calls %v and finish %q reads %s, and it reads %s", c.role, c.calls, c.finish, got, c.want)
+			t.Errorf("TurnStatus(%v, %v, %q) = %s, want %s", c.role, c.calls, c.finish, got, c.want)
 		}
 	}
 }
 
-// The recent browse bounds of upstream's RecentBrowseQuery: a limit of at least 1, candidates by default 8 for each conversation and at
-// least 128 within the limit and 2048, lineage rows by default 8 for each candidate within the candidates and 8192. Zero takes the
-// default, a negative limit or time stands for upstream's explicit 0 and -1, and bounding twice changes nothing
+// TestRecentBounds verifies defaults, minimums, ceilings, and idempotence for RecentAsk.Bounded.
 func TestRecentBounds(t *testing.T) {
 	for _, c := range []struct {
 		ask, want RecentAsk
@@ -59,17 +55,16 @@ func TestRecentBounds(t *testing.T) {
 	} {
 		got := c.ask.Bounded()
 		if got.Limit != c.want.Limit || got.Timeout != c.want.Timeout || got.Candidates != c.want.Candidates || got.Lineage != c.want.Lineage {
-			t.Errorf("%+v bounds to %+v, and it bounds to %+v", c.ask, got, c.want)
+			t.Errorf("%+v.Bounded() = %+v, want %+v", c.ask, got, c.want)
 		}
 		again := got.Bounded()
 		if again.Limit != got.Limit || again.Timeout != got.Timeout || again.Candidates != got.Candidates || again.Lineage != got.Lineage {
-			t.Errorf("bounding %+v again gives %+v", got, again)
+			t.Errorf("second Bounded() on %+v = %+v", got, again)
 		}
 	}
 }
 
-// The workspace key of a conversation is its git repo root, else its working directory, each trimmed, and empty without either
-// (upstream workspace_key)
+// TestPickerRootWorkspace verifies workspace key extraction from trimmed git root or working directory.
 func TestPickerRootWorkspace(t *testing.T) {
 	for _, c := range []struct {
 		root PickerRoot
@@ -83,27 +78,27 @@ func TestPickerRootWorkspace(t *testing.T) {
 		{PickerRoot{}, ""},
 	} {
 		if got := c.root.Workspace(); got != c.want {
-			t.Errorf("%+v has the workspace key %q, and it has %q", c.root, got, c.want)
+			t.Errorf("%+v.Workspace() = %q, want %q", c.root, got, c.want)
 		}
 	}
 }
 
-// A recent browse past its time is a transient failure a caller can retry, with no disk cause, and it answers deadline exceeded
+// TestRecentTimeout verifies RecentTimeout fault classification, Connect error code, and message formatting.
 func TestRecentTimeout(t *testing.T) {
 	err := error(&RecentTimeout{Timeout: 3 * time.Second})
 	if !errors.Is(err, fault.ErrTransient) || !errors.Is(err, fault.ErrPersistence) || errors.Is(err, fault.ErrContention) {
-		t.Errorf("%v matches the wrong kinds", err)
+		t.Errorf("unexpected error classification for %v", err)
 	}
 	if cause := fault.CauseOf(err); cause != fault.CauseUnknown {
-		t.Errorf("the timeout has the cause %s", cause)
+		t.Errorf("CauseOf = %s, want %s", cause, fault.CauseUnknown)
 	}
 	if code := connect.CodeOf(err); code != connect.CodeDeadlineExceeded {
-		t.Errorf("the timeout answers %v", code)
+		t.Errorf("CodeOf = %v, want %v", code, connect.CodeDeadlineExceeded)
 	}
-	if want := "Listing the recent sessions took longer than 3s, so it stopped. Try again, or narrow the list."; err.Error() != want {
-		t.Errorf("the timeout says %q", err.Error())
+	if want := "Listing recent sessions took longer than 3s and was stopped. Try again or narrow the filter."; err.Error() != want {
+		t.Errorf("Error() = %q, want %q", err.Error(), want)
 	}
-	if want := "Listing the recent sessions took longer than 0s, so it stopped. Try again, or narrow the list."; (&RecentTimeout{Timeout: -time.Second}).Error() != want {
-		t.Errorf("a timeout with no time left says %q", (&RecentTimeout{Timeout: -time.Second}).Error())
+	if want := "Listing recent sessions took longer than 0s and was stopped. Try again or narrow the filter."; (&RecentTimeout{Timeout: -time.Second}).Error() != want {
+		t.Errorf("negative timeout Error() = %q, want %q", (&RecentTimeout{Timeout: -time.Second}).Error(), want)
 	}
 }

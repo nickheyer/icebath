@@ -17,7 +17,7 @@ type checks struct {
 	providers *provider.Registry
 }
 
-// Registers the check of the helper models the side jobs of the profile run on
+// Register adds doctor checks for auxiliary task provider and speed configurations.
 func Register(host *doctor.Doctor, ax *auxiliary.Auxiliary, providers *provider.Registry) {
 	host.Register(checks{auxiliary: ax, providers: providers})
 }
@@ -27,8 +27,7 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 		{Name: "auxiliary.speeds", Title: "Helper speeds", Area: doctor.AreaModels, Order: 41, Run: c.speeds}}
 }
 
-// Side jobs whose Speed asks for a tier the model they are held to does not have on its provider, whose calls then go at the usual tier,
-// and a Speed that names no speed. A job whose model is picked at each call, the session's first, says the tier of its last call in Status
+// speeds reports tasks with unrecognized Speed values or models that do not support the requested speed tier.
 func (c checks) speeds(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	var out []doctor.Finding
 	for _, task := range c.auxiliary.Of(cfg) {
@@ -39,27 +38,25 @@ func (c checks) speeds(ctx context.Context, cfg *config.Config) ([]doctor.Findin
 			continue
 		case err != nil || tier != "" && !provider.StaticTier(tier):
 			out = append(out, doctor.Finding{Status: doctor.Warn, Text: strs.Capital(task.Title) + " speed is " + word + ", which is not " +
-				"a known speed, so its calls run at normal speed", Key: "speed:" + task.Name,
-				Fix: "Set Speed for " + strs.Lower(task.Title) + " to Normal, Slow, Fast or Ultrafast under Helper models in /settings."})
+				"a known speed; calls run at normal speed", Key: "speed:" + task.Name,
+				Fix: "Set Speed for " + strs.Lower(task.Title) + " to Normal, Slow, Fast, or Ultrafast under Helper models in /settings."})
 			continue
 		case tier == "":
 			continue
 		}
 		if model, where, untiered := c.untiered(ctx, cfg, task, word); untiered {
-			out = append(out, doctor.Finding{Status: doctor.Note, Text: task.Title + " asks for the " + provider.TierWord(tier) + " tier, which " +
-				model + " does not have on " + where, Detail: "its calls go at the usual tier", Key: "untiered:" + task.Name,
-				Fix: "Pick a model that has it for " + strs.Lower(task.Title) + " under Helper models in /settings, or set its Speed to Normal."})
+			out = append(out, doctor.Finding{Status: doctor.Note, Text: task.Title + " requests the " + provider.TierWord(tier) + " tier, which " +
+				model + " does not support on " + where, Detail: "calls run at normal speed", Key: "untiered:" + task.Name,
+				Fix: "Pick a model that supports it for " + strs.Lower(task.Title) + " under Helper models in /settings, or set Speed to Normal."})
 		}
 	}
 	if len(out) == 0 {
-		return []doctor.Finding{{Status: doctor.Good, Text: "Every helper model that names a speed has it where it runs"}}, nil
+		return []doctor.Finding{{Status: doctor.Good, Text: "All configured helper model speed tiers are supported"}}, nil
 	}
 	return out, nil
 }
 
-// The model and where the task's calls go when they lack the tier there, as its settings hold them and its calls name them: a provider of
-// the profile with its model, the profile's own model for a job run as a session that names none. false where the model has the tier, or
-// the route is picked at each call, the session's model first
+// untiered checks whether a task's pinned model lacks the requested speed tier, skipping dynamic/automatic routes.
 func (c checks) untiered(ctx context.Context, cfg *config.Config, task auxiliary.Task, word string) (string, string, bool) {
 	model := strings.TrimSpace(cfg.GetString(task.Key(auxiliaryconfig.Model)))
 	name := strings.TrimSpace(cfg.GetString(task.Key(auxiliaryconfig.Provider)))
@@ -79,8 +76,7 @@ func (c checks) untiered(ctx context.Context, cfg *config.Config, task auxiliary
 	return c.providers.Untiered(ctx, cfg, catalog, name, model, word)
 }
 
-// Side jobs whose settings name a provider the profile does not have, which then run on the main model. The setting is cleared on repair,
-// so they do so by choice
+// tasks reports helper jobs configured to use a provider missing from the profile.
 func (c checks) tasks(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	var out []doctor.Finding
 	for _, task := range c.auxiliary.Of(cfg) {
@@ -89,11 +85,11 @@ func (c checks) tasks(_ context.Context, cfg *config.Config) ([]doctor.Finding, 
 			continue
 		}
 		key := task.Key(auxiliaryconfig.Provider)
-		out = append(out, doctor.Finding{Status: doctor.Warn, Text: task.Title + " uses the provider " + held.Missing + ", which the profile does " +
-			"not have", Detail: "it runs on the main model", Key: "missing:" + task.Name,
+		out = append(out, doctor.Finding{Status: doctor.Warn, Text: task.Title + " uses provider " + held.Missing + ", which is not in " +
+			"this profile", Detail: "falls back to the main model", Key: "missing:" + task.Name,
 			Fix: "Pick a provider for " + strs.Lower(task.Title) + " under Helper models in /settings, or add " + held.Missing + " in /providers.",
 			Repair: func(context.Context) (string, error) {
-				return task.Title + " runs on the main model", cfg.Set(key, "")
+				return task.Title + " now uses the main model", cfg.Set(key, "")
 			}})
 	}
 	return out, nil

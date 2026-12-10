@@ -2,76 +2,71 @@ package config
 
 import "time"
 
-// Settings of the extensions a profile installed, and those of each extension under extensions.<name>
+// Settings for installed profile extensions, with per-extension settings under extensions.<name>.
 const (
 	Key = "extensions"
-	// Updates go in without asking when they ask nothing of the user: what an extension may do stays within what was agreed, no value is
-	// missing, nothing is built and the scan flags nothing
+	// Applies updates automatically when permissions are unchanged, required settings are present, no build is needed, and scanning finds no warnings.
 	AutoApply = Key + ".auto_apply"
-	// How often the installed extensions are checked for updates
+	// Interval between update checks for installed extensions.
 	UpdateCheck = Key + ".update_check"
-	// Longest a download or build of an extension may take, and an extension's start
+	// Maximum duration allowed for downloading/building or starting an extension.
 	DownloadLimit = Key + ".download_limit"
 	LoadLimit     = Key + ".load_limit"
-	// Command an extension's program runs under, such as a sandbox
+	// Wrapper command used to launch an extension process (such as a sandbox).
 	Launcher = Key + ".launcher"
-	// Extensions are checked for risky code as they are installed and updated
+	// Scans extensions for risky code during install and update.
 	Scan = Key + ".scan"
-	// What extensions write goes to the log as warnings
+	// Forwards extension stderr/stdout lines to the main log as warnings.
 	Debug = Key + ".debug"
-	// Address of the catalog document of extensions
+	// URL of the extension catalog JSON document.
 	CatalogURL = Key + ".catalog_url"
-	// Extensions a project keeps in its own folder load in the sessions working there, each once the user allows it
+	// Enables loading extensions from project directories after per-project user approval.
 	Projects = Key + ".projects"
-	// How long the code of a project's extension runs once no session works in the project
+	// Idle timeout before stopping a project extension once no session is active in that project.
 	ProjectIdle = Key + ".project_idle"
-	// Agent tools the background runs of each extension may use beside its own, by the extension's name
+	// Extra agent tools allowed in background runs per extension name.
 	ForkTools = Key + ".fork_tools"
 )
 
-// Time one extension may take to start unless the settings say otherwise
+// DefaultLoadLimit is the default startup timeout for an extension.
 const DefaultLoadLimit = 10 * time.Second
 
-// Names of the settings of the area itself, which no extension may take as its name
+// Own lists reserved top-level extension config keys that cannot match an extension name.
 var Own = []string{"auto_apply", "update_check", "download_limit", "load_limit", "launcher", "scan", "debug", "catalog_url", "projects",
 	"project_idle", "fork_tools"}
 
-// Setting every extension has under its own section, extensions.<name>: whether it loads
+// Enabled is the per-extension setting key controlling whether the extension loads.
 const Enabled = "enabled"
 
-// Section under an extension's own settings holding the models its image services draw with, a name no setting of the extension may take
+// Images is the per-extension section storing model assignments for image services; reserved against user settings.
 const Images = "images"
 
-// Section under an extension's own settings holding the models its video services make videos with, a name no setting of the extension
-// may take
+// Videos is the per-extension section storing model assignments for video services; reserved against user settings.
 const Videos = "videos"
 
-// Sections under an extension's own settings holding what its voices speak with and what its recognizers hear with, names no setting of
-// the extension may take
+// Per-extension sections storing voice and speech-recognizer assignments; reserved against user settings.
 const (
 	Voices      = "voices"
 	Recognizers = "recognizers"
 )
 
-// Section under an extension's own settings holding what the user allows it to reach through the requests it is granted, such as the MCP
-// servers it may call: a name no setting of the extension may take, and settings the extension never writes itself
+// Allowed is the per-extension section storing user-approved capability targets (such as allowed MCP servers); extensions cannot write it.
 const Allowed = "allowed"
 
-// Names under an extension's own settings that icebath keeps, which no setting the extension declares may take and the extension never
-// writes
+// Reserved lists per-extension keys managed by icebath that extensions cannot declare or write.
 var Reserved = []string{Enabled, Images, Videos, Voices, Recognizers, Allowed}
 
-// Setting of what the user allows the extension with the name to reach through one kind of request, under its section Allowed
+// Allow returns the config key for a user-approved capability target under extensions.<name>.allowed.
 func Allow(name, word string) string {
 	return Of(name, Allowed) + "." + word
 }
 
-// Section of the extension with the name, its own settings beside whether it loads
+// Section returns the config section prefix for an extension's settings.
 func Section(name string) string {
 	return Key + "." + name
 }
 
-// Setting of the extension with the name
+// Qualified setting key under extensions.<name> returned by Of.
 func Of(name, setting string) string {
 	return Section(name) + "." + setting
 }

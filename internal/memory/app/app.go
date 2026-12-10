@@ -1,5 +1,4 @@
-// Package app draws the memory screens in the terminal app: the agent notes with their pending writes, the outside memory services, and
-// the journey screen that shows what the agent learned and when.
+// Package app renders the terminal UI screens for agent notes, pending writes, external memory services, and the learning journey.
 package app
 
 import (
@@ -16,7 +15,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-// Memory and Journey are the IDs for the memory screens
+// Memory and Journey are the screen IDs for memory management and the learning journey.
 const (
 	Memory  = "memory"
 	Journey = "journey"
@@ -37,7 +36,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 			Group: tui.GroupAbilities,
 			Order: 55,
 			Title: "Memory",
-			Short: "See and change what the agent remembers",
+			Short: "View and edit what the agent remembers",
 			Slash: []string{"memory"},
 			Usage: "[@profile] [notes|user|pending|approve <id>|reject <id>|approval on|off|<service>]",
 			Area:  memoryconfig.Key,
@@ -52,15 +51,15 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 			Group: tui.GroupAbilities,
 			Order: 57,
 			Title: "Journey",
-			Short: "See what the agent learned and when",
+			Short: "View what the agent learned and when",
 			Slash: []string{"journey", "learning", "memory-graph"},
 			Usage: "[@profile] [timeline|list|skills|notes|<words to find>]",
 			Where: map[string]string{journeyContext: "journey timeline and list"},
 			Actions: []keys.Action{
-				{ID: "journey.list", Context: journeyContext, Label: "list", Doc: "Show what the agent learned as a list", Default: []string{"l"}},
-				{ID: "journey.timeline", Context: journeyContext, Label: "timeline", Doc: "Show what the agent learned on its timeline",
+				{ID: "journey.list", Context: journeyContext, Label: "list", Doc: "Show learned items as a list", Default: []string{"l"}},
+				{ID: "journey.timeline", Context: journeyContext, Label: "timeline", Doc: "Show learned items on a timeline",
 					Default: []string{"t"}},
-				{ID: "journey.play", Context: journeyContext, Label: "play", Doc: "Play the timeline from its first day to its last",
+				{ID: "journey.play", Context: journeyContext, Label: "play", Doc: "Play the timeline from start to finish",
 					Default: []string{"p"}},
 			},
 			Open: func(kit *tui.Kit, argument string) tea.Cmd {

@@ -16,26 +16,23 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Where a sandbox keeps the profile folder's files when its backend says nothing else
+// SandboxProfile is the default sandbox path for profile files.
 const SandboxProfile = "/root/.icebath"
 
-// A host file and where a sandbox sees it
+// Mount pairs a host path with its sandbox mount path.
 type Mount struct {
 	Host    string
 	Sandbox string
-	// Both paths as a user is told them, where a setting names the file: its path as the setting writes it, every ${NAME} kept. Empty
-	// for a mount no setting names in words of its own, which is told as it is
+	// Display paths preserving config variable references (${NAME}), or empty to display the resolved paths.
 	ShownHost, ShownSandbox string
 }
 
-// Host and sandbox paths of the mount as a user is told them
+// Display host and sandbox paths for the mount.
 func (m Mount) Told() (string, string) {
 	return cmp.Or(m.ShownHost, m.Host), cmp.Or(m.ShownSandbox, m.Sandbox)
 }
 
-// Credential files the profile hands its remote sandboxes: the files the credential files setting names under the profile folder that
-// exist there, each under SandboxProfile. An absolute path or one leaving the folder is refused. Each is told by its path as the setting
-// writes it
+// CredentialFiles returns sandbox mounts under SandboxProfile for valid relative files configured in credential_files.
 func CredentialFiles(cfg *config.Config) []Mount {
 	dir := cfg.ProfileDir(cfg.Profile())
 	said := Said{}
@@ -62,8 +59,7 @@ func CredentialFiles(cfg *config.Config) []Mount {
 	return mounts
 }
 
-// Regular file at a path relative to the profile folder dir, resolved through links. An absolute path or one leaving the folder is
-// refused with the message, which names the path as told, the path as the setting that names it writes it
+// profileFile resolves a relative file inside dir, logging and rejecting absolute paths or directory traversal.
 func profileFile(dir, rel, told, absolute, traversal string) (string, bool) {
 	if filepath.IsAbs(rel) {
 		log.Warn().Str("path", told).Msg(absolute)
@@ -81,29 +77,27 @@ func profileFile(dir, rel, told, absolute, traversal string) (string, bool) {
 	return host, true
 }
 
-// What the skills a session can use need of a sandbox
+// Skills describes skill directories and credential files required by a session in a sandbox.
 type Skills struct {
-	// The profile's own skill folder, the extra ones and the trusted project's
+	// Profile, external, and trusted project skill directories.
 	Own      string
 	External []string
-	// The extra folders as a user is told them, each in the place of the folder of External it stands for: the entry of the settings that
-	// names it as the settings write it where that holds a reference, otherwise the folder
+	// Display paths for External preserving config references where present.
 	ShownExternal []string
 	Project       []string
-	// Credential files of the profile folder the session's skills read, by path in it
+	// Relative paths of profile credential files read by active skills.
 	Files []string
 }
 
-// Caches of secret values and the sidecar token, relative to the profile folder
+// SecretCaches lists secret-cache paths relative to the profile directory.
 var SecretCaches = []string{"bws_cache.json", "bws_cache.enc.json", "op_cache.json", "photon-sidecar.json", "cache/bws_cache.json", "cache/bws_cache.enc.json",
 	"cache/op_cache.json", "runtime/photon-sidecar.json"}
 
-// Credential stores of the profile folder a sandbox is never handed for a skill, which mounts its own service token, never the master keys,
-// and the file tools never read
+// CredentialStores lists profile credential stores withheld from sandboxes and file tools.
 var CredentialStores = append([]string{"auth.json", "auth.lock", ".anthropic_oauth.json", ".env", ".op.env", "webhook_subscriptions.json", "auth/google_oauth.json",
 	"vault/vault.key", "vault/vault.json.enc", "vault/vault.keyref", "proxy/ca.key", "proxy/management.token", "server.bin"}, SecretCaches...)
 
-// Whether the resolved host path is one of the profile folder's credential stores
+// credentialStore reports whether host matches a protected profile credential store.
 func credentialStore(dir, host string) bool {
 	for _, name := range CredentialStores {
 		if host == fsx.Written(filepath.Join(dir, filepath.FromSlash(name))) {
@@ -113,9 +107,7 @@ func credentialStore(dir, host string) bool {
 	return false
 }
 
-// Files and folders of the profile a sandbox is handed read only, and where it sees each under base, its profile folder. Files: the
-// credential files the session's skills read, then those the settings name. Folders: the skill folders, the profile's own as skills, the
-// extra ones as external_skills/<n> and the trusted project's as project_skills/<n>, then the cache folders of CacheDirs, made when missing
+// Builds read-only file and directory mounts under base for skill files, configured credentials, skill directories, and CacheDirs.
 func Handed(cfg *config.Config, base string, skills Skills) (files, folders []Mount) {
 	base = strings.TrimRight(base, "/")
 	dir := cfg.ProfileDir(cfg.Profile())
@@ -137,8 +129,7 @@ func Handed(cfg *config.Config, base string, skills Skills) (files, folders []Mo
 			continue
 		}
 		if credentialStore(dir, host) {
-			log.Warn().Str("path", rel).Msg("credential_files: refused a credential store the agent is denied from reading. A skill may " +
-				"mount its own service token, not the master key files")
+			log.Warn().Str("path", rel).Msg("credential_files: refused protected credential store; skills may mount service tokens but not master key files")
 			continue
 		}
 		add(&files, Mount{Host: host, Sandbox: base + "/" + filepath.ToSlash(rel)})
@@ -173,7 +164,7 @@ func Handed(cfg *config.Config, base string, skills Skills) (files, folders []Mo
 	for _, cache := range CacheDirs {
 		host := filepath.Join(dir, filepath.FromSlash(cache))
 		if err := os.MkdirAll(host, 0o755); err != nil {
-			log.Debug().Str("path", host).Err(err).Msg("Could not make a cache folder a sandbox is handed")
+			log.Debug().Str("path", host).Err(err).Msg("Failed to create sandbox cache directory")
 			continue
 		}
 		folder(host, base+"/"+cache, host)
@@ -181,20 +172,17 @@ func Handed(cfg *config.Config, base string, skills Skills) (files, folders []Mo
 	return files, folders
 }
 
-// Folders of the profile, relative to its folder, that a sandbox is handed under the backend's Home: the caches tools save files in for
-// the agent to read, such as the full text of a web page
+// CacheDirs lists profile-relative cache directories mounted under the backend's Home.
 var CacheDirs = []string{"cache/documents", "cache/images", "cache/audio", "cache/videos", "cache/screenshots", "cache/web", "cache/delegation",
 	"cache/spillover", "cache/terminal-output", "cache/generated", "cache/computer_use", "images", "attachments", "composer-pastes"}
 
-// Whether the commands of the profile's backend see files of their own rather than those of this computer, so a path they name is
-// no path here
+// Sandboxed reports whether the configured backend uses an isolated filesystem or remote host.
 func (t *Terminal) Sandboxed(cfg *config.Config) bool {
 	backend, err := t.Configured(cfg)
 	return err == nil && (backend.Home != "" || backend.Container || backend.Remote)
 }
 
-// File of this computer a path the commands of the profile's backend named stands for, where it names a file of the profile's caches:
-// as the sandbox sees the cache, or by the path it has here. Empty for a path outside the caches
+// Hosted maps a sandbox or host cache path back to its host file path, or returns empty if outside CacheDirs.
 func (t *Terminal) Hosted(cfg *config.Config, named string) string {
 	dir := cfg.ProfileDir(cfg.Profile())
 	if backend, err := t.Configured(cfg); err == nil && backend.Home != "" {
@@ -217,9 +205,7 @@ func (t *Terminal) Hosted(cfg *config.Config, named string) string {
 	return ""
 }
 
-// Path the commands of the profile's backend see a file of the profile's caches at: where the backend's Home holds the cache folder in
-// a sandbox, its sandboxes that keep copies brought up to date first. The host path itself where host paths hold or the file is in no
-// cache folder
+// Visible maps a host file path inside CacheDirs to its sandbox path (syncing sandbox copies first), or returns host unchanged.
 func (t *Terminal) Visible(cfg *config.Config, host string) string {
 	backend, err := t.Configured(cfg)
 	if err != nil || backend.Home == "" {

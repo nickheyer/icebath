@@ -26,26 +26,26 @@ type Archive struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Path  string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
 	Name  string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	// Bytes of the archive
+	// Archive size in bytes.
 	Size int64                  `protobuf:"varint,3,opt,name=size,proto3" json:"size,omitempty"`
 	Made *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=made,proto3" json:"made,omitempty"`
-	// Why it was taken: hand, schedule or update
+	// Backup trigger reason: "hand", "schedule", or "update".
 	Reason string `protobuf:"bytes,5,opt,name=reason,proto3" json:"reason,omitempty"`
-	// Profiles whose folders it holds, and whether what every profile shares and keys and passwords
+	// Included profile names, plus flags indicating shared state and secrets inclusion.
 	Profiles []string `protobuf:"bytes,6,rep,name=profiles,proto3" json:"profiles,omitempty"`
 	Shared   bool     `protobuf:"varint,7,opt,name=shared,proto3" json:"shared,omitempty"`
 	Secrets  bool     `protobuf:"varint,8,opt,name=secrets,proto3" json:"secrets,omitempty"`
-	// Files it holds, and their bytes
+	// Number of files and total uncompressed bytes in the archive.
 	Files int32 `protobuf:"varint,9,opt,name=files,proto3" json:"files,omitempty"`
 	Bytes int64 `protobuf:"varint,10,opt,name=bytes,proto3" json:"bytes,omitempty"`
-	// Who signed it: own, trusted, other, unsigned or forged
+	// Signature status: "own", "trusted", "other", "unsigned", or "forged".
 	Signer string `protobuf:"bytes,11,opt,name=signer,proto3" json:"signer,omitempty"`
-	// Files it could not take, each with why, and the titles the settings left out
+	// Files that failed to archive (with reasons) and titles excluded by settings.
 	Failed []string `protobuf:"bytes,12,rep,name=failed,proto3" json:"failed,omitempty"`
 	Left   []string `protobuf:"bytes,13,rep,name=left,proto3" json:"left,omitempty"`
-	// Why it does not read, empty when it does
+	// Read error description, or empty if readable.
 	Problem string `protobuf:"bytes,14,opt,name=problem,proto3" json:"problem,omitempty"`
-	// Version of the icebath and the computer that took it, and the key that signed it
+	// Source icebath version, host name, and signing key identifier.
 	Version       string `protobuf:"bytes,15,opt,name=version,proto3" json:"version,omitempty"`
 	Host          string `protobuf:"bytes,16,opt,name=host,proto3" json:"host,omitempty"`
 	Key           string `protobuf:"bytes,17,opt,name=key,proto3" json:"key,omitempty"`
@@ -207,18 +207,18 @@ type Snapshot struct {
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Label string                 `protobuf:"bytes,2,opt,name=label,proto3" json:"label,omitempty"`
 	Made  *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=made,proto3" json:"made,omitempty"`
-	// Why it was taken: snapshot (a user asked), schedule, update or restore
+	// Snapshot trigger reason: "snapshot" (user-requested), "schedule", "update", or "restore".
 	Reason string `protobuf:"bytes,4,opt,name=reason,proto3" json:"reason,omitempty"`
 	Files  int32  `protobuf:"varint,5,opt,name=files,proto3" json:"files,omitempty"`
 	Bytes  int64  `protobuf:"varint,6,opt,name=bytes,proto3" json:"bytes,omitempty"`
-	// Files it could not take, each with why, and files left out for their size
+	// Files that failed to snapshot (with reasons) and files skipped due to size limits.
 	Failed  []string `protobuf:"bytes,7,rep,name=failed,proto3" json:"failed,omitempty"`
 	Skipped []string `protobuf:"bytes,8,rep,name=skipped,proto3" json:"skipped,omitempty"`
-	// Who signed it: own, trusted, other, unsigned or forged
+	// Signature status: "own", "trusted", "other", "unsigned", or "forged".
 	Signer string `protobuf:"bytes,9,opt,name=signer,proto3" json:"signer,omitempty"`
-	// Why it does not read, empty when it does
+	// Read error description, or empty if readable.
 	Problem string `protobuf:"bytes,10,opt,name=problem,proto3" json:"problem,omitempty"`
-	// Profiles whose files it holds, and whether what every profile shares
+	// Included profile names and whether shared state is included.
 	Profiles      []string `protobuf:"bytes,11,rep,name=profiles,proto3" json:"profiles,omitempty"`
 	Shared        bool     `protobuf:"varint,12,opt,name=shared,proto3" json:"shared,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -339,15 +339,15 @@ func (x *Snapshot) GetShared() bool {
 	return false
 }
 
-// What the schedule took last
+// Last scheduled backup result.
 type Last struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	At    *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=at,proto3" json:"at,omitempty"`
-	// snapshot or full
+	// Backup type: "snapshot" or "full".
 	What string `protobuf:"bytes,2,opt,name=what,proto3" json:"what,omitempty"`
-	// Id of the snapshot or path of the archive
+	// Snapshot ID or archive path.
 	Taken string `protobuf:"bytes,3,opt,name=taken,proto3" json:"taken,omitempty"`
-	// Why it took nothing, empty when it did
+	// Failure reason, or empty if successful.
 	Failure       string `protobuf:"bytes,4,opt,name=failure,proto3" json:"failure,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -411,19 +411,19 @@ func (x *Last) GetFailure() string {
 	return ""
 }
 
-// A database a feature keeps that failed its check, and what came of mending it
+// Database corruption check finding and repair outcome.
 type Damage struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile it is of, empty for one every profile shares
+	// Profile name, or empty for a shared database.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Title   string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	Path    string `protobuf:"bytes,3,opt,name=path,proto3" json:"path,omitempty"`
 	Problem string `protobuf:"bytes,4,opt,name=problem,proto3" json:"problem,omitempty"`
-	// Snapshot a good copy was restored from, empty when none was
+	// Snapshot ID used for restoration, or empty if not restored.
 	Restored string `protobuf:"bytes,5,opt,name=restored,proto3" json:"restored,omitempty"`
-	// Why it could not be restored
+	// Restoration failure reason.
 	Failure string `protobuf:"bytes,6,opt,name=failure,proto3" json:"failure,omitempty"`
-	// Newest snapshot holding a good copy of it, which a repair restores. Empty when none does
+	// Newest snapshot ID containing a valid copy for repair, or empty if unavailable.
 	Copy          string `protobuf:"bytes,7,opt,name=copy,proto3" json:"copy,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -508,7 +508,7 @@ func (x *Damage) GetCopy() string {
 	return ""
 }
 
-// What a long task tells as it goes, and how it ended
+// Streaming progress or completion event for a long-running backup operation.
 type Event struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to Kind:
@@ -590,17 +590,17 @@ type isEvent_Kind interface {
 }
 
 type Event_Line struct {
-	// A line of what happened
+	// Log output line.
 	Line string `protobuf:"bytes,1,opt,name=line,proto3,oneof"`
 }
 
 type Event_Progress struct {
-	// How far it got of the files
+	// File completion progress.
 	Progress *Progress `protobuf:"bytes,2,opt,name=progress,proto3,oneof"`
 }
 
 type Event_Done struct {
-	// How it ended
+	// Final operation result.
 	Done *Done `protobuf:"bytes,3,opt,name=done,proto3,oneof"`
 }
 
@@ -664,27 +664,27 @@ func (x *Progress) GetTotal() int32 {
 
 type Done struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The archive written or checked
+	// Created or verified archive.
 	Archive *Archive `protobuf:"bytes,1,opt,name=archive,proto3" json:"archive,omitempty"`
-	// Who signed what was checked or restored: own, trusted, other, unsigned or forged
+	// Signature status of the verified or restored backup: "own", "trusted", "other", "unsigned", or "forged".
 	Signer string `protobuf:"bytes,2,opt,name=signer,proto3" json:"signer,omitempty"`
-	// What a verification found wrong, or what a restore could not write, each a sentence
+	// Verification errors or restore write failures, one sentence per item.
 	Problems []string `protobuf:"bytes,3,rep,name=problems,proto3" json:"problems,omitempty"`
-	// Files a restore wrote, and those it left as this computer keeps them, each with why
+	// Count of restored files and list of existing local files preserved (with reasons).
 	Written int32    `protobuf:"varint,4,opt,name=written,proto3" json:"written,omitempty"`
 	Kept    []string `protobuf:"bytes,5,rep,name=kept,proto3" json:"kept,omitempty"`
-	// Snapshot of what a restore wrote over, which restores it as it was
+	// Pre-restore safety snapshot ID created for rollback.
 	Undo string `protobuf:"bytes,6,opt,name=undo,proto3" json:"undo,omitempty"`
-	// Stores that hold fewer records after a restore, each a sentence
+	// Descriptions of stores containing fewer records after restoration.
 	Fewer []string `protobuf:"bytes,7,rep,name=fewer,proto3" json:"fewer,omitempty"`
-	// Terminals working on the profiles of a restore, which stopped it with nothing done until asked again with others
+	// Active terminal sessions on target profiles that blocked restoration until retried with others=true.
 	Windows int32 `protobuf:"varint,8,opt,name=windows,proto3" json:"windows,omitempty"`
-	// A restore stopped for who signed the backup, nothing done until asked again with trust: the key that signed it, empty for none
+	// Indicates restoration stopped due to an untrusted or missing signature until retried with trust=true; key is empty if unsigned.
 	Untrusted bool   `protobuf:"varint,9,opt,name=untrusted,proto3" json:"untrusted,omitempty"`
 	Key       string `protobuf:"bytes,10,opt,name=key,proto3" json:"key,omitempty"`
-	// Databases a check found damaged, and what came of mending them
+	// Corrupted databases detected and their repair results.
 	Damage []*Damage `protobuf:"bytes,11,rep,name=damage,proto3" json:"damage,omitempty"`
-	// Archives a backup removed past those kept
+	// Archive paths deleted by post-backup retention pruning.
 	Pruned        []string `protobuf:"bytes,12,rep,name=pruned,proto3" json:"pruned,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -843,13 +843,13 @@ func (*ArchivesRequest) Descriptor() ([]byte, []int) {
 type ArchivesResponse struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Archives []*Archive             `protobuf:"bytes,1,rep,name=archives,proto3" json:"archives,omitempty"`
-	// Folder of archives
+	// Archive storage directory path.
 	Folder string `protobuf:"bytes,2,opt,name=folder,proto3" json:"folder,omitempty"`
-	// What the schedule takes: off, snapshot or full. When next, unset while it is off. And what it took last, unset when nothing yet
+	// Schedule mode ("off", "snapshot", or "full"), next scheduled run (unset when off), and last run result.
 	Schedule string                 `protobuf:"bytes,3,opt,name=schedule,proto3" json:"schedule,omitempty"`
 	Next     *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=next,proto3" json:"next,omitempty"`
 	Last     *Last                  `protobuf:"bytes,5,opt,name=last,proto3" json:"last,omitempty"`
-	// Public key this installation signs its backups with, empty before the first
+	// Public key used to sign backups, or empty before first creation.
 	Key           string `protobuf:"bytes,6,opt,name=key,proto3" json:"key,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -929,13 +929,13 @@ func (x *ArchivesResponse) GetKey() string {
 
 type CreateRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profiles whose folders the archive holds, every profile when none
+	// Profile names to include; defaults to all profiles if empty.
 	Profiles []string `protobuf:"bytes,1,rep,name=profiles,proto3" json:"profiles,omitempty"`
-	// What every profile shares is left out
+	// Excludes shared state when true.
 	Alone bool `protobuf:"varint,2,opt,name=alone,proto3" json:"alone,omitempty"`
-	// Keys and passwords are left out whatever the settings say
+	// Excludes keys and passwords regardless of settings.
 	Bare bool `protobuf:"varint,3,opt,name=bare,proto3" json:"bare,omitempty"`
-	// File or folder the archive is written to, the folder of archives when empty
+	// Target archive file or directory path; defaults to the archive directory if empty.
 	Output        string `protobuf:"bytes,4,opt,name=output,proto3" json:"output,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1001,7 +1001,7 @@ func (x *CreateRequest) GetOutput() string {
 
 type VerifyRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Path of an archive, or id of a snapshot
+	// Archive file path or snapshot ID.
 	Path          string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
 	Snapshot      string `protobuf:"bytes,2,opt,name=snapshot,proto3" json:"snapshot,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1054,20 +1054,20 @@ func (x *VerifyRequest) GetSnapshot() string {
 
 type RestoreRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Path of an archive, or id of a snapshot
+	// Archive file path or snapshot ID.
 	Path     string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
 	Snapshot string `protobuf:"bytes,2,opt,name=snapshot,proto3" json:"snapshot,omitempty"`
-	// Profiles of the backup written back, every one it holds when none
+	// Profile names to restore; defaults to all profiles in the backup if empty.
 	Profiles []string `protobuf:"bytes,3,rep,name=profiles,proto3" json:"profiles,omitempty"`
-	// What every profile shares is left as it is
+	// Skips restoring shared state when true.
 	Alone bool `protobuf:"varint,4,opt,name=alone,proto3" json:"alone,omitempty"`
-	// The one profile asked for is written back under this name
+	// Target profile name when restoring a single profile under a new name.
 	As string `protobuf:"bytes,5,opt,name=as,proto3" json:"as,omitempty"`
-	// The user confirmed restoring a backup another installation signed, or none signed
+	// Confirms restoring an unsigned backup or one signed by another installation.
 	Trust bool `protobuf:"varint,6,opt,name=trust,proto3" json:"trust,omitempty"`
-	// The terminals working on the profiles may go on while their files are written over
+	// Allows overwriting profile files while terminal sessions are active on those profiles.
 	Others bool `protobuf:"varint,7,opt,name=others,proto3" json:"others,omitempty"`
-	// Only what every profile shares is written back, no profile's folder
+	// Restores only shared state and skips individual profile directories.
 	Common        bool `protobuf:"varint,8,opt,name=common,proto3" json:"common,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1241,7 +1241,7 @@ func (*RemoveResponse) Descriptor() ([]byte, []int) {
 
 type PruneRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Archives kept of each reason, those the settings keep when zero
+	// Archives to retain per trigger reason; uses configured retention count when zero.
 	Keep          int32 `protobuf:"varint,1,opt,name=keep,proto3" json:"keep,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1367,7 +1367,7 @@ func (*SnapshotsRequest) Descriptor() ([]byte, []int) {
 type SnapshotsResponse struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	Snapshots []*Snapshot            `protobuf:"bytes,1,rep,name=snapshots,proto3" json:"snapshots,omitempty"`
-	// How many the settings keep
+	// Configured snapshot retention count.
 	Kept          int32 `protobuf:"varint,2,opt,name=kept,proto3" json:"kept,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1463,7 +1463,7 @@ func (x *SnapshotRequest) GetLabel() string {
 
 type SnapshotResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The snapshot taken, unset when there was nothing to take
+	// Created snapshot, or unset if nothing needed snapshotting.
 	Snapshot      *Snapshot `protobuf:"bytes,1,opt,name=snapshot,proto3" json:"snapshot,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1588,7 +1588,7 @@ func (*RemoveSnapshotResponse) Descriptor() ([]byte, []int) {
 
 type PruneSnapshotsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Snapshots kept, those the settings keep when zero
+	// Snapshots to retain; uses configured retention count when zero.
 	Keep          int32 `protobuf:"varint,1,opt,name=keep,proto3" json:"keep,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1740,7 +1740,7 @@ type ContentsResponse struct {
 	Parts []*Part                `protobuf:"bytes,1,rep,name=parts,proto3" json:"parts,omitempty"`
 	Files int32                  `protobuf:"varint,2,opt,name=files,proto3" json:"files,omitempty"`
 	Bytes int64                  `protobuf:"varint,3,opt,name=bytes,proto3" json:"bytes,omitempty"`
-	// Titles the settings leave out
+	// Component titles excluded by settings.
 	Left          []string `protobuf:"bytes,4,rep,name=left,proto3" json:"left,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1804,12 +1804,12 @@ func (x *ContentsResponse) GetLeft() []string {
 	return nil
 }
 
-// What a full backup holds of one thing the features keep
+// Individual backup component included in a full backup.
 type Part struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What the features call it, or the part of the installation it is in
+	// Component title or installation section name.
 	Title string `protobuf:"bytes,1,opt,name=title,proto3" json:"title,omitempty"`
-	// data, state or secret
+	// Component classification: "data", "state", or "secret".
 	Kind          string `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
 	Files         int32  `protobuf:"varint,3,opt,name=files,proto3" json:"files,omitempty"`
 	Bytes         int64  `protobuf:"varint,4,opt,name=bytes,proto3" json:"bytes,omitempty"`
@@ -1877,7 +1877,7 @@ func (x *Part) GetBytes() int64 {
 
 type CheckRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Restore each damaged database from the newest snapshot holding a good copy
+	// Restores corrupted databases from the newest valid snapshot when true.
 	Mend          bool `protobuf:"varint,1,opt,name=mend,proto3" json:"mend,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

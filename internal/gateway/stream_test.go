@@ -15,7 +15,7 @@ import (
 	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 )
 
-// A connection whose messages can be changed and taken back, which keeps what was done through it
+// board is a test connection supporting message edits and deletions while recording operations.
 type board struct {
 	wire
 	next   int
@@ -43,7 +43,7 @@ func (b *board) Delete(_ context.Context, _ Chat, id string) error {
 	return nil
 }
 
-// A connection of an app with drafts, which it gives or not
+// drafts is a test connection that supports or rejects Draft updates.
 type drafts struct {
 	board
 	none bool
@@ -52,13 +52,13 @@ type drafts struct {
 func (d *drafts) Draft(_ context.Context, _ Chat, text string) error {
 	if d.none {
 		d.did = append(d.did, "no draft")
-		return errors.New("this account has no drafts")
+		return errors.New("drafts not supported for this account")
 	}
 	d.did = append(d.did, "draft "+text)
 	return nil
 }
 
-// A chat followed by hand over the connection, with a clock the test moves
+// streamed creates a test gateway with a mocked clock and an active conversation route.
 func streamed(t *testing.T, conn Connection) (*Gateway, *follow, *time.Time) {
 	t.Helper()
 	g, link, _, _, _ := routed(t)
@@ -100,7 +100,7 @@ func TestRepliesGrowInTheChat(t *testing.T) {
 	if f.route.Sent != last || f.stream != nil {
 		t.Fatalf("sent %d, stream %v", f.route.Sent, f.stream)
 	}
-	// A reply written again replaces what showed, one that ends unkept loses its mark, and one that held nothing goes
+	// Restarts replace streamed content; unpersisted completions remove the cursor; whitespace-only replies are cleared.
 	conn.did = nil
 	said(Event{Delta: "A first try"})
 	*now = now.Add(2 * time.Second)
@@ -113,9 +113,9 @@ func TestRepliesGrowInTheChat(t *testing.T) {
 	said(Event{Delta: "      \n     "})
 	said(Event{Idle: true})
 	if len(conn.did) != 0 {
-		t.Fatalf("a reply of no text showed: %q", conn.did)
+		t.Fatalf("whitespace-only reply posted: %q", conn.did)
 	}
-	// A long reply is posted again at its end where the profile wants that, in the place of the message that showed it
+	// Replies exceeding FreshFinal are deleted and reposted cleanly on completion.
 	if err := cfg.Set(gatewayconfig.FreshFinal, "30s"); err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +126,7 @@ func TestRepliesGrowInTheChat(t *testing.T) {
 	if want := []string{"post p3 Thinking hard ▉", "delete p3", "post p4 Done at last."}; !slices.Equal(conn.did, want) {
 		t.Fatalf("did %q", conn.did)
 	}
-	// An app that takes no more changes gets the reply whole, and a profile that shows none live or leaves the app out gets no updates
+	// Rejected edits fall back to reposting; disabling streaming suppresses live updates.
 	if err := cfg.Set(gatewayconfig.FreshFinal, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -170,14 +170,14 @@ func TestALongReplyGrowsOnInTheNextMessage(t *testing.T) {
 		*now = now.Add(2 * time.Second)
 	}
 	g.heard(g.ctx, f, Event{Message: f.route.Sent + 1, Text: whole})
-	// Each message ends up holding its part of the reply, none was taken back and none posted twice
+	// Verify each message holds its exact final part without deletions or duplicates.
 	held := map[string]string{}
 	var order []string
 	for _, did := range conn.did {
 		verb, rest, _ := strings.Cut(did, " ")
 		id, text, _ := strings.Cut(rest, " ")
 		if verb == "delete" {
-			t.Fatalf("a message was taken back: %q", conn.did)
+			t.Fatalf("unexpected delete: %q", conn.did)
 		}
 		if _, known := held[id]; !known {
 			order = append(order, id)
@@ -190,7 +190,7 @@ func TestALongReplyGrowsOnInTheNextMessage(t *testing.T) {
 	}
 	want := f.link.split(whole)
 	if len(want) < 3 || !slices.Equal(shown, want) {
-		t.Fatalf("the chat shows %q, want %q", shown, want)
+		t.Fatalf("shown = %q, want %q", shown, want)
 	}
 }
 
@@ -218,7 +218,7 @@ func TestRepliesShowAsDraftsWhereAnAppHasThem(t *testing.T) {
 	if want := []string{"draft Writing ▉", "post p1 Writing is done."}; !slices.Equal(conn.did, want) {
 		t.Fatalf("did %q", conn.did)
 	}
-	// In a chat of several people the reply grows in a message, as drafts are one user's
+	// Group chats stream by editing messages since drafts are single-user only.
 	conn.did = nil
 	f.route.Chat.Kind = Group
 	g.heard(g.ctx, f, Event{Delta: "Hello all"})
@@ -236,7 +236,7 @@ func TestAnAccountWithoutDraftsGrowsItsRepliesInMessages(t *testing.T) {
 	g.heard(g.ctx, f, Event{Delta: "Writing"})
 	g.heard(g.ctx, f, Event{Message: f.route.Sent + 1, Text: "Writing is done."})
 	g.heard(g.ctx, f, Event{Delta: "Again"})
-	// The draft is tried once for the connection, and every reply from then on grows in a message
+	// Drafts are attempted once per connection before switching to message edits.
 	want := []string{"no draft", "post p1 Writing ▉", "edit p1 Writing is done.", "post p2 Again ▉"}
 	if !slices.Equal(conn.did, want) {
 		t.Fatalf("did %q", conn.did)
@@ -250,7 +250,7 @@ func TestRepliesThatMayBeLeftOutAreHeldBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	said := func(event Event) { g.heard(g.ctx, f, event) }
-	// Nothing shows while the reply may yet be the word for staying silent, and nothing is posted once it is
+	// Suppress updates while text may still match a silence token.
 	f.route.Quiet = true
 	said(Event{Delta: "[SIL"})
 	*now = now.Add(2 * time.Second)
@@ -260,7 +260,7 @@ func TestRepliesThatMayBeLeftOutAreHeldBack(t *testing.T) {
 	if len(conn.did) != 0 || f.route.Sent != last {
 		t.Fatalf("did %q, sent %d", conn.did, f.route.Sent)
 	}
-	// A last line that may yet become the word waits too, and the word closing a reply never shows
+	// Withhold potential trailing silence-token lines and strip them on completion.
 	said(Event{Delta: "All done."})
 	*now = now.Add(2 * time.Second)
 	said(Event{Delta: "\n\n[SILE"})
@@ -270,8 +270,7 @@ func TestRepliesThatMayBeLeftOutAreHeldBack(t *testing.T) {
 	if want := []string{"post p1 All done. ▉", "edit p1 All done."}; !slices.Equal(conn.did, want) {
 		t.Fatalf("did %q", conn.did)
 	}
-	// A reply the chat watched grow that is then written again as the word goes where the chat may be left without one, and tells the
-	// person who waited for a reply that none came
+	// If a restarted reply becomes silent, delete streamed messages when permitted or show unexpectedSilence otherwise.
 	conn.did = nil
 	said(Event{Delta: "Let me think"})
 	*now = now.Add(2 * time.Second)
@@ -290,7 +289,7 @@ func TestRepliesThatMayBeLeftOutAreHeldBack(t *testing.T) {
 	}
 }
 
-// A connection of an app that shows the Markdown of a reply with a table itself
+// layout is a test connection supporting Richer and RichDrafter markdown table rendering.
 type layout struct {
 	drafts
 	fails bool
@@ -329,7 +328,7 @@ func TestAppsThatShowMarkdownThemselves(t *testing.T) {
 		t.Fatal(err)
 	}
 	said := func(event Event) { g.heard(g.ctx, f, event) }
-	// A reply nobody watched grow is posted by the app whole when it is the app's to show, and the usual way otherwise
+	// Non-streamed replies use Richer when accepted, otherwise standard Send.
 	if err := cfg.Set(gatewayconfig.Streaming, false); err != nil {
 		t.Fatal(err)
 	}
@@ -339,7 +338,7 @@ func TestAppsThatShowMarkdownThemselves(t *testing.T) {
 	if want := []string{"rich post r1 | a | b |", "post p2 plain words"}; !slices.Equal(conn.did, want) {
 		t.Fatalf("did %q", conn.did)
 	}
-	// The draft of a reply is laid out by the app too, and by the usual draft while the reply holds nothing for it
+	// Streamed drafts use RichDrafter once rich markdown appears.
 	conn.did = nil
 	if err := cfg.Set(gatewayconfig.Streaming, true); err != nil {
 		t.Fatal(err)
@@ -351,7 +350,7 @@ func TestAppsThatShowMarkdownThemselves(t *testing.T) {
 	if want := []string{"draft A table ▉", "rich draft A table:\n| a |", "rich post r3 A table:\n| a |"}; !slices.Equal(conn.did, want) {
 		t.Fatalf("did %q", conn.did)
 	}
-	// A reply that grew in messages takes its last form in the first of them, the others going
+	// Message-edit streams replace their first message using Richer on completion.
 	conn.did = nil
 	if err := cfg.Set(gatewayconfig.StreamingTransport, gatewayconfig.TransportEdit); err != nil {
 		t.Fatal(err)
@@ -362,7 +361,7 @@ func TestAppsThatShowMarkdownThemselves(t *testing.T) {
 	if want := []string{"post p4 Rows ▉", "rich p4 Rows\n| a |"}; !slices.Equal(conn.did, want) || f.route.Sent != last+3 {
 		t.Fatalf("did %q, sent %d", conn.did, f.route.Sent)
 	}
-	// An app that fails to show it leaves the reply to go the usual way
+	// Errors in Richer fall back to standard message edits.
 	conn.did, conn.fails = nil, true
 	said(Event{Delta: "More"})
 	*now = now.Add(2 * time.Second)
@@ -372,10 +371,10 @@ func TestAppsThatShowMarkdownThemselves(t *testing.T) {
 	}
 }
 
-// Characters of base64, which a long credential value is made of
+// Base64 alphabet for generating synthetic long credential values.
 const base64Chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 
-// A credential value of so many base64 characters, the same for the same seed
+// scrambled generates a deterministic base64 string of length from seed.
 func scrambled(length int, seed uint64) string {
 	rnd := rand.New(rand.NewPCG(seed, seed))
 	out := make([]byte, length)
@@ -385,7 +384,7 @@ func scrambled(length int, seed uint64) string {
 	return string(out)
 }
 
-// The text in the pieces of one to four characters an agent writes a reply in, the same for the same seed
+// dribbled splits text into deterministic 1-4 rune chunks from seed.
 func dribbled(text string, seed uint64) []string {
 	rnd := rand.New(rand.NewPCG(seed, seed))
 	runes := []rune(text)
@@ -398,7 +397,7 @@ func dribbled(text string, seed uint64) []string {
 	return out
 }
 
-// What the chat was shown by each post and each change of a message the board did
+// framesOf extracts posted and edited message texts from recorded board operations.
 func framesOf(did []string) []string {
 	var out []string
 	for _, done := range did {
@@ -412,7 +411,7 @@ func framesOf(did []string) []string {
 	return out
 }
 
-// The runs of eight characters of the secret that any of the texts holds
+// rawRuns returns any 8-byte substrings of secret present in texts.
 func rawRuns(texts []string, secret string) []string {
 	var out []string
 	for i := 0; i+8 <= len(secret); i++ {
@@ -433,7 +432,7 @@ func TestASecretAReplyHoldsNeverShowsBeforeItIsMasked(t *testing.T) {
 	if err := cfg.Set(gatewayconfig.BufferThreshold, 1); err != nil {
 		t.Fatal(err)
 	}
-	// Temporary credentials as a tool prints them, the labelled value far longer than any stretch a scrub looks back over
+	// Simulate long JSON credential output exceeding the incremental scrub lookback window.
 	credentials := func(label, value string) string {
 		return "Temporary credentials:\n```json\n{\n  \"Credentials\": {\n    \"" + label + "\": \"" + value +
 			"\",\n    \"Expiration\": \"2026-11-12T12:00:00Z\"\n  }\n}\n```\nDone."
@@ -443,35 +442,34 @@ func TestASecretAReplyHoldsNeverShowsBeforeItIsMasked(t *testing.T) {
 			value := scrambled(length, uint64(length))
 			text := credentials(label, value)
 			if raw := rawRuns([]string{terminal.RedactChat(cfg, text)}, value); len(raw) > 0 {
-				t.Fatalf("%s of %d: the reply sent whole shows %q of the value", label, length, raw)
+				t.Fatalf("%s (%d): RedactChat leaked %q", label, length, raw)
 			}
 			conn.did = nil
 			kept := ""
 			for _, piece := range dribbled(text, uint64(length)) {
 				g.heard(g.ctx, f, Event{Delta: piece})
 				*now = now.Add(2 * time.Second)
-				// The masked start of the reply only grows, and the reply goes on from it
+				// Verify the scrubbed prefix grows monotonically.
 				s := f.stream
 				if s == nil {
-					t.Fatalf("%s of %d: the reply stopped showing as it grew", label, length)
+					t.Fatalf("%s (%d): stream cleared mid-reply", label, length)
 				}
 				if !strings.HasPrefix(s.scrubbed, kept) || !strings.HasPrefix(s.text.String(), s.scrubbed) {
-					t.Fatalf("%s of %d: the masked start %q does not go on from %q", label, length, s.scrubbed, kept)
+					t.Fatalf("%s (%d): scrubbed prefix %q did not extend %q", label, length, s.scrubbed, kept)
 				}
 				kept = s.scrubbed
 			}
 			g.heard(g.ctx, f, Event{Message: f.route.Sent + 1, Text: text})
 			frames := framesOf(conn.did)
 			if len(frames) < 2 {
-				t.Fatalf("%s of %d: the reply did not grow in the chat: %q", label, length, conn.did)
+				t.Fatalf("%s (%d): expected incremental frames, got %q", label, length, conn.did)
 			}
 			if raw := rawRuns(append(frames, kept), value); len(raw) > 0 {
-				t.Fatalf("%s of %d: the chat was shown %q of the value", label, length, raw)
+				t.Fatalf("%s (%d): chat leaked secret fragments %q", label, length, raw)
 			}
 		}
 	}
-	// A reply that ends without being kept takes its last form whole, with every secret in it masked and without the mark of a reply
-	// still being written
+	// Unpersisted replies finalize with full redaction and remove the streaming cursor.
 	conn.did = nil
 	key := "sk-" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8s9T0"
 	for _, piece := range dribbled("Here is the key: "+key+" and keep it safe.", 5) {
@@ -481,10 +479,10 @@ func TestASecretAReplyHoldsNeverShowsBeforeItIsMasked(t *testing.T) {
 	g.heard(g.ctx, f, Event{Idle: true})
 	frames := framesOf(conn.did)
 	if len(frames) == 0 || strings.HasSuffix(frames[len(frames)-1], "▉") || !strings.HasSuffix(frames[len(frames)-1], "keep it safe.") {
-		t.Fatalf("the reply that ended unkept shows %q", frames)
+		t.Fatalf("unpersisted final frames = %q", frames)
 	}
 	if raw := rawRuns(frames, key[len("sk-"):]); len(raw) > 0 {
-		t.Fatalf("the chat was shown %q of the key", raw)
+		t.Fatalf("chat leaked key fragments %q", raw)
 	}
 }
 
@@ -497,7 +495,7 @@ func TestStreamedRepliesMaskPhoneNumbersUnlessTheProfileShowsThem(t *testing.T) 
 	if err := cfg.Set(gatewayconfig.BufferThreshold, 1); err != nil {
 		t.Fatal(err)
 	}
-	// What the chat is shown of a reply as it grows and once it was kept
+	// watched streams text in chunks and returns all rendered post/edit frames.
 	watched := func(text string, seed uint64) []string {
 		conn.did = nil
 		for _, piece := range dribbled(text, seed) {
@@ -509,7 +507,7 @@ func TestStreamedRepliesMaskPhoneNumbersUnlessTheProfileShowsThem(t *testing.T) 
 	}
 	phone := "+12345678912"
 	masked := phone[:4] + "****" + phone[len(phone)-4:]
-	// A phone number is masked where the profile leaves the setting alone, and where it says to mask them
+	// Phone numbers are masked by default and when RedactPhones is true.
 	for _, shown := range []any{nil, true} {
 		if shown != nil {
 			if err := cfg.Set(toolsconfig.RedactPhones, shown); err != nil {
@@ -518,15 +516,15 @@ func TestStreamedRepliesMaskPhoneNumbersUnlessTheProfileShowsThem(t *testing.T) 
 		}
 		frames := watched("Call "+phone+" now.", 1)
 		if len(frames) == 0 || !strings.Contains(frames[len(frames)-1], masked) {
-			t.Fatalf("%v: the chat was shown %q", shown, frames)
+			t.Fatalf("%v: frames = %q", shown, frames)
 		}
 		for _, frame := range frames {
 			if strings.Contains(frame, phone) {
-				t.Fatalf("%v: the chat was shown the phone number in %q", shown, frame)
+				t.Fatalf("%v: leaked unmasked phone in %q", shown, frame)
 			}
 		}
 	}
-	// A profile that shows phone numbers in replies still has every other secret masked, whether it masks secrets in tool output or not
+	// With RedactPhones=false, other secrets remain masked regardless of RedactSecrets.
 	secrets := []struct{ name, secret, body string }{
 		{"key", "sk-" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8s9T0", "a1B2c3D4e5F6g7H8i9J0"},
 		{"access token", "ghp_" + "Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx", "Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx"},
@@ -549,19 +547,18 @@ func TestStreamedRepliesMaskPhoneNumbersUnlessTheProfileShowsThem(t *testing.T) 
 		for i, c := range secrets {
 			frames := watched("Call "+phone+" now. "+c.secret+" done.", uint64(i+2))
 			if len(frames) == 0 || !strings.Contains(frames[len(frames)-1], phone) {
-				t.Fatalf("%s, secrets hidden %v: the chat was shown %q", c.name, hides, frames)
+				t.Fatalf("%s (RedactSecrets=%v): frames = %q", c.name, hides, frames)
 			}
 			for _, frame := range frames {
 				if strings.Contains(frame, c.body) {
-					t.Fatalf("%s, secrets hidden %v: the chat was shown the secret in %q", c.name, hides, frame)
+					t.Fatalf("%s (RedactSecrets=%v): leaked secret in %q", c.name, hides, frame)
 				}
 			}
 		}
 	}
 }
 
-// A connection whose messages can be changed and taken back, with a line that says what the bot does and threads it names, which keeps
-// what was done through it
+// namer is a test connection supporting status updates, thread creation, renaming, and topics.
 type namer struct {
 	board
 }
@@ -594,7 +591,7 @@ func TestTextTheChatIsShownBesideAReplyHasItsSecretsMasked(t *testing.T) {
 	cfg := f.link.Config
 	token := "ghp_" + "Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx"
 	chat := f.route.chat()
-	// Lines of tool progress, built up in one message or each in its own
+	// Tool progress trails, both combined and per-line.
 	built := &trail{}
 	built.mu.Lock()
 	built.add(cfg, "💻 Terminal\n```\ngit push https://x:"+token+"@example.invalid/repo\n```")
@@ -608,11 +605,11 @@ func TestTextTheChatIsShownBesideAReplyHasItsSecretsMasked(t *testing.T) {
 	if len(built.lines) != 1 || len(each.queued) != 0 || len(conn.did) != 2 {
 		t.Fatalf("lines %q, waiting %q, did %q", built.lines, each.queued, conn.did)
 	}
-	// The notice that a long reply still runs, and the line that says what the bot does
-	g.still(g.ctx, f.link, f.route, &work{}, "", "⏳ Working — 3 min — reading "+token)
+	// Long-running progress notice and typing status text.
+	g.still(g.ctx, f.link, f.route, &work{}, "", "Working - 3 min - reading "+token)
 	f.work, f.replying = &work{began: time.Now()}, true
 	g.doing(g.ctx, f, []Call{{ID: "c1", Tool: "terminal", Arguments: `{"command": "echo ` + token + `"}`}})
-	// What a feature does in the chat: a message changed, a thread started, renamed and found by its name
+	// Errand operations: edits, threads, renames, and topic lookups.
 	if err := cfg.Set(gatewayconfig.Home("testapp"), chat.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -631,10 +628,10 @@ func TestTextTheChatIsShownBesideAReplyHasItsSecretsMasked(t *testing.T) {
 			}
 		}
 		if !found {
-			t.Fatalf("nothing was done as %s: %q", verb, conn.did)
+			t.Fatalf("missing operation %s: %q", verb, conn.did)
 		}
 	}
 	if raw := rawRuns(texts, token[len("ghp_"):]); len(raw) > 0 {
-		t.Fatalf("the chat was shown %q of the token: %q", raw, conn.did)
+		t.Fatalf("chat leaked token fragments %q: %q", raw, conn.did)
 	}
 }

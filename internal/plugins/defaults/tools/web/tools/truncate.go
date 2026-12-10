@@ -17,22 +17,20 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// maxStored is the character limit for a page's text saved to the cache folder, the bound on one cache file. A longer page's saved copy ends
-// in a line saying where it stops, and a more specific URL reads the rest
+// maxStored caps the character length of a single cached page file on disk.
 const maxStored = 2_000_000
 
-// Marks of a page cut to its budget: the line in place of the middle left out, the first line of the footer after the tail, and the lead of
-// the footer's line naming the file the whole text is in
+// Markers inserted when truncating extracted page content.
 const (
 	Omitted   = "[... middle omitted, see footer ...]"
 	Truncated = "[TRUNCATED]"
 	SavedTo   = "Full text saved to: "
 )
 
-// Kinds that are never text, whatever else a page holds
+// Binary file signature prefixes that should never be returned as page text.
 var binaryKinds = []string{"SQLite", "ZIP", "gzip", "bzip2", "xz", "7-Zip", "ELF", "Mach-O", "PNG", "JPEG", "GIF", "TIFF", "FLAC", "Ogg"}
 
-// Leading bytes of text a backend gave for a page: of its first n characters, those up to U+00FF read as bytes
+// head extracts up to n leading ISO-8859-1-compatible bytes from content.
 func head(content string, n int) string {
 	var b strings.Builder
 	for _, r := range content {
@@ -46,8 +44,7 @@ func head(content string, n int) string {
 	return b.String()
 }
 
-// Kind of binary file a page turned out to be when it is one that is never text, empty otherwise. NUL bytes are left out on both sides,
-// as a text decoder drops them
+// binaryKind returns the binary file type if content begins with a known binary signature, or "".
 func binaryKind(content string) string {
 	leading := strings.ReplaceAll(head(content, 32), "\x00", "")
 	for _, signature := range tools.Signatures {
@@ -64,7 +61,7 @@ func binaryKind(content string) string {
 	return ""
 }
 
-// Kind of document a page turned out to be, a file the document reader turns into text. Empty when it is none
+// documentKind identifies document formats supported by document.Reader from leading bytes.
 func documentKind(content string) string {
 	leading := head(content, 1024)
 	switch {
@@ -82,7 +79,7 @@ func documentKind(content string) string {
 	return ""
 }
 
-// Extension a kind is read by when the URL names none, the reader telling the others apart by their content
+// Default file extensions for document kinds when the URL omits an extension.
 var extensions = map[string]string{
 	"PDF document":    ".pdf",
 	"RTF document":    ".rtf",
@@ -95,7 +92,7 @@ var (
 	bareImage     = regexp.MustCompile(`data:image/[^;]+;base64,[A-Za-z0-9+/=]+`)
 )
 
-// Text with inline base64 images as [IMAGE: alt] placeholders
+// images replaces inline base64 data-URL images with [IMAGE] placeholders.
 func images(text string) string {
 	text = markdownImage.ReplaceAllStringFunc(text, func(match string) string {
 		if alt := strings.TrimSpace(markdownImage.FindStringSubmatch(match)[1]); alt != "" {
@@ -106,7 +103,7 @@ func images(text string) string {
 	return bareImage.ReplaceAllString(bracedImage.ReplaceAllString(text, "[IMAGE]"), "[IMAGE]")
 }
 
-// Puts each page's text within the budget, recording what was cut
+// truncate enforces character limits on extracted pages and updates truncation metrics.
 func (r *registrant) truncate(cfg *config.Config, pages []*web.Page, limit int, record map[string]any) {
 	for _, page := range pages {
 		switch {
@@ -132,8 +129,7 @@ func (r *registrant) truncate(cfg *config.Config, pages []*web.Page, limit int, 
 	}
 }
 
-// Text within the budget: whole when it fits, otherwise its head and tail cut at line breaks with a footer naming the file the whole text
-// is saved to, as the agent's commands see it, and the read_file call that pages through the middle. Cut says it did not fit
+// window returns content unchanged if within limit, or head+tail excerpts with a saved-file footer.
 func (r *registrant) window(cfg *config.Config, content, url string, limit int) (string, bool) {
 	runes := []rune(content)
 	if len(runes) <= limit {
@@ -171,8 +167,7 @@ func lastIndex(runes []rune, r rune) int {
 	return -1
 }
 
-// Saves the page's whole text to the cache folder and returns its path, empty when it cannot be saved. A text past the cap is cut with
-// a note saying so
+// save writes full page content to the cache directory, truncating at maxStored if needed.
 func save(cfg *config.Config, url, content string) string {
 	dir, err := cacheDir(cfg)
 	if err != nil {

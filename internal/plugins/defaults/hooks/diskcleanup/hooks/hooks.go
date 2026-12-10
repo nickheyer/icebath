@@ -21,22 +21,22 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// How long what a call saw before it ran is kept for its end, and the most paths of one command looked at
+// Pre-call snapshot TTL and maximum paths inspected per shell command.
 const (
 	kept      = time.Hour
 	mostPaths = 32
 )
 
-// Longest a cleanup a reply's end starts may take
+// Maximum duration for cleanup triggered when a turn ends.
 const runLimit = 10 * time.Minute
 
 // drivePath matches a Windows path that starts with a drive letter
 var drivePath = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
 
-// One call as its two hook points name it: whose it is, and its id
+// call identifies an in-flight tool call across pre- and post-call hooks.
 type call struct{ owner, id string }
 
-// What a call named before it ran: every path, those not there yet, and the folder its session works in
+// before records paths referenced by a tool call before execution and which ones did not yet exist.
 type before struct {
 	taken  time.Time
 	named  []string
@@ -44,7 +44,7 @@ type before struct {
 	cwd    string
 }
 
-// What a tool says it does with paths, as its definition says it of itself: nothing for one that writes none
+// kind classifies how a tool interacts with filesystem paths.
 type kind int
 
 const (
@@ -53,16 +53,15 @@ const (
 	shell
 )
 
-// Disk cleanup's callbacks on the hook points: what tools that write files and shells name before and after each call, and the end of each
-// reply that made test files
+// points registers disk-cleanup hooks around tool calls and turn endings.
 type points struct {
 	cleanup *cleanup.Cleanup
 	tools   *tools.Registry
 	mu      sync.Mutex
 	calls   map[call]before
-	// Sessions whose reply now tracked a test file
+	// Sessions that created a tracked test file during the current turn.
 	tested map[string]bool
-	// What each tool name was found to do, by its name
+	// Cached path-interaction classification by tool name.
 	kinds map[string]kind
 }
 
@@ -79,7 +78,7 @@ func (p *points) Hooks(cfg *config.Config) []hooks.Hook {
 			Run: func(ctx context.Context, event hooks.Event) (*hooks.Result, error) {
 				defer func() {
 					if fault := recover(); fault != nil {
-						log.Warn().Str("point", point).Interface("panic", fault).Msg("Disk cleanup could not look at a call, so what it made is not tracked")
+						log.Warn().Str("point", point).Interface("panic", fault).Msg("Disk cleanup failed to inspect a tool call; created files were not tracked")
 					}
 				}()
 				run(ctx, event)
@@ -105,12 +104,12 @@ func (p *points) Hooks(cfg *config.Config) []hooks.Hook {
 	}
 }
 
-// Closes the audit logs of disk cleanup, as icebath exits
+// Close flushes and closes the disk-cleanup audit logs.
 func (p *points) Close() error {
 	return p.cleanup.Close()
 }
 
-// What the tool of the name does with paths, as its definition says: writes the paths it names, or runs a command in its subject argument
+// kindOf returns whether the named tool writes declared paths or runs a shell command.
 func (p *points) kindOf(name string) kind {
 	p.mu.Lock()
 	known, ok := p.kinds[name]
@@ -135,8 +134,7 @@ func (p *points) kindOf(name string) kind {
 	return found
 }
 
-// Paths the call names, made whole against the folder the session works in: those a tool that writes says it writes, those a command
-// names whole, from the root, the home folder or a drive
+// named resolves unique, cleaned absolute paths referenced by a file-writing tool or shell command.
 func (p *points) named(cfg *config.Config, c hooks.Call, cwd string) []string {
 	var raw []string
 	switch p.kindOf(c.Tool) {
@@ -184,12 +182,12 @@ func (p *points) named(cfg *config.Config, c hooks.Call, cwd string) []string {
 	return out
 }
 
-// Whose a call is: its task, otherwise its session
+// owner returns the task or session scope for a tool call.
 func owner(c hooks.Call) string {
 	return cmp.Or(c.Task, c.Session, "default")
 }
 
-// Notes which paths the call names are not there before it runs, so its end tells what it made. Never refuses the call
+// before snapshots which referenced paths do not exist prior to tool execution.
 func (p *points) before(ctx context.Context, cfg *config.Config, c hooks.Call) {
 	if c.ID == "" {
 		return
@@ -215,8 +213,7 @@ func (p *points) before(ctx context.Context, cfg *config.Config, c hooks.Call) {
 	p.calls[call{owner: owner(c), id: c.ID}] = snap
 }
 
-// Tracks what the call made, the paths it named that were not there before it and are now, each of a kind the cleanup tracks. Notes again
-// those already tracked that it wrote, so their change counts as the agent's
+// after tracks newly created paths and refreshes mtimes on existing tracked paths.
 func (p *points) after(ctx context.Context, cfg *config.Config, c hooks.Call) {
 	key := call{owner: owner(c), id: c.ID}
 	p.mu.Lock()
@@ -232,13 +229,13 @@ func (p *points) after(ctx context.Context, cfg *config.Config, c hooks.Call) {
 		}
 		if !snap.absent[path] {
 			if _, err := p.cleanup.Refresh(ctx, cfg, path); err != nil {
-				log.Debug().Err(err).Str("path", path).Msg("Disk cleanup could not note a tracked path again")
+				log.Debug().Err(err).Str("path", path).Msg("Disk cleanup failed to refresh tracked path")
 			}
 			continue
 		}
 		entry, fresh, err := p.cleanup.Track(ctx, cfg, path, "", c.Tool, c.Session, snap.cwd)
 		if err != nil {
-			log.Debug().Err(err).Str("path", path).Msg("Disk cleanup could not track a path")
+			log.Debug().Err(err).Str("path", path).Msg("Disk cleanup failed to track path")
 			continue
 		}
 		if fresh && entry.Category == cleanup.Test {
@@ -249,7 +246,7 @@ func (p *points) after(ctx context.Context, cfg *config.Config, c hooks.Call) {
 	}
 }
 
-// Once a reply that made test files ends, cleans the profile in the background when the settings ask for it
+// ended runs background cleanup after a turn that created test files, if enabled.
 func (p *points) ended(cfg *config.Config, e hooks.TurnEnded) {
 	session := cmp.Or(e.Session, "default")
 	p.mu.Lock()
@@ -264,7 +261,7 @@ func (p *points) ended(cfg *config.Config, e hooks.TurnEnded) {
 		defer cancel()
 		run, err := p.cleanup.Run(ctx, cfg, cleanup.BySessionEnd)
 		if err != nil {
-			log.Debug().Err(err).Msg("Disk cleanup could not clean after a reply")
+			log.Debug().Err(err).Msg("Disk cleanup failed after turn end")
 			return
 		}
 		if run.Deleted > 0 || run.Folders > 0 {

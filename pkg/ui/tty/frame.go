@@ -12,8 +12,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
-// Cell is one grid column. The first column in a cluster has the cluster text and width, and every other column in the cluster has width
-// zero.
+// Cell represents one terminal grid column; trailing columns of wide clusters have Width 0.
 type Cell struct {
 	Text  string
 	Width uint8
@@ -23,13 +22,13 @@ type Cell struct {
 	After string
 }
 
-// blankCell is a column that the toolkit leaves untouched: a space in the default style.
+// blankCell is an unstyled space cell.
 var blankCell = Cell{Text: " ", Width: 1}
 
-// Column covered by the cluster to its left
+// coveredCell marks a column covered by a preceding wide cluster.
 var coveredCell = Cell{}
 
-// Single byte strings for ASCII, so the parser never allocates for plain text
+// asciiText interns single-byte ASCII strings to avoid allocations.
 var asciiText = func() (t [128]string) {
 	for i := range t {
 		t[i] = string(rune(i))
@@ -37,10 +36,10 @@ var asciiText = func() (t [128]string) {
 	return t
 }()
 
-// Reports whether the column continues a wide cluster
+// covered reports whether the cell is a trailing column of a wide cluster.
 func (c *Cell) covered() bool { return c.Width == 0 }
 
-// Cell reduced to what shows, a plain blank keeping only its background and link
+// shown normalizes plain space cells to retain only background color.
 func (c Cell) shown() Cell {
 	if c.Text == " " && c.Rider == "" && c.After == "" && c.Style.Under == UnderNone && c.Style.Attrs&(AttrReverse|AttrStrike) == 0 {
 		c.Style = Style{Bg: c.Style.Bg}
@@ -51,7 +50,7 @@ func (c Cell) shown() Cell {
 	return c
 }
 
-// Reports whether two columns hold the same cluster in the same style, link and riders
+// sameCell reports whether two cells have identical content, style, link, and riders.
 func sameCell(a, b *Cell) bool {
 	if a.Width == 0 || b.Width == 0 {
 		return a.Width == b.Width
@@ -59,16 +58,16 @@ func sameCell(a, b *Cell) bool {
 	return *a == *b
 }
 
-// Frame is the grid of cells that a view requests, in rows of W columns.
+// Frame stores the WxH cell grid produced from a view.
 type Frame struct {
 	W, H  int
 	Cells []Cell
 }
 
-// Row returns the cells in row y.
+// Row returns the slice of cells for row y.
 func (f *Frame) Row(y int) []Cell { return f.Cells[y*f.W : (y+1)*f.W] }
 
-// reset resizes the frame to w columns and h rows, fills it with blank cells and reuses the cell storage.
+// reset resizes the frame to w by h and fills it with blank cells.
 func (f *Frame) reset(w, h int) {
 	f.W, f.H = w, h
 	if cap(f.Cells) < w*h {
@@ -80,7 +79,7 @@ func (f *Frame) reset(w, h int) {
 	}
 }
 
-// putCell places a cell at column x in a row and clears the clusters that it overlaps.
+// putCell writes c at column x in row, clearing any wide clusters it partially overlaps.
 func putCell(row []Cell, x int, c Cell) {
 	w := int(c.Width)
 	for i := x; i < x+w && i < len(row); i++ {
@@ -103,32 +102,29 @@ func putCell(row []Cell, x int, c Cell) {
 	}
 }
 
-// parser parses view content into the frame with grapheme widths, the same width method that the window manager uses when it composes. It
-// keeps the source text for each row, so when only some rows in a view change, only those rows are parsed again.
+// parser converts ANSI view strings or pre-composed uv.Line slices into Frame cells,
+// caching per-row source strings to skip re-parsing unchanged rows.
 type parser struct {
 	p       *ansi.Parser
 	links   *linkTable
 	profile colorprofile.Profile
 	colors  map[Color]Color
-	// For each frame row: the source text, whether the row may be kept while that text stays the same, the column where its last written
-	// cell sits or -1, and whether the last parse changed the row
+	// Per-row caches: raw source line, reuse eligibility, last written column (-1 if none), and dirty flag.
 	lines   []string
 	kept    []bool
 	last    []int
 	changed []bool
 }
 
-// Parser sharing the renderer's link table
+// newParser creates a parser sharing the renderer's link table.
 func newParser(links *linkTable) *parser {
 	return &parser{p: ansi.NewParser(), links: links, profile: colorprofile.TrueColor, colors: map[Color]Color{}}
 }
 
-// forget marks every row unkept, so the next parse reads every row again, for example after the color profile changes.
+// forget invalidates all cached rows so the next parse processes every row.
 func (ps *parser) forget() { clear(ps.kept) }
 
-// parse fills the frame from content and leaves out lines past the height and clusters past the width. A row keeps its cells when its text
-// matches the text from the last parse and the row begins and ends with no open style, link or sequence. Every other row is parsed again
-// and marked changed.
+// parse fills f from content, skipping unchanged rows that start and end with clean state.
 func (ps *parser) parse(f *Frame, content string, w, h int) {
 	content = strings.ReplaceAll(content, "\r\n", "\n")
 	if f.W != w || f.H != h || len(ps.lines) != h {
@@ -146,8 +142,7 @@ func (ps *parser) parse(f *Frame, content string, w, h int) {
 	}
 }
 
-// rows parses the content row by row and keeps each row with unchanged text. It returns false when a sequence runs on past the end of a
-// line, because only a parse over the full content reads that sequence the way the terminal does.
+// rows parses content line-by-line, returning false if an escape sequence remains open across a line break.
 func (ps *parser) rows(f *Frame, content string, w, h int) bool {
 	var (
 		pen          Style
@@ -197,8 +192,7 @@ func (ps *parser) rows(f *Frame, content string, w, h int) bool {
 	return true
 }
 
-// line parses one line into its row from the pen, link and riding sequences the previous line left, returning them in their state at
-// the line's end, with the last cell written and the sequence parser's state at its end. The line is read without what unhide removes.
+// line parses a single line into row and returns updated parser state and last written coordinates.
 func (ps *parser) line(row []Cell, str string, y, w, lastX, lastY int, pen Style, link uint32, rider string) (int, int, Style, uint32, string, byte) {
 	var state byte
 	x := 0
@@ -239,8 +233,7 @@ func (ps *parser) line(row []Cell, str string, y, w, lastX, lastY int, pen Style
 	return lastX, lastY, pen, link, rider, state
 }
 
-// style returns the style for a cell with the text in the terminal's profile. A kitty cell keeps its colors in any profile that writes
-// colors, because they identify its image.
+// style converts pen to the terminal's color profile, preserving kitty image cell colors.
 func (ps *parser) style(text string, pen Style) Style {
 	if imageCell(text) && ps.profile != colorprofile.NoTTY {
 		return pen
@@ -248,8 +241,7 @@ func (ps *parser) style(text string, pen Style) Style {
 	return convertStyle(pen, ps.profile, ps.colors)
 }
 
-// styleOfUV returns a composed cell's style with every attribute but conceal, which no cell carries, because only stored text can ask
-// for it and it hides the text it is set on. The attribute bits of the two packages are the same.
+// styleOfUV converts a uv.Style to Style while stripping AttrConceal.
 func styleOfUV(s uv.Style) Style {
 	return Style{
 		Fg:    ColorOf(s.Fg),
@@ -270,8 +262,7 @@ func (ps *parser) ensureSize(f *Frame, w, h int) {
 	}
 }
 
-// fillRow fills a frame row from a row of composed cells. It is the last gate of the direct path: a cell made by any means reaches the
-// frame with the text cellText gives it and with no conceal.
+// fillRow populates a frame row from a composed uv.Line, sanitizing cell text and stripping conceal.
 func (ps *parser) fillRow(row []Cell, src uv.Line, w int) {
 	for x := range row {
 		row[x] = blankCell
@@ -295,11 +286,8 @@ func (ps *parser) fillRow(row []Cell, src uv.Line, w int) {
 	}
 }
 
-// cellText returns the text of a composed cell the way the parser reads the same text in a view: its clusters with the marks joined to
-// them, and the sequences that ride with a cell before and after that text, all without what unhide removes. Every other control and
-// sequence is dropped, so no cell moves the cursor, changes the terminal's state or carries a sequence that a view could not carry, and
-// every byte that is not UTF-8 becomes U+FFFD, so the bytes of two cells side by side never join into a character neither holds. A
-// cell left with no text is a blank. A cell that needs no change keeps its own text and costs no allocation.
+// cellText extracts display clusters and safe riding sequences from composed cell content,
+// stripping cursor/state-mutating controls and replacing invalid UTF-8 with U+FFFD.
 func (ps *parser) cellText(content string) (text, rider, after string) {
 	switch {
 	case content == "":
@@ -379,8 +367,7 @@ func (ps *parser) refill(f *Frame, prev []uv.Line, w, h int) {
 	}
 }
 
-// whole parses the full content in one pass the way the terminal reads it, for content with a sequence running across lines. Every row is
-// marked changed and none is kept. The content is read without what unhide removes.
+// whole parses content in a single pass when an escape sequence spans multiple lines.
 func (ps *parser) whole(f *Frame, content string, w, h int) {
 	f.reset(w, h)
 	for y := range ps.kept {
@@ -444,7 +431,7 @@ func (ps *parser) whole(f *Frame, content string, w, h int) {
 	}
 }
 
-// readLink returns the link ID for an OSC 8 body, or zero when the body closes a link or has another form.
+// readLink extracts the hyperlink ID for an OSC 8 payload, or 0 to close.
 func (ps *parser) readLink(data []byte) uint32 {
 	parts := strings.SplitN(string(data), ";", 3)
 	if len(parts) != 3 {
@@ -453,8 +440,7 @@ func (ps *parser) readLink(data []byte) uint32 {
 	return ps.links.id(parts[2], parts[1])
 }
 
-// rideable reports whether a sequence travels with the next cell: a terminated string sequence that does not change any cell or lasting
-// state
+// rideable reports whether seq is a complete string sequence without edit or sticky side effects.
 func rideable(seq string) bool {
 	if !ansi.HasApcPrefix(seq) && !ansi.HasDcsPrefix(seq) && !ansi.HasSosPrefix(seq) && !ansi.HasPmPrefix(seq) {
 		return false
@@ -467,12 +453,8 @@ func rideable(seq string) bool {
 	return !e.edits && !e.sticky
 }
 
-// unhide returns text without what would make a terminal show it other than it reads: a carriage return that no line feed follows, which
-// takes the write position back to the start of the row so the text after it covers the text before it, a C1 control, which a terminal
-// can obey as the start of a sequence, and the bidirectional controls and TAG characters that term.StripToolMetadata removes, which
-// reorder text or hide it. A carriage return before a line feed stays, and so do an emoji tag sequence such as a flag, zero width joiners
-// and combining marks. Text with none of these returns unchanged after one pass over its bytes, with no allocation. Otherwise every byte
-// that is not UTF-8 becomes U+FFFD first, so the bytes on either side of a removed character never join into a new character.
+// unhide strips standalone carriage returns, C1 controls, bidirectional overrides, and non-flag TAG characters
+// while preserving CRLF, emoji tag sequences, ZWJs, and combining marks.
 func unhide(text string) string {
 	if !hides(text) {
 		return text
@@ -483,7 +465,7 @@ func unhide(text string) string {
 		r, size := utf8.DecodeRuneInString(text[i:])
 		switch {
 		case r == '\r' && (i+1 == len(text) || text[i+1] != '\n'), r >= 0x80 && r <= 0x9f:
-			// Left out: the write position stays where it is, and no C1 control reaches the terminal
+			// Drop standalone CR and C1 controls.
 		case r == utf8.RuneError && size == 1:
 			b.WriteRune(utf8.RuneError)
 		default:
@@ -494,10 +476,7 @@ func unhide(text string) string {
 	return term.StripToolMetadata(b.String())
 }
 
-// hides reports whether text holds anything unhide removes. It reads bytes, not characters, and stops only at a byte that can start one of
-// them: a carriage return, the lead byte of a C1 control (C2 80 to C2 9F), of a bidirectional control (E2 80 AA to E2 80 AE and E2 81 A6
-// to E2 81 A9) and of a TAG character (F3 A0 80 80 to F3 A0 81 BF), and the lead byte of the black flag, where it passes over an emoji tag
-// sequence whole.
+// hides scans text bytes for any character that unhide strips, skipping valid flag tag sequences.
 func hides(text string) bool {
 	for i := 0; i < len(text); i++ {
 		c := text[i]
@@ -531,9 +510,7 @@ func hides(text string) bool {
 	return false
 }
 
-// flagLen returns the length in bytes of the emoji tag sequence that text starts with, or 0 when it starts with none. It is the sequence
-// that term.StripTags keeps whole: the black flag (F0 9F 8F B4), one or more tag spec characters U+E0020 to U+E007E (F3 A0 80 A0 to F3 A0
-// 81 BE) and the cancel tag U+E007F (F3 A0 81 BF).
+// flagLen returns the byte length of a valid emoji tag flag sequence at the start of text, or 0.
 func flagLen(text string) int {
 	if !strings.HasPrefix(text, "\U0001F3F4") {
 		return 0

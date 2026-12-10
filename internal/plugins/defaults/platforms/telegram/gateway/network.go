@@ -18,25 +18,22 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// Host of Telegram's own Bot API
+// Official Telegram Bot API hostname.
 const apiHost = "api.telegram.org"
 
-// Services of DNS over HTTPS that are asked where Telegram's own Bot API answers, each answering in JSON
+// DNS-over-HTTPS JSON endpoints used to resolve apiHost when local DNS fails.
 var resolvers = []string{"https://dns.google/resolve", "https://cloudflare-dns.com/dns-query"}
 
-// How long the addresses the services of DNS over HTTPS named are tried before they are asked again, and how long after they named none
+// Cache TTLs for discovered Bot API IPv4 addresses.
 const (
 	lookupFor   = time.Hour
 	lookupAgain = time.Minute
 )
 
-// What opens a connection to an address
+// dialer matches net.Dialer.DialContext.
 type dialer = func(ctx context.Context, network, address string) (net.Conn, error)
 
-// The start of every call's address and of every file's, each with the token in it. Where the settings write TokenMark the token goes
-// there. An address of the API without it gets /bot and the token at its end, the token alone where it ends in /bot already, and an
-// address of the files without it gets the token at its end. Files are read from beside the calls, as Telegram's own API keeps them,
-// where the settings name no address for them
+// addresses builds the Bot API base URL and file download base URL with token substituted or appended.
 func addresses(api, files, token string) (string, string) {
 	api = strings.TrimRight(strings.TrimSpace(api), "/")
 	mark := telegramconfig.TokenMark
@@ -63,13 +60,13 @@ func addresses(api, files, token string) (string, string) {
 	return base, files + token
 }
 
-// Whether the address is one of Telegram's own Bot API
+// telegrams reports whether address points to the official Telegram Bot API host.
 func telegrams(address string) bool {
 	parsed, err := url.Parse(address)
 	return err == nil && strings.EqualFold(parsed.Hostname(), apiHost)
 }
 
-// The addresses that are IPv4 addresses on the open internet, each once and in the order given, as Telegram's own Bot API has no others
+// usable filters listed to unique public IPv4 addresses, preserving order.
 func usable(listed []string) []string {
 	var out []string
 	for _, each := range listed {
@@ -87,9 +84,8 @@ func usable(listed []string) []string {
 	return out
 }
 
-// Ways to Telegram's own Bot API where its name can't be reached, as where the name is blocked or does not resolve: the addresses services
-// of DNS over HTTPS name for it, where the settings ask them within the time they give, then those the settings list. The one that
-// answered last is tried first from then on, so a blocked name is not waited for with each connection
+// paths resolves fallback IPv4 routes for api.telegram.org via DNS-over-HTTPS and configured fallbacks,
+// caching the last working IP so blocked hostnames do not stall subsequent connections.
 type paths struct {
 	env      httpx.Env
 	listed   []string
@@ -97,18 +93,15 @@ type paths struct {
 	limit    time.Duration
 	log      *zerolog.Logger
 
-	// Lets one asking of the services happen at a time
-	asking sync.Mutex
-	mu     sync.Mutex
-	// What the services named, and when they were asked
+	asking  sync.Mutex
+	mu      sync.Mutex
 	found   []string
 	foundAt time.Time
-	// The address that answered last, empty while the name does
-	sticky string
+	sticky  string
 }
 
-// Dials Telegram's own Bot API at its name, otherwise at the addresses of the paths. The name still checks the certificate, so only
-// Telegram answers at any of them. Any other host, a proxy among them, is dialed as it is
+// dial wraps a dialer to fall back to discovered or configured Telegram IPs when dialing apiHost fails.
+// TLS still verifies the api.telegram.org certificate; non-Telegram hosts dial unchanged.
 func (p *paths) dial(dial dialer) dialer {
 	if dial == nil {
 		dial = httpx.Dial
@@ -137,7 +130,7 @@ func (p *paths) dial(dial dialer) dialer {
 			}
 			if conn, again := dial(ctx, network, net.JoinHostPort(ip, port)); again == nil {
 				p.keep(ip)
-				p.log.Warn().Str("address", ip).Err(err).Msg("Telegram's name can't be reached, so the bot reaches it at another address")
+				p.log.Warn().Str("address", ip).Err(err).Msg("Telegram host unreachable; using fallback IP")
 				return conn, nil
 			}
 		}
@@ -145,15 +138,14 @@ func (p *paths) dial(dial dialer) dialer {
 	}
 }
 
-// Keeps the address that answered, empty for the name
+// keep saves the last working fallback IP (or clears it when empty).
 func (p *paths) keep(ip string) {
 	p.mu.Lock()
 	p.sticky = ip
 	p.mu.Unlock()
 }
 
-// The addresses tried after the name: those the services of DNS over HTTPS named, asked again once an hour passed or a minute after they
-// named none, then those listed
+// candidates returns fallback IPv4 addresses from DNS-over-HTTPS (if enabled) followed by configured fallbacks.
 func (p *paths) candidates(ctx context.Context) []string {
 	if !p.discover {
 		return p.listed
@@ -176,8 +168,7 @@ func (p *paths) candidates(ctx context.Context) []string {
 	return usable(slices.Concat(found, p.listed))
 }
 
-// Asks every service of DNS over HTTPS at once for the IPv4 addresses of Telegram's own Bot API, nothing from one that does not answer
-// in time
+// lookup queries all configured DNS-over-HTTPS resolvers in parallel for apiHost A records.
 func (p *paths) lookup(ctx context.Context) []string {
 	client := httpx.Client(p.env, p.limit)
 	named := make([][]string, len(resolvers))
@@ -192,11 +183,11 @@ func (p *paths) lookup(ctx context.Context) []string {
 			}
 			address := resolver + "?" + url.Values{"name": {apiHost}, "type": {"A"}}.Encode()
 			if err := wire.JSON(ctx, client, http.MethodGet, address, http.Header{"Accept": {"application/dns-json"}}, nil, &answer); err != nil {
-				p.log.Debug().Str("service", resolver).Err(err).Msg("A service of DNS over HTTPS did not say where Telegram answers")
+				p.log.Debug().Str("service", resolver).Err(err).Msg("DNS-over-HTTPS lookup failed for Telegram")
 				return
 			}
 			for _, record := range answer.Answer {
-				// Records of type 1 are IPv4 addresses, the others names that lead to them
+				// DNS record type 1 is an IPv4 A record.
 				if record.Type == 1 {
 					named[i] = append(named[i], record.Data)
 				}

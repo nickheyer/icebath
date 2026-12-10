@@ -20,7 +20,7 @@ func Register(host *status.Status, bd *botdesktop.Desktop) {
 	host.Register(report{desktop: bd})
 }
 
-// The agent desktop of the profile, in the full report: where it runs, whether it is up and who holds it, what it lacks to start
+// Sections returns full status details for the profile's agent desktop.
 func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	if ask.Depth == status.Brief {
 		return nil
@@ -43,11 +43,11 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	}
 	switch {
 	case !standing.Supported:
-		row.Value, row.Mark = "This computer can't run it", status.Off
+		row.Value, row.Mark = "Unsupported on this host", status.Off
 	case !standing.Installed:
-		row.Value, row.Mark = "Lacks "+strs.And(standing.Missing), status.Off
+		row.Value, row.Mark = "Missing "+strs.And(standing.Missing), status.Off
 		if standing.Install != "" {
-			row.Notes = append(row.Notes, "Install what it lacks with: "+standing.Install)
+			row.Notes = append(row.Notes, "Install missing dependencies with: "+standing.Install)
 		}
 	case standing.Running:
 		row.Value, row.Mark = "Running "+where+", "+standing.Geometry, status.Good
@@ -60,16 +60,15 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	}
 	if holder := r.desktop.Lease(cfg).Holder; holder != "" {
 		held := map[string]string{botdesktop.Human: "You", botdesktop.Agent: "The agent"}[holder]
-		row.Rows = append(row.Rows, status.Row{Label: "Held by", Value: strs.Filled(held, holder)})
+		row.Rows = append(row.Rows, status.Row{Label: "Controlled by", Value: strs.Filled(held, holder)})
 	}
 	if browser := strings.TrimSpace(standing.Browser); browser != "" {
-		row.Rows = append(row.Rows, status.Row{Label: "Its browser", Value: browser})
+		row.Rows = append(row.Rows, status.Row{Label: "Browser", Value: browser})
 	}
 	return []status.Section{{Name: status.Tools, Rows: []status.Row{row}}}
 }
 
-// What the launcher of the agent desktop of the profile wrote, which outlives icebath, once a desktop started on this computer: the debug
-// report carries the end of it and the logs keep it within its size
+// Logs returns the desktop launcher log file if present.
 func (r report) Logs(cfg *config.Config) []status.Log {
 	if path := filepath.Join(botdesktop.StateDir(cfg), botdesktop.LauncherLog); fsx.IsFile(path) {
 		return []status.Log{{Title: "Agent desktop", Path: path}}

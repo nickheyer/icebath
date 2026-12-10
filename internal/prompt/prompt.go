@@ -12,22 +12,21 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// Part of the system prompt a section goes in. Parts are joined in this order, what changes least first, so a provider's prompt cache keeps
-// the longest prefix from turn to turn
+// Tier orders prompt sections from least to most volatile to maximize provider prompt cache prefix reuse.
 type Tier int
 
 const (
-	// Same on every turn of every session: who the agent is and how it works
+	// Stable never changes across turns (agent identity and core rules).
 	Stable Tier = iota
-	// Of the session's working directory: project instructions, the workspace
+	// Project covers workspace context and project instructions.
 	Project
-	// What the agent keeps across sessions and changes as it works: memory, skills
+	// Kept stores persistent state such as memory and skills.
 	Kept
-	// Of the moment the prompt is built: the profile, the time, where the tools run
+	// Turn contains per-message context such as profile, time, and environment.
 	Turn
 )
 
-// Tiers in the order they are joined
+// Tiers lists prompt tiers in assembly order.
 var Tiers = []Tier{Stable, Project, Kept, Turn}
 
 func (t Tier) String() string {
@@ -42,7 +41,7 @@ func (t Tier) String() string {
 	return "turn"
 }
 
-// Tier of its name, false for none
+// TierNamed parses a tier name, returning false if unrecognized.
 func TierNamed(name string) (Tier, bool) {
 	for _, tier := range Tiers {
 		if tier.String() == name {
@@ -52,7 +51,7 @@ func TierNamed(name string) (Tier, bool) {
 	return 0, false
 }
 
-// How often the part changes, as a user reads it beside the heading Changes
+// Changes returns a human-readable update frequency label for the tier.
 func (t Tier) Changes() string {
 	switch t {
 	case Stable:
@@ -65,7 +64,7 @@ func (t Tier) Changes() string {
 	return "Per message"
 }
 
-// What the part holds, in a few words
+// Holds returns a brief description of the tier's contents.
 func (t Tier) Holds() string {
 	switch t {
 	case Stable:
@@ -78,15 +77,15 @@ func (t Tier) Holds() string {
 	return "profile, time and setup"
 }
 
-// Where a session may be shown, which changes what its prompt says of how replies show and files reach the user
+// Surface identifies a client UI or delivery channel that affects prompt formatting.
 type Surface struct {
 	Name, Title string
 }
 
-// Surfaces a prompt is built for, this app first
+// Surfaces lists supported prompt surfaces, with the interactive app first.
 var Surfaces = []Surface{{"tui", "This app"}, {"cli", "Command line"}, {"cron", "Jobs"}, {"api_server", "API server"}, {"acp", "Code editor"}}
 
-// Title of the surface of the name, the name itself for one not listed
+// SurfaceTitle returns the display title for a surface name, or name if unknown.
 func SurfaceTitle(name string) string {
 	for _, surface := range Surfaces {
 		if surface.Name == name {
@@ -98,81 +97,72 @@ func SurfaceTitle(name string) string {
 
 type Section struct {
 	Tier Tier
-	// What the section is, such as "identity" or "context files", which prompt-size lists it by. A section without one is counted in its
-	// tier alone
+	// Name identifies the section in prompt-size output; unnamed sections count only toward their tier.
 	Name string
 	Text string
 }
 
-// What the sections of one turn are made for
+// Env provides context for building prompt sections on a turn.
 type Env struct {
-	// Settings of the profile the session runs on
+	// Config is the active profile configuration.
 	Config    *config.Config
 	SessionID string
 	Cwd       string
 	Provider  string
 	Model     string
-	// Names of the tools offered on the turn
+	// Tools lists tool names available on this turn.
 	Tools []string
-	// Kind of the provider, by the name of its spec
+	// Kind is the provider spec kind.
 	Kind string
-	// Where the session is shown, such as "tui" or "cli": the surface whose hints the prompt carries
+	// Platform identifies the target surface (such as "tui" or "cli").
 	Platform string
-	// When the session started
+	// Started is when the session started.
 	Started time.Time
-	// Tokens the model takes in at once, 0 when not known
+	// ContextLength is the model context window in tokens, or 0 if unknown.
 	ContextLength int
-	// Facts holds everything known about the session's model on its route, merged by the models host. It is the zero value when nothing
-	// is known
+	// Facts stores merged model metadata for the active route, or zero if unknown.
 	Facts provider.Facts
-	// Conduct is what the session's own record shows of how the model has worked with its tools
+	// Conduct tracks the model's tool-use behavior in this session.
 	Conduct Conduct
-	// Tools offered on the turn as the model is sent them
+	// Definitions lists tool schemas sent to the model.
 	Definitions []map[string]any
-	// The user asked for no project instructions, SOUL.md, memory or preloaded skills
+	// IgnoreRules disables project instructions, SOUL.md, memory, and preloaded skills.
 	IgnoreRules bool
-	// Skills the session was started with, such as by icebath -s, loaded into its prompt
+	// Skills lists skill names preloaded for this session.
 	Skills []string
-	// The session works in a code project with the coding focus posture on, so what lies outside coding is offered by name only
+	// Focus enables coding focus mode, listing non-coding tools by name only.
 	Focus bool
-	// Whether the session works on code, as the coding posture decides, when what builds the prompt found that out already for its folder
-	// and surface. nil leaves the sections to find it out
+	// Coding overrides coding-session detection when non-nil.
 	Coding *bool
-	// The session answers one query and ends, such as icebath -z
+	// OneShot indicates a single-query session such as icebath -z.
 	OneShot bool
-	// Tells the user something about the prompt being built, such as a file cut to fit. nil when nobody is told
+	// Note receives user-facing notices while building the prompt, if non-nil.
 	Note func(text string)
-	// Reports a finding of the scanner in text the prompt was to carry to the hearers of the host, which tell the session. nil leaves the
-	// finding to Note as its notice
+	// Flagged reports prompt-injection scan matches; falls back to Note if nil.
 	Flagged func(found Found)
-	// Text the session keeps under the name from the first time it is made, so a prompt built again says it the same way. nil makes it
-	// each time
+	// Keep memoizes generated section text by name across prompt rebuilds.
 	Keep func(name string, make func() string) string
 }
 
-// Conduct is what a session's own record shows of how its model has worked with its tools: how many of the model's replies the session
-// has, and how many of those announced an action without making the tool call. Those are the replies the agent sent back to work because
-// they only promised work, ended on a step they announced or had a plan only in their reasoning.
+// Conduct summarizes how many model replies exist in the session and how many announced actions without calling tools.
 type Conduct struct {
 	Replies   int
 	Announced int
 }
 
-// Narrates reports whether the model may answer with an action it announces rather than makes: when the record shows it did, and when the
-// record has no reply from the model yet.
+// Narrates reports whether the model has zero replies or previously announced actions without calling tools.
 func (c Conduct) Narrates() bool {
 	return c.Replies == 0 || c.Announced > 0
 }
 
-// Tells the user, when someone is told
+// Notify sends text to Note if configured.
 func (e *Env) Notify(text string) {
 	if e.Note != nil {
 		e.Note(text)
 	}
 }
 
-// Reports a finding of the scanner in text the prompt was to carry, the profile and session of the env filled in. Its notice told as Note
-// tells where nothing reports findings
+// Flag reports a threat finding with Env's profile and session filled in, falling back to Notify.
 func (e *Env) Flag(found Found) {
 	if e.Flagged == nil {
 		e.Notify(found.Notice())
@@ -187,7 +177,7 @@ func (e *Env) Flag(found Found) {
 	e.Flagged(found)
 }
 
-// Text the session keeps under the name, made the first time
+// Kept returns memoized text under name, or calls make if Keep is nil.
 func (e *Env) Kept(name string, make func() string) string {
 	if e.Keep == nil {
 		return make()
@@ -195,12 +185,12 @@ func (e *Env) Kept(name string, make func() string) string {
 	return e.Keep(name, make)
 }
 
-// Whether the tool is offered
+// Offers reports whether tool is in Env.Tools.
 func (e *Env) Offers(tool string) bool {
 	return slices.Contains(e.Tools, tool)
 }
 
-// Whether the tool is offered and takes the argument
+// Takes reports whether tool is offered and accepts argument.
 func (e *Env) Takes(tool, argument string) bool {
 	for _, definition := range e.Definitions {
 		function, _ := definition["function"].(map[string]any)
@@ -219,21 +209,19 @@ type Registrant interface {
 	Sections(ctx context.Context, env *Env) ([]Section, error)
 }
 
-// What keeps the system prompts of sessions, the agent: told to build them again, and asked what a new session would be sent. A registrant
-// that keeps them says so by having these too
+// Keeper refreshes and previews session system prompts.
 type Keeper interface {
-	// Builds the prompt the session of the profile of the settings holds again on its next turn
+	// Refresh marks a session prompt for rebuild on its next turn.
 	Refresh(ctx context.Context, cfg *config.Config, session string) error
-	// What a new session of the profile of the settings in the directory, shown on the platform, would be sent: what its prompt is built
-	// for, and the toolset of each of its tools by name
+	// Preview returns the prompt Env and toolset mapping for a new session in directory on platform.
 	Preview(ctx context.Context, cfg *config.Config, directory, platform string) (*Env, map[string]string, error)
 }
 
-var ErrNoKeeper = errors.New("Nothing builds system prompts here.")
+var ErrNoKeeper = errors.New("No prompt builder is registered.")
 
 type Registry struct {
 	registrants []Registrant
-	// Host the registry is nested in, nil for the host's own
+	// host is the owning Prompt registry, or nil on the root registry.
 	host *Prompt
 }
 
@@ -253,7 +241,7 @@ func (r *Registry) Sections(ctx context.Context, env *Env) ([]Section, error) {
 	return sections, nil
 }
 
-// System prompt of the turn: every section tier by tier, in the order registered within a tier
+// Build assembles the full system prompt ordered by tier and registration order.
 func (r *Registry) Build(ctx context.Context, env *Env) (string, error) {
 	sections, err := r.Sections(ctx, env)
 	if err != nil {
@@ -262,7 +250,7 @@ func (r *Registry) Build(ctx context.Context, env *Env) (string, error) {
 	return Join(sections), nil
 }
 
-// Sections tier by tier, in their order within a tier, without the blank ones
+// Join concatenates non-empty sections ordered by tier.
 func Join(sections []Section) string {
 	sections = slices.Clone(sections)
 	slices.SortStableFunc(sections, func(a, b Section) int { return cmp.Compare(a.Tier, b.Tier) })
@@ -275,7 +263,7 @@ func Join(sections []Section) string {
 	return strings.Join(parts, "\n\n")
 }
 
-// Start of the prompt the sections join into that stays the same from session to session: its stable tier
+// Prefix returns the concatenated Stable tier sections.
 func Prefix(sections []Section) string {
 	return Join(slices.DeleteFunc(slices.Clone(sections), func(section Section) bool { return section.Tier != Stable }))
 }
@@ -296,7 +284,7 @@ func (r *Registry) Preview(ctx context.Context, cfg *config.Config, directory, p
 	return keeper.Preview(ctx, cfg, directory, platform)
 }
 
-// First registrant that keeps prompts, looked for in nested registries too
+// keeper returns the first registered Keeper, searching nested registries.
 func (r *Registry) keeper() (Keeper, bool) {
 	for _, registrant := range r.registrants {
 		if nested, ok := registrant.(*Registry); ok {
@@ -322,7 +310,7 @@ func New() *Prompt {
 	return p
 }
 
-// Adds a registrant. A registry nested in the host reaches it through Host
+// Register attaches a prompt section registrant.
 func (p *Prompt) Register(registrant Registrant) {
 	if nested, ok := registrant.(*Registry); ok {
 		nested.host = p

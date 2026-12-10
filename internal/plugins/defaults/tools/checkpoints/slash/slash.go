@@ -24,7 +24,7 @@ func Register(registry *slash.Registry, stores *sessions.Registry, host *termina
 	registry.Register(commands{sessions: stores, terminal: host})
 }
 
-// usage is the /rollback argument syntax shown in the command help and in its refusals
+// usage is the /rollback syntax shown in help and error messages.
 const usage = "[list | diff [N] | <N> [file] [--all]]"
 
 func (c commands) Commands(*config.Config) []slash.Command {
@@ -32,9 +32,7 @@ func (c commands) Commands(*config.Config) []slash.Command {
 		Run: c.rollback}}
 }
 
-// rollback lists the checkpoints for the session project, shows the changes since a checkpoint, or restores the project or a single file in
-// it to a checkpoint. Without a file, a restore keeps the files that the user changed since the checkpoint unless --all or --force is given.
-// The command reads the session with its own settings, so the checkpoint store and the snapshots belong to the session profile
+// rollback lists checkpoints, shows diffs, or restores files for the session's project.
 func (c commands) rollback(ctx context.Context, call *slash.Call) (string, error) {
 	scope, err := server.Scope(ctx, call.Config, c.sessions, c.terminal, call.SessionID)
 	if err != nil {
@@ -73,7 +71,7 @@ func (c commands) rollback(ctx context.Context, call *slash.Call) (string, error
 	if scope.Refusal != "" {
 		return scope.Refusal, nil
 	}
-	// The snapshot lookup and the restore both run in full even after the call is cancelled
+	// Finish checkpoint resolution and restore even if the slash command context is canceled.
 	hashes := scope.Snapshots(context.WithoutCancel(ctx), scope.Directory)
 	if len(hashes) == 0 {
 		return none(scope.Directory), nil
@@ -90,8 +88,7 @@ func (c commands) rollback(ctx context.Context, call *slash.Call) (string, error
 	return strings.Join(server.Report(server.Restored(restored)), "\n"), nil
 }
 
-// diff reports the changes in the project since the referenced checkpoint, or since the oldest saved checkpoint when the reference is
-// empty, as a stat block and the full diff
+// diff formats the stat summary and full patch since reference or the oldest checkpoint.
 func (c commands) diff(ctx context.Context, scope *checkpoints.Scope, reference string) (string, error) {
 	if scope.Refusal != "" {
 		return scope.Refusal, nil
@@ -111,19 +108,18 @@ func (c commands) diff(ctx context.Context, scope *checkpoints.Scope, reference 
 		parts = append(parts, "```\n"+diff.Stat+"\n```")
 	}
 	if diff.Patch != "" {
-		// The whole diff goes: a chat app's gateway splits a long answer into as many messages as it needs
+		// Include the full patch; channel gateways split long replies automatically.
 		parts = append(parts, "```diff\n"+diff.Patch+"\n```")
 	}
 	return strings.Join(parts, "\n\n"), nil
 }
 
-// none returns the /rollback reply for a folder that has no checkpoints
+// none returns the /rollback message when a directory has no checkpoints.
 func none(directory string) string {
-	return "There are no checkpoints for " + directory + " yet."
+	return "No checkpoints exist for " + directory + " yet."
 }
 
-// list returns a numbered Markdown list of the checkpoints, then a Markdown list of their commands. Every app lays out Markdown lists with
-// its own list spacing.
+// list formats checkpoints and usage commands as Markdown.
 func list(entries []checkpoints.Entry, directory string) string {
 	if len(entries) == 0 {
 		return none(directory)

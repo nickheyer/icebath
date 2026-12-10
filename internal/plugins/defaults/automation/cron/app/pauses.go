@@ -7,8 +7,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 )
 
-// Asks the time the job resumes at and sends it: a running job is paused until then, a paused one resumes then, and a one-time job that
-// ran runs once more then
+// until prompts for a timestamp to pause a scheduled job, schedule a paused job's resumption, or re-run a completed one-time job.
 func (j *jobs) until(job *cronv1.Job) tea.Cmd {
 	title, submit := "Pause until", "Pause"
 	switch job.GetState() {
@@ -29,12 +28,11 @@ func (j *jobs) until(job *cronv1.Job) tea.Cmd {
 	})
 }
 
-// pausedWords returns a line about the pause and a line about the model pin: the time a paused job resumes, and the pinned model with
-// its provider. It returns nil when the job is neither paused nor pinned.
+// pausedWords returns detail lines describing any scheduled resume time or pinned model configuration.
 func pausedWords(job *cronv1.Job) []string {
 	var lines []string
 	if until := job.GetResumeAt(); until != nil && job.GetState() == "paused" {
-		lines = append(lines, "Paused until "+clock(until)+", then it resumes automatically.")
+		lines = append(lines, "Paused until "+clock(until)+", then resuming automatically.")
 	}
 	if job.GetPinned() {
 		held := plain(job.GetModel())
@@ -44,7 +42,7 @@ func pausedWords(job *cronv1.Job) []string {
 		case job.GetProvider() != "":
 			held += " on " + plain(job.GetProvider())
 		}
-		lines = append(lines, "Pinned to "+held+" regardless of main model changes, with no fallback models.")
+		lines = append(lines, "Pinned to "+held+" with no fallback models, ignoring main model changes.")
 	}
 	return lines
 }

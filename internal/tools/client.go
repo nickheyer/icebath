@@ -16,47 +16,40 @@ import (
 )
 
 var (
-	// clientBehaviour lists the client shell variables that change how the session itself behaves, such as its system prompt
+	// clientBehaviour lists client environment variables that override session behavior (e.g., system prompt or provider).
 	clientBehaviour = []string{"ICEBATH_EPHEMERAL_SYSTEM_PROMPT", "ICEBATH_PREFILL_MESSAGES_FILE", "ICEBATH_INFERENCE_PROVIDER", "ICEBATH_ENABLE_PROJECT_PLUGINS"}
-	// hostBehaviour lists the behaviour variables that refer to the client's machine, such as a file path. A session keeps them only from a
-	// client on this machine
+	// hostBehaviour lists behavior variables referencing local client paths; retained only for local clients.
 	hostBehaviour = []string{"ICEBATH_PREFILL_MESSAGES_FILE", "ICEBATH_ENABLE_PROJECT_PLUGINS"}
-	// toolchainNames and toolchainPrefixes match the toolchain variables in a shell by exact name and by name prefix
+	// toolchainNames and toolchainPrefixes identify toolchain variables forwarded from local clients.
 	toolchainNames    = []string{"PATH", "VIRTUAL_ENV", "GOPATH", "GOROOT", "CARGO_HOME", "RUSTUP_HOME", "JAVA_HOME"}
 	toolchainPrefixes = []string{"CONDA_", "NODE_", "NVM_", "PYENV_"}
-	// credentialFragments lists the name fragments that mark a variable as a credential. PASS is left out on purpose because it matches
-	// BYPASS_CACHE, COMPASS_DIR and PASSENGER_HOST, and PASSWORD and PASSWD already cover passwords
+	// credentialFragments lists uppercase substrings marking secret variable names (PASS is omitted to avoid BYPASS_CACHE, COMPASS_DIR, etc.).
 	credentialFragments = []string{"KEY", "TOKEN", "SECRET", "PASSWORD", "CREDENTIAL", "PASSWD", "AUTH", "DSN", "WEBHOOK", "CREDS", "BEARER", "APIKEY",
 		"COOKIE"}
 )
 
-// clientMaxNames and clientMaxChars cap the variables a session takes from a client: the variable count, and the characters in every
-// name and value together
+// clientMaxNames and clientMaxChars cap the variable count and total character budget imported from a client environment.
 const (
 	clientMaxNames = 256
 	clientMaxChars = 256 * 1024
 )
 
-// ErrClient reports a client environment with more variables or characters than a session takes
-var ErrClient = errors.New("Your shell has more variables than a session keeps, which is at most " + strs.Count(clientMaxNames, "variable") + " and " +
-	strs.Counted(clientMaxChars, "characters") + " in all. None of them were kept.")
+// ErrClient reports that a client environment exceeded the session variable or character limit.
+var ErrClient = errors.New("Shell environment exceeds the session limit of " + strs.Count(clientMaxNames, "variable") + " and " +
+	strs.Counted(clientMaxChars, "characters") + " total; all variables were ignored.")
 
-// SecretEnvName reports whether a variable name marks a credential: the name in full Unicode uppercase contains KEY, TOKEN, SECRET,
-// PASSWORD, CREDENTIAL, PASSWD, AUTH, DSN, WEBHOOK, CREDS, BEARER, APIKEY or COOKIE. The full uppercase can turn one character into
-// several, so ß becomes SS and PAßWORD counts as a credential. The execute_code script scrub and the session client variables share
-// this rule.
+// SecretEnvName reports whether a variable name matches a credential pattern using full Unicode uppercase folding (e.g., ß -> SS).
 func SecretEnvName(name string) bool {
 	return credential(name, credentialFragments)
 }
 
-// credential reports whether the name in full Unicode uppercase contains a fragment
+// credential reports whether name (under full Unicode uppercasing) contains any fragment.
 func credential(name string, fragments []string) bool {
 	upper := fullUpper(name)
 	return slices.ContainsFunc(fragments, func(fragment string) bool { return strings.Contains(upper, fragment) })
 }
 
-// fullUpper returns s in full Unicode uppercase, the mapping Python's str.upper applies, where a character such as ß becomes several. A
-// byte that is not UTF-8 stays unchanged.
+// fullUpper applies full Unicode uppercasing (e.g., ß -> SS), leaving invalid UTF-8 bytes unchanged.
 func fullUpper(s string) string {
 	for i := 0; i < len(s); i++ {
 		if s[i] >= utf8.RuneSelf {
@@ -66,8 +59,7 @@ func fullUpper(s string) string {
 	return strings.ToUpper(s)
 }
 
-// codePoints counts the characters in s the way Python counts a str: each UTF-8 character, each lone surrogate in its three-byte form,
-// and each other byte counts once.
+// codePoints counts Unicode code points in s (counting valid runes, three-byte lone surrogates, and raw bytes once each).
 func codePoints(s string) int {
 	count := 0
 	for i := 0; i < len(s); count++ {
@@ -81,9 +73,8 @@ func codePoints(s string) int {
 	return count
 }
 
-// clientRules returns the rules that decide which client variables a session keeps. Every client keeps the behaviour variables,
-// except that a remote client drops the behaviour variables that point at its own machine. A client on this machine also keeps its
-// toolchain and the extra names, and every client freezes a copy of the credential fragments with the rules.
+// clientRules builds the filtering policy for a client environment. Remote clients retain only non-host behavior variables;
+// local clients also retain toolchain variables and extra allowed names, freezing a snapshot of credentialFragments.
 func clientRules(local bool, extra []string) *Client {
 	rules := &Client{Local: local, Behaviour: []string{}, Names: []string{}, Prefixes: []string{}, Secret: slices.Clone(credentialFragments)}
 	for _, name := range clientBehaviour {
@@ -104,9 +95,7 @@ func clientRules(local bool, extra []string) *Client {
 	return rules
 }
 
-// travels reports whether a variable may travel from a client's shell into commands: the name is not a credential by the fragments and
-// does not start with ICEBATH_. The check applies to a listed toolchain name too, so NODE_AUTH_TOKEN never travels. Nil fragments apply
-// the current credential fragments, and an empty list treats every name as safe.
+// travels reports whether a variable may pass into command environments (not a secret and not ICEBATH_*).
 func travels(name string, fragments []string) bool {
 	if fragments == nil {
 		fragments = credentialFragments
@@ -118,8 +107,7 @@ func prefixed(name string, prefixes []string) bool {
 	return slices.ContainsFunc(prefixes, func(prefix string) bool { return strings.HasPrefix(name, prefix) })
 }
 
-// keeps reports whether the rules keep the variable: a behaviour variable always, and a variable that travels by the frozen credential
-// fragments when its name or a name prefix matches the rules
+// keeps reports whether c retains variable name (behavior variables always; toolchain/extra names if non-secret).
 func (c *Client) keeps(name string) bool {
 	if slices.Contains(c.Behaviour, name) {
 		return true
@@ -127,8 +115,7 @@ func (c *Client) keeps(name string) bool {
 	return travels(name, c.Secret) && (slices.Contains(c.Names, name) || prefixed(name, c.Prefixes))
 }
 
-// CheckClient returns ErrClient when the variables are more than a session takes: more than 256 variables, or more than 262144
-// characters in every name and value together, with each character counted the way Python counts a str.
+// CheckClient returns ErrClient if variables exceeds 256 entries or 262,144 total code points across keys and values.
 func CheckClient(variables map[string]string) error {
 	if len(variables) > clientMaxNames {
 		return ErrClient
@@ -143,8 +130,7 @@ func CheckClient(variables map[string]string) error {
 	return nil
 }
 
-// Kept returns the variables that the rules keep. A nil Client keeps every variable, which is how a client environment frozen without
-// rules is read.
+// Kept returns the subset of variables allowed by c, or all entries if c is nil.
 func (c *Client) Kept(variables map[string]string) map[string]string {
 	out := make(map[string]string, len(variables))
 	for name, value := range variables {
@@ -155,8 +141,7 @@ func (c *Client) Kept(variables map[string]string) map[string]string {
 	return out
 }
 
-// ClientVariables returns the variables in this process's shell that a session started from this process keeps from its client: the
-// behaviour variables, the toolchain and the extra names that the profile's client variables setting lists.
+// ClientVariables collects allowed behavior, toolchain, and extra variables from the current process environment.
 func ClientVariables(extra []string) map[string]string {
 	rules := clientRules(true, extra)
 	out := map[string]string{}
@@ -170,9 +155,7 @@ func ClientVariables(extra []string) map[string]string {
 	return out
 }
 
-// FreezeClient returns the client that a session freezes from the variables that came with its first message, kept by the rules for a
-// client on this machine or for a remote client, with extra listing the profile's client variables. It returns ErrClient for more
-// variables than a session takes.
+// FreezeClient validates and snapshots client environment variables using local or remote rules plus extra allowed names.
 func FreezeClient(variables map[string]string, local bool, extra []string) (*Client, error) {
 	if err := CheckClient(variables); err != nil {
 		return nil, err
@@ -182,8 +165,7 @@ func FreezeClient(variables map[string]string, local bool, extra []string) (*Cli
 	return client, nil
 }
 
-// Lookup returns a behaviour variable's value for the session: the client's value when the session's client is allowed to set the
-// variable, otherwise the value from the session profile's environment. It returns false when that source does not set the variable.
+// Lookup resolves a behavior variable from the frozen client environment if permitted, otherwise from cfg.
 func (c *Client) Lookup(cfg *config.Config, name string) (string, bool) {
 	if c == nil || slices.Contains(hostBehaviour, name) && !c.Local {
 		return cfg.LookupEnv(name)
@@ -192,9 +174,7 @@ func (c *Client) Lookup(cfg *config.Config, name string) (string, bool) {
 	return value, ok
 }
 
-// Tools returns the toolchain variables that a client on this machine sent. The session's commands start with these variables: every
-// kept variable except the behaviour variables and the variables that do not travel by the current credential fragments. A remote
-// client and a nil Client give a nil map.
+// Tools returns non-secret, non-behavior toolchain variables from a local client, or nil for remote/nil clients.
 func (c *Client) Tools() map[string]string {
 	if c == nil || !c.Local {
 		return nil
@@ -208,9 +188,8 @@ func (c *Client) Tools() map[string]string {
 	return out
 }
 
-// Toolchain returns the starting environment for the session's commands: base without the behaviour variables that the client sets.
-// For a client on this machine, every toolchain variable in base that the frozen rules cover is replaced by the client's own toolchain,
-// and PATH stays in base when the client's variables lack PATH.
+// Toolchain returns a command environment derived from base by stripping client behavior overrides and, for local clients,
+// replacing matched toolchain variables (preserving base PATH if the client omitted PATH).
 func (c *Client) Toolchain(base map[string]string) map[string]string {
 	env := maps.Clone(base)
 	if env == nil {

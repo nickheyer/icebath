@@ -14,37 +14,35 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// pickerLimit bounds how long a picker, a setting or a tool schema waits for a model list that is read again.
+// pickerLimit bounds model list fetches for pickers, settings, and tool schemas.
 const pickerLimit = 10 * time.Second
 
-// Services makes OpenRouter's images and videos, with the models OpenRouter's own image, model and video listings give.
+// Services implements OpenRouter image and video generation.
 type Services struct {
 	providers *provider.Registry
 	creds     *credentials.Registry
 }
 
-// Register adds the service and returns it, for the settings that offer what its listings and refusals state.
+// Register registers the OpenRouter generation service and returns it for settings callbacks.
 func Register(registry *generation.Registry, providers *provider.Registry, creds *credentials.Registry) *Services {
 	s := &Services{providers: providers, creds: creds}
 	registry.Register(s)
 	return s
 }
 
-// route returns the profile's OpenRouter provider key and address. The provider is added when an OpenRouter key is first found for it.
-// It is false without a provider and a key.
+// route resolves the OpenRouter provider credentials and base URL for the profile.
 func (s *Services) route(ctx context.Context, cfg *config.Config) (provider.Route, bool) {
 	route, ok := s.creds.Kind(ctx, s.providers, cfg, openrouterprovider.Name)
 	return shaped(route), ok
 }
 
-// view returns the profile's stored OpenRouter provider for the pickers, with nothing renewed or added. Without a provider it is
-// OpenRouter's own address without a key.
+// view reads the stored OpenRouter provider route for pickers without refreshing credentials.
 func (s *Services) view(cfg *config.Config) provider.Route {
 	route, _ := s.creds.KindView(s.providers, cfg, openrouterprovider.Name)
 	return shaped(route)
 }
 
-// shaped returns the route, with OpenRouter's own address when the route has no address.
+// shaped normalizes the OpenRouter route and applies the default base URL if empty.
 func shaped(route provider.Route) provider.Route {
 	route.BaseURL = strings.TrimRight(strings.TrimSpace(route.BaseURL), "/")
 	if route.BaseURL == "" {
@@ -54,7 +52,7 @@ func shaped(route provider.Route) provider.Route {
 	return route
 }
 
-// waiting returns a context that a picker, a setting or a tool schema reads a list under.
+// waiting returns a timeout context bounded by pickerLimit.
 func waiting() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), pickerLimit)
 }
@@ -69,7 +67,7 @@ func (s *Services) Services(*config.Config) []generation.Service {
 		Setup: generation.Setup{Badge: "paid", Prompt: "OpenRouter API key", Link: "https://openrouter.ai/keys",
 			Providers: []string{openrouterprovider.Name}},
 		Images: &generation.Images{
-			About:   "Many image models in one place, needs an OpenRouter API key",
+			About:   "Image models from OpenRouter using an OpenRouter API key",
 			Section: openrouterconfig.Key,
 			Model:   openrouterconfig.Model,
 			Models: func(ctx context.Context, cfg *config.Config) []generation.Model {
@@ -83,7 +81,7 @@ func (s *Services) Services(*config.Config) []generation.Service {
 			Generate: s.draw,
 		},
 		Videos: &generation.Videos{
-			About:   "Many video models in one place, needs an OpenRouter API key",
+			About:   "Video models from OpenRouter using an OpenRouter API key",
 			Section: openrouterconfig.VideoKey,
 			Model:   openrouterconfig.VideoModel,
 			Models: func(ctx context.Context, cfg *config.Config) []generation.Model {

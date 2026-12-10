@@ -2,7 +2,7 @@
 
 package security
 
-// Whether the path lies on a lasting mount: the containers whose own files a program loses run Linux, and every path of this system lasts
+// mounted always returns true on non-Linux hosts where ephemeral container filesystems do not apply.
 func mounted(string) bool {
 	return true
 }

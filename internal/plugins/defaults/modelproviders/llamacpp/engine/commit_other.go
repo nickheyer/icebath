@@ -2,7 +2,7 @@
 
 package engine
 
-// Bytes the system lets a program commit, which only Windows caps the server by: none
+// commitRoom returns remaining system commit headroom on platforms that enforce commit limits.
 func commitRoom() (int64, bool) {
 	return 0, false
 }

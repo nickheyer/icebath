@@ -19,7 +19,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// xAI's OIDC issuer and the client of its Grok CLI sign-in
+// OIDC endpoints and client constants for xAI Grok CLI OAuth.
 const (
 	Issuer    = "https://auth.x.ai"
 	discovery = Issuer + "/.well-known/openid-configuration"
@@ -27,13 +27,13 @@ const (
 	ClientID  = "b1a00492-073a-47ea-816f-4c329264a828"
 	scope     = "openid profile email offline_access grok-cli:access api:access"
 	grant     = "urn:ietf:params:oauth:grant-type:device_code"
-	// Renewal ahead of expiry of a token that lives long, and of one that lives at most 45 minutes
+	// Refresh lead times before token expiration (long-lived vs <= 45m tokens).
 	longSkew  = time.Hour
 	shortSkew = 2 * time.Minute
 	relogin   = "Sign in to xAI again in /providers."
 )
 
-// xAI sign-ins kept in accounts
+// oauth manages xAI OAuth credentials stored in user accounts.
 type oauth struct{}
 
 func (oauth) Credential(account credentials.Account) (credentials.Credential, bool) {
@@ -48,8 +48,7 @@ func (oauth) Credential(account credentials.Account) (credentials.Credential, bo
 		Expires: credentials.JWTExpiry(token), Identity: cmp.Or(credentials.Identity(token), credentials.Identity(account.Fields.GetString(xaiconfig.IDToken)))}, true
 }
 
-// Address of xAI's inference API for an xAI sign-in bearer of the provider: ICEBATH_XAI_BASE_URL, otherwise the provider's base URL, kept only when
-// it is HTTPS on x.ai so the bearer never leaves xAI. One refused is told as the provider's settings write it
+// Inference returns the xAI API base URL, falling back to OAuthBaseURL if the configured URL is not HTTPS on x.ai.
 func Inference(instance provider.Instance, fields interface {
 	LookupEnv(name string) (string, bool)
 }) string {
@@ -63,13 +62,13 @@ func Inference(instance provider.Instance, fields interface {
 	}
 	if problem := origin(candidate); problem != "" {
 		log.Warn().Str("base_url", instance.Address.Put(candidate)).Str("problem", problem).
-			Msg("An xAI base URL that would send the xAI sign-in elsewhere was refused, so xAI's own is used")
+			Msg("Ignored non-x.ai or non-HTTPS base URL for xAI OAuth; using default endpoint")
 		return xaiconfig.OAuthBaseURL
 	}
 	return candidate
 }
 
-// What keeps an address from being HTTPS on x.ai, empty when nothing does
+// origin validates that raw is an HTTPS URL on x.ai, returning the reason if invalid.
 func origin(raw string) string {
 	parsed, err := url.Parse(raw)
 	if err != nil {
@@ -87,7 +86,7 @@ func origin(raw string) string {
 	return ""
 }
 
-// How long before its expiry a token is renewed: an hour, or two minutes for one that lives at most 45
+// skew returns the pre-expiry refresh window for token.
 func skew(token string) time.Duration {
 	if expires := credentials.JWTExpiry(token); !expires.IsZero() {
 		if left := time.Until(expires); left > 0 && left <= 45*time.Minute {
@@ -106,7 +105,7 @@ func (oauth) Due(account credentials.Account) bool {
 	return !expires.IsZero() && time.Now().Add(skew(token)).After(expires)
 }
 
-// Whether the account holds an xAI sign-in, whose refresh token renews it once, so a copy in another profile can't share it
+// Rotates reports whether the account uses single-use xAI OAuth refresh tokens.
 func (oauth) Rotates(account credentials.Account) bool {
 	return account.Spec() == xaiconfig.Name && account.Name != "" && account.Fields.GetString(xaiconfig.RefreshToken) != ""
 }
@@ -127,7 +126,7 @@ func (oauth) Renew(ctx context.Context, account credentials.Account) (bool, erro
 	return true, account.Rewrite(tokens.fields())
 }
 
-// Tokens of an xAI sign-in and the endpoint they renew at
+// Tokens stores refreshed xAI OAuth credentials and token endpoint metadata.
 type Tokens struct {
 	Access, Refresh, ID string
 	Endpoint            string
@@ -143,24 +142,24 @@ func failed(message, code string, relogin bool) *credentials.AuthError {
 	return credentials.Failed(xaiconfig.Name, code, message, relogin, nil)
 }
 
-// Endpoints of xAI's OIDC discovery, each HTTPS on x.ai, asked through the proxy of the environment
+// discover fetches and validates the authorization and token endpoints from xAI OIDC discovery.
 func discover(ctx context.Context, env httpx.Env, wait time.Duration) (authorize, token string, err error) {
 	reply, err := credentials.Get(ctx, credentials.Client(env, wait), discovery, nil)
 	if err != nil {
-		failure := failed(fmt.Sprintf("icebath could not reach xAI's sign-in service: %s.", err), "xai_discovery_failed", false)
+		failure := failed(fmt.Sprintf("Could not reach xAI sign-in service: %s.", err), "xai_discovery_failed", false)
 		failure.Err = err
 		return "", "", failure
 	}
 	if reply.Status != 200 {
-		return "", "", failed(fmt.Sprintf("xAI's sign-in service answered with HTTP status %d. Try again later.", reply.Status), "xai_discovery_failed", false)
+		return "", "", failed(fmt.Sprintf("xAI sign-in service returned HTTP %d. Try again later.", reply.Status), "xai_discovery_failed", false)
 	}
 	payload, err := reply.JSON()
 	if err != nil {
-		return "", "", failed(fmt.Sprintf("xAI's sign-in service gave an answer that can't be read: %s.", err), "xai_discovery_invalid_json", false)
+		return "", "", failed(fmt.Sprintf("Invalid response from xAI sign-in service: %s.", err), "xai_discovery_invalid_json", false)
 	}
 	authorize, token = credentials.Text(payload["authorization_endpoint"]), credentials.Text(payload["token_endpoint"])
 	if authorize == "" || token == "" {
-		return "", "", failed("xAI's sign-in service did not say where to sign in. Try again later.", "xai_discovery_incomplete", false)
+		return "", "", failed("xAI OIDC discovery response is missing endpoints. Try again later.", "xai_discovery_incomplete", false)
 	}
 	for field, value := range map[string]string{"authorization_endpoint": authorize, "token_endpoint": token} {
 		if err := endpoint(value, field); err != nil {
@@ -170,26 +169,25 @@ func discover(ctx context.Context, env httpx.Env, wait time.Duration) (authorize
 	return authorize, token, nil
 }
 
-// Refuses an endpoint discovery or a cached field gave that isn't HTTPS on x.ai
+// endpoint rejects any OAuth endpoint that is not HTTPS on x.ai.
 func endpoint(raw, field string) error {
 	switch origin(raw) {
 	case "":
 		return nil
 	case "not HTTPS":
-		return failed(fmt.Sprintf("xAI gave a sign-in address that is not secure, so it was refused: %s.", strconv.Quote(raw)), "xai_discovery_invalid", false)
+		return failed(fmt.Sprintf("Refused insecure xAI sign-in URL: %s.", strconv.Quote(raw)), "xai_discovery_invalid", false)
 	case "no host", "malformed":
-		return failed(fmt.Sprintf("xAI gave a sign-in address with no host, so it was refused: %s.", strconv.Quote(raw)), "xai_discovery_invalid", false)
+		return failed(fmt.Sprintf("Refused xAI sign-in URL with missing host: %s.", strconv.Quote(raw)), "xai_discovery_invalid", false)
 	}
 	parsed, _ := url.Parse(raw)
-	return failed(fmt.Sprintf("The kept sign-in address %s is not on x.ai, so icebath refuses it in case someone changed it. %s",
+	return failed(fmt.Sprintf("Refused cached sign-in host %s because it is not on x.ai. %s",
 		strconv.Quote(parsed.Hostname()), relogin), "xai_discovery_invalid", false)
 }
 
-// Renews an xAI sign-in at its token endpoint through the proxy of the environment, discovering it when none is kept. The old refresh
-// token stays when none rotates in
+// Refresh exchanges refresh for new OAuth tokens at tokenEndpoint, discovering it if empty.
 func Refresh(ctx context.Context, env httpx.Env, refresh, tokenEndpoint string, wait time.Duration) (Tokens, error) {
 	if strings.TrimSpace(refresh) == "" {
-		return Tokens{}, failed("This xAI sign-in keeps no way to renew itself. "+relogin, "xai_auth_missing_refresh_token", true)
+		return Tokens{}, failed("Missing xAI refresh token. "+relogin, "xai_auth_missing_refresh_token", true)
 	}
 	if strings.TrimSpace(tokenEndpoint) == "" {
 		var err error
@@ -208,27 +206,27 @@ func Refresh(ctx context.Context, env httpx.Env, refresh, tokenEndpoint string, 
 	if reply.Status != 200 {
 		suffix := ""
 		if detail := reply.Text(); detail != "" {
-			suffix = " xAI said: " + strs.Sentence(detail)
+			suffix = " Details: " + strs.Sentence(detail)
 		}
 		if reply.Status == 403 {
-			return Tokens{}, failed("xAI refused to renew the sign-in, with HTTP status 403."+suffix+" Your plan may not include use outside the Grok "+
-				"app, and signing in again won't change that. Add an xAI API key account under xAI in /providers instead, or upgrade at https://x.ai/grok.",
+			return Tokens{}, failed("xAI token refresh failed with HTTP 403."+suffix+" Your plan may not allow usage outside the Grok "+
+				"app. Add an xAI API key in /providers or upgrade at https://x.ai/grok.",
 				"xai_oauth_tier_denied", false)
 		}
-		return Tokens{}, failed("xAI refused to renew the sign-in."+suffix, "xai_refresh_failed", reply.Status == 400 || reply.Status == 401)
+		return Tokens{}, failed("xAI token refresh failed."+suffix, "xai_refresh_failed", reply.Status == 400 || reply.Status == 401)
 	}
 	payload, err := reply.JSON()
 	if err != nil {
-		return Tokens{}, failed(fmt.Sprintf("xAI's answer to renewing the sign-in can't be read: %s.", err), "xai_refresh_invalid_json", false)
+		return Tokens{}, failed(fmt.Sprintf("Invalid JSON in xAI token refresh response: %s.", err), "xai_refresh_invalid_json", false)
 	}
 	tokens := issued(payload, refresh, tokenEndpoint)
 	if tokens.Access == "" {
-		return Tokens{}, failed("xAI renewed the sign-in without sending a new token. "+relogin, "xai_refresh_missing_access_token", true)
+		return Tokens{}, failed("xAI token refresh response is missing access_token. "+relogin, "xai_refresh_missing_access_token", true)
 	}
 	return tokens, nil
 }
 
-// Tokens an answer of the token endpoint gave, the refresh token kept when none rotated in
+// issued constructs Tokens from a token endpoint response, preserving refresh if not rotated.
 func issued(payload map[string]any, refresh, tokenEndpoint string) Tokens {
 	return Tokens{Access: credentials.Text(payload["access_token"]), Refresh: cmp.Or(credentials.Text(payload["refresh_token"]), strings.TrimSpace(refresh)),
 		ID: credentials.Text(payload["id_token"]), Endpoint: tokenEndpoint, Refreshed: time.Now().UTC().Format("2006-01-02T15:04:05.000000Z")}
@@ -240,7 +238,7 @@ var SignIn = credentials.SignIn{Spec: xaiconfig.Name, Title: "Grok account with 
 func signIn(p *credentials.Prompter) (credentials.Signed, error) {
 	p.Say("")
 	p.Say("Signing in to your Grok account with SuperGrok.")
-	p.Say("This sign-in is icebath's own.")
+	p.Say("This sign-in is configured for icebath.")
 	wait := p.Wait(20 * time.Second)
 	_, tokenEndpoint, err := discover(p.Ctx, p.Env, wait)
 	if err != nil {
@@ -255,9 +253,9 @@ func signIn(p *credentials.Prompter) (credentials.Signed, error) {
 	if reply.Status != 200 {
 		detail := ""
 		if text := reply.Text(); text != "" {
-			detail = " xAI said: " + strs.Sentence(text)
+			detail = " Details: " + strs.Sentence(text)
 		}
-		return credentials.Signed{}, failed(fmt.Sprintf("xAI refused to hand out a sign-in code, with HTTP status %d.%s", reply.Status, detail),
+		return credentials.Signed{}, failed(fmt.Sprintf("xAI device code request failed with HTTP %d.%s", reply.Status, detail),
 			"device_code_request_failed", false)
 	}
 	device, err := reply.JSON()
@@ -271,16 +269,16 @@ func signIn(p *credentials.Prompter) (credentials.Signed, error) {
 		}
 	}
 	if len(missing) > 0 {
-		return credentials.Signed{}, failed("xAI's sign-in code came back without "+strings.Join(missing, ", ")+". Start the sign-in again.",
+		return credentials.Signed{}, failed("xAI device code response is missing "+strings.Join(missing, ", ")+". Restart sign-in.",
 			"device_code_invalid", false)
 	}
 	interval, ok := config.Whole(device["interval"])
 	if !ok {
-		return credentials.Signed{}, fmt.Errorf("xAI gave a sign-in code that can't be used, because its wait %v is not a whole number.", device["interval"])
+		return credentials.Signed{}, fmt.Errorf("Invalid polling interval %v in xAI device code response.", device["interval"])
 	}
 	expires, ok := config.Whole(device["expires_in"])
 	if !ok {
-		return credentials.Signed{}, fmt.Errorf("xAI gave a sign-in code that can't be used, because its lifetime %v is not a whole number.", device["expires_in"])
+		return credentials.Signed{}, fmt.Errorf("Invalid expiration %v in xAI device code response.", device["expires_in"])
 	}
 	p.Instructions(cmp.Or(credentials.Text(device["verification_uri_complete"]), credentials.Text(device["verification_uri"])), credentials.Text(device["user_code"]))
 	p.Pending("Waiting for you to approve the sign-in.")
@@ -293,9 +291,9 @@ func signIn(p *credentials.Prompter) (credentials.Signed, error) {
 		Expires:  time.Duration(expires) * time.Second,
 		Interval: time.Duration(max(1, interval)) * time.Second,
 		Granted: func(payload map[string]any) error {
-			for _, field := range [][2]string{{"access_token", "an"}, {"refresh_token", "a"}} {
-				if credentials.Text(payload[field[0]]) == "" {
-					return failed(fmt.Sprintf("xAI approved the sign-in without sending %s %s. Start the sign-in again.", field[1], field[0]),
+			for _, name := range []string{"access_token", "refresh_token"} {
+				if credentials.Text(payload[name]) == "" {
+					return failed(fmt.Sprintf("xAI sign-in response is missing %s. Restart sign-in.", name),
 						"xai_device_token_invalid", false)
 				}
 			}

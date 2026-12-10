@@ -5,8 +5,7 @@ import (
 	"testing"
 )
 
-// alpha names every process icebath. Here the name says what the process is, within the fifteen bytes Linux keeps, and never holds what
-// a user wrote, a key or a path: a profile is named only while it has a profile's shape
+// Verify Title formatting enforces the 15-byte limit and rejects unsafe or invalid profile names.
 func TestTheTitleOfAProcess(t *testing.T) {
 	for _, c := range []struct {
 		title Title
@@ -35,19 +34,19 @@ func TestTheTitleOfAProcess(t *testing.T) {
 	} {
 		got := c.title.String()
 		if got != c.want {
-			t.Errorf("%+v is named %q, want %q", c.title, got, c.want)
+			t.Errorf("%+v.String() = %q; want %q", c.title, got, c.want)
 		}
 		if len(got) > titleBytes {
-			t.Errorf("%+v is named %q, past %d bytes", c.title, got, titleBytes)
+			t.Errorf("%+v.String() = %q; exceeds %d bytes", c.title, got, titleBytes)
 		}
 		for _, banned := range []string{"/", "\x1b", "\n", "'", ">", " key"} {
 			if strings.Contains(got, banned) {
-				t.Errorf("%+v is named %q, which holds %q", c.title, got, banned)
+				t.Errorf("%+v.String() = %q; contains disallowed substring %q", c.title, got, banned)
 			}
 		}
 	}
 	Retitle(Title{Profile: "work"})
 	if name, _ := Titled(); name != "icebath work" {
-		t.Errorf("the name kept is %q", name)
+		t.Errorf("Titled() = %q; want %q", name, "icebath work")
 	}
 }

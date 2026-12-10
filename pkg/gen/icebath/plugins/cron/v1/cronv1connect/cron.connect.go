@@ -211,37 +211,37 @@ var (
 
 // CronServiceClient is a client for the icebath.plugins.cron.v1.CronService service.
 type CronServiceClient interface {
-	// Jobs of the profile, those due soonest first
+	// Lists profile jobs ordered by next scheduled run.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Makes a job, or changes the one the id names
+	// Creates a new job or updates an existing job by ID.
 	Save(context.Context, *v1.SaveRequest) (*v1.SaveResponse, error)
 	Pause(context.Context, *v1.JobRequest) (*v1.JobResponse, error)
 	Resume(context.Context, *v1.JobRequest) (*v1.JobResponse, error)
 	Remove(context.Context, *v1.JobRequest) (*v1.JobResponse, error)
-	// Runs the job now in the background, the context given for this run alone
+	// Runs a job immediately in the background with optional one-off context.
 	Run(context.Context, *v1.RunRequest) (*v1.JobResponse, error)
-	// Stops the job's run going on, in this icebath or another
+	// Cancels an active job run on this or another icebath instance.
 	Cancel(context.Context, *v1.JobRequest) (*v1.JobResponse, error)
-	// Kept outputs of the job's runs, newest first, and the text of one
+	// Lists saved run outputs for a job, newest first.
 	Outputs(context.Context, *v1.JobRequest) (*v1.OutputsResponse, error)
 	Output(context.Context, *v1.OutputRequest) (*v1.OutputResponse, error)
-	// Notes the job keeps across runs, and a change of one
+	// Lists or updates persistent key-value notes stored across job runs.
 	Notes(context.Context, *v1.JobRequest) (*v1.NotesResponse, error)
 	Note(context.Context, *v1.NoteRequest) (*v1.NotesResponse, error)
-	// Blueprints to fill in, and a job made of one
+	// Lists job blueprints and instantiates a job from one.
 	Blueprints(context.Context, *v1.BlueprintsRequest) (*v1.BlueprintsResponse, error)
 	Fill(context.Context, *v1.FillRequest) (*v1.SaveResponse, error)
-	// Jobs offered that wait for an answer, and taking one, which makes its job, or dismissing one, which is not offered again
+	// Lists pending job suggestions, accepts one to create a job, or dismisses one permanently.
 	Suggestions(context.Context, *v1.SuggestionsRequest) (*v1.SuggestionsResponse, error)
 	Accept(context.Context, *v1.SuggestionRequest) (*v1.SaveResponse, error)
 	Dismiss(context.Context, *v1.SuggestionRequest) (*v1.DismissResponse, error)
-	// When a schedule as typed runs next, or why it can't be read
+	// Parses a schedule expression and returns upcoming run times or validation errors.
 	Preview(context.Context, *v1.PreviewRequest) (*v1.PreviewResponse, error)
-	// Incidents of the jobs of the profile, newest activity first
+	// Lists job incidents for the profile, ordered by most recent activity.
 	Incidents(context.Context, *v1.IncidentsRequest) (*v1.IncidentsResponse, error)
-	// Acknowledges an incident, so failures of its kind are no longer told, a failure with another error opening an incident of its own
+	// Acknowledges an incident to suppress repeat alerts for the same error until a different error occurs.
 	Ack(context.Context, *v1.AckRequest) (*v1.AckResponse, error)
-	// Lifts a provider's hold on its jobs, so they run again, each missed run as its misfire rule says
+	// Clears a provider rate-limit or quota hold so blocked jobs resume according to their misfire policy.
 	Lift(context.Context, *v1.LiftRequest) (*v1.LiftResponse, error)
 }
 
@@ -253,37 +253,37 @@ func NewCronServiceClient(client *connect.Client) CronServiceClient {
 
 // CronServiceHandler is an implementation of the icebath.plugins.cron.v1.CronService service.
 type CronServiceHandler interface {
-	// Jobs of the profile, those due soonest first
+	// Lists profile jobs ordered by next scheduled run.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Makes a job, or changes the one the id names
+	// Creates a new job or updates an existing job by ID.
 	Save(context.Context, *v1.SaveRequest) (*v1.SaveResponse, error)
 	Pause(context.Context, *v1.JobRequest) (*v1.JobResponse, error)
 	Resume(context.Context, *v1.JobRequest) (*v1.JobResponse, error)
 	Remove(context.Context, *v1.JobRequest) (*v1.JobResponse, error)
-	// Runs the job now in the background, the context given for this run alone
+	// Runs a job immediately in the background with optional one-off context.
 	Run(context.Context, *v1.RunRequest) (*v1.JobResponse, error)
-	// Stops the job's run going on, in this icebath or another
+	// Cancels an active job run on this or another icebath instance.
 	Cancel(context.Context, *v1.JobRequest) (*v1.JobResponse, error)
-	// Kept outputs of the job's runs, newest first, and the text of one
+	// Lists saved run outputs for a job, newest first.
 	Outputs(context.Context, *v1.JobRequest) (*v1.OutputsResponse, error)
 	Output(context.Context, *v1.OutputRequest) (*v1.OutputResponse, error)
-	// Notes the job keeps across runs, and a change of one
+	// Lists or updates persistent key-value notes stored across job runs.
 	Notes(context.Context, *v1.JobRequest) (*v1.NotesResponse, error)
 	Note(context.Context, *v1.NoteRequest) (*v1.NotesResponse, error)
-	// Blueprints to fill in, and a job made of one
+	// Lists job blueprints and instantiates a job from one.
 	Blueprints(context.Context, *v1.BlueprintsRequest) (*v1.BlueprintsResponse, error)
 	Fill(context.Context, *v1.FillRequest) (*v1.SaveResponse, error)
-	// Jobs offered that wait for an answer, and taking one, which makes its job, or dismissing one, which is not offered again
+	// Lists pending job suggestions, accepts one to create a job, or dismisses one permanently.
 	Suggestions(context.Context, *v1.SuggestionsRequest) (*v1.SuggestionsResponse, error)
 	Accept(context.Context, *v1.SuggestionRequest) (*v1.SaveResponse, error)
 	Dismiss(context.Context, *v1.SuggestionRequest) (*v1.DismissResponse, error)
-	// When a schedule as typed runs next, or why it can't be read
+	// Parses a schedule expression and returns upcoming run times or validation errors.
 	Preview(context.Context, *v1.PreviewRequest) (*v1.PreviewResponse, error)
-	// Incidents of the jobs of the profile, newest activity first
+	// Lists job incidents for the profile, ordered by most recent activity.
 	Incidents(context.Context, *v1.IncidentsRequest) (*v1.IncidentsResponse, error)
-	// Acknowledges an incident, so failures of its kind are no longer told, a failure with another error opening an incident of its own
+	// Acknowledges an incident to suppress repeat alerts for the same error until a different error occurs.
 	Ack(context.Context, *v1.AckRequest) (*v1.AckResponse, error)
-	// Lifts a provider's hold on its jobs, so they run again, each missed run as its misfire rule says
+	// Clears a provider rate-limit or quota hold so blocked jobs resume according to their misfire policy.
 	Lift(context.Context, *v1.LiftRequest) (*v1.LiftResponse, error)
 }
 

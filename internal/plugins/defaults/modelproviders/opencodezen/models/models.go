@@ -20,12 +20,11 @@ func Register(registry *models.Registry) {
 	registry.Register(models.Listing{Provider: opencodezenconfig.GoName, Read: Read})
 }
 
-// Owner that OpenCode's listings give every model, which is the relay and not the model's maker
+// relay is the placeholder vendor name used by OpenCode listings instead of the model's creator.
 const relay = "opencode"
 
-// Read takes the facts that an OpenCode listing item states in the relay's own layout: the APIs that serve the model with the recommended
-// one first, its limits, its abilities and reasoning controls, the media it takes and gives, and its prices. A value with an unexpected
-// shape is logged and gives nothing.
+// Read parses an OpenCode model listing entry into facts (APIs, token limits, capabilities, modalities, and pricing).
+// Unexpected field shapes are logged and ignored.
 func Read(item map[string]any, facts *provider.Facts) {
 	if strings.EqualFold(facts.Vendor, relay) {
 		facts.Vendor = ""
@@ -40,7 +39,7 @@ func Read(item map[string]any, facts *provider.Facts) {
 		facts.MaxInput = cmp.Or(models.Positive(limits["input"]), facts.MaxInput)
 		facts.MaxOutput = cmp.Or(models.Positive(limits["output"]), facts.MaxOutput)
 	}
-	// A cost by medium, the relay's own layout, decides the prices; a cost in another layout keeps the host's reading of it
+	// Parse per-modality pricing when structured under cost.text; other layouts leave existing pricing intact.
 	if cost, priced := item["cost"].(map[string]any); priced {
 		if _, layout := cost["text"].(map[string]any); layout {
 			facts.Price = price(cost)
@@ -52,12 +51,11 @@ func Read(item map[string]any, facts *provider.Facts) {
 		abilities(capabilities, facts)
 	case nil:
 	default:
-		log.Debug().Str("model", facts.ID).Msg("An OpenCode listing row has capabilities that are not an object, so they were left out")
+		log.Debug().Str("model", facts.ID).Msg("ignoring non-object capabilities in OpenCode listing row")
 	}
 }
 
-// media returns the media a listing names by media type as the words the host uses, image for image/png and pdf for application/pdf,
-// each once
+// media normalizes MIME types into deduplicated modality names (e.g., "image/png" -> "image", "application/pdf" -> "pdf").
 func media(names []string) []string {
 	out := names[:0:0]
 	for _, name := range names {
@@ -74,13 +72,12 @@ func media(names []string) []string {
 	return out
 }
 
-// apis takes the APIs that the item lists the model under, the recommended one first, and the reply field that carries the model's
-// reasoning on the first of them that names one
+// apis populates supported APIs (prioritizing recommended_api) and sets the reasoning field from the first entry that specifies one.
 func apis(item map[string]any, facts *provider.Facts) {
 	served, ok := item["api"].(map[string]any)
 	if !ok {
 		if item["api"] != nil {
-			log.Debug().Str("model", facts.ID).Msg("An OpenCode listing row has APIs that are not an object, so they were left out")
+			log.Debug().Str("model", facts.ID).Msg("ignoring non-object api field in OpenCode listing row")
 		}
 		return
 	}
@@ -106,14 +103,12 @@ func apis(item map[string]any, facts *provider.Facts) {
 	}
 }
 
-// apiOf returns the API that the host sends which a listing's API name is, such as chat-completions or generate-content. Empty for an API
-// the host does not send
+// apiOf maps an OpenCode API identifier (such as "chat-completions" or "generate-content") to a supported APIMode.
 func apiOf(name string) provider.APIMode {
 	return cmp.Or(provider.APIOfEndpoint(strings.ReplaceAll(name, "-", "/")), provider.APIOfEndpoint(strings.ReplaceAll(name, "-", "")))
 }
 
-// abilities takes what the item's capabilities say the model does: tools, structured output, temperature, prompt cache markers and
-// reasoning
+// abilities extracts tool, structured output, temperature, caching, and reasoning flags from capabilities.
 func abilities(capabilities map[string]any, facts *provider.Facts) {
 	if tools, ok := capabilities["tools"].(map[string]any); ok {
 		if supported, ok := tools["supported"].(bool); ok {
@@ -141,18 +136,17 @@ func abilities(capabilities map[string]any, facts *provider.Facts) {
 	}
 }
 
-// reasoning takes the reasoning controls a listing states: whether the model reasons, the efforts it takes, an on and off switch, a budget
-// in tokens and the effort it uses when a request asks none
+// reasoning parses reasoning support, effort levels, toggle capability, token budget support, and default effort.
 func reasoning(stated map[string]any, r *provider.Reasoning) {
-	efforts := words(stated["effort"])
+	efforts := lowerStrings(stated["effort"])
 	toggle, switched := stated["toggle"].(bool)
 	_, budgeted := stated["budget"].(map[string]any)
-	supported, said := stated["supported"].(bool)
-	if !said && len(efforts) == 0 && !switched && !budgeted {
+	supported, hasSupported := stated["supported"].(bool)
+	if !hasSupported && len(efforts) == 0 && !switched && !budgeted {
 		return
 	}
 	r.Known = true
-	r.Takes = supported || !said && (len(efforts) > 0 || toggle || budgeted)
+	r.Takes = supported || !hasSupported && (len(efforts) > 0 || toggle || budgeted)
 	if len(efforts) > 0 {
 		r.Efforts = efforts
 	}
@@ -171,24 +165,22 @@ func reasoning(stated map[string]any, r *provider.Reasoning) {
 	}
 }
 
-// words returns the lower case texts of a list, leaving out any that are not text
-func words(value any) []string {
+// lowerStrings extracts trimmed lowercase strings from a slice, skipping non-string entries.
+func lowerStrings(value any) []string {
 	list, _ := value.([]any)
 	var out []string
 	for _, raw := range list {
-		if word, ok := raw.(string); ok && strings.TrimSpace(word) != "" {
-			out = append(out, strings.ToLower(strings.TrimSpace(word)))
+		if item, ok := raw.(string); ok && strings.TrimSpace(item) != "" {
+			out = append(out, strings.ToLower(strings.TrimSpace(item)))
 		}
 	}
 	return out
 }
 
-// rate is one side of a text cost in USD for a million tokens: its price, and for input the prices of reading the cache, writing it, and
-// writing it to keep an hour or longer
+// rate stores per-million-token USD pricing for one direction (input or output), including cache read/write rates.
 type rate struct{ price, read, write, long string }
 
-// price returns the item's text prices, with the prices of the smallest prompt size that an override names as the prices above that size.
-// nil when the cost states no price
+// price builds text pricing from cost.text, applying the lowest context-size override as the tiered threshold price.
 func price(cost map[string]any) *provider.Price {
 	text, _ := cost["text"].(map[string]any)
 	input, _ := text["input"].(map[string]any)
@@ -222,7 +214,7 @@ func price(cost map[string]any) *provider.Price {
 	return stated
 }
 
-// rateOf returns the prices one side of a text cost states
+// rateOf parses base and cache rates from a single input or output cost object.
 func rateOf(stated map[string]any) rate {
 	r := rate{price: amount(stated["price"])}
 	if cache, ok := stated["cache"].(map[string]any); ok {
@@ -232,14 +224,13 @@ func rateOf(stated map[string]any) rate {
 	return r
 }
 
-// written returns a cache write price: the price itself, or the price of the shortest cache lifetime that a price is given for. long is the
-// price of the shortest lifetime of an hour or longer that a price is given for, empty when no such lifetime has one
+// written extracts the shortest-TTL cache write price and the shortest >=1h cache write price (long).
 func written(value any) (write, long string) {
 	lifetimes, ok := value.(map[string]any)
 	if !ok {
 		return amount(value), ""
 	}
-	var shortest, held time.Duration
+	var shortest, minLong time.Duration
 	for _, lifetime := range slices.Sorted(maps.Keys(lifetimes)) {
 		span, err := time.ParseDuration(strings.TrimSpace(lifetime))
 		cost := amount(lifetimes[lifetime])
@@ -249,14 +240,14 @@ func written(value any) (write, long string) {
 		if write == "" || span < shortest {
 			write, shortest = cost, span
 		}
-		if span >= time.Hour && (long == "" || span < held) {
-			long, held = cost, span
+		if span >= time.Hour && (long == "" || span < minLong) {
+			long, minLong = cost, span
 		}
 	}
 	return write, long
 }
 
-// overrides returns the prices of one side of a text cost past each prompt size that one of its overrides names as its only condition
+// overrides extracts tiered rates keyed by prompt token threshold from single-condition context overrides.
 func overrides(stated map[string]any) map[int]rate {
 	out := map[int]rate{}
 	list, _ := stated["overrides"].([]any)
@@ -270,7 +261,7 @@ func overrides(stated map[string]any) map[int]rate {
 	return out
 }
 
-// past returns the prompt size in tokens past which an override applies, for an override whose one condition is the prompt size
+// past returns the context token threshold when when has a single context condition (gt or gte).
 func past(when map[string]any) (int, bool) {
 	context, _ := when["context"].(map[string]any)
 	if len(when) != 1 || len(context) != 1 {
@@ -285,7 +276,7 @@ func past(when map[string]any) (int, bool) {
 	return 0, false
 }
 
-// amount returns a price given as a JSON number or as numeric text, empty for anything else and for a number that is no price
+// amount formats a valid numeric price string, returning empty for non-numeric or invalid values.
 func amount(value any) string {
 	if _, ok := models.Rate(value); ok {
 		return strings.TrimSpace(models.Scalar(value))

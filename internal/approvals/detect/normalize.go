@@ -13,7 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
-// Longest commands, and longest without a separator, the rules read; deepest real $( nesting; most separators
+// Size, unseparated length, substitution depth, and separator limits for command scanning.
 const (
 	maxCommandChars      = 128000
 	maxUnseparatedChars  = 4096
@@ -28,14 +28,14 @@ var (
 	emptyLiterals    = strings.NewReplacer("''", "", `""`, "")
 )
 
-// Command spelled so escapes, ANSI-C quoting, full width letters, spelled out homes and splicing can't hide what it does. $'...' is
-// decoded first: the escape strip would leave $'\x72\x6d' as $'x72x6d', and the home folds must see a decoded path
+// normalize decodes $'...' strings, applies NFKC, folds home paths, strips escapes/empty quotes, and normalizes $IFS.
+// $'...' expansion runs first so escaped hex commands (e.g., $'\x72\x6d') and encoded paths decode before escape stripping and folding.
 func (r *Reader) normalize(l shell.Lexer, command string) string {
 	command = shell.ExpandANSIC(command)
 	command = norm.NFKC.String(strings.ReplaceAll(term.StripANSI(command), "\x00", ""))
-	// A continuation goes before the escape strip, whose class skips newlines and would leave the backslash between two words
+	// Strip line continuations before general escape stripping so trailing backslashes do not fuse adjacent tokens.
 	command = lineContinuation.ReplaceAllString(command, "")
-	// The folds run before the escape strip, which would dissolve C:\Users\me into C:Usersme
+	// Fold homes before stripping backslashes so Windows paths like C:\Users\me remain intact for matching.
 	command = r.fold(command)
 	command = escaped.ReplaceAllString(command, "${1}")
 	command = emptyLiterals.Replace(command)
@@ -45,7 +45,7 @@ func (r *Reader) normalize(l shell.Lexer, command string) string {
 	return command
 }
 
-// Command lowered save for words starting with a dash, whose case can matter
+// lowerKeepingFlags lowercases text while preserving case on dash-prefixed flags.
 func lowerKeepingFlags(text string) string {
 	var b strings.Builder
 	for i := 0; i < len(text); {
@@ -69,10 +69,8 @@ func lowerKeepingFlags(text string) string {
 	return b.String()
 }
 
-// Whether the command is too long, split too often or nested too deep to read safely. Separators are counted without quoting, so a quoted
-// one counts too: past the ceiling the command is refused rather than read in part. The nesting is the author's, read after NFKC (a $ and
-// a full width paren U+FF08 fold to $() with and without line continuations (bash reads $\<newline>( as $(); nesting only the escape strip makes
-// (\$\() is no nesting to bash and is left to the scan budget
+// parserLimitExceeded reports whether command exceeds length, separator count, or substitution nesting limits.
+// Substitution depth is checked after NFKC folding (with and without line continuations).
 func parserLimitExceeded(command string) bool {
 	n := utf8.RuneCountInString(command)
 	if n > maxCommandChars || n > maxUnseparatedChars && !strings.ContainsAny(command, ";&|\n") {

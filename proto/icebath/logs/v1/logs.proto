@@ -5,74 +5,72 @@ package icebath.logs.v1;
 import "google/protobuf/timestamp.proto";
 
 service LogsService {
-  // The logs of the profile: those of icebath, each read from the files of the profile and of the icebath folder as one, the crash reports,
-  // and every log a feature keeps, each with how much it holds and when it was written
+  // Lists available log files for a profile, including core logs, crash reports, and feature logs, with size and modification time.
   rpc Files(FilesRequest) returns (FilesResponse);
-  // The last records of a log that pass the filter, as many as asked for, and where following it goes on from. Or those of the log and
-  // filter the words of /logs ask for, answered with what the words came to
+  // Returns the most recent filtered log records and file offsets for tailing, optionally parsed from a /logs command string.
   rpc Read(ReadRequest) returns (ReadResponse);
-  // The records written to a log from where a read left it that pass the filter, as they are written
+  // Streams new filtered log records starting from the given file offsets.
   rpc Follow(FollowRequest) returns (stream FollowResponse);
 }
 
-// A log a user reads
+// Log file metadata.
 message File {
-  // What a read names it by, such as icebath, errors or tool_calls
+  // Log identifier (e.g., "icebath", "errors", "tool_calls").
   string name = 1;
   string title = 2;
-  // Files it is read from as one
+  // Underlying file paths aggregated into this logical log.
   repeated string paths = 3;
-  // A log of icebath itself, whose lines are records
+  // True if this is a structured core log.
   bool own = 4;
   int64 size = 5;
-  // When it was last written, unset for one never written
+  // Last modification timestamp; unset if never written.
   google.protobuf.Timestamp written = 6;
-  // Files it turned over to that are kept
+  // Number of retained rotated log files.
   int32 older = 7;
 }
 
-// Which records of a log are read
+// Filter criteria for reading log records.
 message Filter {
-  // Least level a record has: debug, info, warn or error. Any when empty
+  // Minimum log level ("debug", "info", "warn", "error"). Matches all levels when empty.
   string level = 1;
-  // Part of icebath the records are of, such as gateway or telegram, or a folder of the code they were written from
+  // Component or package name filter (e.g., "gateway", "telegram").
   string component = 2;
-  // Session the records are of, or the start of its id
+  // Session ID or prefix filter.
   string session = 3;
-  // Records written from then on: a length of time back, such as 30m, 2h or 1d, a day, or a time, such as 2026-12-01 09:30 or 09:30
+  // Start time filter: relative duration (e.g., "30m", "2h", "1d"), date, or timestamp (e.g., "2026-12-01 09:30", "09:30").
   string since = 4;
-  // Words every record holds, in any case
+  // Case-insensitive substring filter.
   string search = 5;
 }
 
-// One record of a log as a user reads it
+// Parsed log record.
 message Record {
-  // Unset for a line that says no time
+  // Record timestamp; unset if the line has no timestamp.
   google.protobuf.Timestamp time = 1;
-  // trace, debug, info, warn, error, fatal or panic. Empty for a line that says none
+  // Log level ("trace", "debug", "info", "warn", "error", "fatal", "panic"), or empty if absent.
   string level = 2;
   string message = 3;
-  // Place in the code it was written from, and the part of icebath that is
+  // Source location and component name.
   string caller = 4;
   string component = 5;
   string session = 6;
   string profile = 7;
-  // Every other field it holds, in order
+  // Additional structured fields in original order.
   repeated Field fields = 8;
-  // The lines as the file holds them
+  // Raw log lines from the file.
   string text = 9;
-  // The record as a line a user reads
+  // Formatted log line for display.
   string line = 10;
 }
 
-// A field of a record, its value as text
+// Structured log field as a key-value pair.
 message Field {
   string name = 1;
   string value = 2;
 }
 
 message FilesRequest {
-  // Profile whose logs are listed, the one in use when empty
+  // Target profile. Defaults to the active profile when empty.
   string profile = 1;
 }
 
@@ -81,44 +79,44 @@ message FilesResponse {
 }
 
 message ReadRequest {
-  // Profile whose log is read, the one in use when empty
+  // Target profile. Defaults to the active profile when empty.
   string profile = 1;
-  // Name of the log, icebath when empty
+  // Log name. Defaults to "icebath" when empty.
   string file = 2;
   Filter filter = 3;
-  // Records read, the most a read gives when zero
+  // Maximum records to return. Uses the default page limit when 0.
   int32 count = 4;
-  // The files the log turned over to are read too, before it
+  // Includes rotated older log files before the active file.
   bool older = 5;
-  // The words of /logs as typed, read in place of file, filter, count and older
+  // Raw /logs command arguments, overriding file, filter, count, and older.
   string line = 6;
 }
 
 message ReadResponse {
   File file = 1;
-  // The filter the records passed, as the words of a line came to it
+  // Effective filter after parsing any /logs command line.
   Filter filter = 2;
   repeated Record records = 3;
-  // More records pass before these
+  // True if older matching records were truncated.
   bool cut = 4;
-  // Where following the log goes on from in each of its files, in the order of its paths
+  // Byte offsets for resuming with Follow, ordered to match file.paths.
   repeated int64 offsets = 5;
-  // Records asked for, as the words of a line came to it
+  // Effective count and older flags after parsing any /logs command line.
   int32 count = 6;
   bool older = 7;
 }
 
 message FollowRequest {
-  // Profile whose log is followed, the one in use when empty
+  // Target profile. Defaults to the active profile when empty.
   string profile = 1;
   string file = 2;
   Filter filter = 3;
-  // Where each of its files is followed from, as a read gave them. The ends of the files when empty
+  // Starting byte offsets per file from ReadResponse. Defaults to EOF when empty.
   repeated int64 offsets = 4;
 }
 
 message FollowResponse {
   repeated Record records = 1;
-  // Where the follow is in each of the files of the log after these records, which a follow started again goes on from
+  // Updated byte offsets after these records for resuming Follow.
   repeated int64 offsets = 2;
 }

@@ -9,8 +9,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// sessionsListingSeed stores upstream's _seed_listing: two app sessions, a telegram one, an ended one in /proj/a, an archived one and a
-// hidden one, each titled so the rule for empty sessions lists it
+// sessionsListingSeed creates the standard upstream _seed_listing fixture set.
 func sessionsListingSeed(t *testing.T, st *store) {
 	t.Helper()
 	for _, record := range []*sessionsv1.Session{{Id: "sessions-li-app1", Title: "app one"}, {Id: "sessions-li-app2", Title: "app two"},
@@ -24,21 +23,19 @@ func sessionsListingSeed(t *testing.T, st *store) {
 	storedExec(t, st, `UPDATE sessions SET archived = 1 WHERE id = 'sessions-li-arch'`)
 }
 
-// sessionsListed lists the filter and returns the ids it holds sorted, failing the test unless Count counts as many
+// sessionsListed lists matching IDs sorted and asserts Count returns the same total.
 func sessionsListed(t *testing.T, st *store, f *sessionsv1.Filter) []string {
 	t.Helper()
 	ids := slices.Sorted(slices.Values(listedIDs(t, st, f)))
 	if n, err := st.Count(t.Context(), f); err != nil || n != len(ids) {
-		t.Fatalf("Count(%v) = %d, %v, the listing holds %v", f, n, err, ids)
+		t.Fatalf("Count(%v) = %d, %v, list returned %v", f, n, err, ids)
 	}
 	return ids
 }
 
-// The default listing leaves out archived and hidden sessions and keeps an ended one; the archive switches add or keep only the archived
-// sessions and the hidden switch adds the hidden one; a source narrows, excluded sources go, and a source holds together with the archive
-// switch; a folder admits the sessions at or under it; and each count matches its listing (upstream
+// TestSessionsContractListingSwitches verifies archive, hidden, source, and directory filter flags and matching Count totals (upstream
 // test_list_default_excludes_archived_and_hidden, test_list_archived_and_hidden_switches, test_list_source_filters,
-// test_list_cwd_prefix_filter, test_session_counts_match_listing, test_kanban_rows_stay_out_of_the_session_list)
+// test_list_cwd_prefix_filter, test_session_counts_match_listing, test_kanban_rows_stay_out_of_the_session_list).
 func TestSessionsContractListingSwitches(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -63,14 +60,13 @@ func TestSessionsContractListingSwitches(t *testing.T) {
 		{&sessionsv1.Filter{Directory: "/nowhere"}, nil},
 	} {
 		if got := sessionsListed(t, st, c.filter); !slices.Equal(got, c.want) {
-			t.Errorf("the listing %v holds %v, want %v", c.filter, got, c.want)
+			t.Errorf("list(%v) = %v, want %v", c.filter, got, c.want)
 		}
 	}
 }
 
-// Pages by offset over a store that does not change lose and repeat nothing, and with KeepPins every page carries the pinned session, in
-// its own place on its page and after the page elsewhere, also a page past the end (upstream test_list_windows_lose_and_duplicate_nothing,
-// test_list_include_pinned_backfills_beyond_the_window)
+// TestSessionsContractPagesLoseAndRepeatNothing verifies offset pagination and KeepPins backfill across windows (upstream
+// test_list_windows_lose_and_duplicate_nothing, test_list_include_pinned_backfills_beyond_the_window).
 func TestSessionsContractPagesLoseAndRepeatNothing(t *testing.T) {
 	t.Parallel()
 	st, _ := openTestStore(t, t.TempDir())
@@ -82,7 +78,7 @@ func TestSessionsContractPagesLoseAndRepeatNothing(t *testing.T) {
 			paged = append(paged, listedIDs(t, st, &sessionsv1.Filter{Limit: size, Offset: offset})...)
 		}
 		if !slices.Equal(paged, all) {
-			t.Errorf("pages of %d hold %v, want %v once each", size, paged, all)
+			t.Errorf("pages of size %d = %v, want %v", size, paged, all)
 		}
 	}
 	pinned := "sessions-li-app1"
@@ -92,29 +88,28 @@ func TestSessionsContractPagesLoseAndRepeatNothing(t *testing.T) {
 	for offset := range int32(len(all)) {
 		page := listedIDs(t, st, &sessionsv1.Filter{Limit: 1, Offset: offset, KeepPins: true})
 		if len(page) == 0 {
-			t.Fatalf("the page at %d holds nothing", offset)
+			t.Fatalf("empty page at offset %d", offset)
 		}
 		want := []string{page[0]}
 		if page[0] != pinned {
 			want = append(want, pinned)
 		}
 		if !slices.Equal(page, want) {
-			t.Fatalf("the page at %d holds %v, want %v", offset, page, want)
+			t.Fatalf("page at offset %d = %v, want %v", offset, page, want)
 		}
 		own = append(own, page[0])
 	}
 	if !slices.Equal(own, all) {
-		t.Errorf("the pages hold %v in their own places, want %v once each", own, all)
+		t.Errorf("collected first entries = %v, want %v", own, all)
 	}
 	if past := listedIDs(t, st, &sessionsv1.Filter{Limit: 1, Offset: int32(len(all)), KeepPins: true}); !slices.Equal(past, []string{pinned}) {
-		t.Errorf("a page past the end holds %v, want the pinned session alone", past)
+		t.Errorf("page past end = %v, want [%s]", past, pinned)
 	}
 }
 
-// A branch made from a session stays in the default listing while a subagent session stays out until the filter asks for children, and
-// each count matches its listing; a session made from one a reset ended stays listed once that session is reopened; and a workspace key
-// holds together with a source (upstream test_list_children_hidden_unless_included, test_reset_lineage_child_stays_listed_after_parent_reopen,
-// test_search_sessions_workspace_key_admission)
+// TestSessionsContractChildrenResetsAndWorkspaces verifies child/branch exclusion, reopened reset children, and WorkspaceKey+Source
+// combinations (upstream test_list_children_hidden_unless_included, test_reset_lineage_child_stays_listed_after_parent_reopen,
+// test_search_sessions_workspace_key_admission).
 func TestSessionsContractChildrenResetsAndWorkspaces(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -124,11 +119,11 @@ func TestSessionsContractChildrenResetsAndWorkspaces(t *testing.T) {
 		Source: sessions.SourceSubagent})
 	storedSession(t, st, &sessionsv1.Session{Id: "sessions-ch-branch", Title: "branch", ParentId: parent, Relation: sessions.RelationBranch})
 	if got, want := sessionsListed(t, st, &sessionsv1.Filter{}), []string{"sessions-ch-branch", "sessions-ch-par"}; !slices.Equal(got, want) {
-		t.Errorf("the default listing holds %v, want %v", got, want)
+		t.Errorf("default list = %v, want %v", got, want)
 	}
 	if got, want := sessionsListed(t, st, &sessionsv1.Filter{IncludeChildren: true}),
 		[]string{"sessions-ch-branch", "sessions-ch-par", "sessions-ch-sub"}; !slices.Equal(got, want) {
-		t.Errorf("the listing with children holds %v, want %v", got, want)
+		t.Errorf("IncludeChildren list = %v, want %v", got, want)
 	}
 
 	reset := storedSession(t, st, &sessionsv1.Session{Id: "sessions-reset-parent", Title: "before the reset", Source: "telegram",
@@ -142,14 +137,14 @@ func TestSessionsContractChildrenResetsAndWorkspaces(t *testing.T) {
 	listedChild := func(what string) {
 		t.Helper()
 		if !slices.Contains(sessionsListed(t, st, &sessionsv1.Filter{Source: "telegram"}), "sessions-reset-child") {
-			t.Fatalf("%s: the session made after the reset is not listed", what)
+			t.Fatalf("%s: reset child missing from listing", what)
 		}
 	}
-	listedChild("before the reopen")
+	listedChild("before reopen")
 	if err := st.Reopen(ctx, reset); err != nil {
 		t.Fatal(err)
 	}
-	listedChild("after the reopen")
+	listedChild("after reopen")
 
 	for _, record := range []*sessionsv1.Session{{Id: "sessions-ws-a", Title: "ws a", GitRoot: "/repo"},
 		{Id: "sessions-ws-b", Title: "ws b", Directory: "/repo/sub"}, {Id: "sessions-ws-c", Title: "ws c", Directory: "/other"},
@@ -164,13 +159,13 @@ func TestSessionsContractChildrenResetsAndWorkspaces(t *testing.T) {
 		{&sessionsv1.Filter{WorkspaceKey: "/repo", Source: "app"}, []string{"sessions-ws-a", "sessions-ws-b"}},
 	} {
 		if got := sessionsListed(t, st, c.filter); !slices.Equal(got, c.want) {
-			t.Errorf("the listing %v holds %v, want %v", c.filter, got, c.want)
+			t.Errorf("list(%v) = %v, want %v", c.filter, got, c.want)
 		}
 	}
 }
 
-// A message stamps the session as active, so a session that started earlier and took a message later lists before one that started later
-// and took none, and its recency is the time of that message (upstream test_search_sessions_exposes_last_active_column)
+// TestSessionsContractAMessageMovesASessionUp checks message insertion updates last_activity_at and listing rank (upstream
+// test_search_sessions_exposes_last_active_column).
 func TestSessionsContractAMessageMovesASessionUp(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -179,7 +174,7 @@ func TestSessionsContractAMessageMovesASessionUp(t *testing.T) {
 	started := storedSession(t, st, &sessionsv1.Session{Id: "sessions-started-later", Title: "started later"})
 	storedExec(t, st, `UPDATE sessions SET started_at = CASE WHEN id = ? THEN 1000 ELSE 2000 END WHERE id IN (?, ?)`, active, active, started)
 	if got := listedIDs(t, st, &sessionsv1.Filter{}); !slices.Equal(got, []string{started, active}) {
-		t.Fatalf("before the message the listing holds %v, want %s first", got, started)
+		t.Fatalf("before Append list = %v, want %s first", got, started)
 	}
 	if err := st.Own(ctx, active); err != nil {
 		t.Fatal(err)
@@ -189,18 +184,17 @@ func TestSessionsContractAMessageMovesASessionUp(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := listedIDs(t, st, &sessionsv1.Filter{}); !slices.Equal(got, []string{active, started}) {
-		t.Fatalf("after the message the listing holds %v, want %s first", got, active)
+		t.Fatalf("after Append list = %v, want %s first", got, active)
 	}
 	if last, err := st.LastActive(ctx, active); err != nil || last.Before(before) {
-		t.Fatalf("the session's recency is %v, %v, want the time of its message", last, err)
+		t.Fatalf("LastActive = %v, %v, want >= %v", last, err, before)
 	}
 }
 
-// A local conversation that a reset started over lists once, at the session the reset made, and counts once, also in the pinned back-fill
-// with both sessions pinned, while every session of it is still a session of the store (upstream exclude_superseded_segments;
+// TestSessionsContractALocalResetLineageListsOnce checks superseded local reset segments list and count only via their latest segment while
+// AtLeast still counts all rows (upstream exclude_superseded_segments;
 // tests/gateway/test_local_reset_lineage_one_conversation.py test_reset_lineage_lists_once_and_deleting_the_listed_row_deletes_it,
-// tests/gateway/test_reset_lineage_session_count.py; the delete of either segment is TestDeleteFootprintWalksChainsSegmentsAndDelegates).
-// The listing rule is the Lead line of seam 20261209T001500Z-G7J2b-to-Lead.md
+// tests/gateway/test_reset_lineage_session_count.py).
 func TestSessionsContractALocalResetLineageListsOnce(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -219,19 +213,19 @@ func TestSessionsContractALocalResetLineageListsOnce(t *testing.T) {
 		first, first, first)
 	once := []string{"sessions-local-s1"}
 	if got := sessionsListed(t, st, &sessionsv1.Filter{}); !slices.Equal(got, once) {
-		t.Errorf("the local reset lineage lists %v, want %v", got, once)
+		t.Errorf("local reset lineage list = %v, want %v", got, once)
 	}
 	if bySource, err := st.BySource(ctx, &sessionsv1.Filter{}); err != nil || len(bySource) != 1 || bySource["gui"] != 1 {
-		t.Errorf("BySource counts the local reset lineage as %v, %v, want one gui session", bySource, err)
+		t.Errorf("BySource = %v, %v, want gui=1", bySource, err)
 	}
 	storedExec(t, st, `UPDATE sessions SET pinned = 1 WHERE id IN (?, 'sessions-local-s1')`, first)
 	if got := listedIDs(t, st, &sessionsv1.Filter{Limit: 50, KeepPins: true}); !slices.Equal(got, once) {
-		t.Errorf("the pinned back-fill lists %v, want %v", got, once)
+		t.Errorf("KeepPins list = %v, want %v", got, once)
 	}
 	if got := listedIDs(t, st, &sessionsv1.Filter{Limit: 1, Offset: 1}); len(got) != 0 {
-		t.Errorf("a second page of the one conversation holds %v", got)
+		t.Errorf("second page = %v, want empty", got)
 	}
 	if enough, err := st.AtLeast(ctx, "default", 2); err != nil || !enough {
-		t.Errorf("AtLeast(2) = %v, %v, want both sessions of the store counted", enough, err)
+		t.Errorf("AtLeast(2) = %v, %v, want true", enough, err)
 	}
 }

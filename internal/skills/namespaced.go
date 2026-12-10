@@ -12,28 +12,27 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Shape of a namespace and of a namespaced skill's name
+// namespaceName matches valid plugin namespace and skill folder names.
 var namespaceName = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
 
-// One skill of a namespaced source
+// Plugin represents a skill contributed by a namespaced plugin source.
 type Plugin struct {
-	// Name of the source, the part before the colon
+	// Plugin namespace prefix before the colon.
 	Namespace string
-	// Name of the skill's folder, the part after it
+	// Skill directory name after the colon.
 	Name string
-	// Its SKILL.md on disk
+	// Path to SKILL.md on disk.
 	Path        string
 	Description string
 	Frontmatter Frontmatter
 }
 
-// Qualified name, namespace:skill
+// Qualified returns the namespace:name identifier.
 func (p Plugin) Qualified() string {
 	return p.Namespace + ":" + p.Name
 }
 
-// Folder a namespaced source is served from: its own on disk, otherwise a copy of the binary's under the config folder, written again when
-// the files differ
+// served returns the on-disk directory for a namespaced source, materializing embedded FS sources under config.
 func (s *Scope) served(source Source) (string, error) {
 	if source.Dir != "" {
 		return source.Dir, nil
@@ -71,7 +70,7 @@ func (s *Scope) served(source Source) (string, error) {
 	return dir, nil
 }
 
-// Every skill of the namespaced sources, by qualified name, sources registered first winning a name
+// Plugins returns all valid namespaced plugin skills sorted by qualified name, keeping the first source on collisions.
 func (s *Scope) Plugins() []Plugin {
 	var out []Plugin
 	for _, source := range s.registry.kind(s.Config, Namespaced) {
@@ -102,7 +101,7 @@ func (s *Scope) Plugins() []Plugin {
 	return out
 }
 
-// Namespaced skill by its qualified name
+// plugin looks up a namespaced skill by qualified name.
 func (s *Scope) plugin(qualified string) (Plugin, bool) {
 	for _, p := range s.Plugins() {
 		if p.Qualified() == qualified {
@@ -112,7 +111,7 @@ func (s *Scope) plugin(qualified string) (Plugin, bool) {
 	return Plugin{}, false
 }
 
-// Names of the skills of one namespace, sorted
+// namespace returns sorted skill names belonging to the named namespace.
 func (s *Scope) namespace(name string) []string {
 	var out []string
 	for _, p := range s.Plugins() {
@@ -123,8 +122,7 @@ func (s *Scope) namespace(name string) []string {
 	return out
 }
 
-// Copies a folder of a tree to dest with each file's executable bit, folders made as needed. Keep leaves files already there, and
-// existing lets dest exist
+// copyTree copies a source directory tree to dest, preserving executable permissions and skipping runtime caches.
 func copyTree(files fs.FS, dir, dest string, existing, keep bool) error {
 	if existing {
 		if err := os.MkdirAll(dest, 0o755); err != nil {
@@ -166,7 +164,7 @@ func copyTree(files fs.FS, dir, dest string, existing, keep bool) error {
 	})
 }
 
-// Writes one file of a tree with its executable bit
+// copyFile writes a single file from files to target, preserving executable permissions.
 func copyFile(files fs.FS, p, target string) error {
 	data, err := fs.ReadFile(files, p)
 	if err != nil {
@@ -179,10 +177,10 @@ func copyFile(files fs.FS, p, target string) error {
 	return fsx.Write(target, data, mode)
 }
 
-// Folders of runtime state a tool leaves in a skill, never skill content
+// runtimeDirs lists Python/tooling cache directories excluded when copying or hashing skills.
 var runtimeDirs = map[string]bool{"__pycache__": true, ".pytest_cache": true, ".mypy_cache": true, ".ruff_cache": true}
 
-// Whether a path of a tree is runtime state: under a runtime folder, or a compiled Python file beside its source
+// runtimeCache reports whether p is a runtime cache directory or compiled Python bytecode file.
 func runtimeCache(files fs.FS, p, skillDir string) bool {
 	rel := strings.TrimPrefix(strings.TrimPrefix(p, skillDir), "/")
 	if skillDir == "." {

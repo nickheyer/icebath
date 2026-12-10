@@ -15,15 +15,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// line is a row on a server page: an action, or one of the server options.
+// Represents a row on a server detail page (either an action or a setting).
 type line struct {
 	act     *act
 	setting *configv1.Setting
 }
 
-// page opens a server page over the area page: the server state in the trailer, then an install row when icebath can install the server,
-// the switch that turns the server off or on, the command, variables and start options, and for a server the user added, the file types,
-// project files, language name, description and a remove row.
+// Opens the detail page for server id.
 func (p *page) page(id string) tea.Cmd {
 	t := p.kit.Env.Theme
 	var lines []line
@@ -34,7 +32,7 @@ func (p *page) page(id string) tea.Cmd {
 		Key:     Screen + ":" + id,
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		// The frame's trailer shows the server's state, so turning it on or off does not move any row.
+		// Show server state in the footer so toggling does not shift rows.
 		Status: func() string {
 			if srv := p.server(id); srv != nil {
 				if by := p.offWith(srv); by != "" && !p.switchedOff(srv) {
@@ -72,8 +70,8 @@ func (p *page) page(id string) tea.Cmd {
 			}
 			return p.options.Facts(lines[i].setting)
 		},
-		Empty: func() string { return "There is no language server " + id + " now." },
-		// When the page returns to the top, it reads the server again and continues to watch it.
+		Empty: func() string { return "Language server " + id + " is not available." },
+		// Refresh status and resume polling when the page regains focus.
 		OnFocus: func(*cards.List) tea.Cmd { return tea.Batch(p.load(), p.watch()) },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 || i >= len(lines) {
@@ -105,7 +103,7 @@ func (p *page) page(id string) tea.Cmd {
 	return p.hub.Push(view)
 }
 
-// stateWords returns a server page's trailer: how the server runs.
+// Formats the server status footer string.
 func stateWords(srv *lspv1.Server) string {
 	switch srv.GetState() {
 	case lspconfig.Running:
@@ -120,7 +118,7 @@ func stateWords(srv *lspv1.Server) string {
 	return "Not installed"
 }
 
-// lines returns the rows for a server page in the current server state.
+// Builds the action and setting rows for a server detail page.
 func (p *page) lines(id string) []line {
 	srv := p.server(id)
 	if srv == nil {
@@ -135,13 +133,12 @@ func (p *page) lines(id string) []line {
 	if p.switchedOff(srv) {
 		about := "Start on the next edit to a supported file."
 		if by := p.offWith(srv); by != "" {
-			about = "Turn it on. It starts once " + by + " is on too."
+			about = "Enable this server. It starts only when " + by + " is also enabled."
 		}
 		toggle = &act{"Enable", about, "enable", func(*cards.List) tea.Cmd { return p.turn(srv, true) }}
 	}
 	out = append(out, line{act: toggle})
-	// The options are the fields that lspconfig.Fields declares for the server entry, except the off switch, which the row above changes.
-	// The page shows each option the same way the settings list does, and variable values stay masked.
+	// Append config fields from lspconfig.Fields (excluding Disabled, handled by the toggle row above).
 	for _, field := range lspconfig.Fields(lspconfig.Servers+"."+id, srv.GetAdded()) {
 		if field.Custom {
 			continue
@@ -157,7 +154,7 @@ func (p *page) lines(id string) []line {
 	return out
 }
 
-// turn turns a server off or on.
+// Enables or disables srv via the service API.
 func (p *page) turn(srv *lspv1.Server, on bool) tea.Cmd {
 	p.hub.Busy("Saving...")
 	return tui.Call(p.hub, func() (*lspv1.TurnResponse, error) {

@@ -5,16 +5,14 @@ import (
 	"strings"
 )
 
-// Program of macOS that reads and changes property lists, and the domains of the preferences of iTerm2 and of Terminal
+// macOS PlistBuddy binary and terminal preference domains.
 const (
 	plistBuddy = "/usr/libexec/PlistBuddy"
 	itermApp   = "com.googlecode.iterm2"
 	appleApp   = "com.apple.Terminal"
 )
 
-// Entries of iTerm2's global key map the setup adds, as iTerm2 names a key there (its character, its modifiers as macOS masks them, its
-// key code: return is 0xd and 0x24, shift 0x20000, control 0x40000): each sends an escape and the rest of the keyboard protocol's
-// sequence, iTerm2's action 10
+// itermKeys defines iTerm2 GlobalKeyMap entries for shift+enter and ctrl+enter using action 10 (send escape sequence).
 var itermKeys = []struct {
 	entry, key, text string
 }{
@@ -22,17 +20,16 @@ var itermKeys = []struct {
 	{"0xd-0x40000-0x24", "ctrl+enter", "[13;5u"},
 }
 
-// Key the setup puts beside Option as Meta in the profile of Terminal it turns it on in, so undo turns off only what the setup turned on
+// appleMark records when /terminal-setup enabled Option as Meta in a Terminal profile.
 const appleMark = "icebathOptionAsMeta"
 
-// The property list of a domain of preferences in the home folder, which the setup reads
+// plistOf returns the preference plist path for domain under the user's Library/Preferences.
 func plistOf(sys System, domain string) string {
 	return underHome(sys, "Library", "Preferences", domain+".plist")
 }
 
-// A copy of a domain's preferences to change through PlistBuddy, the commands that change it in between, and the import of it back,
-// which goes through the preferences daemon of macOS so the program reads it as it starts. The original preferences are exported to a
-// timestamped backup first, and the working copy is removed after.
+// throughCopy exports domain to a timestamped backup and a temporary copy, edits the copy with PlistBuddy,
+// imports it back via defaults, and removes the temporary copy.
 func throughCopy(sys System, domain string, commands []string, gives []string) []Change {
 	dir := sys.Env("TMPDIR")
 	if dir == "" {
@@ -54,8 +51,7 @@ func throughCopy(sys System, domain string, commands []string, gives []string) [
 	}
 }
 
-// Setup of iTerm2: shift+return and ctrl+return send the keyboard protocol's sequences, from its global key map. Refused where the user
-// mapped either to something else
+// itermPlan plans adding shift+enter and ctrl+enter mappings to iTerm2's GlobalKeyMap, refusing if either is already mapped.
 func itermPlan(t Terminal, sys System) Plan {
 	plan := Plan{Terminal: t}
 	file := plistOf(sys, itermApp)
@@ -78,11 +74,11 @@ func itermPlan(t Terminal, sys System) Plan {
 		}
 	}
 	if len(clash) > 0 {
-		plan.Refused = "Your own " + strings.Join(clash, " and ") + " key mappings in iTerm2 are kept, so icebath changed nothing."
+		plan.Refused = "Your " + strings.Join(clash, " and ") + " key mappings in iTerm2 are already configured, so icebath made no changes."
 		return plan
 	}
 	if len(plan.Missing) == 0 {
-		plan.Notes = append(plan.Notes, "iTerm2 sends every key the app needs.")
+		plan.Notes = append(plan.Notes, "iTerm2 already sends all required keys.")
 		return plan
 	}
 	plan.Changes = throughCopy(sys, itermApp, commands, plan.Missing)
@@ -90,7 +86,7 @@ func itermPlan(t Terminal, sys System) Plan {
 	return plan
 }
 
-// Undo of iTerm2: the entries of its key map the setup added, those that still send what it set, taken out
+// itermUndo plans removing /terminal-setup key mappings from iTerm2's GlobalKeyMap.
 func itermUndo(t Terminal, sys System) Plan {
 	plan := Plan{Terminal: t}
 	file := plistOf(sys, itermApp)
@@ -101,7 +97,7 @@ func itermUndo(t Terminal, sys System) Plan {
 		}
 	}
 	if len(commands) == 0 {
-		plan.Notes = append(plan.Notes, "/terminal-setup added nothing to iTerm2.")
+		plan.Notes = append(plan.Notes, "/terminal-setup did not add any entries to iTerm2.")
 		return plan
 	}
 	plan.Changes = throughCopy(sys, itermApp, commands, nil)
@@ -109,7 +105,7 @@ func itermUndo(t Terminal, sys System) Plan {
 	return plan
 }
 
-// The profile Terminal opens its windows with, Basic when it names none
+// appleProfile returns Terminal's default profile name, falling back to Basic.
 func appleProfile(sys System) string {
 	if said, err := sys.Ask("defaults", "read", appleApp, "Default Window Settings"); err == nil && strings.TrimSpace(said) != "" {
 		return strings.TrimSpace(said)
@@ -117,17 +113,15 @@ func appleProfile(sys System) string {
 	return "Basic"
 }
 
-// Setup of Terminal of macOS: icebath never modifies Terminal's global default profile (useOptionAsMetaKey), because turning Option into
-// Meta alters typing special characters across all Terminal sessions. Users who want Option as Meta can enable it manually in Terminal's
-// profile settings, or use ctrl+j for newline.
+// applePlan inspects Terminal's default profile for useOptionAsMetaKey without changing the profile,
+// because enabling it alters Option key input across all sessions.
 func applePlan(t Terminal, sys System) Plan {
 	plan := Plan{Terminal: t}
 	profile := appleProfile(sys)
 	at := ":'Window Settings':'" + profile + "'"
 	said, err := sys.Ask(plistBuddy, "-c", "Print "+at+":useOptionAsMetaKey", plistOf(sys, appleApp))
 	if err == nil && strings.TrimSpace(said) == "true" {
-		plan.Notes = append(plan.Notes, "Terminal sends alt with every key to the app. It sends shift+enter as enter, so option+return or ctrl+j "+
-			"breaks a line.")
+		plan.Notes = append(plan.Notes, "Terminal sends Alt with every key. It sends shift+enter as enter, so use option+return or ctrl+j for a newline.")
 		return plan
 	}
 	plan.Notes = append(plan.Notes,
@@ -136,13 +130,13 @@ func applePlan(t Terminal, sys System) Plan {
 	return plan
 }
 
-// Undo of Terminal: Option as Meta turned off again where the setup turned it on, as its mark beside it says
+// appleUndo plans disabling useOptionAsMetaKey in Terminal if /terminal-setup enabled it.
 func appleUndo(t Terminal, sys System) Plan {
 	plan := Plan{Terminal: t}
 	profile := appleProfile(sys)
 	at := ":'Window Settings':'" + profile + "'"
 	if said, err := sys.Ask(plistBuddy, "-c", "Print "+at+":"+appleMark, plistOf(sys, appleApp)); err != nil || strings.TrimSpace(said) != "true" {
-		plan.Notes = append(plan.Notes, "/terminal-setup did not turn Option as Meta on in Terminal, so it stays as you set it.")
+		plan.Notes = append(plan.Notes, "/terminal-setup did not enable Option as Meta in Terminal, so your setting stays unchanged.")
 		return plan
 	}
 	plan.Changes = throughCopy(sys, appleApp, []string{"Set " + at + ":useOptionAsMetaKey false", "Delete " + at + ":" + appleMark}, nil)

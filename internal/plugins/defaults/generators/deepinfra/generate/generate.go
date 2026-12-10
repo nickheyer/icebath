@@ -16,10 +16,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// pickerLimit bounds how long a tool schema waits for a model list or a model's request schema that is read again.
+// pickerLimit bounds how long a tool schema waits for a model list or schema refresh.
 const pickerLimit = 10 * time.Second
 
-// services makes DeepInfra's images and videos, with the models DeepInfra's own listing gives.
+// services implements DeepInfra image and video generation backed by DeepInfra's model listing.
 type services struct {
 	providers *provider.Registry
 	creds     *credentials.Registry
@@ -30,38 +30,38 @@ func Register(registry *generation.Registry, providers *provider.Registry, creds
 	registry.Register(&services{providers: providers, creds: creds, models: m})
 }
 
-// route returns the profile's DeepInfra provider key and address. The provider is added when a DeepInfra key is first found for it.
+// route returns the profile's DeepInfra provider key and URL, registering the provider if an env key is found.
 func (s *services) route(ctx context.Context, cfg *config.Config) (provider.Route, bool) {
 	route, ok := s.creds.Kind(ctx, s.providers, cfg, deepinfraprovider.Name)
 	return shaped(route), ok
 }
 
-// view returns the profile's stored DeepInfra provider for the pickers, with nothing renewed or added.
+// view returns the stored DeepInfra route for pickers without refreshing credentials.
 func (s *services) view(cfg *config.Config) provider.Route {
 	route, _ := s.creds.KindView(s.providers, cfg, deepinfraprovider.Name)
 	return shaped(route)
 }
 
-// shaped returns the route, with DeepInfra's own address when the route has no address.
+// shaped fills in the default DeepInfra base URL when the route URL is empty.
 func shaped(route provider.Route) provider.Route {
 	route.BaseURL = strings.TrimRight(strs.Filled(route.BaseURL, deepinfraprovider.BaseURL), "/")
 	route.Spec = deepinfraprovider.Name
 	return route
 }
 
-// list returns DeepInfra's model list for the route and the kind.
+// list returns DeepInfra's model listing configuration for the given kind.
 func (s *services) list(cfg *config.Config, route provider.Route, kind generation.Kind) generation.Listing {
 	return generation.Listing{Service: deepinfraconfig.Name, Name: string(kind), Source: []string{route.BaseURL, route.APIKey},
 		Read: func(ctx context.Context) ([]generation.Model, error) { return s.read(ctx, cfg, route, kind) }}
 }
 
-// rows returns the listed models that a picker offers for the kind.
+// rows returns listed DeepInfra models eligible for picker selection.
 func (s *services) rows(ctx context.Context, cfg *config.Config, kind generation.Kind) []generation.Model {
 	rows, _ := generation.Listed(ctx, cfg, s.list(cfg, s.view(cfg), kind), false)
 	return shaping.Offered(cfg, deepinfraconfig.Name, rows, kind)
 }
 
-// chosen returns the model in the setting, otherwise the first listed model that makes the kind.
+// chosen returns the configured model or the first listed model matching the kind.
 func (s *services) chosen(ctx context.Context, cfg *config.Config, setting string, kind generation.Kind) string {
 	if model := strings.TrimSpace(cfg.GetString(setting)); model != "" {
 		return model
@@ -69,7 +69,7 @@ func (s *services) chosen(ctx context.Context, cfg *config.Config, setting strin
 	return generation.Default(ctx, cfg, s.list(cfg, s.view(cfg), kind), shaping.Fits(cfg, deepinfraconfig.Name, kind))
 }
 
-// row returns the model's known facts: its listing row, its published request schema, and the lessons from its refusals.
+// row returns combined model metadata from the listing, request schema, and learned refusals.
 func (s *services) row(ctx context.Context, cfg *config.Config, route provider.Route, kind generation.Kind, model string) generation.Model {
 	rows, _ := generation.Listed(ctx, cfg, s.list(cfg, route, kind), false)
 	row, ok := generation.FindModel(rows, model)
@@ -114,7 +114,7 @@ func (s *services) Services(*config.Config) []generation.Service {
 		Setup: generation.Setup{Badge: "paid", Prompt: "DeepInfra API key", Link: "https://deepinfra.com/dash/api_keys",
 			Providers: []string{deepinfraprovider.Name}},
 		Images: &generation.Images{
-			About:   "Open image models, needs a DeepInfra API key",
+			About:   "Open image models, requires a DeepInfra API key",
 			Section: deepinfraconfig.Key,
 			Model:   deepinfraconfig.Model,
 			Models: func(ctx context.Context, cfg *config.Config) []generation.Model {
@@ -127,7 +127,7 @@ func (s *services) Services(*config.Config) []generation.Service {
 			Generate: s.draw,
 		},
 		Videos: &generation.Videos{
-			About:   "Open video models from text or an image, needs a DeepInfra API key",
+			About:   "Open video models from text or image, requires a DeepInfra API key",
 			Section: deepinfraconfig.VideoKey,
 			Model:   deepinfraconfig.VideoModel,
 			Models: func(ctx context.Context, cfg *config.Config) []generation.Model {

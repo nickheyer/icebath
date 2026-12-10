@@ -8,8 +8,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/transport"
 )
 
-// Tools of the request shaped for the route: those whose names the kind keeps for its own sent under other names, and their schemas in the
-// plain subset once the provider refused the full schemas for the model. With the names sent mapped to their own
+// tools prepares request tool definitions by aliasing reserved names and simplifying schemas after model schema refusals.
 func (c *client) tools(p *prepared, tools []map[string]any) ([]map[string]any, map[string]string) {
 	if len(tools) == 0 {
 		return nil, nil
@@ -31,7 +30,7 @@ func (c *client) tools(p *prepared, tools []map[string]any) ([]map[string]any, m
 	return tools, aliases
 }
 
-// Copy of a tool with its function changed, the original left as it was
+// withFunction clones tool and applies change to a cloned copy of its function object.
 func withFunction(tool map[string]any, change func(map[string]any)) map[string]any {
 	copied := maps.Clone(tool)
 	function, _ := tool["function"].(map[string]any)
@@ -51,7 +50,7 @@ var (
 	scalarSchemas = []string{"string", "integer", "number", "boolean"}
 )
 
-// Parameters of a tool in the plain subset of JSON schema, an object always. The original left as it was
+// plainParameters returns a deep copy of parameters normalized into a plain JSON object schema.
 func plainParameters(parameters any) map[string]any {
 	object, ok := transport.DeepCopy(parameters).(map[string]any)
 	if !ok {
@@ -65,8 +64,7 @@ func plainParameters(parameters any) map[string]any {
 	return plainRequired(repaired)
 }
 
-// One schema node rewritten into the plain subset: nullable unions collapsed, a type filled in where it is missing, empty enum values
-// dropped and object nodes given their required list
+// plainRepair simplifies a schema node by collapsing nullable unions, filling missing types, dropping empty enums, and normalizing object required lists.
 func plainRepair(node any) any {
 	switch n := node.(type) {
 	case []any:
@@ -143,7 +141,7 @@ func plainRepair(node any) any {
 	return node
 }
 
-// Object node whose required list names only properties it has, an empty one when it had none
+// plainRequired filters node's required list to defined properties, defaulting to an empty slice.
 func plainRequired(node map[string]any) map[string]any {
 	properties, hasProperties := node["properties"].(map[string]any)
 	required, ok := node["required"].([]any)
@@ -165,7 +163,7 @@ func plainRequired(node map[string]any) map[string]any {
 	return node
 }
 
-// Type of a node that has none, told from what it holds: an object, an array, its enum values, otherwise a string
+// plainType infers and assigns a concrete JSON schema type when missing or nullable-list typed.
 func plainType(node map[string]any) {
 	if list, ok := node["type"].([]any); ok {
 		concrete := "string"
@@ -213,7 +211,7 @@ func plainType(node map[string]any) {
 	node["type"] = "string"
 }
 
-// Name a tool call came back under, as the agent knows the tool
+// unaliased maps a sent tool alias back to the original tool name.
 func (p *prepared) unaliased(name string) string {
 	if original, ok := p.aliases[name]; ok {
 		return original

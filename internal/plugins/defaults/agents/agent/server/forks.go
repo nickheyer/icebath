@@ -34,8 +34,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// How a fork stands: waiting for its session to go quiet, running, and how it ended. A refused fork is ForkRefused, a colon and the reason,
-// and one whose run could not be started is ForkError, a colon and spawn
+// Fork status constants. Refused forks append ":<reason>", and spawn failures use ForkError + ":spawn".
 const (
 	ForkDeferred   = "deferred"
 	ForkRunning    = "running"
@@ -48,8 +47,7 @@ const (
 	ForkRefused    = "refused"
 )
 
-// Why a fork is refused as it starts: its session no longer runs here, the session's model or effort changed since the fork was asked for,
-// the session answers through a mixture of models, or its provider runs its own tools
+// Fork refusal reasons when a fork cannot run.
 const (
 	forkGone     = "parent_gone"
 	forkMoved    = "runtime_changed"
@@ -57,10 +55,10 @@ const (
 	forkProvider = "agent_provider"
 )
 
-// Task a fork's usage, its log line and the hooks of helper models name it by, with the extension after a colon
+// forkTask is the base task identifier used for fork usage, logs, and auxiliary hooks.
 const forkTask = "plugin_fork"
 
-// Bounds of a fork: characters of its prompt, its longest wall clock, its rounds of model calls when it names none and at most
+// Fork resource bounds for prompt length, duration, and iteration count.
 const (
 	MostForkPrompt     = 8192
 	MostForkTimeout    = 30 * time.Minute
@@ -68,61 +66,57 @@ const (
 	forkMostIterations = 16
 )
 
-// Longest a fork waits for its session to go quiet before it starts anyway, and how long a fork that ended is kept to be looked at
+// Fork scheduling and retention intervals.
 const (
 	forkDeferAge = 30 * time.Minute
 	forkKept     = time.Hour
 )
 
-// Messages of the session a fork on another model than the session's keeps as they are, the older ones told in one message
+// forkTail is the number of recent session messages kept verbatim when summarizing history for another model.
 const forkTail = 24
 
-// Input tokens a fork may send in all when the profile sets no bound for its background reviews: a share of the fork's model's window, at
-// most the cap, and the bound when the window is not known, as the reviews take it
+// Default input token budget limits for background reviews when unconfigured.
 const (
 	reviewShare = 0.75
 	reviewCap   = 600_000
 	reviewUnset = 120_000
 )
 
-// What an extension asks a fork of a session to do
+// ForkSpec configures an extension-initiated session fork.
 type ForkSpec struct {
-	// What the fork is to do, sent after the session's conversation as a message of the user
+	// Prompt appended as a user message after the session conversation.
 	Prompt string
-	// Tools it may call, of those the extension registered and those the user grants it. Any other call is denied
+	// Allowed tool names from the extension's tools or user-granted tools (other calls are denied).
 	Tools []string
-	// Rounds of model calls, 8 when 0, from 1 to 16
+	// Maximum model call rounds (defaults to 8 when 0, clamped to 1..16).
 	Iterations int
-	// Input tokens it may send in all, at most the bound of background reviews, which applies when 0
+	// Maximum total input tokens (defaults to the background review budget when 0).
 	Budget int64
-	// Helper task of the extension whose model runs the fork, one the extension owns as its caller checked. The session's own model when
-	// empty or when the task names the session's model
+	// Extension helper task model to run the fork, or empty to use the session's model.
 	Task string
-	// Longest it may run, no limit when 0 and MostForkTimeout at most
+	// Maximum wall-clock duration (0 means unlimited, capped at MostForkTimeout).
 	Timeout time.Duration
-	// Hears each call the fork makes of a tool it may call, as it starts: the fork, the tool and the call's arguments as JSON with secrets
-	// masked. nil hears none
+	// Optional callback invoked with redacted JSON arguments before each allowed tool call runs.
 	Hears func(ctx context.Context, fork, tool, arguments string)
-	// Arranges for then to run once the extension no longer runs for the profile, such as once it was turned off or removed, and gives what
-	// lets go of that. nil for none
+	// Registers a callback invoked when the extension stops running for the profile, returning an unsubscribe function.
 	Gone func(then func()) (stop func())
 }
 
-// A fork an extension started, as it stands
+// Fork describes the state and result of an extension-started session fork.
 type Fork struct {
 	ID, Extension, Outcome string
-	// Its final text, empty until it ended with one
+	// Final response text, empty until the fork completes with text.
 	Result string
-	// Tools it called, of those it may call, in order
+	// Allowed tool names invoked by the fork, in call order.
 	Actions []string
-	// Session it forks and the profile of that session
+	// Session ID and profile being forked.
 	Session, Profile string
 }
 
-// ErrNoFork refuses a fork id that no fork started here has, or of a fork that ended long enough ago to be let go of
-var ErrNoFork = errors.New("No fork with that id runs here or ended within the last hour.")
+// ErrNoFork is returned when a fork ID is unknown or expired past the retention window.
+var ErrNoFork = errors.New("No fork with that ID is running here or ended within the last hour.")
 
-// A fork of a session that an extension started, and how it ended. Its fields past done are read and written under the agent's fork table
+// fork tracks the runtime state of an active or recently completed session fork.
 type fork struct {
 	id        string
 	extension string
@@ -131,30 +125,30 @@ type fork struct {
 	actions   []string
 	cancel    context.CancelFunc
 	done      chan struct{}
-	// Session it forks, the profile of that session, and the run it was started from
+	// Forked session ID, profile, and parent run.
 	session, profile string
 	run              *run
-	// It started, rather than only waiting for its session to go quiet
+	// True once the fork moves past the deferred waiting state.
 	launched bool
-	// Outcome it ends with since it was asked to stop, empty while nothing asked it to
+	// Target stop outcome requested before completion, or empty.
 	stopped string
-	// When it ended, zero while it has not
+	// Completion timestamp, zero while active.
 	ended time.Time
 }
 
-// Forks started in this process, by id
+// forkTable stores active and recently completed forks indexed by ID.
 type forkTable struct {
 	mu   sync.Mutex
 	byID map[string]*fork
 }
 
-// The fork as it stands, the table's lock held
+// view returns a snapshot of the fork state; forkTable.mu must be held.
 func (f *fork) view() Fork {
 	return Fork{ID: f.id, Extension: f.extension, Outcome: f.outcome, Result: f.result, Actions: slices.Clone(f.actions), Session: f.session,
 		Profile: f.profile}
 }
 
-// Ends the fork with the outcome, its text and the tools it called, once, the table's lock held
+// settle records the fork's final outcome and closes done once; forkTable.mu must be held.
 func (f *fork) settle(outcome, result string, actions []string) {
 	if !f.ended.IsZero() {
 		return
@@ -163,8 +157,7 @@ func (f *fork) settle(outcome, result string, actions []string) {
 	close(f.done)
 }
 
-// Asks the fork to stop with the outcome, the table's lock held: one that has not started ends with it at once, a running one once its run
-// sees it
+// stop cancels the fork with outcome, settling deferred forks immediately; forkTable.mu must be held.
 func (f *fork) stop(outcome string) {
 	if !f.ended.IsZero() {
 		return
@@ -178,54 +171,46 @@ func (f *fork) stop(outcome string) {
 	}
 }
 
-// What a fork carries from where it was asked for to where it runs
+// forkJob holds the resolved configuration and inputs for running a fork.
 type forkJob struct {
 	f      *fork
 	prompt string
-	// Tools asked for, sorted, and what gives the tools the extension registered now, false once it no longer runs
+	// Sorted requested tool names and callback returning currently registered extension tools.
 	asked []string
 	own   func() ([]string, bool)
-	// Bounds of its run: rounds, input tokens (0 for none) and wall clock (0 for none)
+	// Execution limits: rounds, input token budget (0 for unlimited), and timeout (0 for unlimited).
 	iterations int
 	budget     int64
 	timeout    time.Duration
-	// The session's last request and route, and the effort the session ran with as the fork was asked for
+	// Session's last request, route, and reasoning effort at fork creation.
 	sent   *sentRequest
 	effort string
-	// Helper task whose route runs the fork on another model than the session's, empty to run on the session's own request. And the route of
-	// the model the fork runs on, the provider and model alone for such a task
+	// Helper task name and target route when running on a different model than the session.
 	task  string
 	route provider.Route
-	// It waits for its session to go quiet before it starts
+	// True if the fork waits for an active local-model turn to finish before starting.
 	deferred bool
 	hears    func(ctx context.Context, fork, tool, arguments string)
 	gone     func(then func()) (stop func())
 }
 
-// Tag of the forks of the extension, which their usage, their run and their log line carry
+// forkTag builds the origin tag for a fork's usage, run state, and logs.
 func forkTag(extension string) string {
 	return forkTask + ":" + extension
 }
 
-// Starts a fork of a session of the profile for the extension in the background: its agent runs the prompt over the session's last request,
-// which keeps the provider's prompt cache, with the tools asked for of those the extension may hold, every approval denied, bounded by
-// rounds of model calls, input tokens and a wall clock. It runs on the model of a helper task of the extension when the task names another
-// model than the session's, over a digest of the conversation. On a local model while the session replies it waits for the reply to end,
-// a newer fork of the extension waiting so in its place. The session's next turn cancels it. own gives the tools the extension registered
-// for the profile, false once it no longer runs, read now and again as the fork starts. Refused in words when the session can't be forked or
-// a tool asked for can't be held or is not offered in the session
+// StartFork launches a background fork of a session for an extension, sharing the session's prompt prefix when using the same model.
 func (a *Agent) StartFork(ctx context.Context, cfg *config.Config, session, extension string, own func() ([]string, bool), spec ForkSpec) (Fork,
 	error) {
 	switch {
 	case strings.TrimSpace(spec.Prompt) == "":
-		return Fork{}, errors.New("A fork needs a prompt.")
+		return Fork{}, errors.New("A fork requires a prompt.")
 	case utf8.RuneCountInString(spec.Prompt) > MostForkPrompt:
-		return Fork{}, fmt.Errorf("A fork's prompt has %d characters at most.", MostForkPrompt)
+		return Fork{}, fmt.Errorf("A fork prompt cannot exceed %d characters.", MostForkPrompt)
 	}
 	r := a.here(session)
 	if r == nil {
-		return Fork{}, errors.New("The session has not asked its model anything since icebath started, so there is nothing to fork yet. Ask " +
-			"again after its next reply.")
+		return Fork{}, errors.New("The session has not made any model requests since icebath started, so there is nothing to fork yet. Try again after its next reply.")
 	}
 	profile := r.profileName()
 	if cfg != nil && cfg.Profile() != profile {
@@ -236,14 +221,13 @@ func (a *Agent) StartFork(ctx context.Context, cfg *config.Config, session, exte
 	r.mu.Unlock()
 	switch {
 	case r.subagent() != nil:
-		return Fork{}, errors.New("The session belongs to a subagent, and only a session of its own can be forked.")
+		return Fork{}, errors.New("The session belongs to a subagent. Only top-level sessions can be forked.")
 	case r.oneshot:
-		return Fork{}, errors.New("The session answers one query and ends, so it can't be forked.")
+		return Fork{}, errors.New("The session handles a single query and cannot be forked.")
 	case known != nil && surfaceOf(known) == "cron":
-		return Fork{}, errors.New("The session runs a scheduled job, which nobody attends, so it can't be forked.")
+		return Fork{}, errors.New("The session runs a scheduled job and cannot be forked.")
 	case sent == nil:
-		return Fork{}, errors.New("The session has not asked its model anything since icebath started, so there is nothing to fork yet. Ask " +
-			"again after its next reply.")
+		return Fork{}, errors.New("The session has not made any model requests since icebath started, so there is nothing to fork yet. Try again after its next reply.")
 	}
 	settings := a.settings(r)
 	var asked []string
@@ -255,21 +239,21 @@ func (a *Agent) StartFork(ctx context.Context, cfg *config.Config, session, exte
 	asked = slices.Compact(slices.Sorted(slices.Values(asked)))
 	held := a.forkable(settings, extension, profile, own)
 	if refused := slices.DeleteFunc(slices.Clone(asked), func(name string) bool { return slices.Contains(held, name) }); len(refused) > 0 {
-		return Fork{}, fmt.Errorf("A fork may call only the tools the extension registered and those its user grants it in Background run "+
-			"tools, never a tool of tool search, of another extension, of an MCP server or one that starts subagents, so not %s.",
+		return Fork{}, fmt.Errorf("A fork may call only tools registered by the extension or granted in Background run tools, "+
+			"never tool search, another extension's tools, MCP tools, or subagent tools, so not %s.",
 			strings.Join(refused, ", "))
 	}
 	tag := forkTag(extension)
 	prompt := spec.Prompt
 	if len(asked) > 0 {
-		// Nothing runs in this environment, so the tools of the session are not let go of after it
+		// Only inspect tool reachability here. No tools execute in this env, so skip cleanup.
 		env, _, err := a.forkEnv(withFork(ctx, tag), r, settings, session, tag, sent.route)
 		if err != nil {
 			return Fork{}, err
 		}
 		bridged, unreached := a.forkReach(env, sent.request.Tools, asked)
 		if len(unreached) > 0 {
-			return Fork{}, fmt.Errorf("The session is not offered %s, so a fork of it can't call them.", strings.Join(unreached, ", "))
+			return Fork{}, fmt.Errorf("The session does not offer %s, so a fork cannot call them.", strings.Join(unreached, ", "))
 		}
 		if len(bridged) > 0 {
 			prompt += forkBridgeNote(bridged, env)
@@ -281,7 +265,7 @@ func (a *Agent) StartFork(ctx context.Context, cfg *config.Config, session, exte
 		switch {
 		case holding.Missing != "":
 			log.Warn().Str("session", session).Str("task", spec.Task).Str("provider", holding.Missing).
-				Msg("The helper task a fork asked for names a provider this profile no longer has, so the fork runs on the session's own model")
+				Msg("Fork helper task references a missing provider for this profile, using the session's model instead")
 		case holding.Provider != "" && holding.Model != "" && (holding.Provider != sent.route.Provider || holding.Model != sent.route.Model):
 			task, route = spec.Task, provider.Route{Provider: holding.Provider, Model: holding.Model}
 			if instance, ok := a.providers.Instance(settings, holding.Provider); ok {
@@ -303,8 +287,7 @@ func (a *Agent) StartFork(ctx context.Context, cfg *config.Config, session, exte
 	f := &fork{id: "fork_" + strs.Random(6), extension: extension, cancel: cancel, done: make(chan struct{}), session: session,
 		profile: profile, run: r, outcome: ForkRunning}
 	job.f = f
-	// The fork joins the run's forks under the run's lock, so the next turn's fence either finds it or comes after it was asked for. A fork
-	// of a reply the user stopped is cancelled before it starts, as the stop cancelled those it found
+	// Register under the run lock so fenceForks either finds this fork or runs before it starts.
 	r.mu.Lock()
 	job.deferred = local && r.busy
 	if job.deferred {
@@ -340,7 +323,7 @@ func (a *Agent) StartFork(ctx context.Context, cfg *config.Config, session, exte
 		}
 	}
 	if job.deferred && f.ended.IsZero() {
-		// A newer fork of the extension waiting for the session to go quiet takes the place of the one that waited
+		// Supersede any earlier deferred fork from the same extension on this session.
 		for _, older := range a.forks.byID {
 			if older.session == session && older.extension == extension && !older.launched && older.ended.IsZero() {
 				older.stop(ForkSuperseded)
@@ -361,12 +344,12 @@ func (a *Agent) StartFork(ctx context.Context, cfg *config.Config, session, exte
 	return f.view(), nil
 }
 
-// Helper task of the profile of the settings by its name, false when the profile has none
+// HelperTask returns the named helper task configured for cfg, or false if missing.
 func (a *Agent) HelperTask(cfg *config.Config, name string) (auxiliary.Task, bool) {
 	return a.auxiliary.TaskOf(cfg, name)
 }
 
-// The fork with the id as it stands, false when no fork started here has it or it ended more than an hour ago
+// LookFork returns the current state of the fork with the given ID, or false if unknown or expired.
 func (a *Agent) LookFork(id string) (Fork, bool) {
 	a.forks.mu.Lock()
 	defer a.forks.mu.Unlock()
@@ -377,7 +360,7 @@ func (a *Agent) LookFork(id string) (Fork, bool) {
 	return f.view(), true
 }
 
-// Waits until the fork with the id ended or the context did, then gives it as it stands
+// WaitFork blocks until the fork finishes or ctx is cancelled, returning its latest state.
 func (a *Agent) WaitFork(ctx context.Context, id string) (Fork, error) {
 	a.forks.mu.Lock()
 	f := a.forks.byID[id]
@@ -394,8 +377,7 @@ func (a *Agent) WaitFork(ctx context.Context, id string) (Fork, error) {
 	return f.view(), nil
 }
 
-// Cancels the fork with the id: one waiting for its session ends cancelled at once, a running one once its run sees it. Whether it had not
-// ended yet
+// CancelFork cancels the fork with the given ID if it has not yet finished.
 func (a *Agent) CancelFork(id string) bool {
 	a.forks.mu.Lock()
 	defer a.forks.mu.Unlock()
@@ -407,8 +389,7 @@ func (a *Agent) CancelFork(id string) bool {
 	return true
 }
 
-// Cancels every fork the session's extensions started, as the session's next turn starts: those waiting for the session to go quiet end
-// cancelled at once, running ones once their run sees it. Forks started from an earlier run of the session are cancelled too
+// fenceForks cancels active and deferred extension forks for the session when a new turn begins.
 func (a *Agent) fenceForks(r *run) {
 	r.mu.Lock()
 	held := r.forks
@@ -427,9 +408,7 @@ func (a *Agent) fenceForks(r *run) {
 	}
 }
 
-// Cancels every fork of the session, as the user's stop of the session reaches the work it started: those waiting for the session to go
-// quiet end cancelled at once, running ones once their run sees it. A fork asked for after the stop, of the reply it stopped, is cancelled
-// as it is asked for (StartFork)
+// stopForks cancels all forks for the session when the user stops the run.
 func (a *Agent) stopForks(r *run) {
 	session := r.sessionID()
 	r.mu.Lock()
@@ -448,17 +427,14 @@ func (a *Agent) stopForks(r *run) {
 	}
 }
 
-// Takes the fork out of the forks of the run it was started from
+// dropFork removes a fork ID from the parent run's active fork map.
 func (a *Agent) dropFork(r *run, id string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	delete(r.forks, id)
 }
 
-// Tools a fork of the extension may hold now, sorted: of those own gives, each whose tool the session would run is the extension's own, and of
-// those the user grants the extension, each that is a tool of icebath. Never a tool of another extension or of an MCP server, never a tool of
-// tool search, which reaches other tools, and never one that hands work to subagents, which would run outside the fork's limits. None once the
-// extension no longer runs, its grants with it
+// forkable returns sorted tools allowed in an extension fork, excluding MCP, tool search, and delegation tools.
 func (a *Agent) forkable(settings *config.Config, extension, profile string, own func() ([]string, bool)) []string {
 	if own == nil {
 		return nil
@@ -470,8 +446,7 @@ func (a *Agent) forkable(settings *config.Config, extension, profile string, own
 	table, _ := settings.Get(extensionsconfig.ForkTools).(map[string]any)
 	granted := cast.ToStringSlice(table[extension])
 	agents := delegates{a}.Tools()
-	// A name the session serves other than as the tool of its definition: a tool of an MCP server, of tool search, or one the agent serves
-	// itself, such as delegate_task, however the name was registered
+	// Exclude tools handled specially by the session (MCP, search, and delegation) regardless of registration source.
 	served := func(name string, def tools.Def) bool {
 		return def.MCP != "" || name == tools.SearchTool || name == tools.DescribeTool || name == tools.CallTool ||
 			slices.ContainsFunc(agents, func(d tools.Def) bool { return d.Name == name })
@@ -490,7 +465,7 @@ func (a *Agent) forkable(settings *config.Config, extension, profile string, own
 	return slices.Compact(slices.Sorted(slices.Values(out)))
 }
 
-// Tool of the name the sessions of the profile run, the first registered of those for the profile or for every profile
+// forkDef looks up the tool definition for name matching profile or global scope.
 func (a *Agent) forkDef(name, profile string) (tools.Def, bool) {
 	for _, def := range a.tools.Tools() {
 		if def.Name == name && (def.Profile == "" || def.Profile == profile) {
@@ -500,12 +475,10 @@ func (a *Agent) forkDef(name, profile string) (tools.Def, bool) {
 	return tools.Def{}, false
 }
 
-// The environment a fork's tools run in: the session's own, as its own calls get it, with nobody asked anything, every approval refused for
-// the context's fork, nothing sent to the session later, and the window of the route's model, which sizes tool search as the session's turns
-// size it. Its second answer lets go of what the tools kept for the run
+// forkEnv builds a non-interactive tool environment for a fork, returning a cleanup function.
 func (a *Agent) forkEnv(ctx context.Context, r *run, settings *config.Config, session, tag string, route provider.Route) (*tools.Env, func(),
 	error) {
-	env, done, err := a.Bind(ctx, settings, session, "", "a background run of "+tag)
+	env, done, err := a.Bind(ctx, settings, session, "", "background run: "+tag)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -514,8 +487,7 @@ func (a *Agent) forkEnv(ctx context.Context, r *run, settings *config.Config, se
 	return env, done, nil
 }
 
-// Of the tools asked for, those the session reaches only through tool_call while tool search keeps them out of its requests, and those it
-// reaches neither way: not in the request it sent, and not found by its search or the request carries no tool_call
+// forkReach partitions requested tools into deferred tools reachable via tool_call and unreachable tools.
 func (a *Agent) forkReach(env *tools.Env, sent []map[string]any, asked []string) (bridged []tools.Def, unreached []string) {
 	advertised := map[string]bool{}
 	for _, definition := range sent {
@@ -542,7 +514,7 @@ func (a *Agent) forkReach(env *tools.Env, sent []map[string]any, asked []string)
 	return bridged, unreached
 }
 
-// Name of a tool as a request's definition of it gives it, empty for one that names none
+// definitionName extracts the tool name from an OpenAI or provider tool schema map.
 func definitionName(definition map[string]any) string {
 	if function, ok := definition["function"].(map[string]any); ok {
 		if name, ok := function["name"].(string); ok {
@@ -553,8 +525,7 @@ func definitionName(definition map[string]any) string {
 	return name
 }
 
-// The line a fork's prompt ends with when tool search keeps tools it may call out of the session's requests: they are called through
-// tool_call, with the parameters tool_call checks them against, so tool_search and tool_describe are never needed
+// forkBridgeNote appends instructions for calling deferred tools through tool_call with their parameter schemas.
 func forkBridgeNote(defs []tools.Def, env *tools.Env) string {
 	defs = slices.Clone(defs)
 	slices.SortFunc(defs, func(x, y tools.Def) int { return strings.Compare(x.Name, y.Name) })
@@ -578,17 +549,16 @@ func forkBridgeNote(defs []tools.Def, env *tools.Env) string {
 		strings.Join(parts, "; ") + "."
 }
 
-// Answer to a call of a tool a fork may not call
+// forkDenied formats the tool-denial error returned to the fork model.
 func forkDenied(allowed []string, tool string) string {
 	list := "no tools"
 	if len(allowed) > 0 {
 		list = strings.Join(allowed, ", ")
 	}
-	return "This background task may only call: " + list + ". " + tool + " was denied; do not retry it."
+	return "This background task may only call: " + list + ". " + tool + " was denied. Do not retry it."
 }
 
-// The fork's start: the session's last request cut back to the model's last finished reply, which keeps the prefix the provider's prompt
-// cache holds, or to its system prompt alone when the request holds no such reply
+// forkPrefix returns the conversation prefix up to the last completed assistant reply to preserve prompt caching.
 func forkPrefix(messages []*sessionsv1.Message) []*sessionsv1.Message {
 	if settled := settledPrefix(messages); len(settled) > 0 {
 		return settled
@@ -600,8 +570,7 @@ func forkPrefix(messages []*sessionsv1.Message) []*sessionsv1.Message {
 	return slices.Clone(messages[:head])
 }
 
-// The conversation for a fork on another model than the session's, whose cache is cold there: its last messages as they are, from one that
-// is no tool result, and those before them told in one message of the user, a line each
+// forkDigest summarizes older messages into one user message while keeping the most recent forkTail messages verbatim.
 func forkDigest(messages []*sessionsv1.Message) []*sessionsv1.Message {
 	tail := forkTail
 	for len(messages) > tail && messages[len(messages)-tail].GetRole() == sessionsv1.Role_ROLE_TOOL {
@@ -631,12 +600,12 @@ func forkDigest(messages []*sessionsv1.Message) []*sessionsv1.Message {
 			}
 		}
 	}
-	digest := "[Earlier conversation digest: older turns summed up to bound the cost of the first request on the routed model. Recent turns " +
+	digest := "[Earlier conversation digest: older turns summarized to bound initial request cost on the routed model. Recent turns " +
 		"follow verbatim below.]\n" + strings.Join(lines, "\n")
 	return append([]*sessionsv1.Message{{Role: sessionsv1.Role_ROLE_USER, Text: digest}}, messages[len(messages)-tail:]...)
 }
 
-// The run a fork counts its usage and asks helper models under: the session as its record gives it, tagged as the extension's fork
+// forkRun creates a detached run attributed to the extension fork for usage tracking and helper calls.
 func (a *Agent) forkRun(r *run, tag string) *run {
 	r.mu.Lock()
 	known := r.known
@@ -649,7 +618,7 @@ func (a *Agent) forkRun(r *run, tag string) *run {
 	return fr
 }
 
-// What a fork's model calls took
+// forkSpend tracks token and call counts across a fork's model requests.
 type forkSpend struct {
 	calls                    int
 	input, cacheRead, output int64
@@ -664,17 +633,15 @@ func (s *forkSpend) add(usage *provider.Usage) {
 	}
 }
 
-// One model call of a fork over the messages, offered the tools, giving the model's reply
+// forkCall executes a single model turn for a fork.
 type forkCall func(ctx context.Context, messages []*sessionsv1.Message, offered []map[string]any) (*sessionsv1.Message, error)
 
-// Runs the fork: once its session went quiet when it waits for that, refused when its session no longer runs here or can't serve it as asked,
-// then its rounds of model calls and of the tools it may call, the summary the model is asked for at the last round, and the outcome, text
-// and tools called it ends with
+// runFork executes the fork lifecycle: waiting for deferred idle if needed, running model/tool rounds, and recording the final outcome.
 func (a *Agent) runFork(base context.Context, job *forkJob) {
 	f, r := job.f, job.f.run
 	defer f.cancel()
 	defer a.dropFork(r, f.id)
-	// An extension that no longer runs takes its forks with it, waiting or running
+	// If the owning extension unloads while waiting or running, cancel the fork.
 	if job.gone != nil {
 		stop := job.gone(func() {
 			a.forks.mu.Lock()
@@ -730,9 +697,7 @@ func (a *Agent) runFork(base context.Context, job *forkJob) {
 		spend.output, time.Since(started).Seconds(), fr.forkTag))
 }
 
-// Why the fork can't run as it starts, as its outcome, empty when it can: its session no longer runs here on the run it was asked from, and
-// for a fork on the session's own request, a provider that runs its own tools, a mixture of models, or a model, address, kind or effort that
-// changed since the fork was asked for
+// forkRefusal checks whether the session state or route changed in a way that prevents starting the fork.
 func (a *Agent) forkRefusal(r *run, job *forkJob) string {
 	if a.here(job.f.session) != r {
 		return ForkRefused + ":" + forkGone
@@ -755,8 +720,7 @@ func (a *Agent) forkRefusal(r *run, job *forkJob) string {
 	return ""
 }
 
-// The outcome a fork ends with: timeout once its wall clock ran out, the outcome it was stopped with, cancelled once icebath closes, otherwise
-// how its rounds came out
+// forkEnded resolves the final fork outcome from timeout, stop reason, or round result.
 func (a *Agent) forkEnded(f *fork, base, ctx context.Context, outcome string) string {
 	a.forks.mu.Lock()
 	stopped := f.stopped
@@ -772,19 +736,17 @@ func (a *Agent) forkEnded(f *fork, base, ctx context.Context, outcome string) st
 	return outcome
 }
 
-// The fork's rounds: its model asked over the conversation, the tools it calls that it may call run and the others denied, until it answers
-// in text, its rounds run out and it is asked to sum up, its input tokens passed its budget, or a call failed. The outcome, final text and the
-// tools it called
+// forkRounds runs the fork's model and tool loop until completion, budget exhaustion, or iteration limit.
 func (a *Agent) forkRounds(ctx context.Context, job *forkJob, r, fr *run, settings *config.Config, spend *forkSpend) (string, string,
 	[]string) {
 	f, sent, route := job.f, job.sent, job.sent.route
 	tag := fr.forkTag
 	env, done, err := a.forkEnv(ctx, r, settings, f.session, tag, sent.route)
 	if err != nil {
-		log.Warn().Str("session", f.session).Str("extension", f.extension).Err(err).Msg("A session fork could not set up its tools")
+		log.Warn().Str("session", f.session).Str("extension", f.extension).Err(err).Msg("Session fork could not initialize tools")
 		return ForkError, "", nil
 	}
-	// What the tools kept for the session is let go of as its own calls let go of it, once the fork ran a tool
+	// Release tool state only when one or more tools ran.
 	ran := false
 	defer func() {
 		if ran {
@@ -794,7 +756,7 @@ func (a *Agent) forkRounds(ctx context.Context, job *forkJob, r, fr *run, settin
 	allowed := slices.DeleteFunc(slices.Clone(job.asked), func(name string) bool {
 		return !slices.Contains(a.forkable(settings, f.extension, f.profile, job.own), name)
 	})
-	// The fork's calls are checked as the session's own calls are, by guardrails of its own that take its rounds as one turn
+	// Apply per-turn tool guardrails scoped to this fork.
 	defs := make(map[string]tools.Def, len(allowed))
 	for _, name := range allowed {
 		if def, ok := a.forkDef(name, f.profile); ok {
@@ -802,7 +764,7 @@ func (a *Agent) forkRounds(ctx context.Context, job *forkJob, r, fr *run, settin
 		}
 	}
 	guard := newGuardrails(guardLimits(settings, env.Platform), defs)
-	// The user's bound for background reviews, which an extension can lower and never raise
+	// Extensions can lower, but not exceed, the user's background review budget.
 	bound := a.reviewBound(ctx, settings, job.route)
 	if job.budget > 0 {
 		bound = min(bound, job.budget)
@@ -822,11 +784,11 @@ func (a *Agent) forkRounds(ctx context.Context, job *forkJob, r, fr *run, settin
 		}
 		client, err := a.transports.Client(route)
 		if err != nil {
-			log.Warn().Str("session", f.session).Str("extension", f.extension).Err(err).Msg("A session fork could not reach the session's model")
+			log.Warn().Str("session", f.session).Str("extension", f.extension).Err(err).Msg("Session fork could not reach the session's model")
 			return ForkError, "", nil
 		}
 		messages = append(prefix, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: job.prompt})
-		// The responses and messages wires are asked to sum up with no tools at all, as the session's own turns ask them
+		// Omit tools when requesting a summary on Responses and Messages transports.
 		summaryTools = route.Mode != provider.ModeCodexResponses && route.Mode != provider.ModeAnthropicMessages
 		call = func(ctx context.Context, messages []*sessionsv1.Message, offered []map[string]any) (*sessionsv1.Message, error) {
 			sending := a.healRequest(r, settings, a.routeImages(r, instance.Spec, messages))
@@ -852,7 +814,7 @@ func (a *Agent) forkRounds(ctx context.Context, job *forkJob, r, fr *run, settin
 		}
 		messages = append(slices.Clone(prefix[:head]), forkDigest(prefix[head:])...)
 		messages = append(messages, &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: job.prompt})
-		// The helper models follow the session's main model, which the task's own route stands in for
+		// Attribute helper usage to the session's primary model context.
 		main := sent.route
 		if _, current, err := a.current(r); err == nil {
 			main = current
@@ -877,14 +839,14 @@ func (a *Agent) forkRounds(ctx context.Context, job *forkJob, r, fr *run, settin
 		if round == job.iterations {
 			return ForkOK, a.forkSummary(ctx, f, call, messages, asked.Tools, summaryTools, job.iterations), actions
 		}
-		// The input budget is read between rounds, so the request that passes it completes and no other goes out
+		// This checks the input token budget between rounds so the active call completes cleanly.
 		if spend.input >= bound {
 			return ForkBudget, "", actions
 		}
 		reply, err := call(ctx, messages, asked.Tools)
 		if err != nil {
 			if ctx.Err() == nil {
-				log.Warn().Str("session", f.session).Str("extension", f.extension).Err(err).Msg("A model call of a session fork failed")
+				log.Warn().Str("session", f.session).Str("extension", f.extension).Err(err).Msg("Session fork model call failed")
 			}
 			return ForkError, "", actions
 		}
@@ -894,7 +856,7 @@ func (a *Agent) forkRounds(ctx context.Context, job *forkJob, r, fr *run, settin
 		}
 		messages = append(messages, reply)
 		for _, c := range calls {
-			// A fork stopped, cancelled or out of time starts no more of its calls
+			// Stop executing remaining tool calls once cancelled or expired.
 			if ctx.Err() != nil {
 				return ForkCancelled, "", actions
 			}
@@ -924,8 +886,7 @@ func (a *Agent) forkRounds(ctx context.Context, job *forkJob, r, fr *run, settin
 	}
 }
 
-// Most input tokens a fork may send by the bound the profile sets for its background reviews, otherwise a share of the window of the
-// fork's model
+// reviewBound returns the fork input token limit from settings or a fraction of the model context window.
 func (a *Agent) reviewBound(ctx context.Context, settings *config.Config, route provider.Route) int64 {
 	if bound := settings.GetInt(auxiliary.Task{Name: memoryconfig.ReviewTask}.Key(memoryconfig.ReviewBudget)); bound > 0 {
 		return int64(bound)
@@ -936,8 +897,7 @@ func (a *Agent) reviewBound(ctx context.Context, settings *config.Config, route 
 	return reviewUnset
 }
 
-// The fork's last word once its rounds ran out: asked to sum up what it did without calling more tools, twice when the first answer is
-// blank. The line said when it can't sum up
+// forkSummary requests a final summary without tool calls when the iteration limit is reached.
 func (a *Agent) forkSummary(ctx context.Context, f *fork, call forkCall, messages []*sessionsv1.Message, offered []map[string]any,
 	keep bool, limit int) string {
 	messages = append(slices.Clone(messages), &sessionsv1.Message{Role: sessionsv1.Role_ROLE_USER, Text: summaryRequest})
@@ -947,10 +907,9 @@ func (a *Agent) forkSummary(ctx context.Context, f *fork, call forkCall, message
 	for range 2 {
 		reply, err := call(ctx, messages, offered)
 		if err != nil {
-			if ctx.Err() != nil {
-				return ""
+			if ctx.Err() == nil {
+				log.Warn().Str("session", f.session).Str("extension", f.extension).Err(err).Msg("Session fork could not generate a summary")
 			}
-			log.Warn().Str("session", f.session).Str("extension", f.extension).Err(err).Msg("A session fork could not sum up its work")
 			return agentfailure.Site(agentfailure.NoSummary, agentfailure.Fields{Limit: limit})
 		}
 		if text := strings.TrimSpace(transport.StripReasoning(reply.GetText())); text != "" {
@@ -960,8 +919,7 @@ func (a *Agent) forkSummary(ctx context.Context, f *fork, call forkCall, message
 	return agentfailure.Site(agentfailure.NoSummary, agentfailure.Fields{Limit: limit})
 }
 
-// Tells the extension of a call its fork makes of a tool it may call, as the call starts: the tool and a copy of its arguments as a person is
-// shown them, every secret in them masked and arguments that are no JSON object told as none
+// forkHeard notifies the extension listener with redacted tool arguments before a tool executes.
 func (a *Agent) forkHeard(ctx context.Context, job *forkJob, settings *config.Config, tool, arguments string) {
 	if job.hears == nil {
 		return
@@ -980,10 +938,7 @@ func (a *Agent) forkHeard(ctx context.Context, job *forkJob, settings *config.Co
 	job.hears(ctx, job.f.id, tool, string(data))
 }
 
-// Runs one call of the fork's model as the session's tools run it, under the time a call of the tool gets, the one tool a tool_call names
-// called in its place: the compression marker check and the fork's guardrails run after the pre_tool_call hooks, the whole result is
-// folded through the guardrails before any of it is saved aside, and outside content is fenced off as data. Its result, the images or
-// videos it hands the model, and the data use limits of what it read
+// forkTool executes one allowed tool call inside the fork's guardrails and fences untrusted outputs.
 func (a *Agent) forkTool(ctx context.Context, env *tools.Env, settings *config.Config, f *fork, call *sessionsv1.ToolCall,
 	tool, arguments string, guard *guardrails) (string, []*sessionsv1.Media, []string) {
 	_, limit := toolLimits(settings)
@@ -1023,21 +978,20 @@ func (a *Agent) forkTool(ctx context.Context, env *tools.Env, settings *config.C
 		var threats []string
 		if text, threats = untrusted(def, text); len(threats) > 0 {
 			a.prompts.Report(ctx, prompt.Found{Profile: env.Config.Profile(), Session: f.session, Source: prompt.SourceTool,
-				From: "the result of " + def.Label() + " in a background run of the extension " + f.extension, Threats: threats, Did: prompt.DidFence})
+				From: "output from " + def.Label() + " in a background run of extension " + f.extension, Threats: threats, Did: prompt.DidFence})
 		}
 	}
 	return text, run.Media, dataUse(nil, run.DataUse)
 }
 
-// One model call of a fork as the hooks of helper models hear it
+// forkWatch tracks timing and metadata for auxiliary hook callbacks around a fork model call.
 type forkWatch struct {
 	base    hooks.Auxiliary
 	started time.Time
 	route   provider.Route
 }
 
-// Fires pre_auxiliary_call for a model call of the fork, which reports as the extension's fork and never as a request of the session's turn.
-// nil when no hook hears helper calls
+// forkPre fires pre_auxiliary_call for a fork model request and returns watch state if hooks are listening.
 func (a *Agent) forkPre(ctx context.Context, settings *config.Config, f *fork, tag string, count int, route provider.Route,
 	request *provider.Request) *forkWatch {
 	if a.hooks == nil || !a.hooks.Has(settings, hooks.PreAuxiliaryCall) && !a.hooks.Has(settings, hooks.PostAuxiliaryCall) {
@@ -1060,7 +1014,7 @@ func (a *Agent) forkPre(ctx context.Context, settings *config.Config, f *fork, t
 	return w
 }
 
-// Fires post_auxiliary_call for a model call of the fork pre_auxiliary_call heard of: how long it took, and the reply or what failed
+// forkPost fires post_auxiliary_call with latency, usage, and cost or error details for a fork model call.
 func (a *Agent) forkPost(ctx context.Context, settings *config.Config, w *forkWatch, request *provider.Request, response *provider.Response,
 	err error) {
 	if w == nil || !a.hooks.Has(settings, hooks.PostAuxiliaryCall) {

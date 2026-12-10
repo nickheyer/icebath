@@ -8,22 +8,22 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Key of the config plane as its segments
+// Path represents a remote config key as a sequence of path segments.
 type Path []string
 
-// Key the plane refuses: one that does not parse or breaks a limit of its contract
+// PathError reports an invalid remote config key path.
 type PathError struct{ Message string }
 
 func (e *PathError) Error() string { return e.Message }
 
-// Limits of a key on the plane
+// Remote Config key path length and segment limits.
 const (
 	maxSegments     = 32
 	maxSegmentBytes = 256
 	maxEncodedBytes = 2048
 )
 
-// Key as the plane writes it: backslash and dot escaped in each segment, the segments joined by dots
+// Encode formats segments as a dot-separated key, escaping backslashes and dots within segments.
 func Encode(segments []string) string {
 	out := make([]string, len(segments))
 	for i, s := range segments {
@@ -32,7 +32,7 @@ func Encode(segments []string) string {
 	return strings.Join(out, ".")
 }
 
-// Segments of a key as the plane writes it, a PathError for a bad escape, an empty segment or a broken limit
+// Decode parses an escaped dot-separated key into a validated Path, returning *PathError if malformed.
 func Decode(encoded string) (Path, error) {
 	var segments []string
 	var current strings.Builder
@@ -42,14 +42,14 @@ func Decode(encoded string) (Path, error) {
 		switch ch := runes[i]; ch {
 		case '\\':
 			if i+1 >= len(runes) || (runes[i+1] != '\\' && runes[i+1] != '.') {
-				return nil, &PathError{fmt.Sprintf("The key %s can't be read. A backslash in a key is followed by a dot or by another backslash.", strconv.Quote(encoded))}
+				return nil, &PathError{fmt.Sprintf("Key %s is invalid: a backslash must escape a dot or another backslash.", strconv.Quote(encoded))}
 			}
 			current.WriteRune(runes[i+1])
 			empty = false
 			i++
 		case '.':
 			if empty {
-				return nil, &PathError{fmt.Sprintf("The key %s has an empty part between its dots.", strconv.Quote(encoded))}
+				return nil, &PathError{fmt.Sprintf("Key %s has an empty segment.", strconv.Quote(encoded))}
 			}
 			segments = append(segments, current.String())
 			current.Reset()
@@ -60,7 +60,7 @@ func Decode(encoded string) (Path, error) {
 		}
 	}
 	if empty {
-		return nil, &PathError{fmt.Sprintf("The key %s has an empty part between its dots.", strconv.Quote(encoded))}
+		return nil, &PathError{fmt.Sprintf("Key %s has an empty segment.", strconv.Quote(encoded))}
 	}
 	segments = append(segments, current.String())
 	if err := validate(segments, encoded); err != nil {
@@ -69,31 +69,31 @@ func Decode(encoded string) (Path, error) {
 	return segments, nil
 }
 
-// Segment count, byte lengths, control characters and the reserved segment the plane refuses
+// validate enforces segment count, byte length, control-character, and reserved-name constraints.
 func validate(segments []string, shown string) error {
 	if len(segments) < 1 || len(segments) > maxSegments {
-		return &PathError{fmt.Sprintf("The key %s must have from 1 to %d parts.", strconv.Quote(shown), maxSegments)}
+		return &PathError{fmt.Sprintf("Key %s must have between 1 and %d segments.", strconv.Quote(shown), maxSegments)}
 	}
 	if len(shown) > maxEncodedBytes {
-		return &PathError{fmt.Sprintf("The key is longer than %s.", strs.Size(float64(maxEncodedBytes)))}
+		return &PathError{fmt.Sprintf("Key exceeds the maximum length of %s.", strs.Size(float64(maxEncodedBytes)))}
 	}
 	for _, seg := range segments {
 		if len(seg) < 1 || len(seg) > maxSegmentBytes {
-			return &PathError{fmt.Sprintf("Each part of the key %s must be from 1 to %s long.", strconv.Quote(shown), strs.Size(float64(maxSegmentBytes)))}
+			return &PathError{fmt.Sprintf("Each segment of key %s must be between 1 and %s.", strconv.Quote(shown), strs.Size(float64(maxSegmentBytes)))}
 		}
 		for _, c := range seg {
 			if c < 0x20 || c == 0x7F {
-				return &PathError{fmt.Sprintf("The key %s holds a character that can't be shown.", strconv.Quote(shown))}
+				return &PathError{fmt.Sprintf("Key %s contains an invalid control character.", strconv.Quote(shown))}
 			}
 		}
 		if seg == "__proto__" {
-			return &PathError{fmt.Sprintf("The key %s can't have a part named __proto__.", strconv.Quote(shown))}
+			return &PathError{fmt.Sprintf("Key %s cannot contain a __proto__ segment.", strconv.Quote(shown))}
 		}
 	}
 	return nil
 }
 
-// Whether the lock covers the path: its segments start the path's
+// Covers reports whether lock is a segment-wise prefix of path.
 func Covers(lock, path []string) bool {
 	if len(lock) > len(path) {
 		return false
@@ -106,13 +106,13 @@ func Covers(lock, path []string) bool {
 	return true
 }
 
-// Key a level above the profile holds for itself, with the name of the level
+// Lock represents a setting path locked by a higher config level.
 type Lock struct {
 	Path  Path
 	Level string
 }
 
-// First lock covering the path, false when none does
+// covering returns the first lock covering path, or false if none matches.
 func covering(locks []Lock, path []string) (Lock, bool) {
 	for _, l := range locks {
 		if Covers(l.Path, path) {
@@ -122,7 +122,7 @@ func covering(locks []Lock, path []string) (Lock, bool) {
 	return Lock{}, false
 }
 
-// Path of a dotted key as icebath spells it, split on every dot when it does not parse as the plane writes keys
+// FromDotted parses a dotted key, falling back to splitting on '.' if escape syntax is invalid.
 func FromDotted(dotted string) Path {
 	if p, err := Decode(dotted); err == nil {
 		return p

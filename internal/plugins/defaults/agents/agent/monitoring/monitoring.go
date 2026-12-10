@@ -11,16 +11,16 @@ import (
 	agentv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/plugins/agent/v1"
 )
 
-// Names of the events of a reply the agent sent back to work, and of the end of its waits for a failing provider
+// Event names for agent nudges and provider outage recovery.
 const (
 	nudged    = "icebath.agent.nudge"
 	recovered = "icebath.agent.recovery"
 )
 
 var (
-	// Why a reply was sent back to work, as the event names it
+	// Reasons an incomplete reply was prompted to continue.
 	nudges = []string{server.NudgePromise, server.NudgeTrailing, server.NudgePlan, server.NudgeFragment, server.NudgeVerify, server.NudgeHook}
-	// What failed while the agent waited, and how its waits ended
+	// Provider failure types and wait outcomes.
 	failures = []string{server.FailureOverloaded, server.FailureOutage, server.FailureLimited, server.FailureUnreached}
 	outcomes = []string{server.OutcomeRecovered, server.OutcomeGaveUp, server.OutcomeStopped}
 )
@@ -30,9 +30,7 @@ type measures struct {
 	agent  *server.Agent
 }
 
-// What the agent measures of the sessions it holds open: how many each profile has, those with a reply running, those that wait on the
-// person or on a failing provider, and the windows that watch them. And each reply it sends back to work and each end of its waits for a
-// failing provider, told as events as they happen
+// Register registers agent session metrics, nudge events, and provider recovery events.
 func Register(registry *monitoring.Registry, cfg *config.Config, agent *server.Agent, hints *agenttools.Hints) {
 	registry.Register(measures{config: cfg, agent: agent})
 	hinted(registry, hints)
@@ -64,15 +62,15 @@ func Register(registry *monitoring.Registry, cfg *config.Config, agent *server.A
 func (measures) Happenings() []monitoring.Happening {
 	named := monitoring.Label{Name: "profile", Opaque: true}
 	return []monitoring.Happening{
-		{Name: nudged, About: "A reply was sent back to work, or to check the files it changed", Severity: monitoring.Info,
+		{Name: nudged, About: "A reply was prompted to continue working or verify modified files", Severity: monitoring.Info,
 			Labels: []monitoring.Label{named, {Name: "kind", Values: nudges}}},
-		{Name: recovered, About: "The agent stopped waiting for a provider that failed after every retry and fallback", Severity: monitoring.Warning,
+		{Name: recovered, About: "The agent stopped waiting on a provider that failed all retries and fallbacks", Severity: monitoring.Warning,
 			Labels: []monitoring.Label{named, {Name: "failure", Values: failures}, {Name: "outcome", Values: outcomes}},
 			Values: []string{"waits", "waited"}},
 	}
 }
 
-// The sessions the agent holds open, by profile, read once for every measure of a collection
+// Open sessions grouped by profile, cached per metrics collection pass.
 func (m measures) live(ctx context.Context) map[string][]*agentv1.LiveSession {
 	return monitoring.Shared(ctx, "agent.live", func() map[string][]*agentv1.LiveSession {
 		names, err := profile.Names(m.config)
@@ -89,7 +87,7 @@ func (m measures) live(ctx context.Context) map[string][]*agentv1.LiveSession {
 	})
 }
 
-// A measure of each profile, counting its open sessions that count
+// Sums count across open sessions for each profile.
 func (m measures) each(count func(*agentv1.LiveSession) int) func(ctx context.Context) []monitoring.Point {
 	return func(ctx context.Context) []monitoring.Point {
 		var out []monitoring.Point
@@ -104,7 +102,7 @@ func (m measures) each(count func(*agentv1.LiveSession) int) func(ctx context.Co
 	}
 }
 
-// One for true, zero for false
+// Returns 1 when on is true, 0 otherwise.
 func one(on bool) int {
 	if on {
 		return 1
@@ -119,24 +117,24 @@ func (m measures) Metrics() []monitoring.Metric {
 			Read: m.each(func(*agentv1.LiveSession) int { return 1 })},
 		{Name: "icebath.sessions.busy", About: "Sessions with a running agent reply", Unit: "{session}", Kind: monitoring.Gauge,
 			Labels: labels, Read: m.each(func(s *agentv1.LiveSession) int { return one(s.GetBusy()) })},
-		{Name: "icebath.sessions.waiting", About: "Sessions that wait on the user for an answer", Unit: "{session}", Kind: monitoring.Gauge,
+		{Name: "icebath.sessions.waiting", About: "Sessions waiting for user input", Unit: "{session}", Kind: monitoring.Gauge,
 			Labels: labels, Read: m.each(func(s *agentv1.LiveSession) int { return one(s.GetWaiting()) })},
-		{Name: "icebath.sessions.watchers", About: "Windows and chats that watch the open sessions", Unit: "{watcher}", Kind: monitoring.Gauge,
+		{Name: "icebath.sessions.watchers", About: "Active UI windows and chats watching open sessions", Unit: "{watcher}", Kind: monitoring.Gauge,
 			Labels: labels, Read: m.each(func(s *agentv1.LiveSession) int { return int(s.GetWatchers()) })},
-		{Name: "icebath.agent.nudges", About: "Replies sent back to work, or to check the files they changed, by why", Unit: "{reply}",
+		{Name: "icebath.agent.nudges", About: "Replies prompted to continue or verify changes, by reason", Unit: "{reply}",
 			Kind: monitoring.Counter, Labels: []monitoring.Label{{Name: "profile", Opaque: true}, {Name: "kind", Values: nudges}}, From: nudged},
-		{Name: "icebath.agent.outages", About: "Sessions that wait for a provider that failed after every retry and fallback", Unit: "{session}",
+		{Name: "icebath.agent.outages", About: "Sessions waiting on a provider that failed all retries and fallbacks", Unit: "{session}",
 			Kind: monitoring.Gauge, Labels: labels, Read: m.outages},
-		{Name: "icebath.agent.recoveries", About: "Waits for a failing provider that ended, by what failed and how they ended", Unit: "{recovery}",
+		{Name: "icebath.agent.recoveries", About: "Completed waits for failing providers, by failure cause and outcome", Unit: "{recovery}",
 			Kind: monitoring.Counter, Labels: []monitoring.Label{{Name: "profile", Opaque: true}, {Name: "failure", Values: failures},
 				{Name: "outcome", Values: outcomes}}, From: recovered},
-		{Name: "icebath.agent.recovery.duration", About: "How long the agent waited for a failing provider in all", Unit: "s",
+		{Name: "icebath.agent.recovery.duration", About: "Total time spent waiting on failing providers", Unit: "s",
 			Kind: monitoring.Histogram, Labels: []monitoring.Label{{Name: "failure", Values: failures}, {Name: "outcome", Values: outcomes}},
 			From: recovered, Value: "waited"},
 	}
 }
 
-// Sessions of each profile that wait for a failing provider now
+// Counts sessions currently waiting on a failing provider per profile.
 func (m measures) outages(context.Context) []monitoring.Point {
 	counts := map[string]int{}
 	for _, outage := range m.agent.Outages("") {

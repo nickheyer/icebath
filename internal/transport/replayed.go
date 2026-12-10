@@ -6,9 +6,8 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// ReplayedTokens returns the tokens of reasoning each message of the request replays as the wire of the client underneath would send it,
-// through every client the transport wraps it in, aligned with request.Messages. nil when that wire prices no replayed reasoning, and for
-// no client or no request
+// ReplayedTokens returns per-message replayed reasoning token costs from client if it implements provider.ReplayCost,
+// aligned with request.Messages, or nil if unsupported.
 func ReplayedTokens(ctx context.Context, client provider.Client, request *provider.Request) []int {
 	if client == nil || request == nil {
 		return nil

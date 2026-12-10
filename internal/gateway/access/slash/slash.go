@@ -1,5 +1,5 @@
-// /pairing: who may write to the chat apps of the profile, from any client that runs the server's commands. At this computer anyone may use
-// it, on any profile. From a chat app only an approver writing in a chat of their own with the bot, on the profile of that chat
+// Package slash implements the /pairing command for managing chat app access.
+// Local clients can manage any profile; chat app calls require an approver in a direct chat for that profile.
 package slash
 
 import (
@@ -31,13 +31,11 @@ func Register(host *slash.Slash, cfg *config.Config, engine *access.Access, stor
 }
 
 func (c commands) Commands(*config.Config) []slash.Command {
-	return []slash.Command{{Name: "pairing", Usage: strings.TrimPrefix(usage, "/pairing "), Help: "Let people in on your chat apps, or shut them out",
+	return []slash.Command{{Name: "pairing", Usage: strings.TrimPrefix(usage, "/pairing "), Help: "Approve, deny, add, revoke, or block chat app users",
 		Run: c.run}}
 }
 
-// Settings of the profile the command works on, the session's own unless one is named, or why the one who typed it may not change who is
-// let in there: from a chat app only an approver may, in a chat of their own with the bot and on the profile of that chat alone, and a
-// session nobody types into never may
+// allowed returns the target profile config and enforces that remote calls come from an approver in a direct chat.
 func (c commands) allowed(ctx context.Context, call *slash.Call, named string) (*config.Config, error) {
 	store, err := c.sessions.Of(c.config)
 	if err != nil {
@@ -48,7 +46,7 @@ func (c commands) allowed(ctx context.Context, call *slash.Call, named string) (
 		return nil, err
 	}
 	cfg := c.config.In(session.GetProfile())
-	// Where the command was typed is the surface that has the session now, which a message typed there takes up first
+	// Resolve the surface where the command was issued.
 	source := sessions.Surface(session)
 	if access.Local(source) {
 		if named == "" {
@@ -60,8 +58,8 @@ func (c commands) allowed(ctx context.Context, call *slash.Call, named string) (
 	if peer.GetChatType() == access.Direct && c.access.Approver(cfg, source, peer.GetUserId()) && (named == "" || named == cfg.Profile()) {
 		return cfg, nil
 	}
-	return nil, errors.New("Only an approver can change access from a chat app, and only in a direct chat with the bot. Open icebath " +
-		"on your computer and type /pairing, or add yourself to Approvers in the chat app settings.")
+	return nil, errors.New("Only approvers in a direct chat with the bot can change access from a chat app. Open icebath " +
+		"on your computer and run /pairing, or add yourself to Approvers in chat app settings.")
 }
 
 func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
@@ -75,13 +73,13 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 	if len(words) > 0 {
 		verb, rest = strings.ToLower(words[0]), words[1:]
 	}
-	// A code alone approves it, as the line a stranger was sent has it
+	// Treat a bare pairing code as an approve subcommand.
 	if len(words) == 1 && access.Coded(words[0]) {
 		verb, rest = "approve", words
 	}
 	takes := func(least, most int) error {
 		if len(rest) < least || len(rest) > most {
-			return errors.New("That is not how /pairing " + verb + " is written.\nUsage: " + usage)
+			return errors.New("Invalid syntax for /pairing " + verb + ".\nUsage: " + usage)
 		}
 		return nil
 	}
@@ -93,13 +91,13 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 		return c.list(cfg)
 	case "approve":
 		if len(rest) == 0 {
-			return "", errors.New("Give the pairing code they received, such as /pairing approve ABCD2345.")
+			return "", errors.New("Provide the pairing code to approve, for example: /pairing approve ABCD2345.")
 		}
 		person, err := c.access.Redeem(ctx, cfg, strings.Join(rest, ""))
 		if err != nil {
 			return "", err
 		}
-		return fmt.Sprintf("%s may write on %s now.", called(person), c.access.Title(cfg, person.Platform)), nil
+		return fmt.Sprintf("%s can now message on %s.", called(person), c.access.Title(cfg, person.Platform)), nil
 	case "deny":
 		if err := takes(1, 1); err != nil {
 			return "", err
@@ -111,7 +109,7 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 		if _, err := c.access.Deny(ctx, cfg, asking.Platform, asking.ID, false); err != nil {
 			return "", err
 		}
-		return "Denied " + cmp.Or(asking.Name, asking.User) + ". They may ask again later.", nil
+		return "Denied " + cmp.Or(asking.Name, asking.User) + ". They can request a new code later.", nil
 	case "add":
 		if len(rest) < 2 {
 			return "", takes(2, 2)
@@ -120,7 +118,7 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		return fmt.Sprintf("%s may write on %s now.", called(person), c.access.Title(cfg, person.Platform)), nil
+		return fmt.Sprintf("%s can now message on %s.", called(person), c.access.Title(cfg, person.Platform)), nil
 	case "revoke":
 		if err := takes(2, 2); err != nil {
 			return "", err
@@ -130,9 +128,9 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 			return "", err
 		}
 		if revoked.Still != "" {
-			return called(revoked.Person) + " is still let in. " + revoked.Still, nil
+			return called(revoked.Person) + " still has access. " + revoked.Still, nil
 		}
-		return fmt.Sprintf("Revoked %s. %s answers them no more.", called(revoked.Person), c.access.Title(cfg, revoked.Person.Platform)), nil
+		return fmt.Sprintf("Revoked %s on %s.", called(revoked.Person), c.access.Title(cfg, revoked.Person.Platform)), nil
 	case "block":
 		if err := takes(2, 2); err != nil {
 			return "", err
@@ -141,7 +139,7 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		return fmt.Sprintf("Blocked %s. %s never answers them again.", called(person), c.access.Title(cfg, person.Platform)), nil
+		return fmt.Sprintf("Blocked %s on %s.", called(person), c.access.Title(cfg, person.Platform)), nil
 	case "unblock":
 		if err := takes(2, 2); err != nil {
 			return "", err
@@ -150,7 +148,7 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		return fmt.Sprintf("Unblocked %s. They are a stranger to %s again.", called(person), c.access.Title(cfg, person.Platform)), nil
+		return fmt.Sprintf("Unblocked %s. They are now an unknown user on %s again.", called(person), c.access.Title(cfg, person.Platform)), nil
 	case "clear":
 		if err := takes(0, 1); err != nil {
 			return "", err
@@ -160,22 +158,22 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 			return "", err
 		}
 		if cleared == 0 {
-			return "No pairing code waited.", nil
+			return "No pending pairing codes.", nil
 		}
-		return "Cleared " + strs.Count(cleared, "pairing code") + ". A stranger who writes again gets a new one.", nil
+		return "Cleared " + strs.Count(cleared, "pairing code") + ". Unknown users will receive a new code if they message again.", nil
 	}
-	return "", errors.New("/pairing does not know " + verb + ".\nUsage: " + usage)
+	return "", errors.New("Unknown /pairing subcommand " + verb + ".\nUsage: " + usage)
 }
 
-// A user as a line names them: what they are called with their id, or the id alone
+// called formats a user display label with their ID when the display name differs.
 func called(person access.Person) string {
 	if person.Name == "" || strings.EqualFold(person.Name, person.User) {
 		return person.User
 	}
-	return person.Name + " with the id " + person.User
+	return person.Name + " (ID: " + person.User + ")"
 }
 
-// The request that waits under the id, or under the start of one that no other request starts with
+// waiting finds a pending pairing request by exact ID or unique ID prefix.
 func (c commands) waiting(cfg *config.Config, id string) (access.Asking, error) {
 	pending, err := c.access.Pending(cfg)
 	if err != nil {
@@ -195,12 +193,12 @@ func (c commands) waiting(cfg *config.Config, id string) (access.Asking, error) 
 	case 1:
 		return found[0], nil
 	case 0:
-		return access.Asking{}, fmt.Errorf("No pairing request %s waits. Type /pairing to see those that do.", id)
+		return access.Asking{}, fmt.Errorf("No pending pairing request %s. Run /pairing to list pending requests.", id)
 	}
-	return access.Asking{}, fmt.Errorf("More than one pairing request starts with %s. Type more of it.", id)
+	return access.Asking{}, fmt.Errorf("Multiple pairing requests match prefix %s. Provide more characters.", id)
 }
 
-// The strangers who wait, the people let in and those blocked, then the people the settings list, as lines
+// list formats pending requests, allowed users, allowlisted entries, and blocked users.
 func (c commands) list(cfg *config.Config) (string, error) {
 	pending, err := c.access.Pending(cfg)
 	if err != nil {
@@ -210,8 +208,7 @@ func (c commands) list(cfg *config.Config) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	// The people of each app's own lists under the app, then those of the list every app shares, each app titled from the one listing of
-	// the apps
+	// List per-app allowlisted users followed by shared allowlisted users.
 	apps := c.access.Apps(cfg)
 	title := access.Titles(apps)
 	var listed []string
@@ -221,20 +218,20 @@ func (c commands) list(cfg *config.Config) (string, error) {
 		}
 	}
 	for _, entry := range c.access.Shared(cfg) {
-		listed = append(listed, entry+" on every chat app")
+		listed = append(listed, entry+" on all chat apps")
 	}
 	if len(pending)+len(approved)+len(blocked)+len(listed) == 0 {
-		return "Nobody waits to be let in, and nobody was let in or blocked here. A stranger who writes to one of your chat apps gets a " +
-			"pairing code to send you, which /pairing approve takes.", nil
+		return "No pending requests, approved users, or blocked users. Unknown users receive a pairing code that can be approved with " +
+			"/pairing approve.", nil
 	}
 	var b strings.Builder
 	if len(pending) > 0 {
-		b.WriteString("Waiting to be let in:\n")
+		b.WriteString("Pending approval:\n")
 		for _, asking := range pending {
-			fmt.Fprintf(&b, "  %s on %s, request %s, good for %s more\n", called(access.Person{User: asking.User, Name: asking.Name}),
+			fmt.Fprintf(&b, "  %s on %s (request %s, expires in %s)\n", called(access.Person{User: asking.User, Name: asking.Name}),
 				title(asking.Platform), asking.ID, strs.About(max(c.access.Until(cfg, asking), 0)))
 		}
-		b.WriteString("Approve one with /pairing approve and its code or its request, or deny it with /pairing deny and its request.\n")
+		b.WriteString("Approve with /pairing approve <code> or /pairing approve <request>, or deny with /pairing deny <request>.\n")
 	}
 	section := func(heading string, lines []string) {
 		if len(lines) == 0 {
@@ -255,8 +252,8 @@ func (c commands) list(cfg *config.Config) (string, error) {
 		}
 		return lines
 	}
-	section("Let in", on(approved))
-	section("Listed in the settings", listed)
+	section("Allowed", on(approved))
+	section("Listed in settings", listed)
 	section("Blocked", on(blocked))
 	return strings.TrimRight(b.String(), "\n"), nil
 }

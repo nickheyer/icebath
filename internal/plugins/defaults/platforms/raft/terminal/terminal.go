@@ -9,7 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/terminal"
 )
 
-// Raft as the terminal host reads it: no backends of its own, the profile the agent's commands run the raft program as
+// registrant supplies RAFT_PROFILE to child command environments.
 type registrant struct{}
 
 func Register(registry *terminal.Registry) {
@@ -18,7 +18,7 @@ func Register(registry *terminal.Registry) {
 
 func (registrant) Backends() []terminal.Backend { return nil }
 
-// The Raft profile for the commands of a profile that has Raft turned on, and none for one that has not
+// Supplies returns RAFT_PROFILE when Raft is enabled, or empty when disabled.
 func (registrant) Supplies(cfg *config.Config) map[string]string {
 	profile := strings.TrimSpace(cfg.GetString(raftconfig.Profile))
 	if !cfg.GetBool(gatewayconfig.Enabled(raftconfig.Name)) {

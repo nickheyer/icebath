@@ -13,7 +13,7 @@ import (
 
 const httpsAssociation = `Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https`
 
-// ProgId of a URL scheme as the Windows Shell resolves it, empty when the query fails
+// shellProgID returns the ProgId for scheme resolved by the Windows Shell, or "".
 func shellProgID(scheme string) string {
 	query := windows.NewLazySystemDLL("shlwapi.dll").NewProc("AssocQueryStringW")
 	if query.Find() != nil {
@@ -32,7 +32,7 @@ func shellProgID(scheme string) string {
 	return windows.UTF16ToString(buf)
 }
 
-// ProgId value of an open association key as text, false when it can't be read
+// progIDText reads the ProgId registry value from key as text.
 func progIDText(key registry.Key) (string, bool) {
 	if text, _, err := key.GetStringValue("ProgId"); err == nil {
 		return text, true
@@ -58,7 +58,7 @@ func progIDText(key registry.Key) (string, bool) {
 	return "", false
 }
 
-// ProgId of the https association in the registry, UserChoiceLatest read before the older UserChoice
+// registryProgID returns the HTTPS ProgId from the registry, checking UserChoiceLatest before UserChoice.
 func registryProgID() string {
 	for _, sub := range []string{`UserChoiceLatest\ProgId`, "UserChoice"} {
 		key, err := registry.OpenKey(registry.CURRENT_USER, httpsAssociation+`\`+sub, registry.QUERY_VALUE)

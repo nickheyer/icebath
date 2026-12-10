@@ -72,13 +72,13 @@ var (
 // SecurityGuidanceServiceClient is a client for the
 // icebath.plugins.securityguidance.v1.SecurityGuidanceService service.
 type SecurityGuidanceServiceClient interface {
-	// How the guidance stands for the profile: on or off, what it does on a dangerous write, and each pattern with how often it matched
+	// Returns security guidance status, active mode, and pattern match counts for a profile.
 	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
-	// Turns one pattern on or off for the profile
+	// Enables or disables a single security pattern for a profile.
 	Rule(context.Context, *v1.RuleRequest) (*v1.RuleResponse, error)
-	// Which patterns a file of this computer, or a text written to a path, holds, with the guidance each gives
+	// Scans a local file or inline text for matching security patterns and returns corresponding reminders.
 	Scan(context.Context, *v1.ScanRequest) (*v1.ScanResponse, error)
-	// Runs words of /security-guidance and gives what they answered
+	// Executes a /security-guidance slash command line and returns the formatted output.
 	Command(context.Context, *v1.CommandRequest) (*v1.CommandResponse, error)
 }
 
@@ -92,13 +92,13 @@ func NewSecurityGuidanceServiceClient(client *connect.Client) SecurityGuidanceSe
 // SecurityGuidanceServiceHandler is an implementation of the
 // icebath.plugins.securityguidance.v1.SecurityGuidanceService service.
 type SecurityGuidanceServiceHandler interface {
-	// How the guidance stands for the profile: on or off, what it does on a dangerous write, and each pattern with how often it matched
+	// Returns security guidance status, active mode, and pattern match counts for a profile.
 	Status(context.Context, *v1.StatusRequest) (*v1.StatusResponse, error)
-	// Turns one pattern on or off for the profile
+	// Enables or disables a single security pattern for a profile.
 	Rule(context.Context, *v1.RuleRequest) (*v1.RuleResponse, error)
-	// Which patterns a file of this computer, or a text written to a path, holds, with the guidance each gives
+	// Scans a local file or inline text for matching security patterns and returns corresponding reminders.
 	Scan(context.Context, *v1.ScanRequest) (*v1.ScanResponse, error)
-	// Runs words of /security-guidance and gives what they answered
+	// Executes a /security-guidance slash command line and returns the formatted output.
 	Command(context.Context, *v1.CommandRequest) (*v1.CommandResponse, error)
 }
 

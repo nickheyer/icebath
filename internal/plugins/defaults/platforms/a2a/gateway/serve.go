@@ -20,13 +20,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Largest request taken, and how often a caller that follows a task is sent a line so its connection stays open
+// mostBody caps JSON-RPC request sizes; keepAlive is the SSE heartbeat interval.
 const (
 	mostBody  = 1 << 20
 	keepAlive = 5 * time.Second
 )
 
-// What each request is called, under the names the protocol had over its versions. The first of each is the one of version 1.0
+// methods maps canonical A2A v1.0 and legacy method names to internal handler names.
 var methods = map[string][]string{
 	"send":       {"SendMessage", "message/send"},
 	"stream":     {"SendStreamingMessage", "message/stream"},
@@ -40,7 +40,7 @@ var methods = map[string][]string{
 	"pushDelete": {"DeleteTaskPushNotificationConfig", "tasks/pushNotificationConfig/delete"},
 }
 
-// The request a name stands for, and whether the name is the one of version 1.0
+// method returns the internal handler key and whether name is the A2A v1.0 method name.
 func method(name string) (string, bool) {
 	for request, names := range methods {
 		for i, known := range names {
@@ -52,7 +52,7 @@ func method(name string) (string, bool) {
 	return "", false
 }
 
-// Answers with the payload as JSON
+// reply writes a JSON HTTP response.
 func reply(w http.ResponseWriter, status int, payload any) {
 	body, _ := json.Marshal(payload)
 	w.Header().Set("Content-Type", "application/json")
@@ -61,7 +61,7 @@ func reply(w http.ResponseWriter, status int, payload any) {
 	w.Write(body)
 }
 
-// The address a request came from, as the caller is known by it
+// caller extracts the normalized client IP address from r.RemoteAddr.
 func caller(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
@@ -73,8 +73,7 @@ func caller(r *http.Request) string {
 	return strs.Filled(host, "unknown")
 }
 
-// Answers a request at the address: by the agent of this icebath whose path it starts with, by an agent another icebath of this computer
-// serves under that path, otherwise by the agent at the top, which a request may name another agent to by its tenant
+// ServeHTTP routes incoming HTTP requests to local agents, forwarded peer inboxes, or tenant-dispatched root handlers.
 func (e *exchange) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	a, path := e.routed(r.URL.Path)
 	head, _, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")
@@ -106,8 +105,7 @@ func (e *exchange) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// Answers a request at a path no agent of this icebath sits under, by the agent the request names by its tenant: one of this icebath, or
-// one another icebath of this computer serves here
+// named dispatches root POST requests by JSON params.tenant when no root agent is registered.
 func (e *exchange) named(w http.ResponseWriter, r *http.Request) {
 	raw, err := io.ReadAll(io.LimitReader(r.Body, mostBody+1))
 	var asked struct {
@@ -131,8 +129,7 @@ func (e *exchange) named(w http.ResponseWriter, r *http.Request) {
 	reply(w, http.StatusNotFound, object{"error": "not found"})
 }
 
-// Whether the request may reach the agent, a request refused answered: an agent no token guards answers this computer alone, so the
-// request has to come from it and has to name it, which a page that was pointed at this computer under another name does not
+// allows rejects non-loopback or unexpected Host requests when no token is configured.
 func (a *agent) allows(w http.ResponseWriter, r *http.Request) bool {
 	if a.security.local() && (!loopback(caller(r)) || !namesHere(r.Host, a.public)) {
 		reply(w, http.StatusForbidden, failure(nil, errUnauthorized, "Host must be a loopback name or the A2A_PUBLIC_URL host (no A2A token configured)"))
@@ -141,8 +138,7 @@ func (a *agent) allows(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
-// Who sent a request the agent takes, false for one it refused, which is answered: whoever sent it has to prove who they are, and while
-// no token guards the agent, a request a browser made is refused, as a page a user has open must not ask the agent on their behalf
+// sender authenticates the request and rejects browser requests when no token is configured.
 func (a *agent) sender(w http.ResponseWriter, r *http.Request) (string, bool) {
 	who, ok := a.security.authenticate(r.Header.Get("Authorization"), caller(r))
 	if !ok {
@@ -158,8 +154,7 @@ func (a *agent) sender(w http.ResponseWriter, r *http.Request) (string, bool) {
 	return who, true
 }
 
-// Answers what is asked of the agent without a task: its card, how it is doing with the agents served beside it for whoever may ask it,
-// and what it counted
+// get serves agent cards, metrics, and health status endpoints.
 func (a *agent) get(w http.ResponseWriter, r *http.Request, path string) {
 	switch path {
 	case "/.well-known/agent.json", "/.well-known/agent-card.json":
@@ -177,8 +172,7 @@ func (a *agent) get(w http.ResponseWriter, r *http.Request, path string) {
 	}
 }
 
-// Takes one request, its body given when it was read already: whoever sent it has to prove who they are, stay within their share of
-// requests and be an agent the profile takes requests of
+// post validates, authenticates, rate-limits, and dispatches JSON-RPC A2A requests.
 func (a *agent) post(w http.ResponseWriter, r *http.Request, raw []byte) {
 	who, ok := a.sender(w, r)
 	if !ok {
@@ -225,7 +219,7 @@ func (a *agent) post(w http.ResponseWriter, r *http.Request, raw []byte) {
 		reply(w, http.StatusOK, failure(id, errParams, "unsupported A2A-Version: "+version))
 		return
 	}
-	// A request at the top may name the agent it is for by its path among those served at the address, here or by another icebath
+	// Dispatch root requests specifying params.tenant to the matching local or forwarded agent.
 	if tenant := slugOf(text(params["tenant"])); tenant != "" && tenant != a.slug {
 		named := a.exchange.tenant(tenant)
 		if named == nil && a.slug == "" && a.exchange.handOn(w, r, raw, tenant, "/"+tenant+r.URL.Path) {
@@ -235,7 +229,7 @@ func (a *agent) post(w http.ResponseWriter, r *http.Request, raw []byte) {
 			reply(w, http.StatusBadRequest, failure(id, errParams, fmt.Sprintf("tenant %q does not match routed agent %s", tenant, strs.Filled(a.slug, "default"))))
 			return
 		}
-		// The agent named answers by its own rules
+		// Enforce the target tenant's own security rules.
 		if !named.allows(w, r) {
 			return
 		}
@@ -263,8 +257,7 @@ func (a *agent) post(w http.ResponseWriter, r *http.Request, raw []byte) {
 	}
 }
 
-// Starts a task for what another agent asked: the message goes to the profile's agent as one written in the chat of the talk, and the
-// request waits for the answer. A task that can't start comes back ended, with why
+// begin validates and dispatches an inbound A2A task to the profile's agent, returning a completed error object or a waiter.
 func (a *agent) begin(params object, peer string) (object, *waiting) {
 	said := said(params)
 	talk, message := contextOf(params), messageID(params)
@@ -274,7 +267,7 @@ func (a *agent) begin(params object, peer string) (object, *waiting) {
 			talk = conversation(a.slug+"\x00"+peer, message)
 		}
 	}
-	// A message that an agent resends because it did not get an answer is not a new request in the conversation
+	// Deduplicate retried messages so they do not increment the turn counter.
 	again := message != "" && a.again(talk+"\x00"+message)
 	id := fresh("task")
 	created := a.tasks.create(id, talk, peer)
@@ -289,7 +282,7 @@ func (a *agent) begin(params object, peer string) (object, *waiting) {
 		if taken := a.turns.track(talk); taken > a.maxTurns {
 			a.metrics.loops.Add(1)
 			a.link.Log().Warn().Str("talk", talk).Int("requests", taken).
-				Msg("Two agents went on answering each other, so their talk was cut off")
+				Msg("A2A exchange exceeded turn limit")
 			return end(rejected, fmt.Sprintf("Anti-loop protection: context %s exceeded %d turns. Start a new context or increase "+
 				"A2A_MAX_PINGPONG_TURNS.", talk, a.maxTurns))
 		}
@@ -320,8 +313,7 @@ func (a *agent) begin(params object, peer string) (object, *waiting) {
 	return nil, w
 }
 
-// Ends the wait of a request: the task takes the standing the answer gives it, the answer is kept, and whoever asked to be told of the
-// end at an address of theirs is told. An answer that starts by saying it needs more leaves the task waiting on whoever asked
+// finish finalizes a task, redacts and persists the reply, updates metrics, and sends any push notification.
 func (a *agent) finish(w *waiting, state, said string) (string, string) {
 	a.forget(w)
 	said = a.records.redacted(said)
@@ -343,7 +335,7 @@ func (a *agent) finish(w *waiting, state, said string) (string, string) {
 	return state, said
 }
 
-// Tells the address a caller named how the task ended, signed so the caller knows who says so
+// notify delivers a signed push notification when a task reaches a terminal state.
 func (a *agent) notify(task, talk, state, said string) {
 	address := a.tasks.takePush(task)
 	if address == "" {
@@ -352,7 +344,7 @@ func (a *agent) notify(task, talk, state, said string) {
 	if !safeCallback(address, a.security.local()) {
 		a.metrics.pushFailed.Add(1)
 		a.link.Log().Warn().Str("address", address).
-			Msg("A task notice was not sent because its target address is inside this network")
+			Msg("Skipped A2A push notification because target address is private")
 		return
 	}
 	signature, body := a.security.sign(statusUpdate(task, talk, state, said))
@@ -368,14 +360,13 @@ func (a *agent) notify(task, talk, state, said string) {
 	}
 	if err != nil {
 		a.metrics.pushFailed.Add(1)
-		a.link.Log().Warn().Str("address", address).Err(err).Msg("A task notice could not be sent")
+		a.link.Log().Warn().Str("address", address).Err(err).Msg("Failed to deliver A2A push notification")
 		return
 	}
 	a.metrics.pushed.Add(1)
 }
 
-// Client a notice is sent with: one that checks that no address it reaches, redirects included, is inside this computer's network, or for
-// a notice to this computer itself, which only an agent no token guards sends, one that follows no redirect
+// notices returns an HTTP client for push notifications, blocking private redirects and disabling redirects for local callbacks.
 func (a *agent) notices(host string) *http.Client {
 	if !loopback(host) {
 		return web.Client(a.link.Config, 0, true)
@@ -385,7 +376,7 @@ func (a *agent) notices(host string) *http.Client {
 	return client
 }
 
-// Waits for the answer of a request: until it comes, the caller goes away, or the agent took longer than the profile lets a request wait
+// answered blocks until waiter completes, times out, or the caller disconnects, streaming interim chunks and keepalives.
 func (a *agent) answered(ctx context.Context, w *waiting, each func(interim string) error, alive func() error) (string, string) {
 	limit := time.NewTimer(time.Until(w.began.Add(a.replyWait)))
 	defer limit.Stop()
@@ -394,7 +385,7 @@ func (a *agent) answered(ctx context.Context, w *waiting, each func(interim stri
 	for {
 		select {
 		case <-w.done:
-			// What the agent wrote on the way to its answer is told before the answer
+			// Flush any remaining interim updates before returning the final result.
 			for each != nil {
 				select {
 				case said := <-w.interim:
@@ -421,7 +412,7 @@ func (a *agent) answered(ctx context.Context, w *waiting, each func(interim stri
 	}
 }
 
-// Answers a request that waits for the whole answer
+// send handles synchronous SendMessage requests.
 func (a *agent) send(ctx context.Context, id any, params object, peer string, current bool) object {
 	task, w := a.begin(params, peer)
 	if task == nil {
@@ -435,7 +426,7 @@ func (a *agent) send(ctx context.Context, id any, params object, peer string, cu
 	return result(id, task)
 }
 
-// What a caller that follows a task is sent, one event to a line
+// events writes Server-Sent Events for streaming A2A tasks.
 type events struct {
 	w  http.ResponseWriter
 	id any
@@ -465,7 +456,7 @@ func (e events) alive() error {
 	return e.write(": keepalive\n\n")
 }
 
-// Says how a task ended: what the agent made, when it made anything, and then the standing the task took
+// end emits the final artifact (if completed), status update, and done marker.
 func (e events) end(task, talk, state, said string) error {
 	if said != "" && state == completed {
 		if err := e.event(artifactUpdate(task, talk, said)); err != nil {
@@ -479,7 +470,7 @@ func (e events) end(task, talk, state, said string) error {
 	return e.write(": done\n\n")
 }
 
-// Answers a request that follows its task as it goes: the task as it starts, what the agent writes on the way, and how it ends
+// stream handles SendStreamingMessage requests over SSE.
 func (a *agent) stream(w http.ResponseWriter, r *http.Request, id any, params object, peer string) {
 	a.metrics.streams.Add(1)
 	out := events{w: w, id: id}
@@ -502,7 +493,7 @@ func (a *agent) stream(w http.ResponseWriter, r *http.Request, id any, params ob
 	out.end(waiter.task, waiter.talk, state, reply)
 }
 
-// Answers a request that follows a task started before, until the task ends
+// subscribe streams updates for an existing task until it reaches a terminal state.
 func (a *agent) subscribe(w http.ResponseWriter, r *http.Request, id any, params object) {
 	name := text(first(params["taskId"], params["id"]))
 	found, ok := a.tasks.get(name)
@@ -537,7 +528,7 @@ func (a *agent) subscribe(w http.ResponseWriter, r *http.Request, id any, params
 	out.end(found.ID, found.Context, found.State, found.Reply)
 }
 
-// Answers the requests about tasks that are there: one task, a list of them, one called off, and where notices of one go
+// manage handles GetTask, ListTasks, CancelTask, and push notification configuration methods.
 func (a *agent) manage(which string, id any, params object) object {
 	name := text(first(params["taskId"], params["id"]))
 	if which == "list" {
@@ -604,7 +595,7 @@ func (a *agent) manage(which string, id any, params object) object {
 		}
 		a.tasks.complete(name, canceled, "")
 		a.turns.reset(found.Context)
-		// Whoever waits on the task hears it was called off, and the agent stops writing the answer nobody waits for
+		// Resolve pending waiters and signal the agent to stop processing.
 		a.mu.Lock()
 		for _, w := range a.pending[found.Context] {
 			if w.task == name {

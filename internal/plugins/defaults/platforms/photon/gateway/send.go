@@ -17,15 +17,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// How often a chat is shown that an answer is being written
+// typingEvery throttles repeated typing indicators per chat.
 const typingEvery = 5 * time.Second
 
-// Kinds of failure the program names that no later try mends: Photon refused the project or the place it was asked to write to, or a
-// shared line was asked to write first to someone who never texted it
+// final lists non-retryable sidecar error classes.
 var final = map[string]bool{"auth_or_config": true, "target_not_allowed": true}
 
-// Wraps a failure of the program no later try mends, so the host gives the message up: one Photon refused for good, or a call the program
-// could never take as it was made
+// settled wraps permanent sidecar failures in gateway.Refuse.
 func settled(err error) error {
 	if failed, ok := errors.AsType[*refusal](err); ok && (failed.status == http.StatusBadRequest || !failed.later && final[failed.class]) {
 		return gateway.Refuse(err)
@@ -33,8 +31,7 @@ func settled(err error) error {
 	return err
 }
 
-// Has the program send something and keeps the id of what was sent with what it said, which marks and answers on it are known by; no
-// id when the program told none
+// deliver sends a sidecar request and records the returned message ID for reply and reaction matching.
 func (b *bridge) deliver(ctx context.Context, path string, body map[string]any, said string) (string, error) {
 	var told struct {
 		ID string `json:"messageId"`
@@ -60,9 +57,7 @@ func (b *bridge) deliver(ctx context.Context, path string, body map[string]any, 
 	return told.ID, nil
 }
 
-// say posts text and returns the sent messages' ids. A web address on its own goes as an iMessage link card, and anything else as
-// text, with formatting when the profile sends formatting and the text has no link. Text over messageLimit once worded, such as a reply
-// with links added to it, is split into several messages, so nothing is cut.
+// say sends text (or a rich link card for standalone links), splitting overlong messages.
 func (b *bridge) say(ctx context.Context, chat gateway.Chat, markdown string) ([]string, error) {
 	if address := bareLink(markdown); address != "" && b.markdown {
 		id, err := b.deliver(ctx, "/send-richlink", map[string]any{"spaceId": chat.ID, "url": address}, address)
@@ -72,7 +67,7 @@ func (b *bridge) say(ctx context.Context, chat gateway.Chat, markdown string) ([
 			b.mu.Unlock()
 			return []string{id}, nil
 		}
-		b.link.Log().Warn().Err(err).Msg("A link could not be sent as a card over iMessage, so it goes as text")
+		b.link.Log().Warn().Err(err).Msg("Failed to send iMessage rich link card; falling back to plain text")
 	}
 	measure := func(part string) int {
 		text, _ := b.worded(part)
@@ -90,7 +85,7 @@ func (b *bridge) say(ctx context.Context, chat gateway.Chat, markdown string) ([
 	return ids, nil
 }
 
-// Posts the message: its text, or its text as the question over its choices where it offers at least two, then each file
+// Send delivers text, interactive choices (as a poll or text options), and attachments.
 func (b *bridge) Send(ctx context.Context, chat gateway.Chat, out gateway.Outgoing) (gateway.Sent, error) {
 	var sent gateway.Sent
 	add := func(id string, err error) error {
@@ -127,8 +122,7 @@ func (b *bridge) Send(ctx context.Context, chat gateway.Chat, out gateway.Outgoi
 	}
 	switch {
 	case len(titles) >= 2:
-		// The choices go as an iMessage poll, and the poll's question is the message's text as plain text. A text over messageLimit is
-		// sent first in separate messages, so the question is never cut
+		// Send multiple choices as an iMessage poll, splitting overlong prompt text first.
 		question, asked := markup.Render(strs.Filled(text, "Pick one"), markup.Plain), text
 		if utf8.RuneCountInString(question) > messageLimit {
 			if err := said(b.say(ctx, chat, text)); err != nil {
@@ -138,8 +132,8 @@ func (b *bridge) Send(ctx context.Context, chat gateway.Chat, out gateway.Outgoi
 		}
 		err := add(b.deliver(ctx, "/send-poll", map[string]any{"spaceId": chat.ID, "title": question, "options": titles}, question))
 		if err != nil {
-			// Where iMessage takes no poll the choices are named in words
-			b.link.Log().Warn().Err(err).Msg("Choices could not be sent as a poll over iMessage, so they are named in words")
+			// Fall back to text options if polls are unsupported.
+			b.link.Log().Warn().Err(err).Msg("Failed to send iMessage poll; falling back to text options")
 			named := make([]string, len(titles))
 			for i, title := range titles {
 				named[i] = title.(string)
@@ -182,7 +176,7 @@ func (b *bridge) Send(ctx context.Context, chat gateway.Chat, out gateway.Outgoi
 		if file.Caption != "" {
 			body["caption"] = file.Caption
 		}
-		// An answer to the file later is told what it answers: the caption, otherwise what the file was
+		// Record caption or file summary for future reply context.
 		said := strs.Filled(file.Caption, "["+kind+": "+strs.Filled(file.Name, filepath.Base(path))+"]")
 		err = add(b.deliver(ctx, "/send-attachment", body, said))
 		drop()
@@ -196,8 +190,7 @@ func (b *bridge) Send(ctx context.Context, chat gateway.Chat, out gateway.Outgoi
 	return sent, nil
 }
 
-// A file as one of this computer, which is what the program sends: one that has an address alone is fetched first, and let go of once
-// it was sent
+// local returns a local path for file, downloading remote files temporarily.
 func (b *bridge) local(ctx context.Context, file gateway.File) (string, func(), error) {
 	if file.Path != "" {
 		return file.Path, func() {}, nil
@@ -226,7 +219,7 @@ func (b *bridge) local(ctx context.Context, file gateway.File) (string, func(), 
 	return path, func() { os.RemoveAll(dir) }, nil
 }
 
-// Shows that an answer is being written, every few seconds at most
+// Typing sends a throttled typing indicator to chat.
 func (b *bridge) Typing(ctx context.Context, chat gateway.Chat) error {
 	b.mu.Lock()
 	if time.Since(b.typing[chat.ID]) < typingEvery {
@@ -241,7 +234,7 @@ func (b *bridge) Typing(ctx context.Context, chat gateway.Chat) error {
 	return nil
 }
 
-// The reply ended, so a chat still shown that one is being written, as no message of it came, stops showing it
+// Finished stops the typing indicator if one is still active for chat.
 func (b *bridge) Finished(ctx context.Context, chat gateway.Chat) {
 	b.mu.Lock()
 	_, shown := b.typing[chat.ID]
@@ -255,13 +248,13 @@ func (b *bridge) Finished(ctx context.Context, chat gateway.Chat) {
 	b.call(calling, b.current(), "/typing", map[string]any{"spaceId": chat.ID, "state": "stop"}, nil)
 }
 
-// Marks a message with the emoji, the chat's last message when none is named
+// React adds an emoji reaction to id, or the latest message in chat if empty.
 func (b *bridge) React(ctx context.Context, chat gateway.Chat, id, emoji string) error {
 	b.mu.Lock()
 	id = strs.Filled(id, b.last[chat.ID])
 	b.mu.Unlock()
 	if id == "" {
-		return gateway.Refuse(errors.New("There is no message to mark in that chat yet."))
+		return gateway.Refuse(errors.New("No message in this chat to react to yet."))
 	}
 	var told struct {
 		ID string `json:"reactionId"`
@@ -277,7 +270,7 @@ func (b *bridge) React(ctx context.Context, chat gateway.Chat, id, emoji string)
 	return nil
 }
 
-// Takes the profile's mark off a message
+// Unreact removes a reaction from id, or the latest message in chat if empty.
 func (b *bridge) Unreact(ctx context.Context, chat gateway.Chat, id, _ string) error {
 	b.mu.Lock()
 	id = strs.Filled(id, b.last[chat.ID])
@@ -285,7 +278,7 @@ func (b *bridge) Unreact(ctx context.Context, chat gateway.Chat, id, _ string) e
 	delete(b.marks, chat.ID+"\x00"+id)
 	b.mu.Unlock()
 	if id == "" {
-		return gateway.Refuse(errors.New("There is no message to take a mark off in that chat yet."))
+		return gateway.Refuse(errors.New("No message in this chat to remove a reaction from yet."))
 	}
 	body := map[string]any{"spaceId": chat.ID, "messageId": id}
 	if mark != "" {

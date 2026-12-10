@@ -23,7 +23,7 @@ const (
 
 type StatusRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile to read, the one in use when empty
+	// Profile name; defaults to the active profile when empty.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -66,13 +66,13 @@ func (x *StatusRequest) GetProfile() string {
 	return ""
 }
 
-// A running or starting server process
+// Active or starting language server process.
 type Client struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Server  string                 `protobuf:"bytes,1,opt,name=server,proto3" json:"server,omitempty"`
 	Root    string                 `protobuf:"bytes,2,opt,name=root,proto3" json:"root,omitempty"`
 	Folders []string               `protobuf:"bytes,3,rep,name=folders,proto3" json:"folders,omitempty"`
-	// starting, running, error or stopped
+	// Process state: starting, running, error, or stopped.
 	State         string `protobuf:"bytes,4,opt,name=state,proto3" json:"state,omitempty"`
 	Running       bool   `protobuf:"varint,5,opt,name=running,proto3" json:"running,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -144,7 +144,7 @@ func (x *Client) GetRunning() bool {
 	return false
 }
 
-// A server and a folder
+// Language server and workspace root pair.
 type Pair struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Server        string                 `protobuf:"bytes,1,opt,name=server,proto3" json:"server,omitempty"`
@@ -202,29 +202,28 @@ type Server struct {
 	Id          string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Description string                 `protobuf:"bytes,2,opt,name=description,proto3" json:"description,omitempty"`
 	Extensions  []string               `protobuf:"bytes,3,rep,name=extensions,proto3" json:"extensions,omitempty"`
-	// Running, Installed, Not installed, Off or Failed
+	// Status label: Running, Installed, Not installed, Off, or Failed.
 	State string `protobuf:"bytes,4,opt,name=state,proto3" json:"state,omitempty"`
-	// Where its program is, empty when it is not there
+	// Binary path; empty if not installed.
 	Path string `protobuf:"bytes,5,opt,name=path,proto3" json:"path,omitempty"`
-	// What a user reads about installing it: that icebath installs it the first time a file needs it, or how to install it yourself; empty
-	// once it is there
+	// Installation guidance displayed to the user; empty when already installed.
 	Install string `protobuf:"bytes,6,opt,name=install,proto3" json:"install,omitempty"`
-	// Not there, and icebath can install it
+	// True if missing and supported for automatic installation.
 	Installable bool `protobuf:"varint,7,opt,name=installable,proto3" json:"installable,omitempty"`
-	// A server you added, and the command it runs as a shell line
+	// True for user-defined servers, paired with the configured shell command.
 	Added   bool   `protobuf:"varint,8,opt,name=added,proto3" json:"added,omitempty"`
 	Command string `protobuf:"bytes,9,opt,name=command,proto3" json:"command,omitempty"`
-	// Starts in a folder you have not trusted
+	// True if safe to start in untrusted workspaces.
 	UntrustedSafe bool `protobuf:"varint,10,opt,name=untrusted_safe,json=untrustedSafe,proto3" json:"untrusted_safe,omitempty"`
-	// Folders it runs in, failed in, and was kept out of for not being trusted
+	// Workspace roots grouped by active, failed, and untrusted-skipped states.
 	Running []string `protobuf:"bytes,11,rep,name=running,proto3" json:"running,omitempty"`
 	Failed  []string `protobuf:"bytes,12,rep,name=failed,proto3" json:"failed,omitempty"`
 	Skipped []string `protobuf:"bytes,13,rep,name=skipped,proto3" json:"skipped,omitempty"`
-	// When a failed server is tried again, in words. Empty for not until icebath restarts
+	// Human-readable retry delay after failure; empty if disabled until restart.
 	Retry string `protobuf:"bytes,14,opt,name=retry,proto3" json:"retry,omitempty"`
-	// The server whose project it hands back, and whose Off turns it off
+	// Primary server ID that this fallback server delegates to and inherits disabled state from.
 	StandsInFor string `protobuf:"bytes,15,opt,name=stands_in_for,json=standsInFor,proto3" json:"stands_in_for,omitempty"`
-	// Folders it handed to that server for their settings
+	// Workspace roots delegated to the primary server due to project configuration.
 	Declined      []string `protobuf:"bytes,16,rep,name=declined,proto3" json:"declined,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -374,29 +373,29 @@ func (x *Server) GetDeclined() []string {
 
 type StatusResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Code is checked
+	// True if LSP diagnostics checking is enabled.
 	Checking          bool   `protobuf:"varint,1,opt,name=checking,proto3" json:"checking,omitempty"`
 	InstallWhenNeeded bool   `protobuf:"varint,2,opt,name=install_when_needed,json=installWhenNeeded,proto3" json:"install_when_needed,omitempty"`
 	WaitMode          string `protobuf:"bytes,3,opt,name=wait_mode,json=waitMode,proto3" json:"wait_mode,omitempty"`
-	// Seconds
+	// Timeout durations in seconds.
 	WaitTimeout        float64 `protobuf:"fixed64,4,opt,name=wait_timeout,json=waitTimeout,proto3" json:"wait_timeout,omitempty"`
 	WarmupTimeout      float64 `protobuf:"fixed64,5,opt,name=warmup_timeout,json=warmupTimeout,proto3" json:"warmup_timeout,omitempty"`
 	BrokenRetrySeconds float64 `protobuf:"fixed64,6,opt,name=broken_retry_seconds,json=brokenRetrySeconds,proto3" json:"broken_retry_seconds,omitempty"`
-	// Servers you added, then those icebath knows
+	// User-defined servers followed by built-in servers.
 	Servers []*Server `protobuf:"bytes,7,rep,name=servers,proto3" json:"servers,omitempty"`
-	// Folders servers were kept out of for not being trusted, each once
+	// Deduplicated workspace roots skipped because they are untrusted.
 	Skipped      []string `protobuf:"bytes,8,rep,name=skipped,proto3" json:"skipped,omitempty"`
 	ExcludeRoots []string `protobuf:"bytes,9,rep,name=exclude_roots,json=excludeRoots,proto3" json:"exclude_roots,omitempty"`
-	// The skipped folders setting is no list, which keeps every folder out
+	// True if exclude_roots is misconfigured as a non-list, causing all roots to be skipped.
 	ExcludeRootsInvalid bool      `protobuf:"varint,10,opt,name=exclude_roots_invalid,json=excludeRootsInvalid,proto3" json:"exclude_roots_invalid,omitempty"`
 	TrustedWorkspaces   []string  `protobuf:"bytes,11,rep,name=trusted_workspaces,json=trustedWorkspaces,proto3" json:"trusted_workspaces,omitempty"`
 	Clients             []*Client `protobuf:"bytes,12,rep,name=clients,proto3" json:"clients,omitempty"`
-	// Pairs that failed and are not tried again yet, and pairs kept out of a folder not trusted
+	// Failed server-root pairs awaiting retry backoff and pairs skipped for untrusted workspaces.
 	Broken           []*Pair `protobuf:"bytes,13,rep,name=broken,proto3" json:"broken,omitempty"`
 	UntrustedSkipped []*Pair `protobuf:"bytes,14,rep,name=untrusted_skipped,json=untrustedSkipped,proto3" json:"untrusted_skipped,omitempty"`
-	// Servers that are off
+	// Disabled server IDs.
 	Disabled []string `protobuf:"bytes,15,rep,name=disabled,proto3" json:"disabled,omitempty"`
-	// Servers that start but stay silent for want of a companion tool
+	// Warnings for servers running without required companion tools.
 	Warnings      []string `protobuf:"bytes,16,rep,name=warnings,proto3" json:"warnings,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -547,9 +546,9 @@ func (x *StatusResponse) GetWarnings() []string {
 type InstallRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Server to install, by its id
+	// Target server ID.
 	Server string `protobuf:"bytes,2,opt,name=server,proto3" json:"server,omitempty"`
-	// Each server not installed that icebath can install instead
+	// Install all missing installable servers instead of a single server.
 	All           bool `protobuf:"varint,3,opt,name=all,proto3" json:"all,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -606,13 +605,13 @@ func (x *InstallRequest) GetAll() bool {
 	return false
 }
 
-// A server an install left installed
+// Server installed or verified during installation.
 type Installed struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Server string                 `protobuf:"bytes,1,opt,name=server,proto3" json:"server,omitempty"`
-	// Where its program is
+	// Resolved binary path.
 	Path string `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
-	// It was there before the install
+	// True if already installed before this request.
 	Already       bool `protobuf:"varint,3,opt,name=already,proto3" json:"already,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -669,18 +668,17 @@ func (x *Installed) GetAlready() bool {
 	return false
 }
 
-// One thing servers that could not be installed need, said once
+// Shared missing prerequisite blocking one or more server installations.
 type Need struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Servers it holds back, in the order they were tried
+	// Blocked server IDs in attempt order.
 	Servers []string `protobuf:"bytes,1,rep,name=servers,proto3" json:"servers,omitempty"`
-	// What they need and what to do, as one sentence that names them, such as "pyright, vue-language-server and 6 more need yarn. Install
-	// yarn, or set Installer under Advanced in /lsp to npm."
+	// Actionable remediation message listing the blocked servers and missing prerequisite.
 	Text string `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
-	// Key of the setting that gives it another way, and the value that does, empty for none
+	// Alternative setting key and value that bypasses the prerequisite; empty if unavailable.
 	Setting string `protobuf:"bytes,3,opt,name=setting,proto3" json:"setting,omitempty"`
 	Value   string `protobuf:"bytes,4,opt,name=value,proto3" json:"value,omitempty"`
-	// The one server it holds back is installed by hand, as the text says
+	// True if the blocked server requires manual installation.
 	ByHand        bool `protobuf:"varint,5,opt,name=by_hand,json=byHand,proto3" json:"by_hand,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -751,12 +749,12 @@ func (x *Need) GetByHand() bool {
 	return false
 }
 
-// What an install came to: the servers installed, then each thing the others need, said once with the servers it holds back
+// Summary of installed servers and remaining missing prerequisites.
 type Outcome struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	Installed []*Installed           `protobuf:"bytes,1,rep,name=installed,proto3" json:"installed,omitempty"`
 	Needs     []*Need                `protobuf:"bytes,2,rep,name=needs,proto3" json:"needs,omitempty"`
-	// The servers installed by name, those that were there already, or that every server is. Empty when none was
+	// Summary message of installed or existing servers; empty if none succeeded.
 	Done          string `protobuf:"bytes,3,opt,name=done,proto3" json:"done,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -813,7 +811,7 @@ func (x *Outcome) GetDone() string {
 	return ""
 }
 
-// One step of an install
+// Streaming installation event.
 type InstallEvent struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to Kind:
@@ -905,22 +903,22 @@ type isInstallEvent_Kind interface {
 }
 
 type InstallEvent_Out struct {
-	// Text for standard output, as it is
+	// Raw stdout output chunk.
 	Out string `protobuf:"bytes,1,opt,name=out,proto3,oneof"`
 }
 
 type InstallEvent_Err struct {
-	// A line for standard error
+	// Single stderr line.
 	Err string `protobuf:"bytes,2,opt,name=err,proto3,oneof"`
 }
 
 type InstallEvent_ExitCode struct {
-	// How it ended
+	// Process exit code.
 	ExitCode int32 `protobuf:"varint,3,opt,name=exit_code,json=exitCode,proto3,oneof"`
 }
 
 type InstallEvent_Outcome struct {
-	// What the install came to, sent before it ends
+	// Final installation outcome emitted before completion.
 	Outcome *Outcome `protobuf:"bytes,4,opt,name=outcome,proto3,oneof"`
 }
 
@@ -986,7 +984,7 @@ func (x *WhichRequest) GetServer() string {
 
 type WhichResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Empty when it is not installed
+	// Binary path; empty if not installed.
 	Path          string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1075,7 +1073,7 @@ func (x *StopRequest) GetProfile() string {
 
 type StopResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// How many ran
+	// Number of running servers stopped.
 	Stopped       int32 `protobuf:"varint,1,opt,name=stopped,proto3" json:"stopped,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1122,9 +1120,9 @@ type AddRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Name    string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	// Written as a shell line, such as gopls serve
+	// Shell command string (for example, "gopls serve").
 	Command string `protobuf:"bytes,3,opt,name=command,proto3" json:"command,omitempty"`
-	// File endings, such as .go, .mod, separated by commas or spaces
+	// Comma- or space-separated file extensions (for example, ".go, .mod").
 	Types         string `protobuf:"bytes,4,opt,name=types,proto3" json:"types,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

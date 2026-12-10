@@ -9,8 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/security"
 )
 
-// serviceSettings returns the settings of a profile of the test's own with one service section: an address that takes http and https, and
-// a secret key. The administrator's folder is one of the test's own
+// serviceSettings creates an isolated test Config with an HTTP/HTTPS address setting and a secret key setting.
 func serviceSettings(t *testing.T) *config.Config {
 	t.Helper()
 	dir := t.TempDir()
@@ -31,9 +30,7 @@ func serviceSettings(t *testing.T) *config.Config {
 	return cfg
 }
 
-// The finding for a service reached over plain HTTP names the address as the settings write it: a ${NAME} reference in place of what its
-// variable holds, whole or in the path, and an address written out without its user info and its query. A section with a key gives the
-// higher severity
+// Cleartext address findings display variable references verbatim and strip userinfo and queries; sections with a secret key report High severity.
 func TestAddressesShowNoKey(t *testing.T) {
 	const key = "pear2290"
 	t.Setenv("ICEBATH_TEST_SVC", "http://svc.example.test:8080/"+key)
@@ -59,16 +56,16 @@ func TestAddressesShowNoKey(t *testing.T) {
 		}
 		found, err := addresses(t.Context(), cfg)
 		if err != nil || len(found) != 1 || found[0].Key != "svc.address" || found[0].Severity != severity {
-			t.Fatalf("%s: the check found %+v, %v", c.written, found, err)
+			t.Fatalf("%s: check returned %+v, %v", c.written, found, err)
 		}
 		title := found[0].Title
 		if !strings.HasPrefix(title, c.want) || strings.Contains(title, key) {
-			t.Errorf("%s: the finding is titled %q, want it to start %q without the key", c.written, title, c.want)
+			t.Errorf("%s: finding title = %q, want prefix %q without key", c.written, title, c.want)
 		}
 	}
 }
 
-// An address on this computer, written as a reference or as an address, and an address over https give no finding
+// Loopback HTTP addresses (direct or via variable reference) and HTTPS URLs produce no findings.
 func TestAddressesKeepQuietOffTheNetwork(t *testing.T) {
 	t.Setenv("ICEBATH_TEST_SVC", "http://127.0.0.1:8080/pear2290")
 	for _, written := range []string{"${ICEBATH_TEST_SVC}", "http://localhost:8080/v1", "https://svc.example.test/v1"} {
@@ -77,7 +74,7 @@ func TestAddressesKeepQuietOffTheNetwork(t *testing.T) {
 			t.Fatal(err)
 		}
 		if found, err := addresses(t.Context(), cfg); err != nil || len(found) != 0 {
-			t.Errorf("%q: the check found %+v, %v", written, found, err)
+			t.Errorf("%q: check returned %+v, %v", written, found, err)
 		}
 	}
 }

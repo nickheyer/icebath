@@ -1,4 +1,4 @@
-// Native libraries speech runs on, loaded at run time without cgo: PortAudio, the speech engine and the wake word engines
+// Package native loads shared libraries at runtime without cgo.
 package native
 
 import (
@@ -11,18 +11,18 @@ import (
 	"unsafe"
 )
 
-// No dynamic library loader for this platform
-var ErrUnsupported = errors.New("this build of icebath can't load libraries on " + runtime.GOOS + "/" + runtime.GOARCH)
+// ErrUnsupported indicates dynamic library loading is unavailable on this platform.
+var ErrUnsupported = errors.New("cannot load shared libraries on " + runtime.GOOS + "/" + runtime.GOARCH)
 
-// No library turned up for a name, path or search
-var ErrNotFound = errors.New("the library was not found")
+// ErrNotFound indicates the requested library could not be found.
+var ErrNotFound = errors.New("library not found")
 
-// No trampoline through which C can call a Go function in this build
-var ErrNoCallback = errors.New("this build of icebath can't take calls from libraries on " + runtime.GOOS + "/" + runtime.GOARCH)
+// ErrNoCallback indicates C-to-Go callbacks are unavailable on this platform.
+var ErrNoCallback = errors.New("cannot create C callbacks on " + runtime.GOOS + "/" + runtime.GOARCH)
 
-var errNotOpen = errors.New("the library is not open")
+var errNotOpen = errors.New("library is not open")
 
-// A shared library that could not be opened, with the loader's reason
+// LoadError reports a failure to open a shared library.
 type LoadError struct {
 	Name string
 	Err  error
@@ -32,7 +32,7 @@ func (e *LoadError) Error() string { return subject(text(e.Err, "cannot be opene
 
 func (e *LoadError) Unwrap() error { return e.Err }
 
-// A function or variable a library does not export
+// SymbolError reports a missing symbol in a shared library.
 type SymbolError struct {
 	Library string
 	Symbol  string
@@ -49,12 +49,12 @@ func (e *SymbolError) Error() string {
 
 func (e *SymbolError) Unwrap() error { return e.Err }
 
-// A callback the platform refused to make, most often past the number it allows
+// callbackError reports a failure to allocate a C callback.
 type callbackError struct{ reason any }
 
 func (e *callbackError) Error() string { return fmt.Sprintf("new C callback: %v", e.reason) }
 
-// One loaded shared library, kept loaded for the life of the process
+// Library represents a loaded shared library that remains open for the process lifetime.
 type Library struct {
 	name   string
 	handle uintptr
@@ -67,7 +67,7 @@ func (l *Library) label() string {
 	return l.name
 }
 
-// Binds a Go function variable to the library's function of the name
+// Bind attaches a Go function pointer to an exported library symbol.
 func (l *Library) Bind(fptr any, name string) error {
 	addr, err := l.Symbol(name)
 	if err != nil {
@@ -77,7 +77,7 @@ func (l *Library) Bind(fptr any, name string) error {
 	return nil
 }
 
-// Binds every function variable of the table, binding none when the library lacks one
+// BindAll attaches all symbols in table atomically, failing if any is missing.
 func (l *Library) BindAll(table map[string]any) error {
 	addrs := map[string]uintptr{}
 	for name := range table {
@@ -107,14 +107,14 @@ func subject(message, name string) string {
 	return name + ": " + message
 }
 
-// NUL terminated copy of s for a char pointer argument, kept referenced as long as C reads it
+// CString returns a NUL-terminated copy of s.
 func CString(s string) []byte {
 	out := make([]byte, len(s)+1)
 	copy(out, s)
 	return out
 }
 
-// Pointer to the first byte of a NUL terminated copy, nil for the empty string
+// Chars appends a NUL-terminated copy of s to held and returns its pointer, or nil if empty.
 func Chars(held *[][]byte, s string) *byte {
 	if s == "" {
 		return nil
@@ -124,7 +124,7 @@ func Chars(held *[][]byte, s string) *byte {
 	return &buf[0]
 }
 
-// Copy of the NUL terminated C string at an address, empty for a null pointer
+// GoString copies a NUL-terminated C string from address p, or returns empty for 0.
 func GoString(p uintptr) string {
 	if p == 0 {
 		return ""
@@ -137,19 +137,19 @@ func GoString(p uintptr) string {
 	return string(unsafe.Slice((*byte)(base), n))
 }
 
-// Copy of a C string a field points at, empty for nil
+// Text copies a C string from a byte pointer, or returns empty for nil.
 func Text(p *byte) string { return GoString(uintptr(unsafe.Pointer(p))) }
 
-// Pointer sized value at index i of a C array of pointers
+// PointerAt reads the pointer at index i from a C pointer array.
 func PointerAt(array uintptr, i int) uintptr {
 	base := *(*unsafe.Pointer)(unsafe.Pointer(&array))
 	return *(*uintptr)(unsafe.Add(base, uintptr(i)*unsafe.Sizeof(uintptr(0))))
 }
 
-// Typed pointer of a C address
+// At casts a C address to a typed Go pointer.
 func At[T any](addr uintptr) *T { return (*T)(*(*unsafe.Pointer)(unsafe.Pointer(&addr))) }
 
-// Copy of n float samples of library memory
+// Floats copies n float32 samples from C memory.
 func Floats(addr uintptr, n int32) []float32 {
 	if addr == 0 || n <= 0 {
 		return nil
@@ -157,7 +157,7 @@ func Floats(addr uintptr, n int32) []float32 {
 	return append([]float32(nil), unsafe.Slice(At[float32](addr), int(n))...)
 }
 
-// Soname or path the platform loader resolves for a short library name such as portaudio, empty when none is installed
+// Find resolves a short library name to its soname or path, or returns empty if not found.
 func Find(name string) string {
 	if name == "" {
 		return ""
@@ -165,7 +165,7 @@ func Find(name string) string {
 	return find(name)
 }
 
-// Entries of a directory list an environment variable holds
+// envDirs splits a path list environment variable into non-empty entries.
 func envDirs(key string) []string {
 	var dirs []string
 	for _, dir := range filepath.SplitList(os.Getenv(key)) {

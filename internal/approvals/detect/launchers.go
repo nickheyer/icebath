@@ -2,21 +2,19 @@ package detect
 
 import "strings"
 
-// One launcher that runs the words after its own as a command, with its short option letters and long option names that take a separate
-// value word. Each launcher has its own: one shared table made a bare flag (time -p, exec -a x) take the shell's name as its value, where
-// -p is bare for time and command and takes a value for sudo
+// launcher defines an exec-wrapper program and its short/long options that consume a separate value token.
 type launcher struct {
 	name  string
 	short string
 	long  []string
 }
 
-// Launchers a pipe may feed through before the shell it runs, in the order their patterns are tried
+// Launchers that can appear in a pipeline before the target shell, ordered by match priority.
 var launchers = []launcher{
 	{"sudo", "ugUCDhpRrtT", []string{"user", "group", "other-user", "close-from", "chdir", "host", "prompt", "role", "type", "command-timeout",
 		"chroot"}},
 	{"doas", "uC", nil},
-	// -S STRING is the command itself, split into words, never a value it takes
+	// -S STRING is the executed command itself rather than a skipped option value.
 	{"env", "uCa", []string{"unset", "chdir", "argv0"}},
 	{"exec", "a", nil},
 	{"command", "", nil},
@@ -30,16 +28,13 @@ var launchers = []launcher{
 	{"ionice", "cnpPu", []string{"class", "classdata", "pid", "pgid", "uid"}},
 }
 
-// Drive and folders a program name may start with, as in /usr/bin/, C:\msys64\usr\bin\ or ./
+// Optional drive letter and directory prefix before a program name (e.g., /usr/bin/, C:\msys64\usr\bin\, ./).
 const pipePathPrefix = `(?>(?:[a-zA-Z]:)?(?:[.\w~-]*+[/\\])*+)`
 
-// Every chain of path-qualified launchers in front of the program a pipe feeds, each followed by blanks
+// Matches any chain of path-qualified launchers followed by whitespace before a pipeline target.
 var pipeWrappers = launcherChain(`\s`)
 
-// Pattern of one launcher and the words it takes before the command it runs, each blank between them read as ws. A word is, tried in
-// order: a case-sensitive bundle of value-less letters ending in a letter that takes a value, then that value (-iu root; -pl is -p with
-// the value l); a long option that takes a value, then the value; any other flag, bare; an assignment; or a duration (timeout 60, timeout
-// infinity, nice's number). Each word is atomic and the run possessive, so every token has one parse and the scan stays linear
+// launcherPattern builds a possessive linear-time regex for one launcher and its options/assignments/durations.
 func launcherPattern(l launcher, ws string) string {
 	var args []string
 	if l.short != "" {
@@ -52,8 +47,7 @@ func launcherPattern(l launcher, ws string) string {
 	return l.name + `(?:` + ws + `++(?>` + strings.Join(args, "|") + `))*+`
 }
 
-// Pattern of any chain of path-qualified launchers, each followed by blanks read as ws: \s for a pipe's sink, [^\S\n] for a run that
-// never crosses a line
+// launcherChain builds a possessive regex matching zero or more path-qualified launchers separated by ws.
 func launcherChain(ws string) string {
 	names := make([]string, len(launchers))
 	for i, l := range launchers {

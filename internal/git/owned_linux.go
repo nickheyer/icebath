@@ -5,7 +5,7 @@ import (
 	"syscall"
 )
 
-// Kills the run once this process ends, the thread that started it kept alive for its length
+// owned sets Pdeathsig so the child process exits if the calling OS thread terminates.
 func owned(cmd *exec.Cmd) {
 	cmd.SysProcAttr.Pdeathsig = syscall.SIGKILL
 }

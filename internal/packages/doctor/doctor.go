@@ -18,7 +18,7 @@ type checks struct {
 	packages *packages.Packages
 }
 
-// Registers the check of the programs and Python sets the features of the profile use
+// Register adds package health checks to the doctor.
 func Register(host *doctor.Doctor, pk *packages.Packages) {
 	host.Register(checks{packages: pk})
 }
@@ -35,9 +35,7 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 	return out
 }
 
-// On a phone, each program installed from Termux's repository: whether its closure still holds (every library it needs in its entry, linked
-// from the phone's Termux or among Android's), installed again on repair. The packages of Termux its Depends name that the phone lacks,
-// with the line that installs them. And the files of it built with no library path
+// termux checks Termux-installed packages on Android for broken binaries, missing dependencies, and missing library paths.
 func (c checks) termux(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	var out []doctor.Finding
 	good := 0
@@ -52,25 +50,25 @@ func (c checks) termux(_ context.Context, cfg *config.Config) ([]doctor.Finding,
 			case !ok:
 				return "", lines.failure(name + " still does not have its libraries.")
 			}
-			return "Installed " + name + " again from Termux's repository", nil
+			return "Reinstalled " + name + " from Termux repository", nil
 		}
 		fine := true
 		if closure.Broken != "" {
 			fine = false
-			out = append(out, doctor.Finding{Status: doctor.Fail, Text: name + " from Termux's repository would not run", Detail: closure.Broken,
-				Fix: "Install it again in /programs, or let the doctor do it.", Repair: repair, Key: "termux:" + name})
+			out = append(out, doctor.Finding{Status: doctor.Fail, Text: name + " from Termux repository failed to run", Detail: closure.Broken,
+				Fix: "Reinstall it in /programs or run doctor repair.", Repair: repair, Key: "termux:" + name})
 		}
 		if len(closure.Wanted) > 0 {
 			fine = false
-			out = append(out, doctor.Finding{Status: doctor.Warn, Text: name + " needs Termux packages that are missing on this phone",
+			out = append(out, doctor.Finding{Status: doctor.Warn, Text: name + " requires missing Termux packages",
 				Detail: strs.And(closure.Wanted), Fix: "Install them in Termux with " + termux.Install(closure.Wanted...) + ".",
 				Key: "termux-wanted:" + name})
 		}
 		if len(closure.Stranded) > 0 {
 			fine = false
-			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Some " + name + " files can't find their libraries",
-				Detail: strings.Join(closure.Stranded, ", "), Fix: "Termux built them with no library path. Install Termux's own " +
-					strings.Fields(closure.Taken[0])[0] + " with " + termux.Install(strings.Fields(closure.Taken[0])[0]) + " if you need them.",
+			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Some " + name + " binaries cannot find their shared libraries",
+				Detail: strings.Join(closure.Stranded, ", "), Fix: "Built without a library path. Install Termux " +
+					strings.Fields(closure.Taken[0])[0] + " with " + termux.Install(strings.Fields(closure.Taken[0])[0]) + ".",
 				Key: "termux-stranded:" + name})
 		}
 		if fine {
@@ -78,21 +76,20 @@ func (c checks) termux(_ context.Context, cfg *config.Config) ([]doctor.Finding,
 		}
 	}
 	if good > 0 && len(out) == 0 {
-		out = append(out, doctor.Finding{Status: doctor.Good, Text: "Every program from Termux's repository has the libraries it needs"})
+		out = append(out, doctor.Finding{Status: doctor.Good, Text: "All Termux programs have their required libraries"})
 	}
 	return out, nil
 }
 
-// In the image, or wherever the commands of the programs are to be on PATH: a program of the image missing from its store, and a command
-// that is not linked as it should be. The links are made again on repair
+// path verifies image-bundled programs and PATH command symlinks.
 func (c checks) path(context.Context, *config.Config) ([]doctor.Finding, error) {
 	var out []doctor.Finding
 	lost := map[string]bool{}
 	for name := range c.packages.Shipped() {
 		if why := c.packages.Lost(name); why != "" {
 			lost[strs.Full(why)] = true
-			out = append(out, doctor.Finding{Status: doctor.Fail, Text: "The " + name + " of the image is missing", Detail: why,
-				Fix: "Pull the current image of icebath and make the container again, with no volume over its programs.", Key: "lost:" + name})
+			out = append(out, doctor.Finding{Status: doctor.Fail, Text: "Image-bundled " + name + " is missing", Detail: why,
+				Fix: "Pull the latest icebath image and recreate the container without masking its program directory.", Key: "lost:" + name})
 		}
 	}
 	if !c.packages.Linking() {
@@ -102,22 +99,21 @@ func (c checks) path(context.Context, *config.Config) ([]doctor.Finding, error) 
 		if problems := c.packages.Upkeep(ctx); len(problems) > 0 {
 			return "", errors.New(strings.Join(problems, " "))
 		}
-		return "Linked the program commands into " + packages.LinkFolder(), nil
+		return "Linked program commands into " + packages.LinkFolder(), nil
 	}
 	problems := slices.DeleteFunc(c.packages.Unlinked(), func(problem string) bool { return lost[problem] })
 	for _, problem := range problems {
-		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "A program command is not on PATH", Detail: problem,
-			Fix: "Remove what is in its place if icebath did not put it there, then let the doctor link it again.", Repair: repair,
+		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Program command is not linked on PATH", Detail: problem,
+			Fix: "Remove the conflicting file if not managed by icebath, then run doctor repair.", Repair: repair,
 			Key: "unlinked:" + problem})
 	}
 	if len(problems) == 0 {
-		out = append(out, doctor.Finding{Status: doctor.Good, Text: "The program commands are linked into " + packages.LinkFolder()})
+		out = append(out, doctor.Finding{Status: doctor.Good, Text: "Program commands are linked into " + packages.LinkFolder()})
 	}
 	return out, nil
 }
 
-// Programs and Python sets the profile uses or that something installed needs: installed but no longer running, behind the version this
-// build of icebath pins, or with no build for this computer. The first two are installed again on repair
+// programs checks that profile-used and required programs are installed, working, and at their pinned versions.
 func (c checks) programs(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	programs, err := c.packages.List(cfg)
 	if err != nil {
@@ -139,12 +135,12 @@ func (c checks) programs(_ context.Context, cfg *config.Config) ([]doctor.Findin
 			case !ok:
 				return "", lines.failure(title + " still does not work.")
 			}
-			return "Installed " + title + " again", nil
+			return "Reinstalled " + title, nil
 		}
 		switch program.Standing {
 		case packages.Broken:
-			out = append(out, doctor.Finding{Status: doctor.Fail, Text: title + " is installed but no longer runs", Key: "broken:" + name,
-				Fix: "Install it again in /programs, or let the doctor do it.", Repair: repair})
+			out = append(out, doctor.Finding{Status: doctor.Fail, Text: title + " is installed but broken", Key: "broken:" + name,
+				Fix: "Reinstall it in /programs or run doctor repair.", Repair: repair})
 		case packages.Outdated:
 			if program.Pinned != "" && program.Pinned == program.Version {
 				good++
@@ -152,13 +148,13 @@ func (c checks) programs(_ context.Context, cfg *config.Config) ([]doctor.Findin
 			}
 			detail := program.Version
 			if program.Build != "" {
-				detail += ", this icebath pins " + program.Build
+				detail += ", build pins " + program.Build
 			}
-			out = append(out, doctor.Finding{Status: doctor.Warn, Text: title + " is not the version this icebath works with", Detail: detail,
-				Key: "outdated:" + name, Fix: "Update it in /programs, or let the doctor do it.", Repair: repair})
+			out = append(out, doctor.Finding{Status: doctor.Warn, Text: title + " does not match the pinned version", Detail: detail,
+				Key: "outdated:" + name, Fix: "Update it in /programs or run doctor repair.", Repair: repair})
 		case packages.Unsupported:
 			if program.Unsupported != "" {
-				out = append(out, doctor.Finding{Status: doctor.Warn, Text: title + " can't be installed on this computer",
+				out = append(out, doctor.Finding{Status: doctor.Warn, Text: title + " is not supported on this platform",
 					Detail: program.Unsupported, Key: "unsupported:" + name})
 			}
 		case packages.Current:
@@ -166,12 +162,12 @@ func (c checks) programs(_ context.Context, cfg *config.Config) ([]doctor.Findin
 		}
 	}
 	if good > 0 && len(out) == 0 {
-		out = append(out, doctor.Finding{Status: doctor.Good, Text: "The profile's programs are installed and working"})
+		out = append(out, doctor.Finding{Status: doctor.Good, Text: "Profile programs are installed and working"})
 	}
 	return out, nil
 }
 
-// What a repair of a program said, kept for the reason it failed
+// lines captures error lines from a repair run.
 type lines struct {
 	bad []string
 }
@@ -186,7 +182,7 @@ func (l *lines) Status(string) {}
 
 func (l *lines) Terminal() (bool, int) { return false, 0 }
 
-// Error of a repair that did not make the program work, its own words when it said any
+// failure returns an error from captured failure lines, or fallback if none were emitted.
 func (l *lines) failure(fallback string) error {
 	if len(l.bad) == 0 {
 		return errors.New(fallback)

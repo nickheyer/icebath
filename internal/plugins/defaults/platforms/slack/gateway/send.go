@@ -21,22 +21,20 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Slack's documented limits: 200 characters in an agent session title (agents.sessions.rename), 100 options in a static select menu, and
-// 75 characters in the text of a button or an option.
+// Slack limits: 200 characters per agent session title, 100 options per static select menu, and 75 characters per button or option label.
 const (
 	titleLimit  = 200
 	mostOptions = 100
 	optionLimit = 75
 )
 
-// How many times the bytes of a file are sent to Slack before it is given up, and how much longer each try waits than the one before
+// File upload retry count and backoff base duration.
 const (
 	uploadTries = 3
 	uploadWait  = 1500 * time.Millisecond
 )
 
-// Refusals of Slack no later try mends: a chat or a message that is gone or out of reach, what Slack takes from no app, and tokens or
-// scopes it refuses
+// final lists Slack error codes that represent permanent refusals rather than transient failures.
 var final = map[string]bool{"channel_not_found": true, "not_in_channel": true, "is_archived": true, "user_not_found": true,
 	"cannot_dm_bot": true, "restricted_action": true, "message_not_found": true, "thread_not_found": true, "account_inactive": true,
 	"invalid_blocks": true, "msg_too_long": true, "no_text": true, "missing_scope": true, "invalid_auth": true, "token_revoked": true,
@@ -44,19 +42,18 @@ var final = map[string]bool{"channel_not_found": true, "not_in_channel": true, "
 	"restricted_action_non_threadable_channel": true, "invalid_name": true, "cant_update_message": true, "cant_delete_message": true,
 	"edit_window_closed": true, "is_inactive": true, "file_not_found": true, "file_deleted": true}
 
-// Wraps a refusal no later try mends so the host gives the message up
+// settled wraps permanent Slack API errors as gateway.Refusal so the gateway stops retrying.
 func settled(err error) error {
 	if refused, ok := errors.AsType[slack.SlackErrorResponse](err); ok && final[refused.Err] {
-		return gateway.Refuse(fmt.Errorf("Slack refused it: %s", refused.Err))
+		return gateway.Refuse(fmt.Errorf("Slack refused request: %s", refused.Err))
 	}
 	return err
 }
 
-// Makes text safe among Slack's marks
+// escaped escapes &, <, and > for Slack mrkdwn.
 var escaped = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
 
-// The text with each person it calls by name called the way Slack calls a person, which tells them, the longest name first where names
-// share their start
+// called replaces plain display mentions with Slack <@ID> user mentions, longest match first.
 func called(text string, mentions []gateway.Mention) string {
 	sorted := slices.Clone(mentions)
 	slices.SortStableFunc(sorted, func(x, y gateway.Mention) int { return len(y.Text) - len(x.Text) })
@@ -72,8 +69,7 @@ func called(text string, mentions []gateway.Mention) string {
 	return strings.NewReplacer(pairs...).Replace(text)
 }
 
-// What every message the app posts carries: the thread it goes in, and previews of its links as the profile has them. One posted in a
-// thread shows in the channel too where the profile asks that and the message says it may
+// posting builds default Slack message options for thread targeting, link/media unfurling, and channel broadcast.
 func (a *app) posting(place gateway.Chat, broadcast bool) []slack.MsgOption {
 	cfg := a.link.Config
 	options := []slack.MsgOption{slack.MsgOptionDisableLinkUnfurl()}
@@ -92,9 +88,7 @@ func (a *app) posting(place gateway.Chat, broadcast bool) []slack.MsgOption {
 	return options
 }
 
-// Send posts the message into the chat, in the chat's thread if it has a thread: the text with its choices as blocks in the same
-// message, then its files uploaded as one message. A private message, such as a slash command answer, goes only to its user when Slack
-// allows it. A posted reply replaces the message that showed the reply being written.
+// Send posts text, buttons, menus, and files to a Slack channel, DM, thread, or private response target.
 func (a *app) Send(ctx context.Context, place gateway.Chat, out gateway.Outgoing) (gateway.Sent, error) {
 	out.Text = called(out.Text, out.Mentions)
 	if out.Private {
@@ -105,8 +99,7 @@ func (a *app) Send(ctx context.Context, place gateway.Chat, out gateway.Outgoing
 			return sent, err
 		}
 	}
-	// A message of the reply that is no part of what grows replaces what showed the reply being written. A line of its tool
-	// progress and a notice beside it leave that as it is
+	// Final and interim non-growing replies replace any active draft message.
 	if (out.Role == gateway.Answer || out.Role == gateway.Interim) && !out.Growing {
 		a.drop(ctx, place)
 	}
@@ -114,7 +107,7 @@ func (a *app) Send(ctx context.Context, place gateway.Chat, out gateway.Outgoing
 	err := a.through(place, func(w workspace) error {
 		sent = gateway.Sent{}
 		if text := shownWith(out); text != "" {
-			// What shows in the channel too is the reply and what is told beside it, not the lines of its tool progress
+			// Only final answers and interim updates may broadcast to the parent channel, while progress lines stay in the thread.
 			broadcast := len(out.Buttons) == 0 && len(out.List) == 0 && out.Role != gateway.Progress
 			options := append(a.posting(place, broadcast), slack.MsgOptionText(text, false))
 			if set := blocks(text, out.Buttons, out.List); set != nil {
@@ -134,7 +127,7 @@ func (a *app) Send(ctx context.Context, place gateway.Chat, out gateway.Outgoing
 	return sent, settled(err)
 }
 
-// The text a message shows: its own, or a line that asks for an answer where it carries choices alone
+// shownWith returns the message text or a fallback prompt when only interactive blocks are present.
 func shownWith(out gateway.Outgoing) string {
 	if out.Text == "" && (len(out.Buttons) > 0 || len(out.List) > 0) {
 		return "Pick an answer."
@@ -142,9 +135,7 @@ func shownWith(out gateway.Outgoing) string {
 	return out.Text
 }
 
-// Posts an answer to a slash command to the one who typed it alone: at the address Slack gave with the command while Slack takes answers
-// there, the first in the place of the word that the command runs, then as a message only they see. Its files go in the chat, as Slack
-// shows no file to one person alone. Done is false where the command is not known any more, so the answer goes another way
+// privately posts a private slash command reply via response_url (replacing the running notice on first use) or ephemeral fallback, then uploads any files publicly.
 func (a *app) privately(ctx context.Context, place gateway.Chat, out gateway.Outgoing) (gateway.Sent, bool, error) {
 	a.mu.Lock()
 	command := a.privates[out.Reply]
@@ -173,7 +164,7 @@ func (a *app) privately(ctx context.Context, place gateway.Chat, out gateway.Out
 			err := wire.JSON(ctx, a.link.Client(30*time.Second), http.MethodPost, address, nil, body, nil)
 			if taken = err == nil; !taken {
 				a.link.Log().Debug().Err(err).
-					Msg("Slack refused an answer at a slash command's response address, so it is sent as a message to the user")
+					Msg("Slack rejected slash command response_url reply, falling back to ephemeral message")
 			}
 		}
 		if !taken {
@@ -186,23 +177,21 @@ func (a *app) privately(ctx context.Context, place gateway.Chat, out gateway.Out
 	return a.rest(ctx, place, out)
 }
 
-// Shows a notice the host has for one person alone to that person, as a message of the chat only they see, its files in the chat, as
-// Slack shows no file to one person alone. Done is false for a notice that names nobody, and where Slack would not show it so, such as
-// to a user who is in the chat no more, so it goes in the chat
+// alone sends a targeted message ephemerally to out.To.ID when possible, falling back to public delivery if Slack rejects it.
 func (a *app) alone(ctx context.Context, place gateway.Chat, out gateway.Outgoing) (gateway.Sent, bool, error) {
 	if out.To.ID == "" {
 		return gateway.Sent{}, false, nil
 	}
 	if text := shownWith(out); text != "" {
 		if err := a.ephemeral(ctx, a.at(place), place, out.To.ID, text, blocks(text, out.Buttons, out.List)); err != nil {
-			a.link.Log().Debug().Str("chat", place.ID).Err(err).Msg("Slack could not show a notice to a single user, so it is posted in the chat")
+			a.link.Log().Debug().Str("chat", place.ID).Err(err).Msg("Failed to post ephemeral message, falling back to chat post")
 			return gateway.Sent{}, false, nil
 		}
 	}
 	return a.rest(ctx, place, out)
 }
 
-// Posts a message only the user sees in the chat's thread, with its choices as blocks
+// ephemeral posts an ephemeral message with optional interactive blocks visible only to person.
 func (a *app) ephemeral(ctx context.Context, w workspace, place gateway.Chat, person, text string, set []slack.Block) error {
 	options := []slack.MsgOption{slack.MsgOptionText(text, false)}
 	if place.Thread != "" {
@@ -215,7 +204,7 @@ func (a *app) ephemeral(ctx context.Context, w workspace, place gateway.Chat, pe
 	return err
 }
 
-// Posts the files of a message shown to one person alone in the chat, as Slack shows no file to one person alone: done either way
+// rest uploads any attachments for an ephemeral reply to the chat since Slack ephemeral messages do not support files.
 func (a *app) rest(ctx context.Context, place gateway.Chat, out gateway.Outgoing) (gateway.Sent, bool, error) {
 	if len(out.Files) == 0 {
 		return gateway.Sent{}, true, nil
@@ -224,8 +213,8 @@ func (a *app) rest(ctx context.Context, place gateway.Chat, out gateway.Outgoing
 	return sent, true, err
 }
 
-// upload uploads the files into the chat, in the chat's thread if it has a thread, all in one message, staging each file in turn. Slack
-// does not return a message id for the files, so the upload does not report any id.
+// upload stages files sequentially and completes their external upload into the chat or thread.
+// Slack does not return a message timestamp for completed file uploads.
 func (a *app) upload(ctx context.Context, w workspace, place gateway.Chat, files []gateway.File) error {
 	var uploaded []slack.FileSummary
 	for _, file := range files {
@@ -240,8 +229,7 @@ func (a *app) upload(ctx context.Context, w workspace, place gateway.Chat, files
 	return err
 }
 
-// Sends the bytes of a file to Slack, which holds them for a message: the id Slack gives the file, and its name. A send that broke on
-// the way, rather than one Slack refused, is made again from the start of the file a few times, a little later each time
+// staged uploads one file with exponential backoff on transient failures.
 func (a *app) staged(ctx context.Context, w workspace, file gateway.File) (string, string, error) {
 	name := strs.Filled(file.Name, filepath.Base(file.Path), "file")
 	for try := 1; ; try++ {
@@ -251,14 +239,14 @@ func (a *app) staged(ctx context.Context, w workspace, file gateway.File) (strin
 		if err == nil || refused || final || ctx.Err() != nil || try == uploadTries {
 			return id, name, err
 		}
-		a.link.Log().Debug().Str("file", name).Err(err).Msg("A file could not be sent to Slack, so it is sent again")
+		a.link.Log().Debug().Str("file", name).Err(err).Msg("Slack file upload failed, retrying")
 		if !wire.Sleep(ctx, time.Duration(try)*uploadWait) {
 			return "", name, ctx.Err()
 		}
 	}
 }
 
-// Sends the bytes of a file to Slack once, read as they go: the id Slack gives the file
+// stage performs a single external upload attempt to Slack and returns the resulting file ID.
 func (a *app) stage(ctx context.Context, w workspace, file gateway.File, name string) (string, error) {
 	body, size, err := a.link.Open(ctx, file)
 	if err != nil {
@@ -266,7 +254,7 @@ func (a *app) stage(ctx context.Context, w workspace, file gateway.File, name st
 	}
 	defer body.Close()
 	var reader io.Reader = body
-	// A file whose size is not told is read whole first, as Slack asks for the size before the bytes
+	// Buffer the stream to measure length when the source size is unknown, because Slack requires FileSize upfront.
 	if size <= 0 {
 		data, err := io.ReadAll(body)
 		if err != nil {
@@ -275,7 +263,7 @@ func (a *app) stage(ctx context.Context, w workspace, file gateway.File, name st
 		reader, size = bytes.NewReader(data), int64(len(data))
 	}
 	if size == 0 {
-		return "", gateway.Refuse(fmt.Errorf("%s is empty, and Slack does not accept empty files.", name))
+		return "", gateway.Refuse(fmt.Errorf("%s is empty. Slack rejects zero-byte files.", name))
 	}
 	target, err := w.api.GetUploadURLExternalContext(ctx, slack.GetUploadURLExternalParameters{FileName: name, FileSize: int(size)})
 	if err != nil {
@@ -287,15 +275,11 @@ func (a *app) stage(ctx context.Context, w workspace, file gateway.File, name st
 	return target.FileID, nil
 }
 
-// How Slack colours a button of each look the host gives buttons
+// styles maps gateway button styles to Slack button styles.
 var styles = map[string]slack.Style{gateway.ButtonGo: slack.StylePrimary, gateway.ButtonMain: slack.StylePrimary,
 	gateway.ButtonStop: slack.StyleDanger}
 
-// blocks lays out a message with choices: its text in sections, then the rows of buttons in the host's styles, then menus with the
-// choices to pick from. It returns nil when the message has no choices. The choices stay in the message with the text, which is the
-// message changed after they are answered. When the sections and the rows are over Slack's 50 block limit, the buttons and menus are
-// packed into as few rows as Slack's 25 element actions blocks allow, so the text is never cut. A button or option label over Slack's 75
-// character limit is cut at the limit, because a label can't be split.
+// blocks lays out text sections, button rows, and static select menus within Slack's 50-block and 75-character label limits, returning nil when no interactive controls are present.
 func blocks(text string, rows [][]gateway.Button, list []gateway.Button) []slack.Block {
 	if len(rows) == 0 && len(list) == 0 {
 		return nil
@@ -320,11 +304,11 @@ func blocks(text string, rows [][]gateway.Button, list []gateway.Button) []slack
 			options = append(options, slack.NewOptionBlockObject(choice.Data,
 				slack.NewTextBlockObject(slack.PlainTextType, strs.Fit(choice.Label, optionLimit, "..."), true, false), nil))
 		}
-		// A menu holds no text before a pick, so its answers show only as it opens
+		// Static select menus have no outer button label until opened.
 		menus = append(menus, slack.NewOptionsSelectBlockElement(slack.OptTypeStatic, nil, fmt.Sprintf("menu%d", start/mostOptions),
 			options...))
 	}
-	// One block of actions holds as many menus as it holds buttons
+	// Actions blocks support up to mostButtons menus or buttons each.
 	for start := 0; start < len(menus); start += mostButtons {
 		buttons = append(buttons, menus[start:min(start+mostButtons, len(menus))])
 	}
@@ -350,8 +334,7 @@ func blocks(text string, rows [][]gateway.Button, list []gateway.Button) []slack
 	return append(out, choices...)
 }
 
-// Changes the text and the choices of a message the app posted. A message that had choices keeps them until it is given blocks without
-// any, so a text without choices goes with none. A message only one person sees is changed at the address its press came with
+// Edit updates a posted message's text and interactive blocks, or edits an ephemeral message via its response_url.
 func (a *app) Edit(ctx context.Context, place gateway.Chat, id string, out gateway.Outgoing) error {
 	out.Text = called(out.Text, out.Mentions)
 	set := blocks(out.Text, out.Buttons, out.List)
@@ -366,7 +349,7 @@ func (a *app) Edit(ctx context.Context, place gateway.Chat, id string, out gatew
 	return settled(err)
 }
 
-// Takes a message of the app back, one only one person sees at the address its press came with
+// Delete deletes a posted message, or deletes an ephemeral message via its response_url.
 func (a *app) Delete(ctx context.Context, place gateway.Chat, id string) error {
 	if address := a.ephemeralAt(id); address != "" {
 		return a.answerAt(ctx, address, map[string]any{"delete_original": true})
@@ -375,7 +358,7 @@ func (a *app) Delete(ctx context.Context, place gateway.Chat, id string) error {
 	return settled(err)
 }
 
-// The address a message only one person sees is changed at, which its last press came with, empty for any other message
+// ephemeralAt returns the stored response_url for an ephemeral message ID, or empty if none.
 func (a *app) ephemeralAt(id string) string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -383,29 +366,25 @@ func (a *app) ephemeralAt(id string) string {
 	return address
 }
 
-// Posts to an address Slack gave with a press, which changes or takes back the message the press was made on. One Slack takes no more
-// posts at is a refusal no later try mends
+// answerAt posts an update or deletion payload to a Slack interaction response_url.
 func (a *app) answerAt(ctx context.Context, address string, body map[string]any) error {
 	err := wire.JSON(ctx, a.link.Client(30*time.Second), http.MethodPost, address, nil, body, nil)
 	if failed, ok := errors.AsType[*wire.Error](err); ok && failed.Status/100 == 4 {
-		return gateway.Refuse(fmt.Errorf("Slack no longer accepts edits to an ephemeral message: %w", err))
+		return gateway.Refuse(fmt.Errorf("Slack no longer accepts updates to this ephemeral message: %w", err))
 	}
 	return err
 }
 
-// How long the app says only that it thinks before it says it still works, and for how long
+// thinking is the threshold after which status switches from thinking to still-working elapsed time.
 const thinking = 30 * time.Second
 
-// What the app does on a reply under a thread: since when, and what the host has it say it does, such as the tool it uses, empty for
-// nothing
+// labour tracks when work started in a thread and any active status label.
 type labour struct {
 	began time.Time
 	doing string
 }
 
-// Shows under the thread that the app works on a reply, which Slack shows for an app that is an agent of Slack's: what the host has it
-// say it does, otherwise that it thinks, and past half a minute that it still works and for how long. The status stays until a message is
-// posted or it is cleared. An app Slack shows no status for is asked for none again
+// Typing sets the thread assistant status while generating a reply, when supported by the app.
 func (a *app) Typing(ctx context.Context, place gateway.Chat) error {
 	if place.Thread == "" || a.statusless.Load() {
 		return nil
@@ -413,8 +392,7 @@ func (a *app) Typing(ctx context.Context, place gateway.Chat) error {
 	return a.status(ctx, place, a.labouring(place, nil))
 }
 
-// Shows under the thread what the app does, as the host has it said, such as "is using Read file: main.go...", in the place of that it
-// thinks. Empty text, once the tool call ended, has the line say again that the app thinks or still works
+// ShowStatus sets an explicit thread status string, or restores thinking status when text is empty.
 func (a *app) ShowStatus(ctx context.Context, place gateway.Chat, text string) error {
 	if place.Thread == "" || a.statusless.Load() {
 		return nil
@@ -422,15 +400,14 @@ func (a *app) ShowStatus(ctx context.Context, place gateway.Chat, text string) e
 	return a.status(ctx, place, a.labouring(place, &text))
 }
 
-// What the line under the thread says the app does, what the host has it say set first where given: that, otherwise what the profile has it
-// say while the agent thinks, otherwise that it thinks, and past half a minute that it still works and for how long
+// labouring resolves the current thread status string from tool state, thinking config, or elapsed duration.
 func (a *app) labouring(place gateway.Chat, doing *string) string {
 	key, now := spot(place), time.Now()
 	a.mu.Lock()
 	if a.working == nil {
 		a.working = map[string]labour{}
 	}
-	// What the app worked on long ago and was never told the end of is let go of
+	// Evict stale entries that missed their completion callback.
 	for other, kept := range a.working {
 		if now.Sub(kept.began) > time.Hour {
 			delete(a.working, other)
@@ -457,17 +434,17 @@ func (a *app) labouring(place gateway.Chat, doing *string) string {
 	return "is thinking..."
 }
 
-// Clears what the app showed under the thread, its work on a reply having ended
+// Finished clears the active thread assistant status after reply generation ends.
 func (a *app) Finished(ctx context.Context, place gateway.Chat) {
 	a.mu.Lock()
 	delete(a.working, spot(place))
 	a.mu.Unlock()
 	if err := a.status(ctx, place, ""); err != nil {
-		a.link.Log().Debug().Err(err).Msg("A Slack thread's status could not be cleared")
+		a.link.Log().Debug().Err(err).Msg("Failed to clear Slack thread status")
 	}
 }
 
-// Sets the status shown under a thread of a chat, none when empty
+// status updates the Slack assistant thread status, disabling future calls if the app does not support agent status.
 func (a *app) status(ctx context.Context, place gateway.Chat, status string) error {
 	if place.Thread == "" || a.statusless.Load() {
 		return nil
@@ -486,11 +463,10 @@ func (a *app) status(ctx context.Context, place gateway.Chat, status string) err
 	return err
 }
 
-// What an emoji is written as when it is written by its name, with or without the colons around it and with a tone of skin after it
+// emojiWritten matches a Slack emoji shortcode with optional colons and skin-tone suffix.
 var emojiWritten = regexp.MustCompile(`^:?([a-z0-9_+'-]+)(?:::(skin-tone-[2-6]))?:?$`)
 
-// The name Slack knows an emoji by: the one of the emoji as Slack and GitHub name them, or the name itself when the emoji is written as
-// one, with the tone of skin after it where it has one
+// named resolves Unicode emoji or shortcodes into Slack's reaction name format.
 func named(emoji string) (string, bool) {
 	if name, ok := nameOf(emoji); ok {
 		return name, true
@@ -505,14 +481,13 @@ func named(emoji string) (string, bool) {
 	return written[1], true
 }
 
-// Why a message can't be marked with an emoji Slack has no name for here
+// unnamed rejects Unicode emoji without a mapped Slack shortcode.
 func unnamed(emoji string) error {
-	return gateway.Refuse(fmt.Errorf("Slack marks messages with emoji it knows by name, and no name is known here for %s. Write its name, such as "+
+	return gateway.Refuse(fmt.Errorf("Slack reactions require a known emoji shortcode: %s is unknown. Use a shortcode such as "+
 		"thumbsup.", emoji))
 }
 
-// Marks a message with the emoji, which Slack knows by a name. A mark the message carries already is no failure, and a slash command,
-// which is no message of its chat, carries no marks
+// React adds a Slack emoji reaction to message id, ignoring duplicate reactions and synthetic slash command IDs.
 func (a *app) React(ctx context.Context, place gateway.Chat, id, emoji string) error {
 	name, ok := named(emoji)
 	if !ok {
@@ -543,11 +518,10 @@ func (a *app) Unreact(ctx context.Context, place gateway.Chat, id, emoji string)
 	return settled(err)
 }
 
-// Pins a message in its channel, a pin it carries already being no failure. A slash command, which is no message of its chat, is never
-// pinned
+// Pin pins a message in its channel, ignoring duplicate pins and synthetic slash command IDs.
 func (a *app) Pin(ctx context.Context, place gateway.Chat, id string) error {
 	if a.commandOf(id) {
-		return gateway.Refuse(errors.New("A Slack slash command is not a channel message, so it can't be pinned."))
+		return gateway.Refuse(errors.New("Slack slash commands are not channel messages and cannot be pinned."))
 	}
 	err := a.at(place).api.AddPinContext(ctx, place.ID, slack.NewRefToMessage(place.ID, id))
 	if err != nil && strings.Contains(err.Error(), "already_pinned") {
@@ -567,9 +541,7 @@ func (a *app) Unpin(ctx context.Context, place gateway.Chat, id string) error {
 	return settled(err)
 }
 
-// A thread of Slack is the message it hangs under, so starting one under a message is answering there, and in a direct chat the thread is
-// named after the talk where the profile has threads named. One that stands on its own hangs under a first message the app posts with the
-// thread's name. A slash command is no message of its chat, so nothing hangs under it and it is answered where it was typed
+// Thread starts a thread under message under, or posts a seed message when under is empty, and titles DM threads when enabled.
 func (a *app) Thread(ctx context.Context, place gateway.Chat, under, name string) (gateway.Chat, error) {
 	if under != "" && a.commandOf(under) {
 		return place, nil
@@ -594,19 +566,17 @@ func (a *app) Thread(ctx context.Context, place gateway.Chat, under, name string
 	a.titled.put(spot(place), true, threadKept)
 	a.mu.Unlock()
 	if err := a.title(ctx, place, name); err != nil {
-		a.link.Log().Debug().Str("chat", place.ID).Err(err).Msg("Slack did not return a direct chat thread")
+		a.link.Log().Debug().Str("chat", place.ID).Err(err).Msg("Failed to set Slack DM thread title")
 	}
 	return place, nil
 }
 
-// Whether a talk that begins in a direct chat outside any thread is answered in a thread under its first message, a talk of its own
+// ThreadsDirect reports whether top-level DM messages spawn session threads.
 func (a *app) ThreadsDirect(gateway.Chat) bool {
 	return a.link.Config.GetBool(slackconfig.DirectThreads)
 }
 
-// Gives a thread another name: a thread of a direct chat, which Slack lists by name for an app that is an agent of Slack's, where the
-// profile has threads named, and a thread the app hung under a first message of its own, whose message says its name. Slack tells nothing
-// of names people give threads, so none is kept from being renamed
+// Rename updates a seed message title or DM assistant thread title.
 func (a *app) Rename(ctx context.Context, place gateway.Chat, _, to string) error {
 	if to = strs.Line(to); place.Thread == "" || to == "" {
 		return nil
@@ -631,10 +601,7 @@ func (a *app) Rename(ctx context.Context, place gateway.Chat, _, to string) erro
 	return nil
 }
 
-// title sets a direct chat thread's title when the profile asks for thread titles: as a Slack agent session, otherwise as a Slack
-// assistant thread.
-// The agent session title is cut at Slack's 200 character limit, because a title can't be split. The assistant thread title has no
-// documented limit and gets the full name.
+// title sets a DM thread title via agents.sessions.rename (200-char limit) or assistant.threads.setTitle.
 func (a *app) title(ctx context.Context, place gateway.Chat, name string) error {
 	name = strs.Line(name)
 	if place.Kind != gateway.Direct || place.Thread == "" || name == "" || strings.HasPrefix(name, "/") ||

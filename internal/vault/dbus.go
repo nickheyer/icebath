@@ -23,8 +23,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// The D-Bus wire protocol as far as the Secret Service needs it: messages marshalled little endian, a session bus connection
-// authenticated with EXTERNAL, method calls and the signals of prompts
+// Minimal D-Bus wire protocol client for Secret Service: little-endian marshaling, EXTERNAL auth, method calls, and prompt signals.
 
 type objectPath string
 type busSignature string
@@ -36,7 +35,7 @@ type busVariant struct {
 
 type busEntry struct{ k, v any }
 
-// Error reply of a call
+// busError represents a D-Bus error reply.
 type busError struct {
 	name string
 	body []any
@@ -59,10 +58,10 @@ const (
 	busCallTimeout  = 25 * time.Second
 )
 
-// First complete type of a signature and the rest
+// nextType splits the first complete type from a D-Bus type signature.
 func nextType(sig string) (string, string, error) {
 	if sig == "" {
-		return "", "", errors.New("A D-Bus message has an empty type signature.")
+		return "", "", errors.New("D-Bus message has an empty type signature.")
 	}
 	switch sig[0] {
 	case 'a':
@@ -82,16 +81,16 @@ func nextType(sig string) (string, string, error) {
 			i = len(sig) - len(rest)
 		}
 		if i >= len(sig) {
-			return "", "", fmt.Errorf("The D-Bus type signature %q is not closed.", sig)
+			return "", "", fmt.Errorf("Unclosed D-Bus type signature %q.", sig)
 		}
 		return sig[:i+1], sig[i+1:], nil
 	case 'y', 'b', 'n', 'q', 'i', 'u', 'x', 't', 'd', 's', 'o', 'g', 'v', 'h':
 		return sig[:1], sig[1:], nil
 	}
-	return "", "", fmt.Errorf("%q is not a D-Bus type signature.", sig)
+	return "", "", fmt.Errorf("Invalid D-Bus type signature %q.", sig)
 }
 
-// Complete types of a signature
+// splitTypes splits a D-Bus signature into individual complete types.
 func splitTypes(sig string) ([]string, error) {
 	var out []string
 	for sig != "" {
@@ -146,14 +145,14 @@ func integer(v any) int64 {
 	return 0
 }
 
-// Appends one value of a complete type
+// encode appends a single value matching sig to the buffer.
 func (e *encoder) encode(sig string, v any) error {
 	e.pad(alignment(sig[0]))
 	switch sig[0] {
 	case 'y':
 		b, ok := v.(byte)
 		if !ok {
-			return fmt.Errorf("A D-Bus byte was expected, not %T.", v)
+			return fmt.Errorf("Expected a D-Bus byte, got %T.", v)
 		}
 		e.buf = append(e.buf, b)
 	case 'b':
@@ -181,7 +180,7 @@ func (e *encoder) encode(sig string, v any) error {
 	case 'v':
 		dv, ok := v.(busVariant)
 		if !ok {
-			return fmt.Errorf("A D-Bus variant was expected, not %T.", v)
+			return fmt.Errorf("Expected a D-Bus variant, got %T.", v)
 		}
 		if err := e.encode("g", dv.sig); err != nil {
 			return err
@@ -196,7 +195,7 @@ func (e *encoder) encode(sig string, v any) error {
 		}
 		vals, ok := v.([]any)
 		if !ok || len(vals) != len(fields) {
-			return fmt.Errorf("The D-Bus struct %s takes %d fields.", sig, len(fields))
+			return fmt.Errorf("D-Bus struct %s requires %d fields.", sig, len(fields))
 		}
 		for i, f := range fields {
 			if err := e.encode(f, vals[i]); err != nil {
@@ -206,18 +205,18 @@ func (e *encoder) encode(sig string, v any) error {
 	case '{':
 		fields, err := splitTypes(sig[1 : len(sig)-1])
 		if err != nil || len(fields) != 2 {
-			return fmt.Errorf("%s is not a D-Bus dictionary entry.", sig)
+			return fmt.Errorf("Invalid D-Bus dictionary entry %s.", sig)
 		}
 		entry, ok := v.(busEntry)
 		if !ok {
-			return fmt.Errorf("A D-Bus dictionary entry was expected, not %T.", v)
+			return fmt.Errorf("Expected a D-Bus dictionary entry, got %T.", v)
 		}
 		if err := e.encode(fields[0], entry.k); err != nil {
 			return err
 		}
 		return e.encode(fields[1], entry.v)
 	default:
-		return fmt.Errorf("icebath can't write the D-Bus type %s.", sig)
+		return fmt.Errorf("Unsupported D-Bus encode type %s.", sig)
 	}
 	return nil
 }
@@ -245,7 +244,7 @@ func (e *encoder) array(elem string, v any) error {
 		}
 	case nil:
 	default:
-		return fmt.Errorf("icebath can't write %T as the D-Bus type a%s.", v, elem)
+		return fmt.Errorf("Cannot encode %T as D-Bus type a%s.", v, elem)
 	}
 	e.u32(0)
 	lenAt := len(e.buf) - 4
@@ -296,7 +295,7 @@ func (d *decoder) u32() (uint32, error) {
 	return d.order.Uint32(b), nil
 }
 
-// Reads one value of a complete type, byte arrays as []byte and dict arrays as []busEntry
+// decode reads one value matching sig (byte arrays as []byte, dict arrays as []busEntry).
 func (d *decoder) decode(sig string) (any, error) {
 	if err := d.pad(alignment(sig[0])); err != nil {
 		return nil, err
@@ -368,7 +367,7 @@ func (d *decoder) decode(sig string) (any, error) {
 		}
 		inner := string(s.(busSignature))
 		if _, rest, err := nextType(inner); err != nil || rest != "" {
-			return nil, fmt.Errorf("%q is not the type signature of a D-Bus variant.", inner)
+			return nil, fmt.Errorf("Invalid D-Bus variant type signature %q.", inner)
 		}
 		val, err := d.decode(inner)
 		return busVariant{sig: inner, val: val}, err
@@ -424,7 +423,7 @@ func (d *decoder) decode(sig string) (any, error) {
 		}
 		return vals, nil
 	}
-	return nil, fmt.Errorf("icebath can't read the D-Bus type %s.", sig)
+	return nil, fmt.Errorf("Unsupported D-Bus decode type %s.", sig)
 }
 
 type busMessage struct {
@@ -442,7 +441,7 @@ type busMessage struct {
 	body        []any
 }
 
-// Bytes of a message with its header fields and body
+// marshal encodes the message headers and body into D-Bus wire bytes.
 func (m *busMessage) marshal() ([]byte, error) {
 	body := &encoder{}
 	types, err := splitTypes(m.signature)
@@ -450,7 +449,7 @@ func (m *busMessage) marshal() ([]byte, error) {
 		return nil, err
 	}
 	if len(types) != len(m.body) {
-		return nil, fmt.Errorf("The D-Bus type signature %q takes %d values, and the message has %d.", m.signature, len(types), len(m.body))
+		return nil, fmt.Errorf("D-Bus signature %q requires %d values, got %d.", m.signature, len(types), len(m.body))
 	}
 	for i, t := range types {
 		if err := body.encode(t, m.body[i]); err != nil {
@@ -493,7 +492,7 @@ func (m *busMessage) marshal() ([]byte, error) {
 	return append(head.buf, body.buf...), nil
 }
 
-// Reads one whole message off the stream
+// readMessage reads a single D-Bus message from r.
 func readMessage(r io.Reader) (*busMessage, error) {
 	fixed := make([]byte, 16)
 	if _, err := io.ReadFull(r, fixed); err != nil {
@@ -503,14 +502,14 @@ func readMessage(r io.Reader) (*busMessage, error) {
 	if fixed[0] == 'B' {
 		order = binary.BigEndian
 	} else if fixed[0] != 'l' {
-		return nil, fmt.Errorf("A D-Bus message starts with %q, which is not a byte order mark.", fixed[0])
+		return nil, fmt.Errorf("Invalid D-Bus byte order mark %q.", fixed[0])
 	}
 	bodyLen := order.Uint32(fixed[4:8])
 	fieldsLen := order.Uint32(fixed[12:16])
 	headLen := 16 + int(fieldsLen)
 	total := headLen + (8-headLen%8)%8 + int(bodyLen)
 	if total > 128<<20 {
-		return nil, errors.New("A D-Bus message is too large to read.")
+		return nil, errors.New("D-Bus message exceeds maximum size.")
 	}
 	buf := make([]byte, total)
 	copy(buf, fixed)
@@ -565,17 +564,17 @@ func readMessage(r io.Reader) (*busMessage, error) {
 	return m, nil
 }
 
-// Session bus connection
+// busConn is a D-Bus session bus connection.
 type busConn struct {
 	conn   net.Conn
 	r      *bufio.Reader
 	mu     sync.Mutex
 	serial uint32
-	// Signals read while waiting for a reply
+	// Signals received while waiting for a method reply.
 	queue []*busMessage
 }
 
-// Unix socket of the first entry of a bus address that names one
+// socketOf extracts the first Unix socket path from a D-Bus address.
 func socketOf(addr string) (string, error) {
 	for _, entry := range strings.Split(addr, ";") {
 		transport, params, ok := strings.Cut(entry, ":")
@@ -596,14 +595,14 @@ func socketOf(addr string) (string, error) {
 			}
 		}
 	}
-	return "", fmt.Errorf("DBUS_SESSION_BUS_ADDRESS has no usable address: %q.", addr)
+	return "", fmt.Errorf("DBUS_SESSION_BUS_ADDRESS contains no usable unix address: %q.", addr)
 }
 
-// Connects to the session bus DBUS_SESSION_BUS_ADDRESS names
+// dialSession connects and authenticates to the D-Bus session bus.
 func dialSession() (*busConn, error) {
 	addr := os.Getenv("DBUS_SESSION_BUS_ADDRESS")
 	if addr == "" {
-		return nil, errors.New("DBUS_SESSION_BUS_ADDRESS is not set, so icebath can't reach your desktop's message bus.")
+		return nil, errors.New("DBUS_SESSION_BUS_ADDRESS is not set; cannot connect to the desktop message bus.")
 	}
 	path, err := socketOf(addr)
 	if err != nil {
@@ -622,7 +621,7 @@ func dialSession() (*busConn, error) {
 	line, err := c.r.ReadString('\n')
 	if err != nil || !strings.HasPrefix(line, "OK ") {
 		conn.Close()
-		return nil, fmt.Errorf("Your desktop's message bus refused icebath: %q.", strings.TrimSpace(line))
+		return nil, fmt.Errorf("Desktop message bus rejected authentication: %q.", strings.TrimSpace(line))
 	}
 	if _, err := io.WriteString(conn, "BEGIN\r\n"); err != nil {
 		conn.Close()
@@ -638,7 +637,7 @@ func dialSession() (*busConn, error) {
 
 func (c *busConn) Close() error { return c.conn.Close() }
 
-// Calls a method and answers its reply's body, an error reply as *busError
+// call invokes a D-Bus method and returns the reply body or a *busError.
 func (c *busConn) call(dest string, path objectPath, iface, member, sig string, args ...any) ([]any, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -670,7 +669,7 @@ func (c *busConn) call(dest string, path objectPath, iface, member, sig string, 
 	}
 }
 
-// Waits for a signal of member on path, those queued first
+// waitSignal waits for a matching signal, checking queued signals first.
 func (c *busConn) waitSignal(path objectPath, iface, member string) (*busMessage, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

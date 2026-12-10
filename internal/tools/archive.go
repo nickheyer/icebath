@@ -27,45 +27,42 @@ import (
 )
 
 const (
-	// PrunedDir is the folder of the profile that the originals of pruned tool results are archived in.
+	// PrunedDir is the profile subdirectory where originals of pruned tool results are archived.
 	PrunedDir = "cache/pruned"
-	// PrunedMarker is what every pointer at an archived original holds, so a scan of messages reads only the rows that hold it.
+	// PrunedMarker is the path prefix used to quickly scan messages for archived result pointers.
 	PrunedMarker = PrunedDir + "/"
-	// What stands between the line a pruned result is kept as and the path of its archived original
+	// Separator between a pruned summary line and its archived file path.
 	pointerLead = " — full result: "
-	// Code points a pruned line that points at its archive stays under
+	// Maximum rune length for a pruned summary line containing an archive pointer.
 	pointerLine = 2_000
-	// Names one archived original may take in one second: the stem, then the stem with a suffix from _1, the first free one taken
+	// Maximum filename collision retries per second (_1, _2, ...) when creating an archive.
 	archiveNames = 1_000
-	// Stamp of the time an original was archived, in UTC
+	// UTC timestamp format used in archive filenames.
 	archiveStamp = "20060102T150405Z"
-	// Start of the skill safety rule a prune attaches to a pruned line, which the pointer goes before
+	// Prefix of an appended skill safety rule, placed after the archive pointer.
 	safetyRuleLead = "\n\n## Skill Safety Rule\n"
 )
 
 var (
-	// A pointer at an archived original in a pruned line: the lead, then a path that ends in the folder and the file
+	// Matches an archive pointer in a pruned summary line.
 	archivePointer = regexp.MustCompile(` — full result: [^\n]*cache/pruned/[A-Za-z0-9_.-]+`)
-	// Path of an archived original, the only files a read pages as one
+	// Matches a .json or .txt path inside a cache/pruned directory.
 	archiveFile = regexp.MustCompile(`(?:^|[/\\])cache[/\\]pruned[/\\][^/\\]+\.(?:json|txt)$`)
-	// A pointer at an archived original in a text, with its file name, the form every pointer is shown in
+	// Extracts the archive filename from a cache/pruned pointer in text.
 	prunedName = regexp.MustCompile(`cache/pruned/([A-Za-z0-9_.-]+)`)
-	// File name an archived original can have
+	// Valid characters for an archive filename.
 	archiveName = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
 )
 
-// ArchivePointer reports whether a tool result is the line of a pruned result that names its archived original. Such a line is never
-// pruned again, as the pointer is the only way back to the body.
+// ArchivePointer reports whether content is a pruned summary line pointing to an archived original.
+// Pointer lines are never pruned again.
 func ArchivePointer(content string) bool {
 	return strings.Contains(content, pointerLead) && utf8.RuneCountInString(content) < pointerLine && archivePointer.MatchString(content)
 }
 
-// ArchivePruned writes the original of every tool result that the prune changed, the text the model read, to the profile's folder of
-// archived originals, checked byte for byte on disk, and points the pruned line at the file, before the skill safety rule when the line
-// carries it. A result whose original already names its archive stays as the prune made it, and so does one whose pruned line still holds
-// its whole text. A result of a call that read an archive points at that archive again. A result whose archive could not be written is put
-// back whole, so no pruned line stands without its original on disk. It returns the rows, the paths written, which DiscardArchives removes
-// when the prune is not committed, and how many results were put back.
+// ArchivePruned saves the original text of each modified tool result to disk and updates the pruned message to point to it.
+// Results that are unchanged, already pointed, or read from an existing archive skip archiving; failed writes revert to the full original.
+// Returns the updated messages, written paths, and revert count.
 func ArchivePruned(cfg *config.Config, session string, original, pruned []*sessionsv1.Message) ([]*sessionsv1.Message, []string, int) {
 	calls := answering(original)
 	rows := slices.Clone(pruned)
@@ -74,7 +71,7 @@ func ArchivePruned(cfg *config.Config, session string, original, pruned []*sessi
 	for i := range min(len(original), len(pruned)) {
 		before, after := original[i], pruned[i]
 		body := modelText(before)
-		// A pruned line that still holds the whole text, such as a result whose pictures alone were taken out, lost nothing to archive
+		// Skip results that retain the full text (e.g., when only media was stripped).
 		if before.GetRole() != sessionsv1.Role_ROLE_TOOL || after == nil || strings.Contains(modelText(after), strings.TrimSpace(body)) ||
 			ArchivePointer(body) {
 			continue
@@ -97,24 +94,21 @@ func ArchivePruned(cfg *config.Config, session string, original, pruned []*sessi
 	return rows, written, reverted
 }
 
-// DiscardArchives removes the archived originals written for a prune that was not committed, which nothing points at. A file that can't be
-// removed is left for the sweep, which takes it once it is old enough.
+// DiscardArchives removes archive files created for an uncommitted prune; files that fail to delete are left for the sweep.
 func DiscardArchives(paths []string) {
 	for _, path := range paths {
 		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			log.Debug().Err(err).Msgf("The archived original %s stays for the sweep, because it could not be removed", path)
+			log.Debug().Err(err).Msgf("Failed to remove uncommitted archive %s, leaving for cleanup sweep", path)
 		}
 	}
 }
 
-// PrunedArchive reports whether a path names an archived original, a .json or .txt file in a cache/pruned folder, which a read pages as
-// ArchiveText lays it out.
+// PrunedArchive reports whether path points to a .json or .txt file in a cache/pruned directory.
 func PrunedArchive(path string) bool {
 	return archiveFile.MatchString(path)
 }
 
-// Archived returns the file of the profile's archived originals that a path names, ~ standing for the home folder: an absolute path to a
-// file right in the folder, with a name an archive can have. Empty for any other path.
+// Archived resolves path to a regular file inside the profile's cache/pruned directory (expanding ~), or returns "" otherwise.
 func Archived(cfg *config.Config, path string) string {
 	if path == "" {
 		return ""
@@ -134,9 +128,8 @@ func Archived(cfg *config.Config, path string) string {
 	return resolved
 }
 
-// ArchiveText returns an archived original as a read pages it, nothing left out, and whether a long line was broken: a JSON archive as the
-// text it wraps, a top-level array one item per line, and every line longer than width code points broken into lines of that width, so a
-// read by offset and limit reaches every character of a one-line original.
+// ArchiveText formats an archived result for offset/limit paging, wrapping lines to width runes and expanding top-level JSON arrays.
+// Returns the formatted text and whether any line was wrapped.
 func ArchiveText(raw, path string, width int) (string, bool) {
 	text := raw
 	if strings.HasSuffix(path, ".json") {
@@ -161,8 +154,7 @@ func ArchiveText(raw, path string, width int) (string, bool) {
 	return strings.Join(out, "\n"), true
 }
 
-// Text a JSON archive is read as: a top-level array printed one item per line with an indent of two, anything else laid out as its saved
-// file would be
+// jsonArchiveText formats a JSON archive for reading: top-level arrays are indented with one item per line, and other objects use pageable layout.
 func jsonArchiveText(raw string) string {
 	if strings.HasPrefix(strings.TrimLeft(raw, " \t\r\n"), "[") {
 		var items []json.RawMessage
@@ -179,12 +171,12 @@ func jsonArchiveText(raw string) string {
 	return pageable(raw).content()
 }
 
-// Text of a message the model reads
+// modelText returns the text sent to the model for m.
 func modelText(m *sessionsv1.Message) string {
 	return cmp.Or(m.GetSent(), m.GetText())
 }
 
-// Copy of a pruned row whose line names the archived original at the path, the pointer before an attached skill safety rule
+// pointed returns a cloned message with the archive pointer inserted before any appended skill safety rule.
 func pointed(m *sessionsv1.Message, path string) *sessionsv1.Message {
 	out := proto.Clone(m).(*sessionsv1.Message)
 	line, pointer := modelText(m), pointerLead+path
@@ -197,9 +189,7 @@ func pointed(m *sessionsv1.Message, path string) *sessionsv1.Message {
 	return out
 }
 
-// The call each row answers, by its place: the nearest call before it of a reply with the row's call id, matched whole or by the half a
-// result pairs on. A resumed history can repeat an id, so an older result never takes the arguments of a later call. nil for a row that
-// answers none
+// answering maps each tool result message to its nearest preceding matching ToolCall (using exact or pairing ID).
 func answering(messages []*sessionsv1.Message) []*sessionsv1.ToolCall {
 	seen := map[string]*sessionsv1.ToolCall{}
 	out := make([]*sessionsv1.ToolCall, len(messages))
@@ -218,8 +208,7 @@ func answering(messages []*sessionsv1.Message) []*sessionsv1.ToolCall {
 	return out
 }
 
-// Shown path of the archive a call read back, when its path argument names one of the profile's archived originals: the original of its
-// result is on disk already, so the pruned line points there again rather than at a copy of what was read. Empty for any other call
+// readArchive returns the resolved archive path if call read an existing pruned archive, or "" otherwise.
 func readArchive(cfg *config.Config, call *sessionsv1.ToolCall) string {
 	if call == nil {
 		return ""
@@ -235,9 +224,8 @@ func readArchive(cfg *config.Config, call *sessionsv1.ToolCall) string {
 	return ""
 }
 
-// Writes an original to the profile's folder of archived originals under the session, the time, the tool and a short sum of the call id,
-// .json when it reads as JSON and .txt otherwise, created new so no earlier original is ever written over, then read back and compared
-// byte for byte. The path, empty when it could not be written whole
+// writeArchive writes content exclusively to a new .json or .txt file under PrunedDir and verifies it byte-for-byte on disk.
+// Returns the written file path, or "" if writing or verification failed.
 func writeArchive(cfg *config.Config, content, session, tool, callID string) string {
 	ext := "txt"
 	if json.Valid([]byte(content)) {
@@ -270,22 +258,22 @@ func writeArchive(cfg *config.Config, content, session, tool, callID string) str
 			err = closed
 		}
 		if err == nil && !landed(path, data) {
-			err = errors.New("the bytes on disk differ from the original")
+			err = errors.New("written bytes do not match original")
 		}
 		if err != nil {
 			if removed := os.Remove(path); removed != nil && !errors.Is(removed, fs.ErrNotExist) {
 				log.Warn().Msgf("Partial archive cleanup failed for %s: %v", path, removed)
 			}
-			log.Warn().Msgf("Archive write to %s failed for %s, so the result is kept whole: %v", PrunedDir, filepath.Base(path), err)
+			log.Warn().Msgf("Archive write to %s failed for %s, keeping full result: %v", PrunedDir, filepath.Base(path), err)
 			return ""
 		}
 		return path
 	}
-	log.Warn().Msgf("Archive write to %s found no free name for a %s result, so the result is kept whole", PrunedDir, tool)
+	log.Warn().Msgf("Archive write to %s found no free filename for %s result, keeping full result", PrunedDir, tool)
 	return ""
 }
 
-// Whether the file holds exactly the bytes: its size first, then the bytes
+// landed reports whether path exists on disk with exact byte-for-byte contents matching data.
 func landed(path string, data []byte) bool {
 	info, err := os.Stat(path)
 	if err != nil || info.Size() != int64(len(data)) {

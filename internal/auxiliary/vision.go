@@ -15,25 +15,22 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// How images reach the main model
+// Image input modes for the session's main model.
 const (
-	// As they are when the model sees images, otherwise described by a helper model
+	// Send images directly when supported; otherwise describe them via a vision helper model.
 	ImagesAuto   = "auto"
 	ImagesNative = "native"
-	// Always described by a helper model
+	// Always describe images via a vision helper model.
 	ImagesText = "text"
 )
 
-// ToolMedia is the request part a provider's refusal of images inside tool results is kept under in a model's learned facts
-// (provider.Facts.Refused), with the remedy drop. After that, images that a tool returns are described to the model instead.
+// ToolMedia is the capability key recorded in learned model facts when a provider rejects images inside tool results.
 const ToolMedia = "tool_media"
 
-// toolMediaFields lists the request paths whose learned refusal means a model takes no images inside tool results: ToolMedia, and the
-// function response parts that the Gemini wire learns its refusals under.
+// toolMediaFields lists learned refusal keys indicating images are unsupported inside tool results.
 var toolMediaFields = []string{ToolMedia, "contents.parts.functionResponse.parts"}
 
-// Sees reports whether the route's model sees images, and whether that is known. The facts come from the profile's overrides, the
-// provider's listing, the provider's past replies, the models.dev registry, and for a model on this computer the server itself.
+// Sees reports whether route's model supports image inputs and whether that capability is known.
 func (c *Client) Sees(ctx context.Context, route provider.Route) (bool, bool) {
 	if route.Model == "" {
 		return false, false
@@ -49,26 +46,24 @@ func (c *Client) Sees(ctx context.Context, route provider.Route) (bool, bool) {
 	return facts.Takes("image"), true
 }
 
-// RefusedToolImages records that the route's provider refused images inside a tool result for the route's model, so tools' images are
-// described to it after that.
+// RefusedToolImages records that route's provider rejected images inside tool results for this model.
 func (c *Client) RefusedToolImages(route provider.Route) {
 	if catalog := c.Tasks.catalog(); catalog != nil {
 		catalog.Learn(c.Config, route, func(learned *provider.Facts) { learned.Refuse(ToolMedia, provider.RemedyDrop) })
 	}
 }
 
-// Whether the images a message hands the main model reach it as they are, rather than being left out for it, as Shown sends them
+// TakesImages reports whether user/assistant message images are sent natively to the main model.
 func (c *Client) TakesImages(ctx context.Context) bool {
 	return c.mode(ctx) == ImagesNative
 }
 
-// Whether images a tool hands back go to the main model as they are, rather than being described to it by the vision task
+// NativeImages reports whether images in tool results are sent natively to the main model.
 func (c *Client) NativeImages(ctx context.Context) bool {
 	return c.mode(ctx) == ImagesNative && c.toolImages(ctx, c.Main)
 }
 
-// How images reach the main model this turn: as they are when the setting says so, or when left to icebath for a model that sees and no
-// vision model of its own is set. Otherwise as the vision task's descriptions
+// mode resolves the effective image handling mode (native vs. text description) for the current turn.
 func (c *Client) mode(ctx context.Context) string {
 	switch c.ImageInput {
 	case ImagesNative, ImagesText:
@@ -83,15 +78,13 @@ func (c *Client) mode(ctx context.Context) string {
 	return ImagesText
 }
 
-// Whether the vision task names its own provider, model or endpoint, which then sees every image
+// visionPinned reports whether the vision task is explicitly configured with its own provider or model.
 func (c *Client) visionPinned() bool {
 	task, ok := c.Tasks.Task("vision")
 	return ok && c.settings(task).explicit()
 }
 
-// toolImages reports whether the route accepts images inside tool results. It is false after the provider refused them for the model, and
-// on a kind or a model maker whose spec marks RefuseToolImages. It is true on a kind with Vision or VisionToolMessages. Otherwise it is
-// true when the model is known to see images.
+// toolImages reports whether route accepts images inside tool results.
 func (c *Client) toolImages(ctx context.Context, route provider.Route) bool {
 	if route.Model == "" {
 		return false
@@ -120,9 +113,8 @@ func (c *Client) toolImages(ctx context.Context, route provider.Route) bool {
 	return len(facts.Inputs) > 0 && facts.Takes("image")
 }
 
-// Messages as the main model gets them. Images of the turn under way always go. Earlier ones only for the most recent keep of them, in
-// batches of keep so the prompt cache holds between turns, and none at all where the model can't take them. A message whose images are left
-// out says so in its text
+// Shown filters historical images in messages to keep at most keep recent prior images in prompt-cache-aligned
+// batches while always keeping images in the current turn. Stripped images are replaced with a placeholder note.
 func (c *Client) Shown(ctx context.Context, messages []*sessionsv1.Message, keep int) []*sessionsv1.Message {
 	if !slices.ContainsFunc(messages, func(message *sessionsv1.Message) bool { return len(message.GetMedia()) > 0 }) {
 		return messages
@@ -163,9 +155,9 @@ func (c *Client) Shown(ctx context.Context, messages []*sessionsv1.Message, keep
 		if takes && (i >= turn || first >= from) {
 			continue
 		}
-		note := "[" + strs.Count(count, "image") + " no longer shown]"
+		note := "[" + strs.Count(count, "image") + " omitted]"
 		if !takes {
-			note = "[" + strs.Count(count, "image") + " left out: the model in use can't take images here]"
+			note = "[" + strs.Count(count, "image") + " omitted: current model does not support images here]"
 		}
 		dropped := proto.CloneOf(message)
 		dropped.Media = nil
@@ -175,7 +167,7 @@ func (c *Client) Shown(ctx context.Context, messages []*sessionsv1.Message, keep
 	return out
 }
 
-// Temperature the image task is told, its setting held between 0 and 2 by its bounds
+// VisionTemperature returns the configured sampling temperature for the vision task.
 func VisionTemperature(cfg *config.Config) float64 {
 	return cast.ToFloat64(cfg.Get(Task{Name: auxiliaryconfig.Vision}.Key(auxiliaryconfig.Temperature)))
 }

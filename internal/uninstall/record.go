@@ -15,26 +15,26 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// recordName is the file in the settings folder that records what an uninstall left behind when the folder stayed.
+// recordName is the file in the settings directory that tracks items left behind by an uninstall.
 const recordName = "uninstall.json"
 
-// Record lists what an uninstall left behind, which the doctor and the status report show and remove again.
+// Record stores items left behind by an uninstall for doctor and status reporting.
 type Record struct {
 	At   time.Time `json:"at"`
 	Mode Mode      `json:"mode"`
 	Left []Left    `json:"left"`
-	// Later is the log file the cleanup after icebath closes writes to. It is empty when no cleanup ran.
+	// Later is the post-exit cleanup log path, if a cleanup helper ran.
 	Later string `json:"later,omitempty"`
 }
 
-// Left is one item an uninstall should have removed and did not, with the reason.
+// Left describes one item that an uninstall failed to remove.
 type Left struct {
 	Title   string   `json:"title"`
 	Where   string   `json:"where"`
 	Profile string   `json:"profile,omitempty"`
 	Why     string   `json:"why"`
 	Paths   []string `json:"paths,omitempty"`
-	// Later is true when the item waits for the cleanup after icebath closes.
+	// Later is true when the item is scheduled for post-exit cleanup.
 	Later bool `json:"later,omitempty"`
 }
 
@@ -42,7 +42,7 @@ func (u *Uninstall) recordPath() string {
 	return filepath.Join(u.config.Dir(), recordName)
 }
 
-// Record returns the last uninstall's record, and false when no uninstall left anything behind.
+// Record loads the most recent uninstall record, or returns false if unavailable.
 func (u *Uninstall) Record() (Record, bool) {
 	data, err := os.ReadFile(u.recordPath())
 	if err != nil {
@@ -55,7 +55,7 @@ func (u *Uninstall) Record() (Record, bool) {
 	return record, true
 }
 
-// keep writes the record, or removes it when nothing was left.
+// keep writes the record, or deletes it when no items remain.
 func (u *Uninstall) keep(record Record) error {
 	if len(record.Left) == 0 {
 		return gone(os.Remove(u.recordPath()))
@@ -67,8 +67,7 @@ func (u *Uninstall) keep(record Record) error {
 	return fsx.Write(u.recordPath(), data, 0o600)
 }
 
-// Remaining returns the last uninstall's record and the recorded items still on this computer: an item with a path that still exists, or
-// an item a registrant still finds. It returns false when there is no record.
+// Remaining returns the last uninstall record and the recorded items that still exist on disk or via registrants.
 func (u *Uninstall) Remaining(ctx context.Context) (Record, []Left, bool) {
 	record, ok := u.Record()
 	if !ok {
@@ -94,12 +93,11 @@ func (u *Uninstall) Remaining(ctx context.Context) (Record, []Left, bool) {
 	return record, out, true
 }
 
-// Repair removes again what the last uninstall left behind: the recorded files and folders, and the items a registrant still finds. It
-// returns what it did in one sentence. The record keeps what is still left and is removed when nothing is.
+// Repair retries removing items left behind by the last uninstall and updates the record.
 func (u *Uninstall) Repair(ctx context.Context) (string, error) {
 	record, remaining, ok := u.Remaining(ctx)
 	if !ok || len(remaining) == 0 {
-		return "The last uninstall did not leave anything behind.", nil
+		return "No leftover items remain from the last uninstall.", nil
 	}
 	found := u.Registry.Leftovers(ctx, u.config)
 	var left []Left
@@ -121,11 +119,11 @@ func (u *Uninstall) Repair(ctx context.Context) (string, error) {
 		return fmt.Sprintf("Removed %s left by the last uninstall.", strs.Count(removed, "item")), nil
 	}
 	first := Leftover{Title: left[0].Title, Where: left[0].Where}
-	return fmt.Sprintf("Removed %d of %s left by the last uninstall. %s was not removed: %s", removed, strs.Count(len(remaining), "item"),
+	return fmt.Sprintf("Removed %d of %s left by the last uninstall. Failed to remove %s: %s", removed, strs.Count(len(remaining), "item"),
 		shown(first), left[0].Why), nil
 }
 
-// again removes one item the last uninstall left behind: its recorded paths, and the item a registrant still finds.
+// again retries removing one leftover item by its recorded paths and matching registrant entry.
 func (u *Uninstall) again(ctx context.Context, left Left, found []Leftover) error {
 	paths := left.Paths
 	at := slices.IndexFunc(found, func(l Leftover) bool { return l.Title == left.Title && l.Where == left.Where })

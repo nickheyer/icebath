@@ -17,45 +17,43 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Ends of the files of an ask of another icebath about one of its services, and of the mark of a service a user took down
+// File extensions for cross-process service requests and manually stopped service markers.
 const (
 	askExt  = ".ask"
 	markExt = ".down"
 )
 
-// Folder of the settings every profile shares that the services of every icebath of this computer are kept in: the marks of those a person
-// took down and the asks of one icebath of another, both made and removed in the folder itself so one look at it tells whether any came
-// or went, and in the folder live within it the state of the services of each icebath that runs
+// servicesFolder returns the shared services coordination directory under the config root.
 func (r *Runner) servicesFolder() string {
 	return filepath.Join(r.config.Dir(), "services")
 }
 
-// File of the mark of a service a user took down
+// markPath returns the marker file path for a manually stopped service.
 func (r *Runner) markPath(name string) string {
 	return filepath.Join(r.servicesFolder(), name+markExt)
 }
 
-// File of an ask of the icebath of the id, the end naming it among the others
+// askPath returns the request file path for sending a command to another runner instance.
 func (r *Runner) askPath(id, end string) string {
 	return filepath.Join(r.servicesFolder(), id+"."+end+askExt)
 }
 
-// File of the state of the services of an icebath while it runs, by its end: the state, the lock it holds while it runs
+// pagePath returns the live state or lock file path for a runner instance.
 func (r *Runner) pagePath(id, ext string) string {
 	return filepath.Join(r.servicesFolder(), "live", id+ext)
 }
 
-// What the mark of a service taken down holds
+// mark stores the timestamp when a service was manually stopped.
 type mark struct {
 	At time.Time `json:"at"`
 }
 
-// Whether a user took the service down, which every icebath of this computer keeps
+// marked reports whether name has a manual stop marker across this machine.
 func (r *Runner) marked(name string) bool {
 	return fsx.IsFile(r.markPath(name))
 }
 
-// Keeps the service down in every icebath of this computer until a user brings it up
+// mark creates a manual stop marker for name across all local icebath instances.
 func (r *Runner) mark(name string) error {
 	data, err := json.Marshal(mark{At: time.Now()})
 	if err != nil {
@@ -64,7 +62,7 @@ func (r *Runner) mark(name string) error {
 	return fsx.Write(r.markPath(name), data, 0o600)
 }
 
-// Lets the service come up in every icebath of this computer
+// unmark removes the manual stop marker for name.
 func (r *Runner) unmark(name string) error {
 	if err := os.Remove(r.markPath(name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
@@ -72,7 +70,7 @@ func (r *Runner) unmark(name string) error {
 	return nil
 }
 
-// The services of one icebath as it keeps them in the settings folder while it runs
+// page is the published service state snapshot for a running icebath instance.
 type page struct {
 	PID      int        `json:"pid"`
 	Server   bool       `json:"server,omitempty"`
@@ -80,7 +78,7 @@ type page struct {
 	Services []Standing `json:"services"`
 }
 
-// The services of the page, each said to be of its icebath
+// standings converts the page services into Standing values marked as remote.
 func (p page) standings() []Standing {
 	out := make([]Standing, 0, len(p.Services))
 	for _, standing := range p.Services {
@@ -90,12 +88,11 @@ func (p page) standings() []Standing {
 	return out
 }
 
-// Keeps the state of this icebath's services in the settings folder for the other icebaths of this computer, when it changed since it
-// was last kept
+// publish writes this instance's service state snapshot to disk when dirty.
 func (r *Runner) publish() {
 	s := &r.services
 	s.mu.Lock()
-	// The lock of this icebath's place that could not be taken before is tried again, so its services are kept once it can be
+	// Retry acquiring the instance lock if an earlier attempt failed.
 	if s.held == nil && !s.halting {
 		r.present()
 	}
@@ -116,15 +113,15 @@ func (r *Runner) publish() {
 		err = fsx.Write(r.pagePath(id, recordExt), data, 0o600)
 	}
 	if err != nil {
-		// Kept again at the next look
+		// Retry publishing on the next watch cycle.
 		s.mu.Lock()
 		s.dirty = true
 		s.mu.Unlock()
-		log.Debug().Err(err).Msg("The service state could not be saved for the other icebaths on this computer")
+		log.Debug().Err(err).Msg("Failed to publish service state for other icebath processes")
 	}
 }
 
-// Lets go of the state of this icebath's services as it stops, and of the asks of it nobody took up
+// unpublish removes this instance's published state and releases its lock on shutdown.
 func (r *Runner) unpublish() {
 	s := &r.services
 	s.mu.Lock()
@@ -138,7 +135,7 @@ func (r *Runner) unpublish() {
 	held()
 }
 
-// Removes the files of an icebath's services: its page, its asks and its lock, while the caller holds the lock
+// forsake deletes the state, request, and lock files for instance id while the caller owns its lock.
 func (r *Runner) forsake(id string) {
 	os.Remove(r.pagePath(id, recordExt))
 	asks, _ := filepath.Glob(r.askPath(id, "*"))
@@ -148,7 +145,7 @@ func (r *Runner) forsake(id string) {
 	os.Remove(r.pagePath(id, lockExt))
 }
 
-// The page of an icebath of this computer, false for one that does not read
+// readPage reads and validates a published service state file, returning false on read or parse errors.
 func readPage(path string) (page, bool) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -161,8 +158,7 @@ func readPage(path string) (page, bool) {
 	return read, true
 }
 
-// Pages of the other icebaths of this computer that keep services in the settings folder, by their ids, oldest first. A page whose icebath
-// ended without letting go of it is removed
+// pages returns published service pages for other running icebath instances, cleaning up stale files left by exited processes.
 func (r *Runner) pages() map[string]page {
 	s := &r.services
 	s.mu.Lock()
@@ -191,7 +187,7 @@ func (r *Runner) pages() map[string]page {
 	return out
 }
 
-// The services of every other icebath of this computer that keeps them in the settings folder, the icebath that began first first
+// others returns services from all other running icebath instances, sorted by instance start time.
 func (r *Runner) others() []Standing {
 	pages := r.pages()
 	ids := make([]string, 0, len(pages))
@@ -211,7 +207,7 @@ func (r *Runner) others() []Standing {
 	return out
 }
 
-// The page of the icebath of the process and its id, false when no icebath of that process keeps services here
+// pageOf returns the published page and instance ID for pid, or false if not found.
 func (r *Runner) pageOf(pid int) (page, string, bool) {
 	for id, found := range r.pages() {
 		if found.PID == pid {
@@ -221,18 +217,18 @@ func (r *Runner) pageOf(pid int) (page, string, bool) {
 	return page{}, "", false
 }
 
-// What an icebath asks another about one of its services
+// wish represents a cross-process service control request.
 type wish struct {
 	Name string    `json:"name"`
 	Verb string    `json:"verb"`
 	At   time.Time `json:"at"`
 }
 
-// Asks the icebath of the process to do the verb to its service, which it does within a few seconds
+// askOf sends a service control request (verb) for service name to the icebath instance running as pid.
 func (r *Runner) askOf(pid int, name, verb string) (string, error) {
 	found, id, ok := r.pageOf(pid)
 	if !ok {
-		return "", fmt.Errorf("No icebath of process %d keeps services on this computer now.", pid)
+		return "", fmt.Errorf("No running icebath process with PID %d has active services on this machine.", pid)
 	}
 	standings := found.standings()
 	i := slices.IndexFunc(standings, func(s Standing) bool { return s.Name == strings.ToLower(strings.TrimSpace(name)) })
@@ -240,31 +236,31 @@ func (r *Runner) askOf(pid int, name, verb string) (string, error) {
 		return "", unknownService(name, standings)
 	}
 	if verb == VerbRestart && !standings[i].Wanted {
-		return "", fmt.Errorf("%s is down there, so there is nothing to start again. Bring it up instead.", standings[i].Title)
+		return "", fmt.Errorf("%s is stopped in that process and cannot be restarted. Start it with up instead.", standings[i].Title)
 	}
 	data, err := json.Marshal(wish{Name: standings[i].Name, Verb: verb, At: time.Now()})
 	if err != nil {
 		return "", err
 	}
 	if verb == VerbUp {
-		// Every icebath of this computer brings it up with the mark gone, and the one asked also when it stayed down for good
+		// Remove the shared stop marker so every instance starts the service, including permanently stopped services in the target process.
 		if err := r.unmark(standings[i].Name); err != nil {
-			return "", fmt.Errorf("%s could not be brought up for every icebath on this computer: %v.", standings[i].Title, err)
+			return "", fmt.Errorf("Failed to start %s across all icebath processes: %v.", standings[i].Title, err)
 		}
 	}
 	if err := fsx.Write(r.askPath(id, strs.Random(8)), data, 0o600); err != nil {
-		return "", fmt.Errorf("The icebath of process %d could not be asked: %v.", pid, err)
+		return "", fmt.Errorf("Failed to send service request to process %d: %v.", pid, err)
 	}
 	switch verb {
 	case VerbOnce:
-		return fmt.Sprintf("Asked the icebath of process %d to run %s once, which it does within a few seconds.", pid, standings[i].Title), nil
+		return fmt.Sprintf("Requested process %d to run %s once. It will take effect within a few seconds.", pid, standings[i].Title), nil
 	case VerbUp:
-		return fmt.Sprintf("Asked the icebath of process %d to bring %s up, which it does within a few seconds.", pid, standings[i].Title), nil
+		return fmt.Sprintf("Requested process %d to start %s. It will take effect within a few seconds.", pid, standings[i].Title), nil
 	}
-	return fmt.Sprintf("Asked the icebath of process %d to start %s again, which it does within a few seconds.", pid, standings[i].Title), nil
+	return fmt.Sprintf("Requested process %d to restart %s. It will take effect within a few seconds.", pid, standings[i].Title), nil
 }
 
-// Does what other icebaths asked of this one's services since the last look, each ask taken once
+// answer processes pending service control requests sent to this instance by other icebath processes.
 func (r *Runner) answer() {
 	s := &r.services
 	s.mu.Lock()
@@ -283,9 +279,9 @@ func (r *Runner) answer() {
 		}
 		done, err := r.Control(asked.Name, asked.Verb, 0)
 		if err != nil {
-			log.Warn().Str("service", asked.Name).Str("verb", asked.Verb).Err(err).Msg("A service request from another icebath failed")
+			log.Warn().Str("service", asked.Name).Str("verb", asked.Verb).Err(err).Msg("Service request from another icebath process failed")
 			continue
 		}
-		log.Info().Str("service", asked.Name).Str("verb", asked.Verb).Str("done", done).Msg("A service request from another icebath was handled")
+		log.Info().Str("service", asked.Name).Str("verb", asked.Verb).Str("done", done).Msg("Handled service request from another icebath process")
 	}
 }

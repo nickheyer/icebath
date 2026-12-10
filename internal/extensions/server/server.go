@@ -1,5 +1,4 @@
-// Connect service of the extensions host, through which the terminal app manages the extensions of each profile on the machine the server
-// runs on
+// Package server implements the Connect RPC service for managing profile extensions, packs, widgets, and skins.
 package server
 
 import (
@@ -33,7 +32,7 @@ type service struct {
 	config *config.Config
 }
 
-// Mounts the service of the extensions, and answers the verbs /extensions runs on it, its doctor run through the doctor and its words
+// Register mounts the extension RPC service and returns a Verbs handler for slash commands.
 func Register(srv *server.Server, cfg *config.Config, host *extensions.Extensions, dr *doctor.Doctor, words *doctorserver.Verbs) *Verbs {
 	s := &service{host: host, config: cfg}
 	srv.Register(s)
@@ -44,8 +43,7 @@ func (s *service) Mount(services *connect.Server) {
 	extensionsv1connect.RegisterExtensionServiceHandler(services, s)
 }
 
-// A failure the user reads as it is, coded as an extension answered it when one did: refused by what its manifest grants or by the
-// extension, asked for what it does not have, otherwise failed
+// failed translates extension and wire errors into Connect RPC errors.
 func failed(err error) error {
 	if err == nil {
 		return nil
@@ -72,7 +70,7 @@ func (s *service) List(ctx context.Context, request *extensionsv1.ListRequest) (
 	return s.list(cfg), nil
 }
 
-// Every extension of the profile with how it stands, and whether the profile runs in safe mode
+// list builds the extension list and safe-mode flag for cfg.
 func (s *service) list(cfg *config.Config) *extensionsv1.ListResponse {
 	updates := s.host.Updates(cfg)
 	response := &extensionsv1.ListResponse{Safe: extensions.Safe(cfg)}
@@ -82,8 +80,7 @@ func (s *service) list(cfg *config.Config) *extensionsv1.ListResponse {
 	return response
 }
 
-// Sends the extensions of the profile as List reads them, then again each time how they stand changed, a burst of changes sent once,
-// until the caller goes
+// Watch streams the profile extension list initially and whenever extension state changes until the client disconnects.
 func (s *service) Watch(ctx context.Context, request *extensionsv1.WatchRequest, out extensionsv1connect.ExtensionServiceWatchServerStream) error {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {
@@ -112,7 +109,7 @@ func (s *service) Watch(ctx context.Context, request *extensionsv1.WatchRequest,
 	}
 }
 
-// An extension as the app shows it
+// extension converts an internal Extension into the protobuf representation.
 func (s *service) extension(cfg *config.Config, e *extensions.Extension, updates map[string]extensions.Available) *extensionsv1.Extension {
 	out := &extensionsv1.Extension{Name: e.Name, Title: e.Title(), On: e.On, Problem: e.Problem, Source: e.Record.Source, Url: e.Record.URL,
 		Ref: e.Record.Ref, Commit: e.Record.Commit, Installed: stamp(e.Record.Installed), Updated: stamp(e.Record.Updated),
@@ -145,7 +142,7 @@ func (s *service) extension(cfg *config.Config, e *extensions.Extension, updates
 	return out
 }
 
-// What an extension adds by kind: what its code registered while it runs, otherwise what its manifest says it adds, with what it ships
+// adds collects the features provided by an extension from live registrations or its manifest.
 func (s *service) adds(e *extensions.Extension, guest *extensions.Guest) []*extensionsv1.Adds {
 	var out []*extensionsv1.Adds
 	add := func(noun string, slash bool, names ...string) {
@@ -290,7 +287,7 @@ func (s *service) Turn(ctx context.Context, request *extensionsv1.TurnRequest) (
 		return nil, err
 	}
 	if _, ok := s.host.Extension(cfg, request.GetName()); !ok {
-		return nil, connect.NewError(connect.CodeNotFound, "No extension is called "+request.GetName()+".")
+		return nil, connect.NewError(connect.CodeNotFound, "Extension "+request.GetName()+" not found.")
 	}
 	return &extensionsv1.TurnResponse{}, failed(s.host.Turn(cfg, request.GetName(), request.GetOn()))
 }
@@ -345,15 +342,14 @@ func (s *service) Widgets(ctx context.Context, request *extensionsv1.WidgetsRequ
 		return nil, err
 	}
 	response := &extensionsv1.WidgetsResponse{}
-	// The widgets of icebath's own come first, under its name, drawn by the same model as an extension's (builtin.go)
+	// Built-in icebath widgets come first under extensions.Itself.
 	for _, widget := range s.host.Builtins(cfg) {
 		response.Widgets = append(response.Widgets, &extensionsv1.Widget{Extension: extensions.Itself, Spec: widget.Spec, Key: widget.Spec.GetId()})
 	}
-	// An extension still starting at its start limit is answered as it stands. The shelf hears through Watch once it started and reads
-	// again
+	// Extensions still starting up are omitted here; callers receive updates via Watch once ready.
 	for _, guest := range s.host.Settled(ctx, cfg) {
 		for _, item := range extensions.Specs[protocolv1.Widget](guest) {
-			// Its id is its slash command, so one whose id is no word of its own could never be opened
+			// Skip widgets with an ID that cannot form a valid slash command.
 			if !callable(item.Spec.GetId()) {
 				continue
 			}
@@ -363,29 +359,29 @@ func (s *service) Widgets(ctx context.Context, request *extensionsv1.WidgetsRequ
 	return response, nil
 }
 
-// Whether a widget's id can be a slash command: one word of printable characters with no slash
+// callable reports whether id is a valid single-word slash command name (non-empty, printable, no whitespace or slashes).
 func callable(id string) bool {
 	return id != "" && !strings.ContainsFunc(id, func(r rune) bool { return unicode.IsSpace(r) || !unicode.IsPrint(r) || r == '/' })
 }
 
-// Asks the widget an extension of the profile registered under the key, the answer read into result
+// widget dispatches a widget lifecycle call to a built-in or extension-provided widget.
 func (s *service) widget(ctx context.Context, profile, extension, key string, request, result proto.Message) error {
 	cfg, err := server.Profile(ctx, s.config, profile)
 	if err != nil {
 		return err
 	}
-	// A widget of icebath's own answers here, as an extension's code answers in its guest
+	// Handle built-in icebath widgets directly in-process.
 	if extension == extensions.Itself {
 		widget, ok := s.host.Builtin(cfg, key)
 		if !ok {
-			return connect.NewError(connect.CodeNotFound, "icebath has no widget "+key+".")
+			return connect.NewError(connect.CodeNotFound, "Unknown built-in widget "+key+".")
 		}
 		answer, err := widget.Serve(ctx, cfg, request)
 		if err != nil {
 			return connect.NewError(connect.CodeFailedPrecondition, err.Error()).WithCause(err)
 		}
 		if answer == nil || extensions.KindOf(answer) != extensions.KindOf(result) {
-			return connect.NewError(connect.CodeInternal, "icebath's widget "+key+" answered in a form the app can't read.")
+			return connect.NewError(connect.CodeInternal, "Built-in widget "+key+" returned an unexpected response type.")
 		}
 		proto.Merge(result, answer)
 		return nil
@@ -433,7 +429,7 @@ func (s *service) RenderWidget(ctx context.Context, request *extensionsv1.Render
 	return &extensionsv1.RenderWidgetResponse{View: view}, nil
 }
 
-// Styles the extensions of the profile that are on ship, each with the extension it comes with and the text of its file
+// Skins returns all theme stylesheets provided by enabled extensions.
 func (s *service) Skins(ctx context.Context, request *extensionsv1.SkinsRequest) (*extensionsv1.SkinsResponse, error) {
 	cfg, err := server.Profile(ctx, s.config, request.GetProfile())
 	if err != nil {

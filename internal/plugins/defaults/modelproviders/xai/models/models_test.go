@@ -29,7 +29,7 @@ func TestMerge(t *testing.T) {
 		{"id": "model-c", "prompt_text_token_price": "free"}]}`, "models", ReadLanguage)
 	merged := Merge(listed, language)
 	if len(merged) != 3 {
-		t.Fatalf("the merge gave %d rows", len(merged))
+		t.Fatalf("got %d merged rows, want 3", len(merged))
 	}
 	a := merged[0]
 	if a.ID != "model-a" || a.Vendor != "vendor-a" || a.Released.IsZero() || !a.Takes("image") || a.Kind != "chat" {

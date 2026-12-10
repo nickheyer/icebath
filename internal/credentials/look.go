@@ -9,21 +9,18 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// One look at the credentials of providers, for a page or an answer that tells of many accounts at once and asks after the same account
-// more than once: what the registrants find for each account, and why they find none, is asked of them once for the look. It reads as the
-// registry reads, nothing renewed, probed or written, and is made for one call and dropped with it, so it holds no credential longer than
-// the call does
+// Look caches registrant lookups and failure reasons for a single read-only inspection pass without renewing or writing state.
 type Look struct {
 	registry *Registry
 }
 
-// Look at the credentials of the registry, for one call
+// Look creates a read-only snapshot wrapper over the registry for one inspection pass.
 func (r *Registry) Look() *Look {
 	return &Look{registry: &Registry{registrants: []Registrant{&looked{of: r, found: map[lookKey]lookFound{}, reasons: map[lookKey]lookReason{}}},
 		pool: r.pool}}
 }
 
-// What a look asks of the registry it looks at, and what it already learned for each account
+// looked memoizes registrant Credential and Why lookups within a Look pass.
 type looked struct {
 	of      *Registry
 	mu      sync.Mutex
@@ -31,7 +28,7 @@ type looked struct {
 	reasons map[lookKey]lookReason
 }
 
-// Account as the registrants read it: its name, the provider it is of and its kind, the fields it keeps and the settings of its provider
+// lookKey identifies an account within a Look cache.
 type lookKey struct {
 	name, provider, spec string
 	fields, settings     config.View
@@ -85,32 +82,32 @@ func (l *looked) Report(ctx context.Context, account Account) ([]Detail, bool) {
 	return l.of.Report(ctx, account)
 }
 
-// Credential of the account, as the registry finds it
+// Credential returns the resolved credential for account.
 func (l *Look) Credential(account Account) (Credential, bool) {
 	return l.registry.Credential(account)
 }
 
-// What a request to the provider for the model would go out with now, as the registry's View reads it
+// View inspects how a request to instance for model would be routed.
 func (l *Look) View(instance provider.Instance, model, held string, wires map[provider.APIMode]provider.Factory) (Viewed, error) {
 	return l.registry.View(instance, model, held, wires)
 }
 
-// How the account lists, as the registry's State says
+// State returns the account's current status label and cooldown reset time.
 func (l *Look) State(account Account) (string, time.Time) {
 	return l.registry.State(account)
 }
 
-// What icebath learned of the account, as the registry's Status reads it
+// Status returns the persisted ledger Status for account.
 func (l *Look) Status(account Account) Status {
 	return l.registry.Status(account)
 }
 
-// Why the account has no credential to use now, as the registry's Missing says
+// Missing returns why account does not have a usable credential.
 func (l *Look) Missing(account Account) string {
 	return l.registry.Missing(account)
 }
 
-// What the account's registrant says of its sign-in beyond its credential, as the registry's Report says
+// Report returns additional registrant details for account.
 func (l *Look) Report(ctx context.Context, account Account) ([]Detail, bool) {
 	return l.registry.Report(ctx, account)
 }

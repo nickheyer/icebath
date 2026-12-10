@@ -27,7 +27,7 @@ func TestRender(t *testing.T) {
 		{"table kept", Dialect{Tables: true}, "| a | b |\n|---|---|\n| c | d |", "| a | b |\n|---|---|\n| c | d |"},
 		{"tableless keeps marks", Tableless, "**b** `c`\n\n| a |\n|---|\n| b |", "**b** `c`\n\n```\na\n-\nb\n```"},
 		{"bold italic", HTML, "***both***", "<b><i>both</i></b>"},
-		{"unclosed fence runs on", HTML, "```\nx", "<pre>x</pre>"},
+		{"unclosed fence continues to end", HTML, "```\nx", "<pre>x</pre>"},
 	} {
 		if got := Render(c.markdown, c.dialect); got != c.want {
 			t.Errorf("%s: Render(%q) = %q, want %q", c.name, c.markdown, got, c.want)

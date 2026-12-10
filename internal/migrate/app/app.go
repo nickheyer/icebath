@@ -1,7 +1,4 @@
-// Package app draws the Migrate screen, which brings in setups from other agents. It lists the programs found on this computer, what the
-// profile imported from each program and whether that source changed since. A program plan lists the items to take or leave and the
-// resolution for each conflict. The screen runs the import on a job page, imports changes again, undoes an import, takes a pasted export
-// and moves a program folder away
+// Package app implements the Migrate TUI screen for discovering, planning, importing, syncing, and undoing external agent configurations.
 package app
 
 import (
@@ -27,26 +24,26 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen is the app ID that opens the Migrate page with the found programs
+// Screen is the Migrate screen identifier.
 const Screen = "migrate"
 
-// migrateContext is the keymap context for the program rows and the plan rows
+// migrateContext is the keymap context for Migrate lists.
 const migrateContext = "migrate"
 
 var migrateKeys = []keys.Action{
-	{ID: "migrate.again", Context: migrateContext, Label: "again", Doc: "Bring in again what changed at the source since it was brought in",
+	{ID: "migrate.again", Context: migrateContext, Label: "again", Doc: "Re-import upstream changes since the last import",
 		Default: []string{"r"}},
-	{ID: "migrate.undo", Context: migrateContext, Label: "undo", Doc: "Undo the program's newest import", Default: []string{"u"}},
-	{ID: "migrate.clean", Context: migrateContext, Label: "set aside", Doc: "Rename the program's folder so it is not imported again",
+	{ID: "migrate.undo", Context: migrateContext, Label: "undo", Doc: "Undo the latest import for this program", Default: []string{"u"}},
+	{ID: "migrate.clean", Context: migrateContext, Label: "stash", Doc: "Rename the program's directory so it is not imported again",
 		Default: []string{"c"}},
-	{ID: "migrate.prompt", Context: migrateContext, Label: "copy prompt", Doc: "Copy the message that asks the program for its export"},
+	{ID: "migrate.prompt", Context: migrateContext, Label: "copy prompt", Doc: "Copy the prompt that asks the program for an export"},
 	{ID: "migrate.take", Context: migrateContext, Label: "take", Doc: "Include or exclude the selected item", Default: []string{"space"}},
 	{ID: "migrate.settle", Context: migrateContext, Label: "settle", Doc: "Choose how to resolve this conflict", Default: []string{"s"}},
-	{ID: "migrate.part", Context: migrateContext, Label: "part", Doc: "Include or exclude this section",
+	{ID: "migrate.part", Context: migrateContext, Label: "part", Doc: "Include or exclude this category",
 		Default: []string{"o"}},
-	{ID: "migrate.keys", Context: migrateContext, Label: "keys", Doc: "Bring the keys, tokens and passwords too, or leave them",
+	{ID: "migrate.keys", Context: migrateContext, Label: "keys", Doc: "Include or exclude keys, tokens, and passwords",
 		Default: []string{"k"}},
-	{ID: "migrate.into", Context: migrateContext, Label: "into", Doc: "Bring it into a profile made for it, or into this one"},
+	{ID: "migrate.into", Context: migrateContext, Label: "into", Doc: "Import into a new profile or the current one"},
 	{ID: "migrate.value", Context: migrateContext, Label: "value", Doc: "Enter a configuration value",
 		Default: []string{"v"}},
 	{ID: "migrate.run", Context: migrateContext, Label: "import", Doc: "Import the selected items", Default: []string{"i"}},
@@ -70,7 +67,7 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 		Usage:   "[program] [@profile]",
 		Area:    migrateconfig.Key,
 		Actions: migrateKeys,
-		Where:   map[string]string{migrateContext: "bringing in other agents"},
+		Where:   map[string]string{migrateContext: "migrating other agents"},
 		Open: func(kit *tui.Kit, argument string) tea.Cmd {
 			name, words := profile.Split(argument)
 			p := &programs{kit: kit, service: service, profile: name}
@@ -79,26 +76,25 @@ func (screens) Screens(conn *connect.Client) []tui.Screen {
 	}}
 }
 
-// programs is the page that lists the programs with a setup on this computer. Each place is a row that shows what the profile imported
-// from that place
+// programs displays discovered and supported external agent sources.
 type programs struct {
 	kit     *tui.Kit
 	service migratev1connect.MigrateServiceClient
-	// profile is the shown profile. Empty shows the window profile
+	// Target profile name; empty uses the active window profile.
 	profile string
 	hub     *cards.Hub
 	list    *cards.List
 	sources []*migratev1.Source
-	// standings has the state for each import against its source, keyed by import ID, after the look finishes
+	// Upstream status per import ID, populated asynchronously.
 	standings map[string]*migratev1.Standing
 	rows      []place
 	loaded    bool
 	err       error
-	// opening is the program from the screen's opening words. Its plan opens after the programs load
+	// Optional program name passed on open; opens its plan after loading.
 	opening string
 }
 
-// place is one program row: a place where a program keeps its setup, or a program that was not found
+// place represents one row in the programs list.
 type place struct {
 	source *migratev1.Source
 	place  *migratev1.Place
@@ -121,7 +117,7 @@ func (p *programs) open(opening string) tea.Cmd {
 				return ""
 			}
 			if p.rows[i].place == nil {
-				return "Not found on this computer"
+				return "Not detected"
 			}
 			return "Found"
 		},
@@ -152,7 +148,7 @@ func (p *programs) open(opening string) tea.Cmd {
 			"migrate.clean":  p.on(p.clean),
 			"migrate.prompt": p.on(p.prompt),
 			"hub.refresh": func(*cards.List, int) tea.Cmd {
-				p.hub.Busy("Looking for other agents...")
+				p.hub.Busy("Scanning for other agents...")
 				return p.load()
 			},
 		},
@@ -167,11 +163,11 @@ func (p *programs) open(opening string) tea.Cmd {
 	p.list.ToggleDetail()
 	hub, cmd := p.kit.Show(Screen, p.list)
 	p.hub = hub
-	p.hub.Busy("Looking for other agents...")
+	p.hub.Busy("Scanning for other agents...")
 	return tea.Batch(cmd, p.load())
 }
 
-// An action on the row under the cursor
+// Wraps a row action handler with bounds checking.
 func (p *programs) on(act func(r place) tea.Cmd) func(*cards.List, int) tea.Cmd {
 	return func(_ *cards.List, i int) tea.Cmd {
 		if i < 0 || i >= len(p.rows) {
@@ -181,7 +177,7 @@ func (p *programs) on(act func(r place) tea.Cmd) func(*cards.List, int) tea.Cmd 
 	}
 }
 
-// load reads the programs, then each import's status against its source, which reads every source again and comes after.
+// load fetches available sources and then triggers an upstream status check.
 func (p *programs) load() tea.Cmd {
 	return tui.AsyncTo(p.hub, func() func() tea.Cmd {
 		listed, err := p.service.Sources(p.kit.Env.Ctx, &migratev1.SourcesRequest{Profile: p.profile})
@@ -201,14 +197,14 @@ func (p *programs) load() tea.Cmd {
 						return tea.Batch(p.plan(r, ""), p.look())
 					}
 				}
-				return tea.Batch(p.hub.Fail("There is no program "+name+" to import."), p.look())
+				return tea.Batch(p.hub.Fail("Unknown program: "+name+"."), p.look())
 			}
 			return p.look()
 		}
 	})
 }
 
-// Reads every source again to see what changed since it was brought in
+// Fetches upstream change status for existing imports.
 func (p *programs) look() tea.Cmd {
 	return tui.AsyncTo(p.hub, func() func() tea.Cmd {
 		looked, err := p.service.Imports(p.kit.Env.Ctx, &migratev1.ImportsRequest{Profile: p.profile, Look: true})
@@ -226,7 +222,7 @@ func (p *programs) look() tea.Cmd {
 	})
 }
 
-// Makes the rows again: every place of every program found, then the programs found nowhere
+// Rebuilds rows with detected sources first, followed by undetected sources.
 func (p *programs) remake() {
 	var found, missing []place
 	for _, source := range p.sources {
@@ -267,7 +263,7 @@ func shownPath(at *migratev1.Place) string {
 	return filepath.Clean(at.GetPath())
 }
 
-// state returns what the profile imported from a place, in its color.
+// state returns the colored import status label for a row.
 func (p *programs) state(r place) string {
 	t := p.kit.Env.Theme
 	last := r.place.GetLast()
@@ -275,32 +271,30 @@ func (p *programs) state(r place) string {
 	case last == nil:
 		return render.Cool("Not imported", t)
 	case last.GetState() == "running":
-		return render.Bad("Cut short", t)
+		return render.Bad("Interrupted", t)
 	}
-	said := "Brought in " + strs.Relative(last.GetAt().AsTime())
+	said := "Imported " + strs.Relative(last.GetAt().AsTime())
 	if standing := p.standings[last.GetId()]; standing != nil && standing.GetChanged()+standing.GetFresh()+standing.GetEdited() > 0 {
-		return render.Warm(said+", changed since", t)
+		return render.Warm(said+", updated upstream", t)
 	}
 	return render.Good(said, t)
 }
 
-// detail returns the lines under the rows about the selected program: what it is, how to export a program that keeps its setup in its own
-// account, and whether its last import was cut short.
+// detail returns subtitle lines for the selected source.
 func (p *programs) detail(r place) []string {
 	t := p.kit.Env.Theme
 	lines := []string{strs.Full(r.source.GetAbout())}
 	switch last := r.place.GetLast(); {
 	case r.place == nil && r.source.GetPasted():
-		lines = append(lines, "It keeps its setup in its own account, so it writes an export itself. Copy the prompt, send it, then paste "+
-			"its reply here or save it in Downloads.")
+		lines = append(lines, "This app stores its configuration in your account. Copy the prompt, send it, and paste the reply here "+
+			"or save it in Downloads.")
 	case last != nil && last.GetState() == "running":
-		lines = append(lines, render.Bad("The import was cut short. Run it again to finish it, or undo it.", t))
+		lines = append(lines, render.Bad("The previous import was interrupted. Re-run it to finish, or undo it.", t))
 	}
 	return lines
 }
 
-// facts returns a found program's labeled values: its place, its last import with the counts of things that came, stayed and failed, the
-// changes since, and the snapshot taken before it.
+// facts returns metadata fields for a discovered source.
 func (p *programs) facts(r place) []render.Fact {
 	t := p.kit.Env.Theme
 	if r.place == nil {
@@ -317,20 +311,20 @@ func (p *programs) facts(r place) []render.Fact {
 		case standing.GetGone() != "":
 			since = render.Dim(standing.GetGone(), t)
 		case standing.GetChanged()+standing.GetFresh()+standing.GetEdited() > 0:
-			since = render.Warm(fmt.Sprintf("%d changed there, %d new there, %d changed here too", standing.GetChanged(), standing.GetFresh(),
+			since = render.Warm(fmt.Sprintf("%d updated upstream, %d new upstream, %d modified in both", standing.GetChanged(), standing.GetFresh(),
 				standing.GetEdited()), t)
 		default:
 			since = "No changes"
 		}
 	}
 	return append(facts, render.Fact{Label: "Imported", Value: last.GetAt().AsTime().Local().Format("2006-01-02 15:04")},
-		render.Fact{Label: "Came", Value: strs.Count(int(last.GetLanded()), "thing")},
-		render.Fact{Label: "Stayed", Value: strs.Number(float64(last.GetLeft()))},
+		render.Fact{Label: "Imported items", Value: strs.Count(int(last.GetLanded()), "item")},
+		render.Fact{Label: "Skipped", Value: strs.Number(float64(last.GetLeft()))},
 		render.Fact{Label: "Failed", Value: strs.Number(float64(last.GetFailed()))},
-		render.Fact{Label: "Since then", Value: since}, render.Fact{Label: "Snapshot", Value: last.GetSnapshot()})
+		render.Fact{Label: "Since import", Value: since}, render.Fact{Label: "Snapshot", Value: last.GetSnapshot()})
 }
 
-// hints returns the buttons for a row: the actions that apply to that row
+// hints returns the action hints applicable to row r.
 func (p *programs) hints(r place) []wm.Hint {
 	var hints []wm.Hint
 	if r.place != nil {
@@ -339,7 +333,7 @@ func (p *programs) hints(r place) []wm.Hint {
 			hints = append(hints, wm.Hint{Action: "migrate.again", Label: "again"}, wm.Hint{Action: "migrate.undo", Label: "undo"})
 		}
 		if r.source.GetCleans() {
-			hints = append(hints, wm.Hint{Action: "migrate.clean", Label: "set aside"})
+			hints = append(hints, wm.Hint{Action: "migrate.clean", Label: "stash"})
 		}
 	}
 	if r.source.GetPrompt() != "" {
@@ -348,19 +342,19 @@ func (p *programs) hints(r place) []wm.Hint {
 	return append(hints, wm.Hint{Action: "hub.refresh", Label: "refresh"})
 }
 
-// plan opens the plan for a place, or for a pasted reply
+// plan opens the plan for a place, or for a pasted reply.
 func (p *programs) plan(r place, text string) tea.Cmd {
 	if r.place == nil && text == "" {
 		if r.source.GetPasted() {
 			return p.hub.Say("Paste the "+r.source.GetTitle()+" export while this row is selected, or save it in Downloads.", cards.NoteInfo)
 		}
-		return p.hub.Say(r.source.GetTitle()+" was not found on this computer.", cards.NoteInfo)
+		return p.hub.Say(r.source.GetTitle()+" was not detected locally.", cards.NoteInfo)
 	}
 	ask := &migratev1.Ask{Source: r.source.GetName(), Text: text, Choices: map[string]*migratev1.Choice{}}
 	if r.place != nil && text == "" {
 		ask.Place = r.place.GetPath()
 	}
-	// A place brought in before with its keys is planned with them again
+	// Preserve the previous keys preference when re-planning.
 	if last := r.place.GetLast(); last != nil && text == "" {
 		ask.Keys = last.GetKeys()
 	}
@@ -368,13 +362,12 @@ func (p *programs) plan(r place, text string) tea.Cmd {
 	return pl.open()
 }
 
-// Brings in again what changed at the place since it was brought in, on a job page
+// Re-imports upstream changes for a source on a job page.
 func (p *programs) again(r place) tea.Cmd {
 	if r.place == nil || r.place.GetLast() == nil {
-		return p.hub.Say("This profile brought nothing in from it yet. Open its plan to bring it in.", cards.NoteInfo)
+		return p.hub.Say("Nothing has been imported from this source yet. Open its plan to import it.", cards.NoteInfo)
 	}
-	// bring imports again as requested, and ignores the running program when anyway is true. When the running program blocks the import,
-	// the job offers to continue anyway
+	// Run the re-import, offering a force-retry action if the source app is running.
 	var bring func(anyway bool) tea.Cmd
 	bring = func(anyway bool) tea.Cmd {
 		request := &migratev1.AgainRequest{Profile: p.profile, Source: r.source.GetName(), Place: r.place.GetPath(), Anyway: anyway}
@@ -382,41 +375,41 @@ func (p *programs) again(r place) tea.Cmd {
 		if !anyway {
 			past = func() tea.Cmd { return bring(true) }
 		}
-		return run(p.kit, p.hub, "Bring in "+r.source.GetTitle()+" again", func() (receiver, error) {
+		return run(p.kit, p.hub, "Re-import "+r.source.GetTitle(), func() (receiver, error) {
 			return p.service.Again(p.kit.Env.Ctx, request)
 		}, p.load, past)
 	}
 	return bring(false)
 }
 
-// undo takes back the newest import from the place after the user confirms
+// undo reverts the latest import from this source after confirmation.
 func (p *programs) undo(r place) tea.Cmd {
 	if r.place == nil || r.place.GetLast() == nil {
-		return p.hub.Say("This profile brought nothing in from it to take back.", cards.NoteInfo)
+		return p.hub.Say("Nothing has been imported from this source to undo.", cards.NoteInfo)
 	}
 	request := &migratev1.UndoRequest{Profile: p.profile, Source: r.source.GetName(), Place: r.place.GetPath()}
-	p.list.Confirm(cards.Question{Text: "Take back what " + r.source.GetTitle() + " brought in?", Verb: "Undo", Deletes: true},
+	p.list.Confirm(cards.Question{Text: "Undo the latest " + r.source.GetTitle() + " import?", Verb: "Undo", Deletes: true},
 		func() tea.Cmd {
-			return run(p.kit, p.hub, "Take back "+r.source.GetTitle(), func() (receiver, error) {
+			return run(p.kit, p.hub, "Undo "+r.source.GetTitle(), func() (receiver, error) {
 				return p.service.Undo(p.kit.Env.Ctx, request)
 			}, p.load, nil)
 		})
 	return nil
 }
 
-// clean moves the program's folder away after the user saw its destination and contents.
+// clean previews and renames the source directory after confirmation.
 func (p *programs) clean(r place) tea.Cmd {
 	if r.place == nil || !r.source.GetCleans() {
-		return p.hub.Say("icebath does not touch the "+r.source.GetTitle()+" folder.", cards.NoteInfo)
+		return p.hub.Say("icebath does not modify the "+r.source.GetTitle()+" directory.", cards.NoteInfo)
 	}
 	request := &migratev1.CleanRequest{Profile: p.profile, Source: r.source.GetName(), Place: r.place.GetPath(), Dry: true}
-	p.hub.Busy("Looking at the folder...")
+	p.hub.Busy("Inspecting directory...")
 	return tui.Call(p.hub, func() (*migratev1.CleanResponse, error) {
 		return p.service.Clean(p.kit.Env.Ctx, request)
 	}, func(dry *migratev1.CleanResponse) tea.Cmd {
 		question := "Rename " + filepath.Clean(r.place.GetPath()) + " to " + filepath.Clean(dry.GetTo()) + "?"
 		if held := dry.GetHeld(); len(held) > 0 {
-			question = "It holds " + strs.And(held) + ". " + question
+			question = "Contains " + strs.And(held) + ". " + question
 		}
 		p.list.Confirm(cards.Question{Text: question, Verb: "Rename"}, func() tea.Cmd {
 			request.Dry = false
@@ -426,10 +419,9 @@ func (p *programs) clean(r place) tea.Cmd {
 	})
 }
 
-// rename renames the program's folder the way the cleanup asks. When a running program blocked the rename, it asks whether to rename the
-// folder anyway.
+// rename executes the directory rename, prompting to force if the source app is running.
 func (p *programs) rename(r place, request *migratev1.CleanRequest) tea.Cmd {
-	p.hub.Busy("Renaming the folder...")
+	p.hub.Busy("Renaming directory...")
 	return tui.Async(func() func() tea.Cmd {
 		done, err := p.service.Clean(p.kit.Env.Ctx, request)
 		return func() tea.Cmd {
@@ -444,17 +436,17 @@ func (p *programs) rename(r place, request *migratev1.CleanRequest) tea.Cmd {
 			case err != nil:
 				return p.hub.Fail(lang.Reason(err))
 			}
-			return tea.Batch(p.hub.Done("Renamed it to "+filepath.Clean(done.GetTo())+". Rename it back to use "+r.source.GetTitle()+" again."),
+			return tea.Batch(p.hub.Done("Renamed to "+filepath.Clean(done.GetTo())+". Rename it back to resume using "+r.source.GetTitle()+"."),
 				p.load())
 		}
 	})
 }
 
-// Copies the message that asks the program for its export
+// Copies the export prompt for the selected source to the clipboard.
 func (p *programs) prompt(r place) tea.Cmd {
 	if r.source.GetPrompt() == "" {
-		return p.hub.Say(r.source.GetTitle()+" does not need an export. icebath reads its files directly.", cards.NoteInfo)
+		return p.hub.Say(r.source.GetTitle()+" does not require an export. icebath reads its files directly.", cards.NoteInfo)
 	}
-	return tea.Batch(clip.Copy(r.source.GetPrompt()), p.hub.Done("Copied the message. Send it to each "+r.source.GetTitle()+
-		", then paste its reply here."))
+	return tea.Batch(clip.Copy(r.source.GetPrompt()), p.hub.Done("Copied export prompt. Send it to each "+r.source.GetTitle()+
+		" instance, then paste the reply here."))
 }

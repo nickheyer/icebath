@@ -13,11 +13,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Keeps what sessions hold of providers and accounts in step with them, as the provider host tells of each change: the provider and model
-// a session picked for itself, the settings it runs with over its profile's, such as the account choice it holds, and the retries armed
-// for an account to reset. A session that named a provider or account removed drops that choice, one that named a renamed one takes the
-// new name. The sessions this process runs and those no live process runs are carried here. One another live process runs is carried by
-// that process as it hears of the change. What it changed, as phrases such as 2 sessions
+// Follow updates session overrides, seats, and retry timers in response to a provider or account change, returning a summary of updated items.
 func (a *Agent) Follow(ctx context.Context, cfg *config.Config, change provider.Change) ([]string, error) {
 	var said []string
 	store, err := a.store()
@@ -43,7 +39,7 @@ func (a *Agent) Follow(ctx context.Context, cfg *config.Config, change provider.
 		}
 		values, base := carriedOverrides(cfg, r.overrides, change)
 		r.mu.Unlock()
-		// The accounts the session is on go with their provider or account, as its settings do
+		// Update active account seats alongside settings.
 		seated, err := r.seat.Follow(change)
 		if err != nil {
 			return a.followed(touched, 0), err
@@ -94,8 +90,7 @@ func (a *Agent) Follow(ctx context.Context, cfg *config.Config, change provider.
 	return append(said, a.followed(touched, a.followWaits(profile, change))...), nil
 }
 
-// What the session's settings hold of providers and accounts carried through the change, as the keys to write: of the values chosen for
-// it and of its base, each nil when nothing moved
+// carriedOverrides computes updated override and base maps for a provider or account change.
 func carriedOverrides(cfg *config.Config, overrides *sessions.Overrides, change provider.Change) (values, base map[string]any) {
 	if overrides == nil {
 		return nil, nil
@@ -109,8 +104,7 @@ func carriedOverrides(cfg *config.Config, overrides *sessions.Overrides, change 
 	return values, base
 }
 
-// Writes what was carried of the session's settings, the values chosen for it and its base each in one change. What the store keeps after.
-// A base that lost its provider has it fixed again at the session's next turn
+// keepCarried persists updated session overrides and base settings to the store.
 func keepCarried(ctx context.Context, store sessions.Store, id string, values, base map[string]any) (*sessions.Overrides, error) {
 	var kept *sessions.Overrides
 	var err error
@@ -127,8 +121,7 @@ func keepCarried(ctx context.Context, store sessions.Store, id string, values, b
 	return kept, nil
 }
 
-// The keys to write for settings carried from what they were to what they are: those changed or added with their values, those gone as
-// nil, which lets go of them
+// carriedValues diffs old and new settings maps, setting removed keys to nil.
 func carriedValues(was, now map[string]any) map[string]any {
 	out := map[string]any{}
 	for key := range was {
@@ -142,8 +135,7 @@ func carriedValues(was, now map[string]any) map[string]any {
 	return out
 }
 
-// Retries the sessions of the profile armed for an account to reset, in step with the change of its provider: those of a provider or
-// account removed dropped, those of a renamed one carried over. How many were dropped
+// followWaits updates or drops armed account-reset retry timers for the changed provider or account.
 func (a *Agent) followWaits(profile string, change provider.Change) int {
 	var dropped []string
 	a.storeWaits(profile, func(waits []armedWait) []armedWait {
@@ -177,7 +169,7 @@ func (a *Agent) followWaits(profile string, change provider.Change) int {
 	return len(dropped)
 }
 
-// Phrases of what following a change touched: the sessions, and the retries dropped
+// followed formats counts of updated sessions and dropped account-reset timers.
 func (a *Agent) followed(touched map[string]bool, dropped int) []string {
 	var said []string
 	if len(touched) > 0 {

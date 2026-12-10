@@ -23,9 +23,9 @@ const (
 
 type SourcesRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile whose stores are read, the one in use when empty
+	// Target profile name; defaults to the active profile when empty.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Only what each store is, its name, label, shape and section, with nothing that asks a store or a program
+	// If true, returns only static metadata (name, label, shape, section) without querying stores or CLIs.
 	Bare          bool `protobuf:"varint,2,opt,name=bare,proto3" json:"bare,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -310,7 +310,7 @@ func (x *UnbindRequest) GetVariable() string {
 type ReorderRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Names of the stores in the order they are asked
+	// Store names in desired evaluation order.
 	Names         []string `protobuf:"bytes,2,rep,name=names,proto3" json:"names,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -412,7 +412,7 @@ func (x *ForgetRequest) GetName() string {
 	return ""
 }
 
-// What a change says once it is kept
+// Confirmation note after a store configuration change.
 type ChangeResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Note          string                 `protobuf:"bytes,1,opt,name=note,proto3" json:"note,omitempty"`
@@ -517,8 +517,7 @@ func (x *PreviewRequest) GetApply() bool {
 	return false
 }
 
-// What a fetch does with one variable: export, override, skip_set, skip_token, skip_protected, skip_invalid or unresolved. Exported or
-// overrode once set
+// Planned or applied action for a secret variable: export, override, skip_set, skip_token, skip_protected, skip_invalid, or unresolved.
 type Outcome struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
@@ -623,7 +622,7 @@ func (x *PreviewResponse) GetWarnings() []string {
 	return nil
 }
 
-// A variable a store fills from one of its references
+// Mapping from an environment variable to a store secret reference.
 type Binding struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Variable      string                 `protobuf:"bytes,1,opt,name=variable,proto3" json:"variable,omitempty"`
@@ -676,39 +675,39 @@ func (x *Binding) GetReference() string {
 	return ""
 }
 
-// One store, how it stands and what its last fetch did
+// Status and last fetch results for a single secret store.
 type Source struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Label string                 `protobuf:"bytes,2,opt,name=label,proto3" json:"label,omitempty"`
-	// mapped or bulk
+	// Store mapping mode: mapped or bulk.
 	Shape   string `protobuf:"bytes,3,opt,name=shape,proto3" json:"shape,omitempty"`
 	Enabled bool   `protobuf:"varint,4,opt,name=enabled,proto3" json:"enabled,omitempty"`
-	// Variables it set
+	// Variable names applied by this store.
 	Applied []string `protobuf:"bytes,5,rep,name=applied,proto3" json:"applied,omitempty"`
-	// Variables it supplied that were kept: set already and not replaced, taken by an earlier store, a store's own credential, not names
+	// Variable names skipped during fetch: already set, claimed by a higher-priority store, store credential, or invalid name.
 	Existing  []string `protobuf:"bytes,6,rep,name=existing,proto3" json:"existing,omitempty"`
 	Claimed   []string `protobuf:"bytes,7,rep,name=claimed,proto3" json:"claimed,omitempty"`
 	Protected []string `protobuf:"bytes,8,rep,name=protected,proto3" json:"protected,omitempty"`
 	Invalid   []string `protobuf:"bytes,9,rep,name=invalid,proto3" json:"invalid,omitempty"`
-	// Why the fetch failed, its kind and how to fix it from the command line, empty when it did not
+	// Fetch failure message, error category, and CLI remediation hint; empty on success.
 	Error    string   `protobuf:"bytes,10,opt,name=error,proto3" json:"error,omitempty"`
 	Kind     string   `protobuf:"bytes,11,opt,name=kind,proto3" json:"kind,omitempty"`
 	Remedy   string   `protobuf:"bytes,12,opt,name=remedy,proto3" json:"remedy,omitempty"`
 	Warnings []string `protobuf:"bytes,13,rep,name=warnings,proto3" json:"warnings,omitempty"`
-	// What keeps it from filling anything, in a few words and as a sentence, empty when nothing does
+	// Short label and full sentence describing missing prerequisites, or empty when ready.
 	Needs string `protobuf:"bytes,14,opt,name=needs,proto3" json:"needs,omitempty"`
 	Lacks string `protobuf:"bytes,15,opt,name=lacks,proto3" json:"lacks,omitempty"`
-	// Variables it fills
+	// Number of variables populated by this store.
 	Fills int32 `protobuf:"varint,16,opt,name=fills,proto3" json:"fills,omitempty"`
-	// Section of its settings, whose page is its page
+	// Settings section key associated with this store.
 	Section string `protobuf:"bytes,17,opt,name=section,proto3" json:"section,omitempty"`
-	// For a store that fills named variables: those it fills, the scheme of its references, one of them as an example and where one is found
+	// For mapped stores: configured variable bindings, reference URI scheme, example reference, and lookup hint.
 	Bindings []*Binding `protobuf:"bytes,18,rep,name=bindings,proto3" json:"bindings,omitempty"`
 	Scheme   string     `protobuf:"bytes,19,opt,name=scheme,proto3" json:"scheme,omitempty"`
 	Example  string     `protobuf:"bytes,20,opt,name=example,proto3" json:"example,omitempty"`
 	Find     string     `protobuf:"bytes,23,opt,name=find,proto3" json:"find,omitempty"`
-	// Variable of the credential it signs in with and whether one is kept, for a store that has one
+	// Authentication token environment variable name and whether it is currently set.
 	TokenEnv      string `protobuf:"bytes,21,opt,name=token_env,json=tokenEnv,proto3" json:"token_env,omitempty"`
 	TokenSet      bool   `protobuf:"varint,22,opt,name=token_set,json=tokenSet,proto3" json:"token_set,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -909,7 +908,7 @@ func (x *Source) GetTokenSet() bool {
 type SourcesResponse struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Sources []*Source              `protobuf:"bytes,1,rep,name=sources,proto3" json:"sources,omitempty"`
-	// Variables two stores supplied, the first keeping it
+	// Variable names provided by multiple stores (resolved in favor of the highest-priority store).
 	Conflicts     []string `protobuf:"bytes,2,rep,name=conflicts,proto3" json:"conflicts,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

@@ -10,13 +10,12 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/tokenizers/pattern"
 )
 
-// The pipeline a tokenizer.json describes, of version 1.0 or 2.0: added tokens, normalizer, pre-tokenizer, model, post-processor and
-// decoder
+// Pipeline executes a tokenizer.json 1.0 or 2.0 tokenization pipeline (normalizer, pre-tokenizer, model, post-processor, decoder).
 type Pipeline struct {
 	normalizer normalizer
 	pre        preTokenizer
 	model      model
-	// Each word is turned into byte level characters before the model, as tokenizer.json 2.0's byte_level BPE says
+	// byteLevel converts words to byte-level characters before the model (tokenizer.json 2.0 byte_level BPE).
 	byteLevel  bool
 	post       *postProcessor
 	decoder    decoder
@@ -26,7 +25,7 @@ type Pipeline struct {
 	roles      map[string]string
 }
 
-// The tokenizer a tokenizer.json describes
+// FromJSON parses a tokenizer.json pipeline (version 1.0 or 2.0).
 func FromJSON(data []byte) (*Pipeline, error) {
 	var doc struct {
 		Version       string          `json:"version"`
@@ -48,7 +47,7 @@ func FromJSON(data []byte) (*Pipeline, error) {
 	case "2.0":
 		p.dialect = pattern.Fancy
 	default:
-		return nil, fmt.Errorf("tokenizers: tokenizer.json has version %s, and only 1.0 and 2.0 are supported", doc.Version)
+		return nil, fmt.Errorf("tokenizers: unsupported tokenizer.json version %q (expected 1.0 or 2.0)", doc.Version)
 	}
 	t := &Pipeline{added: newAdded(), roles: map[string]string{}}
 	var err error
@@ -76,7 +75,7 @@ func FromJSON(data []byte) (*Pipeline, error) {
 	return t, t.added.add(doc.AddedTokens, t.normalizer)
 }
 
-// Ids of a text with where each stands in it
+// Encode tokenizes s and returns its IDs and byte offsets.
 func (t *Pipeline) Encode(s string, opts Options) (*Encoding, error) {
 	e, err := t.sequence(s, opts)
 	if err != nil {
@@ -85,7 +84,7 @@ func (t *Pipeline) Encode(s string, opts Options) (*Encoding, error) {
 	return t.frame([]*Encoding{e}, opts.Frame), nil
 }
 
-// Ids of a pair of texts as the pair template puts them together, the second of type 1 unless the template says otherwise
+// EncodePair tokenizes a sequence pair using the pair template (assigning type ID 1 to the second sequence by default).
 func (t *Pipeline) EncodePair(a, b string, opts Options) (*Encoding, error) {
 	first, err := t.sequence(a, opts)
 	if err != nil {
@@ -98,7 +97,7 @@ func (t *Pipeline) EncodePair(a, b string, opts Options) (*Encoding, error) {
 	return t.frame([]*Encoding{first, second}, opts.Frame), nil
 }
 
-// Number of ids of a text
+// Count returns the number of token IDs produced for s.
 func (t *Pipeline) Count(s string, opts Options) (int, error) {
 	e, err := t.Encode(s, opts)
 	if err != nil {
@@ -107,9 +106,7 @@ func (t *Pipeline) Count(s string, opts Options) (int, error) {
 	return e.Len(), nil
 }
 
-// Number of ids of a text a stretch at a time: the raw added tokens cut it before the normalizer runs, and every later step reads a
-// stretch alone, knowing only whether it opens the input, so each stretch is counted on its own and one the memo knows is not counted
-// again
+// Tally counts token IDs for s by splitting on raw added tokens and memoizing each non-fixed segment by start-of-input status.
 func (t *Pipeline) Tally(s string, opts Options, memo Memo) (int, error) {
 	s = strings.ToValidUTF8(s, "�")
 	n := 0
@@ -136,7 +133,7 @@ func (t *Pipeline) Tally(s string, opts Options, memo Memo) (int, error) {
 	return n, nil
 }
 
-// The encodings put together by the post-processor's template
+// frame combines encoded sequences according to the post-processor template.
 func (t *Pipeline) frame(sequences []*Encoding, frame bool) *Encoding {
 	if t.post == nil {
 		if len(sequences) == 1 {
@@ -155,14 +152,13 @@ func (t *Pipeline) frame(sequences []*Encoding, frame bool) *Encoding {
 	return out
 }
 
-// The tokens of one text without what the post-processor adds
+// sequence encodes s without post-processing framing.
 func (t *Pipeline) sequence(s string, opts Options) (*Encoding, error) {
 	s = strings.ToValidUTF8(s, "�")
 	return t.pieces(t.added.raw.cut(newText(s), !opts.Specials), opts)
 }
 
-// The tokens of the pieces the raw added tokens cut a text into, each where it stands in the text, which decides such things as a
-// prefix added at the start of the input alone
+// pieces normalizes, pre-tokenizes, and tokenizes raw added-token segments into an Encoding.
 func (t *Pipeline) pieces(raw []piece, opts Options) (*Encoding, error) {
 	skip := !opts.Specials
 	size := 0
@@ -220,7 +216,7 @@ func (t *Pipeline) pieces(raw []piece, opts Options) (*Encoding, error) {
 	return out, nil
 }
 
-// Text of ids, special tokens left out when skip is set
+// Decode converts token IDs back to text, omitting special tokens when skip is true.
 func (t *Pipeline) Decode(ids []int, skip bool) (string, error) {
 	tokens := make([]string, 0, len(ids))
 	for _, id := range ids {
@@ -244,7 +240,7 @@ func (t *Pipeline) Decode(ids []int, skip bool) (string, error) {
 	return strings.Join(out, ""), nil
 }
 
-// Id of a token, an added token before one of the model
+// ID returns the ID for token, checking added tokens before the base model.
 func (t *Pipeline) ID(token string) (int, bool) {
 	if id, ok := t.added.id(token); ok {
 		return id, true
@@ -252,7 +248,7 @@ func (t *Pipeline) ID(token string) (int, bool) {
 	return t.model.id(token)
 }
 
-// Token of an id, an added token before one of the model
+// Token returns the string for id, checking added tokens before the base model.
 func (t *Pipeline) Token(id int) (string, bool) {
 	if token, ok := t.added.token(id); ok {
 		return token.Content, true
@@ -260,7 +256,7 @@ func (t *Pipeline) Token(id int) (string, bool) {
 	return t.model.token(id)
 }
 
-// Ids the tokenizer knows, one past the highest
+// Size returns one past the highest known token ID.
 func (t *Pipeline) Size() int {
 	size := t.model.size()
 	for _, token := range t.added.tokens {
@@ -269,24 +265,23 @@ func (t *Pipeline) Size() int {
 	return size
 }
 
-// Special tokens by role, as the snapshot's settings name them
+// Roles returns special tokens mapped by role name.
 func (t *Pipeline) Roles() map[string]string {
 	return t.roles
 }
 
-// The added tokens, in the order they were added
+// Added returns a copy of the registered added tokens in insertion order.
 func (t *Pipeline) Added() []AddedToken {
 	return slices.Clone(t.added.tokens)
 }
 
-// The truncation the file sets, nil for none
+// Truncation returns the configured truncation settings, or nil if unset.
 func (t *Pipeline) Truncation() *Truncation { return t.truncation }
 
-// The padding the file sets, nil for none
+// Padding returns the configured padding settings, or nil if unset.
 func (t *Pipeline) Padding() *Padding { return t.padding }
 
-// Ids of a text, or of a pair when b is given, cut to fit as the truncation says. What is cut off is in Overflowing, each part as long
-// as the rest allow with stride ids of the part before repeated
+// Truncated encodes a sequence or pair and truncates it according to trunc, placing excess tokens in Overflowing.
 func (t *Pipeline) Truncated(a string, b *string, opts Options, trunc Truncation) (*Encoding, error) {
 	first, err := t.sequence(a, opts)
 	if err != nil {
@@ -309,7 +304,7 @@ func (t *Pipeline) Truncated(a string, b *string, opts Options, trunc Truncation
 	return t.frame(sequences, opts.Frame), nil
 }
 
-// Ids of every text, padded as the padding says, which the file's padding stands for when nil
+// EncodeBatch encodes texts and applies pad (or t.padding when pad is nil).
 func (t *Pipeline) EncodeBatch(texts []string, opts Options, pad *Padding) ([]*Encoding, error) {
 	out := make([]*Encoding, 0, len(texts))
 	for _, s := range texts {

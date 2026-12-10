@@ -13,34 +13,32 @@ import (
 )
 
 const (
-	// listOpen is the maximum row count for a skill list that shows unfolded
+	// listOpen is the maximum row count before a skill list folds.
 	listOpen = 12
-	// changesOpen is the maximum row count for a change batch that shows unfolded
+	// changesOpen is the maximum row count before a manage batch folds.
 	changesOpen = 8
 )
 
-// bundleNote starts the note that comes before plugin skill instructions sent to the agent. A bracket and a blank line end the note.
+// bundleNote prefixes plugin skill instructions sent to the agent, ending with "]\n\n".
 const bundleNote = "[Bundle context: "
 
-// batchFailed and batchAborted split the error for a failed change batch into the failed change, the reason and the rollback note.
-// rolledBack is the note when every touched skill was rolled back.
+// batchFailed, batchAborted, and rolledBack parse failed skill_manage batch error strings.
 const (
 	batchFailed  = ") failed: "
 	batchAborted = " The batch was aborted, "
 	rolledBack   = "all touched skills rolled back"
 )
 
-// byteOrder is the byte order mark that may start a file.
+// byteOrder is the UTF-8 byte order mark that may prefix a file.
 var byteOrder = string(rune(0xfeff))
 
-// doing maps each skill_manage action to the verb on the line beside the call, and did maps it to the verb in the list of saved changes.
+// doing maps skill_manage actions to present-tense call labels; did maps them to past-tense result labels.
 var (
 	doing = map[string]string{"create": "new", "patch": "edit", "write_file": "write", "remove_file": "remove", "delete": "delete"}
 	did   = map[string]string{"create": "created", "patch": "edited", "write_file": "wrote", "remove_file": "removed"}
 )
 
-// results gives the window views for the skill tools: the skill list as a table under its count, a read skill with its description and
-// missing setup above its instructions, and the result for each skill change.
+// results provides tool-call renderers for skill_list, skill_view, and skill_manage.
 type results struct{}
 
 func (results) Views() []toolsapp.View {
@@ -51,15 +49,14 @@ func (results) Views() []toolsapp.View {
 	}
 }
 
-// listedSkill is one skill in a skill list result.
+// listedSkill decodes one entry from a skill_list result.
 type listedSkill struct {
 	Name        string  `json:"name"`
 	Description string  `json:"description"`
 	Category    *string `json:"category"`
 }
 
-// skillsListed shows the skills found as a table of names and descriptions. It adds a category column when the skills span more than
-// one category, and a skill without a category counts as a separate group. The skills' words read safe to draw.
+// skillsListed renders a sanitized skill table, adding a category column when multiple categories or uncategorized skills exist.
 func skillsListed(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	var r struct {
 		Skills     []listedSkill `json:"skills"`
@@ -106,7 +103,7 @@ func skillsListed(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Sho
 	return &toolsapp.Shown{Head: render.Dim(head, look), Rows: rows, Open: len(rows) <= listOpen}
 }
 
-// readLine shows the skill name from the call, and the file path when the call reads a single file in the skill, both safe to draw.
+// readLine formats the sanitized skill name and optional file path for a skill_view call.
 func readLine(call toolsapp.Call) string {
 	var args struct {
 		Name string `json:"name"`
@@ -121,10 +118,7 @@ func readLine(call toolsapp.Call) string {
 	return plain(args.Name)
 }
 
-// skillRead shows a skill with its description, its missing setup and its files above its instructions, folded unless setup is missing.
-// A single skill file shows its lines, folded. A skill read earlier shows as unchanged, and a skill that could not be read shows the
-// reason. The skill's author wrote all of it, so it is made safe to draw first, and a carriage return in it breaks the line rather than
-// hiding the words before it.
+// skillRead renders sanitized skill instructions, metadata, linked files, and setup notes, expanding automatically when setup is missing.
 func skillRead(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown {
 	if call.Failed {
 		return refused(call, look)
@@ -144,12 +138,12 @@ func skillRead(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown 
 		return nil
 	}
 	if r.Status == "unchanged" {
-		return &toolsapp.Shown{Head: render.Dim("Unchanged since it was read earlier", look)}
+		return &toolsapp.Shown{Head: render.Dim("Unchanged since last read", look)}
 	}
 	if r.File != "" {
 		lines := toolsapp.Text(drawable(r.Content))
 		if len(lines) == 0 {
-			return &toolsapp.Shown{Head: render.Dim("The file is empty", look)}
+			return &toolsapp.Shown{Head: render.Dim("Empty file", look)}
 		}
 		return &toolsapp.Shown{Head: render.Dim(strs.Count(len(lines), "line"), look), Rows: lines}
 	}
@@ -174,7 +168,7 @@ func skillRead(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown 
 	if len(r.Missing) > 0 {
 		note := "Needs " + strs.And(plainAll(r.Missing))
 		if r.Skipped {
-			note += ", which you skipped"
+			note += " (skipped)"
 		}
 		rows = append(rows, toolsapp.Notes(look, note)...)
 	}
@@ -193,7 +187,7 @@ func skillRead(call toolsapp.Call, width int, look theme.Theme) *toolsapp.Shown 
 	return &toolsapp.Shown{Head: head, Rows: rows, Open: needs}
 }
 
-// instructions returns the skill instructions in content. It drops the plugin skill note, a byte order mark and the frontmatter.
+// instructions strips any bundle context header, BOM, and YAML frontmatter from content.
 func instructions(content string) string {
 	if rest, ok := strings.CutPrefix(content, bundleNote); ok {
 		if _, after, found := strings.Cut(rest, "]\n\n"); found {
@@ -213,8 +207,7 @@ func instructions(content string) string {
 	return after
 }
 
-// changeLine shows the action, the skill and any file for a call with one change. For several changes, it lists every skill touched and
-// the change count. The model wrote the call, so its words read safe to draw.
+// changeLine summarizes the action, skill name, and target file for a single or multi-operation skill_manage call.
 func changeLine(call toolsapp.Call) string {
 	ops := operations(call)
 	switch len(ops) {
@@ -237,7 +230,7 @@ func changeLine(call toolsapp.Call) string {
 	return strs.And(names) + " · " + strs.Count(len(ops), "change")
 }
 
-// operation is one change in a skill_manage call.
+// operation decodes one change in a skill_manage call.
 type operation struct {
 	Action string `json:"action"`
 	Name   string `json:"name"`
@@ -253,8 +246,7 @@ func operations(call toolsapp.Call) []operation {
 	return args.Operations
 }
 
-// skillsChanged shows the skill_manage result. Saved changes get a list when there are several, a deleted or archived skill shows any
-// merge target, and a failed call shows why nothing was saved.
+// skillsChanged renders skill_manage outcomes, listing individual changes for multi-op batches or rollback info on failure.
 func skillsChanged(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown {
 	if call.Failed {
 		return unsaved(call, look)
@@ -293,8 +285,7 @@ func skillsChanged(call toolsapp.Call, _ int, look theme.Theme) *toolsapp.Shown 
 	return shown
 }
 
-// unsaved shows why a failed skill_manage call saved nothing: the error from the failed change, and whether every touched skill was
-// rolled back.
+// unsaved renders why a failed skill_manage call aborted and whether all touched skills were rolled back.
 func unsaved(call toolsapp.Call, look theme.Theme) *toolsapp.Shown {
 	var r struct {
 		Error  string `json:"error"`
@@ -320,7 +311,7 @@ func unsaved(call toolsapp.Call, look theme.Theme) *toolsapp.Shown {
 	return &toolsapp.Shown{Head: render.Bad(strs.Full(plain(reason)), look), Rows: []string{row}, Open: true}
 }
 
-// refused shows the full refusal for a skill that could not be read.
+// refused renders the sanitized error header for a failed skill_view call.
 func refused(call toolsapp.Call, look theme.Theme) *toolsapp.Shown {
 	var r struct {
 		Error string `json:"error"`

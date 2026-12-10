@@ -24,7 +24,7 @@ const (
 
 type ProfileRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile NeMo Relay runs for, the one in use when empty
+	// Target profile name; defaults to the active profile if empty.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -67,40 +67,40 @@ func (x *ProfileRequest) GetProfile() string {
 	return ""
 }
 
-// How NeMo Relay stands for one profile
+// NeMo Relay runtime and plugin status for a profile.
 type Standing struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The user turned it on
+	// Indicates whether NeMo Relay is enabled by the user.
 	On bool `protobuf:"varint,1,opt,name=on,proto3" json:"on,omitempty"`
-	// stopped, installing, starting, running, waiting or broken, why when it is not running, and since when
+	// Runtime phase ("stopped", "installing", "starting", "running", "waiting", or "broken"), non-running reason, and phase start time.
 	Phase string                 `protobuf:"bytes,2,opt,name=phase,proto3" json:"phase,omitempty"`
 	Why   string                 `protobuf:"bytes,3,opt,name=why,proto3" json:"why,omitempty"`
 	Since *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=since,proto3" json:"since,omitempty"`
-	// Process of the runtime, the version of NeMo Relay and of Python it runs
+	// Runtime process ID, NeMo Relay version, and Python version.
 	Pid    int32  `protobuf:"varint,5,opt,name=pid,proto3" json:"pid,omitempty"`
 	Relay  string `protobuf:"bytes,6,opt,name=relay,proto3" json:"relay,omitempty"`
 	Python string `protobuf:"bytes,7,opt,name=python,proto3" json:"python,omitempty"`
-	// absent, current, outdated, broken or unsupported: how its Python set stands on this computer, and why it can't be installed here
+	// Python environment state ("absent", "current", "outdated", "broken", or "unsupported") and incompatibility reason if unsupported.
 	Installed   string `protobuf:"bytes,8,opt,name=installed,proto3" json:"installed,omitempty"`
 	Unsupported string `protobuf:"bytes,9,opt,name=unsupported,proto3" json:"unsupported,omitempty"`
-	// active, disabled, foreign, failed or empty before an activation, and what a user reads of it
+	// Plugin status ("active", "disabled", "foreign", "failed", or empty before activation) and human-readable summary.
 	PluginsState string    `protobuf:"bytes,10,opt,name=plugins_state,json=pluginsState,proto3" json:"plugins_state,omitempty"`
 	PluginsSaid  string    `protobuf:"bytes,11,opt,name=plugins_said,json=pluginsSaid,proto3" json:"plugins_said,omitempty"`
 	Plugins      []*Plugin `protobuf:"bytes,12,rep,name=plugins,proto3" json:"plugins,omitempty"`
-	// Files the plugins were read from, lowest precedence first, and the profile's own plugins file
+	// Configuration files merged (lowest precedence first) and the profile's own plugins file path.
 	ConfigPaths []string `protobuf:"bytes,13,rep,name=config_paths,json=configPaths,proto3" json:"config_paths,omitempty"`
 	PluginsFile string   `protobuf:"bytes,14,opt,name=plugins_file,json=pluginsFile,proto3" json:"plugins_file,omitempty"`
-	// Sessions with a scope in the runtime
+	// Active runtime session scope count.
 	Sessions int32   `protobuf:"varint,15,opt,name=sessions,proto3" json:"sessions,omitempty"`
 	Counts   *Counts `protobuf:"bytes,16,opt,name=counts,proto3" json:"counts,omitempty"`
-	// What went wrong lately, the newest last
+	// Recent failures, ordered oldest to newest.
 	Failures []*Failure `protobuf:"bytes,17,rep,name=failures,proto3" json:"failures,omitempty"`
-	// Latest events the plugins saw, and how many of each kind since the runtime started
+	// Recent plugin events and cumulative event counts since runtime start.
 	Events      []*Event         `protobuf:"bytes,18,rep,name=events,proto3" json:"events,omitempty"`
 	EventCounts map[string]int32 `protobuf:"bytes,19,rep,name=event_counts,json=eventCounts,proto3" json:"event_counts,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
-	// When a runtime that ended starts again
+	// Scheduled timestamp for the next runtime restart after an exit.
 	NextStart *timestamppb.Timestamp `protobuf:"bytes,20,opt,name=next_start,json=nextStart,proto3" json:"next_start,omitempty"`
-	// The plugins file or the plugins kept off changed since the runtime started, which a restart applies
+	// True if plugins config or disabled plugin overrides changed since runtime start and require a restart.
 	RestartNeeded bool `protobuf:"varint,21,opt,name=restart_needed,json=restartNeeded,proto3" json:"restart_needed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -283,18 +283,18 @@ func (x *Standing) GetRestartNeeded() bool {
 	return false
 }
 
-// One plugin of the profile: a component of the file by its kind, or a dynamic plugin by its id
+// Configured or dynamic plugin entry in a profile.
 type Plugin struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Name    string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Kind    string                 `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
 	On      bool                   `protobuf:"varint,3,opt,name=on,proto3" json:"on,omitempty"`
 	Dynamic bool                   `protobuf:"varint,4,opt,name=dynamic,proto3" json:"dynamic,omitempty"`
-	// Kept off for the profile in its settings
+	// Indicates whether the plugin is explicitly disabled in profile settings.
 	KeptOff bool `protobuf:"varint,5,opt,name=kept_off,json=keptOff,proto3" json:"kept_off,omitempty"`
-	// Why it failed its checks, empty when it did not
+	// Validation error message, or empty if valid.
 	Failure string `protobuf:"bytes,6,opt,name=failure,proto3" json:"failure,omitempty"`
-	// loaded, kept_off, refused (loaded although kept off, which the runtime is not used for), off, not_selected or failed
+	// Effective state: "loaded", "kept_off", "refused" (loaded despite kept_off), "off", "not_selected", or "failed".
 	State         string `protobuf:"bytes,7,opt,name=state,proto3" json:"state,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -379,7 +379,7 @@ func (x *Plugin) GetState() string {
 	return ""
 }
 
-// What a runtime did since icebath started
+// Cumulative runtime counters since icebath started.
 type Counts struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Starts        int32                  `protobuf:"varint,1,opt,name=starts,proto3" json:"starts,omitempty"`
@@ -532,7 +532,7 @@ func (x *Failure) GetWhat() string {
 	return ""
 }
 
-// One event of the runtime as its plugins saw it
+// Single event observed by NeMo Relay plugins.
 type Event struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Kind          string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
@@ -697,7 +697,7 @@ func (x *SwitchRequest) GetOn() bool {
 	return false
 }
 
-// A step of turning NeMo Relay on or off as it happens, the last one done with whether it went
+// Streaming progress update for Switch and Reinstall operations.
 type SwitchEvent struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Line          string                 `protobuf:"bytes,1,opt,name=line,proto3" json:"line,omitempty"`
@@ -766,10 +766,10 @@ func (x *SwitchEvent) GetStanding() *Standing {
 	return nil
 }
 
-// One thing NeMo Relay found of the plugins file
+// Validation diagnostic for a plugins configuration file.
 type Diagnostic struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// error or warning
+	// Severity level: "error" or "warning".
 	Level         string `protobuf:"bytes,1,opt,name=level,proto3" json:"level,omitempty"`
 	Code          string `protobuf:"bytes,2,opt,name=code,proto3" json:"code,omitempty"`
 	Message       string `protobuf:"bytes,3,opt,name=message,proto3" json:"message,omitempty"`
@@ -846,15 +846,15 @@ func (x *Diagnostic) GetField() string {
 
 type PluginsResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Path of the plugins file, its text, and whether it is there
+	// Plugins file path, raw contents, and existence flag.
 	File        string        `protobuf:"bytes,1,opt,name=file,proto3" json:"file,omitempty"`
 	Text        string        `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
 	Exists      bool          `protobuf:"varint,3,opt,name=exists,proto3" json:"exists,omitempty"`
 	Diagnostics []*Diagnostic `protobuf:"bytes,4,rep,name=diagnostics,proto3" json:"diagnostics,omitempty"`
 	Plugins     []*Plugin     `protobuf:"bytes,5,rep,name=plugins,proto3" json:"plugins,omitempty"`
-	// Some plugin of it is on, so tool calls and model requests go through NeMo Relay
+	// True if at least one plugin is active and routing tool/model traffic through NeMo Relay.
 	Managed bool `protobuf:"varint,6,opt,name=managed,proto3" json:"managed,omitempty"`
-	// Why the file could not be read or saved, empty when it was
+	// File read or save error message, or empty on success.
 	Failure       string `protobuf:"bytes,7,opt,name=failure,proto3" json:"failure,omitempty"`
 	Saved         bool   `protobuf:"varint,8,opt,name=saved,proto3" json:"saved,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -951,7 +951,7 @@ type SaveRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Text    string                 `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
-	// Only read the text, writing nothing
+	// Validates text without writing to disk when true.
 	Check         bool `protobuf:"varint,3,opt,name=check,proto3" json:"check,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1011,7 +1011,7 @@ func (x *SaveRequest) GetCheck() bool {
 type KeepRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Kind of the component of the file
+	// Plugin component kind from the configuration file.
 	Kind          string `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
 	Off           bool   `protobuf:"varint,3,opt,name=off,proto3" json:"off,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1072,7 +1072,7 @@ func (x *KeepRequest) GetOff() bool {
 type LogRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Profile string                 `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Lines of the end of the log, 200 when zero
+	// Number of trailing log lines to return; defaults to 200 when zero.
 	Lines         int32 `protobuf:"varint,2,opt,name=lines,proto3" json:"lines,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

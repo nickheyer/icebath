@@ -1,7 +1,4 @@
-// Engines of long sessions the code of the extensions of a profile registers, each picked by the context engine setting as icebath's own
-// compressor is, with the tools and the slash commands they bring. An engine of an extension keeps icebath's own compressor beside it, told
-// all it is told: whatever the extension fails to answer in time, the compressor answers, and the user is told once in words, so a
-// session never loses a turn to an extension that is slow, stopped or updated
+// Package contexts registers extension-provided context engines and pairs each with icebath's built-in compressor as a fallback.
 package contexts
 
 import (
@@ -36,19 +33,19 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Kind of the context engines of extensions, as a call names it
+// kind identifies the ContextEngine extension spec.
 var kind = extensions.KindOf(&protocolv1.ContextEngine{})
 
-// Longest a question of an engine may take before the compressor answers it, the work it starts ahead of a compression, and a command
+// Timeouts for engine queries, prepare calls, slash commands, and compaction heartbeats.
 const (
 	quick       = 5 * time.Second
 	ahead       = 30 * time.Second
 	commandWait = 2 * time.Minute
-	// How often a compression the extension runs tells the watchdog it is alive, as it can't say how its summary goes
+	// alive sets the heartbeat interval sent to the compaction watchdog while an extension compresses.
 	alive = 15 * time.Second
 )
 
-// Events of each call of an engine of an extension, and of each answer the compressor gave in its place
+// Monitoring event names and outcome labels for extension context engine calls.
 const (
 	called     = "icebath.extensions.engine.call"
 	fellBack   = "icebath.extensions.engine.fallback"
@@ -56,7 +53,7 @@ const (
 	badOutcome = "failed"
 )
 
-// Calls of an engine, as the measures name them
+// calls lists monitored engine operations.
 var calls = []string{"open", "bind", "turn", "observe", "due", "defer", "maintain", "compressible", "compress", "prune", "select", "prepare",
 	"finished", "announce", "settled", "timed_out", "compressed", "end", "salvage", "snapshot", "restore", "tool", "command"}
 
@@ -69,7 +66,7 @@ type engines struct {
 func Register(registry *contexts.Registry, commands *slash.Registry, kinds *extensions.Registry, checks *doctor.Registry,
 	measures *monitoring.Registry) {
 	kinds.Register(extensions.Parts{Take: []extensions.Kind{{Noun: "context engine", Spec: &protocolv1.ContextEngine{}, Grant: "context",
-		Trust: "Decides what each request to the model holds: reads every session of the profile and rewrites it as it is compacted."}}})
+		Trust: "Controls model request context, reading and compacting profile sessions."}}})
 	e := engines{host: kinds.Host(), contexts: registry, measures: measures}
 	registry.Register(e)
 	commands.Register(e)
@@ -82,8 +79,7 @@ func (e engines) Checks(*config.Config) []doctor.Check {
 		Run: e.check}}
 }
 
-// Whether the context engine the settings name, when it is none of icebath's own, is one an extension of the profile brings and can run:
-// otherwise icebath's own compressor keeps long sessions within the limit in its place
+// check verifies that any extension context engine configured in settings is available and running.
 func (e engines) check(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	host := e.contexts.Host()
 	name := strings.TrimSpace(cfg.GetString(contextsconfig.Engine))
@@ -94,7 +90,7 @@ func (e engines) check(_ context.Context, cfg *config.Config) ([]doctor.Finding,
 		return nil, nil
 	}
 	back := func(context.Context) (string, error) {
-		return "icebath's own compressor keeps long sessions within the limit", cfg.Set(contextsconfig.Engine, contextsconfig.Compressor)
+		return "icebath's built-in compressor manages long sessions", cfg.Set(contextsconfig.Engine, contextsconfig.Compressor)
 	}
 	for _, o := range e.offered(cfg.Profile()) {
 		if o.name != name {
@@ -106,25 +102,25 @@ func (e engines) check(_ context.Context, cfg *config.Config) ([]doctor.Finding,
 				continue
 			}
 			if held := guest.Held(); held != nil {
-				return []doctor.Finding{{Status: doctor.Fail, Text: "The context engine " + name + " of the extension " + title + " stopped, so " +
-					"icebath's own compressor keeps long sessions within the limit", Detail: doctor.Said(held), Key: "stopped",
-					Fix: "Read its log in /extensions, then start it again there or let the doctor do it.",
+				return []doctor.Finding{{Status: doctor.Fail, Text: "Context engine " + name + " from extension " + title + " stopped; " +
+					"falling back to built-in compressor", Detail: doctor.Said(held), Key: "stopped",
+					Fix: "Check its log in /extensions, then restart it there or run doctor repair.",
 					Repair: func(context.Context) (string, error) {
-						return "Started " + title + " again", e.host.Restart(cfg, o.extension.Name)
+						return "Restarted " + title, e.host.Restart(cfg, o.extension.Name)
 					}}}, nil
 			}
 		}
-		return []doctor.Finding{{Status: doctor.Good, Text: "The extension " + title + " keeps long sessions within the limit"}}, nil
+		return []doctor.Finding{{Status: doctor.Good, Text: "Extension " + title + " manages long sessions"}}, nil
 	}
-	return []doctor.Finding{{Status: doctor.Fail, Text: "No extension that runs brings the context engine " + name + ", so icebath's own " +
-		"compressor keeps long sessions within the limit", Key: "missing",
-		Fix: "Turn on the extension that brings it in /extensions, or pick another Method in Long sessions in /settings.", Repair: back}}, nil
+	return []doctor.Finding{{Status: doctor.Fail, Text: "No running extension provides context engine " + name + ", so falling back to built-in " +
+		"compressor", Key: "missing",
+		Fix: "Enable the extension in /extensions, or select another Method under Long sessions in /settings.", Repair: back}}, nil
 }
 
-// No engine is fixed, every one comes and goes with its extension
+// Kinds returns nil because extension context engines are loaded dynamically via Live.
 func (engines) Kinds() []contexts.Kind { return nil }
 
-// One engine an extension registered, with the extension and the name it goes by
+// offer describes a context engine registered by an extension.
 type offer struct {
 	extension *extensions.Extension
 	key       string
@@ -132,8 +128,7 @@ type offer struct {
 	name      string
 }
 
-// Engines the extensions the host made for the profile registered, running or stopped, in the order of their extensions' names: a name
-// once, and only a name a setting can hold
+// offered returns context engines from known profile extensions in extension name order.
 func (e engines) offered(profile string) []offer {
 	guests := e.host.Known(profile)
 	slices.SortFunc(guests, func(a, b *extensions.Guest) int { return strings.Compare(a.Extension().Name, b.Extension().Name) })
@@ -156,7 +151,7 @@ func (e engines) Live(profile string) []contexts.Kind {
 	var out []contexts.Kind
 	for _, o := range e.offered(profile) {
 		title := o.extension.Title()
-		k := contexts.Kind{Name: o.name, Title: cmp.Or(o.spec.GetTitle(), o.name), About: cmp.Or(o.spec.GetAbout(), "From the extension "+title)}
+		k := contexts.Kind{Name: o.name, Title: cmp.Or(o.spec.GetTitle(), o.name), About: cmp.Or(o.spec.GetAbout(), "From "+title+" extension")}
 		k.New = func() contexts.Engine {
 			return &engine{of: e, profile: profile, extension: o.extension.Name, title: title, key: o.key, spec: o.spec, fallback: e.fallback()}
 		}
@@ -171,7 +166,7 @@ func (e engines) Live(profile string) []contexts.Kind {
 	return out
 }
 
-// Engine of icebath's own compressor, which answers whatever an engine of an extension does not. nil where the build has none
+// fallback instantiates icebath's built-in compressor as a fallback engine, or returns nil if unavailable.
 func (e engines) fallback() contexts.Engine {
 	host := e.contexts.Host()
 	if host == nil {
@@ -184,8 +179,7 @@ func (e engines) fallback() contexts.Engine {
 	return kind.New()
 }
 
-// Engine of one session from an extension. It names its extension rather than holding its code, so every call reaches the code that runs
-// now. An engine the code no longer knows, as it started again or was updated, is opened again with what the session last told it
+// engine wraps a session's extension context engine and forwards events to the fallback compressor.
 type engine struct {
 	of        engines
 	profile   string
@@ -193,27 +187,27 @@ type engine struct {
 	title     string
 	key       string
 	spec      *protocolv1.ContextEngine
-	// icebath's own compressor, told everything the extension's engine is told
+	// Built-in compressor kept in sync with the extension engine.
 	fallback contexts.Engine
-	// One opening of the extension's engine at a time
+	// Serializes opening or rebinding the extension engine.
 	opening sync.Mutex
 	mu      sync.Mutex
 	env     *contexts.Env
-	// Handle the extension's engine answers to, empty before it is opened. Bound once it took the newest env
+	// Extension engine handle (empty until opened) and whether it has the latest env.
 	handle string
 	bound  bool
-	// Figures it last gave, and whether it gave any
+	// Latest status reported by the extension engine.
 	state  contexts.Status
 	stated bool
-	// The compressor made the last compression, which it then hears the end of
+	// True when the fallback compressor ran the last compression.
 	standing bool
-	// The compressor made the last prune, which it then hears the end of
+	// True when the fallback compressor ran the last prune.
 	pruning bool
-	// The user was told the extension's engine failed, once a session
+	// Tracks whether the user was notified of an extension engine failure in this session.
 	told bool
 }
 
-// Settings of the session the engine works for, those of its profile before it was bound
+// config returns the session's config or the profile config before binding.
 func (g *engine) config() *config.Config {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -223,7 +217,7 @@ func (g *engine) config() *config.Config {
 	return g.of.host.Config(g.profile)
 }
 
-// Env as the protocol carries it
+// carried converts a contexts.Env to its protobuf representation.
 func carried(env *contexts.Env) *protocolv1.EngineEnv {
 	if env == nil {
 		return &protocolv1.EngineEnv{}
@@ -236,7 +230,7 @@ func carried(env *contexts.Env) *protocolv1.EngineEnv {
 	return out
 }
 
-// Takes the figures the extension's engine gave, and tells the user what it asked to be told
+// take updates cached status from the extension engine and forwards notices.
 func (g *engine) take(state *protocolv1.EngineState) {
 	if state == nil {
 		return
@@ -260,7 +254,7 @@ func (g *engine) take(state *protocolv1.EngineState) {
 	}
 }
 
-// Opens the extension's engine of the session unless it is open and took the newest env
+// ready opens or rebinds the extension engine if needed and returns its handle.
 func (g *engine) ready(ctx context.Context, guest *extensions.Guest) (string, error) {
 	g.opening.Lock()
 	defer g.opening.Unlock()
@@ -289,7 +283,7 @@ func (g *engine) ready(ctx context.Context, guest *extensions.Guest) (string, er
 		return "", err
 	}
 	if opened.GetHandle() == "" {
-		return "", fmt.Errorf("The extension %s opened no context engine.", g.title)
+		return "", fmt.Errorf("extension %s did not return a context engine handle", g.title)
 	}
 	g.mu.Lock()
 	g.handle, g.bound = opened.GetHandle(), true
@@ -298,14 +292,13 @@ func (g *engine) ready(ctx context.Context, guest *extensions.Guest) (string, er
 	return opened.GetHandle(), nil
 }
 
-// Whether the extension knows nothing the call named, such as an engine of a process of it that ended
+// unknown reports whether err is a protocol CODE_UNKNOWN error (e.g., stale handle after restart).
 func unknown(err error) bool {
 	answered, ok := errors.AsType[*wire.Error](err)
 	return ok && answered.Code == protocolv1.Code_CODE_UNKNOWN
 }
 
-// Asks the extension's engine one thing, the message made for its handle: its extension started when it does not run, the engine opened
-// when it is not, and once more opened again when the extension no longer knows it
+// ask invokes the extension engine, starting it and reopening stale handles if needed.
 func (g *engine) ask(ctx context.Context, what string, made func(handle string) proto.Message, result proto.Message,
 	limit time.Duration) error {
 	began := time.Now()
@@ -336,7 +329,7 @@ func (g *engine) asked(ctx context.Context, made func(handle string) proto.Messa
 	}
 }
 
-// Tells the user once a session that the extension's engine failed and the compressor answered for it, and counts it
+// stoodIn logs and notifies the user once per session when the fallback compressor handles a failed call.
 func (g *engine) stoodIn(what string, err error) {
 	g.of.told(fellBack, what, time.Now(), err)
 	g.mu.Lock()
@@ -344,12 +337,12 @@ func (g *engine) stoodIn(what string, err error) {
 	g.told = true
 	g.mu.Unlock()
 	log.Warn().Str("extension", g.extension).Str("call", what).Err(err).
-		Msg("A context engine of an extension failed, so icebath's own answered")
+		Msg("Extension context engine failed, falling back to built-in compressor")
 	if told || env == nil || env.Notify == nil {
 		return
 	}
-	env.Notify(fmt.Sprintf("The context engine of the extension %s failed: %s icebath's own compressor keeps the session within the model's "+
-		"limit until the extension answers again.", g.title, strs.Full(err.Error())))
+	env.Notify(fmt.Sprintf("Context engine from extension %s failed: %s Falling back to built-in compressor until the extension recovers.",
+		g.title, strs.Full(err.Error())))
 }
 
 func (g *engine) Bind(env *contexts.Env) {
@@ -408,12 +401,12 @@ func (g *engine) Observe(usage *provider.Usage) bool {
 	return observed.GetConfirmed()
 }
 
-// Answer of the extension's engine to a question of yes or no, the compressor's when it does not answer
+// verdict runs a boolean engine check and falls back to the built-in compressor on failure.
 func (g *engine) verdict(ctx context.Context, what string, made func(handle string) proto.Message, fallback func() (bool, string)) (bool,
 	string) {
 	var verdict protocolv1.EngineVerdict
 	if err := g.ask(ctx, what, made, &verdict, quick); err != nil {
-		// A stop of the turn is no failure of the extension's engine
+		// Context cancellation is not an engine failure.
 		if ctx.Err() != nil {
 			return false, ""
 		}
@@ -457,7 +450,7 @@ func (g *engine) Compressible(messages []*sessionsv1.Message) bool {
 	return yes
 }
 
-// The compressor's answer to a question, nil where the build has no compressor
+// backing wraps a fallback engine callback, returning nil if no fallback is configured.
 func (g *engine) backing(answer func(f contexts.Engine) (bool, string)) func() (bool, string) {
 	if g.fallback == nil {
 		return nil
@@ -465,12 +458,12 @@ func (g *engine) backing(answer func(f contexts.Engine) (bool, string)) func() (
 	return func() (bool, string) { return answer(g.fallback) }
 }
 
-// compressLimit returns the time limit of a whole summary step.
+// compressLimit returns the timeout for a full compaction step.
 func compressLimit(cfg *config.Config) time.Duration {
 	return cfg.GetDuration(contextsconfig.TotalCeiling)
 }
 
-// Tells the watchdog of a compression the extension's engine is alive while its call runs, until the function it answers runs
+// living periodically invokes env.Progress while a long engine call runs, returning a stop function.
 func living(env *contexts.Env) func() {
 	if env == nil || env.Progress == nil {
 		return func() {}
@@ -491,7 +484,7 @@ func living(env *contexts.Env) func() {
 	return func() { close(done) }
 }
 
-// A compression as the protocol answers it, nil for none
+// result converts a protobuf EngineResult into a contexts.Result, or nil if None is set.
 func result(answered *protocolv1.EngineResult) *contexts.Result {
 	if answered.GetNone() {
 		return nil
@@ -514,8 +507,7 @@ func result(answered *protocolv1.EngineResult) *contexts.Result {
 			SampledRecords: int(record.GetSampledRecords()), Elided: int(record.GetElided())}}
 }
 
-// Messages of a compression the extension answered, the request's own when it answered none, as a compression keeps its own when nothing
-// changed
+// kept fills in given messages if out returned an empty message slice.
 func kept(out *contexts.Result, given []*sessionsv1.Message) *contexts.Result {
 	if out != nil && len(out.Messages) == 0 {
 		out.Messages = given
@@ -533,7 +525,7 @@ func (g *engine) Compress(ctx context.Context, env *contexts.Env, request *conte
 			Memory: request.Memory, Entry: request.Entry, Deterministic: request.Deterministic}}
 	}, &answered, limit)
 	stop()
-	// A compression whose context ended, such as one the watchdog gave up on, changes nothing of either engine from then on and tells nobody
+	// Ignore aborted compactions without altering state or notifying.
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
@@ -558,9 +550,7 @@ func (g *engine) Compress(ctx context.Context, env *contexts.Env, request *conte
 	return g.fallback.Compress(ctx, env, request)
 }
 
-// Old tool results cut down by the extension's engine when it prunes, by the compressor when the extension's engine fails to answer. The
-// running turn is put back whole whatever the extension's engine did with it, and a prune that does not keep one message for each one given
-// while a turn runs is dropped, as nothing then tells where that turn starts
+// Prune trims old tool results via the extension engine or fallback, preserving the active turn.
 func (g *engine) Prune(ctx context.Context, env *contexts.Env, messages []*sessionsv1.Message, tokens int, how contexts.Pruning) (
 	[]*sessionsv1.Message, int, map[string]any) {
 	g.mu.Lock()
@@ -575,7 +565,7 @@ func (g *engine) Prune(ctx context.Context, env *contexts.Env, messages []*sessi
 			TurnStart: int32(how.TurnStart)}
 	}, &pruned, quick)
 	if err != nil {
-		// A stop of the turn is no failure of the extension's engine
+		// Context cancellation is not an engine failure.
 		if ctx.Err() != nil {
 			return messages, 0, nil
 		}
@@ -600,8 +590,7 @@ func (g *engine) Prune(ctx context.Context, env *contexts.Env, messages []*sessi
 	return messages, 0, nil
 }
 
-// Hands the compressor the end of a prune it made in place of the extension's engine. The extension's engine keeps its own runway in the
-// state it hands back, so no outcome of its own prunes waits
+// Pruned notifies the fallback compressor when it performed the fallback prune.
 func (g *engine) Pruned(stored, kept bool) {
 	g.mu.Lock()
 	pruning := g.pruning
@@ -656,7 +645,7 @@ func (g *engine) Finished(ctx context.Context, env *contexts.Env, messages []*se
 		return &protocolv1.EngineFinished{Handle: handle, Env: carried(env), Messages: messages}
 	}, &answered, compressLimit(g.config()))
 	stop()
-	// A stop of the turn is no failure of the extension's engine
+	// Context cancellation is not an engine failure.
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
@@ -679,7 +668,7 @@ func (g *engine) Announce(phase, text string) string {
 	return announced.GetText()
 }
 
-// Hands the compressor what it hears of a compression it made itself, and the extension's engine what it hears of every other one
+// heard routes post-compaction notifications to the fallback compressor when it handled the compaction, otherwise to the extension.
 func (g *engine) heard(what string, made func(handle string) proto.Message, fallback func(f contexts.Engine)) {
 	g.mu.Lock()
 	standing := g.standing
@@ -691,7 +680,7 @@ func (g *engine) heard(what string, made func(handle string) proto.Message, fall
 	g.tell(what, made)
 }
 
-// Tells the extension's engine what it hears
+// tell sends a notification to the extension engine.
 func (g *engine) tell(what string, made func(handle string) proto.Message) {
 	var state protocolv1.EngineState
 	if err := g.ask(context.Background(), what, made, &state, quick); err != nil {
@@ -701,8 +690,7 @@ func (g *engine) tell(what string, made func(handle string) proto.Message) {
 	g.take(&state)
 }
 
-// The end of the work of a turn goes to the extension's engine, which alone does it, and a compression another engine stored to both
-// engines, which follow the session alike. The end of a compression goes to whichever engine made it
+// Settled notifies the appropriate engine(s) when a turn rewrite or compaction completes.
 func (g *engine) Settled(outcome contexts.Outcome) {
 	made := func(handle string) proto.Message {
 		return &protocolv1.EngineSettled{Handle: handle, Outcome: &protocolv1.EngineOutcome{Stored: outcome.Stored, Refused: outcome.Refused,
@@ -712,8 +700,7 @@ func (g *engine) Settled(outcome contexts.Outcome) {
 	switch {
 	case outcome.Finished:
 		g.tell("settled", made)
-		// A rewrite the extension's engine stored at the end of the turn changed the history under the compressor beside it, which then
-		// builds on the transcript stored, as after a compaction another engine stored
+		// Sync the fallback compressor when the extension stored a turn-end rewrite.
 		if outcome.Stored && g.fallback != nil {
 			g.fallback.Settled(contexts.Outcome{Stored: true, Size: outcome.Size, Elsewhere: true})
 		}
@@ -727,8 +714,7 @@ func (g *engine) Settled(outcome contexts.Outcome) {
 		standing := g.standing
 		g.mu.Unlock()
 		g.heard("settled", made, func(f contexts.Engine) { f.Settled(outcome) })
-		// A compaction the extension's engine stored is one another engine made to the compressor beside it, which then builds on the
-		// transcript stored and not on a summary of its own that the compaction replaced
+		// Notify the fallback compressor that another engine replaced its summary.
 		if !standing && outcome.Stored && g.fallback != nil {
 			g.fallback.Settled(contexts.Outcome{Stored: true, Size: outcome.Size, Elsewhere: true})
 		}
@@ -756,7 +742,7 @@ func (g *engine) Compressed(previous, next string) {
 	g.take(&state)
 }
 
-// Ends the extension's engine of the session while its code runs. Code that stopped holds no engine, so it is not started for this
+// End closes the extension engine if the extension is currently running.
 func (g *engine) End(messages []*sessionsv1.Message) {
 	if g.fallback != nil {
 		g.fallback.End(messages)
@@ -774,7 +760,7 @@ func (g *engine) End(messages []*sessionsv1.Message) {
 	g.of.told(called, "end", began, err)
 }
 
-// Figures as the extension's engine last gave them, the compressor's before it gave any or while the compressor stood in for it
+// Status returns the latest extension engine status, or the fallback status when standing in.
 func (g *engine) Status() contexts.Status {
 	g.mu.Lock()
 	state, stated, standing := g.state, g.stated, g.standing
@@ -785,7 +771,7 @@ func (g *engine) Status() contexts.Status {
 	return state
 }
 
-// A compression larger than what it replaces cut down by whichever engine made it, as that engine can
+// Salvage trims an oversized compaction using whichever engine produced it.
 func (g *engine) Salvage(original, candidate []*sessionsv1.Message, budget int) []*sessionsv1.Message {
 	g.mu.Lock()
 	standing := g.standing
@@ -810,7 +796,7 @@ func (g *engine) Salvage(original, candidate []*sessionsv1.Message, budget int) 
 	return selected.GetMessages()
 }
 
-// What puts back what both engines hold before an attempt, the extension's where it keeps snapshots and the compressor's where it does
+// Snapshot captures rollback hooks for both the fallback and extension engines.
 func (g *engine) Snapshot() func() {
 	var restores []func()
 	if snapshotter, ok := g.fallback.(contexts.Snapshotter); ok {
@@ -841,7 +827,7 @@ func (g *engine) Snapshot() func() {
 	}
 }
 
-// Hands a call of one of its tools to the extension's engine of the session, the failure said as the tool's result
+// Handle dispatches a tool call to the session's extension engine.
 func (g *engine) Handle(ctx context.Context, call *tools.Call) string {
 	args := &structpb.Struct{}
 	if raw := strings.TrimSpace(call.RawArgs); raw != "" && raw != "null" {
@@ -865,7 +851,7 @@ func (g *engine) Handle(ctx context.Context, call *tools.Call) string {
 	return answer.GetText()
 }
 
-// Commands of the engine the profile of the settings runs, while it is one of an extension
+// Commands returns slash commands provided by the currently selected extension context engine.
 func (e engines) Commands(cfg *config.Config) []slash.Command {
 	host := e.contexts.Host()
 	if host == nil {
@@ -884,11 +870,11 @@ func (e engines) Commands(cfg *config.Config) []slash.Command {
 	return out
 }
 
-// A command of an engine, run by its extension in the folder the session works in, on the settings of the session where the call has them
+// command builds a slash.Command backed by an extension context engine.
 func (e engines) command(listed *config.Config, o offer, command *protocolv1.Command) slash.Command {
 	name := strings.TrimPrefix(strings.TrimSpace(command.GetName()), "/")
 	return slash.Command{Name: name, Aliases: command.GetAliases(), Usage: command.GetUsage(),
-		Help: cmp.Or(command.GetHelp(), "Run a command of the context engine of "+o.extension.Title()),
+		Help: cmp.Or(command.GetHelp(), "Run a command on "+o.extension.Title()+" context engine"),
 		Run: func(ctx context.Context, call *slash.Call) (string, error) {
 			cfg := call.Config
 			if cfg == nil {
@@ -906,7 +892,7 @@ func (e engines) command(listed *config.Config, o offer, command *protocolv1.Com
 		}}
 }
 
-// Tells monitoring of one call, or of one answer the compressor gave in place of the extension's engine
+// told records monitoring events for extension context engine calls.
 func (e engines) told(name, what string, began time.Time, err error) {
 	host := e.measures.Host()
 	if host == nil {
@@ -923,9 +909,9 @@ func (e engines) told(name, what string, began time.Time, err error) {
 func (engines) Happenings() []monitoring.Happening {
 	labels := []monitoring.Label{{Name: "call", Values: calls}, {Name: "outcome", Values: []string{okOutcome, badOutcome}}}
 	return []monitoring.Happening{
-		{Name: called, About: "A call of a context engine an extension brings", Severity: monitoring.Info, Labels: labels,
+		{Name: called, About: "Extension context engine call completed", Severity: monitoring.Info, Labels: labels,
 			Values: []string{"duration"}},
-		{Name: fellBack, About: "icebath's own compressor answered for a context engine an extension brings", Severity: monitoring.Warning,
+		{Name: fellBack, About: "Built-in compressor handled fallback for extension context engine", Severity: monitoring.Warning,
 			Labels: labels},
 	}
 }
@@ -933,11 +919,11 @@ func (engines) Happenings() []monitoring.Happening {
 func (engines) Metrics() []monitoring.Metric {
 	labels := []monitoring.Label{{Name: "call", Values: calls}, {Name: "outcome", Values: []string{okOutcome, badOutcome}}}
 	return []monitoring.Metric{
-		{Name: "icebath.extensions.engine.calls", About: "Calls of the context engines extensions bring", Unit: "{call}", Kind: monitoring.Counter,
+		{Name: "icebath.extensions.engine.calls", About: "Calls to extension context engines", Unit: "{call}", Kind: monitoring.Counter,
 			Labels: labels, From: called},
-		{Name: "icebath.extensions.engine.call.duration", About: "How long a call of a context engine an extension brings took", Unit: "s",
+		{Name: "icebath.extensions.engine.call.duration", About: "Duration of extension context engine calls", Unit: "s",
 			Kind: monitoring.Histogram, Labels: labels, From: called, Value: "duration"},
-		{Name: "icebath.extensions.engine.fallbacks", About: "Answers icebath's own compressor gave for a context engine an extension brings",
+		{Name: "icebath.extensions.engine.fallbacks", About: "Fallback answers from built-in compressor for extension context engines",
 			Unit: "{answer}", Kind: monitoring.Counter, Labels: labels, From: fellBack},
 	}
 }

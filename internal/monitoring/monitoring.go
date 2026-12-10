@@ -1,7 +1,4 @@
-// How icebath stands, read from outside in the tools an operator already has: the measures every feature takes of itself and the events
-// it tells of, bounded and free of anything a person or the agent wrote, sent to an OpenTelemetry collector once a user turns the export
-// on and served in the Prometheus text format where the server is let. What there is to measure is brought by the features themselves,
-// each registering what it measures and tells of
+// Package monitoring collects bounded, redacted metrics and events from registered features for OpenTelemetry export and Prometheus scraping.
 package monitoring
 
 import (
@@ -19,19 +16,19 @@ import (
 	monitoringconfig "github.com/nickheyer/icebath/v2/internal/monitoring/config"
 )
 
-// How a measure counts
+// Kind identifies how a metric aggregates values.
 type Kind int
 
 const (
-	// A level read as it stands, which goes up and down: a service up, the jobs running, the memory in use
+	// Instantaneous value such as active jobs or memory usage.
 	Gauge Kind = iota
-	// A total that only grows while the process runs: the starts of a service, the runs that ended
+	// Monotonic total since process start.
 	Counter
-	// How long or how large what happened was, kept in buckets
+	// Distribution of observed values across buckets.
 	Histogram
 )
 
-// Word of a kind as Prometheus and the screen name it
+// String returns the Prometheus type name for the metric kind.
 func (k Kind) String() string {
 	switch k {
 	case Counter:
@@ -42,45 +39,41 @@ func (k Kind) String() string {
 	return "gauge"
 }
 
-// One measure a feature takes of itself
+// Metric defines a monitored measurement, either polled via Read or derived from events.
 type Metric struct {
-	// Unique across icebath: icebath and the feature first, lower case words joined by dots, such as icebath.service.up
+	// Globally unique dot-separated name prefixed with "icebath.", such as "icebath.service.up".
 	Name string
-	// What it measures, a phrase a user reads, as the scrape and the collector describe it
+	// Human-readable description exported to Prometheus and OTLP.
 	About string
-	// Unit as OpenTelemetry names it: 1 for a flag or a count, s, By, or a word in braces such as {run}
+	// OpenTelemetry unit string (e.g., "1", "s", "By", or "{run}").
 	Unit   string
 	Kind   Kind
 	Labels []Label
-	// Its points as they stand now, read when the measures are taken. Nil for a measure counted from events: From names the kind of
-	// event, a Counter then counts its events by the labels the measure names, a Histogram takes the value of each named Value
+	// Read polls current points; nil when derived from From event name (using Value for histograms).
 	Read  func(ctx context.Context) []Point
 	From  string
 	Value string
-	// Upper bounds of the buckets of a histogram, lowest first. Seconds from a tenth to an hour when nil
+	// Ascending histogram bucket upper bounds; defaults to seconds from 0.1s to 3600s when nil.
 	Bounds []float64
 }
 
-// A label of a measure or an event. Its values are words of the code, never what a user wrote: a value outside Values is kept as other;
-// with Values nil a value must be lower case letters, digits, dots, dashes and underscores, at most 64, or it is kept as other. The value of
-// an Opaque label names something of a person, such as a profile, a job or a board: shown as it is on this computer and sent elsewhere as
-// an id made from it with a key that never leaves this computer
+// Label defines a metric or event label. Values are bounded to allowed enums or sanitized identifiers; Opaque labels hash user-defined values before export.
 type Label struct {
 	Name   string
 	Values []string
 	Opaque bool
 }
 
-// The label every event carries, which a measure counted from events may name: the cause the event gives, one of Causes
+// CauseLabel is the standard label name for an event's Cause.
 const CauseLabel = "cause"
 
-// One value of a measure, with the value of each of its labels by name
+// Point is a single metric sample with label key-value pairs.
 type Point struct {
 	Labels map[string]string
 	Value  float64
 }
 
-// How serious an event is
+// Severity indicates the importance of an event.
 type Severity int
 
 const (
@@ -89,7 +82,7 @@ const (
 	Error
 )
 
-// Word of a severity as the export names it
+// String returns the lowercase severity name.
 func (s Severity) String() string {
 	switch s {
 	case Warning:
@@ -100,53 +93,51 @@ func (s Severity) String() string {
 	return "info"
 }
 
-// A kind of event a feature tells of
+// Happening declares an event type that a feature can emit.
 type Happening struct {
-	// Unique across icebath, as the name of a measure: icebath.service.died
+	// Globally unique event name, such as "icebath.service.died".
 	Name  string
 	About string
-	// How serious each event of it is
+	// Severity level for events of this type.
 	Severity Severity
 	Labels   []Label
-	// Names of the numbers each event carries, such as duration, in the unit the name says or seconds for a length of time
+	// Numeric field names attached to events, such as "duration" in seconds.
 	Values []string
 }
 
-// Something that happened, as a feature tells it. What it says is bounded by the Happening it names before it is kept: labels it does not
-// declare and numbers it does not name are dropped, values are kept as its labels allow
+// Event is a feature occurrence filtered against its declared Happening before recording.
 type Event struct {
-	// Name of a Happening a registrant declared. An event of no declared kind is dropped
+	// Registered Happening name; undeclared events are dropped.
 	Name  string
 	Cause Cause
-	// Value of each label by name
+	// Label values keyed by label name.
 	Labels map[string]string
-	// Each number by name
+	// Numeric values keyed by field name.
 	Values map[string]float64
-	// When it happened, now when zero
+	// Event timestamp; defaults to time.Now() when zero.
 	At time.Time
 }
 
 type Registrant interface {
-	// Measures the feature takes of itself, read at every collection without waiting on anything: what is slow goes in their Read
+	// Metrics returns metric definitions; avoid blocking I/O outside Read callbacks.
 	Metrics() []Metric
 }
 
-// Registrant that tells of what happens to its feature, each event handed to the host's Tell as it happens
+// Teller is a Registrant that declares event types emitted via Tell.
 type Teller interface {
-	// Kinds of event it tells of
+	// Happenings returns the event types emitted by this registrant.
 	Happenings() []Happening
 }
 
-// Registrant that looks every while at how its feature stands and tells what changed since it last looked, such as the services that died
-// or a chat app that lost its connection
+// Watcher is a Registrant that runs a background loop to emit state-change events.
 type Watcher interface {
-	// Tells each change through tell until the context ends. Runs in the monitoring service while icebath runs
+	// Watch emits state-change events through tell until ctx is canceled.
 	Watch(ctx context.Context, tell func(Event))
 }
 
 type Registry struct {
 	registrants []Registrant
-	// Host the registry is nested in, nil for the host's own
+	// Parent Monitoring host when nested, or nil on the root host.
 	host *Monitoring
 }
 
@@ -154,12 +145,12 @@ func (r *Registry) Register(registrant Registrant) {
 	r.registrants = append(r.registrants, registrant)
 }
 
-// Host the registry is nested in, through which plugins tell of events and read how the export stands
+// Host returns the parent Monitoring instance for a nested registry.
 func (r *Registry) Host() *Monitoring {
 	return r.host
 }
 
-// Every measure the registrants take, in the order they were registered
+// Metrics returns all metrics across registrants in registration order.
 func (r *Registry) Metrics() []Metric {
 	var metrics []Metric
 	for _, registrant := range r.registrants {
@@ -168,7 +159,7 @@ func (r *Registry) Metrics() []Metric {
 	return metrics
 }
 
-// Every kind of event the registrants tell of, in the order they were registered
+// Happenings returns all declared event types in registration order.
 func (r *Registry) Happenings() []Happening {
 	var out []Happening
 	for _, registrant := range r.all() {
@@ -179,7 +170,7 @@ func (r *Registry) Happenings() []Happening {
 	return out
 }
 
-// Every registrant that looks at how its feature stands every while, in the order they were registered
+// watchers returns all Watcher registrants in registration order.
 func (r *Registry) watchers() []Watcher {
 	var out []Watcher
 	for _, registrant := range r.all() {
@@ -190,7 +181,7 @@ func (r *Registry) watchers() []Watcher {
 	return out
 }
 
-// Every registrant, those of nested registries in their place
+// all flattens nested registries into a single slice of registrants.
 func (r *Registry) all() []Registrant {
 	var out []Registrant
 	for _, registrant := range r.registrants {
@@ -203,59 +194,55 @@ func (r *Registry) all() []Registrant {
 	return out
 }
 
-// Words a label value of the code is made of when its label names no values
+// word validates unenumerated non-opaque label values.
 var word = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 
-// Value a label keeps for a value it does not allow
+// Other replaces disallowed or invalid label values.
 const Other = "other"
 
-// The measures and events of icebath: what every feature measures of itself and tells of, kept in this process, the counts and buckets of
-// the measures counted from events, the events lately told, and the export of them to a collector that the monitoring service runs
+// Monitoring coordinates metric collection, event recording, Prometheus scraping, and OpenTelemetry export.
 type Monitoring struct {
 	Registry
 	config *config.Config
-	// When this process started, which counters count from
+	// Process start timestamp used as the counter baseline.
 	started time.Time
-	// File of the key the ids of what a user named are made with
+	// Path to the local HMAC key file for opaque IDs.
 	keyPath string
-	// What this process is as the export names it, the server or a window
+	// Process role (server or window) exported as a resource attribute.
 	purpose atomic.Value
-	// Kinds of event and the measures counted from events as the registrants declare them, read as the service starts and again whenever
-	// registrants were added. nil before, while features still register. Read without the lock, so telling an event runs no code of a
-	// registrant
+	// Lock-free lookup tables for declared events and derived metrics; nil until startup.
 	tables atomic.Pointer[tables]
 
 	mu sync.Mutex
-	// Counts and buckets of the measures counted from events, by measure and labels
+	// Derived counter and histogram tallies keyed by metric name and label set.
 	tallies map[string]*tally
-	// Events told before the monitoring service started, as features still registered, taken as it starts
+	// Events buffered before the monitoring service starts.
 	early []Event
-	// Events told lately, the newest last, and those waiting to be sent while the export takes them
+	// Recent event ring (oldest first) and pending export queue.
 	recent []Told
 	queue  []Told
-	// Events that waited to be sent and were dropped as the queue was full, since the process started
+	// Total queued events dropped due to queue overflow since startup.
 	dropped int64
-	// How each signal went to the collector
+	// Per-signal delivery status.
 	signals map[string]*Send
-	// The key ids are made with, read or made once the service starts
+	// Local HMAC key state for opaque IDs.
 	key       []byte
 	keyIssue  string
 	keyLoaded bool
-	// One token of /metrics is made at a time, apart from the lock, as keeping it may write to the log
+	// Serializes /metrics token generation outside m.mu because saving may log.
 	minting sync.Mutex
-	// What the redaction said of each word a label carried, apart from the lock, as labels are bounded while it is held
+	// Caches label redaction results separately from m.mu.
 	cleaning sync.Mutex
 	cleaned  map[string]bool
-	// Wakes the export when events wait
+	// Notifies the export loop when new events are queued.
 	wake chan struct{}
-	// The export takes the events of the features, takes the warnings and errors of the log, and the most that wait. Set by the service
-	// from the settings, read where events are told without touching the settings
+	// Atomic export flags and queue cap updated by the service loop.
 	taking     atomic.Bool
 	diagnosing atomic.Bool
 	most       atomic.Int64
 }
 
-// The kinds of event and the measures counted from events, by name, as the registrants declared them when there were so many of them
+// tables indexes declared events and derived metrics for a given registrant count.
 type tables struct {
 	count   int
 	known   map[string]Happening
@@ -272,7 +259,7 @@ func New(cfg *config.Config) *Monitoring {
 	return m
 }
 
-// Adds a registrant. A registry nested in the host reaches it through Host
+// Register adds a registrant and binds nested registries to this Monitoring host.
 func (m *Monitoring) Register(registrant Registrant) {
 	if nested, ok := registrant.(*Registry); ok {
 		nested.host = m
@@ -280,19 +267,18 @@ func (m *Monitoring) Register(registrant Registrant) {
 	m.Registry.Register(registrant)
 }
 
-// Says what this process is, the server or a window, which the export names it by
+// As sets the process role (server or window) reported in telemetry.
 func (m *Monitoring) As(purpose install.Purpose) {
 	m.purpose.Store(purpose)
 }
 
-// What this process is, the server or a window
+// Purpose returns the configured process role.
 func (m *Monitoring) Purpose() install.Purpose {
 	purpose, _ := m.purpose.Load().(install.Purpose)
 	return purpose
 }
 
-// The kinds of event and the measures counted from them as the registrants declare them, read again whenever registrants were added since
-// the last reading. Never called holding the lock, as it runs the code of the registrants
+// declare rebuilds event and derived metric tables when the registrant count changes, without holding m.mu.
 func (m *Monitoring) declare() *tables {
 	count := len(m.all())
 	if read := m.tables.Load(); read != nil && read.count == count {
@@ -313,7 +299,7 @@ func (m *Monitoring) declare() *tables {
 	return read
 }
 
-// Every measure of icebath: the host's own first, then each registrant's, the first of a name taken
+// metrics returns deduplicated metrics with host metrics taking precedence.
 func (m *Monitoring) metrics() []Metric {
 	var out []Metric
 	for _, metric := range append(own{monitoring: m}.Metrics(), m.Registry.Metrics()...) {
@@ -325,14 +311,14 @@ func (m *Monitoring) metrics() []Metric {
 	return out
 }
 
-// bound returns the value the label keeps: the value itself when the label allows it, otherwise other. An empty value stays empty.
+// bound returns a sanitized label value or Other if disallowed, preserving empty strings.
 func (m *Monitoring) bound(l Label, value string) string {
 	switch {
 	case value == "":
 		return ""
 	case l.Opaque:
-		// Metric backends cap a label value's length (Cortex and Mimir default max_label_value_length to 2048 bytes), so an opaque value
-		// keeps at most 256 bytes, never cutting a character in two.
+		// Metric backends cap label length (Cortex and Mimir default max_label_value_length to 2048 bytes);
+		// truncate opaque values to 256 UTF-8-safe bytes.
 		if len(value) > 256 {
 			return strings.ToValidUTF8(value[:256], "")
 		}
@@ -348,7 +334,7 @@ func (m *Monitoring) bound(l Label, value string) string {
 	return Other
 }
 
-// The labels of a point or an event as the declared labels keep them, in their order, the undeclared and empty left out
+// bounded filters and orders label values according to declared labels.
 func (m *Monitoring) bounded(declared []Label, given map[string]string) []Pair {
 	var out []Pair
 	for _, label := range declared {
@@ -359,24 +345,24 @@ func (m *Monitoring) bounded(declared []Label, given map[string]string) []Pair {
 	return out
 }
 
-// One label as it is kept: its name, its value, and whether the value leaves this computer only as an id
+// Pair is a validated label name-value pair, indicating whether Value must be hashed on export.
 type Pair struct {
 	Name   string
 	Value  string
 	Opaque bool
 }
 
-// The config the host reads, for its facets
+// Config returns the host configuration.
 func (m *Monitoring) Config() *config.Config {
 	return m.config
 }
 
-// When this process started, which the counters count from
+// Started returns the process start time.
 func (m *Monitoring) Started() time.Time {
 	return m.started
 }
 
-// Tells the export events wait, without waiting on it
+// nudge wakes the export loop without blocking.
 func (m *Monitoring) nudge() {
 	select {
 	case m.wake <- struct{}{}:

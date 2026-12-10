@@ -27,32 +27,27 @@ import (
 )
 
 const (
-	// minContentW and minContentH are the minimum content size of a frame. A frame with room for its border, its full inset and that much
-	// content shows its content inside the inset. A smaller frame shows only its glyph chip.
+	// minContentW and minContentH are the minimum content dimensions for rendering a full framed card instead of a glyph chip.
 	minContentW = 4
 	minContentH = 3
-	// mainContentW and stackContentW are the minimum content widths for the main area and the stack side by side.
+	// mainContentW and stackContentW are minimum content widths for side-by-side master and stack columns.
 	mainContentW  = 20
 	stackContentW = 14
-	// minLabelW is the minimum width the empty stage gives a label beside its key.
+	// minLabelW is the minimum width allocated to a label beside its shortcut on the empty stage.
 	minLabelW = 8
-	// minTitleW is the narrowest title piece that the top edge of a frame showing content keeps room for.
+	// minTitleW is the minimum width reserved for a top-border title.
 	minTitleW = 8
-	// frameTitleW is the narrowest top edge with room for a title piece of minTitleW columns: the corner and a line cell at each end, and
-	// the piece. No frame that shows content is narrower.
+	// frameTitleW is the minimum frame width required to display a title.
 	frameTitleW = 2*edgeLead + minTitleW
 )
 
-// Each piece painted on a frame's edge, such as the title, the close mark and the buttons, has one blank cell at each end. edgeLead is
-// the number of cells an edge keeps before its first piece and after its last piece: the corner and one line cell. edgeGap is the least
-// number of line cells between two pieces. A piece shows whole with its blanks or not at all.
+// Frame border pieces include 1-cell side padding; edgeLead accounts for corner plus one border cell, and edgeGap separates pieces.
 const (
 	edgeLead = 2
 	edgeGap  = 1
 )
 
-// minContent returns the entry's minimum content size: minContentW by minContentH, or the content a dialog, a floating window or the
-// palette's sheet was sized for where that is smaller.
+// minContent returns e's minimum content dimensions, clamped to e.fit when smaller.
 func minContent(e *entry) (w, h int) {
 	w, h = minContentW, minContentH
 	if e != nil && e.fit.W > 0 {
@@ -64,29 +59,24 @@ func minContent(e *entry) (w, h int) {
 	return w, h
 }
 
-// roomy reports whether a frame w by h shows content: it holds its border, the full inset on both axes and at least minW by minH of
-// content, and its top edge has room for a title piece of minTitleW columns.
+// roomy reports whether a w-by-h frame can display at least minW-by-minH content plus borders, padding, and minTitleW.
 func (m *Model) roomy(w, h, minW, minH int) bool {
 	return w >= frameTitleW && w-2-2*m.insetX() >= max(minW, 1) && h-2-2*space.InsetY >= max(minH, 1)
 }
 
-// shows reports whether the entry's frame f shows its content. A frame has two states: it has its full inset on both axes, its content
-// inside it and room for a title piece on its top edge, or it is too small for that and shows only its glyph chip, with no text at all.
+// shows reports whether e's frame f is large enough to render content instead of a glyph chip.
 func (m *Model) shows(e *entry, f Box) bool {
 	w, h := minContent(e)
 	return m.roomy(f.W, f.H, w, h)
 }
 
-// contentRect returns the box inside a frame's border and its full inset, in the coordinates f is given in. Painting, the cursor and every
-// hit test convert through it, and only for a frame that shows its content.
+// contentRect returns the inner content bounds of frame f inside its border and padding.
 func (m *Model) contentRect(f Box) Box {
 	px, py := m.insetX(), space.InsetY
 	return Box{f.X + 1 + px, f.Y + 1 + py, f.W - 2 - 2*px, f.H - 2 - 2*py}
 }
 
-// paintChip writes a glyph, a frame's chip, in the middle of a frame w by h that is too small for its content. Inside a ring the chip keeps
-// the inset from the border on every side, and it is left out where the inside lacks room for that. A frame too small for a ring has no
-// line, so its chip may take any of its cells. An odd leftover column goes to the right and an odd leftover row goes below.
+// paintChip centers a card's glyph inside a frame too small for content.
 func (m *Model) paintChip(face screen, glyph string, w, h int, lit float64) {
 	x, y, cw, ch := 0, 0, w, h
 	if w >= 3 && h >= 3 {
@@ -101,9 +91,7 @@ func (m *Model) paintChip(face screen, glyph string, w, h int, lit float64) {
 	m.put(face, x+(cw-gw)/2, y+(ch-1)/2, glyph, uv.Style{Fg: fg, Bg: m.theme.Surface})
 }
 
-// View composites the bar, the stage, the veil, the overlay, the toasts, the notification tray and the leader sheet into a full screen view
-// with mouse tracking.
-// It returns the screen as last drawn while the messages since then changed nothing on screen.
+// View composites the bar, stage, backdrop, overlay, toasts, tray, and leader sheet, returning the cached view when unchanged.
 func (m *Model) View() tea.View {
 	if !m.owed && m.viewed {
 		return m.view
@@ -119,11 +107,11 @@ func (m *Model) View() tea.View {
 	if ws := m.Active(); ws != nil {
 		m.paintWorkspace(ws, int(math.Round(ws.shift.Pos)), true)
 	}
-	// The overlay is placed before the sweep is painted, because the sweep stays out of the overlay's frame
+	// Place the overlay before painting selection so selection stays outside the overlay frame.
 	if m.overlay != nil {
 		m.placeOverlay()
 	}
-	// The sweep lights the text of its window under whatever lies over that window: the veil, a dialog, the toasts and the leader sheet
+	// Paint selection highlights before backdrop/overlay layers.
 	m.paintSelection(buf)
 	if veil := stepped(m.veil.Pos, fadeSteps); veil > 0 {
 		m.paintBackdrop(veil)
@@ -140,7 +128,7 @@ func (m *Model) View() tea.View {
 	}
 	m.paintTray()
 	m.paintLeader()
-	// A window in a right to left language shows the frame laid out from the right edge
+	// Mirror layout horizontally when an RTL locale is active.
 	if m.mirrored() {
 		m.layRightToLeft(buf)
 	}
@@ -153,7 +141,7 @@ func (m *Model) View() tea.View {
 	v.MouseMode = m.mouse
 	v.BackgroundColor = m.theme.Bg
 	v.WindowTitle = m.title
-	// The cursor stays hidden while the keys after the leader wait, because no key reaches the card with the cursor
+	// Hide the terminal cursor while leader mode is active.
 	if !m.leader.on {
 		v.Cursor = m.cursor()
 	}
@@ -168,8 +156,7 @@ func (m *Model) View() tea.View {
 	return v
 }
 
-// Composed returns the cells from the last composed frame, in screen layout, and the number of frames composed so far. That number grows
-// each time the cells may have changed. The kit reads these cells to find, by position, the pictures that the terminal places.
+// Composed returns the composed cell lines and frame counter for direct cell-level rendering.
 func (m *Model) Composed() ([]uv.Line, uint64) {
 	if m.buf.Buffer == nil {
 		return nil, m.composed
@@ -177,17 +164,13 @@ func (m *Model) Composed() ([]uv.Line, uint64) {
 	return m.buf.Lines, m.composed
 }
 
-// fadeSteps is the number of shades that every fade uses: the veil, a card that appears or leaves, the focus and pointer light on a ring,
-// and the urgency glow. Each shade is one eighth of the way, finer than a terminal can distinguish over the quarter second that a fade
-// lasts. So a fade over the full screen draws it a handful of times instead of on every frame, and the fade tail draws nothing at all.
+// fadeSteps quantizes fade animations into 8 steps to minimize full-screen redraws during transitions.
 const fadeSteps = 8.0
 
-// stepped rounds the share v to the nearest whole step when a unit is split into the given number of steps.
+// stepped quantizes v to the nearest step out of steps.
 func stepped(v, steps float64) float64 { return math.Round(v*steps) / steps }
 
-// printed caches the screen rows from the last text conversion: the cells in each row with the row text, so a row with unchanged cells
-// keeps its text, and the full screen text, which stays while no row changes, so a frame that changed nothing gives the terminal the same
-// text again.
+// printed caches rendered ANSI text per row to skip re-rendering unchanged rows.
 type printed struct {
 	cells   []uv.Line
 	text    []string
@@ -196,7 +179,7 @@ type printed struct {
 	whole   bool
 }
 
-// text returns the composed screen as text, identical to rendering every row. It renders a row again only when a cell in that row changed.
+// text serializes buf to ANSI text, re-rendering only rows whose cells changed.
 func (m *Model) text(buf screen) string {
 	s := &m.printed
 	h := len(buf.Lines)
@@ -227,8 +210,7 @@ func (m *Model) text(buf screen) string {
 	return s.content
 }
 
-// strip is one row of cells drawn from a styled string. It stays while its key stays the same, so unchanged chrome is not styled or read
-// back into cells again.
+// strip caches rendered cells for a single styled string keyed by K.
 type strip[K comparable] struct {
 	key   K
 	ok    bool
@@ -236,8 +218,7 @@ type strip[K comparable] struct {
 	cells []uv.Cell
 }
 
-// of returns the strip for the text that build makes for key, as wide as that text. It calls build again only when key differs from the
-// strip key.
+// of returns the cached strip for key, calling build if stale.
 func (s *strip[K]) of(m *Model, key K, build func() string) *strip[K] {
 	if !s.stale(key) {
 		return s
@@ -247,11 +228,10 @@ func (s *strip[K]) of(m *Model, key K, build func() string) *strip[K] {
 	return s
 }
 
-// stale reports whether the strip is unset or was made for a different key.
+// stale reports whether the strip is unset or keyed differently.
 func (s *strip[K]) stale(key K) bool { return !s.ok || s.key != key }
 
-// set draws the text into the strip for the key over width columns. Every caller passes the text's own width, so the strip holds the full
-// text, and the drawing area only guards the strip's edge.
+// set renders text into the strip over width columns for key.
 func (s *strip[K]) set(m *Model, key K, text string, width int) {
 	s.key, s.ok, s.width = key, true, max(width, 0)
 	if m.row.Buffer == nil || m.row.Width() < s.width {
@@ -261,8 +241,7 @@ func (s *strip[K]) set(m *Model, key K, text string, width int) {
 	s.cells = append(s.cells[:0], m.row.Lines[0][:s.width]...)
 }
 
-// Lays the strip onto the buffer from column x of row y the way drawing its text there does: the columns it covers cleared, then its cells,
-// preserving the existing background color on any blank non-continuation cells so overlays never punch holes.
+// draw copies the strip onto buf at (x, y), preserving underlying background colors on blank cells.
 func (s *strip[K]) draw(buf screen, x, y int) {
 	var fillBg color.Color
 	if c := buf.CellAt(x, y); c != nil {
@@ -280,7 +259,7 @@ func (s *strip[K]) draw(buf screen, x, y int) {
 	}
 }
 
-// Writes a cell onto the stage blended over what is there by alpha, text beneath fading out under a blank
+// ink blends cell c onto the stage buffer at (x, y) with opacity alpha.
 func (m *Model) ink(x, y int, c uv.Cell, alpha float64) {
 	if x < 0 || y < barHeight || x >= m.width || y >= m.height {
 		return
@@ -289,8 +268,7 @@ func (m *Model) ink(x, y int, c uv.Cell, alpha float64) {
 		m.buf.SetCell(x, y, &c)
 		return
 	}
-	// A fading picture no longer marks an image with its colors. It shows as a blank cell in its background color, and the image that the
-	// terminal placed over it disappears.
+	// Fading graphics cells drop image markers and render as solid background blanks.
 	if gfx.Pictured(&c) {
 		c = uv.Cell{Content: " ", Width: 1, Style: uv.Style{Bg: c.Style.Bg}}
 	}
@@ -309,7 +287,7 @@ func (m *Model) ink(x, y int, c uv.Cell, alpha float64) {
 	m.buf.SetCell(x, y, &c)
 }
 
-// Scratch buffer at least w by h filled with the surface, where one card is composed before it is stamped
+// face returns a Surface-filled scratch buffer at least w by h for composing a card.
 func (m *Model) face(w, h int) screen {
 	if m.card.Buffer == nil || m.card.Width() < w || m.card.Height() < h {
 		cw, ch := w, h
@@ -322,10 +300,7 @@ func (m *Model) face(w, h int) screen {
 	return m.card
 }
 
-// stamp lays the composed card face onto the stage at its frame and blends every cell once by its alpha. A picture drawn in cells takes
-// the card fade one band of rows at a time, so the fade writes each picture cell once. A picture on the card shows as an empty surface
-// cell until its band appears, and in its resting colors after that. A picture under the incoming card shows in full until the band over
-// it appears. Then the picture disappears at once and the card fades in over the bare surface there.
+// stamp composites a card face onto m.buf with alpha blending and row-banded image fades.
 func (m *Model) stamp(face screen, p placed) {
 	if p.alpha >= 1 || m.theme.Plain {
 		face.Draw(m.buf, uv.Rect(p.x, p.y, p.w, p.h))
@@ -334,7 +309,7 @@ func (m *Model) stamp(face screen, p placed) {
 	t := m.theme
 	shown := int(math.Round((1 - p.fade) * fadeSteps))
 	own := func(c *uv.Cell) bool { return c.Style.Bg != nil && c.Style.Bg != t.Surface }
-	// ground is the empty cell background on a card below this card, darkened by any veil over it
+	// ground is the underlying card background color, dimmed by any active veil.
 	ground := color.Color(t.Surface)
 	if m.veiled > 0 {
 		ground = theme.Shade(t.Surface, backdropDim*m.veiled)
@@ -376,15 +351,15 @@ func (m *Model) stamp(face screen, p placed) {
 	}
 }
 
-// filled reports whether a stage cell with no text has its own fill color, other than the card surface color or the stage background.
+// filled reports whether a cell has a non-default, non-Surface background color.
 func (m *Model) filled(c *uv.Cell) bool {
 	return c.Style.Bg != nil && c.Style.Bg != m.theme.Surface && c.Style.Bg != m.theme.Bg
 }
 
-// Least block elements in a row of cells, with nothing between them but cells filled with a color, that make a picture drawn in cells
+// pictureLeast is the minimum block-element count in a row run to treat it as an image band.
 const pictureLeast = 4
 
-// block reports whether a cell has a block element with its own foreground color, like the cells in a picture drawn in cells.
+// block reports whether c is a colored Unicode block-element cell.
 func block(c *uv.Cell) bool {
 	if c.Style.Fg == nil || c.Width != 1 {
 		return false
@@ -393,12 +368,7 @@ func block(c *uv.Cell) bool {
 	return size > 0 && size == len(c.Content) && r >= 0x2580 && r <= 0x259f
 }
 
-// pictured marks the cells in a row that belong to a picture drawn in cells, such as a banner or an image laid out in half blocks, and
-// returns nil when the row has no picture. A picture spans from the first to the last block element in a run of colored block elements
-// and filled cells, when the run has pictureLeast block elements or more. Every picture cell has its own colors, so a fade over a picture
-// writes the full picture again at each step: the picture cell count times the few dozen bytes that set two colors. The fades take a
-// picture one band of rows at a time instead, which writes each picture cell once. The filled function reports whether a cell is empty
-// except for a background color. The answer lives in marks and stays valid until marks is passed to pictured again.
+// pictured marks block-element image spans in line using marks as scratch storage, returning nil if none meet pictureLeast.
 func pictured(line []uv.Cell, filled func(*uv.Cell) bool, marks *[]bool) []bool {
 	found := false
 	for i := 0; i < len(line); {
@@ -432,8 +402,7 @@ func pictured(line []uv.Cell, filled func(*uv.Cell) bool, marks *[]bool) []bool 
 	return *marks
 }
 
-// bandOf returns the fade step, from 1 to fadeSteps, at which a row out of rows appears, lights up or comes out from under the veil. Rows
-// arrive in bands from the last row up. A fade in the other direction removes the rows from the first row down.
+// bandOf maps row to a fade step in [1, fadeSteps], revealing bottom-to-top.
 func bandOf(row, rows int) int {
 	if rows < 1 {
 		return 1
@@ -441,19 +410,15 @@ func bandOf(row, rows int) int {
 	return 1 + min(max(rows-1-row, 0), rows-1)*int(fadeSteps)/rows
 }
 
-// band returns the fade step at which a picture drawn in cells takes the fade in the given screen row. Every fade counts screen rows,
-// regardless of the card under the picture or where that card is moving, so fades that run together, like the light on an appearing card
-// and the dim on a card under the veil, change a picture cell in the same frame. A card that is still moving into place also takes the
-// rows in the same order on every frame.
+// band returns the fade step for screen row so overlapping fades update image rows in sync.
 func (m *Model) band(row int) int { return bandOf(row, m.height) }
 
-// paintWorkspace draws the tiles, the zoomed and carried tiles over them, then the floats, or the empty stage's block when there is no
-// window. Dx is the workspace's slide: every window's frame has it already, and the empty block and a carried tile's ghost move by it.
+// paintWorkspace renders tiles, zoomed/dragged tiles, floats, or the empty-stage hints shifted by dx.
 func (m *Model) paintWorkspace(ws *Workspace, dx int, shown bool) {
 	if dx <= -m.width || dx >= m.width {
 		return
 	}
-	// The slide fades by the whole cells it has left, so a frame near its end that moves it by less than a cell draws nothing new
+	// Quantize slide dim to integer-cell movement.
 	veil := 0.0
 	if m.width > 0 {
 		veil = min(math.Abs(float64(dx))/float64(m.width), 1) * slideFade
@@ -485,10 +450,7 @@ func (m *Model) paintWorkspace(ws *Workspace, dx int, shown bool) {
 	}
 }
 
-// paintEmpty paints the block in the middle of a stage with no window: a dim line saying so, then space.Gap blank rows, then a row for
-// every bound action the empty stage offers. Text too wide for the block wraps, a wrapped label hanging under the label column. The block
-// keeps a frame's inset from the screen's sides and is centered on the stage, an odd leftover column going to the right and an odd leftover
-// row going below. Offers the stage is too short for are left out whole from the last, and a stage too short for the line stays empty.
+// paintEmpty renders the centered empty-stage message and available shortcut hints.
 func (m *Model) paintEmpty(dx int, veil float64) {
 	st := m.stage()
 	room := st.W - 2*m.insetX()
@@ -530,16 +492,14 @@ func (m *Model) paintEmpty(dx int, veil float64) {
 	}
 }
 
-// emptyKey lists what the empty stage's block is drawn from besides the actions it offers: the theme, the keys and the language its words
-// come from, how far a slide fades it, and the columns it may take.
+// emptyKey is the cache key for the empty-stage placeholder layout.
 type emptyKey struct {
 	look, keys, lang uint64
 	veil             float64
 	room             int
 }
 
-// laidEmpty is the empty stage's block as last laid out: the actions it offers, its widest row, the rows that say there is no window, and
-// every offer's rows.
+// laidEmpty caches rendered empty-stage header and hint strips.
 type laidEmpty struct {
 	ids    []string
 	w      int
@@ -547,10 +507,7 @@ type laidEmpty struct {
 	offers [][]strip[emptyKey]
 }
 
-// layEmpty lays the empty stage's block out for the key within key.room columns: the line saying there is no window, and a row for every
-// bound action with its key and its label in two columns render.ColumnGap apart. Text too wide for its column wraps at its spaces, a word
-// longer than the column breaking where the column ends, so no text is cut. The offers are left out when the room is too narrow for the key
-// column, the gap and a label of minLabelW columns.
+// layEmpty builds wrapped header and shortcut hint rows within key.room columns.
 func (m *Model) layEmpty(c *laidEmpty, key emptyKey) {
 	t := m.theme
 	type offer struct {
@@ -614,7 +571,7 @@ func (m *Model) layEmpty(c *laidEmpty, key emptyKey) {
 	}
 }
 
-// Faintly lit box with a ghost ring where a carried card will land
+// paintGhost renders a faint drop-target preview at a dragged tile's resting box.
 func (m *Model) paintGhost(e *entry, dx int) {
 	b := e.box
 	if b.W < 2 || b.H < 2 {
@@ -633,7 +590,7 @@ func (m *Model) paintGhost(e *entry, dx int) {
 	})
 }
 
-// fillBox writes c into every stage cell inside the box b.
+// fillBox fills stage cells inside b with c.
 func (m *Model) fillBox(b Box, c uv.Cell) {
 	for y := max(b.Y, barHeight); y < min(b.Y+b.H, m.height); y++ {
 		for x := max(b.X, 0); x < min(b.X+b.W, m.width); x++ {
@@ -642,18 +599,16 @@ func (m *Model) fillBox(b Box, c uv.Cell) {
 	}
 }
 
-// placed is the card screen frame for this frame, with the ring light, the hover light and the opacity.
+// placed stores screen bounds and quantized animation parameters for rendering a card.
 type placed struct {
 	x, y, w, h int
 	lit, hover float64
 	alpha      float64
-	// fade is the share of the card that its own fade removes while the card appears or leaves, and veil is the share that the workspace
-	// slide removes. The alpha is one minus the larger share
+	// fade is the card's own hide/open fade; veil is the workspace slide dim.
 	fade, veil float64
 }
 
-// place returns the card's screen frame for this frame, its frame on the stage moved under the bar, and false when no part of the card
-// would show.
+// place computes screen bounds and opacity for e, returning false if off-screen or invisible.
 func (m *Model) place(e *entry, shown bool, veil float64) (placed, bool) {
 	f := e.frame()
 	x, y, w, h := f.X, f.Y+barHeight, f.W, f.H
@@ -675,8 +630,7 @@ func (m *Model) place(e *entry, shown bool, veil float64) (placed, bool) {
 	return placed{x: x, y: y, w: w, h: h, lit: lit, hover: hover, alpha: alpha, fade: fade, veil: veil}, true
 }
 
-// paintBody composes a card as a surface with its ring, its content and the pieces on its edges, or with only its glyph chip when the
-// frame is too small for its content with the full inset.
+// paintBody composes a card's border, content, title, status/line, buttons/footer, and attached sheet onto the stage.
 func (m *Model) paintBody(e *entry, shown bool, veil float64) {
 	p, ok := m.place(e, shown, veil)
 	if !ok {
@@ -686,7 +640,7 @@ func (m *Model) paintBody(e *entry, shown bool, veil float64) {
 	face := m.face(w, h)
 	f := Box{0, 0, w, h}
 	if !m.shows(e, f) {
-		// No piece shows on the edges of a chip, so none answers a click either
+		// Clear border hit targets when rendering a collapsed glyph chip.
 		e.lineX0, e.lineX1, e.lineAction = 0, 0, ""
 		e.hints, e.buttons = e.hints[:0], e.buttons[:0]
 		if w >= 3 && h >= 3 {
@@ -702,8 +656,7 @@ func (m *Model) paintBody(e *entry, shown bool, veil float64) {
 		o.Origin(p.x+c.X, p.y+c.Y-e.over.shift())
 	}
 	m.keepOrder(e, p.x+c.X, p.y+c.Y, c.W, c.H)
-	// The pieces of the top edge: the title from the left, then the line or the status ending at end, then the close mark. A dialog keeps
-	// its close mark while it shrinks away, so its title does not move as it goes
+	// Top border order: title on left, status/line and close button on right.
 	end := w - edgeLead
 	forms := titleForms(e.card)
 	closing := m.closes(e) && closeShows(w, len(forms) > 0)
@@ -711,8 +664,7 @@ func (m *Model) paintBody(e *entry, shown bool, veil float64) {
 		end -= closeW + 2 + edgeGap
 	}
 	avail := end - edgeLead
-	// The card learns whether its line's facts fit the edge before its content is drawn, so the facts it moves into its content show in the
-	// same frame as they leave the edge
+	// Notify FactsHolder before rendering content so overflowing facts appear inside the body on the same frame.
 	l, lined := lineOf(e.card)
 	if lined {
 		if holder, ok := holderOf(e.card); ok {
@@ -734,8 +686,7 @@ func (m *Model) paintBody(e *entry, shown bool, veil float64) {
 		title, avail = m.paintLine(face, e, l, forms, avail, end, p.x, p.lit)
 	} else {
 		e.lineX0, e.lineX1, e.lineAction = 0, 0, ""
-		// The title outranks the status: it takes the longest form that fits the edge, and the status takes the room left with the gap kept
-		// between them. A frame with no title form that fits keeps no room for one
+		// Title takes priority over status; fit the longest title variant first, then status in remaining space.
 		kept, tw := 0, 0
 		if title, tw = m.titleFit(e, forms, avail); tw > 0 {
 			kept = tw + edgeGap
@@ -752,7 +703,7 @@ func (m *Model) paintBody(e *entry, shown bool, veil float64) {
 	case focused && !e.closing:
 		m.paintHints(face, e, 0, h-1, p.x, w)
 	default:
-		// The buttons show only on the focused window, so they answer clicks only there
+		// Clear button hit spans when not focused.
 		e.hints = e.hints[:0]
 	}
 	if !e.closing {
@@ -761,8 +712,7 @@ func (m *Model) paintBody(e *entry, shown bool, veil float64) {
 	m.stamp(face, p)
 }
 
-// ringKey lists the inputs for a card ring: the theme, the size, the focus light and the pointer light, the gradient turn, the cascade
-// head or -1, the urgency glow and the share lit now, and the edge that a pointer grips with the pointer perimeter index on that edge or -1.
+// ringKey caches inputs for computing card border cell colors.
 type ringKey struct {
 	look       uint64
 	w, h       int
@@ -774,22 +724,21 @@ type ringKey struct {
 	spot       int
 }
 
-// ringCells caches the colors from the last drawn card ring, clockwise from the top left corner, and the key that produced them.
+// ringCells caches computed border colors clockwise from the top-left corner.
 type ringCells struct {
 	key    ringKey
 	ok     bool
 	colors []color.Color
 }
 
-// paintRing draws the ring line through the face border cells over the surface. It mixes the ring colors again only when the ring key
-// changes.
+// paintRing renders the card border using cached gradient, focus, hover, urgency, and cascade colors.
 func (m *Model) paintRing(face screen, e *entry, p placed) {
 	t := m.theme
 	key := ringKey{look: m.look, w: p.w, h: p.h, lit: p.lit, hover: p.hover, head: -1, spot: -1}
 	if p.lit > 0 && m.flowing {
 		key.turn = m.turn(2*(p.w+p.h) - 4)
 	}
-	// The cascade only lights the focused card, and only where the theme can show it
+	// Render the cascade highlight only on the focused card when supported.
 	if m.cascade && e == m.focused() && !t.Plain && m.motion > 0 {
 		key.head = int(m.phase * cascadeSpeed)
 	}
@@ -817,11 +766,9 @@ func (m *Model) paintRing(face screen, e *entry, p placed) {
 	})
 }
 
-// content returns the card content cells at the given size and dim, and rebuilds them only when the card, size, or dim changed. When
-// only some lines in a view changed, such as a transcript growing at its end or a spinner turning, content draws and tints again only the
-// rows with changed lines.
+// content renders or updates e's content buffer at (w, h) with dim and screen top offset, updating changed lines incrementally.
 func (m *Model) content(e *entry, w, h int, dim float64, top int) *uv.Buffer {
-	// A picture takes a dim by screen rows, so partly dimmed content that moved to other rows is dimmed again
+	// Re-tint partially dimmed graphics rows when vertical position changes.
 	if e.top != top && dim > 0 && dim < contentDim {
 		e.dim = -1
 	}
@@ -878,11 +825,7 @@ func (m *Model) content(e *entry, w, h int, dim float64, top int) *uv.Buffer {
 	return e.tinted.Buffer
 }
 
-// overflow is the scrolling that the manager gives a card when the card's view draws more rows than its content box, such as a dialog
-// taller than a small terminal. on is true once the view drew more rows at the box's size, and from then on the card draws without the
-// rail's columns at the box's right edge, where the manager's scrollbar shows. The rail stays reserved for as long as the box keeps its
-// size, so nothing moves when the bar comes and goes. top is the first visible row, total is the view's row count at the last drawing,
-// grip is the scrollbar's pointer state, and side has the rows laid beside the bar at the last drawing.
+// overflow manages manager-level vertical scrolling and scrollbar state when a card view exceeds its content box.
 type overflow struct {
 	on         bool
 	w, h       int
@@ -908,17 +851,17 @@ func wheelStep(w **wheel.Wheel, msg tea.MouseWheelMsg, now time.Time) int {
 	return (*w).Step(dir, msg.Mod&(tea.ModCtrl|tea.ModShift|tea.ModAlt) != 0, now)
 }
 
-// bar returns the scrollbar beside an overflowing view, lit where the pointer is on it.
+// bar builds the Scrollbar state for an overflowing view.
 func (o *overflow) bar() render.Scrollbar {
 	return o.grip.On(render.Scrollbar{Height: o.h, Total: o.total, Offset: o.top, Visible: o.h})
 }
 
-// onRail reports whether a content cell lies on an overflowing view's scrollbar rail.
+// onRail reports whether content cell (x, y) is on the overflow scrollbar rail.
 func (o *overflow) onRail(x, y int) bool {
 	return o.on && o.total > o.h && x >= o.w-space.Rail && x < o.w && y >= 0 && y < o.h
 }
 
-// shift returns the rows scrolled out of view above the box, which a content row adds to become the card's own row.
+// shift returns the current vertical scroll offset in rows.
 func (o *overflow) shift() int {
 	if !o.on {
 		return 0
@@ -926,7 +869,7 @@ func (o *overflow) shift() int {
 	return o.top
 }
 
-// scrollTo shows the view's rows from row top on and reports whether the visible rows moved.
+// scrollTo clamps and updates the scroll offset, returning true if it changed.
 func (o *overflow) scrollTo(top int) bool {
 	top = min(max(top, 0), max(o.total-o.h, 0))
 	moved := top != o.top
@@ -934,8 +877,7 @@ func (o *overflow) scrollTo(top int) bool {
 	return moved
 }
 
-// viewOf returns the card's view for a content box w by h. A view that draws more rows than the box is drawn again without the rail's
-// columns, and its visible rows show beside the manager's scrollbar, so every row can be reached at any terminal size.
+// viewOf renders e's view, enabling an overflow scrollbar when row count exceeds h.
 func (m *Model) viewOf(e *entry, w, h int) string {
 	o := &e.over
 	if o.w != w || o.h != h {
@@ -961,10 +903,7 @@ func (m *Model) viewOf(e *entry, w, h int) string {
 	return strings.Join(o.side.Lay(o.bar(), lines[o.top:], w, m.theme), "\n")
 }
 
-// overMouse takes the mouse on an overflowing view's scrollbar, given in content cells, and reports whether it took it: a press on the rail
-// pages or grabs the thumb, a move while the thumb is held drags it wherever the pointer is, and the release releases it. A wheel turn
-// scrolls the view's rows, unless the card scrolls one of its own panes under the pointer (Wheeler). Anything else passes to the card,
-// and its rows move down by the rows scrolled out of sight.
+// overMouse handles scrollbar clicks/drags and wheel events on overflowing views, deferring Wheeler regions to the card.
 func (m *Model) overMouse(e *entry, msg tea.MouseMsg, x, y int) (tea.Cmd, bool) {
 	o := &e.over
 	if !o.on {
@@ -1018,16 +957,14 @@ func (m *Model) overMouse(e *entry, msg tea.MouseMsg, x, y int) (tea.Cmd, bool) 
 	return nil, true
 }
 
-// Whether a line drawn into a row draws the same cells on its own as within its view, found out the first time it is asked
+// Line self-containment states for incremental row redraws.
 const (
 	unread int8 = iota
 	alone
 	leaning
 )
 
-// drewLines records the lines of a view that was just drawn in full, so the next view can be drawn again only where its lines differ. The
-// check for whether each line draws the same cells on its own runs only when a later view asks, and its answer stays for a line that did
-// not change, because the answer depends only on that line.
+// drewLines records rendered lines from a full redraw for future incremental diffs.
 func (m *Model) drewLines(e *entry, view string, h int) {
 	if len(e.clean) != len(e.drawn) {
 		e.drawn, e.clean = e.drawn[:0], e.clean[:0]
@@ -1044,22 +981,20 @@ func (m *Model) drewLines(e *entry, view string, h int) {
 		case e.drawn[y] != line:
 			e.drawn[y], e.clean[y] = line, unread
 		default:
-			// The line is unchanged, but storing this copy keeps a piece of this view so the earlier views can be freed
+			// Replace stored slice reference with the new view string so old view strings can be GC'd.
 			e.drawn[y] = line
 		}
 	}
 	e.drawn, e.clean = e.drawn[:h], e.clean[:h]
 }
 
-// redraw draws again only the content rows with lines that differ from the drawn lines. It draws nothing and returns false when the view
-// cannot be drawn row by row: when the rows were not drawn at this size, or when a line leans on the previous line or leaves a style, a
-// link or a riding sequence open for the next line.
+// redraw updates only changed content lines when every unchanged and changed line is self-contained.
 func (m *Model) redraw(e *entry, view string, w, h int) bool {
 	if len(e.drawn) != h || len(e.clean) != h {
 		return false
 	}
 	m.lines = m.lines[:0]
-	// The lines are pieces of the view, and clearing them after the draw frees the view
+	// Clear scratch slice after drawing so old view strings are not retained.
 	defer func() { clear(m.lines) }()
 	rest, more := view, true
 	for y := 0; y < h; y++ {
@@ -1084,7 +1019,7 @@ func (m *Model) redraw(e *entry, view string, w, h int) bool {
 	}
 	for y, line := range m.lines {
 		if line == e.drawn[y] {
-			// Storing this copy keeps a piece of this view, so the earlier views can be freed
+			// Replace stored slice reference so old view strings can be GC'd.
 			e.drawn[y] = line
 			continue
 		}
@@ -1095,9 +1030,7 @@ func (m *Model) redraw(e *entry, view string, w, h int) bool {
 	return true
 }
 
-// selfContained reports whether a line in a view draws the same cells on its own as inside the full view. The line must not start with a
-// zero-width mark that would join the last cell on the previous line, must finish every sequence, and must close every style, link and
-// riding sequence before the line ends.
+// selfContained reports whether line renders identically in isolation (no unclosed styles/links or leading combining marks).
 func selfContained(line string) bool {
 	p := ansi.GetParser()
 	defer ansi.PutParser(p)
@@ -1136,18 +1069,12 @@ func selfContained(line string) bool {
 	return state == 0 && style.IsZero() && link == (uv.Link{}) && !riding
 }
 
-// drawText draws styled text into the area of buf without what unhide removes. Every view, view line and edge piece the manager draws from
-// text goes through it, so text quoted from anywhere shows the way it reads.
+// drawText renders sanitized styled text into area.
 func drawText(buf uv.Screen, text string, area uv.Rectangle) {
 	uv.NewStyledString(unhide(text)).Draw(buf, area)
 }
 
-// unhide returns text without what would make a terminal show it other than it reads: a carriage return that no line feed follows, which
-// takes the write position back to the start of the row so the text after it covers the text before it, a C1 control, which a terminal
-// can obey as the start of a sequence, and the bidirectional controls and TAG characters that term.StripToolMetadata removes, which
-// reorder text or hide it. A carriage return before a line feed stays, and so do an emoji tag sequence such as a flag, zero width joiners
-// and combining marks. Text with none of these returns unchanged after one pass over its bytes, with no allocation. Otherwise every byte
-// that is not UTF-8 becomes U+FFFD first, so the bytes on either side of a removed character never join into a new character.
+// unhide strips standalone CR, C1 controls, bidi overrides, and non-flag TAG characters, preserving valid UTF-8 and flag sequences.
 func unhide(text string) string {
 	if !hides(text) {
 		return text
@@ -1158,7 +1085,7 @@ func unhide(text string) string {
 		r, size := utf8.DecodeRuneInString(text[i:])
 		switch {
 		case r == '\r' && (i+1 == len(text) || text[i+1] != '\n'), r >= 0x80 && r <= 0x9f:
-			// Left out: the write position stays where it is, and no C1 control reaches the terminal
+			// Drop standalone CR and C1 controls.
 		case r == utf8.RuneError && size == 1:
 			b.WriteRune(utf8.RuneError)
 		default:
@@ -1169,10 +1096,7 @@ func unhide(text string) string {
 	return term.StripToolMetadata(b.String())
 }
 
-// hides reports whether text holds anything unhide removes. It reads bytes, not characters, and stops only at a byte that can start one of
-// them: a carriage return, the lead byte of a C1 control (C2 80 to C2 9F), of a bidirectional control (E2 80 AA to E2 80 AE and E2 81 A6
-// to E2 81 A9) and of a TAG character (F3 A0 80 80 to F3 A0 81 BF), and the lead byte of the black flag, where it passes over an emoji tag
-// sequence whole.
+// hides fast-scans text for bytes that require sanitization by unhide.
 func hides(text string) bool {
 	for i := 0; i < len(text); i++ {
 		c := text[i]
@@ -1206,9 +1130,7 @@ func hides(text string) bool {
 	return false
 }
 
-// flagLen returns the length in bytes of the emoji tag sequence that text starts with, or 0 when it starts with none. It is the sequence
-// that term.StripTags keeps whole: the black flag (F0 9F 8F B4), one or more tag spec characters U+E0020 to U+E007E (F3 A0 80 A0 to F3 A0
-// 81 BE) and the cancel tag U+E007F (F3 A0 81 BF).
+// flagLen returns the byte length of an emoji RGI flag tag sequence at the start of text, or 0.
 func flagLen(text string) int {
 	if !strings.HasPrefix(text, "\U0001F3F4") {
 		return 0
@@ -1228,8 +1150,7 @@ func flagLen(text string) int {
 	return 0
 }
 
-// linkAt returns the address under a card content cell: the hyperlink painted there, otherwise a web or file address written out in the
-// text around the cell.
+// linkAt returns the hyperlink or plain-text URL under content cell (x, y).
 func (e *entry) linkAt(x, y int) string {
 	if e.raw.Buffer == nil {
 		return ""
@@ -1247,11 +1168,10 @@ func (e *entry) linkAt(x, y int) string {
 	return e.writtenLinkAt(x, y)
 }
 
-// Characters that end an address written out in text
+// linkBoundary lists characters that terminate plain-text URLs.
 const linkBoundary = "<>\"'` "
 
-// linkChar returns the character in a cell and reports whether it can be part of an address written out in text. It reports false when the
-// cell is wide, blank or a delimiting character.
+// linkChar returns the ASCII byte at content cell (x, y) if valid in a plain-text URL.
 func (e *entry) linkChar(x, y int) (byte, bool) {
 	c := e.raw.CellAt(x, y)
 	if c == nil || c.Width != 1 || len(c.Content) != 1 {
@@ -1261,7 +1181,7 @@ func (e *entry) linkChar(x, y int) (byte, bool) {
 	return ch, ch >= 0x21 && ch <= 0x7e && !strings.ContainsRune(linkBoundary, rune(ch))
 }
 
-// writtenLinkAt returns the web or file address that the row text spells out around a cell, without the trailing sentence punctuation.
+// writtenLinkAt extracts a plain-text http/file URL containing cell (x, y), stripping trailing punctuation.
 func (e *entry) writtenLinkAt(x, y int) string {
 	if _, ok := e.linkChar(x, y); !ok {
 		return ""
@@ -1315,25 +1235,21 @@ func (e *entry) writtenLinkAt(x, y int) string {
 	return url
 }
 
-// Start of a web or file address
+// linkScheme matches http://, https://, and file:// URL prefixes.
 var linkScheme = regexp.MustCompile(`(?:https?|file)://`)
 
-// linkOpeners maps each closing bracket to its opening bracket. A closing bracket without a matching opening bracket before it is not part
-// of an address.
+// linkOpeners pairs closing brackets with their openers for balanced URL punctuation stripping.
 var linkOpeners = map[byte]byte{')': '(', ']': '[', '}': '{'}
 
-// Reports whether a card keeps its last drawing clipped to its frame while its size moves or the screen just resized
+// holding reports whether e should clip its previous render instead of resizing mid-animation or resize.
 func (m *Model) holding(e *entry) bool {
 	return m.settling() || m.motion > 0 && !(e.rect.W.Settled() && e.rect.H.Settled())
 }
 
-// tint gives the content rows in [from, to) the surface background and fades them toward the surface by dim, and keeps links and picture
-// cells intact. A picture drawn in cells takes the dim one band of rows at a time: each picture cell takes the full dim once its band
-// arrives and no dim before that, so a card that dims or lights up writes each picture cell once. top is the screen row for the first
-// content row.
+// tint applies Surface background backfill and dim shading to content rows [from, to) with banded image dimming.
 func (m *Model) tint(s screen, dim float64, from, to, top int) {
 	t := m.theme
-	// The faded colors stay cached between frames for each dim, so a row drawn again costs one lookup per cell
+	// Cache faded colors per dim level across frames.
 	fader := func(dim float64) func(color.Color) color.Color {
 		faded := m.faded.at(m.look, dim)
 		return func(c color.Color) color.Color {
@@ -1346,8 +1262,7 @@ func (m *Model) tint(s screen, dim float64, from, to, top int) {
 			return out
 		}
 	}
-	// lit is how far the card is lit, in fade steps. Between the two ends, a picture is lit by rows from the last row up while the light
-	// arrives, the same way it appears with its card
+	// Quantize focus brightness into fadeSteps for banded image updates.
 	lit := int(fadeSteps) - int(math.Round(dim/contentDim*fadeSteps))
 	var fade, whole func(color.Color) color.Color
 	if dim > 0 && !t.Plain {
@@ -1392,7 +1307,7 @@ func (m *Model) tint(s screen, dim float64, from, to, top int) {
 	}
 }
 
-// titleKey is the drawing key for a card's title piece.
+// titleKey is the cache key for a rendered title segment.
 type titleKey struct {
 	look         uint64
 	title        string
@@ -1400,8 +1315,7 @@ type titleKey struct {
 	notch, grips bool
 }
 
-// titleWidth returns the columns that a title piece takes in the top edge with the notch and a blank either side. An empty title takes 0
-// columns.
+// titleWidth returns the column width of a title segment with notch and padding, or 0 if empty.
 func (m *Model) titleWidth(title string) int {
 	if title == "" {
 		return 0
@@ -1409,8 +1323,7 @@ func (m *Model) titleWidth(title string) int {
 	return ansi.StringWidth(" " + m.theme.Glyphs.Notch + " " + title + " ")
 }
 
-// named returns the columns that each title form takes in the top edge with the notch and a blank either side, measured once for each set
-// of forms and theme.
+// named computes and caches title segment widths for forms under the current theme.
 func (c *chrome) named(m *Model, forms []string) []int {
 	if !c.measured || c.measuredLook != m.look || !slices.Equal(c.measuredForms, forms) {
 		c.measured, c.measuredForms, c.measuredLook = true, slices.Clone(forms), m.look
@@ -1422,8 +1335,7 @@ func (c *chrome) named(m *Model, forms []string) []int {
 	return c.formWidths
 }
 
-// titleFit returns the longest title form that fully fits within avail columns with its notch and blanks, and the columns it takes. It
-// returns an empty title when no form fits.
+// titleFit selects the longest title variant in forms that fits within avail columns.
 func (m *Model) titleFit(e *entry, forms []string, avail int) (string, int) {
 	for i, tw := range e.chrome.named(m, forms) {
 		if tw > 0 && tw <= avail {
@@ -1433,8 +1345,7 @@ func (m *Model) titleFit(e *entry, forms []string, avail int) (string, int) {
 	return "", 0
 }
 
-// chrome caches the card edge drawings between frames: the ring, the title and its width, the status trailer, the buttons, the footer,
-// and the label and arming line for the sheet shown on the card.
+// chrome caches rendered border elements across frames.
 type chrome struct {
 	ring          ringCells
 	title         strip[titleKey]
@@ -1450,8 +1361,7 @@ type chrome struct {
 	arming        strip[armingKey]
 }
 
-// paintTitle writes the title piece, the notch and the chosen title form with a blank at each end, into the top edge of the face when it
-// fits whole within avail columns, and leaves it out otherwise. The title brightens calmly while the card comes into view.
+// paintTitle renders the title segment with focus notch or drag grip onto face when it fits within avail.
 func (m *Model) paintTitle(face screen, e *entry, title string, avail int, lit float64) {
 	tw := m.titleWidth(title)
 	if i := slices.Index(e.chrome.measuredForms, title); i >= 0 && e.chrome.measuredLook == m.look {
@@ -1460,7 +1370,7 @@ func (m *Model) paintTitle(face screen, e *entry, title string, avail int, lit f
 	if tw == 0 || tw > avail {
 		return
 	}
-	// The notch marks the card that takes the keys, so focus shows even where colors do not
+	// Draw focus notch whenever lit > 0.5 for non-color focus visibility.
 	key := titleKey{look: m.look, title: title, lit: lit, decode: e.decode, notch: lit > 0.5,
 		grips: m.hover == e && m.hoverGrip && e.ws != nil && (m.hoverEdge == rTitle || m.hoverEdge == rClose)}
 	e.chrome.title.of(m, key, func() string {
@@ -1481,15 +1391,14 @@ func (m *Model) paintTitle(face screen, e *entry, title string, avail int, lit f
 	}).draw(face, edgeLead, 0)
 }
 
-// statusKey is the drawing key for a card's status trailer.
+// statusKey is the cache key for a rendered top-border status trailer.
 type statusKey struct {
 	look uint64
 	text string
 	lit  float64
 }
 
-// paintStatus writes the status trailer, its text with a blank at each end, into the top edge ending at column end when it fits whole within
-// limit, and returns its width. A trailer too wide for the limit is left out and takes zero columns.
+// paintStatus renders the card Statuser trailer right-aligned at end if it fits within limit.
 func (m *Model) paintStatus(face screen, e *entry, end, limit int, lit float64) int {
 	s, ok := e.card.(Statuser)
 	if !ok {
@@ -1510,9 +1419,7 @@ func (m *Model) paintStatus(face screen, e *entry, end, limit int, lit float64) 
 	return st.width
 }
 
-// paintSelection inverts the window's content cells under the current text sweep, leaving the cells that something lies over. A picture
-// cell under the sweep becomes a blank in the sweep's colors, so the picture shows only around the sweep: kitty would read the cells'
-// inverted colors as another image, and the mark on a cell placed by position would keep the picture drawn over the sweep.
+// paintSelection highlights selected content cells while masking areas covered by sheets, overlays, toasts, and tray.
 func (m *Model) paintSelection(buf screen) {
 	s := m.sel
 	if s == nil || !s.moved {
@@ -1523,8 +1430,7 @@ func (m *Model) paintSelection(buf screen) {
 		return
 	}
 	r := m.contentRect(f)
-	// The card's sheet covers part of the content under the sweep. Windows painted over the card cover parts too with their frames: a
-	// zoomed or carried tile over a tile, and the floats over a tile or above a float in the pile
+	// Exclude areas covered by the sheet, zoomed/dragged tiles, and higher floats.
 	sheet, covered := m.sheetAt(s.e)
 	m.over = m.over[:0]
 	if ws := s.e.ws; ws != nil {
@@ -1542,8 +1448,7 @@ func (m *Model) paintSelection(buf screen) {
 			}
 		}
 	}
-	// The layers painted after the sweep cover parts with their frames as well: a dialog, the toasts and the tray. A layer that fades
-	// blends with the cells under it, so a sweep lit there would tint it.
+	// Exclude overlay, parting overlay, toasts, and tray frames.
 	if o := m.overlay; o != nil && o != s.e {
 		m.over = append(m.over, o.frame())
 	}
@@ -1581,18 +1486,16 @@ func (m *Model) paintSelection(buf screen) {
 	}
 }
 
-// paintBackdrop darkens every cell but the field a palette types into and the bell by the veil share, so the overlay stands out. A cell
-// picture goes under the veil one band of rows at a time: each cell is fully darkened once its band is under, and unchanged until then, so
-// the veil writes each picture cell once while it comes or leaves.
+// paintBackdrop dims the stage behind overlays (leaving the open palette field and bell bright) with banded image dimming.
 func (m *Model) paintBackdrop(amount float64) {
 	if m.theme.Plain {
 		return
 	}
 	t := m.theme
-	// The shaded colors stay cached between frames for each veil step, so a backdrop that does not move costs one lookup per cell
+	// Cache shaded colors per veil step across frames.
 	shader := func(dim float64) func(color.Color) color.Color {
 		shades := m.dimmed.at(m.look, dim)
-		// Cells next to each other mostly share their colors, so the last color shaded is answered without a lookup
+		// Fast-path consecutive cells with identical colors.
 		var lastIn, lastOut color.Color
 		return func(c color.Color) color.Color {
 			if c == lastIn && lastOut != nil {
@@ -1609,8 +1512,7 @@ func (m *Model) paintBackdrop(amount float64) {
 		}
 	}
 	shade := shader(backdropDim * amount)
-	// clear is how far the veil is off, in fade steps. Between the two ends, a picture goes under the veil by rows and comes out from the
-	// last row up while the veil leaves, the same way it appears with its card
+	// Quantize backdrop reveal into fadeSteps for banded image updates.
 	clear := int(fadeSteps) - int(math.Round(amount*fadeSteps))
 	var whole func(color.Color) color.Color
 	if clear > 0 {
@@ -1618,7 +1520,7 @@ func (m *Model) paintBackdrop(amount float64) {
 	}
 	fx, fw := m.fieldBox()
 	open := m.docked() != nil
-	// The bell answers a click under the veil too, so the veil leaves it bright
+	// Keep the notification bell clickable and un-dimmed above the backdrop.
 	bx, bw := m.bellBox()
 	for y := 0; y < m.height; y++ {
 		var picture []bool
@@ -1634,8 +1536,7 @@ func (m *Model) paintBackdrop(amount float64) {
 			if c == nil || c.Width == 0 {
 				continue
 			}
-			// A picture under the veil no longer marks an image with its colors. It becomes the blank cell under it, and the image that the
-			// terminal placed over it disappears
+			// Strip graphics markers under the backdrop so terminal images clear cleanly.
 			if gfx.Pictured(c) {
 				*c = uv.Cell{Content: " ", Width: 1, Style: uv.Style{Bg: c.Style.Bg}}
 			}
@@ -1654,8 +1555,7 @@ func (m *Model) paintBackdrop(amount float64) {
 	}
 }
 
-// A notification's text wraps to a third of the screen's width, within toastTextMin and toastTextMax columns, and to no fewer than
-// toastTextLeast columns where the screen is too narrow for toastTextMin.
+// Toast text wrapping limits and maximum visible toast line count.
 const (
 	toastTextLeast = 6
 	toastTextMin   = 32
@@ -1663,38 +1563,33 @@ const (
 	maxToastLines  = 3
 )
 
-// widestMark returns the level marks' maximum width in columns.
+// widestMark returns the maximum display width across notification level icons.
 func (m *Model) widestMark() int {
 	g := m.theme.Glyphs
 	return max(ansi.StringWidth(g.Info), ansi.StringWidth(g.Success), ansi.StringWidth(g.Warn), ansi.StringWidth(g.Fail))
 }
 
-// markLead returns the column a notification's text starts at after its level mark: space.Lead, or the widest level mark and a blank
-// where a style's marks are wider.
+// markLead returns the text indent after a notification level icon.
 func (m *Model) markLead() int { return max(space.Lead, m.widestMark()+1) }
 
-// toastFits reports whether a toast frame w by h fits on the screen, keeping edgeX columns from each side, from the stage's top row down.
+// toastFits reports whether a w-by-h toast fits within screen margins.
 func (m *Model) toastFits(w, h int) bool {
 	return w <= m.width-2*m.edgeX() && h <= m.height-m.toastTop()
 }
 
-// toastRoom reports whether the screen has room for a toast at all: a level mark's chip, which is the marks' maximum width with the full
-// inset and a border around it.
+// toastRoom reports whether the screen can fit at least a compact toast chip.
 func (m *Model) toastRoom() bool {
 	return m.toastFits(2+2*m.insetX()+m.widestMark(), 2+2*space.InsetY+1)
 }
 
-// noteWidth returns a notification's text wrap width in a frame that takes extra columns besides its border, its inset and its mark lead:
-// a third of the screen within toastTextMin and toastTextMax, no wider than the screen allows with edgeX columns kept at each side, and
-// never under toastTextLeast.
+// noteWidth computes the wrapped text width for notifications within stage bounds.
 func (m *Model) noteWidth(extra int) int {
 	w := min(max(m.width/3, toastTextMin), toastTextMax)
 	room := m.width - 2*m.edgeX() - 2 - 2*m.insetX() - m.markLead() - extra
 	return max(min(w, room), toastTextLeast)
 }
 
-// wrapNote returns a notification's text in rows of width columns: each of its lines wrapped at its spaces, and a word longer than a row
-// broken where the row ends, so no text is cut.
+// wrapNote wraps text into width-column lines with trailing spaces trimmed.
 func wrapNote(text string, width int) []string {
 	lines := strings.Split(render.Wrap(text, max(width, 1)), "\n")
 	for i, line := range lines {
@@ -1703,9 +1598,7 @@ func wrapNote(text string, width int) []string {
 	return lines
 }
 
-// toastBox returns a toast's screen box this frame and its opacity, and false while it is out of sight or the screen has no room for it.
-// At rest a toast keeps edgeX columns from the screen's right side. While it slides, it moves toward that side and fades by its slid share.
-// The mouse finds a toast in the same box.
+// toastBox returns the screen box and alpha for tt in the current frame, or false if hidden.
 func (m *Model) toastBox(tt *toast) (Box, float64, bool) {
 	d := m.toastRows(tt)
 	slide := min(max(tt.x.Pos, 0), 1)
@@ -1717,8 +1610,7 @@ func (m *Model) toastBox(tt *toast) (Box, float64, bool) {
 	return Box{X: x, Y: y, W: d.w, H: d.h}, 1 - slide, true
 }
 
-// toastAt returns the toast painted over the screen cell, the toast painted last where two overlap, and nil when no toast is there. A
-// toast on its way out is still found, so a click on it stops there.
+// toastAt returns the topmost toast at (x, y), including toasts sliding out.
 func (m *Model) toastAt(x, y int) *toast {
 	for i := len(m.toasts) - 1; i >= 0; i-- {
 		if b, _, ok := m.toastBox(m.toasts[i]); ok && b.contains(x, y) {
@@ -1728,11 +1620,7 @@ func (m *Model) toastAt(x, y int) *toast {
 	return nil
 }
 
-// paintToasts draws the toasts stacked in the stage's top right corner, each sliding and fading in and out at the screen's right side. A
-// toast is a frame with a border in its level's color, insetX blank columns and space.InsetY blank rows inside the border, and the level
-// mark in its own column with the text beside it in the full text color. Wrapped lines hang under the text. Its close mark sits
-// in its top edge, lit while the pointer is over the toast. Every toast is as wide as the others, and two toasts are space.Gap rows apart.
-// A screen too small for a toast's text with that frame shows the toast as a chip: its level mark alone in the frame.
+// paintToasts renders stacked toasts in the top-right corner with level borders and close buttons.
 func (m *Model) paintToasts() {
 	for _, tt := range m.toasts {
 		b, alpha, ok := m.toastBox(tt)
@@ -1754,7 +1642,7 @@ func (m *Model) paintToasts() {
 	}
 }
 
-// toastRing returns a toast's border color: the frame line tinted by the level's color, brighter while the pointer is over the toast.
+// toastRing returns the border color for a toast of level, brightened when hovered.
 func (m *Model) toastRing(level Level, hot bool) color.Color {
 	t := m.theme
 	_, fg := levelLook(level, t)
@@ -1771,15 +1659,13 @@ func (m *Model) toastRing(level Level, hot bool) color.Color {
 	return theme.Mix(edge, fg, 0.45)
 }
 
-// toastKey is a toast's drawing key besides its text and level: the theme and the screen's size, which set its text width, its inset and
-// whether its text fits.
+// toastKey is the cache key for toast dimensions and wrapped rows.
 type toastKey struct {
 	look          uint64
 	width, height int
 }
 
-// toastLook caches a toast's drawing: the key it was made for, its frame size, the inset inside its border, and one row per text line with
-// the mark and the text, as wide as every toast's text, or its chip's single row. A toast with no room on the screen has no size.
+// toastLook caches computed toast frame dimensions and rendered row strips.
 type toastLook struct {
 	key          toastKey
 	ok, chip     bool
@@ -1787,9 +1673,7 @@ type toastLook struct {
 	rows         []strip[toastKey]
 }
 
-// toastRows returns the toast's rows at the screen's size, wrapped and styled once for each theme and size: its mark in its own column on
-// the first row, and the text beside it on every row. A screen too small for that frame gets the toast's chip, its mark alone in a frame
-// with the full inset, and the toast is not shown on a screen too small even for that.
+// toastRows computes and caches wrapped, line-clamped toast rows (or a compact chip on tiny screens).
 func (m *Model) toastRows(tt *toast) *toastLook {
 	key := toastKey{look: m.look, width: m.width, height: m.height}
 	d := &tt.drawn
@@ -1806,12 +1690,14 @@ func (m *Model) toastRows(tt *toast) *toastLook {
 		clipped := make([]string, maxToastLines)
 		copy(clipped, lines[:maxToastLines])
 		last := clipped[maxToastLines-1]
-		if textW <= 1 {
-			last = "…"
-		} else if ansi.StringWidth(last) >= textW {
-			last = ansi.Truncate(last, textW-1, "") + "…"
+		ell := t.Glyphs.Ellipsis
+		ew := ansi.StringWidth(ell)
+		if textW <= ew {
+			last = ansi.Truncate(ell, textW, "")
+		} else if ansi.StringWidth(last)+ew > textW {
+			last = ansi.Truncate(last, textW-ew, "") + ell
 		} else {
-			last += "…"
+			last += ell
 		}
 		clipped[maxToastLines-1] = last
 		lines = clipped
@@ -1841,7 +1727,7 @@ func (m *Model) toastRows(tt *toast) *toastLook {
 	return d
 }
 
-// levelLook returns a level's mark and color, which the toasts, the tray, the bell and the readout show.
+// levelLook returns the icon and color for notification level.
 func levelLook(level Level, t theme.Theme) (string, color.Color) {
 	switch level {
 	case Success:
@@ -1854,7 +1740,7 @@ func levelLook(level Level, t theme.Theme) (string, color.Color) {
 	return t.Glyphs.Info, t.Ice
 }
 
-// Visits every border cell clockwise from the top left corner with its box drawing character
+// perimeter calls fn clockwise for every border cell of box (x, y, w, h).
 func (m *Model) perimeter(x, y, w, h int, fn func(px, py int, ch string)) {
 	b := m.theme.Border
 	for i := range w {
@@ -1885,8 +1771,7 @@ func (m *Model) perimeter(x, y, w, h int, fn func(px, py int, ch string)) {
 	}
 }
 
-// Close button in the top edge of the frame: the mark bold on a raised cell with a space either side, brighter as the card is lit and red
-// under the pointer
+// paintClose renders the top-border close button with focus brightness and hover highlight.
 func (m *Model) paintClose(face screen, f Box, hot bool, lit float64) {
 	t := m.theme
 	st := uv.Style{Fg: theme.Mix(t.TextDim, t.Text, 0.5+0.5*lit), Bg: theme.Mix(t.Surface, t.Steel, 0.7), Attrs: uv.AttrBold}
@@ -1899,7 +1784,7 @@ func (m *Model) paintClose(face screen, f Box, hot bool, lit float64) {
 		st = uv.Style{Fg: t.Text, Bg: t.Surface, Attrs: uv.AttrBold}
 	}
 	x := closeX(f)
-	// Blank surface cells on both sides separate the button from the line, like every edge piece
+	// Pad both sides with Surface cells so the button separates from the border line.
 	blank := uv.Style{Bg: t.Surface}
 	m.put(face, x-1, 0, " ", blank)
 	m.put(face, x, 0, " ", st)
@@ -1908,8 +1793,7 @@ func (m *Model) paintClose(face screen, f Box, hot bool, lit float64) {
 	m.put(face, x+closeW, 0, " ", blank)
 }
 
-// ringColors writes the ring border colors for key into out, clockwise from the top left corner: the gradient lit by focus with corner
-// brackets, an urgency pulse, a hovered grip and the cascade.
+// ringColors computes clockwise border colors for key including focus gradient, urgency pulse, grip, and cascade.
 func (m *Model) ringColors(out []color.Color, key ringKey) []color.Color {
 	t := m.theme
 	w, h := key.w, key.h
@@ -1949,18 +1833,16 @@ func (m *Model) ringColors(out []color.Color, key ringKey) []color.Color {
 	return out
 }
 
-// flowStride sets how a ring turns: one cell at a time for rings up to this many cells around, and in strides of n/flowStride cells past
-// that. Neighboring cells on a long gradient differ by less than a shade, so turning that ring cell by cell would redraw every row that the
-// card spans many times a second for a change that no user sees.
+// flowStride quantizes gradient rotation on large perimeters to avoid unnecessary full-border redraws.
 const flowStride = 64
 
-// turn returns the gradient offset around a ring of n cells at the current frame phase, with the same pace on every ring.
+// turn returns the quantized gradient offset around an n-cell perimeter.
 func (m *Model) turn(n int) int {
 	turn := int(m.phase)
 	return turn - turn%max(1, n/flowStride)
 }
 
-// bracket reports whether perimeter index k lies on the top left or bottom right frame corner bracket.
+// bracket reports whether perimeter index k falls on the top-left or bottom-right corner accents.
 func bracket(k, w, h int) bool {
 	perim := 2*(w+h) - 4
 	arm := min(3, w-1)
@@ -1974,7 +1856,7 @@ func bracket(k, w, h int) bool {
 	return false
 }
 
-// Share of an urgency pulse lit right now, full when motion is off
+// beat returns the current urgency pulse factor in [0.1, 1.0], or 1.0 when motion is off.
 func (m *Model) beat() float64 {
 	if m.motion == 0 {
 		return 1
@@ -1982,7 +1864,7 @@ func (m *Model) beat() float64 {
 	return 0.55 + 0.45*math.Sin(m.phase*pulseSpeed)
 }
 
-// Cascade intensity at perimeter index k, brightest at the comet head and fading along its tail
+// cascadeIntensity returns the comet highlight intensity at perimeter index k.
 func cascadeIntensity(perim, k, head int) float64 {
 	if perim <= 0 {
 		return 0
@@ -1995,7 +1877,7 @@ func cascadeIntensity(perim, k, head int) float64 {
 	return math.Exp(-float64(d) / cascadeTail)
 }
 
-// Clockwise perimeter index of the border cell nearest a point in frame coordinates
+// perimIndex returns the clockwise perimeter cell index nearest to frame-relative (px, py).
 func perimIndex(w, h, px, py int) int {
 	perim := max(2*(w+h)-4, 1)
 	px, py = min(max(px, 0), w-1), min(max(py, 0), h-1)
@@ -2018,12 +1900,10 @@ func (m *Model) urgencyColor(u Urgency) color.Color {
 	return m.theme.Pulse
 }
 
-// maxRings is the maximum number of ring lengths with a cached gradient, which covers the idle cards. A card that grows on screen passes
-// through more lengths, and the cache drops every gradient at once when it is full.
+// maxRings caps the per-perimeter-length gradient cache.
 const maxRings = 16
 
-// ring returns the gradient ring of n colors for a border with that perimeter, cached per length, or the still ring when the gradient does
-// not flow.
+// ring returns a cached n-color gradient for border rendering.
 func (m *Model) ring(n int) []color.Color {
 	if !m.flowing {
 		return m.stillRing
@@ -2043,8 +1923,7 @@ func (m *Model) ring(n int) []color.Color {
 	return r
 }
 
-// cursor returns the terminal cursor for the palette input, otherwise for the overlay or focused card in screen space. It returns nil when
-// the cursor is hidden or the window is blurred.
+// cursor returns the terminal cursor in screen coordinates for the palette or active card, or nil if hidden/blurred.
 func (m *Model) cursor() *tea.Cursor {
 	if m.blurred {
 		return nil
@@ -2089,18 +1968,17 @@ func (m *Model) cursor() *tea.Cursor {
 	return &out
 }
 
-// maxGlyphs is the maximum number of graphemes with a cached measured cell, which covers the chrome and the bar words. Text with more
-// graphemes clears the cache at once.
+// maxGlyphs caps the measured grapheme cell cache.
 const maxGlyphs = 4096
 
-// Writes one styled grapheme, reusing the measured cell for that grapheme
+// put writes one styled grapheme cell to buf using a cached cell template.
 func (m *Model) put(buf screen, x, y int, s string, st uv.Style) {
 	if x < 0 || y < 0 {
 		return
 	}
 	c, ok := m.glyphs[s]
 	if !ok {
-		// The clone is separate from the source text, so the cached cell does not keep that text alive
+		// Clone s so the cache key does not retain large backing strings.
 		s = strings.Clone(s)
 		nc := uv.NewCell(buf.WidthMethod(), s)
 		if nc == nil {
@@ -2116,15 +1994,14 @@ func (m *Model) put(buf screen, x, y int, s string, st uv.Style) {
 	buf.SetCell(x, y, &c)
 }
 
-// shadeCache caches the colors that one color change produces at each requested strength, such as a fade toward the surface by a dim.
-// The colors stay between frames while the theme stays, and the cache drops them all at once when they number more than maxShades.
+// shadeCache caches shaded/dimmed colors per theme look and strength.
 type shadeCache struct {
 	look uint64
 	size int
 	by   map[float64]map[color.Color]color.Color
 }
 
-// at returns the color map for amount under the theme. The caller adds new colors to the map and counts them in size.
+// at returns the color cache map for (look, amount), resetting on theme change or overflow.
 func (s *shadeCache) at(look uint64, amount float64) map[color.Color]color.Color {
 	if s.by == nil || s.look != look || s.size > maxShades {
 		s.by, s.look, s.size = map[float64]map[color.Color]color.Color{}, look, 0
@@ -2137,12 +2014,12 @@ func (s *shadeCache) at(look uint64, amount float64) map[color.Color]color.Color
 	return made
 }
 
-// Cell buffer that measures text by grapheme width so it matches lipgloss
+// screen wraps uv.Buffer with grapheme width measurement matching lipgloss.
 type screen struct {
 	*uv.Buffer
 }
 
-// Reuses the cell buffer between frames, reallocating only when the screen changes size
+// frame reallocates m.buf only when screen dimensions change.
 func (m *Model) frame() screen {
 	if m.buf.Buffer == nil || m.buf.Width() != m.width || m.buf.Height() != m.height {
 		m.buf = screen{uv.NewBuffer(m.width, m.height)}
@@ -2152,11 +2029,7 @@ func (m *Model) frame() screen {
 
 func (screen) WidthMethod() uv.WidthMethod { return uv.WidthMethod(ansi.GraphemeWidth) }
 
-// paintHints paints the card's buttons into its bottom edge and records the columns each covers. The one enter presses is lit, and each
-// shows the key that presses it after its label (buttonKeys). In an edge too narrow for every button the first, which enter presses, and
-// the last, the way out, stay while the buttons between them go from the right. A button is never cut. When the remaining buttons are
-// still too wide, the row slides to keep the lit button visible, with an arrow on each side that has more, and a button too wide for the
-// row with no other button leaves the row empty.
+// paintHints renders bottom-border action buttons and records their clickable spans, scrolling to keep the selected button visible.
 func (m *Model) paintHints(face screen, e *entry, x0, y, sx, w int) {
 	hints := hintsOf(e.card)
 	keyed := m.buttonKeys(e, hints)
@@ -2185,30 +2058,20 @@ func (m *Model) paintHints(face screen, e *entry, x0, y, sx, w int) {
 	}
 }
 
-// buttonKey is the key that presses one card button: the chord in legend spelling, which is empty when the button has no key, and
-// whether the manager presses the button on that key itself, which it does for a number and for a key that the card gave the button. The
-// keymap presses every other button through the action bound to the key.
+// buttonKey describes the shortcut assigned to a card button (own=true when handled ahead of the keymap).
 type buttonKey struct {
 	chord string
 	own   bool
 }
 
-// buttonDigits lists the number keys that buttons take, in the order they are given out.
+// buttonDigits defines the numeric shortcut assignment order for card buttons.
 const buttonDigits = "1234567890"
 
-// buttonKeys returns the key that presses each card button, in hint order. A button takes one key, and no two buttons on a card take the
-// same key. The key is the key that the card gave the button (Hint.Key), otherwise the first key among enter, esc, y and n that the keymap
-// binds to the button action, otherwise the key that the card binds to the second action for the button (Hint.By). The first button takes
-// enter when no action in the card contexts binds enter. A window on the stage shows the action key for a button that still has no key,
-// and every remaining button takes the next free number. Buttons on a dialog or a sheet take only enter, esc, y, n and numbers. A button
-// takes a key from the keymap only while pressing that key fires the button action: the card binds the key to that action, or binds the
-// key to no action and does not type it. A list row button bound to enter has no key while the open list search bar has enter. While the
-// card takes text (TakesText), a number or a letter types, so no button takes a number or a letter, and no button takes a number under
-// the open notification tray, because the tray buttons take the numbers.
+// buttonKeys assigns unique shortcut keys to card hints, respecting explicit Hint.Key, bound actions, secondary By actions, and typing state.
 func (m *Model) buttonKeys(e *entry, hints []Hint) []buttonKey {
 	out := make([]buttonKey, len(hints))
 	texted := TakesText(e.card)
-	// The open tray's buttons take the numbers, so the window under it gives them up
+	// Suppress digit shortcuts while the notification tray is open.
 	typing := texted || m.tray.on
 	prompt := e.ws == nil || e.host != nil
 	used := map[string]bool{}
@@ -2219,7 +2082,7 @@ func (m *Model) buttonKeys(e *entry, hints []Hint) []buttonKey {
 		used[chord], out[i] = true, buttonKey{chord: chord, own: own}
 		return true
 	}
-	// The action that the card binds each key to now (bound), looked up once per key
+	// Cache per-chord action lookups for e.
 	binds := map[string]string{}
 	bound := func(chord string) string {
 		id, known := binds[chord]
@@ -2229,8 +2092,7 @@ func (m *Model) buttonKeys(e *entry, hints []Hint) []buttonKey {
 		}
 		return id
 	}
-	// fires reports whether the key pressed now fires the action. The card binds the key to that action, or it binds the key to no action
-	// and does not type it, which leaves the key to the manager and the global keys
+	// fires reports whether pressing chord executes action directly.
 	fires := func(chord, action string) bool {
 		if chord == "" {
 			return false
@@ -2255,7 +2117,7 @@ func (m *Model) buttonKeys(e *entry, hints []Hint) []buttonKey {
 		if key := m.keys.Pressed(hints[i].Action); fires(key, hints[i].Action) && take(i, key, false) {
 			continue
 		}
-		// The card runs the button on a second action, so the key that the card binds to that action presses the button
+		// Fall back to the secondary action's bound key when provided.
 		if by := hints[i].By; by != "" {
 			if key := m.keys.Pressed(by); key != "" && bound(key) == by {
 				take(i, key, false)
@@ -2286,8 +2148,7 @@ func (m *Model) buttonKeys(e *entry, hints []Hint) []buttonKey {
 	return out
 }
 
-// givenKey returns the key that a card gave its button, in legend spelling. It returns false when a button cannot take the key: any key
-// other than y, n and the numbers.
+// givenKey validates and formats an explicit Hint.Key ('y', 'n', or a digit).
 func givenKey(key string) (string, bool) {
 	chord, err := keys.Parse(key)
 	if err != nil || chord != "y" && chord != "n" && !keys.Button(chord) {
@@ -2296,8 +2157,7 @@ func givenKey(key string) (string, bool) {
 	return keys.Format(chord), true
 }
 
-// pressed returns the button action that the key press fires through the manager: the button with the pressed number, or with the
-// pressed key that its card gave it. It reports false on any other key, and while the card bottom edge has no buttons.
+// pressed checks whether msg matches an own-handled button shortcut on target.
 func (m *Model) pressed(target *entry, msg tea.KeyPressMsg) (string, bool) {
 	if len(target.buttons) == 0 {
 		return "", false
@@ -2317,9 +2177,7 @@ func (m *Model) pressed(target *entry, msg tea.KeyPressMsg) (string, bool) {
 	return "", false
 }
 
-// hintsKey lists the inputs for the card bottom edge buttons besides the hints: the theme, the keys and the language for their words, the
-// width, the selected button and the first visible button, whether the pointer is over the card and the button under it, and the key for
-// each button.
+// hintsKey is the cache key for rendered bottom-border buttons.
 type hintsKey struct {
 	look, keys, lang uint64
 	w, button, first int
@@ -2328,8 +2186,7 @@ type hintsKey struct {
 	keyed            string
 }
 
-// laidHints caches the last button layout for a card: the source hints, the row the buttons draw, the actions in order, the selected
-// button and the first visible button, and the columns that each button covers, counted from the frame left edge.
+// laidHints caches rendered button strips, action order, selection state, and click spans.
 type laidHints struct {
 	from          []Hint
 	row           strip[hintsKey]
@@ -2338,8 +2195,7 @@ type laidHints struct {
 	spans         []hintSpan
 }
 
-// layHints lays the hints' buttons out for the key: the buttons that show at the width, the selected button and the row they draw, each
-// button with its key from keyed. The row has a blank cell at each end and fits the edge between its corners and line cells.
+// layHints computes visible button layout, overflow dropping/scrolling, and clickable spans.
 func (m *Model) layHints(c *laidHints, hints []Hint, keyed []buttonKey, key hintsKey) {
 	c.buttons, c.spans, c.button, c.first = c.buttons[:0], c.spans[:0], key.button, key.first
 	var labels, chords []string
@@ -2350,7 +2206,7 @@ func (m *Model) layHints(c *laidHints, hints []Hint, keyed []buttonKey, key hint
 			c.buttons = append(c.buttons, h.Action)
 		}
 	}
-	// The buttons share the edge less its corners and the blank at either end of the row
+	// Reserve corners and 1-cell padding at both ends of the button row.
 	room := key.w - 2*edgeLead - 2
 	if len(labels) == 0 || room <= 0 {
 		c.buttons = c.buttons[:0]
@@ -2360,7 +2216,7 @@ func (m *Model) layHints(c *laidHints, hints []Hint, keyed []buttonKey, key hint
 	if c.button >= len(labels) {
 		c.button = 0
 	}
-	// span returns a button's width: its label and its key, if the button has a key, with a blank at each end
+	// span returns the rendered column width of button i.
 	span := func(i int) int {
 		width := ansi.StringWidth(labels[i]) + 2
 		if chords[i] != "" {
@@ -2372,8 +2228,7 @@ func (m *Model) layHints(c *laidHints, hints []Hint, keyed []buttonKey, key hint
 	for i := range labels {
 		total += span(i)
 	}
-	// When the row is too narrow for every button, the buttons between the first and the last are dropped from the right until the row
-	// fits, and the selected button moves with the rest
+	// Drop middle buttons from right to left when total width exceeds room.
 	if n := len(labels); total > room {
 		at := c.button
 		for i := n - 2; i >= 1 && total > room; i-- {
@@ -2404,8 +2259,7 @@ func (m *Model) layHints(c *laidHints, hints []Hint, keyed []buttonKey, key hint
 			if width := span(last); used+width+more <= room {
 				used += width
 			} else if last == first {
-				// A button shows whole with its key and its blanks or not at all, so a button too wide for the row on its own leaves the row
-				// without any buttons
+				// Hide all buttons if even a single button cannot fit.
 				c.buttons, c.spans = c.buttons[:0], c.spans[:0]
 				c.row.set(m, key, "", 0)
 				return
@@ -2423,7 +2277,7 @@ func (m *Model) layHints(c *laidHints, hints []Hint, keyed []buttonKey, key hint
 	base := lipgloss.NewStyle().Background(t.Surface)
 	dim := base.Foreground(t.TextDim)
 	var sb strings.Builder
-	// Columns counted from the left edge of the frame the buttons sit in, after the corner, the line and the row's leading blank
+	// Offset spans from the frame's left edge.
 	const start = edgeLead + 1
 	col := start
 	sb.WriteString(base.Render(" "))
@@ -2464,7 +2318,7 @@ func (m *Model) layHints(c *laidHints, hints []Hint, keyed []buttonKey, key hint
 	c.row.set(m, key, sb.String(), col-start+2)
 }
 
-// buttonLabel returns the button word, its own label or the action label, with a capital first letter.
+// buttonLabel returns the capitalized display label for hint h.
 func (m *Model) buttonLabel(h Hint) string {
 	label := h.Label
 	if label == "" {
@@ -2479,9 +2333,7 @@ func (m *Model) buttonLabel(h Hint) string {
 	return lang.Upper(string(first)) + label[size:]
 }
 
-// paintFooter writes the card footer, its status, into the bottom edge on the frame surface, with one part from the left corner and one
-// part up to the right corner and the border between them, and records the spans that a click fires. A card with a footer lists its
-// important keys in the footer, so no legend is painted over the footer.
+// paintFooter renders left and right footer segments into the bottom border and records clickable spans.
 func (m *Model) paintFooter(face screen, e *entry, line FooterLine, sx, w, h int) {
 	e.hints, e.buttons = e.hints[:0], e.buttons[:0]
 	room := footerRoom(w)
@@ -2491,7 +2343,7 @@ func (m *Model) paintFooter(face screen, e *entry, line FooterLine, sx, w, h int
 		m.layFooter(c, key)
 	}
 	lw, rw := c.lw, c.rw
-	// Each part's text starts after the corner, the line and the part's leading blank, and ends before the same at the right
+	// Offset left and right segments past corners and padding.
 	leftAt, rightAt := edgeLead+1, w-edgeLead-1-rw
 	if lw > 0 {
 		c.left.draw(face, leftAt-1, h-1)
@@ -2510,11 +2362,10 @@ func (m *Model) paintFooter(face screen, e *entry, line FooterLine, sx, w, h int
 	}
 }
 
-// footerRoom returns the columns the two parts of a footer share on a bottom edge w wide: the edge less its corners, the blank at either
-// end of both parts and the line kept between them.
+// footerRoom returns the combined column budget for left and right footer segments.
 func footerRoom(w int) int { return w - 2*edgeLead - 4 - edgeGap }
 
-// footerOf returns the card footer, or the shown tab footer for a tab group. It returns false when the card does not implement Footer.
+// footerOf returns the Footer implementation for c or its active tab.
 func footerOf(c Card) (Footer, bool) {
 	if g, grouped := c.(*Tabs); grouped {
 		return footerOf(g.current())
@@ -2523,8 +2374,7 @@ func footerOf(c Card) (Footer, bool) {
 	return f, ok
 }
 
-// footerLine returns the footer line that the card paints into its bottom edge at the room. It returns false when the card has no footer
-// or nothing to show there now, and then the edge keeps the buttons.
+// footerLine queries c.Footer(room) and reports whether non-empty footer content exists.
 func footerLine(c Card, room int) (FooterLine, bool) {
 	f, ok := footerOf(c)
 	if !ok || room <= 0 {
@@ -2534,7 +2384,7 @@ func footerLine(c Card, room int) (FooterLine, bool) {
 	return line, line.Left != "" || line.Right != ""
 }
 
-// lineOf returns the card top edge line, or the shown tab line for a tab group. It returns false when the card does not implement Liner.
+// lineOf returns the Liner Line for c or its active tab.
 func lineOf(c Card) (Line, bool) {
 	if g, grouped := c.(*Tabs); grouped {
 		return lineOf(g.current())
@@ -2545,8 +2395,7 @@ func lineOf(c Card) (Line, bool) {
 	return Line{}, false
 }
 
-// holderOf returns the card that shows its line's facts in its content, the shown tab for a tab group. It returns false when the card
-// shows its facts only on the edge.
+// holderOf returns the FactsHolder implementation for c or its active tab.
 func holderOf(c Card) (FactsHolder, bool) {
 	if g, grouped := c.(*Tabs); grouped {
 		return holderOf(g.current())
@@ -2555,8 +2404,7 @@ func holderOf(c Card) (FactsHolder, bool) {
 	return h, ok
 }
 
-// lineFits reports whether the line's doing text, all the line's facts and the title's longest form fit whole together within room columns
-// on the entry's top edge, each piece with its blanks and edgeGap line cells between the title and the line. A line without facts fits.
+// lineFits reports whether Doing, all Facts, and the longest title fit together within room.
 func (m *Model) lineFits(e *entry, l Line, forms []string, room int) bool {
 	if len(l.Facts) == 0 {
 		return true
@@ -2568,7 +2416,7 @@ func (m *Model) lineFits(e *entry, l Line, forms []string, room int) bool {
 	return lw <= room
 }
 
-// lineKey lists the inputs for a card top edge line.
+// lineKey is the cache key for top-border status lines.
 type lineKey struct {
 	look                 uint64
 	doing, facts, titles string
@@ -2576,17 +2424,13 @@ type lineKey struct {
 	lit                  float64
 }
 
-// laidLine is a top edge line as last fitted: the facts it shows, the title form that shows beside it, and its drawn row. The form is -1
-// when no form shows.
+// laidLine caches fitted facts count, selected title index, and rendered row strip.
 type laidLine struct {
 	shown, form int
 	row         strip[lineKey]
 }
 
-// paintLine fits the line into room columns beside the title and draws it ending at column end of the face (fitLine): doing with every fact
-// beside the title's longest form when they all fit, otherwise doing beside the longest title form that fits and no fact. A click on the
-// line's facts opens every fact. A line with a doing text too wide for the room, with its blanks, is left out and leaves the room to the
-// title. It records where a click fires the line's action, and returns the title form that shows and the columns it keeps.
+// paintLine renders the top-border status line beside the best-fitting title and records its click range.
 func (m *Model) paintLine(face screen, e *entry, l Line, forms []string, room, end, sx int, lit float64) (string, int) {
 	widths := e.chrome.named(m, forms)
 	key := lineKey{look: m.look, doing: l.Doing, facts: strings.Join(l.Facts, "\x00"), room: room, titles: strings.Join(forms, "\x00"), lit: lit}
@@ -2617,10 +2461,10 @@ func (m *Model) paintLine(face screen, e *entry, l Line, forms []string, room, e
 	return title, kept
 }
 
-// lineSep separates the parts of a top edge line.
+// lineSep separates segments of a top-border status line.
 const lineSep = " · "
 
-// lineWidth returns the columns that the line takes with n facts shown, a blank at each end. A line without text takes 0 columns.
+// lineWidth returns the column width of l with n facts and side padding.
 func lineWidth(l Line, n int) int {
 	w, parts := 2, 0
 	if l.Doing != "" {
@@ -2640,11 +2484,7 @@ func lineWidth(l Line, n int) int {
 	return w
 }
 
-// fitLine returns how many facts show, all of them or none, and which title form shows beside the line, with the title forms' widths given
-// longest first. The form is -1 when no form shows. The facts show only beside the title's longest form, or on an edge without a title,
-// when doing and all the facts fit whole there with it (Model.lineFits). Otherwise no fact shows, and doing takes the room beside the
-// longest form that fits with it. A doing text too wide for the room leaves the line out, and the title takes the widest form that fits
-// the room alone. No single fact is ever left out, so the facts never show some and hide others.
+// fitLine picks all facts (with longest title) or none (with Doing and best-fitting title) to fit room.
 func fitLine(l Line, titles []int, room int) (shown, form int) {
 	fits := func(n, tw int) bool {
 		lw := lineWidth(l, n)
@@ -2682,8 +2522,7 @@ func fitLine(l Line, titles []int, room int) (shown, form int) {
 	return 0, -1
 }
 
-// lineText returns the line's text with n facts and a blank at each end, and an empty text when the line has nothing to say or does not
-// fit whole within room, which happens only when the doing text on its own is wider than the room.
+// lineText formats the top-border status line with n facts, or "" if empty or wider than room.
 func (m *Model) lineText(l Line, n, room int) string {
 	t := m.theme
 	base := lipgloss.NewStyle().Background(t.Surface)
@@ -2699,21 +2538,20 @@ func (m *Model) lineText(l Line, n, room int) string {
 	return base.Render(" ") + strings.Join(parts, base.Render(" ")+sep+base.Render(" ")) + base.Render(" ")
 }
 
-// footerKey lists the inputs for a card footer.
+// footerKey is the cache key for a card footer.
 type footerKey struct {
 	look        uint64
 	left, right string
 	room        int
 }
 
-// laidFooter caches the last footer layout for a card: the widths for its two parts, and the row that each part draws on the frame surface.
+// laidFooter caches rendered left/right footer strips and widths.
 type laidFooter struct {
 	lw, rw      int
 	left, right strip[footerKey]
 }
 
-// layFooter fits the two parts of a footer into the room, each whole or left out, the left part first, and draws each with a surface
-// blank at either end. Every cell its text leaves without a background is given the surface, so the part blends with the frame.
+// layFooter renders left and right footer strips within key.room and backfills Surface background.
 func (m *Model) layFooter(c *laidFooter, key footerKey) {
 	t := m.theme
 	left, right := key.left, key.right
@@ -2738,7 +2576,7 @@ func (m *Model) layFooter(c *laidFooter, key footerKey) {
 	surfaced(&c.right, pad+right+pad)
 }
 
-// sideOf returns the frame edge for the clockwise perimeter index k.
+// sideOf returns the frame edge corresponding to clockwise perimeter index k.
 func sideOf(k, w, h int) region {
 	switch {
 	case k < w:

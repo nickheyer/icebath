@@ -12,64 +12,64 @@ import (
 	langfuseconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/langfuse/config"
 )
 
-// Path of Langfuse's OpenTelemetry ingestion of traces below its address
+// tracesPath is the Langfuse OTLP trace ingestion path.
 const tracesPath = "/api/public/otel/v1/traces"
 
-// Service the traces name when the profile's variables name none, as alpha named it
+// defaultService is the fallback OpenTelemetry service.name.
 const defaultService = "icebath-agent"
 
-// Starts of the keys Langfuse issues
+// Expected prefixes for Langfuse project API keys.
 const (
 	publicPrefix = "pk-lf-"
 	secretPrefix = "sk-lf-"
 )
 
-// What is left of a key after its start that a template holds rather than a key, and the words a template's key holds
+// Placeholder patterns used to detect unconfigured template keys.
 var (
 	templateRests = map[string]bool{"": true, "...": true, "***": true}
 	templateWords = []string{"placeholder", "your-", "your_", "changeme", "change-me", "test-key", "example", "unset", "dummy", "xxx"}
 )
 
-// Variables of CI systems whose commit marks the release when the settings name none, in the order alpha read them
+// releaseVariables lists CI environment variables checked for fallback release metadata.
 var releaseVariables = []string{"RENDER_GIT_COMMIT", "CI_COMMIT_SHA", "CIRCLE_SHA1", "SOURCE_VERSION", "TRAVIS_COMMIT", "GIT_COMMIT", "GITHUB_SHA",
 	"BITBUCKET_COMMIT", "BUILD_SOURCEVERSION", "DRONE_COMMIT_SHA"}
 
-// An environment Langfuse takes: lower case letters, digits, dashes and underscores, at most 40, not starting with langfuse
+// environmentPattern validates Langfuse environment names.
 var environmentPattern = regexp.MustCompile(`^[a-z0-9_-]{1,40}$`)
 
-// Where the traces of one profile go and with what, as its settings and variables say now
+// Target stores resolved Langfuse export settings and validation state for a profile.
 type Target struct {
-	// The profile sends its traces, otherwise why not, a sentence a user reads
+	// Active export flag and reason when disabled or invalid.
 	On  bool
 	Off string
-	// The user turned sending on
+	// Whether tracing is enabled in config.
 	Enabled bool
-	// Keys of the project, and whether each is set
+	// Configured API keys.
 	Public, Secret string
-	// Address of the Langfuse as it is used, and as the settings write it, every ${NAME} kept, which is what a user is told
+	// Effective base URL and unexpanded display URL.
 	Base, Shown string
-	// Address the spans are posted to
+	// Full OTLP trace export URL.
 	Endpoint string
-	// The address is Langfuse Cloud's, whose keys carry their starts
+	// True when targeting Langfuse Cloud.
 	Cloud bool
-	// What keeps the keys from being used, each a sentence. And what is odd of them without stopping them
+	// Validation errors and non-fatal warnings.
 	Problems, Warnings []string
-	// Environment and release the traces are marked with, empty for none
+	// Optional trace environment and release tags.
 	Environment, Release string
-	// Service the resource names, and the other attributes of the resource the profile's variables give
+	// OpenTelemetry service name and extra resource attributes.
 	Service  string
 	Resource [][2]string
-	// Share of the traces kept, from 0 to 1
+	// Trace sampling rate in [0, 1].
 	Sample float64
-	// What the traces carry of what sessions say, and the bounds of it
+	// Capture mode, truncation bounds, and privacy flags.
 	Capture        string
 	Chars, Depth   int
 	Media, EndUser bool
-	// Each step of the tracing is said in the log at info
+	// Enables info-level tracing logs.
 	Verbose bool
 }
 
-// Where the traces of the profile go, as its settings say now
+// traces.Of resolves and validates Langfuse export settings for cfg.
 func Of(cfg *config.Config) Target {
 	t := Target{Enabled: cfg.GetBool(langfuseconfig.Enabled), Public: strings.TrimSpace(cfg.GetString(langfuseconfig.PublicKey)),
 		Secret: strings.TrimSpace(cfg.GetString(langfuseconfig.SecretKey)), Capture: capture(cfg), Chars: max(cfg.GetInt(langfuseconfig.MaxChars), 100),
@@ -83,8 +83,8 @@ func Of(cfg *config.Config) Target {
 	}
 	parsed, err := url.Parse(t.Base)
 	if err != nil || parsed.Host == "" || parsed.Scheme != "http" && parsed.Scheme != "https" {
-		t.Problems = append(t.Problems, "The address of Langfuse, "+t.Shown+", is not a web address. Set one such as "+
-			langfuseconfig.DefaultBaseURL+" under Langfuse in the settings.")
+		t.Problems = append(t.Problems, "Invalid Langfuse address \""+t.Shown+"\". Set a valid HTTP(S) URL such as "+
+			langfuseconfig.DefaultBaseURL+" in Langfuse settings.")
 	} else {
 		host := strings.TrimRight(strings.ToLower(parsed.Hostname()), ".")
 		t.Cloud = host == "langfuse.com" || strings.HasSuffix(host, ".langfuse.com")
@@ -92,14 +92,14 @@ func Of(cfg *config.Config) Target {
 	t.check("public key", t.Public, publicPrefix)
 	t.check("secret key", t.Secret, secretPrefix)
 	if t.Public != "" && t.Public == t.Secret {
-		t.Problems = append(t.Problems, "The public key and the secret key are the same. Copy each from the project's settings in Langfuse.")
+		t.Problems = append(t.Problems, "Public key and secret key are identical. Copy each key from your Langfuse project settings.")
 	}
 	if environment := strings.TrimSpace(cfg.GetString(langfuseconfig.Environment)); environment != "" {
 		if environmentPattern.MatchString(environment) && !strings.HasPrefix(environment, "langfuse") {
 			t.Environment = environment
 		} else {
-			t.Warnings = append(t.Warnings, "Langfuse takes no environment named "+environment+", so the traces are marked with none. Use lower "+
-				"case letters, digits, dashes and underscores, not starting with langfuse.")
+			t.Warnings = append(t.Warnings, "Invalid Langfuse environment \""+environment+"\", so it is omitted. Use up to 40 lowercase "+
+				"letters, digits, dashes, or underscores, not starting with langfuse.")
 		}
 	}
 	t.Release = strings.TrimSpace(cfg.GetString(langfuseconfig.Release))
@@ -113,22 +113,22 @@ func Of(cfg *config.Config) Target {
 	t.Sample = min(max(cast.ToFloat64(cfg.Get(langfuseconfig.SampleRate)), 0), 1)
 	switch {
 	case !t.Enabled:
-		t.Off = "Sending traces is off for this profile."
+		t.Off = "Trace export is disabled for this profile."
 	case t.Public == "" || t.Secret == "":
-		t.Off = "Both keys of the Langfuse project are needed. Set them under Langfuse in the settings."
+		t.Off = "Both Langfuse project keys are required. Set them in Langfuse settings."
 	case len(t.Problems) > 0:
 		t.Off = t.Problems[0]
 	case strings.EqualFold(strings.TrimSpace(cfg.Getenv("LANGFUSE_TRACING_ENABLED")), "false"):
-		t.Off = "LANGFUSE_TRACING_ENABLED is false in the profile's variables, which stops the traces whatever the settings say."
+		t.Off = "LANGFUSE_TRACING_ENABLED is false in environment variables, overriding settings."
 	case config.Yes(cfg.Getenv("OTEL_SDK_DISABLED")):
-		t.Off = "OTEL_SDK_DISABLED is set in the profile's variables, which stops the traces whatever the settings say."
+		t.Off = "OTEL_SDK_DISABLED is set in environment variables, overriding settings."
 	default:
 		t.On = true
 	}
 	return t
 }
 
-// What the traces carry of what sessions say, as the settings name it. A name they do not know is the masked text
+// capture returns the normalized capture mode, defaulting to sanitized.
 func capture(cfg *config.Config) string {
 	switch mode := strings.ToLower(strings.TrimSpace(cfg.GetString(langfuseconfig.Capture))); mode {
 	case langfuseconfig.CaptureMetadata, langfuseconfig.CaptureFull:
@@ -137,8 +137,7 @@ func capture(cfg *config.Config) string {
 	return langfuseconfig.CaptureSanitized
 }
 
-// Notes what is wrong with a key as given: a key a template holds, or one without the start Langfuse Cloud gives every key. Elsewhere a
-// missing start is only said, a server of the user's own may issue keys of its own
+// check validates a Langfuse key against placeholder patterns and expected cloud prefixes.
 func (t *Target) check(what, key, prefix string) {
 	if key == "" {
 		return
@@ -150,19 +149,17 @@ func (t *Target) check(what, key, prefix string) {
 	}
 	switch {
 	case template:
-		t.Problems = append(t.Problems, "The "+what+" looks like a template rather than a key Langfuse issued. Copy the real one from the "+
-			"project's settings in Langfuse.")
+		t.Problems = append(t.Problems, "The "+what+" looks like a placeholder template. Copy the real key from your Langfuse project settings.")
 	case !strings.HasPrefix(key, prefix) && t.Cloud:
-		t.Problems = append(t.Problems, "The "+what+" does not start with "+prefix+", as every key of Langfuse Cloud does. Check that the two "+
-			"keys are not swapped, and copy them again from the project's settings.")
+		t.Problems = append(t.Problems, "The "+what+" does not start with "+prefix+", which Langfuse Cloud keys require. Verify that public "+
+			"and secret keys are not swapped.")
 	case !strings.HasPrefix(key, prefix):
-		t.Warnings = append(t.Warnings, "The "+what+" does not start with "+prefix+". A Langfuse server of your own may issue such keys, "+
-			"otherwise check that the two keys are not swapped.")
+		t.Warnings = append(t.Warnings, "The "+what+" does not start with "+prefix+". Self-hosted servers may use custom keys. Otherwise, "+
+			"verify the keys are not swapped.")
 	}
 }
 
-// Name of the service the traces come from and the other attributes of their resource, as OpenTelemetry's variables of the profile give
-// them: OTEL_SERVICE_NAME, then service.name of OTEL_RESOURCE_ATTRIBUTES, otherwise icebath-agent
+// resource extracts service.name and OTEL_RESOURCE_ATTRIBUTES from environment variables.
 func resource(cfg *config.Config) (string, [][2]string) {
 	var pairs [][2]string
 	service := ""

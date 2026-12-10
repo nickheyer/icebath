@@ -16,8 +16,8 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// declared is a store that answers the stats, the capabilities and the health that a test gives it. With latches set, its probe latches
-// the state the way the SQLite store latches a file whose probe read met structural damage
+// declared is an in-memory test store with configurable stats, capabilities, and health. When latches is true, Probe sets latched to
+// simulate a SQLite store encountering structural corruption.
 type declared struct {
 	sessions.Store
 	caps    sessions.Capabilities
@@ -48,7 +48,7 @@ func (d *declared) Probe(context.Context) sessions.Probe {
 	return d.found
 }
 
-// statsOf answers a Stats request through the sessions service, over the store as the storage that the settings select
+// statsOf issues a Stats request through the sessions service backed by store in the default profile.
 func statsOf(t *testing.T, store *declared) *sessionsv1.StatsResponse {
 	t.Helper()
 	dir := t.TempDir()
@@ -73,15 +73,14 @@ func statsOf(t *testing.T, store *declared) *sessionsv1.StatsResponse {
 		t.Fatal(err)
 	}
 	if response.GetSessions() != 2 || response.GetMessages() != 5 || response.GetProfile() != "default" {
-		t.Fatalf("Stats answered %d sessions and %d messages for %q, want the store's 2 and 5 for default", response.GetSessions(),
-			response.GetMessages(), response.GetProfile())
+		t.Fatalf("Stats returned (%d sessions, %d messages, profile %q), want (2, 5, %q)", response.GetSessions(),
+			response.GetMessages(), response.GetProfile(), "default")
 	}
 	return response
 }
 
-// archiving is a store that keeps the sessions a test gives it in memory and changes them as the runtime authority does: each receipted
-// change applies its command to one session and moves the session's runtime revision by one, an exact retry under the same request id
-// answers its receipt and changes nothing, and a change sent with a revision the session moved past is refused with revision_conflict
+// archiving is an in-memory store simulating runtime authority receipts and optimistic revision checks. Each mutation increments
+// RuntimeRevision by one, matching request IDs replay from receipts, and stale revisions return revision_conflict.
 type archiving struct {
 	sessions.Store
 	rows     map[string]*sessionsv1.Session
@@ -90,8 +89,7 @@ type archiving struct {
 
 func (a *archiving) Stores() map[string]sessions.Store { return map[string]sessions.Store{"sqlite": a} }
 
-// Archive selects the sessions of the filter's profile that the filter names, leaving out archived ones as the store does, and archives
-// them unless the run is dry
+// Archive selects unarchived sessions matching filter IDs in the target profile and marks them archived unless dryRun is true.
 func (a *archiving) Archive(_ context.Context, filter *sessionsv1.Filter, dryRun bool) (*sessionsv1.ArchiveResponse, error) {
 	out := &sessionsv1.ArchiveResponse{}
 	for _, id := range filter.GetIds() {
@@ -126,7 +124,7 @@ func (a *archiving) CurrentEpoch(context.Context) (authority.Epoch, bool, error)
 
 func (a *archiving) Runtime() authority.Runtime { return archivingRuntime{a: a} }
 
-// archivingRuntime is the runtime authority of an archiving store
+// archivingRuntime implements Runtime for archiving.
 type archivingRuntime struct {
 	authority.Runtime
 	a *archiving
@@ -154,7 +152,7 @@ func (r archivingRuntime) Mutate(_ context.Context, _ authority.Epoch, m authori
 	return out, nil
 }
 
-// archiveService returns the sessions service over the store as the storage that the settings select
+// archiveService creates a sessions service backed by store in the default profile.
 func archiveService(t *testing.T, store *archiving) *service {
 	t.Helper()
 	dir := t.TempDir()
@@ -177,11 +175,8 @@ func archiveService(t *testing.T, store *archiving) *service {
 	return &service{config: cfg, sessions: host}
 }
 
-// An archive with a request id commits the archive of each matching session as a receipted change of its own: one session with the
-// revision the client read is archived and its revision moves by one, and the same archive sent again moves no revision, answering the
-// session from its receipt when the filter takes archived sessions and archiving nothing when it does not. A filter of two sessions
-// archives both, one revision each, unless the archive carries a fence, which fits one session and is refused before anything changes.
-// An archive of one session with a revision the session moved past is refused with revision_conflict and archives nothing
+// TestArchiveWithARequestIDCommitsEachSessionAsAReceiptedChange verifies receipted per-session archiving, replay behavior with and
+// without IncludeArchived, rejection of multi-target revision fences, and stale revision conflicts.
 func TestArchiveWithARequestIDCommitsEachSessionAsAReceiptedChange(t *testing.T) {
 	store := &archiving{rows: map[string]*sessionsv1.Session{
 		"one":   {Id: "one", Profile: "default", RuntimeRevision: 4},
@@ -198,40 +193,40 @@ func TestArchiveWithARequestIDCommitsEachSessionAsAReceiptedChange(t *testing.T)
 
 	if got, err := archive([]string{"one"}, false, "archive-one", new(int64(4))); err != nil || got.GetArchived() != 1 ||
 		!store.rows["one"].GetArchived() || revision("one") != 5 {
-		t.Fatalf("the receipted archive of one session gave %v, %v, the session archived %v at revision %d", got, err,
+		t.Fatalf("receipted Archive(one) = (%v, %v), archived=%v revision=%d", got, err,
 			store.rows["one"].GetArchived(), revision("one"))
 	}
 	if got, err := archive([]string{"one"}, true, "archive-one", new(int64(4))); err != nil || got.GetArchived() != 1 || revision("one") != 5 {
-		t.Fatalf("the same archive sent again over archived sessions gave %v, %v at revision %d, want the receipt and revision 5", got, err,
+		t.Fatalf("replayed Archive(one, includeArchived=true) = (%v, %v) revision=%d, want Archived=1 revision=5", got, err,
 			revision("one"))
 	}
 	if got, err := archive([]string{"one"}, false, "archive-one", nil); err != nil || got.GetArchived() != 0 || revision("one") != 5 {
-		t.Fatalf("the same archive sent again without archived sessions gave %v, %v at revision %d, want nothing archived", got, err,
+		t.Fatalf("replayed Archive(one, includeArchived=false) = (%v, %v) revision=%d, want Archived=0 revision=5", got, err,
 			revision("one"))
 	}
 
 	_, err := archive([]string{"two", "three"}, false, "archive-two", new(int64(7)))
 	if refusal, ok := fault.Refused(err); !ok || refusal.Reason != fault.ReasonInvalidParams || refusal.Field != "expected_revision" {
-		t.Fatalf("a fenced archive of two sessions gave %v, want invalid_params on expected_revision", err)
+		t.Fatalf("fenced multi-target Archive = %v, want invalid_params on expected_revision", err)
 	}
 	if store.rows["two"].GetArchived() || store.rows["three"].GetArchived() || revision("two") != 7 || revision("three") != 2 {
-		t.Fatal("a refused archive of two sessions changed one of them")
+		t.Fatal("refused multi-target Archive modified sessions")
 	}
 	if got, err := archive([]string{"two", "three"}, false, "archive-two", nil); err != nil || got.GetArchived() != 2 ||
 		revision("two") != 8 || revision("three") != 3 {
-		t.Fatalf("the receipted archive of two sessions gave %v, %v at revisions %d and %d", got, err, revision("two"), revision("three"))
+		t.Fatalf("receipted Archive(two, three) = (%v, %v) revisions=(%d, %d)", got, err, revision("two"), revision("three"))
 	}
 
 	_, err = archive([]string{"four"}, false, "archive-four", new(int64(8)))
 	if refusal, ok := fault.Refused(err); !ok || refusal.Reason != fault.ReasonRevisionConflict {
-		t.Fatalf("an archive with a stale revision gave %v, want revision_conflict", err)
+		t.Fatalf("stale Archive(four) = %v, want revision_conflict", err)
 	}
 	if store.rows["four"].GetArchived() || revision("four") != 9 {
-		t.Fatal("an archive with a stale revision changed the session")
+		t.Fatal("stale Archive(four) modified session")
 	}
 }
 
-// Every capability the store declares reaches the client under its own name, each one alone, so no fact is left out or sent as another
+// TestStatsCarriesEachCapability verifies that every Capabilities field is forwarded independently in Stats responses.
 func TestStatsCarriesEachCapability(t *testing.T) {
 	facts := reflect.TypeFor[sessions.Capabilities]()
 	for i := range facts.NumField() + 1 {
@@ -244,25 +239,24 @@ func TestStatsCarriesEachCapability(t *testing.T) {
 		t.Run(named, func(t *testing.T) {
 			sent := statsOf(t, &declared{caps: caps, found: sessions.Probe{Status: sessions.ProbeOK}}).GetCapabilities()
 			if sent == nil {
-				t.Fatal("Stats sent no capabilities")
+				t.Fatal("Stats returned nil capabilities")
 			}
 			got := reflect.ValueOf(sent).Elem()
 			for j := range facts.NumField() {
 				name := facts.Field(j).Name
 				field := got.FieldByName(name)
 				if !field.IsValid() || field.Kind() != reflect.Bool {
-					t.Fatalf("the capabilities message has no fact %s", name)
+					t.Fatalf("Capabilities message missing field %s", name)
 				}
 				if want := j == i; field.Bool() != want {
-					t.Errorf("with only %s declared, Stats sent %s = %v", named, name, field.Bool())
+					t.Errorf("with %s enabled, Stats returned %s = %v", named, name, field.Bool())
 				}
 			}
 		})
 	}
 }
 
-// The health reaches the client with the probe's status and detail and the latched state. The probe runs before the state is read, so a
-// probe that meets damage and latches it is never sent beside the state ok
+// TestStatsCarriesHealth verifies that Stats runs Probe before reading State so newly latched corruption is included in the response.
 func TestStatsCarriesHealth(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -283,7 +277,7 @@ func TestStatsCarriesHealth(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			got := statsOf(t, tc.store).GetHealth()
 			if got.GetStatus() != tc.want.GetStatus() || got.GetDetail() != tc.want.GetDetail() || got.GetState() != tc.want.GetState() {
-				t.Fatalf("Stats sent the health %v, want %v", got, tc.want)
+				t.Fatalf("Stats health = %v, want %v", got, tc.want)
 			}
 		})
 	}

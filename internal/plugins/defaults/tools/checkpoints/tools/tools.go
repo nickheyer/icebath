@@ -14,17 +14,16 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Snapshots the projects the agent's calls are about to change, at most once per project for each reply of the model, and notes what
-// the calls wrote, so /rollback puts the agent's changes back and keeps the user's
+// registrant snapshots projects once per model turn before tool edits and records modified files for /rollback.
 type registrant struct {
 	tools    *tools.Registry
 	terminal *terminal.Terminal
 	mu       sync.Mutex
-	// Snapshot each project of a session was taken as of in the reply running now, by session and folder
+	// Project snapshots already taken for the current turn, keyed by session and directory.
 	taken map[string]map[string]string
-	// Project and snapshot of each running shell command that may change files, by call
+	// Active shell commands that may modify files, keyed by tool call ID.
 	commands map[string]command
-	// priming marks each project with a first snapshot running in the background.
+	// Projects currently running an initial background snapshot.
 	priming map[string]bool
 }
 
@@ -32,7 +31,7 @@ type command struct {
 	dir, sha string
 }
 
-// Registers the snapshots before tool calls. What forgets a session, once it is done
+// Register hooks checkpoint snapshot tracking into the tool registry and returns a session cleanup callback.
 func Register(registry *tools.Registry, host *terminal.Terminal) func(session string) {
 	r := &registrant{tools: registry, terminal: host, taken: map[string]map[string]string{}, commands: map[string]command{},
 		priming: map[string]bool{}}
@@ -42,7 +41,7 @@ func Register(registry *tools.Registry, host *terminal.Terminal) func(session st
 
 func (r *registrant) Tools() []tools.Def { return nil }
 
-// A new reply of the model: each project is snapshotted again before its calls change it
+// Stepped clears per-turn snapshot tracking when a new model turn starts.
 func (r *registrant) Stepped(session string) {
 	r.forget(session)
 }
@@ -53,19 +52,18 @@ func (r *registrant) forget(session string) {
 	delete(r.taken, session)
 }
 
-// Commands that change or delete files: removals, copies and moves over files, in place edits, truncations, raw writes, and git
-// operations that rewrite the worktree
+// Shell command patterns that create, overwrite, or delete files.
 var destructive = regexp.MustCompile("(?:^|\\s|&&|\\|\\||;|`)(?:rm\\s|rmdir\\s|cp\\s|install\\s|mv\\s|sed\\s+-i|truncate\\s|dd\\s|shred\\s|git\\s+(?:reset|clean|checkout)\\s)")
 
-// A redirect that overwrites a file
+// Shell output redirection that overwrites a file.
 var overwrite = regexp.MustCompile(`[^>]>[^>]|^>[^>]`)
 
-// Whether a shell command looks like it changes or deletes files
+// changes reports whether a shell command appears to modify or delete files.
 func changes(command string) bool {
 	return command != "" && (destructive.MatchString(command) || overwrite.MatchString(command))
 }
 
-// Store of the call's profile when snapshots are on and serve its terminal backend, nil otherwise
+// store returns the checkpoint store when enabled and supported by the terminal backend.
 func (r *registrant) store(call *tools.Call) *checkpoints.Store {
 	store := checkpoints.Open(call.Env.Config)
 	if !store.Enabled() {
@@ -78,7 +76,7 @@ func (r *registrant) store(call *tools.Call) *checkpoints.Store {
 	return store
 }
 
-// Folder a path of the call names, read from where the session's commands run: the folder they last ended in, otherwise the session's
+// resolve resolves path relative to the session's current directory or working directory.
 func (r *registrant) resolve(call *tools.Call, path string) string {
 	path = fsx.ExpandHome(strings.TrimSpace(path))
 	if filepath.IsAbs(path) {
@@ -91,12 +89,12 @@ func (r *registrant) resolve(call *tools.Call, path string) string {
 	return filepath.Join(base, path)
 }
 
-// Whether a path is one of the Windows namespaces, \\?\ or \\.\, that snapshots of folders can't take
+// namespaced reports whether path uses a Windows \\?\ or \\.\ prefix.
 func namespaced(path string) bool {
 	return strings.HasPrefix(path, `\\?\`) || strings.HasPrefix(path, `\\.\`)
 }
 
-// Snapshots the project unless the session's running reply already did: the snapshot its files are as of
+// take creates at most one snapshot per project for the current turn.
 func (r *registrant) take(session string, store *checkpoints.Store, dir, reason string) string {
 	r.mu.Lock()
 	if sha, done := r.taken[session][dir]; done {
@@ -117,8 +115,7 @@ func (r *registrant) take(session string, store *checkpoints.Store, dir, reason 
 	return sha
 }
 
-// prime takes a project's first snapshot in the background, so a later snapshot on the turn's path is incremental.
-// The first one runs git add over the whole project, which takes seconds on a large repository.
+// prime starts an initial background snapshot so subsequent turn snapshots are incremental.
 func (r *registrant) prime(store *checkpoints.Store, project string) {
 	if project == "" || store.Primed(project) {
 		return
@@ -132,13 +129,13 @@ func (r *registrant) prime(store *checkpoints.Store, project string) {
 	go store.Take(project, "Before a session's first change")
 }
 
-// A call is about to run: the projects of the files it writes are snapshotted, and the folder of a shell command that changes files
+// Dispatched snapshots affected project directories before write tools or destructive shell commands run.
 func (r *registrant) Dispatched(call *tools.Call) {
 	store := r.store(call)
 	if store == nil {
 		return
 	}
-	// Any call, a read included, starts the first snapshot of the session's project before a change needs it
+	// Warm up the initial snapshot on any tool call so later writes stay fast.
 	r.prime(store, store.Project(r.resolve(call, ".")))
 	if call.Name == "terminal" {
 		text, _ := call.Args["command"].(string)
@@ -176,7 +173,7 @@ func (r *registrant) Dispatched(call *tools.Call) {
 	}
 }
 
-// A call returned: what a file write landed is noted as the agent's, and so is every file a shell command changed
+// Finished records files modified by write tools or destructive shell commands.
 func (r *registrant) Finished(call *tools.Call, result string) {
 	r.mu.Lock()
 	ran, shell := r.commands[call.ToolCallID]
@@ -201,7 +198,7 @@ func (r *registrant) Finished(call *tools.Call, result string) {
 	}
 }
 
-// Checkpoints save the files the file tools change, so their options sit with the group of the file tools
+// Groups places checkpoint settings under the Files tool group.
 func (r *registrant) Groups() []tools.Group {
 	return []tools.Group{{Title: "Files", Sections: []string{checkpointsconfig.Key}}}
 }

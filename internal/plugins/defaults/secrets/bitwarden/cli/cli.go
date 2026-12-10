@@ -1,4 +1,4 @@
-// The secrets bitwarden commands: set the store up, check it, rotate its token, pull now, turn it off
+// Package cli implements the Bitwarden Secrets Manager subcommands (setup, status, token, sync).
 package cli
 
 import (
@@ -31,19 +31,19 @@ const (
 	usCloud  = "https://vault.bitwarden.com"
 )
 
-// Bitwarden regions the region prompt offers by name, address shown and address kept, a new one here appearing in it
+// Region prompt entries: display label, displayed URL, and stored config value (empty for US default).
 var regions = [][3]string{
-	{"US cloud, the default", usCloud, ""},
+	{"US cloud (default)", usCloud, ""},
 	{"EU cloud", "https://vault.bitwarden.eu", "https://vault.bitwarden.eu"},
 }
 
-// Hint printed under a failed project list, keyed by the cause of the failure
+// Troubleshooting hints printed below failed project list responses, keyed by failure cause.
 var hints = map[string]string{
 	"region": "  This usually means the token is for another Bitwarden region. Run icebath secrets bitwarden setup and pick your region.",
 	"token":  "  This usually means the access token is wrong or was revoked. Check it in the Bitwarden web app.",
 }
 
-// Says where bws is and which version it is
+// installed prints the installed bws binary path and optional version.
 func installed(c *cli.Console, binary, version string) {
 	if version == "" || version == "version unknown" {
 		c.Success("bws is installed at " + binary + ".")
@@ -62,9 +62,8 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 	b := bitwarden{service: bitwardenv1connect.NewBitwardenServiceClient(conn), stores: secretsv1connect.NewSecretServiceClient(conn),
 		packages: packagesv1connect.NewPackageServiceClient(conn), settings: configv1connect.NewConfigServiceClient(conn)}
 	root := &cobra.Command{Use: bitwardenconfig.Name, Aliases: []string{"bw"}, Short: "Load API keys from Bitwarden Secrets Manager",
-		Long: "Loads the secrets from one Bitwarden Secrets Manager project as environment variables each time icebath starts. icebath " +
-			"reads them with bws, the Bitwarden Secrets Manager command line tool, with a machine account's access token. icebath secrets " +
-			"on and off turn it on and off.",
+		Long: "Loads secrets from a Bitwarden Secrets Manager project as environment variables on startup using bws and a machine account " +
+			"access token. Use icebath secrets on and off to enable or disable it.",
 		Args: cobra.NoArgs}
 	root.AddCommand(b.setup(), b.status(), b.token(), b.sync())
 	return []*cobra.Command{root}
@@ -72,29 +71,29 @@ func (commands) Commands(conn *connect.Client) []*cobra.Command {
 
 type bitwarden struct {
 	service bitwardenv1connect.BitwardenServiceClient
-	// The service every store shares, which fetches now and turns stores on and off
+	// Shared secret service for syncing and toggling stores.
 	stores secretsv1connect.SecretServiceClient
-	// The programs icebath downloads, bws among them
+	// Package service used to download bws when missing.
 	packages packagesv1connect.PackageServiceClient
-	// The settings service, which gives the text of a setting written as a reference
+	// Config service used to inspect unexpanded ${VAR} references.
 	settings configv1connect.ConfigServiceClient
 }
 
 func (b bitwarden) setup() *cobra.Command {
 	var project, token, server string
 	command := &cobra.Command{Use: "setup", Short: "Set up Bitwarden step by step",
-		Long: "Installs bws, keeps your access token in the keys file, asks for your region and lets you pick a project. Then setup loads the " +
-			"project's secrets once to check that everything works. You make an access token in the Bitwarden web app under Secrets Manager, " +
-			"Machine accounts, Access tokens.\n\n" +
-			"--server-url answers the question about your region: https://vault.bitwarden.com is the US cloud and the default, " +
-			"https://vault.bitwarden.eu is the EU cloud, or give your own server's address.",
+		Long: "Installs bws, saves your access token in the keys file, asks for your region, and lets you pick a project, then loads " +
+			"project secrets once to verify the setup. Create an access token in the Bitwarden web app under Secrets Manager › Machine " +
+			"accounts › Access tokens.\n\n" +
+			"--server-url skips the region prompt: https://vault.bitwarden.com is the US cloud (default), " +
+			"https://vault.bitwarden.eu is the EU cloud, or pass a self-hosted server URL.",
 		Example: "  icebath secrets bitwarden setup\n  icebath secrets bitwarden setup --server-url https://vault.bitwarden.eu",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c := cli.NewConsole(cmd)
 			ctx := cmd.Context()
-			c.Panel("", c.Paint("Set up Bitwarden Secrets Manager", cli.Bold), "", "To make an access token, open the Bitwarden web app and go to",
-				"Secrets Manager › Machine accounts › your account › Access tokens,", "then choose Create access token.", "",
+			c.Panel("", c.Paint("Set up Bitwarden Secrets Manager", cli.Bold), "", "To create an access token, open the Bitwarden web app and go to",
+				"Secrets Manager › Machine accounts › your account › Access tokens,", "then select Create access token.", "",
 				"Copy the token now. It starts with “"+c.Paint("0.", cli.Cyan)+"”, and Bitwarden shows it only once.")
 			c.Step(1, "Install bws")
 			state, err := b.service.State(ctx, &bitwardenv1.StateRequest{})
@@ -103,7 +102,7 @@ func (b bitwarden) setup() *cobra.Command {
 			}
 			binary, version := state.GetBinary(), state.GetVersion()
 			if binary == "" {
-				c.Info("bws is not installed, so icebath downloads it now...")
+				c.Info("bws is not installed; downloading it now...")
 				if err := packagescli.Install(c, b.packages, "", bitwardenpackages.Bws); err != nil {
 					c.Failure(strs.Sentence(rpcerr.Reason(ctx, err)))
 					c.Info("To install bws yourself, download it from https://github.com/bitwarden/sdk-sm/releases.")
@@ -124,7 +123,7 @@ func (b bitwarden) setup() *cobra.Command {
 					}
 				}
 				if len(missing) > 0 {
-					c.Failure("Without a terminal to answer questions in, setup needs every flag. Add " + strings.Join(missing, ", ") + ".")
+					c.Failure("Non-interactive setup requires all flags. Add " + strings.Join(missing, ", ") + ".")
 					c.Say("\n  For example:\n    icebath secrets bitwarden setup \\\n      --access-token '0.xxx' \\\n" +
 						"      --server-url 'https://vault.bitwarden.com' \\\n      --project-id 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx'")
 					return cli.Exit(1)
@@ -133,32 +132,32 @@ func (b bitwarden) setup() *cobra.Command {
 			c.Step(2, "Add your access token")
 			token = strings.TrimSpace(token)
 			if token == "" {
-				typed, ok := c.Secret(fmt.Sprintf("  Paste your access token, which icebath keeps as %s: ", state.GetTokenEnv()))
+				typed, ok := c.Secret(fmt.Sprintf("  Paste your access token (stored as %s): ", state.GetTokenEnv()))
 				if !ok {
 					return cli.Exit(1)
 				}
 				token = strings.TrimSpace(typed)
 			}
 			if token == "" {
-				return c.Fail("  ✗ No token was pasted, so setup stopped.")
+				return c.Fail("  ✗ No token entered; setup canceled.")
 			}
 			if !strings.HasPrefix(token, "0.") {
-				c.Warning(oddToken + " Setup continues with it.")
+				c.Warning(oddToken + " Continuing anyway.")
 			}
 			saved, err := b.service.SaveToken(ctx, &bitwardenv1.SaveTokenRequest{Token: token})
 			if err != nil {
 				return err
 			}
-			c.Success("The token is kept in " + saved.GetEnvPath() + " as " + saved.GetTokenEnv() + ".")
+			c.Success("Saved token in " + saved.GetEnvPath() + " as " + saved.GetTokenEnv() + ".")
 			c.Step(3, "Pick your Bitwarden region")
 			url, chosen := b.region(c, strings.TrimSpace(server), state.GetServerUrl())
 			if !chosen {
 				return cli.Exit(1)
 			}
 			if url != "" {
-				c.Success("icebath uses the Bitwarden server at " + url + ".")
+				c.Success("Using Bitwarden server at " + url + ".")
 			} else {
-				c.Success("icebath uses the US cloud, " + usCloud + ", which is the default.")
+				c.Success("Using US cloud (" + usCloud + ", default).")
 			}
 			project = strings.TrimSpace(project)
 			test := 4
@@ -172,10 +171,10 @@ func (b bitwarden) setup() *cobra.Command {
 			c.Step(test, "Load the secrets once")
 			preview, err := b.service.Setup(ctx, &bitwardenv1.SetupRequest{Token: token, ServerUrl: url, ProjectId: project})
 			if err != nil {
-				return c.Fail("  ✗ The secrets could not be loaded. " + strs.Sentence(rpcerr.Reason(ctx, err)))
+				return c.Fail("  ✗ Failed to load secrets. " + strs.Sentence(rpcerr.Reason(ctx, err)))
 			}
 			if len(preview.GetRows()) == 0 {
-				c.Warning("Bitwarden answered, but the project has no secrets.")
+				c.Warning("Bitwarden responded, but the project contains no secrets.")
 			} else {
 				var rows [][]string
 				for _, row := range preview.GetRows() {
@@ -187,56 +186,56 @@ func (b bitwarden) setup() *cobra.Command {
 				c.Warning(strs.Sentence(warning))
 			}
 			c.Blank()
-			c.Say(c.Paint("✓ Bitwarden Secrets Manager is on.", cli.Green) + " icebath loaded its secrets now and loads them each time it starts.")
-			c.Say("  See how it is set up:  " + c.Paint("icebath secrets bitwarden status", cli.Cyan) + "\n  Load the secrets again: " +
-				c.Paint("icebath secrets bitwarden sync", cli.Cyan) + "\n  Turn it off:            " + c.Paint("icebath secrets off bitwarden", cli.Cyan))
+			c.Say(c.Paint("✓ Bitwarden Secrets Manager is enabled.", cli.Green) + " Secrets loaded now and will load on every startup.")
+			c.Say("  Check status:   " + c.Paint("icebath secrets bitwarden status", cli.Cyan) + "\n  Sync now:       " +
+				c.Paint("icebath secrets bitwarden sync", cli.Cyan) + "\n  Disable:        " + c.Paint("icebath secrets off bitwarden", cli.Cyan))
 			return nil
 		}}
-	command.Flags().StringVar(&project, "project-id", "", "Project to use, by id, instead of picking one")
-	command.Flags().StringVar(&token, "access-token", "", "Access token to keep in the keys file, instead of typing it")
-	command.Flags().StringVar(&server, "server-url", "", "Bitwarden server address, instead of asking for your region")
+	command.Flags().StringVar(&project, "project-id", "", "Project ID to use instead of prompting")
+	command.Flags().StringVar(&token, "access-token", "", "Access token to store in the keys file instead of prompting")
+	command.Flags().StringVar(&server, "server-url", "", "Bitwarden server URL instead of prompting for a region")
 	return command
 }
 
-// Painted words for what setup's test load did with one secret
+// status formats the action taken for one secret during setup preview.
 func status(c *cli.Console, action string) string {
 	switch action {
 	case "skip_token":
-		return c.Paint("Left alone, because it holds the access token", cli.Dim)
+		return c.Paint("Skipped (stores the access token)", cli.Dim)
 	case "override":
-		return c.Paint("Set already, and replaced by the value from Bitwarden", cli.Yellow)
+		return c.Paint("Replaced existing value with Bitwarden secret", cli.Yellow)
 	case "skip_protected":
-		return c.Paint("Left alone, because icebath itself sets it", cli.Dim)
+		return c.Paint("Skipped (reserved by icebath)", cli.Dim)
 	case "skip_invalid":
-		return c.Paint("Left alone, because no variable can have that name", cli.Dim)
+		return c.Paint("Skipped (invalid environment variable name)", cli.Dim)
 	case "skip_set":
-		return c.Paint("Set already, and kept", cli.Dim)
+		return c.Paint("Skipped (already set)", cli.Dim)
 	}
 	return c.Paint("Set from Bitwarden", cli.Green)
 }
 
-// Server address from the flag, BWS_SERVER_URL, the settings or the region menu. False when the input ends or the custom address is empty
+// region resolves the server URL from the flag, BWS_SERVER_URL, existing config, or an interactive prompt.
 func (b bitwarden) region(c *cli.Console, given, existing string) (string, bool) {
 	if given != "" {
 		return given, true
 	}
 	if env := strings.TrimSpace(os.Getenv(bitwardenconfig.ServerURLEnv)); env != "" {
-		c.Info("Your shell sets " + c.Paint(bitwardenconfig.ServerURLEnv, cli.Cyan) + " to " + env + ", so icebath uses that address.")
+		c.Info("Using " + env + " from " + c.Paint(bitwardenconfig.ServerURLEnv, cli.Cyan) + ".")
 		return env, true
 	}
 	if existing != "" {
-		c.Info("The address in use now is " + c.Paint(existing, cli.Cyan) + ". Press enter to keep it, or pick another below.")
+		c.Info("Current server URL: " + c.Paint(existing, cli.Cyan) + ". Press Enter to keep it, or select another below.")
 	}
 	var rows [][]string
 	for i, region := range regions {
 		rows = append(rows, []string{c.Paint(strs.Number(float64(i+1)), cli.Cyan), region[0], region[1]})
 	}
 	custom := len(regions) + 1
-	rows = append(rows, []string{c.Paint(strs.Number(float64(custom)), cli.Cyan), "Self-hosted", "The address you type next"})
+	rows = append(rows, []string{c.Paint(strs.Number(float64(custom)), cli.Cyan), "Self-hosted", "Enter a custom URL"})
 	c.Table([]string{"Number", "Region", "Address"}, rows)
 	prompt := "  Pick a region from 1 to " + strs.Number(float64(custom))
 	if existing != "" {
-		prompt += ", or press enter to keep the one in use"
+		prompt += ", or press Enter to keep the current URL"
 	}
 	chosen, ok := c.Index(prompt+": ", custom, existing != "", "  Enter a number.")
 	switch {
@@ -247,19 +246,19 @@ func (b bitwarden) region(c *cli.Console, given, existing string) (string, bool)
 	case chosen <= len(regions):
 		return regions[chosen-1][2], true
 	}
-	url, ok := c.Input("  Your Bitwarden server address, such as https://vault.example.com: ")
+	url, ok := c.Input("  Bitwarden server URL (e.g. https://vault.example.com): ")
 	url = strings.TrimSpace(url)
 	if !ok || url == "" {
-		c.Failure("No address was typed, so setup stopped.")
+		c.Failure("No server URL entered; setup canceled.")
 		return "", false
 	}
 	if !strings.HasPrefix(url, "http://") && !strings.HasPrefix(url, "https://") {
-		c.Warning("The address does not start with http:// or https://, so bws may refuse it.")
+		c.Warning("Server URL does not start with http:// or https://, so bws may reject it.")
 	}
 	return url, true
 }
 
-// Says why a project list failed and what that usually means
+// refused prints a project listing failure and its associated troubleshooting hint.
 func refused(c *cli.Console, failure *bitwardenv1.Failure) {
 	c.Failure(strs.Sentence(failure.GetText()))
 	if hint := hints[failure.GetCause()]; hint != "" {
@@ -267,7 +266,7 @@ func refused(c *cli.Console, failure *bitwardenv1.Failure) {
 	}
 }
 
-// Project picked from those the token sees, empty after saying why there is none to pick
+// project prompts the user to select an accessible Bitwarden project ID.
 func (b bitwarden) project(c *cli.Console, cmd *cobra.Command, token, server string) (string, error) {
 	listed, err := b.service.Projects(cmd.Context(), &bitwardenv1.ProjectsRequest{Token: token, ServerUrl: server})
 	if err != nil {
@@ -280,8 +279,8 @@ func (b bitwarden) project(c *cli.Console, cmd *cobra.Command, token, server str
 	}
 	projects := listed.GetProjects()
 	if len(projects) == 0 {
-		c.Warning("This machine account can't see any projects.")
-		c.Info("In the Bitwarden web app, open the machine account, then its Projects tab, and give it access to a project.")
+		c.Warning("This machine account has access to no projects.")
+		c.Info("In the Bitwarden web app, open the machine account's Projects tab and grant access to a project.")
 		return "", nil
 	}
 	var rows [][]string
@@ -323,7 +322,7 @@ func (b bitwarden) status() *cobra.Command {
 				binary = state.GetBinary() + ", " + state.GetVersion()
 			}
 			reuse := strs.Span(time.Duration(state.GetCacheTtl()) * time.Second)
-			// For settings written as references, the rows show the reference text. Every other row shows the value from the state
+			// Show raw ${VAR} references when configured as references, otherwise display resolved state values.
 			written := secretscli.References(cmd.Context(), b.settings, "", bitwardenconfig.Enabled,
 				bitwardenconfig.Override, bitwardenconfig.CacheTTL, bitwardenconfig.AutoInstall)
 			c.Pairs("Bitwarden Secrets Manager", [][2]string{
@@ -345,17 +344,17 @@ func (b bitwarden) status() *cobra.Command {
 				refused(c, check.GetFailure())
 			}
 			if !state.GetEnabled() {
-				c.Say("\n  Run " + c.Paint("icebath secrets on bitwarden", cli.Cyan) + " to turn Bitwarden on, or " +
-					c.Paint("icebath secrets bitwarden setup", cli.Cyan) + " to set it up.")
+				c.Say("\n  Run " + c.Paint("icebath secrets on bitwarden", cli.Cyan) + " to enable Bitwarden, or " +
+					c.Paint("icebath secrets bitwarden setup", cli.Cyan) + " to configure it.")
 				return nil
 			}
 			if !state.GetTokenSet() {
 				c.Blank()
-				c.Warning("Bitwarden is on, but " + state.GetTokenEnv() + " is not set, so icebath skips Bitwarden and warns you each time it starts.")
+				c.Warning("Bitwarden is enabled, but " + state.GetTokenEnv() + " is unset, so icebath skips Bitwarden and warns on startup.")
 			}
 			if state.GetProjectId() == "" {
 				c.Blank()
-				c.Warning("Bitwarden is on, but no project is chosen, so there is nothing to load.")
+				c.Warning("Bitwarden is enabled, but no project is selected, so no secrets will be loaded.")
 			}
 			return nil
 		}}
@@ -365,8 +364,8 @@ func (b bitwarden) token() *cobra.Command {
 	var token string
 	noVerify := false
 	command := &cobra.Command{Use: "token", Short: "Replace the access token",
-		Long: "Asks for a new access token, checks it with Bitwarden and keeps it in the keys file. With --no-verify, token keeps it without " +
-			"the check.",
+		Long: "Prompts for a new access token, verifies it with Bitwarden, and saves it in the keys file. Pass --no-verify to skip " +
+			"verification.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c := cli.NewConsole(cmd)
@@ -378,24 +377,23 @@ func (b bitwarden) token() *cobra.Command {
 			token = strings.TrimSpace(token)
 			if token == "" {
 				if !c.Interactive() {
-					return c.Fail("✗ There is no terminal to type the token in. Pass it with --access-token.")
+					return c.Fail("✗ No interactive terminal is available; pass --access-token.")
 				}
-				c.Say("Make a new token in the Bitwarden web app under Secrets Manager › Machine accounts › your account › Access tokens, with " +
-					"Create access token.\n")
-				typed, ok := c.Secret(fmt.Sprintf("Paste the new access token, which icebath keeps as %s: ", state.GetTokenEnv()))
+				c.Say("Create a new token in the Bitwarden web app under Secrets Manager › Machine accounts › your account › Access tokens.\n")
+				typed, ok := c.Secret(fmt.Sprintf("Paste the new access token (stored as %s): ", state.GetTokenEnv()))
 				if !ok {
 					return cli.Exit(1)
 				}
 				token = strings.TrimSpace(typed)
 			}
 			if token == "" {
-				return c.Fail("✗ No token was pasted, so nothing changed.")
+				return c.Fail("✗ No token entered; nothing changed.")
 			}
 			if !strings.HasPrefix(token, "0.") {
 				c.Warning(oddToken)
 			}
 			if !noVerify {
-				c.Say("Checking the token with Bitwarden...")
+				c.Say("Verifying token with Bitwarden...")
 			}
 			rotated, err := b.service.Token(ctx, &bitwardenv1.TokenRequest{Token: token, Verify: !noVerify})
 			if err != nil {
@@ -403,34 +401,34 @@ func (b bitwarden) token() *cobra.Command {
 			}
 			switch {
 			case rotated.GetBinaryMissing():
-				return c.Fail("✗ bws is not installed, so the token can't be checked. Run the command again with --no-verify to keep it unchecked.")
+				return c.Fail("✗ bws is not installed, so the token cannot be verified. Re-run with --no-verify to save it without verification.")
 			case rotated.GetFailure() != nil:
 				refused(c, rotated.GetFailure())
-				return c.Fail("✗ Bitwarden refused the new token, so nothing changed.")
+				return c.Fail("✗ Bitwarden rejected the new token; nothing changed.")
 			}
 			if !noVerify {
-				c.Success("Bitwarden accepted the token, which can see " + strs.Count(int(rotated.GetProjects()), "project") + ".")
+				c.Success("Bitwarden accepted the token (" + strs.Count(int(rotated.GetProjects()), "accessible project") + ").")
 				if hidden := rotated.GetHiddenProject(); hidden != "" {
-					c.Warning("The machine account can't see the project " + hidden + ". Give it access in the Bitwarden web app, or run icebath " +
-						"secrets bitwarden setup to pick another project.")
+					c.Warning("The machine account cannot access project " + hidden + ". Grant access in the Bitwarden web app, or run icebath " +
+						"secrets bitwarden setup to select another project.")
 				}
 			}
-			c.Success("The token is kept in " + rotated.GetEnvPath() + " as " + rotated.GetTokenEnv() + ", and icebath uses it from now on.")
+			c.Success("Saved token in " + rotated.GetEnvPath() + " as " + rotated.GetTokenEnv() + ".")
 			if rotated.GetDisabled() {
-				c.Warning("Bitwarden is off. Run icebath secrets on bitwarden to turn it on.")
+				c.Warning("Bitwarden is disabled. Run icebath secrets on bitwarden to enable it.")
 			}
 			return nil
 		}}
-	command.Flags().StringVar(&token, "access-token", "", "New access token, instead of typing it")
-	command.Flags().BoolVar(&noVerify, "no-verify", false, "Keep the token without checking it with Bitwarden first")
+	command.Flags().StringVar(&token, "access-token", "", "New access token instead of prompting")
+	command.Flags().BoolVar(&noVerify, "no-verify", false, "Save the token without verifying it with Bitwarden")
 	return command
 }
 
 func (b bitwarden) sync() *cobra.Command {
 	apply := false
 	command := &cobra.Command{Use: "sync", Short: "Load the secrets now and show what would change",
-		Long: "Loads the project's secrets now and shows what each one would do. Nothing changes unless you pass --apply, which sets them in " +
-			"this profile's running icebath the same way the next start does.",
+		Long: "Loads project secrets and shows what would change. Nothing is applied unless --apply is passed to update the running " +
+			"icebath instance for this profile.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c := cli.NewConsole(cmd)
@@ -439,7 +437,7 @@ func (b bitwarden) sync() *cobra.Command {
 				return c.Fail("✗ " + strs.Sentence(rpcerr.Reason(cmd.Context(), err)))
 			}
 			if len(preview.GetOutcomes()) == 0 {
-				c.Warning("The Bitwarden project has no secrets.")
+				c.Warning("The Bitwarden project contains no secrets.")
 				return nil
 			}
 			var rows [][]string
@@ -455,35 +453,35 @@ func (b bitwarden) sync() *cobra.Command {
 				c.Warning(strs.Sentence(warning))
 			}
 			if !apply {
-				c.Say("\n  Nothing changed, and icebath loads these secrets on its own each time it starts. To set them now in this profile's " +
-					"running icebath, add " + c.Paint("--apply", cli.Cyan) + ".")
+				c.Say("\n  Nothing changed; icebath loads these secrets automatically on startup. Pass " + c.Paint("--apply", cli.Cyan) +
+					" to apply them to the running instance now.")
 				return nil
 			}
 			c.Blank()
-			c.Success("Set " + strs.Count(set, "secret") + " in this profile's running icebath.")
+			c.Success("Applied " + strs.Count(set, "secret") + " to the running instance for this profile.")
 			return nil
 		}}
-	command.Flags().BoolVar(&apply, "apply", false, "Set the secrets in this profile's running icebath")
+	command.Flags().BoolVar(&apply, "apply", false, "Apply secrets to the running instance for this profile")
 	return command
 }
 
-// Painted words for what a sync did or would do with one secret
+// action formats the outcome label for one secret during sync.
 func action(c *cli.Console, kind string) string {
 	switch kind {
 	case "skip_token":
-		return c.Paint("Left alone, because it holds the access token", cli.Dim)
+		return c.Paint("Skipped (stores the access token)", cli.Dim)
 	case "skip_protected":
-		return c.Paint("Left alone, because icebath itself sets it", cli.Dim)
+		return c.Paint("Skipped (reserved by icebath)", cli.Dim)
 	case "skip_invalid":
-		return c.Paint("Left alone, because no variable can have that name", cli.Dim)
+		return c.Paint("Skipped (invalid environment variable name)", cli.Dim)
 	case "skip_set":
-		return c.Paint("Left alone, because it is set already", cli.Dim)
+		return c.Paint("Skipped (already set)", cli.Dim)
 	case "exported":
 		return c.Paint("Set", cli.Green)
 	case "overrode":
-		return c.Paint("Set over the value you had", cli.Green)
+		return c.Paint("Overrode existing value", cli.Green)
 	case "override":
-		return c.Paint("Would be set over the value you have", cli.Green)
+		return c.Paint("Would override existing value", cli.Green)
 	}
 	return c.Paint("Would be set", cli.Green)
 }

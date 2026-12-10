@@ -17,8 +17,7 @@ func decoded(t *testing.T, raw string) any {
 	return data
 }
 
-// fixture is a Copilot models reply with a chat model served on both chat APIs, a model served on the Responses API alone, a model
-// hidden from the picker, a code completion model and an embedding model.
+// fixture covers chat models on Chat Completions and Responses APIs, a hidden model, a completion model, and an embedding model.
 const fixture = `{"object": "list", "data": [
 	{"id": "model-a", "name": "Model A", "vendor": "Vendor One", "version": "model-a-001", "preview": false, "is_chat_default": true,
 	 "is_chat_fallback": true, "model_picker_enabled": true, "model_picker_category": "versatile",
@@ -39,7 +38,7 @@ const fixture = `{"object": "list", "data": [
 	{"id": "model-a"}
 ]}`
 
-// A Copilot models reply gives each model once, with every fact it states, and the APIs it is served on from its endpoints.
+// TestRowsReadCopilotReply verifies deduplication, capabilities, limits, and API mode parsing.
 func TestRowsReadCopilotReply(t *testing.T) {
 	rows, ok := Rows(decoded(t, fixture))
 	if !ok || len(rows) != 5 {
@@ -80,13 +79,13 @@ func TestRowsReadCopilotReply(t *testing.T) {
 	}
 }
 
-// A reply that enables no chat model in the picker does not use the flag, so no model is hidden by it.
+// TestRowsIgnoreUnusedPickerFlag verifies models stay visible when no model enables model_picker_enabled.
 func TestRowsIgnoreUnusedPickerFlag(t *testing.T) {
 	rows, ok := Rows(decoded(t, `[{"id": "model-a", "model_picker_enabled": false}, {"id": "model-b", "model_picker_enabled": false}]`))
 	if !ok || len(rows) != 2 || rows[0].Hidden || rows[1].Hidden {
 		t.Fatalf("Rows = %+v, %v", rows, ok)
 	}
 	if _, ok := Rows(decoded(t, `{"error": "unauthorized"}`)); ok {
-		t.Fatal("a reply with no list was read")
+		t.Fatal("expected Rows to reject non-list response")
 	}
 }

@@ -15,8 +15,8 @@ CopyrightUrl: https://github.com/nickheyer/icebath/blob/@TAG@/LICENSE
 ShortDescription: A tiling agentic harness and netrunner toolkit
 Description: |-
   A tiling agentic harness and netrunner toolkit for a deep dive beyond the blackwall.
-  icebath runs coding and research agents in a terminal app of tiled windows, serves them to chat apps and other programs, and keeps
-  their sessions, schedules and memory on this computer.
+  icebath runs coding and research agents in tiled terminal windows, exposes them to chat apps and external clients, and stores
+  their sessions, schedules, and memory locally.
 Moniker: icebath
 Tags:
   - agent
@@ -28,8 +28,8 @@ Tags:
   - tui
 ReleaseNotesUrl: https://github.com/nickheyer/icebath/releases/tag/@TAG@
 InstallationNotes: |-
-  Run icebath in a new terminal: its first start sets up a model.
-  What icebath keeps (settings, sessions, keys) stays when WinGet removes the program. /uninstall in icebath removes it too.
+  Run icebath in a new terminal; the first run configures a model.
+  User data (settings, sessions, and keys) persists after WinGet uninstalls the package. Run /uninstall inside icebath to remove it.
 Documentations:
   - DocumentLabel: Site
     DocumentUrl: https://icebath.app

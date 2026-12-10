@@ -13,9 +13,8 @@ const (
 	BaseURLEnv = "AZURE_FOUNDRY_BASE_URL"
 )
 
-// These are provider setting keys, below the provider's name. An account can set AuthMode too, and the account's value then wins.
-// Deployment is the provider's deployment type and Region is its resource's Azure region. Together they pick the Azure Retail Prices API
-// meters for the provider's requests.
+// Provider setting keys under the provider configuration. Accounts may override AuthMode.
+// Deployment and Region select the Azure Retail Prices API meters for billing.
 const (
 	AuthMode   = "auth_mode"
 	EntraScope = "entra_scope"
@@ -23,14 +22,13 @@ const (
 	Region     = "region"
 )
 
-// APIKey and EntraID are the AuthMode setting's values.
+// AuthMode setting values.
 const (
 	APIKey  = "api_key"
 	EntraID = "entra_id"
 )
 
-// These are the Deployment setting's values: Global standard, Data Zone standard in the United States or in the European Union, and
-// Regional standard. Azure bills each type at its own meters.
+// Deployment setting values corresponding to Azure billing meter tiers.
 const (
 	Global   = "global_standard"
 	ZoneUS   = "data_zone_us"
@@ -38,11 +36,10 @@ const (
 	Regional = "regional_standard"
 )
 
-// DefaultScope is Azure AI Foundry's Entra token scope and the default scope.
+// DefaultScope is the default Microsoft Entra token scope for Azure AI Foundry.
 const DefaultScope = "https://ai.azure.com/.default"
 
-// These are the account fields for an account with its own service principal. Each field replaces the AZURE_ variable with the same
-// meaning.
+// Account field keys for a dedicated service principal, overriding the corresponding AZURE_* environment variables.
 const (
 	TenantID            = "tenant_id"
 	ClientID            = "client_id"
@@ -51,6 +48,6 @@ const (
 	CertificatePassword = "certificate_password"
 )
 
-// CertificateFile is the account field for the service principal's certificate file. The account saves the file's absolute path.
+// CertificateFile defines the account field for the service principal certificate file path.
 var CertificateFile = config.Setting{Key: CertificatePath, Title: "Certificate", About: "PEM or PFX certificate for the service principal.",
 	Help: "Leave empty to use AZURE_CLIENT_CERTIFICATE_PATH.", Default: "", Empty: true, Path: &config.Path{Kind: config.PathFile, Exists: true}}

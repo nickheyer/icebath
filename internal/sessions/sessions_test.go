@@ -9,7 +9,7 @@ import (
 	sessionsconfig "github.com/nickheyer/icebath/v2/internal/sessions/config"
 )
 
-// Storage the settings name by a reference to a variable is refused naming it as written, never the variable's value
+// TestStorageNamedAsWritten verifies that missing storage errors report unexpanded ${NAME} references rather than resolved values.
 func TestStorageNamedAsWritten(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv(config.ManagedDirEnv, filepath.Join(dir, "managed"))
@@ -31,40 +31,38 @@ func TestStorageNamedAsWritten(t *testing.T) {
 	}
 	_, err := (&Registry{}).Of(cfg)
 	if err == nil || !strings.Contains(err.Error(), "${ICEBATH_TEST_STORE}") || strings.Contains(err.Error(), "never-said") {
-		t.Fatalf("storage that is not there is refused with %v", err)
+		t.Fatalf("missing storage error = %v, want unexpanded variable reference", err)
 	}
 	if err := cfg.Set(sessionsconfig.Store, "${ICEBATH_TEST_NOWHERE}"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := (&Registry{}).Of(cfg); err == nil || !strings.Contains(err.Error(), "ICEBATH_TEST_NOWHERE is not set") {
-		t.Fatalf("storage whose variable is not set is refused with %v", err)
+		t.Fatalf("unset storage variable error = %v", err)
 	}
 }
 
-// A project counts as filed until the host passes on the function that knows the projects, and from then on that function answers, for
-// the host's own registry and for a registry nested in it alike. A nested registry hands the function to the host's own registry, and a
-// registry in no host keeps the function it is given
+// TestFiledAsksTheProjects verifies Filed delegation between nested and host registries and standalone registry behavior.
 func TestFiledAsksTheProjects(t *testing.T) {
 	host := &Sessions{}
 	nested := &Registry{}
 	host.Register(nested)
 	for _, r := range []*Registry{&host.Registry, nested} {
 		if !r.Filed("kept") || !r.Filed("archived") {
-			t.Fatal("a project is not filed before the host knows the projects")
+			t.Fatal("expected Filed to return true before a project checker is registered")
 		}
 	}
 	nested.Filing(func(project string) bool { return project == "kept" })
 	if nested.filed != nil || host.Registry.filed == nil {
-		t.Fatal("the nested registry kept the function instead of the host's own registry")
+		t.Fatal("nested registry stored filed predicate instead of delegating to host")
 	}
 	for _, r := range []*Registry{&host.Registry, nested} {
 		if !r.Filed("kept") || r.Filed("archived") {
-			t.Fatalf("with the projects known, kept reads %v and archived %v, want true and false", r.Filed("kept"), r.Filed("archived"))
+			t.Fatalf("Filed(kept)=%v, Filed(archived)=%v, want true, false", r.Filed("kept"), r.Filed("archived"))
 		}
 	}
 	alone := &Registry{}
 	alone.Filing(func(project string) bool { return project == "own" })
 	if !alone.Filed("own") || alone.Filed("kept") {
-		t.Fatal("a registry in no host does not answer with its own function")
+		t.Fatal("standalone registry did not use its own filed predicate")
 	}
 }

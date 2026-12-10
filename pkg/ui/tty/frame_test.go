@@ -12,45 +12,43 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/term"
 )
 
-// Text that quotes stored text. Every character in this file outside printable ASCII is written as an escape
+// Test fixtures; non-ASCII characters are written as Go escapes.
 const (
-	// scotland is a flag: a black flag, the tag spec characters g, b, s, c and t, and the cancel tag
+	// scotland is a flag emoji tag sequence.
 	scotland = "\U0001F3F4\U000E0067\U000E0062\U000E0073\U000E0063\U000E0074\U000E007F"
-	// household is a man, a woman and a girl joined by zero width joiners
+	// household is a ZWJ family emoji sequence.
 	household = "\U0001F468\U0000200D\U0001F469\U0000200D\U0001F467"
-	// concealed sets conceal and bold on its middle word and resets both after it, in a style with italic and a color
+	// concealed sets conceal and bold on the middle word within an italic colored span.
 	concealed = "\x1b[3;38;2;10;20;30mopen \x1b[8;1mword\x1b[28;22m shut\x1b[m"
 )
 
-// quoted lists lines that quote stored text, each with the text its row shows. A terminal shows the first seven other than they read, and
-// the rest show as they are.
+// quoted lists sanitized test cases; the first seven strip misleading controls and the rest pass through intact.
 var quoted = []struct{ name, line, want string }{
-	{"a lone carriage return in the middle of a line", "hello\rworld", "helloworld"},
-	{"a bidirectional override", "evil\U0000202Egnp.exe", "evilgnp.exe"},
-	{"isolates and an embedding", "\U00002066left\U00002069 \U0000202Aright\U0000202C", "left right"},
-	{"a TAG character after a letter", "a\U000E0041b", "ab"},
-	{"a TAG character standing alone", "x\x1b[1m\U000E0041\x1b[22my", "xy"},
-	{"the language tag", "a\U000E0001b", "ab"},
-	{"a C1 control", "x\U0000009B2Jy", "x2Jy"},
-	{"a flag", scotland + "!", scotland + "!"},
-	{"a family joined by zero width joiners", household + "!", household + "!"},
-	{"a letter with a combining mark", "e\U00000301!", "e\U00000301!"},
-	{"a cursor move, erases and window titles", "\x1b[5;5Hab\x1b[2Jcd\x1b]0;title\x07ef\x1b[2Kgh\x1b]2;name\x1b\\ij", "abcdefghij"},
+	{"lone CR mid-line", "hello\rworld", "helloworld"},
+	{"bidi override", "evil\U0000202Egnp.exe", "evilgnp.exe"},
+	{"isolates and embedding", "\U00002066left\U00002069 \U0000202Aright\U0000202C", "left right"},
+	{"TAG character after letter", "a\U000E0041b", "ab"},
+	{"standalone TAG character", "x\x1b[1m\U000E0041\x1b[22my", "xy"},
+	{"language tag", "a\U000E0001b", "ab"},
+	{"C1 control", "x\U0000009B2Jy", "x2Jy"},
+	{"flag sequence", scotland + "!", scotland + "!"},
+	{"ZWJ family sequence", household + "!", household + "!"},
+	{"combining mark", "e\U00000301!", "e\U00000301!"},
+	{"cursor move, erases, and window titles", "\x1b[5;5Hab\x1b[2Jcd\x1b]0;title\x07ef\x1b[2Kgh\x1b]2;name\x1b\\ij", "abcdefghij"},
 }
 
-// reads lists the two ways the parser reads a view: row by row, and in one pass, which a window title running over the first line break
-// brings about. The title takes the line break with it, so the view's first line is still the first row.
+// reads tests both row-by-row parsing and whole-screen fallback triggered by a multi-line window title.
 var reads = []struct{ name, lead string }{
 	{"row by row", ""},
 	{"in one pass", "\x1b]0;t\n\x07"},
 }
 
-// graphemes is a buffer that measures text by grapheme clusters, the way the window manager's buffers do
+// graphemes wraps uv.Buffer with GraphemeWidth sizing.
 type graphemes struct{ *uv.Buffer }
 
 func (graphemes) WidthMethod() uv.WidthMethod { return ansi.GraphemeWidth }
 
-// rowText returns the text that row y of the frame shows, without the blanks at its end.
+// rowText returns the trimmed text content of frame row y.
 func rowText(f *Frame, y int) string {
 	var b strings.Builder
 	for _, c := range f.Row(y) {
@@ -61,15 +59,14 @@ func rowText(f *Frame, y int) string {
 	return strings.TrimRight(b.String(), " ")
 }
 
-// misleads reports whether text holds what would show it other than it reads: a control character, a C1 control, a bidirectional
-// control or a TAG character outside a flag.
+// misleads reports whether text contains unstripped control, bidi, or non-flag TAG runes.
 func misleads(text string) bool {
 	return strings.ContainsFunc(strings.ReplaceAll(text, scotland, ""), func(r rune) bool {
 		return r < 0x20 || r >= 0x7f && r <= 0x9f || r >= 0x202a && r <= 0x202e || r >= 0x2066 && r <= 0x2069 || r >= 0xe0000 && r <= 0xe007f
 	})
 }
 
-// runesOf returns every character in a Unicode table.
+// runesOf collects all runes from a unicode.RangeTable.
 func runesOf(table *unicode.RangeTable) []rune {
 	var out []rune
 	for _, r := range table.R16 {
@@ -93,14 +90,14 @@ func TestViewShowsQuotedTextTheWayItReads(t *testing.T) {
 				var f Frame
 				ps.parse(&f, read.lead+tc.line+"\nnext", 40, 2)
 				if got := rowText(&f, 0); got != tc.want {
-					t.Errorf("the row shows %q, want %q", got, tc.want)
+					t.Errorf("row 0 = %q, want %q", got, tc.want)
 				}
 				if got := rowText(&f, 1); got != "next" {
-					t.Errorf("the row after it shows %q, want %q", got, "next")
+					t.Errorf("row 1 = %q, want %q", got, "next")
 				}
 				for i, c := range f.Cells {
 					if misleads(c.Text) || c.Rider != "" || c.After != "" {
-						t.Errorf("cell %d holds %q with %q before it and %q after it", i, c.Text, c.Rider, c.After)
+						t.Errorf("cell %d: text=%q rider=%q after=%q", i, c.Text, c.Rider, c.After)
 					}
 				}
 			})
@@ -115,7 +112,7 @@ func TestCarriageReturnBeforeLineFeedStaysOneLineBreak(t *testing.T) {
 		ps.parse(&f, read.lead+"one\r\ntwo\r\r\nthree", 10, 3)
 		for y, want := range []string{"one", "two", "three"} {
 			if got := rowText(&f, y); got != want {
-				t.Errorf("%s, row %d shows %q, want %q", read.name, y, got, want)
+				t.Errorf("%s: row %d = %q, want %q", read.name, y, got, want)
 			}
 		}
 	}
@@ -127,15 +124,15 @@ func TestFlagAndJoinedFamilyEachStayOneCellOfTheirWidth(t *testing.T) {
 		check := func(how string, row []Cell) {
 			t.Helper()
 			if row[0].Text != cluster || int(row[0].Width) != width {
-				t.Fatalf("%s, the first cell holds %q %d wide, want %q %d wide", how, row[0].Text, row[0].Width, cluster, width)
+				t.Fatalf("%s: first cell = %q (width %d), want %q (width %d)", how, row[0].Text, row[0].Width, cluster, width)
 			}
 			for x := 1; x < width; x++ {
 				if !row[x].covered() {
-					t.Errorf("%s, the cell at %d holds %q, want it covered by the cluster", how, x, row[x].Text)
+					t.Errorf("%s: cell %d = %q, expected covered", how, x, row[x].Text)
 				}
 			}
 			if row[width].Text != "!" {
-				t.Errorf("%s, the cell after the cluster holds %q, want %q", how, row[width].Text, "!")
+				t.Errorf("%s: trailing cell = %q, want %q", how, row[width].Text, "!")
 			}
 		}
 		for _, read := range reads {
@@ -173,7 +170,7 @@ func TestConcealedWordShowsWithItsOtherAttributes(t *testing.T) {
 		var f Frame
 		fill(ps, &f)
 		if got := rowText(&f, 0); got != shown {
-			t.Fatalf("%s, the row shows %q, want %q", name, got, shown)
+			t.Fatalf("%s: row 0 = %q, want %q", name, got, shown)
 		}
 		for x, c := range f.Row(0)[:len(shown)] {
 			want := italic
@@ -181,7 +178,7 @@ func TestConcealedWordShowsWithItsOtherAttributes(t *testing.T) {
 				want.Attrs |= AttrBold
 			}
 			if c.Style != want {
-				t.Errorf("%s, the cell %q at %d has the style %+v, want %+v", name, c.Text, x, c.Style, want)
+				t.Errorf("%s: cell %q at %d style = %+v, want %+v", name, c.Text, x, c.Style, want)
 			}
 		}
 	}
@@ -198,16 +195,16 @@ func TestRowsOfQuotedTextAreParsedAgainOnlyWhenTheyChange(t *testing.T) {
 	ps.parse(&f, view, 40, len(lines))
 	clear(ps.changed)
 	if allocs := testing.AllocsPerRun(10, func() { ps.parse(&f, view, 40, len(lines)) }); allocs != 0 {
-		t.Errorf("parsing the same view again allocated %v times, want none", allocs)
+		t.Errorf("re-parsing unchanged view allocated %v times, want 0", allocs)
 	}
 	for y, changed := range ps.changed {
 		if changed {
-			t.Errorf("row %d with the same text %q was parsed again", y, lines[y])
+			t.Errorf("row %d (%q) was unexpectedly re-parsed", y, lines[y])
 		}
 	}
 	for y, tc := range quoted {
 		if got := rowText(&f, y); got != tc.want {
-			t.Errorf("row %d shows %q, want %q", y, got, tc.want)
+			t.Errorf("row %d = %q, want %q", y, got, tc.want)
 		}
 	}
 }
@@ -216,8 +213,7 @@ func TestComposedCellsReachTheFrameTheWayTheyRead(t *testing.T) {
 	const w = 40
 	var lines, wants []string
 	for _, tc := range quoted {
-		// The composer has already drawn the text after a lone carriage return over the text before it. The window manager takes the
-		// carriage return out before it composes, and its tests cover that
+		// Skip CR cases here because uv.Buffer applies CR overwrite before composition.
 		if strings.Contains(tc.line, "\r") {
 			continue
 		}
@@ -233,12 +229,12 @@ func TestComposedCellsReachTheFrameTheWayTheyRead(t *testing.T) {
 	ps.fill(&f, buf.Lines, &prev, w, len(lines))
 	for y, want := range wants {
 		if got := rowText(&f, y); got != want {
-			t.Errorf("row %d, drawn from %q, shows %q, want %q", y, lines[y], got, want)
+			t.Errorf("row %d (from %q) = %q, want %q", y, lines[y], got, want)
 		}
 	}
 	for i, c := range f.Cells {
 		if misleads(c.Text) || c.Rider != "" || c.After != "" {
-			t.Errorf("cell %d holds %q with %q before it and %q after it", i, c.Text, c.Rider, c.After)
+			t.Errorf("cell %d: text=%q rider=%q after=%q", i, c.Text, c.Rider, c.After)
 		}
 	}
 }
@@ -248,26 +244,26 @@ func TestCellsMadeAnyWayReachTheFrameTheWayTheyRead(t *testing.T) {
 		name, content, text, rider, after string
 		width                             int
 	}{
-		{"a carriage return", "\r", " ", "", "", 1},
-		{"a carriage return between letters", "a\rb", "ab", "", "", 1},
-		{"an escape", "\x1b", " ", "", "", 1},
-		{"a delete", "\x7f", " ", "", "", 1},
-		{"a byte that is not text", "\x9b", " ", "", "", 1},
-		{"a letter and the lead byte of a character it does not finish", "a\xe2", "a\U0000FFFD", "", "", 1},
-		{"the last bytes of a character it does not start", "\x80\xae", "\U0000FFFD", "", "", 1},
-		{"a replacement character", "\U0000FFFD", "\U0000FFFD", "", "", 1},
-		{"an erase before a letter", "\x1b[2Jx", "x", "", "", 1},
-		{"a window title after a letter", "x\x1b]0;title\x07", "x", "", "", 1},
-		{"a bidirectional override", "\U0000202E", " ", "", "", 1},
-		{"a letter and an isolate", "a\U00002066", "a", "", "", 1},
-		{"a TAG character after a letter", "a\U000E0041", "a", "", "", 1},
-		{"a C1 control", "\U0000009B", " ", "", "", 1},
-		{"a note riding before its letter", "\x1b^note\x1b\\x", "x", "\x1b^note\x1b\\", "", 1},
-		{"a note riding after its letter", "x\x1b^note\x1b\\", "x", "", "\x1b^note\x1b\\", 1},
-		{"a device control string that may change anything", "\x1bP1$r\x1b\\x", "x", "", "", 1},
-		{"a letter with a combining mark", "e\U00000301", "e\U00000301", "", "", 1},
-		{"a flag", scotland, scotland, "", "", 2},
-		{"a family joined by zero width joiners", household, household, "", "", 2},
+		{"lone CR", "\r", " ", "", "", 1},
+		{"CR between letters", "a\rb", "ab", "", "", 1},
+		{"ESC", "\x1b", " ", "", "", 1},
+		{"DEL", "\x7f", " ", "", "", 1},
+		{"C1 byte", "\x9b", " ", "", "", 1},
+		{"letter with truncated UTF-8", "a\xe2", "a\U0000FFFD", "", "", 1},
+		{"orphan UTF-8 continuation bytes", "\x80\xae", "\U0000FFFD", "", "", 1},
+		{"replacement rune", "\U0000FFFD", "\U0000FFFD", "", "", 1},
+		{"erase before letter", "\x1b[2Jx", "x", "", "", 1},
+		{"window title after letter", "x\x1b]0;title\x07", "x", "", "", 1},
+		{"bidi override", "\U0000202E", " ", "", "", 1},
+		{"letter with isolate", "a\U00002066", "a", "", "", 1},
+		{"TAG character after letter", "a\U000E0041", "a", "", "", 1},
+		{"C1 control", "\U0000009B", " ", "", "", 1},
+		{"leading riding note", "\x1b^note\x1b\\x", "x", "\x1b^note\x1b\\", "", 1},
+		{"trailing riding note", "x\x1b^note\x1b\\", "x", "", "\x1b^note\x1b\\", 1},
+		{"DCS sequence", "\x1bP1$r\x1b\\x", "x", "", "", 1},
+		{"combining mark", "e\U00000301", "e\U00000301", "", "", 1},
+		{"flag sequence", scotland, scotland, "", "", 2},
+		{"ZWJ family sequence", household, household, "", "", 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			src := make(uv.Line, 4)
@@ -284,11 +280,11 @@ func TestCellsMadeAnyWayReachTheFrameTheWayTheyRead(t *testing.T) {
 			ps.fill(&f, []uv.Line{src}, &prev, len(src), 1)
 			c := f.Row(0)[0]
 			if c.Text != tc.text || c.Rider != tc.rider || c.After != tc.after || int(c.Width) != tc.width {
-				t.Errorf("the cell holds %q %d wide with %q before it and %q after it, want %q %d wide with %q and %q", c.Text, c.Width, c.Rider,
+				t.Errorf("cell = %q (width %d, rider %q, after %q), want %q (width %d, rider %q, after %q)", c.Text, c.Width, c.Rider,
 					c.After, tc.text, tc.width, tc.rider, tc.after)
 			}
 			if want := (Style{Fg: Basic(2), Attrs: AttrBold}); c.Style != want {
-				t.Errorf("the cell has the style %+v, want %+v", c.Style, want)
+				t.Errorf("cell style = %+v, want %+v", c.Style, want)
 			}
 		})
 	}
@@ -299,14 +295,14 @@ func TestCleanTextIsKeptWithNoAllocation(t *testing.T) {
 		"\U0000201Cquoted\U0000201D \U00002026 \U00002580\U00002584 e\U00000301 " + scotland + household + " \U0001F3F4 \U0000200D " +
 		"\U0000FE0F \U000E0100 \U0010EEEE\U00000305 tab\tline\r\nnext"
 	if hides(clean) {
-		t.Fatalf("%q is taken for text that needs a change", clean)
+		t.Fatalf("%q should not trigger hides()", clean)
 	}
 	var got string
 	if allocs := testing.AllocsPerRun(10, func() { got = unhide(clean) }); allocs != 0 {
-		t.Errorf("clean text allocated %v times, want none", allocs)
+		t.Errorf("unhide(clean) allocated %v times, want 0", allocs)
 	}
 	if got != clean {
-		t.Errorf("clean text came back as %q", got)
+		t.Errorf("unhide(clean) = %q, want unchanged", got)
 	}
 	src := uv.Line{
 		{Content: "a", Width: 1}, {Content: "\U000000E9", Width: 1}, {Content: "\U00002580", Width: 1}, {Content: scotland, Width: 2}, {},
@@ -316,11 +312,11 @@ func TestCleanTextIsKeptWithNoAllocation(t *testing.T) {
 	ps := newParser(newLinkTable())
 	row := make([]Cell, len(src))
 	if allocs := testing.AllocsPerRun(10, func() { ps.fillRow(row, src, len(src)) }); allocs != 0 {
-		t.Errorf("a row of clean cells allocated %v times, want none", allocs)
+		t.Errorf("fillRow(clean) allocated %v times, want 0", allocs)
 	}
 	for x, c := range src {
 		if c.Width > 0 && row[x].Text != c.Content {
-			t.Errorf("the cell at %d holds %q, want %q", x, row[x].Text, c.Content)
+			t.Errorf("cell %d = %q, want %q", x, row[x].Text, c.Content)
 		}
 	}
 }
@@ -351,18 +347,18 @@ func TestUnhideRemovesWhatTermRemoves(t *testing.T) {
 			want = "ab"
 		}
 		if got := unhide(text); got != want {
-			t.Errorf("%q comes back as %q, want %q", text, got, want)
+			t.Errorf("unhide(%q) = %q, want %q", text, got, want)
 		}
 		if found := hides(text); found != (want != text) {
-			t.Errorf("%q is taken for text that needs a change: %v, want %v", text, found, want != text)
+			t.Errorf("hides(%q) = %v, want %v", text, found, want != text)
 		}
 	}
-	// Bytes that are not UTF-8 on either side of a removed character never join into a new character
+	// Invalid UTF-8 bytes around stripped runes must not merge into valid UTF-8.
 	for _, text := range []string{
 		"\xe2\r\x80\xae", "\xc2\r\x85", "\xe2\U0000202E\x80\xae", "\xc2\U0000009B\x9b", "\xf3\r\xa0\x80\x81", "\xf3\U00002066\xa0\x81\x81",
 	} {
 		if got := unhide(text); misleads(got) || !utf8.ValidString(got) {
-			t.Errorf("%q comes back as %q", text, got)
+			t.Errorf("unhide(%q) = %q (invalid or misleading)", text, got)
 		}
 	}
 }

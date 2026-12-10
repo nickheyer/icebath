@@ -17,41 +17,40 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Steps a run may take, in their order
+// Steps lists all verification phases in execution order.
 var Steps = append(slices.Clone(recipes.Phases), "start")
 
-// What a run says it does while a step runs, by the step
+// Progress labels shown for each verification step.
 var steps = map[string]string{"bootstrap": "Setting up", "build": "Building", "test": "Testing", "start": "Starting the app"}
 
-// Whether the name is one of the steps a run may take
+// IsStep reports whether name is a valid verification step.
 func IsStep(name string) bool { return slices.Contains(Steps, name) }
 
-// What a run of verify is asked to do
+// Options configures a verify run.
 type Options struct {
-	// Only works out the recipe, saving it when Save says so, running nothing
+	// DetectOnly detects and optionally saves the recipe without executing it.
 	DetectOnly, Save, SkipStart bool
-	// Steps to run, every one when empty
+	// Phases restricts execution to the named steps (all steps when empty).
 	Phases []string
-	// Port the started app is asked on in place of the one the recipe names, 0 for that one
+	// Port overrides the recipe's readiness probe port when nonzero.
 	Port int
-	// Longest one command of a step may take, and the longest wait for the started app to answer
+	// Timeout and ReadyTimeout set per-command and app readiness time limits.
 	Timeout, ReadyTimeout time.Duration
-	// Told what the run does now, such as the command a step runs. nil to tell nothing
+	// Doing receives progress updates as steps run (ignored if nil).
 	Doing func(text string)
-	// Asked of every command the run is to start before the first of them starts: why it may not run, nil when it may. nil lets every
-	// one run, as for a user who asked for the run themselves
+	// Allow validates each planned command before execution starts (nil allows all commands).
 	Allow func(command string) error
-	// Why the recipe may not be saved at the path, empty when it may. nil lets it be saved anywhere
+	// Unwritable returns an error message if the manifest path cannot be written (nil allows all paths).
 	Unwritable func(path string) string
 }
 
-// Options of a run of every step with the usual time limits
+// Defaults returns standard verify Options with default timeouts.
 func Defaults() Options {
 	return Options{Timeout: time.Duration(recipes.PhaseTimeout * float64(time.Second)),
 		ReadyTimeout: time.Duration(recipes.ReadyTimeout * float64(time.Second))}
 }
 
-// What a run reaches: the profile's settings, the ledger it records into, the terminal its steps run on, and the session it is for
+// Env holds dependencies for a verify run.
 type Env struct {
 	Config   *config.Config
 	Ledger   *Ledger
@@ -59,8 +58,7 @@ type Env struct {
 	Session  string
 }
 
-// What a run found: the folder of the project, its recipe and where that came from, the file it was saved to, and how each step went,
-// none for a run that only worked out the recipe
+// Report describes the resolved recipe, optional saved path, and execution result of a verify run.
 type Report struct {
 	Root     string
 	Recipe   *recipes.Recipe
@@ -69,30 +67,29 @@ type Report struct {
 	Result   *recipes.Result
 }
 
-// Whether every step passed and the app, when it was started, answered. A run that only worked out the recipe passes
+// OK reports whether all executed steps passed (true for detect-only runs).
 func (r *Report) OK() bool { return r.Result == nil || r.Result.OK() }
 
-// A name given to a run for a step that is none of those it may take, said to whoever named it
+// NotStepError indicates an invalid verification step name.
 type NotStepError struct{ Name string }
 
 func (e *NotStepError) Error() string {
 	return "“" + e.Name + "” is not a step. Choose bootstrap, build, test or start."
 }
 
-// A path given to a run that is no folder
+// NotFolderError indicates the target path is not a folder.
 type NotFolderError struct{ Path string }
 
 func (e *NotFolderError) Error() string { return e.Path + " is not a folder." }
 
-// A folder that holds no project verify recognizes
+// NoRecipeError indicates no supported project type or manifest was found at Root.
 type NoRecipeError struct{ Root string }
 
 func (e *NoRecipeError) Error() string {
 	return e.Root + " is not a project type that icebath recognizes. Write your own recipe in " + recipes.ManifestPath(e.Root) + "."
 }
 
-// Works out the recipe of the project in the folder, or reads its saved one, saving it when asked, then runs its steps and records the run
-// as evidence for the project's workspace
+// Run loads or detects a project's verification recipe, optionally saves and executes it, and records evidence in the ledger.
 func Run(ctx context.Context, env Env, path string, o Options) (*Report, error) {
 	for _, phase := range o.Phases {
 		if !IsStep(phase) {
@@ -149,7 +146,7 @@ func Run(ctx context.Context, env Env, path string, o Options) (*Report, error) 
 	run.Phases, run.SkipStart, run.Port = o.Phases, o.SkipStart, o.Port
 	run.PhaseTimeout, run.ReadyTimeout = cmp.Or(o.Timeout, run.PhaseTimeout), cmp.Or(o.ReadyTimeout, run.ReadyTimeout)
 	run.Supervisor, run.Config = env.Terminal.Supervisor, env.Config
-	// The steps run on this machine with the profile's own environment, a session's with the toolchain of its client
+	// Use the session's client environment when available, otherwise the profile's child environment.
 	if env.Session == "" {
 		run.Env = env.Terminal.ChildEnv(env.Config, nil)
 	} else {
@@ -166,7 +163,7 @@ func Run(ctx context.Context, env Env, path string, o Options) (*Report, error) 
 	return report, nil
 }
 
-// Commands a run of the recipe may start, in their order: those of the steps chosen, then the one that starts the app
+// planned returns the ordered list of commands that Run will execute.
 func planned(recipe *recipes.Recipe, o Options) []string {
 	chosen := func(step string) bool { return len(o.Phases) == 0 || slices.Contains(o.Phases, step) }
 	var out []string
@@ -184,7 +181,7 @@ func planned(recipe *recipes.Recipe, o Options) []string {
 	return out
 }
 
-// Adds the checks the project's files name to the test phase of a detected recipe, a saved manifest being left as it is
+// merge appends project-detected verification commands to an auto-detected recipe's test phase.
 func merge(root string, recipe *recipes.Recipe) {
 	project := tools.ProjectAt(root)
 	var existing []string
@@ -199,7 +196,7 @@ func merge(root string, recipe *recipes.Recipe) {
 	}
 }
 
-// Records the run as evidence for the project's workspace, a partial one as targeted. A ledger that fails leaves the run as it is
+// record writes the verify run outcome to the ledger, ignoring ledger errors.
 func record(ctx context.Context, env Env, root string, recipe *recipes.Recipe, result *recipes.Result, partial bool) {
 	var tails []string
 	for _, p := range result.Phases {
@@ -221,7 +218,7 @@ func record(ctx context.Context, env Env, root string, recipe *recipes.Recipe, r
 	env.Ledger.Verify(ctx, env.Config, root, env.Session, result.OK(), scope, strings.Join(tails, "\n"))
 }
 
-// Word a user reads a step as, such as Setup for bootstrap
+// Word returns the user-facing label for a verification step.
 func Word(step string) string {
 	switch step {
 	case "bootstrap":
@@ -232,7 +229,7 @@ func Word(step string) string {
 	return step
 }
 
-// How a step went, as a user reads it
+// Outcome returns the user-facing status label for a verification step.
 func Outcome(ok, timedOut bool) string {
 	switch {
 	case ok:
@@ -243,7 +240,7 @@ func Outcome(ok, timedOut bool) string {
 	return "Failed"
 }
 
-// Where a recipe came from, in words
+// Source returns a description of whether the recipe came from a manifest or project files.
 func Source(manifest bool) string {
 	if manifest {
 		return "read from .icebath/environment.json"
@@ -251,8 +248,7 @@ func Source(manifest bool) string {
 	return "detected from the project's files"
 }
 
-// What a recipe is of, the folder of its project when one is given, and where it came from, in words, such as Go project in ~/code/app,
-// worked out from the files of the project
+// Described formats a project summary combining its name, path, and recipe source.
 func Described(name, root string, manifest bool) string {
 	what := strs.Capital(strs.Filled(name, "A project"))
 	if root != "" {
@@ -261,18 +257,18 @@ func Described(name, root string, manifest bool) string {
 	return what + ", " + Source(manifest)
 }
 
-// Length of a step given in seconds as words, to a tenth of a second
+// Took formats a duration in seconds rounded to 0.1s.
 func Took(seconds float64) string {
 	return strs.Span(time.Duration(seconds * float64(time.Second)).Round(100 * time.Millisecond))
 }
 
-// Whether the started app answered at the address, in a sentence: the status it answered with, otherwise the last failure to reach it
+// Answered formats a sentence describing whether the started app responded at url.
 func Answered(url string, ready bool, status int32, failure string) string {
 	switch {
 	case ready:
-		return fmt.Sprintf("The app answered at %s with HTTP status %d.", url, status)
+		return fmt.Sprintf("The app responded at %s with HTTP status %d.", url, status)
 	case failure != "":
-		return fmt.Sprintf("The app did not answer at %s: %s.", url, strings.TrimSuffix(failure, "."))
+		return fmt.Sprintf("The app did not respond at %s: %s.", url, strings.TrimSuffix(failure, "."))
 	}
-	return fmt.Sprintf("The app did not answer at %s in time.", url)
+	return fmt.Sprintf("The app did not respond at %s in time.", url)
 }

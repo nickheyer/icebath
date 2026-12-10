@@ -18,7 +18,7 @@ const (
 	mib      = 1 << 20
 )
 
-// Memory free for a start and the limit it counts against, in MiB, -1 when unknown
+// Memory reports available and limit memory in MiB (-1 if unknown).
 type Memory struct {
 	Available, Limit int
 }
@@ -31,7 +31,7 @@ func trimmed(path string) (string, bool) {
 	return strings.TrimSpace(strings.TrimPrefix(string(b), "\xef\xbb\xbf")), true
 }
 
-// Whole number a file holds, false for "max" or anything else
+// fileInt parses a non-negative integer from a file, returning false for non-numeric values like "max".
 func fileInt(path string) (int64, bool) {
 	text, ok := trimmed(path)
 	if !ok || text == "" || strings.Trim(text, "0123456789") != "" {
@@ -41,7 +41,7 @@ func fileInt(path string) (int64, bool) {
 	return n, err == nil
 }
 
-// Byte values of /proc/meminfo by field
+// meminfo parses byte values from /proc/meminfo.
 func meminfo() map[string]int64 {
 	text, ok := trimmed("/proc/meminfo")
 	out := map[string]int64{}
@@ -59,7 +59,7 @@ func meminfo() map[string]int64 {
 	return out
 }
 
-// One value of a cgroup memory.stat, false when absent or unreadable
+// statValue reads a numeric field from a cgroup memory.stat file.
 func statValue(path, key string) (int64, bool) {
 	text, ok := trimmed(path)
 	if !ok {
@@ -74,7 +74,7 @@ func statValue(path, key string) (int64, bool) {
 	return 0, false
 }
 
-// Limit of the cgroup this process runs in and its working set, the usage less the inactive page cache it could give back
+// cgroup reads the process cgroup memory limit and working-set usage.
 func cgroup() (limit, usage int64, hasLimit, hasUsage bool) {
 	limit, hasLimit = fileInt(filepath.Join(cgroupV2, "memory.max"))
 	usage, hasUsage = fileInt(filepath.Join(cgroupV2, "memory.current"))
@@ -93,7 +93,7 @@ func cgroup() (limit, usage int64, hasLimit, hasUsage bool) {
 	return limit, usage, hasLimit, hasUsage
 }
 
-// The tighter of the machine's available memory and the cgroup's headroom, with the cgroup's limit or the machine's total
+// memory returns the tighter of host available memory and cgroup headroom.
 func memory() Memory {
 	info := meminfo()
 	limit, usage, hasLimit, hasUsage := cgroup()
@@ -116,15 +116,15 @@ func memory() Memory {
 	return out
 }
 
-// Free memory a start needs, in MB, zero turning the check off
+// minFree returns the configured minimum free memory in MB (0 disables the check).
 func minFree(cfg *config.Config) int {
 	return max(cfg.GetInt(bdconfig.MinFreeMemory), 0)
 }
 
-// Free memory below which a start goes ahead with a warning, a third above the floor
+// tight returns the low-memory warning threshold (33% above the floor).
 func tight(floor int) int { return floor + floor/3 }
 
-// Why the screen must not start for lack of memory, empty when it may
+// blocker returns an error message if available memory is below need, or empty if startup can proceed.
 func blocker(m Memory, need int) string {
 	if need == 0 || m.Available < 0 || m.Available >= need {
 		return ""
@@ -133,6 +133,6 @@ func blocker(m Memory, need int) string {
 	if m.Limit > 0 {
 		limit = " of " + strs.Counted(float64(m.Limit), "MB")
 	}
-	return fmt.Sprintf("There is not enough free memory for the agent desktop: %s is free%s, and it needs %s. Free some memory, or lower Memory "+
-		"in /desktop.", strs.Counted(float64(m.Available), "MB"), limit, strs.Counted(float64(need), "MB"))
+	return fmt.Sprintf("Not enough free memory for the agent desktop: %s free%s, %s required. Free some memory or lower Memory in /desktop.",
+		strs.Counted(float64(m.Available), "MB"), limit, strs.Counted(float64(need), "MB"))
 }

@@ -7,7 +7,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
-// Longest wait every platform can express: a DWORD of milliseconds on Windows, a year elsewhere
+// MaxWait is the maximum timeout supported across platforms: a DWORD of milliseconds on Windows, one year elsewhere.
 var MaxWait = func() time.Duration {
 	if runtime.GOOS == "windows" {
 		return (0xFFFFFFFF - 1000) / 1000 * time.Second
@@ -34,15 +34,15 @@ func Register(cfg *config.Config, transports func(values *config.Config) []confi
 					config.Option{Value: Smart, Title: "Smart", About: "A helper model approves clearly safe commands"},
 					config.Option{Value: Off, Title: "Never", About: "Skip approval requests. Blocked commands still cannot run"},
 				)},
-			{Key: Allowlist, Title: "Allowed", About: "Commands and kinds of action that run without asking.",
-				Help: "An exact command, a pattern where * stands for anything, or a kind of risky action.", Default: []string{},
+			{Key: Allowlist, Title: "Allowed", About: "Commands and action kinds that run without asking.",
+				Help: "An exact command, a glob pattern using *, or a risky action kind.", Default: []string{},
 				Custom: true, Split: config.SplitLines, Entry: &config.Entry{Noun: "command or pattern"}},
 			{Key: Deny, Title: "Blocked", About: "Commands that never run, even when asking is off.",
 				Help: "Match the full command. Use * as a wildcard.", Default: []string{},
 				Split: config.SplitLines, Entry: &config.Entry{Noun: "command or pattern"}},
 			{Key: DestructiveConfirm, Title: "Confirm", About: "Confirm destructive commands.",
 				Help: "ICEBATH_TUI_NO_CONFIRM=true disables confirmation regardless of this setting.", Default: true},
-			{Key: Timeout, Title: "Timeout", About: "How long icebath waits for your answer before it denies the command.",
+			{Key: Timeout, Title: "Timeout", About: "How long icebath waits for a response before denying the command.",
 				Default: 5 * time.Minute, Min: config.Bound(0), Max: config.Bound(MaxWait)},
 			{Key: SmartPolicy, Title: "Policy", About: "Custom rules for the approval model.",
 				Help: "Added to the model's instructions.", Default: "", Advanced: true},
@@ -74,10 +74,10 @@ func Register(cfg *config.Config, transports func(values *config.Config) []confi
 			{Key: TransportLasting, Title: "Persistent approvals", About: "Allow session-wide or permanent approvals through the channel.",
 				Help: "When disabled, the channel offers only Allow once and Deny.", Default: false,
 				Advanced: true},
-			{Key: Approvers, Title: "Approvers", About: "People who may answer approval prompts in chats.",
-				Help: "User IDs, one per line. Anyone the chat lets in may answer when none are listed.", Default: []string{}, Advanced: true,
+			{Key: Approvers, Title: "Approvers", About: "Users who may answer approval prompts in chats.",
+				Help: "User IDs, one per line. Any chat member can answer when none are listed.", Default: []string{}, Advanced: true,
 				Split: config.SplitLines, Entry: &config.Entry{Noun: "user ID"}},
-			{Key: ApproversOnly, Title: "Approvers only", About: "Only approvers may answer, not the person who asked.", Default: false,
+			{Key: ApproversOnly, Title: "Approvers only", About: "Only approvers may answer, not the requester.", Default: false,
 				Advanced: true},
 		},
 	}})

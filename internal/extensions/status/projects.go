@@ -14,8 +14,7 @@ type projects struct {
 	extensions *extensions.Extensions
 }
 
-// Whether the profile loads the extensions projects keep, and in the full report each it allowed or kept off, with where, and whether its
-// code runs now
+// Sections reports whether project extensions are enabled and lists configured or pending project extensions in full status reports.
 func (p projects) Sections(_ context.Context, ask status.Ask) []status.Section {
 	cfg := ask.Config
 	agreements := p.extensions.Agreements(cfg)
@@ -25,7 +24,7 @@ func (p projects) Sections(_ context.Context, ask status.Ask) []status.Section {
 	}
 	row := status.Row{Label: "Project extensions", Value: "Off", Mark: status.Off}
 	if on {
-		row.Value, row.Mark = strs.Count(len(agreements), "extension")+" in projects with a decision", status.Plain
+		row.Value, row.Mark = strs.Count(len(agreements), "project extension")+" configured", status.Plain
 	}
 	if ask.Depth == status.Brief {
 		if !on {
@@ -41,16 +40,16 @@ func (p projects) Sections(_ context.Context, ask status.Ask) []status.Section {
 		item := status.Row{Label: a.Name, Value: "Allowed in " + a.Root, Mark: status.Good}
 		switch {
 		case !a.On:
-			item.Value, item.Mark = "Kept off in "+a.Root, status.Off
+			item.Value, item.Mark = "Disabled in "+a.Root, status.Off
 		case running[a.Dir]:
 			item.Value += ", running"
 		}
-		item.Notes = append(item.Notes, "Its folder is "+a.Dir+".")
+		item.Notes = append(item.Notes, "Path: "+a.Dir)
 		row.Rows = append(row.Rows, item)
 	}
 	unasked := p.extensions.Unasked(cfg.Profile())
 	for _, dir := range slices.Sorted(maps.Keys(unasked)) {
-		row.Rows = append(row.Rows, status.Row{Label: dir, Value: "Waits for your word", Mark: status.Warn,
+		row.Rows = append(row.Rows, status.Row{Label: dir, Value: "Pending approval", Mark: status.Warn,
 			Notes: []string{strs.Full(unasked[dir])}})
 	}
 	return []status.Section{{Name: status.Extensions, Rows: []status.Row{row}}}

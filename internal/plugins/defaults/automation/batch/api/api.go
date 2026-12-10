@@ -11,8 +11,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/batch/server"
 )
 
-// Register exposes batches over the HTTP API: list batches, start a batch over a dataset, read a batch with its statistics and rows, stop,
-// continue or remove a batch, and run any /batch arguments, answered with the same text as /batch.
+// Register exposes batch HTTP API endpoints to list, start, inspect, stop, continue, or remove batches, and run /batch commands.
 func Register(registry *api.Registry, batches *server.Batches, verbs *server.Verbs) {
 	registry.Register(routes{batches: batches, verbs: verbs})
 }
@@ -35,18 +34,18 @@ func (h routes) Routes() []api.Route {
 	}
 }
 
-// A batch as the API answers it: as its folder keeps it, with where its folder is and how many of its rows run now
+// batch represents a batch record with its folder path and active row count for API responses.
 type batch struct {
 	*server.Record
 	Folder  string `json:"folder"`
 	Running int    `json:"running"`
 }
 
-func (h routes) told(cfg *config.Config, record *server.Record) batch {
+func (h routes) response(cfg *config.Config, record *server.Record) batch {
 	return batch{Record: record, Folder: record.Folder, Running: len(h.batches.Running(cfg, record.Name))}
 }
 
-// Answers what the request was refused for: 404 for a batch that is not there, 400 for anything else
+// refused writes an HTTP error response mapped from the server error.
 func refused(w http.ResponseWriter, err error) error {
 	status := http.StatusBadRequest
 	if errors.Is(err, server.ErrNoBatch) {
@@ -59,17 +58,17 @@ func refused(w http.ResponseWriter, err error) error {
 	return nil
 }
 
-// Lists the batches of the profile, newest first, with the distributions a batch samples from
+// list returns all batches for the profile, newest first, along with available distributions and defaults.
 func (h routes) list(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 	out := []batch{}
 	for _, record := range h.batches.Records(cfg) {
-		out = append(out, h.told(cfg, record))
+		out = append(out, h.response(cfg, record))
 	}
 	api.Write(w, http.StatusOK, map[string]any{"batches": out, "distributions": server.Distributions(cfg), "defaults": server.Defaults(cfg)})
 	return nil
 }
 
-// Starts a batch over the dataset the request names, what it leaves out as the settings of the profile say
+// start creates and starts a batch for the requested dataset, using profile defaults for omitted fields.
 func (h routes) start(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 	o := server.Defaults(cfg)
 	if err := api.Decode(w, r, &o); err != nil {
@@ -82,23 +81,23 @@ func (h routes) start(w http.ResponseWriter, r *http.Request, cfg *config.Config
 	if err != nil {
 		return refused(w, err)
 	}
-	api.Write(w, http.StatusCreated, map[string]any{"batch": h.told(cfg, record)})
+	api.Write(w, http.StatusCreated, map[string]any{"batch": h.response(cfg, record)})
 	return nil
 }
 
-// Last part of a path written with either separator
+// lastPart returns the final path segment for either slash or backslash separators.
 func lastPart(path string) string {
 	path = strings.TrimRight(strings.ReplaceAll(path, "\\", "/"), "/")
 	return path[strings.LastIndex(path, "/")+1:]
 }
 
-// Tells one batch, its statistics and the end of its log
+// show returns a single batch along with its statistics and recent log lines.
 func (h routes) show(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 	record, err := h.batches.Record(cfg, r.PathValue("name"))
 	if err != nil {
 		return refused(w, err)
 	}
-	answer := map[string]any{"batch": h.told(cfg, record), "log": h.batches.Log(cfg, record), "statistics": nil}
+	answer := map[string]any{"batch": h.response(cfg, record), "log": h.batches.Log(cfg, record), "statistics": nil}
 	if stats, ok := h.batches.Statistics(cfg, record); ok {
 		answer["statistics"] = stats
 	}
@@ -106,7 +105,7 @@ func (h routes) show(w http.ResponseWriter, r *http.Request, cfg *config.Config)
 	return nil
 }
 
-// rows lists a batch's rows from the request's offset, up to its limit, filtered to the requested state when the request gives a state.
+// rows lists a batch's rows from the requested offset up to limit, optionally filtered by state.
 func (h routes) rows(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 	query := r.URL.Query()
 	offset, _ := strconv.Atoi(query.Get("offset"))
@@ -126,11 +125,11 @@ func (h routes) rows(w http.ResponseWriter, r *http.Request, cfg *config.Config)
 }
 
 func (h routes) stop(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
-	said, err := h.batches.Stop(cfg, r.PathValue("name"))
+	msg, err := h.batches.Stop(cfg, r.PathValue("name"))
 	if err != nil {
 		return refused(w, err)
 	}
-	api.Write(w, http.StatusOK, map[string]any{"message": said})
+	api.Write(w, http.StatusOK, map[string]any{"message": msg})
 	return nil
 }
 
@@ -139,20 +138,20 @@ func (h routes) resume(w http.ResponseWriter, r *http.Request, cfg *config.Confi
 	if err != nil {
 		return refused(w, err)
 	}
-	api.Write(w, http.StatusOK, map[string]any{"batch": h.told(cfg, record)})
+	api.Write(w, http.StatusOK, map[string]any{"batch": h.response(cfg, record)})
 	return nil
 }
 
 func (h routes) remove(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
-	said, err := h.batches.Remove(r.Context(), cfg, r.PathValue("name"))
+	msg, err := h.batches.Remove(r.Context(), cfg, r.PathValue("name"))
 	if err != nil {
 		return refused(w, err)
 	}
-	api.Write(w, http.StatusOK, map[string]any{"message": said})
+	api.Write(w, http.StatusOK, map[string]any{"message": msg})
 	return nil
 }
 
-// Runs the words of /batch the request sends, answering their text as output
+// command executes a /batch command string and returns its text output.
 func (h routes) command(w http.ResponseWriter, r *http.Request, cfg *config.Config) error {
 	var body struct {
 		Words string `json:"words"`

@@ -2,26 +2,26 @@ package config
 
 const (
 	Key = "bot_desktop"
-	// Starts a hidden desktop on its own when a tool needs a screen, on a Linux machine with no display and the packages installed
+	// Automatically start a local headless desktop on Linux when a tool needs a screen.
 	AutoStart = Key + ".auto_start"
-	// Size of the screen, width x height
+	// Screen resolution (width x height).
 	Geometry = Key + ".geometry"
-	// Minutes without use after which the screen stops, zero or less keeping it
+	// Inactivity timeout in minutes before stopping the desktop (0 or less disables auto-stop).
 	IdleStop = Key + ".idle_stop_minutes"
-	// Free memory a start needs, in MB, zero turning the check off
+	// Minimum free memory in MB required to start the desktop (0 disables the check).
 	MinFreeMemory = Key + ".min_free_memory_mb"
-	// Where the screen runs: decided by where commands run, with them, or on this machine
+	// Execution target: automatic (match command sandbox), inside sandbox, or local host.
 	Placement = Key + ".placement"
 )
 
-// Placements
+// Placement options.
 const (
 	Auto     = "auto"
 	Terminal = "terminal"
 	Gateway  = "gateway"
 )
 
-// Defaults the code falls back to for a value that is no number
+// Fallback defaults for non-numeric config values.
 const (
 	DefaultGeometry      = "1440x900"
 	DefaultIdleStop      = 30

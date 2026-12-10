@@ -25,12 +25,11 @@ func (c checks) Checks(*config.Config) []doctor.Check {
 	return []doctor.Check{
 		{Name: "webhooks.listener", Title: "Webhooks", Area: doctor.AreaAutomation, Order: 20, Run: c.listener},
 		{Name: "webhooks.signatures", Title: "Webhook signatures", Area: doctor.AreaAutomation, Order: 21, Run: c.signatures},
-		{Name: "webhooks.declared", Title: "Routes the settings declare", Area: doctor.AreaAutomation, Order: 22, Run: c.declared},
+		{Name: "webhooks.declared", Title: "Declared routes", Area: doctor.AreaAutomation, Order: 22, Run: c.declared},
 	}
 }
 
-// Whether every route the settings of the profile declare reads, each that does not refusing its events until it does, and webhooks made
-// in /webhooks that a declared route of the same name hides
+// declared validates declared webhook routes and reports any UI-created hooks shadowed by a declared route.
 func (c checks) declared(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	declared, hidden, err := c.hooks.Declared(ctx, cfg)
 	if err != nil {
@@ -43,30 +42,28 @@ func (c checks) declared(ctx context.Context, cfg *config.Config) ([]doctor.Find
 			reads++
 			continue
 		}
-		fix := "Put " + hook.Setting + " right in the settings, under Webhooks, Declared routes. Its events are refused until then."
+		fix := "Fix " + hook.Setting + " in Settings under Webhooks -> Declared routes. Events are rejected until fixed."
 		if hook.Managed != "" {
-			fix = "Your administrator declares it, so tell them: " + hook.Problem
+			fix = "Managed by administrator: " + hook.Problem
 		}
-		out = append(out, doctor.Finding{Status: doctor.Fail, Text: "The declared route " + hook.Name + " is invalid", Detail: hook.Problem,
+		out = append(out, doctor.Finding{Status: doctor.Fail, Text: "Declared route " + hook.Name + " is invalid", Detail: hook.Problem,
 			Key: "unread:" + hook.Name, Fix: fix})
 	}
 	for _, name := range hidden {
-		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The webhook " + name + " created in /webhooks is hidden by a declared " +
-			"route with the same name", Key: "hidden:" + name, Fix: "Rename one of them. Until then, events to " + name +
+		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Webhook " + name + " (from /webhooks) is shadowed by a declared " +
+			"route with the same name", Key: "hidden:" + name, Fix: "Rename one of them. Until then, events for " + name +
 			" go to the declared route."})
 	}
 	if len(out) == 0 && reads > 0 {
-		out = append(out, doctor.Finding{Status: doctor.Good, Text: strs.Agreeing(reads, "declared route", "reads", "read")})
+		out = append(out, doctor.Finding{Status: doctor.Good, Text: strs.Agreeing(reads, "declared route", "is valid", "are valid")})
 	}
 	return out, nil
 }
 
-// How many of a webhook's latest events the check of signatures reads
+// lookedAt is the maximum number of recent events inspected per webhook for signature warnings.
 const lookedAt = 20
 
-// Whether every webhook a service posts to proves its events: one that takes events with no signature. One whose latest events came signed
-// with the body alone, which whoever saw them can send again. One whose sender still signs with the secret a rotation replaced, refused
-// once the overlap ends
+// signatures checks active HTTP webhooks for unsigned ingress, replayable body-only signatures, and lingering old secrets.
 func (c checks) signatures(_ context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	hooks, _, err := c.hooks.Hooks(cfg)
 	if err != nil {
@@ -83,9 +80,9 @@ func (c checks) signatures(_ context.Context, cfg *config.Config) ([]doctor.Find
 			continue
 		}
 		if hook.Unsigned {
-			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The webhook " + hook.Name + " accepts unsigned events",
-				Key: "unsigned:" + hook.Name, Fix: "Turn on signature checks in /webhooks and give its secret to the posting service. Until then, any " +
-					"program on this computer can post to it."})
+			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Webhook " + hook.Name + " accepts unsigned events",
+				Key: "unsigned:" + hook.Name, Fix: "Enable signature verification in /webhooks and configure the secret on the sender. Until " +
+					"then, any local process can post to it."})
 			continue
 		}
 		checked++
@@ -98,7 +95,7 @@ func (c checks) signatures(_ context.Context, cfg *config.Config) ([]doctor.Find
 			if seen++; seen > lookedAt {
 				break
 			}
-			// The generic signature of the body alone and icebath's own carry no time. GitLab's token is the security audit's to tell of
+			// Body-only GenericV1 and Icebath signatures lack timestamps; GitLab token security is checked separately.
 			switch r.Scheme {
 			case hooksig.GenericV1:
 				weak++
@@ -110,32 +107,29 @@ func (c checks) signatures(_ context.Context, cfg *config.Config) ([]doctor.Find
 			}
 		}
 		if weak > 0 {
-			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Events for the webhook " + hook.Name + " are signed over the body only",
-				Detail: strs.Count(weak, "event") + " of the latest signed with " + header, Key: "replayable:" + hook.Name,
-				Fix: "Whoever saw such an event can send it again. Have its sender add " + hooksig.TimestampHeader + " and sign with " +
-					hooksig.SignatureV2Header + ", as How to sign in /webhooks shows and icebath's shell hooks do, then pick Generic, with a " +
-					"timestamp as its Signature."})
+			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Events for webhook " + hook.Name + " sign the body without a timestamp",
+				Detail: strs.Count(weak, "recent event") + " signed with " + header, Key: "replayable:" + hook.Name,
+				Fix: "Captured events can be replayed. Update the sender to include " + hooksig.TimestampHeader + " and sign with " +
+					hooksig.SignatureV2Header + " (see How to sign in /webhooks), then select Generic with timestamp as Signature."})
 		}
 		if previous > 0 && time.Now().Before(hook.PreviousUntil) {
-			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "The sender of the webhook " + hook.Name + " still signs with its old secret",
-				Detail: "It is refused from " + hook.PreviousUntil.Local().Format("Jan 2 15:04") + ".", Key: "old-secret:" + hook.Name,
-				Fix: "Give the service the new secret shown when the webhook was rotated, or rotate it again in /webhooks for one to give."})
+			out = append(out, doctor.Finding{Status: doctor.Warn, Text: "Sender for webhook " + hook.Name + " still signs with the previous secret",
+				Detail: "Previous secret expires " + hook.PreviousUntil.Local().Format("Jan 2 15:04") + ".", Key: "old-secret:" + hook.Name,
+				Fix: "Update the sender with the new secret shown on rotation, or rotate the secret again in /webhooks."})
 		}
 	}
 	if len(out) == 0 && checked > 0 {
-		out = append(out, doctor.Finding{Status: doctor.Good, Text: strs.Agreeing(checked, "webhook", "checks", "check") + " the signature " +
-			"of every event"})
+		out = append(out, doctor.Finding{Status: doctor.Good, Text: strs.Agreeing(checked, "webhook", "verifies", "verify") + " event signatures"})
 	}
 	return out, nil
 }
 
-// Whether the webhooks of the profile can take events: the listener of this computer is on and listens, and their records read. Each webhook
-// that runs a script or a scheduled job is checked to have it
+// listener checks webhook store readability, referenced scripts/jobs, and HTTP listener health.
 func (c checks) listener(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	hooks, _, err := c.hooks.Hooks(cfg)
 	if err != nil {
 		return []doctor.Finding{{Status: doctor.Fail, Text: "Cannot read this profile's webhooks", Detail: doctor.Said(err), Key: "unread",
-			Fix: "Repair or move aside the webhook file in the profile folder."}}, nil
+			Fix: "Repair or remove the webhooks file in the profile directory."}}, nil
 	}
 	active := 0
 	var out []doctor.Finding
@@ -143,21 +137,21 @@ func (c checks) listener(ctx context.Context, cfg *config.Config) ([]doctor.Find
 		if hook.Disabled {
 			continue
 		}
-		// A webhook with another event source, such as Microsoft Graph, does not need the listener, and that source's doctor check covers it
+		// Non-HTTP webhook kinds (e.g. Microsoft Graph) do not depend on the local HTTP listener.
 		if hook.Kind == "" {
 			active++
 		}
 		if hook.Script != "" {
 			if _, err := c.host.Script(cfg, hook.Script, ""); err != nil {
-				out = append(out, doctor.Finding{Status: doctor.Fail, Text: "The script for the webhook " + hook.Name + " can't run",
+				out = append(out, doctor.Finding{Status: doctor.Fail, Text: "Script for webhook " + hook.Name + " cannot run",
 					Detail: doctor.Said(err), Fix: strs.Full(err.Error()), Key: "script:" + hook.Name})
 			}
 		}
 		if hook.CronJob != "" {
 			if scheduler, err := c.host.Scheduler(); err == nil {
 				if _, err := scheduler.Job(ctx, cfg, hook.CronJob); err != nil {
-					out = append(out, doctor.Finding{Status: doctor.Fail, Text: "The webhook " + hook.Name + " runs a scheduled job that is gone",
-						Detail: hook.CronJob, Fix: "Choose another job for " + hook.Name + " in /webhooks.", Key: "job:" + hook.Name})
+					out = append(out, doctor.Finding{Status: doctor.Fail, Text: "Webhook " + hook.Name + " references a missing scheduled job",
+						Detail: hook.CronJob, Fix: "Choose an existing job for " + hook.Name + " in /webhooks.", Key: "job:" + hook.Name})
 				}
 			}
 		}
@@ -177,7 +171,7 @@ func (c checks) listener(ctx context.Context, cfg *config.Config) ([]doctor.Find
 		out = append(out, doctor.Finding{Status: doctor.Warn, Text: "No service is processing this profile's webhook events",
 			Fix: "Start icebath server or keep this profile open in the terminal app.", Key: "unserved"})
 	default:
-		out = append(out, doctor.Finding{Status: doctor.Good, Text: strs.Agreeing(active, "webhook", "takes", "take") + " events",
+		out = append(out, doctor.Finding{Status: doctor.Good, Text: strs.Agreeing(active, "webhook", "is", "are") + " active",
 			Detail: listener.GetAddress()})
 	}
 	return out, nil

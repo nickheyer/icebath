@@ -13,12 +13,12 @@ var modes = []config.Option{
 	{Value: azurefoundryconfig.EntraID, Title: "Entra ID"},
 }
 
-// deployments lists the deployment types. Azure bills each type at its own meters.
+// deployments lists the Azure Foundry deployment billing types.
 var deployments = []config.Option{
-	{Value: azurefoundryconfig.Global, Title: "Global standard", About: "Billed at the Global meters"},
-	{Value: azurefoundryconfig.ZoneUS, Title: "Data Zone US", About: "Billed at a US region's Data Zone meters"},
-	{Value: azurefoundryconfig.ZoneEU, Title: "Data Zone EU", About: "Billed at an EU region's Data Zone meters"},
-	{Value: azurefoundryconfig.Regional, Title: "Regional standard", About: "Billed at the regional meters"},
+	{Value: azurefoundryconfig.Global, Title: "Global standard", About: "Billed at Global standard rates"},
+	{Value: azurefoundryconfig.ZoneUS, Title: "Data Zone US", About: "Billed at US Data Zone rates"},
+	{Value: azurefoundryconfig.ZoneEU, Title: "Data Zone EU", About: "Billed at EU Data Zone rates"},
+	{Value: azurefoundryconfig.Regional, Title: "Regional standard", About: "Billed at regional standard rates"},
 }
 
 type specs struct{}
@@ -45,19 +45,15 @@ func (specs) Specs() []provider.Spec {
 		VisionToolMessages: true,
 		ModelsDevID:        "azure",
 		Resolve:            resolve,
-		// A request bills at the tier its answer's service_tier names. Flex is half the standard price: "Flex input and output tokens
-		// receive a 50% discount compared with the corresponding Standard token rates"
-		// (learn.microsoft.com/en-us/azure/foundry/openai/how-to/flex-processing, fetched Dec 1, 2026). The Azure Retail Prices API's flex
-		// meters agree
+		// Bills at the tier named in response service_tier; Flex is 50% off Standard per Azure docs (Dec 1, 2026) and Retail Prices meters.
 		TierShares:  map[string]string{"flex": "0.5"},
 		PriceSource: Prices,
-		// Azure's Responses API refuses encrypted reasoning from more than one earlier reply ("Conflicting authenticated continuation
-		// identities") and refuses it after tool results, at the resource and the project addresses alike, in every Azure cloud
+		// Azure's Responses API rejects encrypted reasoning across prior replies and after tool results on all Azure endpoints.
 		Hostnames: []string{"openai.azure.com", "services.ai.azure.com", "openai.azure.us", "services.ai.azure.us", "openai.azure.cn",
 			"services.ai.azure.cn"},
 		ResponsesNewestReasoning:  true,
 		ResponsesToolReasoningOff: true,
-		// Azure's Anthropic API takes the api-version query and gates the 1M window behind its beta
+		// Azure's Anthropic API requires the api-version query parameter and the 1M-context beta header.
 		MessagesAPIVersion:      "2025-04-15",
 		MessagesLongContextBeta: true,
 		Settings: []config.Setting{
@@ -74,7 +70,7 @@ func (specs) Specs() []provider.Spec {
 		},
 		Account: []config.Setting{
 			{Key: azurefoundryconfig.AuthMode, Title: "Sign-in method", About: "How this account signs in to Azure Foundry.",
-				Help: "Leave empty to use the provider's value.", Default: "", Empty: true,
+				Help: "Leave empty to inherit the provider setting.", Default: "", Empty: true,
 				Options: config.Options(modes...)},
 			{Key: azurefoundryconfig.TenantID, Title: "Tenant ID", About: "The service principal's Microsoft Entra tenant.",
 				Help: "Leave empty to read AZURE_TENANT_ID.", Default: "", Empty: true},
@@ -89,13 +85,12 @@ func (specs) Specs() []provider.Spec {
 	}}
 }
 
-// resolve returns the kind for one provider. An endpoint with an Anthropic path in its address, or with the Anthropic Messages API set in
-// its API setting, uses that API for every deployment. Every other endpoint uses the API that the deployment list gives each deployment.
+// resolve selects the Anthropic Messages API when configured or when the URL uses an Anthropic path.
 func resolve(spec provider.Spec, _ config.View) provider.Spec {
 	if spec.Mode == provider.ModeAnthropicMessages || provider.ModeForURL(spec.BaseURL) == provider.ModeAnthropicMessages {
 		spec.Mode = provider.ModeAnthropicMessages
 	}
-	// Azure OpenAI's chat completions API reads the output cap from max_completion_tokens for every model
+	// Azure OpenAI chat completions expects the output token cap in max_completion_tokens.
 	if httpx.BaseHostMatches(spec.BaseURL, "openai.azure.com") {
 		spec.CapField = "max_completion_tokens"
 	}

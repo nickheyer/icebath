@@ -18,8 +18,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// authorized is the transport that signs each request in with the user and password from the server address, over basic authentication.
-// The clients that use it never follow a redirect, because it signs every request that passes through it
+// authorized injects HTTP Basic auth from user into each request; clients using it must disable redirects.
 type authorized struct {
 	user *url.Userinfo
 	next http.RoundTripper
@@ -32,29 +31,26 @@ func (a authorized) RoundTrip(request *http.Request) (*http.Response, error) {
 	return a.next.RoundTrip(request)
 }
 
-// Window is a terminal's connection identity: its profile and id go with every request, so one server answers each terminal on its own
-// profile
+// Window stores per-terminal connection metadata (profile, ID, language, yolo, and timeout settings) for requests.
 type Window struct {
 	profile atomic.Pointer[string]
 	id      string
-	// language is the language that the window speaks, and the server answers the window requests in it. It is unset until the window sets
-	// a language
+	// Language header value sent with requests; empty until Speak is called.
 	language atomic.Pointer[string]
-	// yolo reports whether the sessions that the window starts run without asking
+	// Whether sessions started from this window bypass approval prompts.
 	yolo atomic.Bool
-	// waiting sets how long the window calls wait and who decides about a call that the server did not answer in time. It is nil until the
-	// window sets it (bound.go)
+	// Per-call timeout and retry prompt configuration (bound.go).
 	waiting atomic.Pointer[waiting]
-	// pinger checks on the server when a stream goes quiet. It is nil when no stream is watched (bound.go)
+	// Liveness pinger for idle streams (bound.go).
 	pinger atomic.Pointer[Pinger]
 }
 
-// Speak makes the server answer the window requests in the language with the id, starting with the next request
+// Speak sets the response language header for subsequent requests.
 func (w *Window) Speak(id string) {
 	w.language.Store(&id)
 }
 
-// Language returns the language that the window speaks, or an empty string until the window sets a language
+// Language returns the window's configured language, or "".
 func (w *Window) Language() string {
 	if w == nil {
 		return ""
@@ -65,14 +61,14 @@ func (w *Window) Language() string {
 	return ""
 }
 
-// NewWindow returns a window on the profile. An empty name means the server's start profile
+// NewWindow creates a Window bound to profile ("" uses the server's active profile).
 func NewWindow(profile string) *Window {
 	w := &Window{id: strs.Random(16)}
 	w.Use(profile)
 	return w
 }
 
-// ID returns the id that the window sends with every request
+// ID returns the unique window identifier sent with each request.
 func (w *Window) ID() string {
 	if w == nil {
 		return ""
@@ -80,30 +76,30 @@ func (w *Window) ID() string {
 	return w.id
 }
 
-// Yolo sets whether the sessions that the window starts run without asking, starting with the next request
+// Yolo configures whether sessions started from this window skip approval prompts.
 func (w *Window) Yolo(on bool) {
 	w.yolo.Store(on)
 }
 
 type windowKey struct{}
 
-// WithWindow returns a context for a command that runs through the window, so the command can read the window's profile locally
+// WithWindow attaches w to ctx.
 func WithWindow(ctx context.Context, w *Window) context.Context {
 	return context.WithValue(ctx, windowKey{}, w)
 }
 
-// WindowOf returns the window that the command runs through, or nil when the command has no window. A nil window has an empty Profile
+// WindowOf returns the Window from ctx, or nil if none is attached.
 func WindowOf(ctx context.Context) *Window {
 	w, _ := ctx.Value(windowKey{}).(*Window)
 	return w
 }
 
-// Use moves the window to the profile, starting with the next request
+// Use switches the window to profile starting with the next request.
 func (w *Window) Use(profile string) {
 	w.profile.Store(&profile)
 }
 
-// Profile returns the window's profile, or an empty string when the window uses its server's start profile
+// Profile returns the window's profile, or "" when using the server's active profile.
 func (w *Window) Profile() string {
 	if w == nil {
 		return ""
@@ -114,8 +110,7 @@ func (w *Window) Profile() string {
 	return ""
 }
 
-// Settle moves a window for a server on another computer to the server profile with the same name, otherwise to the server's start profile,
-// so the window never asks for a profile that its server does not keep
+// Settle switches the window to a matching profile on the remote server, or falls back to the server's active profile.
 func (w *Window) Settle(ctx context.Context, conn *connect.Client) error {
 	wanted := w.Profile()
 	w.Use("")
@@ -134,7 +129,7 @@ func (w *Window) Settle(ctx context.Context, conn *connect.Client) error {
 	return nil
 }
 
-// intercept sets the window id and the window profile on each request. A request that sets its own profile in its fields keeps that profile
+// intercept attaches window metadata headers to outgoing Connect requests.
 func (w *Window) intercept(next connect.ClientFunc) connect.ClientFunc {
 	return func(ctx context.Context, spec connect.Spec) (connect.ClientStream, error) {
 		if info, ok := connect.CallInfoForClientContext(ctx); ok && w != nil {
@@ -153,11 +148,7 @@ func (w *Window) intercept(next connect.ClientFunc) connect.ClientFunc {
 	}
 }
 
-// Remote returns a window's connection to a server at the address. A user and password in the address sign each request in over basic
-// authentication. The connection goes through the proxy and with the authorities from the environment for the window's start profile. Its
-// calls wait the way the window sets, and its connections stay alive under the wait that the window sets when the connection opens
-// (bound.go). The connection never follows a redirect: Connect RPC has no use for a redirect, and a redirect would send the user and
-// password to another address
+// Remote connects to a remote server at address using basic auth if credentials are present and disabling HTTP redirects.
 func Remote(address string, window *Window, env httpx.Env) *connect.Client {
 	transport := lively(httpx.Transport(env), address, window.waited())
 	parsed, err := url.Parse(address)
@@ -170,19 +161,17 @@ func Remote(address string, window *Window, env httpx.Env) *connect.Client {
 		parsed.String()), window)
 }
 
-// unfollowed is the CheckRedirect for a connection that never follows a redirect. The client returns the redirect to Connect RPC, and the
-// call fails
+// unfollowed rejects HTTP redirects so Connect RPC calls fail rather than forwarding credentials.
 func unfollowed(*http.Request, []*http.Request) error {
 	return http.ErrUseLastResponse
 }
 
-// InProcess returns a window's connection to the services in this process. The connection fetches the services on its first call, so the
-// connection can be made before every feature has registered
+// InProcess creates a client connected to an in-process Connect server resolved lazily on first call.
 func InProcess(services func() *connect.Server, window *Window) *connect.Client {
 	return connected(&inProcess{services: services}, window)
 }
 
-// inProcess is the transport to the services in this process. The transport is made at its first call
+// inProcess lazily initializes the in-process Connect transport on first use.
 type inProcess struct {
 	services  func() *connect.Server
 	once      sync.Once

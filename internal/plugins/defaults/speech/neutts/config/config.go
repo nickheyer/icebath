@@ -11,13 +11,13 @@ const (
 	RefText       = Key + ".ref_text"
 	MaxTextLength = Key + "." + speechconfig.MaxTextLength
 	DefaultDevice = "cpu"
-	// Python set the engine runs in
+	// Extra is the Python environment name for NeuTTS.
 	Extra = "neutts"
-	// DefaultLimit is the character limit for one request when its setting is unset
+	// DefaultLimit is the default per-request character limit.
 	DefaultLimit = 2000
 )
 
-// SampleAudio and SampleText are the bundled sample's files, relative to the profile's folder.
+// SampleAudio and SampleText are the bundled reference sample paths relative to the profile folder.
 const (
 	SampleFolder = "cache/neutts_samples"
 	SampleAudio  = SampleFolder + "/sample.wav"

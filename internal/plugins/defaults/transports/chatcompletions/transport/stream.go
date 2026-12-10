@@ -16,10 +16,10 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/transport"
 )
 
-// Sentinel some routers send as the whole reply after their upstream timed out connecting
+// Placeholder returned by some upstream routers after a connection timeout.
 const routerShim = "Connect timeout, please try again later."
 
-// Live state of one streamed reply
+// stream tracks the state of one streamed chat completions response.
 type stream struct {
 	c      *client
 	p      *prepared
@@ -28,36 +28,35 @@ type stream struct {
 	status int
 
 	content, reasoning, display, refusal []string
-	// Text held back while it may still be an error a relay sends as text, or the router's timeout sentinel
+	// Buffered prefix deltas checked for inline relay errors or router timeout placeholders before emitting.
 	pending   []string
 	details   []map[string]any
 	calls     *accumulator
 	signature string
-	// Declared fields the reply carried, opaque ones by name and the parts of those holding reasoning
+	// Provider-declared opaque and reasoning text fields accumulated during streaming.
 	fields map[string]string
 	texts  map[string][]string
 	reason string
 	usage  map[string]any
 	tier   string
 	model  string
-	// The provider's id of the response and who served it behind a router, as the first chunk naming each says
+	// Upstream response ID and serving provider name from the first chunk that includes them.
 	id, upstream string
 
-	// Reads the text of a reply making tool calls for its reasoning blocks, which the transport never sees as text
+	// Extracts inline reasoning blocks when text arrives alongside tool calls.
 	scrub *transport.Scrubber
-	// Reasoning streamed in its own fields, which the text's reasoning blocks then don't repeat
+	// True once native reasoning fields arrived, avoiding duplicate inline reasoning extraction.
 	native bool
-	// Something of the reply reached the user
+	// True once any output reached the stream consumer.
 	delivered bool
 
 	first time.Time
-	// Prompt progress a server streams while it reads a long prompt: the latest, when it came and when it was last shown
+	// Latest prompt processing progress payload and rate-limiting timestamps.
 	progress           map[string]any
 	progressAt, showed time.Time
 	waiting            bool
 	started            time.Time
-	// Time the server spent reading the prompt, which the watch over the stream and whoever made the request with a reading hook are told
-	// each stretch of. watch and hear are nil when nothing listens
+	// Prompt-reading timer and listener hooks (nil when disabled).
 	reading *transport.ReadingClock
 	watch   *transport.Watch
 	hear    func(time.Duration)
@@ -70,7 +69,7 @@ func newStream(c *client, p *prepared, fn provider.StreamFunc, response *http.Re
 		reading: transport.NewReadingClock(started)}
 }
 
-// Error the consumer of the stream's events returned, which ends the stream as it is
+// stopped wraps an error returned by the stream consumer to distinguish consumer aborts from transport errors.
 type stopped struct {
 	err error
 }
@@ -89,7 +88,7 @@ func (s *stream) emit(kind provider.EventKind, text string) error {
 	return nil
 }
 
-// One frame of the stream: whether it was output, whether reading stops, and the error it carries
+// frame processes one SSE frame and returns whether output arrived, whether reading should stop, and any error.
 func (s *stream) frame(f *transport.Frame) (bool, bool, error) {
 	if f.Empty() {
 		return false, false, nil
@@ -146,18 +145,17 @@ func (s *stream) frame(f *transport.Frame) (bool, bool, error) {
 			}
 		}
 	}
-	if err := s.emit(provider.EventActivity, "receiving the reply"); err != nil {
+	if err := s.emit(provider.EventActivity, "receiving reply"); err != nil {
 		return true, true, err
 	}
 	stop, err := s.chunk(chunk)
 	return true, stop, err
 }
 
-// Fields a chunk carrying output has
+// Delta keys indicating the chunk contains model output.
 var outputFields = []string{"content", "tool_calls", "reasoning_content", "reasoning", "refusal"}
 
-// Prompt progress of a chunk that carries nothing else, nil for one with output or a finish. A field holding an empty text, list or object,
-// a zero, false or null is no output
+// promptProgress returns the prompt_progress payload if the chunk contains no model output or finish_reason.
 func promptProgress(chunk map[string]any) map[string]any {
 	progress, ok := chunk["prompt_progress"].(map[string]any)
 	if !ok {
@@ -182,7 +180,7 @@ func promptProgress(chunk map[string]any) map[string]any {
 	return progress
 }
 
-// Line of how much of the prompt the server has read, at most once a second until the first token
+// showProgress emits a prompt-processing progress update at most once per second before the first token.
 func (s *stream) showProgress(now time.Time) error {
 	if !s.first.IsZero() || now.Sub(s.progressAt) > time.Minute || now.Sub(s.showed) < time.Second {
 		return nil
@@ -195,7 +193,7 @@ func (s *stream) showProgress(now time.Time) error {
 	return s.emit(provider.EventWait, text)
 }
 
-// Text of a delta as it came, the transport taking its reasoning blocks out
+// text emits a visible text delta and marks the stream as having delivered output.
 func (s *stream) text(text string) error {
 	if text == "" {
 		return nil
@@ -204,7 +202,7 @@ func (s *stream) text(text string) error {
 	return s.emit(provider.EventTextDelta, text)
 }
 
-// Text of a reply making tool calls, read only for the reasoning blocks in it
+// suppressed feeds text alongside tool calls to extract inline reasoning blocks without emitting visible text.
 func (s *stream) suppressed(text string) error {
 	s.scrub.Feed(text)
 	if hidden := s.scrub.Hidden(); hidden != "" && !s.native {
@@ -231,7 +229,7 @@ func (s *stream) flush() error {
 	return nil
 }
 
-// Finish reason as OpenAI names it, numbers as their digits
+// finishOf normalizes provider finish_reason values to standard OpenAI finish reasons.
 func finishOf(v any) string {
 	var text string
 	switch f := v.(type) {
@@ -252,7 +250,7 @@ func finishOf(v any) string {
 	return text
 }
 
-// Usage and finish of a chunk without choices, or the error a provider sends that way
+// choiceless processes usage, finish flags, and in-stream errors on chunks without choices.
 func (s *stream) choiceless(chunk map[string]any) error {
 	if usage, ok := chunk["usage"].(map[string]any); ok && len(usage) > 0 {
 		s.usage = usage
@@ -290,7 +288,7 @@ func (s *stream) choiceless(chunk map[string]any) error {
 	return nil
 }
 
-// Folds one chunk into the reply and sends its deltas on, true once the stream must stop
+// chunk folds one parsed SSE chunk into the response state and reports whether streaming must stop.
 func (s *stream) chunk(chunk map[string]any) (bool, error) {
 	if model, _ := chunk["model"].(string); model != "" {
 		s.model = model
@@ -322,7 +320,7 @@ func (s *stream) chunk(chunk map[string]any) (bool, error) {
 	if delta == nil {
 		return false, nil
 	}
-	// Reasoning in either field, as text or as the content parts a relay sends, their texts joined
+	// Read reasoning from reasoning_content or reasoning, flattening structured content if present.
 	value := delta[reasoningContent]
 	if !config.Truthy(value) {
 		value = delta[reasoningField]
@@ -418,15 +416,15 @@ func last(parts []string) string {
 	return parts[len(parts)-1]
 }
 
-// Whether text streamed so far may still be the router's timeout sentinel
+// shimFollows reports whether buffered text still matches a prefix of routerShim.
 func shimFollows(text string) bool {
 	return text != "" && strings.HasPrefix(routerShim, strings.TrimLeft(text, " \t\r\n"))
 }
 
-// Part types that carry no text
+// Content block types that contain non-text media.
 var mediaParts = []string{"image", "image_url", "input_image", "audio", "input_audio"}
 
-// Visible text of content in any shape: a string, or the text of its parts joined
+// flatten extracts concatenated text from string, slice, or structured content payloads.
 func flatten(content any) string {
 	switch c := content.(type) {
 	case nil:
@@ -469,7 +467,7 @@ func partText(part any) string {
 	return ""
 }
 
-// Tool calls of the stream put together, and whether any was cut short so its arguments can't be trusted
+// assembled returns accumulated tool calls and reports whether any call has incomplete or truncated arguments.
 func (s *stream) assembled() ([]map[string]any, bool) {
 	calls := s.calls.Calls()
 	var out []map[string]any
@@ -489,8 +487,7 @@ func (s *stream) assembled() ([]map[string]any, bool) {
 				}
 			}
 			if s.reason == "" && transport.Repetitive(arguments) {
-				log.Warn().Msgf("Tool call '%s' has repetition-dominated arguments without a finish_reason; treating as a dropped tool "+
-					"call.", name)
+				log.Warn().Msgf("Tool call '%s' has repetitive arguments without a finish_reason, so it is treated as dropped.", name)
 				truncated = true
 			}
 		} else if s.reason == "" {
@@ -509,8 +506,7 @@ func (s *stream) assembled() ([]map[string]any, bool) {
 	return out, truncated
 }
 
-// Reply of the stream once it ended, closed early when the server ended it with no finish reason and no usage while a tool call was still
-// being written or with only text
+// finish finalizes the stream into a response, returning a premature-close error if the stream ended without finish_reason or usage.
 func (s *stream) finish() (*provider.Response, error) {
 	content := strings.Join(s.content, "")
 	reasoning := strings.Join(s.reasoning, "")
@@ -519,7 +515,7 @@ func (s *stream) finish() (*provider.Response, error) {
 	}
 	calls, truncated := s.assembled()
 	if s.reason == "" && len(s.content) == 0 && len(s.reasoning) == 0 && len(s.refusal) == 0 && s.calls.Len() == 0 {
-		return nil, s.p.refused.Empty("The provider sent back an empty reply that never ended, perhaps because of a failure on its side. Send your message again.", nil)
+		return nil, s.p.refused.Empty("Provider returned an incomplete empty response, likely due to a server error. Please try again.", nil)
 	}
 	model := cmp.Or(s.model, s.p.request.Model)
 	if truncated && s.reason == "" {
@@ -527,13 +523,12 @@ func (s *stream) finish() (*provider.Response, error) {
 		for _, slot := range s.calls.Slots() {
 			dropped = append(dropped, cmp.Or(s.calls.calls[slot].Name, "?"))
 		}
-		log.Warn().Msgf("Clean EOF, no finish_reason: server ended the stream (no transport exception) while a tool call's arguments "+
-			"were still incomplete (tools=%v). The server or a proxy closed the stream cleanly; not an output-length truncation.", dropped)
+		log.Warn().Msgf("Stream ended cleanly without finish_reason while tool call arguments were incomplete (tools=%v), "+
+			"treating as premature close rather than token-limit truncation.", dropped)
 		return s.closed()
 	}
 	if s.reason == "" && (len(s.content) > 0 || len(s.reasoning) > 0) && s.calls.Len() == 0 && s.usage == nil {
-		log.Warn().Msg("Clean EOF, no finish_reason: server ended the stream (no transport exception) after delivering text with no tool " +
-			"calls. The server or a proxy closed the stream cleanly.")
+		log.Warn().Msg("Stream ended cleanly without finish_reason after delivering text and without tool calls, treating as premature close.")
 		return s.closed()
 	}
 	effective := s.reason
@@ -598,8 +593,7 @@ func (s *stream) finish() (*provider.Response, error) {
 	return s.c.reply(s.p, payload, s.header, s.status)
 }
 
-// Error of a stream the server closed before it said the reply ended, what it held back of the reply sent on first so the cut reply goes on
-// from all of it
+// closed flushes buffered text and returns a premature stream-close error.
 func (s *stream) closed() (*provider.Response, error) {
 	if err := s.flush(); err != nil {
 		return nil, err

@@ -15,9 +15,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// What a context engine and icebath tell each other of: a message of a session as icebath keeps it, with its role, text, reasoning, tool
-// calls and media. What an engine works with. The tokens a request took. Its figures. A compression asked for, what it came to and how it
-// ended
+// Context engine protocol message aliases.
 type (
 	Message       = sessionsv1.Message
 	EngineEnv     = protocolv1.EngineEnv
@@ -29,57 +27,47 @@ type (
 	EngineOutcome = protocolv1.EngineOutcome
 )
 
-// Engine is the context engine for one session, created by a ContextEngine's New when icebath opens the session. An engine embeds
-// EngineBase for every method that keeps the default behavior, and implements Due, Compress and State, which every engine must answer.
-// When a method returns an error or does not answer in time, icebath's built-in compressor handles the call and the user is notified
+// Engine manages context compaction and pruning for a single session.
+// Implementations can embed EngineBase for optional methods and must implement Due, Compress, and State.
+// Errors or timeouts fall back to icebath's built-in compressor.
 type Engine interface {
-	// Takes the session's model, window and settings as they change
 	Bind(ctx context.Context, env *EngineEnv) error
-	// Told a turn starts with the messages the model is sent
 	Turn(ctx context.Context, messages []*Message) error
-	// Takes what the newest call of the main model took, nil when the provider said nothing. Whether it confirms a compression of the turn
-	// cleared the trigger
+	// Observe records usage from the latest model call and reports whether a turn compaction cleared the trigger.
 	Observe(ctx context.Context, usage *EngineUsage) (bool, error)
-	// Whether a request of that many tokens is to be compressed now, and when it should be but is held off, why
+	// Due reports whether tokens exceed the compaction threshold and why compaction is deferred if applicable.
 	Due(ctx context.Context, tokens int) (bool, string, error)
-	// Whether a rough estimate over the trigger waits for the provider's own count of the next request before compressing
+	// Defer reports whether an estimated over-threshold prompt should wait for an exact provider count.
 	Defer(ctx context.Context, tokens int) (bool, error)
-	// Whether it asks for a compression below the trigger, for an engine that keeps a budget of its own: ContextEngine.Maintains
+	// Maintain reports whether custom-budget compaction is needed below the standard threshold (requires Maintains).
 	Maintain(ctx context.Context, messages []*Message) (bool, error)
-	// Whether the messages hold anything between what is always kept to compress
+	// Compressible reports whether messages contain compressible content between pinned messages.
 	Compressible(ctx context.Context, messages []*Message) (bool, error)
-	// The messages compressed. nil stores nothing. Once ctx ended, as when icebath gave the compression up, what it answers is not taken
+	// Compress summarizes or compacts request messages. Returning nil stores nothing.
 	Compress(ctx context.Context, env *EngineEnv, request *EngineRequest) (*EngineResult, error)
-	// The messages with old tool results cut down without summarizing, and how many were: ContextEngine.Prunes. cold says the provider's
-	// cache of the prompt expired; the messages from turnStart on are the turn in progress, which icebath keeps whole (-1 for none)
+	// Prune trims older tool results without summarization and returns the pruned count (requires Prunes).
+	// turnStart marks the active turn index (-1 if none), which is preserved intact.
 	Prune(ctx context.Context, env *EngineEnv, messages []*Message, tokens int, cold bool, turnStart int) ([]*Message, int, error)
-	// Messages the request is to carry in place of those given, picked from the whole session within the budget, and whether to keep those
-	// given: ContextEngine.Selects
+	// Select chooses messages within budget from conversation and reports whether to retain request (requires Selects).
 	Select(ctx context.Context, request, conversation []*Message, incoming *Message, budget int) ([]*Message, bool, error)
-	// Starts work ahead of the next compression as the session nears the trigger: ContextEngine.Prepares
+	// Prepare starts background compaction work as token count approaches the trigger (requires Prepares).
 	Prepare(ctx context.Context, env *EngineEnv, messages []*Message, origin string) error
-	// Told a turn ended with the messages it left. A result to store in their place, nil for none: ContextEngine.Finishes. A result
-	// without messages stores nothing, its record naming the work's failure, if any
+	// Finished notifies the engine that a turn ended and optionally returns a replacement result (requires Finishes).
 	Finished(ctx context.Context, env *EngineEnv, messages []*Message) (*EngineResult, error)
-	// Status line shown while it compresses in the phase, from the default given. Empty shows none
+	// Announce customizes the status text displayed during compaction, or returns empty to hide it.
 	Announce(ctx context.Context, phase, text string) (string, error)
-	// Told how the result of its last compression or Finished came to an end, or of a compression of the session another engine stored
 	Settled(ctx context.Context, outcome *EngineOutcome) error
-	// Told its last compression was given up for want of progress or time, so the next waits longer
 	TimedOut(ctx context.Context, failure, kind string, idle time.Duration) error
-	// Told a compression was stored, the session going on as next
 	Compressed(ctx context.Context, previous, next string) error
-	// The session ended with the messages it was left with
 	End(ctx context.Context, messages []*Message) error
-	// A compression larger than what it replaces, shrunk toward the budget. nil keeps it: ContextEngine.Salvages
+	// Salvage shrinks an oversized compaction candidate toward budget, or returns nil to keep it (requires Salvages).
 	Salvage(ctx context.Context, original, candidate []*Message, budget int) ([]*Message, error)
-	// What puts the engine back as it is now, for an attempt given up before it was stored: ContextEngine.Snapshots
+	// Snapshot returns a rollback callback for aborted compaction attempts (requires Snapshots).
 	Snapshot(ctx context.Context) (func(), error)
-	// Its figures as they stand, which every answer carries to icebath
 	State() *EngineState
 }
 
-// What an engine leaves to the defaults, embedded by engines
+// EngineBase provides default no-op implementations for optional Engine methods.
 type EngineBase struct{}
 
 func (EngineBase) Bind(context.Context, *EngineEnv) error              { return nil }
@@ -110,23 +98,20 @@ func (EngineBase) Salvage(context.Context, []*Message, []*Message, int) ([]*Mess
 }
 func (EngineBase) Snapshot(context.Context) (func(), error) { return nil, nil }
 
-// Tool a context engine gives the model while it is the profile's engine, its call handed the engine of the session that made it
+// EngineTool defines a model tool exposed by an active ContextEngine.
 type EngineTool struct {
 	Tool
 	Run func(ctx context.Context, engine Engine, call ToolCall) (string, error)
 }
 
-// Engine that keeps a long session within the model's limit, which a user picks as the profile's context engine in /settings as icebath's
-// own compressor is. It reads every session of the profile and rewrites it as it is compacted, so the manifest grants the kind context:
+// ContextEngine registers a custom context compaction engine selectable in /settings.
+// Requires the context kind grant (and models if calling Host.Complete):
 //
 //	grants:
 //	  kinds: [context]
 //	  models: true
 //
-// icebath opens an engine of it for each session with New and asks the engine through the session's life. A summary the engine writes
-// can ask the profile's helper models with Host.Complete, for a manifest that grants models. An engine whose extension stopped is opened
-// again with what the session last told it. A whole extension, an engine that keeps the newest messages within three quarters of the
-// window and drops the oldest:
+// Example sliding-window context engine:
 //
 //	type window struct {
 //		extensionsdk.EngineBase
@@ -135,7 +120,10 @@ type EngineTool struct {
 //		compacts int
 //	}
 //
-//	func (w *window) Bind(_ context.Context, env *extensionsdk.EngineEnv) error { w.env = env. Return nil }
+//	func (w *window) Bind(_ context.Context, env *extensionsdk.EngineEnv) error {
+//		w.env = env
+//		return nil
+//	}
 //
 //	func (w *window) Observe(_ context.Context, usage *extensionsdk.EngineUsage) (bool, error) {
 //		if usage != nil {
@@ -165,7 +153,7 @@ type EngineTool struct {
 //	func init() {
 //		extensionsdk.Register(func(host extensionsdk.Host) error {
 //			_, err := host.Register(extensionsdk.ContextEngine{Name: "window", Title: "Newest messages",
-//				About: "Keep the newest messages and drop the oldest",
+//				About: "Keep the newest messages and drop older ones",
 //				New: func(_ context.Context, env *extensionsdk.EngineEnv) (extensionsdk.Engine, error) {
 //					return &window{env: env}, nil
 //				}})
@@ -175,16 +163,12 @@ type EngineTool struct {
 //
 //	func main() { extensionsdk.Main() }
 type ContextEngine struct {
-	// As the context engine setting names it, in lower case, and what a user calls it
-	Name  string
-	Title string
-	About string
-	// Makes the engine of a session icebath opens
-	New func(ctx context.Context, env *EngineEnv) (Engine, error)
-	// Tools it gives the model and slash commands it offers while it is the profile's engine
-	Tools    []EngineTool
-	Commands []Command
-	// What its engines answer beyond what every one does, each asked of them only when set
+	Name      string
+	Title     string
+	About     string
+	New       func(ctx context.Context, env *EngineEnv) (Engine, error)
+	Tools     []EngineTool
+	Commands  []Command
 	Maintains bool
 	Selects   bool
 	Prepares  bool
@@ -194,8 +178,6 @@ type ContextEngine struct {
 	Prunes    bool
 }
 
-// Engines of the sessions icebath opened, by handle, and the snapshots they kept: the newest of each engine, which every try of a
-// compression that was given up puts back, so a restore leaves it in place until the next snapshot or the end of the engine
 type sessions struct {
 	mu        sync.Mutex
 	made      int
@@ -204,14 +186,13 @@ type sessions struct {
 	newest    map[string]string
 }
 
-// Engine of the handle, the protocol's unknown failure for one this process does not hold, which icebath opens again
 func (s *sessions) engine(handle string) (Engine, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if engine, ok := s.open[handle]; ok {
 		return engine, nil
 	}
-	return nil, wire.Unknown("no context engine is open as %s", handle)
+	return nil, wire.Unknown("context engine %s is not open", handle)
 }
 
 func (s *sessions) keep(engine Engine) string {
@@ -229,14 +210,14 @@ func (c ContextEngine) bind() (*binding, error) {
 		return nil, err
 	}
 	if c.New == nil {
-		return nil, fmt.Errorf("context engine %s has no function that makes its engines", name)
+		return nil, fmt.Errorf("context engine %s is missing a New function", name)
 	}
 	spec := &protocolv1.ContextEngine{Name: name, Title: c.Title, About: c.About, Maintains: c.Maintains, Selects: c.Selects,
 		Prepares: c.Prepares, Finishes: c.Finishes, Salvages: c.Salvages, Snapshots: c.Snapshots, Prunes: c.Prunes}
 	tools := map[string]EngineTool{}
 	for _, tool := range c.Tools {
 		if tool.Run == nil {
-			return nil, fmt.Errorf("the tool %s of context engine %s has no run function", tool.Name, name)
+			return nil, fmt.Errorf("tool %s of context engine %s is missing a Run function", tool.Name, name)
 		}
 		described := tool.Tool
 		described.Handler = func(context.Context, ToolCall) (string, error) { return "", nil }
@@ -257,7 +238,6 @@ func (c ContextEngine) bind() (*binding, error) {
 		spec.Commands = append(spec.Commands, bound.spec.(*protocolv1.Command))
 	}
 	open := &sessions{open: map[string]Engine{}, snapshots: map[string]func(){}, newest: map[string]string{}}
-	// An answer with the engine's figures as they stand
 	stated := func(engine Engine, err error) (proto.Message, error) {
 		if err != nil {
 			return nil, err
@@ -275,14 +255,14 @@ func (c ContextEngine) bind() (*binding, error) {
 				return nil, err
 			}
 			if engine == nil {
-				return nil, fmt.Errorf("context engine %s did not return an engine", name)
+				return nil, fmt.Errorf("context engine %s returned nil", name)
 			}
 			return &protocolv1.EngineOpened{Handle: open.keep(engine), State: engine.State()}, nil
 		}
 		if asked, ok := request.(*protocolv1.EngineCommand); ok {
 			command := commands[asked.GetCommand()]
 			if command == nil {
-				return nil, wire.Unknown("context engine %s has no command %s", name, asked.GetCommand())
+				return nil, wire.Unknown("context engine %s does not define command %s", name, asked.GetCommand())
 			}
 			return command.serve(ctx, &protocolv1.CommandRun{Argument: asked.GetArgument(), Session: asked.GetSession(), Cwd: asked.GetCwd()})
 		}
@@ -396,7 +376,7 @@ func (c ContextEngine) bind() (*binding, error) {
 		case *protocolv1.EngineToolRun:
 			tool, found := tools[asked.GetTool()]
 			if !found {
-				return nil, wire.Unknown("context engine %s has no tool %s", name, asked.GetTool())
+				return nil, wire.Unknown("context engine %s does not define tool %s", name, asked.GetTool())
 			}
 			run := asked.GetRun()
 			var use []string
@@ -408,7 +388,6 @@ func (c ContextEngine) bind() (*binding, error) {
 	}}, nil
 }
 
-// An answer of a compression with the engine's figures, none for a nil result
 func resulted(engine Engine, result *EngineResult, err error) (proto.Message, error) {
 	if err != nil {
 		return nil, err

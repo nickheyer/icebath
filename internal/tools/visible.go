@@ -9,19 +9,19 @@ import (
 	"github.com/dlclark/regexp2/v2"
 )
 
-// Runs of code points outside printable ASCII, where hidden ones can sit
+// Non-ASCII printable/control sequences that may contain hidden characters.
 var unprintable = regexp.MustCompile("[^\x20-\x7e\t\n]+")
 
-// Space a line can be padded with to push text out of view
+// Whitespace characters that can pad lines to push content off-screen.
 const spaces = `[ \t\x{00a0}\x{1680}\x{2000}-\x{200a}\x{202f}\x{205f}\x{3000}]`
 
-// Long runs of space after text, or a line of nothing but space
+// Trailing or leading padding runs of excessive whitespace.
 var padding = regexp2.MustCompile(`(?<=\S)` + spaces + `{21,}|(?m:^)` + spaces + `{65,}`)
 
-// Three or more blank lines in a row
+// Runs of three or more consecutive blank lines.
 var blanks = regexp.MustCompile(`\n(?:` + spaces + `*\n){3,}`)
 
-// Code points that render as nothing though they are letters or marks
+// Format/invisible runes that render with zero width despite not being category C.
 var blankGlyphs = func() map[rune]bool {
 	set := map[rune]bool{}
 	for _, r := range "͏ᅟᅠ឴឵᠋᠌᠍᠏⠀ㅤﾠ" {
@@ -36,8 +36,7 @@ var blankGlyphs = func() map[rune]bool {
 	return set
 }()
 
-// Text shown to the user to decide on, such as a command to approve or a question to answer, with everything that could hide part of it made
-// visible: invisible and control code points escaped, long padding and runs of blank lines counted instead of shown
+// Visible renders text safely for user prompts by escaping hidden/control characters and collapsing excessive blank lines and whitespace padding.
 func Visible(text string) string {
 	if text == "" {
 		return ""
@@ -60,7 +59,7 @@ func hidden(r rune) bool {
 	return blankGlyphs[r] || unicode.Is(unicode.C, r) || !assigned || unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r)
 }
 
-// Escapes the hidden code points of a run, one repeated four or more times shown once with its count
+// escapeHidden escapes invisible runes in run, collapsing 4+ identical consecutive runes into a count marker.
 func escapeHidden(run string) string {
 	var b strings.Builder
 	runes := []rune(run)

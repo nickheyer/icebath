@@ -2,5 +2,5 @@
 
 package config
 
-// halfMemory returns nil, because only Linux systemd scopes cap background commands.
+// halfMemory returns nil because background command memory caps only apply to Linux systemd scopes.
 func halfMemory() any { return nil }

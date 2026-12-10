@@ -5,8 +5,8 @@ const (
 	Title = "Custom endpoint"
 )
 
-// Names of the settings of a custom endpoint, below its name in the profile
+// Setting keys for custom provider profiles.
 const KeyEnv = "key_env"
 
-// Context window an Ollama server is asked for on every request, 0 for the one it reports
+// Optional context window size override for Ollama servers; 0 uses the server default.
 const OllamaNumCtx = "ollama_num_ctx"

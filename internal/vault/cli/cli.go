@@ -1,4 +1,4 @@
-// The vault commands: add, list and remove items of the profile's own vault, the password managers it reads, and where its key lives
+// Package cli registers the icebath vault subcommands.
 package cli
 
 import (
@@ -47,7 +47,7 @@ type vaultCLI struct {
 	service vaultv1connect.VaultServiceClient
 }
 
-// A failure of the vault said as it is, the command still ending well. Any other failure as it comes
+// shown prints FailedPrecondition errors cleanly and passes other errors through.
 func shown(c *cli.Console, err error) error {
 	if failure, ok := errors.AsType[*connect.Error](err); ok && failure.Code() == connect.CodeFailedPrecondition {
 		c.Say("✗ "+failure.Message(), cli.Red)
@@ -56,7 +56,7 @@ func shown(c *cli.Console, err error) error {
 	return err
 }
 
-// Kind of an item as people read it
+// kindWord returns the display noun for an item kind.
 func kindWord(kind string) string {
 	switch kind {
 	case "login":
@@ -67,12 +67,12 @@ func kindWord(kind string) string {
 	return kind
 }
 
-// Name of a field as a prompt starts it
+// fieldPrompt returns the capitalized prompt label for a field key.
 func fieldPrompt(key string) string {
 	return strs.Capital(vault.FieldName(key))
 }
 
-// Line read for the wizard, stripped. An ended input ends the command with status 1
+// ask prompts for input, exiting with status 1 on EOF.
 func (v vaultCLI) ask(c *cli.Console, prompt string, hidden bool) (string, error) {
 	read := c.Input
 	if hidden {
@@ -88,7 +88,7 @@ func (v vaultCLI) ask(c *cli.Console, prompt string, hidden bool) (string, error
 	return strings.TrimSpace(value), nil
 }
 
-// Asks until the answer is not empty
+// insist repeatedly prompts until a non-empty value is entered.
 func (v vaultCLI) insist(c *cli.Console, prompt string, hidden bool) (string, error) {
 	for {
 		value, err := v.ask(c, prompt, hidden)
@@ -107,8 +107,8 @@ func (v vaultCLI) add() *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c := cli.NewConsole(cmd)
 			c.Say("Add an item to the vault", cli.Bold)
-			c.Say("The password is kept encrypted, and the agent never sees it. The agent does see what you sign in with, such as your "+
-				"email, and may type it itself.", cli.Dim)
+			c.Say("Passwords are stored encrypted and never exposed to the agent. The agent sees your sign-in identifier (such as email) to fill "+
+				"forms.", cli.Dim)
 			kind = strings.ToLower(strings.TrimSpace(kind))
 			for !slices.Contains(vault.Kinds, kind) {
 				typed, err := v.ask(c, "Kind of item: login for an account, payment or address [login]: ", false)
@@ -150,7 +150,7 @@ func (v vaultCLI) add() *cobra.Command {
 				if values["password"], err = v.insist(c, "Password, hidden as you type: ", true); err != nil {
 					return err
 				}
-				c.Say("An authenticator key is the setup key a site shows for two-step sign-in, or an otpauth:// link. It is hidden as you type.",
+				c.Say("Enter the base32 setup key or otpauth://totp URI (input is hidden).",
 					cli.Dim)
 				if values["otp_secret"], err = v.ask(c, "Authenticator key, or press enter to skip: ", true); err != nil {
 					return err
@@ -160,9 +160,9 @@ func (v vaultCLI) add() *cobra.Command {
 					return err
 				}
 				if kind == "payment" {
-					c.Say("The card is filled only on that site, and its values are hidden as you type.", cli.Dim)
+					c.Say("Card details are only filled on that site; secret inputs are hidden.", cli.Dim)
 				} else {
-					c.Say("The address is filled only on that site.", cli.Dim)
+					c.Say("Address details are only filled on that site.", cli.Dim)
 				}
 				for _, field := range vault.KindFields(kind) {
 					prompt := fieldPrompt(field.Key)
@@ -214,11 +214,11 @@ func (v vaultCLI) list(cmd *cobra.Command) error {
 			rows = append(rows, []string{c.Paint(item.GetHandle(), cli.Bold), item.GetSource(), strs.Capital(kind), item.GetLabel(),
 				item.GetIdentifier(), item.GetOrigin()})
 		}
-		c.Table([]string{"Handle", "Kept in", "Kind", "Name", "Signs in as", "Site"}, rows)
+		c.Table([]string{"Handle", "Source", "Kind", "Name", "Identifier", "Site"}, rows)
 		c.Say("Passwords are never shown. The agent refers to an item by its handle, and icebath fills in the password.", cli.Dim)
 	}
 	for _, name := range listed.GetLocked() {
-		c.Say(c.Paint(name, cli.Yellow) + " is on but locked. The agent asks you to unlock it when it needs to sign in.")
+		c.Say(c.Paint(name, cli.Yellow) + " is enabled but locked. Unlock it when needed for sign-in.")
 	}
 	return nil
 }
@@ -235,21 +235,21 @@ func (v vaultCLI) remove() *cobra.Command {
 			if removed.GetRemoved() {
 				c.Say(c.Tick() + " Removed " + args[0] + " from the vault.")
 			} else {
-				c.Say(fmt.Sprintf("✗ The vault has no item with the handle %q. Run icebath vault list to see the handles.", args[0]), cli.Red)
+				c.Say(fmt.Sprintf("✗ No vault item found with handle %q. Run icebath vault list to see handles.", args[0]), cli.Red)
 			}
 			return nil
 		}}
 }
 
-// Fields of an item a user names on the command line, by the word for each: its name, its site, and the fields of the kinds
+// fieldNames maps friendly CLI field aliases to internal field keys.
 var fieldNames = map[string]string{"name": "label", "site": "origin"}
 
 func (v vaultCLI) change() *cobra.Command {
 	return &cobra.Command{Use: "change <handle> <field>", Short: "Change one item field",
-		Long: "Asks for a new value for one field in the item with this handle. Secret fields are hidden as you type. The field is name, site, " +
-			"or one of its kind: identifier_type, identifier, password, otp_secret, card_number, cardholder_name, exp_month, exp_year, cvc, " +
-			"billing_postal_code, address_line1, address_line2, city, state, postal_code or country. Press enter on an empty answer to take an " +
-			"optional field away.",
+		Long: "Prompts for a new value for one field (secret inputs are hidden). Fields: name, site, " +
+			"identifier_type, identifier, password, otp_secret, card_number, cardholder_name, exp_month, exp_year, cvc, " +
+			"billing_postal_code, address_line1, address_line2, city, state, postal_code, or country. Submit an empty value to clear an " +
+			"optional field.",
 		Example: "  icebath vault change vault_0123456789ab password",
 		Args:    cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -288,11 +288,11 @@ func (v vaultCLI) change() *cobra.Command {
 		}}
 }
 
-// State of a password manager in the words the page says it in
+// managerWords formats the status of a password manager for CLI output.
 func managerWords(c *cli.Console, source *vaultv1.Source) string {
 	switch {
 	case source.GetState() == "on" && source.GetLocked():
-		return c.Paint("In use", cli.Green) + ", locked. The agent asks you to unlock it when it needs to sign in."
+		return c.Paint("In use", cli.Green) + ", locked. Unlock when needed for sign-in."
 	case source.GetState() == "on":
 		return c.Paint("In use", cli.Green)
 	case source.GetState() == "off":
@@ -304,9 +304,9 @@ func managerWords(c *cli.Console, source *vaultv1.Source) string {
 }
 
 func (v vaultCLI) managers() *cobra.Command {
-	return &cobra.Command{Use: "managers", Aliases: []string{"sources"}, Short: "Show the password managers the vault reads accounts from",
-		Long: "Shows the password managers icebath knows, such as 1Password and Bitwarden, and whether each is in use. A password manager " +
-			"whose program is installed is in use until you turn it off.",
+	return &cobra.Command{Use: "managers", Aliases: []string{"sources"}, Short: "List supported password managers and their status",
+		Long: "Lists supported password managers (such as 1Password and Bitwarden) and their status. Installed managers are enabled by default " +
+			"unless disabled.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c := cli.NewConsole(cmd)
@@ -321,12 +321,12 @@ func (v vaultCLI) managers() *cobra.Command {
 			for _, source := range listed.GetSources() {
 				c.Say("  " + cli.Pad(source.GetDisplayName(), width) + "  " + managerWords(c, source))
 			}
-			c.Say("icebath vault on and icebath vault off turn one on or off, by its name: "+names(listed.GetSources())+".", cli.Dim)
+			c.Say("Enable or disable a manager with icebath vault on/off <name>: "+names(listed.GetSources())+".", cli.Dim)
 			return nil
 		}}
 }
 
-// Names of the password managers, for a sentence
+// names joins password manager identifiers with commas.
 func names(sources []*vaultv1.Source) string {
 	var out []string
 	for _, source := range sources {
@@ -335,7 +335,7 @@ func names(sources []*vaultv1.Source) string {
 	return strings.Join(out, ", ")
 }
 
-// Turns a password manager on or off, as its page does
+// turn builds the "on" or "off" subcommand for enabling or disabling a password manager.
 func (v vaultCLI) turn(on bool) *cobra.Command {
 	use, short := "on <manager>", "Let the agent use a password manager's accounts"
 	if !on {
@@ -359,17 +359,16 @@ func (v vaultCLI) turn(on bool) *cobra.Command {
 
 func (v vaultCLI) unlock() *cobra.Command {
 	return &cobra.Command{Use: "unlock <manager>", Short: "Unlock a password manager with its master password",
-		Long: "Asks for the password manager's master password, hidden as you type, and unlocks it on the server that icebath connect " +
-			"set, until that server sits idle. The server keeps the unlock in memory only. An icebath that runs its own server is unlocked " +
-			"in the app, with /vault.",
+		Long: "Prompts for the master password (hidden) and caches the unlock in memory on the connected server until idle. For a local app server, " +
+			"use /vault in the app.",
 		Example: "  icebath vault unlock bitwarden",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c := cli.NewConsole(cmd)
-			// An unlock is kept in the memory of the server that made it, which for a command on its own ends with the command
+			// Unlock tokens live in the server's memory, so standalone CLI commands cannot persist them.
 			if cli.OwnServer(cmd.Context()) {
-				return c.Fail("✗ An unlock lasts as long as the icebath that holds it, and this command runs on its own, so the unlock would end " +
-					"with it. Unlock " + args[0] + " in the app with /vault, or reach your server with icebath connect first.")
+				return c.Fail("✗ No connected server; a standalone command cannot retain an unlock token. Unlock " + args[0] +
+					" in the app with /vault, or connect with icebath connect first.")
 			}
 			if !c.Interactive() {
 				return c.Fail("✗ There is no terminal to type the master password in.")
@@ -381,12 +380,12 @@ func (v vaultCLI) unlock() *cobra.Command {
 			if _, err := v.service.Unlock(cmd.Context(), &vaultv1.UnlockRequest{Name: args[0], MasterPassword: master}); err != nil {
 				return shown(c, err)
 			}
-			c.Say(c.Tick() + " " + v.title(cmd, args[0]) + " is unlocked until the server sits idle.")
+			c.Say(c.Tick() + " " + v.title(cmd, args[0]) + " is unlocked until idle timeout.")
 			return nil
 		}}
 }
 
-// Name a password manager is shown by, the name given when the vault can't be read
+// title returns the display name for manager name, falling back to name on error.
 func (v vaultCLI) title(cmd *cobra.Command, name string) string {
 	listed, err := v.service.List(cmd.Context(), &vaultv1.ListRequest{Bare: true})
 	if err != nil {
@@ -406,7 +405,7 @@ func (v vaultCLI) lock() *cobra.Command {
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c := cli.NewConsole(cmd)
-			// A command on its own holds no unlock: each icebath keeps its own in memory
+			// Standalone CLI commands have no persistent server unlock state.
 			if cli.OwnServer(cmd.Context()) {
 				return c.Fail("✗ No connected server to lock. Use /vault in the app, or connect to a server with icebath connect first.")
 			}
@@ -453,8 +452,8 @@ func (v vaultCLI) key(cmd *cobra.Command) error {
 func (v vaultCLI) move() *cobra.Command {
 	var to string
 	command := &cobra.Command{Use: "move", Aliases: []string{"migrate"}, Short: "Move the vault key to the keychain or a file",
-		Long: "Moves the key that unlocks the vault into your system keychain, or back into the vault.key file. The old copy is " +
-			"removed only once the new one unlocks the vault. Before there is a key, this says where the first one is made.",
+		Long: "Moves the vault encryption key between the system keychain and vault.key, verifying decryption before removing the old copy. " +
+			"If no key exists yet, sets where it will be created.",
 		Example: "  icebath vault key move --to keychain",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -480,7 +479,7 @@ func (v vaultCLI) move() *cobra.Command {
 			default:
 				c.Say(c.Tick() + " The vault key is now in " + key.GetPath() + ", which only you can read.")
 				if left := key.GetKeychainLeft(); left != "" {
-					c.Say(c.Paint("⚠ The copy in the keychain, "+left+", could not be removed yet.", cli.Yellow) + " Run this command again when the " +
+					c.Say(c.Paint("⚠ Could not remove the keychain copy ("+left+") yet.", cli.Yellow) + " Run this command again when the " +
 						"keychain can be reached.")
 				} else {
 					c.Say("The keychain entry was removed.")

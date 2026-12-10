@@ -12,43 +12,33 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/sessions/authority"
 )
 
-// The hand-off of a local conversation whose current session a chat lane took over. A move of a chat onto a session (a handoff to a chat
-// app, a /resume in a chat) stamps the chat's identity on that session, and when the session is the current target of a local
-// conversation's receipt, the receipt can never restore the conversation again: the row no longer carries the route the receipt expects.
-// Both steps below run inside the write of the verb that finds such receipts: movedReceipts finds them, and handOff moves the rest of each
-// conversation onto the lane and releases its receipt. ReleaseHandedOff (bindings.go) runs them over every receipt of the lanes it is
-// given, and StampPeer (peers.go) over the receipts whose current target the stamp moved
+// Hand-off of local conversations when the target session was claimed by a chat lane (messaging surface or /resume).
+// StampPeer (peers.go) and ReleaseHandedOff (bindings.go) use movedReceipts and handOff to migrate earlier segments onto the lane
+// and release the local receipt.
 
 const (
-	// laneColumns lists the chat identity columns that the earlier segments of a handed off conversation take from the row a chat lane
-	// took over
+	// laneColumns lists the chat-identity columns copied from the claimed target row to earlier segments of a handed-off conversation.
 	laneColumns = `session_key, surface, user_id, chat_id, chat_type, thread_id, display_name, origin_json, transport_profile`
-	// movedTarget holds for a receipt r whose target row s a chat lane took over: the row is keyed, and by another key than the route
-	// the receipt expects
+	// movedTarget matches receipts where the target session has a non-empty session_key different from the receipt's route.
 	movedTarget = `COALESCE(s.session_key, '') <> '' AND s.session_key IS NOT r.route`
 )
 
-// laneTaken copies the chat identity of the row a lane took over, the target it binds first, onto every other session of the JSON list
-// it binds second. The chat app copied is the one that holds the target now, its surface, and else the one that made it
+// laneTaken copies the target row's chat-identity columns onto the other segments listed in the bound JSON array.
 var laneTaken = `UPDATE sessions SET (` + laneColumns + `) = (SELECT t.session_key, ` + surfaceOf("t") + `, t.user_id, t.chat_id, t.chat_type,
 	t.thread_id, t.display_name, t.origin_json, t.transport_profile FROM sessions t WHERE t.id = ?1)
 	WHERE id IN (SELECT value FROM json_each(?2)) AND id <> ?1`
 
-// movedEvery reads every receipt whose current target a chat lane took over: its creation id, the target row and the chat app that holds
-// the row now
+// movedEvery queries all receipts where the current target row has been claimed by a chat lane.
 var movedEvery = `SELECT r.session_id, s.id, ` + surfaceOf("s") + ` FROM session_receipts r JOIN sessions s ON s.id = r.target_id
 	WHERE ` + movedTarget
 
-// movedOf reads the same of the receipts whose current target is one of the ids of the JSON list it binds. Each id drives one probe of
-// idx_receipts_target, whatever the planner learned of the table, so the read never grows with the receipts kept
+// movedOf queries receipts where the current target is in the bound JSON ID list and has been claimed by a chat lane, probing idx_receipts_target.
 var movedOf = `SELECT r.session_id, s.id, ` + surfaceOf("s") + ` FROM json_each(?) wanted
 	CROSS JOIN session_receipts r INDEXED BY idx_receipts_target ON r.target_id = wanted.value CROSS JOIN sessions s ON s.id = r.target_id
 	WHERE ` + movedTarget
 
-// movedReceipts returns the local receipts whose current target a chat lane took over, by the creation id of each conversation: the row
-// the lane took and the chat app that holds it now. Only the current target counts: an earlier segment that a lane took leaves the
-// conversation local, and releasing its receipt would strand the transcript the receipt still restores. Nil targets reads every receipt
-// (movedEvery), other targets only the receipts whose current target is one of them (movedOf), and an empty list reads nothing
+// movedReceipts returns local receipts (keyed by creation ID) where the current target row was claimed by a chat lane.
+// A nil targets slice scans all receipts; an empty slice returns an empty map without querying.
 func movedReceipts(ctx context.Context, q querier, targets []string) (map[string]authority.HandedOff, error) {
 	moved := map[string]authority.HandedOff{}
 	query, args := movedEvery, []any(nil)
@@ -78,12 +68,8 @@ func movedReceipts(ctx context.Context, q querier, targets []string) (map[string
 	return moved, rows.Err()
 }
 
-// handOff hands each conversation in moved to the chat lane that took its current target over, inside the caller's write, and returns the
-// receipts it released and the sorted ids of every session whose row it changed. The earlier segments of the conversation, its creation
-// id and every session its receipt lists, take the lane's chat identity from the target, so they open in the chat as history the lane
-// moved past, where no receipt restores them locally any more. The conversation's title follows to the head of the segment the lane
-// continues (titleFollowsHead). Then the receipt goes, its segment list with it, and the adoption binding under its creation id. A
-// receipt whose stored lineage is not a list of session ids stays as it is, and its own reads refuse it
+// handOff migrates each conversation in moved onto its claiming chat lane, moves the owner title to the segment root,
+// and deletes the receipt, segment rows, and adoption marker, returning released receipts and sorted modified session IDs.
 func handOff(ctx context.Context, tx *sql.Tx, moved map[string]authority.HandedOff) (map[string]authority.HandedOff, []string, error) {
 	handed := map[string]authority.HandedOff{}
 	var touched []string
@@ -131,8 +117,7 @@ func handOff(ctx context.Context, tx *sql.Tx, moved map[string]authority.HandedO
 	return handed, slices.Compact(touched), nil
 }
 
-// handedLineage returns the segments the receipt under the creation id lists, and false when its stored lineage is not a JSON list of
-// session ids. A receipt that stores no lineage, and a creation id that holds no receipt, list no segments beyond the creation id
+// handedLineage returns the session IDs listed in owner's receipt lineage, or false if the stored JSON is not a string array.
 func handedLineage(ctx context.Context, q querier, owner string) ([]string, bool, error) {
 	var stored sql.NullString
 	err := q.QueryRowContext(ctx, `SELECT lineage_json FROM session_receipts WHERE session_id = ?`, owner).Scan(&stored)
@@ -163,9 +148,7 @@ func handedLineage(ctx context.Context, q querier, owner string) ([]string, bool
 	return lineage, true, nil
 }
 
-// segmentRoot returns the first row of the /new segment that ends at the target: back from the target through the sessions a summary
-// ended before it, stopping at a session that ended any other way or that the store does not have. A target outside the segments is its
-// own root
+// segmentRoot walks backward from target through compression-ended segments to find the root of the active /new segment.
 func segmentRoot(ctx context.Context, q querier, segments []string, target string) (string, error) {
 	at := slices.Index(segments, target)
 	if at < 0 {
@@ -188,8 +171,7 @@ func segmentRoot(ctx context.Context, q querier, segments []string, target strin
 	return segments[at], nil
 }
 
-// titleRank ranks a stored title source: a title a person set above one a model wrote above one derived from the text, and a source
-// outside those three as a derived title. A title without a source ranks as a person's
+// titleRank orders title sources by precedence: user (or unset) > LLM > derived (or unknown).
 func titleRank(source sql.NullString) int {
 	switch {
 	case !source.Valid || source.String == sessions.TitleUser:
@@ -200,10 +182,7 @@ func titleRank(source sql.NullString) int {
 	return 0
 }
 
-// titleFollowsHead moves the conversation's title from its creation id to the head that a chat lane continues, over a title of lower
-// rank there, with its source and whether the conversation is hidden. A title of equal or higher rank on the head stays, and a creation id
-// without a title, a head that is the creation id and a row the store does not have move nothing. Both titles are cleared before the head
-// takes the title, so the title is never held twice in the profile
+// titleFollowsHead moves owner's title, source, and hidden flag onto head if head does not have a title of equal or higher rank.
 func titleFollowsHead(ctx context.Context, tx *sql.Tx, owner, head string) error {
 	if head == owner {
 		return nil

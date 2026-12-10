@@ -4,15 +4,15 @@ import generationconfig "github.com/nickheyer/icebath/v2/internal/generation/con
 
 const (
 	Key = generationconfig.ImageKey + ".openai"
-	// Model is the setting for OpenAI's image model id.
+	// Model is the config key for the OpenAI image model ID.
 	Model = Key + ".model"
-	// Quality is the setting for the requested image quality. It is empty to use the model's default.
+	// Quality is the config key for requested image quality (empty uses the model default).
 	Quality = Key + ".quality"
-	// Provider is the setting for the profile's provider that gives the requests their address and key.
+	// Provider is the config key for the provider instance used by OpenAI image requests.
 	Provider = Key + ".provider"
 )
 
-// Name is the OpenAI image generation service name, and CodexAlias is its former separate name.
+// Name is the OpenAI image service ID, and CodexAlias is the namespace for Codex OAuth state.
 const (
 	Name       = "openai"
 	CodexAlias = "openai-codex"

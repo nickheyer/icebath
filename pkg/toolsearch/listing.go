@@ -9,35 +9,34 @@ import (
 	"unicode/utf8"
 )
 
-// How much of the tools found by search a listing names, from the most to none
+// Form specifies the detail level of a rendered tool listing.
 type Form string
 
 const (
-	// Every tool by its name and the first sentence of its description
+	// Full includes every tool name and its first-sentence summary.
 	Full Form = "full"
-	// Every tool by its name alone
+	// Names includes every tool name without descriptions.
 	Names Form = "names"
-	// The larger groups by their size alone, the others by their tools
+	// Mixed summarizes larger groups by count and lists smaller groups individually.
 	Mixed Form = "mixed"
-	// Every group by its size alone
+	// Groups summarizes every group by tool count only.
 	Groups Form = "groups"
-	// Nothing
+	// None indicates no listing fit within the budget.
 	None Form = "none"
 )
 
-// Longest summary of a tool a listing gives, its first sentence cut on a word
+// SummaryChars is the maximum length of a tool summary in a listing.
 const SummaryChars = 80
 
-// Characters a token is taken to be where no counter counts them, which errs toward fewer tokens
+// CharsPerToken is the fallback character-to-token ratio used by Estimate.
 const CharsPerToken = 4.0
 
-// Estimate returns the text's token count, estimated from its length.
+// Estimate approximates the token count of text from its rune length.
 func Estimate(text string) int {
 	return int(math.Ceil(float64(utf8.RuneCountInString(text)) / CharsPerToken))
 }
 
-// Short returns a description's first sentence for a model-facing listing, with runs of space collapsed, cut on a word to fit the listing's
-// per-entry context budget, and ended with "..." when cut.
+// Short returns the first sentence of description collapsed to single spaces and truncated at a word boundary to at most most runes.
 func Short(description string, most int) string {
 	text := strings.Join(strings.Fields(description), " ")
 	if end := sentenceEnd(text); end > 0 {
@@ -53,8 +52,7 @@ func Short(description string, most int) string {
 	return strings.TrimRight(clipped, ",;: ") + "..."
 }
 
-// End of the first sentence of the text, past its closing mark: a full stop, question or exclamation mark before a space or the end, never
-// the one closing e.g, i.e or etc; 0 when the text has none
+// sentenceEnd returns the byte index after the first sentence terminator (ignoring e.g., i.e., and etc.), or 0 if none exists.
 func sentenceEnd(text string) int {
 	for i, r := range text {
 		if r != '.' && r != '!' && r != '?' {
@@ -72,7 +70,7 @@ func sentenceEnd(text string) int {
 	return 0
 }
 
-// Whether the text ends with e.g, i.e or etc as a word of its own
+// abbreviated reports whether text ends with the standalone abbreviation e.g, i.e, or etc.
 func abbreviated(text string) bool {
 	for _, word := range []string{"e.g", "i.e", "etc"} {
 		head, ok := strings.CutSuffix(text, word)
@@ -87,33 +85,31 @@ func abbreviated(text string) bool {
 	return false
 }
 
-// Whether a character is of a word, as a regular expression's word boundary reads it
+// wordRune reports whether r is a word character (letter, digit, mark, or connector punctuation).
 func wordRune(r rune) bool {
 	return unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.Is(unicode.Mn, r) || unicode.Is(unicode.Pc, r)
 }
 
-// A group of tools a listing names together, such as those of one MCP server
+// Group represents a labeled set of tools in a listing, such as an MCP server.
 type Group struct {
 	Label string
 	Tools []Listed
 }
 
-// A tool a listing names, with the summary of its description
+// Listed represents a tool name and summary in a listing.
 type Listed struct {
 	Name, Summary string
 }
 
-// A server set up for the profile whose every tool can't run now, which the listing names so the model does not take its tools for missing
+// Hidden describes a configured server with currently unavailable tools.
 type Hidden struct {
 	Name string
-	// How many tools it has, and why they can't run, a sentence
+	// Tool count and reason for unavailability.
 	Tools  int
 	Reason string
 }
 
-// The listing of the tools found by search that fits the budget of tokens as the count counts them: every tool with its summary, otherwise
-// every tool by name, otherwise the largest groups summarized first, otherwise every group summarized. Empty when not even that fits,
-// unless always is set, when every group is summarized whatever it takes. With the form it took
+// Listing formats groups and hidden servers to fit within budget tokens using count (defaulting to Estimate), degrading from Full to Names, Mixed, and Groups. If always is false and nothing fits, it returns "", None.
 func Listing(groups []Group, hidden []Hidden, budget int, count func(text string) int, always bool) (string, Form) {
 	if count == nil {
 		count = Estimate
@@ -200,7 +196,7 @@ func Listing(groups []Group, hidden []Hidden, budget int, count func(text string
 			return text, form
 		}
 	}
-	// The groups longest by their names are summarized first, the others kept as whole as they fit
+	// Summarize the largest groups first while keeping smaller groups detailed if they fit.
 	bySize := slices.Clone(labels)
 	slices.SortStableFunc(bySize, func(a, b string) int {
 		if la, lb := utf8.RuneCountInString(render(a, Names)), utf8.RuneCountInString(render(b, Names)); la != lb {

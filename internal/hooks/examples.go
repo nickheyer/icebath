@@ -1,18 +1,17 @@
 package hooks
 
-// What one point is declared with beyond how its callbacks run: an event of its own type as a hook receives it, and what a hook's answer
-// may do there, each a line a user reads with the JSON a command prints for it. None for a point that only tells
+// declaration stores an example Event payload and optional response documentation lines for a hook point.
 type declaration struct {
 	example Event
 	answers []string
 }
 
-// A number or a time as an event holds it where it may hold none
+// Helpers for optional numeric pointer fields in example payloads.
 func sampleInt(n int) *int { return &n }
 
 func sampleFloat(f float64) *float64 { return &f }
 
-// Session, turn and call the examples are of
+// Shared identifiers used in example payloads.
 const (
 	exampleSession = "20260601_101500_a1b2c3"
 	exampleTurn    = "turn-7"
@@ -22,15 +21,15 @@ const (
 	exampleAt      = 1780308900.0
 )
 
-// Answers some points share: replacing the text the point was given
-var replaces = []string{`{"replace": "the new text"} puts the text in place of what the point was given.`}
+// Shared response help for transform hook points.
+var replaces = []string{`{"replace": "the new text"} replaces the input text.`}
 
-// Every point with the event of its own type a hook receives and what its answer may do
+// declared maps each hook point to its example payload and response descriptions.
 var declared = map[string]declaration{
 	PreToolCall: {example: ToolCall{Call: exampleToolCall(), Trace: []any{}}, answers: []string{
-		`{"action": "block", "message": "why"} refuses the call, as an exit code of 2 does.`,
+		`{"action": "block", "message": "why"} blocks the call (exit code 2 also blocks).`,
 		`{"action": "modify", "args": {"command": "ls -la"}} merges those arguments into the call.`,
-		`{"action": "approve", "message": "what to ask"} asks you before the call runs.`}},
+		`{"action": "approve", "message": "prompt"} requests user approval before running the call.`}},
 	PostToolCall: {example: ToolDone{Outcome: exampleOutcome(), Trace: []any{}}},
 	TransformTerminalOutput: {example: TerminalOutput{Command: "ls", Output: "notes.md\nreport.txt\n", ReturnCode: sampleInt(0), Task: exampleTask,
 		Backend: "local", ID: exampleCall}, answers: replaces},
@@ -39,8 +38,8 @@ var declared = map[string]declaration{
 		Turn: exampleTurn}, answers: replaces},
 	PreLLMCall: {example: Prompt{Session: exampleSession, Task: exampleTask, Turn: exampleTurn, Message: "What is the weather?",
 		History: []map[string]any{{"role": "user", "content": "What is the weather?"}}, First: true, Model: "model-a", Platform: "cli"},
-		answers: []string{`{"action": "block", "message": "why"} refuses the message, and the reply does not start.`,
-			`{"context": "more to go on"} gives the agent the text with the message.`}},
+		answers: []string{`{"action": "block", "message": "why"} rejects the message and prevents the turn from starting.`,
+			`{"context": "extra context"} injects additional context with the user message.`}},
 	PostLLMCall: {example: Answered{Session: exampleSession, Task: exampleTask, Turn: exampleTurn, Message: "What is the weather?",
 		Response: "It is sunny and 21 °C.", History: []map[string]any{}, Model: "model-a", Provider: "anthropic", Platform: "cli",
 		Review: &ReviewSignals{SkillIterations: 4, MemoryTurns: 2, Background: true, SkillEvery: 10, MemoryEvery: 10}}},
@@ -50,7 +49,7 @@ var declared = map[string]declaration{
 	InterimMessage: {example: Interim{Stream: exampleStream(), Text: "Let me look at the forecast first.", Streamed: true}},
 	PreVerify: {example: Verify{Session: exampleSession, Platform: "cli", Model: "model-a", Coding: true, Final: "All done. The change is applied.",
 		Changed: []string{"src/app.tsx"}}, answers: []string{
-		`{"action": "continue", "message": "what to check"} sends the agent back to check its work with the message.`}},
+		`{"action": "continue", "message": "what to check"} resumes the agent with the message to verify its work.`}},
 	PreAPIRequest: {example: APIRequest{Request: exampleRequestOf(), Message: "What is the weather?", History: []map[string]any{},
 		Messages: []map[string]any{}, MessageCount: 4, ToolCount: 12, Tokens: 2048, Chars: 8192, MaxTokens: sampleInt(4096), Trace: []any{},
 		Parameters: map[string]any{"max_tokens": 4096}}},
@@ -64,12 +63,12 @@ var declared = map[string]declaration{
 		Answering: Optional("model-b"), Usage: &Usage{Input: 256, Output: 12, Requests: 1, Prompt: 256, Total: 268}, Chars: 40}},
 	TransformAPIErrorClassification: {example: Classify{Provider: "anthropic", Model: "model-a", Status: sampleInt(529),
 		Type: "overloaded_error", Message: "Overloaded", Error: "529 Overloaded", Tokens: 2048, Window: 200000, Count: 4}, answers: []string{
-		"A plugin answers with how the failed request is to be treated: why it failed, and whether to retry, compress, rotate or fall back."}},
+		"A plugin returns how to handle the failed request: failure reason and whether to retry, compress, rotate, or fall back."}},
 	SessionStart: {example: SessionStarted{Session: exampleSession, Model: "model-a", Platform: "cli"}},
 	SessionEnd: {example: TurnEnded{Session: exampleSession, Task: exampleTask, Turn: exampleTurn, Completed: true, Reason: "text_response(stop)",
 		Model: "model-a", Platform: "cli"}},
 	SessionFinalize: {example: Finalized{Session: exampleSession, Platform: "cli", Reason: "shutdown"}, answers: []string{
-		`{"message": "what to tell"} is told to you as the session closes.`}},
+		`{"message": "closing note"} displays the message when the session closes.`}},
 	SessionReset: {example: Reset{Session: Optional(exampleSession), Reason: "new_session", Platform: "cli", Old: Optional("20260601_093000_d4e5f6"),
 		New: Optional(exampleSession)}},
 	SessionMove: {example: SessionMoved{Session: exampleSession, From: "/home/user/code/site", To: "/home/user/code/site/web", Branch: "main",
@@ -77,21 +76,21 @@ var declared = map[string]declaration{
 	SessionDelete:  {example: Deleted{Session: exampleSession, Reason: "delete", Profile: Optional("default")}},
 	SkillLifecycle: {example: Skill{Action: "loaded", Name: "pdf", Provenance: "bundled", Task: exampleTask, Session: exampleSession, Uses: 3}},
 	SubagentStart: {example: SubagentStarted{Parent: Optional(exampleSession), ParentTurn: exampleTurn, ChildSession: Optional("20260601_101700_c7d8e9"),
-		ChildAgent: "sa-1", Role: "researcher", Goal: "Find the release notes of 2.4"}},
+		ChildAgent: "sa-1", Role: "researcher", Goal: "Find the 2.4 release notes"}},
 	SubagentProgress: {example: SubagentProgressed{Parent: Optional(exampleSession), ChildSession: Optional("20260601_101700_c7d8e9"), ChildAgent: "sa-1",
 		Tool: "Read file", Subject: "notes/report.txt", Calls: 3}},
 	SubagentStop: {example: SubagentStopped{Parent: Optional(exampleSession), ParentTurn: exampleTurn, ChildSession: Optional("20260601_101700_c7d8e9"),
-		ChildAgent: "sa-1", Role: Optional("researcher"), Goal: "Find the release notes of 2.4", Summary: Optional("The notes are in docs/2.4.md."),
+		ChildAgent: "sa-1", Role: Optional("researcher"), Goal: "Find the 2.4 release notes", Summary: Optional("The notes are in docs/2.4.md."),
 		Status: "completed", Steps: []Step{{Tool: "read_file", Input: map[string]any{"argument_keys": []any{"path"}}, In: 64, Out: sampleInt(2048),
 			Status: "ok"}}, Duration: 1234}},
 	PreGatewayDispatch: {example: Arriving{Platform: "telegram", Profile: "default", Text: "What is on my calendar today?", Message: "4211",
 		Kind: "text", Media: []string{}, Mentioned: true, Source: exampleChat()}, answers: []string{
-		`{"action": "skip", "reason": "why"} drops the message: nothing answers it.`,
-		`{"action": "rewrite", "text": "new words"} replaces the message text.`,
-		`{"action": "allow"} passes it unchanged, and later hooks are skipped.`}},
+		`{"action": "skip", "reason": "why"} drops the message without generating a reply.`,
+		`{"action": "rewrite", "text": "new text"} replaces the message text.`,
+		`{"action": "allow"} passes the message through unchanged and skips remaining hooks.`}},
 	PostGatewayAdmission: {example: Admitted{SessionKey: "agent:main:telegram:dm:6308981865", Session: exampleSession, Platform: "telegram",
 		Message: "4211", Text: "What is on my calendar today?", Source: exampleChat()}, answers: []string{
-		`{"action": "handled", "reply": "what to say"} takes the message over: no reply starts, and the chat gets the reply when there is one.`}},
+		`{"action": "handled", "reply": "reply text"} consumes the message so no agent turn starts, optionally sending the reply to the chat.`}},
 	AgentLoopStopped: {example: LoopStopped{SessionKey: "agent:main:telegram:dm:6308981865", Session: exampleSession, Platform: "telegram",
 		Turn: exampleTurn, Task: exampleTask, Reason: StopReason(StopAsked), Invalidation: StopAsked}},
 	PreApprovalRequest:   {example: exampleApproval()},
@@ -102,7 +101,7 @@ var declared = map[string]declaration{
 		Kind: "tool.started", Seq: 3, Text: `{"path": "notes/report.txt"}`, Tool: "read_file"}},
 	PreTranscription: {example: Transcription{File: "/home/user/.icebath/cache/audio/voice-01.ogg", Provider: "openai", Model: Optional("model-c"),
 		Source: Optional("gateway")}, answers: []string{
-		`{"model": "model-c", "language": "de", "prompt": "names to expect"} sets the transcription model, language and prompt.`}},
+		`{"model": "model-c", "language": "de", "prompt": "expected terms"} overrides the transcription model, language, and prompt.`}},
 	KanbanTaskClaimed:   {example: BoardTaskClaimed{Board: exampleBoard(), Assignee: "researcher", Run: 12}},
 	KanbanTaskCompleted: {example: BoardTaskCompleted{Board: exampleBoard(), Assignee: "researcher", Run: 12, Summary: "Wrote the notes to docs/2.4.md."}},
 	KanbanTaskBlocked:   {example: BoardTaskBlocked{Board: exampleBoard(), Assignee: "researcher", Run: 12, Reason: "The release branch is not pushed yet."}},
@@ -119,9 +118,9 @@ var declared = map[string]declaration{
 	GatewayStartup: {example: GatewayStarted{Platforms: []string{"telegram", "slack"}, Profile: "default"}},
 	PreCommand: {example: Command{Surface: "cli", Name: "status", Alias: "status", Args: "", SessionKey: Optional(exampleSession),
 		Platform: Optional("cli")}, answers: []string{
-		`{"action": "block", "message": "why"} refuses the command, as {"decision": "deny"} does.`,
-		`{"decision": "handled", "message": "what was done"} says the hook did it in the command's place.`,
-		`{"decision": "rewrite", "command_name": "other", "raw_args": "words"} runs that command in its place.`}},
+		`{"action": "block", "message": "why"} blocks the command ({"decision": "deny"} also blocks).`,
+		`{"decision": "handled", "message": "summary"} marks the command as handled by the hook.`,
+		`{"decision": "rewrite", "command_name": "other", "raw_args": "args"} runs the rewritten command instead.`}},
 	PostCompaction: {example: Compacted{Session: exampleSession, Kind: "summarize", Reason: "turn_start_threshold", Before: sampleInt(180000),
 		After: sampleInt(42000), Removed: sampleInt(120), Count: sampleInt(1)}},
 	CompactionMarked: {example: CompactionMark{Session: exampleSession, Turn: exampleSession, Name: MarkCompaction,
@@ -180,14 +179,13 @@ func exampleBoard() Board {
 	return Board{Board: "default", Task: "t-17", Profile: "default"}
 }
 
-// The event a hook of the point receives, as an example of its own type, false for a name that is no point
+// Exemplar returns a sample typed Event for point, or false if point is unknown.
 func Exemplar(point string) (Event, bool) {
 	d, ok := declared[point]
 	return d.example, ok && d.example != nil
 }
 
-// The payload a hook of the point receives, as plain JSON data made from the example of its event, every field the event has with a value
-// of the kind it holds. false for a name that is no point
+// Example returns the serialized JSON payload for point's sample Event, or false if point is unknown.
 func Example(point string) (map[string]any, bool) {
 	event, ok := Exemplar(point)
 	if !ok {
@@ -197,8 +195,7 @@ func Example(point string) (map[string]any, bool) {
 	return payload, payload != nil
 }
 
-// What a hook's answer may do at the point, each a line a user reads with the JSON a command prints for it. None for a point that only
-// tells of what happened
+// Answers returns response documentation lines for point, or nil for notification-only points.
 func Answers(point string) []string {
 	return declared[point].answers
 }

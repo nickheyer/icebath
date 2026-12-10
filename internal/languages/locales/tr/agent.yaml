@@ -1,14 +1,13 @@
-# Turkish words of the agent server: refused messages, the answers of /continue and the notice of a filtered message
-"A reply in this session was cut off when icebath stopped, so the session waits for you. Send /continue to pick the reply up where it stopped, or /discard to drop it.": "icebath durduğunda bu sohbetteki bir yanıt yarıda kesildi, bu yüzden sohbet sizi bekliyor. Yanıtı kaldığı yerden sürdürmek için /continue, bırakmak için /discard gönderin."
-"%s Send it again once the session catches up.": "%s Sohbet sıradaki mesajları bitirdiğinde yeniden gönderin."
-"This session already has %d message waiting for its turn, so this one was not queued. ⟨plural⟩ This session already has %d messages waiting for their turns, so this one was not queued.":
-  one: "Bu sohbette sırasını bekleyen %d mesaj zaten var, bu yüzden bu mesaj sıraya alınmadı."
-  other: "Bu sohbette sırasını bekleyen %d mesaj zaten var, bu yüzden bu mesaj sıraya alınmadı."
-"The session is busy with another turn or a summary, so this message did not run. Send it again once that finishes.": "Sohbet başka bir yanıtla ya da bir özetle meşgul, bu yüzden bu mesaj işlenmedi. O iş bitince yeniden gönderin."
+"A reply in this session was interrupted when icebath stopped. Send /continue to resume or /discard to drop it.": "icebath durduğunda bu oturumdaki bir yanıt yarıda kesildi. Devam etmek için /continue, iptal etmek için /discard gönderin."
+"%s Try again once the current turn finishes.": "%s Mevcut yanıt tamamlandığında tekrar deneyin."
+"This session already has %d queued message, so this message was not queued. ⟨plural⟩ This session already has %d queued messages, so this message was not queued.":
+  one: "Bu oturumda sıraya alınmış %d mesaj zaten var, bu nedenle bu mesaj sıraya alınmadı."
+  other: "Bu oturumda sıraya alınmış %d mesaj zaten var, bu nedenle bu mesaj sıraya alınmadı."
+"The session is busy with another turn or summary, so this message did not run. Try again once it finishes.": "Oturum başka bir yanıt veya özetleme ile meşgul olduğundan bu mesaj çalıştırılmadı. İşlem tamamlandığında tekrar deneyin."
 "Couldn't resume the interrupted reply: %w": "Yarıda kalan yanıt sürdürülemedi: %w"
 "The interrupted reply is already resuming.": "Yarıda kalan yanıt zaten sürdürülüyor."
-"This session has no interrupted reply to resume.": "Bu sohbette sürdürülecek yarıda kalmış bir yanıt yok."
+"This session has no interrupted reply to resume.": "Bu oturumda sürdürülecek yarıda kalmış bir yanıt yok."
 "Resuming the interrupted reply.": "Yarıda kalan yanıt sürdürülüyor."
 "The room refused this message: %s.": "Oda bu mesajı reddetti: %s."
-"The room could not check that its member may still answer, so the message did not run. %s": "Oda, üyesinin hâlâ yanıt verebileceğini doğrulayamadı, bu yüzden mesaj işlenmedi. %s"
-"notice:content_refused:text": "Sağlayıcının güvenlik filtresi bu mesajı reddetti, bu yüzden model artık onu görmüyor. Farklı bir istek deneyin."
+"Could not verify whether the room member is still allowed to reply, so the message did not run. %s": "Oda üyesinin hâlâ yanıt vermesine izin verilip verilmediği doğrulanamadığı için mesaj çalıştırılmadı. %s"
+"notice:content_refused:text": "Sağlayıcının güvenlik filtresi bu mesajı reddetti; model artık bu mesajı görmüyor. Farklı bir istek deneyin."

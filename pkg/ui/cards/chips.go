@@ -12,12 +12,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// AttachedChip is the chip kind for a file attached beside the prompt text. The chip keeps the file path and media type, and no label in the
-// text refers to it
+// AttachedChip identifies an attached-file chip whose path and media type are stored out of band.
 const AttachedChip = "attached"
 
-// chipsOf returns the chips that the history and the drafts keep for a prompt: the paste chips with a label in text, then a chip for each
-// attached file
+// chipsOf returns the paste chips referenced in text followed by chips for the attached files.
 func (c *Composer) chipsOf(text string, files []attachment) []Chip {
 	chips := c.pastesIn(text)
 	for _, file := range files {
@@ -26,7 +24,7 @@ func (c *Composer) chipsOf(text string, files []attachment) []Chip {
 	return chips
 }
 
-// attachedPaths returns the paths for the attached file chips, in order
+// attachedPaths returns the file paths of all attached-file chips in order.
 func attachedPaths(chips []Chip) []string {
 	var paths []string
 	for _, chip := range chips {
@@ -37,9 +35,7 @@ func attachedPaths(chips []Chip) []string {
 	return paths
 }
 
-// recalled restores the chips for an entry that the user brings back into the prompt from the history or a kept draft. The entry paste
-// chips join the prompt paste chips, and the entry files replace the prompt attachments right away by path and type, so a message sent at
-// once still takes them. The returned command reads the file bytes again off the UI loop
+// recalled restores paste chips and attached file metadata from a history or draft entry, and reads file bytes asynchronously.
 func (c *Composer) recalled(e Entry) tea.Cmd {
 	c.retake(e.Chips)
 	c.attachments = nil
@@ -51,8 +47,7 @@ func (c *Composer) recalled(e Entry) tea.Cmd {
 	return c.reread()
 }
 
-// reread reads the bytes for the attached files that have no data, off the UI loop. Each file takes its bytes after the read if the prompt
-// still has that file. A file that can no longer be read is dropped from the attachments, and a warning shows the file name
+// reread asynchronously reads bytes for attached files missing data, dropping unreadable files and notifying the user.
 func (c *Composer) reread() tea.Cmd {
 	var paths []string
 	for _, file := range c.attachments {
@@ -99,8 +94,7 @@ func (c *Composer) reread() tea.Cmd {
 	}
 }
 
-// loaded returns the files for a message with their bytes, and reads any unread file now, off the UI loop while the message is sent. A
-// file that can't be read is left out, and a note explains why
+// loaded ensures all attachments have byte data, reading missing files from disk and collecting errors for unreadable ones.
 func loaded(files []Attachment) ([]Attachment, []string) {
 	var out []Attachment
 	var notes []string

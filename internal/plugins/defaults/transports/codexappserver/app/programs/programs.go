@@ -13,7 +13,7 @@ import (
 
 type programs struct{}
 
-// Adds the row that opens the Codex app to the Codex page in Programs
+// Register adds an action opening the Codex app page from the Codex package entry.
 func Register(registry *packagesapp.Registry) {
 	registry.Register(programs{})
 }

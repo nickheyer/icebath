@@ -8,57 +8,56 @@ import (
 	"strings"
 )
 
-// One package of the repository's index of an architecture
+// Package represents one package stanza in a Termux repository index.
 type Package struct {
 	Name, Version, Arch string
 	Depends, PreDepends [][]Relation
 	Provides            []Relation
-	// Path of its archive under a mirror, its size and its SHA-256 in lower case hex
+	// Filename is the archive path under a mirror, with its byte Size and lowercase hex SHA256.
 	Filename string
 	Size     int64
 	SHA256   string
 }
 
-// What must be there before it: its Pre-Depends, then its Depends
+// Needs returns PreDepends followed by Depends.
 func (p Package) Needs() [][]Relation {
 	return append(append([][]Relation{}, p.PreDepends...), p.Depends...)
 }
 
-// The repository's packages of one architecture, and the packages that provide each virtual name
+// Index stores packages for one architecture and maps virtual package names to their providers.
 type Index struct {
 	Arch      string
 	Packages  map[string]Package
 	providers map[string][]Package
 }
 
-// Packages of an index file of the repository (the Packages of one architecture), the newest of a name kept when it lists several; a
-// stanza without its name, version, archive or SHA-256 is refused, as apt could not fetch it
+// ReadIndex parses a Termux Packages index for arch, retaining the newest version of duplicate package names.
 func ReadIndex(r io.Reader, arch string) (*Index, error) {
 	stanzas, err := Stanzas(r)
 	if err != nil {
-		return nil, fmt.Errorf("Termux's package index is unreadable: %w", err)
+		return nil, fmt.Errorf("unreadable Termux package index: %w", err)
 	}
 	index := &Index{Arch: arch, Packages: map[string]Package{}, providers: map[string][]Package{}}
 	for _, s := range stanzas {
 		p := Package{Name: s.Field("Package"), Version: s.Field("Version"), Arch: s.Field("Architecture"), Filename: s.Field("Filename"),
 			SHA256: strings.ToLower(s.Field("SHA256"))}
 		if p.Name == "" || p.Version == "" || p.Filename == "" || len(p.SHA256) != 64 {
-			return nil, fmt.Errorf("Termux's index of packages has an entry without its name, version, archive or SHA-256 (%s).", p.Name)
+			return nil, fmt.Errorf("Termux index entry %q is missing a name, version, filename, or SHA256", p.Name)
 		}
 		if size := s.Field("Size"); size != "" {
 			if p.Size, err = strconv.ParseInt(size, 10, 64); err != nil {
-				return nil, fmt.Errorf("Termux's index gives %s the size %q.", p.Name, size)
+				return nil, fmt.Errorf("Termux index entry %s has invalid size %q", p.Name, size)
 			}
 		}
 		if p.Depends, err = Relations(s.Field("Depends")); err != nil {
-			return nil, fmt.Errorf("Termux's index has invalid dependencies for %s: %w", p.Name, err)
+			return nil, fmt.Errorf("Termux index has invalid Depends for %s: %w", p.Name, err)
 		}
 		if p.PreDepends, err = Relations(s.Field("Pre-Depends")); err != nil {
-			return nil, fmt.Errorf("Termux's index has invalid dependencies for %s: %w", p.Name, err)
+			return nil, fmt.Errorf("Termux index has invalid Pre-Depends for %s: %w", p.Name, err)
 		}
 		provides, err := Relations(s.Field("Provides"))
 		if err != nil {
-			return nil, fmt.Errorf("Termux's index has invalid provides for %s: %w", p.Name, err)
+			return nil, fmt.Errorf("Termux index has invalid Provides for %s: %w", p.Name, err)
 		}
 		for _, group := range provides {
 			p.Provides = append(p.Provides, group...)
@@ -79,8 +78,7 @@ func ReadIndex(r io.Reader, arch string) (*Index, error) {
 	return index, nil
 }
 
-// Packages of the index that meet a relation: the package of its name at a version it takes, then those providing it at a version it takes
-// (one providing it without a version meets a relation that asks for none), by name
+// Meeting returns packages matching r by direct name or Provides entry, ordered with direct matches first.
 func (x *Index) Meeting(r Relation) []Package {
 	var out []Package
 	if p, ok := x.Packages[r.Name]; ok && r.Takes(p.Version) {

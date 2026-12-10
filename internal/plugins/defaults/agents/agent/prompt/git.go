@@ -9,12 +9,11 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/git"
 )
 
-// Git here only looks at a project, which may be anyone's: it runs in the environments of internal/git, which never prompt, page, open an
-// editor, run hooks or filter drivers, or read the user's config beyond the directories it says are safe
+// Inspects git repositories using hardened internal/git environments that disable prompts, pagers, editors, hooks, and external filter drivers.
 
 const gitTimeout = 2500 * time.Millisecond
 
-// Output of a short git run that succeeded, trimmed, empty for any failure
+// Runs git with a short timeout and returns trimmed stdout, or empty on failure.
 func gitProbe(ctx context.Context, env map[string]string, args ...string) string {
 	env = maps.Clone(env)
 	env["GIT_NO_LAZY_FETCH"] = "1"

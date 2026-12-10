@@ -14,8 +14,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// managerWords returns the password manager state in the shared wording that every page uses, colored by the state: In use, Off,
-// Unavailable for a missing one that says why, or Not installed
+// managerWords formats the styled status label for a password manager.
 func managerWords(source *vaultv1.Source, t theme.Theme) string {
 	switch {
 	case source.GetState() == "on":
@@ -28,7 +27,7 @@ func managerWords(source *vaultv1.Source, t theme.Theme) string {
 	return render.Warm("Not installed", t)
 }
 
-// managerAct is the action for a row on a password manager page
+// managerAct identifies row actions on a password manager screen.
 type managerAct int
 
 const (
@@ -38,7 +37,7 @@ const (
 	turnRow
 )
 
-// managerRow is a row on a password manager page: unlock or lock, turn on or off, an option, or the advanced options row with its cells
+// managerRow represents a row on a password manager screen.
 type managerRow struct {
 	act      managerAct
 	setting  *configv1.Setting
@@ -46,13 +45,12 @@ type managerRow struct {
 	cells    []string
 }
 
-// managerSection returns the settings section for the named password manager
+// managerSection returns the config section key for password manager name.
 func managerSection(name string) string {
 	return vaultconfig.Key + "." + name
 }
 
-// managerPage opens a password manager page over the first view: a sentence with the manager state, rows to unlock or lock the manager
-// and to turn it on or off, then its options
+// managerPage opens the detail and settings screen for password manager name.
 func (p *page) managerPage(name string) tea.Cmd {
 	source := p.source(name)
 	if source == nil {
@@ -132,7 +130,7 @@ func (p *page) managerPage(name string) tea.Cmd {
 		},
 		Facts: func(i int) []render.Fact { return p.options.Facts(shown[i].setting) },
 		Empty: func() string {
-			return tui.Waiting(p.loaded, p.err, "There is no password manager "+source.GetDisplayName()+".")
+			return tui.Waiting(p.loaded, p.err, "Password manager "+source.GetDisplayName()+" not found.")
 		},
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 || i >= len(shown) {
@@ -164,7 +162,7 @@ func (p *page) managerPage(name string) tea.Cmd {
 				case r.act == lockRow:
 					return p.change("Locking "+now.GetDisplayName()+"...", func() (string, error) {
 						_, err := p.service.Lock(p.kit.Env.Ctx, &vaultv1.LockRequest{Profile: p.profile, Name: name})
-						return now.GetDisplayName() + " is locked. The agent asks you to unlock it when it needs to sign in.", err
+						return now.GetDisplayName() + " is locked. Unlock it when needed for sign-in.", err
 					})
 				case r.act == turnRow:
 					on := now.GetState() != "on"
@@ -214,7 +212,7 @@ func (p *page) managerCells(source *vaultv1.Source, r managerRow) []string {
 	return r.cells
 }
 
-// managerState returns the first line on a password manager page: a sentence with the manager state
+// managerState formats the status banner for password manager name.
 func (p *page) managerState(name string) []string {
 	source := p.source(name)
 	if source == nil {
@@ -231,12 +229,12 @@ func (p *page) managerState(name string) []string {
 	case source.GetReady():
 		return []string{render.Good("In use.", t) + " No unlock needed."}
 	case source.GetLocked():
-		return []string{render.Good("In use.", t) + " Locked: the agent asks you to unlock it when it needs to sign in."}
+		return []string{render.Good("In use.", t) + " Locked; unlock when needed for sign-in."}
 	}
 	return []string{render.Good("In use.", t) + " Unlocked until icebath exits or the unlock times out."}
 }
 
-// unlock asks for the password manager master password and unlocks the manager with it
+// unlock prompts for the master password and unlocks source.
 func (p *page) unlock(source *vaultv1.Source) tea.Cmd {
 	name, title := source.GetName(), source.GetDisplayName()
 	field := cards.Field{Label: "Password", Kind: cards.FieldSecret,
@@ -244,7 +242,7 @@ func (p *page) unlock(source *vaultv1.Source) tea.Cmd {
 	return p.kit.Ask(p.hub, "Unlock "+title, field, "Unlock", func(master string) tea.Cmd {
 		return p.change("Unlocking "+title+"...", func() (string, error) {
 			_, err := p.service.Unlock(p.kit.Env.Ctx, &vaultv1.UnlockRequest{Profile: p.profile, Name: name, MasterPassword: master})
-			return title + " is unlocked until icebath sits idle.", err
+			return title + " is unlocked until the idle timeout expires.", err
 		})
 	})
 }

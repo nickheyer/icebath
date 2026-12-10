@@ -2,9 +2,7 @@ package git
 
 import "strings"
 
-// Whether git takes the name for a branch, by the rules of git check-ref-format --branch: no part that starts with a dot or ends with
-// .lock, no two dots in a row, no space, control character or any of ~^:?*[\, no @{, not @ or HEAD alone, not starting with a dash or
-// ending with a dot, and no slash at either end or two in a row
+// BranchName reports whether name is a valid git branch name under git check-ref-format --branch rules.
 func BranchName(name string) bool {
 	switch {
 	case name == "", name == "@", name == "HEAD", strings.HasPrefix(name, "-"), strings.HasSuffix(name, "."),

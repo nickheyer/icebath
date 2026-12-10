@@ -1,4 +1,4 @@
-// Tools the Bitwarden store runs: bws, the Secrets Manager program
+// Package packages declares external CLI binaries required by the Bitwarden secret store.
 package packages
 
 import (
@@ -12,7 +12,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Name of the bws package
+// Bws is the package name for the Bitwarden Secrets Manager CLI.
 const Bws = "bws"
 
 //go:embed lock.json
@@ -22,16 +22,16 @@ func Register(registry *packages.Registry) {
 	registry.Register(packages.Declared{Tools: []packages.Package{bws(packages.Pins(lock)[Bws])}})
 }
 
-// Bitwarden's static musl build serving every Linux userland, the universal build every Mac. No Android build
+// bws defines the bws package using Linux static musl and macOS universal builds. Android is unsupported.
 func bws(pin packages.Pin) packages.Package {
 	return packages.Package{
 		Name: Bws, About: "Reads API keys from Bitwarden", Feature: "Secret stores", Ecosystem: "crates.io", Pin: pin, Optional: true,
-		Gaps:   map[string]string{packages.Android: "Bitwarden makes no build of bws for Android."},
+		Gaps:   map[string]string{packages.Android: "Bitwarden does not publish a bws build for Android."},
 		Binary: map[string]string{"posix": "bws", "win32": "bws.exe"},
 		URLs: func(version, target string) ([]string, error) {
 			triple, ok := packages.RustTriple[target]
 			if !ok {
-				return nil, fmt.Errorf("There is no download of bws for %s.", target)
+				return nil, fmt.Errorf("no bws download is available for %s", target)
 			}
 			platform := strings.ReplaceAll(triple, "linux-gnu", "linux-musl")
 			if strings.HasPrefix(target, "darwin") {
@@ -39,7 +39,7 @@ func bws(pin packages.Pin) packages.Package {
 			}
 			return []string{fmt.Sprintf("https://github.com/bitwarden/sdk-sm/releases/download/bws-v%s/bws-%s-%s.zip", version, platform, version)}, nil
 		},
-		// The zip keeps no mode bits, so the binary is made executable
+		// Zip archives omit POSIX executable mode bits.
 		Stage: func(b *packages.Build) error {
 			if err := packages.Flatten(b.Dir); err != nil {
 				return err

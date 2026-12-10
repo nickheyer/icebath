@@ -8,24 +8,23 @@ import (
 	"time"
 )
 
-// testClock is a clock of the test's own that stands still until the test moves it: a timer fires, and a context of WithTimeout ends, once
-// the test moved the clock up to it. Each timer set is told on armed, so a test waits for the watchdog to wait before it moves the clock
+// testClock is a manual test clock that triggers timers and WithTimeout contexts only when advanced, and armed signals new timer registrations.
 type testClock struct {
 	mu      sync.Mutex
 	now     time.Time
 	pending []*testTimer
-	// Closed and made again each time a timer is set
+	// Closed and replaced whenever a new timer is registered.
 	armed chan struct{}
 }
 
-// One timer of the test's clock: when it fires, the length it was set for, and what it does then
+// testTimer represents a scheduled timer callback on testClock.
 type testTimer struct {
 	at   time.Time
 	d    time.Duration
 	fire func(now time.Time)
 }
 
-// clocked gives the rig's agent a clock of the test's own, from now on, and returns it. Called before the agent compresses anything
+// clocked installs a testClock on rig.a before compression runs.
 func clocked(rig *ledgerRig) *testClock {
 	clock := &testClock{now: time.Now(), armed: make(chan struct{})}
 	rig.a.clock = clock
@@ -38,8 +37,7 @@ func (c *testClock) Now() time.Time {
 	return c.now
 }
 
-// set runs fire once the clock moved d past now, at once for a d that is not above zero. What it returns takes the timer off before it
-// fires, reporting whether it had not fired
+// set schedules fire after d (or immediately if d <= 0) and returns a cancel func reporting whether it had not yet fired.
 func (c *testClock) set(d time.Duration, fire func(now time.Time)) func() bool {
 	c.mu.Lock()
 	if d <= 0 {
@@ -79,8 +77,7 @@ func (c *testClock) WithTimeout(ctx context.Context, d time.Duration) (context.C
 	}
 }
 
-// timedOut is a context of WithTimeout of the test's clock, which ends with context.DeadlineExceeded at its deadline as one of
-// context.WithTimeout does
+// timedOut wraps a canceled context to report context.DeadlineExceeded when caused by deadline expiration.
 type timedOut struct{ context.Context }
 
 func (c timedOut) Err() error {
@@ -91,7 +88,7 @@ func (c timedOut) Err() error {
 	return err
 }
 
-// awaits waits until a timer of d is set on the clock and has not fired, failing the test when none is within watchWait
+// awaits blocks until a pending timer with duration d is registered, failing after watchWait.
 func (c *testClock) awaits(t *testing.T, d time.Duration) {
 	t.Helper()
 	deadline := time.After(watchWait)
@@ -106,12 +103,12 @@ func (c *testClock) awaits(t *testing.T, d time.Duration) {
 		select {
 		case <-armed:
 		case <-deadline:
-			t.Fatalf("nothing waited %s on the test's clock", d)
+			t.Fatalf("no timer registered for %s on testClock", d)
 		}
 	}
 }
 
-// advance moves the clock on by d and fires every timer due by then, the earliest first
+// advance moves the clock forward by d and fires all due timers in chronological order.
 func (c *testClock) advance(d time.Duration) {
 	c.mu.Lock()
 	c.now = c.now.Add(d)
@@ -131,15 +128,14 @@ func (c *testClock) advance(d time.Duration) {
 	}
 }
 
-// passes is the step of the test in which d passes for what waits d on the clock: it waits until a timer of d is set, then moves the clock on
-// by d
+// passes waits for a timer of duration d and advances the clock by d.
 func (c *testClock) passes(t *testing.T, d time.Duration) {
 	t.Helper()
 	c.awaits(t, d)
 	c.advance(d)
 }
 
-// overruns is the step of the test in which a try runs past its total ceiling and the grace the watchdog then gives it to return
+// overruns advances past the total ceiling and the subsequent cancellation grace period.
 func (c *testClock) overruns(t *testing.T, ceiling time.Duration) {
 	t.Helper()
 	c.passes(t, ceiling)

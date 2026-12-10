@@ -15,18 +15,17 @@ import (
 	matrixconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/matrix/config"
 )
 
-// What is known of a room
+// Cached metadata for a Matrix room.
 type facts struct {
-	// People in it, zero when that could not be read
+	// Joined/invited member count (0 if unknown).
 	people int
-	// What it is called: its name, otherwise its address, otherwise in a room of two the other user's name
+	// Display title derived from room name, canonical alias, or DM peer name.
 	title string
-	// It has a name of its own
+	// True when the room has an explicit m.room.name event.
 	named bool
 }
 
-// What the homeserver tells of a room, kept until the sync tells of a change of its name, its address or its people. What could not be
-// read in full is asked again the next time
+// about returns cached room metadata or queries the homeserver if incomplete.
 func (a *account) about(ctx context.Context, room id.RoomID) facts {
 	a.mu.Lock()
 	known, ok := a.rooms[room]
@@ -36,7 +35,7 @@ func (a *account) about(ctx context.Context, room id.RoomID) facts {
 	}
 	asking, cancel := context.WithTimeout(ctx, callLimit)
 	defer cancel()
-	// Who is in the room is read from what the sync told, and asked of the homeserver where it told nothing
+	// Read members from local state store first, falling back to the homeserver.
 	people, _ := a.keys.state.GetRoomJoinedOrInvitedMembers(asking, room)
 	if len(people) == 0 {
 		if joined, err := a.client.JoinedMembers(asking, room); err == nil {
@@ -78,8 +77,7 @@ func (a *account) about(ctx context.Context, room id.RoomID) facts {
 	return known
 }
 
-// The room as a chat of the app: a direct chat where it has two people at most, or where the account's m.direct names it and it has no
-// name of its own, a chat of several people otherwise. Titled by what it is called, and part of the server its id names
+// place builds a gateway.Chat for room, classifying 1-to-1 and unnamed m.direct rooms as direct chats.
 func (a *account) place(ctx context.Context, room id.RoomID) gateway.Chat {
 	known := a.about(ctx, room)
 	a.mu.Lock()
@@ -95,14 +93,14 @@ func (a *account) place(ctx context.Context, room id.RoomID) gateway.Chat {
 	return place
 }
 
-// Lets go of what is known of a room, as the sync told of a change of it
+// forget invalidates cached metadata for room.
 func (a *account) forget(room id.RoomID) {
 	a.mu.Lock()
 	delete(a.rooms, room)
 	a.mu.Unlock()
 }
 
-// Takes the rooms the account's m.direct names as its direct chats, as the homeserver keeps them for every app of the account
+// directs updates the set of room IDs listed in m.direct account data.
 func (a *account) directs(chats *event.DirectChatsEventContent) {
 	direct := map[id.RoomID]bool{}
 	if chats != nil {
@@ -117,8 +115,7 @@ func (a *account) directs(chats *event.DirectChatsEventContent) {
 	a.mu.Unlock()
 }
 
-// What the sync tells of the people of a room: what is known of the room changes, and an invitation of the account is taken up in the
-// background where the profile has it join rooms and lets the user who invited it in, as a join may take a while
+// member invalidates room caches and auto-joins authorized invitations in the background.
 func (a *account) member(evt *event.Event) {
 	a.forget(evt.RoomID)
 	member := evt.Content.AsMember()
@@ -134,7 +131,7 @@ func (a *account) member(evt *event.Event) {
 	person := gateway.Person{ID: string(inviter), Name: a.named(a.running, room, inviter), Aliases: []string{inviter.Localpart()}}
 	if !a.link.Lets(place, person) {
 		a.link.Log().Info().Stringer("room", room).Stringer("inviter", inviter).
-			Msg("An invitation from someone the profile does not let in was left alone")
+			Msg("Ignored room invitation from unauthorized sender")
 		return
 	}
 	a.mu.Lock()
@@ -152,8 +149,7 @@ func (a *account) member(evt *event.Event) {
 	})
 }
 
-// Joins a room the account was invited to, within a minute. One no server of it can be reached for any more is left, which declines the
-// invitation, and one its inviter called a direct chat is kept as one in the account's m.direct
+// join accepts an invited room, declining dead invitations and recording direct rooms in m.direct.
 func (a *account) join(ctx context.Context, room id.RoomID, inviter id.UserID, direct bool) {
 	joining, cancel := context.WithTimeout(ctx, callLimit)
 	defer cancel()
@@ -166,27 +162,27 @@ func (a *account) join(ctx context.Context, room id.RoomID, inviter id.UserID, d
 	case ctx.Err() != nil:
 	case dead(err):
 		if _, err := a.client.LeaveRoom(joining, room); err != nil {
-			a.link.Log().Warn().Stringer("room", room).Err(err).Msg("An invitation to a room nobody can reach could not be declined")
+			a.link.Log().Warn().Stringer("room", room).Err(err).Msg("Failed to decline invitation to unreachable room")
 			return
 		}
-		a.link.Log().Info().Stringer("room", room).Msg("An invitation to a room nobody can reach was declined")
+		a.link.Log().Info().Stringer("room", room).Msg("Declined invitation to unreachable room")
 	default:
-		a.link.Log().Warn().Stringer("room", room).Err(err).Msg("The account could not join a room after an invite")
+		a.link.Log().Warn().Stringer("room", room).Err(err).Msg("Failed to join invited room")
 	}
 }
 
-// Whether a join failed as no server of the room can be reached, such as for a room everyone left: no later try mends that
+// dead reports whether a join error indicates the room no longer exists on any reachable server.
 func dead(err error) bool {
 	said := strings.ToLower(err.Error())
 	return errors.Is(err, mautrix.MNotFound) || strings.Contains(said, "no known servers") || strings.Contains(said, "no servers") ||
 		strings.Contains(said, "room not found")
 }
 
-// Keeps the room in the account's m.direct as its direct chat with the user, as the apps of Matrix do with a chat they start as one
+// chose adds room to m.direct account data for person.
 func (a *account) chose(ctx context.Context, room id.RoomID, person id.UserID) {
 	chats := event.DirectChatsEventContent{}
 	if err := a.client.GetAccountData(ctx, event.AccountDataDirectChats.Type, &chats); err != nil && !errors.Is(err, mautrix.MNotFound) {
-		a.link.Log().Warn().Err(err).Msg("The account's direct chats could not be read")
+		a.link.Log().Warn().Err(err).Msg("Failed to read m.direct account data")
 		return
 	}
 	if chats == nil {
@@ -195,7 +191,7 @@ func (a *account) chose(ctx context.Context, room id.RoomID, person id.UserID) {
 	if !slices.Contains(chats[person], room) {
 		chats[person] = append(chats[person], room)
 		if err := a.client.SetAccountData(ctx, event.AccountDataDirectChats.Type, chats); err != nil {
-			a.link.Log().Warn().Stringer("room", room).Err(err).Msg("A direct chat could not be kept in the account's m.direct")
+			a.link.Log().Warn().Stringer("room", room).Err(err).Msg("Failed to update m.direct account data")
 			return
 		}
 	}
@@ -204,8 +200,7 @@ func (a *account) chose(ctx context.Context, room id.RoomID, person id.UserID) {
 	a.mu.Unlock()
 }
 
-// Notes, of each room the sync tells of, when the account joined it, as the sync after a join brings the room's last events along and
-// what the room held before is its history. A join that only changes the account's name or picture is no arrival
+// entered records join timestamps for newly joined rooms so earlier timeline events are treated as history.
 func (a *account) entered(_ context.Context, told *mautrix.RespSync, _ string) bool {
 	for room, data := range told.Rooms.Join {
 		if data == nil {
@@ -231,8 +226,7 @@ func (a *account) entered(_ context.Context, told *mautrix.RespSync, _ string) b
 	return true
 }
 
-// Whether an event of a room was written before the account could read it there: before it connected, where the first sync of the
-// connection brings it with nothing to go on from or the profile skips what it missed, or before the account joined the room
+// history reports whether evt predates the current connection (when skipping missed backlog) or our join timestamp.
 func (a *account) history(ctx context.Context, evt *event.Event) bool {
 	at := time.UnixMilli(evt.Timestamp)
 	a.mu.Lock()
@@ -242,8 +236,7 @@ func (a *account) history(ctx context.Context, evt *event.Event) bool {
 	return a.missed && synced && batch == a.first && at.Before(a.since) || at.Before(joined)
 }
 
-// Whether the account takes part in the thread under the message: it wrote that message or wrote in the thread, as it saw itself do or
-// as the homeserver tells
+// engaged reports whether this account has participated in the thread rooted at root.
 func (a *account) engaged(ctx context.Context, room id.RoomID, root id.EventID) bool {
 	a.mu.Lock()
 	in, known := a.threads.get(root)
@@ -262,14 +255,14 @@ func (a *account) engaged(ctx context.Context, room id.RoomID, root id.EventID) 
 	return in
 }
 
-// Keeps whether the account takes part in the thread under the message
+// took records thread participation status for root.
 func (a *account) took(root id.EventID, in bool) {
 	a.mu.Lock()
 	a.threads.put(root, in)
 	a.mu.Unlock()
 }
 
-// The name a user goes by in a room, otherwise the name of their account
+// named returns the user's room display name, falling back to their localpart.
 func (a *account) named(ctx context.Context, room id.RoomID, user id.UserID) string {
 	if a.client.StateStore != nil {
 		if member, err := a.client.StateStore.TryGetMember(ctx, room, user); err == nil && member != nil && member.Displayname != "" {
@@ -279,11 +272,11 @@ func (a *account) named(ctx context.Context, room id.RoomID, user id.UserID) str
 	return user.Localpart()
 }
 
-// What the homeserver tells of a room the account is in: its name, and whether it is a direct chat
+// Describe returns chat metadata for a joined Matrix room ID.
 func (a *account) Describe(ctx context.Context, chat string) (gateway.Chat, error) {
 	room := id.RoomID(strings.TrimSpace(chat))
 	if !strings.HasPrefix(string(room), "!") {
-		return gateway.Chat{}, gateway.Refuse(errors.New("A Matrix room needs its id, which starts with !."))
+		return gateway.Chat{}, gateway.Refuse(errors.New("Invalid Matrix room ID (must start with !)."))
 	}
 	asking, cancel := context.WithTimeout(ctx, callLimit)
 	defer cancel()
@@ -294,15 +287,4 @@ func (a *account) Describe(ctx context.Context, chat string) (gateway.Chat, erro
 	return a.place(asking, room), nil
 }
 
-// The rooms the account is in
-func (a *account) Chats(ctx context.Context) ([]gateway.Chat, error) {
-	joined, err := a.client.JoinedRooms(ctx)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]gateway.Chat, 0, len(joined.JoinedRooms))
-	for _, room := range joined.JoinedRooms {
-		out = append(out, a.place(ctx, room))
-	}
-	return out, nil
-}
+// Chats lists all joined Matrix rooms.

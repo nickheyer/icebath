@@ -7,17 +7,16 @@ import (
 	"time"
 )
 
-// Time a closed program gets to end on its own before it is killed
+// closeGrace is the time a closing child process gets to exit before being killed.
 const closeGrace = 2 * time.Second
 
-// Bytes read from the program at once
+// readSize is the PTY read buffer size.
 const readSize = 32 << 10
 
-// Bytes that may wait for the program before the answers the emulator owes it are dropped, so a program that asks without reading, such as
-// one printing a binary file, does not grow the queue without end
+// maxWaiting caps queued emulator replies so an unresponsive reader (such as a binary dump) cannot grow the queue unboundedly.
 const maxWaiting = 64 << 10
 
-// Program to run on the terminal
+// Command describes a program to execute in a terminal session.
 type Command struct {
 	Path string
 	Args []string
@@ -25,35 +24,35 @@ type Command struct {
 	Env  []string
 }
 
-// How a program ended
+// Exit records the exit code, signal, or error from an ended process.
 type Exit struct {
 	Code   int
 	Signal string
 	Err    error
 }
 
-// Program on a pseudo terminal feeding an emulator, with a wake channel the host waits on for output
+// Session runs a process on a PTY connected to an Emulator and notifies callers on output via Wake.
 type Session struct {
 	Emu  *Emulator
 	proc *Process
 	cmd  Command
 	wake chan struct{}
 	done chan struct{}
-	// Input waiting for the program, its bytes, and the kick that tells the writer about it
+	// Pending input queue, byte count, and writer notification channel.
 	queue   [][]byte
 	waiting int
 	kick    chan struct{}
 	once    sync.Once
 	mu      sync.Mutex
 	exit    Exit
-	// Bytes the program wrote
+	// Total output bytes read from the process.
 	bytes int64
 }
 
-// Starts the command on a terminal of cols by rows that feeds a fresh emulator built with the options
+// Open starts command c in a cols-by-rows terminal session with options o.
 func Open(c Command, cols, rows int, o Options) (*Session, error) {
 	if c.Path == "" {
-		return nil, errors.New("term: no program to run")
+		return nil, errors.New("term: command path is required")
 	}
 	s := &Session{cmd: c, wake: make(chan struct{}, 1), done: make(chan struct{}), kick: make(chan struct{}, 1)}
 	o.Reply = s
@@ -68,20 +67,19 @@ func Open(c Command, cols, rows int, o Options) (*Session, error) {
 	return s, nil
 }
 
-// Command the session runs
+// Command returns the session's launch Command.
 func (s *Session) Command() Command { return s.cmd }
 
-// Process id of the program
+// Pid returns the child process ID.
 func (s *Session) Pid() int { return s.proc.Pid() }
 
-// Busy reports whether the shell on the terminal is doing anything but waiting at its prompt.
-// A child program, the alternate screen, or a command marked as running makes it busy.
-// It reads the process table, so it is called off the UI loop.
+// Busy reports whether the shell is executing a command or child process.
+// Because it inspects the process table, callers should invoke it outside the UI loop.
 func (s *Session) Busy() bool {
 	return s.Emu.AltScreen() || s.Emu.Running() || len(Descendants(s.Pid())) > 0
 }
 
-// Working directory of the program, what it announced over OSC 7, otherwise what the kernel reports
+// Cwd returns the working directory from OSC 7, or falls back to the OS process directory.
 func (s *Session) Cwd() string {
 	if dir := s.Emu.Cwd(); dir != "" {
 		return dir
@@ -89,27 +87,27 @@ func (s *Session) Cwd() string {
 	return s.proc.Cwd()
 }
 
-// Bytes the program has written so far
+// Bytes returns the total output bytes read from the process.
 func (s *Session) Bytes() int64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.bytes
 }
 
-// Channel that gets a token whenever output arrived since the host last took one
+// Wake returns a channel signaled when new output arrives or the session exits.
 func (s *Session) Wake() <-chan struct{} { return s.wake }
 
-// Channel closed once the program has ended
+// Done returns a channel closed when the process has exited.
 func (s *Session) Done() <-chan struct{} { return s.done }
 
-// How the program ended, meaningful once Done is closed
+// Exit returns the process exit status once Done is closed.
 func (s *Session) Exit() Exit {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.exit
 }
 
-// Reports whether the program has ended
+// Exited reports whether the process has exited.
 func (s *Session) Exited() bool {
 	select {
 	case <-s.done:
@@ -119,16 +117,16 @@ func (s *Session) Exited() bool {
 	}
 }
 
-// Queues bytes for the program without waiting, dropping them once it has ended
+// Input queues bytes for the process without blocking, dropping them after exit.
 func (s *Session) Input(b []byte) { s.enqueue(b, false) }
 
-// Queues an answer the emulator owes the program, dropped while more than the most already waits for a program that does not read
+// Write queues an emulator reply for the process, dropping it if the reply buffer exceeds maxWaiting.
 func (s *Session) Write(b []byte) (int, error) {
 	s.enqueue(b, true)
 	return len(b), nil
 }
 
-// Queues bytes for the program and kicks the writer, an answer going only while there is room for it
+// enqueue queues bytes for the writer goroutine and wakes it if space permits.
 func (s *Session) enqueue(b []byte, answer bool) {
 	if len(b) == 0 || s.Exited() {
 		return
@@ -147,7 +145,7 @@ func (s *Session) enqueue(b []byte, answer bool) {
 	}
 }
 
-// Tells the program and the emulator the terminal is cols by rows
+// Resize updates the terminal and PTY dimensions to cols by rows.
 func (s *Session) Resize(cols, rows int) {
 	cols, rows = max(cols, 1), max(rows, 1)
 	s.Emu.Resize(cols, rows)
@@ -156,7 +154,7 @@ func (s *Session) Resize(cols, rows int) {
 	}
 }
 
-// Ends the program and the goroutines feeding it
+// Close terminates the child process and waits for I/O goroutines to finish.
 func (s *Session) Close() {
 	s.once.Do(func() {
 		s.proc.Close()
@@ -164,7 +162,7 @@ func (s *Session) Close() {
 	})
 }
 
-// Copies program output into the emulator and wakes the host until the program ends
+// read streams process output into the emulator until EOF.
 func (s *Session) read() {
 	buf := make([]byte, readSize)
 	for {
@@ -188,7 +186,7 @@ func (s *Session) read() {
 	s.signal()
 }
 
-// Hands queued input to the program in order
+// write flushes queued input to the process in order.
 func (s *Session) write() {
 	for {
 		select {
@@ -214,7 +212,7 @@ func (s *Session) write() {
 	}
 }
 
-// Leaves one token on the wake channel
+// signal sends a non-blocking wakeup on Wake.
 func (s *Session) signal() {
 	select {
 	case s.wake <- struct{}{}:

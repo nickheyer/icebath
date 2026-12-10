@@ -15,7 +15,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// clips returns the folder under Pasted where clipboard images are saved, and under pasted.Fallback when Pasted is empty.
+// clips returns the directory under Pasted (or pasted.Fallback) where clipboard images are saved.
 func (c *Composer) clips() string {
 	base := c.Pasted
 	if base == "" {
@@ -24,16 +24,12 @@ func (c *Composer) clips() string {
 	return filepath.Join(base, "clipboard")
 }
 
-// PasteImage attaches the clipboard image to the message being written, for /paste and its key. The image is read off the UI loop within
-// its time limit, saved as a file under Pasted, and put at the cursor as its label in one edit that undo takes back. Sending reads the
-// label to attach the image. When the image cannot be read, the user sees why, with the full install instructions for a missing program
-// the first time
+// PasteImage reads a clipboard image asynchronously, saves it under Pasted, and inserts its label at the cursor as a single undoable edit.
 func (c *Composer) PasteImage() tea.Cmd {
 	return c.clipboardImage(false)
 }
 
-// clipboardImage reads the clipboard image and puts it in like PasteImage. With quiet set, a failed read stays silent, because many
-// terminals paste nothing at all for an image on the clipboard
+// clipboardImage reads the clipboard image asynchronously. When quiet is true, read failures are suppressed.
 func (c *Composer) clipboardImage(quiet bool) tea.Cmd {
 	revision, dir := c.revision, c.clips()
 	return func() tea.Msg {
@@ -41,7 +37,7 @@ func (c *Composer) clipboardImage(quiet bool) tea.Cmd {
 		defer cancel()
 		sys := clipimage.Here()
 		img, err := clipimage.Read(ctx, sys, clipimage.Run)
-		// Where no program found an image, what keeps this computer from reading one says why
+		// Explain why no clipboard image could be read when a tool or environment blocker exists.
 		if errors.Is(err, clipimage.ErrNone) {
 			if blocker := clipimage.Blocker(sys, clipimage.Installed); blocker != nil {
 				err = blocker
@@ -63,8 +59,7 @@ func (c *Composer) clipboardImage(quiet bool) tea.Cmd {
 	}
 }
 
-// unpasted returns the notice for a clipboard image that was not attached. It gives the program to install, or says why no desktop
-// clipboard is reachable, in full the first time and in short after that. A quiet read returns nil
+// unpasted returns a notification command explaining why a clipboard image could not be attached.
 func (c *Composer) unpasted(err error, quiet bool) tea.Cmd {
 	if quiet {
 		return nil
@@ -88,9 +83,7 @@ func (c *Composer) unpasted(err error, quiet bool) tea.Cmd {
 	return wm.Notify(lang.T("Could not attach the clipboard image. %s", strs.Full(lang.Error(err))), wm.Warn)
 }
 
-// pastedImage handles a paste that is an image rather than text. A paste of nothing but line breaks, which many terminals send for an
-// image on the clipboard, reads the clipboard image quietly. An image pasted as a data URL is saved and put in as its label. It returns
-// false when the paste is text
+// pastedImage handles pasted image data URLs or blank newline pastes (which some terminals send for clipboard images), returning false for text.
 func (c *Composer) pastedImage(msg tea.PasteMsg) (tea.Cmd, bool) {
 	content := msg.Content
 	switch {
@@ -118,16 +111,13 @@ func (c *Composer) pastedImage(msg tea.PasteMsg) (tea.Cmd, bool) {
 	}, true
 }
 
-// pastedText reports whether the paste put usable text into the prompt, compared with the prompt before it. Empty text, or the noise
-// an image leaves when read as text, is not usable
+// pastedText reports whether the inserted text is usable rather than empty or binary image noise.
 func (c *Composer) pastedText(before composerSnap) bool {
 	start, end := inserted(before.value, c.ta.Value())
 	return clipimage.Usable(string([]rune(c.ta.Value())[start:end]))
 }
 
-// placeImage puts the label for the saved image at the cursor in one edit, apart from the words around it (pdf.go), and says what was
-// attached and how to undo it. dataURL marks an image the terminal pasted as a data URL, and an image read from the clipboard leaves it
-// unset
+// placeImage inserts the saved image label at the cursor and notifies the user with dimensions, size, and undo shortcut.
 func (c *Composer) placeImage(path string, img clipimage.Image, dataURL bool) tea.Cmd {
 	placed := c.Place(labelOf(path))
 	said := lang.Window()

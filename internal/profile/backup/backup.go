@@ -11,9 +11,7 @@ func Register(host *backup.Backup) {
 	host.Register(kept{})
 }
 
-// What every profile's folder and the folder they share hold beside what the features keep: the profile's metadata, its logs,
-// its caches and locks, which no backup holds, the journal of acts on profiles the processes running follow, and the archives of profiles
-// exported
+// Keeps returns per-profile and shared profile metadata, log, cache, lock, and export entries for backup.
 func (kept) Keeps(*config.Config) []backup.Kept {
 	return []backup.Kept{
 		{Path: "profile.yaml", Kind: backup.State},

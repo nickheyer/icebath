@@ -27,13 +27,12 @@ type placeRow struct {
 	advanced bool
 }
 
-// place returns the place with the given name from the last reading, or nil when that place is gone.
+// place returns the cached service metadata for name, or nil if absent.
 func (p *page) place(name string) *browserv1.Service {
 	return p.byName[name]
 }
 
-// placePage opens a service page over the first view, with the service state, the Use row, the service options and the keys that the
-// service shares with other features.
+// placePage opens a detail view for a browser service with its Use action, options, and shared API key settings.
 func (p *page) placePage(name string) tea.Cmd {
 	place := p.place(name)
 	if place == nil {
@@ -46,11 +45,10 @@ func (p *page) placePage(name string) tea.Cmd {
 	}
 	var shown []placeRow
 	var view *cards.List
-	// opened reports whether the page opened a view over itself. The page reads the service again when that view closes
+	// opened tracks whether a child view was pushed so returning to this view reloads browser state.
 	opened := false
 	view = cards.NewList(p.kit.Env, cards.ListSpec{
-		// When the page is back on top after a view over it closed, the page reads the browser again, because an option changed in that view
-		// may have changed the browser state. The options keep the values from that view, so the page does not read them again
+		// Reload browser state (without re-fetching options) after returning from a child view.
 		OnFocus: func(*cards.List) tea.Cmd {
 			if !opened || p.hub.Top() != view {
 				return nil
@@ -63,8 +61,7 @@ func (p *page) placePage(name string) tea.Cmd {
 		Key:     Screen + ":" + name,
 		Context: cards.HubContext,
 		Primary: "hub.use",
-		// The intro is the service's cost, which never changes while the page is open. The service's state and live view show on the frame,
-		// so a change to them does not move any row.
+		// Show static cost info in Intro; render dynamic status and live-view URL in the frame Status.
 		Intro:   func() []string { return cost },
 		Status:  func() string { return p.placeStatus(name) },
 		Columns: configapp.Columns,
@@ -86,16 +83,16 @@ func (p *page) placePage(name string) tea.Cmd {
 		Detail: func(i int) []string {
 			switch r := shown[i]; {
 			case r.use:
-				return []string{"Open the agent's web pages in " + place.GetTitle() + " from now on."}
+				return []string{"Open agent web pages in " + place.GetTitle() + " going forward."}
 			case r.setting != nil:
 				return p.options.Detail(r.setting)
 			case r.key != nil:
-				return []string{r.key.GetDescription(), render.Dim("The same key serves other features too, so it is kept with them.", t)}
+				return []string{r.key.GetDescription(), render.Dim("This key is shared with other features.", t)}
 			}
 			return []string{"Advanced " + place.GetTitle() + " settings."}
 		},
 		Facts: func(i int) []render.Fact { return p.options.Facts(shown[i].setting) },
-		Empty: func() string { return tui.Waiting(p.loaded, p.err, place.GetTitle()+" is no longer there.") },
+		Empty: func() string { return tui.Waiting(p.loaded, p.err, place.GetTitle()+" is no longer available.") },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 || i >= len(shown) {
 				return nil
@@ -139,8 +136,7 @@ func (p *page) placePage(name string) tea.Cmd {
 	return p.hub.Push(view)
 }
 
-// placeStatus returns a service page's trailer: whether the agent's web pages open in the service, or the service's state, then its live
-// view address when the service shows a live view.
+// placeStatus returns the frame status string for a service page.
 func (p *page) placeStatus(name string) string {
 	place := p.place(name)
 	if place == nil {
@@ -148,7 +144,7 @@ func (p *page) placeStatus(name string) string {
 	}
 	status := place.GetState()
 	switch {
-	// Under Automatic, the service is in use because its key is set, and choosing a place changes that
+	// Under Automatic, keep the Use row available so the user can pin this service explicitly.
 	case place.GetChosen() && p.places.GetChosen() == "":
 		status = "In use under Automatic"
 	case place.GetChosen():
@@ -167,8 +163,7 @@ func (p *page) placeRows(name string) ([]placeRow, []string) {
 		return nil, nil
 	}
 	var rows []placeRow
-	// A service in use only under Automatic keeps its Use row, so the user can choose the service and keep it in use regardless of what is
-	// set up later
+	// Keep the Use row visible under Automatic so the user can pin this service explicitly.
 	if !place.GetChosen() || p.places.GetChosen() == "" {
 		rows = append(rows, placeRow{use: true})
 	}
@@ -187,8 +182,7 @@ func (p *page) placeRows(name string) ([]placeRow, []string) {
 	return rows, advanced
 }
 
-// placeOptions returns the options in the service section only, plus the cells for the advanced options row and the function that opens
-// the advanced options. While the advanced options are few, they show among the other options and the page has no advanced row.
+// placeOptions returns service-specific settings and any separate advanced row.
 func (p *page) placeOptions(name string) (shown []*configv1.Setting, advanced []string, open func() tea.Cmd) {
 	place := p.place(name)
 	if place == nil || place.GetSection() == "" {
@@ -215,7 +209,7 @@ func (p *page) placeCells(r placeRow, advanced []string) []string {
 	return advanced
 }
 
-// use saves the service as the place where the agent's web pages open, like a pick in the Location picker.
+// use sets the selected service as the active browser location.
 func (p *page) use(name string) tea.Cmd {
 	place := p.place(name)
 	if place == nil {
@@ -230,18 +224,17 @@ func (p *page) use(name string) tea.Cmd {
 		if p.profile == "" {
 			changed = p.kit.Changed(browserconfig.CloudProvider, value)
 		}
-		note := "The agent's web pages now open in " + place.GetTitle() + "."
+		note := "Agent web pages will now open in " + place.GetTitle() + "."
 		if !place.GetReady() {
-			note = "The agent's web pages now open in " + place.GetTitle() + ", once it has what it needs."
+			note = "Agent web pages will open in " + place.GetTitle() + " once its credentials are configured."
 		}
 		return tea.Batch(changed, p.hub.Done(note), p.load(true, nil))
 	})
 }
 
-// pickPlace picks where pages open: this computer, Automatic, the cloud services and the browsers with their own pages, each with its
-// state. Picking a ready place chooses it, and picking a place that is not ready opens its page, where the user can set the key.
+// pickPlace lets the user select a local or cloud browser provider, opening the service page if credentials are missing.
 func pickPlace(kit *tui.Kit, hub *cards.Hub, service browserv1connect.BrowserServiceClient, ask tui.Ask) tea.Cmd {
-	hub.Busy("Reading where pages can open...")
+	hub.Busy("Loading available browsers...")
 	return tui.Call(hub, func() (*browserv1.ServicesResponse, error) {
 		return service.Services(kit.Env.Ctx, &browserv1.ServicesRequest{Profile: ask.Profile})
 	}, func(response *browserv1.ServicesResponse) tea.Cmd {
@@ -260,7 +253,7 @@ func pickPlace(kit *tui.Kit, hub *cards.Hub, service browserv1connect.BrowserSer
 				current = place.GetName()
 			}
 		}
-		// Automatic follows this computer in the list, and is current while the setting reads auto
+		// Insert Automatic right after Local.
 		auto := tui.Choice{ID: browserconfig.Auto, Title: browserconfig.AutoTitle, Detail: "Use a configured cloud browser, otherwise a local browser"}
 		if len(choices) > 0 {
 			auto.Group = choices[0].Group
@@ -272,7 +265,7 @@ func pickPlace(kit *tui.Kit, hub *cards.Hub, service browserv1connect.BrowserSer
 		}
 		intro := ask.Intro
 		if len(intro) == 0 {
-			intro = []string{"Where the agent's web pages open."}
+			intro = []string{"Select where the agent opens web pages."}
 		}
 		return kit.PickAsked(hub, ask, cmp.Or(ask.Title, "Location"), intro, "choose", choices, current, func(choice tui.Choice) tea.Cmd {
 			if !ready[choice.ID] {

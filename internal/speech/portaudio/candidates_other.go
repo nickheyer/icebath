@@ -10,8 +10,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// PortAudio names and paths in the order tried: sonames on ELF systems with the Termux prefix after them. The dyld paths, Homebrew,
-// MacPorts and the executable's folder on macOS
+// candidates returns PortAudio library names and search paths in priority order.
 func candidates() []string {
 	if runtime.GOOS != "darwin" && runtime.GOOS != "ios" {
 		out := []string{"libportaudio.so.2", "libportaudio.so"}

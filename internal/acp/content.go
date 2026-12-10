@@ -23,15 +23,13 @@ import (
 )
 
 const (
-	// attachedLimit is the model's context budget for a file a prompt attaches, in bytes: a longer text file is cut there with a line
-	// saying how much was kept, and a longer picture is left out with a line saying so.
+	// attachedLimit is the max attached file size in bytes. Larger text files are truncated and larger images are omitted.
 	attachedLimit = 512 << 10
-	// Longest a picture a prompt names by its address is waited for
+	// remoteWait is the timeout for fetching a remote image by URL.
 	remoteWait = 20 * time.Second
 )
 
-// Kinds of content that are text though their names do not start with text, and the kinds of picture files are told to be by how
-// their names end
+// textKinds lists non-"text/*" MIME types treated as plain text; pictureKinds maps image extensions to MIME types.
 var (
 	textKinds = strs.Set("application/json", "application/javascript", "application/typescript", "application/xml", "application/x-yaml",
 		"application/yaml", "application/toml", "application/sql")
@@ -39,7 +37,7 @@ var (
 		".webp": "image/webp", ".bmp": "image/bmp", ".svg": "image/svg+xml"}
 )
 
-// The kind of content without what follows it, in small letters
+// kindOf returns the lowercase base MIME type without parameters.
 func kindOf(mime string) string {
 	main, _, _ := strings.Cut(mime, ";")
 	return strings.ToLower(strings.TrimSpace(main))
@@ -52,8 +50,7 @@ func textual(mime string) bool {
 
 func pictured(mime string) bool { return strings.HasPrefix(kindOf(mime), "image/") }
 
-// The file of this computer an address names: a path, or a file address of this computer. A path of Windows, which an editor that
-// runs there sends an agent that runs in Linux beside it, is the path the drive is mounted at here
+// local resolves a file URI or local/Windows drive path to a clean filesystem path.
 func local(address string) (string, bool) {
 	raw := strings.TrimSpace(address)
 	if raw == "" {
@@ -88,7 +85,7 @@ func local(address string) (string, bool) {
 	return filepath.Clean(named), true
 }
 
-// What an attached thing is called where the prompt tells of it: its title and its name, otherwise the last part of its address
+// called formats a display name for an attached resource from its title, name, or URI path.
 func called(address, name, title string) string {
 	name, title = strings.TrimSpace(name), strings.TrimSpace(title)
 	switch {
@@ -109,7 +106,7 @@ func called(address, name, title string) string {
 	return strs.Filled(address, "resource")
 }
 
-// What a file says as the agent reads it attached to a prompt
+// attached wraps file content with an attachment header for the prompt.
 func attached(address, body, name, title, note string) string {
 	head := "[Attached file: " + called(address, name, title) + "]"
 	if note != "" {
@@ -118,7 +115,7 @@ func attached(address, body, name, title, note string) string {
 	return head + "\nURI: " + address + "\n\n" + body
 }
 
-// Bytes as the text they are, false for bytes that are none
+// decoded converts raw bytes to text, returning false for binary data.
 func decoded(data []byte, mime string) (string, bool) {
 	if strings.ContainsRune(string(data), 0) && !textual(mime) {
 		return "", false
@@ -126,7 +123,7 @@ func decoded(data []byte, mime string) (string, bool) {
 	if utf8.Valid(data) {
 		return strings.TrimPrefix(string(data), "\ufeff"), true
 	}
-	// Bytes of an older encoding are read a byte to a letter, which keeps what of them is plain
+	// Fall back to byte-wise rune mapping for legacy single-byte encodings.
 	letters := make([]rune, len(data))
 	for i, b := range data {
 		letters[i] = rune(b)
@@ -134,8 +131,7 @@ func decoded(data []byte, mime string) (string, bool) {
 	return string(letters), true
 }
 
-// Reads the picture an address of the web serves, where the address leads into no private network: its bytes and its kind, false for
-// one that can't be read, is no picture or is larger than a prompt may attach
+// remote fetches an image from a public HTTP(S) URL within attachedLimit and remoteWait.
 func remote(ctx context.Context, cfg *config.Config, address string) ([]byte, string, bool) {
 	if !strings.HasPrefix(address, "http://") && !strings.HasPrefix(address, "https://") || !web.SafeURL(cfg, address) {
 		return nil, "", false
@@ -165,8 +161,7 @@ func remote(ctx context.Context, cfg *config.Config, address string) ([]byte, st
 	return data, kind, pictured(kind)
 }
 
-// What a prompt of an editor sends the agent: its words, with every file it attaches written out under a heading that names it, and
-// the pictures it carries. A file the profile keeps from the agent is not read
+// prompted extracts prompt text, file attachments, and media from ACP content blocks, skipping restricted files.
 func (a *ACP) prompted(ctx context.Context, cfg *config.Config, blocks []acp.ContentBlock) (string, []*sessionsv1.Media) {
 	var parts []string
 	var media []*sessionsv1.Media
@@ -192,14 +187,14 @@ func (a *ACP) prompted(ctx context.Context, cfg *config.Config, blocks []acp.Con
 			data, err := base64.StdEncoding.DecodeString(raw)
 			switch {
 			case raw != "" && err == nil:
-				// The kind the bytes are wins over the kind the editor named, which a model reading the picture goes by
+				// Prefer the sniffed content type over the editor-declared MIME type.
 				kind := kindOf(http.DetectContentType(data))
 				if !pictured(kind) {
 					kind = strs.Filled(kindOf(block.Image.MimeType), "image/png")
 				}
 				media = append(media, &sessionsv1.Media{MimeType: kind, Data: data})
 			case block.Image.URI != "":
-				// A picture named by where it is on the web is read from there, and told by its address alone where it can't be
+				// Fetch remote images when possible; otherwise keep the URI as text.
 				if data, kind, ok := remote(ctx, cfg, strings.TrimSpace(block.Image.URI)); ok {
 					media = append(media, &sessionsv1.Media{MimeType: kind, Data: data})
 				} else {
@@ -207,7 +202,7 @@ func (a *ACP) prompted(ctx context.Context, cfg *config.Config, blocks []acp.Con
 				}
 			}
 		case block.Audio != nil:
-			parts = append(parts, fmt.Sprintf("[Attached audio left out: %s]", strs.Filled(kindOf(block.Audio.MimeType), "unknown kind")))
+			parts = append(parts, fmt.Sprintf("[Attached audio omitted: %s]", strs.Filled(kindOf(block.Audio.MimeType), "unknown type")))
 		case block.Link != nil:
 			address := strings.TrimSpace(block.Link.URI)
 			if address == "" {

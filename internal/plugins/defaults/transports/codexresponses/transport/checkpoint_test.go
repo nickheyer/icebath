@@ -8,7 +8,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/transport"
 )
 
-// keptText returns the carrier text a reply keeps for what it carried
+// keptText marshals a carried struct into JSON bytes for testing.
 func keptText(t *testing.T, kept carried) []byte {
 	t.Helper()
 	data, err := json.Marshal(kept)
@@ -18,11 +18,7 @@ func keptText(t *testing.T, kept carried) []byte {
 	return data
 }
 
-// A reply's carrier holds a checkpoint when one of its reasoning items is a compaction item, and only under this transport's key. A shed
-// drops every compaction item and keeps the other reasoning items, the message items and the phase, leaves a carrier without a checkpoint,
-// one of another key and one it can't read as they were, and leaves nothing of a carrier that held checkpoints alone. The registry finds
-// the registrant through a nested registry for a carrier that holds a checkpoint, and none for any other carrier or for no registry
-// (upstream _is_checkpoint_item and _drop_shadowed_checkpoint_rows)
+// Verify that Checkpointed, Shed, and Registry.Shedder drop compaction checkpoints while preserving other reasoning items, messages, and phase.
 func TestShedDropsTheCheckpointsOfAReply(t *testing.T) {
 	r := &registrant{}
 	checkpointItem := map[string]any{"type": "compaction", "encrypted_content": "c1"}
@@ -39,13 +35,13 @@ func TestShedDropsTheCheckpointsOfAReply(t *testing.T) {
 		raw  []byte
 		want bool
 	}{
-		"a checkpoint and more":    {carrier, both, true},
-		"checkpoints alone":        {carrier, alone, true},
-		"no checkpoint":            {carrier, plain, false},
-		"another key":              {"other", both, false},
-		"an unreadable carrier":    {carrier, unreadable, false},
-		"no carrier":               {carrier, nil, false},
-		"an empty key and nothing": {"", nil, false},
+		"a checkpoint and more":   {carrier, both, true},
+		"checkpoints alone":       {carrier, alone, true},
+		"no checkpoint":           {carrier, plain, false},
+		"another key":             {"other", both, false},
+		"an unreadable carrier":   {carrier, unreadable, false},
+		"nil carrier":             {carrier, nil, false},
+		"empty key and nil bytes": {"", nil, false},
 	} {
 		if got := r.Checkpointed(c.key, c.raw); got != c.want {
 			t.Errorf("%s: Checkpointed = %v, want %v", label, got, c.want)
@@ -54,7 +50,7 @@ func TestShedDropsTheCheckpointsOfAReply(t *testing.T) {
 
 	shed, changed := r.Shed(carrier, alone, both)
 	if !changed {
-		t.Fatalf("the shed of a carrier with checkpoints changed nothing")
+		t.Fatalf("Shed did not modify carrier with checkpoints")
 	}
 	var kept carried
 	if err := json.Unmarshal(shed, &kept); err != nil {
@@ -62,10 +58,10 @@ func TestShedDropsTheCheckpointsOfAReply(t *testing.T) {
 	}
 	if len(kept.Reasoning) != 1 || kept.Reasoning[0]["type"] != "reasoning" || kept.Reasoning[0]["encrypted_content"] != "r1" ||
 		len(kept.Messages) != 1 || kept.Messages[0]["id"] != "m1" || kept.Phase != "final_answer" {
-		t.Errorf("the shed carrier keeps %+v", kept)
+		t.Errorf("unexpected shed carrier: %+v", kept)
 	}
 	if shed, changed := r.Shed(carrier, alone, alone); !changed || shed != nil {
-		t.Errorf("the shed of checkpoints alone answered %s, %v, want nothing and a change", shed, changed)
+		t.Errorf("Shed(checkpoints only) = (%s, %v), want (nil, true)", shed, changed)
 	}
 	for label, c := range map[string]struct {
 		key string
@@ -76,7 +72,7 @@ func TestShedDropsTheCheckpointsOfAReply(t *testing.T) {
 		"an unreadable carrier": {carrier, unreadable},
 	} {
 		if shed, changed := r.Shed(c.key, alone, c.raw); changed || !bytes.Equal(shed, c.raw) {
-			t.Errorf("%s: the shed answered %s, %v, want the carrier as it was", label, shed, changed)
+			t.Errorf("%s: Shed = (%s, %v), want unchanged (%s, false)", label, shed, changed, c.raw)
 		}
 	}
 
@@ -84,16 +80,16 @@ func TestShedDropsTheCheckpointsOfAReply(t *testing.T) {
 	nested.Register(r)
 	root.Register(nested)
 	if found := root.Shedder(carrier, both); found != transport.Shedder(r) {
-		t.Errorf("the registry found %v for a carrier with a checkpoint, want the registrant", found)
+		t.Errorf("Shedder(checkpoint) = %v, want %v", found, r)
 	}
 	if found := root.Shedder(carrier, plain); found != nil {
-		t.Errorf("the registry found %v for a carrier without a checkpoint", found)
+		t.Errorf("Shedder(no checkpoint) = %v, want nil", found)
 	}
 	if found := root.Shedder("other", both); found != nil {
-		t.Errorf("the registry found %v for a carrier of another key", found)
+		t.Errorf("Shedder(other key) = %v, want nil", found)
 	}
 	var none *transport.Registry
 	if found := none.Shedder(carrier, both); found != nil {
-		t.Errorf("no registry found %v", found)
+		t.Errorf("nil Registry.Shedder = %v, want nil", found)
 	}
 }

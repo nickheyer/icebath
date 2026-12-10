@@ -18,10 +18,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Longest a quick command's shell command may run before it is stopped
+// quickTimeout bounds execution time for quick shell commands.
 const quickTimeout = 30 * time.Second
 
-// The quick command of the setting's value under the name: its kind and command. false when it has none by that name or no command
+// quickEntry extracts the type and command for quick command name, or returns false.
 func quickEntry(raw map[string]any, name string) (kind, command string, ok bool) {
 	entry, _ := raw[name].(map[string]any)
 	command = strings.TrimSpace(fmt.Sprint(entry["command"]))
@@ -35,9 +35,7 @@ func quickEntry(raw map[string]any, name string) (kind, command string, ok bool)
 	return kind, command, true
 }
 
-// Runs a quick command of the session's profile: a shortcut sent on as the command it stands for with what was typed after it, a shell
-// command run where the session's commands run with its output told once it ends. Shown is its entry as it is written, what a refusal says
-// of it
+// quick executes a profile quick command (either alias expansion or shell execution).
 func (a *Agent) quick(ctx context.Context, call *slash.Call, name, kind, command string, shown map[string]any) (string, error) {
 	r, err := a.run(call.SessionID)
 	if err != nil {
@@ -67,15 +65,13 @@ func (a *Agent) quick(ctx context.Context, call *slash.Call, name, kind, command
 	return "", oddKind(word, shown)
 }
 
-// Refusal of a quick command whose kind is neither exec nor alias, the kind said as its entry is written
+// oddKind returns an error for an unrecognized quick command type.
 func oddKind(word string, shown map[string]any) error {
 	return fmt.Errorf("The quick command %s has the kind “%s”, which is neither exec nor alias. Change it in /settings.", word,
 		strings.TrimSpace(cast.ToString(shown["type"])))
 }
 
-// The command a shortcut stands for at the end of its chain: a shortcut to a shortcut followed on to the first command the slash list
-// runs that is no shortcut of the user's, the words each one gave kept in front of what was typed. An error naming the shortcuts when the
-// chain comes back to one it passed, however long it is
+// quickTarget resolves an alias chain to its target slash command, rejecting cycles.
 func (a *Agent) quickTarget(settings *config.Config, word, command string) (string, error) {
 	raw, _ := settings.Get(agentconfig.QuickCommands).(map[string]any)
 	passed := []string{word}
@@ -84,11 +80,11 @@ func (a *Agent) quickTarget(settings *config.Config, word, command string) (stri
 		next, words, _ := strings.Cut(target, " ")
 		if slices.ContainsFunc(passed, func(name string) bool { return strings.EqualFold(name, next) }) {
 			if len(passed) == 1 {
-				return "", fmt.Errorf("The quick command %s stands for itself. Change it in /settings.", word)
+				return "", fmt.Errorf("The quick command %s refers to itself. Change it in /settings.", word)
 			}
-			return "", fmt.Errorf("The quick commands %s stand for each other. Change them in /settings.", strs.And(passed))
+			return "", fmt.Errorf("The quick commands %s form a cycle. Change them in /settings.", strs.And(passed))
 		}
-		// The chain goes on only through a shortcut the slash list would run under the name, never past a command it ranks first
+		// Follow alias chains only through user-defined quick commands.
 		found, _, ok := a.slash.Command(settings, next)
 		if !ok || !found.Own {
 			return target, nil
@@ -102,7 +98,7 @@ func (a *Agent) quickTarget(settings *config.Config, word, command string) (stri
 	}
 }
 
-// What a quick command's shell command printed, run where the session's commands run, its secrets taken out
+// runQuick executes a quick shell command in the session environment and redacts secrets.
 func (a *Agent) runQuick(r *run, command string) string {
 	ran, err := a.sessionCommand(a.ctx, r, command, quickTimeout)
 	switch {
@@ -125,11 +121,10 @@ func (a *Agent) runQuick(r *run, command string) string {
 	return note
 }
 
-// Quick commands of the profile of the settings as commands of the user's own, so a session lists and runs those of its own profile and
-// none of them shadows another command
+// Quicks returns the profile's custom quick commands as slash.Command entries.
 func (a *Agent) Quicks(cfg *config.Config) []slash.Command {
 	raw, _ := cfg.Get(agentconfig.QuickCommands).(map[string]any)
-	// What the slash list says of each is read as it is written, so no help shows the value of a variable its command names
+	// Read help text from raw unexpanded settings so variable placeholders stay literal.
 	written, _ := cfg.Written(agentconfig.QuickCommands).(map[string]any)
 	var out []slash.Command
 	for _, name := range slices.Sorted(maps.Keys(raw)) {
@@ -149,8 +144,7 @@ func (a *Agent) Quicks(cfg *config.Config) []slash.Command {
 	return out
 }
 
-// Words the slash list shows for a quick command of the kind, read from its entry as it is written: its description, otherwise what it runs
-// or the command it stands for
+// quickHelp returns the help text for a quick command from its unexpanded entry.
 func quickHelp(shown map[string]any, kind string) string {
 	if help := strings.TrimSpace(cast.ToString(shown["description"])); help != "" {
 		return help

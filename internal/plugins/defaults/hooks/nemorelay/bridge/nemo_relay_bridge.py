@@ -1,10 +1,9 @@
-"""Bridge between icebath and the NeMo Relay runtime of one icebath profile.
+"""Bridge between icebath and a profile's NeMo Relay runtime.
 
-icebath starts the interpreter of the environment its package manager provisioned with ``-I -B`` and this file, and speaks JSON-RPC 2.0
-with it, one message to a line, over the standard input and output this file takes for itself before anything else runs. Everything
-Relay holds stays here: icebath names sessions, turns, model requests and managed calls by its own ids, and this file keeps the scope
-stack of each session, the handles of its scopes and the activation of the profile's plugins. What it writes on its standard error is
-the log of the runtime.
+icebath launches the provisioned Python interpreter with ``-I -B`` on this script and communicates using line-delimited JSON-RPC 2.0
+over stdin and stdout, which this script claims before loading anything else. All Relay runtime state stays in this process: icebath
+identifies sessions, turns, model requests, and managed calls by ID, while this bridge maintains each session's scope stack, scope
+handles, and plugin activation state. Standard error is used for runtime logs.
 """
 
 import asyncio
@@ -32,7 +31,7 @@ EXTENSION_KEYS = ("reasoning_content", "reasoning_details")
 
 
 def take_streams():
-    """The protocol's own descriptors, standard input pointed at the null device and standard output at standard error after."""
+    """Duplicate stdin and stdout for JSON-RPC framing, then redirect stdin to /dev/null and stdout to stderr."""
     reader = os.fdopen(os.dup(0), "rb")
     writer = os.fdopen(os.dup(1), "wb")
     null = os.open(os.devnull, os.O_RDONLY)
@@ -52,14 +51,14 @@ def log(text):
 
 
 def said(error):
-    """One line a person reads of an exception: its class and message."""
+    """Format an exception as a single line containing its class name and message."""
     text = str(error).strip()
     name = type(error).__name__
     return name + ": " + text if text else name
 
 
 def when(seconds):
-    """Timezone-aware instant of seconds since the epoch, None for none."""
+    """Convert epoch seconds to a UTC datetime, or return None if falsy."""
     if not seconds:
         return None
     return datetime.datetime.fromtimestamp(float(seconds), tz=datetime.timezone.utc)
@@ -78,7 +77,7 @@ def same(left, right):
 
 
 def plain(value):
-    """JSON shaped copy of a value a plugin handed back, objects by what they dump to."""
+    """Convert a plugin return value into a JSON-serializable structure using to_dict or model_dump when available."""
     if value is None or isinstance(value, (str, bool, int, float)):
         return value
     if isinstance(value, dict):
@@ -96,7 +95,7 @@ def plain(value):
 
 
 class CallbackError(Exception):
-    """icebath's own callback failed: what it said and its data."""
+    """Error raised when an icebath callback fails, storing the message and error data."""
 
     def __init__(self, message, data):
         super().__init__(message)
@@ -104,7 +103,7 @@ class CallbackError(Exception):
 
 
 class Answered(Exception):
-    """A failure the answer carries as the data given."""
+    """Error returned directly as a JSON-RPC error response with structured data."""
 
     def __init__(self, message, data):
         super().__init__(message)
@@ -112,7 +111,7 @@ class Answered(Exception):
 
 
 class Peer:
-    """One end of the JSON-RPC connection with icebath: requests both ways, notifications, cancellation."""
+    """Bidirectional JSON-RPC 2.0 endpoint supporting requests, notifications, and cancellation."""
 
     def __init__(self, loop, writer, handler):
         self.loop = loop
@@ -131,7 +130,7 @@ class Peer:
             if "id" not in message or "method" in message:
                 raise
             line = json.dumps({"jsonrpc": "2.0", "id": message["id"], "error": {"code": -32603, "message": "Internal error",
-                               "data": {"details": "The answer can't be written as JSON: " + said(error)}}})
+                               "data": {"details": "Response cannot be serialized as JSON: " + said(error)}}})
         with self.lock:
             self.writer.write(line.encode("utf-8") + b"\n")
             self.writer.flush()
@@ -178,7 +177,7 @@ class Peer:
             failure = message.get("error")
             if failure:
                 data = failure.get("data") if isinstance(failure.get("data"), dict) else {}
-                future.set_exception(CallbackError(str(failure.get("message") or "icebath refused the request"), data))
+                future.set_exception(CallbackError(str(failure.get("message") or "icebath rejected the request"), data))
             else:
                 future.set_result(message.get("result"))
 
@@ -210,7 +209,7 @@ class Peer:
 
 
 class Session:
-    """Scope stack and scopes Relay keeps for one icebath session."""
+    """Relay scope stack and active scope handles for a single icebath session."""
 
     def __init__(self, ident, stack):
         self.id = ident
@@ -224,7 +223,7 @@ class Session:
 
 
 class Managed:
-    """One managed tool or model call: whether icebath's callback ran, what it gave, and whether it failed."""
+    """State for a managed tool or model call, tracking callback execution, raw output, and failures."""
 
     def __init__(self):
         self.called = False
@@ -234,7 +233,7 @@ class Managed:
 
 
 class Accumulator:
-    """Whole response of a stream, built from its chunks as Relay hands them to the collector, for the end of the model call."""
+    """Reassemble a complete provider response from streamed chunks for the end-of-call record."""
 
     def __init__(self, wire):
         self.wire = wire
@@ -255,7 +254,7 @@ class Accumulator:
         try:
             return builder(chunks)
         except Exception as error:
-            log("The whole response could not be built from the stream: " + said(error))
+            log("Failed to assemble complete response from stream: " + said(error))
             return {"chunks": chunks}
 
 
@@ -440,7 +439,7 @@ def rewrite_tools(body, match, rewrite):
 
 
 def codec_body(content, wire):
-    """Body as the codec of the wire reads it: tools in the shape its codec takes."""
+    """Normalize a request body into the format expected by the wire codec."""
     body = dict(content)
     body.pop("timeout", None)
     if wire == "openai_responses":
@@ -454,7 +453,7 @@ def codec_body(content, wire):
 
 
 def provider_body(content, wire):
-    """Body as the provider takes it, tools of the Responses wire flat again."""
+    """Convert a codec-normalized request body back to the provider's wire format."""
     body = dict(content)
     if wire == "openai_responses":
         rewrite_tools(body, lambda t: t.get("type") == "function" and isinstance(t.get("function"), dict),
@@ -463,7 +462,7 @@ def provider_body(content, wire):
 
 
 def restore_extensions(original, final, baseline, intercepted):
-    """Provider fields of messages a codec can't carry, put back where neither the codec nor a plugin had them."""
+    """Restore provider-specific message fields dropped by a codec unless modified by the codec or a plugin."""
     lists = [body.get("messages") for body in (original, final, baseline, intercepted)]
     if not all(isinstance(each, list) for each in lists) or len({len(each) for each in lists}) != 1:
         return
@@ -493,7 +492,7 @@ class Bridge:
         self.events_lock = threading.Lock()
         self.ending = None
 
-    # Events every plugin's subscriber sees, counted and the latest kept for the screen of icebath
+    # Count runtime events seen by the subscriber and retain the most recent ones for icebath status.
     def heard(self, event):
         try:
             kind = str(getattr(event, "kind", "") or "")
@@ -513,7 +512,7 @@ class Bridge:
     def session(self, params):
         found = self.sessions.get(params.get("session") or "")
         if found is None:
-            raise Answered("The session has no scope in the runtime.", {"missing": "session"})
+            raise Answered("Session scope not found in runtime.", {"missing": "session"})
         return found
 
     def stack(self, session):
@@ -529,7 +528,7 @@ class Bridge:
         self.relay.scope.pop(handle, output=output, metadata=metadata or self.metadata(), timestamp=timestamp)
 
     def drain_pop(self, session, handle, output, timestamp=None):
-        """Pops the handle, closing the scopes left above it first with what they left or as cancelled."""
+        """Pop the target handle after closing any nested scopes remaining above it."""
         try:
             self.pop(handle, output, timestamp=timestamp)
             return
@@ -546,11 +545,11 @@ class Bridge:
             try:
                 self.pop(top, kept)
             except Exception as error:
-                log("A scope left open could not be closed: " + said(error))
+                log("Failed to close open scope: " + said(error))
                 break
             drained += 1
         if drained:
-            log("Closed %d scope(s) left open above the one closing." % drained)
+            log("Closed %d nested scope(s) left open above target scope." % drained)
         self.pop(handle, output, timestamp=timestamp)
 
     def parent(self, session, turn):
@@ -566,12 +565,12 @@ class Bridge:
     async def handle(self, method, params):
         action = self.methods.get(method)
         if action is None:
-            raise Answered("The runtime has no method " + method + ".", {"method": method})
+            raise Answered("Unknown runtime method: " + method + ".", {"method": method})
         return await action(self, params)
 
     async def initialize(self, params):
         if params.get("protocol") != PROTOCOL:
-            raise Answered("icebath speaks protocol %r and this bridge speaks %d." % (params.get("protocol"), PROTOCOL),
+            raise Answered("Protocol mismatch: icebath requested %r, bridge supports %d." % (params.get("protocol"), PROTOCOL),
                            {"protocol": PROTOCOL})
         self.schema, self.runtime = params.get("schema") or "", params.get("runtime") or ""
         import nemo_relay
@@ -579,7 +578,7 @@ class Bridge:
         try:
             nemo_relay.subscribers.register("icebath.bridge", self.heard)
         except Exception as error:
-            log("Events of the runtime are not counted: " + said(error))
+            log("Failed to register runtime event subscriber: " + said(error))
         with open(__file__, "rb") as own:
             digest = hashlib.sha256(own.read()).hexdigest()
         codecs = [name for name in ("OpenAIChatCodec", "OpenAIResponsesCodec", "AnthropicMessagesCodec", "GeminiGenerateContentCodec")
@@ -588,7 +587,7 @@ class Bridge:
                 "python": platform.python_version(), "codecs": codecs}
 
     def layered(self, params):
-        """Programmatic configuration over the file: every component the file resolves to, those kept off turned off."""
+        """Build an override config from the resolved file config with disabled component kinds turned off."""
         off = set(params.get("off") or [])
         report = self.relay.plugin.validate({}, params.get("file") or None)
         if not off:
@@ -631,7 +630,7 @@ class Bridge:
             await self.close_activation()
             self.state = "refused"
             return {"state": "refused", "managed": False, "report": report, "plugins": held,
-                    "failure": "the runtime holds " + ", ".join(refused) + " although kept off for the profile"}
+                    "failure": "runtime loaded disabled plugin(s): " + ", ".join(refused)}
         self.managed = wants(report)
         self.state = "active" if self.managed else "disabled"
         return {"state": self.state, "managed": self.managed, "report": report, "plugins": held}
@@ -644,7 +643,7 @@ class Bridge:
         try:
             await self.relay.subscribers.flush_async()
         except Exception as error:
-            log("Events still queued were not flushed: " + said(error))
+            log("Failed to flush queued events: " + said(error))
         await activation.close()
 
     async def plugins_close(self, params):
@@ -654,7 +653,7 @@ class Bridge:
     async def session_open(self, params):
         ident = params.get("session") or ""
         if not ident:
-            raise Answered("A session needs its id.", {"missing": "session"})
+            raise Answered("Session id is required.", {"missing": "session"})
         if ident in self.sessions:
             return {"scope": getattr(self.sessions[ident].handle, "uuid", None)}
         session = Session(ident, self.relay.create_scope_stack())
@@ -676,7 +675,7 @@ class Bridge:
             try:
                 self.drain_pop(session, session.handle, {"icebath.session.segment_reason": reason}, when(params.get("at")))
             except Exception as error:
-                log("The segment %d of a session could not be closed, so its span is left: %s" % (session.segment, said(error)))
+                log("Failed to close session segment %d; leaving span open: %s" % (session.segment, said(error)))
             session.segment += 1
             session.turns.clear()
             session.calls.clear()
@@ -695,12 +694,12 @@ class Bridge:
                 try:
                     self.drain_pop(session, handle, session.deferred.pop(getattr(handle, "uuid", None), None) or {"outcome": "cancelled"})
                 except Exception as error:
-                    log("A model call scope of a closing session could not be closed: " + said(error))
+                    log("Failed to close model call scope during session close: " + said(error))
             for turn, handle in reversed(list(session.turns.items())):
                 try:
                     self.drain_pop(session, handle, {"outcome": "cancelled"})
                 except Exception as error:
-                    log("A turn scope of a closing session could not be closed: " + said(error))
+                    log("Failed to close turn scope during session close: " + said(error))
             self.drain_pop(session, session.handle, params.get("output") or {}, when(params.get("at")))
         return {}
 
@@ -725,7 +724,7 @@ class Bridge:
                 try:
                     self.drain_pop(session, handle, session.deferred.pop(getattr(handle, "uuid", None), None) or outcome)
                 except Exception as error:
-                    log("A model call scope could not be closed with its turn: " + said(error))
+                    log("Failed to close model call scope during turn end: " + said(error))
             handle = session.turns.pop(turn, None)
             if handle is not None:
                 self.drain_pop(session, handle, outcome, when(params.get("at")))
@@ -779,7 +778,7 @@ class Bridge:
                 managed.failed = error
                 raise
             managed.raw = (answer or {}).get("result")
-            # The data use limits of what the tool read go with its result to whatever reads the call's metadata after it ran
+            # Propagate tool data_use restrictions into call metadata for downstream consumers.
             if (answer or {}).get("data_use"):
                 metadata["data_use"] = sorted(set(metadata.get("data_use") or []) | set(answer["data_use"]))
             return self.relay.ToolExecutionResult(managed.raw)
@@ -823,13 +822,12 @@ class Bridge:
                 content = getattr(encoded, "content", encoded)
                 baseline = provider_body(plain(content), wire) if isinstance(plain(content), dict) else None
             except Exception as error:
-                log("The codec could not read the request back, so plugins' changes of it are not sent: " + said(error))
+                log("Codec round-trip failed; skipping plugin request mutations: " + said(error))
                 baseline = None
         return wire, codec, original, body, headers, request, baseline
 
     def outgoing(self, wire, original, body, headers, baseline, request):
-        """What icebath sends in place of its own request: the body with only what plugins changed, and the headers they set; None for
-        what they left as it was."""
+        """Compute the request diff to send: modified body (or None if unchanged) and added or changed headers."""
         content = plain(getattr(request, "content", None))
         changed_headers = {}
         for key, value in (plain(getattr(request, "headers", None)) or {}).items():
@@ -956,11 +954,11 @@ class Bridge:
             try:
                 await self.session_close({"session": ident, "output": {"outcome": "shutdown"}})
             except Exception as error:
-                log("A session scope could not be closed at shutdown: " + said(error))
+                log("Failed to close session scope during shutdown: " + said(error))
         try:
             await self.close_activation()
         except Exception as error:
-            log("The plugins could not be closed: " + said(error))
+            log("Failed to close plugin activation: " + said(error))
         try:
             self.relay.subscribers.deregister("icebath.bridge")
             await self.relay.subscribers.flush_async()
@@ -979,10 +977,13 @@ class Bridge:
 
 
 def standings(report, off, reading=False):
-    """Each plugin a plugin host report names, as the runtime holds it, with each plugin kept off for the profile: loaded, kept off, off,
-    not selected, failed, or refused for being loaded although kept off. A component is named by its kind, a dynamic plugin by its id and
-    by its manifest; a name kept off that the report does not name is kept off. Of a reading, which loads nothing, a plugin kept off is kept
-    off whatever the file says of it, as an activation takes it out."""
+    """Summarize plugin states from a host report against the profile's disabled list.
+
+    Each entry reports state as loaded, kept_off, off, not_selected, failed, or refused (loaded despite being disabled).
+    Components are keyed by kind and dynamic plugins by plugin_id and manifest_ref; disabled names absent from the report
+    are reported as kept_off. When reading=True (validation only), disabled entries are marked kept_off regardless of the
+    config file because activation will exclude them.
+    """
     off = {str(name) for name in (off or [])}
     out, seen = [], set()
     resolved = report.get("resolved_config") if isinstance(report, dict) else None
@@ -1019,7 +1020,7 @@ def standings(report, off, reading=False):
 
 
 def wants(report):
-    """Whether a plugin host report turns on any component or selects any dynamic plugin, an unfamiliar report counting as one that does."""
+    """Return True if the host report enables any component or selects any dynamic plugin, or if the report shape is unrecognized."""
     if not isinstance(report, dict):
         return True
     resolved = report.get("resolved_config")
@@ -1050,7 +1051,7 @@ async def serve(reader, writer):
             for line in reader:
                 loop.call_soon_threadsafe(bridge.peer.take, line.decode("utf-8", "replace"))
         except Exception as error:
-            log("The connection with icebath could not be read: " + said(error))
+            log("Failed to read from icebath connection: " + said(error))
         loop.call_soon_threadsafe(ended)
 
     def ended():

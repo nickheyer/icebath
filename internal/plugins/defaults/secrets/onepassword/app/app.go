@@ -1,5 +1,4 @@
-// The 1Password store on the Secret stores page: a setup job that asks how op signs in and then for the token or the account, a step that
-// replaces the token, and the account picker for settings that identify a 1Password account
+// Package app implements the 1Password store setup flow, token rotation prompt, and account picker for the Secret stores UI.
 package app
 
 import (
@@ -22,10 +21,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 )
 
-// tokenHelp describes the service account token and where the user creates it
+// tokenHelp describes where to create a 1Password service account token.
 const tokenHelp = "A service account token, made at 1Password.com under Developer › Service accounts."
 
-// byToken and byAccount are the sign-in step IDs for a service account token and for the desktop app sign-in
+// Sign-in step IDs for service account token and desktop app authentication.
 const (
 	byToken   = "token"
 	byAccount = "account"
@@ -43,19 +42,17 @@ func (stores) Stores(conn *connect.Client) []secretsapp.Store {
 		Pickers: map[string]tui.Picker{onepasswordconfig.Accounts: {Open: o.pickAccount}}}}
 }
 
-// pickAccount opens the 1Password account picker. It reads the accounts that op knows on this computer when it opens, lists them, and adds
-// the account from the setting verbatim when op does not know that account. The account in use starts selected, and when the setting can
-// be empty, the empty key clears it
+// pickAccount opens the 1Password account picker using accounts known to op, preserving any unknown configured account string verbatim.
 func (o *onepassword) pickAccount(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea.Cmd {
-	// The accounts come as a list over the view that asked for them, unless the user left that view while op was asked
+	// Show accounts only if the user is still on the requesting view.
 	asking := hub.Top()
-	hub.Busy("Reading the accounts of op...")
+	hub.Busy("Reading 1Password accounts...")
 	return tui.Call(hub, func() (*onepasswordv1.AccountsResponse, error) {
 		return o.service.Accounts(kit.Env.Ctx, &onepasswordv1.AccountsRequest{Profile: ask.Profile})
 	}, func(listed *onepasswordv1.AccountsResponse) tea.Cmd {
 		switch {
 		case listed.GetBinaryMissing():
-			return hub.Fail("op, the 1Password command line tool, is not installed, so its accounts can't be listed. Get it at " + onepasswordconfig.Docs + ".")
+			return hub.Fail("The 1Password CLI (op) is not installed, so accounts cannot be listed. Install it at " + onepasswordconfig.Docs + ".")
 		case listed.GetError() != "":
 			return hub.Fail(listed.GetError())
 		}
@@ -75,8 +72,7 @@ func (o *onepassword) pickAccount(kit *tui.Kit, hub *cards.Hub, ask tui.Ask) tea
 	})
 }
 
-// withHeld returns a choice for each account that op knows, then a choice for the held account when op does not know it, for example a
-// variable reference such as ${OP_ACCOUNT}. The held choice keeps the verbatim setting text, so picking it leaves the setting unchanged
+// withHeld builds account choices from op and appends held verbatim when unrecognized (such as ${OP_ACCOUNT}) so selecting it preserves the setting.
 func withHeld(accounts []*onepasswordv1.Account, held string) []tui.Choice {
 	var choices []tui.Choice
 	for _, account := range accounts {
@@ -84,29 +80,28 @@ func withHeld(accounts []*onepasswordv1.Account, held string) []tui.Choice {
 	}
 	held = strings.TrimSpace(held)
 	if held != "" && !slices.ContainsFunc(choices, func(choice tui.Choice) bool { return choice.ID == held }) {
-		choices = append(choices, tui.Choice{ID: held, Title: held, Detail: "The account your settings name now"})
+		choices = append(choices, tui.Choice{ID: held, Title: held, Detail: "Currently configured account"})
 	}
 	return choices
 }
 
 type onepassword struct {
 	service onepasswordv1connect.OnePasswordServiceClient
-	// settings reads the account setting in use with its verbatim text
+	// settings reads the active account setting verbatim.
 	settings configv1connect.ConfigServiceClient
 }
 
-// setup sets 1Password up in steps: the sign-in way, then the token or the op account, picked from the accounts that op knows. When a token
-// is saved already, only the token step runs, and an empty answer keeps the saved token. icebath saves nothing until op signs in
+// setup guides the user through choosing token or desktop app sign-in and saves settings only after op authenticates.
 func (o *onepassword) setup(p *secretsapp.Page, source *secretsv1.Source) tea.Cmd {
 	f := p.Kit.Flow(p.Hub, "Set up 1Password")
 	if source.GetTokenSet() {
 		return o.tokenStep(p, f, source)
 	}
 	ways := []tui.Choice{
-		{ID: byToken, Title: "Service account token", Detail: "Made at 1Password.com and kept in your keys file"},
-		{ID: byAccount, Title: "Desktop app sign-in", Detail: "The 1Password app sign-in, through op"},
+		{ID: byToken, Title: "Service account token", Detail: "Created at 1Password.com and saved in your keys file"},
+		{ID: byAccount, Title: "Desktop app sign-in", Detail: "Sign in with the 1Password desktop app via op"},
 	}
-	return f.Pick("How 1Password signs in.", ways, "", func(choice tui.Choice) tea.Cmd {
+	return f.Pick("Choose a 1Password sign-in method.", ways, "", func(choice tui.Choice) tea.Cmd {
 		if choice.ID == byToken {
 			return o.tokenStep(p, f, source)
 		}
@@ -114,33 +109,33 @@ func (o *onepassword) setup(p *secretsapp.Page, source *secretsv1.Source) tea.Cm
 	})
 }
 
-// tokenStep asks for the service account token. When a token is saved already, an empty answer keeps the saved token
+// tokenStep prompts for a service account token; leaving it blank when one is saved preserves the existing token.
 func (o *onepassword) tokenStep(p *secretsapp.Page, f *tui.Flow, source *secretsv1.Source) tea.Cmd {
 	field := cards.Field{ID: "token", Label: "Token", Kind: cards.FieldSecret, Required: !source.GetTokenSet(),
-		Help: tokenHelp + " It is kept in your keys file as " + source.GetTokenEnv() + "."}
+		Help: tokenHelp + " Saved in your keys file as " + source.GetTokenEnv() + "."}
 	return f.Ask("", []cards.Field{field}, "Set up", func(values map[string]string) tea.Cmd {
 		return o.run(p, f, &onepasswordv1.SetupRequest{Token: strings.TrimSpace(values["token"])}, true)
 	})
 }
 
-// known lists the accounts that op knows, and held is the account setting with its verbatim text. held is empty when the setting is unset
+// known pairs accounts returned by op with the verbatim configured account string.
 type known struct {
 	listed *onepasswordv1.AccountsResponse
 	held   string
 }
 
-// accountStep asks which known account op signs in to.
+// accountStep prompts the user to select an op account.
 func (o *onepassword) accountStep(p *secretsapp.Page, f *tui.Flow) tea.Cmd {
-	// The account list opens as the next job step, unless the user left the job while op answered
+	// Open the account list only if the user is still on this flow step.
 	asking := p.Hub.Top()
-	p.Hub.Busy("Reading the accounts of op...")
+	p.Hub.Busy("Reading 1Password accounts...")
 	return tui.Call(p.Hub, func() (known, error) {
 		listed, err := o.service.Accounts(p.Kit.Env.Ctx, &onepasswordv1.AccountsRequest{Profile: p.Profile})
 		if err != nil {
 			return known{}, err
 		}
 		found := known{listed: listed}
-		// When the setting cannot be read, held stays empty, so the step treats the op default account as the account in use
+		// Default to an empty held string if the setting cannot be read, falling back to op's default account.
 		if got, err := o.settings.Get(p.Kit.Env.Ctx, &configv1.GetRequest{Key: onepasswordconfig.Account, Profile: p.Profile}); err == nil {
 			_ = yaml.Unmarshal([]byte(got.GetSetting().GetValue()), &found.held)
 		}
@@ -149,11 +144,11 @@ func (o *onepassword) accountStep(p *secretsapp.Page, f *tui.Flow) tea.Cmd {
 		listed := found.listed
 		switch {
 		case listed.GetBinaryMissing():
-			return p.Hub.Fail("op, the 1Password command line tool, is not installed. Get it at " + onepasswordconfig.Docs + ", then set up again.")
+			return p.Hub.Fail("The 1Password CLI (op) is not installed. Install it from " + onepasswordconfig.Docs + " and run setup again.")
 		case listed.GetError() != "":
 			return p.Hub.Fail(listed.GetError())
 		case len(listed.GetAccounts()) == 0:
-			return p.Hub.Fail("op has no 1Password account on this computer yet. Add an account with op account add, or set up with a token.")
+			return p.Hub.Fail("No 1Password accounts are configured in op. Run 'op account add' or set up with a token.")
 		}
 		if p.Hub.Waiting() {
 			p.Hub.Quiet()
@@ -162,14 +157,13 @@ func (o *onepassword) accountStep(p *secretsapp.Page, f *tui.Flow) tea.Cmd {
 			return nil
 		}
 		choices := withHeld(listed.GetAccounts(), found.held)
-		return f.PickVerb("Which account op signs in to.", choices, strings.TrimSpace(found.held), "Set up", func(choice tui.Choice) tea.Cmd {
+		return f.PickVerb("Select a 1Password account.", choices, strings.TrimSpace(found.held), "Set up", func(choice tui.Choice) tea.Cmd {
 			return o.run(p, f, &onepasswordv1.SetupRequest{Account: choice.ID}, false)
 		})
 	})
 }
 
-// run sets 1Password up with the answers from the steps and ends the job once op signs in. When 1Password refuses, the job shows the error
-// and stays on its last step
+// run completes 1Password setup and closes the flow on success, or displays the error on failure.
 func (o *onepassword) run(p *secretsapp.Page, f *tui.Flow, request *onepasswordv1.SetupRequest, token bool) tea.Cmd {
 	request.Profile = p.Profile
 	p.Hub.Busy("Setting up 1Password...")
@@ -178,34 +172,34 @@ func (o *onepassword) run(p *secretsapp.Page, f *tui.Flow, request *onepasswordv
 	}, func(set *onepasswordv1.SetupResponse) tea.Cmd {
 		switch {
 		case set.GetBinaryMissing():
-			return p.Hub.Fail("op, the 1Password command line tool, is not installed. Get it at " + onepasswordconfig.Docs + ", then set up again.")
+			return p.Hub.Fail("The 1Password CLI (op) is not installed. Install it from " + onepasswordconfig.Docs + " and run setup again.")
 		case set.GetNotSignedIn() && token:
-			return p.Hub.Fail("1Password refused the token, so nothing changed.")
+			return p.Hub.Fail("1Password rejected the token; no changes were made.")
 		case set.GetNotSignedIn():
-			return p.Hub.Fail("op is not signed in to that account. Turn on its sign-in in the 1Password app, then set up again.")
+			return p.Hub.Fail("op is not signed in to that account. Enable sign-in in the 1Password app and run setup again.")
 		}
-		return tea.Batch(f.End(), p.Done("1Password is on, signed in as "+set.GetIdentity()+"."))
+		return tea.Batch(f.End(), p.Done("1Password is enabled, signed in as "+set.GetIdentity()+"."))
 	})
 }
 
-// Asks for a new service account token, kept once 1Password takes it
+// token prompts for a new service account token and saves it after 1Password verifies it.
 func (o *onepassword) token(p *secretsapp.Page, source *secretsv1.Source) tea.Cmd {
 	field := cards.Field{Label: "Token", Kind: cards.FieldSecret,
-		Help: tokenHelp + " Replaces the token in " + source.GetTokenEnv() + " after 1Password verifies it."}
+		Help: tokenHelp + " Replaces the token in " + source.GetTokenEnv() + " after verification."}
 	return p.Kit.Ask(p.Hub, "Replace token", field, "Replace", func(token string) tea.Cmd {
-		p.Hub.Busy("Checking the token with 1Password...")
+		p.Hub.Busy("Verifying token with 1Password...")
 		return tui.Call(p.Hub, func() (*onepasswordv1.TokenResponse, error) {
 			return o.service.Token(p.Kit.Env.Ctx, &onepasswordv1.TokenRequest{Profile: p.Profile, Token: token, Verify: true})
 		}, func(rotated *onepasswordv1.TokenResponse) tea.Cmd {
 			switch {
 			case rotated.GetBinaryMissing():
-				return p.Hub.Fail("op is not installed, so the token can't be checked and nothing changed.")
+				return p.Hub.Fail("op is not installed; the token cannot be verified and no changes were made.")
 			case rotated.GetRejected():
-				return p.Hub.Fail("1Password refused the token, so nothing changed.")
+				return p.Hub.Fail("1Password rejected the token; no changes were made.")
 			case rotated.GetDisabled():
-				return p.Done("Kept the new token. 1Password is off, so it is used once you turn it on.")
+				return p.Done("Saved the new token. 1Password is disabled; it will take effect when enabled.")
 			}
-			return p.Done("1Password uses the new token, signed in as " + rotated.GetIdentity() + ".")
+			return p.Done("1Password updated with the new token, signed in as " + rotated.GetIdentity() + ".")
 		})
 	})
 }

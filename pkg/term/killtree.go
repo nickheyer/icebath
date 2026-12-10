@@ -1,6 +1,6 @@
 package term
 
-// Every live descendant of pid, parents before their children, zombies left for their parent to reap
+// Descendants returns all live descendant PIDs of pid in breadth-first order, excluding zombie processes.
 func Descendants(pid int) []int {
 	children := map[int][]int{}
 	for child, parent := range Processes() {
@@ -20,7 +20,7 @@ func Descendants(pid int) []int {
 	return out
 }
 
-// Kills pid and every descendant, sweeping twice so children forked during the first pass die too
+// killTree terminates pid and all descendants across two passes to catch processes forked mid-pass.
 func killTree(pid int) {
 	for range 2 {
 		for _, id := range append([]int{pid}, Descendants(pid)...) {

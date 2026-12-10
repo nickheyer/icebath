@@ -20,8 +20,7 @@ func items(t *testing.T, raw string) []any {
 	return reply.Data
 }
 
-// fixture lists a model two live providers serve, which differ in window, output cap and structured output and agree on tools and
-// price, and a model with no live provider.
+// fixture includes a model served by two live providers with differing limits and structured-output support, plus a model with no live providers.
 const fixture = `{"object": "list", "data": [
 	{"id": "vendor/model-a", "object": "model", "created": 1767225600, "owned_by": "vendor",
 	 "architecture": {"input_modalities": ["text", "image"], "output_modalities": ["text"]},
@@ -36,7 +35,7 @@ const fixture = `{"object": "list", "data": [
 	{"id": "vendor/model-b", "object": "model", "providers": [{"provider": "host-one", "status": "error"}]}
 ]}`
 
-// A model's row states what every live provider has in common, and each live provider has a hidden row of its own facts.
+// TestRowsAggregateProviders verifies provider aggregation on the main model row and per-provider hidden rows.
 func TestRowsAggregateProviders(t *testing.T) {
 	rows := Rows(items(t, fixture))
 	ids := make([]string, len(rows))

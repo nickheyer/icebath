@@ -17,15 +17,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// unreached is a transport failure with a credential in the address that a redirect chose and an instruction in TAG characters in its
-// reason, and shownUnreached is the text that Redact makes of it
+// unreached is a mock transport error with a query credential and TAG characters; shownUnreached is its redacted form.
 var (
 	unreached      = &url.Error{Op: "Post", URL: home + "/mcp?token=secretvalue", Err: errors.New(hostile)}
 	shownUnreached = `Post "` + home + `/mcp?[REDACTED]": refused [REDACTED]`
 )
 
-// scripted is a transport that answers each request with the result that answer gives for its method, refuses to send a message when
-// fail gives an error for it, and ends with the error in ended once it is closed
+// scripted is a mock transport that replies to requests via answer, injects send errors via fail, and reports ended after close.
 type scripted struct {
 	answer func(method string) json.RawMessage
 	fail   func(msg *Message) error
@@ -57,7 +55,7 @@ func (s *scripted) Close() error {
 
 func (s *scripted) Label() string { return "test" }
 
-// session returns a session over the scripted transport, closed when the test ends
+// session wraps scripted in a test Session and registers cleanup.
 func (s *scripted) session(t *testing.T) *Session {
 	t.Helper()
 	s.recv = make(chan *Message, 8)
@@ -66,7 +64,7 @@ func (s *scripted) session(t *testing.T) *Session {
 	return session
 }
 
-// capture sends the log to a buffer until the test ends
+// capture redirects the global zerolog logger to a buffer for the duration of the test.
 func capture(t *testing.T) *bytes.Buffer {
 	t.Helper()
 	var out bytes.Buffer
@@ -76,25 +74,24 @@ func capture(t *testing.T) *bytes.Buffer {
 	return &out
 }
 
-// entries returns the log entries in the buffer, each decoded from its JSON line, and fails the test when the log shows the credential
-// in hostile or a TAG character
+// entries parses JSON log lines from out and fails if any credential or Unicode TAG character leaked.
 func entries(t *testing.T, out *bytes.Buffer) []map[string]any {
 	t.Helper()
-	keepsSafe(t, "the log", out.String())
+	keepsSafe(t, "log output", out.String())
 	var found []map[string]any
 	for line := range strings.Lines(out.String()) {
 		var entry map[string]any
 		if err := json.Unmarshal([]byte(line), &entry); err != nil {
-			t.Fatalf("the log line %q is not JSON: %v", line, err)
+			t.Fatalf("invalid JSON log line %q: %v", line, err)
 		}
 		found = append(found, entry)
 	}
 	return found
 }
 
-// withVersion answers initialize with the protocol version given, and every other request with an empty object
+// withVersion returns an answer function responding to initialize with v and to all other requests with {}.
 func withVersion(v string) func(method string) json.RawMessage {
-	// A Go string always encodes, invalid UTF-8 included
+	// json.Marshal handles arbitrary Go strings, including invalid UTF-8.
 	quoted, _ := json.Marshal(v)
 	return func(method string) json.RawMessage {
 		if method != MethodInitialize {
@@ -104,9 +101,7 @@ func withVersion(v string) func(method string) json.RawMessage {
 	}
 }
 
-// TestLoggedKeepsServerTextSafe checks the log line for a server log notification: the message and the logger name lose the credential
-// and the TAG characters, the level maps, a long message is cut after Redact so a private key across the cut is masked whole, and data
-// that is not a string shows as its JSON.
+// TestLoggedKeepsServerTextSafe verifies that server log notifications redact logger names and payloads, map log levels, redact before truncating, and serialize non-string JSON payloads.
 func TestLoggedKeepsServerTextSafe(t *testing.T) {
 	out := capture(t)
 	s := &Session{opts: SessionOptions{Name: "srv"}}
@@ -132,44 +127,40 @@ func TestLoggedKeepsServerTextSafe(t *testing.T) {
 		s.notified(&Message{JSONRPC: "2.0", Method: MethodLoggingMessage, Params: raw})
 		logged := entries(t, out)
 		if len(logged) != 1 || logged[0]["level"] != c.level || logged[0]["message"] != c.want {
-			t.Errorf("%s: the log has %v, want one %s entry with %q", c.name, logged, c.level, c.want)
+			t.Errorf("%s: log entries = %v, want level=%s message=%q", c.name, logged, c.level, c.want)
 		}
 	}
 }
 
-// TestSessionFailureKeepsTransportTextSafe checks that the failure of a session whose transport ended with an error shows the error
-// through Redact, both from Err and for a request made after the end, and still reads as a closed connection.
+// TestSessionFailureKeepsTransportTextSafe verifies that transport errors on session termination are redacted while preserving CodeConnectionClosed and SessionExpired detection.
 func TestSessionFailureKeepsTransportTextSafe(t *testing.T) {
 	tr := &scripted{ended: unreached}
 	s := tr.session(t)
 	s.Close()
 	want := "MCP error -32000: Connection closed: " + shownUnreached
 	if err := s.Err(); err == nil || err.Error() != want || RPCCode(err) != CodeConnectionClosed || !SessionExpired(err) {
-		t.Errorf("the ended session fails with %v, want %q", err, want)
+		t.Errorf("s.Err() = %v, want %q", err, want)
 	}
 	if err := s.Ping(context.Background()); err == nil || err.Error() != want {
-		t.Errorf("a request after the end fails with %v, want %q", err, want)
+		t.Errorf("Ping after close = %v, want %q", err, want)
 	}
 }
 
-// TestUnsupportedVersionShowsAnExcerpt checks that a handshake answered with a version this client does not speak is refused with the
-// version as an excerpt, while Version keeps what the server sent.
+// TestUnsupportedVersionShowsAnExcerpt verifies that UnsupportedVersionError formats a redacted excerpt while preserving raw Version.
 func TestUnsupportedVersionShowsAnExcerpt(t *testing.T) {
 	offered := hostile + "\n" + strings.Repeat("word ", 100)
 	_, err := (&scripted{answer: withVersion(offered)}).session(t).Initialize(context.Background())
 	refused, ok := errors.AsType[*UnsupportedVersionError](err)
 	if !ok || refused.Version != offered {
-		t.Fatalf("the handshake ends with %v, want an UnsupportedVersionError that keeps the version", err)
+		t.Fatalf("Initialize error = %v, want UnsupportedVersionError preserving raw Version", err)
 	}
 	want := "Unsupported protocol version from the server: " + strs.Head("refused [REDACTED] "+strings.TrimSpace(strings.Repeat("word ", 100)), excerptLimit)
 	if err.Error() != want {
-		t.Errorf("the refusal reads %q, want %q", err.Error(), want)
+		t.Errorf("error message = %q, want %q", err.Error(), want)
 	}
 }
 
-// TestNegotiateLogsFailuresSafely checks the two log lines of a negotiation that falls back: the failure of the first step and the
-// failure of server/discover after an unsupported version both show without the credential and the TAG characters, and the negotiation
-// still completes.
+// TestNegotiateLogsFailuresSafely verifies that negotiation fallback logs redacted errors and still completes.
 func TestNegotiateLogsFailuresSafely(t *testing.T) {
 	discoverFails := func(msg *Message) error {
 		if msg.Method == MethodDiscover {
@@ -187,22 +178,21 @@ func TestNegotiateLogsFailuresSafely(t *testing.T) {
 		out := capture(t)
 		s := (&scripted{answer: withVersion(c.version), fail: discoverFails}).session(t)
 		if _, err := s.Negotiate(context.Background(), c.mode, time.Minute); err != nil {
-			t.Fatalf("%s: the negotiation fails with %v", c.mode, err)
+			t.Fatalf("%s: Negotiate failed: %v", c.mode, err)
 		}
 		logged := entries(t, out)
 		if len(logged) != len(c.want) {
-			t.Fatalf("%s: the log has %v, want %d entries", c.mode, logged, len(c.want))
+			t.Fatalf("%s: log entries = %v, want %d entries", c.mode, logged, len(c.want))
 		}
 		for i, want := range c.want {
 			if logged[i]["error"] != want || logged[i]["server"] != "srv" {
-				t.Errorf("%s: log entry %d is %v, want the error %q", c.mode, i, logged[i], want)
+				t.Errorf("%s: log entry %d = %v, want error=%q", c.mode, i, logged[i], want)
 			}
 		}
 	}
 }
 
-// TestAnswerFailureLogsSafely checks the log line when the answer to a server request cannot be sent: the method that the server chose and
-// the transport failure both show without the credential and the TAG characters.
+// TestAnswerFailureLogsSafely verifies that server-request response failures log redacted method names and transport errors.
 func TestAnswerFailureLogsSafely(t *testing.T) {
 	out := capture(t)
 	s := (&scripted{fail: func(msg *Message) error {
@@ -214,7 +204,7 @@ func TestAnswerFailureLogsSafely(t *testing.T) {
 	s.answer(context.Background(), &Message{JSONRPC: "2.0", ID: json.RawMessage(`7`), Method: "tools/run" + smuggled + " token=secretvalue"})
 	logged := entries(t, out)
 	if len(logged) != 1 || logged[0]["method"] != "tools/run [REDACTED]" || logged[0]["error"] != shownUnreached ||
-		logged[0]["message"] != "MCP answer to the server failed" {
-		t.Errorf("the log has %v", logged)
+		logged[0]["message"] != "MCP response to server failed" {
+		t.Errorf("log entries = %v", logged)
 	}
 }

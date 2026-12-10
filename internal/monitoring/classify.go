@@ -5,54 +5,54 @@ import (
 	"strings"
 )
 
-// Why something happened, as an event says it: one of a few words, never the text it was read from
+// Cause is a fixed reason category for an event, never raw message text.
 type Cause string
 
 const (
-	// A key, token or password was refused, or none was given
+	// Authentication failed due to a missing or rejected key, token, or password.
 	AuthFailed Cause = "auth_failed"
-	// The other end asked for fewer requests
+	// Remote endpoint requested rate limiting.
 	RateLimited Cause = "rate_limited"
-	// An answer did not come in time
+	// Request timed out before receiving a response.
 	Timeout Cause = "timeout"
-	// The other end could not be reached, or the connection broke
+	// Remote endpoint was unreachable or the connection dropped.
 	NetworkError Cause = "network_error"
-	// A setting is missing or holds what can't be used
+	// Configuration setting is missing or invalid.
 	InvalidConfig Cause = "invalid_config"
-	// It could not start
+	// Component failed to start.
 	StartupFailed Cause = "startup_failed"
-	// The other end refused what was asked, other than for a key
+	// Remote endpoint rejected the request for a non-authentication reason.
 	Refused Cause = "refused"
-	// What was asked for is not there
+	// Requested resource does not exist.
 	NotFound Cause = "not_found"
-	// A disk is full, a file can't be written, or a store is held
+	// Disk is full, file is not writable, or storage is locked.
 	Disk Cause = "disk"
-	// It was cut short, such as by a process that ended under it
+	// Operation was canceled or interrupted by a terminating process.
 	Interrupted Cause = "interrupted"
-	// A fault of the code
+	// Runtime panic or code fault.
 	Panic Cause = "panic"
-	// A person or a feature asked it to stop
+	// Stopped by a user or feature.
 	Stopped Cause = "stopped"
-	// icebath stopped
+	// Process is shutting down.
 	Shutdown Cause = "shutdown"
-	// The answer came and said nothing
+	// Remote endpoint returned an empty response.
 	EmptyResponse Cause = "empty_response"
-	// None of the above
+	// Unclassified cause.
 	Unknown Cause = "unknown"
 )
 
-// Every cause an event may give, in the order they are listed
+// Causes lists all valid event cause values in display order.
 var Causes = []string{string(AuthFailed), string(RateLimited), string(Timeout), string(NetworkError), string(InvalidConfig),
 	string(StartupFailed), string(Refused), string(NotFound), string(Disk), string(Interrupted), string(Panic), string(Stopped),
 	string(Shutdown), string(EmptyResponse), string(Unknown)}
 
-// Words of a key refused, by word so that author or authority are not one
+// refusedKey matches authentication failures using word boundaries to avoid false positives like "author" or "authority".
 var refusedKey = regexp.MustCompile(`\b(?:authentication|authenticated|authenticate|authorization|authorized|authorize|unauthorized|` +
 	`unauthenticated|forbidden|bearer|401|403)\b|\b(?:access|api|bot|refresh|app) (?:token|key)s?\b|\b(?:token|key|password|credentials?)` +
 	` (?:is |was |were )?(?:wrong|invalid|expired|revoked|refused|rejected|not accepted)\b|\binvalid (?:token|key|password|credentials?)\b|` +
 	`\bsigned out\b|\bnot signed in\b|\blog ?in (?:again|required)\b`)
 
-// Each cause and the words that say it, tried in this order: the first that the text holds names the cause
+// rules maps keyword and regex patterns to causes in priority order; the first match wins.
 var rules = []struct {
 	cause Cause
 	words []string
@@ -82,8 +82,7 @@ var rules = []struct {
 	{cause: Stopped, words: []string{"stopped", "asked to stop", "took it down", "taken down"}},
 }
 
-// The cause the text of an error or of what happened says, unknown when it names none of them, and none for no text. The text itself never
-// leaves the function
+// Classify returns the Cause matching text, Unknown if no rule matches, or "" for empty input. Raw text never leaves this function.
 func Classify(text string) Cause {
 	text = strings.ToLower(strings.TrimSpace(text))
 	if text == "" {

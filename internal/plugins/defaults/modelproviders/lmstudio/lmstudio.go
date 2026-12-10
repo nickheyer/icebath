@@ -1,4 +1,4 @@
-// LM Studio: models a user runs on this computer in LM Studio, which icebath has it load before a session's requests go out
+// Package lmstudio integrates local LM Studio servers and automatic model preloading.
 package lmstudio
 
 import (

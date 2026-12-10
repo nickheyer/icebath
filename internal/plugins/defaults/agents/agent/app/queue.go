@@ -17,13 +17,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// Screen ID for the page listing the messages a user sent in a window's session that the agent has not read yet
+// queueScreen is the overlay key for the pending message queue page.
 const queueScreen = "queue"
 
-// queueDockRows is the number of rows the queue dock shows under its head before the rest scroll into view beside its scrollbar.
+// queueDockRows is the maximum number of queue dock rows shown before scrolling.
 const queueDockRows = 3
 
-// Names in quotes, joined with commas and a final and. A subagent's name comes from the model, so each goes through safeLine
+// quotedNames formats sanitized names as a quoted, comma-separated list with "and".
 func quotedNames(names []string) string {
 	quoted := make([]string, len(names))
 	for i, name := range names {
@@ -32,7 +32,7 @@ func quotedNames(names []string) string {
 	return strs.And(quoted)
 }
 
-// Plain words for the state of a sent message: steering the reply and who read it so far, queued after the reply, or held
+// whereIs returns a short status string for a pending message (steering, held, or queued).
 func whereIs(p *agentv1.Pending) string {
 	switch p.GetState() {
 	case agentv1.PendingState_PENDING_STATE_STEERING:
@@ -49,8 +49,7 @@ func whereIs(p *agentv1.Pending) string {
 	return "after this reply"
 }
 
-// queueDock returns the dock above the prompt that lists the agent's unread messages: the head with the waiting count, then every message
-// one nest step in, each with its place in the queue. It returns nil while no message is waiting.
+// queueDock renders the pending-message header and indented items above the prompt, or nil if none are waiting.
 func (c *chat) queueDock(w int) (head, items []string) {
 	waiting := c.log.queued.GetMessages()
 	if len(waiting) == 0 {
@@ -62,20 +61,19 @@ func (c *chat) queueDock(w int) (head, items []string) {
 	if held := safeLine(c.log.queued.GetHeld()); held != "" && holds(waiting) {
 		count += ", held because " + held
 	}
-	// A waiting message is stored text, which another terminal on the session can have sent
+	// Sanitize queued message text since it may originate from another terminal.
 	for i, p := range waiting {
 		items = append(items, atDepth(1, "", render.Dim(fmt.Sprintf("%d. %s", i+1, safeLine(p.GetText())), t)+cool(" · "+whereIs(p)), w, nil)...)
 	}
 	return atLead(cool(t.Glyphs.Down), count, w, cool), items
 }
 
-// Whether any waiting message is held
+// holds reports whether any pending message is in the HELD state.
 func holds(waiting []*agentv1.Pending) bool {
 	return slices.ContainsFunc(waiting, func(p *agentv1.Pending) bool { return p.GetState() == agentv1.PendingState_PENDING_STATE_HELD })
 }
 
-// /queue alone or with list, ls or show opens the waiting messages page, and /queue edit N or set N puts message N in the prompt, where
-// sending it replaces the text of message N. With anything else the command goes to the server
+// queue handles /queue list|ls|show and /queue edit|set N locally, delegating other subcommands to the server.
 func (c *chat) queue(argument string) (tea.Cmd, bool) {
 	words := strings.Fields(argument)
 	switch {
@@ -96,18 +94,18 @@ func (c *chat) queue(argument string) (tea.Cmd, bool) {
 			return nil, true
 		}
 		if waiting[n-1].GetResult() {
-			c.say("/queue "+argument, fmt.Sprintf("Waiting message %d was not changed because it is a background result. Send it or remove it.", n))
+			c.say("/queue "+argument, fmt.Sprintf("Cannot change waiting message %d because it is a background result. Send or remove it.", n))
 			return nil, true
 		}
-		// The message is tracked by its ID, so the edit still changes the right message if the reply takes an earlier one meanwhile
+		// Track the message by ID in case an earlier queued item is consumed before submission.
 		c.requeue = waiting[n-1].GetId()
-		c.composer.Hint = fmt.Sprintf("Enter makes this the text of waiting message %d.", n)
+		c.composer.Hint = fmt.Sprintf("Press Enter to replace waiting message %d.", n)
 		return c.composer.SetValue(safe(waiting[n-1].GetText())), true
 	}
 	return nil, false
 }
 
-// Sends the prompt's text as the new text of the waiting message being changed
+// requeued submits the edited text for the queued message being modified.
 func (c *chat) requeued(text string) tea.Cmd {
 	if c.readOnly() {
 		return nil
@@ -129,8 +127,7 @@ func (c *chat) requeued(text string) tea.Cmd {
 	})
 }
 
-// Page listing the messages a user sent in a window's session that the agent has not read yet. Each message can be changed, taken out,
-// moved, added to the running reply or sent at once, and all of them can be taken out together
+// queueBoard manages the overlay page for viewing and editing queued messages.
 type queueBoard struct {
 	chat    *chat
 	id      string
@@ -149,14 +146,14 @@ func (b *queueBoard) open() tea.Cmd {
 		title: "Queue",
 		key:   queueScreen + ":" + b.id,
 		intro: func() []string {
-			return []string{"Messages that the agent has not read yet, in queue order."}
+			return []string{"Unread messages in queue order."}
 		},
 		rows:    b.rows,
 		empty:   func() string { return tui.Waiting(b.loaded, b.failed, "No waiting messages yet.") },
 		refresh: func() tea.Cmd { return b.load() },
 	})
 	b.hub = kit.Hub(queueScreen, b.list)
-	// The window keeps this page as its board while the page is open, so queue changes reach it, and forgets it once the page closes
+	// Register this board on the chat so live queue updates refresh it while open.
 	b.hub.OnClose(func() tea.Cmd {
 		if b.chat.board == b {
 			b.chat.board = nil
@@ -183,8 +180,7 @@ func (b *queueBoard) load() tea.Cmd {
 	})
 }
 
-// Lists the waiting messages in the session's current queue, for example after the agent read one or a subagent read a steer, so every
-// row shows the current state of its message
+// follow refreshes the queue board when session queue state changes.
 func (b *queueBoard) follow(queue *agentv1.Queue) {
 	if !b.loaded {
 		return
@@ -197,13 +193,13 @@ func (b *queueBoard) follow(queue *agentv1.Queue) {
 	b.list.Refresh()
 }
 
-// Answer to a queue change: the text shown to the user, and the messages still waiting after the change
+// queueChange holds the response text and remaining queued messages from a queue mutation.
 type queueChange struct {
 	said    string
 	waiting []*agentv1.Pending
 }
 
-// Runs a queue change off the app's loop, then shows the messages still waiting after the change on the page
+// change runs a queue mutation off the UI loop and updates the list on completion.
 func (b *queueBoard) change(call func() (queueChange, error)) tea.Cmd {
 	b.hub.Busy("Saving...")
 	return tui.Call(b.hub, call, func(changed queueChange) tea.Cmd {
@@ -213,7 +209,7 @@ func (b *queueBoard) change(call func() (queueChange, error)) tea.Cmd {
 	})
 }
 
-// Choice IDs for what to do with a waiting message
+// Action IDs for editing a waiting message.
 const (
 	queueEdit  = "change"
 	queueSteer = "steer"
@@ -224,7 +220,7 @@ func (b *queueBoard) rows() []pageRow {
 	kit, agents, ctx, id, on := b.chat.kit, b.chat.desk.agents, b.chat.kit.Env.Ctx, b.id, b.profile
 	t := kit.Env.Theme
 	edit := func(p *agentv1.Pending) tea.Cmd {
-		// The field starts with the message as it is drawn, and a message left as it was changes nothing
+		// Pre-fill the input with sanitized text and ignore no-op saves.
 		shown := safe(p.GetText())
 		field := cards.Field{Label: "Message", Value: shown, Select: true}
 		return kit.Ask(b.hub, "Waiting message", field, "Save", func(changed string) tea.Cmd {
@@ -249,7 +245,7 @@ func (b *queueBoard) rows() []pageRow {
 			return queueChange{response.GetSaid(), response.GetMessages()}, err
 		})
 	}
-	// Places among the queued and held messages, the ones that move
+	// Track reorderable (non-steering) messages in display order.
 	var lined []*agentv1.Pending
 	for _, p := range b.waiting {
 		if p.GetState() != agentv1.PendingState_PENDING_STATE_STEERING {
@@ -281,20 +277,20 @@ func (b *queueBoard) rows() []pageRow {
 			row.hints = append([]wm.Hint{{Action: "hub.use", Label: "change"}}, row.hints...)
 			row.use = func(*cards.List) tea.Cmd { return edit(p) }
 		case steering:
-			// Subagents read it already, so it stays unchanged
+			// Already read by subagents, so it cannot be edited.
 		default:
 			if p.GetResult() {
-				// A background result's text can't be changed, so its row only sends the held messages
+				// Background result text cannot be edited, so its action sends held messages.
 				row.hints = append([]wm.Hint{{Action: "hub.use", Label: "send"}}, row.hints...)
 				row.use = func(*cards.List) tea.Cmd { return release() }
 			} else {
 				row.hints = append([]wm.Hint{{Action: "hub.use", Label: "choose"}}, row.hints...)
 				choices := []tui.Choice{{ID: queueEdit, Title: "Change", Detail: "Give it new text"}}
 				if b.chat.log.busy && p.GetState() == agentv1.PendingState_PENDING_STATE_QUEUED {
-					choices = append(choices, tui.Choice{ID: queueSteer, Title: "Steer", Detail: "The agent reads it at its next step"})
+					choices = append(choices, tui.Choice{ID: queueSteer, Title: "Steer", Detail: "Agent reads it on the next step"})
 				}
 				if p.GetState() == agentv1.PendingState_PENDING_STATE_HELD {
-					choices = append(choices, tui.Choice{ID: queueSend, Title: "Send now", Detail: "Every held message goes, in its order"})
+					choices = append(choices, tui.Choice{ID: queueSend, Title: "Send now", Detail: "Send all held messages in order"})
 				}
 				row.use = func(*cards.List) tea.Cmd {
 					return kit.Pick(b.hub, fmt.Sprintf("Waiting message %d", i+1), "choose", choices, "", func(choice tui.Choice) tea.Cmd {

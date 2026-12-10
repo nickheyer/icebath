@@ -22,20 +22,19 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// recordsKept is the maximum number of records a view keeps. The view drops the oldest records when newer records arrive
+// recordsKept is the maximum number of records retained in the view; older records are dropped as newer ones arrive.
 const recordsKept = 5000
 
-// Levels the level key steps through, every record first
+// stepped lists log levels cycled by the level key, starting with all records.
 var stepped = []string{"", "info", "warn", "error"}
 
-// followPause is the first wait before a broken follow stream starts again, for example after a server restart. Each retry doubles the
-// wait, up to followPauseMost
+// followPause is the initial reconnect delay when a follow stream breaks, doubling up to followPauseMost.
 const (
 	followPause     = time.Second
 	followPauseMost = 30 * time.Second
 )
 
-// records shows the records from one log, oldest first. It reads the log again when the filter changes and follows the log while it grows
+// records displays entries from one log oldest-first, re-querying on filter changes and tailing new writes.
 type records struct {
 	kit     *tui.Kit
 	service logsv1connect.LogsServiceClient
@@ -43,24 +42,23 @@ type records struct {
 	hub     *cards.Hub
 	list    *cards.List
 	while   func() context.Context
-	// The last read response sets the log file, the filter, the record count and whether older files are read too
+	// file, filter, count, and older reflect the active read parameters.
 	file   *logsv1.File
 	filter *logsv1.Filter
 	count  int32
 	older  bool
-	// The shown records, oldest first, whether more matching records come before them, and the follow offset in each log file
+	// rows stores displayed records oldest-first; cut indicates earlier matching records exist; offsets tracks file tail positions.
 	rows    []*logsv1.Record
 	cut     bool
 	offsets []int64
-	// stop cancels the active follow, and paused reports whether the user paused the follow
+	// stop cancels the active follow stream; paused tracks whether tailing is paused.
 	stop   context.CancelFunc
 	paused bool
-	// asks counts read requests so that a read replaced by a later read is dropped. reading reports whether a read is active, and err is
-	// the last read error
+	// asks sequences read requests to discard stale responses; reading and err track request state.
 	asks    int
 	reading bool
 	err     error
-	// gen counts row changes, made records the gen value at the last cell build, and cells caches the cells from that build
+	// gen tracks row updates; made and cells cache rendered table rows.
 	gen   int
 	made  int
 	cells [][]string
@@ -96,7 +94,7 @@ func (r *records) open(request *logsv1.ReadRequest) tea.Cmd {
 			}
 			return append(recordFacts(r.rows[i]), render.Fact{Label: "Files", Value: strings.Join(r.file.GetPaths(), ", ")})
 		},
-		// The filter and the follow sit in the frame's trailer and the log's name in the title, so no row moves when they change
+		// Show filter and follow state in the trailer and log name in the title so rows stay aligned.
 		Status: r.status,
 		Empty:  func() string { return tui.Waiting(!r.reading, r.err, "No records yet.") },
 		Free: map[string]bool{"logs.level": true, "logs.part": true, "logs.session": true, "logs.since": true, "logs.search": true,
@@ -123,7 +121,7 @@ func (r *records) open(request *logsv1.ReadRequest) tea.Cmd {
 				return r.again(filter)
 			},
 			"logs.part": func(*cards.List, int) tea.Cmd {
-				return r.pick("Part of icebath", r.filter.GetComponent(), func(record *logsv1.Record) string {
+				return r.pick("Component", r.filter.GetComponent(), func(record *logsv1.Record) string {
 					return record.GetComponent()
 				}, func(filter *logsv1.Filter, part string) { filter.Component = part })
 			},
@@ -134,7 +132,7 @@ func (r *records) open(request *logsv1.ReadRequest) tea.Cmd {
 			},
 			"logs.since": func(*cards.List, int) tea.Cmd {
 				field := cards.Field{Label: "Since", Value: r.filter.GetSince(), Select: true,
-					Help: "A length of time back, a day, or a time."}
+					Help: "Relative duration, date, or time."}
 				return r.kit.AskAny(r.hub, "Records since", field, "Read", func(since string) tea.Cmd {
 					filter := r.filtered()
 					filter.Since = strings.TrimSpace(since)
@@ -142,9 +140,9 @@ func (r *records) open(request *logsv1.ReadRequest) tea.Cmd {
 				})
 			},
 			"logs.search": func(*cards.List, int) tea.Cmd {
-				field := cards.Field{Label: "Words", Value: r.filter.GetSearch(), Select: true,
-					Help: "Shows the records that have every word, in any case. The search reads the whole log. Leave it empty to show every record."}
-				return r.kit.AskAny(r.hub, "Search the log", field, "Search", func(words string) tea.Cmd {
+				field := cards.Field{Label: "Terms", Value: r.filter.GetSearch(), Select: true,
+					Help: "Matches records containing every term (case-insensitive) across the full log. Clear to show all records."}
+				return r.kit.AskAny(r.hub, "Search log", field, "Search", func(words string) tea.Cmd {
 					filter := r.filtered()
 					filter.Search = strings.TrimSpace(words)
 					return r.again(filter)
@@ -184,25 +182,24 @@ func (r *records) open(request *logsv1.ReadRequest) tea.Cmd {
 	return tea.Batch(r.hub.Push(r.list), r.read(request))
 }
 
-// again reads the log once more with filter, the record count from the last read and the older files switch from the view
+// again re-reads the log with filter using the current count and older-files setting.
 func (r *records) again(filter *logsv1.Filter) tea.Cmd {
 	return r.read(&logsv1.ReadRequest{Profile: r.profile, File: r.file.GetName(), Filter: filter, Count: r.count, Older: r.older})
 }
 
-// filtered returns a copy of the last read's filter for the next read to change
+// filtered copies the active filter for modification.
 func (r *records) filtered() *logsv1.Filter {
 	return &logsv1.Filter{Level: r.filter.GetLevel(), Component: r.filter.GetComponent(), Session: r.filter.GetSession(),
 		Since: r.filter.GetSince(), Search: r.filter.GetSearch()}
 }
 
-// read reads the requested records, stopping the current follow and starting it again when they arrive. The last read's rows stay until
-// then.
+// read fetches matching records, restarting tailing when the response arrives.
 func (r *records) read(request *logsv1.ReadRequest) tea.Cmd {
 	r.halt()
 	r.asks++
 	at := r.asks
 	r.reading = true
-	r.hub.Busy("Reading the log...")
+	r.hub.Busy("Loading log records...")
 	ctx := r.while()
 	return tui.AsyncTo(r.list, func() func() tea.Cmd {
 		read, err := r.service.Read(ctx, request)
@@ -234,8 +231,7 @@ func (r *records) read(request *logsv1.ReadRequest) tea.Cmd {
 	})
 }
 
-// follow follows the log from the last read's offsets. It adds each new record that passes the filter and drops the oldest records beyond
-// recordsKept. A broken stream starts again from its offsets after a pause. The follow ends with the view or the next read
+// follow streams newly appended matching records from r.offsets, retrying with backoff on transient errors.
 func (r *records) follow() {
 	r.halt()
 	ctx, stop := context.WithCancel(r.while())
@@ -277,7 +273,7 @@ func (r *records) follow() {
 	}()
 }
 
-// halt stops the active follow
+// halt cancels the active follow stream.
 func (r *records) halt() {
 	if r.stop != nil {
 		r.stop()
@@ -285,7 +281,7 @@ func (r *records) halt() {
 	}
 }
 
-// add appends newly written records and drops the oldest records beyond recordsKept
+// add appends new records and trims rows beyond recordsKept.
 func (r *records) add(more []*logsv1.Record) {
 	if len(more) == 0 {
 		return
@@ -298,8 +294,7 @@ func (r *records) add(more []*logsv1.Record) {
 	r.list.Refresh()
 }
 
-// table returns the records' cells, made again only when the rows changed: the time, the colored level, the component and the whole
-// message.
+// table returns cached rendered cells for r.rows, rebuilding when gen advances.
 func (r *records) table() [][]string {
 	if r.made == r.gen && r.cells != nil {
 		return r.cells
@@ -327,7 +322,7 @@ func (r *records) table() [][]string {
 	return cells
 }
 
-// weighed returns a level colored by its severity.
+// weighed colors level by severity.
 func weighed(level string, t theme.Theme) string {
 	switch level {
 	case "error", "fatal", "panic":
@@ -340,12 +335,12 @@ func weighed(level string, t theme.Theme) string {
 	return level
 }
 
-// recordLines returns a record's message lines, or its raw text when it has no message.
+// recordLines returns message lines, falling back to raw text if message is empty.
 func recordLines(record *logsv1.Record) []string {
 	return strings.Split(render.Untab(cmp.Or(record.GetMessage(), record.GetText())), "\n")
 }
 
-// recordFacts returns a record's labeled values: its time and level, its fields, and its session, profile and caller.
+// recordFacts returns labeled metadata facts for a log record.
 func recordFacts(record *logsv1.Record) []render.Fact {
 	when := ""
 	if record.GetTime() != nil {
@@ -359,7 +354,7 @@ func recordFacts(record *logsv1.Record) []render.Fact {
 		render.Fact{Label: "From", Value: record.GetCaller()})
 }
 
-// whole opens a record in full on its own page: its message, its facts, and its raw text from the file.
+// whole opens a detail page showing the full message, metadata facts, and raw file text.
 func (r *records) whole(record *logsv1.Record) tea.Cmd {
 	page := cards.NewPage(r.kit.Env, cards.PageSpec{
 		Title: r.file.GetTitle(),
@@ -373,8 +368,7 @@ func (r *records) whole(record *logsv1.Record) tea.Cmd {
 	return r.hub.Push(page)
 }
 
-// pick lets the user pick a value from the shown records and reads the log again with that value. While a value is picked, the empty key
-// clears it
+// pick prompts the user to select a filter value from displayed records; empty selection clears the filter.
 func (r *records) pick(title, current string, of func(record *logsv1.Record) string, set func(filter *logsv1.Filter, value string)) tea.Cmd {
 	var choices []tui.Choice
 	var seen []string
@@ -398,13 +392,12 @@ func (r *records) pick(title, current string, of func(record *logsv1.Record) str
 		set(filter, value)
 		return r.again(filter)
 	}
-	// While the filter holds a value, the empty key takes it off
+	// Allow clearing the filter with an empty selection.
 	ask := tui.Ask{Empty: func() tea.Cmd { return narrow("") }}
 	return r.kit.PickAsked(r.hub, ask, title, nil, "Show", choices, current, func(choice tui.Choice) tea.Cmd { return narrow(choice.ID) })
 }
 
-// status returns the frame's trailer: what the filter narrows the records to and whether older files are read, whether the log is followed,
-// how many records show, and whether more pass before them.
+// status formats the list trailer with active filters, follow state, and record count.
 func (r *records) status() string {
 	var parts []string
 	if level := r.filter.GetLevel(); level != "" {

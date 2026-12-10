@@ -9,39 +9,37 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/skills"
 )
 
-// Kinds of what happened on the journey
+// Timeline event kinds.
 const (
-	// An entry of the notes written
+	// Remembered represents writing a note entry.
 	Remembered = "remembered"
-	// A skill made, by the agent or the user
+	// Learned represents creating a new skill.
 	Learned = "learned"
-	// A skill changed by the agent or the user
+	// Changed represents editing a skill.
 	Changed = "changed"
-	// The curator's work on a skill
+	// Curated represents an automated curator action on a skill.
 	Curated = "curated"
 )
 
-// Kinds of what happened on the journey, in the order its timeline stacks them
+// Happenings returns the timeline event kinds in display order.
 func Happenings() []string {
 	return []string{Remembered, Learned, Changed, Curated}
 }
 
-// One thing that happened on the journey, a mark on its timeline
+// Event represents a single chronological entry on the learning journey timeline.
 type Event struct {
 	At   time.Time
 	Kind string
-	// Node it is of, empty for a skill the journey no longer holds, and the name of the skill or the first line of the entry
+	// Node is the associated node ID (empty if the skill was later removed/archived), and Name is the skill name or entry headline.
 	Node, Name string
-	// What happened, a sentence a user reads, such as "The curator archived it."
+	// Summary sentence displayed to the user (e.g., "The curator archived it.").
 	What string
 }
 
-// Who made a change to a skill, as a sentence opens with it
+// changers maps skill audit actors to sentence subjects.
 var changers = map[string]string{skills.ActorAgent: "The agent", skills.ActorCurator: "The curator", skills.ActorUser: "You"}
 
-// What happened on the journey, oldest first: each entry of the notes as it was written and each skill it holds as it was learned, then
-// what the skills' change log holds: the changes the agent and the user made and the curator's work, and the skills made that it no
-// longer holds, such as those archived since
+// events builds the chronological timeline from current journey nodes and the skill audit log.
 func (m *Memory) events(cfg *config.Config, nodes []Node) []Event {
 	var out []Event
 	held := map[string]bool{}
@@ -83,7 +81,7 @@ func (m *Memory) events(cfg *config.Config, nodes []Node) []Event {
 	return out
 }
 
-// What a kind of event is called on the timeline's legend
+// HappeningTitle returns the timeline legend label for a happening kind.
 func HappeningTitle(kind string) string {
 	switch kind {
 	case Remembered:

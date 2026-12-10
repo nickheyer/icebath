@@ -28,11 +28,11 @@ func Register(cfg *config.Config) {
 			{Key: ImpeccableHooks, Title: "Design checks",
 				About: "Run Impeccable checks after page edits and before replies finish.",
 				Help:  "Requires the Impeccable engine. Set IMPECCABLE_HOOK_DISABLED=1 to disable checks.", Default: true},
-			{Key: ImpeccableEngine, Title: "Engine executable", About: "Custom Impeccable executable. Leave empty to find or download and verify one.",
+			{Key: ImpeccableEngine, Title: "Engine executable", About: "Custom Impeccable executable. Leave blank to auto-detect or download.",
 				Default: "", Empty: true, Env: []string{EngineEnv}, Path: &config.Path{Kind: config.PathProgram, Exists: true},
 				Advanced: true},
 			{Key: ImpeccableHome, Title: "Engine folder", About: "Engine installation folder, shared with Impeccable launchers.",
-				Help: "Leave empty to use ~/.impeccable.", Default: "", Empty: true, Env: []string{HomeEnv},
+				Help: "Leave blank to use ~/.impeccable.", Default: "", Empty: true, Env: []string{HomeEnv},
 				Path: &config.Path{Kind: config.PathFolder}, Advanced: true},
 		},
 	}})

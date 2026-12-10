@@ -8,7 +8,7 @@ import (
 	"google.golang.org/protobuf/encoding/protowire"
 )
 
-// Kinds of frame the socket carries
+// WebSocket frame types.
 const (
 	asRequest  = 0
 	asResponse = 1
@@ -16,20 +16,20 @@ const (
 	asPushAck  = 3
 )
 
-// What the frames that keep the connection are named, and where they go
+// WebSocket control commands and module routing names.
 const (
 	cmdBind    = "auth-bind"
 	cmdPing    = "ping"
 	cmdKickout = "kickout"
 	connAccess = "conn_access"
-	// Where everything of the chats themselves goes
+	// Module used for chat and group proxy requests.
 	proxy = "yuanbao_openclaw_proxy"
 )
 
-// Number icebath is known to Yuanbao by among the programs that run bots
+// Instance type identifier expected by Yuanbao for bot clients.
 const instance = "17"
 
-// What every frame starts with
+// head holds the header fields of a Yuanbao WebSocket frame.
 type head struct {
 	Type    int
 	Command string
@@ -40,15 +40,15 @@ type head struct {
 	Status  int64
 }
 
-// Number of the last frame this program sent
+// Monotonic frame sequence counter.
 var sequence atomic.Uint64
 
-// Next number in the order of the frames this program sends
+// next returns the next 32-bit frame sequence number.
 func next() uint64 {
 	return sequence.Add(1) & (1<<32 - 1)
 }
 
-// A message under construction: fields that hold nothing are left out, as Yuanbao's own programs leave them
+// message builds raw protobuf wire payloads, omitting empty strings and zero integers.
 type message []byte
 
 func (m message) text(field protowire.Number, value string) message {
@@ -69,7 +69,7 @@ func (m message) nested(field protowire.Number, value []byte) message {
 	return protowire.AppendBytes(protowire.AppendTag(m, field, protowire.BytesType), value)
 }
 
-// One frame: its head, and what it carries when it carries anything
+// frame serializes a WebSocket frame header and optional body payload.
 func frame(h head, data []byte) []byte {
 	ack := int64(0)
 	if h.Ack {
@@ -83,7 +83,7 @@ func frame(h head, data []byte) []byte {
 	return out
 }
 
-// The fields of a message as they came, each number with every value it has
+// fields maps protobuf field numbers to decoded wire values.
 type fields map[protowire.Number][]field
 
 type field struct {
@@ -92,7 +92,7 @@ type field struct {
 	bytes  []byte
 }
 
-// Reads the fields of a message, false for bytes that are no message
+// parse decodes protobuf wire bytes into fields, returning false on malformed input.
 func parse(data []byte) (fields, bool) {
 	out := fields{}
 	for len(data) > 0 {
@@ -147,7 +147,7 @@ func (f fields) bytes(number protowire.Number) []byte {
 	return nil
 }
 
-// Every message nested under the number
+// each decodes all nested length-delimited submessages under field number.
 func (f fields) each(number protowire.Number) []fields {
 	var out []fields
 	for _, value := range f[number] {
@@ -161,7 +161,7 @@ func (f fields) each(number protowire.Number) []fields {
 	return out
 }
 
-// Reads one frame into its head and what it carries
+// unframe splits a WebSocket frame into its header and body payload.
 func unframe(data []byte) (head, []byte, bool) {
 	all, ok := parse(data)
 	if !ok {
@@ -175,7 +175,7 @@ func unframe(data []byte) (head, []byte, bool) {
 		Status: h.number(10)}, all.bytes(2), true
 }
 
-// One part of a message's body: what kind it is, and what it holds
+// element represents one TIM message element.
 type element struct {
 	Type    string  `json:"msg_type"`
 	Content content `json:"msg_content"`
@@ -242,13 +242,13 @@ func decodeElement(f fields) element {
 	return out
 }
 
-// A message taken back, as Yuanbao names it
+// recalled identifies a withdrawn message in a recall callback.
 type recalled struct {
 	Seq int64  `json:"msg_seq"`
 	ID  string `json:"msg_id"`
 }
 
-// What Yuanbao tells the bot of: a message someone wrote, or one someone took back
+// push represents a decoded incoming Yuanbao push notification.
 type push struct {
 	Command   string
 	From      string
@@ -283,8 +283,7 @@ func decodePush(data []byte) (push, bool) {
 	return out, out.From != "" || len(out.Body) > 0 || out.Command != ""
 }
 
-// Reads what Yuanbao tells of when it comes as JSON, which some of its services send in place of the binary form, each field under
-// either of the names its services give it
+// decodeJSONPush parses JSON-formatted push payloads emitted by some Yuanbao services, supporting snake_case and PascalCase field variants.
 func decodeJSONPush(data []byte) (push, bool) {
 	var raw map[string]json.RawMessage
 	if json.Unmarshal(data, &raw) != nil || len(raw) == 0 {
@@ -332,7 +331,7 @@ func decodeJSONPush(data []byte) (push, bool) {
 			if len(held) == 0 {
 				continue
 			}
-			// What a part holds comes as an object, as an object written into a string, or as plain text
+			// Element content may arrive as an object, a JSON-encoded string, or plain text.
 			var written string
 			if json.Unmarshal(held, &written) == nil {
 				if json.Unmarshal([]byte(written), &e.Content) != nil {
@@ -348,7 +347,7 @@ func decodeJSONPush(data []byte) (push, bool) {
 	return out, out.From != "" || len(out.Body) > 0 || out.Command != ""
 }
 
-// One message of a chat record a user passed on
+// forwarded represents a single message inside a forwarded chat log.
 type forwarded struct {
 	Sender string
 	Plain  string
@@ -366,7 +365,7 @@ type forwardedMedia struct {
 	Size                int64
 }
 
-// Reads a chat record a user passed on, false for one of another kind than a list of messages
+// decodeForwarded decodes a protobuf-encoded forwarded chat log payload.
 func decodeForwarded(data []byte) ([]forwarded, bool) {
 	f, ok := parse(data)
 	if !ok || f.number(1) != 1 {

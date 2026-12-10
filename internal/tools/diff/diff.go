@@ -1,6 +1,4 @@
-// Package diff compares sequences the way Python's difflib does: matching blocks and opcodes of a sequence matcher, the similarity
-// ratio of two texts, and unified diffs of their lines. It reads unified diffs back too: into the files and hunks they hold, applied to
-// a text or taken back from it, and line by line as what each line is
+// Package diff provides difflib-style sequence matching, unified diff generation, and unified diff parsing.
 package diff
 
 import (
@@ -11,16 +9,16 @@ import (
 	"unicode/utf8"
 )
 
-// Run of size equal elements starting at I in a and J in b
+// Match represents a contiguous run of Size equal elements at a[I:] and b[J:].
 type Match struct{ I, J, Size int }
 
-// Change turning a[I1:I2] into b[J1:J2]: equal, replace, delete or insert
+// Opcode describes a diff operation (equal, replace, delete, or insert) between a[I1:I2] and b[J1:J2].
 type Opcode struct {
 	Tag            string
 	I1, I2, J1, J2 int
 }
 
-// Finds the longest matching blocks of two sequences, elements of b that are junk or too popular left out of the index
+// Matcher computes matching blocks, opcodes, and similarity ratios between two sequences.
 type Matcher[T comparable] struct {
 	a, b    []T
 	b2j     map[T][]int
@@ -29,7 +27,7 @@ type Matcher[T comparable] struct {
 	opcodes []Opcode
 }
 
-// Matcher over a and b. Isjunk may be nil, and autojunk drops elements of b more popular than one percent past 200 of them
+// New returns a Matcher comparing a and b, optionally ignoring junk elements and high-frequency elements when autojunk is true.
 func New[T comparable](isjunk func(T) bool, a, b []T, autojunk bool) *Matcher[T] {
 	m := &Matcher[T]{a: a, b: b, b2j: map[T][]int{}, junk: map[T]bool{}}
 	for i, elt := range b {
@@ -54,12 +52,12 @@ func New[T comparable](isjunk func(T) bool, a, b []T, autojunk bool) *Matcher[T]
 	return m
 }
 
-// Matcher over the characters of two texts
+// Runes returns a Matcher over the Unicode runes of a and b.
 func Runes(a, b string) *Matcher[rune] {
 	return New[rune](nil, []rune(a), []rune(b), true)
 }
 
-// Similarity of two texts from zero to one, twice the characters they share over the characters of both
+// Ratio returns the similarity score between a and b in [0, 1].
 func Ratio(a, b string) float64 {
 	return Runes(a, b).Ratio()
 }
@@ -100,7 +98,7 @@ func (m *Matcher[T]) longest(alo, ahi, blo, bhi int) Match {
 	return Match{besti, bestj, size}
 }
 
-// Matching blocks in order, adjacent ones joined, ending with a block of size zero at the ends of both
+// Blocks returns matching blocks in order, merging adjacent runs and ending with a zero-size sentinel.
 func (m *Matcher[T]) Blocks() []Match {
 	if m.blocks != nil {
 		return m.blocks
@@ -150,7 +148,7 @@ func (m *Matcher[T]) Blocks() []Match {
 	return m.blocks
 }
 
-// Changes turning a into b, equal runs included
+// Opcodes returns the edit sequence transforming a into b.
 func (m *Matcher[T]) Opcodes() []Opcode {
 	if m.opcodes != nil {
 		return m.opcodes
@@ -179,7 +177,7 @@ func (m *Matcher[T]) Opcodes() []Opcode {
 	return codes
 }
 
-// Opcodes in groups of changes with up to n equal elements of context around them
+// Grouped splits Opcodes into change hunks with up to n context elements around each edit.
 func (m *Matcher[T]) Grouped(n int) [][]Opcode {
 	codes := slices.Clone(m.Opcodes())
 	if len(codes) == 0 {
@@ -210,7 +208,7 @@ func (m *Matcher[T]) Grouped(n int) [][]Opcode {
 	return groups
 }
 
-// Similarity from zero to one, twice the matched elements over the elements of both
+// Ratio returns the sequence similarity score in [0, 1].
 func (m *Matcher[T]) Ratio() float64 {
 	matched := 0
 	for _, block := range m.Blocks() {
@@ -222,7 +220,7 @@ func (m *Matcher[T]) Ratio() float64 {
 	return 1
 }
 
-// Range of a hunk header, start,length with the forms difflib prints for one line and for none
+// span formats a unified diff hunk range (start,length) matching difflib conventions.
 func span(start, stop int) string {
 	first, length := start+1, stop-start
 	switch length {
@@ -234,10 +232,10 @@ func span(start, stop int) string {
 	return fmt.Sprintf("%d,%d", first, length)
 }
 
-// What a unified diff writes under a line that ends its text without a line end
+// NoNewline is the unified diff marker for a line lacking a trailing newline.
 const NoNewline = `\ No newline at end of file`
 
-// Whether a line carries a line end of its own, which only the last line of a text may lack
+// Ends reports whether line terminates with a line break character.
 func Ends(line string) bool {
 	switch r, _ := utf8.DecodeLastRuneInString(line); r {
 	case '\n', '\r', '\v', '\f', '\x1c', '\x1d', '\x1e', '\u0085', '\u2028', '\u2029':
@@ -246,9 +244,7 @@ func Ends(line string) bool {
 	return false
 }
 
-// Unified diff of lines that keep their own line ends, under the two file names with n lines of context, empty when they are equal. A
-// line that carries no line end, the last of a text that ends without one, is closed and marked as such, so every line of the diff
-// stands on a line of its own
+// Unified formats a unified diff between line slices a and b with n lines of context, returning empty if equal.
 func Unified(a, b []string, from, to string, n int) string {
 	var out strings.Builder
 	put := func(sign, line string) {
@@ -285,13 +281,12 @@ func Unified(a, b []string, from, to string, n int) string {
 	return out.String()
 }
 
-// Unified diff of two texts under a/ and b/ names of the file
+// Files returns a unified diff between before and after for the named file.
 func Files(before, after, name string) string {
 	return Unified(Lines(before), Lines(after), "a/"+name, "b/"+name, 3)
 }
 
-// Lines of a text each with its line end, at every break a text editor knows: \n, \r\n, \r, vertical tab, form feed, the file, group and
-// record separators, next line and the Unicode line and paragraph separators
+// Lines splits s into lines while preserving each line's trailing line break.
 func Lines(s string) []string {
 	var out []string
 	start := 0
@@ -320,7 +315,7 @@ func Lines(s string) []string {
 	return out
 }
 
-// Lines of a text without their line ends
+// Split splits s into lines with trailing line breaks removed.
 func Split(s string) []string {
 	lines := Lines(s)
 	for i, line := range lines {
@@ -336,27 +331,26 @@ func Split(s string) []string {
 	return lines
 }
 
-// One file of a unified diff
+// File represents one file section in a parsed unified diff.
 type File struct {
-	// Names of the file before and after as the headers give them, /dev/null for a file that is not there
+	// From and To are the header paths (or "/dev/null" for added/deleted files).
 	From, To string
 	Hunks    []Hunk
-	// Lines of the file's part that belong to no hunk, such as the note of a file that was moved, without their line ends
+	// Notes holds non-hunk metadata lines associated with the file.
 	Notes []string
 }
 
-// One run of changed lines of a file with the lines around it
+// Hunk represents one changed region and its surrounding context in a File.
 type Hunk struct {
-	// Its head as written, empty for a hunk that has none
+	// Head is the raw hunk header line, or empty if headless.
 	Head string
-	// Where the run starts in the file before and after, counted from one, and how many lines it spans in each. Zero starts for a hunk
-	// whose head gives none
+	// 1-based starting line numbers and line counts (0 when omitted by the header).
 	OldStart, OldCount, NewStart, NewCount int
-	// Its lines, each with the sign it starts with, a space, a minus or a plus, and the line end the file gives it
+	// Lines holds the hunk lines prefixed by ' ', '-', or '+' with their original line breaks.
 	Lines []string
 }
 
-// What the hunk takes out of the file and what it puts in, the lines around the change in both
+// Texts reconstructs the before and after text covered by the hunk.
 func (h Hunk) Texts() (before, after string) {
 	var old, updated strings.Builder
 	for _, line := range h.Lines {
@@ -373,8 +367,7 @@ func (h Hunk) Texts() (before, after string) {
 	return old.String(), updated.String()
 }
 
-// Name of the file a part of a diff is about, as the tools write it: the name after the change without its b/, otherwise the one before
-// without its a/
+// Name returns the file path without its a/ or b/ prefix.
 func (f File) Name() string {
 	if f.To != "" && f.To != "/dev/null" {
 		return strings.TrimPrefix(f.To, "b/")
@@ -385,7 +378,7 @@ func (f File) Name() string {
 	return ""
 }
 
-// Reads the numbers of a hunk head, such as @@ -3,7 +3,9 @@
+// head parses line numbers and counts from a @@ hunk header.
 func head(line string) (h Hunk, ok bool) {
 	fields := strings.Fields(line)
 	if len(fields) < 3 || fields[0] != "@@" || !strings.HasPrefix(fields[1], "-") || !strings.HasPrefix(fields[2], "+") {
@@ -403,7 +396,7 @@ func head(line string) (h Hunk, ok bool) {
 				return 0, 0, false
 			}
 		}
-		// A range of no lines names the line before it
+		// A zero-count range refers to the preceding line.
 		if count == 0 {
 			start++
 		}
@@ -416,14 +409,12 @@ func head(line string) (h Hunk, ok bool) {
 	return h, oldOK && newOK
 }
 
-// The files of a unified diff, such as the one a patch answers with: each with its hunks, read by the counts of their heads, so a line
-// taken out that starts with two more dashes is no new file. The lines of a part that has no hunk head are one hunk without a place
+// Parse parses unified diff text into File structs, using hunk line counts so removed lines starting with "--" are not misread as headers.
 func Parse(text string) []File {
 	var files []File
 	var file *File
 	var hunk *Hunk
-	// Lines the hunk being read still has to give of the file before and after, none for a hunk without a head, which runs to the next
-	// file
+	// Remaining expected old/new line counts in the active hunk (unused for headless hunks).
 	old, updated, counted := 0, 0, false
 	closeHunk := func() {
 		if file != nil && hunk != nil && len(hunk.Lines) > 0 {
@@ -444,7 +435,7 @@ func Parse(text string) []File {
 		bare := strings.TrimRight(line, "\r\n")
 		inside := hunk != nil && (!counted || old > 0 || updated > 0)
 		if strings.HasPrefix(line, NoNewline[:2]) && hunk != nil && len(hunk.Lines) > 0 {
-			// The line above ends its text without a line end, which the diff gave it to stand on a line of its own
+			// Strip the synthetic trailing newline from the preceding line.
 			last := &hunk.Lines[len(hunk.Lines)-1]
 			*last = strings.TrimSuffix(*last, "\n")
 			continue
@@ -461,7 +452,7 @@ func Parse(text string) []File {
 			case strings.HasPrefix(line, "+"):
 				updated--
 			default:
-				// What is no line of a hunk ends it short
+				// End the hunk early if a non-hunk line appears.
 				closeHunk()
 				i--
 				continue
@@ -492,10 +483,10 @@ func Parse(text string) []File {
 			}
 			hunk.Lines = append(hunk.Lines, line)
 		case bare == "":
-			// An empty line parts the diffs of two files
+			// Close any open hunk at blank separator lines.
 			closeHunk()
 		default:
-			// What is said outside the diff of a file stands apart from the files around it
+			// Collect non-diff text outside file headers into a separate Notes entry.
 			if file == nil || file.From != "" || file.To != "" || len(file.Hunks) > 0 || hunk != nil {
 				closeFile()
 				file = &File{}
@@ -507,8 +498,7 @@ func Parse(text string) []File {
 	return files
 }
 
-// The text of a file with the hunks of its diff applied, or with back the text before them: false when the text is not the one the
-// hunks were made for, each hunk checked against the lines it names before it is applied
+// Apply applies (or reverses when back is true) hunks against text, verifying context and removed lines.
 func Apply(text string, hunks []Hunk, back bool) (string, bool) {
 	lines := Lines(text)
 	var out strings.Builder
@@ -549,25 +539,23 @@ func Apply(text string, hunks []Hunk, back bool) (string, bool) {
 	return out.String(), true
 }
 
-// What a line of a diff is
+// Kind classifies a line in a unified diff.
 type Kind int
 
 const (
-	// A line outside the hunks, such as the headers that name a file
+	// Header is a file header or metadata line outside any hunk.
 	Header Kind = iota
-	// The head of a hunk
+	// Head is a @@ hunk header line.
 	Head
-	// A line of a hunk: one around the change, one put in, one taken out
+	// Hunk body line kinds.
 	Context
 	Added
 	Removed
-	// What a diff says of the line above, such as that it ends its file without a line end
+	// Note is a backslash annotation such as NoNewline.
 	Note
 )
 
-// What each line of a unified diff is, such as the one git writes, the lines given without their line ends. The lines of a hunk are told
-// by the counts of its head, so a line taken out that starts with two more dashes is no header of a file. A hunk whose head gives no
-// counts, such as one of a merge, runs to the next header
+// Kinds classifies each line of a unified diff slice without line breaks.
 func Kinds(lines []string) []Kind {
 	out := make([]Kind, len(lines))
 	old, updated, loose := 0, 0, false

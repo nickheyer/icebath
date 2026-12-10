@@ -16,8 +16,7 @@ func registerTokenizers(registry *tokenizers.Registry) {
 	registry.Register(routed{})
 }
 
-// Tokenizers returns the hub repository in a router id. The router's ids are hub repositories, with a routing policy or an inference
-// provider after a colon, which is not part of the repository.
+// Tokenizers extracts the Hugging Face repository from a router model ID, stripping any ":provider" or policy suffix.
 func (routed) Tokenizers(_ context.Context, _ *config.Config, route provider.Route) []tokenizers.Source {
 	if route.Spec != huggingfaceconfig.Name {
 		return nil

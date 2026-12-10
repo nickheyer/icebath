@@ -1,39 +1,39 @@
 package config
 
-// Settings each profile has for the batches it runs
+// Batch configuration keys for each profile.
 const (
 	Key = "batch"
-	// Folder the batches keep their files in, one folder of each batch's name below it. The profile's batches folder when empty
+	// Parent folder for batch runs (defaults to the profile's batches folder).
 	Folder = Key + ".folder"
-	// Rows of one batch of the dataset, which one worker runs in turn
+	// Number of dataset rows processed sequentially by each worker.
 	Size = Key + ".batch_size"
-	// Batches run at the same time
+	// Number of batches processed concurrently.
 	Workers = Key + ".num_workers"
-	// Toolset distribution the toolsets of each row are sampled from when a batch names none
+	// Default toolset distribution used when a batch does not specify one.
 	Distribution = Key + ".distribution"
-	// Distributions of the user's own beside the built in ones, by name, each a description and the chances of its toolsets
+	// Custom toolset distributions defined by the user, keyed by name with description and toolset probabilities.
 	Distributions = Key + ".distributions"
-	// Most model calls of a row
+	// Maximum model calls allowed per row.
 	Turns = Key + ".max_turns"
-	// How fast the provider serves the rows of a batch that names no speed: normal, slow, fast or ultrafast
+	// Default provider processing speed (normal, slow, fast, or ultrafast).
 	Speed = Key + ".speed"
-	// Longest a row may take
+	// Maximum duration allowed per row.
 	Limit = Key + ".row_timeout"
-	// Times a row that failed is tried again before its batch goes on
+	// Maximum retry attempts for a failed row.
 	Retries = Key + ".retries"
-	// A row none of whose replies holds reasoning is discarded
+	// Discard rows with replies that contain no reasoning.
 	Reasoning = Key + ".require_reasoning"
-	// The trajectories of a batch are compressed once it ends
+	// Compress batch trajectories after the run finishes.
 	Compress = Key + ".compress"
-	// Lines of a batch's log its page shows
+	// Number of log lines displayed on the batch page.
 	Lines = Key + ".log_lines"
 )
 
-// Fields of one distribution of the user's own: what it is for, and its toolsets each with its chance, such as web:90, file:60
+// Custom distribution field keys (for example: web:90, file:60).
 const (
 	About   = "description"
 	Chances = "toolsets"
 )
 
-// Distribution a batch samples from when the settings name none
+// DefaultDistribution is the distribution name used when none is configured.
 const DefaultDistribution = "default"

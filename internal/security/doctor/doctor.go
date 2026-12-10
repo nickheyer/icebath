@@ -15,14 +15,12 @@ type checks struct {
 	security *security.Security
 }
 
-// Every check of the security audit is a check of Doctor too, under Safety, so /doctor shows what the audit finds and each check is
-// written once
+// Register exposes all security audit checks as Safety checks in Doctor.
 func Register(host *doctor.Doctor, audit *security.Security) {
 	host.Register(checks{security: audit})
 }
 
-// The checks of the audit for the profile of the settings as Doctor runs them, named security and the check's own name, those the audit
-// skips left out
+// Checks converts enabled security audit checks into Doctor checks.
 func (c checks) Checks(cfg *config.Config) []doctor.Check {
 	skips := cfg.GetStringSlice(securityconfig.Skip)
 	var out []doctor.Check
@@ -40,8 +38,7 @@ func (c checks) Checks(cfg *config.Config) []doctor.Check {
 	return out
 }
 
-// What the check of the audit found, as Doctor reads it: critical and high findings fail, medium ones warn, the rest are notes, and one
-// the user dismissed in the audit is a note that says so
+// run adapts a security.Check into a Doctor check runner, mapping severities and dismissed status.
 func (c checks) run(check security.Check) func(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 	return func(ctx context.Context, cfg *config.Config) ([]doctor.Finding, error) {
 		found, err := check.Run(ctx, cfg)
@@ -49,7 +46,7 @@ func (c checks) run(check security.Check) func(ctx context.Context, cfg *config.
 			return nil, err
 		}
 		if len(found) == 0 {
-			return []doctor.Finding{{Status: doctor.Good, Text: "Nothing unsafe found"}}, nil
+			return []doctor.Finding{{Status: doctor.Good, Text: "No issues found"}}, nil
 		}
 		dismissed := cfg.GetStringSlice(securityconfig.Dismissed)
 		var out []doctor.Finding

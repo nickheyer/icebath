@@ -11,7 +11,7 @@ func Register(host *backup.Backup) {
 	host.Register(kept{})
 }
 
-// What hooks printed past the size a reply takes, of the moment
+// Oversized hook output files are transient and excluded from backups.
 func (kept) Keeps(*config.Config) []backup.Kept {
 	return []backup.Kept{{Path: "hook_outputs", Kind: backup.Never}}
 }

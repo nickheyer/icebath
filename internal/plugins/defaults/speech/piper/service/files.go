@@ -22,13 +22,13 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// voice has one voice's model files and synthesis scales
+// voice stores model paths and inference scale parameters for a Piper voice.
 type voice struct {
 	model, tokens, data             string
 	noiseScale, noiseW, lengthScale float64
 }
 
-// description has the fields that this plugin reads in a Piper voice description
+// description decodes metadata from a Piper .onnx.json voice file.
 type description struct {
 	Audio struct {
 		SampleRate int `json:"sample_rate"`
@@ -61,7 +61,7 @@ func describe(path string) (*description, error) {
 	return &d, nil
 }
 
-// scaled returns the voice with the scales that its description recommends, the engine's defaults where the description does not state one
+// scaled populates voice inference scales from d or applies engine defaults.
 func (v voice) scaled(d *description) voice {
 	v.noiseScale, v.noiseW, v.lengthScale = 0.667, 0.8, 1.0
 	if d == nil {
@@ -79,16 +79,15 @@ func (v voice) scaled(d *description) voice {
 	return v
 }
 
-// fetch returns a listed voice's files, downloaded on first use through the job profile's proxy and authorities. The voice's folder is the
-// unpacked archive's folder with the single model file.
+// fetch downloads and unpacks a listed Piper voice archive on first use.
 func fetch(ctx context.Context, job *speech.Job, name string) (voice, error) {
 	row, err := listed(ctx, job, name)
 	if err != nil {
-		return voice{}, fmt.Errorf("Piper voice %q can't be fetched: %s Pick a listed voice, or give an .onnx voice file's path.", name,
+		return voice{}, fmt.Errorf("Failed to fetch Piper voice %q: %s Choose a listed voice or provide a path to an .onnx file.", name,
 			strs.Sentence(err.Error()))
 	}
 	if row.Kind != speech.KindVoice {
-		return voice{}, fmt.Errorf("%s is not a Piper voice. Pick a listed voice, or give an .onnx voice file's path.", name)
+		return voice{}, fmt.Errorf("%s is not a Piper voice. Choose a listed voice or provide a path to an .onnx file.", name)
 	}
 	archive := asset(row)
 	tree, err := job.Speech.Tree(ctx, job.Config.Getenv, archive)
@@ -107,8 +106,7 @@ func fetch(ctx context.Context, job *speech.Job, name string) (voice, error) {
 	return v.scaled(d), nil
 }
 
-// voiceFolder returns the unpacked voice archive's folder with the single model file: the tree itself, otherwise its first such folder in
-// name order.
+// voiceFolder finds the directory in tree containing a single .onnx model file.
 func voiceFolder(tree string) (string, []string, error) {
 	candidates := []string{tree}
 	if entries, err := os.ReadDir(tree); err == nil {
@@ -129,10 +127,10 @@ func voiceFolder(tree string) (string, []string, error) {
 			return "", nil, fmt.Errorf("%s has %d model files, expected one", dir, len(models))
 		}
 	}
-	return "", nil, errors.New("it has no model file")
+	return "", nil, errors.New("archive contains no .onnx model file")
 }
 
-// metadata returns one ONNX model metadata entry in protobuf wire form
+// metadata encodes a single ONNX metadata key-value entry in protobuf wire format.
 func metadata(key, value string) []byte {
 	entry := append([]byte{0x0a}, binary.AppendUvarint(nil, uint64(len(key)))...)
 	entry = append(entry, key...)
@@ -142,7 +140,7 @@ func metadata(key, value string) []byte {
 	return append(binary.AppendUvarint([]byte{0x72}, uint64(len(entry))), entry...)
 }
 
-// tokens returns a voice's token table, one symbol and its first id per line in id order
+// tokens builds a tokens.txt table sorted by token ID from d.
 func tokens(d *description) []byte {
 	type row struct {
 		symbol string
@@ -162,7 +160,7 @@ func tokens(d *description) []byte {
 	return []byte(out.String())
 }
 
-// Writes the engine's form of a voice Piper published as a model with a description beside it
+// convert writes a sherpa-compatible voice.onnx with embedded metadata and tokens.txt into dir.
 func convert(model string, d *description, dir string) error {
 	src, err := os.Open(model)
 	if err != nil {
@@ -191,12 +189,10 @@ func convert(model string, d *description, dir string) error {
 	return os.WriteFile(filepath.Join(dir, "tokens.txt"), tokens(d), 0o644)
 }
 
-// settleWait is the time limit for a voice's files to settle before it is converted
+// settleWait is the timeout for waiting on voice files to finish writing before conversion.
 const settleWait = 10 * time.Second
 
-// settledVersions returns the files' versions at the paths (fsx.Settled), joined, after all files are settled: a file changed a moment ago
-// can change again without a new version, so data saved under its version is read only after it settled. It returns an error when the
-// files keep changing or the context ends
+// settledVersions waits until all given files stabilize and returns their combined version signature.
 func settledVersions(ctx context.Context, paths ...string) (string, error) {
 	deadline := time.Now().Add(settleWait)
 	for {
@@ -209,7 +205,7 @@ func settledVersions(ctx context.Context, paths ...string) (string, error) {
 			return joined, nil
 		}
 		if time.Now().After(deadline) {
-			return "", fmt.Errorf("%s keeps changing, so the voice is not converted yet. Try again once it is in place.", paths[0])
+			return "", fmt.Errorf("%s is still being modified; try again once the file copy completes.", paths[0])
 		}
 		select {
 		case <-ctx.Done():
@@ -219,14 +215,13 @@ func settledVersions(ctx context.Context, paths ...string) (string, error) {
 	}
 }
 
-// adopt returns the voice for a model file you already have: a Piper voice with its .onnx.json, or a voice already converted for the
-// engine. The phonemizer data is fetched through the job profile's proxy and authorities
+// adopt loads a local .onnx voice file, converting standard Piper models with their .onnx.json metadata on demand.
 func adopt(ctx context.Context, job *speech.Job, model string) (voice, error) {
 	sp := job.Speech
 	if _, err := os.Stat(model); err != nil {
 		return voice{}, err
 	}
-	// The voice converted from them is kept under the versions of the model and its description, taken before either is read
+	// Key converted outputs by the stable file version signatures read before conversion.
 	versions, err := settledVersions(ctx, model, model+".json")
 	if err != nil {
 		return voice{}, err
@@ -236,7 +231,7 @@ func adopt(ctx context.Context, job *speech.Job, model string) (voice, error) {
 	if errors.Is(err, os.ErrNotExist) {
 		table, data := filepath.Join(dir, "tokens.txt"), filepath.Join(dir, "espeak-ng-data")
 		if !fsx.Exists(table) {
-			return voice{}, fmt.Errorf("%s has no %s beside it, a Piper voice is an .onnx file with its .onnx.json", model, filepath.Base(model)+".json")
+			return voice{}, fmt.Errorf("%s is missing %s; a Piper voice requires an .onnx file alongside its .onnx.json metadata", model, filepath.Base(model)+".json")
 		}
 		return voice{model: model, tokens: table, data: data}.scaled(nil), nil
 	}
@@ -244,14 +239,14 @@ func adopt(ctx context.Context, job *speech.Job, model string) (voice, error) {
 		return voice{}, err
 	}
 	if d.PhonemeType != "" && d.PhonemeType != "espeak" {
-		return voice{}, fmt.Errorf("%s uses %s phonemes, the speech engine runs Piper voices built on espeak phonemes", model, d.PhonemeType)
+		return voice{}, fmt.Errorf("%s uses %s phonemes, but only espeak-based Piper voices are supported", model, d.PhonemeType)
 	}
 	if len(d.PhonemeIDMap) == 0 || d.Audio.SampleRate <= 0 || d.Espeak.Voice == "" {
-		return voice{}, fmt.Errorf("%s.json lacks a Piper voice's phoneme table, sample rate or espeak voice", model)
+		return voice{}, fmt.Errorf("%s.json is missing required phoneme_id_map, sample_rate, or espeak.voice fields", model)
 	}
 	data, err := listed(ctx, job, espeakAsset)
 	if err != nil {
-		return voice{}, fmt.Errorf("The phonemizer data for %s can't be fetched: %w", model, err)
+		return voice{}, fmt.Errorf("Failed to fetch phonemizer data for %s: %w", model, err)
 	}
 	espeak, err := sp.Tree(ctx, job.Config.Getenv, asset(data))
 	if err != nil {
@@ -286,7 +281,7 @@ func adopt(ctx context.Context, job *speech.Job, model string) (voice, error) {
 	return v.scaled(d), nil
 }
 
-// options returns the voice's engine options at its scales
+// options builds sherpa VoiceOptions for this voice.
 func (v voice) options(threads int) sherpa.VoiceOptions {
 	return sherpa.VoiceOptions{Model: v.model, Tokens: v.tokens, DataDir: v.data, NoiseScale: float32(v.noiseScale), NoiseScaleW: float32(v.noiseW),
 		LengthScale: float32(v.lengthScale), Threads: threads}

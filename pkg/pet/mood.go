@@ -5,22 +5,20 @@ import (
 	"time"
 )
 
-// How long a pet shows how something that just happened went, such as a reply that ended, before it goes back to what it does
+// Beat is the display duration for transient event states (failures, cheers, completed turns).
 const Beat = 1600 * time.Millisecond
 
-// What moves a pet: what the session it watches is doing, and when things last happened in it
+// Signals captures the current session state and event timestamps driving pet mood.
 type Signals struct {
-	// A reply is under way, it waits on the user for an approval or an answer, it runs a tool, it thinks before it writes
+	// Active session flags: generating a reply, awaiting user input, running a tool, or reasoning.
 	Busy, Waiting, Tool, Thinking bool
-	// When a reply last ended well, when one failed, when the user last wrote something fond to it and when anything last happened in
-	// it. Zero for never
+	// Timestamps for the last successful reply, failure, user praise, and any activity; zero if never.
 	Ended, Failed, Cheered, Last time.Time
-	// The reply that ended last left every task of its list done
+	// True if the most recent completed turn finished all tasks.
 	Finished bool
 }
 
-// State the signals show at the moment, the most telling first: a failure, joy, a reply that ended well, a wait on the user, a tool at
-// work, thinking, any work. Asleep once nothing happened for as long as sleep, never for no sleep. Idle otherwise
+// Mood derives the highest-priority pet State from s at time now, transitioning to Asleep after sleep inactivity if sleep > 0.
 func Mood(s Signals, now time.Time, sleep time.Duration) State {
 	recent := func(at time.Time) bool { return !at.IsZero() && now.Sub(at) < Beat && !now.Before(at) }
 	switch {
@@ -44,11 +42,11 @@ func Mood(s Signals, now time.Time, sleep time.Duration) State {
 	return Idle
 }
 
-// Words of affection or thanks aimed at the agent, hearts and the less than three among them, but not a broken heart
+// Matches expressions of praise, gratitude, or heart emojis (excluding broken hearts).
 var fond = regexp.MustCompile(`(?i)\bgood\s*bot\b|\bi\s*(?:love|luv)\s*(?:you|u|ya)\b|\b(?:love|luv)\s*(?:you|u|ya)\b|\bily(?:sm)?\b|` +
 	`\bthank\s*(?:you|u)\b|\b(?:thanks|thx|tysm|ty)\b|<3+|[❤♥🥰😍😘💕💖💗💞💛💜💚💙💓💘💝🩷]`)
 
-// Whether a message a user wrote is fond of the agent, which makes a pet jump for joy
+// Fond reports whether text contains praise or affection that triggers a Jump reaction.
 func Fond(text string) bool {
 	return fond.MatchString(text)
 }

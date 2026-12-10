@@ -128,7 +128,7 @@ func (x *StatusRequest) GetDirectory() string {
 
 type StatusResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Repository the folder is in, empty outside one
+	// Repository root path, or empty if directory is outside a git repository.
 	Repo          string `protobuf:"bytes,1,opt,name=repo,proto3" json:"repo,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -649,11 +649,11 @@ func (x *Archive) GetPath() string {
 
 type AuditRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Repository, or a folder in one
+	// Git repository root or subdirectory inside it.
 	Directory string `protobuf:"bytes,1,opt,name=directory,proto3" json:"directory,omitempty"`
-	// Reapable trees younger than this many days are kept
+	// Minimum age in days before prunable worktrees are flagged for removal.
 	OlderThan *float64 `protobuf:"fixed64,2,opt,name=older_than,json=olderThan,proto3,oneof" json:"older_than,omitempty"`
-	// Profile whose worktree settings and records the audit reads, the one in use when empty
+	// Target profile for worktree settings and records; defaults to the active profile when empty.
 	Profile       string `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -922,15 +922,15 @@ type PruneRequest struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	Directory string                 `protobuf:"bytes,1,opt,name=directory,proto3" json:"directory,omitempty"`
 	DryRun    bool                   `protobuf:"varint,2,opt,name=dry_run,json=dryRun,proto3" json:"dry_run,omitempty"`
-	// Only trees idle for at least this many days are reaped
+	// Minimum idle age in days required before pruning a worktree.
 	OlderThan    *float64 `protobuf:"fixed64,3,opt,name=older_than,json=olderThan,proto3,oneof" json:"older_than,omitempty"`
 	TreesOnly    bool     `protobuf:"varint,4,opt,name=trees_only,json=treesOnly,proto3" json:"trees_only,omitempty"`
 	BranchesOnly bool     `protobuf:"varint,5,opt,name=branches_only,json=branchesOnly,proto3" json:"branches_only,omitempty"`
-	// The automatic sweep and the registrations of missing trees first, as the command line runs it. The attended reclaim alone when false
+	// If true, runs automatic sweep and missing-tree registration cleanup first (CLI behavior); if false, runs attended pruning only.
 	Sweep bool `protobuf:"varint,6,opt,name=sweep,proto3" json:"sweep,omitempty"`
-	// Tree never reclaimed, the one the session works in
+	// Worktree path to exclude from pruning (typically the active session's worktree).
 	Keep string `protobuf:"bytes,7,opt,name=keep,proto3" json:"keep,omitempty"`
-	// Profile whose worktree settings and records the prune follows, the one in use when empty
+	// Target profile for worktree settings and records; defaults to the active profile when empty.
 	Profile       string `protobuf:"bytes,8,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1025,10 +1025,10 @@ func (x *PruneRequest) GetProfile() string {
 type PruneResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Repo  string                 `protobuf:"bytes,1,opt,name=repo,proto3" json:"repo,omitempty"`
-	// What the sweep planned for every tree, and what it did
+	// Planned sweep decisions and executed actions.
 	Sweep   []*Decision `protobuf:"bytes,2,rep,name=sweep,proto3" json:"sweep,omitempty"`
 	Actions []string    `protobuf:"bytes,3,rep,name=actions,proto3" json:"actions,omitempty"`
-	// Trees kept for the work they hold
+	// Worktrees preserved because they contain unmerged or dirty work.
 	Preserved     []*TreeRecord `protobuf:"bytes,4,rep,name=preserved,proto3" json:"preserved,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1095,9 +1095,9 @@ func (x *PruneResponse) GetPreserved() []*TreeRecord {
 type RestoreRequest struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	Directory string                 `protobuf:"bytes,1,opt,name=directory,proto3" json:"directory,omitempty"`
-	// Archive, or tree, by name
+	// Archive or worktree name to restore.
 	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	// Folder to restore into in place of the tree's own
+	// Destination directory override; defaults to the original worktree path when empty.
 	Path          string `protobuf:"bytes,3,opt,name=path,proto3" json:"path,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1162,7 +1162,7 @@ type RestoreResponse struct {
 	Head     string                 `protobuf:"bytes,4,opt,name=head,proto3" json:"head,omitempty"`
 	Ref      string                 `protobuf:"bytes,5,opt,name=ref,proto3" json:"ref,omitempty"`
 	Skipped  []*Skipped             `protobuf:"bytes,6,rep,name=skipped,proto3" json:"skipped,omitempty"`
-	// Why the archive could not be restored, the tree kept as it is
+	// Restoration error message if restoration failed (original worktree remains untouched).
 	Error         string `protobuf:"bytes,7,opt,name=error,proto3" json:"error,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1250,13 +1250,13 @@ func (x *RestoreResponse) GetError() string {
 type CreateRequest struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	Directory string                 `protobuf:"bytes,1,opt,name=directory,proto3" json:"directory,omitempty"`
-	// Name of the tree, a generated one when empty
+	// Worktree name, or empty to generate one automatically.
 	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	// Process the tree is locked for
+	// PID locking the newly created worktree.
 	Pid int64 `protobuf:"varint,3,opt,name=pid,proto3" json:"pid,omitempty"`
-	// The tree is a launch's own: stale trees are pruned first, and it is recorded so a resume makes it again
+	// If true, marks this as a launch worktree: prunes stale worktrees first and records it for session resume recreation.
 	Launch bool `protobuf:"varint,4,opt,name=launch,proto3" json:"launch,omitempty"`
-	// Profile whose worktree settings make the tree and whose records keep it, the one in use when empty
+	// Target profile for worktree settings and records; defaults to the active profile when empty.
 	Profile       string `protobuf:"bytes,5,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1329,11 +1329,11 @@ func (x *CreateRequest) GetProfile() string {
 
 type CreateResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Repository of the folder, empty outside one
+	// Repository root path, or empty if outside a git repository.
 	Repo string `protobuf:"bytes,1,opt,name=repo,proto3" json:"repo,omitempty"`
-	// Tree made, none when that failed
+	// Created worktree, or unset if creation failed.
 	Tree *Tree `protobuf:"bytes,2,opt,name=tree,proto3" json:"tree,omitempty"`
-	// What happened, line by line
+	// Line-by-line status output.
 	Lines         []string `protobuf:"bytes,3,rep,name=lines,proto3" json:"lines,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1394,7 +1394,7 @@ type EnterRequest struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	SessionId string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
 	Tree      *Tree                  `protobuf:"bytes,2,opt,name=tree,proto3" json:"tree,omitempty"`
-	// Profile the session runs on, the one in use when empty: a session of another profile is not found
+	// Session profile; defaults to the active profile when empty (sessions in other profiles are not matched).
 	Profile       string `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1498,7 +1498,7 @@ func (x *EnterResponse) GetLines() []string {
 type StateRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Tree  *Tree                  `protobuf:"bytes,1,opt,name=tree,proto3" json:"tree,omitempty"`
-	// Process that doesn't count as working in the tree
+	// PID to ignore when checking whether another process is using the worktree.
 	Pid           int64 `protobuf:"varint,2,opt,name=pid,proto3" json:"pid,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1550,9 +1550,9 @@ func (x *StateRequest) GetPid() int64 {
 
 type StateResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// dirty, unpushed, or empty for a tree clean and pushed or gone
+	// Worktree state: dirty, unpushed, or empty if clean/pushed or missing.
 	State string `protobuf:"bytes,1,opt,name=state,proto3" json:"state,omitempty"`
-	// Another process still works in the tree
+	// True if another process is actively using the worktree.
 	InUse         bool `protobuf:"varint,2,opt,name=in_use,json=inUse,proto3" json:"in_use,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1605,13 +1605,13 @@ func (x *StateResponse) GetInUse() bool {
 type SettleRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Tree  *Tree                  `protobuf:"bytes,1,opt,name=tree,proto3" json:"tree,omitempty"`
-	// keep, archive or discard, empty for none asked
+	// Disposition choice: keep, archive, or discard (empty if unprompted).
 	Choice string `protobuf:"bytes,2,opt,name=choice,proto3" json:"choice,omitempty"`
-	// The tree is a launch's own: kept for the session that worked in it when anything still needs it
+	// If true, preserves launch worktree associations for the session if needed.
 	Launch bool `protobuf:"varint,3,opt,name=launch,proto3" json:"launch,omitempty"`
-	// Process that doesn't count as working in the tree
+	// PID to ignore when checking whether another process is using the worktree.
 	Pid int64 `protobuf:"varint,4,opt,name=pid,proto3" json:"pid,omitempty"`
-	// Profile whose worktree settings and records the tree is settled by, the one in use when empty
+	// Target profile for worktree settings and records; defaults to the active profile when empty.
 	Profile       string `protobuf:"bytes,5,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1685,7 +1685,7 @@ func (x *SettleRequest) GetProfile() string {
 type SettleResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Lines []string               `protobuf:"bytes,1,rep,name=lines,proto3" json:"lines,omitempty"`
-	// The tree is gone
+	// True if the worktree was removed.
 	Gone          bool `protobuf:"varint,2,opt,name=gone,proto3" json:"gone,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1738,7 +1738,7 @@ func (x *SettleResponse) GetGone() bool {
 type RecreateRequest struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	SessionId string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	// Profile the session runs on, the one in use when empty: a session of another profile is not found
+	// Session profile; defaults to the active profile when empty (sessions in other profiles are not matched).
 	Profile       string `protobuf:"bytes,2,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1790,7 +1790,7 @@ func (x *RecreateRequest) GetProfile() string {
 
 type RecreateResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Tree made again, empty when there was none to make
+	// Recreated worktree path, or empty if no worktree needed recreation.
 	Path          string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

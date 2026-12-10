@@ -9,7 +9,7 @@ import (
 	"syscall"
 )
 
-// Exit code of a finished process, the negated number of the signal that ended one a signal ended
+// ExitCode returns the process exit code, or the negated signal number if terminated by a signal.
 func ExitCode(state *os.ProcessState) int {
 	if status, ok := state.Sys().(syscall.WaitStatus); ok && status.Signaled() {
 		return -int(status.Signal())
@@ -17,10 +17,10 @@ func ExitCode(state *os.ProcessState) int {
 	return state.ExitCode()
 }
 
-// Keeps a child from opening a console window of its own, which only Windows gives it
+// HideWindow is a no-op on Unix.
 func HideWindow(*exec.Cmd) {}
 
-// Whether no process with the pid runs, signal zero asking without sending anything: one this process may not signal still runs
+// Gone reports whether no process with pid exists (returns false on EPERM).
 func Gone(pid int) bool {
 	return errors.Is(syscall.Kill(pid, 0), syscall.ESRCH)
 }

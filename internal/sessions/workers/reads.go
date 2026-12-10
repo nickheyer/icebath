@@ -10,51 +10,45 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// The receipted reads a summarizer makes through its execution. Each names a target session it must be able to read: a session on the
-// lineage of the worker session from its root to its tip, or on the compression chain of the worker session. Any other target is
-// permission_denied, and a target that is not identity text is invalid_params. Each read is one operation of the receipt stream, so the
-// fences and the replay of a stored receipt answer before the payload is judged, and a refused read leaves the sequence free. A read
-// changes no row, so it leaves the runtime revision alone. Its receipt replays the answer recorded at the time until the execution ends.
-// Then the store compacts every receipt whose answer has a session or messages key, so a late replay of a context or history read is
-// stale_generation, while a lineage receipt keeps its answer.
+// Receipted read operations used by a summarizer on the worker session's lineage
+// or compression chain. Receipts for context and history reads are compacted when
+// the execution finishes, while lineage receipts remain replayable.
 const (
-	// OpCompressionContext reads the record of the target session with its stored system prompt and tool list
+	// OpCompressionContext reads the target session record, system prompt, and tool list.
 	OpCompressionContext = "compression.context"
-	// OpCompressionLineage reads the lineage facts of the target session
+	// OpCompressionLineage reads the lineage facts for the target session.
 	OpCompressionLineage = "compression.lineage"
-	// OpCompressionHistory reads the conversation of the target session the way the model or the user reads it
+	// OpCompressionHistory reads the conversation transcript for the target session.
 	OpCompressionHistory = "compression.history"
 )
 
-// ReadOperations returns every read operation of the receipt stream, the closed family a store runs for the typed verbs in this file.
+// ReadOperations returns all read operations in the receipt stream.
 func ReadOperations() []string {
 	return []string{OpCompressionContext, OpCompressionLineage, OpCompressionHistory}
 }
 
-// TargetPayload returns the payload of a context read or a lineage read: the one key target, naming the session to read.
+// TargetPayload returns the {"target": target} payload for context and lineage reads.
 func TargetPayload(target string) map[string]any {
 	return map[string]any{"target": target}
 }
 
-// HistoryRead is the payload of a history read: the target session and the five switches of the read. The store refuses a payload with
-// any other key or with a switch that is not a bool as invalid_params, after the fences.
+// HistoryRead is the payload for compression.history, always including all six keys.
 type HistoryRead struct {
-	// Target names the session whose conversation the read returns
+	// Target specifies the session to read the conversation from.
 	Target string
-	// Ancestors reads the whole resume lineage that ends at the target, oldest session first, in place of the target alone
+	// Ancestors reads the full resume lineage ending at Target, oldest session first.
 	Ancestors bool
-	// Inactive reads every row, the rows a rewind or a summary took out of the model view included
+	// Inactive includes rows deactivated by rewind or summary.
 	Inactive bool
-	// Repair mends the role order of the rows the way a resume does before the model reads them
+	// Repair repairs role alternation before returning messages.
 	Repair bool
-	// RowIDs keeps the stored row id on each message
+	// RowIDs includes the stored database row ID on each message.
 	RowIDs bool
-	// Compacted reads the rows a summary folded away as well, one row for each message: the row the user sees. Without Inactive it is the
-	// view the user sees, where a message whose newest row was removed stays hidden
+	// Compacted includes rows folded by a summary (one row per message).
 	Compacted bool
 }
 
-// Payload returns the six keys of the read.
+// Payload returns the six keys for compression.history.
 func (h HistoryRead) Payload() map[string]any {
 	return map[string]any{
 		"target":             h.Target,
@@ -66,39 +60,36 @@ func (h HistoryRead) Payload() map[string]any {
 	}
 }
 
-// SessionContext is the answer of a context read: the whole record of the target session, its fork point included, with the system
-// prompt and the tool list it stored. On the wire the record is the session key, so the store compacts the receipt once the execution
-// ends, and the prompt and the tool list sit beside it under system_prompt and tool_names, with the summary state under the column names
-// the session row keeps it in.
+// SessionContext is the response from compression.context, containing the session
+// record, stored system prompt, tool list, and summary cooldown state.
 type SessionContext struct {
-	// Session is the record of the target session, which every answer has
+	// Session is the target session protobuf record (required).
 	Session *sessionsv1.Session
-	// SystemPrompt is the stored system prompt of the target, empty when it stored none
+	// SystemPrompt is the stored system prompt, or empty if unset.
 	SystemPrompt string
-	// Tools is the stored tool list of the target as its JSON text, empty when it stored none
+	// Tools is the stored JSON tool list, or empty if unset.
 	Tools string
-	// Compression is the summary state the target session keeps beside its record, as stored
+	// Compression is the session's stored summary state.
 	Compression CompressionState
 }
 
-// CompressionState is the summary state a session keeps beside its record, each value as stored: the failure cooldown, the three counts
-// and the recovery deadline. A summarizer guards its next summary with it.
+// CompressionState contains the summary cooldown, streak counters, and recovery deadline stored on a session.
 type CompressionState struct {
-	// CooldownUntil is when the summary failure cooldown ends in Unix seconds, nil when none is stored
+	// CooldownUntil is the failure cooldown expiry in Unix seconds, or nil if unset.
 	CooldownUntil *float64
-	// CooldownError is the diagnostic of the summary failure that set the cooldown, nil when none is stored
+	// CooldownError is the failure diagnostic that triggered the cooldown, or nil if unset.
 	CooldownError *string
-	// Fallback counts the summaries in a row that fell back to the plain cut without the summary model
+	// Fallback counts consecutive summaries that used fallback handling without calling the summary model.
 	Fallback int64
-	// Ineffective counts the compressions in a row that left the context about as large as before
+	// Ineffective counts consecutive compressions that freed too little context.
 	Ineffective int64
-	// Overload counts the summaries in a row that gave up on a summary model that stayed overloaded
+	// Overload counts consecutive summaries that aborted due to an overloaded summary model.
 	Overload int64
-	// Recovery is when the recovery clock runs out in Unix seconds, any finite number as written, nil when the clock is not armed
+	// Recovery is the recovery deadline in Unix seconds, or nil if disarmed.
 	Recovery *float64
 }
 
-// contextWire is the wire shape of a SessionContext
+// contextWire is the JSON wire encoding for SessionContext.
 type contextWire struct {
 	Session       json.RawMessage `json:"session"`
 	SystemPrompt  string          `json:"system_prompt"`
@@ -111,11 +102,10 @@ type contextWire struct {
 	Recovery      *float64        `json:"compression_recovery_deadline"`
 }
 
-// MarshalJSON returns the answer the store records for a context read: the record as protojson writes it with the proto field names,
-// beside the prompt, the tool list and the summary state. A context without a record has no answer, so it fails.
+// MarshalJSON encodes SessionContext with proto field names, failing if Session is nil.
 func (c SessionContext) MarshalJSON() ([]byte, error) {
 	if c.Session == nil {
-		return nil, errors.New("a context answer needs the session record")
+		return nil, errors.New("context response requires a session record")
 	}
 	data, err := protojson.MarshalOptions{UseProtoNames: true}.Marshal(c.Session)
 	if err != nil {
@@ -127,15 +117,14 @@ func (c SessionContext) MarshalJSON() ([]byte, error) {
 		Recovery: state.Recovery})
 }
 
-// UnmarshalJSON reads a recorded context answer. An answer without a session record, or with a record that does not decode, is a
-// permanent store failure.
+// UnmarshalJSON decodes a stored context response, failing permanently if Session is missing or invalid.
 func (c *SessionContext) UnmarshalJSON(data []byte) error {
 	var wire contextWire
 	if err := json.Unmarshal(data, &wire); err != nil {
 		return opUnreadable(OpCompressionContext, err)
 	}
 	if wire.Session == nil || string(wire.Session) == "null" {
-		return opUnreadable(OpCompressionContext, errors.New("the session record is missing"))
+		return opUnreadable(OpCompressionContext, errors.New("session record is missing"))
 	}
 	session := &sessionsv1.Session{}
 	if err := protojson.Unmarshal(wire.Session, session); err != nil {
@@ -147,25 +136,23 @@ func (c *SessionContext) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// LineageView is the answer of a lineage read. Readable lists the sessions the worker may read, computed for the worker session and
-// not for the target, so an id can repeat in it. Every other field is a fact about the target.
+// LineageView is the response from compression.lineage.
+// Readable lists sessions readable by the worker, while all other fields describe the target.
 type LineageView struct {
-	// Readable lists the worker session lineage from its root to its tip, followed by its compression chain
+	// Readable lists sessions on the worker lineage from root to tip and its compression chain.
 	Readable []string
-	// Lineage lists the compression lineage of the target, oldest first
+	// Lineage lists the target's compression lineage, oldest first.
 	Lineage []string
-	// Root is the conversation root of the target, Tip the newest continuation in its compression chain and Resume the session a resume
-	// of the target opens
+	// Root is the target conversation root, Tip is the latest compression continuation, and Resume is the resume session ID.
 	Root, Tip, Resume string
-	// Fork and Source are the declared scope identity of the target: whether it is an explicit fork child, and the surface its scope
-	// was declared on
+	// Fork and Source describe the target's declared scope identity.
 	Fork   bool
 	Source string
-	// ToolRoot is the session whose tool rotation the target follows
+	// ToolRoot is the session providing the tool rotation that the target follows.
 	ToolRoot string
 }
 
-// lineageWire is the wire shape of a LineageView. Identity is the pair [fork, source]
+// lineageWire is the JSON wire encoding for LineageView.
 type lineageWire struct {
 	Readable []string          `json:"readable_ids"`
 	Lineage  []string          `json:"lineage"`
@@ -176,8 +163,7 @@ type lineageWire struct {
 	ToolRoot string            `json:"tool_root"`
 }
 
-// MarshalJSON returns the answer the store records for a lineage read. A nil list goes out as an empty list, and the scope identity as
-// the pair [fork, source].
+// MarshalJSON encodes LineageView, ensuring non-nil lists and encoding identity as [fork, source].
 func (v LineageView) MarshalJSON() ([]byte, error) {
 	fork, err := json.Marshal(v.Fork)
 	if err != nil {
@@ -198,15 +184,14 @@ func (v LineageView) MarshalJSON() ([]byte, error) {
 		Identity: []json.RawMessage{fork, source}, ToolRoot: v.ToolRoot})
 }
 
-// UnmarshalJSON reads a recorded lineage answer. An answer without the two lists, or whose identity is not a pair of a bool and a
-// string, is a permanent store failure.
+// UnmarshalJSON decodes a stored lineage response, failing permanently if lists or identity are invalid.
 func (v *LineageView) UnmarshalJSON(data []byte) error {
 	var wire lineageWire
 	if err := json.Unmarshal(data, &wire); err != nil {
 		return opUnreadable(OpCompressionLineage, err)
 	}
 	if wire.Readable == nil || wire.Lineage == nil || len(wire.Identity) != 2 {
-		return opUnreadable(OpCompressionLineage, errors.New("the lists or the scope identity pair are missing"))
+		return opUnreadable(OpCompressionLineage, errors.New("lineage lists or identity pair missing"))
 	}
 	read := LineageView{Readable: wire.Readable, Lineage: wire.Lineage, Root: wire.Root, Tip: wire.Tip, Resume: wire.Resume,
 		ToolRoot: wire.ToolRoot}
@@ -220,19 +205,17 @@ func (v *LineageView) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// History is the answer of a history read: the messages of the conversation in the order the read gives them. On the wire they are the
-// messages key, so the store compacts the receipt once the execution ends.
+// History is the response from compression.history containing the returned messages.
 type History struct {
 	Messages []*sessionsv1.Message
 }
 
-// historyWire is the wire shape of a History
+// historyWire is the JSON wire encoding for History.
 type historyWire struct {
 	Messages []json.RawMessage `json:"messages"`
 }
 
-// MarshalJSON returns the answer the store records for a history read: each message as its protojson object with the proto field
-// names.
+// MarshalJSON encodes History messages as protojson objects using proto field names.
 func (h History) MarshalJSON() ([]byte, error) {
 	rows, err := opMessages(h.Messages)
 	if err != nil {
@@ -241,15 +224,14 @@ func (h History) MarshalJSON() ([]byte, error) {
 	return json.Marshal(map[string]any{"messages": rows})
 }
 
-// UnmarshalJSON reads a recorded history answer. An answer without the messages list, or with a row that does not decode into a
-// message, is a permanent store failure.
+// UnmarshalJSON decodes a stored history response, failing permanently if messages are missing or invalid.
 func (h *History) UnmarshalJSON(data []byte) error {
 	var wire historyWire
 	if err := json.Unmarshal(data, &wire); err != nil {
 		return opUnreadable(OpCompressionHistory, err)
 	}
 	if wire.Messages == nil {
-		return opUnreadable(OpCompressionHistory, errors.New("the messages key is missing"))
+		return opUnreadable(OpCompressionHistory, errors.New("messages key is missing"))
 	}
 	messages, err := opStoredMessages(wire.Messages)
 	if err != nil {
@@ -259,8 +241,7 @@ func (h *History) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// CompressionContext runs compression.context with {"target"} and answers the whole record of target with its stored system prompt and
-// tool list, the record a replay recorded then while the execution lives.
+// CompressionContext runs compression.context and returns the target session record, prompt, tools, and summary state.
 func CompressionContext(ctx context.Context, p Producer, target string) (SessionContext, error) {
 	raw, err := Send(ctx, p, OpCompressionContext, TargetPayload(target))
 	if err != nil {
@@ -273,8 +254,7 @@ func CompressionContext(ctx context.Context, p Producer, target string) (Session
 	return answer, nil
 }
 
-// CompressionLineage runs compression.lineage with {"target"} and answers the lineage facts of target, with the sessions the execution
-// may read.
+// CompressionLineage runs compression.lineage and returns lineage facts and readable session IDs for target.
 func CompressionLineage(ctx context.Context, p Producer, target string) (LineageView, error) {
 	raw, err := Send(ctx, p, OpCompressionLineage, TargetPayload(target))
 	if err != nil {
@@ -287,8 +267,7 @@ func CompressionLineage(ctx context.Context, p Producer, target string) (Lineage
 	return answer, nil
 }
 
-// CompressionHistory runs compression.history with the six keys of read and answers the conversation the way the store loads it for
-// the model or the user: the resume lineage with Ancestors, every row with Inactive, and one row for each message with Compacted.
+// CompressionHistory runs compression.history and returns the loaded messages for read.
 func CompressionHistory(ctx context.Context, p Producer, read HistoryRead) ([]*sessionsv1.Message, error) {
 	raw, err := Send(ctx, p, OpCompressionHistory, read.Payload())
 	if err != nil {

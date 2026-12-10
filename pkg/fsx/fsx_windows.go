@@ -16,20 +16,18 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// Exit code GetExitCodeProcess reports for a process still running
+// stillActive is the GetExitCodeProcess status code for a running Windows process.
 const stillActive = 259
 
-// Windows follows no planted link when opening a lock file
+// noFollow is 0 on Windows because lock files do not traverse symlinks during open.
 const noFollow = 0
 
-// lockSys keeps a lock wait's Overlapped inside the wait, which lives on the heap.
-// Windows writes into it after LockFileEx returned, so it must not sit on a stack that the Go runtime moves.
+// lockSys stores an Overlapped struct on the heap inside lockWait because Windows writes to it asynchronously after LockFileEx returns.
 type lockSys struct {
 	overlapped windows.Overlapped
 }
 
-// lockCall runs one lock call on ol, and waits for Windows to finish it when it is left pending.
-// Windows writes into ol until then, so ol must sit on the heap.
+// lockCall invokes a LockFileEx or UnlockFileEx call on ol and waits if it completes asynchronously.
 func lockCall(f *os.File, ol *windows.Overlapped, call func(windows.Handle, *windows.Overlapped) error) error {
 	h := windows.Handle(f.Fd())
 	err := call(h, ol)
@@ -40,7 +38,7 @@ func lockCall(f *os.File, ol *windows.Overlapped, call func(windows.Handle, *win
 	return err
 }
 
-// heapOverlapped returns a new Overlapped pinned on the heap, and the function that unpins it.
+// heapOverlapped allocates and pins a heap Overlapped struct, returning it and its unpin callback.
 func heapOverlapped() (*windows.Overlapped, func()) {
 	pin := new(runtime.Pinner)
 	ol := new(windows.Overlapped)
@@ -48,7 +46,7 @@ func heapOverlapped() (*windows.Overlapped, func()) {
 	return ol, pin.Unpin
 }
 
-// One attempt at the exclusive lock of the first byte without waiting, false and no error when another handle holds it
+// tryLock attempts a non-blocking exclusive lock on the first byte of f, returning false with nil error on contention.
 func tryLock(f *os.File) (bool, error) {
 	ol, unpin := heapOverlapped()
 	defer unpin()
@@ -64,7 +62,7 @@ func tryLock(f *os.File) (bool, error) {
 	return false, &fs.PathError{Op: "lock", Path: f.Name(), Err: err}
 }
 
-// waitLock locks the first byte of the wait's file exclusively, blocked while another handle holds it.
+// waitLock acquires a blocking exclusive lock on the first byte of w.f.
 func waitLock(w *lockWait) error {
 	err := lockCall(w.f, &w.sys.overlapped, func(h windows.Handle, ol *windows.Overlapped) error {
 		return windows.LockFileEx(h, windows.LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, ol)
@@ -75,7 +73,7 @@ func waitLock(w *lockWait) error {
 	return nil
 }
 
-// Releases the lock f holds
+// unlock releases the byte-range lock on f.
 func unlock(f *os.File) error {
 	ol, unpin := heapOverlapped()
 	defer unpin()
@@ -88,7 +86,7 @@ func unlock(f *os.File) error {
 	return nil
 }
 
-// What Windows tells of a file through a handle as FILE_STANDARD_INFO lays it out
+// standardInfo mirrors the Windows FILE_STANDARD_INFO layout.
 type standardInfo struct {
 	AllocationSize int64
 	EndOfFile      int64
@@ -97,9 +95,7 @@ type standardInfo struct {
 	Directory      bool
 }
 
-// Whether the file whose lock f holds still has a name, asked of the file and not of its name: Windows tells through the handle how
-// many names the file has left and whether it goes with its last handle. The lock is not asked for again, as Windows gives no lock
-// twice to one handle
+// Linked reports whether f still has at least one link and is not marked delete-pending.
 func Linked(f *os.File) bool {
 	var info standardInfo
 	err := windows.GetFileInformationByHandleEx(windows.Handle(f.Fd()), windows.FileStandardInfo, (*byte)(unsafe.Pointer(&info)),
@@ -107,7 +103,7 @@ func Linked(f *os.File) bool {
 	return err == nil && !info.DeletePending && info.NumberOfLinks > 0
 }
 
-// Whether no process with the pid is running, one this process may not open still counting as alive
+// processGone reports whether no process exists for pid (inaccessible processes count as alive).
 func processGone(pid int) bool {
 	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
 	if err != nil {
@@ -121,7 +117,7 @@ func processGone(pid int) bool {
 	return code != stillActive
 }
 
-// Whether a failure is another program, usually an antivirus scan, holding the file for a while
+// Held reports whether err indicates transient file sharing or lock contention (such as antivirus scans).
 func Held(err error) bool {
 	var errno syscall.Errno
 	if !errors.As(err, &errno) {
@@ -135,10 +131,10 @@ func Held(err error) bool {
 	return false
 }
 
-// Whether the path is a regular file, which Windows runs whatever its bits
+// Executable reports whether path resolves to a regular file (executable on Windows regardless of permission bits).
 func Executable(path string) bool { return IsFile(path) }
 
-// Bytes this user may still store on the volume of the path and the size of the volume. false when the volume tells nothing
+// Disk returns available user bytes and total volume size for path, or false if unavailable.
 func Disk(path string) (free, total int64, ok bool) {
 	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {
@@ -151,13 +147,11 @@ func Disk(path string) (free, total int64, ok bool) {
 	return int64(min(available, math.MaxInt64)), int64(min(size, math.MaxInt64)), true
 }
 
-// Windows flushes a rename with the file
+// syncDir is a no-op on Windows because renames flush with the file.
 func syncDir(string) {}
 
-// Version of the file or folder at path from one look through a handle, empty when it is missing: its time of last write and size, and its
-// volume and file index, which a file put in its place does not share. Its creation time cannot tell that, as Windows gives a file made or
-// renamed under a name just let go the creation time of the one that had it. The handle asks for no access and shares all, as
-// os.SameFile's does. And the later of its times of last write and creation
+// version returns an identity stamp (last write time, size, volume serial, file index) and latest timestamp for path, or empty if missing.
+// Creation time is excluded from the stamp because Windows file tunneling preserves creation times across delete/recreate cycles.
 func version(path string) (string, time.Time) {
 	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {

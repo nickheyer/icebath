@@ -16,35 +16,31 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/jsonx"
 )
 
-// The media reads and writes of the admission ledger for the media collector: the paths inputs and the transcript still hold, the media
-// lists of settled inputs, and the retirement candidates of the retired_media table. The collector checks and removes the files itself,
-// after these return
+// Media queries and retirement-candidate tracking for the admission ledger media collector.
 
 const (
-	// ledgerHostedLine starts the line that names a document shared in a hosted room, inside the prompt of the member it was shared with
+	// ledgerHostedLine prefixes a shared attachment path line in a hosted room prompt.
 	ledgerHostedLine = "\n[Shared attachment] file: "
-	// ledgerHostedRequest starts the request id of an input from a hosted room
+	// ledgerHostedRequest prefixes request IDs from hosted rooms.
 	ledgerHostedRequest = "hosted:"
 )
 
 var (
-	// ledgerHostedDocument finds each document line in a hosted prompt and takes the path it names
+	// ledgerHostedDocument matches shared attachment lines in a hosted prompt and captures the path.
 	ledgerHostedDocument = regexp.MustCompile(regexp.QuoteMeta(ledgerHostedLine) + `([^\n]+)\n`)
-	// ledgerDigestName is the name of a folder that holds media by the SHA-256 digest of its content
+	// ledgerDigestName matches a directory name formatted as a SHA-256 hex digest.
 	ledgerDigestName = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	// ledgerAPIImage is the name of an image an API turn committed, which the API media of every row holds
+	// ledgerAPIImage matches filenames of images committed by API turns.
 	ledgerAPIImage = regexp.MustCompile(`^api_[0-9a-f]{32}\.(png|jpg|gif|webp)$`)
 )
 
-// ledgerCorrupt is the permanent store error for a stored media reference without a path or a digest
+// ledgerCorrupt returns a permanent StoreError for a malformed stored media reference.
 func ledgerCorrupt(what string) error {
-	return &fault.StoreError{Kind: fault.ErrPermanent, Text: "A media reference stored with an input has no " + what + ", so the media check " +
-		"stopped. The input record is damaged."}
+	return &fault.StoreError{Kind: fault.ErrPermanent, Text: "Stored input media reference is missing " + what + "; media check stopped due to a damaged input record."}
 }
 
-// mediaRefs returns the references in a decoded media list, none for a missing list or any other value Python reads as false (an empty
-// object, empty text, zero, false), and the permanent store error for any other value that is not a list and for an item that is not a
-// JSON object
+// mediaRefs decodes a JSON value into media reference objects, returning nil for falsy values
+// and a permanent store error for non-list values or non-object entries.
 func mediaRefs(value any) ([]*jsonx.Object, error) {
 	if !jsonx.Truthy(value) {
 		return nil, nil
@@ -64,7 +60,7 @@ func mediaRefs(value any) ([]*jsonx.Object, error) {
 	return out, nil
 }
 
-// refPath returns the path of a media reference, and the permanent store error for a reference without one
+// refPath extracts the path string from a media reference object, failing with a permanent store error if missing.
 func refPath(reference *jsonx.Object) (string, error) {
 	path, ok := reference.Value("path").(string)
 	if !ok {
@@ -73,10 +69,8 @@ func refPath(reference *jsonx.Object) (string, error) {
 	return path, nil
 }
 
-// hostedDocuments returns the references of the documents that the prompt of a hosted input names under the media root: an absolute
-// path whose folder is named by a SHA-256 digest and sits in the root, and never an API image name, which the API media of every row
-// hold, so the text of a member can't take the deletion of one into its hands. A ".." in the path or in the root is a name, as pathlib
-// keeps it, and never the folder it would lead to, so a path that climbs out of a folder and back into the root names no document
+// hostedDocuments extracts valid attachment references from a hosted prompt under root.
+// Paths must be absolute, omit "..", reside directly in a SHA-256 subdirectory of root, and not match API image names.
 func hostedDocuments(request, text, root string) []*jsonx.Object {
 	if !strings.HasPrefix(request, ledgerHostedRequest) || root == "" || ledgerUp(root) {
 		return nil
@@ -102,7 +96,7 @@ func hostedDocuments(request, text, root string) []*jsonx.Object {
 	return out
 }
 
-// ledgerUp reports whether one of the names in the path, split at each separator of the system, is ".."
+// ledgerUp reports whether path contains any ".." segment.
 func ledgerUp(path string) bool {
 	for _, part := range strings.FieldsFunc(path, func(r rune) bool { return r == '/' || r == filepath.Separator }) {
 		if part == ".." {
@@ -112,8 +106,7 @@ func ledgerUp(path string) bool {
 	return false
 }
 
-// ledgerName returns the last name of the path as pathlib reads it: the names between the separators of the system past the volume, with
-// the empty ones and "." left out, and empty text for a path that has none
+// ledgerName returns the final non-empty, non-"." path segment after the volume name, matching Python pathlib behavior.
 func ledgerName(path string) string {
 	parts := strings.FieldsFunc(path[len(filepath.VolumeName(path)):], func(r rune) bool { return r == '/' || r == filepath.Separator })
 	for i := len(parts) - 1; i >= 0; i-- {
@@ -124,9 +117,7 @@ func ledgerName(path string) string {
 	return ""
 }
 
-// ledgerLossy returns the bytes as text the way Python decodes UTF-8 with errors="replace": each character that is valid UTF-8 as it
-// is, and one replacement character for each longest start of a character that no valid character continues, so a run of bad bytes
-// gives as many replacement characters as Python's decoder gives
+// ledgerLossy decodes b as UTF-8 with maximal-subpart error replacement matching Python's errors="replace".
 func ledgerLossy(b []byte) string {
 	if utf8.Valid(b) {
 		return string(b)
@@ -144,8 +135,7 @@ func ledgerLossy(b []byte) string {
 	return out.String()
 }
 
-// ledgerBadRun returns the length of the longest start of a UTF-8 character at the front of b, which is not a whole character: the
-// lead byte and every byte after it that a valid character with that lead could still hold, and 1 for a byte that leads no character
+// ledgerBadRun returns the byte length of the invalid UTF-8 maximal subpart at the start of b.
 func ledgerBadRun(b []byte) int {
 	need, lo, hi := 0, byte(0x80), byte(0xbf)
 	switch c := b[0]; {
@@ -172,10 +162,10 @@ func ledgerBadRun(b []byte) int {
 	return n
 }
 
-// heldMedia returns the paths the inputs still hold: the media and the hosted documents of every input that is not terminal, and the API
-// media of every input, which stay history of their conversation after the turn
+// heldMedia returns all media paths referenced by non-terminal admissions (plus hosted documents)
+// and by any admission's api_turn_v1.media list.
 func heldMedia(ctx context.Context, q querier, root string) (map[string]bool, error) {
-	// The prompt is read as bytes: a stored payload keeps a lone surrogate as an escape, which reads back as bytes that are not UTF-8
+	// Cast text to BLOB because stored payloads may escape lone surrogates that decode as non-UTF-8 bytes.
 	rows, err := q.QueryContext(ctx, `SELECT status, request_id, json_extract(payload_json, '$.attachments_v1.media', '$.native_text_v1.media',
 		'$.api_turn_v1.media'), CASE WHEN status <> 'terminal' AND substr(request_id, 1, ?) = ? THEN CAST(json_extract(payload_json, '$.text') AS BLOB)
 		END FROM admissions WHERE status <> 'terminal' OR json_type(payload_json, '$.api_turn_v1.media') IS NOT NULL`,
@@ -221,9 +211,8 @@ func heldMedia(ctx context.Context, q querier, root string) (map[string]bool, er
 	return held, rows.Err()
 }
 
-// mentionsIn returns the paths of the references that a message above the message id after mentions, any message when after is 0, by
-// the tail of the path under its digest folder with either slash, as it is or escaped as JSON text. The digests go to the store as one
-// JSON list, so the statement stays the same size for any count of references
+// mentionsIn returns paths from references mentioned in messages with id > after (or all messages if after == 0).
+// Digests are bound as a single JSON array parameter so the SQL query size remains constant.
 func mentionsIn(ctx context.Context, q querier, references []*jsonx.Object, after int64) (map[string]bool, error) {
 	mentioned := map[string]bool{}
 	needles := map[string]string{}
@@ -282,8 +271,8 @@ func mentionsIn(ctx context.Context, q querier, references []*jsonx.Object, afte
 	return mentioned, rows.Err()
 }
 
-// UnheldMedia returns which of the references nothing holds any more, inside one write that writes nothing, so no admission commits
-// while the held set is read.
+// UnheldMedia returns which media references are no longer referenced by any admission or message history.
+// It runs inside a write transaction so no admission commits concurrently with the scan.
 func (l ledger) UnheldMedia(ctx context.Context, refs []*jsonx.Object, after int64, retain bool, root string) (authority.Unheld, error) {
 	var answer authority.Unheld
 	err := l.s.write(ctx, func(tx *sql.Tx) error {
@@ -318,9 +307,7 @@ func (l ledger) UnheldMedia(ctx context.Context, refs []*jsonx.Object, after int
 	return answer, nil
 }
 
-// RecordRetiredMedia records the references as media retirement candidates keyed by the digest of their paths, in one write. The first
-// record of a path wins. A value is the reference as json.dumps writes it, keys in their order and text past ASCII escaped, so a lone
-// surrogate in a path is kept and a number JSON has no form for is written as Python writes it.
+// RecordRetiredMedia records media retirement candidates keyed by path SHA-256 digest (first write wins).
 func (l ledger) RecordRetiredMedia(ctx context.Context, refs []*jsonx.Object) error {
 	type record struct{ key, value string }
 	records := make([]record, 0, len(refs))
@@ -341,7 +328,7 @@ func (l ledger) RecordRetiredMedia(ctx context.Context, refs []*jsonx.Object) er
 	})
 }
 
-// DropRetiredCandidates deletes the retirement candidates with the keys in one write, once the collector removed their files.
+// DropRetiredCandidates deletes retired_media rows matching the given keys.
 func (l ledger) DropRetiredCandidates(ctx context.Context, keys []string) error {
 	if len(keys) == 0 {
 		return nil
@@ -356,8 +343,7 @@ func (l ledger) DropRetiredCandidates(ctx context.Context, keys []string) error 
 	})
 }
 
-// HistoryMentions returns, from one snapshot, the highest message id in the store and the paths of the references that a message
-// mentions.
+// HistoryMentions returns the highest message ID and the set of reference paths mentioned in messages under one snapshot.
 func (l ledger) HistoryMentions(ctx context.Context, refs []*jsonx.Object) (int64, map[string]bool, error) {
 	var mark int64
 	var mentioned map[string]bool
@@ -375,7 +361,7 @@ func (l ledger) HistoryMentions(ctx context.Context, refs []*jsonx.Object) (int6
 	return mark, mentioned, nil
 }
 
-// SettledMedia returns the attachments_v1 and native_text_v1 media lists of every terminal admission that has one, one list per row.
+// SettledMedia returns the attachments_v1 and native_text_v1 media lists for every terminal admission that has them.
 func (l ledger) SettledMedia(ctx context.Context) ([][]*jsonx.Object, error) {
 	db, done, err := l.s.read(ctx)
 	if err != nil {
@@ -412,8 +398,7 @@ func (l ledger) SettledMedia(ctx context.Context) ([][]*jsonx.Object, error) {
 	return out, nil
 }
 
-// RetiredCandidates returns the key and the decoded value of every retirement candidate of the kind, in key order. Any kind but media
-// reads the spill candidates, as upstream reads its spill prefix for every kind but media.
+// RetiredCandidates returns retired_media entries for kind (defaulting non-media kinds to spillover), ordered by key.
 func (l ledger) RetiredCandidates(ctx context.Context, kind authority.CandidateKind) ([]authority.RetiredCandidate, error) {
 	if kind != authority.CandidateMedia {
 		kind = authority.CandidateSpillover
@@ -436,7 +421,7 @@ func (l ledger) RetiredCandidates(ctx context.Context, kind authority.CandidateK
 		}
 		value, err := jsonx.DecodeLoose([]byte(text))
 		if err != nil {
-			return nil, fault.Refuse(fault.ReasonStorageUnavailable, "value_json", "a stored retirement candidate is not JSON text")
+			return nil, fault.Refuse(fault.ReasonStorageUnavailable, "value_json", "stored retirement candidate is not valid JSON")
 		}
 		out = append(out, authority.RetiredCandidate{Key: key, Value: value})
 	}

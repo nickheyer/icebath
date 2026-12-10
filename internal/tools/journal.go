@@ -13,17 +13,16 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// Record of the calls of a family of tools this run, one for each profile, written whole to a JSON file in that profile's logs folder after
-// each call while the family's debug setting is on, so no profile's file holds the calls of another
+// Journal records per-profile debug logs of tool calls to JSON files in each profile's logs directory while debug is enabled.
 type Journal struct {
-	// Family the file is named for, such as image_tools
+	// Filename prefix for the tool family (e.g., "image_tools").
 	Name string
 	mu   sync.Mutex
-	// Record of this run by the logs folder of its profile
+	// Per-profile log state keyed by logs directory path.
 	runs map[string]*journalRun
 }
 
-// Calls of one profile this run, under the id its file is named by
+// journalRun tracks accumulated tool calls for one profile run.
 type journalRun struct {
 	id, start string
 	calls     []map[string]any
@@ -33,7 +32,7 @@ func stamp() string {
 	return time.Now().Format("2006-01-02T15:04:05.000000")
 }
 
-// Adds a call of the tool to the record of the profile and writes that record again, when the setting under key is on
+// Record appends a tool call entry to the profile's debug log and rewrites the JSON file if the boolean setting key is enabled.
 func (j *Journal) Record(cfg *config.Config, key, tool string, data map[string]any) {
 	if !cfg.GetBool(key) {
 		return

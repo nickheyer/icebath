@@ -11,13 +11,13 @@ import (
 	providerconfig "github.com/nickheyer/icebath/v2/internal/provider/config"
 )
 
-// Prefix every OpenRouter key has
+// keyPrefix is the required prefix for OpenRouter API keys.
 const keyPrefix = "sk-or-"
 
-// Variable of an OpenAI key, which holds an OpenRouter one in setups made for the OpenAI SDK
+// openAIKey is checked as a fallback for OpenAI-SDK-compatible setups holding an sk-or- key.
 const openAIKey = "OPENAI_API_KEY"
 
-// An OpenRouter key: the account's, otherwise OPENROUTER_API_KEY when it has the shape of one, otherwise OPENAI_API_KEY when it does
+// source resolves OpenRouter credentials from account fields, OPENROUTER_API_KEY, or OPENAI_API_KEY (matching sk-or-).
 type source struct {
 	warned sync.Map
 }

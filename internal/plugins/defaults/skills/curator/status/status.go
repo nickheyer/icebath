@@ -18,8 +18,7 @@ func Register(registry *status.Registry, curator *server.Curator) {
 	registry.Register(report{curator: curator})
 }
 
-// The curator that tidies the skills of the profile, in the full report: whether it runs now, is paused, and when it last ran. And the
-// snapshots of the skills it keeps
+// Sections reports curator status and snapshot counts for detailed status output.
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	if ask.Depth == status.Brief {
 		return nil
@@ -35,20 +34,20 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		row.Value = "Last ran " + last.Local().Format(time.DateTime)
 	}
 	if runs > 0 {
-		row.Value += ", " + strs.Count(runs, "run") + " in all"
+		row.Value += ", " + strs.Count(runs, "run") + " total"
 	}
 	return []status.Section{{Name: status.Extensions, Rows: []status.Row{row, r.snapshots(ask)}}}
 }
 
-// How many snapshots of the skills are kept and the newest, or why there are none
+// snapshots builds the status row for retained skill snapshots.
 func (r report) snapshots(ask status.Ask) status.Row {
 	row := status.Row{Label: "Skill snapshots"}
 	snaps, err := r.curator.Snapshots(ask.Config)
 	switch {
 	case err != nil:
-		row.Value, row.Mark, row.Notes = "Can't be read", status.Warn, []string{strs.Full(err.Error())}
+		row.Value, row.Mark, row.Notes = "Unreadable", status.Warn, []string{strs.Full(err.Error())}
 	case len(snaps) > 0:
-		row.Value = strs.Count(len(snaps), "snapshot") + ", the newest " + snaps[0].Created.Local().Format(time.DateTime)
+		row.Value = strs.Count(len(snaps), "snapshot") + ", newest " + snaps[0].Created.Local().Format(time.DateTime)
 	case ask.Config.GetBool(curatorconfig.BackupEnabled):
 		row.Value = "None yet"
 	default:

@@ -1,5 +1,4 @@
-// Package runtime runs extensions of the form program: a program of the extension's folder that speaks the protocol on its standard input
-// and output, started under the launcher the settings name in a process tree of its own, which ends with it and with icebath
+// Package runtime runs program-based extensions, communicating over stdin/stdout in an isolated process group supervised by the terminal host.
 package runtime
 
 import (
@@ -22,22 +21,22 @@ import (
 )
 
 const (
-	// Time a program gets to end on its own once its input closed, before its whole tree is killed
+	// grace is how long a program has to exit after closing stdin before its process tree is killed.
 	grace = 3 * time.Second
-	// Time what is left of its output gets to be read once it ended, before the pipes a process that escaped its tree holds are closed
+	// drain is how long stdout/stderr pipes remain open after exit to finish reading buffered output.
 	drain = 3 * time.Second
 )
 
-// What a program is recorded as in the ledger of the processes icebath started
+// purpose labels extension child processes in the process registry.
 const purpose = "extension"
 
-// Registers the runtime of programs, each owned by the supervisor of the terminal so it dies with icebath however icebath ends
+// Register registers the program extension runtime with the extension registry.
 func Register(registry *extensions.Registry, tm *terminal.Terminal) {
 	registry.Register(extensions.Parts{Run: []extensions.Runtime{program{registry: registry, supervisor: tm.Supervisor}}})
 }
 
 type program struct {
-	// Registry the runtime is in, through whose host the settings of a profile are read
+	// registry provides access to profile configuration via its host.
 	registry   *extensions.Registry
 	supervisor *terminal.Supervisor
 }
@@ -46,11 +45,11 @@ func (program) Name() string { return extensions.Program }
 
 func (r program) Start(_ context.Context, spec extensions.Spec) (extensions.Process, error) {
 	if len(spec.Entry) == 0 {
-		return nil, errors.New("it names no program")
+		return nil, errors.New("missing entry program")
 	}
 	entry := filepath.Join(spec.Dir, filepath.FromSlash(spec.Entry[0]))
 	if !fsx.IsFile(entry) {
-		return nil, fmt.Errorf("its program %s is not there", spec.Entry[0])
+		return nil, fmt.Errorf("entry program %s does not exist", spec.Entry[0])
 	}
 	argv := slices.Concat(spec.Launcher, []string{entry}, spec.Entry[1:])
 	cmd := exec.Command(lookup(argv[0], spec.Env), argv[1:]...)
@@ -95,7 +94,7 @@ func (r program) Start(_ context.Context, spec extensions.Spec) (extensions.Proc
 	return p, nil
 }
 
-// Program a bare name runs on the search path of the environment it gets, the name itself when that path has none of it
+// lookup resolves a binary name using PATH from env, falling back to name if not found.
 func lookup(name string, env []string) string {
 	path, exact := "", false
 	for _, entry := range env {
@@ -113,14 +112,14 @@ func lookup(name string, env []string) string {
 	return name
 }
 
-// An extension's program as it runs
+// process wraps a running program extension process and its stdio pipes.
 type process struct {
 	tree *terminal.HostProc
-	// Its standard input, output and error as icebath holds them
+	// Stdin, stdout, and stderr pipes connected to the child process.
 	in, out, errs *os.File
 	done          chan struct{}
 	mu            sync.Mutex
-	// Killed by Stop once its grace ran out, so how it ended is no failure of its own
+	// killed is true when Stop terminated the process after grace expired.
 	killed bool
 	err    error
 	stop   sync.Once
@@ -136,8 +135,7 @@ func (p *process) Err() error {
 	return p.err
 }
 
-// Waits for the program to end, then ends what it started, which lets its pipes close, and lets go of the pipes once what is left of them
-// had its time to be read
+// wait waits for exit, kills remaining descendant processes, closes pipes after drain, and records any non-zero exit error.
 func (p *process) wait() {
 	code, _ := p.tree.Wait(0)
 	p.mu.Lock()
@@ -152,15 +150,15 @@ func (p *process) wait() {
 	fsx.CloseAll(p.in, p.out, p.errs)
 }
 
-// Why a program ended with the code
+// exited formats a non-zero exit code or signal into an error.
 func exited(code int) error {
 	if code < 0 {
-		return fmt.Errorf("signal %d ended it", -code)
+		return fmt.Errorf("terminated by signal %d", -code)
 	}
-	return fmt.Errorf("it exited with code %d", code)
+	return fmt.Errorf("exited with code %d", code)
 }
 
-// Closes its input, which tells the program to end, and kills its whole tree once the grace runs out
+// Stop closes stdin to signal shutdown and kills the process tree if grace expires.
 func (p *process) Stop() error {
 	p.stop.Do(func() {
 		p.in.Close()

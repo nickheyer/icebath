@@ -7,8 +7,7 @@ import (
 	"time"
 )
 
-// A call answered at once is given the wait set, at least Least, and none when none is set. A call long by its nature and a stream are
-// never given up. A stream alone is asked after once quiet for the wait set
+// TestEachClassWaitsAsItShould verifies timeout and idle-probe windows for Prompt, Long, and Stream calls.
 func TestEachClassWaitsAsItShould(t *testing.T) {
 	const install = "/icebath.extensions.v1.ExtensionService/Install"
 	const list = "/icebath.extensions.v1.ExtensionService/List"
@@ -20,12 +19,12 @@ func TestEachClassWaitsAsItShould(t *testing.T) {
 		{install, false, Long},
 		{list, false, Prompt},
 		{"/icebath.plugins.agent.v1.AgentService/Watch", true, Stream},
-		// A stream is a stream whatever its procedure
+		// Streaming overrides any procedure classification.
 		{install, true, Stream},
 		{"/elsewhere.Service/Anything", false, Prompt},
 	} {
 		if got := Of(c.procedure, c.stream); got != c.want {
-			t.Errorf("%s (stream %v) is of class %d, want %d", c.procedure, c.stream, got, c.want)
+			t.Errorf("Of(%s, %v) = %d, want %d", c.procedure, c.stream, got, c.want)
 		}
 	}
 	for _, c := range []struct {
@@ -44,33 +43,32 @@ func TestEachClassWaitsAsItShould(t *testing.T) {
 		{Stream, 0, 0, 0},
 	} {
 		if got := Deadline(c.class, c.wait); got != c.deadline {
-			t.Errorf("class %d under a wait of %s is given up after %s, want %s", c.class, c.wait, got, c.deadline)
+			t.Errorf("Deadline(%d, %s) = %s, want %s", c.class, c.wait, got, c.deadline)
 		}
 		if got := Quiet(c.class, c.wait); got != c.quiet {
-			t.Errorf("class %d under a wait of %s is asked after once quiet for %s, want %s", c.class, c.wait, got, c.quiet)
+			t.Errorf("Quiet(%d, %s) = %s, want %s", c.class, c.wait, got, c.quiet)
 		}
 	}
 }
 
-// Every procedure listed as long is one a service of the tree could have, and the calls the owner names as long by nature are among them
+// TestTheLongCallsAreWellFormed verifies all entries in long match the expected procedure path format.
 func TestTheLongCallsAreWellFormed(t *testing.T) {
 	shape := regexp.MustCompile(`^/icebath(\.[a-z]+)+\.v1\.[A-Z][A-Za-z]*Service/[A-Z][A-Za-z]*$`)
 	for procedure := range long {
 		if !shape.MatchString(procedure) {
-			t.Errorf("%q is no procedure", procedure)
+			t.Errorf("invalid procedure path %q", procedure)
 		}
 	}
 	for _, procedure := range []string{"/icebath.extensions.v1.ExtensionService/Install", "/icebath.backup.v1.BackupService/Snapshot",
 		"/icebath.update.v1.UpdateService/Command", "/icebath.plugins.llamacpp.v1.LocalModelsService/Download",
 		"/icebath.profile.v1.ProfileService/Import", "/icebath.sessions.v1.SessionService/Export", "/icebath.runner.v1.RunnerService/Wait"} {
 		if Of(procedure, false) != Long {
-			t.Errorf("%s is not long", procedure)
+			t.Errorf("%s should be classified as Long", procedure)
 		}
 	}
 }
 
-// A call that only reads, by its service's word or by the word its method begins with, may be asked again. One that may have changed
-// something is said to have perhaps been done already
+// TestOnlyReadsGoAgainUnsaid verifies Repeatable for read-only and idempotent procedures and TimedOut.Said for mutating calls.
 func TestOnlyReadsGoAgainUnsaid(t *testing.T) {
 	for procedure, want := range map[string]bool{
 		"/icebath.sessions.v1.SessionService/List":            true,
@@ -84,19 +82,19 @@ func TestOnlyReadsGoAgainUnsaid(t *testing.T) {
 		"nonsense": false,
 	} {
 		if got := Repeatable(procedure, false); got != want {
-			t.Errorf("%s may go again: %v, want %v", procedure, got, want)
+			t.Errorf("Repeatable(%s, false) = %v, want %v", procedure, got, want)
 		}
 	}
 	if !Repeatable("/icebath.sessions.v1.SessionService/Delete", true) {
-		t.Error("a call its service says is idempotent may not go again")
+		t.Error("idempotent procedure should be repeatable")
 	}
 	changed := (&TimedOut{Procedure: "/icebath.sessions.v1.SessionService/Delete", Wait: time.Minute, Changes: true}).Said()
 	if changed != "Session delete timed out after 1 minute. Check whether the change took effect before retrying." {
-		t.Errorf("a call that changes something reads %q", changed)
+		t.Errorf("TimedOut.Said() = %q", changed)
 	}
 }
 
-// What a user reads of a call: the service and what it does in words, and the wait in words
+// TestCallsAreSaidInWords verifies Title formatting and TimedOut/Silent error strings.
 func TestCallsAreSaidInWords(t *testing.T) {
 	for procedure, want := range map[string]string{
 		"/icebath.sessions.v1.SessionService/List":                 "Session list",
@@ -107,15 +105,15 @@ func TestCallsAreSaidInWords(t *testing.T) {
 		"nonsense": "nonsense",
 	} {
 		if got := Title(procedure); got != want {
-			t.Errorf("%s is said as %q, want %q", procedure, got, want)
+			t.Errorf("Title(%s) = %q, want %q", procedure, got, want)
 		}
 	}
 	timed := (&TimedOut{Procedure: "/icebath.sessions.v1.SessionService/List", Wait: 2 * time.Minute}).Error()
 	if !strings.HasPrefix(timed, "Session list timed out after 2 minutes.") {
-		t.Errorf("a call that timed out reads %q", timed)
+		t.Errorf("TimedOut.Error() = %q", timed)
 	}
 	silent := (&Silent{Procedure: "/icebath.plugins.agent.v1.AgentService/Watch", Wait: 90 * time.Second}).Error()
 	if !strings.HasPrefix(silent, "Agent watch was idle for 90 seconds") {
-		t.Errorf("a stream that went quiet reads %q", silent)
+		t.Errorf("Silent.Error() = %q", silent)
 	}
 }

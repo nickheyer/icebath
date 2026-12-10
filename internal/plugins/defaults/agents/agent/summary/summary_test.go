@@ -60,7 +60,7 @@ func TestLongTalliesNameEveryVerb(t *testing.T) {
 func TestRecordSkipsFailuresAndOwnWork(t *testing.T) {
 	tally := &Tally{}
 	if tally.Tools() != 0 || Line(500*time.Millisecond, tally, Spent{}) != "" {
-		t.Fatal("a quick reply without tools has a line")
+		t.Fatal("expected empty summary for fast tool-less reply")
 	}
 	tally.Record("_thinking", "", false)
 	tally.Record("write_file", "", true)
@@ -97,12 +97,12 @@ func TestDiffsCountTheirLines(t *testing.T) {
 	raw := &Tally{}
 	raw.Record("patch", "{\"diff\": \"+a\tb\n-c\"}", false)
 	if line := Line(time.Second, raw, Spent{}); !strings.Contains(line, "edited 1 file +1 -1") {
-		t.Fatalf("a raw control character in the JSON: %q", line)
+		t.Fatalf("raw control character in JSON: %q", line)
 	}
 	added := &Tally{}
 	added.Record("patch", encoded(t, map[string]any{"success": true, "diff": "+one\n"})+"\n\n[Security guidance: review this change]", false)
 	if line := Line(time.Second, added, Spent{}); !strings.Contains(line, "+1 -0") {
-		t.Fatalf("words added after the result: %q", line)
+		t.Fatalf("trailing text after JSON result: %q", line)
 	}
 }
 
@@ -121,6 +121,6 @@ func TestTokensAndCost(t *testing.T) {
 		}
 	}
 	if Line(time.Second, &Tally{}, Spent{Tokens: 300}) != "" {
-		t.Fatal("a quick reply without tools has a line for its tokens alone")
+		t.Fatal("expected empty summary for fast tool-less reply with tokens")
 	}
 }

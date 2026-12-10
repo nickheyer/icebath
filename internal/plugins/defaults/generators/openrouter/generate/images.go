@@ -33,8 +33,7 @@ const (
 	label        = "OpenRouter"
 )
 
-// preferences lists the exact ratios for each picture shape, best first. The first is asked for while no listing or refusal states the
-// ratios a model takes.
+// preferences maps generic aspect shapes to ordered OpenRouter aspect ratios.
 var preferences = map[string][]string{
 	"landscape": {"16:9", "3:2", "4:3", "5:4", "21:9", "2:1", "19.5:9", "20:9", "4:1", "8:1"},
 	"portrait":  {"9:16", "2:3", "3:4", "4:5", "9:21", "1:2", "9:19.5", "9:20", "1:4", "1:8"},
@@ -43,14 +42,13 @@ var preferences = map[string][]string{
 
 var extensions = map[string]string{"image/png": "png", "image/jpeg": "jpg", "image/jpg": "jpg", "image/webp": "webp", "image/gif": "gif", "image/svg+xml": "svg"}
 
-// imageList returns OpenRouter's image models for the route: every Image API model, then the model listing's models that state image
-// output, each with every listed field.
+// imageList builds a generation.Listing combining OpenRouter's Image API models and image-output chat models.
 func (s *Services) imageList(cfg *config.Config, route provider.Route) generation.Listing {
 	return generation.Listing{Service: openrouterconfig.Name, Name: "image", Source: []string{route.BaseURL, route.APIKey},
 		Read: func(ctx context.Context) ([]generation.Model, error) { return readImages(ctx, cfg, route) }}
 }
 
-// authorized returns the read headers with the route's key, when the route has a key.
+// authorized returns auth headers for route if an API key is configured.
 func authorized(route provider.Route) map[string]string {
 	if route.APIKey == "" {
 		return nil
@@ -58,8 +56,7 @@ func authorized(route provider.Route) map[string]string {
 	return route.ModelsKeyForm().Headers(route.APIKey)
 }
 
-// readImages reads OpenRouter's Image API listing and its model listing. An Image API model is drawn there, and any other model through
-// chat. A reply in an unknown shape is logged and gives an empty list.
+// readImages fetches OpenRouter's /images/models and /models listings and tags each model with its endpoint surface.
 func readImages(ctx context.Context, cfg *config.Config, route provider.Route) ([]generation.Model, error) {
 	var rows []generation.Model
 	seen := map[string]bool{}
@@ -97,7 +94,7 @@ func readImages(ctx context.Context, cfg *config.Config, route provider.Route) (
 	return rows, nil
 }
 
-// known returns the model's known facts: its listing row and the lessons from its refusals.
+// known returns cached listing metadata and learned constraints for model.
 func known(ctx context.Context, cfg *config.Config, list generation.Listing, model string) generation.Model {
 	rows, _ := generation.Listed(ctx, cfg, list, false)
 	if row, ok := generation.FindModel(rows, model); ok {
@@ -106,7 +103,7 @@ func known(ctx context.Context, cfg *config.Config, list generation.Listing, mod
 	return generation.Known(cfg, openrouterconfig.Name, generation.Model{ID: model})
 }
 
-// stated returns the values that the model's listing row or its refusals state for a request field, nil while none do.
+// stated returns accepted values for field from model metadata or learned constraints.
 func stated(row generation.Model, field string) []string {
 	switch field {
 	case "aspect_ratio":
@@ -125,8 +122,7 @@ func stated(row generation.Model, field string) []string {
 	return enumIn(row.Extra, field, 0)
 }
 
-// enumIn finds, anywhere in a listing row's fields, the values listed under a key that names the request field: a list, or an object's
-// enum, values or options.
+// enumIn recursively searches nested metadata maps for accepted values matching field.
 func enumIn(fields map[string]any, field string, depth int) []string {
 	if depth > 3 {
 		return nil
@@ -153,7 +149,7 @@ func enumIn(fields map[string]any, field string, depth int) []string {
 	return nil
 }
 
-// supports reports whether the model's listing states that it takes a request field, and whether the listing states its fields at all.
+// supports reports whether field is listed in supported_parameters and whether supported_parameters is present.
 func supports(row generation.Model, field string) (bool, bool) {
 	listed, stated := row.Extra["supported_parameters"].([]any)
 	if !stated {
@@ -162,18 +158,17 @@ func supports(row generation.Model, field string) (bool, bool) {
 	return slices.Contains(listing.Texts(listed), field), true
 }
 
-// text returns a text setting, blank counting as unset.
+// text returns a trimmed string config value.
 func text(cfg *config.Config, key string) string {
 	return strings.TrimSpace(cfg.GetString(key))
 }
 
-// whole returns a number setting, and false while it is empty and left to the model.
+// whole returns an integer config value and whether it is explicitly set.
 func whole(cfg *config.Config, key string) (int, bool) {
 	return cfg.GetInt(key), cfg.Present(key)
 }
 
-// ratio returns the exact ratio to request: the forced setting when the model accepts it, otherwise the shape's best ratio that the model
-// accepts. While the model's ratios are unstated, it is the shape's first ratio. Each change is noted.
+// ratio selects the closest supported aspect ratio for shape or forced, recording any fallback in notes.
 func ratio(shape string, aspects []string, forced string, notes *[]string) string {
 	if forced != "" {
 		if len(aspects) == 0 || slices.Contains(aspects, forced) {
@@ -199,8 +194,7 @@ func ratio(shape string, aspects []string, forced string, notes *[]string) strin
 	return aspects[0]
 }
 
-// imagePayload returns an Image API request with every setting checked against the model's listed and learned facts, and notes about
-// dropped settings. A field with unstated values is sent, and its refusal teaches the values.
+// imagePayload constructs an OpenRouter Image API payload, validating configured parameters against known model constraints.
 func imagePayload(cfg *config.Config, row generation.Model, prompt, shape string, refs []string) (map[string]any, []string) {
 	var notes []string
 	sent, cut := shaping.Prompt(row, prompt)
@@ -255,17 +249,16 @@ func imagePayload(cfg *config.Config, row generation.Model, prompt, shape string
 	return payload, notes
 }
 
-// rawBody returns a failed reply's whole body, so that a refusal's fields are read.
+// rawBody returns the raw HTTP error response body for structured refusal parsing.
 func rawBody(_ int, body []byte) string { return string(body) }
 
-// issue is one thing a refusal refused: what it says, and the request field it is about.
+// issue pairs a parsed refusal with its target request field.
 type issue struct {
 	refusal listing.Refusal
 	field   string
 }
 
-// issues returns the refused parts of a request: each validation error issue, with its accepted values and its stated limit, otherwise
-// the reply as one refusal. It is empty when the failure does not refuse the request's shape.
+// issues extracts field-level validation issues from ZodError or generic OpenRouter error responses.
 func issues(status int, raw string, sent map[string]any) []issue {
 	if !shaping.Shaping(status) {
 		return nil
@@ -309,7 +302,7 @@ func issues(status int, raw string, sent map[string]any) []issue {
 	return out
 }
 
-// learn saves each issue's lessons about the model and reports whether a lesson is new. A refused model is marked as refused.
+// learn records learned parameter constraints from issues and returns true if any new constraint was saved.
 func learn(cfg *config.Config, model string, sent map[string]any, found []issue) bool {
 	taught := false
 	for _, one := range found {
@@ -322,7 +315,7 @@ func learn(cfg *config.Config, model string, sent map[string]any, found []issue)
 	return taught
 }
 
-// imageAPIMessage returns a failed Image API reply's error message, a validation error's issues, otherwise the full body.
+// imageAPIMessage formats a human-readable error message from a failed Image API response.
 func imageAPIMessage(status int, body []byte) string {
 	fallback := strings.TrimSpace(fmt.Sprintf("%d %s", status, http.StatusText(status)))
 	var parsed any
@@ -364,7 +357,7 @@ func imageAPIMessage(status int, body []byte) string {
 	return string(compact)
 }
 
-// extension returns a media type's file extension, the fallback for an unknown one.
+// extension maps a MIME type to a file extension, returning fallback if unknown.
 func extension(kind, fallback string) string {
 	base, _, _ := strings.Cut(kind, ";")
 	if ext, ok := extensions[strings.ToLower(strings.TrimSpace(base))]; ok {
@@ -373,7 +366,7 @@ func extension(kind, fallback string) string {
 	return fallback
 }
 
-// slug returns a file name part for a model id.
+// slug sanitizes a model ID for use in filenames.
 func slug(model string) string {
 	return strings.Map(func(r rune) rune {
 		if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '-' || r == '_' {
@@ -383,8 +376,7 @@ func slug(model string) string {
 	}, model)
 }
 
-// references returns the references for OpenRouter: URLs directly, local files as data URLs, and the unreadable files in a separate list.
-// A refused read fails.
+// references resolves source images into URLs or data URLs, separating unreadable local paths.
 func references(job *generation.Job, request generation.ImageRequest) (parts, unreadable []string, err error) {
 	for _, ref := range strs.Unique(request.Sources(-1)) {
 		if generation.Remote(ref) {
@@ -413,8 +405,7 @@ func requestHeaders(key string) map[string]string {
 	return headers
 }
 
-// surface returns the model's drawing endpoint: the forced setting, otherwise chat when the Image API refused the model, otherwise the
-// Image API for a model in its listing, otherwise chat.
+// surface determines whether to route model through "images" or "chat".
 func surface(cfg *config.Config, row generation.Model) string {
 	if forced := strings.ToLower(text(cfg, openrouterconfig.Surface)); forced == "images" || forced == "chat" {
 		return forced
@@ -428,7 +419,7 @@ func surface(cfg *config.Config, row generation.Model) string {
 	return "chat"
 }
 
-// accessHint returns a hint for a model the account can't reach though its key is good, empty otherwise.
+// accessHint returns an account-access guidance message for 402/403/404 or endpoint gating errors.
 func accessHint(model string, status int, message string) string {
 	low := strings.ToLower(message)
 	gated := status == 402 || status == 403 || status == 404
@@ -438,11 +429,11 @@ func accessHint(model string, status int, message string) string {
 	if !gated {
 		return ""
 	}
-	return fmt.Sprintf("%s can't reach image model '%s' (%d): %s. Enable access to it in your %s account, or the user picks another OpenRouter "+
+	return fmt.Sprintf("%s cannot access image model '%s' (%d): %s. Enable access in your %s account or select another OpenRouter "+
 		"model with /images.", label, model, status, message, label)
 }
 
-// spent adds the cost and token count the reply reports.
+// spent copies cost_usd and total_tokens from the response usage object into extra.
 func spent(extra map[string]any, reply any) {
 	usage := generation.Object(generation.Object(reply)["usage"])
 	if cost, ok := usage["cost"].(float64); ok {
@@ -453,7 +444,7 @@ func spent(extra map[string]any, reply any) {
 	}
 }
 
-// attempt is one request for a picture.
+// attempt stores normalized inputs for a single image generation attempt.
 type attempt struct {
 	model, prompt, shape string
 	parts, unreadable    []string
@@ -461,7 +452,7 @@ type attempt struct {
 	list                 generation.Listing
 }
 
-// viaImages draws through images/generations. It reports whether the Image API does not have the model, so that chat is tried.
+// viaImages calls /images/generations and returns true if the caller should fall back to /chat/completions.
 func (s *Services) viaImages(ctx context.Context, job *generation.Job, a attempt) (generation.Result, bool) {
 	cfg := job.Config
 	call := generation.Call{Provider: openrouterconfig.Name, Model: a.model, Prompt: a.prompt, Aspect: a.shape}
@@ -532,7 +523,7 @@ func (s *Services) viaImages(ctx context.Context, job *generation.Job, a attempt
 		}
 	}
 	if len(saved) == 0 {
-		return call.Fail(label+" response carried neither b64_json nor url.", "empty_response"), false
+		return call.Fail(label+" response contained neither b64_json nor url.", "empty_response"), false
 	}
 	extra := map[string]any{"endpoint": "images/generations", "exact_aspect_ratio": payload["aspect_ratio"]}
 	for _, key := range []string{"resolution", "quality", "background", "output_format", "seed"} {
@@ -559,7 +550,7 @@ func (s *Services) viaImages(ctx context.Context, job *generation.Job, a attempt
 	return call.Made(saved[0], modality, extra), false
 }
 
-// viaChat draws through a chat request that answers with a picture.
+// viaChat generates an image via /chat/completions with image output modality.
 func (s *Services) viaChat(ctx context.Context, job *generation.Job, a attempt) generation.Result {
 	cfg := job.Config
 	call := generation.Call{Provider: openrouterconfig.Name, Model: a.model, Prompt: a.prompt, Aspect: a.shape}
@@ -654,8 +645,7 @@ func (s *Services) viaChat(ctx context.Context, job *generation.Job, a attempt) 
 	return call.Made(path, modality, extra)
 }
 
-// draw draws from text or with references with the model the settings choose, otherwise the first model OpenRouter lists, at the
-// model's listed endpoint.
+// draw generates an image via OpenRouter, routing to either the Images API or Chat API.
 func (s *Services) draw(ctx context.Context, job *generation.Job, request generation.ImageRequest) generation.Result {
 	cfg := job.Config
 	shape := generation.Aspect(request.Aspect)
@@ -687,7 +677,7 @@ func (s *Services) draw(ctx context.Context, job *generation.Job, request genera
 	if surface(cfg, known(ctx, cfg, list, model)) == "images" {
 		var chat bool
 		if result, chat = s.viaImages(ctx, job, a); chat {
-			log.Info().Msgf("The OpenRouter Image API does not have %s, so it is drawn through chat", model)
+			log.Info().Msgf("Model %s unavailable on OpenRouter Image API, falling back to chat", model)
 			result = s.viaChat(ctx, job, a)
 		}
 	} else {
@@ -699,8 +689,7 @@ func (s *Services) draw(ctx context.Context, job *generation.Job, request genera
 	return result
 }
 
-// imageTakes returns the configured image model's takes: picture edits unless its listing states text-only input, and the reference
-// count that its listing or a refusal stated.
+// imageTakes returns edit support and reference limits for the active OpenRouter image model.
 func (s *Services) imageTakes(cfg *config.Config) generation.ImageTakes {
 	ctx, cancel := waiting()
 	defer cancel()
@@ -708,7 +697,7 @@ func (s *Services) imageTakes(cfg *config.Config) generation.ImageTakes {
 	return generation.ImageTakes{Edits: shaping.Takes(row, "image"), References: shaping.References(row)}
 }
 
-// chosenImage returns the known facts for the configured image model, otherwise for OpenRouter's first listed model.
+// chosenImage resolves metadata for the configured or default OpenRouter image model.
 func (s *Services) chosenImage(ctx context.Context, cfg *config.Config) generation.Model {
 	list := s.imageList(cfg, s.view(cfg))
 	model := text(cfg, openrouterconfig.Model)
@@ -718,7 +707,7 @@ func (s *Services) chosenImage(ctx context.Context, cfg *config.Config) generati
 	return known(ctx, cfg, list, model)
 }
 
-// Offers returns the configured image model's values for a request field, from OpenRouter's listing or refusals.
+// Offers returns supported values for field on the active OpenRouter image model.
 func (s *Services) Offers(cfg *config.Config, field string) []config.Option {
 	ctx, cancel := waiting()
 	defer cancel()

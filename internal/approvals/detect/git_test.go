@@ -8,7 +8,7 @@ import (
 	"github.com/dlclark/regexp2/v2"
 )
 
-// The git rows of the dangerous table, as the table builds them from the text of git.go
+// Dangerous git rule patterns matching git.go globals.
 var gitRows = []string{
 	gitPrefix + `reset\s+--h(?:a(?:r(?:d)?)?)?\b`,
 	gitPush + gitPushArgs + gitPushArgStart + `--forc[a-z]*\b`,
@@ -20,10 +20,10 @@ var gitRows = []string{
 	gitPrefix + `branch\b[^;|&\n]*?(?:-f\b|--force\b)[^;|&\n]*?(?:-d\b|--delete\b)`,
 }
 
-// An escaped character read as itself, as normalization reads it
+// Unescapes backslashes before non-newline characters, matching normalization.
 var gitTestEscape = regexp.MustCompile(`\\([^\n])`)
 
-// Whether a git row flags the command as written or its escaped-word variant, the two variants of it these rows decide on
+// gitFlagged reports whether any git rule matches command directly or after escaped-word joining.
 func gitFlagged(t *testing.T, rows []*regexp2.Regexp, command string) bool {
 	t.Helper()
 	joined := gitTestEscape.ReplaceAllString(joinEscapedWordChars(command), "$1")
@@ -211,7 +211,7 @@ func TestGitOptionSpellingsGiveThePlainVerdict(t *testing.T) {
 			for _, spelling := range []string{option + " " + value, glued, option + " " + value + " " + option + " " + value, glued + " " + glued,
 				option + " " + value + " --no-pager", "--no-pager " + glued} {
 				if command := "git " + spelling + " " + subcommand; gitFlagged(t, rows, command) != want {
-					t.Errorf("%q: flagged is %v, the plain command's is %v", command, !want, want)
+					t.Errorf("%q: flagged=%v, want %v (plain verdict)", command, !want, want)
 				}
 			}
 		}
@@ -241,7 +241,7 @@ func TestGitRunsScanInLinearTime(t *testing.T) {
 	for _, option := range []string{"-c", "-c a=b", "-C '/a b'", "--git-dir x"} {
 		run := "git " + strings.Repeat(option+" ", 60)
 		if gitFlagged(t, rows, run+"x") {
-			t.Errorf("%q run with no subcommand flagged", option)
+			t.Errorf("%q run without subcommand flagged", option)
 		}
 		if !gitFlagged(t, rows, run+"reset --hard") {
 			t.Errorf("%q run before reset --hard not flagged", option)

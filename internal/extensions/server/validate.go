@@ -16,7 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Level of a finding as the service says it
+// Maps manifest validation levels to protobuf finding levels.
 var levels = map[manifests.Level]extensionsv1.FindingLevel{manifests.Noted: extensionsv1.FindingLevel_FINDING_LEVEL_NOTED,
 	manifests.Warned: extensionsv1.FindingLevel_FINDING_LEVEL_WARNED, manifests.Refused: extensionsv1.FindingLevel_FINDING_LEVEL_REFUSED}
 
@@ -39,15 +39,14 @@ func (s *service) Validate(ctx context.Context, request *extensionsv1.ValidateRe
 	return out, nil
 }
 
-// Marks of the levels of findings in a report of text
+// Status icons for validation finding severity levels in text reports.
 var levelMarks = map[manifests.Level]string{manifests.Noted: "·", manifests.Warned: "⚠", manifests.Refused: "✗"}
 
-// Validates the folder or the pack the words name, answered as a report of text: what an install would do of it, then each finding at its
-// file and line, the refusals first
+// validate runs manifest validation on the given directory or pack file and formats a text report.
 func (v *Verbs) validate(ctx context.Context, cfg *config.Config, given slash.Given) (string, error) {
 	path := strings.TrimSpace(strings.Join(given.Words, " "))
 	if path == "" {
-		return "", given.Wrong("Give the absolute path to an extension folder or a pack file.")
+		return "", given.Wrong("Provide the absolute path to an extension directory or pack file.")
 	}
 	r, err := v.service.host.Validate(ctx, cfg, path)
 	if err != nil {
@@ -56,20 +55,20 @@ func (v *Verbs) validate(ctx context.Context, cfg *config.Config, given slash.Gi
 	return validated(r), nil
 }
 
-// A validation as a report of text
+// validated formats an extension or pack validation report as markdown text.
 func validated(r *extensions.Report) string {
 	var out strings.Builder
-	what := "The extension " + strs.Filled(r.Title, r.Name, r.Path)
+	what := "Extension " + strs.Filled(r.Title, r.Name, r.Path)
 	if r.Pack {
-		what = "The pack " + strs.Filled(r.Name, r.Path)
+		what = "Pack " + strs.Filled(r.Name, r.Path)
 	}
 	switch {
 	case r.Refused():
-		fmt.Fprintf(&out, "✗ **%s**: an install refuses it.\n", what)
+		fmt.Fprintf(&out, "✗ **%s**: blocked by validation errors.\n", what)
 	case slices.ContainsFunc(r.Findings, func(f manifests.Finding) bool { return f.Level == manifests.Warned }):
-		fmt.Fprintf(&out, "⚠ **%s**: installable, with warnings below.\n", what)
+		fmt.Fprintf(&out, "⚠ **%s**: valid, with warnings below.\n", what)
 	default:
-		fmt.Fprintf(&out, "✓ **%s**: installable.\n", what)
+		fmt.Fprintf(&out, "✓ **%s**: valid.\n", what)
 	}
 	findings := slices.Clone(r.Findings)
 	slices.SortStableFunc(findings, func(a, b manifests.Finding) int { return int(b.Level) - int(a.Level) })
@@ -81,13 +80,13 @@ func validated(r *extensions.Report) string {
 		fmt.Fprintf(&out, "%s %s: %s\n", levelMarks[f.Level], where, f.Text)
 	}
 	if len(r.Allows) > 0 {
-		out.WriteString("\n**It may**\n")
+		out.WriteString("\n**Permissions**\n")
 		for _, line := range r.Allows {
 			out.WriteString("- " + line + "\n")
 		}
 	}
 	if len(r.Registered) > 0 {
-		out.WriteString("\n**Its code registered**\n")
+		out.WriteString("\n**Registered components**\n")
 		for _, noun := range slices.Sorted(maps.Keys(r.Registered)) {
 			out.WriteString("- " + strs.Capital(strs.Plural(noun)) + ": " + strings.Join(r.Registered[noun], ", ") + "\n")
 		}

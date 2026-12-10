@@ -2,34 +2,34 @@ package install
 
 import "sync"
 
-// How a process runs under a program that starts it, and starts it again, empty Kind for none
+// Supervisor describes the service manager supervising the current process, if any.
 type Supervisor struct {
 	Kind string `json:"kind,omitempty"`
-	// The unit, the label, the name of the Windows service, or the service folder of runit
+	// Service unit, launchd label, Windows service name, or runit service directory name.
 	Name string `json:"name,omitempty"`
-	// systemd: user or system; launchd: the domain, such as gui/501 or system; runit: the folder of its services
+	// Supervisor scope (user/system for systemd, gui/<uid>/system for launchd, or parent dir for runit).
 	Scope string `json:"scope,omitempty"`
 }
 
-// Programs that run a process
+// Supported process supervisor kinds.
 const (
 	Systemd = "systemd"
 	Launchd = "launchd"
-	// The service manager of Windows
+	// Windows Service Control Manager.
 	Service = "service"
-	// runit's runsv, which termux-services runs services with on Termux, and Void Linux and many containers on Linux
+	// runit runsv supervisor (used by termux-services, Void Linux, and containers).
 	Runit = "runit"
 )
 
-// Supervisor of this process, read from its own environment once
+// Cached supervisor detection for the current process.
 var supervised = sync.OnceValue(supervisor)
 
-// How this process runs, empty Kind when nothing runs it
+// Supervised returns the service supervisor for this process, or empty Kind if unsupervised.
 func Supervised() Supervisor {
 	return supervised()
 }
 
-// The supervisor in words a user reads, such as the systemd user unit icebath.service. Empty for none
+// Said returns a human-readable description of the supervisor, or empty if unsupervised.
 func (s Supervisor) Said() string {
 	switch s.Kind {
 	case Systemd:

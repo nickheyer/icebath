@@ -16,7 +16,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// OpenAI's chat completions, which most programs speak
+// chat implements the OpenAI Chat Completions API dialect.
 type chat struct{}
 
 type chatCall struct {
@@ -53,7 +53,7 @@ type chatBody struct {
 	} `json:"response_format"`
 }
 
-// Whether a flag of a request is set, as clients send it: true, a number or a word
+// flag interprets boolean, numeric, or string stream flags.
 func flag(value any) bool {
 	switch v := value.(type) {
 	case bool:
@@ -66,26 +66,26 @@ func flag(value any) bool {
 	return false
 }
 
-// An invalid request, as the client is told
+// invalid constructs a 400 Bad Request failure.
 func invalid(message string, args ...any) *failure {
 	return &failure{Status: http.StatusBadRequest, Kind: "invalid_request", Message: fmt.Sprintf(message, args...)}
 }
 
-// The picture a data URL holds. An address of the web is refused, as the relay reaches nothing but the providers
+// picture decodes a base64 data URL image; remote URLs are rejected.
 func picture(address string) (*sessionsv1.Media, error) {
 	rest, ok := strings.CutPrefix(address, "data:")
 	head, data, found := strings.Cut(rest, ",")
 	if !ok || !found || !strings.HasSuffix(head, ";base64") {
-		return nil, invalid("The relay takes pictures as data URLs of base64 alone, as it reaches nothing but the providers.")
+		return nil, invalid("Only base64 data URLs are supported for images.")
 	}
 	decoded, err := base64.StdEncoding.DecodeString(data)
 	if err != nil {
-		return nil, invalid("A picture's data URL holds no base64 that reads.")
+		return nil, invalid("Invalid base64 image data URL.")
 	}
 	return &sessionsv1.Media{MimeType: strings.TrimSuffix(head, ";base64"), Data: decoded}, nil
 }
 
-// The text and pictures of the content of a message, as text or as parts
+// content extracts text and media from a Chat Completions message content field.
 func (chat) content(raw json.RawMessage) (string, []*sessionsv1.Media, error) {
 	if len(raw) == 0 || string(raw) == "null" {
 		return "", nil, nil
@@ -102,7 +102,7 @@ func (chat) content(raw json.RawMessage) (string, []*sessionsv1.Media, error) {
 		} `json:"image_url"`
 	}
 	if err := json.Unmarshal(raw, &parts); err != nil {
-		return "", nil, invalid("The content of a message is neither text nor a list of parts.")
+		return "", nil, invalid("Message content must be a string or an array of content parts.")
 	}
 	var texts []string
 	var media []*sessionsv1.Media
@@ -117,7 +117,7 @@ func (chat) content(raw json.RawMessage) (string, []*sessionsv1.Media, error) {
 			}
 			media = append(media, shown)
 		default:
-			return "", nil, invalid("The relay takes parts of text and pictures, not %s.", part.Type)
+			return "", nil, invalid("Unsupported content part type %q; expected text or image_url.", part.Type)
 		}
 	}
 	return strings.Join(texts, "\n"), media, nil
@@ -126,10 +126,10 @@ func (chat) content(raw json.RawMessage) (string, []*sessionsv1.Media, error) {
 func (c chat) read(raw []byte) (*provider.Request, string, bool, error) {
 	var body chatBody
 	if err := json.Unmarshal(raw, &body); err != nil {
-		return nil, "", false, invalid("The body of the request is no JSON of chat completions.")
+		return nil, "", false, invalid("Invalid Chat Completions JSON request body.")
 	}
 	if len(body.Messages) == 0 {
-		return nil, "", false, invalid("The request has no messages. Send them as a list under messages.")
+		return nil, "", false, invalid("Request requires a non-empty messages array.")
 	}
 	request := &provider.Request{MaxTokens: cmp.Or(body.MaxCompletion, body.MaxTokens), Temperature: body.Temperature,
 		Reasoning: provider.ReasoningRequest{Effort: strings.ToLower(strings.TrimSpace(body.Effort))}}
@@ -163,14 +163,14 @@ func (c chat) read(raw []byte) (*provider.Request, string, bool, error) {
 		case "tool":
 			message.Role, message.ToolCallId, message.ToolName = sessionsv1.Role_ROLE_TOOL, m.ToolCallID, names[m.ToolCallID]
 		default:
-			return nil, "", false, invalid("A message's role is system, developer, user, assistant or tool, not %s.", m.Role)
+			return nil, "", false, invalid("Unsupported message role %q; expected system, developer, user, assistant, or tool.", m.Role)
 		}
 		request.Messages = append(request.Messages, message)
 	}
 	return request, body.Model, flag(body.Stream), nil
 }
 
-// How a chat completion ended, as clients read it
+// chatFinish maps response.FinishReason to a Chat Completions finish_reason.
 func chatFinish(response *provider.Response) string {
 	switch {
 	case len(response.Message.GetToolCalls()) > 0:
@@ -183,7 +183,7 @@ func chatFinish(response *provider.Response) string {
 	return "stop"
 }
 
-// What a chat completion says of the tokens it used, nil when the provider told none
+// chatUsage formats provider.Usage as an OpenAI usage object.
 func chatUsage(used *provider.Usage) map[string]any {
 	if used == nil {
 		return nil
@@ -193,7 +193,7 @@ func chatUsage(used *provider.Usage) map[string]any {
 		"prompt_tokens_details": map[string]any{"cached_tokens": used.CacheRead}, "completion_tokens_details": map[string]any{"reasoning_tokens": used.Reasoning}}
 }
 
-// The tool calls of an answer, as chat completions write them
+// chatCalls formats tool calls for Chat Completions responses or stream deltas.
 func chatCalls(calls []*sessionsv1.ToolCall, indexed bool) []any {
 	out := make([]any, len(calls))
 	for i, call := range calls {
@@ -226,7 +226,7 @@ func (chat) answer(w http.ResponseWriter, model string, response *provider.Respo
 	write(w, http.StatusOK, body)
 }
 
-// What the error of an answer says, in OpenAI's shape
+// openAIError formats a failure as an OpenAI error payload.
 func openAIError(f *failure) map[string]any {
 	kinds := map[string]string{"invalid_request": "invalid_request_error", "authentication": "authentication_error",
 		"permission": "permission_error", "not_found": "not_found_error", "rate_limit": "rate_limit_error", "overloaded": "server_error"}

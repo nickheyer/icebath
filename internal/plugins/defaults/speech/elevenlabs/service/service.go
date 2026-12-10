@@ -1,4 +1,4 @@
-// ElevenLabs voices, which the model may search and pick per call, and ElevenLabs speech to text
+// Package service implements ElevenLabs text-to-speech, voice search, and speech-to-text.
 package service
 
 import (
@@ -25,7 +25,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// deadline is the time limit for a speech request, the same as in ElevenLabs' SDK.
+// deadline matches the ElevenLabs SDK request timeout.
 const deadline = 240 * time.Second
 
 func Register(registry *speech.Registry) {
@@ -49,7 +49,7 @@ func Register(registry *speech.Registry) {
 					"e.g. for game NPCs).",
 				About:  "ElevenLabs voice for this audio (a voice_id from find_voices). Omit to use the user's configured voice.",
 				Search: searchSchema(),
-				// ElevenLabs itself judges a voice id: a library voice is usable without being in any list the account reads
+				// Accept any voice ID; library voices work without appearing in the account voice list.
 				Valid: func(string) error { return nil },
 				Find:  find,
 			},
@@ -59,7 +59,7 @@ func Register(registry *speech.Registry) {
 				speech.Offered(config.StreamingModelID, listed(models), speaks)},
 		}},
 		Recognizing: []speech.Recognizer{{
-			Name: config.Name, Title: "ElevenLabs speech to text", About: "Tells speakers apart and marks sounds, needs an API key", Cloud: true, Rank: 7,
+			Name: config.Name, Title: "ElevenLabs speech to text", About: "Identifies speakers and audio events, needs an API key", Cloud: true, Rank: 7,
 			Detected: "ElevenLabs speech to text API", Warning: "STT provider 'elevenlabs' configured but " + config.KeyEnv + " not set",
 			Missing: func(_ context.Context, job *speech.Job) string {
 				if key(job) == "" {
@@ -87,8 +87,7 @@ func base(job *speech.Job) string {
 	return strings.TrimRight(job.Text(config.TTSBaseURL, config.DefaultBase), "/")
 }
 
-// post sends a speech request with the key through the profile's proxy, and returns the open reply so its audio can be read while it
-// arrives. A refusal is a *speech.StatusError with ElevenLabs' message.
+// post sends a streaming TTS request and returns the open HTTP response, or a *speech.StatusError on failure.
 func post(ctx context.Context, job *speech.Job, voice, format, model, text string) (*http.Response, error) {
 	address := base(job) + "/v1/text-to-speech/" + url.PathEscape(voice) + "?output_format=" + url.QueryEscape(format)
 	payload, err := json.Marshal(map[string]any{"text": text, "model_id": model})
@@ -114,7 +113,7 @@ func post(ctx context.Context, job *speech.Job, voice, format, model, text strin
 			return nil, err
 		}
 		response.Body.Close()
-		return nil, fmt.Errorf("ElevenLabs answered the speech request with HTTP %d", response.StatusCode)
+		return nil, fmt.Errorf("ElevenLabs speech request returned HTTP %d", response.StatusCode)
 	}
 	response.Body = cancelling{ReadCloser: response.Body, cancel: cancel}
 	return response, nil
@@ -131,8 +130,7 @@ func (c cancelling) Close() error {
 	return err
 }
 
-// speak sends a speech request with the call's voice, otherwise the configured voice, and with the setting's model, otherwise the model
-// chosen for the voice. A text cap stated in a refusal is kept for the model.
+// speak resolves voice and model, sends the TTS request, and caches any character limit from 4xx errors.
 func speak(ctx context.Context, job *speech.Job, picked, setting, format, text string) (*http.Response, error) {
 	voiceID, err := voice(ctx, job, picked)
 	if err != nil {
@@ -176,7 +174,7 @@ func synthesize(ctx context.Context, job *speech.Job, request speech.Request) (s
 	return request.Path, err
 }
 
-// stream returns a sentence as PCM at 24 kHz, spoken by the streaming model.
+// stream opens a 24 kHz PCM audio stream using the configured streaming model.
 func stream(ctx context.Context, job *speech.Job, text string) (*speech.PCM, error) {
 	response, err := speak(ctx, job, "", config.StreamingModelID, "pcm_24000", text)
 	if err != nil {
@@ -189,7 +187,7 @@ func sttBase(job *speech.Job) string {
 	return strings.TrimRight(job.Text(config.STTBaseURL, config.DefaultSTTBase), "/")
 }
 
-// detail returns a reply's error detail: the message in its detail or error object, otherwise the field's text.
+// detail extracts an error message from ElevenLabs' detail or error JSON fields.
 func detail(body map[string]any) string {
 	value := body["detail"]
 	if !speech.Held(value) {
@@ -207,8 +205,7 @@ func detail(body map[string]any) string {
 	return speech.Text(value)
 }
 
-// transcribe sends the recording with the hinted model, and without a model field when no model is hinted. When a refusal about the
-// model lists the models that ElevenLabs accepts, the model list keeps them, and the recording is sent again with the first listed model.
+// transcribe uploads audio to ElevenLabs STT, retrying once with a suggested model if the requested model is rejected.
 func transcribe(ctx context.Context, job *speech.Job, path string, hints speech.Hints) speech.Transcript {
 	r := speech.Recognizer{Name: config.Name}
 	if hints.Prompt != "" {
@@ -240,13 +237,13 @@ func transcribe(ctx context.Context, job *speech.Job, path string, hints speech.
 			next, about := refusedModel(job, refusal, transcription(job), speech.KindTranscription, model)
 			switch {
 			case about && next != "" && attempt == 0:
-				log.Info().Msgf("ElevenLabs refused the transcription model %q and listed the accepted models, so the recording is sent again with %s",
+				log.Info().Msgf("ElevenLabs rejected transcription model %q; retrying with suggested model %s",
 					model, next)
 				model = next
 				continue
 			case about:
-				return r.Failure(fmt.Sprintf("The recording was not transcribed because ElevenLabs refused the model (HTTP %d): %s. Set Model (%s) "+
-					"to a model ElevenLabs accepts.", response.StatusCode, refusal.Message, config.STTModelID))
+				return r.Failure(fmt.Sprintf("Transcription failed because ElevenLabs rejected the model (HTTP %d): %s. Set Model (%s) "+
+					"to a supported model.", response.StatusCode, refusal.Message, config.STTModelID))
 			}
 			response.Body = io.NopCloser(bytes.NewReader(raw))
 		}

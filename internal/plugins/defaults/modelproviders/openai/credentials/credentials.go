@@ -25,7 +25,7 @@ const (
 	probeEvery = 5 * time.Minute
 )
 
-// The Codex CLI's sign-in client and the endpoints where it signs in.
+// Codex CLI OAuth client ID and endpoints.
 const (
 	ClientID    = "app_EMoamEEZ73f0CkXaXp7hrann"
 	Issuer      = "https://auth.openai.com"
@@ -34,7 +34,7 @@ const (
 	RateLimited = "codex_rate_limited"
 )
 
-// Codex refuses a model that the account's ChatGPT plan doesn't include with this message
+// Error message returned by Codex when a model is not included in the account's ChatGPT plan.
 const unplanned = "model is not supported when using codex with a chatgpt account"
 
 type source struct {
@@ -42,7 +42,7 @@ type source struct {
 	probes map[string]probe
 }
 
-// Excludes reports whether OpenAI refused a model because the account's ChatGPT plan doesn't include it, for any OpenAI account
+// Excludes reports whether OpenAI rejected a model because the account's ChatGPT plan does not include it.
 func (s *source) Excludes(account credentials.Account, failure *provider.APIError) bool {
 	return account.Spec() == openaiconfig.Name && strings.Contains(strings.ToLower(failure.Message), unplanned)
 }
@@ -211,7 +211,7 @@ func timeout(account credentials.Account) time.Duration {
 // Refresh renews ChatGPT OAuth tokens using the refresh token.
 func Refresh(ctx context.Context, env httpx.Env, refresh, label string, wait time.Duration) (Tokens, error) {
 	if strings.TrimSpace(refresh) == "" {
-		return Tokens{}, failed("This ChatGPT sign-in can't renew itself. "+credentials.Relogin(label), "codex_auth_missing_refresh_token", true)
+		return Tokens{}, failed("This ChatGPT sign-in cannot be refreshed automatically. "+credentials.Relogin(label), "codex_auth_missing_refresh_token", true)
 	}
 	form := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}, "client_id": {ClientID}}
 	header := map[string]string{"Accept": "application/json", "User-Agent": provider.UserAgent("icebath-cli")}
@@ -226,10 +226,10 @@ func Refresh(ctx context.Context, env httpx.Env, refresh, label string, wait tim
 	}
 	switch {
 	case reply.Status == 429:
-		message := "Your ChatGPT plan's usage limit is reached, but the sign-in still works. Try again after the limit resets."
+		message := "Your ChatGPT plan usage limit was reached, but your sign-in is still valid. Try again after the limit resets."
 		failure := failed(message, RateLimited, false)
 		if wait, ok := reply.RetryAfter(); ok {
-			failure.Message = "Your ChatGPT plan's usage limit is reached, but the sign-in still works. Try again in " +
+			failure.Message = "Your ChatGPT plan usage limit was reached, but your sign-in is still valid. Try again in " +
 				strs.About(wait) + "."
 			failure.RetryAfter = wait
 		}
@@ -239,11 +239,11 @@ func Refresh(ctx context.Context, env httpx.Env, refresh, label string, wait tim
 	}
 	payload, err := reply.JSON()
 	if err != nil {
-		return Tokens{}, failed("OpenAI's answer to renewing the sign-in could not be read.", "codex_refresh_invalid_json", false)
+		return Tokens{}, failed("Could not parse OpenAI's token refresh response.", "codex_refresh_invalid_json", false)
 	}
 	access, _ := payload["access_token"].(string)
 	if access = strings.TrimSpace(access); access == "" {
-		return Tokens{}, failed("OpenAI renewed the sign-in without sending a new token. Sign in again.", "codex_refresh_missing_access_token", true)
+		return Tokens{}, failed("OpenAI's token refresh response did not include an access token. Sign in again.", "codex_refresh_missing_access_token", true)
 	}
 	tokens := Tokens{Access: access, Refresh: strings.TrimSpace(refresh), Refreshed: time.Now().UTC().Format("2006-01-02T15:04:05.000000Z")}
 	if next, _ := payload["refresh_token"].(string); strings.TrimSpace(next) != "" {
@@ -256,25 +256,25 @@ func Refresh(ctx context.Context, env httpx.Env, refresh, label string, wait tim
 }
 
 func refusal(reply *credentials.Reply, label string) *credentials.AuthError {
-	code, message := "codex_refresh_failed", fmt.Sprintf("OpenAI refused to renew the sign-in, with HTTP status %d.", reply.Status)
+	code, message := "codex_refresh_failed", fmt.Sprintf("OpenAI rejected the token refresh request (HTTP %d).", reply.Status)
 	if payload, err := reply.JSON(); err == nil {
 		switch detail := payload["error"].(type) {
 		case map[string]any:
 			code = cmp.Or(credentials.Text(detail["code"]), credentials.Text(detail["type"]), code)
 			if text := credentials.Text(detail["message"]); text != "" {
-				message = "OpenAI refused to renew the sign-in: " + strs.Sentence(text)
+				message = "OpenAI rejected the token refresh request: " + strs.Sentence(text)
 			}
 		case string:
 			if strings.TrimSpace(detail) != "" {
 				code = strings.TrimSpace(detail)
 				if text := cmp.Or(credentials.Text(payload["error_description"]), credentials.Text(payload["message"])); text != "" {
-					message = "OpenAI refused to renew the sign-in: " + strs.Sentence(text)
+					message = "OpenAI rejected the token refresh request: " + strs.Sentence(text)
 				}
 			}
 		}
 	}
 	if code == "refresh_token_reused" {
-		message = "Another program, such as Codex CLI or the VS Code extension, already used this sign-in's renewal. " + credentials.Relogin(label)
+		message = "Another tool (such as Codex CLI or the VS Code extension) already used this refresh token. " + credentials.Relogin(label)
 	}
 	relogin := code == "invalid_grant" || code == "invalid_token" || code == "invalid_request" || code == "refresh_token_reused" ||
 		reply.Status == 401 || reply.Status == 403

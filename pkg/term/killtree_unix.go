@@ -17,7 +17,7 @@ func killPID(pid int) error {
 	return syscall.Kill(pid, syscall.SIGKILL)
 }
 
-// Live processes of this machine as pid to parent pid, zombies left out, from /proc or else ps. None when neither can be read
+// Processes returns a map of live PID to parent PID (excluding zombies) from /proc or ps, or an empty map on failure.
 func Processes() map[int]int {
 	table := map[int]int{}
 	if entries, err := os.ReadDir("/proc"); err == nil {
@@ -30,7 +30,7 @@ func Processes() map[int]int {
 			if err != nil {
 				continue
 			}
-			// The command name sits in parentheses and may hold spaces, so the fields follow the last one
+			// Command name is wrapped in parentheses and may contain spaces, so parse fields after the last ')'.
 			stat := string(data)
 			end := strings.LastIndexByte(stat, ')')
 			if end < 0 {

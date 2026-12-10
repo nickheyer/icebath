@@ -67,13 +67,13 @@ var (
 
 // LanguageServiceClient is a client for the icebath.languages.v1.LanguageService service.
 type LanguageServiceClient interface {
-	// The languages of a profile, English first
+	// Lists available languages for a profile, with English first.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Every text a language of the profile says in its own words, from all its layers, which a terminal speaks the language with
+	// Returns the merged translation catalog across all catalog layers for a language.
 	Catalog(context.Context, *v1.CatalogRequest) (*v1.CatalogResponse, error)
-	// The language of the profile a value stands for: an id, a name, a tag or a locale
+	// Resolves an ID, name, BCP-47 tag, or locale string to a profile language ID.
 	Resolve(context.Context, *v1.ResolveRequest) (*v1.ResolveResponse, error)
-	// Writes the texts a language lacks into the profile's own folder of catalogs, each with no words, for a translator to fill in
+	// Exports untranslated strings for a language to a blank catalog file in the profile's catalogs directory.
 	Export(context.Context, *v1.ExportRequest) (*v1.ExportResponse, error)
 }
 
@@ -85,13 +85,13 @@ func NewLanguageServiceClient(client *connect.Client) LanguageServiceClient {
 
 // LanguageServiceHandler is an implementation of the icebath.languages.v1.LanguageService service.
 type LanguageServiceHandler interface {
-	// The languages of a profile, English first
+	// Lists available languages for a profile, with English first.
 	List(context.Context, *v1.ListRequest) (*v1.ListResponse, error)
-	// Every text a language of the profile says in its own words, from all its layers, which a terminal speaks the language with
+	// Returns the merged translation catalog across all catalog layers for a language.
 	Catalog(context.Context, *v1.CatalogRequest) (*v1.CatalogResponse, error)
-	// The language of the profile a value stands for: an id, a name, a tag or a locale
+	// Resolves an ID, name, BCP-47 tag, or locale string to a profile language ID.
 	Resolve(context.Context, *v1.ResolveRequest) (*v1.ResolveResponse, error)
-	// Writes the texts a language lacks into the profile's own folder of catalogs, each with no words, for a translator to fill in
+	// Exports untranslated strings for a language to a blank catalog file in the profile's catalogs directory.
 	Export(context.Context, *v1.ExportRequest) (*v1.ExportResponse, error)
 }
 

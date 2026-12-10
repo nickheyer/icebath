@@ -18,10 +18,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Lines of a batch's log its page in a session or a chat app shows
+// Maximum log lines included in chat and HTTP /batch show responses.
 const chatLines = 12
 
-// The words of /batch as the chat apps and the HTTP API run them: each verb on the batches of the profile, answered in text a user reads
+// Verbs executes /batch subcommands for chat channels and the HTTP API.
 type Verbs struct {
 	batches *Batches
 }
@@ -30,14 +30,14 @@ func NewVerbs(batches *Batches) *Verbs {
 	return &Verbs{batches: batches}
 }
 
-// Who runs words of /batch: the settings of the profile they act as, and whether a chat app limits them to the verbs that read
+// From identifies the caller profile and whether mutating subcommands are restricted.
 type From struct {
 	Config  *config.Config
 	Limited bool
 }
 
-// What /batch help answers
-const guide = "**/batch** — run a dataset of prompts, saving a trajectory for each row.\n" +
+// Help output for /batch.
+const guide = "**/batch** - run a dataset of prompts, saving a trajectory for each row.\n" +
 	"\n" +
 	"  `list`                    List this profile's batches and their status\n" +
 	"  `start <dataset> [name]`  Start a batch from a JSONL file with a prompt on each line\n" +
@@ -50,7 +50,7 @@ const guide = "**/batch** — run a dataset of prompts, saving a trajectory for 
 	"\n" +
 	"Use /batch help <command> for syntax, or manage batches on the Batches screen."
 
-// A verb of /batch: its name, what it takes, what it does, the options it takes, whether it only reads, and what it runs
+// verb defines a /batch subcommand and its parsing metadata.
 type verb struct {
 	name, usage, help string
 	flags, values     string
@@ -58,7 +58,7 @@ type verb struct {
 	run               func(c *call) (string, error)
 }
 
-// One run of a verb: the context, who runs it, and what it was given
+// call holds the parsed context and arguments for a /batch subcommand invocation.
 type call struct {
 	ctx  context.Context
 	from From
@@ -84,7 +84,7 @@ func (v *Verbs) verbs() []verb {
 	}
 }
 
-// Runs the line as words of /batch: what they answered, or an error the user reads
+// Run parses and executes a /batch command string.
 func (v *Verbs) Run(ctx context.Context, from From, line string) (string, error) {
 	words, err := strs.Chat(line)
 	if err != nil {
@@ -122,8 +122,8 @@ func (v *Verbs) Run(ctx context.Context, from From, line string) (string, error)
 	return verb.run(&call{ctx: ctx, from: from, Given: given})
 }
 
-// What a user calls the state of a batch
-func stateWords(record *Record) string {
+// stateLabel formats a batch state for text output.
+func stateLabel(record *Record) string {
 	switch record.State {
 	case Running:
 		return "running"
@@ -134,15 +134,15 @@ func stateWords(record *Record) string {
 	case Failed:
 		return "failed"
 	case Cut:
-		return "cut short"
+		return "interrupted"
 	}
 	return record.State
 }
 
-// One line of how a batch stands
+// line formats a single-line status summary for a batch.
 func (v *Verbs) line(cfg *config.Config, record *Record) string {
 	running := len(v.batches.Running(cfg, record.Name))
-	out := fmt.Sprintf("**%s** %s: %d of %d rows done", record.Name, stateWords(record), record.Done+record.Skipped, record.Total)
+	out := fmt.Sprintf("**%s** %s: %d of %d rows done", record.Name, stateLabel(record), record.Done+record.Skipped, record.Total)
 	if record.Discarded > 0 {
 		out += fmt.Sprintf(", %d discarded", record.Discarded)
 	}
@@ -167,7 +167,7 @@ func (v *Verbs) list(c *call) (string, error) {
 	return strings.Join(lines, "\n"), nil
 }
 
-// Whole number of an option, the fallback when it was not given. A usage error for one that is no whole number
+// number parses a non-negative integer flag or returns fallback if omitted.
 func (c *call) number(name string, fallback int) (int, error) {
 	if !c.Has(name) {
 		return fallback, nil
@@ -179,7 +179,7 @@ func (c *call) number(name string, fallback int) (int, error) {
 	return n, nil
 }
 
-// Whether an option says on, the fallback when it was not given. A usage error for one that says neither on nor off
+// switched parses a boolean flag (on/off) or returns fallback if omitted.
 func (c *call) switched(name string, fallback bool) (bool, error) {
 	if !c.Has(name) {
 		return fallback, nil
@@ -248,12 +248,12 @@ func (v *Verbs) start(c *call) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("Started the batch %s over %s. Follow it with /batch show %s, or on the Batches screen.", record.Name,
+	return fmt.Sprintf("Started batch %s on %s. Check progress with /batch show %s, or on the Batches screen.", record.Name,
 		fsx.Tilde(record.Dataset), record.Name), nil
 }
 
 func (v *Verbs) show(c *call) (string, error) {
-	name, err := c.One("Give the batch.")
+	name, err := c.One("Provide a batch name.")
 	if err != nil {
 		return "", err
 	}
@@ -264,7 +264,7 @@ func (v *Verbs) show(c *call) (string, error) {
 	}
 	lines := []string{v.line(cfg, record), "Dataset: " + fsx.Tilde(record.Dataset)}
 	if record.Batches > 0 {
-		lines = append(lines, fmt.Sprintf("Batches of rows: %d of %d ended.", record.BatchesDone, record.Batches))
+		lines = append(lines, fmt.Sprintf("Batch chunks: %d of %d finished.", record.BatchesDone, record.Batches))
 	}
 	lines = append(lines, "Started "+record.Started.Format(time.DateTime)+".")
 	if !record.Ended.IsZero() {
@@ -274,7 +274,7 @@ func (v *Verbs) show(c *call) (string, error) {
 		lines = append(lines, record.Reason)
 	}
 	u := record.Usage
-	lines = append(lines, fmt.Sprintf("Tokens: %s in, %s out, %s cached, %s of reasoning, over %s.", strs.Thousands(u.Input),
+	lines = append(lines, fmt.Sprintf("Tokens: %s in, %s out, %s cached, %s reasoning, across %s.", strs.Thousands(u.Input),
 		strs.Thousands(u.Output), strs.Thousands(u.CacheRead), strs.Thousands(u.Reasoning), strs.Count(int(u.Calls), "model call")))
 	if stats, ok := v.batches.Statistics(cfg, record); ok {
 		if stats.Turns > 0 {
@@ -292,10 +292,10 @@ func (v *Verbs) show(c *call) (string, error) {
 	case record.Compressed != "":
 		lines = append(lines, "Compressed: "+fsx.Tilde(record.Compressed))
 	case record.Compression != "":
-		lines = append(lines, "Its trajectories are compressed as "+record.Compression+": /trajectory show "+record.Compression)
+		lines = append(lines, "Compressing trajectories as "+record.Compression+": /trajectory show "+record.Compression)
 	}
 	if log := v.batches.Log(cfg, record); len(log) > 0 {
-		lines = append(lines, "", "Its log ends:")
+		lines = append(lines, "", "Recent log lines:")
 		lines = append(lines, log[max(len(log)-chatLines, 0):]...)
 	}
 	return strings.Join(lines, "\n"), nil
@@ -303,13 +303,13 @@ func (v *Verbs) show(c *call) (string, error) {
 
 func (v *Verbs) rows(c *call) (string, error) {
 	if len(c.Words) == 0 || len(c.Words) > 2 {
-		return "", c.Wrong("Give the batch, and optionally a row state to filter by.")
+		return "", c.Wrong("Provide a batch name, and optionally a row state to filter by.")
 	}
 	state := ""
 	if len(c.Words) == 2 {
 		state = strings.ToLower(c.Words[1])
 		if !slices.Contains([]string{rowRunning, rowDone, rowDiscarded, rowFailed, rowStopped}, state) {
-			return "", c.Wrong("A row is running, done, discarded, failed or stopped.")
+			return "", c.Wrong("Row state must be running, done, discarded, failed, or stopped.")
 		}
 	}
 	rows, total, err := v.batches.Rows(c.from.Config, c.Words[0], state, 0, 0)
@@ -317,7 +317,7 @@ func (v *Verbs) rows(c *call) (string, error) {
 		return "", err
 	}
 	if total == 0 {
-		return "The batch has no rows yet.", nil
+		return "No rows recorded yet.", nil
 	}
 	lines := make([]string, 0, len(rows)+1)
 	for _, row := range rows {
@@ -331,7 +331,7 @@ func (v *Verbs) rows(c *call) (string, error) {
 }
 
 func (v *Verbs) stop(c *call) (string, error) {
-	name, err := c.One("Give the batch.")
+	name, err := c.One("Provide a batch name.")
 	if err != nil {
 		return "", err
 	}
@@ -339,7 +339,7 @@ func (v *Verbs) stop(c *call) (string, error) {
 }
 
 func (v *Verbs) resume(c *call) (string, error) {
-	name, err := c.One("Give the batch.")
+	name, err := c.One("Provide a batch name.")
 	if err != nil {
 		return "", err
 	}
@@ -347,11 +347,11 @@ func (v *Verbs) resume(c *call) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return "Going on with the batch " + record.Name + ". Its rows done are not run again.", nil
+	return "Resumed batch " + record.Name + ". Completed rows won't run again.", nil
 }
 
 func (v *Verbs) remove(c *call) (string, error) {
-	name, err := c.One("Give the batch.")
+	name, err := c.One("Provide a batch name.")
 	if err != nil {
 		return "", err
 	}
@@ -367,7 +367,7 @@ func (v *Verbs) distributions(c *call) (string, error) {
 		}
 		own := ""
 		if d.Own {
-			own = ", yours"
+			own = ", custom"
 		}
 		lines = append(lines, fmt.Sprintf("**%s**%s: %s. %s", d.Name, own, d.About, strings.Join(chances, ", ")))
 	}

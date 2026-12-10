@@ -1,4 +1,4 @@
-// The camofox browser tools: a self hosted camofox-browser server driven over its REST API, its tab the page browser_vault fills
+// Package tools implements the Camofox browser automation tools.
 package tools
 
 import (
@@ -39,7 +39,7 @@ const (
 	cookieMaxCount = 500
 )
 
-// Names of the camofox tools, which the views in a window name too
+// Camofox tool names.
 const (
 	Navigate = "browser_navigate"
 	Snapshot = "browser_snapshot"
@@ -54,7 +54,7 @@ const (
 	Cookies  = "browser_import_cookies"
 )
 
-// Cookie fields the server takes, in the order they are sent
+// Cookie fields accepted by the Camofox server.
 var cookieFields = []string{"name", "value", "domain", "path", "expires", "httpOnly", "secure", "sameSite"}
 
 var (
@@ -65,14 +65,14 @@ var (
 type registrant struct {
 	config *config.Config
 	mu     sync.Mutex
-	// Sessions by profile and task
+	// Sessions indexed by profile and task.
 	sessions map[slot]*session
-	// VNC address each server advertised, nil for one that advertised none
+	// Cached VNC URLs per server, or nil when none was advertised.
 	vncMu sync.Mutex
 	vnc   map[string]*string
 }
 
-// The camofox host of the plugin: what `icebath camofox` reaches
+// Camofox exposes status and setup operations for the camofox CLI.
 type Camofox struct{ r *registrant }
 
 func Register(registry *tools.Registry, stores *sessionstore.Registry, browsers *browser.Registry, cfg *config.Config) *Camofox {
@@ -85,7 +85,7 @@ func Register(registry *tools.Registry, stores *sessionstore.Registry, browsers 
 	return c
 }
 
-// How the server stands for the Browser page: set up or not, answering or not, and where its browser can be watched
+// state reports the Browser settings page status and VNC URL.
 func (c *Camofox) state(ctx context.Context, cfg *config.Config) (string, string, bool) {
 	st := c.Status(ctx, cfg)
 	switch {
@@ -101,7 +101,7 @@ func (r *registrant) scope(ctx context.Context, cfg *config.Config, env *tools.E
 	return &scope{r: r, ctx: ctx, cfg: cfg, env: env}
 }
 
-// Result as JSON with its keys in the order they mean most
+// dumps marshals v as JSON with preferred key ordering.
 func dumps(v map[string]any) string {
 	keys := []string{"success", "error", "url", "title", "requested_url", "url_rewrite", "warning", "vnc_url", "vnc_hint", "snapshot", "element_count",
 		"clicked", "typed", "element", "scrolled", "pressed", "images", "count", "result", "result_type", "console_messages", "js_errors",
@@ -137,14 +137,14 @@ func dumps(v map[string]any) string {
 
 func fail(message string) string { return dumps(map[string]any{"error": message, "success": false}) }
 
-// Body of one tab tool on the session, its result or the error it ran into
+// tabBody executes a single tool operation against a session tab.
 type tabBody func(ss *session) (string, error)
 
 func (s *scope) snapshotData(ss *session) (any, error) {
 	return s.get(tabPath(ss, "snapshot"), userParams(ss), commandTimeout)
 }
 
-// Masked snapshot, cut at browser.snapshot_threshold, and its count of refs
+// snapshot fetches, redacts, and truncates the current tab accessibility tree.
 func (s *scope) snapshot(ss *session) (string, any, error) {
 	data, err := s.snapshotData(ss)
 	if err != nil {
@@ -156,7 +156,7 @@ func (s *scope) snapshot(ss *session) (string, any, error) {
 	}
 	snapshot, ok := s.redactAny(raw).(string)
 	if !ok {
-		return "", nil, errors.New("the snapshot reply has no snapshot text")
+		return "", nil, errors.New("snapshot response missing snapshot text")
 	}
 	if limit := s.threshold(); int64(utf8.RuneCountInString(snapshot)) > limit {
 		snapshot = s.truncate(snapshot, limit)
@@ -168,7 +168,7 @@ func (s *scope) snapshot(ss *session) (string, any, error) {
 	return snapshot, refs, nil
 }
 
-// Opens the address in the task's tab, a 404 or 410 for the tab opening a fresh one
+// navigateTab opens or navigates the task tab to target, recreating the tab on 404/410.
 func (s *scope) navigateTab(task, target string) (*session, any, error) {
 	ss := s.session(task)
 	if ss.hasTab() {
@@ -180,7 +180,7 @@ func (s *scope) navigateTab(task, target string) (*session, any, error) {
 		if !errors.As(err, &he) || he.status != 404 && he.status != 410 {
 			return nil, nil, err
 		}
-		log.Warn().Msgf("Camofox tab %s returned %d, so the tab is gone and a fresh one is made.", text(ss.tab()), he.status)
+		log.Warn().Msgf("Camofox tab %s returned %d; creating a new tab.", text(ss.tab()), he.status)
 		ss.setTab(nil)
 	}
 	ss, err := s.ensureTab(task, target)
@@ -190,7 +190,7 @@ func (s *scope) navigateTab(task, target string) (*session, any, error) {
 	return ss, map[string]any{"ok": true, "url": target}, nil
 }
 
-// Runs the body on the session: after a gone tab a read runs again on the live one, an input action is refused
+// onTab runs body on ss, retrying read-only operations after resyncing a stale tab.
 func (s *scope) onTab(ss *session, body tabBody, readOnly bool) (string, error) {
 	tracked := ss.tab()
 	out, err := body(ss)
@@ -206,7 +206,7 @@ func (s *scope) onTab(ss *session, body tabBody, readOnly bool) (string, error) 
 	if ss.tab() == tracked {
 		return "", err
 	}
-	log.Info().Msgf("Camofox tab %s was gone, so the session continues in live tab %s", text(tracked), text(ss.tab()))
+	log.Info().Msgf("Camofox tab %s expired; switched session to live tab %s", text(tracked), text(ss.tab()))
 	if !readOnly {
 		place := "another page"
 		if u := s.tabURL(ss); u != "" {
@@ -217,7 +217,7 @@ func (s *scope) onTab(ss *session, body tabBody, readOnly bool) (string, error) 
 	return body(ss)
 }
 
-// Address of the session's tab as /tabs lists it, empty on any failure
+// tabURL returns the current URL of ss from /tabs, or "" on error.
 func (s *scope) tabURL(ss *session) string {
 	tabs, err := s.listTabs(ss, 5)
 	if err != nil {
@@ -231,7 +231,7 @@ func (s *scope) tabURL(ss *session) string {
 	return ""
 }
 
-// Recovers a panic of a tool body as its error
+// try recovers panics during tool execution and returns them as errors.
 func try(work func() error) (err error) {
 	defer func() {
 		if p := recover(); p != nil {
@@ -245,7 +245,7 @@ func try(work func() error) (err error) {
 	return work()
 }
 
-// Runs the body on the task's open tab, asking for a navigate first when there is none, every failure a tool error
+// withTab runs body on the task's active tab, returning a JSON error if none exists.
 func (s *scope) withTab(task string, body tabBody, readOnly bool) string {
 	var out string
 	err := try(func() error {
@@ -264,7 +264,7 @@ func (s *scope) withTab(task string, body tabBody, readOnly bool) string {
 	return out
 }
 
-// POSTs to the tab action and makes the result of the reply
+// tabAction posts a tab action payload and formats the JSON result.
 func (s *scope) tabAction(task, suffix string, body map[string]any, result func(data any) (map[string]any, error)) string {
 	return s.withTab(task, func(ss *session) (string, error) {
 		payload := map[string]any{"userId": ss.userID}
@@ -283,7 +283,7 @@ func (s *scope) tabAction(task, suffix string, body map[string]any, result func(
 	}, false)
 }
 
-// Title of the navigate reply, otherwise of the task's tab in /tabs, empty when that fails
+// navigateTitle returns the page title from the navigate response or /tabs.
 func (s *scope) navigateTitle(ss *session, data any) (string, error) {
 	got, err := field(data, "title", nil)
 	if err != nil {
@@ -383,7 +383,7 @@ func (s *scope) click(ref, task string) string {
 	})
 }
 
-// Types the text into the ref, the result masking text that looks like a secret
+// typeText types text into ref and redacts any sensitive values from the response.
 func (s *scope) typeText(ref, typed, task string) string {
 	var out string
 	err := try(func() error {
@@ -412,7 +412,7 @@ func (s *scope) typeText(ref, typed, task string) string {
 	return out
 }
 
-// Scrolls five fixed steps, a failed step the answer
+// scroll sends five scroll steps in direction, stopping on the first failure.
 func (s *scope) scroll(direction, task string) string {
 	if direction != "up" && direction != "down" {
 		return dumps(map[string]any{"success": false, "error": fmt.Sprintf("Invalid direction '%s'. Use 'up' or 'down'.", direction)})
@@ -446,7 +446,7 @@ func (s *scope) press(key, task string) string {
 	})
 }
 
-// Images of an accessibility snapshot: the alt of each img and the address on the /url line after it
+// snapshotImages extracts image alt text and URLs from an accessibility snapshot.
 func snapshotImages(snapshot any) ([]any, error) {
 	body, ok := snapshot.(string)
 	if !ok {
@@ -494,7 +494,7 @@ func (s *scope) images(task string) string {
 	}, true)
 }
 
-// Value of a script, JSON text read into what it holds
+// evalValue parses a JSON-encoded string result when possible.
 func evalValue(raw any) any {
 	if s, ok := raw.(string); ok {
 		var parsed any
@@ -505,7 +505,7 @@ func evalValue(raw any) any {
 	return raw
 }
 
-// Name of a value's kind as scripts' results have always named it
+// kind returns a Python-style type name for a decoded JSON value.
 func kind(v any) string {
 	switch v.(type) {
 	case nil:
@@ -527,7 +527,7 @@ func kind(v any) string {
 	return fmt.Sprintf("%T", v)
 }
 
-// Evaluates on the open tab only, a server without /evaluate named as such
+// evaluate runs a JavaScript expression on the active tab.
 func (s *scope) evaluate(expression, task string) string {
 	var out string
 	err := try(func() error {
@@ -572,7 +572,7 @@ func (s *scope) console(expression *string, task string) string {
 		"note": "Console log capture is not available with the Camofox backend. Use browser_snapshot or browser_vision to inspect page state."})
 }
 
-// Saves a capture among the profile's screenshots and answers its path
+// saveShot writes a PNG screenshot to the profile cache and returns its path.
 func (s *scope) saveShot(content []byte) (string, error) {
 	dir := filepath.Join(s.cfg.ProfileDir(s.cfg.Profile()), "cache", "screenshots")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -582,7 +582,7 @@ func (s *scope) saveShot(content []byte) (string, error) {
 	return path, fsx.Write(path, content, 0o600)
 }
 
-// Captures the tab and answers the question with the helper model of the camofox_vision task
+// vision captures a screenshot and analyzes it with the auxiliary vision model.
 func (s *scope) vision(question, task string) string {
 	return s.withTab(task, func(ss *session) (string, error) {
 		shot, err := s.request("GET", tabPath(ss, "screenshot"), commandTimeout, userParams(ss), nil, false)
@@ -596,7 +596,7 @@ func (s *scope) vision(question, task string) string {
 		temperature := cast.ToFloat64(s.cfg.Get(auxiliary.Task{Name: "vision"}.Key("temperature")))
 		analysis, err := func() (string, error) {
 			if s.env == nil || s.env.Aux == nil {
-				return "", errors.New("no helper model is available to analyze the screenshot")
+				return "", errors.New("no auxiliary vision model is available to analyze the screenshot")
 			}
 			return s.env.Aux.Complete(s.ctx, auxiliary.Request{Task: camofoxconfig.Task, Messages: auxiliary.Prompt("",
 				"Analyze this browser screenshot and answer: "+question, &sessionsv1.Media{MimeType: "image/png", Data: shot.body}),
@@ -618,7 +618,7 @@ func (s *scope) vision(question, task string) string {
 	}, true)
 }
 
-// Cookies of a Netscape cookies.txt as the server takes them, a BOM, HttpOnly marks and values with tabs handled
+// netscape parses a Netscape cookies.txt file into Camofox cookie objects.
 func netscape(body string) []map[string]any {
 	var cookies []map[string]any
 	for _, raw := range strings.Split(strings.TrimLeft(body, "\uFEFF"), "\n") {
@@ -642,19 +642,19 @@ func netscape(body string) []map[string]any {
 	return cookies
 }
 
-// Cookies of a file inside the cookies folder, at most 5 MB, kept to the domain suffix
+// cookieFile reads and filters cookies from a relative path inside the configured cookies directory.
 func (s *scope) cookieFile(path string, suffix *string) ([]map[string]any, error) {
 	dir := s.cfg.GetPath(camofoxconfig.CookiesDir)
-	// A folder that is not a full path would fence the model into the folder icebath started in
+	// Reject relative cookie directories so the tool is not confined to the process working directory.
 	if !filepath.IsAbs(dir) {
-		return nil, errors.New("Cookies under Camofox in /settings is not a full path to a folder. Set it there to import cookies.")
+		return nil, errors.New("Cookies directory under Camofox in /settings must be an absolute path.")
 	}
 	base := fsx.Resolved(dir)
 	outside := errors.New("cookies_path must be a relative path within the cookies directory")
 	if filepath.IsAbs(path) {
 		return nil, outside
 	}
-	// The path is followed as written, so a .. after a link leads where the system would open it
+	// Resolve paths directly so symlinks with .. cannot escape the cookies directory.
 	resolved := fsx.Resolved(base + string(filepath.Separator) + path)
 	if !fsx.Within(resolved, base) {
 		return nil, outside
@@ -671,7 +671,7 @@ func (s *scope) cookieFile(path string, suffix *string) ([]map[string]any, error
 		return nil, err
 	}
 	if !utf8.Valid(data) {
-		return nil, errors.New("'utf-8' codec can't decode the cookie file: it is not UTF-8 text")
+		return nil, errors.New("cookie file is not valid UTF-8 text")
 	}
 	body := strings.ReplaceAll(strings.ReplaceAll(string(data), "\r\n", "\n"), "\r", "\n")
 	cookies := netscape(body)
@@ -697,11 +697,10 @@ func (s *scope) cookieFile(path string, suffix *string) ([]map[string]any, error
 	return out, nil
 }
 
-// Imports a cookies.txt into the task's Camofox user
+// importCookies imports cookies from a file into the task's Camofox user.
 func (s *scope) importCookies(path string, suffix *string, task string) string {
 	if s.setting(camofoxconfig.APIKey) == "" {
-		return fail("The Camofox API key is not set. Cookie import needs the Camofox server's startup key set as API key on " +
-			"the Camofox page in /browser. Ask the user to set it there.")
+		return fail("The Camofox API key is not configured. Set the server's startup key as API key on the Camofox page in /browser.")
 	}
 	cookies, err := s.cookieFile(path, suffix)
 	if err != nil {
@@ -749,7 +748,7 @@ func (s *scope) importCookies(path string, suffix *string, task string) string {
 	return dumps(map[string]any{"success": true, "imported": count, "user_id": ss.userID})
 }
 
-// Whether the task holds a Camofox tab, never opening one
+// hasPage reports whether task already has an open Camofox tab without creating one.
 func (r *registrant) hasPage(cfg *config.Config, task string) bool {
 	s := r.scope(context.Background(), cfg, nil)
 	if s.url() == "" {
@@ -761,7 +760,7 @@ func (r *registrant) hasPage(cfg *config.Config, task string) bool {
 
 var loopbacks = map[string]bool{"localhost": true, "127.0.0.1": true, "::1": true}
 
-// Whether a secret may go to the server: HTTPS, or HTTP on loopback, with no userinfo, query or fragment
+// secretTransport reports whether raw is HTTPS or loopback HTTP without userinfo, query, or fragment.
 func secretTransport(raw string) (bool, error) {
 	u, err := url.Parse(raw)
 	if err != nil {
@@ -774,7 +773,7 @@ func secretTransport(raw string) (bool, error) {
 	return u.Scheme == "https" || u.Scheme == "http" && loopbacks[strings.ToLower(u.Hostname())], nil
 }
 
-// Runs a script on the task's tab, one that carries a secret sent only to loopback or HTTPS with no proxy or redirect between
+// evaluatePage runs a script on the task's tab, restricting secret fills to loopback or HTTPS without proxies or redirects.
 func (r *registrant) evaluatePage(ctx context.Context, cfg *config.Config, task, expression string, secret bool) (any, error) {
 	s := r.scope(ctx, cfg, nil)
 	ss := s.tracked(task)
@@ -813,7 +812,7 @@ func (r *registrant) evaluatePage(ctx context.Context, cfg *config.Config, task,
 	return result, nil
 }
 
-// Ends the task's session after every turn, unless browser.headed keeps the window for someone watching
+// Ended cleans up the task session after a turn unless browser.headed keeps the window open.
 func (r *registrant) Ended(env *tools.Env, session string) {
 	if session == "" || env.Config.GetBool(browserconfig.Headed) {
 		return
@@ -821,7 +820,7 @@ func (r *registrant) Ended(env *tools.Env, session string) {
 	r.scope(context.Background(), env.Config, env).cleanupTask(session)
 }
 
-// Ends the browser sessions of an icebath session as it closes, under every profile one ran in
+// release cleans up Camofox sessions when an icebath session closes.
 func (r *registrant) release(ctx context.Context, session string) {
 	r.mu.Lock()
 	var profiles []string
@@ -880,7 +879,7 @@ func (r *registrant) Tools() []tools.Def {
 	}
 	def := func(name, title, about, icon, subject string, effect tools.Effect, spec map[string]any, check func(*tools.Env) bool,
 		run tools.Handler) tools.Def {
-		// Each drives a live page, so a call repeated with the same result is no sign of being stuck
+		// Browser tools drive live pages, so identical repeated outputs are normal.
 		return tools.Def{Name: name, Toolset: camofoxconfig.Toolset, Title: title, About: about, Group: "Browser", Icon: icon, Subject: subject,
 			Schema: spec, Handler: run, Check: check, Lacks: lacks, Effect: effect, Untrusted: true, Live: true}
 	}
@@ -892,16 +891,16 @@ func (r *registrant) Tools() []tools.Def {
 		"content). Returns a compact page snapshot with interactive elements and ref IDs, so there is no need to call browser_snapshot separately after "+
 		"navigating.", map[string]any{"url": stringParam("The URL to navigate to (e.g., 'https://example.com')")}, "url"), configured,
 		r.handler(func(s *scope, a map[string]any, task string) string { return s.navigate(arg(a, "url", ""), task) }))
-	// A page that won't load is ordinary output
+	// Non-2xx or unreachable pages are expected fallible tool outcomes.
 	navigate.Fallible = true
 	navigate.Summary = browse(Navigate)
-	snapshot := def(Snapshot, "Read page", "Read the open page's text and buttons", tools.IconRead, "", tools.ReadOnly, schema("Get a text-based snapshot of the current page's "+
+	snapshot := def(Snapshot, "Read page", "Read text and buttons on the open page", tools.IconRead, "", tools.ReadOnly, schema("Get a text-based snapshot of the current page's "+
 		"accessibility tree. Returns interactive elements with ref IDs (like @e1, @e2) for browser_click and browser_type. Snapshots over 15000 "+
 		"chars are truncated, and then the complete snapshot is saved to a file and the output includes its path so you can page "+
 		"through the rest with read_file. Requires browser_navigate first. Note: browser_navigate already returns a snapshot, so use this to "+
 		"refresh after interactions that change the page.", map[string]any{}), configured,
 		r.handler(func(s *scope, _ map[string]any, task string) string { return s.snapshotTool(task) }))
-	// A page's text is long: a cut keeps the result's JSON object with the snapshot cut short and the page's address, title and counts
+	// Preserve page metadata scalars while truncating long snapshots.
 	snapshot.Preview = tools.Preview{Long: true, Bodies: []string{"snapshot"}, Scalars: []string{"url", "title", "truncated", "count", "total_count"}}
 	snapshot.Summary = browse(Snapshot)
 	typed := def(Type, "Type", "Type text into a field on the page", tools.IconWrite, "ref", tools.Mutates, schema("Type text into an input field identified by its ref ID. Clears "+
@@ -912,7 +911,7 @@ func (r *registrant) Tools() []tools.Def {
 		r.handler(func(s *scope, a map[string]any, task string) string {
 			return s.typeText(arg(a, "ref", ""), arg(a, "text", ""), task)
 		}))
-	// The text a call types shows masked wherever the call is displayed, so a password it types never shows there
+	// Mask typed text in displayed tool arguments to avoid leaking passwords.
 	typed.Shown = shownType
 	typed.Summary = browse(Type)
 	click := def(Click, "Click", "Click a button or a link on the page", tools.IconWrite, "ref", tools.Mutates, schema("Click on an element identified by its ref ID from the snapshot "+
@@ -928,7 +927,7 @@ func (r *registrant) Tools() []tools.Def {
 			return s.scroll(arg(a, "direction", "down"), task)
 		}))
 	scroll.Summary = browse(Scroll)
-	vision := def(Vision, "Look at page", "Take a screenshot of the page and look at it", tools.IconRead, "question", tools.ReadOnly, schema("Take a screenshot of the current page so you can "+
+	vision := def(Vision, "Look at page", "Take and inspect a screenshot of the page", tools.IconRead, "question", tools.ReadOnly, schema("Take a screenshot of the current page so you can "+
 		"inspect it visually. Use this when you need to understand what the page looks like, especially for CAPTCHAs, visual verification "+
 		"challenges, complex layouts, or cases where the text snapshot misses important visual information. An auxiliary vision model analyzes "+
 		"the screenshot and returns a text answer to your question. Includes a screenshot_path that you can share with the user by including "+
@@ -943,7 +942,7 @@ func (r *registrant) Tools() []tools.Def {
 		click,
 		typed,
 		scroll,
-		def(Back, "Go back", "Go back to the page before", tools.IconFetch, "", tools.MayChange, schema("Navigate back to the previous page in browser history. Requires "+
+		def(Back, "Go back", "Go back to the previous page", tools.IconFetch, "", tools.MayChange, schema("Navigate back to the previous page in browser history. Requires "+
 			"browser_navigate to be called first.", map[string]any{}), configured,
 			r.handler(func(s *scope, _ map[string]any, task string) string { return s.back(task) })),
 		def(Press, "Press key", "Press a key on the page, such as Enter or Tab", tools.IconWrite, "key", tools.Mutates, schema("Press a keyboard key. Useful for submitting forms (Enter), "+
@@ -980,8 +979,7 @@ func (r *registrant) Tools() []tools.Def {
 	}
 }
 
-// Line a pruned result of the page tool named is kept as: the page or the element the call named, the size of what came back and whether it
-// failed
+// browse formats a one-line summary for pruned Camofox tool results.
 func browse(name string) func(args map[string]any, content string, length, lines int) string {
 	return func(args map[string]any, content string, length, _ int) string {
 		detail := ""
@@ -994,7 +992,7 @@ func browse(name string) func(args map[string]any, content string, length, lines
 	}
 }
 
-// What `icebath camofox status` shows of the profile's server
+// Status describes the configured Camofox server for CLI status output.
 type Status struct {
 	URL, Identity, VNC string
 	Reachable          bool
@@ -1012,7 +1010,7 @@ func (c *Camofox) Status(ctx context.Context, cfg *config.Config) Status {
 	return st
 }
 
-// Saves the server address, and its key when one is given, to the profile
+// Setup saves the Camofox server URL and optional API key to the profile.
 func (c *Camofox) Setup(cfg *config.Config, address, key string) error {
 	address = strings.TrimRight(strings.TrimSpace(address), "/")
 	if address == "" {
@@ -1030,12 +1028,12 @@ func (c *Camofox) Setup(cfg *config.Config, address, key string) error {
 	return nil
 }
 
-// What a Camofox tool lacks to run: the address of the Camofox server, or the API key the cookies of a page need
+// lacks describes the configuration required to run Camofox tools.
 func lacks(env *tools.Env) string {
-	return "It needs the Camofox browser set up, with its address and, for cookies, its API key."
+	return "Configure the Camofox browser address (and API key for cookies)."
 }
 
-// The Camofox tools join the group of the browser tools
+// Groups registers the Browser tool group.
 func (r *registrant) Groups() []tools.Group {
 	return []tools.Group{{Title: "Browser"}}
 }

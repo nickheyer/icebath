@@ -1,35 +1,35 @@
 package tty
 
-// Terminal as tty last left it, every op it writes applied here the way the terminal applies it
+// screen models the current terminal cell grid, cursor position, pen, link, and charset state.
 type screen struct {
 	w, h  int
 	cells []Cell
 	known []bool
-	// cx and cy are the cursor column and row. tty trusts each only while its flag, xok or yok, is set
+	// cx and cy track the cursor position when xok and yok are true.
 	cx, cy     int
 	xok, yok   bool
 	pen        Style
 	link       uint32
 	penok      bool
 	dec, decok bool
-	// pixels reports whether a pixel image was drawn since the last full screen erase. Any print over the image would cut it
+	// pixels tracks whether pixel graphics were drawn since the last full clear.
 	pixels bool
 	out    []byte
 	links  *linkTable
-	// Hash of each row by its exact cells, kept until the row changes, and whether any row changed since the flag was last cleared
+	// Per-row cell hashes and dirty tracking for scroll planning.
 	hashes  []uint64
 	hashed  []bool
 	touched bool
 }
 
-// newScreen returns a w by h screen with unknown content, cursor and pen
+// newScreen allocates a w x h screen model with unknown initial state.
 func newScreen(w, h int, links *linkTable) *screen {
 	s := &screen{links: links}
 	s.resize(w, h)
 	return s
 }
 
-// Takes a new size, forgetting everything shown
+// resize updates screen dimensions and invalidates all state.
 func (s *screen) resize(w, h int) {
 	s.w, s.h = w, h
 	if cap(s.cells) < w*h {
@@ -44,7 +44,7 @@ func (s *screen) resize(w, h int) {
 	s.forget()
 }
 
-// Marks every cell, the cursor, the pen and the charset unknown
+// forget invalidates all tracked cells, cursor, pen, and charset state.
 func (s *screen) forget() {
 	for i := range s.known {
 		s.known[i] = false
@@ -54,7 +54,7 @@ func (s *screen) forget() {
 	s.disturb()
 }
 
-// Notes that row y changed, so its hash is taken again when next asked
+// touch marks row y's hash dirty and flags the screen as modified.
 func (s *screen) touch(y int) {
 	if y >= 0 && y < len(s.hashed) {
 		s.hashed[y] = false
@@ -62,7 +62,7 @@ func (s *screen) touch(y int) {
 	s.touched = true
 }
 
-// Hash of row y by its exact cells, zero when any of them is unknown
+// hashOf returns the maphash for row y, or 0 if any cell is unknown.
 func (s *screen) hashOf(y int) uint64 {
 	if !s.hashed[y] {
 		s.hashes[y], s.hashed[y] = rowHash(s.row(y), s.rowKnown(y)), true
@@ -70,7 +70,7 @@ func (s *screen) hashOf(y int) uint64 {
 	return s.hashes[y]
 }
 
-// holds reports whether every cell in row y is known and matches the target row
+// holds reports whether every cell in row y is known and equals row.
 func (s *screen) holds(y int, row []want) bool {
 	cells, known := s.row(y), s.rowKnown(y)
 	for x := range row {
@@ -81,30 +81,30 @@ func (s *screen) holds(y int, row []want) bool {
 	return true
 }
 
-// Marks the cursor, pen and charset unknown after bytes tty did not write
+// disturb marks cursor, pen, and charset state unknown after external writes.
 func (s *screen) disturb() {
 	s.xok, s.yok, s.penok, s.decok = false, false, false, false
 }
 
-// row returns the model cells in row y
+// row returns the model cells for row y.
 func (s *screen) row(y int) []Cell { return s.cells[y*s.w : (y+1)*s.w] }
 
-// Known flags of row y
+// rowKnown returns the known flags for row y.
 func (s *screen) rowKnown(y int) []bool { return s.known[y*s.w : (y+1)*s.w] }
 
-// Queues raw bytes that change no cell, cursor or pen
+// raw appends raw bytes to the output buffer.
 func (s *screen) raw(b string) { s.out = append(s.out, b...) }
 
-// cursor is a cursor position. tty trusts each coordinate only while its flag, xok or yok, is set
+// cursor stores coordinates and validity flags.
 type cursor struct {
 	x, y     int
 	xok, yok bool
 }
 
-// cursor returns the cursor position in the model
+// cursor returns the model's current cursor state.
 func (s *screen) cursor() cursor { return cursor{s.cx, s.cy, s.xok, s.yok} }
 
-// Appends the cheapest motion from the cursor to x, y on a screen h rows high with no margins set
+// motion appends the shortest cursor movement sequence to (x, y).
 func motion(b []byte, c cursor, x, y, h int) []byte {
 	if c.xok && c.yok && c.x == x && c.y == y {
 		return b
@@ -145,13 +145,13 @@ func motion(b []byte, c cursor, x, y, h int) []byte {
 	return append(b, best...)
 }
 
-// Bytes the cheapest motion from the cursor to x, y costs
+// motionCost returns the byte length of the shortest movement to (x, y).
 func motionCost(c cursor, x, y, h int) int {
 	var buf [48]byte
 	return len(motion(buf[:0], c, x, y, h))
 }
 
-// Cheapest motion within the row from column fx, known or not, to column x
+// horiz appends the shortest horizontal cursor move within a row to column x.
 func horiz(b []byte, fx int, fxok bool, x int) []byte {
 	best := append(num(append(b[:0:0], "\x1b["...), x+1), 'G')
 	if x == 0 {
@@ -179,7 +179,7 @@ func horiz(b []byte, fx int, fxok bool, x int) []byte {
 	return append(b, best...)
 }
 
-// CUP to column x of row y, shortened at the home position and the first column
+// cup appends a CUP sequence to (x, y), omitting default 1,1 parameters.
 func cup(b []byte, x, y int) []byte {
 	b = append(b, "\x1b["...)
 	switch {
@@ -193,7 +193,7 @@ func cup(b []byte, x, y int) []byte {
 	return append(b, 'H')
 }
 
-// CSI with a count, the count left out when it is one
+// csiN appends a CSI sequence with optional repeat count.
 func csiN(final byte, n int) []byte {
 	b := []byte("\x1b[")
 	if n != 1 {
@@ -202,7 +202,7 @@ func csiN(final byte, n int) []byte {
 	return append(b, final)
 }
 
-// The same byte n times
+// repeatByte returns n copies of byte c.
 func repeatByte(c byte, n int) []byte {
 	b := make([]byte, n)
 	for i := range b {
@@ -211,7 +211,7 @@ func repeatByte(c byte, n int) []byte {
 	return b
 }
 
-// Moves the cursor to x, y by the cheapest sequence
+// moveTo emits the shortest sequence to move the cursor to (x, y) and updates cursor state.
 func (s *screen) moveTo(x, y int) {
 	if !(s.xok && s.yok && s.cx == x && s.cy == y) {
 		s.out = motion(s.out, s.cursor(), x, y, s.h)
@@ -219,7 +219,7 @@ func (s *screen) moveTo(x, y int) {
 	s.cx, s.cy, s.xok, s.yok = x, y, true, true
 }
 
-// Sets the pen and hyperlink by the shortest sequences
+// setPen emits minimal SGR and OSC 8 sequences to reach style st and link.
 func (s *screen) setPen(st Style, link uint32) {
 	if !s.penok || s.pen != st {
 		s.out = appendSGR(s.out, s.pen, s.penok, st)
@@ -230,7 +230,7 @@ func (s *screen) setPen(st Style, link uint32) {
 	s.pen, s.link, s.penok = st, link, true
 }
 
-// Selects the charset a print needs, DEC special graphics or ASCII
+// charset switches between ASCII and DEC special graphics character sets.
 func (s *screen) charset(dec bool) {
 	if s.decok && s.dec == dec {
 		return
@@ -243,7 +243,7 @@ func (s *screen) charset(dec bool) {
 	s.dec, s.decok = dec, true
 }
 
-// Marks unknown the cluster halves a write over columns a to b would split
+// unsplit invalidates halves of wide clusters overlapped by columns [a, b).
 func (s *screen) unsplit(y, a, b int) {
 	s.touch(y)
 	row, known := s.row(y), s.rowKnown(y)
@@ -255,7 +255,7 @@ func (s *screen) unsplit(y, a, b int) {
 	}
 }
 
-// print prints a cell in an encoding at the cursor and moves the cursor by the width that the terminal gives the cell
+// print outputs cell c using encoding e and advances the cursor.
 func (s *screen) print(c Cell, e enc) {
 	x, y := s.cx, s.cy
 	dec := e == encDEC
@@ -296,7 +296,7 @@ func (s *screen) print(c Cell, e enc) {
 	s.cx = back
 }
 
-// Prints a cell of unmeasured width, leaving the column and every cell it may reach unknown
+// printBlind outputs a cell with unmeasured width and marks affected columns unknown.
 func (s *screen) printBlind(c Cell) {
 	x, y := s.cx, s.cy
 	s.charset(false)
@@ -312,7 +312,7 @@ func (s *screen) printBlind(c Cell) {
 	s.xok = false
 }
 
-// Writes a sequence riding with a cell, putting back the pen, charset and the cursor at x, y when it moved them
+// ride emits a cell-attached sequence and restores cursor, pen, and charset if it moved them.
 func (s *screen) ride(seq string, x, y int, dec bool) {
 	if seq == "" {
 		return
@@ -334,7 +334,7 @@ func (s *screen) ride(seq string, x, y int, dec bool) {
 	s.charset(dec)
 }
 
-// repeat repeats the last printed cell n more times with REP
+// repeat repeats the previous cell n times via REP.
 func (s *screen) repeat(n int) {
 	c := s.row(s.cy)[s.cx-1]
 	s.out = append(s.out, csiN('b', n)...)
@@ -351,19 +351,19 @@ func (s *screen) repeat(n int) {
 	s.cx = x + n
 }
 
-// eraseChars erases n cells from the cursor with ECH. The pen must already have the blank style
+// eraseChars erases n cells from the cursor via ECH.
 func (s *screen) eraseChars(n int) {
 	s.out = append(s.out, csiN('X', n)...)
 	s.blankRange(s.cy, s.cx, min(s.cx+n, s.w))
 }
 
-// Erases from the cursor to the end of the row with EL
+// eraseLine erases to the end of row via EL.
 func (s *screen) eraseLine() {
 	s.raw("\x1b[K")
 	s.blankRange(s.cy, s.cx, s.w)
 }
 
-// Erases the whole screen with ED 2, pixel images with it
+// eraseScreen erases the entire screen via ED 2 and clears pixel tracking.
 func (s *screen) eraseScreen() {
 	s.raw("\x1b[2J")
 	for y := 0; y < s.h; y++ {
@@ -372,8 +372,7 @@ func (s *screen) eraseScreen() {
 	s.pixels = false
 }
 
-// blankRange marks columns a to b in row y blank in the pen background. The cells count as known only when the pen is known, sets only a
-// background color and has no link
+// blankRange marks [a, b) in row y as blank cells in the current pen background.
 func (s *screen) blankRange(y, a, b int) {
 	s.unsplit(y, a, b)
 	blank := Cell{Text: " ", Width: 1, Style: Style{Bg: s.pen.Bg}}
@@ -384,7 +383,7 @@ func (s *screen) blankRange(y, a, b int) {
 	}
 }
 
-// Shifts rows a to b up by n with the rows vacated at the bottom left unknown
+// shiftUp scrolls rows [a, b] up by n and marks vacated bottom rows unknown.
 func (s *screen) shiftUp(a, b, n int) {
 	for y := a; y <= b-n; y++ {
 		copy(s.row(y), s.row(y+n))
@@ -396,7 +395,7 @@ func (s *screen) shiftUp(a, b, n int) {
 	}
 }
 
-// Shifts rows a to b down by n with the rows vacated at the top left unknown
+// shiftDown scrolls rows [a, b] down by n and marks vacated top rows unknown.
 func (s *screen) shiftDown(a, b, n int) {
 	for y := b; y >= a+n; y-- {
 		copy(s.row(y), s.row(y-n))
@@ -408,7 +407,7 @@ func (s *screen) shiftDown(a, b, n int) {
 	}
 }
 
-// Marks every cell of row y unknown
+// unknownRow marks all cells in row y as unknown.
 func (s *screen) unknownRow(y int) {
 	s.touch(y)
 	known := s.rowKnown(y)
@@ -417,7 +416,7 @@ func (s *screen) unknownRow(y int) {
 	}
 }
 
-// Deletes n rows at row y with DL, rows below moving up
+// deleteLines emits DL to delete n lines at row y.
 func (s *screen) deleteLines(y, n int) {
 	s.moveTo(0, y)
 	s.out = append(s.out, csiN('M', n)...)
@@ -425,7 +424,7 @@ func (s *screen) deleteLines(y, n int) {
 	s.xok = false
 }
 
-// Inserts n rows at row y with IL, rows below moving down and the last ones dropped
+// insertLines emits IL to insert n lines at row y.
 func (s *screen) insertLines(y, n int) {
 	s.moveTo(0, y)
 	s.out = append(s.out, csiN('L', n)...)
@@ -433,7 +432,7 @@ func (s *screen) insertLines(y, n int) {
 	s.xok = false
 }
 
-// Scrolls rows a to b by n inside DECSTBM margins with LF or RI, positive n moving content up
+// scrollRegion scrolls rows [a, b] by n inside DECSTBM margins.
 func (s *screen) scrollRegion(a, b, n int) {
 	full := a == 0 && b == s.h-1
 	if !full {

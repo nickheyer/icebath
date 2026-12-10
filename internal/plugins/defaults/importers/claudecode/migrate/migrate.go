@@ -1,6 +1,4 @@
-// The setup of Claude Code beyond its sessions: its instructions and rules, model and thinking, keys and sign-in, the variables of its
-// settings, the commands it may run, how it asks, its hooks, its MCP servers of every scope, its skills, slash commands, subagents and
-// output styles, and those of the plugins it has on
+// Package migrate imports Claude Code settings, credentials, hooks, MCP servers, skills, plugins, and sessions.
 package migrate
 
 import (
@@ -15,16 +13,15 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// How the record and /migrate call Claude Code
+// Name identifies Claude Code in migration records and CLI commands.
 const Name = "claude-code"
 
-// What the program is called
 const title = "Claude Code"
 
-// Folder of the skills it brings
+// Category directory for imported Claude Code skills.
 const category = "claude-code"
 
-// Options of Claude Code's setup
+// Migration option identifiers for Claude Code.
 const (
 	optMemory       = "memory"
 	optModel        = "model"
@@ -45,29 +42,29 @@ const (
 )
 
 var options = []migrate.Option{
-	{ID: optMemory, Title: "Instructions and rules", About: "Your CLAUDE.md and rules, as the agent's notes"},
-	{ID: optModel, Title: "Model and thinking", About: "The model it answered with and how hard it thought"},
-	{ID: optKeys, Title: "Keys", About: "Its API key and the keys of its settings, into the profile's .env", Keys: true},
-	{ID: optSignIn, Title: "Claude sign-in", About: "An account of Claude that uses the sign-in Claude Code keeps"},
-	{ID: optVariables, Title: "Variables", About: "Variables of its settings that something here reads"},
-	{ID: optPermissions, Title: "Allowed commands", About: "Its allowed and denied commands, as the allowlist and the denylist"},
-	{ID: optApprovals, Title: "How it asks", About: "Its permission mode, as the approval mode"},
-	{ID: optHooks, Title: "Hooks", About: "Commands it ran on its events, as hooks you allow one by one"},
-	{ID: optServers, Title: "MCP servers", About: "Your servers, their secrets with keys"},
-	{ID: optProjects, Title: "Project MCP servers", About: "Servers of the projects it worked in, for every session here", Off: true},
-	{ID: optSkills, Title: "Skills", About: "Your skills, scanned before they come"},
-	{ID: optCommands, Title: "Slash commands", About: "Your commands, as skills"},
-	{ID: optAgents, Title: "Subagents", About: "Your subagents, as skills that take on their role"},
-	{ID: optOutputStyles, Title: "Output styles", About: "Your styles of answering, as skills"},
-	{ID: optPlugins, Title: "Plugins", About: "Skills, commands, subagents, hooks and servers of the plugins it has on"},
-	{ID: optSessions, Title: "Sessions", About: "Its conversations, as sessions here"},
+	{ID: optMemory, Title: "Instructions and rules", About: "Your CLAUDE.md and rules as agent notes"},
+	{ID: optModel, Title: "Model and thinking", About: "Default model and thinking effort"},
+	{ID: optKeys, Title: "Keys", About: "API keys from settings into the profile .env", Keys: true},
+	{ID: optSignIn, Title: "Claude sign-in", About: "Claude account reusing your Claude Code sign-in"},
+	{ID: optVariables, Title: "Variables", About: "Settings environment variables used by icebath"},
+	{ID: optPermissions, Title: "Allowed commands", About: "Allowed and denied command rules"},
+	{ID: optApprovals, Title: "How it asks", About: "Permission mode mapped to approval mode"},
+	{ID: optHooks, Title: "Hooks", About: "Event commands imported as hooks requiring approval"},
+	{ID: optServers, Title: "MCP servers", About: "MCP servers with secrets and keys"},
+	{ID: optProjects, Title: "Project MCP servers", About: "Project MCP servers imported for all sessions", Off: true},
+	{ID: optSkills, Title: "Skills", About: "Custom skills scanned before import"},
+	{ID: optCommands, Title: "Slash commands", About: "Slash commands converted to skills"},
+	{ID: optAgents, Title: "Subagents", About: "Subagents converted to role skills"},
+	{ID: optOutputStyles, Title: "Output styles", About: "Output styles converted to skills"},
+	{ID: optPlugins, Title: "Plugins", About: "Skills, commands, subagents, hooks, and servers from enabled plugins"},
+	{ID: optSessions, Title: "Sessions", About: "Conversations imported as sessions"},
 }
 
 func Register(registry *migrate.Registry) {
 	registry.Register(migrate.Sources{{
 		Name:    Name,
 		Title:   title,
-		About:   "its instructions, model, keys and sign-in, permissions, hooks, MCP servers, skills, commands, subagents, plugins and sessions",
+		About:   "instructions, model, keys and sign-in, permissions, hooks, MCP servers, skills, commands, subagents, plugins, and sessions",
 		Find:    find,
 		Read:    read,
 		Options: options,
@@ -75,7 +72,7 @@ func Register(registry *migrate.Registry) {
 	}})
 }
 
-// Options a preset takes: all that are on by default but those named
+// every returns all default-enabled option IDs excluding leave.
 func every(leave ...string) []string {
 	var out []string
 	for _, option := range options {
@@ -86,13 +83,12 @@ func every(leave ...string) []string {
 	return out
 }
 
-// Where Claude Code keeps its settings as the profile's environment names it: CLAUDE_CONFIG_DIR, otherwise .claude in the home folder
+// folder returns the Claude Code config directory from CLAUDE_CONFIG_DIR or ~/.claude.
 func folder(cfg *config.Config) string {
 	return fsx.ExpandFrom(cmp.Or(strings.TrimSpace(cfg.Getenv("CLAUDE_CONFIG_DIR")), filepath.Join("~", ".claude")), cfg.Getenv)
 }
 
-// File of Claude Code's state beside its settings: .claude.json in its folder when CLAUDE_CONFIG_DIR moved it there, otherwise in the
-// folder above it, the home folder
+// state returns the path to .claude.json inside dir or in its parent directory.
 func state(dir string) string {
 	if inside := filepath.Join(dir, ".claude.json"); fsx.IsFile(inside) {
 		return inside
@@ -103,21 +99,21 @@ func state(dir string) string {
 func find(cfg *config.Config) []migrate.Place {
 	dir := folder(cfg)
 	if fsx.IsDir(dir) || fsx.IsFile(state(dir)) {
-		return []migrate.Place{{Path: dir, Label: "the folder of Claude Code"}}
+		return []migrate.Place{{Path: dir, Label: "Claude Code config directory"}}
 	}
 	return nil
 }
 
-// What one reading of Claude Code's setup works with and finds
+// reading accumulates migration items and diagnostics while scanning a Claude Code config directory.
 type reading struct {
 	cfg   *config.Config
 	root  string
 	ask   migrate.Ask
 	setup migrate.Setup
-	// Its settings.json, and its .claude.json beside it
+	// Parsed settings.json and .claude.json maps.
 	settings, state         map[string]any
 	settingsPath, statePath string
-	// Rules of its settings that deny MCP servers or their tools, which the servers come with
+	// MCP server and tool denial rules carried over to MCP server entries.
 	denied []string
 }
 
@@ -133,7 +129,7 @@ func (r *reading) left(text string) {
 	r.setup.Left = append(r.setup.Left, text)
 }
 
-// Where a value of its settings comes from, as a user reads it
+// from formats a settings source path for display.
 func (r *reading) from(names ...string) string {
 	return fsx.Tilde(r.settingsPath) + ", " + strings.Join(names, ".")
 }
@@ -142,10 +138,10 @@ func read(_ context.Context, cfg *config.Config, place migrate.Place, ask migrat
 	r := &reading{cfg: cfg, root: place.Path, ask: ask, settingsPath: filepath.Join(place.Path, "settings.json"), statePath: state(place.Path)}
 	var err error
 	if r.settings, err = migrate.ReadJSON(r.settingsPath); err != nil {
-		r.note(err.Error() + ", so what its settings set stays out.")
+		r.note(err.Error() + "; skipping settings.")
 	}
 	if r.state, err = migrate.ReadJSON(r.statePath); err != nil {
-		r.note(err.Error() + ", so its servers, API key and projects stay out.")
+		r.note(err.Error() + "; skipping servers, API key, and projects.")
 	}
 	if r.settings == nil {
 		r.settings = map[string]any{}
@@ -169,7 +165,7 @@ func read(_ context.Context, cfg *config.Config, place migrate.Place, ask migrat
 	return r.setup, nil
 }
 
-// Lists the sessions of Claude Code, as its session importer reads them
+// sessions discovers Claude Code JSONL transcripts for session import.
 func (r *reading) sessions() {
 	paths, _ := filepath.Glob(filepath.Join(r.root, "projects", "*", "*.jsonl"))
 	if len(paths) == 0 {

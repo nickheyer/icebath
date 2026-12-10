@@ -17,31 +17,30 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/speech"
 )
 
-// Most bytes of audio one script hands the page at once
+// Maximum audio payload bytes passed to the page per evaluation.
 const pageChunk = 48 << 10
 
-// Rate the bot plays decoded clips into an audio device at, as alpha's voice spoke
+// Sample rate in Hz for decoded audio played into virtual devices.
 const deviceRate = "24000"
 
-// The bot's voice in one call: what speaks, which way it reaches the call, and what plays now
+// Manages speech synthesis and playback for an active call.
 type voice struct {
 	job   *speech.Job
 	route string
 	page  *page
-	// The virtual microphone, nil for the page's route
+	// Virtual microphone bridge; nil when using page audio routing.
 	bridge *bridge
 	ffmpeg string
 	mu     sync.Mutex
-	// Ends what is being said now, and the program playing it into the device
+	// Cancels active synthesis and kills device playback processes.
 	cancel  context.CancelFunc
 	players []*exec.Cmd
 	busy    atomic.Bool
-	// Byte of PCM that waits for the rest of its sample
+	// Trailing odd PCM byte buffered until the next chunk.
 	carry []byte
 }
 
-// The route the profile's voice takes into the call: as the settings name it, the device where this computer has one ready when they
-// leave it to icebath, otherwise the page
+// Resolves the voice routing mode, preferring a virtual device in auto mode when available.
 func routeOf(ctx context.Context, setting string) string {
 	switch setting {
 	case meetconfig.Page:
@@ -55,7 +54,7 @@ func routeOf(ctx context.Context, setting string) string {
 	return meetconfig.Page
 }
 
-// Says the text into the call in the voice of the profile, until it was all heard or a person spoke over it
+// Synthesizes text and streams audio to the call until finished or interrupted.
 func (v *voice) say(ctx context.Context, text string) error {
 	ctx, cancel := context.WithCancel(ctx)
 	v.mu.Lock()
@@ -98,7 +97,7 @@ func (v *voice) say(ctx context.Context, text string) error {
 			}
 			if v.route == meetconfig.Device {
 				if feed == nil {
-					return errors.New("The voice player for the audio device is not running.")
+					return errors.New("Audio device player is not running.")
 				}
 				_, err := feed.Write(data)
 				return err
@@ -118,7 +117,7 @@ func (v *voice) say(ctx context.Context, text string) error {
 	if err != nil {
 		return err
 	}
-	// The page plays what it was handed after the handing ended: the call waits until it was heard
+	// Wait for queued browser WebAudio playback to finish before marking idle.
 	for v.route != meetconfig.Device && v.page.probe("window.__icebathVoice ? window.__icebathVoice.busy() : false") {
 		select {
 		case <-ctx.Done():
@@ -129,13 +128,13 @@ func (v *voice) say(ctx context.Context, text string) error {
 	return nil
 }
 
-// Hands audio to the page's microphone: PCM in pieces at its rate, a clip whole for the page to decode
+// Streams PCM chunks or encoded audio clips into the browser WebAudio override.
 func (v *voice) toPage(format string, rate int, data []byte) error {
 	if format != "pcm" {
 		_, err := v.page.evaluate("window.__icebathVoice.clip(" + strconv.Quote(base64.StdEncoding.EncodeToString(data)) + ")")
 		return err
 	}
-	// A piece the voice streams may end within a sample: its last byte waits for the next piece
+	// Buffer a trailing odd byte so 16-bit PCM frames stay aligned.
 	data = append(v.carry, data...)
 	v.carry = nil
 	if len(data)%2 != 0 {
@@ -152,8 +151,7 @@ func (v *voice) toPage(format string, rate int, data []byte) error {
 	return nil
 }
 
-// Starts what plays audio of the kind into the virtual microphone, PCM at its rate as it comes or a clip decoded first: paplay on Linux,
-// fed by ffmpeg for a clip. Ffmpeg into AudioToolbox on macOS
+// Spawns the platform audio pipeline (paplay/ffmpeg on Linux, ffmpeg/AudioToolbox on macOS) for virtual device playback.
 func (v *voice) player(ctx context.Context, format string, rate int) (*exec.Cmd, io.WriteCloser, error) {
 	var steps []*exec.Cmd
 	pcmRate := deviceRate
@@ -167,7 +165,7 @@ func (v *voice) player(ctx context.Context, format string, rate int) (*exec.Cmd,
 			steps = []*exec.Cmd{play}
 		} else {
 			if v.ffmpeg == "" {
-				return nil, nil, errors.New("ffmpeg is needed to play speech into the audio device, and it is not installed.")
+				return nil, nil, errors.New("ffmpeg is required for virtual audio device playback, but is not installed.")
 			}
 			decode := exec.CommandContext(ctx, v.ffmpeg, "-hide_banner", "-loglevel", "error", "-i", "-", "-f", "s16le", "-ar", deviceRate, "-ac",
 				"1", "-")
@@ -175,7 +173,7 @@ func (v *voice) player(ctx context.Context, format string, rate int) (*exec.Cmd,
 		}
 	case "darwin":
 		if v.ffmpeg == "" {
-			return nil, nil, errors.New("ffmpeg is needed to play speech into BlackHole, and it is not installed.")
+			return nil, nil, errors.New("ffmpeg is required for BlackHole audio playback, but is not installed.")
 		}
 		input := []string{"-i", "-"}
 		if format == "pcm" {
@@ -185,7 +183,7 @@ func (v *voice) player(ctx context.Context, format string, rate int) (*exec.Cmd,
 		args = append(args, "-f", "audiotoolbox", "-audio_device_index", deviceIndex(ctx, v.ffmpeg, v.bridge.sink), "-")
 		steps = []*exec.Cmd{exec.CommandContext(ctx, v.ffmpeg, args...)}
 	default:
-		return nil, nil, errors.New("icebath only supports a virtual microphone on Linux and macOS.")
+		return nil, nil, errors.New("Virtual microphones are only supported on Linux and macOS.")
 	}
 	feed, err := steps[0].StdinPipe()
 	if err != nil {
@@ -202,7 +200,7 @@ func (v *voice) player(ctx context.Context, format string, rate int) (*exec.Cmd,
 		}
 	}
 	if err := steps[0].Start(); err != nil {
-		// The player started already is ended and waited for, as nothing will feed it
+		// Clean up the already-started downstream player if the decoder failed to start.
 		if len(steps) == 2 {
 			steps[1].Process.Kill()
 			steps[1].Wait()
@@ -219,7 +217,7 @@ func (v *voice) player(ctx context.Context, format string, rate int) (*exec.Cmd,
 	return last, feed, nil
 }
 
-// Feed of two programs in a row: closing it waits for the first to end, so the second is waited for once all reached it
+// Wraps a two-stage pipeline stdin pipe so Close waits for the upstream process.
 type chained struct {
 	io.WriteCloser
 	first *exec.Cmd
@@ -231,7 +229,7 @@ func (c *chained) Close() error {
 	return err
 }
 
-// Stops what is being said, as a user speaks over the bot or the call ends
+// Interrupts active speech synthesis and audio playback.
 func (v *voice) stop() {
 	v.mu.Lock()
 	cancel, players := v.cancel, v.players

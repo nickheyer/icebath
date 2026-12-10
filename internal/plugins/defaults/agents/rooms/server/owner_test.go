@@ -25,18 +25,16 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
-// ownerFrom is the caller of the verbs in the owner tests: a command typed in the default profile
+// ownerFrom is the default caller used in ownership tests.
 var ownerFrom = From{Profile: "default"}
 
-// ownerVerb is one verb run on the room of the id, named as a failure names it
+// ownerVerb pairs a descriptive label with a verb call for bulk ownership checks.
 type ownerVerb struct {
 	name string
 	run  func(id string) error
 }
 
-// ownerVerbs returns the rooms verbs over a store and a rooms runtime under a settings folder the test owns, with the profiles default,
-// helper and reviewer, set up the way icebath sets itself up. The runtime is not started, so the look at the rooms does not run until
-// a test starts it
+// ownerVerbs constructs a Verbs instance backed by a temporary store and unstarted runtime.
 func ownerVerbs(t *testing.T) *Verbs {
 	t.Helper()
 	dir := t.TempDir()
@@ -46,9 +44,9 @@ func ownerVerbs(t *testing.T) *Verbs {
 	cfg := config.New(dir)
 	t.Cleanup(func() { cfg.Close() })
 	roomsconfig.Register(cfg)
-	testFine(t, "loading the test settings", cfg.Load())
+	testFine(t, "loading test settings", cfg.Load())
 	for _, name := range []string{"default", "helper", "reviewer"} {
-		testFine(t, "making the profile "+name, os.MkdirAll(cfg.ProfileDir(name), 0o700))
+		testFine(t, "creating profile "+name, os.MkdirAll(cfg.ProfileDir(name), 0o700))
 	}
 	store := room.New(cfg, nil)
 	t.Cleanup(func() { store.Close() })
@@ -57,75 +55,74 @@ func ownerVerbs(t *testing.T) *Verbs {
 	return v
 }
 
-// ownerSubject returns the owner the verbs name for every caller, the user this test runs as
+// ownerSubject resolves the local OS user owner subject and rule.
 func ownerSubject(t *testing.T, v *Verbs) (string, room.OwnerRule) {
 	t.Helper()
 	subject, rule, err := v.actor()
-	testFine(t, "naming the owner of this computer", err)
+	testFine(t, "resolving local owner", err)
 	host, err := authority.HostOwner()
-	testFine(t, "naming the user this test runs as", err)
+	testFine(t, "resolving current host user", err)
 	if subject != host {
-		t.Fatalf("the caller of the rooms verbs: expected the user this test runs as, %q, got %q", host, subject)
+		t.Fatalf("caller actor: expected %q, got %q", host, subject)
 	}
 	return subject, rule
 }
 
-// ownerMade makes a room through the verbs, as a user makes one, seating the profiles default and helper
+// ownerMade creates a room through Verbs with default and helper members.
 func ownerMade(t *testing.T, v *Verbs, id, name string) room.Room {
 	t.Helper()
 	made, fresh, err := v.Create(t.Context(), ownerFrom, room.Spec{ID: id, Name: name, Members: []room.Member{{Profile: "default"},
 		{Profile: "helper"}}})
-	testFine(t, "making the room "+id, err)
+	testFine(t, "creating room "+id, err)
 	if !fresh {
-		t.Fatalf("making the room %s: expected a new room, got the one there already", id)
+		t.Fatalf("creating room %s: expected fresh=true, got existing room", id)
 	}
 	return made
 }
 
-// ownerless makes a room through the store alone, with no owner, seating the profiles default and helper
+// ownerless creates an unowned room directly in the store.
 func ownerless(t *testing.T, v *Verbs, id, name string) room.Room {
 	t.Helper()
 	seated, err := policy.Seat([]room.Member{{Profile: "default"}, {Profile: "helper"}}, nil)
-	testFine(t, "seating the members of the room "+id, err)
+	testFine(t, "seating members for room "+id, err)
 	made, fresh, err := v.store.Create(t.Context(), room.Spec{ID: id, Name: name, Members: seated})
-	testFine(t, "making the room "+id+" with no owner", err)
+	testFine(t, "creating unowned room "+id, err)
 	if !fresh {
-		t.Fatalf("making the room %s with no owner: expected a new room, got the one there already", id)
+		t.Fatalf("creating unowned room %s: expected fresh=true, got existing room", id)
 	}
 	return made
 }
 
-// ownerRewrite runs one statement on the rooms file under the store, the way another program changes the file, and stops the test
-// unless it changed exactly one row
+// ownerRewrite executes a SQL update directly against rooms.db and asserts exactly one row changed.
 func ownerRewrite(t *testing.T, v *Verbs, statement string, args ...any) {
 	t.Helper()
 	uri, err := sqlitex.URI(filepath.Join(v.store.Folder(), "rooms.db"), url.Values{"_pragma": {"busy_timeout(10000)"}}.Encode())
-	testFine(t, "naming the rooms file", err)
+	testFine(t, "building rooms.db URI", err)
 	db, err := sql.Open("sqlite", uri)
-	testFine(t, "opening the rooms file", err)
+	testFine(t, "opening rooms.db", err)
 	defer db.Close()
 	result, err := db.ExecContext(t.Context(), statement, args...)
-	testFine(t, "changing the rooms file", err)
+	testFine(t, "updating rooms.db", err)
 	changed, err := result.RowsAffected()
-	testFine(t, "counting the rows the change of the rooms file changed", err)
+	testFine(t, "reading affected rows", err)
 	if changed != 1 {
-		t.Fatalf("changing the rooms file with %q: expected one row changed, got %d", statement, changed)
+		t.Fatalf("executing %q: expected 1 affected row, got %d", statement, changed)
 	}
 }
 
-// ownerElse gives the room to another owner, the stamp of the user this test runs as with more after it
+// ownerElse reassigns the room to a different owner in rooms.db.
 func ownerElse(t *testing.T, v *Verbs, id string) string {
 	t.Helper()
 	subject, rule := ownerSubject(t, v)
 	other := subject + ":someone-else"
 	if rule(other, subject) {
-		t.Fatalf("the owner rule: expected %q to be another owner than %q", other, subject)
+		t.Fatalf("owner rule: expected %q to differ from %q", other, subject)
 	}
 	ownerRewrite(t, v, `UPDATE owners SET owner = ? WHERE room_id = ?`, other, id)
 	return other
 }
 
-// ownerShown returns the ids of the rooms in a list, in its order
+// ownerShown extracts room IDs from a list of states in order.
 func ownerShown(states []State) []string {
 	ids := make([]string, len(states))
 	for i, state := range states {
@@ -134,7 +131,7 @@ func ownerShown(states []State) []string {
 	return ids
 }
 
-// ownerCopy keeps the copy of a room the icebath install:home shares with this one
+// ownerCopy ingests a replica shared by install:home.
 func ownerCopy(t *testing.T, v *Verbs, id, name string) {
 	t.Helper()
 	hermes, helper, _ := testSeats()
@@ -142,12 +139,10 @@ func ownerCopy(t *testing.T, v *Verbs, id, name string) {
 		Epoch: 1, Latest: 1, Events: []room.Event{{Room: id, Seq: 1, ID: "system:room-created", Actor: room.Actor{Kind: room.ActorSystem,
 			ID: "room-control"}, Epoch: 1, Payload: room.Creation{Name: name, Members: []string{hermes.ID, helper.ID}}, At: testAt}},
 		Home: "home", Label: "Home", Profile: "default"})
-	testFine(t, "keeping the copy of the room "+id, err)
+	testFine(t, "ingesting replica "+id, err)
 }
 
-// A room made through the verbs is its maker's: the owner is the user icebath runs as, claimed in the write that makes the room, and
-// the owner reads it, uploads a file to it, sends the file in a message and downloads the file again. A room that is refused leaves no
-// owner behind, so its id stays free to be made
+// TestARoomMadeIsItsMakers verifies that room creation claims ownership for the current user, leaves no owner on failure, and grants file access to the owner.
 func TestARoomMadeIsItsMakers(t *testing.T) {
 	v := ownerVerbs(t)
 	ctx := t.Context()
@@ -158,37 +153,36 @@ func TestARoomMadeIsItsMakers(t *testing.T) {
 		{ID: "lonely", Name: "Lonely", Members: []room.Member{{Profile: "default"}, {Profile: "nobody"}}},
 	} {
 		if _, _, err := v.Create(ctx, ownerFrom, refused); err == nil {
-			t.Errorf("making the room %+v: expected a refusal, got the room", refused)
+			t.Errorf("creating invalid room %+v: expected error, got nil", refused)
 		}
 		if _, owned, err := v.store.Owner(ctx, "lonely"); err != nil || owned {
-			t.Errorf("the owner of a room that was refused: expected none, got an owner %t and the error %v", owned, err)
+			t.Errorf("owner after rejected Create: expected none, got owned=%t, err=%v", owned, err)
 		}
 	}
 	ownerMade(t, v, "lonely", "Lonely")
 	for _, id := range []string{"team", ""} {
 		made := ownerMade(t, v, id, "Release")
 		owner, ok, err := v.store.Owner(ctx, made.ID)
-		testFine(t, "reading the owner of the room "+made.ID, err)
+		testFine(t, "reading owner for room "+made.ID, err)
 		if !ok || owner != subject {
-			t.Errorf("the owner of the room %s: expected %q, got %q with an owner %t", made.ID, subject, owner, ok)
+			t.Errorf("owner for room %s: expected %q, got %q (ok=%t)", made.ID, subject, owner, ok)
 		}
 		if _, err := v.State(ctx, ownerFrom, made.ID, false); err != nil {
-			t.Errorf("the state of the room %s for its owner: expected it, got %v", made.ID, err)
+			t.Errorf("reading state for owned room %s: unexpected error: %v", made.ID, err)
 		}
 	}
 	kept, err := v.Upload(ctx, ownerFrom, room.Upload{Room: "team", Name: "notes.txt", Mime: "text/plain", Data: []byte("the notes")})
-	testFine(t, "uploading a file to the room as its owner", err)
+	testFine(t, "uploading file as room owner", err)
 	_, _, err = v.Send(ctx, ownerFrom, "team", "m1", "", "", "Read the notes.", []room.File{kept})
-	testFine(t, "sending the file in a message as the room's owner", err)
+	testFine(t, "sending file as room owner", err)
 	file, data, err := v.Download(ctx, ownerFrom, "team", kept.ID)
-	testFine(t, "downloading the file as the room's owner", err)
+	testFine(t, "downloading file as room owner", err)
 	if file.ID != kept.ID || string(data) != "the notes" {
-		t.Errorf("the file downloaded by the room's owner: expected %s with the notes, got %s with %q", kept.ID, file.ID, data)
+		t.Errorf("downloaded file: expected %s with notes, got %s with %q", kept.ID, file.ID, data)
 	}
 }
 
-// Every verb that names a room of this computer refuses room.ErrOwner for a room of another owner and for a room with no owner, live
-// or disbanded, and leaves the room as it was: nothing of it is read for the caller, written, or claimed for the caller
+// TestEveryVerbRefusesARoomTheCallerDoesNotOwn verifies that all room verbs return room.ErrOwner for unowned or foreign-owned rooms without mutating them.
 func TestEveryVerbRefusesARoomTheCallerDoesNotOwn(t *testing.T) {
 	v := ownerVerbs(t)
 	ctx := t.Context()
@@ -251,18 +245,18 @@ func TestEveryVerbRefusesARoomTheCallerDoesNotOwn(t *testing.T) {
 	gone := ownerMade(t, v, "theirs-gone", "Theirs gone")
 	ownerElse(t, v, gone.ID)
 	_, err := v.store.Disband(ctx, gone.Binding())
-	testFine(t, "disbanding the room of another owner", err)
+	testFine(t, "disbanding foreign-owned room", err)
 	bare := ownerless(t, v, "nobodys-gone", "Nobodys gone")
 	_, err = v.store.Disband(ctx, bare.Binding())
-	testFine(t, "disbanding the room with no owner", err)
+	testFine(t, "disbanding unowned room", err)
 	for _, set := range []struct {
 		id, what, owner string
 		verbs           []ownerVerb
 	}{
-		{"theirs", "a room of another owner", other, live},
-		{"nobodys", "a room with no owner", "", live},
-		{"theirs-gone", "a disbanded room of another owner", other, disbanded},
-		{"nobodys-gone", "a disbanded room with no owner", "", disbanded},
+		{"theirs", "foreign-owned room", other, live},
+		{"nobodys", "unowned room", "", live},
+		{"theirs-gone", "disbanded foreign-owned room", other, disbanded},
+		{"nobodys-gone", "disbanded unowned room", "", disbanded},
 	} {
 		before, err := v.store.Room(ctx, set.id, true)
 		testFine(t, "reading "+set.what, err)
@@ -272,32 +266,30 @@ func TestEveryVerbRefusesARoomTheCallerDoesNotOwn(t *testing.T) {
 			}
 		}
 		after, err := v.store.Room(ctx, set.id, true)
-		testFine(t, "reading "+set.what+" again", err)
+		testFine(t, "re-reading "+set.what, err)
 		if after.Latest != before.Latest || after.Revision != before.Revision || after.Name != before.Name ||
 			after.Live() != before.Live() {
-			t.Errorf("%s after every verb was refused: expected it as it was, %+v, got %+v", set.what, before, after)
+			t.Errorf("%s modified after ErrOwner: expected %+v, got %+v", set.what, before, after)
 		}
 		owner, ok, err := v.store.Owner(ctx, set.id)
-		testFine(t, "reading the owner of "+set.what, err)
+		testFine(t, "reading owner of "+set.what, err)
 		if owner != set.owner || ok != (set.owner != "") {
-			t.Errorf("the owner of %s after every verb was refused: expected %q, got %q with an owner %t", set.what, set.owner, owner,
+			t.Errorf("owner of %s after ErrOwner: expected %q, got %q (ok=%t)", set.what, set.owner, owner,
 				ok)
 		}
 	}
-	// A refusal says which one it is in words of its own
+	// Distinguish foreign-owned and unowned error messages.
 	_, err = v.State(ctx, ownerFrom, "theirs", false)
-	if worded(err) != "Theirs belongs to another owner, so it can't be opened or changed here." {
-		t.Errorf("the refusal of a room of another owner: expected words that name the room, got %q", worded(err))
+	if worded(err) != "Theirs belongs to another owner, so it cannot be opened or modified." {
+		t.Errorf("foreign-owned refusal: got %q", worded(err))
 	}
 	_, err = v.State(ctx, ownerFrom, "nobodys", false)
-	if worded(err) != "Nobodys has no owner on this computer, so it can't be opened or changed here." {
-		t.Errorf("the refusal of a room with no owner: expected words that name the room, got %q", worded(err))
+	if worded(err) != "Nobodys has no local owner, so it cannot be opened or modified." {
+		t.Errorf("unowned refusal: got %q", worded(err))
 	}
 }
 
-// The list of rooms leaves out the rooms of another owner and those with no owner, and counts only the rooms it shows: a page stays
-// full while hidden rooms lie between the rooms it shows, more is true exactly while a room the caller sees follows the page, and the
-// copies kept here come after the rooms hosted here within the same pages. A name names a room the list shows alone
+// TestListShowsOnlyTheRoomsTheCallerOwns verifies that List and /rooms exclude unowned or foreign-owned rooms and paginate owned rooms and replicas cleanly.
 func TestListShowsOnlyTheRoomsTheCallerOwns(t *testing.T) {
 	v := ownerVerbs(t)
 	ctx := t.Context()
@@ -308,8 +300,7 @@ func TestListShowsOnlyTheRoomsTheCallerOwns(t *testing.T) {
 	ownerElse(t, v, "hidden")
 	ownerless(t, v, "bare", "Bare")
 	ownerCopy(t, v, "copy", "Shared copy")
-	// The order the store lists the rooms in, the one that changed last first: a hidden room before the first room shown, and one
-	// between the first and the second
+	// Order rooms by updated_at descending with hidden rooms interspersed.
 	for i, id := range []string{"hidden", "alpha", "bare", "bravo", "charlie"} {
 		ownerRewrite(t, v, `UPDATE rooms SET updated_at = ? WHERE id = ?`, int64(5000-i*1000), id)
 	}
@@ -327,43 +318,42 @@ func TestListShowsOnlyTheRoomsTheCallerOwns(t *testing.T) {
 		{2, 4, []string{}, false},
 	} {
 		states, more, err := v.List(ctx, ownerFrom, false, page.limit, page.offset)
-		testFine(t, "listing the rooms", err)
+		testFine(t, "listing rooms", err)
 		if got := ownerShown(states); !slices.Equal(got, page.want) || more != page.more {
-			t.Errorf("the rooms listed %d after %d: expected %v and more %t, got %v and more %t", page.limit, page.offset, page.want, page.more,
+			t.Errorf("List(%d, %d): expected %v (more=%t), got %v (more=%t)", page.limit, page.offset, page.want, page.more,
 				got, more)
 		}
 	}
 	if _, _, err := v.List(ctx, ownerFrom, false, 1, -1); !errors.Is(err, room.ErrInvalid) {
-		t.Errorf("a list before the first room: expected room.ErrInvalid, got %v", err)
+		t.Errorf("List with negative offset: expected room.ErrInvalid, got %v", err)
 	}
-	// A disbanded room of another owner stays out of the list of disbanded rooms too
+	// Disbanded rooms owned by other users remain excluded from disbanded listings.
 	gone, err := v.store.Room(ctx, "hidden", false)
-	testFine(t, "reading the room of another owner", err)
+	testFine(t, "reading foreign-owned room", err)
 	_, err = v.store.Disband(ctx, gone.Binding())
-	testFine(t, "disbanding the room of another owner", err)
+	testFine(t, "disbanding foreign-owned room", err)
 	states, more, err := v.List(ctx, ownerFrom, true, 0, 0)
-	testFine(t, "listing the rooms with the disbanded ones", err)
+	testFine(t, "listing rooms including disbanded", err)
 	if got := ownerShown(states); !slices.Equal(got, []string{"alpha", "bravo", "charlie", "copy"}) || more {
-		t.Errorf("the rooms listed with the disbanded ones: expected the rooms the caller owns and the copy, got %v and more %t", got, more)
+		t.Errorf("List(disbanded=true): expected owned rooms and replica, got %v (more=%t)", got, more)
 	}
 	said, ok, err := v.Run(ctx, ownerFrom, "list")
 	testFine(t, "running /rooms list", err)
 	if !ok || !strings.Contains(said, "Alpha") || !strings.Contains(said, "Shared copy") || strings.Contains(said, "Secret") ||
 		strings.Contains(said, "Bare") {
-		t.Errorf("/rooms list: expected the rooms the caller owns and the copy alone, got %q", said)
+		t.Errorf("/rooms list: expected owned rooms and replica only, got %q", said)
 	}
 	if _, _, err := v.Run(ctx, ownerFrom, "show Bravo"); err != nil {
-		t.Errorf("/rooms show by the name of a room the caller owns: expected the room, got %v", err)
+		t.Errorf("/rooms show for owned room name: unexpected error: %v", err)
 	}
 	for _, name := range []string{"Secret", "Bare"} {
 		if _, _, err := v.Run(ctx, ownerFrom, "show "+name); !errors.Is(err, room.ErrNoRoom) {
-			t.Errorf("/rooms show by the name of a room the caller does not own, %s: expected room.ErrNoRoom, got %v", name, err)
+			t.Errorf("/rooms show for unowned room %s: expected room.ErrNoRoom, got %v", name, err)
 		}
 	}
 }
 
-// The same room made again answers as it did, the claim fenced on the epoch the room is hosted at by now, whatever that epoch is. A room
-// id of another owner or with no owner is not made again, and no owner is claimed for it
+// TestTheSameRoomMadeAgainAnswersAsBefore verifies idempotent re-creation at later epochs and ErrOwner rejection for unowned or foreign rooms.
 func TestTheSameRoomMadeAgainAnswersAsBefore(t *testing.T) {
 	v := ownerVerbs(t)
 	ctx := t.Context()
@@ -372,71 +362,67 @@ func TestTheSameRoomMadeAgainAnswersAsBefore(t *testing.T) {
 	ownerRewrite(t, v, `UPDATE rooms SET epoch = 3 WHERE id = ?`, made.ID)
 	spec := room.Spec{ID: "again", Name: "Again", Members: []room.Member{{Profile: "default"}, {Profile: "helper"}}}
 	again, fresh, err := v.Create(ctx, ownerFrom, spec)
-	testFine(t, "making the room again at a later epoch", err)
+	testFine(t, "re-creating room at later epoch", err)
 	if fresh || again.ID != made.ID || again.Epoch != 3 || again.Latest != made.Latest {
-		t.Errorf("the room made again at a later epoch: expected the room there at epoch 3, got %+v, new %t", again, fresh)
+		t.Errorf("re-created room: expected epoch 3 with fresh=false, got %+v (fresh=%t)", again, fresh)
 	}
 	owner, _, err := v.store.Owner(ctx, made.ID)
-	testFine(t, "reading the owner of the room made again", err)
+	testFine(t, "reading owner of re-created room", err)
 	if owner != subject {
-		t.Errorf("the owner of the room made again: expected %q, got %q", subject, owner)
+		t.Errorf("owner of re-created room: expected %q, got %q", subject, owner)
 	}
 	other := ownerElse(t, v, made.ID)
 	if _, _, err := v.Create(ctx, ownerFrom, spec); !errors.Is(err, room.ErrOwner) {
-		t.Errorf("making the room of another owner again: expected room.ErrOwner, got %v", err)
+		t.Errorf("re-creating foreign-owned room: expected room.ErrOwner, got %v", err)
 	}
 	ownerless(t, v, "bare", "Bare")
 	if _, _, err := v.Create(ctx, ownerFrom, room.Spec{ID: "bare", Name: "Bare", Members: spec.Members}); !errors.Is(err, room.ErrOwner) {
-		t.Errorf("making the room with no owner again: expected room.ErrOwner, got %v", err)
+		t.Errorf("re-creating unowned room: expected room.ErrOwner, got %v", err)
 	}
 	for id, want := range map[string]string{"again": other, "bare": ""} {
 		owner, ok, err := v.store.Owner(ctx, id)
-		testFine(t, "reading the owner of "+id, err)
+		testFine(t, "reading owner of "+id, err)
 		if owner != want || ok != (want != "") {
-			t.Errorf("the owner of %s after it was refused: expected %q, got %q with an owner %t", id, want, owner, ok)
+			t.Errorf("owner of %s after rejection: expected %q, got %q (ok=%t)", id, want, owner, ok)
 		}
 	}
 }
 
-// Promote continues the copy of a room as a room this icebath hosts, at the epoch after its home's, and the caller owns it. Until then
-// the id of the copy is taken, so no room is made under it
+// TestPromoteMakesTheCallerTheOwner verifies that Promote takes over hosting a replica for the caller and prevents colliding Create calls beforehand.
 func TestPromoteMakesTheCallerTheOwner(t *testing.T) {
 	v := ownerVerbs(t)
 	ctx := t.Context()
 	subject, _ := ownerSubject(t, v)
 	ownerCopy(t, v, "shared", "Shared")
-	// A room is not made under the id of the copy, which would hide the copy, and no owner is claimed for the id
+	// Reject creating a local room under an existing replica ID without claiming ownership.
 	_, _, err := v.Create(ctx, ownerFrom, room.Spec{ID: "shared", Name: "Shared", Members: []room.Member{{Profile: "default"},
 		{Profile: "helper"}}})
 	if !errors.Is(err, room.ErrRoomTaken) {
-		t.Errorf("making a room under the id of the copy: expected room.ErrRoomTaken, got %v", err)
+		t.Errorf("creating room with replica ID: expected room.ErrRoomTaken, got %v", err)
 	}
 	if _, owned, err := v.store.Owner(ctx, "shared"); err != nil || owned {
-		t.Errorf("the owner of the copy's id once a room was refused under it: expected none, got an owner %t and the error %v", owned,
-			err)
+		t.Errorf("owner after colliding Create: expected none, got owned=%t, err=%v", owned, err)
 	}
 	promoted, err := v.Promote(ctx, ownerFrom, "shared", "")
-	testFine(t, "continuing the shared room here", err)
+	testFine(t, "promoting shared room", err)
 	if promoted.Room.Epoch != 2 || promoted.Previous != "install:home" {
-		t.Errorf("the promoted room: expected it at epoch 2 after install:home, got epoch %d after %q", promoted.Room.Epoch,
+		t.Errorf("promoted room: expected epoch 2 after install:home, got epoch %d after %q", promoted.Room.Epoch,
 			promoted.Previous)
 	}
 	owner, ok, err := v.store.Owner(ctx, "shared")
-	testFine(t, "reading the owner of the promoted room", err)
+	testFine(t, "reading promoted room owner", err)
 	if !ok || owner != subject {
-		t.Errorf("the owner of the promoted room: expected %q, got %q with an owner %t", subject, owner, ok)
+		t.Errorf("promoted room owner: expected %q, got %q (ok=%t)", subject, owner, ok)
 	}
 	state, err := v.State(ctx, ownerFrom, "shared", false)
-	testFine(t, "reading the promoted room as its owner", err)
+	testFine(t, "reading promoted room state", err)
 	if !state.Here || state.Replica != nil {
-		t.Errorf("the promoted room as its owner reads it: expected a room hosted here, got here %t and a copy %t", state.Here,
+		t.Errorf("promoted room state: expected local host with no replica, got here=%t, replica=%t", state.Here,
 			state.Replica != nil)
 	}
 }
 
-// Disband refuses a live room that still reaches a member of another icebath while the look at the rooms does not run here, as nothing
-// would take the member's seat back, and goes through once the look runs, which then sends the revoke of the member's grant. A room that
-// reaches no member of another icebath is disbanded whether the look runs or not
+// TestDisbandWaitsForTheLookWhileSeatsAreOwed verifies that Disband requires the rooms service to run when remote seats exist, and succeeds without it when none do.
 func TestDisbandWaitsForTheLookWhileSeatsAreOwed(t *testing.T) {
 	v := ownerVerbs(t)
 	ctx := t.Context()
@@ -457,32 +443,32 @@ func TestDisbandWaitsForTheLookWhileSeatsAreOwed(t *testing.T) {
 	bob := room.Member{ID: "bob", Handle: "bob", Peer: &room.Peer{Installation: "install:far", Profile: "bob", URL: far.URL + "/p/bob"}}
 	made, _, err := v.store.Create(ctx, room.Spec{ID: "far", Name: "Far", Members: []room.Member{hermes, bob},
 		Owner: &room.OwnerClaim{Epoch: 1, Actor: subject, Rule: rule}})
-	testFine(t, "making the room that seats bob", err)
+	testFine(t, "creating room with remote member bob", err)
 	now := time.Now()
 	grant, err := link.Issue([]byte("far secret"), link.Claims{ID: "grant-1", Room: made.ID, Home: made.Authority, Authority: made.Authority,
 		Epoch: made.Epoch, Member: bob.ID, Installation: "install:far", Profile: "bob", Policy: strings.Repeat("a", 64),
 		Issued: now.UnixMilli(), Expires: now.Add(time.Hour).UnixMilli(), Horizon: now.Add(2 * time.Hour).UnixMilli()})
-	testFine(t, "issuing bob's grant", err)
-	testFine(t, "keeping bob's link", v.store.SaveLink(ctx, room.Link{Room: made.ID, Member: bob.ID, URL: far.URL, Grant: grant,
+	testFine(t, "issuing bob grant", err)
+	testFine(t, "saving bob link", v.store.SaveLink(ctx, room.Link{Room: made.ID, Member: bob.ID, URL: far.URL, Grant: grant,
 		Catalog: "{}", Status: room.LinkReady}))
 	ownerMade(t, v, "near", "Near")
 	if v.runtime.Looking() {
-		t.Fatal("the look at the rooms before the runtime started: expected it not running, got it running")
+		t.Fatal("runtime Looking before Start: expected false, got true")
 	}
 	_, _, err = v.Disband(ctx, ownerFrom, "far")
-	if !errors.Is(err, room.ErrTransition) || !strings.Contains(worded(err), "The rooms service is not running in this icebath") {
-		t.Fatalf("disbanding the room that seats bob while the look does not run: expected room.ErrTransition, got %v", err)
+	if !errors.Is(err, room.ErrTransition) || !strings.Contains(worded(err), "The rooms service is not running") {
+		t.Fatalf("disbanding remote room while stopped: expected room.ErrTransition, got %v", err)
 	}
 	if found, err := v.store.Room(ctx, "far", false); err != nil || !found.Live() {
-		t.Errorf("the room that seats bob after Disband was refused: expected it live, got %+v and the error %v", found, err)
+		t.Errorf("room far after rejected Disband: expected live, got %+v, err=%v", found, err)
 	}
 	if _, kept, err := v.store.Link(ctx, "far", bob.ID); err != nil || !kept {
-		t.Errorf("bob's link after Disband was refused: expected it kept, got kept %t and the error %v", kept, err)
+		t.Errorf("bob link after rejected Disband: expected kept, got kept=%t, err=%v", kept, err)
 	}
 	left, _, err := v.Disband(ctx, ownerFrom, "near")
-	testFine(t, "disbanding the room that seats no member of another icebath while the look does not run", err)
+	testFine(t, "disbanding local-only room while stopped", err)
 	if left.Replayed || left.Room != "near" {
-		t.Errorf("the room that seats no member of another icebath: expected it disbanded now, got %+v", left)
+		t.Errorf("disbanding local-only room: expected immediate disband, got %+v", left)
 	}
 	looking, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
@@ -497,26 +483,26 @@ func TestDisbandWaitsForTheLookWhileSeatsAreOwed(t *testing.T) {
 	})
 	for deadline := time.Now().Add(30 * time.Second); !v.runtime.Looking(); runtime.Gosched() {
 		if time.Now().After(deadline) {
-			t.Fatal("the look at the rooms once the runtime started: expected it running, got it not running")
+			t.Fatal("runtime Looking after Start: timed out waiting for true")
 		}
 	}
 	left, _, err = v.Disband(ctx, ownerFrom, "far")
-	testFine(t, "disbanding the room that seats bob while the look runs", err)
+	testFine(t, "disbanding remote room while running", err)
 	if left.Replayed || left.Room != "far" {
-		t.Errorf("the room that seats bob: expected it disbanded now, got %+v", left)
+		t.Errorf("disbanding remote room: expected immediate disband, got %+v", left)
 	}
 	if found, err := v.store.Room(ctx, "far", true); err != nil || found.Live() {
-		t.Errorf("the room that seats bob after Disband: expected it disbanded, got %+v and the error %v", found, err)
+		t.Errorf("room far after Disband: expected disbanded, got %+v, err=%v", found, err)
 	}
 	if _, kept, err := v.store.Link(ctx, "far", bob.ID); err != nil || kept {
-		t.Errorf("bob's link after Disband: expected it gone, got kept %t and the error %v", kept, err)
+		t.Errorf("bob link after Disband: expected deleted, got kept=%t, err=%v", kept, err)
 	}
 	select {
 	case got := <-revoked:
 		if got != grant {
-			t.Errorf("the grant the look revoked at bob's icebath: expected bob's grant, got %q", got)
+			t.Errorf("revoked grant: expected %q, got %q", grant, got)
 		}
 	case <-time.After(30 * time.Second):
-		t.Fatal("the revoke of bob's grant once his room was disbanded: expected the look to send it, got none")
+		t.Fatal("revocation request: timed out waiting for revoke")
 	}
 }

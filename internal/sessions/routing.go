@@ -11,38 +11,31 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// RouteSessionField is the member of a routing entry that names the session its chat routes to. The store reads no other member of an
-// entry: a delete drops every route whose entry names a deleted session by it, and a route save skips an entry that names a retired
-// session. An entry names a session only when the member is a JSON string.
+// RouteSessionField is the JSON field in a routing entry that identifies the target session ID.
 const RouteSessionField = "session_id"
 
-// EndSupersededByRepair is the end reason of a keyed session whose chat identity an orphan repair gave to the unkeyed session that
-// continued it. The chat goes on in that session, so recovery never resumes the ended one.
+// EndSupersededByRepair is the end reason assigned to a keyed donor session after its chat identity was transferred to an unkeyed continuation.
 const EndSupersededByRepair = "superseded_by_repair"
 
-// ChatAdoptedKey is the model settings key, holding true, that marks a subagent session a person switched a chat onto. The chat owns
-// that session from then on, so the recovery of the chat's peer takes it, where every other subagent session is left out.
+// ChatAdoptedKey is the model_config flag marking a subagent session adopted by a chat, allowing peer recovery to select it.
 const ChatAdoptedKey = "_chat_adopted"
 
-// OrphanGap is the default contiguity window of orphan repair: a keyed session of the same chat app that fell quiet within this time of
-// an unkeyed session's start is the one it continued.
+// OrphanGap is the default contiguity window for matching an unkeyed orphan session to a recently active keyed donor session.
 const OrphanGap = 900 * time.Second
 
-// EvidenceLineage and EvidenceContiguity name what tied an orphan to its donor: the parent of the orphan, or the one keyed session that
-// fell quiet within the window of the orphan's start.
+// Orphan matching evidence values: direct parent lineage or time-window contiguity.
 const (
 	EvidenceLineage    = "lineage"
 	EvidenceContiguity = "contiguity"
 )
 
-// TopicAuto and TopicRestored are the modes of a topic binding: a topic the bot made for a new session, and a topic a person bound to an
-// earlier session.
+// Topic binding modes: automatically created for a new session or manually bound to an existing session.
 const (
 	TopicAuto     = "auto"
 	TopicRestored = "restored"
 )
 
-// TopicProfile returns the profile a topic row is kept under: the name without surrounding space, and default for an empty one.
+// TopicProfile returns the trimmed profile name, defaulting to "default" when empty.
 func TopicProfile(name string) string {
 	if name = strings.TrimSpace(name); name != "" {
 		return name
@@ -50,108 +43,69 @@ func TopicProfile(name string) string {
 	return "default"
 }
 
-// Routing keeps the routing index of the chat apps beside the single routes that Gateway reads and writes: the whole-scope save, the
-// retirement check that every route save runs, the entry that names a session, and the sweep of the routes that name sessions. A route
-// is retired when the session its entry names carries a live retirement marker, which a delete writes in the transaction that removes the
-// session and drops every route that names it. It also keeps the chat peers of sessions, the repair of sessions that lost their chat
-// identity, and the topic tables of the chat apps.
+// Routing manages chat app routing indexes, session retirement checks, chat peers, orphan repair, and topic bindings.
 type Routing interface {
 	Peers
 	OrphanRepair
 	TopicTables
-	// ReplaceRoutes replaces every route of the scope with the entries, chat key to entry, in one write, and leaves other scopes alone. A
-	// pair with an empty key or entry is dropped. An entry that names a retired session is not saved and its key leaves the scope, and
-	// the sorted keys of those entries are returned, so a copy of the index kept elsewhere leaves them out too. Only the difference is
-	// written: a route whose entry is unchanged keeps its row and its time. No entries deletes the scope. An entry that is not JSON is
-	// refused as invalid_params and nothing is written.
+	// ReplaceRoutes atomically replaces all routes in scope with entries (dropping empty keys/values and entries referencing retired
+	// sessions), returning sorted skipped keys. Deletes scope if entries is empty, and rejects invalid JSON with invalid_params.
 	ReplaceRoutes(ctx context.Context, scope string, entries map[string]string) ([]string, error)
-	// RouteRetired reports whether a route save skips the entry, because the session it names carries a live retirement marker. An entry
-	// that names no session is never retired, and an entry that is not JSON is refused as invalid_params.
+	// RouteRetired reports whether entry references a session with an active retirement marker. Rejects invalid JSON with invalid_params.
 	RouteRetired(ctx context.Context, entry string) (bool, error)
-	// RouteFor returns the parsed entry, in any scope, that names the session, or nil when no entry names it. When several entries name
-	// it, the one written last wins. Each call returns a fresh copy, so a change to it changes nothing stored.
+	// RouteFor returns a fresh copy of the most recently written route entry referencing session across any scope, or nil if none exists.
 	RouteFor(ctx context.Context, session string) (map[string]any, error)
-	// SweepRoutes deletes every route, in any scope, whose entry names one of the sessions, in one write, and returns how many it
-	// deleted. It writes nothing when no route names them, and a route that a save pointed at another session meanwhile stays.
+	// SweepRoutes atomically deletes all routes across any scope referencing any session in ids and returns the deleted count.
 	SweepRoutes(ctx context.Context, ids []string) (int, error)
 }
 
-// Peers stamps the chat peer of a session and finds the session of a chat peer and of a chat.
+// Peers records and resolves chat peer identities for sessions.
 type Peers interface {
-	// StampPeer stamps the chat peer on the session: the surface and the user, session key, chat, chat kind and thread of peer replace
-	// the stored ones, an empty one stored as none, and the display name and origin of peer and the transport profile of stamp replace
-	// the stored ones only when they are set. An empty id or session key writes nothing. A session the store does not have is inserted
-	// with that identity in stamp.Profile, started now, with no retirement check. With stamp.Ancestors the stamp lands on the session
-	// and on every compression ancestor and nothing is inserted, and with stamp.Messaging too, every local conversation whose receipt
-	// names one of the stamped sessions is handed to the chat app in the same write.
+	// StampPeer records surface and peer metadata on id, creating a missing session under stamp.Profile unless stamp.Ancestors is true
+	// (which stamps all compression ancestors without inserting). With stamp.Messaging, also transfers local receipts to the chat app.
 	StampPeer(ctx context.Context, id, surface string, peer *sessionsv1.Peer, stamp PeerStamp) error
-	// LatestPeer returns the latest session of the profile that the chat peer can take up again, or nil, in one read. A candidate is open
-	// or owned by a completed handoff, is no subagent session the chat does not own, and has no session of the same peer that ended at a
-	// reset after the candidate's last activity. The session key of peer is matched first, sessions with messages first and then the
-	// most recent. Only when it finds none and peer names both a chat and a chat kind, the surface, user, chat, chat kind and thread are
-	// matched as text, among sessions with messages, the most recent first. A peer without a session key finds nothing.
+	// LatestPeer returns the most recent recoverable session in profile matching peer's session key (falling back to surface, user,
+	// chat, chat kind, and thread if messages exist), excluding sessions superseded by a newer reset.
 	LatestPeer(ctx context.Context, profile, surface string, peer *sessionsv1.Peer) (*RecoveredPeer, error)
-	// SessionForOrigin returns the newest open keyed session of the profile whose surface equals platform under ASCII case folding and
-	// whose chat equals chat, with a thread its thread too, or an empty id. With a user, the newest session of that user wins, and
-	// several sessions of none of them read empty. Without one, sessions of more than one user read empty. An empty platform or chat
-	// reads empty.
+	// SessionForOrigin returns the newest open keyed session ID in profile matching platform, chat, optional thread, and optional user.
 	SessionForOrigin(ctx context.Context, profile, platform, chat string, thread, user *string) (string, error)
 }
 
-// PeerStamp tells StampPeer how far a stamp reaches and what a missing session is made with.
+// PeerStamp configures StampPeer behavior.
 type PeerStamp struct {
-	// Profile is the profile of a session the stamp inserts
+	// Profile is assigned when inserting a missing session.
 	Profile string
-	// TransportProfile replaces the stored transport profile when it is set
+	// TransportProfile overrides the stored transport profile when non-empty.
 	TransportProfile string
-	// Ancestors stamps every compression ancestor of the session too, and inserts no missing session
+	// Ancestors applies the stamp across all compression ancestors without inserting a missing session.
 	Ancestors bool
-	// Messaging hands the local conversations of the stamped sessions to the chat app. It is read only with Ancestors
+	// Messaging transfers local receipts of stamped sessions to the chat app (effective only with Ancestors).
 	Messaging bool
 }
 
-// RecoveredPeer is the session LatestPeer picked, and whether it holds messages: a message count above zero or a stored message.
+// RecoveredPeer pairs a recovered session from LatestPeer and a flag indicating whether it contains messages.
 type RecoveredPeer struct {
 	Session  *sessionsv1.Session
 	Messages bool
 }
 
-// OrphanRepair finds the sessions of chat apps that lost their chat identity and gives each the identity of the keyed session it
-// continued, and prunes keyed sessions that never ran a turn.
+// OrphanRepair detects unkeyed chat sessions that lost their routing identity, transfers donor identities, and prunes empty keyed sessions.
 type OrphanRepair interface {
-	// Orphans returns every session of the profile, or of every profile for an empty one, that holds messages and has no session key and
-	// is no branch, subagent session, fork or spawned task, nor a continuation of a subagent session, a fork or a spawned task, oldest
-	// started first, in one read. A session a local reset made, and its continuations, count. A session with a parent names that parent
-	// as its donor when the parent is keyed with the same surface. Any other session names the one keyed session of the same surface whose user is
-	// compatible, either empty or equal, and whose last activity lies within gap of the orphan's start and before the orphan's last
-	// activity. A donor is always of the orphan's profile, and sessions that name one donor are all left unadoptable. The window is gap as
-	// given: a gap of zero admits only a donor that fell quiet at the orphan's start, a negative gap admits none, and a caller without a
-	// window of its own passes OrphanGap. Nothing is written.
+	// Orphans lists unkeyed non-forked sessions with messages in profile (or all profiles if empty) and their candidate keyed donor
+	// sessions matched by parent lineage or contiguity within gap.
 	Orphans(ctx context.Context, profile string, gap time.Duration) ([]Orphan, error)
-	// AdoptOrphan gives the orphan the chat identity of the donor and ends the donor with EndSupersededByRepair, in one write that reads
-	// both again. It reports false and writes nothing when an id is empty, the ids are equal, a session is missing, the donor is unkeyed,
-	// the orphan is keyed, the surfaces differ, or either is outside the profile. The orphan takes the donor's session key and fills its
-	// empty chat, chat kind, thread, user, origin, display name and parent from the donor, the donor itself being the parent.
-	// A donor that ended already keeps its end time, and also its end reason when a summary or a reset ended it, because the compression
-	// chain and the lineage of a local conversation are read by those reasons. Any other end reason of the donor becomes
-	// EndSupersededByRepair.
+	// AdoptOrphan transfers donor's chat identity to orphan and ends donor with EndSupersededByRepair (preserving existing compression
+	// or reset end reasons) in a single write. Returns false if validation fails.
 	AdoptOrphan(ctx context.Context, profile, orphan, donor string) (bool, error)
-	// NeverActive returns the keyed open sessions of the profile, or of every profile for an empty one, started more than olderThan ago
-	// that never ran a turn: no title, no activity, no message, tool call, model call or token counted, no stored message, not pinned and
-	// not archived, oldest started first. A negative age is refused as invalid_params, because it would match every such session.
+	// NeverActive lists keyed open sessions in profile (or all profiles if empty) older than olderThan that have no title, activity,
+	// messages, counts, pin, or archive flag. Rejects negative durations with invalid_params.
 	NeverActive(ctx context.Context, profile string, olderThan time.Duration) ([]NeverActive, error)
-	// PruneNeverActive deletes the sessions NeverActive returns for the profile, leaving out a session that is not its whole conversation,
-	// such as a segment of a longer local conversation, a step of a compression chain or a session of a local conversation whose receipt
-	// does not validate, and every session that a live turn or summary, another live process or live input holds, itself or a subagent
-	// session its delete takes along, which counts as skipped. The write checks each session again: one that is no longer never active
-	// stays and counts nowhere, and one another writer deleted since is listed in Deleted with its routes counted, and not counted in
-	// Sessions. The routes that named a deleted session are counted before the delete, which drops them, and a sweep after the commit
-	// takes the routes a save brought back.
+	// PruneNeverActive deletes standalone never-active sessions in profile older than olderThan, skipping owned/active sessions and
+	// sweeping routes pointing to deleted sessions.
 	PruneNeverActive(ctx context.Context, profile string, olderThan time.Duration) (NeverActivePrune, error)
 }
 
-// Orphan is a session with messages and no session key, and the donor it can take its chat identity from. Evidence is EvidenceLineage,
-// EvidenceContiguity or empty when no donor was named, and Reason tells why a session is not adoptable.
+// Orphan describes an unkeyed session with messages, its candidate donor, matching evidence, and adoptability status.
 type Orphan struct {
 	ID, Surface     string
 	Messages        int
@@ -162,65 +116,55 @@ type Orphan struct {
 	Reason          string
 }
 
-// NeverActive is a keyed open session that never ran a turn, with its chat peer.
+// NeverActive describes an open keyed session that never ran a turn.
 type NeverActive struct {
 	ID, Key, Surface     string
 	Chat, ChatType, User string
 	Started              time.Time
 }
 
-// NeverActivePrune is what PruneNeverActive did: the sessions it deleted, the routes that named them, and the sessions it kept because a
-// live turn or summary held them. Deleted lists the sorted candidates it did not keep, and Removed the sorted ids of every session the
-// delete removed, the subagent sessions it reached included.
+// NeverActivePrune summarizes the sessions and routes removed and skipped by PruneNeverActive.
 type NeverActivePrune struct {
 	Sessions, Routes, Skipped int
 	Deleted, Removed          []string
 }
 
-// TopicTables gives the topic tables a chat app keeps in the store, by the app's name.
+// TopicTables provides per-platform topic binding stores.
 type TopicTables interface {
-	// Topics returns the topic store of the chat app, and false when the store keeps no topic tables for it.
+	// Topics returns the TopicStore for platform, or false if topics are unsupported for it.
 	Topics(platform string) (TopicStore, bool)
 }
 
-// TopicStore keeps the chats of a chat app that run one topic for each session, and the session each of their topics is bound to. Rows
-// are kept by profile, the profile read through TopicProfile, so bots of two profiles that share a chat id keep apart. A deleted session
-// loses its binding with its row.
+// TopicStore manages per-topic session bindings for a chat platform, scoped by TopicProfile.
 type TopicStore interface {
-	// EnableTopics turns topics on for the chat in one write: the user is the one who turned them on, the capability flags are stored as
-	// given, nil as unchecked, and the first time topics were turned on is kept.
+	// EnableTopics enables topics for chat in profile while preserving the initial enable timestamp.
 	EnableTopics(ctx context.Context, profile, chat, user string, topics, userTopics *bool) error
-	// DisableTopics turns topics off for the chat and, with clear, deletes the chat's bindings in the profile, in one write.
+	// DisableTopics disables topics for chat in profile and optionally deletes its bindings when clear is true.
 	DisableTopics(ctx context.Context, profile, chat string, clear bool) error
-	// DeleteTopic deletes the binding of the topic and returns how many bindings it deleted. Deleting the chat's last binding in the
-	// profile turns topics off for the chat in the same write.
+	// DeleteTopic removes a topic binding and disables topics for chat if it was the last remaining binding in profile.
 	DeleteTopic(ctx context.Context, profile, chat, thread string) (int, error)
-	// BindTopic binds the topic to the session in one write and reports whether it did. A session bound to another topic is refused with
-	// *TopicLinked, unless the bind moves the session and that binding is in the same profile, which then goes in the same write. Binding
-	// the same topic again keeps its first link time, and binding it to another session replaces that session's binding. A session the
-	// store does not have is refused as not found. With an expected session, the bind goes through only while the topic's binding names
-	// that session, and reports false with nothing written otherwise.
+	// BindTopic binds a topic to a session atomically, failing with *TopicLinked if the session is bound elsewhere (unless Move is true
+	// within the same profile) or not found if the session is missing.
 	BindTopic(ctx context.Context, bind TopicBind) (bool, error)
-	// TopicsOn reports whether the user turned topics on for the chat and they are still on.
+	// TopicsOn reports whether topics are currently enabled for chat in profile.
 	TopicsOn(ctx context.Context, profile, chat, user string) (bool, error)
-	// Topic returns the binding of the topic, or nil.
+	// Topic returns the binding for thread in chat and profile, or nil if unbound.
 	Topic(ctx context.Context, profile, chat, thread string) (*TopicBinding, error)
-	// ChatTopics returns the chat's bindings in the profile, the most recently bound first.
+	// ChatTopics returns all bindings for chat in profile, ordered most recently bound first.
 	ChatTopics(ctx context.Context, profile, chat string) ([]TopicBinding, error)
-	// SessionTopic returns the binding of the session in any profile, or nil.
+	// SessionTopic returns the binding for session across any profile, or nil if unbound.
 	SessionTopic(ctx context.Context, session string) (*TopicBinding, error)
 }
 
-// TopicBinding is a topic of a chat bound to one session. Mode is TopicAuto or TopicRestored, Linked is when the topic was first bound
-// and Updated when it was bound last.
+// TopicBinding represents a chat topic bound to a session.
 type TopicBinding struct {
 	Profile, Chat, Thread, User string
 	Key, Session, Mode          string
 	Linked, Updated             time.Time
 }
 
-// TopicBind asks BindTopic to bind a topic of a chat to a session. Mode is TopicAuto when it is empty. Expected makes the bind go through
-// only while the topic is bound to that session, and Move lets a session bound to another topic of the profile move here.
+// TopicBind specifies parameters for BindTopic. Mode defaults to TopicAuto. Expected enforces optimistic concurrency, and Move reassigns a
+// session already bound in the same profile.
 type TopicBind struct {
 	Profile, Chat, Thread, User string
 	Key, Session, Mode          string
@@ -228,23 +172,22 @@ type TopicBind struct {
 	Move                        bool
 }
 
-// TopicLinked refuses a topic bind of a session that another topic already holds. Nothing was written. errors.Is matches it against
-// fault.ErrConflict and the kinds above it.
+// TopicLinked is returned when BindTopic attempts to bind a session already linked to another topic. It matches fault.ErrConflict.
 type TopicLinked struct {
 	Session string
 }
 
 func (e *TopicLinked) Error() string {
-	return "This session is already linked to another topic, so it was not linked here. Unlink it there first."
+	return "This session is already linked to another topic. Unlink it there first."
 }
 
-// Is reports whether target is fault.ErrConflict or a kind above it.
+// Is reports whether target is fault.ErrConflict or a parent kind.
 func (e *TopicLinked) Is(target error) bool { return fault.ErrConflict.Is(target) }
 
-// Cause returns the unknown bucket, because a session held by another topic is not a storage failure.
+// Cause returns fault.CauseUnknown.
 func (e *TopicLinked) Cause() fault.Cause { return fault.CauseUnknown }
 
-// Unwrap returns the refusal as a connect error with the already exists code.
+// Unwrap returns a Connect already-exists error.
 func (e *TopicLinked) Unwrap() error {
 	return connect.NewError(connect.CodeAlreadyExists, e.Error())
 }

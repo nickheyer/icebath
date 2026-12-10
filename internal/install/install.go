@@ -1,5 +1,4 @@
-// How icebath came onto a computer and what marks it: the stamp an installer writes into the folder it made for the program, the package
-// managers, images and source checkouts that own a program instead, and the PATH lines and the Windows environment an install sets
+// Package install detects how icebath was installed, reads installer stamps, and reports package-manager ownership and PATH setup.
 package install
 
 import (
@@ -17,15 +16,14 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// File an installer writes last into the folder it made for the program, which marks that folder as one an installer made: lines of
-// name=value, read as data and never sourced, a name given again for each value of a list
+// StampName is the key=value metadata file written by the installer into the install directory (repeated keys represent lists).
 const StampName = ".icebath-install"
 
-// How icebath came onto this computer
+// Method identifies how icebath was installed.
 type Method string
 
 const (
-	// The install script, which makes a folder of its own for the program
+	// Installed by the official install script into a dedicated directory.
 	Script     Method = "script"
 	WinGet     Method = "winget"
 	Scoop      Method = "scoop"
@@ -37,39 +35,37 @@ const (
 	Pacman     Method = "pacman"
 	APK        Method = "apk"
 	Pip        Method = "pip"
-	// A container image built from icebath's Dockerfile
+	// Container image built from icebath's Dockerfile.
 	Image Method = "image"
-	// Built in a source checkout of icebath
+	// Built inside an icebath source checkout.
 	Checkout Method = "checkout"
-	// A build of one commit a developer gave out, which never updates
+	// Single-commit developer build that does not auto-update.
 	Pinned Method = "pinned"
-	// A program file nothing placed, such as one built and copied, or one go install put down
+	// Standalone binary placed manually or via go install.
 	Loose Method = ""
 )
 
-// Every method a stamp can name
+// Valid installation methods that may appear in a stamp file.
 var methods = []Method{Script, WinGet, Scoop, Homebrew, Chocolatey, Nix, Deb, RPM, Pacman, APK, Pip, Image, Checkout, Pinned}
 
-// What an installer recorded of an install in its stamp
+// Stamp stores installation metadata recorded by an installer.
 type Stamp struct {
 	Method Method
-	// Version installed, the 40 hex digit commit it was built from, the repository it came from and the channel of its updates, the first
-	// two kept current by an update that put a new program in place
+	// Installed version, 40-char commit hash, source repository, and update channel.
 	Version, Commit, Repository, Channel string
-	// When the install finished, zero for one that never did
+	// Installation completion timestamp, or zero if incomplete.
 	Completed time.Time
-	// Commands it put on the PATH, shell startup files it added the marked PATH line to, Windows user PATH entries it added and user
-	// variables it set, and completion files it wrote
+	// Launchers, shell RC files, Windows user PATH/env entries, and completion files created during installation.
 	Launchers, RCFiles, UserPath, UserVars, Completions []string
-	// Programs the user left out of those the first start of the program installs, such as chromium
+	// Optional dependencies skipped during installation (such as chromium).
 	Without []string
-	// Key of the Apps and Features entry it registered on Windows, under the current user's Uninstall key
+	// Windows HKCU Uninstall registry key registered by the installer.
 	Apps string
-	// Package a package manager holds the program in, as the stamp its package installs names it, such as icebath-bin
+	// System package name recorded by a packaged install (such as icebath-bin).
 	Package string
 }
 
-// Names of the stamp's lines
+// Stamp file field keys.
 const (
 	stampMethod     = "method"
 	stampVersion    = "version"
@@ -87,7 +83,7 @@ const (
 	stampPackage    = "package"
 )
 
-// Stamp of the folder, false when it has none
+// ReadStamp loads the install stamp from tree, returning false if missing.
 func ReadStamp(tree string) (Stamp, bool) {
 	f, err := os.Open(filepath.Join(tree, StampName))
 	if err != nil {
@@ -138,7 +134,7 @@ func ReadStamp(tree string) (Stamp, bool) {
 	return stamp, true
 }
 
-// Writes the stamp into the folder whole, as an installer or an update of the program keeps it
+// WriteStamp writes stamp atomically into tree.
 func WriteStamp(tree string, stamp Stamp) error {
 	var b strings.Builder
 	line := func(name, value string) {
@@ -168,24 +164,24 @@ func WriteStamp(tree string, stamp Stamp) error {
 	return fsx.Write(filepath.Join(tree, StampName), []byte(b.String()), 0o644)
 }
 
-// The install of this process: its program, and how it came onto this computer
+// Install describes an icebath binary's location, provenance, and installation method.
 type Install struct {
-	// The running program, links followed, empty when the system can't say, and the id of its install
+	// Resolved binary path (or empty if unknown) and install ID.
 	Program, ID string
-	// Folder an installer made for the program and stamped, the program's or the one above it. Empty for none
+	// Stamped installation root directory, or empty if unstamped.
 	Tree  string
 	Stamp Stamp
-	// How it came here: the stamp's, otherwise what owns the program, otherwise a checkout, otherwise a loose program
+	// Detected installation method (from stamp, package manager, checkout, or Loose).
 	Method Method
-	// Who owns the program when icebath does not, as a user names it, such as Homebrew or a Debian package. Empty when icebath owns it
+	// External package manager or image owning the binary, or empty if self-managed.
 	Steward string
-	// Package the system's package manager holds the program in, for the words of its removal. Empty for none
+	// Package name in the external package manager, if applicable.
 	Package string
-	// Source checkout of icebath the program was built in, empty for none
+	// Git checkout directory if built from source, or empty.
 	Checkout string
 }
 
-// The program of this process with its links followed, empty when the system can't say
+// program returns the resolved executable path of the current process.
 func program() string {
 	exe, err := os.Executable()
 	if err != nil {
@@ -194,13 +190,12 @@ func program() string {
 	return fsx.Resolved(exe)
 }
 
-// Id of the install of this process, which every record of an install is named by
+// ID returns the installation identifier for the current process.
 func ID() string {
 	return IDOf(program())
 }
 
-// Id of the install of the program at the path: twelve hex digits of the digest of the folder the program is in, its links followed and,
-// where the file system ignores case as on Windows and macOS, in lower case
+// IDOf returns a 12-hex-digit hash identifying the resolved installation directory of exe.
 func IDOf(exe string) string {
 	dir := ""
 	if exe != "" {
@@ -213,12 +208,12 @@ func IDOf(exe string) string {
 	return hex.EncodeToString(sum[:])[:12]
 }
 
-// The install of this process
+// Current returns installation details for the running process.
 func Current() Install {
 	return Of(program())
 }
 
-// The install of the program at the path
+// Inspect the binary at exe and return its installation details.
 func Of(exe string) Install {
 	in := Install{Program: exe, ID: IDOf(exe)}
 	if exe == "" {
@@ -244,7 +239,7 @@ func Of(exe string) Install {
 		}
 	}
 	in.Steward = stewardOf(in.Method)
-	// pip, pipx and uv install the same wheel, so which of them did is read from pip's record of it
+	// Distinguish between pip, pipx, and uv using pip's dist-info metadata.
 	if in.Method == Pip {
 		if p, ok := pythonOf(exe); ok {
 			in.Steward = p.tool
@@ -253,7 +248,7 @@ func Of(exe string) Install {
 	return in
 }
 
-// Source checkout of icebath at the folder or above it: a go.mod naming the module this program was built from. Empty for none
+// checkout searches dir and parent directories for a go.mod declaring this binary's main module.
 func checkout(dir string) string {
 	info, ok := debug.ReadBuildInfo()
 	if !ok || info.Main.Path == "" {
@@ -269,7 +264,7 @@ func checkout(dir string) string {
 	}
 }
 
-// Path of the module a go.mod declares, empty for none
+// module extracts the module path from a go.mod file.
 func module(path string) string {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -283,7 +278,7 @@ func module(path string) string {
 	return ""
 }
 
-// Command a user runs to install icebath with the install script on this computer
+// Installer returns the shell command to run the official installer on this OS.
 func Installer() string {
 	if runtime.GOOS == "windows" {
 		return "irm https://icebath.app | iex"
@@ -291,7 +286,7 @@ func Installer() string {
 	return "curl -fsSL https://icebath.app | sh"
 }
 
-// Whether icebath removes its own program, which a package manager, an image or a checkout keeps for itself
+// Owned reports whether icebath manages and can remove its own binary.
 func (i Install) Owned() bool {
 	return i.Program != "" && (i.Method == Script || i.Method == Pinned || i.Method == Loose)
 }

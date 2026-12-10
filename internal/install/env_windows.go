@@ -14,13 +14,13 @@ import (
 )
 
 const (
-	// Key of the current user's environment variables
+	// Registry path for the current user's environment variables.
 	environmentKey = `Environment`
-	// Key the Apps and Features entries of the current user sit under
+	// Registry path for the current user's Apps and Features entries.
 	appsKey = `Software\Microsoft\Windows\CurrentVersion\Uninstall\`
 )
 
-// Message of a broadcast that the settings of the user changed, the window it goes to and how long one window may hold it up
+// Windows WM_SETTINGCHANGE broadcast parameters.
 const (
 	broadcast      = 0xffff
 	settingChange  = 0x001a
@@ -30,7 +30,7 @@ const (
 
 var sendMessageTimeout = windows.NewLazySystemDLL("user32.dll").NewProc("SendMessageTimeoutW")
 
-// Entries of the user PATH in the registry, each with the variables it names expanded
+// UserPath returns expanded entries from the user's registry PATH.
 func UserPath() []string {
 	key, err := registry.OpenKey(registry.CURRENT_USER, environmentKey, registry.QUERY_VALUE)
 	if err != nil {
@@ -50,7 +50,7 @@ func UserPath() []string {
 	return out
 }
 
-// Entry with the variables it names, such as %USERPROFILE%, expanded
+// expanded expands Windows environment variables (such as %USERPROFILE%) in entry.
 func expanded(entry string) string {
 	if out, err := registry.ExpandString(entry); err == nil {
 		return out
@@ -58,13 +58,12 @@ func expanded(entry string) string {
 	return entry
 }
 
-// Whether two PATH entries name one folder, case and a trailing separator aside
+// samePath reports whether a and b refer to the same directory, ignoring case and trailing separators.
 func samePath(a, b string) bool {
 	return strings.EqualFold(strings.TrimRight(a, `\/`), strings.TrimRight(b, `\/`))
 }
 
-// Removes the entries from the user PATH, each matched as written or with its variables expanded, keeping the kind of the value: the entries
-// it removed as they were written
+// RemoveUserPath removes matching entries from the user's registry PATH while preserving its value type, returning the removed entries.
 func RemoveUserPath(entries []string) ([]string, error) {
 	key, err := registry.OpenKey(registry.CURRENT_USER, environmentKey, registry.QUERY_VALUE|registry.SET_VALUE)
 	if err != nil {
@@ -111,8 +110,7 @@ func RemoveUserPath(entries []string) ([]string, error) {
 	return removed, nil
 }
 
-// Puts the folder first on the user PATH of the registry, as the install script does, keeping the kind of the value (an expanding one when
-// there is none yet), and tells the session: whether it added it, false when the PATH named it already as written or expanded
+// AddUserPath prepends dir to the user's registry PATH if not already present, preserving value type and broadcasting the change.
 func AddUserPath(dir string) (bool, error) {
 	key, _, err := registry.CreateKey(registry.CURRENT_USER, environmentKey, registry.QUERY_VALUE|registry.SET_VALUE)
 	if err != nil {
@@ -149,7 +147,7 @@ func AddUserPath(dir string) (bool, error) {
 	return true, nil
 }
 
-// Value of the user variable in the registry, false when it has none
+// UserVar returns the value of a user environment variable from the registry, or false if unset.
 func UserVar(name string) (string, bool) {
 	key, err := registry.OpenKey(registry.CURRENT_USER, environmentKey, registry.QUERY_VALUE)
 	if err != nil {
@@ -160,7 +158,7 @@ func UserVar(name string) (string, bool) {
 	return value, err == nil
 }
 
-// Removes the user variable from the registry: whether it was there
+// RemoveUserVar deletes a user environment variable from the registry and returns whether it existed.
 func RemoveUserVar(name string) (bool, error) {
 	key, err := registry.OpenKey(registry.CURRENT_USER, environmentKey, registry.QUERY_VALUE|registry.SET_VALUE)
 	if err != nil {
@@ -177,7 +175,7 @@ func RemoveUserVar(name string) (bool, error) {
 	return true, nil
 }
 
-// Whether the current user has the Apps and Features entry of the key
+// Apps reports whether the named Apps and Features registry entry exists for the current user.
 func Apps(name string) bool {
 	key, err := registry.OpenKey(registry.CURRENT_USER, appsKey+name, registry.QUERY_VALUE)
 	if err != nil {
@@ -187,7 +185,7 @@ func Apps(name string) bool {
 	return true
 }
 
-// Removes the Apps and Features entry of the key: whether it was there
+// RemoveApps deletes the named Apps and Features registry entry and returns whether it existed.
 func RemoveApps(name string) (bool, error) {
 	err := registry.DeleteKey(registry.CURRENT_USER, appsKey+name)
 	if errors.Is(err, registry.ErrNotExist) {
@@ -196,7 +194,7 @@ func RemoveApps(name string) (bool, error) {
 	return err == nil, err
 }
 
-// Tells the programs of the session that the user's environment changed, as the settings of Windows do, so a terminal opened next reads it
+// announce broadcasts WM_SETTINGCHANGE so new terminals pick up registry environment updates.
 func announce() {
 	name, err := windows.UTF16PtrFromString(environmentKey)
 	if err != nil {
@@ -207,10 +205,10 @@ func announce() {
 		uintptr(unsafe.Pointer(&result)))
 }
 
-// Windows keeps a file's owner through a replace, so there is nothing to put back
+// keepOwner is a no-op on Windows because file replacement preserves ownership.
 func keepOwner(string, os.FileInfo) {}
 
-// Documents folder of the user wherever it was moved, such as into OneDrive. The one in the home when Windows names none
+// documentsFolder returns the Windows Documents folder path, falling back to ~/Documents.
 func documentsFolder(home string) string {
 	if dir, err := windows.KnownFolderPath(windows.FOLDERID_Documents, 0); err == nil && dir != "" {
 		return dir

@@ -12,15 +12,13 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/provider"
 )
 
-// registerModels lists CommandCode's models for both kinds from the public models listing at the provider's base URL, read without a key.
-// The host reads every fact each item states, and endpoints the APIs that serve each model.
+// registerModels registers model listings for CommandCode's Chat Completions and Anthropic provider kinds.
 func registerModels(registry *models.Registry, providers *provider.Registry) {
 	registry.Register(models.Listing{Provider: commandcodeconfig.ChatName, Public: true, Read: endpoints})
 	registry.Register(anthropicListing{providers: providers})
 }
 
-// endpoints adds the APIs of the paths that a CommandCode listing item names as its supported endpoints, in the listing's order. A value
-// with an unexpected shape is logged and gives no API.
+// endpoints extracts supported API modes from a CommandCode model's supported_endpoints field.
 func endpoints(item map[string]any, facts *provider.Facts) {
 	switch stated := item["supported_endpoints"].(type) {
 	case []any:
@@ -32,12 +30,11 @@ func endpoints(item map[string]any, facts *provider.Facts) {
 		}
 	case nil:
 	default:
-		log.Debug().Str("model", facts.ID).Msg("A CommandCode listing row has endpoints that are not a list, so they were left out")
+		log.Debug().Str("model", facts.ID).Msg("Ignoring non-array supported_endpoints field in CommandCode model entry")
 	}
 }
 
-// anthropicListing lists the models of the Anthropic kind: the public listing, cut to the models that the facts say the Anthropic Messages
-// API serves
+// anthropicListing filters the public CommandCode listing to models served by the Anthropic Messages API.
 type anthropicListing struct {
 	providers *provider.Registry
 }
@@ -46,9 +43,7 @@ func (anthropicListing) Kinds() []string {
 	return []string{commandcodeconfig.AnthropicName}
 }
 
-// List reads the listing and judges each row by what the listing states, then by the models.dev row with its id: a row whose kind or
-// outputs say it does not answer in text is left out, and once any row states its APIs or its maker, only the rows served over the
-// Anthropic Messages API stay. With nothing stated for any row, every row stays
+// List fetches CommandCode models and filters to chat-capable models served via Anthropic Messages when endpoint or vendor metadata is present.
 func (l anthropicListing) List(ctx context.Context, env *models.Env) ([]provider.Facts, bool) {
 	rows, ok := models.Listing{Provider: commandcodeconfig.AnthropicName, Public: true, Read: endpoints}.List(ctx, env)
 	if !ok {
@@ -91,9 +86,7 @@ func (l anthropicListing) List(ctx context.Context, env *models.Env) ([]provider
 	return kept, true
 }
 
-// speaks reports whether the facts say the Anthropic Messages API serves the model: by the APIs they list for it, otherwise by the API of
-// its maker's kind, the maker that the listing names or else the one whose models.dev block lists the model's id. Unknown when neither is
-// known
+// speaks reports whether the model uses the Anthropic Messages API based on listed endpoints, vendor spec, or models.dev metadata.
 func (l anthropicListing) speaks(facts provider.Facts, madeBy func(ids ...string) (provider.Spec, bool)) provider.Tri {
 	if len(facts.APIs) > 0 {
 		return provider.TriOf(slices.Contains(facts.APIs, provider.ModeAnthropicMessages))
@@ -108,8 +101,7 @@ func (l anthropicListing) speaks(facts provider.Facts, madeBy func(ids ...string
 	return provider.TriOf(maker.Mode == provider.ModeAnthropicMessages)
 }
 
-// maker returns the kind that the vendor names, when it is a maker's own: never a kind that serves the models of many makers, a server on
-// this computer, or one of CommandCode's own kinds
+// maker looks up a single-vendor provider spec by vendor name, excluding aggregators, local servers, and CommandCode.
 func (l anthropicListing) maker(vendor string) (provider.Spec, bool) {
 	if strings.TrimSpace(vendor) == "" || l.providers == nil {
 		return provider.Spec{}, false
@@ -121,9 +113,7 @@ func (l anthropicListing) maker(vendor string) (provider.Spec, bool) {
 	return spec, true
 }
 
-// makers returns, by lower case model id, the kind of the maker whose models.dev block lists the model: a kind that is a maker's own API,
-// billed at the list prices of a domain of its own, by kind name when several kinds of one domain list it. An id that kinds of two domains
-// list has no maker. Nothing is fetched
+// makers maps lowercased model IDs from cached models.dev data to their unambiguous single-vendor provider spec.
 func (l anthropicListing) makers(env *models.Env) map[string]provider.Spec {
 	out := map[string]provider.Spec{}
 	if env.Host == nil || l.providers == nil {

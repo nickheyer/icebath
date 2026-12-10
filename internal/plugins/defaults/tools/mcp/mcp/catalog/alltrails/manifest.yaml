@@ -6,7 +6,7 @@ name: alltrails
 description: 'AllTrails: find hikes and trails with reviews and ratings.'
 source: https://www.alltrails.com/mcp
 
-# Official vendor-hosted remote MCP (URL-only — icebath never spawns a local
+# Official vendor-hosted remote MCP (URL-only: icebath never spawns a local
 # process for this entry). No authentication required (verified live:
 # initialize succeeds anonymously).
 
@@ -18,6 +18,6 @@ auth:
   type: none
 
 post_install: >-
-  Its 5 tools have long schemas, about 24K tokens in all. If you look up
-  trails only now and then, turn it off on its page in /mcp until you need
-  it, or turn some tools off under Tools there.
+  Its 5 tools have large schemas, totaling about 24K tokens. If you look up
+  trails only occasionally, turn it off on its page in /mcp until you need
+  it, or turn individual tools off under Tools there.

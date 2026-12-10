@@ -19,7 +19,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// What a person or the agent sets of a job: nil fields are left as they are when it changes
+// Spec describes job fields to create or update. Nil fields remain unchanged during edits.
 type Spec struct {
 	Name, Prompt, Schedule    *string
 	Skills                    *[]string
@@ -33,38 +33,37 @@ type Spec struct {
 	Toolsets                  *[]string
 	Workdir, Timezone         *string
 	Grace, Limit              *time.Duration
-	// Runs missed while icebath was off: run once, skip, or empty for the profile's setting
+	// CatchUp controls missed-run handling ("run", "skip", or empty to use the profile default).
 	CatchUp *string
 	Attach  *bool
 	Origin  *runner.Origin
-	// Suggestion or blueprint the job is made from
+	// FromSuggestion records the suggestion or blueprint ID that created the job.
 	FromSuggestion string
-	// Made paused, with the reason, for a person to look at before it runs. On a change, paused with the reason or resumed in the save of
-	// the change (pauses.go)
+	// Paused and PausedReason set or clear the paused state when creating or editing a job.
 	Paused       *bool
 	PausedReason *string
-	// Held to the main model as it is now, or let follow it again. A model named beside it wins (pins.go)
+	// Pinned locks the job to the current main model unless an explicit model is also specified.
 	Pinned *bool
-	// How fast its provider serves its runs: normal, slow, fast or ultrafast, or empty for Speed of the jobs settings
+	// Speed sets the provider tier (normal, slow, fast, ultrafast), or empty to use the jobs default.
 	Speed *string
-	// Writable lists the folders its runs change without asking, besides the session's folder.
+	// Writable lists directories job runs may modify without confirmation, in addition to the session directory.
 	Writable *[]string
 }
 
-// Most jobs a profile holds
+// maxJobs is the maximum number of scheduled jobs per profile.
 const maxJobs = 200
 
-// Makes a job of the spec, which needs a schedule and a prompt, a skill or a script
+// Create validates spec, persists a new scheduled job, and registers it with any active external clock.
 func (s *Scheduler) Create(ctx context.Context, cfg *config.Config, spec Spec) (*Job, error) {
 	if spec.Schedule == nil || strings.TrimSpace(*spec.Schedule) == "" {
-		return nil, errors.New("A job needs a schedule. " + ScheduleHelp)
+		return nil, errors.New("Schedule is required. " + ScheduleHelp)
 	}
 	job := &Job{ID: strs.Random(12), Enabled: true, State: Scheduled, CreatedAt: time.Now(), Deliver: runner.FromOrigin,
 		FromSuggestion: spec.FromSuggestion}
 	if err := s.apply(cfg, job, spec, true); err != nil {
 		return nil, err
 	}
-	// Made paused, it waits for a person to resume it, alpha's reason said when none is given
+	// Apply initial paused state and default reason if requested.
 	reason, err := pausing.Created(spec.Paused != nil && *spec.Paused, strs.Deref(spec.PausedReason))
 	if err != nil {
 		return nil, err
@@ -77,10 +76,10 @@ func (s *Scheduler) Create(ctx context.Context, cfg *config.Config, spec Spec) (
 	}
 	err = storeOf(cfg).Change(ctx, func(jobs []*Job) ([]*Job, error) {
 		if len(jobs) >= maxJobs {
-			return nil, fmt.Errorf("The profile has %d jobs, which is the limit. Remove some first.", maxJobs)
+			return nil, fmt.Errorf("Profile has reached the limit of %d jobs. Remove existing jobs first.", maxJobs)
 		}
 		if job.Name != "" && slices.ContainsFunc(jobs, func(j *Job) bool { return strings.EqualFold(j.Name, job.Name) }) {
-			return nil, fmt.Errorf("There is a job named %s already. Give this one another name.", job.Name)
+			return nil, fmt.Errorf("A job named %q already exists. Choose a different name.", job.Name)
 		}
 		return append(jobs, job), nil
 	})
@@ -88,13 +87,13 @@ func (s *Scheduler) Create(ctx context.Context, cfg *config.Config, spec Spec) (
 		return nil, err
 	}
 	s.changed(cfg)
-	// The job is saved first and then registered with the outside clock, as alpha's is, so a failed registration never loses it
+	// Save the job before registering with the external clock so registration failures do not discard it.
 	return job, s.register(ctx, cfg, job)
 }
 
-// Changes the job of the reference as the spec says, then registers it with the outside clock of the profile again
+// Edit updates an existing job matching ref and re-registers it with any active external clock.
 func (s *Scheduler) Edit(ctx context.Context, cfg *config.Config, ref string, spec Spec) (*Job, error) {
-	// A model the change pins or names is put to the guards of models first, outside the lock of the jobs, as they may read prices
+	// Validate model guards before acquiring the job store lock since guards may query pricing.
 	if spec.Pinned != nil || spec.Model != nil || spec.Provider != nil {
 		if jobs, err := storeOf(cfg).Load(); err == nil {
 			if found, err := Find(jobs, ref); err == nil {
@@ -119,17 +118,16 @@ func (s *Scheduler) Edit(ctx context.Context, cfg *config.Config, ref string, sp
 		}
 		if changed.Name != "" && !strings.EqualFold(changed.Name, job.Name) &&
 			slices.ContainsFunc(jobs, func(j *Job) bool { return j != job && strings.EqualFold(j.Name, changed.Name) }) {
-			return nil, fmt.Errorf("There is a job named %s already.", changed.Name)
+			return nil, fmt.Errorf("A job named %q already exists.", changed.Name)
 		}
-		// Paused or resumed in the save of the change where the spec says so, as alpha's one update is, so a change that is refused keeps
-		// nothing of itself. A job that is as the spec says already is left
+		// Apply pause or resume atomically with the edit so validation failures roll back everything.
 		if spec.Paused != nil && *spec.Paused == changed.Enabled {
 			now := time.Now()
 			switch {
 			case *spec.Paused:
 				err = pause(&changed, trimmed(spec.PausedReason), time.Time{}, now)
 			case changed.State == Completed:
-				err = errors.New("That job has run all its runs. Change its schedule to run it again.")
+				err = errors.New("Job has completed all scheduled runs. Update its schedule to run it again.")
 			default:
 				err = resume(&changed, now, zone(cfg))
 			}
@@ -148,14 +146,14 @@ func (s *Scheduler) Edit(ctx context.Context, cfg *config.Config, ref string, sp
 	return out, s.register(ctx, cfg, out)
 }
 
-// The speed a job keeps, by its word: normal, slow, fast or ultrafast, empty for Speed of the jobs settings. Refused for any other word
+// jobSpeed validates and normalizes a job speed tier name.
 func jobSpeed(word string) (string, error) {
 	if word == "" {
 		return "", nil
 	}
 	tier, err := provider.Tier(word)
 	if err != nil || tier != "" && !provider.StaticTier(tier) {
-		return "", errors.New("A job's speed is normal, slow, fast or ultrafast.")
+		return "", errors.New("Job speed must be normal, slow, fast, or ultrafast.")
 	}
 	return provider.TierWord(tier), nil
 }
@@ -164,7 +162,7 @@ func trimmed(p *string) string {
 	return strings.TrimSpace(strs.Deref(p))
 }
 
-// Sets what the spec gives on the job and checks the whole job after
+// apply copies non-nil spec fields onto job and validates the resulting configuration.
 func (s *Scheduler) apply(cfg *config.Config, job *Job, spec Spec, creating bool) error {
 	if spec.Name != nil {
 		job.Name = trimmed(spec.Name)
@@ -241,7 +239,7 @@ func (s *Scheduler) apply(cfg *config.Config, job *Job, spec Spec, creating bool
 		job.Timezone = trimmed(spec.Timezone)
 		if job.Timezone != "" {
 			if _, err := time.LoadLocation(job.Timezone); err != nil {
-				return fmt.Errorf("There is no time zone %s. Use a name such as America/New_York.", job.Timezone)
+				return fmt.Errorf("Unknown timezone %q. Use an IANA name such as America/New_York.", job.Timezone)
 			}
 		}
 	}
@@ -251,7 +249,7 @@ func (s *Scheduler) apply(cfg *config.Config, job *Job, spec Spec, creating bool
 	if spec.Limit != nil {
 		job.Limit = max(*spec.Limit, 0)
 		if job.Limit > 0 && job.Limit < time.Minute {
-			return errors.New("A job's run may take no less than a minute. Give its limit as 1m or more, or none for no limit.")
+			return errors.New("Run limit must be at least 1m (or empty for unlimited).")
 		}
 	}
 	if spec.CatchUp != nil {
@@ -262,7 +260,7 @@ func (s *Scheduler) apply(cfg *config.Config, job *Job, spec Spec, creating bool
 			catchUp := word == CatchUpRun
 			job.CatchUp = &catchUp
 		default:
-			return fmt.Errorf("Runs missed are run or skipped, not %s. Leave it empty for the profile's setting.", word)
+			return fmt.Errorf("Invalid catch-up value %q: must be run, skip, or empty to use the profile default.", word)
 		}
 	}
 	if spec.Attach != nil {
@@ -278,7 +276,7 @@ func (s *Scheduler) apply(cfg *config.Config, job *Job, spec Spec, creating bool
 	if job.Origin != nil {
 		origin = *job.Origin
 	}
-	// A job made where nothing can be delivered back, such as on the Jobs screen, tells its results in the app
+	// Route origin deliveries to app notices when the job does not have a deliverable origin address.
 	nowhere := s.host.Address(origin) == ""
 	if nowhere {
 		for _, field := range []*string{spec.Deliver, spec.FailureDeliver} {
@@ -321,7 +319,7 @@ func (s *Scheduler) apply(cfg *config.Config, job *Job, spec Spec, creating bool
 		}
 	}
 	if job.Workdir != "" && !filepath.IsAbs(fsx.ExpandHome(job.Workdir)) {
-		return errors.New("The job's folder must be a full path, such as ~/projects/site.")
+		return errors.New("Working directory must be an absolute path, such as ~/projects/site.")
 	}
 	if job.Script != "" {
 		if _, err := s.host.Script(cfg, job.Script, job.Interpreter); err != nil {
@@ -334,16 +332,16 @@ func (s *Scheduler) apply(cfg *config.Config, job *Job, spec Spec, creating bool
 		}
 	}
 	if job.MonitorScript != "" && job.MonitorURL != "" {
-		return errors.New("A monitor watches a script or an address, not both.")
+		return errors.New("Monitor can watch either a script or a URL, not both.")
 	}
 	if job.NoAgent && job.Script == "" {
-		return errors.New("A job without the agent needs a script, whose output is its result.")
+		return errors.New("Agentless jobs require a script to produce output.")
 	}
 	if job.NoAgent && job.Attach {
-		return errors.New("An agentless job can't keep one session.")
+		return errors.New("Agentless jobs cannot attach to a persistent session.")
 	}
 	if job.Prompt == "" && len(job.Skills) == 0 && !job.NoAgent {
-		return errors.New("A job needs a prompt or a skill to tell the agent what to do.")
+		return errors.New("Job requires a prompt or at least one skill.")
 	}
 	if spec.Repeat != nil {
 		if *spec.Repeat <= 0 {
@@ -378,7 +376,7 @@ func (s *Scheduler) apply(cfg *config.Config, job *Job, spec Spec, creating bool
 		}
 		job.unpark()
 	} else if spec.Timezone != nil && job.Schedule.Kind == KindCron && job.Runnable() {
-		// A cron expression read in another zone runs at other times from now on
+		// Recompute next run when the timezone changes on an active cron job.
 		next, err := NextRun(job.Schedule, time.Time{}, time.Now(), jobZone(job, zone(cfg)), job.Repeat.Completed)
 		if err != nil {
 			return err
@@ -389,23 +387,23 @@ func (s *Scheduler) apply(cfg *config.Config, job *Job, spec Spec, creating bool
 	return nil
 }
 
-// Pauses the job, saying why
+// Pause pauses the job matching ref with an optional reason.
 func (s *Scheduler) Pause(ctx context.Context, cfg *config.Config, ref, why string) (*Job, error) {
 	return s.PauseUntil(ctx, cfg, ref, why, time.Time{})
 }
 
-// Resumes a paused job now, a run that came while it was paused kept due for its misfire rule (claims.go)
+// Resume unpauses the job matching ref and re-registers it with any external clock.
 func (s *Scheduler) Resume(ctx context.Context, cfg *config.Config, ref string) (*Job, error) {
 	job, err := s.change(ctx, cfg, ref, func(job *Job) error {
 		if job.State == Completed {
-			return errors.New("That job has run all its runs. Change its schedule to run it again.")
+			return errors.New("Job has completed all scheduled runs. Update its schedule to run it again.")
 		}
 		return resume(job, time.Now(), zone(cfg))
 	})
 	if err != nil {
 		return nil, err
 	}
-	// Resuming registers the job with the outside clock again, which retries a registration that failed
+	// Re-register with the external clock on resume to retry any prior registration failure.
 	return job, s.register(ctx, cfg, job)
 }
 
@@ -425,7 +423,7 @@ func (s *Scheduler) change(ctx context.Context, cfg *config.Config, ref string, 
 	return out, err
 }
 
-// Removes the job and what is kept of it, stopping its run going on in this icebath or another
+// Remove deletes the job matching ref, cleans up its stored state, and cancels any active run.
 func (s *Scheduler) Remove(ctx context.Context, cfg *config.Config, ref string) (*Job, error) {
 	store := storeOf(cfg)
 	var gone *Job
@@ -442,12 +440,12 @@ func (s *Scheduler) Remove(ctx context.Context, cfg *config.Config, ref string) 
 	}
 	store.forget(gone.ID)
 	s.forgetIncidents(ctx, cfg, gone.ID)
-	s.host.CancelOf(cfg.Profile(), Source, gone.ID, "The job was removed.")
+	s.host.CancelOf(cfg.Profile(), Source, gone.ID, "Job was removed.")
 	s.changed(cfg)
 	return gone, nil
 }
 
-// Jobs of the profile, those due soonest first and those that don't run last
+// List returns all profile jobs with runnable jobs ordered by next run time first.
 func (s *Scheduler) List(cfg *config.Config) ([]*Job, error) {
 	jobs, err := storeOf(cfg).Load()
 	if err != nil {
@@ -473,27 +471,27 @@ func (s *Scheduler) List(cfg *config.Config) ([]*Job, error) {
 	return jobs, nil
 }
 
-// Whether the job runs now, in this icebath or another
+// Running reports whether the job currently has an active run lock.
 func (s *Scheduler) Running(cfg *config.Config, id string) bool {
 	return storeOf(cfg).busy(id)
 }
 
-// Stops the job's run going on in this icebath or another, how many runs it stopped
+// Cancel requests cancellation for any active run of job id and returns the number canceled.
 func (s *Scheduler) Cancel(cfg *config.Config, id string) int {
-	return s.host.CancelOf(cfg.Profile(), Source, id, "The job's run was cancelled.")
+	return s.host.CancelOf(cfg.Profile(), Source, id, "Job run was canceled.")
 }
 
-// Sets a note of the job's notepad, removed when the value is empty
+// Note sets or removes a key in the job's persistent notepad.
 func (s *Scheduler) Note(ctx context.Context, cfg *config.Config, id, key, value string) error {
 	return storeOf(cfg).Note(ctx, id, key, value)
 }
 
-// Notes of the job's notepad
+// Notes returns all entries in the job's persistent notepad.
 func (s *Scheduler) Notes(ctx context.Context, cfg *config.Config, id string) (map[string]string, error) {
 	return storeOf(cfg).Notes(ctx, id)
 }
 
-// Offers the user a job they take or dismiss
+// Suggest adds a pending job suggestion for the user to accept or dismiss.
 func (s *Scheduler) Suggest(ctx context.Context, cfg *config.Config, suggestion Suggestion) (*Suggestion, error) {
 	return storeOf(cfg).Suggest(ctx, suggestion)
 }

@@ -15,13 +15,11 @@ import (
 var (
 	windowsPath  = regexp.MustCompile(`(?:[A-Za-z]:|\\\\)[\\\\]`)
 	windowsDrive = regexp.MustCompile(`[A-Za-z]:\\`)
-	// An rm command word and its flags, whose operands the floors read with their quotes removed
+	// Matches rm and its flags so hardline floors can unquote rm operands.
 	rmPrefix = regexp2.MustCompile(dialect(rmFlags), regexp2.IgnoreCase|regexp2.Singleline)
 )
 
-// The spellings of variants, made as they are read so a rule that matches early stops the work. They are read over each source
-// heredocSources gives: the command with heredoc bodies that are data dropped, since a quote in a body (it's) would put every quote aware
-// pass out of step and hide the command after the heredoc; the floors read the raw command as well
+// variantSeq lazily yields unique command variants across heredoc-filtered sources.
 func (r *Reader) variantSeq(l shell.Lexer, command string, depth int, capped *[]string, floor bool) iter.Seq[string] {
 	return func(yield func(string) bool) {
 		seen := map[string]bool{}
@@ -39,18 +37,16 @@ func (r *Reader) variantSeq(l shell.Lexer, command string, depth int, capped *[]
 	}
 }
 
-// The spellings of one source, in order: the normalized command with grep patterns blanked; the Windows path forms; the code each program
-// bearing option and eval runs; the code read from the raw command; the command starts marked; the starts marked on the faithful quoting;
-// escaped separators joined into their words; option and command words unquoted; command words deobfuscated
+// singleVariants lazily yields normalized, Windows-slashed, nested-payload, start-marked, escaped-joined, unquoted, and deobfuscated variants.
 func (r *Reader) singleVariants(l shell.Lexer, command string, depth int, capped *[]string, floor bool) iter.Seq[string] {
 	return func(yield func(string) bool) {
-		// Quoted newlines are masked before normalization, which strips escapes (\" becomes ") and would put the quote tracking out of
-		// step. $'...' is rewritten first so the raw command keeps the quoting the shell reads ($'\'' would otherwise desync every pass)
+		// Mask quoted newlines before normalization because escape stripping turns \" into " and desyncs quote state;
+		// expand $'...' first so $'\'' does not desync subsequent passes.
 		command = shell.ExpandANSIC(command)
 		normalize := func(text string) string { return r.normalize(l, text) }
-		// Each pass masks the raw command afresh, as upstream does, so the budget spends what upstream's spends
+		// Mask each raw command independently to match expected scan budget accounting.
 		normalized := normalize(l.MaskQuotedNewlines(command))
-		// Only grep pattern operands read with certainty are blanked; malformed or unclear input stays as written
+		// Blank only verified inert grep -P patterns, leaving malformed commands unchanged.
 		safe, _ := l.GrepSafe(normalized)
 		seen := map[string]bool{safe: true}
 		if !yield(safe) {
@@ -64,25 +60,23 @@ func (r *Reader) singleVariants(l shell.Lexer, command string, depth int, capped
 			return true
 		}
 		pending := []payload{{normalized, depth}}
-		// Normalization strips backslashes as escapes, so del C:\Users\me\.ssh\id_rsa reaches the rules as del C:Usersme.sshid_rsa. With a
-		// drive or UNC path in the raw command, the backslashes are made / before normalization too
+		// Normalize Windows backslashes to / before escape stripping when drive or UNC paths appear.
 		if windowsPath.MatchString(command) || windowsDrive.MatchString(command) {
 			if slashed := normalize(l.MaskQuotedNewlines(strings.ReplaceAll(command, `\`, "/"))); fresh(slashed) {
 				if !yield(slashed) {
 					return
 				}
-				// Its code too: from the normalized text, pwsh -c "ls; ri -r C:\" loses the slash of the root
+				// Re-scan slashed text because normalization can strip trailing root slashes in quoted scripts.
 				pending = append(pending, payload{slashed, depth})
 			}
-			// Its command starts (a; rd /s /q C:\), marked on the raw command, whose quoting is faithful, then made /
+			// Mark command starts on raw text before replacing backslashes with /.
 			if marked := normalize(strings.ReplaceAll(l.Mark(l.MaskQuotedNewlines(command), " \n", nil), `\`, "/")); fresh(marked) {
 				if !yield(marked) {
 					return
 				}
 			}
 		}
-		// Code a program bearing option runs is read in its own command, so the floors see what runs without promoting similar flags or
-		// quoted prose
+		// Inspect extracted inline payloads in isolation so flags and quoted prose stay distinct.
 		for len(pending) > 0 {
 			source := pending[len(pending)-1]
 			pending = pending[:len(pending)-1]
@@ -93,7 +87,7 @@ func (r *Reader) singleVariants(l shell.Lexer, command string, depth int, capped
 				if !yield(p.text) {
 					return
 				}
-				// The code may start with an option looking program and run a hardline command after a separator
+				// Mark command starts inside payloads starting with option-like tokens.
 				if marked := l.Mark(p.text, "\n", nil); marked != p.text && fresh(marked) {
 					if !yield(marked) {
 						return
@@ -102,34 +96,29 @@ func (r *Reader) singleVariants(l shell.Lexer, command string, depth int, capped
 				pending = append(pending, p)
 			}
 		}
-		// The caller refuses what it could not read; the passes below would only read the chain again
+		// Stop before recursive passes if deep eval nesting already capped scanning.
 		if capped != nil && len(*capped) > 0 {
 			return
 		}
-		// Code read from the normalized text lost its escapes before its own quoting was read (bash -c "$'\\x72\\x6d' -rf /" reached the
-		// rules as $'x72x6d'), so the raw code is read as new shell input too; each is shorter than its source, so the recursion ends
+		// Also extract payloads from raw un-normalized text so inner $'...' escapes survive outer normalization.
 		for p := range nestedPayloadSeq(l, l.MaskQuotedNewlines(command), depth, capped) {
 			if p.text != command && !r.nestedVariants(l, p, capped, floor, fresh, yield) {
 				return
 			}
 		}
-		// A subshell (cmd) or group { cmd; } puts cmd at a command position the flat rules can't see; a line break at each start the quote
-		// aware walk found exposes it without reading quoted prose such as --title "(reboot)" as a command
+		// Insert newlines at quote-aware command starts so subshell/group commands match command-position rules.
 		if marked := l.Mark(safe, "\n", nil); marked != safe && fresh(marked) {
 			if !yield(marked) {
 				return
 			}
 		}
-		// The passes above track quotes on normalized text, where \" is already ", so in cat "f\"n.txt"; rm -rf / the start of rm sat inside
-		// a phantom quote. Starts marked on the raw command, then normalized; the blank before the line break keeps it from reading as a
-		// continuation after a trailing backslash
+		// Mark command starts on raw text before normalization strips \" escapes, prepending a space so \ before \n is not a continuation.
 		if faithful := normalize(l.Mark(l.MaskQuotedNewlines(command), " \n", nil)); fresh(faithful) {
 			if !yield(faithful) {
 				return
 			}
 		}
-		// An escaped separator, blank or quote is part of its word (git push -o ci\;skip -f, git -C my\ repo push -f), but normalization
-		// strips the backslash and leaves a real one that ends a segment bounded match
+		// Join escaped separators, spaces, and quotes into underscores before normalization strips backslashes.
 		if joined := joinEscapedWordChars(command); joined != command {
 			if variant := normalize(l.MaskQuotedNewlines(joined)); fresh(variant) {
 				if !yield(variant) {
@@ -137,7 +126,7 @@ func (r *Reader) singleVariants(l shell.Lexer, command string, depth int, capped
 				}
 			}
 		}
-		// rm '-rf' X: the shell removes the quotes before rm reads its flags
+		// Strip literal quotes from command and option words (e.g., rm '-rf' X).
 		if variant := l.UnquotedWords(command, normalize); fresh(variant) {
 			if !yield(variant) {
 				return
@@ -149,7 +138,7 @@ func (r *Reader) singleVariants(l shell.Lexer, command string, depth int, capped
 	}
 }
 
-// Hands the spellings of the code to yield as new shell input at its eval depth, one level of nesting deeper; false when yield stopped
+// nestedVariants recurses into payload p at its eval depth and yields unique variants.
 func (r *Reader) nestedVariants(l shell.Lexer, p payload, capped *[]string, floor bool, fresh func(string) bool, yield func(string) bool) bool {
 	l.Enter()
 	defer l.Leave()
@@ -161,10 +150,7 @@ func (r *Reader) nestedVariants(l shell.Lexer, p payload, capped *[]string, floo
 	return true
 }
 
-// Hands yield the normalized command with its command words deobfuscated, since quotes and escapes can spell a program in pieces (r\m,
-// r""m); only command words, so arguments stay as written. One variant holds every word of a nesting level: words nest (a backtick word
-// and the command inside it), so the spans go in sorted, a span overlapping one applied waits for the next round, and each round is also
-// handed with its starts marked, except inside literal heredoc bodies, whose text a non-shell reads as data. False when yield stopped
+// deobfuscatedVariants iteratively deobfuscates command-position words (outermost nesting layer first) and emits both raw and marked forms.
 func deobfuscatedVariants(l shell.Lexer, normalized string, fresh func(string) bool, yield func(string) bool) bool {
 	var edits []shell.Edit
 	for ws := range l.CommandWords(normalized) {
@@ -185,8 +171,7 @@ func deobfuscatedVariants(l shell.Lexer, normalized string, fresh func(string) b
 			}
 		}
 		variant := shell.Splice(normalized, applied)
-		// A dequoted verb after a separator (ls; "reboot") meets the command position only once its start is marked; marked before the
-		// round is handed on, as upstream builds both before either is read
+		// Mark command starts so dequoted verbs after separators (e.g., ls; "reboot") match command-position rules.
 		marked := l.Mark(variant, "\n", shell.LiteralHeredocs(variant))
 		if fresh(variant) && !yield(variant) {
 			return false
@@ -199,15 +184,15 @@ func deobfuscatedVariants(l shell.Lexer, normalized string, fresh func(string) b
 	return true
 }
 
-// The reader as the floors read it: the shell package's carrier walk hands it the commands it finds
+// floors adapts Reader to shell.Rules for HardlineVariants evaluation.
 type floors struct{ r *Reader }
 
-// Spellings of the command the floors read, the raw command among their sources; eval code left unread goes into capped
+// Variants yields floor variants of command, appending unread deep-eval sources to capped.
 func (f floors) Variants(l shell.Lexer, command string, capped *[]string) iter.Seq[string] {
 	return f.r.variantSeq(l, command, 0, capped, true)
 }
 
-// Non-empty code the command's interpreter, shell and program flags run
+// Payloads yields non-empty inline payloads from interpreter, shell, and tool execution flags.
 func (f floors) Payloads(l shell.Lexer, command string) iter.Seq[string] {
 	return func(yield func(string) bool) {
 		for found := range execFindings(l, command) {
@@ -218,7 +203,7 @@ func (f floors) Payloads(l shell.Lexer, command string) iter.Seq[string] {
 	}
 }
 
-// Byte offsets just past each rm command word and its flags, left to right, none overlapping
+// RmOperands returns non-overlapping byte offsets immediately past each rm command and its flags.
 func (f floors) RmOperands(variant string) []int {
 	found, err := rmPrefix.FindAllStringIndex(variant, -1)
 	if err != nil {

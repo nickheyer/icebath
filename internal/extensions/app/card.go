@@ -31,62 +31,57 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// widgetCard is one shown widget: its place, the state from the last extension answer, the last rendered lines and the drawings made
-// from them
+// widgetCard renders an open extension widget, tracking its state, rendered lines, drawings cache, and refresh timer.
 type widgetCard struct {
 	shelf     *widgets
 	extension string
 	spec      *protocolv1.Widget
 	key       string
-	// registered is the widget key from extension registration, and every widget call sends that key
+	// Registered widget key used in all widget RPC calls.
 	registered string
-	// overlay reports whether the widget opened over the windows rather than around the transcript
+	// True for modal overlay widgets; false for ambient widgets around the transcript.
 	overlay bool
-	// ready reports whether the open call returned the first state. Until then the widget is not rendered and does not receive keys
+	// True once OpenWidget returns the initial state; keys are dropped until ready.
 	ready bool
 	state []byte
 	view  *protocolv1.WidgetView
-	// drawn reports whether the first lines arrived, and failed is the reason the last call failed, shown in place of the widget
+	// drawn tracks whether initial lines have arrived; failed holds the last call error shown in place of content.
 	drawn  bool
 	failed string
-	// askC and askR are the size from the last render request, sent counts the sent renders, and landed is the newest render that arrived,
-	// so an older answer never replaces a newer answer
+	// Last requested dimensions and render sequence counters to discard out-of-order responses.
 	askC, askR   int
 	sent, landed uint64
-	// ticking reports whether the widget refreshes on its interval, halt ends the active refresh run, changing reports whether a call that
-	// changes the widget state is active, and pending has the keys pressed during that call, to pass on after it
+	// Active refresh loop state and queued key presses while a state-mutating call is in flight.
 	ticking  bool
 	halt     context.CancelFunc
 	changing bool
 	pending  []*protocolv1.Key
 	closed   bool
-	// opened is the time the widget opened, which drives the spinner until the first lines arrive, and spun is the last drawn spinner frame
+	// Timestamp when opened and last drawn spinner frame while loading.
 	opened time.Time
 	spun   int
-	// version counts the changes to the widget content, and lines, box and text cache the drawn lines, the drawn box and the drawn view
+	// Content version counter and cached line, box, and text renderings.
 	version          uint64
 	lines, box, text drawing
-	// scroll scrolls a modal widget's lines beside its scrollbar while they run past its window, and boxScroll an ambient widget's lines
-	// beside the scrollbar inside its box
+	// Scrollbar state and wheel accumulators for modal and ambient widgets.
 	scroll, boxScroll toolsapp.Scroller
 	turns, boxTurns   *wheel.Wheel
 }
 
-// drawing caches the lines drawn for a widget, with the size, the look and the content version that produced them
+// drawing caches rendered widget lines for a given size, theme, and content version.
 type drawing struct {
 	set        bool
 	cols, rows int
 	look       theme.ID
 	version    uint64
 	lines      []string
-	// inset is the number of columns between the box border and its lines. top is the first visible line, and lit is the scrollbar part lit
-	// under the pointer when the box was drawn.
+	// Horizontal inset inside the box, first visible line index, and highlighted scrollbar part.
 	inset int
 	top   int
 	lit   render.ScrollPart
 }
 
-// of reports whether the drawing matches the size, the look and the version
+// of reports whether d matches cols, rows, look, and version.
 func (d drawing) of(cols, rows int, look theme.ID, version uint64) bool {
 	return d.set && d.cols == cols && d.rows == rows && d.look == look && d.version == version
 }
@@ -97,10 +92,10 @@ func (c *widgetCard) Glyph() string { return c.shelf.kit.Env.Theme.Glyphs.Ext }
 func (c *widgetCard) Init() tea.Cmd { return nil }
 func (c *widgetCard) Raw() bool     { return true }
 
-// A modal widget closes by its own answer, its close keys or its close button, and waits beneath an overlay that comes up over it
+// Sticky keeps modal widgets open beneath newer overlays until closed explicitly.
 func (c *widgetCard) Sticky() bool { return true }
 
-// Status returns the widget help text and the key that closes the widget
+// Status returns the widget help line and close shortcut hint.
 func (c *widgetCard) Status() string {
 	t := c.shelf.kit.Env.Theme
 	closer := "palette.close"
@@ -117,27 +112,27 @@ func (c *widgetCard) Status() string {
 	return cmp.Or(printable(c.spec.GetHelp()), hint)
 }
 
-// MinSize opens a modal widget's window like a hub: its own width or the hub width, centered on a large screen and covering a small one.
+// MinSize returns the modal widget dialog dimensions centered on large screens or full-screen on small ones.
 func (c *widgetCard) MinSize() (int, int) {
 	return cards.DialogSize(c.shelf.kit.WM.Size, max(int(c.spec.GetWidth()), 0), 0)
 }
 
-// Whether the widget takes the keys pressed over it: it says it does and its last call did not fail
+// takes reports whether the widget accepts key input and is not currently in a failed state.
 func (c *widgetCard) takes() bool { return c.spec.GetInput() && c.failed == "" }
 
-// loading reports whether the widget is opening or waiting for its first lines, while a spinner shows in its place
+// loading reports whether the widget is still awaiting its initial render.
 func (c *widgetCard) loading() bool { return !c.drawn && c.failed == "" && !c.closed }
 
-// waiting reports whether a modal widget is loading, and the window manager turns its spinner
+// waiting reports whether a modal widget is still loading so the window manager drives its spinner.
 func (c *widgetCard) waiting() bool { return c.overlay && c.loading() }
 
-// Animate draws the spinner again each time it turns while the first lines are on their way
+// Animate advances the loading spinner frame while initial content is pending.
 func (c *widgetCard) Animate(float64) bool { return c.waiting() && c.turned() }
 
-// Awake keeps the frames coming while the spinner turns
+// Awake reports whether the loading spinner needs continuous animation frames.
 func (c *widgetCard) Awake() bool { return c.waiting() }
 
-// turned reports whether the spinner moved to another frame since it was last drawn, and records the new frame
+// turned advances the spinner frame and reports whether it changed since the last draw.
 func (c *widgetCard) turned() bool {
 	frame := cards.SpinFrame(c.opened)
 	if frame == c.spun {
@@ -147,16 +142,16 @@ func (c *widgetCard) turned() bool {
 	return true
 }
 
-// spinner returns the line with a spinner and the word loading that shows while the widget loads
+// spinner returns the loading spinner line.
 func (c *widgetCard) spinner(t theme.Theme) string { return cards.Spinning(cards.Loading, c.opened, t) }
 
-// place returns the ambient widget position around the transcript
+// place returns the ambient widget zone around the transcript.
 func (c *widgetCard) place() string { return cmp.Or(places[c.spec.GetZone()], toolsapp.TopRight) }
 
-// every returns the widget refresh interval. Zero means the widget never refreshes
+// every returns the widget refresh interval, or zero if auto-refresh is disabled.
 func (c *widgetCard) every() time.Duration { return c.spec.GetRefresh().AsDuration() }
 
-// redraw marks a change in the widget content, so the widget is drawn again, around the transcript too for an ambient widget
+// redraw increments the content version and notifies the shelf for ambient widgets.
 func (c *widgetCard) redraw() {
 	c.version++
 	if !c.overlay {
@@ -164,8 +159,7 @@ func (c *widgetCard) redraw() {
 	}
 }
 
-// fail keeps the reason that the widget's last call failed and drops the keys pressed in the meantime. The widget keeps showing what
-// it drew last, and a toast says why the call failed, once for each new reason.
+// fail records the failure reason, drops pending keys, and displays a toast notification for new error messages.
 func (c *widgetCard) fail(reason string) tea.Cmd {
 	line := strs.Line(reason)
 	again := line == c.failed
@@ -177,8 +171,7 @@ func (c *widgetCard) fail(reason string) tea.Cmd {
 	return wm.Notify(c.Title()+": "+line, wm.Error)
 }
 
-// fit asks the extension to render the widget at a new size, once for each size. While the widget opens, fit only records the size for
-// the first render
+// fit records new dimensions and triggers a re-render if the widget is ready.
 func (c *widgetCard) fit(cols, rows int) {
 	if c.closed || cols <= 0 || rows <= 0 || cols == c.askC && rows == c.askR {
 		return
@@ -189,8 +182,7 @@ func (c *widgetCard) fit(cols, rows int) {
 	}
 }
 
-// Asks the extension for the widget's lines at the size last asked for, an answer older than one that landed left out. The refreshing
-// starts again from the lines that landed, at the size they were asked at
+// render requests updated widget lines at the latest dimensions, ignoring stale responses and rearming refresh.
 func (c *widgetCard) render() tea.Cmd {
 	if c.closed || !c.ready || c.askC <= 0 || c.askR <= 0 {
 		return nil
@@ -221,8 +213,7 @@ func (c *widgetCard) render() tea.Cmd {
 	})
 }
 
-// outset is the starting point for a refresh run: the refreshed widget, its state and the lines drawn from that state at the size, the
-// failure reason that the widget shows, and the refresh settings
+// outset captures widget state at the start of a background refresh cycle.
 type outset struct {
 	service    extensionsv1connect.ExtensionServiceClient
 	kit        *tui.Kit
@@ -236,8 +227,7 @@ type outset struct {
 	every      time.Duration
 }
 
-// answer is the result of one refresh: the state from the tick and whether the widget stays open, the lines rendered from that state at the
-// size, and the tick or render error
+// answer holds the result of one background tick and render cycle.
 type answer struct {
 	state          []byte
 	open           bool
@@ -246,7 +236,7 @@ type answer struct {
 	ticked, failed error
 }
 
-// start ends the active refresh run and starts refreshing the widget on its interval from its current state
+// start cancels any active refresh loop and starts a new periodic refresh loop from the current state.
 func (c *widgetCard) start() {
 	c.pause()
 	if c.every() <= 0 || c.closed || !c.ready {
@@ -260,7 +250,7 @@ func (c *widgetCard) start() {
 		cols: c.askC, rows: c.askR, failed: c.failed, tick: c.spec.GetTick(), every: max(c.every(), shortest)})
 }
 
-// begin starts refreshing the widget. While a call that changes the widget state is active, that call starts the refreshing when it lands
+// begin starts widget refreshing unless a state-mutating call is in flight (which rearms on completion).
 func (c *widgetCard) begin() {
 	if c.changing {
 		c.ticking = c.every() > 0
@@ -269,7 +259,7 @@ func (c *widgetCard) begin() {
 	c.start()
 }
 
-// pause ends the active refresh run. The widget refreshes again once a new run starts
+// pause cancels the active background refresh loop.
 func (c *widgetCard) pause() {
 	if c.halt != nil {
 		c.halt()
@@ -277,16 +267,14 @@ func (c *widgetCard) pause() {
 	}
 }
 
-// rearm restarts the refresh run from the current widget state when the widget is refreshing and no call that changes its state is active
+// rearm restarts the refresh loop if ticking is enabled and no state change is in flight.
 func (c *widgetCard) rearm() {
 	if c.ticking && !c.changing {
 		c.start()
 	}
 }
 
-// refreshes updates a widget on its interval, off the UI loop, until the run ends: first a tick when the widget ticks, then its lines at the
-// current size. A refresh that did not change the widget's state or view, or that failed with the error already shown, waits for the next
-// interval. Any other refresh goes to the UI loop, which ends the run and starts the next run from the widget's new state
+// refreshes polls TickWidget and RenderWidget off the UI thread on interval until state, view, or error status changes, then dispatches to UI.
 func refreshes(ctx context.Context, c *widgetCard, from outset) {
 	timer := time.NewTimer(from.every)
 	defer timer.Stop()
@@ -318,8 +306,7 @@ func refreshes(ctx context.Context, c *widgetCard, from outset) {
 	}
 }
 
-// news reports whether a refresh changed the widget state or view since the run started, or failed with an error other than the error the
-// widget shows
+// news reports whether got introduces a new state, view, or error compared to from.
 func (got answer) news(from outset) bool {
 	switch {
 	case got.ticked != nil || !got.open || !bytes.Equal(got.state, from.state):
@@ -332,9 +319,7 @@ func (got answer) news(from outset) bool {
 	return from.failed != "" || !proto.Equal(got.view, from.view)
 }
 
-// refreshed takes a refresh's result, unless its run ended in the meantime: the state it answered, then the lines it rendered while the
-// widget's size is still their requested size, otherwise the lines requested again at the current size. A failed tick raises a toast
-// and stops the refreshing until the widgets are read again. Any other refresh starts the next run from the widget's current state.
+// refreshed applies a background refresh result on the UI thread, closing on open=false, reporting errors, and restarting the refresh loop.
 func (c *widgetCard) refreshed(ctx context.Context, from outset, got answer) tea.Cmd {
 	switch {
 	case ctx.Err() != nil || c.closed:
@@ -353,7 +338,7 @@ func (c *widgetCard) refreshed(ctx context.Context, from outset, got answer) tea
 	case got.failed != nil:
 		cmd = c.fail(lang.Reason(got.failed))
 	case got.rendered && from.cols == c.askC && from.rows == c.askR:
-		// Newer than every render that was sent before it, which leaves them out when they land after it
+		// Advance sent/landed past earlier in-flight renders so stale responses are discarded.
 		c.sent++
 		c.landed = c.sent
 		c.view, c.failed, c.drawn = got.view, "", true
@@ -365,9 +350,7 @@ func (c *widgetCard) refreshed(ctx context.Context, from outset, got answer) tea
 	return cmd
 }
 
-// change runs a call that returns the next widget state, one call at a time, and pauses the refreshing during the call. It keeps the
-// returned state and renders the lines again, or closes the widget when the returned state is closed. Then it passes on the next pending
-// key and restarts the refreshing
+// change serializes state-mutating widget calls, pausing background refreshes while in flight and flushing queued key presses afterward.
 func (c *widgetCard) change(call func(ctx context.Context, state []byte) (*protocolv1.WidgetState, error)) tea.Cmd {
 	c.changing = true
 	c.pause()
@@ -394,13 +377,13 @@ func (c *widgetCard) change(call func(ctx context.Context, state []byte) (*proto
 	})
 }
 
-// press queues a key for the widget and sends the queued keys in press order once no other call changes the widget state
+// press queues key and dispatches it once no state-mutating call is active.
 func (c *widgetCard) press(key *protocolv1.Key) tea.Cmd {
 	c.pending = append(c.pending, key)
 	return c.pressed()
 }
 
-// pressed sends the next pending key to the widget once it is ready and no other call changes its state
+// pressed dispatches the next queued key if ready and idle.
 func (c *widgetCard) pressed() tea.Cmd {
 	if c.changing || c.closed || !c.ready || len(c.pending) == 0 {
 		return nil
@@ -414,7 +397,7 @@ func (c *widgetCard) pressed() tea.Cmd {
 	})
 }
 
-// close takes the widget off the screen and ends its refreshing
+// close dismisses the widget and stops its refresh loop.
 func (c *widgetCard) close() tea.Cmd {
 	if c.closed {
 		return nil
@@ -427,7 +410,7 @@ func (c *widgetCard) close() tea.Cmd {
 	return c.shelf.kit.WM.DismissCard(c)
 }
 
-// forget releases the widget: its refreshing ends and the shelf drops it
+// forget stops refreshing and removes the widget from the shelf.
 func (c *widgetCard) forget() {
 	c.closed, c.ticking, c.pending = true, false, nil
 	c.pause()
@@ -442,8 +425,7 @@ func (c *widgetCard) forget() {
 	w.changed()
 }
 
-// gone runs when the widget loses the input. After the window manager finishes the focus change, gone releases a widget that is no longer
-// shown
+// gone removes the widget from the shelf after focus loss if the window manager no longer shows it.
 func (c *widgetCard) gone() tea.Cmd {
 	return tui.Async(func() func() tea.Cmd {
 		return func() tea.Cmd {
@@ -497,8 +479,8 @@ func (c *widgetCard) Update(msg tea.Msg) (wm.Card, tea.Cmd) {
 	return c, nil
 }
 
-// pressKey handles a key pressed over the widget. The interrupt key always closes it. For a widget without input, the close keys close it
-// and the moving keys scroll its lines. A widget with input gets every other key.
+// pressKey handles key events: interrupt always closes; non-input widgets close on close keys and scroll on navigation keys;
+// input-enabled widgets forward all other keys to the extension.
 func (c *widgetCard) pressKey(press tea.KeyPressMsg) tea.Cmd {
 	bound := c.shelf.kit.Env.Keys.Lookup([]string{keys.Palette, keys.Panel}, press)
 	closes := slices.Contains(bound, "palette.close") || slices.Contains(bound, "panel.close")
@@ -523,13 +505,13 @@ func (c *widgetCard) pressKey(press tea.KeyPressMsg) tea.Cmd {
 	return c.press(keyOf(press))
 }
 
-// Grabs reports whether a press on the cell grabs the thumb on the scrollbar beside the widget's lines, so the drag moves the thumb.
+// Grabs reports whether a pointer press at (x, y) grabs the scrollbar thumb.
 func (c *widgetCard) Grabs(x, y int) bool { return c.scroll.Grabs(x, y) }
 
-// Hover lights the part of the scrollbar beside the widget's lines under the pointer, and reports whether that changed.
+// Hover highlights the scrollbar part under (x, y) and reports whether hover state changed.
 func (c *widgetCard) Hover(x, y int) bool { return c.scroll.Hover(x, y) }
 
-// Key as widgets read it: the text it typed, and its name such as esc, enter or up without its modifiers
+// keyOf converts a Bubble Tea key press into a protocol Key message.
 func keyOf(press tea.KeyPressMsg) *protocolv1.Key {
 	key := press.Key()
 	bare := key
@@ -538,9 +520,7 @@ func keyOf(press tea.KeyPressMsg) *protocolv1.Key {
 		Shift: key.Mod.Contains(tea.ModShift)}
 }
 
-// View sets the widget's lines at space.Lead and ends them space.Rail columns before the right edge, like the text in every other pane,
-// and the extension lays them out in the columns between. Lines that run past the window scroll beside the scrollbar in the rail. A window
-// too narrow for a column there gives the lines its full width, and they scroll by the wheel and the keys alone.
+// View renders the modal widget padded with space.Lead and space.Rail, adding a scrollbar when wide enough.
 func (c *widgetCard) View(width, height int) string {
 	t := c.shelf.kit.Env.Theme
 	cols, at := width-space.Lead-space.Rail, lead
@@ -567,16 +547,13 @@ func (c *widgetCard) View(width, height int) string {
 	return strings.Join(c.scroll.Lay(c.text.lines, 0, 0, width, height, km.First("palette.page.up"), km.First("palette.page.down"), nil, t), "\n")
 }
 
-// lead is the run of blanks that sets a widget's lines at space.Lead.
+// lead is the leading blank indent matching space.Lead.
 var lead = strings.Repeat(" ", space.Lead)
 
-// flat turns line breaks and tabs in span text into spaces so the span stays on its line
+// flat normalizes newlines and tabs in span text to single spaces so spans stay single-line.
 var flat = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ", "\t", " ")
 
-// linesAt returns every line of the widget at the width, each span styled for its role and each picture drawn by the kit in the rows it
-// needs, at most rows rows, starting at its line. Lines past rows scroll into view beside the widget's scrollbar. After a failed call the
-// widget shows its last lines, because a toast says why the call failed. The lines are kept until the widget's content, the size or the
-// look changes, or a picture it draws is ready.
+// linesAt renders and caches styled widget lines and graphics for the given dimensions and theme.
 func (c *widgetCard) linesAt(cols, rows int, t theme.Theme) []string {
 	g := c.shelf.kit.Env.Graphics
 	if c.lines.of(cols, rows, t.ID(), c.seen()) {
@@ -601,14 +578,10 @@ func (c *widgetCard) linesAt(cols, rows int, t theme.Theme) []string {
 	return out
 }
 
-// seen returns a count that changes whenever the widget content changes or a picture that the kit lays out for the widget becomes ready
+// seen returns a version counter incorporating both widget updates and newly laid out graphics.
 func (c *widgetCard) seen() uint64 { return c.version + c.shelf.kit.Env.Graphics.Laid() }
 
-// boxAt returns an ambient widget's framed box, at most cols columns wide and rows rows tall, with its command in the top edge and a spinner
-// in it while it loads. Its lines sit the current frame inset from each side and space.InsetY rows from the top and bottom edges, and end
-// space.Rail columns short of the right inset, where the box's scrollbar shows while the lines run past the box. It returns nil when the
-// widget shows nothing, or when the box with its inset and one line does not fit, so the box is left out whole rather than drawn without its
-// inset.
+// boxAt renders an ambient widget panel with inset padding, title, loading spinner, and optional scrollbar, or nil if too small or empty.
 func (c *widgetCard) boxAt(cols, rows int, t theme.Theme) []string {
 	width := int(c.spec.GetWidth())
 	if width <= 0 {
@@ -659,9 +632,7 @@ func (c *widgetCard) boxAt(cols, rows int, t theme.Theme) []string {
 	return out
 }
 
-// boxPointer handles a mouse message at a cell in an ambient widget's box, counted from the box's first cell. A wheel turn scrolls the box's
-// lines by a row, a press on a cap pages, a press on the track grabs the thumb, and a drag moves the grabbed thumb until the button comes up.
-// It reports whether the box changed, and only then has it drawn again.
+// boxPointer handles mouse scroll and scrollbar drag events inside an ambient widget box and reports whether the view changed.
 func (c *widgetCard) boxPointer(x, y int, msg tea.MouseMsg) bool {
 	top, lit := c.boxScroll.Top(), c.boxScroll.Bar().Lit()
 	switch msg := msg.(type) {
@@ -697,13 +668,13 @@ func (c *widgetCard) boxPointer(x, y int, msg tea.MouseMsg) bool {
 	return true
 }
 
-// spanStyles caches widget span styles for one look and makes each style the first time a span with that style is drawn
+// spanStyles caches lipgloss styles per span attribute combination for the active theme.
 type spanStyles struct {
 	look theme.ID
 	made map[spanStyle]lipgloss.Style
 }
 
-// spanStyle is the key for a span style: the role and the text attributes
+// spanStyle is the cache key for span styling attributes.
 type spanStyle struct {
 	role                                  protocolv1.Role
 	bold, dim, italic, underline, inverse bool

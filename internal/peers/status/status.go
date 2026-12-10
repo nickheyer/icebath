@@ -18,12 +18,11 @@ func Register(host *status.Status, pe *peers.Peers) {
 	host.Register(report{peers: pe})
 }
 
-// The peers of the profile and the address others reach this icebath at: how many there are at every depth, each peer with where it is
-// and its key in the full one, and whether each answers in the deep one
+// Sections reports configured peers, public URL status, and optional deep health checks.
 func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	listed, err := r.peers.List(ask.Config)
 	if err != nil {
-		return []status.Section{{Name: status.Server, Rows: []status.Row{{Label: "Peers", Value: "Can't be read", Mark: status.Bad,
+		return []status.Section{{Name: status.Server, Rows: []status.Row{{Label: "Peers", Value: "Unavailable", Mark: status.Bad,
 			Notes: []string{err.Error()}}}}}
 	}
 	row := status.Row{Label: "Peers", Value: strs.Count(len(listed), "peer"), Mark: status.Plain}
@@ -34,7 +33,7 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	reached := strings.TrimSpace(ask.Config.GetString(serverconfig.PublicURL))
 	public := status.Row{Label: "Public address", Value: reached, Mark: status.Good}
 	if reached == "" {
-		public.Value, public.Mark = "Not set, so other icebaths can't add this icebath's profiles to their rooms", status.Off
+		public.Value, public.Mark = "Not set (required for remote peers to add profiles to rooms)", status.Off
 	}
 	rows = append(rows, public)
 	if ask.Depth == status.Brief {
@@ -50,7 +49,7 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 				Secret: ask.Config.Getenv(peers.KeyVariable(peer.Name))})
 		} else {
 			each.Mark = status.Warn
-			each.Notes = append(each.Notes, "It has no key, so it can't be reached. Enter its profile's key on the Peers screen.")
+			each.Notes = append(each.Notes, "Missing API key. Enter its profile key on the Peers screen.")
 		}
 		if needs := r.peers.Needs(ask.Config, peer.Name); len(needs) > 0 {
 			each.Notes = append(each.Notes, strs.Full("Used by "+strs.And(needs)))
@@ -61,8 +60,8 @@ func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 			} else if health.Problem != "" {
 				each.Mark, each.Notes = status.Bad, append(each.Notes, health.Problem)
 			} else {
-				each.Rows = append(each.Rows, status.Row{Label: "Answers", Value: "in " + strs.Span(health.Took) + ", icebath " +
-					strs.Filled(health.Version, "of an unknown version"), Mark: status.Good})
+				each.Rows = append(each.Rows, status.Row{Label: "Responded", Value: "in " + strs.Span(health.Took) + ", icebath " +
+					strs.Filled(health.Version, "unknown version"), Mark: status.Good})
 			}
 		}
 		rows[0].Rows = append(rows[0].Rows, each)

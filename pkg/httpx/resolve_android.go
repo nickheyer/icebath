@@ -12,11 +12,10 @@ import (
 	"sync"
 )
 
-// Name servers asked when Termux names none, those Termux's own resolv-conf package names
+// publicServers lists fallback DNS servers used when Termux has no resolv.conf.
 var publicServers = []string{"8.8.8.8", "8.8.4.4"}
 
-// Name servers of Termux's resolv.conf, read once: Android keeps no /etc/resolv.conf, which a build without cgo reads, and Termux names
-// them in its own folder, as the Go of Termux is changed to read
+// nameServers reads Termux's resolv.conf once because Android has no /etc/resolv.conf for non-cgo builds.
 var nameServers = sync.OnceValue(func() []string {
 	prefix := os.Getenv("PREFIX")
 	if !filepath.IsAbs(prefix) {
@@ -40,8 +39,7 @@ var nameServers = sync.OnceValue(func() []string {
 	return out
 })
 
-// The resolver of the process asks Termux's name servers: Go, finding no resolv.conf, asks the two of loopback, which this turns into the
-// first and the second of Termux's
+// Configure net.DefaultResolver to use Termux's DNS servers instead of falling back to localhost.
 func init() {
 	net.DefaultResolver.PreferGo = true
 	net.DefaultResolver.Dial = func(ctx context.Context, network, address string) (net.Conn, error) {

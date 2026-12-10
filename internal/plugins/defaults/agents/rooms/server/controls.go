@@ -8,9 +8,8 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Stops the work of the room under the id of the stop, one made for it when empty: the reply that runs, those that wait, and every
-// discussion started so far. The event of the stop, how many replies it reached, and true when it was asked under that id before. Of a
-// copy, queued for its home, which reached none here
+// Stop halts active and queued replies and ends active discussions in the room under cancel (generated if empty).
+// Returns the stop event, count of affected replies, and whether cancel was already used; replica stops are queued for the host.
 func (v *Verbs) Stop(ctx context.Context, from From, id, cancel string) (room.Event, int, bool, error) {
 	if cancel = strings.TrimSpace(cancel); cancel == "" {
 		cancel = "stop:" + strs.Random(16)
@@ -35,9 +34,8 @@ func (v *Verbs) Stop(ctx context.Context, from From, id, cancel string) (room.Ev
 	return event, stopped, replayed, nil
 }
 
-// Has a reply that was put off tried again, or the preparation of a room that stalled when the task is prepare: and a seq, fenced on the
-// try and the stops it stood at as it was shown, as it stands for 0 and 0. The task as it stands after, nil for the preparation and for a
-// copy, whose home takes the change once it is synced
+// Retry requeues a deferred reply or retries stalled room preparation (when task is "prepare:<seq>"), fenced on generation and cancels (0, 0 uses current values).
+// Returns the updated task, or nil for preparation retries and queued replica operations.
 func (v *Verbs) Retry(ctx context.Context, from From, id, task string, generation, cancels int64) (*room.Task, error) {
 	if copied, ok, err := v.copyOf(ctx, id, false); err != nil {
 		return nil, err
@@ -57,8 +55,8 @@ func (v *Verbs) Retry(ctx context.Context, from From, id, task string, generatio
 	return retried, nil
 }
 
-// Lets go of a reply that was put off or whose outcome is not known, so the discussion goes on without it, fenced on the try and the stops
-// it stood at as it was shown, as it stands for 0 and 0. Of a copy, queued for its home, the task given back as it was asked
+// Discard cancels a deferred or indeterminate reply so the discussion can continue without it, fenced on generation and cancels (0, 0 uses current values).
+// For replicas, queues the discard for the host and returns the requested task.
 func (v *Verbs) Discard(ctx context.Context, from From, id, task string, generation, cancels int64) (room.Task, error) {
 	if copied, ok, err := v.copyOf(ctx, id, false); err != nil {
 		return room.Task{}, err
@@ -81,8 +79,8 @@ func (v *Verbs) Discard(ctx context.Context, from From, id, task string, generat
 	return discarded, nil
 }
 
-// Answers the approval the reply of the member waits on with one of the choices it takes, as long as it is still the prompt of the try it
-// was shown for. The approval as answered, which the icebath that runs the reply gives to its session. Of a copy, queued for its home
+// Approve records the user's choice for a pending member approval prompt matching the task, generation, and request ID.
+// For replicas, queues the approval for the host.
 func (v *Verbs) Approve(ctx context.Context, from From, id, member, task string, generation int64, request,
 	choice string) (room.Ask, error) {
 	choice = strings.TrimSpace(choice)

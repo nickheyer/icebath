@@ -22,20 +22,20 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// A log a user reads
+// Log file metadata.
 type File struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What a read names it by, such as icebath, errors or tool_calls
+	// Log identifier (e.g., "icebath", "errors", "tool_calls").
 	Name  string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Title string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
-	// Files it is read from as one
+	// Underlying file paths aggregated into this logical log.
 	Paths []string `protobuf:"bytes,3,rep,name=paths,proto3" json:"paths,omitempty"`
-	// A log of icebath itself, whose lines are records
+	// True if this is a structured core log.
 	Own  bool  `protobuf:"varint,4,opt,name=own,proto3" json:"own,omitempty"`
 	Size int64 `protobuf:"varint,5,opt,name=size,proto3" json:"size,omitempty"`
-	// When it was last written, unset for one never written
+	// Last modification timestamp; unset if never written.
 	Written *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=written,proto3" json:"written,omitempty"`
-	// Files it turned over to that are kept
+	// Number of retained rotated log files.
 	Older         int32 `protobuf:"varint,7,opt,name=older,proto3" json:"older,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -120,18 +120,18 @@ func (x *File) GetOlder() int32 {
 	return 0
 }
 
-// Which records of a log are read
+// Filter criteria for reading log records.
 type Filter struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Least level a record has: debug, info, warn or error. Any when empty
+	// Minimum log level ("debug", "info", "warn", "error"). Matches all levels when empty.
 	Level string `protobuf:"bytes,1,opt,name=level,proto3" json:"level,omitempty"`
-	// Part of icebath the records are of, such as gateway or telegram, or a folder of the code they were written from
+	// Component or package name filter (e.g., "gateway", "telegram").
 	Component string `protobuf:"bytes,2,opt,name=component,proto3" json:"component,omitempty"`
-	// Session the records are of, or the start of its id
+	// Session ID or prefix filter.
 	Session string `protobuf:"bytes,3,opt,name=session,proto3" json:"session,omitempty"`
-	// Records written from then on: a length of time back, such as 30m, 2h or 1d, a day, or a time, such as 2026-12-01 09:30 or 09:30
+	// Start time filter: relative duration (e.g., "30m", "2h", "1d"), date, or timestamp (e.g., "2026-12-01 09:30", "09:30").
 	Since string `protobuf:"bytes,4,opt,name=since,proto3" json:"since,omitempty"`
-	// Words every record holds, in any case
+	// Case-insensitive substring filter.
 	Search        string `protobuf:"bytes,5,opt,name=search,proto3" json:"search,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -202,24 +202,24 @@ func (x *Filter) GetSearch() string {
 	return ""
 }
 
-// One record of a log as a user reads it
+// Parsed log record.
 type Record struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Unset for a line that says no time
+	// Record timestamp; unset if the line has no timestamp.
 	Time *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=time,proto3" json:"time,omitempty"`
-	// trace, debug, info, warn, error, fatal or panic. Empty for a line that says none
+	// Log level ("trace", "debug", "info", "warn", "error", "fatal", "panic"), or empty if absent.
 	Level   string `protobuf:"bytes,2,opt,name=level,proto3" json:"level,omitempty"`
 	Message string `protobuf:"bytes,3,opt,name=message,proto3" json:"message,omitempty"`
-	// Place in the code it was written from, and the part of icebath that is
+	// Source location and component name.
 	Caller    string `protobuf:"bytes,4,opt,name=caller,proto3" json:"caller,omitempty"`
 	Component string `protobuf:"bytes,5,opt,name=component,proto3" json:"component,omitempty"`
 	Session   string `protobuf:"bytes,6,opt,name=session,proto3" json:"session,omitempty"`
 	Profile   string `protobuf:"bytes,7,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Every other field it holds, in order
+	// Additional structured fields in original order.
 	Fields []*Field `protobuf:"bytes,8,rep,name=fields,proto3" json:"fields,omitempty"`
-	// The lines as the file holds them
+	// Raw log lines from the file.
 	Text string `protobuf:"bytes,9,opt,name=text,proto3" json:"text,omitempty"`
-	// The record as a line a user reads
+	// Formatted log line for display.
 	Line          string `protobuf:"bytes,10,opt,name=line,proto3" json:"line,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -325,7 +325,7 @@ func (x *Record) GetLine() string {
 	return ""
 }
 
-// A field of a record, its value as text
+// Structured log field as a key-value pair.
 type Field struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
@@ -380,7 +380,7 @@ func (x *Field) GetValue() string {
 
 type FilesRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile whose logs are listed, the one in use when empty
+	// Target profile. Defaults to the active profile when empty.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -469,16 +469,16 @@ func (x *FilesResponse) GetFiles() []*File {
 
 type ReadRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile whose log is read, the one in use when empty
+	// Target profile. Defaults to the active profile when empty.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Name of the log, icebath when empty
+	// Log name. Defaults to "icebath" when empty.
 	File   string  `protobuf:"bytes,2,opt,name=file,proto3" json:"file,omitempty"`
 	Filter *Filter `protobuf:"bytes,3,opt,name=filter,proto3" json:"filter,omitempty"`
-	// Records read, the most a read gives when zero
+	// Maximum records to return. Uses the default page limit when 0.
 	Count int32 `protobuf:"varint,4,opt,name=count,proto3" json:"count,omitempty"`
-	// The files the log turned over to are read too, before it
+	// Includes rotated older log files before the active file.
 	Older bool `protobuf:"varint,5,opt,name=older,proto3" json:"older,omitempty"`
-	// The words of /logs as typed, read in place of file, filter, count and older
+	// Raw /logs command arguments, overriding file, filter, count, and older.
 	Line          string `protobuf:"bytes,6,opt,name=line,proto3" json:"line,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -559,14 +559,14 @@ func (x *ReadRequest) GetLine() string {
 type ReadResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	File  *File                  `protobuf:"bytes,1,opt,name=file,proto3" json:"file,omitempty"`
-	// The filter the records passed, as the words of a line came to it
+	// Effective filter after parsing any /logs command line.
 	Filter  *Filter   `protobuf:"bytes,2,opt,name=filter,proto3" json:"filter,omitempty"`
 	Records []*Record `protobuf:"bytes,3,rep,name=records,proto3" json:"records,omitempty"`
-	// More records pass before these
+	// True if older matching records were truncated.
 	Cut bool `protobuf:"varint,4,opt,name=cut,proto3" json:"cut,omitempty"`
-	// Where following the log goes on from in each of its files, in the order of its paths
+	// Byte offsets for resuming with Follow, ordered to match file.paths.
 	Offsets []int64 `protobuf:"varint,5,rep,packed,name=offsets,proto3" json:"offsets,omitempty"`
-	// Records asked for, as the words of a line came to it
+	// Effective count and older flags after parsing any /logs command line.
 	Count         int32 `protobuf:"varint,6,opt,name=count,proto3" json:"count,omitempty"`
 	Older         bool  `protobuf:"varint,7,opt,name=older,proto3" json:"older,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -654,11 +654,11 @@ func (x *ReadResponse) GetOlder() bool {
 
 type FollowRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile whose log is followed, the one in use when empty
+	// Target profile. Defaults to the active profile when empty.
 	Profile string  `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	File    string  `protobuf:"bytes,2,opt,name=file,proto3" json:"file,omitempty"`
 	Filter  *Filter `protobuf:"bytes,3,opt,name=filter,proto3" json:"filter,omitempty"`
-	// Where each of its files is followed from, as a read gave them. The ends of the files when empty
+	// Starting byte offsets per file from ReadResponse. Defaults to EOF when empty.
 	Offsets       []int64 `protobuf:"varint,4,rep,packed,name=offsets,proto3" json:"offsets,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -725,7 +725,7 @@ func (x *FollowRequest) GetOffsets() []int64 {
 type FollowResponse struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Records []*Record              `protobuf:"bytes,1,rep,name=records,proto3" json:"records,omitempty"`
-	// Where the follow is in each of the files of the log after these records, which a follow started again goes on from
+	// Updated byte offsets after these records for resuming Follow.
 	Offsets       []int64 `protobuf:"varint,2,rep,packed,name=offsets,proto3" json:"offsets,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

@@ -7,7 +7,7 @@ import (
 	agentconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/agents/agent/config"
 )
 
-// The list of profiles shows the model and provider of a profile as its settings write them, ${NAME} and all
+// Summarize returns the configured model and provider without expanding environment variables.
 func TestTheModelIsSummedUpAsWritten(t *testing.T) {
 	cfg := config.New(t.TempDir())
 	cfg.Register(config.Sections{{Key: agentconfig.Key, Title: "Agent", Settings: []config.Setting{
@@ -29,6 +29,6 @@ func TestTheModelIsSummedUpAsWritten(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := (registrant{}).Summarize(cfg); got.Model != "${ICEBATH_TEST_MODEL}" || got.Provider != "acme" {
-		t.Fatalf("the profile is summed up as %+v", got)
+		t.Fatalf("Summarize(cfg) = %+v, want ${ICEBATH_TEST_MODEL} and acme", got)
 	}
 }

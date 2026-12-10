@@ -13,11 +13,10 @@ func registerCli(registry *providercli.Registry) {
 	registry.Register(signins{})
 }
 
-// The service account key auth add vertex takes. Vertex has no OAuth sign-in in icebath, so when auth add is asked for one, it explains
-// how Google signs in outside icebath
+// SignIns returns the Vertex service account key sign-in method and external ADC instructions.
 func (signins) SignIns() []credentials.SignIn {
 	way := vertexcredentials.ServiceAccount
-	way.Elsewhere = "Vertex signs in through Google. Run `gcloud auth application-default login`, or add a service account file with " +
+	way.Elsewhere = "Authenticate to Vertex through Google. Run `gcloud auth application-default login`, or add a service account file with " +
 		"`icebath auth add " + vertexconfig.Name + "`."
 	return []credentials.SignIn{way}
 }

@@ -21,11 +21,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/space"
 )
 
-// visits lists each session that the user messaged from a window that later closed, with the newest last. Each session appears once
+// visits lists each session messaged from a closed window, newest last, deduplicated by session ID.
 type visits []agentsummary.Visit
 
-// started tracks the terminal profile from value, a YAML string. The first profile stays in home for the parting summary, and here keeps
-// the current profile, which the status bar shows
+// started tracks the current terminal profile name from the YAML value, keeping the initial profile in home for the parting summary.
 func (d *desk) started(kit *tui.Kit, value string) tea.Cmd {
 	var name string
 	if yaml.Unmarshal([]byte(value), &name) != nil {
@@ -42,8 +41,7 @@ func (d *desk) started(kit *tui.Kit, value string) tea.Cmd {
 	return nil
 }
 
-// remembered keeps the parting summary entry for the session that a window leaves, when the user wrote to that session from the window.
-// The entry moves to the end of visited, so the newest visit comes last
+// remembered records the parting summary entry when a window leaves a session messaged from it, moving it to the end of visited.
 func (d *desk) remembered(c *chat) {
 	v, ok := c.visit(d.home)
 	if !ok {
@@ -53,14 +51,12 @@ func (d *desk) remembered(c *chat) {
 	d.visited = append(d.visited, v)
 }
 
-// visit returns the parting summary entry for the session in the window: its message counts, its tool call and model call tally from
-// turns.Tallied, how long the window has had the session open, and its profile when that profile differs from home. It returns false
-// unless the user sent the session a message from this window after the window opened
+// visit returns the parting summary entry for the open session if the user sent a message after opening it.
 func (c *chat) visit(home string) (agentsummary.Visit, bool) {
 	if c.id == "" || c.did.said.IsZero() || c.did.said.Before(c.tookUp) {
 		return agentsummary.Visit{}, false
 	}
-	// The summary prints the stored title on the terminal after the app ends, so it goes through safeLine
+	// Sanitize the stored title before printing it to the terminal on exit.
 	v := agentsummary.Visit{ID: c.id, Title: safeLine(c.title), Lasted: time.Since(c.tookUp)}
 	if on := c.on(); on != home && on != "" {
 		v.Profile = on
@@ -85,10 +81,8 @@ func (c *chat) visit(home string) (agentsummary.Visit, bool) {
 	return v, true
 }
 
-// Parting returns the window's parting lines, printed under it in the terminal: a block for each session the user wrote to from it, the
-// focused window first, then the sessions its windows show, then the sessions they left, the newest first. Then it lists the sessions still
-// replying or waiting on the user that the window leaves behind, each with its outcome. It returns nothing when no message was sent and no
-// session is still working.
+// Parting returns exit summary lines for messaged sessions (open windows then closed visits) and any active or waiting sessions.
+// It returns nil if no message was sent and no session is still active.
 func (d *desk) Parting(ctx context.Context, own bool) []string {
 	chats := slices.Clone(d.chats)
 	if at := slices.Index(chats, d.front); at > 0 {
@@ -124,16 +118,14 @@ func (d *desk) Parting(ctx context.Context, own bool) []string {
 	return lines
 }
 
-// phaseBusy and phaseWaiting describe what an active session is doing when the app quits
+// phaseBusy and phaseWaiting describe an active session's state on exit.
 const (
 	phaseBusy    = "busy"
 	phaseWaiting = "waiting"
 )
 
-// atWork returns this terminal's sessions still replying or waiting on the user when it quits, both those its windows show and those
-// without a window, one sentence each that names the session and its outcome, then the working subagents under them. On the terminal's own
-// server the reply stops with icebath and continues when the session is opened again within Resume within. On another server it continues
-// there.
+// atWork returns status lines for sessions still replying or waiting on exit, followed by active subagent counts.
+// Local server replies stop on exit and resume on reopen within Resume within; remote server replies continue running.
 func (d *desk) atWork(ctx context.Context, own bool) []string {
 	type still struct {
 		id, label, profile, phase string
@@ -167,7 +159,7 @@ func (d *desk) atWork(ctx context.Context, own bool) []string {
 		}
 	}
 	slices.SortFunc(all, func(a, b still) int { return cmp.Or(strings.Compare(a.label, b.label), strings.Compare(a.id, b.id)) })
-	// Each session sits one nest step in under the heading that Parting puts over them
+	// Indent each session one level under the Parting heading.
 	nest := strings.Repeat(" ", space.Lead)
 	var lines []string
 	for _, s := range all {
@@ -187,13 +179,12 @@ func (d *desk) atWork(ctx context.Context, own bool) []string {
 		case own:
 			lines = append(lines, nest+name+" was still replying. The reply stops now. Send it a message to continue.")
 		case s.phase == phaseWaiting:
-			lines = append(lines, nest+name+" waits for your answer on the server. Open it from Sessions.")
+			lines = append(lines, nest+name+" is waiting for your answer on the server. Open it from Sessions.")
 		default:
 			lines = append(lines, nest+name+" is still replying on the server. Open it from Sessions to follow it.")
 		}
 	}
-	// Running subagents under this terminal's sessions stop with this process on the terminal's own server and keep working on any other
-	// server
+	// Running subagents stop on exit on the local server and continue running on remote servers.
 	roots, under := d.families()
 	for _, root := range roots {
 		working := 0
@@ -205,22 +196,20 @@ func (d *desk) atWork(ctx context.Context, own bool) []string {
 		if working == 0 {
 			continue
 		}
-		name, they, keep := "“"+d.nameOf(root)+"”", "They stop", "keep"
+		name, they, keep := "“"+d.nameOf(root)+"”", "They stop", "continue"
 		if working == 1 {
-			they, keep = "It stops", "keeps"
+			they, keep = "It stops", "continues"
 		}
 		if own {
 			lines = append(lines, nest+name+" had "+strs.Count(working, "subagent")+" running. "+they+" now.")
 		} else {
-			lines = append(lines, nest+strs.Count(working, "subagent")+" of "+name+" "+keep+" working on the server.")
+			lines = append(lines, nest+name+" has "+strs.Count(working, "subagent")+" "+keep+" working on the server.")
 		}
 	}
 	return lines
 }
 
-// resumeWithin returns how long after a reply started the reply resumes when the user opens its session again, from the Resume replies and
-// Resume within settings for the profile. It returns zero when replies do not resume. A setting that cannot be read counts as its default
-// value
+// resumeWithin returns the reply-resume window for the profile from settings, returning 0 if disabled or using defaults on read errors.
 func (d *desk) resumeWithin(ctx context.Context, profile string) time.Duration {
 	if value, err := app.Used(ctx, d.settings, sessionsconfig.AutoContinueEnabled, profile); err == nil &&
 		strings.TrimSpace(value) != "null" && !app.On(value) {

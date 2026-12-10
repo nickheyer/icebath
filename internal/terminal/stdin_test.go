@@ -10,10 +10,10 @@ import (
 	"time"
 )
 
-// Longest a test waits on a terminal's output or a write's end, which only a broken machine reaches
+// Maximum time a test waits for terminal output or write completion.
 const stdinPatience = time.Minute
 
-// A job of this machine on a pseudo terminal that runs cat, listed as running, and what its terminal printed so far
+// catJob tracks a running cat process on a PTY and its captured output.
 type catJob struct {
 	j    *Job
 	mu   sync.Mutex
@@ -26,7 +26,7 @@ func catting(t *testing.T, r *Jobs, id string) *catJob {
 	dir := t.TempDir()
 	p, err := startPty([]string{"cat"}, dir, os.Environ(), 30, 120)
 	if err != nil {
-		t.Fatalf("no pseudo terminal could be started: %v", err)
+		t.Fatalf("failed to start PTY: %v", err)
 	}
 	t.Cleanup(func() { p.Close() })
 	j := newJob(id, "cat", "")
@@ -56,7 +56,7 @@ func catting(t *testing.T, r *Jobs, id string) *catJob {
 	return c
 }
 
-// What the terminal printed once it printed the text
+// until blocks until text appears in the captured terminal output.
 func (c *catJob) until(t *testing.T, text string) string {
 	t.Helper()
 	deadline := time.After(stdinPatience)
@@ -70,15 +70,15 @@ func (c *catJob) until(t *testing.T, text string) string {
 		select {
 		case <-c.more:
 		case <-deadline:
-			t.Fatalf("the terminal never printed %q, only %q", text, seen)
+			t.Fatalf("timed out waiting for %q in output %q", text, seen)
 		}
 	}
 }
 
-// One ask of an Allow
+// Recorded Allow callback invocation.
 type asked struct{ sent, data, cwd string }
 
-// An Allow that lets everything go and keeps what it was asked
+// recording returns an Allow callback that approves writes and records each invocation.
 func recording(into *[]asked) Allow {
 	return func(sent, data, cwd string) bool {
 		*into = append(*into, asked{sent, data, cwd})
@@ -86,8 +86,7 @@ func recording(into *[]asked) Allow {
 	}
 }
 
-// A refused write or submit sends not one byte to the process and does not join what the next check reads, while text let through is
-// written and counted
+// Rejected write or submit calls send no bytes and are excluded from subsequent history checks.
 func TestARefusedWriteSendsNothingToTheProcess(t *testing.T) {
 	t.Parallel()
 	r := newJobs(&Terminal{})
@@ -99,26 +98,25 @@ func TestARefusedWriteSendsNothingToTheProcess(t *testing.T) {
 		"submit": r.Submit(nil, "", c.j.ID, "rm -f two", refuse),
 	} {
 		if report.Status != "error" || report.Error != errRefused.Error() || report.BytesWritten != nil {
-			t.Fatalf("the refused %s reports %+v", name, report)
+			t.Fatalf("refused %s reported %+v", name, report)
 		}
 	}
 	report := r.Submit(nil, "", c.j.ID, "after", refuse)
 	if report.Status != "ok" || report.BytesWritten == nil || *report.BytesWritten != len("after"+ptyEnter) {
-		t.Fatalf("the harmless submit reports %+v", report)
+		t.Fatalf("expected ok submit, got %+v", report)
 	}
-	// The terminal prints what reaches it in the order it arrived, so a refused text written first would show before the harmless one
+	// PTY output preserves write order, so any rejected text would appear before the accepted submit.
 	if seen := c.until(t, "after"); strings.Contains(seen, "rm -f") {
-		t.Fatalf("a refused text reached the process: %q", seen)
+		t.Fatalf("rejected text reached process: %q", seen)
 	}
 	var asks []asked
 	r.Write(nil, "", c.j.ID, "x", recording(&asks))
 	if len(asks) != 1 || asks[0].sent != "after"+ptyEnter {
-		t.Fatalf("the next check reads %+v, want only the text that was sent", asks)
+		t.Fatalf("subsequent check received %+v, want only accepted text", asks)
 	}
 }
 
-// The check is given everything sent to the process before, newest last, the text, and the folder the process started in; a write
-// nobody checks still joins what the next check reads; a submit ends its text with the terminal's Enter
+// Allow checks receive prior input, the new payload, and the initial working directory; unchecked writes still update history.
 func TestTheCheckReadsWhatWasSentBeforeNewestLast(t *testing.T) {
 	t.Parallel()
 	r := newJobs(&Terminal{})
@@ -134,16 +132,16 @@ func TestTheCheckReadsWhatWasSentBeforeNewestLast(t *testing.T) {
 		{"cd sub" + ptyEnter + "ls" + ptyEnter, "\x15", c.j.Cwd},
 	}
 	if len(asks) != len(want) {
-		t.Fatalf("the checks were asked %+v, want %+v", asks, want)
+		t.Fatalf("got %d checks (%+v), want %d (%+v)", len(asks), asks, len(want), want)
 	}
 	for i := range want {
 		if asks[i] != want[i] {
-			t.Errorf("check %d was asked %+v, want %+v", i, asks[i], want[i])
+			t.Errorf("check %d = %+v, want %+v", i, asks[i], want[i])
 		}
 	}
 }
 
-// What was sent to one process is never read as sent to another
+// Separate processes maintain independent input histories.
 func TestTwoProcessesKeepTheirOwnHistory(t *testing.T) {
 	t.Parallel()
 	r := newJobs(&Terminal{})
@@ -156,16 +154,15 @@ func TestTwoProcessesKeepTheirOwnHistory(t *testing.T) {
 	want := []string{"", "", "cd /" + ptyEnter, "rm -f "}
 	for i, sent := range want {
 		if i >= len(asks) || asks[i].sent != sent {
-			t.Fatalf("the checks were asked %+v, want the histories %q", asks, want)
+			t.Fatalf("got checks %+v, want histories %q", asks, want)
 		}
 	}
 	if asks[1].cwd != b.j.Cwd || asks[2].cwd != a.j.Cwd {
-		t.Fatalf("a check was given another process's folder: %+v", asks)
+		t.Fatalf("check received wrong process cwd: %+v", asks)
 	}
 }
 
-// From its check to its write a text holds the process, so no other text sent to it lands between them and the next check reads the
-// text the first one wrote
+// Check and write are serialized per process so concurrent writes cannot interleave.
 func TestTheCheckAndTheWriteOfOneProcessAreHeldTogether(t *testing.T) {
 	t.Parallel()
 	r := newJobs(&Terminal{})
@@ -182,12 +179,12 @@ func TestTheCheckAndTheWriteOfOneProcessAreHeldTogether(t *testing.T) {
 	select {
 	case <-entered:
 	case <-time.After(stdinPatience):
-		t.Fatal("the first write never reached its check")
+		t.Fatal("first write never reached Allow check")
 	}
 	if c.j.typing.TryLock() {
 		c.j.typing.Unlock()
 		close(release)
-		t.Fatal("another write to the process could run while the first was between its check and its write")
+		t.Fatal("concurrent write acquired typing lock before first write finished")
 	}
 	go func() {
 		reports <- r.Write(nil, "", c.j.ID, "second", func(sent, _, _ string) bool {
@@ -200,20 +197,18 @@ func TestTheCheckAndTheWriteOfOneProcessAreHeldTogether(t *testing.T) {
 		select {
 		case report := <-reports:
 			if report.Status != "ok" {
-				t.Fatalf("a write reports %+v", report)
+				t.Fatalf("write failed: %+v", report)
 			}
 		case <-time.After(stdinPatience):
-			t.Fatal("a write never ended")
+			t.Fatal("timed out waiting for write")
 		}
 	}
 	if sent := <-second; sent != "first" {
-		t.Fatalf("the second check read %q as sent before, want %q", sent, "first")
+		t.Fatalf("second check received prior input %q, want %q", sent, "first")
 	}
 }
 
-// The check is given the line in progress from its start, however long it grew: a check handed the tail of a long line reads a word in
-// the middle of it as the command, so "rm -f", a run of spaces past the kept length and a path is read as the path run alone. A write
-// the process refuses for the length of its line is no write and the history keeps only what was sent
+// Allow checks always receive the full current input line from its start, even across large writes; failed writes do not update history.
 func TestTheCheckIsGivenTheLineInProgressFromItsStart(t *testing.T) {
 	t.Parallel()
 	r := newJobs(&Terminal{})
@@ -233,11 +228,11 @@ func TestTheCheckIsGivenTheLineInProgressFromItsStart(t *testing.T) {
 	send("/x" + ptyEnter)
 	last := asks[len(asks)-1]
 	if last.data != "/x"+ptyEnter {
-		t.Fatalf("the last check was asked of %q", last.data)
+		t.Fatalf("last check received data %q", last.data)
 	}
 	start := len(before) - len(last.sent)
 	if !strings.HasSuffix(before, last.sent) || start > 0 && !strings.ContainsAny(before[start-1:start], "\r\n") {
-		t.Fatalf("the check was given %d bytes of the %d sent, which start inside the line %q", len(last.sent), len(before),
+		t.Fatalf("check received %d of %d bytes, starting mid-line in %q", len(last.sent), len(before),
 			strings.TrimRight(before[:min(len(before), 16)], " "))
 	}
 }

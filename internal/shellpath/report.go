@@ -18,21 +18,21 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// How a row of the report stands
+// State represents the status of a report item.
 type State string
 
 const (
-	// Set up and working
+	// Good indicates the item is configured and working.
 	Good State = "good"
-	// Works, or works in part, and something needs a look
+	// Warn indicates partial configuration or a non-fatal issue.
 	Warn State = "warn"
-	// Does not work
+	// Bad indicates a missing or broken configuration.
 	Bad State = "bad"
-	// A fact worth knowing
+	// Note indicates informational status.
 	Note State = "note"
 )
 
-// Parts of the report, in the order it lists them
+// Report section group names in display order.
 const (
 	GroupIcebath     = "icebath"
 	GroupShells      = "Shells"
@@ -42,26 +42,26 @@ const (
 	GroupComputer    = "This computer"
 )
 
-// One thing the report says
+// Item represents one entry in a shell PATH report.
 type Item struct {
 	Group, Title string
-	// What it is of, such as a file or a folder, as a user reads it
+	// Value is the inspected path, file, or status value.
 	Value string
 	State State
-	// More about it and what to do about it, whole sentences. Fix empty when nothing is to be done
+	// Detail and Fix provide full-sentence explanation and remediation text (Fix is empty if none needed).
 	Detail, Fix string
-	// Setting up puts it right
+	// Repairs is true when SetUp can repair this item.
 	Repairs bool
-	// Name of the row, the same from one look to the next, which a finding of the doctor is keyed by
+	// Key is the stable identifier used by doctor checks.
 	Key string
-	// Files lists every file the row's setup writes. UserPath means the Windows user PATH.
+	// Files lists paths modified when repairing this item (UserPath represents the Windows user PATH).
 	Files []string
 }
 
-// UserPath is the Windows user PATH's registry value. Setup writes it like a file.
+// UserPath identifies the Windows user PATH registry value for SetUp file filtering.
 const UserPath = `HKEY_CURRENT_USER\Environment\Path`
 
-// Files returns every file the setup writes for the repairable rows, each once.
+// Files returns deduplicated file paths across all repairable report items.
 func (r Report) Files() []string {
 	var out []string
 	for _, it := range r.Items {
@@ -77,37 +77,36 @@ func (r Report) Files() []string {
 	return out
 }
 
-// How the shells of this computer find icebath and the commands of the profiles
+// Report describes how shells on this machine resolve icebath, profile commands, and completions.
 type Report struct {
 	Items []Item
-	// What the user does for the shell they are in, empty when it finds this icebath already
+	// Running provides instructions for reloading the current shell if needed, or empty if already resolved.
 	Running string
-	// What the first start after an install does now, empty when nothing
+	// Settling describes active background first-start post-install work, or empty when idle.
 	Settling string
 }
 
-// Whether any row is wrong in a way setting up puts right
+// Repairable reports whether any item has a repairable Warn or Bad state.
 func (r Report) Repairable() bool {
 	return slices.ContainsFunc(r.Items, func(it Item) bool { return it.Repairs && (it.State == Warn || it.State == Bad) })
 }
 
-// What a report looks at, read once
+// look caches environment inspection results for a single Report or SetUp pass.
 type look struct {
 	in    install.Install
 	home  string
 	login string
-	// PATH the shells of the user start with, as this process has it
+	// base contains the current process PATH entries.
 	base []string
-	// Folder of the command of this install, and its command there
+	// bin is the launcher directory and launcher is the icebath command path.
 	bin, launcher string
-	// The icebaths the PATH finds, in order
+	// commands lists all icebath binaries found on PATH in resolution order.
 	commands []string
-	// A package manager holds the program and gives it the command the PATH finds first
+	// stewarded is true when a package manager owns the first icebath binary on PATH.
 	stewarded bool
 }
 
-// Folder of the commands of the install: the one its installer recorded, /usr/local/bin for an install for everyone and for root in a
-// container, otherwise ~/.local/bin, where the shell commands of the profiles are too
+// binOf returns the install launcher directory (recorded launcher dir, system bin for root/system installs, or user local bin).
 func binOf(in install.Install) string {
 	if len(in.Stamp.Launchers) > 0 {
 		return filepath.Dir(in.Stamp.Launchers[0])
@@ -130,8 +129,7 @@ func (s *ShellPath) look() look {
 	return l
 }
 
-// Folders icebath puts on the user's PATH that are there: the folder of the command of this install, that of the profiles' commands,
-// and those the lines icebath added to startup files name
+// Folders returns existing directories that icebath adds to user PATH (binary dir, profile alias dir, and rc-configured dirs).
 func (s *ShellPath) Folders() []string {
 	l := s.look()
 	out := []string{l.folder()}
@@ -154,13 +152,12 @@ func (s *ShellPath) Folders() []string {
 	return kept
 }
 
-// Whether a command runs the program
+// runs reports whether cmd resolves to the same binary as program.
 func runs(cmd, program string) bool {
 	return program != "" && fsx.Resolved(install.Leads(cmd)) == fsx.Resolved(program)
 }
 
-// Folder the PATH must hold for a shell to run the program: that of the command a package manager gives it, otherwise the folder of its
-// command, or on Windows the program's own
+// folder returns the PATH directory expected to expose the running icebath binary.
 func (l look) folder() string {
 	switch {
 	case l.stewarded:
@@ -171,7 +168,7 @@ func (l look) folder() string {
 	return l.bin
 }
 
-// How the shells of this computer find icebath, the commands of the profiles and the completions, read without changing anything
+// Report inspects shell PATH, launchers, profile commands, and completions without modifying files.
 func (s *ShellPath) Report(ctx context.Context) Report {
 	l := s.look()
 	r := Report{Settling: s.Settling()}
@@ -179,7 +176,7 @@ func (s *ShellPath) Report(ctx context.Context) Report {
 	in := l.in
 	if in.Program == "" {
 		add(Item{Group: GroupIcebath, Title: "Program", State: Bad, Key: "program",
-			Detail: "The icebath program's location can't be determined, so it can't be put on PATH."})
+			Detail: "Could not determine the icebath binary path to add to PATH."})
 		return r
 	}
 	add(Item{Group: GroupIcebath, Title: "Program", Value: in.Program, State: Note, Key: "program", Detail: in.Said() + "."})
@@ -199,10 +196,10 @@ func (s *ShellPath) Report(ctx context.Context) Report {
 	return r
 }
 
-// What the PATH of this process finds as icebath, the other icebaths it holds, and the command of the install in its folder
+// command inspects PATH resolution for icebath, shadowed binaries, and the install launcher.
 func (s *ShellPath) command(l look, add func(Item)) {
 	in := l.in
-	// The command and the lines or the user PATH that put its folder on PATH
+	// Collect files modified when setting up the launcher and its PATH directory.
 	var files []string
 	if l.launcher != "" && !l.stewarded && !runs(l.launcher, in.Program) {
 		files = append(files, l.launcher)
@@ -211,22 +208,22 @@ func (s *ShellPath) command(l look, add func(Item)) {
 	switch {
 	case len(l.commands) == 0:
 		item := Item{Group: GroupIcebath, Title: "On PATH", Value: "Not found", State: Bad, Key: "missing",
-			Detail: "No PATH folder has icebath, so a shell can't run it by name."}
+			Detail: "icebath is not in any PATH directory, so shells cannot run it by name."}
 		if len(files) > 0 {
 			item.Repairs, item.Files = true, files
-			item.Fix = "Set up puts the icebath command in " + l.folder() + " and adds that folder to your shells' PATH."
+			item.Fix = "Setup places the icebath command in " + l.folder() + " and adds that directory to your shell PATH."
 		}
 		add(item)
 	case runs(l.commands[0], in.Program):
 		add(Item{Group: GroupIcebath, Title: "On PATH", Value: l.commands[0], State: Good, Key: "found",
-			Detail: "The icebath a shell finds first runs this program."})
+			Detail: "The first icebath command on PATH runs this binary."})
 	default:
 		other := install.Leads(l.commands[0])
 		item := Item{Group: GroupIcebath, Title: "On PATH", Value: l.commands[0] + " → " + other, State: Warn, Key: "other",
-			Detail: "The icebath a shell finds first runs another program than this one."}
+			Detail: "The first icebath command on PATH runs a different binary."}
 		if len(files) > 0 && (!slices.ContainsFunc(l.commands, func(cmd string) bool { return runs(cmd, in.Program) }) || runtime.GOOS != "windows") {
 			item.Repairs, item.Files = true, files
-			item.Fix = "Set up puts " + l.folder() + " ahead of it on your shells' PATH. Remove " + other + " if you no longer want it."
+			item.Fix = "Setup puts " + l.folder() + " ahead of it on your shell PATH. Remove " + other + " if you no longer need it."
 		} else {
 			item.Fix = "Remove " + other + ", or put " + l.folder() + " ahead of " + filepath.Dir(l.commands[0]) + " on PATH."
 		}
@@ -237,7 +234,7 @@ func (s *ShellPath) command(l look, add func(Item)) {
 			continue
 		}
 		add(Item{Group: GroupIcebath, Title: "Another icebath", Value: cmd + " → " + install.Leads(cmd), State: Note, Key: "shadow:" + cmd,
-			Detail: "This icebath is also on PATH, after the first one, so a shell only runs it by absolute path."})
+			Detail: "Also on PATH after the first match, so shells only run it by full path."})
 	}
 	if l.launcher == "" || l.stewarded {
 		return
@@ -246,29 +243,29 @@ func (s *ShellPath) command(l look, add func(Item)) {
 	switch {
 	case err != nil:
 		add(Item{Group: GroupIcebath, Title: "Command", Value: l.launcher, State: Bad, Repairs: true, Key: "command",
-			Detail: "There is no command icebath in " + l.bin + ".", Fix: "Set up makes it, leading to " + in.Program + ".",
+			Detail: "No icebath command exists in " + l.bin + ".", Fix: "Setup creates a link pointing to " + in.Program + ".",
 			Files: []string{l.launcher}})
 	case runs(l.launcher, in.Program):
-		add(Item{Group: GroupIcebath, Title: "Command", Value: l.launcher, State: Good, Key: "command", Detail: "It runs this program."})
+		add(Item{Group: GroupIcebath, Title: "Command", Value: l.launcher, State: Good, Key: "command", Detail: "Runs this binary."})
 	case info.Mode()&os.ModeSymlink != 0 && !fsx.Exists(l.launcher):
 		target, _ := os.Readlink(l.launcher)
 		add(Item{Group: GroupIcebath, Title: "Command", Value: l.launcher, State: Bad, Repairs: true, Key: "command",
-			Detail: "It leads to " + target + ", which is gone.", Fix: "Set up makes it lead to " + in.Program + ".",
+			Detail: "Points to " + target + ", which does not exist.", Fix: "Setup updates it to point to " + in.Program + ".",
 			Files: []string{l.launcher}})
 	default:
 		other := install.Leads(l.launcher)
 		add(Item{Group: GroupIcebath, Title: "Command", Value: l.launcher + " → " + other, State: Warn, Repairs: true, Key: "command",
-			Detail: "It runs another program than this one.", Fix: "Set up makes it lead to " + in.Program + " when " + other + " is an icebath.",
+			Detail: "Runs a different binary.", Fix: "Setup updates it to point to " + in.Program + " if " + other + " is an icebath binary.",
 			Files: []string{l.launcher}})
 	}
 }
 
-// Whether the user PATH of the registry holds the folder, as written or expanded
+// onUserPath reports whether the Windows user PATH registry entry includes dir.
 func onUserPath(dir string) bool {
 	return slices.ContainsFunc(install.UserPath(), func(entry string) bool { return sameFolder(entry, dir) })
 }
 
-// sameFolder reports whether two folder paths point to the same folder, ignoring case on case-insensitive systems and a trailing separator
+// sameFolder reports whether a and b refer to the same directory path.
 func sameFolder(a, b string) bool {
 	a, b = strings.TrimRight(filepath.Clean(a), `\/`), strings.TrimRight(filepath.Clean(b), `\/`)
 	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
@@ -277,25 +274,25 @@ func sameFolder(a, b string) bool {
 	return a == b
 }
 
-// The user PATH of Windows, which every shell of the user starts with: whether it holds the folder of the program
+// userPath reports whether the Windows user PATH includes the binary directory.
 func (s *ShellPath) userPath(l look, add func(Item)) {
 	dir := l.folder()
 	if l.stewarded {
 		add(Item{Group: GroupShells, Title: "User PATH", Value: l.commands[0], State: Good, Key: "userpath",
-			Detail: "Terminals find icebath through the command " + l.in.Steward + " gives it."})
+			Detail: "Terminals find icebath via the command provided by " + l.in.Steward + "."})
 		return
 	}
 	if onUserPath(dir) {
 		add(Item{Group: GroupShells, Title: "User PATH", Value: dir, State: Good, Key: "userpath",
-			Detail: "New terminals find icebath: cmd, PowerShell and Git shells."})
+			Detail: "New terminals (cmd, PowerShell, and Git shells) can find icebath."})
 		return
 	}
 	add(Item{Group: GroupShells, Title: "User PATH", Value: dir, State: Bad, Repairs: true, Key: "userpath",
-		Detail: "The user PATH does not include the program's folder, so a new terminal does not find icebath.",
-		Fix:    "Set up puts it first on the user PATH and tells Windows, so terminals opened next find it.", Files: []string{UserPath}})
+		Detail: "User PATH does not include the binary directory, so new terminals cannot find icebath.",
+		Fix:    "Setup prepends it to the user PATH and notifies Windows so new terminals find it.", Files: []string{UserPath}})
 }
 
-// pathFiles returns the files putOnPath writes to put the folder on PATH, UserPath on Windows.
+// pathFiles returns the configuration files (or UserPath on Windows) needed to put dir on PATH.
 func pathFiles(l look, dir string) []string {
 	if runtime.GOOS == "windows" {
 		if onUserPath(dir) {
@@ -321,19 +318,18 @@ func pathFiles(l look, dir string) []string {
 	return out
 }
 
-// everyone reports whether root puts the folder on PATH for every sign-in, through the /etc/profile.d script.
+// everyone reports whether root configures the shared system bin directory via /etc/profile.d.
 func everyone(dir string) bool {
 	return os.Getuid() == 0 && sameFolder(dir, install.Bin(true))
 }
 
-// shells reports, for each shell family the user uses, whether a new shell finds the command's folder, and the lines icebath added for a
-// missing folder.
+// shells checks whether each active shell family finds the binary directory and reports stale PATH entries.
 func (s *ShellPath) shells(l look, add func(Item)) {
 	dir := l.folder()
-	// Root puts the shared commands folder on PATH through one script, in place of each shell's startup files
+	// Root configures the shared binary directory globally in /etc/profile.d instead of per-shell rc files.
 	if files := pathFiles(l, dir); everyone(dir) && len(files) > 0 {
 		add(Item{Group: GroupShells, Title: "Every sign-in", Value: install.ProfileScript, State: Bad, Repairs: true, Key: "profile.d",
-			Detail: "No sign-in puts " + dir + " on PATH.", Fix: "Set up adds the line that puts it on PATH to " + install.ProfileScript + ".",
+			Detail: "No sign-in script adds " + dir + " to PATH.", Fix: "Setup adds the PATH entry to " + install.ProfileScript + ".",
 			Files: files})
 	}
 	for _, shell := range install.Shells {
@@ -347,52 +343,52 @@ func (s *ShellPath) shells(l look, add func(Item)) {
 		item := Item{Group: GroupShells, Title: shell.Title(), Value: strings.Join(cleaned(found.Lacking), ", "), Key: key, Repairs: writes}
 		switch {
 		case found.Finds() && len(found.Setting) > 0:
-			how := "a line you wrote"
+			how := "a custom entry"
 			if len(found.Marked) > 0 {
-				how = "a line icebath added"
+				how = "an entry added by icebath"
 			}
 			add(Item{Group: GroupShells, Title: shell.Title(), Value: strings.Join(cleaned(found.Setting), ", "), State: Good, Key: key,
-				Detail: "A new " + shell.Title() + " finds " + filepath.Clean(dir) + " through " + how + "."})
+				Detail: "New " + shell.Title() + " shells find " + filepath.Clean(dir) + " via " + how + "."})
 			continue
 		case found.Finds():
-			add(Item{Group: GroupShells, Title: shell.Title(), Value: "The PATH it starts with", State: Good, Key: key,
-				Detail: "A new " + shell.Title() + " finds " + filepath.Clean(dir) + " on the PATH it starts with."})
+			add(Item{Group: GroupShells, Title: shell.Title(), Value: "Startup PATH", State: Good, Key: key,
+				Detail: "New " + shell.Title() + " shells find " + filepath.Clean(dir) + " on their initial PATH."})
 			continue
 		case len(found.Setting) > 0:
 			item.State = Warn
-			item.Detail = "Some " + shell.Title() + " shells find " + filepath.Clean(dir) + ", but not shells that read " +
+			item.Detail = "Some " + shell.Title() + " shells find " + filepath.Clean(dir) + ", but not shells reading " +
 				strs.And(cleaned(found.Lacking)) + "."
-			item.Fix = "Set up adds the line that puts it on PATH there."
+			item.Fix = "Setup adds the PATH entry there."
 		default:
 			item.State = Bad
-			item.Detail = "A new " + shell.Title() + " does not find " + filepath.Clean(dir) + "."
-			item.Fix = "Set up adds the line that puts it on PATH to " + strs.And(cleaned(found.Lacking)) + "."
+			item.Detail = "New " + shell.Title() + " shells do not find " + filepath.Clean(dir) + "."
+			item.Fix = "Setup adds the PATH entry to " + strs.And(cleaned(found.Lacking)) + "."
 		}
 		switch {
 		case writes:
 			item.Files = found.Lacking
 		case !lined:
-			item.Fix = "Put " + filepath.Clean(dir) + " on its PATH yourself, because a startup file can't contain its name."
+			item.Fix = "Add " + filepath.Clean(dir) + " to its PATH manually; startup files cannot reference this directory name."
 		default:
 			item.Fix = ""
 		}
 		add(item)
 	}
 	for _, gone := range staleLines(l.home) {
-		add(Item{Group: GroupShells, Title: "Line of a folder that is gone", Value: filepath.Clean(gone.rc), State: Warn, Repairs: true,
-			Key: "stale:" + gone.rc + ":" + gone.dir, Detail: "A line icebath added puts " + gone.dir + " on PATH, and that folder is gone.",
-			Fix:   "Set up removes the line, or recreates the folder if it is this icebath's command folder.",
+		add(Item{Group: GroupShells, Title: "Stale PATH entry", Value: filepath.Clean(gone.rc), State: Warn, Repairs: true,
+			Key: "stale:" + gone.rc + ":" + gone.dir, Detail: "An icebath entry adds missing directory " + gone.dir + " to PATH.",
+			Fix:   "Setup removes the stale entry or recreates the directory if it is for this install.",
 			Files: []string{gone.rc}})
 	}
 }
 
-// termuxBin reports whether the folder is Termux's bin folder, which every Termux shell has on PATH.
+// termuxBin reports whether dir is Termux's built-in bin directory.
 func termuxBin(dir string) bool {
 	prefix := proc.TermuxPrefix()
 	return prefix != "" && sameFolder(dir, filepath.Join(prefix, "bin"))
 }
 
-// cleaned returns every path cleaned and written in full.
+// cleaned returns filepath.Clean applied to each path in paths.
 func cleaned(paths []string) []string {
 	out := make([]string, len(paths))
 	for i, path := range paths {
@@ -401,12 +397,12 @@ func cleaned(paths []string) []string {
 	return out
 }
 
-// A line icebath added that puts a folder that is gone on PATH
+// stale describes an icebath PATH line pointing to a missing directory.
 type stale struct {
 	rc, line, dir string
 }
 
-// Lines icebath added to the startup files of the home whose folder is gone
+// staleLines finds icebath PATH entries in startup files targeting missing directories.
 func staleLines(home string) []stale {
 	var out []stale
 	for _, rc := range install.ShellFiles(home) {
@@ -419,11 +415,11 @@ func staleLines(home string) []stale {
 	return out
 }
 
-// aliases reports the profiles' shell commands: whether a shell finds their folder, and the commands of deleted profiles.
+// aliases reports profile shell commands, their PATH availability, and orphaned aliases for deleted profiles.
 func (s *ShellPath) aliases(l look, add func(Item)) {
 	aliases, err := profile.Aliases()
 	if err != nil {
-		add(Item{Group: GroupProfiles, Title: "Profile commands", Value: "Can't be read", State: Warn, Key: "aliases",
+		add(Item{Group: GroupProfiles, Title: "Profile commands", Value: "Unreadable", State: Warn, Key: "aliases",
 			Detail: strs.Sentence(err.Error())})
 		return
 	}
@@ -438,26 +434,26 @@ func (s *ShellPath) aliases(l look, add func(Item)) {
 	for _, name := range slices.Sorted(maps.Keys(aliases)) {
 		alias := aliases[name]
 		path, _ := profile.AliasPath(alias)
-		item := Item{Group: GroupProfiles, Title: alias, Value: "Opens the profile " + name, State: Good, Key: "alias:" + alias,
+		item := Item{Group: GroupProfiles, Title: alias, Value: "Opens profile " + name, State: Good, Key: "alias:" + alias,
 			Detail: path}
 		switch {
 		case !s.config.Exists(name):
 			item.State, item.Repairs, item.Files = Warn, true, []string{path}
-			item.Detail = "It opens the profile " + name + ", which is gone."
-			item.Fix = "Set up removes " + filepath.Clean(path) + "."
+			item.Detail = "Targets deleted profile " + name + "."
+			item.Fix = "Setup removes " + filepath.Clean(path) + "."
 		case !found:
 			item.State = Warn
-			item.Detail = "Its folder " + filepath.Clean(dir) + " is not on your shells' PATH, so it only runs by absolute path."
+			item.Detail = "Directory " + filepath.Clean(dir) + " is not on your shell PATH, so it only runs by full path."
 			if files := pathFiles(l, dir); len(files) > 0 {
 				item.Repairs, item.Files = true, files
-				item.Fix = "Set up puts " + filepath.Clean(dir) + " on PATH."
+				item.Fix = "Setup adds " + filepath.Clean(dir) + " to PATH."
 			}
 		}
 		add(item)
 	}
 }
 
-// Whether the shells of the user find the folder: the user PATH on Windows. Elsewhere the login shell, or every family used
+// folderFound reports whether active shells (or Windows user PATH) include dir.
 func folderFound(l look, dir string) bool {
 	if runtime.GOOS == "windows" {
 		return onUserPath(dir)
@@ -470,11 +466,11 @@ func folderFound(l look, dir string) bool {
 	return true
 }
 
-// completions reports whether each of the user's shells has its completions written.
+// completions checks whether tab completion scripts and sourcing lines are installed for active shells.
 func (s *ShellPath) completions(l look, add func(Item)) {
 	if !s.config.GetBool(shellpathconfig.Completions) {
 		add(Item{Group: GroupCompletions, Title: "Completions", Value: "Off", State: Note, Key: "completions",
-			Detail: "Completions are turned off in /settings under Shell commands."})
+			Detail: "Completions are disabled in /settings under Shell commands."})
 		return
 	}
 	for _, c := range install.Completions(l.home) {
@@ -485,7 +481,7 @@ func (s *ShellPath) completions(l look, add func(Item)) {
 		loaded := len(c.RC) == 0 || slices.ContainsFunc(c.RC, func(rc string) bool { return slices.Contains(install.ShellLines(rc), c.Line) })
 		if fsx.IsFile(c.Path) && loaded {
 			add(Item{Group: GroupCompletions, Title: c.Shell.Title(), Value: filepath.Clean(c.Path), State: Good, Key: key,
-				Detail: "Tab completes icebath commands, flags and arguments."})
+				Detail: "Tab completes icebath commands, flags, and arguments."})
 			continue
 		}
 		files := []string{c.Path}
@@ -495,11 +491,11 @@ func (s *ShellPath) completions(l look, add func(Item)) {
 			}
 		}
 		add(Item{Group: GroupCompletions, Title: c.Shell.Title(), Value: filepath.Clean(c.Path), State: Note, Repairs: true, Key: key,
-			Detail: "icebath completions are not installed for " + c.Shell.Title() + ".", Fix: "Set up writes them.", Files: files})
+			Detail: "icebath completions are not installed for " + c.Shell.Title() + ".", Fix: "Setup writes the completion files.", Files: files})
 	}
 }
 
-// The programs the package manager installed, which the agent's commands find and the user's shells do not
+// programs summarizes managed non-Python programs exposed to agent commands.
 func (s *ShellPath) programs(l look, add func(Item)) {
 	listed, err := s.packages.List(s.config)
 	if err != nil {
@@ -515,38 +511,37 @@ func (s *ShellPath) programs(l look, add func(Item)) {
 		return
 	}
 	add(Item{Group: GroupPrograms, Title: "icebath programs", Value: strs.Count(len(names), "program"), State: Note, Key: "programs",
-		Detail: "The agent's commands find " + strs.And(names) + " after your own programs with those names. Your shells do not, " +
-			"so they keep running your own installs. /programs lists them."})
+		Detail: "Agent commands search " + strs.And(names) + " after your existing PATH binaries, so your interactive shells keep " +
+			"using your own installs. Run /programs to list them."})
 }
 
-// What of this computer changes how a shell finds icebath: WSL, a container, Termux, a checkout
+// computer reports environment-specific PATH details for WSL, containers, Termux, and source checkouts.
 func (s *ShellPath) computer(l look, add func(Item)) {
 	if terminal.InWSL() {
-		item := Item{Group: GroupComputer, Title: "WSL", Value: "This icebath runs in WSL", State: Note, Key: "wsl",
+		item := Item{Group: GroupComputer, Title: "WSL", Value: "Running in WSL", State: Note, Key: "wsl",
 			Detail: "Windows has its own icebath install: in PowerShell, irm https://icebath.app | iex."}
 		if windows := install.Commands("icebath.exe", l.base); len(windows) > 0 {
-			item.Detail = "The Windows icebath is on PATH here as icebath.exe, at " + windows[0] + ". Typing icebath runs this install."
+			item.Detail = "Windows icebath is on PATH as icebath.exe at " + windows[0] + ". Running icebath uses this WSL install."
 		}
 		add(item)
 	}
 	if install.Contained() {
-		add(Item{Group: GroupComputer, Title: "Container", Value: "This icebath runs in a container", State: Note, Key: "container",
-			Detail: "A command started with docker exec skips startup files, so it only finds icebath in a folder on the image's " +
-				"PATH, such as /usr/local/bin."})
+		add(Item{Group: GroupComputer, Title: "Container", Value: "Running in a container", State: Note, Key: "container",
+			Detail: "Commands started with docker exec skip shell startup files and only find icebath in the image PATH " +
+				"(such as /usr/local/bin)."})
 	}
 	if prefix := proc.TermuxPrefix(); prefix != "" {
-		add(Item{Group: GroupComputer, Title: "Termux", Value: "This icebath runs in Termux", State: Note, Key: "termux",
-			Detail: "Termux puts " + filepath.Join(prefix, "bin") + " on PATH for every shell it starts, so the icebath command goes there and " +
-				"no startup file needs a line."})
+		add(Item{Group: GroupComputer, Title: "Termux", Value: "Running in Termux", State: Note, Key: "termux",
+			Detail: "Termux adds " + filepath.Join(prefix, "bin") + " to PATH for all shells, so the icebath binary goes there " +
+				"without modifying startup files."})
 	}
 	if l.in.Method == install.Checkout {
 		add(Item{Group: GroupComputer, Title: "Source checkout", Value: l.in.Checkout, State: Note, Key: "checkout",
-			Detail: "This program was built in a source checkout; ./setup-icebath.sh there builds it again and publishes it."})
+			Detail: "Built from a source checkout; run ./setup-icebath.sh there to rebuild and publish."})
 	}
 }
 
-// What the user runs in the shell they are in so it finds icebath once it is set up: the startup file of their login shell read
-// again, or on Windows the user PATH read again
+// running returns instructions for reloading the current shell's environment to pick up PATH changes.
 func running(l look) string {
 	if runtime.GOOS == "windows" {
 		return "Open a new terminal, or in this PowerShell run: $env:Path = [Environment]::GetEnvironmentVariable('Path', 'User') + ';' + " +

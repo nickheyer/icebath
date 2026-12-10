@@ -1,5 +1,4 @@
-// The setup of Codex CLI beyond its sessions: its instructions and memories, model, provider and reasoning of the profile it uses, keys and
-// sign-in, approval policy, command rules, MCP servers, its notify program, prompts and skills
+// Package migrate imports Codex CLI config, credentials, command rules, MCP servers, notify hooks, prompts, skills, and sessions.
 package migrate
 
 import (
@@ -14,19 +13,18 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// How the record and /migrate call Codex CLI
+// Name identifies Codex CLI in migration records and CLI commands.
 const Name = "codex"
 
-// What the program is called
 const title = "Codex CLI"
 
-// Folder of the skills it brings
+// Category directory for imported Codex skills.
 const category = "codex"
 
-// Value the user may give: the profile of its config.toml to take
+// Form field name for selecting which Codex config profile to import.
 const profileField = "profile"
 
-// Options of Codex's setup
+// Migration option identifiers for Codex CLI.
 const (
 	optMemory    = "memory"
 	optModel     = "model"
@@ -43,35 +41,35 @@ const (
 )
 
 var options = []migrate.Option{
-	{ID: optMemory, Title: "Instructions and memories", About: "Its AGENTS.md and memories, as the agent's notes"},
-	{ID: optModel, Title: "Model and reasoning", About: "The model it answered with and how hard it reasoned"},
-	{ID: optProviders, Title: "Own providers", About: "Providers its config adds, at their addresses"},
-	{ID: optKeys, Title: "Keys", About: "Its OpenAI API key, into the profile's .env", Keys: true},
-	{ID: optSignIn, Title: "ChatGPT sign-in", About: "An account of ChatGPT that uses the sign-in Codex keeps"},
-	{ID: optApprovals, Title: "How it asks", About: "Its approval policy, as the approval mode"},
-	{ID: optRules, Title: "Command rules", About: "Commands its rules allow or forbid, as the allowlist and the denylist"},
-	{ID: optServers, Title: "MCP servers", About: "Its servers, their secrets with keys"},
-	{ID: optHooks, Title: "Notify program", About: "The program it ran when a turn ended, as a hook you allow"},
-	{ID: optPrompts, Title: "Prompts", About: "Your prompts, as skills"},
-	{ID: optSkills, Title: "Skills", About: "Your skills, scanned before they come"},
-	{ID: optSessions, Title: "Sessions", About: "Its conversations, as sessions here"},
+	{ID: optMemory, Title: "Instructions and memories", About: "AGENTS.md and memories as agent notes"},
+	{ID: optModel, Title: "Model and reasoning", About: "Default model and reasoning effort"},
+	{ID: optProviders, Title: "Own providers", About: "Custom providers from config.toml"},
+	{ID: optKeys, Title: "Keys", About: "OpenAI API key into the profile .env", Keys: true},
+	{ID: optSignIn, Title: "ChatGPT sign-in", About: "ChatGPT account reusing your Codex sign-in"},
+	{ID: optApprovals, Title: "How it asks", About: "Approval policy mapped to approval mode"},
+	{ID: optRules, Title: "Command rules", About: "Command prefix rules as allowlist and denylist"},
+	{ID: optServers, Title: "MCP servers", About: "MCP servers with secrets and keys"},
+	{ID: optHooks, Title: "Notify program", About: "Turn-end notify program imported as a hook requiring approval"},
+	{ID: optPrompts, Title: "Prompts", About: "Custom prompts converted to skills"},
+	{ID: optSkills, Title: "Skills", About: "Custom skills scanned before import"},
+	{ID: optSessions, Title: "Sessions", About: "Conversations imported as sessions"},
 }
 
 func Register(registry *migrate.Registry) {
 	registry.Register(migrate.Sources{{
 		Name:    Name,
 		Title:   title,
-		About:   "its instructions, model, providers, keys and sign-in, approvals, rules, MCP servers, prompts, skills and sessions",
+		About:   "instructions, model, providers, keys and sign-in, approvals, rules, MCP servers, prompts, skills, and sessions",
 		Find:    find,
 		Read:    read,
 		Options: options,
 		Presets: []migrate.Preset{{Name: "no-keys", Title: "Everything but keys", Options: every(optKeys)}},
 		Fields: []migrate.Field{{Name: profileField, Title: "Profile",
-			About: "Which profile of its config.toml to take, the one it uses by default when none is given."}},
+			About: "Profile in config.toml to import (defaults to the configured default profile)."}},
 	}})
 }
 
-// Options a preset takes: all that are on by default but those named
+// every returns all default-enabled option IDs excluding leave.
 func every(leave ...string) []string {
 	var out []string
 	for _, option := range options {
@@ -82,28 +80,28 @@ func every(leave ...string) []string {
 	return out
 }
 
-// Where Codex keeps its setup as the profile's environment names it: CODEX_HOME, otherwise .codex in the home folder
+// folder returns the Codex home directory from CODEX_HOME or ~/.codex.
 func folder(cfg *config.Config) string {
 	return fsx.ExpandFrom(cmp.Or(strings.TrimSpace(cfg.Getenv("CODEX_HOME")), filepath.Join("~", ".codex")), cfg.Getenv)
 }
 
 func find(cfg *config.Config) []migrate.Place {
 	if dir := folder(cfg); fsx.IsDir(dir) {
-		return []migrate.Place{{Path: dir, Label: "the folder of Codex CLI"}}
+		return []migrate.Place{{Path: dir, Label: "Codex CLI config directory"}}
 	}
 	return nil
 }
 
-// What one reading of Codex's setup works with and finds
+// reading accumulates migration items and diagnostics while scanning a Codex CLI directory.
 type reading struct {
 	root  string
 	ask   migrate.Ask
 	setup migrate.Setup
-	// Its config.toml as written, with the profile it uses laid over it, the profile, and where it was read from
+	// Raw config.toml and effective config after merging the selected profile.
 	raw, config map[string]any
 	configPath  string
 	profile     string
-	// Its auth.json
+	// Parsed auth.json contents.
 	auth     map[string]any
 	authPath string
 }
@@ -120,7 +118,7 @@ func (r *reading) left(text string) {
 	r.setup.Left = append(r.setup.Left, text)
 }
 
-// Where a value of its config comes from, as a user reads it: the profile's table when the profile sets it
+// from formats a config source path, including the active profile table when overridden.
 func (r *reading) from(names ...string) string {
 	if r.profile != "" {
 		if _, ok := migrate.Table(migrate.Table(r.raw, "profiles"), r.profile)[names[0]]; ok {
@@ -134,14 +132,14 @@ func read(_ context.Context, _ *config.Config, place migrate.Place, ask migrate.
 	r := &reading{root: place.Path, ask: ask, configPath: filepath.Join(place.Path, "config.toml"), authPath: filepath.Join(place.Path, "auth.json")}
 	raw, err := migrate.ReadTOML(r.configPath)
 	if err != nil {
-		r.note(err.Error() + ", so what its config sets stays out.")
+		r.note(err.Error() + "; skipping config settings.")
 	}
 	if raw == nil {
 		raw = map[string]any{}
 	}
 	r.raw, r.config = raw, r.laid(raw)
 	if r.auth, err = migrate.ReadJSON(r.authPath); err != nil {
-		r.note(err.Error() + ", so its key and sign-in stay out.")
+		r.note(err.Error() + "; skipping API key and sign-in.")
 	}
 	r.memory()
 	r.providers()
@@ -158,7 +156,7 @@ func read(_ context.Context, _ *config.Config, place migrate.Place, ask migrate.
 	return r.setup, nil
 }
 
-// Its config with the profile laid over it: the one the user names, otherwise the one its config names
+// laid overlays the selected or default Codex profile onto raw top-level settings.
 func (r *reading) laid(raw map[string]any) map[string]any {
 	profiles := migrate.Table(raw, "profiles")
 	r.profile = cmp.Or(strings.TrimSpace(r.ask.Values[profileField]), migrate.Text(raw["profile"]))
@@ -176,7 +174,7 @@ func (r *reading) laid(raw map[string]any) map[string]any {
 			names = append(names, name)
 		}
 		slices.Sort(names)
-		r.note("Its config has no profile " + r.profile + ", so its settings outside the profiles come. Its profiles: " +
+		r.note("Profile " + r.profile + " was not found in config.toml; using top-level settings only. Available profiles: " +
 			cmp.Or(strings.Join(names, ", "), "none") + ".")
 		r.profile = ""
 		return out
@@ -187,7 +185,7 @@ func (r *reading) laid(raw map[string]any) map[string]any {
 	return out
 }
 
-// Lists the sessions of Codex, as its session importer reads them
+// sessions discovers Codex rollout JSONL files for session import.
 func (r *reading) sessions() {
 	var paths []string
 	walk(filepath.Join(r.root, "sessions"), func(path string) {

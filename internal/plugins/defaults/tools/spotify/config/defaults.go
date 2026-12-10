@@ -7,7 +7,7 @@ import (
 	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 )
 
-// Permissions a sign-in may ask for, the ones of the tools first
+// OAuth scopes available for sign-in, starting with those used by the tools
 var scopes = config.Options(
 	config.Option{Value: "user-modify-playback-state", Title: "Control playback",
 		About: "Play, pause, skip, seek, adjust volume, and switch devices"},

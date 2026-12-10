@@ -13,26 +13,25 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/automation/cron/outages"
 )
 
-// ticking looks for due jobs at once, then when a job needs a look or a change wakes it.
-// It first releases the claims that ended processes left behind.
+// ticking releases orphaned fire claims at startup, then runs the check loop until ctx is canceled.
 func (s *Scheduler) ticking(ctx context.Context) {
 	for _, profile := range s.host.Starting() {
 		if released := s.recover(ctx, s.config.In(profile)); released > 0 {
-			log.Warn().Str("profile", profile).Int("fires", released).Msg("Scheduled job fires left by an exited process were released")
+			log.Warn().Str("profile", profile).Int("fires", released).Msg("Released stale job fire claims from exited process")
 		}
 	}
-	// A job another icebath writes into a profile this one runs wakes the sleep through the runner's watch
+	// Watch jobs.json files for changes made by other processes.
 	s.host.Watch(s.jobFiles)
 	failures := 0
 	for ctx.Err() == nil {
 		s.tick(ctx)
 		if s.pulse.ranOut() {
 			failures++
-			log.Warn().Int("ticks", failures).Msg("The open files ran out while looking for jobs due, so the next look waits longer")
+			log.Warn().Int("ticks", failures).Msg("Open file limit reached while checking jobs; backing off before next check")
 		} else {
 			failures = 0
 		}
-		// Taken before idle lists the profiles, so a change after that list closes it
+		// Subscribe to profile shift notifications before listing profiles to avoid missing updates.
 		shifted := s.host.Shifted()
 		var t *time.Timer
 		var timer <-chan time.Time
@@ -54,14 +53,14 @@ func (s *Scheduler) ticking(ctx context.Context) {
 	}
 }
 
-// jobFiles returns the jobs files that the last look read.
+// jobFiles returns the jobs.json paths observed during the last tick.
 func (s *Scheduler) jobFiles() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return slices.Clone(s.files)
 }
 
-// poke wakes the scheduler to look at the jobs again.
+// poke wakes the tick loop to re-check jobs immediately.
 func (s *Scheduler) poke() {
 	select {
 	case s.wake <- struct{}{}:
@@ -69,14 +68,13 @@ func (s *Scheduler) poke() {
 	}
 }
 
-// idle returns the sleep before the next look. Zero means only a wake starts the next look.
-// It sleeps until the earliest job needs a look, at most one Interval while an outside clock decides for a profile.
+// idle computes how long to sleep before the next check, or 0 to wait solely for wake signals.
 func (s *Scheduler) idle(failures int) time.Duration {
 	period := clocks.Wait(max(s.config.GetDuration(cronconfig.Tick), time.Second), failures)
 	if failures > 0 {
 		return period
 	}
-	// Each look drives an outside clock, so a profile it decides for is looked at every Interval
+	// Poll periodically while any profile uses an external clock.
 	capped := false
 	now := time.Now()
 	var earliest time.Time
@@ -118,9 +116,7 @@ func (s *Scheduler) idle(failures int) time.Duration {
 	return wait
 }
 
-// lookAt returns when the job next needs a look. A zero time means never.
-// A paused job waits for its resume time and a finished one for the end of its retention.
-// A due job waits for its provider's hold to end, and a running one for the end of its run.
+// lookAt returns when job next requires scheduler attention, or zero if none is needed.
 func lookAt(cfg *config.Config, store *Store, holds *outages.Book, job *Job, now time.Time, outside bool) time.Time {
 	switch {
 	case job.State == Paused:
@@ -132,7 +128,7 @@ func lookAt(cfg *config.Config, store *Store, holds *outages.Book, job *Job, now
 	}
 	at := job.NextRunAt
 	if outside {
-		// The outside clock fires the job, so this one looks only once the run is late past the allowance (clocks.Misfired)
+		// In external-clock mode, only wake locally after the misfire grace period expires.
 		misfire := cfg.GetDuration(cronconfig.Misfire)
 		if misfire <= 0 || !job.Schedule.Recurring() && (misfire > clocks.Once || now.Sub(at) > clocks.Once) {
 			return time.Time{}

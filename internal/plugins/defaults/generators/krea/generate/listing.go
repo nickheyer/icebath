@@ -24,7 +24,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// The tags Krea's API document files its endpoints under, which sort them into the lists below.
+// OpenAPI tags used to categorize Krea endpoints.
 var (
 	imageTags        = []string{"Krea", "Image"}
 	imageEnhanceTags = []string{"Image Enhance"}
@@ -33,26 +33,26 @@ var (
 )
 
 const (
-	// documentWait is the time limit for reading Krea's API document, and documentKept how long one read serves every list read from it.
+	// documentWait bounds OpenAPI spec fetch time, and documentKept sets its cache TTL.
 	documentWait = 90 * time.Second
 	documentKept = 5 * time.Minute
-	// documentMost is the most bytes of the API document read.
+	// documentMost caps the OpenAPI document download size in bytes.
 	documentMost = 64 << 20
-	// takesWait is the time limit for reading the current model's request facts, for callers without a context.
+	// takesWait bounds schema lookups for callers without a context.
 	takesWait = 30 * time.Second
 )
 
-// document is Krea's OpenAPI document as read: its operations by path, in the document's order.
+// document stores Krea's parsed OpenAPI spec with paths in declaration order.
 type document struct {
 	paths map[string]any
 	order []string
 	whole map[string]any
 }
 
-// documents keeps the API document's last read, so concurrent list reads share one document read.
+// documents caches Krea's OpenAPI document across concurrent listing calls.
 var documents = &generation.Catalogs[*document]{Retry: generation.Retry}
 
-// readDocument returns Krea's API document. One read serves every list read within a few minutes.
+// readDocument returns Krea's cached or freshly fetched OpenAPI document.
 func readDocument(ctx context.Context, cfg *config.Config) (*document, error) {
 	address := kreaconfig.BaseURL + kreaconfig.Document
 	var failure error
@@ -62,12 +62,12 @@ func readDocument(ctx context.Context, cfg *config.Config) (*document, error) {
 		return read, err == nil
 	})
 	if doc == nil {
-		return nil, cmp.Or(failure, errors.New("Krea's API document could not be read"))
+		return nil, cmp.Or(failure, errors.New("failed to read Krea OpenAPI document"))
 	}
 	return doc, nil
 }
 
-// fetchDocument reads the API document at the address through the environment's proxy.
+// fetchDocument downloads and parses Krea's OpenAPI specification.
 func fetchDocument(ctx context.Context, env httpx.Env, address string) (*document, error) {
 	ctx, cancel := context.WithTimeout(ctx, documentWait)
 	defer cancel()
@@ -106,7 +106,7 @@ func fetchDocument(ctx context.Context, env httpx.Env, address string) (*documen
 	return &document{paths: paths, order: order, whole: whole}, nil
 }
 
-// pathOrder returns the document's paths in the order the document writes them, nil when they can't be read in order.
+// pathOrder extracts OpenAPI path keys in declaration order, returning nil if streaming fails.
 func pathOrder(raw []byte) []string {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
@@ -154,7 +154,7 @@ func sortedKeys(object map[string]any) []string {
 	return out
 }
 
-// modelList returns Krea's endpoint list for the tags, each endpoint a model with the given kind.
+// modelList creates a generation.Listing filtered by the given OpenAPI tags.
 func modelList(cfg *config.Config, name string, kind generation.Kind, tags []string) generation.Listing {
 	return generation.Listing{Service: kreaconfig.Name, Name: name, Source: []string{kreaconfig.BaseURL + kreaconfig.Document},
 		Read: func(ctx context.Context) ([]generation.Model, error) {
@@ -181,8 +181,7 @@ func enhancerList(cfg *config.Config, kind generation.Kind) generation.Listing {
 	return modelList(cfg, "image-enhance", generation.Image, imageEnhanceTags)
 }
 
-// models returns the document's POST operations filed under any of the tags, each a model with the request schema, the facts and the
-// price the document states. A path that endpoint refuses is left out, so no picker lists it and no setting falls back to it.
+// models extracts valid POST endpoints matching any of tags along with their request schema and pricing.
 func (d *document) models(kind generation.Kind, tags []string) []generation.Model {
 	var out []generation.Model
 	for _, path := range d.order {
@@ -205,7 +204,7 @@ func (d *document) models(kind generation.Kind, tags []string) []generation.Mode
 	return out
 }
 
-// modalities returns a model's input types from its schema: text when a prompt alone fits the schema, image when it accepts a picture.
+// modalities infers supported input types ("text", "image") from a model schema.
 func modalities(in shape.Input, kind generation.Kind) []string {
 	var out []string
 	if in.Prompt() != "" && in.Fits(textAsk(kind)) {
@@ -217,7 +216,7 @@ func modalities(in shape.Input, kind generation.Kind) []string {
 	return out
 }
 
-// textAsk returns a text-only request for the kind.
+// textAsk builds a minimal text-only request probe for schema matching.
 func textAsk(kind generation.Kind) shape.Ask {
 	if kind == generation.Video {
 		return shape.Ask{Prompt: "-", Ratio: generation.DefaultVideoAspect}
@@ -225,13 +224,12 @@ func textAsk(kind generation.Kind) shape.Ask {
 	return shape.Ask{Prompt: "-", Shape: generation.DefaultAspect}
 }
 
-// fromText returns a test for listed models that work from a prompt only. An empty model setting picks the first model that passes it.
+// fromText returns a predicate matching models that accept text-only prompts.
 func fromText(kind generation.Kind) func(generation.Model) bool {
 	return func(m generation.Model) bool { return slices.Contains(m.Modalities, "text") }
 }
 
-// priceOf writes an endpoint's price from the document, such as $0.03 per request, or the range of its price points. It is empty when
-// the document does not state a price.
+// priceOf formats pricing from Krea's x-krea-pricing extension, or returns empty if unspecified.
 func priceOf(raw any) string {
 	pricing := generation.Object(raw)
 	var amounts []float64
@@ -262,13 +260,13 @@ func priceOf(raw any) string {
 	return price
 }
 
-// items returns an object's list under the key. It is nil when the key does not hold a list.
+// items returns the slice stored under key in value, or nil if absent or not a slice.
 func items(value any, key string) []any {
 	list, _ := generation.Object(value)[key].([]any)
 	return list
 }
 
-// texts returns a list's texts.
+// texts extracts non-empty strings from a JSON array.
 func texts(value any) []string {
 	list, _ := value.([]any)
 	var out []string
@@ -280,15 +278,14 @@ func texts(value any) []string {
 	return out
 }
 
-// kept returns a context that is already done, so a listing read through it gives the copy in the profile's cache folder and never asks
-// Krea.
+// kept returns an already-cancelled context so listing reads use only cached data.
 func kept() context.Context {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	return ctx
 }
 
-// withoutSchemas returns the rows without their schemas, which the pickers do not show.
+// withoutSchemas strips schemas from model rows before returning them to pickers.
 func withoutSchemas(rows []generation.Model) []generation.Model {
 	for i := range rows {
 		rows[i].Schema = nil
@@ -296,8 +293,7 @@ func withoutSchemas(rows []generation.Model) []generation.Model {
 	return rows
 }
 
-// chosenModel returns the call's model or the setting's model, otherwise the first listed model that works from a prompt only. An
-// unlisted model is used as set, with an unknown schema. The error explains plainly why a model is unavailable.
+// chosenModel resolves the model from asked, config, or the first text-capable listed model.
 func chosenModel(ctx context.Context, cfg *config.Config, kind generation.Kind, asked string) (generation.Model, error) {
 	list, setting := imageList(cfg), kreaconfig.Model
 	if kind == generation.Video {
@@ -312,7 +308,7 @@ func chosenModel(ctx context.Context, cfg *config.Config, kind generation.Kind, 
 	}
 	rows, err := generation.Listed(ctx, cfg, list, false)
 	if err != nil {
-		log.Debug().Err(err).Str("kind", string(kind)).Msg("Krea's models could not be listed, so the model is used as set")
+		log.Debug().Err(err).Str("kind", string(kind)).Msg("Failed to list Krea models, using configured model ID directly")
 	}
 	if m, ok := generation.FindModel(rows, id); ok {
 		return generation.Known(cfg, kreaconfig.Name, m), nil
@@ -320,8 +316,7 @@ func chosenModel(ctx context.Context, cfg *config.Config, kind generation.Kind, 
 	return generation.Known(cfg, kreaconfig.Name, generation.Model{ID: id, Kind: kind}), nil
 }
 
-// enhancerOf returns the kind's enhancer: the setting's enhancer, otherwise the first listed endpoint with an upscaler schema. It returns
-// false when the document does not list an enhancer.
+// enhancerOf resolves the configured upscaler endpoint or selects the first matching non-deprecated enhancer.
 func enhancerOf(ctx context.Context, cfg *config.Config, kind generation.Kind) (generation.Model, bool) {
 	setting := kreaconfig.UpscaleModel
 	if kind == generation.Video {
@@ -336,7 +331,7 @@ func enhancerOf(ctx context.Context, cfg *config.Config, kind generation.Kind) (
 		return generation.Known(cfg, kreaconfig.Name, m), true
 	}
 	if err != nil {
-		log.Debug().Err(err).Str("kind", string(kind)).Msg("Krea's enhancers could not be listed")
+		log.Debug().Err(err).Str("kind", string(kind)).Msg("Failed to list Krea enhancers")
 	}
 	for _, pass := range []bool{false, true} {
 		for _, m := range rows {
@@ -348,7 +343,7 @@ func enhancerOf(ctx context.Context, cfg *config.Config, kind generation.Kind) (
 	return generation.Model{}, false
 }
 
-// enhancerNames returns the kind's enhancers from the saved copy of Krea's document, for the upscale model settings.
+// enhancerNames returns cached enhancer options for upscale model settings.
 func enhancerNames(values *config.Config, kind string) []config.Option {
 	rows, _ := generation.Listed(kept(), values, enhancerList(values, generation.Kind(kind)), false)
 	out := make([]config.Option, 0, len(rows))

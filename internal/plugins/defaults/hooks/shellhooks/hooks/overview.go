@@ -14,43 +14,42 @@ import (
 	shellconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/hooks/shellhooks/config"
 )
 
-// One configured hook with its consent
+// View pairs a configured hook spec with its approval status and script drift metadata.
 type View struct {
 	Spec
-	// On the allowlist, so it runs
+	// Whether the hook is approved to run.
 	Allowed bool
-	// When it was allowed, empty when the allowlist does not say
+	// Approval timestamp from the allowlist, or empty if unavailable.
 	ApprovedAt string
-	// 1 when the script changed since it was allowed, 0 when it did not, -1 when that cannot be told. With its time then and now
+	// Drift is 1 if the script changed since approval, 0 if unchanged, and -1 if unknown.
 	Drift    int
 	DriftWas string
 	DriftNow string
 }
 
-// What checking one configured hook found
+// Check stores diagnostic findings and a sample run result for one configured hook.
 type Check struct {
-	// The script is there and can run as the command runs it
+	// Whether the script exists and has required permissions.
 	Runnable bool
 	Allowed  bool
-	// On the allowlist, a person having allowed it. false for a hook that runs with no approval of its own: one the launch accepted, or any
-	// while Run without asking is on
+	// True only when explicitly recorded in the allowlist (false for launch --accept-hooks or auto-accept).
 	Listed bool
-	// When it was allowed, empty when the allowlist does not say
+	// Approval timestamp from the allowlist, or empty if unavailable.
 	ApprovedAt string
-	// Whether the allowlist holds a script time to compare, with Drift as a View has it when it does
+	// Whether recorded script metadata was available to check for drift.
 	Compared bool
 	Drift    int
 	DriftWas string
 	DriftNow string
-	// Run on a sample event, nil for a hook that is not allowed or cannot run
+	// Sample run result, or nil if the hook is not approved or not runnable.
 	Run *Run
-	// What a finished run printed: empty, json or invalid
+	// Parsed output classification: empty, json, or invalid.
 	Output string
-	// How many of the findings are problems
+	// Number of diagnostic problems found.
 	Problems int
 }
 
-// Events a shell hook may be set on: every point but those whose answer a command cannot give
+// Events returns hook point names that support shell hooks.
 func Events() []string {
 	var out []string
 	for _, name := range hooks.Points() {
@@ -61,7 +60,7 @@ func Events() []string {
 	return out
 }
 
-// Names the events setting keeps hooks under that no shell hook runs on, sorted: their hooks are left out
+// Ignored returns sorted event keys in the shell hooks config that do not support shell hooks.
 func Ignored(cfg *config.Config) []string {
 	block, _ := cfg.Written(shellconfig.Events).(map[string]any)
 	var out []string
@@ -73,15 +72,15 @@ func Ignored(cfg *config.Config) []string {
 	return out
 }
 
-// Every configured hook of the profile with its consent, and every outbound webhook
+// Overview returns configured hook views with approval and drift details alongside configured outbound webhooks.
 func (r *Registrant) Overview(cfg *config.Config) ([]View, []*Target, error) {
 	specs := r.Configured(cfg)
 	targets := r.Targets(cfg)
 	views := make([]View, 0, len(specs))
-	// One read of the allowlist gives both what is allowed and the approval of each hook
+	// Read the allowlist once to get both approval status and entry metadata.
 	list := r.list(cfg)
 	allowed := r.consented(cfg, list.pairs)
-	// Each script as it is now, by the command that runs it, so a script several hooks run is looked at once
+	// Deduplicate current script mtime/digest lookups across hooks sharing the same command.
 	scripts := map[string]scriptNow{}
 	for _, spec := range specs {
 		view := View{Spec: spec, Allowed: allowed[spec.pair()], Drift: -1}
@@ -104,7 +103,7 @@ func (r *Registrant) Overview(cfg *config.Config) ([]View, []*Target, error) {
 	return views, targets, nil
 }
 
-// A hook's script as it is now: its time as the allowlist writes it and the digest of its bytes, each empty when it is missing
+// scriptNow captures the current modification timestamp and SHA-256 digest of a hook script.
 type scriptNow struct {
 	at, sum string
 }
@@ -114,9 +113,8 @@ func scriptOf(command string) scriptNow {
 	return scriptNow{at: at, sum: ScriptDigest(command)}
 }
 
-// drift reports whether the hook's script changed since it was allowed. It compares digests when the approval has a digest, because a
-// script changed in its approval's clock tick, or restored with an older time, has a misleading time. Otherwise it compares the script's
-// current time. It returns 1 when the script changed, 0 when it did not and -1 when this is unknown, with the recorded and current times
+// drift checks whether a hook script changed since approval using its digest when recorded, falling back to mtime.
+// It returns 1 if changed, 0 if unchanged, and -1 if unknown, along with recorded and current timestamps.
 func drift(now scriptNow, entry map[string]any) (int, string, string, error) {
 	recorded := entry["script_mtime_at_approval"]
 	at := show(recorded)
@@ -132,14 +130,14 @@ func drift(now scriptNow, entry map[string]any) (int, string, string, error) {
 	return driftByTime(now.at, recorded, at)
 }
 
-// driftByTime reports whether the hook's script changed since it was allowed, using only its time, for an approval without a digest
+// driftByTime compares script modification timestamps when no approval digest was recorded.
 func driftByTime(now string, recorded any, at string) (int, string, string, error) {
 	if now == "" || !config.Truthy(recorded) {
 		return -1, at, now, nil
 	}
 	text, ok := recorded.(string)
 	if !ok {
-		return 0, at, now, fmt.Errorf("The allowlist keeps the time of the hook script as %s, where it should be text.", kindOf(recorded))
+		return 0, at, now, fmt.Errorf("Allowlist stores script mtime as %s instead of a string.", kindOf(recorded))
 	}
 	switch {
 	case now > text:
@@ -150,8 +148,7 @@ func driftByTime(now string, recorded any, at string) (int, string, string, erro
 	return -1, at, now, nil
 }
 
-// Sample event of the point for a run of a hook: the example the hooks declare of the event the point fires, so a hook is tried on every
-// field it is handed when the point fires, naming the tool when one is given. No field for a name that is no point
+// Sample builds an example payload for event, optionally overriding tool_name.
 func Sample(event, tool string) map[string]any {
 	payload, ok := hooks.Example(event)
 	if !ok {
@@ -163,8 +160,7 @@ func Sample(event, tool string) map[string]any {
 	return payload
 }
 
-// What a shell hook of the event reads on its input when the event fires, as indented JSON a user reads, made of the sample event: the
-// event's name, the tool and its arguments, the session, the folder and the profile, and every other field of the event under extra
+// Input formats the sample JSON payload passed to a shell hook stdin for event.
 func Input(ctx context.Context, cfg *config.Config, event string) (string, error) {
 	compact, err := raw(input(ctx, cfg, event, Sample(event, "")))
 	if err != nil {
@@ -177,8 +173,7 @@ func Input(ctx context.Context, cfg *config.Config, event string) (string, error
 	return out.String(), nil
 }
 
-// Runs every configured hook of the event once on its sample event, the fields given laid over it. With a tool, only the hooks of tool
-// calls whose matcher names it. The hooks it ran, each with how it went
+// Test runs matching configured hooks for event once against a sample payload overlaid with fields.
 func (r *Registrant) Test(ctx context.Context, cfg *config.Config, event, tool string, fields map[string]any) ([]Spec, []*Run, error) {
 	payload := Sample(event, tool)
 	for k, v := range fields {
@@ -211,17 +206,16 @@ func (r *Registrant) Test(ctx context.Context, cfg *config.Config, event, tool s
 	return specs, runs, nil
 }
 
-// Runs one configured hook once on its sample event, naming the tool when one is given
+// TestOne runs a single configured hook once against a sample event payload.
 func (r *Registrant) TestOne(ctx context.Context, cfg *config.Config, event, command, tool string) (*Run, error) {
 	spec, ok := r.Find(cfg, event, command)
 	if !ok {
-		return nil, &Refusal{Message: "There is no hook " + command + " on " + title(event) + "."}
+		return nil, &Refusal{Message: "Hook " + command + " was not found on " + title(event) + "."}
 	}
 	return r.once(ctx, cfg, spec, Sample(event, tool))
 }
 
-// Checks a configured hook: whether its script can run, whether it is allowed and unchanged since, and how a run of an allowed hook that
-// can run ends on its sample event
+// Check inspects a hook for runnability, approval, and drift, then executes a sample run if ready.
 func (r *Registrant) Check(ctx context.Context, cfg *config.Config, spec Spec) (*Check, error) {
 	check, err := r.Inspect(cfg, spec)
 	if err != nil || !check.Allowed || !check.Runnable {
@@ -246,7 +240,7 @@ func (r *Registrant) Check(ctx context.Context, cfg *config.Config, spec Spec) (
 	return check, nil
 }
 
-// Looks at a configured hook without running it: whether its script can run, and whether it is allowed and unchanged since
+// Inspect checks a hook's runnability, approval status, and script drift without executing it.
 func (r *Registrant) Inspect(cfg *config.Config, spec Spec) (*Check, error) {
 	check := &Check{Runnable: Runnable(spec.Command), Drift: -1}
 	if !check.Runnable {
@@ -254,7 +248,7 @@ func (r *Registrant) Inspect(cfg *config.Config, spec Spec) (*Check, error) {
 	}
 	list := r.list(cfg)
 	entry, allowed := list.entries[spec.pair()], r.consented(cfg, list.pairs)
-	// A hook runs once the allowlist holds it, the launch accepted it or Run without asking lets every hook run, as the list of hooks says it
+	// A hook can run when present in the allowlist, accepted for this launch, or permitted by auto-accept.
 	if check.Allowed = len(entry) > 0 || allowed[spec.pair()] || cfg.GetBool(shellconfig.AutoAccept); !check.Allowed {
 		check.Problems++
 		return check, nil

@@ -19,23 +19,22 @@ import (
 
 type commands struct {
 	skills *skills.Registry
-	// The commands as they stood before the skills' were registered, whose names a skill's command never takes
+	// Commands registered before skills; their names cannot be overridden by skill commands.
 	earlier *slash.Registry
 }
 
-// Registers the commands of skills, the commands registered before them kept from skills. What says a name is taken in a profile
+// Register installs built-in skill slash commands while protecting pre-existing command names.
 func Register(registry *slash.Registry, skillset *skills.Registry) skills.TakenIn {
 	c := &commands{skills: skillset, earlier: registry.Snapshot()}
 	registry.Register(c)
 	return c.taken
 }
 
-// Names taken in the profile of the settings: those of the commands registered before the skills', read now so the quick commands and
-// plugin commands of the profile count, and those of the skills' own commands
+// taken reports names already claimed in cfg by built-in commands or earlier non-project commands.
 func (c *commands) taken(cfg *config.Config) skills.Taken {
 	names := map[string]bool{}
 	for _, command := range slices.Concat(c.earlier.Commands(cfg), c.own()) {
-		// A command of a project takes no name from the commands of the skills, which every session has
+		// Project-scoped commands do not block global skill command names.
 		if len(command.Folders) > 0 {
 			continue
 		}
@@ -51,22 +50,21 @@ func (c *commands) taken(cfg *config.Config) skills.Taken {
 
 func (c *commands) own() []slash.Command {
 	return []slash.Command{
-		{Name: "reload-skills", Aliases: []string{"reload_skills"}, Help: "Read the skills folders again", Run: c.reload},
-		{Name: "bundles", Help: "List the skill bundles", Run: c.bundles},
-		{Name: "learn", Usage: "<what to learn from>", Help: "Make a skill from a folder, a page or this session", Run: c.learn},
-		{Name: "skills", Usage: waitingUsage, Help: "Review the changes to skills that wait for your approval", Run: c.waiting},
+		{Name: "reload-skills", Aliases: []string{"reload_skills"}, Help: "Reload skills directories", Run: c.reload},
+		{Name: "bundles", Help: "List skill bundles", Run: c.bundles},
+		{Name: "learn", Usage: "<what to learn from>", Help: "Create a skill from a folder, URL, or session", Run: c.learn},
+		{Name: "skills", Usage: waitingUsage, Help: "Review pending skill changes", Run: c.waiting},
 	}
 }
 
-// The commands of skills, then the slash command of every skill and bundle of the profile of the settings, then those of the skills each
-// project the profile trusts keeps in its own folder, which run in sessions working in that project. What they are never hangs on the
-// folder this process was started in, which the sessions of other windows do not share
+// Commands returns built-in skill commands followed by skill and bundle slash commands
+// for the profile and its trusted project directories.
 func (c *commands) Commands(cfg *config.Config) []slash.Command {
 	out := c.own()
 	taken := c.taken(cfg)
 	profile := c.skills.Scope(cfg, "")
 	table := slashTable(profile, taken)
-	// Project of each command a trusted project brings, by its key
+	// Maps trusted project skill command keys to their project directory names.
 	projects := map[string]string{}
 	for _, entry := range profile.TrustedDirs() {
 		root := fsx.ExpandHome(entry)
@@ -79,12 +77,12 @@ func (c *commands) Commands(cfg *config.Config) []slash.Command {
 			}
 		}
 	}
-	// How skills stand in each app, read from the settings once for every command
+	// Per-surface enabled states for skills in this profile.
 	standings := make([]skills.Standing, len(skills.Surfaces))
 	for i, surface := range skills.Surfaces {
 		standings[i] = profile.Standing(surface.Name)
 	}
-	// How often each skill was used and which came with icebath, which the list of commands ranks skills by, read once for every command
+	// Usage counts and bundled origins used to rank skill commands.
 	usage, err := profile.Usage()
 	if err != nil {
 		usage = map[string]*skills.Record{}
@@ -102,9 +100,9 @@ func (c *commands) Commands(cfg *config.Config) []slash.Command {
 			}
 		}
 		if project := projects[key]; project != "" {
-			help = cmp.Or(strings.TrimRight(strings.TrimSpace(help), "."), "A skill") + ", of the project " + project
+			help = cmp.Or(strings.TrimRight(strings.TrimSpace(help), "."), "Skill") + " (from project " + project + ")"
 		}
-		// A skill turned off in one app alone has its command left out of that app's list
+		// Exclude commands disabled on a specific surface from that surface's command list.
 		var off []string
 		for i, surface := range skills.Surfaces {
 			if len(command.Skills) == 0 && standings[i].State(command.Name, command.Name) == skills.OffHere {
@@ -123,7 +121,7 @@ func (c *commands) Commands(cfg *config.Config) []slash.Command {
 	return out
 }
 
-// Slash commands of the skills and bundles of a scope, those of its skills alone when its bundles can't be read
+// slashTable returns skill and bundle slash commands for scope, falling back to only skills on bundle error.
 func slashTable(scope *skills.Scope, taken skills.Taken) map[string]skills.Command {
 	table, err := scope.Slash(taken)
 	if err != nil {
@@ -132,18 +130,17 @@ func slashTable(scope *skills.Scope, taken skills.Taken) map[string]skills.Comma
 	return table
 }
 
-// Scope of the session a command runs in: the settings of its profile with the session's own over them, the folder it works in and the
-// surface it is shown on
+// scope resolves the session skills.Scope from the slash call configuration, working directory, and surface.
 func (c *commands) scope(ctx context.Context, call *slash.Call) (*skills.Scope, error) {
 	if call.Config == nil {
-		return nil, errors.New("Skill commands run only in a session.")
+		return nil, errors.New("Skill commands only run inside a session.")
 	}
 	scope := c.skills.Scope(call.Config, call.Cwd)
 	scope.Session, scope.Platform = call.SessionID, call.Platform
 	return scope, scope.Seed(ctx)
 }
 
-// Sends the skills of a command, more skills it stacks and the user's instruction to the model as the user's message
+// invoke submits the resolved skill or bundle payload and user argument as a session message.
 func (c *commands) invoke(ctx context.Context, key string, call *slash.Call) (string, error) {
 	scope, err := c.scope(ctx, call)
 	if err != nil {
@@ -156,9 +153,9 @@ func (c *commands) invoke(ctx context.Context, key string, call *slash.Call) (st
 		return "", err
 	}
 	if !ok {
-		// A command every app of the profile has that this one leaves out is of a skill turned off here alone
+		// Distinguish globally known commands that are disabled on the current app from unknown commands.
 		if _, listed := slashTable(c.skills.Scope(scope.Config, scope.Cwd), taken)[key]; listed {
-			return "", fmt.Errorf("/%s is off in this app. Turn it on in /skills.", key)
+			return "", fmt.Errorf("/%s is disabled in this app. Enable it in /skills.", key)
 		}
 		return "", fmt.Errorf("No skill or bundle named /%s is available in this session.", key)
 	}
@@ -166,7 +163,7 @@ func (c *commands) invoke(ctx context.Context, key string, call *slash.Call) (st
 		return "", err
 	}
 	if len(invocation.Missing) > 0 {
-		return "These skills are missing, so they were left out: " + strings.Join(invocation.Missing, ", ") + ".", nil
+		return "Skipped missing skills: " + strings.Join(invocation.Missing, ", ") + ".", nil
 	}
 	return "", nil
 }
@@ -178,11 +175,11 @@ func (c *commands) reload(ctx context.Context, call *slash.Call) (string, error)
 	}
 	reloaded, err := scope.Reload(c.taken(scope.Config))
 	if err != nil {
-		return "", fmt.Errorf("The skills could not be read again: %s", strs.Sentence(err.Error()))
+		return "", fmt.Errorf("Failed to reload skills: %s", strs.Sentence(err.Error()))
 	}
-	lines := []string{"**Read the skills again**", ""}
+	lines := []string{"**Skills reloaded**", ""}
 	if len(reloaded.Added) == 0 && len(reloaded.Removed) == 0 {
-		lines = append(lines, "No skill was added or removed.")
+		lines = append(lines, "No skills added or removed.")
 	}
 	for _, group := range []struct {
 		header   string
@@ -211,10 +208,10 @@ func (c *commands) bundles(ctx context.Context, call *slash.Call) (string, error
 	}
 	bundles, err := scope.BundleList()
 	if err != nil {
-		return "", fmt.Errorf("The skill bundles can't be read: %s", strs.Sentence(err.Error()))
+		return "", fmt.Errorf("Failed to read skill bundles: %s", strs.Sentence(err.Error()))
 	}
 	if len(bundles) == 0 {
-		return "No skill bundles yet.", nil
+		return "No skill bundles configured.", nil
 	}
 	lines := []string{fmt.Sprintf("**%s:**", strs.Count(len(bundles), "skill bundle"))}
 	for _, bundle := range bundles {
@@ -224,7 +221,7 @@ func (c *commands) bundles(ctx context.Context, call *slash.Call) (string, error
 		}
 		lines = append(lines, fmt.Sprintf("- `/%s`: %s", bundle.Slug, said))
 	}
-	return strings.Join(append(lines, "", "Type a bundle's command to load all its skills."), "\n"), nil
+	return strings.Join(append(lines, "", "Run a bundle command to load all of its skills."), "\n"), nil
 }
 
 func (c *commands) learn(ctx context.Context, call *slash.Call) (string, error) {

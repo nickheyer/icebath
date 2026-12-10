@@ -2,5 +2,5 @@
 
 package server
 
-// Caps nothing: no allocator of glibc can be reached from this build, as on macOS, Windows, Android and builds that load no C code
+// capArenas is a no-op on builds without glibc (macOS, Windows, Android, or pure-Go builds).
 func capArenas(int, *Limits) {}

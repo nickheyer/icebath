@@ -19,13 +19,12 @@ func Register(registry *status.Registry, hooks *server.Service) {
 	registry.Register(report{hooks: hooks})
 }
 
-// The webhooks of the profile: how many and whether the listener takes their events at every depth. Where the listener is, whether the
-// events of the profile are taken, and each webhook with its address and what it does in the full one
+// Sections reports webhook listener health and per-webhook configuration for the profile.
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	cfg := ask.Config
 	hooks, addresses, err := r.hooks.Hooks(cfg)
 	if err != nil {
-		return []status.Section{{Name: status.Automation, Rows: []status.Row{{Label: "Webhooks", Value: "Can't be read", Mark: status.Bad,
+		return []status.Section{{Name: status.Automation, Rows: []status.Row{{Label: "Webhooks", Value: "Cannot be read", Mark: status.Bad,
 			Notes: []string{strs.Full(err.Error())}}}}}
 	}
 	if len(hooks) == 0 {
@@ -38,9 +37,9 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	row := status.Row{Label: "Webhooks", Value: strs.Count(len(hooks), "webhook"), Mark: status.Good}
 	switch {
 	case !listener.GetEnabled():
-		row.Value, row.Mark = row.Value+", the listener is turned off", status.Warn
+		row.Value, row.Mark = row.Value+", listener disabled", status.Warn
 	case !listener.GetListening():
-		row.Value, row.Mark = row.Value+", nothing listens", status.Bad
+		row.Value, row.Mark = row.Value+", not listening", status.Bad
 		if problem := listener.GetProblem(); problem != "" {
 			row.Notes = append(row.Notes, strs.Full(problem))
 		}
@@ -53,22 +52,22 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		return []status.Section{{Name: status.Automation, Rows: []status.Row{row}}}
 	}
 	if listener.GetListening() && !listener.GetHere() {
-		row.Notes = append(row.Notes, "Another icebath on this computer runs the listener and forwards events for this icebath's profiles.")
+		row.Notes = append(row.Notes, "Another icebath process runs the listener and forwards events for this instance's profiles.")
 	}
 	for i, hook := range hooks {
 		item := status.Row{Label: hook.Name, Value: addresses[i], Mark: status.Good}
 		if hook.Disabled {
 			item.Mark = status.Off
-			item.Value += ", turned off"
+			item.Value += ", disabled"
 		}
 		if hook.Declared {
-			declared := status.Row{Label: "Declared", Value: "In the settings at " + hook.Setting}
+			declared := status.Row{Label: "Declared", Value: "In settings at " + hook.Setting}
 			if hook.Managed != "" {
-				declared.Value = "By your administrator, at " + hook.Setting
+				declared.Value = "By administrator at " + hook.Setting
 			}
 			if hook.Problem != "" {
 				item.Mark, declared.Mark = status.Bad, status.Bad
-				declared.Notes = append(declared.Notes, "It does not accept events until it is valid. "+hook.Problem)
+				declared.Notes = append(declared.Notes, "Events are rejected until this route is valid. "+hook.Problem)
 			}
 			item.Rows = append(item.Rows, declared)
 		}
@@ -77,7 +76,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		case hook.CronJob != "":
 			does = "Runs the scheduled job " + hook.CronJob
 		case hook.DeliverOnly:
-			does = "Delivers the event unchanged"
+			does = "Delivers payload unchanged"
 		}
 		if hook.Deliver != "" {
 			does += ", delivered to " + hook.Deliver
@@ -88,15 +87,15 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		}
 		switch scheme, _ := hooksig.Named(hook.Scheme); {
 		case hook.Unsigned:
-			item.Rows = append(item.Rows, status.Row{Label: "Signature", Value: "None asked", Mark: status.Warn})
+			item.Rows = append(item.Rows, status.Row{Label: "Signature", Value: "None required", Mark: status.Warn})
 		case hook.Kind == "":
 			signature := status.Row{Label: "Signature", Value: scheme.Title}
 			if scheme.Replayable {
 				signature.Mark = status.Warn
-				signature.Notes = append(signature.Notes, "It has no timestamp, so anyone who saw an event can replay it.")
+				signature.Notes = append(signature.Notes, "No timestamp; vulnerable to replay attacks.")
 			}
 			if hook.Previous != "" && time.Now().Before(hook.PreviousUntil) {
-				signature.Notes = append(signature.Notes, "The secret before its last rotation is taken too until "+
+				signature.Notes = append(signature.Notes, "Previous secret remains accepted until "+
 					hook.PreviousUntil.Local().Format("Jan 2 15:04")+".")
 			}
 			item.Rows = append(item.Rows, signature)

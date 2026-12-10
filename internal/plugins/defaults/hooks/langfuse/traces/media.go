@@ -18,26 +18,26 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Tries of each step of an upload, as alpha made them
+// uploadTries is the retry limit for each media upload step.
 const uploadTries = 3
 
-// Most of an answer of Langfuse that is read
+// answerRead limits HTTP error response body reads.
 const answerRead = 64 << 10
 
-// One image or video a batch names by its reference, to go up to Langfuse's media once the batch went
+// upload stores a pending media attachment referenced by an exported span.
 type upload struct {
-	// Id the reference names, the media's kind and the base64 of its SHA-256, and its bytes
+	// Media ID, MIME type, base64 SHA-256 hash, and raw bytes.
 	ID   string `json:"id"`
 	Mime string `json:"mime"`
 	Hash string `json:"hash"`
 	Data []byte `json:"data"`
-	// Trace and observation it is of, as hex, and the field of the observation that names it
+	// Hex trace/span IDs and observation field name.
 	Trace string `json:"trace"`
 	Span  string `json:"span"`
 	Field string `json:"field"`
 }
 
-// Failure of a request to Langfuse with its status, zero when nothing answered
+// refusal represents a failed Langfuse API or storage request.
 type refusal struct {
 	status int
 	said   string
@@ -48,7 +48,7 @@ func (r *refusal) Error() string {
 	return r.said
 }
 
-// Status Langfuse answered a request that failed with, zero when nothing answered
+// Answer returns the HTTP status code from a refusal error, or 0 if unavailable.
 func Answer(err error) int {
 	if failure, ok := errors.AsType[*refusal](err); ok {
 		return failure.status
@@ -56,21 +56,20 @@ func Answer(err error) int {
 	return 0
 }
 
-// Whether a later try of what failed may go: nothing answered, Langfuse asked for fewer requests, or it failed itself
+// retried reports whether an export or upload error is transient and eligible for retry.
 func retried(err error) bool {
 	failure, ok := errors.AsType[*refusal](err)
 	return !ok || failure.status == 0 || failure.status == http.StatusRequestTimeout || failure.status == http.StatusTooManyRequests ||
 		failure.status >= 500
 }
 
-// Client of the profile's requests to Langfuse: the proxy and authorities of its environment, the time a request has, no redirect
-// followed, so a key never goes to an address the settings do not name
+// client builds an HTTP client without redirect following so credentials never leak to other hosts.
 func client(cfg *config.Config, limit time.Duration) *http.Client {
 	return &http.Client{Transport: httpx.Transport(cfg.Getenv), Timeout: limit,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }
 
-// The headers every request to Langfuse carries: the project's keys, and what alpha said of the SDK
+// headers sets Langfuse authentication and SDK identification headers.
 func headers(request *http.Request, target Target) {
 	request.SetBasicAuth(target.Public, target.Secret)
 	request.Header.Set("x-langfuse-sdk-name", sdkName)
@@ -79,7 +78,7 @@ func headers(request *http.Request, target Target) {
 	request.Header.Set("User-Agent", "icebath/"+build())
 }
 
-// What Langfuse answered as a user reads it: the status and the message it gave
+// answered formats an HTTP status line and optional JSON error message.
 func answered(response *http.Response, data []byte) string {
 	said := response.Status
 	var body any
@@ -91,7 +90,7 @@ func answered(response *http.Response, data []byte) string {
 	return said
 }
 
-// One JSON call to Langfuse's public API, its answer read into out when it is given
+// call executes one JSON API request against Langfuse and decodes any response into out.
 func call(ctx context.Context, web *http.Client, target Target, method, path string, body, out any) error {
 	payload, err := json.Marshal(body)
 	if err != nil {
@@ -99,19 +98,19 @@ func call(ctx context.Context, web *http.Client, target Target, method, path str
 	}
 	request, err := http.NewRequestWithContext(ctx, method, target.Base+path, bytes.NewReader(payload))
 	if err != nil {
-		return &refusal{said: "The Langfuse address " + target.Shown + " is not a valid request address."}
+		return &refusal{said: "Invalid Langfuse address: " + target.Shown + "."}
 	}
 	headers(request, target)
 	request.Header.Set("Content-Type", "application/json")
 	response, err := web.Do(request)
 	if err != nil {
-		return &refusal{said: "Langfuse at " + target.Shown + " can't be reached: " + httpx.Unaddressed(err).Error() + "."}
+		return &refusal{said: "Langfuse at " + target.Shown + " is unreachable: " + httpx.Unaddressed(err).Error() + "."}
 	}
 	defer response.Body.Close()
 	data, _ := io.ReadAll(io.LimitReader(response.Body, answerRead))
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		after, _ := httpx.RetryAfter(response.Header.Get("Retry-After"))
-		return &refusal{status: response.StatusCode, said: "Langfuse answered " + answered(response, data) + ".", after: after}
+		return &refusal{status: response.StatusCode, said: "Langfuse returned " + answered(response, data) + ".", after: after}
 	}
 	if out != nil && len(data) > 0 {
 		return json.Unmarshal(data, out)
@@ -119,7 +118,7 @@ func call(ctx context.Context, web *http.Client, target Target, method, path str
 	return nil
 }
 
-// Runs a step up to three times, waiting a random part of a second, then twice that, between tries. A refusal no later try changes ends it
+// tried retries step up to uploadTries times with jittered exponential backoff.
 func tried(ctx context.Context, step func() error) error {
 	wait := time.Second
 	var err error
@@ -138,8 +137,7 @@ func tried(ctx context.Context, step func() error) error {
 	return err
 }
 
-// Puts one image or video up to Langfuse's media as alpha did: asks for the place to put it, puts it there unless Langfuse has it already,
-// then tells Langfuse how that went
+// upload creates a Langfuse media upload slot, uploads the payload, and reports upload status.
 func (t *Traces) upload(ctx context.Context, cfg *config.Config, target Target, u upload) error {
 	web := client(cfg, max(cfg.GetDuration(langfuseconfig.Timeout), time.Second)*4)
 	var place struct {
@@ -157,7 +155,7 @@ func (t *Traces) upload(ctx context.Context, cfg *config.Config, target Target, 
 		return nil
 	}
 	if place.MediaID != "" && place.MediaID != u.ID {
-		return fmt.Errorf("Langfuse named the media %s where icebath named it %s, so it was not put up.", place.MediaID, u.ID)
+		return fmt.Errorf("Langfuse returned media ID %s instead of expected %s; skipping upload.", place.MediaID, u.ID)
 	}
 	address := *place.UploadURL
 	status, said := 0, ""
@@ -165,7 +163,7 @@ func (t *Traces) upload(ctx context.Context, cfg *config.Config, target Target, 
 	err = tried(ctx, func() error {
 		put, err := http.NewRequestWithContext(ctx, http.MethodPut, address, bytes.NewReader(u.Data))
 		if err != nil {
-			return &refusal{said: "Langfuse gave a place for the media that a request can't go to."}
+			return &refusal{said: "Langfuse returned an invalid media upload URL."}
 		}
 		put.Header.Set("Content-Type", u.Mime)
 		if !strings.Contains(address, "storage.googleapis.com") {
@@ -174,20 +172,20 @@ func (t *Traces) upload(ctx context.Context, cfg *config.Config, target Target, 
 		}
 		response, err := web.Do(put)
 		if err != nil {
-			return &refusal{said: "Langfuse's media storage can't be reached: " + httpx.Unaddressed(err).Error() + "."}
+			return &refusal{said: "Langfuse media storage is unreachable: " + httpx.Unaddressed(err).Error() + "."}
 		}
 		defer response.Body.Close()
 		data, _ := io.ReadAll(io.LimitReader(response.Body, answerRead))
 		status, said = response.StatusCode, ""
 		if response.StatusCode < 200 || response.StatusCode >= 300 {
-			// The storage's answer goes to Langfuse as a trace field, the upload's error log, cut like other logged text
+			// Clip storage error response before reporting it back to Langfuse.
 			said = strs.Clip(string(data), 2000)
-			return &refusal{status: response.StatusCode, said: "Langfuse's media storage answered " + response.Status + "."}
+			return &refusal{status: response.StatusCode, said: "Langfuse media storage returned " + response.Status + "."}
 		}
 		return nil
 	})
 	took := time.Since(began).Milliseconds()
-	// A put that never reached the storage is not told to Langfuse, as alpha told it only what the storage answered
+	// Skip status patch if the upload request never reached storage.
 	if failure, ok := errors.AsType[*refusal](err); err != nil && (!ok || failure.status == 0) {
 		return err
 	}
@@ -198,7 +196,7 @@ func (t *Traces) upload(ctx context.Context, cfg *config.Config, target Target, 
 	return errors.Join(err, patched)
 }
 
-// The time now as Langfuse's API takes one
+// now returns the current UTC timestamp formatted for the Langfuse media API.
 func now() string {
 	return time.Now().UTC().Format("2006-01-02T15:04:05.000000Z")
 }

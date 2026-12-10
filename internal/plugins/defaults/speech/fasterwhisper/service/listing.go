@@ -19,8 +19,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/httpx"
 )
 
-// table prints the installed faster-whisper's own list of the models it downloads by name, each with the Hugging Face repository it
-// downloads that name from when the package states it.
+// table is a Python snippet that prints faster-whisper's built-in model names and Hugging Face repositories.
 const table = `import json
 from faster_whisper import available_models
 try:
@@ -32,12 +31,11 @@ if not isinstance(repos, dict):
 print(json.dumps([{"name": str(n), "repo": repos.get(n)} for n in available_models()]))
 `
 
-// hubSearch finds Hugging Face model repositories for faster-whisper's runtime: repositories in its library made for speech recognition,
-// the most downloaded first.
+// hubSearch queries Hugging Face for the most downloaded CTranslate2 ASR models.
 var hubSearch = url.Values{"library": {"ctranslate2"}, "pipeline_tag": {"automatic-speech-recognition"}, "sort": {"downloads"},
 	"direction": {"-1"}, "limit": {"30"}}
 
-// hubBase returns the environment's Hugging Face address: HF_ENDPOINT when it is set, otherwise huggingface.co.
+// hubBase returns HF_ENDPOINT if set, otherwise https://huggingface.co.
 func hubBase(env httpx.Env) string {
 	if base := strings.TrimRight(strings.TrimSpace(env("HF_ENDPOINT")), "/"); base != "" {
 		return base
@@ -53,8 +51,7 @@ func hubHeaders(env httpx.Env) map[string]string {
 	return headers
 }
 
-// models returns the listing of the models faster-whisper offers: first the installed package's own list in its order, then the Hugging
-// Face repositories its runtime loads, each with the size of its files and the languages its model card states.
+// models lists faster-whisper's built-in models followed by compatible Hugging Face repositories with sizes and languages.
 func models(job *speech.Job) speech.List {
 	env := httpx.Env(job.Config.Getenv)
 	installed := job.Provisioned(config.Extra)
@@ -84,7 +81,7 @@ func models(job *speech.Job) speech.List {
 		}}
 }
 
-// packaged returns the installed package's own list of models, none while the package is not installed.
+// packaged returns faster-whisper's built-in models, or nil if the package set is not installed.
 func packaged(ctx context.Context, job *speech.Job, installed bool) ([]speech.Row, error) {
 	if !installed {
 		return nil, nil
@@ -118,8 +115,7 @@ func packaged(ctx context.Context, job *speech.Job, installed bool) ([]speech.Ro
 	return rows, nil
 }
 
-// describe fills each row that names a Hugging Face repository with the size of the repository's files and the languages its model card
-// states, a few repositories at a time. A repository that can't be read is listed without them.
+// describe populates file sizes and supported languages from Hugging Face concurrently, ignoring per-repo errors.
 func describe(ctx context.Context, env httpx.Env, rows []speech.Row) {
 	var wait sync.WaitGroup
 	slots := make(chan struct{}, 6)
@@ -137,11 +133,11 @@ func describe(ctx context.Context, env httpx.Env, rows []speech.Row) {
 					row.Size += file.Size
 				}
 			} else {
-				log.Debug().Err(err).Str("repo", row.Repo).Msg("A faster-whisper model's files could not be listed")
+				log.Debug().Err(err).Str("repo", row.Repo).Msg("Failed to list faster-whisper model files")
 			}
 			languages, err := card(ctx, env, row.Repo)
 			if err != nil {
-				log.Debug().Err(err).Str("repo", row.Repo).Msg("A faster-whisper model's card could not be read")
+				log.Debug().Err(err).Str("repo", row.Repo).Msg("Failed to read faster-whisper model card")
 			}
 			row.Languages = languages
 		}(&rows[i])
@@ -149,7 +145,7 @@ func describe(ctx context.Context, env httpx.Env, rows []speech.Row) {
 	wait.Wait()
 }
 
-// card returns the languages that a repository's model card states.
+// card fetches supported languages from a Hugging Face model card.
 func card(ctx context.Context, env httpx.Env, repo string) ([]string, error) {
 	address := hubBase(env) + "/api/models/" + repo
 	reply, err := listing.Get(ctx, env, address, hubHeaders(env))
@@ -172,9 +168,7 @@ func card(ctx context.Context, env httpx.Env, repo string) ([]string, error) {
 	return nil, nil
 }
 
-// fits returns the model fit for a transcription in the language. With a language, a model fits when it states that language or does not
-// state any. With no language, a model fits when it states more than one language or does not state any, because only such a model can
-// tell which language it hears. The languages are those that faster-whisper stated when it loaded the model, otherwise those its model card states.
+// fits returns a predicate checking whether a model supports the requested language (or multilingual detection when empty).
 func fits(job *speech.Job, language string) func(speech.Row) bool {
 	return func(row speech.Row) bool {
 		if learned := job.Learned(config.Name, row.ID); len(learned.Languages) > 0 {

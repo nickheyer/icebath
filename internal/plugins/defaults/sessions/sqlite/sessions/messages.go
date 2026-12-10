@@ -19,8 +19,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// messageColumns are the columns of the messages table that scanMessage reads, in its order. The refusal notice is read from the JSON the
-// display_metadata column keeps for a client, and the fields drawn keeps there are lifted from the whole object of that column
+// messageColumns lists the messages columns selected by scanMessage in scan order.
 const messageColumns = `id, role, COALESCE(content, ''), COALESCE(tool_calls, ''), COALESCE(tool_call_id, ''), COALESCE(tool_name, ''), timestamp,
 	COALESCE(token_count, 0), COALESCE(finish_reason, ''), COALESCE(reasoning, ''), failed, payload, active, compacted, summary, COALESCE(api_content, ''),
 	COALESCE(display_kind, ''), model_only, message_uid, COALESCE(absorbed_message_uids, ''), COALESCE(platform_message_id, ''),
@@ -29,8 +28,7 @@ const messageColumns = `id, role, COALESCE(content, ''), COALESCE(tool_calls, ''
 	COALESCE(effect_disposition, ''), COALESCE(CASE WHEN json_valid(display_metadata) THEN CASE json_type(display_metadata) WHEN 'object'
 	THEN display_metadata END END, '')`
 
-// withheldText is the SQL expression of what the user typed of a message a pre_llm_call hook withheld, as the display metadata of its row
-// keeps it, and empty text for a row that keeps none
+// withheldText extracts the user's original prompt text from display_metadata for pre_llm_call-withheld messages.
 const withheldText = `COALESCE(CASE WHEN json_valid(display_metadata) THEN CASE json_type(display_metadata, '$.withheld_prompt') WHEN 'text'
 	THEN json_extract(display_metadata, '$.withheld_prompt') END END, '')`
 
@@ -50,7 +48,7 @@ func role(text string) sessionsv1.Role {
 	return sessionsv1.Role_ROLE_UNSPECIFIED
 }
 
-// storedCall is the JSON shape that stores a tool call, the same shape that providers send
+// storedCall matches the OpenAI-style JSON structure stored in tool_calls.
 type storedCall struct {
 	ID       string `json:"id"`
 	Type     string `json:"type"`
@@ -60,8 +58,7 @@ type storedCall struct {
 	} `json:"function"`
 }
 
-// scanMessage reads a row of messageColumns. It sets the version from the stored values of the owned columns as they are, which are the
-// values insert encodes, so the version equals the one insert stamped and the one rowVersion computes for the message
+// scanMessage scans one row matching messageColumns and computes its version from the stored owned columns.
 func scanMessage(row scanner) (*sessionsv1.Message, error) {
 	m := &sessionsv1.Message{}
 	var roleText, calls, absorbed, callUIDs, metadata string
@@ -91,8 +88,7 @@ func scanMessage(row scanner) (*sessionsv1.Message, error) {
 	return m, nil
 }
 
-// trustedStamp returns a stored instant as a timestamp when it lies inside the trust window of sessions.Trusted, and nil otherwise, so a
-// time that a damaged or hand-edited row holds never reaches a client as a date
+// trustedStamp converts a stored timestamp to protobuf when within sessions.Trusted, or returns nil.
 func trustedStamp(seconds float64) *timestamppb.Timestamp {
 	if !sessions.Trusted(seconds) {
 		return nil
@@ -100,14 +96,10 @@ func trustedStamp(seconds float64) *timestamppb.Timestamp {
 	return timestampOf(fromSeconds(seconds))
 }
 
-// drawnKeys are the keys under which the display metadata of a row keeps the fields of drawn, in a fixed order
+// drawnKeys defines the display_metadata keys managed by drawn in fixed order.
 var drawnKeys = []string{"data_use", "withheld_prompt", "reasoning_tokens", "unread_excerpt", "commentary", "category"}
 
-// drawn returns, by key, the fields of the message that the display metadata of its row keeps beside the refusal notice, since no column
-// holds them, each only where the message gives it: the data use, the text the user typed of a message a pre_llm_call hook withheld, the
-// reasoning tokens the provider reported, the mark of a result cut to an excerpt before the model read it, the commentary and the category
-// (upstream stamp_data_use, _withhold_blocked_prompt, stamp_reasoning_tokens, mark_unread_excerpt). The reasoning text shown without its
-// commentary is made on each read and is never stored
+// drawn extracts non-zero display_metadata fields (excluding content_refused) from m.
 func drawn(m *sessionsv1.Message) map[string]any {
 	out := map[string]any{}
 	if use := m.GetDataUse(); len(use) > 0 {
@@ -131,8 +123,7 @@ func drawn(m *sessionsv1.Message) map[string]any {
 	return out
 }
 
-// storeDrawn gives the message the fields of drawn as its row keeps them: each text UTF-8, every byte that is no UTF-8 made the replacement
-// character, and a count of reasoning tokens below 1 none (upstream stamp_reasoning_tokens)
+// storeDrawn normalizes drawn fields on m to valid UTF-8 and non-negative token counts prior to storage.
 func storeDrawn(m *sessionsv1.Message) {
 	for i, use := range m.GetDataUse() {
 		m.DataUse[i] = storedText(use)
@@ -143,7 +134,7 @@ func storeDrawn(m *sessionsv1.Message) {
 	m.Withheld, m.Category, m.ReasoningTokens = storedText(m.GetWithheld()), storedText(m.GetCategory()), max(m.GetReasoningTokens(), 0)
 }
 
-// drawnChanged returns the keys of drawn whose values the two messages store differently, in the order of drawnKeys
+// drawnChanged returns keys from drawnKeys if their JSON encoding differs between a and b.
 func drawnChanged(a, b *sessionsv1.Message) []string {
 	from, to := drawn(a), drawn(b)
 	var out []string
@@ -157,8 +148,7 @@ func drawnChanged(a, b *sessionsv1.Message) []string {
 	return out
 }
 
-// heldDisplay reads the display metadata of the row as its JSON object by key, and an empty object for metadata that is none or no JSON
-// object. raw is the column as stored
+// heldDisplay parses display_metadata JSON for row into a map (empty if NULL or invalid), also returning raw.
 func heldDisplay(ctx context.Context, q querier, row int64) (held map[string]json.RawMessage, raw sql.NullString, err error) {
 	if err := q.QueryRowContext(ctx, `SELECT display_metadata FROM messages WHERE id = ?`, row).Scan(&raw); err != nil {
 		return nil, raw, err
@@ -169,8 +159,7 @@ func heldDisplay(ctx context.Context, q querier, row int64) (held map[string]jso
 	return held, raw, nil
 }
 
-// setDrawn sets each of the keys of drawn in the display metadata object to the value the message gives it, and takes out a key the
-// message gives none
+// setDrawn updates keys in dst from m, deleting any keys absent from drawn(m).
 func setDrawn(held map[string]json.RawMessage, m *sessionsv1.Message, keys ...string) error {
 	values := drawn(m)
 	for _, key := range keys {
@@ -188,7 +177,7 @@ func setDrawn(held map[string]json.RawMessage, m *sessionsv1.Message, keys ...st
 	return nil
 }
 
-// displayValue returns what the display_metadata column stores for the object: its JSON text, and nil, which stores NULL, for an empty one
+// displayValue serializes src to JSON, returning nil when empty so SQLite stores NULL.
 func displayValue(held map[string]json.RawMessage) (any, error) {
 	if len(held) == 0 {
 		return nil, nil
@@ -200,10 +189,7 @@ func displayValue(held map[string]json.RawMessage) (any, error) {
 	return string(data), nil
 }
 
-// lift sets on the message the fields of drawn that the display metadata of its row holds, given as the text of the JSON object, and leaves
-// a field unset where its value has another shape: a list gives the texts it holds in order, the typed text and the category are text, the
-// reasoning tokens a whole number above 0 and the excerpt mark true (upstream lift_data_use, withheld_prompt_text, stamped_reasoning_tokens,
-// is_unread_excerpt)
+// lift populates drawn fields on m from a display_metadata JSON string, ignoring malformed entries.
 func lift(m *sessionsv1.Message, metadata string) {
 	var held map[string]json.RawMessage
 	if metadata == "" || json.Unmarshal([]byte(metadata), &held) != nil {
@@ -214,7 +200,7 @@ func lift(m *sessionsv1.Message, metadata string) {
 	m.ReasoningTokens, m.UnreadExcerpt = heldCount(held["reasoning_tokens"]), string(held["unread_excerpt"]) == "true"
 }
 
-// heldTexts returns the texts a JSON list holds, in order, and nil for any other value
+// heldTexts extracts string elements from a JSON array, returning nil if invalid.
 func heldTexts(raw json.RawMessage) []string {
 	var items []any
 	if len(raw) == 0 || json.Unmarshal(raw, &items) != nil {
@@ -229,7 +215,7 @@ func heldTexts(raw json.RawMessage) []string {
 	return out
 }
 
-// heldText returns the text a JSON value holds, and empty text for any other value
+// heldText extracts a string from a JSON value, returning "" if invalid.
 func heldText(raw json.RawMessage) string {
 	var text string
 	if len(raw) == 0 || json.Unmarshal(raw, &text) != nil {
@@ -238,7 +224,7 @@ func heldText(raw json.RawMessage) string {
 	return text
 }
 
-// heldCount returns the whole number above 0 a JSON value holds, written without a fraction or an exponent, and 0 for any other value
+// heldCount parses a positive base-10 integer from a JSON value, returning 0 otherwise.
 func heldCount(raw json.RawMessage) int64 {
 	n, err := strconv.ParseInt(string(raw), 10, 64)
 	if err != nil || n < 1 {
@@ -247,9 +233,7 @@ func heldCount(raw json.RawMessage) int64 {
 	return n
 }
 
-// encodeCalls returns the text the tool_calls column keeps for the calls: a JSON list in the shape providers send. It returns an empty text,
-// which insert stores as NULL, for no calls. The uids of the calls go to the tool_call_uids column, so the word index never reads them.
-// Bytes that are no UTF-8 become the replacement character first, so the text read back encodes to the same text again
+// encodeCalls serializes tool calls as normalized UTF-8 JSON without call UIDs (stored separately in tool_call_uids).
 func encodeCalls(calls []*sessionsv1.ToolCall) (string, error) {
 	if len(calls) == 0 {
 		return "", nil
@@ -264,8 +248,7 @@ func encodeCalls(calls []*sessionsv1.ToolCall) (string, error) {
 	return string(data), err
 }
 
-// decodeCalls returns the tool calls stored in a message's calls column. It returns nil when the column is empty or its text is not a list
-// of tool calls
+// decodeCalls parses stored tool_calls JSON, returning nil if empty or malformed.
 func decodeCalls(calls string) []*sessionsv1.ToolCall {
 	if calls == "" {
 		return nil
@@ -281,8 +264,7 @@ func decodeCalls(calls string) []*sessionsv1.ToolCall {
 	return out
 }
 
-// visible returns the SQL condition that limits a query of the messages table, written without an alias, to the rows that the view reads.
-// The display view reads one row for each message, the row that shownRow picks
+// visible returns the SQL WHERE clause filtering messages for view.
 func visible(view sessions.View) string {
 	switch view {
 	case sessions.Display:
@@ -293,8 +275,7 @@ func visible(view sessions.View) string {
 	return " AND active = 1"
 }
 
-// Messages reads the rows and, for the display view, their reactions over one view of the database, and reads again once when a write
-// landed between the two
+// Messages returns messages for session id under view in a consistent snapshot.
 func (s *store) Messages(ctx context.Context, id string, view sessions.View) ([]*sessionsv1.Message, error) {
 	var out []*sessionsv1.Message
 	for range 2 {
@@ -313,9 +294,7 @@ func (s *store) Messages(ctx context.Context, id string, view sessions.View) ([]
 	return out, nil
 }
 
-// messages reads the rows of the session that the view reads. The model view and the view of every row come in id order. The display view
-// comes in the order the user reads the session, by slot and then id, with the one row for each message that shown folds the displayable
-// rows into, each with its reactions
+// messages queries session id rows for view, ordered by display_slot for Display and id otherwise.
 func messages(ctx context.Context, q querier, id string, view sessions.View) ([]*sessionsv1.Message, error) {
 	if view == sessions.Display {
 		rows, err := placedRows(ctx, q, `SELECT `+placedColumns+` FROM messages WHERE session_id = ? AND `+displayable("messages")+
@@ -349,9 +328,7 @@ func messages(ctx context.Context, q querier, id string, view sessions.View) ([]
 	return out, rows.Err()
 }
 
-// ToolCalls counts the tool calls in the messages that Messages reads for Display. It reads only the calls column of the assistant rows,
-// through assistantCallsIndex, with one query for each group of session ids, all on one reader, which waits insightWait for another
-// process's lock
+// ToolCalls counts tool invocations per tool name across Display-visible assistant messages in ids.
 func (s *store) ToolCalls(ctx context.Context, ids []string) (map[string]int64, int, error) {
 	var calls map[string]int64
 	err := s.readWaiting(ctx, insightWait, func(q querier) error {
@@ -381,8 +358,7 @@ func (s *store) ToolCalls(ctx context.Context, ids []string) (map[string]int64, 
 	return calls, len(ids), nil
 }
 
-// Shown counts the messages that Messages reads for Display: the uids in the session that have a row the user can be shown. Its condition
-// is the one the display page index is made with, so the count reads the rows of that index only
+// Shown counts distinct displayable message_uids in session id using the display page index.
 func (s *store) Shown(ctx context.Context, id string) (int, error) {
 	var n int
 	err := s.readRetrying(ctx, func(db *sql.DB) error {
@@ -391,8 +367,7 @@ func (s *store) Shown(ctx context.Context, id string) (int, error) {
 	return n, err
 }
 
-// TranscriptMark reads three values in one read: the message count that the triggers keep for the session, the newest message id from the
-// session message index by id, and the transcript revision that the triggers move on every edit
+// TranscriptMark returns message_count, latest message id, and transcript_revision for session id.
 func (s *store) TranscriptMark(ctx context.Context, id string) (int64, int64, int64, error) {
 	var count, last, revision int64
 	found := true
@@ -410,8 +385,7 @@ func (s *store) TranscriptMark(ctx context.Context, id string) (int64, int64, in
 	return count, last, revision, nil
 }
 
-// Heads reads the newest message id for each session with one step down the session message index by id. It runs one query for each group
-// of session ids
+// Heads returns the maximum message id for each session in ids.
 func (s *store) Heads(ctx context.Context, ids []string) (map[string]int64, error) {
 	var heads map[string]int64
 	err := s.readRetrying(ctx, func(db *sql.DB) error {
@@ -448,11 +422,7 @@ func (s *store) Heads(ctx context.Context, ids []string) (map[string]int64, erro
 	return heads, nil
 }
 
-// Around returns the messages that the user sees around the given message, in the order the user reads them: by slot, one row for each
-// message by the shown-row rule. A search leaves out rewound messages and messages that only the model saw, and Around leaves them out too.
-// The window has the given message at its place only when the user can be shown that row, and the user never sees a summary that only the
-// model reads. Around returns an empty window when the message is not in the session. Its statements read one view of the database, read
-// again once when a write landed between them
+// Around returns a window of displayable messages around message plus optional start/end bookends.
 func (s *store) Around(ctx context.Context, id string, message int64, window, bookend int, keep []sessionsv1.Role) (sessions.Window, error) {
 	var out sessions.Window
 	for range 2 {
@@ -471,7 +441,7 @@ func (s *store) Around(ctx context.Context, id string, message int64, window, bo
 	return out, nil
 }
 
-// around reads the window of Around through q
+// around reads the anchored message window from db.
 func around(ctx context.Context, db querier, id string, message int64, window, bookend int, keep []sessionsv1.Role) (sessions.Window, error) {
 	onScreen := visible(sessions.Display)
 	var place int64
@@ -495,7 +465,7 @@ func around(ctx context.Context, db querier, id string, message int64, window, b
 	if err != nil {
 		return sessions.Window{}, err
 	}
-	// The window holds as many messages before the one given as after it, the one given counted apart when a user sees it
+	// Before and After count all displayable neighbors regardless of role filter.
 	out := sessions.Window{Before: len(before), After: len(after)}
 	reverse(before)
 	all := before
@@ -523,7 +493,7 @@ func around(ctx context.Context, db querier, id string, message int64, window, b
 		}
 		clause, args = " AND role IN ("+marks(len(names))+")", strings2any(names)
 	}
-	// The bookends lie outside the places the window covers, at the start and the end of the session
+	// Bookends sample the first and last non-empty messages outside the window.
 	placeOf := `(SELECT COALESCE(edge.display_slot, edge.id) FROM messages edge WHERE edge.id = ?)`
 	if out.Start, err = query(ctx, db, `SELECT `+messageColumns+` FROM messages WHERE session_id = ? AND COALESCE(display_slot, id) < `+placeOf+clause+onScreen+
 		` AND length(content) > 0 ORDER BY COALESCE(display_slot, id), id LIMIT ?`, append(append([]any{id, all[0].GetId()}, args...),
@@ -562,8 +532,7 @@ func query(ctx context.Context, q querier, text string, args ...any) ([]*session
 	return out, rows.Err()
 }
 
-// Prompts reads the text of a message a pre_llm_call hook withheld as what the user typed, never the stand-in text its row keeps, so a
-// prompt sent again goes to the hook to decide again (upstream typed_prompt_content)
+// Prompts returns recent user prompts for session id, substituting withheld_prompt when present.
 func (s *store) Prompts(ctx context.Context, id string, limit int) ([]*sessionsv1.Prompt, error) {
 	var out []*sessionsv1.Prompt
 	err := s.readRetrying(ctx, func(db *sql.DB) error {
@@ -603,7 +572,7 @@ func (s *store) Prompts(ctx context.Context, id string, limit int) ([]*sessionsv
 	return out, nil
 }
 
-// Locate reads the session and the row of the message in one statement
+// Locate returns the session ID and message row for a single message id.
 func (s *store) Locate(ctx context.Context, message int64) (string, *sessionsv1.Message, error) {
 	var session string
 	var found *sessionsv1.Message
@@ -626,7 +595,7 @@ func (s *store) Locate(ctx context.Context, message int64) (string, *sessionsv1.
 	return session, found, nil
 }
 
-// sessionFirst reads the session id of a row that selects session_id before messageColumns, and hands the message columns to scanMessage
+// sessionFirst prepends session to the scan destination slice before delegating to scanMessage.
 type sessionFirst struct {
 	row     scanner
 	session *string

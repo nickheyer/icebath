@@ -14,17 +14,17 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/proc"
 )
 
-// Hosts whose credentials a GitHub token is
+// githubHosts lists hostnames that accept GitHub tokens.
 var githubHosts = map[string]bool{"github.com": true, "www.github.com": true, "gist.github.com": true}
 
-// What git says when the remote asks for a credential it could not give, rather than failing for another reason
+// credentialRequired matches git error messages indicating missing or rejected credentials.
 var credentialRequired = regexp.MustCompile(`(?i)could not read (?:username|password)|terminal prompts disabled|authentication failed|` +
 	`(?:error|status|http)[: ]+40[13]\b`)
 
-// Username and password git sends as a basic Authorization header
+// basicAuth stores credentials for HTTP Basic authentication.
 type basicAuth struct{ username, password string }
 
-// Origin of an https address, false for any other
+// httpsOrigin extracts the https://host origin from raw, or returns false.
 func httpsOrigin(raw string) (string, bool) {
 	parsed, err := url.Parse(raw)
 	if err != nil || parsed.Scheme != "https" || parsed.Hostname() == "" {
@@ -33,8 +33,7 @@ func httpsOrigin(raw string) (string, bool) {
 	return "https://" + parsed.Host, true
 }
 
-// Token of the account the gh command signed in to, in the environment base, the tokens it exports hidden from it. Empty when gh is not on
-// its search path or has none
+// ghToken returns the active gh CLI auth token, ignoring exported token env vars.
 func ghToken(ctx context.Context, base map[string]string) string {
 	env := Env(ctx, base)
 	gh := packages.Lookup("gh", env)
@@ -56,7 +55,7 @@ func ghToken(ctx context.Context, base map[string]string) string {
 	return strings.TrimSpace(string(out))
 }
 
-// Username and password the user's credential helpers keep for the origin, asked in the environment base, never prompting
+// fill queries configured git credential helpers non-interactively for origin.
 func fill(ctx context.Context, base map[string]string, origin string) (basicAuth, bool) {
 	parsed, err := url.Parse(origin)
 	if err != nil {
@@ -82,9 +81,7 @@ func fill(ctx context.Context, base map[string]string, origin string) (basicAuth
 	return basicAuth{fields["username"], fields["password"]}, true
 }
 
-// Runs a network verb of git in the environment base, such as a clone in the profile's, anonymously first, then with each credential the
-// user has for the address's host while the remote keeps asking for one: a GitHub token of the environment lookup reads, the gh command's
-// account, then what the credential helpers keep. A non zero exit is a Result, as Run's is
+// Fetch runs a network git command anonymously first, retrying with env tokens, gh auth, or git credential helpers on auth failure.
 func Fetch(ctx context.Context, dir string, timeout time.Duration, address string, base map[string]string, lookup func(name string) string,
 	args ...string) (*Result, error) {
 	env := Env(ctx, base)
@@ -98,7 +95,7 @@ func Fetch(ctx context.Context, dir string, timeout time.Duration, address strin
 	if !ok {
 		return result, nil
 	}
-	// The token of the environment, which the hint names when the remote refuses it
+	// envToken identifies credentials sourced from GITHUB_TOKEN or GH_TOKEN.
 	const envToken = "env"
 	type candidate struct {
 		source string
@@ -137,7 +134,7 @@ func Fetch(ctx context.Context, dir string, timeout time.Duration, address strin
 		refusedEnv = refusedEnv || c.source == envToken
 	}
 	if refusedEnv {
-		result.Stderr += "\nhint: GitHub refused the GITHUB_TOKEN or GH_TOKEN of the profile. Replace it, or remove it to use the account gh is signed in to."
+		result.Stderr += "\nhint: GitHub rejected the profile's GITHUB_TOKEN or GH_TOKEN. Replace or unset it to fall back to gh CLI auth."
 	}
 	return result, nil
 }

@@ -2,12 +2,11 @@ package provider
 
 import "strings"
 
-// What an xAI sign-in that has no API access is told
-const entitlementHint = "xAI refused this Grok account. X Premium+ alone does not give use outside the Grok app, so only a SuperGrok plan " +
-	"works here.\nThe plan may also not include this model, or its usage may be used up. See https://grok.com/?_s=usage, or switch providers " +
-	"with /model."
+// entitlementHint explains why an xAI OAuth account without API access was rejected.
+const entitlementHint = "xAI rejected this Grok account. X Premium+ does not include API access; a SuperGrok plan is required.\n" +
+	"Your plan may also exclude this model or have exhausted its quota. Check https://grok.com/?_s=usage, or switch providers with /model."
 
-// rejectionHint explains why an xAI sign-in was refused when xAI says it has no subscription that covers the request
+// rejectionHint returns entitlementHint when xAI rejects an OAuth request due to missing subscription access.
 func rejectionHint(status int, _, message string) []string {
 	lower := strings.ToLower(message)
 	if status != 0 && status != 401 && status != 403 || strings.Contains(lower, "x premium+ does not include") ||

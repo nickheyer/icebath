@@ -1,5 +1,4 @@
-// Package gatewaytest gives the tests of a chat app's adapter what the host of the chat apps would: the settings of a profile of the
-// test's own, and a connection whose messages the test reads
+// Package gatewaytest provides test configuration and detached link helpers for chat app adapters.
 package gatewaytest
 
 import (
@@ -13,11 +12,11 @@ import (
 	gatewayconfig "github.com/nickheyer/icebath/v2/internal/gateway/config"
 )
 
-// Settings of a profile kept in a folder of the test, with the sections register adds and the values given set
+// Config creates an isolated test config in a temporary directory with values applied.
 func Config(t *testing.T, register func(cfg *config.Config), values map[string]any) *config.Config {
 	t.Helper()
 	dir := t.TempDir()
-	// The administrator's folder is one of the test's own, and no package manager keeps the settings
+	// Isolate managed configuration inside the test directory.
 	t.Setenv(config.ManagedDirEnv, filepath.Join(dir, "managed"))
 	t.Setenv(config.ManagedSystemEnv, "")
 	cfg := config.New(dir)
@@ -38,29 +37,29 @@ func Config(t *testing.T, register func(cfg *config.Config), values map[string]a
 	return cfg
 }
 
-// What a connection made for a test hears
+// Heard captures messages, disconnect errors, and user notices emitted by a test adapter link.
 type Heard struct {
-	// Messages the adapter handed on, in the order they came
+	// Messages received from the adapter in arrival order.
 	Messages chan gateway.Message
-	// Why the adapter said the connection is lost
+	// Disconnect errors reported by the adapter.
 	Lost chan error
-	// What the adapter told the user
+	// User-facing notices reported by the adapter.
 	Told chan string
 }
 
-// The next message the adapter hands on, the test failed when none comes within a few seconds
+// Next returns the next received message or fails the test on timeout.
 func (h *Heard) Next(t *testing.T) gateway.Message {
 	t.Helper()
 	select {
 	case message := <-h.Messages:
 		return message
 	case <-time.After(5 * time.Second):
-		t.Fatal("no message arrived")
+		t.Fatal("timed out waiting for message")
 		return gateway.Message{}
 	}
 }
 
-// A connection of the profile of the settings to the app, kept by no host: it ends with the test
+// Link starts an unmanaged gateway link for platform and returns it with a Heard observer.
 func Link(t *testing.T, cfg *config.Config, platform gateway.Platform) (*gateway.Link, *Heard) {
 	t.Helper()
 	heard := &Heard{Messages: make(chan gateway.Message, 64), Lost: make(chan error, 4), Told: make(chan string, 16)}
@@ -71,17 +70,17 @@ func Link(t *testing.T, cfg *config.Config, platform gateway.Platform) (*gateway
 	return link, heard
 }
 
-// The one chat app the registrar registers, as an adapter's Register hands it to the registry
+// Platform registers an adapter and returns its single registered platform, failing if count != 1.
 func Platform(t *testing.T, register func(registry *gateway.Registry)) gateway.Platform {
 	t.Helper()
 	platforms := Platforms(t, register)
 	if len(platforms) != 1 {
-		t.Fatalf("the adapter registered %d chat apps, want one", len(platforms))
+		t.Fatalf("adapter registered %d chat apps, want 1", len(platforms))
 	}
 	return platforms[0]
 }
 
-// The chat apps an adapter registers, for one that registers more than one
+// Platforms registers an adapter and returns all registered platforms.
 func Platforms(t *testing.T, register func(registry *gateway.Registry)) []gateway.Platform {
 	t.Helper()
 	registry := new(gateway.Registry)

@@ -7,7 +7,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/email/security"
 )
 
-// Email: a mailbox of the profile's own, read over IMAP and answered over SMTP, each sender a chat of their own
+// Register registers the Email platform plugin (IMAP polling and SMTP sending, one DM chat per sender).
 func Register(registries *plugins.Registries) {
 	config.Register(registries.Config)
 	gateway.Register(registries.Gateway)

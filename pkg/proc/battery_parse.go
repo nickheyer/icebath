@@ -12,19 +12,15 @@ import (
 	"time"
 )
 
-// What one battery of the kernel's power supplies counts, each false where its file is missing
+// cell stores raw sysfs attributes for a single power supply battery.
 type cell struct {
 	energyNow, energyFull, chargeNow, chargeFull, power, current, capacity, empty int64
 	hasEnergy, hasCharge, hasCapacity, hasPower, hasCurrent, hasEmpty             bool
 	status                                                                        string
 }
 
-// The batteries of the computer as the kernel's power supplies under root tell them, taken together, as some laptops have two: the battery
-// of a mouse, a keyboard or a pad, which the kernel scopes to that device, and one it says is absent, left out. The charge is their energy
-// summed against their energy when full, otherwise their charge so, otherwise the mean of their capacities. The computer is plugged in
-// while a mains or USB supply is online, which wins over what the batteries say, otherwise when none drains and one charges, is full or
-// holds. How long they last is their energy over the power they give, otherwise their charge over their current, otherwise the longest time
-// the kernel gives. A supply that names no type is taken by its name, as alpha takes BAT0 or AC. False when no battery is there
+// powerSupplies aggregates internal batteries and AC/USB line state under root, ignoring device-scoped and absent batteries.
+// Charge is derived from summed energy, summed charge, or mean capacity; remaining time from energy/power, charge/current, or time_to_empty_now.
 func powerSupplies(root string) (Battery, bool) {
 	entries, err := os.ReadDir(root)
 	if err != nil {
@@ -90,7 +86,7 @@ func powerSupplies(root string) (Battery, bool) {
 	return b, true
 }
 
-// What the files of one battery's folder count
+// readCell reads battery metrics from a single sysfs power_supply directory.
 func readCell(dir string) cell {
 	var c cell
 	number := func(name string, into *int64, has *bool) { *into, *has = fileNumber(filepath.Join(dir, name)) }
@@ -110,7 +106,7 @@ func readCell(dir string) cell {
 	return c
 }
 
-// Charge of the batteries together in percent, rounded, -1 when none says
+// chargeOf computes the combined battery percentage across cells, or -1 if unavailable.
 func chargeOf(cells []cell) int {
 	sum := func(of func(cell) (int64, int64, bool)) (float64, bool) {
 		var now, full int64
@@ -150,8 +146,7 @@ func chargeOf(cells []cell) int {
 	return rounded(total / float64(counted))
 }
 
-// How long draining batteries last: their energy over the power they give, otherwise their charge over their current, otherwise the longest
-// time one of them gives. Zero when none says
+// leftOf estimates remaining discharge duration from summed energy/power, charge/current, or the longest cell estimate.
 func leftOf(cells []cell) time.Duration {
 	hours := func(of func(cell) (int64, int64, bool)) (time.Duration, bool) {
 		var stored, rate int64
@@ -189,7 +184,7 @@ func abs(n int64) int64 {
 	return n
 }
 
-// A percent rounded to the nearest whole one, within 0 and 100
+// rounded clamps and rounds a percentage to [0, 100], returning -1 for NaN or Inf.
 func rounded(percent float64) int {
 	if math.IsNaN(percent) || math.IsInf(percent, 0) {
 		return -1
@@ -197,14 +192,12 @@ func rounded(percent float64) int {
 	return int(max(0, min(100, math.Round(percent))))
 }
 
-// Whether the platform profile of Linux, as /sys/firmware/acpi/platform_profile names it, saves power
+// profileSaves reports whether the Linux ACPI platform profile is set to low-power.
 func profileSaves(profile string) bool {
 	return strings.TrimSpace(profile) == "low-power"
 }
 
-// The batteries as the ACPI sysctls of FreeBSD tell them, together: life in percent, -1 when not known. The minutes left, -1 when they
-// do not drain. The state's bits, 1 draining and 2 charging. How many batteries there are. The AC line, 1 on the wall, 0 off it. A number
-// the system did not give is passed as -1. False when it counts no battery
+// acpiBattery builds a Battery from FreeBSD ACPI sysctl values (-1 indicates an unavailable field).
 func acpiBattery(life, minutes, state, units, line int) (Battery, bool) {
 	if units == 0 || life < 0 && state < 0 {
 		return Battery{}, false
@@ -230,9 +223,7 @@ func acpiBattery(life, minutes, state, units, line int) (Battery, bool) {
 	return b, true
 }
 
-// The battery as GetSystemPowerStatus of Windows fills SYSTEM_POWER_STATUS: the AC line, 0 off the wall, 1 on it, 255 not known; the
-// battery's flags, 8 charging, 128 none. Its percent, 255 not known. The battery saver, 1 on. The seconds left, all bits set when not
-// known. False when the flags say the computer has no battery or can't say
+// systemPower converts Windows SYSTEM_POWER_STATUS fields into a Battery, returning false if no battery is present.
 func systemPower(line, flag, percent, saver uint8, seconds uint32) (Battery, bool) {
 	if flag&128 != 0 {
 		return Battery{}, false
@@ -261,16 +252,13 @@ var (
 	pmsetSaver   = regexp.MustCompile(`(?m)^\s*(lowpowermode|powermode)\s+(-?\d+)\s*$`)
 )
 
-// States pmset -g batt prints after the charge, as its source writes them, and whether each charges
+// pmsetStates maps pmset -g batt status prefixes to charging state.
 var pmsetStates = []struct {
 	state    string
 	charging bool
 }{{"finishing charge", true}, {"charged", false}, {"charging", true}, {"AC attached", false}, {"discharging", false}}
 
-// The internal batteries as pmset -g batt tells them, read by the shape its source prints them in: the source of power from "Now drawing
-// from '...'", then a line for each power source, " -" and its name, " (id=N)", a tab, "N%; " where it knows the charge, one of its states,
-// "; H:MM remaining" or "; (no estimate)". A source named InternalBattery is the Mac's, as alpha takes it. Where none is so named, the
-// first source is taken unless a UPS feeds the Mac. A charge it does not print reads as -1. False on a Mac without a battery
+// pmsetBattery parses pmset -g batt output for internal batteries, falling back to the first non-UPS source if none match InternalBattery.
 func pmsetBattery(text string) (Battery, bool) {
 	source := ""
 	if m := pmsetSource.FindStringSubmatch(text); m != nil {
@@ -316,9 +304,7 @@ func pmsetBattery(text string) (Battery, bool) {
 	return b, true
 }
 
-// Whether pmset -g says Low Power Mode is on, from the line its source prints among the settings in use: "lowpowermode 1", or where the
-// Mac has High Power Mode too "powermode 1" (0 off, 1 Low Power Mode, 2 High Power Mode). Told false when neither line is there, as on a
-// macOS before Low Power Mode, or holds no number
+// pmsetSaves parses pmset -g output to report whether Low Power Mode is enabled and whether the setting was present.
 func pmsetSaves(text string) (saves, told bool) {
 	m := pmsetSaver.FindStringSubmatch(text)
 	if m == nil {
@@ -327,9 +313,7 @@ func pmsetSaves(text string) (saves, told bool) {
 	return m[2] == "1", true
 }
 
-// The power sources pmset -g ps -xml prints, each the property list of the keys IOKit describes it with: the internal batteries taken as
-// IOKit's are, the first one's reading and how many there are. Read false when no property list could be read, so the text of pmset -g
-// batt is read instead
+// pmsetSources parses pmset -g ps -xml property lists for internal batteries; returns read=false if no valid plist was found.
 func pmsetSources(text string) (b Battery, has, read bool) {
 	cells := 0
 	for _, part := range strings.Split(text, "<?xml")[1:] {
@@ -363,8 +347,7 @@ func pmsetSources(text string) (b Battery, has, read bool) {
 	return b, has, read
 }
 
-// The first dictionary of an XML property list, by Apple's DTD: each key with its integer, real, string or truth. A nested dictionary,
-// array, date or data left out. False when the text holds no dictionary that reads whole
+// plistDict parses the first top-level <dict> from an XML plist into a map, skipping nested collections.
 func plistDict(doc string) (map[string]any, bool) {
 	d := xml.NewDecoder(strings.NewReader(doc))
 	for {
@@ -378,7 +361,7 @@ func plistDict(doc string) (map[string]any, bool) {
 	}
 }
 
-// The entries of a dictionary whose start the decoder has just read, up to its end
+// plistEntries decodes key/value pairs inside an open XML plist <dict> element.
 func plistEntries(d *xml.Decoder) (map[string]any, bool) {
 	out := map[string]any{}
 	key := ""
@@ -424,8 +407,7 @@ func plistEntries(d *xml.Decoder) (map[string]any, bool) {
 	}
 }
 
-// The internal battery as IOKit's power source describes it: its current and its most capacity, the state of its power source, whether
-// it charges, the minutes it lasts, -1 while the system reckons them. false for a battery that is not present
+// powerSource converts IOKit power source attributes into a Battery, returning false if not present.
 func powerSource(current, most int, state string, charging bool, minutes int, present bool) (Battery, bool) {
 	if !present {
 		return Battery{}, false
@@ -449,7 +431,7 @@ func powerSource(current, most int, state string, charging bool, minutes int, pr
 	return b, true
 }
 
-// Text of a small file, trimmed. Empty when it can't be read
+// fileText reads and trims a small file, returning "" on error.
 func fileText(path string) string {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -458,7 +440,7 @@ func fileText(path string) string {
 	return strings.TrimSpace(string(data))
 }
 
-// Whole number a small file holds. false when it can't be read or holds none
+// fileNumber parses a base-10 integer from a small file.
 func fileNumber(path string) (int64, bool) {
 	n, err := strconv.ParseInt(fileText(path), 10, 64)
 	return n, err == nil

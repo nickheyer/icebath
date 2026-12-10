@@ -16,21 +16,20 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// How often the profile is written whole again, so a process that is killed leaves a whole profile of all but its last seconds
+// rotation is how often the CPU profile is flushed to disk so crashes retain all but the last two seconds.
 const rotation = 2 * time.Second
 
-// The profile of the processor time of this process, written into its file whole every rotation
+// cpuProfile writes incremental CPU profile chunks to a single merged pprof file.
 type cpuProfile struct {
 	path string
-	// Lets go of the lock that keeps another process from writing the same file
+	// Releases the file lock preventing concurrent writes by other processes.
 	release func()
-	// The part of the profile being taken, and every part taken so far added up
+	// Active capture buffer and cumulative merged profile.
 	part   bytes.Buffer
 	merged *merger
 }
 
-// Starts the profile of the processor time into the file, held under a lock so two icebath processes never write one file: a file another
-// process writes already gives way to one beside it named with this process's number
+// startProfile acquires an exclusive lock (falling back to a PID-suffixed filename if locked by another process) and starts CPU profiling.
 func startProfile(path string) (*cpuProfile, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return nil, err
@@ -43,7 +42,7 @@ func startProfile(path string) (*cpuProfile, error) {
 		extension := filepath.Ext(path)
 		path = strings.TrimSuffix(path, extension) + "-" + strconv.Itoa(os.Getpid()) + extension
 		if release, ok, err = fsx.TryLock(path + ".lock"); err != nil || !ok {
-			return nil, errors.Join(err, errors.New("another process writes the profile"))
+			return nil, errors.Join(err, errors.New("profile file is locked by another process"))
 		}
 	}
 	p := &cpuProfile{path: path, release: release, merged: newMerger()}
@@ -51,11 +50,11 @@ func startProfile(path string) (*cpuProfile, error) {
 		release()
 		return nil, err
 	}
-	log.Info().Str("file", path).Msg("The processor time of icebath is profiled")
+	log.Info().Str("file", path).Msg("Started CPU profiling")
 	return p, nil
 }
 
-// Writes the profile whole every rotation until the context ends, then a last time
+// run flushes and rotates the CPU profile on each tick until ctx is canceled.
 func (p *cpuProfile) run(ctx context.Context) {
 	defer p.release()
 	tick := time.NewTicker(rotation)
@@ -73,19 +72,19 @@ func (p *cpuProfile) run(ctx context.Context) {
 	}
 }
 
-// Ends the part being taken, adds it to the file and starts the next part when asked. Whether profiling goes on
+// rotate stops the active profile, merges it, and optionally restarts profiling. Returns whether profiling continues.
 func (p *cpuProfile) rotate(again bool) bool {
 	pprof.StopCPUProfile()
 	part := bytes.Clone(p.part.Bytes())
 	p.part.Reset()
 	if again {
 		if err := pprof.StartCPUProfile(&p.part); err != nil {
-			log.Warn().Err(err).Msg("The CPU profile could not continue")
+			log.Warn().Err(err).Msg("Failed to restart CPU profile")
 			again = false
 		}
 	}
 	if err := p.fold(part); err != nil {
-		log.Warn().Str("file", p.path).Err(err).Msg("The CPU profile could not be written")
+		log.Warn().Str("file", p.path).Err(err).Msg("Failed to write CPU profile")
 		if again {
 			pprof.StopCPUProfile()
 		}
@@ -94,7 +93,7 @@ func (p *cpuProfile) rotate(again bool) bool {
 	return again
 }
 
-// Adds a finished part to the profile and writes the file again with all of it
+// fold merges a completed profile chunk into the cumulative profile and writes it to disk.
 func (p *cpuProfile) fold(part []byte) error {
 	if err := p.merged.add(part); err != nil {
 		return err

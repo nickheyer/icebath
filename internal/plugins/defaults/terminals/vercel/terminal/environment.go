@@ -27,23 +27,22 @@ import (
 const (
 	createAttempts = 3
 	writeAttempts  = 3
-	// Waits for a session to run, and to stop
+	// Polling intervals and timeouts for session lifecycle transitions.
 	runningWait = 30 * time.Second
 	runningPoll = 250 * time.Millisecond
 	stopWait    = 15 * time.Second
 	stopPoll    = 500 * time.Millisecond
-	// Least a sandbox lives, which is also Vercel's longest on every plan
+	// Minimum sandbox lifetime (also Vercel's maximum across plans).
 	lifetime = 45 * time.Minute
 )
 
-// Commands run in a Vercel cloud microVM through the sandbox REST API, its filesystem snapshotted between sessions when sandbox files are
-// kept
+// environment runs commands in a Vercel cloud microVM with optional filesystem snapshots.
 type environment struct {
 	*terminal.Shell
 	runner *runner
 }
 
-// Pushes changed host files into the sandbox now
+// SyncFiles immediately syncs modified host files to the sandbox.
 func (e *environment) SyncFiles() {
 	if _, _, _, files := e.runner.current(); files != nil {
 		files.Sync(true)
@@ -56,23 +55,23 @@ type runner struct {
 	shell  *terminal.Shell
 	client *client
 	params createParams
-	// Snapshots are taken and restored, for the environment's key
+	// Enables filesystem snapshot save and restore for task.
 	persistent bool
 	task       string
 	snapshots  terminal.Snapshots
-	// Folder the environment was asked to start in
+	// Requested initial working directory.
 	requested string
-	// Serializes the check that the session still runs, its making again and its removal
+	// Serializes session health checks, recreation, and cleanup.
 	ready sync.Mutex
 
 	mu      sync.Mutex
 	session *session
-	// Folder the sandbox starts commands in, and the home of its user
+	// Sandbox root directory and user home directory.
 	root, home string
 	sync       *terminal.FileSync
 }
 
-// What a session is made with under the settings, living at least as long as a command may run
+// paramsOf builds sandbox creation parameters from config and command timeout.
 func paramsOf(cfg *config.Config, timeout time.Duration) createParams {
 	p := createParams{timeout: max(timeout, lifetime), runtime: setting(cfg, vercelconfig.Runtime), image: setting(cfg, vercelconfig.Image)}
 	if p.runtime != "" {
@@ -89,17 +88,16 @@ func paramsOf(cfg *config.Config, timeout time.Duration) createParams {
 	return p
 }
 
-// HTTP client of the profile's calls to Vercel, through the proxy and with the authorities of its environment. Each call sets its own
-// time limit
+// newHTTP returns an HTTP client configured with the profile's proxy and CA settings.
 func newHTTP(cfg *config.Config) *http.Client { return httpx.Client(cfg.Getenv, 0) }
 
-// Polls until the session runs, failing on a final status or once the wait is over
+// waitRunning polls until the sandbox reaches the running state, enters a terminal state, or times out.
 func waitRunning(ctx context.Context, c *client, s *session) error {
 	if s.Status == "" || s.Status == "running" {
 		return nil
 	}
 	if ended(s.Status) {
-		return fmt.Errorf("The Vercel sandbox stopped with the status %s before it was running.", s.Status)
+		return fmt.Errorf("The Vercel sandbox stopped with status %s before starting.", s.Status)
 	}
 	for deadline := time.Now().Add(runningWait); time.Now().Before(deadline); {
 		time.Sleep(runningPoll)
@@ -112,13 +110,13 @@ func waitRunning(ctx context.Context, c *client, s *session) error {
 			return nil
 		}
 		if ended(s.Status) {
-			return fmt.Errorf("The Vercel sandbox stopped with the status %s before it was running.", s.Status)
+			return fmt.Errorf("The Vercel sandbox stopped with status %s before starting.", s.Status)
 		}
 	}
-	return fmt.Errorf("The Vercel sandbox was not running after %s. Its last status was %s.", strs.Span(runningWait), s.Status)
+	return fmt.Errorf("The Vercel sandbox did not start within %s (last status: %s).", strs.Span(runningWait), s.Status)
 }
 
-// Stops the session and waits for it to say it stopped
+// stop requests session termination and polls until it enters a terminal state.
 func stop(c *client, s session) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
@@ -132,7 +130,7 @@ func stop(c *client, s session) {
 	}
 }
 
-// Makes the session, from the key's snapshot when sandbox files are kept, puts the profile's files in it and takes the session's snapshot
+// create starts or restores a Vercel sandbox session, syncs profile files, and initializes the shell.
 func create(ctx context.Context, spec *terminal.Spec, skillset *skills.Registry) (terminal.Environment, error) {
 	cfg := spec.Config
 	resources, err := terminal.SandboxResources(cfg)
@@ -177,17 +175,17 @@ func create(ctx context.Context, spec *terminal.Spec, skillset *skills.Registry)
 	return &environment{Shell: r.shell, runner: r}, nil
 }
 
-// Session, the folders of its sandbox and its file sync, a nil session once cleaned up
+// current returns the active session, root/home paths, and file syncer.
 func (r *runner) current() (*session, string, string, *terminal.FileSync) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.session, r.root, r.home, r.sync
 }
 
-// Error of a command after the environment was cleaned up
+// Returned when a command runs after environment cleanup.
 var cleaned = errors.New("The Vercel sandbox was removed. Run the command again.")
 
-// Makes a session, from the stored snapshot first when there is one and again when that fails
+// make creates a new session, attempting to restore from a saved snapshot first if persistence is enabled.
 func (r *runner) make(ctx context.Context) (session, error) {
 	snapshot := ""
 	if r.persistent {
@@ -199,13 +197,13 @@ func (r *runner) make(ctx context.Context) (session, error) {
 			return s, nil
 		}
 		log.Warn().Str("snapshot", snapshot).Str("task", r.task).Err(err).
-			Msg("Vercel: failed to restore snapshot, so a fresh sandbox is made")
+			Msg("Vercel: failed to restore snapshot; creating a fresh sandbox")
 		r.snapshots.Delete(r.task, snapshot)
 	}
 	return retry("sandbox create", createAttempts, func() (session, error) { return r.client.create(ctx, r.params, "") })
 }
 
-// Makes a session, waits for it to run, then finds its folders, moves to the one asked for and syncs the profile's files
+// attach creates a session, waits for it to start, resolves working/home directories, and syncs profile files.
 func (r *runner) attach(ctx context.Context, requested string) error {
 	s, err := r.make(ctx)
 	if err != nil {
@@ -251,7 +249,7 @@ func (r *runner) attach(ctx context.Context, requested string) error {
 	return nil
 }
 
-// Runs a login shell script in the sandbox's folder, failing with its output on a non-zero exit
+// checked runs script in a login shell inside the sandbox and returns an error on non-zero exit.
 func (r *runner) checked(script, label string) error {
 	s, root, _, _ := r.current()
 	if s == nil {
@@ -297,7 +295,7 @@ func (r *runner) remove(remotes []string) error {
 	return r.checked(terminal.RemoveCommand(remotes), "delete")
 }
 
-// Downloads the sandbox's icebath folder as a tar made at a temporary path of the sandbox
+// download archives the remote .icebath directory into a temporary tar file and writes it to dest.
 func (r *runner) download(dest string) error {
 	s, root, home, _ := r.current()
 	if s == nil {
@@ -316,19 +314,19 @@ func (r *runner) download(dest string) error {
 	return os.WriteFile(dest, data, 0o600)
 }
 
-// Variables handed each command and the names unset for it: those the profile passes through and those its skills need
+// forward returns environment variables to inject and variable names to unset.
 func (r *runner) forward() (map[string]string, []string) {
 	_, extra := r.spec.Skills(r.skills)
 	return r.spec.Terminal.Forward(r.spec.Config, extra)
 }
 
-// Names of the variables handed each command, kept out of the snapshot
+// forwarded returns forwarded and unset variable names to exclude from the shell snapshot.
 func (r *runner) forwarded() []string {
 	values, unset := r.forward()
 	return append(slices.Collect(maps.Keys(values)), unset...)
 }
 
-// Reuses the running session, makes a new one when Vercel ended it or it is gone, then pushes changed host files
+// Prepare ensures a running session is available (recreating it if stopped or missing) and syncs changed host files.
 func (r *runner) Prepare(ctx context.Context) error {
 	r.ready.Lock()
 	defer r.ready.Unlock()
@@ -346,10 +344,10 @@ func (r *runner) Prepare(ctx context.Context) error {
 		}
 	default:
 		if err != nil {
-			log.Warn().Str("task", r.task).Err(err).Msg("Vercel: sandbox refresh failed, so it is made again")
+			log.Warn().Str("task", r.task).Err(err).Msg("Vercel: sandbox refresh failed; recreating sandbox")
 		} else {
 			log.Warn().Str("status", current.Status).Str("task", r.task).
-				Msg("Vercel: sandbox entered a terminal state, so it is made again")
+				Msg("Vercel: sandbox entered a terminal state; recreating sandbox")
 		}
 		r.shell.MarkRecreated()
 		if err := r.attach(ctx, cmp.Or(r.shell.Cwd(), r.requested, workspace)); err != nil {
@@ -363,8 +361,7 @@ func (r *runner) Prepare(ctx context.Context) error {
 	return nil
 }
 
-// Runs bash in the sandbox on a goroutine, stdin staged as a sandbox file so it never becomes an argument, the variables handed through
-// the command and the scoped ones unset first. Stopping it stops the session, which the next command makes again
+// Run executes bash inside the sandbox asynchronously, staging non-empty stdin as a remote file. Cancelling stops the session.
 func (r *runner) Run(_ context.Context, script string, login bool, _ time.Duration, stdin *string) (terminal.Proc, error) {
 	s, root, _, _ := r.current()
 	if s == nil {
@@ -434,7 +431,7 @@ func (r *runner) Run(_ context.Context, script string, login bool, _ time.Durati
 func (r *runner) Kill(p terminal.Proc)      { p.Kill() }
 func (r *runner) ForceKill(p terminal.Proc) { p.Kill() }
 
-// Copies the sandbox's changes back, snapshots its filesystem when sandbox files are kept and the profile stays, and stops it
+// Cleanup syncs sandbox changes back to the host, snapshots the filesystem if persistent, and stops the session.
 func (r *runner) Cleanup(force bool) error {
 	r.ready.Lock()
 	defer r.ready.Unlock()
@@ -455,7 +452,7 @@ func (r *runner) Cleanup(force bool) error {
 	return nil
 }
 
-// Snapshots the session's filesystem for the key
+// snapshot saves a filesystem snapshot for the current task.
 func (r *runner) snapshot(s session) {
 	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
 	defer cancel()

@@ -23,8 +23,7 @@ func (c commands) Commands(*config.Config) []slash.Command {
 	return []slash.Command{{Name: "path", Help: "See how your shells find icebath", Run: c.run}}
 }
 
-// run answers /path for the sessions run without a terminal and the chat apps. It reports and changes nothing.
-// Only the /path page of a terminal sets the shells up, after it names each file.
+// run handles /path in non-terminal sessions, reporting PATH status without modifying files.
 func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 	words, err := strs.Chat(call.Argument)
 	if err != nil {
@@ -40,18 +39,18 @@ func (c commands) run(ctx context.Context, call *slash.Call) (string, error) {
 	case slash.Helping(given.Words[0]):
 		return help(), nil
 	}
-	return slash.Answered("", given.Wrong(given.Words[0]+" is nothing /path does."))
+	return slash.Answered("", given.Wrong("Unknown /path subcommand: "+given.Words[0]+"."))
 }
 
-// help returns what /path does.
+// help returns the usage summary for /path.
 func help() string {
-	return "/path\nShows how this computer's shells find icebath, your profile commands and the completions."
+	return "/path\nShows how shells on this machine find icebath, profile commands, and completions."
 }
 
-// said returns the report as text, part by part, with the fix for each problem.
+// said formats the shell PATH report as plain text with remediation hints.
 func said(report shellpath.Report) string {
 	var b strings.Builder
-	b.WriteString("How this computer's shells find icebath:\n")
+	b.WriteString("Shell PATH status:\n")
 	group := ""
 	for _, it := range report.Items {
 		if it.Group != group {
@@ -68,14 +67,14 @@ func said(report shellpath.Report) string {
 		}
 	}
 	if report.Settling != "" {
-		b.WriteString("\n" + report.Settling + " now.\n")
+		b.WriteString("\n" + report.Settling + " in progress.\n")
 	}
 	if files := report.Files(); len(files) > 0 {
 		named := make([]string, len(files))
 		for i, file := range files {
 			named[i] = filepath.Clean(file)
 		}
-		b.WriteString("\nThe /path page in an icebath terminal on this computer writes " + strs.And(named) + ".")
+		b.WriteString("\nOpen /path in an icebath terminal on this machine to write " + strs.And(named) + ".")
 	}
 	if report.Running != "" {
 		b.WriteString("\nThis shell: " + report.Running)

@@ -18,11 +18,10 @@ func Register(host *security.Security, l *languages.Languages) {
 }
 
 func (c checks) Checks(*config.Config) []security.Check {
-	return []security.Check{{Name: "language.overlay", Title: "Who can change the words icebath says", Run: c.overlay}}
+	return []security.Check{{Name: "language.overlay", Title: "Catalog folder permissions", Run: c.overlay}}
 }
 
-// Whether people other than the owner may change the profile's own catalogs or the catalog folder, which would change what icebath says
-// to the user, approval prompts among it
+// overlay checks whether catalog directories are writable by other users, which could tamper with UI and approval text.
 func (c checks) overlay(ctx context.Context, cfg *config.Config) ([]security.Finding, error) {
 	said := lang.Of(ctx)
 	var found []security.Finding
@@ -35,16 +34,16 @@ func (c checks) overlay(ctx context.Context, cfg *config.Config) ([]security.Fin
 			continue
 		}
 		found = append(found, security.Finding{Key: dir, Severity: security.High,
-			Title: said.T("Others can change the words icebath says, in %s", dir),
-			About: said.T("%s may change the catalogs there, and with them what icebath tells you, approval prompts among it: a prompt "+
-				"could read Allow where it means Deny.", reach.Subject()),
-			Fix:     said.T("Make the folder yours alone in your file manager, or let icebath repair it."),
+			Title: said.T("Catalog folder %s is writable by others", dir),
+			About: said.T("%s can modify catalogs there, changing UI text and approval prompts (for example, swapping Allow and Deny).",
+				reach.Subject()),
+			Fix:     said.T("Restrict folder permissions to your user account, or let icebath repair it."),
 			Repairs: said.T("Makes the folder readable and writable only by you."),
 			Repair: func(context.Context) (string, error) {
 				if err := security.Private(dir); err != nil {
 					return "", err
 				}
-				return said.T("The folder %s is yours alone now.", dir), nil
+				return said.T("Restricted %s permissions to your account.", dir), nil
 			}})
 	}
 	return found, nil

@@ -18,17 +18,16 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/wm"
 )
 
-// placesHeading heads the page group for places, which give sessions their tools, and setsHeading heads the group for toolsets built
-// from other toolsets
+// Group headings for places and composite toolsets.
 const (
 	placesHeading = "Places"
 	setsHeading   = "Toolsets"
 )
 
-// PlaceOf is the argument prefix that makes the tools screen open a place page, for example place:telegram
+// PlaceOf prefixes a tools screen argument to open a place page (e.g. place:telegram).
 const PlaceOf = "place:"
 
-// spot returns the place with the given name from the last read, or nil when no place has that name
+// spot returns the loaded place with the given name, or nil if not found.
 func (c *catalog) spot(name string) *toolsv1.Place {
 	for _, place := range c.places {
 		if place.GetName() == name {
@@ -38,7 +37,7 @@ func (c *catalog) spot(name string) *toolsv1.Place {
 	return nil
 }
 
-// setNamed returns the toolset with the given name from the last read, or nil when no toolset has that name
+// setNamed returns the loaded toolset with the given name, or nil if not found.
 func (c *catalog) setNamed(name string) *toolsv1.Set {
 	for _, set := range c.sets {
 		if set.GetName() == name {
@@ -48,8 +47,7 @@ func (c *catalog) setNamed(name string) *toolsv1.Set {
 	return nil
 }
 
-// composites returns the toolsets that the page lists under the toolsets heading: every toolset built from other toolsets, shipped or
-// user-made, every toolset that the user made, and every toolset with a problem
+// composites returns toolsets to list under the Toolsets heading: composite, user-created, or erroneous toolsets.
 func (c *catalog) composites() []*toolsv1.Set {
 	var out []*toolsv1.Set
 	for _, set := range c.sets {
@@ -60,8 +58,7 @@ func (c *catalog) composites() []*toolsv1.Set {
 	return out
 }
 
-// placeCells returns the cells for a place row: the place title, a forward glyph, and the tool count with the base toolset. The count
-// cell also marks a place that the user changed and counts its problems
+// placeCells formats the table columns for a place row, noting customizations and problems.
 func (c *catalog) placeCells(place *toolsv1.Place) []string {
 	t := c.kit.Env.Theme
 	said := strs.Count(len(place.GetTools()), "tool") + " from " + place.GetBase()
@@ -74,7 +71,7 @@ func (c *catalog) placeCells(place *toolsv1.Place) []string {
 	return []string{place.GetTitle(), render.Dim(t.Glyphs.Forward, t), said}
 }
 
-// changed reports whether the user changed the toolsets that the place gets
+// changed reports whether a place's toolsets have been customized.
 func changed(place *toolsv1.Place) bool {
 	return place.GetBase() != place.GetBundle() || len(place.GetOn()) > 0 || len(place.GetOff()) > 0
 }
@@ -92,7 +89,7 @@ func (c *catalog) placeDetail(place *toolsv1.Place) []string {
 	return render.Blocks(blocks...)
 }
 
-// placeFacts returns a place's labeled values: its starting toolset, and any toolsets explicitly turned on or off.
+// placeFacts returns summary facts for a place's base toolset and overrides.
 func placeFacts(place *toolsv1.Place) []render.Fact {
 	var facts []render.Fact
 	if base := place.GetBase(); base != "" {
@@ -107,13 +104,12 @@ func placeFacts(place *toolsv1.Place) []render.Fact {
 	return facts
 }
 
-// setCells returns the cells for a toolset row: the toolset name and the tool count. The count cell also marks a toolset that the user
-// made and counts its problems
+// setCells formats the table columns for a toolset row, noting custom toolsets and problems.
 func (c *catalog) setCells(set *toolsv1.Set) []string {
 	t := c.kit.Env.Theme
 	said := strs.Count(len(set.GetTools()), "tool")
 	if set.GetOwn() {
-		said += render.Dim(" · yours", t)
+		said += render.Dim(" · custom", t)
 	}
 	if len(set.GetProblems()) > 0 {
 		said += render.Warm(" · "+strs.Count(len(set.GetProblems()), "problem"), t)
@@ -134,20 +130,18 @@ func (c *catalog) setDetail(set *toolsv1.Set) []string {
 	return render.Blocks(blocks...)
 }
 
-// ownSets opens the settings for the user's toolsets, where the user makes, changes or removes a toolset
+// ownSets opens the settings page for custom toolsets.
 func (c *catalog) ownSets() tea.Cmd {
 	return c.kit.Open(configapp.Settings, profile.Join(c.profile, toolsconfig.Toolsets))
 }
 
-// spotLine is a row on a place page: a toolset with its switch for the place, or a tool that the place gets, with its source
+// spotLine represents a toolset or tool row on a place page.
 type spotLine struct {
 	set  *toolsv1.Set
 	tool *toolsv1.Reached
 }
 
-// placePage opens a place page. It lists every toolset and reports whether the place gets it: enter turns the toolset on or off for the
-// place, and edit makes the place start from that toolset. After the toolsets it lists every tool that the place gets, with its source.
-// Remove resets the place to the shipped setup
+// placePage pushes a subpage for a place, allowing users to toggle toolsets, set the base toolset, or reset to defaults.
 func (c *catalog) placePage(name string) tea.Cmd {
 	t := c.kit.Env.Theme
 	var lines []spotLine
@@ -182,7 +176,7 @@ func (c *catalog) placePage(name string) tea.Cmd {
 			}
 			return c.setDetail(lines[i].set)
 		},
-		Empty: func() string { return "There is no place " + name + "." },
+		Empty: func() string { return "Unknown place: " + name + "." },
 		Hints: func(_ *cards.List, i int) []wm.Hint {
 			if i < 0 || i >= len(lines) {
 				return nil
@@ -196,7 +190,7 @@ func (c *catalog) placePage(name string) tea.Cmd {
 				hints = append(hints, wm.Hint{Action: "hub.edit", Label: "duplicate"})
 			}
 			if place := c.spot(name); place != nil && changed(place) {
-				hints = append(hints, wm.Hint{Action: "hub.remove", Label: "as shipped"})
+				hints = append(hints, wm.Hint{Action: "hub.remove", Label: "reset"})
 			}
 			return hints
 		},
@@ -222,7 +216,7 @@ func (c *catalog) placePage(name string) tea.Cmd {
 	return c.hub.Push(view)
 }
 
-// placeTitle returns the place title for name, or name itself when the place is unknown
+// placeTitle returns the display title for name, falling back to name.
 func (c *catalog) placeTitle(name string) string {
 	if place := c.spot(name); place != nil {
 		return place.GetTitle()
@@ -230,8 +224,7 @@ func (c *catalog) placeTitle(name string) string {
 	return name
 }
 
-// spotLines returns the current rows for a place page: every toolset, then the tools that the place gets. It returns nil when the place
-// is unknown
+// spotLines returns all toolset and enabled tool rows for a place, or nil if unknown.
 func (c *catalog) spotLines(name string) []spotLine {
 	place := c.spot(name)
 	if place == nil {
@@ -247,7 +240,7 @@ func (c *catalog) spotLines(name string) []spotLine {
 	return out
 }
 
-// gets reports whether the place gets every tool in the toolset. It is false when the place is unknown or the toolset has no tools
+// gets reports whether a place includes all tools in set.
 func (c *catalog) gets(name string, set *toolsv1.Set) bool {
 	place := c.spot(name)
 	if place == nil || len(set.GetTools()) == 0 {
@@ -265,8 +258,7 @@ func (c *catalog) gets(name string, set *toolsv1.Set) bool {
 	return true
 }
 
-// spotCells returns the cells for a row on a place page. A toolset row shows On, Off or the count of toolset tools that the place gets,
-// and notes when the place starts from the toolset. A tool row shows the tool title and its source
+// spotCells formats the table columns for a row on a place page.
 func (c *catalog) spotCells(name string, l spotLine) []string {
 	t := c.kit.Env.Theme
 	if l.tool != nil {
@@ -294,12 +286,12 @@ func (c *catalog) spotCells(name string, l spotLine) []string {
 		state = fmt.Sprintf("%d of %d on", held, total)
 	}
 	if place != nil && l.set.GetName() == place.GetBase() {
-		state += render.Dim(" · starts from it", t)
+		state += render.Dim(" · base", t)
 	}
 	return []string{l.set.GetName(), "", state}
 }
 
-// arrange changes the place tools through the Arrange call, shows the reply text, and then reads the tools again
+// arrange updates a place's toolsets via the Arrange RPC and reloads tools.
 func (c *catalog) arrange(name string, request *toolsv1.ArrangeRequest) tea.Cmd {
 	request.Profile, request.Place = c.profile, name
 	c.hub.Busy("Changing the tools for " + c.placeTitle(name) + "...")

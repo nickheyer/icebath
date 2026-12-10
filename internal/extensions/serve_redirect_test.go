@@ -23,17 +23,17 @@ import (
 	protocolv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/extensions/protocol/v1"
 )
 
-// given are the headers the extension sets on its request: its credentials, a vendor header and the headers that describe the request
+// Test request headers: credentials, custom vendor header, and standard request-metadata headers.
 var given = map[string]string{"Authorization": "Bearer ext-token-a", "Cookie": "sid=ext-a", "X-Api-Key": "key-a", "X-Vendor": "vendor-a",
 	"Accept": "application/json", "Range": "bytes=0-9", "User-Agent": "extension-a"}
 
-// staying lists the given headers that only the first origin gets, and travelling lists the given headers that every hop keeps
+// staying headers stay on the initial origin only; travelling headers persist across redirects.
 var (
 	staying    = []string{"Authorization", "Cookie", "X-Api-Key", "X-Vendor"}
 	travelling = []string{"Accept", "Range", "User-Agent"}
 )
 
-// taken is one request that a test server took
+// taken records one HTTP request received by a test server.
 type taken struct {
 	secure                    bool
 	host, path, referer, body string
@@ -41,16 +41,15 @@ type taken struct {
 	query                     url.Values
 }
 
-// redirect is one redirect target, and whether the first request's credentials may follow it
+// redirect defines a redirect destination and whether initial credentials may follow it.
 type redirect struct {
 	name, to string
 	kept     bool
 }
 
-// servers serves one handler at four addresses on loopback. home is plain HTTP, mapped is the home port under its IPv4-mapped IPv6 host,
-// other is plain HTTP on a second port and secure is TLS on a third port. /start answers 302 with the address in to and passes the query
-// along, /post answers 307 with the address in to, so the body goes again, and /bounce answers 302 with the address in back and passes
-// the query along
+// servers runs local HTTP/HTTPS test listeners across multiple origins:
+// home (HTTP), mapped (IPv4-mapped IPv6), other (second HTTP port), and secure (HTTPS).
+// /start returns 302 to `to` preserving query params; /post returns 307 to `to`; /bounce returns 302 to `back` preserving query params.
 type servers struct {
 	home, mapped, other, secure string
 
@@ -59,7 +58,7 @@ type servers struct {
 	took     []taken
 }
 
-// listen starts the test servers and trusts their TLS certificate through SSL_CERT_FILE, which the profile environment reads
+// listen starts the test servers and sets SSL_CERT_FILE to trust the test TLS certificate.
 func listen(t *testing.T) *servers {
 	t.Helper()
 	s := &servers{}
@@ -94,14 +93,14 @@ func (s *servers) cases() []redirect {
 	}
 }
 
-// route sets where /start, /post and /bounce redirect, and forgets the requests taken so far
+// route configures redirect targets for /start, /post, and /bounce and clears recorded requests.
 func (s *servers) route(to, back string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.to, s.back, s.took = to, back, nil
 }
 
-// hops returns the requests that the servers took since the last route
+// hops returns all requests recorded since the last route call.
 func (s *servers) hops() []taken {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -132,8 +131,7 @@ func (s *servers) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// fetcher returns an extension guest with a manifest that grants the loopback host in both spellings, and settings for the default
-// profile that allow private addresses, which the web client reads
+// fetcher creates a test guest allowed to access loopback addresses and configures the profile to permit private URLs.
 func fetcher(t *testing.T) (*Guest, *config.Config) {
 	t.Helper()
 	cfg := config.New(t.TempDir())
@@ -152,8 +150,7 @@ func fetcher(t *testing.T) (*Guest, *config.Config) {
 	return g, cfg
 }
 
-// lost returns the first name in names that the request lost or changed from the given headers, and an empty string when the request
-// has every name in names unchanged
+// lost returns the first header in names missing or altered on hop relative to given.
 func lost(hop taken, names []string) string {
 	for _, name := range names {
 		if hop.header.Get(name) != given[name] {
@@ -163,7 +160,7 @@ func lost(hop taken, names []string) string {
 	return ""
 }
 
-// leaked returns the first name in names that the request sent, and an empty string when every name in names is absent
+// leaked returns the first header in names unexpectedly present on hop.
 func leaked(hop taken, names []string) string {
 	for _, name := range names {
 		if hop.header.Get(name) != "" {
@@ -173,9 +170,8 @@ func leaked(hop taken, names []string) string {
 	return ""
 }
 
-// TestFetchKeepsCredentialsOnTheirOrigin checks that an extension request sends its credential headers and its credential query
-// parameter to the first address and to a redirect on the same origin, and that a redirect to another host, port or scheme loses them
-// and the Referer, but keeps the headers that describe the request and the plain query parameter
+// TestFetchKeepsCredentialsOnTheirOrigin verifies that credential headers, query params, and Referer are preserved on same-origin redirects
+// and stripped when redirecting to a different host, port, or scheme.
 func TestFetchKeepsCredentialsOnTheirOrigin(t *testing.T) {
 	s := listen(t)
 	g, cfg := fetcher(t)
@@ -183,37 +179,37 @@ func TestFetchKeepsCredentialsOnTheirOrigin(t *testing.T) {
 		s.route(c.to, "")
 		answer, err := g.fetch(context.Background(), cfg, &protocolv1.Fetch{Url: s.home + "/start?key=query-a&q=words", Headers: given})
 		if err != nil || answer.GetStatus() != http.StatusOK {
-			t.Fatalf("%s: the fetch answered %v: %v", c.name, answer, err)
+			t.Fatalf("%s: fetch returned %v: %v", c.name, answer, err)
 		}
 		hops := s.hops()
 		if len(hops) != 2 {
-			t.Fatalf("%s: the servers took %+v", c.name, hops)
+			t.Fatalf("%s: expected 2 requests, got %+v", c.name, hops)
 		}
 		first, next := hops[0], hops[1]
 		if name := lost(first, append(slices.Clone(staying), travelling...)); name != "" || first.query.Get("key") != "query-a" {
-			t.Fatalf("%s: the first request came without %s: %+v", c.name, name, first)
+			t.Fatalf("%s: initial request missing %s: %+v", c.name, name, first)
 		}
 		to, err := url.Parse(c.to)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if next.path != "/next" || next.host != to.Host || next.secure != (to.Scheme == "https") || next.query.Get("q") != "words" {
-			t.Fatalf("%s: the redirect came in the form %+v", c.name, next)
+			t.Fatalf("%s: unexpected redirect request %+v", c.name, next)
 		}
 		if name := lost(next, travelling); name != "" {
-			t.Errorf("%s: the redirect lost the header %s, which describes the request", c.name, name)
+			t.Errorf("%s: redirect dropped standard request header %s", c.name, name)
 		}
 		if c.kept && (lost(next, staying) != "" || next.query.Get("key") != "query-a" || !strings.Contains(next.referer, "key=query-a")) {
-			t.Errorf("%s: a redirect on the same origin lost a credential: %+v", c.name, next)
+			t.Errorf("%s: same-origin redirect dropped credential: %+v", c.name, next)
 		}
 		if !c.kept && (leaked(next, staying) != "" || next.query.Has("key") || next.referer != "") {
-			t.Errorf("%s: a redirect to another origin got a credential: %+v", c.name, next)
+			t.Errorf("%s: cross-origin redirect leaked credential: %+v", c.name, next)
 		}
 	}
 }
 
-// TestFetchAnswersWithTheRedirectOfABody checks that a 307 sends the request body again on the same origin, and that a 307 to another
-// host, port or scheme sends nothing and becomes the answer that the extension gets
+// TestFetchAnswersWithTheRedirectOfABody verifies that 307 redirects replay the body on same-origin redirects
+// and return the 307 response directly on cross-origin redirects without re-sending the body.
 func TestFetchAnswersWithTheRedirectOfABody(t *testing.T) {
 	const form = "client_secret=secret-a"
 	s := listen(t)
@@ -225,18 +221,18 @@ func TestFetchAnswersWithTheRedirectOfABody(t *testing.T) {
 		hops := s.hops()
 		switch {
 		case err != nil:
-			t.Errorf("%s: the fetch failed: %v", c.name, err)
+			t.Errorf("%s: fetch failed: %v", c.name, err)
 		case len(hops) == 0 || hops[0].body != form:
-			t.Errorf("%s: the first address got %+v", c.name, hops)
+			t.Errorf("%s: initial request got %+v", c.name, hops)
 		case c.kept && (answer.GetStatus() != http.StatusOK || len(hops) != 2 || hops[1].body != form || lost(hops[1], staying) != ""):
-			t.Errorf("%s: the form redirected on the same origin came to %+v with the answer %d", c.name, hops, answer.GetStatus())
+			t.Errorf("%s: same-origin 307 redirect got hops=%+v status=%d", c.name, hops, answer.GetStatus())
 		case !c.kept && (answer.GetStatus() != http.StatusTemporaryRedirect || len(hops) != 1):
-			t.Errorf("%s: the form redirected to another origin came to %+v with the answer %d", c.name, hops, answer.GetStatus())
+			t.Errorf("%s: cross-origin 307 redirect got hops=%+v status=%d", c.name, hops, answer.GetStatus())
 		}
 	}
 }
 
-// TestFetchNeverBringsCredentialsBack checks that a chain that leaves the origin and then returns to it stays without credentials
+// TestFetchNeverBringsCredentialsBack verifies that redirecting off-origin and bouncing back to the original origin keeps credentials stripped.
 func TestFetchNeverBringsCredentialsBack(t *testing.T) {
 	s := listen(t)
 	g, cfg := fetcher(t)
@@ -247,16 +243,16 @@ func TestFetchNeverBringsCredentialsBack(t *testing.T) {
 	}
 	hops := s.hops()
 	if len(hops) != 3 || hops[2].path != "/back" {
-		t.Fatalf("the servers took %+v", hops)
+		t.Fatalf("expected 3 hops ending at /back, got %+v", hops)
 	}
 	back := hops[2]
 	if leaked(back, staying) != "" || back.query.Has("key") || back.referer != "" || back.query.Get("q") != "words" {
-		t.Errorf("a chain back to the first origin came in the form %+v", back)
+		t.Errorf("bounce back to original origin leaked credentials: %+v", back)
 	}
 }
 
-// TestFetchDropsTheUserInfoOffTheOrigin checks that the user info in the extension address signs the first request, and that a redirect
-// to another origin that repeats the user info goes there without it
+// TestFetchDropsTheUserInfoOffTheOrigin verifies that URL userinfo sets Basic auth on the initial request
+// and is omitted on cross-origin redirects even if the redirect target includes userinfo.
 func TestFetchDropsTheUserInfoOffTheOrigin(t *testing.T) {
 	s := listen(t)
 	g, cfg := fetcher(t)
@@ -272,27 +268,26 @@ func TestFetchDropsTheUserInfoOffTheOrigin(t *testing.T) {
 	}
 	hops := s.hops()
 	if len(hops) != 2 || hops[1].host != other.Host {
-		t.Fatalf("the servers took %+v", hops)
+		t.Fatalf("expected 2 hops, got %+v", hops)
 	}
 	if got, want := hops[0].header.Get("Authorization"), "Basic "+base64.StdEncoding.EncodeToString([]byte("user-a:pass-a")); got != want {
-		t.Errorf("the first address got Authorization = %q, want %q", got, want)
+		t.Errorf("initial request Authorization = %q, want %q", got, want)
 	}
 	if got := hops[1].header.Get("Authorization"); got != "" {
-		t.Errorf("the other origin got Authorization = %q", got)
+		t.Errorf("cross-origin redirect Authorization = %q, want empty", got)
 	}
 }
 
-// TestFetchChecksTheGrantOnEachRedirect checks that a redirect to a host that the manifest does not grant is refused before any request
-// goes there
+// TestFetchChecksTheGrantOnEachRedirect verifies that redirecting to an ungranted host is denied before sending the request.
 func TestFetchChecksTheGrantOnEachRedirect(t *testing.T) {
 	s := listen(t)
 	g, cfg := fetcher(t)
 	s.route(strings.Replace(s.other, "127.0.0.1", "localhost", 1)+"/next", "")
 	_, err := g.fetch(context.Background(), cfg, &protocolv1.Fetch{Url: s.home + "/start", Headers: given})
 	if refused, ok := errors.AsType[*wire.Error](err); !ok || refused.Code != protocolv1.Code_CODE_DENIED {
-		t.Fatalf("a redirect to a host outside the grants ended with %v", err)
+		t.Fatalf("expected CODE_DENIED for ungranted redirect host, got %v", err)
 	}
 	if hops := s.hops(); len(hops) != 1 {
-		t.Errorf("the servers took %+v", hops)
+		t.Errorf("expected 1 request before denied redirect, got %+v", hops)
 	}
 }

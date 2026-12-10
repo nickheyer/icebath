@@ -17,7 +17,7 @@ import (
 	gatewayv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/gateway/v1"
 )
 
-// A host of the test's own: the apps it says there are, how each stands, and what it was asked to connect again
+// fake stubs the gateway host interface for testing.
 type fake struct {
 	statuses  []gateway.Status
 	connected []string
@@ -45,7 +45,7 @@ func (f *fake) Platform(_ *config.Config, name string) (gateway.Platform, bool) 
 	return gateway.Platform{}, false
 }
 
-func TestTheChatAppsAreServed(t *testing.T) {
+func TestGatewayService(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv(config.ManagedDirEnv, filepath.Join(dir, "managed"))
 	t.Setenv(config.ManagedSystemEnv, "")
@@ -82,8 +82,8 @@ func TestTheChatAppsAreServed(t *testing.T) {
 		{Platform: app("drum"), Wanted: true, State: gateway.Failed, Problem: "The token was refused.", Since: since, Next: next},
 		{Platform: app("horn"), Wanted: true},
 		{Platform: app("bell"), Wanted: true, Here: true},
-		{Platform: app("smoke"), Problem: "said before it lost its token", Note: "an old note"},
-		{Platform: app("flag"), Problem: "said before it was turned off"},
+		{Platform: app("smoke"), Problem: "stale token error", Note: "an old note"},
+		{Platform: app("flag"), Problem: "stale disabled error"},
 	}}
 	s := &service{config: cfg, gateway: host}
 	ctx := context.Background()
@@ -93,55 +93,55 @@ func TestTheChatAppsAreServed(t *testing.T) {
 	}
 	apps := listed.GetApps()
 	if len(apps) != 7 {
-		t.Fatalf("%d chat apps are listed", len(apps))
+		t.Fatalf("listed %d chat apps, want 7", len(apps))
 	}
-	// An app with no connection yet is one this icebath is about to connect, or one another icebath connects
+	// Unconnected apps are Connecting if managed locally, or Elsewhere otherwise.
 	want := []gatewayv1.State{gatewayv1.State_STATE_CONNECTED, gatewayv1.State_STATE_CONNECTING, gatewayv1.State_STATE_FAILED,
 		gatewayv1.State_STATE_ELSEWHERE, gatewayv1.State_STATE_CONNECTING, gatewayv1.State_STATE_INCOMPLETE, gatewayv1.State_STATE_OFF}
 	for i, state := range want {
 		if apps[i].GetState() != state || apps[i].GetName() != names[i] || apps[i].GetSection() != "gateway."+names[i] {
-			t.Errorf("%s is listed as %v in %s, want %v", names[i], apps[i].GetState(), apps[i].GetSection(), state)
+			t.Errorf("%s state = %v in %s, want %v", names[i], apps[i].GetState(), apps[i].GetSection(), state)
 		}
 	}
 	if pigeon := apps[0]; pigeon.GetTitle() != "The pigeon" || pigeon.GetAbout() != "Messages by pigeon" || pigeon.GetAccount() != "Coo" ||
 		!pigeon.GetSince().AsTime().Equal(since) || pigeon.GetNext() != nil {
-		t.Errorf("the connected app is listed as %v", pigeon)
+		t.Errorf("connected app = %v", pigeon)
 	}
 	if lantern := apps[1]; lantern.GetNote() != "Enter the code 1234 on your phone." || lantern.GetSince() != nil {
-		t.Errorf("the app that waits on the user is listed as %v", lantern)
+		t.Errorf("action-needed app = %v", lantern)
 	}
 	if drum := apps[2]; drum.GetProblem() != "The token was refused." || !drum.GetNext().AsTime().Equal(next) {
-		t.Errorf("the app that failed is listed as %v", drum)
+		t.Errorf("failed app = %v", drum)
 	}
-	// What a connection that is gone last said says nothing of an app that lacks something or is turned off
+	// Disabled and unconfigured apps suppress stale problem and note fields.
 	for _, quiet := range apps[5:] {
 		if quiet.GetProblem() != "" || quiet.GetNote() != "" {
-			t.Errorf("%s still says %q and %q", quiet.GetName(), quiet.GetProblem(), quiet.GetNote())
+			t.Errorf("%s unexpectedly retained problem=%q note=%q", quiet.GetName(), quiet.GetProblem(), quiet.GetNote())
 		}
 	}
 
-	// An app is connected again by its name, and what the host refuses is told as the host words it
+	// Reconnect by app name and map host errors to FailedPrecondition.
 	if _, err := s.Reconnect(ctx, &gatewayv1.ReconnectRequest{App: "drum"}); err != nil || len(host.connected) != 1 || host.connected[0] != "default/drum" {
-		t.Fatalf("connecting again gave %v and asked for %v", err, host.connected)
+		t.Fatalf("reconnect err=%v, connected=%v", err, host.connected)
 	}
-	host.refuse = errors.New("Another icebath on this computer is running the chat apps for default.")
+	host.refuse = errors.New("Another icebath instance on this machine is managing chat apps for default.")
 	if _, err := s.Reconnect(ctx, &gatewayv1.ReconnectRequest{App: "drum"}); connect.CodeOf(err) != connect.CodeFailedPrecondition {
-		t.Errorf("a refused connection gave %v", err)
+		t.Errorf("refused reconnect err = %v", err)
 	}
-	// Turning an app on or off keeps what was set up for it, and an app nobody knows can't be turned
+	// Toggle apps on/off, verify unknown apps return NotFound, and confirm Keep() calls.
 	if _, err := s.Turn(ctx, &gatewayv1.TurnRequest{App: "Flag", On: true}); err != nil || !cfg.GetBool(gatewayconfig.Enabled("flag")) {
-		t.Errorf("turning an app on gave %v, on %v", err, cfg.GetBool(gatewayconfig.Enabled("flag")))
+		t.Errorf("enable app err=%v, enabled=%v", err, cfg.GetBool(gatewayconfig.Enabled("flag")))
 	}
 	if _, err := s.Turn(ctx, &gatewayv1.TurnRequest{App: "pigeon"}); err != nil || cfg.GetBool(gatewayconfig.Enabled("pigeon")) {
-		t.Errorf("turning an app off gave %v, on %v", err, cfg.GetBool(gatewayconfig.Enabled("pigeon")))
+		t.Errorf("disable app err=%v, enabled=%v", err, cfg.GetBool(gatewayconfig.Enabled("pigeon")))
 	}
 	if _, err := s.Turn(ctx, &gatewayv1.TurnRequest{App: "semaphore", On: true}); connect.CodeOf(err) != connect.CodeNotFound {
-		t.Errorf("turning an app nobody knows gave %v", err)
+		t.Errorf("unknown app err = %v", err)
 	}
 	if host.kept != 2 {
-		t.Errorf("the connections were brought in line %d times after two apps were turned", host.kept)
+		t.Errorf("Keep() calls = %d, want 2", host.kept)
 	}
 	if _, err := s.List(ctx, &gatewayv1.ListRequest{Profile: "nobody"}); connect.CodeOf(err) != connect.CodeNotFound {
-		t.Errorf("the chat apps of a profile that is not there gave %v", err)
+		t.Errorf("missing profile err = %v", err)
 	}
 }

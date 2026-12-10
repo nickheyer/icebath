@@ -15,13 +15,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// foreignScan is the scan Foreign runs on Linux, through /proc. Every open file of every other process is read twice: the path the link
-// names, and the identity of the file behind it. A file counts when its identity is that of the database or one of its files now, or when
-// its path names one of them with the mark of a removed name and it lies on the database's device, which is a generation of the file
-// that the path no longer names. The identity decides and the path alone never does: OpenZFS marks live files removed, and a process in
-// another mount namespace names the database by another path. A process or a file that ends during the scan holds nothing. One whose
-// look fails another way is an unsure entry: always for a file whose path names the database, and otherwise when suspect reports that
-// the process may hold it
+// foreignScan inspects /proc/<pid>/fd on Linux, matching open descriptors by device/inode or deleted path on the database device.
+// Unreadable entries fail closed as Unsure holders when matching a watched path or when suspect(pid) is true.
 func foreignScan(path string, suspect func(pid int) bool, stop *atomic.Bool) []Holder {
 	var out []Holder
 	family := foreignFamily(path)
@@ -34,12 +29,11 @@ func foreignScan(path string, suspect func(pid int) bool, stop *atomic.Bool) []H
 		dev, ino, err := foreignIdentity(name)
 		if err != nil {
 			if !foreignGone(err) {
-				out = append(out, Holder{Unsure: true, Target: fmt.Sprintf("the file %s can't be looked at: %v", name, err)})
+				out = append(out, Holder{Unsure: true, Target: fmt.Sprintf("cannot stat %s: %v", name, err)})
 			}
 			continue
 		}
-		// A member of unknown identity stays named, yet enters no identity set, and a database of unknown identity leaves the device
-		// unknown, so neither rule can match an open file to it
+		// Keep unknown-identity files in named only, without indexing dev/ino.
 		if !foreignKnown(dev, ino) {
 			continue
 		}
@@ -50,7 +44,7 @@ func foreignScan(path string, suspect func(pid int) bool, stop *atomic.Bool) []H
 	}
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
-		return append(out, Holder{Unsure: true, Target: fmt.Sprintf("the list of processes in /proc can't be read: %v", err)})
+		return append(out, Holder{Unsure: true, Target: fmt.Sprintf("cannot read /proc: %v", err)})
 	}
 	own := os.Getpid()
 	for _, entry := range entries {
@@ -65,7 +59,7 @@ func foreignScan(path string, suspect func(pid int) bool, stop *atomic.Bool) []H
 		fds, err := os.ReadDir(dir)
 		if err != nil {
 			if !foreignGone(err) && suspect(pid) {
-				out = append(out, Holder{PID: pid, Unsure: true, Target: fmt.Sprintf("the files %s has open can't be read: %v", Describe(pid),
+				out = append(out, Holder{PID: pid, Unsure: true, Target: fmt.Sprintf("cannot read open files of %s: %v", Describe(pid),
 					err)})
 			}
 			continue
@@ -78,7 +72,7 @@ func foreignScan(path string, suspect func(pid int) bool, stop *atomic.Bool) []H
 			target, err := os.Readlink(link)
 			if err != nil {
 				if !foreignGone(err) && suspect(pid) {
-					out = append(out, Holder{PID: pid, Unsure: true, Target: fmt.Sprintf("the open file %s of %s can't be read: %v", link,
+					out = append(out, Holder{PID: pid, Unsure: true, Target: fmt.Sprintf("cannot read open file %s of %s: %v", link,
 						Describe(pid), err)})
 				}
 				continue
@@ -87,7 +81,7 @@ func foreignScan(path string, suspect func(pid int) bool, stop *atomic.Bool) []H
 			dev, ino, err := foreignIdentity(link)
 			if err != nil {
 				if !foreignGone(err) && (names || suspect(pid)) {
-					out = append(out, Holder{PID: pid, Unsure: true, Target: fmt.Sprintf("the open file %s of %s can't be looked at: %v",
+					out = append(out, Holder{PID: pid, Unsure: true, Target: fmt.Sprintf("cannot stat open file %s of %s: %v",
 						target, Describe(pid), err)})
 				}
 				continue
@@ -100,7 +94,7 @@ func foreignScan(path string, suspect func(pid int) bool, stop *atomic.Bool) []H
 	return out
 }
 
-// foreignIdentity returns the device and inode numbers of the file at path, its links followed
+// foreignIdentity returns the device and inode numbers for path, following symlinks.
 func foreignIdentity(path string) (uint64, uint64, error) {
 	var st unix.Stat_t
 	err := unix.Stat(path, &st)
@@ -113,14 +107,12 @@ func foreignIdentity(path string) (uint64, uint64, error) {
 	return uint64(st.Dev), uint64(st.Ino), nil
 }
 
-// foreignCanonical returns the path an open file has in /proc the way the scan compares it with the database's files: the mark of a
-// removed name dropped, and cleaned
+// foreignCanonical strips any " (deleted)" suffix and cleans target.
 func foreignCanonical(target string) string {
 	return filepath.Clean(strings.TrimSuffix(target, foreignDeleted))
 }
 
-// Argv returns the command line of the process, each argument as the process was given it, from /proc. Nil when the system does not
-// give it, as for a process that ended or a kernel thread
+// Argv returns the command-line arguments for pid from /proc, or nil if unavailable.
 func Argv(pid int) []string {
 	data, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "cmdline"))
 	if err != nil || len(data) == 0 {
@@ -136,8 +128,7 @@ func Argv(pid int) []string {
 	return argv
 }
 
-// Environ returns the environment of the process from /proc, the first of a repeated name winning. Nil when the system does not give it,
-// as for a process of another user
+// Environ returns the environment variables for pid from /proc (first occurrence wins), or nil if unavailable.
 func Environ(pid int) map[string]string {
 	data, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "environ"))
 	if err != nil {
@@ -153,7 +144,7 @@ func Environ(pid int) map[string]string {
 	return env
 }
 
-// WorkDir returns the working folder of the process from /proc, empty when the system does not give it
+// WorkDir returns the working directory of pid from /proc, or empty if unavailable.
 func WorkDir(pid int) string {
 	dir, err := os.Readlink(filepath.Join("/proc", strconv.Itoa(pid), "cwd"))
 	if err != nil {
@@ -162,9 +153,8 @@ func WorkDir(pid int) string {
 	return foreignCanonical(dir)
 }
 
-// WriteLocks describes each write lock the kernel lists in /proc/locks on the database at path or a file beside it, naming the process
-// that holds it and what SQLite takes that byte range for: such as PID 123 (icebath server) has the WAL write lock on sessions.db-shm.
-// The second result is false when the lock table can't be read
+// WriteLocks describes active write locks from /proc/locks on path or its sidecars.
+// Returns false if /proc/locks cannot be read.
 func WriteLocks(path string) ([]string, bool) {
 	files := map[[2]uint64]string{}
 	for _, name := range foreignFamily(path) {
@@ -178,8 +168,7 @@ func WriteLocks(path string) ([]string, bool) {
 	}
 	var out []string
 	for line := range strings.Lines(string(data)) {
-		// Fields: the number, the kind of lock, ADVISORY, READ or WRITE, the owner's pid, major:minor:inode, the first byte and the last
-		// one. A waiter's line has -> after its number, which shifts its fields so it is never read as a holder
+		// Fields: index, type, mode, access, pid, major:minor:inode, start, end. Blocked waiters contain "->" and shift indices.
 		fields := strings.Fields(line)
 		if len(fields) < 8 || fields[3] != "WRITE" {
 			continue
@@ -202,7 +191,7 @@ func WriteLocks(path string) ([]string, bool) {
 		if err != nil {
 			continue
 		}
-		owner := "An open file description lock, whose owner the kernel does not name,"
+		owner := "An open file description lock (owner PID unavailable)"
 		if pid, err := strconv.Atoi(fields[4]); err == nil && pid > 0 {
 			owner = Describe(pid)
 		}
@@ -211,8 +200,7 @@ func WriteLocks(path string) ([]string, bool) {
 	return out, true
 }
 
-// foreignLockKind names what SQLite takes a byte range of the database or of its shared memory for, from its first byte, end being the
-// last byte as /proc/locks writes it
+// foreignLockKind maps a SQLite byte-range offset in file to its lock name.
 func foreignLockKind(file string, start int64, end string) string {
 	if strings.HasSuffix(file, "-shm") {
 		switch {

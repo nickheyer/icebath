@@ -8,10 +8,10 @@ import (
 	"slices"
 )
 
-// Prefix of the names tools are sent under when the provider keeps theirs for its own tools
+// Prefix added when renaming user tools that collide with provider-reserved tool names.
 const reservedPrefix = "icebath_"
 
-// Name of a tool in either shape, the function of an OpenAI tool or the tool itself
+// toolName extracts the tool name from either OpenAI function-wrapped or flat tool definitions.
 func toolName(tool map[string]any) string {
 	if function, ok := tool["function"].(map[string]any); ok {
 		name, _ := function["name"].(string)
@@ -21,8 +21,8 @@ func toolName(tool map[string]any) string {
 	return name
 }
 
-// Tools whose names the provider keeps for its own sent under other names, icebath_ and the name, numbered when that is taken. With the
-// names sent mapped to their own. The tools given are left as they were
+// Reserved renames tools matching any name in reserved using icebath_<name> (with numeric suffix if needed)
+// and returns the renamed slice plus an alias-to-original name map without mutating tools.
 func Reserved(tools []map[string]any, reserved []string) ([]map[string]any, map[string]string) {
 	aliases := map[string]string{}
 	if len(tools) == 0 || len(reserved) == 0 {
@@ -50,7 +50,7 @@ func Reserved(tools []map[string]any, reserved []string) ([]map[string]any, map[
 	return out, aliases
 }
 
-// Copy of a tool under another name, in whichever shape it has
+// Renamed returns a shallow copy of tool with its name set to name.
 func Renamed(tool map[string]any, name string) map[string]any {
 	copied := maps.Clone(tool)
 	if function, ok := tool["function"].(map[string]any); ok {
@@ -63,7 +63,7 @@ func Renamed(tool map[string]any, name string) map[string]any {
 	return copied
 }
 
-// Id of a tool call that came without one, the same for the same call
+// CallID generates a deterministic tool call ID from name, arguments, and index when omitted by the provider.
 func CallID(name, arguments string, index int) string {
 	sum := sha256.Sum256([]byte(fmt.Sprintf("%s:%s:%d", name, arguments, index)))
 	return "call_" + hex.EncodeToString(sum[:])[:12]

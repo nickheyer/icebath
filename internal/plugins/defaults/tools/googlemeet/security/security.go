@@ -11,62 +11,61 @@ import (
 
 type checks struct{}
 
-// What the bot does that others in a call or a chat may not expect: it writes down calls without saying so, people in chat apps send it
-// into calls and read what was said, and its browser holds a Google sign-in
+// Register adds Google Meet privacy and access security checks.
 func Register(registry *security.Registry) {
 	registry.Register(checks{})
 }
 
 func (checks) Checks(*config.Config) []security.Check {
 	return []security.Check{
-		{Name: "meet.announce", Title: "Whether the Meet bot says who it is", Run: announce},
-		{Name: "meet.chats", Title: "Who sends the Meet bot into calls", Run: chats},
-		{Name: "meet.signin", Title: "The Meet bot's Google sign-in", Run: signin},
+		{Name: "meet.announce", Title: "Google Meet bot chat announcement", Run: announce},
+		{Name: "meet.chats", Title: "Google Meet access from chat apps", Run: chats},
+		{Name: "meet.signin", Title: "Google Meet bot account sign-in", Run: signin},
 	}
 }
 
-// A bot that writes down what everyone in a call says and never tells them so in the call
+// Flags profiles where the bot transcribes calls without posting a chat announcement.
 func announce(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	if !meet.Used(cfg) || cfg.GetBool(meetconfig.Announce) {
 		return nil, nil
 	}
 	return []security.Finding{{Severity: security.Medium, Title: "The Google Meet bot transcribes calls without announcing it",
-		About: "The bot joins under its name and transcribes the call from its captions, without announcing it in the " +
-			"call's chat. Recording people without telling them is unlawful in many places.",
-		Fix:     "Turn on Announce under Google Meet in the settings, or tell the people in each call yourself.",
-		Repairs: "Turns on Announce under Google Meet.", Repair: func(context.Context) (string, error) {
+		About: "The bot transcribes calls from live captions without posting a chat notice. " +
+			"Recording participants without notice may be unlawful.",
+		Fix:     "Enable Announce in Google Meet settings, or notify participants in each call.",
+		Repairs: "Enable Announce under Google Meet.", Repair: func(context.Context) (string, error) {
 			if err := cfg.Set(meetconfig.Announce, true); err != nil {
 				return "", err
 			}
-			return "The bot will introduce itself in the chat when it joins a call.", nil
+			return "Enabled chat announcements when the bot joins a call.", nil
 		}}}, nil
 }
 
-// People in chat apps who have the bot join calls, speak in them and read what was said
+// Flags profiles where chat app users can control the Google Meet bot.
 func chats(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	if !meet.Used(cfg) || !cfg.GetBool(meetconfig.FromChats) {
 		return nil, nil
 	}
-	return []security.Finding{{Severity: security.Low, Title: "People in chat apps send the Google Meet bot into calls",
-		About: "Anyone allowed to run /meet in a chat app can send this profile's bot into a call, have it speak and read the transcript. " +
-			"If the bot is signed in to Google, it joins under that account.",
-		Fix:     "Limit who can run /meet in each chat app's access settings, or turn off From chat apps under Google Meet.",
-		Repairs: "Turns off From chat apps under Google Meet.", Repair: func(context.Context) (string, error) {
+	return []security.Finding{{Severity: security.Low, Title: "Chat app users can control the Google Meet bot",
+		About: "Users permitted to run /meet in a chat app can join calls, speak, and read transcripts using this profile's bot " +
+			"and its signed-in Google account.",
+		Fix:     "Restrict /meet access in chat app settings, or disable From chat apps under Google Meet.",
+		Repairs: "Disable From chat apps under Google Meet.", Repair: func(context.Context) (string, error) {
 			if err := cfg.Set(meetconfig.FromChats, false); err != nil {
 				return "", err
 			}
-			return "People in chat apps can now only read the bot's call status.", nil
+			return "Disabled bot control from chat apps; chat users can only view call status.", nil
 		}}}, nil
 }
 
-// A Google account signed in to the bot's browser, which joins calls as that account and reaches whatever else it may
+// Flags profiles with a persistent Google sign-in in the bot browser.
 func signin(_ context.Context, cfg *config.Config) ([]security.Finding, error) {
 	signed, _ := meet.Signed(cfg)
 	if !signed {
 		return nil, nil
 	}
 	return []security.Finding{{Severity: security.Low, Title: "The Google Meet bot's browser is signed in to Google",
-		About: "The bot joins calls using this Google account. Its browser stores the sign-in in the profile folder and can access " +
-			"the account's mail, files and calendar.",
-		Fix: "Sign the bot in to a dedicated Google account. /meet signout forgets the sign-in."}}, nil
+		About: "The bot joins calls with this Google account. The browser profile stores credentials that grant access to " +
+			"the account's mail, files, and calendar.",
+		Fix: "Use a dedicated Google account for the bot, or run /meet signout to clear the session."}}, nil
 }

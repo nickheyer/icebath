@@ -21,10 +21,10 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// How the process stood before any test asked it to take up orphans
+// Initial reaping mode observed before tests invoke Adopt.
 var before Reaping
 
-// Runs the tests on the program goroutine of Main, so the first thread is the reaper's as it is in icebath
+// Run tests under Main so the initial OS thread is reserved for orphan collection.
 func TestMain(m *testing.M) {
 	code := 0
 	Main(func() {
@@ -34,18 +34,18 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// Makes the test process the reaper of its descendants, skipping where no shell is there to make orphans with
+// adopt enables subreaper mode for the test or skips if sh is unavailable.
 func adopt(t *testing.T) {
 	t.Helper()
 	if _, err := exec.LookPath("sh"); err != nil {
-		t.Skip("No shell here to make orphans with.")
+		t.Skip("sh is unavailable")
 	}
 	if as, err := Adopt(); err != nil || as != Adopting {
 		t.Fatalf("Adopt() = %v, %v; want Adopting", as, err)
 	}
 }
 
-// Runs the script in a shell, whose programs left in the background are handed to this process as the shell exits
+// leave runs a shell script that leaves backgrounded children as orphans when the shell exits.
 func leave(t *testing.T, script string) {
 	t.Helper()
 	if err := exec.Command("sh", "-c", script).Run(); err != nil {
@@ -53,7 +53,7 @@ func leave(t *testing.T, script string) {
 	}
 }
 
-// Waits up to the bound for the condition, failing the test when it does not hold by then
+// within polls done until bound expires, failing the test on timeout.
 func within(t *testing.T, bound time.Duration, what string, done func() bool) {
 	t.Helper()
 	for deadline := time.Now().Add(bound); !done(); time.Sleep(20 * time.Millisecond) {
@@ -63,7 +63,7 @@ func within(t *testing.T, bound time.Duration, what string, done func() bool) {
 	}
 }
 
-// Orphans of the first thread that have not ended and run the named program, looked at on that thread
+// running returns live orphan PIDs executing program.
 func running(program string) []int {
 	var out []int
 	onFirst(func() {
@@ -76,7 +76,7 @@ func running(program string) []int {
 	return out
 }
 
-// Before any test asked the process takes up nothing. Asked twice it answers the same and stays the reaper of its descendants
+// Verify initial Unadopted state and idempotency of Adopt.
 func TestAdoptOnce(t *testing.T) {
 	if before != Unadopted {
 		t.Fatalf("Adopted() before Adopt = %v; want Unadopted", before)
@@ -95,19 +95,18 @@ func TestAdoptOnce(t *testing.T) {
 	}
 }
 
-// An orphan handed to the process is reaped once it ends: counted, and no zombie of the process left
+// Verify exited orphans are collected and leave no zombies.
 func TestOrphanReaped(t *testing.T) {
 	adopt(t)
 	_, was := Adopted()
 	leave(t, "sleep 0.2 & exit 0")
-	within(t, 10*time.Second, "the reaping of the orphan", func() bool {
+	within(t, 10*time.Second, "orphan collection", func() bool {
 		_, now := Adopted()
 		return now > was && Unreaped(os.Getpid()) == 0
 	})
 }
 
-// Children the program starts and waits for itself keep their own exit status while orphans come and go and are reaped: started from
-// many goroutines at once, waited for after they ended or at once, through Run and Output, none is taken by the reaper or fails with ECHILD
+// Verify awaited children retain their exit codes concurrently with orphan collection.
 func TestChildrenKeepTheirStatus(t *testing.T) {
 	adopt(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
@@ -144,14 +143,13 @@ func TestChildrenKeepTheirStatus(t *testing.T) {
 	for failure := range failures {
 		t.Error(failure)
 	}
-	within(t, 10*time.Second, "the reaping of the orphans", func() bool {
+	within(t, 10*time.Second, "orphan collection", func() bool {
 		_, now := Adopted()
 		return now > was && Unreaped(os.Getpid()) == 0
 	})
 }
 
-// Starts one child the way given and checks it ends with its own code: started and waited for once it ended, as a zombie of a thread that
-// is not the first, started and waited for at once, through Run, through Output
+// child runs a subprocess via one of four wait patterns and verifies its exit code.
 func child(ctx context.Context, way, code int) error {
 	script := "sleep 0.002; exit " + strconv.Itoa(code)
 	cmd := exec.CommandContext(ctx, "sh", "-c", script)
@@ -180,7 +178,7 @@ func child(ctx context.Context, way, code int) error {
 	exit, ok := errors.AsType[*exec.ExitError](err)
 	switch {
 	case errors.Is(err, syscall.ECHILD):
-		return fmt.Errorf("exit %d, way %d: its status was taken: %v", code, way, err)
+		return fmt.Errorf("exit %d, way %d: exit status lost (ECHILD): %v", code, way, err)
 	case !ok:
 		return fmt.Errorf("exit %d, way %d: %v", code, way, err)
 	case exit.ExitCode() != code:
@@ -189,29 +187,26 @@ func child(ctx context.Context, way, code int) error {
 	return nil
 }
 
-// Waits until the kernel lists the child among those of the first thread, as it does once the thread that started it ended. Where the
-// kernel keeps no such list there is nothing to look at
+// moved waits for pid to appear in the initial thread's /proc children list when supported.
 func moved(t *testing.T, pid int) {
 	t.Helper()
 	self := os.Getpid()
 	path := fmt.Sprintf("/proc/%d/task/%d/children", self, self)
 	if _, err := os.Stat(path); err != nil {
-		t.Log("The kernel keeps no list of the children of a thread, so the move of the child is not seen.")
+		t.Log("kernel does not expose per-thread children list; skipping reparenting check")
 		return
 	}
-	within(t, 5*time.Second, "the move of the child to the first thread", func() bool {
+	within(t, 5*time.Second, "child reparenting to initial thread", func() bool {
 		data, _ := os.ReadFile(path)
 		return slices.Contains(strings.Fields(string(data)), strconv.Itoa(pid))
 	})
 }
 
-// A child started from a goroutine locked to its thread that ends without unlocking, so the thread ends and the child moves to the first
-// thread, is reaped by its own Wait and never by the reaper: a wait begun before it ended, and, where the system gives pidfds, one begun
-// after it ended and the reaper looked at it
+// Verify children reparented after their spawning thread exits are still collected by their own Cmd.Wait.
 func TestChildOfEndedThread(t *testing.T) {
 	adopt(t)
 	for _, late := range []bool{false, true} {
-		t.Run(map[bool]string{false: "waited", true: "waited after its end"}[late], func(t *testing.T) {
+		t.Run(map[bool]string{false: "waited before exit", true: "waited after exit"}[late], func(t *testing.T) {
 			started := make(chan *exec.Cmd, 1)
 			go func() {
 				runtime.LockOSThread()
@@ -223,15 +218,15 @@ func TestChildOfEndedThread(t *testing.T) {
 			}()
 			cmd := <-started
 			if cmd == nil {
-				t.Fatal("The child did not start.")
+				t.Fatal("failed to start child process")
 			}
 			moved(t, cmd.Process.Pid)
 			if late {
 				if !holding()[cmd.Process.Pid] {
 					cmd.Wait()
-					t.Skip("No pidfds here, so only a wait begun before the end is left alone.")
+					t.Skip("pidfd unavailable; skipping post-exit Wait check")
 				}
-				within(t, 5*time.Second, "the end of the child", func() bool { return zombie(cmd.Process.Pid) })
+				within(t, 5*time.Second, "child exit", func() bool { return zombie(cmd.Process.Pid) })
 				time.Sleep(300 * time.Millisecond)
 			}
 			err := cmd.Wait()
@@ -242,8 +237,7 @@ func TestChildOfEndedThread(t *testing.T) {
 	}
 }
 
-// The end of the processes left, as a subreaper, ends an orphan that ends on TERM and one that ignores TERM by the KILL after the grace,
-// counts both, and leaves a child the program holds running
+// Verify Sweep terminates orphans (escalating from SIGTERM to SIGKILL) without killing awaited children.
 func TestSweepEndsOrphans(t *testing.T) {
 	adopt(t)
 	held := exec.Command("sleep", "30")
@@ -267,9 +261,9 @@ func TestSweepEndsOrphans(t *testing.T) {
 		t.Errorf("Sweep() took %s, but the orphan that ignores TERM should have delayed it for the %s grace period", took, grace)
 	}
 	if left := running("sleep"); len(left) > 0 {
-		t.Errorf("orphans %v still run after Sweep()", left)
+		t.Errorf("orphans %v still running after Sweep()", left)
 	}
 	if err := held.Process.Signal(syscall.Signal(0)); err != nil {
-		t.Errorf("the child the test holds was ended: %v", err)
+		t.Errorf("awaited child process was unexpectedly terminated: %v", err)
 	}
 }

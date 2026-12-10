@@ -14,12 +14,12 @@ const (
 	ModelsURL       = "https://api.z.ai/api/paas/v4/models"
 )
 
-// Endpoint is one of Z.AI's billing endpoints: its id, its address and its label.
+// Endpoint describes a Z.AI regional or plan API endpoint.
 type Endpoint struct {
 	ID, Base, Label string
 }
 
-// Endpoints lists Z.AI's endpoints in the order a key that works on several is given the first.
+// Endpoints lists Z.AI endpoints in probe priority order.
 var Endpoints = []Endpoint{
 	{"global", BaseURL, "Global"},
 	{"cn", "https://open.bigmodel.cn/api/paas/v4", "China"},

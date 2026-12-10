@@ -12,23 +12,19 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// startNotices is the file in the profile's state folder that records the Provider start notices that the profile received.
+// startNotices is the state file recording which Provider start threshold notices have been shown for the profile.
 const startNotices = "provider_start_notices.json"
 
-// startChange is one change that Provider start made to a model's trigger: the trigger in tokens that the settings give, and the trigger
-// in force.
+// startChange captures a threshold change applied by Provider start (settings threshold vs active threshold).
 type startChange struct {
 	provider, model string
 	without, with   int
 }
 
-// notified maps a provider and then a model to the two triggers in the profile's last notice for that model. The trigger from the settings
-// comes first.
+// notified maps provider -> model -> [settingsThreshold, activeThreshold].
 type notified map[string]map[string][2]int
 
-// sharePercent returns the window share that starts a summary for the session's model. The Start per model table wins. The share at which
-// the provider wants the session compacted comes next when provided is set, Provider start is on and the provider states a share, and Start
-// at is last.
+// sharePercent returns the compaction trigger fraction for the model (modelThresholds > provider Start > settings Start at).
 func (c *compressor) sharePercent(provided bool) float64 {
 	percent := c.s.threshold
 	if provided && c.s.providerStart && c.start > 0 && c.start <= 1 {
@@ -37,7 +33,7 @@ func (c *compressor) sharePercent(provided bool) float64 {
 	return resolveModelThreshold(c.route.Model, c.s.modelThresholds, percent, c.route.Provider)
 }
 
-// triggerAt returns the trigger in tokens for a window share, limited by the Token cap and the summary model's window.
+// triggerAt computes the token threshold from percent, clamped by Token cap and any smaller summary model window.
 func (c *compressor) triggerAt(percent float64) int {
 	threshold := thresholdTokens(c.window, effectivePercent(c.window, percent), c.reserve)
 	if limit := c.cap(); limit > 0 && limit < threshold {
@@ -49,7 +45,7 @@ func (c *compressor) triggerAt(percent float64) int {
 	return threshold
 }
 
-// moved returns the trigger that the settings give without Provider start, and whether Provider start changed the trigger in force.
+// moved returns the threshold without Provider start and whether Provider start altered the active threshold.
 func (c *compressor) moved() (int, bool) {
 	if !c.s.providerStart || c.start <= 0 {
 		return 0, false
@@ -58,8 +54,7 @@ func (c *compressor) moved() (int, bool) {
 	return without, without != c.threshold
 }
 
-// announce returns the change Provider start made to the trigger for the session's model that the user may not have heard of yet, nil for
-// none. tellStart tells it once the lock is let go. Called with the lock held
+// announce returns a pending Provider start notice for this model if enabled and not yet announced. Caller must hold c.mu.
 func (c *compressor) announce() *startChange {
 	without, ok := c.moved()
 	if !ok || !c.s.enabled || !c.s.startNotice || c.notify == nil || c.env == nil || c.env.Config == nil {
@@ -73,8 +68,7 @@ func (c *compressor) announce() *startChange {
 	return &change
 }
 
-// tellStart notifies the user of a change Provider start made to the trigger. The profile gets one notice for each provider, model and pair
-// of triggers, in the first session with that change. Called without the lock
+// tellStart notifies the user once per profile, provider, model, and threshold pair when Provider start changes the trigger.
 func (c *compressor) tellStart(change startChange, cfg *config.Config, notify func(string)) {
 	if notify == nil || cfg == nil || !recordStart(cfg, change) {
 		return
@@ -84,8 +78,7 @@ func (c *compressor) tellStart(change startChange, cfg *config.Config, notify fu
 		strs.Thousands(change.with), strs.Thousands(change.without)))
 }
 
-// recordStart records the change in the profile's notices and reports whether the change is new to the profile. A change that can't be
-// recorded counts as new, so the session still gets its notice.
+// recordStart persists a Provider start notice and reports whether it is new; persistence failures still return true.
 func recordStart(cfg *config.Config, change startChange) bool {
 	path := filepath.Join(cfg.ProfileDir(cfg.Profile()), "state", startNotices)
 	triggers := [2]int{change.without, change.with}
@@ -110,7 +103,7 @@ func recordStart(cfg *config.Config, change startChange) bool {
 		return append(data, '\n'), err
 	})
 	if err != nil {
-		log.Debug().Err(err).Str("path", path).Msg("A Provider start notice could not be recorded")
+		log.Debug().Err(err).Str("path", path).Msg("Failed to persist Provider start notice")
 		return true
 	}
 	return fresh

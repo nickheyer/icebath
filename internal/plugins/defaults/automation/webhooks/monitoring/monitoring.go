@@ -14,13 +14,12 @@ type measures struct {
 	hooks  *server.Service
 }
 
-// What the webhooks measure of themselves: the webhooks each profile keeps on, whether the listener listens, and whether an icebath takes
-// the events of each profile
+// Register registers webhook metrics for enabled hook counts and listener state.
 func Register(registry *monitoring.Registry, cfg *config.Config, hooks *server.Service) {
 	registry.Register(measures{config: cfg, hooks: hooks})
 }
 
-// One for true, zero for false
+// flag converts a boolean to 1.0 or 0.0 for gauge metrics.
 func flag(on bool) float64 {
 	if on {
 		return 1
@@ -28,7 +27,7 @@ func flag(on bool) float64 {
 	return 0
 }
 
-// A measure of each profile, read from its settings
+// each evaluates read across every configured profile to emit per-profile metric points.
 func (m measures) each(read func(cfg *config.Config) (float64, bool)) func(context.Context) []monitoring.Point {
 	return func(context.Context) []monitoring.Point {
 		names, err := profile.Names(m.config)

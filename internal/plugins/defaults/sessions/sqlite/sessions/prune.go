@@ -27,50 +27,44 @@ import (
 )
 
 const (
-	// pruneBatch is the most sessions one write of a sweep removes, so the writes of other processes get the store between two of them. A
-	// conversation with more sessions goes whole in a write of its own
+	// pruneBatch limits the sessions deleted per write transaction so other writers can interleave.
+	// Larger conversations are deleted in their own single transaction.
 	pruneBatch = 200
-	// emptyAge is how long an empty session sits, since it started and since it was last active, before the empty sweep removes it
+	// emptyAge is the idle duration after which empty sessions are swept.
 	emptyAge = 24 * time.Hour
-	// nativeInputs is the folder among the documents of a profile that keeps the files its inputs named, each in a folder named by the
-	// SHA-256 digest of its bytes
+	// nativeInputs is the profile documents subdirectory storing input files by SHA-256 digest.
 	nativeInputs = "native-inputs"
-	// neverActiveDay is the length of one day of PruneRequest.never_active_days
+	// neverActiveDay is one day in PruneRequest.never_active_days.
 	neverActiveDay = 24 * time.Hour
-	// cleanUpInstance names the epoch that a clean-up of listed sessions begins when this process has none yet
+	// cleanUpInstance is the default epoch label used when starting an explicit list cleanup without one.
 	cleanUpInstance = "prune"
-	// ghostSurface is the surface of the sessions the ghost sweep removes: terminal app sessions that ended with no title and no message
+	// ghostSurface is the surface identifier for terminal app sessions targeted by ghost sweeping.
 	ghostSurface = "tui"
 )
 
-// staleOpenSources are the sources whose open sessions with no message the empty sweep removes: work that a schedule, a board, a subagent
-// run, a tool or a rescue started. The terminal app, the command line, the API server and an editor keep an open empty session between
-// turns, so theirs stay
+// staleOpenSources lists sources with empty open sessions removed by the empty sweep.
+// Terminal, CLI, API server, and editor sessions stay open between turns.
 var staleOpenSources = []string{"cron", "kanban", sessions.SourceSubagent, "tool", recoveredSource}
 
-// errOwnedPrune refuses a prune, and its estimate, whose filter takes the sessions a live process runs
-var errOwnedPrune = errors.New("Deleting never takes a session a terminal or the server runs now. Archive it instead.")
+// errOwnedPrune rejects prunes or estimates with filters including active process sessions.
+var errOwnedPrune = errors.New("Cannot delete sessions running in an active terminal or server. Archive them instead.")
 
-// unpinnedSQL returns the SQL condition that no session of the conversation of the session row under the alias is pinned. A pin on any
-// segment keeps the whole conversation: the segments a summary continued and the ones that continue it alike
+// unpinnedSQL returns a SQL predicate requiring that no session in the aliased row's conversation is pinned.
 func unpinnedSQL(alias string) string {
 	return `NOT EXISTS (SELECT 1 FROM sessions p WHERE p.pinned = 1 AND p.conversation_id = ` + alias + `.conversation_id AND (` + alias +
 		`.conversation_id <> '' OR p.id = ` + alias + `.id))`
 }
 
-// mediaRoot returns the retained media root of the profile: the folder among its documents where the files its inputs named are kept, each
-// under the digest of its bytes, made whole with the links of the part of it that is there followed, as the checks of a hosted document
-// compare it. A sweep records the hosted documents of the inputs it retires under it
+// mediaRoot returns the profile's retained media root directory (hosted input documents stored by byte digest),
+// resolved with symlinks for document-hosting checks.
 func (s *store) mediaRoot(profile string) string {
 	return fsx.Resolved(filepath.Join(s.config.ProfileDir(profile), filepath.FromSlash(mediacache.Documents), nativeInputs))
 }
 
-// selection builds the conditions and arguments over alias s that pick the sessions for a prune or archive. It takes the newest session in
-// each conversation the filter matches. A session that a live process runs counts only when the filter includes owned sessions, an archived
-// session only when the filter includes archived sessions, and a conversation with a pinned session only when the filter includes pinned
-// sessions. A prune or archive takes every session in a selected conversation
+// selection builds SQL WHERE conditions and arguments (over alias s) selecting the newest session in each matching
+// conversation for pruning or archiving, gating owned, archived, and pinned sessions by filter flags.
 func (s *store) selection(f *sessionsv1.Filter, keys []string) ([]string, []any) {
-	// The recency bounds read the most recent trusted time of a session, its activity or its newest message time, as lastActive gives it
+	// Use lastActive(s) so recency bounds reflect either recorded activity or newest message timestamp.
 	bounded := cloneFilter(f)
 	bounded.ActiveBefore, bounded.ActiveAfter = nil, nil
 	where, args := s.where(bounded, true)
@@ -98,7 +92,7 @@ func (s *store) selection(f *sessionsv1.Filter, keys []string) ([]string, []any)
 	return where, args
 }
 
-// candidates returns the sessions that match the conditions, least recently active first and then earliest started
+// candidates returns matching sessions ordered by least recently active, then earliest started.
 func (s *store) candidates(ctx context.Context, q querier, where []string, args []any) ([]*sessionsv1.Session, error) {
 	rows, err := q.QueryContext(ctx, `SELECT `+columns+` FROM sessions s`+whereSQL(where)+` ORDER BY `+lastActive("s")+`, s.started_at, s.id`,
 		args...)
@@ -121,8 +115,7 @@ func (s *store) candidates(ctx context.Context, q querier, where []string, args 
 	return out, nil
 }
 
-// spared counts the matching sessions that a rule spares: first the sessions a live process runs, then the sessions of a pinned conversation.
-// The more conditions narrow every count
+// spared counts matching sessions excluded by active ownership and pinned conversations, narrowed by extra predicates.
 func (s *store) spared(ctx context.Context, q querier, f *sessionsv1.Filter, keys []string, more ...string) (int32, int32, error) {
 	count := func(change func(f *sessionsv1.Filter)) (int32, error) {
 		copied := cloneFilter(f)
@@ -161,8 +154,7 @@ func cloneFilter(f *sessionsv1.Filter) *sessionsv1.Filter {
 	return proto.Clone(f).(*sessionsv1.Filter)
 }
 
-// selected returns the sessions the filter selects and the owned and pinned counts that the rules spare, all of them narrowed by the more
-// conditions over alias s. It opens the read database once for every query
+// selected returns sessions matching f plus spared owned and pinned counts, narrowed by extra predicates.
 func (s *store) selected(ctx context.Context, f *sessionsv1.Filter, keys []string, more ...string) ([]*sessionsv1.Session, int32, int32,
 	error) {
 	db, done, err := s.read(ctx)
@@ -179,16 +171,9 @@ func (s *store) selected(ctx context.Context, f *sessionsv1.Filter, keys []strin
 	return list, owned, pinned, err
 }
 
-// Prune lists the conversations the filter selects, by the newest session of each, and deletes them unless the request is a dry run. A
-// request with never_active_days set prunes the chat app sessions that never ran a turn instead. A filter that names ids is the clean-up
-// of a listing: each listed conversation goes through the runtime delete of its newest session, as a delete by its user does. Any other
-// prune is a sweep: it deletes the listed conversations in writes of at most pruneBatch sessions, each write checking the filter again,
-// so a conversation pinned or changed since the listing stays, and leaving out a conversation that another live process runs, that a
-// turn lease or summary lock holds, or that has live work, which it reports as skipped. Each swept session gets a sweep's marker, which
-// ages out at the retry horizon, and the inputs it kept record their media under the media root of its profile. Every prune that is
-// not a dry run then deletes the tombstones past the retry horizon. A sweep that another writer keeps from the store after some writes
-// committed stops there and answers what it deleted. When a later write fails in any other way, Prune returns the error together with
-// the response of what the writes before it deleted.
+// Prune lists and deletes conversations matching the filter (or simulates deletion on dry run).
+// With never_active_days set it prunes never-active chat sessions instead. With explicit IDs it deletes via runtime
+// mutations, or sweeps in pruneBatch transactions, skipping locked conversations and pruning expired tombstones.
 func (s *store) Prune(ctx context.Context, request *sessionsv1.PruneRequest) (*sessionsv1.PruneResponse, error) {
 	if request.NeverActiveDays != nil {
 		return s.pruneNeverActive(ctx, request)
@@ -212,21 +197,19 @@ func (s *store) Prune(ctx context.Context, request *sessionsv1.PruneRequest) (*s
 	return s.sweep(ctx, f, keys, out)
 }
 
-// swept is what one write of a sweep did: the sessions it removed, by the profile each one was on as the rows went, the listed newest
-// sessions of the conversations it removed, and those of the conversations it left because something holds them
+// swept records one sweep batch's deleted IDs (grouped by profile), deleted tip IDs, and skipped tip IDs.
 type swept struct {
 	removed, tips, skipped []string
 	byProfile              map[string][]string
 }
 
-// sweep deletes the conversations of the listed sessions in out in batches, fills out with what it deleted and skipped, and then deletes
-// the tombstones past the retry horizon
+// sweep deletes the target conversations in batches, records skipped sessions, and prunes expired tombstones.
 func (s *store) sweep(ctx context.Context, f *sessionsv1.Filter, keys []string, out *sessionsv1.PruneResponse) (*sessionsv1.PruneResponse,
 	error) {
 	listed := out.GetSessions()
 	out.Sessions = nil
 	byID := map[string]*sessionsv1.Session{}
-	// conversations names the listed newest session of the conversation of each session to delete, read before any write
+	// Mapping each conversation member ID to its newest listed session ID before writing.
 	conversations := map[string]string{}
 	var members []string
 	if len(listed) > 0 {
@@ -263,8 +246,8 @@ func (s *store) sweep(ctx context.Context, f *sessionsv1.Filter, keys []string, 
 		got, err := s.sweepBatch(ctx, f, keys, tips)
 		if err != nil {
 			if len(removed) > 0 && errors.Is(err, fault.ErrContention) {
-				log.Warn().Int("deleted", len(removed)).Msg("The session prune stopped early, because another writer kept the session database " +
-					"busy. Its next run deletes the rest")
+				log.Warn().Int("deleted", len(removed)).Msg("The session prune stopped early because another writer busy-locked the session database. " +
+					"Its next run deletes the rest")
 				out.StoppedEarly = true
 				break
 			}
@@ -279,13 +262,12 @@ func (s *store) sweep(ctx context.Context, f *sessionsv1.Filter, keys []string, 
 		}
 	}
 	if failure == nil {
-		// Every prune reaps the tombstones that aged past the retry horizon, also one that deleted nothing
+		// Prune expired tombstones even when no sessions were deleted.
 		if err := s.write(ctx, func(tx *sql.Tx) error { return pruneTombstones(ctx, tx) }); err != nil {
 			if len(removed) == 0 || !errors.Is(err, fault.ErrContention) {
 				failure = err
 			} else {
-				log.Warn().Int("deleted", len(removed)).Msg("The session prune left its tombstone cleanup to its next run, because another " +
-					"writer kept the session database busy")
+				log.Warn().Int("deleted", len(removed)).Msg("Deferred session tombstone cleanup to next prune because another writer busy-locked the database")
 			}
 		}
 	}
@@ -306,9 +288,7 @@ func (s *store) sweep(ctx context.Context, f *sessionsv1.Filter, keys []string, 
 	return out, nil
 }
 
-// sweepBatch removes, in one write, the conversations of the listed newest sessions that the filter still selects. It leaves a
-// conversation that another live process runs or made, or that a turn lease or a summary lock holds, and retireSwept leaves one with live
-// work, so each conversation goes whole or stays whole, and the ones left count as skipped
+// sweepBatch deletes matching conversations atomically in one transaction, skipping locked conversations.
 func (s *store) sweepBatch(ctx context.Context, f *sessionsv1.Filter, keys, tips []string) (swept, error) {
 	var out swept
 	err := s.write(ctx, func(tx *sql.Tx) error {
@@ -323,7 +303,7 @@ func (s *store) sweepBatch(ctx context.Context, f *sessionsv1.Filter, keys, tips
 		if err != nil {
 			return err
 		}
-		// conversation names the newest session of the conversation of each session, as the write reads the conversations
+		// Mapping each session ID in this batch to its conversation tip ID.
 		conversation := map[string]string{}
 		var candidates, kept []string
 		for _, tip := range tips {
@@ -374,8 +354,7 @@ func (s *store) sweepBatch(ctx context.Context, f *sessionsv1.Filter, keys, tips
 	return out, err
 }
 
-// held reports whether something keeps the sessions of a conversation from a sweep inside its write: another live process runs or made one
-// of them, or a live turn lease or summary lock holds one. A dead owner's claim on a session is released on the way
+// held reports whether any session in chain is locked by a live owner, turn lease, or summary lock, releasing stale owner claims.
 func (s *store) held(ctx context.Context, tx *sql.Tx, chain []string) (bool, error) {
 	for _, id := range chain {
 		err := s.check(ctx, tx, id, false)
@@ -393,10 +372,7 @@ func (s *store) held(ctx context.Context, tx *sql.Tx, chain []string) (bool, err
 	return false, nil
 }
 
-// retireSwept fences the sessions a sweep may remove inside its write with retirePrunable, which asks keep, and returns the ones it
-// fenced. Each input of a fenced session records the media it named under the media root of the profile the session is on: the
-// retirement records them under the root of the profile of the first session, and the inputs of sessions on other profiles are read before
-// it and recorded under their own roots once it fenced them, before their rows go
+// retireSwept fences prunable sessions via retirePrunable and records retained media under each session's profile media root.
 func (s *store) retireSwept(ctx context.Context, tx *sql.Tx, ids []string, keep func([]string) ([]string, error)) ([]string, error) {
 	if len(ids) == 0 {
 		return nil, nil
@@ -432,8 +408,7 @@ func (s *store) retireSwept(ctx context.Context, tx *sql.Tx, ids []string, keep 
 	return fenced, nil
 }
 
-// storedMedia reads the media references that the inputs of the session name, the hosted documents among them under root, while the ledger
-// still holds the inputs
+// storedMedia reads retained media references from the session's admission ledger rows before deletion.
 func storedMedia(ctx context.Context, q querier, session, root string) ([]*jsonx.Object, error) {
 	rows, err := q.QueryContext(ctx, `SELECT `+ledgerColumns+` FROM admissions WHERE session_id = ? ORDER BY seq`, session)
 	if err != nil {
@@ -451,8 +426,7 @@ func storedMedia(ctx context.Context, q querier, session, root string) ([]*jsonx
 	return refs, rows.Err()
 }
 
-// wholeConversations returns the keep filter of a sweep that removes conversations whole: it keeps a session only while every session of
-// its conversation, which conversation names for each session, is among the sessions it is given
+// wholeConversations returns a retention filter retaining sessions unless every segment in their conversation is eligible for deletion.
 func wholeConversations(conversation map[string]string) func([]string) ([]string, error) {
 	return func(ids []string) ([]string, error) {
 		members, given := map[string]int{}, map[string]int{}
@@ -466,9 +440,7 @@ func wholeConversations(conversation map[string]string) func([]string) ([]string
 	}
 }
 
-// keepContinued returns the keep filter of the ghost sweep: a session that a continuation outside the sessions it is given continues is
-// kept, so no conversation loses an older segment while a newer one stays. retirePrunable asks it again until it keeps every session it is
-// given, so a session under a kept one is kept too
+// keepContinued returns a retention filter for ghost sweeps that retains sessions still referenced by an active continuation outside ids.
 func keepContinued(ctx context.Context, q querier) func([]string) ([]string, error) {
 	return func(ids []string) ([]string, error) {
 		given := map[string]bool{}
@@ -494,9 +466,7 @@ func keepContinued(ctx context.Context, q querier) func([]string) ([]string, err
 	}
 }
 
-// batches packs the sessions into groups of at most pruneBatch, one write each, in the order of ids, keeping the sessions of one
-// conversation together: conversations names the conversation of each session, and a session it does not name is a conversation of its
-// own. A conversation with more than pruneBatch sessions is a group of its own, never split
+// batches groups IDs into pruneBatch-sized write batches without splitting a conversation across batches.
 func batches(ids []string, conversations map[string]string) [][]string {
 	var order []string
 	members := map[string][]string{}
@@ -528,13 +498,7 @@ func batches(ids []string, conversations map[string]string) [][]string {
 	return out
 }
 
-// cleanUp deletes the conversations of a listing: the listed newest sessions in out, which the filter selects among the ids it names. Each
-// goes through the runtime delete of its session as a delete by its user does, under the revision and generation read just before it, so
-// it takes what a delete of the session reaches, retires the ids for good, and records the media of the inputs it kept under the media root
-// of its profile. A conversation pinned since the listing refuses session_pinned and counts as pinned, unless the filter takes pinned
-// sessions. One that changed since that read, that another live process runs, or that a turn, a summary or live work holds counts as
-// skipped. One deleted meanwhile counts nowhere. Any other failure ends the clean-up, and the response of what it deleted before comes
-// back with the error
+// cleanUp deletes explicit listed sessions via runtime mutations, tracking pinned and skipped counts and pruning expired tombstones.
 func (s *store) cleanUp(ctx context.Context, f *sessionsv1.Filter, out *sessionsv1.PruneResponse) (*sessionsv1.PruneResponse, error) {
 	listed := out.GetSessions()
 	out.Sessions = nil
@@ -545,7 +509,7 @@ func (s *store) cleanUp(ctx context.Context, f *sessionsv1.Filter, out *sessions
 			return nil, err
 		}
 	}
-	// The consent of a clean-up covers the pinned conversations only when the filter takes them
+	// Allow deleting pinned conversations only when IncludePinned is requested.
 	command := authority.Delete{KeepPinned: new(true)}
 	if f.GetIncludePinned() {
 		command = authority.Delete{}
@@ -591,19 +555,17 @@ func (s *store) cleanUp(ctx context.Context, f *sessionsv1.Filter, out *sessions
 			out.DeletedIds = append(out.DeletedIds, mutated.Gone.Sessions...)
 		}
 	}
-	// Every prune reaps the tombstones that aged past the retry horizon, also one that deleted nothing
+	// Prune expired tombstones even when no sessions were deleted.
 	if err := s.write(ctx, func(tx *sql.Tx) error { return pruneTombstones(ctx, tx) }); err != nil {
 		if out.GetDeleted() == 0 || !errors.Is(err, fault.ErrContention) {
 			return finish(err)
 		}
-		log.Warn().Int32("deleted", out.GetDeleted()).Msg("The session clean-up left its tombstone cleanup to the next prune, because " +
-			"another writer kept the session database busy")
+		log.Warn().Int32("deleted", out.GetDeleted()).Msg("Deferred tombstone cleanup to next prune because another writer busy-locked the database")
 	}
 	return finish(nil)
 }
 
-// cleanUpHeld reports whether a delete of a clean-up failed because something holds the conversation or it changed since it was read: a
-// turn lease or summary lock, another live process, live work, or a new revision or generation
+// cleanUpHeld reports whether a runtime delete failed because the session is locked or stale.
 func cleanUpHeld(err error, refusal *fault.Refusal) bool {
 	if _, elsewhere := errors.AsType[*sessions.Elsewhere](err); elsewhere || fault.GuardRefusal(err) || errors.Is(err, fault.ErrStale) {
 		return true
@@ -618,7 +580,7 @@ func cleanUpHeld(err error, refusal *fault.Refusal) bool {
 	return false
 }
 
-// cleanUpEpoch returns the epoch of this process on the store, beginning one when it has none
+// cleanUpEpoch returns this store's active runtime epoch, starting one if absent.
 func (s *store) cleanUpEpoch(ctx context.Context) (authority.Epoch, error) {
 	epochs := s.Epochs()
 	epoch, ok, err := epochs.CurrentEpoch(ctx)
@@ -628,7 +590,7 @@ func (s *store) cleanUpEpoch(ctx context.Context) (authority.Epoch, error) {
 	return epochs.BeginEpoch(ctx, cleanUpInstance)
 }
 
-// counters reads the runtime revision and generation of the session, and false when the store no longer has it
+// counters reads the session's runtime revision and generation, returning false if missing.
 func (s *store) counters(ctx context.Context, id string) (authority.Revision, authority.Generation, bool, error) {
 	db, done, err := s.read(ctx)
 	if err != nil {
@@ -646,24 +608,21 @@ func (s *store) counters(ctx context.Context, id string) (authority.Revision, au
 	return authority.Revision(revision), authority.Generation(generation), true, nil
 }
 
-// emptyRule is one sweep of empty sessions: the condition over alias s that picks them, with its arguments, and whether a session stays
-// while a continuation of it stays
+// emptyRule defines a SQL predicate and arguments matching empty sessions eligible for sweeping.
 type emptyRule struct {
 	where   string
 	args    []any
 	chained bool
 }
 
-// ghostRule picks the terminal app sessions of the profile, or of every profile for an empty one, that ended with no title and no stored
-// message and started before the empty age
+// ghostRule matches ended, untitled, messageless terminal app sessions older than emptyAge.
 func ghostRule(profile string) emptyRule {
 	return emptyRule{where: surfaceOf("s") + ` = ? AND COALESCE(s.title, '') = '' AND s.ended_at IS NOT NULL AND s.started_at < ?
 		AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.session_id = s.id) AND (? = '' OR s.profile = ?)`,
 		args: []any{ghostSurface, now() - emptyAge.Seconds(), profile, profile}, chained: true}
 }
 
-// staleOpenRule picks the open sessions of staleOpenSources of the profile, or of every profile for an empty one, with no title and no
-// stored message, outside a pinned conversation, that started and were last active before the empty age
+// staleOpenRule matches unpinned, untitled, messageless open sessions from staleOpenSources inactive past emptyAge.
 func staleOpenRule(profile string) emptyRule {
 	cutoff := now() - emptyAge.Seconds()
 	listed := marks(len(staleOpenSources))
@@ -674,19 +633,14 @@ func staleOpenRule(profile string) emptyRule {
 		args: append(args, cutoff, cutoff, profile, profile)}
 }
 
-// emptySwept is what one empty sweep removed, or found on a dry run: the ended terminal app sessions with no message, the open sessions of
-// fire-driven sources with no message, and whether another writer kept the store busy before the sweep was through
+// emptySwept records ghost and stale-open IDs removed or matched, plus early contention stop state.
 type emptySwept struct {
 	Ghosts, StaleOpen []string
 	StoppedEarly      bool
 }
 
-// SweepEmpty removes the empty sessions left behind on the profile of the request, or on every profile for an empty one, and lists them
-// on a dry run: terminal app sessions that ended with no title and no message, and open sessions with no title and no message that a
-// schedule, a board, a subagent run, a tool or a rescue started, each a day after it started and was last active. Each goes as the prune
-// sweeps a session, in writes of at most pruneBatch sessions that check each one again; a session that another live process runs, that a
-// turn lease or a summary lock holds, or that has live work stays, and a terminal app session stays while a continuation of it stays. A
-// later write that fails after some committed tells what went before it and then returns its error.
+// SweepEmpty removes old empty sessions (ended untitled terminal sessions and stale open background
+// sessions older than one day), or lists them in dry-run mode. Partial write failures report prior removals.
 func (s *store) SweepEmpty(ctx context.Context, r *sessionsv1.MaintainRequest, progress sessions.Progress) error {
 	found, err := s.Sweep(ctx, &sessionsv1.SweepRequest{Profile: r.GetProfile(), DryRun: r.GetDryRun()})
 	if found == nil {
@@ -694,12 +648,12 @@ func (s *store) SweepEmpty(ctx context.Context, r *sessionsv1.MaintainRequest, p
 	}
 	ghosts, open := len(found.GetGhosts()), len(found.GetStaleOpen())
 	if err == nil && ghosts+open == 0 {
-		return &sessions.Unneeded{Text: "No empty session is old enough to remove."}
+		return &sessions.Unneeded{Text: "No empty sessions are old enough to remove."}
 	}
-	what := fmt.Sprintf("%s of the terminal app that ended with no message and %s of schedules, boards, subagents, tools or rescues "+
-		"left open with no message", strs.Count(ghosts, "session"), strs.Count(open, "session"))
+	what := fmt.Sprintf("%s ended with no messages from the terminal app and %s left open with no messages from schedules, boards, subagents, tools, or rescues",
+		strs.Count(ghosts, "session"), strs.Count(open, "session"))
 	if r.GetDryRun() {
-		progress("The sweep would remove "+what+". Run it without a dry run to remove them.", sessions.ToneGood)
+		progress("Dry run: would remove "+what+". Run without --dry-run to delete them.", sessions.ToneGood)
 		return nil
 	}
 	if err != nil {
@@ -707,7 +661,7 @@ func (s *store) SweepEmpty(ctx context.Context, r *sessionsv1.MaintainRequest, p
 		return err
 	}
 	if found.GetStoppedEarly() {
-		progress("Removed "+what+", and stopped there because another writer kept the database busy. Run the sweep again for the rest.",
+		progress("Removed "+what+", then stopped because another writer busy-locked the database. Run again for the remaining sessions.",
 			sessions.ToneWarn)
 		return nil
 	}
@@ -715,16 +669,12 @@ func (s *store) SweepEmpty(ctx context.Context, r *sessionsv1.MaintainRequest, p
 	return nil
 }
 
-// Estimate measures, before anything is deleted, what the prune of the request would delete: how many sessions it takes and the stored
-// bytes of their messages, beside every session and every stored message byte of the store, the bytes only when it takes a session.
-// Without whole it counts the newest session of each conversation the prune takes. With whole it counts every session the prune deletes
-// with them: each whole conversation of a sweep, and everything the runtime delete of each session reaches for the clean-up of listed ids
-// and for the prune of the chat app sessions that never ran a turn, which takes those that are each their whole conversation. A message
-// row's size is the stored length of each text and binary column the file declares, active and inactive rows alike
+// Estimate returns prunable session and message byte counts against store totals without deleting data.
+// When whole is false, only conversation tip sessions are counted, and when whole is true, all cascaded deletions are included.
 func (s *store) Estimate(ctx context.Context, request *sessionsv1.PruneRequest, whole bool) (*sessionsv1.PruneEstimate, error) {
 	f := cloneFilter(request.GetFilter())
 	neverActive := request.NeverActiveDays != nil
-	// ids are the sessions taken when they are read one by one rather than picked in the SQL of the estimate
+	// Selected IDs when gathered explicitly instead of via a SQL query.
 	var ids []string
 	if neverActive {
 		profile, age, err := neverActiveAge(request)
@@ -776,7 +726,7 @@ func (s *store) Estimate(ctx context.Context, request *sessionsv1.PruneRequest, 
 				return nil, err
 			}
 		}
-		// An empty list is the JSON array, since json_each reads null as one row
+		// Marshal as a JSON array because json_each treats NULL as one row.
 		list, err := json.Marshal(append([]string{}, ids...))
 		if err != nil {
 			return nil, err
@@ -807,8 +757,7 @@ func (s *store) Estimate(ctx context.Context, request *sessionsv1.PruneRequest, 
 	return out, nil
 }
 
-// deleteReach returns the sessions that the runtime deletes of the sessions take one after the other, each id once: what the delete walk
-// of each one reaches, and nothing for a session an earlier delete took along
+// deleteReach returns all unique session IDs transitively reached by runtime deletion of ids.
 func deleteReach(ctx context.Context, q querier, ids []string) ([]string, error) {
 	seen := map[string]bool{}
 	var out []string
@@ -830,8 +779,7 @@ func deleteReach(ctx context.Context, q querier, ids []string) ([]string, error)
 	return out, nil
 }
 
-// messageBytes returns the SQL sum, over the message row under alias m, of the stored length of each text, binary or untyped column that
-// the messages table of the file declares, so a column added later counts too
+// messageBytes returns a SQL expression summing byte lengths of text/blob/untyped columns on message alias m.
 func messageBytes(ctx context.Context, q querier) (string, error) {
 	rows, err := q.QueryContext(ctx, `SELECT name FROM pragma_table_info('messages') WHERE UPPER(type) IN ('TEXT', 'BLOB', '')`)
 	if err != nil {
@@ -848,9 +796,7 @@ func messageBytes(ctx context.Context, q querier) (string, error) {
 	return cmp.Or(strings.Join(terms, " + "), "0"), nil
 }
 
-// CountPrune counts, in one read and before the prune runs, what the prune of the filter matches: the conversations it takes by their
-// newest session, the matching ones it leaves because a live process runs them, none when the filter takes those, and the matching ones a
-// pin on any of their sessions keeps from it, counted also when the filter takes pinned sessions
+// CountPrune counts prunable conversations and those spared by live ownership or conversation pins.
 func (s *store) CountPrune(ctx context.Context, f *sessionsv1.Filter) (*sessionsv1.PruneCounts, error) {
 	f = cloneFilter(f)
 	keys := s.living()
@@ -886,8 +832,7 @@ func (s *store) CountPrune(ctx context.Context, f *sessionsv1.Filter) (*sessions
 	return out, nil
 }
 
-// Sweep removes the empty sessions that SweepEmpty removes, on the profile of the request or on every profile for an empty one, or lists
-// them on a dry run, and answers them by kind. A later write that fails after some committed returns its error with what went before it
+// Sweep removes empty sessions across one or all profiles (or lists them on dry run), returning partial results on error.
 func (s *store) Sweep(ctx context.Context, request *sessionsv1.SweepRequest) (*sessionsv1.SweepResponse, error) {
 	found, err := s.sweepEmpty(ctx, request.GetProfile(), request.GetDryRun())
 	if err != nil && (request.GetDryRun() || len(found.Ghosts)+len(found.StaleOpen) == 0) {
@@ -896,8 +841,7 @@ func (s *store) Sweep(ctx context.Context, request *sessionsv1.SweepRequest) (*s
 	return &sessionsv1.SweepResponse{Ghosts: found.Ghosts, StaleOpen: found.StaleOpen, StoppedEarly: found.StoppedEarly}, err
 }
 
-// sweepEmpty runs the ghost sweep and then the sweep of open empty sessions on the profile, or on every profile for an empty one, and only
-// lists what each finds on a dry run. A sweep that stopped early ends it, so the next run takes up the rest
+// sweepEmpty runs the ghost sweep followed by the stale open session sweep, halting if contention stops early.
 func (s *store) sweepEmpty(ctx context.Context, profile string, dryRun bool) (emptySwept, error) {
 	var out emptySwept
 	var err error
@@ -908,11 +852,7 @@ func (s *store) sweepEmpty(ctx context.Context, profile string, dryRun bool) (em
 	return out, err
 }
 
-// sweepRows removes the sessions the rule picks, read first and then checked again in each write of at most pruneBatch sessions, the
-// sessions of one conversation in one write. A session that another live process runs or made, or that a turn lease or summary lock holds,
-// stays, and retireSwept leaves one with live work. It returns the sessions it removed, or the ones it found on a dry run, and whether
-// another writer kept the store busy after a write committed, which stops it there. After the writes the watchers and the delete hooks
-// hear about the removed sessions, also when a later write failed
+// sweepRows deletes sessions matching rule in pruneBatch transactions, stopping early on write contention and notifying watchers.
 func (s *store) sweepRows(ctx context.Context, rule emptyRule, dryRun bool) ([]string, bool, error) {
 	db, done, err := s.read(ctx)
 	if err != nil {
@@ -978,7 +918,7 @@ func (s *store) sweepRows(ctx context.Context, rule emptyRule, dryRun bool) ([]s
 		var owners map[string][]string
 		err := s.write(ctx, func(tx *sql.Tx) error {
 			got, owners = nil, nil
-			// A conversation larger than one IN list goes whole in its batch, so the check runs over the batch in lists of chunks' size
+			// Split large batches into chunked IN clauses to stay within SQLite variable limits.
 			var still []string
 			for _, chunk := range chunks(batch) {
 				rows, err := tx.QueryContext(ctx, `SELECT s.id FROM sessions s WHERE s.id IN (`+marks(len(chunk))+`) AND `+rule.where,
@@ -1021,8 +961,8 @@ func (s *store) sweepRows(ctx context.Context, rule emptyRule, dryRun bool) ([]s
 		})
 		if err != nil {
 			if len(removed) > 0 && errors.Is(err, fault.ErrContention) {
-				log.Warn().Int("deleted", len(removed)).Msg("The sweep of empty sessions stopped early, because another writer kept the " +
-					"session database busy. Its next run removes the rest")
+				log.Warn().Int("deleted", len(removed)).Msg("The sweep of empty sessions stopped early because another writer busy-locked the " +
+					"session database. Its next run removes the rest")
 				stopped = true
 				break
 			}
@@ -1039,10 +979,7 @@ func (s *store) sweepRows(ctx context.Context, rule emptyRule, dryRun bool) ([]s
 	return removed, stopped, failure
 }
 
-// pruneNeverActive deletes the chat app sessions of the filter's profile that never ran a turn, started more than the request's days ago
-// and are each their whole conversation, or lists them on a dry run, oldest started first. Owned counts the sessions a live turn or
-// summary kept, and Routes the chat routes that went with the deleted sessions. The request is read by neverActiveAge. A failure of the
-// route sweep after the delete committed comes back with the response of what it deleted
+// pruneNeverActive deletes or lists standalone never-active chat sessions older than never_active_days.
 func (s *store) pruneNeverActive(ctx context.Context, request *sessionsv1.PruneRequest) (*sessionsv1.PruneResponse, error) {
 	profile, age, err := neverActiveAge(request)
 	if err != nil {
@@ -1052,7 +989,7 @@ func (s *store) pruneNeverActive(ctx context.Context, request *sessionsv1.PruneR
 	if err != nil {
 		return nil, err
 	}
-	// The prune leaves a session that is not its whole conversation, so the listing leaves it out too
+	// Exclude multi-session conversations before listing candidates.
 	lone, err := routing{s}.loneCandidates(ctx, found)
 	if err != nil {
 		return nil, err
@@ -1080,7 +1017,7 @@ func (s *store) pruneNeverActive(ctx context.Context, request *sessionsv1.PruneR
 	for _, session := range listed {
 		byID[session.GetId()] = session
 	}
-	// A session the listing did not see, which the prune's own read found, is named by its id and profile
+	// Synthesize minimal metadata for sessions deleted concurrently after listing.
 	for _, id := range pruned.Deleted {
 		session, ok := byID[id]
 		if !ok {
@@ -1093,20 +1030,18 @@ func (s *store) pruneNeverActive(ctx context.Context, request *sessionsv1.PruneR
 	return out, err
 }
 
-// neverActiveAge reads the profile and the age of a prune of the chat app sessions that never ran a turn. A filter that sets anything
-// besides its profile is refused, because the two prunes pick sessions in different ways, and so is a count of days that is negative or
-// not a number. Infinite days are the longest age, which no session reaches
+// neverActiveAge validates and parses the profile and retention duration for pruning never-active chat sessions.
 func neverActiveAge(request *sessionsv1.PruneRequest) (string, time.Duration, error) {
 	rest := cloneFilter(request.GetFilter())
 	profile := rest.GetProfile()
 	rest.Profile = ""
 	if !proto.Equal(rest, &sessionsv1.Filter{}) {
 		return "", 0, fault.Refuse(fault.ReasonInvalidParams, "never_active_days",
-			"a prune of sessions that never ran a turn takes no filter but the profile")
+			"pruning never-active sessions only supports a profile filter")
 	}
 	days := request.GetNeverActiveDays()
 	if math.IsNaN(days) || days < 0 {
-		return "", 0, fault.Refuse(fault.ReasonInvalidParams, "never_active_days", "the days must be a number of 0 or more")
+		return "", 0, fault.Refuse(fault.ReasonInvalidParams, "never_active_days", "days must be >= 0")
 	}
 	age := time.Duration(math.MaxInt64)
 	if days < float64(math.MaxInt64)/float64(neverActiveDay) {
@@ -1115,7 +1050,7 @@ func neverActiveAge(request *sessionsv1.PruneRequest) (string, time.Duration, er
 	return profile, age, nil
 }
 
-// listedByID returns the sessions with the ids in the order of the ids, leaving out an id the store no longer has, in one read
+// listedByID loads sessions in the requested ID order, omitting missing rows.
 func (s *store) listedByID(ctx context.Context, ids []string) ([]*sessionsv1.Session, error) {
 	db, done, err := s.read(ctx)
 	if err != nil {

@@ -18,8 +18,7 @@ func Register(registry *status.Registry, accounts *account.Accounts) {
 	registry.Register(report{accounts: accounts})
 }
 
-// The Spotify account of the profile among the tools: who is signed in and whether the sign-in renews at every depth. The permissions it
-// holds, the Client ID and the redirect address in the full report. Nothing for a profile that never set Spotify up
+// Reports Spotify sign-in status, permissions, and configuration for the tools status section
 func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 	cfg := ask.Config
 	signin, found, err := r.accounts.Kept(cfg)
@@ -39,7 +38,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 		row.Value, row.Mark = "Signed in as "+strs.Filled(signin.Who(), "an unnamed account"), status.Good
 		if missing := account.Missing(signin); len(missing) > 0 {
 			row.Mark = status.Warn
-			row.Notes = append(row.Notes, "The sign-in lacks permissions the tools use: "+strings.Join(missing, ", ")+".")
+			row.Notes = append(row.Notes, "Sign-in is missing required permissions: "+strings.Join(missing, ", ")+".")
 		}
 	}
 	if ask.Depth != status.Brief {
@@ -50,7 +49,7 @@ func (r report) Sections(_ context.Context, ask status.Ask) []status.Section {
 				if signin.Refresh == "" {
 					renews = "does not renew"
 				}
-				// Expiry says "in" and a span ahead of time, and "expired" alone after
+				// account.Expiry returns "in <duration>" before expiration or "expired" afterward
 				expires := "Expires " + expiry
 				if !strings.HasPrefix(expiry, "in ") {
 					expires = strs.Capital(expiry)

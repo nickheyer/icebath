@@ -2,22 +2,22 @@ syntax = "proto3";
 
 package icebath.app.v1;
 
-// What the terminal app reads of the server beside the settings
+// Terminal app resources served alongside settings.
 service AppService {
-  // Color themes the profile keeps in its skins folder, which the app draws with beside its own
+  // Returns custom color themes from the profile's skins directory.
   rpc Skins(SkinsRequest) returns (SkinsResponse);
 }
 
 message SkinsRequest {
-  // Profile whose skins are read, the one in use when empty
+  // Profile name; defaults to the active profile when empty.
   string profile = 1;
 }
 
-// One skin file of the profile
+// Single skin file belonging to a profile.
 message Skin {
-  // Name of the file without its extension, the skin's name when the file names none
+  // Filename without extension; used as the fallback skin name if the file does not specify one.
   string name = 1;
-  // Text of the file
+  // Raw skin file contents.
   bytes data = 2;
 }
 

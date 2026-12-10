@@ -12,7 +12,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// Puts the console input into raw VT input mode and the output into VT processing, keeping both modes
+// makeRaw saves console modes and enables raw VT input and output processing.
 func makeRaw(in, out *os.File) (*ttyState, error) {
 	t := &ttyState{in: in, out: out}
 	if err := t.saveOrig(); err != nil {
@@ -32,7 +32,7 @@ func makeRaw(in, out *os.File) (*ttyState, error) {
 	return t, nil
 }
 
-// Turns on VT input on the console input and VT processing on the console output
+// vt enables virtual terminal input and output processing flags.
 func (t *ttyState) vt() error {
 	var mode uint32
 	if err := windows.GetConsoleMode(windows.Handle(t.in.Fd()), &mode); err != nil {
@@ -47,7 +47,7 @@ func (t *ttyState) vt() error {
 	return windows.SetConsoleMode(windows.Handle(t.out.Fd()), mode|windows.ENABLE_VIRTUAL_TERMINAL_PROCESSING|windows.DISABLE_NEWLINE_AUTO_RETURN)
 }
 
-// Raw VT mode again after the console was given back
+// raw re-enables raw VT mode after terminal release.
 func (t *ttyState) raw() error {
 	if _, err := term.MakeRaw(t.in.Fd()); err != nil {
 		return err
@@ -55,8 +55,7 @@ func (t *ttyState) raw() error {
 	return t.vt()
 }
 
-// adoptInput makes an opened console input the standard input for the session, so the reader sees console resize events. The returned
-// call puts the previous standard input back
+// adoptInput redirects standard input to an opened console input handle so resize events are received.
 func adoptInput(in *os.File) (func() error, error) {
 	if in == os.Stdin {
 		return func() error { return nil }, nil
@@ -76,14 +75,13 @@ func adoptInput(in *os.File) (func() error, error) {
 	}, nil
 }
 
-// Refuses every stop request, Windows having no job control to take the program
+// suspend always returns false on Windows because job control is unavailable.
 func (p *Program) suspend(string) bool { return false }
 
-// Whether the console hung up, never so on Windows, where a console that closes sends the program a terminate
+// hungUp always returns nil on Windows because console close events send SIGTERM.
 func hungUp(*os.File) error { return nil }
 
-// signals handles the first console interrupt, close, logoff or shutdown that arrives before the returned stop is called. Go reports a
-// close, logoff or shutdown as a terminate
+// signals listens for console interrupt and termination signals until the returned stop function is called.
 func (p *Program) signals() func() {
 	ch := make(chan os.Signal, 1)
 	signal.Notify(ch, syscall.SIGTERM, syscall.SIGINT)

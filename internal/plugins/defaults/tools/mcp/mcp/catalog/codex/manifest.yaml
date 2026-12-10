@@ -6,8 +6,8 @@ name: codex
 description: OpenAI Codex as a tool server, run by the codex command on this computer.
 source: https://github.com/openai/codex
 
-# The Codex command line serves itself over MCP on stdio with codex mcp-server.
-# It signs in with its own login (codex login), so icebath asks for nothing.
+# The Codex CLI runs an MCP server over stdio via codex mcp-server.
+# It uses its own authentication (codex login), so icebath needs no credentials.
 transport:
   type: stdio
   command: codex
@@ -18,5 +18,5 @@ auth:
   type: none
 
 post_install: >-
-  It needs the codex command on this computer, signed in with codex login.
-  Test it on its page in /mcp once it is installed.
+  Requires the codex CLI installed on this computer and signed in via
+  codex login. Test it on its page in /mcp after installation.

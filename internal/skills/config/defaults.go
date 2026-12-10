@@ -6,8 +6,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
-// Registers the settings of skills, skills the skills of the profile whose settings are read to tick from and apps the apps a skill can be
-// turned off in alone
+// Register registers skill settings. skills provides profile skill options, and apps lists apps where a skill can be disabled.
 func Register(cfg *config.Config, skills func(values *config.Config) []config.Option, apps func() []config.Option) {
 	cfg.Register(config.Sections{{
 		Key:   Key,
@@ -44,21 +43,21 @@ func Register(cfg *config.Config, skills func(values *config.Config) []config.Op
 				Default: map[string]any{}, Slash: "skills", Custom: true, Entry: &config.Entry{Noun: "app", Names: apps, Fields: []config.Setting{
 					{Title: "Disabled", About: "Skills disabled in this app.", Default: []string{}, OptionsOf: skills},
 				}}},
-			{Key: GuardAgentCreated, Title: "Guard", About: "Scan each skill the agent writes and undo a write that the scan blocks.",
+			{Key: GuardAgentCreated, Title: "Guard", About: "Scan agent-written skills and revert blocked writes.",
 				Default: false, Advanced: true},
-			{Key: Ledger, Title: "History", About: "Record each change to a skill with the files before and after, so you can undo the change.",
+			{Key: Ledger, Title: "History", About: "Record before-and-after files for each skill change so edits can be undone.",
 				Default: true, Advanced: true},
 			{Key: TemplateVars, Title: "Variables", About: "Expand skill folder, session ID and Python interpreter variables.",
-				Help: "The skill writes them as ${ICEBATH_SKILL_DIR}, ${ICEBATH_SESSION_ID} and ${ICEBATH_PYTHON}.", Default: true, Advanced: true},
+				Help: "Skills reference them as ${ICEBATH_SKILL_DIR}, ${ICEBATH_SESSION_ID}, and ${ICEBATH_PYTHON}.", Default: true, Advanced: true},
 			{Key: InlineShell, Title: "Snippets", About: "Run shell snippets when loading a skill and insert their output.",
-				Help: "Snippets are written as !`command`. Never for skills from the community hub.", Default: false, Advanced: true},
+				Help: "Write snippets as !`command`. Disabled for community hub skills.", Default: false, Advanced: true},
 			{Key: InlineShellTimeout, Title: "Timeout", About: "Time limit for one shell snippet in a skill.", Default: 10 * time.Second,
 				Min: config.Bound(time.Second), Advanced: true},
 			{Key: LedgerMaxBytes, Title: "Limit", About: "Maximum history size before deleting the oldest entries.",
 				Default: 5 * 1024 * 1024, Empty: true, Counts: config.Bytes, Least: config.Num(1), Advanced: true},
-			{Key: CreateDir, Title: "Destination", About: "The folder for new skills.", Default: "skills",
+			{Key: CreateDir, Title: "Destination", About: "Folder for new skills.", Default: "skills",
 				Advanced: true, Path: &config.Path{Kind: config.PathFolder, InProfile: true}},
-			{Key: BundlesDir, Title: "Bundles", About: "The folder for skill bundles.", Default: "skill-bundles",
+			{Key: BundlesDir, Title: "Bundles", About: "Folder for skill bundles.", Default: "skill-bundles",
 				Env: []string{"ICEBATH_BUNDLES_DIR"}, Advanced: true, Path: &config.Path{Kind: config.PathFolder, InProfile: true}},
 		},
 	}})

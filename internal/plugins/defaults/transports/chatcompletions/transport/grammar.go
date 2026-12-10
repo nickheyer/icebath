@@ -5,14 +5,13 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools/schema"
 )
 
-// Whether the server refused the request for a pattern or format in its tools' schemas, which it could not turn into a grammar or does not
-// take, as the classifier reads the refusal
+// refusesGrammar reports whether the server rejected a tool schema pattern or format it could not compile into a grammar.
 func refusesGrammar(failure *provider.APIError) bool {
 	return failure.Reason == provider.ReasonGrammar
 }
 
-// The body with the regular expressions and formats of its tools' schemas left out, as the tools host's schema.Plain leaves them out, the
-// body given left as it was. false when they held none
+// grammarless returns a shallow copy of body with regex patterns and formats stripped from tool parameter schemas.
+// It returns body and false when no schema changes are needed.
 func grammarless(body map[string]any) (map[string]any, bool) {
 	tools, ok := body["tools"].([]map[string]any)
 	if !ok {

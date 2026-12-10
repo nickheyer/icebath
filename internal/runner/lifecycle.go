@@ -14,11 +14,10 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// How long the claim on a profile's schedules stays let go after its folder was asked to move or go, so no schedule takes it again first
+// waive is how long a schedule claim stays released after a profile move or deletion begins.
 const waive = time.Minute
 
-// Does the work in the background for the profile while icebath runs, such as a job's script before its run: the profile is held from a
-// rename or a delete until it returned, and icebath waits for it as it stops. The context ends as icebath stops
+// Go runs work in the background for profile, blocking profile rename/deletion and runner shutdown until it completes.
 func (r *Runner) Go(profile string, work func(ctx context.Context)) {
 	r.mu.Lock()
 	r.busy[profile]++
@@ -35,7 +34,7 @@ func (r *Runner) Go(profile string, work func(ctx context.Context)) {
 	})
 }
 
-// Starts the work on a goroutine of its own, which Close waits for when it started before Close began
+// background runs work on a new goroutine tracked by Close if started before shutdown began.
 func (r *Runner) background(work func()) {
 	r.mu.Lock()
 	waited := !r.closing
@@ -51,24 +50,22 @@ func (r *Runner) background(work func()) {
 	}()
 }
 
-// Context that ends as icebath stops, for work a feature starts of its own while the server runs
+// Context returns the runner's shutdown context.
 func (r *Runner) Context() context.Context {
 	return r.ctx
 }
 
-// Longest a stop of a profile waits for the work of the profile it ended, such as a delivery that was waiting to be tried again
+// scopeWait is the maximum wait for scoped profile background tasks during profile shutdown.
 const scopeWait = 10 * time.Second
 
-// Work of one profile that a stop of the profile ends, and the wait for it to return
+// scope tracks cancelable background tasks tied to a single profile.
 type scope struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	group  sync.WaitGroup
 }
 
-// Does the work in the background for the profile, its context ending as icebath stops or the profile's folder moves or goes, which waits
-// for it to return. Unlike Go it never holds the profile from a rename or a delete, so it is for work that may wait long and can be let go,
-// such as a delivery tried again later
+// scoped runs background work tied to profile's lifecycle; its context is canceled on runner shutdown or profile move/deletion.
 func (r *Runner) scoped(profile string, work func(ctx context.Context)) {
 	r.mu.Lock()
 	s := r.scopes[profile]
@@ -85,7 +82,7 @@ func (r *Runner) scoped(profile string, work func(ctx context.Context)) {
 	})
 }
 
-// Ends the scoped work of the profile and waits a while for it to return, so none of it writes into the profile's folder once it moved
+// unscope cancels scoped work for profile and waits up to scopeWait so nothing writes to a moved or deleted profile directory.
 func (r *Runner) unscope(profile string) {
 	r.mu.Lock()
 	s := r.scopes[profile]
@@ -103,25 +100,25 @@ func (r *Runner) unscope(profile string) {
 	select {
 	case <-done:
 	case <-time.After(scopeWait):
-		log.Warn().Str("profile", profile).Msg("A profile's work did not finish in time when its folder was moved or removed")
+		log.Warn().Str("profile", profile).Msg("Profile background work timed out during profile move or removal")
 	}
 }
 
-// Marks this process as the long-lived server, which runs the schedules of every profile no terminal of icebath runs
+// Serve marks this process as the long-lived server, which claims schedules for any profile not claimed by a terminal.
 func (r *Runner) Serve() {
 	r.mu.Lock()
 	r.serving = true
 	r.mu.Unlock()
 }
 
-// Sets how to tell whether this process works on a profile. A terminal claims schedules of those profiles only
+// Using registers a predicate reporting whether this process actively uses a profile and should claim its schedules.
 func (r *Runner) Using(using func(profile string) bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.using = using
 }
 
-// Whether this process works on the profile. Before Using is called, only the profile it started on
+// Uses reports whether this process is actively using profile.
 func (r *Runner) Uses(profile string) bool {
 	r.mu.Lock()
 	using := r.using
@@ -132,7 +129,7 @@ func (r *Runner) Uses(profile string) bool {
 	return using(profile)
 }
 
-// Turns schedule claims off or on. A terminal whose server did not answer turns them off and leaves schedules and chat apps to that server
+// Schedules enables or disables schedule claiming for this process. A client connected to an external server disables local claims.
 func (r *Runner) Schedules(on bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -147,19 +144,17 @@ func (r *Runner) Schedules(on bool) {
 	}
 }
 
-// File in the profile's folder of the claim on its schedules
+// claimPath returns the schedule ownership lock path for profile.
 func (r *Runner) claimPath(profile string) string {
 	return filepath.Join(r.folder(profile), "schedules"+lockExt)
 }
 
-// File in the profile's folder of a terminal of icebath asking for the claim on the profile's schedules
+// wantPath returns the handoff request lock path used by a terminal claiming profile from the server.
 func (r *Runner) wantPath(profile string) string {
 	return filepath.Join(r.folder(profile), "schedules.want"+lockExt)
 }
 
-// Whether this process runs the profile's schedules (job timers, loops, webhooks) and chat apps. One process holds the claim in the
-// profile's folder: a terminal claims the profiles it works on, the server claims the rest. The server gives a claim up when a terminal asks
-// for it. A terminal takes one over when the terminal holding it ends
+// Scheduling reports whether this process owns schedule execution for profile, acquiring or yielding the file lock as needed.
 func (r *Runner) Scheduling(profile string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -181,13 +176,13 @@ func (r *Runner) Scheduling(profile string) bool {
 		}
 		delete(r.waived, profile)
 	}
-	// A profile another icebath deleted, even the one this window uses, is let go, so nothing of it is written again where its folder was
+	// Release claims on deleted profiles so nothing recreates their directories.
 	if r.ctx.Err() != nil || !r.config.Exists(profile) {
 		r.letGo(profile)
 		return false
 	}
 	if r.serving && r.wanted(profile) {
-		// A window of the profile runs its schedules from now on
+		// Yield schedule ownership to the requesting terminal process.
 		r.letGo(profile)
 		return false
 	}
@@ -212,7 +207,7 @@ func (r *Runner) Scheduling(profile string) bool {
 	return true
 }
 
-// Whether this icebath holds the claim on the profile's schedules now, without taking it
+// Claimed reports whether this process currently holds the schedule lock for profile without acquiring it.
 func (r *Runner) Claimed(profile string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -220,14 +215,14 @@ func (r *Runner) Claimed(profile string) bool {
 	return ok
 }
 
-// Whether an icebath of this computer runs the schedules of the profile now, this one or another: one holds the claim in its folder
+// Served reports whether any local icebath process currently holds the schedule lock for profile.
 func (r *Runner) Served(profile string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if _, ok := r.claims[profile]; ok {
 		return true
 	}
-	// A profile that is not there is served by none, and its folder is not made to find that out
+	// Missing profiles are unserved; avoid creating their directory via TryLock.
 	if !r.config.Exists(profile) {
 		return false
 	}
@@ -242,11 +237,11 @@ func (r *Runner) Served(profile string) bool {
 	return true
 }
 
-// Profiles whose schedules this icebath runs now, each claimed as Scheduling claims it
+// Scheduled returns all profiles for which this process currently owns schedules.
 func (r *Runner) Scheduled() []string {
 	names, err := profile.Names(r.config)
 	if err != nil {
-		log.Warn().Err(err).Msg("Could not list the profiles to run their schedules")
+		log.Warn().Err(err).Msg("Failed to list profiles for scheduling")
 		return nil
 	}
 	var out []string
@@ -258,7 +253,7 @@ func (r *Runner) Scheduled() []string {
 	return out
 }
 
-// Holds the ask of this window for the claim on its profile's schedules, which keeps the server off it. Called under the host's lock
+// want acquires the handoff request lock for profile to ask the server to release ownership. Caller must hold r.mu.
 func (r *Runner) want(profile string) {
 	if _, ok := r.wants[profile]; ok {
 		return
@@ -268,7 +263,7 @@ func (r *Runner) want(profile string) {
 	}
 }
 
-// Whether a terminal of icebath asks for the claim on the profile's schedules now. Called under the host's lock
+// wanted reports whether a terminal process is requesting the schedule lock for profile. Caller must hold r.mu.
 func (r *Runner) wanted(profile string) bool {
 	release, ok, err := fsx.TryLock(r.wantPath(profile))
 	if err != nil {
@@ -281,7 +276,7 @@ func (r *Runner) wanted(profile string) bool {
 	return true
 }
 
-// Lets go of the claim on the profile's schedules and of the ask for it. Called under the host's lock
+// letGo releases both the schedule lock and any handoff request lock for profile. Caller must hold r.mu.
 func (r *Runner) letGo(profile string) {
 	if release, ok := r.claims[profile]; ok {
 		release()
@@ -293,7 +288,7 @@ func (r *Runner) letGo(profile string) {
 	}
 }
 
-// Lets go of the claim on the profile's schedules for a while, its folder about to move or go
+// unclaim temporarily releases and waives the schedule claim for profile before moving or deleting it.
 func (r *Runner) unclaim(profile string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -301,7 +296,7 @@ func (r *Runner) unclaim(profile string) {
 	r.waived[profile] = time.Now().Add(waive)
 }
 
-// Why the profile can't be renamed or deleted now because of runs or background work in this process. Elsewhere covers other processes
+// Holds returns an error message if active runs or background tasks in this process prevent renaming or deleting profile.
 func (r *Runner) Holds(profile string) string {
 	r.mu.Lock()
 	running := r.busy[profile] > 0
@@ -313,13 +308,12 @@ func (r *Runner) Holds(profile string) string {
 	}
 	r.mu.Unlock()
 	if running {
-		return "The profile has background work running, such as a scheduled job's script. Wait for it to finish."
+		return "The profile has active background work, such as a scheduled job script. Wait for it to finish."
 	}
 	return ""
 }
 
-// Elsewhere returns a refusal when the profile can't be renamed or deleted now because another process is running the profile's jobs. It
-// is empty when no other process is running them
+// Elsewhere returns a message if another icebath process is running jobs for profile, or empty otherwise.
 func (r *Runner) Elsewhere(profile string) string {
 	if r.runsElsewhere(profile) {
 		return "Another terminal or the server is running jobs for the " + profile + " profile. Stop them in Runs there, or wait for them to " +
@@ -328,18 +322,17 @@ func (r *Runner) Elsewhere(profile string) string {
 	return ""
 }
 
-// Stops the runs of the profile and what the registrants work on of it before its folder moves, and lets go of the claim on its schedules
+// Stop halts profile runs, background work, and schedule claims before moving the profile directory.
 func (r *Runner) Stop(profile string) error {
-	return r.halt(profile, "The profile's folder moved, so the run was stopped.")
+	return r.halt(profile, "The profile folder moved, so the run was stopped.")
 }
 
-// Stops what runs of a profile deleted, whose runs went with its folder
+// Delete halts profile runs, background work, and schedule claims before deleting the profile.
 func (r *Runner) Delete(profile string) error {
 	return r.halt(profile, "The profile was deleted, so the run was stopped.")
 }
 
-// Lets go of the claim on the profile's schedules, stops its runs saying why and waits a while for them to end, ends its deliveries waiting
-// to be tried again and stops what the registrants work on of it
+// halt releases schedule claims, stops active runs and scoped work, closes the profile ledger, and notifies Stopper registrants.
 func (r *Runner) halt(profile, why string) error {
 	r.unclaim(profile)
 	r.mu.Lock()
@@ -353,7 +346,7 @@ func (r *Runner) halt(profile, why string) error {
 	for _, run := range runs {
 		run.stop(HaltProfile, why)
 	}
-	// A run keeps itself in the profile's folder as it ends, so the folder moves or goes once none is left to
+	// Wait for active runs to write their final state before the profile directory moves or disappears.
 	wait := time.NewTimer(scopeWait)
 	defer wait.Stop()
 	for _, run := range runs {
@@ -361,17 +354,17 @@ func (r *Runner) halt(profile, why string) error {
 		case <-run.over:
 			continue
 		case <-wait.C:
-			log.Warn().Str("profile", profile).Msg("A profile's runs did not finish in time when its folder was moved or removed")
+			log.Warn().Str("profile", profile).Msg("Profile runs timed out during profile move or removal")
 		}
 		break
 	}
 	r.unscope(profile)
-	// The ledger of the profile is let go, so it moves or goes with the folder, and opens again where the profile is next used
+	// Close the profile ledger handle so the database can move or be deleted cleanly.
 	r.unledger(profile)
 	return r.stopProfile(profile)
 }
 
-// Stops the runs going on in a session that was deleted. A session closed keeps its runs
+// release stops any active runs targeting a deleted session.
 func (r *Runner) release(ctx context.Context, session string) {
 	r.mu.Lock()
 	var runs []*Run
@@ -382,13 +375,13 @@ func (r *Runner) release(ctx context.Context, session string) {
 	}
 	r.mu.Unlock()
 	for _, run := range runs {
-		// Each run looks in the store of its own profile, which may keep sessions elsewhere than the profile in use
+		// Check the session store for each run's own profile.
 		store, err := r.Store(r.Settings(run.Profile))
 		if err != nil {
 			continue
 		}
 		if _, err := store.Get(ctx, session); errors.Is(err, sessions.ErrNotFound) {
-			run.stop(HaltSession, "The run's session was deleted, so the run was stopped.")
+			run.stop(HaltSession, "The run session was deleted, so the run was stopped.")
 		}
 	}
 }

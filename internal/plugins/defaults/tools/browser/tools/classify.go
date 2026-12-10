@@ -51,12 +51,12 @@ var (
 	nonAlnum = regexp.MustCompile(`[^a-z0-9]+`)
 )
 
-// Compatibility decomposed, lower case, every other run one space
+// normalizeText decomposes compatibility characters, lowercases, and collapses non-alphanumeric runs to single spaces.
 func normalizeText(value string) string {
 	return strings.TrimSpace(nonAlnum.ReplaceAllString(strings.ToLower(norm.NFKD.String(value)), " "))
 }
 
-// A visible input of the page as the inspection script reports it
+// control describes a visible page input reported by the inspection script.
 type control struct {
 	Autocomplete string
 	Form         *int
@@ -92,7 +92,7 @@ func text(v any) string {
 	return cast.ToString(v)
 }
 
-// Control of one record of the inspection, either spelling of its keys taken
+// controlOf builds a control from an inspection record, accepting camelCase or snake_case keys.
 func controlOf(raw map[string]any) (control, error) {
 	form, err := optionalInt(raw, "formIndex", "form_index")
 	if err != nil {
@@ -128,8 +128,7 @@ func searchable(c control) string {
 	return normalizeText(strings.Join(parts, " "))
 }
 
-// Whether a control is never a login fill target, whatever else it says: autocomplete new-password or one-time-code, or a new, confirm,
-// create or repeat password text. A fallback that picks a login control without classifying it honours this too
+// isExcludedLogin reports whether a control is excluded from login filling (new-password, one-time-code, or create/confirm/repeat password text).
 func isExcludedLogin(c control) bool {
 	tokens := strings.Fields(strings.ToLower(c.Autocomplete))
 	if slices.Contains(tokens, "new-password") || slices.Contains(tokens, "one-time-code") {
@@ -138,7 +137,7 @@ func isExcludedLogin(c control) bool {
 	return newPassword.MatchString(searchable(c))
 }
 
-// A control as a login fill target, nil for none. A login token the page declares outranks the password text exclusion
+// classifyLogin scores a control as a login fill target, or returns nil. Explicit login autocomplete tokens outrank password-text exclusions.
 func classifyLogin(c control) *classified {
 	tokens := strings.Fields(strings.ToLower(c.Autocomplete))
 	if slices.Contains(tokens, "new-password") || slices.Contains(tokens, "one-time-code") {
@@ -172,7 +171,7 @@ func classifyLogin(c control) *classified {
 	return nil
 }
 
-// Controls taking a second factor code in page order, autocomplete one-time-code deciding
+// classifyCodes returns controls that accept a second-factor code in page order.
 func classifyCodes(controls []control) []classified {
 	var out []classified
 	for _, c := range controls {
@@ -192,7 +191,7 @@ func classifyCodes(controls []control) []classified {
 	return out
 }
 
-// Highest score first, page order breaking ties
+// best returns the highest-scoring candidate, breaking ties by page order.
 func best(candidates []classified) classified {
 	top := candidates[0]
 	for _, c := range candidates[1:] {
@@ -213,14 +212,14 @@ func withToken(all []classified, token string) []classified {
 	return out
 }
 
-// One value written into one stamped control
+// fill represents a value written into a stamped control.
 type fill struct {
 	Index int    `json:"index"`
 	Token string `json:"token"`
 	Value string `json:"value"`
 }
 
-// The fill of the best current-password control, none without one or without a password
+// passwordFill returns a fill for the highest-scoring current-password control, or nil if unavailable.
 func passwordFill(all []classified, password string) []fill {
 	passwords := withToken(all, "current-password")
 	if len(passwords) == 0 || password == "" {
@@ -229,7 +228,7 @@ func passwordFill(all []classified, password string) []fill {
 	return []fill{{best(passwords).control.Index, "current-password", password}}
 }
 
-// A control as a payment or address fill target. Password and email inputs never match by their text
+// classifyCheckout classifies a control as a payment or address fill target. Password and email inputs never match by heuristic text.
 func classifyCheckout(c control) *classified {
 	tokens := strings.Fields(strings.ToLower(c.Autocomplete))
 	for _, token := range append(slices.Clone(paymentTokens), addressTokens...) {
@@ -263,7 +262,7 @@ func zfill2(s string) string {
 	return sign + s
 }
 
-// A payment or address item laid on the best control of each token, a combined expiry replacing month and year
+// checkoutFills maps payment or address fields onto the best matching control for each token, preferring combined cc-exp over month/year.
 func checkoutFills(all []classified, secret map[string]string, fields [][2]string) []fill {
 	var order []string
 	values := map[string]string{}
@@ -298,7 +297,7 @@ func checkoutFills(all []classified, secret map[string]string, fields [][2]strin
 	return slices.DeleteFunc(fills, func(f fill) bool { return f.Token == "cc-exp-month" || f.Token == "cc-exp-year" })
 }
 
-// One fill per single character box of one form side by side, otherwise the best field takes the whole code
+// codeFills splits a code across adjacent single-character boxes in one form, or puts the entire code into the highest-scoring field.
 func codeFills(codes []classified, code string) []fill {
 	top := codes[0]
 	for _, c := range codes[1:] {
@@ -324,7 +323,7 @@ func codeFills(codes []classified, code string) []fill {
 	return []fill{{top.control.Index, "one-time-code", code}}
 }
 
-// Whether the boxes share one form and follow each other in page order
+// adjacent reports whether boxes share one form and appear consecutively in page order.
 func adjacent(boxes []classified) bool {
 	type key struct {
 		grouped bool
@@ -354,19 +353,18 @@ func jsonText(v any) string {
 	return string(data)
 }
 
-// Attribute an inspection stamps each control with its index under, the operation's nonce appended to the name, so two operations on one
-// tab never overwrite or remove each other's stamps
+// stampAttr is the attribute prefix used to stamp controls per operation nonce so concurrent operations do not collide.
 const stampAttr = "data-icebath-vault-slot"
 
-// Name of the stamp attribute of the operation as a script literal
+// slotJS returns the per-operation stamp attribute name as a JS string literal.
 func slotJS(nonce string) string { return jsonText(stampAttr + "-" + nonce) }
 
-// Page script that stamps every input under the nonce and reports the visible ones, the autocomplete attribute as written
+// inspectionJS returns a page script that stamps every input under nonce and reports visible controls.
 func inspectionJS(nonce string) string {
 	return strings.ReplaceAll(inspectionTemplate, "__SLOT__", slotJS(nonce))
 }
 
-// The array is answered as it is, never through the page's JSON.stringify
+// inspectionTemplate returns the array directly without calling page-level JSON.stringify.
 const inspectionTemplate = `(() => {
   "use strict";
   const slot = __SLOT__;
@@ -400,7 +398,7 @@ const inspectionTemplate = `(() => {
         ...labels,
         element.getAttribute("aria-label") || "",
         ariaText,
-        element.getAttribute("\x70laceholder") || "", /* the hint text the input shows while it is blank */
+        element.getAttribute("\x70laceholder") || "", /* hint text shown while the input is empty */
         element.getAttribute("title") || "",
       ].join(" "),
       name: [element.name, element.id].join(" "),
@@ -410,33 +408,30 @@ const inspectionTemplate = `(() => {
   return out;
 })()`
 
-// The opening of every script that carries a vault value or decides where one is typed. Strict mode first, so no page function the
-// script calls can walk up to its source and the values in it. Then the origin, before any value is referenced. Every verdict after it
-// is a null-prototype object literal: no page-owned function builds it and no page-defined then on Object.prototype answers for it
+// originGuardJS opens every secret-handling script with strict mode, an origin check, and null-prototype return objects to prevent page tampering.
 const originGuardJS = `  "use strict";
   if (window.location.origin !== __EXPECTED_ORIGIN__) {
     return { __proto__: null, refused: "origin_changed", found: window.location.origin };
   }`
 
-// The template with the origin guard of the origin at its head
+// guarded injects the expected origin into template's origin guard.
 func guarded(template, origin string) string {
 	return strings.Replace(template, "__ORIGIN_GUARD__", strings.ReplaceAll(originGuardJS, "__EXPECTED_ORIGIN__", jsonText(origin)), 1)
 }
 
-// How a wanted value names a select option, shared by the fill and the read-back so they never disagree: by value or visible text,
-// trimmed and case-insensitive, and a month "07" also names option "7"
+// optionMatchJS matches select options by trimmed, case-insensitive value or text, allowing "07" to match "7".
 const optionMatchJS = `  const norm = (t) => String(t || "").trim().toLowerCase();
   const optionMatches = (o, value) => {
     const want = norm(value);
     return [o.value, o.textContent].some((t) => norm(t) === want || norm(t) === want.replace(/^0/, ""));
   };`
 
-// A guarded template with its other markers filled in one pass, so no value is ever read as a marker
+// vaultScript fills template placeholders in a single pass after injecting the origin guard.
 func vaultScript(template, origin string, pairs ...string) string {
 	return strings.NewReplacer(pairs...).Replace(guarded(template, origin))
 }
 
-// The fills with a password's token where none is named
+// withTokens defaults empty fill tokens to "current-password".
 func withTokens(fills []fill) []fill {
 	out := make([]fill, len(fills))
 	for i, f := range fills {
@@ -446,18 +441,18 @@ func withTokens(fills []fill) []fill {
 	return out
 }
 
-// Payload of a script that is told no value
+// tokenFill is the payload for scripts that do not receive secret values.
 type tokenFill struct {
 	Index int    `json:"index"`
 	Token string `json:"token"`
 }
 
-// Payload of a script that is told only where
+// indexFill is the payload for scripts that only receive target control indices.
 type indexFill struct {
 	Index int `json:"index"`
 }
 
-// Page script that checks the origin, fills the stamped controls and reports only how many. The stamps stay for the read-back
+// fillJS returns a page script that verifies the origin, fills stamped controls, and reports the fill count.
 func fillJS(fills []fill, origin, nonce string) string {
 	return vaultScript(fillTemplate, origin, "__OPTION_MATCH__", optionMatchJS, "__SLOT__", slotJS(nonce), "__FILLS__", jsonText(withTokens(fills)))
 }
@@ -489,14 +484,12 @@ __OPTION_MATCH__
       el.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true, data: f.value, inputType: "insertText" }));
       el.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
       if (el.value.length > 0) filled += 1;
-    } catch (e) { /* the control is left as it was */ }
+    } catch (e) { /* leave control unchanged */ }
   }
   return { __proto__: null, filled };
 })()`
 
-// Page script that reads the filled controls back and reports counts only. A text control holds its value when it reads back exactly,
-// or for a card number, postal code, phone number or expiry when a display mask regrouped the same digits. With unstamp it removes the
-// operation's stamps
+// fillVerifyJS returns a script that reads back filled controls and returns counts, allowing formatted digit masks and optionally removing stamps.
 func fillVerifyJS(fills []fill, nonce, origin string, unstamp bool) string {
 	return vaultScript(verifyTemplate, origin, "__OPTION_MATCH__", optionMatchJS, "__SLOT__", slotJS(nonce), "__UNSTAMP__",
 		strconv.FormatBool(unstamp), "__FILLS__", jsonText(withTokens(fills)))
@@ -553,9 +546,7 @@ __OPTION_MATCH__
   return { __proto__: null, landed, reverted, missing };
 })()`
 
-// Page script that focuses the one stamped field and vouches for it only when it really holds focus, read through open shadow roots, and
-// no frame on the page can take it before the keystroke. Without refocus it only asserts, so a page that moved focus between two keys is
-// seen and not hidden. Told no value
+// focusJS returns a script that verifies focus on the stamped target control across open shadow roots and rejects pages with frames.
 func focusJS(fills []fill, nonce, origin string, refocus bool) string {
 	payload := make([]tokenFill, len(fills))
 	for i, f := range withTokens(fills) {
@@ -578,7 +569,7 @@ __ORIGIN_GUARD__
   const find = (selector) => roots.flatMap((r) => Array.from(r.querySelectorAll(selector)));
   const el = find("[" + slot + '="' + f.index + '"]')[0];
   if (!el) return { __proto__: null, refused: "not_found" };
-  if (__REFOCUS__) { try { el.focus(); el.select(); } catch (e) { /* a detached node cannot take focus, which the check below reports */ } }
+  if (__REFOCUS__) { try { el.focus(); el.select(); } catch (e) { /* detached nodes cannot take focus; checked below */ } }
   let active = document.activeElement;
   while (active && active.shadowRoot && active.shadowRoot.activeElement) active = active.shadowRoot.activeElement;
   if (active !== el) return { __proto__: null, refused: "focus_lost", tag: el.tagName, found: active ? active.tagName : null };
@@ -587,13 +578,13 @@ __ORIGIN_GUARD__
   return { __proto__: null, focused: f.index };
 })()`
 
-// Page script that asserts the page's origin inside the page, for writes that go outside any page script
+// originCheckJS returns a script that verifies window.location.origin before out-of-script writes.
 func originCheckJS(origin string) string {
 	return `(() => { "use strict"; if (window.location.origin !== ` + jsonText(origin) + `) ` +
 		`return { __proto__: null, refused: "origin_changed", found: window.location.origin }; return { __proto__: null, ok: true }; })()`
 }
 
-// Page script that removes the operation's stamps from the document and every open shadow root, leaving every other operation's
+// unstampJS returns a script that removes this operation's stamps from the document and open shadow roots.
 func unstampJS(nonce string) string {
 	return `(() => { "use strict"; const slot = ` + slotJS(nonce) + `; const roots = []; ` +
 		`(function walk(root) { roots.push(root); for (const e of root.querySelectorAll("*")) if (e.shadowRoot) walk(e.shadowRoot); })(document); ` +
@@ -601,8 +592,7 @@ func unstampJS(nonce string) string {
 		`find("[" + slot + "]").forEach((n) => n.removeAttribute(slot)); return { __proto__: null, unstamped: true }; })()`
 }
 
-// Page script that empties stamped text controls so they can be typed again, through the native setter and an input event a controlled
-// input reads as empty
+// clearJS returns a script that clears stamped text controls via the native value setter and input events.
 func clearJS(fills []fill, nonce, origin string) string {
 	payload := make([]indexFill, len(fills))
 	for i, f := range fills {

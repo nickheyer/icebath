@@ -12,7 +12,7 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/fsx"
 )
 
-// First name or name.dll beside the executable, in the system directory, then in the PATH directories
+// find locates name or name.dll beside the executable, in the system directory, or on PATH.
 func find(name string) string {
 	var dirs []string
 	if exe, err := os.Executable(); err == nil {

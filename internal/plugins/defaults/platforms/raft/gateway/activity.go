@@ -19,15 +19,13 @@ import (
 	raftconfig "github.com/nickheyer/icebath/v2/internal/plugins/defaults/platforms/raft/config"
 )
 
-// What Raft is told of what an agent does: each thing one event of this shape, handed over in lists of the other
+// Activity event and drain payload schema identifiers.
 const (
 	eventSchema = "raft-activity.v1"
 	drainSchema = "raft-activity-drain.v1"
 )
 
-// queueLimit is how many events wait for Raft at most, the oldest dropped past that, and drainMost is how many one request gets by
-// default. contentLimit is the raft-activity.v1 schema's limit for a tool's input or output in an event: a longer one is cut and the event
-// sets its toolInputTruncated, toolOutputTruncated and truncated fields. scalarLimit is the length limit for a name in an event.
+// queueLimit, drainMost, contentLimit, and scalarLimit bound buffered events and field sizes.
 const (
 	queueLimit   = 500
 	drainMost    = 200
@@ -35,14 +33,14 @@ const (
 	scalarLimit  = 120
 )
 
-// What a name in an event may be written with
+// safe restricts scalar identifier fields.
 var safe = regexp.MustCompile(`^[a-zA-Z0-9._:@/ -]+$`)
 
-// Everything an event may hold
+// allowed lists permitted fields on raft-activity.v1 events.
 var allowed = []string{"schema", "eventId", "sessionId", "hookEventName", "status", "occurredAt", "toolName", "toolInput", "toolOutput",
 	"toolInputTruncated", "toolOutputTruncated", "truncated", "errorClass", "durationMs"}
 
-// The value when it is a short name of safe characters
+// scalar validates value as a non-empty, bounded, safe-character string.
 func scalar(value any) (string, bool) {
 	text, ok := value.(string)
 	if !ok || text == "" || len([]rune(text)) > scalarLimit || !safe.MatchString(text) {
@@ -51,7 +49,7 @@ func scalar(value any) (string, bool) {
 	return text, true
 }
 
-// Whole milliseconds of a number that is none below zero. false for anything else
+// milliseconds converts a non-negative int or float64 to int64 milliseconds.
 func milliseconds(value any) (int64, bool) {
 	switch held := value.(type) {
 	case int:
@@ -70,7 +68,7 @@ func milliseconds(value any) (int64, bool) {
 	return 0, false
 }
 
-// capped cuts the text to contentLimit, the schema's limit for a tool's input or output in an event, and reports whether it was cut.
+// capped truncates text to contentLimit runes and reports whether truncation occurred.
 func capped(text string) (string, bool) {
 	if runes := []rune(text); len(runes) > contentLimit {
 		return string(runes[:contentLimit]), true
@@ -78,7 +76,7 @@ func capped(text string) (string, bool) {
 	return text, false
 }
 
-// JSON with a space after each colon and comma, as Raft shows a tool's input
+// spaced marshals value to JSON with spaces after colons and commas.
 func spaced(value any) (string, bool) {
 	raw, err := json.Marshal(value)
 	if err != nil {
@@ -102,8 +100,7 @@ func spaced(value any) (string, bool) {
 	return string(out), true
 }
 
-// A copy of an event that is well formed, its duration whole and its tool input and output cut to size. What is wrong with one that
-// is not
+// validated normalizes and validates an activity event against raft-activity.v1.
 func validated(value any) (map[string]any, error) {
 	source, ok := value.(map[string]any)
 	if !ok {
@@ -168,8 +165,7 @@ func validated(value any) (map[string]any, error) {
 	return event, nil
 }
 
-// What the agent did that Raft has not asked for yet, the oldest first: each event is handed over once at most, and the oldest make
-// room when more wait than may
+// queue buffers pending activity events FIFO, dropping the oldest when full.
 type queue struct {
 	mu      sync.Mutex
 	limit   int
@@ -192,7 +188,7 @@ func (q *queue) push(value any) error {
 	return nil
 }
 
-// Hands over the oldest events, so many at most, with how many were dropped since the last time
+// drain pops up to most events and resets the dropped counter.
 func (q *queue) drain(most int) map[string]any {
 	if most == 0 {
 		most = drainMost
@@ -216,7 +212,7 @@ func (q *queue) size() int {
 	return len(q.events)
 }
 
-// What an event says besides which session it is of and what happened
+// details holds optional tool and error metadata for an activity event.
 type details struct {
 	failed     bool
 	tool       string
@@ -226,7 +222,7 @@ type details struct {
 	duration   *int64
 }
 
-// The event for something an agent did
+// activity constructs a raft-activity.v1 event map.
 func activity(happened, session string, d details) map[string]any {
 	if _, ok := scalar(session); !ok {
 		session = "unknown"
@@ -270,18 +266,16 @@ func activity(happened, session string, d details) map[string]any {
 	return event
 }
 
-// What the agent does in the sessions of Raft, kept for the connection of each profile until Raft asks for it: where the events of each
-// connected profile wait, and which sessions and turns are Raft's, as its hooks learn watching the sessions of the profiles
+// Activity collects hook events for connected Raft profiles until drained.
 type Activity struct {
 	mu sync.Mutex
-	// The events of each profile that is connected, by profile
+	// Active event queues keyed by profile name.
 	queues map[string]*queue
-	// Sessions and turns seen on Raft, so what fires inside them without naming where it runs is known as theirs, and the turns whose
-	// start was told already
+	// Tracked Raft session and turn IDs, plus turns that already emitted UserPromptSubmit.
 	sessions, turns, prompted map[string]bool
 }
 
-// Has the events of the profile wait in the queue while its connection lasts. The function it gives ends that
+// join registers q for profile and returns a cleanup function.
 func (a *Activity) join(profile string, q *queue) func() {
 	a.mu.Lock()
 	a.queues[profile] = q
@@ -295,7 +289,7 @@ func (a *Activity) join(profile string, q *queue) func() {
 	}
 }
 
-// Whether what fired belongs to Raft: it says so, which makes its session and turn known, or its session or turn is known already
+// ours reports whether an event belongs to a Raft session or turn, recording IDs when platform is raft.
 func (a *Activity) ours(platform, session, turn string) bool {
 	_, hasSession := scalar(session)
 	_, hasTurn := scalar(turn)
@@ -313,7 +307,7 @@ func (a *Activity) ours(platform, session, turn string) bool {
 	return hasTurn && a.turns[turn] || hasSession && a.sessions[session]
 }
 
-// Forgets a turn that ended, and its session when that closed for good
+// forget removes finished turn state, and session state when closed.
 func (a *Activity) forget(session, turn string, closed bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -324,7 +318,7 @@ func (a *Activity) forget(session, turn string, closed bool) {
 	}
 }
 
-// Puts an event among those that wait for the profile's connection, when it has one
+// tell enqueues event for profile if connected.
 func (a *Activity) tell(profile string, event map[string]any) {
 	a.mu.Lock()
 	q := a.queues[profile]
@@ -334,8 +328,7 @@ func (a *Activity) tell(profile string, event map[string]any) {
 	}
 }
 
-// Watches the sessions of a profile that has Raft turned on: what the agent does in a session of Raft becomes events that wait for
-// Raft. The callbacks only take note, so none of them ever holds anything up or blocks a tool
+// Hooks registers non-blocking activity observers when Raft is enabled for cfg.
 func (a *Activity) Hooks(cfg *config.Config) []hooks.Hook {
 	if !on(cfg) {
 		return nil
@@ -354,7 +347,7 @@ func (a *Activity) Hooks(cfg *config.Config) []hooks.Hook {
 				a.tell(profile, activity("SessionStart", e.Session, details{}))
 			}
 		}),
-		// The start of a turn is told once, however often its prompt is built
+		// Emit UserPromptSubmit at most once per turn.
 		watch(hooks.PreLLMCall, func(_ context.Context, event hooks.Event) {
 			e, ok := event.(hooks.Prompt)
 			if !ok || !a.ours(e.Platform, e.Session, e.Turn) {
@@ -376,7 +369,7 @@ func (a *Activity) Hooks(cfg *config.Config) []hooks.Hook {
 				a.tell(profile, activity("PreToolUse", e.Session, details{tool: e.Tool, input: e.Args}))
 			}
 		}),
-		// A call that failed or was blocked is told as a failure, with what went wrong in place of what it gave
+		// Report failed or blocked tool calls with ErrorMessage as output.
 		watch(hooks.PostToolCall, func(ctx context.Context, event hooks.Event) {
 			e, ok := event.(hooks.ToolDone)
 			if !ok || !a.ours(hooks.TurnOf(ctx).Platform, e.Session, e.Turn) {
@@ -400,7 +393,7 @@ func (a *Activity) Hooks(cfg *config.Config) []hooks.Hook {
 				a.tell(profile, activity("Stop", e.Session, details{}))
 			}
 		}),
-		// A turn that was stopped or left unfinished never answered, so its end is told here
+		// Emit Stop with error status for interrupted or incomplete turns.
 		watch(hooks.SessionEnd, func(_ context.Context, event hooks.Event) {
 			e, ok := event.(hooks.TurnEnded)
 			if !ok || !a.ours(e.Platform, e.Session, e.Turn) {

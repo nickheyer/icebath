@@ -12,12 +12,12 @@ func dollars(text string) *big.Rat {
 	return r
 }
 
-// An attempt of the model that said it took a prompt and generated nothing
+// zero returns an empty-reply attempt with zero generated tokens.
 func zero() Attempt {
 	return Attempt{Model: "vendor/model-a", Provider: "openrouter", Finish: "stop", Counted: true, Nothing: true}
 }
 
-// Records the attempts in a row, each asked again after it
+// streak records attempts in sequence, incrementing the retry count after each.
 func streak(s *Streak, attempts ...Attempt) {
 	for _, a := range attempts {
 		s.Record(a, nil)
@@ -40,16 +40,16 @@ func TestDeterministic(t *testing.T) {
 		attempts []Attempt
 		want     bool
 	}{
-		{"two zero output attempts of one signature", true, []Attempt{zero(), zero()}, true},
-		{"a single attempt never", true, []Attempt{zero()}, false},
-		{"no usage and nothing seen as it came", true, []Attempt{unseen, unseen}, true},
-		{"no usage with reasoning seen fails open", true, []Attempt{seen, seen}, false},
-		{"usage on one and not the other fails open", true, []Attempt{zero(), unseen}, false},
-		{"tokens generated fail open", true, []Attempt{generated, generated}, false},
-		{"zero then generated fails open", true, []Attempt{zero(), generated}, false},
-		{"a finish reason that changed fails open", true, []Attempt{zero(), length}, false},
-		{"a model that changed fails open", true, []Attempt{zero(), other}, false},
-		{"the guard turned off", false, []Attempt{zero(), zero()}, false},
+		{"two zero-output attempts with same signature", true, []Attempt{zero(), zero()}, true},
+		{"single attempt", true, []Attempt{zero()}, false},
+		{"uncounted with no streamed output", true, []Attempt{unseen, unseen}, true},
+		{"uncounted with streamed reasoning fails open", true, []Attempt{seen, seen}, false},
+		{"mixed counted and uncounted fails open", true, []Attempt{zero(), unseen}, false},
+		{"non-zero generated tokens fail open", true, []Attempt{generated, generated}, false},
+		{"zero then generated tokens fails open", true, []Attempt{zero(), generated}, false},
+		{"changed finish reason fails open", true, []Attempt{zero(), length}, false},
+		{"changed model fails open", true, []Attempt{zero(), other}, false},
+		{"guard disabled", false, []Attempt{zero(), zero()}, false},
 	}
 	for _, c := range cases {
 		var s Streak
@@ -64,12 +64,12 @@ func TestNewStreakClearsTheLast(t *testing.T) {
 	var s Streak
 	streak(&s, zero(), zero())
 	if !s.Deterministic(true) {
-		t.Fatal("the first streak is not deterministic")
+		t.Fatal("first streak should be deterministic")
 	}
 	s.Reset()
 	s.Record(zero(), nil)
 	if s.Deterministic(true) || s.Retries() != 0 {
-		t.Fatalf("a new streak kept the last one's attempts or %d retries", s.Retries())
+		t.Fatalf("after Reset(), Deterministic=%v Retries=%d, want false and 0", s.Deterministic(true), s.Retries())
 	}
 }
 
@@ -82,12 +82,12 @@ func TestBudgetAtEachCost(t *testing.T) {
 		threshold *big.Rat
 		want      int
 	}{
-		{"cost not known", true, nil, Threshold, Retries},
-		{"an attempt costing more than the threshold", true, dollars("0.80"), Threshold, Costly},
-		{"an attempt costing the threshold exactly", true, dollars("0.25"), Threshold, Costly},
-		{"an attempt below the threshold", true, dollars("0.01"), Threshold, Retries},
-		{"a threshold of the settings above the cost", true, dollars("0.80"), five, Retries},
-		{"the guard turned off", false, dollars("9.99"), Threshold, Retries},
+		{"unknown cost", true, nil, Threshold, Retries},
+		{"above threshold", true, dollars("0.80"), Threshold, Costly},
+		{"exact threshold", true, dollars("0.25"), Threshold, Costly},
+		{"below threshold", true, dollars("0.01"), Threshold, Retries},
+		{"custom higher threshold", true, dollars("0.80"), five, Retries},
+		{"guard disabled", false, dollars("9.99"), Threshold, Retries},
 	}
 	for _, c := range cases {
 		if got := Budget(c.on, c.cost, c.threshold); got != c.want {
@@ -99,11 +99,11 @@ func TestBudgetAtEachCost(t *testing.T) {
 func TestLimitFallsBack(t *testing.T) {
 	for _, usd := range []float64{math.NaN(), math.Inf(1)} {
 		if got := Limit(usd); got.Cmp(big.NewRat(1, 4)) != 0 {
-			t.Errorf("a threshold of %v gave %v, want the default 0.25", usd, got)
+			t.Errorf("Limit(%v) = %v, want default 0.25", usd, got)
 		}
 	}
 	if got := Limit(1.5); got.Cmp(dollars("1.5")) != 0 {
-		t.Fatalf("a threshold of 1.5 gave %v", got)
+		t.Fatalf("Limit(1.5) = %v, want 1.5", got)
 	}
 }
 
@@ -113,19 +113,19 @@ func TestStreakCost(t *testing.T) {
 	s.Retried()
 	s.Record(zero(), dollars("1.23"))
 	if got := s.Cost(); got == nil || got.Cmp(dollars("2.33")) != 0 {
-		t.Fatalf("the streak cost %v, want 2.33", got)
+		t.Fatalf("Cost() = %v, want 2.33", got)
 	}
 	var unknown Streak
 	unknown.Record(zero(), nil)
 	unknown.Retried()
 	unknown.Record(zero(), nil)
 	if got := unknown.Cost(); got != nil {
-		t.Fatalf("a streak of unknown cost cost %v", got)
+		t.Fatalf("unknown Cost() = %v, want nil", got)
 	}
 	s.Reset()
 	s.Record(zero(), dollars("1.00"))
 	if got := s.Cost(); got == nil || got.Cmp(dollars("1.00")) != 0 {
-		t.Fatalf("a new streak cost %v, want 1.00 of its own", got)
+		t.Fatalf("Cost() after Reset() = %v, want 1.00", got)
 	}
 }
 

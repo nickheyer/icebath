@@ -13,15 +13,15 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Name of the tool
+// Name is the tool name for sending messages to connected platforms.
 const Name = "send_message"
 
-const description = "Send a message to a connected messaging platform, list the places a message can go to, or react to a message.\n\n" +
+const description = "Send a message to a connected messaging platform, list available targets, or react to a message.\n\n" +
 	"IMPORTANT: When the user asks to send to a specific channel or person (not just a bare platform name), call " +
 	"send_message(action='list') FIRST to see available targets, then use the exact target from the list.\n\n" +
-	"Do not use it to answer the chat you are talking in: your reply is posted there for you."
+	"Do not use it to answer the active chat: your normal reply is already delivered there."
 
-// What the tool asks of the host of the chat apps
+// host abstracts gateway operations needed by send_message.
 type host interface {
 	Targets(cfg *config.Config) []runner.Target
 	Places(ctx context.Context, profile string) []gateway.Place
@@ -30,13 +30,13 @@ type host interface {
 }
 
 type registrant struct {
-	// The host of the chat apps, nil where there is none
+	// Returns the gateway host, or nil when unavailable.
 	host func() host
 }
 
 func Register(registry *tools.Registry, apps *gateway.Gateway) {
 	registry.Register(registrant{host: func() host {
-		// A nil host of the chat apps is no host at all, which an interface holding a nil pointer would not say
+		// Guard against typed nil pointers in the host interface.
 		if apps == nil {
 			return nil
 		}
@@ -44,18 +44,18 @@ func Register(registry *tools.Registry, apps *gateway.Gateway) {
 	}})
 }
 
-// A failure as the model reads it
+// failed formats a JSON error response for the model.
 func failed(format string, args ...any) string {
 	return tools.JSON(map[string]any{"error": fmt.Sprintf(format, args...)})
 }
 
-// An argument of the call as text
+// text extracts a trimmed string argument from call.Args.
 func text(call *tools.Call, name string) string {
 	value, _ := call.Args[name].(string)
 	return strings.TrimSpace(value)
 }
 
-// A place as the model is told of it
+// shown formats a gateway place as a target map for the model.
 func shown(place gateway.Place) map[string]any {
 	out := map[string]any{"target": place.Target, "platform": place.App}
 	if place.Chat.Title != "" {
@@ -76,7 +76,7 @@ func shown(place gateway.Place) map[string]any {
 func (r registrant) run(ctx context.Context, call *tools.Call) string {
 	host := r.host()
 	if host == nil {
-		return failed("No chat app runs in this icebath, so there is nowhere to send a message.")
+		return failed("No messaging platform is configured in this icebath instance.")
 	}
 	profile := call.Env.Config.Profile()
 	action := strs.Filled(strings.ToLower(text(call, "action")), "send")
@@ -89,10 +89,10 @@ func (r registrant) run(ctx context.Context, call *tools.Call) string {
 			targets[i] = shown(place)
 		}
 		out := map[string]any{"targets": targets, "count": len(targets), "note": "Use a target to address a destination. A bare platform, such as " +
-			"telegram, means its home chat. An unlisted chat can still be addressed by id, as platform:chat_id, with a thread " +
+			"telegram, means its home chat. An unlisted chat can still be addressed by ID, as platform:chat_id, with a thread " +
 			"after another colon."}
 		if len(targets) == 0 {
-			out["note"] = "No chat app is connected for this profile, so there is nowhere to send a message."
+			out["note"] = "No messaging platform is connected for this profile."
 		}
 		return tools.JSON(out)
 	case "react", "unreact":
@@ -107,7 +107,7 @@ func (r registrant) run(ctx context.Context, call *tools.Call) string {
 		place, message, err := host.Mark(ctx, profile, aim, text(call, "message_id"), emoji, off)
 		if err != nil {
 			if errors.Is(err, gateway.ErrNoMarks) {
-				return failed("%s has no message reactions a bot can set.", strs.Filled(place.AppTitle, aim))
+				return failed("%s does not support bot message reactions.", strs.Filled(place.AppTitle, aim))
 			}
 			return failed("Reaction failed: %s", strs.Full(err.Error()))
 		}
@@ -143,7 +143,7 @@ func (r registrant) run(ctx context.Context, call *tools.Call) string {
 	return failed("Unknown action %q. Use send, list, react or unreact.", action)
 }
 
-// The tool is offered once the profile has a chat app turned on and set up
+// offered reports whether the profile has at least one configured messaging target.
 func (r registrant) offered(env *tools.Env) bool {
 	host := r.host()
 	return env != nil && env.Config != nil && host != nil && len(host.Targets(env.Config)) > 0
@@ -151,12 +151,12 @@ func (r registrant) offered(env *tools.Env) bool {
 
 func (r registrant) Tools() []tools.Def {
 	return []tools.Def{{
-		Name: Name, Toolset: "messaging", Title: "Send message", About: "Send a message to a chat in your chat apps", Group: "Messaging",
+		Name: Name, Toolset: "messaging", Title: "Send message", About: "Send a message to a connected chat platform", Group: "Messaging",
 		Icon: tools.IconWrite, Subject: "target",
 		Schema: tools.Schema(description, []string{}, map[string]any{
 			"action": map[string]any{"type": "string", "enum": []string{"send", "list", "react", "unreact"},
-				"description": "Action to perform. 'send' (default) sends a message. 'list' returns the places a message can go to across " +
-					"connected platforms. 'react' sets an emoji on a message and 'unreact' takes it off."},
+				"description": "Action to perform. 'send' (default) sends a message. 'list' returns available destination targets across " +
+					"connected platforms. 'react' adds an emoji reaction and 'unreact' removes it."},
 			"target": tools.Property("string", "Delivery target. Format: 'platform' (uses its home chat), 'platform:#channel-name', "+
 				"'platform:chat_id', or 'platform:chat_id:thread_id' for Telegram topics and Discord threads. Examples: 'telegram', "+
 				"'telegram:-1001234567890:17585', 'discord:999888777:555444333', 'discord:#bot-home', 'slack:#engineering', "+
@@ -165,10 +165,9 @@ func (r registrant) Tools() []tools.Def {
 				"line."),
 			"emoji": tools.Property("string", "The emoji to react with, for action='react' and 'unreact'. Slack and Mattermost take the "+
 				"name of an emoji, such as thumbsup."),
-			"message_id": tools.Property("string", "The message to react to, for action='react' and 'unreact'. Defaults to the last "+
-				"message a user wrote in that chat."),
+			"message_id": tools.Property("string", "Target message ID for action='react' and 'unreact'. Defaults to the latest user message in that chat."),
 		}),
 		Handler: r.run, Check: r.offered, Effect: tools.Mutates, Unfocused: true,
-		Lacks: func(*tools.Env) string { return "It needs a chat app that is turned on and set up." },
+		Lacks: func(*tools.Env) string { return "Requires a configured and enabled messaging platform." },
 	}}
 }

@@ -22,12 +22,12 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Bundle id of CuaDriver.app, and the teams that sign its official releases
+// Bundle ID of CuaDriver.app and Apple Developer team IDs for official releases.
 const bundleID = "com.trycua.driver"
 
 var teams = []string{"4YEC26S9KF", "YCK386LBJ7"}
 
-// CuaDriver.app holding the binary, empty when the binary is in no such bundle
+// appPath returns the enclosing CuaDriver.app bundle path for binary, or empty if not inside a bundle.
 func appPath(binary string) string {
 	head, _, found := strings.Cut(fsx.Resolved(binary), ".app/Contents/MacOS/")
 	if !found {
@@ -40,18 +40,18 @@ func appPath(binary string) string {
 	return ""
 }
 
-// Fails unless the bundle is CuaDriver.app signed by its publisher, or unsigned where the profile allows a local build
+// verifyApp verifies that app is a CuaDriver.app bundle signed by an official team, unless unsigned drivers are allowed.
 func (d *Driver) verifyApp(ctx context.Context, cfg *config.Config, app string) error {
 	codesign, err := exec.LookPath("codesign")
 	if err != nil {
-		return errors.New("Checking the CuaDriver app before it starts needs codesign, which was not found.")
+		return errors.New("Checking the CuaDriver app signature requires codesign, which was not found.")
 	}
 	out, err := run(ctx, []string{codesign, "-dv", app}, 15*time.Second, nil, nil)
 	if err != nil {
-		return fmt.Errorf("Could not check the signature of the CuaDriver app: %v.", err)
+		return fmt.Errorf("Could not verify the CuaDriver app signature: %v.", err)
 	}
 	if out.code != 0 {
-		return fmt.Errorf("The CuaDriver app at %s is not signed, so icebath does not start it. codesign said: %s", app, strings.TrimSpace(out.stderr))
+		return fmt.Errorf("The CuaDriver app at %s is not signed, so icebath refused to start it. codesign output: %s", app, strings.TrimSpace(out.stderr))
 	}
 	fields := map[string]string{}
 	lines := strings.Split(out.stderr, "\n")
@@ -62,16 +62,16 @@ func (d *Driver) verifyApp(ctx context.Context, cfg *config.Config, app string) 
 	}
 	identifier, team := fields["Identifier"], fields["TeamIdentifier"]
 	if identifier != bundleID {
-		return fmt.Errorf("The CuaDriver app at %s has the ID “%s” instead of “%s”, so icebath does not start it.", app, identifier, bundleID)
+		return fmt.Errorf("The CuaDriver app at %s has bundle ID %q instead of %q, so icebath refused to start it.", app, identifier, bundleID)
 	}
 	if slices.Contains(teams, team) || (team == "" || team == "not set") && cfg.GetBool(cuconfig.AllowUnsignedDriver) {
 		return nil
 	}
-	return fmt.Errorf("The CuaDriver app at %s is signed by the team “%s” instead of its makers, 4YEC26S9KF or YCK386LBJ7, so icebath does not "+
-		"start it. Only for a driver you built yourself, turn on Unsigned in /computer.", app, team)
+	return fmt.Errorf("The CuaDriver app at %s is signed by team %q instead of an official team (4YEC26S9KF or YCK386LBJ7), so icebath refused to "+
+		"start it. Enable Unsigned in /computer only for a locally built driver.", app, team)
 }
 
-// Whether a capability manifest is version 3 or newer, which bounds any permission mode
+// modeIndependent reports whether a capability manifest is v3 or newer, which applies across all permission modes.
 func modeIndependent(path string) bool {
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -87,13 +87,13 @@ func modeIndependent(path string) bool {
 	return ok && version >= 3
 }
 
-// A daemon of the driver of this session's own, run in the unrestricted or bounded mode the shared one isn't in
+// daemon manages a private cua-driver serve instance for unrestricted or bounded permission modes.
 type daemon struct {
 	driver   *Driver
 	config   *config.Config
 	mode     string
 	manifest string
-	// The manifest bounds this mode
+	// Whether the capability manifest applies to this permission mode.
 	applies bool
 	command string
 	args    []string
@@ -106,11 +106,11 @@ type daemon struct {
 
 func newDaemon(d *Driver, cfg *config.Config, mode, manifest string) (*daemon, error) {
 	if mode != cuconfig.Unrestricted && mode != cuconfig.Bounded {
-		return nil, fmt.Errorf("The private cua-driver runs with unrestricted or bounded access, not %s.", mode)
+		return nil, fmt.Errorf("Private cua-driver daemon requires unrestricted or bounded mode, not %s.", mode)
 	}
 	manifest = strings.TrimSpace(manifest)
 	if manifest == "" && mode == cuconfig.Bounded {
-		return nil, errors.New("Bounded access needs a capability file. Choose one as Capabilities in /computer.")
+		return nil, errors.New("Bounded access requires a capability manifest file. Set Capabilities in /computer.")
 	}
 	if manifest != "" {
 		abs, err := filepath.Abs(fsx.ExpandHome(manifest))
@@ -119,14 +119,14 @@ func newDaemon(d *Driver, cfg *config.Config, mode, manifest string) (*daemon, e
 		}
 		manifest = abs
 		if !fsx.IsFile(manifest) {
-			return nil, fmt.Errorf("The capability file %s is not there. Choose another as Capabilities in /computer.", manifest)
+			return nil, fmt.Errorf("Capability manifest file %s does not exist. Select a valid file for Capabilities in /computer.", manifest)
 		}
 	}
 	dm := &daemon{driver: d, config: cfg, mode: mode, manifest: manifest, args: []string{"mcp"}, tail: &tail{label: "embedded cua-driver: "}}
 	dm.applies = manifest != "" && (mode == cuconfig.Bounded || modeIndependent(manifest))
 	if manifest != "" && !dm.applies {
-		log.Warn().Msgf("The capability file uses version 1 or 2, which cua-driver only follows with bounded access, so it does not "+
-			"bound this %s session. Move it to version 3 to keep a ceiling on runs with approvals bypassed.", mode)
+		log.Warn().Msgf("Capability manifest uses v1 or v2, which only applies in bounded mode and will not constrain this %s session. "+
+			"Upgrade to v3 to enforce limits when approvals are bypassed.", mode)
 	}
 	if token := strs.Random(6); windows {
 		dm.socket = `\\.\pipe\icebath-cua-` + token
@@ -136,7 +136,7 @@ func newDaemon(d *Driver, cfg *config.Config, mode, manifest string) (*daemon, e
 	return dm, nil
 }
 
-// Driver environment with the permission mode, approvals bypassed in the unrestricted one
+// env returns the driver environment configured with the daemon's permission mode.
 func (dm *daemon) env() map[string]string {
 	env := dm.driver.Env(dm.config)
 	env["CUA_DRIVER_PERMISSION_MODE"] = dm.mode
@@ -146,7 +146,7 @@ func (dm *daemon) env() map[string]string {
 	return env
 }
 
-// Arguments of the daemon's serve verb with the manifest and the overlay setting
+// serveArgs builds the CLI arguments for cua-driver serve.
 func (dm *daemon) serveArgs(ctx context.Context) []string {
 	args := []string{"serve", "--embedded", "--socket", dm.socket, "--no-permissions-gate", "--permission-mode", dm.mode}
 	if dm.mode == cuconfig.Unrestricted {
@@ -158,7 +158,7 @@ func (dm *daemon) serveArgs(ctx context.Context) []string {
 	return dm.driver.overlaid(ctx, dm.config, args, dm.command)
 }
 
-// Command line starting the daemon, through open on macOS so the privacy grants stay with the signed bundle
+// spawnArgv builds the command line to launch the daemon, using /usr/bin/open on macOS to preserve bundle TCC grants.
 func (dm *daemon) spawnArgv(ctx context.Context) ([]string, error) {
 	serve := dm.serveArgs(ctx)
 	if !darwin {
@@ -166,7 +166,7 @@ func (dm *daemon) spawnArgv(ctx context.Context) ([]string, error) {
 	}
 	app := appPath(dm.command)
 	if app == "" {
-		hint := "Choose Check on the page of cua-driver in /programs, which installs it again."
+		hint := "Select Check on the cua-driver page in /programs to reinstall it."
 		if dm.driver.Override(dm.config) != "" {
 			hint = "Point " + cuconfig.DriverCommandEnv + " at the cua-driver inside a CuaDriver.app, or remove that override."
 		}
@@ -178,7 +178,7 @@ func (dm *daemon) spawnArgv(ctx context.Context) ([]string, error) {
 	return append([]string{"/usr/bin/open", "-n", "-g", "-a", app, "--args"}, serve...), nil
 }
 
-// Starts the daemon and waits for its socket to answer, fifteen seconds at most
+// start launches the private daemon and waits up to 15 seconds for its socket to respond.
 func (dm *daemon) start(ctx context.Context) error {
 	if dm.running {
 		return nil
@@ -211,7 +211,7 @@ func (dm *daemon) start(ctx context.Context) error {
 	}
 	for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
 		if code, exited := dm.proc.Poll(); exited && (!darwin || code != 0) {
-			return dm.failure("The embedded cua-driver stopped while it started.", "It printed nothing.")
+			return dm.failure("The embedded cua-driver exited during startup.", "No output was printed.")
 		}
 		if probe, err := run(ctx, []string{dm.command, "status", "--socket", dm.socket}, 2*time.Second, env, nil); err == nil && probe.code == 0 {
 			dm.running = true
@@ -221,19 +221,19 @@ func (dm *daemon) start(ctx context.Context) error {
 	if err := dm.stop(); err != nil {
 		return err
 	}
-	return dm.failure("The embedded cua-driver was not ready within 15 seconds.", "It printed nothing.")
+	return dm.failure("The embedded cua-driver did not become ready within 15 seconds.", "No output was printed.")
 }
 
-// Why the daemon did not start, with the last lines it printed, otherwise the fallback
+// failure formats a startup error with recent stderr lines or fallback.
 func (dm *daemon) failure(what, fallback string) error {
 	said := fallback
 	if lines := dm.tail.last(20); len(lines) > 0 {
-		said = "It last printed: " + strings.Join(lines, " / ")
+		said = "Recent output: " + strings.Join(lines, " / ")
 	}
 	return errors.New(what + " " + said)
 }
 
-// MCP proxy of the driver bound to the daemon's socket
+// proxy returns the driver command and flags to connect over the daemon's socket.
 func (dm *daemon) proxy() (string, []string, error) {
 	if !dm.running {
 		return "", nil, errors.New("embedded cua-driver daemon is not running")
@@ -241,7 +241,7 @@ func (dm *daemon) proxy() (string, []string, error) {
 	return dm.command, append(slices.Clone(dm.args), "--embedded", "--socket", dm.socket), nil
 }
 
-// Stops the daemon, waits out or kills its process group and removes its socket
+// stop shuts down the daemon process group and removes its socket file.
 func (dm *daemon) stop() error {
 	p, owns := dm.proc, dm.owns
 	dm.proc, dm.owns, dm.running = nil, false, false

@@ -16,28 +16,26 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/logx"
 )
 
-// A log a user picks to read: one of icebath itself, read from the files of the profile and of the icebath folder as one, or one a feature
-// keeps
+// Log describes a readable log target, either an icebath log spanning profile and shared folders or a feature log.
 type Log struct {
-	// What a read picks it by, unique among the logs of a profile, such as icebath, errors or tool_calls
+	// Name uniquely identifies the log within a profile (for example "icebath", "errors", or "tool_calls").
 	Name  string
 	Title string
-	// Files it is read from as one
+	// Paths lists the underlying files read together as one logical log.
 	Paths []string
-	// A log of icebath itself, whose lines are records
+	// Own is true for structured JSON logs written by icebath itself.
 	Own bool
-	// Bytes it holds now, when it was last written, zero for never, and the files it turned over to that are kept
+	// Size is the current total bytes across Paths; Written is the newest mtime; Older is the retained rotated file count.
 	Size    int64
 	Written time.Time
 	Older   int
 }
 
-// Files of a log a turned over file of it is named after: its name and the count of turns
+// turned matches rotated log filenames such as foo.log.1.
 var turned = regexp.MustCompile(`\.log\.\d+$`)
 
-// The logs of the profile of the settings: those of icebath first, the warnings and errors and the parts kept apart after the one of every
-// record, then the crash reports, then every log a feature keeps and every other log of the logs folders of the profile and of the icebath
-// folder, each with its size and when it was written
+// Catalog returns all available logs for the active profile in cfg: icebath logs, component logs, crash reports, feature logs, and any
+// remaining .log or .jsonl files in the profile or shared logs folders.
 func (l *Logs) Catalog(cfg *config.Config) []Log {
 	mine, own := l.FolderOf(cfg.Profile()), l.Folder()
 	keep := cfg.GetInt(logsconfig.Backups)
@@ -87,7 +85,7 @@ func (l *Logs) Catalog(cfg *config.Config) []Log {
 	return out
 }
 
-// Sets the size of the log, when it was last written and the files it turned over to that are kept
+// measure computes total size, latest modification time, and rotated file count across file.Paths.
 func measure(file *Log, keep int) {
 	file.Size, file.Written, file.Older = 0, time.Time{}, 0
 	for _, at := range file.Paths {
@@ -101,7 +99,7 @@ func measure(file *Log, keep int) {
 	}
 }
 
-// Name a log is picked by: its path below the logs folder it is in without its ending, otherwise its file name without it
+// nameOf returns the relative log identifier under the first matching folder, or the base filename without extension.
 func nameOf(path string, folders ...string) string {
 	name := filepath.Base(path)
 	for _, dir := range folders {
@@ -113,8 +111,7 @@ func nameOf(path string, folders ...string) string {
 	return strings.TrimSuffix(strings.TrimSuffix(name, ".log"), ".jsonl")
 }
 
-// Logs of the logs folder and the folders in it that no feature names, every file but those turned over, the locks and what is kept of the
-// processes that ended
+// loose discovers uncataloged .log and .jsonl files under dir, excluding rotated files.
 func loose(dir string) []string {
 	var out []string
 	filepath.WalkDir(dir, func(at string, entry fs.DirEntry, err error) error {
@@ -136,7 +133,7 @@ func loose(dir string) []string {
 	return out
 }
 
-// The log of the profile of the settings a user names: by its name or title in any case, its name with .log, or one of its paths
+// Find looks up a log by case-insensitive name, name.log, title, or file path.
 func (l *Logs) Find(cfg *config.Config, name string) (Log, bool) {
 	name = strings.TrimSpace(name)
 	for _, file := range l.Catalog(cfg) {
@@ -148,8 +145,7 @@ func (l *Logs) Find(cfg *config.Config, name string) (Log, bool) {
 	return Log{}, false
 }
 
-// The log with only its files inside the folder of the profile of the settings, as read from elsewhere than this computer, measured again;
-// false when none of them is
+// Inside filters file.Paths to files inside the active profile folder (for remote access) and re-measures the log.
 func Inside(cfg *config.Config, file Log) (Log, bool) {
 	dir := cfg.ProfileDir(cfg.Profile())
 	var paths []string
@@ -163,7 +159,7 @@ func Inside(cfg *config.Config, file Log) (Log, bool) {
 	return file, len(paths) > 0
 }
 
-// The files a log is read from, each after the files it turned over to that are kept, the oldest of those first
+// Every returns all file paths for f including up to keep rotated backups, ordered oldest to newest.
 func (f Log) Every(keep int) []string {
 	var out []string
 	for _, at := range f.Paths {

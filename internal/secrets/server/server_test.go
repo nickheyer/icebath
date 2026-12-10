@@ -12,7 +12,7 @@ import (
 	secretsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/secrets/v1"
 )
 
-// A store that fills named variables from keeper:// references, with a credential whose variable its section names. It is never fetched
+// keeper is a test mapped store using keeper:// references.
 type keeper struct{}
 
 func (keeper) Spec() secrets.Spec {
@@ -55,7 +55,7 @@ func TestSourcesAreSaidAsWritten(t *testing.T) {
 	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// Written once as icebath writes it, so the settings read the file as it now is
+	// Write config through cfg.Set so subsequent reads parse the updated file.
 	if err := cfg.Set("other.kept", 1); err != nil {
 		t.Fatal(err)
 	}
@@ -65,18 +65,18 @@ func TestSourcesAreSaidAsWritten(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(listed.GetSources()) != 1 {
-		t.Fatalf("the stores are listed as %v", listed.GetSources())
+		t.Fatalf("got sources %v, want 1", listed.GetSources())
 	}
 	source := listed.GetSources()[0]
-	// The variable of the credential and every reference are said as they are written, never as the variables they name
+	// Preserve unexpanded ${NAME} syntax in TokenEnv and Bindings.
 	if source.GetTokenEnv() != "${KEEPER_TOKEN_NAME}" {
-		t.Fatalf("the variable of the credential is said as %s", source.GetTokenEnv())
+		t.Fatalf("got TokenEnv %q, want ${KEEPER_TOKEN_NAME}", source.GetTokenEnv())
 	}
 	if bindings := source.GetBindings(); len(bindings) != 1 || bindings[0].GetVariable() != "API_KEY" ||
 		bindings[0].GetReference() != "keeper://${KEEPER_VAULT}/api" {
-		t.Fatalf("the bindings are said as %v", bindings)
+		t.Fatalf("got Bindings %v", bindings)
 	}
 	if source.GetFills() != 1 {
-		t.Fatalf("the store fills %d variables", source.GetFills())
+		t.Fatalf("got Fills %d, want 1", source.GetFills())
 	}
 }

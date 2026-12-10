@@ -9,8 +9,7 @@ import (
 	"github.com/ebitengine/purego"
 )
 
-// Names the thread that asks through pthread_setname_np of the system's libc, as alpha does. The name of the process itself, which ps
-// shows, stays its program file's on macOS. False when the library or the call can't be reached
+// retitle sets the current macOS thread name via pthread_setname_np.
 func retitle(name string) (taken bool) {
 	defer func() {
 		if recover() != nil {

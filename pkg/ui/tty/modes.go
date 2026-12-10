@@ -8,7 +8,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-// modes lists the terminal modes and decorations that a view requests: everything except the cells.
+// modes captures the non-cell terminal modes and decorations requested by a view.
 type modes struct {
 	alt      bool
 	focus    bool
@@ -24,7 +24,7 @@ type modes struct {
 	status   *tea.ProgramStatus
 }
 
-// modesOf returns the terminal modes and decorations that v requests.
+// modesOf extracts terminal modes and decorations from v.
 func modesOf(v *tea.View) modes {
 	m := modes{alt: v.AltScreen, focus: v.ReportFocus, paste: !v.DisableBracketedPasteMode, mouse: v.MouseMode, title: v.WindowTitle,
 		kitty: kittyFlags(v.KeyboardEnhancements), fg: v.ForegroundColor, bg: v.BackgroundColor}
@@ -45,7 +45,7 @@ func modesOf(v *tea.View) modes {
 	return m
 }
 
-// kittyFlags returns the kitty keyboard flags for the requested enhancements. The disambiguate flag is always set.
+// kittyFlags computes the kitty keyboard enhancement bitmask.
 func kittyFlags(k tea.KeyboardEnhancements) int {
 	f := 1
 	if k.ReportEventTypes {
@@ -63,13 +63,13 @@ func kittyFlags(k tea.KeyboardEnhancements) int {
 	return f
 }
 
-// hexColor formats c in the lower-case #rrggbb form that OSC 10, 11 and 12 accept.
+// hexColor formats c as lowercase #rrggbb for OSC 10/11/12.
 func hexColor(c color.Color) string {
 	r, g, b, _ := c.RGBA()
 	return fmt.Sprintf("#%02x%02x%02x", r>>8, g>>8, b>>8)
 }
 
-// cursorStyle returns the DECSCUSR value for the cursor shape and blink setting, or 0 when c is nil.
+// cursorStyle returns the DECSCUSR code for c, or 0 when c is nil.
 func cursorStyle(c *tea.Cursor) int {
 	if c == nil {
 		return 0
@@ -81,7 +81,7 @@ func cursorStyle(c *tea.Cursor) int {
 	return s
 }
 
-// progressSeq returns the sequence that reports p, or the progress bar reset when p is nil.
+// progressSeq returns the OSC 9;4 progress sequence for p.
 func progressSeq(p *tea.ProgressBar) string {
 	if p == nil {
 		return ansi.ResetProgressBar
@@ -107,7 +107,7 @@ func samePtr[T comparable](a, b *T) bool {
 	return *a == *b
 }
 
-// modeDelta appends to b the mode sequences that move the terminal from old to m. A nil old means a fresh terminal.
+// modeDelta appends sequences to transition terminal modes from old to m.
 func modeDelta(b []byte, old *modes, m *modes) []byte {
 	fresh := old == nil
 	var o modes
@@ -157,8 +157,7 @@ func modeDelta(b []byte, old *modes, m *modes) []byte {
 		b = append(b, ansi.RequestKittyKeyboard...)
 	}
 	if m.cursor == nil {
-		// The renderer keeps the last cursor color and style across temporary cursor hides, so OSC 12 and DECSCUSR resets do not break
-		// the cursor blink.
+		// Retain the last cursor color and shape while the cursor is hidden to avoid resetting blink state.
 		m.curColor = o.curColor
 		m.curStyle = o.curStyle
 	}
@@ -197,8 +196,7 @@ func modeDelta(b []byte, old *modes, m *modes) []byte {
 	return b
 }
 
-// modeUndo appends to b the sequences that undo the input and decoration modes in m. It also clears the reported program status, which
-// describes the window and means nothing once the window closes or suspends to the shell. The next drawn frame reports the status again.
+// modeUndo appends sequences to revert active input, title, color, progress, and status modes.
 func modeUndo(b []byte, m *modes) []byte {
 	if m.status != nil {
 		b = append(b, ansi.ClearProgramStatusID(m.status.ID)...)

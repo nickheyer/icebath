@@ -11,7 +11,7 @@ const (
 	VideoModel = VideoKey + ".model"
 )
 
-// Storage setting keys, below the image or video key
+// Storage setting suffixes appended to ImageKey or VideoKey.
 const (
 	StorageEnabled = ".storage.enabled"
 	StoragePublic  = ".storage.public_url"

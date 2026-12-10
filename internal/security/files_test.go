@@ -5,8 +5,8 @@ import (
 	"testing"
 )
 
-// Shown keeps the scheme, host and path in an address and drops or masks each place a key may sit: the user info, the query, the
-// fragment and each path segment with 32 characters or more. A DevTools target id, a short segment and a long host stay
+// Verify that Shown preserves scheme, host, and path while stripping userinfo, queries, fragments, and long path tokens
+// (except DevTools target IDs).
 func TestShownMasksTheKeys(t *testing.T) {
 	const token = "a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6q7r8s9t0"
 	const target = "0a1b2c3d-4e5f-4789-abcd-ef0123456789"
@@ -37,11 +37,8 @@ func TestShownMasksTheKeys(t *testing.T) {
 	}
 }
 
-// A ${NAME} reference to a setting names a variable and holds no secret, so Shown gives it as written wherever it stands in the address
-// it shows: in the host, the port, the first segment or a later one, as a DevTools kind, whole or in part, and whatever its length. No
-// character inside a reference cuts the address, and its braces are never escaped. The text around a reference is masked as ever: a long
-// run beside it, the user info, the query and the fragment, which go even when they hold references themselves. A text that only looks
-// like a reference is masked as plain text, and an address that already holds the letters of a stand-in in any case shows as written
+// Verify that Shown preserves ${NAME} references verbatim in any URL position while redacting surrounding secrets,
+// userinfo, queries, and fragments.
 func TestShownKeepsReferencesAsWritten(t *testing.T) {
 	const token = "a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6q7r8s9t0"
 	const target = "0a1b2c3d-4e5f-4789-abcd-ef0123456789"
@@ -72,7 +69,7 @@ func TestShownKeepsReferencesAsWritten(t *testing.T) {
 			t.Errorf("Shown(%q) = %q, want %q", address, got, want)
 		}
 		if strings.Contains(got, "%7B") || strings.Contains(got, "%7D") {
-			t.Errorf("Shown(%q) escapes the braces of a reference: %q", address, got)
+			t.Errorf("Shown(%q) escaped reference braces: %q", address, got)
 		}
 		for _, secret := range []string{"pass-secret-a", "key-secret-a", token} {
 			if strings.Contains(got, secret) {

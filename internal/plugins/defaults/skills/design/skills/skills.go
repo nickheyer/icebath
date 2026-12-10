@@ -12,11 +12,11 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/skills"
 )
 
-// The skills of the design packs that are on, each pack's served in place from the tree under its name
+// sources exposes enabled design packs as namespaced skill sources.
 type sources struct {
 	packs *packs.Packs
 	mu    sync.Mutex
-	// What went wrong writing the tree the last time, told once until it changes
+	// Last materialization error logged, deduplicated until the error changes.
 	told string
 }
 
@@ -39,7 +39,7 @@ func (s *sources) Sources(cfg *config.Config) []skills.Source {
 		s.mu.Lock()
 		if s.told != err.Error() {
 			s.told = err.Error()
-			log.Warn().Err(err).Msg("design skills: the tree they are served from could not be written, so they are left out")
+			log.Warn().Err(err).Msg("design skills: failed to materialize pack tree; design skills disabled")
 		}
 		s.mu.Unlock()
 		return nil

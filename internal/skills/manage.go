@@ -25,16 +25,16 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Most characters of a SKILL.md or a supporting file text, and bytes of a supporting file
+// MaxContent is the maximum character length for SKILL.md or supporting files; MaxFile is the byte limit.
 const (
 	MaxContent = 100_000
 	MaxFile    = 1 << 20
 )
 
-// Most operations of one skill_manage call
+// maxOps caps how many operations can be submitted in a single skill_manage batch.
 const maxOps = 20
 
-// Kind of risky action a skill write asks approval for when skills.write_approval is on
+// RiskWrite is the approval gate key used when skills.write_approval is enabled.
 const RiskWrite = "writes skills"
 
 const nameRule = "Use lowercase letters, numbers, hyphens, dots, and underscores."
@@ -52,20 +52,20 @@ const (
 	createHow = "To add reference files, templates, or scripts, use skill_manage(action='write_file', name='%s', file_path='references/example.md', file_content='...')"
 )
 
-// One operation of skill_manage, as the model sends it
+// Op represents a single skill_manage operation.
 type Op struct {
 	Action string `json:"action"`
 	Name   string `json:"name"`
-	// Full SKILL.md text, of a create or a full rewrite
+	// Full SKILL.md content for create or full-rewrite edits.
 	Content *string `json:"content"`
-	// Folder of a new skill
+	// Subdirectory category for a new skill.
 	Category    any     `json:"category"`
 	FilePath    *string `json:"file_path"`
 	FileContent *string `json:"file_content"`
 	OldString   *string `json:"old_string"`
 	NewString   *string `json:"new_string"`
 	ReplaceAll  bool    `json:"replace_all"`
-	// Skill a deleted one was merged into, which the curator names
+	// Umbrella skill name that absorbed a skill deleted by the curator.
 	AbsorbedInto *string `json:"absorbed_into"`
 }
 
@@ -106,7 +106,7 @@ func categoryError(category any) string {
 	return identifierError(s, "Category", invalid)
 }
 
-// Why SKILL.md text is not a skill: no frontmatter, no name or description, a description too long, or no body
+// frontmatterError validates SKILL.md frontmatter structure, required fields, description length, and body presence.
 func frontmatterError(content string) string {
 	if strings.TrimSpace(content) == "" {
 		return "Content cannot be empty."
@@ -143,14 +143,14 @@ func frontmatterError(content string) string {
 	return ""
 }
 
-// Description a write sets, false when it sets none
+// descriptionOf extracts the unquoted description from SKILL.md frontmatter.
 func descriptionOf(content string) (string, bool) {
 	fm, _ := Parse(content)
 	v, ok := fm["description"]
 	return strings.Trim(strings.TrimSpace(text(v)), `'"`), ok
 }
 
-// Why a description this write sets is too wide for the index. One the file already had is let be
+// budgetError checks whether a modified description exceeds the index width limit.
 func budgetError(content string, before *string, width int) string {
 	description, _ := descriptionOf(content)
 	n := utf8.RuneCountInString(description)
@@ -172,7 +172,7 @@ func sizeError(content, label string) string {
 	return ""
 }
 
-// preview returns the full description a SKILL.md text sets.
+// preview returns the full description from SKILL.md frontmatter.
 func preview(content string) string {
 	if len(content) < 3 {
 		return ""
@@ -190,7 +190,7 @@ func preview(content string) string {
 	return ""
 }
 
-// Folder a new skill is written to
+// newDir returns the target directory for creating a new skill.
 func (s *Scope) newDir(name, category string) string {
 	base := s.CreateDir()
 	if base == "" {
@@ -199,7 +199,7 @@ func (s *Scope) newDir(name, category string) string {
 	return filepath.Join(base, category, name)
 }
 
-// Skill folders under a root, links not followed
+// skillDirs returns all skill directories under root without following symlinks.
 func skillDirs(root string) []string {
 	var out []string
 	filepath.WalkDir(root+string(filepath.Separator), func(p string, d fs.DirEntry, err error) error {
@@ -211,7 +211,7 @@ func skillDirs(root string) []string {
 	return out
 }
 
-// shortName returns the full skill name declared in a SKILL.md's frontmatter, read from the file's first 4000 characters.
+// shortName reads the declared skill name from the first 4000 characters of SKILL.md.
 func shortName(skillMD string) string {
 	content, err := readText(skillMD)
 	if err != nil {
@@ -221,7 +221,7 @@ func shortName(skillMD string) string {
 	return str(fm["name"])
 }
 
-// Folder of the skill a write names: by its folder's name, its path in the profile's folder, or the one skill declaring the name
+// Find resolves a skill directory by folder name, relative path, or unique declared name.
 func (s *Scope) Find(name string) (string, bool) {
 	local := ""
 	if strings.ContainsAny(name, `/\`) {
@@ -254,7 +254,7 @@ func (s *Scope) Find(name string) (string, bool) {
 	return "", false
 }
 
-// Not found refusal, naming the other profiles holding a skill of the name
+// notFound builds a missing-skill error message, noting matching skills in other profiles.
 func (s *Scope) notFound(name, suffix string) string {
 	message := fmt.Sprintf("Skill '%s' not found in active profile '%s'.", name, s.Config.Profile())
 	var others [][2]string
@@ -286,7 +286,7 @@ func (s *Scope) notFound(name, suffix string) string {
 	return message + suffix
 }
 
-// Parts of a path, a leading separator kept as one
+// parts splits a path into segments, preserving a leading separator.
 func parts(p string) []string {
 	var out []string
 	if strings.HasPrefix(p, "/") || filepath.Separator == '\\' && strings.HasPrefix(p, `\`) {
@@ -300,7 +300,7 @@ func parts(p string) []string {
 	return out
 }
 
-// Why a supporting file path is not one: outside the support folders, or a folder
+// filePathError validates that file is a non-empty path inside SKILL.md or a support directory.
 func filePathError(file string) string {
 	if file == "" {
 		return "file_path is required."
@@ -321,7 +321,7 @@ func filePathError(file string) string {
 	return ""
 }
 
-// Supporting file of a skill a write names, kept inside its folder
+// supporting resolves and validates a supporting file path inside dir.
 func supporting(dir, file string) (string, Result) {
 	target := filepath.Join(dir, filepath.FromSlash(file))
 	if filepath.IsAbs(file) {
@@ -337,7 +337,7 @@ func supporting(dir, file string) (string, Result) {
 	return target, nil
 }
 
-// Folder of the skill a write changes, the background review's delete guard run for a delete
+// locateForWrite resolves a skill directory for modification and enforces review delete guards.
 func (s *Scope) locateForWrite(ctx context.Context, name, action, suffix string) (string, Result) {
 	dir, ok := s.Find(name)
 	if !ok {
@@ -351,22 +351,19 @@ func (s *Scope) locateForWrite(ctx context.Context, name, action, suffix string)
 	return dir, nil
 }
 
-// Text with its line endings made newlines
+// lineFeeds normalizes CRLF and CR line endings to LF.
 func lineFeeds(text string) string {
 	return strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
 }
 
-// Text of a file with its line endings made newlines
+// readNormal reads a UTF-8 file with line endings normalized to LF.
 func readNormal(path string) (string, error) {
 	content, err := readStrict(path)
 	return lineFeeds(content), err
 }
 
-// Writes a file of a skill after, in order, the background review's read guard, the description budget of the skill's SKILL.md and, for a
-// write of a background origin, the findings the files the write reaches hold before it, then scans what it wrote. The write lands
-// where the target's links lead, so a link keeps being a link and the file it leads to changes. A scan that blocks the write, can't finish
-// or has no guard to scan with puts the file back byte for byte, or removes the file the write made, a dangling link's included, the link
-// kept as it was
+// guardedWrite writes a skill file after running read, description budget, and baseline scan checks.
+// Writes follow target symlinks and roll back the file or created directory if the post-write scan blocks.
 func (s *Scope) guardedWrite(ctx context.Context, name, dir, target, action, label, content string) (Result, error) {
 	var original []byte
 	existed := fsx.Exists(target)
@@ -402,7 +399,7 @@ func (s *Scope) guardedWrite(ctx context.Context, name, dir, target, action, lab
 	if err != nil {
 		return failure(fmt.Sprintf("Cannot write %s: %s", label, strs.Sentence(err.Error())), nil), nil
 	}
-	// A file a link leads to is written only inside the skill unless it is there already, as a SKILL.md kept elsewhere and linked in
+	// Allow writing through an existing symlink outside the skill, such as a linked SKILL.md.
 	if !fsx.Exists(real) {
 		if problem := outside(real, dir); problem != "" {
 			return failure(problem, nil), nil
@@ -427,7 +424,7 @@ func (s *Scope) guardedWrite(ctx context.Context, name, dir, target, action, lab
 	return failure(blocked, nil), nil
 }
 
-// Folders a write to the path makes, the deepest first: those it lies in that are not there yet
+// missingFolders returns non-existent ancestor directories for p, deepest first.
 func missingFolders(p string) []string {
 	var out []string
 	for dir := filepath.Dir(p); !fsx.Lexists(dir); dir = filepath.Dir(dir) {
@@ -439,7 +436,7 @@ func missingFolders(p string) []string {
 	return out
 }
 
-// Removes a file a write made and the folders it made for it that are left empty
+// removeMade deletes a newly created file and any empty parent directories created for it.
 func removeMade(p string, folders []string) error {
 	if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
@@ -452,15 +449,12 @@ func removeMade(p string, folders []string) error {
 	return nil
 }
 
-// Whether a write of the agent's must pass the guard: always for one of a background origin, for one in the foreground when
-// skills.guard_agent_created is on
+// scanRequired reports whether agent writes require a security scan.
 func (s *Scope) scanRequired(ctx context.Context) bool {
 	return skillsconfig.Guarded(s.Config) || background(ctx)
 }
 
-// Why the scan of a skill the agent wrote blocks the write, none when it lets the write stay or no scan is required. It reads the files of
-// the scope, every file of the skill when nil, and counts only the findings the baseline does not hold. A scan that can't finish, or no
-// guard to scan with, blocks
+// scanWrite runs the security scan on a skill write, returning a block message if disallowed or unscannable.
 func (s *Scope) scanWrite(ctx context.Context, dir string, scope []string, baseline map[FindingKey]int) string {
 	if !s.scanRequired(ctx) {
 		return ""
@@ -476,13 +470,13 @@ func (s *Scope) scanWrite(ctx context.Context, dir string, scope []string, basel
 	return fmt.Sprintf("Security scan blocked this skill (%s):\n%s", verdict.Reason, verdict.Report)
 }
 
-// Refusal of a write whose required scan could not finish, said in the log too
+// unscanned logs and formats an error when a required security scan cannot finish.
 func unscanned(dir string, err error) string {
-	log.Warn().Str("skill", dir).AnErr("err", err).Msg("skills: the security scan of a skill write could not complete, so the write was blocked")
+	log.Warn().Str("skill", dir).AnErr("err", err).Msg("skills: security scan failed for skill write, blocking write")
 	return "Security scan could not complete, so this skill was blocked: " + strs.Sentence(strs.Lower(pathError(err)))
 }
 
-// Adds the index's cut of the description when it will be cut
+// withPreview attaches a truncation notice if the skill description exceeds the index width.
 func withPreview(result Result, content string, width int) Result {
 	fm, _ := Parse(content)
 	if utf8.RuneCountInString(fm.Description()) > width {
@@ -491,7 +485,7 @@ func withPreview(result Result, content string, width int) Result {
 	return result
 }
 
-// Adds the advisory findings of a SKILL.md, only the rules this write brought in when the text before is given
+// withLint attaches new advisory lint warnings introduced by the write.
 func withLint(result Result, skillMD string, before *string, width int) {
 	findings, err := LintFile(skillMD, width)
 	if err != nil {
@@ -621,7 +615,7 @@ func (s *Scope) patch(ctx context.Context, op Op) (Result, error) {
 	}
 	edit, err := fuzzy.Replace(content, *op.OldString, *op.NewString, op.ReplaceAll)
 	if err != nil {
-		// The preview keeps the failed patch's result small: it ends with "..." when the file is longer, and skill_view reads it whole.
+		// Include a bounded preview in failed patch errors; use skill_view for the full file.
 		return failure(err.Error()+fuzzy.NoMatchHint(err.Error(), 0, *op.OldString, content), Result{"file_preview": strs.Clip(content, 500)}), nil
 	}
 	if problem := sizeError(edit.Content, label); problem != "" {
@@ -638,8 +632,7 @@ func (s *Scope) patch(ctx context.Context, op Op) (Result, error) {
 	result := Result{
 		"success": true,
 		"message": fmt.Sprintf("Patched %s in skill '%s' (%s).", label, op.Name, strs.Count(edit.Count, "replacement")),
-		// The model sent both strings whole, so the result echoes at most 201 characters of each to keep its context small, ending in "..."
-		// when longer.
+		// Truncate echoed old/new strings in _change to keep tool results compact.
 		"_change": map[string]any{"old": strs.Fit(*op.OldString, 201, "..."), "new": strs.Fit(*op.NewString, 201, "...")},
 	}
 	if edit.Note != "" {
@@ -651,7 +644,7 @@ func (s *Scope) patch(ctx context.Context, op Op) (Result, error) {
 	return result, nil
 }
 
-// Skill folder holding the path, the profile's own when none does
+// rootOf returns the skill root containing p, or the profile skills directory.
 func (s *Scope) rootOf(p string) string {
 	for _, root := range s.Dirs() {
 		if fsx.Inside(p, root) {
@@ -661,7 +654,7 @@ func (s *Scope) rootOf(p string) string {
 	return s.Dir()
 }
 
-// Why a delete must not run: a link, a folder that can't be resolved, a skill folder itself, or one outside every skill folder
+// deleteError rejects deletions of symlinks, unresolvable paths, roots, or paths outside skill roots.
 func (s *Scope) deleteError(dir string) string {
 	if redirect(dir) {
 		return fmt.Sprintf("Refusing to delete '%s': the skill directory is a symlink/junction. Remove the link target manually if intended.", dir)
@@ -681,7 +674,7 @@ func (s *Scope) deleteError(dir string) string {
 	return fmt.Sprintf("Refusing to delete '%s': path does not resolve inside any known skills root.", dir)
 }
 
-// Why a skill may not be deleted: it is essential, or pinned
+// pinnedError rejects deletions of essential or user-pinned skills.
 func (s *Scope) pinnedError(name string) string {
 	if Essential[name] {
 		return fmt.Sprintf("Skill '%s' is essential to icebath (the agent's own operating manual referenced by the system prompt) and cannot be deleted. Patches and edits are still allowed.", name)
@@ -720,8 +713,7 @@ func (s *Scope) delete(ctx context.Context, name string, absorbed *string) (Resu
 	if into != "" {
 		note = fmt.Sprintf(" Content absorbed into '%s'.", into)
 	}
-	// A review's delete archives the skill, and so does one a review or the curator made that the user approved later, so it stays
-	// recoverable
+	// Background review deletions and replayed deletions archive the skill for recovery.
 	if reviewing(ctx) != nil || replaying(ctx) {
 		dest, err := s.Archive(ctx, name)
 		if err != nil {
@@ -813,13 +805,13 @@ func (s *Scope) removeFile(ctx context.Context, name, file string) (Result, erro
 	return Result{"success": true, "message": fmt.Sprintf("File '%s' removed from skill '%s'.", file, name)}, nil
 }
 
-// Lock file of one skill's changes
+// skillLock returns the per-skill file lock path.
 func (s *Scope) skillLock(name string) string {
 	sum := sha256.Sum256([]byte(filepath.Base(name)))
 	return filepath.Join(s.Dir(), ".locks", hex.EncodeToString(sum[:])+".lock")
 }
 
-// Holds the locks of every named skill, in path order
+// holdSkills acquires per-skill locks in sorted path order to avoid deadlocks.
 func (s *Scope) holdSkills(ctx context.Context, names []string) (context.Context, func(), error) {
 	var paths []string
 	for _, name := range names {
@@ -846,7 +838,7 @@ func (s *Scope) holdSkills(ctx context.Context, names []string) (context.Context
 	return ctx, release, nil
 }
 
-// Runs one operation's handler
+// apply dispatches a single skill_manage operation.
 func (s *Scope) apply(ctx context.Context, op Op) (Result, error) {
 	switch op.Action {
 	case "create":
@@ -871,7 +863,7 @@ func (s *Scope) apply(ctx context.Context, op Op) (Result, error) {
 	return failure(fmt.Sprintf("Unknown action '%s'. Use: create, edit, patch, delete, write_file, remove_file", op.Action), nil), nil
 }
 
-// Logs a change that worked, forgets the cached listings and counts it in the skill's record
+// recorded logs the change to the ledger, clears caches, and updates usage metrics.
 func (s *Scope) recorded(ctx context.Context, op Op, result Result, before []Item) {
 	evidence := map[string]any{}
 	archived, _ := result["_archived"].(bool)
@@ -900,8 +892,7 @@ func (s *Scope) recorded(ctx context.Context, op Op, result Result, before []Ite
 	}
 }
 
-// summarized returns one line saying what a write does, for the user to approve: a single operation's gist, or every action and skill name
-// in a batch.
+// summarized formats a one-line approval summary for a single operation or batch.
 func summarized(ops []Op) string {
 	if len(ops) == 1 {
 		return gist(ops[0])
@@ -917,7 +908,7 @@ func summarized(ops []Op) string {
 	return fmt.Sprintf("batch(%d ops: %s) on %s", len(ops), strings.Join(actions, ", "), strings.Join(sortedList(names), ", "))
 }
 
-// gist returns one line saying what an operation does, with the full description a create, an edit or a patch carrying a whole text sets.
+// gist formats a concise summary line for a single skill_manage operation.
 func gist(op Op) string {
 	content := strs.Deref(op.Content)
 	switch {
@@ -960,7 +951,7 @@ func gist(op Op) string {
 	return fmt.Sprintf("%s skill '%s'", op.Action, op.Name)
 }
 
-// Required arguments of each action, and what a missing one says
+// required lists mandatory string arguments and error messages for each action.
 var required = map[string][]struct {
 	arg     string
 	null    bool
@@ -972,10 +963,10 @@ var required = map[string][]struct {
 	"remove_file": {{"file_path", false, "file_path is required for 'remove_file'."}},
 }
 
-// Text slots, and the action that reads each
+// slots maps content field names to the actions that use them.
 var slots = [][2]string{{"content", "create (and a full-rewrite patch)"}, {"new_string", "a targeted patch (with old_string)"}, {"file_content", "write_file"}}
 
-// Slots each action reads, and where misfiled text belongs
+// reads maps each action to its accepted content slots and corrective guidance.
 var reads = map[string]struct {
 	slots       []string
 	destination string
@@ -986,7 +977,7 @@ var reads = map[string]struct {
 	"write_file": {[]string{"file_content"}, "'file_content'"},
 }
 
-// Arguments of an operation by name, nil for those not given
+// arg returns the named string argument pointer from op.
 func (op Op) arg(name string) *string {
 	switch name {
 	case "content":
@@ -1003,7 +994,7 @@ func (op Op) arg(name string) *string {
 	return nil
 }
 
-// Sentence naming the text an operation carries in slots its action never reads
+// misplaced builds a hint when text is provided in a field unused by op.Action.
 func misplaced(op Op) string {
 	read, ok := reads[op.Action]
 	if !ok {
@@ -1021,7 +1012,7 @@ func misplaced(op Op) string {
 	return fmt.Sprintf(" Note: this op includes %s. Move that text to %s.", strings.Join(carried, " and "), read.destination)
 }
 
-// Why an operation's arguments don't fit its action, empty when they do
+// shapeError validates required and mutually exclusive arguments for op.
 func shapeError(op Op) string {
 	for _, req := range required[op.Action] {
 		v := op.arg(req.arg)
@@ -1043,12 +1034,12 @@ func shapeError(op Op) string {
 	return ""
 }
 
-// Error result skill_manage gives for arguments of the wrong shape
+// toolError builds an unsuccessful Result for argument validation errors.
 func toolError(message string) Result {
 	return Result{"success": false, "error": message}
 }
 
-// Runs one operation: the user's lock, the review's guards, approval, its locks, the change and its record
+// one executes a single operation through preflight, approval, validation, locking, and recording.
 func (s *Scope) one(ctx context.Context, op Op, approved bool) (Result, error) {
 	if refused := s.preflight(ctx, op.Action, op.Name); refused != nil {
 		return refused, nil
@@ -1085,18 +1076,17 @@ func (s *Scope) one(ctx context.Context, op Op, approved bool) (Result, error) {
 	return result, nil
 }
 
-// Runs one skill_manage operation given as the call itself
+// Manage executes a single skill_manage operation.
 func (s *Scope) Manage(ctx context.Context, op Op) (Result, error) {
 	return s.one(ctx, op, false)
 }
 
-// Runs skill_manage's operations: applied all or none, a delete only on its own
+// Batch executes multiple skill_manage operations atomically.
 func (s *Scope) Batch(ctx context.Context, ops []Op) (Result, error) {
 	return s.batchOf(ctx, ops, false)
 }
 
-// batchOf runs operations the way skill_manage does, asking for approval first unless they were approved already, such as a write that
-// waited for approval.
+// batchOf executes skill_manage operations atomically, skipping approval if already approved.
 func (s *Scope) batchOf(ctx context.Context, ops []Op, approved bool) (Result, error) {
 	if len(ops) == 0 {
 		return toolError("operations must be a non-empty array."), nil
@@ -1136,10 +1126,10 @@ func (s *Scope) batchOf(ctx context.Context, ops []Op, approved bool) (Result, e
 	return s.batch(locked, ops, names)
 }
 
-// Actions a list of operations may hold, delete only ever on its own
+// batchActions lists actions allowed inside an atomic batch (delete must run alone).
 var batchActions = []string{"create", "patch", "remove_file", "write_file"}
 
-// Why a list of operations can't run as a whole, checked before any of it does
+// validate checks batch operations for argument errors, ordering constraints, and conflicting overwrites.
 func (s *Scope) validate(ctx context.Context, ops []Op) Result {
 	fail := func(i int, message string) Result { return toolError(fmt.Sprintf("operations[%d]%s", i, message)) }
 	var seen []string
@@ -1184,18 +1174,18 @@ func (s *Scope) validate(ctx context.Context, ops []Op) Result {
 	return nil
 }
 
-// Copy of one skill a batch touches, from before it ran
+// snapshot stores a pre-batch backup of a skill directory.
 type snapshot struct {
 	name string
-	// Where the skill was, none for one the batch creates
+	// Existing skill directory, or empty if created by the batch.
 	dir string
-	// copy is the path to the skill's copy, empty when the skill did not have a folder
+	// Path to the backup copy, or empty if the skill did not exist.
 	copy string
-	// Whether the folder a create writes to was already there, empty
+	// True if the target directory for a create already existed empty.
 	existed bool
 }
 
-// Applies the operations in order, putting every touched skill back as it was when one fails
+// batch executes validated operations and restores all touched skills if any operation fails.
 func (s *Scope) batch(ctx context.Context, ops []Op, names []string) (Result, error) {
 	root, err := os.MkdirTemp("", "skill_batch_")
 	if err != nil {
@@ -1280,7 +1270,7 @@ func (s *Scope) batch(ctx context.Context, ops []Op, names []string) (Result, er
 	return Result{"success": true, "operations_applied": len(done), "results": rows}, nil
 }
 
-// Puts every snapshot back: what was said, and whether any could not be
+// rollback restores all snapshots after a failed batch, returning status text and failure flag.
 func (s *Scope) rollback(snapshots []snapshot, written func(name string) []string) (string, bool) {
 	var notes []string
 	for _, snap := range snapshots {
@@ -1300,7 +1290,7 @@ func (s *Scope) rollback(snapshots []snapshot, written func(name string) []strin
 	return strings.Join(notes, "; "), true
 }
 
-// Puts one skill back as its snapshot had it: one the batch made is removed, files it wrote into a folder already there removed
+// restoreSnapshot restores a single skill from its pre-batch snapshot.
 func restoreSnapshot(snap snapshot, after string, written []string) error {
 	present := after != "" && fsx.IsDir(after)
 	if snap.copy == "" {
@@ -1336,19 +1326,19 @@ func restoreSnapshot(snap snapshot, after string, written []string) error {
 	return os.RemoveAll(aside)
 }
 
-// A value a skill declares it reads from skills.config, with its default
+// ConfigVar describes a skill configuration variable declared in frontmatter.
 type ConfigVar struct {
 	Key         string `json:"key"`
 	Description string `json:"description"`
 	Default     any    `json:"default,omitempty"`
 	Prompt      string `json:"prompt"`
-	// How a value of a list written as one text splits into its items, by a word of config.SplitNames: words when it names none
+	// Split mode name from config.SplitNames for string-encoded lists (defaults to words).
 	Split string `json:"split,omitempty"`
-	// Skill that declared it
+	// Name of the skill that declared this variable.
 	Skill string `json:"skill,omitempty"`
 }
 
-// Values a skill declares it reads, each once, those without a key or description left out
+// configVars parses deduplicated ConfigVar definitions from frontmatter.
 func configVars(fm Frontmatter) []ConfigVar {
 	var out []ConfigVar
 	for _, item := range entries(fm.Meta()["config"]) {
@@ -1366,8 +1356,7 @@ func configVars(fm Frontmatter) []ConfigVar {
 	return out
 }
 
-// Values every skill of the profile's folders declares, each once, named by the first skill declaring it. Disabled skills and those
-// for other platforms left out
+// declaredConfig collects unique ConfigVars declared by enabled, platform-compatible profile skills.
 func (s *Scope) declaredConfig() []ConfigVar {
 	var out []ConfigVar
 	for _, e := range s.declaring() {
@@ -1381,7 +1370,7 @@ func (s *Scope) declaredConfig() []ConfigVar {
 	return out
 }
 
-// Skills of the profile's folders whose declarations count: enabled, for this platform, not a project's
+// declaring returns non-project, enabled, platform-compatible skill entries.
 func (s *Scope) declaring() []Entry {
 	disabled := s.Disabled()
 	return slices.DeleteFunc(s.catalog(true, true), func(e Entry) bool {
@@ -1389,14 +1378,14 @@ func (s *Scope) declaring() []Entry {
 	})
 }
 
-// Key of the setting a declared value is kept under
+// configKey returns the config key for a skill config variable.
 func configKey(key string) string {
 	return skillsconfig.Values + "." + strings.ToLower(key)
 }
 
 var homeVariable = regexp.MustCompile(`\$(?:\{HOME\}|HOME)`)
 
-// Current value of each declared value: what the profile sets, otherwise the declared default; ~ and $HOME taken as the home commands see
+// resolved resolves current values for vars from profile config or defaults, expanding ~ and $HOME.
 func (s *Scope) resolved(vars []ConfigVar) map[string]any {
 	out := map[string]any{}
 	for _, v := range vars {
@@ -1415,7 +1404,7 @@ func (s *Scope) resolved(vars []ConfigVar) map[string]any {
 	return out
 }
 
-// Expands ~ and $HOME to the home folder commands see, then other variables
+// expandHome expands ~ and $HOME using the skill command environment, then expands other variables.
 func (s *Scope) expandHome(value string) string {
 	if home := s.environment()["HOME"]; home != "" {
 		value = fsx.Expand(value, home)
@@ -1433,7 +1422,7 @@ func (s *Scope) expandHome(value string) string {
 	return fsx.ExpandHome(s.expandVars(value))
 }
 
-// Settings the user sets declared values by, one per value the profile's skills declare, each named for the skill that declares it
+// ConfigSettings builds config.Setting definitions for all declared skill config variables.
 func (s *Scope) ConfigSettings() []config.Setting {
 	var out []config.Setting
 	for _, v := range s.declaredConfig() {
@@ -1441,7 +1430,7 @@ func (s *Scope) ConfigSettings() []config.Setting {
 		if v.Default != nil {
 			fallback = v.Default
 		}
-		// A default that lists text, numbers and toggles alone is a list of text, as a value written for it is read
+		// Convert homogeneous scalar list defaults to []string so config reads them consistently.
 		if items, isList := fallback.([]any); isList {
 			if texts, ok := textItems(items); ok {
 				fallback = texts
@@ -1458,7 +1447,7 @@ func (s *Scope) ConfigSettings() []config.Setting {
 	return out
 }
 
-// The items of a list as text, false for one that holds anything but text, numbers and toggles
+// textItems converts a slice of scalars to strings, returning false if any element is non-scalar.
 func textItems(items []any) ([]string, bool) {
 	out := make([]string, 0, len(items))
 	for _, item := range items {

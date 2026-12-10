@@ -11,8 +11,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/tools/redact"
 )
 
-// Every value loses the controls below a space, DEL and the Unicode line breaks, a credential or not; the other C1 controls and bytes that
-// are no character stay in a value that is no credential
+// Every value loses control characters below space, DEL, and Unicode line breaks; non-credentials retain other C1 controls and invalid UTF-8 bytes.
 func TestEveryValueLosesItsControls(t *testing.T) {
 	nel, pad, apc := "\xc2\x85", "\xc2\x80", "\xc2\x9f"
 	for _, c := range []struct{ name, value, want string }{
@@ -27,8 +26,7 @@ func TestEveryValueLosesItsControls(t *testing.T) {
 	}
 }
 
-// A TAB stays in a value that is no credential, as a path or a list may hold one, and goes from a credential by its name or by a setting
-// that declares it secret
+// Tabs are kept in non-credential values and stripped from credentials (by name or secret flag).
 func TestATabStaysOnlyOutsideACredential(t *testing.T) {
 	for _, c := range []struct {
 		name, value string
@@ -46,8 +44,7 @@ func TestATabStaysOnlyOutsideACredential(t *testing.T) {
 	}
 }
 
-// A value that is no credential keeps every character beyond ASCII and says nothing: a path, a name, a variable that only ends in _KEY
-// and holds a path, and a password no setting declares secret
+// Non-credential values keep non-ASCII characters without warnings.
 func TestANonCredentialKeepsItsUnicode(t *testing.T) {
 	for name, value := range map[string]string{"TERMINAL_CWD": "/home/jürgen/Projekte/naïve",
 		"TERMINAL_SSH_KEY": "/home/jörg/.ssh/id_ed25519", "ICEBATH_DISPLAY_NAME": "Zoë 世界", "SUDO_PASSWORD": "wait" + ellipsis + "1234"} {
@@ -57,8 +54,7 @@ func TestANonCredentialKeepsItsUnicode(t *testing.T) {
 	}
 }
 
-// A credential loses the characters a request can't carry, invisible ones and bytes that are no character included, and the warning
-// names the variable and each character taken out
+// Credentials strip non-ASCII characters and invalid UTF-8 bytes, warning with the variable name and each stripped character.
 func TestACredentialLosesWhatARequestCantCarry(t *testing.T) {
 	for _, c := range []struct {
 		name, value string
@@ -68,33 +64,33 @@ func TestACredentialLosesWhatARequestCantCarry(t *testing.T) {
 		{"OPENROUTER_API_KEY", "sk-proj-abcʋdef", false, "sk-proj-abcdef", `character 12: "ʋ", U+028B`},
 		{"GOOGLE_API_KEY", "AIzaSy" + zeroWidth + "abcdef", false, "AIzaSyabcdef", "character 7: " + strconv.Quote(zeroWidth) + ", U+200B"},
 		{"SUDO_PASSWORD", "wait" + ellipsis + "1234", true, "wait1234", "character 5: " + strconv.Quote(ellipsis) + ", U+2026"},
-		{"OPENAI_API_KEY", "sk-a\xffb", false, "sk-ab", `character 5: "\xff", a byte that is no character`},
+		{"OPENAI_API_KEY", "sk-a\xffb", false, "sk-ab", `character 5: "\xff", invalid UTF-8 byte`},
 	} {
 		got, warning := EnvValue(c.name, c.value, c.secret)
 		if got != c.want {
-			t.Errorf("EnvValue(%s, %q) gave %q, not %q", c.name, c.value, got, c.want)
+			t.Errorf("EnvValue(%s, %q) = %q, want %q", c.name, c.value, got, c.want)
 		}
-		if !strings.Contains(warning, c.name+" held characters that an API key can't have") || !strings.Contains(warning, c.named) {
-			t.Errorf("EnvValue(%s, %q) warned %q, which does not name %q", c.name, c.value, warning, c.named)
+		if !strings.Contains(warning, c.name+" contained characters that an API key cannot use") || !strings.Contains(warning, c.named) {
+			t.Errorf("EnvValue(%s, %q) warned %q, missing %q", c.name, c.value, warning, c.named)
 		}
 	}
 }
 
-// The warning names the first five characters taken out by their place counted from one, and counts the rest
+// The warning lists the first five stripped characters by 1-based position and summarizes any remainder.
 func TestTheWarningNamesTheFirstFiveCharacters(t *testing.T) {
 	got, warning := EnvValue("OPENAI_API_KEY", "sk-ʋéüößabñç", false)
 	if got != "sk-ab" {
-		t.Errorf("EnvValue gave %q", got)
+		t.Errorf("EnvValue = %q, want sk-ab", got)
 	}
-	want := "⚠ OPENAI_API_KEY held characters that an API key can't have, and they were taken out. That happens when a key is copied " +
-		"from a PDF or a\n  web page that swaps letters for ones that look the same.\n" +
+	want := "⚠ OPENAI_API_KEY contained characters that an API key cannot use, so they were removed. This happens when a key is copied " +
+		"from a PDF or\n  web page that substitutes lookalike characters.\n" +
 		"  character 4: \"ʋ\", U+028B\n" +
 		"  character 5: \"é\", U+00E9\n" +
 		"  character 6: \"ü\", U+00FC\n" +
 		"  character 7: \"ö\", U+00F6\n" +
 		"  character 8: \"ß\", U+00DF\n" +
 		"  and 2 more\n" +
-		"  If the key is refused, copy it again from the provider's website."
+		"  If the key is rejected, copy it again from the provider's website."
 	if warning != want {
 		t.Errorf("EnvValue warned\n%s\nnot\n%s", warning, want)
 	}
@@ -104,8 +100,7 @@ func TestTheWarningNamesTheFirstFiveCharacters(t *testing.T) {
 	}
 }
 
-// A credential that is a masked copy of a key keeps its characters beyond ASCII, so the refusal sees the mask that was shown and not a copy
-// that no longer reads as one
+// Masked credentials retain non-ASCII characters so EnvRefusal recognizes and rejects them.
 func TestAMaskKeepsItsCharactersForTheRefusal(t *testing.T) {
 	for _, c := range []struct {
 		name, value string
@@ -128,7 +123,7 @@ func TestAMaskKeepsItsCharactersForTheRefusal(t *testing.T) {
 	}
 }
 
-// Whether the value of a variable goes into a header of a request is said by its ending alone
+// HeaderEnv classifies variables by suffix only.
 func TestHeaderVariables(t *testing.T) {
 	for name, want := range map[string]bool{"OPENAI_API_KEY": true, "github_token": true, "CLIENT_SECRET": true, "TERMINAL_SSH_KEY": false,
 		"FAL_KEY": false, "SUDO_PASSWORD": false, "TOKEN_COUNT": false} {
@@ -138,8 +133,7 @@ func TestHeaderVariables(t *testing.T) {
 	}
 }
 
-// A credential variable refuses every mask the redactor and the displays show, whatever control is left after it, and says what to do; a
-// real key, a cleared value and a variable that is no credential are saved
+// Credential variables reject all masked shapes, while real keys, empty values, and non-credentials are accepted.
 func TestACredentialVariableRefusesEveryMask(t *testing.T) {
 	for _, name := range []string{"OPENAI_API_KEY", "FAL_KEY"} {
 		for _, mask := range append(shownMasks(t), "***\x1b", "sk-p...7890\r\n", "[REDACTED PRIVATE KEY]") {
@@ -154,9 +148,9 @@ func TestACredentialVariableRefusesEveryMask(t *testing.T) {
 		}
 	}
 	err := EnvRefusal("OPENAI_API_KEY", "sk-p...7890", false, "sk-p...7890")
-	if want := "icebath did not save OPENAI_API_KEY, because the value is a masked copy of a key, not the key itself. Enter the real key, " +
-		"or leave OPENAI_API_KEY as it is."; err == nil || err.Error() != want {
-		t.Errorf("EnvRefusal said %v, not %q", err, want)
+	if want := "icebath did not save OPENAI_API_KEY because the value is a masked copy, not the actual key. Enter the real key, " +
+		"or leave OPENAI_API_KEY unchanged."; err == nil || err.Error() != want {
+		t.Errorf("EnvRefusal = %v, want %q", err, want)
 	}
 	for _, c := range []struct {
 		name, value string
@@ -173,41 +167,39 @@ func TestACredentialVariableRefusesEveryMask(t *testing.T) {
 		}
 	}
 	if EnvRefusal("MY_DB_PASS", "***", true) == nil {
-		t.Errorf("A variable a setting declares secret took ***")
+		t.Errorf("secret variable accepted ***")
 	}
 }
 
-// A password variable keeps a value of a mask's shape unless it is a masked copy of the password it holds, in the .env or in the
-// environment, or a marker; a spaced password refuses its own masks and a new spaced one is saved
+// Password variables allow mask-shaped literals unless they match a redaction marker or a mask of the stored password.
 func TestAPasswordVariableRefusesOnlyAMaskOfItself(t *testing.T) {
 	for _, password := range []string{"Hello...2026", "p...word", "wait" + ellipsis + "1234", "****"} {
 		if err := EnvRefusal("SUDO_PASSWORD", password, false); err != nil {
-			t.Errorf("The password %q was refused: %v", password, err)
+			t.Errorf("password %q was rejected: %v", password, err)
 		}
 	}
 	stored := "correct-horse-" + "battery9"
 	for _, mask := range []string{redact.Short(stored), redact.Ends(stored), "[REDACTED]", "«redacted-secret»", "***",
 		"[REDACTED PRIVATE KEY]"} {
 		if EnvRefusal("SUDO_PASSWORD", mask, false, "", stored) == nil {
-			t.Errorf("The password took %q although %q is kept", mask, stored)
+			t.Errorf("password accepted %q while %q is stored", mask, stored)
 		}
 	}
 	if err := EnvRefusal("SUDO_PASSWORD", "p...word", false, "p...word"); err != nil {
-		t.Errorf("Saving the password kept again was refused: %v", err)
+		t.Errorf("re-saving stored password was rejected: %v", err)
 	}
 	spaced := "my secret password 2026"
 	for _, mask := range []string{redact.Short(spaced), redact.Ends(spaced)} {
 		if EnvRefusal("SUDO_PASSWORD", mask, false, spaced) == nil {
-			t.Errorf("The spaced password took its own mask %q", mask)
+			t.Errorf("spaced password accepted its own mask %q", mask)
 		}
 	}
 	if err := EnvRefusal("SUDO_PASSWORD", "my new pass...word 2026", false, spaced); err != nil {
-		t.Errorf("A new spaced password was refused: %v", err)
+		t.Errorf("new spaced password was rejected: %v", err)
 	}
 }
 
-// The variable of a key is VariablePrefix, the key in capitals and the first eight hex digits of its SHA-256; keys whose capitals read alike
-// never share one, and every name is one a .env takes
+// Variable produces unique, valid .env variable names with a VariablePrefix, uppercased key, and 8-hex-digit SHA-256 suffix.
 func TestVariableNames(t *testing.T) {
 	for key, want := range map[string]string{"abc": "ICEBATH_SECRET_ABC_BA7816BF", "": "ICEBATH_SECRET_E3B0C442"} {
 		if got := Variable(key); got != want {

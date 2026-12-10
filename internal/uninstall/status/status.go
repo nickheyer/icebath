@@ -16,8 +16,7 @@ func Register(host *status.Status, un *uninstall.Uninstall) {
 	host.Register(report{uninstall: un})
 }
 
-// Sections reports what the last uninstall left behind that is still on this computer: the item count and date in the brief report, and
-// each item with its place and reason in the full report. It reports nothing when nothing was left.
+// Sections reports remaining items from the last uninstall, or nil if none remain.
 func (r report) Sections(ctx context.Context, ask status.Ask) []status.Section {
 	record, left, ok := r.uninstall.Remaining(ctx)
 	if !ok || len(left) == 0 {

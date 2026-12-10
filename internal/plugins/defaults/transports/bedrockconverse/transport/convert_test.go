@@ -14,8 +14,7 @@ import (
 	sessionsv1 "github.com/nickheyer/icebath/v2/pkg/gen/icebath/sessions/v1"
 )
 
-// converseClient returns a client of the Converse wire on a route of a kind of its own at the address, sent with a key and signed by
-// nothing, with the settings of a fresh profile that caches no prompt, so the bodies carry no cachePoint markers
+// converseClient creates a test Bedrock Converse client with prompt caching disabled.
 func converseClient(t *testing.T, address string, spec provider.Spec) *client {
 	t.Helper()
 	dir := t.TempDir()
@@ -39,7 +38,7 @@ func converseClient(t *testing.T, address string, spec provider.Spec) *client {
 	return &client{r: r, route: route}
 }
 
-// bodyOf returns the body the client builds for the request from the facts, with no lesson of a models host
+// bodyOf builds a request body using explicit model facts.
 func (c *client) bodyOf(t *testing.T, request *provider.Request, facts provider.Facts) map[string]any {
 	t.Helper()
 	known := transport.Know(t.Context(), nil, c.r.config, c.route, request.Model)
@@ -47,12 +46,12 @@ func (c *client) bodyOf(t *testing.T, request *provider.Request, facts provider.
 	known.Facts.ID = request.Model
 	p, err := c.prepare(t.Context(), request, known)
 	if err != nil {
-		t.Fatalf("the request could not be built: %v", err)
+		t.Fatalf("failed to build request: %v", err)
 	}
 	return p.body
 }
 
-// sameJSON fails the test when the value, written as JSON, is not the JSON wanted, both compared as decoded data
+// sameJSON compares value against the expected JSON string.
 func sameJSON(t *testing.T, what string, value any, want string) {
 	t.Helper()
 	data, err := json.Marshal(value)
@@ -64,24 +63,24 @@ func sameJSON(t *testing.T, what string, value any, want string) {
 		t.Fatal(err)
 	}
 	if err := json.Unmarshal([]byte(want), &expected); err != nil {
-		t.Fatalf("the wanted %s is no JSON: %v", what, err)
+		t.Fatalf("invalid expected JSON for %s: %v", what, err)
 	}
 	if !reflect.DeepEqual(got, expected) {
-		t.Errorf("the %s is\n%s\nwant\n%s", what, data, want)
+		t.Errorf("%s mismatch:\n%s\nwant\n%s", what, data, want)
 	}
 }
 
-// lookup is one tool in the form provider.Request takes
+// lookup is a sample tool definition.
 var lookup = []map[string]any{{"type": "function", "function": map[string]any{"name": "lookup", "description": "Looks a word up",
 	"parameters": map[string]any{"type": "object", "properties": map[string]any{"word": map[string]any{"type": "string"}}}}}}
 
-// The lookup tool as Converse takes it, under the name given
+// lookupSpec returns the expected Converse toolSpec JSON for name.
 func lookupSpec(name string) string {
 	return `{"toolSpec": {"name": "` + name + `", "description": "Looks a word up",
 		"inputSchema": {"json": {"type": "object", "properties": {"word": {"type": "string"}}}}}}`
 }
 
-// toolHistory is a conversation that called a tool and ends with its result
+// toolHistory returns a conversation containing a tool call and result.
 func toolHistory() []*sessionsv1.Message {
 	return []*sessionsv1.Message{
 		{Role: sessionsv1.Role_ROLE_SYSTEM, Text: "Answer briefly."},
@@ -92,7 +91,7 @@ func toolHistory() []*sessionsv1.Message {
 	}
 }
 
-// The tool history as blocks, which Converse takes with a toolConfig
+// historyBlocks is the expected block-encoded tool history.
 const historyBlocks = `[
 	{"role": "user", "content": [{"text": "Define ice."}]},
 	{"role": "assistant", "content": [{"text": "Looking it up."},
@@ -100,7 +99,7 @@ const historyBlocks = `[
 	{"role": "user", "content": [{"toolResult": {"toolUseId": "call_1", "content": [{"text": "Frozen water."}]}}]}
 ]`
 
-// The tool history as text, upstream tool_history_for_request's form, with the user turn Converse needs last
+// historyText is the expected text-encoded tool history with a trailing user turn.
 const historyText = `[
 	{"role": "user", "content": [{"text": "Define ice."}]},
 	{"role": "assistant", "content": [{"text": "Looking it up.\n[Tool calls:\n  lookup({\"word\":\"ice\"})\n]"},
@@ -108,9 +107,7 @@ const historyText = `[
 	{"role": "user", "content": [{"text": "(empty)"}]}
 ]`
 
-// TestToolChoicesGoInTheToolConfig checks each tool choice a request's fields may ask, in the OpenAI shape, the Anthropic Messages shape
-// or Converse's own, against the toolConfig.toolChoice the request sends with its tools, a forced tool under the alias of a name the kind
-// reserves, and that no tool_choice field reaches the body, which Converse refuses.
+// TestToolChoicesGoInTheToolConfig verifies tool_choice mapping into toolConfig.toolChoice with reserved aliases and no top-level tool_choice field.
 func TestToolChoicesGoInTheToolConfig(t *testing.T) {
 	c := converseClient(t, "http://127.0.0.1:9", provider.Spec{Name: "kind-a", ReservedTools: []string{"lookup"}})
 	for _, check := range []struct {
@@ -131,7 +128,7 @@ func TestToolChoicesGoInTheToolConfig(t *testing.T) {
 		extra := map[string]any{"tool_choice": check.choice}
 		body := c.bodyOf(t, &provider.Request{Model: "model-a", Messages: toolHistory(), Tools: lookup, Extra: extra}, provider.Facts{})
 		if _, leaked := body["tool_choice"]; leaked {
-			t.Errorf("the choice %v reached the body as tool_choice: %v", check.choice, body["tool_choice"])
+			t.Errorf("choice %v leaked tool_choice into body: %v", check.choice, body["tool_choice"])
 		}
 		want := `{"tools": [` + lookupSpec("icebath_lookup") + `]}`
 		if check.want != "" {
@@ -143,8 +140,7 @@ func TestToolChoicesGoInTheToolConfig(t *testing.T) {
 	}
 }
 
-// TestNoneGoesWithoutTools checks that a request that chooses none, which Converse has no choice for, goes without its toolConfig, its
-// tool history as text, as upstream sends a request without tools.
+// TestNoneGoesWithoutTools verifies that tool_choice="none" omits toolConfig and encodes tool history as text.
 func TestNoneGoesWithoutTools(t *testing.T) {
 	c := converseClient(t, "http://127.0.0.1:9", provider.Spec{Name: "kind-a"})
 	for _, choice := range []any{"none", map[string]any{"type": "none"}} {
@@ -153,14 +149,13 @@ func TestNoneGoesWithoutTools(t *testing.T) {
 		_, config := body["toolConfig"]
 		_, leaked := body["tool_choice"]
 		if config || leaked {
-			t.Errorf("a request that chose none sent the toolConfig %v and the tool_choice %v", body["toolConfig"], body["tool_choice"])
+			t.Errorf("tool_choice=none unexpectedly sent toolConfig=%v tool_choice=%v", body["toolConfig"], body["tool_choice"])
 		}
 		sameJSON(t, "messages", body["messages"], historyText)
 	}
 }
 
-// TestToollessRequestsSendHistoryAsText checks that a request without tools, or with tools a model that takes none, carries its tool
-// history as text, since Converse refuses toolUse and toolResult blocks without a toolConfig.
+// TestToollessRequestsSendHistoryAsText verifies that requests without tools encode tool history as text.
 func TestToollessRequestsSendHistoryAsText(t *testing.T) {
 	c := converseClient(t, "http://127.0.0.1:9", provider.Spec{Name: "kind-a"})
 	for _, given := range []struct {
@@ -170,25 +165,24 @@ func TestToollessRequestsSendHistoryAsText(t *testing.T) {
 		body := c.bodyOf(t, &provider.Request{Model: "model-a", Messages: toolHistory(), Tools: given.tools,
 			Extra: map[string]any{"tool_choice": "required"}}, given.facts)
 		if _, config := body["toolConfig"]; config {
-			t.Errorf("a request without tools sent the toolConfig %v", body["toolConfig"])
+			t.Errorf("toolless request unexpectedly sent toolConfig: %v", body["toolConfig"])
 		}
 		sameJSON(t, "messages", body["messages"], historyText)
 	}
 }
 
-// TestToolHistoryAsTextNotesWhatIsNoText checks the text of a tool result with media and of a call without a name, as upstream _text_of and
-// tool_history_for_request write them, and that the reasoning of a turn with calls stays before its text.
+// TestToolHistoryAsTextNotesWhatIsNoText verifies text formatting for non-text tool results and unnamed calls while preserving reasoning.
 func TestToolHistoryAsTextNotesWhatIsNoText(t *testing.T) {
 	result := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_TOOL, ToolCallId: "call_2", Text: "Drawn.",
 		Media: []*sessionsv1.Media{{MimeType: "image/png", Data: []byte{1}}}}
 	if got := resultText(result); got != "[Tool result call_2]: Drawn.\n[non-text content]" {
-		t.Errorf("the tool result reads %q", got)
+		t.Errorf("unexpected resultText: %q", got)
 	}
 	turn := &sessionsv1.Message{Role: sessionsv1.Role_ROLE_ASSISTANT, ToolCalls: []*sessionsv1.ToolCall{{Id: "call_2"}}}
 	blocks := []any{reasoningText("Draw it first.", "sig-a"), textBlock("ignored"), toolUse("call_2", "", map[string]any{})}
 	sameJSON(t, "turn", calledText(blocks, turn), `[{"reasoningContent": {"reasoningText": {"text": "Draw it first.", "signature": "sig-a"}}},
 		{"text": "[Tool calls:\n  tool()\n]"}]`)
 	if len(blocks) != 3 {
-		t.Error("writing the calls as text changed the blocks given")
+		t.Error("calledText mutated input blocks")
 	}
 }

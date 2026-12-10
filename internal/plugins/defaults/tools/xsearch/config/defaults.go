@@ -9,7 +9,7 @@ import (
 	toolsconfig "github.com/nickheyer/icebath/v2/internal/tools/config"
 )
 
-// Register registers the X search settings. chooser lists the reasoning efforts that a search's model accepts.
+// Register registers X search settings, using chooser to populate model reasoning efforts.
 func Register(cfg *config.Config, chooser hosted.Chooser) {
 	cfg.Register(config.Sections{{
 		Key:    Key,

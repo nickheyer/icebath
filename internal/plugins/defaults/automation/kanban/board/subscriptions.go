@@ -13,21 +13,21 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Ways a subscription may hear of a task
+// Valid subscription delivery modes.
 var modes = []string{ModeNotify, ModeBoth, ModeWake}
 
-// Columns of subscriptions in the order scanSubscription reads them
+// SQL columns matching scanSubscription field order.
 const subscriptionColumns = "task_id, place, chat, thread, kind, person, scope, profile, mode, created_at, seen, pinged, failures"
 
-// Condition that names one subscription by its key, the values of key in order
+// SQL WHERE predicate matching a subscription composite primary key.
 const subscriptionKey = "task_id = ? AND place = ? AND chat = ? AND thread = ?"
 
-// Values of subscriptionKey for the subscription
+// key returns SQL parameters matching subscriptionKey.
 func (sub Subscription) key() []any {
 	return []any{sub.Task, sub.Place, sub.Chat, sub.Thread}
 }
 
-// Subscription of a row read with subscriptionColumns
+// scanSubscription scans a row selected with subscriptionColumns into a Subscription.
 func scanSubscription(row scanner) (Subscription, error) {
 	var sub Subscription
 	var created int64
@@ -40,18 +40,18 @@ func scanSubscription(row scanner) (Subscription, error) {
 	return sub, nil
 }
 
-// Adds the subscription or changes the one of the same place, chat and thread. Whether it is new
+// Subscribe inserts or updates a subscription, returning whether a new row was created.
 func (s *Store) Subscribe(ctx context.Context, sub Subscription) (bool, error) {
 	sub.Place, sub.Chat, sub.Thread = strings.TrimSpace(sub.Place), strings.TrimSpace(sub.Chat), strings.TrimSpace(sub.Thread)
 	sub.Profile, sub.Person, sub.Scope = strings.TrimSpace(sub.Profile), strings.TrimSpace(sub.Person), strings.TrimSpace(sub.Scope)
 	kind, mode := strings.TrimSpace(sub.Kind), strings.TrimSpace(sub.Mode)
 	switch {
 	case sub.Place == "" || sub.Chat == "":
-		return false, errors.New("A follow needs a chat or session to notify.")
+		return false, errors.New("Subscription requires a target chat or session.")
 	case sub.Profile == "":
-		return false, errors.New("A follow needs the profile for its chat or session.")
+		return false, errors.New("Subscription requires a profile.")
 	case mode != "" && !slices.Contains(modes, mode):
-		return false, fmt.Errorf("A follow mode must be one of %s, not %s.", strs.Or(modes), mode)
+		return false, fmt.Errorf("Subscription mode must be one of %s, got %s.", strs.Or(modes), mode)
 	}
 	added := false
 	err := s.write(ctx, func(t *tx) error {
@@ -72,7 +72,7 @@ func (s *Store) Subscribe(ctx context.Context, sub Subscription) (bool, error) {
 		if added = n > 0; added {
 			return nil
 		}
-		// The one there takes the kind, mode and server given, keeps the user and profile it names, and its deliveries go again
+		// Update kind, mode, and scope, preserve existing person/profile if set, and reset failure count.
 		_, err = t.Exec(`UPDATE subscriptions SET kind = CASE WHEN ? = '' THEN kind ELSE ? END, `+
 			`mode = CASE WHEN ? = '' THEN mode ELSE ? END, scope = CASE WHEN ? = '' THEN scope ELSE ? END, `+
 			`person = CASE WHEN person = '' THEN ? ELSE person END, `+
@@ -83,7 +83,7 @@ func (s *Store) Subscribe(ctx context.Context, sub Subscription) (bool, error) {
 	return added, err
 }
 
-// Removes the subscription of the place, chat and thread. Whether there was one
+// Unsubscribe deletes a subscription matching its composite key, returning whether a row was removed.
 func (s *Store) Unsubscribe(ctx context.Context, task, place, chat, thread string) (bool, error) {
 	removed := false
 	sub := Subscription{Task: task, Place: strings.TrimSpace(place), Chat: strings.TrimSpace(chat), Thread: strings.TrimSpace(thread)}
@@ -99,7 +99,7 @@ func (s *Store) Unsubscribe(ctx context.Context, task, place, chat, thread strin
 	return removed, err
 }
 
-// Subscriptions of the task, of every task for none, of the profiles given alone when given
+// Subscriptions lists subscriptions filtered by optional task ID and profile list.
 func (s *Store) Subscriptions(ctx context.Context, task string, profiles []string) ([]Subscription, error) {
 	query := `SELECT ` + subscriptionColumns + ` FROM subscriptions WHERE 1 = 1`
 	var args []any
@@ -116,8 +116,7 @@ func (s *Store) Subscriptions(ctx context.Context, task string, profiles []strin
 	return listed(ctx, s, scanSubscription, query+" ORDER BY task_id, created_at, place, chat, thread", args...)
 }
 
-// Events of the kinds the subscription has not heard of, taken for it at once so no other icebath takes them too. nil when another
-// took them first
+// Take atomically claims unseen events matching kinds for sub, returning nil if another instance claimed them first.
 func (s *Store) Take(ctx context.Context, sub Subscription, kinds []string) ([]Event, error) {
 	var out []Event
 	err := s.write(ctx, func(t *tx) error {
@@ -155,12 +154,12 @@ func (s *Store) Take(ctx context.Context, sub Subscription, kinds []string) ([]E
 	return out, nil
 }
 
-// Hands the events taken back after a delivery failed, counting the failure. Whether the subscription was dropped at the limit
+// Rewind resets the subscription cursor to before a failed delivery and drops the subscription if failures reach limit.
 func (s *Store) Rewind(ctx context.Context, sub Subscription, to int64, limit int) (bool, error) {
 	dropped := false
 	err := s.write(ctx, func(t *tx) error {
 		dropped = false
-		// A limit of none hands them back without counting, as for a session busy with a reply
+		// Zero or negative limit rewinds without counting a failure (e.g., busy session).
 		counted := 0
 		if limit > 0 {
 			counted = 1
@@ -189,7 +188,7 @@ func (s *Store) Rewind(ctx context.Context, sub Subscription, to int64, limit in
 	return dropped, err
 }
 
-// Notes the last event the subscription was pinged for, and that its deliveries go again
+// Pinged advances the pinged cursor and resets delivery failures.
 func (s *Store) Pinged(ctx context.Context, sub Subscription, event int64) error {
 	return s.write(ctx, func(t *tx) error {
 		_, err := t.Exec(`UPDATE subscriptions SET pinged = MAX(pinged, ?), failures = 0 WHERE `+subscriptionKey,
@@ -198,7 +197,7 @@ func (s *Store) Pinged(ctx context.Context, sub Subscription, event int64) error
 	})
 }
 
-// Drops the subscriptions of tasks done or blocked with nothing new for the age. How many
+// Purge deletes subscriptions for done or blocked tasks inactive for longer than age.
 func (s *Store) Purge(ctx context.Context, age time.Duration) (int, error) {
 	if age <= 0 {
 		return 0, nil
@@ -219,7 +218,7 @@ func (s *Store) Purge(ctx context.Context, age time.Duration) (int, error) {
 	return purged, err
 }
 
-// Copies the subscriptions of one task to another, their cursors at its newest event
+// inherit copies subscriptions from from to to starting at to's latest event.
 func (t *tx) inherit(from, to string) error {
 	if from == "" || from == to {
 		return nil

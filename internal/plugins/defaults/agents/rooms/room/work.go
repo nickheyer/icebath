@@ -18,23 +18,28 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/sqlitex"
 )
 
-// What a record of the work of a room keeps at most: past it the record says the work could not be told whole, and lists none
+// Capture bounds for room work evidence snapshots. Snapshots exceeding these limits become partial with an empty list.
 const (
 	evidenceTasks = 128
 	evidenceRuns  = 256
 	evidenceBytes = 128 << 10
-	// maxSpans caps the changes of hands a log may tell. A log that tells this many or more is refused as past its bound
+	// maxSpans caps the number of authority transfers reconstructed from a room log.
 	maxSpans = 1024
 )
 
-// evidenceLimits lists the gaps that every room work record states
-var evidenceLimits = []string{"Approvals waiting on the user are not in it.", "The steps a reply took while it ran are not in it.",
-	"A reply's actions outside the room are not in it.", "A reply missing from it may still have run.", "A reply can't be resumed from it."}
+// evidenceLimits lists standard disclosures included in every work evidence record.
+var evidenceLimits = []string{
+	"Pending user approvals are excluded.",
+	"Intermediate execution steps during a reply are excluded.",
+	"External side effects outside the room are excluded.",
+	"Missing replies may still have executed.",
+	"Replies cannot be resumed from this record.",
+}
 
-// successorLimit is the gap a record states from the second host of its room on: what the hosts before did is theirs to tell
-const successorLimit = "The work of the hosts before is not in it."
+// successorLimit discloses that evidence captured at epoch > 1 excludes work performed under prior hosts.
+const successorLimit = "Work performed by prior hosts is excluded."
 
-// limitsOf returns the gaps a record of a room hosted at the epoch states
+// limitsOf returns the disclosure list for a room at the given epoch.
 func limitsOf(epoch int64) []string {
 	if epoch > 1 {
 		return append(slices.Clone(evidenceLimits), successorLimit)
@@ -42,72 +47,67 @@ func limitsOf(epoch int64) []string {
 	return evidenceLimits
 }
 
-// Why a record of the work of a room lists nothing
+// Partial evidence reason codes indicating why task and run lists are empty.
 const (
-	// There was more work than a record holds
+	// PartialBounds indicates the room exceeded work snapshot task, run, or byte limits.
 	PartialBounds = "too_much_work"
-	// The rooms file has no table of the replies, so there was no work to read
+	// PartialMissing indicates the database is missing the tasks table needed to survey work.
 	PartialMissing = "tasks_missing"
-	// A reply kept in the rooms file does not read back as it was written, or the work read does not fit the room it was read for
+	// PartialUnsupported indicates stored task records failed decoding or consistency validation.
 	PartialUnsupported = "unreadable_work"
 )
 
-// What a row of the work tables is beyond current: a record of an earlier host or epoch, one sent toward a copy the room left before
-// the copy took it, and one whose bytes did not read back, which stays as it is and that nothing takes the place of
+// Work row disposition values (additional values: superseded, historical, invalid).
 const (
 	workCurrent = "current"
 	workInvalid = "invalid"
 )
 
 var (
-	// errDamaged refuses a current work row whose record did not read back as the record of its row. The row was marked invalid where
-	// it stands, its bytes kept, so the mark commits with the write the read was made in
-	errDamaged = errors.New("The room's work record kept on this computer is damaged, so it was set aside and nothing takes its " +
-		"place for its host and epoch.")
-	// errSetAside refuses a work row that was marked invalid before
-	errSetAside = errors.New("The room's work record for this host and epoch was set aside as damaged, so none is kept or sent for them.")
+	// errDamaged indicates a stored work row failed validation and was quarantined as invalid in the current transaction.
+	errDamaged = errors.New("The room work record on disk is corrupted, so it was marked invalid and will not be replaced for this host and epoch.")
+	// errSetAside indicates a work row was already quarantined as invalid in an earlier transaction.
+	errSetAside = errors.New("The room work record for this host and epoch was previously marked invalid, so no evidence is stored or sent.")
 )
 
-// A SHA-256 digest as a record carries it, lower case hex
+// sha256Hex validates lowercase hexadecimal SHA-256 digests in evidence payloads.
 var sha256Hex = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
-// A record of what the icebath that hosts a room was doing in it under one epoch, kept as it changes, so whoever takes the room over
-// knows: the replies not over or whose outcome is not in the log, the runs of members of other icebaths it started, and the stop asked
-// last
+// Evidence captures a point-in-time snapshot of unfinished work, active remote guest runs, and the latest stop signal for a hosted room epoch so a successor host has handoff visibility.
 type Evidence struct {
 	Room      string `json:"room"`
 	Authority string `json:"authority"`
 	Epoch     int64  `json:"epoch"`
-	// Digest of the roster as it was
+	// Roster is the SHA-256 digest of the canonical room member list.
 	Roster string `json:"roster"`
-	// Seq of the newest event of the log the record follows, and the digest of that event, of an empty list for a log with no event
+	// Through is the latest covered log seq, and Anchor is its canonical SHA-256 digest.
 	Through int64  `json:"through"`
 	Anchor  string `json:"anchor"`
-	// Digest of the hosts of the room from its start, which History gives
+	// Lineage is the SHA-256 digest of the room's authority span history.
 	Lineage string `json:"lineage"`
-	// Why the record lists nothing, empty for one that tells the work whole
+	// Partial gives the reason code if Tasks and Runs were omitted.
 	Partial string         `json:"partial,omitempty"`
 	Tasks   []EvidenceTask `json:"tasks"`
 	Runs    []EvidenceRun  `json:"runs"`
 	Stop    EvidenceStop   `json:"stop"`
 	Limits  []string       `json:"limits"`
-	// How often the record changed under its epoch, from 1, and the digest of what it says
+	// Revision increments from 1 on each change within the epoch. Digest covers the snapshot excluding Revision, Digest, and Captured.
 	Revision int64     `json:"revision"`
 	Digest   string    `json:"digest"`
 	Captured time.Time `json:"captured"`
 }
 
-// A reply a record of work names
+// EvidenceTask summarizes an open or unpublished reply task included in an Evidence snapshot.
 type EvidenceTask struct {
 	Task   string `json:"task"`
 	Thread string `json:"thread"`
 	Turn   string `json:"turn"`
 	Source int64  `json:"source"`
-	// Digest of the work of the reply, and who answers it: the member, and its profile or the profile and the icebath of a member elsewhere
+	// Digest is the canonical work hash, Member is the target member ID, and Answers describes who executes the reply.
 	Digest  string `json:"digest"`
 	Member  string `json:"member"`
 	Answers string `json:"answers"`
-	// How it stood
+	// Current task execution status and counters.
 	Status     string `json:"status"`
 	Generation int64  `json:"generation"`
 	Cancels    int64  `json:"cancels"`
@@ -115,7 +115,7 @@ type EvidenceTask struct {
 	Cancel     string `json:"cancel,omitempty"`
 }
 
-// A run of a reply of a member of another icebath a record of work names
+// EvidenceRun describes an active remote member run tracked in an Evidence snapshot.
 type EvidenceRun struct {
 	Task         string `json:"task"`
 	Generation   int64  `json:"generation"`
@@ -123,26 +123,25 @@ type EvidenceRun struct {
 	Installation string `json:"installation"`
 	Profile      string `json:"profile"`
 	Run          string `json:"run"`
-	// The host of the room and its epoch when the reply was sent, and the session at the member icebath the run answers in, empty while
-	// this icebath was not told it
+	// Authority and Epoch identify the hosting context when dispatched. Session is omitted until reported by the remote peer.
 	Authority string `json:"authority"`
 	Epoch     int64  `json:"epoch"`
 	Session   string `json:"session,omitempty"`
 }
 
-// The stop of a room a record of work names last: its seq in the log and its id, none for a room never stopped
+// EvidenceStop records the most recent halt event in the room log.
 type EvidenceStop struct {
 	Seq    int64  `json:"seq"`
 	Cancel string `json:"cancel,omitempty"`
 }
 
-// The digest of what the record says, its revision, digest and time aside
+// digest computes the canonical SHA-256 digest of the snapshot excluding Revision, Digest, and Captured.
 func (e Evidence) digest() (string, error) {
 	e.Revision, e.Digest, e.Captured = 0, "", time.Time{}
 	return digestOf(e)
 }
 
-// empty makes the record list none of the work, for the reason given, with the digest of what it says then
+// empty clears task and run lists, sets the partial reason code, and updates Digest.
 func (e *Evidence) empty(reason string) error {
 	e.Tasks, e.Runs, e.Partial = []EvidenceTask{}, []EvidenceRun{}, reason
 	digest, err := e.digest()
@@ -150,7 +149,7 @@ func (e *Evidence) empty(reason string) error {
 	return err
 }
 
-// Sha256 hex of the JSON of a value
+// digestOf returns the lowercase hex SHA-256 digest of value encoded as JSON.
 func digestOf(value any) (string, error) {
 	encoded, err := json.Marshal(value)
 	if err != nil {
@@ -159,24 +158,20 @@ func digestOf(value any) (string, error) {
 	return hexSum(string(encoded)), nil
 }
 
-// Sha256 hex of the text
+// hexSum returns the lowercase hex SHA-256 digest of text.
 func hexSum(text string) string {
 	sum := sha256.Sum256([]byte(text))
 	return hex.EncodeToString(sum[:])
 }
 
-// One span of the hosts of a room: the icebath that hosted it, at which epoch, from which seq of its log on
+// Span represents a contiguous range of log sequence numbers hosted by Authority at Epoch starting at From.
 type Span struct {
 	Authority string `json:"authority"`
 	Epoch     int64  `json:"epoch"`
 	From      int64  `json:"from"`
 }
 
-// The hosts of the room from its start, from the changes of hands its log tells, each span the one before handed on: the first host at
-// epoch 1 from before the first event, then one span for each change of hands, written by the room itself, from the host of the span
-// before to the next at the epoch after. A room that never changed hands is at epoch 1 and has one span. A log that tells maxSpans
-// changes of hands or more, a room past epoch 1 whose log tells none, a change written by another author or that does not follow the
-// span before, and a last span that is not the host and epoch the room has now are refused: the log does not explain who hosts the room
+// history reconstructs and validates the complete authority span chain for found from its Claim and Loss events.
 func history(ctx context.Context, q sqlitex.Querier, found Room) ([]Span, error) {
 	transfers, err := events(ctx, q, `SELECT `+eventColumns+` FROM events WHERE room_id = ? AND kind IN (?, ?) ORDER BY seq LIMIT ?`, found.ID,
 		KindClaim, KindLoss, maxSpans)
@@ -184,12 +179,12 @@ func history(ctx context.Context, q sqlitex.Querier, found Room) ([]Span, error)
 		return nil, err
 	}
 	if len(transfers) >= maxSpans {
-		return nil, refuse(causeInvalid, "The log for the room %s tells %d changes of hands or more, past what its hosts are read from.",
+		return nil, refuse(causeInvalid, "Room %s log has %d or more authority transfers, exceeding the limit.",
 			found.ID, maxSpans)
 	}
 	if len(transfers) == 0 {
 		if found.Epoch != 1 {
-			return nil, refuse(causeInvalid, "The log for the room %s does not tell how it came to be hosted at epoch %d.", found.ID,
+			return nil, refuse(causeInvalid, "Room %s log does not explain how it reached epoch %d.", found.ID,
 				found.Epoch)
 		}
 		return []Span{{Authority: found.Authority, Epoch: 1, From: 0}}, nil
@@ -205,29 +200,29 @@ func history(ctx context.Context, q sqlitex.Querier, found Room) ([]Span, error)
 		}
 		if len(spans) == 0 {
 			if err := exact(previous, "first host"); err != nil {
-				return nil, refuse(causeInvalid, "The log for the room %s does not name the host it started at.", found.ID)
+				return nil, refuse(causeInvalid, "Room %s log does not specify the initial host.", found.ID)
 			}
 			spans = append(spans, Span{Authority: previous, Epoch: 1, From: 0})
 		}
 		if event.Actor != handover() {
-			return nil, refuse(causeInvalid, "The change of hands at event %d in the log for the room %s was not written by the room itself.",
+			return nil, refuse(causeInvalid, "Authority transfer at event %d in room %s has an invalid system actor.",
 				event.Seq, found.ID)
 		}
 		last := spans[len(spans)-1]
 		if previous != last.Authority || epoch != last.Epoch+1 || event.Epoch != epoch || event.Seq <= last.From || exact(next,
 			"next host") != nil {
-			return nil, refuse(causeInvalid, "The change of hands at event %d in the log for the room %s does not follow the host before it.",
+			return nil, refuse(causeInvalid, "Authority transfer at event %d in room %s does not follow the previous host.",
 				event.Seq, found.ID)
 		}
 		spans = append(spans, Span{Authority: next, Epoch: epoch, From: event.Seq})
 	}
 	if last := spans[len(spans)-1]; last.Authority != found.Authority || last.Epoch != found.Epoch {
-		return nil, refuse(causeInvalid, "The log for the room %s does not explain its current host.", found.ID)
+		return nil, refuse(causeInvalid, "Room %s log does not match its current host and epoch.", found.ID)
 	}
 	return spans, nil
 }
 
-// The hosts of the room from its start, of a disbanded room whose log is kept too
+// History returns the room's authority spans from creation through the current epoch (including disbanded rooms).
 func (s *Store) History(ctx context.Context, room string) ([]Span, error) {
 	var out []Span
 	err := s.read(ctx, func(q sqlitex.Querier) error {
@@ -241,9 +236,7 @@ func (s *Store) History(ctx context.Context, room string) ([]Span, error) {
 	return out, err
 }
 
-// prefix refuses a log that does not bear its hosts out up to the seq given: its events from 1 with no gap, each at the epoch of the span
-// it falls in, each the host wrote written by the host of that span, and a change of hands where each span after the first starts and
-// nowhere else
+// prefix validates that events 1..through are contiguous and match their corresponding authority span epochs and actor rules.
 func prefix(ctx context.Context, q sqlitex.Querier, found Room, spans []Span, through int64) error {
 	var count, low, high int64
 	if err := q.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(MIN(seq), 0), COALESCE(MAX(seq), 0) FROM events WHERE room_id = ? AND `+
@@ -251,7 +244,7 @@ func prefix(ctx context.Context, q sqlitex.Querier, found Room, spans []Span, th
 		return err
 	}
 	if count != through || through > 0 && (low != 1 || high != through) {
-		return refuse(causeInvalid, "The log for the room %s misses events up to event %d, so its work record can't follow it.", found.ID,
+		return refuse(causeInvalid, "Room %s log has sequence gaps before event %d, preventing evidence capture.", found.ID,
 			through)
 	}
 	for i, span := range spans {
@@ -262,7 +255,7 @@ func prefix(ctx context.Context, q sqlitex.Querier, found Room, spans []Span, th
 		if from > to {
 			continue
 		}
-		// The first span starts with the room, so no change of hands may fall in it
+		// Span 1 begins at room creation and contains no authority transfer event.
 		boundary := int64(0)
 		if span.Epoch > 1 {
 			boundary = span.From
@@ -275,18 +268,13 @@ func prefix(ctx context.Context, q sqlitex.Querier, found Room, spans []Span, th
 			return err
 		}
 		if wrong > 0 {
-			return refuse(causeInvalid, "The log for the room %s has events from %d to %d that the host %s at epoch %d did not write as "+
-				"its span says.", found.ID, from, to, span.Authority, span.Epoch)
+			return refuse(causeInvalid, "Room %s log contains events in %d..%d inconsistent with host %s at epoch %d.", found.ID, from, to, span.Authority, span.Epoch)
 		}
 	}
 	return nil
 }
 
-// Takes what the room is doing into its record of work under its epoch, in the write at hand. For every live room the stored roster and
-// the hosts the log tells are read back first, and a refusal of either fails the write the capture rides on, as a room that can't say
-// who sits in it or who hosted it is not one to change. The record itself is kept for a room this installation hosts, under a savepoint:
-// a record that can't be made or kept is logged and rolled back alone, and a kept record found damaged stays marked invalid, so the
-// write it rides on never waits on a record. Each capture that meets a record set aside, then or before, says so in the log
+// capture updates the hosted room's work evidence snapshot inside a savepoint so storage or corruption errors roll back cleanly without blocking state transitions, while invalid roster or lineage errors fail the outer transaction.
 func (t *tx) capture(ctx context.Context, room string) error {
 	found, ok, err := roomOf(ctx, t, room)
 	if err != nil || !ok || !found.Live() {
@@ -314,25 +302,25 @@ func (t *tx) capture(ctx context.Context, room string) error {
 	case err == nil:
 	case errors.Is(err, errSetAside):
 		log.Warn().Str("room", found.ID).Int64("epoch", found.Epoch).
-			Msg("A room's work record was set aside as damaged before, so the room keeps no record for its epoch")
+			Msg("Room work record was previously marked invalid, skipping evidence capture for this epoch")
 	case errors.Is(err, errDamaged):
 		log.Warn().Str("room", found.ID).Int64("epoch", found.Epoch).
-			Msg("A room's work record was damaged, so it was set aside and the room keeps no record for its epoch")
+			Msg("Room work record is damaged, marking it invalid and skipping capture for this epoch")
 	case ctx.Err() != nil || contended(err):
-		// The write can't go on, and the caller rolls all of it back
+		// Outer write must abort and roll back cleanly.
 		return err
 	default:
 		if undone := t.unwind(ctx, "work_capture"); undone != nil {
 			return errors.Join(err, undone)
 		}
-		log.Warn().Str("room", found.ID).Err(err).Msg("A room's work record could not be kept, so the change was kept without it")
+		log.Warn().Str("room", found.ID).Err(err).Msg("Failed to capture room work record, keeping transaction change without evidence")
 		return nil
 	}
 	_, err = t.ExecContext(ctx, `RELEASE work_capture`)
 	return err
 }
 
-// unwind rolls the write at hand back to the savepoint, then lets the savepoint go
+// unwind rolls back to savepoint and releases it.
 func (t *tx) unwind(ctx context.Context, savepoint string) error {
 	if _, err := t.ExecContext(ctx, `ROLLBACK TO `+savepoint); err != nil {
 		return err
@@ -341,11 +329,7 @@ func (t *tx) unwind(ctx context.Context, savepoint string) error {
 	return err
 }
 
-// record makes the work of a live room this installation hosts into its record, in the write at hand, and keeps it as the next revision
-// of the record of its host and epoch unless it says what the kept record says. A room past epoch 1 has its log checked against its
-// hosts first. A record over its byte bound lists none of the work, and so does one that does not check or does not fit the room, unless
-// it lists none already, which refuses it. A kept record that does not read back is set aside and refuses the capture. It returns the
-// record that stands
+// record builds and persists a new work evidence revision if the digest changed from the current stored record.
 func (t *tx) record(ctx context.Context, found Room, spans []Span) (Evidence, error) {
 	if found.Epoch > 1 {
 		if err := prefix(ctx, t, found, spans, found.Latest); err != nil {
@@ -395,33 +379,29 @@ func (t *tx) record(ctx context.Context, found Room, spans []Span) (Evidence, er
 	return evidence, t.keepEvidence(ctx, evidence)
 }
 
-// fits refuses a record that does not check, or that does not fit the room it was made of: each reply's member seated and answering
-// as the record says, each run's member seated on another icebath at the icebath and profile of the run, and each run sent by a host
-// at an epoch of a span of the room
+// fits verifies that the evidence snapshot passes self-validation and aligns with the room roster and authority spans.
 func (e Evidence) fits(found Room, spans []Span) error {
 	if err := e.check(found.ID); err != nil {
 		return err
 	}
 	for _, task := range e.Tasks {
 		if member, ok := found.Member(task.Member); !ok || member.Answers() != task.Answers {
-			return refuse(causeInvalid, "The reply %s in the room's work record is for a member the room does not seat as it says.", task.Task)
+			return refuse(causeInvalid, "Task %s in the work record targets a member assignment absent from the room roster.", task.Task)
 		}
 	}
 	for _, run := range e.Runs {
 		member, ok := found.Member(run.Member)
 		if !ok || member.Peer == nil || member.Peer.Installation != run.Installation || member.Peer.Profile != run.Profile {
-			return refuse(causeInvalid, "The run %s in the room's work record is not of a member the room seats on another icebath.", run.Run)
+			return refuse(causeInvalid, "Run %s in the work record does not match a remote peer member in the room roster.", run.Run)
 		}
 		if !slices.ContainsFunc(spans, func(span Span) bool { return span.Authority == run.Authority && span.Epoch == run.Epoch }) {
-			return refuse(causeInvalid, "The run %s in the room's work record was sent by no host the room's log tells.", run.Run)
+			return refuse(causeInvalid, "Run %s in the work record references a host epoch absent from the room history.", run.Run)
 		}
 	}
 	return nil
 }
 
-// The work of the room as it stands now, its digest made, its revision left for the caller to give: the roster, the newest event the
-// record follows, the hosts of the spans, the last stop, and the replies not over or whose outcome is not in the log with the runs of
-// members of other icebaths they started
+// survey constructs a fresh Evidence snapshot from current room state, log tail, latest stop, and open work tables.
 func (t *tx) survey(ctx context.Context, found Room, spans []Span) (Evidence, error) {
 	evidence := Evidence{Room: found.ID, Authority: found.Authority, Epoch: found.Epoch, Through: found.Latest, Limits: limitsOf(found.Epoch),
 		Tasks: []EvidenceTask{}, Runs: []EvidenceRun{}, Captured: time.UnixMilli(t.stamp())}
@@ -457,7 +437,7 @@ func (t *tx) survey(ctx context.Context, found Room, spans []Span) (Evidence, er
 	return evidence, err
 }
 
-// anchor returns the digest of the event of the room's log at the seq, of an empty list for seq 0. A seq the log has no event for refuses
+// anchor computes the canonical SHA-256 digest of event seq in room, or an empty JSON list digest for seq 0.
 func anchor(ctx context.Context, q sqlitex.Querier, room string, seq int64) (string, error) {
 	if seq == 0 {
 		return digestOf([]any{})
@@ -467,7 +447,7 @@ func anchor(ctx context.Context, q sqlitex.Querier, room string, seq int64) (str
 	err := q.QueryRowContext(ctx, `SELECT id, kind, actor, epoch, payload, created_at FROM events WHERE room_id = ? AND seq = ?`, room,
 		seq).Scan(&id, &kind, &actor, &epoch, &payload, &at)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", refuse(causeInvalid, "The log for the room %s has no event %d for its work record to follow.", room, seq)
+		return "", refuse(causeInvalid, "Room %s log is missing anchor event %d for its work record.", room, seq)
 	}
 	if err != nil {
 		return "", err
@@ -475,13 +455,11 @@ func anchor(ctx context.Context, q sqlitex.Querier, room string, seq int64) (str
 	return digestOf([]any{seq, id, kind, actor, epoch, payload, at})
 }
 
-// openTask is the condition on the task t that it is not over, or that its outcome is not in the log yet
+// openTask filters for tasks not yet terminal or lacking a published outcome event in the log.
 const openTask = `(t.status NOT IN ('settled', 'failed', 'cancelled') OR NOT EXISTS (SELECT 1 FROM publications p WHERE p.room_id = ` +
 	`t.room_id AND p.task_id = t.id AND p.kind IN ('turn.settled', 'turn.failed', 'turn.cancelled')))`
 
-// outstanding puts into the record the replies of the room not over or whose outcome is not in the log, and the runs of members of other
-// icebaths whose reply's outcome is not in the log, the file keeping that reply or not. A file with no table of the replies, more of
-// either than a record holds, and a reply whose work does not read back as it was written each leave the lists empty, with the reason
+// outstanding populates open tasks and remote guest runs in evidence, setting Partial if tables are missing, limits are exceeded, or stored rows are unreadable.
 func (t *tx) outstanding(ctx context.Context, found Room, evidence *Evidence) error {
 	tables, err := texts(ctx, t, `SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('tasks', 'publications')`)
 	if err != nil {
@@ -491,7 +469,7 @@ func (t *tx) outstanding(ctx context.Context, found Room, evidence *Evidence) er
 		evidence.Partial = PartialMissing
 		return nil
 	}
-	// Without the table of what the log published every task the file keeps is read, as no outcome is known to be in the log
+	// If publications is absent, treat all tasks as unpublished.
 	published := slices.Contains(tables, "publications")
 	open := ""
 	if published {
@@ -557,8 +535,7 @@ func (t *tx) outstanding(ctx context.Context, found Room, evidence *Evidence) er
 	return nil
 }
 
-// workEntry is one row of the work tables as it was read: the record it keeps, what it is kept under and its disposition, and for a
-// record sent toward a copy the installation that keeps the copy, the route it goes by and how its delivery stands
+// workEntry holds a scanned row from either the work or work_sends table.
 type workEntry struct {
 	room, authority             string
 	epoch, revision             int64
@@ -572,7 +549,7 @@ const (
 	sendColumns = workColumns + ", installation, route, status"
 )
 
-// scanEntry reads one row of the work table, or of the table of records sent with sent, and returns false for no row
+// scanEntry reads a work or work_sends row from row, returning false on sql.ErrNoRows.
 func scanEntry(row scanner, sent bool) (workEntry, bool, error) {
 	entry := workEntry{sent: sent}
 	into := []any{&entry.room, &entry.authority, &entry.epoch, &entry.revision, &entry.digest, &entry.record, &entry.disposition}
@@ -586,9 +563,7 @@ func scanEntry(row scanner, sent bool) (workEntry, bool, error) {
 	return entry, err == nil, err
 }
 
-// readBack returns the record the row keeps, refused with errSetAside for a row marked invalid and with errDamaged unless it reads back
-// whole, with no field it does not know and nothing after it, as a record that checks and is the record of the row's room, host, epoch,
-// revision and digest
+// readBack strictly decodes and validates the Evidence JSON stored in entry, returning errSetAside if already invalid or errDamaged on mismatch.
 func (w workEntry) readBack() (Evidence, error) {
 	if w.disposition == workInvalid {
 		return Evidence{}, errSetAside
@@ -609,9 +584,7 @@ func (w workEntry) readBack() (Evidence, error) {
 	return evidence, nil
 }
 
-// kept returns the record the row keeps, read back in the write at hand. A current row that does not read back is marked invalid where it
-// stands, only while every column it was read with is unchanged, so its bytes stay as they were, and errDamaged refuses it. A row that
-// was set aside before is refused with errSetAside, and a row of an earlier host that does not read back with errDamaged, unchanged
+// kept decodes entry and marks current rows as invalid in place (preserving original bytes) if validation fails.
 func (t *tx) kept(ctx context.Context, entry workEntry) (Evidence, error) {
 	evidence, err := entry.readBack()
 	if !errors.Is(err, errDamaged) || entry.disposition != workCurrent {
@@ -630,9 +603,7 @@ func (t *tx) kept(ctx context.Context, entry workEntry) (Evidence, error) {
 	return Evidence{}, errDamaged
 }
 
-// budget refuses a work row that would take the work tables past their bounds together, 4 MiB counted the way the schema triggers count
-// a row and 512 rows, as those triggers do, with a refusal the caller reads. A row written again under its key counts in place of the row
-// it replaces
+// budget checks that writing or replacing entry stays within the combined work-table limits (4 MiB and 512 rows), matching schema triggers.
 func (t *tx) budget(ctx context.Context, entry workEntry) error {
 	table, measure := "work", workRow
 	key, keys := "room_id = ? AND authority = ? AND epoch = ?", []any{entry.room, entry.authority, entry.epoch}
@@ -652,12 +623,12 @@ func (t *tx) budget(ctx context.Context, entry workEntry) error {
 		return err
 	}
 	if full {
-		return refuse(causeFull, "The room work records on this computer are full, so the record for the room %s was not kept.", entry.room)
+		return refuse(causeFull, "Room work storage quota exceeded. Work record for room %s could not be saved.", entry.room)
 	}
 	return nil
 }
 
-// Keeps the record of work as the current one of its room, host and epoch, within the bounds of the work tables
+// keepEvidence upserts evidence as the current work record for its room, host, and epoch after checking storage quotas.
 func (t *tx) keepEvidence(ctx context.Context, evidence Evidence) error {
 	encoded, err := json.Marshal(evidence)
 	if err != nil {
@@ -675,8 +646,7 @@ func (t *tx) keepEvidence(ctx context.Context, evidence Evidence) error {
 	return err
 }
 
-// The records of the work of the room, the one of its epoch now first, then those of the hosts before as each handed them on. A record
-// that was set aside as damaged is left out, and so is one that does not read back, which the next capture sets aside
+// Records returns all readable work records for room ordered from newest epoch to oldest, omitting invalid or unreadable rows.
 func (s *Store) Records(ctx context.Context, room string) ([]Evidence, error) {
 	var out []Evidence
 	err := s.read(ctx, func(q sqlitex.Querier) error {
@@ -695,7 +665,7 @@ func (s *Store) Records(ctx context.Context, room string) ([]Evidence, error) {
 			evidence, err := entry.readBack()
 			if err != nil {
 				log.Warn().Str("room", room).Str("authority", entry.authority).Int64("epoch", entry.epoch).
-					Msg("A room's work record does not read back, so it was left out")
+					Msg("Skipping unreadable room work record")
 				continue
 			}
 			out = append(out, evidence)
@@ -705,8 +675,7 @@ func (s *Store) Records(ctx context.Context, room string) ([]Evidence, error) {
 	return out, err
 }
 
-// The record of the work of the room under the epoch it is hosted at now, as this installation keeps it. false when it keeps none, and
-// errDamaged for one that does not read back
+// Evidence returns the current work record for room under its active host and epoch, or false if none is stored.
 func (s *Store) Evidence(ctx context.Context, room string) (Evidence, bool, error) {
 	var evidence Evidence
 	var ok bool
@@ -728,33 +697,30 @@ func (s *Store) Evidence(ctx context.Context, room string) (Evidence, bool, erro
 	return evidence, ok, err
 }
 
-// Refusal of a record of work that is not what a record says, for a record handed on by another icebath and for one read back from the
-// file: of its room, with a host, an epoch and a revision, its digests SHA-256 hex, stating the gaps of a record of its epoch, telling the
-// work whole or giving a known reason for listing none of it, within its entry and byte bounds, its stop within the log it follows, each
-// reply and run well formed and named once, a run of a room never handed on sent by its one host at epoch 1, and of the digest it carries
+// check validates all structural, digest, size, disclosure, task, and run invariants on e for room.
 func (e Evidence) check(room string) error {
 	if e.Room != room || e.Epoch < 1 || e.Revision < 1 || e.Through < 0 {
-		return refuse(causeInvalid, "The room's work record is for another room or has no epoch.")
+		return refuse(causeInvalid, "Work record does not match room or has an invalid epoch, revision, or sequence.")
 	}
 	if err := exact(e.Authority, "host icebath"); err != nil {
 		return err
 	}
 	for _, sum := range []string{e.Roster, e.Anchor, e.Lineage, e.Digest} {
 		if !sha256Hex.MatchString(sum) {
-			return refuse(causeInvalid, "The room's work record carries a digest that is not a SHA-256 digest in lower case hex.")
+			return refuse(causeInvalid, "Work record contains a digest that is not valid lowercase SHA-256 hex.")
 		}
 	}
 	switch {
 	case !slices.Equal(e.Limits, limitsOf(e.Epoch)):
-		return refuse(causeInvalid, "The room's work record does not state the gaps that a record of its epoch states.")
+		return refuse(causeInvalid, "Work record does not match the required disclosures for its epoch.")
 	case len(e.Tasks) > evidenceTasks || len(e.Runs) > evidenceRuns:
-		return refuse(causeInvalid, "The room's work record is over its entry limit.")
+		return refuse(causeInvalid, "Work record exceeds task or run entry limits.")
 	case e.Partial != "" && e.Partial != PartialBounds && e.Partial != PartialMissing && e.Partial != PartialUnsupported:
-		return refuse(causeInvalid, "The room's work record gives a reason for listing no work that this icebath does not know.")
+		return refuse(causeInvalid, "Work record has an unknown partial reason code.")
 	case e.Partial != "" && len(e.Tasks)+len(e.Runs) > 0:
-		return refuse(causeInvalid, "A room work record that can't tell the work whole lists none of it.")
+		return refuse(causeInvalid, "A partial work record cannot list tasks or runs.")
 	case e.Stop.Seq < 0 || e.Stop.Seq > e.Through:
-		return refuse(causeInvalid, "The room's work record names a stop past the events it follows.")
+		return refuse(causeInvalid, "Work record references a stop sequence past its anchor sequence.")
 	}
 	if e.Stop.Cancel != "" {
 		if err := exact(e.Stop.Cancel, "stop id"); err != nil {
@@ -772,20 +738,19 @@ func (e Evidence) check(room string) error {
 		return err
 	}
 	if digest != e.Digest {
-		return refuse(causeInvalid, "The room's work record does not match its digest.")
+		return refuse(causeInvalid, "Work record digest mismatch.")
 	}
 	encoded, err := json.Marshal(e)
 	if err != nil {
 		return err
 	}
 	if len(encoded) > evidenceBytes {
-		return refuse(causeInvalid, "The room's work record is over %d bytes.", evidenceBytes)
+		return refuse(causeInvalid, "Work record exceeds %d bytes.", evidenceBytes)
 	}
 	return nil
 }
 
-// checkTasks refuses a reply of the record that is not well formed: its ids, the member it is for and who answers it, a stop and a
-// settlement count from 0, a message within the log the record follows, a known status, the digest of its work, and its task named once
+// checkTasks validates task identifiers, counters, status, digest format, and uniqueness across Tasks.
 func (e Evidence) checkTasks() error {
 	seen := map[string]bool{}
 	for _, task := range e.Tasks {
@@ -805,15 +770,14 @@ func (e Evidence) checkTasks() error {
 		}
 		if strings.TrimSpace(task.Answers) == "" || task.Generation < 0 || task.Cancels < 0 || task.Source < 1 || task.Source > e.Through ||
 			!statuses[task.Status] || !sha256Hex.MatchString(task.Digest) || seen[task.Task] {
-			return refuse(causeInvalid, "The reply %s in the room's work record does not fit the record.", task.Task)
+			return refuse(causeInvalid, "Task %s in the work record has invalid fields or is duplicated.", task.Task)
 		}
 		seen[task.Task] = true
 	}
 	return nil
 }
 
-// checkRuns refuses a run of the record that is not well formed: its ids, a try and an epoch from 1, the one host of a room never handed
-// on at epoch 1, and each run of a try of a member at an icebath and a host named once
+// checkRuns validates remote run identifiers, counters, epoch bounds, and uniqueness across Runs.
 func (e Evidence) checkRuns() error {
 	type named struct {
 		task, member, installation, profile, authority string
@@ -835,7 +799,7 @@ func (e Evidence) checkRuns() error {
 		key := named{task: run.Task, member: run.Member, installation: run.Installation, profile: run.Profile, authority: run.Authority,
 			generation: run.Generation, epoch: run.Epoch}
 		if run.Generation < 1 || run.Epoch < 1 || seen[key] || e.Epoch == 1 && (run.Authority != e.Authority || run.Epoch != 1) {
-			return refuse(causeInvalid, "The run %s in the room's work record does not fit the record.", run.Run)
+			return refuse(causeInvalid, "Run %s in the work record has invalid fields or is duplicated.", run.Run)
 		}
 		seen[key] = true
 	}

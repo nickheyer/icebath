@@ -33,29 +33,23 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// The resumable record of each subagent run (authority.Subagents) is what delegate_task(action='continue') rebuilds a finished subagent
-// from, also after the process that ran it stopped or crashed, and what the worktree sweep keeps the trees of. The run writes it: when it
-// starts, its working folder as it moves, and its outcome once its cleanup ran. The boot recovery writes it for a run whose process is gone.
-// A record is pinned while its run may be continued, for the TTL of delegation.resumable_ttl_hours, the newest delegation.max_resumable of
-// each profile; the oldest past that cap loses its pin and stays continuable.
+// Durable subagent records (authority.Subagents) store state for delegate_task(action='continue') across restarts and pin active worktrees.
 
-// How a stopped subagent may resume, as its record and its result entry say
+// Resume modes recorded on stopped subagents.
 const (
-	// At a time: the failure carried one, or the delay of its kind passed
+	// Retry after failure backoff or reset time.
 	resumeAt = "AUTO_AT"
-	// As soon as a process starts again: the run was cut short by a shutdown or by a process that went away
+	// Resume automatically on next startup after shutdown or crash.
 	resumeOnBoot = "AUTO_ON_BOOT"
-	// Once what failed is fixed: a failure no wait cures
+	// Require explicit continuation after fixing the underlying error.
 	resumeOnFix = "ON_FIX"
-	// After its session is repaired: it grew past what its model takes
+	// Repair oversized session before continuing.
 	resumeRepair = "REPAIR_THEN_CONTINUE"
-	// By a person: the provider refused its content
+	// Require user intervention after content policy refusal.
 	resumeHandoff = "HANDOFF"
 )
 
-// How a stopped subagent that failed may resume, by the reason of its failure, and the wait before an attempt at a time when the failure
-// did not say when its limit lifts. A failure no classifier read carries the word of its kind, which the last rows answer. Any other
-// reason resumes once what failed is fixed
+// resumeModes maps failure reasons to default resume modes and retry delays.
 var resumeModes = map[string]struct {
 	mode  string
 	delay time.Duration
@@ -78,12 +72,11 @@ var resumeModes = map[string]struct {
 	string(provider.ErrContentFilter):        {resumeHandoff, 0},
 }
 
-// Reasons of a failure that is tried again when the limit it hit lifts, when the provider said when: a spent account, a passing limit, and
-// the limit of an aggregator's upstream. quota is the kind of a spent account no classifier read
+// resumeAtResets lists failure reasons that retry at the provider's reset timestamp when available.
 var resumeAtResets = map[string]bool{string(provider.ReasonBilling): true, string(provider.ReasonRateLimit): true,
 	string(provider.ReasonUpstreamRateLimit): true, string(provider.ErrQuota): true}
 
-// Keys of the run record besides the ones package authority and package worktrees name
+// Subagent record document keys beyond those defined in authority and worktrees.
 const (
 	recordGoal      = "goal"
 	recordContext   = "context"
@@ -110,84 +103,74 @@ const (
 	recordStartedAt = "run_started_at"
 	recordFirstStop = "auto_first_stopped_at"
 	recordSubagent  = "subagent_id"
-	// The process that ran the record's last run, which a claim of the record never moves
+	// Process key of the last run owner, preserved across claims.
 	recordOwner = "run_owner"
 )
 
-// Who started a run: a spawn of its parent, a continue of its parent, after which no automatic resume runs it, or the scheduler of
-// automatic resumes
+// Origin values recording how a subagent run started.
 const (
 	originSpawn    = "spawn"
 	originContinue = "continue"
 	originAuto     = "auto"
 )
 
-// casTries bounds the reads again of a compare-and-swap write whose row moved since it was read
+// casTries bounds compare-and-swap retries on concurrent subagent record updates.
 const casTries = 8
 
-// handBackRetry is how long after a hand-back of a claimed record did not commit the scheduler tries it again, while this process runs
+// handBackRetry is the delay before retrying a failed claim hand-back.
 const handBackRetry = 30 * time.Second
 
-// continueNote is what the ending of a background unit whose process went away adds when subagents of the unit can be continued
+// continueNote is appended to abandoned unit notices when subagents can be continued.
 const continueNote = "Its subagents can be continued on their own conversation and worktree: delegate_task(action='continue', subagent_id=..., " +
 	"message=...). Check the git state and the last tool before re-running side effects."
 
-// The task fields that never route a task, left out of the routing request a record keeps
+// unrouted lists task fields omitted when saving the subagent routing request.
 var unrouted = []string{"goal", "context", "output_schema", "images", "toolsets", "group"}
 
-// The resumable record of one subagent run as the run keeps it between its writes
+// durable holds in-memory state for a subagent's persistent record across lifecycle writes.
 type durable struct {
 	profile, id string
-	// Who started the run, and the state the record a continue claimed for it was claimed from, empty for a spawn and once the claim was
-	// handed back or became the parent's
+	// Run origin and prior state before continue claim (empty for spawns or after hand-back).
 	origin  string
 	claimed authority.SubagentState
-	// What a continue rebuilds the subagent from: its goal, context, toolsets, route, model and session
+	// Original task spec used by delegate_task(action='continue').
 	spec *jsonx.Object
 
 	mu sync.Mutex
-	// Working folder of the run as last recorded, the main worktree of the repository it started in, and the worktrees each other
-	// repository it entered had when it first entered it, by that repository's main worktree
+	// Last recorded cwd, initial repo main worktree, and per-repo baseline worktrees.
 	cwd, startMain string
 	baselines      *jsonx.Object
-	// The start record still to be written, nil once it landed, and whether the stop was recorded, after which no start is tried again
+	// Pending start-record write (nil once flushed) and whether stop was recorded.
 	pending func(ctx context.Context) bool
 	stopped bool
-	// The automatic start of the run never landed, so the run never starts and nothing of it is written
+	// True if an auto-resumed start failed to commit and must not run.
 	unstarted bool
-	// What the stop judges an automatic resume by: the background unit the run reports on, empty for none, the automatic attempts spent,
-	// why automatic resumes of it ended, nil while they did not, and when it first stopped, nil before its first stop
+	// Auto-resume tracking fields: background unit, attempts, disable reason, and first stop time.
 	unit      string
 	attempts  int
 	off       any
 	firstStop any
-	// The stop promised an automatic resume, or the automatic resumes of the record gave up for the reason
+	// Auto-resume promise status and terminal failure reason.
 	promised bool
 	gaveUp   string
 }
 
-// subagentLimits returns the resumable settings of the profile: how long a stopped record stays resumable and pinned, and how many pinned
-// records the profile keeps.
+// subagentLimits returns the profile's retention TTL and pinned-record cap.
 func (a *Agent) subagentLimits(profile string) authority.SubagentLimits {
 	cfg := a.config.In(profile)
 	return authority.SubagentLimits{TTL: max(cfg.GetDuration(delegationconfig.ResumableTTL), 0), Max: max(cfg.GetInt(delegationconfig.MaxResumable), 0)}
 }
 
-// runChild runs one subagent of the batch to its end with its resumable record: written as it starts, and written with its outcome once its
-// cleanup ran.
+// runChild executes a subagent and writes its start and stop durable records.
 func (b *batch) runChild(ctx context.Context, c *child) *entry {
 	c.recordStart(ctx, b)
 	e := c.execute(ctx)
-	// The record says stopped once the subagent let go of its session, after a turn it gave up on returned
+	// Record stop after the subagent releases its session.
 	c.whenGone(func() { c.recordStop(e) })
 	return e
 }
 
-// recordStart writes the record of the subagent's run as it begins or resumes: who owns it, what a continue rebuilds it from, the process
-// that runs it and where it starts. The git reads run before the write. A write that fails stays pending and is tried again, whole, at
-// each checkpoint and at the stop. The run the scheduler started gives the parent its last word in the same write: a stop of the parent
-// since the claim cancels it, and a record that can't be written fails it closed, as a later try would come while it already runs. Either
-// way it never starts.
+// recordStart persists the subagent's start record, failing closed if an auto-resumed start cannot commit.
 func (c *child) recordStart(ctx context.Context, b *batch) {
 	a := c.a
 	store, err := a.store()
@@ -203,7 +186,7 @@ func (c *child) recordStart(ctx context.Context, b *batch) {
 	}
 	earlier, err := subs.Subagent(ctx, d.profile, d.id)
 	if err != nil {
-		log.Debug().Str("subagent", d.id).Err(err).Msg("The earlier record of a subagent could not be read")
+		log.Debug().Str("subagent", d.id).Err(err).Msg("Failed to read prior subagent record")
 		earlier = nil
 	}
 	cwd := c.cwd()
@@ -228,7 +211,7 @@ func (c *child) recordStart(ctx context.Context, b *batch) {
 	if !jsonx.Truthy(off) {
 		off = nil
 		if d.origin == originContinue {
-			off = "the parent continued it itself"
+			off = "the parent continued it directly"
 		}
 	}
 	firstStop := field(earlier, recordFirstStop)
@@ -252,8 +235,7 @@ func (c *child) recordStart(ctx context.Context, b *batch) {
 	d.unit, _ = unit.(string)
 	d.attempts, d.off, d.firstStop = attempts, off, firstStop
 	d.mu.Unlock()
-	// The whole record of the run as it starts, over the record stored. Every caller holds d.mu, which guards the folder and the baselines
-	// it writes
+	// Build the start record document while holding d.mu over cwd and baselines.
 	started := func(stored *authority.Subagent) authority.SubagentWrite {
 		record := documentOf(stored)
 		for _, key := range d.spec.Keys() {
@@ -290,15 +272,14 @@ func (c *child) recordStart(ctx context.Context, b *batch) {
 		record.Set(recordOrigin, d.origin)
 		record.Set(recordStartedAt, unixSeconds(now))
 		record.Set(recordOwner, a.processKey())
-		// A promise belongs to one stop: the stop of this run, or the boot recovery, makes it again
+		// Clear any previous auto-resume promise on the new run.
 		record.Set(authority.AutoPromisedKey, false)
 		record.Set(authority.AutoAttemptsKey, attempts)
 		record.Set(authority.AutoOffKey, off)
 		record.Set(recordFirstStop, firstStop)
 		record.Set(recordEndpoint, endpoint)
 		record.Set(authority.BaselinesKey, d.baselines.Clone())
-		// A running record pins too, its trees found when the sweep reads it, so a crash before the boot recovery ran never hands its tree to
-		// the sweep. The same TTL bounds it
+		// Pin worktrees while running so sweeps never delete active trees before boot recovery.
 		return authority.SubagentWrite{State: authority.SubagentRunning, Pinned: true, Owner: a.processKey(), Document: record,
 			Expires: now.Add(limits.TTL)}
 	}
@@ -309,12 +290,12 @@ func (c *child) recordStart(ctx context.Context, b *batch) {
 		for range casTries {
 			stored, err := subs.Subagent(ctx, d.profile, d.id)
 			if err != nil {
-				log.Warn().Str("subagent", d.id).Err(err).Msg("The record of a resumed subagent could not be read before its start was written")
+				log.Warn().Str("subagent", d.id).Err(err).Msg("Failed to read resumed subagent record before writing start")
 				break
 			}
 			got, err := subs.StartAutoResumedRun(ctx, d.profile, d.id, started(stored), stored, a.processKey(), time.Time{})
 			if err != nil {
-				log.Warn().Str("subagent", d.id).Err(err).Msg("The start of a resumed subagent could not be recorded, so it does not run")
+				log.Warn().Str("subagent", d.id).Err(err).Msg("Failed to record resumed subagent start; aborting run")
 				break
 			}
 			if written, cancelled = got.Written, got.Cancelled; written || cancelled != "" {
@@ -325,8 +306,7 @@ func (c *child) recordStart(ctx context.Context, b *batch) {
 			d.pending = nil
 			return
 		}
-		// The run never starts and writes nothing. A cancel made the record the parent's, so no claim is handed back; a record that could
-		// not be written hands its claim back at the stop
+		// Abort without running, clearing the claim on cancellation or returning it on write failure.
 		d.unstarted = true
 		if cancelled != "" {
 			d.claimed = ""
@@ -340,12 +320,12 @@ func (c *child) recordStart(ctx context.Context, b *batch) {
 		for range casTries {
 			stored, err := subs.Subagent(ctx, d.profile, d.id)
 			if err != nil {
-				log.Warn().Str("subagent", d.id).Err(err).Msg("The record of a subagent could not be read before its start was written")
+				log.Warn().Str("subagent", d.id).Err(err).Msg("Failed to read subagent record before writing start")
 				return false
 			}
 			written, err := subs.PutSubagent(ctx, d.profile, d.id, started(stored), stored, nil, time.Time{})
 			if err != nil {
-				log.Warn().Str("subagent", d.id).Err(err).Msg("The start of a subagent could not be recorded, so it is tried again as it runs")
+				log.Warn().Str("subagent", d.id).Err(err).Msg("Failed to record subagent start; will retry")
 				return false
 			}
 			if written {
@@ -361,9 +341,7 @@ func (c *child) recordStart(ctx context.Context, b *batch) {
 	}
 }
 
-// flush writes the pending start record of the run in a write of its own and reports whether the start is recorded. It is cleared only
-// once that write committed, so a later failure never leaves a start that was rolled back counted as recorded. An automatic start that
-// never landed is never recorded. The caller holds d.mu
+// flush commits any pending start record once and returns whether it is persisted (d.mu held).
 func (d *durable) flush(ctx context.Context) bool {
 	if d.unstarted {
 		return false
@@ -374,8 +352,7 @@ func (d *durable) flush(ctx context.Context) bool {
 	return d.pending == nil
 }
 
-// note records the baseline of the repository the folder is in, the first time the run enters it: the worktrees it has then. The
-// repository the run started in is compared with worktrees_at_start, and git lists the main worktree first
+// note records initial worktrees for a repository on first entry (excluding startMain).
 func (d *durable) note(ctx context.Context, cwd string) {
 	trees := worktrees.TreesOf(ctx, cwd)
 	if len(trees) == 0 {
@@ -388,8 +365,7 @@ func (d *durable) note(ctx context.Context, cwd string) {
 	}
 }
 
-// checkpoint records the working folder of the subagent when it moved, so a run that is killed still says where it was, and tries a
-// pending start record again first.
+// checkpoint persists updated working directory and baseline worktrees if changed.
 func (c *child) checkpoint() {
 	d := c.durable
 	if d == nil {
@@ -408,7 +384,7 @@ func (c *child) checkpoint() {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	// The full start record goes first, and the folder rides on its next try or on the stop
+	// Defer cwd updates until the start record succeeds.
 	if !d.flush(ctx) || !moved || d.stopped {
 		return
 	}
@@ -417,15 +393,11 @@ func (c *child) checkpoint() {
 		return
 	}
 	if _, err := store.Subagents().CheckpointSubagent(ctx, d.profile, d.id, cwd, d.baselines.Clone(), time.Time{}); err != nil {
-		log.Debug().Str("subagent", d.id).Err(err).Msg("The working folder of a subagent could not be recorded")
+		log.Debug().Str("subagent", d.id).Err(err).Msg("Failed to checkpoint subagent working directory")
 	}
 }
 
-// settle runs as the subagent's run ends, before its tree is settled: it records the folder the run ended in, while the session still
-// has one, stamps the entry with how the subagent may resume, and reports whether its tree must stay for a continue. It stays only with
-// the start of the run recorded, as nothing else pins it. A subagent of a background unit whose automatic resumes did not end is promised
-// a resume when the scheduler will run one, and the stop is then silent; when the scheduler would have run one but no longer will, the
-// stop's own result is the one failure its parent hears, which says why.
+// settle finalizes exit metadata, sets resume mode/auto-resume state, and returns whether worktrees must remain pinned.
 func (c *child) settle(e *entry) bool {
 	d := c.durable
 	if d == nil || e == nil {
@@ -441,7 +413,7 @@ func (c *child) settle(e *entry) bool {
 	if !d.flush(ctx) {
 		return false
 	}
-	// Judged on the cause recordStop writes, a shutdown mark included, so the tree stays exactly when the record pins it
+	// Check stored stop cause so tree pinning matches recordStop.
 	cause := ""
 	if store, err := c.a.store(); err == nil {
 		if stored, err := store.Subagents().Subagent(ctx, d.profile, d.id); err == nil && stored != nil {
@@ -470,10 +442,7 @@ func (c *child) settle(e *entry) bool {
 	return true
 }
 
-// recordStop writes the outcome of the subagent's run once its cleanup ran: how it ended, how it may resume, the folder it ended in and the
-// trees it pins, whether the stop promised an automatic resume or why those gave up, with the limits of the profile applied in the same
-// write. A run whose start never got recorded writes nothing, since a record without its goal, route and owners can't be continued, and a
-// continue it held the record for hands the record back.
+// recordStop writes the final outcome and pin paths, or returns the claim if start never flushed.
 func (c *child) recordStop(e *entry) {
 	d := c.durable
 	if d == nil {
@@ -502,12 +471,12 @@ func (c *child) recordStop(e *entry) {
 	for range casTries {
 		stored, err := subs.Subagent(ctx, d.profile, d.id)
 		if err != nil {
-			log.Warn().Str("subagent", d.id).Err(err).Msg("The record of a stopped subagent could not be read")
+			log.Warn().Str("subagent", d.id).Err(err).Msg("Failed to read stopped subagent record")
 			return
 		}
 		record := documentOf(stored)
 		if session != "" {
-			// The segment it stopped in: a compression of its session continued it in a new one
+			// Update session ID in case compaction rotated segments.
 			record.Set(recordSession, session)
 		}
 		record.Set(authority.AutoPromisedKey, d.promised)
@@ -526,23 +495,21 @@ func (c *child) recordStop(e *entry) {
 		write := stoppedWrite(ctx, record, e, a.stopCause(cause), cmp.Or(d.cwd, c.cwd()), nil, limits, owner)
 		written, err := subs.PutSubagent(ctx, d.profile, d.id, write, stored, &limits, time.Time{})
 		if err != nil {
-			log.Warn().Str("subagent", d.id).Err(err).Msg("The outcome of a subagent could not be recorded")
+			log.Warn().Str("subagent", d.id).Err(err).Msg("Failed to record subagent outcome")
 			return
 		}
 		if written {
-			// The scheduler plans for the resume the stop promised
+			// Wake the auto-resume scheduler if a resume was promised.
 			if d.promised {
 				a.async.auto.rouse()
 			}
 			return
 		}
 	}
-	log.Warn().Str("subagent", d.id).Msg("The record of a subagent kept moving, so its outcome was not recorded")
+	log.Warn().Str("subagent", d.id).Msg("Subagent record changed concurrently; skipping outcome write")
 }
 
-// handBackClaim hands back the record a continue claimed for a run that never recorded its start: to the state it was claimed from, its
-// debt as the claim left it, or as stopped with no debt for an automatic run its parent stopped before it ran, which never resumes on its
-// own then. The caller holds d.mu
+// handBackClaim restores a claimed record to its prior state when start failed (d.mu held).
 func (d *durable) handBackClaim(c *child) {
 	if d.claimed == "" {
 		return
@@ -555,8 +522,7 @@ func (d *durable) handBackClaim(c *child) {
 	c.a.handBack(d.profile, d.id, state, promised, c.a.processKey())
 }
 
-// releaseUnstarted lets go of a subagent whose run never started: everything it holds, and the record a continue claimed for it, handed
-// back as the stop of a run that never recorded its start hands it back
+// releaseUnstarted cleans up resources and returns any claimed record for an unstarted subagent.
 func (c *child) releaseUnstarted() {
 	c.cleanup()
 	d := c.durable
@@ -569,8 +535,7 @@ func (c *child) releaseUnstarted() {
 	d.handBackClaim(c)
 }
 
-// stopCause returns the stop cause of a run that ends now: StopShutdown while icebath shuts down, which a later process resumes, and
-// otherwise the cause the record was given, such as the mark of a shutdown that stopped it.
+// stopCause returns StopShutdown during agent shutdown, or stored otherwise.
 func (a *Agent) stopCause(stored string) string {
 	if a.ctx.Err() != nil {
 		return authority.StopShutdown
@@ -578,8 +543,7 @@ func (a *Agent) stopCause(stored string) string {
 	return stored
 }
 
-// classify returns what a stopped subagent's entry makes of its record: resumable, pinned, with how it may resume and when an attempt at a
-// time is due; completed; or stopped, by a person or its parent, with no pin.
+// classify maps an exit entry and stop cause to subagent state, resume mode, and next retry time.
 func classify(e *entry, cause string) (authority.SubagentState, string, time.Time) {
 	switch e.Status {
 	case "completed":
@@ -595,7 +559,7 @@ func classify(e *entry, cause string) (authority.SubagentState, string, time.Tim
 		return authority.SubagentResumable, resumeOnBoot, time.Time{}
 	}
 	reason := e.FailureReason
-	// A limit that said when it lifts is tried again then
+	// Retry at the provider's reset time when available.
 	if e.FailureResetsAt != nil && resumeAtResets[reason] {
 		return authority.SubagentResumable, resumeAt, time.UnixMilli(int64(*e.FailureResetsAt * 1000))
 	}
@@ -610,9 +574,7 @@ func classify(e *entry, cause string) (authority.SubagentState, string, time.Tim
 	return authority.SubagentResumable, how.mode, next
 }
 
-// stoppedWrite returns the stopped record of a run as the record and the entry give it: its outcome, how it may resume, the folder it
-// ended in, its worktree as the entry reports it and the trees it pins, which pins gives when they were found before the write and the
-// trees are found now otherwise. A resumable record stays pinned while it pins a tree, for the TTL of the limits.
+// stoppedWrite constructs the SubagentWrite for a stopped record and computes its pinned worktrees.
 func stoppedWrite(ctx context.Context, record *jsonx.Object, e *entry, cause, cwd string, pins []string, limits authority.SubagentLimits,
 	owner string) authority.SubagentWrite {
 	state, mode, next := classify(e, cause)
@@ -632,7 +594,7 @@ func stoppedWrite(ctx context.Context, record *jsonx.Object, e *entry, cause, cw
 	record.Set(recordUsage, nil)
 	record.Set(recordStoppedAt, unixSeconds(now))
 	if state == authority.SubagentResumable && !jsonx.Truthy(record.Value(recordFirstStop)) {
-		// The automatic resume deadline counts from the first stop, across every continued run
+		// Count auto-resume deadline from the first stop across continuations.
 		record.Set(recordFirstStop, unixSeconds(now))
 	}
 	if report := reportOf(e.Worktree); report != nil {
@@ -659,9 +621,7 @@ func stoppedWrite(ctx context.Context, record *jsonx.Object, e *entry, cause, cw
 		Document: record, Expires: now.Add(limits.TTL)}
 }
 
-// markShutdown marks every running record this process holds, in every profile, as stopped by the shutdown, before the shutdown stops
-// those runs. Each then reads as a restart that a later process resumes, not as a stop of a person, however its run ends, a kill partway
-// through the unwinding included.
+// markShutdown flags all locally owned inflight subagent records as stopped by shutdown.
 func (a *Agent) markShutdown(ctx context.Context) {
 	store, err := a.store()
 	if err != nil {
@@ -670,22 +630,19 @@ func (a *Agent) markShutdown(ctx context.Context) {
 	marked, err := store.Subagents().MarkShutdown(context.WithoutCancel(ctx), a.processKey())
 	switch {
 	case err != nil:
-		log.Warn().Err(err).Msg("The running subagents could not be marked as stopped by the shutdown, so they read as stopped by a person")
+		log.Warn().Err(err).Msg("Failed to mark running subagents as stopped by shutdown")
 	case marked > 0:
-		log.Info().Msgf("Marked %s as stopped by the shutdown", strs.Count(marked, "running subagent"))
+		log.Info().Msgf("Marked %s as stopped by shutdown", strs.Count(marked, "running subagent"))
 	}
 }
 
-// The boot recovery of one record whose process is gone: the record as read, and the stopped record the recovery writes while that
-// process still holds the row
+// recoveredSubagent pairs a dead-process subagent row with its finalized recovery write.
 type recoveredSubagent struct {
 	stored *authority.Subagent
 	write  authority.SubagentWrite
 }
 
-// recoveredSubagents returns the boot recovery of every running or claimed record of the profile whose process is gone, by id: each
-// becomes resumable with an unknown outcome, or as stopped by a shutdown when one was marked, pinned on where it last was. The git reads
-// behind the pins run here, before any write, and the recovery writes a record only while the process that is gone still holds it.
+// recoveredSubagents builds recovery writes for inflight profile subagents after their owner processes exit.
 func (a *Agent) recoveredSubagents(ctx context.Context, profile string) map[string]recoveredSubagent {
 	store, err := a.store()
 	if err != nil {
@@ -694,7 +651,7 @@ func (a *Agent) recoveredSubagents(ctx context.Context, profile string) map[stri
 	ctx = context.WithoutCancel(ctx)
 	rows, err := store.Subagents().InflightSubagents(ctx, profile)
 	if err != nil {
-		log.Warn().Str("profile", profile).Err(err).Msg("The running subagents of the profile could not be read")
+		log.Warn().Str("profile", profile).Err(err).Msg("Failed to read inflight subagents for profile")
 		return nil
 	}
 	limits := a.subagentLimits(profile)
@@ -711,8 +668,7 @@ func (a *Agent) recoveredSubagents(ctx context.Context, profile string) map[stri
 	return out
 }
 
-// subagentRecoveries returns the recovery writes of the recovered records, in the order of their ids, for RecoverDelegations, each of the
-// promised ids stamped promised: the scheduler resumes each of them or reports its one failure (bootNotice).
+// subagentRecoveries converts recovered records into sorted authority.SubagentRecovery writes.
 func subagentRecoveries(recovered map[string]recoveredSubagent, promised []string) []authority.SubagentRecovery {
 	out := make([]authority.SubagentRecovery, 0, len(recovered))
 	for _, id := range slices.Sorted(maps.Keys(recovered)) {
@@ -726,9 +682,7 @@ func subagentRecoveries(recovered map[string]recoveredSubagent, promised []strin
 	return out
 }
 
-// continuableOf returns the subagents of the background unit that its parent can continue once the boot recovery landed, oldest created
-// first: the ones the recovery finishes as resumable, and the ones that recorded their own resumable stop before their process went away.
-// A record whose TTL passed is left out, as the limits of the recovery expire it.
+// continuableOf returns non-expired resumable subagent IDs for unit, ordered oldest first.
 func (a *Agent) continuableOf(ctx context.Context, profile, unit string, recovered map[string]recoveredSubagent) []string {
 	store, err := a.store()
 	if err != nil {
@@ -741,7 +695,7 @@ func (a *Agent) continuableOf(ctx context.Context, profile, unit string, recover
 	rows := map[string]kept{}
 	ids, err := subs.ContinuableSubagents(ctx, profile, unit)
 	if err != nil {
-		log.Debug().Str("delegation", unit).Err(err).Msg("The continuable subagents of a background delegation could not be read")
+		log.Debug().Str("delegation", unit).Err(err).Msg("Failed to read continuable subagents for background delegation")
 	}
 	for _, id := range ids {
 		if _, ok := recovered[id]; ok {
@@ -767,8 +721,7 @@ func (a *Agent) continuableOf(ctx context.Context, profile, unit string, recover
 	return live
 }
 
-// abandonedEntry returns the entry and the stop cause of a run whose process is gone: interrupted by the shutdown that marked it, and an
-// unknown outcome otherwise
+// abandonedEntry returns the exit entry and stop cause for an orphaned subagent record.
 func abandonedEntry(row *authority.Subagent) (*entry, string) {
 	if row.StopCause == authority.StopShutdown {
 		return &entry{Status: "interrupted"}, row.StopCause
@@ -776,13 +729,12 @@ func abandonedEntry(row *authority.Subagent) (*entry, string) {
 	return &entry{Status: "unknown"}, row.StopCause
 }
 
-// ownerLive reports whether the process with the key runs: this process, or one that holds the lock of its record. An empty key is no
-// process
+// ownerLive reports whether owner process key is currently running.
 func (a *Agent) ownerLive(key string) bool {
 	return key != "" && (key == a.processKey() || running.Live(a.config.Dir(), key))
 }
 
-// livePins returns where a running or claimed record works now and where its run before stopped, found without the memo of the sweep
+// livePins collects active worktree pin paths for a running or claimed record.
 func (a *Agent) livePins(ctx context.Context, record *jsonx.Object) []string {
 	if a.worktrees != nil {
 		return a.worktrees.LivePins(ctx, record, false)
@@ -797,8 +749,7 @@ func (a *Agent) livePins(ctx context.Context, record *jsonx.Object) []string {
 	return slices.Compact(pins)
 }
 
-// reclaimRecord finishes a running or claimed record whose process went away after the boot recovery of this process ran, as that
-// recovery would, and returns the record it wrote. nil while its process runs, and when the row moved
+// reclaimRecord finalizes an orphaned inflight record if its owner process exited.
 func (a *Agent) reclaimRecord(ctx context.Context, profile string, record *authority.Subagent) *authority.Subagent {
 	if a.ownerLive(record.Owner) {
 		return nil
@@ -833,10 +784,7 @@ func (a *Agent) reclaimRecord(ctx context.Context, profile string, record *autho
 	return nil
 }
 
-// handBack returns a claimed record that no run started from to the state, with promised as its debt when given, held by the owner when
-// one is given. A hand-back that does not commit is queued for the scheduler, which tries it again at each pass and handBackRetry after
-// it failed while this process runs, since a row this live process holds as claimed is one that neither a continue, the scheduler nor
-// the boot recovery takes.
+// handBack returns a claimed record to its prior state, queueing retries if the store write fails.
 func (a *Agent) handBack(profile, id string, state authority.SubagentState, promised *bool, owner string) {
 	h := handBack{profile: profile, id: id, state: state, promised: promised, owner: owner}
 	if a.handBackNow(h) {
@@ -845,38 +793,35 @@ func (a *Agent) handBack(profile, id string, state authority.SubagentState, prom
 	a.async.auto.owe(h)
 }
 
-// handBackNow tries one hand-back and reports whether it committed
+// handBackNow attempts a single hand-back write and returns true on success.
 func (a *Agent) handBackNow(h handBack) bool {
 	store, err := a.store()
 	if err != nil {
 		return false
 	}
 	if err := store.Subagents().HandBackSubagent(context.WithoutCancel(a.ctx), h.profile, h.id, h.state, h.promised, h.owner); err != nil {
-		log.Warn().Str("subagent", h.id).Err(err).Msg("A subagent record held for a continue could not be handed back, so it is tried again")
+		log.Warn().Str("subagent", h.id).Err(err).Msg("Failed to hand back claimed subagent record; will retry")
 		return false
 	}
 	return true
 }
 
-// notContinuable is the refusal for a subagent id that names no finished subagent the session can continue
+// notContinuable returns the error message for an unknown or unowned subagent ID.
 func notContinuable(id string) string {
 	return fmt.Sprintf("No finished subagent '%s' in this conversation's spawn tree can be continued (unknown id, not yours, or no longer "+
 		"retained). Spawn a new task instead.", id)
 }
 
-// notContinued is the refusal for a continue that failed before its dispatch, with what failed
+// notContinued formats a pre-dispatch continuation failure message.
 func notContinued(id string, err error) string {
 	return fmt.Sprintf("Could not continue subagent '%s': %v", id, err)
 }
 
-// continueSubagent carries out delegate_task(action='continue'): the finished subagent runs the message as its next turn on its own
-// conversation, in the folder and worktree it stopped in, as a new one-task call that goes where a spawn of the call goes. It returns what
-// a spawn returns, or the refusal of a continue refused before anything ran, which gives the claimed record back. The scheduler's continue
-// (how.auto) takes over the claim the scheduler made rather than claiming the record, and only ever runs in the background.
+// continueSubagent handles delegate_task(action='continue'), claiming and dispatching a finished subagent.
 func (a *Agent) continueSubagent(ctx context.Context, parent *run, call *tools.Call, how delegating) string {
 	id, message := strings.TrimSpace(argText(call.Args, "subagent_id")), strings.TrimSpace(argText(call.Args, "message"))
 	if id == "" || message == "" {
-		return errorResult("action='continue' requires subagent_id (a finished child of yours) and a non-empty 'message' (its next instruction).")
+		return errorResult("action='continue' requires subagent_id (a finished child subagent) and a non-empty 'message' (its next instruction).")
 	}
 	if call.Env.OneShot {
 		return errorResult("action='continue' is unavailable in one-shot sessions. Spawn a new task instead.")
@@ -896,7 +841,7 @@ func (a *Agent) continueSubagent(ctx context.Context, parent *run, call *tools.C
 	var record *authority.Subagent
 	refusal, owner := "", ""
 	if how.auto {
-		// The scheduler's claim of the record, which this process holds and the refusal hands back to resumable with its promise
+		// Claim held by the scheduler (handBack restores auto-resume promise on failure).
 		if record, owner = a.takeClaim(ctx, profile, id), a.processKey(); record == nil {
 			refusal = authority.AutoResumeCancelled
 		}
@@ -915,9 +860,7 @@ func (a *Agent) continueSubagent(ctx context.Context, parent *run, call *tools.C
 	return result
 }
 
-// claimRecord takes the record of a finished subagent the session owns for a continue, after the limits of the profile ran: the move to
-// claimed is one guarded write, so two continues never run one conversation at once. It returns the record as it was before the claim, or
-// nil with the refusal, empty for a record that is not there or not the session's to continue.
+// claimRecord atomically claims a finished owned subagent record for continuation.
 func (a *Agent) claimRecord(ctx context.Context, profile, id, session string, lineage func() []string) (*authority.Subagent, string) {
 	store, err := a.store()
 	if err != nil {
@@ -949,15 +892,12 @@ func (a *Agent) claimRecord(ctx context.Context, profile, id, session string, li
 	return record, ""
 }
 
-// resumeSubagent rebuilds the subagent of the claimed record on the newest session of its conversation and dispatches the message to it
-// as a spawn's task is dispatched. It returns the result of the call, or an empty one and the refusal when nothing ran. The scheduler has
-// no turn to join a result into, so its continue goes to the background or is refused, and the parent has the last word right before the
-// dispatch: a stop of it since the claim lets go of the rebuilt subagent and refuses the continue.
+// resumeSubagent rebuilds and dispatches a continued subagent on its latest session segment.
 func (a *Agent) resumeSubagent(ctx context.Context, parent *run, call *tools.Call, how delegating, record *authority.Subagent,
 	message string) (string, string) {
 	doc := record.Document
 	id := record.ID
-	// The route is rebuilt from the record first, as the claim does upstream, and the rest is checked on the route it lands on
+	// Rebuild route before validating placement and dispatching.
 	session := textOf(doc.Value(recordSession))
 	request, routed := doc.Value(recordRoute).(*jsonx.Object)
 	if session == "" || !routed {
@@ -985,7 +925,7 @@ func (a *Agent) resumeSubagent(ctx context.Context, parent *run, call *tools.Cal
 	if err != nil {
 		return "", notContinued(id, err)
 	}
-	// A compression of its session since the record was written continued the subagent in a newer session
+	// Follow compaction lineage to the newest session segment.
 	if tip, err := store.Tip(ctx, session); err == nil && tip != "" {
 		session = tip
 	}
@@ -1025,11 +965,11 @@ func (a *Agent) resumeSubagent(ctx context.Context, parent *run, call *tools.Cal
 			cancelled, err = store.Subagents().ConfirmAutoStart(context.WithoutCancel(ctx), cfg.Profile(), id)
 		}
 		if err != nil {
-			// The start record gives the parent its last word as well, so a confirmation that could not be read stops nothing here
-			log.Warn().Str("subagent", id).Err(err).Msg("The start of a resumed subagent could not be confirmed before its dispatch")
+			// Proceed even if confirmation read fails, since start record also checks parent stop state.
+			log.Warn().Str("subagent", id).Err(err).Msg("Failed to confirm resumed subagent start before dispatch")
 		}
 		if cancelled != "" {
-			// The record is the parent's now: the rebuilt subagent goes with nothing handed back
+			// Parent claimed the record, so release without returning it.
 			c.durable.mu.Lock()
 			c.durable.claimed = ""
 			c.durable.mu.Unlock()
@@ -1043,10 +983,7 @@ func (a *Agent) resumeSubagent(ctx context.Context, parent *run, call *tools.Cal
 	return tools.JSON(a.execute(ctx, b, true)), ""
 }
 
-// resumeChild makes the subagent of the claimed record ready to run again on its session, as spawn makes a new one: an execution of kind
-// child registered on that session outside the reservations of the turn, its run held by its task, its prompt rebuilt from its original
-// task, and its terminal starting in the folder it stopped in, in the worktree it stopped in. A subagent whose provider or address changed
-// since it stopped is refused, as its conversation would go elsewhere. Everything made for it is let go again when it can't start.
+// resumeChild initializes a child run on its saved session, working directory, and worktree.
 func (a *Agent) resumeChild(ctx context.Context, b *batch, p *placement, record *authority.Subagent, session string) (*child, error) {
 	ctx = context.WithoutCancel(ctx)
 	parent, doc := b.parent, record.Document
@@ -1076,7 +1013,7 @@ func (a *Agent) resumeChild(ctx context.Context, b *batch, p *placement, record 
 			c.keeps[name] = true
 		}
 	}
-	// The subagent picks up where it stopped: its last folder and its own worktree, each while it is still there
+	// Restore last working directory and worktree if they still exist.
 	workspace := cmp.Or(textOf(doc.Value(recordWorkspace)), a.workspace(parent, b.cfg, b.call.Env.Cwd))
 	directory := textOf(doc.Value(authority.CwdKey))
 	if !fsx.IsDir(directory) {
@@ -1118,11 +1055,11 @@ func (a *Agent) resumeChild(ctx context.Context, b *batch, p *placement, record 
 		Proof: secret, Process: a.processKey()})
 	if err != nil {
 		log.Warn().Str("session", session).Str("execution", execution).Err(err).
-			Msg("The stream of a continued subagent could not be opened, so its execution ends with this process")
+			Msg("Failed to open worker stream for continued subagent; binding to process lifetime")
 		return nil, err
 	}
 	c.stream = stream
-	// Marked before its run is made, so no room made for another session and no grace lets go of the run before the task holds it
+	// Mark as subagent before creating run so idle cleanup does not evict it.
 	c.marked = session
 	a.subagentOf(session, true)
 	undo := func() {
@@ -1139,7 +1076,7 @@ func (a *Agent) resumeChild(ctx context.Context, b *batch, p *placement, record 
 	}
 	ranOn, ranModel, ranEffort := textOf(doc.Value(recordProvider)), textOf(doc.Value(recordModel)), textOf(doc.Value(recordEffort))
 	holder := parent.heldBy()
-	// A continued subagent shares the provider cache scope of the subagents of the agent that continues it, as a spawned one does
+	// Share the parent's sibling cache scope.
 	scope := transport.Sibling(a.cacheScope(ctx, parent))
 	r.mu.Lock()
 	r.child, r.client, r.provider, r.model, r.effort, r.holder = c, parent.shell(), cmp.Or(ranOn, got.GetProvider()), cmp.Or(ranModel,
@@ -1173,7 +1110,7 @@ func (a *Agent) resumeChild(ctx context.Context, b *batch, p *placement, record 
 	}
 	c.durable = &durable{profile: record.Profile, id: record.ID, origin: origin, claimed: record.State, spec: spec}
 	a.tree.add(c)
-	// Guidance the user sent the reply running that its agent has not read yet reaches the continued subagent at its first step too
+	// Propagate pending parent steers to the continued subagent.
 	c.inherit()
 	c.publish(c.event("spawn_requested"))
 	a.hooks.Fire(ctx, b.cfg, hooks.SubagentStarted{Parent: hooks.Optional(parent.sessionID()), ParentTurn: hooks.TurnOf(ctx).ID,
@@ -1182,8 +1119,7 @@ func (a *Agent) resumeChild(ctx context.Context, b *batch, p *placement, record 
 	return c, nil
 }
 
-// spec returns what a continue rebuilds the subagent from: its original goal, context and toolsets, the routing request of its task, empty
-// for the default route and null for a route its caller gave, which only that caller can give again, and the workspace its prompt names
+// spec builds the persistent task and routing spec saved in the subagent record.
 func (c *child) spec(b *batch) *jsonx.Object {
 	spec := jsonx.NewObject()
 	t := &task{}
@@ -1212,7 +1148,7 @@ func (c *child) spec(b *batch) *jsonx.Object {
 	return spec
 }
 
-// ran returns what the subagent runs on, kept in its record for its rebuild: the provider, model and effort of its run
+// ran captures the subagent's active provider, model, and effort.
 func (c *child) ran() *jsonx.Object {
 	if c.r == nil {
 		return jsonx.NewObject(recordProvider, nil, recordModel, nullable(c.model), recordEffort, nil)
@@ -1223,9 +1159,7 @@ func (c *child) ran() *jsonx.Object {
 		nullable(c.r.effort))
 }
 
-// endpoint returns the provider the subagent runs on and the SHA-256 of the exact address of its route, which a continue compares to refuse
-// a subagent whose route moved. The address itself is never stored, as it may carry a key. A route a backend runs its own way is the route
-// of its placement, and any other the route of its session's next call. Null when the route can't be told
+// endpoint returns the provider and hashed base URL for verifying route stability across continuations.
 func (c *child) endpoint() any {
 	var route provider.Route
 	if c.place != nil && c.place.fixed != nil {
@@ -1245,8 +1179,7 @@ func (c *child) endpoint() any {
 	return []any{route.Provider, address}
 }
 
-// owners returns the sessions that own the subagent's record, whose agents may continue it: the session that delegated to it and every
-// session above that one in the spawn tree
+// owners returns the session IDs in c's ancestry that may continue it.
 func (c *child) owners() []string {
 	var out []string
 	r := c.parent
@@ -1265,7 +1198,7 @@ func (c *child) owners() []string {
 	return out
 }
 
-// cwd returns the folder the subagent's commands last ended in, resolved, empty while it has none
+// cwd returns the resolved working directory for c's terminal session, or empty.
 func (c *child) cwd() string {
 	if c.a.terminal == nil || c.r == nil {
 		return ""
@@ -1277,7 +1210,7 @@ func (c *child) cwd() string {
 	return fsx.Resolved(folder)
 }
 
-// documentOf returns a copy of the record's document to write, an empty one for no record
+// documentOf returns a mutable copy of record's JSON document.
 func documentOf(record *authority.Subagent) *jsonx.Object {
 	if record == nil || record.Document == nil {
 		return jsonx.NewObject()
@@ -1285,7 +1218,7 @@ func documentOf(record *authority.Subagent) *jsonx.Object {
 	return record.Document.Clone()
 }
 
-// field returns the value at key in the record's document, nil for no record
+// field returns record's document field at key, or nil.
 func field(record *authority.Subagent, key string) any {
 	if record == nil {
 		return nil
@@ -1293,7 +1226,7 @@ func field(record *authority.Subagent, key string) any {
 	return record.Document.Value(key)
 }
 
-// reportOf returns the worktree report of an entry as the record keeps it, nil for none
+// reportOf marshals a worktreeReport into a jsonx.Object, or nil.
 func reportOf(report *worktreeReport) *jsonx.Object {
 	if report == nil {
 		return nil
@@ -1310,7 +1243,7 @@ func reportOf(report *worktreeReport) *jsonx.Object {
 	return object
 }
 
-// plain returns a value of a task as the record keeps it, as JSON reads it back
+// plain normalizes a value via JSON round-trip for record storage.
 func plain(v any) any {
 	data, err := json.Marshal(v)
 	if err != nil {
@@ -1323,13 +1256,13 @@ func plain(v any) any {
 	return decoded
 }
 
-// textOf returns a text value of a record, empty for any other value
+// textOf returns a string value from a record, or empty.
 func textOf(v any) string {
 	text, _ := v.(string)
 	return text
 }
 
-// nullable returns the text, or null for an empty one
+// nullable returns text, or nil if empty.
 func nullable(text string) any {
 	if text == "" {
 		return nil
@@ -1337,7 +1270,7 @@ func nullable(text string) any {
 	return text
 }
 
-// nilIfNone returns the object, or null for none
+// nilIfNone returns object, or nil if nil.
 func nilIfNone(object *jsonx.Object) any {
 	if object == nil {
 		return nil
@@ -1345,7 +1278,7 @@ func nilIfNone(object *jsonx.Object) any {
 	return object
 }
 
-// nilIfEmpty returns the list as the record keeps it, or null for an empty one
+// nilIfEmpty returns list as a slice, or nil if empty.
 func nilIfEmpty(list []string) any {
 	if len(list) == 0 {
 		return nil
@@ -1353,7 +1286,7 @@ func nilIfEmpty(list []string) any {
 	return listOf(list)
 }
 
-// listOf returns the strings as a list of a record
+// listOf converts a string slice to []any for record storage.
 func listOf(list []string) []any {
 	out := make([]any, len(list))
 	for i, item := range list {

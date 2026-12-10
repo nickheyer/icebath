@@ -5,124 +5,121 @@ package icebath.plugins.hooks.v1;
 import "google/protobuf/duration.proto";
 import "google/protobuf/timestamp.proto";
 
-// The user's shell hooks and outbound webhooks of a profile: what they are, whether each may run, changing them and running them on sample
-// events. The page of Hooks, the hooks commands and the settings service end in the same functions. Each change is answered with the hooks
-// after it and what was done
+// Manages profile shell hooks and outbound webhooks: listing, editing, approval, validation, and test execution.
 service HooksService {
-  // Every shell hook and outbound webhook of the profile, with the events a hook may be set on
+  // Lists all configured shell hooks, webhooks, hook folders, and supported event points.
   rpc List(ListRequest) returns (ListResponse);
-  // Adds a hook to an event, allowed too when the user who adds it agrees to it
+  // Adds a shell hook to an event and optionally approves it.
   rpc Add(AddRequest) returns (ChangeResponse);
-  // Changes fields of a hook
+  // Updates fields on an existing shell hook.
   rpc Edit(EditRequest) returns (ChangeResponse);
-  // Takes a hook out of the settings
+  // Removes a shell hook from settings.
   rpc Remove(RemoveRequest) returns (ChangeResponse);
-  // Lets a hook run
+  // Approves a shell hook command to run.
   rpc Allow(AllowRequest) returns (ChangeResponse);
-  // Takes every approval of a hook's command off the allowlist, the hook staying in the settings
+  // Revokes approval for a hook command while keeping its configuration.
   rpc Revoke(RevokeRequest) returns (ChangeResponse);
-  // Runs hooks of an event once on its sample event: the one the command names, or every one of the event whose matcher names the tool
+  // Executes matching hooks for an event against a sample payload.
   rpc Test(TestRequest) returns (TestResponse);
-  // Checks one hook, or every hook: whether its script can run, is allowed, is unchanged since and answers well
+  // Validates hook scripts, approvals, modification state, and sample execution.
   rpc Check(CheckRequest) returns (CheckResponse);
-  // Allows every hook the profile's settings set, as a launch that accepts every hook does
+  // Approves all hooks currently configured in profile settings.
   rpc Accept(AcceptRequest) returns (AcceptResponse);
-  // Adds an address the events are posted to
+  // Adds an outbound webhook endpoint.
   rpc AddWebhook(AddWebhookRequest) returns (ChangeResponse);
-  // Changes one field of a webhook
+  // Updates a single field on an outbound webhook.
   rpc EditWebhook(EditWebhookRequest) returns (ChangeResponse);
-  // Takes a webhook out of the settings
+  // Removes an outbound webhook from settings.
   rpc RemoveWebhook(RemoveWebhookRequest) returns (ChangeResponse);
-  // Posts a sample event to a webhook now and says how its address answered
+  // Sends a sample event payload to a webhook and reports the HTTP response.
   rpc TestWebhook(TestWebhookRequest) returns (TestWebhookResponse);
-  // Lets a hook folder run for what its HOOK.yaml and the files its command names hold now
+  // Approves a hook folder for its current HOOK.yaml and referenced files.
   rpc AllowFolder(FolderRequest) returns (ChangeResponse);
-  // Takes the approval of a hook folder off the allowlist, the folder staying where it is
+  // Revokes approval for a hook folder while leaving files intact.
   rpc RevokeFolder(FolderRequest) returns (ChangeResponse);
-  // Turns a hook folder on or off for the profile, the folder and its approval kept
+  // Enables or disables a hook folder for the profile while keeping its approval.
   rpc SwitchFolder(SwitchFolderRequest) returns (ChangeResponse);
-  // Runs a hook folder once on a sample of one of its events and says how it ended
+  // Executes a hook folder against a sample event.
   rpc TestFolder(TestFolderRequest) returns (TestResponse);
 }
 
-// The last run of a hook and its last failure
+// Execution telemetry from the most recent hook invocation.
 message LastRun {
   google.protobuf.Timestamp at = 1;
   google.protobuf.Duration took = 2;
-  // How it ended: ok, failed or timed_out
+  // Outcome status: ok, failed, or timed_out.
   string outcome = 3;
-  // When it last failed or ran out of time, and why in a line, none while it never did
+  // Timestamp and single-line summary of the most recent failure or timeout; unset if never failed.
   google.protobuf.Timestamp failed_at = 4;
   string failure = 5;
-  // Runs up to the last that failed, and that ran out of time, each in a row
+  // Consecutive failures and timeouts leading up to the latest failure.
   int32 failures = 6;
   int32 lates = 7;
-  // Runs so far
+  // Total execution count.
   int32 runs = 8;
 }
 
-// One hook folder: a folder holding a HOOK.yaml that names the events its command runs on
+// Directory-based hook containing a HOOK.yaml manifest.
 message Folder {
-  // Name of its folder, which names it in every change
+  // Directory name used to identify the hook folder in mutations.
   string name = 1;
-  // What its HOOK.yaml calls it, and what it says it does
+  // Display title and description from HOOK.yaml.
   string title = 2;
   string description = 3;
   string path = 4;
-  // Where it comes from: profile for the hooks folder of the profile, shared for the one every profile shares
+  // Source scope: "profile" or "shared".
   string from = 5;
-  // Events as its HOOK.yaml names them
+  // Event names declared in HOOK.yaml.
   repeated string events = 6;
   string command = 7;
-  // Seconds its command may take
+  // Execution timeout in seconds.
   int32 timeout = 8;
-  // The profile turned it off, so it does not run
+  // True if disabled in profile settings.
   bool off = 9;
-  // Allowed for what it holds now. Allowed for what it held before and changed since, so it does not run until allowed again; running
-  // though nobody allowed it, because Run without asking lets every hook run
+  // Approval state: allowed for current contents, modified since prior approval, or running unapproved via auto-accept.
   bool allowed = 10;
   bool changed = 11;
   bool unasked = 12;
-  // When it was allowed, none when not known
+  // Approval timestamp; unset if unknown.
   google.protobuf.Timestamp approved_at = 13;
-  // How it stands in the words every page and command shows: Allowed, Not allowed, Changed since you allowed it, Off or Can't be read
+  // Human-readable status label: "Allowed", "Not allowed", "Changed since you allowed it", "Off", or "Can't be read".
   string state = 14;
-  // Why its HOOK.yaml declares no hook, empty when it does
+  // Validation error preventing HOOK.yaml from loading; empty when valid.
   string problem = 15;
-  // What was read otherwise than written, each a sentence
+  // Normalization or fallback warnings emitted while loading.
   repeated string notes = 16;
-  // Its last run, absent while it never ran
+  // Most recent execution record; unset if never run.
   LastRun last = 17;
-  // Events of its that nothing in this icebath fires, so it never runs on them
+  // Declared events that are never emitted by this runtime.
   repeated string unfired = 18;
 }
 
-// One place a hook point is fired from: the feature whose moment it is, and that moment, as a user reads them
+// Runtime emission site for a hook point.
 message Site {
   string by = 1;
   string when = 2;
 }
 
-// One hook point as a user is told of it: what a hook set on it receives, what its answer may do and what fires it
+// Documentation and schema details for a hook point.
 message Point {
   string name = 1;
-  // The event a hook receives, as JSON: an example of every field it holds
+  // Example JSON payload delivered to hooks.
   string example = 2;
-  // What a hook's answer may do there, each a line with the JSON a command prints for it. None for a point that only tells
+  // Supported directive responses with example JSON output; empty for notification-only points.
   repeated string answers = 3;
-  // Where this icebath fires it. None for a point nothing here fires, whose hooks never run
+  // Runtime sites that emit this event; empty if nothing fires this hook point.
   repeated Site sites = 4;
 }
 
 message FolderRequest {
-  // Profile whose allowlist, the one in use when empty
+  // Profile name; defaults to the active profile when empty.
   string profile = 1;
-  // The hook folder, by the name of its folder
+  // Hook folder directory name.
   string name = 2;
 }
 
 message SwitchFolderRequest {
-  // Profile whose settings, the one in use when empty
+  // Profile name; defaults to the active profile when empty.
   string profile = 1;
   string name = 2;
   bool on = 3;
@@ -131,116 +128,115 @@ message SwitchFolderRequest {
 message TestFolderRequest {
   string profile = 1;
   string name = 2;
-  // Event as its HOOK.yaml names it, its first when empty
+  // Event name from HOOK.yaml; defaults to the first declared event when empty.
   string event = 3;
 }
 
 message ListRequest {
-  // Profile to read, the one in use when empty
+  // Profile name; defaults to the active profile when empty.
   string profile = 1;
 }
 
-// One shell hook: the event it runs on, its command and whether it may run
+// Configured shell hook entry.
 message Hook {
   string event = 1;
   string command = 2;
-  // Pattern of the tools it is for, empty for every tool or an event that is not about tools
+  // Tool name matcher pattern; empty for all tools or non-tool events.
   string matcher = 3;
-  // Seconds its command may take
+  // Execution timeout in seconds.
   int32 timeout = 4;
-  // A failure of its command blocks the call it was asked about
+  // True if command failure blocks the guarded operation.
   bool fail_closed = 5;
   bool allowed = 6;
-  // When it was allowed, none when not known
+  // Approval timestamp; unset if unknown.
   google.protobuf.Timestamp approved_at = 7;
-  // Its script changed since it was allowed, with the time it was changed last then and the time now, each none when not known
+  // Script modification tracking relative to the approved version.
   bool changed = 8;
   google.protobuf.Timestamp changed_was = 9;
   google.protobuf.Timestamp changed_now = 10;
-  // How it stands in the words every page and command shows: Allowed, Not allowed, or Changed since you allowed it
+  // Human-readable status label: "Allowed", "Not allowed", or "Changed since you allowed it".
   string state = 11;
-  // Its event is fired for each tool call, so it may name the tools it runs for
+  // True if this event fires per tool call and supports a tool matcher.
   bool tool = 12;
-  // What its event guards can be blocked, so a failure of its command may block it
+  // True if this event guards a blockable operation.
   bool blocking = 13;
-  // It runs though nobody allowed it, because Run without asking lets every hook run
+  // True if running without explicit approval under auto-accept.
   bool unasked = 14;
-  // Its last run, absent while it never ran
+  // Most recent execution record; unset if never run.
   LastRun last = 15;
-  // Nothing in this icebath fires its event, so it never runs
+  // True if nothing in this runtime emits the hook's event.
   bool unfired = 16;
 }
 
-// One address events are posted to
+// Configured outbound webhook destination.
 message Webhook {
-  // Its name, its address when it has none
+  // Display name, falling back to the URL when unnamed.
   string label = 1;
   string url = 2;
   repeated string events = 3;
   string matcher = 4;
   int32 timeout = 5;
-  // Posts carry a signature made with its secret
+  // True if requests are signed with a configured secret.
   bool signed = 6;
-  // Its key among the webhooks the settings keep, which no person needs to see
+  // Internal configuration key identifying this webhook.
   string key = 7;
-  // The name it was given, empty for none
+  // Explicit display name; empty if unnamed.
   string name = 8;
-  // The environment variable that holds its secret, empty when none does
+  // Environment variable name storing the signing secret; empty if unset.
   string secret_env = 9;
-  // How it stands in the words every page and command shows: Signed or Not signed
+  // Human-readable status label: "Signed" or "Not signed".
   string state = 10;
-  // One of its events is fired for each tool call, so it may name the tools it posts for
+  // True if any subscribed event fires per tool call.
   bool tool = 11;
-  // Why its posts are not signed though a variable is named for its secret: that variable is not set
+  // Reason signatures are disabled (for example, referenced environment variable is unset).
   string unsigned = 12;
-  // Events of its that nothing in this icebath fires, so it never posts them
+  // Subscribed events never emitted by this runtime.
   repeated string unfired = 13;
 }
 
 message ListResponse {
   repeated Hook hooks = 1;
   repeated Webhook webhooks = 2;
-  // Events a shell hook may be set on
+  // Events supported by shell hooks.
   repeated string events = 3;
-  // Every hook point
+  // All registered hook points.
   repeated string points = 4;
-  // The profile approves every hook without asking, by its auto accept setting or ICEBATH_ACCEPT_HOOKS
+  // True if auto-accept or ICEBATH_ACCEPT_HOOKS approves all hooks automatically.
   bool accept_all = 5;
-  // Names the settings keep hooks under that no shell hook runs on, whose hooks are left out
+  // Settings keys containing ignored hooks that never execute.
   repeated string ignored = 6;
-  // Hook folders of the profile and of every profile, those of the profile first
+  // Hook folders discovered in profile and shared roots, profile folders first.
   repeated Folder folders = 7;
-  // The profile reads hook folders
+  // True if hook folder loading is enabled for this profile.
   bool folders_on = 8;
-  // Where a hook folder is dropped: the hooks folder of the profile, then the one every profile shares
+  // Search roots for hook folders: profile root followed by shared root.
   repeated string roots = 9;
-  // Every hook point with what a hook of it receives, what its answer may do and what fires it, in the order of points
+  // Detailed metadata for every hook point, matching the order of points.
   repeated Point described = 10;
 }
 
 message AddRequest {
-  // Profile whose settings, the one in use when empty
+  // Profile name; defaults to the active profile when empty.
   string profile = 1;
   string event = 2;
   string command = 3;
-  // The tools it runs for, the seconds it may take, and whether its failure blocks. Left to their defaults when empty
+  // Optional tool matcher, timeout in seconds, and fail-closed flag; uses defaults when unset.
   string matcher = 4;
   int32 timeout = 5;
   bool fail_closed = 6;
-  // Allow it too, as the user who adds it agrees to it
+  // Also add the command to the allowlist.
   bool allow = 7;
 }
 
 message EditRequest {
-  // Profile whose settings, the one in use when empty
+  // Profile name; defaults to the active profile when empty.
   string profile = 1;
-  // The hook, by its event and the command it runs now
+  // Target hook identified by current event and command.
   string event = 2;
   string command = 3;
-  // The fields it changes, by their names in the settings: command, matcher, timeout and fail_closed. Each put back to its default when the
-  // value given for it is empty
+  // Field names to update (command, matcher, timeout, fail_closed); empty values reset fields to defaults.
   repeated string fields = 4;
-  // The command it runs from now on
+  // Replacement command string.
   string to = 5;
   string matcher = 6;
   int32 timeout = 7;
@@ -248,61 +244,61 @@ message EditRequest {
 }
 
 message RemoveRequest {
-  // Profile whose settings, the one in use when empty
+  // Profile name; defaults to the active profile when empty.
   string profile = 1;
   string event = 2;
   string command = 3;
 }
 
 message AllowRequest {
-  // Profile whose allowlist, the one in use when empty
+  // Profile name; defaults to the active profile when empty.
   string profile = 1;
   string event = 2;
   string command = 3;
 }
 
 message RevokeRequest {
-  // Profile whose allowlist, the one in use when empty
+  // Profile name; defaults to the active profile when empty.
   string profile = 1;
-  // Event the command is set on, which names it as the settings keep it. Any event when empty
+  // Target event; revokes matching command across all events when empty.
   string event = 2;
   string command = 3;
 }
 
 message ChangeResponse {
   ListResponse hooks = 1;
-  // Entries a remove took out of the settings, or a revoke off the allowlist
+  // Number of entries removed from settings or the allowlist.
   int32 removed = 2;
-  // What was done, in a sentence or two
+  // User-facing summary of the change.
   string said = 3;
-  // Key of the webhook added or changed
+  // Key of the added or updated webhook.
   string key = 4;
 }
 
-// How one run of a hook's command ended
+// Result of a single hook command execution.
 message Run {
-  // Why the command could not run, empty when it ran
+  // Launch error message; empty if the command started.
   string error = 1;
   bool timed_out = 2;
-  // It ran to its end, with this exit code
+  // True if the process exited normally with exit_code.
   bool exited = 3;
   int32 exit_code = 4;
-  // How long it ran
+  // Execution duration.
   google.protobuf.Duration took = 5;
   string stdout = 6;
   string stderr = 7;
-  // What it answered in the shape icebath acts on, empty when it answered nothing
+  // Parsed directive JSON returned by the hook; empty if none.
   string directive = 8;
 }
 
 message TestRequest {
   string profile = 1;
   string event = 2;
-  // Hook to run, every hook of the event when empty
+  // Specific command to run; runs all hooks for the event when empty.
   string command = 3;
-  // Tool the sample event names. With no command, only the hooks of tool calls whose matcher names it run
+  // Tool name included in the sample event; filters matching tool hooks when command is empty.
   string tool = 4;
-  // JSON object of fields laid over the sample event, none when empty
+  // JSON object merged onto the sample event payload; ignored when empty.
   string payload = 5;
 }
 
@@ -317,33 +313,32 @@ message TestResponse {
 
 message CheckRequest {
   string profile = 1;
-  // Hook to check, every hook when both are empty
+  // Target hook filter; checks all hooks when both event and command are empty.
   string event = 2;
   string command = 3;
 }
 
-// What a check of one hook found
+// Diagnostic check result for a single hook.
 message Checked {
   string event = 1;
   string command = 2;
   int32 timeout = 3;
-  // Its script is there and can run as the command runs it
+  // True if the referenced script exists and is executable.
   bool runnable = 4;
   bool allowed = 5;
-  // When it was allowed, none when the allowlist does not say or it runs with no approval of its own
+  // Approval timestamp; unset if unknown or auto-approved.
   google.protobuf.Timestamp approved_at = 6;
-  // Its script could be compared with the one allowed, and it changed, with the time it was changed last then and the time now
+  // Script comparison state against the approved version and modification timestamps.
   bool compared = 7;
   bool changed = 8;
   google.protobuf.Timestamp changed_was = 9;
   google.protobuf.Timestamp changed_now = 10;
-  // Run on a sample event, absent for a hook that is not allowed or cannot run
+  // Sample event test execution; unset if not allowed or not runnable.
   Run run = 11;
-  // What a finished run printed: empty, json or invalid
+  // Output classification from a finished run: empty, json, or invalid.
   string output = 12;
   int32 problems = 13;
-  // It is on the allowlist, a person having allowed it. false for one that runs with no approval of its own, which the launch accepted or
-  // Run without asking lets run
+  // True if explicitly listed on the allowlist; false when running via global acceptance or auto-accept.
   bool listed = 14;
 }
 
@@ -356,32 +351,32 @@ message AcceptRequest {
 }
 
 message AcceptResponse {
-  // Hooks and hook folders it allowed now
+  // Number of hooks and hook folders approved.
   int32 allowed = 1;
 }
 
 message AddWebhookRequest {
-  // Profile whose settings, the one in use when empty
+  // Profile name; defaults to the active profile when empty.
   string profile = 1;
-  // Where it posts and the events it posts
+  // Target webhook URL and subscribed event names.
   string url = 2;
   repeated string events = 3;
 }
 
 message EditWebhookRequest {
-  // Profile whose settings, the one in use when empty
+  // Profile name; defaults to the active profile when empty.
   string profile = 1;
-  // The webhook, by its key
+  // Target webhook key.
   string key = 2;
-  // The field it changes, by its name in the settings, and the value as YAML, null putting the default back
+  // Field name and YAML-encoded replacement value; "null" resets to default.
   string field = 3;
   string value = 4;
 }
 
 message RemoveWebhookRequest {
-  // Profile whose settings, the one in use when empty
+  // Profile name; defaults to the active profile when empty.
   string profile = 1;
-  // The webhook, by its key
+  // Target webhook key.
   string key = 2;
 }
 
@@ -391,10 +386,10 @@ message TestWebhookRequest {
 }
 
 message TestWebhookResponse {
-  // The address took the sample
+  // True if the webhook endpoint accepted the sample request.
   bool ok = 1;
-  // HTTP status it answered with, 0 when it could not be reached
+  // HTTP response status code; 0 if unreachable.
   int32 status = 2;
-  // How it went, in a sentence or two
+  // User-facing result summary.
   string said = 3;
 }

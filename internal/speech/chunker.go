@@ -10,9 +10,9 @@ import (
 )
 
 var (
-	// End of a sentence of speech text, where a voice may stop: its mark and the space after it
+	// sentenceEnd matches sentence-ending punctuation followed by whitespace.
 	sentenceEnd = pattern(`(?<=[.!?]["'\u2019\u201d)\]]*)\s+`)
-	// Raw text that may end a sentence of the speech: a sentence mark, closing quotes or brackets after it, before a space, or a new line
+	// boundary detects raw text spans that may complete a sentence.
 	boundary = pattern("[.!?][\"'\u2019\u201d)\\]*_~`]*\\s|\n")
 )
 
@@ -24,24 +24,20 @@ func thinkNames() string {
 	return strings.Join(names, "|")
 }
 
-// Reads a streamed reply out as speech text a sentence at a time, sentences shorter than the least merged into the next. The reply is never
-// cleaned piece by piece: each time a sentence may have ended, the whole reply so far is cleaned as Spoken cleans it, to its last space, and
-// the sentences that cleaning completes beyond what was handed out are handed out, a sentence once the word after it came, since only
-// that word settles how it ends. A span of markup the cut falls inside is taken out as Spoken takes out one that never closes, so no
-// markup is read whatever the cut, and the speech of a reply streamed in pieces is the speech Spoken gives the whole reply, cut at the
-// same places
+// Chunker extracts complete spoken sentences from streamed text deltas.
+// It cleans the accumulated prefix up to the last whitespace via Spoken so streamed output matches Spoken on the full reply.
 type Chunker struct {
 	Least int
 	raw   string
-	// End of the raw text cleaned last, and where the next look for the end of a sentence starts: the last word of that text
+	// Byte offset of the last cleaned prefix and start of its final word for boundary checks.
 	cleaned, from int
-	// Speech text handed out so far
+	// Clean spoken text emitted so far.
 	said string
 }
 
 func NewChunker(least int) *Chunker { return &Chunker{Least: max(1, least)} }
 
-// Absorbs a delta and answers every sentence of speech it completes
+// Feed appends delta and returns any newly completed spoken sentences.
 func (c *Chunker) Feed(delta string) []string {
 	c.raw += delta
 	end := strings.LastIndexAny(c.raw, " \t\n") + 1
@@ -53,7 +49,7 @@ func (c *Chunker) Feed(delta string) []string {
 	return c.sentences(c.rest(Spoken(c.raw[:end])))
 }
 
-// Spill returns the waiting speech except its last word when more than over characters wait, for a reply that pauses mid-sentence.
+// Spill flushes buffered speech (excluding the final word) when more than over characters are pending.
 func (c *Chunker) Spill(over int) []string {
 	end := strings.LastIndexAny(c.raw, " \t\n") + 1
 	rest := c.rest(Spoken(c.raw[:end]))
@@ -71,7 +67,7 @@ func (c *Chunker) Spill(over int) []string {
 	return nil
 }
 
-// Flush returns the rest of the whole reply's speech.
+// Flush cleans and returns any remaining buffered speech.
 func (c *Chunker) Flush() []string {
 	rest := c.rest(Spoken(c.raw))
 	c.raw, c.cleaned, c.from, c.said = "", 0, 0, ""
@@ -81,7 +77,7 @@ func (c *Chunker) Flush() []string {
 	return nil
 }
 
-// Speech of the reply so far beyond what was handed out. A cleaning that differs in what was handed out goes on after as much of it
+// rest returns the unemitted suffix of clean beyond c.said.
 func (c *Chunker) rest(clean string) string {
 	if rest, ok := strings.CutPrefix(clean, c.said); ok {
 		return rest
@@ -94,7 +90,7 @@ func (c *Chunker) rest(clean string) string {
 	return string(runes[said:])
 }
 
-// The sentences the speech completes, each of at least the least characters, what follows the last held back
+// sentences splits rest into completed sentences of at least c.Least characters, leaving any trailing fragment buffered.
 func (c *Chunker) sentences(rest string) []string {
 	var out []string
 	runes := []rune(rest)

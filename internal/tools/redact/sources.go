@@ -13,28 +13,25 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/strs"
 )
 
-// Values a secret source applied for a profile, such as a field of a password manager or the output of a command, have no shape the
-// patterns know, so each publisher hands them over and every text of that profile is scrubbed of them by exact value, whatever the
-// profile's redaction switch says. A publisher owns its own set: publishing again replaces it, and an empty map takes it away
+// Secret-source registration: tracks exact secret values from password managers or commands per profile,
+// scrubbing them from all profile outputs regardless of redaction toggle.
+// Each publisher owns its own origin key; republishing replaces it and an empty map removes it.
 const (
-	// What a value a secret source applied shows as where it stands in a text
+	// Marker replacing secret-source values.
 	SourceMark = "«redacted:secret-source»"
-	// Publisher the secret sources of a profile publish under; another publisher, such as the terminal handing a password to sudo, names
-	// its own so a fresh pull of the sources never takes its values away
+	// Default origin key for profile secret sources; other publishers (e.g., sudo passwords) use separate keys.
 	SourcesOrigin = "secret-sources"
-	// Fewest characters a published value needs before it is scrubbed: a shorter one is too often a word or a number of ordinary text
+	// Minimum length for published values to avoid masking common short words or numbers.
 	Least = 8
-	// Fewest characters a publisher that knows its values are credentials, such as a password typed for sudo, may lower that to
+	// Minimum length allowed for publishers that guarantee values are credentials (e.g., sudo passwords).
 	KnownLeast = 4
 )
 
-// A value held for a profile and the mark it is replaced with in a text
+// Value pairs a secret text with its replacement marker.
 type Value struct{ Text, Mark string }
 
-// Exact forms of the published values, by profile and publisher, each set longest first. Only the newest publish of a set lands: a
-// publish takes a number when it starts, and its forms replace the set only while that number is still the newest of the set. A set
-// keeps the number of the publish that first registered it while it stays registered, so the sets of a profile are read in the order
-// they came, as values of one length from two publishers are replaced in that order
+// Exact forms of published values keyed by [profile, origin], sorted longest first.
+// Sequence numbers ensure only the latest publish lands and preserve registration order across publishers.
 var published = struct {
 	mu     sync.Mutex
 	values map[[2]string][]string
@@ -44,19 +41,17 @@ var published = struct {
 }{values: map[[2]string][]string{}, newest: map[[2]string]uint64{}, placed: map[[2]string]uint64{}}
 
 var (
-	// A single word or a lowercase host name, which under a secret name is a setting about credentials rather than one: AUTH_MODE=password,
-	// AUTH_HOST=auth-server-01.example.com
+	// Plain word or lowercase hostname, treated as non-secret config under secret-named keys (e.g., AUTH_MODE=password).
 	plainWord = regexp.MustCompile(`^(?:[A-Za-z][a-z]*|[a-z0-9-]+(?:\.[a-z0-9-]+)+)$`)
-	// A line of a key body: base64 material only, sixteen characters or more
+	// PEM key body line (>=16 base64 characters).
 	secretLine = regexp.MustCompile(`^[A-Za-z0-9+/=]{16,}$`)
 )
 
-// What opens the armor of a PEM block, whose body lines a value registers one by one
+// PEM header prefix triggering line-by-line key body extraction.
 const pemArmor = "-----BEGIN "
 
-// Replaces the values the publisher applied for the profile, by the name each was applied under; an empty map takes them away, as when a
-// source is revoked or no longer supplies them. A value registers when it is worth scrubbing everywhere (see Worth), with the forms a
-// tool may print it in; least is the fewest characters one needs, raised to KnownLeast when it is lower
+// Publish replaces the secret set registered by origin for profile; an empty map removes it.
+// Values meeting Worth(..., max(KnownLeast, least)) are expanded into printed variants (JSON, joined lines, PEM body lines).
 func Publish(profile, origin string, values map[string]string, least int) {
 	key := [2]string{profile, origin}
 	published.mu.Lock()
@@ -89,7 +84,7 @@ func Publish(profile, origin string, values map[string]string, least int) {
 	published.values[key] = forms
 }
 
-// Every exact form registered for the profile by every publisher, longest first, values of one length in the order their sets came
+// Sources returns all registered exact forms for profile, sorted longest first with registration-order ties preserved.
 func Sources(profile string) []string {
 	published.mu.Lock()
 	var keys [][2]string
@@ -110,12 +105,12 @@ func Sources(profile string) []string {
 	return out
 }
 
-// Orders two registered sets by when each was first registered. Called under the lock of published
+// inPlace orders two [profile, origin] keys by initial registration time. Caller must lock published.mu.
 func inPlace(a, b [2]string) int {
 	return cmp.Compare(published.placed[a], published.placed[b])
 }
 
-// Every exact form registered for any profile, longest first, for a text that belongs to no profile
+// sourcesAny returns all registered exact forms across all profiles, sorted longest first.
 func sourcesAny() []string {
 	published.mu.Lock()
 	keys := slices.Collect(maps.Keys(published.values))
@@ -129,8 +124,7 @@ func sourcesAny() []string {
 	return out
 }
 
-// Every value held for the profile with the mark it is replaced with: the values the vault filled, then those secret sources applied,
-// merged longest first so no value is cut by a shorter one it holds
+// Held returns vault-filled and secret-source values for profile with their markers, merged longest first.
 func Held(profile string) []Value {
 	vault, sources := FilledOf(profile), Sources(profile)
 	out := make([]Value, 0, len(vault)+len(sources))
@@ -148,10 +142,8 @@ func Held(profile string) []Value {
 	return out
 }
 
-// Whether a value applied under the name is worth scrubbing from every later text of its profile: at least least characters once its
-// blanks are trimmed, and then multi-line (keys, certificates, service account files), shaped like a credential the patterns mask, named
-// as a password, or named as a secret and holding more than a plain word or host name. A bulk source also supplies ordinary settings,
-// such as a region or a folder, which must never become a scrub of every text
+// Worth reports whether value under name is worth global scrubbing (>= least trimmed runes, and multiline,
+// credential-shaped, password-named, or secret-named with a non-word/non-host value).
 func Worth(name, value string, least int) bool {
 	stripped := strings.TrimFunc(value, strs.Space)
 	if utf8.RuneCountInString(stripped) < least {
@@ -166,8 +158,7 @@ func Worth(name, value string, least int) bool {
 	return SecretKey(name) && !plainWord.MatchString(stripped)
 }
 
-// Exact forms of the values worth registering, longest first: each value as given and trimmed, as JSON writes it with and without its
-// non-ASCII characters escaped, joined across its line breaks, and each body line of a key it holds
+// exactForms expands worthy values into exact, trimmed, JSON-escaped/unescaped, joined-line, and PEM body-line variants.
 func exactForms(values map[string]string, least int) []string {
 	names := slices.Sorted(maps.Keys(values))
 	seen := map[string]bool{}
@@ -195,8 +186,7 @@ func exactForms(values map[string]string, least int) []string {
 	return out
 }
 
-// Pieces of a multi-line value a tool may print apart from the rest: the value with its line breaks taken out, as a text input or tr -d
-// leaves it, when that is long enough not to be a word, and each line of key material of every PEM block it holds
+// fragments extracts newline-joined variants (if >= 2*Least runes) and PEM base64 body lines from value.
 func fragments(value string) []string {
 	var out []string
 	if strings.ContainsAny(value, "\r\n") {
@@ -214,7 +204,7 @@ func fragments(value string) []string {
 	return out
 }
 
-// Whether a character ends a line as Python's splitlines reads lines
+// lineBreak reports whether r terminates a line per Python str.splitlines.
 func lineBreak(r rune) bool {
 	switch r {
 	case '\n', '\r', '\v', '\f', 0x1c, 0x1d, 0x1e, 0x85, 0x2028, 0x2029:
@@ -223,8 +213,7 @@ func lineBreak(r rune) bool {
 	return false
 }
 
-// Every text of the value that holds a PEM block: the value itself, and when it is JSON with escaped line breaks, such as a service
-// account file, each string inside it that holds one, also with those escapes read as line breaks
+// pemTexts returns value and any decoded JSON string fields containing PEM headers (expanding literal "\n" escapes).
 func pemTexts(value string) []string {
 	if !strings.Contains(value, pemArmor) {
 		return nil
@@ -262,9 +251,7 @@ func pemTexts(value string) []string {
 	return texts
 }
 
-// What the text reads as when Python's json.loads reads it: one JSON value between JSON blanks, a number of any size and the bare NaN,
-// Infinity and -Infinity it takes as numbers included, those read as null since only the texts of the value are looked at; false when it
-// reads as none
+// pyJSON decodes a single JSON value using Python json.loads semantics (supporting arbitrary-size numbers and bare NaN/Infinity/-Infinity).
 func pyJSON(text string) (any, bool) {
 	text = pyConstants(text)
 	decoder := json.NewDecoder(strings.NewReader(text))
@@ -276,7 +263,7 @@ func pyJSON(text string) (any, bool) {
 	return decoded, true
 }
 
-// The text with each NaN, Infinity and -Infinity outside its JSON strings written as null, the strings kept byte for byte
+// pyConstants replaces unquoted NaN, Infinity, and -Infinity tokens with null while preserving JSON strings intact.
 func pyConstants(text string) string {
 	if !strings.Contains(text, "NaN") && !strings.Contains(text, "Infinity") {
 		return text
@@ -313,12 +300,12 @@ func pyConstants(text string) string {
 	return b.String()
 }
 
-// Sorts values longest first by characters, keeping the order of those of one length, so no value is cut by a shorter one it holds
+// longestFirst stably sorts values by descending rune count.
 func longestFirst(values []string) {
 	slices.SortStableFunc(values, func(a, b string) int { return utf8.RuneCountInString(b) - utf8.RuneCountInString(a) })
 }
 
-// Drops every set of values the profile's publishers registered, as the profile is deleted
+// forgetSources removes all secret sets registered for profile.
 func forgetSources(profile string) {
 	published.mu.Lock()
 	defer published.mu.Unlock()
@@ -335,8 +322,7 @@ func forgetSources(profile string) {
 	}
 }
 
-// Moves every set of values the profile's publishers registered to its new name, joining a set the new name already has, as the profile is
-// renamed
+// renameSources moves all secret sets from old to renamed, merging duplicates if renamed already has entries.
 func renameSources(old, renamed string) {
 	if old == renamed {
 		return

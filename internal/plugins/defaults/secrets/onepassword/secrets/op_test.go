@@ -15,8 +15,7 @@ import (
 	vaultconfig "github.com/nickheyer/icebath/v2/internal/vault/config"
 )
 
-// TestScrubFollowsTheUpstreamScrub checks Scrub against the upstream 1Password scrub: term.StripANSI removes each whole sequence, any ESC
-// that remains goes too, and both ends lose the whitespace Python trims, the separators U+001C to U+001F included.
+// TestScrubFollowsTheUpstreamScrub verifies Scrub removes ANSI sequences, stray ESC bytes, and Python-trimmed whitespace.
 func TestScrubFollowsTheUpstreamScrub(t *testing.T) {
 	for in, want := range map[string]string{
 		"": "",
@@ -34,8 +33,7 @@ func TestScrubFollowsTheUpstreamScrub(t *testing.T) {
 	}
 }
 
-// TestQuotedCutsTheErrorTextOfOp checks the error text a failed op read quotes against the upstream read, _scrub(stderr)[:200]: Scrub
-// runs first, so the trimmed white space and the escape sequences never count, and the first 200 characters of what is left stay.
+// TestQuotedCutsTheErrorTextOfOp verifies Quoted scrubs error text before truncating to 200 characters.
 func TestQuotedCutsTheErrorTextOfOp(t *testing.T) {
 	long := strings.Repeat("é", 199) + "xy"
 	for in, want := range map[string]string{
@@ -51,7 +49,7 @@ func TestQuotedCutsTheErrorTextOfOp(t *testing.T) {
 		}
 	}
 	if got := Quoted(strings.Repeat("z", 5000)); len([]rune(got)) != ErrorChars {
-		t.Errorf("a long error is quoted with %d characters, want %d", len([]rune(got)), ErrorChars)
+		t.Errorf("long error truncated to %d characters, want %d", len([]rune(got)), ErrorChars)
 	}
 }
 
@@ -59,16 +57,16 @@ func TestValidateSaysReferencesAsWritten(t *testing.T) {
 	valid, warnings := Validate(map[string]string{"API_KEY": "op://vault/item/field", "BROKEN": "vault/item"},
 		map[string]string{"API_KEY": "op://${OP_TEST_VAULT}/item/field", "BROKEN": "${OP_TEST_BROKEN}"})
 	if !reflect.DeepEqual(valid, map[string]string{"API_KEY": "op://vault/item/field"}) {
-		t.Fatalf("the valid references are %v", valid)
+		t.Fatalf("valid references = %v", valid)
 	}
 	if len(warnings) != 1 || !strings.Contains(warnings[0], `"${OP_TEST_BROKEN}"`) || strings.Contains(warnings[0], "vault/item") {
-		t.Fatalf("the warnings are %v", warnings)
+		t.Fatalf("warnings = %v", warnings)
 	}
 }
 
 func TestReadFailuresSayReferencesAsWritten(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("the stand-in for op is a shell script")
+		t.Skip("shell script stub requires POSIX sh")
 	}
 	op := filepath.Join(t.TempDir(), "op")
 	if err := os.WriteFile(op, []byte("#!/bin/sh\necho 'no such item' >&2\nexit 1\n"), 0o700); err != nil {
@@ -77,11 +75,11 @@ func TestReadFailuresSayReferencesAsWritten(t *testing.T) {
 	got, warnings, err := (&Store{}).Pull(context.Background(), Pull{References: map[string]string{"API_KEY": "op://vault/item/field"},
 		Written: map[string]string{"API_KEY": "op://${OP_TEST_VAULT}/item/field"}, Binary: op, Env: map[string]string{}})
 	if err != nil || len(got) != 0 {
-		t.Fatalf("the pull gave %v, %v", got, err)
+		t.Fatalf("pull returned %v, %v", got, err)
 	}
 	if len(warnings) != 1 || !strings.Contains(warnings[0], "op://${OP_TEST_VAULT}/item/field") ||
 		strings.Contains(warnings[0], "op://vault/") {
-		t.Fatalf("the read failed with %v", warnings)
+		t.Fatalf("expected written reference in warning, got %v", warnings)
 	}
 }
 
@@ -117,21 +115,21 @@ func TestSettingsAreReadAndShown(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := References(cfg); !reflect.DeepEqual(got, map[string]string{"API_KEY": "op://Private/OpenAI/credential"}) {
-		t.Fatalf("the references read as %v", got)
+		t.Fatalf("References = %v", got)
 	}
 	if got := WrittenReferences(cfg); !reflect.DeepEqual(got, map[string]string{"API_KEY": "op://${OP_TEST_VAULT}/OpenAI/credential"}) {
-		t.Fatalf("the references are shown as %v", got)
+		t.Fatalf("WrittenReferences = %v", got)
 	}
-	// icebath looks for the program at the read form of the setting, and shows the user the written form
+	// Resolve uses the expanded path, while UI and errors display the raw written value.
 	if read, written := Pinned(cfg); read != filepath.Join(dir, "no-such-op") || written != "${OP_TEST_PROGRAM}" {
-		t.Fatalf("the program pinned reads %q and is written %q", read, written)
+		t.Fatalf("Pinned = (%q, %q)", read, written)
 	}
 	fetch := secrets.Fetch{Config: cfg.Plain(), Env: map[string]string{}}
-	if short, sentence := store.Needs(context.Background(), fetch); short != "Needs the op program" ||
+	if short, sentence := store.Needs(context.Background(), fetch); short != "Needs op CLI" ||
 		!strings.Contains(sentence, "${OP_TEST_PROGRAM}") {
-		t.Fatalf("1Password says it needs %q: %q", short, sentence)
+		t.Fatalf("Needs returned (%q, %q)", short, sentence)
 	}
 	if result := store.Fetch(context.Background(), fetch); !strings.Contains(result.Error, "${OP_TEST_PROGRAM}") {
-		t.Fatalf("the fetch failed with %q", result.Error)
+		t.Fatalf("Fetch error = %q, want ${OP_TEST_PROGRAM}", result.Error)
 	}
 }

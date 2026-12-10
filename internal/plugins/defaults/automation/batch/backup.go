@@ -15,8 +15,7 @@ func registerBackup(registry *backup.Registry) {
 	registry.Register(kept{})
 }
 
-// The batches of the profile: their trajectories, batch files and logs, which a backup may leave out, and what each batch needs to go on
-// where it was, which every backup holds
+// Keeps returns backup paths for batch state, checkpoints, rows, and trajectories, excluding lock files.
 func (kept) Keeps(cfg *config.Config) []backup.Kept {
 	root, dir := server.Folder(cfg), cfg.ProfileDir(cfg.Profile())
 	base := filepath.ToSlash(root)

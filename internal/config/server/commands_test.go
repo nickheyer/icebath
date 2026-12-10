@@ -32,7 +32,7 @@ func TestDeclaredSecretsMasked(t *testing.T) {
 	held := map[string]any{"one": map[string]any{"command": long, "passphrase": long, "token": long, "values": map[string]any{"PAT": long, "REF": "${PAT}"}}}
 	want := map[string]any{"one": map[string]any{"command": long, "passphrase": hidden, "token": hidden, "values": map[string]any{"PAT": hidden, "REF": "${PAT}"}}}
 	if got := shielded(servers, held, false); !reflect.DeepEqual(got, want) {
-		t.Fatalf("the servers read %v", got)
+		t.Fatalf("servers masked = %v", got)
 	}
 	for path, part := range map[string]struct{ value, want any }{
 		"one":            {held["one"], want["one"]},
@@ -43,14 +43,14 @@ func TestDeclaredSecretsMasked(t *testing.T) {
 		"one.other":      {long, long},
 	} {
 		if got := partShielded(servers, path, part.value, false); !reflect.DeepEqual(got, part.want) {
-			t.Fatalf("%s reads %v", path, got)
+			t.Fatalf("%s masked = %v", path, got)
 		}
 	}
 	if got := shielded(values, map[string]any{"PAT": long}, false); !reflect.DeepEqual(got, map[string]any{"PAT": hidden}) {
-		t.Fatalf("the values read %v", got)
+		t.Fatalf("values masked = %v", got)
 	}
 	if got := partShielded(values, "PAT", long, false); got != hidden {
-		t.Fatalf("one value reads %v", got)
+		t.Fatalf("single value masked = %v", got)
 	}
 }
 
@@ -77,7 +77,7 @@ func TestListedSecretsKept(t *testing.T) {
 		t.Fatal(err)
 	}
 	s, ctx := &service{config: cfg, providers: &provider.Registry{}}, context.Background()
-	// The table as the listing answers it, and the passphrase of one of its entries as its own setting answers it
+	// listed returns the YAML-encoded table setting and the listed passphrases for entries "one" and "two".
 	listed := func() (table, one, two string) {
 		response, err := s.List(ctx, &configv1.ListRequest{Entries: true})
 		if err != nil {
@@ -103,21 +103,21 @@ func TestListedSecretsKept(t *testing.T) {
 	passphrase := func(name string) any { return config.Dig(cfg.Stored("net.servers"), name+".passphrase") }
 	table, one, two := listed()
 	if strings.Contains(table, long) || !strings.Contains(table, masked) || one != masked || two != "" {
-		t.Fatalf("the servers are listed as %s, one passphrase as %s and the other as %s", table, one, two)
+		t.Fatalf("servers listed as %s; passphrases = %s, %s", table, one, two)
 	}
 	var whole map[string]any
 	if err := yaml.Unmarshal([]byte(table), &whole); err != nil {
 		t.Fatal(err)
 	}
 	if got := config.Dig(whole, "two.passphrase"); got != "" {
-		t.Fatalf("a passphrase that holds nothing is listed as %v", got)
+		t.Fatalf("empty passphrase listed as %v", got)
 	}
-	// Written back as it is listed, the passphrase stays as it is kept
+	// Writing back the masked table preserves the existing secret.
 	set("net.servers", table)
 	if got := passphrase("one"); got != long {
-		t.Fatalf("written back as listed, the passphrase is %v", got)
+		t.Fatalf("after write-back, passphrase = %v", got)
 	}
-	// Renamed in the write, the entry keeps its passphrase
+	// Renaming the entry preserves its stored passphrase.
 	whole["three"] = whole["one"]
 	delete(whole, "one")
 	renamed, err := encode(whole)
@@ -126,20 +126,19 @@ func TestListedSecretsKept(t *testing.T) {
 	}
 	set("net.servers", renamed)
 	if got := passphrase("three"); got != long || cfg.Stored("net.servers.one") != nil {
-		t.Fatalf("renamed, the passphrase is %v", got)
+		t.Fatalf("after rename, passphrase = %v", got)
 	}
-	// Any other value is a new passphrase, kept in the profile's .env with the file referring to it, which the mask alone then leaves as it
-	// is
+	// Setting a new literal moves it to .env and keeps a ${VAR} reference; writing the mask afterward is a no-op.
 	set("net.servers.three.passphrase", `"new"`)
 	set("net.servers.three.passphrase", masked)
 	variable := credential.Variable("net.servers.three.passphrase")
 	if got := passphrase("three"); got != "${"+variable+"}" || cfg.Dotenv()[variable] != "new" {
-		t.Fatalf("changed, the passphrase is %v and the .env holds %q", got, cfg.Dotenv()[variable])
+		t.Fatalf("after update, passphrase = %v, .env = %q", got, cfg.Dotenv()[variable])
 	}
-	// The mask is never kept as a passphrase, where none was kept before
+	// Writing a mask for a new entry does not store the placeholder.
 	set("net.servers.four", "{command: run, passphrase: "+masked+"}")
 	if got := passphrase("four"); got != nil || config.Dig(cfg.Stored("net.servers"), "four.command") != "run" {
-		t.Fatalf("sent as the mask where none was kept, the passphrase is %v", got)
+		t.Fatalf("after masked create, passphrase = %v", got)
 	}
 }
 
@@ -149,7 +148,7 @@ func TestWholeWritesKeepTheFile(t *testing.T) {
 	t.Setenv(config.ManagedDirEnv, managed)
 	t.Setenv(config.ManagedSystemEnv, "")
 	t.Setenv("NET_URL", "https://example.test/one")
-	// The administrator gives one entry the profile's file does not hold
+	// Add a managed entry absent from the profile config file.
 	if err := os.MkdirAll(managed, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -182,7 +181,7 @@ func TestWholeWritesKeepTheFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	s, ctx := &service{config: cfg, providers: &provider.Registry{}}, context.Background()
-	// The table as the listing answers it
+	// listed returns the YAML-parsed net.servers table from List.
 	listed := func() map[string]any {
 		response, err := s.List(ctx, &configv1.ListRequest{})
 		if err != nil {
@@ -221,49 +220,49 @@ func TestWholeWritesKeepTheFile(t *testing.T) {
 	referenced := map[string]any{"command": "run", "url": "${NET_URL}"}
 	secret := map[string]any{"command": "go", "passphrase": long}
 	whole := listed()
-	// Listed as written: the reference stays a reference, and the variable's value is never shown
+	// Listed output preserves references, masks literal secrets, and includes managed entries.
 	if config.Dig(whole, "one.url") != "${NET_URL}" || config.Dig(whole, "two.passphrase") != masked || config.Dig(whole,
 		"pinned.command") != "admin" {
-		t.Fatalf("the servers are listed as %v", whole)
+		t.Fatalf("servers listed as %v", whole)
 	}
-	// Written back as it is listed, the file is as it was, byte for byte
+	// Writing back the listed table leaves the file byte-for-byte identical.
 	set(whole)
 	if got := file(); got != text {
-		t.Fatalf("written back as listed, the file reads\n%s", got)
+		t.Fatalf("after write-back, file =\n%s", got)
 	}
-	// Renamed, the entry with a reference moves with it and the entry with a secret stays as it is
+	// Renaming the referenced entry preserves the literal-secret entry.
 	whole = listed()
 	whole["three"] = whole["one"]
 	delete(whole, "one")
 	set(whole)
 	held := servers()
 	if _, there := held["one"]; there || !reflect.DeepEqual(held["three"], referenced) || !reflect.DeepEqual(held["two"], secret) {
-		t.Fatalf("renamed, the servers hold %v", held)
+		t.Fatalf("after first rename, servers = %v", held)
 	}
-	// Renamed, the entry with a secret moves with it and the entry with a reference stays as it is
+	// Renaming the secret entry preserves the referenced entry.
 	whole = listed()
 	whole["four"] = whole["two"]
 	delete(whole, "two")
 	set(whole)
 	held = servers()
 	if _, there := held["two"]; there || !reflect.DeepEqual(held["four"], secret) || !reflect.DeepEqual(held["three"], referenced) {
-		t.Fatalf("renamed again, the servers hold %v", held)
+		t.Fatalf("after second rename, servers = %v", held)
 	}
-	// One field changed changes that field alone
+	// Updating a single field changes only that field in the file.
 	before := file()
 	whole = listed()
 	whole["three"].(map[string]any)["command"] = "walk"
 	set(whole)
 	if got, want := file(), strings.Replace(before, "command: run", "command: walk", 1); got != want {
-		t.Fatalf("one field changed, the file reads\n%s\nrather than\n%s", got, want)
+		t.Fatalf("after single-field edit, file =\n%s\nwant\n%s", got, want)
 	}
-	// An entry the administrator gives is listed with the others and never copied into the profile's file
+	// Managed entries remain listed without being written into the profile config file.
 	if _, there := servers()["pinned"]; there || strings.Contains(file(), "admin") || config.Dig(listed(), "pinned.command") != "admin" {
-		t.Fatalf("the entry the administrator gives is in the file:\n%s", file())
+		t.Fatalf("managed entry leaked into profile file:\n%s", file())
 	}
 }
 
-// Settings of a service with a table of servers whose entries hold headers, a group of sign-in fields with a secret, and free text
+// listing creates a test Config with nested table fields, secrets, durations, and URLs.
 func listing(t *testing.T) (*service, *config.Config, string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -292,8 +291,7 @@ func listing(t *testing.T) (*service, *config.Config, string) {
 	return &service{config: cfg, providers: &provider.Registry{}}, cfg, filepath.Join(cfg.ProfileDir("default"), "config.yaml")
 }
 
-// Writes the profile's settings file, then has it written once as icebath writes it, so a write after it changes only what it writes; the
-// text as it is then
+// filed writes text to path and triggers an initial icebath config write to normalize YAML formatting.
 func filed(t *testing.T, cfg *config.Config, path, text string) string {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -339,13 +337,13 @@ func TestListedAsWritten(t *testing.T) {
 			t.Fatalf("%s shows the value of a variable: %s / %s", setting.GetKey(), setting.GetValue(), setting.GetShown())
 		}
 	}
-	// Every value is listed as it is written, each reference kept, a declared secret masked unless it is one reference
+	// Listed values preserve variable references and mask non-reference declared secrets.
 	address := settings["net.address"]
 	if address.GetValue() != "https://${NET_HOST}/${NET_MISSING}" || address.GetShown() != "https://${NET_HOST}/${NET_MISSING}" {
-		t.Fatalf("the address is listed as %s, said as %s", address.GetValue(), address.GetShown())
+		t.Fatalf("address Value = %s, Shown = %s", address.GetValue(), address.GetShown())
 	}
 	if wait := settings["net.wait"]; wait.GetValue() != "${NET_WAIT}" || wait.GetShown() != "${NET_WAIT}" {
-		t.Fatalf("the wait is listed as %s, said as %s", wait.GetValue(), wait.GetShown())
+		t.Fatalf("wait Value = %s, Shown = %s", wait.GetValue(), wait.GetShown())
 	}
 	var servers map[string]any
 	if err := yaml.Unmarshal([]byte(settings["net.servers"].GetValue()), &servers); err != nil {
@@ -355,37 +353,37 @@ func TestListedAsWritten(t *testing.T) {
 		"headers": map[string]any{"Authorization": "${NET_TOKEN}",
 			"X-Key": masked}, "oauth": map[string]any{"client_id": "me", "client_secret": masked}}}
 	if !reflect.DeepEqual(servers, want) {
-		t.Fatalf("the servers are listed as %v", servers)
+		t.Fatalf("servers = %v", servers)
 	}
 	if secret := settings["net.servers.one.oauth.client_secret"]; secret == nil || secret.GetValue() != masked ||
 		secret.GetEntryOf() != "net.servers" {
-		t.Fatalf("the secret of the group is listed as %v", secret)
+		t.Fatalf("group secret = %v", secret)
 	}
-	// A value that references a variable that is not set says which, and where it is looked for, never the value of one that is set
+	// Unresolved variable references report only the missing variable name and .env location.
 	if address.GetVariable() != "NET_MISSING" || !strings.Contains(address.GetHelp(), "NET_MISSING is not set") ||
 		!strings.Contains(address.GetHelp(), ".env") || strings.Contains(address.GetHelp(), "NET_HOST") {
-		t.Fatalf("the address says %q of its variables, help %q", address.GetVariable(), address.GetHelp())
+		t.Fatalf("address Variable = %q, Help = %q", address.GetVariable(), address.GetHelp())
 	}
 	if wait := settings["net.wait"]; wait.GetVariable() != "NET_WAIT" {
-		t.Fatalf("the wait says %q of its variables", wait.GetVariable())
+		t.Fatalf("wait Variable = %q", wait.GetVariable())
 	}
 	if command := settings["net.servers.one.command"]; command.GetVariable() != "" {
-		t.Fatalf("a command whose variables are set says %q of them", command.GetVariable())
+		t.Fatalf("command with resolved variables reported Variable = %q", command.GetVariable())
 	}
-	// Asked for one value, it is as written with what is not set said. Asked raw, it is as it is read
+	// Value returns the written expression with missing variable notes, or the expanded value when Raw is true.
 	value, err := s.Value(ctx, &configv1.ValueRequest{Key: "net.address"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if value.GetYaml() != "https://${NET_HOST}/${NET_MISSING}" || !strings.Contains(value.GetNote(), "NET_MISSING is not set") {
-		t.Fatalf("the address reads %s, noted %q", value.GetYaml(), value.GetNote())
+		t.Fatalf("address Yaml = %s, Note = %q", value.GetYaml(), value.GetNote())
 	}
 	raw, err := s.Value(ctx, &configv1.ValueRequest{Key: "net.servers.one.headers.Authorization", Raw: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if raw.GetYaml() != "a-token-never-shown" || raw.GetNote() != "" {
-		t.Fatalf("asked raw, the header reads %s", raw.GetYaml())
+		t.Fatalf("raw header = %s", raw.GetYaml())
 	}
 }
 
@@ -418,35 +416,35 @@ func TestWritesKeepWhatIsWritten(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// The table sent back as listed changes nothing
+	// Writing back the listed table leaves the file unchanged.
 	set("net.servers", listed())
 	if got := reread(t, path); got != before {
-		t.Fatalf("written back as listed, the file reads\n%s", got)
+		t.Fatalf("after write-back, file =\n%s", got)
 	}
-	// Renamed in a write of the whole table, the server keeps its place, its comments, its secrets and its references
+	// Renaming an entry preserves its position, comments, secrets, and references.
 	whole := listed()
 	whole["three"] = whole["one"]
 	delete(whole, "one")
 	set("net.servers", whole)
 	if got, want := reread(t, path), strings.Replace(before, "    one:", "    three:", 1); got != want {
-		t.Fatalf("renamed, the file reads\n%s\nrather than\n%s", got, want)
+		t.Fatalf("after rename, file =\n%s\nwant\n%s", got, want)
 	}
-	// A header spelled again in a write of the headers keeps its place and its comment
+	// Re-casing a header key preserves its position and comment.
 	before = reread(t, path)
 	headers, _ := config.Dig(listed(), "three.headers").(map[string]any)
 	headers["authorization"] = headers["Authorization"]
 	delete(headers, "Authorization")
 	set("net.servers.three.headers", headers)
 	if got, want := reread(t, path), strings.Replace(before, "        Authorization:", "        authorization:", 1); got != want {
-		t.Fatalf("spelled again, the file reads\n%s\nrather than\n%s", got, want)
+		t.Fatalf("after re-casing header, file =\n%s\nwant\n%s", got, want)
 	}
-	// One header spelled again by its own key keeps them too
+	// Re-casing a single header directly also preserves position and comments.
 	before = reread(t, path)
 	set("net.servers.three.headers.x-key", masked)
 	if got, want := reread(t, path), strings.Replace(before, "        X-Key:", "        x-key:", 1); got != want {
-		t.Fatalf("spelled again by its key, the file reads\n%s\nrather than\n%s", got, want)
+		t.Fatalf("after single-key re-case, file =\n%s\nwant\n%s", got, want)
 	}
-	// A reference typed for a field, and one typed for a secret, are kept as typed. The mask of a secret leaves it as it is
+	// Variable references are saved verbatim, and masked secrets remain unchanged.
 	before = reread(t, path)
 	set("net.servers.two.command", "${NET_COMMAND}")
 	set("net.servers.three.oauth.client_secret", "${NET_SECRET}")
@@ -454,11 +452,11 @@ func TestWritesKeepWhatIsWritten(t *testing.T) {
 	want := strings.Replace(strings.Replace(before, "command: go", "command: ${NET_COMMAND}", 1), "client_secret: shh",
 		"client_secret: ${NET_SECRET}", 1)
 	if got := reread(t, path); got != want {
-		t.Fatalf("references typed, the file reads\n%s\nrather than\n%s", got, want)
+		t.Fatalf("after writing references, file =\n%s\nwant\n%s", got, want)
 	}
-	// Listed again, a secret held by one reference shows the reference, and the variable's value nowhere
+	// Listing a reference-backed secret displays the reference rather than its value.
 	if got := config.Dig(listed(), "three.oauth.client_secret"); got != "${NET_SECRET}" {
-		t.Fatalf("a secret held by reference is listed as %v", got)
+		t.Fatalf("reference-backed secret listed as %v", got)
 	}
 }
 
@@ -469,14 +467,14 @@ func TestCheckSaysWhatStandsForNothing(t *testing.T) {
 		"net:\n  address: https://${NET_HOST}/${NET_NOWHERE}\n  servers:\n    one:\n      oauth:\n        client_secret: a-secret-of-length\n")
 	lines, _ := s.inactive(cfg.Reading())
 	said := strings.Join(lines, "\n")
-	if !strings.Contains(said, "net.address with a reference that stands for nothing") || !strings.Contains(said, "NET_NOWHERE is not set") ||
+	if !strings.Contains(said, "net.address with an unresolved variable reference") || !strings.Contains(said, "NET_NOWHERE is not set") ||
 		strings.Contains(said, "example.test") {
-		t.Fatalf("the check says:\n%s", said)
+		t.Fatalf("inactive diagnostics:\n%s", said)
 	}
-	// A value a diagnostic shows has its declared secrets masked
+	// Diagnostics redact declared secrets.
 	_, servers, _ := cfg.Setting("net.servers")
 	if shown := fmt.Sprint(shownValue(servers, cfg.Stored("net.servers"))); strings.Contains(shown, "a-secret-of-length") {
-		t.Fatalf("a diagnostic shows %s", shown)
+		t.Fatalf("diagnostic leaked secret: %s", shown)
 	}
 }
 
@@ -491,14 +489,14 @@ func TestPutKeepsReferencesTyped(t *testing.T) {
 			t.Fatalf("%s: %v", key, err)
 		}
 		if got := cfg.Stored(key); got != typed {
-			t.Fatalf("%s is kept as %v rather than %s", key, got, typed)
+			t.Fatalf("%s stored as %v, want %s", key, got, typed)
 		}
-		// What the command says it saved is as written too, a secret masked unless it is one reference
+		// Shown output masks secrets unless they are standalone variable references.
 		if strings.Contains(response.GetShown(), "shh") {
-			t.Fatalf("%s is said as %s", key, response.GetShown())
+			t.Fatalf("%s Shown leaked secret: %s", key, response.GetShown())
 		}
 	}
 	if got := reread(t, path); !strings.Contains(got, "client_secret: ${NET_SECRET}") || !strings.Contains(got, "wait: ${NET_WAIT}") {
-		t.Fatalf("the file reads\n%s", got)
+		t.Fatalf("file =\n%s", got)
 	}
 }

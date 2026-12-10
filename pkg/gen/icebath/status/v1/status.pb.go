@@ -22,15 +22,15 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// How much of the install a report says
+// Detail level for the status report.
 type Depth int32
 
 const (
-	// One screen: a line or two of each feature
+	// Compact overview with one or two lines per feature.
 	Depth_DEPTH_UNSPECIFIED Depth = 0
-	// Every section, read from this computer alone
+	// All sections using local machine state only.
 	Depth_DEPTH_FULL Depth = 1
-	// Every section and the checks that reach out, such as whether each provider takes its key
+	// All sections plus live external checks such as provider credential validation.
 	Depth_DEPTH_DEEP Depth = 2
 )
 
@@ -75,19 +75,19 @@ func (Depth) EnumDescriptor() ([]byte, []int) {
 	return file_icebath_status_v1_status_proto_rawDescGZIP(), []int{0}
 }
 
-// How a row stands
+// Health indicator for a status row.
 type Mark int32
 
 const (
-	// A fact: a version, a path, a count
+	// Informational fact (version, path, or count).
 	Mark_MARK_UNSPECIFIED Mark = 0
-	// Set up and working
+	// Configured and operational.
 	Mark_MARK_GOOD Mark = 1
-	// Not set up or turned off, which is fine
+	// Unconfigured or disabled.
 	Mark_MARK_OFF Mark = 2
-	// Works, and something needs a look
+	// Operational with warnings.
 	Mark_MARK_WARN Mark = 3
-	// Does not work
+	// Failing or misconfigured.
 	Mark_MARK_BAD Mark = 4
 )
 
@@ -139,10 +139,10 @@ func (Mark) EnumDescriptor() ([]byte, []int) {
 type Row struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Label string                 `protobuf:"bytes,1,opt,name=label,proto3" json:"label,omitempty"`
-	// What it is, in words, each secret in it shown by its ends or as set
+	// Display value with secrets truncated or masked.
 	Value string `protobuf:"bytes,2,opt,name=value,proto3" json:"value,omitempty"`
 	Mark  Mark   `protobuf:"varint,3,opt,name=mark,proto3,enum=icebath.status.v1.Mark" json:"mark,omitempty"`
-	// Whole sentences under it, such as why it does not work and what to do
+	// Supporting details such as failure causes or remediation steps.
 	Notes         []string `protobuf:"bytes,4,rep,name=notes,proto3" json:"notes,omitempty"`
 	Rows          []*Row   `protobuf:"bytes,5,rep,name=rows,proto3" json:"rows,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -216,7 +216,7 @@ func (x *Row) GetRows() []*Row {
 
 type Section struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Name a user asks for it alone by, such as models
+	// Section identifier used to filter single-section reports (for example, "models").
 	Name          string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Title         string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	Rows          []*Row `protobuf:"bytes,3,rep,name=rows,proto3" json:"rows,omitempty"`
@@ -277,12 +277,12 @@ func (x *Section) GetRows() []*Row {
 
 type ReportRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile the report is of, the one in use when empty
+	// Profile name; defaults to the active profile when empty.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	Depth   Depth  `protobuf:"varint,2,opt,name=depth,proto3,enum=icebath.status.v1.Depth" json:"depth,omitempty"`
-	// Name of the one section to report, every section when empty
+	// Section name filter; includes all sections when empty.
 	Section string `protobuf:"bytes,3,opt,name=section,proto3" json:"section,omitempty"`
-	// Each secret shown only as set, as a report read in a chat app or pasted shows it, rather than by its ends
+	// Mask secrets completely instead of showing truncated ends.
 	Hidden        bool `protobuf:"varint,4,opt,name=hidden,proto3" json:"hidden,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -349,10 +349,10 @@ func (x *ReportRequest) GetHidden() bool {
 type ReportResponse struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Sections []*Section             `protobuf:"bytes,1,rep,name=sections,proto3" json:"sections,omitempty"`
-	// Parts that did not answer within the time they have, and parts that broke, each left out
+	// Counts of sections omitted due to timeouts or errors.
 	Late   int32 `protobuf:"varint,2,opt,name=late,proto3" json:"late,omitempty"`
 	Broken int32 `protobuf:"varint,3,opt,name=broken,proto3" json:"broken,omitempty"`
-	// What was left out, in sentences, empty when nothing was
+	// Description of omitted sections; empty if all sections succeeded.
 	Left          string                 `protobuf:"bytes,4,opt,name=left,proto3" json:"left,omitempty"`
 	Read          *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=read,proto3" json:"read,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -426,9 +426,9 @@ func (x *ReportResponse) GetRead() *timestamppb.Timestamp {
 
 type DumpRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile the summary is of, the one in use when empty
+	// Profile name; defaults to the active profile when empty.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Each key and token shown by its first and last four characters rather than only as set
+	// Show the first and last four characters of keys and tokens instead of masking them.
 	Keys          bool `protobuf:"varint,2,opt,name=keys,proto3" json:"keys,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

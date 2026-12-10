@@ -20,15 +20,12 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/jsonx"
 )
 
-// The operations below are the compression family of the receipt stream: the summary lock, the failure cooldown and the counters, the
-// watermark, the orphan reopen, the conversation boundary, the cleanup of a summary lock and of a turn lease, the three receipted reads,
-// and the three writes that carry rows. Each runs inside the receipt transaction of receipt (receipts.go) on the session the write
-// addresses, after the fences and the replay, so a payload check refuses only once the fences passed. Each reads and writes through the
-// transaction it is given and never commits, and each refusal rolls the attempt back and leaves the sequence free. The reads run on the
-// same transaction, so a read answers what the write that records it sees
+// These operations implement the compression family in the receipt stream: summary lock, failure cooldown, counters, watermark, orphan
+// reopen, conversation boundary, lock/lease cleanup, receipted reads, and row-carrying writes. Each runs inside receipt's transaction
+// (receipts.go) after fence and replay checks without committing, so refusals roll back the attempt and leave the sequence unused.
 
-// compressionOps returns the operations of the compression family, keyed by the names of workers.CompressionOperations,
-// workers.ReadOperations and workers.CompactionOperations, and by workers.OpTurnCleanup
+// compressionOps returns the compression operations keyed by workers.CompressionOperations, workers.ReadOperations,
+// workers.CompactionOperations, and workers.OpTurnCleanup.
 func (s *store) compressionOps() map[string]operation {
 	return map[string]operation{
 		workers.OpLockAcquire:        s.workerLock(false),
@@ -54,17 +51,15 @@ func (s *store) compressionOps() map[string]operation {
 	}
 }
 
-// leaseLongest and leaseShortest bound the lease time in seconds that a lock or lease request of the stream may ask for
+// leaseLongest and leaseShortest bound the allowed lock or lease TTL in seconds.
 const (
 	leaseShortest = 0.1
 	leaseLongest  = 3600.0
 )
 
-// workerLock returns the operation compression.lock.acquire, or compression.lock.renew with renew. The payload holds holder, identity
-// text, and may hold ttl_seconds, a number from 0.1 to 3600 that is workers.LeaseTTL when left out. An acquire takes the summary lock of
-// the session for the holder until now plus the ttl: a lock that expired before now, or whose holder names a process that has ended, is
-// deleted first, and a live lock of the same holder keeps its expiry. A renew moves the expiry of the lock the holder has to now plus the
-// ttl, expired or not. Both answer {"value": <whether the holder has the lock after the write>}
+// workerLock returns compression.lock.acquire, or compression.lock.renew when renew is true. Payload requires identity text "holder" and
+// accepts "ttl_seconds" in [0.1, 3600] (default workers.LeaseTTL). Acquire clears expired locks or locks from dead processes and takes the
+// summary lock if free (preserving a live same-holder expiry), and renew updates the holder's lock expiry. Returns {"value": <acquired>}.
 func (s *store) workerLock(renew bool) operation {
 	return func(ctx context.Context, tx *sql.Tx, session string, payload *jsonx.Object) (any, error) {
 		if err := compressionKeys(payload, []string{"holder"}, "ttl_seconds"); err != nil {
@@ -99,8 +94,7 @@ func (s *store) workerLock(renew bool) operation {
 	}
 }
 
-// workerLockHolder is the operation compression.lock.holder: it takes an empty payload and answers {"value": <the holder of the summary
-// lock of the session that has not expired, null for none>}. Its receipt replays the holder recorded then
+// workerLockHolder implements compression.lock.holder: takes an empty payload and returns {"value": <active summary lock holder or null>}.
 func workerLockHolder(ctx context.Context, tx *sql.Tx, session string, payload *jsonx.Object) (any, error) {
 	if err := compressionKeys(payload, nil); err != nil {
 		return nil, err
@@ -116,9 +110,8 @@ func workerLockHolder(ctx context.Context, tx *sql.Tx, session string, payload *
 	return map[string]any{"value": holder}, nil
 }
 
-// workerLockCleanup is the operation compression.cleanup: the payload is {"target", "holder"}, both identity text. The target must be a
-// session the execution may read (compressionReadable) and must share the turn lease key of the session, else permission_denied, and the
-// summary lock that holder has on the target is deleted. It answers {"value": null}
+// workerLockCleanup implements compression.cleanup: deletes holder's summary lock on target when target is readable and shares the
+// session's turn lease key (otherwise permission_denied). Returns {"value": null}.
 func workerLockCleanup(ctx context.Context, tx *sql.Tx, session string, payload *jsonx.Object) (any, error) {
 	target, holder, err := cleanupRequest(ctx, tx, session, payload)
 	if err != nil {
@@ -130,8 +123,8 @@ func workerLockCleanup(ctx context.Context, tx *sql.Tx, session string, payload 
 	return map[string]any{"value": nil}, nil
 }
 
-// workerTurnCleanup is the operation turn.cleanup: the payload is {"target", "holder"}, checked as compression.cleanup checks it, and the
-// turn lease that holder has on the conversation of the session is deleted. It answers {"released": true}
+// workerTurnCleanup implements turn.cleanup: validates {"target", "holder"} like compression.cleanup and deletes holder's turn lease on
+// the session's conversation. Returns {"released": true}.
 func workerTurnCleanup(ctx context.Context, tx *sql.Tx, session string, payload *jsonx.Object) (any, error) {
 	_, holder, err := cleanupRequest(ctx, tx, session, payload)
 	if err != nil {
@@ -144,9 +137,8 @@ func workerTurnCleanup(ctx context.Context, tx *sql.Tx, session string, payload 
 	return map[string]any{"released": true}, nil
 }
 
-// cleanupRequest checks the payload of a cleanup, {"target", "holder"}, and returns the target and the holder. Both are identity text,
-// else invalid_params. A target outside what the execution may read, and a target whose turn lease key is not the key of the session,
-// refuse as permission_denied, so a cleanup reaches no lock and no lease of another conversation
+// cleanupRequest validates {"target", "holder"} as identity text (invalid_params otherwise) and ensures target is readable and shares the
+// session's turn lease key (permission_denied otherwise).
 func cleanupRequest(ctx context.Context, q querier, session string, payload *jsonx.Object) (string, string, error) {
 	if err := compressionKeys(payload, []string{"target", "holder"}); err != nil {
 		return "", "", err
@@ -167,21 +159,20 @@ func cleanupRequest(ctx context.Context, q querier, session string, payload *jso
 		return "", "", err
 	}
 	if own != theirs {
-		return "", "", fault.Refuse(fault.ReasonPermissionDenied, "target", "the target belongs to another conversation")
+		return "", "", fault.Refuse(fault.ReasonPermissionDenied, "target", "target belongs to another conversation")
 	}
 	return target, holder, nil
 }
 
-// workerCooldownRecord is the operation compression.cooldown.record: the payload is {"cooldown_until", "error"}, a finite number and text
-// or null. The stored deadline becomes the later of the stored one and the one sent, a missing one taking the one sent, and the
-// diagnostic is always replaced. It answers {"value": null}
+// workerCooldownRecord implements compression.cooldown.record: updates cooldown_until to max(stored, sent) and replaces the error text,
+// then returns {"value": null}.
 func workerCooldownRecord(ctx context.Context, tx *sql.Tx, session string, payload *jsonx.Object) (any, error) {
 	if err := compressionKeys(payload, []string{"cooldown_until", "error"}); err != nil {
 		return nil, err
 	}
 	deadline := payload.Value("cooldown_until")
 	if _, ok := compressionNumber(deadline); !ok {
-		return nil, fault.Refuse(fault.ReasonInvalidParams, "cooldown_until", "the cooldown deadline is not a finite number")
+		return nil, fault.Refuse(fault.ReasonInvalidParams, "cooldown_until", "cooldown deadline is not a finite number")
 	}
 	failure, err := optionalText("error", payload.Value("error"))
 	if err != nil {
@@ -195,24 +186,22 @@ func workerCooldownRecord(ctx context.Context, tx *sql.Tx, session string, paylo
 	return map[string]any{"value": nil}, nil
 }
 
-// workerCooldownRestore is the operation compression.cooldown.restore: the payload is {"snapshot": {"session_exists", "cooldown_until",
-// "error"}}, with a bool, a finite number or null, and text or null. A snapshot captured without the session row refuses with
-// workers.CooldownAbsentText. The deadline and the diagnostic are written as captured and read back, and a read back that differs refuses
-// with workers.CooldownMismatchText, so the attempt writes nothing. It answers {"value": null}
+// workerCooldownRestore implements compression.cooldown.restore: restores {"snapshot": {"session_exists", "cooldown_until", "error"}} and
+// verifies the written values by reading them back. Refuses with workers.CooldownAbsentText or workers.CooldownMismatchText on mismatch.
 func workerCooldownRestore(ctx context.Context, tx *sql.Tx, session string, payload *jsonx.Object) (any, error) {
 	if err := compressionKeys(payload, []string{"snapshot"}); err != nil {
 		return nil, err
 	}
 	snapshot, ok := payload.Value("snapshot").(*jsonx.Object)
 	if !ok {
-		return nil, fault.Refuse(fault.ReasonInvalidParams, "snapshot", "the snapshot is not a JSON object")
+		return nil, fault.Refuse(fault.ReasonInvalidParams, "snapshot", "snapshot is not a JSON object")
 	}
 	if err := compressionKeys(snapshot, []string{"session_exists", "cooldown_until", "error"}); err != nil {
 		return nil, err
 	}
 	exists, ok := snapshot.Value("session_exists").(bool)
 	if !ok {
-		return nil, fault.Refuse(fault.ReasonInvalidParams, "session_exists", "whether the session existed is not a bool")
+		return nil, fault.Refuse(fault.ReasonInvalidParams, "session_exists", "session_exists is not a bool")
 	}
 	if !exists {
 		return nil, fault.CooldownRestoreRefused(session, workers.CooldownAbsentText)
@@ -220,8 +209,7 @@ func workerCooldownRestore(ctx context.Context, tx *sql.Tx, session string, payl
 	return restoreCooldown(ctx, tx, session, snapshot.Value("cooldown_until"), snapshot.Value("error"))
 }
 
-// workerCooldownClear is the operation compression.cooldown.clear: it takes an empty payload and runs the restore of a snapshot with the
-// session row and no deadline or diagnostic
+// workerCooldownClear implements compression.cooldown.clear: clears the session's cooldown deadline and error text.
 func workerCooldownClear(ctx context.Context, tx *sql.Tx, session string, payload *jsonx.Object) (any, error) {
 	if err := compressionKeys(payload, nil); err != nil {
 		return nil, err
@@ -229,13 +217,12 @@ func workerCooldownClear(ctx context.Context, tx *sql.Tx, session string, payloa
 	return restoreCooldown(ctx, tx, session, nil, nil)
 }
 
-// restoreCooldown writes the deadline and the diagnostic of a cooldown snapshot onto the session and reads them back. A deadline that is
-// neither null nor a finite number, and a diagnostic that is neither null nor text, refuse as invalid_params. A read back that differs
-// from what was written, or a session that is gone, refuses with fault.CooldownRestoreRefused
+// restoreCooldown writes a cooldown deadline and error onto the session and verifies them with a read-back. Refuses invalid_params for
+// bad types and fault.CooldownRestoreRefused if the session is missing or read-back differs.
 func restoreCooldown(ctx context.Context, tx *sql.Tx, session string, deadline, failure any) (any, error) {
 	if deadline != nil {
 		if _, ok := compressionNumber(deadline); !ok {
-			return nil, fault.Refuse(fault.ReasonInvalidParams, "cooldown_until", "the cooldown deadline is not a finite number")
+			return nil, fault.Refuse(fault.ReasonInvalidParams, "cooldown_until", "cooldown deadline is not a finite number")
 		}
 	}
 	text, err := optionalText("error", failure)
@@ -269,7 +256,7 @@ func restoreCooldown(ctx context.Context, tx *sql.Tx, session string, deadline, 
 	return map[string]any{"value": nil}, nil
 }
 
-// sameNumber reports whether the stored float is exactly the number sent, so an int the float can't hold exactly reads as another value
+// sameNumber reports whether stored matches sent exactly, catching int64 values that float64 cannot represent exactly.
 func sameNumber(sent any, stored float64) bool {
 	switch n := sent.(type) {
 	case int64:
@@ -280,9 +267,8 @@ func sameNumber(sent any, stored float64) bool {
 	return false
 }
 
-// workerCounter returns the operation that sets the compression counter in the column from the payload {"value"}. A count is an int of at
-// least 0; the recovery deadline, with deadline, is a finite number or null, where null disarms it. Anything else refuses as
-// invalid_params. It answers {"value": null}
+// workerCounter returns an operation that writes column from payload {"value"}. Counts require int64 >= 0; deadlines require null or a
+// finite number. Returns {"value": null}.
 func workerCounter(column string, deadline bool) operation {
 	return func(ctx context.Context, tx *sql.Tx, session string, payload *jsonx.Object) (any, error) {
 		if err := compressionKeys(payload, []string{"value"}); err != nil {
@@ -291,10 +277,10 @@ func workerCounter(column string, deadline bool) operation {
 		value := payload.Value("value")
 		if deadline {
 			if _, ok := compressionNumber(value); value != nil && !ok {
-				return nil, fault.Refuse(fault.ReasonInvalidParams, "value", "the recovery deadline is neither null nor a finite number")
+				return nil, fault.Refuse(fault.ReasonInvalidParams, "value", "recovery deadline must be null or a finite number")
 			}
 		} else if _, ok := compressionCount(value); !ok {
-			return nil, fault.Refuse(fault.ReasonInvalidParams, "value", "the count is not a whole number of at least 0")
+			return nil, fault.Refuse(fault.ReasonInvalidParams, "value", "count must be a non-negative integer")
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE sessions SET `+column+` = ? WHERE id = ?`, value, session); err != nil {
 			return nil, err
@@ -303,8 +289,7 @@ func workerCounter(column string, deadline bool) operation {
 	}
 }
 
-// workerWatermark is the operation compression.watermark: it takes an empty payload and answers {"value": <the newest active message id
-// of the session, 0 for none>}
+// workerWatermark implements compression.watermark: returns {"value": <newest active message id, or 0>}.
 func workerWatermark(ctx context.Context, tx *sql.Tx, session string, payload *jsonx.Object) (any, error) {
 	if err := compressionKeys(payload, nil); err != nil {
 		return nil, err
@@ -317,14 +302,13 @@ func workerWatermark(ctx context.Context, tx *sql.Tx, session string, payload *j
 	return map[string]any{"value": watermark}, nil
 }
 
-// workerReopen is the operation compression.reopen: it takes an empty payload and reopens the session when a summary ended it, no
-// continuation came from it and no live summary lock is on it, deleting on the way a lock that expired or whose holder process is gone, as
-// the store's own ReopenOrphan does. It answers {"value": <whether it reopened the session>}
+// workerReopen implements compression.reopen: reopens the session if closed by compression with no continuation and no active summary lock
+// (clearing expired or dead-process locks like ReopenOrphan). Returns {"value": <reopened>}.
 func (s *store) workerReopen(ctx context.Context, tx *sql.Tx, session string, payload *jsonx.Object) (any, error) {
 	if err := compressionKeys(payload, nil); err != nil {
 		return nil, err
 	}
-	// A lock whose holder is a process that is gone is reclaimed, as the store's own ReopenOrphan reclaims it (endedLockHolder)
+	// Reclaim locks owned by dead processes, matching ReopenOrphan (endedLockHolder).
 	var holder, ended string
 	switch err := tx.QueryRowContext(ctx, `SELECT holder FROM compression_locks WHERE session_id = ?`, session).Scan(&holder); {
 	case errors.Is(err, sql.ErrNoRows):
@@ -340,10 +324,8 @@ func (s *store) workerReopen(ctx context.Context, tx *sql.Tx, session string, pa
 	return map[string]any{"value": reopened}, nil
 }
 
-// workerBoundary is the operation compression.boundary: the payload is {"session_key", "source"}, which must be the session's own routing
-// key and surface label, else permission_denied. A null key is the unset key, as an empty one is, so a session without a routing key
-// matches either. It answers {"value": <the conversation generation of that chat, null when it never crossed a boundary>}. The chat is
-// keyed the way an end that crosses a boundary counts it (bumpConversation)
+// workerBoundary implements compression.boundary: validates {"session_key", "source"} against the session's routing key and surface
+// (null matches an empty routing key), returning {"value": <conversation generation or null>}.
 func workerBoundary(ctx context.Context, tx *sql.Tx, session string, payload *jsonx.Object) (any, error) {
 	if err := compressionKeys(payload, []string{"session_key", "source"}); err != nil {
 		return nil, err
@@ -359,7 +341,7 @@ func workerBoundary(ctx context.Context, tx *sql.Tx, session string, payload *js
 	}
 	sentLabel, labelled := payload.Value("source").(string)
 	if !keyed || !labelled || sentKey != key || sentLabel != label {
-		return nil, fault.Refuse(fault.ReasonPermissionDenied, "session_key", "the chat is not the chat of the session")
+		return nil, fault.Refuse(fault.ReasonPermissionDenied, "session_key", "chat does not match the session")
 	}
 	key, label = strings.TrimSpace(key), strings.TrimSpace(label)
 	if key == "" || label == "" {
@@ -379,10 +361,8 @@ func workerBoundary(ctx context.Context, tx *sql.Tx, session string, payload *js
 	return map[string]any{"value": generation}, nil
 }
 
-// workerLineageContext is the operation compression.context: the payload is {"target"}, a session the execution may read. It answers
-// workers.SessionContext: the whole record of the target as the store reads it, beside the stored system prompt, the stored tool list and
-// the summary state the session keeps as stored (compressionState), so a summarizer reads its failure cooldown, its counters and its
-// recovery deadline through its own receipts
+// workerLineageContext implements compression.context: reads {"target"} if readable and returns workers.SessionContext with the session
+// record, stored system prompt, tool list, and compression state (compressionState).
 func (s *store) workerLineageContext(ctx context.Context, tx *sql.Tx, session string, payload *jsonx.Object) (any, error) {
 	if err := compressionKeys(payload, []string{"target"}); err != nil {
 		return nil, err
@@ -409,9 +389,7 @@ func (s *store) workerLineageContext(ctx context.Context, tx *sql.Tx, session st
 	return workers.SessionContext{Session: record, SystemPrompt: prompt, Tools: tools, Compression: state}, nil
 }
 
-// compressionState reads the summary state the session keeps beside its record, each column as stored: the failure cooldown deadline and
-// its diagnostic, nil for none, the fallback, ineffective and overload counts, and the recovery deadline, nil when the clock is not armed
-// and any finite number otherwise, a negative one included
+// compressionState reads a session's stored cooldown deadline and error, fallback/ineffective/overload counters, and recovery deadline.
 func compressionState(ctx context.Context, q querier, id string) (workers.CompressionState, error) {
 	var state workers.CompressionState
 	var until, recovery sql.NullFloat64
@@ -433,9 +411,8 @@ func compressionState(ctx context.Context, q querier, id string) (workers.Compre
 	return state, nil
 }
 
-// workerLineage is the operation compression.lineage: the payload is {"target"}, a session the execution may read. It answers
-// workers.LineageView: the sessions the execution may read, then the compression lineage, the root, the tip, the resume target, the
-// declared scope identity and the tool rotation root of the target
+// workerLineage implements compression.lineage: returns workers.LineageView for a readable {"target"} (readable sessions, compression
+// lineage, root, tip, resume target, declared scope, and tool rotation root).
 func workerLineage(ctx context.Context, tx *sql.Tx, session string, payload *jsonx.Object) (any, error) {
 	if err := compressionKeys(payload, []string{"target"}); err != nil {
 		return nil, err
@@ -472,8 +449,8 @@ func workerLineage(ctx context.Context, tx *sql.Tx, session string, payload *jso
 	return view, nil
 }
 
-// workerHistory is the operation compression.history: the payload is the target, a session the execution may read, and the five switches
-// of workers.HistoryRead, each a bool, else invalid_params. It answers workers.History with the conversation historyRows reads
+// workerHistory implements compression.history: validates {"target"} readability and five boolean flags for workers.HistoryRead, returning
+// workers.History from historyRows.
 func workerHistory(ctx context.Context, tx *sql.Tx, session string, payload *jsonx.Object) (any, error) {
 	switches := []string{"include_ancestors", "include_inactive", "repair_alternation", "include_row_ids", "include_compacted"}
 	if err := compressionKeys(payload, append([]string{"target"}, switches...)); err != nil {
@@ -483,7 +460,7 @@ func workerHistory(ctx context.Context, tx *sql.Tx, session string, payload *jso
 	for _, key := range switches {
 		on, ok := payload.Value(key).(bool)
 		if !ok {
-			return nil, fault.Refuse(fault.ReasonInvalidParams, key, "the switch is not a bool")
+			return nil, fault.Refuse(fault.ReasonInvalidParams, key, "flag must be a bool")
 		}
 		set[key] = on
 	}
@@ -499,7 +476,7 @@ func workerHistory(ctx context.Context, tx *sql.Tx, session string, payload *jso
 	return workers.History{Messages: messages}, nil
 }
 
-// readTarget returns the target of a read payload once compressionReadable allowed it
+// readTarget extracts "target" from payload and verifies readability via compressionReadable.
 func readTarget(ctx context.Context, q querier, session string, payload *jsonx.Object) (string, error) {
 	target, err := compressionText("target", payload.Value("target"))
 	if err != nil {
@@ -508,22 +485,20 @@ func readTarget(ctx context.Context, q querier, session string, payload *jsonx.O
 	return target, compressionReadable(ctx, q, session, target)
 }
 
-// compressionReadable refuses a target the execution on the session may not read as permission_denied. It may read its session's
-// lineage from the root to its tip (ancestryOf) and its session's compression chain, so the ancestors it was made from stay readable
-// while sibling branches and other trees do not
+// compressionReadable returns permission_denied if target is outside the session's readable ancestry and compression chain, excluding
+// sibling branches and unrelated trees.
 func compressionReadable(ctx context.Context, q querier, session, target string) error {
 	readable, err := readableFrom(ctx, q, session)
 	if err != nil {
 		return err
 	}
 	if !slices.Contains(readable, target) {
-		return fault.Refuse(fault.ReasonPermissionDenied, "target", "the target is outside the lineage of the session")
+		return fault.Refuse(fault.ReasonPermissionDenied, "target", "target is outside the session lineage")
 	}
 	return nil
 }
 
-// readableFrom lists what an execution on the session may read: its lineage from the root to the session, then its compression chain
-// from the session to the tip, so the session itself appears twice
+// readableFrom returns the session's root-to-session ancestry followed by its session-to-tip compression chain (session appears twice).
 func readableFrom(ctx context.Context, q querier, session string) ([]string, error) {
 	ancestry, err := ancestryOf(ctx, q, session)
 	if err != nil {
@@ -536,9 +511,8 @@ func readableFrom(ctx context.Context, q querier, session string) ([]string, err
 	return append(ancestry, chain...), nil
 }
 
-// ancestryOf returns the parent chain of the session, root first and the session last, climbing every relation for at most
-// sessions.ChainLimit sessions and never coming back to a session it passed. A session the store does not have, and an empty id, give
-// the id alone
+// ancestryOf walks parent_session_id up to sessions.ChainLimit hops without cycles and returns [root, ..., id]. Unknown or empty IDs
+// return []string{id}.
 func ancestryOf(ctx context.Context, q querier, id string) ([]string, error) {
 	var chain []string
 	for current := id; current != "" && len(chain) < sessions.ChainLimit && !slices.Contains(chain, current); {
@@ -560,9 +534,8 @@ func ancestryOf(ctx context.Context, q querier, id string) ([]string, error) {
 	return chain, nil
 }
 
-// resumeFrom returns the session a resume of the session loads: the tip of its compression chain, then the deepest session below the tip
-// over continuations that holds a message of any visibility, taking the latest started continuation at each step whatever the end of the
-// session above it, for at most sessions.ChainLimit steps. It returns the tip when no session on that walk holds a message
+// resumeFrom walks from the compression chain tip down the latest-started continuations up to sessions.ChainLimit hops, returning the
+// deepest session that contains any message (or tip if absent).
 func resumeFrom(ctx context.Context, q querier, id string) (string, error) {
 	tip, err := tipOn(ctx, q, id)
 	if err != nil {
@@ -600,12 +573,11 @@ func resumeFrom(ctx context.Context, q querier, id string) (string, error) {
 	return best, nil
 }
 
-// toolSurface is the surface label of a session a tool run made
+// toolSurface identifies sessions created by a tool execution.
 const toolSurface = "tool"
 
-// toolRotationRoot returns the root of the compression chain of a tool run: it climbs from the session while the session and its parent
-// are both on the tool surface and the session continues a parent that a summary ended, for at most sessions.ChainLimit steps. A tool
-// session made from a session on another surface, any other session, and a session the store does not have keep their own id
+// toolRotationRoot climbs compression continuations on toolSurface up to sessions.ChainLimit hops while parent sessions ended via
+// compression on toolSurface, returning id itself otherwise.
 func toolRotationRoot(ctx context.Context, q querier, id string) (string, error) {
 	current := id
 	seen := map[string]bool{id: true}
@@ -639,8 +611,7 @@ func toolRotationRoot(ctx context.Context, q querier, id string) (string, error)
 	return current, nil
 }
 
-// declaredScope returns the declared scope identity of the session from one read of its row: whether it is a fork of its parent
-// (sessions.Forked) and its surface label trimmed. A session the store does not have is no fork and has no label
+// declaredScope returns whether the session is a fork (sessions.Forked) and its trimmed surface label, or (false, "") if absent.
 func declaredScope(ctx context.Context, q querier, id string) (bool, string, error) {
 	var relation, surface string
 	err := q.QueryRowContext(ctx, `SELECT relation, surface FROM sessions WHERE id = ?`, id).Scan(&relation, &surface)
@@ -653,14 +624,8 @@ func declaredScope(ctx context.Context, q querier, id string) (bool, string, err
 	return sessions.Forked(&sessionsv1.Session{Relation: relation}), strings.TrimSpace(surface), nil
 }
 
-// historyRows reads the conversation the history read asks for. The sessions are the target alone, or with Ancestors its resume lineage
-// (resumeLineage, lineage.go): the sessions the target continues, oldest first, and the target last, never a continuation that came after
-// the target. With Compacted and without Inactive the read is the view the user sees, without Compacted it is the active rows the model
-// reads, or with Inactive every row, and each of those three is the replay read of the owner's Conversation for the same sessions
-// (replayRows, resume.go), run on the receipt transaction, so the history of a worker and the conversation the owner reads can't drift
-// apart. With Compacted and Inactive it is one row for each message among every row, removed rows included (generationRows). Each user and
-// assistant message of every read reads with the text a load reads (loadedView). Without RowIDs each message then loses its row id, and
-// with Repair the role order is mended (alternated) before the answer
+// historyRows loads messages for Target (or its resumeLineage when Ancestors is true) using the Display/All/Model or
+// generationRows mode used by Conversation reads. Clears message IDs unless RowIDs is true and repairs role order when Repair is true.
 func historyRows(ctx context.Context, q querier, read workers.HistoryRead) ([]*sessionsv1.Message, error) {
 	ids := []string{read.Target}
 	if read.Ancestors {
@@ -698,17 +663,14 @@ func historyRows(ctx context.Context, q querier, read workers.HistoryRead) ([]*s
 	return out, nil
 }
 
-// generationRows reads every row of the sessions, in the order the user sees them, as one row for each message (foldGenerations): a row
-// a summary folded away and a removed row stay candidates, and the row shown for a message is its active row, then its newest. Each user and
-// assistant message reads with the text a load reads (loadedView), and a bare tool marker as the text of an assistant message with tool
-// calls reads as no text (unmarked), as in every replay read
+// generationRows loads all rows across ids in display order, folding multiple generations per message UID via foldGenerations and applying
+// loadedView and unmarked.
 func generationRows(ctx context.Context, q querier, ids []string) ([]*sessionsv1.Message, error) {
 	listed, err := json.Marshal(ids)
 	if err != nil {
 		return nil, err
 	}
-	// The ids are selected on the session index first and the rows fetched by id, so the rows of several sessions come in id order
-	// without a sort that would copy every row into a temporary b-tree
+	// Select matching IDs via the session index first so multi-session rows return in id order without a temporary b-tree sort.
 	rows, err := placedRows(ctx, q, `SELECT `+placedColumns+` FROM messages WHERE id IN (SELECT id FROM messages WHERE session_id IN
 		(SELECT value FROM json_each(?))) ORDER BY id`, string(listed))
 	if err != nil {
@@ -723,8 +685,8 @@ func generationRows(ctx context.Context, q querier, ids []string) ([]*sessionsv1
 	return out, nil
 }
 
-// latestCopies scans rows that select session_id and then messageColumns, in id order. With fold, a message whose uid a later session of
-// ids holds too, which a continuation copied from its parent, reads only as the copies of the latest session that holds it
+// latestCopies scans (session_id, messageColumns...) rows in id order. When fold is true, messages copied into continuations retain only
+// the rows from the latest session in ids containing their UID.
 func latestCopies(rows *sql.Rows, ids []string, fold bool) ([]*sessionsv1.Message, error) {
 	defer rows.Close()
 	type scanned struct {
@@ -756,7 +718,7 @@ func latestCopies(rows *sql.Rows, ids []string, fold bool) ([]*sessionsv1.Messag
 	return out, nil
 }
 
-// prefixed scans a row whose first column goes to first and whose other columns go where the scanner asks
+// prefixed scans a SQL row by binding its first column to first and the remaining columns to dest.
 type prefixed struct {
 	rows  *sql.Rows
 	first any
@@ -766,9 +728,8 @@ func (p prefixed) Scan(dest ...any) error {
 	return p.rows.Scan(append([]any{p.first}, dest...)...)
 }
 
-// foldGenerations folds the rows of every visibility into one row for each message uid, at the lowest slot of any row of the uid, for a
-// read of every row in the view the user sees. Rows only the model reads are left out, a removed row stays a candidate, and the row shown
-// for a uid is the active one, then the newest (outshows)
+// foldGenerations collapses generations per UID into a single display row at the UID's lowest slot, excluding model-only rows and preferring
+// active or newer rows (outshows).
 func foldGenerations(rows []placedRow) []placedRow {
 	type message struct {
 		best  placedRow
@@ -811,14 +772,12 @@ func foldGenerations(rows []placedRow) []placedRow {
 	return out
 }
 
-// Finish reasons of an assistant message that a later assistant message replaces whole when the two run together
+// supersededFinishes lists assistant finish reasons replaced completely by an adjacent later assistant message.
 var supersededFinishes = []string{"verification_required", "verify_hook_continue"}
 
-// alternated mends the role order of messages read from the store the way a resume mends them before the model reads them, in four
-// passes: assistant messages that follow each other are merged, tool results that answer no call of the assistant message before them
-// are dropped, tool calls that the tool results right after them do not answer are pruned, and plain user messages that follow each other
-// are merged. A message a pass takes out leaves its row on the message that stands for it (keepAbsorbed), so a compaction that holds the
-// mended list still names every stored row it covers. A message whose stored body a pass changed loses its version
+// alternated normalizes role alternation in four passes: merge consecutive assistant messages, drop unmatched tool results, prune
+// unanswered tool calls, and merge plain consecutive user messages. Dropped or rewritten rows record their DB IDs (keepAbsorbed) and
+// clear Version when message content changes.
 func alternated(messages []*sessionsv1.Message) []*sessionsv1.Message {
 	messages = mergeAssistants(messages)
 	messages = dropStrayResults(messages)
@@ -826,9 +785,8 @@ func alternated(messages []*sessionsv1.Message) []*sessionsv1.Message {
 	return mergeUsers(messages)
 }
 
-// mergeAssistants merges each assistant message into the assistant message right before it: its calls join the calls before them, its
-// text joins the text before it on a new line, and its reasoning fills reasoning that was empty. An assistant message whose finish asks
-// for verification is replaced whole by the next one
+// mergeAssistants merges consecutive assistant messages by appending tool calls, joining text on newlines, and filling empty reasoning.
+// Messages with supersededFinishes are replaced completely by the following assistant message.
 func mergeAssistants(messages []*sessionsv1.Message) []*sessionsv1.Message {
 	var out []*sessionsv1.Message
 	for _, m := range messages {
@@ -850,8 +808,8 @@ func mergeAssistants(messages []*sessionsv1.Message) []*sessionsv1.Message {
 	return out
 }
 
-// joinAssistant folds the assistant message m into prev and reports whether the text of m lives on in prev. Text with media is never
-// joined, and an empty prev takes the body of m
+// joinAssistant merges m into prev and reports whether m's content was incorporated into prev. Text with media is not joined unless
+// prev is empty.
 func joinAssistant(prev, m *sessionsv1.Message) bool {
 	callsChanged := len(m.GetToolCalls()) > 0
 	if callsChanged {
@@ -887,8 +845,8 @@ func joinAssistant(prev, m *sessionsv1.Message) bool {
 	return kept
 }
 
-// dropStrayResults drops each tool result that answers no call of the assistant message before it in its run. A user message ends a run
-// and an assistant message starts one, and one call is answered once by whichever spelling of its id
+// dropStrayResults removes tool results that do not match an earlier unanswered tool call in the current assistant run (reset at user or
+// assistant messages), matching each call once across normalized ID spellings.
 func dropStrayResults(messages []*sessionsv1.Message) []*sessionsv1.Message {
 	var out, leading []*sessionsv1.Message
 	known := map[string]int{}
@@ -932,8 +890,8 @@ func dropStrayResults(messages []*sessionsv1.Message) []*sessionsv1.Message {
 	return retireLeading(out, leading)
 }
 
-// pruneUnanswered prunes from each assistant message the calls that the tool results right after it do not answer. A message left with
-// no call and nothing else to say is dropped
+// pruneUnanswered removes tool calls from each assistant message missing matching following tool results, dropping empty messages with
+// no text, reasoning, media, carriers, or attachments.
 func pruneUnanswered(messages []*sessionsv1.Message) []*sessionsv1.Message {
 	var out, leading []*sessionsv1.Message
 	for i, m := range messages {
@@ -968,15 +926,14 @@ func pruneUnanswered(messages []*sessionsv1.Message) []*sessionsv1.Message {
 	return retireLeading(out, leading)
 }
 
-// sayable reports whether the message carries something a provider reads besides its tool calls
+// sayable reports whether the message has non-tool-call content (text, reasoning, media, carriers, or attachments).
 func sayable(m *sessionsv1.Message) bool {
 	return strings.TrimSpace(m.GetText()) != "" || m.GetReasoning() != "" || len(m.GetMedia()) > 0 || len(m.GetCarriers()) > 0 ||
 		len(m.GetAttachments()) > 0
 }
 
-// mergeUsers merges each plain user message into the plain user message right before it, the two texts joined by a blank line. A summary
-// carrier, a steer row, a message with media or attachments, and a message heard in passing next to one addressed to the agent are never
-// merged
+// mergeUsers merges consecutive plain user messages without media or attachments (excluding summary carriers, steer rows, and mismatched
+// observed flags) by joining text with a blank line.
 func mergeUsers(messages []*sessionsv1.Message) []*sessionsv1.Message {
 	plain := func(m *sessionsv1.Message) bool { return len(m.GetMedia()) == 0 && len(m.GetAttachments()) == 0 }
 	var out []*sessionsv1.Message
@@ -1022,10 +979,10 @@ func mergeUsers(messages []*sessionsv1.Message) []*sessionsv1.Message {
 	return out
 }
 
-// steerDisplay is the display kind of a user row that steered a running turn
+// steerDisplay marks user rows injected to steer an active turn.
 const steerDisplay = "steer"
 
-// retireDropped puts the message a pass drops on the message kept before it, or keeps it in leading for the first message kept
+// retireDropped attaches a dropped message's row metadata to the preceding retained message, or queues it in leading if absent.
 func retireDropped(out, leading []*sessionsv1.Message, dropped *sessionsv1.Message) ([]*sessionsv1.Message, []*sessionsv1.Message) {
 	if len(out) == 0 {
 		return out, append(leading, dropped)
@@ -1035,7 +992,7 @@ func retireDropped(out, leading []*sessionsv1.Message, dropped *sessionsv1.Messa
 	return out, leading
 }
 
-// retireLeading puts the messages a pass dropped before any message it kept on the first message kept, whose row follows theirs
+// retireLeading attaches leading dropped messages' row metadata to the first retained message.
 func retireLeading(out, leading []*sessionsv1.Message) []*sessionsv1.Message {
 	if len(out) == 0 {
 		return out
@@ -1047,12 +1004,12 @@ func retireLeading(out, leading []*sessionsv1.Message) []*sessionsv1.Message {
 	return out
 }
 
-// standsForRows reports whether the message stands for stored rows: it carries the version of its row, or counts rows it took over
+// standsForRows reports whether the message corresponds to stored rows via Version or Unnamed count.
 func standsForRows(m *sessionsv1.Message) bool {
 	return m.GetVersion() != "" || m.GetUnnamed() > 0
 }
 
-// retiredRow returns the fields a compaction matches the stored row of the message by
+// retiredRow captures the fields used during compaction to match m against stored rows.
 func retiredRow(m *sessionsv1.Message, own bool) *sessionsv1.Retired {
 	var ids []string
 	for _, call := range m.GetToolCalls() {
@@ -1061,8 +1018,7 @@ func retiredRow(m *sessionsv1.Message, own bool) *sessionsv1.Retired {
 	return &sessionsv1.Retired{Role: m.GetRole(), Text: m.GetText(), CallId: m.GetToolCallId(), CallIds: ids, Own: own}
 }
 
-// countRetired counts the stored row of the message that leaves the list on the survivor, when nothing else names that row: both are
-// stored and the retired message has no row id. Its fields are recorded first, unless it records its own row already
+// countRetired increments survivor.Unnamed and records retired's matching fields when both represent stored rows and retired has no ID.
 func countRetired(survivor, retired *sessionsv1.Message) {
 	if !standsForRows(survivor) || !standsForRows(retired) || retired.GetId() != 0 {
 		return
@@ -1073,16 +1029,14 @@ func countRetired(survivor, retired *sessionsv1.Message) {
 	}
 }
 
-// keepOwnRow records the fields of the stored row of the survivor before a merge rewrites its text, once, when it has no row id
+// keepOwnRow snapshots survivor's original fields in Retired before a merge overwrites its text when it has no DB ID.
 func keepOwnRow(survivor *sessionsv1.Message) {
 	if survivor.GetVersion() != "" && survivor.GetId() == 0 && !slices.ContainsFunc(survivor.GetRetired(), (*sessionsv1.Retired).GetOwn) {
 		survivor.Retired = append(survivor.Retired, retiredRow(survivor, true))
 	}
 }
 
-// keepAbsorbed moves onto the survivor the stored rows that the dropped message stood for: its row id, the row ids it absorbed, the rows it
-// counted and their records. With folded the text of the dropped message lives on in the survivor, which then records its uid and the
-// uids it absorbed
+// keepAbsorbed transfers dropped's DB IDs, retired row metadata, and (when folded is true) UIDs onto survivor.
 func keepAbsorbed(survivor, dropped *sessionsv1.Message, folded bool) {
 	for _, id := range append([]int64{dropped.GetId()}, dropped.GetAbsorbedIds()...) {
 		if id > 0 && id != survivor.GetId() && !slices.Contains(survivor.AbsorbedIds, id) {
@@ -1104,14 +1058,8 @@ func keepAbsorbed(survivor, dropped *sessionsv1.Message, folded bool) {
 	}
 }
 
-// workerArchive is the operation compression.archive: the in-place compaction of the session (compactTx) inside the receipt. The payload
-// has messages, model_config_patch, watermark, lock_holder and tail_count, and may have carried_messages, covered_ids, unresolved_held and
-// held_for_cas. Messages are rows of the session (compressionRows); a patch is null or an object whose keys are in workers.Sidecars; the
-// watermark is null or an int of at least 0, null folding every active row; a lock holder is null or identity text; the tail is an int of
-// at least 0; a carried list that is empty or absent is no list; covered ids are null or ints above 0; and the held lists are null or
-// lists of messages. A lock holder that no longer holds an unexpired summary lock refuses with fault.CompressionInProgress, then a held
-// row that another writer rewrote since it was read refuses with fault.HeldRowRewritten, both before any row moves. It answers
-// workers.ArchiveResult with the active row count after the compaction and the row state of each message
+// workerArchive implements compression.archive: executes in-place compaction (compactTx) after validating the payload, active summary lock
+// holder (fault.CompressionInProgress), and CAS rows (fault.HeldRowRewritten). Returns workers.ArchiveResult.
 func (s *store) workerArchive(ctx context.Context, tx *sql.Tx, session string, payload *jsonx.Object) (any, error) {
 	if err := compressionKeys(payload, []string{"messages", "model_config_patch", "watermark", "lock_holder", "tail_count"}, "carried_messages",
 		"covered_ids", "unresolved_held", "held_for_cas"); err != nil {
@@ -1131,13 +1079,13 @@ func (s *store) workerArchive(ctx context.Context, tx *sql.Tx, session string, p
 	if value := payload.Value("covered_ids"); value != nil {
 		list, ok := value.([]any)
 		if !ok {
-			return nil, fault.Refuse(fault.ReasonInvalidParams, "covered_ids", "the covered ids are not a list")
+			return nil, fault.Refuse(fault.ReasonInvalidParams, "covered_ids", "covered_ids must be a list")
 		}
 		covered = make([]int64, 0, len(list))
 		for _, item := range list {
 			id, ok := item.(int64)
 			if !ok || id <= 0 {
-				return nil, fault.Refuse(fault.ReasonInvalidParams, "covered_ids", "a covered id is not a whole number above 0")
+				return nil, fault.Refuse(fault.ReasonInvalidParams, "covered_ids", "covered_ids entries must be positive integers")
 			}
 			covered = append(covered, id)
 		}
@@ -1169,7 +1117,7 @@ func (s *store) workerArchive(ctx context.Context, tx *sql.Tx, session string, p
 	}
 	tail, ok := compressionCount(payload.Value("tail_count"))
 	if !ok {
-		return nil, fault.Refuse(fault.ReasonInvalidParams, "tail_count", "the tail count is not a whole number of at least 0")
+		return nil, fault.Refuse(fault.ReasonInvalidParams, "tail_count", "tail_count must be a non-negative integer")
 	}
 	if holder != "" {
 		owned, err := summaryLockHeld(ctx, tx, session, holder)
@@ -1202,19 +1150,12 @@ func (s *store) workerArchive(ctx context.Context, tx *sql.Tx, session string, p
 	return workers.ArchiveResult{Value: active, Annotations: workers.Annotations(messages)}, nil
 }
 
-// lineageMarkers are the model settings keys that record where a session came from. A continuation takes those of its parent, and a
-// publication that names one with another value is refused
+// lineageMarkers lists model_config keys inherited from parent sessions. Compression publications cannot alter their values.
 var lineageMarkers = []string{"_branched_from", "_delegate_from", "_reset_from"}
 
-// workerPublish is the operation compression.publish: the publication of the compression continuation of the session (continueTx)
-// inside the receipt, which moves the execution onto the continuation. The payload has the fourteen keys of workers.Publication. The child
-// id and the lock holder are identity text, the watermarks null or ints of at least 0, the lease true and the refresh a bool, the lease
-// time a number from 0.1 to 3600, the messages rows of the session (compressionRows), the model and the system prompt null or text and the
-// model settings null or an object, else invalid_params. A source, folder or profile that is not the parent's, a lineage marker unlike the
-// parent's and a child id a session has are permission_denied, a child id a delete retired is the *fault.Retired of the deletion fence,
-// and a session without a registered or running execution is stale_generation. In the same write the continuation gets the turn
-// generation of the execution, the execution moves onto it, and each started or unknown input of that turn whose lineage ends at the
-// parent has the continuation added to its lineage. It answers workers.PublishResult with the move and the row state of each message
+// workerPublish implements compression.publish: validates publication parameters, parent invariants, child ID availability, and an active
+// execution, then creates the continuation (continueTx), transfers the execution and active admission lineages, and returns
+// workers.PublishResult.
 func (s *store) workerPublish(ctx context.Context, tx *sql.Tx, session string, payload *jsonx.Object) (any, error) {
 	if err := compressionKeys(payload, []string{"child_session_id", "source", "messages", "model", "model_config", "system_prompt", "cwd",
 		"profile_name", "compression_lock_holder", "require_compression_lease", "require_lease_refresh", "lease_ttl_seconds", "watermark",
@@ -1240,8 +1181,7 @@ func (s *store) workerPublish(ctx context.Context, tx *sql.Tx, session string, p
 	lease, leased := payload.Value("require_compression_lease").(bool)
 	refresh, refreshed := payload.Value("require_lease_refresh").(bool)
 	if !leased || !lease || !refreshed {
-		return nil, fault.Refuse(fault.ReasonInvalidParams, "require_compression_lease", "a publication checks the summary lock and names "+
-			"whether it renews it")
+		return nil, fault.Refuse(fault.ReasonInvalidParams, "require_compression_lease", "require_compression_lease must be true and require_lease_refresh must be a bool")
 	}
 	ttl, err := compressionLease("lease_ttl_seconds", payload.Value("lease_ttl_seconds"))
 	if err != nil {
@@ -1259,7 +1199,7 @@ func (s *store) workerPublish(ctx context.Context, tx *sql.Tx, session string, p
 		{"profile_name", parent.GetProfile()}} {
 		if value := payload.Value(facet.key); value != nil {
 			if text, ok := value.(string); !ok || text != facet.own {
-				return nil, fault.Refuse(fault.ReasonPermissionDenied, facet.key, "the value is not the parent's")
+				return nil, fault.Refuse(fault.ReasonPermissionDenied, facet.key, "value must match parent session")
 			}
 		}
 	}
@@ -1275,7 +1215,7 @@ func (s *store) workerPublish(ctx context.Context, tx *sql.Tx, session string, p
 	if value := payload.Value("model_config"); value != nil {
 		object, ok := value.(*jsonx.Object)
 		if !ok {
-			return nil, fault.Refuse(fault.ReasonInvalidParams, "model_config", "the model settings are not a JSON object")
+			return nil, fault.Refuse(fault.ReasonInvalidParams, "model_config", "model_config must be a JSON object")
 		}
 		for _, key := range object.Keys() {
 			config[key] = object.Value(key)
@@ -1292,7 +1232,7 @@ func (s *store) workerPublish(ctx context.Context, tx *sql.Tx, session string, p
 	for _, key := range lineageMarkers {
 		given, named := config[key]
 		if named && !jsonx.Equal(given, prior.Value(key)) {
-			return nil, fault.Refuse(fault.ReasonPermissionDenied, "model_config", "the lineage marker "+key+" is not the parent's")
+			return nil, fault.Refuse(fault.ReasonPermissionDenied, "model_config", "lineage marker "+key+" must match parent session")
 		}
 		if value, held := prior.Get(key); held {
 			config[key] = value
@@ -1301,7 +1241,7 @@ func (s *store) workerPublish(ctx context.Context, tx *sql.Tx, session string, p
 	var taken int
 	switch err := tx.QueryRowContext(ctx, `SELECT 1 FROM sessions WHERE id = ?`, child).Scan(&taken); {
 	case err == nil:
-		return nil, fault.Refuse(fault.ReasonPermissionDenied, "child_session_id", "a session has the child id")
+		return nil, fault.Refuse(fault.ReasonPermissionDenied, "child_session_id", "child session id already exists")
 	case !errors.Is(err, sql.ErrNoRows):
 		return nil, err
 	}
@@ -1317,7 +1257,7 @@ func (s *store) workerPublish(ctx context.Context, tx *sql.Tx, session string, p
 	err = tx.QueryRowContext(ctx, `SELECT execution_id, generation, owner_epoch FROM worker_executions WHERE session_id = ?
 		AND status IN ('registered', 'running') ORDER BY execution_id LIMIT 1`, session).Scan(&execution, &generation, &epoch)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, fault.Refuse(fault.ReasonStaleGeneration, "execution_id", "the session has no execution that takes writes")
+		return nil, fault.Refuse(fault.ReasonStaleGeneration, "execution_id", "session has no active writable execution")
 	}
 	if err != nil {
 		return nil, err
@@ -1337,7 +1277,7 @@ func (s *store) workerPublish(ctx context.Context, tx *sql.Tx, session string, p
 	if _, err := tx.ExecContext(ctx, `UPDATE worker_executions SET session_id = ? WHERE execution_id = ?`, child, execution); err != nil {
 		return nil, err
 	}
-	// The key an input is retried and queued by stays, and only the sessions its turn ran through follow the continuation
+	// Leave admission queue/retry keys unchanged while extending active turn lineages to include the published child.
 	if _, err := tx.ExecContext(ctx, `UPDATE admissions SET lineage_json = json_insert(lineage_json, '$[#]', ?) WHERE json_valid(lineage_json)
 		AND json_extract(lineage_json, '$[#-1]') = ? AND generation = ? AND owner_epoch = ? AND status IN ('started', 'unknown')`, child, session,
 		generation, epoch); err != nil {
@@ -1346,15 +1286,9 @@ func (s *store) workerPublish(ctx context.Context, tx *sql.Tx, session string, p
 	return workers.PublishResult{Parent: session, Session: child, Annotations: workers.Annotations(messages)}, nil
 }
 
-// workerCompressionAppend is the operation compression.append: the payload is {"messages", "compression_lock_holder",
-// "turn_lease_holder", "turn_lease_ttl_seconds"}, with rows of the session (compressionRows), two holders that are null or identity text
-// and a lease time from 0.1 to 3600. The rows go through appendTx, the append body of every transcript append, with the guards of a
-// worker's append: the summary lock fences nothing, since it keeps two summaries apart and not a summary and an append; a turn lease
-// holder must hold the turn lease of the conversation, else fault.TurnLeaseLost, and a lease of the holder that expired is renewed for
-// the lease time; a session a summary ended refuses with a *fault.CompressionClosed naming its tip and is never reopened here; a message
-// that names a stored row of the session is that row and is not stored again: it repairs or adopts that row (mendRow). The append writes
-// no activity stamp and leaves an end for another reason as it is, as upstream worker_compression_append does. It answers
-// workers.AppendResult with the count stored and the row state of each message, carrying the part of a row the append lent (lendRows)
+// workerCompressionAppend implements compression.append: validates payload fields and delegates to appendTx with turn lease enforcement
+// (fault.TurnLeaseLost) and closed-compression rejection (fault.CompressionClosed). Matches existing session rows by ID via mendRow and
+// returns workers.AppendResult with row annotations including lent IDs (lendRows).
 func (s *store) workerCompressionAppend(ctx context.Context, tx *sql.Tx, session string, payload *jsonx.Object) (any, error) {
 	if err := compressionKeys(payload, []string{"messages", "compression_lock_holder", "turn_lease_holder", "turn_lease_ttl_seconds"}); err != nil {
 		return nil, err
@@ -1390,14 +1324,12 @@ func (s *store) workerCompressionAppend(ctx context.Context, tx *sql.Tx, session
 	return workers.AppendResult{Count: count, Annotations: notes}, nil
 }
 
-// compressionRows reads the rows of a compression write: a list of at most workers.MaxBatch objects, each the protojson object of a
-// message with the proto field names and the user, assistant, system or tool role, else invalid_params. A message that carries the id key
-// must name a row of the session with it, else permission_denied, so an id of 0 or null, which names no row, is refused like the id of a
-// row of another session. Messages are judged in order, each wholly before the next
+// compressionRows decodes up to workers.MaxBatch protojson message objects with valid roles and verifies any specified "id" belongs to
+// session (permission_denied otherwise).
 func compressionRows(ctx context.Context, q querier, session string, value any) ([]*sessionsv1.Message, error) {
 	list, ok := value.([]any)
 	if !ok || len(list) > workers.MaxBatch {
-		return nil, fault.Refuse(fault.ReasonInvalidParams, "messages", "the messages are not a list of at most 1000 rows")
+		return nil, fault.Refuse(fault.ReasonInvalidParams, "messages", "messages must be a list of at most 1000 rows")
 	}
 	out := make([]*sessionsv1.Message, 0, len(list))
 	for _, item := range list {
@@ -1408,13 +1340,13 @@ func compressionRows(ctx context.Context, q querier, session string, value any) 
 		switch m.GetRole() {
 		case sessionsv1.Role_ROLE_USER, sessionsv1.Role_ROLE_ASSISTANT, sessionsv1.Role_ROLE_SYSTEM, sessionsv1.Role_ROLE_TOOL:
 		default:
-			return nil, fault.Refuse(fault.ReasonInvalidParams, "messages", "a row has no user, assistant, system or tool role")
+			return nil, fault.Refuse(fault.ReasonInvalidParams, "messages", "message role must be user, assistant, system, or tool")
 		}
 		if _, named := item.(*jsonx.Object).Get("id"); named {
 			var found int
 			err := q.QueryRowContext(ctx, `SELECT 1 FROM messages WHERE session_id = ? AND id = ?`, session, m.GetId()).Scan(&found)
 			if errors.Is(err, sql.ErrNoRows) {
-				return nil, fault.Refuse(fault.ReasonPermissionDenied, "messages", "a row names a stored row of another session")
+				return nil, fault.Refuse(fault.ReasonPermissionDenied, "messages", "message id does not belong to this session")
 			}
 			if err != nil {
 				return nil, err
@@ -1425,11 +1357,11 @@ func compressionRows(ctx context.Context, q querier, session string, value any) 
 	return out, nil
 }
 
-// compressionHeld reads a list of held messages of a compaction, each the protojson object of a message, else invalid_params
+// compressionHeld decodes a list of protojson message objects for retained compaction rows.
 func compressionHeld(field string, value any) ([]*sessionsv1.Message, error) {
 	list, ok := value.([]any)
 	if !ok {
-		return nil, fault.Refuse(fault.ReasonInvalidParams, field, "the held messages are not a list")
+		return nil, fault.Refuse(fault.ReasonInvalidParams, field, "source messages must be a list")
 	}
 	out := make([]*sessionsv1.Message, 0, len(list))
 	for _, item := range list {
@@ -1442,89 +1374,85 @@ func compressionHeld(field string, value any) ([]*sessionsv1.Message, error) {
 	return out, nil
 }
 
-// compressionMessage reads one message of a payload: an object that protojson reads as a message with the proto field names. A key the
-// message model lacks, or a value of the wrong type, is invalid_params. A negative id, a negative merge or drop count and an absorbed id
-// below 1 are invalid_params too
+// compressionMessage decodes one protojson Message object and rejects negative IDs, negative merge/unnamed counts, or non-positive
+// absorbed_ids as invalid_params.
 func compressionMessage(field string, value any) (*sessionsv1.Message, error) {
 	object, ok := value.(*jsonx.Object)
 	if !ok {
-		return nil, fault.Refuse(fault.ReasonInvalidParams, field, "a row is not a JSON object")
+		return nil, fault.Refuse(fault.ReasonInvalidParams, field, "row must be a JSON object")
 	}
 	data, err := object.MarshalJSON()
 	if err != nil {
-		return nil, fault.Refuse(fault.ReasonInvalidParams, field, "a row has no JSON form")
+		return nil, fault.Refuse(fault.ReasonInvalidParams, field, "row cannot be marshaled as JSON")
 	}
 	m := &sessionsv1.Message{}
 	if err := protojson.Unmarshal(data, m); err != nil {
-		return nil, fault.Refuse(fault.ReasonInvalidParams, field, "a row is not a message")
+		return nil, fault.Refuse(fault.ReasonInvalidParams, field, "row is not a valid message")
 	}
-	// The marks of the repair of alternating messages are counts and the ids of stored rows, as the records of a compaction hold them
+	// Validate row metadata invariants used for compaction tracking.
 	if m.GetId() < 0 || m.GetMerged() < 0 || m.GetUnnamed() < 0 ||
 		slices.ContainsFunc(m.GetAbsorbedIds(), func(id int64) bool { return id <= 0 }) {
-		return nil, fault.Refuse(fault.ReasonInvalidParams, field, "a row holds a negative id or count, or an absorbed id below 1")
+		return nil, fault.Refuse(fault.ReasonInvalidParams, field, "row contains a negative id or count, or non-positive absorbed_id")
 	}
 	return m, nil
 }
 
-// sidecarPatch reads the model settings patch of a compaction: null, or an object whose keys are all in workers.Sidecars, else
-// invalid_params. A nil value in the patch removes its key
+// sidecarPatch parses model_config_patch as null or a JSON object restricted to workers.Sidecars keys (null values delete keys).
 func sidecarPatch(value any) (map[string]any, error) {
 	if value == nil {
 		return nil, nil
 	}
 	object, ok := value.(*jsonx.Object)
 	if !ok {
-		return nil, fault.Refuse(fault.ReasonInvalidParams, "model_config_patch", "the patch is not a JSON object")
+		return nil, fault.Refuse(fault.ReasonInvalidParams, "model_config_patch", "model_config_patch must be a JSON object")
 	}
 	patch := make(map[string]any, object.Len())
 	for _, key := range object.Keys() {
 		if !slices.Contains(workers.Sidecars, key) {
-			return nil, fault.Refuse(fault.ReasonInvalidParams, "model_config_patch", "the patch names a setting a compaction does not keep")
+			return nil, fault.Refuse(fault.ReasonInvalidParams, "model_config_patch", "patch key is not an allowed compaction sidecar setting")
 		}
 		patch[key] = object.Value(key)
 	}
 	return patch, nil
 }
 
-// compressionKeys refuses a payload as invalid_params when it lacks a required key or holds a key that is neither required nor optional
+// compressionKeys validates that payload includes every required key and no keys outside required or optional.
 func compressionKeys(payload *jsonx.Object, required []string, optional ...string) error {
 	for _, key := range required {
 		if _, held := payload.Get(key); !held {
-			return fault.Refuse(fault.ReasonInvalidParams, key, "the payload lacks this key")
+			return fault.Refuse(fault.ReasonInvalidParams, key, "missing required key")
 		}
 	}
 	for _, key := range payload.Keys() {
 		if !slices.Contains(required, key) && !slices.Contains(optional, key) {
-			return fault.Refuse(fault.ReasonInvalidParams, key, "the operation takes no such key")
+			return fault.Refuse(fault.ReasonInvalidParams, key, "unknown payload key")
 		}
 	}
 	return nil
 }
 
-// compressionText returns the value as identity text: a string that is not empty, is UTF-8 and has at most authority.IdentityMax
-// characters, else invalid_params
+// compressionText extracts a non-empty UTF-8 identity string within authority.IdentityMax.
 func compressionText(field string, value any) (string, error) {
 	text, ok := value.(string)
 	if !ok {
-		return "", fault.Refuse(fault.ReasonInvalidParams, field, "the value is not text")
+		return "", fault.Refuse(fault.ReasonInvalidParams, field, "value must be a string")
 	}
 	return text, authority.Identity(field, text)
 }
 
-// optionalText returns nil for a null value and the text for a string, and refuses any other value as invalid_params
+// optionalText returns nil for null, *string for a string, or invalid_params otherwise.
 func optionalText(field string, value any) (*string, error) {
 	if value == nil {
 		return nil, nil
 	}
 	text, ok := value.(string)
 	if !ok {
-		return nil, fault.Refuse(fault.ReasonInvalidParams, field, "the value is neither null nor text")
+		return nil, fault.Refuse(fault.ReasonInvalidParams, field, "value must be null or a string")
 	}
 	return &text, nil
 }
 
-// compressionNumber returns the value as a number and whether it is a finite one: an int of the int64 range or a float. A bool, an int
-// past the range and a value that is not finite are no number
+// compressionNumber extracts a finite int64 or float64 from value.
 func compressionNumber(value any) (float64, bool) {
 	switch n := value.(type) {
 	case int64:
@@ -1535,29 +1463,29 @@ func compressionNumber(value any) (float64, bool) {
 	return 0, false
 }
 
-// compressionCount returns the value as a count: an int of at least 0, never a bool or a float
+// compressionCount extracts a non-negative int64 from value.
 func compressionCount(value any) (int64, bool) {
 	n, ok := value.(int64)
 	return n, ok && n >= 0
 }
 
-// compressionLease returns the value as a lease time in seconds: a finite number from 0.1 to 3600, else invalid_params
+// compressionLease validates a lease TTL in seconds within [0.1, 3600].
 func compressionLease(field string, value any) (float64, error) {
 	ttl, ok := compressionNumber(value)
 	if !ok || ttl < leaseShortest || ttl > leaseLongest {
-		return 0, fault.Refuse(fault.ReasonInvalidParams, field, "the lease time is not a number from 0.1 to 3600 seconds")
+		return 0, fault.Refuse(fault.ReasonInvalidParams, field, "lease TTL must be between 0.1 and 3600 seconds")
 	}
 	return ttl, nil
 }
 
-// compressionWatermark returns nil for a null watermark and the id for an int of at least 0, and refuses any other value as invalid_params
+// compressionWatermark extracts null or a non-negative int64 watermark.
 func compressionWatermark(field string, value any) (*int64, error) {
 	if value == nil {
 		return nil, nil
 	}
 	id, ok := compressionCount(value)
 	if !ok {
-		return nil, fault.Refuse(fault.ReasonInvalidParams, field, "the watermark is neither null nor a whole number of at least 0")
+		return nil, fault.Refuse(fault.ReasonInvalidParams, field, "watermark must be null or a non-negative integer")
 	}
 	return &id, nil
 }

@@ -9,7 +9,7 @@ import (
 	"github.com/nickheyer/icebath/v2/internal/config"
 )
 
-// The settings of setup with a list of each shape of item
+// listed creates a test Config with list settings for each Split mode.
 func listed(t *testing.T) (*config.Config, string) {
 	t.Helper()
 	cfg, dir := setup(t)
@@ -22,7 +22,7 @@ func listed(t *testing.T) (*config.Config, string) {
 	return cfg, dir
 }
 
-// Pins the administrator's settings file of the config made by setup, read again
+// pin writes a managed config.yaml file and reloads cfg.
 func pin(t *testing.T, cfg *config.Config, dir, text string) {
 	t.Helper()
 	managed := filepath.Join(dir, "managed")
@@ -42,7 +42,7 @@ func TestListWrittenAsOneTextSplitsByItsItems(t *testing.T) {
 	handWrite(t, dir, "lists:\n  names: a, b c\n  rules: |\n    rm -rf *\n\n    git push, then pull\n"+
 		"  args: \"--mount 'type=bind,src=/a b,dst=/c' -v\"\n"+
 		"  people: |\n    Ada Lovelace <ada@example.com>, +44 20 7946 0000\n    Family Chat\n")
-	// Words split at commas and spaces, names at commas and lines, phrases at lines alone, and arguments as a shell splits them
+	// Verify splitting behavior for words, lines, shell arguments, and comma-separated names.
 	for key, want := range map[string][]string{
 		"lists.names":  {"a", "b", "c"},
 		"lists.rules":  {"rm -rf *", "git push, then pull"},
@@ -55,13 +55,13 @@ func TestListWrittenAsOneTextSplitsByItsItems(t *testing.T) {
 	}
 	_, rules, _ := cfg.Setting("lists.rules")
 	if cfg.Untaken(rules) || cfg.Invalid(rules) {
-		t.Fatal("a list of lines is not taken")
+		t.Fatal("a list of lines was rejected")
 	}
-	// A JSON list is read as JSON whatever its items hold
+	// JSON arrays preserve their items verbatim.
 	other, otherDir := listed(t)
 	handWrite(t, otherDir, "lists:\n  names: '[\"x\", \"y z\"]'\n")
 	if got := other.GetStringSlice("lists.names"); !reflect.DeepEqual(got, []string{"x", "y z"}) {
-		t.Fatalf("a JSON list reads as %q", got)
+		t.Fatalf("JSON list decoded as %q", got)
 	}
 }
 
@@ -75,7 +75,7 @@ func TestListFieldWrittenAsOneTextSplitsByItsSplit(t *testing.T) {
 	}}})
 	handWrite(t, dir, "hooks:\n  routes:\n    one:\n      events: push, pull_request\n"+
 		"      rules: |\n        rm -rf *\n        git push, then pull\n")
-	// A field of a record that is a list reads a text by its Split, as a list setting does
+	// List fields inside table records respect their Split setting.
 	for path, want := range map[string][]any{
 		"one.events": {"push", "pull_request"},
 		"one.rules":  {"rm -rf *", "git push, then pull"},
@@ -84,7 +84,7 @@ func TestListFieldWrittenAsOneTextSplitsByItsSplit(t *testing.T) {
 			t.Fatalf("%s reads as %#v rather than %#v", path, got, want)
 		}
 	}
-	// A list typed as one text is the list a file holding the same text reads as
+	// Typed input parses using the same rules as file values.
 	_, rules, _ := cfg.Setting("hooks.routes")
 	if got, err := rules.Entry.Fields[1].Input("rm -rf *"); err != nil || !reflect.DeepEqual(got, []any{"rm -rf *"}) {
 		t.Fatalf("a typed list of lines is %#v, %v", got, err)
@@ -99,20 +99,20 @@ func TestTextThatStartsAsJSONIsJSONOrNoList(t *testing.T) {
 	cfg, dir := listed(t)
 	handWrite(t, dir, "lists:\n  rules: '[${LISTS_TEST_A}'\n")
 	_, rules, _ := cfg.Setting("lists.rules")
-	// No item is made of the text, the default stands in for it, and the value as the file writes it is what a refusal quotes
+	// Invalid JSON lists fall back to default while Deciding preserves the raw value.
 	if got := cfg.GetStringSlice("lists.rules"); len(got) != 0 {
-		t.Fatalf("a text that is no JSON list reads as %q", got)
+		t.Fatalf("invalid JSON list read as %q", got)
 	}
 	if !cfg.Untaken(rules) || !cfg.Invalid(rules) {
-		t.Fatal("a text that is no JSON list counts as taken")
+		t.Fatal("invalid JSON list was unexpectedly accepted")
 	}
 	if got := cfg.Deciding(rules); got != "[${LISTS_TEST_A}" {
-		t.Fatalf("the value deciding the list is %v", got)
+		t.Fatalf("Deciding = %v", got)
 	}
-	// A list nothing writes is no value of its own
+	// Unset lists omit any deciding source.
 	_, args, _ := cfg.Setting("lists.args")
 	if cfg.Untaken(args) || cfg.Deciding(args) != nil {
-		t.Fatal("a list nothing writes is said to hold a value")
+		t.Fatal("unset list unexpectedly reported a deciding value")
 	}
 }
 
@@ -123,8 +123,7 @@ func TestItemsPairWhatIsWrittenWithWhatIsUsed(t *testing.T) {
 	os.Unsetenv("LISTS_TEST_UNSET")
 	cfg, dir := listed(t)
 	handWrite(t, dir, "lists:\n  rules:\n    - ${LISTS_TEST_UNSET}\n    - ${LISTS_TEST_A}\n    - alpha\n    - true\n    - plain\n")
-	// Each item as the file holds it: a reference to a variable that is not set reads as nothing, two items that read as the same
-	// text each read as it, and an item that is no text reads as nothing and is written back as it is held
+	// Unset references resolve to nothing, duplicate expansions stay separate, and non-strings preserve Raw.
 	want := []config.Item{
 		{Raw: "${LISTS_TEST_UNSET}", Written: "${LISTS_TEST_UNSET}"},
 		{Raw: "${LISTS_TEST_A}", Written: "${LISTS_TEST_A}", Used: []string{"alpha"}},
@@ -141,19 +140,19 @@ func TestItemsPairWhatIsWrittenWithWhatIsUsed(t *testing.T) {
 	if !want[1].Is("alpha") || !want[1].Is(" ${LISTS_TEST_A} ") || want[0].Is("") || want[3].Is("true") {
 		t.Fatal("an item is not what it is written as or reads as")
 	}
-	// A list written as one text that holds a reference is that one item, which reads as every part of what the variable holds
+	// A single-string list holding a reference expands to multiple resolved items.
 	whole, wholeDir := listed(t)
 	handWrite(t, wholeDir, "lists:\n  rules: ${LISTS_TEST_PAIR}\n")
 	if got, want := whole.Items("lists.rules"), []config.Item{{Raw: "${LISTS_TEST_PAIR}", Written: "${LISTS_TEST_PAIR}",
 		Used: []string{"one", "two"}}}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("a text that holds a reference is the items\n%#v", got)
+		t.Fatalf("reference string item = %#v", got)
 	}
-	// One that holds none is an item for each of its parts
+	// Literal single-string lists expand into one item per split part.
 	parts, partsDir := listed(t)
 	handWrite(t, partsDir, "lists:\n  names: x y\n")
 	if got, want := parts.Items("lists.names"), []config.Item{{Raw: "x", Written: "x", Used: []string{"x"}},
 		{Raw: "y", Written: "y", Used: []string{"y"}}}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("a text of names is the items\n%#v", got)
+		t.Fatalf("split string items = %#v", got)
 	}
 }
 
@@ -161,24 +160,24 @@ func TestItemsOfEverySource(t *testing.T) {
 	t.Setenv("LISTS_TEST_A", "alpha")
 	t.Setenv("LISTS_TEST_UNSET", "")
 	os.Unsetenv("LISTS_TEST_UNSET")
-	// A pin reads the environment icebath started in, and a reference it holds to a variable that is not set reads as nothing
+	// Managed pins expand against the launch environment; unset references resolve to nothing.
 	pinned, pinnedDir := listed(t)
 	pin(t, pinned, pinnedDir, "lists:\n  rules:\n    - ${LISTS_TEST_A} *\n    - ${LISTS_TEST_UNSET}\n")
 	want := []config.Item{{Raw: "${LISTS_TEST_A} *", Written: "${LISTS_TEST_A} *", Used: []string{"alpha *"}},
 		{Raw: "${LISTS_TEST_UNSET}", Written: "${LISTS_TEST_UNSET}"}}
 	if got := pinned.Items("lists.rules"); !reflect.DeepEqual(got, want) {
-		t.Fatalf("the pinned items are\n%#v", got)
+		t.Fatalf("pinned items = %#v", got)
 	}
-	// A variable is read as it is, by the list's items
+	// Environment variable values are split directly without reference expansion.
 	t.Setenv("LISTS_TEST_NAMES", "x, y")
 	env, _ := listed(t)
 	if got, want := env.Items("lists.names"), []config.Item{{Raw: "x", Written: "x", Used: []string{"x"}},
 		{Raw: "y", Written: "y", Used: []string{"y"}}}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("the items of the variable are\n%#v", got)
+		t.Fatalf("env items = %#v", got)
 	}
-	// Nothing written is the default, each item as it reads
+	// Unset lists default to an empty item list.
 	if got := env.Items("lists.rules"); len(got) != 0 {
-		t.Fatalf("an empty default is the items %#v", got)
+		t.Fatalf("empty default items = %#v", got)
 	}
 }
 
@@ -191,7 +190,7 @@ func TestReplacedKeepsEveryOtherItemAsItIsHeld(t *testing.T) {
 		want []any
 	}{
 		{"new", []any{"${LISTS_TEST_A}", "new", true, "keep"}},
-		// A new text another item is written as already is put in no place
+		// Replacing with an existing item removes the old item without duplicating.
 		{"keep", []any{"${LISTS_TEST_A}", true, "keep"}},
 		{"", []any{"${LISTS_TEST_A}", true, "keep"}},
 	} {
@@ -199,8 +198,8 @@ func TestReplacedKeepsEveryOtherItemAsItIsHeld(t *testing.T) {
 			t.Fatalf("old replaced by %q is %#v, %v", c.new, got, named)
 		}
 	}
-	// A reference is the variable's to change, so a text it reads as names no item
+	// Replacing matches written text, not expanded values.
 	if _, named := cfg.Replaced("lists.names", "alpha", "beta"); named {
-		t.Fatal("an item that refers to a variable was replaced by what it reads as")
+		t.Fatal("Replaced unexpectedly matched an expanded reference")
 	}
 }

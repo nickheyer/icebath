@@ -23,11 +23,11 @@ import (
 const (
 	breakerThreshold = 3
 	breakerCooldown  = 60 * time.Second
-	// Longest a call waits for a server reconnecting, and for a stdio child started again
+	// Maximum wait for a reconnecting server or restarted stdio subprocess.
 	recoveryWait = 15 * time.Second
 )
 
-// The stdio child was gone when the call was sent, or went while it ran
+// exitedError reports that a stdio subprocess exited before or during a tool call.
 type exitedError struct {
 	msg      string
 	inFlight bool
@@ -38,12 +38,12 @@ func (e *exitedError) Error() string { return e.msg }
 
 func (e *exitedError) Unwrap() error { return e.cause }
 
-// A call a deliberate reconnect cut off
+// tornError reports a tool call aborted by an intentional reconnect teardown.
 type tornError struct{ msg string }
 
 func (e *tornError) Error() string { return e.msg }
 
-// Error result with its message first and the extra members after it
+// failure formats a JSON error payload with optional extra key-value pairs.
 func failure(message string, extra ...any) string {
 	payload := map[string]any{"error": message}
 	for i := 0; i+1 < len(extra); i += 2 {
@@ -52,8 +52,7 @@ func failure(message string, extra ...any) string {
 	return tools.JSON(payload)
 }
 
-// The result of a call of a server's tool, a failure that came from icebath's side given what the user reads of it as the call's
-// Display in place of the guidance the model is handed
+// told populates call.Display with a concise user-facing error summary when the tool call failed.
 func told(call *tools.Call, server, result string) string {
 	if call.Display != "" || !tools.Failed(result) {
 		return result
@@ -78,8 +77,7 @@ func (p *pool) timeout(s *spec) time.Duration {
 	return p.cfg.GetDuration(mcpconfig.ToolTimeout)
 }
 
-// Calls one tool of a server: through the trust gate and the spend limit, past the circuit breaker, recovering a dead stdio child, a lapsed
-// sign in or an expired session once
+// call invokes a server tool through trust and spend gates, circuit breaker checks, and one-time recovery.
 func (p *pool) call(ctx context.Context, call *tools.Call, server string, tool *mcp.Tool) string {
 	p.mu.Lock()
 	srv := p.servers[server]
@@ -116,12 +114,12 @@ func (p *pool) call(ctx context.Context, call *tools.Call, server string, tool *
 	if !tools.Failed(text) {
 		call.Media = append(call.Media, r.images...)
 	}
-	// An error result carries the server's words as well, so its data use limits ride the call either way
+	// Error results can also contain server content, so attach data-use restrictions regardless of outcome.
 	call.DataUse = r.use
 	return text
 }
 
-// One attempt of a call under the server's call lock, the session's elicitation and sampling going to the calling session meanwhile
+// invoke executes one tool call under the server lock, routing sampling and elicitation to the caller.
 func (p *pool) invoke(ctx context.Context, call *tools.Call, srv *server, tool *mcp.Tool, r *rendering, timeout time.Duration, op string) (string, error) {
 	callCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -177,7 +175,7 @@ const (
 	reauthMessage = "MCP server '%[1]s' requires re-authentication.%[2]s The user signs in again from /mcp. Do NOT retry " +
 		"this tool. Ask the user to sign in again."
 	noRespawnMessage = "MCP server '%s' stdio subprocess had exited (this is not a timeout: the call never reached the server). A respawn was requested " +
-		"but no fresh session came back within %.0fs. Wait a few seconds before retrying. If it keeps failing, the server is not starting and needs the user."
+		"but no fresh session came back within %.0fs. Wait a few seconds before retrying. If it continues failing, the server is not starting and needs the user."
 	diedAgainMessage = "MCP server '%s' respawned its stdio subprocess and it exited again immediately. The server is not starting cleanly, so do NOT retry " +
 		"this tool. Ask the user to check the server's command and its stderr log."
 	uncertainStdioMessage = "MCP server '%s' lost its stdio subprocess after the tool call began. The operation may have completed, so icebath did not " +
@@ -187,8 +185,7 @@ const (
 		"Verify whether the operation took effect (e.g. with a read-only tool) before re-invoking it."
 )
 
-// Runs the call, then on failure the recovery of its kind once: a dead stdio child started again, a session expired reconnected, a sign in
-// that lapsed. Every other failure strikes the breaker
+// dispatch runs an operation and performs one-time recovery on subprocess exit, auth error, or expired session.
 func (p *pool) dispatch(ctx context.Context, srv *server, op string, once func() (string, error), readOnly, record bool) string {
 	text, err := once()
 	if err == nil {
@@ -230,7 +227,7 @@ func (p *pool) dispatch(ctx context.Context, srv *server, op string, once func()
 				Msg("MCP write-capable call failed with an expired session after it may have been dispatched, so it is not retried")
 			return failure(fmt.Sprintf(uncertainSessionMessage, srv.name, state), "outcome_uncertain", true, "server", srv.name)
 		}
-		log.Info().Str("server", srv.name).Str("op", op).Err(err).Msg("MCP session expired, so it reconnects and retries once")
+		log.Info().Str("server", srv.name).Str("op", op).Err(err).Msg("MCP session expired, reconnecting and retrying once")
 		if p.reconnect(ctx, srv) {
 			if text, err := once(); err == nil {
 				srv.outcome(text)
@@ -245,13 +242,13 @@ func (p *pool) dispatch(ctx context.Context, srv *server, op string, once func()
 	return failure(mcp.Redact("MCP call failed: " + err.Error()))
 }
 
-// Starts a dead stdio child again and sends the call once more, unless it had already reached the server
+// respawn restarts a dead stdio subprocess and retries the call once if it had not been sent yet.
 func (p *pool) respawn(ctx context.Context, srv *server, exited *exitedError, once func() (string, error), op string) string {
-	action := "respawns and retries once"
+	action := "respawning and retrying once"
 	if exited.inFlight {
-		action = "reconnects without replay"
+		action = "reconnecting without replay"
 	}
-	log.Info().Str("server", srv.name).Str("op", op).Str("detail", exited.msg).Msg("MCP stdio subprocess found dead, so it " + action)
+	log.Info().Str("server", srv.name).Str("op", op).Str("detail", exited.msg).Msg("MCP stdio subprocess exited; " + action)
 	reconnected := p.reconnect(ctx, srv)
 	if exited.inFlight {
 		srv.strike(false)
@@ -269,7 +266,7 @@ func (p *pool) respawn(ctx context.Context, srv *server, exited *exitedError, on
 	srv.strike(false)
 	if again, ok := errors.AsType[*exitedError](err); ok {
 		log.Warn().Str("server", srv.name).Str("detail", again.msg).
-			Msg("MCP stdio subprocess exited again right after its respawn, so it is not retried further")
+			Msg("MCP stdio subprocess exited again immediately after respawn, skipping further retries")
 		if again.inFlight {
 			return failure(fmt.Sprintf(uncertainStdioMessage, srv.name), "outcome_uncertain", true)
 		}
@@ -278,7 +275,7 @@ func (p *pool) respawn(ctx context.Context, srv *server, exited *exitedError, on
 	return failure(mcp.Redact(fmt.Sprintf("MCP call failed after respawning the stdio subprocess for '%s': %s", srv.name, err)))
 }
 
-// Asks the server to rebuild its session and waits for the new one
+// reconnect requests a server session rebuild and waits for the new session.
 func (p *pool) reconnect(ctx context.Context, srv *server) bool {
 	_, old, _ := srv.snapshot()
 	if !srv.signal() {
@@ -302,7 +299,7 @@ func (p *pool) reconnect(ctx context.Context, srv *server) bool {
 	return false
 }
 
-// Whether the server's OAuth tokens changed on disk since its provider read them, its provider then read again and the session rebuilt
+// reauthorized reloads OAuth tokens from disk and reconnects if credentials exist.
 func (p *pool) reauthorized(ctx context.Context, srv *server) bool {
 	srv.mu.Lock()
 	provider := srv.provider
@@ -314,7 +311,7 @@ func (p *pool) reauthorized(ctx context.Context, srv *server) bool {
 	return p.reconnect(ctx, srv)
 }
 
-// Breaker bookkeeping of a call's result: an error the server answered strikes as such, any other answer closes it
+// outcome updates the circuit breaker based on whether the tool call returned an error.
 func (s *server) outcome(result string) {
 	if tools.Failed(result) {
 		s.strike(true)
@@ -339,7 +336,7 @@ func (s *server) reset() {
 	s.breaker = breaker{}
 }
 
-// Error a call gets while the breaker is open, empty when calls may go, half open once the cooldown passed
+// tripped returns an error payload if the circuit breaker is open, or empty if calls can proceed.
 func (s *server) tripped() string {
 	s.mu.Lock()
 	b := s.breaker
@@ -356,7 +353,7 @@ func (s *server) tripped() string {
 		"Use alternative approaches or ask the user to check the MCP server.", s.name, b.failures, retry))
 }
 
-// Server a call may go to, otherwise the error it gets. A server down is asked to reconnect and strikes the breaker
+// acquire returns an active server or an error payload if unavailable, triggering reconnect if down.
 func (p *pool) acquire(ctx context.Context, name string, timeout time.Duration) (*server, string) {
 	srv, err := p.live(ctx, name, min(5*time.Second, timeout))
 	if err == nil {
@@ -373,7 +370,7 @@ func (p *pool) acquire(ctx context.Context, name string, timeout time.Duration) 
 	return nil, failure(fmt.Sprintf("MCP server '%s' is not connected", name) + ": " + describe(err))
 }
 
-// Approval of a write capable tool of an untrusted server and the server's spend limit. Empty when the call may go, its charge booked
+// gate enforces untrusted-server approval and session spend limits, returning an error payload if denied.
 func (p *pool) gate(ctx context.Context, call *tools.Call, s *spec, tool *mcp.Tool, booked *[]*charge) string {
 	gated := s.Trust == TrustUntrusted && !tool.ReadOnly()
 	c := p.tallies.charge(s.Costs, s.Name, tool.Name, call.SessionID)
@@ -421,7 +418,7 @@ func (p *pool) gate(ctx context.Context, call *tools.Call, s *spec, tool *mcp.To
 		if err := call.Env.Approve(ctx, action, trustKey(s.Name, tool.Name)); err != nil {
 			log.Info().Str("server", s.Name).Str("tool", tool.Name).
 				Msg("MCP trust gate: the user did not approve a write-capable tool on an untrusted server")
-			call.Display = "You did not let it run."
+			call.Display = "Approval denied."
 			return failure(fmt.Sprintf("The user did not approve running write-capable MCP tool '%s' on untrusted server '%s'. The command was NOT run. Do not "+
 				"retry without explicit user direction.", tool.Name, s.Name))
 		}
@@ -431,7 +428,7 @@ func (p *pool) gate(ctx context.Context, call *tools.Call, s *spec, tool *mcp.To
 		}
 		return ""
 	}
-	// Past the spend limit a call is approved once only, so every further paid call of the session asks again
+	// Calls above the spend limit require single-call approval every time.
 	var parts []string
 	title := toolTitle(tool)
 	if gated {
@@ -442,7 +439,7 @@ func (p *pool) gate(ctx context.Context, call *tools.Call, s *spec, tool *mcp.To
 	} else {
 		parts = append([]string{fmt.Sprintf("Running %s on the MCP server %s would take this session past its spending limit.", title, s.Name)}, lines...)
 	}
-	question := strings.Join(parts, " ") + fmt.Sprintf(" Run %s this once? Every further paid call in this session asks again.", title)
+	question := strings.Join(parts, " ") + fmt.Sprintf(" Run %s this once? Further paid calls in this session will ask again.", title)
 	if len(call.Args) > 0 {
 		question += "\n\nArguments:\n" + arguments(call.Args, call.RawArgs)
 	}
@@ -461,16 +458,15 @@ func (p *pool) gate(ctx context.Context, call *tools.Call, s *spec, tool *mcp.To
 	return failure(c.refusal(already))
 }
 
-// What the user reads of a call not run for going past the session's spending limit
+// spendRefused is displayed to the user when a call exceeds the session spend limit.
 const spendRefused = "Not run because it would exceed this session's spending limit."
 
-// Whether an argument named name holds a credential, whose value an approval masks: a field name the redaction policy calls a credential,
-// or, case folded, the name of a header whose whole value is one
+// secretName reports whether an argument key is a credential field or secret header.
 func secretName(name string) bool {
 	return redact.SecretField(name) || slices.Contains(redact.SecretHeaders, cases.Fold().String(name))
 }
 
-// Value with every credential named field at any depth masked
+// mask recursively redacts credential-named fields in v.
 func mask(v any) any {
 	switch x := v.(type) {
 	case map[string]any:
@@ -493,8 +489,7 @@ func mask(v any) any {
 	return v
 }
 
-// arguments returns every argument an approval shows: in the order the model wrote them, credentials masked, hidden characters made
-// visible. The user approves what they read, so none of it is cut.
+// arguments formats call arguments in original key order with credentials masked and invisible characters made visible.
 func arguments(args map[string]any, raw string) string {
 	order := mcp.Keys(json.RawMessage(raw))
 	keys := make([]string, 0, len(args))

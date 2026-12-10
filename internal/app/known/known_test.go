@@ -19,15 +19,14 @@ import (
 	"github.com/nickheyer/icebath/v2/pkg/ui/cards"
 )
 
-// hostile is what a service could say about an item: a color and a window title escape sequence, a carriage return, a bidirectional
-// override and a hidden Unicode TAG character. named is how a card shows it as a name, and told how it shows as a meaning
+// hostile contains ANSI escapes, CR, bidi override, and a Unicode TAG char. named and told are the sanitized single-line and multiline forms.
 const (
 	hostile = "Plan\x1b[31m\x1b]0;x\x07 the\rrelease\u202e\U000E0041"
 	named   = "Plan the release"
 	told    = "Plan the\nrelease"
 )
 
-// Each service answers its list with items whose names, titles and descriptions are hostile
+// Mock handlers returning unsanitized metadata.
 type toolsListing struct {
 	toolsv1connect.UnimplementedToolServiceHandler
 }
@@ -60,8 +59,7 @@ func (profilesListing) List(context.Context, *profilev1.ListRequest) (*profilev1
 	return &profilev1.ListResponse{Profiles: []*profilev1.Profile{{Name: hostile}}}, nil
 }
 
-// Every set a form's list field picks from reaches the cards with names and meanings that are safe to draw, a name on one line, while
-// each value stays what the service gave, since the form sends it back
+// Verify choice labels and meanings are sanitized while raw values remain intact.
 func TestChoicesAreSafeToDrawAndKeepTheirValues(t *testing.T) {
 	services := connect.NewServer()
 	toolsv1connect.RegisterToolServiceHandler(services, toolsListing{})

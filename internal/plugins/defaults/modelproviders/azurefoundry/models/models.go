@@ -21,7 +21,7 @@ import (
 const (
 	projectVersion = "v1"
 	openAIVersion  = "2022-12-01"
-	// pages limits the pages that one list read follows.
+	// pages caps pagination per deployment list fetch.
 	pages = 20
 	wait  = 10 * time.Second
 )
@@ -36,10 +36,7 @@ func (deployments) Kinds() []string {
 	return []string{azurefoundryconfig.Name}
 }
 
-// List returns the deployments in the route's Foundry resource, because a request gives a deployment rather than a model. Each row has the
-// deployment's name as its id, the model the deployment serves as its canonical id, the facts the resource's model list states for that
-// model, and the model's prices from the Azure Retail Prices API. It reads the Foundry project's deployment list, then the Azure OpenAI
-// deployment list. ok is false when neither list can be read with the route's credential. The user then types the deployment's name.
+// List fetches deployments from the Foundry project API or Azure OpenAI authoring API, enriched with base model metadata and Azure Retail Prices.
 func (deployments) List(ctx context.Context, env *models.Env) ([]provider.Facts, bool) {
 	route := env.Route
 	if strings.TrimSpace(route.BaseURL) == "" {
@@ -90,12 +87,10 @@ func (deployments) List(ctx context.Context, env *models.Env) ([]provider.Facts,
 	return rows, true
 }
 
-// deployedKey is the Facts.Extra key for a deployment's creation time. List uses it as the release date when the model list has no
-// release date, and then removes it.
+// deployedKey is the temporary Facts.Extra key storing a deployment's creation timestamp.
 const deployedKey = "deployed_at"
 
-// credential returns the headers with the route's credential: an API key in api-key, or an Entra token as a bearer token, signed now when
-// the route signs its requests. ok is false when the route has no credential.
+// credential builds request headers from the route's API key or request signer, returning false if unauthenticated.
 func credential(route provider.Route) (map[string]string, bool) {
 	headers := map[string]string{"Accept": "application/json", "User-Agent": provider.UserAgent("icebath-cli")}
 	switch {
@@ -109,7 +104,7 @@ func credential(route provider.Route) (map[string]string, bool) {
 			return nil, false
 		}
 		if err := route.Sign(probe, nil); err != nil {
-			log.Debug().Err(err).Msg("An Azure Foundry deployment list could not be signed")
+			log.Debug().Err(err).Msg("Failed to sign Azure Foundry deployment list request")
 			return nil, false
 		}
 		signed := probe.Header.Get("Authorization")
@@ -123,8 +118,7 @@ func credential(route provider.Route) (map[string]string, bool) {
 	return headers, true
 }
 
-// projectEndpoint returns a base URL's Foundry project endpoint: the address up to the project's name, or the default project (_project)
-// on a Foundry resource's host. It returns an empty string for an address on another host.
+// projectEndpoint derives the Foundry project endpoint URL from base, or returns "" for non-Foundry hosts.
 func projectEndpoint(base string) string {
 	parsed, err := url.Parse(strings.TrimSpace(base))
 	if err != nil || parsed.Host == "" {
@@ -142,7 +136,7 @@ func projectEndpoint(base string) string {
 	return ""
 }
 
-// rootOf returns a base URL's scheme and host. It returns an empty string when the URL has no host.
+// rootOf returns the scheme and host of base, or "" if invalid.
 func rootOf(base string) string {
 	parsed, err := url.Parse(strings.TrimSpace(base))
 	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
@@ -151,11 +145,7 @@ func rootOf(base string) string {
 	return parsed.Scheme + "://" + parsed.Host
 }
 
-// paged reads a list at the address and every page in its nextLink, and returns the rows that read finds in the items under key. A reply
-// without a list under key is logged, and the reading stops. A nextLink comes from the service's answer and is a new request, not a
-// redirect, so httpx.Redirect never checks it: a relative nextLink is resolved against the page that named it, and the credential headers
-// go to a nextLink only when httpx.SameBaseOrigin puts it on the origin of the first address. A nextLink on another origin gets no
-// request, and the reading stops with a warning that names only its host.
+// paged fetches paginated items under key from address, following nextLink only while on the initial origin.
 func paged(ctx context.Context, env *models.Env, address string, headers map[string]string, key string,
 	read func(item map[string]any) (provider.Facts, bool)) []provider.Facts {
 	var rows []provider.Facts
@@ -163,12 +153,12 @@ func paged(ctx context.Context, env *models.Env, address string, headers map[str
 	for page := 0; address != "" && page < pages; page++ {
 		reply, err := models.Request(ctx, env.Config, http.MethodGet, address, headers, nil, wait)
 		if err != nil {
-			log.Debug().Err(err).Str("address", env.Route.Address.Put(address)).Msg("An Azure Foundry deployment list could not be read")
+			log.Debug().Err(err).Str("address", env.Route.Address.Put(address)).Msg("Failed to fetch Azure Foundry deployment list")
 			return rows
 		}
 		items, ok := reply[key].([]any)
 		if !ok {
-			log.Warn().Str("address", env.Route.Address.Put(address)).Msg("An Azure Foundry deployment list answered without a list of deployments")
+			log.Warn().Str("address", env.Route.Address.Put(address)).Msg("Azure Foundry deployment list response missing deployment array")
 			return rows
 		}
 		for _, raw := range items {
@@ -187,8 +177,8 @@ func paged(ctx context.Context, env *models.Env, address string, headers map[str
 			}
 		}
 		if next != "" && !httpx.SameBaseOrigin(first, next) {
-			log.Warn().Str("host", httpx.BaseHost(next)).Msg("An Azure Foundry deployment list named its next page on another address, so " +
-				"icebath did not send the credential there and read no more pages")
+			log.Warn().Str("host", httpx.BaseHost(next)).Msg("Azure Foundry deployment list nextLink points to a different origin, " +
+				"stopping pagination to avoid leaking credentials")
 			return rows
 		}
 		address = next
@@ -196,8 +186,7 @@ func paged(ctx context.Context, env *models.Env, address string, headers map[str
 	return rows
 }
 
-// ProjectDeployment returns the facts in one item from a Foundry project's deployment list: its name, the served model, the model's
-// publisher and version, the SKU, and the stated capabilities. ok is false when the item has no name.
+// ProjectDeployment parses a Foundry project deployment item into provider.Facts, returning false if name is empty.
 func ProjectDeployment(item map[string]any) (provider.Facts, bool) {
 	name := text(item["name"])
 	if name == "" {
@@ -221,14 +210,12 @@ func ProjectDeployment(item map[string]any) (provider.Facts, bool) {
 		abilities(stated, &facts)
 	case nil:
 	default:
-		log.Debug().Str("deployment", name).Msg("An Azure Foundry deployment's capabilities are not a set of fields, so they are not read")
+		log.Debug().Str("deployment", name).Msg("Azure Foundry deployment capabilities field is not an object; skipping")
 	}
 	return facts, true
 }
 
-// OpenAIDeployment returns the facts in one item from the Azure OpenAI deployment list: its id, which is the deployment's name, the served
-// model, and its creation time. A deployment with a status other than succeeded can't serve requests and is hidden. ok is false when the
-// item has no id.
+// OpenAIDeployment parses an Azure OpenAI deployment item into provider.Facts, hiding non-succeeded deployments.
 func OpenAIDeployment(item map[string]any) (provider.Facts, bool) {
 	name := text(item["id"])
 	if name == "" {
@@ -244,8 +231,7 @@ func OpenAIDeployment(item map[string]any) (provider.Facts, bool) {
 	return facts, true
 }
 
-// baseModels returns the resource's models from its OpenAI v1 model list, then from the Azure OpenAI authoring model list. It returns nil
-// when neither list can be read.
+// baseModels fetches base model metadata from the OpenAI v1 or Azure OpenAI models endpoint.
 func baseModels(ctx context.Context, env *models.Env, headers map[string]string) []provider.Facts {
 	var addresses []string
 	base := strings.TrimRight(strings.TrimSpace(env.Route.BaseURL), "/")
@@ -258,12 +244,12 @@ func baseModels(ctx context.Context, env *models.Env, headers map[string]string)
 	for _, address := range addresses {
 		reply, err := models.Request(ctx, env.Config, http.MethodGet, address, headers, nil, wait)
 		if err != nil {
-			log.Debug().Err(err).Str("address", env.Route.Address.Put(address)).Msg("An Azure Foundry model list could not be read")
+			log.Debug().Err(err).Str("address", env.Route.Address.Put(address)).Msg("Failed to fetch Azure Foundry model list")
 			continue
 		}
 		items, ok := reply["data"].([]any)
 		if !ok {
-			log.Warn().Str("address", env.Route.Address.Put(address)).Msg("An Azure Foundry model list answered without a list of models")
+			log.Warn().Str("address", env.Route.Address.Put(address)).Msg("Azure Foundry model list response missing data array")
 			continue
 		}
 		var rows []provider.Facts
@@ -281,8 +267,7 @@ func baseModels(ctx context.Context, env *models.Env, headers map[string]string)
 	return nil
 }
 
-// BaseModel returns the facts in one item from a Foundry resource's model list: its kind and APIs from its capabilities, its creation
-// time, and whether its deprecation's inference end date is before now. ok is false when the item has no id.
+// BaseModel parses a Foundry model item into provider.Facts, marking deprecated models with an expired inference window.
 func BaseModel(item map[string]any, now time.Time) (provider.Facts, bool) {
 	id := text(item["id"])
 	if id == "" {
@@ -294,7 +279,7 @@ func BaseModel(item map[string]any, now time.Time) (provider.Facts, bool) {
 		abilities(stated, &facts)
 	case nil:
 	default:
-		log.Debug().Str("model", id).Msg("An Azure Foundry model's capabilities are not a set of fields, so they are not read")
+		log.Debug().Str("model", id).Msg("Azure Foundry model capabilities field is not an object; skipping")
 	}
 	if deprecation, ok := item["deprecation"].(map[string]any); ok {
 		if end := unix(deprecation["inference"]); !end.IsZero() && end.Before(now) {
@@ -304,8 +289,7 @@ func BaseModel(item map[string]any, now time.Time) (provider.Facts, bool) {
 	return facts, true
 }
 
-// abilities reads the facts in a capabilities object. Flags can be booleans or the text true or false, and sizes can be numbers or text.
-// Unknown keys are skipped.
+// abilities populates model capabilities and token limits from a capabilities map, ignoring unknown keys.
 func abilities(stated map[string]any, facts *provider.Facts) {
 	for key, value := range stated {
 		on, flag := truth(value)
@@ -348,7 +332,7 @@ func abilities(stated map[string]any, facts *provider.Facts) {
 	}
 }
 
-// truth reads a flag written as a boolean or as the text true or false. For any other value, flag is false.
+// truth parses a boolean or "true"/"false" string.
 func truth(value any) (on, flag bool) {
 	switch v := value.(type) {
 	case bool:
@@ -360,7 +344,7 @@ func truth(value any) (on, flag bool) {
 	return false, false
 }
 
-// count reads a size written as a number or as text. Any other value reads as 0.
+// count parses a positive integer from a number or string, returning 0 otherwise.
 func count(value any) int {
 	switch v := value.(type) {
 	case float64:
@@ -375,7 +359,7 @@ func count(value any) int {
 	return 0
 }
 
-// unix reads a time written as seconds since 1970, or as RFC 3339 text. It returns the zero time for any other value.
+// unix parses a timestamp from Unix seconds or RFC 3339 text, returning the zero time otherwise.
 func unix(value any) time.Time {
 	switch v := value.(type) {
 	case float64:

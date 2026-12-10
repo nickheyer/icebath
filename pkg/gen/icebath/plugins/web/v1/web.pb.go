@@ -21,17 +21,17 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// What a plan asks a person for
+// Prerequisite required to activate a plan.
 type Needs int32
 
 const (
 	Needs_NEEDS_UNSPECIFIED Needs = 0
-	// Nothing: it answers as it is
+	// Ready to use without configuration.
 	Needs_NEEDS_NOTHING Needs = 1
 	Needs_NEEDS_API_KEY Needs = 2
-	// The address of a server of the user's own
+	// Base URL of a self-hosted server.
 	Needs_NEEDS_ADDRESS Needs = 3
-	// A sign-in at a provider
+	// Provider account authentication.
 	Needs_NEEDS_SIGN_IN Needs = 4
 )
 
@@ -80,13 +80,13 @@ func (Needs) EnumDescriptor() ([]byte, []int) {
 	return file_icebath_plugins_web_v1_web_proto_rawDescGZIP(), []int{0}
 }
 
-// What a backend is chosen for
+// Target capability scope for a backend selection.
 type Use int32
 
 const (
-	// Left as it is, when only the plan changes
+	// Keeps the current usage scope unchanged (used when updating only the plan).
 	Use_USE_UNSPECIFIED Use = 0
-	// Searches and pages
+	// Both web search and page extraction.
 	Use_USE_BOTH   Use = 1
 	Use_USE_SEARCH Use = 2
 	Use_USE_PAGES  Use = 3
@@ -135,23 +135,23 @@ func (Use) EnumDescriptor() ([]byte, []int) {
 	return file_icebath_plugins_web_v1_web_proto_rawDescGZIP(), []int{1}
 }
 
-// One way of using a backend
+// Usage plan option for a web backend.
 type Plan struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Title string                 `protobuf:"bytes,1,opt,name=title,proto3" json:"title,omitempty"`
-	// Price and needs in a few words, such as "free · no key"
+	// Short pricing and credential summary, such as "free · no key".
 	Badge       string `protobuf:"bytes,2,opt,name=badge,proto3" json:"badge,omitempty"`
 	Description string `protobuf:"bytes,3,opt,name=description,proto3" json:"description,omitempty"`
-	// Plan it pins in web.provider_tier, free or paid, empty for none
+	// Tier value pinned in web.provider_tier ("free" or "paid"), or empty if none.
 	Tier string `protobuf:"bytes,4,opt,name=tier,proto3" json:"tier,omitempty"`
-	// Setting of the key it asks for, empty when it asks for none
+	// Configuration key name for the required API key, or empty if none.
 	Key string `protobuf:"bytes,5,opt,name=key,proto3" json:"key,omitempty"`
-	// What to ask for the key, and where to get one
+	// Input prompt for the API key and URL to obtain one.
 	Prompt string `protobuf:"bytes,6,opt,name=prompt,proto3" json:"prompt,omitempty"`
 	Link   string `protobuf:"bytes,7,opt,name=link,proto3" json:"link,omitempty"`
-	// What a user gives before the plan works
+	// Prerequisite required from the user before this plan works.
 	Needs Needs `protobuf:"varint,8,opt,name=needs,proto3,enum=icebath.plugins.web.v1.Needs" json:"needs,omitempty"`
-	// Kind of provider whose sign-in the plan runs on, empty for none
+	// Provider kind used for sign-in authentication, or empty if none.
 	SignIn        string `protobuf:"bytes,9,opt,name=sign_in,json=signIn,proto3" json:"sign_in,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -252,34 +252,34 @@ func (x *Plan) GetSignIn() string {
 
 type Backend struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// As web.backend names it
+	// Backend identifier used in web.backend.
 	Name        string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Title       string `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
 	Description string `protobuf:"bytes,3,opt,name=description,proto3" json:"description,omitempty"`
-	// Answers searches, reads pages
+	// Supported capabilities: web search and page extraction.
 	Search  bool `protobuf:"varint,4,opt,name=search,proto3" json:"search,omitempty"`
 	Extract bool `protobuf:"varint,5,opt,name=extract,proto3" json:"extract,omitempty"`
-	// Set up: its key or address set, or chosen where choosing is enough
+	// Configured with a key/address or explicitly selected when no credential is needed.
 	Ready bool `protobuf:"varint,6,opt,name=ready,proto3" json:"ready,omitempty"`
-	// Can answer on a free plan now
+	// Currently available on a free plan.
 	Free bool `protobuf:"varint,7,opt,name=free,proto3" json:"free,omitempty"`
-	// Plan pinned in web.provider_tier: free, paid or auto
+	// Plan tier pinned in web.provider_tier: "free", "paid", or "auto".
 	Tier string `protobuf:"bytes,8,opt,name=tier,proto3" json:"tier,omitempty"`
-	// Answers web_search, reads the pages of web_extract
+	// Indicates whether this backend currently handles web_search or web_extract.
 	Searching bool `protobuf:"varint,9,opt,name=searching,proto3" json:"searching,omitempty"`
 	Reading   bool `protobuf:"varint,10,opt,name=reading,proto3" json:"reading,omitempty"`
-	// Takes turns with the other free backends answering, nothing being set up
+	// Participates in automatic free-backend rotation when nothing is explicitly configured.
 	Rotating bool `protobuf:"varint,11,opt,name=rotating,proto3" json:"rotating,omitempty"`
-	// Used only once chosen by name
+	// Used only when explicitly selected by name.
 	Explicit bool `protobuf:"varint,12,opt,name=explicit,proto3" json:"explicit,omitempty"`
-	// Settings a user sets to use it
+	// Configuration keys required to use this backend.
 	Settings []string `protobuf:"bytes,13,rep,name=settings,proto3" json:"settings,omitempty"`
 	Plans    []*Plan  `protobuf:"bytes,14,rep,name=plans,proto3" json:"plans,omitempty"`
-	// How it stands in the state words, such as In use, Ready, Free or Needs an API key
+	// Human-readable status label, such as "In use", "Ready", "Free", or "Needs an API key".
 	State string `protobuf:"bytes,15,opt,name=state,proto3" json:"state,omitempty"`
-	// Can answer as it is: set up, or free
+	// Indicates whether the backend is ready to serve requests (configured or free).
 	Usable bool `protobuf:"varint,16,opt,name=usable,proto3" json:"usable,omitempty"`
-	// Key of the section of its own settings, empty when it has none
+	// Settings section key for backend-specific options, or empty if none.
 	Section       string `protobuf:"bytes,17,opt,name=section,proto3" json:"section,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -436,7 +436,7 @@ func (x *Backend) GetSection() string {
 
 type ListRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile to read, the one in use when empty
+	// Target profile name; defaults to the active profile if empty.
 	Profile       string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -482,17 +482,17 @@ func (x *ListRequest) GetProfile() string {
 type ListResponse struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Backends []*Backend             `protobuf:"bytes,1,rep,name=backends,proto3" json:"backends,omitempty"`
-	// Backend chosen in web.backend, web.search_backend and web.extract_backend, empty for none
+	// Explicitly selected backend IDs from web.backend, web.search_backend, and web.extract_backend, or empty if unset.
 	Backend        string `protobuf:"bytes,2,opt,name=backend,proto3" json:"backend,omitempty"`
 	SearchBackend  string `protobuf:"bytes,3,opt,name=search_backend,json=searchBackend,proto3" json:"search_backend,omitempty"`
 	ExtractBackend string `protobuf:"bytes,4,opt,name=extract_backend,json=extractBackend,proto3" json:"extract_backend,omitempty"`
-	// Whether web_search and web_extract are offered
+	// Indicates whether web_search and web_extract tools are available.
 	Available bool `protobuf:"varint,5,opt,name=available,proto3" json:"available,omitempty"`
-	// Whether free plans may answer
+	// Indicates whether free plans are permitted.
 	Free bool `protobuf:"varint,6,opt,name=free,proto3" json:"free,omitempty"`
-	// Plans pinned per backend in web.provider_tier
+	// Per-backend pinned tiers from web.provider_tier.
 	Tiers map[string]string `protobuf:"bytes,7,rep,name=tiers,proto3" json:"tiers,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	// What answers searches and reads pages now, a sentence
+	// One-sentence summary of which backends currently serve search and page extraction.
 	Serving       string `protobuf:"bytes,8,opt,name=serving,proto3" json:"serving,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -586,12 +586,12 @@ func (x *ListResponse) GetServing() string {
 
 type ChooseRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Profile to change, the one in use when empty
+	// Target profile name; defaults to the active profile if empty.
 	Profile string `protobuf:"bytes,1,opt,name=profile,proto3" json:"profile,omitempty"`
-	// Backend chosen, empty for Automatic
+	// Selected backend ID, or empty to reset to Automatic.
 	Backend string `protobuf:"bytes,2,opt,name=backend,proto3" json:"backend,omitempty"`
 	Use     Use    `protobuf:"varint,3,opt,name=use,proto3,enum=icebath.plugins.web.v1.Use" json:"use,omitempty"`
-	// Plan of the backend: free, paid or auto. Empty leaves it as it is
+	// Target plan ("free", "paid", or "auto"), or empty to leave unchanged.
 	Plan          string `protobuf:"bytes,4,opt,name=plan,proto3" json:"plan,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -657,7 +657,7 @@ func (x *ChooseRequest) GetPlan() string {
 
 type ChooseResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// What is in use for what now, one sentence
+	// One-sentence summary of the active backend assignments.
 	Note          string `protobuf:"bytes,1,opt,name=note,proto3" json:"note,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
